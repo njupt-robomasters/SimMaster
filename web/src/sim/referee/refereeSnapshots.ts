@@ -1,3 +1,4 @@
+import { resolveRobotPowerRails } from '@/contracts';
 import type {
   MatchControlZoneSnapshot,
   MatchRobotSnapshot,
@@ -5,16 +6,23 @@ import type {
   MatchSnapshot,
   MatchTerritorySnapshot,
 } from '@/contracts';
-import { splitRfidMask } from './RuleSet2027';
+import { getImmediateRespawnCost2027, RefereeBuffKind, RefereeBuffSource, splitRfidMask } from './RuleSet2027';
+import { sentryEffects } from './refereeRobotStats';
+import { remainingZoneGrace } from './refereeZoneActivations';
+import { equipmentDefense, hasHeavyProtection, heavyUnlocked } from './refereeHeavyLauncher';
+import { sentrySnapshot } from './refereeSentry';
+import { canRespawn } from './refereeRespawn';
+import { canTriggerPowerRune } from './refereePowerRune';
+import { getActiveZoneMask, getFortressAmmo } from './refereeTerritoriesAndFortress';
 import { displayedControl } from './refereeSettlement';
 import { getRobotDamageBreakdown } from './refereeDamageAccounting';
 import {
-  computeRobotPowerRails,
   effectiveChassisPowerLimit,
   effectiveCoolingRate,
   getLogisticsLambdaForTeam,
   isBaseInvulnerableState,
   isFireLocked,
+  isHeavyId,
   isRobotAlive,
   MATCH_STAGE,
   outOfCombatRemaining,
@@ -35,6 +43,19 @@ export function buildTeamStats(state: RefereeRuntimeState, team: 'red' | 'blue')
     damageDealt: t.damageDealt,
     ammoFired: t.ammoFired,
     ammoPurchased: t.ammoPurchased,
+    ammo42Purchased: t.ammo42Purchased,
+    outpostStoppedAt: t.outpostStoppedAt,
+    assemblyLevel: t.assemblyLevel,
+    assemblyIncome: t.assemblyIncome,
+    assemblyClock: t.assemblyClock,
+    maxBaseDeficit: t.maxBaseDeficit,
+    maxControlDeficit: t.maxControlDeficit,
+    dualYellowCards: t.dualYellowCards,
+    warning: t.warning ? { ...t.warning } : undefined,
+    assembly: t.assembly.difficulty || t.assembly.immunityUsed || t.assembly.escape ? { ...t.assembly } : undefined,
+    armor: t.armor.used ? {
+      used: t.armor.used, x: t.armor.x, y: t.armor.y, radius: t.armor.radius, active: t.armor.active,
+    } : undefined,
     dartWindowSeconds: t.dartWindowSeconds,
     minimumBaseHp: t.minimumBaseHp,
     firstDamageTime: t.firstDamageTime,
@@ -44,11 +65,59 @@ export function buildTeamStats(state: RefereeRuntimeState, team: 'red' | 'blue')
   };
 }
 
+function projectBuffs(state: RefereeRuntimeState, r: RobotInternalState): MatchRobotSnapshot['buffs'] {
+  const buffs: MatchRobotSnapshot['buffs'] = r.buffs.map((b) => {
+    // The point stays active through the grace period. Its HUD clock starts
+    // counting down as soon as the final physical card has been lost.
+    const grace = b.isSustainedActive && r.zoneGrace.size
+      ? remainingZoneGrace(r, b, state.fieldClockSeconds) : undefined;
+    return {
+      kind: b.kind,
+      value: b.value,
+      remainingSeconds: grace ?? b.remainingSeconds,
+      totalSeconds: b.totalSeconds,
+      sourceCode: b.sourceCode,
+      outpostSide: b.outpostSide,
+      isSustainedActive: grace === undefined && b.isSustainedActive,
+    };
+  });
+  if (!isRobotAlive(r) || !r.isOnline) return buffs;
+  const passive = (kind: RefereeBuffKind, value: number, sourceCode: RefereeBuffSource) => {
+    if (value > 0) buffs.push({
+      kind, value, sourceCode, remainingSeconds: state.matchRemaining,
+      totalSeconds: state.rules.matchSeconds, isSustainedActive: true,
+    });
+  };
+  passive(RefereeBuffKind.Defense, equipmentDefense(state, r.team), RefereeBuffSource.Assembly);
+  if (hasHeavyProtection(state, r)) {
+    buffs.push({
+      kind: RefereeBuffKind.Defense, value: equipmentDefense(state, r.team, r),
+      sourceCode: RefereeBuffSource.HeavyProtection, remainingSeconds: 180 - state.matchElapsed,
+      totalSeconds: 180,
+    });
+  }
+  if (r.sentry) {
+    const { defense, vulnerability, coolingMultiplier } = sentryEffects(r);
+    passive(RefereeBuffKind.Defense, defense, RefereeBuffSource.SentryPosture);
+    passive(RefereeBuffKind.Vulnerability, vulnerability, RefereeBuffSource.SentryPosture);
+    if (coolingMultiplier > 1) {
+      passive(RefereeBuffKind.CoolingMultiplier, coolingMultiplier, RefereeBuffSource.SentryPosture);
+    }
+  }
+  return buffs;
+}
+
 export function buildRobotSnapshot(state: RefereeRuntimeState, r: RobotInternalState): MatchRobotSnapshot {
   const { rfidMask1, rfidMask2 } = splitRfidMask(r.rfidMask);
   const alive = isRobotAlive(r);
+  const team = state[r.team];
+  const respawn = state.rules.arenaId === 'rmuc2027_7v7' && canRespawn(state, r);
+  const buyRespawnCost = getImmediateRespawnCost2027(state.matchElapsed, r.level);
+  const heavy = isHeavyId(r.id);
+  const assemblyActive = heavy && team.assembly.difficulty > 0 && (r.activeZoneMask & 2) !== 0;
   const fireLocked =
-    isFireLocked(r) || r.weaknessRemaining > 0 || (r.participated && !r.isOnline);
+    isFireLocked(r) || r.shooterOffline || assemblyActive ||
+    r.weaknessRemaining > 0 || (r.participated && !r.isOnline);
   const reserve =
     state.stage !== MATCH_STAGE.Settlement &&
     state.fortressOwner[teamIndex(r.team)] === r.id &&
@@ -56,11 +125,6 @@ export function buildRobotSnapshot(state: RefereeRuntimeState, r: RobotInternalS
     r.weaknessRemaining <= 0
       ? r.ammoReserve
       : 0;
-  const { chassisPowerOn, gimbalPowerOn, shooterPowerOn } = computeRobotPowerRails(
-    state,
-    r,
-    reserve,
-  );
   const robotSnap: MatchRobotSnapshot = {
     robotId: r.id,
     team: r.team,
@@ -71,6 +135,19 @@ export function buildRobotSnapshot(state: RefereeRuntimeState, r: RobotInternalS
     experience: r.experience,
     ammoRemaining: state.stage === MATCH_STAGE.Settlement ? 0 : r.ammoRemaining,
     ammoReserve: reserve,
+    pendingRedCard: r.pendingRedCard,
+    activeZoneMask: getActiveZoneMask(state, r),
+    canConfirmRespawn: respawn && r.respawnRemaining === 0,
+    canBuyRespawn: respawn && r.respawnRemaining > 0 && team.gold >= buyRespawnCost,
+    buyRespawnCost,
+    shooterOffline: r.shooterOffline,
+    ...(heavy ? {
+      heavyInstalled: r.heavyInstalled,
+      heavyUnlocked: heavyUnlocked(state, team),
+      assemblyActive,
+      assemblyEscapeSeconds: team.assembly.escape,
+    } : {}),
+    ...(r.sentry ? { sentry: sentrySnapshot(r.sentry, canTriggerPowerRune(state, r.id)) } : {}),
     currentHeat: r.heat,
     heatLimit: r.heatLimit,
     coolingRate: effectiveCoolingRate(r),
@@ -94,9 +171,6 @@ export function buildRobotSnapshot(state: RefereeRuntimeState, r: RobotInternalS
     isHeatLocked: r.heatLockActive,
     isMatchFireLocked: r.matchLockActive,
     isRedCardEjected: r.ejected,
-    chassisPowerOn,
-    gimbalPowerOn,
-    shooterPowerOn,
     yellowCards: r.yellowCards,
     yellowWindowSeconds: r.ejected ? 0 : r.yellowWindowSeconds,
     screenBlockSeconds: r.ejected ? 0 : r.screenBlockSeconds,
@@ -117,17 +191,11 @@ export function buildRobotSnapshot(state: RefereeRuntimeState, r: RobotInternalS
     pendingHealAmount: r.pendingHealAmount,
     deliverySeconds: Math.max(r.pendingAmmoDelay, r.pendingHealDelay),
     damageBreakdown: getRobotDamageBreakdown(r),
-    buffs: r.buffs.map((b) => ({
-      kind: b.kind,
-      value: b.value,
-      remainingSeconds: b.remainingSeconds,
-      totalSeconds: b.totalSeconds,
-      sourceCode: b.sourceCode,
-      outpostSide: b.outpostSide,
-      isSustainedActive: b.isSustainedActive,
-    })),
+    buffs: projectBuffs(state, r),
   };
-  return robotSnap;
+  return Object.assign(robotSnap, resolveRobotPowerRails(robotSnap, {
+    arenaId: state.rules.arenaId, stage: state.stage, pausedFromStage: state.pausedFrom,
+  }));
 }
 
 /** Projects internal referee runtime state into an immutable `MatchSnapshot` for HUD & sync. */
@@ -224,6 +292,18 @@ export function buildMatchSnapshot(state: RefereeRuntimeState): MatchSnapshot {
     pausedFromStage: state.pausedFrom,
     redDamageDealt: state.red.damageDealt,
     blueDamageDealt: state.blue.damageDealt,
+    redAmmoFired: state.red.ammoFired,
+    blueAmmoFired: state.blue.ammoFired,
+    redOutpostStoppedAt: state.red.outpostStoppedAt ?? undefined,
+    blueOutpostStoppedAt: state.blue.outpostStoppedAt ?? undefined,
+    redWarning: state.red.warning ? { ...state.red.warning } : undefined,
+    blueWarning: state.blue.warning ? { ...state.blue.warning } : undefined,
+    redFortressAmmo: getFortressAmmo(state, 'red'),
+    blueFortressAmmo: getFortressAmmo(state, 'blue'),
+    redAssemblyLevel: state.red.assemblyLevel,
+    blueAssemblyLevel: state.blue.assemblyLevel,
+    redAmmo42Purchased: state.red.ammo42Purchased,
+    blueAmmo42Purchased: state.blue.ammo42Purchased,
     redAmmoPurchased: state.red.ammoPurchased,
     blueAmmoPurchased: state.blue.ammoPurchased,
     redDartWindowSeconds: state.red.dartWindowSeconds,
@@ -240,9 +320,13 @@ export function collectCollidableRobotIds(state: RefereeRuntimeState): Set<numbe
 }
 
 export function buildArenaPropState(state: RefereeRuntimeState): Pick<MatchSnapshot,
+  'elapsedSeconds' | 'redOutpostStoppedAt' | 'blueOutpostStoppedAt' |
   'redBaseHp' | 'blueBaseHp' | 'redOutpostHp' | 'blueOutpostHp' | 'redOutpostRebuilds' | 'blueOutpostRebuilds'
 > & { rune: Pick<MatchSnapshot['rune'], 'angleRad' | 'isStopped'> } {
   return {
+    elapsedSeconds: state.matchElapsed,
+    redOutpostStoppedAt: state.red.outpostStoppedAt ?? undefined,
+    blueOutpostStoppedAt: state.blue.outpostStoppedAt ?? undefined,
     redBaseHp: state.red.baseHp, blueBaseHp: state.blue.baseHp,
     redOutpostHp: state.red.outpostHp, blueOutpostHp: state.blue.outpostHp,
     redOutpostRebuilds: state.rebuildCounts[0], blueOutpostRebuilds: state.rebuildCounts[1],

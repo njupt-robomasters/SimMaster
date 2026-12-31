@@ -1,18 +1,6 @@
 import type { MatchRobotSnapshot, MatchSnapshot } from '@/contracts';
-import { getRuleSet2027, INFANTRY_17MM_RAW_DAMAGE } from '@/sim/referee/RuleSet2027';
-import { hasOfficial7v7Props, resolveSettlementMvpRobotId } from '../hudUtils';
-
-type SettlementSnapshot = MatchSnapshot & {
-  redAmmoFired?: number;
-  blueAmmoFired?: number;
-  redShotsFired?: number;
-  blueShotsFired?: number;
-};
-
-type RobotWithShots = MatchRobotSnapshot & {
-  shotsFired?: number;
-  ammoFired?: number;
-};
+import { isLivingGroundCompetitor, MatchWinReasonCode } from '@/sim/referee/RuleSet2027';
+import { getWinReasonInfo, hasOfficial7v7Props, resolveSettlementMvpRobotId } from '../hudUtils';
 
 export type ComparisonMetric =
   | 'baseHp' | 'outpostHp' | 'controlPoints' | 'victoryPoints'
@@ -20,61 +8,38 @@ export type ComparisonMetric =
 
 export interface ComparisonRow {
   metric: ComparisonMetric;
-  red: number;
-  blue: number;
+  red: number | undefined;
+  blue: number | undefined;
 }
 
-export function estimateHits(robot: MatchRobotSnapshot): number {
-  return Math.max(robot.kills, Math.round(robot.damageDealt / INFANTRY_17MM_RAW_DAMAGE));
-}
-
-function teamShotsFired(
-  explicit: number | undefined,
-  robots: readonly RobotWithShots[],
-  lastLiveAmmo: ReadonlyMap<number, number>,
-): number {
-  if (typeof explicit === 'number' && Number.isFinite(explicit)) {
-    return Math.max(0, Math.round(explicit));
+export function settlementReason(snapshot: MatchSnapshot) {
+  const reason = getWinReasonInfo(snapshot.winReasonCode);
+  if (snapshot.winReasonCode !== MatchWinReasonCode.ManualDecision) return reason;
+  if (snapshot.winnerTeam === 2 && snapshot.redWarning?.level === 4) {
+    return { ...reason, labelZh: '红方判负', labelEn: 'Red forfeits' };
   }
-  let shots: number | undefined;
-  for (const robot of robots) {
-    const value = robot.shotsFired ?? robot.ammoFired;
-    if (typeof value === 'number' && Number.isFinite(value)) {
-      shots = (shots ?? 0) + Math.max(0, Math.round(value));
-    }
+  if (snapshot.winnerTeam === 1 && snapshot.blueWarning?.level === 4) {
+    return { ...reason, labelZh: '蓝方判负', labelEn: 'Blue forfeits' };
   }
-  if (shots !== undefined) return shots;
-
-  // Settlement can clear the magazine. Prefer the final live sample, including zero.
-  const { initialAmmo } = getRuleSet2027('rmul2027_1v1');
-  return robots.reduce((sum, robot) => {
-    const tracked = lastLiveAmmo.get(robot.robotId);
-    if (tracked !== undefined) return sum + Math.max(0, initialAmmo - tracked);
-    if (robot.ammoRemaining > 0 && robot.ammoRemaining <= initialAmmo) {
-      return sum + (initialAmmo - robot.ammoRemaining);
-    }
-    return sum + estimateHits(robot);
-  }, 0);
+  return reason;
 }
 
 function summarizeTeam(robots: readonly MatchRobotSnapshot[], team: MatchRobotSnapshot['team']) {
   const roster = robots.filter((robot) => robot.team === team);
-  let damage = 0;
   let kills = 0;
   let livingHp = 0;
   for (const robot of roster) {
-    damage += robot.damageDealt;
     kills += robot.kills;
-    if (robot.isAlive) livingHp += Math.max(0, robot.hp);
+    if (isLivingGroundCompetitor(
+      robot.robotId, Boolean(robot.hasParticipated), robot.isOnline,
+      robot.isAlive && !robot.isRedCardEjected && robot.hp > 0,
+    )) livingHp += robot.hp;
   }
-  return { roster, damage, kills, livingHp };
+  return { roster, kills, livingHp };
 }
 
-/** Presentation totals only. The referee snapshot supplies the winner and the result reason. */
-export function settlementStats(
-  snapshot: SettlementSnapshot,
-  lastLiveAmmo: ReadonlyMap<number, number>,
-) {
+/** Team damage includes penalties and damage without a credited robot. */
+export function settlementStats(snapshot: MatchSnapshot) {
   const red = summarizeTeam(snapshot.robots, 'red');
   const blue = summarizeTeam(snapshot.robots, 'blue');
   const rows: ComparisonRow[] = [];
@@ -91,12 +56,12 @@ export function settlementStats(
   if (snapshot.arenaId === 'rmul2027_1v1') {
     rows.push({
       metric: 'shotsFired',
-      red: teamShotsFired(snapshot.redAmmoFired ?? snapshot.redShotsFired, red.roster, lastLiveAmmo),
-      blue: teamShotsFired(snapshot.blueAmmoFired ?? snapshot.blueShotsFired, blue.roster, lastLiveAmmo),
+      red: snapshot.redAmmoFired,
+      blue: snapshot.blueAmmoFired,
     });
   }
   rows.push(
-    { metric: 'damage', red: red.damage, blue: blue.damage },
+    { metric: 'damage', red: snapshot.redDamageDealt, blue: snapshot.blueDamageDealt },
     { metric: 'kills', red: red.kills, blue: blue.kills },
     { metric: 'robotHp', red: red.livingHp, blue: blue.livingHp },
   );

@@ -38,7 +38,7 @@ import { SessionSignal } from './session/SessionSignal';
 import { SessionVehicles } from './session/SessionVehicles';
 import { SessionView } from './session/SessionView';
 import {
-  assembleRenderFrameState, assembleWebMatchSnapshot, type LocalChassisEnergyTelemetry, type WebMatchSnapshot,
+  assembleRenderFrameState, assembleWebMatchSnapshot, EMPTY_DIRECT_INPUT, type LocalChassisEnergyTelemetry, type WebMatchSnapshot,
 } from './sessionFrameAssembler';
 import type { RobotParameters } from './types';
 
@@ -335,8 +335,13 @@ export class WebLocalSession implements ISimulationSession {
     this.physics.setExternalLocalPose(null, this.drive.isMcu);
     this.frames.refreshMatch();
   }
+  private gateInput(input: DirectControlInput): DirectControlInput {
+    if (!this.drive.countdown || this.roster.isSpectator || (input.cameraMode !== 1 && input.cameraMode !== 2)) return input;
+    this.view.discardInput();
+    return { ...EMPTY_DIRECT_INPUT, cameraMode: input.cameraMode };
+  }
   pushInput(input: DirectControlInput, sink?: ControlInputSink): void {
-    if (!this.authority.blocked) this.view.push(input, this.drive.current, sink);
+    if (!this.authority.blocked) this.view.push(this.gateInput(input), this.drive.current, sink);
   }
   setMcuCustomUiGraphics(graphics: readonly SightGraphicPrimitive[]): void {
     if (this.roster.referee.setCustomUiGraphics(graphics)) this.frames.invalidateMatch();
@@ -375,7 +380,7 @@ export class WebLocalSession implements ISimulationSession {
     this.tripped.emit(id);
   }
   applyMcuDischargedShot(id: number, origin: Vec3Tuple, velocity: Vec3Tuple, speed = lengthVec3(velocity)) {
-    if (this.authority.blocked) return null;
+    if (this.authority.blocked || this.drive.countdown) return null;
     const shot = this.combat.rounds.discharge(this.roster.referee, id, origin, velocity, speed, this.roster.launcher(id));
     if (shot) this.frames.publish(this.worldMs);
     return shot;
@@ -396,9 +401,10 @@ export class WebLocalSession implements ISimulationSession {
     this.frames.invalidateRender();
     return shot;
   }
-  applyRemoteArmorHit(params: RemoteHit): void {
-    this.combat.rounds.applyRemoteHit(this.roster.referee, params);
+  applyRemoteArmorHit(params: RemoteHit): boolean {
+    if (!this.combat.rounds.applyRemoteHit(this.roster.referee, params)) return false;
     this.invalidateRemoteCombat();
+    return true;
   }
 
   applyRemoteMatchReset(sequence: number) { this.match.applyRemoteReset(sequence); }
@@ -414,7 +420,7 @@ export class WebLocalSession implements ISimulationSession {
   /** Only local drive uses the isolated clock. Pausing the match keeps camera navigation responsive. */
   stepFrame(realDtSec: number, options?: StepFrameOptions): void {
     if (this.authority.blocked || this.vehicles.disposed || realDtSec <= 0 || !Number.isFinite(realDtSec)) return;
-    const input = this.view.consume();
+    const input = this.gateInput(this.view.consume());
     const { referee, localRobotId } = this.roster;
     const stage = referee.currentStage;
     if (stage === MATCH_STAGE.Paused) {

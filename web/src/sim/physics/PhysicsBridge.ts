@@ -181,13 +181,15 @@ export class PhysicsBridge {
     cutSeconds = 0,
     drivePowered?: boolean,
     gimbalPowered?: boolean,
+    refereeDead?: boolean,
   ): void {
     const safeLimitW = Number.isFinite(limitW) ? Math.max(1, limitW) : 80;
     const safeCutSec = Number.isFinite(cutSeconds) ? Math.max(0, cutSeconds) : 0;
-    this.fallback.setChassisPowerLimit(robotId, safeLimitW, safeCutSec, drivePowered, gimbalPowered);
+    this.fallback.setChassisPowerLimit(robotId, safeLimitW, safeCutSec, drivePowered, gimbalPowered, refereeDead);
     if (robotId === this.localRobotId || this.localRobotId === 0) {
       this.drive.limitW = safeLimitW;
       this.drive.externalCutSeconds = safeCutSec;
+      if (refereeDead !== undefined) this.drive.refereeDead = refereeDead;
       if (drivePowered !== undefined) {
         this.drive.drivePowered = drivePowered;
       }

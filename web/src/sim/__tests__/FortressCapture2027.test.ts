@@ -21,6 +21,7 @@ import { evaluateFortressBanner } from '@/ui/hud/overlays/UnderGoldCaptureBanner
 const RED_FORTRESS_3D = { x: RMUC_7V7_STRUCTURES.redFortress.x, y: RMUC_7V7_STRUCTURES.redFortress.y, z: 0.149 };
 const BLUE_FORTRESS_3D = { x: RMUC_7V7_STRUCTURES.blueFortress.x, y: RMUC_7V7_STRUCTURES.blueFortress.y, z: 0.149 };
 const NEUTRAL_FIELD_3D = { x: 0, y: 0, z: 0 };
+const BLUE_OUTPOST_3D = { x: -3.1, y: -3.86, z: 0.35 };
 
 function getRobot(ref: RefereeEngine2027, id: number) {
   const r = ref.getSnapshot().robots.find((u) => u.robotId === id);
@@ -64,12 +65,13 @@ describe('RMUC 2027 7V7 Enemy Fortress Capture After Outpost Destroyed (Rulebook
     expect(r3.buffs).toHaveLength(0);
     expect(evaluateFortressBanner(ref.getSnapshot(), 3)).toBeNull();
 
-    // 2. Destroy Blue Outpost at t=10s & wait 5s for Red full control (t=15s < 180s):
+    // 2. Destroy Blue Outpost at t=10s and have Red 4 capture it for 5s.
     //    Blue Base loses invulnerability immediately, Blue Outpost rebuilds at 500 HP owned by Red,
     //    BUT Enemy Fortress stays locked until 3:00 elapsed (clock 4:00) per RMUC 2027 §5.6.4.9!
     ref.applyOutpostDamage('blue', 1000, 3);
     expect(ref.getSnapshot().blueOutpostHp).toBe(0);
     expect(ref.isBaseInvulnerable('blue')).toBe(false);
+    ref.updateField(new Map([[3, BLUE_FORTRESS_3D], [4, BLUE_OUTPOST_3D]]));
     ref.advance(5.0);
     expect(ref.getOutpostOwner('blue')).toBe('red');
     expect(ref.getSnapshot().blueOutpostHp).toBe(500);
@@ -103,7 +105,8 @@ describe('RMUC 2027 7V7 Enemy Fortress Capture After Outpost Destroyed (Rulebook
     const blueBaseSectorAfter = ref.getSnapshot().territories.find(
       (t) => t.team === 'blue' && t.kind === RefereeTerritoryKind.Base,
     )!;
-    expect(blueBaseSectorAfter.redActive).toBe(true);
+    expect(blueBaseSectorAfter.redActive).toBe(false);
+    expect(blueBaseSectorAfter.captureProgressSeconds).toBe(0);
   });
 
   it('runs the full live Match flow after 180s: destroy Outpost -> 5s flip -> 10s Fortress capture -> 3s leave/death hold -> Base Armor opens + banner + battle log', () => {
@@ -117,8 +120,9 @@ describe('RMUC 2027 7V7 Enemy Fortress Capture After Outpost Destroyed (Rulebook
     expect(getRobot(ref, 3).captureSeconds).toBe(0);
     expect(evaluateFortressBanner(ref.getSnapshot(), 3)).toBeNull();
 
-    // Shoot & destroy Blue Outpost -> enters 5s temporary control (temporaryOwner = 'blue')
+    // The original owner has temporary control until Red 4 occupies the post for 5s.
     ref.applyOutpostDamage('blue', 1000, 3);
+    ref.updateField(new Map([[3, BLUE_FORTRESS_3D], [4, BLUE_OUTPOST_3D]]));
     ref.advance(2.0);
     expect(getRobot(ref, 3).captureSeconds).toBe(0); // still Blue temporary control until 5s
 
@@ -140,20 +144,28 @@ describe('RMUC 2027 7V7 Enemy Fortress Capture After Outpost Destroyed (Rulebook
     expect(activeBanner?.value).toBeCloseTo(4.0, 1);
     expect(activeBanner?.text).toBe('堡垒占领中 4.0s / 10s');
 
-    // Red 3 leaves Blue Fortress for 1.5s -> amber 3s retention countdown (progress frozen at 4.0s)
+    // The 2s activation grace keeps accumulating progress before the 3s hold starts.
     ref.updateField(new Map([[3, NEUTRAL_FIELD_3D]]));
+    ref.advance(1.99);
+    expect(getRobot(ref, 3).rfidMask1).toBe(0);
+    expect(getRobot(ref, 3).captureSeconds).toBeCloseTo(5.99, 5);
+    expect(getRobot(ref, 3).captureHoldSeconds).toBe(3);
+    expect(evaluateFortressBanner(ref.getSnapshot(), 3, 0)?.mode).toBe('capture');
+    ref.advance(0.01);
+    expect(getRobot(ref, 3).captureSeconds).toBeCloseTo(6, 5);
+    expect(getRobot(ref, 3).buffs.some(b => b.kind === RefereeBuffKind.Vulnerability)).toBe(false);
     ref.advance(1.5);
     snap = ref.getSnapshot();
     r3 = getRobot(ref, 3);
-    expect(r3.captureSeconds).toBeCloseTo(4.0, 2);
+    expect(r3.captureSeconds).toBeCloseTo(6.0, 2);
     expect(r3.captureHoldSeconds).toBeCloseTo(1.5, 2);
     const holdBanner = evaluateFortressBanner(snap, 3, 0);
     expect(holdBanner?.mode).toBe('hold');
     expect(holdBanner?.value).toBeCloseTo(1.5, 1);
-    expect(holdBanner?.text).toContain('堡垒进度保留 4.0s / 10s');
+    expect(holdBanner?.text).toContain('堡垒进度保留 6.0s / 10s');
 
-    // Red 3 re-enters before 3s hold expires -> resumes from 4.0s up to 7.0s
-    for (let i = 0; i < 30; i++) {
+    // Red 3 re-enters before 3s hold expires and resumes from 6.0s.
+    for (let i = 0; i < 10; i++) {
       ref.updateField(new Map([[3, BLUE_FORTRESS_3D]]));
       ref.advance(0.1);
     }
@@ -184,6 +196,8 @@ describe('RMUC 2027 7V7 Enemy Fortress Capture After Outpost Destroyed (Rulebook
     }
     expect(getRobot(ref, 3).captureSeconds).toBe(0);
     expect((ref.openBaseBitmask & 2) !== 0).toBe(true);
+    const blueBase = ref.getSnapshot().territories.find(t => t.team === 'blue' && t.kind === RefereeTerritoryKind.Base);
+    expect(blueBase).toMatchObject({ redActive: false, captureProgressSeconds: 0 });
     expect(ref.isOutpostRotationStopped('red')).toBe(true);
     // After Base Armor opens, Vulnerability buff and captureSeconds are cleared
     const r4 = getRobot(ref, 4);
@@ -219,7 +233,9 @@ describe('RMUC 2027 7V7 Enemy Fortress Capture After Outpost Destroyed (Rulebook
       host.applyRefereeCommand('set-match-time', undefined, 240);
       host.applyRefereeCommand('set-blue-outpost-hp', undefined, 0);
 
-      // Move Red 3 onto Blue Fortress exact 3D plateau coordinates
+      // One remote teammate takes the outpost while Red 3 waits on the fortress.
+      host.setRemotePlayerOnline(4, true, 'wheel_leg');
+      host.getPhysicsBridge().placeRobotAtSpawn(4, { position: BLUE_OUTPOST_3D, yawRad: Math.PI });
       host.getPhysicsBridge().placeRobotAtSpawn(3, {
         position: BLUE_FORTRESS_3D,
         yawRad: Math.PI,
@@ -286,8 +302,8 @@ describe('RMUC 2027 7V7 Enemy Fortress Capture After Outpost Destroyed (Rulebook
         armorId: 3,
         targetType: 0,
         impactSpeedMps: 24,
-        hitPosXMm: 0,
-        hitPosYMm: 0,
+        hitPosXMm: 55,
+        hitPosYMm: 48,
         ammoType: '17mm',
       });
       expect(host.getLatestMatchSnapshot().blueBaseHp).toBe(baseHpBefore - 20);

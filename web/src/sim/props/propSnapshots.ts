@@ -1,7 +1,7 @@
 import type { CoreLightColors, RenderPropState } from '@/contracts';
 import type { RefereeEngine2027, RuneSideState } from '../referee/RefereeEngine2027';
 import { RuneStage } from '../referee/RuleSet2027';
-import { displayedOutpostOwner } from './buildingProps';
+import { displayedOutpostMotion, displayedOutpostOwner } from './buildingProps';
 import type { CoreSideState } from './coreMotion';
 import { teamIdx } from './propOverrides';
 import type { PropState } from './propState';
@@ -86,7 +86,7 @@ function projectRunes(
 export function buildRenderPropState(
   { buildings, core, energy, overrides }: PropState,
   matchSnap: PropMatchState,
-  referee: Pick<RefereeEngine2027, 'getRuneSides' | 'getOutpostOwner'>,
+  referee: Pick<RefereeEngine2027, 'getRuneSides' | 'getOutpostOwner' | 'getRuneMotion' | 'isInMatch'>,
 ): RenderPropState {
   const { base, outpost, station } = buildings;
   const { arms } = core;
@@ -100,6 +100,8 @@ export function buildRenderPropState(
   const refBlueOwner = referee.getOutpostOwner('blue');
   const redOwner = displayedOutpostOwner(buildings, overrides, 0, refRedOwner, matchSnap.redOutpostRebuilds);
   const blueOwner = displayedOutpostOwner(buildings, overrides, 1, refBlueOwner, matchSnap.blueOutpostRebuilds);
+  const redMotion = displayedOutpostMotion(buildings, overrides, matchSnap, referee, 0);
+  const blueMotion = displayedOutpostMotion(buildings, overrides, matchSnap, referee, 1);
 
   return {
     redBaseOpening: base[0].opening,
@@ -108,12 +110,12 @@ export function buildRenderPropState(
     blueBaseHp: blueHpBase,
     redBaseCrownOffsetMm: base[0].offsetMm,
     blueBaseCrownOffsetMm: base[1].offsetMm,
-    redOutpostAngleRad: outpost[0].angleRad,
-    blueOutpostAngleRad: outpost[1].angleRad,
-    redOutpostAngularSpeedRadS: outpost[0].speedRadS * outpost[0].normalizedSpeed,
-    blueOutpostAngularSpeedRadS: outpost[1].speedRadS * outpost[1].normalizedSpeed,
-    redOutpostSpinning: outpost[0].spinning,
-    blueOutpostSpinning: outpost[1].spinning,
+    redOutpostAngleRad: redMotion.angleRad,
+    blueOutpostAngleRad: blueMotion.angleRad,
+    redOutpostAngularSpeedRadS: redMotion.speedRadS * redMotion.normalizedSpeed,
+    blueOutpostAngularSpeedRadS: blueMotion.speedRadS * blueMotion.normalizedSpeed,
+    redOutpostSpinning: redMotion.spinning,
+    blueOutpostSpinning: blueMotion.spinning,
     redOutpostHp: redHpOutpost,
     blueOutpostHp: blueHpOutpost,
     redOutpostOwner: redOwner,
@@ -212,14 +214,19 @@ export function buildPropUiSnapshot(
 ): ArenaPropUiSnapshot {
   const buildOutpostSide = (s: 0 | 1) => {
     const o = outpost[s];
-    const spinDir: ArenaPropSpinDir = !o.spinning ? 'stop' : o.reverse ? 'ccw' : 'cw';
+    const spinning = s === 0 ? render.redOutpostSpinning : render.blueOutpostSpinning;
+    const angularSpeedRadS = (s === 0 ? render.redOutpostAngularSpeedRadS : render.blueOutpostAngularSpeedRadS)
+      ?? o.speedRadS * o.normalizedSpeed;
+    // At the first instant of the ramp the commanded direction is already known.
+    const reverse = angularSpeedRadS < 0 || Object.is(angularSpeedRadS, -0);
+    const spinDir: ArenaPropSpinDir = !spinning ? 'stop' : reverse ? 'ccw' : 'cw';
     return {
       hp: s === 0 ? render.redOutpostHp : render.blueOutpostHp,
       owner: s === 0 ? render.redOutpostOwner : render.blueOutpostOwner,
       spinDir,
       speedRadS: o.speedRadS,
-      angleRad: o.angleRad,
-      angularSpeedRadS: o.speedRadS * o.normalizedSpeed,
+      angleRad: s === 0 ? render.redOutpostAngleRad : render.blueOutpostAngleRad,
+      angularSpeedRadS,
     };
   };
 

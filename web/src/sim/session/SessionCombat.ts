@@ -39,7 +39,7 @@ interface AimingRobot {
 
 /** One frame of local auto-aim, trigger handling, ballistic stepping and damage adjudication. */
 export class SessionCombat {
-  readonly rounds = new SessionProjectiles();
+  readonly rounds: SessionProjectiles;
   private readonly aimer = new WebSimpleAutoAim();
   private readonly trigger = new DirectTrigger();
   private toggled = false;
@@ -54,8 +54,9 @@ export class SessionCombat {
     private readonly props: ArenaPropController,
     private readonly authority: SessionAuthority,
     private readonly rng: () => number,
-    private readonly onHit: (hit: ArmorHitEvent0x0206) => void,
+    onHit: (hit: ArmorHitEvent0x0206) => void,
   ) {
+    this.rounds = new SessionProjectiles(onHit);
     this.rounds.engine.configureArena(roster.arenaId);
     this.aimer.setConfiguredFovDeg(drive.parameters.autoAimFovDeg);
     this.lastTelemetry = createIdleAutoAimTelemetry(drive.parameters.autoAimFovDeg);
@@ -191,7 +192,7 @@ export class SessionCombat {
     const rails = resolveRobotPowerRails(robot, {
       arenaId, stage: referee.currentStage, pausedFromStage: referee.pausedFromStage,
     });
-    const clear = canDrive && !((robot?.screenBlockSeconds ?? 0) > 0);
+    const clear = canDrive && !this.drive.countdown && !((robot?.screenBlockSeconds ?? 0) > 0);
     const aiming = clear && rails.gimbalPowerOn && this.drive.parameters.autoAimMode !== 'off' &&
       Boolean(state && output.mounts) && (input.fireSecondary || this.toggled);
     const targets = this.collectTargets(aiming);
@@ -206,16 +207,16 @@ export class SessionCombat {
     const ammo = resolveWeaponAmmoType(localRobotId, manifest);
     const powered = clear && rails.shooterPowerOn;
     const wantsFire = this.trigger.sample(tick.localRobotDtSec, {
-      primary: canDrive && input.firePrimary, aiming, powered, semiAuto: isSemiAutoLauncher(ammo),
+      primary: clear && input.firePrimary, aiming, powered, semiAuto: isSemiAutoLauncher(ammo),
     });
     const permitted = !aiming || (this.lastTelemetry.locked && this.solution?.firePermitted);
 
-    // Existing rounds advance first. The new direct shot is sampled at frame end and has age zero.
+    // An earlier contact can disable the launcher before the frame-end shot is requested.
     const hits = this.rounds.engine.step(tick.worldDtSec, targets, computeBallisticsWorldBounds(arenaId));
+    this.rounds.applyHits(hits, referee, this.authority.blocked);
     if (powered && !this.authority.blocked && wantsFire && state && output.mounts && this.trigger.ready && permitted) {
       this.launch(output.mounts, ammo, aiming, lit, tick.worldClockSec);
     }
-    this.rounds.applyHits(hits, referee, this.authority.blocked, this.onHit);
     return output;
   }
 }

@@ -2,8 +2,11 @@ import type { ArenaId, MatchSnapshot, MatchStage, SightGraphicPrimitive, Vec3Tup
 import { sameSightGraphics } from '@/contracts';
 import type { MatchTickMsg, TerrainSyncState } from '@/net/ProtoCodec';
 import type { ChassisPriority, RuneMotionState, WeaponPriority } from '../types';
+import { changeArmorArea } from './refereeAdaptiveArmor';
 import { captureTerrain } from './refereeTerrainSync';
-import { INFANTRY_17MM_RAW_DAMAGE, RefereeTerritoryKind } from './RuleSet2027';
+import { setShooterTelemetryState } from './refereeHeavyLauncher';
+import { executeSentryCommandState } from './refereeSentry';
+import { RefereeTerritoryKind } from './RuleSet2027';
 import {
   getLogisticsLambdaForTeam,
   isBaseInvulnerableState,
@@ -74,27 +77,19 @@ import {
   setPerformanceState,
   setRobotChassisTelemetryState,
   setRobotOnlineState,
+  setRobotProfileState,
 } from './refereeRobotControls';
 import { hydrateMatchFields } from './refereeMatchSync';
 import { hydrateRobots } from './refereeRobotSync';
 import { applyRuneCorrection, hydrateRune, type RuneCorrection } from './refereeRuneSync';
 
 export interface RefereeEngineOptions {
-  /**
-   * When true, all roster robots initialize offline (`isOnline = false`, `participated = false`)
-   * until a real player logs in or Host/Admin force-activates them.
-   * Defaults to `false` so standalone rule-math unit tests remain backward-compatible.
-   */
+  /** In sessions, only real players and host-activated seats participate. */
   defaultRobotsOffline?: boolean;
-  /** Optional initial monotonic resetSequence preserved across arena switches. */
   initialResetSequence?: number;
 }
 
-/**
- * 1:1 TypeScript implementation of the 2027 RoboMaster Official Referee State Machine.
- * Orchestrates match lifecycle, precision Host/Admin referee commands, and delegates
- * domain rules to dedicated submodules inside `sim/referee/`.
- */
+/** Authoritative match state. Domain modules receive explicit state and typed inputs. */
 export class RefereeEngine2027 {
   private readonly state: RefereeRuntimeState;
   private readonly defaultRobotsOffline: boolean;
@@ -128,6 +123,7 @@ export class RefereeEngine2027 {
   get arenaId(): ArenaId { return this.state.rules.arenaId; }
   get currentStage(): MatchStage { return this.state.stage; }
   get pausedFromStage(): MatchStage { return this.state.pausedFrom; }
+  get sequence(): number { return this.state.sequence; }
   get eventSequence(): number { return this.state.eventSequence; }
   get heatAccumulator(): number { return this.state.heatAccumulator; }
   get openBaseBitmask(): number { return this.state.openBaseMask; }
@@ -161,9 +157,7 @@ export class RefereeEngine2027 {
       r.weaknessRemaining <= 0
     );
   }
-  getMatchTotalSeconds(): number {
-    return this.state.rules.matchSeconds;
-  }
+  getMatchTotalSeconds(): number { return this.state.rules.matchSeconds; }
 
   getTeamInternalStats(team: 'red' | 'blue') {
     return buildTeamStats(this.state, team);
@@ -176,11 +170,7 @@ export class RefereeEngine2027 {
     }
   }
 
-  /**
-   * Hydrates full internal referee state losslessly from an authoritative `MatchTickMsg`.
-   * Ensures multiplayer Guests maintain exact live referee state AND Host Migration
-   * continues an active match seamlessly with zero reset to `NotStarted / 0:00`.
-   */
+  /** Recover the match from an authoritative room tick or handover checkpoint. */
   hydrateFromMatchTick(
     tick: MatchTickMsg,
     options?: { preserveOnlineRobotId?: number; smoothRune?: boolean },
@@ -214,8 +204,7 @@ export class RefereeEngine2027 {
   }
 
   setRobotProfile(robotId: number, profileId: string): void {
-    const robot = this.state.robots.get(robotId);
-    if (robot) robot.profileId = profileId;
+    setRobotProfileState(this.state, robotId, profileId);
   }
 
   setRobotOnline(
@@ -226,11 +215,19 @@ export class RefereeEngine2027 {
     setRobotOnlineState(this.state, robotId, online, options);
   }
 
-  setRobotChassisTelemetry(
-    robotId: number,
-    measuredPowerWatts: number,
-    superCapEnergyRatio: number,
-  ): void {
+  requestArmorArea(team: 'red' | 'blue', sequence: number, center?: { x: number; y: number }): boolean {
+    return changeArmorArea(this.state, team, sequence, center);
+  }
+
+  setShooterTelemetry(robotId: number, online: boolean, packetLossRatio = 0): void {
+    setShooterTelemetryState(this.state, robotId, online, packetLossRatio);
+  }
+
+  executeSentryCommand(robotId: number, command: number): boolean {
+    return executeSentryCommandState(this.state, robotId, command);
+  }
+
+  setRobotChassisTelemetry(robotId: number, measuredPowerWatts: number, superCapEnergyRatio: number): void {
     setRobotChassisTelemetryState(this.state, robotId, measuredPowerWatts, superCapEnergyRatio);
   }
 
@@ -322,14 +319,23 @@ export class RefereeEngine2027 {
     return tryFireState(this.state, robotId, muzzleSpeedMps, options);
   }
 
-  applyRobotDamage(attackerId: number, victimId: number, rawDamage = INFANTRY_17MM_RAW_DAMAGE): number {
-    return applyRobotDamageState(this.state, attackerId, victimId, rawDamage);
+  applyRobotDamage(
+    attackerId: number, victimId: number, rawDamage?: number,
+    ammoType?: '17mm' | '42mm', xMm?: number, yMm?: number,
+  ): number {
+    return applyRobotDamageState(this.state, attackerId, victimId, rawDamage, ammoType, xMm, yMm);
   }
-  applyBaseDamage(defender: 'red' | 'blue', rawDamage: number, attackerId?: number): number {
-    return applyBaseDamageState(this.state, defender, rawDamage, attackerId);
+  applyBaseDamage(
+    defender: 'red' | 'blue', rawDamage: number, attackerId?: number,
+    ammoType?: '17mm' | '42mm', xMm?: number, yMm?: number,
+  ): number {
+    return applyBaseDamageState(this.state, defender, rawDamage, attackerId, ammoType, xMm, yMm);
   }
-  applyOutpostDamage(defender: 'red' | 'blue', rawDamage: number, attackerId?: number): number {
-    return applyOutpostDamageState(this.state, defender, rawDamage, attackerId);
+  applyOutpostDamage(
+    defender: 'red' | 'blue', rawDamage: number, attackerId?: number,
+    ammoType?: '17mm' | '42mm', xMm?: number, yMm?: number,
+  ): number {
+    return applyOutpostDamageState(this.state, defender, rawDamage, attackerId, ammoType, xMm, yMm);
   }
 
   buyAmmo(
@@ -481,10 +487,9 @@ export {
   CUSTOM_POWER_LIMIT_MAX_W, CUSTOM_POWER_LIMIT_MIN_W,
 } from './refereeRobotControls';
 export { computeRuneRing } from './refereePowerRune';
-export { HERO_42MM_RAW_DAMAGE, getExperienceThreshold2027 } from './RuleSet2027';
+export { HERO_42MM_RAW_DAMAGE, INFANTRY_17MM_RAW_DAMAGE, getExperienceThreshold2027 } from './RuleSet2027';
 export {
   MATCH_STAGE,
-  INFANTRY_17MM_RAW_DAMAGE,
   type RefereeActionResult,
   type RefereeBuffState,
   type RefereeEvent,

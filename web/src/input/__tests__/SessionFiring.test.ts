@@ -215,6 +215,10 @@ describe('Heavy 42mm Semi-Auto Single-Shot Gate vs 17mm Full-Auto', () => {
     await session.startArena('lab_flat', 'default_studio', 'wheel_leg', 1, 1);
     session.setRemotePlayerOnline(103, true, 'wheel_leg');
 
+    // Keep the target alive after the first 200 HP shell so the second press tests the trigger gate.
+    session.sendRefereeCommand('set-max-hp', 103, 500);
+    session.sendRefereeCommand('set-hp', 103, 500);
+
     // Place Blue #103 slightly off-axis in front of Red #1 so auto-aim must slew before converging
     const fb = session.getPhysicsBridge().getFallbackWorld();
     const selfState = session.getPhysicsBridge().getRobotState(1)!;

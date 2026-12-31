@@ -4,7 +4,8 @@
 
 - `propTypes.ts` 定义分设备命令、面板快照和裁判血量回写。外部沿用控制器的公共导出。
 - `propState.ts` 与 `propOverrides.ts` 管理新局初始化、单设备复位和手动控制位。重置道具保留会话修订号。
-- `buildingProps.ts` 处理基地花瓣、飞镖闸门、前哨转动及裁判同步。血量预览 1.5 秒后失效。手动停转立即制动，裁判停转平滑减速。
+- `buildingProps.ts` 处理基地花瓣、飞镖闸门、前哨转动及裁判同步。血量预览 1.5 秒后失效，手动停转立即制动。
+- `outpostMotion.ts` 由比赛时钟和首次停转时刻计算双方同向的加速、匀速与回正轨迹，物理、渲染及面板共用。见[停转与主机移交测试](__tests__/outpostMotion.test.ts)。
 - `energyProps.ts` 控制共轴双面灯组与分步演示。实战接管时清空演示灯，角度跟随裁判。
 - `coreProps.ts` 管理演示步骤与手动覆写。`corePlanner.ts` 采样姿态并校验单臂和双臂轨迹，`coreMotion.ts` 与演示共用关节积分和 [IK](../coreIk.ts)。
 - `propPatch.ts` 只翻译提供的字段。`propProtocol.ts` 编解码 `PropPoseStateMsg`，按顺序还原复合编辑。

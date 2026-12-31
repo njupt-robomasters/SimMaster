@@ -333,13 +333,9 @@ describe('HUD-EXEMPT-FIX-B + D6/D7/D10/D11/D12 Parity Tests', () => {
     expect(redCardHtml).toContain('严重违反规则规定；被处以红牌警告，不可复活');
     expect(redCardHtml).not.toContain('data-penalty-headline');
 
-    // 1V1 Settlement MUST NOT read ammoReserve (999) when shotsFired/ammoFired is provided
-    const red1v1 = Object.assign(makeRobot({ robotId: 3, team: 'red', ammoReserve: 999, ammoRemaining: 0 }), {
-      shotsFired: 47,
-    });
-    const blue1v1 = Object.assign(makeRobot({ robotId: 103, team: 'blue', ammoReserve: 888, ammoRemaining: 0 }), {
-      ammoFired: 29,
-    });
+    // 1V1 shot totals are authoritative team counters, independent of either magazine.
+    const red1v1 = makeRobot({ robotId: 3, team: 'red', ammoReserve: 999, ammoRemaining: 0 });
+    const blue1v1 = makeRobot({ robotId: 103, team: 'blue', ammoReserve: 888, ammoRemaining: 0 });
     const settle1v1Html = renderToStaticMarkup(
       React.createElement(SettlementOverlay, {
         snapshot: makeSnapshot({
@@ -348,6 +344,8 @@ describe('HUD-EXEMPT-FIX-B + D6/D7/D10/D11/D12 Parity Tests', () => {
           winnerTeam: 1,
           winReasonCode: 10,
           robots: [red1v1, blue1v1],
+          redAmmoFired: 47,
+          blueAmmoFired: 29,
         }),
         viewerTeam: 'red',
         stageOverride: 2,

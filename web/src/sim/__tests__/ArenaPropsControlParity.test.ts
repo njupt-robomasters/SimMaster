@@ -285,10 +285,15 @@ describe('Arena Props 1:1 Native Parity — Locate Camera & All 5 Interactive Pr
     session.applyRefereeCommand('skip-to-match');
     session.applyPropCommand({ type: 'setOutpostHp', team: 'red', hp: 0, commit: true });
     expect(session.getLatestRenderFrame().props.redOutpostHp).toBe(0);
-    // Advance >5s with no Red defender in Red Outpost territory -> official 2027 rebuild flips owner to Blue at 500 HP
+    // V1.1.0 Table 5-22 requires a challenger. An empty post stays destroyed.
     for (let i = 0; i < 60; i++) {
       session.stepFrame(0.1);
     }
+    expect(session.getLatestRenderFrame().props.redOutpostHp).toBe(0);
+    expect(session.getLatestRenderFrame().props.redOutpostOwner).toBe('red');
+    session.setRemotePlayerOnline(103, true, 'wheel_leg');
+    session.getPhysicsBridge().placeRobotAtSpawn(103, { position: { x: 3.1, y: 3.86, z: 0.35 }, yawRad: 0 });
+    for (let i = 0; i < 52; i++) session.stepFrame(0.1);
     expect(session.getLatestRenderFrame().props.redOutpostOwner).toBe('blue');
     expect(session.getLatestRenderFrame().props.redOutpostHp).toBe(500);
 

@@ -2,74 +2,26 @@ import { RefereeBuffKind } from './RuleSet2027';
 import {
   canActivateRobot,
   effectiveCoolingRate,
-  emitRefereeEvent,
   getTeamState,
   isRobotAlive,
   MATCH_STAGE,
   teamIndex,
   type RefereeRuntimeState,
 } from './refereeInternalTypes';
-import { onRobotDeathState } from './refereeRespawn';
+import { beginRespawnState, onRobotDeathState } from './refereeRespawn';
+import { recordRobotDamageSource } from './refereeDamageAccounting';
+import { advanceHeavyShield } from './refereeHeavyLauncher';
 import { advanceDeliveries, updateHealingRate } from './refereeSupply';
 import {
   isFortressShieldBuff,
   releaseFortressState,
 } from './refereeTerritoriesAndFortress';
 
-function awardAtRemaining(
-  state: RefereeRuntimeState,
-  prev: number,
-  rem: number,
-  threshold: number,
-  amount: number,
-): void {
-  if (prev > threshold + 1e-8 && rem <= threshold + 1e-8) {
-    state.red.gold += amount;
-    state.blue.gold += amount;
-    emitRefereeEvent(state, 'periodic_gold', `获得 ${amount} 金币`, 'info', 0);
-  }
-}
-
-export function advancePeriodicGoldState(
-  state: RefereeRuntimeState,
-  prevRemaining: number,
-  remaining: number,
-): void {
-  if (state.rules.arenaId === 'rmul2027_3v3') {
-    awardAtRemaining(state, prevRemaining, remaining, 239, 200);
-    awardAtRemaining(state, prevRemaining, remaining, 179, 200);
-    awardAtRemaining(state, prevRemaining, remaining, 119, 300);
-    awardAtRemaining(state, prevRemaining, remaining, 59, 300);
-  } else if (state.rules.arenaId === 'rmuc2027_7v7') {
-    for (const threshold of [359, 299, 239, 179, 119]) {
-      awardAtRemaining(state, prevRemaining, remaining, threshold, 100);
-    }
-    awardAtRemaining(state, prevRemaining, remaining, 59, 300);
-  }
-}
-
-export function awardDisadvantageCompensationState(state: RefereeRuntimeState): void {
-  if (state.rules.arenaId !== 'rmul2027_3v3') return;
-  const diff = Math.abs(state.red.control - state.blue.control);
-  const thresholds = diff >= 400 ? 2 : diff >= 200 ? 1 : 0;
-  const trailing = state.red.control < state.blue.control ? state.red : state.blue;
-  while (trailing.compensationSteps < thresholds) {
-    const deficit = trailing.compensationSteps === 0 ? 200 : 400;
-    trailing.gold += 200;
-    trailing.compensationSteps++;
-    emitRefereeEvent(
-      state,
-      'comeback_bonus',
-      `${trailing.team === 'red' ? '红方' : '蓝方'}胜利点落后 ${deficit} ，获得 200 金币`,
-      'info',
-      trailing.team === 'red' ? 1 : 2,
-    );
-  }
-}
-
 /** Advances per-robot cooldowns, card screen-block, offline decay, buff healing, 6s remote deliveries, and respawn timers. */
 export function advanceRobotTimersState(state: RefereeRuntimeState, dt: number): void {
   for (const robot of state.robots.values()) {
+    const aliveAtStart = isRobotAlive(robot);
+    if (state.stage === MATCH_STAGE.InProgress) advanceHeavyShield(robot, dt);
     if (robot.chassisCutSeconds > 0) {
       robot.chassisCutSeconds = Math.max(0, robot.chassisCutSeconds - dt);
       if (robot.chassisCutSeconds < 1e-8) robot.chassisCutSeconds = 0;
@@ -125,7 +77,19 @@ export function advanceRobotTimersState(state: RefereeRuntimeState, dt: number):
       const offlineDmg = Math.floor(robot.offlineDamageAccumulator + 1e-8);
       if (offlineDmg > 0) {
         robot.offlineDamageAccumulator -= offlineDmg;
-        robot.hp = Math.max(0, robot.hp - offlineDmg);
+        const damage = Math.min(robot.hp, offlineDmg);
+        robot.hp -= damage;
+        recordRobotDamageSource(state, robot, 'offline', damage);
+        if (!isRobotAlive(robot)) onRobotDeathState(state, robot, null);
+      }
+    } else if (state.stage === MATCH_STAGE.InProgress && robot.isOnline && isRobotAlive(robot) &&
+        robot.offlineModules > 0) {
+      robot.moduleTimer += dt;
+      if (robot.moduleTimer >= 0.5 - 1e-8) {
+        robot.moduleTimer = Math.max(0, robot.moduleTimer - 0.5);
+        const damage = Math.min(robot.hp, 4 * robot.offlineModules);
+        robot.hp -= damage;
+        recordRobotDamageSource(state, robot, 'moduleOffline', damage);
         if (!isRobotAlive(robot)) onRobotDeathState(state, robot, null);
       }
     }
@@ -154,8 +118,7 @@ export function advanceRobotTimersState(state: RefereeRuntimeState, dt: number):
     updateHealingRate(state, robot);
     if (canActivateRobot(robot) && healing > 0 && robot.hp < robot.maxHp) {
       robot.healingAccumulator += healing;
-      const rounding = state.rules.arenaId === 'rmuc2027_7v7' ? 0.5 : 0;
-      const amount = Math.floor(robot.healingAccumulator + rounding + 1e-8);
+      const amount = Math.floor(robot.healingAccumulator + 0.5 + 1e-8);
       robot.healingAccumulator -= amount;
       robot.hp = Math.min(robot.maxHp, robot.hp + amount);
     } else {
@@ -164,14 +127,17 @@ export function advanceRobotTimersState(state: RefereeRuntimeState, dt: number):
 
     advanceDeliveries(state, robot, dt);
 
-    if (robot.isOnline && !robot.ejected && !isRobotAlive(robot) && robot.respawnRemaining > 0) {
+    if (!aliveAtStart && robot.isOnline && !robot.ejected && robot.respawnTotal > 0) {
       const accel =
         state.rules.arenaId === 'rmuc2027_7v7' &&
         (robot.atSupply || getTeamState(state, robot.team).baseHp < 4000)
           ? 4
           : 1;
       robot.respawnRemaining = Math.max(0, robot.respawnRemaining - dt * accel);
-      if (robot.respawnRemaining < 1e-8) robot.respawnRemaining = 0;
+      if (robot.respawnRemaining < 1e-8) {
+        robot.respawnRemaining = 0;
+        if (state.rules.arenaId === 'rmul2027_3v3') beginRespawnState(state, robot.id);
+      }
     }
   }
 }

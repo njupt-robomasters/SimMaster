@@ -443,6 +443,63 @@ describe('Supercapacitor & Buffer Energy Flow in Real MuJoCo WASM', () => {
     }
   }, 30000);
 
+  it.each([false, true])('restores only the 60 J buffer after death with a pending step = %s', async busy => {
+    const worker = new InProcessMujocoWorker();
+    const session = new WebLocalSession({
+      enableWasmWorker: true, autoRunLoop: false, reportPhysicsErrorsToStore: false,
+      workerFactory: () => worker as unknown as Worker, fetchImpl: makeLocalAssetFetch(),
+    });
+    try {
+      await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3);
+      await session.getPhysicsBridge().waitForPendingLoad();
+      await worker.waitForSceneLoaded();
+      expect(session.getPhysicsBridge().isWasmReady()).toBe(true);
+      const ref = session.getRefereeEngine();
+      ref.skipToStage(MatchStage.InProgress);
+      session.pushInput({
+        moveForward: 1, moveRight: 0, gimbalYawDeltaRad: 0, gimbalPitchDeltaRad: 0,
+        firePrimary: false, fireSecondary: false, spinTop: true, jump: false,
+        crouchOrFold: false, boostCap: false, cameraMode: 1, freeFlyUp: 0, freeFlyFast: false,
+      });
+      for (let i = 0; i < 60; i++) session.stepFrame(0.016);
+      session.setRobotParameters({ superCapEnabled: false });
+      for (let i = 0; i < 40; i++) {
+        session.stepFrame(0.016);
+        if (worker.engine.getCurrentState()!.bufferEnergyJ < 40) break;
+      }
+      const reply = worker.onmessage!;
+      if (busy) {
+        worker.onmessage = null;
+        session.stepFrame(0.016);
+      }
+      const before = worker.engine.getCurrentState()!;
+      expect(before.bufferEnergyJ).toBeLessThan(40);
+      expect(before.superCapEnergyJ).toBeLessThan(1990);
+      const priorSteps = worker.stepRequests.length;
+      ref.applyCommand('set-hp', 3, 0);
+      session.stepFrame(0.016);
+      if (busy) {
+        expect(worker.stepRequests).toHaveLength(priorSteps);
+        // A paid revival arrives before the live worker has returned its previous step.
+        expect(ref.buyRespawn(3).accepted).toBe(true);
+        worker.onmessage = reply;
+        reply({ data: before } as MessageEvent<MujocoWorkerOutbound>);
+        session.stepFrame(0.016);
+      }
+      expect(worker.stepRequests.at(-1)).toMatchObject({ refereeDead: true, drivePowered: busy });
+      const dead = worker.engine.getCurrentState()!;
+      expect(dead.bufferEnergyJ).toBe(60);
+      expect(dead.superCapEnergyJ).toBeCloseTo(before.superCapEnergyJ, 6);
+      expect(session.getLatestMatchSnapshot().localChassisEnergy?.bufferJ).toBe(60);
+      if (!busy) expect(ref.buyRespawn(3).accepted).toBe(true);
+      session.stepFrame(0.016);
+      expect(worker.stepRequests.at(-1)?.refereeDead).toBe(false);
+      expect(worker.engine.getCurrentState()!.bufferEnergyJ).toBe(60);
+    } finally {
+      session.dispose();
+    }
+  }, 30000);
+
   it('propagates worker overpowerTripped during InProgress into Referee 5 s chassis cut and cuts drivePowered on subsequent worker steps', async () => {
     const worker = new InProcessMujocoWorker();
     const session = new WebLocalSession({
@@ -480,13 +537,14 @@ describe('Supercapacitor & Buffer Energy Flow in Real MuJoCo WASM', () => {
       const afterTrip = session.getLatestMatchSnapshot();
       const r3 = afterTrip.robots.find((r) => r.robotId === 3)!;
       expect(r3.chassisCutSeconds).toBeGreaterThan(4.9);
-      expect(r3.hp).toBe(199); // 2027 non-lethal 1 HP penalty in InProgress
+      expect(r3.hp).toBe(200); // RMUC §5.1.4 cuts chassis power only.
 
       // Next step dispatched to worker MUST have drivePowered=false & driveCutActive=true
       session.stepFrame(0.016);
       const cutStep = worker.stepRequests[worker.stepRequests.length - 1];
       expect(cutStep.drivePowered).toBe(false);
       expect(cutStep.driveCutActive).toBe(true);
+      expect(cutStep.refereeDead).toBe(false);
     } finally {
       session.dispose();
     }

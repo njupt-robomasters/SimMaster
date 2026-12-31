@@ -136,6 +136,7 @@ export class KinematicFallbackWorld {
     cutSeconds = 0,
     drivePowered?: boolean,
     gimbalPowered?: boolean,
+    refereeDead?: boolean,
   ): void {
     const b = this.bodies.get(robotId);
     if (!b) return;
@@ -143,6 +144,7 @@ export class KinematicFallbackWorld {
     b.externalCutSeconds = Math.max(0, cutSeconds);
     if (drivePowered !== undefined) b.drivePowered = drivePowered;
     if (gimbalPowered !== undefined) b.gimbalPowered = gimbalPowered;
+    if (refereeDead !== undefined) b.energy.setRobotDead(refereeDead);
   }
 
   uprightRobot(robotId: number): void {

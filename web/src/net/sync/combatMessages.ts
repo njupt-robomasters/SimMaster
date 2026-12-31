@@ -1,4 +1,6 @@
 import type { ArenaId } from '@/contracts';
+import { armorSurface, detectsImpact, isReportedArmorContact } from '@/sim/combat/ArmorDetection';
+import { DEFAULT_BALLISTICS_SETTINGS, type ProjectileAmmoType } from '@/sim/combat/ballisticKinematics';
 import { recordedShotSpeed } from '@/sim/launcherSettings';
 import { lengthVec3 } from '@/sim/math3d';
 import type { ArmorHitEvent0x0206, ProjectileInstance } from '@/sim/combat/BallisticsEngine';
@@ -43,59 +45,45 @@ export function hitMessage(hit: ArmorHitEvent0x0206, canonicalShotId: number): H
   };
 }
 
-export function readShot(shot: FireShotMsg) {
-  if (!shot.muzzlePos || !shot.muzzleVel) return;
-  const pos = {
-    x: shot.muzzlePos.x ?? 0,
-    y: shot.muzzlePos.y ?? 0,
-    z: shot.muzzlePos.z ?? 0,
-  };
-  const vel = {
-    x: shot.muzzleVel.x ?? 0,
-    y: shot.muzzleVel.y ?? 0,
-    z: shot.muzzleVel.z ?? 0,
-  };
-  if (
-    !Number.isFinite(pos.x) || !Number.isFinite(pos.y) || !Number.isFinite(pos.z) ||
-    !Number.isFinite(vel.x) || !Number.isFinite(vel.y) || !Number.isFinite(vel.z)
-  ) {
-    return;
-  }
+function readAmmo(value: number = AmmoType.AMMO_17MM): ProjectileAmmoType | undefined {
+  if (value === AmmoType.AMMO_17MM) return '17mm';
+  if (value === AmmoType.AMMO_42MM) return '42mm';
+}
 
+function readPosition(position: FireShotMsg['muzzlePos']) {
+  if (!position) return;
+  const { x = 0, y = 0, z = 0 } = position;
+  if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)) return { x, y, z };
+}
+
+export function readShot(shot: FireShotMsg) {
+  const ammoType = readAmmo(shot.ammoType);
+  const pos = readPosition(shot.muzzlePos);
+  const vel = readPosition(shot.muzzleVel);
+  if (!ammoType || !pos || !vel || (shot.shotId ?? 0) <= 0) return;
   const speedMps = recordedShotSpeed(lengthVec3(vel), shot.measuredSpeedMps);
   if (!Number.isFinite(speedMps) || speedMps <= 0.1) return;
-  return { pos, vel, speedMps };
+  return { pos, vel, speedMps, ammoType };
 }
 
 export function readHit(hit: HitReportMsg, attackerId: number, localArenaId: ArenaId) {
-  const impactSpeed = hit.impactSpeed ?? 20;
-  const hitPosXMm = hit.hitPosXMm ?? 0;
-  const hitPosYMm = hit.hitPosYMm ?? 0;
-  if (
-    !Number.isFinite(impactSpeed) ||
-    !Number.isFinite(hitPosXMm) ||
-    !Number.isFinite(hitPosYMm)
-  ) {
-    return;
-  }
+  const {
+    victimId = 0, armorId = 0, impactSpeed, hitPosXMm = 0, hitPosYMm = 0, flightTimeS = 0,
+    targetType = HitTargetType.HIT_TARGET_ARMOR,
+  } = hit;
+  const ammoType = readAmmo(hit.ammoType);
+  const surface = armorSurface(victimId);
+  if (victimId === attackerId || !ammoType || impactSpeed === undefined || !detectsImpact(surface, ammoType, impactSpeed)) return;
+  if (surface === 'robot-armor' ? !isValidRobotSeatForArena(localArenaId, victimId) : localArenaId !== 'rmuc2027_7v7') return;
+  if (!isReportedArmorContact(surface, armorId, hitPosXMm, hitPosYMm)) return;
+  const expected = surface === 'power-rune-blade' ? HitTargetType.HIT_TARGET_RUNE : HitTargetType.HIT_TARGET_ARMOR;
+  if (targetType !== expected) return;
 
-  const victimId = hit.victimId ?? 0;
-  const targetType = hit.targetType ?? HitTargetType.HIT_TARGET_ARMOR;
-  if (targetType === HitTargetType.HIT_TARGET_RUNE && localArenaId !== 'rmuc2027_7v7') return;
-  if (targetType === HitTargetType.HIT_TARGET_ARMOR && victimId > 0) {
-    const slot = victimId % 100;
-    const isStructure = slot === 10 || slot === 11 || slot === 12;
-    if (isStructure && localArenaId !== 'rmuc2027_7v7') return;
-    if (!isStructure && !isValidRobotSeatForArena(localArenaId, victimId)) return;
-  }
+  const worldPosition = readPosition(hit.hitWorldPos);
+  if (hit.hitWorldPos && !worldPosition) return;
+  if (!Number.isFinite(flightTimeS) || flightTimeS < 0 || flightTimeS > DEFAULT_BALLISTICS_SETTINGS.maxFlightSeconds) return;
   return {
-    attackerId,
-    victimId,
-    armorId: hit.armorId ?? 0,
-    targetType,
-    impactSpeedMps: impactSpeed,
-    hitPosXMm,
-    hitPosYMm,
-    ammoType: hit.ammoType === AmmoType.AMMO_42MM ? '42mm' : '17mm',
-  } as const;
+    attackerId, victimId, armorId, targetType, impactSpeedMps: impactSpeed, hitPosXMm, hitPosYMm, ammoType,
+    shotId: hit.shotId, worldPosition, flightTimeSeconds: flightTimeS,
+  };
 }

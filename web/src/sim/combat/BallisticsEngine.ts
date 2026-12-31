@@ -18,7 +18,8 @@ import {
   type IArenaBallisticsCollider,
 } from '../physics/ArenaBallisticsCollider';
 import { ProjectileRenderList } from './ProjectileRenderList';
-import { ProjectileSweep, type SweepHit } from './ProjectileSweep';
+import { ProjectileSweep } from './ProjectileSweep';
+import { ArmorDetection, armorSurface, isReportedArmorContact, normalSpeedAtContact } from './ArmorDetection';
 import {
   computeQuadraticDragFactor,
   DEFAULT_BALLISTICS_SETTINGS,
@@ -118,7 +119,8 @@ export {
 export class BallisticsEngine {
   private readonly settings: BallisticsSettings;
   private readonly projectiles: ProjectileInstance[] = [];
-  private readonly lastArmorHitTime = new Map<string, number>();
+  private readonly armor: ArmorDetection;
+  private arenaId?: ArenaId;
   private arenaCollider: IArenaBallisticsCollider | null = null;
   private readonly renderList = new ProjectileRenderList();
   private nextShotId = 1;
@@ -126,9 +128,12 @@ export class BallisticsEngine {
 
   constructor(settings: Partial<BallisticsSettings> = {}) {
     this.settings = { ...DEFAULT_BALLISTICS_SETTINGS, ...settings };
+    this.armor = new ArmorDetection(this.settings);
   }
 
   configureArena(arenaId: ArenaId): void {
+    if (this.arenaId !== arenaId) this.armor.clear();
+    this.arenaId = arenaId;
     const luminous42mm = arenaId === 'rmuc2027_7v7';
     this.renderList.configure(luminous42mm);
     const settings = this.settings;
@@ -162,7 +167,7 @@ export class BallisticsEngine {
     for (const shot of this.projectiles) shot.isExpired = true;
     this.projectiles.length = 0;
     this.renderList.clear();
-    this.lastArmorHitTime.clear();
+    this.armor.clear();
   }
 
   spawnProjectile(
@@ -215,7 +220,7 @@ export class BallisticsEngine {
   ): ArmorHitEvent0x0206[] {
     if (dt <= 0 || !Number.isFinite(dt)) return [];
     const clampedDt = Math.min(dt, 0.25);
-    const hits: ArmorHitEvent0x0206[] = [];
+    const contacts: { timeSec: number; event: ArmorHitEvent0x0206 }[] = [];
     this.simClockSec += clampedDt;
     let sweep: ProjectileSweep | undefined;
     let expired = false;
@@ -291,7 +296,6 @@ export class BallisticsEngine {
         newTrajectory = true;
         const normal = normalizeVec3(hit.normal, vec3(0, 0, 1));
         const normalSpeed = Math.max(0, -dotVec3(nextVel, normal));
-        const totalSpeed = lengthVec3(nextVel);
 
         const isCombatTargetHit =
           hit.kind === 'robot-armor' ||
@@ -300,9 +304,17 @@ export class BallisticsEngine {
           hit.kind === 'power-rune-blade' ||
           hit.kind === 'robot-hull';
 
-        if (!p.hasImpacted && !p.hasHitTarget) {
-          const damageEvent = this.tryBuildDamageEvent(p, hit, normalSpeed, totalSpeed, nextAge);
-          if (damageEvent) hits.push(damageEvent);
+        if (isCombatTargetHit && hit.kind !== 'robot-hull' && !p.hasImpacted && !p.hasHitTarget) {
+          const flightTimeSeconds = p.ageSeconds + hit.fraction * FIXED_BALLISTIC_STEP_SEC;
+          contacts.push({
+            timeSec: p.spawnTimeSeconds + flightTimeSeconds,
+            event: {
+              shooterId: p.shooterId, shotId: p.id, targetId: hit.targetId, armorId: hit.armorId,
+              surfaceKind: hit.kind, ammoType: p.ammoType, hitPosXMm: hit.localXMm, hitPosYMm: hit.localYMm,
+              worldPosition: hit.position, flightTimeSeconds,
+              impactNormalSpeedMps: normalSpeedAtContact(p.velocity, nextVel, normal, hit.fraction),
+            },
+          });
         }
         if (isCombatTargetHit) {
           p.hasHitTarget = true;
@@ -415,6 +427,13 @@ export class BallisticsEngine {
       }
       this.projectiles.length = live;
     }
+    if (!contacts.length) return [];
+    // Reverse projectile iteration and launch order do not imply contact order.
+    contacts.sort((a, b) => a.timeSec - b.timeSec || a.event.shotId - b.event.shotId);
+    const hits: ArmorHitEvent0x0206[] = [];
+    for (const { event, timeSec } of contacts) {
+      if (this.armor.accept(event, timeSec, bounds.arenaId ?? this.arenaId)) hits.push(event);
+    }
     return hits;
   }
 
@@ -422,52 +441,11 @@ export class BallisticsEngine {
     return this.renderList.frame();
   }
 
-  private tryBuildDamageEvent(
-    shot: ProjectileInstance,
-    hit: SweepHit,
-    normalSpeed: number,
-    totalSpeed: number,
-    ageSeconds: number,
-  ): ArmorHitEvent0x0206 | null {
-    if (
-      shot.hasImpacted ||
-      shot.hasHitTarget ||
-      (hit.kind !== 'robot-armor' &&
-        hit.kind !== 'outpost-armor' &&
-        hit.kind !== 'base-armor' &&
-        hit.kind !== 'power-rune-blade')
-    ) {
-      return null;
-    }
-
-    const qualifies =
-      hit.kind === 'base-armor'
-        ? normalSpeed > 3.0 && totalSpeed > this.settings.minimumDamageSpeedMps
-        : normalSpeed > this.settings.minimumDamageSpeedMps;
-    if (!qualifies) return null;
-
-    const reportedSpeed =
-      hit.kind === 'base-armor' ? Math.max(normalSpeed, totalSpeed) : normalSpeed;
-    const key = `${hit.targetId}:${hit.armorId}`;
-    const absoluteTime = shot.spawnTimeSeconds + ageSeconds;
-    const prev = this.lastArmorHitTime.get(key);
-    if (prev !== undefined && absoluteTime - prev + 1e-8 < this.settings.minimumArmorIntervalSec) {
-      return null;
-    }
-
-    this.lastArmorHitTime.set(key, absoluteTime);
-    return {
-      shooterId: shot.shooterId,
-      shotId: shot.id,
-      targetId: hit.targetId,
-      armorId: hit.armorId,
-      surfaceKind: hit.kind,
-      ammoType: shot.ammoType,
-      hitPosXMm: hit.localXMm,
-      hitPosYMm: hit.localYMm,
-      worldPosition: hit.position,
-      impactNormalSpeedMps: reportedSpeed,
-      flightTimeSeconds: ageSeconds,
-    };
+  /** Wire reports use the corresponding mirrored launch clock when available. */
+  detectRemoteImpact(event: ArmorHitEvent0x0206, spawnTimeSeconds?: number, confirmed = false): boolean {
+    const surface = armorSurface(event.targetId);
+    if (surface !== event.surfaceKind || !isReportedArmorContact(surface, event.armorId, event.hitPosXMm, event.hitPosYMm)) return false;
+    const timeSec = spawnTimeSeconds === undefined ? this.simClockSec : spawnTimeSeconds + event.flightTimeSeconds;
+    return this.armor.accept(event, timeSec, this.arenaId, confirmed);
   }
 }

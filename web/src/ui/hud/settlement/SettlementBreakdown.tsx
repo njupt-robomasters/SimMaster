@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Crown } from 'lucide-react';
 import type { MatchRobotSnapshot, MatchSnapshot } from '@/contracts';
 import { getRobotIconUrl, getRobotNumber, getRobotRoleLabel, getRobotShortCode } from '../hudUtils';
-import { estimateHits, settlementStats, type ComparisonMetric, type ComparisonRow } from './settlementStats';
+import { settlementStats, type ComparisonMetric, type ComparisonRow } from './settlementStats';
 
 const COMPARISON_LABELS: Record<ComparisonMetric, string> = {
   baseHp: '基地血量',
@@ -48,7 +48,6 @@ function RobotSettlementRow({
     maxDamage > 0 && robot.damageDealt > 0
       ? Math.max(3, Math.min(100, (robot.damageDealt / maxDamage) * 100))
       : 0;
-  const estHits = estimateHits(robot);
 
   return (
     <div
@@ -112,7 +111,7 @@ function RobotSettlementRow({
             )}
           </div>
           <span className="font-mono text-[10.5px] text-slate-400">
-            {robot.kills}杀 · {estHits}中 · {Math.max(0, robot.hp)}/{robot.maxHp}
+            {robot.kills}杀 · {Math.max(0, robot.hp)}/{robot.maxHp}
           </span>
         </div>
 
@@ -136,22 +135,24 @@ function RobotSettlementRow({
   );
 }
 
-function comparisonColor(value: number, other: number) {
+function comparisonColor(value: number | undefined, other: number | undefined) {
+  if (value === undefined || other === undefined) return '#E4EEF8';
   return value > other ? '#FFFFFF' : value < other ? '#7E8E9E' : '#E4EEF8';
 }
 
 function TeamComparison({ row }: { row: ComparisonRow }) {
-  const maxVal = Math.max(1, row.red, row.blue);
-  const rPct = row.red > 0 ? Math.max(2, (row.red / maxVal) * 100) : 0;
-  const bPct = row.blue > 0 ? Math.max(2, (row.blue / maxVal) * 100) : 0;
+  const { red = 0, blue = 0 } = row;
+  const maxVal = Math.max(1, red, blue);
+  const rPct = red > 0 ? Math.max(2, (red / maxVal) * 100) : 0;
+  const bPct = blue > 0 ? Math.max(2, (blue / maxVal) * 100) : 0;
   return (
-    <div className="space-y-1">
-      <div className="grid grid-cols-[1fr_132px_1fr] items-center gap-3">
+    <div className="space-y-1" data-settlement-metric={row.metric}>
+      <div className="grid grid-cols-[1fr_88px_1fr] items-center gap-2 sm:grid-cols-[1fr_132px_1fr] sm:gap-3">
         <span
-          className="text-right font-mono text-[20px] font-bold leading-none"
+          className="text-right font-mono text-[16px] font-bold leading-none sm:text-[20px]"
           style={{ color: comparisonColor(row.red, row.blue) }}
         >
-          {row.red}
+          {row.red ?? '—'}
         </span>
         <div className="flex flex-col items-center gap-0.5">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
@@ -168,10 +169,10 @@ function TeamComparison({ row }: { row: ComparisonRow }) {
           </span>
         </div>
         <span
-          className="text-left font-mono text-[20px] font-bold leading-none"
+          className="text-left font-mono text-[16px] font-bold leading-none sm:text-[20px]"
           style={{ color: comparisonColor(row.blue, row.red) }}
         >
-          {row.blue}
+          {row.blue ?? '—'}
         </span>
       </div>
       <div className="grid grid-cols-2 gap-4">
@@ -198,14 +199,8 @@ function TeamComparison({ row }: { row: ComparisonRow }) {
   );
 }
 
-export function SettlementBreakdown({
-  snapshot,
-  lastLiveAmmo,
-}: {
-  snapshot: MatchSnapshot;
-  lastLiveAmmo: ReadonlyMap<number, number>;
-}) {
-  const { redRobots, blueRobots, maxDamage, mvpRobotId, rows } = settlementStats(snapshot, lastLiveAmmo);
+export function SettlementBreakdown({ snapshot }: { snapshot: MatchSnapshot }) {
+  const { redRobots, blueRobots, maxDamage, mvpRobotId, rows } = settlementStats(snapshot);
   const renderRobot = (robot: MatchRobotSnapshot) => (
     <RobotSettlementRow
       key={robot.robotId}
@@ -216,12 +211,12 @@ export function SettlementBreakdown({
   );
 
   return (
-    <div className="grid grid-cols-1 gap-5 md:grid-cols-[276px_1fr_276px]">
+    <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 min-[60rem]:grid-cols-[276px_minmax(0,1fr)_276px]">
       <div className="space-y-2">
         <div className="text-[13px] font-semibold text-[#B0C2CE]">单兵伤害量 · 红方</div>
         {redRobots.map(renderRobot)}
       </div>
-      <div className="space-y-3 pt-1">
+      <div className="space-y-3 pt-1 max-[60rem]:row-start-1 sm:max-[60rem]:col-span-2">
         {rows.map((row) => <TeamComparison key={row.metric} row={row} />)}
       </div>
       <div className="space-y-2">

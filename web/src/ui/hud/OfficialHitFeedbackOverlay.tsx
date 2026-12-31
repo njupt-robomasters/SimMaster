@@ -64,7 +64,7 @@ export interface OfficialHitFeedbackOverlayProps {
   maxHp?: number;
   /** Whether locally possessed robot is alive (defaults to true when omitted). */
   isAlive?: boolean;
-  /** Cumulative per-source HP loss counters for collision/armor and penalty (`overspeed`/`overheat`/`overpower`/`offline`) triggers. */
+  /** Cumulative per-source HP loss counters for collision/armor and penalty (`penalty`/`offline`/`moduleOffline`) triggers. */
   damageBreakdown?: Partial<MatchRobotDamageBreakdownSnapshot> | null;
   /** Suppresses both layers in Spectator mode. */
   isSpectator?: boolean;
@@ -78,7 +78,7 @@ export interface OfficialHitFeedbackOverlayProps {
  * Official RoboMaster Hit Flash (`Mask-Bleeding`) & Low-HP / Penalty Vignette (`Mask-Bleeding2`):
  * - Layer 1 (`AttackedMask`): 0.5s single-instance pure-red radial vignette on incoming 17mm/42mm/collision hits.
  * - Layer 2 (`HittedTransAlpha` + `Mask-Bleeding2`): 2.0s linear triangle-wave elliptical vignette while `<= 20%` HP
- *   (graceful wind-down on heal `> 20%`) or on penalty HP loss (`overspeed`, `overheat`, `overpower`, `offline`).
+ *   (graceful wind-down on heal `> 20%`) or on penalty HP loss (`penalty`, `offline`, `moduleOffline`).
  * - Immediately clears both layers on death, spectator, settlement, or yellow-card block.
  * - Schedules zero idle `requestAnimationFrame` callbacks when neither layer is active.
  */
@@ -169,30 +169,11 @@ export function OfficialHitFeedbackOverlay({
   useEffect(() => () => stopLoop(), []);
 
   // Destructure numeric damage counters so effect triggers accurately even if caller mutates/reuses objects
-  const dmg17 = damageBreakdown?.projectile17mm;
-  const dmg42 = damageBreakdown?.projectile42mm;
-  const dmgCollision = damageBreakdown?.collision;
-  const dmgOverspeed = damageBreakdown?.overspeed;
-  const dmgOverheat = damageBreakdown?.overheat;
-  const dmgOverpower = damageBreakdown?.overpower;
-  const dmgOffline = damageBreakdown?.offline ?? damageBreakdown?.moduleOffline;
+  const { projectile17mm, projectile42mm, collision, penalty, offline, moduleOffline } = damageBreakdown ?? {};
 
   useEffect(() => {
     const isLowHp = !suppressed && isLowHpCondition(hp, maxHp, effectiveAlive);
     isLowHpRef.current = isLowHp;
-
-    const currentBreakdown: Partial<MatchRobotDamageBreakdownSnapshot> | null =
-      damageBreakdown
-        ? {
-            projectile17mm: dmg17,
-            projectile42mm: dmg42,
-            collision: dmgCollision,
-            overspeed: dmgOverspeed,
-            overheat: dmgOverheat,
-            overpower: dmgOverpower,
-            offline: dmgOffline,
-          }
-        : null;
 
     if (suppressed) {
       if (hitMarker && Number.isFinite(hitMarker.timestampMs)) {
@@ -201,8 +182,8 @@ export function OfficialHitFeedbackOverlay({
         lastSeenHitTsRef.current = -1;
       }
       prevRobotIdRef.current = robotId;
-      prevBreakdownRef.current = currentBreakdown
-        ? normalizeDamageBreakdown(currentBreakdown)
+      prevBreakdownRef.current = damageBreakdown
+        ? normalizeDamageBreakdown(damageBreakdown)
         : null;
 
       clearHitVignetteState(stateRef.current);
@@ -217,12 +198,12 @@ export function OfficialHitFeedbackOverlay({
     // 2. Detect damageBreakdown increments (reset baseline cleanly when switching robots)
     if (prevRobotIdRef.current !== robotId) {
       prevRobotIdRef.current = robotId;
-      prevBreakdownRef.current = currentBreakdown
-        ? normalizeDamageBreakdown(currentBreakdown)
+      prevBreakdownRef.current = damageBreakdown
+        ? normalizeDamageBreakdown(damageBreakdown)
         : null;
-    } else if (currentBreakdown) {
+    } else if (damageBreakdown) {
       const { armorOrCollisionDelta, penaltyDelta, nextBaseline } =
-        extractDamageBreakdownDeltas(prevBreakdownRef.current, currentBreakdown);
+        extractDamageBreakdownDeltas(prevBreakdownRef.current, damageBreakdown);
       prevBreakdownRef.current = nextBaseline;
 
       if (armorOrCollisionDelta > 0) {
@@ -263,13 +244,12 @@ export function OfficialHitFeedbackOverlay({
     effectiveAlive,
     hitMarker,
     damageBreakdown,
-    dmg17,
-    dmg42,
-    dmgCollision,
-    dmgOverspeed,
-    dmgOverheat,
-    dmgOverpower,
-    dmgOffline,
+    projectile17mm,
+    projectile42mm,
+    collision,
+    penalty,
+    offline,
+    moduleOffline,
   ]);
 
   if (suppressed) return null;

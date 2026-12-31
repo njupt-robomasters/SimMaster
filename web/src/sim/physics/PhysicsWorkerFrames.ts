@@ -24,6 +24,7 @@ export class PhysicsWorkerFrames {
   private discardInFlightState = false;
   private pendingDtSec = 0;
   private pendingJumpEdge = false;
+  private pendingDeath = false;
   private pendingOverpowerTripped = false;
   private pendingPushedObstacles: WorkerObstaclePush[] = [];
   private latestState: WorkerStateResponse | null = null;
@@ -45,6 +46,7 @@ export class PhysicsWorkerFrames {
   private clearInput(): void {
     this.pendingDtSec = 0;
     this.pendingJumpEdge = false;
+    this.pendingDeath = false;
     this.pendingOverpowerTripped = false;
   }
 
@@ -163,6 +165,8 @@ export class PhysicsWorkerFrames {
       this.pendingJumpEdge = true;
     }
 
+    // Preserve the death even if a buyback arrives before the worker replies.
+    this.pendingDeath ||= drive.refereeDead;
     if (this.busy || this.pendingDtSec <= 0) return;
     const localState = world.getRobotState(localRobotId);
     if (!localState) return;
@@ -204,9 +208,11 @@ export class PhysicsWorkerFrames {
       powerTripEnabled: tripEnabled && drive.limitEnabled,
       drivePowered,
       gimbalPowered: drive.gimbalPowered,
+      refereeDead: this.pendingDeath,
       props,
       remoteObstacles,
     };
+    this.pendingDeath = false;
     this.busy = true;
     this.postStep(stepMsg);
   }

@@ -196,11 +196,13 @@ export function applyArmorHitsToReferee(
     onArmorHit?.(hit);
     const rawDmg = hit.ammoType === '42mm' ? HERO_42MM_RAW_DAMAGE : INFANTRY_17MM_RAW_DAMAGE;
     if (hit.surfaceKind === 'robot-armor') {
-      referee.applyRobotDamage(hit.shooterId, hit.targetId, rawDmg);
+      referee.applyRobotDamage(hit.shooterId, hit.targetId, rawDmg, hit.ammoType, hit.hitPosXMm, hit.hitPosYMm);
     } else if (hit.surfaceKind === 'outpost-armor') {
-      referee.applyOutpostDamage(hit.targetId < 100 ? 'red' : 'blue', rawDmg, hit.shooterId);
+      referee.applyOutpostDamage(hit.targetId < 100 ? 'red' : 'blue', rawDmg, hit.shooterId,
+        hit.ammoType, hit.hitPosXMm, hit.hitPosYMm);
     } else if (hit.surfaceKind === 'base-armor') {
-      referee.applyBaseDamage(hit.targetId < 100 ? 'red' : 'blue', rawDmg, hit.shooterId);
+      referee.applyBaseDamage(hit.targetId < 100 ? 'red' : 'blue', rawDmg, hit.shooterId,
+        hit.ammoType, hit.hitPosXMm, hit.hitPosYMm);
     } else if (hit.surfaceKind === 'power-rune-blade') {
       referee.hitPowerRune(
         hit.shooterId, hit.targetId, hit.armorId, hit.hitPosXMm,

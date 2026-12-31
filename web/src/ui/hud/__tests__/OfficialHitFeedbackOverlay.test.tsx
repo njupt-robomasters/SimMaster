@@ -24,6 +24,7 @@ import {
   computeMaskBleedingAlpha,
   createInitialHitVignetteState,
   drawOfficialHitVignettes,
+  extractDamageBreakdownDeltas,
   isHitVignetteActive,
   stepHitVignetteState,
   syncLowHpState,
@@ -637,7 +638,17 @@ describe('OfficialHitFeedbackOverlay — 1:1 Official RoboMaster Hit Flash & Low
       expect(low.layer2Phase).toBeCloseTo(0.4, 6);
     });
 
-    it('drives Layer 2 from live RefereeEngine2027 damageBreakdown (overpower / offline / low-HP) inside OfficialHitFeedbackOverlay', () => {
+    it('tracks card, main controller and module HP loss independently across resets', () => {
+      const initial = extractDamageBreakdownDeltas(null, makeBreakdown({ offline: 5 }));
+      const reset = extractDamageBreakdownDeltas(initial.nextBaseline, makeBreakdown({ moduleOffline: 4 }));
+      expect(reset.penaltyDelta).toBe(4);
+      const next = extractDamageBreakdownDeltas(reset.nextBaseline, makeBreakdown({
+        offline: 10, moduleOffline: 8, penalty: 12,
+      }));
+      expect(next.penaltyDelta).toBe(26);
+    });
+
+    it('pulses on module HP loss with a connected controller and ignores chassis cutoff', () => {
       vi.useFakeTimers();
       const rafSpy = vi.spyOn(window, 'requestAnimationFrame');
 
@@ -659,15 +670,15 @@ describe('OfficialHitFeedbackOverlay — 1:1 Official RoboMaster Hit Flash & Low
       });
       expect(rafSpy).not.toHaveBeenCalled();
 
-      // Increase overheat penalty counter -> triggers Layer 2 2.0s pulse
+      // Module loss triggers Layer 2 even with an explicit zero controller-loss counter.
       act(() => {
         root!.render(
           <OfficialHitFeedbackOverlay
             robotId={3}
-            hp={150}
+            hp={152}
             maxHp={200}
             isAlive={true}
-            damageBreakdown={makeBreakdown({ overheat: 10, penalty: 10 })}
+            damageBreakdown={makeBreakdown({ moduleOffline: 8, offline: 0 })}
           />,
         );
       });
@@ -692,16 +703,20 @@ describe('OfficialHitFeedbackOverlay — 1:1 Official RoboMaster Hit Flash & Low
       });
       expect(rafSpy.mock.calls.length).toBe(rafCountAfterDone);
 
-      // Live RefereeEngine2027 snapshot emits damageBreakdown on overpower/offline
       const ref = new RefereeEngine2027('rmuc2027_7v7');
       ref.skipToStage(MATCH_STAGE.InProgress);
-      ref.applyChassisOverpower(3);
+      const robot = (id: number) => ref.getSnapshot().robots.find((r) => r.robotId === id)!;
+      const initialHp = robot(3).hp;
+      expect(ref.applyChassisOverpower(3)).toBe(true);
+      expect(robot(3)).toMatchObject({
+        hp: initialHp, chassisCutSeconds: 5, damageBreakdown: { overpower: 0, penalty: 0 },
+      });
+      ref.applyCommand('offline-modules', 4, 1);
       ref.setRobotOnline(103, false);
       ref.advance(2.0);
-      const r3 = ref.getSnapshot().robots.find((r) => r.robotId === 3);
-      const b103 = ref.getSnapshot().robots.find((r) => r.robotId === 103);
-      expect(r3?.damageBreakdown?.overpower).toBeGreaterThan(0);
-      expect(b103?.damageBreakdown?.offline).toBeGreaterThan(0);
+      expect(robot(4).damageBreakdown).toMatchObject({ moduleOffline: 16, offline: 0 });
+      expect(robot(103).damageBreakdown?.offline).toBeGreaterThan(0);
+      expect(robot(103).damageBreakdown?.moduleOffline).toBe(0);
     });
   });
 

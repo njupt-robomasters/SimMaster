@@ -6,7 +6,7 @@ import { MatchStage } from '@/contracts';
 import { RefereeEngine2027 } from '@/sim/referee/RefereeEngine2027';
 import { SettlementOverlay } from '../../SettlementOverlay';
 
-it('retains live ammo through the crossfade, skips on click and clears the history on reset', () => {
+it('uses the referee shot totals through crossfade, click-to-skip and reset', () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.useFakeTimers({ toFake: ['performance', 'requestAnimationFrame', 'cancelAnimationFrame'] });
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
@@ -24,6 +24,7 @@ it('retains live ammo through the crossfade, skips on click and clears the histo
     const settled = {
       ...live,
       stage: MatchStage.Settlement,
+      redAmmoFired: 52, blueAmmoFired: 199,
       robots: live.robots.map((robot) => ({ ...robot, ammoRemaining: 0, damageDealt: 60 })),
     };
     act(() => root.render(<SettlementOverlay snapshot={settled} viewerTeam="red" />));
@@ -34,14 +35,14 @@ it('retains live ammo through the crossfade, skips on click and clears the histo
     });
     expect(Number(panel()?.style.opacity)).toBeGreaterThan(0);
     expect(Number(panel()?.style.opacity)).toBeLessThan(1);
-    expect(panel()?.textContent).toContain('47发弹量200');
+    expect(panel()?.textContent).toContain('52发弹量199');
 
     act(() => burst()!.click());
     expect(burst()).toBeNull();
     expect(panel()?.style.opacity).toBe('1');
-    const reset = { ...settled, resetSequence: settled.resetSequence + 1 };
+    const reset = { ...settled, resetSequence: settled.resetSequence + 1, redAmmoFired: 0, blueAmmoFired: 0 };
     act(() => root.render(<SettlementOverlay snapshot={reset} viewerTeam="red" stageOverride={2} />));
-    expect(panel()?.textContent).toContain('3发弹量3');
+    expect(panel()?.textContent).toContain('0发弹量0');
   } finally {
     act(() => root.unmount());
     vi.restoreAllMocks();

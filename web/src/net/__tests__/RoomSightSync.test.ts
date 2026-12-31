@@ -101,6 +101,7 @@ describe('SightState 0x0301', () => {
     viewer.session.setObservedRobotId(1);
     viewer.session.setCameraMode(1);
     host.session.applyRefereeCommand('skip-to-match');
+    host.session.applyRefereeCommand('set-match-time', undefined, 120);
     const ref = host.session.getRefereeEngine();
     ref.updateField(new Map([[1, { x: 12, y: 5.5, z: 0 }]]));
     expect(ref.buyAmmo(1, { amount: 5 })).toBe(true);
@@ -134,6 +135,7 @@ describe('SightState 0x0301', () => {
     host.mp.onEnvelope((_id, _ch, env) => { if (env.fireShot) incoming.push(env.fireShot.shotId!); });
     viewer.mp.onEnvelope((_id, _ch, env) => { if (env.fireShot) relayed.push(env.fireShot.shotId!); });
     const send = (shotId: number) => pilot.mp.sendEnvelope({ fireShot: {
+      mapId: 0, resetSequence: pilot.mp.getArenaEpoch(),
       shotId, shooterId: 103, measuredSpeedMps: 24, ammoType: AmmoType.AMMO_17MM,
       muzzlePos: { x: 0, y: 0, z: 1 }, muzzleVel: { x: 24, y: 0, z: 0 },
     } }, host.uid);

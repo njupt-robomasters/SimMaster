@@ -1,37 +1,34 @@
 import {
+  isReservedAerialSeat,
+  SENTRY_CARD_CUT_SECONDS,
+  YELLOW_CARD_SCREEN_SECONDS,
+} from './RuleSet2027';
+import {
   emitRefereeEvent,
-  isRobotAlive,
+  getTeamState,
+  isInMatchStage,
   isSentryId,
   MATCH_STAGE,
   type RefereeRuntimeState,
   type RobotInternalState,
 } from './refereeInternalTypes';
 import { recordRobotDamageSource } from './refereeDamageAccounting';
-import { enterCombatState, refreshFieldRewards } from './refereeProgression';
-import { clearRespawnProtection } from './refereeRespawn';
+import { creditDamageState, isLivingCompetitor, refreshFieldRewards } from './refereeProgression';
+import { clearDeathState, onRobotDeathState } from './refereeRespawn';
 import { checkImmediateWinnerState } from './refereeSettlement';
-import { cancelPendingSupplies } from './refereeSupply';
+import { awardDisadvantageCompensationState } from './refereeTeamEconomy';
 
-/**
- * 2027 UC §5.1.4 / UL §3.3.1.4:
- * 5-second chassis power cut in BOTH Preparation and InProgress.
- * Non-lethal 1 HP penalty applied ONLY in InProgress.
- */
+const POWER_CUT_SECONDS = 5;
+const YELLOW_WINDOW_SECONDS = 30;
+const YELLOW_LIMIT = 3;
+
+/** RMUC §5.1.4 / RMUL §3.3.1.4. A power trip affects only the chassis rail. */
 export function applyChassisOverpowerState(state: RefereeRuntimeState, robotId: number): boolean {
-  if (state.stage !== MATCH_STAGE.Preparation && state.stage !== MATCH_STAGE.InProgress) {
-    return false;
-  }
+  if (state.stage !== MATCH_STAGE.Preparation && state.stage !== MATCH_STAGE.InProgress) return false;
   const robot = state.robots.get(robotId);
-  if (!robot || !isRobotAlive(robot) || !robot.isOnline || robot.chassisCutSeconds > 0) {
-    return false;
-  }
-  if (state.stage === MATCH_STAGE.InProgress && robot.hp > 1) {
-    robot.hp--;
-    recordRobotDamageSource(robot, 'overpower', 1);
-    enterCombatState(state, robot);
-  }
-  robot.chassisCutSeconds = 5.0;
-  robot.overpowerRemainingSeconds = 5.0;
+  if (!robot || !isLivingCompetitor(robot) || robot.overpowerRemainingSeconds > 0) return false;
+  robot.chassisCutSeconds = Math.max(robot.chassisCutSeconds, POWER_CUT_SECONDS);
+  robot.overpowerRemainingSeconds = POWER_CUT_SECONDS;
   emitRefereeEvent(
     state,
     'chassis_overpower',
@@ -43,10 +40,7 @@ export function applyChassisOverpowerState(state: RefereeRuntimeState, robotId: 
   return true;
 }
 
-const YELLOW_WINDOW_SECONDS = 30;
-const SENTRY_CARD_CUT_SECONDS = 2;
-
-/** The synced card window keeps this timer independent of an overlapping power trip. */
+/** Reconstruct just the sentry card cut when clearing a warmup power trip. */
 export function sentryCardCutSeconds(robot: RobotInternalState): number {
   if (!isSentryId(robot.id)) return 0;
   const elapsed = YELLOW_WINDOW_SECONDS - robot.yellowWindowSeconds;
@@ -54,121 +48,174 @@ export function sentryCardCutSeconds(robot: RobotInternalState): number {
   return remaining > 1e-8 ? remaining : 0;
 }
 
-function deductCardHp(robot: RobotInternalState, percent: number): void {
-  const deduct = Math.round((robot.maxHp * percent) / 100);
-  const previous = robot.hp;
-  robot.hp = Math.max(1, previous - deduct);
-  recordRobotDamageSource(robot, 'penalty', previous - robot.hp);
+function canReceiveCard(robot: RobotInternalState): boolean {
+  return !robot.ejected && !robot.pendingRedCard && !isReservedAerialSeat(robot.id);
 }
 
-function penalizeTeammate(robot: RobotInternalState, offenderId: number): void {
-  const percent = 5;
-  deductCardHp(robot, percent);
+function inSelfCheck(state: RefereeRuntimeState): boolean {
+  return (state.stage === MATCH_STAGE.Paused ? state.pausedFrom : state.stage) === MATCH_STAGE.SelfCheck;
+}
+
+function deductYellowHp(state: RefereeRuntimeState, robot: RobotInternalState, percent: number): number {
+  if (!robot.participated || robot.hp <= 1) return 0;
+  const damage = Math.min(robot.hp - 1, Math.round((robot.maxHp * percent) / 100));
+  robot.hp -= damage;
+  recordRobotDamageSource(state, robot, 'penalty', damage);
+  return damage;
+}
+
+function penalizeTeammate(
+  state: RefereeRuntimeState,
+  robot: RobotInternalState,
+  offenderId: number,
+): number {
   robot.screenBlockSeconds += 2;
-  robot.penaltyPercent = percent;
+  robot.penaltyPercent = 5;
   robot.penaltyOffenderId = offenderId;
+  return deductYellowHp(state, robot, robot.penaltyPercent);
+}
+
+type CardLosses = { red: number; blue: number };
+
+/** Resolve both teams' deductions before XP can raise either side's HP ceiling. */
+function creditCardLosses(state: RefereeRuntimeState, losses: CardLosses): void {
+  if (!isInMatchStage(state)) return;
+  for (const team of ['red', 'blue'] as const) {
+    const loss = losses[team];
+    if (loss > 0) creditDamageState(state, null, team, loss, loss * 4);
+  }
 }
 
 export function issueYellowCardState(state: RefereeRuntimeState, robotId: number): boolean {
   const robot = state.robots.get(robotId);
-  if (!robot || robot.ejected) return false;
+  if (state.stage === MATCH_STAGE.Settlement || !robot || !canReceiveCard(robot)) return false;
   robot.yellowCards++;
-  enterCombatState(state, robot);
-  // 2027 CardPenalty.cs parity: 3 yellow cards auto-escalate to permanent red-card ejection.
-  const limit = 3;
-  if (robot.yellowCards >= limit) {
-    return issueRedCardState(state, robotId);
+  const losses = { red: 0, blue: 0 };
+  for (const teammate of state.robots.values()) {
+    if (teammate === robot || teammate.team !== robot.team || !isLivingCompetitor(teammate)) continue;
+    losses[robot.team] += penalizeTeammate(state, teammate, robotId);
   }
+
+  // The third yellow also affects teammates. An immediate ejection consumes all
+  // remaining HP in one deduction and the red card becomes the latest warning.
+  if (robot.yellowCards >= YELLOW_LIMIT && !inSelfCheck(state)) {
+    ejectRobots(state, [robot], losses);
+    return true;
+  }
+
   const percent = robot.yellowWindowSeconds > 0 ? 30 : 15;
   robot.yellowWindowSeconds = YELLOW_WINDOW_SECONDS;
   if (isSentryId(robotId)) {
     robot.chassisCutSeconds = Math.max(robot.chassisCutSeconds, SENTRY_CARD_CUT_SECONDS);
   } else {
-    robot.screenBlockSeconds += 5.0;
+    robot.screenBlockSeconds += YELLOW_CARD_SCREEN_SECONDS;
     robot.penaltyPercent = percent;
     robot.penaltyOffenderId = robotId;
   }
-  if (robot.hp > 0) deductCardHp(robot, percent);
-
-  // Teammates take a smaller non-lethal penalty, including a sentry teammate.
-  for (const teammate of state.robots.values()) {
-    if (teammate.id === robotId || teammate.team !== robot.team || !isRobotAlive(teammate)) {
-      continue;
-    }
-    penalizeTeammate(teammate, robotId);
-  }
-
-  const cardMsg =
-    robot.yellowCards >= limit - 1
+  losses[robot.team] += deductYellowHp(state, robot, percent);
+  creditCardLosses(state, losses);
+  getTeamState(state, robot.team).warning = {
+    level: 2, offendingRobotId: robotId, count: robot.yellowCards,
+  };
+  if (robot.yellowCards >= YELLOW_LIMIT) robot.pendingRedCard = true;
+  const message = robot.pendingRedCard
+    ? `[#${robotId}] 黄牌已累计${YELLOW_LIMIT}张，开赛后罚下`
+    : robot.yellowCards === YELLOW_LIMIT - 1
       ? `[#${robotId}] 黄牌已累计${robot.yellowCards}张，再次收到将罚下机器人`
-      : `[#${robotId}] 黄牌已累计${robot.yellowCards}张，累计达${limit}张将罚下机器人`;
-  emitRefereeEvent(
-    state,
-    'yellow_card',
-    cardMsg,
-    'error',
-    robot.team === 'red' ? 1 : 2,
-  );
+      : `[#${robotId}] 黄牌已累计${robot.yellowCards}张，累计达${YELLOW_LIMIT}张将罚下机器人`;
+  emitRefereeEvent(state, 'yellow_card', message, 'error', robot.team === 'red' ? 1 : 2);
   state.sequence++;
   return true;
 }
 
-/**
- * Legacy CardPenalty.cs (`target == null`) & Rulebook Table 7-2 dual yellow card (`双方黄牌`):
- * Applies -5% max HP (min 1 HP floor for alive robots) + 2s screen block across both teams with `penaltyOffenderId = 0`.
- */
 export function issueDualYellowCardState(state: RefereeRuntimeState): boolean {
+  if (state.stage === MATCH_STAGE.Settlement) return false;
+  const losses = { red: 0, blue: 0 };
   let affected = false;
   for (const robot of state.robots.values()) {
-    if (!isRobotAlive(robot) || !robot.isOnline) continue;
+    if (!isLivingCompetitor(robot)) continue;
     affected = true;
-    enterCombatState(state, robot);
-    penalizeTeammate(robot, 0);
+    losses[robot.team] += penalizeTeammate(state, robot, 0);
   }
   if (!affected) return false;
+  creditCardLosses(state, losses);
+  for (const team of [state.red, state.blue]) {
+    team.dualYellowCards++;
+    team.warning = { level: 1, offendingRobotId: 0, count: team.dualYellowCards };
+  }
   emitRefereeEvent(state, 'yellow_both', '双方黄牌警告', 'error', 0);
   state.sequence++;
   return true;
 }
 
-export function issueRedCardState(state: RefereeRuntimeState, robotId: number): boolean {
-  const robot = state.robots.get(robotId);
-  if (!robot || robot.ejected) return false;
+function lockEjectedRobot(robot: RobotInternalState): void {
+  robot.pendingRedCard = false;
   robot.ejected = true;
   robot.yellowWindowSeconds = 0;
   robot.screenBlockSeconds = 0;
   robot.penaltyPercent = 0;
   robot.penaltyOffenderId = 0;
-  const prevHp = robot.hp;
-  robot.hp = 0;
-  if (prevHp > 0) recordRobotDamageSource(robot, 'penalty', prevHp);
   robot.respawnRemaining = 0;
   robot.respawnTotal = 0;
-  robot.heat = 0;
-  robot.heatAtLock = 0;
-  robot.heatLockActive = false;
   robot.matchLockActive = true;
-  cancelPendingSupplies(state, robot);
-  clearRespawnProtection(robot);
   robot.chassisCutSeconds = 0;
   robot.overpowerRemainingSeconds = 0;
   robot.canBuyHere = false;
   robot.captureSeconds = 0;
   robot.captureHoldSeconds = 0;
-  robot.healingAccumulator = 0;
   robot.buffs = [];
-  state.crossings.delete(robotId);
-  state.lastCard.delete(robotId);
-  const teamZh = robot.team === 'red' ? '红方' : '蓝方';
-  emitRefereeEvent(
-    state,
-    'red_card',
-    `${teamZh}${robotId % 100}号机器人违规罚下`,
-    'error',
-    0,
-  );
-  refreshFieldRewards(state);
+}
+
+/** Ejections at one instant must resolve together before checking control or 1v1 HP. */
+function ejectRobots(
+  state: RefereeRuntimeState,
+  robots: RobotInternalState[],
+  losses: CardLosses = { red: 0, blue: 0 },
+): void {
+  const deaths: RobotInternalState[] = [];
+  for (const robot of robots) {
+    lockEjectedRobot(robot);
+    if (isInMatchStage(state) && robot.participated && robot.hp > 0) {
+      losses[robot.team] += robot.hp;
+      recordRobotDamageSource(state, robot, 'penalty', robot.hp);
+      deaths.push(robot);
+    } else {
+      clearDeathState(state, robot);
+    }
+    getTeamState(state, robot.team).warning = { level: 3, offendingRobotId: robot.id, count: 1 };
+    const teamZh = robot.team === 'red' ? '红方' : '蓝方';
+    emitRefereeEvent(state, 'red_card', `${teamZh}${robot.id % 100}号机器人违规罚下`, 'error', 0);
+  }
+  creditCardLosses(state, losses);
+  for (const robot of deaths) onRobotDeathState(state, robot, null);
+  if (deaths.length === 0) refreshFieldRewards(state);
+  else awardDisadvantageCompensationState(state);
   checkImmediateWinnerState(state);
   state.sequence++;
+}
+
+function issueRedCards(state: RefereeRuntimeState, robots: RobotInternalState[]): boolean {
+  if (state.stage === MATCH_STAGE.Settlement || robots.length === 0) return false;
+  if (inSelfCheck(state)) {
+    for (const robot of robots) robot.pendingRedCard = true;
+    state.sequence++;
+  } else {
+    ejectRobots(state, robots);
+  }
   return true;
+}
+
+export function issueRedCardState(state: RefereeRuntimeState, robotId: number): boolean {
+  const robot = state.robots.get(robotId);
+  return !!robot && canReceiveCard(robot) && issueRedCards(state, [robot]);
+}
+
+export function issueAllRedCardsState(state: RefereeRuntimeState): boolean {
+  return issueRedCards(state, Array.from(state.robots.values()).filter(canReceiveCard));
+}
+
+export function applyPendingRedCardsState(state: RefereeRuntimeState): void {
+  if (state.stage !== MATCH_STAGE.InProgress) return;
+  const pending = Array.from(state.robots.values()).filter((robot) => robot.pendingRedCard);
+  if (pending.length > 0) ejectRobots(state, pending);
 }

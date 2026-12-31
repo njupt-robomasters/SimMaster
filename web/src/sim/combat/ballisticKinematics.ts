@@ -149,7 +149,9 @@ export interface ArmorPlateDef {
 }
 
 /** Test the contact point in full plate coordinates, including the four 45° cut corners. */
-export function insideArmorArea(plate: ArmorPlateDef, x: number, y: number): boolean {
+export function insideArmorArea(
+  plate: Pick<ArmorPlateDef, 'widthM' | 'heightM' | 'chamferM' | 'coveredHeightM'>, x: number, y: number,
+): boolean {
   const marginX = plate.widthM * 0.5 - Math.abs(x);
   const marginY = plate.heightM * 0.5 - Math.abs(y);
   // Metres. A small tolerance keeps exact boundaries inclusive after rigid transforms.
@@ -179,6 +181,8 @@ export interface CombatTarget {
 }
 
 export interface ArmorHitEvent0x0206 {
+  /** A received report has a wire shot ID and must never be published again. */
+  remote?: boolean;
   shooterId: number;
   shotId: number;
   targetId: number;

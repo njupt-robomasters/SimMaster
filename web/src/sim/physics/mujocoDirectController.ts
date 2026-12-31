@@ -39,6 +39,7 @@ export function applyDirectController(
 ): void {
   if (!Number.isFinite(dt) || dt <= 0) return;
   const { manifest, bindings, guard, state, data, energy } = ctx;
+  energy.setRobotDead(req.refereeDead === true);
   const cfg = manifest.directDrive;
   const kin = manifest.kinematics;
   const followWheels = !kin.canStrafe;

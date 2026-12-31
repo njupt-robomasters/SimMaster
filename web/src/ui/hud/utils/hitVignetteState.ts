@@ -114,10 +114,9 @@ export interface DamageBreakdownBaseline {
   projectile17mm: number;
   projectile42mm: number;
   collision: number;
-  overspeed: number;
-  overheat: number;
-  overpower: number;
+  penalty: number;
   offline: number;
+  moduleOffline: number;
 }
 
 export interface DamageBreakdownDeltas {
@@ -139,16 +138,15 @@ export function normalizeDamageBreakdown(
     projectile17mm: sanitizeCounter(breakdown?.projectile17mm),
     projectile42mm: sanitizeCounter(breakdown?.projectile42mm),
     collision: sanitizeCounter(breakdown?.collision),
-    overspeed: sanitizeCounter(breakdown?.overspeed),
-    overheat: sanitizeCounter(breakdown?.overheat),
-    overpower: sanitizeCounter(breakdown?.overpower),
-    offline: sanitizeCounter(breakdown?.offline ?? breakdown?.moduleOffline),
+    penalty: sanitizeCounter(breakdown?.penalty),
+    offline: sanitizeCounter(breakdown?.offline),
+    moduleOffline: sanitizeCounter(breakdown?.moduleOffline),
   };
 }
 
 /**
  * Computes positive counter increments for Layer 1 (`17mm`, `42mm`, `collision`) and
- * Layer 2 (`overspeed`, `overheat`, `overpower`, `offline`) while safely absorbing resets/respawns.
+ * Layer 2 (`penalty`, `offline`, `moduleOffline`) while safely absorbing resets/respawns.
  */
 export function extractDamageBreakdownDeltas(
   prev: DamageBreakdownBaseline | null,
@@ -164,10 +162,9 @@ export function extractDamageBreakdownDeltas(
     posDelta(prev.projectile42mm, next.projectile42mm) +
     posDelta(prev.collision, next.collision);
   const penaltyDelta =
-    posDelta(prev.overspeed, next.overspeed) +
-    posDelta(prev.overheat, next.overheat) +
-    posDelta(prev.overpower, next.overpower) +
-    posDelta(prev.offline, next.offline);
+    posDelta(prev.penalty, next.penalty) +
+    posDelta(prev.offline, next.offline) +
+    posDelta(prev.moduleOffline, next.moduleOffline);
   return { armorOrCollisionDelta, penaltyDelta, nextBaseline: next };
 }
 
@@ -228,7 +225,7 @@ export function syncLowHpState(state: HitVignetteState, isLowHp: boolean): void 
 }
 
 /**
- * Triggers Layer 2 penalty HP-loss pulse (`overspeed`, `overheat`, `overpower`, `offline`):
+ * Triggers Layer 2 penalty HP-loss pulse (`penalty`, `offline`, `moduleOffline`):
  * - If inactive: starts from `phase = 0, rising = true, remainSec = 2.0`
  * - If active and NOT in low-HP: refreshes `remainSec = 2.0`
  * - If in low-HP: NEVER truncates the active `420s` low-HP pulse

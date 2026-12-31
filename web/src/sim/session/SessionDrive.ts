@@ -1,5 +1,5 @@
 import {
-  resolveRobotPowerRails, type ControlSource, type ExtendedDirectControlInput,
+  isMatchCountdown, resolveRobotPowerRails, type ControlSource, type ExtendedDirectControlInput,
   type MatchRobotSnapshot, type SightGraphicPrimitive,
 } from '@/contracts';
 import type { ArenaPropController } from '../ArenaPropController';
@@ -49,6 +49,10 @@ export class SessionDrive {
   get isMcu() { return this.source === 'mcu'; }
   get waitingForPose() { return this.isMcu && !this.mcu.hasPose(); }
   get parameters() { return this.effective; }
+  get countdown(): boolean {
+    const { currentStage, pausedFromStage } = this.roster.referee;
+    return isMatchCountdown({ stage: currentStage, pausedFromStage });
+  }
 
   /** Resolve generic launcher preferences using the requested seat, including when previewing a seat change. */
   parametersFor(id?: number, profileId?: string): RobotParameters {
@@ -100,7 +104,8 @@ export class SessionDrive {
       if (id !== undefined && id !== robot.robotId) continue;
       const rails = resolveRobotPowerRails(robot, snapshot);
       this.physics.setChassisPowerLimit(
-        robot.robotId, robot.chassisPowerLimitWatts, robot.chassisCutSeconds, rails.chassisPowerOn, rails.gimbalPowerOn,
+        robot.robotId, robot.chassisPowerLimitWatts, robot.chassisCutSeconds,
+        rails.chassisPowerOn, rails.gimbalPowerOn, !robot.isAlive,
       );
     }
   }
@@ -119,7 +124,8 @@ export class SessionDrive {
     );
     if (robot) {
       this.physics.setChassisPowerLimit(
-        localRobotId, policy.resolvedPowerLimitW, policy.cutSeconds, policy.drivePowered, policy.gimbalPowered,
+        localRobotId, policy.resolvedPowerLimitW, policy.cutSeconds,
+        policy.drivePowered, policy.gimbalPowered, !robot.isAlive,
       );
     }
     return policy;
@@ -134,8 +140,9 @@ export class SessionDrive {
     const robot = localRobotId > 0 ? referee.getRobotSnapshot(localRobotId) : undefined;
     const manifest = this.registry.getSync(localProfileId);
     const power = this.applyPower(robot, manifest);
-    const canDrive = !this.isMcu && !isSpectator && localRobotId > 0 && !((robot?.screenBlockSeconds ?? 0) > 0) &&
-      referee.currentStage !== MATCH_STAGE.Settlement && (input.cameraMode === 1 || input.cameraMode === 2);
+    const canDrive = !this.countdown && !this.isMcu && !isSpectator && localRobotId > 0 &&
+      (robot?.screenBlockSeconds ?? 0) <= 0 && referee.currentStage !== MATCH_STAGE.Settlement &&
+      (input.cameraMode === 1 || input.cameraMode === 2);
     this.physics.setPropsState(props.toRenderPropState(referee.getArenaPropState(), referee));
     const robotId = localRobotId > 0 ? localRobotId : 0;
     const peers = this.remote.step({ localRobotId: robotId, remoteMotion });

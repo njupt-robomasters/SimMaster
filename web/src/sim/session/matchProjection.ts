@@ -1,5 +1,6 @@
 import { resolveRobotPowerRails, type MatchRobotSnapshot, type MatchStage } from '@/contracts';
 import type { MatchTickMsg } from '@/net/ProtoCodec';
+import { isPassiveBuffSource } from '../referee/RuleSet2027';
 import type { RemoteSight } from '../control/RemotePeerControlProvider';
 import type { WebMatchSnapshot } from '../sessionFrameAssembler';
 import type { ProjectileAmmoType } from '../combat/BallisticsEngine';
@@ -111,6 +112,7 @@ function projectRobot(
           ? Boolean(tr.locked)
           : r.isMatchFireLocked,
     isRedCardEjected,
+    pendingRedCard: tr.pendingRedCard ?? r.pendingRedCard,
     yellowCards: tr.yellowCards ?? r.yellowCards,
     screenBlockSeconds: isRedCardEjected ? 0 : (tr.screenBlockSeconds ?? r.screenBlockSeconds),
     inSupplyZone: tr.supply !== undefined ? Boolean(tr.supply) : r.inSupplyZone,
@@ -135,7 +137,10 @@ export function projectMatchTick(
   base: WebMatchSnapshot, tick: MatchTickMsg | null, preserveLocalOnlineId: number,
 ): WebMatchSnapshot {
   if (!tick) return base;
-  const buffsByRobot = groupBuffs(tick);
+  // Complete participant records were already hydrated by the referee. Only a
+  // sparse overlay needs its own list, lest it erase projected RFID grace clocks.
+  const overlay = Array.isArray(tick.robotBuffs) && tick.robots?.some(r => r.hasEverJoined === undefined);
+  const buffsByRobot = overlay ? groupBuffs(tick) : undefined;
   const tickRobotMap = new Map<number, TickRobot>();
   for (const tr of tick.robots ?? []) {
     if (typeof tr.robotId === 'number' && tr.robotId > 0) tickRobotMap.set(tr.robotId, tr);
@@ -149,7 +154,9 @@ export function projectMatchTick(
   const powerStage = { arenaId: base.arenaId, stage: mergedStage, pausedFromStage: mergedPausedFromStage };
   const robots = base.robots.map(r => {
     const tr = tickRobotMap.get(r.robotId);
-    const buffs = Array.isArray(tick.robotBuffs) ? (buffsByRobot.get(r.robotId) ?? []) : r.buffs;
+    const buffs = buffsByRobot && tr?.hasEverJoined === undefined
+      ? [...(buffsByRobot.get(r.robotId) ?? []), ...r.buffs.filter(b => isPassiveBuffSource(b.sourceCode))]
+      : r.buffs;
     const preserve = preserveLocalOnlineId > 0 && r.robotId === preserveLocalOnlineId;
     const robot = tr ? projectRobot(r, tr, preserve, buffs) : r;
     const rails = resolveRobotPowerRails({
@@ -193,6 +200,16 @@ export function projectMatchTick(
     blueOutpostHp: tick.blueOutpostHp ?? base.blueOutpostHp,
     redScore: tick.redScore ?? base.redScore,
     blueScore: tick.blueScore ?? base.blueScore,
+    redAmmoFired: tick.red?.shots ?? base.redAmmoFired,
+    blueAmmoFired: tick.blue?.shots ?? base.blueAmmoFired,
+    redAmmoPurchased: tick.red?.ammoPurchased ?? base.redAmmoPurchased,
+    blueAmmoPurchased: tick.blue?.ammoPurchased ?? base.blueAmmoPurchased,
+    redAmmo42Purchased: tick.red?.ammo42Purchased ?? base.redAmmo42Purchased,
+    blueAmmo42Purchased: tick.blue?.ammo42Purchased ?? base.blueAmmo42Purchased,
+    redDamageDealt: tick.red?.damage ?? base.redDamageDealt,
+    blueDamageDealt: tick.blue?.damage ?? base.blueDamageDealt,
+    redAssemblyLevel: tick.red?.assemblyLevel ?? base.redAssemblyLevel,
+    blueAssemblyLevel: tick.blue?.assemblyLevel ?? base.blueAssemblyLevel,
     redControl: tick.red?.control ?? base.redControl,
     blueControl: tick.blue?.control ?? base.blueControl,
     winnerTeam: (tick.winnerTeam !== undefined ? tick.winnerTeam : base.winnerTeam) as 0 | 1 | 2,

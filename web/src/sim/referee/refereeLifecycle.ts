@@ -5,26 +5,26 @@ import {
   emitRefereeEvent,
   isInfantryId,
   isPracticeStage,
-  isRobotAlive,
-  type RobotInternalState,
+  isHeavyId,
   MATCH_STAGE,
   stopOutpostRotationState,
   type RefereeRuntimeState,
 } from './refereeInternalTypes';
-import { recordRobotDamageSource } from './refereeDamageAccounting';
+import { advanceAssembly } from './refereeAssembly';
+import { refreshHeavyAttributes, updateHeavyUnlocks } from './refereeHeavyLauncher';
+import { advancePeriodicGoldState, awardDisadvantageCompensationState } from './refereeTeamEconomy';
+import { advanceSentryState, initializeSentry } from './refereeSentry';
 import { resetRoundRuntimeState } from './refereeStateFactory';
-import { sentryCardCutSeconds } from './refereePenalties';
+import { applyPendingRedCardsState, sentryCardCutSeconds } from './refereePenalties';
 import { createCombatCallbacks } from './refereeProgression';
 import {
   advanceHeatState,
-  advancePeriodicGoldState,
   advanceRobotTimersState,
-  awardDisadvantageCompensationState,
 } from './refereeTimersAndHeat';
 import { advanceRuneState, resetPracticeRuneState, updateRuneOpportunitiesState } from './refereePowerRune';
-import { checkImmediateWinnerState, determineTimedWinnerState, emitMatchEndEvent } from './refereeSettlement';
+import { checkImmediateWinnerState, determineTimedWinnerState, settleMatchState } from './refereeSettlement';
 import { advanceTerritoriesState, splitAtFieldBoundary } from './refereeTerritoriesAndFortress';
-import { advanceFieldState, collectSentryAmmo } from './refereeZonesAndRfid';
+import { advanceFieldState, collectSentryAmmo, expireFieldActivations } from './refereeZonesAndRfid';
 
 export function clearWarmupFieldState(state: RefereeRuntimeState): void {
   const prev = Array.from(state.robots.values()).map((r) => ({
@@ -34,6 +34,11 @@ export function clearWarmupFieldState(state: RefereeRuntimeState): void {
     participated: r.participated,
     forcedLogin: r.forcedLogin,
     ejected: r.ejected,
+    pendingRedCard: r.pendingRedCard,
+    semiAutomatic: r.sentry?.semiAutomatic ?? false,
+    shooterOffline: r.shooterOffline,
+    shooterLossRatio: r.shooterLossRatio,
+    offlineModules: r.offlineModules,
     yellowCards: r.yellowCards,
     yellowWindowSeconds: r.yellowWindowSeconds,
     screenBlockSeconds: r.screenBlockSeconds,
@@ -53,7 +58,13 @@ export function clearWarmupFieldState(state: RefereeRuntimeState): void {
     coolingPerSecond: r.coolingPerSecond,
     coolingRateOverride: r.coolingRateOverride,
   }));
+  const { red, blue } = state;
   resetRoundRuntimeState(state);
+  for (const previous of [red, blue]) {
+    const next = state[previous.team];
+    next.warning = previous.warning;
+    next.dualYellowCards = previous.dualYellowCards;
+  }
   for (const old of prev) {
     const r = state.robots.get(old.id);
     if (!r) continue;
@@ -63,6 +74,11 @@ export function clearWarmupFieldState(state: RefereeRuntimeState): void {
     r.forcedLogin = old.forcedLogin;
     if (old.forcedLogin) r.measuredPowerWatts = Math.max(r.measuredPowerWatts, 5.0);
     r.ejected = old.ejected;
+    r.pendingRedCard = old.pendingRedCard;
+    r.shooterOffline = old.shooterOffline;
+    r.shooterLossRatio = old.shooterLossRatio;
+    r.offlineModules = old.offlineModules;
+    initializeSentry(state, r, old.semiAutomatic);
     r.yellowCards = old.yellowCards;
     r.yellowWindowSeconds = old.yellowWindowSeconds;
     if (!old.ejected) {
@@ -96,11 +112,10 @@ export function clearWarmupFieldState(state: RefereeRuntimeState): void {
 }
 
 function advanceRunningState(state: RefereeRuntimeState, step: number): void {
-  const prevRemaining = state.matchRemaining;
   state.matchElapsed += step;
   state.matchRemaining = Math.max(0, state.matchRemaining - step);
 
-  advancePeriodicGoldState(state, prevRemaining, state.matchRemaining);
+  advancePeriodicGoldState(state, step);
   advanceFieldState(state, step);
 
   if (state.rules.arenaId === 'rmuc2027_7v7') {
@@ -111,8 +126,12 @@ function advanceRunningState(state: RefereeRuntimeState, step: number): void {
   }
 
   advanceRobotTimersState(state, step);
+  if (state.stage === MATCH_STAGE.Settlement) return;
   advanceTerritoriesState(state, step, createCombatCallbacks(state));
   advanceHeatState(state, step);
+  updateHeavyUnlocks(state);
+  advanceSentryState(state, step);
+  advanceAssembly(state, step);
   awardDisadvantageCompensationState(state);
 
   if (state.rules.arenaId === 'rmuc2027_7v7' && state.matchElapsed >= 180 - 1e-8) {
@@ -145,15 +164,12 @@ function advanceRunningState(state: RefereeRuntimeState, step: number): void {
 
   if (checkImmediateWinnerState(state)) return;
 
-  if (state.matchRemaining <= 1e-9) {
-    state.stage = MATCH_STAGE.Settlement;
-    state.phaseRemaining = 0;
-    state.winner = determineTimedWinnerState(state);
-    if (state.winner === 'red') state.redScore++;
-    else if (state.winner === 'blue') state.blueScore++;
-    emitMatchEndEvent(state);
-    state.sequence++;
-  }
+  if (state.matchRemaining <= 1e-9) settleTimedMatch(state);
+}
+
+function settleTimedMatch(state: RefereeRuntimeState): void {
+  const winner = determineTimedWinnerState(state);
+  settleMatchState(state, winner, state.winReason);
 }
 
 function enterSelfCheck(state: RefereeRuntimeState): void {
@@ -181,7 +197,12 @@ function enterRunning(state: RefereeRuntimeState): void {
   updateRuneOpportunitiesState(state);
   state.phaseRemaining = state.rules.matchSeconds;
   state.matchRemaining = state.rules.matchSeconds;
+  for (const robot of state.robots.values()) {
+    if (isHeavyId(robot.id)) refreshHeavyAttributes(state, robot);
+  }
   emitRefereeEvent(state, 'match_start', '比赛开始！', 'success', 0);
+  applyPendingRedCardsState(state);
+  checkImmediateWinnerState(state);
 }
 
 function advancePhaseState(state: RefereeRuntimeState): void {
@@ -196,15 +217,8 @@ function advancePhaseState(state: RefereeRuntimeState): void {
       enterRunning(state);
       break;
     case MATCH_STAGE.InProgress:
-      state.stage = MATCH_STAGE.Settlement;
-      state.phaseRemaining = 0;
-      if (!state.winner) {
-        state.winner = determineTimedWinnerState(state);
-        if (state.winner === 'red') state.redScore++;
-        else if (state.winner === 'blue') state.blueScore++;
-      }
-      emitMatchEndEvent(state);
-      break;
+      settleTimedMatch(state);
+      return;
     default:
       state.phaseRemaining = 0;
       break;
@@ -299,22 +313,10 @@ export function resetMatchState(
 }
 
 export function abortMatchState(state: RefereeRuntimeState, manualWinner?: 'red' | 'blue'): void {
-  // Avoid double-scoring if overturning or repeating a verdict after Settlement
-  if (state.stage === MATCH_STAGE.Settlement) {
-    if (state.winner === 'red' && state.redScore > 0) state.redScore--;
-    else if (state.winner === 'blue' && state.blueScore > 0) state.blueScore--;
-  }
-  state.stage = MATCH_STAGE.Settlement;
-  state.phaseRemaining = 0;
-  state.aborted = !manualWinner;
-  state.winner = manualWinner ?? null;
-  state.winReason = manualWinner
-    ? MatchWinReasonCode.ManualDecision
-    : MatchWinReasonCode.Aborted;
-  if (manualWinner === 'red') state.redScore++;
-  else if (manualWinner === 'blue') state.blueScore++;
-  emitMatchEndEvent(state);
-  state.sequence++;
+  settleMatchState(
+    state, manualWinner ?? null,
+    manualWinner ? MatchWinReasonCode.ManualDecision : MatchWinReasonCode.Aborted,
+  );
 }
 
 export function advanceRefereeState(state: RefereeRuntimeState, elapsedSeconds: number): void {
@@ -327,16 +329,6 @@ export function advanceRefereeState(state: RefereeRuntimeState, elapsedSeconds: 
     return;
   }
 
-  // Account for disconnected seats once per outer tick, even if it spans several field steps.
-  const offlineBefore: { robot: RobotInternalState; hp: number }[] = [];
-  if (state.stage === MATCH_STAGE.InProgress) {
-    for (const robot of state.robots.values()) {
-      if (robot.participated && !robot.isOnline && isRobotAlive(robot)) {
-        offlineBefore.push({ robot, hp: robot.hp });
-      }
-    }
-  }
-
   const callbacks = createCombatCallbacks(state);
   let remaining = elapsedSeconds;
   while (remaining > 1e-9 && state.stage !== MATCH_STAGE.Settlement) {
@@ -344,9 +336,7 @@ export function advanceRefereeState(state: RefereeRuntimeState, elapsedSeconds: 
       !state.rules.isFreeRoam &&
       state.stage !== MATCH_STAGE.NotStarted;
     let step = Math.min(remaining, 0.05);
-    if (state.rules.arenaId === 'rmuc2027_7v7') {
-      step = splitAtFieldBoundary(state, step);
-    }
+    step = splitAtFieldBoundary(state, step);
     if (timed) {
       step = Math.min(step, Math.max(0, state.phaseRemaining));
     }
@@ -361,21 +351,16 @@ export function advanceRefereeState(state: RefereeRuntimeState, elapsedSeconds: 
       if (practice) advanceTerritoriesState(state, step, callbacks);
       advanceHeatState(state, step);
     }
+    if (state.stage === MATCH_STAGE.Settlement) break;
+    expireFieldActivations(state, callbacks);
     advanceRuneState(state, step, callbacks);
     updateRuneOpportunitiesState(state);
 
     remaining -= step;
-    if (!timed || state.stage === MATCH_STAGE.Settlement) continue;
+    if (!timed) continue;
     state.phaseRemaining = Math.max(0, state.phaseRemaining - step);
     if (state.phaseRemaining <= 1e-9) {
       advancePhaseState(state);
-    }
-  }
-
-  for (const { robot, hp } of offlineBefore) {
-    const current = state.robots.get(robot.id);
-    if (current === robot && !current.isOnline && current.hp < hp) {
-      recordRobotDamageSource(current, 'offline', hp - current.hp);
     }
   }
 }

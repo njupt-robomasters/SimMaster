@@ -79,6 +79,10 @@ export class MultiplayerSessionBridge {
     return this.activeRoomCode !== null;
   }
 
+  sendSentryCommand(robotId: number, command: number): boolean {
+    return this.started && this.actions.localSentryCommand(robotId, command);
+  }
+
   start(): void {
     if (this.started) return;
     this.started = true;

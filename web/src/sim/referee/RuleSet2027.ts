@@ -68,6 +68,15 @@ export const enum RefereeBuffSource {
   BuyRespawnPower = 10,
   Custom = 11,
   PowerRune = 12,
+  Assembly = 13,
+  SentryPosture = 14,
+  HeavyProtection = 15,
+}
+
+/** These projections are rebuilt on both peers from equipment, posture and the match clock. */
+export function isPassiveBuffSource(sourceCode: number | undefined): boolean {
+  return sourceCode === RefereeBuffSource.Assembly ||
+    sourceCode === RefereeBuffSource.SentryPosture || sourceCode === RefereeBuffSource.HeavyProtection;
 }
 
 export const enum RefereeTerritoryKind {
@@ -110,18 +119,22 @@ export interface RuleSetConfig {
   readonly allowsRespawn: boolean;
   readonly allowsHealingVampire: boolean;
   readonly teamAmmoQuota: number;
+  readonly teamAmmo42Quota: number;
 }
 
 export const RMUC_AMMO_QUOTA = 1000;
+export const RMUC_AMMO_42_QUOTA = 100;
 export const REMOTE_AMMO_AMOUNT = 100;
 export const REMOTE_42MM_AMMO_AMOUNT = 10;
 export const REMOTE_AMMO_COST = 150;
+export const REMOTE_DELAY_SECONDS = 6;
 export const SUPPLY_AMMO_STEP = 10;
 export const HERO_42MM_SUPPLY_STEP = 1;
-export const HERO_42MM_UNIT_COST = 15;
-export const HERO_42MM_QUOTA_WEIGHT = 10;
+export const HERO_42MM_UNIT_COST = 10;
 export const INFANTRY_17MM_RAW_DAMAGE = 20;
-export const HERO_42MM_RAW_DAMAGE = 100;
+export const HERO_42MM_RAW_DAMAGE = 200;
+export const YELLOW_CARD_SCREEN_SECONDS = 5;
+export const SENTRY_CARD_CUT_SECONDS = 2;
 export const ARMOR_MIN_DETECTION_INTERVAL_MS = 50;
 export const POWER_RUNE_HOLD_TRIGGER_SECONDS = 1.0;
 
@@ -160,6 +173,7 @@ export function getRuleSet2027(arenaId: ArenaId): RuleSetConfig {
         allowsRespawn: false,
         allowsHealingVampire: true,
         teamAmmoQuota: Number.MAX_SAFE_INTEGER,
+        teamAmmo42Quota: Number.MAX_SAFE_INTEGER,
       };
     case 'rmul2027_3v3':
       return {
@@ -184,6 +198,7 @@ export function getRuleSet2027(arenaId: ArenaId): RuleSetConfig {
         allowsRespawn: true,
         allowsHealingVampire: false,
         teamAmmoQuota: Number.MAX_SAFE_INTEGER,
+        teamAmmo42Quota: Number.MAX_SAFE_INTEGER,
       };
     case 'rmuc2027_7v7':
       return {
@@ -208,6 +223,7 @@ export function getRuleSet2027(arenaId: ArenaId): RuleSetConfig {
         allowsRespawn: true,
         allowsHealingVampire: false,
         teamAmmoQuota: RMUC_AMMO_QUOTA,
+        teamAmmo42Quota: RMUC_AMMO_42_QUOTA,
       };
     case 'lab_flat':
     default:
@@ -233,8 +249,14 @@ export function getRuleSet2027(arenaId: ArenaId): RuleSetConfig {
         allowsRespawn: true,
         allowsHealingVampire: false,
         teamAmmoQuota: Number.MAX_SAFE_INTEGER,
+        teamAmmo42Quota: Number.MAX_SAFE_INTEGER,
       };
   }
+}
+
+export function getInfantryLevelCap2027(arenaId: ArenaId, assemblyLevel: number): number {
+  if (arenaId === 'rmuc2027_7v7') return assemblyLevel >= 3 ? 10 : assemblyLevel >= 2 ? 7 : 5;
+  return arenaId === 'lab_flat' ? 10 : 1;
 }
 
 export function getInfantryAttributes2027(
@@ -273,6 +295,22 @@ export function getInfantryAttributes2027(
   };
 }
 
+/** RMUC table 5-17 and RMUL table 3-2. A dash denotes an unavailable launcher. */
+export function getHeavyAttributes2027(
+  arenaId: ArenaId,
+  assemblyLevel: number,
+  installed: boolean,
+): InfantryAttributes {
+  const league = arenaId === 'rmul2027_3v3';
+  const unarmedHp = league ? 100 : 400 + Math.min(2, assemblyLevel) * 50;
+  return {
+    maxHp: installed ? (league ? 450 : 600) : unarmedHp,
+    chassisPowerWatts: 50,
+    heatLimit: installed ? (league ? 250 : 300) : 0,
+    coolingPerSecond: installed ? (league ? 66 : 100) : 0,
+  };
+}
+
 export function getRobotBaseAttributes2027(
   arenaId: ArenaId,
   robotId: number,
@@ -285,8 +323,7 @@ export function getRobotBaseAttributes2027(
     return { maxHp: 400, chassisPowerWatts: 100, heatLimit: 260, coolingPerSecond: 30 };
   }
   if (num === 1) {
-    const heroHp = arenaId === 'rmul2027_3v3' ? 450 : 500;
-    return { maxHp: heroHp, chassisPowerWatts: 100, heatLimit: 240, coolingPerSecond: 30 };
+    return getHeavyAttributes2027(arenaId, 0, arenaId === 'lab_flat');
   }
   return getInfantryAttributes2027(arenaId, level, chassisPriority, weaponPriority);
 }
@@ -364,6 +401,16 @@ export function isReservedAerialSeat(robotId: number): boolean {
   return robotId % 100 === 6;
 }
 
+export function isSentryId(id: number): boolean {
+  return id % 100 === 7;
+}
+
+export function isLivingGroundCompetitor(
+  robotId: number, participated: boolean, online: boolean, alive: boolean,
+): boolean {
+  return participated && online && alive && !isReservedAerialSeat(robotId);
+}
+
 export function getRosterForArena(arenaId: ArenaId): Array<{ robotId: number; team: 'red' | 'blue' }> {
   if (arenaId === 'rmul2027_1v1') {
     return [
@@ -401,6 +448,7 @@ export {
   getZonesForArena,
   hasZoneKind,
   needsLowProfileTunnel,
+  POWER_RUNE_TARGET_RADIUS_M,
   readRfidCards2027,
   SEVEN_TUNNEL_GATES,
   splitRfidMask,

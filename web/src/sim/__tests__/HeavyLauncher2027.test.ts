@@ -108,7 +108,7 @@ describe('2027 42 mm launcher profiles', () => {
         if (blocked === 'overspeed') {
           expect(fireMeasured(16.5001)).not.toBeNull();
         } else if (blocked === 'heat') {
-          for (let n = 0; n < 3; n++) expect(fireMeasured(16)).not.toBeNull();
+          for (let n = 0; n < 4; n++) expect(fireMeasured(16)).not.toBeNull();
           expect(ref.getRobotSnapshot(1)?.isHeatLocked).toBe(true);
         } else if (blocked === 'yellow') {
           expect(ref.issueYellowCard(1)).toBe(true);
@@ -264,9 +264,13 @@ describe('2027 42 mm launcher profiles', () => {
 function prepareMatch(session: WebLocalSession, arena: typeof arenas[number]) {
   session.applyRefereeCommand('skip-to-match');
   const referee = session.getRefereeEngine();
+  if (arena === arenas[0]) session.applyRefereeCommand('set-match-time', undefined, 120);
+  referee.setShooterTelemetry(1, true);
   const point = arena === arenas[0] ? { x: 12, y: 5.5, z: 0 } : { x: 4.75, y: -2.5, z: 0 };
   referee.updateField(new Map([[1, point]]));
   expect(referee.buyAmmo(1, { amount: 5 })).toBe(true);
+  referee.updateField(new Map([[1, { x: 0, y: 0, z: 0 }]]));
+  referee.advance(2.01);
 }
 
 function checkSpeedAndLock(session: WebLocalSession, speed: number) {

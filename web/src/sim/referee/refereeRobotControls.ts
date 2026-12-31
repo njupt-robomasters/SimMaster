@@ -9,6 +9,7 @@ import {
 import {
   applyRobotAttributes,
   emitRefereeEvent,
+  isHeavyId,
   isInfantryId,
   isInMatchStage,
   isPracticeStage,
@@ -17,11 +18,14 @@ import {
   type RefereeRuntimeState,
   type RobotInternalState,
 } from './refereeInternalTypes';
+import { refreshHeavyAttributes } from './refereeHeavyLauncher';
+import { initializeSentry } from './refereeSentry';
 import { resetRobotDamageBreakdown } from './refereeDamageAccounting';
 import { refreshFieldRewards } from './refereeProgression';
 import { clearRespawnProtection, onRobotDeathState } from './refereeRespawn';
 import { createRobotInternal, resolveInitialAmmoForRobot } from './refereeStateFactory';
 import { clearPendingSupplies } from './refereeSupply';
+import { clearRobotActivations } from './refereeZonesAndRfid';
 
 export const CUSTOM_MAX_HP_MIN = 1;
 export const CUSTOM_MAX_HP_MAX = 5000;
@@ -34,6 +38,7 @@ export const CUSTOM_COOLING_RATE_MAX = 2000;
 
 function clearRefereePenalties(robot: RobotInternalState): void {
   robot.ejected = false;
+  robot.pendingRedCard = false;
   robot.yellowCards = 0;
   robot.yellowWindowSeconds = 0;
   robot.respawnRemaining = 0;
@@ -78,6 +83,7 @@ export function setRobotHpState(
   } else {
     robot.hp = clamped;
     if (!wasAlive) {
+      resetRobotDamageBreakdown(robot);
       robot.respawnRemaining = 0;
       robot.respawnTotal = 0;
       robot.heat = 0;
@@ -222,6 +228,16 @@ export function resetRobotToRuleDefaultsState(
   fresh.isOnline = nextOnline;
   fresh.participated = nextOnline;
   fresh.forcedLogin = false;
+  // An administrative performance reset cannot replay a paid order, restore
+  // a spent posture allowance, or undo an already completed installation.
+  if (existing.sentry) {
+    initializeSentry(state, fresh, existing.sentry.semiAutomatic);
+    fresh.sentry = existing.sentry;
+  }
+  if (isHeavyId(robotId)) {
+    fresh.heavyInstalled = existing.heavyInstalled;
+    refreshHeavyAttributes(state, fresh);
+  }
   state.robots.set(robotId, fresh);
 
   if (state.lastShooterRobotId === robotId) {
@@ -282,7 +298,28 @@ export function reviveSingleRobot(state: RefereeRuntimeState, robotId: number): 
   const robot = state.robots.get(robotId);
   if (!robot) return;
   clearRefereePenalties(robot);
+  resetRobotDamageBreakdown(robot);
   robot.hp = robot.maxHp;
+  state.sequence++;
+}
+
+function clearFieldContact(state: RefereeRuntimeState, robot: RobotInternalState, preserveCapture = false): void {
+  robot.rfidMask = 0n;
+  clearRobotActivations(robot);
+  if (!preserveCapture) {
+    robot.captureSeconds = 0;
+    robot.captureHoldSeconds = 0;
+  }
+  state.lastCard.delete(robot.id);
+  state.crossings.delete(robot.id);
+}
+
+export function setRobotProfileState(state: RefereeRuntimeState, id: number, profileId: string): void {
+  const robot = state.robots.get(id);
+  if (!robot || robot.profileId === profileId) return;
+  robot.profileId = profileId;
+  clearFieldContact(state, robot);
+  refreshFieldRewards(state);
   state.sequence++;
 }
 
@@ -302,13 +339,8 @@ export function setRobotOnlineState(
     return;
   }
   robot.forcedLogin = false;
-  robot.rfidMask = 0n;
-  robot.atSupply = false;
-  robot.canBuyHere = false;
-  robot.captureSeconds = 0;
-  robot.captureHoldSeconds = 0;
-  state.lastCard.delete(robotId);
-  state.crossings.delete(robotId);
+  // RMUC §5.6.4.9 retains capture progress for three seconds after losing activation.
+  clearFieldContact(state, robot, isInMatchStage(state) && robot.participated && !options?.forceUnjoined);
 
   const isNonMatchStage = !isInMatchStage(state) && state.stage !== MATCH_STAGE.Settlement;
 
@@ -318,6 +350,7 @@ export function setRobotOnlineState(
     robot.participated = false;
     if (options?.forceUnjoined) {
       robot.ejected = false;
+      robot.pendingRedCard = false;
       robot.yellowCards = 0;
       robot.yellowWindowSeconds = 0;
       robot.matchLockActive = false;
@@ -378,7 +411,9 @@ export function setPerformanceState(
   weaponPriority: WeaponPriority,
 ): boolean {
   const robot = state.robots.get(robotId);
-  if (!robot || !isInfantryId(robotId) || !isPracticeStage(state) || robot.customPerformanceOverride) {
+  if (!robot || !isInfantryId(robotId) || !isPracticeStage(state) || robot.customPerformanceOverride ||
+      state.rules.arenaId === 'rmul2027_1v1' ||
+      state.stage === MATCH_STAGE.Countdown5s || state.stage === MATCH_STAGE.Paused) {
     return false;
   }
   const changed = robot.chassisPriority !== chassisPriority;

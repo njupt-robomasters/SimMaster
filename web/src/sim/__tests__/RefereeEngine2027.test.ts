@@ -142,7 +142,7 @@ describe('RefereeEngine2027 — Official 2027 Rules', () => {
     expect(getSpeedPenalty2027('rmuc2027_7v7', 18.5, true).permanent).toBe(true);
   });
 
-  it('applies 5-second chassis power cut in both Preparation and InProgress, with 1 HP penalty only in InProgress', () => {
+  it('applies 5-second chassis power cut in both Preparation and InProgress, without HP loss', () => {
     const ref = new RefereeEngine2027('rmuc2027_7v7');
     ref.startMatch(); // Preparation stage
     expect(ref.currentStage).toBe(MATCH_STAGE.Preparation);
@@ -153,13 +153,13 @@ describe('RefereeEngine2027 — Official 2027 Rules', () => {
     expect(afterPrep.chassisCutSeconds).toBeCloseTo(5.0, 6);
     expect(afterPrep.hp).toBe(beforePrepHp); // No HP penalty in Preparation!
 
-    // Switch to InProgress -> 5s power cut + 1 HP non-lethal penalty
+    // Switch to InProgress -> 5s power cut with no HP penalty
     ref.skipToStage(MATCH_STAGE.InProgress);
     const beforeMatchHp = ref.getSnapshot().robots.find((r) => r.robotId === 3)!.hp;
     expect(ref.applyChassisOverpower(3)).toBe(true);
     const afterMatch = ref.getSnapshot().robots.find((r) => r.robotId === 3)!;
     expect(afterMatch.chassisCutSeconds).toBeCloseTo(5.0, 6);
-    expect(afterMatch.hp).toBe(beforeMatchHp - 1);
+    expect(afterMatch.hp).toBe(beforeMatchHp);
 
     // Verify ChassisEnergy2027 10Hz buffer overrun trips 5s power cut
     const energy = new ChassisEnergy2027();
@@ -234,12 +234,15 @@ describe('RefereeEngine2027 — Official 2027 Rules', () => {
     expect(ref.isBaseInvulnerable('red')).toBe(true);
     expect(ref.applyBaseDamage('red', 500, 103)).toBe(0);
 
-    // Destroy red outpost -> removes base shield, rebuilds at 500 HP after 5s uncontested
+    // Destruction drops the shield. Blue must hold the post for 5s to rebuild.
     ref.applyOutpostDamage('red', 1000, 103);
     expect(ref.isBaseInvulnerable('red')).toBe(false);
     expect(ref.getSnapshot().redOutpostHp).toBe(0);
+    ref.updateField(new Map([[103, { x: 3.1, y: 3.86, z: 0.35 }], [3, { x: 7.45, y: 0, z: 0.16 }]]));
     ref.advance(5.0);
     expect(ref.getSnapshot().redOutpostHp).toBe(500);
+    expect(ref.getOutpostOwner('red')).toBe('blue');
+    expect(ref.getRobotSnapshot(3)!.ammoReserve).toBe(100);
 
     // Power Rune: F-key 1.0s continuous hold triggers Red small rune
     expect(ref.updatePowerRuneHold(3, true, 0.6)).toBe(false);
@@ -429,6 +432,11 @@ describe('RefereeEngine2027 — Official 2027 Rules', () => {
       sourceCode: RefereeBuffSource.BaseTerritory, value: 0.5, isSustainedActive: true,
     }));
     referee.updateField(new Map([[id, { x: -x, y: 0, z: 0.16 }]]));
+    // The reader switches sides immediately, while the old point releases after 2s.
+    expect(robot.rfidMask & 0xcn).toBe(isRed ? 8n : 4n);
+    referee.advance(1.99);
+    expect(robot.canBuyHere).toBe(true);
+    referee.advance(0.01);
     expect(robot.canBuyHere).toBe(false);
     expect(robot.buffs.some(b => b.sourceCode === RefereeBuffSource.BaseTerritory && b.isSustainedActive)).toBe(false);
   });
@@ -440,17 +448,17 @@ describe('RefereeEngine2027 — Official 2027 Rules', () => {
     ref.skipToStage(MATCH_STAGE.InProgress);
     expect(ref.getSnapshot().muzzleSpeedMps).toBe(0);
 
-    // Move Heavy (#1) into Red Supply Zone and buy 3 rounds of 42mm (step=1, 15 gold/rd, quota weight=10)
+    // Move Heavy (#1) into Red Supply Zone and buy 3 rounds of 42mm (step=1, 10 gold/rd, independent 42 mm quota)
     const startGold = ref.getSnapshot().redGold;
     ref.updateField(new Map([[1, { x: 12, y: 5.5, z: 0 }]]));
     expect(ref.buyAmmo(1, { amount: 3 })).toBe(true);
-    expect(ref.getSnapshot().redGold).toBe(startGold - 45);
+    expect(ref.getSnapshot().redGold).toBe(startGold - 30);
     expect(ref.getSnapshot().robots.find((r) => r.robotId === 1)!.ammoRemaining).toBe(3);
 
     // Reject Infantry-sized remote 100-round request on Heavy; accept Heavy CTRL+3 10-round 42mm remote order (150 gold, 6s delivery)
     expect(ref.buyAmmo(1, { remote: true, amount: 100 })).toBe(false);
     expect(ref.buyAmmo(1, { remote: true, amount: 10 })).toBe(true);
-    expect(ref.getSnapshot().redGold).toBe(startGold - 45 - 150);
+    expect(ref.getSnapshot().redGold).toBe(startGold - 30 - 150);
     const pendingHeavy = ref.getSnapshot().robots.find((r) => r.robotId === 1)!;
     expect(pendingHeavy.pendingAmmoDelaySeconds).toBeCloseTo(6.0, 4);
     expect(pendingHeavy.pendingAmmoAmount).toBe(10);
@@ -468,13 +476,16 @@ describe('RefereeEngine2027 — Official 2027 Rules', () => {
     expect(ref.getSnapshot().robots.find((r) => r.robotId === 1)!.pendingHealDelaySeconds).toBeCloseTo(6.0, 4);
 
     // Firing updates muzzleSpeedMps & sets outOfCombatSeconds > 0, and resetMatch resets muzzleSpeedMps back to 0
+    expect(ref.tryFire(1, 15.8, { heavy: true }).allowed).toBe(false);
+    ref.executeRefereeCommand('set-match-time', undefined, 120);
     expect(ref.tryFire(1, 15.8, { heavy: true }).allowed).toBe(true);
     const afterShot = ref.getSnapshot();
     expect(afterShot.muzzleSpeedMps).toBeCloseTo(15.8, 4);
     expect(afterShot.robots.find((r) => r.robotId === 1)!.outOfCombatSeconds).toBeGreaterThan(5.5);
 
-    // Outpost rebuild count projection
+    // Outpost rebuild count projection after the attacker actually occupies it.
     ref.applyOutpostDamage('red', 1000, 103);
+    ref.updateField(new Map([[103, { x: 3.1, y: 3.86, z: 0.35 }]]));
     ref.advance(5.0);
     expect(ref.getSnapshot().redOutpostRebuilds).toBe(1);
 

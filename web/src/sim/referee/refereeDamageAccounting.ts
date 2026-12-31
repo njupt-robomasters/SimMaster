@@ -1,16 +1,21 @@
 import type { MatchRobotDamageBreakdownSnapshot } from '@/contracts';
-import type { RobotInternalState } from './refereeInternalTypes';
+import {
+  getTeamState,
+  isInMatchStage,
+  type RefereeRuntimeState,
+  type RobotInternalState,
+} from './refereeInternalTypes';
+import { enterCombatState } from './refereeProgression';
 
 export type RobotDamageBreakdownSnapshot = MatchRobotDamageBreakdownSnapshot;
 
+/** Speed, heat and power violations lock equipment without deducting HP. */
 export type RobotDamageSourceKind =
   | 'projectile17mm'
   | 'projectile42mm'
   | 'collision'
-  | 'overspeed'
-  | 'overheat'
-  | 'overpower'
   | 'offline'
+  | 'moduleOffline'
   | 'penalty';
 
 const robotDamageCounters = new WeakMap<RobotInternalState, RobotDamageBreakdownSnapshot>();
@@ -31,33 +36,24 @@ function emptyCounters(): RobotDamageBreakdownSnapshot {
 }
 
 export function recordRobotDamageSource(
+  state: RefereeRuntimeState,
   robot: RobotInternalState,
   source: RobotDamageSourceKind,
   amount: number,
 ): void {
-  if (!Number.isFinite(amount) || amount <= 0) return;
   const delta = Math.round(amount);
-  if (delta <= 0) return;
+  if (!Number.isFinite(delta) || delta <= 0) return;
+  if (isInMatchStage(state)) {
+    getTeamState(state, robot.team).firstDamageTime ??= state.matchElapsed;
+  }
+  enterCombatState(state, robot);
   let counters = robotDamageCounters.get(robot);
   if (!counters) {
     counters = emptyCounters();
     robotDamageCounters.set(robot, counters);
   }
   counters[source] += delta;
-  switch (source) {
-    case 'projectile17mm':
-    case 'projectile42mm':
-      counters.armorHit += delta;
-      break;
-    case 'overspeed':
-    case 'overheat':
-    case 'overpower':
-      counters.penalty += delta;
-      break;
-    case 'offline':
-      counters.moduleOffline += delta;
-      break;
-  }
+  if (source === 'projectile17mm' || source === 'projectile42mm') counters.armorHit += delta;
 }
 
 export function getRobotDamageBreakdown(robot: RobotInternalState): RobotDamageBreakdownSnapshot {
@@ -67,4 +63,12 @@ export function getRobotDamageBreakdown(robot: RobotInternalState): RobotDamageB
 
 export function resetRobotDamageBreakdown(robot: RobotInternalState): void {
   robotDamageCounters.delete(robot);
+}
+
+/** Restore the current life without replaying hits or moving either combat clock. */
+export function restoreRobotDamageBreakdown(
+  robot: RobotInternalState,
+  snapshot: RobotDamageBreakdownSnapshot,
+): void {
+  robotDamageCounters.set(robot, { ...snapshot });
 }

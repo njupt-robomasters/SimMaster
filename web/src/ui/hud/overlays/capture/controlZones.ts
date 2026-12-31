@@ -1,4 +1,5 @@
 import { MatchStage, type MatchControlZoneSnapshot, type MatchSnapshot } from '@/contracts';
+import { advanceZoneProgress } from '@/sim/referee/fieldProgress';
 import { BANNER_INTERPOLATION_LIMIT_SECONDS, CAPTURE_BANNER_COLORS, clamp } from './captureProgress';
 
 export interface ControlZoneCardState {
@@ -30,45 +31,19 @@ function interpolateControlZone(
   zone: MatchControlZoneSnapshot,
   dtSeconds: number,
 ): { red: number; blue: number; owner: 'red' | 'blue' | null; canAnimate: boolean } {
-  let red = clamp(zone.redCaptureProgressSeconds, 0, 5);
-  let blue = clamp(zone.blueCaptureProgressSeconds, 0, 5);
-  const redActive = Boolean(zone.redActive);
-  const blueActive = Boolean(zone.blueActive);
-  let owner: 'red' | 'blue' | null =
-    zone.owner === 'red' || zone.owner === 'blue' ? zone.owner : null;
-
-  if (redActive && blueActive) {
-    return { red, blue, owner, canAnimate: false };
-  }
-
-  const dt = clamp(Number.isFinite(dtSeconds) ? dtSeconds : 0, 0, BANNER_INTERPOLATION_LIMIT_SECONDS);
-  let canAnimate = false;
-
-  if (redActive && blue === 0) {
-    canAnimate = red < 5;
-    red = Math.min(5, red + dt);
-  } else if (redActive && blue > 0) {
-    canAnimate = true;
-    blue = Math.max(0, blue - dt);
-  } else if (blueActive && red === 0) {
-    canAnimate = blue < 5;
-    blue = Math.min(5, blue + dt);
-  } else if (blueActive && red > 0) {
-    canAnimate = true;
-    red = Math.max(0, red - dt);
-  } else if (red > 0 || blue > 0) {
-    canAnimate = true;
-    red = Math.max(0, red - dt);
-    blue = Math.max(0, blue - dt);
-  }
-
-  if (red < 1e-6) red = 0;
-  if (blue < 1e-6) blue = 0;
-  if (red >= 5 - 1e-8) owner = 'red';
-  else if (blue >= 5 - 1e-8) owner = 'blue';
-  else if (red === 0 && blue === 0) owner = null;
-
-  return { red, blue, owner, canAnimate };
+  const projection = {
+    redProgress: clamp(zone.redCaptureProgressSeconds, 0, 5),
+    blueProgress: clamp(zone.blueCaptureProgressSeconds, 0, 5),
+    redActive: zone.redActive,
+    blueActive: zone.blueActive,
+    owner: zone.owner === 'none' ? null : zone.owner,
+  };
+  const dt = clamp(dtSeconds, 0, BANNER_INTERPOLATION_LIMIT_SECONDS);
+  const canAnimate = advanceZoneProgress(projection, dt);
+  return {
+    red: projection.redProgress, blue: projection.blueProgress,
+    owner: projection.owner, canAnimate,
+  };
 }
 
 /**

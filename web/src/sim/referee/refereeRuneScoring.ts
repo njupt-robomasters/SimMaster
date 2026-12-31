@@ -1,4 +1,10 @@
-import { RefereeBuffKind, RefereeBuffSource, RuneStage } from './RuleSet2027';
+import {
+  isLivingGroundCompetitor,
+  POWER_RUNE_TARGET_RADIUS_M,
+  RefereeBuffKind,
+  RefereeBuffSource,
+  RuneStage,
+} from './RuleSet2027';
 import {
   emitRefereeEvent,
   isInfantryId,
@@ -35,15 +41,32 @@ export function runeSecondWindow(side: RuneSideState): boolean {
   return side.large && side.groups < 5 && (side.rings[side.groups * 2] ?? 0) > 0;
 }
 
+export function runeArmClockRunning(side: RuneSideState): boolean {
+  return side.stage === RuneStage.Activating &&
+    (!side.noTimeout || (runeSecondWindow(side) && !side.inStepMode));
+}
+
+/** Blanking and arm deadlines share the match clock with the 20s attempt.
+ * Split irregular frames here so a transition never discards elapsed time. */
+export function nextRuneTransition(side: RuneSideState): number {
+  if (side.stage === RuneStage.Idle) return Infinity;
+  let time = side.noTimeout ? Infinity : side.remaining;
+  if (side.autoStepRemaining > 0) time = Math.min(time, side.autoStepRemaining);
+  if (side.blanking > 0) return Math.min(time, side.blanking);
+  return runeArmClockRunning(side) ? Math.min(time, side.armTime) : time;
+}
+
 export function runeDefense(side: RuneSideState): number {
   if (side.stage !== RuneStage.Active || side.noTimeout) return 0;
   return side.large && runeAverage(side) > 9 ? 0.5 : 0.25;
 }
 
-/** Official 2027 Power Rune bullseye ring formula (radius 155 mm -> rings 1..10, >155 mm -> 0). */
+/** RMUC 2027 Fig. 5-17. Internal lines use the outer band, the 150 mm rim still scores. */
 export function computeRuneRing(xMm: number, yMm: number): number {
-  const radius = Math.sqrt(xMm * xMm + yMm * yMm);
-  return radius > 155 ? 0 : Math.max(1, 10 - Math.floor((radius * 10) / 155));
+  const radiusMm = Math.hypot(xMm, yMm);
+  const limitMm = 1000 * POWER_RUNE_TARGET_RADIUS_M;
+  if (!Number.isFinite(radiusMm) || radiusMm > limitMm) return 0;
+  return Math.max(1, 10 - Math.floor(radiusMm / (limitMm / 10)));
 }
 
 export function finishRuneGroup(
@@ -77,7 +100,7 @@ export function finishRuneGroup(
   const avg = runeAverage(active);
   const members = Array.from(state.robots.values()).filter((r) => teamIndex(r.team) === teamIdx);
   const livingInfantry = members.filter(
-    (r) => isInfantryId(r.id) && r.participated && isRobotAlive(r),
+    (r) => isInfantryId(r.id) && isLivingGroundCompetitor(r.id, r.participated, r.isOnline, isRobotAlive(r)),
   );
   if (active.large && livingInfantry.length > 0) {
     for (const r of livingInfantry) callbacks.addExperience(r, 750 / livingInfantry.length);

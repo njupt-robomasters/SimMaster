@@ -1,11 +1,11 @@
 import type { Vec3Tuple } from '@/contracts';
+import { armorSurface } from '../combat/ArmorDetection';
 import {
   BallisticsEngine, type ArmorHitEvent0x0206, type ProjectileAmmoType, type ProjectileInstance,
 } from '../combat/BallisticsEngine';
 import { recordedShotSpeed } from '../launcherSettings';
 import { lengthVec3 } from '../math3d';
 import type { RefereeEngine2027 } from '../referee/RefereeEngine2027';
-import { HERO_42MM_RAW_DAMAGE, INFANTRY_17MM_RAW_DAMAGE } from '../referee/RuleSet2027';
 import { applyArmorHitsToReferee } from '../sessionFrameAssembler';
 import { SessionSignal } from './SessionSignal';
 
@@ -26,6 +26,12 @@ export interface RemoteShot extends RestingShot {
 }
 
 export interface RemoteHit {
+  shotId?: number;
+  worldPosition?: Vec3Tuple;
+  flightTimeSeconds?: number;
+  spawnTimeSeconds?: number;
+  alreadyNotified?: boolean;
+  confirmedByHost?: boolean;
   attackerId: number;
   victimId: number;
   armorId: number;
@@ -36,7 +42,7 @@ export interface RemoteHit {
   ammoType: ProjectileAmmoType;
 }
 
-export type HitFilter = (hit: ArmorHitEvent0x0206) => boolean;
+export type HitFilter = (hit: ArmorHitEvent0x0206) => boolean | 'notify';
 
 /** Local launches notify room observers. Mirrored projectiles must never echo a second launch. */
 export class SessionProjectiles {
@@ -46,6 +52,8 @@ export class SessionProjectiles {
   private readonly recorded = new Map<number, number>();
   private hits: ArmorHitEvent0x0206[] = [];
   private filter: HitFilter | null = null;
+
+  constructor(private readonly onHit: (hit: ArmorHitEvent0x0206) => void) {}
 
   get speeds(): ReadonlyMap<number, number> { return this.recorded; }
   get lastHits(): readonly ArmorHitEvent0x0206[] { return this.hits; }
@@ -71,16 +79,27 @@ export class SessionProjectiles {
     this.filter = filter;
   }
 
-  applyHits(
-    raw: ArmorHitEvent0x0206[], referee: RefereeEngine2027, suspended: boolean,
-    onHit: (hit: ArmorHitEvent0x0206) => void,
-  ): void {
-    const filter = this.filter;
-    this.hits = suspended ? [] : filter ? raw.filter(hit => filter(hit)) : raw;
-    applyArmorHitsToReferee(this.hits, referee, hit => {
-      onHit(hit);
-      this.hit.emit(hit);
-    });
+  private readonly notify = (hit: ArmorHitEvent0x0206): void => {
+    this.onHit(hit);
+    this.hit.emit(hit);
+  };
+
+  applyHits(raw: ArmorHitEvent0x0206[], referee: RefereeEngine2027, suspended: boolean): void {
+    this.hits = suspended ? [] : raw;
+    if (!this.hits.length) return;
+    if (!this.filter) {
+      applyArmorHitsToReferee(raw, referee, this.notify);
+      return;
+    }
+    this.hits = [];
+    for (const hit of raw) {
+      const decision = this.filter(hit);
+      if (!decision) continue;
+      this.hits.push(hit);
+      // A guest can detect the impact locally before the host settles it.
+      if (decision === 'notify') this.notify(hit);
+      else applyArmorHitsToReferee([hit], referee, this.notify);
+    }
   }
 
   publish(
@@ -130,17 +149,18 @@ export class SessionProjectiles {
     return shot;
   }
 
-  applyRemoteHit(referee: RefereeEngine2027, hit: RemoteHit): void {
+  applyRemoteHit(referee: RefereeEngine2027, hit: RemoteHit): boolean {
     const { victimId, attackerId, ammoType, armorId, hitPosXMm, hitPosYMm, impactSpeedMps, targetType } = hit;
-    const damage = ammoType === '42mm' ? HERO_42MM_RAW_DAMAGE : INFANTRY_17MM_RAW_DAMAGE;
-    const slot = victimId > 0 ? victimId % 100 : 0;
-    if (targetType === 1 || slot === 12) {
-      referee.hitPowerRune(attackerId, victimId, armorId, hitPosXMm, hitPosYMm, impactSpeedMps, ammoType === '17mm');
-    } else if (victimId > 0) {
-      const team = victimId < 100 ? 'red' : 'blue';
-      if (slot === 11) referee.applyOutpostDamage(team, damage, attackerId);
-      else if (slot === 10) referee.applyBaseDamage(team, damage, attackerId);
-      else referee.applyRobotDamage(attackerId, victimId, damage);
-    }
+    const surfaceKind = armorSurface(victimId);
+    if (victimId <= 0 || targetType !== (surfaceKind === 'power-rune-blade' ? 1 : 0)) return false;
+    const event: ArmorHitEvent0x0206 = {
+      remote: true, shooterId: attackerId, shotId: hit.shotId ?? 0, targetId: victimId,
+      surfaceKind, armorId, ammoType, hitPosXMm, hitPosYMm, impactNormalSpeedMps: impactSpeedMps,
+      flightTimeSeconds: hit.flightTimeSeconds ?? 0, worldPosition: hit.worldPosition ?? { x: 0, y: 0, z: 0 },
+    };
+    const confirmed = hit.confirmedByHost || hit.alreadyNotified;
+    if (!this.engine.detectRemoteImpact(event, hit.spawnTimeSeconds, confirmed)) return false;
+    applyArmorHitsToReferee([event], referee, hit.alreadyNotified ? undefined : this.notify);
+    return true;
   }
 }

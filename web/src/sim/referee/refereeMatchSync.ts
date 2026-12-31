@@ -1,6 +1,8 @@
 import type { MatchStage } from '@/contracts';
 import type { MatchTickMsg } from '@/net/ProtoCodec';
 import { clamp } from '../math3d';
+import { initialArmor } from './refereeAdaptiveArmor';
+import { initialAssembly } from './refereeAssembly';
 import { MatchWinReasonCode, RefereeTerritoryKind } from './RuleSet2027';
 import { MATCH_STAGE, teamIndex, type RefereeRuntimeState } from './refereeInternalTypes';
 
@@ -94,6 +96,21 @@ function hydrateTeam(s: RefereeRuntimeState, tick: MatchTickMsg, team: 'red' | '
   if (finiteField(src.damage)) dst.damageDealt = Math.max(0, src.damage);
   if (finiteField(src.shots)) dst.ammoFired = Math.max(0, src.shots);
   if (finiteField(src.ammoPurchased)) dst.ammoPurchased = Math.max(0, src.ammoPurchased);
+  dst.ammo42Purchased = src.ammo42Purchased ?? 0;
+  dst.assemblyLevel = src.assemblyLevel ?? 0;
+  dst.assemblyIncome = src.assemblyIncome ?? 0;
+  dst.assemblyClock = src.assemblyClock ?? 0;
+  dst.maxBaseDeficit = src.maxBaseDeficit ?? 0;
+  dst.maxControlDeficit = src.maxControlDeficit ?? 0;
+  dst.dualYellowCards = src.dualYellowCards ?? 0;
+  dst.outpostStoppedAt = src.outpostStoppedAt ?? null;
+  dst.warning = src.warning ? {
+    level: src.warning.level ?? 0,
+    offendingRobotId: src.warning.offendingRobotId ?? 0,
+    count: src.warning.count ?? 0,
+  } : null;
+  dst.assembly = { ...initialAssembly(), ...src.assembly };
+  dst.armor = { ...initialArmor(), ...src.armor };
   if (typeof src.shield === 'boolean') s.baseShields[idx] = src.shield;
   // TeamStats is a snapshot. An absent optional timestamp clears the previous round or partition.
   dst.dartWindowSeconds = finiteField(src.dartWindowSeconds) ? src.dartWindowSeconds : null;

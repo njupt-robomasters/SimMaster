@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
+import { computeRuneRing } from '../referee/refereeRuneScoring';
 import type { ExtendedDirectControlInput, RenderPropState } from '@/contracts';
 import {
   createEnergyRunePatterns,
@@ -67,6 +68,34 @@ function directInput(patch: Partial<ExtendedDirectControlInput> = {}): ExtendedD
 }
 
 describe('PowerRuneRulebookParity — RMUC 2027 §5.6.3 Large & Small Power Rune 1:1 Parity', () => {
+  it('uses the 300 mm detection disk and 15 mm bands on all radii, including diagonal shots', () => {
+    for (let ring = 10; ring >= 1; ring--) {
+      const edgeMm = (11 - ring) * 15;
+      expect(computeRuneRing(edgeMm - 1, 0)).toBe(ring);
+      expect(computeRuneRing(0, 1 - edgeMm)).toBe(ring);
+      expect(computeRuneRing((edgeMm + 1) * 0.6, (edgeMm + 1) * 0.8)).toBe(ring - 1);
+    }
+    expect(computeRuneRing(9, 12)).toBe(9);
+    expect(computeRuneRing(90, 120)).toBe(1);
+    expect(computeRuneRing(150.001, 0)).toBe(0);
+    expect(computeRuneRing(Number.NaN, 0)).toBe(0);
+  });
+
+  it('ignores misses and invalid blade indices without restarting a running sequence', () => {
+    const ref = new RefereeEngine2027('rmuc2027_7v7', makeDeterministicRng());
+    ref.skipToStage(MATCH_STAGE.InProgress);
+    expect(ref.triggerPowerRune(3)).toBe(true);
+    const [blade] = listSetBits(ref.getRuneSides()[0].lit);
+    ref.hitPowerRune(3, 12, blade, 0, 0, 22, true);
+    ref.advance(0.15);
+    const before = ref.getRuneSides()[0];
+    expect(before.groups).toBe(1);
+    const wrong = findUnlitBit(before.lit);
+    expect(ref.hitPowerRune(3, 12, wrong, 151, 0, 22, true)).toBe(false);
+    expect(ref.hitPowerRune(3, 12, wrong + 0.5, 0, 0, 22, true)).toBe(false);
+    expect(ref.getRuneSides()[0]).toEqual(before);
+  });
+
   it('Large Power Rune: hitting 1st lit blade locks it while keeping 2nd lit blade alive, ignores follow-up bursts on locked blades, and resets only on unlit wrong blades or 2.5s timeout', () => {
     const ref = new RefereeEngine2027('rmuc2027_7v7', makeDeterministicRng(0.23));
     expect(ref.selectPracticeRune(3, true)).toBe(true);
@@ -150,7 +179,7 @@ describe('PowerRuneRulebookParity — RMUC 2027 §5.6.3 Large & Small Power Rune
     expect(ref.getRuneSides()[0].groups).toBe(0);
   });
 
-  it('Large Power Rune full 5-group activation in Match mode (both Red & Blue): exact RMUC Table 5-22/5-23/5-24 buffs, durations, XP split, and shrinking valid ring thresholds', () => {
+  it('Large Power Rune full 5-group activation in Match mode (both Red & Blue): RMUC Tables 5-23 through 5-25 buffs, durations, XP split and valid ring thresholds', () => {
     const ref = new RefereeEngine2027('rmuc2027_7v7', makeDeterministicRng(0.37));
     ref.skipToStage(MATCH_STAGE.InProgress);
     // Advance to 3:00 (180s) -> Large Power Rune phase with 1 opportunity each; advance to 5:30 (330s) -> 3 opportunities each
@@ -165,7 +194,7 @@ describe('PowerRuneRulebookParity — RMUC 2027 §5.6.3 Large & Small Power Rune
     expect(ref.triggerPowerRune(3)).toBe(true);
     expect(ref.triggerPowerRune(103)).toBe(true);
 
-    const xRing8 = Math.round((10.5 - 8) * 15.5);
+    const xRing8 = 38;
     for (let g = 0; g < 5; g++) {
       if (g > 0) ref.advance(0.15);
       const [r1, r2] = listSetBits(ref.getRuneSides()[0].lit);
@@ -178,6 +207,8 @@ describe('PowerRuneRulebookParity — RMUC 2027 §5.6.3 Large & Small Power Rune
       // Blue hits ONLY 1st lit blade in 8-ring and lets 1.0s second-arm window expire
       expect(ref.hitPowerRune(103, 112, b1, xRing8, 0, 22, true)).toBe(true);
 
+      // Blue 4 disconnects with nonzero HP just before the final group closes.
+      if (g === 4) ref.setRobotOnline(104, false);
       ref.advance(1.0);
     }
 
@@ -200,8 +231,10 @@ describe('PowerRuneRulebookParity — RMUC 2027 §5.6.3 Large & Small Power Rune
     // 750 XP split across living participated Infantry (2 per team -> 375 each)
     expect(red3.experience).toBeCloseTo(375, 4);
     expect(red4.experience).toBeCloseTo(375, 4);
+    expect(blue3.experience).toBe(750);
+    expect(ref.getRobotSnapshot(104)).toMatchObject({ experience: 0, isOnline: false });
 
-    // Table 5-22 exact buffs
+    // Table 5-23 exact buffs
     expect(red3.buffs.some((b) => b.kind === RefereeBuffKind.Attack && b.value === 3)).toBe(true);
     expect(red3.buffs.some((b) => b.kind === RefereeBuffKind.Defense && b.value === 0.5)).toBe(true);
     expect(red3.buffs.some((b) => b.kind === RefereeBuffKind.CoolingMultiplier && b.value === 5)).toBe(true);
@@ -210,17 +243,16 @@ describe('PowerRuneRulebookParity — RMUC 2027 §5.6.3 Large & Small Power Rune
     expect(blue3.buffs.some((b) => b.kind === RefereeBuffKind.Defense && b.value === 0.25)).toBe(true);
     expect(blue3.buffs.some((b) => b.kind === RefereeBuffKind.CoolingMultiplier && b.value === 2)).toBe(true);
 
-    // Table 5-24: after 1st completion, minimum valid ring rises to 4 (rings 1..3 record -1 without locking!)
+    // Table 5-25: after 1st completion, minimum valid ring rises to 4.
     ref.advance(60.1);
     expect(ref.getRuneSides()[0].stage).toBe(RuneStage.Idle);
     expect(ref.triggerPowerRune(3)).toBe(true);
     const [nextBlade] = listSetBits(ref.getRuneSides()[0].lit);
-    // Outer ring 1 (150mm) -> invalid (-1), blade stays lit so shooter can still hit inner ring 10!
-    expect(ref.hitPowerRune(3, 12, nextBlade, 150, 0, 22, true)).toBe(true);
-    expect(ref.getRuneSides()[0].rings[0]).toBe(-1);
+    expect(ref.hitPowerRune(3, 12, findUnlitBit(ref.getRuneSides()[0].lit), 106, 0, 22, true)).toBe(false);
+    expect(ref.hitPowerRune(3, 12, nextBlade, 150, 0, 22, true)).toBe(false);
+    expect(ref.getRuneSides()[0].rings[0]).toBe(0);
     expect(popcount5(ref.getRuneSides()[0].lit)).toBe(2);
     expect(ref.getRuneSides()[0].locked).toBe(0);
-    // Inner ring 10 (0mm) -> valid, locks blade cleanly!
     expect(ref.hitPowerRune(3, 12, nextBlade, 0, 0, 22, true)).toBe(true);
     expect(ref.getRuneSides()[0].rings[0]).toBe(10);
     expect(ref.getRuneSides()[0].locked).toBe(1 << nextBlade);

@@ -95,7 +95,7 @@ describe('referee checkpoint boundaries', () => {
     const after = referee.getRobotSnapshot(3)!;
     const lost = before - after.hp;
     expect(lost).toBeGreaterThan(0);
-    expect(after.damageBreakdown).toMatchObject({ offline: lost, moduleOffline: lost });
+    expect(after.damageBreakdown).toMatchObject({ offline: lost, moduleOffline: 0 });
     referee.resetMatch([3]);
     expect(referee.getRobotSnapshot(3)?.damageBreakdown).toMatchObject({ offline: 0, moduleOffline: 0 });
   });

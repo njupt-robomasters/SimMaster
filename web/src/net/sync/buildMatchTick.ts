@@ -1,7 +1,9 @@
 import type { MatchSnapshot } from '@/contracts';
 import type { RefereeEngine2027 } from '@/sim/referee/RefereeEngine2027';
+import { isPassiveBuffSource } from '@/sim/referee/RuleSet2027';
 import { buffSourceId } from '@/sim/referee/refereeTerrainSync';
-import type { MatchTickMsg, RuneSideTickMsg, TeamStatsMsg } from '../ProtoCodec';
+import type { MatchTickMsg, RuneSideTickMsg } from '../ProtoCodec';
+import { captureRobotRules, captureTeamStats } from './matchRuleState';
 import { arenaIdToWireFormat } from './ArenaMapCodec';
 
 export interface BuildMatchTickExtras {
@@ -17,11 +19,13 @@ const i32 = (v: number | undefined): number =>
 
 function robotEntries(snap: MatchSnapshot, ref?: RefereeEngine2027) {
   const robotBuffs: NonNullable<MatchTickMsg['robotBuffs']> = [];
-  const participants = snap.robots.filter((r) => r.isOnline || r.hasParticipated);
+  const participants = snap.robots.filter((r) =>
+    r.isOnline || r.hasParticipated || r.pendingRedCard || r.isRedCardEjected || r.yellowCards > 0);
   const robots: NonNullable<MatchTickMsg['robots']> = participants.map((r) => {
     const internal = ref?.getRobotInternal(r.robotId);
     const experienceTenths = u32(r.experience * 10);
     for (const b of internal?.buffs ?? r.buffs) {
+      if (isPassiveBuffSource(b.sourceCode)) continue;
       const source = 'source' in b && typeof b.source === 'string' ? b.source : '';
       const sourceId = buffSourceId(source);
       robotBuffs.push({
@@ -38,6 +42,7 @@ function robotEntries(snap: MatchSnapshot, ref?: RefereeEngine2027) {
       });
     }
     return {
+      ...captureRobotRules(r, internal),
       robotId: u32(r.robotId),
       terrain: ref?.getTerrainState(r.robotId),
       hp: i32(r.hp),
@@ -75,7 +80,7 @@ function robotEntries(snap: MatchSnapshot, ref?: RefereeEngine2027) {
         invulnerableTotal: internal.invulnerableTotal,
         invulnerableElapsed: internal.invulnerableElapsed,
         ...(internal.respawnCount > 0 ? { respawnCount: internal.respawnCount } : {}),
-        ...(internal.respawnPowerBoostRemaining > 0 ? {
+        ...(internal.respawnPowerBoostRemaining > 0 || internal.sentry ? {
           respawnPowerBoost: internal.respawnPowerBoostRemaining,
           baseChassisPowerLimitWatts: u32(internal.chassisPowerWatts),
         } : {}),
@@ -113,24 +118,6 @@ function robotEntries(snap: MatchSnapshot, ref?: RefereeEngine2027) {
     };
   });
   return { robots, robotBuffs };
-}
-
-function teamStats(control: number, stats?: ReturnType<RefereeEngine2027['getTeamInternalStats']>): TeamStatsMsg {
-  if (!stats) return { control };
-  return {
-    control,
-    damage: i32(stats.damageDealt),
-    shots: i32(stats.ammoFired),
-    logistics: stats.logistics,
-    shield: stats.shield,
-    ammoPurchased: i32(stats.ammoPurchased),
-    ...(stats.dartWindowSeconds !== null ? { dartWindowSeconds: stats.dartWindowSeconds } : {}),
-    minimumBaseHp: i32(stats.minimumBaseHp),
-    controlRemainder: stats.controlRemainder,
-    compensationSteps: stats.compensationSteps,
-    ...(stats.firstDamageTime !== null ? { firstDamage: stats.firstDamageTime } : {}),
-    ...(stats.firstShotTime !== null ? { firstShot: stats.firstShotTime } : {}),
-  };
 }
 
 function runeSide(
@@ -244,8 +231,8 @@ export function buildMatchTickFromSnapshot(
     blueFortressSeconds: blueFortressSec,
     redFortressSpent,
     blueFortressSpent,
-    red: teamStats(snap.redControl, redStats),
-    blue: teamStats(snap.blueControl, blueStats),
+    red: captureTeamStats(snap, 'red', redStats),
+    blue: captureTeamStats(snap, 'blue', blueStats),
     zones,
     territories,
     robots,

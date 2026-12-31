@@ -278,7 +278,7 @@ export function deriveSupplyModalsState(params: {
   const respawnCost = isPractice ? 0 : computeImmediateRespawnCost(snapshot.elapsedSeconds, robot?.level ?? 1);
   const respawnRemaining = Math.max(0, robot?.respawnRemainingSeconds ?? 0);
   const respawnTotal = Math.max(1, robot?.respawnTotalSeconds ?? 15);
-  const respawnReady = !isPaused && (isPractice || (timedRespawn && respawnRemaining <= 0.05));
+  const respawnReady = !isPaused && (isPractice || (timedRespawn && respawnRemaining <= 0));
   const respawnPct = respawnReady
     ? 100
     : Math.max(0, Math.min(100, ((respawnTotal - respawnRemaining) / respawnTotal) * 100));

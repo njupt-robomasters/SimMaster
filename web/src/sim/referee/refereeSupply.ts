@@ -1,6 +1,5 @@
 import {
   getRemoteHealthCost2027,
-  HERO_42MM_QUOTA_WEIGHT,
   HERO_42MM_SUPPLY_STEP,
   HERO_42MM_UNIT_COST,
   RefereeBuffKind,
@@ -9,6 +8,7 @@ import {
   REMOTE_42MM_AMMO_AMOUNT,
   REMOTE_AMMO_AMOUNT,
   REMOTE_AMMO_COST,
+  REMOTE_DELAY_SECONDS,
   SUPPLY_AMMO_STEP,
 } from './RuleSet2027';
 import {
@@ -21,6 +21,7 @@ import {
   isOutOfCombat,
   isPracticeStage,
   isRobotAlive,
+  isSentryId,
   MATCH_STAGE,
   oppositeTeam,
   teamIndex,
@@ -30,7 +31,7 @@ import {
   type RobotInternalState,
 } from './refereeInternalTypes';
 
-const REMOTE_DELAY_SECONDS = 6.0;
+import { tryInstallLauncher } from './refereeHeavyLauncher';
 
 export function friendlyOutpost(
   state: RefereeRuntimeState,
@@ -41,7 +42,7 @@ export function friendlyOutpost(
       t.kind === RefereeTerritoryKind.Outpost &&
       t.temporaryOwner === null &&
       t.fullOwner === robot.team &&
-      (robot.rfidMask & (1n << BigInt(8 + teamIndex(t.team)))) !== 0n
+      (robot.activeZoneMask & (1 << (8 + teamIndex(t.team)))) !== 0
     ) {
       return t.team;
     }
@@ -77,13 +78,24 @@ export function updateHealingRate(state: RefereeRuntimeState, robot: RobotIntern
   }
 }
 
+function activeHomeBase(state: RefereeRuntimeState, robot: RobotInternalState): boolean {
+  return state.rules.arenaId === 'rmuc2027_7v7' &&
+    (robot.activeZoneMask & (1 << (2 + teamIndex(robot.team)))) !== 0;
+}
+
+export function canBuyAtZone(state: RefereeRuntimeState, robot: RobotInternalState): boolean {
+  return canActivateRobot(robot) && (robot.atSupply || activeHomeBase(state, robot) ||
+    friendlyOutpost(state, robot) !== null ||
+    (state.rules.arenaId === 'rmuc2027_7v7' && (robot.activeZoneMask & (1 << 10)) !== 0));
+}
+
 export function updateSupply(
   state: RefereeRuntimeState,
   robot: RobotInternalState,
   callbacks: FieldRewardCallbacks,
 ): void {
   const seven = state.rules.arenaId === 'rmuc2027_7v7';
-  const atBase = seven && (robot.rfidMask & (1n << BigInt(2 + teamIndex(robot.team)))) !== 0n;
+  const atBase = activeHomeBase(state, robot);
   const post = friendlyOutpost(state, robot);
 
   if (robot.weaknessRemaining > 0) {
@@ -106,11 +118,8 @@ export function updateSupply(
     }
   }
 
-  robot.canBuyHere =
-    robot.atSupply ||
-    atBase ||
-    post !== null ||
-    (seven && (robot.rfidMask & (1n << 10n)) !== 0n);
+  tryInstallLauncher(state, robot);
+  robot.canBuyHere = canBuyAtZone(state, robot);
 
   if (atBase) {
     callbacks.addBuff(robot.id, {
@@ -158,6 +167,7 @@ export function buyAmmoState(
     isOutOfCombat?: boolean;
     amount?: number;
   } = {},
+  sentryOrder = false,
 ): boolean {
   const robot = state.robots.get(robotId);
   const heavy = isHeavyId(robotId);
@@ -166,8 +176,10 @@ export function buyAmmoState(
     !state.rules.allowsRespawn ||
     !isRobotAlive(robot) ||
     !robot.isOnline ||
-    (!isInfantryId(robotId) && !heavy) ||
+    (!isInfantryId(robotId) && !heavy &&
+      !(sentryOrder && isSentryId(robotId) && state.rules.arenaId === 'rmuc2027_7v7')) ||
     state.stage === MATCH_STAGE.Paused ||
+    state.stage === MATCH_STAGE.Countdown5s ||
     state.stage === MATCH_STAGE.Settlement
   ) {
     return false;
@@ -178,7 +190,8 @@ export function buyAmmoState(
   const step = heavy ? HERO_42MM_SUPPLY_STEP : SUPPLY_AMMO_STEP;
   const remoteAmount = heavy ? REMOTE_42MM_AMMO_AMOUNT : REMOTE_AMMO_AMOUNT;
   const unitCost = heavy ? HERO_42MM_UNIT_COST : 1;
-  const quotaWeight = heavy ? HERO_42MM_QUOTA_WEIGHT : 1;
+  const quota = heavy ? state.rules.teamAmmo42Quota : state.rules.teamAmmoQuota;
+  const purchased = heavy ? 'ammo42Purchased' : 'ammoPurchased';
   const amount =
     options.amount && options.amount !== 0
       ? options.amount
@@ -190,7 +203,6 @@ export function buyAmmoState(
   if (amount <= 0 || !Number.isInteger(amount) || amount % step !== 0) return false;
 
   const cost = remote ? REMOTE_AMMO_COST : amount * unitCost;
-  const quotaCost = amount * quotaWeight;
   if (remote) {
     const oocAllowed = options.isOutOfCombat ?? true;
     if (
@@ -209,7 +221,7 @@ export function buyAmmoState(
   }
 
   const team = getTeamState(state, robot.team);
-  if (!practice && (team.gold < cost || team.ammoPurchased + quotaCost > state.rules.teamAmmoQuota)) {
+  if (!practice && (team.gold < cost || team[purchased] + amount > quota)) {
     return false;
   }
 
@@ -219,7 +231,7 @@ export function buyAmmoState(
   const targetTeam: 1 | 2 = robot.team === 'red' ? 1 : 2;
   if (!practice) {
     team.gold -= cost;
-    team.ammoPurchased += quotaCost;
+    team[purchased] += amount;
   }
   if (remote) {
     robot.pendingAmmo += amount;
@@ -250,15 +262,17 @@ export function buyAmmoState(
 export function buyRemoteHealthState(
   state: RefereeRuntimeState,
   robotId: number,
+  sentryOrder = false,
 ): RefereeActionResult {
   const robot = state.robots.get(robotId);
   if (
     state.rules.arenaId !== 'rmuc2027_7v7' ||
     !robot ||
     !isRobotAlive(robot) ||
-    (!isInfantryId(robotId) && !isHeavyId(robotId)) ||
+    (!isInfantryId(robotId) && !isHeavyId(robotId) && !(sentryOrder && isSentryId(robotId))) ||
     !robot.isOnline ||
     state.stage === MATCH_STAGE.Paused ||
+    state.stage === MATCH_STAGE.Countdown5s ||
     state.stage === MATCH_STAGE.Settlement ||
     robot.pendingHealDelay > 0 ||
     !isOutOfCombat(state, robot)

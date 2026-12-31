@@ -5,6 +5,7 @@ import {
   type MatchTerritorySnapshot,
 } from '@/contracts';
 import { RefereeBuffKind, RefereeBuffSource, RefereeTerritoryKind } from '@/sim/referee/RuleSet2027';
+import { territoryProgressRate } from '@/sim/referee/fieldProgress';
 
 /** Matches legacy `MatchBanners.InterpolationLimit` (0.65 s). */
 export const BANNER_INTERPOLATION_LIMIT_SECONDS = 0.65;
@@ -81,20 +82,21 @@ export function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
 }
 
-/**
- * 1:1 port of `MatchBanners.OutpostProgress(RefereeTerritorySnapshot, double dt)`.
- * Smoothly increases while occupied, decays (`-dt`) when retreating, or counts down recovery.
- */
+function outpostRate(territory: MatchTerritorySnapshot): -1 | 0 | 1 {
+  const controller = territory.temporaryOwner === 'none' ? territory.fullOwner : territory.temporaryOwner;
+  return territoryProgressRate(controller, Boolean(territory.redActive), Boolean(territory.blueActive));
+}
+
+/** Show elapsed time to gain temporary control and remaining time to regain full control. */
 export function computeOutpostProgress(
   territory: MatchTerritorySnapshot,
   dtSeconds: number,
 ): number {
   const safeDt = clamp(Number.isFinite(dtSeconds) ? dtSeconds : 0, 0, BANNER_INTERPOLATION_LIMIT_SECONDS);
+  const delta = outpostRate(territory) * safeDt;
   if (territory.temporaryOwner !== 'none') {
-    return clamp(5 - territory.fullControlProgressSeconds - safeDt, 0, 5);
+    return clamp(5 - territory.fullControlProgressSeconds - delta, 0, 5);
   }
-  const active = Boolean(territory.redActive) || Boolean(territory.blueActive);
-  const delta = active ? safeDt : -safeDt;
   return clamp(territory.captureProgressSeconds + delta, 0, 5);
 }
 
@@ -123,16 +125,15 @@ export function evaluateTerritoryBanner(
     }
     const redActive = Boolean(t.redActive);
     const blueActive = Boolean(t.blueActive);
-    // After leaving, the attacker's RFID bit is already clear while the capture timer drains.
-    if (!redActive && !blueActive) {
+    const attackerActive = t.fullOwner === 'red' ? blueActive : redActive;
+    if (!attackerActive) {
       return isSpectator || (attacker !== undefined && attacker.team !== t.fullOwner);
     }
-    const attackerActive = t.fullOwner === 'red' ? blueActive : redActive;
-    if (!attackerActive) return false;
     if (isSpectator) return true;
     const teamOffset = t.team === 'red' ? 0 : 1;
     const pointsMask = (1 << (6 + teamOffset)) | (1 << (8 + teamOffset));
-    return attacker !== undefined && attacker.team !== t.fullOwner && (attacker.rfidMask1 & pointsMask) !== 0;
+    return attacker !== undefined && attacker.team !== t.fullOwner &&
+      ((attacker.activeZoneMask ?? attacker.rfidMask1) & pointsMask) !== 0;
   };
 
   const territory =
@@ -154,10 +155,11 @@ export function evaluateTerritoryBanner(
   const animate = !contested && !isPaused;
   const safeElapsed = Number.isFinite(elapsedSeconds) ? Math.max(0, elapsedSeconds) : 0;
   const elapsed = animate ? Math.min(BANNER_INTERPOLATION_LIMIT_SECONDS, safeElapsed) : 0;
-  const retreating = !restoring && !redActive && !blueActive;
+  const retreating = !restoring && outpostRate(territory) < 0;
 
   const value = computeOutpostProgress(territory, elapsed);
   if (retreating && value <= 0) return null;
+  if (restoring && value >= 5) return null;
 
   const mode: TerritoryBannerMode = contested
     ? 'contested'
@@ -190,18 +192,13 @@ export function evaluateTerritoryBanner(
 
 function isActivelyHoldingEnemyFortress(robot: MatchRobotSnapshot): boolean {
   if (!robot.isAlive) return false;
-  const rawHold = robot.captureHoldSeconds ?? 0;
-  return robot.buffs.some((b) => {
-    if (b.kind !== RefereeBuffKind.Vulnerability) return false;
-    if (b.isSustainedActive !== undefined || b.sourceCode !== undefined) {
-      return (
-        b.isSustainedActive === true &&
-        (b.sourceCode === undefined || b.sourceCode === RefereeBuffSource.Fortress)
-      );
-    }
-    // Compatibility fallback for minimal test fixtures omitting optional buff metadata.
-    return b.remainingSeconds > 0 && rawHold >= 2.999;
-  });
+  if (robot.activeZoneMask !== undefined) {
+    const enemyFortress = 1 << (robot.team === 'red' ? 5 : 4);
+    return (robot.activeZoneMask & enemyFortress) !== 0;
+  }
+  return robot.buffs.some(b =>
+    b.kind === RefereeBuffKind.Vulnerability &&
+    b.sourceCode === RefereeBuffSource.Fortress && b.isSustainedActive);
 }
 
 /**

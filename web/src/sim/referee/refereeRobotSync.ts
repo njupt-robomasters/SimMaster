@@ -10,8 +10,9 @@ import {
   type RobotInternalState,
 } from './refereeInternalTypes';
 import { finiteField } from './refereeMatchSync';
-import { computeRemoteHealing } from './refereeSupply';
-import { buffSourceName, hydrateTerrain } from './refereeTerrainSync';
+import { resetRobotDamageBreakdown, restoreRobotDamageBreakdown } from './refereeDamageAccounting';
+import { canBuyAtZone, computeRemoteHealing } from './refereeSupply';
+import { buffSourceName, hydrateFortressQueue, hydrateTerrain } from './refereeTerrainSync';
 
 function indexRobotBuffs(tick: MatchTickMsg): Map<number, RefereeBuffState[]> | undefined {
   if (!Array.isArray(tick.robotBuffs)) return undefined;
@@ -51,7 +52,7 @@ function hydratePerformance(r: RobotInternalState, tr: RobotMatchStatusMsg): voi
   if (syncedCooling !== undefined) r.coolingPerSecond = syncedCooling;
   // A buyback temporarily doubles the base limit, capped at 200 W. Never
   // use that boosted display value as the base when authority transfers.
-  const basePower = (tr.respawnPowerBoost ?? 0) > 0
+  const basePower = tr.sentry || (tr.respawnPowerBoost ?? 0) > 0
     ? tr.baseChassisPowerLimitWatts
     : tr.chassisPowerLimitWatts;
   if (finiteField(basePower) && basePower > 0) {
@@ -71,25 +72,22 @@ function hydratePerformance(r: RobotInternalState, tr: RobotMatchStatusMsg): voi
 }
 
 function hydrateField(s: RefereeRuntimeState, r: RobotInternalState, tr: RobotMatchStatusMsg): void {
-  hydrateTerrain(s, r.id, tr.terrain);
   const mask1 = tr.rfidMask1 ?? tr.rfidMask_1;
   const mask2 = tr.rfidMask2 ?? tr.rfidMask_2;
   if (mask1 !== undefined || mask2 !== undefined) {
     r.rfidMask = (BigInt((mask2 ?? 0) >>> 0) << 32n) | BigInt((mask1 ?? 0) >>> 0);
-  }
-  if (typeof tr.supply === 'boolean') {
-    r.canBuyHere = tr.supply;
-    r.atSupply = mask1 !== undefined || mask2 !== undefined ? (r.rfidMask & 1n) !== 0n : tr.supply;
   }
   if (finiteField(tr.reserve)) {
     r.ammoReserve = tr.isFortressActive === false ? 0 : Math.max(0, Math.round(tr.reserve));
   }
   if (tr.isFortressActive || (tr.isFortressActive === undefined && (tr.reserve ?? 0) > 0)) {
     s.fortressOwner[teamIndex(r.team)] = r.id;
-    if (!s.fortressQueue.includes(r)) s.fortressQueue.push(r);
   }
   if (finiteField(tr.captureSeconds)) r.captureSeconds = Math.max(0, tr.captureSeconds);
   if (finiteField(tr.captureHoldSeconds)) r.captureHoldSeconds = Math.max(0, tr.captureHoldSeconds);
+  hydrateTerrain(s, r.id, tr.terrain);
+  if (mask1 === undefined && mask2 === undefined && tr.supply !== undefined) r.atSupply = tr.supply;
+  r.canBuyHere = canBuyAtZone(s, r);
 }
 
 function hydrateParticipation(
@@ -196,6 +194,57 @@ function hydratePenalties(r: RobotInternalState, tr: RobotMatchStatusMsg): void 
   if (finiteField(tr.overpowerRemainingSeconds)) r.overpowerRemainingSeconds = Math.max(0, tr.overpowerRemainingSeconds);
 }
 
+function hydrateRobotRules(robot: RobotInternalState, tr: RobotMatchStatusMsg): void {
+  // A full participant record omits empty nested state. A sparse operator
+  // update (for instance only HP) must not uninstall the launcher or lose damage.
+  const full = tr.hasEverJoined !== undefined;
+  if (full || tr.pendingRedCard !== undefined) robot.pendingRedCard = Boolean(tr.pendingRedCard);
+  if (full || tr.healingRemainder !== undefined) robot.healingAccumulator = tr.healingRemainder ?? 0;
+  if (full || tr.offlineRemainder !== undefined) robot.offlineDamageAccumulator = tr.offlineRemainder ?? 0;
+  if (full || tr.offlineModules !== undefined) {
+    robot.offlineModules = tr.offlineModules ?? 0;
+    robot.moduleTimer = tr.moduleTimer ?? 0;
+  }
+  if (full || tr.launcher) {
+    robot.shooterOffline = Boolean(tr.launcher?.offline);
+    robot.heavyInstalled = Boolean(tr.launcher?.installed);
+    robot.shooterLossRatio = tr.launcher?.lossRatio ?? 0;
+    robot.heavyShotWindow = tr.launcher?.shotWindow ?? 0;
+    robot.heavyInactiveSeconds = tr.launcher?.inactive ?? 0;
+    robot.heavyShotsAfterDeath = tr.launcher?.shotsAfterDeath ?? 0;
+    robot.heavyBlocked = Boolean(tr.launcher?.blocked);
+  }
+  const sentry = tr.sentry;
+  if (sentry) {
+    robot.sentry = {
+      semiAutomatic: Boolean(sentry.semiAutomatic),
+      posture: sentry.posture ?? 3,
+      enhanced: Boolean(sentry.enhanced),
+      used: sentry.used ? [...sentry.used] : [0, 0, 0],
+      enhancedUsed: sentry.enhancedUsed ? [...sentry.enhancedUsed] : [0, 0, 0],
+      switchCooldown: sentry.switchCooldown ?? 0,
+      ammoPurchased: sentry.ammoPurchased ?? 0,
+      remoteAmmoOrders: sentry.remoteAmmoOrders ?? 0,
+      remoteHealOrders: sentry.remoteHealOrders ?? 0,
+    };
+  } else if (full) robot.sentry = undefined;
+  const damage = tr.damageBreakdown;
+  if (damage) {
+    restoreRobotDamageBreakdown(robot, {
+      projectile17mm: damage.projectile17mm ?? 0,
+      projectile42mm: damage.projectile42mm ?? 0,
+      armorHit: damage.armorHit ?? 0,
+      collision: damage.collision ?? 0,
+      moduleOffline: damage.moduleOffline ?? 0,
+      penalty: damage.penalty ?? 0,
+      overheat: damage.overheat ?? 0,
+      overspeed: damage.overspeed ?? 0,
+      overpower: damage.overpower ?? 0,
+      offline: damage.offline ?? 0,
+    });
+  } else if (full) resetRobotDamageBreakdown(robot);
+}
+
 export function hydrateRobots(
   s: RefereeRuntimeState,
   tick: MatchTickMsg,
@@ -213,11 +262,13 @@ export function hydrateRobots(
     const r = s.robots.get(rid);
     if (!r) continue;
     hydratePerformance(r, tr);
-    hydrateField(s, r, tr);
     hydrateParticipation(s, r, tr, preserveOnlineRobotId);
     hydrateRespawn(r, tr);
     hydrateDeliveries(s, r, tr);
     hydratePenalties(r, tr);
+    hydrateRobotRules(r, tr);
+    hydrateField(s, r, tr);
     if (buffsByRobot) r.buffs = buffsByRobot.get(rid) ?? [];
   }
+  hydrateFortressQueue(s, tick.robots);
 }

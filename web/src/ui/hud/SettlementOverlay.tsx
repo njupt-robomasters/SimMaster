@@ -2,10 +2,11 @@ import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { RotateCcw } from 'lucide-react';
 import type { MatchSnapshot, TeamSide } from '@/contracts';
-import { formatMatchClock, getWinReasonInfo } from './hudUtils';
+import { formatMatchClock } from './hudUtils';
 import { SettlementBreakdown } from './settlement/SettlementBreakdown';
 import { SettlementBurstCanvas } from './settlement/SettlementBurstCanvas';
-import { useLastLiveAmmo, useSettlementPlayback } from './settlement/useSettlementPlayback';
+import { settlementReason } from './settlement/settlementStats';
+import { useSettlementPlayback } from './settlement/useSettlementPlayback';
 
 export interface SettlementOverlayProps {
   snapshot: MatchSnapshot;
@@ -21,10 +22,10 @@ export interface SettlementOverlayProps {
   onReturnToLobby?: () => void;
 }
 
-function WinnerLabel() {
+function WinnerLabel({ red }: { red: boolean }) {
   return (
     <span
-      className="bg-gradient-to-b from-[#FFFCE4] via-[#FFDF92] to-[#B27B3D] bg-clip-text font-mono text-2xl font-black italic tracking-wider text-transparent sm:text-4xl"
+      className={`bg-gradient-to-b from-[#FFFCE4] via-[#FFDF92] to-[#B27B3D] bg-clip-text font-mono text-sm font-black italic tracking-wider text-transparent max-[60rem]:absolute max-[60rem]:bottom-full min-[60rem]:text-4xl ${red ? 'right-0' : 'left-0'}`}
       style={{ filter: 'drop-shadow(0 0 12px rgba(255,191,80,0.70))' }}
     >
       WINNER
@@ -42,7 +43,6 @@ export function SettlementOverlay({
   onClose,
 }: SettlementOverlayProps) {
   const [emblemErr, setEmblemErr] = useState(false);
-  const lastLiveAmmo = useLastLiveAmmo(snapshot);
   const { visible, panelFade, effectiveTime, skipBurst } = useSettlementPlayback(
     snapshot,
     stageOverride,
@@ -50,16 +50,28 @@ export function SettlementOverlay({
   );
   if (!visible) return null;
 
-  const reason = getWinReasonInfo(snapshot.winReasonCode);
+  const reason = settlementReason(snapshot);
   const renderEmblem = (side: 'Red' | 'Blue') => !emblemErr ? (
     <img
       src="./assets/images/brand/emblem.png"
       alt={side}
       onError={() => setEmblemErr(true)}
-      className="h-10 w-10 object-contain"
+      className="h-5 w-5 object-contain min-[60rem]:h-10 min-[60rem]:w-10"
     />
   ) : (
     <span className="font-mono text-2xl font-black italic text-white">S</span>
+  );
+
+  const teamScore = (red: boolean) => (
+    <div className={`relative flex items-center gap-1 sm:gap-3 min-[60rem]:gap-5 ${red ? 'flex-row-reverse' : ''}`}>
+      <span className={`font-mono text-2xl font-black sm:text-4xl min-[60rem]:text-7xl ${red ? 'text-[#FF625B]' : 'text-[#56C3FF]'}`}>
+        {red ? snapshot.redScore : snapshot.blueScore}
+      </span>
+      <div className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full min-[60rem]:h-[66px] min-[60rem]:w-[66px] ${red ? 'bg-[#EB403A]' : 'bg-[#148CDA]'}`}>
+        {renderEmblem(red ? 'Red' : 'Blue')}
+      </div>
+      {!reason.isAborted && snapshot.winnerTeam === (red ? 1 : 2) && <WinnerLabel red={red} />}
+    </div>
   );
 
   const overlayContent = (
@@ -85,7 +97,7 @@ export function SettlementOverlay({
 
       {panelFade > 0 && (
         <div
-          className="relative mx-4 flex max-h-[90vh] w-full max-w-[1160px] flex-col overflow-y-auto px-6 py-5 text-[#F7FBFF] shadow-2xl"
+          className="relative flex max-h-[calc(100dvh-24px)] w-[calc(100%-24px)] max-w-[1160px] flex-col overflow-hidden px-2 py-3 text-[#F7FBFF] shadow-2xl sm:px-6 [@media(min-height:820px)]:py-5"
           style={{
             opacity: panelFade,
             transform: `translateY(${((1 - panelFade) * 24).toFixed(1)}px)`,
@@ -102,52 +114,32 @@ export function SettlementOverlay({
           aria-label="比赛结算统计"
           data-settlement-stage="2"
         >
-          <div className="grid grid-cols-[1fr_auto_auto_auto_auto_auto_1fr] items-center gap-3 sm:gap-5">
-            <div className="flex justify-end">
-              {!reason.isAborted && snapshot.winnerTeam === 1 && <WinnerLabel />}
+          <div data-settlement-scroll className="min-h-0 overflow-y-auto overscroll-contain [scrollbar-width:thin]">
+            <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-1 sm:gap-3 min-[60rem]:gap-5">
+              {teamScore(true)}
+              <div className="flex flex-col items-center sm:px-2">
+                <span className="rounded-full bg-white px-2 py-0.5 text-xs font-black text-[#10151E] sm:px-4 sm:text-sm">
+                  第 {Math.max(1, snapshot.currentRound)}/{Math.max(1, snapshot.totalRounds)} 局
+                </span>
+                <span className="mt-1 text-[12px] text-[#B9C6CF]">本局用时</span>
+                <span className="font-mono text-2xl font-black leading-tight text-white sm:text-3xl">
+                  {formatMatchClock(snapshot.elapsedSeconds)}
+                </span>
+              </div>
+              {teamScore(false)}
             </div>
 
-            <div className="flex h-[56px] w-[56px] items-center justify-center rounded-full bg-[#EB403A] sm:h-[66px] sm:w-[66px]">
-              {renderEmblem('Red')}
+            <div className="my-2 flex items-center gap-4 [@media(min-height:820px)]:my-3">
+              <div className="h-px flex-1 bg-[#42505D]" />
+              <span className="text-[16px] font-semibold text-[#F6DC96]">{reason.labelZh}</span>
+              <div className="h-px flex-1 bg-[#42505D]" />
             </div>
 
-            <span className="font-mono text-5xl font-black text-[#FF625B] sm:text-7xl">
-              {snapshot.redScore}
-            </span>
-
-            <div className="flex flex-col items-center px-2">
-              <span className="rounded-full bg-white px-4 py-0.5 text-sm font-black text-[#10151E]">
-                第 {Math.max(1, snapshot.currentRound)}/{Math.max(1, snapshot.totalRounds)} 局
-              </span>
-              <span className="mt-1 text-[12px] text-[#B9C6CF]">本局用时</span>
-              <span className="font-mono text-3xl font-black leading-tight text-white">
-                {formatMatchClock(snapshot.elapsedSeconds)}
-              </span>
-            </div>
-
-            <span className="font-mono text-5xl font-black text-[#56C3FF] sm:text-7xl">
-              {snapshot.blueScore}
-            </span>
-
-            <div className="flex h-[56px] w-[56px] items-center justify-center rounded-full bg-[#148CDA] sm:h-[66px] sm:w-[66px]">
-              {renderEmblem('Blue')}
-            </div>
-
-            <div className="flex justify-start">
-              {!reason.isAborted && snapshot.winnerTeam === 2 && <WinnerLabel />}
-            </div>
+            <SettlementBreakdown snapshot={snapshot} />
           </div>
-
-          <div className="my-3 flex items-center gap-4">
-            <div className="h-px flex-1 bg-[#42505D]" />
-            <span className="text-[16px] font-semibold text-[#F6DC96]">{reason.labelZh}</span>
-            <div className="h-px flex-1 bg-[#42505D]" />
-          </div>
-
-          <SettlementBreakdown snapshot={snapshot} lastLiveAmmo={lastLiveAmmo} />
 
           {/* Native-Aligned Footer: ESC-only panel close + Host/Solo reset or Guest wait status */}
-          <div className="mt-5 flex flex-col items-center justify-center gap-2.5 border-t border-slate-600/40 pt-4">
+          <div className="mt-3 flex shrink-0 flex-col items-center justify-center gap-1 border-t border-slate-600/40 pt-2 [@media(min-height:820px)]:mt-5 [@media(min-height:820px)]:gap-2.5 [@media(min-height:820px)]:pt-4">
             {canManageRoom && onRematch ? (
               <button
                 type="button"

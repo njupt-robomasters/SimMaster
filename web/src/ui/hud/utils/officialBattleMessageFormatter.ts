@@ -128,6 +128,15 @@ export function formatOfficialRefereeEvent(
       return [make(pick('比赛满 3 分钟，前哨站停止旋转，大能量机关与敌方堡垒已开放', '3-min mark: Outposts stopped, Large Power Rune & Enemy Fortress unlocked'), 'info')];
     case 'match_milestone_4min':
       return [make(pick('比赛满 4 分钟，补给区脱战回血速率提升至 25%/s', '4-min mark: Out-of-combat Supply Zone healing upgraded to 25%/s'), 'info')];
+    case 'match_forfeit_red':
+    case 'match_forfeit_blue': {
+      const loser = evt.code === 'match_forfeit_red' ? 'red' : 'blue';
+      const winner = loser === 'red' ? 'blue' : 'red';
+      return [make(pick(
+        `比赛结束，${sideLabel(loser)}判负，${sideLabel(winner)}获胜`,
+        `Match over: ${sideLabel(loser)} forfeits, ${sideLabel(winner)} wins`,
+      ), teamTone(winner))];
+    }
     case 'match_end': {
       if (/中止|aborted/i.test(clean)) return [make(pick('比赛已中止', 'Match aborted'), 'info')];
       if (/平局|draw/i.test(clean)) return [make(pick('比赛结束，双方平局', 'Match over: Draw'), 'info')];

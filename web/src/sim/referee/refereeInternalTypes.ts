@@ -1,7 +1,8 @@
-import type { MatchStage, RobotPowerRails, SightGraphicPrimitive } from '@/contracts';
+import type { MatchStage, SightGraphicPrimitive } from '@/contracts';
+import type { TeamArmor } from './refereeAdaptiveArmor';
+import type { AssemblyTask } from './refereeAssembly';
 import type { ChassisPriority, RuneMotionState, WeaponPriority } from '../types';
 import { clamp } from '../math3d';
-import { isHeavyId } from '../launcherSettings';
 export { isHeavyId } from '../launcherSettings';
 import {
   getLogisticsLambda2027,
@@ -87,13 +88,36 @@ export interface TeamInternalState {
   baseHp: number;
   minimumBaseHp: number;
   outpostHp: number;
+  outpostStoppedAt: number | null;
   damageDealt: number;
   compensationSteps: number;
   ammoPurchased: number;
+  ammo42Purchased: number;
+  warning: { level: number; offendingRobotId: number; count: number } | null;
+  dualYellowCards: number;
+  armor: TeamArmor;
+  assembly: AssemblyTask;
+  assemblyLevel: number;
+  assemblyIncome: number;
+  assemblyClock: number;
+  maxBaseDeficit: number;
+  maxControlDeficit: number;
   dartWindowSeconds: number | null;
   ammoFired: number;
   firstDamageTime: number | null;
   firstShotTime: number | null;
+}
+
+export interface SentryState {
+  semiAutomatic: boolean;
+  posture: number;
+  enhanced: boolean;
+  used: number[];
+  enhancedUsed: number[];
+  switchCooldown: number;
+  ammoPurchased: number;
+  remoteAmmoOrders: number;
+  remoteHealOrders: number;
 }
 
 export interface RobotInternalState {
@@ -118,6 +142,19 @@ export interface RobotInternalState {
   ammoRemaining: number; // signed: negative means debt deducted on next supply
   ammoReserve: number;
   sentryMinutesCollected: number;
+  sentry?: SentryState;
+  offlineModules: number;
+  moduleTimer: number;
+  shooterOffline: boolean;
+  shooterLossRatio: number;
+  heavyInstalled: boolean;
+  heavyShotWindow: number;
+  heavyInactiveSeconds: number;
+  heavyShotsAfterDeath: number;
+  heavyBlocked: boolean;
+  pendingRedCard: boolean;
+  activeZoneMask: number;
+  zoneGrace: Map<number, number>;
   captureSeconds: number;
   captureHoldSeconds: number;
   level: number;
@@ -264,9 +301,7 @@ export function isInfantryId(id: number): boolean {
   return num === 3 || num === 4;
 }
 
-export function isSentryId(id: number): boolean {
-  return id % 100 === 7;
-}
+export { isSentryId } from './RuleSet2027';
 
 export function isRobotAlive(robot: RobotInternalState): boolean {
   return robot.hp > 0 && !robot.ejected;
@@ -302,35 +337,6 @@ export function isInMatchStage(state: RefereeRuntimeState): boolean {
   return effective === MATCH_STAGE.InProgress;
 }
 
-/**
- * Computes exact real-time 2027 3-rail power output booleans (`chassis`, `gimbal`, `shooter`)
- * for the shared referee snapshot.
- */
-export function computeRobotPowerRails(
-  state: RefereeRuntimeState,
-  robot: RobotInternalState,
-  effectiveReserveAmmo?: number,
-): RobotPowerRails {
-  const alive = isRobotAlive(robot);
-  const baseOn = state.stage !== MATCH_STAGE.Settlement && alive && robot.isOnline;
-  const chassisPowerOn = baseOn && robot.chassisCutSeconds <= 0 && robot.overpowerRemainingSeconds <= 0;
-  const gimbalPowerOn = baseOn;
-  const shooterFireLocked = isFireLocked(robot) || robot.weaknessRemaining > 0;
-  const reserve =
-    effectiveReserveAmmo !== undefined
-      ? effectiveReserveAmmo
-      : state.stage !== MATCH_STAGE.Settlement &&
-          state.fortressOwner[teamIndex(robot.team)] === robot.id &&
-          alive &&
-          robot.weaknessRemaining <= 0
-        ? robot.ammoReserve
-        : 0;
-  const reserveShots = isHeavyId(robot.id) ? Math.floor(reserve / 10) : reserve;
-  const availableAmmo = robot.ammoRemaining + reserveShots;
-  const shooterPowerOn = baseOn && !shooterFireLocked && (!isInMatchStage(state) || availableAmmo > 0);
-  return { chassisPowerOn, gimbalPowerOn, shooterPowerOn };
-}
-
 export function isOutpostRotationStoppedState(
   state: RefereeRuntimeState,
   team: 'red' | 'blue',
@@ -344,6 +350,7 @@ export function stopOutpostRotationState(
 ): void {
   for (const team of teams) {
     state.outpostSpinStoppedMask |= team === 'red' ? 1 : 2;
+    state[team].outpostStoppedAt ??= state.matchElapsed;
   }
 }
 
@@ -441,7 +448,7 @@ export interface FieldRewardCallbacks {
     robotId: number,
     buff: Omit<RefereeBuffState, 'totalSeconds'> & { totalSeconds?: number },
   ) => void;
-  addExperience: (robot: RobotInternalState, amount: number) => void;
+  addExperience: (robot: RobotInternalState, amount: number) => number;
 }
 
 export {

@@ -19,6 +19,7 @@ export interface DrivePower {
   externalCutSeconds: number;
   drivePowered: boolean;
   gimbalPowered: boolean;
+  refereeDead: boolean;
   limitEnabled: boolean;
 }
 
@@ -28,6 +29,7 @@ export function initialDrivePower(manifest?: RobotManifest, limitEnabled = true)
     externalCutSeconds: 0,
     drivePowered: true,
     gimbalPowered: true,
+    refereeDead: false,
     limitEnabled,
   };
 }

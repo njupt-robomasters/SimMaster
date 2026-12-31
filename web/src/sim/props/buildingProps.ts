@@ -1,5 +1,6 @@
 import { clamp, TWO_PI } from '../math3d';
 import { MATCH_STAGE, type RefereeEngine2027 } from '../referee/RefereeEngine2027';
+import { DEFAULT_OUTPOST_ANGULAR_SPEED_RAD_S, outpostMotionAt, type OutpostMotion } from './outpostMotion';
 import { TEAMS, teamIdx, type PropOverrides } from './propOverrides';
 import type {
   ArenaPropSpinDir,
@@ -11,8 +12,8 @@ import type {
   TeamPair,
 } from './propTypes';
 
-export const DEFAULT_OUTPOST_ANGULAR_SPEED_RAD_S = 0.8 * Math.PI;
-const OUTPOST_PROGRAMMATIC_BRAKE_SEC = 1.5;
+export { DEFAULT_OUTPOST_ANGULAR_SPEED_RAD_S };
+const PRACTICE_BRAKE_SEC = 1.5;
 const SLIDE_RATE_PER_SEC = 0.5; // 2.0s full travel for Base petals & Station doors
 const MAX_HP = { base: 10000, outpost: 1000 } as const;
 const PREVIEW_SECONDS = 1.5;
@@ -34,14 +35,9 @@ interface StationSideState {
   direction: -1 | 0 | 1;
 }
 
-interface OutpostSideState extends BuildingHealth {
+interface OutpostSideState extends BuildingHealth, OutpostMotion {
   owner: ArenaPropTeamSide;
-  angleRad: number;
-  normalizedSpeed: number; // -1..+1
-  speedRadS: number; // magnitude (default 0.8 * PI)
-  spinning: boolean;
-  reverse: boolean;
-  runTime: number;
+  matchDriven: boolean;
 }
 
 interface SyncedOutpost {
@@ -76,7 +72,7 @@ function createOutpostSide(side: 0 | 1): OutpostSideState {
     speedRadS: DEFAULT_OUTPOST_ANGULAR_SPEED_RAD_S,
     spinning: true,
     reverse: false,
-    runTime: 5,
+    matchDriven: false,
   };
 }
 
@@ -149,7 +145,6 @@ function editHitPoints(
 function setOutpostSpinManual(o: OutpostSideState, spinDir: ArenaPropSpinDir): void {
   const spinning = spinDir !== 'stop';
   const reverse = spinDir === 'ccw';
-  o.runTime = 5;
   o.spinning = spinning;
   o.reverse = reverse;
   // Dragging the angle or stopping the rotor manually brakes it immediately.
@@ -222,8 +217,18 @@ export function applyBuildingCommand(
 }
 
 type BuildingReferee = Pick<RefereeEngine2027,
-  'getOutpostOwner' | 'openBaseBitmask' | 'isOutpostRotationStopped' | 'currentStage' | 'getRuneMotion'
+  'getOutpostOwner' | 'openBaseBitmask' | 'isOutpostRotationStopped' | 'currentStage' | 'getRuneMotion' | 'isInMatch'
 >;
+
+/** Match snapshots can arrive before the next physics tick. */
+export function displayedOutpostMotion(
+  props: BuildingProps, overrides: PropOverrides, snap: PropMatchState,
+  referee: Pick<BuildingReferee, 'isInMatch' | 'getRuneMotion'>, s: 0 | 1,
+): OutpostMotion {
+  if (!referee.isInMatch || overrides.has(TEAMS[s], 'outpost')) return props.outpost[s];
+  const stopTime = s === 0 ? snap.redOutpostStoppedAt : snap.blueOutpostStoppedAt;
+  return outpostMotionAt(snap.elapsedSeconds, referee.getRuneMotion().direction < 0 ? -1 : 1, stopTime);
+}
 
 function syncOutpost(
   props: BuildingProps,
@@ -248,14 +253,13 @@ function syncOutpost(
   if (!manual || changed) {
     if (manual) overrides.clear(team, 'outpost');
     post.owner = owner;
-    if (stopped || hp <= 0) {
-      post.spinning = false;
-    } else if (!manual) {
-      const inMatch = referee.currentStage === MATCH_STAGE.InProgress;
-      post.spinning = inMatch || referee.currentStage === MATCH_STAGE.NotStarted;
-      post.reverse = inMatch && referee.getRuneMotion().direction < 0;
+    if (!referee.isInMatch) {
+      post.spinning = !stopped && hp > 0 && referee.currentStage === MATCH_STAGE.NotStarted;
+      if (post.spinning) post.reverse = false;
     }
   }
+  post.matchDriven = referee.isInMatch && !overrides.has(team, 'outpost');
+  if (post.matchDriven) Object.assign(post, displayedOutpostMotion(props, overrides, snap, referee, s));
 
   previous.owner = owner;
   previous.rebuilds = rebuilds;
@@ -321,20 +325,18 @@ export function advanceBuildings(
   referee.setDartGate(TEAMS[s], station.door >= 1 - 1e-6);
 
   const o = props.outpost[s];
+  if (o.matchDriven) return;
   if (o.hp <= 0) o.spinning = false;
   if (o.spinning) {
     const dir = o.reverse ? -1 : 1;
-    const ramp = Math.min(worldDtSec, Math.max(0, 5 - o.runTime));
-    const dist = (ramp * (o.runTime + 0.5 * ramp)) / 5 + (worldDtSec - ramp);
-    o.runTime = Math.min(5, o.runTime + worldDtSec);
-    o.normalizedSpeed = (dir * o.runTime) / 5;
-    o.angleRad = (o.angleRad + o.speedRadS * dir * dist) % TWO_PI;
+    o.normalizedSpeed = dir;
+    o.angleRad = (o.angleRad + o.speedRadS * dir * worldDtSec) % TWO_PI;
   } else if (Math.abs(o.normalizedSpeed) > 1e-9) {
-    // Exact constant deceleration to exact stopping instant over 1.5s (`props.cpp:131-137`)
+    // Keep the practice console's 1.5s brake independent of the official motion.
     const before = o.normalizedSpeed;
-    const remaining = Math.abs(before) * OUTPOST_PROGRAMMATIC_BRAKE_SEC;
+    const remaining = Math.abs(before) * PRACTICE_BRAKE_SEC;
     const dt = Math.min(worldDtSec, remaining);
-    const nextMag = Math.max(0, (remaining - dt) / OUTPOST_PROGRAMMATIC_BRAKE_SEC);
+    const nextMag = Math.max(0, (remaining - dt) / PRACTICE_BRAKE_SEC);
     o.normalizedSpeed = nextMag <= 1e-9 ? 0 : Math.sign(before) * nextMag;
     o.angleRad = (o.angleRad + o.speedRadS * (before + o.normalizedSpeed) * 0.5 * dt) % TWO_PI;
   }

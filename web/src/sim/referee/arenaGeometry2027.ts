@@ -1,6 +1,9 @@
 import { BASE_ZONE_BOUNDARIES } from '@/contracts/RmucField';
 import type { ArenaId } from '@/contracts';
 
+/** RMUC 2027 §4.3.2.3, effective detection diameter 300 mm inside the physical armor. */
+export const POWER_RUNE_TARGET_RADIUS_M = 0.15;
+
 export function getArenaDimensions(arenaId: ArenaId): { widthX: number; depthY: number } {
   switch (arenaId) {
     case 'rmuc2027_7v7':
@@ -140,6 +143,7 @@ export const enum ZoneKind {
   TunnelA = 11,
   TunnelMiddle = 12,
   TunnelB = 13,
+  Assembly = 14,
 }
 
 export interface ArenaZone2027 {
@@ -235,6 +239,20 @@ const SEVEN_ZONES: readonly ArenaZone2027[] = [
     blueBoundary: BASE_ZONE_BOUNDARIES.blue,
   },
   {
+    // RMUC V1.1.0 Figs. 4-29 and 5-23 [11]. The flat tops of the two
+    // assembly platforms in physics/mujoco.xml, in team-local metres.
+    kind: ZoneKind.Assembly,
+    route: 0,
+    boundary: [
+      [-0.35440, -1.13239], [0.82993, -1.46436], [1.91011, -0.55607],
+      [1.91011, -0.17347], [1.20024, 0.42226],
+    ],
+    blueBoundary: [
+      [-0.35442, -1.13207], [0.82991, -1.46405], [1.91010, -0.55575],
+      [1.91010, -0.17316], [1.20022, 0.42257],
+    ],
+  },
+  {
     kind: ZoneKind.Fortress,
     route: 0,
     boundary: [
@@ -308,10 +326,9 @@ export function hasZoneKind(
   return false;
 }
 
-/**
- * Computes 2027 0x0209 64-bit RFID mask as a bigint (split into rfidMask1 / rfidMask2 in snapshot).
- * `localX/localY` is in team-local meters (red: world, blue: -world).
- */
+/** The spawn marker is internal. It is absent from the 0x0209 card layout. */
+export const SPAWN_MARKER = 1n << 47n;
+
 export function readRfidCards2027(
   arenaId: ArenaId,
   localX: number,
@@ -319,23 +336,52 @@ export function readRfidCards2027(
   isRed: boolean,
   z: number,
 ): bigint {
-  if (arenaId === 'lab_flat') return 0n;
+  return readFieldCards2027(arenaId, localX, localY, isRed, z).mask;
+}
+
+export interface FieldCardReading {
+  mask: bigint;
+  card: ArenaZone2027 | null;
+  side: 1 | -1;
+}
+
+/** One geometric query drives both the reader and the crossing state machine.
+ * Coordinates are in team-local metres (red: world, blue: -world). */
+export function readFieldCards2027(
+  arenaId: ArenaId,
+  localX: number,
+  localY: number,
+  isRed: boolean,
+  z: number,
+): FieldCardReading {
+  if (arenaId === 'lab_flat') return { mask: 0n, card: null, side: 1 };
   if (arenaId === 'rmul2027_1v1') {
-    return Math.abs(localX - 1.55) < 0.55 && Math.abs(localY + 1.55) < 0.55 ? 1n << 47n : 0n;
+    const spawn = Math.abs(localX - 1.55) < 0.55 && Math.abs(localY + 1.55) < 0.55;
+    return { mask: spawn ? SPAWN_MARKER : 0n, card: null, side: 1 };
   }
   const seven = arenaId === 'rmuc2027_7v7';
   let mask = !seven && Math.abs(localX) <= 1.5 && Math.abs(localY) <= 1.5 ? 1n << 13n : 0n;
+  let card: ArenaZone2027 | null = null;
+  let side: 1 | -1 = 1;
   for (const zone of getZonesForArena(arenaId)) {
     const own = zoneContainsPoint(zone, localX, localY, z, isRed);
     if (!own && !zoneContainsPoint(zone, -localX, -localY, z, !isRed)) continue;
+    // RMUL awards only the home tunnel. RMUC allows either half and checks home first.
+    if (zone.route && (seven || own) && (!card || (own && side === -1))) {
+      card = zone;
+      side = own ? 1 : -1;
+    }
     const team = isRed === own ? 0 : 1;
     let bit = -1;
     switch (zone.kind) {
       case ZoneKind.Start:
-        if (own) bit = 47;
+        if (own) mask |= SPAWN_MARKER;
         break;
       case ZoneKind.Supply:
         if (own) bit = 0;
+        break;
+      case ZoneKind.Assembly:
+        if (own) bit = 1;
         break;
       case ZoneKind.Base:
         bit = 2 + team;
@@ -387,7 +433,7 @@ export function readRfidCards2027(
       mask |= 1n << BigInt(own ? 15 : 17);
     }
   }
-  return mask;
+  return { mask, card, side };
 }
 
 export function splitRfidMask(mask: bigint): { rfidMask1: number; rfidMask2: number } {

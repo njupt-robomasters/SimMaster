@@ -1,9 +1,14 @@
 import { resolveRobotPowerRails } from '@/contracts';
+import { isSentryId } from '@/sim/referee/refereeInternalTypes';
 import type { WebLocalSession } from '@/sim/WebLocalSession';
 import { PlayerActionType, type PlayerActionReqMsg, type PropPoseStateMsg, type RefereeCommandMsg } from '../ProtoCodec';
 import type { UnifiedMultiplayerManager } from '../UnifiedMultiplayerManager';
 import { arenaIdToWireMapId, decodeRefereeCommandAction, isValidRobotSeatForArena } from './ArenaMapCodec';
 import type { RoomMatchPublisher } from './RoomMatchPublisher';
+
+function isSentryCommand(robotId: number, command: number) {
+  return isSentryId(robotId) && Number.isInteger(command) && command >= 0 && command < 2 ** 25;
+}
 
 /** Applies Ch3 referee, player, and prop commands after checking room permissions and seat ownership. */
 export class RoomGameActions {
@@ -14,6 +19,38 @@ export class RoomGameActions {
     private readonly session: WebLocalSession,
     private readonly publisher: RoomMatchPublisher,
   ) {}
+
+  localSentryCommand(robotId: number, command: number): boolean {
+    if (this.mp.isMutationFrozen() || this.session.isSpectatorMode() ||
+        this.session.getLocalRobotId() !== robotId || !isSentryCommand(robotId, command)) return false;
+    const snap = this.mp.getSnapshot();
+    if (!snap.roomCode) return this.executeSentry(robotId, command);
+    const self = snap.members.find(m => m.uid === this.mp.getSelfPeerId());
+    if (!self?.isVerifiedIdentity || !self.isOnline || self.role !== 0 || self.robotId !== robotId ||
+        snap.arenaId !== this.session.getArenaId()) return false;
+    if (snap.isHost) return this.executeSentry(robotId, command);
+    return this.mp.sendPlayerActionIntent({
+      reqId: ++this.outboundPlayerActionReqId, robotId, action: PlayerActionType.SENTRY_COMMAND, amount: command,
+      mapId: arenaIdToWireMapId(snap.arenaId), resetSequence: this.controlSequence(),
+    });
+  }
+
+  private controlSequence() {
+    return Math.max(this.mp.getArenaEpoch(), this.session.getMonotonicResetSequence());
+  }
+
+  private executeSentry(robotId: number, command: number): boolean {
+    const ref = this.session.getRefereeEngine();
+    const before = ref.sequence;
+    const accepted = ref.executeSentryCommand(robotId, command);
+    // 0x0120 commits lower bits even when a later operation fails. Repeats can also be no-ops.
+    if (ref.sequence !== before) {
+      this.session.applyAuthoritativeMatchTick(null);
+      if (this.mp.getSnapshot().isHost) this.publisher.publishNow();
+      else this.publisher.publishSnapshot();
+    }
+    return accepted;
+  }
 
   localOverpower(robotId: number, isHost: boolean): void {
     if (robotId <= 0) return;
@@ -111,9 +148,16 @@ export class RoomGameActions {
       case PlayerActionType.CHASSIS_OVERPOWER:
         if (!sender.isOnline || sender.role !== 0 || sender.robotId !== robotId || !req.overpower ||
             (req.overpower.mapId ?? 0) !== arenaIdToWireMapId(this.session.getArenaId()) ||
-            (req.overpower.resetSequence ?? 0) !== Math.max(this.mp.getArenaEpoch(), this.session.getMonotonicResetSequence())) return;
+            (req.overpower.resetSequence ?? 0) !== this.controlSequence()) return;
         if (!ref.applyChassisOverpower(robotId)) return;
         break;
+      case PlayerActionType.SENTRY_COMMAND:
+        if (!snap.isHost || !sender.isOnline || sender.role !== 0 || sender.robotId !== req.robotId ||
+            snap.arenaId !== this.session.getArenaId() || !isSentryCommand(robotId, req.amount ?? 0) ||
+            (req.mapId ?? 0) !== arenaIdToWireMapId(snap.arenaId) ||
+            (req.resetSequence ?? 0) !== this.controlSequence()) return;
+        this.executeSentry(robotId, req.amount ?? 0);
+        return;
       default:
         return;
     }

@@ -1,11 +1,34 @@
 import { describe, expect, it } from 'vitest';
-import { vec3 } from '../math3d';
+import { addVec3, normalizeVec3, rotateVec3ByQuat, scaleVec3, vec3 } from '../math3d';
 import { EMPTY_DIRECT_INPUT } from '../sessionFrameAssembler';
 import { WebLocalSession } from '../WebLocalSession';
 
 const fire = { ...EMPTY_DIRECT_INPUT, cameraMode: 1 as const, firePrimary: true };
 
 describe('frame-end direct discharge', () => {
+  it('settles an earlier lethal contact before deciding whether the frame-end shot may launch', async () => {
+    const session = new WebLocalSession({ enableWasmWorker: false, autoRunLoop: false });
+    try {
+      await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3);
+      session.applyRefereeCommand('set-hp', 3, 100);
+      const state = session.getPhysicsBridge().getRobotState(3)!;
+      const plate = session.getRobotManifest(state.profileId).mounts.armor[0];
+      const normal = normalizeVec3(rotateVec3ByQuat(vec3(...plate.outwardNormalMj), state.orientation));
+      const center = addVec3(state.position, rotateVec3ByQuat(vec3(...plate.localPosMj), state.orientation));
+      session.spawnRemoteProjectile({
+        shooterId: 101, ammoType: '42mm',
+        position: addVec3(center, scaleVec3(normal, 0.06)), velocity: scaleVec3(normal, -10),
+      });
+      const launches: number[] = [];
+      session.subscribeShotFired(shot => launches.push(shot.id));
+      session.pushInput(fire);
+      session.stepFrame(0.01);
+      expect(session.getLastArmorHits()).toMatchObject([{ targetId: 3, ammoType: '42mm' }]);
+      expect(session.getRefereeEngine().getRobotSnapshot(3)?.hp).toBe(0);
+      expect(launches).toEqual([]);
+    } finally { session.dispose(); }
+  });
+
   it.each([3, 1])('shows the muzzle shot immediately for seat %i and advances only elapsed flight time', async (seat) => {
     const session = new WebLocalSession({ enableWasmWorker: false, autoRunLoop: false });
     try {

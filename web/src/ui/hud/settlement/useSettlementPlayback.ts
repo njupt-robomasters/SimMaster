@@ -1,19 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { MatchStage, type MatchSnapshot } from '@/contracts';
-
-/** Keep observing in-progress frames even while the settlement overlay is hidden. */
-export function useLastLiveAmmo(snapshot: MatchSnapshot): ReadonlyMap<number, number> {
-  const history = useRef<{ resetSequence: number; ammo: Map<number, number> } | null>(null);
-  if (!history.current || history.current.resetSequence !== snapshot.resetSequence) {
-    history.current = { resetSequence: snapshot.resetSequence, ammo: new Map() };
-  }
-  if (snapshot.arenaId === 'rmul2027_1v1' && snapshot.stage === MatchStage.InProgress) {
-    for (const robot of snapshot.robots) {
-      history.current.ammo.set(robot.robotId, robot.ammoRemaining);
-    }
-  }
-  return history.current.ammo;
-}
 
 export function useSettlementPlayback(
   { stage, resetSequence }: Pick<MatchSnapshot, 'stage' | 'resetSequence'>,

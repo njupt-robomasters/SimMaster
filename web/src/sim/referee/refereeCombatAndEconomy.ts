@@ -1,6 +1,7 @@
 import {
   applyBuffDamage2027,
   getSpeedPenalty2027,
+  HERO_42MM_RAW_DAMAGE,
   INFANTRY_17MM_RAW_DAMAGE,
   RefereeTerritoryKind,
 } from './RuleSet2027';
@@ -19,7 +20,11 @@ import {
   type RefereeRuntimeState,
   type ShotPermission,
 } from './refereeInternalTypes';
+import { applyArmorArea, recordArmorShot } from './refereeAdaptiveArmor';
 import { recordRobotDamageSource } from './refereeDamageAccounting';
+import {
+  equipmentDefense, hasHeavyImmunity, heavyHitShielded, recordHeavyShot, updateHeavyUnlocks,
+} from './refereeHeavyLauncher';
 import {
   addExperienceState,
   createCombatCallbacks,
@@ -40,7 +45,8 @@ function computeBuildingDamage(
 ): number {
   const attacker = attackerId !== undefined ? state.robots.get(attackerId) : undefined;
   const mult = attacker && attacker.team !== owner ? getAttackMultiplier(attacker) : 1.0;
-  return applyBuffDamage2027(rawDamage, mult, runeDefense(state.runes[teamIndex(owner)]), 0);
+  const defense = Math.max(equipmentDefense(state, owner), runeDefense(state.runes[teamIndex(owner)]));
+  return applyBuffDamage2027(rawDamage, mult, defense, 0);
 }
 
 export function tryFireState(
@@ -60,9 +66,15 @@ export function tryFireState(
   const measuredDischarge = options?.measuredDischarge ?? false;
 
   const robot = state.robots.get(robotId);
+  if (robot && measuredDischarge && heavy && state.stage === MATCH_STAGE.InProgress &&
+      robot.heavyInstalled && !robot.ejected && !isRobotAlive(robot)) {
+    // A late physical report is not a new firing command. It can shield rounds already in flight.
+    recordHeavyShot(robot);
+  }
   if (
     !robot ||
     !isRobotAlive(robot) ||
+    state.stage === MATCH_STAGE.Countdown5s ||
     state.stage === MATCH_STAGE.Paused ||
     state.stage === MATCH_STAGE.Settlement
   ) {
@@ -75,7 +87,9 @@ export function tryFireState(
   }
   const practice = isPracticeStage(state);
   // A yellow-card screen block inhibits commands independently of launcher power.
-  if ((!practice && isFireLocked(robot)) || !robot.isOnline || robot.weaknessRemaining > 0 || robot.screenBlockSeconds > 0) {
+  if ((!practice && (heavy !== isHeavyId(robot.id) || isFireLocked(robot) || (heavy && !robot.heavyInstalled))) ||
+      (heavy && state[robot.team].assembly.difficulty && (robot.activeZoneMask & 2)) ||
+      robot.shooterOffline || !robot.isOnline || robot.weaknessRemaining > 0 || robot.screenBlockSeconds > 0) {
     return {
       allowed: false,
       reason: 'Launcher is locked.',
@@ -90,12 +104,14 @@ export function tryFireState(
 
   const reserveCost = heavy ? 10 : 1;
   const addedHeat = heavy ? state.rules.heatPer42MmShot : state.rules.heatPer17MmShot;
-  const nextHeat = robot.heat + addedHeat;
+  const noHeat = robot.sentry?.posture === 1 && robot.sentry.enhanced;
+  const nextHeat = noHeat ? 0 : robot.heat + addedHeat;
   if (!practice && protectHeat && nextHeat > robot.heatLimit) {
     return { allowed: false, reason: 'Heat protection.', fpvDisabled: false, lockRemainingSeconds: 0 };
   }
 
-  const empty = !practice && !heavy && robot.ammoRemaining + robot.ammoReserve <= 0;
+  const empty = !practice && robot.ammoRemaining + Math.floor(robot.ammoReserve / reserveCost) <= 0;
+  if (!practice && heavy && (!empty || measuredDischarge)) recordHeavyShot(robot);
   if (!empty && robot.ammoReserve >= reserveCost) {
     robot.ammoReserve -= reserveCost;
     const ti = teamIndex(robot.team);
@@ -105,8 +121,8 @@ export function tryFireState(
   } else if (practice) {
     // Free warmup/practice firing does not decrement ammoRemaining into negative debt.
   } else if (
-    robot.ammoRemaining > 0 ||
-    (measuredDischarge && !heavy && state.stage === MATCH_STAGE.InProgress)
+    (!empty && robot.ammoRemaining > 0) ||
+    (measuredDischarge && state.stage === MATCH_STAGE.InProgress)
   ) {
     robot.ammoRemaining--;
   } else {
@@ -126,6 +142,7 @@ export function tryFireState(
 
   const team = getTeamState(state, robot.team);
   team.ammoFired++;
+  recordArmorShot(state, robot.team);
   if (team.firstShotTime === null) team.firstShotTime = state.matchElapsed;
   enterCombatState(state, robot);
 
@@ -154,7 +171,7 @@ export function tryFireState(
   }
 
   if (robot.heat > robot.heatLimit) {
-    const severe = robot.heat >= robot.heatLimit + (heavy ? 200 : 100);
+    const severe = robot.heat > robot.heatLimit + (heavy ? 200 : 100);
     if (severe) {
       robot.matchLockActive = true;
     }
@@ -184,8 +201,12 @@ export function applyRobotDamageState(
   state: RefereeRuntimeState,
   attackerId: number,
   victimId: number,
-  rawDamage = INFANTRY_17MM_RAW_DAMAGE,
+  incomingDamage?: number,
+  ammoType: '17mm' | '42mm' = isHeavyId(attackerId) ? '42mm' : '17mm',
+  xMm?: number,
+  yMm?: number,
 ): number {
+  const rawDamage = incomingDamage ?? (ammoType === '42mm' ? HERO_42MM_RAW_DAMAGE : INFANTRY_17MM_RAW_DAMAGE);
   if (
     rawDamage <= 0 ||
     attackerId === victimId ||
@@ -194,50 +215,27 @@ export function applyRobotDamageState(
   ) {
     return 0;
   }
-  const attacker = state.robots.get(attackerId);
+  const attacker = state.robots.get(attackerId) ?? null;
   const victim = state.robots.get(victimId);
-  if (!attacker || !victim || !isRobotAlive(victim) || victim.invulnerableRemaining > 0) {
-    return 0;
-  }
+  if (!victim || !victim.isOnline || !isRobotAlive(victim) || victim.invulnerableRemaining > 0 ||
+      hasHeavyImmunity(state, victim) || heavyHitShielded(state, victim.team, attacker, ammoType)) return 0;
 
   const buffs = getEffectiveBuffs(victim);
-  let damage = applyBuffDamage2027(
-    rawDamage,
-    getAttackMultiplier(attacker),
-    buffs.defense,
+  const damage = Math.min(victim.hp, applyBuffDamage2027(
+    applyArmorArea(state, victim.team, rawDamage, xMm, yMm),
+    attacker ? getAttackMultiplier(attacker) : 1,
+    Math.max(buffs.defense, equipmentDefense(state, victim.team, victim)),
     buffs.vulnerability,
-  );
-  if (damage > 0) enterCombatState(state, victim);
-  enterCombatState(state, attacker);
-  damage = Math.min(damage, victim.hp);
+  ));
+  if (damage <= 0) return 0;
   victim.hp -= damage;
-  if (damage > 0) {
-    recordRobotDamageSource(
-      victim,
-      isHeavyId(attackerId) ? 'projectile42mm' : 'projectile17mm',
-      damage,
-    );
-  }
-
-  if (state.stage === MATCH_STAGE.InProgress) {
-    const victimTeam = getTeamState(state, victim.team);
-    if (victimTeam.firstDamageTime === null) victimTeam.firstDamageTime = state.matchElapsed;
-  }
-
-  if (attacker.team !== victim.team) {
-    creditDamageState(state, attacker, victim.team, damage, damage * 4);
-  }
-  if (
-    attacker.team !== victim.team &&
-    isRobotAlive(attacker) &&
-    state.rules.allowsHealingVampire
-  ) {
+  recordRobotDamageSource(state, victim, ammoType === '42mm' ? 'projectile42mm' : 'projectile17mm', damage);
+  creditDamageState(state, attacker, victim.team, damage, damage * 4, ammoType);
+  if (state.rules.allowsHealingVampire && attacker && attacker.team !== victim.team &&
+      attacker.isOnline && isRobotAlive(attacker)) {
     attacker.hp = Math.min(attacker.maxHp, attacker.hp + Math.round(damage * 0.5));
   }
-
-  if (!isRobotAlive(victim)) {
-    onRobotDeathState(state, victim, attacker);
-  }
+  if (!isRobotAlive(victim)) onRobotDeathState(state, victim, attacker, ammoType);
   state.sequence++;
   return damage;
 }
@@ -247,6 +245,10 @@ export function applyBaseDamageState(
   defender: 'red' | 'blue',
   rawDamage: number,
   attackerId?: number,
+  ammoType: '17mm' | '42mm' | undefined =
+    attackerId === undefined ? undefined : isHeavyId(attackerId) ? '42mm' : '17mm',
+  xMm?: number,
+  yMm?: number,
 ): number {
   if (
     state.rules.arenaId !== 'rmuc2027_7v7' ||
@@ -257,14 +259,17 @@ export function applyBaseDamageState(
   ) {
     return 0;
   }
+  const attacker = attackerId !== undefined ? state.robots.get(attackerId) ?? null : null;
+  if (heavyHitShielded(state, defender, attacker, ammoType)) return 0;
   const baseOwner = getTeamState(state, defender);
   const prevHp = baseOwner.baseHp;
   const damage = Math.min(
     baseOwner.baseHp,
-    computeBuildingDamage(state, defender, rawDamage, attackerId),
+    computeBuildingDamage(state, defender, applyArmorArea(state, defender, rawDamage, xMm, yMm), attackerId),
   );
   baseOwner.baseHp -= damage;
   baseOwner.minimumBaseHp = Math.min(baseOwner.minimumBaseHp, baseOwner.baseHp);
+  if (state.stage === MATCH_STAGE.InProgress) updateHeavyUnlocks(state);
   for (const robot of state.robots.values()) {
     if (robot.team === defender) updateHealingRate(state, robot);
   }
@@ -287,8 +292,7 @@ export function applyBaseDamageState(
     const teamZh = defender === 'red' ? '红方' : '蓝方';
     emitRefereeEvent(state, 'base_destroyed', `${teamZh}基地已被摧毁`, 'error', 0);
   }
-  const attacker = attackerId !== undefined ? state.robots.get(attackerId) ?? null : null;
-  creditDamageState(state, attacker, defender, damage, Math.floor((damage + 1) / 2));
+  creditDamageState(state, attacker, defender, damage, Math.ceil(damage / 2), ammoType);
   checkImmediateWinnerState(state);
   state.sequence++;
   return damage;
@@ -299,6 +303,10 @@ export function applyOutpostDamageState(
   defender: 'red' | 'blue',
   rawDamage: number,
   attackerId?: number,
+  ammoType: '17mm' | '42mm' | undefined =
+    attackerId === undefined ? undefined : isHeavyId(attackerId) ? '42mm' : '17mm',
+  xMm?: number,
+  yMm?: number,
 ): number {
   if (
     state.rules.arenaId !== 'rmuc2027_7v7' ||
@@ -313,13 +321,14 @@ export function applyOutpostDamageState(
     (t) => t.team === defender && t.kind === RefereeTerritoryKind.Outpost,
   );
   const owner = territory?.fullOwner ?? defender;
+  const attacker = attackerId !== undefined ? state.robots.get(attackerId) ?? null : null;
+  if (heavyHitShielded(state, owner, attacker, ammoType)) return 0;
   const damage = Math.min(
     outpostTeam.outpostHp,
-    computeBuildingDamage(state, owner, rawDamage, attackerId),
+    computeBuildingDamage(state, owner, applyArmorArea(state, owner, rawDamage, xMm, yMm), attackerId),
   );
   outpostTeam.outpostHp -= damage;
-  const attacker = attackerId !== undefined ? state.robots.get(attackerId) ?? null : null;
-  creditDamageState(state, attacker, owner, damage, damage * 2);
+  creditDamageState(state, attacker, owner, damage, damage * 2, ammoType);
   if (damage > 0 && outpostTeam.outpostHp === 0) {
     recordOutpostDestroyedState(state, defender, createCombatCallbacks(state));
   }

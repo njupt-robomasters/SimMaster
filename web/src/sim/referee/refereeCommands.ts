@@ -11,6 +11,7 @@ import {
 import { applyRobotDamageState } from './refereeCombatAndEconomy';
 import {
   applyChassisOverpowerState,
+  issueAllRedCardsState,
   issueDualYellowCardState,
   issueRedCardState,
   issueYellowCardState,
@@ -28,7 +29,11 @@ import {
   setRobotMaxHpState,
   setRobotPowerLimitState,
 } from './refereeRobotControls';
-import { checkImmediateWinnerState } from './refereeSettlement';
+import { checkImmediateWinnerState, issueForfeitState } from './refereeSettlement';
+import { startAssembly, readyAssembly, cancelAssembly } from './refereeAssembly';
+import { completeAssemblyState } from './refereeTeamEconomy';
+import { setShooterTelemetryState, updateHeavyUnlocks } from './refereeHeavyLauncher';
+import { configureSentryState, executeSentryCommandState } from './refereeSentry';
 import { updateHealingRate } from './refereeSupply';
 import {
   recordOutpostDestroyedState,
@@ -125,6 +130,7 @@ function setMatchTime(state: RefereeRuntimeState, value?: number): void {
     state.milestone3MinNotified = state.matchElapsed >= 180 - 1e-8;
     state.milestone4MinNotified = state.matchElapsed >= 240 - 1e-8;
     syncRuneOpportunitiesAfterSeek(state);
+    updateHeavyUnlocks(state);
     const elapsedMinutes = Math.floor((state.matchElapsed + 1e-8) / 60);
     for (const r of state.robots.values()) {
       r.sentryMinutesCollected = Math.min(r.sentryMinutesCollected, elapsedMinutes);
@@ -139,6 +145,7 @@ function setMatchTime(state: RefereeRuntimeState, value?: number): void {
           (state.openBaseMask & 2) === 0
         ) {
           state.outpostSpinStoppedMask &= ~1;
+          state.red.outpostStoppedAt = null;
         }
         if (
           state.blue.outpostHp > 0 &&
@@ -146,6 +153,7 @@ function setMatchTime(state: RefereeRuntimeState, value?: number): void {
           (state.openBaseMask & 1) === 0
         ) {
           state.outpostSpinStoppedMask &= ~2;
+          state.blue.outpostStoppedAt = null;
         }
       }
       updateFortressesState(state, createCombatCallbacks(state));
@@ -210,8 +218,43 @@ export function executeRefereeCommandState(
       issueDualYellowCardState(state);
       break;
     case 'eject-all':
-      for (const id of state.robots.keys()) issueRedCardState(state, id);
+      issueAllRedCardsState(state);
       break;
+    case 'forfeit':
+      if (targetId === 1 || targetId === 2) issueForfeitState(state, targetId === 1 ? 'red' : 'blue');
+      break;
+    case 'assembly-start':
+      if (targetId !== undefined && value !== undefined) startAssembly(state, targetId, value);
+      break;
+    case 'assembly-ready':
+      if (targetId !== undefined) readyAssembly(state, targetId);
+      break;
+    case 'assembly-cancel':
+      if (targetId !== undefined) cancelAssembly(state, targetId);
+      break;
+    case 'assembly-complete':
+      if (targetId !== undefined && value !== undefined) completeAssemblyState(state, targetId, value);
+      break;
+    case 'sentry-intervention':
+      if (targetId !== undefined && value !== undefined) executeSentryCommandState(state, targetId, value, true);
+      break;
+    case 'sentry-mode':
+      if (targetId !== undefined && (value === 0 || value === 1)) configureSentryState(state, targetId, value === 1);
+      break;
+    case 'shooter-online':
+      if (targetId !== undefined && (value === 0 || value === 1)) {
+        setShooterTelemetryState(state, targetId, value === 1, 0);
+      }
+      break;
+    case 'offline-modules': {
+      const robot = state.robots.get(targetId ?? 0);
+      if (robot && value !== undefined && Number.isSafeInteger(value) && value >= 0) {
+        robot.offlineModules = value;
+        if (!value) robot.moduleTimer = 0;
+        state.sequence++;
+      }
+      break;
+    }
     case 'revive-all':
       for (const id of state.robots.keys()) reviveSingleRobot(state, id);
       break;
@@ -356,6 +399,7 @@ export function executeRefereeCommandState(
         const team = side === 'red' ? state.red : state.blue;
         team.baseHp = Math.round(clamp(value, 0, state.rules.baseHp));
         team.minimumBaseHp = Math.min(team.minimumBaseHp, team.baseHp);
+        if (state.stage === MATCH_STAGE.InProgress) updateHeavyUnlocks(state);
         for (const r of state.robots.values()) {
           if (r.team === side) updateHealingRate(state, r);
         }
@@ -386,6 +430,7 @@ export function executeRefereeCommandState(
         const maxControl = state.rules.arenaId === 'rmul2027_3v3' ? 600 : 9999;
         const team = action === 'set-red-control' ? state.red : state.blue;
         team.control = Math.round(clamp(value, 0, maxControl));
+        if (state.stage === MATCH_STAGE.InProgress) updateHeavyUnlocks(state);
         checkImmediateWinnerState(state);
         state.sequence++;
       }
