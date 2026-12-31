@@ -1569,7 +1569,7 @@ describe('Part A: Seat Sync, Remote Profile Hot-Swap, Topology & Non-Wiping Mid-
           lobbyRules: {
             allowDirectControl: true, allowExtraCameras: false, allowManualSentryControl: false,
             allowRobotUpright: false, allowDebugMode: false, minimapVisibility: 1,
-            allowOverheadHealthBars: false, showEnemyInfo: false, allowReturnToSpawn: false,
+            allowOverheadHealthBars: false, showEnemyInfo: false,
             followHostRobotParams: false,
           },
           robotParameters: null,
@@ -1615,7 +1615,7 @@ describe('Part A: Seat Sync, Remote Profile Hot-Swap, Topology & Non-Wiping Mid-
           lobbyRules: {
             allowDirectControl: true, allowExtraCameras: false, allowManualSentryControl: false,
             allowRobotUpright: false, allowDebugMode: false, minimapVisibility: 1,
-            allowOverheadHealthBars: false, showEnemyInfo: false, allowReturnToSpawn: false,
+            allowOverheadHealthBars: false, showEnemyInfo: false,
             followHostRobotParams: false,
           },
           robotParameters: null,

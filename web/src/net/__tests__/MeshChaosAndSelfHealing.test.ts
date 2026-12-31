@@ -1122,7 +1122,7 @@ describe('Multi-Peer Mesh Chaos, Overlay Relay Failover, Split-Brain Healing & T
     expect(a.manager.getSnapshot().members.find((m) => m.peerId === 'peer-C')?.robotId).toBe(107);
 
     // 2. While D is offline, Host A switches arena -> 7V7, mutates rules & formations!
-    a.manager.updateArena('rmuc2027_7v7', undefined, { allowDebugMode: true, allowReturnToSpawn: false, allowManualSentryControl: true, followHostRobotParams: true });
+    a.manager.updateArena('rmuc2027_7v7', undefined, { allowDebugMode: true, allowManualSentryControl: true, followHostRobotParams: true });
     a.manager.updateStartingFormations({
       red: { frontLeft: 1, rearLeft: 3, frontRight: 4, rearRight: 7 },
       blue: { frontLeft: 107, rearLeft: 104, frontRight: 103, rearRight: 101 },
@@ -1160,7 +1160,7 @@ describe('Multi-Peer Mesh Chaos, Overlay Relay Failover, Split-Brain Healing & T
     expect(d.manager.getSnapshot().lastError).toBeNull();
     expect(d.manager.getSnapshot().arenaId).toBe('rmuc2027_7v7');
     expect(d.manager.getSnapshot().rules.allowDebugMode).toBe(true);
-    expect(d.manager.getSnapshot().rules.allowReturnToSpawn).toBe(false);
+    expect(d.manager.getSnapshot().rules.followHostRobotParams).toBe(true);
     expect(d.manager.getSnapshot().startingFormations.red.frontLeft).toBe(1);
     expect(d.manager.getSnapshot().startingFormations.blue.frontLeft).toBe(107);
     expect(d.manager.getSnapshot().members.find((m) => m.peerId === 'peer-C')?.robotId).toBe(107);

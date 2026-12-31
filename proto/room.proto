@@ -107,7 +107,7 @@ message LobbyRulesState {
   uint32 manual_rules = 9;
   reserved 10;
   reserved "unlock_all_controls";
-  bool allow_return_to_spawn = 11;
+  reserved 11;
   reserved 12 to 20;
   reserved "allow_auto_aim", "allow_all_strafe", "allow_all_jump", "allow_all_tunnel",
            "enforce_shooting_params", "forced_speed_range_mps", "forced_dispersion_meters",
@@ -174,7 +174,7 @@ message RoomMeta {
   repeated RoomMember members = 10;
   reserved 11, 12, 26;
   uint64 revision = 28;
-  string room_password = 13;
+  reserved 13; // Credentials must never enter RoomMeta or checkpoints.
   bool allow_lan_join = 14;
   bool allow_wan_join = 15;
   bool has_password = 16;
@@ -214,7 +214,7 @@ message JoinRoomReq {
   repeated string robot_profiles = 11; // Validated local assets. Profiles are never fetched from a peer.
   string display_name = 1;
   uint32 robot_id = 2;
-  string room_password = 3;
+  reserved 3; // Admission uses the signed SMA1 proof.
   int32 process_id = 4;
 }
 
@@ -248,12 +248,24 @@ message SeatRejected {
   SeatRejectCode code = 2;
 }
 
+// Directed Ch3 only. The host and each verified member sign a temporary exchange
+// key, then the host seals the new password separately for that member.
+message PasswordRotation {
+  uint64 round = 1;
+  bytes exchange_key = 2;
+  string identity_key = 3;
+  string algorithm = 4;
+  string signature = 5;
+  string sealed_password = 6; // Encrypted empty string clears the password.
+  string sealed_receipt = 7; // Per-member acknowledgement after installation.
+}
+
 message UpdateConfig {
   uint32 map_id = 1;
   LobbyRulesState rules = 2;
   SimulationConfigState sim_config = 3;
   optional string room_name = 4;
-  optional string room_password = 5;
+  reserved 5; // Never send a plaintext password.
   optional uint32 network_mode = 6;
   optional bool accepts_new_connections = 7;
   optional bool broadcast_in_lobby = 8;
@@ -262,6 +274,7 @@ message UpdateConfig {
   RobotParametersState robot_parameters = 11;
   // Legacy peers always send their current map, even for rule and parameter edits.
   optional bool change_map = 12;
+  PasswordRotation password_rotation = 13; // Sent alone, independent of map and rules.
 }
 
 message MembershipEnded {

@@ -2,8 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom';
 import { ArrowRightLeft, Check, Copy, Crown, Search, ShieldOff, UserMinus, Users } from 'lucide-react';
 import { canReceiveHostTransfer, type RoomMemberView } from '@/contracts';
-import type { NatSummary } from '@/contracts/NatTypes';
-import { NatBadge, NatCounts } from '@/ui/common/NatBadge';
+import { NatBadge } from '@/ui/common/NatBadge';
 import { RoomAuthorityBadge } from './RoomAuthorityBadge';
 import { formatSeatBadge, type PeerLinkBadge } from './meshTopologyAdapter';
 import {
@@ -37,7 +36,6 @@ export interface RoomMembersAndAdminsSectionProps {
   isLocalHost: boolean;
   isLocalAdmin: boolean;
   showAuthoritySection?: boolean;
-  natSummary?: NatSummary;
   linkBadges: Readonly<Record<string, PeerLinkBadge>>;
   remarkDraft: string;
   onRemarkDraftChange: (value: string) => void;
@@ -61,7 +59,7 @@ export interface RoomMembersAndAdminsSectionProps {
  * and `观众` (Host -> Acting Host -> Admins -> Regular spectators), with Host/Admin batch management toolbar.
  */
 export function RoomMembersAndAdminsSection({
-  members, selfPeerId, actingHostPeerId, isMigrated, isLocalHost, isLocalAdmin, showAuthoritySection = true, natSummary, linkBadges,
+  members, selfPeerId, actingHostPeerId, isMigrated, isLocalHost, isLocalAdmin, showAuthoritySection = true, linkBadges,
   remarkDraft, onRemarkDraftChange, onSaveRemark,
   selectedPeerId, hoveredPeerId, onSelectPeer, onHoverPeer,
   onToggleAdmin, onTransferHost, onKickMember,
@@ -379,7 +377,6 @@ export function RoomMembersAndAdminsSection({
 
       <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px]">
         <span className="font-semibold text-[#95ABC6]">成员列表</span>
-        {showAuthoritySection && <NatCounts summary={natSummary} className="text-[10.5px] tabular-nums text-[#9EB5CE]" />}
         <span className="text-[#7CE6FC] font-mono text-[10.5px]">共 {members.length} 人 · 参赛 {players.length} / 观众 {spectators.length}</span>
       </div>
 

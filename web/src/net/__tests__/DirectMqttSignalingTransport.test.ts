@@ -65,6 +65,50 @@ describe('DirectMqttSignalingTransport — Trickle ICE, Perfect Negotiation & Un
     }
   });
 
+  it('rotates MQTT and Nostr credentials without a bye, ICE restart, or Ch3 interruption', async () => {
+    const net = new InMemoryMqttBrokerNetwork();
+    const fabric = new MockTrickleRtcFabric();
+    const nostr = new NostrRelayFixture();
+    const roomCode = '654321';
+    const received: string[] = [];
+    const left = vi.fn();
+    const peers = ['room_host', 'member'].map(selfId => new DirectMqttSignalingTransport({
+      roomCode, selfId, iceServers: [], mqttRelayUrls: ['wss://broker.test/mqtt'],
+      nostrRelayUrls: ['wss://relay.test'], wsCtor: nostr.combine(net.createWebSocketCtor()),
+      rtcPeerConnectionCtor: fabric.createCtor(),
+    }, {
+      onPeerLeave: left,
+      onMessage: (from, ch, bytes) => received.push([from, ch, bytesToUtf8(bytes)].join('/')),
+    }));
+    try {
+      for (const peer of peers) await peer.connect();
+      await vi.waitFor(() => expect(peers[0].getPeerIds()).toEqual(['member']));
+      const originalPcs = [...fabric.createdPcs];
+      const tag = () => [...nostr.subscriptions.values()].map(subscription => subscription.tags[0]);
+      let previous = tag()[0];
+      for (const password of ['first', 'second', '']) {
+        net.publishedMessages.length = 0;
+        for (const peer of peers) peer.rotatePassword(password);
+        const signals = encryptedSignals(roomCode, password);
+        await vi.waitFor(() => {
+          expect(net.publishedMessages.some(packet => packet.topic === signals.route('presence'))).toBe(true);
+          expect(tag()).toHaveLength(2);
+        });
+        expect(tag()[0]).toBe(tag()[1]);
+        expect(tag()[0]).not.toBe(previous);
+        previous = tag()[0];
+        for (const packet of net.publishedMessages) expect(signals.read(packet.topic, packet.payload).t).not.toBe('bye');
+        peers[0].send(3, utf8ToBytes('alive'), 'member');
+        await vi.waitFor(() => expect(received.splice(0)).toEqual(['room_host/3/alive']));
+        expect(left).not.toHaveBeenCalled();
+        expect(fabric.createdPcs).toHaveLength(originalPcs.length);
+        originalPcs.forEach((pc, index) => expect(fabric.createdPcs[index]).toBe(pc));
+      }
+    } finally {
+      await Promise.all(peers.map(peer => peer.close()));
+    }
+  });
+
   it('connects two peers via immediate Trickle ICE + 4 negotiated DataChannels (IDs 10..13), tolerating 1 dead broker and deduplicating 2 live brokers', async () => {
     const brokerNet = new InMemoryMqttBrokerNetwork();
     brokerNet.setBrokerOffline('wss://dead.broker.local:8884/mqtt', true);
@@ -738,7 +782,7 @@ describe('DirectMqttSignalingTransport — Trickle ICE, Perfect Negotiation & Un
           lobbyRules: {
             allowDirectControl: true, allowExtraCameras: false, allowManualSentryControl: false,
             allowRobotUpright: false, allowDebugMode: false, minimapVisibility: 1,
-            allowOverheadHealthBars: false, showEnemyInfo: false, allowReturnToSpawn: false,
+            allowOverheadHealthBars: false, showEnemyInfo: false,
             followHostRobotParams: false,
           },
           robotParameters: null,

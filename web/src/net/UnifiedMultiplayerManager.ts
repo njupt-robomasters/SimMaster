@@ -15,6 +15,7 @@ import { natTypeDetector } from './NatTypeDetector';
 import type { RoomAudioAnchor } from './sync/RoomAudioClock';
 import { encodeRestingShotBatches } from './multiplayer/CombatRelay';
 import { RoomPassword } from './multiplayer/RoomPassword';
+import { RoomPasswordRotation } from './multiplayer/RoomPasswordRotation';
 import type { JoinAttempt } from './multiplayer/SessionTakeover';
 import { RoomPasswordVault, type RoomBinding } from './multiplayer/RoomPasswordVault';
 import { IdentityService, identityService as defaultIdentityService, type LocalIdentityRecord } from '@/identity/IdentityService';
@@ -128,11 +129,14 @@ export class UnifiedMultiplayerManager {
   private readonly connection: RoomConnection;
   private connectionTimer?: ReturnType<typeof setInterval>;
   private signalingUnavailable = false;
+  private signalRebindUntil = 0;
   private leaving?: Promise<void>;
   private readonly peerAuth: PeerAuthProtocol;
   private readonly stateSync: MultiplayerStateSync;
   private readonly passwordVault = new RoomPasswordVault();
   private password?: RoomPassword;
+  private readonly passwordRotation: RoomPasswordRotation;
+  private passwordVersion = 0;
   private resumeBinding?: RoomBinding;
   private pendingPassword?: { publicKeyB64: string; value: string };
 
@@ -254,6 +258,20 @@ export class UnifiedMultiplayerManager {
 
     const engineSnap = this.engine.getSnapshot();
     this.snapshot = createInitialMultiplayerSnapshot(engineSnap.capabilities, this.hostMigration.getSnapshot());
+    this.passwordRotation = new RoomPasswordRotation({
+      identity: this.identity,
+      timeoutMs: this.joinTimeoutMs,
+      current: () => {
+        const { roomId, members } = this.snapshot;
+        const { actingHostPeerId: host, authorityEpoch } = this.hostMigration.getSnapshot();
+        if (!roomId || !host || !this.joinConfirmedByHost || !this.hasVerifiedLocalMember() ||
+            this.hostMigration.isMutationFrozen() || this.leaving) return null;
+        return { roomId, members, host, authorityEpoch, self: this.getSelfPeerId() };
+      },
+      send: (peer, passwordRotation) =>
+        this.sendRawChannelBytes(3, encodeEnvelope({ updateConfig: { passwordRotation } }), peer, false),
+      apply: password => this.installRoomPassword(password),
+    });
     this.connection = new RoomConnection({
       identity: this.identity,
       now: this.nowFn,
@@ -825,6 +843,36 @@ export class UnifiedMultiplayerManager {
     return eligibility;
   }
 
+  setRoomPassword(value: string): Promise<boolean | 'unconfirmed'> {
+    return this.passwordRotation.rotate(value.trim());
+  }
+
+  private async installRoomPassword(value: string): Promise<void> {
+    const { roomId, roomCode, isHost } = this.snapshot;
+    const identity = this.identity.getIdentity();
+    if (!roomCode || !roomId || !identity) return;
+    const version = ++this.passwordVersion;
+    this.peerAuth.invalidatePasswordChallenges();
+    this.pendingPassword = undefined;
+    this.bcTransport?.rotatePassword(value);
+    const signaling = this.getSignalingDiagnostics();
+    if (signaling?.readyBrokers || signaling?.connectedNostrRelays) this.signalRebindUntil = this.nowFn() + 1000;
+    this.webrtcTransport?.rotatePassword(value);
+    const binding = { roomCode, roomId, publicKeyB64: identity.publicKeyB64 };
+    this.resumeBinding = value ? binding : undefined;
+    const saved = value ? this.passwordVault.save(binding, value) : this.passwordVault.remove(binding);
+    const next = value ? await RoomPassword.create(roomCode, value) : undefined;
+    if (this.passwordVersion !== version) return;
+    this.peerAuth.invalidatePasswordChallenges();
+    this.password = next;
+    this.updateSnapshot({ hasPassword: Boolean(value) });
+    if (isHost) {
+      this.commitAndBroadcastHostState();
+      this.syncHostedLobbyBeacon();
+    }
+    await saved;
+  }
+
   setRoomAccess(patch: { allowJoin?: boolean; publicVisible?: boolean }): { allowJoin: boolean; publicVisible: boolean } {
     if (this.hostMigration.isMutationFrozen()) return { allowJoin: this.snapshot.allowJoin, publicVisible: this.snapshot.publicVisible };
     if (this.isInActiveRoom() && !this.snapshot.isHost) {
@@ -833,29 +881,10 @@ export class UnifiedMultiplayerManager {
     const nextAllowJoin = patch.allowJoin ?? this.snapshot.allowJoin;
     // Toggling `allowJoin` off cascades `publicVisible` off and preserves all existing online members.
     const nextPublicVisible = nextAllowJoin ? (patch.publicVisible ?? this.snapshot.publicVisible) : false;
-    const allowJoinChanged = patch.allowJoin !== undefined && nextAllowJoin !== this.snapshot.allowJoin;
-    if (this.snapshot.isHost && this.isInActiveRoom()) {
-      this.applyAuthoritativeHostConfigUpdate({
-        allowJoin: nextAllowJoin,
-        publicVisible: nextPublicVisible,
-        ...(allowJoinChanged ? { rules: getDefaultLobbyRulesForMode(this.snapshot.arenaId, true) } : {}),
-      });
-    } else {
-      const nextRules = allowJoinChanged
-        ? getDefaultLobbyRulesForMode(this.snapshot.arenaId, false)
-        : this.snapshot.rules;
-      this.updateSnapshot({
-        allowJoin: nextAllowJoin,
-        publicVisible: nextPublicVisible,
-        ...(allowJoinChanged
-          ? {
-              rules: nextRules,
-              seatEligibility: evaluateSeatEligibility(nextRules, this.engine.getCapabilities()),
-            }
-          : {}),
-      });
-    }
-    return { allowJoin: nextAllowJoin, publicVisible: nextPublicVisible };
+    const access = { allowJoin: nextAllowJoin, publicVisible: nextPublicVisible };
+    if (this.snapshot.isHost && this.isInActiveRoom()) this.applyAuthoritativeHostConfigUpdate(access);
+    else this.updateSnapshot(access);
+    return access;
   }
 
   updateArena(arenaId: ArenaId, venueId?: VenueId, rulesOverride?: Partial<LobbyRules>): boolean {
@@ -1460,7 +1489,10 @@ export class UnifiedMultiplayerManager {
     this.departures.clear();
     this.presence.clear();
     this.connection.clear();
+    this.passwordRotation.clear();
+    this.passwordVersion++;
     this.signalingUnavailable = false;
+    this.signalRebindUntil = 0;
     this.password = undefined;
     this.pendingPassword = undefined;
     // Once replaced, this tab no longer owns the shared vault record.
@@ -1646,19 +1678,13 @@ export class UnifiedMultiplayerManager {
 
     const targetArenaId = params.arenaId ?? this.snapshot.arenaId;
     const arenaChanged = targetArenaId !== this.snapshot.arenaId;
-    const allowJoinChanged = params.allowJoin !== undefined && params.allowJoin !== this.snapshot.allowJoin;
     if (arenaChanged) {
       // Emit immediate pre-transition heartbeat before heavy map switches to prevent false timeouts!
       this.hostMigration.broadcastPreTransitionHeartbeat();
     }
 
-    const defaultRulesForTarget = getDefaultLobbyRulesForMode(targetArenaId, true);
-    const shouldResetDefaults = arenaChanged || allowJoinChanged;
-    const nextRules = params.rules
-      ? sanitizeLobbyRules(params.rules, shouldResetDefaults ? defaultRulesForTarget : this.snapshot.rules)
-      : shouldResetDefaults
-        ? defaultRulesForTarget
-        : this.snapshot.rules;
+    const baseRules = arenaChanged ? getDefaultLobbyRulesForMode(targetArenaId, true) : this.snapshot.rules;
+    const nextRules = params.rules ? sanitizeLobbyRules(params.rules, baseRules) : baseRules;
     const nextFormat = arenaIdToFormat(targetArenaId);
     const nextMaxMembers = arenaIdToMaxMembers(targetArenaId);
     const eligibility = evaluateSeatEligibility(nextRules, this.engine.getCapabilities());
@@ -1851,7 +1877,9 @@ export class UnifiedMultiplayerManager {
 
   private tickConnection(): void {
     if (!this.isInActiveRoom() || !this.joinConfirmedByHost) return;
-    this.connection.tick(this.getSignalingDiagnostics(), this.signalingUnavailable);
+    const signaling = this.getSignalingDiagnostics();
+    if (signaling?.readyBrokers || signaling?.connectedNostrRelays) this.signalRebindUntil = 0;
+    this.connection.tick(signaling, this.signalingUnavailable);
     this.publishPresence();
     this.syncConnectionNotice();
   }
@@ -1874,6 +1902,9 @@ export class UnifiedMultiplayerManager {
     const notice = this.connection.notice(this.hostMigration.isMutationFrozen(),
       this.hostMigration.heartbeatAgeMs, this.activePeerIds.size > 0);
     const old = this.snapshot.connectionNotice;
+    // Coalesce a planned resubscription with its SUBACK. Keep the actual outage timer
+    // running and always surface blocking notices or pre-existing losses immediately.
+    if (!old && notice?.reason === 'signal' && !notice.blocking && this.nowFn() < this.signalRebindUntil) return;
     if (old?.reason !== notice?.reason || old?.blocking !== notice?.blocking) {
       this.updateSnapshot({ connectionNotice: notice });
     }
@@ -2751,11 +2782,7 @@ export class UnifiedMultiplayerManager {
         : undefined;
 
     const arenaChanged = targetArenaId !== this.snapshot.arenaId;
-    const allowJoinChanged = nextAllowJoin !== undefined && nextAllowJoin !== this.snapshot.allowJoin;
-    const fallbackRules =
-      arenaChanged || allowJoinChanged
-        ? getDefaultLobbyRulesForMode(targetArenaId, true)
-        : this.snapshot.rules;
+    const fallbackRules = arenaChanged ? getDefaultLobbyRulesForMode(targetArenaId, true) : this.snapshot.rules;
 
     this.applyAuthoritativeHostConfigUpdate({
       arenaId: targetArenaId,
@@ -3064,6 +3091,7 @@ export class UnifiedMultiplayerManager {
         },
         onRoomCommand: (senderPeerId, cmd) => this.handleInboundRoomCommand(senderPeerId, cmd),
         onMemberNetworkUpdate: (senderPeerId, natType) => this.applyMemberNatType(senderPeerId, natType),
+        onPasswordRotation: (senderPeerId, message) => this.passwordRotation.receive(senderPeerId, message),
         onUpdateConfig: (senderPeerId, cfg) => this.handleInboundUpdateConfig(senderPeerId, cfg),
         onSeatRejected: (rej) => {
           if (this.pendingSeatRelay?.target === rej.robotId) this.pendingSeatRelay = undefined;

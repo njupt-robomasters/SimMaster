@@ -26,6 +26,7 @@ import {
   type DecodedNetEnvelope,
   type MatchTickMsg,
   type NetEnvelopePayload,
+  type PasswordRotationMsg,
   type PropPoseStateMsg,
   type RobotParametersStateMsg,
   type RoomCommandMsg,
@@ -137,6 +138,7 @@ export interface InboundTransportDispatchContext {
   onHandshakeAccepted?: (hostPeerId: string, assignedPeerId?: string) => void;
   onRoomCommand?: (senderPeerId: string, cmd: RoomCommandMsg) => void;
   onMemberNetworkUpdate?: (senderPeerId: string, natType: NatType) => void;
+  onPasswordRotation?: (senderPeerId: string, msg: PasswordRotationMsg) => Promise<void>;
   onUpdateConfig?: (senderPeerId: string, cfg: UpdateConfigMsg) => void;
   onSeatRejected?: (rejected: SeatRejectedMsg) => void;
   setHandshakeError: (reason: string, helloRejectCode?: number) => void;
@@ -301,6 +303,10 @@ export class PeerAuthProtocol {
     this.answeredRooms.clear();
   }
 
+  invalidatePasswordChallenges(): void {
+    this.pendingChallenges.clear();
+  }
+
   handlePeerLeave(peerId: string): void {
     this.acceptedHosts.delete(peerId);
     this.answeredRooms.delete(peerId);
@@ -440,6 +446,12 @@ export class PeerAuthProtocol {
         !envelope.helloResp && !envelope.joinRejected && !envelope.membershipEnded) return;
 
     const isVerified = !isRejected && this.isVerifiedPeer(authCtx, peerId);
+    if (envelope.updateConfig?.passwordRotation) {
+      if (channel === 3 && isVerified && (ctx.isHost || this.isAuthoritativeHostSender(ctx, authCtx, peerId))) {
+        await ctx.onPasswordRotation?.(peerId, envelope.updateConfig.passwordRotation);
+      }
+      return;
+    }
     if (envelope.sightState) {
       if (channel !== 3) return;
       if (ctx.isHost ? !isVerified : !this.isAuthoritativeHostSender(ctx, authCtx, peerId)) return;
@@ -728,7 +740,7 @@ export class PeerAuthProtocol {
         !msg.challenge ||
         typeof msg.challenge.nonce !== 'string' ||
         msg.challenge.nonce.length === 0 ||
-        /^room-(lease|authority|departure|session-transfer|session-receipt):/.test(msg.challenge.nonce) ||
+        /^room-(lease|authority|departure|session-transfer|session-receipt|password):/.test(msg.challenge.nonce) ||
         msg.challenge.nonce.includes(':owner-return:') || msg.challenge.nonce.includes(':acting-host:')
       ) {
         return;
@@ -752,7 +764,7 @@ export class PeerAuthProtocol {
       const response = await this.identity.signChallenge(id, msg.challenge);
       const passwordProof = await ctx.password?.sign(msg.challenge, id.publicPlayerId, response);
       const freshCtx = getCtx();
-      if (freshCtx.isHost || freshCtx.roomOpEpoch !== ctx.roomOpEpoch ||
+      if (freshCtx.isHost || freshCtx.password !== ctx.password || freshCtx.roomOpEpoch !== ctx.roomOpEpoch ||
           !matchesSessionChallenge(msg.challenge.nonce, expectedAttempt(freshCtx), peerId, freshCtx.selfPeerId) ||
           this.identity.getIdentity()?.publicKeyB64 !== id.publicKeyB64 ||
           (freshCtx.actingHostPeerId && freshCtx.actingHostPeerId !== peerId)) return;

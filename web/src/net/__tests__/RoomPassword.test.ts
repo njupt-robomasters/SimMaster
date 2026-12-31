@@ -859,3 +859,113 @@ describe('SMA1 password admission and automatic rejoin', () => {
     expect(sendCh3Bytes).not.toHaveBeenCalled();
   });
 });
+
+describe('live Ch3 room password rotation', () => {
+  it('rotates verified members in place, rejects the old password and clears all reconnect vaults', async () => {
+    const { host, client, bus, binding } = await network(false);
+    const guest = await client('guest');
+    await guest.mp.joinRoomByCode(code);
+    await admitted(guest.mp);
+    const vault = new RoomPasswordVault();
+    const previousRoom = guest.mp.getSnapshot().roomId;
+    const peer = guest.mp.getSelfPeerId();
+    expect(await guest.mp.setRoomPassword('unauthorized')).toBe(false);
+    bus.sentWire.length = 0;
+    expect(await host.mp.setRoomPassword(password)).toBe(true);
+    await vi.waitFor(async () => expect(await vault.read(binding(guest.id))).toBe(password));
+    expect(await vault.read(binding(host.id))).toBe(password);
+    expect(guest.mp.getSnapshot()).toMatchObject({ roomId: previousRoom, hasPassword: true, status: 'connected' });
+    expect(guest.mp.getSelfPeerId()).toBe(peer);
+    expect(bus.sentWire.every(r => !new TextDecoder().decode(r.bytes).includes(password))).toBe(true);
+    const sealed = bus.sentWire.find(r => {
+      try { return !!decodeEnvelope(r.bytes).updateConfig?.passwordRotation?.sealedPassword; }
+      catch { return false; }
+    });
+    expect(sealed).toMatchObject({ from: 'host', to: peer, targetArg: peer });
+    const changed = 'changed-room-credential';
+    expect(await host.mp.setRoomPassword(changed)).toBe(true);
+    await vi.waitFor(async () => expect(await vault.read(binding(guest.id))).toBe(changed));
+    bus.endpoints.get(peer)!.receivers.get(sealed!.ns)!(sealed!.bytes, sealed!.from);
+    const wrong = await client('wrong');
+    await wrong.mp.joinRoomByCode(code, { password });
+    await vi.waitFor(() => expect(wrong.mp.getSnapshot().lastError).toBe('JOIN_REJECTED_WRONG_PASSWORD'));
+    expect(await vault.read(binding(guest.id))).toBe(changed);
+    const next = await client('new-member');
+    await next.mp.joinRoomByCode(code, { password: changed });
+    await admitted(next.mp);
+    await vi.waitFor(() => expect(guest.mp.getSnapshot().members).toHaveLength(3));
+    bus.sentWire.length = 0;
+    expect(await host.mp.setRoomPassword('')).toBe(true);
+    for (const { id, mp } of [host, guest, next]) {
+      await vi.waitFor(async () => {
+        expect(await vault.read(binding(id))).toBeNull();
+        expect(mp.getSnapshot()).toMatchObject({ roomId: previousRoom, hasPassword: false, status: 'connected' });
+      });
+    }
+    expect(bus.sentWire.some(r => {
+      try { return r.to === 'wrong' && !!decodeEnvelope(r.bytes).updateConfig?.passwordRotation; }
+      catch { return false; }
+    })).toBe(false);
+    const publicGuest = await client('after-clear');
+    await publicGuest.mp.joinRoomByCode(code);
+    await admitted(publicGuest.mp);
+  });
+});
+
+describe('room password delivery', () => {
+  it('coalesces only a planned SUBACK gap and surfaces prolonged signal loss', async () => {
+    const { host, advance } = await network(false);
+    const diag = {
+      connectedBrokers: 1, readyBrokers: 1, totalBrokers: 1, discoveredPeers: 0, connectedPeers: 0,
+      failedIcePeers: 0, localNatType: 'unknown' as const, peers: [], brokerStates: [],
+    };
+    vi.spyOn(host.mp, 'getSignalingDiagnostics').mockReturnValue(diag);
+    expect(await host.mp.setRoomPassword(password)).toBe(true);
+    diag.readyBrokers = 0;
+    advance(200);
+    host.mp.tickSelfHealing();
+    expect(host.mp.getSnapshot().connectionNotice).toBeNull();
+    advance(1000);
+    host.mp.tickSelfHealing();
+    expect(host.mp.getSnapshot().connectionNotice?.reason).toBe('signal');
+    diag.readyBrokers = 1;
+    host.mp.tickSelfHealing();
+    expect(host.mp.getSnapshot().connectionNotice).toBeNull();
+  });
+
+  it.each([false, true])('retries a lost receipt without reapplying or waiting on departed members (leave=%s)', async (leave) => {
+    const { host, client, bus } = await network(false);
+    const guest = await client('guest');
+    await guest.mp.joinRoomByCode(code);
+    await admitted(guest.mp);
+    if (leave) {
+      const departing = await client('departing');
+      await departing.mp.joinRoomByCode(code);
+      await admitted(departing.mp);
+    }
+    const writes = vi.spyOn(RoomPasswordVault.prototype, 'save');
+    const hostEndpoint = bus.endpoints.get('host')!;
+    let receipts = 0;
+    for (const [ns, original] of hostEndpoint.receivers) {
+      hostEndpoint.receivers.set(ns, (bytes, from) => {
+        if (bytes instanceof Uint8Array) {
+          try {
+            if (decodeEnvelope(bytes).updateConfig?.passwordRotation?.sealedReceipt) {
+              if (from === 'departing') {
+                host.mp.kickPeer(from);
+                return;
+              }
+              if (++receipts === 1) return;
+            }
+          } catch { /* Non-protobuf frames use the same bus. */ }
+        }
+        original(bytes, from);
+      });
+    }
+    expect(await host.mp.setRoomPassword(password)).toBe(true);
+    expect(receipts).toBe(2);
+    expect(writes).toHaveBeenCalledTimes(leave ? 3 : 2);
+    expect(host.mp.getSnapshot().members.map(m => m.peerId).sort()).toEqual(['guest', 'host']);
+    expect(guest.mp.getSnapshot().status).toBe('connected');
+  });
+});

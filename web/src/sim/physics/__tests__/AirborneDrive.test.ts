@@ -214,7 +214,7 @@ describe('wheel support and angular momentum', () => {
     expect(state.angularVelocity.z).toBe(edge.angularVelocity.z);
     expect(state.linearVelocity.x).toBe(edge.linearVelocity.x);
     expect(state.linearVelocity.z > 0).toBe(canJump);
-    world.returnToSpawn(3);
+    world.spawnRobot(3, loadManifest('wheel_leg'), { position: vec3(1.6, 0, 0), yawRad: 0 });
     expect(world.getRobotState(3)?.isGrounded).toBe(true);
   });
 

@@ -288,12 +288,7 @@ export class EngineBindings {
 
   sendPlayerAction(action: string, amount?: number, robotId?: number): boolean {
     if (!this.context.localEngine.isConnected()) return false;
-    const resolvedRobotId = robotId ?? useAppStore.getState().selectedRobotId;
-    const spawnPose =
-      action === 'return-to-spawn' && resolvedRobotId > 0
-        ? this.context.resolveSpawnPoseFn?.(resolvedRobotId) ?? null
-        : null;
-    return this.context.localEngine.sendPlayerAction(action, amount, robotId, spawnPose);
+    return this.context.localEngine.sendPlayerAction(action, amount, robotId);
   }
 
   sendRefereeCommand(action: string, targetId?: number, value?: number): boolean {

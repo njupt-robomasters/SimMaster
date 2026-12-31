@@ -252,8 +252,8 @@ describe('HudRoomPanel — Portal Elevation, Native Fairness & Admin Association
 
     for (const label of [
       '控制规则', '允许游戏直控', '哨兵手动控制', '机器人参数跟随房主和管理员', '允许一键扶正',
-      '允许一键回出生点', '小地图可见性', '关闭', '仅己方',
-      '全部可见', '头顶血条', '显示敌方信息', '允许额外视角',
+      '小地图可见性', '关闭', '仅己方',
+      '全部可见', '允许额外视角', '显示敌方信息', '头顶血条',
     ]) {
       expect(text).toContain(label);
     }
@@ -263,8 +263,8 @@ describe('HudRoomPanel — Portal Elevation, Native Fairness & Admin Association
 
     const fairnessSection = popover.querySelector('[data-room-fairness-section]')!;
     const switches = Array.from(fairnessSection.querySelectorAll('button[role="switch"]'));
-    expect(switches).toHaveLength(8);
-    const enemyInfoSwitch = switches[6];
+    expect(switches).toHaveLength(7);
+    const enemyInfoSwitch = switches[5];
     const prevEnemyInfo = useAppStore.getState().lobbyRules.showEnemyInfo;
     clickEl(enemyInfoSwitch);
     expect(useAppStore.getState().lobbyRules.showEnemyInfo).toBe(!prevEnemyInfo);
@@ -798,6 +798,8 @@ describe('HudRoomPanel — Portal Elevation, Native Fairness & Admin Association
   });
 
   it('allows enabling multiplayer from solo 房间设置 with preserveArenaSession=true, deferring through requestIdentityThen when unauthenticated', async () => {
+    const locale = vi.spyOn(navigator, 'language', 'get').mockReturnValue('zh-CN');
+    onTestFinished(() => locale.mockRestore());
     const createRoomSpy = vi.fn();
     useAppStore.getState().registerCommands({ createRoom: createRoomSpy });
 
@@ -861,6 +863,7 @@ describe('HudRoomPanel — Portal Elevation, Native Fairness & Admin Association
     const mpSection2 = popover2.querySelector('[data-room-multiplayer-section]')!;
     expect(mpSection2.textContent).toContain('允许新成员加入');
     expect(mpSection2.textContent).toContain('在大厅公开可见');
+    expect(mpSection2.textContent!.indexOf('在大厅公开可见')).toBeLessThan(mpSection2.textContent!.indexOf('允许新成员加入'));
     const mpToggle = mpSection2.querySelector('[data-enable-multiplayer-row] button[role="switch"]') as HTMLButtonElement;
     clickEl(mpToggle);
     expect(mpSection2.querySelector('[data-confirm-solo-banner]')).not.toBeNull();
@@ -1453,9 +1456,9 @@ describe('WT-45: In-Room Room-Settings Transitions Reset Fairness Defaults Atomi
     const popover = document.body.querySelector('[data-room-popover]')!;
     const fairnessSection = popover.querySelector('[data-room-fairness-section]')!;
 
-    // Flip ALL 8 fairness switches + minimap away from Solo defaults
+    // Flip ALL 7 fairness switches + minimap away from Solo defaults
     const switches = Array.from(fairnessSection.querySelectorAll('button[role="switch"]'));
-    expect(switches).toHaveLength(8);
+    expect(switches).toHaveLength(7);
     for (const sw of switches) clickEl(sw);
     const minimapOff = Array.from(fairnessSection.querySelectorAll('button[role="tab"]')).find(
       (b) => b.textContent?.trim() === '关闭',
@@ -1466,7 +1469,6 @@ describe('WT-45: In-Room Room-Settings Transitions Reset Fairness Defaults Atomi
       allowManualSentryControl: false,
       followHostRobotParams: true,
       allowRobotUpright: false,
-      allowReturnToSpawn: false,
       minimapVisibility: 0,
       allowOverheadHealthBars: false,
       showEnemyInfo: false,
@@ -1508,7 +1510,7 @@ describe('WT-45: In-Room Room-Settings Transitions Reset Fairness Defaults Atomi
     }));
   });
 
-  it('Live Multiplayer Host + Guest: switching arena (7V7 <-> 3V3), toggling allowJoin, and returning to Solo reset BOTH Host store & synced Guest snapshot atomically', async () => {
+  it('preserves live host and guest rules on allowJoin and rotation, resets only on arena or solo switch', async () => {
     const MockBc = createMockBcHub();
     const channelName = 'simmaster-wt45-room-defaults-sync';
     const hostIdSvc = new IdentityService({ storage: new InMemoryStorage() });
@@ -1578,7 +1580,6 @@ describe('WT-45: In-Room Room-Settings Transitions Reset Fairness Defaults Atomi
         allowManualSentryControl: true,
         followHostRobotParams: true,
         allowRobotUpright: true,
-        allowReturnToSpawn: true,
         minimapVisibility: 2,
         allowOverheadHealthBars: true,
         showEnemyInfo: true,
@@ -1605,14 +1606,13 @@ describe('WT-45: In-Room Room-Settings Transitions Reset Fairness Defaults Atomi
       expect(guestMgr.getSnapshot().arenaId).toBe('rmul2027_3v3');
       expect(guestMgr.getSnapshot().rules).toEqual(expected3v3);
 
-      // 2. Modify rules away from defaults on 3V3, then switch 3V3 -> 7V7 -> minimap becomes 仅己方(1) & all 5 control rules reset!
+      // 2. Modify rules away from defaults on 3V3, then switch 3V3 -> 7V7 -> minimap becomes 仅己方(1) & all 4 control rules reset!
       act(() => {
         hostMgr.applyLobbyRules({
           allowDirectControl: false,
           allowManualSentryControl: true,
           followHostRobotParams: true,
           allowRobotUpright: true,
-          allowReturnToSpawn: true,
           minimapVisibility: 2,
           allowOverheadHealthBars: true,
           showEnemyInfo: true,
@@ -1635,7 +1635,7 @@ describe('WT-45: In-Room Room-Settings Transitions Reset Fairness Defaults Atomi
       expect(guestMgr.getSnapshot().arenaId).toBe('rmuc2027_7v7');
       expect(guestMgr.getSnapshot().rules).toEqual(expected7v7);
 
-      // 3. Modify rules again, then toggle 允许新成员加入 (allowJoin) OFF -> BOTH Host store & Guest snapshot reset to 7V7 online defaults!
+      // 3. Closing admission hides the listing, preserving gameplay rules and existing members.
       act(() => {
         hostMgr.applyLobbyRules({
           allowManualSentryControl: true,
@@ -1647,18 +1647,45 @@ describe('WT-45: In-Room Room-Settings Transitions Reset Fairness Defaults Atomi
       await settle(60);
       expect(guestMgr.getSnapshot().rules.minimapVisibility).toBe(2);
 
+      const custom = hostMgr.getSnapshot().rules;
       const mpSection = popover.querySelector('[data-room-multiplayer-section]')!;
-      const mpSwitches = Array.from(mpSection.querySelectorAll('button[role="switch"]'));
-      expect(mpSwitches.length).toBeGreaterThanOrEqual(2);
-      // mpSwitches[1] is 允许新成员加入
-      await act(async () => {
-        mpSwitches[1].dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-        await settle(80);
+      const mpSwitches = Array.from(mpSection.querySelectorAll<HTMLButtonElement>('button[role="switch"]'));
+      expect(mpSwitches).toHaveLength(3);
+      for (const enabled of [false, true]) {
+        await act(async () => { mpSwitches[2].click(); await settle(80); });
+        expect(hostMgr.getSnapshot().allowJoin).toBe(enabled);
+        expect(mpSwitches[1].disabled).toBe(!enabled);
+        expect(mpSwitches[1].getAttribute('aria-checked')).toBe('false');
+        expect(useAppStore.getState().lobbyRules).toEqual(custom);
+        expect(hostMgr.getSnapshot().rules).toEqual(custom);
+        expect(guestMgr.getSnapshot().rules).toEqual(custom);
+      }
+
+      const input = mpSection.querySelector<HTMLInputElement>('[data-room-password-input]')!;
+      const save = mpSection.querySelector<HTMLButtonElement>('[data-room-password-save]')!;
+      expect(input.type).toBe('password');
+      expect(save.disabled).toBe(true);
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'room-rotation');
+        input.dispatchEvent(new Event('input', { bubbles: true }));
       });
-      expect(hostMgr.getSnapshot().allowJoin).toBe(false);
-      expect(useAppStore.getState().lobbyRules).toEqual(expected7v7);
-      expect(hostMgr.getSnapshot().rules).toEqual(expected7v7);
-      expect(guestMgr.getSnapshot().rules).toEqual(expected7v7);
+      clickEl(mpSection.querySelector('[data-room-password-toggle]'));
+      expect(input.type).toBe('text');
+      await act(async () => {
+        save.click();
+        await vi.waitFor(() => expect(guestMgr.getSnapshot().hasPassword).toBe(true));
+      });
+      expect(input.value).toBe('');
+      expect(input.type).toBe('password');
+      expect(input.placeholder).toBeTruthy();
+      await act(async () => {
+        mpSection.querySelector<HTMLButtonElement>('[data-room-password-clear]')!.click();
+        await vi.waitFor(() => expect(guestMgr.getSnapshot().hasPassword).toBe(false));
+      });
+      expect(input.placeholder).toBe('');
+      expect(mpSection.querySelector('[data-room-password-clear]')).toBeNull();
+      expect(guestMgr.getSnapshot().rules).toEqual(custom);
+      expect(guestMgr.getSnapshot().status).toBe('connected');
 
       // 4. Switch back to Solo (关闭联机 -> 确认切回单机) -> Host store immediately becomes Solo defaults (minimap = 2)
       await act(async () => {
