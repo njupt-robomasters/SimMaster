@@ -76,10 +76,14 @@ export function changedPaths(event, payload, cwd = process.cwd()) {
   return data.split('\0').filter(Boolean);
 }
 
+export function resolveIncludeMacos(env = process.env, labels = []) {
+  return env.INCLUDE_MACOS === 'true' || labels.some(label => label?.name === 'include-macos');
+}
+
 // GitHub squash, merge and rebase can all change the commit ID. A green PR records the
 // checked-out merge tree. The marker can outlive an individual package by minutes
 // or the package can be manually deleted, so check the whole set from that run.
-export async function hasVerifiedPackages(tree, env = process.env, request = fetch) {
+export async function hasVerifiedPackages(tree, env = process.env, request = fetch, { includeMacos = env.INCLUDE_MACOS === 'true' } = {}) {
   const api = env.GITHUB_API_URL + '/repos/' + env.GITHUB_REPOSITORY + '/actions/';
   const get = async path => {
     const response = await request(api + path, {
@@ -91,6 +95,7 @@ export async function hasVerifiedPackages(tree, env = process.env, request = fet
   };
   const name = 'ci-packages-' + tree;
   const { artifacts } = await get('artifacts?name=' + name);
+  const platforms = includeMacos ? ['windows-x64', 'linux-x64', 'macos-arm64'] : ['windows-x64', 'linux-x64'];
   for (const marker of artifacts) {
     if (marker.expired || marker.name !== name || !marker.workflow_run?.id) continue;
     const run = await get('runs/' + marker.workflow_run.id);
@@ -102,7 +107,7 @@ export async function hasVerifiedPackages(tree, env = process.env, request = fet
       const web = [...available].find(name => /^SimMaster-Web-\w[\w.+-]*$/.test(name));
       if (!web) continue;
       const version = web.slice('SimMaster-Web-'.length);
-      const complete = ['windows-x64', 'linux-x64', 'macos-arm64'].every(rid =>
+      const complete = platforms.every(rid =>
         ['Desktop', 'Engine', 'QEMU-Source'].every(component => available.has(archiveStem(component, version, rid))));
       if (complete) return true;
     }
@@ -115,21 +120,24 @@ async function main(env) {
   const payload = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, 'utf8'));
   const scopes = classifyChanges(changedPaths(event, payload));
   const tree = git(process.cwd(), 'rev-parse', 'HEAD^{tree}').trim();
+  const pr = payload.pull_request;
+  const includeMacos = resolveIncludeMacos(env, pr?.labels ?? []);
   let verifiedTree = false;
   if (event === 'push' && scopes.packages) {
     try {
-      verifiedTree = await hasVerifiedPackages(tree, env);
+      verifiedTree = await hasVerifiedPackages(tree, env, fetch, { includeMacos });
     } catch (error) {
       console.warn('::warning::Cannot confirm PR packages, rebuilding them. ' + error.message);
     }
   }
-  const pr = payload.pull_request;
   const plan = resolveJobs(scopes, {
     event, verifiedTree, sameRepo: pr?.head.repo?.full_name === env.GITHUB_REPOSITORY,
     packageLabel: pr?.labels.some(label => label.name === 'package-preview'),
   });
-  console.log({ scopes, tree, verifiedTree, plan });
-  for (const [key, value] of Object.entries({ ...plan, tree })) appendFileSync(env.GITHUB_OUTPUT, key + '=' + value + '\n');
+  console.log({ scopes, tree, verifiedTree, includeMacos, plan });
+  for (const [key, value] of Object.entries({ ...plan, include_macos: includeMacos, tree })) {
+    appendFileSync(env.GITHUB_OUTPUT, key + '=' + value + '\n');
+  }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main(process.env);

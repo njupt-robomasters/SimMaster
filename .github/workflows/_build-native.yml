@@ -21,6 +21,9 @@ on:
       clean:
         type: boolean
         default: false
+      include_macos:
+        type: boolean
+        default: false
       retention_days:
         type: number
         default: 1
@@ -37,17 +40,7 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - rid: windows-x64
-            os: windows-latest
-            backend: D3D12
-          - rid: linux-x64
-            os: ubuntu-24.04
-            backend: Vulkan
-          - rid: macos-arm64
-            os: macos-15
-            backend: Metal
+      matrix: ${{ fromJSON(inputs.include_macos && '{"include":[{"rid":"windows-x64","os":"windows-latest","backend":"D3D12"},{"rid":"linux-x64","os":"ubuntu-24.04","backend":"Vulkan"},{"rid":"macos-arm64","os":"macos-15","backend":"Metal"}]}' || '{"include":[{"rid":"windows-x64","os":"windows-latest","backend":"D3D12"},{"rid":"linux-x64","os":"ubuntu-24.04","backend":"Vulkan"}]}') }}
     runs-on: ${{ matrix.os }}
     env:
       RID: ${{ matrix.rid }}
