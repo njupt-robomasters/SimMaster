@@ -10,14 +10,14 @@
 浏览器即开 3D 联机对战；桌面端运行真实 STM32 固件，虚拟相机、串口与雷达直连战队算法。
 
 <p>
-  <a href="https://preview.simmaster.pages.dev/"><img src="https://img.shields.io/badge/%E5%9C%A8%E7%BA%BF%E4%BD%93%E9%AA%8C-preview.simmaster.pages.dev-2ea44f?style=flat" alt="在线体验" /></a>
+  <a href="https://preview.simmaster.app/"><img src="https://img.shields.io/badge/%E5%9C%A8%E7%BA%BF%E4%BD%93%E9%AA%8C-preview.simmaster.app-2ea44f?style=flat" alt="在线体验" /></a>
   <a href="https://github.com/njupt-robomasters/SimMaster/releases"><img src="https://img.shields.io/badge/%E6%A1%8C%E9%9D%A2%E7%AB%AF-Windows%20%7C%20Linux%20%7C%20macOS-0969da?style=flat" alt="下载桌面端" /></a>
   <a href="https://github.com/njupt-robomasters/SimMaster/releases"><img src="https://img.shields.io/github/v/release/njupt-robomasters/SimMaster?include_prereleases&label=version&color=blue&style=flat" alt="Latest Release" /></a>
   <a href="#开源许可与致谢"><img src="https://img.shields.io/badge/license-MIT%20%2F%20GPL--2.0%2B%20%2F%20CC%20BY--NC--SA%204.0-brightgreen?style=flat" alt="License" /></a>
 </p>
 
 <p>
-  <a href="https://preview.simmaster.pages.dev/"><strong>在线体验</strong></a> ·
+  <a href="https://preview.simmaster.app/"><strong>在线体验</strong></a> ·
   <a href="https://github.com/njupt-robomasters/SimMaster/releases"><strong>下载桌面端</strong></a> ·
   <a href="#赛场与双渲染引擎">赛场与画面</a> ·
   <a href="#内置开源战车">内置战车</a> ·
@@ -133,8 +133,8 @@
 
 直接打开网页版即可体验 3D 赛场、物理仿真与 WebRTC 跨网联机（支持键鼠、手柄、触控与离线缓存）：
 
-> **[打开 SimMaster 在线版 → `https://preview.simmaster.pages.dev/`][web-demo]**
-> <sub>主分支实时构建：<a href="https://master.simmaster.pages.dev/"><code>master.simmaster.pages.dev</code></a>（正式版发布后启用 <code>simmaster.pages.dev</code>）</sub>
+> **[打开 SimMaster 在线版 → `https://preview.simmaster.app/`][web-demo]**
+> <sub>主分支实时构建：<a href="https://canary.simmaster.app/"><code>canary.simmaster.app</code></a>（正式版发布后启用 <code>simmaster.app</code>；备用入口：<a href="https://preview.simmaster.pages.dev/"><code>preview.simmaster.pages.dev</code></a>）</sub>
 
 ### 方式 2：下载便携桌面端（解压即用）
 
@@ -204,5 +204,5 @@ cd SimMaster
 
 </div>
 
-[web-demo]: https://preview.simmaster.pages.dev/
+[web-demo]: https://preview.simmaster.app/
 [releases]: https://github.com/njupt-robomasters/SimMaster/releases

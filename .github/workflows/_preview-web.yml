@@ -76,5 +76,7 @@ jobs:
 
       - name: Resolve the branch alias or immutable PR URL
         id: deploy
+        env:
+          CF_PAGES_MASTER_URL: ${{ vars.CF_PAGES_MASTER_URL || '' }}
         timeout-minutes: 2
         run: node scripts/ci/preview-url.mjs "$RUNNER_TEMP/wrangler.log"
