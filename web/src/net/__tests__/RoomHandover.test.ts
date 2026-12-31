@@ -3,7 +3,7 @@ import { observeRoomStore } from '@/app/runtime/commands/RoomStoreSync';
 import { normalizeRoomName, ROOM_NAME_MAX_LENGTH } from '@/contracts';
 import { offlineLogger } from '@/logging';
 import { useAppStore } from '@/store';
-import { HOST_LOST_MS } from '../netConstants';
+import { HOST_LOST_MS, SIGNAL_OFFLINE_MS } from '../netConstants';
 import { decodeEnvelope, encodeEnvelope, RoomCommandKind as Cmd } from '../ProtoCodec';
 import type { UnifiedMultiplayerManager } from '../UnifiedMultiplayerManager';
 import { flushBus } from './roomBus';
@@ -59,6 +59,81 @@ describe('Named rooms', () => {
 });
 
 describe('Handover with real Ch3 control messages and a virtual clock', () => {
+  it('keeps an isolated former host from reporting every pilot lost before it can follow the successor', async () => {
+    const { host, guests: [deputy, pilot], bus, step } = await setup();
+    expect(deputy.selectSeat(103, 0).ok).toBe(true);
+    expect(pilot.selectSeat(1, 0).ok).toBe(true);
+    await flushBus();
+    const presence = vi.fn();
+    host.onParticipantPresence(presence);
+    bus.silence(uid(host), true);
+    for (let t = 0; t < 2 * SIGNAL_OFFLINE_MS; t += 250) {
+      step(250, host, deputy, pilot);
+      await flushBus();
+    }
+    expect(deputy.getSnapshot()).toMatchObject({ isHost: true, epoch: 2 });
+    expect(host.getSnapshot().connectionNotice).toEqual({ reason: 'signal', blocking: true });
+    expect(host.getSnapshot().members.filter(m => m.isOnline).map(m => m.uid)).toEqual([uid(host)]);
+    expect(presence).not.toHaveBeenCalled();
+    bus.silence(uid(host), false);
+    await flushBus();
+    step(1, host, deputy, pilot);
+    await flushBus();
+    expect(host.getSnapshot()).toMatchObject({ isHost: true, epoch: 3, connectionNotice: null });
+    expect(presence).not.toHaveBeenCalled();
+  });
+
+  it('does not invent a disconnect and recovery when the same host and pilot resume together', async () => {
+    const { host, guests: [pilot], bus, step } = await setup(['pilot']);
+    expect(pilot.selectSeat(103, 0).ok).toBe(true);
+    await flushBus();
+    const presence = vi.fn();
+    host.onParticipantPresence(presence);
+    bus.silence(uid(host), true);
+    bus.failLink(uid(pilot), uid(host));
+    step(2 * SIGNAL_OFFLINE_MS, host);
+    bus.silence(uid(host), false);
+    await flushBus();
+    step(SIGNAL_OFFLINE_MS / 3, host, pilot);
+    expect(host.getSnapshot().members.every(m => m.isOnline)).toBe(true);
+    expect(presence).not.toHaveBeenCalled();
+  });
+
+  it('still reports an individual loss with signaling offline and a second peer online', async () => {
+    const { host, guests: [pilot, viewer], bus, step } = await setup();
+    expect(pilot.selectSeat(103, 0).ok).toBe(true);
+    await flushBus();
+    const presence = vi.fn();
+    host.onParticipantPresence(presence);
+    bus.setOnline(uid(host), false);
+    bus.failLink(uid(pilot), uid(host));
+    step(1, host);
+    step(SIGNAL_OFFLINE_MS / 3, host, viewer);
+    expect(host.getSnapshot().connectionNotice?.reason).toBe('signal');
+    expect(presence).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: 'lost', uid: uid(pilot) }));
+  });
+
+  it('rechecks an unconfirmed loss after local recovery if nobody took over', async () => {
+    const { host, guests: [pilot], bus, step } = await setup(['pilot']);
+    expect(pilot.selectSeat(103, 0).ok).toBe(true);
+    await flushBus();
+    const presence = vi.fn();
+    host.onParticipantPresence(presence);
+    bus.silence(uid(host), true);
+    bus.silence(uid(pilot), true);
+    bus.failLink(uid(pilot), uid(host));
+    step(2 * SIGNAL_OFFLINE_MS, host);
+    bus.silence(uid(host), false);
+    step(SIGNAL_OFFLINE_MS / 3 - 1, host);
+    expect(presence).not.toHaveBeenCalled();
+    step(1, host);
+    expect(presence).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: 'lost', uid: uid(pilot) }));
+    bus.silence(uid(pilot), false);
+    await flushBus();
+    step(1, host, pilot);
+    expect(presence.mock.calls.map(([event]) => event.kind)).toEqual(['lost', 'restored']);
+  });
+
   it.each(['default', 'explicit', 'forged'])('keeps the owner through a second deputy with a %s permanent flag', async mode => {
     const { host, guests: [deputy, next, other], bus, step } = await setup(['a', 'b', 'c']);
     const owner = uid(host);
