@@ -111,8 +111,8 @@ describe('Signed majority leases', () => {
     a.lease.change(a.state, b.id, next.selfPeerId);
     replacement.adopt(next, { electorate: a.state.electorate });
     expect(a.state.electorate?.previous).toContainEqual([b.id, 'b']);
-    advance(3000);
-    clock += 3000;
+    advance(VOTE_HOLD_MS + 50);
+    clock += VOTE_HOLD_MS + 50;
     const election = b.lease.request(b.state, true)!;
     const vote = await c.lease.vote(c.state, b.peer, election);
     expect(await b.lease.collect(b.state, c.peer, vote!)).toBe(election);
@@ -147,5 +147,32 @@ describe('Signed majority leases', () => {
     const cVote = (await c.lease.vote(c.state, host.peer, request))!;
     expect(await host.lease.collect(host.state, b.peer, bVote)).toBeUndefined();
     expect(await host.lease.collect(host.state, c.peer, cVote)).toEqual(request);
+  });
+
+  it('keeps in-flight renewal ballots alive across overlapping renewals on high-RTT TURN links', async () => {
+    const { nodes: [host, b, c], advance } = await electorate();
+    // Issue ballot 1 at t=0, then issue ballot 2 after RENEW_MS while ballot 1's votes are still in flight.
+    const first = host.lease.request(host.state, false)!;
+    const b1 = (await b.lease.vote(b.state, host.peer, first))!;
+    const c1 = (await c.lease.vote(c.state, host.peer, first))!;
+    advance(950);
+    const second = host.lease.request(host.state, false)!;
+    expect(second).toBeDefined();
+    expect(second.nonce).not.toBe(first.nonce);
+    const b2 = (await b.lease.vote(b.state, host.peer, second))!;
+    const c2 = (await c.lease.vote(c.state, host.peer, second))!;
+
+    // Ballot 1's votes arrive at t=1150ms (after ballot 2 was already sent) and must still renew the lease.
+    advance(200);
+    expect(await host.lease.collect(host.state, b.peer, b1)).toBeUndefined();
+    expect(await host.lease.collect(host.state, c.peer, c1)).toEqual(first);
+    expect(host.lease.isHeld(host.state)).toBe(true);
+
+    // Ballot 2's votes arrive next and monotonically extend the lease past ballot 1's expiry.
+    advance(350);
+    expect(await host.lease.collect(host.state, b.peer, b2)).toBeUndefined();
+    expect(await host.lease.collect(host.state, c.peer, c2)).toEqual(second);
+    advance(LEASE_MS - 1_200);
+    expect(host.lease.isHeld(host.state)).toBe(true);
   });
 });

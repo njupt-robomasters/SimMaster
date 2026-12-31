@@ -10,6 +10,7 @@ import { MultiplayerSessionBridge } from '../MultiplayerSessionBridge';
 import type { FireShotMsg, HitReportMsg, RestingShotsMsg } from '../ProtoCodec';
 import { UnifiedMultiplayerManager } from '../UnifiedMultiplayerManager';
 import { electionMember, joinElectionWitness } from './roomRecoveryFixture';
+import { VOTE_HOLD_MS } from '../migration/AuthorityLease';
 import { electNextHost } from '../HostMigrationController';
 import { LocalEngineClient } from '../LocalEngineClient';
 import { createFullMeshWebRtcBus, MemoryStorage } from './roomBus';
@@ -442,7 +443,7 @@ describe('Automatic room rejoin', () => {
     const witness = await addWitness();
     expect(member(guest.mp, 'host-A')?.robotId).toBe(3);
     bus.endpoints.delete('host-A');
-    advance(2300);
+    advance(VOTE_HOLD_MS + 50);
     for (const peer of ['peer-B', 'witness']) {
       for (const leave of bus.endpoints.get(peer)!.leaveListeners) leave('host-A');
     }

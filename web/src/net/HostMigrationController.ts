@@ -1,5 +1,5 @@
 import { SessionTransfer } from './migration/SessionTransfer';
-import { AuthorityLease } from './migration/AuthorityLease';
+import { AuthorityLease, LEASE_MS } from './migration/AuthorityLease';
 import type { DataChannelIndex, HostMigrationEvent, HostMigrationSnapshot, MatchStartingFormations, RoomMemberView } from '@/contracts';
 import type { IdentityService } from '@/identity/IdentityService';
 import {
@@ -192,7 +192,7 @@ export class HostMigrationController {
   isMutationFrozen(): boolean {
     if (this.blocked !== null || this.sessionTransfer.sending || this.lease.isRetired() || this.state.mutationFrozen) return true;
     if (this.isLocalActingHost()) return !this.lease.isHeld(this.state);
-    return this.state.active && !!this.state.electorate && this.heartbeatAgeMs >= 2_000 &&
+    return this.state.active && !!this.state.electorate && this.heartbeatAgeMs >= LEASE_MS &&
       this.callbacks.canAssumeAuthority?.() !== false;
   }
 
@@ -602,7 +602,7 @@ export class HostMigrationController {
       this.checkHostQuorum();
       return;
     }
-    if (s.actingHostPeerId && this.heartbeatAgeMs >= 2_000 && !s.mutationFrozen &&
+    if (s.actingHostPeerId && this.heartbeatAgeMs >= LEASE_MS && !s.mutationFrozen &&
         this.callbacks.canAssumeAuthority?.() !== false && this.heartbeatAgeMs < this.hostTimeoutMs) {
       this.suspendForQuorum([s.actingHostPeerId]);
       this.sendStateSyncRequest(0, 0);

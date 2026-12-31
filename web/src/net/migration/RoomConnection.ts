@@ -3,12 +3,14 @@ import type { RoomConnectionNotice } from '@/contracts/RoomRecovery';
 import type { IdentityService } from '@/identity/IdentityService';
 import { bytesToHex, sha256Sync, utf8ToBytes } from '@/identity/cryptoPrimitives';
 import type { DirectMqttSignalingDiagnostics } from '../transport/DirectMqttSignalingTransport';
+import { LEASE_MS, VOTE_HOLD_MS } from './AuthorityLease';
 import type { AuthoritativeRoomCheckpoint } from './migrationFrames';
 
 export const CONNECTION_GRACE_MS = 2_000;
+export const HEARTBEAT_JITTER_MS = 1_800;
 const SUMMARY_MS = 1_000;
 const MAX_SKEW_MS = 15_000;
-const ACTIVE_MS = 2_500;
+const ACTIVE_MS = VOTE_HOLD_MS + 250;
 const digest = (value: unknown) => bytesToHex(sha256Sync(utf8ToBytes(JSON.stringify(value))));
 
 interface Summary {
@@ -94,19 +96,23 @@ export class RoomConnection {
     void this.announce(now);
   }
 
-  notice(frozen: boolean, age: number, hasPeer: boolean): RoomConnectionNotice | null {
+  notice(frozen: boolean, age: number, hasPeer: boolean, isLocalHost = false): RoomConnectionNotice | null {
     const now = this.options.now();
     if (this.conflict && !this.blocked && !frozen) this.conflict = false;
     if (this.conflict) return { reason: 'conflict', blocking: true };
     if (this.disconnectedAt !== undefined) {
       return { reason: 'signal', blocking: this.blocked === 'signal' || now - this.disconnectedAt >= CONNECTION_GRACE_MS };
     }
-    if (!frozen && age < 1_350) {
+    if (!frozen && age < HEARTBEAT_JITTER_MS) {
       this.interruptedAt = undefined;
       return null;
     }
     this.interruptedAt ??= now - Math.max(0, age);
-    return { reason: hasPeer ? 'host' : 'link', blocking: now - this.interruptedAt >= CONNECTION_GRACE_MS };
+    const blockAfterMs = frozen ? CONNECTION_GRACE_MS : LEASE_MS;
+    return {
+      reason: !isLocalHost && hasPeer ? 'host' : 'link',
+      blocking: now - this.interruptedAt >= blockAfterMs,
+    };
   }
 
   private async announce(now: number) {

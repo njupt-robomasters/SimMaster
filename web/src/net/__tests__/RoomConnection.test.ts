@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { IdentityService } from '@/identity/IdentityService';
 import { WebRtcRoomTransport } from '../WebRtcRoomTransport';
+import { LEASE_MS, VOTE_HOLD_MS } from '../migration/AuthorityLease';
 import { RoomConnection, type AuthoritySignal } from '../migration/RoomConnection';
 import { encodeMigrationFrame, tryDecodeMigrationFrame } from '../migration/migrationFrames';
 import type { DirectMqttSignalingDiagnostics } from '../transport/DirectMqttSignalingTransport';
@@ -57,7 +58,7 @@ describe('Independent signaling health and authority announcements', () => {
       const offline = d.getHostMigrationController();
       offline.setBlocked('signal');
       room.bus.endpoints.delete('host');
-      room.advance(2300);
+      room.advance(VOTE_HOLD_MS + 50);
       for (const id of ['b', 'c', 'e']) {
         for (const leave of room.bus.endpoints.get(id)!.leaveListeners) leave('host');
       }
@@ -136,13 +137,39 @@ describe('Independent signaling health and authority announcements', () => {
         expect(locks[i]).toHaveBeenCalledWith('conflict');
         expect(node.notice(true, 0, true)).toEqual({ reason: 'conflict', blocking: true });
       }
-      now += 2_600;
+      now += VOTE_HOLD_MS + 350;
       nodes[2].tick(diagnostics(1));
       expect(locks[2]).toHaveBeenLastCalledWith(null);
       expect(nodes[2].notice(true, 0, true)).toEqual({ reason: 'conflict', blocking: true });
       expect(nodes[2].notice(false, 0, true)).toBeNull();
       await nodes[2].receive('0', conflict);
       expect(locks[2]).toHaveBeenCalledTimes(2);
+    } finally { await room.dispose(); }
+  });
+
+  it('absorbs high-RTT heartbeat jitter without flashing and reports link (not host) when the local host freezes', async () => {
+    const room = await recoveryRoom(undefined, ['guest']);
+    try {
+      let now = Date.now();
+      const conn = new RoomConnection({
+        identity: room.host.getActiveIdentity() ? (room.host as unknown as { identity: IdentityService }).identity : new IdentityService({ storage: new MemoryStorage() }),
+        now: () => now,
+        roomId: () => room.host.getSnapshot().roomId,
+        authority: () => room.host.getHostMigrationSnapshot(),
+        getCheckpoint: () => room.host.getHostMigrationController().getLatestCheckpoint(),
+        verified: () => true,
+        writable: () => true,
+        block: () => {},
+        publish: () => {},
+      });
+      // Up to 1800ms jitter on a 500ms-interval TURN link must not show false warnings.
+      expect(conn.notice(false, 1_500, true, false)).toBeNull();
+      // Between 1800ms and LEASE_MS shows non-blocking fluctuation notice on guest.
+      expect(conn.notice(false, 2_200, true, false)).toEqual({ reason: 'host', blocking: false });
+      // Reaching LEASE_MS blocks guest with host-unreachable.
+      expect(conn.notice(true, LEASE_MS, true, false)).toEqual({ reason: 'host', blocking: true });
+      // When the local acting host itself freezes, report link loss rather than "cannot reach host".
+      expect(conn.notice(true, 0, true, true)).toEqual({ reason: 'link', blocking: true });
     } finally { await room.dispose(); }
   });
 });

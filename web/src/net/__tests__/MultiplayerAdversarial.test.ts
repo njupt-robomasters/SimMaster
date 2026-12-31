@@ -1,5 +1,6 @@
 import { buildMqttPublishPacket, type MqttLobbyWebSocketLike } from '../transport/DirectMqttLobbyClient';
 import { describe, expect, it } from 'vitest';
+import { VOTE_HOLD_MS } from '../migration/AuthorityLease';
 import {
   DEFAULT_LOBBY_RULES,
   type DataChannelIndex,
@@ -240,7 +241,7 @@ class AdversarialMeshNetwork {
     if (!node) return;
     node.controller.stop();
     this.nodes.delete(peerId);
-    this.nowMs += 2_300; // The last outstanding exclusive grant must expire before a replacement writes.
+    this.nowMs += VOTE_HOLD_MS + 50; // The last outstanding exclusive grant must expire before a replacement writes.
 
     const neighbors = Array.from(this.links.get(peerId)?.keys() ?? []);
     this.links.delete(peerId);

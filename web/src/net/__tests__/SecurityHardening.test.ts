@@ -8,6 +8,7 @@ import {
   type RoomMemberView,
 } from '@/contracts';
 import { IdentityService, type StorageLike } from '@/identity/IdentityService';
+import { VOTE_HOLD_MS } from '../migration/AuthorityLease';
 import { utf8ToBytes } from '@/identity/cryptoPrimitives';
 import {
   APP_VERSION, JoinIntent,
@@ -463,7 +464,7 @@ async function electSignedDeputy(
   for (const ctrl of [candidate, voter]) {
     await ctrl.handleControlMessage(room.ownerPeer, { type: 'host_checkpoint', checkpoint: cp });
   }
-  advance(2300);
+  advance(VOTE_HOLD_MS + 50);
   candidate.handlePeerLeave(room.ownerPeer);
   const request = frames().find(m => m.type === 'authority_lease')!;
   await voter.handleControlMessage(room.candidatePeer, request);

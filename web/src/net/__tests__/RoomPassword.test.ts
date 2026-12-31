@@ -9,6 +9,7 @@ import { useAppStore } from '@/store';
 import { LocalEngineClient } from '../LocalEngineClient';
 import { APP_VERSION, decodeEnvelope, HelloRejectCode, JoinIntent } from '../ProtoCodec';
 import { bindSessionChallenge } from '../multiplayer/SessionTakeover';
+import { VOTE_HOLD_MS } from '../migration/AuthorityLease';
 import { UnifiedMultiplayerManager } from '../UnifiedMultiplayerManager';
 import { joinElectionWitness } from './roomRecoveryFixture';
 import { WebRtcRoomTransport } from '../WebRtcRoomTransport';
@@ -272,7 +273,7 @@ describe('SMA1 password admission and automatic rejoin', () => {
     expect(other.mp.selectSeat(0, 1).ok).toBe(true);
     await vi.waitFor(() => expect(deputy.mp.getSnapshot().members.find(m => m.peerId === 'teammate')?.role).toBe(1));
     bus.endpoints.delete('host');
-    advance(2300); // Previously signed host grants must expire before electing a successor.
+    advance(VOTE_HOLD_MS + 50); // Previously signed host grants must expire before electing a successor.
     for (const leave of bus.endpoints.get('deputy')!.leaveListeners) leave('host');
     await vi.waitFor(() => expect(deputy.mp.getSnapshot().isHost).toBe(true));
     advance(9100);
@@ -374,7 +375,7 @@ describe('SMA1 password admission and automatic rejoin', () => {
     expect(pilot.mp.selectSeat(0, 1).ok).toBe(true);
     await vi.waitFor(() => expect(deputy.mp.getSnapshot().members.find(m => m.peerId === 'pilot')?.role).toBe(1));
     bus.endpoints.delete('host');
-    advance(2300); // Previously signed host grants must expire before electing a successor.
+    advance(VOTE_HOLD_MS + 50); // Previously signed host grants must expire before electing a successor.
     for (const leave of bus.endpoints.get('deputy')!.leaveListeners) leave('host');
     await vi.waitFor(() => expect(deputy.mp.getSnapshot().isHost).toBe(true));
     advance(9100);
@@ -766,7 +767,7 @@ describe('SMA1 password admission and automatic rejoin', () => {
     }, password);
     clients.push(witness);
     bus.endpoints.delete('host');
-    advance(2300); // Previously signed host grants must expire before electing a successor.
+    advance(VOTE_HOLD_MS + 50); // Previously signed host grants must expire before electing a successor.
     for (const leave of bus.endpoints.get('deputy')!.leaveListeners) leave('host');
     advance(9100);
     witness.getHostMigrationController().broadcastReachabilityGossip();

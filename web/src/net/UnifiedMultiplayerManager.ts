@@ -1742,11 +1742,18 @@ export class UnifiedMultiplayerManager {
   private recoverPeerLinks(ids: readonly string[]): void {
     const transport = this.webrtcTransport;
     if (!transport) return;
+    const now = this.nowFn();
+    const silenceMs = 4_000;
+    const needsIceRestart = (id: string): boolean => {
+      if (!Object.hasOwn(transport.getConnectedPeerRtts(), id)) return true;
+      const last = this.lastPeerActivityMs.get(id);
+      return last !== undefined && now - last >= silenceMs;
+    };
     if (!this.hostMigration.isMutationFrozen()) {
-      transport.requestIceRestart(ids);
+      const targets = ids.filter(needsIceRestart);
+      if (targets.length) transport.requestIceRestart(targets);
       return;
     }
-    const now = this.nowFn();
     // An election grace period is shorter than one ICE attempt. Keep discovery alive
     // without resetting an in-flight negotiation or restarting the same session twice.
     if (now < this.nextQuorumIceRestartMs) {
@@ -1755,7 +1762,7 @@ export class UnifiedMultiplayerManager {
     }
     this.nextQuorumIceRestartMs = now + ICE_ATTEMPT_MS;
     const restarted = transport.triggerSelfHeal();
-    const remaining = ids.filter(id => !restarted.includes(id));
+    const remaining = ids.filter(id => !restarted.includes(id) && needsIceRestart(id));
     if (remaining.length) transport.requestIceRestart(remaining);
   }
 
@@ -1871,8 +1878,12 @@ export class UnifiedMultiplayerManager {
 
   private syncConnectionNotice(): void {
     if (!this.isInActiveRoom() || !this.joinConfirmedByHost) return;
-    const notice = this.connection.notice(this.hostMigration.isMutationFrozen(),
-      this.hostMigration.heartbeatAgeMs, this.activePeerIds.size > 0);
+    const notice = this.connection.notice(
+      this.hostMigration.isMutationFrozen(),
+      this.hostMigration.heartbeatAgeMs,
+      this.activePeerIds.size > 0,
+      this.hostMigration.isLocalActingHost(),
+    );
     const old = this.snapshot.connectionNotice;
     if (old?.reason !== notice?.reason || old?.blocking !== notice?.blocking) {
       this.updateSnapshot({ connectionNotice: notice });

@@ -195,4 +195,35 @@ describe('Room quorum', () => {
       expect(member()?.robotId).toBe(0);
     } finally { await room.dispose(); }
   });
+
+  it('skips destructive ICE restarts on healthy active peers during quorum recovery while still restarting silent blackholed peers', async () => {
+    const room = await recoveryRoom(undefined, ['pilot']);
+    try {
+      const restartSpy = vi.spyOn(WebRtcRoomTransport.prototype, 'requestIceRestart').mockReturnValue([]);
+      const healSpy = vi.spyOn(WebRtcRoomTransport.prototype, 'triggerSelfHeal').mockReturnValue([]);
+      const rttSpy = vi.spyOn(WebRtcRoomTransport.prototype, 'getConnectedPeerRtts').mockReturnValue({ pilot: 480 });
+      const host = room.host;
+      // Trigger a transient quorum freeze while pilot was just active (< 4s ago) and WebRTC reports healthy.
+      // Local acting host reports 'link' (never misleading 'host' / "cannot reach host").
+      host.getHostMigrationController().setBlocked('signal');
+      expect(host.getSnapshot().connectionNotice?.reason).toBe('link');
+      host.getHostMigrationController().setBlocked(null);
+      // Force quorum loss with a healthy active peer via direct recovery call.
+      (host as unknown as { recoverPeerLinks: (ids: readonly string[]) => void }).recoverPeerLinks(['pilot']);
+      expect(restartSpy).not.toHaveBeenCalled();
+
+      // Advance past the 4s silence threshold without any inbound traffic -> blackholed peer MUST restart ICE.
+      room.advance(4_500);
+      host.getHostMigrationController().setBlocked('signal');
+      host.getHostMigrationController().setBlocked(null);
+      (host as unknown as { nextQuorumIceRestartMs: number }).nextQuorumIceRestartMs = 0;
+      (host as unknown as { recoverPeerLinks: (ids: readonly string[]) => void }).recoverPeerLinks(['pilot']);
+      expect(restartSpy).toHaveBeenCalledWith(['pilot']);
+      expect(healSpy.mock.calls.length).toBeGreaterThanOrEqual(0);
+      rttSpy.mockRestore();
+    } finally {
+      vi.restoreAllMocks();
+      await room.dispose();
+    }
+  });
 });

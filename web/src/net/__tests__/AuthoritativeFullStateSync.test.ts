@@ -13,6 +13,7 @@ import {
   type RoomDirectoryEntry,
 } from '@/contracts';
 import { IdentityService, type StorageLike } from '@/identity/IdentityService';
+import { VOTE_HOLD_MS } from '../migration/AuthorityLease';
 import type { NatReport, NatType } from '@/contracts/NatTypes';
 import { utf8ToBytes } from '@/identity/cryptoPrimitives';
 import {
@@ -916,7 +917,7 @@ describe('Authoritative Full-State Multiplayer Sync (Phases 0–2) & Public Room
         for (const leave of endpoint.leaveListeners) leave('host');
       }
       expect(all.filter(node => node.getSnapshot().isHost)).toEqual([room.host]);
-      room.advance(2300);
+      room.advance(VOTE_HOLD_MS + 50);
       expect(all.filter(node => node.getSnapshot().isHost)).toEqual([]);
       for (const node of room.guests) node.tickSelfHealing();
       await vi.waitFor(() => expect(deputy.getSnapshot().isHost).toBe(true));

@@ -41,9 +41,10 @@ interface Ballot {
 
 // A grant is held longer by each voter than by the requester. Neither message latency
 // nor the difference between two machines' wall clocks extends the requester's lease.
-export const LEASE_MS = 1_800;
-export const VOTE_HOLD_MS = 2_250;
-const RENEW_MS = 600;
+export const LEASE_MS = 3_600;
+export const VOTE_HOLD_MS = 4_500;
+const RENEW_MS = 900;
+const MAX_INFLIGHT_BALLOTS = 4;
 const digest = (value: unknown) => bytesToHex(sha256Sync(utf8ToBytes(JSON.stringify(value))));
 function challenge(r: LeaseRequest): string {
   return 'room-lease:' + digest([r.roomId, r.epoch, r.candidate, r.candidateId, r.roster, r.nonce]);
@@ -92,7 +93,8 @@ export function replaceVoter(roster: AuthorityRoster, uid: string, peer: string)
 
 export class AuthorityLease {
   readonly voters = new Map<string, string>();
-  private pending: Ballot | null = null;
+  private readonly pending = new Map<string, Ballot>();
+  private latestPending?: Ballot;
   private granted?: { peer: string; epoch: number; until: number };
   private heldUntil = 0;
   private wallUntil = 0;
@@ -122,7 +124,8 @@ export class AuthorityLease {
   private setRoster(s: MigrationRuntimeState, roster: AuthorityRoster) {
     s.electorate = roster;
     this.rosterDigest = digest(roster);
-    this.pending = null;
+    this.pending.clear();
+    this.latestPending = undefined;
     this.renewAt = 0;
     this.awaitingRenewalAt = undefined;
   }
@@ -201,7 +204,7 @@ export class AuthorityLease {
    * independently release its old vote while that promise is still live. */
   retire(s: MigrationRuntimeState): boolean {
     this.retired = true;
-    this.pending = null;
+    this.cancelBallot();
     const g = this.granted;
     return !g || g.until <= this.now() || (g.peer === s.actingHostPeerId && g.epoch === s.authorityEpoch);
   }
@@ -213,8 +216,18 @@ export class AuthorityLease {
   }
 
   cancelBallot(): void {
-    this.pending = null;
+    this.pending.clear();
+    this.latestPending = undefined;
     this.awaitingRenewalAt = undefined;
+  }
+
+  private prunePending(now: number, wall: number): void {
+    for (const [id, ballot] of this.pending) {
+      if (now >= ballot.issuedAt + LEASE_MS || wall >= ballot.wallIssuedAt + LEASE_MS) {
+        this.pending.delete(id);
+        if (this.latestPending === ballot) this.latestPending = undefined;
+      }
+    }
   }
 
   transfer(s: MigrationRuntimeState, bootstrap = false): void {
@@ -246,8 +259,9 @@ export class AuthorityLease {
   currentCertificate(): LeaseCertificate | undefined { return this.certificate; }
 
   pendingRenewal(s: MigrationRuntimeState, peer: string): LeaseRequest | undefined {
-    const vote = this.pending;
-    if (!vote || vote.request.epoch !== s.authorityEpoch || this.now() >= vote.issuedAt + LEASE_MS ||
+    this.prunePending(this.now(), this.wall());
+    const vote = this.latestPending;
+    if (!vote || vote.request.epoch !== s.authorityEpoch ||
         !s.electorate?.voters.some(([, id]) => id === peer)) return;
     return vote.request;
   }
@@ -257,7 +271,7 @@ export class AuthorityLease {
     if (existing && (r.epoch < existing.epoch || (existing.peer !== r.candidate &&
         (existing.until > now || r.epoch === existing.epoch)))) return false;
     if (r.candidate !== this.holderPeer || r.epoch !== this.holderEpoch) this.originalPair = false;
-    if (this.pending && (this.pending.request.epoch !== r.epoch || this.pending.request.candidate !== r.candidate)) {
+    if (this.latestPending && (this.latestPending.request.epoch !== r.epoch || this.latestPending.request.candidate !== r.candidate)) {
       this.cancelBallot();
     }
     this.granted = { peer: r.candidate, epoch: r.epoch, until: now + VOTE_HOLD_MS };
@@ -266,6 +280,7 @@ export class AuthorityLease {
 
   request(s: MigrationRuntimeState, election: boolean): LeaseRequest | undefined {
     const now = this.now();
+    const wall = this.wall();
     if (this.retired || !s.electorate || now < this.renewAt || this.voters.get(s.selfPublicId) !== s.selfPeerId ||
         (this.voters.size === 1 && !election)) return;
     if (!election && s.mutationFrozen) this.awaitingRenewalAt ??= now;
@@ -276,7 +291,14 @@ export class AuthorityLease {
       ...(!election && s.mutationFrozen ? { recovery: s.electorate } : {}),
     };
     if (!this.reserve(request, now)) return;
-    this.pending = { request, issuedAt: now, wallIssuedAt: this.wall(), votes: new Map() };
+    this.prunePending(now, wall);
+    if (this.pending.size >= MAX_INFLIGHT_BALLOTS) {
+      const oldest = this.pending.keys().next().value;
+      if (oldest !== undefined) this.pending.delete(oldest);
+    }
+    const ballot: Ballot = { request, issuedAt: now, wallIssuedAt: wall, votes: new Map() };
+    this.pending.set(request.nonce, ballot);
+    this.latestPending = ballot;
     this.renewAt = now + RENEW_MS;
     return request;
   }
@@ -320,17 +342,33 @@ export class AuthorityLease {
   }
 
   async collect(s: MigrationRuntimeState, peer: string, vote: LeaseVote): Promise<LeaseRequest | undefined> {
-    const ballot = this.pending;
+    const ballot = this.pending.get(vote.requestId);
     const uid = vote.signature?.proof?.publicPlayerId;
     if (!ballot || !uid || uid === s.selfPublicId || this.voters.get(uid) !== peer ||
-        ballot.votes.has(uid) || vote.requestId !== ballot.request.nonce) return;
+        ballot.votes.has(uid)) return;
     if (!await this.identity.verifyChallengeSignature(vote.signature, challenge(ballot.request))) return;
-    if (!s.active || this.pending !== ballot || !s.electorate ||
-        this.now() >= ballot.issuedAt + LEASE_MS || this.wall() >= ballot.wallIssuedAt + LEASE_MS) return;
+    const now = this.now();
+    const wall = this.wall();
+    if (!s.active || this.pending.get(vote.requestId) !== ballot || !s.electorate ||
+        now >= ballot.issuedAt + LEASE_MS || wall >= ballot.wallIssuedAt + LEASE_MS) return;
     ballot.votes.set(uid, vote.signature);
     if (!majority(s.electorate, new Set([s.selfPublicId, ...ballot.votes.keys()]))) return;
-    this.cancelBallot();
-    this.holdFrom(ballot.issuedAt, ballot.wallIssuedAt);
+    for (const [id, entry] of this.pending) {
+      if (entry.issuedAt <= ballot.issuedAt) {
+        this.pending.delete(id);
+        if (this.latestPending === entry) this.latestPending = undefined;
+      }
+    }
+    this.awaitingRenewalAt = undefined;
+    const nextHeld = ballot.issuedAt + LEASE_MS;
+    const nextWall = ballot.wallIssuedAt + LEASE_MS;
+    if (this.holderEpoch !== ballot.request.epoch || this.holderPeer !== s.selfPeerId) {
+      this.heldUntil = nextHeld;
+      this.wallUntil = nextWall;
+    } else {
+      this.heldUntil = Math.max(this.heldUntil, nextHeld);
+      this.wallUntil = Math.max(this.wallUntil, nextWall);
+    }
     this.holderEpoch = ballot.request.epoch;
     this.holderPeer = s.selfPeerId;
     if (this.originalPair && this.voters.size === 2 && ballot.request.epoch === s.authorityEpoch) {
@@ -344,7 +382,8 @@ export class AuthorityLease {
     if (!s.electorate?.previous) return false;
     const { version, voters } = s.electorate;
     this.setRoster(s, { version, voters });
-    this.renewAt = this.now() + RENEW_MS;
+    const now = this.now();
+    this.renewAt = Math.min(now + RENEW_MS, Math.max(now, this.heldUntil - Math.floor(LEASE_MS / 2)));
     return true;
   }
 

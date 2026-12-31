@@ -869,7 +869,7 @@ describe('Multi-Peer Mesh Chaos, Overlay Relay Failover, Split-Brain Healing & T
     // Host A hard-crashes!
     await fabric.hardCrashNode('peer-A');
     await fabric.pump(300);
-    await fabric.runSelfHealingRounds(12, 250);
+    await fabric.runSelfHealingRounds(12, 450);
 
     // All 3 survivors deterministically elect ONE combat player (NOT fast spectator D!) at epoch 2
     assertAllConverged([b.manager, c.manager, d.manager]);
@@ -997,7 +997,7 @@ describe('Multi-Peer Mesh Chaos, Overlay Relay Failover, Split-Brain Healing & T
     await fabric.pump(350);
 
     // Neither side may write, including the original owner's half.
-    await fabric.runSelfHealingRounds(6, 400);
+    await fabric.runSelfHealingRounds(10, 450);
     for (const node of [a, b, c, d]) {
       expect(node.manager.getSnapshot()).toMatchObject({ isHost: false, status: 'error', lastError: 'ROOM_QUORUM_LOST' });
       expect(node.manager.getHostMigrationController().isMutationFrozen()).toBe(true);
@@ -1037,7 +1037,7 @@ describe('Multi-Peer Mesh Chaos, Overlay Relay Failover, Split-Brain Healing & T
 
     // Sub-case 4b: the elected deputy loses quorum after OwnerA leaves.
     await fabric.hardCrashNode('peer-A');
-    await fabric.runSelfHealingRounds(12, 250);
+    await fabric.runSelfHealingRounds(12, 450);
     const e = await fabric.addNode({ peerId: 'peer-E', displayName: 'PeerE' });
     fabric.setLink('peer-E', 'peer-B', { rttMs: 10 });
     fabric.setLink('peer-E', 'peer-C', { rttMs: 10 });
@@ -1070,6 +1070,48 @@ describe('Multi-Peer Mesh Chaos, Overlay Relay Failover, Split-Brain Healing & T
       expect(node.manager.getHostMigrationSnapshot().actingHostPeerId).toBe(winner.peerId);
       expect(node.manager.getSnapshot().rules).toEqual(winningRules);
     }
+  });
+
+  it('Scenario 4c: 2-peer room over high-RTT TURN (550ms RTT + 120ms jitter) sustains quorum, zero false fluctuation notices and zero destructive ICE restarts', async () => {
+    const fabric = new VirtualChaosMeshFabric(4042);
+    activeFabrics.push(fabric);
+
+    const host = await fabric.addNode({ peerId: 'peer-ConeHost', displayName: 'ConeHost' });
+    const guest = await fabric.addNode({ peerId: 'peer-SymGuest', displayName: 'SymGuest' });
+    fabric.setLink(host.peerId, guest.peerId, { rttMs: 550, jitterMs: 120, dropRate: 0 });
+
+    const restartSpy = vi.spyOn(WebRtcRoomTransport.prototype, 'requestIceRestart');
+    await host.manager.hostRoom({
+      roomName: 'High-RTT CF TURN',
+      arenaId: 'rmuc2027_7v7',
+      venueId: 'default_studio',
+      roomCode: '449900',
+      broadcastInLobby: false,
+      robotId: 3,
+    });
+    await guest.manager.joinRoomByCode('449900');
+    await fabric.pump(2_400);
+
+    expect(guest.manager.selectSeat(103, 0).ok).toBe(true);
+    await fabric.pump(1_500);
+    assertAllConverged([host.manager, guest.manager]);
+
+    // Simulate 10 seconds of steady-state high-RTT TURN gameplay with 500ms tick cadence
+    for (let i = 0; i < 20; i++) {
+      await fabric.runSelfHealingRounds(1, 500);
+      expect(host.manager.getSnapshot().isHost).toBe(true);
+      expect(host.manager.getHostMigrationController().isMutationFrozen()).toBe(false);
+      expect(guest.manager.getHostMigrationController().isMutationFrozen()).toBe(false);
+      expect(host.manager.getSnapshot().connectionNotice).toBeNull();
+      expect(guest.manager.getSnapshot().connectionNotice).toBeNull();
+    }
+
+    expect(host.migrationEvents.filter((e) => e.message === 'ROOM_QUORUM_LOST')).toHaveLength(0);
+    expect(guest.migrationEvents.filter((e) => e.message === 'ROOM_QUORUM_LOST')).toHaveLength(0);
+    expect(restartSpy).not.toHaveBeenCalled();
+    expect(host.manager.getHostMigrationSnapshot().authorityEpoch).toBe(1);
+    expect(guest.manager.getSnapshot().status).toBe('connected');
+    restartSpy.mockRestore();
   });
 
   it('Scenario 5: Mid-Match 8s Wi-Fi Drop, Zombie Eviction & Self-Healing Reconnect — zero rollback of live Host, seat released, zero false DUPLICATE_IDENTITY lockout', async () => {

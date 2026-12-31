@@ -2324,7 +2324,7 @@ describe('Complex Network Chaos, NAT/TURN Fallback, Multi-Hop Relay, Loss/Jitter
     fabric.setLink('peer-Newbie', 'peer-P2', { rttMs: 28, channelDropRate: {} }, false);
     fabric.setLink('peer-Newbie', 'peer-Spec', { rttMs: 1, channelDropRate: {} }, false);
     await fabric.pump(350);
-    await fabric.runSelfHealingRounds(12, 250);
+    await fabric.runSelfHealingRounds(12, 450);
 
     // Assert:
     // 1. Single Acting Host elected at monotonic epoch 2 -> MUST be Verified Player1 (NOT Spec, NOT Newbie!)
