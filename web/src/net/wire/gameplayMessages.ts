@@ -42,6 +42,7 @@ export const PlayerActionType = {
   TRIGGER_POWER_RUNE: 7,
   SELECT_PRACTICE_RUNE: 8,
   CHASSIS_OVERPOWER: 9,
+  SENTRY_COMMAND: 10,
 } as const;
 export type PlayerActionTypeValue = (typeof PlayerActionType)[keyof typeof PlayerActionType];
 
@@ -77,6 +78,8 @@ export interface FireShotMsg {
   serverTimeMs?: number;
   protectHeat?: boolean;
   measuredSpeedMps?: number;
+  mapId?: number;
+  resetSequence?: number;
 }
 
 export interface ClientFrameMsg {
@@ -113,6 +116,8 @@ export interface HitReportMsg {
   hitWorldPos?: Vec3Proto;
   flightTimeS?: number;
   ammoType?: number;
+  mapId?: number;
+  resetSequence?: number;
 }
 
 export interface PropPoseStateMsg {
@@ -194,6 +199,8 @@ export interface PlayerActionReqMsg {
   chassisPriority?: number;
   weaponPriority?: number;
   overpower?: ChassisOverpowerMsg;
+  mapId?: number;
+  resetSequence?: number;
 }
 
 export interface RefereeCommandMsg {

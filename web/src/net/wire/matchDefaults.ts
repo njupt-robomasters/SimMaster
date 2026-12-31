@@ -11,6 +11,13 @@ function normalizeDecodedTeamStats(stats: TeamStatsMsg): void {
   if (stats.logistics === undefined) stats.logistics = 0;
   if (stats.shield === undefined) stats.shield = false;
   if (stats.ammoPurchased === undefined) stats.ammoPurchased = 0;
+  stats.ammo42Purchased ??= 0;
+  stats.assemblyLevel ??= 0;
+  stats.assemblyIncome ??= 0;
+  stats.assemblyClock ??= 0;
+  stats.maxBaseDeficit ??= 0;
+  stats.maxControlDeficit ??= 0;
+  stats.dualYellowCards ??= 0;
   if (stats.controlRemainder === undefined) stats.controlRemainder = 0;
   if (stats.compensationSteps === undefined) stats.compensationSteps = 0;
   // proto3_optional fields (`firstDamage`, `firstShot`, `dartWindowSeconds`, `minimumBaseHp`)
@@ -66,6 +73,11 @@ function normalizeDecodedRobotMatchStatus(robot: RobotMatchStatusMsg): void {
   if (robot.pendingHealAmount === undefined) robot.pendingHealAmount = 0;
   if (robot.readBarRespawn === undefined) robot.readBarRespawn = false;
   if (robot.redCardEjected === undefined) robot.redCardEjected = false;
+  robot.pendingRedCard ??= false;
+  robot.healingRemainder ??= 0;
+  robot.offlineRemainder ??= 0;
+  robot.offlineModules ??= 0;
+  robot.moduleTimer ??= 0;
   if (robot.yellowCards === undefined) robot.yellowCards = 0;
   if (robot.hasEverJoined === undefined) robot.hasEverJoined = false;
   if (robot.yellowWindowSeconds === undefined) robot.yellowWindowSeconds = 0;

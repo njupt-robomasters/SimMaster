@@ -89,6 +89,25 @@ describe('ProtoCodec (simmaster.NetEnvelope wire codec)', () => {
     expect(decodeEnvelope(bytes).matchTick?.robots?.[0]).toMatchObject(robot);
   });
 
+  it('preserves map and match identity and strict hit thresholds on the wire', () => {
+    const identity = { mapId: 2, resetSequence: 0x1_0000_0001 };
+    const impactSpeed = 8 + 2 ** -47, flightTimeS = 0.05 - 2 ** -50;
+    const hit = { ...identity, impactSpeed, flightTimeS };
+    expect(decodeEnvelope(encodeEnvelope({ hitReport: hit })).hitReport).toMatchObject(hit);
+    expect(decodeEnvelope(encodeEnvelope({ fireShot: identity })).fireShot).toMatchObject(identity);
+    const order = { ...identity, action: 10, amount: 1 << 24, robotId: 7 };
+    expect(decodeEnvelope(encodeEnvelope({ playerAction: order })).playerAction).toMatchObject(order);
+    const fields = getProtoRoot().lookupType('simmaster.HitReport').fields;
+    expect([fields.impactSpeed.id, fields.flightTimeS.id]).toEqual([14, 15]);
+    expect([fields.impactSpeed.type, fields.flightTimeS.type]).toEqual(['double', 'double']);
+  });
+
+  it('distinguishes outpost stoppage at the opening instant from an outpost still operating', () => {
+    const matchTick = { red: { outpostStoppedAt: 0 }, blue: { control: 1 } };
+    const tick = decodeEnvelope(encodeEnvelope({ matchTick })).matchTick!;
+    expect(tick.red?.outpostStoppedAt).toBe(0);
+    expect(tick.blue?.outpostStoppedAt).toBeUndefined();
+  });
 
   it('preserves the ammunition type in a Ch1 floor contact without a Ch2 shot', () => {
     const payload = { restingShots: { contacts: [{ shooterId: 103, shotId: 1, ammoType: AmmoType.AMMO_42MM }] } };

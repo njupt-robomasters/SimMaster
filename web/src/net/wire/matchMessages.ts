@@ -25,10 +25,49 @@ export interface TerrainSyncState {
   elapsed?: number;
   middle?: boolean;
   roadCooldown?: number;
+  zoneGrace?: number[];
+  fortressOrder?: number;
 }
 
 export interface RobotMatchStatusMsg {
   terrain?: TerrainSyncState;
+  pendingRedCard?: boolean;
+  healingRemainder?: number;
+  offlineRemainder?: number;
+  offlineModules?: number;
+  moduleTimer?: number;
+  launcher?: {
+    offline?: boolean;
+    installed?: boolean;
+    lossRatio?: number;
+    shotWindow?: number;
+    inactive?: number;
+    shotsAfterDeath?: number;
+    blocked?: boolean;
+  };
+  sentry?: {
+    semiAutomatic?: boolean;
+    posture?: number;
+    enhanced?: boolean;
+    used?: number[];
+    enhancedUsed?: number[];
+    switchCooldown?: number;
+    ammoPurchased?: number;
+    remoteAmmoOrders?: number;
+    remoteHealOrders?: number;
+  };
+  damageBreakdown?: {
+    projectile17mm?: number;
+    projectile42mm?: number;
+    collision?: number;
+    moduleOffline?: number;
+    penalty?: number;
+    armorHit?: number;
+    overspeed?: number;
+    overheat?: number;
+    overpower?: number;
+    offline?: number;
+  };
   robotId?: number;
   hp?: number;
   maxHp?: number;
@@ -112,6 +151,24 @@ export interface TeamStatsMsg {
   minimumBaseHp?: number;
   controlRemainder?: number;
   compensationSteps?: number;
+  ammo42Purchased?: number;
+  assemblyLevel?: number;
+  outpostStoppedAt?: number;
+  assemblyIncome?: number;
+  assemblyClock?: number;
+  maxBaseDeficit?: number;
+  maxControlDeficit?: number;
+  dualYellowCards?: number;
+  warning?: { level?: number; offendingRobotId?: number; count?: number };
+  assembly?: {
+    difficulty?: number;
+    immunityUsed?: number;
+    offCard?: number;
+    inPosition?: boolean;
+    timeLeft?: number;
+    escape?: number;
+  };
+  armor?: { used?: number; x?: number; y?: number; radius?: number; active?: boolean };
 }
 
 export interface ZoneStateMsg {

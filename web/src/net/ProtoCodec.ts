@@ -101,7 +101,7 @@ export function getEnvelopePayloadKind(envelope: NetEnvelopePayload): NetEnvelop
 
 // MatchTick decoders restore scalar defaults. Preserve optional presence and round/arena metadata.
 const KEEP_TICK_ZERO = new Set([
-  'firstDamage', 'firstShot', 'dartWindowSeconds', 'minimumBaseHp', 'customCoolingRate',
+  'firstDamage', 'firstShot', 'dartWindowSeconds', 'minimumBaseHp', 'customCoolingRate', 'outpostStoppedAt',
   'format', 'currentRound', 'totalRounds',
 ]);
 

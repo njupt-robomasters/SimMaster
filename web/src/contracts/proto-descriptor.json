@@ -868,6 +868,38 @@
               "type": "TerrainSyncState",
               "id": 67
             },
+            "pendingRedCard": {
+              "type": "bool",
+              "id": 68
+            },
+            "healingRemainder": {
+              "type": "double",
+              "id": 69
+            },
+            "offlineRemainder": {
+              "type": "double",
+              "id": 70
+            },
+            "launcher": {
+              "type": "LauncherStatus",
+              "id": 71
+            },
+            "sentry": {
+              "type": "SentryStatus",
+              "id": 72
+            },
+            "damageBreakdown": {
+              "type": "DamageBreakdown",
+              "id": 73
+            },
+            "offlineModules": {
+              "type": "uint32",
+              "id": 74
+            },
+            "moduleTimer": {
+              "type": "double",
+              "id": 75
+            },
             "rfidMask_1": {
               "type": "uint32",
               "id": 10
@@ -891,6 +923,124 @@
               9
             ]
           ]
+        },
+        "LauncherStatus": {
+          "fields": {
+            "offline": {
+              "type": "bool",
+              "id": 1
+            },
+            "installed": {
+              "type": "bool",
+              "id": 2
+            },
+            "lossRatio": {
+              "type": "double",
+              "id": 3
+            },
+            "shotWindow": {
+              "type": "double",
+              "id": 4
+            },
+            "inactive": {
+              "type": "double",
+              "id": 5
+            },
+            "shotsAfterDeath": {
+              "type": "uint32",
+              "id": 6
+            },
+            "blocked": {
+              "type": "bool",
+              "id": 7
+            }
+          }
+        },
+        "SentryStatus": {
+          "fields": {
+            "semiAutomatic": {
+              "type": "bool",
+              "id": 1
+            },
+            "posture": {
+              "type": "uint32",
+              "id": 2
+            },
+            "enhanced": {
+              "type": "bool",
+              "id": 3
+            },
+            "used": {
+              "rule": "repeated",
+              "type": "double",
+              "id": 4
+            },
+            "enhancedUsed": {
+              "rule": "repeated",
+              "type": "double",
+              "id": 5
+            },
+            "switchCooldown": {
+              "type": "double",
+              "id": 6
+            },
+            "ammoPurchased": {
+              "type": "uint32",
+              "id": 7
+            },
+            "remoteAmmoOrders": {
+              "type": "uint32",
+              "id": 8
+            },
+            "remoteHealOrders": {
+              "type": "uint32",
+              "id": 9
+            }
+          }
+        },
+        "DamageBreakdown": {
+          "fields": {
+            "projectile17mm": {
+              "type": "uint32",
+              "id": 1
+            },
+            "projectile42mm": {
+              "type": "uint32",
+              "id": 2
+            },
+            "collision": {
+              "type": "uint32",
+              "id": 3
+            },
+            "moduleOffline": {
+              "type": "uint32",
+              "id": 4
+            },
+            "penalty": {
+              "type": "uint32",
+              "id": 5
+            },
+            "armorHit": {
+              "type": "uint32",
+              "id": 6
+            },
+            "overspeed": {
+              "type": "uint32",
+              "id": 7
+            },
+            "overheat": {
+              "type": "uint32",
+              "id": 8
+            },
+            "overpower": {
+              "type": "uint32",
+              "id": 9
+            },
+            "offline": {
+              "type": "uint32",
+              "id": 10
+            }
+          }
         },
         "TerrainSyncState": {
           "fields": {
@@ -917,6 +1067,15 @@
             "roadCooldown": {
               "type": "double",
               "id": 6
+            },
+            "zoneGrace": {
+              "rule": "repeated",
+              "type": "double",
+              "id": 7
+            },
+            "fortressOrder": {
+              "type": "uint32",
+              "id": 8
             }
           }
         },
@@ -940,6 +1099,11 @@
             "_minimumBaseHp": {
               "oneof": [
                 "minimumBaseHp"
+              ]
+            },
+            "_outpostStoppedAt": {
+              "oneof": [
+                "outpostStoppedAt"
               ]
             }
           },
@@ -1007,6 +1171,121 @@
             "compensationSteps": {
               "type": "uint32",
               "id": 13
+            },
+            "ammo42Purchased": {
+              "type": "uint32",
+              "id": 14
+            },
+            "assemblyLevel": {
+              "type": "uint32",
+              "id": 15
+            },
+            "assemblyIncome": {
+              "type": "uint32",
+              "id": 16
+            },
+            "assemblyClock": {
+              "type": "double",
+              "id": 17
+            },
+            "maxBaseDeficit": {
+              "type": "uint32",
+              "id": 18
+            },
+            "maxControlDeficit": {
+              "type": "double",
+              "id": 19
+            },
+            "dualYellowCards": {
+              "type": "uint32",
+              "id": 20
+            },
+            "warning": {
+              "type": "RefereeWarning",
+              "id": 21
+            },
+            "assembly": {
+              "type": "AssemblyTask",
+              "id": 22
+            },
+            "armor": {
+              "type": "ArmorArea",
+              "id": 23
+            },
+            "outpostStoppedAt": {
+              "type": "double",
+              "id": 24,
+              "options": {
+                "proto3_optional": true
+              }
+            }
+          }
+        },
+        "AssemblyTask": {
+          "fields": {
+            "difficulty": {
+              "type": "uint32",
+              "id": 1
+            },
+            "immunityUsed": {
+              "type": "double",
+              "id": 2
+            },
+            "offCard": {
+              "type": "double",
+              "id": 3
+            },
+            "inPosition": {
+              "type": "bool",
+              "id": 4
+            },
+            "timeLeft": {
+              "type": "double",
+              "id": 5
+            },
+            "escape": {
+              "type": "double",
+              "id": 6
+            }
+          }
+        },
+        "ArmorArea": {
+          "fields": {
+            "used": {
+              "type": "uint32",
+              "id": 1
+            },
+            "x": {
+              "type": "uint32",
+              "id": 2
+            },
+            "y": {
+              "type": "uint32",
+              "id": 3
+            },
+            "radius": {
+              "type": "double",
+              "id": 4
+            },
+            "active": {
+              "type": "bool",
+              "id": 5
+            }
+          }
+        },
+        "RefereeWarning": {
+          "fields": {
+            "level": {
+              "type": "uint32",
+              "id": 1
+            },
+            "offendingRobotId": {
+              "type": "uint32",
+              "id": 2
+            },
+            "count": {
+              "type": "uint32",
+              "id": 3
             }
           }
         },
@@ -1509,6 +1788,14 @@
             "measuredSpeedMps": {
               "type": "double",
               "id": 10
+            },
+            "mapId": {
+              "type": "uint32",
+              "id": 11
+            },
+            "resetSequence": {
+              "type": "int64",
+              "id": 12
             }
           },
           "reserved": [
@@ -1641,10 +1928,6 @@
               "type": "uint32",
               "id": 5
             },
-            "impactSpeed": {
-              "type": "float",
-              "id": 6
-            },
             "hitPosXMm": {
               "type": "int32",
               "id": 7
@@ -1657,15 +1940,37 @@
               "type": "Vec3",
               "id": 9
             },
-            "flightTimeS": {
-              "type": "float",
-              "id": 10
-            },
             "ammoType": {
               "type": "AmmoType",
               "id": 11
+            },
+            "mapId": {
+              "type": "uint32",
+              "id": 12
+            },
+            "resetSequence": {
+              "type": "int64",
+              "id": 13
+            },
+            "impactSpeed": {
+              "type": "double",
+              "id": 14
+            },
+            "flightTimeS": {
+              "type": "double",
+              "id": 15
             }
-          }
+          },
+          "reserved": [
+            [
+              6,
+              6
+            ],
+            [
+              10,
+              10
+            ]
+          ]
         },
         "FieldDevice": {
           "values": {
@@ -2043,7 +2348,8 @@
             "PLAYER_ACTION_REMOTE_AMMO": 6,
             "PLAYER_ACTION_TRIGGER_POWER_RUNE": 7,
             "PLAYER_ACTION_SELECT_PRACTICE_RUNE": 8,
-            "PLAYER_ACTION_CHASSIS_OVERPOWER": 9
+            "PLAYER_ACTION_CHASSIS_OVERPOWER": 9,
+            "PLAYER_ACTION_SENTRY_COMMAND": 10
           }
         },
         "ChassisOverpower": {
@@ -2087,6 +2393,14 @@
             "overpower": {
               "type": "ChassisOverpower",
               "id": 7
+            },
+            "mapId": {
+              "type": "uint32",
+              "id": 8
+            },
+            "resetSequence": {
+              "type": "int64",
+              "id": 9
             }
           }
         },
