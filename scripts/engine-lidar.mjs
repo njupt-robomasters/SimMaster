@@ -46,6 +46,7 @@ function validateCommand(packet, id, type = 1) {
 function validateData(data, type) {
   assert.equal(data.readUInt16LE(1), data.length);
   assert.equal(data[10], type);
+  assert.equal(data[11], 0);
   assert.equal(data.readUInt32LE(24), crc32(data.subarray(28)));
 }
 
@@ -91,7 +92,7 @@ export async function verifyLidar(client, native) {
       imu.on('message', data => motion.push(data));
       state.on('message', data => pushes.push(data));
       await delay(1600);
-      assert.ok(clouds.length >= 5 && motion.length >= 100 && pushes.length, JSON.stringify([clouds.length, motion.length, pushes.length]));
+      assert.ok(clouds.length >= 200 && motion.length >= 100 && pushes.length, JSON.stringify([clouds.length, motion.length, pushes.length]));
       for (const push of pushes) validateCommand(push, 0x102, 2);
       let last = 0n, hits = 0;
       for (const cloud of clouds) {
@@ -112,7 +113,7 @@ export async function verifyLidar(client, native) {
         if (i) assert.ok(packet.readBigUInt64LE(28) > motion[i - 1].readBigUInt64LE(28));
       }
       const stats = await apply({});
-      assert.ok(stats.lidarPointHz > 0 && stats.lidarImuHz > 0);
+      assert.ok(stats.lidarPointHz >= 5 && stats.lidarPointHz <= 15 && stats.lidarImuHz > 0, JSON.stringify(stats));
       console.log('OK  MID-360 CPU rays, IMU, control, state, CRC', { hits, clouds: clouds.length, imu: motion.length,
         scanHz: stats.lidarPointHz, imuHz: stats.lidarImuHz });
     } else {
