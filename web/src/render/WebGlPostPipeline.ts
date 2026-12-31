@@ -135,6 +135,21 @@ const WEBGL_RCAS_SHADER = {
 
 export type WebGlPost = ReturnType<typeof createWebGlPost>;
 
+/** Collect each visible material map once per handoff, excluding GPU-owned targets. */
+export function pendingWebGlMaps(root: THREE.Object3D, uploaded: Set<THREE.Texture>): Set<THREE.Texture> {
+  const maps = new Set<THREE.Texture>();
+  root.traverseVisible(node => {
+    const materials = (node as THREE.Mesh).material;
+    if (!materials) return;
+    for (const material of Array.isArray(materials) ? materials : [materials]) {
+      for (const value of Object.values(material)) {
+        if (value instanceof THREE.Texture && !value.isRenderTargetTexture && !uploaded.has(value)) maps.add(value);
+      }
+    }
+  });
+  return maps;
+}
+
 interface Imaging {
   bloomStrength: number;
   bloomThreshold: number;
@@ -193,6 +208,7 @@ export function createWebGlPost(
 
     return {
       msaaEnabled: options.msaaEnabled,
+      get sceneTarget() { return composer.readBuffer; },
       dispose,
       resize(w: number, h: number) {
         w = Math.max(1, Math.floor(w));

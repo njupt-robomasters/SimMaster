@@ -414,6 +414,35 @@ describe('GPU Lifecycle Guards, Leak Fixes & Video Orientation', () => {
     expect(remove).toHaveBeenCalledWith('visibilitychange', expect.any(Function));
   });
 
+  it('compiles the candidate WebGL scene in linear HDR and restores its previous target', async () => {
+    const backend = new ThreeJsRenderBackend({ preferredBackend: 'three-webgl2' });
+    vi.spyOn(EffectComposer.prototype, 'render').mockImplementation(() => {});
+    await backend.init(createMockCanvas().canvas, DEFAULT_RENDER_QUALITY);
+    const { webglRenderer: gl, scene } = backend as unknown as {
+      webglRenderer: THREE.WebGLRenderer; scene: THREE.Scene;
+    };
+    const targets: Array<THREE.RenderTarget | null> = [];
+    gl.initTexture = vi.fn();
+    gl.compileAsync = vi.fn(async () => {
+      targets.push(gl.getRenderTarget());
+      return scene;
+    });
+    const previous = new THREE.WebGLRenderTarget(2, 2);
+    const map = new THREE.Texture();
+    const material = new THREE.MeshBasicMaterial({ map, alphaMap: previous.texture });
+    scene.add(new THREE.Mesh(new THREE.BoxGeometry(), material), new THREE.Mesh(new THREE.BoxGeometry(), material));
+    gl.setRenderTarget(previous);
+    await backend.prewarmSceneAsync({ yieldForBudget: async () => {} });
+    expect(targets.length).toBeGreaterThan(0);
+    expect(targets.every(t => t?.texture.type === THREE.HalfFloatType)).toBe(true);
+    expect(gl.getRenderTarget()).toBe(previous);
+    const uploads = vi.mocked(gl.initTexture).mock.calls.map(([texture]) => texture);
+    expect(uploads.filter(texture => texture === map)).toHaveLength(1);
+    expect(uploads).not.toContain(previous.texture);
+    previous.dispose();
+    backend.dispose();
+  });
+
   it('GPU-2 & GPU-5c: WebGL2 UnrealBloomPass & OutputPass are disposed on MSAA toggle and backend dispose (with forceContextLoss)', async () => {
     const bloomDisposeSpy = vi.spyOn(UnrealBloomPass.prototype, 'dispose');
     const outputDisposeSpy = vi.spyOn(OutputPass.prototype, 'dispose');

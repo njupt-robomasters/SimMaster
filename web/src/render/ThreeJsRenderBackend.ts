@@ -7,7 +7,7 @@ import {
 import { trackShadowBindings, type WebGpuShadowNodes } from './WebGpuShadowBindings';
 import { FramePresentation } from './FramePresentation';
 import { cancelWebGlRelease, releaseWebGlContext } from './WebGlContextRelease';
-import { createWebGlPost, type WebGlPost } from './WebGlPostPipeline';
+import { createWebGlPost, pendingWebGlMaps, type WebGlPost } from './WebGlPostPipeline';
 export { WEBGL_PEAK_BLOOM_HIGHPASS_FRAG, WEBGL_EMITTER_OUTPUT_FRAG } from './WebGlPostPipeline';
 import {
   DEFAULT_RENDER_QUALITY,
@@ -740,7 +740,8 @@ export class ThreeJsRenderBackend implements IRenderBackend {
     }
 
     // Prime each persistent blade map, including those with a dark emitter at boot.
-    for (const texture of this.arenaManager?.runePatternTextures ?? []) {
+    const uploaded = new Set<THREE.Texture>(this.arenaManager?.runePatternTextures);
+    for (const texture of uploaded) {
       this.renderer.initTexture(texture);
     }
 
@@ -942,6 +943,13 @@ export class ThreeJsRenderBackend implements IRenderBackend {
       }
     }
 
+    // WebGLRenderer.compileAsync otherwise compiles the default framebuffer
+    // variant (sRGB + ACES). RenderPass draws into linear HDR, so the first
+    // render would synchronously compile every scene material a second time.
+    if (options.yieldForBudget && this.webglRenderer && this.webglPost) {
+      passTargetRt = this.webglPost.sceneTarget;
+    }
+
     const allBatchNodes: THREE.Object3D[] = [];
     const savedVisibility = new Map<THREE.Object3D, boolean>();
     for (const node of skippedMeshRoots) {
@@ -1001,17 +1009,31 @@ export class ThreeJsRenderBackend implements IRenderBackend {
           } else if (options.yieldForBudget && this.webglRenderer) {
             // WebGLRenderer.compile traverses even invisible objects. Feed it
             // only the selected roots, using the full scene for lighting.
+            if (passTargetRt) this.renderer.setRenderTarget?.(passTargetRt);
             const subset = new THREE.Group();
             subset.children = batch.nodes;
             await compileAsync.call(this.renderer, subset, this.mainCamera, this.scene);
+            // compileAsync links programs but does not upload maps. Move
+            // those first-use transfers out of the final full-scene draw.
+            if (this.disposed || this.contextLost) return;
+            let start = performance.now();
+            for (const texture of pendingWebGlMaps(subset, uploaded)) {
+              this.webglRenderer.initTexture(texture);
+              uploaded.add(texture);
+              if (performance.now() - start >= 8) {
+                await nextBatch();
+                if (this.disposed || this.contextLost) return;
+                start = performance.now();
+              }
+            }
           } else {
             await compileAsync.call(this.renderer, this.scene, this.mainCamera);
           }
         } catch {
           // Non-fatal driver quirk: fall back to lazy compilation during live render
         } finally {
+          if (passTargetRt) this.renderer?.setRenderTarget?.(prevRt);
           if (this.renderer && useWebGpuPassTarget && passTargetRt) {
-            this.renderer.setRenderTarget?.(prevRt);
             this.renderer.setMRT?.(prevMrt);
             this.renderer.toneMapping = prevToneMapping;
             this.renderer.outputColorSpace = prevColorSpace;

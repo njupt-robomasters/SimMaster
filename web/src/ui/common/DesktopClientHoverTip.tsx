@@ -138,7 +138,7 @@ export function DesktopClientHoverTip({
   useLayoutEffect(() => {
     if (!open) return;
     syncCoords();
-  }, [open, syncCoords]);
+  }, [open, syncCoords, language]);
 
   useEffect(() => {
     if (!open) return;
@@ -183,10 +183,10 @@ export function DesktopClientHoverTip({
       data-desktop-hover-tone="warning"
       style={
         coords
-          ? { position: 'fixed', left: `${coords.left}px`, top: `${coords.top}px`, width: `${TIP_WIDTH}px` }
+          ? { position: 'fixed', left: `${coords.left}px`, top: `${coords.top}px` }
           : undefined
       }
-      className={`${coords ? 'fixed' : 'absolute top-full left-1/2 -translate-x-1/2 mt-1.5'} z-[90] w-[236px] rounded-[5px] bg-[#0D1524]/96 backdrop-blur-md border border-[#F5B041]/75 shadow-[0_12px_30px_rgba(0,0,0,0.84),0_0_16px_rgba(245,176,65,0.16)] p-2.5 text-left`}
+      className={`${coords ? 'fixed' : 'absolute top-full left-1/2 -translate-x-1/2 mt-1.5'} z-[90] w-max min-w-[236px] max-w-[calc(100vw-20px)] rounded-[5px] bg-[#0D1524]/96 backdrop-blur-md border border-[#F5B041]/75 shadow-[0_12px_30px_rgba(0,0,0,0.84),0_0_16px_rgba(245,176,65,0.16)] p-2.5 text-left`}
     >
       <span aria-hidden className="pointer-events-none absolute top-0 inset-x-0 h-[2px] rounded-t-[5px] bg-gradient-to-r from-[#F5B041] via-[#FACC15] to-[#00B4D8]/80" />
       <div className="flex items-start gap-1.5 text-[11px] leading-snug text-[#FDECC8]">
@@ -197,6 +197,7 @@ export function DesktopClientHoverTip({
         <DesktopClientActions
           size="xs"
           layout="equal"
+          className="flex-wrap"
           launchLabel={isEn ? 'Connect Engine' : '连接本地引擎'}
           downloadLabel={isEn ? 'Download Desktop' : '下载桌面端'}
           onWakeup={handleWakeup}
