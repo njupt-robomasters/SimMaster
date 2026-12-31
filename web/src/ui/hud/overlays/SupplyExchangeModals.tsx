@@ -12,6 +12,7 @@ import {
   computeSupplyAmountStepper,
   deriveSupplyModalsState,
 } from './supplyModalState';
+import { RemoteOrderCards, remoteOrder, remoteShortcut, type RemoteOrderKind } from './RemoteOrderCards';
 import { RespawnCardModal, TacticalChamferModal } from './RespawnCardModal';
 
 export interface SupplyExchangeModalsProps {
@@ -31,8 +32,6 @@ const STEPPER_17MM_NEG = [-100, -50, -20, -10] as const;
 const STEPPER_17MM_POS = [10, 20, 50, 100] as const;
 const STEPPER_42MM_NEG = [-10, -5, -2, -1] as const;
 const STEPPER_42MM_POS = [1, 2, 5, 10] as const;
-
-type RemoteOrderKind = 'hp' | 'ammo17' | 'ammo42';
 
 /** O/I-key supply ammo modal, H-key 3-card remote exchange modal, and death/respawn card with official keybindings. */
 export function SupplyExchangeModals({
@@ -93,16 +92,9 @@ export function SupplyExchangeModals({
   };
 
   const confirmRemoteOrder = (order: RemoteOrderKind) => {
-    if (order === 'hp') {
-      if (derived.remoteHpError) return;
-      onPlayerAction?.('buy-hp', derived.remoteHpRestoreAmount);
-    } else if (order === 'ammo17') {
-      if (derived.remoteAmmo17Error) return;
-      onPlayerAction?.('remote-ammo', derived.remoteAmmo17Amount);
-    } else {
-      if (derived.remoteAmmo42Error) return;
-      onPlayerAction?.('remote-ammo', derived.remoteAmmo42Amount);
-    }
+    const { action, amount, error } = remoteOrder(derived, order);
+    if (error) return;
+    onPlayerAction?.(action, amount);
     setRemotePending(null);
     onModalChange?.('none');
   };
@@ -175,15 +167,11 @@ export function SupplyExchangeModals({
           e.preventDefault();
           setRemotePending(null);
         }
-      } else if (e.ctrlKey && (e.code === 'Digit1' || e.code === 'Numpad1')) {
+      } else if (e.ctrlKey) {
+        const kind = remoteShortcut(e.code);
+        if (!kind) return;
         e.preventDefault();
-        if (!derived.remoteHpError) setRemotePending('hp');
-      } else if (e.ctrlKey && (e.code === 'Digit2' || e.code === 'Numpad2')) {
-        e.preventDefault();
-        if (!derived.remoteAmmo17Error) setRemotePending('ammo17');
-      } else if (e.ctrlKey && (e.code === 'Digit3' || e.code === 'Numpad3')) {
-        e.preventDefault();
-        if (!derived.remoteAmmo42Error) setRemotePending('ammo42');
+        if (!remoteOrder(derived, kind).error) setRemotePending(kind);
       }
     }
   };
@@ -350,96 +338,7 @@ export function SupplyExchangeModals({
 
             <div className="flex flex-col gap-[14px] pt-5">
               {!remotePending ? (
-                <div className="grid grid-cols-3 gap-3">
-                  {/* CTRL + 1: 60% HP */}
-                  <button
-                    type="button"
-                    data-remote-card="hp"
-                    disabled={Boolean(derived.remoteHpError)}
-                    title={derived.remoteHpError ?? undefined}
-                    onClick={() => setRemotePending('hp')}
-                    className="flex flex-col items-center gap-[9px] rounded-[4px] border border-[#4C6D8A] bg-[#182230]/85 px-3 py-4 transition hover:border-emerald-400/70 disabled:cursor-not-allowed disabled:opacity-38 cursor-pointer"
-                  >
-                    <span className="flex h-[42px] w-[42px] items-center justify-center rounded-full border border-[#DCE6F2]/50 bg-[#EBF5FF]/12">
-                      <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true">
-                        <path
-                          d="M12 2.5 C12 2.5 5.5 9.8 5.5 14.5 A6.5 6.5 0 0 0 18.5 14.5 C18.5 9.8 12 2.5 12 2.5 Z"
-                          fill="#F2F7FC"
-                        />
-                        <path
-                          d="M12 10.6 V17.4 M8.6 14 H15.4"
-                          stroke="#14202E"
-                          strokeWidth="2.3"
-                          strokeLinecap="round"
-                        />
-                      </svg>
-                    </span>
-                    <span className="text-[14px] font-bold text-[#F0F6FC]">
-                      60%血量
-                    </span>
-                    <span
-                      className={`rounded-[3px] border px-2.5 py-0.5 font-mono text-[11.2px] font-bold ${
-                        derived.remoteHpError
-                          ? 'border-[#3E4B5B] bg-[#121820]/60 text-[#7A8899]'
-                          : 'border-[#52789A] bg-[#121A26]/70 text-[#6AF09E]'
-                      }`}
-                    >
-                      CTRL + 1
-                    </span>
-                  </button>
-
-                  {/* CTRL + 2: 100 rounds 17mm */}
-                  <button
-                    type="button"
-                    data-remote-card="ammo17"
-                    disabled={Boolean(derived.remoteAmmo17Error)}
-                    title={derived.remoteAmmo17Error ?? undefined}
-                    onClick={() => setRemotePending('ammo17')}
-                    className="flex flex-col items-center gap-[9px] rounded-[4px] border border-[#4C6D8A] bg-[#182230]/85 px-3 py-4 transition hover:border-emerald-400/70 disabled:cursor-not-allowed disabled:opacity-38 cursor-pointer"
-                  >
-                    <span className="flex h-[42px] w-[42px] items-center justify-center rounded-full border-2 border-[#45D795]/75 bg-[#45D795]/16 font-mono text-[16px] font-black text-[#6BF0AA]">
-                      17
-                    </span>
-                    <span className="text-[14px] font-bold text-[#F0F6FC]">
-                      17mm弹丸
-                    </span>
-                    <span
-                      className={`rounded-[3px] border px-2.5 py-0.5 font-mono text-[11.2px] font-bold ${
-                        derived.remoteAmmo17Error
-                          ? 'border-[#3E4B5B] bg-[#121820]/60 text-[#7A8899]'
-                          : 'border-[#52789A] bg-[#121A26]/70 text-[#6AF09E]'
-                      }`}
-                    >
-                      CTRL + 2
-                    </span>
-                  </button>
-
-                  {/* CTRL + 3: 10 rounds 42mm */}
-                  <button
-                    type="button"
-                    data-remote-card="ammo42"
-                    disabled={Boolean(derived.remoteAmmo42Error)}
-                    title={derived.remoteAmmo42Error ?? undefined}
-                    onClick={() => setRemotePending('ammo42')}
-                    className="flex flex-col items-center gap-[9px] rounded-[4px] border border-[#4C6D8A] bg-[#182230]/85 px-3 py-4 transition hover:border-amber-400/70 disabled:cursor-not-allowed disabled:opacity-38 cursor-pointer"
-                  >
-                    <span className="flex h-[42px] w-[42px] items-center justify-center rounded-full border-2 border-[#F4A261]/80 bg-[#F4A261]/18 font-mono text-[16px] font-black text-[#FFC07A]">
-                      42
-                    </span>
-                    <span className="text-[14px] font-bold text-[#F0F6FC]">
-                      42mm弹丸
-                    </span>
-                    <span
-                      className={`rounded-[3px] border px-2.5 py-0.5 font-mono text-[11.2px] font-bold ${
-                        derived.remoteAmmo42Error
-                          ? 'border-[#3E4B5B] bg-[#121820]/60 text-[#7A8899]'
-                          : 'border-[#52789A] bg-[#121A26]/70 text-[#6AF09E]'
-                      }`}
-                    >
-                      CTRL + 3
-                    </span>
-                  </button>
-                </div>
+                <RemoteOrderCards state={derived} onSelect={setRemotePending} />
               ) : (
                 <div
                   className="flex flex-col items-center gap-3 rounded-[4px] border border-[#52C8E8] bg-[#162436]/65 px-4 py-3.5"
@@ -448,11 +347,7 @@ export function SupplyExchangeModals({
                   <div className="text-center text-[14px] font-bold leading-relaxed text-[#F4F8FC]">
                     <div>
                       是否消耗{' '}
-                      {remotePending === 'hp'
-                        ? derived.remoteHpCost
-                        : remotePending === 'ammo17'
-                          ? derived.remoteAmmo17Cost
-                          : derived.remoteAmmo42Cost}{' '}
+                      {remoteOrder(derived, remotePending).cost}{' '}
                       金币
                     </div>
                     <div>

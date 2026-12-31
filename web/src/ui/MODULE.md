@@ -19,6 +19,8 @@ React 19、Tailwind v4 与 Canvas2D 视图层，负责常驻 3D 画布、2027 �
 - `settings/SystemPreferencesPage.tsx` 组合系统设置页，`graphicsPresetUtils.ts` 提供画质预设与桌面入口。
 - `mobile/MobileTouchControls.tsx` 和 `TouchLayoutEditor.tsx` 共用 `touchViewport`、`touchGeometry`、`touchPresets` 以及独立的布局存储模块。
 - `mobile/useTouchAxes.ts`、`useTouchButtons.ts` 绑定触控输入，`TouchAxes.tsx`、`TouchButtons.tsx` 渲染摇杆与按钮。
+- `panels/mainMenu/`、`panels/lobby/browser/` 组织菜单和房间列表，`common/IdentityBackupControls` 供身份弹窗和设置页共用。
+- `hud/arena/` 组合玩家视图，`hud/status/` 绘制状态信息，`hud/scoreboard/bar/` 管理计分板交互，`arena/theme/` 提供面板控件。
 - `common/` 提供通用面板、按钮、控制权提示、通知、桌面移交与更新提示。
 
 ## 契约与不变量

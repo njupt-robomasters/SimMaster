@@ -16,6 +16,7 @@ markmap:
   - [应用运行时](../web/src/app/MODULE.md) 由 `SimMasterRuntime` 组织启动、切图、音频和领域命令。`ArenaViewportController` 持有唯一帧循环，`runtime/viewport/` 协调场景、HUD、HIL 与相机。
   - [状态与动作](../web/src/store/MODULE.md)：`initialState` 负责冷启与重置，`useAppStore` 组合各领域动作。席位、车型与控制源一次提交，供 HIL 同步订阅
   - [资产管理](../web/src/assets/MODULE.md) 按清单分四阶段预加载，分开管理目录、分包、单文件和持久缓存。`sim/robotZip/` 校验用户战车包的物理与外观资源。
+  - [离线日志](../web/src/logging/MODULE.md) 分开管理写入策略、浏览器钩子、批量落盘和诊断包。
   - 三层浏览器持久化
     - 永久身份层（IndexedDB `simmaster-identity`，清缓存与升级豁免）
     - `UserPreferencesStore` 合并本地偏好，`UserPreferencesValidation` 校验字段，首帧同步音量、画质、键位和语言
@@ -31,6 +32,7 @@ markmap:
   - [本机会话](../web/src/sim/MODULE.md) 由 `WebLocalSession` 编排。`session/` 维护机器人与弹道生命周期、比赛投影和物理步进，`camera/` 负责视角切换与镜头采样。
   - [物理桥](../web/src/sim/physics/MODULE.md) 管理 Worker 和场景代次，分开处理资产收集、输入积压和回包。Worker 依据 `robot.json` 与 `mujoco.xml` 驱动 `mujoco-js`。
   - [裁判内核](../web/src/sim/referee/MODULE.md) 拆分赛制参数、伤害与补给、占领、复活和结算。[场地道具](../web/src/sim/props/MODULE.md) 按设备接收操作，向裁判与渲染提供同步快照。
+  - `frame/` 组装弹道碰撞与瞄准目标，`coreArm/` 提供机械臂几何与间隙检测。[传感器](../web/src/sim/sensors/MODULE.md) 的反射率仿真和标定共用 `mid360/optics.ts`。
   - 虚拟传感器预览（工业相机成像预设）
 - **跨网联机与身份 (`src/net/`, `src/identity/`)**
   - 无账号 Ed25519 PKCS#8 身份（`.pem` 头部校验 + 公钥派生 12 位 UID）
