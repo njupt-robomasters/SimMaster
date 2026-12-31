@@ -9,7 +9,7 @@ import { useRobotParameters, type RobotParameterOptions } from './useRobotParame
 const DISPERSION_VALUE_WIDTH = { 'zh-CN': 'w-[120px]', 'en-US': 'w-[140px]' };
 
 type ParameterEditor = ReturnType<typeof useRobotParameters>;
-type ChassisProps = Pick<ParameterEditor, 'params' | 'patchParams'> & { disabled?: boolean };
+type ChassisProps = Pick<ParameterEditor, 'params' | 'patchParams'>;
 
 function CardHeader({ title, onReset }: { title: string; onReset: () => void }) {
   const { t } = useI18n();
@@ -27,7 +27,7 @@ function CardHeader({ title, onReset }: { title: string; onReset: () => void }) 
   );
 }
 
-function FrictionSlider({ params, patchParams, disabled }: ChassisProps) {
+function FrictionSlider({ params, patchParams }: ChassisProps) {
   const { t } = useI18n();
   return (
     <TacticalNumberSlider
@@ -39,25 +39,22 @@ function FrictionSlider({ params, patchParams, disabled }: ChassisProps) {
       precision={2}
       unit="μ"
       value={params.wheelFriction}
-      disabled={disabled}
       onChange={(wheelFriction) => patchParams({ wheelFriction })}
     />
   );
 }
 
-function PowerSwitches({ params, patchParams, disabled }: ChassisProps) {
+function PowerSwitches({ params, patchParams }: ChassisProps) {
   const { t } = useI18n();
   return (
     <div className="pt-0.5 space-y-0.5">
       <TacticalToggleSwitch
-        disabled={disabled}
         title={t('globalTopChrome.SuperCap')}
         compact
         checked={params.superCapEnabled}
         onChange={(superCapEnabled) => patchParams({ superCapEnabled })}
       />
       <TacticalToggleSwitch
-        disabled={disabled}
         title={t('globalTopChrome.UnlimitedPower')}
         compact
         checked={params.chassisUnlimitedPower}
@@ -100,9 +97,9 @@ function SpreadSliders({ params, patchParams, launcher }: Pick<ParameterEditor, 
 
 function DirectCards({ editor, hasJumpCap }: { editor: ParameterEditor; hasJumpCap: boolean }) {
   const { t } = useI18n();
-  const { params, patchParams, launcher, readOnlyParams, resetDriveParams, resetLauncherParams, resetAimParams } = editor;
+  const { params, patchParams, launcher, resetDriveParams, resetLauncherParams, resetAimParams } = editor;
   return (
-    <fieldset disabled={readOnlyParams} className="min-w-0 space-y-2 disabled:opacity-60">
+    <fieldset className="min-w-0 space-y-2">
       {/* Card 1: 直控运动 */}
       <div
         className="p-2.5 rounded-[4px] bg-[#070C15]/85 border border-[#2C425E] space-y-1.5"
@@ -252,7 +249,7 @@ function DirectCards({ editor, hasJumpCap }: { editor: ParameterEditor; hasJumpC
 
 function McuCards({ editor }: { editor: ParameterEditor }) {
   const { t } = useI18n();
-  const { params, patchParams, launcher, readOnlyParams, energy, resetMcuSpreadParams } = editor;
+  const { params, patchParams, launcher, energy, resetMcuSpreadParams } = editor;
   const {
     mcuSupplyVoltageV, mcuBatteryResistanceMilliOhm,
     updateMcuSupplyVoltage, updateMcuBatteryResistance, resetMcuEnergyParams,
@@ -261,12 +258,11 @@ function McuCards({ editor }: { editor: ParameterEditor }) {
     <div className="space-y-2">
       {/* MCU Card 1: 底盘与能量 */}
       <fieldset
-        disabled={readOnlyParams}
-        className="min-w-0 p-2.5 rounded-[4px] bg-[#070C15]/85 border border-[#2C425E] space-y-1.5 disabled:opacity-60"
+        className="min-w-0 p-2.5 rounded-[4px] bg-[#070C15]/85 border border-[#2C425E] space-y-1.5"
         data-sim-card="mcu-energy"
       >
         <CardHeader title={t('mcu.ChassisEnergy')} onReset={resetMcuEnergyParams} />
-        <FrictionSlider params={params} patchParams={patchParams} disabled={readOnlyParams} />
+        <FrictionSlider params={params} patchParams={patchParams} />
         <TacticalNumberSlider
           label={t('mcu.SupplyVoltage')}
           labelClassName="!w-[76px]"
@@ -289,13 +285,12 @@ function McuCards({ editor }: { editor: ParameterEditor }) {
           value={mcuBatteryResistanceMilliOhm}
           onChange={updateMcuBatteryResistance}
         />
-        <PowerSwitches params={params} patchParams={patchParams} disabled={readOnlyParams} />
+        <PowerSwitches params={params} patchParams={patchParams} />
       </fieldset>
 
       {/* MCU Card 2: 弹道散布 */}
       <fieldset
-        disabled={readOnlyParams}
-        className="min-w-0 p-2.5 rounded-[4px] bg-[#070C15]/85 border border-[#2C425E] space-y-1.5 disabled:opacity-60"
+        className="min-w-0 p-2.5 rounded-[4px] bg-[#070C15]/85 border border-[#2C425E] space-y-1.5"
         data-sim-card="mcu-spread"
       >
         <CardHeader title={t('globalTopChrome.Dispersion')} onReset={resetMcuSpreadParams} />

@@ -84,6 +84,18 @@ afterEach(() => {
 });
 
 describe('room connection UI', () => {
+  it('distinguishes a host handover from an outage without blocking play', async () => {
+    await mount();
+    notify('handover', false);
+    expect(query('[data-under-gold-toast-host] [data-room-connection-hint]')?.textContent).toBe('房主交接中…');
+    expect(query('dialog')).toBeNull();
+    expect(query('[data-game-blocked=true]')).toBeNull();
+    notify('signal', false);
+    expect(query('[data-room-connection-hint]')?.textContent).toBe('连接波动，正在重连…');
+    act(() => useAppStore.setState({ roomConnectionNotice: null }));
+    expect(query('[data-room-connection-hint]')).toBeNull();
+  });
+
   it('keeps a short disruption in the under-gold stack without blocking play or leaving stale messages', async () => {
     await mount();
     notify('host', false);

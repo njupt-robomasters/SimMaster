@@ -137,7 +137,8 @@ export function ToastStack({
   const screen = useAppStore((s) => s.screen);
   const inset = useBottomOverlayInset('toast');
   const toasts = useAppStore((s) => s.toastNotifications);
-  const blocking = useAppStore((s) => s.roomConnectionNotice?.blocking);
+  const notice = useAppStore((s) => s.roomConnectionNotice);
+  const blocking = notice?.blocking;
   const dismissToast = useAppStore((s) => s.dismissToast);
   const viewportHudScale = useViewportHudScale(1920, 1080, 0.5, 2.0);
   const hudScale = hudScaleOverride ?? viewportHudScale;
@@ -147,9 +148,11 @@ export function ToastStack({
   if (toasts.length === 0 && blocking !== false) return null;
   if (hideInArena && screen === 'arena' && !forceArenaBanner) return null;
 
-  const hint = blocking === false && (
+  const hint = notice?.blocking === false && (
     <ArenaBanner kind="warning">
-      <span data-room-connection-hint>{t('web.recovery.fluctuation')}</span>
+      <span data-room-connection-hint>
+        {t(notice.reason === 'handover' ? 'web.recovery.handover' : 'web.recovery.fluctuation')}
+      </span>
     </ArenaBanner>
   );
 

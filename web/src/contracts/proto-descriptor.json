@@ -271,10 +271,6 @@
             "allowReturnToSpawn": {
               "type": "bool",
               "id": 11
-            },
-            "followHostRobotParams": {
-              "type": "bool",
-              "id": 21
             }
           },
           "reserved": [
@@ -289,7 +285,7 @@
             "unlock_all_controls",
             [
               12,
-              20
+              21
             ],
             "allow_auto_aim",
             "allow_all_strafe",
@@ -300,249 +296,6 @@
             "forced_dispersion_meters",
             "enforce_chassis_power_limit",
             "super_cap_rule"
-          ]
-        },
-        "RobotParametersState": {
-          "oneofs": {
-            "_directControlMoveSpeedMps": {
-              "oneof": [
-                "directControlMoveSpeedMps"
-              ]
-            },
-            "_directControlSpinRateRadS": {
-              "oneof": [
-                "directControlSpinRateRadS"
-              ]
-            },
-            "_jumpHeightM": {
-              "oneof": [
-                "jumpHeightM"
-              ]
-            },
-            "_wheelFriction": {
-              "oneof": [
-                "wheelFriction"
-              ]
-            },
-            "_superCapEnabled": {
-              "oneof": [
-                "superCapEnabled"
-              ]
-            },
-            "_chassisUnlimitedPower": {
-              "oneof": [
-                "chassisUnlimitedPower"
-              ]
-            },
-            "_projectileMuzzleSpeedMps": {
-              "oneof": [
-                "projectileMuzzleSpeedMps"
-              ]
-            },
-            "_directControlFireRateHz": {
-              "oneof": [
-                "directControlFireRateHz"
-              ]
-            },
-            "_projectileSpeedRangeMps": {
-              "oneof": [
-                "projectileSpeedRangeMps"
-              ]
-            },
-            "_dispersionDistanceM": {
-              "oneof": [
-                "dispersionDistanceM"
-              ]
-            },
-            "_directControlHeatProtectionEnabled": {
-              "oneof": [
-                "directControlHeatProtectionEnabled"
-              ]
-            },
-            "_autoAimMode": {
-              "oneof": [
-                "autoAimMode"
-              ]
-            },
-            "_autoAimFovDeg": {
-              "oneof": [
-                "autoAimFovDeg"
-              ]
-            },
-            "_supplyVoltage": {
-              "oneof": [
-                "supplyVoltage"
-              ]
-            },
-            "_batteryResistanceMilliOhm": {
-              "oneof": [
-                "batteryResistanceMilliOhm"
-              ]
-            },
-            "_directControlMoveAccelMps2": {
-              "oneof": [
-                "directControlMoveAccelMps2"
-              ]
-            },
-            "_directControlSpinAccelRadS2": {
-              "oneof": [
-                "directControlSpinAccelRadS2"
-              ]
-            },
-            "_heavyMuzzleSpeedMps": {
-              "oneof": [
-                "heavyMuzzleSpeedMps"
-              ]
-            },
-            "_heavySpeedRangeMps": {
-              "oneof": [
-                "heavySpeedRangeMps"
-              ]
-            }
-          },
-          "fields": {
-            "directControlMoveSpeedMps": {
-              "type": "float",
-              "id": 1,
-              "options": {
-                "proto3_optional": true
-              }
-            },
-            "directControlSpinRateRadS": {
-              "type": "float",
-              "id": 2,
-              "options": {
-                "proto3_optional": true
-              }
-            },
-            "jumpHeightM": {
-              "type": "float",
-              "id": 3,
-              "options": {
-                "proto3_optional": true
-              }
-            },
-            "wheelFriction": {
-              "type": "double",
-              "id": 4,
-              "options": {
-                "proto3_optional": true
-              }
-            },
-            "superCapEnabled": {
-              "type": "bool",
-              "id": 8,
-              "options": {
-                "proto3_optional": true
-              }
-            },
-            "chassisUnlimitedPower": {
-              "type": "bool",
-              "id": 9,
-              "options": {
-                "proto3_optional": true
-              }
-            },
-            "projectileMuzzleSpeedMps": {
-              "type": "float",
-              "id": 10,
-              "options": {
-                "proto3_optional": true
-              }
-            },
-            "directControlFireRateHz": {
-              "type": "float",
-              "id": 11,
-              "options": {
-                "proto3_optional": true
-              }
-            },
-            "projectileSpeedRangeMps": {
-              "type": "float",
-              "id": 12,
-              "options": {
-                "proto3_optional": true
-              }
-            },
-            "dispersionDistanceM": {
-              "type": "int32",
-              "id": 13,
-              "options": {
-                "proto3_optional": true
-              }
-            },
-            "directControlHeatProtectionEnabled": {
-              "type": "bool",
-              "id": 14,
-              "options": {
-                "proto3_optional": true
-              }
-            },
-            "autoAimMode": {
-              "type": "int32",
-              "id": 15,
-              "options": {
-                "proto3_optional": true
-              }
-            },
-            "autoAimFovDeg": {
-              "type": "float",
-              "id": 16,
-              "options": {
-                "proto3_optional": true
-              }
-            },
-            "supplyVoltage": {
-              "type": "double",
-              "id": 17,
-              "options": {
-                "proto3_optional": true
-              }
-            },
-            "batteryResistanceMilliOhm": {
-              "type": "double",
-              "id": 18,
-              "options": {
-                "proto3_optional": true
-              }
-            },
-            "directControlMoveAccelMps2": {
-              "type": "float",
-              "id": 19,
-              "options": {
-                "proto3_optional": true
-              }
-            },
-            "directControlSpinAccelRadS2": {
-              "type": "float",
-              "id": 20,
-              "options": {
-                "proto3_optional": true
-              }
-            },
-            "heavyMuzzleSpeedMps": {
-              "type": "double",
-              "id": 21,
-              "options": {
-                "proto3_optional": true
-              }
-            },
-            "heavySpeedRangeMps": {
-              "type": "double",
-              "id": 22,
-              "options": {
-                "proto3_optional": true
-              }
-            }
-          },
-          "reserved": [
-            [
-              5,
-              7
-            ],
-            "allow_all_strafe",
-            "allow_all_jump",
-            "allow_all_tunnel"
           ]
         },
         "RoomMeta": {
@@ -588,10 +341,6 @@
               "type": "uint64",
               "id": 28
             },
-            "robotParameters": {
-              "type": "RobotParametersState",
-              "id": 29
-            },
             "hostUid": {
               "type": "string",
               "id": 30
@@ -626,7 +375,13 @@
               "type": "string",
               "id": 37
             }
-          }
+          },
+          "reserved": [
+            [
+              29,
+              29
+            ]
+          ]
         },
         "ParticipantNotice": {
           "fields": {
@@ -798,10 +553,6 @@
                 "proto3_optional": true
               }
             },
-            "robotParameters": {
-              "type": "RobotParametersState",
-              "id": 11
-            },
             "changeMap": {
               "type": "bool",
               "id": 12,
@@ -822,6 +573,10 @@
             [
               4,
               4
+            ],
+            [
+              11,
+              11
             ]
           ]
         },

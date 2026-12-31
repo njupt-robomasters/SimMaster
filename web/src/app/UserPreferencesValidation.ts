@@ -2,6 +2,7 @@ import {
   DEFAULT_RENDER_QUALITY,
   isNativeAdapterId,
   NATIVE_KEY_BINDINGS,
+  normalizeRoomName,
   type CameraImagingPreset,
   type IspProfile,
   type NativeKeyBindingsConfig,
@@ -351,6 +352,11 @@ function sanitizeAlgorithmPeripherals(
 export function sanitizePreferencesRecord(raw: unknown): UserPreferencesV1 {
   const out: UserPreferencesV1 = { version: 1 };
   if (!isPlainObject(raw)) return out;
+
+  if (typeof raw.roomName === 'string') {
+    const roomName = normalizeRoomName(raw.roomName);
+    if (roomName) out.roomName = roomName;
+  }
 
   const renderQuality = sanitizeRenderQuality(raw.renderQuality);
   if (renderQuality) out.renderQuality = renderQuality;

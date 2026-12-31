@@ -1,7 +1,6 @@
 import { MatchStage } from '@/contracts';
-import type { RobotParameters } from '@/sim/types';
 import type { WebLocalSession } from '@/sim/WebLocalSession';
-import type { MatchTickMsg, RobotParametersStateMsg } from '../ProtoCodec';
+import type { MatchTickMsg } from '../ProtoCodec';
 import type { MultiplayerSnapshot, UnifiedMultiplayerManager } from '../UnifiedMultiplayerManager';
 import { wireFormatToArenaId } from './ArenaMapCodec';
 import type { RoomCombatSync } from './RoomCombatSync';
@@ -15,7 +14,6 @@ export class RoomMatchSync {
   private lastSyncedArenaId: string | null = null;
   private lastSyncedArenaEpoch = -1;
   private lastGuestTick: { authority: number; reset: number; sequence: number } | null = null;
-  private lastAppliedRobotParamsJson = '';
   private lastAppliedFormationsJson = '';
   private lastAppliedPropStatesJson = '';
 
@@ -26,7 +24,6 @@ export class RoomMatchSync {
     private readonly combat: RoomCombatSync,
     private readonly publisher: RoomMatchPublisher,
     private readonly nowFn: () => number,
-    private readonly onRoomRobotParametersUpdated?: (params: Partial<RobotParameters> | null) => void,
   ) {}
 
   clearRoom(): void {
@@ -37,7 +34,6 @@ export class RoomMatchSync {
     this.lastSyncedArenaId = null;
     this.lastSyncedArenaEpoch = -1;
     this.lastGuestTick = null;
-    this.syncRoomRobotParameters(null);
     this.lastAppliedFormationsJson = '';
     this.lastAppliedPropStatesJson = '';
   }
@@ -148,10 +144,7 @@ export class RoomMatchSync {
       this.lastSyncedArenaEpoch = snap.arenaEpoch;
     }
 
-    // 3. The host also consumes approved admin edits. Guests opt in via the room rule.
-    this.syncRoomRobotParameters(snap.isHost || snap.rules.followHostRobotParams ? snap.robotParameters : null);
-
-    // 4. Synchronize authoritative startingFormations onto session BEFORE any reset snap.
+    // 3. Synchronize authoritative startingFormations onto session BEFORE any reset snap.
     if (snap.startingFormations) {
       const formJson = JSON.stringify(snap.startingFormations);
       if (formJson !== this.lastAppliedFormationsJson) {
@@ -166,7 +159,7 @@ export class RoomMatchSync {
       }
     }
 
-    // 5. If Guest observes a same-arena epoch advance via RoomMeta before MatchTick,
+    // 4. If Guest observes a same-arena epoch advance via RoomMeta before MatchTick,
     //    snap local & remote runtime cleanly to their configured starting formations.
     if (
       hadAuthoritativeMeta &&
@@ -178,7 +171,7 @@ export class RoomMatchSync {
       this.applyGuestMatchReset(snap.arenaEpoch);
     }
 
-    // 6. Hydrate authoritative props onto Guest session.
+    // 5. Hydrate authoritative props onto Guest session.
     if (!snap.isHost && Array.isArray(snap.propStates)) {
       const propJson = JSON.stringify(snap.propStates);
       if (propJson !== this.lastAppliedPropStatesJson) {
@@ -188,45 +181,6 @@ export class RoomMatchSync {
         }
       }
     }
-  }
-
-  private syncRoomRobotParameters(params: RobotParametersStateMsg | null): void {
-    const json = params ? JSON.stringify(params) : '';
-    if (json === this.lastAppliedRobotParamsJson) return;
-    this.lastAppliedRobotParamsJson = json;
-    const patch = params ? this.convertProtoRobotParams(params) : null;
-    this.session.setRoomRobotParameters(patch);
-    this.onRoomRobotParametersUpdated?.(patch);
-  }
-
-  private convertProtoRobotParams(p: RobotParametersStateMsg): Partial<RobotParameters> {
-    const patch: Partial<RobotParameters> = {};
-    if (typeof p.directControlMoveSpeedMps === 'number') patch.directControlMoveSpeedMps = p.directControlMoveSpeedMps;
-    if (typeof p.directControlSpinRateRadS === 'number') patch.directControlSpinRateRadS = p.directControlSpinRateRadS;
-    if (typeof p.jumpHeightM === 'number') patch.jumpHeightM = p.jumpHeightM;
-    if (typeof p.wheelFriction === 'number') patch.wheelFriction = p.wheelFriction;
-    if (typeof p.superCapEnabled === 'boolean') patch.superCapEnabled = p.superCapEnabled;
-    if (typeof p.chassisUnlimitedPower === 'boolean') patch.chassisUnlimitedPower = p.chassisUnlimitedPower;
-    if (typeof p.projectileMuzzleSpeedMps === 'number') patch.projectileMuzzleSpeedMps = p.projectileMuzzleSpeedMps;
-    if (typeof p.directControlFireRateHz === 'number') patch.directControlFireRateHz = p.directControlFireRateHz;
-    if (typeof p.projectileSpeedRangeMps === 'number') patch.projectileSpeedRangeMps = p.projectileSpeedRangeMps;
-    if (typeof p.heavyMuzzleSpeedMps === 'number') patch.heavyMuzzleSpeedMps = p.heavyMuzzleSpeedMps;
-    if (typeof p.heavySpeedRangeMps === 'number') patch.heavySpeedRangeMps = p.heavySpeedRangeMps;
-    if (typeof p.dispersionDistanceM === 'number') patch.dispersionDistanceM = p.dispersionDistanceM;
-    if (typeof p.directControlHeatProtectionEnabled === 'boolean') {
-      patch.directControlHeatProtectionEnabled = p.directControlHeatProtectionEnabled;
-    }
-    if (typeof p.autoAimMode === 'number') {
-      patch.autoAimMode = p.autoAimMode === 0 ? 'off' : p.autoAimMode === 2 ? 'both' : 'enemy';
-    }
-    if (typeof p.autoAimFovDeg === 'number') patch.autoAimFovDeg = p.autoAimFovDeg;
-    if (typeof p.directControlMoveAccelMps2 === 'number') {
-      patch.directControlMoveAccelMps2 = p.directControlMoveAccelMps2;
-    }
-    if (typeof p.directControlSpinAccelRadS2 === 'number') {
-      patch.directControlSpinAccelRadS2 = p.directControlSpinAccelRadS2;
-    }
-    return patch;
   }
 
   receiveMatchTick(tick: MatchTickMsg, welcome = false): void {

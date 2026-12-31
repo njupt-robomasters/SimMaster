@@ -15,7 +15,6 @@ import { buildRoomCommands } from './commands/RoomCommands';
 import { observeRoomStore } from './commands/RoomStoreSync';
 import { buildSessionCommands } from './commands/SessionCommands';
 
-export { convertRobotParamsPatch } from './commands/RobotCommands';
 export { joinRoomByCodeAndSync } from './commands/RoomCommands';
 export { formatMultiplayerErrorToast } from './commands/RoomView';
 

@@ -7,31 +7,14 @@ import {
 } from '@/app/UserPreferencesStore';
 import { DEFAULT_ROBOT_PARAMETERS, type RobotParameters } from '@/sim/types';
 import { LAUNCHER_FIELDS, resolveWeaponAmmoType } from '@/sim/launcherSettings';
+import { robotParameterPatch, type RobotParameterPatch } from '@/sim/robotParameterPatch';
 import { useAppStore } from '@/store';
 import type { RobotCatalogEntry } from '@/store/types';
 
 const DEFAULT_MCU_SUPPLY_VOLTAGE_V = 25.2;
 const DEFAULT_MCU_BATTERY_RESISTANCE_MOHM = 40;
 
-type LauncherFields = (typeof LAUNCHER_FIELDS)[keyof typeof LAUNCHER_FIELDS];
-type ElectricalConfig = Parameters<typeof simMasterRuntime.engineBridge.setMcuElectricalConfig>[0];
-type PatchParameters = (patch: Partial<RobotParameters>) => void;
-
-function electricalConfig(patch: Partial<RobotParameters>, launcher: LauncherFields): ElectricalConfig {
-  const mcuLivePatch: ElectricalConfig = {};
-  if (patch.wheelFriction !== undefined) mcuLivePatch.wheelFriction = patch.wheelFriction;
-  if (patch.chassisUnlimitedPower !== undefined) {
-    mcuLivePatch.chassisUnlimitedPower = patch.chassisUnlimitedPower;
-  }
-  if (patch.superCapEnabled !== undefined) mcuLivePatch.superCapEnabled = patch.superCapEnabled;
-  if (patch[launcher.range] !== undefined) {
-    mcuLivePatch.muzzleSpeedRangeMps = patch[launcher.range];
-  }
-  if (patch.dispersionDistanceM !== undefined) {
-    mcuLivePatch.ballisticDispersionDistM = patch.dispersionDistanceM;
-  }
-  return mcuLivePatch;
-}
+type PatchParameters = (patch: RobotParameterPatch) => void;
 
 function useMcuEnergy(patchParams: PatchParameters) {
   const [mcuSupplyVoltageV, setMcuSupplyVoltageV] = useState(() =>
@@ -90,37 +73,25 @@ export interface RobotParameterOptions {
   onDirectParamsChange?: PatchParameters;
 }
 
-/** The selection, room overrides and personal defaults all survive a change of control mode. */
+/** Keep both launcher profiles local across seat and control mode changes. */
 export function useRobotParameters({ activeRobot, selectedRobotId, onDirectParamsChange }: RobotParameterOptions) {
-  const launcher = LAUNCHER_FIELDS[resolveWeaponAmmoType(selectedRobotId, activeRobot)];
-  const followHostRobotParams = useAppStore((s) => s.lobbyRules.followHostRobotParams);
-  const commands = useAppStore((s) => s.commands);
-  const [personalParams, setPersonalParams] = useState<RobotParameters>(() =>
+  const ammoType = resolveWeaponAmmoType(selectedRobotId, activeRobot);
+  const launcher = LAUNCHER_FIELDS[ammoType];
+  const updateRobotParams = useAppStore((s) => s.commands.updateRobotParams);
+  const [params, setParams] = useState<RobotParameters>(() =>
     resolveHydratedDirectParams(readUserPreferences().directControlParams),
   );
-  const roomParams = useAppStore((s) => s.roomRobotParameters);
-  const selfMember = useAppStore((s) => s.roomMembers.find((m) => m.uid === s.identity?.publicPlayerId));
-  const hostUid = useAppStore((s) => s.hostUid);
-  const followsHost = Boolean(roomParams && followHostRobotParams && selfMember?.uid !== hostUid);
-  const readOnlyParams = followsHost && !selfMember?.isAdmin;
-  const params = roomParams ? { ...personalParams, ...roomParams } : personalParams;
 
-  const patchParams = (patch: Partial<RobotParameters>) => {
-    if (readOnlyParams) return;
-    if (!followsHost) {
-      const next = { ...personalParams, ...patch };
-      setPersonalParams(next);
-      patchUserPreferences({ directControlParams: next });
-      const mcuLivePatch = electricalConfig(patch, launcher);
-      if (Object.keys(mcuLivePatch).length > 0) {
-        simMasterRuntime?.engineBridge?.setMcuElectricalConfig?.(mcuLivePatch);
-      }
+  const patchParams: PatchParameters = (patch) => {
+    const next = { ...params, ...patch };
+    setParams(next);
+    patchUserPreferences({ directControlParams: next });
+    // The registered command owns the MCU write. Standalone panels have no command bus.
+    if (!updateRobotParams) {
+      const { electrical } = robotParameterPatch(patch, ammoType);
+      if (electrical) simMasterRuntime.engineBridge.setMcuElectricalConfig(electrical);
     }
-    if (onDirectParamsChange) {
-      onDirectParamsChange(patch);
-    } else {
-      void commands.updateRobotParams?.(patch);
-    }
+    void (onDirectParamsChange ?? updateRobotParams)?.(patch);
   };
 
   const resetDriveParams = () => {
@@ -162,7 +133,7 @@ export function useRobotParameters({ activeRobot, selectedRobotId, onDirectParam
 
   const energy = useMcuEnergy(patchParams);
   return {
-    params, launcher, readOnlyParams, patchParams, energy,
+    params, launcher, patchParams, energy,
     resetDriveParams, resetLauncherParams, resetAimParams, resetMcuSpreadParams,
   };
 }

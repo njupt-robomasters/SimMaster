@@ -322,11 +322,6 @@ export class WebLocalSession implements ISimulationSession {
     this.combat.updateFov();
     this.frames.refreshMatch();
   }
-  setRoomRobotParameters(params: Partial<RobotParameters> | null): void {
-    this.drive.replaceRoomOverrides(params);
-    this.combat.updateFov();
-    this.frames.refreshMatch();
-  }
 
   private resetControl(next?: ControlSource): void {
     this.drive.reset(next);

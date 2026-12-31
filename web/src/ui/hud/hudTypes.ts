@@ -167,6 +167,7 @@ export interface ArenaHudMemberInfo {
   isActingHost?: boolean;
   isHost?: boolean;
   canTransferHost?: boolean;
+  transferHostLabel?: string;
   canKick?: boolean;
   isAdmin?: boolean;
   isSelf?: boolean;

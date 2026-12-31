@@ -93,7 +93,7 @@ export function ArenaViewport({ blockingSplash = false, assetProgressVisible = f
   } = useViewportRenderer(visibility, inputAdapter, hudUiPrefs.videoOrientation, resetArenaUi);
   const handleApplyPlayerConfig = useApplyPlayerConfig(controllerRef, camera, pushNotice);
 
-  const roomPanel = useMemo(() => <HudRoomPanel inline settingsOnly={competitionBlocked} />, [competitionBlocked]);
+  const roomPanel = useMemo(() => <HudRoomPanel inline competitionBlocked={competitionBlocked} />, [competitionBlocked]);
   const refereeConsole = useMemo(() => canManageRoom ? (
     <HudConsole refereeOnly={competitionBlocked} onLocateProp={(prop, team) => useAppStore.getState().commands.locatePropCamera?.(prop, team)} />
   ) : undefined, [canManageRoom, competitionBlocked]);

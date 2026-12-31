@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { deriveCanManageRoom } from '@/app/ArenaViewportController';
 import type { ArenaId } from '@/contracts';
+import { useI18n } from '@/i18n';
 import { useAppStore } from '@/store';
 import { buildHudMembersByRobotId } from '@/ui/arena/room/roomMemberLinks';
 import type { MinimapPing } from '@/ui/hud/hudTypes';
 import type { PlayerView } from './playerView';
 
 export function useHudMembers() {
+  const { t } = useI18n();
   const currentRoom = useAppStore((s) => s.currentRoom);
   const identity = useAppStore((s) => s.identity);
   const hostUid = useAppStore((s) => s.hostUid);
@@ -18,8 +20,8 @@ export function useHudMembers() {
     [currentRoom, roomMembers, hostUid, identity?.publicPlayerId],
   );
   const membersByRobotId = useMemo(
-    () => buildHudMembersByRobotId({ members: roomMembers, selfUid: identity?.publicPlayerId, hostUid, ownerUid }),
-    [roomMembers, identity?.publicPlayerId, hostUid, ownerUid],
+    () => buildHudMembersByRobotId({ members: roomMembers, selfUid: identity?.publicPlayerId, hostUid, ownerUid, t }),
+    [roomMembers, identity?.publicPlayerId, hostUid, ownerUid, t],
   );
   return { canManageRoom, membersByRobotId, isMultiplayer: Boolean(currentRoom) };
 }

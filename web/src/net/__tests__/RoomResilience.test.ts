@@ -364,11 +364,12 @@ describe('Control messages crossing a freeze or an arena load', () => {
     const dropRtc = vi.spyOn(bus.endpoint(hostUid), 'send').mockImplementation(() => true);
     bus.setOnline(hostUid, true);
     await flushBus();
-    // Host must step down to epoch 2, NEVER pretend to be a live solo room, and show connecting/host notice!
+    // Host steps down at epoch 2. It cannot elect itself from its stale, isolated roster.
     expect(host.getSnapshot()).toMatchObject({
       isHost: false, hostUid: uid, epoch: 2, localConnectionPath: 'connecting',
-      members: [], connectionNotice: { reason: 'host', blocking: false },
+      members: [{ uid: hostUid }, { uid }], connectionNotice: { reason: 'handover', blocking: false },
     });
+    expect(host.isMutationFrozen()).toBe(true);
     // Must never fork epoch 3 while still waiting for Welcome.
     step(4000, host);
     expect(host.getSnapshot()).toMatchObject({ isHost: false, hostUid: uid, epoch: 2 });

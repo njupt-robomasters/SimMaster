@@ -50,21 +50,15 @@ async function setup(hostId = 3) {
 
 describe('SightState 0x0301', () => {
   it('keeps independent launcher profiles and relays a 16.5001 m/s hero shot above the exact threshold', async () => {
-    const { host, pilot, peer } = await setup();
+    const { pilot, peer } = await setup();
     const hero = await peer('hero', 1);
     const viewer = await peer('viewer', 0);
     viewer.session.setObservedRobotId(1);
     viewer.session.setCameraMode(1);
-    host.mp.applyLobbyRules({ followHostRobotParams: true });
-    expect(host.mp.updateRobotParameters({
-      projectileMuzzleSpeedMps: 23.8, projectileSpeedRangeMps: 0.8,
-      heavyMuzzleSpeedMps: 16.5001, heavySpeedRangeMps: 0,
-    })).toBe(true);
+    hero.session.setRobotParameters({ projectileMuzzleSpeedMps: 16.5001, projectileSpeedRangeMps: 0 });
+    pilot.session.setRobotParameters({ projectileMuzzleSpeedMps: 23.8, projectileSpeedRangeMps: 0.8 });
     await flushBus();
-    expect(pilot.session.getRobotParameters(1)).toMatchObject({
-      projectileMuzzleSpeedMps: 16.5001, projectileSpeedRangeMps: 0,
-    });
-    expect(pilot.session.getRobotParameters(103).projectileMuzzleSpeedMps).toBeCloseTo(23.8, 4);
+    expect(pilot.session.getRobotParameters().projectileMuzzleSpeedMps).toBeCloseTo(23.8, 4);
     expect(hero.session.getRobotParameters()).toMatchObject({
       projectileMuzzleSpeedMps: 16.5001, projectileSpeedRangeMps: 0,
     });
@@ -77,30 +71,21 @@ describe('SightState 0x0301', () => {
     expect(snapshot.robots.find(r => r.robotId === 1)?.launcherCaliberMm).toBe(42);
   });
 
-  it('applies admin launcher profiles to host and guests and restores local settings on opt-out or exit', async () => {
+  it('keeps personal launcher settings across administrator edits and exit', async () => {
     const { host, pilot, peer } = await setup();
     const hero = await peer('hero', 1);
-    hero.session.setRobotParameters({ projectileMuzzleSpeedMps: 15.7, projectileSpeedRangeMps: 0.6 });
-    host.mp.applyLobbyRules({ followHostRobotParams: true });
+    const personal = { projectileMuzzleSpeedMps: 15.7, projectileSpeedRangeMps: 0.6 };
+    hero.session.setRobotParameters(personal);
+    host.session.setRobotParameters({ projectileMuzzleSpeedMps: 23.1 });
     expect(host.mp.setMemberAdmin(pilot.uid, true)).toBe(true);
     await flushBus();
-    expect(pilot.mp.getSnapshot().members.find(m => m.uid === pilot.uid)?.isAdmin).toBe(true);
-    expect(pilot.mp.updateRobotParameters({
-      heavyMuzzleSpeedMps: 16.5001, heavySpeedRangeMps: 0, projectileMuzzleSpeedMps: 23.5,
-    })).toBe(true);
-    const room = { projectileMuzzleSpeedMps: 16.5001, projectileSpeedRangeMps: 0 };
-    const personal = { projectileMuzzleSpeedMps: 15.7, projectileSpeedRangeMps: 0.6 };
+    pilot.session.setRobotParameters({ projectileMuzzleSpeedMps: 23.5 });
+    pilot.mp.applyLobbyRules({ showEnemyInfo: true });
     await flushBus();
-    expect(hero.session.getRobotParameters()).toMatchObject(room);
-    expect(host.session.getRobotParameters(1)).toMatchObject(room);
-    expect(host.session.getRobotParameters().projectileMuzzleSpeedMps).toBe(23.5);
-    expect(pilot.session.getRobotParameters(101)).toMatchObject(room);
-    host.mp.applyLobbyRules({ followHostRobotParams: false });
-    await flushBus();
+    expect(hero.mp.getSnapshot().rules.showEnemyInfo).toBe(true);
     expect(hero.session.getRobotParameters()).toMatchObject(personal);
-    host.mp.applyLobbyRules({ followHostRobotParams: true });
-    await flushBus();
-    expect(hero.session.getRobotParameters()).toMatchObject(room);
+    expect(host.session.getRobotParameters().projectileMuzzleSpeedMps).toBe(23.1);
+    expect(pilot.session.getRobotParameters().projectileMuzzleSpeedMps).toBe(23.5);
     await hero.mp.leaveRoom();
     expect(hero.session.getRobotParameters()).toMatchObject(personal);
     expect(hero.session.getRobotParameters(3).projectileMuzzleSpeedMps).toBe(24);

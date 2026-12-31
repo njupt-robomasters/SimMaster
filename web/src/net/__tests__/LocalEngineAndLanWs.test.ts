@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import { offlineLogger } from '@/logging';
 import {
   DEFAULT_WEB_CAPABILITIES,
   LOCAL_ENGINE_CLIENT_MESSAGE_TYPES,
@@ -42,6 +43,8 @@ describe('LocalEngineClient & SMIC framing', () => {
 
   it('auto-probes 127.0.0.1:18740..18744, completes handshake, takeover, SMIC, render and logs', async () => {
     const sentMessages: Array<string | Uint8Array> = [];
+    const trace = vi.spyOn(offlineLogger, 'info');
+    onTestFinished(() => trace.mockRestore());
 
     let apiVersion = 1;
     class FakeEngineWs implements EngineWebSocketLike {
@@ -235,6 +238,31 @@ describe('LocalEngineClient & SMIC framing', () => {
 
     client.disconnect();
     expect(client.isConnected()).toBe(false);
+    const events = trace.mock.calls.filter(([category]) => category === 'ENGINE').map(([, , context]) => context);
+    expect(events).toEqual([
+      { mode: 'standalone', phase: 'handshaking', reason: 'requested' },
+      { mode: 'standalone', phase: 'disconnected', reason: 'upgrade-required' },
+      { mode: 'standalone', phase: 'probing', reason: 'manual-full' },
+      { mode: 'standalone', phase: 'connected', reason: 'welcome' },
+      { mode: 'standalone', phase: 'disconnected', reason: 'requested' },
+    ]);
+  });
+
+  it('keeps paired addresses, session keys and socket error text out of the lifecycle timeline', async () => {
+    const trace = vi.spyOn(offlineLogger, 'info');
+    onTestFinished(() => trace.mockRestore());
+    class Refused {
+      constructor() { throw new Error('unexpected text from transport'); }
+    }
+    const client = new LocalEngineClient({
+      clientKind: 'browser', WebSocketImpl: Refused as unknown as new () => EngineWebSocketLike,
+    });
+    await expect(client.connectPaired('192.168.1.42:18740', 'a'.repeat(64))).rejects.toThrow('unexpected text');
+    const events = trace.mock.calls.filter(([category]) => category === 'ENGINE');
+    expect(events).toEqual([
+      ['ENGINE', 'Engine connection', { mode: 'paired', phase: 'handshaking', reason: 'requested' }],
+      ['ENGINE', 'Engine connection', { mode: 'paired', phase: 'disconnected', reason: 'dial-failed' }],
+    ]);
   });
 
   it('cancels an unfinished session request and stops the entire probe before an immediate retry', async () => {

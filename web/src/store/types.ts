@@ -29,6 +29,7 @@ import type {
 import type { DesktopHandoffState } from '@/app/desktopHandoff';
 import type { DesktopUpdateStage } from '@/ui/common/DesktopUpdateBanner';
 import type { LanguagePreference } from '@/i18n';
+import type { RobotParameterPatch } from '@/sim/robotParameterPatch';
 
 export type {
   AppScreen,
@@ -178,28 +179,6 @@ export interface CreateRoomParams {
   preserveArenaSession?: boolean;
 }
 
-export interface RobotPhysicsParamsPatch {
-  chassisPowerLimitWatts?: number;
-  muzzleSpeedMps?: number;
-  directControlMoveSpeedMps?: number;
-  directControlSpinRateRadS?: number;
-  directControlMoveAccelMps2?: number;
-  directControlSpinAccelRadS2?: number;
-  jumpHeightM?: number;
-  wheelFriction?: number;
-  superCapEnabled?: boolean;
-  chassisUnlimitedPower?: boolean;
-  projectileMuzzleSpeedMps?: number;
-  directControlFireRateHz?: number;
-  projectileSpeedRangeMps?: number;
-  heavyMuzzleSpeedMps?: number;
-  heavySpeedRangeMps?: number;
-  dispersionDistanceM?: number;
-  directControlHeatProtectionEnabled?: boolean;
-  autoAimMode?: 'off' | 'enemy' | 'both';
-  autoAimFovDeg?: number;
-}
-
 /**
  * Command bus hooks wired by `App.tsx` to concrete session, renderer, network,
  * local engine, asset manager, and offline logger services.
@@ -262,7 +241,7 @@ export interface AppCommandBus {
   updateSensorsConfig?: (
     patch: Partial<SensorsBridgeStatus>,
   ) => Promise<SensorsBridgeStatus | null | void> | void;
-  updateRobotParams?: (patch: RobotPhysicsParamsPatch) => Promise<void> | void;
+  updateRobotParams?: (patch: RobotParameterPatch) => Promise<void> | void;
   onVt13Input?: (state: Vt13ControlState) => void;
 
   // Asset Cache, Logs & System

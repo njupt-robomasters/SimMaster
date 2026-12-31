@@ -67,6 +67,7 @@ export interface UserPreferencesV1 extends UserPreferencesPatch {
 }
 
 export interface UserPreferencesPatch {
+  roomName?: string;
   renderQuality?: Partial<RenderQualityConfig>;
   activeRenderBackendId?: RenderBackendId;
   keyBindings?: Partial<NativeKeyBindingsConfig>;
@@ -115,6 +116,7 @@ export function patchUserPreferences(
   const current = readUserPreferences(storage);
   const mergedRaw: UserPreferencesV1 = {
     version: 1,
+    roomName: patch.roomName ?? current.roomName,
     ...(current.renderQuality || patch.renderQuality
       ? {
           renderQuality: {

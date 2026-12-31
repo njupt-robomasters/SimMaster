@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import {
   DEFAULT_LOBBY_RULES,
   createDefaultMatchFormations,
@@ -155,7 +155,9 @@ describe('Solo Arena Switch — Seat Preservation & Fallback', () => {
     });
   }
 
-  it('Red 3 switching 7V7 -> 3V3 -> 1V1 -> lab_flat stays logged in as Red 3 (preserving driver camera & official spawn slots)', async () => {
+  it.each([['zh-CN', '平地'], ['en-US', 'Flat']])('preserves Red 3, camera and official spawns through arena tabs in %s', async (language, flatLabel) => {
+    const locale = vi.spyOn(navigator, 'language', 'get').mockReturnValue(language);
+    onTestFinished(() => locale.mockRestore());
     const session = new WebLocalSession({ enableWasmWorker: false, allowKinematicFallback: true, autoRunLoop: false });
     const mp = manager();
     try {
@@ -199,7 +201,7 @@ describe('Solo Arena Switch — Seat Preservation & Fallback', () => {
       expect(Math.abs(yawFromQuat(pose1v1.orientation))).toBeCloseTo(Math.PI, 2);
 
       // 1V1 -> lab_flat
-      await clickArenaTab('平地');
+      await clickArenaTab(flatLabel);
       expect(useAppStore.getState().arenaId).toBe('lab_flat');
       expect(useAppStore.getState().selectedTeam).toBe('red');
       expect(useAppStore.getState().selectedRobotId).toBe(3);

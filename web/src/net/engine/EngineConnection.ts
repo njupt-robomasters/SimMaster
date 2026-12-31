@@ -3,6 +3,7 @@ import {
   type ClientKind, type EngineHelloPayload, type EngineWelcomePayload,
 } from '@/contracts';
 import { bytesToHex, getRandomBytes } from '@/identity/cryptoPrimitives';
+import { offlineLogger } from '@/logging';
 import { APP_BUILD_VERSION } from '@/version';
 import { EngineHttpClient, pairedEndpoint, requestLocalSession } from '../EngineHttpClient';
 import {
@@ -70,6 +71,18 @@ function buildDefaultClientLabel(kind: ClientKind): string {
 
 type EngineIdentity = Pick<EngineHelloPayload, 'clientId' | 'clientKind' | 'clientLabel'>;
 
+/** Raw dial and server errors may contain endpoints or credentials. */
+function failureReason(error: unknown, phase: 'dial' | 'handshake') {
+  if (error instanceof Error) {
+    if (error.message === 'ENGINE_UPGRADE_REQUIRED') return 'upgrade-required';
+    if (error.message === 'ENGINE_HOST_MISMATCH') return 'host-mismatch';
+    if (error.name === 'TimeoutError' || /timed?\s*out/i.test(error.message)) return 'timeout';
+    if (error.message === 'Private engine credential required') return 'credential-required';
+    if (error.message === 'Invalid engine session') return 'invalid-session';
+  }
+  return phase === 'dial' ? 'dial-failed' : 'handshake-failed';
+}
+
 export function createEngineIdentity(options: LocalEngineClientOptions): EngineIdentity {
   const clientKind = options.clientKind ?? detectDefaultClientKind();
   return {
@@ -115,6 +128,11 @@ export class EngineConnection {
 
   isConnected(): boolean {
     return this.state.status === 'connected' && this.channel.open;
+  }
+
+  private log(phase: 'probing' | 'handshaking' | 'connected' | 'disconnected', reason: string) {
+    const mode = this.paired ? 'paired' : this.identity.clientKind === 'electron' ? 'desktop-embedded' : 'standalone';
+    offlineLogger.info('ENGINE', 'Engine connection', { mode, phase, reason });
   }
 
   isConnecting(): boolean {
@@ -210,6 +228,7 @@ export class EngineConnection {
     }
 
     this.probingActive = true;
+    this.log('probing', mode);
     const probe = this.probePorts(portsToProbe, generation).finally(() => {
       if (this.activeProbePromise !== probe) return;
       this.probingActive = false;
@@ -236,6 +255,7 @@ export class EngineConnection {
       } catch (error) {
         if (generation !== this.probeGeneration) return null;
         if (error instanceof Error && error.message === 'ENGINE_UPGRADE_REQUIRED') {
+          if (this.state.status !== 'disconnected') this.log('disconnected', 'upgrade-required');
           this.state.reportStatus('disconnected', error.message);
           return null;
         }
@@ -251,6 +271,7 @@ export class EngineConnection {
       portsToProbe.length === 1
         ? `${this.host}:${portsToProbe[0]}`
         : `${this.host}:${portsToProbe[0]}..${portsToProbe[portsToProbe.length - 1]}`;
+    this.log('disconnected', 'unavailable');
     this.state.probeFailed(rangeDesc);
     return null;
   }
@@ -289,7 +310,7 @@ export class EngineConnection {
 
   private async openConnection(port: number, timeoutMs: number): Promise<EngineWelcomePayload> {
     if (this.channel.attached || this.state.status === 'connected') {
-      this.closeConnection();
+      this.closeConnection('switch');
     }
     const myEpoch = ++this.connectEpoch;
     const dial = this.pendingDial = new AbortController();
@@ -300,10 +321,12 @@ export class EngineConnection {
         ? (WebSocket as unknown as EngineWebSocketConstructor)
         : undefined);
     if (!WsCtor) {
+      if (!this.probingActive) this.log('disconnected', 'socket-unavailable');
       throw new Error('WebSocket API unavailable');
     }
 
     const url = `ws://${this.host}:${port}${this.wsPath}`;
+    if (!this.probingActive) this.log('handshaking', 'requested');
     this.state.reportStatus('handshaking', null);
 
     let socket: EngineWebSocketLike;
@@ -319,6 +342,7 @@ export class EngineConnection {
       socket = await dialEngineSocket(WsCtor, url, token, timeoutMs, dial.signal);
     } catch (err) {
       if (myEpoch === this.connectEpoch && !this.channel.attached) {
+        if (!this.probingActive) this.log('disconnected', failureReason(err, 'dial'));
         this.state.reportStatus(this.probingActive ? 'probing' : 'disconnected', err instanceof Error ? err.message : String(err));
       }
       throw err;
@@ -333,10 +357,14 @@ export class EngineConnection {
       throw new Error(`Connection to ${url} aborted`);
     }
 
+    let socketFailed = false;
     this.channel.attach(
       socket,
-      () => this.state.reportError(`Local engine socket error on port ${port}`),
-      () => this.closeConnection(),
+      () => {
+        socketFailed = true;
+        this.state.reportError(`Local engine socket error on port ${port}`);
+      },
+      () => this.closeConnection(socketFailed ? 'socket-error' : 'remote-close'),
     );
 
     const helloPayload: EngineHelloPayload = {
@@ -370,13 +398,14 @@ export class EngineConnection {
         welcome.render = render;
       }
       this.lastWelcome = welcome;
+      this.log('connected', 'welcome');
       if (this.state.status !== 'connected') {
         this.state.applyWelcome(welcome, port);
       }
       return welcome;
     } catch (err) {
       if (myEpoch === this.connectEpoch) {
-        this.closeConnection();
+        this.closeConnection(failureReason(err, 'handshake'));
         this.state.reportError(err instanceof Error ? err.message : String(err));
       }
       throw err;
@@ -396,10 +425,11 @@ export class EngineConnection {
     this.activeConnectPort = null;
     this.pendingDial?.abort();
     this.pendingDial = null;
-    this.closeConnection();
+    this.closeConnection(this.isConnected() ? 'requested' : 'cancelled');
   }
 
-  private closeConnection(): void {
+  private closeConnection(reason: string): void {
+    if (this.channel.attached || this.state.status !== 'disconnected') this.log('disconnected', reason);
     this.http = null;
     if (this.paired) {
       this.paired = false;

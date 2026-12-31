@@ -5,6 +5,8 @@ export interface SampledLinkInfo {
   rttMs: number;
   local: string;
   remote: string;
+  localCandidateType: string;
+  remoteCandidateType: string;
 }
 
 interface CandidateStats {
@@ -22,9 +24,13 @@ function ipFamily(addr?: string): 'v6' | 'v4' | '?' {
 
 export function describeCandidate(cand?: CandidateStats): string {
   if (!cand) return 'unknown';
-  const type = cand.candidateType || 'unknown';
-  const proto = cand.protocol || '?';
+  const type = candidateType(cand.candidateType);
+  const proto = cand.protocol === 'udp' || cand.protocol === 'tcp' ? cand.protocol : '?';
   return `${type}/${proto}/${ipFamily(cand.address || cand.ip)}`;
+}
+
+function candidateType(value?: string): string {
+  return value === 'host' || value === 'srflx' || value === 'prflx' || value === 'relay' ? value : 'unknown';
 }
 
 /** Privacy-safe summary of gathered or received ICE candidates (counts by type and IP family, no raw IPs). */
@@ -38,7 +44,7 @@ export function summarizeCandidates(cands: readonly RTCIceCandidateInit[]): stri
     const parts = line.trim().split(/\s+/);
     const addr = parts[4] ?? '';
     const tIdx = parts.indexOf('typ');
-    const typ = tIdx >= 0 && parts[tIdx + 1] ? parts[tIdx + 1] : 'other';
+    const typ = candidateType(tIdx >= 0 ? parts[tIdx + 1] : undefined);
     types[typ] = (types[typ] ?? 0) + 1;
     if (addr.endsWith('.local')) mdns++;
     else if (addr.includes(':')) v6++;
@@ -46,6 +52,16 @@ export function summarizeCandidates(cands: readonly RTCIceCandidateInit[]): stri
   }
   const summary = Object.entries(types).map(([k, v]) => `${k}:${v}`).join(',');
   return summary ? `${summary}(v4:${v4},v6:${v6}${mdns ? `,mdns:${mdns}` : ''})` : 'none';
+}
+
+export function connectionSummary(peer: {
+  epoch: number; startedAt: number;
+  gathered: readonly RTCIceCandidateInit[]; remoteCands: readonly RTCIceCandidateInit[];
+}) {
+  return {
+    epoch: peer.epoch, ms: Math.round(performance.now() - peer.startedAt),
+    localCands: summarizeCandidates(peer.gathered), remoteCands: summarizeCandidates(peer.remoteCands),
+  };
 }
 
 export async function samplePeerLink(pc: RTCPeerConnection): Promise<SampledLinkInfo | null> {
@@ -57,12 +73,13 @@ export async function samplePeerLink(pc: RTCPeerConnection): Promise<SampledLink
     if (!pair) return;
     const localCand = stats.get(pair.localCandidateId) as CandidateStats | undefined;
     const remoteCand = stats.get(pair.remoteCandidateId) as CandidateStats | undefined;
-    const localType = localCand?.candidateType;
-    const remoteType = remoteCand?.candidateType;
+    const localType = candidateType(localCand?.candidateType);
+    const remoteType = candidateType(remoteCand?.candidateType);
     const path: PeerLink['path'] = localType === 'relay' || remoteType === 'relay' ? 'relay'
       : localType === 'host' && remoteType === 'host' ? 'lan' : 'direct';
     const rttMs = typeof pair.currentRoundTripTime === 'number' ? pair.currentRoundTripTime * 1000 : -1;
-    info = { path, rttMs, local: describeCandidate(localCand), remote: describeCandidate(remoteCand) };
+    info = { path, rttMs, local: describeCandidate(localCand), remote: describeCandidate(remoteCand),
+      localCandidateType: localType, remoteCandidateType: remoteType };
   });
   return info;
 }

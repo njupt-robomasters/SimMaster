@@ -200,7 +200,6 @@ function normalizeDecodedLobbyRules(rules: LobbyRulesStateMsg): void {
   if (rules.allowOverheadHealthBars === undefined) rules.allowOverheadHealthBars = false;
   if (rules.showEnemyInfo === undefined) rules.showEnemyInfo = false;
   if (rules.allowReturnToSpawn === undefined) rules.allowReturnToSpawn = false;
-  if (rules.followHostRobotParams === undefined) rules.followHostRobotParams = false;
 }
 
 function normalizeDecodedRoomMeta(meta: RoomMetaMsg): void {

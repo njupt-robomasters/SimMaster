@@ -30,9 +30,7 @@ export class SessionDrive {
   readonly mcu: SessionControlProviders['mcu'];
   readonly remote: SessionControlProviders['remote'];
   private source: ControlSource = 'direct';
-  private personal: RobotParameters;
-  private overrides: Partial<RobotParameters> | null = null;
-  private effective: RobotParameters;
+  private effective = DEFAULT_ROBOT_PARAMETERS;
 
   constructor(
     options: WebLocalSessionOptions,
@@ -43,13 +41,7 @@ export class SessionDrive {
     this.direct = options.controlProviders?.direct ?? new DirectControlProvider();
     this.mcu = options.controlProviders?.mcu ?? new McuHilControlProvider();
     this.remote = options.controlProviders?.remote ?? new RemotePeerControlProvider();
-    this.personal = {
-      ...DEFAULT_ROBOT_PARAMETERS,
-      ...selectedLauncherPatch(options.robotParameters ?? {}, roster.launcher()),
-    };
-    this.personal.autoAimFovDeg = normalizeAutoAimFovDeg(this.personal.autoAimFovDeg);
-    this.effective = this.personal;
-    this.physics.setRobotParameters(this.effective);
+    this.edit(options.robotParameters ?? {});
   }
 
   get controlSource() { return this.source; }
@@ -69,17 +61,7 @@ export class SessionDrive {
   }
 
   edit(patch: Partial<RobotParameters>): void {
-    this.personal = { ...this.personal, ...selectedLauncherPatch(patch, this.roster.launcher()) };
-    this.applyParameters();
-  }
-
-  replaceRoomOverrides(overrides: Partial<RobotParameters> | null): void {
-    this.overrides = overrides;
-    this.applyParameters();
-  }
-
-  private applyParameters(): void {
-    this.effective = { ...this.personal, ...this.overrides };
+    this.effective = { ...this.effective, ...selectedLauncherPatch(patch, this.roster.launcher()) };
     this.effective.autoAimFovDeg = normalizeAutoAimFovDeg(this.effective.autoAimFovDeg);
     this.physics.setRobotParameters(this.effective);
   }

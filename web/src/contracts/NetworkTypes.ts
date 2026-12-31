@@ -3,6 +3,18 @@ import type { ArenaId } from './ISimulationSession';
 export type PeerConnectionPath = 'local-host' | 'lan' | 'direct' | 'relay' | 'steam-sdr' | 'connecting';
 export type DataChannelIndex = 0 | 1 | 2 | 3;
 
+export const ROOM_NAME_MAX_LENGTH = 48;
+
+/** A room title is a single line. Count Unicode characters without splitting surrogate pairs. */
+export function normalizeRoomName(roomName: string): string {
+  const line = roomName.replace(/[\p{Cc}\p{Cs}\p{Zl}\p{Zp}]+/gu, ' ').trim();
+  return Array.from(line).slice(0, ROOM_NAME_MAX_LENGTH).join('').trimEnd();
+}
+
+export function resolveRoomName(roomName: string, displayName: string): string {
+  return normalizeRoomName(roomName) || `${displayName}的房间`;
+}
+
 /** Version and room code come exclusively from the topic. */
 export interface RoomDirectoryEntry {
   protocolVersion: string;
@@ -61,7 +73,6 @@ export interface LobbyRules {
   minimapVisibility: MinimapVisibilityMode;
   allowOverheadHealthBars: boolean;
   showEnemyInfo: boolean;
-  followHostRobotParams: boolean;
 }
 
 export function getDefaultLobbyRulesForMode(arenaId: ArenaId, isMultiplayer: boolean): LobbyRules {
@@ -80,7 +91,6 @@ export function getDefaultLobbyRulesForMode(arenaId: ArenaId, isMultiplayer: boo
     minimapVisibility,
     allowOverheadHealthBars: solo,
     showEnemyInfo: solo,
-    followHostRobotParams: false,
   };
 }
 

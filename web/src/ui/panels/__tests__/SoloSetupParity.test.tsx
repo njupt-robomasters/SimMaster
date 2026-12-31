@@ -178,7 +178,7 @@ describe('SoloSetupPanel (开始比赛) Native Parity & Clean Aesthetics', () =>
       )!;
       await click(mapOff);
       expect(useAppStore.getState().lobbyRules.minimapVisibility).toBe(0);
-      expect(useAppStore.getState().lobbyRules.followHostRobotParams).toBe(true);
+      expect(useAppStore.getState().lobbyRules.allowManualSentryControl).toBe(false);
 
       // Switching arena in Solo mode resets EVERY rule to Solo 3V3 defaults (minimap = 2)
       const clickArena = (label: string) => {
@@ -263,7 +263,7 @@ describe('Full-Corner Toggle Switches & Segmented Controls (Zero Chamfer Clips)'
     const container = await mount(<SoloSetupPanel />);
 
     const switches = Array.from(container.querySelectorAll('button[role="switch"]'));
-    expect(switches.length).toBeGreaterThanOrEqual(7);
+    expect(switches).toHaveLength(6);
     for (const sw of switches) {
       expect(collectClipPaths(sw)).toEqual([]);
     }

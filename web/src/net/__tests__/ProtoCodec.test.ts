@@ -89,14 +89,6 @@ describe('ProtoCodec (simmaster.NetEnvelope wire codec)', () => {
     expect(decodeEnvelope(bytes).matchTick?.robots?.[0]).toMatchObject(robot);
   });
 
-  it('shares the 42 mm calibration across clients independently of 17 mm values', () => {
-    const payload = { updateConfig: { robotParameters: { heavyMuzzleSpeedMps: 16.5001, heavySpeedRangeMps: 0.2 } } };
-    const bytes = Uint8Array.from('BA02165A14A901C7BAB88D06803040B1019A9999999999C93F'.match(/../g)!, pair => parseInt(pair, 16));
-    expect(Array.from(encodeEnvelope(payload))).toEqual(Array.from(bytes));
-    const decoded = decodeEnvelope(bytes);
-    expect(decoded).toMatchObject(payload);
-    expect(decoded.updateConfig?.robotParameters?.projectileMuzzleSpeedMps).toBeUndefined();
-  });
 
   it('preserves the ammunition type in a Ch1 floor contact without a Ch2 shot', () => {
     const payload = { restingShots: { contacts: [{ shooterId: 103, shotId: 1, ammoType: AmmoType.AMMO_42MM }] } };

@@ -1,6 +1,5 @@
 import type { DataChannelIndex } from '@/contracts';
 import { offlineLogger } from '@/logging';
-import type { RobotParameters } from '@/sim/types';
 import type { WebLocalSession, WebMatchSnapshot } from '@/sim/WebLocalSession';
 import { startRoomFrameFallback } from './sync/roomFrameFallback';
 import type { DecodedNetEnvelope } from './ProtoCodec';
@@ -20,7 +19,6 @@ export interface MultiplayerSessionBridgeOptions {
   enableFallbackTimer?: boolean;
   nowFn?: () => number;
   onMatchSnapshotUpdated?: (snap: WebMatchSnapshot) => void;
-  onRoomRobotParametersUpdated?: (params: Partial<RobotParameters> | null) => void;
 }
 
 /**
@@ -73,7 +71,7 @@ export class MultiplayerSessionBridge {
     this.combat = new RoomCombatSync(multiplayer, session, this.publisher, this.nowFn, () => this.activeIsHost);
     this.actions = new RoomGameActions(multiplayer, session, this.publisher);
     this.match = new RoomMatchSync(
-      multiplayer, session, this.robots, this.combat, this.publisher, this.nowFn, options.onRoomRobotParametersUpdated,
+      multiplayer, session, this.robots, this.combat, this.publisher, this.nowFn,
     );
   }
 

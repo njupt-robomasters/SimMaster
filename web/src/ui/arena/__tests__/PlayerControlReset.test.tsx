@@ -124,19 +124,13 @@ it('releases keyboard capture before restoring defaults', async () => {
   expect(useAppStore.getState().keyBindings.moveForward).toBe('KeyW');
 });
 
-it('blocks MCU energy reset for a client following the host and restores it for independent control', async () => {
-  useAppStore.getState().patchLobbyRules({ followHostRobotParams: true });
-  useAppStore.setState({ roomRobotParameters: { wheelFriction: 0.5 } });
+it('resets local MCU energy settings with a remote host', async () => {
+  useAppStore.setState({ hostUid: 'other-player' });
   const electrical = vi.spyOn(simMasterRuntime.engineBridge, 'setMcuElectricalConfig').mockImplementation(() => {});
   await render(<QuickSimPopover onClose={vi.fn()} controlSourceOverride="mcu" />);
   const energy = host.querySelector<HTMLFieldSetElement>('fieldset[data-sim-card="mcu-energy"]')!;
   const button = energy.querySelector('button')!;
-  expect(energy.disabled).toBe(true);
-  expect(energy.querySelector(':enabled')).toBeNull();
   expect(host.querySelector('[data-hint-chip="firmware"]')).toBeNull();
-  act(() => button.click());
-  expect(electrical).not.toHaveBeenCalled();
-  act(() => { useAppStore.setState({ roomRobotParameters: null }); });
   expect(energy.disabled).toBe(false);
   act(() => button.click());
   expect(electrical).toHaveBeenCalledWith(expect.objectContaining({

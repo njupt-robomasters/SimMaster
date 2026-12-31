@@ -58,6 +58,15 @@ export function observeRoomStore(
     }
     const selfMember = inActiveRoom ? localMember(multiplayer, mpSnap) : undefined;
     const { hostUid, ownerUid } = mpSnap;
+    // Authority changes immediately. Diff membership only after the successor confirms its roster.
+    if (inActiveRoom && (mpSnap.connectionNotice?.reason === 'handover' ||
+        (mpSnap.status === 'connected' && mpSnap.epoch > 0 && mpSnap.metaRevision === 0))) {
+      const roomMembers = mpSnap.members.length ? mpSnap.members : s.roomMembers;
+      if (s.hostUid !== hostUid || s.ownerUid !== ownerUid || s.roomMembers !== roomMembers) {
+        useAppStore.setState({ hostUid, ownerUid, roomMembers });
+      }
+      return;
+    }
     if (previousHost && hostUid && previousHost !== hostUid && inActiveRoom) {
       const host = mpSnap.members.find(m => m.uid === hostUid);
       const name = hostUid === selfMember?.uid ? '你' : host?.displayName;

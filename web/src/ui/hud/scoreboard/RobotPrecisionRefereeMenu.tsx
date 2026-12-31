@@ -331,7 +331,7 @@ export function RobotPrecisionRefereeMenu({
               }}
               className="col-span-2 rounded-[3px] border border-[#38BDF8]/65 bg-[#10263B] py-1 text-[10.4px] font-semibold text-[#7CE6FC] hover:brightness-110 cursor-pointer"
             >
-              移交房主
+              {member.transferHostLabel}
             </button>
           )}
         </div>

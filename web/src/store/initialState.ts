@@ -180,7 +180,6 @@ export function createInitialDataState(hydrateFromStorage = false): AppStoreData
     rooms: [],
     currentRoom: null,
     roomMembers: [],
-    roomRobotParameters: null,
     hostUid: null,
     ownerUid: null,
     roomConnectionNotice: null,

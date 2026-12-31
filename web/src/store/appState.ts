@@ -1,5 +1,4 @@
 import type { RoomConnectionNotice } from '@/contracts/RoomRecovery';
-import type { RobotParameters } from '@/sim/types';
 import type {
   ArenaId,
   AssetCacheSummary,
@@ -128,7 +127,6 @@ export interface AppStoreData {
   rooms: RoomDirectoryEntry[];
   currentRoom: RoomDirectoryEntry | null;
   roomMembers: RoomMemberView[];
-  roomRobotParameters: Partial<RobotParameters> | null;
   hostUid: string | null;
   ownerUid: string | null;
   roomConnectionNotice: RoomConnectionNotice | null;

@@ -84,29 +84,6 @@ export interface LobbyRulesStateMsg {
   allowOverheadHealthBars?: boolean;
   showEnemyInfo?: boolean;
   allowReturnToSpawn?: boolean;
-  followHostRobotParams?: boolean;
-}
-
-export interface RobotParametersStateMsg {
-  directControlMoveSpeedMps?: number;
-  directControlSpinRateRadS?: number;
-  jumpHeightM?: number;
-  wheelFriction?: number;
-  superCapEnabled?: boolean;
-  chassisUnlimitedPower?: boolean;
-  projectileMuzzleSpeedMps?: number;
-  directControlFireRateHz?: number;
-  projectileSpeedRangeMps?: number;
-  heavyMuzzleSpeedMps?: number;
-  heavySpeedRangeMps?: number;
-  dispersionDistanceM?: number;
-  directControlHeatProtectionEnabled?: boolean;
-  autoAimMode?: number;
-  autoAimFovDeg?: number;
-  supplyVoltage?: number;
-  batteryResistanceMilliOhm?: number;
-  directControlMoveAccelMps2?: number;
-  directControlSpinAccelRadS2?: number;
 }
 
 export interface RoomMetaMsg {
@@ -120,7 +97,6 @@ export interface RoomMetaMsg {
   roomCode?: string;
   broadcastInLobby?: boolean;
   bgmEpochUnixMs?: number;
-  robotParameters?: RobotParametersStateMsg;
   hostUid?: string;
   ownerUid?: string;
   epoch?: number;
@@ -157,7 +133,6 @@ export interface UpdateConfigMsg {
   broadcastInLobby?: boolean;
   venueId?: string;
   startingFormations?: MatchStartingFormations;
-  robotParameters?: RobotParametersStateMsg;
 }
 
 export interface MembershipEndedMsg {

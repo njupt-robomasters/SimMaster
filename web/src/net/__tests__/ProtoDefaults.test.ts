@@ -232,11 +232,11 @@ describe('Proto3 defaults and wire field numbers', () => {
     expect(fields('LobbyRulesState')).toEqual({
       allowExtraCameras: 1, allowManualSentryControl: 2, allowDirectControl: 3, allowRobotUpright: 4,
       allowDebugMode: 5, minimapVisibility: 6, allowOverheadHealthBars: 7, showEnemyInfo: 8,
-      allowReturnToSpawn: 11, followHostRobotParams: 21,
+      allowReturnToSpawn: 11,
     } satisfies Record<keyof LobbyRulesStateMsg, number>);
     expect(fields('UpdateConfig')).toEqual({
       mapId: 1, rules: 2, pwdHash: 5, acceptsNewConnections: 7, broadcastInLobby: 8,
-      robotParameters: 11, changeMap: 12, venueId: 13, startingFormations: 14,
+      changeMap: 12, venueId: 13, startingFormations: 14,
     } satisfies Record<keyof UpdateConfigMsg, number>);
     expect(fields('RoomMeta').roomName).toBe(2);
     expect(fields('MatchTick').memberRttMs).toBe(49);

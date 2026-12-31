@@ -116,7 +116,7 @@ describe('WT-23: Audio Defaults & Slider Order (Aligned 1:1 with P-key & Officia
   });
 });
 
-describe('WT-23: Offline vs Online Fairness Defaults, 控制规则 Title & Exact 5-Row Order', () => {
+describe('WT-23: Offline vs Online Fairness Defaults, 控制规则 Title & Rule Order', () => {
   const allArenas: ArenaId[] = ['rmuc2027_7v7', 'rmul2027_3v3', 'rmul2027_1v1', 'lab_flat'];
 
   it('enforces exact Offline (Solo) vs Online (Multiplayer) defaults across 7V7 / 3V3 / 1V1 / flat', () => {
@@ -127,7 +127,6 @@ describe('WT-23: Offline vs Online Fairness Defaults, 控制规则 Title & Exact
       expect(solo).toEqual({
         allowDirectControl: true,
         allowManualSentryControl: true,
-        followHostRobotParams: false,
         allowRobotUpright: true,
         minimapVisibility: 2,
         allowOverheadHealthBars: true,
@@ -140,7 +139,6 @@ describe('WT-23: Offline vs Online Fairness Defaults, 控制规则 Title & Exact
       expect(mp).toEqual({
         allowDirectControl: true,
         allowManualSentryControl: true,
-        followHostRobotParams: false,
         allowRobotUpright: false,
         minimapVisibility: arenaId === 'rmuc2027_7v7' ? 1 : 0,
         allowOverheadHealthBars: false,
@@ -157,7 +155,7 @@ describe('WT-23: Offline vs Online Fairness Defaults, 控制规则 Title & Exact
     // Initial Solo 7V7
     expect(useAppStore.getState().lobbyRules).toEqual(getDefaultLobbyRulesForMode('rmuc2027_7v7', false));
 
-    // Switch to 开放联机 (7V7) -> minimapVisibility = 1, followHost = false, manualSentry = true, upright = false
+    // Switch to 开放联机 (7V7) -> minimapVisibility = 1, manualSentry = true, upright = false
     const openMatchTab = Array.from(container.querySelectorAll('button[role="tab"]')).find(
       (b) => b.textContent?.trim() === '开放联机',
     ) ?? null;
@@ -182,14 +180,13 @@ describe('WT-23: Offline vs Online Fairness Defaults, 控制规则 Title & Exact
     expect(useAppStore.getState().lobbyRules).toEqual(getDefaultLobbyRulesForMode('lab_flat', true));
     expect(useAppStore.getState().lobbyRules.minimapVisibility).toBe(0);
 
-    // Switch back to 关闭联机 -> Solo defaults restored (minimapVisibility = 2, followHost = false)
+    // Switch back to 关闭联机 -> Solo defaults restored (minimapVisibility = 2)
     const soloTab = Array.from(container.querySelectorAll('button[role="tab"]')).find(
       (b) => b.textContent?.trim() === '关闭联机',
     ) ?? null;
     await click(soloTab);
     expect(useAppStore.getState().lobbyRules).toEqual(getDefaultLobbyRulesForMode('lab_flat', false));
     expect(useAppStore.getState().lobbyRules.minimapVisibility).toBe(2);
-    expect(useAppStore.getState().lobbyRules.followHostRobotParams).toBe(false);
   });
 
   it('renders identical control and visibility rule order in BOTH SoloSetupPanel and RoomFairnessSection', async () => {
@@ -197,7 +194,6 @@ describe('WT-23: Offline vs Online Fairness Defaults, 控制规则 Title & Exact
       '允许游戏直控',
       '哨兵手动控制',
       '允许一键扶正',
-      '机器人参数跟随房主和管理员',
       '允许额外视角',
       '显示敌方信息',
       '头顶血条',
@@ -325,7 +321,6 @@ describe('WT-23: Zero 「开房」 Copy, Pinned Top-Left Room Code, Non-Yellow H
     expect(useAppStore.getState().currentRoom).toBeNull();
     expect(useAppStore.getState().lobbyRules).toEqual(getDefaultLobbyRulesForMode('rmuc2027_7v7', false));
     expect(useAppStore.getState().lobbyRules.minimapVisibility).toBe(2);
-    expect(useAppStore.getState().lobbyRules.followHostRobotParams).toBe(false);
   });
 
 });

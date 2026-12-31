@@ -4,7 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { click, createUiTestRoot, setRangeValue } from '@/ui/__tests__/uiTestRoot';
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
 import { McuHilClient } from '@/app/runtime/McuHilClient';
+import { buildRobotCommands } from '@/app/runtime/commands/RobotCommands';
 import { clearUserPreferences, readUserPreferences } from '@/app/UserPreferencesStore';
+import { WebLocalSession } from '@/sim/WebLocalSession';
 import { useAppStore } from '@/store';
 import { DEFAULT_SENSORS_STATUS } from '@/store/catalog';
 import { ToastStack } from '@/ui/common/ToastStack';
@@ -14,7 +16,9 @@ import { PlayerSettingsPanelView } from '../PlayerSettingsPanelView';
 import { QuickSimPopover } from '../QuickSimPopover';
 import { RenderProgressOverlay } from '../RenderProgressOverlay';
 import { AlgorithmPeripheralsSection } from '../AlgorithmPeripheralsSection';
+import { APP_VERSION } from '@/net/ProtoCodec';
 import { clearMarkers } from '@/ui/panels/oscilloscope/markerSelectionStore';
+import { updateDirectParams } from '@/ui/viewport/arenaCommands';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -73,7 +77,7 @@ describe('Native Parity UI & Controls Suite', () => {
     }
   });
 
-  it('shows the followed 42 mm settings and restores local values without saving a room override', async () => {
+  it('keeps 42 mm settings local and editable for guests across direct and MCU control', async () => {
     clearUserPreferences();
     useAppStore.setState({ selectedRobotId: 1, selectedTeam: 'red', controlSource: 'direct' });
     const patch = vi.fn();
@@ -81,24 +85,24 @@ describe('Native Parity UI & Controls Suite', () => {
     const input = (label: string) => container.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
     try {
       setRangeValue(input('弹丸初速'), '15.7');
-      act(() => {
-        useAppStore.getState().patchLobbyRules({ followHostRobotParams: true });
-        useAppStore.setState({ roomRobotParameters: { heavyMuzzleSpeedMps: 16.3, heavySpeedRangeMps: 0.4 } });
-      });
-      expect(input('弹丸初速').value).toBe('16.3');
-      expect(input('弹速极差 数值').value).toBe('0.4');
-      expect(input('弹丸初速').matches(':disabled')).toBe(true);
+      act(() => useAppStore.setState({
+        currentRoom: {
+          protocolVersion: APP_VERSION, roomCode: '123456', roomName: '训练', format: '7V7', memberCount: 2, hasPassword: false,
+        },
+        hostUid: 'other-player',
+      }));
+      expect(input('弹丸初速').value).toBe('15.7');
+      expect(input('弹丸初速').matches(':disabled')).toBe(false);
       act(() => useAppStore.setState({ controlSource: 'mcu' }));
-      expect(input('弹速极差').value).toBe('0.4');
+      expect(input('弹速极差').matches(':disabled')).toBe(false);
+      setRangeValue(input('弹速极差'), '0.4');
       expect(input('弹速极差 数值').value).toBe('0.4');
       expect(input('弹速极差 数值').parentElement?.textContent).toBe('m/s');
-      expect(input('弹速极差').matches(':disabled')).toBe(true);
-      act(() => useAppStore.setState({ roomRobotParameters: null, controlSource: 'direct' }));
-      expect(input('弹丸初速').matches(':disabled')).toBe(false);
+      act(() => useAppStore.setState({ currentRoom: null, hostUid: null, controlSource: 'direct' }));
       expect(input('弹丸初速').value).toBe('15.7');
-      expect(input('弹速极差').value).toBe('0.2');
-      expect(readUserPreferences().directControlParams?.heavyMuzzleSpeedMps).toBe(15.7);
-      expect(patch).toHaveBeenCalledTimes(1);
+      expect(input('弹速极差').value).toBe('0.4');
+      expect(readUserPreferences().directControlParams).toMatchObject({ heavyMuzzleSpeedMps: 15.7, heavySpeedRangeMps: 0.4 });
+      expect(patch).toHaveBeenLastCalledWith({ heavySpeedRangeMps: 0.4 });
     } finally {
       clearUserPreferences();
     }
@@ -121,12 +125,22 @@ describe('Native Parity UI & Controls Suite', () => {
     expect(action).toHaveBeenCalledTimes(1);
   });
 
-  it('limits MCU controls to dispersion and applies the full 42 mm spread width', async () => {
+  it.each(['standalone', 'command', 'arena'])('applies 42 mm MCU spread once per %s panel edit', async (mode) => {
     clearUserPreferences();
-    const patch = vi.spyOn(simMasterRuntime.engineBridge, 'setMcuElectricalConfig').mockImplementation(() => {});
+    const { engineBridge } = simMasterRuntime;
+    const session = mode === 'standalone' ? null : new WebLocalSession({ enableWasmWorker: false, initialRobotId: 101 });
+    const patch = vi.spyOn(engineBridge, 'setMcuElectricalConfig').mockImplementation(() => {});
+    const simulation = session && vi.spyOn(session, 'setRobotParameters');
     useAppStore.setState({ selectedRobotId: 101, selectedTeam: 'blue' });
+    if (session) {
+      onTestFinished(() => session.dispose());
+      useAppStore.getState().registerCommands(buildRobotCommands({
+        session, engineBridge, registerCustomPackage: vi.fn(),
+      }));
+    }
     const container = await mount(
       <QuickSimPopover onClose={vi.fn()} controlSourceOverride="mcu"
+        onDirectParamsChange={mode === 'arena' ? updateDirectParams : undefined}
         capabilitiesOverride={{ localEngineConnected: true, availableMcuBackends: ['qemu'] }} />,
     );
     try {
@@ -134,9 +148,20 @@ describe('Native Parity UI & Controls Suite', () => {
       const width = container.querySelector<HTMLInputElement>('input[aria-label="弹速极差"]')!;
       expect(width.value).toBe('0.2');
       setRangeValue(width, '0.4');
-      expect(patch).toHaveBeenCalledWith({ muzzleSpeedRangeMps: 0.4 });
+      expect(patch).toHaveBeenCalledExactlyOnceWith({ muzzleSpeedRangeMps: 0.4 });
+      if (session) {
+        expect(simulation).toHaveBeenCalledExactlyOnceWith({ heavySpeedRangeMps: 0.4 });
+        expect(session.getRobotParameters().projectileSpeedRangeMps).toBe(0.4);
+        expect(session.getRobotParameters(3).projectileSpeedRangeMps).toBe(1);
+      }
       await click(container.querySelector('[data-sim-card="mcu-spread"] button'));
+      expect(patch).toHaveBeenCalledTimes(2);
       expect(patch).toHaveBeenLastCalledWith({ muzzleSpeedRangeMps: 0.2, ballisticDispersionDistM: 10 });
+      if (session) {
+        expect(simulation).toHaveBeenCalledTimes(2);
+        expect(simulation).toHaveBeenLastCalledWith({ heavySpeedRangeMps: 0.2, dispersionDistanceM: 10 });
+        expect(session.getRobotParameters().projectileSpeedRangeMps).toBe(0.2);
+      }
     } finally {
       clearUserPreferences();
     }
