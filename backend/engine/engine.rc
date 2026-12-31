@@ -2,8 +2,8 @@
 #include <windows.h>
 1 ICON "../../desktop/resources/icon.ico"
 1 VERSIONINFO
-FILEVERSION 1,0,0,0
-PRODUCTVERSION 1,0,0,0
+FILEVERSION ENGINE_VERSION_NUMERIC
+PRODUCTVERSION ENGINE_VERSION_NUMERIC
 FILEOS VOS_NT_WINDOWS32
 FILETYPE VFT_APP
 BEGIN
@@ -15,6 +15,7 @@ BEGIN
             VALUE "FileDescription", "SimMaster Engine\0"
             VALUE "OriginalFilename", "SimMaster.Engine.exe\0"
             VALUE "ProductName", "SimMaster\0"
+            VALUE "FileVersion", ENGINE_VERSION "\0"
             VALUE "ProductVersion", ENGINE_VERSION "\0"
         END
     END

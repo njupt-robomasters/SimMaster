@@ -21,6 +21,7 @@ jobs:
     uses: ./.github/workflows/_build-web.yml
     with:
       upload_artifact: true
+      packages: true
       vite_enable_cf_turn: ${{ vars.VITE_ENABLE_CF_TURN == 'true' && 'true' || 'false' }}
 
   native:
@@ -34,47 +35,12 @@ jobs:
       packages: true
       clean: true
 
-  package-web:
-    name: Package Web ZIP
-    timeout-minutes: 15
-    needs: web
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-
-      - name: Download web build artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: web-build
-          path: build
-
-      - name: Package static web ZIP (with _headers & <= 25 MiB/file gate)
-        timeout-minutes: 4
-        run: node scripts/package-desktop.mjs --require-built --web-only --version "$GITHUB_REF_NAME"
-
-      - name: Upload web release archive
-        uses: actions/upload-artifact@v4
-        with:
-          name: release-web
-          path: release/dist/SimMaster-*-web.zip
-          if-no-files-found: error
-          retention-days: 1
-
   publish-release:
     name: Publish GitHub Release
     timeout-minutes: 15
     if: startsWith(github.ref, 'refs/tags/v')
     needs:
-      - package-web
+      - web
       - native
     runs-on: ubuntu-latest
     permissions:
@@ -89,13 +55,19 @@ jobs:
       - name: Download packaged release archives
         uses: actions/download-artifact@v4
         with:
-          pattern: release-*
-          path: release/dist
-          merge-multiple: true
+          pattern: SimMaster-*
+          path: build/archives
 
       - name: Verify the Web ZIP and each desktop, standalone Engine and QEMU source ZIP
         timeout-minutes: 2
         run: |
+          set -euo pipefail
+          mkdir -p release/dist
+          for artifact in build/archives/SimMaster-*; do
+            # Each runner includes its own manifest. Verify before combining the ten ZIPs.
+            (cd "$artifact" && sha256sum --check --strict --ignore-missing SHA256SUMS.txt)
+            mv "$artifact/${artifact##*/}.zip" release/dist/
+          done
           python3 scripts/ci/verify-packages.py --release "$GITHUB_REF_NAME"
           cd release/dist
           sha256sum --check --strict SHA256SUMS.txt
@@ -167,7 +139,7 @@ jobs:
       - name: Download packaged web release archive
         uses: actions/download-artifact@v4
         with:
-          name: release-web
+          name: SimMaster-Web-${{ github.ref_name }}
           path: release/dist
 
       - name: Unzip and verify exact web release archive
@@ -175,12 +147,13 @@ jobs:
         timeout-minutes: 2
         run: |
           set -euo pipefail
-          zip_path="release/dist/SimMaster-${GITHUB_REF_NAME}-web.zip"
+          zip_path="release/dist/SimMaster-Web-${GITHUB_REF_NAME}.zip"
           if [ ! -f "$zip_path" ]; then
             echo "::error::Expected web release archive at ${zip_path}"
             ls -la release/dist || true
             exit 1
           fi
+          (cd release/dist && sha256sum --check --strict SHA256SUMS.txt)
           rm -rf build/pages-deploy
           mkdir -p build/pages-deploy
           python3 - "$zip_path" "build/pages-deploy" <<'PY'

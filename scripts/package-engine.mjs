@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { detectHostRid, parseArgs as engineArgs, MUJOCO_VERSION } from './build-engine.mjs';
 import { qemuSourcePlan } from './build-qemu.mjs';
-import { createZipArchive, pruneOldDistArchives, publishUnpackedArtifact,
+import { archiveStem, createZipArchive, pruneOldDistArchives, publishUnpackedArtifact,
   resolveReleaseVersionInfo, writeSha256Sums } from './release-archive.mjs';
 import { verifyEngineArchive } from './verify-engine-package.mjs';
 
@@ -71,7 +71,7 @@ export async function packageEngine(options) {
   const versionInfo = resolveReleaseVersionInfo(appVersion, { versionOverride });
   const { releaseVersion } = versionInfo;
   if (!/^[\w][\w.+-]*$/.test(releaseVersion)) throw new Error('Invalid Engine package version: ' + releaseVersion);
-  const name = 'SimMaster-Engine-' + releaseVersion + '-' + rid;
+  const name = archiveStem('Engine', releaseVersion, rid);
   const dist = path.join(releaseDir, 'dist');
   const destination = path.join(dist, name + '.zip');
   const { publishDir } = options;
@@ -89,6 +89,10 @@ export async function packageEngine(options) {
   const dir = path.join(batch, 'package');
   const temporary = path.join(dist, '.' + name + '.' + process.pid + '.tmp');
   try {
+    if (options.skipZip) {
+      await copyEngine(publishDir, dir);
+      return await publishUnpackedArtifact(dir, path.join(releaseDir, 'unpacked'), name, 'standalone Engine');
+    }
     await createZipArchive(publishDir, candidate, { posixExec: spec.isPosix });
     await verifyEngineArchive(candidate, options);
     await copyEngine(publishDir, dir);

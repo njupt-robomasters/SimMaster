@@ -33,4 +33,4 @@
 ## 交付与协作
 
 - **讨论与工单**：讨论期仅分析，待要求再出工单与提示词。任务以 GitHub Issue/PR Checkbox 为真源（会话暂存 `tmp/<task>/TODO.md`，禁散放 `tmp/` 根）；PR 打回原分支补交；架构变动更新 [架构图](docs/ARCHITECTURE-MAP.md)，长期反馈入本页。
-- **CI 与产物**：本地与云端共用 `scripts/ci-check.mjs`（如 `ci web`）；同仓 PR 改 Web 自动推 CF Pages 短哈希预览并原地刷评。产物入 `build/`，发布入 `release/dist/`（仅 ZIP+`SHA256SUMS.txt`）与 `release/unpacked/`（保历史，遇锁 `-2`）；`web` 默认 `:8080`（顺延至 8089）；非 Tag 名 `SimMaster-YYYYMMDD-HHmm-<sha>-*`，`v*` Tag 直用。
+- **CI 与产物**：本地与云端共用 `scripts/ci-check.mjs`（如 `ci web`）；同仓 PR 改 Web 自动推 CF Pages 短哈希预览并原地刷评。产物入 `build/`，发布入 `release/dist/`（仅 ZIP+`SHA256SUMS.txt`）与 `release/unpacked/`（保历史，遇锁 `-2`）；`web` 默认 `:8080`（顺延至 8089）；`SimMaster-{Desktop,Engine,QEMU-Source}-<ver>-<rid>.zip`、`SimMaster-Web-<ver>.zip`，版本用 `YYYYMMDD-HHmm-<sha>` 或 `v*` Tag。

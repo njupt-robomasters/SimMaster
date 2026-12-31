@@ -134,15 +134,12 @@ resolve_desktop_bin() {
 
     local rid d base cand best_dir="" best_base="" best_bin=""
     rid="$(detect_rid)"
-    local re="^SimMaster-.+-${rid}(-[0-9]+)?$"
-    local web_re="-web(-[0-9]+)?$"
+    local re="^SimMaster-Desktop-.+-${rid}(-[0-9]+)?$"
 
     for d in "$unpacked_root"/*; do
         [[ -d "$d" ]] || continue
         base="$(basename "$d")"
         [[ "$base" == .* ]] && continue
-        [[ "$base" == SimMaster-Engine-* ]] && continue
-        [[ "$base" =~ $web_re ]] && continue
         [[ "$base" =~ $re ]] || continue
 
         cand="$(find_desktop_bin_in_dir "$d" || true)"
@@ -174,12 +171,11 @@ resolve_or_extract_desktop_bin() {
 
     local rid f base best_zip="" best_base=""
     rid="$(detect_rid)"
-    local zip_re="^SimMaster-.+-${rid}\.zip$"
+    local zip_re="^SimMaster-Desktop-.+-${rid}\.zip$"
     for f in "$dist_root"/*; do
         [[ -f "$f" ]] || continue
         base="$(basename "$f")"
         [[ "$base" == .* ]] && continue
-        [[ "$base" == SimMaster-Engine-* ]] && continue
         [[ "$base" =~ $zip_re ]] || continue
         if [[ -z "$best_zip" || "$f" -nt "$best_zip" ]] || { [[ ! "$best_zip" -nt "$f" ]] && [[ "$(LC_ALL=C printf '%s\n%s\n' "$base" "$best_base" | sort | tail -n 1)" == "$base" ]]; }; then
             best_zip="$f"
@@ -201,7 +197,7 @@ resolve_unpacked_web_dir() {
     [[ -d "$unpacked_root" ]] || return 1
 
     local d base best_dir="" best_base=""
-    local web_re="^SimMaster-.+-web(-[0-9]+)?$"
+    local web_re="^SimMaster-Web-.+$"
     for d in "$unpacked_root"/*; do
         [[ -d "$d" ]] || continue
         base="$(basename "$d")"
@@ -233,7 +229,7 @@ resolve_or_extract_unpacked_web_dir() {
     [[ -d "$dist_root" ]] || return 1
 
     local f base best_zip="" best_base=""
-    local zip_re="^SimMaster-.+-web\.zip$"
+    local zip_re="^SimMaster-Web-.+\.zip$"
     for f in "$dist_root"/*; do
         [[ -f "$f" ]] || continue
         base="$(basename "$f")"
@@ -251,7 +247,7 @@ resolve_or_extract_unpacked_web_dir() {
 
 show_help() {
     cat <<EOF
-SimMaster 2027 - Linux / macOS Entrypoint
+SimMaster - Linux / macOS Entrypoint
 
 Usage:
   ./SimMaster.sh                               Open the interactive numbered menu
@@ -259,7 +255,7 @@ Usage:
 
 Commands:
   web [--dev | --port N | --dir PATH | --lan | --no-open]
-                                               Serve newest release/unpacked/SimMaster-*-web/
+                                               Serve newest release/unpacked/SimMaster-Web-*/
                                                (extracting from release/dist/ or building if absent)
                                                and open the bound localhost URL, or run Vite with --dev
   desktop [--dev | args...]                    Launch newest packaged desktop app (auto-extracting
@@ -278,6 +274,8 @@ Commands:
   package [args...]                            Package release/dist/ (*.zip + SHA256SUMS.txt)
                                                and release/unpacked/
   package engine [args...]                     Package the standalone Engine from prebuilt runtimes
+  package qemu-source [args...]                Package matching sources for the native ZIPs
+  package all [args...]                        Package Web, Desktop, Engine and QEMU sources
   clean [--all]                                Remove build/ (pass --all to also remove
                                                release/ and tmp/)
   help                                         Show this help message
@@ -319,7 +317,7 @@ ensure_unpacked_web_dir() {
         printf '%s\n' "$web_dir"
         return 0
     fi
-    echo "Failed to locate unpacked web build under release/unpacked/SimMaster-*-web/." >&2
+    echo "Failed to locate unpacked web build under release/unpacked/SimMaster-Web-*/." >&2
     exit 1
 }
 
@@ -482,7 +480,7 @@ dispatch_command() {
                 pnpm --filter @simmaster/web build
                 pnpm --filter @simmaster/desktop build
                 node scripts/build-engine.mjs --build-render --with-qemu ${ENGINE_ARGS[@]+"${ENGINE_ARGS[@]}"}
-                node scripts/package-desktop.mjs ${PKG_ARGS[@]+"${PKG_ARGS[@]}"}
+                node scripts/package-desktop.mjs --all ${PKG_ARGS[@]+"${PKG_ARGS[@]}"}
             fi
             ;;
         build-assets) require_tool node; cd "$REPO_ROOT"; exec node scripts/assets/build-assets.mjs "$@" ;;
@@ -527,10 +525,11 @@ dispatch_command() {
         doctor) require_tool node; cd "$REPO_ROOT"; exec node scripts/doctor.mjs "$@" ;;
         package)
             require_tool node; cd "$REPO_ROOT"
-            if [[ "${1:-}" == "engine" ]]; then
-                shift
-                exec node scripts/package-engine.mjs "$@"
-            fi
+            case "${1:-}" in
+                engine) shift; exec node scripts/package-engine.mjs "$@" ;;
+                qemu-source) shift; exec node scripts/package-qemu-source.mjs "$@" ;;
+                all) shift; exec node scripts/package-desktop.mjs --all "$@" ;;
+            esac
             exec node scripts/package-desktop.mjs "$@"
             ;;
         clean)
@@ -584,12 +583,12 @@ interactive_menu() {
     local rc=0
 
     while true; do
-        print_menu_heading 'SimMaster 2027 操作菜单 (Linux / macOS)'
+        print_menu_heading 'SimMaster 操作菜单 (Linux / macOS)'
         printf '  1. web              启动最新解包网页版（缺失时自动解包或构建）\n'
         printf '  2. desktop          启动最新解包桌面客户端（缺失时自动解包）\n'
         printf '  3. build web        构建并打包网页版 -> release/unpacked & release/dist\n'
         printf '  4. build desktop    构建并打包桌面客户端 -> release/unpacked & release/dist\n'
-        printf '  5. build all        全量构建并打包网页版 + 桌面客户端\n'
+        printf '  5. build all        打包网页版、桌面客户端、独立引擎与 QEMU 源码\n'
         printf '  6. web --dev        启动网页端 Vite 开发服（热重载）\n'
         printf '  7. desktop --dev    启动桌面端 Electron 开发模式\n'
         printf '  8. test             运行 web / desktop / backend 单元测试\n'

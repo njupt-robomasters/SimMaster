@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { execFileSync } from 'node:child_process';
+import { archiveStem } from './release-archive.mjs';
 import { appendFileSync, readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
@@ -75,7 +76,8 @@ export function changedPaths(event, payload, cwd = process.cwd()) {
 }
 
 // GitHub squash, merge and rebase can all change the commit ID. A green PR records the
-// checked-out merge *tree* only after its three native runners have verified both ZIPs.
+// checked-out merge tree. The marker can outlive an individual package by minutes
+// or the package can be manually deleted, so check the whole set from that run.
 export async function hasVerifiedPackages(tree, env = process.env, request = fetch) {
   const api = env.GITHUB_API_URL + '/repos/' + env.GITHUB_REPOSITORY + '/actions/';
   const get = async path => {
@@ -94,7 +96,14 @@ export async function hasVerifiedPackages(tree, env = process.env, request = fet
     // GitHub may return a bare workflow path or append @<ref>.
     if (run.event === 'pull_request' && run.conclusion === 'success' &&
         run.path?.split('@', 1)[0] === '.github/workflows/ci.yml' && run.head_repository?.full_name === env.GITHUB_REPOSITORY) {
-      return true;
+      const batch = await get('runs/' + marker.workflow_run.id + '/artifacts?per_page=100');
+      const available = new Set(batch.artifacts.filter(a => !a.expired && a.size_in_bytes > 0).map(a => a.name));
+      const web = [...available].find(name => /^SimMaster-Web-\w[\w.+-]*$/.test(name));
+      if (!web) continue;
+      const version = web.slice('SimMaster-Web-'.length);
+      const complete = ['windows-x64', 'linux-x64', 'macos-arm64'].every(rid =>
+        ['Desktop', 'Engine', 'QEMU-Source'].every(component => available.has(archiveStem(component, version, rid))));
+      if (complete) return true;
     }
   }
   return false;

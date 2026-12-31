@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { qemuPlan, qemuSourcePlan } from './build-qemu.mjs';
-import { createZipArchive, pruneOldDistArchives, resolvePythonCommand, writeSha256Sums } from './release-archive.mjs';
+import { archiveStem, createZipArchive, pruneOldDistArchives, resolvePythonCommand, writeSha256Sums } from './release-archive.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 
@@ -28,10 +28,11 @@ function packageNotice(archive) {
 
 export function sourceArchiveName(app, rid) {
   const suffix = '-' + qemuPlan(rid).rid + '.zip';
-  if (!/^SimMaster-[a-zA-Z0-9_.+-]+\.zip$/.test(app) || !app.endsWith(suffix)) {
+  const match = /^SimMaster-(?:Desktop|Engine)-([\w.+-]+)$/.exec(app.slice(0, -suffix.length));
+  if (!match || !app.endsWith(suffix)) {
     throw new Error('Expected a SimMaster application archive ending in ' + suffix);
   }
-  return app.replace(/^SimMaster-Engine-/, 'SimMaster-').slice(0, -4) + '-qemu-source.zip';
+  return archiveStem('QEMU-Source', match[1], rid) + '.zip';
 }
 
 async function stageSources(dir, plan, notice) {
@@ -91,7 +92,7 @@ export async function publishSourceArchive(staging, dist, app, rid) {
   const archive = path.join(dist, name);
   await createZipArchive(staging, archive);
   // Keep other platforms intact when local builds reuse the same dist directory.
-  await pruneOldDistArchives(dist, new RegExp('^SimMaster-[\\w.+-]+-' + rid + '-qemu-source\\.zip$', 'i'), name);
+  await pruneOldDistArchives(dist, new RegExp('^SimMaster-QEMU-Source-[\\w.+-]+-' + rid + '\\.zip$', 'i'), name);
   await writeSha256Sums(dist);
   return archive;
 }
@@ -100,7 +101,7 @@ export async function packageQemuSource({ rid, output = 'release' } = {}) {
   const plan = qemuSourcePlan(rid);
   const dist = path.resolve(root, output, 'dist');
   const archives = (await fs.readdir(dist)).filter(f =>
-    f.startsWith('SimMaster-') && f.endsWith('-' + plan.rid + '.zip'));
+    /^SimMaster-(?:Desktop|Engine)-/.test(f) && f.endsWith('-' + plan.rid + '.zip'));
   const names = new Set(archives.map(file => sourceArchiveName(file, plan.rid)));
   if (names.size !== 1) throw new Error('Expected one release version for ' + plan.rid + ' in ' + dist);
   const notices = new Set(archives.map(file => packageNotice(path.join(dist, file))));

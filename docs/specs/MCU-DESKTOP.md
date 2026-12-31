@@ -2,7 +2,7 @@
 
 ## 运行
 
-从 `release/unpacked/SimMaster-<版本>-<rid>/` 启动桌面客户端。仓库入口 `./SimMaster.sh desktop` 和 `.\SimMaster.ps1 desktop` 选择本机最新成品。只有 ZIP 时先解压。运行客户端无需安装 QEMU、MuJoCo 或交叉编译器。
+从 `release/unpacked/SimMaster-Desktop-<版本>-<rid>/` 启动桌面客户端。仓库入口 `./SimMaster.sh desktop` 和 `.\SimMaster.ps1 desktop` 选择本机最新成品。只有 ZIP 时先解压。运行客户端无需安装 QEMU、MuJoCo 或交叉编译器。
 
 | RID | 启动文件 | 资源根 |
 |---|---|---|
@@ -33,6 +33,7 @@ Windows 和 Linux 桌面配置、Electron 会话、缓存、日志、板载存�
 ./SimMaster.sh build render
 ./SimMaster.sh build engine --test
 ./SimMaster.sh package engine
+./SimMaster.sh package qemu-source
 ```
 
 打包只读取已构建的文件，核对板卡、挂载脚本、渲染器与 QEMU 源码摘要。脚本使用 ZIP DEFLATE 级别 6，核对 `PK\x03\x04` 后在中文和空格目录解压。冷启验证检查 QEMU 机器列表和调试代理入口，以随机回环端口验证状态页、健康检查、单实例、鉴权握手、运行时发现和空闲退出。通过后写入 `release/dist/` 与 `release/unpacked/`。`--output <目录>` 可改用独立的输出根。
@@ -46,16 +47,16 @@ node scripts/build-qemu.mjs
 node scripts/build-render.mjs
 node scripts/build-engine.mjs --test
 pnpm --filter @simmaster/web build
-node scripts/package-desktop.mjs --skip-web
-node scripts/package-qemu-source.mjs
+./SimMaster.sh package all --require-built
 ```
 
-- `--skip-web` 复用 `build/web/`，仅产出桌面包。省略该参数可同时发布独立 Web 包。固件覆盖只写入桌面暂存副本。
+- `build all` 从源码构建，`package all` 复用当前构建。两者都使用同一版本生成 `SimMaster-Web-<版本>.zip`、`SimMaster-Desktop-<版本>-<rid>.zip`、独立引擎与对应的 QEMU 源码。Web、桌面与独立引擎同步写入 `release/unpacked/` 下与 ZIP 同名的目录，遇重名保留旧目录并追加 `-2`、`-3`。
+- 单独运行 `package --skip-web` 仅产出桌面包。省略该参数可同时生成独立 Web 包。固件覆盖只写入桌面暂存副本。
 - `build engine --with-qemu --build-render` 在装配前联动构建 QEMU 和 render。桌面包用临时配置和回环随机端口逐车检查出厂固件。
 - `--firmware-dir` 依据各车 `ecu.json` 选择 ELF，通过 `arm-none-eabi-strip --strip-debug` 去除调试信息。打包器检查入口地址与所有 PT_LOAD 的加载地址、长度、标志、对齐和内容，保留 GDB 符号。只读出厂镜像小于 500 KB，哈希与大小写回包内资产清单。自定义工具路径可设 `ARM_STRIP`。
 - `--extra-firmware-dir` 将原版固件原样放入资源根下的 `firmware/original/<profile>/`，同目录树的 `manifest.json` 记录各镜像 SHA-256。可由板卡面板刷入。还原默认只清除用户固件覆盖。
 - `--require-built` 要求桌面包复用版本匹配的 Web 与预编译的原生组件。Web 预览可传 `--web-only --skip-zip` 只生成解压目录。
-- `release/dist/` 中的桌面和独立引擎 ZIP 与 `SimMaster-<版本>-<rid>-qemu-source.zip` 共用 `SHA256SUMS.txt`。源包按成品 `runtime/qemu/NOTICE` 校验构建输入，含 QEMU 源码、构建脚本与原生外设测试。
+- `release/dist/` 中的桌面和独立引擎 ZIP 与 `SimMaster-QEMU-Source-<版本>-<rid>.zip` 共用 `SHA256SUMS.txt`。源包按成品 `runtime/qemu/NOTICE` 校验构建输入，含 QEMU 源码、构建脚本与原生外设测试。
 
 ## macOS 冷启动与回归
 
@@ -67,7 +68,7 @@ Apple Silicon 校验官方 `mujoco-3.17.0-macos-universal2.dmg`，只读挂载�
 (cd release/dist && shasum -a 256 -c SHA256SUMS.txt)
 mkdir -p tmp/native
 target=$(mktemp -d "$PWD/tmp/native/桌面 验收-XXXXXX")
-archive=$(ls -t release/dist/SimMaster-*-macos-arm64.zip | grep -v '/SimMaster-Engine-' | head -1)
+archive=$(ls -t release/dist/SimMaster-Desktop-*-macos-arm64.zip | head -1)
 ditto -x -k "$archive" "$target"
 codesign --verify --deep --strict "$target/SimMaster.app"
 "$target/SimMaster.app/Contents/Resources/engine/openocd_proxy/bin/openocd" -f interface/simmaster.cfg --version

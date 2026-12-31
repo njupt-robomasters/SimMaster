@@ -44,7 +44,7 @@ test('Web, Engine and render each have one build site, and all consumers reuse c
     assert.equal(all.split(command).length - 1, 1, command);
   }
   assert.doesNotMatch(all, /pnpm .*@simmaster\/web (?:run )?build/);
-  for (const consumer of [native, preview, release]) {
+  for (const consumer of [native, preview]) {
     assert.match(consumer, /uses: actions\/download-artifact@[^\n]+\n\s+with:\n\s+name: web-build/);
     assert.match(consumer, /node scripts\/package-desktop\.mjs --require-built/);
   }
@@ -63,6 +63,37 @@ test('Web, Engine and render each have one build site, and all consumers reuse c
   assert.match(native, /lipo .* -verify_arch arm64/);
   assert.match(native, /node scripts\/build-render.mjs .*--test/);
   assert.equal(native.match(/node scripts\/ci\/linux-render.mjs/g)?.length, 1);
+});
+
+test('Actions upload one ZIP per public artifact and identify the same build throughout', () => {
+  const uploads = content => content.split('\n      - ').filter(step =>
+    step.includes('actions/upload-artifact@') && step.includes('name: SimMaster-'));
+  const nativeSteps = uploads(native);
+  assert.equal(nativeSteps.length, 3);
+  for (const component of ['Desktop', 'Engine', 'QEMU-Source']) {
+    const name = 'SimMaster-' + component + '-${{ inputs.version }}-${{ matrix.rid }}';
+    const step = nativeSteps.find(s => s.includes('name: ' + name));
+    assert.ok(step?.includes('release/dist/' + name + '.zip'), name);
+  }
+  const staticName = 'SimMaster-Web-${{ steps.stamp.outputs.version }}';
+  const webSteps = uploads(web);
+  assert.equal(webSteps.length, 1);
+  assert.ok(webSteps[0].includes('name: ' + staticName));
+  assert.ok(webSteps[0].includes('release/dist/' + staticName + '.zip'));
+  for (const step of [...webSteps, ...nativeSteps]) {
+    assert.equal(step.match(/\.zip/g)?.length, 1);
+    for (const line of ['if: inputs.packages', 'release/dist/SHA256SUMS.txt', 'if-no-files-found: error',
+      'compression-level: 0', 'retention-days: ${{ inputs.retention_days }}']) assert.ok(step.includes(line), line);
+  }
+  assert.match(ci, /name: ci-packages-.*\n\s+path: checked-tree.txt\n\s+retention-days: 3/);
+  assert.match(ci, /HAS_PACKAGES: .*packages == 'true' && needs.native.result == 'success'/);
+  assert.ok(ci.includes('BUILD_VERSION: ${{ needs.web.outputs.version }}'));
+  assert.ok(preview.includes('COMMIT_SHA: ${{ github.sha }}'));
+  assert.ok(preview.includes('release/unpacked/SimMaster-Web-$VERSION'));
+  assert.ok(release.includes('pattern: SimMaster-*'));
+  assert.ok(release.includes('name: SimMaster-Web-${{ github.ref_name }}'));
+  assert.ok(release.includes('release/dist/SimMaster-Web-${GITHUB_REF_NAME}.zip'));
+  assert.ok(release.includes('sha256sum --check --strict --ignore-missing SHA256SUMS.txt'));
 });
 
 function embeddedScript(job) {
@@ -102,7 +133,7 @@ test('the PR preview updates only its own bot comment and ignores a superseded r
   const marker = '<!-- simmaster-pr-preview -->';
   const changes = [];
   const comments = [{ user: { login: 'reviewer' }, id: 12, body: marker }];
-  const context = { repo: { owner: 'org', repo: 'test' }, runId: 45, payload: { pull_request: { number: 8, head: { sha } } } };
+  const context = { sha: '123456789', repo: { owner: 'org', repo: 'test' }, runId: 45, payload: { pull_request: { number: 8, head: { sha } } } };
   const github = {
     paginate: async () => comments,
     rest: {
@@ -113,7 +144,7 @@ test('the PR preview updates only its own bot comment and ignores a superseded r
       },
     },
   };
-  const env = { GITHUB_SERVER_URL: 'https://example.invalid', PREVIEW_URL: 'https://abcd1234.project.pages.dev', HAS_WEB: 'true', HAS_PACKAGES: 'true' };
+  const env = { BUILD_VERSION: '20261231-2020-1234567', GITHUB_SERVER_URL: 'https://example.invalid', PREVIEW_URL: 'https://abcd1234.project.pages.dev', HAS_WEB: 'true', HAS_PACKAGES: 'true' };
   const run = () => runInNewContext('(async () => {\n' + embeddedScript('comment') + '\n})()', {
     context, github, process: { env },
   });
@@ -121,16 +152,22 @@ test('the PR preview updates only its own bot comment and ignores a superseded r
   assert.equal(changes[0].issue_number, 8);
   assert.equal(changes[0].comment_id, undefined);
   assert.ok(changes[0].body.includes(env.PREVIEW_URL));
+  assert.ok(changes[0].body.includes('SimMaster-Engine-' + env.BUILD_VERSION + '-<rid>.zip'));
+  assert.ok(!changes[0].body.includes(sha.slice(0, 7)));
   assert.doesNotMatch(changes[0].body, /--allow-origin/);
   assert.ok(changes[0].body.includes('/org/test/actions/runs/45#artifacts'));
   comments.push({ user: { login: 'github-actions[bot]' }, id: 14, body: changes[0].body });
+  env.HAS_PACKAGES = 'false';
   await run();
   assert.equal(changes[1].comment_id, 14);
+  assert.doesNotMatch(changes[1].body, /Engine|#artifacts/);
   env.PREVIEW_URL = 'https://pr-preview.project.pages.dev';
   await assert.rejects(run(), /immutable Cloudflare Pages origin/);
   env.PREVIEW_URL = '';
+  env.BUILD_VERSION = '';
   await run();
   assert.match(changes[2].body, /Deployment failed/);
+  assert.ok(changes[2].body.includes(context.sha.slice(0, 7)));
   assert.doesNotMatch(changes[2].body, /--allow-origin/);
   context.payload.pull_request.head.sha = 'stale';
   await run();

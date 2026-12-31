@@ -54,7 +54,7 @@ jobs:
         timeout-minutes: 2
         run: |
           node scripts/package-desktop.mjs --require-built --version "$VERSION" --web-only --skip-zip
-          test -s "release/unpacked/SimMaster-$VERSION-web/index.html"
+          test -s "release/unpacked/SimMaster-Web-$VERSION/index.html"
           if [ "$VITE_ENABLE_CF_TURN" != true ] && [ -d functions ]; then
             mv functions .functions-disabled
           fi
@@ -63,14 +63,14 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          COMMIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          COMMIT_SHA: ${{ github.sha }}
         timeout-minutes: 6
         run: |
           set -euo pipefail
           : "${CLOUDFLARE_API_TOKEN:?Missing CLOUDFLARE_API_TOKEN}"
           : "${CLOUDFLARE_ACCOUNT_ID:?Missing CLOUDFLARE_ACCOUNT_ID}"
           log="$RUNNER_TEMP/wrangler.log"
-          npx --yes wrangler@3 pages deploy "release/unpacked/SimMaster-$VERSION-web" \
+          npx --yes wrangler@3 pages deploy "release/unpacked/SimMaster-Web-$VERSION" \
             --project-name="$CF_PROJECT" --branch="$CF_BRANCH" \
             --commit-hash="$COMMIT_SHA" --commit-dirty=true 2>&1 | tee "$log"
 
