@@ -13,8 +13,6 @@ import { DesktopClientActions, isRunningInsideDesktopApp } from './DesktopClient
 export interface DesktopClientHoverTipProps {
   children?: React.ReactNode;
   disabled?: boolean;
-  featureLabel?: string;
-  description?: string;
   placement?: 'top' | 'bottom' | 'left' | 'right';
   onWakeup?: () => Promise<void> | void;
   onDownload?: () => void;
@@ -84,7 +82,6 @@ export function computeAnchoredPos(
 export function DesktopClientHoverTip({
   children,
   disabled = true,
-  description,
   placement = 'bottom',
   onWakeup,
   onDownload,
@@ -176,8 +173,6 @@ export function DesktopClientHoverTip({
     notifyDesktopClientDownload(pushToast, isEn, commands);
   };
 
-  const resolvedDesc = description ?? t('mcu.DesktopRequired');
-
   const tooltipNode = open ? (
     <div
       ref={tipRef}
@@ -196,7 +191,7 @@ export function DesktopClientHoverTip({
       <span aria-hidden className="pointer-events-none absolute top-0 inset-x-0 h-[2px] rounded-t-[5px] bg-gradient-to-r from-[#F5B041] via-[#FACC15] to-[#00B4D8]/80" />
       <div className="flex items-start gap-1.5 text-[11px] leading-snug text-[#FDECC8]">
         <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0 text-[#FACC15]" />
-        <span>{resolvedDesc}</span>
+        <span>{t('mcu.DesktopRequired')}</span>
       </div>
       <div className="mt-2">
         <DesktopClientActions

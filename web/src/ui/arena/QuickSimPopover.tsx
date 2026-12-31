@@ -602,7 +602,6 @@ export const QuickSimPopover = React.memo(function QuickSimPopover({
                   <DesktopClientHoverTip
                     disabled={!mcuUnlocked && !capabilities.isElectronShell}
                     placement="left"
-                    description={t('mcu.DesktopRequired')}
                     onWakeup={handleWakeup}
                     onDownload={handleDownload}
                     className="w-full"

@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MatchStage, type MatchSnapshot } from '@/contracts';
 import { clearUserPreferences, readUserPreferences } from '@/app/UserPreferencesStore';
+import { I18nProvider } from '@/i18n';
 import { useAppStore } from '@/store';
 import { TacticalNumberSlider } from '@/ui/common/TacticalNumberSlider';
 import { DEFAULT_DESKTOP_RELEASES_URL } from '@/app/desktopHandoff';
@@ -314,11 +315,11 @@ describe('DesktopClientHoverTip', () => {
 
     act(() => {
       root.render(
-        <DesktopClientHoverTip featureLabel="真单片机仿真" graceDelayMs={150}>
-          <button type="button" disabled>
-            本地真单片机
-          </button>
-        </DesktopClientHoverTip>,
+        <I18nProvider language="zh-CN">
+          <DesktopClientHoverTip graceDelayMs={150}>
+            <button type="button" disabled>单片机仿真</button>
+          </DesktopClientHoverTip>
+        </I18nProvider>,
       );
     });
 
@@ -331,7 +332,7 @@ describe('DesktopClientHoverTip', () => {
     });
     const popover = container.querySelector('[data-desktop-hover-popover]')!;
     expect(popover).toBeTruthy();
-    expect(popover.textContent).toContain('真单片机仿真');
+    expect(popover.textContent).toContain('需要本地引擎');
     expect(popover.textContent).toContain('连接本地引擎');
     expect(popover.textContent).toContain('下载桌面端');
 

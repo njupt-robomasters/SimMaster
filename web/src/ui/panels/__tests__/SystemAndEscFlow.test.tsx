@@ -1145,7 +1145,7 @@ describe('UI Sweep P0/P1/P2 Hover, Layout & Toast Parity Fixes', () => {
     // Live DOM portal check inside [data-quick-sim-popover]
     const container = mount(
       <div data-quick-sim-popover>
-        <DesktopClientHoverTip disabled placement="left" featureLabel="单片机仿真">
+        <DesktopClientHoverTip disabled placement="left">
           <button type="button" aria-disabled="true">单片机仿真</button>
         </DesktopClientHoverTip>
       </div>,
@@ -1891,7 +1891,7 @@ describe('Desktop native render UX & Layout Regression Fixes (WT-18)', () => {
     // 1. Direct DesktopClientHoverTip inside Electron preserves className wrapper instead of dropping it
     const tipContainer = mount(
       <div className="flex w-full">
-        <DesktopClientHoverTip disabled className="flex-1 min-w-0 flex" featureLabel="光追渲染器">
+        <DesktopClientHoverTip disabled className="flex-1 min-w-0 flex">
           <button type="button" className="w-full">光追渲染器</button>
         </DesktopClientHoverTip>
       </div>,

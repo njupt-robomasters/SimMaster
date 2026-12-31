@@ -607,7 +607,7 @@ describe('4. PlayerSettingsPanelView, QuickGraphicsPopover, DesktopClientHoverTi
 
     openDownloadSpy.mockClear();
     const container = mount(
-      <DesktopClientHoverTip defaultOpen featureLabel="光追渲染器">
+      <DesktopClientHoverTip defaultOpen>
         <button type="button" disabled>光追渲染器</button>
       </DesktopClientHoverTip>,
     );

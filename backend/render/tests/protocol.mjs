@@ -168,6 +168,11 @@ try {
     const [r, g, b] = rgb(x, source);
     return g > r + 52 && g > b && b > r;
   };
+  // Motion exposure produces a brighter, less saturated mint core than the resting shell.
+  const brightTrail = (x, source) => {
+    const [r, g, b] = rgb(x, source);
+    return g >= 210 && g > b && b > r + 20;
+  };
   function diameter(x) {
     assert.ok(glow(x), 'Missing phosphor at ' + x);
     // The halo can be just as saturated as the ball. Measure the bright
@@ -180,7 +185,7 @@ try {
     return hi - lo + 1;
   }
   const large = diameter(228), small = diameter(341), white = rgb(454);
-  assert.ok(!glow(287), 'Zero-age projectile left a trail behind the muzzle');
+  assert.ok(!glow(287) && !brightTrail(287, image), 'Zero-age projectile left a trail behind the muzzle');
   assert.ok(large >= 48 && large <= 58 && small >= 18 && small <= 25);
   assert.ok(Math.min(...white) >= 140 && Math.max(...white) - Math.min(...white) < 20);
   console.log({ large, small, luminousRgb: rgb(228), whiteRgb: white });
@@ -282,7 +287,8 @@ try {
     const moving = await receive(smfb);
     assert.equal(moving.readBigUInt64LE(16), stamp(3));
     const streak = moving.subarray(32);
-    assert.ok(glow(287, streak) && !glow(170, streak), 'Exposure trail direction or length');
+    assert.ok(brightTrail(287, streak) && Math.max(...rgb(170, streak)) < 80,
+      'Exposure trail direction, color or length');
     png('motion', streak, width, height);
     frame.projectiles = balls;
     settings.mainImaging = { ispProfile: 'clean' };
