@@ -35,10 +35,10 @@ Bytes vt13(const Json &p) {
     store(data.data()+19, crc16(View(data).first(19)));
     return data;
 }
-Referee::Referee(const Json &binding, const World &world)
+Referee::Referee(const Json &binding, string arenaId, int robotId, const std::atomic<bool> &capture)
     : endpoint(lower(field(binding,"boardId") + "." + field(binding,"peripheral"))),
-      team(world.robotId < 100 ? "red" : "blue"), other(world.robotId < 100 ? "blue" : "red"),
-      arena(world.arena), robot(world.robotId), heavy(robot % 100 == 1) {
+      team(robotId < 100 ? "red" : "blue"), other(robotId < 100 ? "blue" : "red"),
+      arena(std::move(arenaId)), robot(robotId), heavy(robot % 100 == 1), subscribed(capture) {
     const auto relay = field(binding,"type") == "can_relay";
     require(relay || field(binding,"type") == "uart", "Invalid referee binding");
     receiveId = relay ? field(binding,"rxId",0) : -1;
@@ -65,6 +65,7 @@ void Referee::send(int command, View data, uint64_t us) {
 void Referee::hit(const Json &hit, uint64_t us) {
     Bytes data(7);
     auto reason = field(hit,"reason",0);
+    if (reason != 0 && reason != 1 && reason != 2 && reason != 5) return;
     data[0] = uint8_t((reason & 15) << 4);
     if (reason == 0 || reason == 1 || reason == 5) data[0] |= field(hit,"armorId",0) & 15;
     store(data.data()+1, ++hits);
@@ -79,7 +80,7 @@ void Referee::shot(double speed, double rate, uint64_t us) {
     store(data.data()+3, float(speed));
     send(0x207, data, us);
 }
-void Referee::update(uint64_t us, const World &world, const Drive &drive, Uarts &out, Frames &can) {
+void Referee::update(uint64_t us, const RefereeReadings &readings, Uarts &out, Frames &can) {
     if (!finished && phase == 5) send(2, Bytes{field(match, "winnerTeam", uint8_t(0))}, us);
     finished = phase == 5;
     static constexpr std::pair<int,int> schedule[]{{1,1}, {3,3}, {0x101,1}, {0x104,1}, {0x105,1}, {0x201,10},
@@ -87,7 +88,7 @@ void Referee::update(uint64_t us, const World &world, const Drive &drive, Uarts 
     for (auto [command, hz] : schedule) {
         if (command >= 0x20b && robot%100 != 7) continue;
         if (us && us*hz/1000000 == (us-1000)*hz/1000000 && !(command == 0x104 && warningChanged)) continue;
-        send(command, payload(command, world, drive), us);
+        send(command, payload(command, readings), us);
     }
     warningChanged = false;
     const auto now = us*usTicks;
@@ -112,7 +113,11 @@ void Referee::update(uint64_t us, const World &world, const Drive &drive, Uarts 
         } else out.push_back({endpoint, Bytes(start,start+ready)});
         block.next += ready*byteTicks;
         block.offset += ready;
-        if (block.offset == block.bytes.size()) outgoing.queue.pop_front();
+        if (block.offset == block.bytes.size()) {
+            // Only report complete frames that made it onto the UART/CAN link.
+            if (subscribed.load(std::memory_order_relaxed)) captured.push_back(std::move(block.bytes));
+            outgoing.queue.pop_front();
+        }
     }
 }
 void Referee::receive(const Uarts &serial, const Frames &can) {
@@ -130,7 +135,10 @@ void Referee::receiveByte(uint8_t byte, uint64_t tail) {
         if (length <= 127 && crc8(frame.first(4)) == frame[4]) {
             if (frame.size() < length) return;
             if (crc16(frame.first(length-2)) == load<uint16_t>(frame.data()+length-2)) {
-                if (load<uint16_t>(frame.data()+5) == 0x301) interaction(frame.subspan(7,length-9), tail);
+                if (load<uint16_t>(frame.data()+5) == 0x301) {
+                    if (subscribed.load(std::memory_order_relaxed)) captured.emplace_back(frame.begin(), frame.begin()+length);
+                    interaction(frame.subspan(7,length-9), tail);
+                }
                 buffered.erase(buffered.begin(), buffered.begin()+length);
                 continue;
             }
@@ -145,6 +153,8 @@ void Referee::interaction(View data, uint64_t tail) {
     bool drawText = command == 0x110;
     if (command == 0x120) {
         if (receiver != 0x8080 || robot%100 != 7 || data.size() != 4) return;
+        // State-dependent operations, including invalid postures, execute low bits first on the host.
+        if (load<uint32_t>(data.data()) >> 25) return;
     } else if (command >= 0x200 && command <= 0x2ff) {
         static const std::set<int> recipients{1,3,4,6,7,9};
         if (receiver/100 != robot/100 || !recipients.contains(receiver%100)) return;
@@ -166,7 +176,8 @@ void Referee::interaction(View data, uint64_t tail) {
     }
     if (acceptedTail && tail-acceptedTail < usTicks*1000000/30) return;
     acceptedTail = tail;
-    if (command == 0x100) {
+    if (command == 0x120) sentryCommands.push_back(load<uint32_t>(data.data()));
+    else if (command == 0x100) {
         if (data[0] == 2) clear();
         if (data[0] == 1) std::erase_if(graphics, [&](auto &item){return item.second.at("layer") == data[1];});
     } else if (drawText) draw(data);

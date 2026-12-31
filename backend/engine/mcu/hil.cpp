@@ -85,7 +85,7 @@ void Hil::start(const fs::path &assets, const Json &request, const Json &snapsho
         drive = std::make_unique<Drive>(opts,root,ecu,*world);
         drive->tuning = tuning;
         world->friction(tuning.friction);
-        referee = std::make_unique<Referee>(ecu.at("referee"), *world);
+        referee = std::make_unique<Referee>(ecu.at("referee"), arena, robot, subscribed);
         referee->sync(snapshot);
         if (remote.contains("robots")) referee->remote(remote);
         receivers.clear();
@@ -332,7 +332,7 @@ void Hil::loop(std::stop_token stop) {
                     for (auto &receiver : receivers) serial.push_back({receiver,vt13(current)});
             }
             drive->prepare(*world, referee->ports, tick*1000, commands);
-            referee->update(tick*1000, *world, *drive, serial, commands);
+            referee->update(tick*1000, {world->position(), world->yaw, drive->buffer(), drive->ports, drive->tuning.unlimited}, serial, commands);
             qemu->begin(tick, world->samples, serial, commands, arrivals);
             drive->apply(*world, arrivals);
             uint64_t endUs = (++tick)*1000;
@@ -397,7 +397,8 @@ Json Hil::status() {
     return result;
 }
 void Hil::publish(uint64_t endUs, bool frozen) {
-    bool sample = !frozen && subscribed && tick%10 == 0;
+    const bool capture = subscribed.load(std::memory_order_relaxed);
+    bool sample = !frozen && capture && tick%10 == 0;
     bool frame = frozen || tick*publishHz/1000 != (tick-1)*publishHz/1000;
     if (!frame && !sample) return;
     auto pose = world->pose(frame);
@@ -406,6 +407,11 @@ void Hil::publish(uint64_t endUs, bool frozen) {
     if (sample) {
         if (scope.size() == 50) scope.erase(scope.begin());
         scope.push_back(pose);
+        scope.back()["refereeFrames"] = referee->takeScopeFrames();
+        scope.back()["refereeResetSequence"] = field(match,"resetSequence",0);
+    } else if (!capture) {
+        if (!scope.empty()) scope.clear();
+        referee->clearScopeFrames();
     }
     if (!frame) return;
     pose.update({{"running",true}, {"phase","running"}, {"backend","qemu"}, {"arenaId",arena}, {"profileId",profile},
@@ -415,8 +421,22 @@ void Hil::publish(uint64_t endUs, bool frozen) {
                  {"cpuLoadPct",loadPct}, {"loadPct",loadPct}, {"customUiGraphics",referee->customUi()}});
     // Carry undelivered events forward, never attach a sample newer than this pose.
     std::lock_guard poseLock(poseGate);
+    if (robot%100 == 7) {
+        const int round = field(match,"resetSequence",0);
+        auto requests = referee->takeSentryCommands();
+        if (field(lastPose,"sentryResetSequence",-1) == round)
+            pose["sentryCommands"] = std::move(lastPose.at("sentryCommands"));
+        for (auto request : requests) pose["sentryCommands"].push_back(request);
+        if (pose.contains("sentryCommands")) {
+            auto &list = pose.at("sentryCommands");
+            if (list.size() > 50) list.erase(list.begin(), list.end()-50);
+            pose["sentryResetSequence"] = round;
+        }
+    }
     for (auto key : {"shots", "scopeSamples"}) {
-        auto &pendingList = string_view(key) == "shots" ? pendingShots : scope;
+        const bool shots = string_view(key) == "shots";
+        if (!shots && !capture) continue;
+        auto &pendingList = shots ? pendingShots : scope;
         if (lastPose.contains(key)) pose[key] = std::move(lastPose.at(key));
         if (!pendingList.empty()) {
             auto &list = pose[key];
