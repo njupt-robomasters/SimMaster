@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "appVersion": "0.13.0",
-  "generatedAtIso": "2026-12-31T15:30:47.050Z",
+  "generatedAtIso": "2026-12-31T19:07:09.856Z",
   "maxSingleFileBytes": 20992816,
-  "totalBytes": 95602807,
+  "totalBytes": 95621571,
   "arenas": [
     {
       "id": "rmuc2027_7v7",
@@ -140,7 +140,7 @@
       "labelKey": "robotPackage.TunnelSentry",
       "stage": 1,
       "kind": "robot",
-      "totalBytes": 8361373,
+      "totalBytes": 8380137,
       "fileCount": 11,
       "dependencies": [
         "core"
@@ -912,8 +912,8 @@
     },
     {
       "path": "robots/tunnel_sentry/model/robot.glb",
-      "sizeBytes": 8186516,
-      "sha256": "658ec9a12c4b60d69171184431a7e5cb6daf81994e8a63f2c473867011b59a6b",
+      "sizeBytes": 8205280,
+      "sha256": "92c0cbf67fcfd52b17b02c09453c3c03b3cb36df15b3ab4102e9622561d23dfc",
       "contentType": "model/gltf-binary",
       "bundleId": "robot_tunnel_sentry",
       "stage": 1,

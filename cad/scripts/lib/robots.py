@@ -11,6 +11,7 @@ import numpy as np
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 
+from .robot_assembly import calibrate_contacts, chassis_envelopes, write_collision_mesh
 from .robot_hardware import FINISHES, STRUCTURAL
 from .robot_parts import classify_link
 
@@ -39,22 +40,10 @@ def import_mjcf(source, xml, template, profile):
     root = ET.parse(source / (profile['profileId'] + '.xml')).getroot()
     # Keep the calibrated suspension stops, damping and friction when re-importing.
     settings = ET.parse(template)
-    calibrated = {j.get('name'): j for j in settings.findall('worldbody//joint')}
-    for joint in root.findall('worldbody//joint'):
-        reference = calibrated.get(joint.get('name'))
-        if reference is None:
-            continue
-        for key in ('range', 'armature', 'damping', 'stiffness', 'springref', 'solreflimit', 'solimplimit', 'frictionloss', 'solreffriction'):
-            if key in reference.attrib:
-                joint.set(key, reference.attrib[key])
-    contacts = {g.get('name'): g for g in settings.findall('worldbody//geom') if g.get('name')}
-    for geom in root.findall('worldbody//geom'):
-        reference = contacts.get(geom.get('name'))
-        if reference is None:
-            continue
-        for key in ('condim', 'friction', 'solref', 'solimp', 'margin'):
-            if key in reference.attrib:
-                geom.set(key, reference.attrib[key])
+    calibrate_contacts(root, settings)
+    shells = chassis_envelopes(profile, lambda link: (
+        p for _, points, _ in read_msh(source, link) for p in points
+    ))
     fpv = profile['mounts']['fpv']
     for camera in root.findall('worldbody//camera'):
         if camera.get('name') == fpv.get('cameraName'):
@@ -69,7 +58,7 @@ def import_mjcf(source, xml, template, profile):
     for item in list(assets):
         if item.tag == 'mesh' and item.get('file').startswith('meshes/collision/'):
             src = asset_path(source, item.get('file'))
-            shutil.copyfile(src, out / 'collision' / src.name)
+            write_collision_mesh(src, out / 'collision' / src.name, shells.get(item.get('name')))
             item.set('file', 'collision/' + src.name)
         elif item.get('name') != 'collision_debug':
             assets.remove(item)
@@ -86,7 +75,7 @@ def import_mjcf(source, xml, template, profile):
         if mesh is None or assets.find(f"mesh[@name='{mesh_name}']") is not None:
             continue
         from trimesh.convex import convex_hull
-        vertices = [points for _, points, _ in read_msh(source, name)]
+        vertices = shells.get(mesh_name) or [points for _, points, _ in read_msh(source, name)]
         if not vertices:
             raise ValueError(f'Missing visual mesh for collision hull {name}')
         convex_hull(np.vstack(vertices)).export(asset_path(out, mesh.get('file')))
