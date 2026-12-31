@@ -51,16 +51,16 @@ function linux(t) {
   return { card, probe, configured };
 }
 
-test('Linux defaults to auto, ignores stale Chromium adapter IDs, and never guesses from the card order', t => {
+test('Linux defaults to high-performance, ignores stale Chromium adapter IDs, and never guesses from the card order', t => {
   const dir = tempDir(t);
-  assert.equal(loadDesktopConfig(dir, 'linux').gpuPreference, 'auto');
+  assert.equal(loadDesktopConfig(dir, 'linux').gpuPreference, 'high-performance');
   assert.equal(loadDesktopConfig(dir, 'win32').gpuPreference, 'high-performance');
   saveDesktopConfig(dir, {
     gpuPreference: 'bogus', selectedAdapterId: '10de:1234:1',
     cachedGpuAdapters: [{ id: '10de:1234:1', kind: 'discrete' }],
   });
   const config = loadDesktopConfig(dir, 'linux');
-  assert.equal(config.gpuPreference, 'auto');
+  assert.equal(config.gpuPreference, 'high-performance');
   assert.equal('selectedAdapterId' in config, false);
   assert.equal('cachedGpuAdapters' in config, false);
   assert.deepEqual(buildGpuEnv('high-performance', 'linux'), {});
