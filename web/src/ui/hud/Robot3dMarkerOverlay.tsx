@@ -774,12 +774,6 @@ function tryReadMatchingLivePose(
   }
 }
 
-function formatCompactCoord(v: number): string {
-  const safe = Math.abs(v) < 0.005 ? 0 : v;
-  const s = safe.toFixed(2);
-  return safe >= 0 ? `+${s}` : s;
-}
-
 /**
  * Pure 3D->2D SVG HUD overlay rendering crisp wireframe visualizations over the 3D arena
  * viewport for all components checked in the Oscilloscope's `3D 位置指示` tab:
@@ -788,7 +782,7 @@ function formatCompactCoord(v: number): string {
  * - Livox MID-360: 360° scan ring + upward +52° & downward -7° vertical FOV cone ribs
  * - Armor plates: oriented 3D octagon + outward normal arrow
  * - Motors / actuators: 3D rotation axis arrow + dashed rotation circle
- * - Modules (MCU / IMU / RFID / UWB / Detector): mini-XYZ triad + oriented node diamond
+ * - Modules (MCU / RFID / UWB): mini-XYZ triad + oriented node diamond
  */
 export function Robot3dMarkerOverlay({
   cameraPos,
@@ -994,7 +988,6 @@ export function Robot3dMarkerOverlay({
 
       {/* Sleek, non-overlapping callout pills */}
       {projected.map((p) => {
-        const [wx, wy, wz] = p.worldXyz;
         const isOrigin = p.marker.shape === 'origin';
         return (
           <div
@@ -1015,13 +1008,6 @@ export function Robot3dMarkerOverlay({
             <span className="text-[10.8px] font-semibold text-[#EAF8FF]">
               {p.marker.label}
             </span>
-            {isOrigin ? (
-              <span className="font-mono text-[9.8px] text-[#8CE8FF]">base_link</span>
-            ) : (
-              <span className="font-mono text-[9.8px] text-[#89C8E8] tabular-nums sm-tabular">
-                {formatCompactCoord(wx)}, {formatCompactCoord(wy)}, {formatCompactCoord(wz)}m
-              </span>
-            )}
           </div>
         );
       })}

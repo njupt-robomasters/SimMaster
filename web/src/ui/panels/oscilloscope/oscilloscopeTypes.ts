@@ -10,8 +10,7 @@ export type ScopeWireType =
   | 'int16'
   | 'float32'
   | 'bitfield'
-  | 'bool'
-  | 'float64';
+  | 'bool';
 
 export type ScopeQuantizeRounding = 'round' | 'ceil' | 'trunc';
 
@@ -27,7 +26,7 @@ export interface ScopePacketDef {
   /** Official hex command ID for referee packets (e.g. `0x0001`) */
   packetHex?: string;
   /** Official English packet or group name (e.g. `game_status`, `robot_status`) */
-  englishName: string;
+  englishName?: string;
   /** Official Chinese packet or group name (e.g. `比赛状态数据`) */
   zhName: string;
   /** Formatted 2nd-dropdown label: `中文名 (0xXXXX 英文名)` for referee packets */
@@ -54,10 +53,9 @@ export interface RefereeSignalDef {
   fieldName: string;
   /** Concise Chinese label shown in the picker and active channel list */
   zhLabel: string;
-  /** Short source tag (e.g. `0x0201`, `MOTOR`, `BAT`, `CAP`) */
-  packetCode: string;
-  /** Exact binary C wire type (`uint8`/`uint16`/`uint32`/`uint64`/`int16`/`float32`/`bitfield`/`bool`) or `float64` for continuous telemetry */
-  wireType: ScopeWireType;
+  /** Only referee packets have a command ID and a binary wire type. */
+  packetCode?: string;
+  wireType?: ScopeWireType;
   /** Optional rounding rule matching native `RefereeLink.Downlink.cs` (defaults to away-from-zero `'round'`) */
   quantizeRounding?: ScopeQuantizeRounding;
   /** Optional bitmask applied after integer quantization (e.g. 4-bit `0x0F`) */
