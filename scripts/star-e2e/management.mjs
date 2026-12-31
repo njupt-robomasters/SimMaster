@@ -97,7 +97,9 @@ export async function actingHost(ctx) {
     await p.shot('acting-transfer');
   }
   await noBlocking([acting, next], true);
-  await join(owner, code);
+  // Reclaim may finish between two UI samples. Require the final hosting state
+  // even when the transient guest state was never visible to the probe.
+  await join(owner, code, '', 'hosting');
   await owner.until(`room().isHost && room().epoch === ${epoch + 3}`);
   const seat = await owner.eval('session.getLocalRobotId()');
   await stable([owner, next, acting], [seat, 1, 103]);

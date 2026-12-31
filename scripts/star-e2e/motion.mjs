@@ -90,7 +90,12 @@ async function duel(ctx) {
   }
   await wait(2900); // Let the base defense buff expire.
   await guest.eval('session.setAutoAimToggle(true)');
-  await guest.until('session.getAutoAimTelemetry().lockedTargetId === 3', 4000);
+  // Acquiring a target precedes gimbal alignment and ballistic permission.
+  const onTarget = `(() => {
+    const aim = session.getAutoAimTelemetry();
+    return aim.lockedTargetId === 3 && aim.firePermitted;
+  })()`;
+  await guest.until(onTarget, 4000);
   const hp = await owner.eval('robot(3).hp');
   const sent = await guest.eval('probe.shots');
   const echoes = await guest.eval('probe.fireReports');
@@ -102,7 +107,10 @@ async function duel(ctx) {
   // One press may acquire pointer capture. Only try another when no shot has been emitted.
   await clickFire(guest, 150);
   await wait(120);
-  if (await guest.eval('probe.shots') === sent) await clickFire(guest, 150);
+  if (await guest.eval('probe.shots') === sent) {
+    await guest.until(onTarget, 4000);
+    await clickFire(guest, 150);
+  }
   await guest.eval('session.setAutoAimToggle(false)');
   await guest.until('probe.shots === ' + (sent+1));
   await owner.until('probe.fireReports === ' + (received+1));
