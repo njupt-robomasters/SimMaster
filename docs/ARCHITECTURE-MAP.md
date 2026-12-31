@@ -44,10 +44,10 @@ markmap:
 ## 2. 桌面壳 (`desktop/`)
 - **架构**：Electron 35（Windows / Linux / macOS arm64），不承载物理/裁判/联机业务逻辑
 - **核心模块**
-  - `main.cjs`：单实例锁、禁 Windows EcoQoS、拉起嵌入式 `SimMaster.Engine`、`simmaster://` 深链
+  - [桌面入口](../desktop/MODULE.md) `main.cjs` 管理单实例锁、退出和 Windows EcoQoS。窗口、深链及内置引擎分别由 `desktop-window`、`desktop-protocol` 与 `embedded-engine` 管理
   - `preload.cjs`：经 `contextBridge` 暴露 `window.simmasterDesktop`（GPU 选择、SHM 帧、缓存清理）
   - `shm-bridge.cjs` 只读映射 v2 `SMFB` 双槽，在 64 字节头两次验序后由预加载脚本直接上传已绑定的 WebGL2 纹理。Canvas2D 路径使用像素副本
-  - `updater.cjs` & `logger.cjs`：GitHub Releases 校验更新与滚动日志
+  - `updater.cjs` 按版本选择、下载校验、解压和替换回滚四步更新。退房与重启由 `desktop-updates` 协调，`logger.cjs` 写滚动日志
 
 ## 3. 无头本地引擎 (`backend/engine/`)
 
