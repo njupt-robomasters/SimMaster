@@ -1,6 +1,6 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { withProcess } from './process.mjs';
 import { REPO_ROOT, VIEWPORT } from './options.mjs';
 import { getDiagState } from './page.mjs';
 
@@ -19,6 +19,7 @@ export function createTelemetry(baseUrl) {
   const failedRequests = [];
   const ignoredExternalNetworkEvents = [];
   const pendingRequests = new Map();
+  const ownOrigin = url => URL.parse(url)?.origin === baseUrl;
 
   function onEvent({ method, params }) {
     if (method === 'Runtime.consoleAPICalled' && params.type === 'error') {
@@ -26,7 +27,7 @@ export function createTelemetry(baseUrl) {
       consoleErrors.push({ source: 'console.error', text, timestamp: params.timestamp });
     } else if (method === 'Log.entryAdded' && params.entry?.level === 'error') {
       const url = params.entry.url || '';
-      const isOwnOrigin = !url || url.startsWith(baseUrl);
+      const isOwnOrigin = !url || ownOrigin(url);
       if (isOwnOrigin) {
         consoleErrors.push({
           source: `log.${params.entry.source || 'browser'}`,
@@ -55,18 +56,21 @@ export function createTelemetry(baseUrl) {
       const status = params.response?.status || 0;
       if (status >= 400 && !url.startsWith('data:') && !url.startsWith('blob:')) {
         const item = { url, status, statusText: params.response?.statusText || '', type: params.type || '' };
-        if (url.startsWith(baseUrl)) {
+        if (ownOrigin(url)) {
           failedRequests.push(item);
         } else {
           ignoredExternalNetworkEvents.push({ kind: 'http-error', ...item });
         }
       }
+    } else if (method === 'Network.loadingFinished') {
+      pendingRequests.delete(params.requestId);
     } else if (method === 'Network.loadingFailed') {
       const url = pendingRequests.get(params.requestId) || '';
+      pendingRequests.delete(params.requestId);
       if (params.canceled || params.errorText === 'net::ERR_ABORTED') return;
       if (!url || url.startsWith('data:') || url.startsWith('blob:')) return;
       const item = { url, status: 0, errorText: params.errorText || 'loadingFailed', type: params.type || '' };
-      if (url.startsWith(baseUrl)) {
+      if (ownOrigin(url)) {
         failedRequests.push(item);
       } else {
         ignoredExternalNetworkEvents.push({ kind: 'loading-failed', ...item });
@@ -87,9 +91,16 @@ export function createTelemetry(baseUrl) {
   return { onEvent, finish };
 }
 
+// The stitcher's TPV reference includes the robot suffix. All other files follow the same convention.
+export function screenshotName(id) {
+  const suffix = id === '05-arena-7v7-tpv' ? '-robot3' : '';
+  return id.replace('-', '-web-') + suffix + '.png';
+}
+
 export function createRecorder(cdp, outDir) {
   const captures = [];
-  const recordCapture = async (id, fileName, actionFn) => {
+  const recordCapture = async (id, actionFn) => {
+    const fileName = screenshotName(id);
     const t0 = Date.now();
     try {
       const notes = (await actionFn()) || {};
@@ -119,6 +130,7 @@ export function createRecorder(cdp, outDir) {
       console.log(`[parity] SHOT ${fileName} (${Math.round(bytes / 1024)} KB, ${rec.durationMs}ms, status=${rec.status})`);
       return rec;
     } catch (err) {
+      if (cdp.closed) throw err;
       const rec = {
         id,
         file: fileName,
@@ -135,42 +147,35 @@ export function createRecorder(cdp, outDir) {
   return { captures, recordCapture };
 }
 
-export async function runStitcher(nativeDir, outDir) {
+export async function runStitcher(opts, { captures, refreshRestoration }) {
+  const { nativeDir, outDir, directory, signal } = opts;
   const sheetsDir = path.join(outDir, 'sheets');
-  const pythonBin = process.env.PYTHON || 'python';
-  const args = [STITCH_SCRIPT, '--native', nativeDir, '--web', outDir, '--out', sheetsDir];
-
-  return new Promise((resolve) => {
-    const child = spawn(pythonBin, args, {
-      cwd: REPO_ROOT,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    let stdout = '';
-    let stderr = '';
-    child.stdout.on('data', (d) => {
-      const s = d.toString('utf8');
-      stdout += s;
-      process.stdout.write(s);
-    });
-    child.stderr.on('data', (d) => {
-      const s = d.toString('utf8');
-      stderr += s;
-      process.stderr.write(s);
-    });
-    child.on('error', (err) => {
-      resolve({ ok: false, exitCode: -1, error: err.message, sheetsDir, stdout, stderr });
-    });
-    child.on('exit', async (code) => {
-      let summary = null;
-      try {
-        const raw = await fsp.readFile(path.join(sheetsDir, 'summary.json'), 'utf8');
-        summary = JSON.parse(raw);
-      } catch {
-        // ignore
-      }
-      resolve({ ok: code === 0, exitCode: code, sheetsDir, summary, stdout, stderr });
-    });
-  });
+  const shots = path.join(directory, 'shots');
+  const files = captures.filter(c => c.ok).map(c => c.file);
+  if (refreshRestoration) files.push(refreshRestoration.screenshot);
+  await fsp.mkdir(shots);
+  try {
+    // The stitcher includes all PNGs. Stage this run only, without deleting user files in --out.
+    for (const name of files) await fsp.copyFile(path.join(outDir, name), path.join(shots, name));
+    const python = process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
+    const args = [STITCH_SCRIPT, '--native', nativeDir, '--web', shots, '--out', sheetsDir];
+    const code = await withProcess(python, args, {
+      directory, stdio: ['ignore', 'inherit', 'inherit'], signal,
+    }, (_, closed) => closed);
+    if (code !== 0) throw Error('Stitcher exited with code ' + code);
+    const summaryFile = path.join(sheetsDir, 'summary.json');
+    const summary = JSON.parse(await fsp.readFile(summaryFile, 'utf8'));
+    if (summary.totals?.pairs !== files.length) throw Error('Incomplete screenshot comparison');
+    summary.web_dir = outDir;
+    await fsp.writeFile(summaryFile, JSON.stringify(summary, null, 2));
+    return { ok: true, sheetsDir, summary };
+  } catch (error) {
+    signal.throwIfAborted();
+    console.error('[parity] Stitching failed:', error.message);
+    return { ok: false, sheetsDir, error: error.message };
+  } finally {
+    await fsp.rm(shots, { recursive: true, force: true });
+  }
 }
 
 export function buildReport(opts, chromePath, result, stitchResult) {
@@ -186,6 +191,7 @@ export function buildReport(opts, chromePath, result, stitchResult) {
     failedRequests.length === 0 &&
     captureErrors === 0 &&
     blankFailures === 0 &&
+    (!opts.stitch || stitchResult?.ok === true) &&
     (stage1Stability ? stage1Stability.passed : true);
 
   const strictPassed =
@@ -223,6 +229,7 @@ export function buildReport(opts, chromePath, result, stitchResult) {
     stitch: stitchResult
       ? {
           ok: stitchResult.ok,
+          error: stitchResult.error,
           sheetsDir: stitchResult.sheetsDir,
           totals: stitchResult.summary?.totals ?? null,
           contactSheets: stitchResult.summary?.contact_sheets ?? [],

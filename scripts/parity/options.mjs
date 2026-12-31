@@ -14,12 +14,12 @@ Usage:
 
 Options:
   --mode <stage1|full>   Audit mode (default: stage1)
-  --dist <dir>           Built web directory to serve (default: tmp/preview/web)
+  --dist <dir>           Built web directory to serve (default: build/web)
   --out <dir>            Output directory for PNGs, report.json, and sheets/ (default: tmp/parity-diff)
   --native <dir>         Native golden reference PNG directory (default: tmp/native-ref)
   --no-stitch            Skip invoking scripts/stitch-parity-sheets.py
-  --strict               Exit non-zero if any view uses a fallback or refresh restoration fails
-  --keep-profile         Keep temporary headless Chrome user-data-dir for debugging
+  --strict               Also fail on console errors, fallback views or a failed refresh
+  --keep-profile         Keep a unique Chrome profile under tmp/ for debugging
   -h, --help             Show this help message
 `.trim());
 }
@@ -53,7 +53,7 @@ export function parseCliArgs(argv) {
   }
   return {
     mode,
-    distDir: resolveDirArg(values.dist, 'tmp/preview/web'),
+    distDir: resolveDirArg(values.dist, 'build/web'),
     outDir: values.out ? path.resolve(values.out) : path.join(REPO_ROOT, 'tmp/parity-diff'),
     nativeDir: resolveDirArg(values.native, 'tmp/native-ref'),
     stitch: !values['no-stitch'],

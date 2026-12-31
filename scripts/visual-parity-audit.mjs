@@ -1,37 +1,16 @@
 #!/usr/bin/env node
 /** Compare the built web app against 1280×720 native reference captures. */
-import fs from 'node:fs';
-import fsp from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import path from 'node:path';
-import { parseCliArgs, printHelp } from './parity/options.mjs';
+import { parseCliArgs, printHelp, REPO_ROOT } from './parity/options.mjs';
 import { findChrome, withBrowser } from './parity/browser.mjs';
 import { runScenarios } from './parity/scenarios.mjs';
 import { buildReport, createRecorder, createTelemetry, runStitcher, writeReport } from './parity/report.mjs';
 
-async function main() {
-  const opts = parseCliArgs(process.argv.slice(2));
-  if (opts.help) {
-    printHelp();
-    return;
-  }
-
-  if (!fs.existsSync(opts.distDir) || !fs.existsSync(path.join(opts.distDir, 'index.html'))) {
-    throw new Error(
-      `Dist directory missing or has no index.html: ${opts.distDir}\n` +
-        'Build the web app first or pass --dist <dir>.'
-    );
-  }
-
+async function audit(opts) {
   const chromePath = findChrome();
-  await fsp.mkdir(opts.outDir, { recursive: true });
-
-  // Clean stale web PNGs in outDir from previous runs so sheets only include this audit's shots
-  for (const existing of await fsp.readdir(opts.outDir)) {
-    if (existing.endsWith('.png')) {
-      await fsp.rm(path.join(opts.outDir, existing), { force: true });
-    }
-  }
-
+  console.log(`[parity] Mode: ${opts.mode} · Output: ${opts.outDir}`);
   const { scenes, captures, telemetry, serverErrors } = await withBrowser(opts, chromePath, async (cdp, server) => {
     const telemetry = createTelemetry(server.baseUrl);
     cdp.onEvent(telemetry.onEvent);
@@ -41,18 +20,37 @@ async function main() {
   });
 
   const result = { ...scenes, captures, telemetry: telemetry.finish(serverErrors) };
-  // Run Pillow side-by-side stitcher
-  let stitchResult = null;
-  if (opts.stitch) {
-    console.log('[parity] Stitching Native-vs-Web side-by-side sheets...');
-    stitchResult = await runStitcher(opts.nativeDir, opts.outDir);
-  }
-  const report = buildReport(opts, chromePath, result, stitchResult);
+  const stitch = opts.stitch ? await runStitcher(opts, result) : null;
+  const report = buildReport(opts, chromePath, result, stitch);
   await writeReport(report);
   if (!report.passed) process.exitCode = 1;
 }
 
-main().catch((err) => {
-  console.error('[parity] FATAL:', err);
-  process.exit(1);
+async function main() {
+  const opts = parseCliArgs(process.argv.slice(2));
+  if (opts.help) return printHelp();
+  if (!existsSync(path.join(opts.distDir, 'index.html'))) {
+    throw Error(`No index.html in ${opts.distDir}. Build the web app or pass --dist <dir>.`);
+  }
+  await mkdir(opts.outDir, { recursive: true });
+  const tmp = path.join(REPO_ROOT, 'tmp', 'visual-parity-audit');
+  await mkdir(tmp, { recursive: true });
+  const directory = await mkdtemp(path.join(tmp, 'run-'));
+  const stop = new AbortController();
+  const interrupt = () => stop.abort(Error('Visual audit interrupted'));
+  const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(5 * 60_000)]);
+  process.once('SIGINT', interrupt);
+  process.once('SIGTERM', interrupt);
+  try {
+    await audit({ ...opts, directory, signal });
+  } finally {
+    process.off('SIGINT', interrupt);
+    process.off('SIGTERM', interrupt);
+    if (!opts.keepProfile) await rm(directory, { recursive: true, force: true, maxRetries: 5 });
+  }
+}
+
+main().catch(error => {
+  console.error('[parity] FATAL:', error);
+  process.exitCode = 1;
 });
