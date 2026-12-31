@@ -12,6 +12,7 @@ markmap:
 ## 1. 网页前端 (`web/`)
 - **技术栈**：Vite 6 · React 19 · TypeScript 5 · Zustand 5 · Tailwind v4
 - **应用编排 (`src/app/`)**
+  - [前端契约](../web/src/contracts/MODULE.md) 将引擎信封和 MCU 载荷分开定义。[国际化](../web/src/i18n/MODULE.md) 统一词典和比赛、战车通知。
   - [应用运行时](../web/src/app/MODULE.md) 由 `SimMasterRuntime` 组织启动、切图、音频和领域命令。`ArenaViewportController` 持有唯一帧循环，`runtime/viewport/` 协调场景、HUD、HIL 与相机。
   - [状态与动作](../web/src/store/MODULE.md)：`initialState` 负责冷启与重置，`useAppStore` 组合各领域动作。席位、车型与控制源一次提交，供 HIL 同步订阅
   - [资产管理](../web/src/assets/MODULE.md) 按清单分四阶段预加载，分开管理目录、分包、单文件和持久缓存。`sim/robotZip/` 校验用户战车包的物理与外观资源。
