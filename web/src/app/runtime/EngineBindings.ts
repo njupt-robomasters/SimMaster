@@ -226,6 +226,13 @@ export class EngineBindings {
     // 5. Subscribe to store controlSource / robot / profile / arena / connection / referee state
     const unsubStore = useAppStore.subscribe((state, prevState) => {
       if (this.context.disposed) return;
+      const { phase, error } = state.mcuRuntime;
+      const phaseChanged = phase !== prevState.mcuRuntime.phase;
+      if (phaseChanged || error !== prevState.mcuRuntime.error) {
+        const event = { from: prevState.mcuRuntime.phase, phase, reason: error, backend: state.mcuRuntime.backend };
+        if (phase === 'error') offlineLogger.error('MCU', 'HIL failed', event);
+        else offlineLogger.info('MCU', 'HIL state changed', event);
+      }
       const hilInputsChanged =
         state.controlSource !== prevState.controlSource ||
         state.screen !== prevState.screen ||
@@ -248,7 +255,7 @@ export class EngineBindings {
       const sensorsAutoMountInputsChanged =
         hilInputsChanged ||
         state.capabilities.canBridgeWslSensors !== prevState.capabilities.canBridgeWslSensors ||
-        state.mcuRuntime.phase !== prevState.mcuRuntime.phase;
+        phaseChanged;
       if (sensorsAutoMountInputsChanged) {
         this.sensors.reconcileSavedPeripheralsAutoMount();
       }

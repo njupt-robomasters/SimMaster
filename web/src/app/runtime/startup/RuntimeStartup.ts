@@ -119,6 +119,8 @@ async function prepareCachedScene(
 export async function runStartup(options: StartupOptions): Promise<void> {
   const { assets, startup, viewport, progress } = options;
   let shouldNotifyVersionUpdated = false;
+  const startedAt = performance.now();
+  let startupMode = 'cold';
   let roomToResume: PersistedSessionState | undefined;
   try {
     const plan = await startup.plan(assets, saved => {
@@ -127,6 +129,7 @@ export async function runStartup(options: StartupOptions): Promise<void> {
       }
     });
     const { decision, manifest, verifiedCounts: counts } = plan;
+    startupMode = decision?.mode ?? 'cold';
     if (decision?.mode === 'instant-restore' && decision.skipSplash) {
       const saved = decision.targetState;
       if (saved.roomCode && (saved.screen === 'arena' || saved.screen === 'room')) roomToResume = saved;
@@ -213,13 +216,20 @@ export async function runStartup(options: StartupOptions): Promise<void> {
     offlineLogger.updateEnvironment({ cachedBundlesCount: summary.bundles.filter((b) => b.isComplete).length });
     offlineLogger.info('ASSETS', `Startup bundles ready (${summary.totalCachedFiles} cached files)`);
   } catch (err) {
-    offlineLogger.warn('ASSETS', `Startup preload fallback: ${err instanceof Error ? err.message : String(err)}`);
+    offlineLogger.warn('ASSETS', 'Startup preload fallback', {
+      mode: startupMode, reason: String(err), stack: err instanceof Error ? err.stack : undefined,
+    });
     const { arenaId, venueId } = useAppStore.getState();
     progress.holdSplashUntilRendered(arenaId, venueId, localizeRuntimeError(err, '请检查网络连接后重试。'));
   } finally {
     viewport.resolveBootAssetsReady();
     viewport.restoreSession.resolve();
     progress.finishStartup(() => {
+      const { screen, arenaId, activeRenderBackendId } = useAppStore.getState();
+      offlineLogger.info('BOOT', 'Startup complete', {
+        mode: startupMode, screen, arenaId, backend: activeRenderBackendId,
+        elapsedMs: Math.round(performance.now() - startedAt), visualReady: viewport.activeKey !== null,
+      });
       if (shouldNotifyVersionUpdated) {
         useAppStore.getState().pushToast('info', '版本已更新，已返回主菜单');
       }

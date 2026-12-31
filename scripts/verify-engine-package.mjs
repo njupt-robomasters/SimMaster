@@ -102,7 +102,7 @@ async function verifyHandshake(base, health) {
 
 async function verifyHost(engine, options) {
   const { launchEngine } = await import('./engine-startup.mjs');
-  const args = ['--port', '0', '--loopback-only', '--idle-timeout-ms', '1000'];
+  const args = ['--headless=new', '--mute-audio', '--port', '0', '--loopback-only', '--idle-timeout-ms', '1000'];
   const server = launchEngine(engine, [...args, '--exit-on-stdin-eof'], { ...options, timeout: 30000 });
   try {
     const { base, port } = await server.ready;
@@ -153,7 +153,7 @@ export async function verifyEngineArchive(archive, { spec }, desktop = false) {
       assert.match(invoke(path.join(target, 'runtime', 'qemu', spec.qemuBin), ['-machine', 'help'], options),
         /^simmaster-stm32\s/m);
       assert.match(invoke(path.join(target, 'runtime/render', spec.renderBin),
-        ['--headless', '--mute-audio', '--no-activate', '--help'], options), /--headless/);
+        ['--headless=new', '--mute-audio', '--no-activate', '--help'], options), /--headless/);
       await verifyHost(path.join(target, spec.engineBin), options);
     }
     const leakedFiles = [];
