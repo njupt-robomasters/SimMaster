@@ -4,6 +4,11 @@
 
 ---
 
+## 2026-12-31 视角拖动保活与 Linux 双显卡 Zygote 时序
+
+- **非捕鼠态幂等同步不得清空活动拖动（#38）。** 观众态每 40 ms 同步上下文或 React 同模式 `setCameraMode` 时，若在未锁定指针的情况下调用 `exitPointerLock` 并清空 `dragPointerId`，会导致 3/4/5 视角鼠标拖动每拍被打断、只能微动后卡死。仅在驾驶权实际撤销或真实退出 Pointer Lock 时清键与释锁；拖动使用 `setPointerCapture` 保活并在 `up/cancel/blur/detach` 释放，端到端跨越多轮 HUD 同步实测连续旋转与平移。
+- **Linux PRIME 环境变量须早于 Chromium Zygote 生效且有独显默认启用（#39）。** Linux 默认 `gpuPreference` 统一为 `high-performance`，由 `detectLinuxGpu()` 严格校验双显卡后仅对已确认的独显环境注入 PRIME（单卡/核显/虚拟机零注入、零重启动）。因 Linux Electron 在 `main.cjs` 执行前已 fork 出产生 GPU 进程的 unsandboxed Zygote，主进程内改写 `process.env` 无法传给 GPU 进程；且 Wayland 会话下未显式开启原生 Wayland Ozone 时默认走 XWayland（GLX），漏设 `__GLX_VENDOR_LIBRARY_NAME=nvidia` 会落回核显。按实际 Ozone 后端判定 `useGlx`，在单实例锁后按需一次带防重入标记重启动，并在切换偏好重启时写入目标偏好环境，保持引擎子进程零继承。
+
 ## 2026-12-30 原生引擎、外设与浏览器回读
 
 - USB 枚举、流启动、停流与卸载分别核对。无消费者时检查相机采样次数、共享槽和面板状态。图像和串口延迟均用宿主单调时钟取物理采样与最后一段 USB/IP 发送完成时间，缺少同源样本时留空。

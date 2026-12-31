@@ -8,6 +8,8 @@ const MESA_DRIVERS = new Map([
   ['i915', '8086'], ['xe', '8086'], ['radeon', '1002'], ['amdgpu', '1002'], ['nouveau', '10de'],
 ]);
 
+const LINUX_GPU_REEXEC_ENV = 'SIMMASTER_LINUX_GPU_REEXEC';
+
 /** Use PCI addresses, never the order of cardN or a previous Chromium enumeration. */
 function readDrmCards(drmRoot, devRoot) {
   const cards = [];
@@ -62,18 +64,30 @@ function detectLinuxGpu({
   ozone = '', ozoneHint = '', gl = '', angle = '',
 } = {}) {
   const backend = ozone || ozoneHint;
-  const session = env.WAYLAND_DISPLAY || env.XDG_SESSION_TYPE === 'wayland' || backend === 'wayland'
-    ? 'wayland' : env.DISPLAY ? 'x11' : 'unknown';
-  const useGlx = session === 'x11' && (!gl || gl === 'desktop' || gl === 'angle') && (!angle || angle === 'gl');
+  const hasWayland = Boolean(env.WAYLAND_DISPLAY || env.XDG_SESSION_TYPE === 'wayland');
+  const hasX11 = Boolean(env.DISPLAY);
+  const session = hasWayland ? 'wayland' : hasX11 ? 'x11' : 'unknown';
+  // Electron 35 defaults to X11/XWayland when DISPLAY is set unless native Wayland is explicitly
+  // requested via --ozone-platform=wayland or --ozone-platform-hint=wayland|auto.
+  const ozoneBackend = ozone
+    ? ozone
+    : ozoneHint === 'wayland' || (ozoneHint === 'auto' && hasWayland)
+      ? 'wayland'
+      : ozoneHint === 'x11' || hasX11
+        ? 'x11'
+        : hasWayland
+          ? 'wayland'
+          : 'unknown';
+  const useGlx = ozoneBackend === 'x11' && (!gl || gl === 'desktop' || gl === 'angle') && (!angle || angle === 'gl');
   if ((backend && !['auto', 'x11', 'wayland'].includes(backend)) ||
       /swiftshader|disabled|mock/.test(gl + ' ' + angle)) {
-    return { session, useGlx: false };
+    return { session, ozoneBackend, useGlx: false };
   }
   try {
     const cards = readDrmCards(drmRoot, devRoot);
     const primary = cards.find(c => c.primary);
     const target = cards.find(c => !c.primary);
-    const info = { cards, session, useGlx };
+    const info = { cards, session, ozoneBackend, useGlx };
     if (session === 'unknown' || cards.length !== 2 || !primary || !target || primary.pci === target.pci ||
         primary.vendor === '10de' || MESA_DRIVERS.get(primary.driver) !== primary.vendor) return info;
     if (target.vendor === '10de' && target.driver === 'nvidia') {
@@ -85,7 +99,7 @@ function detectLinuxGpu({
     }
     return info;
   } catch (err) {
-    return { session, error: err.message };
+    return { session, ozoneBackend, error: err.message };
   }
 }
 
@@ -99,4 +113,21 @@ function linuxPrimeEnv(probe) {
   return probe?.mesaPci ? { DRI_PRIME: probe.mesaPci } : {};
 }
 
-module.exports = { detectLinuxGpu, linuxPrimeEnv };
+/**
+ * On Linux, Chromium forks its unsandboxed Zygote (which spawns the GPU process) before
+ * main.cjs runs, so in-process process.env mutations cannot reach the GPU process.
+ * Returns true when desired PRIME env vars are not yet present in the inherited startup
+ * environment and we have not already re-executed once.
+ */
+function needsLinuxGpuReexec(currentEnv, desiredGpuEnv, managedKeys) {
+  if (!currentEnv || !desiredGpuEnv || currentEnv[LINUX_GPU_REEXEC_ENV] === '1') return false;
+  if (Object.keys(desiredGpuEnv).length === 0) return false;
+  for (const key of managedKeys) {
+    const expected = Object.prototype.hasOwnProperty.call(desiredGpuEnv, key)
+      ? desiredGpuEnv[key] : undefined;
+    if (currentEnv[key] !== expected) return true;
+  }
+  return false;
+}
+
+module.exports = { LINUX_GPU_REEXEC_ENV, detectLinuxGpu, linuxPrimeEnv, needsLinuxGpuReexec };

@@ -474,8 +474,9 @@ test('desktop/src/main.cjs, preload.cjs, config.cjs and logger.cjs pass syntax c
   assert.match(mainSrc, /createDesktopLogger\(\{\s*logDir\s*\}\)/);
   assert.match(mainSrc, /const ENGINE_GRACEFUL_SHUTDOWN_TIMEOUT_MS = 4000;/);
   assert.match(mainSrc, /applyGpuEnv\(process\.env, appliedPreference, process\.platform, linuxGpu\)/);
+  assert.match(mainSrc, /needsLinuxGpuReexec\(process\.env, desiredGpuEnv, MANAGED_GPU_ENV_KEYS\)/);
   assert.match(mainSrc, /env: engineEnvironment\(process\.env\)/);
-  assert.match(mainSrc, /applyGpuEnv\(process\.env, 'auto'\)/);
+  assert.match(mainSrc, /applyGpuEnv\(process\.env, nextPref, process\.platform, nextLinuxGpu\)/);
   assert.doesNotMatch(mainSrc, /if\s*\(\s*process\.env\[key\]\s*===\s*undefined\s*\)/);
   assert.doesNotMatch(mainSrc, /launchedSilentBg/);
   assert.doesNotMatch(configSrc, /--background-engine|backgroundEngine/);

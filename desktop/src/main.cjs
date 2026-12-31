@@ -15,6 +15,7 @@ const {
 } = require('./cache-cleaner.cjs');
 
 const {
+  MANAGED_GPU_ENV_KEYS,
   parseCliArgs,
   portableUserData,
   parseDeepLinkUrl,
@@ -22,6 +23,7 @@ const {
   parseEngineListeningPort,
   normalizeGpuPreference,
   buildGpuChromiumSwitches,
+  buildGpuEnv,
   applyGpuEnv,
   engineEnvironment,
   loadDesktopConfig,
@@ -37,7 +39,11 @@ const {
   cleanupUpdateBackup,
 } = require('./updater.cjs');
 const { createDesktopLogger } = require('./logger.cjs');
-const { detectLinuxGpu } = require('./linux-gpu.cjs');
+const {
+  LINUX_GPU_REEXEC_ENV,
+  detectLinuxGpu,
+  needsLinuxGpuReexec,
+} = require('./linux-gpu.cjs');
 const { createGpuHealth } = require('./gpu-health.cjs');
 const { createRoomExitGate } = require('./room-exit.cjs');
 
@@ -84,6 +90,11 @@ const graphicsFlags = {
 };
 const linuxGpu = process.platform === 'linux' && appliedPreference === 'high-performance'
   ? detectLinuxGpu(graphicsFlags) : undefined;
+const desiredGpuEnv = buildGpuEnv(appliedPreference, process.platform, linuxGpu);
+const shouldReexecForLinuxGpu = process.platform === 'linux' &&
+  !app.commandLine.hasSwitch('no-zygote') &&
+  needsLinuxGpuReexec(process.env, desiredGpuEnv, MANAGED_GPU_ENV_KEYS);
+delete process.env[LINUX_GPU_REEXEC_ENV];
 const gpuEnv = applyGpuEnv(process.env, appliedPreference, process.platform, linuxGpu);
 for (const sw of buildGpuChromiumSwitches(appliedPreference)) {
   app.commandLine.appendSwitch(sw);
@@ -421,6 +432,20 @@ for (const rawLink of cli.deepLinks) {
 const hasInstanceLock = app.requestSingleInstanceLock();
 if (!hasInstanceLock) {
   app.quit();
+} else if (shouldReexecForLinuxGpu) {
+  app.releaseSingleInstanceLock();
+  process.env[LINUX_GPU_REEXEC_ENV] = '1';
+  appendLog('INFO', 'Re-launching before Chromium GPU Zygote init for Linux GPU env ' + JSON.stringify(gpuEnv));
+  if (cli.headless) {
+    const res = spawnSync(process.execPath, process.argv.slice(1), {
+      env: process.env,
+      stdio: 'inherit',
+    });
+    app.exit(res.status ?? 1);
+  } else {
+    app.relaunch({ args: process.argv.slice(1) });
+    app.exit(0);
+  }
 } else {
   app.on('second-instance', (_event, commandLine) => {
     const args = parseCliArgs(commandLine);
@@ -1040,7 +1065,16 @@ function registerIpcHandlers() {
     if (shouldRelaunch) {
       setImmediate(() => {
         void cleanupResourcesAsync(ENGINE_GRACEFUL_SHUTDOWN_TIMEOUT_MS).finally(() => {
-          applyGpuEnv(process.env, 'auto');
+          const nextLinuxGpu = process.platform === 'linux' && nextPref === 'high-performance'
+            ? detectLinuxGpu(graphicsFlags) : undefined;
+          const nextGpuEnv = applyGpuEnv(process.env, nextPref, process.platform, nextLinuxGpu);
+          if (process.platform === 'linux') {
+            if (Object.keys(nextGpuEnv).length > 0) {
+              process.env[LINUX_GPU_REEXEC_ENV] = '1';
+            } else {
+              delete process.env[LINUX_GPU_REEXEC_ENV];
+            }
+          }
           app.relaunch({ args: stripUpdatedFromArgs(buildRelaunchArgs(process.argv.slice(1))) });
           isQuitting = true;
           app.quit();
@@ -1131,7 +1165,7 @@ function registerIpcHandlers() {
   });
 }
 
-if (hasInstanceLock) {
+if (hasInstanceLock && !shouldReexecForLinuxGpu) {
   app.on('child-process-gone', (_event, details) => {
     gpuHealth.processGone('child-process-gone', details, isShuttingDown || isQuitting);
   });

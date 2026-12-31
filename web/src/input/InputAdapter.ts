@@ -290,6 +290,7 @@ export class InputAdapter {
   }
 
   public setDriverContext(ctx: DriverContext): void {
+    const wasCanDrive = this.canDriveRobot();
     if (ctx.isLoggedInPlayer !== undefined) this.isLoggedInPlayer = ctx.isLoggedInPlayer;
     if (ctx.robotActiveOnline !== undefined) this.robotActiveOnline = ctx.robotActiveOnline;
     if (ctx.allowDirectDrive !== undefined) this.allowDirectDrive = ctx.allowDirectDrive;
@@ -309,7 +310,13 @@ export class InputAdapter {
       this.latch.endRuneHold(this.latchCallbacks());
     }
     if (ctx.robotCapabilities !== undefined) this.latch.setRobotCapabilities(ctx.robotCapabilities);
-    if (!this.canDriveRobot()) this.pointer.onDriverRevoked(this.pointerCallbacks());
+    if (!this.canDriveRobot()) {
+      if (wasCanDrive) {
+        this.pointer.onDriverRevoked(this.pointerCallbacks());
+      } else if (this.pointer.isPointerLocked()) {
+        this.pointer.exitPointerLock(this.pointerCallbacks());
+      }
+    }
     this.emitVt13KeysIfChanged();
   }
 
@@ -356,6 +363,7 @@ export class InputAdapter {
   }
 
   public setCameraMode(mode: CameraMode): void {
+    if (this.cameraMode === mode) return;
     this.cameraMode = mode;
     this.pointer.onCameraModeChanged(mode, this.pointerCallbacks());
   }
