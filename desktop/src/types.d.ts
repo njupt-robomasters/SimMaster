@@ -1,5 +1,3 @@
-type GpuPreference = 'auto' | 'high-performance' | 'low-power';
-
 export interface DesktopShmFramePayload {
   seq: string;
   width: number;
@@ -59,12 +57,8 @@ export interface SimMasterDesktopBridge {
   readonly platform: string;
   readonly systemUsername: string;
   getSystemUsername(): Promise<string>;
-  readonly appliedGpuPreference: GpuPreference;
   readonly webGpuRecovery: 'gpu-crash' | 'renderer-crash' | 'interrupted' | null;
   webGpuAttempt(event: 'begin' | 'ready' | 'dispose' | 'retry', id: number): boolean;
-  getGpuPreference(): Promise<{ currentPreference: GpuPreference; appliedPreference: GpuPreference }>;
-  saveGpuPreference(pref: GpuPreference): Promise<{ ok: boolean; relaunching: boolean; cancelled?: boolean }>;
-  setGpuPreferenceAndRestart(pref: GpuPreference): Promise<{ ok: boolean; relaunching: boolean; cancelled?: boolean }>;
   readonly hasDirectRenderShm: true;
   openDirectRenderShm(
     name: string, width: number, height: number, slotBytes: number,

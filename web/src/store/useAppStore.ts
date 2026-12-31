@@ -31,7 +31,6 @@ import {
   type RelayEndpointConfig,
   type RenderBackendId,
   type RenderQualityConfig,
-  type RobotAppearanceConfig,
   type RenderStats,
   type RenderStatus,
   type RoomDirectoryEntry,
@@ -90,7 +89,6 @@ import {
   type McuRuntimePhase,
   type McuRuntimeTelemetry,
   type OverlayId,
-  type PendingGpuRestartState,
   type RobotCatalogEntry,
   type SensorPendingAction,
   type SensorPendingTransitions,
@@ -199,14 +197,11 @@ export interface AppStoreState {
 
   // Render Pipeline
   renderQuality: RenderQualityConfig;
-  robotAppearance: RobotAppearanceConfig;
-  patchRobotAppearance: (patch: RobotAppearanceConfig) => void;
   activeRenderBackendId: RenderBackendId;
   renderContextRevision: number;
   renderStarting: boolean;
   renderStats: RenderStats;
   availableGpus: GpuAdapterInfo[];
-  pendingGpuRestart: PendingGpuRestartState | null;
 
   // Catalogs & Selection
   arenaCatalog: ArenaCatalogEntry[];
@@ -311,7 +306,6 @@ export interface AppStoreState {
   setRenderStarting: (starting: boolean) => void;
   setRenderStats: (stats: RenderStats) => void;
   setAvailableGpus: (gpus: GpuAdapterInfo[]) => void;
-  setPendingGpuRestart: (pending: PendingGpuRestartState | null) => void;
 
   // Actions — Setup & Catalog
   setArenaCatalog: (arenas: ArenaCatalogEntry[]) => void;
@@ -459,7 +453,6 @@ export function createInitialDataState(hydrateFromStorage = false) {
     isEngineConnecting: false,
     desktopUpdateState: null as DesktopUpdateState | null,
     desktopHandoffState: createInitialDesktopHandoffState(),
-    robotAppearance: savedPrefs?.robotAppearance ?? {},
     renderQuality: savedPrefs?.renderQuality
       ? resolveHydratedRenderQuality(savedPrefs.renderQuality)
       : cloneDefaultRenderQuality(),
@@ -471,7 +464,6 @@ export function createInitialDataState(hydrateFromStorage = false) {
       backendBadge: activeRenderBackendId === 'three-webgl2' ? 'WebGL2' : INITIAL_RENDER_STATS.backendBadge,
     },
     availableGpus: [] as GpuAdapterInfo[],
-    pendingGpuRestart: null as PendingGpuRestartState | null,
     arenaCatalog: DEFAULT_ARENAS.map((a) => ({ ...a, redSeatIds: [...a.redSeatIds], blueSeatIds: [...a.blueSeatIds] })),
     venueCatalog: DEFAULT_VENUES.map((v) => ({ ...v })),
     robotCatalog: DEFAULT_ROBOTS.map((r) => ({ ...r, roles: [...r.roles], capabilitySlots: [...r.capabilitySlots] })),
@@ -861,12 +853,6 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       };
     }),
 
-  patchRobotAppearance: (patch) => {
-    const robotAppearance = { ...get().robotAppearance, ...patch };
-    set({ robotAppearance });
-    patchUserPreferences({ robotAppearance });
-  },
-
   setRenderQuality: (renderQuality) => {
     const { renderQuality: previous, activeRenderBackendId, renderContextRevision } = get();
     const prevPreset = previous.preset;
@@ -1005,7 +991,6 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
 
   setRenderStats: (renderStats) => set({ renderStats }),
   setAvailableGpus: (availableGpus) => set({ availableGpus }),
-  setPendingGpuRestart: (pendingGpuRestart) => set({ pendingGpuRestart }),
 
   setArenaCatalog: (arenaCatalog) => set({ arenaCatalog }),
   setVenueCatalog: (venueCatalog) => set({ venueCatalog }),

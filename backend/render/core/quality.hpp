@@ -20,8 +20,7 @@ struct Quality {
     bool operator==(const Quality &other) const { return values() == other.values(); }
 };
 
-// Ray tracing modes (Performance RT removed in Render-3.1):
-// 0 = off, 1 = simulated, 2 = balanced (HW RT), 3 = full (HW RT)
+// GPU mode IDs shared by the render passes: 0 = off, 2 = balanced, 3 = full.
 struct RaySettings {
     int shadow = 2, ao = 1, reflections = 2;
     float cutoff = .56f, bounce = 1.f, spill = 1.f, history = .85f;

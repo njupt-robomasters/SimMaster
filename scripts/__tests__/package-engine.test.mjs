@@ -41,6 +41,28 @@ test('both root launchers route package engine flags and distinguish desktop dow
   assert.doesNotMatch(text, /"electronDist"|"webSource"|\[package-desktop\]/i);
 });
 
+test('package all freezes the version across all four products and supports the source subcommand', () => {
+  const win = process.platform === 'win32';
+  const command = win ? 'powershell.exe' : 'bash';
+  const args = win ? ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', 'SimMaster.ps1'] : ['SimMaster.sh'];
+  const run = (...extra) => execFileSync(command, [...args, 'package', ...extra], {
+    cwd: root, windowsHide: true, encoding: 'utf8',
+  });
+  assert.match(run('qemu-source', '--help'), /package-qemu-source\.mjs/);
+  const unpacked = run('all', '--dry-run', '--skip-zip', '--rid', 'linux-x64', '--version', 'v1.0.0');
+  assert.deepEqual(unpacked.trim().split(/\r?\n/).map(file => path.basename(file)), [
+    'SimMaster-Web-v1.0.0', 'SimMaster-Desktop-v1.0.0-linux-x64', 'SimMaster-Engine-v1.0.0-linux-x64',
+  ]);
+  for (const rid of ['windows-x64', 'linux-x64', 'macos-arm64']) {
+    const tag = 'v2.3.4-rc.1+build';
+    const lines = run('all', '--dry-run', '--rid', rid, '--version', tag).trim().split(/\r?\n/);
+    assert.deepEqual(lines.map(file => path.basename(file)), [
+      'SimMaster-Web-' + tag + '.zip', 'SimMaster-Desktop-' + tag + '-' + rid + '.zip',
+      'SimMaster-Engine-' + tag + '-' + rid + '.zip', 'SimMaster-QEMU-Source-' + tag + '-' + rid + '.zip',
+    ]);
+  }
+});
+
 test('incomplete native inputs fail without kicking off a compiler or downloading tools', async () => {
   const options = parseEngineArgs(['--rid', 'macos-arm64']);
   await assert.rejects(verifyEngineTree({ ...options, publishDir: path.join(root, 'missing') }), /Missing prebuilt/);
@@ -80,7 +102,7 @@ test('DEFLATE archives preserve POSIX apphosts and coexist with desktop ZIPs in 
   if (process.platform !== 'win32') await fs.symlink('render', path.join(src, 'link'));
   const zip = path.join(out, 'SimMaster-Engine-v1-linux-x64.zip');
   await createZipArchive(src, zip, { posixExec: true });
-  await fs.copyFile(zip, path.join(out, 'SimMaster-v1-linux-x64.zip'));
+  await fs.copyFile(zip, path.join(out, 'SimMaster-Desktop-v1-linux-x64.zip'));
   assert.equal((await writeSha256Sums(out)).length, 2);
   extractEngineArchive(zip, target);
   for (const name of names) {

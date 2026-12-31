@@ -3,15 +3,11 @@ import {
   isNativeAdapterId,
   NATIVE_KEY_BINDINGS,
   type CameraImagingPreset,
-  type GpuPreference,
   type IspProfile,
   type NativeKeyBindingsConfig,
   type QualityPreset,
   type RenderBackendId,
   type RenderQualityConfig,
-  type RobotAppearanceConfig,
-  type RobotCncFinish,
-  type RobotPlateFinish,
 } from '@/contracts';
 import {
   DEFAULT_ROBOT_PARAMETERS,
@@ -72,7 +68,6 @@ export interface PersistedAlgorithmPeripheralsPrefs {
 export interface UserPreferencesV1 {
   version: 1;
   renderQuality?: Partial<RenderQualityConfig>;
-  robotAppearance?: RobotAppearanceConfig;
   activeRenderBackendId?: RenderBackendId;
   keyBindings?: Partial<NativeKeyBindingsConfig>;
   playerPrefs?: PersistedPlayerPrefs;
@@ -85,7 +80,6 @@ export interface UserPreferencesV1 {
 
 export interface UserPreferencesPatch {
   renderQuality?: Partial<RenderQualityConfig>;
-  robotAppearance?: RobotAppearanceConfig;
   activeRenderBackendId?: RenderBackendId;
   keyBindings?: Partial<NativeKeyBindingsConfig>;
   playerPrefs?: PersistedPlayerPrefs;
@@ -97,10 +91,7 @@ export interface UserPreferencesPatch {
 }
 
 const VALID_QUALITY_PRESETS = new Set<QualityPreset>(['low', 'medium', 'high', 'ultra']);
-const VALID_GPU_PREFERENCES = new Set<GpuPreference>(['auto', 'high-performance', 'low-power']);
-const VALID_PLATE_FINISHES = new Set<RobotPlateFinish>(['carbon', 'matte', 'green', 'amber']);
-const VALID_CNC_FINISHES = new Set<RobotCncFinish>(['anodized', 'raw']);
-const VALID_ISP_PROFILES = new Set<IspProfile>(['clean', 'fpv-link', 'hikvision-low-exp', 'custom']);
+const VALID_ISP_PROFILES = new Set<IspProfile>(['clean', 'fpv-link', 'hikvision-low-exp']);
 const VALID_RENDER_BACKENDS = new Set<RenderBackendId>([
   'three-webgpu',
   'three-webgl2',
@@ -211,24 +202,6 @@ function sanitizeImagingPreset(
   return hasAny ? out : undefined;
 }
 
-function sanitizeAppearance(raw: unknown): RobotAppearanceConfig | undefined {
-  if (!isPlainObject(raw)) return undefined;
-  const out: RobotAppearanceConfig = {};
-  if (
-    typeof raw.plateFinish === 'string' &&
-    VALID_PLATE_FINISHES.has(raw.plateFinish as RobotPlateFinish)
-  ) {
-    out.plateFinish = raw.plateFinish as RobotPlateFinish;
-  }
-  if (
-    typeof raw.cncFinish === 'string' &&
-    VALID_CNC_FINISHES.has(raw.cncFinish as RobotCncFinish)
-  ) {
-    out.cncFinish = raw.cncFinish as RobotCncFinish;
-  }
-  return Object.keys(out).length ? out : undefined;
-}
-
 function sanitizeRenderQuality(raw: unknown): Partial<RenderQualityConfig> | undefined {
   if (!isPlainObject(raw)) return undefined;
   const out: Partial<RenderQualityConfig> = {};
@@ -245,8 +218,6 @@ function sanitizeRenderQuality(raw: unknown): Partial<RenderQualityConfig> | und
   if (msaa !== undefined) out.msaa = msaa;
   const planarReflections = asBoolean(raw.planarReflections);
   if (planarReflections !== undefined) out.planarReflections = planarReflections;
-  const simulatedRayTracing = asBoolean(raw.simulatedRayTracing);
-  if (simulatedRayTracing !== undefined) out.simulatedRayTracing = simulatedRayTracing;
   const bloom = asBoolean(raw.bloom);
   if (bloom !== undefined) out.bloom = bloom;
   const rayTracing = asBoolean(raw.rayTracing);
@@ -255,12 +226,6 @@ function sanitizeRenderQuality(raw: unknown): Partial<RenderQualityConfig> | und
   const maxFps = clampInt(raw.maxFps, 0, 360);
   if (maxFps !== undefined) out.maxFps = maxFps;
 
-  if (
-    typeof raw.gpuPreference === 'string' &&
-    VALID_GPU_PREFERENCES.has(raw.gpuPreference as GpuPreference)
-  ) {
-    out.gpuPreference = raw.gpuPreference as GpuPreference;
-  }
   if (raw.selectedAdapterId === null) {
     out.selectedAdapterId = null;
   } else if (isNativeAdapterId(raw.selectedAdapterId)) {
@@ -462,8 +427,6 @@ function sanitizePreferencesRecord(raw: unknown): UserPreferencesV1 {
   const out: UserPreferencesV1 = { version: 1 };
   if (!isPlainObject(raw)) return out;
 
-  const appearance = sanitizeAppearance(raw.robotAppearance);
-  if (appearance) out.robotAppearance = appearance;
   const renderQuality = sanitizeRenderQuality(raw.renderQuality);
   if (renderQuality) out.renderQuality = renderQuality;
 
@@ -528,7 +491,6 @@ export function patchUserPreferences(
   const current = readUserPreferences(storage);
   const mergedRaw: UserPreferencesV1 = {
     version: 1,
-    robotAppearance: { ...current.robotAppearance, ...patch.robotAppearance },
     ...(current.renderQuality || patch.renderQuality
       ? {
           renderQuality: {

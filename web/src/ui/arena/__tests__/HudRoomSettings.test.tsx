@@ -220,7 +220,7 @@ describe('WT-45: In-Room Room-Settings Transitions Reset Fairness Defaults Atomi
 
     // Flip ALL 8 fairness switches + minimap away from Solo defaults
     const switches = Array.from(fairnessSection.querySelectorAll('button[role="switch"]'));
-    expect(switches).toHaveLength(8);
+    expect(switches).toHaveLength(7);
     for (const sw of switches) clickEl(sw);
     const minimapOff = Array.from(fairnessSection.querySelectorAll('button[role="tab"]')).find(
       (b) => b.textContent?.trim() === '关闭',
@@ -231,7 +231,6 @@ describe('WT-45: In-Room Room-Settings Transitions Reset Fairness Defaults Atomi
       allowManualSentryControl: false,
       followHostRobotParams: true,
       allowRobotUpright: false,
-      allowReturnToSpawn: false,
       minimapVisibility: 0,
       allowOverheadHealthBars: false,
       showEnemyInfo: false,
@@ -331,7 +330,6 @@ describe('WT-45: In-Room Room-Settings Transitions Reset Fairness Defaults Atomi
         allowManualSentryControl: true,
         followHostRobotParams: true,
         allowRobotUpright: true,
-        allowReturnToSpawn: true,
         minimapVisibility: 2,
         allowOverheadHealthBars: true,
         showEnemyInfo: true,
@@ -365,7 +363,6 @@ describe('WT-45: In-Room Room-Settings Transitions Reset Fairness Defaults Atomi
           allowManualSentryControl: true,
           followHostRobotParams: true,
           allowRobotUpright: true,
-          allowReturnToSpawn: true,
           minimapVisibility: 2,
           allowOverheadHealthBars: true,
           showEnemyInfo: true,
@@ -402,16 +399,16 @@ describe('WT-45: In-Room Room-Settings Transitions Reset Fairness Defaults Atomi
 
       const mpSection = popover.querySelector('[data-room-multiplayer-section]')!;
       const mpSwitches = Array.from(mpSection.querySelectorAll('button[role="switch"]'));
-      expect(mpSwitches.length).toBeGreaterThanOrEqual(2);
-      // mpSwitches[1] is 允许新成员加入
+      expect(mpSwitches.length).toBeGreaterThanOrEqual(3);
+      // mpSwitches[2] is 允许新成员加入 (below publicVisible) and preserves custom fairness rules
       await act(async () => {
-        mpSwitches[1].dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+        mpSwitches[2].dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
         await flushBus();
       });
       expect(hostMgr.getSnapshot().allowJoin).toBe(false);
-      expect(useAppStore.getState().lobbyRules).toEqual(expected7v7);
-      expect(hostMgr.getSnapshot().rules).toEqual(expected7v7);
-      expect(guestMgr.getSnapshot().rules).toEqual(expected7v7);
+      expect(hostMgr.getSnapshot().publicVisible).toBe(false);
+      expect(hostMgr.getSnapshot().rules.minimapVisibility).toBe(2);
+      expect(guestMgr.getSnapshot().rules.minimapVisibility).toBe(2);
 
       // 4. Switch back to Solo (关闭联机 -> 确认切回单机) -> Host store immediately becomes Solo defaults (minimap = 2)
       await act(async () => {

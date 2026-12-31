@@ -88,7 +88,9 @@ async function createMockRobotRig(options: {
   // Quantized plate mesh (UV-less, mimics KHR_mesh_quantization node scale)
   const plateHolder = new THREE.Group();
   plateHolder.scale.setScalar(plateScale);
-  const plateMat = new THREE.MeshStandardMaterial({ name: 'base_link.plate' });
+  const plateMat = new THREE.MeshStandardMaterial({
+    name: 'base_link.plate', color: new THREE.Color(0.032, 0.036, 0.043), roughness: 0.38, metalness: 0.15,
+  });
   const plateMesh = new THREE.Mesh(
     mkBoxNoUv(0.4 / plateScale, 0.1 / plateScale, 0.3 / plateScale),
     plateMat,
@@ -98,7 +100,9 @@ async function createMockRobotRig(options: {
   materials.push(plateMat);
 
   // CNC, motor, rubber, armor_body
-  const cncMat = new THREE.MeshStandardMaterial({ name: 'base_link.cnc' });
+  const cncMat = new THREE.MeshStandardMaterial({
+    name: 'base_link.cnc', color: new THREE.Color(0.056, 0.065, 0.078), roughness: 0.48, metalness: 0.79,
+  });
   const cncMesh = new THREE.Mesh(mkBoxNoUv(0.2, 0.2, 0.2), cncMat);
   const motorMat = new THREE.MeshStandardMaterial({ name: 'wheel.motor' });
   const motorMesh = new THREE.Mesh(mkBoxNoUv(0.1, 0.1, 0.1), motorMat);
@@ -551,13 +555,11 @@ describe('RobotVisualRig parity with native render & real RMUC robot photos', ()
     }
   });
 
-  it.each([false, true])('applies saved CNC to stock only and preserves fixed hardware and lamps (WebGPU=%s)', async (webGpu) => {
+  it.each([false, true])('preserves the rubber, lamp and armor surfaces during synchronization (WebGPU=%s)', async (webGpu) => {
     const fixture = await createMockRobotRig({ webGpu });
     try {
-      fixture.rig.setSurfaceFinishes('amber', 'raw');
       fixture.rig.syncRobots([makeRobotState()], 1000, true, 2, false);
       const get = (name: string) => findRobotMaterial(fixture.scene, 3, name);
-      const fixed = ['wheel.motor', 'base_link.armor_body', 'rear.cnc', 'camera.plate'].map(get);
       const tread = get('wheel.rubber'), roller = get('launcher.rubber');
       expect(tread.color.toArray()).toEqual([0.015, 0.017, 0.021]);
       expect(roller.color.toArray()).toEqual([0.80, 0.80, 0.80]);
@@ -574,25 +576,14 @@ describe('RobotVisualRig parity with native render & real RMUC robot photos', ()
         mat.roughness, mat.envMapIntensity, mat.map?.uuid, mat.normalMap?.uuid, mat.emissiveMap?.uuid,
       ];
       const original = special.map(appearance);
-      for (const plate of ['amber', 'green', 'carbon', 'matte'] as const) {
-        for (const cnc of ['raw', 'anodized'] as const) {
-          fixture.rig.setSurfaceFinishes(plate, cnc);
-          expect(get('base_link.cnc').color.r).toBe(cnc === 'raw' ? 0.68 : 0.036);
-          for (const hardware of fixed) {
-            expect(hardware.color.toArray()).toEqual([0.036, 0.042, 0.050]);
-            expect(hardware.roughness).toBe(0.34);
-            expect(hardware.metalness).toBe(0.78);
-            expect(hardware.map).toBeNull();
-          }
-          expect(special.map(appearance)).toEqual(original);
-        }
-      }
+      fixture.rig.syncRobots([makeRobotState()], 1100, true, 2, false);
+      expect(special.map(appearance)).toEqual(original);
     } finally {
       fixture.cleanup();
     }
   });
 
-  it('calibrates robot PBR finishes, quantized carbon UV density, envMap binding, and matrix atlas UVs', async () => {
+  it('preserves authored robot surfaces, binds environment maps and drives matrix atlas UVs', async () => {
     const quantizedFixture = await createMockRobotRig({
       profileId: 'quantized_bot',
       quantizedPlateScale: 0.25,
@@ -621,14 +612,10 @@ describe('RobotVisualRig parity with native render & real RMUC robot photos', ()
         false,
       );
 
-      // Quantized 0.25-scale plate MUST produce identical physical UV span as unscaled 1.0 plate
-      const qPlateUv = findRobotMesh(quantizedFixture.scene, 3, 'base_link.plate').geometry.getAttribute('uv');
-      const uPlateUv = findRobotMesh(unscaledFixture.scene, 3, 'base_link.plate').geometry.getAttribute('uv');
-      let qMaxU = -Infinity;
-      let uMaxU = -Infinity;
-      for (let i = 0; i < qPlateUv.count; i++) qMaxU = Math.max(qMaxU, qPlateUv.getX(i));
-      for (let i = 0; i < uPlateUv.count; i++) uMaxU = Math.max(uMaxU, uPlateUv.getX(i));
-      expect(qMaxU).toBeCloseTo(uMaxU, 3);
+      for (const { scene } of [quantizedFixture, unscaledFixture]) {
+        expect(findRobotMesh(scene, 3, 'base_link.plate').geometry.getAttribute('uv')).toBeUndefined();
+        expect(findRobotMesh(scene, 3, 'base_link.cnc').geometry.getAttribute('uv')).toBeUndefined();
+      }
 
       // Verify calibrated PBR finishes & explicit envMap on ALL robot materials (including unlit diffusers)
       const plateMat = findRobotMaterial(quantizedFixture.scene, 3, 'base_link.plate');
@@ -644,47 +631,10 @@ describe('RobotVisualRig parity with native render & real RMUC robot photos', ()
       for (const m of [plateMat, cncMat, rubberMat, ...hardware, screenMat]) {
         expect(m.envMap).toBe(envTex);
       }
-      // Deep matte-satin black carbon weave with restrained studio IBL (zero pale-grey washout!)
-      expect(plateMat.color.r).toBeCloseTo(0.025, 3);
-      expect(plateMat.envMapIntensity).toBeCloseTo(0.22, 3);
-      expect(plateMat.envMapIntensity).toBeLessThanOrEqual(0.32);
-      expect(plateMat.normalMap).not.toBeNull();
-      expect(plateMat.roughnessMap).not.toBeNull();
-
-      // Matte plate finish switch stays deep charcoal with low IBL sheen
-      quantizedFixture.rig.setSurfaceFinishes('matte', 'anodized');
-      expect(plateMat.color.r).toBeCloseTo(0.017, 3);
-      expect(plateMat.envMapIntensity).toBeLessThanOrEqual(0.22);
-      expect(plateMat.map).toBeNull();
-      expect(plateMat.normalMap).toBeNull();
-
-      // Anodized dark black -> Raw brushed silver CNC switch (stark metallic contrast, never chalk-white)
-      expect(cncMat.color.r).toBeCloseTo(0.036, 3);
-      expect(cncMat.metalness).toBeGreaterThanOrEqual(0.65);
-      expect(cncMat.envMapIntensity).toBeCloseTo(0.32, 3);
-      expect(cncMat.envMapIntensity).toBeLessThanOrEqual(0.36);
-      for (const part of hardware) {
-        expect(part.color.equals(cncMat.color)).toBe(true);
-        expect(part.normalMap).toBe(cncMat.normalMap);
-        expect(part.roughnessMap).toBe(cncMat.roughnessMap);
-        expect(findRobotMesh(quantizedFixture.scene, 3, part.name).geometry.getAttribute('uv')).toBeDefined();
-      }
-
-      quantizedFixture.rig.setSurfaceFinishes('carbon', 'raw');
-      expect(cncMat.color.r).toBeCloseTo(0.68, 2);
-      expect(cncMat.metalness).toBeGreaterThanOrEqual(0.88);
-      expect(cncMat.envMapIntensity).toBeCloseTo(0.48, 3);
-      expect(cncMat.envMapIntensity).toBeLessThanOrEqual(0.52);
-      // Brushed silver CNC must starkly pop (>= 15x albedo) against deep black carbon & armor
-      expect(cncMat.color.r / plateMat.color.r).toBeGreaterThan(15);
-
-      for (const part of hardware) {
-        expect(part.color.toArray()).toEqual([0.036, 0.042, 0.050]);
-        expect(part.metalness).toBe(0.78);
-        expect(part.roughness).toBe(0.34);
-        expect(part.normalScale.toArray()).toEqual([0.18, 0.18]);
-        expect(part.envMapIntensity).toBe(0.32);
-      }
+      expect(plateMat.color.toArray()).toEqual([0.032, 0.036, 0.043]);
+      expect(plateMat).toMatchObject({ roughness: 0.38, metalness: 0.15, normalMap: null, roughnessMap: null });
+      expect(cncMat.color.toArray()).toEqual([0.056, 0.065, 0.078]);
+      expect(cncMat).toMatchObject({ roughness: 0.48, metalness: 0.79, normalMap: null, roughnessMap: null });
 
       expect(rubberMat.color.r).toBeCloseTo(0.015, 3);
       expect(rubberMat.roughness).toBeGreaterThanOrEqual(0.85);

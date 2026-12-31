@@ -52,35 +52,6 @@ float visibility(float3 p,float3 n){
 Texture2D VisibilityAO, SpecularLight, DiffuseLight, RawVisibilityAO, RawSpecular, RawDiffuse, RayGuide, SsaoMap;
 Texture2D CourtReflection;
 SamplerState CourtReflection_sampler;
-StructuredBuffer<ArmorEmitter> Emitters;
-StructuredBuffer<uint2> LightCells;
-float3 simulatedIrradiance(float3 p,float3 n) {
-    int2 cell=int2(floor(p.xz+32.));
-    if(any(cell<0)||any(cell>=64)) return 0;
-    uint2 region=LightCells[cell.y*64+cell.x];
-    float3 result=0;
-    [loop] for(uint i=region.x;i<region.x+region.y;i++) {
-        ArmorEmitter e=Emitters[i];
-        float3 delta=transformPosition(e.position,e.animation.x,false)-p;
-        float d2=dot(delta,delta);
-        if(d2<.0001 || d2>2.25) continue;
-        float3 L=delta*rsqrt(d2);
-        float visible=dot(e.outward,e.outward)>.5 ? saturate(dot(transformNormal(e.outward,e.animation.x),-L)) : 1.;
-        if(visible<=0) continue;
-        result+=visible*e.coverage*propEmission(float4(e.radiance,1),e.animation,e.position)*(e.area*saturate(dot(n,L))/(3.14159*d2+e.area))*(1-smoothstep(1.,2.25,d2));
-    }
-    uint dynCount = min(uint(dynamicLightMeta.x), 56u);
-    [loop] for(uint k=0; k<dynCount; ++k) {
-        float4 lp = dynamicLightPos[k];
-        float4 ld = dynamicLightDir[k];
-        float3 delta = lp.xyz - p;
-        float d2 = dot(delta, delta);
-        if (d2 < .0001 || d2 > 2.25) continue;
-        float3 L = delta * rsqrt(d2);
-        result += robotIrradiance(ld, L, d2, lp.w) * (lp.w * saturate(dot(n, L)) / (3.14159 * d2 + lp.w)) * (1. - smoothstep(1., 2.25, d2));
-    }
-    return result;
-}
 float sampleRasterAo(int3 px, float viewZ, float3 N) {
     float centerZ = DepthZ.Load(px).x;
     if (centerZ > 0. && abs(centerZ - viewZ) < max(.012, .008 * viewZ))
@@ -300,8 +271,6 @@ float4 shadeSurface(Vertex v,GBuffer surface) {
         ((hasIndirect && rayMix.y>0) ? indirect : env(N,7))*.18);
     if(hasIndirect && rayMix.y<=0)
         ambient+=base*(1-metal)*indirect*.18;
-    if(temporal.y==1)
-        ambient+=base*(1-metal)*simulatedIrradiance(v.p,N)*11.7*rayMix.z;
     // The clear top film covers a rough pigmented substrate. Its directional
     // reflectance stays low on the matte PVC; metal retains its full Fresnel term.
     if(diffuser) {

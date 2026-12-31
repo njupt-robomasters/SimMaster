@@ -227,9 +227,7 @@ RenderOptionsSchema RenderOptionsSchema::loadOrDefault(const fs::path &assetsDir
 
 json::Value PanelState::toJson(bool hwRtSupported) const {
     static constexpr const char *kQual[] = {"basic", "medium", "high", "custom"};
-    static constexpr const char *kRt[] = {"off", "simulated", "balanced", "full", "custom"};
     static constexpr const char *kImg[] = {"broadcast", "fpv", "hikvision", "custom"};
-    const int rtIdx = rayCustom ? 4 : std::clamp(rt, 0, 3);
 
     json::Object o;
     o["language"] = useChinese ? "zh-CN" : "en-US";
@@ -237,8 +235,6 @@ json::Value PanelState::toJson(bool hwRtSupported) const {
     o["targetFps"] = (targetFps == 0 || (targetFps >= 24 && targetFps <= 360)) ? targetFps : 60;
     o["vsync"] = vsync;
     o["venue"] = venue == 0 ? "default_studio" : "none";
-    o["plateMaterial"] = plateMaterial;
-    o["cncMaterial"] = cncMaterial;
     o["qualityPreset"] = kQual[std::clamp(tier - 1, 0, 3)];
     o["material"] = quality.pbr ? "pbr" : "basic";
     o["msaa"] = quality.samples == 8 ? "8"
@@ -251,7 +247,7 @@ json::Value PanelState::toJson(bool hwRtSupported) const {
     o["shadowQuality"] = quality.shadow == 0 ? "off" : quality.shadow == 1 ? "standard" : "fine";
     o["anisotropy"] = std::to_string(quality.filter);
     o["ambientOcclusion"] = quality.ao;
-    o["rayTracing"] = kRt[rtIdx];
+    o["rayTracing"] = rayCustom ? "custom" : rt == 3 ? "full" : rt == 2 ? "balanced" : "off";
     o["hwRtSupported"] = hwRtSupported;
     o["hwRtActive"] = rt >= 2;
     o["rtShadowSamples"] = rays.shadow;
@@ -295,8 +291,6 @@ void PanelState::applyJson(const json::Value &obj, bool hwRtSupported) {
     }
     if (auto *v = obj.find("vsync")) vsync = v->asBool(vsync);
     if (auto *v = obj.find("venue")) venue = (v->asString() == "none") ? 1 : 0;
-    if (auto *v = obj.find("plateMaterial")) plateMaterial = std::clamp(v->asInt(), 0, 3);
-    if (auto *v = obj.find("cncMaterial")) cncMaterial = std::clamp(v->asInt(), 0, 1);
     if (auto *v = obj.find("view")) view = std::clamp(v->asInt(view), 1, 7);
 
     // Quality preset first, then fine overrides.
@@ -331,7 +325,6 @@ void PanelState::applyJson(const json::Value &obj, bool hwRtSupported) {
     if (auto *v = obj.find("rayTracing")) {
         const auto s = v->asString();
         if (s == "off") { requestedRt = 0; rayCustom = false; rays = RaySettings::preset(0); }
-        else if (s == "simulated") { requestedRt = 1; rayCustom = false; rays = RaySettings::preset(1); }
         else if (s == "balanced") { requestedRt = 2; rayCustom = false; rays = RaySettings::preset(2); }
         else if (s == "full") { requestedRt = 3; rayCustom = false; rays = RaySettings::preset(3); }
         else if (s == "custom") { rayCustom = true; if (requestedRt < 2) requestedRt = 2; }

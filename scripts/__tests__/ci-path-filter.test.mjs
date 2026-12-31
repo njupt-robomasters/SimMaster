@@ -29,6 +29,7 @@ for (const [label, paths, expected] of [
   ['desktop tests', ['desktop/test/cpu.test.cjs'], ['web']],
   ['cross-domain', ['backend/render/main.cpp', 'web/foo.ts', 'backend/engine/foo.cpp'], ['web', 'engine', 'render', 'packages', 'preview']],
   ['Web and docs', ['web/main.ts', 'backend/render/README.md'], ['web', 'preview']],
+  ['Web ZIP workflow', ['.github/workflows/_build-web.yml'], ['web', 'packages', 'preview']],
   ['pipeline', ['.github/workflows/ci.yml'], ['web', 'engine', 'render', 'mcu', 'packages']],
 ]) {
   test('CI paths · ' + label, () => assert.deepEqual(selected(classifyChanges(paths)), expected));
@@ -41,6 +42,8 @@ test('resolve package dependencies separately from the changed scopes', () => {
   assert.deepEqual(plan('docs/design.md'), []);
   assert.deepEqual(plan('web/main.ts'), ['web', 'preview', 'comment']);
   assert.deepEqual(plan('web/main.ts', 'pull_request', { sameRepo: false }), ['web']);
+  assert.deepEqual(plan('.github/workflows/_build-web.yml'),
+    ['web', 'engine', 'render', 'packages', 'preview', 'comment']);
   assert.deepEqual(plan('web/main.ts', 'push'), ['web', 'preview']);
   assert.deepEqual(plan('scripts/engine-contract.mjs'), ['web', 'engine']);
   assert.deepEqual(plan('scripts/verify-engine-package.mjs'), ['web', 'engine', 'render', 'packages', 'comment']);
@@ -57,16 +60,24 @@ test('resolve package dependencies separately from the changed scopes', () => {
   assert.deepEqual(plan('README.md', 'workflow_dispatch'), all);
 });
 
-test('only an unexpired package marker from this repository’s successful PR CI can suppress master packaging', async () => {
+test('only a complete unexpired batch from this repository’s successful PR CI can suppress master packaging', async () => {
   const env = { GITHUB_REPOSITORY: 'org/project', GITHUB_API_URL: 'https://example.invalid', GITHUB_TOKEN: 'read' };
   const good = { conclusion: 'success', event: 'pull_request', path: '.github/workflows/ci.yml',
     head_repository: { full_name: env.GITHUB_REPOSITORY } };
-  const check = (patch, marker = {}) => hasVerifiedPackages('tree', env, async (url, options) => {
+  const version = '20261231-2030-123abcd';
+  const artifacts = [{ name: 'SimMaster-Web-' + version, size_in_bytes: 10 }];
+  for (const rid of ['windows-x64', 'linux-x64', 'macos-arm64']) {
+    for (const kind of ['Desktop', 'Engine', 'QEMU-Source']) {
+      artifacts.push({ name: 'SimMaster-' + kind + '-' + version + '-' + rid, size_in_bytes: 10 });
+    }
+  }
+  const check = (patch, marker = {}, batch = artifacts) => hasVerifiedPackages('tree', env, async (url, options) => {
     assert.equal(options.headers.Authorization, 'Bearer read');
     const root = env.GITHUB_API_URL + '/repos/org/project/actions/';
     if (url === root + 'artifacts?name=ci-packages-tree') {
       return Response.json({ artifacts: [{ name: 'ci-packages-tree', workflow_run: { id: 123 }, ...marker }] });
     }
+    if (url === root + 'runs/123/artifacts?per_page=100') return Response.json({ artifacts: batch });
     assert.equal(url, root + 'runs/123');
     return Response.json({ ...good, ...patch });
   });
@@ -77,6 +88,13 @@ test('only an unexpired package marker from this repository’s successful PR CI
     assert.equal(await check(patch), false);
   }
   assert.equal(await check({}, { expired: true }), false);
+  for (const [index, file] of artifacts.entries()) {
+    assert.equal(await check({}, {}, artifacts.filter(a => a !== file)), false, 'Missing ' + file.name);
+    for (const patch of [{ expired: true }, { size_in_bytes: 0 }, { name: file.name.replace(version, 'v1.0.0') }]) {
+      const batch = artifacts.with(index, { ...file, ...patch });
+      assert.equal(await check({}, {}, batch), false, 'Unusable ' + file.name);
+    }
+  }
   assert.equal(await check({}, { name: 'ci-packages-another-tree' }), false);
   await assert.rejects(hasVerifiedPackages('tree', env, async () => new Response(null, { status: 403 })), /403/);
 });

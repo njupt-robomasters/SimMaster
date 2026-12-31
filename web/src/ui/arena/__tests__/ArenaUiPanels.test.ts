@@ -266,11 +266,11 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
     const gfxHtml = renderWithI18n(
       React.createElement(QuickGraphicsPopover, { onClose: () => {} })
     );
-    // Collapsed 成像预设 renders all 4 native presets and ZERO exposure sliders outside 成像细节
+    // Collapsed 成像预设 renders all 3 native presets and ZERO exposure sliders outside 成像细节
     expect(gfxHtml).toContain('直播');
     expect(gfxHtml).toContain('图传');
     expect(gfxHtml).toContain('海康');
-    expect(gfxHtml).toContain('自定义');
+    expect(gfxHtml).not.toContain('自定义');
     expect(gfxHtml).toContain('▸ 成像细节');
     expect(gfxHtml).not.toContain('data-imaging-details-panel');
     expect(gfxHtml).not.toContain('主视角曝光');
@@ -383,13 +383,13 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
     expect(useAppStore.getState().renderQuality.aimbotImaging.gainDb).toBe(6.0);
     expect(useAppStore.getState().renderQuality.aimbotExposureMs).toBe(4.0);
 
-    // Editing color/bloom detail flips ispProfile to 'custom'
+    // Editing color/bloom preserves the selected preset for reapplication
     applyImagingDetailPatch(
       { saturation: 1.25 },
       useAppStore.getState().renderQuality,
       useAppStore.getState().patchRenderQuality
     );
-    expect(useAppStore.getState().renderQuality.mainImaging.ispProfile).toBe('custom');
+    expect(useAppStore.getState().renderQuality.mainImaging.ispProfile).toBe('hikvision-low-exp');
     expect(useAppStore.getState().renderQuality.mainImaging.saturation).toBe(1.25);
 
     // Verify exposure conversion & unified WebGL2/WebGPU ISP shader alignment
@@ -470,7 +470,7 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
     expect(pPanelHtml).toContain('data-login-seat-select');
     expect(pPanelHtml).toContain('data-login-logout-btn');
     expect(pPanelHtml).toContain('性能设置');
-    expect(pPanelHtml).toContain('图传成像');
+    expect(pPanelHtml).toContain('图传解码方式');
     expect(pPanelHtml).toContain('信道配置');
     expect(pPanelHtml).toContain('data-video-channel-row');
     expect(pPanelHtml).toContain('disabled=""');
@@ -599,14 +599,17 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
     expect(mainMenuHtml).toContain('data-global-top-chrome');
     expect(mainMenuHtml).toContain('data-brand-tagline');
     expect(mainMenuHtml).toContain('机甲全栈模拟器');
-    expect(mainMenuHtml).toContain('赛场对战 · 电控 · 算法一体化模拟');
+    expect(mainMenuHtml).not.toContain('赛场对战 · 电控 · 算法一体化模拟');
+    expect(mainMenuHtml).not.toContain('data-brand-subtitle');
+    expect(mainMenuHtml).toContain('data-main-menu-splash');
     expect(mainMenuHtml).not.toContain('ROBOMASTER');
     expect(mainMenuHtml).toContain('SimMaster');
     expect(mainMenuHtml).not.toContain('emblem.png');
     expect(mainMenuHtml).not.toContain('开源机器人仿真平台');
     const mainMenuEnHtml = renderWithI18n(React.createElement(MainMenuPanel), 'en-US');
     expect(mainMenuEnHtml).toContain('Full-Stack RoboMaster Simulator');
-    expect(mainMenuEnHtml).toContain('Arena Combat · MCU · Algorithm Simulation');
+    expect(mainMenuEnHtml).not.toContain('Arena Combat · MCU · Algorithm Simulation');
+    expect(mainMenuEnHtml).not.toContain('data-brand-subtitle');
     expect(mainMenuEnHtml).not.toContain('ROBOMASTER');
     expect(mainMenuHtml).toContain('开始比赛');
     expect(mainMenuHtml).toContain('加入比赛');
@@ -1357,80 +1360,31 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
     expect(redChromeHtml).toContain(`color:${SM_THEME.red}`);
   });
 
-  it('supports 4-mode Ray Tracing selector (关闭 | 平面反射 | 模拟光追 | 硬件光追) with compact layout, legacy migration & 光追细节 copy', () => {
+  it('shows three reflection modes with independent quality settings and no empty detail drawer', () => {
     const webOpts = getRayTracingOptions(false);
     expect(webOpts.map((o) => [o.value, o.label])).toEqual([
-      ['off', '关闭'],
-      ['planar', '平面反射'],
-      ['sim', '模拟光追'],
-      ['hw', '硬件光追'],
+      ['off', '关闭'], ['planar', '平面反射'], ['hw', '硬件光追'],
     ]);
-    expect(webOpts[0].disabled).toBeUndefined();
-    expect(webOpts[1].disabled).toBeUndefined();
-    expect(webOpts[2].disabled).toBeUndefined();
-    expect(webOpts[3].disabled).toBe(true);
-    expect(webOpts[3].requiresDesktopClient).toBe(true);
-
-    const nativeOpts = getRayTracingOptions(true);
-    expect(nativeOpts[3].disabled).toBe(false);
-    expect(nativeOpts[3].requiresDesktopClient).toBe(false);
-
-    // Default quality ('high') resolves to 'planar'; legacy saved config lacking simulatedRayTracing also migrates cleanly to 'planar'
+    expect(webOpts[2]).toMatchObject({ disabled: true, requiresDesktopClient: true });
+    expect(getRayTracingOptions(true)[2]).toMatchObject({ disabled: false, requiresDesktopClient: false });
     expect(getRayTracingMode(DEFAULT_RENDER_QUALITY)).toBe('planar');
-    const legacySaved = { ...DEFAULT_RENDER_QUALITY };
-    delete legacySaved.simulatedRayTracing;
-    expect(getRayTracingMode(legacySaved)).toBe('planar');
-
-    // Preset patches: 'ultra' enables simulatedRayTracing, 'high' keeps lightweight planarReflections
-    applyQualityPreset('ultra', useAppStore.getState().patchRenderQuality);
-    expect(getRayTracingMode(useAppStore.getState().renderQuality)).toBe('sim');
-    expect(useAppStore.getState().renderQuality.simulatedRayTracing).toBe(true);
-    expect(useAppStore.getState().renderQuality.planarReflections).toBe(true);
-
-    applyQualityPreset('high', useAppStore.getState().patchRenderQuality);
-    expect(getRayTracingMode(useAppStore.getState().renderQuality)).toBe('planar');
-    expect(useAppStore.getState().renderQuality.simulatedRayTracing).toBe(false);
-    expect(useAppStore.getState().renderQuality.planarReflections).toBe(true);
-
-    // 4-mode transitions & SSR rendering of QuickGraphicsPopover + 光追细节
-    const cases = [
-      { mode: 'off' as const, expectedDetail: '标准光栅化', expectedPatch: { rayTracing: false, simulatedRayTracing: false, planarReflections: false } },
-      { mode: 'planar' as const, expectedDetail: '平面反射 + PBR', expectedPatch: { rayTracing: false, simulatedRayTracing: false, planarReflections: true } },
-      { mode: 'sim' as const, expectedDetail: '模拟光追（柔化平面反射 + 菲涅尔高光 + 软阴影 GI）', expectedPatch: { rayTracing: false, simulatedRayTracing: true, planarReflections: true } },
-      { mode: 'hw' as const, expectedDetail: '硬件光追（光追渲染器）', expectedPatch: { rayTracing: true, simulatedRayTracing: true, planarReflections: true } },
-    ];
-    for (const c of cases) {
-      applyRayTracingMode(c.mode, useAppStore.getState().patchRenderQuality);
-      useAppStore.getState().patchCapabilities({
-        canUseNativeRender: c.mode === 'hw',
-        localEngineConnected: c.mode === 'hw',
-      });
-      useAppStore
-        .getState()
-        .setActiveRenderBackendId(c.mode === 'hw' ? 'render-shm' : 'three-webgpu');
+    for (const mode of ['off', 'planar', 'hw'] as const) {
+      applyRayTracingMode(mode, useAppStore.getState().patchRenderQuality);
+      applyQualityPreset('ultra', useAppStore.getState().patchRenderQuality);
       const q = useAppStore.getState().renderQuality;
-      expect(q).toMatchObject(c.expectedPatch);
-      expect(getRayTracingMode(q)).toBe(c.mode);
-
+      expect(getRayTracingMode(q)).toBe(mode);
       const html = renderWithI18n(
         React.createElement(QuickGraphicsPopover, {
           onClose: () => {},
-          defaultRtDetailsOpen: true,
           renderQualityOverride: q,
-          activeRenderBackendIdOverride: c.mode === 'hw' ? 'render-shm' : 'three-webgpu',
-          capabilitiesOverride: {
-            canUseNativeRender: c.mode === 'hw',
-            localEngineConnected: c.mode === 'hw',
-          },
+          activeRenderBackendIdOverride: mode === 'hw' ? 'render-shm' : 'three-webgpu',
+          capabilitiesOverride: { canUseNativeRender: mode === 'hw', localEngineConnected: mode === 'hw' },
         }),
       );
-      expect(html).toContain('关闭');
-      expect(html).toContain('平面反射');
-      expect(html).toContain('模拟光追');
-      expect(html).toContain('硬件光追');
-      expect(html).toContain('px-1.5 text-[11px]');
-      expect(html).toContain('data-rt-details-panel');
-      expect(html).toContain(c.expectedDetail);
+      for (const { label } of webOpts) expect(html).toContain(label);
+      expect(html).not.toContain('模拟光追');
+      expect(html).not.toContain('光追细节');
+      expect(html).not.toContain('data-rt-details-panel');
     }
     useAppStore.getState().resetStore();
   });

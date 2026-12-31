@@ -170,8 +170,6 @@ void Scene::Impl::draw(ITextureView *target, ITextureView *depth, unsigned w, un
 
     if (calibrated && !quality.pbr) f.settings[0] = 0.f;
     const bool robotsMoved = prepareRobotsForFrame(f, sensor);
-    f.dynamicLightMeta[1] = static_cast<float>(optics.plateMaterial);
-    f.dynamicLightMeta[2] = static_cast<float>(optics.cncMaterial);
     const bool reflectCourt = optics.planarReflections && !optics.inspection && quality.pbr && view == 1 &&
                               arena.courtPlanes[0][1] > 0.f && arena.courtPlanes[1][1] > 0.f;
     f.renderClockSec[2] = reflectCourt ? 1.f : 0.f;
@@ -257,14 +255,14 @@ void Scene::Impl::draw(ITextureView *target, ITextureView *depth, unsigned w, un
         // View, chassis, material and light state changes bypass this interval.
         const float clock = renderClockSec > 0.f ? renderClockSec : float(props.time);
         const bool refresh = !hadHistory || robotsMoved || f.settings[3] != 0.f || mirrorLens != f.lens ||
-                             mirrorLeds != f.robotLeds || mirrorFinish != f.dynamicLightMeta ||
+                             mirrorLeds != f.robotLeds || mirrorLightCount != f.dynamicLightMeta[0] ||
                              clock < mirrorTime || clock - mirrorTime >= 1.f / 30.f;
         if (refresh) {
             drawReflection(f);
             mirrorTime = clock;
             mirrorLens = f.lens;
             mirrorLeds = f.robotLeds;
-            mirrorFinish = f.dynamicLightMeta;
+            mirrorLightCount = f.dynamicLightMeta[0];
             boundVb = boundIb = nullptr;
         }
     } else {

@@ -70,7 +70,7 @@ describe('MCU controls', () => {
     await mount('en-US');
     expect(mode()?.getAttribute('aria-disabled')).toBe('true');
     act(() => { mode()!.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })); });
-    expect(document.querySelector('[data-desktop-hover-popover]')?.textContent).toContain('SimMaster desktop app');
+    expect(document.querySelector('[data-desktop-hover-popover]')?.textContent).toContain('Requires local engine');
     for (const action of ['wakeup', 'download']) {
       act(() => document.querySelector<HTMLButtonElement>('[data-desktop-action="' + action + '"]')!.click());
     }
@@ -87,7 +87,7 @@ describe('MCU controls', () => {
         return true;
       });
     await mount('en-US');
-    expect(mode()?.title).toContain('Connecting');
+    expect(mode()?.title).toBe('Local engine connecting…');
     expect(document.querySelector('[data-desktop-hover-tip]')).toBeNull();
     await act(async () => mode()!.click());
     expect(connect).toHaveBeenCalledOnce();

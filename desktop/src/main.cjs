@@ -21,8 +21,6 @@ const {
   parseDeepLinkUrl,
   buildRelaunchArgs,
   parseEngineListeningPort,
-  normalizeGpuPreference,
-  buildGpuChromiumSwitches,
   buildGpuEnv,
   applyGpuEnv,
   engineEnvironment,
@@ -80,26 +78,23 @@ function appendLog(level, message) {
   }
 }
 
-// Load persisted GPU preference BEFORE app ready so Chromium GPU flags take effect
+// Apply the Chromium power hint before app readiness. Native render selects its own device.
 const desktopConfig = loadDesktopConfig(configDir);
-const appliedPreference = desktopConfig.gpuPreference;
 const graphicsFlags = {
   ozone: app.commandLine.getSwitchValue('ozone-platform'),
   ozoneHint: app.commandLine.getSwitchValue('ozone-platform-hint'),
   gl: app.commandLine.getSwitchValue('use-gl'),
   angle: app.commandLine.getSwitchValue('use-angle'),
 };
-const linuxGpu = process.platform === 'linux' && appliedPreference === 'high-performance'
+const linuxGpu = process.platform === 'linux'
   ? detectLinuxGpu(graphicsFlags) : undefined;
-const desiredGpuEnv = buildGpuEnv(appliedPreference, process.platform, linuxGpu);
+const desiredGpuEnv = buildGpuEnv(process.platform, linuxGpu);
 const shouldReexecForLinuxGpu = process.platform === 'linux' &&
   !app.commandLine.hasSwitch('no-zygote') &&
   needsLinuxGpuReexec(process.env, desiredGpuEnv, MANAGED_GPU_ENV_KEYS);
 delete process.env[LINUX_GPU_REEXEC_ENV];
-const gpuEnv = applyGpuEnv(process.env, appliedPreference, process.platform, linuxGpu);
-for (const sw of buildGpuChromiumSwitches(appliedPreference)) {
-  app.commandLine.appendSwitch(sw);
-}
+const gpuEnv = applyGpuEnv(process.env, process.platform, linuxGpu);
+app.commandLine.appendSwitch('force_high_performance_gpu');
 // Disable Windows 11 EcoQoS & background tab/window throttling so desktop 3D simulation,
 // WebRTC networking, and local engine telemetry stay responsive when switching to an IDE.
 app.commandLine.appendSwitch('disable-features', 'UseEcoQoSForBackgroundProcess');
@@ -1039,65 +1034,12 @@ function registerIpcHandlers() {
     event.sender === mainWindow?.webContents && event.senderFrame === event.sender.mainFrame;
   ipcMain.on('simmaster:webgpu-state', event => {
     event.returnValue = fromMainFrame(event) ? {
-      recovery: gpuHealth.recovery(), appliedPreference,
+      recovery: gpuHealth.recovery(),
     } : null;
   });
   ipcMain.on('simmaster:webgpu-attempt', (event, action, id) => {
     event.returnValue = fromMainFrame(event) && gpuHealth.attempt(action, id);
   });
-  ipcMain.handle('simmaster:get-gpu-preference', () => ({
-    currentPreference: desktopConfig.gpuPreference,
-    appliedPreference,
-  }));
-
-  ipcMain.handle('simmaster:set-gpu-preference', async (event, payload = {}) => {
-    const nextPref = normalizeGpuPreference(payload.gpuPreference);
-    if (!fromMainFrame(event) || nextPref !== payload.gpuPreference) {
-      return { ok: false, relaunching: false };
-    }
-    const shouldRelaunch = payload.relaunch === true;
-    if (shouldRelaunch && !(await roomExit.request('restart'))) {
-      return { ok: false, relaunching: false, cancelled: true };
-    }
-    try {
-      saveDesktopConfig(configDir, { ...desktopConfig, gpuPreference: nextPref });
-      desktopConfig.gpuPreference = nextPref;
-    } catch (error) {
-      if (shouldRelaunch) roomExit.abortRestart('restart');
-      throw error;
-    }
-    appendLog('INFO', `Saved GPU preference=${nextPref} applied=${appliedPreference} restart=${shouldRelaunch}`);
-    if (shouldRelaunch) {
-      setImmediate(() => {
-        void cleanupResourcesAsync(ENGINE_GRACEFUL_SHUTDOWN_TIMEOUT_MS).finally(() => {
-          const nextLinuxGpu = process.platform === 'linux' && nextPref === 'high-performance'
-            ? detectLinuxGpu(graphicsFlags) : undefined;
-          const nextGpuEnv = applyGpuEnv(process.env, nextPref, process.platform, nextLinuxGpu);
-          const relaunchArgs = stripUpdatedFromArgs(buildRelaunchArgs(process.argv.slice(1)));
-          if (process.platform === 'linux') {
-            if (Object.keys(nextGpuEnv).length > 0) {
-              process.env[LINUX_GPU_REEXEC_ENV] = '1';
-            } else {
-              delete process.env[LINUX_GPU_REEXEC_ENV];
-            }
-            app.releaseSingleInstanceLock();
-            relaunchLinuxProcess({
-              execPath: process.execPath,
-              args: relaunchArgs,
-              env: process.env,
-              waitForPid: process.pid,
-            });
-          } else {
-            app.relaunch({ args: relaunchArgs });
-          }
-          isQuitting = true;
-          app.quit();
-        });
-      });
-    }
-    return { ok: true, relaunching: shouldRelaunch };
-  });
-
   ipcMain.handle('simmaster:toggle-fullscreen', async () => {
     if (!mainWindow || mainWindow.isDestroyed()) return { fullscreen: false };
     const next = !mainWindow.isFullScreen();
@@ -1186,7 +1128,7 @@ if (hasInstanceLock && !shouldReexecForLinuxGpu) {
   app.on('gpu-info-update', () => { void gpuHealth.snapshot('gpu-info-update'); });
   app.whenReady().then(() => {
     appendLog('INFO', 'GPU startup ' + JSON.stringify({
-      appliedPreference, graphicsFlags, gpuEnv, linuxGpu, recovery: gpuHealth.recovery(),
+      graphicsFlags, gpuEnv, linuxGpu, recovery: gpuHealth.recovery(),
       platform: process.platform, session: process.env.XDG_SESSION_TYPE,
     }));
     void gpuHealth.snapshot('ready');

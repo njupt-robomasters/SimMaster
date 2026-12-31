@@ -1,5 +1,6 @@
 import React from 'react';
 import type { CameraMode } from '@/contracts';
+import { simMasterRuntime } from '@/app/SimMasterRuntime';
 import { togglePlatformFullscreen } from '@/app/PlatformShellAdapter';
 import { useI18n } from '@/i18n';
 import { useAppStore } from '@/store';
@@ -57,6 +58,16 @@ export interface ControlHintStripProps {
   onToggleFullscreen?: () => void;
   onOpenMenu?: () => void;
   className?: string;
+}
+
+export function useActiveFirmwareControls(enabled: boolean) {
+  // A same-ID ZIP replacement changes the catalog entry, even when the selected ID stays the same.
+  const robot = useAppStore((s) => enabled
+    ? s.robotCatalog.find((entry) => entry.profileId === s.selectedProfileId)
+    : undefined);
+  if (!robot) return undefined;
+  const manifest = simMasterRuntime.session.getRobotManifest(robot.profileId);
+  return manifest.profileId === robot.profileId ? manifest.firmwareControls : undefined;
 }
 
 function formatKeyCapLabel(code: string | undefined, fallback: string): string {
@@ -166,6 +177,7 @@ export const ControlHintStrip = React.memo(function ControlHintStrip({
 }: ControlHintStripProps) {
   const { language } = useI18n();
   const isEn = language === 'en-US';
+  const firmware = useActiveFirmwareControls(context === 'arena' && isMcuMode && !isSpectator);
   const toggleOverlay = useAppStore((s) => s.toggleOverlay);
   const setScreen = useAppStore((s) => s.setScreen);
   const keyBindings = useAppStore((s) => s.keyBindings);
@@ -224,12 +236,37 @@ export const ControlHintStrip = React.memo(function ControlHintStrip({
       return [];
     }
 
-    // Arena mode hints:
-    // 1. Logged-in player in FPV/TPV (modes 1-2)
-    // 2. Logged-in player in Broadcast/Top-Down/Free-Fly (modes 3-5)
-    // 3. Spectator mode
-    const inPlayerModes = !isSpectator && (cameraMode === 1 || cameraMode === 2);
-    if (inPlayerModes) {
+    const settingsHint: ControlHintItem = {
+      keyCap: playerSettingsKeyCap,
+      label: isEn ? 'Settings' : '选手设置',
+      onClick: handleOpenPlayerSettings,
+      dataAttr: 'player-settings',
+    };
+    if (!isSpectator && (cameraMode === 1 || cameraMode === 2)) {
+      const refereeHints: ControlHintItem[] = [
+        {
+          keyCap: supplyKeyCap,
+          label: isEn ? 'Supply' : '补给',
+          startGroup: !isMcuMode,
+          onClick: handleOpenSupply,
+          dataAttr: 'supply',
+        },
+        {
+          keyCap: exchangeKeyCap,
+          label: isEn ? 'Exchange' : '兑换',
+          onClick: handleOpenExchange,
+          dataAttr: 'exchange',
+        },
+      ];
+      if (isMcuMode) {
+        const bindings = firmware?.keyboard.map(({ key, label }, index) => ({
+          keyCap: typeof key === 'string' ? key : key[language],
+          label: label[language],
+          startGroup: index === 0,
+          dataAttr: 'firmware',
+        })) ?? [];
+        return [settingsHint, ...refereeHints, ...mapHint, ...bindings];
+      }
       const hints: ControlHintItem[] = [
         { keyCap: 'WASD', label: isEn ? 'Move' : '移动' },
         { keyCap: 'Shift/Ctrl', label: isEn ? 'Spin Top' : '小陀螺' },
@@ -249,38 +286,16 @@ export const ControlHintStrip = React.memo(function ControlHintStrip({
       hints.push(
         { keyCap: isEn ? 'LMB' : '左键', label: isEn ? 'Fire' : '射击', startGroup: true },
         { keyCap: isEn ? 'RMB' : '右键', label: isEn ? 'Auto-Aim' : '自瞄' },
-        {
-          keyCap: supplyKeyCap,
-          label: isEn ? 'Supply' : '补给',
-          startGroup: true,
-          onClick: handleOpenSupply,
-          dataAttr: 'supply',
-        },
-        {
-          keyCap: exchangeKeyCap,
-          label: isEn ? 'Exchange' : '兑换',
-          onClick: handleOpenExchange,
-          dataAttr: 'exchange',
-        },
+        ...refereeHints,
         ...mapHint,
-        {
-          keyCap: playerSettingsKeyCap,
-          label: isEn ? 'Settings' : '选手设置',
-          onClick: handleOpenPlayerSettings,
-          dataAttr: 'player-settings',
-        },
+        settingsHint,
       );
       return hints;
     }
 
     if (!isSpectator) {
       return [
-        {
-          keyCap: playerSettingsKeyCap,
-          label: isEn ? 'Settings' : '选手设置',
-          onClick: handleOpenPlayerSettings,
-          dataAttr: 'player-settings',
-        },
+        settingsHint,
         ...mapHint,
         { keyCap: 'WASD', label: isEn ? 'Pan' : '平移', startGroup: true },
         { keyCap: isEn ? 'Drag' : '鼠标拖拽', label: isEn ? 'Orbit' : '环绕' },
@@ -316,6 +331,9 @@ export const ControlHintStrip = React.memo(function ControlHintStrip({
     ];
   }, [
     leftHints,
+    firmware,
+    language,
+    isMcuMode,
     context,
     isEn,
     isSpectator,

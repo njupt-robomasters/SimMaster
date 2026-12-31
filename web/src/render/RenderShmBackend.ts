@@ -1,6 +1,6 @@
 import type {
   IIndustrialCameraSource, IRenderBackend, RenderFrameState, RenderQualityConfig,
-  RenderStats, RobotAppearanceConfig,
+  RenderStats,
 } from '@/contracts';
 import type { RenderSize } from '@/contracts/RenderProtocol';
 import { createNativeRenderHost, type NativeRenderHostFactory } from './NativeRenderHost';
@@ -34,13 +34,12 @@ export class RenderShmBackend implements IRenderBackend {
   private image?: ImageData;
   private size = { width: 1280, height: 720 };
   private physical = this.size;
-  private appearance: RobotAppearanceConfig = {};
   private arena = '';
   private venue = '';
   private waitingFor?: { arenaId: string; venueId: string };
-  private lastFrameMs = 0;
+  private lastFrameMs?: number;
+  private readonly resetFrameClock = () => { this.lastFrameMs = undefined; };
   private intervalMs = 0;
-  private presented = 0;
   private failure?: Error;
   private lostTimer?: ReturnType<typeof setTimeout>;
   private replay = false;
@@ -50,6 +49,7 @@ export class RenderShmBackend implements IRenderBackend {
   async init(canvas: HTMLCanvasElement, quality: RenderQualityConfig): Promise<void> {
     this.lifetime.signal.throwIfAborted();
     this.canvas = canvas;
+    canvas.ownerDocument?.addEventListener('visibilitychange', this.resetFrameClock);
     const rect = canvas.getBoundingClientRect?.();
     if (rect?.width && rect.height) this.resize(rect.width, rect.height, globalThis.devicePixelRatio || 1);
     else this.resize(canvas.width || 1280, canvas.height || 720, 1);
@@ -63,7 +63,6 @@ export class RenderShmBackend implements IRenderBackend {
       }
       const host = this.hostFactory(this.lifetime);
       this.protocol = new RenderProtocolClient(host, this.lifetime, this.size, quality, this.fail);
-      this.protocol.setAppearance(this.appearance);
       await this.protocol.connect();
     } catch (error) {
       this.dispose();
@@ -78,11 +77,6 @@ export class RenderShmBackend implements IRenderBackend {
 
   async ensureRobotModel(profileId: string): Promise<void> {
     this.protocol?.requestRobot(profileId);
-  }
-
-  setRobotAppearance(appearance: RobotAppearanceConfig): void {
-    this.appearance = appearance;
-    this.protocol?.setAppearance(appearance);
   }
 
   setQuality(quality: RenderQualityConfig): void {
@@ -158,12 +152,12 @@ export class RenderShmBackend implements IRenderBackend {
     this.venue = frame.venueId;
     this.waitingFor = undefined;
     const now = performance.now();
-    if (this.presented && now > this.lastFrameMs) {
-      const dt = now - this.lastFrameMs;
+    // Measure consecutive foreground presentations, excluding suspended tabs.
+    const dt = now - (this.lastFrameMs ?? now);
+    if (dt > 0 && dt <= 250) {
       this.intervalMs = this.intervalMs > 0 ? this.intervalMs * .85 + dt * .15 : dt;
     }
-    ++this.presented;
-    this.lastFrameMs = now;
+    this.lastFrameMs = this.canvas?.ownerDocument?.hidden ? undefined : now;
     this.protocol.confirmPresentation();
   }
 
@@ -230,6 +224,7 @@ export class RenderShmBackend implements IRenderBackend {
     this.lifetime.abort();
     this.listeners.clear();
     clearTimeout(this.lostTimer);
+    this.canvas?.ownerDocument?.removeEventListener('visibilitychange', this.resetFrameClock);
     this.canvas?.removeEventListener?.('webglcontextlost', this.onLost);
     this.blitter?.dispose();
     this.blitter = null;

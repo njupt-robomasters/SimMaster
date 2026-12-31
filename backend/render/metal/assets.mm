@@ -1,6 +1,6 @@
 #include "assets.hpp"
 #include "robot_manifest.hpp"
-#include "robot_finish.hpp"
+#include "robot_rubber.hpp"
 #include "logger.hpp"
 #define CGLTF_IMPLEMENTATION
 #include "armor_geometry.hpp"

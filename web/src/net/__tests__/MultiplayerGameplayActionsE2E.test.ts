@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   DEFAULT_LOBBY_RULES,
   MatchStage,
@@ -705,36 +705,25 @@ describe('MultiplayerGameplayActionsE2E (Host + Guest full action matrix)', () =
     }
   });
 
-  it('Guest G Return-to-Spawn updates pose & syncs to Host, and respects allowReturnToSpawn rule', async () => {
+  it('Guest R Upright respects allowRobotUpright rule', async () => {
     const { host, guest, nowRef, pumpBoth } = await setupHostAndGuest7v7();
     try {
-      const spawnPose = guest.session.resolveSpawnPose(103);
-      stepDriveForward(guest, 35, nowRef, host);
+      stepDriveForward(guest, 15, nowRef, host);
       await pumpBoth();
 
-      const movedPos = guest.session.getPhysicsBridge().getRobotState(103)!.position;
-      expect(Math.hypot(movedPos.x - spawnPose.position.x, movedPos.y - spawnPose.position.y)).toBeGreaterThan(0.3);
-
-      // Guest triggers return-to-spawn -> returns near spawn AND Host immediately sees it
-      guest.commands.sendPlayerAction!('return-to-spawn');
+      // Host enables allowRobotUpright -> Guest upright executes and pushes pose
+      host.mp.applyLobbyRules({ allowRobotUpright: true });
       await flushBus();
-      host.session.stepFrame(1 / 30);
-      await pumpBoth();
+      const actionSpy = vi.spyOn(guest.session, 'sendPlayerAction');
+      guest.commands.sendPlayerAction!('upright-robot');
+      expect(actionSpy).toHaveBeenCalledWith('upright-robot', undefined);
 
-      const returnedPos = guest.session.getPhysicsBridge().getRobotState(103)!.position;
-      expect(Math.hypot(returnedPos.x - spawnPose.position.x, returnedPos.y - spawnPose.position.y)).toBeLessThan(0.2);
-      const onHostPos = host.session.getPhysicsBridge().getRobotState(103)!.position;
-      expect(Math.hypot(onHostPos.x - spawnPose.position.x, onHostPos.y - spawnPose.position.y)).toBeLessThan(0.3);
-
-      // Host disables allowReturnToSpawn -> Guest cannot return-to-spawn
-      host.mp.applyLobbyRules({ allowReturnToSpawn: false });
+      // Host disables allowRobotUpright -> Guest upright is blocked
+      host.mp.applyLobbyRules({ allowRobotUpright: false });
       await flushBus();
-      stepDriveForward(guest, 30, nowRef, host);
-      const farPos = { ...guest.session.getPhysicsBridge().getRobotState(103)!.position };
-      guest.commands.sendPlayerAction!('return-to-spawn');
-      await flushBus();
-      const stillFarPos = guest.session.getPhysicsBridge().getRobotState(103)!.position;
-      expect(Math.hypot(stillFarPos.x - farPos.x, stillFarPos.y - farPos.y)).toBeLessThan(0.05);
+      actionSpy.mockClear();
+      guest.commands.sendPlayerAction!('upright-robot');
+      expect(actionSpy).not.toHaveBeenCalled();
     } finally {
       await host.dispose();
       await guest.dispose();

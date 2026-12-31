@@ -59,7 +59,6 @@ void setImaging(ViewSettings &view, const Value &o, bool industrial, bool bloom)
 
 void SessionSettings::apply(const json::Value &settings, RenderCapabilities caps) {
     const auto &q = section(settings, "quality");
-    const auto &appearance = section(settings, "appearance");
     const auto &main = section(settings, "mainImaging");
     const auto &aux = section(settings, "aimbotImaging");
     const auto &preset = required(q, "preset").asString();
@@ -72,13 +71,9 @@ void SessionSettings::apply(const json::Value &settings, RenderCapabilities caps
     if (!flag(q, "shadows")) base.quality.shadow = 0;
     base.targetFps = number(q, "maxFps", 60, 0, 360);
     base.planarReflections = base.quality.pbr && caps.planarReflections && flag(q, "planarReflections");
-    base.requestedRt = flag(q, "rayTracing") ? (preset == "ultra" ? 3 : 2) :
-                       flag(q, "simulatedRayTracing") ? 1 : 0;
+    base.requestedRt = flag(q, "rayTracing") ? (preset == "ultra" ? 3 : 2) : 0;
     base.apply(caps);
     base.stadium = field(settings, "venueId").asString() != "none";
-    const auto &plate = field(appearance, "plateFinish").asString();
-    base.plateMaterial = plate == "green" ? 2 : plate == "amber" ? 3 : plate == "matte" ? 1 : 0;
-    base.cncMaterial = field(appearance, "cncFinish").asString() == "raw" ? 1 : 0;
 
     preview = flag(settings, "previewAimbotCamera");
     primary = sensor = base;

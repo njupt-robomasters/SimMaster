@@ -34,7 +34,7 @@ CliArgs parseArgs(const std::vector<std::string> &argv) {
                       << "          [--adapter auto|HARDWARE_ID] [--allow-software-adapter] [--size WxH] [--config-dir DIR]\n"
                       << "          [--log-dir DIR] [--assets-dir DIR] [--log-level debug|info|warn|error] [--log-max-mb MB]\n"
                       << "          [--asset PATH] [--arena ID] [--capture PATH.png] [--show-ui|--no-ui] [--detail-panel 1..3]\n"
-                      << "          [--props-panel 0..4] [--rt off|simulated|balanced|full] [--tier low|medium|high]\n"
+                      << "          [--props-panel 0..4] [--rt off|balanced|full] [--tier low|medium|high]\n"
                       << "          [--rt-ao 0..4] [--camera 1..11] [--view 1..7] [--venue stadium|none]\n"
                       << "          [--prop-events SPEC] [--no-activate] [--dx12-debug]\n";
             std::exit(0);
@@ -81,7 +81,6 @@ CliArgs parseArgs(const std::vector<std::string> &argv) {
         } else if (arg == "--rt") {
             const auto v = nextVal();
             if (v == "off") o.rt = 0;
-            else if (v == "simulated") o.rt = 1;
             else if (v == "balanced") o.rt = 2;
             else if (v == "full") o.rt = 3;
             else throw std::runtime_error("Invalid --rt: " + v);

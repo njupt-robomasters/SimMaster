@@ -264,7 +264,7 @@ test('publishUnpackedArtifact preserves history with -2/-3 suffix and pruneOldDi
       await fsp.writeFile(path.join(dir, 'index.html'), label, 'utf8');
     }
 
-    const baseName = 'SimMaster-20261226-2040-70383e4-web';
+    const baseName = 'SimMaster-Web-20261226-2040-70383e4';
     const r1 = await publishUnpackedArtifact(stage1, unpackedRoot, baseName, 'web');
     const r2 = await publishUnpackedArtifact(stage2, unpackedRoot, baseName, 'web');
     const r3 = await publishUnpackedArtifact(stage3, unpackedRoot, baseName, 'web');
@@ -280,17 +280,17 @@ test('publishUnpackedArtifact preserves history with -2/-3 suffix and pruneOldDi
     // Dist purity: remove older web zip while keeping latest web zip & desktop zip
     const distDir = path.join(tmpRoot, 'dist');
     await fsp.mkdir(distDir, { recursive: true });
-    await fsp.writeFile(path.join(distDir, 'SimMaster-20261226-2039-aaaaaaa-web.zip'), 'old-web');
-    await fsp.writeFile(path.join(distDir, 'SimMaster-20261226-2040-70383e4-web.zip'), 'new-web');
-    await fsp.writeFile(path.join(distDir, 'SimMaster-20261226-2039-aaaaaaa-windows-x64.zip'), 'desktop');
+    await fsp.writeFile(path.join(distDir, 'SimMaster-Web-20261226-2039-aaaaaaa.zip'), 'old-web');
+    await fsp.writeFile(path.join(distDir, 'SimMaster-Web-20261226-2040-70383e4.zip'), 'new-web');
+    await fsp.writeFile(path.join(distDir, 'SimMaster-Desktop-20261226-2039-aaaaaaa-windows-x64.zip'), 'desktop');
     await fsp.writeFile(path.join(distDir, 'SHA256SUMS.txt'), 'sums');
 
-    await pruneOldDistArchives(distDir, /^SimMaster-.+-web\.zip$/i, 'SimMaster-20261226-2040-70383e4-web.zip');
+    await pruneOldDistArchives(distDir, /^SimMaster-Web-.+\.zip$/i, 'SimMaster-Web-20261226-2040-70383e4.zip');
     const remaining = (await fsp.readdir(distDir)).sort();
     assert.deepEqual(remaining, [
       'SHA256SUMS.txt',
-      'SimMaster-20261226-2039-aaaaaaa-windows-x64.zip',
-      'SimMaster-20261226-2040-70383e4-web.zip',
+      'SimMaster-Desktop-20261226-2039-aaaaaaa-windows-x64.zip',
+      'SimMaster-Web-20261226-2040-70383e4.zip',
     ]);
   } finally {
     await fsp.rm(tmpRoot, { recursive: true, force: true });
@@ -301,9 +301,9 @@ test('preview-server defaults to 127.0.0.1, supports --open/--no-open/--dir, and
   const tmpRoot = await fsp.mkdtemp(path.join(os.tmpdir(), 'simmaster-preview-test-'));
   try {
     const unpackedRoot = path.join(tmpRoot, 'release', 'unpacked');
-    const olderDir = path.join(unpackedRoot, 'SimMaster-20261226-2030-aaaaaaa-web');
-    const newerDir = path.join(unpackedRoot, 'SimMaster-20261226-2040-70383e4-web');
-    const incompleteDir = path.join(unpackedRoot, 'SimMaster-20261226-2050-fffffff-web');
+    const olderDir = path.join(unpackedRoot, 'SimMaster-Web-20261226-2030-aaaaaaa');
+    const newerDir = path.join(unpackedRoot, 'SimMaster-Web-20261226-2040-70383e4');
+    const incompleteDir = path.join(unpackedRoot, 'SimMaster-Web-20261226-2050-fffffff');
     await fsp.mkdir(olderDir, { recursive: true });
     await fsp.mkdir(newerDir, { recursive: true });
     await fsp.mkdir(incompleteDir, { recursive: true });
@@ -403,8 +403,8 @@ test('SimMaster.ps1 parses cleanly and resolves/auto-extracts latest unpacked we
     // Case 1: unpacked/ is empty, dist/ has two timestamped web zips -> must auto-extract newest into unpacked/
     const distDir = path.join(tmpRepo, 'release', 'dist');
     await fsp.mkdir(distDir, { recursive: true });
-    const oldZipName = 'SimMaster-20261226-2030-aaaaaaa-web.zip';
-    const newZipName = 'SimMaster-20261226-2040-70383e4-web.zip';
+    const oldZipName = 'SimMaster-Web-20261226-2030-aaaaaaa.zip';
+    const newZipName = 'SimMaster-Web-20261226-2040-70383e4.zip';
     await fsp.writeFile(
       path.join(distDir, oldZipName),
       buildZipBuffer([{ name: 'index.html', content: '<h1>OLD-ZIP</h1>' }]),
@@ -424,14 +424,14 @@ test('SimMaster.ps1 parses cleanly and resolves/auto-extracts latest unpacked we
       { stdio: 'pipe', windowsHide: true },
     );
 
-    const expectedUnpackedWeb = path.join(tmpRepo, 'release', 'unpacked', 'SimMaster-20261226-2040-70383e4-web');
+    const expectedUnpackedWeb = path.join(tmpRepo, 'release', 'unpacked', 'SimMaster-Web-20261226-2040-70383e4');
     assert.equal(fs.existsSync(path.join(expectedUnpackedWeb, 'index.html')), true);
     assert.equal(await fsp.readFile(path.join(expectedUnpackedWeb, 'index.html'), 'utf8'), '<h1>NEW-ZIP</h1>');
     const capturedArgs1 = JSON.parse(await fsp.readFile(recordFile, 'utf8'));
     assert.deepEqual(capturedArgs1, ['--dir', expectedUnpackedWeb, '--open']);
 
     // Case 2: Add an even newer unpacked web dir -> must select the newest unpacked dir directly
-    const newerUnpackedWeb = path.join(tmpRepo, 'release', 'unpacked', 'SimMaster-20261226-2045-bbbbbbb-web');
+    const newerUnpackedWeb = path.join(tmpRepo, 'release', 'unpacked', 'SimMaster-Web-20261226-2045-bbbbbbb');
     await fsp.mkdir(newerUnpackedWeb, { recursive: true });
     await fsp.writeFile(path.join(newerUnpackedWeb, 'index.html'), '<h1>NEWER-UNPACKED</h1>', 'utf8');
     const tFuture = new Date(Date.now() + 60_000);
@@ -447,7 +447,7 @@ test('SimMaster.ps1 parses cleanly and resolves/auto-extracts latest unpacked we
 
     // Case 3: Desktop auto-extract from dist/<rid>.zip when unpacked desktop is absent
     const rid = getHostWinRid();
-    const desktopBase = `SimMaster-20261226-2040-70383e4-${rid}`;
+    const desktopBase = `SimMaster-Desktop-20261226-2040-70383e4-${rid}`;
     const desktopZipPath = path.join(distDir, `${desktopBase}.zip`);
     await fsp.writeFile(
       desktopZipPath,
@@ -501,13 +501,13 @@ test('SimMaster.ps1 no-arg opens numbered interactive menu, handles EOF/invalid 
       'utf8',
     );
 
-    const unpackedWeb = path.join(tmpRepo, 'release', 'unpacked', 'SimMaster-20261226-2045-bbbbbbb-web');
+    const unpackedWeb = path.join(tmpRepo, 'release', 'unpacked', 'SimMaster-Web-20261226-2045-bbbbbbb');
     await fsp.mkdir(unpackedWeb, { recursive: true });
     await fsp.writeFile(path.join(unpackedWeb, 'index.html'), '<h1>MENU-WEB</h1>', 'utf8');
 
     // Also place a fake desktop exe so any accidental auto-launch would fail loudly
     const rid = getHostWinRid();
-    const unpackedDesktop = path.join(tmpRepo, 'release', 'unpacked', `SimMaster-20261226-2045-bbbbbbb-${rid}`);
+    const unpackedDesktop = path.join(tmpRepo, 'release', 'unpacked', `SimMaster-Desktop-20261226-2045-bbbbbbb-${rid}`);
     await fsp.mkdir(unpackedDesktop, { recursive: true });
     await fsp.writeFile(path.join(unpackedDesktop, 'SimMaster.exe'), 'NOT-A-VALID-PE-BINARY', 'utf8');
 
@@ -519,7 +519,7 @@ test('SimMaster.ps1 no-arg opens numbered interactive menu, handles EOF/invalid 
 
     // 1. No args + "0\n" prints Chinese numbered menu and exits 0 without launching desktop or web
     const outZero = runPs1([], '0\n');
-    assert.match(outZero, /=== SimMaster 2027 操作菜单 \(Windows\) ===/);
+    assert.match(outZero, /=== SimMaster 操作菜单 \(Windows\) ===/);
     assert.match(outZero, /1\. web\s+启动最新解包网页版/);
     assert.match(outZero, /2\. desktop\s+启动最新解包桌面客户端/);
     assert.match(outZero, /10\. setup web\s+安装 Web 依赖并生成 Proto3 描述符/);
@@ -540,7 +540,7 @@ test('SimMaster.ps1 no-arg opens numbered interactive menu, handles EOF/invalid 
 
     // 2. No args + empty EOF stdin exits 0 cleanly without hanging or launching anything
     const outEof = runPs1([], '');
-    assert.match(outEof, /SimMaster 2027 操作菜单/);
+    assert.match(outEof, /SimMaster 操作菜单/);
     assert.equal(fs.existsSync(recordFile), false, 'EOF must not launch web preview');
 
     // 3. No args + invalid choice "99\n0\n" prints error and re-prompts cleanly
@@ -629,7 +629,7 @@ test('SimMaster.sh passes bash -n syntax validation, menu dispatch, and LF check
           'utf8',
         );
 
-        const unpackedWeb = path.join(tmpRepo, 'release', 'unpacked', 'SimMaster-20261226-2045-bbbbbbb-web');
+        const unpackedWeb = path.join(tmpRepo, 'release', 'unpacked', 'SimMaster-Web-20261226-2045-bbbbbbb');
         await fsp.mkdir(unpackedWeb, { recursive: true });
         await fsp.writeFile(path.join(unpackedWeb, 'index.html'), '<h1>SH-MENU-WEB</h1>', 'utf8');
 
@@ -642,7 +642,7 @@ test('SimMaster.sh passes bash -n syntax validation, menu dispatch, and LF check
 
         // 1. No args + "0\n" prints menu and exits 0 without launching web
         const outZero = runSh([], '0\n');
-        assert.match(outZero, /=== SimMaster 2027 操作菜单 \(Linux \/ macOS\) ===/);
+        assert.match(outZero, /=== SimMaster 操作菜单 \(Linux \/ macOS\) ===/);
         assert.match(outZero, /1\. web\s+启动最新解包网页版/);
         assert.match(outZero, /2\. desktop\s+启动最新解包桌面客户端/);
         assert.match(outZero, /10\. setup web\s+安装 Web 依赖并生成 Proto3 描述符/);
@@ -663,7 +663,7 @@ test('SimMaster.sh passes bash -n syntax validation, menu dispatch, and LF check
 
         // 2. No args + empty EOF stdin exits 0 cleanly without launching anything
         const outEof = runSh([], '');
-        assert.match(outEof, /SimMaster 2027 操作菜单/);
+        assert.match(outEof, /SimMaster 操作菜单/);
         assert.equal(fs.existsSync(recordFile), false, 'EOF must not launch web preview');
 
         // 3. No args + invalid input "99\n0\n" prints invalid notice and exits 0
@@ -696,19 +696,19 @@ test('SimMaster.sh passes bash -n syntax validation, menu dispatch, and LF check
           await fsp.rm(unpackedWeb, { recursive: true, force: true });
           await fsp.mkdir(path.join(tmpRepo, 'release', 'dist'), { recursive: true });
           await fsp.writeFile(
-            path.join(tmpRepo, 'release', 'dist', 'SimMaster-20261226-2040-70383e4-web.zip'),
+            path.join(tmpRepo, 'release', 'dist', 'SimMaster-Web-20261226-2040-70383e4.zip'),
             buildZipBuffer([{ name: 'index.html', content: '<h1>SH-WEB</h1>' }]),
           );
           await fsp.writeFile(previewScriptPath, 'console.log(JSON.stringify(process.argv.slice(2)));\n', 'utf8');
           const [flag, outDir, openFlag] = JSON.parse(runSh(['web', '--no-open'], ''));
           assert.equal(flag, '--dir');
           assert.equal(openFlag, '--no-open');
-          assert.equal(outDir, path.join(tmpRepo, 'release', 'unpacked', 'SimMaster-20261226-2040-70383e4-web'));
+          assert.equal(outDir, path.join(tmpRepo, 'release', 'unpacked', 'SimMaster-Web-20261226-2040-70383e4'));
           assert.equal(await fsp.readFile(path.join(outDir, 'index.html'), 'utf8'), '<h1>SH-WEB</h1>');
 
           // Resolve only. Running the extracted file would start the desktop.
           const rid = parseBuildEngineArgs([]).rid;
-          const desktop = `SimMaster-v1-${rid}`;
+          const desktop = `SimMaster-Desktop-v1-${rid}`;
           const engine = `SimMaster-Engine-v1-${rid}`;
           const dist = path.join(tmpRepo, 'release', 'dist');
           const unpacked = path.join(tmpRepo, 'release', 'unpacked');
@@ -719,6 +719,9 @@ test('SimMaster.sh passes bash -n syntax validation, menu dispatch, and LF check
           await fsp.writeFile(engineZip, buildZipBuffer([{ name: 'SimMaster.Engine', content: 'engine' }]));
           const future = new Date(Date.now() + 60000);
           await fsp.utimes(engineZip, future, future);
+          const sourceZip = path.join(dist, 'SimMaster-QEMU-Source-v1-' + rid + '.zip');
+          await fsp.writeFile(sourceZip, buildZipBuffer([{ name: 'NOTICE', content: 'source' }]));
+          await fsp.utimes(sourceZip, future, future);
           const helper = normalizedSh.slice(0, normalizedSh.indexOf('dispatch_command()'));
           await fsp.writeFile(tmpShPath, helper + '\nresolve_or_extract_desktop_bin\n');
           const expected = path.join(unpacked, desktop, 'SimMaster');

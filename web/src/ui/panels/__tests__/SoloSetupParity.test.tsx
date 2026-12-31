@@ -185,7 +185,7 @@ describe('SoloSetupPanel (开始比赛) Native Parity & Clean Aesthetics', () =>
     expect(box.textContent).toContain('视野增强');
     expect(box.textContent).toContain('小地图');
     expect(box.textContent).toContain('头顶血条');
-    expect(box.textContent).toContain('查看对方信息');
+    expect(box.textContent).toContain('显示敌方信息');
   });
 
   it('resets ALL modified fairness rules to exact target defaults on arena or mode switches and resists idle multiplayer directory ticks', async () => {
@@ -248,7 +248,7 @@ describe('Full-Corner Toggle Switches & Segmented Controls (Zero Chamfer Clips)'
     const container = mount(
       <div>
         <TacticalToggleRow title="允许游戏直控" checked onChange={() => {}} />
-        <TacticalToggleRow title="查看对方信息" checked={false} onChange={() => {}} />
+        <TacticalToggleRow title="显示敌方信息" checked={false} onChange={() => {}} />
         <TacticalToggleSwitch title="头顶血条" checked onChange={() => {}} />
         <TacticalToggleSwitch title="静音" checked={false} onChange={() => {}} compact />
       </div>,

@@ -1,5 +1,28 @@
 {
   "schemaVersion": 2,
+  "firmwareControls": {
+    "vt13": {
+      "C": {"zh-CN": "失能", "en-US": "Off"},
+      "N": {"zh-CN": "使能", "en-US": "On"},
+      "S": {"zh-CN": "预转", "en-US": "Spin"},
+      "pause": {"zh-CN": "退出测试", "en-US": "End test"},
+      "fn1": {"zh-CN": "测试", "en-US": "Test"},
+      "fn2": {"zh-CN": "视觉", "en-US": "Aim"},
+      "trigger": {"zh-CN": "推杆供弹", "en-US": "Feed"},
+      "wheel": {"zh-CN": "旋转", "en-US": "Spin"},
+      "leftStick": {"zh-CN": "云台", "en-US": "Aim"},
+      "rightStick": {"zh-CN": "移动", "en-US": "Move"}
+    },
+    "keyboard": [
+      {"key": "WASD", "label": {"zh-CN": "移动", "en-US": "Move"}},
+      {"key": "Shift/Ctrl", "label": {"zh-CN": "旋转", "en-US": "Spin"}},
+      {"key": "R", "label": {"zh-CN": "掉头", "en-US": "Turn"}},
+      {"key": "F", "label": {"zh-CN": "刷新图形", "en-US": "Redraw"}},
+      {"key": {"zh-CN": "左键", "en-US": "LMB"}, "label": {"zh-CN": "发射", "en-US": "Fire"}},
+      {"key": {"zh-CN": "右键", "en-US": "RMB"}, "label": {"zh-CN": "视觉", "en-US": "Aim"}},
+      {"key": {"zh-CN": "滚轮", "en-US": "Wheel"}, "label": {"zh-CN": "射速", "en-US": "Fire rate"}}
+    ]
+  },
   "boards": [
     {
       "boardId": "main",

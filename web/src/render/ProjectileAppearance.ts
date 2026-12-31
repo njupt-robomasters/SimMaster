@@ -1,12 +1,15 @@
 import * as THREE from 'three';
 
-// Calibrated to native render (Vec{48, 310, 178} / 100) & real UV-charged RoboMaster 17mm phosphor:
-// luminous mint-cyan / aqua-green (#6DFFC6 family) cleanly above LIVE_BLOOM_THRESHOLD (2.55) so
-// flying projectiles exhibit a crisp phosphor glow under LIVE exposure without clipping ACES to white.
-export const PHOSPHOR_CHROMA_RGB = [48 / 310, 1.0, 178 / 310] as const;
+// UV-charged 17 mm phosphor is a saturated mint cyan. Keep the core
+// above the peak-channel threshold and the floor pellets below it.
+export const PHOSPHOR_CHROMA_RGB = [0.08, 1.0, 0.68] as const;
 export const FLYING_EMISSIVE_PEAK_17MM = 4.0;
-// Web HDR tail radiance calibrated to the native 10 ms FPV pass. Keep the ball at full charge.
-export const PHOSPHOR_TRAIL_PEAK = 1.2;
+// Main-view radiance before the shutter and coverage masks. A fast crossing
+// still clears the LIVE peak threshold at the center of the streak.
+export const PHOSPHOR_TRAIL_PEAK = 6.8;
+export const PHOSPHOR_MIN_DWELL = 0.64;
+export const PHOSPHOR_HALO_RADIUS = 1.6;
+export const SENSOR_TRAIL_PEAK = 1.2;
 export const RESTING_EMISSIVE_PEAK = 0.72;
 
 // RMUL white dimpled TPE has no internal emitter.
@@ -24,6 +27,7 @@ export const HEAVY_42MM_STREAK_RADIUS_SCALE = 0.88;
 export const LUMINOUS_42MM_CHROMA_RGB = [0.19, 0.97, 0.52] as const;
 export const LUMINOUS_42MM_EMISSIVE_PEAK = 4.8;
 export const LUMINOUS_42MM_OPACITY = 0.68;
+export const LUMINOUS_42MM_LANDING_PEAK = LUMINOUS_42MM_EMISSIVE_PEAK * LUMINOUS_42MM_OPACITY;
 
 export const HIDDEN_INSTANCE_MATRIX = new THREE.Matrix4().compose(
   new THREE.Vector3(0, -1e6, 0),
@@ -31,86 +35,35 @@ export const HIDDEN_INSTANCE_MATRIX = new THREE.Matrix4().compose(
   new THREE.Vector3(0, 0, 0),
 );
 
-/**
- * Uniform-diameter rounded-end capsule rod along `+Y` spanning `y = -1` (closed rounded tail cap)
- * to `y = 0` (flush with the equator of the leading projectile sphere).
- */
+/** Projected in the head plane, with the front edge at the sphere's equator. */
 export function buildCapsuleStreakGeometry(): THREE.BufferGeometry {
-  const rings: ReadonlyArray<readonly [number, number, number]> = [
-    [-1.0, 0.0, 0.0],
-    [-0.985, 0.56, 0.03],
-    [-0.955, 0.88, 0.08],
-    [-0.91, 1.0, 0.14],
-    [-0.5, 1.0, 0.55],
-    [-0.04, 1.0, 0.96],
-    [0.0, 1.0, 1.0],
-  ];
-  const segs = 10;
-  const stride = segs + 1;
-  const pos = new Float32Array(rings.length * stride * 3);
-  const norm = new Float32Array(rings.length * stride * 3);
-  const uv = new Float32Array(rings.length * stride * 2);
-  const idx: number[] = [];
-
-  for (let iy = 0, p = 0, u = 0; iy < rings.length; iy++) {
-    const [y, r, v] = rings[iy];
-    const isTailTip = iy === 0;
-    for (let ix = 0; ix <= segs; ix++) {
-      const uf = ix / segs;
-      const th = uf * Math.PI * 2;
-      const cx = Math.cos(th);
-      const sz = Math.sin(th);
-      pos[p] = cx * r;
-      pos[p + 1] = y;
-      pos[p + 2] = sz * r;
-      norm[p] = isTailTip ? 0 : cx;
-      norm[p + 1] = isTailTip ? -1 : 0;
-      norm[p + 2] = isTailTip ? 0 : sz;
-      p += 3;
-      uv[u] = uf;
-      uv[u + 1] = v;
-      u += 2;
-    }
-  }
-
-  for (let iy = 0; iy < rings.length - 1; iy++) {
-    for (let ix = 0; ix < segs; ix++) {
-      const a = iy * stride + ix;
-      const b = a + 1;
-      const c = a + stride;
-      const d = c + 1;
-      idx.push(a, c, d, a, d, b);
-    }
-  }
-
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  geo.setAttribute('normal', new THREE.BufferAttribute(norm, 3));
-  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-  geo.setIndex(idx);
-  return geo;
+  return new THREE.PlaneGeometry(2, 1).translate(0, -0.5, 0);
 }
 
-/**
- * Uniform luminous capsule plateau texture (linear RGBA, `NoColorSpace`):
- * soft feather only across the trailing 18% cap (`alpha 0 -> 0.86`), then a solid steady
- * luminous bar (`alpha 0.86 -> 1.0`) preserving exact hue from tail to head.
- */
-function createStreakGradientTexture(): THREE.DataTexture {
-  const height = 64;
-  const data = new Uint8Array(height * 4);
+/** The center and halo share one depth-tested draw on WebGL2 and WebGPU. */
+function createStreakGradientTexture(cap: number): THREE.DataTexture {
+  const width = 65, height = 64;
+  const data = new Uint8Array(width * height * 4);
   for (let iy = 0; iy < height; iy++) {
     const v = iy / (height - 1);
-    const tailT = THREE.MathUtils.clamp(v / 0.18, 0, 1);
-    const tailRamp = tailT * tailT * (3 - 2 * tailT);
-    const alpha = v < 0.18 ? tailRamp * 0.86 : THREE.MathUtils.lerp(0.86, 1.0, (v - 0.18) / 0.82);
-    const o = iy * 4;
-    data[o] = Math.round(THREE.MathUtils.lerp(0.84, 1.0, v) * 255);
-    data[o + 1] = Math.round(THREE.MathUtils.lerp(0.88, 1.0, v) * 255);
-    data[o + 2] = Math.round(THREE.MathUtils.lerp(0.9, 1.0, v) * 255);
-    data[o + 3] = Math.round(alpha * 255);
+    const tail = THREE.MathUtils.smoothstep(v, 0, cap);
+    const opacity = tail * (0.90 + 0.10 * Math.max(0, (v - cap) / (1 - cap)));
+    // Tuck the outer fringe under the spherical head instead of ending
+    // abruptly at the edge of its equatorial plane.
+    const head = THREE.MathUtils.smoothstep(v, 1 - cap * 0.5, 1);
+    for (let ix = 0; ix < width; ix++) {
+      const across = (2 * ix / (width - 1) - 1) * PHOSPHOR_HALO_RADIUS;
+      const r = Math.hypot(across * (1 + 0.80 * head), 1 - tail);
+      const core = 1 - THREE.MathUtils.smoothstep(r, 0.35, 1);
+      const halo = 1 - THREE.MathUtils.smoothstep(r, 0.55, PHOSPHOR_HALO_RADIUS);
+      const o = (iy * width + ix) * 4;
+      data[o] = Math.round(255 * (0.65 + 0.35 * core));
+      data[o + 1] = 255;
+      data[o + 2] = Math.round(255 * (0.94 + 0.06 * core));
+      data[o + 3] = Math.round(255 * opacity * (0.86 * core + 0.14 * halo));
+    }
   }
-  const tex = new THREE.DataTexture(data, 1, height, THREE.RGBAFormat);
+  const tex = new THREE.DataTexture(data, width, height, THREE.RGBAFormat);
   tex.colorSpace = THREE.NoColorSpace;
   tex.magFilter = THREE.LinearFilter;
   tex.minFilter = THREE.LinearFilter;
@@ -298,7 +251,8 @@ export function makeInstancedMesh(
 }
 
 export function createProjectileMaterials() {
-  const streakTex = createStreakGradientTexture();
+  const streakTex = createStreakGradientTexture(0.09);
+  const heavyStreakTex = createStreakGradientTexture(0.20);
   const { albedoMap, normalMap } = createGolfBallTextures();
   const flyingMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
   const restingMat = new THREE.MeshStandardMaterial({
@@ -314,6 +268,17 @@ export function createProjectileMaterials() {
     map: streakTex, alphaMap: dwell, transparent: true, opacity: STREAK_OPACITY, depthWrite: false,
   });
   const heavyStreakMat = streakMat.clone();
+  heavyStreakMat.map = heavyStreakTex;
+
+  // The opaque heavy floor pool starts at the radiance of a translucent
+  // flying round, then each slot independently settles to unit gain.
+  const landingGain = LUMINOUS_42MM_LANDING_PEAK / RESTING_EMISSIVE_PEAK;
+  const afterglow = new THREE.DataTexture(new Uint16Array(
+    [1, 1, 1, 1, landingGain, landingGain, landingGain, 1].map(THREE.DataUtils.toHalfFloat),
+  ), 2, 1, THREE.RGBAFormat, THREE.HalfFloatType);
+  afterglow.channel = 1;
+  afterglow.minFilter = afterglow.magFilter = THREE.LinearFilter;
+  afterglow.needsUpdate = true;
 
   function heavyMaterial(luminous: boolean, resting: boolean) {
     // Floor pellets keep the opaque depth-writing pass even when the phosphor is still charged.
@@ -322,7 +287,7 @@ export function createProjectileMaterials() {
       color: luminous ? 0xb2f3d1 : 0xffffff,
       map: albedoMap, normalMap, normalScale: new THREE.Vector2(0.75, 0.75),
       emissive: luminous ? new THREE.Color(...LUMINOUS_42MM_CHROMA_RGB) : 0x000000,
-      emissiveMap: luminous ? albedoMap : null,
+      emissiveMap: luminous ? (resting ? afterglow : albedoMap) : null,
       emissiveIntensity: luminous ? (resting ? RESTING_EMISSIVE_PEAK : LUMINOUS_42MM_EMISSIVE_PEAK) : 0,
       transparent: translucent,
       opacity: translucent ? LUMINOUS_42MM_OPACITY : 1,
@@ -336,6 +301,6 @@ export function createProjectileMaterials() {
     flyingMat, restingMat, streakMat, heavyStreakMat,
     heavyFlyingMat: heavyMaterial(false, false), heavyRestingMat: heavyMaterial(false, true),
     luminousFlyingMat: heavyMaterial(true, false), luminousRestingMat: heavyMaterial(true, true),
-    textures: [streakTex, dwell, albedoMap, normalMap],
+    textures: [streakTex, heavyStreakTex, dwell, afterglow, albedoMap, normalMap],
   };
 }

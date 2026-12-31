@@ -15,6 +15,9 @@ import {
   HEAVY_42MM_TRAIL_CHROMA_RGB,
   RESTING_EMISSIVE_PEAK,
   PHOSPHOR_TRAIL_PEAK,
+  PHOSPHOR_HALO_RADIUS,
+  PHOSPHOR_MIN_DWELL,
+  SENSOR_TRAIL_PEAK,
   WHITE_TRAIL_PEAK,
   PHOSPHOR_CHROMA_RGB,
 } from './ProjectileAppearance';
@@ -31,8 +34,7 @@ import {
   isHeavy42mmProjectile,
 } from './ProjectileTrailRenderer';
 import { DEFAULT_BLOOM_THRESHOLD, computePeakBloomExcess } from './ThreeJsRenderBackend';
-
-const LIVE_BLOOM_THRESHOLD_REF = 2.55;
+import { LIVE_BLOOM_THRESHOLD } from './PostProcessingSettings';
 
 function makeProjectile(overrides: Partial<RenderProjectileState> = {}): RenderProjectileState {
   return {
@@ -93,14 +95,19 @@ describe('ProjectileTrailRenderer', () => {
     expect((trail.material as THREE.MeshBasicMaterial).alphaMap?.channel).toBe(1);
     expect(uv.count).toEqual(MAX_ACTIVE_INSTANCES);
     const projected = lengthOnHeadPlane(.24);
-    expect((uv.getX(0) - .25) * 2).toBeCloseTo(2 * RADIUS_17MM_M / projected, 5);
+    expect(2 * RADIUS_17MM_M / projected).toBeLessThan(PHOSPHOR_MIN_DWELL);
+    expect((uv.getX(0) - .25) * 2).toBeCloseTo(PHOSPHOR_MIN_DWELL, 5);
+    expect(decomposeInstance(trail, 0).scale.x).toBeCloseTo(RADIUS_17MM_M * PHOSPHOR_HALO_RADIUS, 5);
     renderer.exposeTrails(camera.position, DEFAULT_RENDER_QUALITY.aimbotImaging, camera);
     expect(decomposeInstance(trail, 0).scale.y).toBeCloseTo(lengthOnHeadPlane(.048), 5);
     expect(uv.getX(0)).toBeCloseTo(.75, 5);
+    expect(decomposeInstance(trail, 0).scale.x).toBeCloseTo(RADIUS_17MM_M, 5);
+    expect(readInstanceColor(trail, 0).g).toBeLessThanOrEqual(SENSOR_TRAIL_PEAK);
     renderer.exposeTrails(camera.position, { ...main, exposureEv: 3 }, camera);
     expect(decomposeInstance(trail, 0).scale.y).toBeCloseTo(lengthOnHeadPlane(.384), 5);
     renderer.exposeTrails(camera.position, main, camera);
     expect(decomposeInstance(trail, 0).scale.y).toBeCloseTo(lengthOnHeadPlane(.24), 5);
+    expect((uv.getX(0) - .25) * 2).toBeCloseTo(2 * RADIUS_17MM_M / projected, 5);
     expect(trail.geometry.getAttribute('uv1')).toBe(uv);
     renderer.dispose();
   });
@@ -316,7 +323,7 @@ describe('ProjectileTrailRenderer', () => {
     expect(RADIUS_42MM_M).toBeCloseTo(0.02125, 6);
     expect(RADIUS_42MM_M / RADIUS_17MM_M).toBeCloseTo(2.5, 4);
 
-    // Exact mint-cyan phosphor hue (Vec{48, 310, 178} -> G > B > R, NOT chartreuse yellow-green where R > B)
+    // The green peak and strong cyan shoulder stay distinct after exposure.
     const col17 = readInstanceColor(renderer.flyingBallMesh, 0);
     expect(col17.g).toBeCloseTo(FLYING_EMISSIVE_PEAK_17MM, 2);
     expect(col17.g).toBeGreaterThan(col17.b);
@@ -329,7 +336,7 @@ describe('ProjectileTrailRenderer', () => {
     const peak17 = Math.max(col17.r, col17.g, col17.b);
     expect(peak17).toBeGreaterThanOrEqual(3.8);
     expect(peak17).toBeLessThanOrEqual(4.25);
-    const liveExcess = computePeakBloomExcess(col17.r, col17.g, col17.b, LIVE_BLOOM_THRESHOLD_REF);
+    const liveExcess = computePeakBloomExcess(col17.r, col17.g, col17.b, LIVE_BLOOM_THRESHOLD);
     expect(liveExcess[1]).toBeGreaterThan(1.2);
     expect(liveExcess[1]).toBeLessThan(2.0);
     const defaultExcess = computePeakBloomExcess(col17.r, col17.g, col17.b, DEFAULT_BLOOM_THRESHOLD);
@@ -361,16 +368,13 @@ describe('ProjectileTrailRenderer', () => {
     expect(streakMat.transparent).toBe(true);
     expect(streakMat.depthWrite).toBe(false);
 
-    // Uniform capsule geometry: middle rings have full radius 1.0 (not a pointy tapered comet cone)
+    // One flat quad carries the whole radial profile without overlapping shells.
     const posAttr = renderer.streakMesh.geometry.getAttribute('position') as THREE.BufferAttribute;
-    let midRingMaxRadius = 0;
+    expect(posAttr.count).toBe(4);
     for (let i = 0; i < posAttr.count; i++) {
-      const y = posAttr.getY(i);
-      if (y > -0.92 && y < -0.02) {
-        midRingMaxRadius = Math.max(midRingMaxRadius, Math.hypot(posAttr.getX(i), posAttr.getZ(i)));
-      }
+      expect(Math.abs(posAttr.getX(i))).toBe(1);
+      expect(posAttr.getZ(i)).toBe(0);
     }
-    expect(midRingMaxRadius).toBeCloseTo(1.0, 4);
 
     // Diagonal 3D velocity in MuJoCo Z-up
     const velMj = { x: 18.0, y: 12.0, z: 6.0 };
@@ -387,12 +391,14 @@ describe('ProjectileTrailRenderer', () => {
     const ball1 = decomposeInstance(renderer.flyingBallMesh, 0);
     const streakAxis = new THREE.Vector3(0, 1, 0).applyQuaternion(streak1.quat).normalize();
     expect(streakAxis.dot(expectedDir)).toBeGreaterThan(0.9999);
-    expect(streak1.scale.x).toBeCloseTo(ball1.scale.x, 5);
+    expect(streak1.scale.x).toBeCloseTo(ball1.scale.x * PHOSPHOR_HALO_RADIUS, 5);
     expect(streak1.scale.y).toBeCloseTo(speed * .01, 3);
 
     const streakCol1 = readInstanceColor(renderer.streakMesh, 0);
     expect(streakCol1.g).toBeCloseTo(PHOSPHOR_TRAIL_PEAK, 2);
     expect(streakCol1.b).toBeGreaterThan(streakCol1.r * 3.0);
+    expect(streakCol1.r / streakCol1.g).toBeGreaterThan(PHOSPHOR_CHROMA_RGB[0]);
+    const dwell = 2 * (renderer.streakMesh.geometry.getAttribute('uv1').getX(0) - .25);
 
     // Save the first observed tail position.
     const head1 = mujocoPosToThree(p1.position);
@@ -434,12 +440,24 @@ describe('ProjectileTrailRenderer', () => {
     const tail3 = streak3.pos.clone().addScaledVector(dirBounce, -streak3.scale.y);
     expect(tail3.clone().sub(bouncePos).dot(dirBounce)).toBeGreaterThanOrEqual(-1e-4);
 
-    // Verify capsule plateau texture: smooth feather at tail tip (alpha=0), solid high-opacity bar mid-body (>= 220), full head (255)
-    const texData = streakMat.map!.image.data as Uint8Array;
-    const midIdx = Math.floor(texData.length / 8) * 4;
-    expect(texData[3]).toBe(0);
-    expect(texData[midIdx + 3]).toBeGreaterThanOrEqual(220);
-    expect(texData[texData.length - 1]).toBe(255);
+    // The actual composed center clears bloom, while the soft fringe does not.
+    const { data, width, height } = streakMat.map!.image;
+    const texData = data as Uint8Array;
+    const mid = Math.floor(width / 2);
+    const texel = (x: number, y: number, channel = 3) => texData[(y * width + x) * 4 + channel] / 255;
+    const row = Math.floor(height / 2);
+    expect(texel(mid, 0)).toBe(0);
+    expect(texel(mid, height - 1)).toBe(1);
+    const wing = Math.round(mid / 3);
+    expect(texel(0, row)).toBe(0);
+    expect(texel(wing, row)).toBeGreaterThan(0);
+    expect(texel(wing, height - 1)).toBe(0);
+    expect(texel(wing, row)).toBeCloseTo(texel(2 * mid - wing, row), 6);
+    expect(texel(wing, row, 0)).toBeLessThan(texel(mid, row, 0));
+    const radiance = streakCol1.g * streakMat.opacity * dwell;
+    expect(streakCol1.b * texel(wing, row, 2)).toBeGreaterThan(3 * streakCol1.r * texel(wing, row, 0));
+    expect(texel(mid, row) * radiance).toBeGreaterThan(LIVE_BLOOM_THRESHOLD);
+    expect(texel(wing, row) * radiance).toBeLessThan(LIVE_BLOOM_THRESHOLD);
 
     // Clip in-flight shots approaching the lens without cutting a distant crossing shot.
     const fpvCam = new THREE.Vector3(0, 0.5, 0);
@@ -650,7 +668,7 @@ describe('ProjectileTrailRenderer', () => {
     expect(streakCol42.r / streakCol42.b).toBeCloseTo(HEAVY_42MM_TRAIL_CHROMA_RGB[0] / HEAVY_42MM_TRAIL_CHROMA_RGB[2], 3);
     expect(Math.max(streakCol42.r, streakCol42.g, streakCol42.b)).toBeLessThanOrEqual(WHITE_TRAIL_PEAK + 0.01);
     expect(computePeakBloomExcess(streakCol42.r, streakCol42.g, streakCol42.b, DEFAULT_BLOOM_THRESHOLD)).toEqual([0, 0, 0]);
-    expect(computePeakBloomExcess(streakCol42.r, streakCol42.g, streakCol42.b, LIVE_BLOOM_THRESHOLD_REF)).toEqual([0, 0, 0]);
+    expect(computePeakBloomExcess(streakCol42.r, streakCol42.g, streakCol42.b, LIVE_BLOOM_THRESHOLD)).toEqual([0, 0, 0]);
 
     // Shrink 42mm counts and verify WebGPU fixed capacity invariance + zero-scaled inactive slots + zero buffer reallocation
     renderer.update([mixed[2]], camPos, 1016);

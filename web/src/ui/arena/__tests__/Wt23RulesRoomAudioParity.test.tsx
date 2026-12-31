@@ -155,7 +155,6 @@ describe('WT-23: Offline vs Online Fairness Defaults, 控制规则 Title & Exact
         allowManualSentryControl: true,
         followHostRobotParams: false,
         allowRobotUpright: true,
-        allowReturnToSpawn: true,
         minimapVisibility: 2,
         allowOverheadHealthBars: true,
         showEnemyInfo: true,
@@ -169,7 +168,6 @@ describe('WT-23: Offline vs Online Fairness Defaults, 控制规则 Title & Exact
         allowManualSentryControl: true,
         followHostRobotParams: false,
         allowRobotUpright: false,
-        allowReturnToSpawn: false,
         minimapVisibility: arenaId === 'rmuc2027_7v7' ? 1 : 0,
         allowOverheadHealthBars: false,
         showEnemyInfo: false,
@@ -185,7 +183,7 @@ describe('WT-23: Offline vs Online Fairness Defaults, 控制规则 Title & Exact
     // Initial Solo 7V7
     expect(useAppStore.getState().lobbyRules).toEqual(getDefaultLobbyRulesForMode('rmuc2027_7v7', false));
 
-    // Switch to 开放联机 (7V7) -> minimapVisibility = 1, followHost = false, manualSentry/upright/spawn = false
+    // Switch to 开放联机 (7V7) -> minimapVisibility = 1, followHost = false, manualSentry = true, upright = false
     const openMatchTab = Array.from(container.querySelectorAll('button[role="tab"]')).find(
       (b) => b.textContent?.trim() === '开放联机',
     ) ?? null;
@@ -220,13 +218,15 @@ describe('WT-23: Offline vs Online Fairness Defaults, 控制规则 Title & Exact
     expect(useAppStore.getState().lobbyRules.followHostRobotParams).toBe(false);
   });
 
-  it('renders 控制规则 heading and exact 5-row order in BOTH SoloSetupPanel and RoomFairnessSection', () => {
+  it('renders identical control and visibility rule order in BOTH SoloSetupPanel and RoomFairnessSection', () => {
     const expectedOrder = [
       '允许游戏直控',
       '哨兵手动控制',
       '允许一键扶正',
-      '允许一键回出生点',
       '机器人参数跟随房主和管理员',
+      '允许额外视角',
+      '显示敌方信息',
+      '头顶血条',
     ];
 
     // 1. SoloSetupPanel
@@ -367,13 +367,13 @@ describe('WT-23: Zero 「开房」 Copy, Pinned Top-Left Room Code, Non-Yellow H
 
 });
 
-describe('WT-23: Ballistic Spread Label (10m - 小装甲板) & Unified 弹速极差', () => {
-  it('formats 弹道散布 as 10m - 小装甲板 (and 无散布 at 0) in BOTH Direct Control and MCU modes', () => {
+describe('WT-23: Ballistic Spread Label (10 m - 小装甲板) & Unified 弹速极差', () => {
+  it('formats 弹道散布 as 10 m - 小装甲板 (and 无散布 at 0) in BOTH Direct Control and MCU modes', () => {
     // Direct Control mode
     const directEl = mount(<QuickSimPopover onClose={() => {}} controlSourceOverride="direct" />);
     const directDispInput = directEl.querySelector<HTMLInputElement>('input[aria-label="弹道散布 数值"]');
     expect(directDispInput).not.toBeNull();
-    expect(directDispInput!.value).toBe('10m - 小装甲板');
+    expect(directDispInput!.value).toBe('10 m - 小装甲板');
     expect(directEl.textContent).toContain('弹速极差');
     expect(directEl.textContent).not.toContain('弹速波动');
 
@@ -387,10 +387,10 @@ describe('WT-23: Ballistic Spread Label (10m - 小装甲板) & Unified 弹速极
     });
     expect(directDispInput!.value).toBe('无散布');
 
-    // Reset launcher defaults -> restores 10m - 小装甲板
+    // Reset launcher defaults -> restores 10 m - 小装甲板
     const launcherResetBtn = directEl.querySelector('[data-sim-card="launcher"] button');
     click(launcherResetBtn);
-    expect(directDispInput!.value).toBe('10m - 小装甲板');
+    expect(directDispInput!.value).toBe('10 m - 小装甲板');
 
     act(() => root!.unmount());
     hostEl!.remove();
@@ -407,7 +407,7 @@ describe('WT-23: Ballistic Spread Label (10m - 小装甲板) & Unified 弹速极
     );
     const mcuDispInput = mcuEl.querySelector<HTMLInputElement>('input[aria-label="弹道散布 数值"]');
     expect(mcuDispInput).not.toBeNull();
-    expect(mcuDispInput!.value).toBe('10m - 小装甲板');
+    expect(mcuDispInput!.value).toBe('10 m - 小装甲板');
     expect(mcuEl.textContent).toContain('弹速极差');
   });
 });

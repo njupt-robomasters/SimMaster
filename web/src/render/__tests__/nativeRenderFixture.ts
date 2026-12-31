@@ -82,7 +82,7 @@ export class RenderPeer {
     this.notify('session.ready', {
       protocolVersion: 2, backend: 'Metal', adapterDetails: [gpu],
       activeAdapterIndex: 0, adapterFallback: false,
-      supportsPlanarReflections: false, supportsSimulatedRayTracing: false, ...overrides,
+      supportsPlanarReflections: false, ...overrides,
     });
     this.surface(surface);
   }

@@ -176,9 +176,11 @@ Launch the Web edition directly for instant 2027 arenas, physics simulation, and
 
 Download the portable archive for your platform from **[GitHub Releases][releases]**, extract, and launch for real STM32 simulation, live oscilloscope, algorithm peripherals, and hardware ray tracing:
 
-- **Windows (`x64`)**: Extract `SimMaster-<version>-windows-x64.zip` and run **`SimMaster.exe`**
-- **Linux (`x64`)**: Extract `SimMaster-<version>-linux-x64.zip` and run **`./SimMaster`**
-- **macOS (Apple Silicon)**: Extract `SimMaster-<version>-macos-arm64.zip` and open **`SimMaster.app`**
+- **Windows (`x64`)**: Extract `SimMaster-Desktop-<version>-windows-x64.zip` and run **`SimMaster.exe`**
+- **Linux (`x64`)**: Extract `SimMaster-Desktop-<version>-linux-x64.zip` and run **`./SimMaster`**
+- **macOS (Apple Silicon)**: Extract `SimMaster-Desktop-<version>-macos-arm64.zip` and open **`SimMaster.app`**
+
+Each release also includes the static site in `SimMaster-Web-<version>.zip` and the corresponding source in `SimMaster-QEMU-Source-<version>-<rid>.zip` for each platform. Verify downloads against `SHA256SUMS.txt`.
 
 <sub>Note: Open **Robot & Control → MCU Simulation** inside the arena to launch factory firmware and virtual OpenOCD debugging. USB/IP camera & serial mounting supports Windows (WSL2) and native Linux.</sub>
 

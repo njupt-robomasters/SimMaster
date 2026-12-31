@@ -22,6 +22,7 @@ void Scanner::sample(const World &world, uint64_t tick, uint64_t stamp) {
     if (write-tail.load(std::memory_order_acquire) >= queue.size()) return;
     auto &slot = queue[write%queue.size()];
     slot.stamp = stamp;
+    slot.raySlice = tick%10==0;
     slot.sweep = tick%100==0;
     mj_getState(world.model.get(),world.data.get(),slot.state.data(),mask);
     if (slot.sweep) for (size_t i=0; i<proxies.size(); ++i)
@@ -29,8 +30,8 @@ void Scanner::sample(const World &world, uint64_t tick, uint64_t stamp) {
     head.store(write+1,std::memory_order_release);
 }
 void Scanner::rays(const Sensor &sensor, Scan &scan) {
-    // One packet per 100 ms sweep. Rotate both phases between consecutive scans.
-    constexpr size_t count = 96;
+    // Four 96-point packets per 10 ms rolling slice (3,840 pts per 100 ms sweep = 38.4k pts/s).
+    constexpr size_t count = 384;
     std::array<Vec,count> local, directions, normals;
     std::array<double,count> distances;
     std::array<int,count> ids;
@@ -38,8 +39,8 @@ void Scanner::rays(const Sensor &sensor, Scan &scan) {
     Quat rotation;
     sensor.mount.pose(data.get(),origin,rotation);
     for (size_t i=0; i<count; ++i) {
-        double phase = tau*i/count, azimuth = phase + sweep*.37;
-        double elev = rad*(22.5+29.5*std::sin(3*phase+sweep*.53));
+        double phase = tau*i/count, azimuth = phase + slice*.37;
+        double elev = rad*(22.5+29.5*std::sin(7*phase+slice*.53));
         local[i] = {std::cos(elev)*std::cos(azimuth),std::cos(elev)*std::sin(azimuth),std::sin(elev)};
         mju_rotVecQuat(directions[i].data(),local[i].data(),rotation.data());
     }
@@ -66,7 +67,6 @@ bool Scanner::read(std::vector<Scan> &scans) {
     auto d = data.get();
     mj_setState(m,d,slot.state.data(),mask);
     if (slot.sweep) {
-        ++sweep;
         for (size_t i=0; i<proxies.size(); ++i) {
             auto g = proxies[i];
             double radius = slot.dimensions[i*2], height = slot.dimensions[i*2+1];
@@ -74,6 +74,9 @@ bool Scanner::read(std::vector<Scan> &scans) {
             m->geom_size[3*g+1] = m->geom_aabb[6*g+5] = height;
             m->geom_rbound[g] = std::hypot(radius,height);
         }
+    }
+    if (slot.raySlice) {
+        ++slice;
         mj_fwdPosition(m,d);
     } else {
         mj_kinematics(m,d);
@@ -86,8 +89,9 @@ bool Scanner::read(std::vector<Scan> &scans) {
         auto &scan = scans[i];
         scan.sensor = unsigned(i);
         scan.stamp = slot.stamp;
+        scan.endOfSweep = slot.sweep;
         scan.points.clear();
-        if (slot.sweep) rays(sensor,scan);
+        if (slot.raySlice) rays(sensor,scan);
         Vec origin, linear, acceleration{};
         Quat rotation, inverse;
         sensor.mount.pose(d,origin,rotation);

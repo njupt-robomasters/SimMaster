@@ -439,6 +439,11 @@ export function HudRoomPanel({
                 confirmLeaveSolo={confirmLeaveSolo}
                 onToggleMultiplayer={handleToggleMultiplayer} onConfirmLeaveSolo={() => void executeReturnToSolo()}
                 onCancelLeaveSolo={() => setConfirmLeaveSolo(false)} onUpdateRoomAccess={handleUpdateRoomAccess}
+                onSavePassword={async (password) => {
+                  if (!isLocalHost || activeMultiplayer.isMutationFrozen()) return false;
+                  activeMultiplayer.setRoomAccess({ password });
+                  return true;
+                }}
               />
               <RoomFairnessSection arenaId={arenaId} rules={lobbyRules} canManageRoom={canManageRoom} onArenaChange={handleArenaChange} onRulePatch={applyRulePatch} />
             </div>

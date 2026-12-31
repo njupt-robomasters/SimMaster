@@ -23,12 +23,12 @@ class ReleaseTest(unittest.TestCase):
         self.dist = self.base / 'release' / 'dist'
         self.dist.mkdir(parents=True)
         self.tag = 'v1.2.3-rc.1'
-        self.names = [f'SimMaster-{self.tag}-web.zip']
+        self.names = [f'SimMaster-Web-{self.tag}.zip']
         for rid in ('linux-x64', 'windows-x64', 'macos-arm64'):
             self.names.extend([
-                f'SimMaster-{self.tag}-{rid}.zip',
+                f'SimMaster-Desktop-{self.tag}-{rid}.zip',
                 f'SimMaster-Engine-{self.tag}-{rid}.zip',
-                f'SimMaster-{self.tag}-{rid}-qemu-source.zip',
+                f'SimMaster-QEMU-Source-{self.tag}-{rid}.zip',
             ])
         for name in self.names:
             with ZipFile(self.dist / name, 'w', ZIP_DEFLATED, compresslevel=6) as package:
@@ -90,7 +90,7 @@ class ProductTest(unittest.TestCase):
         self.put(f'build/render/{rid}/render{exe}')
         notice = b'Source SHA-256 ' + b'0' * 64
         for standalone in [False, True]:
-            product = 'Engine-' if standalone else ''
+            product = 'Engine-' if standalone else 'Desktop-'
             stem = f'SimMaster-{product}{self.tag}-{rid}'
             resources = 'SimMaster.app/Contents/Resources/' if mac else 'resources/'
             engine = '' if standalone else resources + 'engine/'
@@ -141,14 +141,35 @@ class ProductTest(unittest.TestCase):
                         add(resources + 'app/icons/icon.ico')
                     add(resources + 'app/web/index.html', b'other' if fault == 'web' else b'content')
                     add(resources + 'app/assets/audio/sound.ogg', compression=ZIP_DEFLATED if fault == 'audio' else ZIP_STORED)
-        with ZipFile(self.dist / f'SimMaster-{self.tag}-{rid}-qemu-source.zip', 'w', ZIP_DEFLATED, compresslevel=6) as archive:
+        with ZipFile(self.dist / f'SimMaster-QEMU-Source-{self.tag}-{rid}.zip', 'w', ZIP_DEFLATED, compresslevel=6) as archive:
             files = [{'name': 'machine.c', 'sha256': sha256(b'code').hexdigest()}]
             archive.writestr('machine.c', b'corrupt' if fault == 'source' else b'code')
             archive.writestr('SOURCES.json', json.dumps(dict(rid=rid, id='0' * 64, files=files)))
             archive.writestr('NOTICE', notice)
+        return self.verify(rid)
+
+    def verify(self, rid):
         env = {**os.environ, 'GITHUB_REF_TYPE': 'tag', 'GITHUB_REF_NAME': self.tag}
         return subprocess.run([sys.executable, VERIFIER, rid, self.tag], cwd=self.base,
                               capture_output=True, text=True, timeout=10, env=env)
+
+    def test_windows_engine_version_resources(self):
+        source = (ROOT / 'backend/engine/engine.rc').read_text(encoding='utf-8')
+        for field in ('FILEVERSION', 'PRODUCTVERSION'):
+            self.assertIn(field + ' ENGINE_VERSION_NUMERIC', source)
+        target = self.base / 'engine_version.hpp'
+        for version, numeric in [
+            ('v1.2.3-rc.1', '1,2,3,0'),
+            ('abcdef0-20261231-0809-dirty', '2026,12,31,809'),
+            ('20260102-0030-abcdef0', '2026,1,2,30'),
+            ('unknown', '0,0,0,0'),
+        ]:
+            with self.subTest(version=version):
+                subprocess.run([sys.executable, ROOT / 'backend/common/build_version.py', target],
+                               check=True, timeout=10, env={**os.environ, 'SIMMASTER_BUILD_VERSION': version})
+                lines = target.read_text(encoding='utf-8').splitlines()
+                self.assertIn(f'#define ENGINE_VERSION "{version}"', lines)
+                self.assertIn(f'#define ENGINE_VERSION_NUMERIC {numeric}', lines)
 
     def test_native_products(self):
         for rid in ['windows-x64', 'linux-x64', 'macos-arm64']:
@@ -158,6 +179,25 @@ class ProductTest(unittest.TestCase):
                 self.assertEqual(result.stdout.count('Verified '), 2)
                 for package in self.dist.glob('*.zip'):
                     package.unlink()
+
+    def test_repack_checks_latest_complete_unpacked_copy(self):
+        rid = 'linux-x64'
+        self.assertEqual(self.fixture(rid).returncode, 0)
+        original = self.base / 'release/unpacked' / f'SimMaster-Engine-{self.tag}-{rid}'
+        current = original.with_name(original.name + '-2')
+        renderer = 'runtime/render/render'
+        original.rename(current)
+        self.put(original / renderer, b'old')
+        os.utime(original, (100, 100))
+        os.utime(current, (200, 200))
+        original.with_name(original.name + '-3').mkdir()
+        self.put(original.with_name(original.name + '-other') / renderer, b'unrelated')
+
+        result = self.verify(rid)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.put(original / renderer)
+        self.put(current / renderer, b'altered')
+        self.assertIn('differs from the unpacked product', self.verify(rid).stderr)
 
     def test_broken_products_are_rejected(self):
         for fault, message in [

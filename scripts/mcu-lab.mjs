@@ -103,8 +103,10 @@ export function lab(name, extra = {}) {
   let stage;
   if (values.package === 'latest') {
     const unpacked = join(root, 'release', 'unpacked');
-    const dirs = fs.readdirSync(unpacked, { withFileTypes: true }).filter(d => d.isDirectory() &&
-      /^SimMaster-(?!Engine-)/.test(d.name) && new RegExp('-' + rid + '(?:-[0-9]+)?$').test(d.name)).map(d => join(unpacked, d.name));
+    const desktop = new RegExp('^SimMaster-Desktop-.+-' + rid + '(?:-[0-9]+)?$');
+    const dirs = fs.readdirSync(unpacked, { withFileTypes: true })
+      .filter(d => d.isDirectory() && desktop.test(d.name))
+      .map(d => join(unpacked, d.name));
     stage = dirs.sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)[0];
     if (!stage) throw new Error(`No unpacked ${rid} desktop release`);
   } else if (values.package) {

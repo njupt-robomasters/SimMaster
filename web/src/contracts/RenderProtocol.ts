@@ -1,5 +1,5 @@
 import type {
-  CameraImagingPreset, RenderQualityConfig, RobotAppearanceConfig,
+  CameraImagingPreset, RenderQualityConfig,
 } from './IRenderBackend';
 import type { RenderAdapterDetail, RenderRayFallback, RenderStatus } from './LocalEngineProtocol';
 
@@ -8,8 +8,7 @@ export interface RenderSize { width: number; height: number }
 
 export interface NativeRenderSettings {
   quality: Pick<RenderQualityConfig,
-    'preset' | 'msaa' | 'shadows' | 'bloom' | 'rayTracing' | 'simulatedRayTracing' | 'maxFps' | 'planarReflections'>;
-  appearance: RobotAppearanceConfig;
+    'preset' | 'msaa' | 'shadows' | 'bloom' | 'rayTracing' | 'maxFps' | 'planarReflections'>;
   mainImaging: CameraImagingPreset;
   aimbotImaging: CameraImagingPreset;
   previewAimbotCamera: boolean;
@@ -21,18 +20,13 @@ export function resolveNativeLighting(quality: RenderQualityConfig, status: Rend
   // Before session.ready send the requested settings. The selected adapter is not known yet.
   const pbr = quality.preset !== 'low';
   const planar = pbr && status.supportsPlanarReflections !== false;
-  const simulated = pbr && status.supportsSimulatedRayTracing !== false;
   const hardware = pbr && status.hwRtCapable !== false;
-  const fallback = quality.rayTracing && !hardware
-    ? status.rayFallback ?? (simulated ? 'simulated' : 'off')
-    : undefined;
   return {
-    pbr, planar, simulated, hardware,
+    pbr, planar, hardware,
     settings: {
       shadows: pbr && quality.shadows,
       bloom: pbr && quality.bloom,
-      planarReflections: planar && fallback !== 'off' && quality.planarReflections,
-      simulatedRayTracing: simulated && (fallback ? fallback === 'simulated' : quality.simulatedRayTracing),
+      planarReflections: planar && !quality.rayTracing && quality.planarReflections,
       rayTracing: hardware && quality.rayTracing,
     },
   };
@@ -68,7 +62,7 @@ export interface RenderNotifications {
   'session.ready': {
     protocolVersion: 2; backend: string; activeAdapterIndex: number;
     adapterDetails: RenderAdapterDetail[]; adapterFallback: boolean;
-    supportsPlanarReflections: boolean; supportsSimulatedRayTracing: boolean;
+    supportsPlanarReflections: boolean;
   };
   'surface.ready': RenderSurface;
   'render.videoFallback': { surfaceSeq: number };

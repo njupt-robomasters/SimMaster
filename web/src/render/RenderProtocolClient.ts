@@ -1,7 +1,4 @@
-import {
-  type RenderFrameState, type RenderQualityConfig, type RenderStatus,
-  type RobotAppearanceConfig,
-} from '@/contracts';
+import type { RenderFrameState, RenderQualityConfig, RenderStatus } from '@/contracts';
 import type { RenderShmPollOptions } from '@/contracts/DesktopBridge';
 import {
   resolveNativeLighting, type NativeRenderSettings, type RenderControl, type RenderNotification,
@@ -38,7 +35,6 @@ export class RenderProtocolClient {
   private venue = '';
   private dirty = true;
   private settingsKey = '';
-  private appearance: RobotAppearanceConfig = {};
   private initialCamera = '';
   private viewMode = 0;
   private viewedRobotId?: number;
@@ -123,11 +119,6 @@ export class RenderProtocolClient {
     this.dirty = true;
   }
 
-  setAppearance(appearance: RobotAppearanceConfig): void {
-    this.appearance = appearance;
-    this.dirty = true;
-  }
-
   requestRobot(profileId: string): void {
     this.models.add(profileId);
   }
@@ -136,7 +127,7 @@ export class RenderProtocolClient {
     const { preset, msaa, maxFps, mainImaging, aimbotImaging, previewAimbotCamera } = this.quality;
     const settings: NativeRenderSettings = {
       quality: { preset, msaa, maxFps, ...resolveNativeLighting(this.quality, this.status).settings },
-      appearance: this.appearance, mainImaging, aimbotImaging, previewAimbotCamera,
+      mainImaging, aimbotImaging, previewAimbotCamera,
       venueId: this.venue,
     };
     this.dirty = false;
@@ -168,16 +159,16 @@ export class RenderProtocolClient {
     switch (event.method) {
       case 'session.ready': {
         const { protocolVersion, backend, activeAdapterIndex, adapterDetails, adapterFallback } = event.params;
-        const { supportsPlanarReflections, supportsSimulatedRayTracing } = event.params;
+        const { supportsPlanarReflections } = event.params;
         const gpu = adapterDetails[activeAdapterIndex];
         if (protocolVersion !== 2 || !gpu || !backend || this.sessionReady || typeof gpu.hwRtCapable !== 'boolean' ||
-            typeof supportsPlanarReflections !== 'boolean' || typeof supportsSimulatedRayTracing !== 'boolean') {
+            typeof supportsPlanarReflections !== 'boolean') {
           throw new Error('Invalid render session');
         }
         this.sessionReady = true;
         this.publish({
           running: true, backendName: '光追渲染器 · ' + backend.replace(/^render\s*·\s*/i, ''),
-          activeAdapterIndex, adapterDetails, adapterFallback, supportsPlanarReflections, supportsSimulatedRayTracing,
+          activeAdapterIndex, adapterDetails, adapterFallback, supportsPlanarReflections,
           activeGpu: gpu.name, activeAdapterId: gpu.id, hwRtCapable: gpu.hwRtCapable,
         });
         if (adapterFallback) this.host.warn('adapter', 'Using available adapter ' + gpu.id);
@@ -208,7 +199,7 @@ export class RenderProtocolClient {
       }
       case 'render.rayFallback': {
         const { reason, hwRtCapable, rayTracing } = event.params;
-        if (typeof hwRtCapable !== 'boolean' || (rayTracing !== 'off' && rayTracing !== 'simulated')) {
+        if (typeof hwRtCapable !== 'boolean' || rayTracing !== 'off') {
           throw new Error('Invalid render fallback');
         }
         if (!this.status.rayFallback) this.host.warn('ray', reason);

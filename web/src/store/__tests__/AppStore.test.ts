@@ -339,49 +339,21 @@ describe('useAppStore capability gating & state transitions', () => {
     expect(useAppStore.getState().language).toBe('auto');
   });
 
-  it('transitions 4-mode ray tracing (off | planar | sim | hw) and quality presets cleanly via renderQuality', () => {
+  it('keeps ray tracing, quality and imaging settings independent', () => {
     const applyRenderQuality = vi.fn();
-    useAppStore.getState().registerCommands({ applyRenderQuality });
-
-    expect(getRayTracingMode(useAppStore.getState().renderQuality)).toBe('planar');
-    expect(useAppStore.getState().renderQuality.simulatedRayTracing).toBe(false);
-
-    applyRayTracingMode('sim', useAppStore.getState().patchRenderQuality);
-    expect(useAppStore.getState().renderQuality).toMatchObject({
-      rayTracing: false,
-      simulatedRayTracing: true,
-      planarReflections: true,
-    });
-    expect(getRayTracingMode(useAppStore.getState().renderQuality)).toBe('sim');
-
-    applyRayTracingMode('planar', useAppStore.getState().patchRenderQuality);
-    expect(useAppStore.getState().renderQuality).toMatchObject({
-      rayTracing: false,
-      simulatedRayTracing: false,
-      planarReflections: true,
-    });
-    expect(getRayTracingMode(useAppStore.getState().renderQuality)).toBe('planar');
-
-    applyRayTracingMode('off', useAppStore.getState().patchRenderQuality);
-    expect(useAppStore.getState().renderQuality).toMatchObject({
-      rayTracing: false,
-      simulatedRayTracing: false,
-      planarReflections: false,
-    });
-    expect(getRayTracingMode(useAppStore.getState().renderQuality)).toBe('off');
-
-    applyQualityPreset('ultra', useAppStore.getState().patchRenderQuality);
-    expect(useAppStore.getState().renderQuality.simulatedRayTracing).toBe(true);
-    expect(getRayTracingMode(useAppStore.getState().renderQuality)).toBe('sim');
-
-    applyRayTracingMode('hw', useAppStore.getState().patchRenderQuality);
-    expect(useAppStore.getState().renderQuality).toMatchObject({
-      rayTracing: true,
-      simulatedRayTracing: true,
-      planarReflections: true,
-    });
-    expect(getRayTracingMode(useAppStore.getState().renderQuality)).toBe('hw');
-    expect(applyRenderQuality).toHaveBeenCalledTimes(5);
+    const state = useAppStore.getState;
+    state().registerCommands({ applyRenderQuality });
+    state().patchRenderQuality({ bloom: false, cameraFovDeg: 96 });
+    for (const mode of ['off', 'planar', 'hw'] as const) {
+      applyRayTracingMode(mode, state().patchRenderQuality);
+      applyQualityPreset('ultra', state().patchRenderQuality);
+      expect(getRayTracingMode(state().renderQuality)).toBe(mode);
+      expect(state().renderQuality).toMatchObject({
+        rayTracing: mode === 'hw', planarReflections: mode === 'planar',
+        bloom: false, cameraFovDeg: 96, preset: 'ultra',
+      });
+    }
+    expect(applyRenderQuality).toHaveBeenCalledTimes(7);
   });
 
   it('manages desktopUpdateState and desktopHandoffState slices and resets cleanly', () => {

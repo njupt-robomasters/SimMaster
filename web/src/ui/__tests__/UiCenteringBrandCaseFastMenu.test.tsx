@@ -207,28 +207,23 @@ describe('2. Exact Mixed-Case Brand "SimMaster" Across All Sub-Pages & Static Sc
     expect(indexHtml).toContain('<title>SimMaster 机甲全栈模拟器</title>');
     expect(indexHtml).toContain('href="./assets/images/brand/app-icon.png"');
 
-    const zhMenuHtml = renderWithI18n(<MainMenuPanel />, 'zh-CN');
-    expect(zhMenuHtml).toContain('data-brand-tagline');
-    expect(zhMenuHtml).toContain('机甲全栈模拟器');
-    expect(zhMenuHtml).toContain('data-brand-subtitle');
-    expect(zhMenuHtml).toContain('赛场对战 · 电控 · 算法一体化模拟');
-    expect(zhMenuHtml).toContain('SimMaster');
-    expect(zhMenuHtml).toContain('images/brand/wordmark-white.svg');
-    expect(zhMenuHtml).not.toContain('ROBOMASTER');
-    expect(zhMenuHtml).not.toContain('emblem.png');
-    expect(zhMenuHtml.indexOf('机甲全栈模拟器')).toBeLessThan(zhMenuHtml.indexOf('SimMaster'));
-    expect(zhMenuHtml.indexOf('SimMaster')).toBeLessThan(zhMenuHtml.indexOf('赛场对战 · 电控 · 算法一体化模拟'));
-
-    const enMenuHtml = renderWithI18n(<MainMenuPanel />, 'en-US');
-    expect(enMenuHtml).toContain('Full-Stack RoboMaster Simulator');
-    expect(enMenuHtml).toContain('Arena Combat · MCU · Algorithm Simulation');
-    expect(enMenuHtml).not.toContain('ROBOMASTER');
-    expect(enMenuHtml.indexOf('Full-Stack RoboMaster Simulator')).toBeLessThan(
-      enMenuHtml.indexOf('SimMaster'),
-    );
-    expect(enMenuHtml.indexOf('SimMaster')).toBeLessThan(
-      enMenuHtml.indexOf('Arena Combat · MCU · Algorithm Simulation'),
-    );
+    for (const [language, tagline, subtitle] of [
+      ['zh-CN', '机甲全栈模拟器', '赛场对战 · 电控 · 算法一体化模拟'],
+      ['en-US', 'Full-Stack RoboMaster Simulator', 'Arena Combat · MCU · Algorithm Simulation'],
+    ] as const) {
+      const menu = document.createElement('div');
+      menu.innerHTML = renderWithI18n(<MainMenuPanel />, language);
+      const label = menu.querySelector('[data-brand-tagline]');
+      expect(label?.textContent).toBe(tagline);
+      expect(label?.nextElementSibling?.querySelector('img[alt="SimMaster"]')?.getAttribute('src'))
+        .toBe('./assets/images/brand/wordmark-white.svg');
+      expect(label?.parentElement?.children).toHaveLength(2);
+      expect(menu.querySelector('[data-brand-subtitle]')).toBeNull();
+      expect(menu.textContent).not.toContain(subtitle);
+      expect(menu.innerHTML).not.toContain('ROBOMASTER');
+      expect(menu.innerHTML).not.toContain('emblem.png');
+      expect(!!menu.querySelector('[data-main-menu-splash]')).toBe(language === 'zh-CN');
+    }
   });
 });
 

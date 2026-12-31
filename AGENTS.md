@@ -21,6 +21,7 @@
 - `proto/`：唯一 Proto3（握手强校验 `0.13.0`，C++/TS 同源）；右手 Z-up，米，2027 ID。
 - `assets/`：Meshopt+WebP（无损 `floor-print.png`，音频不压，单文件 `≤25 MiB`）与 SHA-256 `manifest.json`；生产码禁引 `refs/`/`experiments/`。
 - 根入口 `SimMaster.ps1`/`SimMaster.sh`与 `SimSensors.py`；`scripts/` 禁入包或运行时调用。
+- 材质随包，光追限原生。快捷复位仅留扶正。示波器转速 rad/s，3D 仅标名称，面板列位姿。
 
 ## 五条维护门禁
 
@@ -28,9 +29,9 @@
 2. **渲染严格抽象**：仅经 `IRenderBackend` 传纯数据 `RenderFrameState`（预留 `wgpu`），禁漏底层对象。
 3. **联机**由房主控时，本机慢仅降速本车。死守 0 服务器代码与公开协议哑管道，禁复杂共识、多跳拓扑、散落超时。核心须为纯状态机，单文件 ≤300 行，本地虚拟时钟 100% 覆盖，禁依赖公网真机反复调试。
 4. **单源同更与视图解耦**：`proto/`、WS 与清单双端同更附契约测试；视图仅显示与输入，核心无头可测。
-5. **AI 卫生**要求清死代码，禁过度防御与静默兜底，默认不兼容旧版。单文件宜 ≤500 行，`MODULE.md` ≤40 行。
+5. **AI 卫生**：清死代码，禁过度防御与静默兜底，默认不兼容旧版。单文件宜 ≤500 行，`MODULE.md` ≤40 行。
 
 ## 交付与协作
 
 - **讨论期仅分析**，按要求出工单与提示词。以 GitHub Issue/PR 勾选项为准，暂存 `tmp/<task>/TODO.md`，禁散放 `tmp/` 根。PR 打回原分支补交，架构变动更新架构图，长期反馈入本页。
-- **CI 与产物**：本地与云端共用 `scripts/ci-check.mjs`（如 `ci web`）；同仓 PR 改 Web 自动推 CF Pages 短哈希预览并原地刷评。产物入 `build/`，发布入 `release/dist/`（仅 ZIP+`SHA256SUMS.txt`）与 `release/unpacked/`（保历史，遇锁 `-2`）；`web` 默认 `:8080`（顺延至 8089）；非 Tag 名 `SimMaster-YYYYMMDD-HHmm-<sha>-*`，`v*` Tag 直用。
+- **CI 与产物**：本地与云端共用 `scripts/ci-check.mjs`；同仓 PR 改 Web 自动推 CF Pages 短哈希预览并原地刷评。产物入 `build/`，发布入 `release/dist/`（仅 ZIP+`SHA256SUMS.txt`）与 `release/unpacked/`（保历史，遇锁 `-2`）；`web` 默认 `:8080`（顺延至 8089）；`SimMaster-{Desktop,Engine,QEMU-Source}-<ver>-<rid>.zip`、`SimMaster-Web-<ver>.zip`，版本用 `YYYYMMDD-HHmm-<sha>` 或 `v*` Tag。

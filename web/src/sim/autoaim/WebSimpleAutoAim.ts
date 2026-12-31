@@ -44,6 +44,7 @@ export const WEB_AUTO_AIM_DEFAULT_FOV_DEG = DEFAULT_AUTO_AIM_FOV_DEG;
 export const WEB_AUTO_AIM_DEFAULT_MAX_RANGE_M = 32.0;
 export const WEB_AUTO_AIM_17MM_SPEED_MPS = 25.0;
 export const WEB_AUTO_AIM_42MM_SPEED_MPS = DEFAULT_42MM_MUZZLE_SPEED_MPS;
+const BASE_REAIM_RAD = 0.5 * DEG_TO_RAD;
 
 export interface WebAutoAimTelemetry {
   active: boolean;
@@ -251,7 +252,11 @@ export class WebSimpleAutoAim {
       };
     }
 
-    // Release and lock loss zero the velocity. Anchor the axes to the actual robot each frame.
+    // Only the deviation from the last command counts as manual steering.
+    // Ballistic elevation alone can move the reticle past the next plate.
+    const lockedArmor = locked?.kind === 'base-armor' && Math.hypot(
+      wrapAngleRad(params.currentYawRad - this.yawAxis.angleRad), params.currentPitchRad - this.pitchAxis.angleRad,
+    ) < BASE_REAIM_RAD ? this.lock?.solution : undefined;
     this.yawAxis.angleRad = params.currentYawRad;
     this.pitchAxis.angleRad = params.currentPitchRad;
 
@@ -338,6 +343,7 @@ export class WebSimpleAutoAim {
         maxPitchRad: params.maxPitchRad,
         targets: [trackingOnly ? { ...target, hitDeadlineSec: undefined } : target],
         previousSolutions: this.lock?.plates,
+        lockedArmor,
         tracking: true,
         mode: target.kind === 'power-rune-blade' ? 'both' : mode,
         settings,
@@ -460,10 +466,7 @@ export class WebSimpleAutoAim {
     return {
       nextYawRad: this.yawAxis.angleRad,
       nextPitchRad,
-      solution: {
-        ...best.solution,
-        firePermitted,
-      },
+      solution: { ...best.solution, firePermitted },
       telemetry: this.lastTelemetry,
     };
   }

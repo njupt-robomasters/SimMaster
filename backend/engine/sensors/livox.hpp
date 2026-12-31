@@ -12,6 +12,7 @@ struct Scan {
     struct Motion { uint64_t stamp; Imu sample; };
     std::vector<Motion> motion;
     unsigned sensor = 0;
+    bool endOfSweep = true;
     static Scan parse(View data);
     static Scan parse(const Json &payload);
 };

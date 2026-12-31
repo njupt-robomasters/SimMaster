@@ -41,12 +41,6 @@ class LazyRenderBackendProxy implements IRenderBackend {
   private readonly deviceListeners = new Set<(error: Error) => void>();
   private unsubscribeDevice?: () => void;
   private disposed = false;
-  private appearance: import('@/contracts').RobotAppearanceConfig = {};
-
-  setRobotAppearance(appearance: import('@/contracts').RobotAppearanceConfig): void {
-    this.appearance = appearance;
-    this.instance?.setRobotAppearance?.(appearance);
-  }
 
   private pendingQuality: RenderQualityConfig | null = null;
   private pendingResize: { width: number; height: number; dpr: number } | null = null;
@@ -85,7 +79,6 @@ class LazyRenderBackendProxy implements IRenderBackend {
       inst.dispose();
       return;
     }
-    inst.setRobotAppearance?.(this.appearance);
     await inst.init(canvas, this.pendingQuality ?? quality);
     if (this.disposed) {
       inst.dispose();

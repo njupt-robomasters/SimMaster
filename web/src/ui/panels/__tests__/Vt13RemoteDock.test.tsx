@@ -59,6 +59,7 @@ vi.mock('@/app/SimMasterRuntime', async () => {
 });
 
 import { ArenaViewport } from '@/ui/ArenaViewport';
+import { ControlHintStrip } from '@/ui/common/ControlHintStrip';
 import { Vt13Overlay } from '@/ui/panels/Vt13Overlay';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -136,6 +137,48 @@ afterEach(() => {
 });
 
 describe('VT13 RemoteDock Auto-Display, Collapse Tab, Momentary/Latch & MCU Input Guard', () => {
+  it('tracks the current ECU in the VT13 body and the read-only MCU footer without changing direct controls', async () => {
+    enableMcuCapabilities();
+    useAppStore.setState({ screen: 'arena', controlSource: 'mcu', selectedTeam: 'red', selectedRobotId: 3,
+      selectedProfileId: 'wheel_leg', cameraMode: 1 });
+    const container = await mount(<>
+      <Vt13Overlay isOpen />
+      <ControlHintStrip context="arena" cameraMode={1} isMcuMode />
+    </>);
+    const caption = (id: string) => container.querySelector(`[data-vt13-label="${id}"]`)?.textContent;
+    const bindings = () => Array.from(container.querySelectorAll('[data-hint-chip="firmware"]'), el => el.textContent);
+    expect(caption('fn1')).toBe('跳跃');
+    expect(caption('pause')).toBe('站立/腿高');
+    expect(caption('trigger')).toBe('推杆供弹');
+    expect(caption('fn2')).toBe('视觉');
+    expect(['C', 'N', 'S'].map(caption)).toEqual(['失能', '使能', '预转']);
+    expect(bindings()).toEqual(expect.arrayContaining(['V站立', 'WASD移动', 'Z/X/C腿高', 'E跳跃', '左键发射']));
+    expect(container.querySelector('button[data-hint-chip="firmware"]')).toBeNull();
+    for (const id of ['player-settings', 'supply', 'exchange', 'vt13']) {
+      expect(container.querySelector(`button[data-hint-chip="${id}"]`)).not.toBeNull();
+    }
+    expect(container.querySelector('[data-vt13-dock]')!.textContent).not.toContain('WASD');
+    act(() => useAppStore.getState().setSelectedProfileId('tunnel_sentry'));
+    expect(caption('fn1')).toBe('测试');
+    expect(caption('pause')).toBe('退出测试');
+    expect(bindings()).toEqual(expect.arrayContaining(['WASD移动', 'R掉头', '右键视觉']));
+    expect(bindings().join()).not.toMatch(/站立|腿高|跳跃|折叠/);
+
+    await act(async () => root!.render(<I18nProvider language="en-US">
+      <Vt13Overlay isOpen />
+      <ControlHintStrip context="arena" cameraMode={2} isMcuMode />
+    </I18nProvider>));
+    expect(caption('fn1')).toBe('Test');
+    expect(bindings()).toContain('LMBFire');
+    await act(async () => root!.render(<I18nProvider language="zh-CN">
+      <ControlHintStrip context="arena" cameraMode={1} hasFold />
+    </I18nProvider>));
+    expect(bindings()).toEqual([]);
+    expect(container.textContent).toContain('E折叠');
+    expect(container.textContent).toContain('Q展开');
+    expect(container.querySelector('[data-hint-chip="vt13"]')).toBeNull();
+  });
+
   it('auto-shows VT13 expanded in MCU mode for logged-in robot, resets + re-opens on robot/profile switch, auto-hides on direct/spectator, and keeps MCU input capture enabled when allowDirectControl=false', async () => {
     const driverCtxSpy = vi.spyOn(InputAdapter.prototype, 'setDriverContext');
 

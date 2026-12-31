@@ -182,11 +182,7 @@ function buildEngineAndHardwareCommands(
     openDesktopManualDownload: (url) => deps.engineBridge.openManualDownload(url),
     requestControlTakeover: () => deps.engineBridge.requestControlTakeover(),
     switchRenderBackend: (backendId) => deps.engineBridge.switchRenderBackend(backendId),
-    applyRenderQuality: (quality) => {
-      deps.session.setRenderQuality(quality);
-      deps.engineBridge.applyGpuPreference(quality);
-    },
-    restartDesktopForGpuChange: () => deps.engineBridge.restartDesktopForGpuChange(),
+    applyRenderQuality: (quality) => deps.session.setRenderQuality(quality),
     toggleMcuGdb: (boardId, enabled) => deps.engineBridge.toggleMcuGdb(boardId, enabled),
     restartMcuBoard: (boardId) => deps.engineBridge.restartMcuBoard(boardId),
     updateSensorsConfig: (patch) => deps.engineBridge.updateSensorsConfig(patch),
@@ -402,10 +398,9 @@ function buildSessionAndArenaCommands(
       const mpSnap = deps.multiplayer.getSnapshot();
       const inMp = Boolean(mpSnap.roomCode && mpSnap.status !== 'idle');
 
-      // Local physical actions (G upright / return-to-spawn) respect room rules and push Ch0 pose immediately.
-      if (action === 'upright-robot' || action === 'return-to-spawn') {
-        if (inMp && action === 'upright-robot' && !mpSnap.rules.allowRobotUpright) return;
-        if (inMp && action === 'return-to-spawn' && !mpSnap.rules.allowReturnToSpawn) return;
+      // Publish the corrected pose on Ch0 immediately after self-righting.
+      if (action === 'upright-robot') {
+        if (inMp && !mpSnap.rules.allowRobotUpright) return;
         deps.session.sendPlayerAction(action, amount);
         if (deps.engineBridge?.isMcuHilActive?.()) {
           deps.engineBridge.sendPlayerAction?.(action, amount, robotId);

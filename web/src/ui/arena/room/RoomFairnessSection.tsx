@@ -22,7 +22,6 @@ const CONTROL_RULE_ROWS: ReadonlyArray<{
   { key: 'allowDirectControl', i18nKey: 'web.room.ruleAllowDirect' },
   { key: 'allowManualSentryControl', i18nKey: 'web.room.ruleManualSentry' },
   { key: 'allowRobotUpright', i18nKey: 'web.room.ruleRobotUpright' },
-  { key: 'allowReturnToSpawn', i18nKey: 'web.room.ruleReturnSpawn' },
   { key: 'followHostRobotParams', i18nKey: 'web.room.ruleFollowHostParams' },
 ];
 
@@ -30,9 +29,9 @@ const VISIBILITY_RULE_ROWS: ReadonlyArray<{
   key: keyof LobbyRules;
   i18nKey: string;
 }> = [
-  { key: 'allowOverheadHealthBars', i18nKey: 'web.room.ruleOverheadHp' },
-  { key: 'showEnemyInfo', i18nKey: 'web.room.ruleEnemyInfo' },
   { key: 'allowExtraCameras', i18nKey: 'web.room.ruleExtraCameras' },
+  { key: 'showEnemyInfo', i18nKey: 'web.room.ruleEnemyInfo' },
+  { key: 'allowOverheadHealthBars', i18nKey: 'web.room.ruleOverheadHp' },
 ];
 
 /**

@@ -20,6 +20,7 @@ struct Lidar::Device {
     std::mt19937 rng{0x360};
     std::normal_distribution<double> distribution;
     uint8_t frame = 0;
+    uint16_t packetCounter = 0;
     bool ephemeral;
     Device(unsigned index, const Json &mount, const LidarRoute &route, int port, bool ephemeral) : ephemeral(ephemeral) {
         Address local = route.local;
@@ -81,11 +82,17 @@ struct Lidar::Device {
         int count = 0;
         for (size_t offset=0; offset<scan.points.size(); offset+=96) {
             auto part = std::span(scan.points).subspan(offset,std::min<size_t>(96,scan.points.size()-offset));
-            auto encoded = protocol->encode(packet,part,scan.stamp+offset*5000,frame,uint16_t(offset/96));
+            auto encoded = protocol->encode(packet,part,scan.stamp+offset*5000,frame,packetCounter++);
             if (sent(sockets[3],encoded,protocol->points())) count += int(part.size());
         }
-        ++frame;
-        if (count) { pointCount += count; ++scanCount; }
+        if (count) {
+            pointCount += count;
+            if (scan.endOfSweep) {
+                ++frame;
+                packetCounter = 0;
+                ++scanCount;
+            }
+        }
     }
 };
 Lidar::Lidar(Log &logger, const LidarRoute &route, int port, bool ephemeral, const Json &mounts, std::shared_ptr<Scanner> source)

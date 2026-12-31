@@ -245,7 +245,6 @@ describe('WT-25: 2. Spectator Key Gate (O/H/I/F/N Completely Ignored When Not Lo
     cmds.sendPlayerAction?.('remote-ammo', 100);
     cmds.sendPlayerAction?.('trigger-power-rune');
     cmds.sendPlayerAction?.('upright-robot');
-    cmds.sendPlayerAction?.('return-to-spawn');
     session.sendPlayerAction('buy-ammo', 100);
     session.sendPlayerAction('buy-hp');
 

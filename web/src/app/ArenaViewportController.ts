@@ -266,8 +266,8 @@ export function buildMenuOrbitFrame(
   arenaId: ArenaId, venueId: VenueId, orbitSec: number, nowMs: number, quality: RenderQualityConfig,
 ): RenderFrameState {
   return {
-    timestampMs: Math.round(nowMs), arenaId, venueId, cameraMode: 3,
-    mainCamera: computeMenuOrbitPose(arenaId, orbitSec), robots: [], projectiles: [], quality,
+    timestampMs: Math.round(nowMs), arenaId, venueId, cameraMode: 3, menuOrbit: true,
+    mainCamera: computeMenuOrbitPose(arenaId, orbitSec, { fovDeg: quality.cameraFovDeg }), robots: [], projectiles: [], quality,
     props: {
       redBaseOpening: 0, blueBaseOpening: 0, redBaseHp: 10000, blueBaseHp: 10000,
       redOutpostAngleRad: orbitSec * 0.8 * Math.PI, blueOutpostAngleRad: orbitSec * 0.8 * Math.PI,
@@ -329,6 +329,7 @@ export class ArenaViewportController {
   private mountToken = 0;
   private arenaLoadEpoch = 0;
   private arenaSwitchInFlight = false;
+  private pendingVenueId?: VenueId;
   private loadedArenaKey: string | null = null;
   private queuedArenaCommit: { arenaId: ArenaId; venueId: VenueId } | null = null;
   private renderedArena: { arenaId: ArenaId; venueId: VenueId };
@@ -420,9 +421,6 @@ export class ArenaViewportController {
     if (existingPose?.running) this.handleMcuHilPose(existingPose, true);
     this.unsubIndustrialSync = useAppStore.subscribe((state, prevState) => {
       if (this.disposed) return;
-      if (state.robotAppearance !== prevState.robotAppearance) {
-        this.handoff?.setAppearance(state.robotAppearance);
-      }
       const aimbotChanged = state.renderQuality.aimbotImaging !== prevState.renderQuality.aimbotImaging;
       const sensorsChanged =
         state.sensorsStatus !== prevState.sensorsStatus ||
@@ -489,6 +487,7 @@ export class ArenaViewportController {
         this.unsubIndustrial = null;
         this.lastAppliedIndustrialBackend = null;
         this.backendReady = false;
+        this.pendingVenueId = undefined;
         this.pendingVisualNotify = null;
         // Let the overlay copy the last presented view before releasing the surface.
         this.callbacks.onVisualReadyKeyChange?.(null);
@@ -518,7 +517,7 @@ export class ArenaViewportController {
       const force = state.renderContextRevision !== previous.renderContextRevision;
       if (!force && state.activeRenderBackendId === previous.activeRenderBackendId) return;
       const id = state.activeRenderBackendId;
-      if (this.arenaSwitchInFlight) this.deferredBackend = { id, force };
+      if (this.arenaSwitchInFlight || this.pendingVenueId !== undefined) this.deferredBackend = { id, force };
       else this.handoff?.request(id, force);
     });
     this.handoff.request(backendId, false, canvas);
@@ -530,6 +529,7 @@ export class ArenaViewportController {
     this.mountToken += 1;
     this.backendReady = false;
     this.arenaSwitchInFlight = false;
+    this.pendingVenueId = undefined;
     this.queuedArenaCommit = null;
     if (this.rafId && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(this.rafId);
     this.rafId = 0;
@@ -1225,6 +1225,12 @@ export class ArenaViewportController {
       this.queuedArenaCommit = { arenaId: nextArenaId, venueId: nextVenueId };
       return;
     }
+    // A cold venue decode mutates the same scene even if the user switches
+    // back before it finishes. Apply only the latest request before presenting.
+    if (this.pendingVenueId !== undefined && this.renderedArena.arenaId === nextArenaId) {
+      this.pendingVenueId = nextVenueId;
+      return;
+    }
     const targetKey = `${nextArenaId}|${nextVenueId}`;
     if (!this.arenaSwitchInFlight && this.loadedArenaKey === targetKey && this.renderedArena.arenaId === nextArenaId && this.renderedArena.venueId === nextVenueId) {
       if (!this.pendingVisualNotify) this.commitVisualReady(nextArenaId, nextVenueId);
@@ -1235,6 +1241,8 @@ export class ArenaViewportController {
     const epoch = ++this.arenaLoadEpoch;
     this.runtime.invalidateArenaVisualReady();
     this.arenaSwitchInFlight = !isVenueOnlyToggle;
+    this.pendingVenueId = isVenueOnlyToggle ? nextVenueId : undefined;
+    this.pendingVisualNotify = null;
     try {
       if (!isVenueOnlyToggle) {
         this.runtime.reportArenaSwitchProgress?.(targetKey, {
@@ -1244,8 +1252,11 @@ export class ArenaViewportController {
         });
       }
 
-      await backend.loadArena(nextArenaId, nextVenueId);
-      if (this.disposed || epoch !== this.arenaLoadEpoch || this.backend !== backend) return;
+      do {
+        nextVenueId = this.pendingVenueId ?? nextVenueId;
+        await backend.loadArena(nextArenaId, nextVenueId);
+        if (this.disposed || epoch !== this.arenaLoadEpoch || this.backend !== backend) return;
+      } while (this.pendingVenueId !== undefined && this.pendingVenueId !== nextVenueId);
 
       const backendExt = backend as RenderBackendExtended;
       if (!isVenueOnlyToggle && typeof backendExt.prewarmSceneAsync === 'function') {
@@ -1280,7 +1291,7 @@ export class ArenaViewportController {
         if (this.disposed || epoch !== this.arenaLoadEpoch || this.backend !== backend) return;
       }
 
-      this.loadedArenaKey = targetKey;
+      this.loadedArenaKey = `${nextArenaId}|${nextVenueId}`;
       this.renderedArena = { arenaId: nextArenaId, venueId: nextVenueId };
       this.pendingVisualNotify = {
         arenaId: nextArenaId,
@@ -1295,6 +1306,7 @@ export class ArenaViewportController {
     } finally {
       if (epoch === this.arenaLoadEpoch) {
         this.arenaSwitchInFlight = false;
+        this.pendingVenueId = undefined;
         if (this.deferredBackend) {
           this.handoff?.request(this.deferredBackend.id, this.deferredBackend.force);
           this.deferredBackend = undefined;

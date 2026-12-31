@@ -26,7 +26,7 @@
    - `desktop/src/main.cjs` 必须注入 `--disable-features=UseEcoQoSForBackgroundProcess`、`--disable-renderer-backgrounding`、`--disable-background-timer-throttling`、`--disable-backgrounding-occluded-windows`，防止切窗口调单片机时渲染/WebRTC/定时器卡顿。
 2. **零拷贝原生共享内存桥、防冷启竞态与系统用户名预填**
    - `desktop/src/preload.cjs` 通过 `koffi` 直接零拷贝读取 `render` 64 B v2 双缓冲共享内存并由 `rAF` 驱动（绕开 14 MB Mojo IPC 瓶颈，1080p 预算拉满 60 FPS），读端带序列号前后核对与**显式内存屏障**（防 ARM64 撕裂读），撕裂帧直接丢弃。
-   - **冷启握手防卡死（WT-57）**：`LocalEngineClient` 握手失败立即退出 `handshaking` 态并支持重连，`onEngineEndpoint` 配合 `renderer-ready` 补发不丢包，新包保留 GPU 偏好与 MCU 冷启 35s 窗口。
+   - **冷启握手防卡死（WT-57）**：`LocalEngineClient` 握手失败立即退出 `handshaking` 态并支持重连，`onEngineEndpoint` 配合 `renderer-ready` 补发不丢包，新包保留原生显卡 ID与 MCU 冷启 35s 窗口。
    - 桌面端首次建档读取系统用户名（`os.userInfo().username`）作可编辑默认昵称。
 3. **官方图标、许可证布局、品牌大小写与语言包瘦身**
    - 全平台用户可见位置（PE `ProductName / FileDescription / OriginalFilename`、任务管理器、防火墙弹窗、窗口标题、任务栏、favicon）一律统一标准 **`SimMaster`**（绝不出现全小写 `simmaster.exe` 或 `SimMaster-Web`）。
@@ -46,8 +46,8 @@
    - 仓库根目录的 `scripts/` 禁止进入应用包或被运行时调用。临时验证脚本放在 `tmp/<任务>/`。根入口 `SimMaster.ps1` 和 `SimMaster.sh` 共用 1–12 号菜单，按 `0` 退出。启动 Web 或桌面成品时优先选取 `release/unpacked/` 下匹配的最新目录，缺失时从 `release/dist/` 解压对应 ZIP。
 2. **发布目录与打包三大硬红线**
    - `release/dist/` 仅放 ZIP 和覆盖全部 ZIP 的 `SHA256SUMS.txt`。本地可按包类型和平台分别更新。正式发版由 [verify-packages.py](../../../scripts/ci/verify-packages.py) 核对同一标签下的 10 份 ZIP，再生成统一校验清单。
-     - Web 共一份 `SimMaster-<ver>-web.zip`。
-     - `windows-x64`、`linux-x64`、`macos-arm64` 各三份，分别为桌面包 `SimMaster-<ver>-<rid>.zip`、独立引擎包 `SimMaster-Engine-<ver>-<rid>.zip` 和两者共用的 `SimMaster-<ver>-<rid>-qemu-source.zip`。两种应用的 QEMU 声明须与配套源码摘要一致。
+     - Web 共一份 `SimMaster-Web-<ver>.zip`。
+     - `windows-x64`、`linux-x64`、`macos-arm64` 各三份，分别为桌面包 `SimMaster-Desktop-<ver>-<rid>.zip`、独立引擎包 `SimMaster-Engine-<ver>-<rid>.zip` 和两者共用的 `SimMaster-QEMU-Source-<ver>-<rid>.zip`。两种应用的 QEMU 声明须与配套源码摘要一致。
    - `release/unpacked/` 存放 Web、桌面和独立引擎成品，目录名取 ZIP 文件名去掉 `.zip`。保留历史版本，遇同名目录或文件锁即顺延 `-2/`、`-3/`…，刷新新目录的 `mtime`。QEMU 源码包只写入 `dist/`。
    - **三大打包硬红线**
      1. 独立引擎与桌面内嵌引擎须逐文件相同。

@@ -20,7 +20,7 @@ function makeBackend(id: RenderBackendId) {
     init: vi.fn(async (_canvas: HTMLCanvasElement) => {}),
     loadArena: vi.fn(async () => {}),
     ensureRobotModel: vi.fn(async () => {}),
-    setQuality: vi.fn(), resize: vi.fn(), setRobotAppearance: vi.fn(), invalidateRobotModel: vi.fn(),
+    setQuality: vi.fn(), resize: vi.fn(), invalidateRobotModel: vi.fn(),
     render: vi.fn((_frame: RenderFrameState) => {}),
     getIndustrialCameraSource: () => null,
     getStats: () => ({ ...original.renderStats, backendId: id }),
@@ -192,7 +192,7 @@ it('restarts an initialized renderer that never presents its first image', async
   expect(layers.reveal).toHaveBeenCalledOnce();
 });
 
-it('retains the latest size, finish and same-ID registration through asynchronous candidate decode', async () => {
+it('retains the latest size and same-ID registration through asynchronous candidate decode', async () => {
   let resized!: (size: { contentRect: { width: number; height: number } }[]) => void;
   vi.stubGlobal('ResizeObserver', class {
     constructor(listener: typeof resized) { resized = listener; }
@@ -206,8 +206,6 @@ it('retains the latest size, finish and same-ID registration through asynchronou
   tick(); tick();
   original.setActiveRenderBackendId(webgl);
   await settle();
-  const appearance = { plateFinish: 'amber', cncFinish: 'raw' } as const;
-  useAppStore.setState({ robotAppearance: appearance });
   resized([{ contentRect: { width: 720, height: 396 } }]);
   resized([{ contentRect: { width: 800, height: 450 } }]);
   const entry = { ...original.robotCatalog[0], profileId: original.selectedProfileId, isCustomImported: true };
@@ -222,9 +220,7 @@ it('retains the latest size, finish and same-ID registration through asynchronou
   await settle();
   tick();
   expect(next.resize).toHaveBeenLastCalledWith(800, 450, 1);
-  expect(next.setRobotAppearance).toHaveBeenLastCalledWith(appearance);
   expect(next.resize.mock.invocationCallOrder.at(-1)).toBeLessThan(next.render.mock.invocationCallOrder[0]);
-  expect(next.setRobotAppearance.mock.invocationCallOrder.at(-1)).toBeLessThan(next.render.mock.invocationCallOrder[0]);
   expect(factory).toHaveBeenCalledTimes(2);
 });
 
@@ -412,4 +408,110 @@ it('fails a cold WebGPU init onto a fresh WebGL canvas and bounds persistent fau
   tick();
   expect(c.render).toHaveBeenCalledOnce();
   expect(runtime.notifyArenaVisualReady).toHaveBeenCalledOnce();
+});
+
+it.each([webgpu, webgl] as const)('reveals %s without drawing the old surface twice or disposing it before paint', async id => {
+  const front = makeBackend(id === webgpu ? webgl : webgpu);
+  const next = makeBackend(id);
+  next.hasPresentedFrame.mockReturnValue(false);
+  const { tick, layers } = await fixture(front, next);
+  tick(); tick();
+  original.setActiveRenderBackendId(id);
+  await settle();
+  tick();
+  expect(front.render).toHaveBeenCalledTimes(3);
+  expect(layers.reveal).toHaveBeenCalledOnce();
+  next.hasPresentedFrame.mockReturnValue(true);
+  tick();
+  expect(front.render).toHaveBeenCalledTimes(3);
+  expect(layers.reveal).toHaveBeenCalledTimes(2);
+  expect(front.dispose).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(16);
+  expect(front.dispose).toHaveBeenCalledOnce();
+  controller.dispose();
+  expect(front.dispose).toHaveBeenCalledOnce();
+});
+
+it('flushes pending idle disposals when closing the viewport immediately after a handoff', async () => {
+  const front = makeBackend(webgpu), next = makeBackend(webgl);
+  const idle = vi.fn(() => 42);
+  const cancel = vi.fn();
+  vi.stubGlobal('requestIdleCallback', idle);
+  vi.stubGlobal('cancelIdleCallback', cancel);
+  const { tick } = await fixture(front, next);
+  tick(); tick();
+  original.setActiveRenderBackendId(webgl);
+  await settle();
+  tick();
+  expect(idle).toHaveBeenCalledOnce();
+  expect(front.dispose).not.toHaveBeenCalled();
+  controller.dispose();
+  expect(cancel).toHaveBeenCalledWith(42);
+  expect(front.dispose).toHaveBeenCalledOnce();
+  expect(next.dispose).toHaveBeenCalledOnce();
+});
+
+it('uses idle budgets for candidate init, arena, models and warmup, and cancels stale slices', async () => {
+  const front = makeBackend(webgl);
+  const next = Object.assign(makeBackend(webgpu), { prewarmSceneAsync: vi.fn(async () => {}) });
+  const { frames } = await fixture(front, next);
+  const cancel = vi.fn();
+  let runIdle!: IdleRequestCallback;
+  vi.stubGlobal('requestIdleCallback', (cb: IdleRequestCallback) => { runIdle = cb; return 17; });
+  vi.stubGlobal('cancelIdleCallback', cancel);
+  const advanceFrame = () => {
+    const [id, cb] = Array.from(frames).at(-1)!;
+    frames.delete(id);
+    cb(id * 20);
+  };
+  original.setActiveRenderBackendId(webgpu);
+  await settle();
+  advanceFrame();
+  runIdle({ didTimeout: false, timeRemaining: () => 1 });
+  await settle();
+  expect(next.init).not.toHaveBeenCalled();
+  runIdle({ didTimeout: true, timeRemaining: () => 0 });
+  await settle();
+  expect(next.init).toHaveBeenCalledOnce();
+  expect(next.loadArena).not.toHaveBeenCalled();
+  advanceFrame();
+  runIdle({ didTimeout: false, timeRemaining: () => 8 });
+  await settle();
+  expect(next.loadArena).toHaveBeenCalledOnce();
+  expect(next.ensureRobotModel).not.toHaveBeenCalled();
+  advanceFrame();
+  runIdle({ didTimeout: false, timeRemaining: () => 8 });
+  await settle();
+  expect(next.ensureRobotModel).toHaveBeenCalledOnce();
+  expect(next.prewarmSceneAsync).not.toHaveBeenCalled();
+  advanceFrame();
+  original.setActiveRenderBackendId(webgl);
+  await settle();
+  expect(cancel).toHaveBeenCalledWith(17);
+  expect(next.dispose).toHaveBeenCalledOnce();
+  expect(next.prewarmSceneAsync).not.toHaveBeenCalled();
+  expect(front.dispose).not.toHaveBeenCalled();
+});
+
+it.each([webgpu, webgl, native] as const)('commits only the last menu venue when a %s load is still in progress', async id => {
+  const front = makeBackend(id);
+  const { tick, ready, onArena, runtime } = await fixture(front);
+  const { arenaId, venueId } = original;
+  useAppStore.setState({ screen: 'menu' });
+  tick(); tick();
+  ready.mockClear();
+  let finish!: () => void;
+  front.loadArena.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));
+  onArena(arenaId, venueId === 'none' ? 'default_studio' : 'none');
+  onArena(arenaId, venueId);
+  tick();
+  expect(ready).not.toHaveBeenCalled();
+  expect(front.render.mock.lastCall?.[0].venueId).toEqual(venueId);
+  finish();
+  await settle();
+  expect(front.loadArena).toHaveBeenLastCalledWith(arenaId, venueId);
+  tick(); tick();
+  expect(ready).toHaveBeenCalledExactlyOnceWith(`${arenaId}|${venueId}`);
+  expect(runtime.notifyArenaVisualReady).toHaveBeenLastCalledWith(arenaId, venueId);
+  expect(front.render.mock.lastCall?.[0].venueId).toEqual(venueId);
 });

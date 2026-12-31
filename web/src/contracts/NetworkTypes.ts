@@ -61,7 +61,6 @@ export interface LobbyRules {
   minimapVisibility: MinimapVisibilityMode;
   allowOverheadHealthBars: boolean;
   showEnemyInfo: boolean;
-  allowReturnToSpawn: boolean;
   followHostRobotParams: boolean;
 }
 
@@ -81,7 +80,6 @@ export function getDefaultLobbyRulesForMode(arenaId: ArenaId, isMultiplayer: boo
     minimapVisibility,
     allowOverheadHealthBars: solo,
     showEnemyInfo: solo,
-    allowReturnToSpawn: solo,
     followHostRobotParams: false,
   };
 }

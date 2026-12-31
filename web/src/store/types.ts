@@ -4,7 +4,6 @@ import type {
   CameraMode,
   ControlSource,
   EngineCapabilities,
-  GpuPreference,
   KeyBindingsConfig,
   LobbyRules,
   LogLevel,
@@ -44,11 +43,6 @@ export type {
   PersistedSessionSnapshot,
   PersistedSessionState,
 };
-
-export interface PendingGpuRestartState {
-  gpuPreference: GpuPreference;
-  restarting: boolean;
-}
 
 export type DesktopUpdateMode = 'desktop-release' | 'web-desktop-outdated';
 

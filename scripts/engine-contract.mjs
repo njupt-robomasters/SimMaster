@@ -256,6 +256,25 @@ async function verifyLinuxSensorIsolation(binary, work) {
   } finally { await engine.stop(); }
 }
 
+async function verifyNoAutoMount(binary, work) {
+  const isolatedWork = mkdtempSync(path.join(work, 'no-auto-mount-'));
+  const engine = await startEngine(binary, isolatedWork, ['--ephemeral-sensors', '--no-auto-mount']);
+  try {
+    const client = await engine.connect(await engine.session(), 'no-auto-mount');
+    await client.call('engine.hello', client.hello, 'engine.welcome');
+    const st = await client.call('sensors.configure', { enabled: true, mid360UdpEnabled: true }, 'sensors.status');
+    assert.equal(st.enabled, true, st.lastError);
+    assert.equal(st.usbipListening, true, st.lastError);
+    assert.ok(st.usbipPort > 0);
+    assert.equal(st.mid360UdpEnabled, true, st.lastError);
+    assert.equal(st.lastError, null);
+    const off = await client.call('sensors.configure', { enabled: false, mid360UdpEnabled: false }, 'sensors.status');
+    assert.equal(off.enabled, false);
+    assert.equal(off.mid360UdpEnabled, false);
+    console.log('OK  --no-auto-mount exposes USB/IP and MID-360 without OS auto-mount');
+  } finally { await engine.stop(); }
+}
+
 async function main() {
   const parent = path.join(root, 'tmp', 'native');
   mkdirSync(parent, { recursive: true });
@@ -276,6 +295,7 @@ async function main() {
   const paired = await startEngine(binary, work, ['--ephemeral-sensors']);
   try { await verifyPairing(paired); } finally { await paired.stop(); }
   await verifyLinuxSensorIsolation(binary, work);
+  await verifyNoAutoMount(binary, work);
   const idle = await startEngine(binary, work, ['--idle-timeout-ms', '600']);
   try {
     const peer = await idle.connect(await idle.session(), 'idle');

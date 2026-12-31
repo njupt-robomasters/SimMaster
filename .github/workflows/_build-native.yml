@@ -287,7 +287,7 @@ jobs:
         run: |
           node scripts/package-desktop.mjs --require-built --rid "$RID" --version "$ARCHIVE_VERSION" --skip-web
 
-      - name: Cold start standalone archive from a Chinese path with spaces
+      - name: Package standalone Engine and cold start from a Chinese path with spaces
         if: inputs.packages
         timeout-minutes: 2
         run: node scripts/package-engine.mjs --rid "$RID" --version "$ARCHIVE_VERSION"
@@ -300,12 +300,38 @@ jobs:
           if [ "$RUNNER_OS" = Windows ]; then py=python; else py=python3; fi
           "$py" scripts/ci/verify-packages.py "$RID" "$ARCHIVE_VERSION"
 
-      - name: Upload verified desktop, standalone Engine and QEMU source ZIPs
+      - name: Upload Desktop ZIP
         if: inputs.packages
         uses: actions/upload-artifact@v4
         with:
-          name: release-${{ matrix.rid }}
-          path: release/dist/*.zip
+          name: SimMaster-Desktop-${{ inputs.version }}-${{ matrix.rid }}
+          path: |
+            release/dist/SimMaster-Desktop-${{ inputs.version }}-${{ matrix.rid }}.zip
+            release/dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: ${{ inputs.retention_days }}
+          compression-level: 0
+
+      - name: Upload Engine ZIP
+        if: inputs.packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: SimMaster-Engine-${{ inputs.version }}-${{ matrix.rid }}
+          path: |
+            release/dist/SimMaster-Engine-${{ inputs.version }}-${{ matrix.rid }}.zip
+            release/dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: ${{ inputs.retention_days }}
+          compression-level: 0
+
+      - name: Upload QEMU-Source ZIP
+        if: inputs.packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: SimMaster-QEMU-Source-${{ inputs.version }}-${{ matrix.rid }}
+          path: |
+            release/dist/SimMaster-QEMU-Source-${{ inputs.version }}-${{ matrix.rid }}.zip
+            release/dist/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: ${{ inputs.retention_days }}
           compression-level: 0

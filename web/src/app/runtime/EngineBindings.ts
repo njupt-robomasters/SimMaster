@@ -10,7 +10,6 @@ import type { McuHilClient } from './McuHilClient';
 import type { SensorsClient } from './SensorsClient';
 import type { EngineConnection } from './EngineConnection';
 import type { ShellBridge } from './ShellBridge';
-import type { GpuSelection } from './GpuSelection';
 import type { NativeRenderClient } from './NativeRenderClient';
 import type { EngineDiagnostics } from './EngineDiagnostics';
 
@@ -18,7 +17,6 @@ export class EngineBindings {
   constructor(
     private readonly context: EngineContext,
     private readonly desktop: ShellBridge,
-    private readonly gpu: GpuSelection,
     private readonly connection: EngineConnection,
     private readonly sensors: SensorsClient,
     private readonly render: NativeRenderClient,
@@ -47,10 +45,9 @@ export class EngineBindings {
       checkDesktopUpdates: () => this.desktop.checkDesktopUpdates(),
       downloadAndInstallDesktopUpdate: () => this.desktop.downloadAndInstallDesktopUpdate(),
       openDesktopManualDownload: (url) => this.desktop.openManualDownload(url),
-      restartDesktopForGpuChange: () => this.gpu.restartDesktopForGpuChange(),
     });
 
-    // 1. Desktop shell capability detection, GPU preference, updater & deep links
+    // 1. Desktop shell capability detection, updater & deep links
     if (this.context.shell.isElectron()) {
       store.setCapabilities({
         ...DEFAULT_WEB_CAPABILITIES,
@@ -95,8 +92,6 @@ export class EngineBindings {
       // Flush any cold-start deep links, handoffs, and update state only AFTER listeners are registered.
       rawBridge?.notifyRendererReady?.();
     }
-
-    this.gpu.bind();
 
     // 2. LocalEngineClient welcome & disconnect lifecycle
     const unsubEngine = this.context.localEngine.subscribe((snap) => {
@@ -288,12 +283,7 @@ export class EngineBindings {
 
   sendPlayerAction(action: string, amount?: number, robotId?: number): boolean {
     if (!this.context.localEngine.isConnected()) return false;
-    const resolvedRobotId = robotId ?? useAppStore.getState().selectedRobotId;
-    const spawnPose =
-      action === 'return-to-spawn' && resolvedRobotId > 0
-        ? this.context.resolveSpawnPoseFn?.(resolvedRobotId) ?? null
-        : null;
-    return this.context.localEngine.sendPlayerAction(action, amount, robotId, spawnPose);
+    return this.context.localEngine.sendPlayerAction(action, amount, robotId);
   }
 
   sendRefereeCommand(action: string, targetId?: number, value?: number): boolean {
@@ -327,7 +317,6 @@ export class EngineBindings {
     this.connection.clearEndpoint();
     this.connection.pendingReadyDrainScheduled = false;
     this.connection.reconnectAfterDisconnectScheduled = false;
-    this.gpu.dispose();
     this.hil.activeHilKey = null;
     this.wslListFetchedForConnection = false;
     this.sensors.wslListResolvedForConnection = false;

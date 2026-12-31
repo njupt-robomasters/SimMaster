@@ -71,8 +71,8 @@ const SAMPLE_UPDATE_STATE: DesktopUpdateState = {
   tagName: 'v0.14.0',
   releaseUrl: 'https://github.com/njupt-robomasters/SimMaster/releases/tag/v0.14.0',
   releaseNotes: '## Updates\n- Improved physics stability',
-  assetName: 'SimMaster-v0.14.0-windows-x64.zip',
-  assetUrl: 'https://example.invalid/SimMaster-v0.14.0-windows-x64.zip',
+  assetName: 'SimMaster-Desktop-v0.14.0-windows-x64.zip',
+  assetUrl: 'https://example.invalid/SimMaster-Desktop-v0.14.0-windows-x64.zip',
   assetSizeBytes: 120 * 1024 * 1024,
   sha256Url: 'https://example.invalid/SHA256SUMS.txt',
   stage: 'idle',
@@ -166,7 +166,6 @@ describe('DesktopMenuUpdateSlot visibility & MainMenuPanel integration', () => {
       hasWebGpu: () => true,
       isSecureContext: () => true,
       getPlatformLabel: () => 'electron-win32',
-      queryGpuInfo: () => Promise.resolve({ currentPreference: 'auto', appliedPreference: 'auto' }),
       subscribeDeepLinks: () => () => {},
       getBridge: () => ({
         isElectron: true,
@@ -450,7 +449,6 @@ describe('DesktopMenuUpdateSlot state matrix & command actions', () => {
       hasWebGpu: () => true,
       isSecureContext: () => true,
       getPlatformLabel: () => 'electron-win32',
-      queryGpuInfo: () => Promise.resolve({ currentPreference: 'auto', appliedPreference: 'auto' }),
       subscribeDeepLinks: () => () => {},
       getBridge: () => ({
         isElectron: true,

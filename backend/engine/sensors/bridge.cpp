@@ -78,7 +78,7 @@ void Sensors::stopLidar() {
 }
 void Sensors::ensureWsl() {
 #ifdef _WIN32
-    if (opts.loopbackOnly) return;
+    if (opts.loopbackOnly || opts.noAutoMount) return;
     if (distros.empty()) list();
     require(std::find(distros.begin(),distros.end(),distro) != distros.end(),"请选择已安装的 WSL2 发行版");
     if (mounts.hold(distro,true) && lidar) stopLidar();
@@ -223,12 +223,12 @@ void Sensors::reconcile(const Channels &next, string &failure) {
     auto videoId = identity(1,next), cdcId = identity(2,next);
     auto cameraLink = field(settings,"cameraSymlink"), cdcLink = field(settings,"serialSymlink");
     string mode = field(settings,"cameraMode","hikvision-u3v") == "hikvision-u3v" ? "u3v" : "uvc";
-    const bool videoDropped = video && !opts.loopbackOnly && !video->attached;
+    const bool videoDropped = video && !opts.loopbackOnly && !opts.noAutoMount && !video->attached;
     if (video && (!enabled || mode != protocol || cameraId != videoId || videoLink != cameraLink || videoDropped)) {
         remove(1);
         if (videoDropped && mounts.interactive()) enabled = false;
     }
-    const bool serialDropped = serial && !opts.loopbackOnly && !serial->attached;
+    const bool serialDropped = serial && !opts.loopbackOnly && !opts.noAutoMount && !serial->attached;
     if (serial && (!cdc || channels != next || serialId != cdcId || serialLink != cdcLink || serialDropped)) {
         remove(2);
         if (serialDropped && mounts.interactive()) cdc = false;
@@ -290,7 +290,7 @@ Json Sensors::describe() {
     auto now = Clock::now();
     double seconds = std::chrono::duration<double>(now-lastRates).count();
     auto &names = mounts.nodes(2);
-    if (serial && (serial->attached || opts.loopbackOnly)) for (auto &c : channels) {
+    if (serial && (serial->attached || opts.loopbackOnly || opts.noAutoMount)) for (auto &c : channels) {
         std::lock_guard lock(c->mutex);
         auto &rate = rates[c.get()];
         if (seconds >= .25) {

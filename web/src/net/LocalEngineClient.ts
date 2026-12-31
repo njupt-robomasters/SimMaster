@@ -1024,20 +1024,13 @@ export class LocalEngineClient {
     return this.sendEnvelope({ type: 'sim.remotePoses', payload });
   }
 
-  /** Fire-and-forget player action forwarding (e.g. upright-robot / return-to-spawn in HIL). */
-  sendPlayerAction(
-    action: string,
-    amount?: number,
-    robotId?: number,
-    spawn?: { position: Vec3Tuple; yawRad: number } | null
-  ): boolean {
+  sendPlayerAction(action: string, amount?: number, robotId?: number): boolean {
     return this.sendEnvelope({
       type: 'sim.playerAction',
       payload: {
         action,
         ...(amount !== undefined ? { amount } : {}),
         ...(robotId !== undefined ? { robotId } : {}),
-        ...(spawn ? { spawnPosition: spawn.position, spawnYawRad: spawn.yawRad } : {}),
       },
     });
   }

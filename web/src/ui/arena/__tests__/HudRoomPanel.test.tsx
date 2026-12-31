@@ -171,7 +171,7 @@ describe('Room panel, roles and formations', () => {
 
     for (const label of [
       '控制规则', '允许游戏直控', '哨兵手动控制', '机器人参数跟随房主和管理员', '允许一键扶正',
-      '允许一键回出生点', '小地图可见性', '关闭', '仅己方',
+      '小地图可见性', '关闭', '仅己方',
       '全部可见', '头顶血条', '显示敌方信息', '允许额外视角',
     ]) {
       expect(text).toContain(label);
@@ -182,8 +182,8 @@ describe('Room panel, roles and formations', () => {
 
     const fairnessSection = popover.querySelector('[data-room-fairness-section]')!;
     const switches = Array.from(fairnessSection.querySelectorAll('button[role="switch"]'));
-    expect(switches).toHaveLength(8);
-    const enemyInfoSwitch = switches[6];
+    expect(switches).toHaveLength(7);
+    const enemyInfoSwitch = switches[5];
     const prevEnemyInfo = useAppStore.getState().lobbyRules.showEnemyInfo;
     clickEl(enemyInfoSwitch);
     expect(useAppStore.getState().lobbyRules.showEnemyInfo).toBe(!prevEnemyInfo);
@@ -381,8 +381,8 @@ describe('Room panel, roles and formations', () => {
       enterRoom();
     });
     const mpSection2 = popover2.querySelector('[data-room-multiplayer-section]')!;
-    expect(mpSection2.textContent).toContain('允许新成员加入');
-    expect(mpSection2.textContent).toContain('在大厅公开可见');
+    expect(mpSection2.textContent).toMatch(/允许新成员加入|Allow new members/);
+    expect(mpSection2.textContent).toMatch(/在大厅公开可见|List in lobby/);
     const mpToggle = mpSection2.querySelector('[data-enable-multiplayer-row] button[role="switch"]') as HTMLButtonElement;
     clickEl(mpToggle);
     expect(mpSection2.querySelector('[data-confirm-solo-banner]')).not.toBeNull();

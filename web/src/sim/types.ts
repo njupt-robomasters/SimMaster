@@ -118,7 +118,27 @@ export interface RobotDirectDriveJson {
   };
 }
 
+export type FirmwareControlLabel = Readonly<Record<'zh-CN' | 'en-US', string>>;
+export type FirmwareRemoteControl = 'C' | 'N' | 'S' | 'pause' | 'fn1' | 'fn2' | 'trigger' | 'wheel' | 'leftStick' | 'rightStick';
+
+export interface FirmwareControls {
+  readonly vt13: Readonly<Partial<Record<FirmwareRemoteControl, FirmwareControlLabel>>>;
+  readonly keyboard: readonly {
+    readonly key: string | FirmwareControlLabel;
+    readonly label: FirmwareControlLabel;
+  }[];
+}
+
 export interface RobotManifest {
+  /** Read-only UI metadata projected from the selected package's ecu.json. */
+  readonly firmwareControls?: FirmwareControls;
+  readonly launcher?: Readonly<{
+    left: string;
+    right: string;
+    feeder: string;
+    wheelRadiusM: number;
+    shotsPerRev: number;
+  }>;
   schemaVersion: number;
   sortOrder?: number;
   chassisSummaryKey?: string;

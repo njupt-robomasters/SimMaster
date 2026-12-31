@@ -121,7 +121,7 @@ export abstract class RoomActions extends MultiplayerStateSync {
     const changed = arenaId !== s.arenaId;
     const allowJoin = (!sender && cfg.acceptsNewConnections !== undefined) ? cfg.acceptsNewConnections : s.allowJoin;
     const publicVisible = allowJoin && (!sender ? cfg.broadcastInLobby ?? s.publicVisible : s.publicVisible);
-    const defaults = changed || allowJoin !== s.allowJoin ? getDefaultLobbyRulesForMode(arenaId, !!s.roomCode) : s.rules;
+    const defaults = changed ? getDefaultLobbyRulesForMode(arenaId, !!s.roomCode) : s.rules;
     const rules = sanitizeLobbyRules(cfg.rules ?? {}, defaults);
     const members = s.members.map(m => m.robotId && ((!rules.allowDirectControl && !m.hasLocalEngine) ||
       !isRobotSeatAvailableInArena(arenaId, m.robotId, rules)) ? { ...m, robotId: 0, role: 1, isReady: false } : m);

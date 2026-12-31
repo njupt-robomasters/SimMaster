@@ -45,27 +45,24 @@ function linux(t) {
       drmRoot, devRoot, env: { DISPLAY: ':0' }, run: () => ({ status: 1 }), ...options,
     });
   }
-  function configured(options, preference = 'high-performance') {
-    return buildGpuEnv(preference, 'linux', probe(options));
+  function configured(options) {
+    return buildGpuEnv('linux', probe(options));
   }
   return { card, probe, configured };
 }
 
-test('Linux defaults to high-performance, ignores stale Chromium adapter IDs, and never guesses from the card order', t => {
+test('legacy power hints and Chromium adapter IDs do not override the high-performance policy', t => {
   const dir = tempDir(t);
-  assert.equal(loadDesktopConfig(dir, 'linux').gpuPreference, 'high-performance');
-  assert.equal(loadDesktopConfig(dir, 'win32').gpuPreference, 'high-performance');
   saveDesktopConfig(dir, {
-    gpuPreference: 'bogus', selectedAdapterId: '10de:1234:1',
+    gpuPreference: 'low-power', selectedAdapterId: '10de:1234:1',
     cachedGpuAdapters: [{ id: '10de:1234:1', kind: 'discrete' }],
   });
-  const config = loadDesktopConfig(dir, 'linux');
-  assert.equal(config.gpuPreference, 'high-performance');
+  const config = loadDesktopConfig(dir);
+  assert.equal('gpuPreference' in config, false);
+  assert.equal(buildGpuEnv('win32').DXGI_GPU_PREFERENCE, 'high-performance');
   assert.equal('selectedAdapterId' in config, false);
   assert.equal('cachedGpuAdapters' in config, false);
-  assert.deepEqual(buildGpuEnv('high-performance', 'linux'), {});
-  assert.deepEqual(buildGpuEnv(undefined, 'linux'), {});
-  assert.deepEqual(buildGpuEnv('low-power', 'linux'), {});
+  assert.deepEqual(buildGpuEnv('linux'), {});
 });
 
 for (const [vendor, driver] of [['8086', 'i915'], ['1002', 'amdgpu'], ['10DE', 'nvidia'], ['1af4', 'virtio-pci']]) {
@@ -81,8 +78,6 @@ test('only a confirmed NVIDIA hybrid applies offload, GLX variables apply on X11
   const f = linux(t);
   f.card(0, '10de', 'nvidia', '0000:07:00.0', null);
   f.card(2, '8086', 'i915', '0000:00:02.0', true);
-  assert.deepEqual(f.configured({}, 'auto'), {});
-  assert.deepEqual(f.configured({}, 'low-power'), {});
   for (const options of [
     {},
     { env: { DISPLAY: ':0', WAYLAND_DISPLAY: 'wayland-0' } },
@@ -138,23 +133,11 @@ test('relaunchLinuxProcess spawns detached without Chromium app.relaunch and pre
     env: { __NV_PRIME_RENDER_OFFLOAD: '1' },
     spawnImpl: fakeSpawn,
   });
-  relaunchLinuxProcess({
-    execPath: '/opt/SimMaster (2)/SimMaster',
-    args: specialArgs,
-    env: { __NV_PRIME_RENDER_OFFLOAD: '1' },
-    waitForPid: 4242,
-    spawnImpl: fakeSpawn,
-  });
-  assert.equal(unrefCount, 2);
+  assert.equal(unrefCount, 1);
   assert.equal(calls[0].cmd, '/opt/SimMaster (2)/SimMaster');
   assert.deepEqual(calls[0].args, specialArgs);
   assert.equal(calls[0].opts.detached, true);
   assert.equal(calls[0].opts.stdio, 'ignore');
-  assert.equal(calls[1].cmd, '/bin/sh');
-  assert.equal(calls[1].args[2], '--');
-  assert.equal(calls[1].args[3], '4242');
-  assert.equal(calls[1].args[4], '/opt/SimMaster (2)/SimMaster');
-  assert.deepEqual(calls[1].args.slice(5), specialArgs);
 
   // Verify desktop/src/main.cjs never routes Linux relaunches through Electron's app.relaunch().
   const mainSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main.cjs'), 'utf8');
@@ -174,7 +157,6 @@ test('relaunchLinuxProcess spawns detached without Chromium app.relaunch and pre
       execPath: process.execPath,
       args: ['-e', probeScript, out, '中文 空格 (2)'],
       env: { ...process.env, __NV_PRIME_RENDER_OFFLOAD: '1' },
-      waitForPid: 99999999,
     });
     const deadline = Date.now() + 5000;
     while (!fs.existsSync(out) && Date.now() < deadline) {
@@ -227,7 +209,7 @@ test('the engine child process never inherits desktop GPU overrides', t => {
   f.card(1, '1002', 'amdgpu', '0000:00:02.0', true);
   f.card(0, '10de', 'nvidia', '0000:01:00.0', false);
   const env = { ...process.env, MARKER: 'preserved', [LINUX_GPU_REEXEC_ENV]: '1' };
-  applyGpuEnv(env, 'high-performance', 'linux', f.probe());
+  applyGpuEnv(env, 'linux', f.probe());
   assert.equal(env.__NV_PRIME_RENDER_OFFLOAD, '1');
   const result = execFileSync(process.execPath, [
     '-e', 'console.log(JSON.stringify([process.env.MARKER, ...process.argv.slice(1).filter(k=>k in process.env)]))',
@@ -235,7 +217,7 @@ test('the engine child process never inherits desktop GPU overrides', t => {
   ], { env: engineEnvironment(env), encoding: 'utf8' });
   assert.deepEqual(JSON.parse(result), ['preserved']);
   assert.equal(env.__GLX_VENDOR_LIBRARY_NAME, 'nvidia');
-  applyGpuEnv(env, 'auto', 'linux', f.probe());
+  applyGpuEnv(env, 'linux');
   assert.equal(env.__GLX_VENDOR_LIBRARY_NAME, undefined);
 });
 
@@ -248,7 +230,7 @@ function monitor(t) {
     getGPUFeatureStatus: () => ({ webgl: 'unavailable_software', webgpu: 'disabled_off' }),
   };
   let reloads = 0;
-  const read = () => loadDesktopConfig(configDir, 'linux');
+  const read = () => loadDesktopConfig(configDir);
   const boot = () => createGpuHealth({
     configDir, config: read(), app,
     log: (level, message) => logger.append(level, message),

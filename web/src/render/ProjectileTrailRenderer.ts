@@ -7,8 +7,8 @@ import {
   buildCapsuleStreakGeometry, createProjectileMaterials, makeInstancedMesh, HIDDEN_INSTANCE_MATRIX,
   setProjectileDrawCount, type ProjectileMesh,
   FLYING_EMISSIVE_PEAK_17MM, RESTING_EMISSIVE_PEAK, PHOSPHOR_CHROMA_RGB,
-  PHOSPHOR_TRAIL_PEAK, WHITE_TRAIL_PEAK, HEAVY_42MM_STREAK_RADIUS_SCALE,
-  HEAVY_42MM_TRAIL_CHROMA_RGB, LUMINOUS_42MM_CHROMA_RGB,
+  WHITE_TRAIL_PEAK, HEAVY_42MM_STREAK_RADIUS_SCALE,
+  HEAVY_42MM_TRAIL_CHROMA_RGB, LUMINOUS_42MM_CHROMA_RGB, LUMINOUS_42MM_LANDING_PEAK,
 } from './ProjectileAppearance';
 
 export const RADIUS_17MM_M = 0.0085;
@@ -96,7 +96,7 @@ function flushMesh(mesh: ProjectileMesh, count: number): void {
 
 /**
  * Zero-allocation instanced 17mm & 42mm Heavy (`重装`) projectile renderer:
- * - 17mm: authentic UV-charged mint-cyan phosphor glow (`Vec{48, 310, 178}` chroma), uniform-width
+ * - 17mm: UV-charged mint-cyan phosphor glow, uniform-width
  *   rounded-end motion-blur capsule streaks (`NormalBlending`), and sub-bloom pale TPU resting pellets
  * - 42.5 mm dimpled TPE: translucent phosphor (RMUC) or white (RMUL), selected per shot.
  * - All InstancedMeshes maintain fixed UBO-safe capacity (`<= 768`) before first render for WebGPU parity
@@ -126,6 +126,7 @@ export class ProjectileTrailRenderer {
   private readonly smallFloor: RestingProjectileBuffer;
   private readonly whiteFloor: RestingProjectileBuffer;
   private readonly luminousFloor: RestingProjectileBuffer;
+  private readonly floorGlow = new THREE.InstancedBufferAttribute(new Float32Array(MAX_HEAVY_RESTING_INSTANCES * 2), 2);
 
   constructor(scene: THREE.Scene) {
     this.scene = scene;
@@ -157,6 +158,7 @@ export class ProjectileTrailRenderer {
     this.smallFloor = new RestingProjectileBuffer(this.restingBallMesh);
     this.whiteFloor = new RestingProjectileBuffer(this.heavyRestingBallMesh);
     this.luminousFloor = new RestingProjectileBuffer(this.luminousRestingBallMesh);
+    this.luminousRestingBallMesh.geometry.setAttribute('uv1', this.floorGlow.setUsage(THREE.DynamicDrawUsage));
     this.group.add(
       this.restingBallMesh,
       this.heavyRestingBallMesh,
@@ -234,15 +236,25 @@ export class ProjectileTrailRenderer {
     return rec;
   }
 
-  private restHeavy(luminous: boolean, radius: number): void {
+  private restHeavy(luminous: boolean, radius: number, glow = RESTING_EMISSIVE_PEAK): void {
     if (this.whiteFloor.written + this.luminousFloor.written >= MAX_HEAVY_RESTING_INSTANCES) return;
+    if (luminous) {
+      const slot = this.luminousFloor.written;
+      const fraction = (glow - RESTING_EMISSIVE_PEAK) / (LUMINOUS_42MM_LANDING_PEAK - RESTING_EMISSIVE_PEAK);
+      const u = Math.fround(.25 + .5 * fraction);
+      if (this.floorGlow.getX(slot) !== u) {
+        this.floorGlow.setXY(slot, u, .5);
+        this.floorGlow.needsUpdate = true;
+      }
+    }
     (luminous ? this.luminousFloor : this.whiteFloor).append(_pos, radius);
   }
 
-  exposeTrails(eye: THREE.Vector3, imaging?: CameraImagingPreset, camera?: THREE.PerspectiveCamera): void {
+  // IndustrialCameraStreamer re-exposes the same segment with a physical shutter only.
+  exposeTrails(eye: THREE.Vector3, imaging?: CameraImagingPreset, camera?: THREE.PerspectiveCamera, display = false): void {
     const shutter = shutterSeconds(imaging);
-    flushMesh(this.streakMesh, this.smallTrails.expose(eye, shutter, camera));
-    flushMesh(this.heavyStreakMesh, this.heavyTrails.expose(eye, shutter, camera));
+    flushMesh(this.streakMesh, this.smallTrails.expose(eye, shutter, display, camera));
+    flushMesh(this.heavyStreakMesh, this.heavyTrails.expose(eye, shutter, display, camera));
   }
 
   update(
@@ -271,7 +283,7 @@ export class ProjectileTrailRenderer {
       const is42 = isHeavy42mmProjectile(p);
       const baseRadius = is42 ? RADIUS_42MM_M : RADIUS_17MM_M;
       let rec = this.trackedById.get(p.id);
-      if (p.isResting && (is42 || !rec || rec.glow <= RESTING_EMISSIVE_PEAK + 0.08)) {
+      if (p.isResting && (!p.luminous || !rec || rec.glow <= RESTING_EMISSIVE_PEAK + 0.08)) {
         const radius = computeAdaptiveBallRadius(baseRadius, _pos.distanceTo(cameraPosThree), true);
         if (is42) this.restHeavy(p.luminous, radius);
         else this.smallFloor.append(_pos, radius);
@@ -287,7 +299,8 @@ export class ProjectileTrailRenderer {
         rec ??= this.acquireRecord(p.id);
         rec.ageSec = 0;
         rec.hasPrevDir = false;
-        rec.glow = isEffectivelyResting ? RESTING_EMISSIVE_PEAK : FLYING_EMISSIVE_PEAK_17MM;
+        rec.glow = isEffectivelyResting ? RESTING_EMISSIVE_PEAK
+          : is42 ? LUMINOUS_42MM_LANDING_PEAK : FLYING_EMISSIVE_PEAK_17MM;
         if (p.ageSeconds > 0 && !isEffectivelyResting && speed > STREAK_MIN_SPEED_MPS) {
           // A first sighting after a dropped frame may already be in flight.
           const birthTravel = speed * Math.min(p.ageSeconds, MAX_SHUTTER_SEC);
@@ -324,19 +337,23 @@ export class ProjectileTrailRenderer {
         _mat.compose(_pos, _quat, _scale);
 
         if (isEffectivelyResting) {
-          this.restHeavy(p.luminous, ballRadius);
+          rec.glow += (RESTING_EMISSIVE_PEAK - rec.glow) * settleAlpha;
+          this.restHeavy(p.luminous, ballRadius, rec.glow);
         } else if (heavyFlyingCount + luminousFlyingCount < MAX_HEAVY_ACTIVE_INSTANCES) {
-          if (p.luminous) this.luminousFlyingBallMesh.setMatrixAt(luminousFlyingCount++, _mat);
-          else this.heavyFlyingBallMesh.setMatrixAt(heavyFlyingCount++, _mat);
+          if (p.luminous) {
+            rec.glow = LUMINOUS_42MM_LANDING_PEAK;
+            this.luminousFlyingBallMesh.setMatrixAt(luminousFlyingCount++, _mat);
+          } else this.heavyFlyingBallMesh.setMatrixAt(heavyFlyingCount++, _mat);
         }
 
         if (!p.isResting && speed > STREAK_MIN_SPEED_MPS) {
           const fwd = (_pos.x - rec.spawnX) * _dir.x + (_pos.y - rec.spawnY) * _dir.y + (_pos.z - rec.spawnZ) * _dir.z;
           const speedBlend = THREE.MathUtils.smoothstep(speed, STREAK_MIN_SPEED_MPS, STREAK_MIN_SPEED_MPS + 3.5);
           const chroma = p.luminous ? LUMINOUS_42MM_CHROMA_RGB : HEAVY_42MM_TRAIL_CHROMA_RGB;
-          const peak = p.luminous ? PHOSPHOR_TRAIL_PEAK : WHITE_TRAIL_PEAK;
+          const peak = p.luminous ? computePhosphorCharge(rec.ageSec) : WHITE_TRAIL_PEAK;
           _color.setRGB(chroma[0], chroma[1], chroma[2]).multiplyScalar(peak * THREE.MathUtils.lerp(0.55, 1.0, speedBlend));
-          this.heavyTrails.append(_pos, _dir, _color, speed, fwd, ballRadius * HEAVY_42MM_STREAK_RADIUS_SCALE, p.luminous);
+          const radius = p.luminous ? ballRadius : ballRadius * HEAVY_42MM_STREAK_RADIUS_SCALE;
+          this.heavyTrails.append(_pos, _dir, _color, speed, fwd, radius, p.luminous);
         }
       } else {
         const charge = computePhosphorCharge(rec.ageSec);
@@ -374,7 +391,7 @@ export class ProjectileTrailRenderer {
         if (!p.isResting && speed > STREAK_MIN_SPEED_MPS) {
           const fwd = (_pos.x - rec.spawnX) * _dir.x + (_pos.y - rec.spawnY) * _dir.y + (_pos.z - rec.spawnZ) * _dir.z;
           const speedBlend = THREE.MathUtils.smoothstep(speed, STREAK_MIN_SPEED_MPS, STREAK_MIN_SPEED_MPS + 1.5);
-          const streakPeak = PHOSPHOR_TRAIL_PEAK * charge * THREE.MathUtils.lerp(0.6, 1.0, speedBlend);
+          const streakPeak = charge * THREE.MathUtils.lerp(0.6, 1.0, speedBlend);
           _color.setRGB(
             PHOSPHOR_CHROMA_RGB[0] * streakPeak,
             PHOSPHOR_CHROMA_RGB[1] * streakPeak,
@@ -412,7 +429,7 @@ export class ProjectileTrailRenderer {
     this.whiteFloor.flush();
     flushMesh(this.luminousFlyingBallMesh, luminousFlyingCount);
     this.luminousFloor.flush();
-    this.exposeTrails(cameraPosThree, imaging, camera);
+    this.exposeTrails(cameraPosThree, imaging, camera, imaging?.ispProfile !== 'hikvision-low-exp');
   }
 
   reset(): void {
