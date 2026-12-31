@@ -205,6 +205,7 @@ export function I18nProvider({
   useEffect(() => {
     if (typeof document !== 'undefined') {
       document.documentElement.lang = language;
+      document.title = BUILTIN_FALLBACK_DICTIONARIES[language]['web.brand.windowTitle'];
     }
     if (typeof window !== 'undefined') {
       try {
@@ -228,7 +229,9 @@ export function I18nProvider({
         }
       }
       if (typeof document !== 'undefined') {
-        document.documentElement.lang = resolveLanguagePreference(next);
+        const resolved = resolveLanguagePreference(next);
+        document.documentElement.lang = resolved;
+        document.title = BUILTIN_FALLBACK_DICTIONARIES[resolved]['web.brand.windowTitle'];
       }
       onLanguageChange?.(next);
     },

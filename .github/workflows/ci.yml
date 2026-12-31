@@ -119,11 +119,6 @@ jobs:
             if (process.env.HAS_PACKAGES === 'true') {
               lines.push('- Desktop & Engine · Windows, Linux, macOS arm64 · [Build status and ZIPs](' + run + '#artifacts) (3 days)');
             }
-            if (origin) {
-              lines.push('', 'If you trust this preview, start the standalone Engine from its extracted folder.', '',
-                '- Windows · `.\\SimMaster.Engine.exe --allow-origin ' + origin + '`',
-                '- macOS / Linux · `./SimMaster.Engine --allow-origin ' + origin + '`');
-            }
             const body = lines.join('\n');
             const issue = { owner, repo, issue_number: number };
             const comments = await github.paginate(github.rest.issues.listComments, { ...issue, per_page: 100 });

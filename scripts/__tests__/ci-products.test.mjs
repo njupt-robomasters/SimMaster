@@ -10,6 +10,9 @@ test('Pages uses the immutable deployment URL, ignores aliases and refuses unrel
   const other = 'https://12345678.wrong.pages.dev';
   assert.equal(previewUrl(alias + '\n' + other + '\n' + hash + '/', project, 'pr-preview'), hash);
   assert.equal(previewUrl(hash, project, 'master'), 'https://master.test-pages.pages.dev');
+  assert.equal(previewUrl(hash, 'simmaster', 'master'), 'https://canary.simmaster.app');
+  assert.equal(previewUrl(hash, project, 'master', 'https://canary.example.app/'), 'https://canary.example.app');
+  assert.throws(() => previewUrl(hash, project, 'master', 'http://insecure.example.app'), /Invalid master preview URL/);
   for (const invalid of [alias, other, hash + '.other.invalid', hash + 'x', '']) {
     assert.throws(() => previewUrl(invalid, project, 'pr-preview'), /immutable/);
   }

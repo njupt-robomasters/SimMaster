@@ -83,7 +83,7 @@ export const OPEN_SOURCE_ASSET_ATTRIBUTIONS: readonly AssetAttributionEntry[] = 
  * software version/build stamp, MIT code license, third-party notices, and trademark statement.
  */
 export function SystemAboutTab() {
-  const { language } = useI18n();
+  const { t, language } = useI18n();
   const isEn = language === 'en-US';
   const isElectronShell = useAppStore((s) => s.capabilities.isElectronShell);
   const isDesktopApp = isRunningInsideDesktopApp(isElectronShell);
@@ -173,14 +173,21 @@ export function SystemAboutTab() {
           className="p-4 space-y-3"
           data-about-software-info
         >
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Info className="w-4 h-4 text-[#38C8E8]" />
-              <h2 className="text-[13.5px] font-bold text-[#F1F6FC]">SimMaster</h2>
+          <div className="space-y-1">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <Info className="w-4 h-4 shrink-0 text-[#38C8E8]" />
+                <h2 className="text-[13.5px] font-bold text-[#F1F6FC] truncate">
+                  {t('web.brand.windowTitle')}
+                </h2>
+              </div>
+              <span className="shrink-0 sm-mono text-[11px] px-2 py-0.5 rounded-[2px] bg-[#00B4D8]/14 border border-[#00B4D8]/40 text-[#7CE6FC]">
+                MIT License
+              </span>
             </div>
-            <span className="sm-mono text-[11px] px-2 py-0.5 rounded-[2px] bg-[#00B4D8]/14 border border-[#00B4D8]/40 text-[#7CE6FC]">
-              MIT License
-            </span>
+            <p className="pl-6 text-[11.5px] text-[#8EA9C6]">
+              {t('web.brand.subtitle')}
+            </p>
           </div>
 
           <div className="grid grid-cols-1 gap-1.5 rounded-[4px] bg-[#080F1B]/88 border border-[#1E3148] px-3 py-2.5 text-[11.5px] sm-mono">

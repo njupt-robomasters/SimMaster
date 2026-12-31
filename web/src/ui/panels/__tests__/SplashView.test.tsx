@@ -236,7 +236,7 @@ describe('SplashView Desktop vs Web version refresh wording, update indicator & 
     expect(nonAssetHtml).not.toMatch(/PropsRoot|VenueRoot|RobotsRoot|ArenaRoot/);
   });
 
-  it('renders the white SimMaster emblem and wordmark around the bilingual tagline', () => {
+  it('renders the white SimMaster emblem and wordmark around the bilingual tagline and subtitle', () => {
     const zhHtml = renderSplash(
       React.createElement(SplashView, {
         progress: BLOCKING_PROGRESS,
@@ -244,12 +244,15 @@ describe('SplashView Desktop vs Web version refresh wording, update indicator & 
       'zh-CN',
     );
     expect(zhHtml).toContain('data-splash-tagline');
-    expect(zhHtml).toContain('机甲大师模拟器 · 电控 &amp; 算法仿真');
+    expect(zhHtml).toContain('机甲全栈模拟器');
+    expect(zhHtml).toContain('data-splash-subtitle');
+    expect(zhHtml).toContain('赛场对战 · 电控 · 算法一体化模拟');
     expect(zhHtml).toContain('SimMaster');
     expect(zhHtml).toContain('images/brand/emblem.png');
     expect(zhHtml).toContain('images/brand/wordmark-white.svg');
     expect(zhHtml).not.toContain('ROBOMASTER');
-    expect(zhHtml.indexOf('机甲大师模拟器 · 电控 &amp; 算法仿真')).toBeLessThan(zhHtml.indexOf('SimMaster'));
+    expect(zhHtml.indexOf('机甲全栈模拟器')).toBeLessThan(zhHtml.indexOf('SimMaster'));
+    expect(zhHtml.indexOf('SimMaster')).toBeLessThan(zhHtml.indexOf('赛场对战 · 电控 · 算法一体化模拟'));
 
     const enHtml = renderSplash(
       React.createElement(SplashView, {
@@ -258,13 +261,18 @@ describe('SplashView Desktop vs Web version refresh wording, update indicator & 
       'en-US',
     );
     expect(enHtml).toContain('data-splash-tagline');
-    expect(enHtml).toContain('RoboMaster Simulator · Embedded &amp; Algorithm');
+    expect(enHtml).toContain('Full-Stack RoboMaster Simulator');
+    expect(enHtml).toContain('data-splash-subtitle');
+    expect(enHtml).toContain('Arena Combat · MCU · Algorithm Simulation');
     expect(enHtml).toContain('SimMaster');
     expect(enHtml).toContain('images/brand/emblem.png');
     expect(enHtml).toContain('images/brand/wordmark-white.svg');
     expect(enHtml).not.toContain('ROBOMASTER');
-    expect(enHtml.indexOf('RoboMaster Simulator · Embedded &amp; Algorithm')).toBeLessThan(
+    expect(enHtml.indexOf('Full-Stack RoboMaster Simulator')).toBeLessThan(
       enHtml.indexOf('SimMaster'),
+    );
+    expect(enHtml.indexOf('SimMaster')).toBeLessThan(
+      enHtml.indexOf('Arena Combat · MCU · Algorithm Simulation'),
     );
   });
 
