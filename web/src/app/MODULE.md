@@ -37,3 +37,4 @@
 - **上游依赖**：`@/contracts`、`@/assets`、`@/audio`、`@/identity`、`@/logging`、`@/net`、`@/render`、`@/sim`、`@/store`。
 - **禁止依赖**：不直接依赖 `ui/` 组件或操作 DOM 细节。
 - 在 `web/` 运行 `pnpm exec vitest run src/app`。重点用例包括 `RuntimeLoading`、`SimMasterRuntime`、`SessionPersistence`、`ViewportHandoff`、`DesktopFirstBootRender` 和 `RoomStoreSync`。
+- `UserPreferencesStore.roomName` 只保存主动指定的名称，空值由当前昵称派生。正赛操作资格由 `runtime/PlayerEligibility` 统一检查。

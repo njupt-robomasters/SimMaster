@@ -25,3 +25,4 @@
 
 - 不依赖渲染、UI 或应用状态仓库。协议变更同步生成描述符，并更新单测。
 - [本地单测](__tests__/) 用虚拟时钟覆盖状态分支。[端到端验收](../../../docs/specs/E2E-VERIFICATION-MATRIX.md) 使用回环哑 MQTT 节点与无头 Chrome。
+- [MqttProbe](MqttProbe.ts) 复用 [MqttPackets](MqttPackets.ts) 在独立连接上依次验证 CONNACK、SUBACK 和 PINGRESP。延迟只计一次心跳往返，取消即断开探测连接。

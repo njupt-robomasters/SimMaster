@@ -17,3 +17,4 @@
 - **上游依赖**：仅依赖 React 及浏览器 `fetch` / `localStorage`。
 - **禁止依赖**：不依赖 `sim/`、`render/`、`net/` 或 `store/`。
 - **测试**：`__tests__/I18n.test.ts`。
+- `formatRefereeNotice`、`formatRobotNotice` 和 `refereeNoticeLabels` 统一映射判罚、赛果和状态。更新两种语言时同步校验内置回退词典与资产清单。

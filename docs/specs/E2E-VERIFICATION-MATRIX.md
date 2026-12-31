@@ -1,5 +1,18 @@
 # SimMaster-Web 全链路实机验证总表（书面铁律验收单）
 
+## 正赛、连接与切图专项
+
+在相同提交构建 Web 和引擎，所有测试使用静音无头浏览器、回环随机端口和隔离临时目录。以下为 `node scripts/star-e2e/run.mjs` 的场景参数。保留每端的截图和 `report.json`，同时搜查未捕获异常。测试模拟设备不等于硬件验收。
+
+| 场景 | 检查项 |
+| --- | --- |
+| `roomNames actingHost handover authority` | 默认名、重启回填、清空和改名，三端代理再移交、原房主回归与真实离开。逐端核对身份、提示次数和实际权限 |
+| `admin` | 拍摄战亡、黄牌和红牌，点击设置及房间管理。右键菜单覆盖卡片并可确认，红牌取有效静帧。逐宽度核对降速提示与胶囊边界 |
+| `exchange revival automatic` | 两端真实键盘 O/I 分口径、H 两类在途、F1 买活及 Y 临界时序，3V3 前两次自动复活。对照[正赛核查](2027-RULES-AUDIT.md) |
+| `settings engineUI` | 两个本机信令节点整组和单独检测、故障、恢复。日志靠右，手动地址折叠、控制端配对、观察端、取消关停、断开及确认关停。核验导出 ZIP 的错误索引与脱敏 |
+| `soloMaps roomMaps trioMaps` | 有真实 WebGPU 的主机显式执行。单端至三端轮换地图、连续快速换图，逐页检查实际纹理增长、非空像素和冻结层。只看到渲染循环或 GPU 提交不算通过 |
+| 物理与原生 | 另运行 `TunnelSentryDynamics`、`WallContactProjection`、`MujocoContactCapacity` 和 `engine-contract`。分别记录姿态、通行净空、接触容量、雷达与 IMU 频率。压测前清场，失败保留原始结果 |
+
 ## 星型联机验收矩阵
 
 此表列出通过条件。实际运行数据和目检结论随 PR 记录，不能引用旧版本测量替代。每次记录提交、产物目录、人数、赛制、浏览器、故障注入时刻、恢复时刻和异常。网络阈值按[毫秒状态表](conventions/net.md)核对。

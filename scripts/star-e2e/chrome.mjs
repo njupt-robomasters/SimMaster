@@ -162,8 +162,9 @@ export function launch(dir, player, errors) {
           await until(`document.querySelector(${JSON.stringify(selector)}).value === ${JSON.stringify(text)}`);
         },
         async key(code, pressed) {
-          const key = code === 'ShiftLeft' ? 'Shift' : code === 'Escape' ? code : code.slice(-1).toLowerCase();
-          const windowsVirtualKeyCode = { ShiftLeft: 16, Escape: 27 }[code] ?? code.slice(-1).charCodeAt(0);
+          const key = code === 'ShiftLeft' ? 'Shift' :
+            ['Escape', 'Enter', 'F1', 'Tab'].includes(code) ? code : code.slice(-1).toLowerCase();
+          const windowsVirtualKeyCode = { ShiftLeft: 16, Escape: 27, F1: 112, Enter: 13, Tab: 9 }[code] ?? code.slice(-1).charCodeAt(0);
           for (const down of pressed === undefined ? [true, false] : [pressed]) {
             await command('Input.dispatchKeyEvent', { type: down ? 'rawKeyDown' : 'keyUp', key, code, windowsVirtualKeyCode });
           }

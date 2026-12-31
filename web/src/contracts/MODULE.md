@@ -18,3 +18,4 @@
 ## 依赖边界与测试
 - **上游依赖**：零外部与内部业务模块依赖（仅模块内相互引用类型）。
 - **测试**：由 `net/__tests__/ProtoCodec.test.ts`、`net/__tests__/LocalEngineAndLanWs.test.ts` 与 `render/RenderBackendRegistry.test.ts` 联合校验。
+- `McuProtocol` 中的哨兵请求仅由当前控制端消费。房间动作、射击与裁判快照的身份字段必须和 `proto/`、`net/wire/` 共同变更。

@@ -126,6 +126,20 @@ export async function captureOverlays(cdp, recordCapture) {
   }
 
   await capture('15-settlement', '[data-settlement-stage="2"]', 'verdict.blue-loses', () => redVictory(cdp));
+  const accessible = await cdp.eval(`(() => {
+    const btn = document.querySelector('[data-settlement-reset-btn]');
+    const hint = document.querySelector('[data-settlement-esc-hint]');
+    const fits = el => {
+      if (!el) return false;
+      const b = el.getBoundingClientRect();
+      return b.width > 0 && b.height > 0 && b.top >= 0 && b.left >= 0 &&
+        b.bottom <= innerHeight && b.right <= innerWidth;
+    };
+    if (!fits(btn) || !fits(hint)) return false;
+    const b = btn.getBoundingClientRect();
+    return [b.top + 4, b.bottom - 4].every(y => btn.contains(document.elementFromPoint(b.x + b.width / 2, y)));
+  })()`);
+  if (!accessible) throw Error('Settlement footer clipped or reset action obstructed');
   if (await cdp.eval('!!document.querySelector("[data-settlement-overlay]")')) await cdp.pressKey('Escape');
   await closeOverlays(cdp);
 }

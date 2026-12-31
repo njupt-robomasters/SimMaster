@@ -15,6 +15,7 @@ import { maps } from './maps.mjs';
 // with `node scripts/star-e2e/run.mjs soloMaps roomMaps trioMaps` on a GPU host.
 const available = {
   ...scenarios,
+  engineUI: { count: 2, check: async ctx => (await import('./engine.mjs')).engineUI(ctx) },
   soloMaps: { count: 1, check: maps },
   roomMaps: { count: 2, check: maps },
   trioMaps: { count: 3, check: maps },

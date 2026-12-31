@@ -16,14 +16,14 @@ markmap:
   - [应用运行时](../web/src/app/MODULE.md) 由 `SimMasterRuntime` 组织启动、切图、音频和领域命令。`ArenaViewportController` 持有唯一帧循环，`runtime/viewport/` 协调场景、HUD、HIL 与相机。
   - [状态与动作](../web/src/store/MODULE.md)：`initialState` 负责冷启与重置，`useAppStore` 组合各领域动作。席位、车型与控制源一次提交，供 HIL 同步订阅
   - [资产管理](../web/src/assets/MODULE.md) 按清单分四阶段预加载，分开管理目录、分包、单文件和持久缓存。`sim/robotZip/` 校验用户战车包的物理与外观资源。
-  - [离线日志](../web/src/logging/MODULE.md) 分开管理写入策略、浏览器钩子、批量落盘和诊断包。
+  - [离线日志](../web/src/logging/MODULE.md) 分开管理写入策略、浏览器钩子和批量落盘。诊断包合并引擎记录，先脱敏再建立 `SUMMARY.md` 的首错、聚合和时间线索引。
   - 三层浏览器持久化
     - 永久身份层（IndexedDB `simmaster-identity`，清缓存与升级豁免）
     - `UserPreferencesStore` 合并本地偏好，`UserPreferencesValidation` 校验字段，首帧同步音量、画质、键位和语言
     - `SessionPersistence` 仅保存本页会话和密码摘要，`SessionRestorePolicy` 核对版本、缓存与有效期，刷新后房主按 UID 恢复席位
 - **渲染抽象与双端引擎 (`src/render/`)**
   - 唯一渲染契约：`IRenderBackend` 接收纯数据 `RenderFrameState`（右手 Z-up → 边界转 Y-up）
-  - `ViewportHandoff` 在同一个显示循环内预备候选画布。收到首帧确认后才替换原画布。输入宿主与模拟状态在切换期间保留。
+  - `ViewportHandoff` 在同一个显示循环内预备候选画布。预热必须在异步等待前还原渲染目标。只有当前场地、尺寸与画布的首帧确认才能解除冻结。输入宿主与模拟状态在切换期间保留。
   - [Three.js 后端](../web/src/render/MODULE.md) 的 `three/` 管理设备、预热和后处理，`industrial/` 管理低曝光自瞄相机与 `SMIC` 推流。WebGPU 优先，失败后回退 WebGL2。
   - `model/` 负责文件与贴图解码，`scene/` 组装场地、场馆和道具，`rig/` 同步机器人骨骼与装甲。
   - `RenderShmBackend`：`RenderProtocolClient` 通过 [Render Protocol v2](../proto/render-v2.md) 控制本机原生渲染。Electron 直读 `SMFB` 共享内存，浏览器优先用 WebCodecs 解码 WS 上传来的 H.264/HEVC，无硬件支持时接收 BGRA8。两种传输共用首帧相机序号和切换代次
@@ -33,6 +33,7 @@ markmap:
   - [物理桥](../web/src/sim/physics/MODULE.md) 管理 Worker 和场景代次，分开处理资产收集、输入积压和回包。Worker 依据 `robot.json` 与 `mujoco.xml` 驱动 `mujoco-js`。
   - [裁判内核](../web/src/sim/referee/MODULE.md) 拆分赛制参数、伤害与补给、占领、复活和结算。[场地道具](../web/src/sim/props/MODULE.md) 按设备接收操作，向裁判与渲染提供同步快照。
   - `frame/` 组装弹道碰撞与瞄准目标，`coreArm/` 提供机械臂几何与间隙检测。[传感器](../web/src/sim/sensors/MODULE.md) 的反射率仿真和标定共用 `mid360/optics.ts`。
+  - [2027 正赛核查](./specs/2027-RULES-AUDIT.md) 列出各赛制依据、真实输入和模拟边界。`RefereeSnapshotForSync` 将同一裁判结果投影到 HIL 与示波器。
   - 虚拟传感器预览（工业相机成像预设）
 - **跨网联机与身份 (`src/net/`, `src/identity/`)**
   - 无账号 Ed25519 PKCS#8 身份（`.pem` 头部校验 + 公钥派生 12 位 UID）
@@ -42,7 +43,8 @@ markmap:
   - `SimpleRoomCore` 按代次和已验顺位交接。管理器排除本机卡顿与入场加载，原房主恢复同步并进场后自动收回。断流、全信令丢失、建连三个超时统一在 [netConstants.ts](../web/src/net/netConstants.ts)
   - [网络层](../web/src/net/MODULE.md) 用 `wire/` 编解码协议，`engine/` 维护本机 WS 请求与流，`sync/` 处理比赛、战斗和运动快照。
   - `MultiplayerSessionBridge` 同步四通道。Ch0 位姿 30 Hz、关节 10 Hz，Ch1 裁判 2/10 Hz，Ch2 开火命中去重，Ch3 单往返入房、房管与电控自绘
-  - 房主负责比赛和 BGM 时钟，客机平滑校正能量机关相位。本机慢只影响本车
+  - 房主负责比赛和 BGM 时钟，客机平滑校正能量机关相位。本机慢只影响本车。本地战车调参留在本机，房主只广播共同规则。
+  - `ownerUid` 标识永久房主，`hostUid` 标识当前执权者。代理只可移交执权，房主身份随已核验的永久移交更新。
 - **HUD 与交互 (`src/ui/`, `src/input/`, `src/audio/`)**
   - [前端界面](../web/src/ui/MODULE.md) 的 `ArenaViewport` 组合视口、操作和裁判 HUD。`viewport/` 处理生命周期与输入，`hud/markers/` 和 `hud/settlement/` 负责标记投影和结算。键鼠、触控和 VT13 各有独立适配层。
   - 战车控制与外设分别在 `arena/quickSim/`、`arena/peripherals/`，资产缓存与示波器分属 `panels/assetsCache/` 和 `panels/oscilloscope/`。

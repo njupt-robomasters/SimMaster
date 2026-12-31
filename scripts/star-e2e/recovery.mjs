@@ -27,7 +27,7 @@ export async function checkReclaimed(ctx, epoch) {
 }
 
 /** Inspect the ZIP downloaded by the production diagnostic command. */
-export async function checkDiagnostics(ctx, code, password) {
+export async function exportDiagnostics(ctx) {
   const [owner] = ctx.players;
   await owner.eval('cmd.exportDiagnosticLogsZip()');
   const end = Date.now() + 8000;
@@ -41,6 +41,23 @@ export async function checkDiagnostics(ctx, code, password) {
   assert.ok(zip['SUMMARY.md']?.length, 'Missing diagnostic summary');
   const summary = strFromU8(zip['SUMMARY.md']);
   assert.match(summary, /WebGPU|WebGL/i);
+  const references = [...summary.matchAll(/(events[.]jsonl|logs[/][a-z-]+[.]log):([0-9]+)/g)];
+  assert.ok(references.length, 'No line references in summary');
+  const lines = Object.fromEntries(Object.entries(zip).map(([name, bytes]) => [name, strFromU8(bytes).split('\n')]));
+  for (const [, path, line] of references) {
+    assert.ok(lines[path]?.[Number(line) - 1]?.trim(), 'Broken reference ' + path + ':' + line);
+  }
+  for (const [name, rows] of Object.entries(lines)) {
+    const content = rows.join('\n');
+    assert.equal(content.includes(ctx.dir), false, 'Test host path in ' + name);
+    assert.doesNotMatch(content, /(?:[/]Users[/]|[/]home[/]|[a-z]:[\\]+Users[\\]+)[^\s/]+/i, name);
+    for (const member of ctx.players) assert.equal(content.includes(member.uid), false, 'Raw UID in ' + name);
+  }
+  return { zip, file, summary, references: references.length };
+}
+
+export async function checkDiagnostics(ctx, code, password) {
+  const { zip, file, summary } = await exportDiagnostics(ctx);
   assert.match(summary, /MQTT|ICE/i);
   const events = strFromU8(zip['events.jsonl']).trim().split('\n').map(line => JSON.parse(line));
   const net = events.filter(e => e.cat === 'NET');
@@ -50,7 +67,7 @@ export async function checkDiagnostics(ctx, code, password) {
   const hash = createHash('sha256').update(code + ':' + password).digest('hex');
   for (const [name, bytes] of Object.entries(zip)) {
     const text = strFromU8(bytes);
-    for (const secret of [password, hash, 'PRIVATE KEY', 'a=ice-pwd:', ...ctx.players.map(p => p.uid)]) {
+    for (const secret of [password, hash, 'PRIVATE KEY', 'a=ice-pwd:']) {
       assert.ok(!name.includes(secret) && !text.includes(secret), 'Sensitive data in diagnostic ZIP entry ' + name);
     }
   }

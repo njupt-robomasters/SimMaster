@@ -31,3 +31,4 @@ TypeScript 无头仿真核心。逻辑使用右手 Z-up、SI 单位和 2027 官�
 ## 边界与测试
 - 依赖 `@/contracts`、`@/logging`、`@/store`、`mujoco-js` 和 `fflate`。核心不依赖 `render/`、Three.js、DOM 或 React 视图。
 - 在 `web/` 运行 `pnpm exec vitest run --maxWorkers=2 src/sim/session src/sim/camera src/sim/__tests__/CameraAndAutoAim.test.ts`。完整仿真回归覆盖 `src/sim` 下各级 `__tests__/`。
+- `combat/ProjectileSweep` 按弹丸轨迹与装甲相对运动取接触法向速度及板面坐标，房主再以比赛代次、口径、碰撞部位与事件序号判重。见[正赛规则](../../../docs/specs/2027-RULES-AUDIT.md)。

@@ -1,4 +1,8 @@
 import { drive, game } from './motion.mjs';
+import { exchange, revival, automatic } from './referee.mjs';
+import { admin } from './admin.mjs';
+import { actingHost, roomNames } from './management.mjs';
+import { settings } from './settings.mjs';
 import { checkDiagnostics, checkReclaimed, guestOffline, lag, ownerReload } from './recovery.mjs';
 import assert from 'node:assert/strict';
 import { setTimeout as wait } from 'node:timers/promises';
@@ -261,11 +265,17 @@ async function authority(ctx) {
   const [a,b,c] = ctx.players;
   await setup(ctx, [3,103,1]);
   const epoch = await a.eval('room().epoch');
+  await cleanHistory(ctx.players);
   const start = Date.now();
   assert.ok(await a.eval(`cmd.transferHost('${b.uid}')`));
   await stable([b,a,c], [103,3,1]);
   ctx.record('transferMs', Date.now() - start);
   await wait(1000);
+  await noBlocking(ctx.players, true);
+  for (const p of ctx.players) {
+    assert.ok(await p.eval('probe.notices.every(n => n.members.filter(([, , online]) => online).length === 3)'),
+      p.name + ' saw online players disappear during a manual handover');
+  }
   for (const p of ctx.players) assert.ok(await p.eval(
     `room().ownerUid === '${b.uid}' && room().hostUid === '${b.uid}' && room().epoch === ${epoch+1}`));
   assert.doesNotMatch(await a.eval('document.body.innerText'), /已接任代理房主/);
@@ -279,6 +289,13 @@ async function authority(ctx) {
 }
 
 export const scenarios = {
+  exchange: { count: 2, check: exchange },
+  revival: { count: 2, check: revival },
+  automatic: { count: 2, check: automatic },
+  admin: { count: 2, check: admin },
+  roomNames: { count: 2, check: roomNames },
+  settings: { count: 1, check: settings },
+  actingHost: { count: 3, check: actingHost },
   guestOffline: { count: 2, check: guestOffline },
   ownerReload: { count: 3, check: ownerReload },
   duo: { count: 2, check: game },

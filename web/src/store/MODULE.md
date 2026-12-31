@@ -23,3 +23,4 @@
 - **上游依赖**：`@/contracts`、`@/app/SessionPersistence`（类型）、`@/i18n`（类型）、`zustand`。
 - **禁止依赖**：不直接依赖 `render/`、`net/` 实现或 React 视图组件。
 - **测试**：`__tests__/AppStore.test.ts`。
+- 房间快照保存房主确认的当前名称，重建、离房和换主均不得将其覆盖到用户指定的建房名。
