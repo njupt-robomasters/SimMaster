@@ -164,11 +164,11 @@ async function downloadAndStageUpdate({
     await fsp.rm(stagedDir, { recursive: true, force: true }).catch(() => {});
   }
 
-  function getAsset(url, timeout) {
+  function getAsset(url, timeout, consume) {
     return fetchWithTimeout(fetchImpl, url, {
       method: 'GET',
       headers: { 'User-Agent': DEFAULT_USER_AGENT },
-    }, timeout);
+    }, timeout, consume);
   }
 
   await fsp.mkdir(updateDir, { recursive: true });
@@ -176,12 +176,12 @@ async function downloadAndStageUpdate({
   await fsp.rm(partPath, { force: true }).catch(() => {});
 
   try {
-    const assetRes = await getAsset(assetUrl, timeoutMs);
-    if (!assetRes || !assetRes.ok) {
-      throw new Error(`Failed to download update archive (HTTP ${assetRes ? assetRes.status : 'unknown'})`);
-    }
-
-    const dlStats = await streamResponseToFile(assetRes, partPath, onProgress);
+    const dlStats = await getAsset(assetUrl, timeoutMs, res => {
+      if (!res?.ok) {
+        throw new Error(`Failed to download update archive (HTTP ${res?.status ?? 'unknown'})`);
+      }
+      return streamResponseToFile(res, partPath, onProgress);
+    });
     await fsp.rm(zipPath, { force: true }).catch(() => {});
     await fsp.rename(partPath, zipPath);
 
@@ -194,15 +194,16 @@ async function downloadAndStageUpdate({
     let sha256Hex = null;
     if (hasSha256Url) {
       reportStage('verifying');
-      const sumRes = await getAsset(sha256Url.trim(), DEFAULT_REQUEST_TIMEOUT_MS);
-      if (!sumRes || !sumRes.ok) {
-        if (sumRes && sumRes.status === 404) {
-          await discardDownload();
-          return missingChecksums('SHA256SUMS.txt not found on release (HTTP 404)');
-        }
-        throw new Error(`Failed to download SHA256SUMS.txt (HTTP ${sumRes ? sumRes.status : 'unknown'})`);
+      const sums = await getAsset(sha256Url.trim(), DEFAULT_REQUEST_TIMEOUT_MS, res => {
+        if (res?.ok) return res.text();
+        if (res?.status === 404) return null;
+        throw new Error(`Failed to download SHA256SUMS.txt (HTTP ${res?.status ?? 'unknown'})`);
+      });
+      if (sums === null) {
+        await discardDownload();
+        return missingChecksums('SHA256SUMS.txt not found on release (HTTP 404)');
       }
-      sha256Hex = await verifyReleaseArchive(zipPath, safeAssetName, await sumRes.text());
+      sha256Hex = await verifyReleaseArchive(zipPath, safeAssetName, sums);
     }
 
     reportStage('extracting');

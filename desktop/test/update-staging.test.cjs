@@ -443,3 +443,44 @@ test('interrupted archive streams leave no partial download, archive or staged f
   }), /connection interrupted/);
   assert.deepEqual(await fsp.readdir(path.join(installDir, UPDATE_STAGING_DIRNAME)), []);
 });
+
+test('a stalled body still times out after the download headers arrive', async t => {
+  const installDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'desktop 网络超时 '));
+  t.after(() => fsp.rm(installDir, { recursive: true, force: true }));
+  const fetchImpl = async (_url, { signal }) => ({
+    ok: true,
+    body: new ReadableStream({
+      start(controller) {
+        controller.enqueue(Buffer.from('partial'));
+        const timer = setTimeout(() => controller.error(Error('abort never reached body')), 1000);
+        signal.addEventListener('abort', () => {
+          clearTimeout(timer);
+          controller.error(signal.reason);
+        }, { once: true });
+      },
+    }),
+  });
+  await assert.rejects(downloadAndStageUpdate({
+    assetUrl: 'https://example.invalid/desktop.zip',
+    sha256Url: 'https://example.invalid/SHA256SUMS.txt',
+    installDir, fetchImpl, timeoutMs: 25,
+  }), { name: 'AbortError' });
+  assert.deepEqual(await fsp.readdir(path.join(installDir, UPDATE_STAGING_DIRNAME)), []);
+});
+
+test('a damaged deflate stream closes both handles before staging is discarded', async t => {
+  const installDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'desktop 解压失败 '));
+  t.after(() => fsp.rm(installDir, { recursive: true, force: true }));
+  const zip = buildTestZipBuffer([{ name: 'app/data', content: 'broken stream' }]);
+  zip[30 + Buffer.byteLength('app/data')] = 0x07; // invalid DEFLATE block type
+  const digest = crypto.createHash('sha256').update(zip).digest('hex');
+  await assert.rejects(downloadAndStageUpdate({
+    assetUrl: 'https://example.invalid/desktop.zip',
+    sha256Url: 'https://example.invalid/SHA256SUMS.txt',
+    installDir,
+    fetchImpl: async url => url.endsWith('.zip')
+      ? createChunkedResponse(zip)
+      : { ok: true, text: async () => digest + '  desktop.zip' },
+  }), { code: 'Z_DATA_ERROR' });
+  assert.deepEqual(await fsp.readdir(path.join(installDir, UPDATE_STAGING_DIRNAME)), []);
+});

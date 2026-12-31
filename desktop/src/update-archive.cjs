@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const path = require('node:path');
 const zlib = require('node:zlib');
+const { pipeline } = require('node:stream/promises');
 
 const ZIP_EOCD_SIG = 0x06054b50;
 const ZIP64_LOCATOR_SIG = 0x07064b50;
@@ -234,63 +235,36 @@ async function extractEntryStreamToFile(zipPath, dataStart, compressedSize, comp
     return;
   }
 
-  await new Promise((resolve, reject) => {
-    const readStream = fs.createReadStream(zipPath, {
-      start: dataStart,
-      end: dataStart + compressedSize - 1,
-    });
-    const writeStream = fs.createWriteStream(targetPath);
-    let source = readStream;
+  if (compressionMethod !== 0 && compressionMethod !== 8) {
+    throw new Error(`Unsupported ZIP compression method: ${compressionMethod}`);
+  }
 
-    if (compressionMethod === 8) {
-      const inflater = zlib.createInflateRaw();
-      readStream.on('error', (err) => {
-        inflater.destroy(err);
-      });
-      source = readStream.pipe(inflater);
-    } else if (compressionMethod !== 0) {
-      readStream.destroy();
-      writeStream.destroy();
-      reject(new Error(`Unsupported ZIP compression method: ${compressionMethod}`));
-      return;
-    }
-
-    let crc = 0;
-    let settled = false;
-    const fail = (err) => {
-      if (settled) return;
-      settled = true;
-      readStream.destroy();
-      writeStream.destroy();
-      reject(err);
-    };
-
-    source.on('data', (chunk) => {
-      crc = updateCrc32(crc, chunk);
-      if (!writeStream.write(chunk)) {
-        source.pause();
-        writeStream.once('drain', () => source.resume());
-      }
-    });
-    source.on('error', fail);
-    writeStream.on('error', fail);
-    source.on('end', () => {
-      writeStream.end();
-    });
-    writeStream.on('finish', () => {
-      if (settled) return;
-      if ((crc >>> 0) !== (expectedCrc >>> 0)) {
-        fail(
-          new Error(
-            `ZIP CRC-32 mismatch for ${path.basename(targetPath)}: expected ${expectedCrc.toString(16)}, got ${crc.toString(16)}`,
-          ),
-        );
-        return;
-      }
-      settled = true;
-      resolve();
-    });
+  const read = fs.createReadStream(zipPath, {
+    start: dataStart,
+    end: dataStart + compressedSize - 1,
   });
+  const write = fs.createWriteStream(targetPath);
+  const closed = [read, write].map(stream => new Promise(resolve => stream.once('close', resolve)));
+  const inflate = compressionMethod === 8 ? [zlib.createInflateRaw()] : [];
+  let crc = 0;
+  async function* checksum(source) {
+    for await (const chunk of source) {
+      crc = updateCrc32(crc, chunk);
+      yield chunk;
+    }
+  }
+
+  try {
+    await pipeline(read, ...inflate, checksum, write);
+  } finally {
+    // A damaged ZIP can fail while the destination is still opening.
+    await Promise.all(closed);
+  }
+  if ((crc >>> 0) !== (expectedCrc >>> 0)) {
+    throw new Error(
+      `ZIP CRC-32 mismatch for ${path.basename(targetPath)}: expected ${expectedCrc.toString(16)}, got ${crc.toString(16)}`,
+    );
+  }
 }
 
 async function readEntryBuffer(fh, dataStart, compressedSize, compressionMethod) {

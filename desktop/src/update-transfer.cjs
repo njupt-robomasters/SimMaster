@@ -4,7 +4,6 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const path = require('node:path');
-const { pipeline } = require('node:stream/promises');
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 8000;
 const DEFAULT_USER_AGENT = 'SimMaster-Desktop';
@@ -160,7 +159,9 @@ async function streamResponseToFile(response, targetPath, onProgress) {
         emitProgress();
       }
     }
-    await pipeline(measureDownload(), fs.createWriteStream(targetPath));
+    // writeFile pulls the async iterable with backpressure and settles only after
+    // closing the file. A failed source must not race the caller's staging cleanup.
+    await fsp.writeFile(targetPath, measureDownload());
   } else {
     const buf = Buffer.from(await response.arrayBuffer());
     downloadedBytes = buf.length;
