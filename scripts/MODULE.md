@@ -18,7 +18,7 @@
 - `release-archive.mjs` 统一版本、ZIP、校验清单与解压目录，`stamp-pe.py` 校验 Windows PE 的图标和版本。
 - `package-engine.mjs --rid <rid> --version <ver>` 复用完整 Engine、render、QEMU 产物，生成 `SimMaster-Engine-<ver>-<rid>.zip`。`verify-engine-package.mjs` 解压到含中文和空格的临时路径冷启动验收。
 - 桌面包 `SimMaster-Desktop-<ver>-<rid>.zip`、网页包 `SimMaster-Web-<ver>.zip` 和引擎包共用 `release/unpacked/` 与 `release/dist/`，按文件摘要比对同源引擎。ZIP 用 DEFLATE 6，`assets/audio/` 原样存储。
-- `star-e2e/run.mjs` 在回环服上驱动独立浏览器。WebGPU 切图与本机引擎场景需显式传参，见[实测矩阵](../docs/specs/E2E-VERIFICATION-MATRIX.md)。
+- `star-e2e/run.mjs` 在回环服驱动独立浏览器，切图与引擎场景显式传参。见[实测矩阵](../docs/specs/E2E-VERIFICATION-MATRIX.md)和[双口径弹道、开火许可及六席同步检查](combat/README.md)。
 - `verify-e2e.mjs` 与 `verify-e2e-engine.mjs` 用本地成品验证主控交接、相机、LAN 隔离和日志，逐张核查 `tmp/verify/run-*`。
 - `visual-parity-audit.mjs --mode full --strict --no-stitch` 用静音无头 Chrome 核验 `build/web`。`parity/` 管理回环站点、MQTT、输入与断言。省略 `--no-stitch` 时，`stitch-parity-sheets.py` 调用 `parity/sheet_*.py` 配对截图、统计亮度并拼图。
 - `__tests__/launcher-naming.test.mjs`、`__tests__/package-slim.test.mjs`：启动脚本命名与发布包精简/零泄漏回归测试。
