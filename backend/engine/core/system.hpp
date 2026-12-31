@@ -38,7 +38,7 @@ struct Options {
     int port = -1;
     std::chrono::milliseconds idle{30000};
     bool keepAlive = false, loopbackOnly = false, exitOnEof = false, allowLan = false, embedded = false;
-    bool ephemeralSensors = false;
+    bool ephemeralSensors = false, noAutoMount = false;
     string token;
     explicit Options(const Strings &args);
 };

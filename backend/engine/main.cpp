@@ -26,6 +26,7 @@ Options::Options(const Strings &args) {
         else if (key == "--allow-lan") allowLan = true;
         else if (key == "--loopback-only") loopbackOnly = ephemeralSensors = true;
         else if (key == "--ephemeral-sensors") ephemeralSensors = true;
+        else if (key == "--no-auto-mount") noAutoMount = true;
         else if (key == "--headless" || key == "--headless=new" || key == "--no-activate" || key == "--mute-audio") continue;
         else {
             require(sep != string::npos || i + 1 < args.size(), "Missing option value");

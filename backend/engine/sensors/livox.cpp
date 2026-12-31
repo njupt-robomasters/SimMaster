@@ -29,7 +29,7 @@ void header(std::span<uint8_t> data, uint8_t format, uint8_t frame, uint16_t cou
     store<uint16_t>(&data[1],uint16_t(data.size()));
     store<uint16_t>(&data[3],uint16_t((points-1)*50));
     store(&data[5],points); store(&data[7],counter);
-    data[9] = frame; data[10] = format; data[11] = 1;
+    data[9] = frame; data[10] = format; data[11] = 0;
     store(&data[28],ns);
 }
 }
