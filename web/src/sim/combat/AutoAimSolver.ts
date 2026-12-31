@@ -19,6 +19,7 @@ import {
   DEFAULT_BALLISTICS_SETTINGS,
   dragFactorForAmmo,
   FIXED_BALLISTIC_STEP_SEC,
+  insideArmorArea,
   stepBallisticKinematics,
   type BallisticsSettings,
   type CombatTarget,
@@ -57,6 +58,8 @@ export interface AutoAimRequest {
   maxPitchRad?: number;
   targets: readonly CombatTarget[];
   preferredTargetId?: number | null;
+  /** Prefer this exact plate while tracking a stationary target, subject to all normal checks. */
+  lockedArmor?: Pick<AutoAimSolution, 'targetId' | 'armorId'>;
   /** A previous seed is valid only for that exact plate. The full search remains the fallback. */
   previousSolutions?: readonly PlateSeed[];
   /** Track only the stationary winner and seed new rune blades from their own geometry. */
@@ -223,7 +226,13 @@ export function computeAutoAimCandidates(request: AutoAimRequest): AutoAimSoluti
       const angle = ranked ? screenAngle(sightLine) : 0;
       visible.push({ plate, frame: frameNow, angle });
     }
-    if (ranked) visible.sort((a, b) => a.angle - b.angle || a.plate.armorId - b.plate.armorId);
+    if (ranked) {
+      const lockedId = request.lockedArmor?.targetId === target.targetId ? request.lockedArmor.armorId : undefined;
+      visible.sort((a, b) =>
+        Number(b.plate.armorId === lockedId) - Number(a.plate.armorId === lockedId) ||
+        a.angle - b.angle || a.plate.armorId - b.plate.armorId,
+      );
+    }
     for (const { plate, frame, angle } of visible) {
       if (runeOutOfTime(request, target, frame.center, settings)) continue;
       const hint = request.previousSolutions?.find(
@@ -273,6 +282,29 @@ export function computeAutoAimCandidates(request: AutoAimRequest): AutoAimSoluti
   });
 
   return candidates;
+}
+
+/** The ball touches an inclined base before its centre crosses the detection
+ * plane. Keep both the sphere contact and the fire gate's centre ray inside
+ * the exposed face, progressively moving away from the chamfer at grazing angles. */
+function baseContactFrame(
+  frame: PlateWorldFrame, plate: CombatTarget['armorPlates'][number], velocity: Vec3Tuple, radius: number,
+): PlateWorldFrame | null {
+  const approach = -dotVec3(velocity, frame.normal);
+  if (approach <= 1e-3) return null;
+  const dx = dotVec3(velocity, frame.right) * radius / approach;
+  const dy = dotVec3(velocity, frame.up) * radius / approach;
+  const covered = plate.coveredHeightM ?? 0;
+  // Split at most half the separation with the centre ray. Beyond that
+  // midpoint improving one contact would move the other closer to the rim.
+  const shift = (d: number, span: number) =>
+    Math.sign(d) * clamp(Math.abs(d) - span / 2 + (plate.chamferM ?? 0), 0, Math.abs(d) / 2);
+  const x = shift(dx, plate.widthM);
+  const y = shift(dy, plate.heightM - covered);
+  if (x === 0 && y === 0) return frame;
+  if (!insideArmorArea(plate, x, covered / 2 + y) || !insideArmorArea(plate, x - dx, covered / 2 + y - dy)) return null;
+  const offset = addVec3(scaleVec3(frame.right, x), scaleVec3(frame.up, y));
+  return { ...frame, center: addVec3(frame.center, offset) };
 }
 
 function solvePlateIntercept(
@@ -341,6 +373,16 @@ function solvePlateIntercept(
       (request.maxPitchRad !== undefined && pitchSolved.pitchRad > request.maxPitchRad)
     ) {
       break;
+    }
+
+    if (iter === 0 && stationary && target.kind === 'base-armor') {
+      const radius = ammoType === '42mm' ? settings.collisionRadius42mmM : settings.collisionRadius17mmM;
+      const corrected = baseContactFrame(frame, plate, pitchSolved.impactVel, radius);
+      if (!corrected) break;
+      if (corrected !== frame) {
+        frame = corrected;
+        continue;
+      }
     }
 
     const nextMuzzle =

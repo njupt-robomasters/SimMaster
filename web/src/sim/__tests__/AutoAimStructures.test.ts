@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { RMUC_7V7_STRUCTURES } from '@/contracts/RmucField';
 import { DEFAULT_OUTPOST_ANGULAR_SPEED_RAD_S } from '../ArenaPropController';
+import { computeRobotMountPosesWorld } from '../CameraStateMachine';
 import { WebSimpleAutoAim, willBallisticShotHit, type WebAutoAimUpdateParams } from '../autoaim/WebSimpleAutoAim';
 import * as pitch from '../combat/AutoAimPitch';
 import { computeAutoAimCandidates } from '../combat/AutoAimSolver';
@@ -8,6 +10,9 @@ import * as ballistics from '../combat/BallisticsEngine';
 import * as kinematics from '../combat/ballisticKinematics';
 import { addVec3, DEG_TO_RAD, directionFromYawPitch, normalizeVec3, scaleVec3, subVec3, vec3 } from '../math3d';
 import { buildArenaColliderFromXml } from '../physics/ArenaColliderXmlParser';
+import { KinematicFallbackWorld } from '../physics/KinematicFallbackWorld';
+import { loadManifest } from '../physics/__tests__/physicsFixture';
+import { buildAutoAimUpdateParams } from '../sessionFrameAssembler';
 import { DEFAULT_ROBOT_PARAMETERS, runeMotionAngleAt } from '../types';
 
 const xml = (name: string) => readFileSync(new URL(
@@ -52,6 +57,85 @@ function verifyShot(frame: WebAutoAimUpdateParams) {
 }
 
 afterEach(() => vi.restoreAllMocks());
+
+describe('FPV tracking of the opened base', () => {
+  const manifest = loadManifest('wheel_leg');
+  const arena = 'rmuc2027_7v7';
+  it.each([
+    { team: 'red', shooter: 103, ammo: '17mm' }, { team: 'blue', shooter: 3, ammo: '17mm' },
+    { team: 'red', shooter: 101, ammo: '42mm' }, { team: 'blue', shooter: 1, ammo: '42mm' },
+  ] as const)('hits the selected plate from the fortress and highland ($team, $ammo)', ({
+    team, shooter, ammo,
+  }) => {
+    const target = ballistics.buildBaseTarget(team, 1, true);
+    const fortress = team === 'red' ? RMUC_7V7_STRUCTURES.redFortress : RMUC_7V7_STRUCTURES.blueFortress;
+    const sign = Math.sign(fortress.x);
+    const yawRad = sign > 0 ? 0 : Math.PI;
+    const world = new KinematicFallbackWorld();
+    world.setArena(arena);
+    for (const x of [fortress.x + sign * 0.4, fortress.x, fortress.x - sign * 0.4, sign * 3.2]) {
+      const ground = collider.raycast(vec3(x, 0, 1), vec3(0, 0, -1))!.position;
+      const position = addVec3(ground, vec3(0, 0, manifest.standingPose.baseHeightM));
+      for (const initialPitch of [-10, 0]) {
+        const aim = new WebSimpleAutoAim();
+        world.spawnRobot(shooter, manifest, { position, yawRad, gimbalPitchRad: initialPitch * DEG_TO_RAD });
+        const engine = new ballistics.BallisticsEngine();
+        engine.configureArena(arena);
+        const track = (armorId: number) => {
+          for (let n = 1; n <= 12; n++) {
+            const state = world.getRobotState(shooter)!;
+            const mounts = computeRobotMountPosesWorld(state, manifest);
+            const frame = buildAutoAimUpdateParams(
+              1 / 60, shooter, state, manifest, mounts, DEFAULT_ROBOT_PARAMETERS,
+              [target], arena, collider, mounts.fpvCamera, 16 / 9, engine.config,
+            );
+            const result = aim.update(frame);
+            expect(result.telemetry.lockedArmorId, `x=${x}, pitch=${initialPitch}, frame=${n}`).toBe(armorId);
+            world.setGimbalAngles(shooter, result.nextYawRad, result.nextPitchRad);
+            if (n === 12) {
+              expect(result.telemetry.firePermitted).toBe(true);
+              const pose = computeRobotMountPosesWorld(world.getRobotState(shooter)!, manifest);
+              engine.spawnProjectile(
+                shooter, pose.muzzlePosition, pose.muzzleForward, frame.projectileSpeedMps!,
+                frame.isHeavy42mm ? '42mm' : '17mm',
+              );
+            }
+          }
+          const hits = [];
+          for (let i = 0; i < 4; i++) {
+            hits.push(...engine.step(0.2, [target], { halfWidthX: 14, halfDepthY: 8, collider }));
+          }
+          expect(hits, `x=${x}, pitch=${initialPitch}`).toMatchObject([{ targetId: target.targetId, armorId, ammoType: ammo }]);
+        };
+        track(3);
+        world.setGimbalAngles(shooter, yawRad, 12 * DEG_TO_RAD);
+        track(0);
+      }
+    }
+  });
+
+  it.each(['blocked', 'closed', 'too little exposed', 'pitch limit', 'outside FOV', 'released'])(
+    'reacquires the upper plate after losing the lower lock (%s)', reason => {
+      const aim = new WebSimpleAutoAim();
+      const frame = setup(base, true);
+      frame.cameraForward = vec3(-1, 0, 0);
+      for (let n = 0; n < 8; n++) expect(step(aim, frame).telemetry.lockedArmorId).toBe(3);
+
+      // Heavy projectile drop puts the upper plate nearer the crosshair. Small input
+      // jitter alone must not cause a switch, but the old plate must still be checked.
+      frame.currentPitchRad += 0.1 * DEG_TO_RAD;
+      frame.cameraForward = directionFromYawPitch(frame.currentYawRad, frame.currentPitchRad);
+      expect(step(aim, frame).telemetry.lockedArmorId).toBe(3);
+      if (reason === 'blocked') frame.hasClearLineOfSight = (_from, _to, id, plate) => !id || plate !== 3;
+      if (reason === 'closed') frame.targets = [ballistics.buildBaseTarget('blue', 0, true)];
+      if (reason === 'too little exposed') frame.targets = [ballistics.buildBaseTarget('blue', 0.1, true)];
+      if (reason === 'pitch limit') frame.minPitchRad = frame.currentPitchRad + 0.01;
+      if (reason === 'outside FOV') frame.fovDeg = 10;
+      if (reason === 'released') aim.release();
+      expect(step(aim, frame).telemetry.lockedArmorId).toBe(0);
+    },
+  );
+});
 
 describe('7V7 base and outpost fire control', () => {
   it.each([

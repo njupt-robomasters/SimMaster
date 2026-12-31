@@ -1,5 +1,8 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { GripHorizontal } from 'lucide-react';
+import { useI18n } from '@/i18n';
+import type { FirmwareRemoteControl } from '@/sim/types';
+import { useActiveFirmwareControls } from '@/ui/common/ControlHintStrip';
 import { DEFAULT_VT13_STATE, useAppStore } from '@/store';
 import type { Vt13ControlState } from '@/store/types';
 
@@ -67,6 +70,8 @@ export function Vt13Overlay({
     selectedTeam !== 'spectator' &&
     selectedRobotId > 0;
 
+  const { language } = useI18n();
+  const labels = useActiveFirmwareControls(isMcuDockEligible)?.vt13;
   const vt13State = useAppStore((s) => s.vt13State);
   const patchVt13State = useAppStore((s) => s.patchVt13State);
   const setVt13State = useAppStore((s) => s.setVt13State);
@@ -511,6 +516,20 @@ export function Vt13Overlay({
     return null;
   }
 
+  const caption = (id: FirmwareRemoteControl, x: number, y: number, width: number) => {
+    const text = labels?.[id]?.[language];
+    if (!text) return null;
+    // Restrict long custom labels to their own region without resizing the physical hit targets.
+    const fit = text.length * (language === 'zh-CN' ? 12 : 7) > width;
+    return (
+      <text data-vt13-label={id} x={x} y={y} textAnchor="middle" pointerEvents="none"
+        fill="#BFE5EE" fontSize="12" fontWeight="500"
+        textLength={fit ? width : undefined} lengthAdjust="spacingAndGlyphs">
+        {text}
+      </text>
+    );
+  };
+
   const dockStyle: React.CSSProperties = customPos
     ? { left: customPos.x, top: customPos.y }
     : { left: '50%', bottom: 44, transform: 'translateX(-50%)' };
@@ -773,9 +792,9 @@ export function Vt13Overlay({
               strokeWidth="2"
             />
             <text
-              x="340"
-              y="19"
-              fontSize="13.5"
+              x={labels?.trigger ? 316 : 340}
+              y="18"
+              fontSize={labels?.trigger ? 11.5 : 13.5}
               fontWeight="600"
               fill={vt13State.trigger || latchedButtons.trigger ? '#FFFFFF' : '#E3EBF2'}
               textAnchor="middle"
@@ -783,6 +802,7 @@ export function Vt13Overlay({
             >
               Trigger
             </text>
+            {caption('trigger', 363, 18, 44)}
           </g>
 
           {/* Sculpted Soft-Touch Chassis Frame */}
@@ -1118,6 +1138,18 @@ export function Vt13Overlay({
                 />
               );
             })}
+          </g>
+
+          <g pointerEvents="none" data-vt13-labels>
+            {caption('wheel', 92, 38, 86)}
+            {caption('fn1', 42, 85, 34)}
+            {caption('fn2', 390, 85, 34)}
+            {caption('leftStick', 120, 175, 72)}
+            {caption('rightStick', 312, 175, 72)}
+            {caption('pause', 73, 209, 76)}
+            {caption('C', MODE_X.C, 166, 29)}
+            {caption('N', MODE_X.N, 166, 29)}
+            {caption('S', MODE_X.S, 166, 29)}
           </g>
 
           {/* Sculpted Lower Grip & Lanyard Recesses */}

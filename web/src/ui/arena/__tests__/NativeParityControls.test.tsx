@@ -337,31 +337,15 @@ describe('Native Parity UI & Controls Suite', () => {
     expect(tab()).toBe(false);
   });
 
-  it('3. PlayerSettingsPanelView removes hollow vsync/videoDecode/linkStatus, disables 信道配置 in the operator UI, and wires real 4-card 1380px controls', () => {
+  it('shows the official read-only decoder, channel and VSync values in the P panel', () => {
     const container = mount(<PlayerSettingsPanelView isOpen onClose={() => {}} />);
     expect(container.innerHTML).toContain('w-[1380px]');
-    expect(container.textContent).not.toContain('垂直同步');
-    expect(container.textContent).not.toContain('图传解码方式');
-    expect(container.textContent).not.toContain('链路状态');
-
-    const channelSelect = container.querySelector<HTMLSelectElement>('select[aria-label="信道配置"]');
-    expect(channelSelect).not.toBeNull();
-    expect(channelSelect!.disabled).toBe(true);
-    expect(channelSelect!.selectedOptions[0]?.textContent).toBe('自动');
-
-    const imagingSelect = container.querySelector<HTMLSelectElement>('select[aria-label="图传成像"]');
-    const qualitySelect = container.querySelector<HTMLSelectElement>('select[aria-label="画质预设"]');
-    expect(imagingSelect).not.toBeNull();
-    expect(qualitySelect).not.toBeNull();
-
-    act(() => {
-      imagingSelect!.value = 'fpv-link';
-      imagingSelect!.dispatchEvent(new Event('change', { bubbles: true }));
-      qualitySelect!.value = 'ultra';
-      qualitySelect!.dispatchEvent(new Event('change', { bubbles: true }));
-    });
-    expect(useAppStore.getState().renderQuality.mainImaging.ispProfile).toBe('fpv-link');
-    expect(useAppStore.getState().renderQuality.preset).toBe('ultra');
+    expect(container.textContent).not.toMatch(/图传成像|画质预设|链路状态/);
+    for (const [label, expected] of [['图传解码方式', '自动调节'], ['垂直同步', '开启'], ['信道配置', '自动']]) {
+      const select = container.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`)!;
+      expect(select.disabled).toBe(true);
+      expect(select.selectedOptions[0].textContent).toBe(expected);
+    }
   });
 
   it('4. QuickSimPopover exposes 电池内阻 (0-100 mΩ) in MCU mode and dispatches live mcu.updateConfig WITHOUT cold-rebooting mcuStartHil', () => {
