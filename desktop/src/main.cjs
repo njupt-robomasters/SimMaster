@@ -43,6 +43,7 @@ const {
   LINUX_GPU_REEXEC_ENV,
   detectLinuxGpu,
   needsLinuxGpuReexec,
+  relaunchLinuxProcess,
 } = require('./linux-gpu.cjs');
 const { createGpuHealth } = require('./gpu-health.cjs');
 const { createRoomExitGate } = require('./room-exit.cjs');
@@ -443,7 +444,11 @@ if (!hasInstanceLock) {
     });
     app.exit(res.status ?? 1);
   } else {
-    app.relaunch({ args: process.argv.slice(1) });
+    relaunchLinuxProcess({
+      execPath: process.execPath,
+      args: process.argv.slice(1),
+      env: process.env,
+    });
     app.exit(0);
   }
 } else {
@@ -1068,14 +1073,23 @@ function registerIpcHandlers() {
           const nextLinuxGpu = process.platform === 'linux' && nextPref === 'high-performance'
             ? detectLinuxGpu(graphicsFlags) : undefined;
           const nextGpuEnv = applyGpuEnv(process.env, nextPref, process.platform, nextLinuxGpu);
+          const relaunchArgs = stripUpdatedFromArgs(buildRelaunchArgs(process.argv.slice(1)));
           if (process.platform === 'linux') {
             if (Object.keys(nextGpuEnv).length > 0) {
               process.env[LINUX_GPU_REEXEC_ENV] = '1';
             } else {
               delete process.env[LINUX_GPU_REEXEC_ENV];
             }
+            app.releaseSingleInstanceLock();
+            relaunchLinuxProcess({
+              execPath: process.execPath,
+              args: relaunchArgs,
+              env: process.env,
+              waitForPid: process.pid,
+            });
+          } else {
+            app.relaunch({ args: relaunchArgs });
           }
-          app.relaunch({ args: stripUpdatedFromArgs(buildRelaunchArgs(process.argv.slice(1))) });
           isQuitting = true;
           app.quit();
         });

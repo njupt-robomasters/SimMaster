@@ -177,6 +177,9 @@ describe('1. localizeRuntimeError & formatKeybindActionLabelZh', () => {
     expect(localizeRuntimeError(new Error('QEMU process exited unexpectedly'))).toContain('单片机仿真');
     expect(localizeRuntimeError(new Error('Invalid ELF32 firmware header'))).toContain('固件');
     expect(localizeRuntimeError(new Error('OpenOCD GDB port busy'))).toContain('调试服务');
+    expect(localizeRuntimeError(new Error('pkexec must be setuid root'))).toContain('setuid root');
+    expect(localizeRuntimeError(new Error('Error executing command as another user: Request dismissed'))).toBe('已取消系统权限授权');
+    expect(localizeRuntimeError(new Error('sudo: a password is required'))).toContain('pkexec');
     expect(localizeRuntimeError(new Error('connect ECONNREFUSED 127.0.0.1:18080'))).toContain('无法连接');
     expect(localizeRuntimeError(new Error('Invalid PEM header'))).toContain('私钥格式无效');
     expect(localizeRuntimeError(new Error('404 Not Found'))).toContain('未找到');

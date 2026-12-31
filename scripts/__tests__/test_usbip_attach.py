@@ -29,6 +29,16 @@ class ReverseAttachTests(unittest.TestCase):
             route.connect.assert_called_once_with(('172.18.0.1', helper.PREFERRED_PORT))
             create.assert_called_once_with(socket.AF_INET, socket.SOCK_DGRAM)
 
+    def test_find_sbin_tool_falls_back_when_path_omits_sbin(self):
+        def fake_which(name, path=None):
+            if path and '/usr/sbin' in path:
+                return f'/usr/sbin/{name}'
+            return None
+
+        with patch.object(helper.shutil, 'which', side_effect=fake_which) as which:
+            self.assertEqual(helper._find_sbin_tool('modprobe'), '/usr/sbin/modprobe')
+            self.assertEqual(which.call_count, 2)
+
 
 if __name__ == '__main__':
     unittest.main()

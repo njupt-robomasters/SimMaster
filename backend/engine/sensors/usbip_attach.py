@@ -104,6 +104,10 @@ def devices(host: str | None, port: int) -> tuple[str, dict[str, set[int]]]:
     raise ConnectionError(f'请核对 SimMaster 的主机地址与端口 {port}（{"，".join(attempts)}）')
 
 
+def _find_sbin_tool(name: str) -> str | None:
+    return shutil.which(name) or shutil.which(name, path='/usr/sbin:/sbin:/usr/bin:/bin')
+
+
 def load_modules(found: dict[str, set[int]]) -> None:
     modules = ['vhci-hcd']
     if SERIAL in found:
@@ -113,7 +117,7 @@ def load_modules(found: dict[str, set[int]]) -> None:
     missing = [m for m in modules if not Path('/sys/module', m.replace('-', '_')).exists()]
     if not missing:
         return
-    command = shutil.which('modprobe')
+    command = _find_sbin_tool('modprobe')
     if command is None:
         raise RuntimeError(f'缺少 modprobe，请安装 kmod 后加载 {", ".join(missing)}')
     for module in missing:
@@ -128,7 +132,7 @@ def load_modules(found: dict[str, set[int]]) -> None:
 
 
 def usbip_cli() -> str | None:
-    command = shutil.which('usbip')
+    command = _find_sbin_tool('usbip')
     if command and subprocess.run([command, 'version'], capture_output=True).returncode == 0:
         return command
     return None

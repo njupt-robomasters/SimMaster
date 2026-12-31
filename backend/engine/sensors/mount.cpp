@@ -54,10 +54,18 @@ bool Mounts::hold(const string &distro, bool enabled) {
 #endif
     return false;
 }
-Json Mounts::helper(const string &distro, Strings args, UsbServer *server) {
+bool Mounts::interactive() const {
+#if defined(_WIN32) || defined(__APPLE__)
+    return false;
+#else
+    return !opts.loopbackOnly && geteuid() != 0;
+#endif
+}
+Json Mounts::helper(const string &distro, Strings args, UsbServer *server, bool closing) {
     auto script = opts.root/"runtime"/"scripts"/"usbip_attach.py";
     auto state = opts.data/"usbip.json";
     require(fs::is_regular_file(script),"USB/IP helper missing");
+    bool usingPkexec = false;
 #ifdef _WIN32
     auto executable = wsl();
     Strings command{"-d",distro,"-u","root","--exec","/usr/bin/python3","-B","-u",linuxPath(script),"--state-file",linuxPath(state)};
@@ -66,8 +74,10 @@ Json Mounts::helper(const string &distro, Strings args, UsbServer *server) {
     Strings command{"-B","-u",utf8(script),"--state-file",utf8(state),"--user",userName()};
     if (geteuid()) {
         command.insert(command.begin(),utf8(executable));
-        if (fs::exists("/usr/bin/pkexec") && (std::getenv("DISPLAY") || std::getenv("WAYLAND_DISPLAY"))) executable = "/usr/bin/pkexec";
-        else {
+        if (fs::exists("/usr/bin/pkexec") && (std::getenv("DISPLAY") || std::getenv("WAYLAND_DISPLAY"))) {
+            executable = "/usr/bin/pkexec";
+            usingPkexec = true;
+        } else {
             executable = "/usr/bin/sudo";
             command.insert(command.begin(),"-n");
         }
@@ -88,9 +98,13 @@ Json Mounts::helper(const string &distro, Strings args, UsbServer *server) {
         } catch (...) { failure = std::current_exception(); }
     });
     helper.closeInput();
-    if (!helper.wait(server ? 20s : 6s)) throw std::runtime_error("USB/IP helper timeout");
+    const auto timeout = server ? (usingPkexec ? 25s : 20s) : (usingPkexec && !closing ? 20s : 6s);
+    if (!helper.wait(timeout)) throw std::runtime_error("USB/IP helper timeout");
     if (failure) std::rethrow_exception(failure);
-    if (helper.exitCode() || !field(result,"ok",false)) throw std::runtime_error(field(result,"error",helper.tail()));
+    if (helper.exitCode() || !field(result,"ok",false)) {
+        auto detail = trim(field(result,"error",helper.tail()));
+        throw std::runtime_error(detail.empty() ? "USB/IP helper failed" : detail);
+    }
     return result;
 }
 void Mounts::attach(UsbServer &server, const string &distro, int bus, const string &protocol, const string &link) {
@@ -108,12 +122,12 @@ void Mounts::attach(UsbServer &server, const string &distro, int bus, const stri
     if (mount.nodes.empty()) mount.nodes = entry.at("nodes").get<Strings>();
     require(!mount.nodes.empty(),"USB/IP device has no kernel nodes");
 }
-void Mounts::detach(int bus) {
+void Mounts::detach(int bus, bool closing) {
     auto &mount = mounts[bus];
     if (mount.port < 0) return;
-    try { helper(mount.distro,{"--detach",to_string(mount.port)},nullptr); }
+    try { helper(mount.distro,{"--detach",to_string(mount.port)},nullptr,closing); }
     catch (const std::exception &error) { log.write("USB",error.what(),true); }
     mount = {};
 }
-Mounts::~Mounts() { detach(1); detach(2); }
+Mounts::~Mounts() { detach(1,true); detach(2,true); }
 } // namespace sm
