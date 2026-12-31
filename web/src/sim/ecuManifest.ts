@@ -32,11 +32,22 @@ function isFirmwareControls(value: unknown): value is FirmwareControls {
   });
 }
 
+function isLauncher(value: unknown): value is NonNullable<RobotManifest['launcher']> {
+  return record(value) &&
+    [value.left, value.right, value.feeder].every(id => typeof id === 'string' && id.trim()) &&
+    typeof value.wheelRadiusM === 'number' && Number.isFinite(value.wheelRadiusM) && value.wheelRadiusM > 0 &&
+    typeof value.shotsPerRev === 'number' && Number.isFinite(value.shotsPerRev) && value.shotsPerRev > 0;
+}
+
 /** Built-ins and imported vehicles use exactly the same ECU projection. */
-export function readEcuManifest(ecu?: Record<string, unknown>): Pick<RobotManifest, 'firmwareControls'> {
+export function readEcuManifest(ecu?: Record<string, unknown>): Pick<RobotManifest, 'firmwareControls' | 'launcher'> {
   const firmwareControls = ecu?.firmwareControls;
   if (firmwareControls !== undefined && !isFirmwareControls(firmwareControls)) {
     throw new Error('Invalid ecu.json firmwareControls. Expected VT13 labels and unique keyboard bindings in zh-CN and en-US.');
   }
-  return { firmwareControls };
+  const launcher = ecu?.launcher;
+  if (launcher !== undefined && !isLauncher(launcher)) {
+    throw new Error('Invalid ecu.json launcher. Expected motor IDs, positive wheelRadiusM and shotsPerRev.');
+  }
+  return { firmwareControls, launcher };
 }

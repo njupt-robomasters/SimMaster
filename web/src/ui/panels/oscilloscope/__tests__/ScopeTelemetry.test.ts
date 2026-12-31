@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { collectScopeSamples, McuScopeBuffer } from '@/app/runtime/ScopeSamples';
 import type { McuScopeSample } from '@/contracts';
+import { readEcuManifest } from '@/sim/ecuManifest';
 import { RobotManifestRegistry } from '@/sim/RobotManifestRegistry';
 import { RefereePacketLatch } from '../refereePacketLatch';
 import { deriveLiveRefereeValues, getSignalsForPacket } from '../refereeSignalCatalog';
@@ -18,7 +19,7 @@ function sources(profileId: string, pending: Sources['pending'] = [null]): Sourc
     pending,
     manifestRegistry,
     session: {
-      getRobotManifest: () => ({ ...manifest, launcher }),
+      getRobotManifest: () => ({ ...manifest, ...readEcuManifest({ launcher }) }),
       getPhysicsBridge: () => ({
         getRobotState: () => ({
           linearVelocity: { x: 0, y: 1.2, z: 0 },
@@ -74,6 +75,15 @@ function collectHil(profileId: string, ...scopeSamples: McuScopeSample[]) {
 }
 
 describe('oscilloscope SI samples', () => {
+  it('requires positive geometry and named motors when the ECU declares a launcher', () => {
+    const launcher = { left: 'a', right: 'b', feeder: 'c', wheelRadiusM: 0.04, shotsPerRev: 5.5 };
+    expect(readEcuManifest({ launcher }).launcher).toEqual(launcher);
+    expect(readEcuManifest({}).launcher).toBeUndefined();
+    for (const invalid of [{ left: '' }, { right: null }, { feeder: ' ' }, { wheelRadiusM: 0 }, { shotsPerRev: -2 }]) {
+      expect(() => readEcuManifest({ launcher: { ...launcher, ...invalid } })).toThrow(/launcher/);
+    }
+  });
+
   it('derives direct angular speeds from wheel geometry and the selected launcher', () => {
     const input = sources('wheel_leg');
     const [{ values }] = collectScopeSamples(input);

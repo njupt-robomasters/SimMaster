@@ -181,6 +181,22 @@ function buildValidPackageFiles(prefix = ''): Record<string, Uint8Array> {
 }
 
 describe('RobotZipLoader — Drag-and-Drop Robot Zip Validation', () => {
+  it('reads the launcher from the ZIP ECU and rejects invalid telemetry conversions', () => {
+    const files = buildValidPackageFiles();
+    const ecu = JSON.parse(new TextDecoder().decode(files['ecu.json']));
+    const launcher = { left: 'flyLeft', right: 'flyRight', feeder: 'feed', wheelRadiusM: 0.03, shotsPerRev: 3.9 };
+    const load = (patch: Partial<typeof launcher>) => {
+      files['ecu.json'] = utf8(JSON.stringify({ ...ecu, launcher: { ...launcher, ...patch } }));
+      const result = loadRobotZipPackageSync(zipSync(files));
+      result.package?.dispose();
+      return result;
+    };
+    expect(load({}).package?.manifest.launcher).toEqual(launcher);
+    for (const patch of [{ wheelRadiusM: 0 }, { shotsPerRev: -1 }, { feeder: '' }]) {
+      expect(load(patch).errors[0]).toMatchObject({ stage: 'ecu.json', message: expect.stringContaining('launcher') });
+    }
+  });
+
   it('uses the ZIP ECU for firmware controls, ignores robot.json substitution and rejects incomplete labels', () => {
     const files = buildValidPackageFiles();
     const control = { 'zh-CN': '站立', 'en-US': 'Stand' };

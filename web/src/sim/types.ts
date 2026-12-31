@@ -132,6 +132,13 @@ export interface FirmwareControls {
 export interface RobotManifest {
   /** Read-only UI metadata projected from the selected package's ecu.json. */
   readonly firmwareControls?: FirmwareControls;
+  readonly launcher?: Readonly<{
+    left: string;
+    right: string;
+    feeder: string;
+    wheelRadiusM: number;
+    shotsPerRev: number;
+  }>;
   schemaVersion: number;
   sortOrder?: number;
   chassisSummaryKey?: string;

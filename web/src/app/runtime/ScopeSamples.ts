@@ -90,9 +90,7 @@ export function collectScopeSamples(sources: ScopeSources): OscilloscopeSample[]
   const { pending, session, manifestRegistry, selfMatch, selfYawRad, frame, snap, effectivePerf, nowMs, previous } = sources;
   const samples: ScopeSample[] = [];
   const manifest = session.getRobotManifest?.(selfMatch.profileId) ?? manifestRegistry.getSync(selfMatch.profileId);
-  const { launcher } = manifest as typeof manifest & {
-    launcher?: { left: string; right: string; feeder: string; shotsPerRev: number; wheelRadiusM: number };
-  };
+  const { launcher } = manifest;
   const wheelJoints = manifest.kinematics.wheelJoints;
   const wheelRadiusM = Math.max(0.03, manifest.standingPose.wheelRadiusM);
   for (const activeHilPose of pending) {
