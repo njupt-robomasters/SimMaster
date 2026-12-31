@@ -185,7 +185,8 @@ export class RefereePacketLatch {
         );
       }
       case '0x0207': {
-        // Native RefereeLink.cs:130-140 — triggers ONLY when a shot fires
+        // The first shot and isolated launches can report a measured frequency of zero.
+        if (continuousValues['referee.shots'] !== undefined) return continuousValues['referee.shots'] > 0;
         if (candidate.launching_frequency !== undefined) {
           return candidate.launching_frequency > 0;
         }

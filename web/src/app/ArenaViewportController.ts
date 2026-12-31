@@ -121,7 +121,6 @@ export class ArenaViewportController {
     this.disposed = false;
     const token = ++this.mountToken;
     this.inputAdapter = inputAdapter;
-    this.hud.reset();
     this.scene.attach(canvas);
     this.mcu.bind(inputAdapter);
     this.camera.bind(quality => this.applyRenderQuality(quality));
@@ -164,6 +163,7 @@ export class ArenaViewportController {
     this.camera.dispose();
     this.unsubHandoffPause?.(); this.unsubHandoffPause = null;
     this.renderLoopFn = null;
+    this.hud.reset();
     this.feedback.dispose();
     this.mcu.dispose();
     if (this.onVisibilityChange && typeof document !== 'undefined') {

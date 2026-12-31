@@ -2,10 +2,12 @@ import type { RenderFrameState, RenderStats, SimPerformanceStats } from '@/contr
 import type { InputAdapter } from '@/input';
 import { RobotManifestRegistry, yawFromQuat as yawFromQuatZUp, type WebLocalSession } from '@/sim';
 import { useAppStore } from '@/store';
+import { DirectScopeEvents } from '../DirectScopeEvents';
 import { collectScopeSamples, type McuScopeBuffer } from '../ScopeSamples';
 
 /** Publish the 25 Hz HUD and drain the independent 100 Hz scope samples together. */
 export class ViewportHud {
+  private readonly directScope = new DirectScopeEvents();
   private readonly manifestRegistry = new RobotManifestRegistry();
   private lastSpectatorFollowTarget: boolean | null = null;
 
@@ -15,6 +17,7 @@ export class ViewportHud {
   ) {}
 
   reset(): void {
+    this.directScope.clear();
     this.lastSpectatorFollowTarget = null;
   }
 
@@ -102,6 +105,7 @@ export class ViewportHud {
     const selfMatch = !isSpectatorNow && st.openOverlays.oscilloscope
       ? snap.robots.find((r) => r.robotId === st.selectedRobotId)
       : undefined;
+    if (!selfMatch || isMcuDriver) this.directScope.clear();
     if (selfMatch) {
       const pending = isMcuDriver ? this.scope.drain() : [null];
       if (pending.length) {
@@ -110,6 +114,7 @@ export class ViewportHud {
           pending, session: this.session, manifestRegistry: this.manifestRegistry,
           selfMatch, selfYawRad: selfPose?.yawRad ?? 0, frame, snap, effectivePerf, nowMs,
           previous: st.oscilloscopeSamples.at(-1),
+          events: isMcuDriver ? undefined : this.directScope.sample(this.session, snap.arenaId, selfMatch.robotId, snap.resetSequence),
         }));
       }
     } else {

@@ -178,7 +178,7 @@ export const REFEREE_SIGNAL_CATALOG: readonly RefereeSignalDef[] = [
   sig('ref.0x0001.game_type', 'referee', '0x0001', 'game_type', '比赛类型', '0x0001', 'uint8', '', 0, { bitMask: 0x0f }),
   sig('ref.0x0001.game_progress', 'referee', '0x0001', 'game_progress', '当前比赛阶段', '0x0001', 'uint8', '', 0, { bitMask: 0x0f }),
   sig('ref.0x0001.stage_remain_time', 'referee', '0x0001', 'stage_remain_time', '阶段剩余时间', '0x0001', 'uint16', 's', 0, { quantizeRounding: 'ceil' }),
-  sig('ref.0x0001.SyncTimeStamp', 'referee', '0x0001', 'SyncTimeStamp', '同步时间戳', '0x0001', 'uint64', 'ms', 0, { quantizeRounding: 'trunc' }),
+  sig('ref.0x0001.SyncTimeStamp', 'referee', '0x0001', 'SyncTimeStamp', '同步时间戳', '0x0001', 'uint64', 'µs', 0, { quantizeRounding: 'trunc' }),
 
   // 0x0002 game_result (triggered)
   sig('ref.0x0002.winner', 'referee', '0x0002', 'winner', '获胜方标识', '0x0002', 'uint8', '', 0),
@@ -207,8 +207,8 @@ export const REFEREE_SIGNAL_CATALOG: readonly RefereeSignalDef[] = [
 
   // 0x0105 dart_info (1 Hz)
   sig('ref.0x0105.dart_remaining_time', 'referee', '0x0105', 'dart_remaining_time', '飞镖发射倒计时', '0x0105', 'uint8', 's', 0),
-  sig('ref.0x0105.dart_info', 'referee', '0x0105', 'dart_info', '飞镖状态位域', '0x0105', 'uint16', '', 0),
-  sig('ref.0x0105.last_target', 'referee', '0x0105', 'last_target', '最近击中目标', '0x0105', 'uint8', '', 0, { bitMask: 0x03 }),
+  sig('ref.0x0105.dart_info', 'referee', '0x0105', 'dart_info', '飞镖状态位域', '0x0105', 'uint16', '', 0, { bitMask: 0x1ff }),
+  sig('ref.0x0105.last_target', 'referee', '0x0105', 'last_target', '最近击中目标', '0x0105', 'uint8', '', 0, { bitMask: 0x07 }),
   sig('ref.0x0105.target_hits', 'referee', '0x0105', 'target_hits', '目标击中次数', '0x0105', 'uint8', '次', 0, { bitMask: 0x07 }),
   sig('ref.0x0105.selected_target', 'referee', '0x0105', 'selected_target', '当前选定目标', '0x0105', 'uint8', '', 0, { bitMask: 0x07 }),
 
@@ -226,10 +226,7 @@ export const REFEREE_SIGNAL_CATALOG: readonly RefereeSignalDef[] = [
   sig('ref.0x0201.power_management_shooter_output', 'referee', '0x0201', 'power_management_shooter_output', '发射机构电源输出', '0x0201', 'bool', '', 0),
 
   // 0x0202 power_heat_data (10 Hz)
-  sig('ref.0x0202.chassis_power', 'referee', '0x0202', 'chassis_power', '底盘实时功率', '0x0202', 'float32', 'W', 1, { legacySampleKeys: ['power.chassis_w'] }),
-  sig('ref.0x0202.buffer_energy', 'referee', '0x0202', 'buffer_energy', '缓冲能量', '0x0202', 'uint16', 'J', 0, { legacySampleKeys: ['power.supercap_pct'], legacyScale: 0.6 }),
-  sig('ref.0x0202.chassis_voltage', 'referee', '0x0202', 'chassis_voltage', '底盘输出电压', '0x0202', 'uint16', 'mV', 0),
-  sig('ref.0x0202.chassis_current', 'referee', '0x0202', 'chassis_current', '底盘输出电流', '0x0202', 'uint16', 'mA', 0),
+  sig('ref.0x0202.buffer_energy', 'referee', '0x0202', 'buffer_energy', '缓冲能量', '0x0202', 'uint16', 'J', 0),
   sig(
     'ref.0x0202.shooter_17mm_barrel_heat',
     'referee',
@@ -290,8 +287,21 @@ export const REFEREE_SIGNAL_CATALOG: readonly RefereeSignalDef[] = [
   // 0x020D sentry_info (1 Hz)
   sig('ref.0x020D.out_of_combat', 'referee', '0x020D', 'out_of_combat', '脱战状态', '0x020D', 'bool', '', 0),
   sig('ref.0x020D.free_respawn_ready', 'referee', '0x020D', 'free_respawn_ready', '免费复活就绪', '0x020D', 'bool', '', 0),
-  sig('ref.0x020D.team_ammo_quota_left', 'referee', '0x020D', 'team_ammo_quota_left', '队伍剩余可购弹量', '0x020D', 'uint16', '发', 0, { maxValue: 2047 }),
+  sig('ref.0x020D.team_ammo_quota_left', 'referee', '0x020D', 'team_ammo_quota_left', '队伍剩余可购 17mm 弹量', '0x020D', 'uint16', '发', 0, { maxValue: 2047 }),
   sig('ref.0x020D.rune_available', 'referee', '0x020D', 'rune_available', '能量机关可激活', '0x020D', 'bool', '', 0),
+  sig('ref.0x020D.sentry_ammo_purchased', 'referee', '0x020D', 'sentry_ammo_purchased', '补给区累计兑换发弹量', '0x020D', 'uint16', '发', 0, { maxValue: 2047 }),
+  sig('ref.0x020D.remote_ammo_orders', 'referee', '0x020D', 'remote_ammo_orders', '远程兑换弹量次数', '0x020D', 'uint8', '次', 0, { maxValue: 15 }),
+  sig('ref.0x020D.remote_heal_orders', 'referee', '0x020D', 'remote_heal_orders', '远程兑换血量次数', '0x020D', 'uint8', '次', 0, { maxValue: 15 }),
+  sig('ref.0x020D.buy_respawn_ready', 'referee', '0x020D', 'buy_respawn_ready', '立即复活就绪', '0x020D', 'bool', '', 0),
+  sig('ref.0x020D.buy_respawn_cost', 'referee', '0x020D', 'buy_respawn_cost', '立即复活花费', '0x020D', 'uint16', '枚', 0, { maxValue: 1023 }),
+  sig('ref.0x020D.sentry_posture', 'referee', '0x020D', 'sentry_posture', '当前姿态', '0x020D', 'uint8', '', 0, { maxValue: 3 }),
+  sig('ref.0x020D.posture_enhanced', 'referee', '0x020D', 'posture_enhanced', '姿态强化', '0x020D', 'bool', '', 0),
+  sig('ref.0x020D.attack_remaining', 'referee', '0x020D', 'attack_remaining', '进攻姿态剩余时长', '0x020D', 'uint8', 's', 0),
+  sig('ref.0x020D.defence_remaining', 'referee', '0x020D', 'defence_remaining', '防御姿态剩余时长', '0x020D', 'uint8', 's', 0),
+  sig('ref.0x020D.movement_remaining', 'referee', '0x020D', 'movement_remaining', '移动姿态剩余时长', '0x020D', 'uint8', 's', 0),
+  sig('ref.0x020D.enhanced_attack_remaining', 'referee', '0x020D', 'enhanced_attack_remaining', '强化进攻姿态剩余时长', '0x020D', 'uint8', 's', 0),
+  sig('ref.0x020D.enhanced_defence_remaining', 'referee', '0x020D', 'enhanced_defence_remaining', '强化防御姿态剩余时长', '0x020D', 'uint8', 's', 0),
+  sig('ref.0x020D.enhanced_movement_remaining', 'referee', '0x020D', 'enhanced_movement_remaining', '强化移动姿态剩余时长', '0x020D', 'uint8', 's', 0),
 
   // 0x0301 robot_interaction_data (triggered)
   sig('ref.0x0301.data_cmd_id', 'referee', '0x0301', 'data_cmd_id', '子内容 ID', '0x0301', 'uint16', '', 0),
@@ -300,6 +310,7 @@ export const REFEREE_SIGNAL_CATALOG: readonly RefereeSignalDef[] = [
   sig('ref.0x0301.user_data_length', 'referee', '0x0301', 'user_data_length', '自定义数据长度', '0x0301', 'uint16', 'B', 0),
 
   // Motors
+  telemetry('motor.chassis_power', 'motor', 'chassis_wheels', 'chassis_power', '底盘实时功率', 'W', 1, { legacySampleKeys: ['power.chassis_w'] }),
   telemetry('motor.chassis_speed_mps', 'motor', 'chassis_wheels', 'chassis_speed_mps', '底盘线速度', 'm/s', 2, { legacySampleKeys: ['chassis.speed_mps'] }),
   telemetry('motor.wheel_left_rad_s', 'motor', 'chassis_wheels', 'wheel_left_rad_s', '左轮转速', 'rad/s', 1),
   telemetry('motor.wheel_right_rad_s', 'motor', 'chassis_wheels', 'wheel_right_rad_s', '右轮转速', 'rad/s', 1),

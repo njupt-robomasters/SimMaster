@@ -8,13 +8,19 @@ import {
   nextPaletteColor,
 } from './refereeSignalCatalog';
 
+const movedElectricalChannels = new Map([
+  ['ref.0x0202.chassis_power', 'motor.chassis_power'],
+  ['ref.0x0202.chassis_voltage', 'battery.bus_voltage_v'],
+  ['ref.0x0202.chassis_current', 'battery.bus_current_a'],
+]);
+
 function buildInitialSelectedChannels(): SelectedScopeChannel[] {
   const savedChannels = readUserPreferences().oscilloscope?.selectedChannels;
   if (savedChannels !== undefined) {
     const valid: SelectedScopeChannel[] = [];
     for (const ch of savedChannels) {
       // Only migrate the channel preference. Old numeric samples have different units.
-      const signalId = ch.signalId.replace(/_rpm$/, '_rad_s');
+      const signalId = movedElectricalChannels.get(ch.signalId) ?? ch.signalId.replace(/_rpm$/, '_rad_s');
       if (!getRefereeSignalById(signalId) || valid.some((c) => c.signalId === signalId)) continue;
       valid.push({
         signalId,

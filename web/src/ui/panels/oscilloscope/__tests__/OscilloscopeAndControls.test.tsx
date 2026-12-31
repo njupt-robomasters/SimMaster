@@ -463,7 +463,9 @@ describe('OscilloscopeOverlay — Empty Default, 3-Column Right-Side Manager, Di
     const powerLimitSig = getRefereeSignalById('ref.0x0201.chassis_power_limit')!;
     const bufSig = getRefereeSignalById('ref.0x0202.buffer_energy')!;
     const heatSig = getRefereeSignalById('ref.0x0202.shooter_17mm_barrel_heat')!;
-    const powerSig = getRefereeSignalById('ref.0x0202.chassis_power')!;
+    const powerSig = getRefereeSignalById('motor.chassis_power')!;
+    expect(getRefereeSignalById('ref.0x0202.chassis_power')).toBeUndefined();
+    expect(resolveSampleSignalValue({ timestampS: 0, values: { 'power.supercap_pct': 70 } }, bufSig)).toBeUndefined();
     const posXSig = getRefereeSignalById('ref.0x0203.x')!;
     const dmgDiffSig = getRefereeSignalById('ref.0x0003.damage_difference')!;
 
@@ -485,8 +487,9 @@ describe('OscilloscopeOverlay — Empty Default, 3-Column Right-Side Manager, Di
     expect(quantizeSignalValue(42.6, heatSig)).toBe(43);
     expect(formatSignalValue(43, heatSig)).toBe('43');
 
-    expect(powerSig.wireType).toBe('float32');
-    expect(quantizeSignalValue(62.4, powerSig)).toBe(Math.fround(62.4));
+    expect(powerSig.packetId).toBe('chassis_wheels');
+    expect(formatSignalValue(62.4, powerSig)).toBe('62.4 W');
+    expect(resolveSampleSignalValue({ timestampS: 0, values: { 'power.chassis_w': 62.4 } }, powerSig)).toBe(62.4);
 
     expect(posXSig.wireType).toBe('float32');
     expect(quantizeSignalValue(1.23456789, posXSig)).toBe(Math.fround(1.23456789));
@@ -507,8 +510,8 @@ describe('OscilloscopeOverlay — Empty Default, 3-Column Right-Side Manager, Di
     expect(resolveSampleSignalValue({ timestampS: 1, values: { current_HP: 185 } }, hpSig)).toBe(185);
     expect(resolveSampleSignalValue({ timestampS: 1, values: { 'referee.hp': 170 } }, hpSig)).toBe(170);
     expect(
-      resolveSampleSignalValue({ timestampS: 1, values: { 'power.supercap_pct': 50 } }, bufSig),
-    ).toBeCloseTo(30, 5);
+      resolveSampleSignalValue({ timestampS: 1, values: { 'power.supercap_pct': 50 } }, getRefereeSignalById('cap.energy_pct')!),
+    ).toBe(50);
     expect(
       resolveSampleSignalValue({ timestampS: 1, values: { 'referee.heat': 42 } }, heatSig),
     ).toBe(42);
@@ -627,33 +630,30 @@ describe('OscilloscopeOverlay — Empty Default, 3-Column Right-Side Manager, Di
       (el) => el.getAttribute('data-scope-field'),
     );
     expect(powerHeatFields).toEqual([
-      'chassis_power',
       'buffer_energy',
-      'chassis_voltage',
-      'chassis_current',
       'shooter_17mm_barrel_heat',
       'shooter_42mm_barrel_heat',
     ]);
-    expect(container.querySelector('[data-scope-field-type="chassis_power"]')?.textContent).toBe('float32');
+    expect(container.querySelector('[data-scope-field-type="shooter_42mm_barrel_heat"]')?.textContent).toBe('uint16');
     expect(container.querySelector('[data-scope-field-type="buffer_energy"]')?.textContent).toBe('uint16');
     // Since default starts empty, all fields start unadded until clicked
     expect(
-      container.querySelector('[data-scope-add-field="chassis_power"]')?.getAttribute(
+      container.querySelector('[data-scope-add-field="shooter_42mm_barrel_heat"]')?.getAttribute(
         'data-scope-field-added',
       ),
     ).toBe('false');
     // Clicking + 添加 populates the RIGHT column and flips the left pill to 已添加
     act(() => {
       container
-        .querySelector('[data-scope-add-field="chassis_power"]')!
+        .querySelector('[data-scope-add-field="shooter_42mm_barrel_heat"]')!
         .dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
     expect(
-      container.querySelector('[data-scope-add-field="chassis_power"]')?.getAttribute(
+      container.querySelector('[data-scope-add-field="shooter_42mm_barrel_heat"]')?.getAttribute(
         'data-scope-field-added',
       ),
     ).toBe('true');
-    expect(managerEl.querySelector('[data-scope-channel="chassis_power"]')).toBeTruthy();
+    expect(managerEl.querySelector('[data-scope-channel="shooter_42mm_barrel_heat"]')).toBeTruthy();
     expect(container.querySelector('[data-scope-channel-count]')?.textContent?.trim()).toBe('1/1');
   });
 
@@ -669,7 +669,7 @@ describe('OscilloscopeOverlay — Empty Default, 3-Column Right-Side Manager, Di
       timestampS: 10.0,
       values: {
         current_HP: 195,
-        chassis_power: 52.0,
+        shooter_42mm_barrel_heat: 52.0,
         buffer_energy: 48.2,
         shooter_17mm_barrel_heat: 25.3,
         stage_remain_time: 320.0,
@@ -679,7 +679,7 @@ describe('OscilloscopeOverlay — Empty Default, 3-Column Right-Side Manager, Di
       timestampS: 10.5,
       values: {
         current_HP: 188,
-        chassis_power: 62.4,
+        shooter_42mm_barrel_heat: 62.4,
         buffer_energy: 45.4,
         shooter_17mm_barrel_heat: 38.5,
         stage_remain_time: 319.5,
@@ -710,13 +710,13 @@ describe('OscilloscopeOverlay — Empty Default, 3-Column Right-Side Manager, Di
         .querySelector('[data-scope-add-field="current_HP"]')!
         .dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
-    // Add `chassis_power`, `buffer_energy`, `shooter_17mm_barrel_heat` from 0x0202
+    // Add `shooter_42mm_barrel_heat`, `buffer_energy`, `shooter_17mm_barrel_heat` from 0x0202
     act(() => {
       setNativeInputValue(pktSel, '0x0202');
     });
     act(() => {
       container
-        .querySelector('[data-scope-add-field="chassis_power"]')!
+        .querySelector('[data-scope-add-field="shooter_42mm_barrel_heat"]')!
         .dispatchEvent(new MouseEvent('click', { bubbles: true }));
       container
         .querySelector('[data-scope-add-field="buffer_energy"]')!
@@ -732,7 +732,7 @@ describe('OscilloscopeOverlay — Empty Default, 3-Column Right-Side Manager, Di
     expect(channelEls.map((el) => el.getAttribute('data-scope-channel'))).toEqual([
       'stage_remain_time',
       'current_HP',
-      'chassis_power',
+      'shooter_42mm_barrel_heat',
       'buffer_energy',
       'shooter_17mm_barrel_heat',
     ]);
@@ -758,7 +758,7 @@ describe('OscilloscopeOverlay — Empty Default, 3-Column Right-Side Manager, Di
     expect(mock2d.strokedColors).toContain(hpColor);
     expect(
       container.querySelector('[data-scope-plot-panel]')?.getAttribute('data-active-channels'),
-    ).toBe('stage_remain_time,current_HP,chassis_power,buffer_energy,shooter_17mm_barrel_heat');
+    ).toBe('stage_remain_time,current_HP,shooter_42mm_barrel_heat,buffer_energy,shooter_17mm_barrel_heat');
 
     // Uncheck `current_HP` checkbox -> stays in right list with live value, disappears from canvas plot!
     mock2d.strokedColors.length = 0;
@@ -775,7 +775,7 @@ describe('OscilloscopeOverlay — Empty Default, 3-Column Right-Side Manager, Di
     expect(container.querySelector('[data-scope-channel-count]')?.textContent?.trim()).toBe('4/5');
     expect(
       container.querySelector('[data-scope-plot-panel]')?.getAttribute('data-active-channels'),
-    ).toBe('stage_remain_time,chassis_power,buffer_energy,shooter_17mm_barrel_heat');
+    ).toBe('stage_remain_time,shooter_42mm_barrel_heat,buffer_energy,shooter_17mm_barrel_heat');
     expect(mock2d.strokedColors).not.toContain(hpColor);
     expect(mock2d.strokedColors).toContain(heatColor);
 

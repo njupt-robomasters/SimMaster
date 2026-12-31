@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { OscilloscopeSample } from '@/contracts';
 import { RefereeEngine2027 } from '@/sim/referee/RefereeEngine2027';
 import type { LiveTelemetry } from '../liveRefereeValues';
@@ -74,9 +74,27 @@ describe('scope recorder', () => {
     expect(previewSample(telemetry)).toBeNull();
     const snapshot = new RefereeEngine2027(match.arenaId).getSnapshot();
     const matchSnapshot = { ...snapshot, elapsedSeconds: 6.25, phaseRemainingSeconds: 2.3 };
-    expect(previewSample({ ...telemetry, matchSnapshot })).toMatchObject({
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(1_800_000_000_123);
+    const preview = previewSample({ ...telemetry, matchSnapshot });
+    clock.mockRestore();
+    expect(preview).toMatchObject({
       timestampS: 6.25,
-      values: { stage_remain_time: 3, SyncTimeStamp: 6250 },
+      values: { stage_remain_time: 3, SyncTimeStamp: 1_800_000_000_123_000 },
     });
   });
+});
+
+it('does not relatch, extrapolate or preview a missing HIL packet from browser state', () => {
+  const sampler = new ScopeSampler();
+  const live = { ...telemetry, controlSource: 'mcu' as const,
+    matchSnapshot: new RefereeEngine2027(match.arenaId).getSnapshot() };
+  const before = { timestampS: 2, refereeCaptured: true as const, values: { wheel_left_rad_s: 18 } };
+  const after = { ...sample(2.01, 98, 17), refereeCaptured: true as const };
+  const rows = sampler.enrich([before, after], match, live, 1000);
+  expect(rows[0]).toBe(before);
+  expect(rows[1]).toBe(after);
+  expect(rows[0].values).not.toHaveProperty('current_HP');
+  expect(rows[1].values).not.toHaveProperty('SyncTimeStamp');
+  expect(sampler.fallback(live, after, 8000)).toBeNull();
+  expect(previewSample(live)).toBeNull();
 });

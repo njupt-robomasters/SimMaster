@@ -20,9 +20,10 @@ export class ViewportMcu {
   private pendingVt13MouseY = 0;
   private pendingVt13MouseZ = 0;
   private mcuCaptureOverrideActive = false;
+  private lastSentryUs = -1;
 
   constructor(
-    private readonly runtime: Pick<SimMasterRuntime, 'session' | 'localEngine' | 'engineBridge'>,
+    private readonly runtime: Pick<SimMasterRuntime, 'session' | 'localEngine' | 'engineBridge' | 'sessionBridge'>,
     private readonly scope: Pick<McuScopeBuffer, 'push' | 'clear'>,
   ) {}
 
@@ -77,6 +78,7 @@ export class ViewportMcu {
   /** Clears any cached MCU HIL pose so stale RTF/pose never leaks across mode/robot switches. */
   clearLatestMcuHilPose(): void {
     this.scope.clear();
+    this.lastSentryUs = -1;
     this.lastVt13Signature = '';
     this.lastVt13DiscreteSignature = '';
     this.lastVt13SendMs = 0;
@@ -102,6 +104,7 @@ export class ViewportMcu {
     if (this.mcuCaptureOverrideActive !== isMcuDriver) {
       this.mcuCaptureOverrideActive = isMcuDriver;
       this.scope.clear();
+      this.lastSentryUs = -1;
       this.runtime.session.setControlSource(isMcuDriver ? 'mcu' : 'direct');
       if (isMcuDriver) this.syncPoseSource(this.runtime.localEngine?.getSnapshot?.()?.mcuHilStatus);
       this.lastVt13Signature = '';
@@ -127,6 +130,15 @@ export class ViewportMcu {
     }
     if (st.openOverlays.oscilloscope && !seed) this.scope.push(pose);
     else this.scope.clear();
+    if (pose.sentryCommands?.length && pose.running && pose.mcuTimeUs > this.lastSentryUs) {
+      this.lastSentryUs = pose.mcuTimeUs;
+      if (!seed && st.lease.isSelfActiveController && pose.robotId % 100 === 7 &&
+          pose.sentryResetSequence === this.runtime.session.getLatestMatchSnapshot().resetSequence) {
+        for (const command of pose.sentryCommands) {
+          this.runtime.sessionBridge.sendSentryCommand(pose.robotId, command);
+        }
+      }
+    }
     if (this.runtime.session.ingestMcuHilPose(pose, seed)) {
       const latestSnap = this.runtime.session.getLatestMatchSnapshot();
       st.setMatchSnapshot(latestSnap);

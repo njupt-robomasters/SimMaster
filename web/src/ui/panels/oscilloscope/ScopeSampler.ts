@@ -58,6 +58,10 @@ export class ScopeSampler {
     return samples.map((raw) => {
       const cached = this.cache.get(raw);
       if (cached) return cached;
+      if (raw.refereeCaptured) {
+        this.cache.set(raw, raw);
+        return raw;
+      }
       const values = telemetry.matchSnapshot
         ? {
             ...deriveLiveRefereeValues({ ...telemetry, timeSec: raw.timestampS, rawSample: raw.values }),
@@ -76,7 +80,7 @@ export class ScopeSampler {
     latest: OscilloscopeSample | undefined,
     nowMs: number,
   ): OscilloscopeSample | null {
-    if (!telemetry.matchSnapshot || nowMs - this.lastExternalAt < EXTERNAL_SAMPLE_TIMEOUT_MS) return null;
+    if (telemetry.controlSource === 'mcu' || !telemetry.matchSnapshot || nowMs - this.lastExternalAt < EXTERNAL_SAMPLE_TIMEOUT_MS) return null;
     const lastT = latest?.timestampS ?? 0;
     const snapT = telemetry.matchSnapshot.elapsedSeconds;
     const nextT = snapT > lastT + 1e-4
@@ -85,7 +89,10 @@ export class ScopeSampler {
     this.fallbackClock = nextT;
     this.lastFallback = {
       timestampS: nextT,
-      values: deriveLiveRefereeValues({ ...telemetry, timeSec: nextT, rawSample: latest?.values }),
+      values: deriveLiveRefereeValues({
+        ...telemetry, timeSec: nextT,
+        rawSample: { ...latest?.values, 'referee.shots': 0, SyncTimeStamp: Date.now() * 1000 },
+      }),
     };
     return this.lastFallback;
   }
@@ -93,7 +100,7 @@ export class ScopeSampler {
 
 /** Preview the current packet fields before the first recorded sample arrives. */
 export function previewSample(telemetry: LiveTelemetry): OscilloscopeSample | null {
-  if (!telemetry.matchSnapshot) return null;
+  if (telemetry.controlSource === 'mcu' || !telemetry.matchSnapshot) return null;
   const timestampS = telemetry.matchSnapshot.elapsedSeconds;
   const values = deriveLiveRefereeValues({ ...telemetry, timeSec: timestampS });
   return { timestampS, values: quantizeRefereeValues(values) };

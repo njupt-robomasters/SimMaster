@@ -155,6 +155,9 @@ export interface McuCapacitorTelemetry {
 
 export interface McuScopeSample {
   mcuTimeUs: number;
+  /** Complete referee UART/CAN frames since the preceding 10 ms sample, in wire order. */
+  refereeFrames?: number[][];
+  refereeResetSequence?: number;
   position: Vec3Tuple;
   orientation: QuatTuple;
   linearVelocity: Vec3Tuple;
@@ -181,6 +184,9 @@ export interface McuHilPosePayload {
   gdbPort?: number;
   backend?: McuBackend | null;
   scopeSamples?: McuScopeSample[] | null;
+  /** Validated 0x0301 / 0x0120 uplinks, consumed only by the active controller. */
+  sentryCommands?: number[];
+  sentryResetSequence?: number;
   running: boolean;
   robotId: number;
   profileId: string;
