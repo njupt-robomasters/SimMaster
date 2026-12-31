@@ -74,6 +74,7 @@ export class ViewportHandoff {
   private failures = 0;
   private stableFrames = 0;
   private rememberedView = '';
+  private readonly retired = new Map<() => void, () => void>();
 
   constructor(
     private readonly runtime: SimMasterRuntime,
@@ -185,7 +186,9 @@ export class ViewportHandoff {
     this.started = true;
     this.callbacks.activate(surface.backend!, surface.canvas, surface.arena!, surface.initial);
     if (surface.presented) this.reveal(surface);
-    if (previous) this.retire(previous);
+    // Native handoffs release their transport immediately. Between WebGPU
+    // and WebGL, keep driver teardown out of the first visible frame.
+    if (previous) this.retire(previous, previous.id !== 'render-shm' && surface.id !== 'render-shm');
   }
 
   private reveal(surface: Surface): void {
@@ -209,11 +212,14 @@ export class ViewportHandoff {
   draw(frame: RenderFrameState): void {
     const front = this.front;
     const candidate = this.candidate;
-    let submitted = front && this.drawSurface(front, frame);
+    // If the candidate confirms its image, there is no reason to draw the
+    // outgoing surface again. A pending fence still leaves the front live.
+    let submitted = false;
     if (candidate?.arena && candidate === this.candidate
       && candidate.arena.arenaId === frame.arenaId && candidate.arena.venueId === frame.venueId) {
-      submitted = this.drawSurface(candidate, frame) || submitted;
+      submitted = this.drawSurface(candidate, frame);
     }
+    if (!submitted && front && front === this.front) submitted = this.drawSurface(front, frame);
     if (submitted && this.front?.presented) {
       const viewed = frame.viewedRobotId ?? frame.robots.find(robot => robot.isLocalPlayer)?.robotId;
       const view = `${frame.arenaId}|${frame.venueId}|${frame.cameraMode}|${viewed}|${frame.quality.previewAimbotCamera}|${frame.robots.length > 0}`;
@@ -343,14 +349,25 @@ export class ViewportHandoff {
     this.callbacks.progress?.({ id: surface.id, phase: 'recover', percent: 0, error: message });
   }
 
-  private retire(surface: Surface): void {
+  private retire(surface: Surface, defer = false): void {
     surface.cancel.abort();
     clearTimeout(surface.deadline);
     surface.unwatch?.();
     surface.quality?.cancel();
     this.callbacks.layers?.discard(surface.canvas);
-    try { surface.backend?.dispose(); }
-    catch (error) { offlineLogger.warn('RENDER', `Failed to release ${surface.id}: ${String(error)}`); }
+    const dispose = () => {
+      this.retired.delete(dispose);
+      try { surface.backend?.dispose(); }
+      catch (error) { offlineLogger.warn('RENDER', `Failed to release ${surface.id}: ${String(error)}`); }
+    };
+    if (!defer) return dispose();
+    if (typeof requestIdleCallback === 'function') {
+      const id = requestIdleCallback(dispose, { timeout: 100 });
+      this.retired.set(dispose, () => cancelIdleCallback(id));
+    } else {
+      const id = setTimeout(dispose, 16);
+      this.retired.set(dispose, () => clearTimeout(id));
+    }
   }
 
   private cancelCandidate(): void {
@@ -364,6 +381,10 @@ export class ViewportHandoff {
     this.cancelCandidate();
     if (this.front) this.retire(this.front);
     this.front = undefined;
+    for (const [dispose, cancel] of this.retired) {
+      cancel();
+      dispose();
+    }
     this.assets.dispose();
   }
 }

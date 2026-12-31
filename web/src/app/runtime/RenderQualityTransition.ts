@@ -12,7 +12,7 @@ export class RenderQualityTransition {
   private pending?: {
     key: string;
     cancel: AbortController;
-    timer: ReturnType<typeof setTimeout>;
+    timer?: ReturnType<typeof setTimeout>;
     ready: boolean;
   };
 
@@ -33,6 +33,12 @@ export class RenderQualityTransition {
       return;
     }
     const cancel = new AbortController();
+    // Scaling alone reuses all passes. Coalesce requests until the next draw:
+    // resizing the live canvas any earlier would clear its last presented image.
+    if (pipelineKey({ ...next, renderScale: this.applied.renderScale }) === pipelineKey(this.applied)) {
+      this.pending = { key, cancel, ready: true };
+      return;
+    }
     const timer = setTimeout(async () => {
       if (cancel.signal.aborted) return;
       this.progress(45);

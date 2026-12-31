@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import type { CameraImagingPreset } from '@/contracts';
-import type { ProjectileMesh } from './ProjectileAppearance';
+import {
+  PHOSPHOR_HALO_RADIUS, PHOSPHOR_MIN_DWELL, PHOSPHOR_TRAIL_PEAK, SENSOR_TRAIL_PEAK, type ProjectileMesh,
+} from './ProjectileAppearance';
 
 // Match CameraProfile::exposure. Extra gain at the 30 ms cap affects brightness only.
 export const MAX_SHUTTER_SEC = .030;
@@ -17,12 +19,12 @@ const head = new THREE.Vector3();
 const direction = new THREE.Vector3();
 const motion = new THREE.Vector3();
 const scale = new THREE.Vector3();
-const up = new THREE.Vector3(0, 1, 0);
-const rotation = new THREE.Quaternion();
+const side = new THREE.Vector3();
+const normal = new THREE.Vector3();
 const transform = new THREE.Matrix4();
 const tint = new THREE.Color();
 
-// Position, unit velocity, tint, speed, unobstructed travel, radius, phosphor scale.
+// Position, unit velocity, tint, speed, unobstructed travel, radius, phosphor flag.
 const STRIDE = 13;
 
 /** Keep the same flight segment for both cameras without advancing projectile tracking twice. */
@@ -48,10 +50,10 @@ export class ProjectileExposure {
     this.rows[i + 9] = speed;
     this.rows[i + 10] = travel;
     this.rows[i + 11] = radius;
-    this.rows[i + 12] = luminous ? 1 : .5;
+    this.rows[i + 12] = Number(luminous);
   }
 
-  expose(eye: THREE.Vector3, shutter: number, camera?: THREE.PerspectiveCamera): number {
+  expose(eye: THREE.Vector3, shutter: number, display: boolean, camera?: THREE.PerspectiveCamera): number {
     if (!this.count) return 0;
     camera?.getWorldDirection(axis);
     let n = 0;
@@ -72,21 +74,36 @@ export class ProjectileExposure {
       const tailDepth = Math.max(1e-5, depth - length * dz);
       motion.copy(direction).multiplyScalar(depth).addScaledVector(relative, -dz);
       const projected = motion.length() * length / tailDepth;
+      if (camera && projected <= 1e-6) continue;
       const dwell = Math.min(1, 2 * radius / Math.max(projected, 1e-6));
-      // Standard alphaMap uses two texel centers, so the same instanced UV works on GL and GPU.
-      this.uv.setXY(n, .25 + .5 * dwell * this.rows[i + 12], .5);
-      // The native quad lies in the head plane. Preserve both projected endpoints
-      // without magnifying the end cap into a hollow ring when looking down the barrel.
-      if (camera) {
-        if (projected <= 1e-6) continue;
-        rotation.setFromUnitVectors(up, motion.normalize());
-        scale.set(radius, projected, radius);
-      } else {
-        rotation.setFromUnitVectors(up, direction);
-        scale.set(radius, length, radius);
+      const luminous = this.rows[i + 12] === 1;
+      const glow = display && luminous;
+      const exposure = glow ? Math.max(PHOSPHOR_MIN_DWELL, dwell) : luminous ? dwell : dwell * .5;
+      this.uv.setXY(n, .25 + .5 * exposure, .5);
+      // Project both shutter endpoints at head depth. Face the strip toward
+      // the lens so its radial profile does not rotate with the shot.
+      if (camera) motion.normalize();
+      else motion.copy(direction);
+      side.crossVectors(axis, motion);
+      if (side.lengthSq() < 1e-12) {
+        // A head-on segment without a projection camera still needs a valid basis.
+        if (Math.abs(motion.x) < .9) side.set(1, 0, 0);
+        else side.set(0, 1, 0);
+        side.cross(motion);
       }
-      this.mesh.setMatrixAt(n, transform.compose(head, rotation, scale));
-      this.mesh.setColorAt(n, tint.fromArray(this.rows, i + 6));
+      side.normalize();
+      normal.crossVectors(side, motion);
+      scale.set(radius * (glow ? PHOSPHOR_HALO_RADIUS : 1), camera ? projected : length, radius);
+      this.mesh.setMatrixAt(n, transform.makeBasis(side, motion, normal).scale(scale).setPosition(head));
+      tint.fromArray(this.rows, i + 6);
+      if (luminous) {
+        if (glow) {
+          tint.r += (tint.g - tint.r) * .08;
+          tint.b += (tint.g - tint.b) * .08;
+        }
+        tint.multiplyScalar(glow ? PHOSPHOR_TRAIL_PEAK : SENSOR_TRAIL_PEAK);
+      }
+      this.mesh.setColorAt(n, tint);
       ++n;
     }
     return n;

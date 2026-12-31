@@ -292,6 +292,66 @@ describe('Speedup Part 2A: WebGPU Prewarm Target, Shared Texture Cache, HDR Wait
     }
   });
 
+  it('retains the WebGPU passes when a new drawing buffer size is the only change', async () => {
+    Object.defineProperty(navigator, 'gpu', { configurable: true, value: {} });
+    globalThis.requestAnimationFrame = cb => { cb(0); return 1; };
+    const backend = new ThreeJsRenderBackend({ preferredBackend: 'three-webgpu' });
+    await backend.init(createMockCanvas(), DEFAULT_RENDER_QUALITY);
+    const state = backend as unknown as { webGpuBloom: WebGpuPostSharpPipelineHandle };
+    const before = state.webGpuBloom;
+    const scaled = { ...DEFAULT_RENDER_QUALITY, renderScale: 0.75 };
+    await backend.prepareQuality(scaled, new AbortController().signal);
+    backend.setQuality(scaled);
+    expect(state.webGpuBloom).toBe(before);
+    expect(before.warm).not.toHaveBeenCalled();
+    backend.dispose();
+  });
+
+  it('restores the live target while the next MSAA layout is still compiling', async () => {
+    Object.defineProperty(navigator, 'gpu', { configurable: true, value: {} });
+    globalThis.requestAnimationFrame = cb => { cb(0); return 1; };
+    const backend = new ThreeJsRenderBackend({ preferredBackend: 'three-webgpu' });
+    await backend.init(createMockCanvas(), { ...DEFAULT_RENDER_QUALITY, msaa: false });
+    const state = backend as unknown as {
+      webgpuRenderer: { compileAsync(): Promise<void>; getRenderTarget(): THREE.RenderTarget | null;
+        toneMapping: THREE.ToneMapping; outputColorSpace: string };
+      webGpuBloom: WebGpuPostSharpPipelineHandle;
+    };
+    const live = state.webGpuBloom;
+    const scene = (backend as unknown as { scene: THREE.Scene }).scene;
+    const objects = Array.from({ length: 9 }, () => new THREE.Mesh());
+    scene.add(...objects);
+    const renderer = state.webgpuRenderer;
+    const { toneMapping, outputColorSpace } = renderer;
+    const cancel = new AbortController();
+    let finish!: () => void;
+    let started!: () => void;
+    const inProgress = new Promise<void>(resolve => { started = resolve; });
+    let active: THREE.Mesh[] = [];
+    const compile = vi.spyOn(renderer, 'compileAsync').mockImplementation(() => new Promise<void>(resolve => {
+      active = objects.filter(node => node.layers.mask !== 0 && !node.frustumCulled);
+      finish = resolve;
+      started();
+      expect(renderer.getRenderTarget()?.samples).toBe(4);
+      expect(renderer.toneMapping).toBe(THREE.NoToneMapping);
+    }));
+    const preparing = backend.prepareQuality({ ...DEFAULT_RENDER_QUALITY, msaa: true }, cancel.signal);
+    await inProgress;
+    expect(active.length).toBeGreaterThan(0);
+    expect(active.length).toBeLessThan(objects.length);
+    expect(objects.every(node => node.layers.mask === 1 && node.frustumCulled)).toBe(true);
+    expect(renderer.getRenderTarget()).toBeNull();
+    expect(renderer.toneMapping).toBe(toneMapping);
+    expect(renderer.outputColorSpace).toBe(outputColorSpace);
+    cancel.abort();
+    finish();
+    await preparing;
+    expect(compile).toHaveBeenCalledOnce();
+    expect(state.webGpuBloom).toBe(live);
+    expect(live.disposeResources).not.toHaveBeenCalled();
+    backend.dispose();
+  });
+
   it('warms WebGPU offscreen, refreshes every shadow binding once and handles rejected queue submissions', async () => {
     Object.defineProperty(navigator, 'gpu', { configurable: true, value: {} });
     globalThis.requestAnimationFrame = cb => { cb(0); return 1; };

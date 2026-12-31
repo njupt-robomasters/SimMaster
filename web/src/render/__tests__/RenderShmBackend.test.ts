@@ -219,6 +219,36 @@ describe('Render Protocol v2', () => {
     backend.dispose();
   });
 
+  it('keeps the actual presentation rate across suspension and the first visible readback', async () => {
+    const peer = new RenderPeer();
+    const { canvas, ctx } = canvasFixture();
+    const page = new EventTarget();
+    Object.assign(canvas, { ownerDocument: page });
+    const remove = vi.spyOn(page, 'removeEventListener');
+    const backend = new RenderShmBackend(() => peer.host);
+    await backend.init(canvas, DEFAULT_RENDER_QUALITY);
+    const frame = createSampleFrame();
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(0);
+    backend.render(frame);
+    peer.ready();
+    const draw = (seq: number, time: number) => {
+      clock.mockReturnValue(time);
+      peer.image(seq);
+      backend.render(frame);
+      expect(ctx.putImageData).toHaveBeenCalledTimes(seq);
+      return backend.getStats();
+    };
+    draw(1, 0);
+    const stats = draw(2, 20);
+    expect(stats).toMatchObject({ fps: 50, frameTimeMs: 20 });
+    expect(draw(3, 6020)).toMatchObject({ fps: 50, frameTimeMs: 20 });
+    page.dispatchEvent(new Event('visibilitychange'));
+    expect(draw(4, 6220)).toMatchObject({ fps: 50, frameTimeMs: 20 });
+    expect(draw(5, 6250).frameTimeMs).toBeGreaterThan(20);
+    backend.dispose();
+    expect(remove).toHaveBeenCalledWith('visibilitychange', expect.any(Function));
+  });
+
   it('times out a stuck write queue even when the last submitted camera was acknowledged', async () => {
     const { peer, backend, render } = await setup();
     const clock = vi.spyOn(performance, 'now').mockReturnValue(1);

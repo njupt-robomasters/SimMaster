@@ -140,6 +140,7 @@ function disposeWebGpuRendererCleanly(renderer: WebGpuRendererLike | null): void
 
 export interface ScenePrewarmOptions {
   coldBoot?: boolean;
+  yieldForBudget?: () => Promise<void>;
   cameraPose?: RenderFrameState['mainCamera'];
   robots?: RenderFrameState['robots'];
   onStage?: (fraction01: number, stageLabel: string, currentFile?: string) => void;
@@ -366,7 +367,8 @@ export class ThreeJsRenderBackend implements IRenderBackend {
   private disposed = false;
 
   // Frame telemetry
-  private lastRenderPerfMs = 0;
+  private lastRenderPerfMs?: number;
+  private readonly resetFrameClock = () => { this.lastRenderPerfMs = undefined; };
   private smoothedFrameMs = 16.67;
   private smoothedFps = 60;
   private smoothedRenderWorkMs: number | null = null;
@@ -467,6 +469,7 @@ export class ThreeJsRenderBackend implements IRenderBackend {
       return;
     }
 
+    canvas.ownerDocument?.addEventListener('visibilitychange', this.resetFrameClock);
     canvas.addEventListener('webglcontextlost', this.handleContextLost, false);
     canvas.addEventListener('webglcontextrestored', this.handleContextRestored, false);
 
@@ -741,6 +744,7 @@ export class ThreeJsRenderBackend implements IRenderBackend {
   async prewarmSceneAsync(options: ScenePrewarmOptions = {}): Promise<void> {
     if (this.disposed || this.contextLost || !this.renderer || !this.scene) return;
     const compileAsync = this.renderer.compileAsync;
+    const nextBatch = options.yieldForBudget ?? waitAnimationFrame;
     // 1. Give cold PMREM generation time to settle before binding the environment
     // to every shader. Warm restores keep the short default wait.
     await waitForSceneInitialHdrReady(this.scene, options.coldBoot ? 800 : undefined);
@@ -917,7 +921,8 @@ export class ThreeJsRenderBackend implements IRenderBackend {
     }
 
     if (!compileAsync || batches.length === 0) {
-      this.finishPrewarm(options);
+      if (options.yieldForBudget) await nextBatch();
+      if (!this.disposed && !this.contextLost) this.finishPrewarm(options);
       return;
     }
 
@@ -971,7 +976,7 @@ export class ThreeJsRenderBackend implements IRenderBackend {
     }
 
     try {
-      await waitAnimationFrame();
+      await nextBatch();
       for (let i = 0; i < batches.length; i += 1) {
         if (this.disposed || this.contextLost || !this.renderer || !this.scene) return;
         const batch = batches[i];
@@ -1006,7 +1011,18 @@ export class ThreeJsRenderBackend implements IRenderBackend {
             this.renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
           }
 
-          await compileAsync.call(this.renderer, this.scene, this.mainCamera);
+          if (options.yieldForBudget && this.webGpuBloom && passTargetRt) {
+            await this.compileScenePass(this.webGpuBloom, this.pixelRatio(this.quality),
+              () => this.disposed || this.contextLost);
+          } else if (options.yieldForBudget && this.webglRenderer) {
+            // WebGLRenderer.compile traverses even invisible objects. Feed it
+            // only the selected roots, using the full scene for lighting.
+            const subset = new THREE.Group();
+            subset.children = batch.nodes;
+            await compileAsync.call(this.renderer, subset, this.mainCamera, this.scene);
+          } else {
+            await compileAsync.call(this.renderer, this.scene, this.mainCamera);
+          }
         } catch {
           // Non-fatal driver quirk: fall back to lazy compilation during live render
         } finally {
@@ -1027,7 +1043,7 @@ export class ThreeJsRenderBackend implements IRenderBackend {
         if (this.disposed || this.contextLost) return;
         const fraction = (i + 1) / (batches.length + 2);
         options.onStage?.(fraction, batch.label, batch.file);
-        await waitAnimationFrame();
+        await nextBatch();
       }
       if (!this.disposed && !this.contextLost) {
         this.lastPrewarmedPipelineSig = pipelineSig;
@@ -1071,6 +1087,65 @@ export class ThreeJsRenderBackend implements IRenderBackend {
     this.robotManager?.invalidateRobotModel(profileId);
   }
 
+  /** A new sample count needs new scene pipelines. In three r175 compileAsync
+   * does most of its work synchronously and reuses the previous quad's frustum.
+   * Keep all lights and child meshes reachable, limiting only which drawables
+   * match the camera layers. Restore the live scene before every yield. */
+  private async compileScenePass(gpu: WebGpuPostSharpPipelineHandle, ratio: number, stale: () => boolean): Promise<void> {
+    const { renderer, scene, mainCamera } = this;
+    const pass = gpu.scenePass as PassNodeLike;
+    if (!scene || !renderer?.compileAsync || !pass.renderTarget) return;
+    pass.renderTarget.samples = gpu.msaaEnabled ? 4 : 0;
+    pass.setPixelRatio?.(ratio);
+    pass.setSize?.(this.viewportWidth, this.viewportHeight);
+    const nodes: THREE.Object3D[] = [];
+    scene.traverseVisible(node => {
+      if ((node as THREE.Mesh).isMesh || (node as THREE.Sprite).isSprite) nodes.push(node);
+    });
+    const masks = new Int32Array(nodes.length);
+    const cull = new Uint8Array(nodes.length);
+    // One mesh can cost an entire frame on a cold pipeline. Cached draws
+    // continue in the same turn until the 8 ms CPU budget runs out.
+    let sliceStart = performance.now();
+    for (let start = 0; start < nodes.length; start++) {
+      const target = renderer.getRenderTarget?.() ?? null;
+      const mrt = renderer.getMRT?.() ?? null;
+      const { toneMapping, outputColorSpace } = renderer;
+      let compiling: Promise<unknown>;
+      try {
+        for (let i = 0; i < nodes.length; i++) {
+          const node = nodes[i];
+          masks[i] = node.layers.mask;
+          cull[i] = Number(node.frustumCulled);
+          if (i !== start) node.layers.disableAll();
+          else node.frustumCulled = false;
+        }
+        renderer.setRenderTarget?.(pass.renderTarget);
+        renderer.setMRT?.(pass.getMRT?.() ?? null);
+        renderer.toneMapping = THREE.NoToneMapping;
+        renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
+        compiling = renderer.compileAsync(scene, mainCamera);
+      } finally {
+        for (let i = 0; i < nodes.length; i++) {
+          nodes[i].layers.mask = masks[i];
+          nodes[i].frustumCulled = Boolean(cull[i]);
+        }
+        renderer.setRenderTarget?.(target);
+        renderer.setMRT?.(mrt);
+        renderer.toneMapping = toneMapping;
+        renderer.outputColorSpace = outputColorSpace;
+      }
+      await compiling;
+      if (stale()) return;
+      if (performance.now() - sliceStart >= 8) {
+        await waitAnimationFrame();
+        if (stale()) return;
+        sliceStart = performance.now();
+      }
+    }
+    await waitAnimationFrame();
+  }
+
   /** Prepare allocation, shaders and shadow maps on separate turns. The current
    * canvas is resized exactly once, synchronously with its first new draw. */
   async prepareQuality(quality: RenderQualityConfig, signal: AbortSignal): Promise<void> {
@@ -1108,22 +1183,34 @@ export class ThreeJsRenderBackend implements IRenderBackend {
       if (stale()) return;
       shadow = this.arenaManager?.prepareShadowSize(quality, this.webglRenderer);
       const params = postOptions(quality);
-      const scaled = this.pixelRatio(quality) !== this.pixelRatio(this.quality);
-      if (this.isWebGpuActive && (scaled || this.webGpuBloom?.msaaEnabled !== params.msaaEnabled
-        || this.webGpuBloom?.smaaEnabled !== params.smaaEnabled)) {
+      // Resolution is mutable on both pipelines. Only a different sample layout
+      // or the optional SMAA pass requires new post-processing resources.
+      const rebuildGpu = this.isWebGpuActive && (this.webGpuBloom?.msaaEnabled !== params.msaaEnabled
+        || this.webGpuBloom?.smaaEnabled !== params.smaaEnabled);
+      const rebuildGl = this.webglRenderer && this.webglPost?.msaaEnabled !== params.msaaEnabled;
+      if (shadow) {
+        await waitAnimationFrame();
+        if (stale()) return;
+      }
+      if (!rebuildGpu && !rebuildGl) return;
+      if (rebuildGpu) {
         const post = await createWebGpuPostSharpPipeline(this.renderer, this.scene, this.mainCamera, params);
         if (stale()) {
           post.disposeResources();
           return;
         }
         gpu = post;
-      } else if (this.webglRenderer && (scaled || this.webglPost?.msaaEnabled !== params.msaaEnabled)) {
+      } else {
         gl = this.createWebGlPost(quality);
       }
       await waitAnimationFrame();
       if (stale()) return;
       if (gpu) {
         const ratio = this.pixelRatio(quality);
+        if (this.webGpuBloom?.msaaEnabled !== gpu.msaaEnabled) {
+          await this.compileScenePass(gpu, ratio, stale);
+          if (stale()) return;
+        }
         gpu.warm(this.viewportWidth * ratio, this.viewportHeight * ratio, ratio / this.pixelRatio(this.quality));
         await this.webgpuRenderer?.backend?.device?.queue?.onSubmittedWorkDone();
       } else gl?.warm();
@@ -1274,13 +1361,14 @@ export class ThreeJsRenderBackend implements IRenderBackend {
     }
 
     const perfStart = performance.now();
-    if (this.lastRenderPerfMs > 0) {
-      const dt = Math.max(0.1, perfStart - this.lastRenderPerfMs);
+    // A suspended tab did not render a slow frame. Preserve both moving averages.
+    const dt = perfStart - (this.lastRenderPerfMs ?? perfStart);
+    if (dt > 0 && dt <= 250) {
       this.smoothedFrameMs = this.smoothedFrameMs * 0.9 + dt * 0.1;
       const instFps = 1000 / Math.max(1, this.smoothedFrameMs);
       this.smoothedFps = this.smoothedFps * 0.85 + instFps * 0.15;
     }
-    this.lastRenderPerfMs = perfStart;
+    this.lastRenderPerfMs = this.canvas?.ownerDocument?.hidden ? undefined : perfStart;
 
     const q = frame.quality ?? this.quality;
     const liveArenaQualityKey = `${q.preset}|${q.planarReflections ? 1 : 0}`;
@@ -1645,6 +1733,7 @@ export class ThreeJsRenderBackend implements IRenderBackend {
 
   private teardownResources(): void {
     if (this.canvas) {
+      this.canvas.ownerDocument?.removeEventListener('visibilitychange', this.resetFrameClock);
       this.canvas.removeEventListener('webglcontextlost', this.handleContextLost, false);
       this.canvas.removeEventListener('webglcontextrestored', this.handleContextRestored, false);
       if (this.canvas.style) {

@@ -347,6 +347,7 @@ describe('PropAssembly MJCF parser & interactive prop shaders', () => {
 
     // 4. Main Menu OrbitMenu normalization clears spurious menu rune bits while leaving live arena untouched
     const menuOrbitFrame: RenderFrameState = {
+      menuOrbit: true,
       timestampMs: 1000,
       arenaId: 'rmuc2027_7v7',
       venueId: 'default_studio',
@@ -377,6 +378,7 @@ describe('PropAssembly MJCF parser & interactive prop shaders', () => {
     // Live arena Broadcast (fov=62, robots present) preserves active rune state intact
     const arenaFrame: RenderFrameState = {
       ...menuOrbitFrame,
+      menuOrbit: false,
       mainCamera: { ...menuOrbitFrame.mainCamera, fovDeg: 62 },
       robots: [
         {

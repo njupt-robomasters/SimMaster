@@ -17,6 +17,7 @@ export interface PreparedArena {
 export interface PrewarmableBackend extends IRenderBackend {
   prewarmSceneAsync?(options: {
     coldBoot?: boolean;
+    yieldForBudget?: () => Promise<void>;
     cameraPose: RenderFrameState['mainCamera'];
     robots?: RenderFrameState['robots'];
     onStage(fraction01: number, stageLabel: string, currentFile?: string): void;
@@ -27,6 +28,36 @@ export function effectiveQuality(): RenderQualityConfig {
   const { renderQuality, lobbyRules } = useAppStore.getState();
   if (!renderQuality.showOverheadHealthBars || lobbyRules.allowOverheadHealthBars) return renderQuality;
   return { ...renderQuality, showOverheadHealthBars: false };
+}
+
+// Give the live canvas its frame first, then take one preparation batch.
+// A saturated viewport must still make progress without starving input.
+function nextCandidateSlice(signal: AbortSignal): Promise<void> {
+  signal.throwIfAborted();
+  if (typeof requestAnimationFrame !== 'function') return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    let idle: number | undefined;
+    const abort = () => {
+      cancelAnimationFrame(frame);
+      if (idle !== undefined) cancelIdleCallback(idle);
+      reject(signal.reason);
+    };
+    const done = () => {
+      signal.removeEventListener('abort', abort);
+      resolve();
+    };
+    signal.addEventListener('abort', abort, { once: true });
+    const frame = requestAnimationFrame(() => {
+      if (typeof requestIdleCallback !== 'function') return done();
+      const limit = performance.now() + 50;
+      const run = (budget: IdleDeadline) => {
+        const left = limit - performance.now();
+        if (budget.didTimeout || left <= 0 || budget.timeRemaining() >= 4) return done();
+        idle = requestIdleCallback(run, { timeout: Math.ceil(left) });
+      };
+      idle = requestIdleCallback(run, { timeout: 50 });
+    });
+  });
 }
 
 /** Cold boot shares the download gate. Warm handoffs report only their own progress. */
@@ -44,11 +75,13 @@ export async function prepareViewportBackend(
   },
 ): Promise<PreparedArena> {
   const { initial, signal, quality } = options;
+  const yieldForBudget = !initial && backend.prewarmSceneAsync ? () => nextCandidateSlice(signal) : undefined;
   const report = (phase: RenderPhase, percent: number, phaseLabel: string, currentFile = '') => {
     if (signal.aborted) return;
     if (initial) runtime.reportRestoreProgress({ percent, phaseLabel, currentFile });
     options.progress(phase, percent);
   };
+  if (yieldForBudget) await yieldForBudget();
   const init = backend.init(canvas, quality).then(() => {
     signal.throwIfAborted();
     const { width, height } = canvas.getBoundingClientRect();
@@ -57,6 +90,7 @@ export async function prepareViewportBackend(
     report('init', 30, `GPU 渲染后端就绪 · ${stats.backendBadge}`, stats.gpuName);
   });
   await Promise.all([init, options.bootAssetsReady]);
+  if (yieldForBudget) await yieldForBudget();
   signal.throwIfAborted();
 
   const state = useAppStore.getState();
@@ -81,17 +115,28 @@ export async function prepareViewportBackend(
       for (const robot of runtime.session.getLatestRenderFrame().robots) profiles.add(robot.profileId);
     }
   }
-  await Promise.all([arena, ...Array.from(profiles, profile =>
-    backend.ensureRobotModel(profile).catch(error => {
-      if (!signal.aborted) options.modelFailure(profile, error);
-    }))]);
+  const loadModel = (profile: string) => backend.ensureRobotModel(profile).catch(error => {
+    if (!signal.aborted) options.modelFailure(profile, error);
+  });
+  if (yieldForBudget) {
+    // Cached GLBs still need per-device objects. Avoid constructing every rig
+    // in the same microtask queue as the arena and its materials.
+    await arena;
+    for (const profile of profiles) {
+      await yieldForBudget();
+      await loadModel(profile);
+    }
+    await yieldForBudget();
+  } else {
+    await Promise.all([arena, ...Array.from(profiles, loadModel)]);
+  }
   signal.throwIfAborted();
 
   report('compile', compileStart, `预热 GPU 着色器管线 · ${label}`, file);
   if (backend.prewarmSceneAsync) {
     const frame = preload ? runtime.session?.getLatestRenderFrame?.() : undefined;
     await backend.prewarmSceneAsync({
-      coldBoot,
+      coldBoot, yieldForBudget,
       cameraPose: frame?.mainCamera ?? computeMenuOrbitPose(arenaId, 0),
       ...(frame?.robots?.length ? { robots: frame.robots } : {}),
       onStage: (fraction, stageLabel, currentFile) => {

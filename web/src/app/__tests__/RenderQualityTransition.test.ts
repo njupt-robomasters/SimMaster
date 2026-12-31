@@ -72,3 +72,15 @@ it('cancels an already-prepared preset on reversal and reports active failures',
   transition.cancel();
   expect(prepareQuality.mock.calls[1][1].aborted).toBe(true);
 });
+
+it('reuses the pipeline for scale-only changes and resizes just once on the next visible draw', async () => {
+  const { transition, prepareQuality, setQuality } = fixture();
+  transition.request({ ...high, renderScale: 0.75 });
+  const latest = { ...high, renderScale: 1.25 };
+  transition.request(latest);
+  expect(setQuality).not.toHaveBeenCalled();
+  expect(transition.beforeDraw(latest)).toBe(latest);
+  await vi.advanceTimersByTimeAsync(200);
+  expect(setQuality).toHaveBeenCalledExactlyOnceWith(latest);
+  expect(prepareQuality).not.toHaveBeenCalled();
+});
