@@ -607,6 +607,14 @@ export class CameraStateMachine {
   private freePitchRad = -0.35;
   private freeFlyBaseSpeedMps = FREE_FLY_DEFAULT_SPEED_MPS;
   private freeFovDeg = 68.0;
+  private mainFovDeg?: number;
+
+  /** The main lens is independent of the physical industrial camera and the aim solver. */
+  setFovDeg(fovDeg?: number): void {
+    this.mainFovDeg = fovDeg !== undefined && Number.isFinite(fovDeg)
+      ? clamp(fovDeg, 45, 105)
+      : undefined;
+  }
 
   private lastMainPose: RenderCameraPose = computeMenuOrbitPose('lab_flat', 0);
 
@@ -784,7 +792,7 @@ export class CameraStateMachine {
       position: { ...this.freePos },
       target: addVec3(this.freePos, scaleVec3(fwd, 10.0)),
       up: vec3(0, 0, 1),
-      fovDeg: this.freeFovDeg,
+      fovDeg: this.mainFovDeg ?? this.freeFovDeg,
       nearM: 0.05,
       farM: 220.0,
     };
@@ -821,7 +829,7 @@ export class CameraStateMachine {
 
     if (this.orbitMenuActive) {
       this.orbitMenuTimeSec += dt;
-      const orbitPose = computeMenuOrbitPose(this.arenaId, this.orbitMenuTimeSec);
+      const orbitPose = computeMenuOrbitPose(this.arenaId, this.orbitMenuTimeSec, { fovDeg: this.mainFovDeg });
       this.lastMainPose = orbitPose;
       return {
         mainCamera: orbitPose,
@@ -845,7 +853,9 @@ export class CameraStateMachine {
     if (this.mode === 1) {
       // Mode 1: FPV (First-Person View from robot mounts.fpv — default when controlling a robot!)
       if (mounts) {
-        mainCamera = mounts.fpvCamera;
+        mainCamera = this.mainFovDeg === undefined || this.mainFovDeg === mounts.fpvCamera.fovDeg
+          ? mounts.fpvCamera
+          : { ...mounts.fpvCamera, fovDeg: this.mainFovDeg };
       } else {
         mainCamera = this.buildBroadcastPose();
       }
@@ -917,7 +927,7 @@ export class CameraStateMachine {
             position: eye,
             target: focus,
             up: vec3(0, 0, 1),
-            fovDeg: tpv.fovDeg,
+            fovDeg: this.mainFovDeg ?? tpv.fovDeg,
             nearM: 0.05,
             farM: 160.0,
           };
@@ -941,7 +951,7 @@ export class CameraStateMachine {
             position: eye,
             target,
             up: vec3(0, 0, 1),
-            fovDeg: tpv.fovDeg,
+            fovDeg: this.mainFovDeg ?? tpv.fovDeg,
             nearM: 0.05,
             farM: 160.0,
           };
@@ -1112,7 +1122,7 @@ export class CameraStateMachine {
         position: { ...this.freePos },
         target: addVec3(this.freePos, scaleVec3(fwd, 10.0)),
         up: vec3(0, 0, 1),
-        fovDeg: this.freeFovDeg,
+        fovDeg: this.mainFovDeg ?? this.freeFovDeg,
         nearM: 0.05,
         farM: 220.0,
       };
@@ -1135,7 +1145,7 @@ export class CameraStateMachine {
       position: eye,
       target: { ...this.broadcastTarget },
       up: vec3(0, 0, 1),
-      fovDeg: 62.0,
+      fovDeg: this.mainFovDeg ?? 62.0,
       nearM: 0.1,
       farM: 220.0,
     };
@@ -1156,7 +1166,7 @@ export class CameraStateMachine {
       position: eye,
       target: { ...this.topTarget },
       up,
-      fovDeg: 54.0,
+      fovDeg: this.mainFovDeg ?? 54.0,
       nearM: 0.2,
       farM: 240.0,
     };

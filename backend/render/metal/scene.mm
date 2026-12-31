@@ -1,5 +1,5 @@
 #include "scene.hpp"
-#include "robot_finish.hpp"
+#include "robot_rubber.hpp"
 #include "armor.hpp"
 #include <cmath>
 
@@ -61,26 +61,10 @@ void armorMaterial(Material &m, int tile, int team) {
     m.robot.z = tile ? float(tile) : -1.f;
     m.robot.w = float(team);
 }
-void robotMaterial(Material &m, const Draw &draw, const RobotRenderState &r, const ViewSettings &s, uint64_t time) {
+void robotMaterial(Material &m, const Draw &draw, const RobotRenderState &r, uint64_t time) {
     const auto &group = draw.group;
-    const auto finish = rig::robotFinish(group);
-    m.robot.x = static_cast<float>(finish);
-    // Match the studio response of RobotVisualRig. Rubber and screens do not
-    // reflect the unattenuated panorama like exposed machined aluminium.
-    if (finish == rig::RobotFinish::Plate) {
-        constexpr float strength[] = {.22f,.10f,.24f,.26f};
-        m.robot.w = s.plateMaterial;
-        m.probeStrength = strength[s.plateMaterial];
-        // Pigmented glass fibre scatters the bank lights through the panel.
-        constexpr float diffusion[] = {.019f,.014f,.137f,.15f};
-        m.scattering = diffusion[s.plateMaterial];
-    } else if (finish == rig::RobotFinish::Cnc || finish == rig::RobotFinish::FixedAnodized) {
-        const bool raw = finish == rig::RobotFinish::Cnc && s.cncMaterial;
-        m.robot.w = raw ? 1.f : 0.f;
-        m.probeStrength = raw ? 1.36f : .32f;
-        // Broad, multiply scattered reflection in brushed metal.
-        m.scattering = raw ? .031f : .013f;
-    } else if (rig::robotRubber(group)) {
+    m.probeStrength = .32f;
+    if (rig::robotRubber(group)) {
         m.probeStrength = .08f;
         m.scattering = .11f;
     } else if (draw.role == armor::Robot) {
@@ -204,7 +188,7 @@ void encodeScene(id<MTLRenderCommandEncoder> e, Assets &assets, const FrameState
                 propMaterial(m, d, frame.props);
             } else if (robot) {
                 m.model = matrices[d.joint];
-                robotMaterial(m,d,*robot,settings,frame.simulationNs);
+                robotMaterial(m,d,*robot,frame.simulationNs);
             }
             [e setVertexBytes:&m length:sizeof(m) atIndex:2];
             if (!shadowMap) {

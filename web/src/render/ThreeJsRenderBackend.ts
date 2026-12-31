@@ -37,10 +37,6 @@ import {
 } from './IndustrialCameraStreamer';
 import { RobotVisualRigManager } from './RobotVisualRig';
 import {
-  SimulatedFloorReflector,
-  type ReflectorRendererLike,
-} from './SimulatedFloorReflector';
-import {
   createWebGpuPostSharpPipeline,
   type WebGpuPostSharpPipelineHandle,
 } from './WebGpuNodeMaterials';
@@ -198,8 +194,6 @@ function describePrewarmRoot(rootName: string): { label: string; detail: string 
       return { label: '编译赛场道具着色器', detail: '编译赛场道具材质' };
     case 'RobotsRoot':
       return { label: '编译战车着色器管线', detail: '编译战车材质管线' };
-    case 'SimulatedFloorReflector':
-      return { label: '编译地面反射管线', detail: '编译地面反射着色器' };
     case 'ProjectilesRoot':
       return { label: '编译弹丸特效管线', detail: '编译弹丸轨迹着色器' };
     default:
@@ -355,7 +349,6 @@ export class ThreeJsRenderBackend implements IRenderBackend {
   private mainCamera = new THREE.PerspectiveCamera(60, 16 / 9, 0.04, 240);
   private arenaManager: ArenaSceneManager | null = null;
   private robotManager: RobotVisualRigManager | null = null;
-  private floorReflector: SimulatedFloorReflector | null = null;
   private industrialStreamer = new IndustrialCameraStreamer();
 
   private quality: RenderQualityConfig = { ...DEFAULT_RENDER_QUALITY };
@@ -494,8 +487,6 @@ export class ThreeJsRenderBackend implements IRenderBackend {
       this.maxAnisotropy,
       this.createRobotLoader,
     );
-    this.setRobotAppearance(this.appearance);
-    this.floorReflector = new SimulatedFloorReflector(this.scene, this.isWebGpuActive);
     this.arenaManager.setEnvironmentListener((envMap) => {
       this.robotManager?.setEnvironment(envMap);
     });
@@ -730,7 +721,6 @@ export class ThreeJsRenderBackend implements IRenderBackend {
     try {
       await this.arenaManager.loadArena(arenaId, venueId, onDecode);
       if (this.disposed) return;
-      this.floorReflector?.syncArenaBounds(arenaId);
       this.lastArenaQualityKey = '';
     this.lastPrewarmedPipelineSig = '';
     this.lastPrewarmedVenueSignature = '';
@@ -1081,13 +1071,6 @@ export class ThreeJsRenderBackend implements IRenderBackend {
     this.robotManager?.invalidateRobotModel(profileId);
   }
 
-  private appearance: import('@/contracts').RobotAppearanceConfig = {};
-
-  setRobotAppearance(appearance: import('@/contracts').RobotAppearanceConfig): void {
-    this.appearance = appearance;
-    this.robotManager?.setSurfaceFinishes(appearance.plateFinish, appearance.cncFinish);
-  }
-
   /** Prepare allocation, shaders and shadow maps on separate turns. The current
    * canvas is resized exactly once, synchronously with its first new draw. */
   async prepareQuality(quality: RenderQualityConfig, signal: AbortSignal): Promise<void> {
@@ -1185,18 +1168,13 @@ export class ThreeJsRenderBackend implements IRenderBackend {
       }
     }
 
-    const simRtEnabled = Boolean(this.quality.simulatedRayTracing);
-    const arenaQualityKey = `${this.quality.preset}|${this.quality.planarReflections ? 1 : 0}|${simRtEnabled ? 1 : 0}`;
+    const arenaQualityKey = `${this.quality.preset}|${this.quality.planarReflections ? 1 : 0}`;
     if (this.arenaManager && arenaQualityKey !== this.lastArenaQualityKey) {
       this.lastArenaQualityKey = arenaQualityKey;
       // Pass `shadows: true` so ArenaSceneManager never toggles `keyLight.castShadow` (which would
       // invalidate AnalyticLightNode.customCacheKey and recompile all scene materials).
       this.arenaManager.applyQuality({ ...this.quality, shadows: true });
     }
-    if (!simRtEnabled) {
-      this.floorReflector?.setEnabled(false);
-    }
-
     this.applyZeroLagShadowToggle(shadowsEnabled);
   }
 
@@ -1305,8 +1283,7 @@ export class ThreeJsRenderBackend implements IRenderBackend {
     this.lastRenderPerfMs = perfStart;
 
     const q = frame.quality ?? this.quality;
-    const simRtEnabled = Boolean(q.simulatedRayTracing);
-    const liveArenaQualityKey = `${q.preset}|${q.planarReflections ? 1 : 0}|${simRtEnabled ? 1 : 0}`;
+    const liveArenaQualityKey = `${q.preset}|${q.planarReflections ? 1 : 0}`;
     if (this.arenaManager && liveArenaQualityKey !== this.lastArenaQualityKey) {
       this.quality = {
         ...q,
@@ -1403,26 +1380,6 @@ export class ThreeJsRenderBackend implements IRenderBackend {
         previewAimbot,
         frame.viewedRobotId,
       );
-
-      // Simulated ray-tracing soft planar floor reflection pass (0 cost when disabled / in planar mode)
-      if (this.floorReflector) {
-        if (simRtEnabled) {
-          const activeArenaId = frame.arenaId || this.arenaManager?.getActiveArenaId() || '';
-          this.floorReflector.updateAndRender(
-            this.renderer as ReflectorRendererLike,
-            this.mainCamera,
-            {
-              isLabFlat: activeArenaId === 'lab_flat',
-              isWebGpu: this.isWebGpuActive,
-              viewportWidth: this.viewportWidth,
-              viewportHeight: this.viewportHeight,
-              preset: q.preset,
-            },
-          );
-        } else {
-          this.floorReflector.setEnabled(false);
-        }
-      }
 
       const wantBloom = Boolean(q.bloom && !previewAimbot);
       const wantMsaa = Boolean(q.msaa);
@@ -1583,13 +1540,7 @@ export class ThreeJsRenderBackend implements IRenderBackend {
         webGpuHandle,
         cameraRobotId,
         this.arenaManager?.getProjectileRenderer(),
-        simRtEnabled ? camera => {
-          const { width, height } = this.industrialStreamer.getConfig();
-          this.floorReflector?.updateAndRender(this.renderer as ReflectorRendererLike, camera, {
-            isLabFlat: frame.arenaId === 'lab_flat', isWebGpu: this.isWebGpuActive,
-            viewportWidth: width, viewportHeight: height, preset: q.preset,
-          });
-        } : undefined,
+        undefined,
         q.msaa ? 4 : 0,
       );
     }
@@ -1722,7 +1673,6 @@ export class ThreeJsRenderBackend implements IRenderBackend {
     this.webglPost?.dispose();
     this.webGpuBloom?.disposeResources();
     this.retiredWebGpuBloom?.disposeResources();
-    this.floorReflector?.dispose();
     this.robotManager?.dispose();
     this.arenaManager?.dispose();
     this.pmremGenerator?.dispose();
@@ -1766,7 +1716,6 @@ export class ThreeJsRenderBackend implements IRenderBackend {
     this.lastPrewarmedVenueSignature = '';
     this.lastPrewarmedRobotsSignature = '';
     this.isWebGpuActive = false;
-    this.floorReflector = null;
     this.robotManager = null;
     this.arenaManager = null;
     this.pmremGenerator = null;

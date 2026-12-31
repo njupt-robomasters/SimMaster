@@ -1,7 +1,7 @@
 #include "asset_io.hpp"
 #include "logger.hpp"
 #include "armor_geometry.hpp"
-#include "robot_finish.hpp"
+#include "robot_rubber.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -121,8 +121,6 @@ void RobotReader::add(const fs::path &folder) {
         const auto &group = field(*slot, "materialGroup").asString();
         if (group == "health_bar") m.animation[1] = 19.f;
         else if (group == "aux_led") m.animation[1] = 20.f;
-        else m.animation[2] = static_cast<float>(robotFinish(group));
-        if (m.animation[2] != 0.f) m.animation[3] = -1.f;
         m.alphaBlend = src.alpha_mode == cgltf_alpha_mode_blend;
         if (!m.alphaBlend) m.base[3] = 1.f;
         m.maps = {loadTexForFile(p.base_color_texture, true, defaultWhiteTex),
@@ -181,8 +179,9 @@ void RobotReader::add(const fs::path &folder) {
                         lamp.area = render::armor::Width * render::armor::Height;
                     }
                 } else if (group == "armor_body") {
-                    m.base = {1.f, 1.f, 1.f, 1.f};
-                    m.animation = {0.f, 0.f, float(robotFinish(group)), -1.f};
+                    const auto &pbr = pr.material->pbr_metallic_roughness;
+                    std::copy_n(pbr.base_color_factor, 4, m.base.begin());
+                    m.factors = {pbr.roughness_factor, pbr.metallic_factor, 0.f, 0.f};
                 } else throw std::runtime_error("Invalid armor module material");
                 draw.material = static_cast<Uint32>(materials.size());
                 materials.push_back(m);

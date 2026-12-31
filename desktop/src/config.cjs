@@ -251,7 +251,7 @@ function loadDesktopConfig(configDir, platform = process.platform) {
     const raw = JSON.parse(fs.readFileSync(filePath, 'utf8'));
     return {
       version: 1,
-      gpuPreference: normalizeGpuPreference(raw.gpuPreference, platform),
+      gpuPreference: defaultGpuPreference(),
       webGpuRecovery: ['gpu-crash', 'renderer-crash', 'interrupted'].includes(raw.webGpuRecovery)
         ? raw.webGpuRecovery : null,
       windowBounds: {

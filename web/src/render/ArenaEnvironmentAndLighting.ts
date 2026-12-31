@@ -8,12 +8,10 @@ export const DEFAULT_STUDIO_HDR = 'environments/default_studio/env.hdr';
 export const LAB_ZENITH_HEX = 0x2a3544;
 export const LAB_HORIZON_HEX = 0x444f5c;
 export const DEFAULT_SCENE_ENV_INTENSITY = 0.22;
-export const SIMULATED_RT_SCENE_ENV_INTENSITY = 0.29;
 
 export const COURT_SURFACE_PROFILES = {
   off: { roughness: 0.90, envMapIntensity: 0.14 },
   planar: { roughness: 0.84, envMapIntensity: 0.24 },
-  sim: { roughness: 0.62, envMapIntensity: 0.46 },
 } as const;
 
 export interface PmremRenderTargetLike {
@@ -153,13 +151,7 @@ export function disposeSceneGeometriesAndMaterials(scene: THREE.Scene): void {
   scene.clear();
 }
 
-export function shadowMapSizeForPreset(
-  preset: QualityPreset,
-  simulatedRayTracing = false,
-): number {
-  if (simulatedRayTracing) {
-    return preset === 'low' ? 2048 : 4096;
-  }
+export function shadowMapSizeForPreset(preset: QualityPreset): number {
   if (preset === 'low') return 1024;
   return preset === 'ultra' ? 4096 : 2048;
 }
@@ -186,15 +178,9 @@ export class ArenaEnvironmentAndLighting {
   private readonly retiredTargets = new Set<{ dispose(): void }>();
   private readonly pendingRafs = new Set<PendingRafDispose>();
   private readonly pendingTimers = new Set<ReturnType<typeof setTimeout>>();
-  private readonly propBaselines = new WeakMap<
-    EnvMapBindableMaterial,
-    { envMapIntensity: number; roughness: number }
-  >();
 
   private onEnvironmentChanged?: (envMap: THREE.Texture | null) => void;
   private lastPlanarReflections = true;
-  private lastSimulatedRayTracing = false;
-  private lastIsLabFlat = false;
   private envEpoch = 0;
   private disposed = false;
   private initialHdrReadyPromise: Promise<boolean> | null = null;
@@ -250,10 +236,6 @@ export class ArenaEnvironmentAndLighting {
 
   get planarReflectionsEnabled(): boolean {
     return this.lastPlanarReflections;
-  }
-
-  get simulatedRayTracingEnabled(): boolean {
-    return this.lastSimulatedRayTracing;
   }
 
   setEnvironmentListener(cb: (envMap: THREE.Texture | null) => void): void {
@@ -412,12 +394,7 @@ export class ArenaEnvironmentAndLighting {
     const prev = this.pmremRenderTarget;
     this.pmremRenderTarget = rt;
     this.scene.environment = rt.texture;
-    if ('environmentIntensity' in this.scene) {
-      (this.scene as THREE.Scene & { environmentIntensity: number }).environmentIntensity =
-        this.lastSimulatedRayTracing
-          ? SIMULATED_RT_SCENE_ENV_INTENSITY
-          : DEFAULT_SCENE_ENV_INTENSITY;
-    }
+    this.scene.environmentIntensity = DEFAULT_SCENE_ENV_INTENSITY;
     this.syncExplicitEnvMaps();
     this.onEnvironmentChanged?.(rt.texture);
 
@@ -459,86 +436,21 @@ export class ArenaEnvironmentAndLighting {
   }
 
   private resolveCourtSurfaceProfile(): { roughness: number; envMapIntensity: number } {
-    if (this.lastSimulatedRayTracing) return COURT_SURFACE_PROFILES.sim;
     if (this.lastPlanarReflections) return COURT_SURFACE_PROFILES.planar;
     return COURT_SURFACE_PROFILES.off;
   }
 
-  private applyPropRayTracingProfile(mat: EnvMapBindableMaterial, simRt: boolean): void {
-    let base = this.propBaselines.get(mat);
-    if (!base) {
-      base = {
-        envMapIntensity: typeof mat.envMapIntensity === 'number' ? mat.envMapIntensity : 0.22,
-        roughness: typeof mat.roughness === 'number' ? mat.roughness : 0.72,
-      };
-      this.propBaselines.set(mat, base);
-    }
-
-    if (!simRt) {
-      mat.envMapIntensity = base.envMapIntensity;
-      if (typeof mat.roughness === 'number') {
-        mat.roughness = base.roughness;
-      }
-      return;
-    }
-
-    // Keep transparent matte safety nets untouched while boosting glossy/metallic & bounce IBL
-    if (mat.transparent && base.roughness >= 0.85) {
-      mat.envMapIntensity = base.envMapIntensity;
-      if (typeof mat.roughness === 'number') mat.roughness = base.roughness;
-      return;
-    }
-
-    if (base.roughness <= 0.65) {
-      mat.envMapIntensity = Math.min(1.6, Number((base.envMapIntensity * 1.32).toFixed(4)));
-      if (typeof mat.roughness === 'number') {
-        mat.roughness = Math.max(0.08, Number((base.roughness * 0.90).toFixed(4)));
-      }
-    } else {
-      mat.envMapIntensity = Math.min(0.65, Number((base.envMapIntensity * 1.18).toFixed(4)));
-      if (typeof mat.roughness === 'number') {
-        mat.roughness = base.roughness;
-      }
-    }
+  private applyLightingCalibration(isLabFlat: boolean): void {
+    this.hemiLight.intensity = isLabFlat ? 0.36 : 0.24;
+    this.keyLight.intensity = isLabFlat ? 2.45 : 2.55;
+    this.rimLightA.intensity = isLabFlat ? 0.36 : 0.62;
+    this.rimLightB.intensity = isLabFlat ? 0.24 : 0.56;
+    for (const fixture of this.courtFixtures) fixture.intensity = isLabFlat ? 0 : 34;
   }
 
-  private applyLightingCalibration(isLabFlat: boolean, simRt: boolean): void {
-    if (simRt) {
-      this.hemiLight.color.setHex(0xd4e8ff);
-      this.hemiLight.groundColor.setHex(0x283548);
-      this.hemiLight.intensity = isLabFlat ? 0.44 : 0.34;
-      this.keyLight.intensity = isLabFlat ? 2.56 : 2.68;
-      this.rimLightA.intensity = isLabFlat ? 0.46 : 0.78;
-      this.rimLightB.intensity = isLabFlat ? 0.34 : 0.72;
-      const fixtureIntensity = isLabFlat ? 0 : 38;
-      for (const f of this.courtFixtures) f.intensity = fixtureIntensity;
-    } else {
-      this.hemiLight.color.setHex(0xc4dcff);
-      this.hemiLight.groundColor.setHex(0x161f2e);
-      this.hemiLight.intensity = isLabFlat ? 0.36 : 0.24;
-      this.keyLight.intensity = isLabFlat ? 2.45 : 2.55;
-      this.rimLightA.intensity = isLabFlat ? 0.36 : 0.62;
-      this.rimLightB.intensity = isLabFlat ? 0.24 : 0.56;
-      const fixtureIntensity = isLabFlat ? 0 : 34;
-      for (const f of this.courtFixtures) f.intensity = fixtureIntensity;
-    }
-  }
-
-  private applyShadowCalibration(simRt: boolean, preset: QualityPreset): void {
-    if (simRt) {
-      this.keyLight.shadow.bias = -0.00020;
-      this.keyLight.shadow.normalBias = 0.015;
-      this.keyLight.shadow.radius = 4.4;
-    } else if (preset === 'ultra') {
-      // Ultra 4096 shadow map (~0.75 cm/texel): tighter bias & penumbra for crisp grounded contact shadows
-      this.keyLight.shadow.bias = -0.00035;
-      this.keyLight.shadow.normalBias = 0.014;
-      this.keyLight.shadow.radius = 2.4;
-    } else {
-      this.keyLight.shadow.bias = -0.00035;
-      this.keyLight.shadow.normalBias = 0.022;
-      this.keyLight.shadow.radius = 3.2;
-    }
+  private applyShadowCalibration(preset: QualityPreset): void {
+    this.keyLight.shadow.normalBias = preset === 'ultra' ? 0.014 : 0.022;
+    this.keyLight.shadow.radius = preset === 'ultra' ? 2.4 : 3.2;
   }
 
   syncExplicitEnvMaps(): void {
@@ -554,7 +466,6 @@ export class ArenaEnvironmentAndLighting {
       bindMaterialEnvMap(m, env, this.isWebGpu);
     }
     for (const m of buckets.prop) {
-      this.applyPropRayTracingProfile(m, this.lastSimulatedRayTracing);
       bindMaterialEnvMap(m, env, this.isWebGpu);
     }
   }
@@ -563,7 +474,7 @@ export class ArenaEnvironmentAndLighting {
    * and must resize it in place during the preceding warm frame. */
   prepareShadowSize(quality: RenderQualityConfig, renderer: THREE.WebGLRenderer | null) {
     const shadow = this.keyLight.shadow;
-    const size = shadowMapSizeForPreset(quality.preset, quality.simulatedRayTracing);
+    const size = shadowMapSizeForPreset(quality.preset);
     if (size === shadow.mapSize.x) return;
     const resize = (value: number) => {
       shadow.mapSize.set(value, value);
@@ -601,11 +512,7 @@ export class ArenaEnvironmentAndLighting {
     arenaHalfD: number,
   ): void {
     const prevPlanar = this.lastPlanarReflections;
-    const prevSimRt = this.lastSimulatedRayTracing;
-    const simRt = Boolean(quality.simulatedRayTracing);
     this.lastPlanarReflections = quality.planarReflections;
-    this.lastSimulatedRayTracing = simRt;
-    this.lastIsLabFlat = isLabFlat;
 
     // Keep keyLight.castShadow = true constant; toggle shadows in 0 ms via shadow.intensity uniform
     this.keyLight.castShadow = true;
@@ -618,9 +525,9 @@ export class ArenaEnvironmentAndLighting {
     shadowWithIntensity.autoUpdate = quality.shadows;
     if (quality.shadows) shadowWithIntensity.needsUpdate = true;
 
-    this.applyShadowCalibration(simRt, quality.preset);
+    this.applyShadowCalibration(quality.preset);
 
-    const mapSize = shadowMapSizeForPreset(quality.preset, simRt);
+    const mapSize = shadowMapSizeForPreset(quality.preset);
     if (this.keyLight.shadow.mapSize.x !== mapSize) {
       this.keyLight.shadow.mapSize.set(mapSize, mapSize);
       // WebGLRenderer requires disposing & nulling shadow.map to resize it.
@@ -635,17 +542,14 @@ export class ArenaEnvironmentAndLighting {
       shadowWithIntensity.needsUpdate = true;
     }
     this.updateShadowFrustum(isLabFlat, arenaHalfW, arenaHalfD);
-    this.applyLightingCalibration(isLabFlat, simRt);
+    this.applyLightingCalibration(isLabFlat);
 
-    if ('environmentIntensity' in this.scene) {
-      (this.scene as THREE.Scene & { environmentIntensity: number }).environmentIntensity =
-        simRt ? SIMULATED_RT_SCENE_ENV_INTENSITY : DEFAULT_SCENE_ENV_INTENSITY;
-    }
+    this.scene.environmentIntensity = DEFAULT_SCENE_ENV_INTENSITY;
 
     const courtProfile = this.resolveCourtSurfaceProfile();
     const env = this.pmremRenderTarget?.texture ?? null;
     const buckets = this.getMaterialBuckets();
-    const reflectionModeChanged = prevPlanar !== quality.planarReflections || prevSimRt !== simRt;
+    const reflectionModeChanged = prevPlanar !== quality.planarReflections;
     for (const mat of buckets.court) {
       mat.envMapIntensity = courtProfile.envMapIntensity;
       mat.roughness = courtProfile.roughness;
@@ -655,9 +559,6 @@ export class ArenaEnvironmentAndLighting {
       }
     }
     for (const mat of buckets.prop) {
-      if (!('emissiveMap' in mat && (mat as THREE.MeshStandardMaterial).emissiveMap)) {
-        this.applyPropRayTracingProfile(mat, simRt);
-      }
       if (env) {
         bindMaterialEnvMap(mat, env, this.isWebGpu);
       }
@@ -665,10 +566,9 @@ export class ArenaEnvironmentAndLighting {
   }
 
   configureLightingMode(isLabFlat: boolean): void {
-    this.lastIsLabFlat = isLabFlat;
     this.scene.background = new THREE.Color(isLabFlat ? LAB_ZENITH_HEX : STUDIO_BG_HEX);
     this.scene.fog = isLabFlat ? new THREE.Fog(LAB_HORIZON_HEX, 36, 115) : null;
-    this.applyLightingCalibration(isLabFlat, this.lastSimulatedRayTracing);
+    this.applyLightingCalibration(isLabFlat);
   }
 
   updateShadowFrustum(
@@ -679,9 +579,8 @@ export class ArenaEnvironmentAndLighting {
     centerZ = 0,
   ): void {
     const cam = this.keyLight.shadow.camera;
-    const simRt = this.lastSimulatedRayTracing;
-    const padX = isLabFlat ? (simRt ? 13 : 16) : Math.max(6, arenaHalfW + (simRt ? 0.6 : 1.4));
-    const padZ = isLabFlat ? (simRt ? 13 : 16) : Math.max(6, arenaHalfD + (simRt ? 0.6 : 1.4));
+    const padX = isLabFlat ? 16 : Math.max(6, arenaHalfW + 1.4);
+    const padZ = isLabFlat ? 16 : Math.max(6, arenaHalfD + 1.4);
     cam.left = -padX;
     cam.right = padX;
     cam.top = padZ;

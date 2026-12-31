@@ -24,11 +24,7 @@ export type QualityPreset = 'low' | 'medium' | 'high' | 'ultra';
 
 export type CameraMode = 1 | 2 | 3 | 4 | 5; // 1=FPV, 2=TPV, 3=Broadcast, 4=TopDown, 5=FreeFly
 
-export type RobotPlateFinish = 'carbon' | 'matte' | 'green' | 'amber';
-
-export type RobotCncFinish = 'anodized' | 'raw';
-
-export type IspProfile = 'clean' | 'fpv-link' | 'hikvision-low-exp' | 'custom';
+export type IspProfile = 'clean' | 'fpv-link' | 'hikvision-low-exp';
 
 export interface GpuAdapterInfo {
   id: string;
@@ -79,21 +75,12 @@ export function exposureEvToMs(exposureEv: number): number {
   return Number(clampedMs.toFixed(2));
 }
 
-export interface RobotAppearanceConfig {
-  /** Optional procedural robot plate surface finish (defaults to carbon weave) */
-  plateFinish?: RobotPlateFinish;
-  /** Optional procedural robot CNC metal finish (defaults to dark anodized) */
-  cncFinish?: RobotCncFinish;
-}
-
 export interface RenderQualityConfig {
   preset: QualityPreset;
   renderScale: number; // 0.5 .. 1.5
   shadows: boolean;
   msaa: boolean;
   planarReflections: boolean;
-  /** Software simulated ray-tracing upgrade on Three.js (WebGPU & WebGL2): roughness-aware soft floor reflections, grazing Fresnel sheen, higher-res soft contact shadows & GI bounce */
-  simulatedRayTracing?: boolean;
   bloom: boolean;
   rayTracing: boolean; // Honored by native render / future wgpu hardware ray tracing
   maxFps: number; // 0 = uncapped
@@ -116,11 +103,11 @@ export interface RenderQualityConfig {
 
 export const DEFAULT_RENDER_QUALITY: RenderQualityConfig = {
   preset: 'high',
+  cameraFovDeg: 68,
   renderScale: 1.0,
   shadows: true,
   msaa: true,
   planarReflections: true,
-  simulatedRayTracing: false,
   bloom: true,
   rayTracing: false,
   maxFps: 60,
@@ -307,6 +294,8 @@ export interface RenderFrameState {
   arenaId: string;
   venueId: string;
   cameraMode: CameraMode;
+  /** Menu-only orbit, independent of the selected lens and live broadcast view. */
+  menuOrbit?: boolean;
   /** Robot used for camera mounts, including a spectator target. Grants no local control. */
   viewedRobotId?: number;
   mainCamera: RenderCameraPose;
@@ -376,7 +365,6 @@ export interface IRenderBackend {
   ensureRobotModel(profileId: string, onProgress?: RobotModelProgress): Promise<void>;
   /** Retire the previous package and its pending decode when a profile is replaced. */
   invalidateRobotModel?(profileId: string): void;
-  setRobotAppearance?(appearance: RobotAppearanceConfig): void;
   /** Prepare expensive targets offscreen. Commit with setQuality at the next draw. */
   prepareQuality?(quality: RenderQualityConfig, signal: AbortSignal): Promise<void>;
   setQuality(quality: RenderQualityConfig): void;

@@ -1,5 +1,5 @@
 #include "payload.hpp"
-#include "assets/robot_finish.hpp"
+#include "assets/robot_rubber.hpp"
 #include "assets/armor.hpp"
 #include "file_io.hpp"
 #include <array>
@@ -8,19 +8,6 @@
 #include <stdexcept>
 
 namespace {
-using render::rig::robotFinish;
-using render::rig::RobotFinish;
-static_assert(robotFinish("plate") == RobotFinish::Plate);
-static_assert(robotFinish("cnc") == RobotFinish::Cnc);
-static_assert(robotFinish("motor") == RobotFinish::FixedAnodized);
-static_assert(robotFinish("armor_body") == RobotFinish::FixedAnodized);
-static_assert(robotFinish("led_housing") == RobotFinish::FixedAnodized);
-static_assert(robotFinish("sensor_body") == RobotFinish::FixedAnodized);
-static_assert(robotFinish("armor_screen") == RobotFinish::None);
-static_assert(robotFinish("aux_led") == RobotFinish::None);
-static_assert(robotFinish("health_bar") == RobotFinish::None);
-static_assert(robotFinish("rubber") == RobotFinish::None);
-static_assert(robotFinish("friction_rubber") == RobotFinish::None);
 static_assert(render::rig::robotRubber("rubber") == &render::rig::tireRubber);
 static_assert(render::rig::robotRubber("friction_rubber") == &render::rig::frictionRubber);
 static_assert(render::rig::robotRubber("armor_screen") == nullptr);
@@ -136,8 +123,7 @@ int main(int argc, char **argv) try {
     render::json::Value cfg = Object{
         {"quality", Object{{"preset", "ultra"}, {"maxFps", 0}, {"rayTracing", true}, {"bloom", true},
                            {"msaa", true}, {"shadows", true}, {"planarReflections", true}}},
-        {"appearance", Object{{"plateFinish", "green"}, {"cncFinish", "raw"}}},
-        {"mainImaging", Object{{"ispProfile", "clean"}, {"device", 55}, {"plateMaterial", 3},
+        {"mainImaging", Object{{"ispProfile", "clean"}, {"device", 55},
                                {"targetFps", 30}, {"delayMs", 17}, {"gainDb", 12}}},
         {"aimbotImaging", Object{{"ispProfile", "hikvision-low-exp"}, {"exposureMs", .7}}},
         {"industrial", Object{{"enabled", true}, {"width", 1281}, {"height", 721}, {"targetFps", 100}}}
@@ -146,8 +132,8 @@ int main(int argc, char **argv) try {
     settings.apply(cfg, {true, true, false});
     check(main.targetFps == 0 && main.delayMs == 17 && main.quality.samples == 4, "Hosted pacing changed by GUI defaults");
     check(main.rt == 1 && main.requestedRt == 3 && main.planarReflections, "Missing simulated fallback or planar switch");
-    check(main.plateMaterial == 2 && main.cncMaterial == 1 && main.imaging.bloom && main.imaging.gainDb == 12,
-          "Appearance, optics and quality must be independent");
+    check(main.imaging.bloom && main.imaging.gainDb == 12, "Imaging settings must apply independently");
+    check(main.stadium && settings.sensor.stadium, "Both views should default to the studio");
     check(!settings.sensor.imaging.bloom && !settings.sensor.imaging.automatic && settings.sensor.exposureMs == .7f &&
           settings.sensor.imaging.gainDb == 0 && settings.sensorFps == 0, "Only USB acquisition may enable a sensor");
     check(settings.sensor.rt == main.rt && settings.sensor.quality.samples == main.quality.samples &&

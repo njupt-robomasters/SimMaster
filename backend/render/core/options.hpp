@@ -92,7 +92,6 @@ struct PanelState {
     int view = 1;
     int arena = 0;
     int venue = 0;
-    int plateMaterial = 0, cncMaterial = 0;
     int preset = 0;      // 0=broadcast, 1=fpv, 2=hikvision, 3=custom
     int device = 0;
     int targetFps = 60;

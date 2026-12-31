@@ -12,8 +12,7 @@ import type {
 import { resolveNativeLighting } from '@/contracts/RenderProtocol';
 import { retryWebGpu, webGpuRecoveryMessageKey } from '@/app/WebGpuRecovery';
 import { useI18n } from '@/i18n';
-import { GpuRestartNotice, NativeGpuControls, reportedGpuName, WebGpuControls } from './GraphicsGpuControls';
-import { simMasterRuntime } from '@/app/SimMasterRuntime';
+import { NativeGpuControls, WebGpuControls } from './GraphicsGpuControls';
 import { useAppStore } from '@/store';
 import { DesktopClientHoverTip } from '@/ui/common/DesktopClientHoverTip';
 import { TacticalNumberSlider } from '@/ui/common/TacticalNumberSlider';
@@ -23,7 +22,6 @@ import {
   applyManualExposure,
   applyQualityPreset,
   applyRayTracingMode,
-  DESKTOP_CLIENT_REQUIRED_TIP,
   FPS_LIMIT_OPTIONS,
   getRayTracingMode,
   getRayTracingOptions,
@@ -101,8 +99,6 @@ export interface QuickGraphicsPopoverProps {
   defaultQualityDetailsOpen?: boolean;
   /** Optional initial state for the collapsible imaging details drawer (used by tests/deep-links). */
   defaultImagingDetailsOpen?: boolean;
-  /** Optional initial state for the collapsible ray-tracing details drawer (used by tests/deep-links). */
-  defaultRtDetailsOpen?: boolean;
   /** Optional override for SSR tests where React `renderToStaticMarkup` reads Zustand's initial server snapshot. */
   renderQualityOverride?: RenderQualityConfig;
   /** Optional render stats override for deterministic SSR/unit tests. */
@@ -130,13 +126,11 @@ function CapabilitySegmentedBar<T extends string>({
   onChange: (next: T) => void;
   accentColor?: string;
   height?: number;
-  tipPlacement?: 'top' | 'bottom';
   onWakeup: () => void;
   onDownload: () => void;
 }) {
   const activeIdx = options.findIndex((o) => o.value === value && !o.disabled);
   const innerHeight = Math.max(20, height - 4);
-  const compactLabels = options.length >= 4;
   return (
     <div
       role="tablist"
@@ -160,9 +154,7 @@ function CapabilitySegmentedBar<T extends string>({
             onClick={() => {
               if (!opt.disabled) onChange(opt.value);
             }}
-            className={`relative w-full min-w-0 inline-flex items-center justify-center ${
-              compactLabels ? 'px-1.5 text-[11px]' : 'px-2 text-[11.5px]'
-            } rounded-[3px] border font-semibold transition-colors whitespace-nowrap ${
+            className={`relative w-full min-w-0 inline-flex items-center justify-center px-2 text-[11.5px] rounded-[3px] border font-semibold transition-colors whitespace-nowrap ${
               opt.disabled
                 ? 'border-transparent opacity-45 cursor-not-allowed text-[#5E738E]'
                 : active
@@ -206,7 +198,6 @@ function CapabilitySegmentedBar<T extends string>({
               <DesktopClientHoverTip
                 disabled
                 placement="left"
-                description={DESKTOP_CLIENT_REQUIRED_TIP}
                 onWakeup={onWakeup}
                 onDownload={onDownload}
                 className="w-full flex"
@@ -247,7 +238,6 @@ export const QuickGraphicsPopover = React.memo(function QuickGraphicsPopover({
   onClose,
   defaultQualityDetailsOpen = false,
   defaultImagingDetailsOpen = false,
-  defaultRtDetailsOpen = false,
   renderQualityOverride,
   renderStatsOverride,
   activeRenderBackendIdOverride,
@@ -256,7 +246,6 @@ export const QuickGraphicsPopover = React.memo(function QuickGraphicsPopover({
   className = '',
 }: QuickGraphicsPopoverProps) {
   const [qualityDetailsOpen, setQualityDetailsOpen] = useState(defaultQualityDetailsOpen);
-  const [rtDetailsOpen, setRtDetailsOpen] = useState(defaultRtDetailsOpen);
   const [imagingDetailsOpen, setImagingDetailsOpen] = useState(defaultImagingDetailsOpen);
 
   const storeRenderQuality = useAppStore((s) => s.renderQuality);
@@ -277,9 +266,6 @@ export const QuickGraphicsPopover = React.memo(function QuickGraphicsPopover({
   const loadLabel = renderStatsOverride
     ? (resolveGraphicsLoadTelemetry(renderStatsOverride)?.label ?? null)
     : storeLoadLabel;
-  const storeRenderGpuName = useAppStore((s) => s.renderStats.gpuName);
-  const renderGpuName = renderStatsOverride?.gpuName ?? storeRenderGpuName;
-  const rtDrawCalls = useAppStore((s) => (rtDetailsOpen ? s.renderStats.drawCalls : 0));
   const storeActiveRenderBackendId = useAppStore((s) => s.activeRenderBackendId);
   const activeRenderBackendId = activeRenderBackendIdOverride ?? storeActiveRenderBackendId;
   const renderStarting = useAppStore((s) => s.renderStarting);
@@ -300,18 +286,16 @@ export const QuickGraphicsPopover = React.memo(function QuickGraphicsPopover({
   const popFpsColor = hasLiveFps
     ? getFpsStatusColor(roundedFps, renderQuality.maxFps)
     : SM_THEME.gold;
-  const { t } = useI18n();
+  const { t, language } = useI18n();
   const recoveryKey = webGpuRecoveryMessageKey();
   const isNativeRenderActive = activeRenderBackendId === 'render-shm';
   const nativeLighting = isNativeRenderActive ? resolveNativeLighting(renderQuality, renderStatus) : null;
   const hasHardwareRt = capabilities.canUseNativeRender && nativeLighting?.hardware !== false;
-  const detectedGpuLabel = reportedGpuName(isNativeRenderActive ? renderStatus.activeGpu : renderGpuName);
   const pipeline = getRayTracingMode({
     ...renderQuality, ...(nativeLighting?.settings ?? { rayTracing: false }),
   });
   const rtOptions = getRayTracingOptions(hasHardwareRt, capabilities.isElectronShell || isNativeRenderActive)
-    .filter(({ value }) => (value !== 'planar' || nativeLighting?.planar !== false) &&
-      (value !== 'sim' || nativeLighting?.simulated !== false));
+    .filter(({ value }) => value !== 'planar' || nativeLighting?.planar !== false);
 
   const mainImaging = renderQuality.mainImaging;
   const isHikvision = mainImaging.ispProfile === 'hikvision-low-exp';
@@ -323,36 +307,16 @@ export const QuickGraphicsPopover = React.memo(function QuickGraphicsPopover({
       ? Math.min(MAX_CAMERA_FOV_DEG, Math.max(MIN_CAMERA_FOV_DEG, Math.round(renderQuality.cameraFovDeg)))
       : DEFAULT_CAMERA_FOV_DEG;
 
-
   const handleCameraFovChange = (nextFov: number) => {
     const clamped = Math.min(
       MAX_CAMERA_FOV_DEG,
       Math.max(MIN_CAMERA_FOV_DEG, Math.round(nextFov)),
     );
-    patchRenderQuality({ cameraFovDeg: clamped });
-    const cam = simMasterRuntime?.session?.getCameraStateMachine?.() as unknown as
-      | {
-          currentMode?: number;
-          setFovDeg?: (v: number) => void;
-          focusFreeCamera?: (
-            eye: { x: number; y: number; z: number },
-            target: { x: number; y: number; z: number },
-            fovDeg?: number,
-          ) => void;
-        }
-      | undefined;
-    if (cam?.setFovDeg) {
-      cam.setFovDeg(clamped);
-    } else if (cam && cam.currentMode === 5 && cam.focusFreeCamera) {
-      const pose = simMasterRuntime?.session?.getLatestRenderFrame?.()?.mainCamera;
-      if (pose) {
-        cam.focusFreeCamera(pose.position, pose.target, clamped);
-      }
-    }
+    patchRenderQuality({ cameraFovDeg: clamped, previewAimbotCamera: false });
   };
 
-  const handleWakeup = () => invokeLocalClientWakeup(commands, pushToast);
-  const handleDownload = () => notifyDesktopClientDownload(pushToast, false, commands);
+  const handleWakeup = () => invokeLocalClientWakeup(commands, pushToast, language === 'en-US');
+  const handleDownload = () => notifyDesktopClientDownload(pushToast, language === 'en-US', commands);
 
   return (
     <ArenaChamferFrame
@@ -394,8 +358,6 @@ export const QuickGraphicsPopover = React.memo(function QuickGraphicsPopover({
         </div>
       </div>
 
-      <GpuRestartNotice />
-
       {/* Scrollable Body */}
       <div className="mt-2 flex-1 overflow-y-auto sm-scroll pr-1 space-y-2 text-xs">
         {/* GROUP 1: Venue, Backend, GPU & FPS Limit */}
@@ -410,14 +372,14 @@ export const QuickGraphicsPopover = React.memo(function QuickGraphicsPopover({
               <span className="text-[11px] text-[#B4C6DA]">渲染后端</span>
               {capabilities.isElectronShell && !capabilities.localEngineConnected && (
                 <span className="text-[10px] text-[#7CE6FC]" data-electron-engine-connecting>
-                  桌面端引擎连接中…
+                  {t('mcu.Connect')}
                 </span>
               )}
             </div>
             <CapabilitySegmentedBar<RenderBackendId>
               height={25}
               value={activeRenderBackendId}
-              options={getRenderBackendOptions(capabilities, renderStarting)}
+              options={getRenderBackendOptions(capabilities, renderStarting, t('mcu.Connect'))}
               onChange={(id) => {
                 if (id === 'three-webgpu') {
                   if (!retryWebGpu()) {
@@ -428,7 +390,6 @@ export const QuickGraphicsPopover = React.memo(function QuickGraphicsPopover({
                 }
                 setActiveRenderBackendId(id);
               }}
-              tipPlacement="bottom"
               onWakeup={handleWakeup}
               onDownload={handleDownload}
             />
@@ -439,7 +400,7 @@ export const QuickGraphicsPopover = React.memo(function QuickGraphicsPopover({
               {t(recoveryKey)}
             </div>
           )}
-          {isNativeRenderActive && <NativeGpuControls />}
+          {isNativeRenderActive ? <NativeGpuControls /> : <WebGpuControls stats={renderStatsOverride} />}
 
           <div className="space-y-1">
             <div className="text-[11px] text-[#B4C6DA]">帧率上限</div>
@@ -491,47 +452,16 @@ export const QuickGraphicsPopover = React.memo(function QuickGraphicsPopover({
                     />
                   </div>
                 )}
-                <div className="grid grid-cols-2 gap-x-3">
-                  {nativeLighting?.pbr !== false && (
-                    <>
-                      <TacticalToggleSwitch title="实时阴影" compact checked={renderQuality.shadows} onChange={(shadows) => patchRenderQuality({ shadows })} />
-                      <TacticalToggleSwitch title="泛光 Bloom" compact checked={renderQuality.bloom} onChange={(bloom) => patchRenderQuality({ bloom })} />
-                    </>
-                  )}
-                  <TacticalToggleSwitch title="多重采样 MSAA" compact checked={renderQuality.msaa} onChange={(msaa) => patchRenderQuality({ msaa })} />
-                  {nativeLighting?.planar !== false && (
-                    <TacticalToggleSwitch
-                      title="平面反射"
-                      compact
-                      checked={nativeLighting?.settings.planarReflections ?? renderQuality.planarReflections}
-                      onChange={(planarReflections) =>
-                        patchRenderQuality(
-                          planarReflections
-                            ? { planarReflections: true }
-                            : { planarReflections: false, simulatedRayTracing: false }
-                        )
-                      }
-                    />
-                  )}
-                </div>
-                {!isNativeRenderActive && (
-                  <WebGpuControls desktop={!!capabilities.isElectronShell} stats={renderStatsOverride} />
+                {nativeLighting?.pbr !== false && (
+                  <TacticalToggleSwitch title="实时阴影" compact checked={renderQuality.shadows} onChange={(shadows) => patchRenderQuality({ shadows })} />
                 )}
+                <TacticalToggleSwitch title="多重采样 MSAA" compact checked={renderQuality.msaa} onChange={(msaa) => patchRenderQuality({ msaa })} />
               </div>
             )}
           </div>
 
           <div className="space-y-1">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-semibold text-[#EEF4FC]">光线追踪</span>
-              <button
-                type="button"
-                onClick={() => setRtDetailsOpen((v) => !v)}
-                className="px-2 py-0.5 rounded-[3px] bg-[#172436] border border-[#2F4766] text-[10px] text-[#9EC4E6] hover:text-white cursor-pointer"
-              >
-                {rtDetailsOpen ? '▾ 光追细节' : '▸ 光追细节'}
-              </button>
-            </div>
+            <div className="text-[11px] font-semibold text-[#EEF4FC]">光线追踪</div>
             <CapabilitySegmentedBar<RayTracingMode>
               height={25}
               accentColor={SM_THEME.amber}
@@ -543,33 +473,9 @@ export const QuickGraphicsPopover = React.memo(function QuickGraphicsPopover({
                   setActiveRenderBackendId('render-shm');
                 }
               }}
-              tipPlacement="top"
               onWakeup={handleWakeup}
               onDownload={handleDownload}
             />
-            {rtDetailsOpen && (
-              <div
-                className="p-2 rounded-[4px] bg-[#070C15]/85 border border-[#283C54] text-[10.5px] text-[#8DA5BF] space-y-1"
-                data-rt-details-panel
-              >
-                <div>
-                  当前管线：
-                  <span className="text-[#DCE8F5]">
-                    {pipeline === 'hw'
-                      ? '硬件光追（光追渲染器）'
-                      : pipeline === 'sim'
-                        ? '模拟光追（柔化平面反射 + 菲涅尔高光 + 软阴影 GI）'
-                        : pipeline === 'planar'
-                          ? '平面反射 + PBR'
-                          : '标准光栅化'}
-                  </span>
-                </div>
-                <div>
-                  {detectedGpuLabel && <>{t('gpu.actual')} {detectedGpuLabel}</>}
-                  {!isNativeRenderActive && <>{detectedGpuLabel && ' · '}绘制调用 {rtDrawCalls}</>}
-                </div>
-              </div>
-            )}
           </div>
         </section>
 
@@ -752,6 +658,12 @@ export const QuickGraphicsPopover = React.memo(function QuickGraphicsPopover({
                   <span className="text-[10.5px] font-bold text-[#EEF4FC] whitespace-nowrap">— 灯条辉光</span>
                   <div className="flex-1 h-px bg-[#24374F]" />
                 </div>
+                <TacticalToggleSwitch
+                  title="灯条泛光"
+                  compact
+                  checked={renderQuality.bloom}
+                  onChange={(bloom) => patchRenderQuality({ bloom })}
+                />
                 <TacticalNumberSlider
                   label="泛光强度"
                   labelClassName="w-[76px]"

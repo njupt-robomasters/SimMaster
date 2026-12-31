@@ -3,17 +3,6 @@
 #include <string_view>
 
 namespace render::rig {
-// Rubber (4) and field walls (5) have separate shaders. Only plate and CNC respond to settings.
-enum class RobotFinish { None = 0, Plate = 1, Cnc = 2, FixedAnodized = 6 };
-
-constexpr RobotFinish robotFinish(std::string_view group) {
-    if (group == "plate") return RobotFinish::Plate;
-    if (group == "cnc") return RobotFinish::Cnc;
-    if (group == "motor" || group == "armor_body" || group == "led_housing" || group == "sensor_body")
-        return RobotFinish::FixedAnodized;
-    return RobotFinish::None;
-}
-
 // The wheel tread and the launcher's friction rollers share a matte response.
 using RubberColor = std::array<float, 4>;
 inline constexpr RubberColor tireRubber{.015f, .017f, .021f, 1.f};

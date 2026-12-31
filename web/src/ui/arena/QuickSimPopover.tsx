@@ -1,4 +1,3 @@
-import { RobotAppearanceControls } from './RobotAppearanceControls';
 import React, { useEffect, useRef, useState } from 'react';
 import { Activity, AlertTriangle, Crosshair, Sliders, X } from 'lucide-react';
 import {
@@ -580,7 +579,6 @@ export const QuickSimPopover = React.memo(function QuickSimPopover({
 
         <div className="h-px bg-[#253852]/80" />
 
-        <RobotAppearanceControls />
         <div className="h-px bg-[#253852]/80" />
 
         {/* SECTION 2: Control Mode & Keybinds / Boards */}

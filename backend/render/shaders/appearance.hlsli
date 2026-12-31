@@ -36,23 +36,6 @@ float3 coreLights(uint stage, uint role, uint slot, uint target, uint current, f
     return cycle - floor(cycle) < .5f ? color : float3(0.f,0.f,0.f);
 }
 
-float4 finishParameters(uint group, uint panel, bool raw,
-#ifdef __METAL_VERSION__
-                        thread float &roughness
-#else
-                        out float roughness
-#endif
-) {
-    if (group == 1u) {
-        if (panel == 1u) { roughness = .72; return float4(.024, .029, .035, .04); }
-        if (panel == 2u) { roughness = .48; return float4(.088, .349, .194, .03); }
-        if (panel == 3u) { roughness = .41; return float4(.741, .394, .064, .03); }
-        roughness = .37; return float4(.037, .041, .049, .16);
-    }
-    if (raw) { roughness = .29; return float4(.72, .75, .78, .91); }
-    roughness = .49; return float4(.059, .068, .080, .77);
-}
-
 float3 safeUnit(float3 v,float3 fallback) {
     float l=dot(v,v);
     return l>1e-14 ? v*rsqrt(max(l,1e-14)) : fallback;

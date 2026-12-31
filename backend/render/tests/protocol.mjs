@@ -117,7 +117,6 @@ try {
   const settings = {
     venueId: view ? 'none' : 'default_studio',
     quality: { preset: 'high', maxFps: 60, msaa: true, shadows: true, rayTracing: true, bloom: true },
-    appearance: { plateFinish: 'matte', cncFinish: 'raw' },
     mainImaging: { ispProfile: 'clean' }, aimbotImaging: { ispProfile: 'hikvision-low-exp' },
   };
   const origin = arenaId === 'rmuc2027_7v7' ? -7 : 0;
@@ -229,16 +228,14 @@ try {
     console.log(report);
   } else if (!view) {
     delete frame.industrialCamera;
-    settings.appearance = { plateFinish: 'amber', cncFinish: 'anodized' };
     call('settings.apply', settings);
     send(encoder.encode(frame, epoch, 2), true);
     const second = await receive(smfb);
     assert.equal(second.readBigUInt64LE(16), stamp(2));
-    assert.ok(!first.subarray(32).equals(second.subarray(32)), 'Robot appearance was not updated');
-    png('appearance', second.subarray(32), width, height);
+    png('robot-default', second.subarray(32), width, height);
     if (session.backend === 'Metal') {
-      // Same pose and optics. Measure patches rather than single texels:
-      // a frame can change with no actual finish change (e.g. temporal noise).
+      // Reapplying the three settings sections must preserve the package materials.
+      // Average small patches to tolerate subpixel noise.
       const patch = (bgra, x0, y0, w, h) => {
         const sum = [0, 0, 0];
         for (let y = y0; y < y0 + h; y++) {
@@ -249,25 +246,16 @@ try {
         }
         return sum.map(v => Math.round(v / (w * h)));
       };
-      const amber = second.subarray(32);
-      const mattePlate = patch(image, 463, 184, 34, 36);
-      const amberPlate = patch(amber, 463, 184, 34, 36);
-      // The gimbal cover is sheet stock. Sample the milled thigh linkage.
-      const anodized = patch(amber, 382, 329, 8, 10);
-      const raw = patch(image, 382, 329, 8, 10);
-      console.log({ mattePlate, amberPlate, raw, anodized });
-      assert.ok(Math.max(...mattePlate) < 46, 'Matte plate washed out');
-      const [r, g, b] = amberPlate;
-      assert.ok(r > 140 && r > g + 15 && g > b + 45, 'Amber plate too dark or desaturated');
-      assert.ok(raw[1] > anodized[1] + 20 && anodized[1] < 37, 'CNC finish response');
-
       const fixedPatch = (label, x, y, w, h) => {
         const before = patch(image, x, y, w, h);
-        const after = patch(amber, x, y, w, h);
+        const after = patch(second.subarray(32), x, y, w, h);
         assert.ok(before.every((v, i) => Math.abs(v - after[i]) <= 4),
-          `${label} followed the finish settings (${before} -> ${after})`);
+          `${label} changed on settings.apply (${before} -> ${after})`);
         return before;
       };
+      const cover = fixedPatch('Gimbal cover', 463, 184, 34, 36);
+      const linkage = fixedPatch('Thigh linkage', 382, 329, 8, 10);
+      assert.ok(Math.max(...cover, ...linkage) < 80, 'Robot body lost its dark PBR materials');
       const motor = fixedPatch('Drive motor', 416, 352, 15, 28);
       const uwb = fixedPatch('UWB module', 509, 166, 10, 6);
       const housing = fixedPatch('Armor housing', 446, 385, 3, 35);
@@ -367,7 +355,9 @@ try {
     png('industrial', data, width, height);
 
     // The mounted camera follows a spectated robot independently of local input.
-    // Keep the same lens, pose and draw list, changing only the mount ID.
+    // Frame the gimbal above the chassis. Keep both shots identical except for the mount ID.
+    camera.position = v(origin - .80, 0, .949);
+    camera.target = v(origin, 0, .62);
     frame.robots = robots;
     frame.projectiles = [];
     const preview = async (seq, viewedRobotId) => {
@@ -380,7 +370,7 @@ try {
     const mounted = await preview(10, frame.robots[0].robotId);
     const other = await preview(11, 107);
     let changed = 0;
-    for (let y = 220; y < 430; y++) for (let x = 405; x < 555; x++) {
+    for (let y = 140; y < 360; y++) for (let x = 405; x < 555; x++) {
       const i = (y * width + x) * 4;
       if (Math.abs(mounted[i + 1] - other[i + 1]) > 8) ++changed;
     }
