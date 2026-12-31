@@ -3,9 +3,40 @@ import type {
   RenderFrameState, SimPerformanceStats, Vec3Tuple,
 } from '@/contracts';
 import { yawFromQuat as yawFromQuatZUp, type RobotManifestRegistry } from '@/sim';
+import { hasHeavyLauncher } from '@/sim/launcherSettings';
 import type { SimMasterRuntime } from '../SimMasterRuntime';
 
 type Tick = McuScopeSample & Pick<McuHilPosePayload, 'boards' | 'cpuLoadPct'> & { shotDelta: number };
+const LEFT = /(?:^|_)(?:left|l|fl|rl)(?:_|$)/i;
+const RIGHT = /(?:^|_)(?:right|r|fr|rr)(?:_|$)/i;
+
+// The direct worker publishes unwrapped joint angles, including each omni wheel's sign.
+// Keep the previous observation outside the signal map so it never becomes a channel.
+interface ScopeSample extends OscilloscopeSample {
+  wheels?: { source: string; timeS: number; left?: number; right?: number };
+}
+
+function angularSpeed(
+  previous: ScopeSample['wheels'], current: ScopeSample['wheels'], side: 'left' | 'right', estimate: number,
+) {
+  if (!current || !previous || previous.source !== current.source || current.timeS <= previous.timeS) return estimate;
+  const before = previous[side];
+  const after = current[side];
+  if (before === undefined || after === undefined) return estimate;
+  return (after - before) / (current.timeS - previous.timeS);
+}
+
+/** The two side channels follow wheelJoints order, independent of the CAN packet order. */
+function wheelMotor(motors: Tick['motors'], joints: readonly string[], side: RegExp) {
+  for (const joint of joints) {
+    if (!side.test(joint)) continue;
+    const name = joint.replace(/_joint$/i, '');
+    const motor = motors.find(m => m.name === name || m.name === joint);
+    if (motor) return motor;
+  }
+  // Custom packs can use actuator names different from their joint names.
+  return motors.find(m => /(?:^|_)wheel(?:_|$)/i.test(m.name) && side.test(m.name));
+}
 
 /** Keep the worker's time grid when several WS batches arrive in one paint. */
 export class McuScopeBuffer {
@@ -52,12 +83,18 @@ interface ScopeSources {
   snap: ReturnType<SimMasterRuntime['session']['getLatestMatchSnapshot']>;
   effectivePerf: SimPerformanceStats;
   nowMs: number;
-  previous?: OscilloscopeSample;
+  previous?: ScopeSample;
 }
 
 export function collectScopeSamples(sources: ScopeSources): OscilloscopeSample[] {
   const { pending, session, manifestRegistry, selfMatch, selfYawRad, frame, snap, effectivePerf, nowMs, previous } = sources;
-  const samples: OscilloscopeSample[] = [];
+  const samples: ScopeSample[] = [];
+  const manifest = session.getRobotManifest?.(selfMatch.profileId) ?? manifestRegistry.getSync(selfMatch.profileId);
+  const { launcher } = manifest as typeof manifest & {
+    launcher?: { left: string; right: string; feeder: string; shotsPerRev: number; wheelRadiusM: number };
+  };
+  const wheelJoints = manifest.kinematics.wheelJoints;
+  const wheelRadiusM = Math.max(0.03, manifest.standingPose.wheelRadiusM);
   for (const activeHilPose of pending) {
     const sampleT = activeHilPose ? activeHilPose.mcuTimeUs / 1e6 : snap.elapsedSeconds || nowMs / 1000;
     const last = samples.at(-1) ?? previous;
@@ -124,31 +161,32 @@ export function collectScopeSamples(sources: ScopeSources): OscilloscopeSample[]
     const capRatio = capCapacityJ > 0 ? Math.max(0, Math.min(1, capEnergyJ / capCapacityJ)) : 0;
     const bufferEnergyJ = hilEnergy?.bufferJ ?? localEnergy?.bufferJ ?? capRatio * 60;
     const capTerminalV = hilCap?.terminalV ?? 23.85 * Math.sqrt(capRatio);
-    const capVirtualBufferJ = hilCap?.virtualBufferJ ?? bufferEnergyJ;
     const capTargetPowerW = hilCap?.targetPowerW ?? hilEnergy?.limitW ?? localEnergy?.limitW ?? selfMatch.chassisPowerLimitWatts;
     const busVoltageV = hilBattery?.voltageV ?? 24.0 - Math.min(2.4, chassisPowerW * 0.0085);
     const busCurrentA = hilBattery?.currentA ?? (busVoltageV > 0.1 ? chassisPowerW / busVoltageV : 0);
     const busPowerW = hilBattery?.powerW ?? chassisPowerW;
     const busDropV = hilBattery?.dropV ?? Math.max(0, 24.0 - busVoltageV);
 
-    const radSToRpm = 60 / (Math.PI * 2);
-    const hilMotors = activeHilPose?.motors ?? null;
-    const findHilMotor = (re: RegExp) => hilMotors?.find((m) => re.test(m.name));
-    const mLeft = findHilMotor(/left.*wheel|wheel.*left|wheel_l|fl_wheel|m3508_1/i);
-    const mRight = findHilMotor(/right.*wheel|wheel.*right|wheel_r|fr_wheel|m3508_2/i);
-    const mFeeder = findHilMotor(/feed|loader|dial|trigger|m2006/i);
-    const mFriction = findHilMotor(/fric|flywheel|shoot/i);
+    const motors = activeHilPose?.motors;
+    const mLeft = motors && wheelMotor(motors, wheelJoints, LEFT);
+    const mRight = motors && wheelMotor(motors, wheelJoints, RIGHT);
+    const mFeeder = motors?.find(m => launcher ? m.name === launcher.feeder : /feed|loader|dial|trigger/i.test(m.name));
+    const mFriction = launcher
+      ? motors?.find(m => m.name === launcher.left) ?? motors?.find(m => m.name === launcher.right)
+      : motors?.find(m => /fric|flywheel|shoot/i.test(m.name));
 
     const forwardMps = linVel ? linVel.x * Math.cos(baseYawRad) + linVel.y * Math.sin(baseYawRad) : 0;
     const yawRateRadS = angVel?.z ?? 0;
-    const wheelRadiusM = Math.max(
-      0.03,
-      manifestRegistry.getSync(selfMatch.profileId)?.standingPose.wheelRadiusM ?? 0.08,
-    );
-    const wLeftRadS = (forwardMps - yawRateRadS * 0.22) / wheelRadiusM;
-    const wRightRadS = (forwardMps + yawRateRadS * 0.22) / wheelRadiusM;
-    const wheelLeftRpm = mLeft ? mLeft.speedRadS * radSToRpm : wLeftRadS * radSToRpm;
-    const wheelRightRpm = mRight ? mRight.speedRadS * radSToRpm : wRightRadS * radSToRpm;
+    const wheels = !activeHilPose && selfPhys && physics?.isWasmReady?.() ? {
+      source: [snap.arenaId, snap.resetSequence, selfMatch.robotId, selfMatch.profileId].join('|'),
+      timeS: session.getClockIsolator().localRobotClockSec,
+      left: selfPhys.joints[wheelJoints.find(j => LEFT.test(j)) ?? ''],
+      right: selfPhys.joints[wheelJoints.find(j => RIGHT.test(j)) ?? ''],
+    } : undefined;
+    const wLeftRadS = mLeft?.speedRadS ??
+      angularSpeed(prevSample?.wheels, wheels, 'left', (forwardMps - yawRateRadS * 0.22) / wheelRadiusM);
+    const wRightRadS = mRight?.speedRadS ??
+      angularSpeed(prevSample?.wheels, wheels, 'right', (forwardMps + yawRateRadS * 0.22) / wheelRadiusM);
     const wheelLeftTorqueNm = mLeft
       ? mLeft.torqueNm
       : Math.abs(wLeftRadS) > 0.25
@@ -160,7 +198,7 @@ export function collectScopeSamples(sources: ScopeSources): OscilloscopeSample[]
         ? Math.max(-12, Math.min(12, (chassisPowerW * 0.5) / wRightRadS))
         : 0;
 
-    const isHeavy = selfMatch.robotId % 100 === 1;
+    const isHeavy = hasHeavyLauncher(selfMatch);
     const prevAmmo = isHeavy
       ? prevVals?.projectile_allowance_42mm
       : prevVals?.projectile_allowance_17mm;
@@ -171,19 +209,18 @@ export function collectScopeSamples(sources: ScopeSources): OscilloscopeSample[]
         : prevAmmo !== undefined && selfMatch.ammoRemaining < prevAmmo
           ? prevAmmo - selfMatch.ammoRemaining
           : 0;
-    const launchingFreqHz =
+    const shotRateHz =
       typeof activeHilPose?.launcherRateHz === 'number' && Number.isFinite(activeHilPose.launcherRateHz) && activeHilPose.launcherRateHz > 0
-        ? Math.round(activeHilPose.launcherRateHz)
-        : shotsInStep > 0
-          ? Math.min(30, Math.round(shotsInStep / dtSec))
-          : 0;
+        ? activeHilPose.launcherRateHz
+        : Math.min(30, shotsInStep / dtSec);
     const resolvedInitialSpeed =
       typeof activeHilPose?.lastShotSpeedMps === 'number' && Number.isFinite(activeHilPose.lastShotSpeedMps) && activeHilPose.lastShotSpeedMps > 0
         ? activeHilPose.lastShotSpeedMps
         : typeof selfMatch.lastShotSpeedMps === 'number' && Number.isFinite(selfMatch.lastShotSpeedMps)
           ? selfMatch.lastShotSpeedMps
           : snap.muzzleSpeedMps;
-    const feederRpm = mFeeder ? mFeeder.speedRadS * radSToRpm : launchingFreqHz * 7.5;
+    // Direct control uses a kinematic equivalent (8 pockets and 30 mm rollers without an ECU).
+    const feederRadS = mFeeder?.speedRadS ?? (shotRateHz * 2 * Math.PI) / (launcher?.shotsPerRev ?? 8);
     const shooterRailOn =
       selfMatch.shooterPowerOn ??
       (snap.stage !== 5 &&
@@ -193,11 +230,8 @@ export function collectScopeSamples(sources: ScopeSources): OscilloscopeSample[]
         !selfMatch.isHeatLocked &&
         selfMatch.fireLockRemainingSeconds <= 0 &&
         selfMatch.weaknessRemainingSeconds <= 0);
-    const frictionWheelRpm = mFriction
-      ? mFriction.speedRadS * radSToRpm
-      : shooterRailOn
-        ? Math.round((snap.muzzleSpeedMps / (Math.PI * 2 * 0.03)) * 60)
-        : 0;
+    const frictionWheelRadS = mFriction?.speedRadS ??
+      (shooterRailOn ? snap.muzzleSpeedMps / (launcher?.wheelRadiusM ?? 0.03) : 0);
 
     const armorHits = activeHilPose === pending.at(-1) ? session.getLastArmorHits?.() ?? [] : [];
     let latestSelfHit = undefined;
@@ -248,6 +282,7 @@ export function collectScopeSamples(sources: ScopeSources): OscilloscopeSample[]
 
     samples.push({
       timestampS: sampleT,
+      wheels,
       values: {
         'power.chassis_w': chassisPowerW,
         'power.supercap_pct': capRatio * 100,
@@ -278,7 +313,7 @@ export function collectScopeSamples(sources: ScopeSources): OscilloscopeSample[]
         hit_position_y: hitPosY,
         dart_remaining_time: dartRemainingTime,
         dart_info: dartInfoBits,
-        launching_frequency: launchingFreqHz,
+        launching_frequency: Math.round(shotRateHz),
         initial_speed: resolvedInitialSpeed,
         heavyengineer_x: ally1Ref.x,
         heavyengineer_y: ally1Ref.y,
@@ -287,14 +322,14 @@ export function collectScopeSamples(sources: ScopeSources): OscilloscopeSample[]
         standard_4_x: ally4Ref.x,
         standard_4_y: ally4Ref.y,
         chassis_speed_mps: chassisSpeedMps,
-        wheel_left_rpm: wheelLeftRpm,
-        wheel_right_rpm: wheelRightRpm,
+        wheel_left_rad_s: wLeftRadS,
+        wheel_right_rad_s: wRightRadS,
         wheel_left_torque_nm: wheelLeftTorqueNm,
         wheel_right_torque_nm: wheelRightTorqueNm,
         gimbal_yaw_rad: gimbalYawRad,
         gimbal_pitch_rad: gimbalPitchRad,
-        feeder_rpm: feederRpm,
-        friction_wheel_rpm: frictionWheelRpm,
+        feeder_rad_s: feederRadS,
+        friction_wheel_rad_s: frictionWheelRadS,
         battery_bus_voltage_v: busVoltageV,
         battery_bus_current_a: busCurrentA,
         battery_bus_power_w: busPowerW,
@@ -302,7 +337,6 @@ export function collectScopeSamples(sources: ScopeSources): OscilloscopeSample[]
         cap_energy_pct: capRatio * 100,
         cap_energy_j: capEnergyJ,
         cap_terminal_v: capTerminalV,
-        cap_virtual_buffer_j: capVirtualBufferJ,
         cap_target_power_w: capTargetPowerW,
         ...(activeHilPose
           ? {

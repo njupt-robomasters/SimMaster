@@ -54,8 +54,8 @@ export function nextPaletteColor(currentColor: string): string {
 /** Level-1 Selector categories (`裁判系统` first & default). */
 export const SCOPE_CATEGORIES: readonly ScopeCategoryDef[] = [
   { id: 'referee', label: '裁判系统' },
-  { id: 'motor', label: '电机与执行器' },
-  { id: 'battery', label: '电池供电' },
+  { id: 'motor', label: '电机' },
+  { id: 'battery', label: '电池母线' },
   { id: 'capacitor', label: '超级电容' },
 ];
 
@@ -84,16 +84,15 @@ function groupPacket(
   id: string,
   categoryId: Exclude<ScopeCategoryId, 'referee'>,
   zhName: string,
-  englishName: string,
-  cadenceLabel: string,
+  englishName?: string,
 ): ScopePacketDef {
   return {
     id,
     categoryId,
     zhName,
     englishName,
-    displayLabel: `${zhName} (${englishName})`,
-    cadenceLabel,
+    displayLabel: englishName ? `${zhName} (${englishName})` : zhName,
+    cadenceLabel: '实时遥测',
   };
 }
 
@@ -122,16 +121,11 @@ export const SCOPE_PACKETS: readonly ScopePacketDef[] = [
   refPacket('0x020D', '哨兵自主决策信息', 'sentry_info', 1, '周期 · 1 Hz'),
   refPacket('0x0301', '机器人交互数据', 'robot_interaction_data', 0, '触发报文', true),
 
-  // Motors & Actuators (real-time continuous)
-  groupPacket('chassis_wheels', 'motor', '底盘轮毂电机', 'chassis_wheels', '实时遥测'),
-  groupPacket('gimbal_motors', 'motor', '云台电机', 'gimbal_motors', '实时遥测'),
-  groupPacket('launcher_motors', 'motor', '拨弹与摩擦轮', 'launcher_motors', '实时遥测'),
-
-  // Battery (real-time continuous)
-  groupPacket('battery_bus', 'battery', '动力电池总线', 'battery_bus', '实时遥测'),
-
-  // Supercapacitor (real-time continuous)
-  groupPacket('supercap_module', 'capacitor', '双向 DC/DC 与电容模组', 'supercap_module', '实时遥测'),
+  groupPacket('chassis_wheels', 'motor', '底盘', 'chassis'),
+  groupPacket('gimbal_motors', 'motor', '云台', 'gimbal'),
+  groupPacket('launcher_motors', 'motor', '发射机构', 'ammo-booster'),
+  groupPacket('battery_bus', 'battery', '电池母线'),
+  groupPacket('supercap_module', 'capacitor', '超级电容'),
 ];
 
 interface SignalExtraOptions {
@@ -144,7 +138,7 @@ interface SignalExtraOptions {
 
 function sig(
   id: string,
-  categoryId: ScopeCategoryId,
+  categoryId: 'referee',
   packetId: string,
   fieldName: string,
   zhLabel: string,
@@ -170,6 +164,20 @@ function sig(
     legacySampleKeys: extra?.legacySampleKeys,
     legacyScale: extra?.legacyScale,
   };
+}
+
+/** Local sample keys identify plot data, not protocol fields. */
+function telemetry(
+  id: string,
+  categoryId: Exclude<ScopeCategoryId, 'referee'>,
+  packetId: string,
+  fieldName: string,
+  zhLabel: string,
+  unit: string,
+  precision: number,
+  extra?: Pick<SignalExtraOptions, 'legacySampleKeys' | 'legacyScale'>,
+): RefereeSignalDef {
+  return { id, categoryId, packetId, fieldName, zhLabel, unit, precision, ...extra };
 }
 
 export const REFEREE_SIGNAL_CATALOG: readonly RefereeSignalDef[] = [
@@ -298,29 +306,28 @@ export const REFEREE_SIGNAL_CATALOG: readonly RefereeSignalDef[] = [
   sig('ref.0x0301.receiver_id', 'referee', '0x0301', 'receiver_id', '接收者 ID', '0x0301', 'uint16', '', 0),
   sig('ref.0x0301.user_data_length', 'referee', '0x0301', 'user_data_length', '自定义数据长度', '0x0301', 'uint16', 'B', 0),
 
-  // Motors & Actuators (real-time continuous float64)
-  sig('motor.chassis_speed_mps', 'motor', 'chassis_wheels', 'chassis_speed_mps', '底盘线速度', 'MOTOR', 'float64', 'm/s', 2, { legacySampleKeys: ['chassis.speed_mps'] }),
-  sig('motor.wheel_left_rpm', 'motor', 'chassis_wheels', 'wheel_left_rpm', '左轮转速', 'MOTOR', 'float64', 'rpm', 1, { legacySampleKeys: ['motor.wheel_l_rpm'] }),
-  sig('motor.wheel_right_rpm', 'motor', 'chassis_wheels', 'wheel_right_rpm', '右轮转速', 'MOTOR', 'float64', 'rpm', 1, { legacySampleKeys: ['motor.wheel_r_rpm'] }),
-  sig('motor.wheel_left_torque_nm', 'motor', 'chassis_wheels', 'wheel_left_torque_nm', '左轮输出扭矩', 'MOTOR', 'float64', 'N·m', 2),
-  sig('motor.wheel_right_torque_nm', 'motor', 'chassis_wheels', 'wheel_right_torque_nm', '右轮输出扭矩', 'MOTOR', 'float64', 'N·m', 2),
-  sig('motor.gimbal_yaw_rad', 'motor', 'gimbal_motors', 'gimbal_yaw_rad', '云台偏航角', 'MOTOR', 'float64', 'rad', 3, { legacySampleKeys: ['motor.gimbal_yaw'], legacyScale: Math.PI / 180 }),
-  sig('motor.gimbal_pitch_rad', 'motor', 'gimbal_motors', 'gimbal_pitch_rad', '云台俯仰角', 'MOTOR', 'float64', 'rad', 3),
-  sig('motor.feeder_rpm', 'motor', 'launcher_motors', 'feeder_rpm', '拨弹电机转速', 'MOTOR', 'float64', 'rpm', 1),
-  sig('motor.friction_wheel_rpm', 'motor', 'launcher_motors', 'friction_wheel_rpm', '摩擦轮转速', 'MOTOR', 'float64', 'rpm', 0),
+  // Motors
+  telemetry('motor.chassis_speed_mps', 'motor', 'chassis_wheels', 'chassis_speed_mps', '底盘线速度', 'm/s', 2, { legacySampleKeys: ['chassis.speed_mps'] }),
+  telemetry('motor.wheel_left_rad_s', 'motor', 'chassis_wheels', 'wheel_left_rad_s', '左轮转速', 'rad/s', 1),
+  telemetry('motor.wheel_right_rad_s', 'motor', 'chassis_wheels', 'wheel_right_rad_s', '右轮转速', 'rad/s', 1),
+  telemetry('motor.wheel_left_torque_nm', 'motor', 'chassis_wheels', 'wheel_left_torque_nm', '左轮输出扭矩', 'N·m', 2),
+  telemetry('motor.wheel_right_torque_nm', 'motor', 'chassis_wheels', 'wheel_right_torque_nm', '右轮输出扭矩', 'N·m', 2),
+  telemetry('motor.gimbal_yaw_rad', 'motor', 'gimbal_motors', 'gimbal_yaw_rad', '云台偏航角', 'rad', 3, { legacySampleKeys: ['motor.gimbal_yaw'], legacyScale: Math.PI / 180 }),
+  telemetry('motor.gimbal_pitch_rad', 'motor', 'gimbal_motors', 'gimbal_pitch_rad', '云台俯仰角', 'rad', 3),
+  telemetry('motor.feeder_rad_s', 'motor', 'launcher_motors', 'feeder_rad_s', '拨弹电机转速', 'rad/s', 1),
+  telemetry('motor.friction_wheel_rad_s', 'motor', 'launcher_motors', 'friction_wheel_rad_s', '摩擦轮转速', 'rad/s', 1),
 
-  // Battery (real-time continuous float64)
-  sig('battery.bus_voltage_v', 'battery', 'battery_bus', 'battery_bus_voltage_v', '母线电压', 'BAT', 'float64', 'V', 2),
-  sig('battery.bus_current_a', 'battery', 'battery_bus', 'battery_bus_current_a', '总电流', 'BAT', 'float64', 'A', 2),
-  sig('battery.bus_power_w', 'battery', 'battery_bus', 'battery_bus_power_w', '输出总功率', 'BAT', 'float64', 'W', 1, { legacySampleKeys: ['power.chassis_w'] }),
-  sig('battery.voltage_drop_v', 'battery', 'battery_bus', 'battery_voltage_drop_v', '内阻压降', 'BAT', 'float64', 'V', 2),
+  // Battery
+  telemetry('battery.bus_voltage_v', 'battery', 'battery_bus', 'battery_bus_voltage_v', '母线电压', 'V', 2),
+  telemetry('battery.bus_current_a', 'battery', 'battery_bus', 'battery_bus_current_a', '母线电流', 'A', 2),
+  telemetry('battery.bus_power_w', 'battery', 'battery_bus', 'battery_bus_power_w', '母线功率', 'W', 1, { legacySampleKeys: ['power.chassis_w'] }),
+  telemetry('battery.voltage_drop_v', 'battery', 'battery_bus', 'battery_voltage_drop_v', '内阻压降', 'V', 2),
 
-  // Supercapacitor (real-time continuous float64)
-  sig('cap.energy_pct', 'capacitor', 'supercap_module', 'cap_energy_pct', '剩余电量比例', 'CAP', 'float64', '%', 1, { legacySampleKeys: ['power.supercap_pct'] }),
-  sig('cap.energy_j', 'capacitor', 'supercap_module', 'cap_energy_j', '电容剩余能量', 'CAP', 'float64', 'J', 1),
-  sig('cap.terminal_v', 'capacitor', 'supercap_module', 'cap_terminal_v', '电容端电压', 'CAP', 'float64', 'V', 2),
-  sig('cap.virtual_buffer_j', 'capacitor', 'supercap_module', 'cap_virtual_buffer_j', '虚拟缓冲能量', 'CAP', 'float64', 'J', 1, { legacySampleKeys: ['power.supercap_pct'], legacyScale: 0.6 }),
-  sig('cap.target_power_w', 'capacitor', 'supercap_module', 'cap_target_power_w', '目标功率上限', 'CAP', 'float64', 'W', 1),
+  // Supercapacitor
+  telemetry('cap.energy_pct', 'capacitor', 'supercap_module', 'cap_energy_pct', '电容电量', '%', 1, { legacySampleKeys: ['power.supercap_pct'] }),
+  telemetry('cap.energy_j', 'capacitor', 'supercap_module', 'cap_energy_j', '电容能量', 'J', 1),
+  telemetry('cap.terminal_v', 'capacitor', 'supercap_module', 'cap_terminal_v', '电容电压', 'V', 2),
+  telemetry('cap.target_power_w', 'capacitor', 'supercap_module', 'cap_target_power_w', '目标功率', 'W', 1),
 ];
 
 export const DEFAULT_SCOPE_SIGNAL_IDS: readonly string[] = [];
@@ -426,7 +433,6 @@ export function quantizeSignalValue(
     case 'float32':
       out = Math.fround(value);
       break;
-    case 'float64':
     default:
       out = value;
       break;
@@ -798,28 +804,27 @@ export function deriveLiveRefereeValues(params: {
     receiver_id: effectiveId + 0x0100,
     user_data_length: matchSnapshot?.customUiGraphics.length ?? 0,
 
-    // Motors & Actuators (real physics / MCU HIL telemetry only)
+    // Motors (real physics / MCU HIL telemetry only)
     chassis_speed_mps: finiteRaw(rawSample, 'chassis_speed_mps', 'chassis.speed_mps') ?? 0,
-    wheel_left_rpm: finiteRaw(rawSample, 'wheel_left_rpm', 'motor.wheel_l_rpm') ?? 0,
-    wheel_right_rpm: finiteRaw(rawSample, 'wheel_right_rpm', 'motor.wheel_r_rpm') ?? 0,
+    wheel_left_rad_s: finiteRaw(rawSample, 'wheel_left_rad_s') ?? 0,
+    wheel_right_rad_s: finiteRaw(rawSample, 'wheel_right_rad_s') ?? 0,
     wheel_left_torque_nm: finiteRaw(rawSample, 'wheel_left_torque_nm') ?? 0,
     wheel_right_torque_nm: finiteRaw(rawSample, 'wheel_right_torque_nm') ?? 0,
     gimbal_yaw_rad: yawRad,
     gimbal_pitch_rad: pitchRad,
-    feeder_rpm: finiteRaw(rawSample, 'feeder_rpm') ?? 0,
-    friction_wheel_rpm: finiteRaw(rawSample, 'friction_wheel_rpm') ?? 0,
+    feeder_rad_s: finiteRaw(rawSample, 'feeder_rad_s') ?? 0,
+    friction_wheel_rad_s: finiteRaw(rawSample, 'friction_wheel_rad_s') ?? 0,
 
     // Battery
     battery_bus_voltage_v: voltageV,
     battery_bus_current_a: currentA,
-    battery_bus_power_w: chassisPower,
-    battery_voltage_drop_v: Math.max(0, 24.0 - voltageV),
+    battery_bus_power_w: finiteRaw(rawSample, 'battery_bus_power_w') ?? chassisPower,
+    battery_voltage_drop_v: finiteRaw(rawSample, 'battery_voltage_drop_v') ?? Math.max(0, 24.0 - voltageV),
 
     // Supercapacitor
-    cap_energy_pct: capRatio * 100,
+    cap_energy_pct: finiteRaw(rawSample, 'cap_energy_pct') ?? capRatio * 100,
     cap_energy_j: capEnergyJ,
     cap_terminal_v: capTerminalV,
-    cap_virtual_buffer_j: bufferEnergy,
-    cap_target_power_w: powerLimit,
+    cap_target_power_w: finiteRaw(rawSample, 'cap_target_power_w') ?? powerLimit,
   };
 }

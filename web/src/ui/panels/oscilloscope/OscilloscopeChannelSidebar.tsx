@@ -91,20 +91,21 @@ export function OscilloscopeChannelSidebar({
             ))}
           </select>
 
-          {/* Dropdown 2: Packet / Group (`中文名 (0xXXXX 英文名)`) */}
-          <select
-            value={packetId}
-            onChange={(e) => setPacketId(e.target.value)}
-            aria-label="报文选择"
-            data-scope-select="packet"
-            className="w-full h-[27px] px-2 rounded-[5px] bg-[#0F2033] border border-[#2C4866] text-[11.2px] text-[#E6F3FF] focus:outline-none focus:border-[#00D4FF] cursor-pointer"
-          >
-            {packets.map((pkt) => (
-              <option key={pkt.id} value={pkt.id} className="bg-[#0D1B2A] text-[#ECF5FF]">
-                {pkt.displayLabel}
-              </option>
-            ))}
-          </select>
+          {packets.length > 1 && (
+            <select
+              value={packetId}
+              onChange={(e) => setPacketId(e.target.value)}
+              aria-label={selectedPacket?.packetHex ? '报文选择' : '电机分组'}
+              data-scope-select="packet"
+              className="w-full h-[27px] px-2 rounded-[5px] bg-[#0F2033] border border-[#2C4866] text-[11.2px] text-[#E6F3FF] focus:outline-none focus:border-[#00D4FF] cursor-pointer"
+            >
+              {packets.map((pkt) => (
+                <option key={pkt.id} value={pkt.id} className="bg-[#0D1B2A] text-[#ECF5FF]">
+                  {pkt.displayLabel}
+                </option>
+              ))}
+            </select>
+          )}
         </div>
 
         {/* Full-height scrollable list of ALL fields in the selected packet */}
@@ -129,22 +130,24 @@ export function OscilloscopeChannelSidebar({
               >
                 <div
                   className="min-w-0 flex-1 leading-tight"
-                  title={`${sig.zhLabel} (${sig.fieldName} · ${sig.wireType})`}
+                  title={sig.wireType ? `${sig.zhLabel} (${sig.fieldName} · ${sig.wireType})` : sig.zhLabel}
                 >
                   <div className="text-[11px] font-medium text-[#E8F3FE] truncate">
                     {sig.zhLabel}
                   </div>
-                  <div className="flex items-center gap-1 min-w-0">
-                    <span className="font-mono text-[9.5px] text-[#7A9AB8] truncate">
-                      {sig.fieldName}
-                    </span>
-                    <span
-                      className="shrink-0 px-1 rounded-[2px] bg-[#10253A] border border-[#1E3B56] font-mono text-[8.5px] leading-[13px] text-[#68A8CC]"
-                      data-scope-field-type={sig.fieldName}
-                    >
-                      {sig.wireType}
-                    </span>
-                  </div>
+                  {sig.wireType && (
+                    <div className="flex items-center gap-1 min-w-0">
+                      <span className="font-mono text-[9.5px] text-[#7A9AB8] truncate">
+                        {sig.fieldName}
+                      </span>
+                      <span
+                        className="shrink-0 px-1 rounded-[2px] bg-[#10253A] border border-[#1E3B56] font-mono text-[8.5px] leading-[13px] text-[#68A8CC]"
+                        data-scope-field-type={sig.fieldName}
+                      >
+                        {sig.wireType}
+                      </span>
+                    </div>
+                  )}
                 </div>
 
                 <div className="flex items-center gap-1.5 shrink-0">

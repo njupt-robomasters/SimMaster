@@ -1004,20 +1004,20 @@ describe('OscilloscopeOverlay — Empty Default, 3-Column Right-Side Manager, Di
     const latchCont = new RefereePacketLatch();
     const c0 = latchCont.processSample(0.02, {
       x: 1.0,
-      wheel_left_rpm: 100.25,
+      wheel_left_rad_s: 100.25,
       battery_bus_voltage_v: 23.91,
       cap_energy_pct: 88.12,
     });
     const c1 = latchCont.processSample(0.05, {
       x: 2.5,
-      wheel_left_rpm: 112.75,
+      wheel_left_rad_s: 112.75,
       battery_bus_voltage_v: 23.82,
       cap_energy_pct: 87.64,
     });
     expect(c0.values.x).toBe(1);
     expect(c1.values.x).toBe(1); // 0x0203 held at 1 Hz!
-    expect(c0.values.wheel_left_rpm).toBe(100.25);
-    expect(c1.values.wheel_left_rpm).toBe(112.75);
+    expect(c0.values.wheel_left_rad_s).toBe(100.25);
+    expect(c1.values.wheel_left_rad_s).toBe(112.75);
     expect(c1.values.battery_bus_voltage_v).toBe(23.82);
     expect(c1.values.cap_energy_pct).toBe(87.64);
 
@@ -1027,11 +1027,11 @@ describe('OscilloscopeOverlay — Empty Default, 3-Column Right-Side Manager, Di
 
     useAppStore.getState().pushOscilloscopeSample({
       timestampS: 0.2,
-      values: { x: 1.0, wheel_left_rpm: 100 },
+      values: { x: 1.0, wheel_left_rad_s: 100 },
     });
     useAppStore.getState().pushOscilloscopeSample({
       timestampS: 1.2,
-      values: { x: 5.0, wheel_left_rpm: 200 },
+      values: { x: 5.0, wheel_left_rad_s: 200 },
     });
 
     act(() => {
@@ -1069,7 +1069,7 @@ describe('OscilloscopeOverlay — Empty Default, 3-Column Right-Side Manager, Di
     mock2d.ctx.lineTo.mockClear();
     act(() => {
       container
-        .querySelector('[data-scope-add-field="wheel_left_rpm"]')!
+        .querySelector('[data-scope-add-field="wheel_left_rad_s"]')!
         .dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
     const motorLineCalls = mock2d.ctx.lineTo.mock.calls.slice(13);
@@ -1102,7 +1102,7 @@ describe('OscilloscopeOverlay — Empty Default, 3-Column Right-Side Manager, Di
     const ally1Hp = getRefereeSignalById('ref.0x0003.ally_1_robot_HP');
     expect(ally1Hp?.zhLabel).toBe('己方 1 号重装血量');
 
-    // No fake sinusoidal wheel RPM or hardcoded 5800 friction wheel RPM
+    // No invented motor readings when a raw sample is unavailable
     const snap = createSampleMatchSnapshot();
     const basePerf = useAppStore.getState().perfStats;
     const derivedT1 = deriveLiveRefereeValues({
@@ -1121,9 +1121,9 @@ describe('OscilloscopeOverlay — Empty Default, 3-Column Right-Side Manager, Di
       controlSource: 'direct',
       timeSec: 1.5,
     });
-    expect(derivedT1.wheel_left_rpm).toBe(0);
-    expect(derivedT2.wheel_left_rpm).toBe(0);
-    expect(derivedT1.friction_wheel_rpm).toBe(0);
+    expect(derivedT1.wheel_left_rad_s).toBe(0);
+    expect(derivedT2.wheel_left_rad_s).toBe(0);
+    expect(derivedT1.friction_wheel_rad_s).toBe(0);
 
     // Preserves real physics/MCU sample telemetry for 0x0203, 0x0206, 0x0105, and motors
     const derivedReal = deriveLiveRefereeValues({
@@ -1142,8 +1142,8 @@ describe('OscilloscopeOverlay — Empty Default, 3-Column Right-Side Manager, Di
         hit_position_y: 44,
         dart_remaining_time: 12,
         dart_info: 0x200,
-        wheel_left_rpm: 145.5,
-        friction_wheel_rpm: 7120,
+        wheel_left_rad_s: 145.5,
+        friction_wheel_rad_s: -712.125,
         chassis_speed_mps: 2.35,
       },
     });
@@ -1153,8 +1153,8 @@ describe('OscilloscopeOverlay — Empty Default, 3-Column Right-Side Manager, Di
     expect(derivedReal.hit_sequence).toBe(3);
     expect(derivedReal.hit_position_x).toBe(72);
     expect(derivedReal.dart_remaining_time).toBe(12);
-    expect(derivedReal.wheel_left_rpm).toBe(145.5);
-    expect(derivedReal.friction_wheel_rpm).toBe(7120);
+    expect(derivedReal.wheel_left_rad_s).toBe(145.5);
+    expect(derivedReal.friction_wheel_rad_s).toBe(-712.125);
     expect(derivedReal.chassis_speed_mps).toBe(2.35);
 
     act(() => {
@@ -1221,7 +1221,10 @@ describe('OscilloscopeOverlay — Empty Default, 3-Column Right-Side Manager, Di
     expect(expectedMarkers.filter((m) => m.category === 'referee').some((m) => m.shape === 'armor')).toBe(true);
     expect(expectedMarkers.some((m) => m.id === 'referee_rfid' && m.link === 'rfid_link')).toBe(true);
     expect(expectedMarkers.some((m) => m.id === 'referee_uwb')).toBe(true);
-    expect(expectedMarkers.some((m) => m.id === 'referee_muzzle_detector')).toBe(true);
+    expect(expectedMarkers.some((m) => m.id === 'referee_muzzle_detector')).toBe(false);
+    expect(container.querySelector('[data-marker-category="referee"] [data-marker-item="sensor_fpv"]')?.textContent).toContain('图传发送端');
+    expect(container.querySelector('[data-marker-category="electronics"] [data-marker-item="sensor_fpv"]')).toBeNull();
+    expect(container.textContent).not.toMatch(/测速与热量检测|FPV 图传相机|IMU/);
     expect(expectedMarkers.some((m) => m.id === 'motor_left_wheel_joint')).toBe(true);
     expect(expectedMarkers.some((m) => m.id === 'motor_right_wheel_joint')).toBe(true);
     expect(expectedMarkers.some((m) => m.id === 'actuator_left_hip_joint')).toBe(true);
@@ -1231,7 +1234,7 @@ describe('OscilloscopeOverlay — Empty Default, 3-Column Right-Side Manager, Di
     expect(expectedMarkers.some((m) => m.id === 'sensor_fpv' && m.link === 'fpv_cam_link' && m.shape === 'camera-fov')).toBe(true);
     expect(expectedMarkers.some((m) => m.id === 'sensor_cam_aim' && m.link === 'industrial_cam_link' && m.shape === 'camera-fov')).toBe(true);
     expect(expectedMarkers.some((m) => m.id === 'sensor_lidar_lidar' && m.link === 'mid360_link' && m.shape === 'lidar-360')).toBe(true);
-    expect(expectedMarkers.some((m) => m.id === 'imu_base' && m.link === 'imu_link')).toBe(true);
+    expect(expectedMarkers.some((m) => m.id === 'imu_base')).toBe(false);
 
     // Unchecked row must be ultra-clean: Chinese name + English link only, ZERO 6-DOF coordinate block!
     const camRow = container.querySelector('[data-marker-item="sensor_cam_aim"]')!;
@@ -1300,6 +1303,10 @@ describe('OscilloscopeOverlay — Empty Default, 3-Column Right-Side Manager, Di
         .dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
     expect(getSelectedMarkerIds().size).toBe(expectedMarkers.length);
+    const fpvPose = container.querySelector('[data-marker-pose-6dof="sensor_fpv"]')!;
+    for (const axis of ['X', 'Y', 'Z', 'Roll', 'Pitch', 'Yaw']) {
+      expect(fpvPose.textContent).toContain(axis);
+    }
 
     act(() => {
       container
@@ -1310,6 +1317,9 @@ describe('OscilloscopeOverlay — Empty Default, 3-Column Right-Side Manager, Di
 
     // Manifest-driven adaptation for 4-wheel folding tunnel_sentry (single MCU + 4 wheels + fold actuators)
     const sentryMarkers = resolveManifestMarkers('tunnel_sentry');
+    expect(sentryMarkers.filter((m) => m.id === 'sensor_fpv')).toMatchObject([
+      { category: 'referee', label: '图传发送端', shape: 'camera-fov' },
+    ]);
     expect(sentryMarkers.filter((m) => m.id.startsWith('motor_wheel_'))).toHaveLength(4);
     expect(sentryMarkers.some((m) => m.id === 'actuator_pitch1_joint')).toBe(true);
     expect(sentryMarkers.some((m) => m.id === 'actuator_yaw2_joint')).toBe(true);
@@ -1353,8 +1363,8 @@ describe('Robot3dMarkerOverlay & 3D->2D Perspective Projection', () => {
         id: 'front',
         category: 'referee' as const,
         shape: 'module' as const,
-        label: '测速与热量检测',
-        link: 'muzzle_detector_link',
+        label: '图传发送端',
+        link: 'fpv_cam_link',
         localXyz: [0.5, 0, 0.2] as [number, number, number],
         color: '#FB7185',
       },
@@ -1502,10 +1512,11 @@ describe('Robot3dMarkerOverlay & 3D->2D Perspective Projection', () => {
     expect(container.querySelector('[data-origin-axis-tip="Z"]')).toBeTruthy();
     expect(
       container.querySelector(`[data-marker-callout="${ROBOT_ORIGIN_MARKER_ID}"]`)?.textContent,
-    ).toContain('base_link');
+    ).toBe('机器人原点');
 
     // Toggle industrial camera + MID-360 lidar + wheel motor -> renders all 3D shapes & sleek callouts
     act(() => {
+      toggleMarker('sensor_fpv');
       toggleMarker('sensor_cam_aim');
       toggleMarker('sensor_lidar_lidar');
       toggleMarker('motor_left_wheel_joint');
@@ -1522,9 +1533,10 @@ describe('Robot3dMarkerOverlay & 3D->2D Perspective Projection', () => {
 
     expect(
       container.querySelector('[data-marker-callout="sensor_cam_aim"]')?.textContent,
-    ).toContain('工业相机');
+    ).toBe('工业相机');
+    expect(container.querySelector('[data-marker-callout="sensor_fpv"]')?.textContent).toBe('图传发送端');
     expect(
       container.querySelector('[data-marker-callout="motor_left_wheel_joint"]')?.textContent,
-    ).toContain('底盘左轮电机');
+    ).toBe('底盘左轮电机');
   });
 });

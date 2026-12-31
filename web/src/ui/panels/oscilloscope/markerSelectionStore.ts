@@ -493,7 +493,7 @@ export function resolveManifestMarkers(
   const items: RobotMarkerItem[] = [];
 
   // =========================================================================
-  // 1. 裁判系统 (`referee`): Armor Plates, RFID, UWB, Muzzle Velocity/Heat Detector
+  // 1. 裁判系统 (`referee`): Armor Plates, RFID, UWB, Video Transmitter
   // =========================================================================
   const sideOf = (mount: RobotManifest['mounts']['armor'][number]) =>
     mount.side?.toLowerCase() || ARMOR_SIDES[mount.id] || String(mount.id);
@@ -560,20 +560,26 @@ export function resolveManifestMarkers(
     color: '#C084FC',
   });
 
-  // Muzzle velocity / heat detector from manifest.mounts.muzzle
-  const muzzleLink = manifest.mounts.muzzle.mountLink;
-  const alignedMuzzle = alignLocalVec(muzzleLink, manifest.mounts.muzzle.localPose.xyz);
+  // 图传发送端 (16:9 FOV frustum)
+  const fpv = manifest.mounts.fpv;
+  const fpvRpy: [number, number, number] = [
+    fpv.localPose.rpyDeg?.[0] ?? 0,
+    fpv.localPose.rpyDeg?.[1] ?? 0,
+    fpv.mountLink === pitchLinkName ? 0 : (fpv.localPose.rpyDeg?.[2] ?? 0),
+  ];
   items.push({
-    id: 'referee_muzzle_detector',
+    id: 'sensor_fpv',
     category: 'referee',
-    shape: 'module',
-    label: '测速与热量检测',
-    link: 'muzzle_detector_link',
-    mountLink: muzzleLink,
-    mountFrame: resolveMountFrameForLink(muzzleLink, manifest),
-    localXyz: add3(resolveLink(muzzleLink), alignedMuzzle),
-    localRpyDeg: [0, 0, 0],
-    color: '#F97316',
+    shape: 'camera-fov',
+    label: '图传发送端',
+    link: 'fpv_cam_link',
+    mountLink: fpv.mountLink,
+    mountFrame: resolveMountFrameForLink(fpv.mountLink, manifest),
+    localXyz: add3(resolveLink(fpv.mountLink), alignLocalVec(fpv.mountLink, fpv.localPose.xyz)),
+    localRpyDeg: fpvRpy,
+    fovDeg: fpv.fovDeg,
+    aspectRatio: 16 / 9,
+    color: '#38BDF8',
   });
 
   // =========================================================================
@@ -737,6 +743,8 @@ export function resolveManifestMarkers(
     manifest.capabilitySlots.some((c) => c.toLowerCase().includes('launcher')) ||
     Boolean(manifest.mounts.muzzle);
   if (hasLauncherCap) {
+    const muzzleLink = manifest.mounts.muzzle.mountLink;
+    const alignedMuzzle = alignLocalVec(muzzleLink, manifest.mounts.muzzle.localPose.xyz);
     items.push({
       id: 'actuator_launcher',
       category: 'actuators',
@@ -757,7 +765,7 @@ export function resolveManifestMarkers(
   }
 
   // =========================================================================
-  // 3. 电控与传感 (`electronics`): MCU Mainboard(s), FPV, Industrial Cam, MID-360, IMU
+  // 3. 电控与传感 (`electronics`): MCU Mainboard(s), Industrial Cam, MID-360
   // =========================================================================
   const hasDualBoardArch =
     Boolean(manifest.transmissions) && Object.keys(manifest.transmissions ?? {}).length > 0;
@@ -801,28 +809,6 @@ export function resolveManifestMarkers(
       color: '#A78BFA',
     });
   }
-
-  // FPV 图传相机 (16:9 FOV frustum)
-  const fpv = manifest.mounts.fpv;
-  const fpvRpy: [number, number, number] = [
-    fpv.localPose.rpyDeg?.[0] ?? 0,
-    fpv.localPose.rpyDeg?.[1] ?? 0,
-    fpv.mountLink === pitchLinkName ? 0 : (fpv.localPose.rpyDeg?.[2] ?? 0),
-  ];
-  items.push({
-    id: 'sensor_fpv',
-    category: 'electronics',
-    shape: 'camera-fov',
-    label: 'FPV 图传相机',
-    link: 'fpv_cam_link',
-    mountLink: fpv.mountLink,
-    mountFrame: resolveMountFrameForLink(fpv.mountLink, manifest),
-    localXyz: add3(resolveLink(fpv.mountLink), alignLocalVec(fpv.mountLink, fpv.localPose.xyz)),
-    localRpyDeg: fpvRpy,
-    fovDeg: fpv.fovDeg,
-    aspectRatio: 16 / 9,
-    color: '#38BDF8',
-  });
 
   // 工业相机 (4:3 FOV frustum)
   const indCams = manifest.mounts.industrialCameras ?? [];
@@ -875,20 +861,6 @@ export function resolveManifestMarkers(
       color: '#2DD4BF',
     });
   }
-
-  // IMU 惯导传感器
-  items.push({
-    id: 'imu_base',
-    category: 'electronics',
-    shape: 'module',
-    label: 'IMU 惯导传感器',
-    link: 'imu_link',
-    mountLink: 'base_link',
-    mountFrame: 'base',
-    localXyz: [0, 0, 0.02],
-    localRpyDeg: [0, 0, 0],
-    color: '#FACC15',
-  });
 
   return items;
 }
