@@ -237,8 +237,6 @@ json::Value PanelState::toJson(bool hwRtSupported) const {
     o["targetFps"] = (targetFps == 0 || (targetFps >= 24 && targetFps <= 360)) ? targetFps : 60;
     o["vsync"] = vsync;
     o["venue"] = venue == 0 ? "default_studio" : "none";
-    o["plateMaterial"] = plateMaterial;
-    o["cncMaterial"] = cncMaterial;
     o["qualityPreset"] = kQual[std::clamp(tier - 1, 0, 3)];
     o["material"] = quality.pbr ? "pbr" : "basic";
     o["msaa"] = quality.samples == 8 ? "8"
@@ -295,8 +293,6 @@ void PanelState::applyJson(const json::Value &obj, bool hwRtSupported) {
     }
     if (auto *v = obj.find("vsync")) vsync = v->asBool(vsync);
     if (auto *v = obj.find("venue")) venue = (v->asString() == "none") ? 1 : 0;
-    if (auto *v = obj.find("plateMaterial")) plateMaterial = std::clamp(v->asInt(), 0, 3);
-    if (auto *v = obj.find("cncMaterial")) cncMaterial = std::clamp(v->asInt(), 0, 1);
     if (auto *v = obj.find("view")) view = std::clamp(v->asInt(view), 1, 7);
 
     // Quality preset first, then fine overrides.

@@ -33,7 +33,6 @@ import {
   type RelayEndpointConfig,
   type RenderBackendId,
   type RenderQualityConfig,
-  type RobotAppearanceConfig,
   type RenderStats,
   type RenderStatus,
   type RoomDirectoryEntry,
@@ -203,8 +202,6 @@ export interface AppStoreState {
 
   // Render Pipeline
   renderQuality: RenderQualityConfig;
-  robotAppearance: RobotAppearanceConfig;
-  patchRobotAppearance: (patch: RobotAppearanceConfig) => void;
   activeRenderBackendId: RenderBackendId;
   renderContextRevision: number;
   renderStarting: boolean;
@@ -472,7 +469,6 @@ export function createInitialDataState(hydrateFromStorage = false) {
     isEngineConnecting: false,
     desktopUpdateState: null as DesktopUpdateState | null,
     desktopHandoffState: createInitialDesktopHandoffState(),
-    robotAppearance: savedPrefs?.robotAppearance ?? {},
     renderQuality: savedPrefs?.renderQuality
       ? resolveHydratedRenderQuality(savedPrefs.renderQuality)
       : cloneDefaultRenderQuality(),
@@ -885,12 +881,6 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         desktopSystemUsername: null,
       };
     }),
-
-  patchRobotAppearance: (patch) => {
-    const robotAppearance = { ...get().robotAppearance, ...patch };
-    set({ robotAppearance });
-    patchUserPreferences({ robotAppearance });
-  },
 
   setRenderQuality: (renderQuality) => {
     const { renderQuality: previous, activeRenderBackendId, renderContextRevision } = get();

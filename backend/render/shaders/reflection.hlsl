@@ -57,10 +57,6 @@ MirrorVertex MirrorVS(MirrorInput v) {
 float4 MirrorPS(MirrorVertex v):SV_Target {
     clip(v.distances.y);
     float3 albedo=v.base.rgb;
-    if (v.binding.w<0.) {
-        float unused;
-        albedo=robotFinish(uint(v.binding.z),unused).rgb;
-    }
     float3 light=surfaceEmission(v.emitter,v.binding,v.local,v.robotIndex,fwidth(v.local));
     if (armorScreen(v.binding.y)) {
         float2 uv = armorUv(v.uv, screenTile(v.binding.y, v.robotIndex));

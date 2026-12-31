@@ -109,7 +109,7 @@ int runStandaloneHeadless(const CliArgs &cli, const fs::path &assetsRoot,
 
     const int totalFrames = cli.showUi ? 6 : 4;
     for (int f = 0; f < totalFrames; ++f) {
-        CameraProfile prof{state.preset, state.exposureMs, state.venue == 0, 0, 1.f, state.rays, state.imaging, state.plateMaterial, state.cncMaterial};
+        CameraProfile prof{state.preset, state.exposureMs, state.venue == 0, 0, 1.f, state.rays, state.imaging};
         auto rtv = targets.color->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET);
         auto dsv = targets.depth->GetDefaultView(TEXTURE_VIEW_DEPTH_STENCIL);
         scene->draw(rtv, dsv, w, h, camera, state.view, prof, props);
@@ -348,7 +348,7 @@ int runStandaloneWindowed(const CliArgs &cli, const fs::path &assetsRoot,
         if (in.dx || in.dy || in.w || in.a || in.s || in.d || in.rise || in.descend) state.camera = 0;
         props.advance(std::min(dt, .12f));
 
-        CameraProfile prof{state.preset, state.exposureMs, state.venue == 0, 0, 1.f, state.rays, state.imaging, state.plateMaterial, state.cncMaterial};
+        CameraProfile prof{state.preset, state.exposureMs, state.venue == 0, 0, 1.f, state.rays, state.imaging};
         auto rtv = targets.color->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET);
         auto dsv = targets.depth->GetDefaultView(TEXTURE_VIEW_DEPTH_STENCIL);
         const auto drawStart = Clock::now();

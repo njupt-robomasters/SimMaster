@@ -134,20 +134,6 @@ fragment half4 shade(Varying v [[stage_in]],
     float3 n = safeUnit(v.normal,float3(0,1,0));
     float3 eye = normalize(c.eye.xyz - v.world);
     float rough = s.pbr.x, metalness = s.pbr.y;
-    if (s.robot.x > 0.f) {
-        bool carbon = s.robot.x == 1 && s.robot.w == 0;
-        bool raw = s.robot.x == 2 && s.robot.w > 0;
-        float4 finish = finishParameters(uint(s.robot.x),uint(s.robot.w),raw,rough);
-        float2 cell = (v.local.xy+v.local.z*float2(.68f,-.72f))*(carbon ? 385.f : raw ? 1800.f : 895.f);
-        float2 footprint = fwidth(cell);
-        float weight = 1.f-smoothstep(.25f,1.45f,max(footprint.x,footprint.y));
-        float2 weave = cos(6.2831853f*cell);
-        bool stripe = fract(dot(floor(cell),float2(.25f,-.25f))) < .5f;
-        float grain = carbon ? (stripe ? weave.x-.45f : weave.y+.45f) : raw ? weave.y : .5f*(weave.x+weave.y);
-        albedo.rgb = finish.rgb*(1.f+weight*(carbon ? .25f : .085f)*grain);
-        rough += weight*grain*.055f;
-        metalness = finish.a;
-    }
     // Filter the link-local normal before the two-sided flip to avoid white CAD edges.
     rough = clamp(filteredRoughness(rough,dfdx(n),dfdy(n)),.07f,1.f);
     if (dot(n,eye) < 0) n = -n;
@@ -173,8 +159,7 @@ fragment half4 shade(Varying v [[stage_in]],
 #endif
     float3 light = lightSurface(env,v.world,n,eye,albedo.rgb,rough,saturate(metalness),
                                 visibility,s.paint.x > 0.f,s.probeStrength);
-    // Broad scattering from brushed metal and fibre. The
-    // substrate is lit only by the environment and follows the panel shadow.
+    // Matte rubber scatters the studio light under the same shadow.
     if (s.scattering > 0.f) {
         float3 bank = environment(env,float3(0,1,0),7.f);
         light += s.scattering*albedo.rgb*bank*mix(.7f,1.f,visibility);

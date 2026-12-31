@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertTriangle } from 'lucide-react';
+import { useI18n } from '@/i18n';
 import { useAppStore } from '@/store';
 import {
   DESKTOP_CLIENT_DOWNLOAD_TOAST,
@@ -83,7 +84,6 @@ export function computeAnchoredPos(
 export function DesktopClientHoverTip({
   children,
   disabled = true,
-  featureLabel,
   description,
   placement = 'bottom',
   onWakeup,
@@ -94,9 +94,9 @@ export function DesktopClientHoverTip({
 }: DesktopClientHoverTipProps) {
   const commands = useAppStore((s) => s.commands);
   const pushToast = useAppStore((s) => s.pushToast);
-  const languagePref = useAppStore((s) => s.language);
+  const { t, language } = useI18n();
   const isElectronShell = useAppStore((s) => s.capabilities.isElectronShell);
-  const isEn = languagePref === 'en-US';
+  const isEn = language === 'en-US';
   const [open, setOpen] = useState(defaultOpen);
   const [coords, setCoords] = useState<FloatingPos | null>(null);
   const triggerRef = useRef<HTMLDivElement | null>(null);
@@ -176,15 +176,7 @@ export function DesktopClientHoverTip({
     notifyDesktopClientDownload(pushToast, isEn, commands);
   };
 
-  const resolvedDesc =
-    description ??
-    (featureLabel
-      ? isEn
-        ? `"${featureLabel}" requires the SimMaster Desktop app.`
-        : `「${featureLabel}」需使用桌面端启用。`
-      : isEn
-        ? 'This feature requires the SimMaster Desktop app.'
-        : '此功能需使用桌面端启用。');
+  const resolvedDesc = description ?? t('mcu.DesktopRequired');
 
   const tooltipNode = open ? (
     <div
@@ -239,7 +231,7 @@ export function DesktopClientHoverTip({
       {children ?? (
         <span className="inline-flex items-center gap-1 rounded-[3px] px-2 py-0.5 text-[11px] font-medium bg-[#2B200D]/90 text-[#FDE68A] border border-[#D4942A] cursor-default select-none">
           <AlertTriangle className="w-3 h-3 shrink-0 text-[#FACC15]" />
-          <span>需桌面端</span>
+          <span>{t('mcu.DesktopRequired')}</span>
         </span>
       )}
 

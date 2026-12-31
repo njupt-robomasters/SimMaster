@@ -180,7 +180,8 @@ struct Scene::Impl {
     Pass mirror;
     Diligent::RefCntAutoPtr<Diligent::IBuffer> mirrorConstants, mirrorInstances;
     float mirrorTime = -1.f;
-    Vec mirrorLens{}, mirrorFinish{};
+    Vec mirrorLens{};
+    float mirrorLightCount = 0.f;
     std::array<Vec, MaxDynamicRobots> mirrorLeds{};
     Diligent::RefCntAutoPtr<Diligent::ITexture> courtReflection, mirrorDepth;
     Pass trace, compactLights;

@@ -12,7 +12,7 @@ cbuffer Frame {
     float4 inspection, renderClockSec;
     float4 rayCount, rayMix, colorGrade, cameraFx, deviceLights[2], bladeState[2];
     float4 arenaBounds;      // halfW, halfD, hasProps, floorBaseY
-    float4 dynamicLightMeta; // activeDynamicRobotLights, plate material, CNC material, 0
+    float4 dynamicLightMeta; // activeDynamicRobotLights, reserved yzw
     float4 dynamicLightPos[56]; // world xyz, emitting area
     float4 dynamicLightDir[56]; // outward xyz, robot index * 7 + local channel
     float4 robotLeds[8];        // team, armor power, rear strip fraction, RobotLedState
@@ -23,12 +23,6 @@ cbuffer Frame {
 bool calibratedCamera() { return frameMeta.x > .5; }
 // Linear albedo and metallic are shared by primary surfaces and reflected hits.
 #include "appearance.hlsli"
-// Only the configurable CNC slot can use raw silver. Motor and referee
-// housings share the anodized response, including in reflected hits.
-bool rawRobotMetal(uint group) { return group == 2u && dynamicLightMeta.z > .5; }
-float4 robotFinish(uint group, out float roughness) {
-    return finishParameters(group, uint(dynamicLightMeta.y), rawRobotMetal(group), roughness);
-}
 struct ProjectileGpu {
     float4 positionAndRadius;
     float4 velocity;

@@ -1,6 +1,6 @@
 import type {
   IIndustrialCameraSource, IRenderBackend, RenderFrameState, RenderQualityConfig,
-  RenderStats, RobotAppearanceConfig,
+  RenderStats,
 } from '@/contracts';
 import type { RenderSize } from '@/contracts/RenderProtocol';
 import { createNativeRenderHost, type NativeRenderHostFactory } from './NativeRenderHost';
@@ -34,7 +34,6 @@ export class RenderShmBackend implements IRenderBackend {
   private image?: ImageData;
   private size = { width: 1280, height: 720 };
   private physical = this.size;
-  private appearance: RobotAppearanceConfig = {};
   private arena = '';
   private venue = '';
   private waitingFor?: { arenaId: string; venueId: string };
@@ -63,7 +62,6 @@ export class RenderShmBackend implements IRenderBackend {
       }
       const host = this.hostFactory(this.lifetime);
       this.protocol = new RenderProtocolClient(host, this.lifetime, this.size, quality, this.fail);
-      this.protocol.setAppearance(this.appearance);
       await this.protocol.connect();
     } catch (error) {
       this.dispose();
@@ -78,11 +76,6 @@ export class RenderShmBackend implements IRenderBackend {
 
   async ensureRobotModel(profileId: string): Promise<void> {
     this.protocol?.requestRobot(profileId);
-  }
-
-  setRobotAppearance(appearance: RobotAppearanceConfig): void {
-    this.appearance = appearance;
-    this.protocol?.setAppearance(appearance);
   }
 
   setQuality(quality: RenderQualityConfig): void {

@@ -80,10 +80,6 @@ float4 ForwardPS(ForwardVertex v):SV_Target {
     // without the darkening caused by the scene's PBR texture maps.
     float3 base=tint.rgb*lerp(1.,textureColor,step(.95,max(tint.r,max(tint.g,tint.b))));
     base=fieldPaint(base,v.worldPos);
-    if (animation.w < 0.) {
-        float surfaceRoughness;
-        base = robotFinish(uint(animation.z), surfaceRoughness).rgb;
-    }
     float3 glow=sampledEmission(v.local, v.boneSlot, v.uv);
     if (v.viewSide <= 0. && frontLamp(animation.y)) glow=0.;
     base=diffuserColor(base,animation.y,glow);
