@@ -558,12 +558,12 @@ describe('4. PlayerSettingsPanelView, QuickGraphicsPopover, DesktopClientHoverTi
     expect(fpsSelect.value).toBe('0');
     expect(fpsSelect.selectedOptions[0]?.textContent).toBe('不限');
 
-    // 3. Zero hollow VSync dropdown exists on PlayerSettingsPanelView and renderQuality has no undeclared vsync
-    expect(container.querySelector('select[aria-label="垂直同步"]')).toBeNull();
+    // 3. The VSync readout cannot create undeclared renderQuality settings.
+    expect(container.querySelector('select[aria-label="垂直同步"]:disabled')).not.toBeNull();
     expect('vsync' in useAppStore.getState().renderQuality).toBe(false);
 
-    // 4. Real wired imaging/quality controls replace hollow decode/channel copy
-    expect(container.innerHTML).toContain('图传成像');
+    // 4. Show the official decoder readout without redundant help text.
+    expect(container.innerHTML).toContain('图传解码方式');
     expect(container.innerHTML).not.toContain('系统将自动选择信道');
 
     // 5. Async login awaits before success toast; rejection shows localized error & does NOT emit success or close

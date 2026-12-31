@@ -660,7 +660,7 @@ export const QuickSimPopover = React.memo(function QuickSimPopover({
             <div className="p-2 rounded-[4px] bg-[#070C15]/85 border border-[#2C425E] space-y-1.5">
               <div className="flex items-center justify-between">
                 <span className="text-[11.5px] font-semibold text-[#EEF4FC]">{t('globalTopChrome.KeyBindings')}</span>
-                <button type="button" onClick={resetKeyBindings} className="text-[10.5px] text-[#7CE6FC] hover:underline cursor-pointer">{t('settings.Defaults')}</button>
+                <button type="button" onClick={() => { setCapturingKey(null); resetKeyBindings(); }} className="text-[10.5px] text-[#7CE6FC] hover:underline cursor-pointer">{t('settings.Defaults')}</button>
               </div>
               <div className="grid grid-cols-2 gap-2 items-center">
                 <div className="flex flex-col items-center gap-1">
@@ -1001,8 +1001,9 @@ export const QuickSimPopover = React.memo(function QuickSimPopover({
           ) : (
             <div className="space-y-2">
               {/* MCU Card 1: 底盘与能量 */}
-              <div
-                className="p-2.5 rounded-[4px] bg-[#070C15]/85 border border-[#2C425E] space-y-1.5"
+              <fieldset
+                disabled={readOnlyParams}
+                className="min-w-0 p-2.5 rounded-[4px] bg-[#070C15]/85 border border-[#2C425E] space-y-1.5 disabled:opacity-60"
                 data-sim-card="mcu-energy"
               >
                 <div className="flex items-center justify-between">
@@ -1065,7 +1066,7 @@ export const QuickSimPopover = React.memo(function QuickSimPopover({
                     onChange={(chassisUnlimitedPower) => patchParams({ chassisUnlimitedPower })}
                   />
                 </div>
-              </div>
+              </fieldset>
 
               {/* MCU Card 2: 弹道散布 */}
               <fieldset

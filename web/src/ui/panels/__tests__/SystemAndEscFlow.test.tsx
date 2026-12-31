@@ -817,9 +817,9 @@ describe('Round-2 UI Polish (UI-1..UI-4, COPY-1, CreateRoom Auto-Enter)', () => 
       }),
     );
 
-    expect(container.textContent).not.toContain('垂直同步');
+    expect(container.textContent).toContain('垂直同步');
     expect(container.textContent).not.toContain('链路状态');
-    expect(container.textContent).toContain('画质预设');
+    expect(container.textContent).not.toContain('画质预设');
     expect(container.textContent).toContain('帧率设置');
     expect(container.textContent).toContain('图传方向');
     expect(container.textContent).toContain('信道配置');

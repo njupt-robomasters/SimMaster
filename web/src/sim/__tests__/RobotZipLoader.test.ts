@@ -181,6 +181,34 @@ function buildValidPackageFiles(prefix = ''): Record<string, Uint8Array> {
 }
 
 describe('RobotZipLoader — Drag-and-Drop Robot Zip Validation', () => {
+  it('uses the ZIP ECU for firmware controls, ignores robot.json substitution and rejects incomplete labels', () => {
+    const files = buildValidPackageFiles();
+    const control = { 'zh-CN': '站立', 'en-US': 'Stand' };
+    const binding = { key: 'V', label: control };
+    const firmwareControls = { vt13: { pause: control }, keyboard: [binding] };
+    const fromFile = (name: string) => JSON.parse(new TextDecoder().decode(files[name]));
+    const ecu = fromFile('ecu.json');
+    files['robot.json'] = utf8(JSON.stringify({ ...fromFile('robot.json'), firmwareControls }));
+    const load = (controls?: unknown) => {
+      files['ecu.json'] = utf8(JSON.stringify({ ...ecu, firmwareControls: controls }));
+      const result = loadRobotZipPackageSync(zipSync(files));
+      result.package?.dispose();
+      return result;
+    };
+    expect(load().package?.manifest.firmwareControls).toBeUndefined();
+    expect(load(firmwareControls).package?.manifest.firmwareControls).toEqual(firmwareControls);
+    for (const malformed of [
+      { vt13: { pause: { 'zh-CN': '站立' } }, keyboard: [] },
+      { vt13: { unknown: control }, keyboard: [] },
+      { vt13: {}, keyboard: [binding, binding] },
+      { vt13: {}, keyboard: [{ key: '', label: control }] },
+    ]) {
+      const invalid = load(malformed);
+      expect(invalid.valid).toBe(false);
+      expect(invalid.errors[0]).toMatchObject({ stage: 'ecu.json', message: expect.stringContaining('firmwareControls') });
+    }
+  });
+
   it.each(['wheel_leg', 'tunnel_sentry'])('imports the complete published %s package with a localized wrapper', async profileId => {
     const root = resolve(__dirname, '../../../../assets');
     const manifest: AssetManifest = JSON.parse(readFileSync(resolve(root, 'manifest.json'), 'utf8'));

@@ -1,5 +1,6 @@
 import { Unzip, UnzipInflate, unzipSync } from 'fflate';
 import { bytesToHex, sha256 } from '@/identity/cryptoPrimitives';
+import { readEcuManifest } from './ecuManifest';
 import type { RobotManifest } from './types';
 import { inspectRobotGlb, type ParsedGlbSummary } from './robotGlb';
 
@@ -952,6 +953,14 @@ function inspectPackage(zipBytes: Uint8Array): RobotZipValidationResult & { file
     }
   }
 
+  let ecuMetadata: ReturnType<typeof readEcuManifest>;
+  try {
+    ecuMetadata = readEcuManifest(ecuJson);
+  } catch (error) {
+    errors.push({ stage: 'ecu.json', severity: 'error', message: (error as Error).message });
+    return { valid: false, errors, warnings };
+  }
+
   if (errors.length > 0 || !materialsJson) {
     return { valid: false, errors, warnings };
   }
@@ -968,7 +977,7 @@ function inspectPackage(zipBytes: Uint8Array): RobotZipValidationResult & { file
 
   const pkg: LoadedRobotZipPackage = {
     profileId: manifest.profileId,
-    manifest,
+    manifest: { ...manifest, ...ecuMetadata },
     materialsJson,
     ecuJson,
     robotXml,
