@@ -370,6 +370,7 @@ export class ArenaViewportController {
   private lastVt13SendMs = 0;
   private lastVt13Signature = '';
   private mcuCaptureOverrideActive = false;
+  private lastSpectatorFollowTarget: boolean | null = null;
   private readonly scope = new McuScopeBuffer();
 
   constructor(callbacks: ArenaViewportControllerCallbacks = {}, deps: ArenaViewportControllerDeps = {}) {
@@ -392,6 +393,7 @@ export class ArenaViewportController {
     this.backendReady = false;
     this.arenaSwitchInFlight = false;
     this.loadedArenaKey = null;
+    this.lastSpectatorFollowTarget = null;
     this.queuedArenaCommit = null;
     this.pendingVisualNotify = null;
     this.callbacks.onVisualReadyKeyChange?.(null);
@@ -1118,10 +1120,14 @@ export class ArenaViewportController {
         st.setCameraMode(sessionCamMode);
         this.inputAdapter?.setCameraMode?.(sessionCamMode);
       }
-      this.inputAdapter?.setDriverContext?.({
-        hasSpectatorFollowTarget:
-          sessionObsId > 0 && (sessionCamMode === 1 || sessionCamMode === 2),
-      });
+      const hasSpectatorFollowTarget =
+        sessionObsId > 0 && (sessionCamMode === 1 || sessionCamMode === 2);
+      if (this.lastSpectatorFollowTarget !== hasSpectatorFollowTarget) {
+        this.lastSpectatorFollowTarget = hasSpectatorFollowTarget;
+        this.inputAdapter?.setDriverContext?.({ hasSpectatorFollowTarget });
+      }
+    } else {
+      this.lastSpectatorFollowTarget = null;
     }
 
     const selfMatch = !isSpectatorNow && st.openOverlays.oscilloscope

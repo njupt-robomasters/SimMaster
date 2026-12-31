@@ -1083,7 +1083,7 @@ export function ArenaViewport({ blockingSplash = false, assetProgressVisible = f
         data-render-target={renderProgress?.id}
         data-video-orientation={hudUiPrefs.videoOrientation}
         data-pointer-captured={pointerCaptured ? 'true' : undefined}
-        className={`relative block w-full h-full ${blockingSplash ? 'transition-none' : 'transition-opacity duration-300 ease-out'} ${
+        className={`relative block w-full h-full touch-none ${blockingSplash ? 'transition-none' : 'transition-opacity duration-300 ease-out'} ${
           keepCanvasOpaque ? 'opacity-100' : 'opacity-0'
         } ${
           !isArenaScreen || !keepCanvasOpaque

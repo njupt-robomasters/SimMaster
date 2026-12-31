@@ -182,6 +182,7 @@ export class PointerCaptureController {
   }
 
   public detachDomListeners(): void {
+    this.releaseDragPointer();
     this.hostWindow?.removeEventListener('mousemove', this.onMouseMoveBound);
     this.hostWindow?.removeEventListener('pointerup', this.onPointerUpBound);
     this.hostWindow?.removeEventListener('pointercancel', this.onPointerCancelBound);
@@ -343,11 +344,14 @@ export class PointerCaptureController {
 
   public exitPointerLock(cb: PointerCaptureCallbacks): void {
     const wasCaptured = this.isPointerLocked();
+    const hadNativeLock = Boolean(this.hostDocument?.pointerLockElement);
     this.capturePolicy.onEscapeOrPanelOpened();
     this.pointerLocked = false;
-    this.clearHeldMouseButtonsOnCaptureExit(cb);
-    if (this.hostDocument?.pointerLockElement) {
-      try { this.hostDocument.exitPointerLock?.(); } catch { /* ignore */ }
+    if (wasCaptured || hadNativeLock) {
+      this.clearHeldMouseButtonsOnCaptureExit(cb);
+    }
+    if (hadNativeLock) {
+      try { this.hostDocument?.exitPointerLock?.(); } catch { /* ignore */ }
     }
     if (wasCaptured) {
       cb.onPointerLockChange?.(false);
@@ -385,6 +389,7 @@ export class PointerCaptureController {
   public onDriverRevoked(cb: PointerCaptureCallbacks): void {
     this.capturePolicy.onLoggedOutOrEjected();
     this.exitPointerLock(cb);
+    this.clearHeldMouseButtonsOnCaptureExit(cb);
   }
 
   private lastNativePointerLockExitMs = 0;
@@ -422,12 +427,46 @@ export class PointerCaptureController {
     this.pointerLocked = locked;
     this.capturePolicy.setCapturedFromBrowser(locked);
     if (locked) {
-      this.dragPointerId = null;
-      this.dragMode = 'none';
+      this.releaseDragPointer();
     } else {
       this.clearHeldMouseButtonsOnCaptureExit(cb);
     }
     cb.onPointerLockChange?.(locked);
+  }
+
+  private beginDrag(pointerId: number, mode: 'look' | 'pan', clientX: number, clientY: number): void {
+    if (this.dragPointerId !== null && this.dragPointerId !== pointerId) {
+      this.releaseDragPointer();
+    }
+    this.dragPointerId = pointerId;
+    this.dragMode = mode;
+    this.lastDragX = clientX;
+    this.lastDragY = clientY;
+    const target = this.pointerTarget ?? this.hostDocument?.documentElement ?? null;
+    if (target && typeof target.setPointerCapture === 'function') {
+      try {
+        target.setPointerCapture(pointerId);
+      } catch {
+        /* ignore synthetic or uncapturable pointers */
+      }
+    }
+  }
+
+  private releaseDragPointer(): void {
+    const id = this.dragPointerId;
+    this.dragPointerId = null;
+    this.dragMode = 'none';
+    if (id === null) return;
+    const target = this.pointerTarget ?? this.hostDocument?.documentElement ?? null;
+    if (target && typeof target.releasePointerCapture === 'function') {
+      try {
+        if (typeof target.hasPointerCapture !== 'function' || target.hasPointerCapture(id)) {
+          target.releasePointerCapture(id);
+        }
+      } catch {
+        /* ignore already-released pointers */
+      }
+    }
   }
 
   private clearHeldMouseButtonsOnCaptureExit(cb?: PointerCaptureCallbacks): void {
@@ -436,8 +475,7 @@ export class PointerCaptureController {
     this.mouseButtons.middle = false;
     this.mouseButtons.right = false;
     this.pointerButtons.onPointerCaptureLost();
-    this.dragPointerId = null;
-    this.dragMode = 'none';
+    this.releaseDragPointer();
     if (hadMouse) {
       cb?.onMouseButtonsChange?.({ ...this.mouseButtons });
     }
@@ -650,26 +688,17 @@ export class PointerCaptureController {
       }
 
       if (!this.pointerLocked && !canDrive) {
-        this.dragPointerId = e.pointerId;
-        this.dragMode = ctx.cameraMode === 4 && e.button === 0 ? 'pan' : 'look';
-        this.lastDragX = e.clientX;
-        this.lastDragY = e.clientY;
+        this.beginDrag(e.pointerId, ctx.cameraMode === 4 && e.button === 0 ? 'pan' : 'look', e.clientX, e.clientY);
       } else if (
         !this.pointerLocked &&
         canDrive &&
         !this.canUsePointerLock(canDrive) &&
         this.capturePolicy.isMouseCaptured
       ) {
-        this.dragPointerId = e.pointerId;
-        this.dragMode = 'look';
-        this.lastDragX = e.clientX;
-        this.lastDragY = e.clientY;
+        this.beginDrag(e.pointerId, 'look', e.clientX, e.clientY);
       }
     } else if ((e.pointerType === 'touch' || e.pointerType === 'pen') && this.dragPointerId === null) {
-      this.dragPointerId = e.pointerId;
-      this.dragMode = 'look';
-      this.lastDragX = e.clientX;
-      this.lastDragY = e.clientY;
+      this.beginDrag(e.pointerId, 'look', e.clientX, e.clientY);
       cb.onActiveDevice?.('touch');
     }
   }
@@ -727,8 +756,7 @@ export class PointerCaptureController {
           this.syncUnlockedDrivingMouseBitmask(e.buttons, cb);
         }
         if (this.dragPointerId === e.pointerId) {
-          this.dragPointerId = null;
-          this.dragMode = 'none';
+          this.releaseDragPointer();
         }
         return;
       }
@@ -745,14 +773,12 @@ export class PointerCaptureController {
         !this.mouseButtons.right &&
         !this.mouseButtons.middle
       ) {
-        this.dragPointerId = null;
-        this.dragMode = 'none';
+        this.releaseDragPointer();
       }
       return;
     }
     if (this.dragPointerId === e.pointerId) {
-      this.dragPointerId = null;
-      this.dragMode = 'none';
+      this.releaseDragPointer();
     }
   }
 
@@ -766,8 +792,7 @@ export class PointerCaptureController {
       if (hadMouse) cb.onMouseButtonsChange?.({ ...this.mouseButtons });
     }
     if (this.dragPointerId === e.pointerId || e.pointerType === 'mouse') {
-      this.dragPointerId = null;
-      this.dragMode = 'none';
+      this.releaseDragPointer();
     }
   }
 
@@ -873,8 +898,7 @@ export class PointerCaptureController {
   }
 
   public clearTransient(cb: PointerCaptureCallbacks): void {
-    this.dragPointerId = null;
-    this.dragMode = 'none';
+    this.releaseDragPointer();
     this.discardDeltas();
     const hadMouse = this.mouseButtons.left || this.mouseButtons.middle || this.mouseButtons.right;
     this.mouseButtons.left = false;
