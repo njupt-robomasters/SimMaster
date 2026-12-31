@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { assetManager } from '@/assets';
 import type { ArenaId } from '@/contracts';
 import {

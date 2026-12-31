@@ -1,4 +1,4 @@
-import React, { useCallback, useLayoutEffect, useState } from 'react';
+import { useCallback, useLayoutEffect, useState } from 'react';
 import { MatchStage, type RenderPropState } from '@/contracts';
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
 import { arenaPropCommandToProto, type ArenaPropCommand, type WebLocalSession } from '@/sim';

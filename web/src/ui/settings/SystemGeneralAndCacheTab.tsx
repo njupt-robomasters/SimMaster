@@ -1,5 +1,5 @@
 import { AudioVolumeControls } from './AudioVolumeControls';
-import React, { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Download, FileText, Globe, Trash2 } from 'lucide-react';
 import type { LogLevel } from '@/contracts';
 import { assetManager } from '@/assets';

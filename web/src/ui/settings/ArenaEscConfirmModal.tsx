@@ -1,4 +1,3 @@
-import React from 'react';
 import { AlertTriangle, LogOut } from 'lucide-react';
 import { ArenaChamferFrame, SM_THEME, TacticalActionBtn } from '@/ui/arena/arenaTheme';
 

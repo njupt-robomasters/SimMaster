@@ -1,4 +1,4 @@
-import React, { useCallback } from 'react';
+import { useCallback } from 'react';
 import { Lock } from 'lucide-react';
 import type { ArenaId, LobbyRules, MinimapVisibilityMode } from '@/contracts';
 import { minimapOptions } from '@/ui/hud/utils/minimapMath';

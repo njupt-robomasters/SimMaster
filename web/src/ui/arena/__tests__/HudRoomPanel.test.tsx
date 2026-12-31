@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import React, { act } from 'react';
+import { act } from 'react';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { DEFAULT_BLUE_FORMATION, DEFAULT_RED_FORMATION, type LobbyRules, type RoomMemberView } from '@/contracts';
 import type { UnifiedMultiplayerManager } from '@/net';

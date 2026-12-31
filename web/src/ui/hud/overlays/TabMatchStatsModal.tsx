@@ -1,4 +1,3 @@
-import React from 'react';
 import type { MatchRobotSnapshot, MatchSnapshot } from '@/contracts';
 import {
   getRobotNumber,

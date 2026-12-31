@@ -76,7 +76,6 @@ function installAudioMocks(): AudioHarness {
   const origAudioCtx = (globalThis as { AudioContext?: unknown }).AudioContext;
 
   class MockGainNode {
-    private readonly record: MockGainRecord;
     gain: {
       value: number;
       setValueAtTime: (v: number, t: number) => void;
@@ -93,7 +92,6 @@ function installAudioMocks(): AudioHarness {
         setTargetAtTimeCalls: [],
         cancelScheduledValuesCalls: [],
       };
-      this.record = rec;
       harness.gainRecords.push(rec);
       this.gain = {
         get value() {

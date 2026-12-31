@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import React, { act } from 'react';
+import { act } from 'react';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { RoomMemberView } from '@/contracts';
 import { useAppStore } from '@/store';

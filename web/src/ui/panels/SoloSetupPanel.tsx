@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Play } from 'lucide-react';
 import { getDefaultLobbyRulesForMode, type ArenaId, type LobbyRules, type MinimapVisibilityMode } from '@/contracts';
 import { useI18n } from '@/i18n';

@@ -1,4 +1,3 @@
-import React from 'react';
 import { ExternalLink, Info, Scale } from 'lucide-react';
 import { useI18n } from '@/i18n';
 import { useAppStore } from '@/store';

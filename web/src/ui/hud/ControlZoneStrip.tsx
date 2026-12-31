@@ -1,4 +1,3 @@
-import React from 'react';
 import type { ControlZoneDisplayItem } from './hudTypes';
 
 export interface ControlZoneStripProps {

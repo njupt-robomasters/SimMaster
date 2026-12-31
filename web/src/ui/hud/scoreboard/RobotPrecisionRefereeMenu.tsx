@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Check, Crosshair, RotateCcw, UserPlus, X } from 'lucide-react';
 import type { MatchRobotSnapshot } from '@/contracts';
 import { isReservedAerialSeat } from '@/sim/referee/RuleSet2027';

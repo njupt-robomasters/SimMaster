@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import type { OscilloscopeSample } from '@/contracts';
 import type { ResolvedScopeChannel } from './oscilloscopeTypes';
 import { formatSignalValue, resolveSampleSignalValue } from './refereeSignalCatalog';

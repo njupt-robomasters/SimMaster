@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { MatchStage, MinimapVisibilityMode, type ArenaId, type MatchRobotSnapshot, type MatchSnapshot, type TeamSide } from '@/contracts';
 import { useAppStore } from '@/store';
 import type { ControlZoneDisplayItem, MinimapPing, MinimapRobotPose } from '../hudTypes';

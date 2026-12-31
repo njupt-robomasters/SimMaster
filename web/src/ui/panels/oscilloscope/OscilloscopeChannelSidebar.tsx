@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Check, Plus } from 'lucide-react';
 import type { OscilloscopeSample } from '@/contracts';
 import type { ResolvedScopeChannel, ScopeCategoryId } from './oscilloscopeTypes';

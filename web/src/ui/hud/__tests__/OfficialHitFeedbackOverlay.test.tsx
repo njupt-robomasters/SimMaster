@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import React, { act } from 'react';
+import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { renderUi } from '@/ui/__tests__/uiTestRoot';
 import {
   MatchStage,
   type MatchRobotDamageBreakdownSnapshot,
@@ -9,7 +10,6 @@ import {
   type MatchSnapshot,
 } from '@/contracts';
 import { ArenaViewportController, type ViewportHitMarker } from '@/app/ArenaViewportController';
-import { I18nProvider } from '@/i18n';
 import { MATCH_STAGE, RefereeEngine2027 } from '@/sim/referee';
 import { ArenaHudRoot } from '../ArenaHudRoot';
 import {
@@ -255,11 +255,9 @@ describe('OfficialHitFeedbackOverlay — 1:1 Official RoboMaster Hit Flash & Low
     Object.defineProperty(window, 'innerHeight', { value: 1080, configurable: true });
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     if (root) {
-      act(() => {
-        root?.unmount();
-      });
+      await act(async () => root!.unmount());
       root = null;
     }
     if (host) {
@@ -269,8 +267,8 @@ describe('OfficialHitFeedbackOverlay — 1:1 Official RoboMaster Hit Flash & Low
     HTMLCanvasElement.prototype.getContext = origGetContext;
     Object.defineProperty(window, 'innerWidth', { value: origInnerWidth, configurable: true });
     Object.defineProperty(window, 'innerHeight', { value: origInnerHeight, configurable: true });
-    vi.useRealTimers();
     vi.restoreAllMocks();
+    vi.useRealTimers();
   });
 
   describe('1. Pure radial alpha math (Mask-Bleeding & Mask-Bleeding2)', () => {
@@ -389,7 +387,7 @@ describe('OfficialHitFeedbackOverlay — 1:1 Official RoboMaster Hit Flash & Low
       expect(isHitVignetteActive(s)).toBe(false);
     });
 
-    it('renders ZERO crosshair directional arc or edge strips in BOTH 7V7 and 3V3 and runs zero idle rAF', () => {
+    it('renders ZERO crosshair directional arc or edge strips in BOTH 7V7 and 3V3 and runs zero idle rAF', async () => {
       vi.useFakeTimers();
       const rafSpy = vi.spyOn(window, 'requestAnimationFrame');
 
@@ -420,44 +418,27 @@ describe('OfficialHitFeedbackOverlay — 1:1 Official RoboMaster Hit Flash & Low
           isLocalSlowdownActive: false,
           engineBackend: 'mujoco-wasm' as const,
         };
-        act(() => {
-          root!.render(
-            <I18nProvider>
-              <ArenaHudRoot
-                snapshot={snap}
-                viewerTeam="red"
-                localRobotId={3}
-                cameraMode={1}
-                renderStats={renderStats}
-                perf={perf}
-                minimapVisibility={0}
-                hitMarker={null}
-              />
-            </I18nProvider>,
-          );
-        });
+        const renderHud = (hitMarker: HitMarkerState | null) => renderUi(
+          root!,
+          <ArenaHudRoot
+            snapshot={snap}
+            viewerTeam="red"
+            localRobotId={3}
+            cameraMode={1}
+            renderStats={renderStats}
+            perf={perf}
+            minimapVisibility={0}
+            hitMarker={hitMarker}
+          />,
+        );
 
         // Idle: ZERO requestAnimationFrame scheduled by OfficialHitFeedbackOverlay
+        await renderHud(null);
         expect(rafSpy).not.toHaveBeenCalled();
 
         // Trigger incoming hit WITHOUT relativeAngleRad (must still flash Mask-Bleeding!)
         recorder.reset();
-        act(() => {
-          root!.render(
-            <I18nProvider>
-              <ArenaHudRoot
-                snapshot={snap}
-                viewerTeam="red"
-                localRobotId={3}
-                cameraMode={1}
-                renderStats={renderStats}
-                perf={perf}
-                minimapVisibility={0}
-                hitMarker={{ timestampMs: arenaId === 'rmuc2027_7v7' ? 1001 : 2001 }}
-              />
-            </I18nProvider>,
-          );
-        });
+        await renderHud({ timestampMs: arenaId === 'rmuc2027_7v7' ? 1001 : 2001 });
 
         // Pure radial Mask-Bleeding only; zero directional arc / chevron / edge-strip calls
         expect(recorder.radialGradients.length).toBeGreaterThanOrEqual(1);
@@ -471,12 +452,12 @@ describe('OfficialHitFeedbackOverlay — 1:1 Official RoboMaster Hit Flash & Low
         expect(recorder.linearGradientCalls).toBe(0);
 
         // Advance past 500ms -> rAF loop terminates cleanly with zero further calls
-        act(() => {
-          vi.advanceTimersByTime(650);
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(650);
         });
         const callsAfterExpiry = rafSpy.mock.calls.length;
-        act(() => {
-          vi.advanceTimersByTime(500);
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(500);
         });
         expect(rafSpy.mock.calls.length).toBe(callsAfterExpiry);
       }

@@ -386,7 +386,7 @@ describe('Control messages crossing a freeze or an arena load', () => {
 
     // 2. Real equal-epoch split-brain (two guests both promote to epoch 2 after partition & mutual 10s eviction)
     // must deterministically converge to exactly one host once signaling heals.
-    const { host: h2, guest: g2, hostUid: h2Uid, uid: g2Uid, bus: bus2, client: client2, code: code2, step: step2 } = await pair();
+    const { guest: g2, hostUid: h2Uid, uid: g2Uid, bus: bus2, client: client2, code: code2, step: step2 } = await pair();
     const g3 = await client2('third');
     const g3Uid = g3.getSelfPeerId();
     await g3.joinRoomByCode(code2);

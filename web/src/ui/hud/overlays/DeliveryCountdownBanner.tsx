@@ -1,4 +1,3 @@
-import React from 'react';
 import type { PendingDeliveryState } from '../hudTypes';
 
 export interface DeliveryCountdownBannerProps {

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { Radio, RotateCcw, Save, Trash2 } from 'lucide-react';
 import { DEFAULT_RELAY_ENDPOINTS } from '@/contracts';
 import { useI18n } from '@/i18n';

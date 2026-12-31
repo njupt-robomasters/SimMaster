@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Crosshair, GripHorizontal, X } from 'lucide-react';
 import { useAppStore } from '@/store';
 import { Oscilloscope3dMarkerTab } from './oscilloscope/Oscilloscope3dMarkerTab';

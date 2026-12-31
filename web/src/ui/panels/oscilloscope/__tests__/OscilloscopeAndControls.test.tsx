@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 import { RobotManifestRegistry } from '@/sim/RobotManifestRegistry';
-import React, { act } from 'react';
+import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { renderUi } from '@/ui/__tests__/uiTestRoot';
 import { MatchStage, type MatchSnapshot } from '@/contracts';
 import { clearUserPreferences, readUserPreferences } from '@/app/UserPreferencesStore';
-import { I18nProvider } from '@/i18n';
 import { useAppStore } from '@/store';
 import { TacticalNumberSlider } from '@/ui/common/TacticalNumberSlider';
 import { DEFAULT_DESKTOP_RELEASES_URL } from '@/app/desktopHandoff';
@@ -300,28 +300,24 @@ describe('DesktopClientHoverTip', () => {
     root = createRoot(container);
   });
 
-  afterEach(() => {
-    act(() => {
-      root.unmount();
-    });
+  afterEach(async () => {
+    await act(async () => root.unmount());
     container.remove();
+    vi.restoreAllMocks();
     vi.useRealTimers();
   });
 
-  it('opens on hover, stays open across grace delay into popover, invokes wakeup and opens Releases download page with toast', () => {
+  it('opens on hover, stays open across grace delay into popover, invokes wakeup and opens Releases download page with toast', async () => {
     const wakeupSpy = vi.fn();
     const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null);
     useAppStore.getState().registerCommands({ wakeupLocalEngine: wakeupSpy });
 
-    act(() => {
-      root.render(
-        <I18nProvider language="zh-CN">
-          <DesktopClientHoverTip graceDelayMs={150}>
-            <button type="button" disabled>单片机仿真</button>
-          </DesktopClientHoverTip>
-        </I18nProvider>,
-      );
-    });
+    await renderUi(
+      root,
+      <DesktopClientHoverTip graceDelayMs={150}>
+        <button type="button" disabled>单片机仿真</button>
+      </DesktopClientHoverTip>,
+    );
 
     const wrapper = container.querySelector('[data-desktop-hover-tip]')!;
     expect(container.querySelector('[data-desktop-hover-popover]')).toBeNull();
@@ -359,7 +355,7 @@ describe('DesktopClientHoverTip', () => {
         .querySelector('[data-desktop-action="download"]')!
         .dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
-    expect(openSpy).toHaveBeenCalledWith(
+    expect(openSpy).toHaveBeenCalledExactlyOnceWith(
       DEFAULT_DESKTOP_RELEASES_URL,
       '_blank',
       'noopener,noreferrer',
@@ -373,7 +369,6 @@ describe('DesktopClientHoverTip', () => {
       vi.advanceTimersByTime(200);
     });
     expect(container.querySelector('[data-desktop-hover-popover]')).toBeNull();
-    openSpy.mockRestore();
   });
 
   it('renders children directly when disabled={false}', () => {

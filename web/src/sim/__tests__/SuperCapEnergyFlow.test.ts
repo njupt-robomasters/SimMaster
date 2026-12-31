@@ -9,7 +9,6 @@ import {
   type ArenaId,
   type DirectControlInput,
   type MatchRobotSnapshot,
-  type MatchSnapshot,
 } from '@/contracts';
 import {
   MujocoDirectEngine,

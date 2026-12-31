@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import React, { act } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { mockHudCanvas } from './hudCanvas';
+import { createUiTestRoot } from './uiTestRoot';
 import {
   DEFAULT_KEY_BINDINGS,
   NATIVE_KEY_BINDINGS,
@@ -50,31 +51,7 @@ const TEST_PERF: SimPerformanceStats = {
   engineBackend: 'mujoco-wasm',
 };
 
-let hostEl: HTMLDivElement | null = null;
-let root: Root | null = null;
-
-function mount(node: React.ReactElement): HTMLDivElement {
-  hostEl = document.createElement('div');
-  document.body.appendChild(hostEl);
-  root = createRoot(hostEl);
-  act(() => {
-    root!.render(React.createElement(I18nProvider, null, node));
-  });
-  return hostEl;
-}
-
-function unmount(): void {
-  if (root) {
-    act(() => {
-      root!.unmount();
-    });
-    root = null;
-  }
-  if (hostEl) {
-    hostEl.remove();
-    hostEl = null;
-  }
-}
+const { mount, unmount } = createUiTestRoot();
 
 function makeSnapshot(arenaId: ArenaId = 'rmuc2027_7v7', onlineIds: readonly number[] = []): MatchSnapshot {
   const ref = new RefereeEngine2027(arenaId, Math.random, { defaultRobotsOffline: true });
@@ -88,8 +65,9 @@ beforeEach(() => {
   useAppStore.getState().resetStore();
 });
 
-afterEach(() => {
-  unmount();
+afterEach(async () => {
+  await unmount();
+  useAppStore.getState().resetStore();
   vi.restoreAllMocks();
 });
 
@@ -104,6 +82,8 @@ describe('WT-56 #1: Spectator Camera Gate (1 FPV / 2 TPV requires clicking an ON
         onCameraModeChange: (m) => modeEvents.push(m),
       },
     });
+
+    onTestFinished(() => adapter.dispose());
 
     // Without a clicked online robot: pressing 1 or 2 is a complete no-op
     adapter.injectKeyDown('Digit1', 10);
@@ -233,9 +213,9 @@ describe('WT-56 #1: Spectator Camera Gate (1 FPV / 2 TPV requires clicking an ON
     session.dispose();
   });
 
-  it('disables camera pills 1 & 2 on ControlHintStrip when spectator has no followed robot and enables them once attached', () => {
+  it('disables camera pills 1 & 2 on ControlHintStrip when spectator has no followed robot and enables them once attached', async () => {
     const onSelect = vi.fn();
-    const unattached = mount(
+    const unattached = await mount(
       React.createElement(ControlHintStrip, {
         context: 'arena',
         cameraMode: 3,
@@ -250,9 +230,9 @@ describe('WT-56 #1: Spectator Camera Gate (1 FPV / 2 TPV requires clicking an ON
     expect(cam1.tagName).toBe('SPAN');
     expect(cam2.tagName).toBe('SPAN');
     expect(cam3.tagName).toBe('BUTTON');
-    unmount();
+    await unmount();
 
-    const attached = mount(
+    const attached = await mount(
       React.createElement(ControlHintStrip, {
         context: 'arena',
         cameraMode: 1,
@@ -304,12 +284,13 @@ describe('WT-56 #2: Remove F9 Oscilloscope Hotkey & Gate Oscilloscope to Logged-
     useAppStore.getState().setSelectedTeam('red');
     useAppStore.getState().setSelectedRobotId(3);
     const adapter = new InputAdapter({ isLoggedInPlayer: true });
+    onTestFinished(() => adapter.dispose());
     adapter.injectKeyDown('F9', 10);
     adapter.injectKeyUp('F9');
     expect(useAppStore.getState().openOverlays.oscilloscope).toBe(false);
   });
 
-  it('blocks oscilloscope & vt13 when spectator, opens via QuickSimPopover when logged in, and auto-closes immediately on logout', () => {
+  it('blocks oscilloscope & vt13 when spectator, opens via QuickSimPopover when logged in, and auto-closes immediately on logout', async () => {
     const st = useAppStore.getState();
 
     // 1. Spectator cannot open oscilloscope or vt13 via store actions
@@ -323,7 +304,7 @@ describe('WT-56 #2: Remove F9 Oscilloscope Hotkey & Gate Oscilloscope to Logged-
     expect(useAppStore.getState().openOverlays.vt13).toBe(false);
 
     // QuickSimPopover button is disabled when not logged into a robot
-    const specPopover = mount(React.createElement(QuickSimPopover, { onClose: () => {} }));
+    const specPopover = await mount(React.createElement(QuickSimPopover, { onClose: () => {} }));
     const disabledScopeBtn = specPopover.querySelector<HTMLButtonElement>('[data-quick-sim-oscilloscope-btn]')!;
     expect(disabledScopeBtn).not.toBeNull();
     expect(disabledScopeBtn.disabled).toBe(true);
@@ -331,7 +312,7 @@ describe('WT-56 #2: Remove F9 Oscilloscope Hotkey & Gate Oscilloscope to Logged-
       disabledScopeBtn.click();
     });
     expect(useAppStore.getState().openOverlays.oscilloscope).toBe(false);
-    unmount();
+    await unmount();
 
     // 2. Log into Red 3 -> clicking button in QuickSimPopover opens oscilloscope cleanly
     act(() => {
@@ -339,7 +320,7 @@ describe('WT-56 #2: Remove F9 Oscilloscope Hotkey & Gate Oscilloscope to Logged-
       useAppStore.getState().setSelectedRobotId(3);
     });
     const onClose = vi.fn();
-    const playerPopover = mount(React.createElement(QuickSimPopover, { onClose }));
+    const playerPopover = await mount(React.createElement(QuickSimPopover, { onClose }));
     const scopeBtn = playerPopover.querySelector<HTMLButtonElement>('[data-quick-sim-oscilloscope-btn]')!;
     expect(scopeBtn.disabled).toBe(false);
     act(() => {
@@ -369,11 +350,11 @@ describe('WT-56 #2: Remove F9 Oscilloscope Hotkey & Gate Oscilloscope to Logged-
 });
 
 describe('WT-56 #3: Compact Idle Robot Hover Card (No Giant 未登录（空闲席位） Box)', () => {
-  it('omits giant bordered 未登录（空闲席位） box for Host/Spectator and renders sleek single line for normal multiplayer player', () => {
+  it('omits giant bordered 未登录（空闲席位） box for Host/Spectator and renders sleek single line for normal multiplayer player', async () => {
     const snap = makeSnapshot('rmuc2027_7v7', []);
 
     // Spectator hovering idle Red 1 -> header (`空闲`) straight into compact stats with ZERO unoccupied box
-    const specEl = mount(
+    const specEl = await mount(
       React.createElement(TopScoreboardBar, {
         snapshot: snap,
         viewerTeam: 'spectator',
@@ -396,10 +377,10 @@ describe('WT-56 #3: Compact Idle Robot Hover Card (No Giant 未登录（空闲�
     expect(specPopup.querySelector('[data-hover-unoccupied]')).toBeNull();
     expect(specPopup.textContent).not.toContain('未登录（空闲席位）');
     expect(specPopup.querySelector('[data-hover-referee-telemetry="true"]')).not.toBeNull();
-    unmount();
+    await unmount();
 
     // Regular multiplayer combatant hovering idle Red 1 -> sleek single muted text line (no bordered box)
-    const playerEl = mount(
+    const playerEl = await mount(
       React.createElement(TopScoreboardBar, {
         snapshot: snap,
         viewerTeam: 'red',
@@ -430,35 +411,12 @@ describe('WT-56 #3: Compact Idle Robot Hover Card (No Giant 未登录（空闲�
 describe('WT-56 #4: Zero Phantom Center Cyan Dot & Triangle FOV Cone on Minimap & BigMap (All 4 Arenas)', () => {
   const ALL_ARENAS: readonly ArenaId[] = ['rmuc2027_7v7', 'rmul2027_3v3', 'rmul2027_1v1', 'lab_flat'];
 
-  it('renders ZERO #00DBFF dot or rgba(0,219,255,...) FOV cone in MinimapOverlay for spectators across all 4 arenas', () => {
+  it('renders ZERO #00DBFF dot or rgba(0,219,255,...) FOV cone in MinimapOverlay for spectators across all 4 arenas', async () => {
+    const { styles } = mockHudCanvas();
     for (const arenaId of ALL_ARENAS) {
-      const recordedFills: string[] = [];
-      const recordedStrokes: string[] = [];
-      const ctx = {
-        font: '',
-        fillStyle: '',
-        strokeStyle: '',
-        lineWidth: 1,
-        globalAlpha: 1,
-        textAlign: 'left',
-        textBaseline: 'alphabetic',
-        setTransform: vi.fn(),
-        clearRect: vi.fn(),
-        fillRect: vi.fn(() => { recordedFills.push(String(ctx.fillStyle)); }),
-        strokeRect: vi.fn(() => { recordedStrokes.push(String(ctx.strokeStyle)); }),
-        drawImage: vi.fn(),
-        beginPath: vi.fn(),
-        moveTo: vi.fn(),
-        lineTo: vi.fn(),
-        closePath: vi.fn(),
-        arc: vi.fn(),
-        fill: vi.fn(() => { recordedFills.push(String(ctx.fillStyle)); }),
-        stroke: vi.fn(() => { recordedStrokes.push(String(ctx.strokeStyle)); }),
-        fillText: vi.fn(),
-      };
-      vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx as never);
+      styles.length = 0;
 
-      mount(
+      await mount(
         React.createElement(MinimapOverlay, {
           snapshot: makeSnapshot(arenaId, []),
           viewerTeam: 'spectator',
@@ -468,11 +426,12 @@ describe('WT-56 #4: Zero Phantom Center Cyan Dot & Triangle FOV Cone on Minimap 
         }),
       );
 
-      for (const style of [...recordedFills, ...recordedStrokes]) {
+      expect(styles.length, arenaId).toBeGreaterThan(0);
+      for (const style of styles) {
         expect(style.toUpperCase(), `${arenaId} fill/stroke`).not.toContain('#00DBFF');
         expect(style.replace(/\s+/g, ''), `${arenaId} fill/stroke`).not.toContain('0,219,255');
       }
-      unmount();
+      await unmount();
     }
   });
 
@@ -522,7 +481,7 @@ describe('WT-56 #4: Zero Phantom Center Cyan Dot & Triangle FOV Cone on Minimap 
 });
 
 describe('WT-56 #5 & #6: Independent Oscilloscope vs 3D Position Indicators Windows & Removal of Camera/MID-360 Locate Buttons', () => {
-  it('splits OscilloscopeOverlay and PositionIndicatorsOverlay into two independent windows toggled via QuickSimPopover and auto-closed on logout', () => {
+  it('splits OscilloscopeOverlay and PositionIndicatorsOverlay into two independent windows toggled via QuickSimPopover and auto-closed on logout', async () => {
     const st = useAppStore.getState();
 
     // 1. Standalone OscilloscopeOverlay has ZERO tab switcher & ZERO 3D 位置指示 tab
@@ -545,12 +504,12 @@ describe('WT-56 #5 & #6: Independent Oscilloscope vs 3D Position Indicators Wind
     st.toggleOverlay('positionIndicators');
     expect(useAppStore.getState().openOverlays.positionIndicators).toBe(false);
 
-    const specPop = mount(React.createElement(QuickSimPopover, { onClose: () => {} }));
+    const specPop = await mount(React.createElement(QuickSimPopover, { onClose: () => {} }));
     const specScopeBtn = specPop.querySelector<HTMLButtonElement>('[data-quick-sim-oscilloscope-btn]')!;
     const specPosBtn = specPop.querySelector<HTMLButtonElement>('[data-quick-sim-position-indicators-btn]')!;
     expect(specScopeBtn.disabled).toBe(true);
     expect(specPosBtn.disabled).toBe(true);
-    unmount();
+    await unmount();
 
     // 4. Logged-in player opens 3D 位置指示 independently of 实时示波器 via QuickSimPopover
     act(() => {
@@ -558,7 +517,7 @@ describe('WT-56 #5 & #6: Independent Oscilloscope vs 3D Position Indicators Wind
       useAppStore.getState().setSelectedRobotId(3);
     });
     const onClose = vi.fn();
-    const playerPop = mount(React.createElement(QuickSimPopover, { onClose }));
+    const playerPop = await mount(React.createElement(QuickSimPopover, { onClose }));
     const posBtn = playerPop.querySelector<HTMLButtonElement>('[data-quick-sim-position-indicators-btn]')!;
     expect(posBtn.disabled).toBe(false);
     act(() => {
