@@ -3,7 +3,8 @@
 纯 TypeScript 无头传感器物理模型模块，实现 Livox MID-360 905 nm 近红外反射率前向光学模型与实测点云标定工具。
 
 ## 关键入口文件
-- `Mid360ReflectivityModel.ts`：905 nm 材质预设（`RMUC_905NM_MATERIAL_PRESETS`）、官方 SDK2 `tag` 位域编解码、确定性 Mulberry32 + Box-Muller PRNG、三层光学求值（漫反射/同轴高光/逆反射/透明亚克力 Fresnel 双回波）、近距饱和与 SNR 丢点模型、`Mid360ReflectivityModel` 封装类，并全量重导出标定工具。
+- `Mid360ReflectivityModel.ts` 编解码 SDK2 标签并按确定性随机序列生成单、双回波。
+- `mid360/optics.ts` 为前向模型和标定共用的纯计算层，包含 905 nm 材质预设、菲涅耳反射、近距饱和和丢点模型。
 - `Mid360CalibrationUtils.ts`：905 nm 参数边界校验（`validateNir905Params`）、声明式场馆标定覆盖合并（`mergeCalibrationOverrides`）与多角度实测点云拟合（`fitMaterialFromRealScans`）。
 
 ## 契约与不变量

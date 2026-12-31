@@ -12,7 +12,7 @@ import {
   computeBaseReflectivity905nm,
   type Mid360SensorConfig,
   type Nir905MaterialParams,
-} from './Mid360ReflectivityModel';
+} from './mid360/optics';
 
 /** Calibration JSON override document format (compatible with `scripts/assets/nir905-materials.json`). */
 export interface Nir905CalibrationOverrideDoc {

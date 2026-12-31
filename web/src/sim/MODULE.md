@@ -4,6 +4,7 @@ TypeScript 无头仿真核心。逻辑使用右手 Z-up、SI 单位和 2027 官�
 
 ## 会话与帧顺序
 - [session/](session/) 按职责保存状态。入口负责切场和换席，等待清单和场景后校验请求序号。复用场景时同步激活并发布新视角。
+- `sessionFrameAssembler` 组装视图和比赛快照。`frame/combat.ts` 投影弹道目标和瞄准输入，`coreArm/` 提供逆运动学所需几何与碰撞间隙检测。
 - `SessionRuntime` 管理动画调度和物理错误。生产模式下 WASM 加载失败必须显式上报，禁止静默切到运动学驱动。
 - `SessionVehicles` 管理换包和场景复用。同型号仍校验清单、MJCF 和碰撞网格摘要，原席位换包保留裁判状态和位姿。
 - `SessionRoster`、`FormationPlan` 和 `roomPresence` 维护阵型、席位、出生点及碰撞体。`SessionAuthority` 接收房主帧，保证复位序号单调。
