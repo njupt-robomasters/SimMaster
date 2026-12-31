@@ -76,7 +76,7 @@ This software is based in part on the work of the Independent JPEG Group.
 
 ---
 
-## 4. 开源赛场、道具与战车衍生资产归属（CC BY-NC-SA 4.0）
+## 4. 开源赛场、战车衍生资产与授权音乐归属
 
 以下源自 RoboMaster 官方图纸与高校战队开源机械结构的 3D 衍生资产统一适用 **[CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)**（[法律正文](https://creativecommons.org/licenses/by-nc-sa/4.0/legalcode)）：
 
@@ -86,6 +86,8 @@ This software is based in part on the work of the Independent JPEG Group.
 | **轮腿步兵**<br>(`assets/robots/wheel_leg/`) | `【RM2026-串联腿步兵机械结构开源】`<br>南京航空航天大学金城学院 · Born of Fire 战队 | [论坛 #1938192](https://bbs.robomaster.com/article/1938192) | 二次修改与仿真适配：**调整电机型号、减速比、局部机械结构及控制板/传感器配置**（非原战队 1:1 实车参数，以 `robot.json` / `ecu.json` / `physics/mujoco.xml` 为准）；重建压缩网格、法线材质与运动学关节碰撞体。 |
 | **过洞哨兵**<br>(`assets/robots/tunnel_sentry/`) | `【RM2026-元胤哨兵机器人机械结构开源】`<br>华南理工大学 · 华南虎战队 | [论坛 #1969791](https://bbs.robomaster.com/article/1969791) | 二次修改与仿真适配：**调整电机型号、减速比、局部机械结构及控制板/传感器配置**（非原战队 1:1 实车参数，以 `robot.json` / `ecu.json` / `physics/mujoco.xml` 为准）；重建分件材质、装甲挂点、折叠关节与碰撞体。 |
 
+- **授权背景音乐**：《机甲之心》（`assets/audio/bgm/robot_heart.mp3`）由 **华南理工大学 · 华南虎战队 · RoboSouls** 创作，已取得华南理工大学华南虎战队授权用于 SimMaster 非商业展示与仿真体验，著作权归原作者及华南虎战队所有。
+- **战队队徽**：`assets/images/credits/south-china-tigers.png`（华南理工大学 · 华南虎战队）与 `assets/images/credits/born-of-fire.png`（南京航空航天大学金城学院 · Born of Fire 战队）仅用于开源署名与授权致谢展示，标识权利归对应高校战队所有。
 - **原创辅助资产**：机器人装甲板数字贴纸图集由脚本程序化绘制；独立体育馆外景（`assets/environments/default_studio/`）由 SimMaster 原创构建。
 
 ---

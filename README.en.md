@@ -185,8 +185,6 @@ Download the portable archive for your platform from **[GitHub Releases][release
 <details>
 <summary><strong>Advanced: Browser + Standalone Engine / Build from Source</strong></summary>
 
-<br />
-
 #### Option 3: Browser + Standalone Local Engine
 
 1. Download `SimMaster-Engine-<version>-<platform>.zip` from [GitHub Releases][releases] and extract it to a writable folder.
@@ -226,12 +224,14 @@ cd SimMaster
 
 - **Source Code**: Licensed under the [MIT License](LICENSE) unless noted otherwise; QEMU 9.2.4 and marked [STM32 machine sources](backend/qemu-mcu/) use **GPL-2.0-or-later**. See [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md) for full component notices.
 - **Derivative 3D Assets**: Built-in arena and robot models are adapted from the open-source works below under [**CC BY-NC-SA 4.0**](https://creativecommons.org/licenses/by-nc-sa/4.0/) (Attribution-NonCommercial-ShareAlike), with selected motor, mechanical, and ECU adjustments for simulation.
+- **Authorized Background Music**: Background track *Robot Heart* (《机甲之心》) by **South China University of Technology · South China Tigers · RoboSouls**, used with authorization for non-commercial simulation.
 
-| Category | Original Open-Source Work | Authors / Teams | Source |
+| Category | Original / Authorized Work | Authors / Teams | Source / License |
 | :--- | :--- | :--- | :--- |
 | **Official Arena** | `RMU 2027 场地图纸 & 可移动道具开源` | DJI / RoboMaster Organizing Committee | [BBS #1970956](https://bbs.robomaster.com/article/1970956) |
 | **Wheel-Legged Infantry** | `【RM2026-串联腿步兵机械结构开源】` | NJU Jincheng College · Born of Fire | [BBS #1938192](https://bbs.robomaster.com/article/1938192) |
 | **Tunnel Sentry** | `【RM2026-元胤哨兵机器人机械结构开源】` | South China Univ. of Tech. · South China Tigers | [BBS #1969791](https://bbs.robomaster.com/article/1969791) |
+| **Background Music** | *Robot Heart* (《机甲之心》) | South China Univ. of Tech. · South China Tigers · RoboSouls | Used with permission |
 
 <sub>Notice: RoboMaster / RMUC / RMUL names and official marks belong to SZ DJI Technology Co., Ltd. / RoboMaster Organizing Committee. SimMaster is an independent non-commercial open-source community project.</sub>
 
