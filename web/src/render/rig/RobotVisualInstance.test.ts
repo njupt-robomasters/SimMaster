@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { expect, it, vi } from 'vitest';
 import { createSampleFrame } from '../__tests__/renderFrameFixture';
+import { robotBodyPaths } from '../__tests__/robotBodyFixture';
 import { RobotShadows } from './RobotOverlays';
 import type { LoadedRobotProfile } from './RobotProfile';
 import { RobotVisualInstance } from './RobotVisualInstance';
@@ -12,7 +13,7 @@ function profileWithStrip(profileId: string): LoadedRobotProfile {
   strip.material.name = 'rear.health_bar';
   templateRoot.add(strip);
   return {
-    profileId, manifest: { profileId }, materialsCfg: {}, templateRoot,
+    profileId, manifest: { profileId, ...robotBodyPaths }, materialsCfg: {}, templateRoot,
     ownedGeometries: [], xmlPivotsThree: new Map(), baseHeightM: 0.2,
     bodyHeightM: 0.6, roofHeightM: 0.4, collisionRadiusM: 0.31,
     rearLedInverted: false, healthBarUvReversed: false, fpvMountLinkName: null,

@@ -74,6 +74,65 @@ def unpacked_file(archive, relative):
     return max(candidates)[2]
 
 
+def verify_robot_layers(zf, root):
+    """Check the staged desktop index, including any factory firmware overrides."""
+    manifest = json.loads(zf.read(root + 'manifest.json'))
+    entries = {f['path']: f for f in manifest['files'] if f['path'].startswith('robots/')}
+    actual = {path.removeprefix(root) for path in zf.namelist() if path.startswith(root + 'robots/')}
+    if actual != entries.keys():
+        raise ValueError(f'Robot files differ from the asset index: {actual ^ entries.keys()}')
+    scenarios = json.loads(Path('scripts/fixtures/mcu-scenarios.json').read_text(encoding='utf-8'))
+    required = {item['profile']: sorted(item['rmppApps']) for item in scenarios}
+    if not required or len(required) != len(scenarios):
+        raise ValueError('Missing or duplicate official MCU scenarios')
+    bodies, local, declared, images = set(), set(), set(), set()
+    for path, entry in entries.items():
+        _, profile, name = path.split('/', 2)
+        body_id = 'robot_' + profile
+        extension = name.startswith('local/')
+        bundle = manifest['bundles'][entry['bundleId']]
+        expected = ('robot-local:' + profile, 'robot-local', [body_id]) if extension else (body_id, 'robot', ['core'])
+        if (entry['bundleId'], bundle['kind'], bundle['dependencies']) != expected:
+            raise ValueError(f'Wrong robot layer: {path}')
+        info = zf.getinfo(root + path)
+        if stat.S_ISLNK(info.external_attr >> 16) or info.file_size != entry['sizeBytes']:
+            raise ValueError(f'Invalid indexed robot file: {path}')
+        with zf.open(info) as stream:
+            if checksum(stream) != entry['sha256']:
+                raise ValueError(f'Robot SHA-256 mismatch: {path}')
+        if name == 'robot.json':
+            bodies.add(profile)
+        if name == 'local/ecu.json':
+            local.add(profile)
+            ecu = json.loads(zf.read(info))
+            if ecu['schemaVersion'] != 2 or not 1 <= len(ecu['boards']) <= 32:
+                raise ValueError(f'Invalid local ECU: {path}')
+            if profile in required and sorted(b['boardId'] for b in ecu['boards']) != required[profile]:
+                raise ValueError(f'Incomplete official board set: {profile}')
+            for board in ecu['boards']:
+                firmware = board['firmwarePath']
+                if not re.fullmatch(r'local/firmware/[A-Za-z0-9_-][A-Za-z0-9_.-]{0,123}\.elf', firmware):
+                    raise ValueError(f'Wrong factory firmware path: {firmware}')
+                declared.add(f'robots/{profile}/{firmware}')
+        elif not extension and (name.split('/')[-1].lower() in {'ecu.json', 'motors.json', 'supercaps.json'}
+                                or {'local', 'firmware'} & set(name.lower().split('/'))
+                                or name.lower().endswith('.board.json')):
+            raise ValueError(f'Outdated ECU layout: {path}')
+        if name.lower().endswith('.elf'):
+            images.add(path)
+            if (not 0 < info.file_size < 500000 or stat.S_IMODE(info.external_attr >> 16) != 0o444
+                    or not info.external_attr & 1):
+                raise ValueError(f'Invalid read-only factory image: {path}')
+    for path in entries:
+        _, profile, name = path.split('/', 2)
+        if profile not in bodies or (name.startswith('local/') and profile not in local):
+            raise ValueError(f'Incomplete robot layer: {path}')
+    if declared != images:
+        raise ValueError(f'Firmware differs from the ECU: {declared ^ images}')
+    if missing := required.keys() - local:
+        raise ValueError(f'Missing official MCU profiles: {sorted(missing)}')
+
+
 def verify_archive(archive, rid, version, standalone):
     platform, mujoco = PLATFORMS[rid]
     mac = platform == 'macos'
@@ -141,6 +200,7 @@ def verify_archive(archive, rid, version, standalone):
                 if zf.read(dest) != source.read_bytes():
                     raise ValueError(f'{archive}: stale OpenOCD file {dest}')
         if not standalone:
+            verify_robot_layers(zf, resources + 'app/web/assets/')
             manifest = json.loads(zf.read(resources + 'package-manifest.json'))
             if manifest['rid'] != rid or manifest['releaseVersion'] != version:
                 raise ValueError(f'{archive}: unexpected build identity')

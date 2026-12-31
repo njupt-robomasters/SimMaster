@@ -10,7 +10,7 @@ import { robotZipDrop } from '@/ui/common/robotZipDrop';
 import { AlgorithmPeripheralsSection } from './AlgorithmPeripheralsSection';
 import { ArenaChamferFrame, SM_THEME, TacticalActionBtn } from './arenaTheme';
 import { McuRuntimeBadge } from './McuRuntimeBadge';
-import { McuBoardList, useMcuBoardControls } from './quickSim/McuBoardList';
+import { McuBoardList } from './quickSim/McuBoardList';
 import { QuickKeyBindings, useKeyCapture } from './quickSim/QuickKeyBindings';
 import { RobotParameterCards } from './quickSim/RobotParameterCards';
 import { useSensorBridge } from './quickSim/useSensorBridge';
@@ -165,17 +165,14 @@ export const QuickSimPopover = memo(function QuickSimPopover({
   const { t } = useI18n();
   const importRobotZip = useAppStore((s) => s.commands.importRobotZip);
   const pushToast = useAppStore((s) => s.pushToast);
-  const mode = useControlMode(controlSourceOverride, capabilitiesOverride);
+  const mode = useControlMode(controlSourceOverride, capabilitiesOverride, profileIdOverride);
   const { controlSource, capabilities, handleWakeup, handleDownload } = mode;
   const {
     robotCatalog, activeRobot, selectedProfileId, selectedRobotId,
     isLoggedInRobot, isVehicleSwitchLocked, handleProfileChange,
   } = useRobotProfile(controlSource, profileIdOverride);
   const capture = useKeyCapture();
-  const boards = useMcuBoardControls({
-    selectedProfileId, canUseOpenOcd: capabilities.canUseOpenOcd, mcuRuntimeOverride, mcuBoardsOverride,
-  });
-  const sensors = useSensorBridge(capabilities.canBridgeWslSensors);
+  const sensors = useSensorBridge(controlSource === 'mcu' && capabilities.canBridgeWslSensors);
 
   return (
     <ArenaChamferFrame
@@ -241,7 +238,12 @@ export const QuickSimPopover = memo(function QuickSimPopover({
           {controlSource === 'direct' ? (
             <QuickKeyBindings capture={capture} activeRobot={activeRobot} />
           ) : (
-            <McuBoardList controls={boards} />
+            <McuBoardList
+              selectedProfileId={selectedProfileId}
+              canUseOpenOcd={capabilities.canUseOpenOcd}
+              mcuRuntimeOverride={mcuRuntimeOverride}
+              mcuBoardsOverride={mcuBoardsOverride}
+            />
           )}
         </section>
 

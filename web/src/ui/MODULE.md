@@ -12,7 +12,7 @@ React 19、Tailwind v4 与 Canvas2D 视图层，负责常驻 3D 画布、2027 �
 - `hud/reticle/` 管理准星几何与绘制，`hud/markers/` 投影机器人标记，`hud/settlement/` 处理结算统计展示与动画播放。
 - `arena/GlobalTopChromeView.tsx` 连接画质、仿真与快捷浮层。`arena/room/` 支持房间面板，`arena/console/` 支持裁判与道具控制台。
 - `arena/playerSettings/` 管理玩家席位与偏好，`arena/quickGraphics/` 负责画质读数、后端选择和相机成像。
-- `arena/QuickSimPopover.tsx` 组合车型、控制模式和参数。`arena/quickSim/` 分管按键捕获、MCU 板卡操作、参数编辑和外设命令。
+- `arena/QuickSimPopover.tsx` 组合车型、控制模式和参数。`arena/quickSim/` 分管按键捕获、MCU 板卡、参数和外设命令。纯车体隐藏 MCU 入口，VT13 与底栏提示取当前车型本机扩展。
 - `arena/AlgorithmPeripheralsSection.tsx` 持有外设编辑状态。`arena/peripherals/` 分离串口、相机、雷达卡片，共用开关、挂载进度、草稿与 USB 标识校验。
 - `panels/` 包含启动页、主菜单、单机设置和独立浮窗。`lobby/`、`oscilloscope/` 与 `assetsCache/` 分管大厅、示波器和资产缓存。
 - `panels/Vt13Overlay.tsx` 管理遥控器显隐与拖动。`panels/vt13/` 分离 SVG 外观、坐标换算和按键锁定与回弹。

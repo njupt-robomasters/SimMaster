@@ -31,7 +31,8 @@ python cad/scripts/build.py --robot wheel_leg --robot-source <source-directory>
 
 - `--arena` 支持 `7v7`、`3v3`、`1v1`、`lab_flat` 或 `all`。使用 `--assets-dir` 指定输出素材根目录，默认 `assets/`。
 - `--export-patched-step` 额外写出可供 CAD 软件检视的修补图纸，默认落入本地 `cad/patched/` 和其 `props/` 子目录。使用 `--cad-dir` 可切换输出根目录。
-- `--robot` 通过 `lib/robots.py` 导入 `wheel_leg` 或 `tunnel_sentry`。输入结构和投稿要求见[机器人包指南](../docs/robot-package-guide.md)。
+- `--robot` 通过 `lib/robots.py` 按 `assets/robots/<profileId>/robot.json` 导入模型。输入结构和投稿要求见[机器人包指南](../docs/robot-package-guide.md)。
+- 指定 `--assets-dir tmp/robot-export/assets` 可导出独立车体，默认省略 `local/`。需要本机扩展时加 `--include-local`，复制电控清单、声明的 ELF、器件库与已登记的算法资源。请使用不含旧扩展的输出目录。原地重建模型保留原有扩展。
 
 ### 机器人零件分组
 

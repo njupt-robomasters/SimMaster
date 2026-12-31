@@ -9,7 +9,7 @@
 - `ArenaViewportController.ts` 持有唯一输入采样和仿真帧循环。`runtime/viewport/ViewportScene.ts` 经 `IRenderBackend` 和 `ViewportHandoff` 提交场景，`ViewportFrames.ts` 负责限帧、菜单轨道和图传翻转。
 - `runtime/viewport/` 下的 `ViewportHud`、`ViewportMcu`、`IndustrialCamera`、`GameplayFeedback` 分别负责 HUD、HIL 输入与姿态、工业相机推流、命中提示与音效。
 - `runtime/LocalEngineBridge.ts`：`LocalEngineClient` 事件桥接、Electron SHM、MCU HIL / VT13、桌面端自动更新状态同步与引擎合并日志导出。
-- `runtime/EngineAssetBinding.ts` 仅由控制端同步场景、入座车型及导入 ZIP。菜单连接不预取车辆，原生背景只同步场景，同图入场也须先补战车。连续切换取消过期请求，MCU 与光追启动等待当前视图提交，接管时核对本地覆盖。同名 ZIP 比较包内各文件摘要，仅活跃本车内容变化时暂停 MCU，提交或恢复旧包后按原位姿重启。直控驾驶中拒绝变更本车。
+- `runtime/EngineAssetBinding.ts` 仅由控制端同步场景和入座车体，菜单不预取车辆。仅本车 MCU 驾驶席同步本机扩展，`RobotLocalCatalog.ts` 按清单加载其控制与电机映射。光追和 MCU 等待当前视图提交，连续切换取消过期请求。ZIP 仅车体变化时重装本车物理，直控驾驶中拒绝此操作。活跃 MCU 更新须先暂停，提交或回滚后按原位姿重启，移除扩展则回到直控。
 - `runtime/RuntimeCommandRegistrar.ts` 将硬件、身份、系统与 `runtime/commands/` 下的会话、战车、玩家、裁判和房间命令注册到 Zustand。`RoomStoreSync.ts` 订阅房间变更，`RoomView.ts` 提供房间和成员投影。
 - `runtime/RoomRestore.ts` 仅同页刷新时凭房号和口令摘要重发一次 JOIN，席位和权限取自房主确认的 WELCOME。
 - `runtime/bundleCatalogResolver.ts` & `runtime/RuntimeDiagnostics.ts`：赛场/场馆/战车资源分包解析与 `window.__SIMMASTER_DIAG__` 诊断钩子。

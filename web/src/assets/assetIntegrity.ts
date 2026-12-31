@@ -1,8 +1,8 @@
 import type { AssetFileEntry } from '@/contracts';
+import { MAX_ASSET_BYTES } from '@/contracts/RobotAssetPaths';
 import { bytesToHex, sha256Sync } from '@/identity/cryptoPrimitives';
 import type { CachedAssetMeta, CachedAssetRecord } from './assetDb';
 
-const MAX_ASSET_BYTES = 25 * 1024 * 1024;
 const aliases: Record<string, readonly string[]> = {
   'application/json': ['text/json', 'text/plain'],
   'application/xml': ['text/xml', 'text/plain'],

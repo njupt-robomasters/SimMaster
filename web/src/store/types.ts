@@ -30,6 +30,7 @@ import type { DesktopHandoffState } from '@/app/desktopHandoff';
 import type { DesktopUpdateStage } from '@/ui/common/DesktopUpdateBanner';
 import type { LanguagePreference } from '@/i18n';
 import type { RobotParameterPatch } from '@/sim/robotParameterPatch';
+import type { RobotLocalMetadata } from '@/sim/types';
 
 export type {
   AppScreen,
@@ -144,7 +145,14 @@ export interface RobotCatalogEntry {
   hasFold?: boolean;
   hasLegs?: boolean;
   isCustomImported?: boolean;
-  boardCount?: number;
+  /** Body and ECU revision. Absent during boot and null for a body without a local package. */
+  localAssetKey?: string | null;
+  /** Only the UI and telemetry projection. Firmware bytes stay outside the store. */
+  local?: RobotLocalMetadata;
+}
+
+export function supportsRobotMcu(robot: RobotCatalogEntry | undefined): boolean {
+  return !!robot && (robot.isCustomImported ? !!robot.local : robot.localAssetKey !== null);
 }
 
 export interface AudioConfig {

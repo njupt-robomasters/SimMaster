@@ -47,7 +47,7 @@ function engine(local = false) {
 }
 
 describe('Engine asset publication', () => {
-  it('projects the selected dependency graph, including ELF files, without altering the catalog', async () => {
+  it('projects a direct-drive scene without ECU or ELF files and keeps the original catalog', async () => {
     const { assets, selection, origin } = await scene();
     const { blobs, transport } = engine();
     const original = JSON.stringify(selection.official.manifest);
@@ -60,8 +60,11 @@ describe('Engine asset publication', () => {
       'manifest.json', 'arenas/lab_flat/field.glb', 'arenas/lab_flat/physics/mujoco.xml',
       'textures/concrete-mr.webp', 'textures/armor-matrix.png', 'textures/armor-module.glb', 'robots/wheel_leg/robot.json',
       'robots/wheel_leg/model/materials.json', 'robots/wheel_leg/model/robot.glb',
-      'robots/wheel_leg/physics/mujoco.xml', 'robots/wheel_leg/ecu.json', 'robots/wheel_leg/firmware/up.elf',
+      'robots/wheel_leg/physics/mujoco.xml',
     ]));
+    expect(paths.some(path => path.includes('/local/'))).toBe(false);
+    expect(transport.planAssets.mock.calls[0][0].localRobotIds).toBeUndefined();
+    expect(origin.mock.calls.some(([url]) => String(url).includes('/local/'))).toBe(false);
     expect(paths.some(path => /^(audio|i18n|images\/ui|arenas\/rmuc2027_7v7|robots\/tunnel_sentry)\//.test(path))).toBe(false);
     expect(await blobs.get(files.find(f => f.path === 'manifest.json')!.sha256)!.text()).toBe(original);
     expect(transport.putAsset).toHaveBeenCalledTimes(new Set(files.map(file => file.sha256)).size);
@@ -78,6 +81,27 @@ describe('Engine asset publication', () => {
     expect(await syncEngineAssets(assets, restart.transport, selection, signal)).toBe(true);
     expect(restart.transport.putAsset).not.toHaveBeenCalled();
     expect(restart.transport.commitAssets).toHaveBeenCalledOnce();
+    assets.dispose();
+  });
+
+  it('limits both the plan and verified uploads to the MCU driver even with another occupied robot', async () => {
+    const { assets, selection, origin } = await scene();
+    selection.official.profiles.add('tunnel_sentry');
+    selection.official.bundles.push('robot_tunnel_sentry', 'robot-local:tunnel_sentry');
+    const { transport } = engine();
+    await syncEngineAssets(assets, transport, { ...selection, localProfileId: 'wheel_leg' }, signal);
+    const [plan] = transport.planAssets.mock.calls[0];
+    expect(transport.commitAssets.mock.calls[0][0]).toEqual(plan);
+    expect(plan.localRobotIds).toEqual(['wheel_leg']);
+    expect(plan.files.map(file => file.path)).toEqual(expect.arrayContaining([
+      'robots/tunnel_sentry/robot.json', 'robots/wheel_leg/local/ecu.json',
+      'robots/wheel_leg/local/firmware/up.elf', 'robots/wheel_leg/local/firmware/down.elf',
+    ]));
+    expect(plan.files.some(file => file.path.startsWith('robots/tunnel_sentry/local/'))).toBe(false);
+    expect(origin.mock.calls.some(([url]) => String(url).includes('/tunnel_sentry/local/'))).toBe(false);
+    await expect(syncEngineAssets(assets, transport, { ...selection, localProfileId: 'missing' }, signal))
+      .rejects.toThrow('Missing local robot bundle');
+    expect(transport.planAssets).toHaveBeenCalledOnce();
     assets.dispose();
   });
 

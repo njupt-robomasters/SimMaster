@@ -1,4 +1,6 @@
 #include "assets.hpp"
+#include "elf.hpp"
+#include "robot_layers.hpp"
 #include <pugixml.hpp>
 
 namespace sm {
@@ -28,6 +30,51 @@ fs::path resolve(const fs::path &root, const string &name) {
     }
     require(fs::is_regular_file(path), "Missing file " + name);
     return path;
+}
+fs::path bodyFile(const fs::path &root, const string &name) {
+    require(robot::bodyPath(name), "Robot body cannot reference controller files");
+    return resolve(root, name);
+}
+void validateBodyFields(const Json &robot) {
+    for (auto key : {"ecu", "local", "firmware", "firmwareControls", "boards", "canLinks", "canMessages",
+                     "actuators", "referee", "superCap", "motors", "supercaps"})
+        require(!robot.contains(key), "Controller data in robot.json: " + string(key));
+    if (robot.contains("launcher")) {
+        const auto &launcher = robot.at("launcher");
+        require(launcher.is_object() && launcher.size() == 2 &&
+                launcher.at("wheelRadiusM").get<double>() > 0 && launcher.at("shotsPerRev").get<double>() > 0,
+                "Invalid launcher geometry");
+    }
+}
+void validateBindings(const Json &robot, const Json &ecu, const Names &synced) {
+    Names actuators, inputs;
+    if (ecu.contains("actuators")) {
+        require(ecu.at("actuators").is_array(), "Invalid actuators");
+        for (const auto &binding : ecu.at("actuators")) {
+            auto name = field(binding, "name"), leg = field(binding, "transmission");
+            require(!trim(name).empty() && actuators.insert(name).second, "Invalid actuator name");
+            if (!leg.empty()) require(inputs.insert(leg + "." + field(binding, "transmissionInput")).second,
+                                      "Repeated transmission input");
+        }
+    }
+    if (ecu.contains("launcher")) {
+        const auto &launcher = ecu.at("launcher");
+        require(robot.contains("launcher") && launcher.is_object() && launcher.size() == 3,
+                "Launcher requires body geometry and three motor bindings");
+        for (auto key : {"left", "right", "feeder"})
+            require(actuators.contains(field(launcher, key)), "Unknown launcher actuator");
+    }
+    if (ecu.contains("transmissions")) {
+        require(ecu.at("transmissions").is_array(), "Invalid transmission bindings");
+        for (const auto &leg : ecu.at("transmissions")) {
+            auto name = field(leg, "name"), hip = field(leg, "hip"), knee = field(leg, "knee");
+            const auto &body = robot.at("transmissions").at(name);
+            require(synced.contains(hip) && synced.contains(knee) && body.at("joints") == Json::array({hip, knee}) &&
+                    body.at("mirror") == leg.at("mirror"), "Inconsistent transmission " + name);
+            require(inputs.erase(name + ".A") && inputs.erase(name + ".E"), "Missing transmission input");
+        }
+    }
+    require(inputs.empty(), "Unknown transmission input");
 }
 void checkVisual(const fs::path &file, const Json &materials, const Names &joints, const Names &bodies) {
     auto raw = readFile(file);
@@ -98,11 +145,21 @@ const Json &boardProfile(const Json &binding) {
     require(it != library.end(), "Unknown board profile");
     return it->second;
 }
-void validateRobot(const fs::path &root) {
+bool isFactoryPath(string_view relative) {
+    constexpr string_view prefix = "local/firmware/";
+    return relative.starts_with(prefix) && relative.ends_with(".elf") && relative.find('/', prefix.size()) == relative.npos;
+}
+fs::path factoryFirmware(const fs::path &root, const Json &binding) {
+    const auto name = field(binding, "firmwarePath");
+    require(isFactoryPath(name), "Expected factory firmware in local/firmware/");
+    return resolve(root, name);
+}
+Json validateRobot(const fs::path &root, bool withLocal) {
     auto robot = readJson(resolve(root, "robot.json"));
     auto id = field(robot, "profileId");
     require(identifier(id) && root.filename() == id && robot.at("schemaVersion") == 4 &&
             robot.at("coordinateConvention") == "mujoco_z_up", "Invalid robot manifest");
+    validateBodyFields(robot);
     names(robot.at("roles"));
     names(robot.at("capabilitySlots"));
     const auto synced = names(robot.at("syncJoints"));
@@ -113,11 +170,11 @@ void validateRobot(const fs::path &root) {
     require(standing.at("baseHeightM").get<double>() >= 0, "Invalid standing pose");
     for (auto name : {"maxSpeedMps", "accelMps2", "spinTopAccelRadS2", "stopDecelMps2"})
         require(robot.at("directDrive").at(name).get<double>() > 0, "Invalid drive parameters");
-    const auto physics = resolve(root, field(robot, "physicsPath"));
+    const auto physics = bodyFile(root, field(robot, "physicsPath"));
     const auto xml = readFile(physics);
     pugi::xml_document doc;
     require(doc.load_buffer(xml.data(), xml.size()) && doc.child("mujoco") && !doc.select_node("//include"), "Expected self-contained MJCF");
-    for (auto n : doc.select_nodes("/mujoco/asset/mesh")) resolve(physics.parent_path(), n.node().attribute("file").value());
+    for (auto n : doc.select_nodes("/mujoco/asset/mesh")) bodyFile(physics.parent_path(), n.node().attribute("file").value());
     auto body = doc.child("mujoco").child("worldbody").child("body");
     require(!body.next_sibling("body") && string_view(body.attribute("name").value()) == "base_link" &&
             string_view(body.child("freejoint").attribute("name").value()) == "root_free" &&
@@ -166,18 +223,19 @@ void validateRobot(const fs::path &root) {
         length2(armor.at("localPosMj"));
     }
     require(index > 0, "Missing armor");
-    checkVisual(resolve(root, field(robot, "visualPath")), readJson(resolve(root, field(robot, "materialsPath"))), synced, bodies);
-    if (!fs::exists(root / "ecu.json")) return;
-    const auto ecu = readJson(resolve(root, "ecu.json"));
+    checkVisual(bodyFile(root, field(robot, "visualPath")), readJson(bodyFile(root, field(robot, "materialsPath"))), synced, bodies);
+    if (!withLocal) return nullptr;
+    auto ecu = readJson(resolve(root, "local/ecu.json"));
     auto &boards = ecu.at("boards");
     require(ecu.at("schemaVersion") == 2 && boards.is_array() && !boards.empty() && boards.size() <= 32, "Invalid ECU");
     Names ids;
     for (auto &board : boards) {
         auto boardId = field(board, "boardId");
         require(identifier(boardId) && ids.insert(lower(boardId)).second && field(board, "mips", 1) > 0 &&
-                bodies.contains(field(board, "mountLink")), "Invalid board");
-        resolve(root, field(board, "firmwarePath"));
-        boardProfile(board);
+                !trim(field(board, "type")).empty() && bodies.contains(field(board, "mountLink")), "Invalid board");
+        Flash(boardProfile(board)).segments(readFile(factoryFirmware(root, board)));
     }
+    validateBindings(robot, ecu, synced);
+    return ecu;
 }
 } // namespace sm

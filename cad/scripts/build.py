@@ -40,12 +40,13 @@ def main():
     p.add_argument("--cad-dir", type=Path, default=REPO_ROOT / "cad")
     p.add_argument("--robot", help="Profile directory under assets/robots")
     p.add_argument("--robot-source", type=Path, help="Directory containing the robot's source model")
+    p.add_argument("--include-local", action="store_true", help="Include this robot's local ECU and firmware in a separate export")
     args = p.parse_args()
-    if args.robot or args.robot_source:
+    if args.robot or args.robot_source or args.include_local:
         if not (args.robot and args.robot_source):
             p.error("--robot and --robot-source must be specified together")
         from lib.robots import build_robot
-        build_robot(args.robot_source, args.robot, args.assets_dir / "robots")
+        build_robot(args.robot_source, args.robot, args.assets_dir / "robots", include_local=args.include_local)
         return
 
     try:

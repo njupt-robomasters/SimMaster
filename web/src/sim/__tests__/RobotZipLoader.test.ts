@@ -8,211 +8,60 @@ import { AssetManager } from '@/assets';
 import { AssetModelLoader } from '@/render/AssetModelLoader';
 import { loadRobotZipPackage, loadRobotZipPackageSync, WebLocalSession } from '../index';
 import { addVec3, rotateVec3ByQuat, vec3 } from '../math3d';
-
-function utf8(str: string): Uint8Array {
-  return new TextEncoder().encode(str);
-}
-
-/** Constructs a valid minimal GLB 2.0 binary buffer containing specified node and material names */
-function buildMinimalValidGlb(nodeNames: string[], materialNames: string[], overrides = {}): Uint8Array {
-  const gltfJson = JSON.stringify({
-    asset: { version: '2.0' },
-    buffers: [{ byteLength: 4 }],
-    nodes: nodeNames.map((name) => ({ name })),
-    materials: materialNames.map((name) => ({ name })),
-    ...overrides,
-  });
-  let jsonBytes = utf8(gltfJson);
-  const jsonPad = (4 - (jsonBytes.byteLength % 4)) % 4;
-  if (jsonPad > 0) {
-    const padded = new Uint8Array(jsonBytes.byteLength + jsonPad);
-    padded.set(jsonBytes);
-    padded.fill(0x20, jsonBytes.byteLength); // space padding per GLB spec
-    jsonBytes = padded;
-  }
-
-  const binBytes = new Uint8Array([0, 0, 0, 0]);
-  const totalLen = 12 + 8 + jsonBytes.byteLength + 8 + binBytes.byteLength;
-  const out = new Uint8Array(totalLen);
-  const view = new DataView(out.buffer);
-
-  // Header
-  view.setUint32(0, 0x46546c67, true); // "glTF"
-  view.setUint32(4, 2, true); // version 2
-  view.setUint32(8, totalLen, true);
-
-  // JSON chunk
-  view.setUint32(12, jsonBytes.byteLength, true);
-  view.setUint32(16, 0x4e4f534a, true); // "JSON"
-  out.set(jsonBytes, 20);
-
-  // BIN chunk
-  const binOff = 20 + jsonBytes.byteLength;
-  view.setUint32(binOff, binBytes.byteLength, true);
-  view.setUint32(binOff + 4, 0x004e4942, true); // "BIN\0"
-  out.set(binBytes, binOff + 8);
-
-  return out;
-}
-
-function buildValidPackageFiles(prefix = ''): Record<string, Uint8Array> {
-  const p = (rel: string) => `${prefix}${rel}`;
-  const manifest = {
-    schemaVersion: 4,
-    profileId: 'custom_omni',
-    displayNameKey: 'custom.OmniInfantry',
-    roles: ['Infantry'],
-    capabilitySlots: ['Chassis', 'Gimbal', 'Launcher17mm', 'Armor', 'Camera'],
-    visualPath: 'model/robot.glb',
-    materialsPath: 'model/materials.json',
-    physicsPath: 'physics/robot.xml',
-    coordinateConvention: 'mujoco_z_up',
-    standingPose: {
-      baseHeightM: 0.12,
-      wheelRadiusM: 0.06,
-      collisionRadiusM: 0.3,
-      collisionHeightM: 0.45,
-      bodyHeightM: 0.45,
-    },
-    joints: {
-      gimbalYaw: { link: 'yaw_link', joint: 'yaw_joint', axisMj: [0, 0, 1], offsetMj: [0, 0, 0.08] },
-      gimbalPitch: {
-        link: 'pitch_link',
-        joint: 'pitch_joint',
-        axisMj: [0, 1, 0],
-        minDeg: -25,
-        maxDeg: 35,
-        offsetMj: [0, 0, 0.14],
-      },
-    },
-    directDrive: {
-      maxSpeedMps: 3.8,
-      accelMps2: 24,
-      reverseBrakeMps2: 32,
-      stopDecelMps2: 20,
-      chassisFollowGain: 9,
-      chassisFollowMaxRateRadS: 7,
-      spinTopRateRadS: 9,
-      spinTopAccelRadS2: 100,
-      jumpVelocityMps: 0,
-      gravityMps2: 9.81,
-      maxStepHeightM: 0.1,
-      maxSlopeDeg: 30,
-    },
-    syncJoints: ['wheel_l_joint', 'wheel_r_joint', 'yaw_joint', 'pitch_joint'],
-    kinematics: {
-      canStrafe: true,
-      canJump: false,
-      wheelJoints: ['wheel_l_joint', 'wheel_r_joint'],
-    },
-    mounts: {
-      armor: [
-        { id: 0, side: 'front', parentLink: 'base_link', localPosMj: [0.25, 0, 0], outwardNormalMj: [1, 0, 0] },
-        { id: 1, side: 'left', parentLink: 'base_link', localPosMj: [0, 0.25, 0], outwardNormalMj: [0, 1, 0] },
-      ],
-      muzzle: { mountLink: 'pitch_link', localPose: { xyz: [0.25, 0, 0] } },
-      fpv: { mountLink: 'pitch_link', localPose: { xyz: [0.12, 0, 0.05] }, fovDeg: 64 },
-      tpv: { mountLink: 'base_link', distanceM: 1.6, heightOffsetM: 0.5, lookAheadHeightM: 0.3, fovDeg: 60 },
-      industrialCameras: [{ id: 'aim', mountLink: 'pitch_link', localPose: { xyz: [0.12, 0, 0.05] } }],
-    },
-  };
-
-  const materials = {
-    schemaVersion: 2,
-    profileId: 'custom_omni',
-    materials: {
-      'base_link.cnc': { partId: 'base_link', materialGroup: 'cnc' },
-    },
-    links: {
-      wheel_l_link: { joint: 'wheel_l_joint', axis: [0, 1, 0] },
-      wheel_r_link: { joint: 'wheel_r_joint', axis: [0, 1, 0] },
-      yaw_link: { joint: 'yaw_joint', axis: [0, 0, 1] },
-      pitch_link: { joint: 'pitch_joint', axis: [0, 1, 0] },
-    },
-  };
-
-  const robotXml = `<?xml version="1.0" encoding="utf-8"?>
-<mujoco model="custom_omni">
-  <asset>
-    <mesh name="base_col" file="collision/base.stl" />
-  </asset>
-  <worldbody>
-    <body name="base_link" pos="0 0 0.12">
-      <freejoint name="root_free" />
-      <body name="wheel_l_link"><joint name="wheel_l_joint" type="hinge" axis="0 1 0" /></body>
-      <body name="wheel_r_link"><joint name="wheel_r_joint" type="hinge" axis="0 1 0" /></body>
-      <body name="yaw_link">
-        <joint name="yaw_joint" type="hinge" axis="0 0 1" />
-        <body name="pitch_link">
-          <joint name="pitch_joint" type="hinge" axis="0 1 0" />
-        </body>
-      </body>
-    </body>
-  </worldbody>
-  <actuator>
-    <motor name="m_wl" joint="wheel_l_joint" />
-    <motor name="m_wr" joint="wheel_r_joint" />
-    <motor name="m_yaw" joint="yaw_joint" />
-    <motor name="m_pitch" joint="pitch_joint" />
-  </actuator>
-</mujoco>`;
-
-  const ecu = {
-    schemaVersion: 2,
-    boards: [
-      { boardId: 'main', type: 'C_BOARD', mountLink: 'base_link', firmwarePath: 'firmware/main.elf' },
-    ],
-  };
-
-  const glb = buildMinimalValidGlb(
-    ['base_link', 'wheel_l_link', 'wheel_r_link', 'yaw_link', 'pitch_link'],
-    ['base_link.cnc'],
-  );
-
-  return {
-    [p('robot.json')]: utf8(JSON.stringify(manifest)),
-    [p('model/robot.glb')]: glb,
-    [p('model/materials.json')]: utf8(JSON.stringify(materials)),
-    [p('physics/robot.xml')]: utf8(robotXml),
-    [p('physics/collision/base.stl')]: new Uint8Array([1, 2, 3, 4]),
-    [p('ecu.json')]: utf8(JSON.stringify(ecu)),
-    [p('firmware/main.elf')]: new Uint8Array([0x7f, 0x45, 0x4c, 0x46]),
-  };
-}
+import { buildBodyFiles, buildMinimalValidGlb, buildValidPackageFiles, utf8 } from '../robotZip/__tests__/fixtures';
 
 describe('RobotZipLoader — Drag-and-Drop Robot Zip Validation', () => {
-  it('reads the launcher from the ZIP ECU and rejects invalid telemetry conversions', () => {
+  it('keeps launcher geometry on the body and checks the local actuator mapping separately', () => {
     const files = buildValidPackageFiles();
-    const ecu = JSON.parse(new TextDecoder().decode(files['ecu.json']));
-    const launcher = { left: 'flyLeft', right: 'flyRight', feeder: 'feed', wheelRadiusM: 0.03, shotsPerRev: 3.9 };
-    const load = (patch: Partial<typeof launcher>) => {
-      files['ecu.json'] = utf8(JSON.stringify({ ...ecu, launcher: { ...launcher, ...patch } }));
+    const ecu = JSON.parse(new TextDecoder().decode(files['local/ecu.json']));
+    const body = JSON.parse(new TextDecoder().decode(files['robot.json']));
+    const launcher = { left: 'flyLeft', right: 'flyRight', feeder: 'feed' };
+    const geometry = { wheelRadiusM: 0.03, shotsPerRev: 3.9 };
+    const actuators = Object.values(launcher).map(name => ({ name }));
+    const load = (metrics: unknown, mapping: unknown) => {
+      files['robot.json'] = utf8(JSON.stringify({ ...body, launcher: metrics }));
+      files['local/ecu.json'] = utf8(JSON.stringify({ ...ecu, actuators, launcher: mapping }));
       const result = loadRobotZipPackageSync(zipSync(files));
       result.package?.dispose();
       return result;
     };
-    expect(load({}).package?.manifest.launcher).toEqual(launcher);
-    for (const patch of [{ wheelRadiusM: 0 }, { shotsPerRev: -1 }, { feeder: '' }]) {
-      expect(load(patch).errors[0]).toMatchObject({ stage: 'ecu.json', message: expect.stringContaining('launcher') });
+    const valid = load(geometry, launcher);
+    expect(valid.package?.manifest.launcher).toEqual(geometry);
+    expect(valid.package?.local?.launcher).toEqual(launcher);
+    expect(load(geometry, undefined).valid).toBe(true);
+    expect(load(undefined, launcher).valid).toBe(false);
+    for (const patch of [{ wheelRadiusM: 0 }, { shotsPerRev: -1 }, { feeder: 'feed' }]) {
+      expect(load({ ...geometry, ...patch }, launcher).errors[0]).toMatchObject({
+        stage: 'robot.json', message: expect.stringContaining('launcher'),
+      });
+    }
+    for (const patch of [{ feeder: '' }, { left: 'missing' }, { shotsPerRev: 6 }]) {
+      expect(load(geometry, { ...launcher, ...patch }).errors[0]).toMatchObject({
+        stage: 'local/ecu.json', message: expect.stringContaining('launcher'),
+      });
     }
   });
 
-  it('uses the ZIP ECU for firmware controls, ignores robot.json substitution and rejects incomplete labels', () => {
+  it('uses the ZIP ECU for firmware controls, rejects robot.json substitution and rejects incomplete labels', () => {
     const files = buildValidPackageFiles();
     const control = { 'zh-CN': '站立', 'en-US': 'Stand' };
     const binding = { key: 'V', label: control };
     const firmwareControls = { vt13: { pause: control }, keyboard: [binding] };
     const fromFile = (name: string) => JSON.parse(new TextDecoder().decode(files[name]));
-    const ecu = fromFile('ecu.json');
-    files['robot.json'] = utf8(JSON.stringify({ ...fromFile('robot.json'), firmwareControls }));
+    const ecu = fromFile('local/ecu.json');
+    const body = files['robot.json'];
     const load = (controls?: unknown) => {
-      files['ecu.json'] = utf8(JSON.stringify({ ...ecu, firmwareControls: controls }));
+      files['local/ecu.json'] = utf8(JSON.stringify({ ...ecu, firmwareControls: controls }));
       const result = loadRobotZipPackageSync(zipSync(files));
       result.package?.dispose();
       return result;
     };
-    expect(load().package?.manifest.firmwareControls).toBeUndefined();
-    expect(load(firmwareControls).package?.manifest.firmwareControls).toEqual(firmwareControls);
+    files['robot.json'] = utf8(JSON.stringify({ ...fromFile('robot.json'), firmwareControls }));
+    expect(load().errors[0]).toMatchObject({ stage: 'robot.json', message: expect.stringContaining('firmwareControls') });
+    files['robot.json'] = body;
+    expect(load().package?.local?.firmwareControls).toBeUndefined();
+    expect(load(firmwareControls).package?.local?.firmwareControls).toEqual(firmwareControls);
+    expect(load(firmwareControls).package?.manifest).not.toHaveProperty('firmwareControls');
     for (const malformed of [
       { vt13: { pause: { 'zh-CN': '站立' } }, keyboard: [] },
       { vt13: { unknown: control }, keyboard: [] },
@@ -221,7 +70,7 @@ describe('RobotZipLoader — Drag-and-Drop Robot Zip Validation', () => {
     ]) {
       const invalid = load(malformed);
       expect(invalid.valid).toBe(false);
-      expect(invalid.errors[0]).toMatchObject({ stage: 'ecu.json', message: expect.stringContaining('firmwareControls') });
+      expect(invalid.errors[0]).toMatchObject({ stage: 'local/ecu.json', message: expect.stringContaining('firmwareControls') });
     }
   });
 
@@ -242,7 +91,21 @@ describe('RobotZipLoader — Drag-and-Drop Robot Zip Validation', () => {
     expect(result.errors).toEqual([]);
     expect(result.package?.profileId).toBe(profileId);
     expect(result.package?.visualBytes.length).toBe(files['我的战车 1/model/robot.glb'].length);
-    result.package?.dispose();
+    expect(result.package?.local?.boardCount).toBeGreaterThan(0);
+    expect(result.package?.local?.firmwareControls).toBeDefined();
+    if (!result.package?.bodyZip) throw new Error('Missing body archive');
+    const body = await loadRobotZipPackage(result.package.bodyZip);
+    try {
+      expect(body.errors).toEqual([]);
+      expect(body.fileHashes).toEqual(new Map([...expected].filter(([name]) => !name.startsWith('local/'))));
+      expect(body.package?.manifest).toEqual(result.package.manifest);
+      expect(body.package?.manifest).not.toHaveProperty('firmwareControls');
+      expect(body.package?.local).toBeUndefined();
+      expect(body.package?.bodyZip).toBeUndefined();
+    } finally {
+      body.package?.dispose();
+      result.package.dispose();
+    }
   });
 
   it('counts transform links, rejects invalid child references and blocks external images', () => {
@@ -340,7 +203,7 @@ describe('RobotZipLoader — Drag-and-Drop Robot Zip Validation', () => {
     expect(flatRes.package?.profileId).toBe('custom_omni');
     expect(flatRes.package?.collisionMeshes).toHaveLength(1);
     expect(flatRes.package?.visualBlobUrl).toBeTruthy();
-    expect(flatRes.package?.ecuJson).toBeDefined();
+    expect(flatRes.package?.local?.boardCount).toBe(1);
     flatRes.package?.dispose();
 
     const wrappedZip = zipSync(buildValidPackageFiles('custom_omni/'));
@@ -367,10 +230,18 @@ describe('RobotZipLoader — Drag-and-Drop Robot Zip Validation', () => {
     register();
     await sameSeat();
     expect(reload).not.toHaveBeenCalled();
+    const ecu = JSON.parse(new TextDecoder().decode(files['local/ecu.json']));
+    ecu.firmwareControls = { vt13: {}, keyboard: [] };
+    files['local/ecu.json'] = utf8(JSON.stringify(ecu));
+    register();
+    await sameSeat();
+    expect(reload).not.toHaveBeenCalled();
     files['physics/collision/base.stl'][0]++;
     register();
     await sameSeat();
     expect(reload).toHaveBeenCalledOnce();
+    expect(Object.keys(reload.mock.calls[0][4]!).sort()).toEqual(['collisionMeshes', 'robotXml']);
+    expect(reload.mock.calls[0][2]).not.toHaveProperty('firmwareControls');
     const manifest = JSON.parse(new TextDecoder().decode(files['robot.json']));
     manifest.kinematics.canStrafe = !manifest.kinematics.canStrafe;
     files['robot.json'] = utf8(JSON.stringify(manifest));
@@ -424,11 +295,12 @@ describe('RobotZipLoader — Drag-and-Drop Robot Zip Validation', () => {
     }
   });
 
-  it('registers a dropped custom robot .zip into WebLocalSession for immediate preview and driving', async () => {
-    const zipBytes = zipSync(buildValidPackageFiles(''));
+  it.each([false, true])('registers a dropped custom ZIP for preview and driving (local=%s)', async local => {
+    const zipBytes = zipSync(local ? buildValidPackageFiles() : buildBodyFiles());
     const res = loadRobotZipPackageSync(zipBytes);
     expect(res.valid).toBe(true);
     expect(res.package).toBeDefined();
+    expect(Boolean(res.package?.local)).toBe(local);
 
     const session = new WebLocalSession({ enableWasmWorker: false, autoRunLoop: false });
     session.registerCustomRobotPackage(res.package!);

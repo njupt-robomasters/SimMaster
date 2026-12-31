@@ -2,6 +2,7 @@ import { isRobotSeatAvailableInArena } from '@/net/sync/ArenaMapCodec';
 import type { ArenaId, ControlSource, TeamSide, VenueId } from '@/contracts';
 import {
   DEFAULT_MCU_RUNTIME,
+  supportsRobotMcu,
   type ArenaCatalogEntry,
   type RobotCatalogEntry,
   type VenueCatalogEntry,
@@ -42,8 +43,10 @@ interface PlayerSelection {
 /** HIL subscribes synchronously. Publish one complete selection, including changes of team and profile. */
 export function playerSelectionPatch(s: AppStoreData, selection: PlayerSelection): Partial<AppStoreData> {
   const { team, robotId, profileId = s.selectedProfileId, arenaId = s.arenaId, venueId = s.venueId } = selection;
-  const controlSource = selection.controlSource === 'mcu' && s.capabilities.availableMcuBackends.length === 0
+  const requested = selection.controlSource === 'mcu' && !s.capabilities.availableMcuBackends.length
     ? s.controlSource : selection.controlSource ?? s.controlSource;
+  const controlSource = requested === 'mcu' &&
+    !supportsRobotMcu(s.robotCatalog.find(robot => robot.profileId === profileId)) ? 'direct' : requested;
   const patch: Partial<AppStoreData> = {
     arenaId, venueId, controlSource, selectedTeam: team, selectedRobotId: robotId, selectedProfileId: profileId,
   };
@@ -66,15 +69,28 @@ export function playerSelectionPatch(s: AppStoreData, selection: PlayerSelection
       isLocalSlowdownActive: false,
       ...(controlSource === 'direct' && { engineBackend: 'mujoco-wasm' as const }),
     };
-    patch.mcuBoards = s.mcuBoards.map((b) => ({ ...b, running: false, simSpeedRatio: 0 }));
+    patch.mcuBoards = starting && profileId === s.selectedProfileId
+      ? s.mcuBoards.map(board => ({ ...board, running: false, simSpeedRatio: 0 })) : [];
+    if (!starting && s.openOverlays.vt13) {
+      patch.openOverlays = { ...(patch.openOverlays ?? s.openOverlays), vt13: false };
+    }
   }
   return patch;
+}
+
+function catalogPatch(s: AppStoreData, robotCatalog: RobotCatalogEntry[]): Partial<AppStoreData> {
+  const selected = robotCatalog.find(robot => robot.profileId === s.selectedProfileId);
+  if (s.controlSource !== 'mcu' || supportsRobotMcu(selected)) return { robotCatalog };
+  return {
+    robotCatalog,
+    ...playerSelectionPatch(s, { team: s.selectedTeam, robotId: s.selectedRobotId, controlSource: 'direct' }),
+  };
 }
 
 export const createSelectionActions: CreateActions<SelectionActions> = (set) => ({
   setArenaCatalog: (arenaCatalog) => set({ arenaCatalog }),
   setVenueCatalog: (venueCatalog) => set({ venueCatalog }),
-  setRobotCatalog: (robotCatalog) => set({ robotCatalog }),
+  setRobotCatalog: (robotCatalog) => set(s => catalogPatch(s, robotCatalog)),
 
   registerCustomRobot: (robot) =>
     set((s) => {
@@ -85,7 +101,7 @@ export const createSelectionActions: CreateActions<SelectionActions> = (set) => 
       } else {
         next.push({ ...robot, isCustomImported: true });
       }
-      return { robotCatalog: next };
+      return catalogPatch(s, next);
     }),
 
   setArenaId: (arenaId) =>

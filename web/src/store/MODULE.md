@@ -9,15 +9,15 @@
 - `renderActions.ts` 区分持久画质和相机实时值。`telemetryActions.ts` 接收 MCU、外设和示波器采样。
 - `roomActions.ts` 维护名册和信令节点。`preferenceActions.ts` 管按键、音频与日志。`notificationActions.ts` 管通知和命令。
 - `types.ts`：`AppScreen`、`OverlayId`、`SettingsTabId`、`ArenaCatalogEntry`、`RobotCatalogEntry`、`Vt13ControlState` 等状态类型定义。
-- `catalog.ts`：赛场（`lab_flat`、`rmul2027_1v1`、`rmul2027_3v3`、`rmuc2027_7v7`）、场馆与内置战车目录元数据。
+- `catalog.ts` 汇总赛场与场馆目录，内置和导入战车共用车体清单派生车型与运动能力。
 - `index.ts`：统一桶导出。
 
 ## 契约与不变量
 - 联机目录按快照替换，房号与版本共同区分条目。房间权限使用当前 `hostUid`，`ownerUid` 用于原房主收回操作，退房时同时清空。网络设置仅保存 MQTT 地址与启用状态。
-- `setMcuBackend` 校验主控租约与可用后端。所选后端、启动阶段、示波器历史和实时倍率在同一状态变更中同步。
+- `setControlSource` 校验可用后端与本机扩展。目录变更移除当前扩展时，直控、启动阶段、板卡、示波器和实时倍率同步重置。
 - Store 仅保存可序列化 UI/会话状态与轻量动作，不持有 WebSocket、Three.js 实例或 `Worker` 等重型副作用对象。
 - 保持后端不变时，恢复渲染会话或切换原生硬件 ID 会递增 `renderContextRevision`。仅持久化原生硬件 ID。
-- 战车目录支持运行时动态追加 `.zip` 拖拽导入的自定义战车条目，驱动 UI 与输入能力表。
+- 同名 ZIP 覆盖整车。目录的 `local` 仅含板卡数量、操作提示和电机映射，归档与固件字节由应用层保管。
 
 ## 依赖边界与测试
 - **上游依赖**：`@/contracts`、`@/app/SessionPersistence`（类型）、`@/i18n`（类型）、`zustand`。

@@ -98,7 +98,7 @@ export function getRequiredBundleIdsForSession(
       }
     }
     const robotBundle = `robot_${state.selectedProfileId}`;
-    if (manifest.bundles[robotBundle]) {
+    if (manifest.bundles[robotBundle]?.kind === 'robot') {
       seeds.push(robotBundle);
     }
   }

@@ -1,7 +1,8 @@
 import type { CameraMode } from '@/contracts';
+import { createLanguageTranslator } from '@/i18n';
 import { logUserAction } from '@/logging';
 import { isRobotSeatAvailableInArena } from '@/net/sync/ArenaMapCodec';
-import { useAppStore } from '@/store';
+import { supportsRobotMcu, useAppStore } from '@/store';
 import type { AppCommandBus } from '@/store/types';
 import type { RuntimeCommandRegistrarDeps, StartSoloCommandParams } from '../RuntimeCommandRegistrar';
 import { publishHostMatchTickNow } from './RefereeCommands';
@@ -49,6 +50,12 @@ export function buildSessionCommands(
         if (!isSpec && !room.seatEligibility.canJoinCombatSeat) {
           state.pushToast('warning', room.seatEligibility.guidanceMessage ??
             '该房间已关闭游戏直控，仅允许通过桌面端运行单片机控制参战', 3600, 'seat:direct-disabled');
+          return;
+        }
+        if (!isSpec && !room.rules.allowDirectControl &&
+            !supportsRobotMcu(state.robotCatalog.find(robot => robot.profileId === profileId))) {
+          const t = createLanguageTranslator(state.language);
+          state.pushToast('warning', t('globalTopChrome.DirectControlDisabled'), 3600, 'seat:direct-disabled');
           return;
         }
         if (changingVehicle) {

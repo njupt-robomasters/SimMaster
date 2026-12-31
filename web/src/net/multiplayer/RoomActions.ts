@@ -1,6 +1,7 @@
 import { canReceiveHostTransfer, getDefaultLobbyRulesForMode, resolveRoomName, type DataChannelIndex, type ArenaId, type LobbyRules, type MatchStartingFormations,
   type RoomMemberView, type VenueId } from '@/contracts';
 import { normalizeDisplayName } from '@/identity/identityBackup';
+import { isRobotProfileId } from '@/contracts/RobotAssetPaths';
 import { offlineLogger } from '@/logging';
 import { defaultSeatProfile } from '@/sim/seatVehicles';
 import type { IRoomTransport, PendingPeer } from '../IRoomTransport';
@@ -213,8 +214,8 @@ export abstract class RoomActions extends MultiplayerStateSync {
         catch { return false; }
         break;
       case Cmd.SELECT_VEHICLE:
-        if (!sender.robotId || sender.robotId !== cmd.value || !cmd.text?.trim()) return false;
-        patch = { profileId: cmd.text.trim().slice(0, 64) };
+        if (!sender.robotId || sender.robotId !== cmd.value || !isRobotProfileId(cmd.text)) return false;
+        patch = { profileId: cmd.text };
         break;
       case Cmd.SEAT_UPDATE: {
         const id = cmd.value ?? 0;
@@ -291,6 +292,7 @@ export abstract class RoomActions extends MultiplayerStateSync {
   }
 
   selectVehicle(text: string, robotId?: number) {
+    if (!isRobotProfileId(text)) return false;
     const value = robotId ?? this.member()?.robotId;
     return !!value && this.member()?.robotId === value && this.command({ kind: Cmd.SELECT_VEHICLE, value, text });
   }

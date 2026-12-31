@@ -8,6 +8,7 @@
 - `ISimulationSession.ts`：仿真会话接口、`MatchSnapshot`、`DirectControlInput`、`McuBoardTelemetry`、`SensorsBridgeStatus` 与慢机降速统计 `SimPerformanceStats`。
 - `LocalEngineProtocol.ts`：本地引擎 WS（默认 `18740..18744`）信封契约与 32 字节小端 `SMIC` 工业相机二进制头常量。HIL、VT13、位姿和遥测载荷定义在 `McuProtocol.ts`。
 - `NetworkTypes.ts` / `Identity.ts` / `AssetManifest.ts` / `InputAdapter.ts` / `LogTypes.ts`：联机、加密身份、资产清单、键位/触控与日志契约。
+- `RobotAssetPaths.ts` 统一车型 ID、车体路径与本机 `local/` 子树约束。`EngineAssetPlan.localRobotIds` 只列出控制端所需扩展的车型 ID，省略即只同步车体。
 - `proto-descriptor.json`：由 `scripts/gen-proto.mjs` 从 `proto/*.proto` 生成的 Proto3 运行时描述符。
 - `index.ts`：统一聚合导出全部契约。
 

@@ -1,6 +1,5 @@
 import React from 'react';
 import type { CameraMode } from '@/contracts';
-import { simMasterRuntime } from '@/app/SimMasterRuntime';
 import { togglePlatformFullscreen } from '@/app/PlatformShellAdapter';
 import { useI18n } from '@/i18n';
 import { useAppStore } from '@/store';
@@ -62,12 +61,9 @@ export interface ControlHintStripProps {
 
 export function useActiveFirmwareControls(enabled: boolean) {
   // A same-ID ZIP replacement changes the catalog entry, even when the selected ID stays the same.
-  const robot = useAppStore((s) => enabled
-    ? s.robotCatalog.find((entry) => entry.profileId === s.selectedProfileId)
+  return useAppStore((s) => enabled
+    ? s.robotCatalog.find((entry) => entry.profileId === s.selectedProfileId)?.local?.firmwareControls
     : undefined);
-  if (!robot) return undefined;
-  const manifest = simMasterRuntime.session.getRobotManifest(robot.profileId);
-  return manifest.profileId === robot.profileId ? manifest.firmwareControls : undefined;
 }
 
 function formatKeyCapLabel(code: string | undefined, fallback: string): string {

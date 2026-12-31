@@ -70,7 +70,8 @@ function refereeCapture() {
 
 async function verifyHil(client, debug) {
   const arena = { arenaId: 'lab_flat', profileId: 'wheel_leg', robotId: 3 };
-  await client.call('sim.startArena', arena, 'engine.statePush');
+  const selected = await client.call('sim.startArena', arena, 'engine.statePush');
+  assert.deepEqual(selected.mcuBoards, [], 'Selecting the body must not load its controller');
   client.send('sim.refereeSync', {
     ...arena, resetSequence: 9, stage: 0, redFortressAmmo: 103,
     redWarning: { level: 1, offendingRobotId: 0, count: 2 }, redDartWindowSeconds: 1.01, redDartInfo: 0xff26,
@@ -86,6 +87,11 @@ async function verifyHil(client, debug) {
   assert.equal(status.poseShm?.version, 1);
   assert.ok(status.poseShm.joints.length > 0);
   assert.deepEqual(status.boards.map(b => b.boardId).sort(), ['down', 'up']);
+  for (const board of status.boards) {
+    assert.equal(board.userFirmware, false);
+    assert.equal(path.basename(path.dirname(board.firmwarePath)), 'firmware');
+    assert.equal(path.basename(path.dirname(path.dirname(board.firmwarePath))), 'local');
+  }
   client.send('mcu.triggerHit', { reason: 0, armorId: 1, hitPosXMm: -22, hitPosYMm: 33 });
   client.send('mcu.triggerHit', { reason: 0, armorId: 3, hitPosXMm: 72, hitPosYMm: 44 });
   if (debug) {
@@ -225,7 +231,9 @@ try {
   if (!process.argv.includes('--usb-only')) {
     await verifyHil(client, !process.argv.includes('--no-debug'));
     if (!process.argv.includes('--hil-only')) await verifyLidar(client, true);
-    assert.equal((await client.call('mcu.stopHil', {}, 'mcu.hilStatus')).running, false);
+    const stopped = await client.call('mcu.stopHil', {}, 'mcu.hilStatus');
+    assert.equal(stopped.running, false);
+    assert.deepEqual(stopped.boards, []);
     if (!process.argv.includes('--hil-only')) await verifyLidar(client, false);
   }
   if (process.platform !== 'darwin' && !process.argv.includes('--hil-only')) await verifyCameras(client);

@@ -22,18 +22,18 @@ Hil::GateGuard::~GateGuard() {
 }
 Hil::Hil(const Options &opts, Log &log) : opts(opts), log(log) { loadMujoco(opts.root); }
 Hil::~Hil() { stop(); }
-void Hil::bind(const fs::path &assets, const string &arenaId, const string &profileId, int robotId) {
+void Hil::bind(const fs::path &assets, const string &arenaId, const string &profileId, int robotId, const Json &ecu) {
     require(identifier(arenaId) && (profileId.empty() || identifier(profileId)), "Invalid session ID");
     std::vector<Board> next;
-    auto root = assets / "robots" / profileId;
-    if (!assets.empty() && !profileId.empty() && fs::is_regular_file(root / "ecu.json")) {
-        const auto ecu = readJson(root / "ecu.json");
+    // Selecting a vehicle (including an embedded one) binds only its body.
+    if (!ecu.is_null()) {
+        auto root = assets / "robots" / profileId;
         for (auto &board : ecu.at("boards")) next.emplace_back(opts, root, board);
     }
     stop();
     boards = std::move(next);
+    if (boards.empty() || profileId != profile || boundRoot != assets) debugBoard.clear();
     boundRoot = assets;
-    if (profileId != profile) debugBoard.clear();
     arena = arenaId; profile = profileId; robot = robotId;
     fault.clear(); props = remote = Json::object();
     std::lock_guard inLock(inputGate);
@@ -44,11 +44,10 @@ void Hil::start(const fs::path &assets, const Json &request, const Json &snapsho
     auto id = field(request,"profileId",profile), map = field(request,"arenaId",arena);
     require(identifier(map) && identifier(id) && !assets.empty(), "HIL assets are missing");
     auto root = assets / "robots" / id;
-    validateRobot(root);
-    const auto ecu = readJson(root / "ecu.json");
+    const auto ecu = validateRobot(root, true);
     auto nextRobot = field(request,"robotId",robot);
     if (profile != id || arena != map || nextRobot != robot || boards.empty() ||
-        boundRoot != assets) bind(assets,map,id,nextRobot);
+        boundRoot != assets) bind(assets,map,id,nextRobot,ecu);
     else stop();
     require(!boards.empty(), "No board in ECU manifest");
     fault.clear(); tick = 0; loadPct = 0; rtf = 1;
@@ -142,7 +141,7 @@ void Hil::stop() {
         b.custom = fs::is_regular_file(b.storage / "firmware.elf");
     }
 }
-void Hil::shutdown() { stop(); fault.clear(); debugBoard.clear(); }
+void Hil::shutdown() { stop(); boards.clear(); fault.clear(); debugBoard.clear(); }
 void Hil::applyAction(const Json &p) {
     if (!world || !drive) return;
     auto action = lower(field(p,"action"));

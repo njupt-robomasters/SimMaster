@@ -93,6 +93,41 @@ class ProductTest(unittest.TestCase):
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_bytes(data)
 
+    @staticmethod
+    def robot_assets(archive, root, fault):
+        body, local = 'robot_demo', 'robot-local:demo'
+        index = {
+            'files': [], 'bundles': {
+                body: {'kind': 'robot', 'dependencies': ['core']},
+                local: {'kind': 'robot-local', 'dependencies': [body]},
+                'robot_pure': {'kind': 'robot', 'dependencies': ['core']},
+            },
+        }
+        firmware = 'local/firmware/ctrl.elf'
+        config = {'schemaVersion': 2, 'boards': [{'boardId': 'ctrl', 'firmwarePath': firmware}]}
+        if fault == 'firmware-path':
+            config['boards'][0]['firmwarePath'] = 'firmware/ctrl.elf'
+        for path, bundle, data in [
+            ('robots/pure/robot.json', 'robot_pure', b'{}'),
+            ('robots/demo/robot.json', body, b'{}'),
+            ('robots/demo/local/ecu.json', local, json.dumps(config).encode()),
+            ('robots/demo/' + firmware, local, b'firmware'),
+        ]:
+            elf = path.endswith('.elf')
+            info = ZipInfo(root + path)
+            info.external_attr = (0o100444 if elf and fault != 'firmware-mode' else 0o100644) << 16
+            if elf and fault != 'firmware-dos':
+                info.external_attr |= 1
+            archive.writestr(info, data, compress_type=ZIP_DEFLATED, compresslevel=6)
+            if elf and fault == 'firmware-layer':
+                bundle = body
+            if elf and fault == 'firmware-sha':
+                data = b'corrupt!'
+            index['files'].append(dict(path=path, bundleId=bundle, sizeBytes=len(data), sha256=sha256(data).hexdigest()))
+        if fault == 'loose-file':
+            archive.writestr(root + 'robots/pure/local/firmware/private.elf', b'private')
+        archive.writestr(root + 'manifest.json', json.dumps(index))
+
     def fixture(self, rid, fault=None):
         platform, mujoco = {
             'linux-x64': ('linux', 'libmujoco.so.3.17.0'), 'windows-x64': ('windows', 'mujoco.dll'),
@@ -101,6 +136,12 @@ class ProductTest(unittest.TestCase):
         mac = platform == 'macos'
         exe = '.exe' if platform == 'windows' else ''
         self.put('build/web/index.html')
+        expected = [{'profile': 'demo', 'rmppApps': {'ctrl': 'demo/app'}}]
+        if fault == 'missing-profile':
+            expected.append({'profile': 'other', 'rmppApps': {'ctrl': 'other/app'}})
+        if fault == 'missing-board':
+            expected[0]['rmppApps']['another'] = 'demo/extra'
+        self.put('scripts/fixtures/mcu-scenarios.json', json.dumps(expected).encode())
         self.put('backend/engine/boards/demo.board.json')
         self.put('backend/engine/openocd/scripts/interface/simmaster.cfg')
         self.put(f'build/engine/{rid}/engine/SimMaster.Engine{exe}')
@@ -157,6 +198,7 @@ class ProductTest(unittest.TestCase):
                     if exe:
                         add(resources + 'app/icons/icon.ico')
                     add(resources + 'app/web/index.html', b'other' if fault == 'web' else b'content')
+                    self.robot_assets(archive, resources + 'app/web/assets/', fault)
                     add(resources + 'app/assets/audio/sound.ogg', compression=ZIP_DEFLATED if fault == 'audio' else ZIP_STORED)
         with ZipFile(self.dist / f'SimMaster-QEMU-Source-{self.tag}-{rid}.zip', 'w', ZIP_DEFLATED, compresslevel=6) as archive:
             files = [{'name': 'machine.c', 'sha256': sha256(b'code').hexdigest()}]
@@ -222,6 +264,11 @@ class ProductTest(unittest.TestCase):
             ('permission', 'lacks executable permission'),
             ('audio', 'incorrect compression'), ('web', 'Web bundle differs'),
             ('notice', 'Embedded engine differs'), ('source', 'QEMU source checksum mismatch'),
+            ('firmware-path', 'Wrong factory firmware path'), ('firmware-mode', 'Invalid read-only factory image'),
+            ('firmware-dos', 'Invalid read-only factory image'),
+            ('firmware-layer', 'Wrong robot layer'), ('firmware-sha', 'Robot SHA-256 mismatch'),
+            ('loose-file', 'Robot files differ from the asset index'),
+            ('missing-profile', 'Missing official MCU profiles'), ('missing-board', 'Incomplete official board set'),
         ]:
             with self.subTest(fault=fault):
                 result = self.fixture('linux-x64', fault)

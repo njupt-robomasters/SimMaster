@@ -3,6 +3,7 @@ import { offlineLogger } from '@/logging';
 import { loadRobotZipPackage } from '@/sim';
 import { robotParameterPatch } from '@/sim/robotParameterPatch';
 import { useAppStore } from '@/store';
+import { robotCatalogEntry } from '@/store/catalog';
 import type { AppCommandBus, RobotCatalogEntry } from '@/store/types';
 import { EngineAssetSyncError } from '../EngineAssetBinding';
 import type { RuntimeCommandRegistrarDeps } from '../RuntimeCommandRegistrar';
@@ -25,30 +26,19 @@ export function buildRobotCommands(
           return;
         }
         const pkg = result.package;
+        const entry: RobotCatalogEntry = {
+          ...robotCatalogEntry(pkg.manifest),
+          isCustomImported: true,
+          local: pkg.local,
+        };
         try {
-          await deps.registerCustomPackage(pkg, file, result.fileHashes);
+          await deps.registerCustomPackage(pkg, file, result.fileHashes, entry);
         } catch (error) {
           pkg.dispose();
           if (error instanceof EngineAssetSyncError) return;
           throw error;
         }
-        const entry: RobotCatalogEntry = {
-          profileId: pkg.profileId,
-          displayNameKey: pkg.manifest.displayNameKey || pkg.profileId,
-          chassisSummaryKey: pkg.manifest.chassisSummaryKey || 'Custom Robot Package',
-          roles: pkg.manifest.roles,
-          capabilitySlots: pkg.manifest.capabilitySlots,
-          canStrafe: Boolean(pkg.manifest.kinematics?.canStrafe),
-          canJump: Boolean(pkg.manifest.kinematics?.canJump),
-          hasFold: Boolean(pkg.manifest.kinematics?.fold),
-          hasLegs: Boolean(
-            pkg.manifest.transmissions && Object.keys(pkg.manifest.transmissions).length > 0,
-          ),
-          isCustomImported: true,
-          boardCount: Array.isArray(pkg.ecuJson?.boards) ? pkg.ecuJson.boards.length : 1,
-        };
         const st = useAppStore.getState();
-        st.registerCustomRobot(entry);
         st.pushToast('success', t('robotPackage.Imported', pkg.profileId));
         offlineLogger.info('ROBOT', `Imported custom robot package: ${pkg.profileId}`);
         return entry;

@@ -1,7 +1,7 @@
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
 import { MatchStage, type ControlSource, type EngineCapabilities } from '@/contracts';
 import { useI18n } from '@/i18n';
-import { useAppStore } from '@/store';
+import { supportsRobotMcu, useAppStore } from '@/store';
 import { invokeLocalClientWakeup, notifyDesktopClientDownload } from '@/ui/settings/graphicsPresetUtils';
 
 export function useRobotProfile(controlSource: ControlSource, profileIdOverride?: string) {
@@ -59,10 +59,14 @@ export function useRobotProfile(controlSource: ControlSource, profileIdOverride?
 export function useControlMode(
   controlSourceOverride?: ControlSource,
   capabilitiesOverride?: Partial<EngineCapabilities>,
+  profileIdOverride?: string,
 ) {
   const { t, language } = useI18n();
   const storeControlSource = useAppStore((s) => s.controlSource);
-  const controlSource = controlSourceOverride ?? storeControlSource;
+  const hasLocal = useAppStore(s => supportsRobotMcu(
+    s.robotCatalog.find(robot => robot.profileId === (profileIdOverride ?? s.selectedProfileId)),
+  ));
+  const controlSource = hasLocal ? controlSourceOverride ?? storeControlSource : 'direct';
   const storeCapabilities = useAppStore((s) => s.capabilities);
   const capabilities = capabilitiesOverride
     ? { ...storeCapabilities, ...capabilitiesOverride }
@@ -78,11 +82,12 @@ export function useControlMode(
   );
   const mcuClickable = mcuUnlocked || electronEngineConnecting;
   // Browsers keep the desktop handoff. A connecting shell can still retry.
-  const showModeSelector = mcuClickable || !capabilities.isElectronShell;
+  const showModeSelector = hasLocal && (mcuClickable || !capabilities.isElectronShell);
   const handleWakeup = () => invokeLocalClientWakeup(commands, pushToast, language === 'en-US');
   const handleDownload = () => notifyDesktopClientDownload(pushToast, language === 'en-US');
 
   function selectMcu() {
+    if (!hasLocal) return;
     if (mcuUnlocked) {
       setControlSource('mcu');
       return;

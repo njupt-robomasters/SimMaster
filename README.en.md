@@ -157,9 +157,14 @@ Ships with two high-fidelity open-source configurations ready for direct play, r
 - **Wheel-Legged Infantry**: Symmetric five-bar legs with 3 height presets, jump, and spin-top; emulated dual STM32F407 Type-C boards, 17mm launcher, gimbal industrial camera, and top LiDAR.
 - **Folding Tunnel Sentry**: Omni chassis with 4-wheel independent suspension and folding dual-gimbal; emulated STM32H723 MC02 mainboard, gimbal industrial camera, and 15° pitched MID-360 LiDAR.
 
+### Import a Custom Robot
+
+Drag a [robot ZIP](docs/robot-package-guide.md) into the solo setup or robot controls panel. Once in the arena, press `P` to take a seat and select the robot before the match starts. Import it again after reloading the page.
+
+Direct control and spectating use the body package, which includes the model, materials, physics, moving joints and sensor mounts. Add `local/` for MCU configuration and firmware. In multiplayer, each participant imports the same body under the same profile ID. The room never sends ZIP files or firmware to other players.
+
 ### Roadmap
 
-- **Custom Team Robot Asset Packages**: Custom team robot package import is **not yet supported**; a standardized workflow for custom mechanical models, physics parameters, sensor mounts, and firmware is planned next.
 - **Additional Official Robot Classes**: Expand built-in templates to Hero, Engineer, and additional MCU board families.
 - **Sim2Real Sensors & Autonomous Decision**: Advance 905 nm LiDAR reflectivity / optical camera calibration and end-to-end RL decision simulation support.
 

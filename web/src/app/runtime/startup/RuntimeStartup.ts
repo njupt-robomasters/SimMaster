@@ -5,7 +5,7 @@ import { detectInitialLanguagePreference, resolveLanguagePreference } from '@/i1
 import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import { offlineLogger } from '@/logging';
 import { useAppStore } from '@/store';
-import { DEFAULT_AUDIO_CONFIG } from '@/store/catalog';
+import { DEFAULT_AUDIO_CONFIG, DEFAULT_ROBOTS } from '@/store/catalog';
 import { clearPersistedSession, fromPersistedScreen, type PersistedSessionState } from '../../SessionPersistence';
 import { patchUserPreferences } from '../../UserPreferencesStore';
 import { getArenaDisplayLabel, makeVisualKey, runBlockingColdBootPreload } from '../bundleCatalogResolver';
@@ -71,7 +71,7 @@ async function resetUpdatedSession(assets: AssetManager, preserveVerifiedAssets:
   st.setScreen('menu');
   st.setArenaId('rmuc2027_7v7');
   st.setVenueId('default_studio');
-  st.setSelectedProfileId('wheel_leg');
+  st.setSelectedProfileId(DEFAULT_ROBOTS[0].profileId);
   st.setSelectedTeam('red');
   st.setSelectedRobotId(3);
   st.setControlSource('direct');

@@ -1,4 +1,5 @@
 import type { ArenaId, MatchStartingFormations } from '@/contracts';
+import { isRobotProfileId } from '@/contracts/RobotAssetPaths';
 import type { MatchTickMsg } from '@/net/ProtoCodec';
 import type { PhysicsBridge } from '../physics/PhysicsBridge';
 import type { RobotManifestRegistry } from '../RobotManifestRegistry';
@@ -208,7 +209,7 @@ export class SessionRoster {
     if (!Number.isInteger(id) || id <= 0 || (online && isReservedAerialSeat(id))) return false;
     if (online) {
       this.pilots.add(id);
-      if (profileId) this.referee.setRobotProfile(id, profileId);
+      if (isRobotProfileId(profileId)) this.referee.setRobotProfile(id, profileId);
       this.referee.setRobotOnline(id, true);
       this.place(id, true);
       this.authority.updatePresence(id, true, true);
@@ -222,7 +223,7 @@ export class SessionRoster {
   updateRemoteProfile(id: number, profileId: string): boolean {
     if (!Number.isInteger(id) || id <= 0 || (!this.spectating && id === this.localId)) return false;
     const clean = typeof profileId === 'string' ? profileId.trim() : '';
-    if (!clean) return false;
+    if (!isRobotProfileId(clean)) return false;
     const manifest = this.registry.getSync(clean);
     this.referee.setRobotProfile(id, this.registry.has(clean) ? manifest.profileId : clean);
     const world = this.physics.getFallbackWorld();

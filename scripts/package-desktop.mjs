@@ -7,6 +7,7 @@ import { parseArgs as parse } from 'node:util';
 import { desktopLayout } from './desktop-layout.mjs';
 import { detectHostRid, parseArgs as engineArgs } from './build-engine.mjs';
 import { lockFactoryImages, stageDesktopFirmware, verifyPackagedQemu } from './desktop-firmware.mjs';
+import { copyPublishedAssets } from './assets/published-assets.mjs';
 import { configureMacBundle, includeMacLocale, macLocaleDirs, signMacBundle } from './macos-bundle.mjs';
 import { archiveStem, createZipArchive, pruneOldDistArchives, publishUnpackedArtifact, resolveEffectiveAppVersion,
   resolvePythonCommand, resolveReleaseVersionInfo, writeSha256Sums } from './release-archive.mjs';
@@ -223,7 +224,7 @@ export async function packageWebRelease(sources, opts, releaseVer) {
       await fs.copyFile(sources.webHeadersFile, stagedHeaders);
     }
     if (sources.sharedAssets) {
-      await copyDir(sources.sharedAssets, path.join(stageDir, 'assets'));
+      await copyPublishedAssets(sources.sharedAssets, path.join(stageDir, 'assets'));
     }
     if (sources.licenseFile && exists(sources.licenseFile)) {
       await fs.copyFile(sources.licenseFile, path.join(stageDir, 'LICENSE'));
@@ -331,7 +332,7 @@ async function runDeterministicAssembler(opts, sources, appVersion, releaseVer) 
     const webDst = path.join(appDir, 'web');
     await copyDir(sources.webSource, webDst);
     if (sources.sharedAssets) {
-      await copyDir(sources.sharedAssets, path.join(webDst, 'assets'));
+      await copyPublishedAssets(sources.sharedAssets, path.join(webDst, 'assets'));
     }
 
     const assets = path.join(webDst, 'assets');

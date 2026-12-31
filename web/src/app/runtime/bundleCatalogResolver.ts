@@ -1,4 +1,5 @@
 import type { ArenaId, AssetLoadProgress, AssetManifest, VenueId } from '@/contracts';
+import { isRobotBodyPath } from '@/contracts/RobotAssetPaths';
 import type { AssetManager } from '@/assets';
 import { AssetIntegrityError } from '@/assets/assetIntegrity';
 import type { LoadedRobotZipPackage } from '@/sim';
@@ -93,9 +94,9 @@ export function resolveRobotBundleId(
   if (!normalized || customProfileIds?.has(normalized)) return null;
   const candidate = `robot_${normalized}`;
   if (!manifest) return candidate;
-  if (manifest.bundles[candidate]) return candidate;
+  if (manifest.bundles[candidate]?.kind === 'robot') return candidate;
   const match = manifest.files.find((f) =>
-    f.path.startsWith(`robots/${normalized}/`) && manifest.bundles[f.bundleId]?.kind === 'robot');
+    f.path === `robots/${normalized}/robot.json` && manifest.bundles[f.bundleId]?.kind === 'robot');
   return match && manifest.bundles[match.bundleId] ? match.bundleId : null;
 }
 
@@ -223,10 +224,13 @@ function getCachedManifestBlobUrl(manifest: AssetManifest): string | null {
   }
 }
 
+export type ImportedRobotBody = Pick<LoadedRobotZipPackage, 'profileId' | 'manifest' | 'visualBytes' |
+  'manifestBlobUrl' | 'visualBlobUrl' | 'materialsBlobUrl' | 'physicsBlobUrl'>;
+
 /** The GLB fast path runs before URL resolution and must prefer an imported package over a built-in profile. */
 export async function resolveImportedModelBuffer(
   relPath: string,
-  customPackages: ReadonlyMap<string, LoadedRobotZipPackage>,
+  customPackages: ReadonlyMap<string, ImportedRobotBody>,
 ): Promise<ArrayBuffer | null> {
   if (!customPackages.size || !relPath.startsWith('robots/')) return null;
   const pkg = customPackages.get(relPath.split('/', 3)[1]);
@@ -236,10 +240,12 @@ export async function resolveImportedModelBuffer(
 
 export async function resolveAssetObjectUrl(
   relPath: string,
-  customPackages: ReadonlyMap<string, LoadedRobotZipPackage>,
+  customPackages: ReadonlyMap<string, ImportedRobotBody>,
   assets: AssetManager,
 ): Promise<string> {
   const clean = relPath.replace(/^\.?\/*assets\//i, '').replace(/^\/+/, '');
+  const robotFile = clean.match(/^robots\/[^/]+\/(.+)$/)?.[1];
+  if (robotFile && !isRobotBodyPath(robotFile)) throw new AssetIntegrityError('Invalid robot body asset: ' + clean);
   if (clean === 'manifest.json') {
     const loadedManifest = assets.getManifest();
     if (loadedManifest) {
