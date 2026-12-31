@@ -165,27 +165,26 @@ export function SystemAboutTab() {
 
           <div className="space-y-2.5">
             {OPEN_SOURCE_ASSET_ATTRIBUTIONS.map((item) => (
-              <div
+              <article
                 key={item.id}
                 data-oss-attribution={item.id}
-                className="rounded-[4px] bg-[#080F1B]/92 border border-[#223650] px-3.5 py-2.5"
+                className="space-y-1 rounded-[4px] bg-[#080F1B]/92 border border-[#223650] px-3.5 py-2.5"
               >
-                <div className="flex items-center justify-between gap-3">
+                <header className="flex w-full items-center justify-between gap-2">
+                  <span className="min-w-0 [overflow-wrap:anywhere] px-1.5 py-0.5 rounded-[2px] text-[10.5px] font-semibold bg-[#00B4D8]/14 border border-[#00B4D8]/35 text-[#8CE7FB]">
+                    {isEn ? item.badgeEn : item.badgeZh}
+                  </span>
+                  <span
+                    data-oss-license
+                    className={`shrink-0 whitespace-nowrap sm-mono text-[10.5px] ${
+                      item.licenseTone === 'authorized' ? 'text-[#6EE7B7]' : 'text-[#FAD48E]'
+                    }`}
+                  >
+                    {isEn ? item.licenseEn : item.licenseZh}
+                  </span>
+                </header>
+                <div className="flex items-center gap-3">
                   <div className="min-w-0 flex-1 space-y-1">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="inline-flex items-center px-1.5 py-0.5 rounded-[2px] text-[10.5px] font-semibold bg-[#00B4D8]/14 border border-[#00B4D8]/35 text-[#8CE7FB]">
-                        {isEn ? item.badgeEn : item.badgeZh}
-                      </span>
-                      <span
-                        className={`sm-mono text-[10.5px] ${
-                          item.licenseTone === 'authorized'
-                            ? 'text-[#6EE7B7]'
-                            : 'text-[#FAD48E]'
-                        }`}
-                      >
-                        {isEn ? item.licenseEn : item.licenseZh}
-                      </span>
-                    </div>
                     <div className="text-[13px] font-semibold text-[#EAF3FC]">
                       {isEn ? item.titleEn : item.titleZh}
                     </div>
@@ -215,17 +214,15 @@ export function SystemAboutTab() {
                     )}
                   </div>
                   {item.logoPath && (
-                    <div className="shrink-0 w-14 h-14 sm:w-[60px] sm:h-[60px] rounded-[7px] bg-white p-1.5 border border-[#D8E6F5]/30 shadow-[0_2px_10px_rgba(0,0,0,0.35)] flex items-center justify-center overflow-hidden">
-                      <img
-                        src={item.logoPath}
-                        alt={isEn ? (item.logoAltEn ?? item.authorEn) : (item.logoAltZh ?? item.authorZh)}
-                        data-oss-logo={item.id}
-                        className="w-full h-full object-contain"
-                      />
-                    </div>
+                    <img
+                      src={item.logoPath}
+                      alt={isEn ? (item.logoAltEn ?? item.authorEn) : (item.logoAltZh ?? item.authorZh)}
+                      data-oss-logo={item.id}
+                      className="size-12 sm:size-14 shrink-0 object-contain"
+                    />
                   )}
                 </div>
-              </div>
+              </article>
             ))}
           </div>
         </ArenaChamferFrame>

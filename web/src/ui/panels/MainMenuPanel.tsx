@@ -327,16 +327,6 @@ export function MainMenuPanel({ onOpenSettings, readSplashText }: MainMenuPanelP
                     className="w-[280px] max-w-full sm:w-[315px]"
                   />
                 </h1>
-                <p
-                  data-brand-subtitle
-                  className={`mt-1 font-medium leading-snug text-[#94B6D6] ${
-                    isEn
-                      ? 'text-[11px] sm:text-[11.5px] tracking-[0.02em]'
-                      : 'text-[12px] sm:text-[12.5px] tracking-[0.08em]'
-                  }`}
-                >
-                  {t('web.brand.subtitle')}
-                </p>
               </div>
             </div>
 
