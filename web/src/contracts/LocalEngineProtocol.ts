@@ -76,7 +76,6 @@ export const LOCAL_ENGINE_CLIENT_MESSAGE_TYPES = [
   'mcu.scopeSubscribe',
   'mcu.loadFirmware',
   'mcu.resetBoard',
-  'mcu.setGdb',
   'mcu.openOcdToggle',
   'mcu.vt13',
   'mcu.triggerHit',
@@ -413,7 +412,6 @@ export interface LocalEngineClientPayloadMap {
   'mcu.scopeSubscribe': Mcu.McuScopeSubscribePayload;
   'mcu.loadFirmware': Mcu.McuLoadFirmwarePayload;
   'mcu.resetBoard': Mcu.McuResetBoardPayload;
-  'mcu.setGdb': Mcu.McuOpenOcdTogglePayload;
   'mcu.openOcdToggle': Mcu.McuOpenOcdTogglePayload;
   'mcu.vt13': Mcu.McuVt13Payload;
   'mcu.triggerHit': Mcu.McuTriggerHitPayload;

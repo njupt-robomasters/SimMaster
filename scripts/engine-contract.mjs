@@ -12,7 +12,7 @@ export async function startEngine(binary, work, args = [], timeout = 180000, lau
   const sockets = new Set();
   const command = launchOptions.command ?? path.resolve(binary);
   const engineArgs = [
-    '--port', '0', ...(args.includes('--ephemeral-sensors') ? [] : ['--loopback-only']),
+    '--headless=new', '--mute-audio', '--port', '0', ...(args.includes('--ephemeral-sensors') ? [] : ['--loopback-only']),
     '--exit-on-stdin-eof', '--config-dir', path.join(work, 'config'),
     '--log-dir', path.join(work, 'logs'), '--cache-dir', path.join(work, 'cache'), ...args,
   ];
@@ -114,6 +114,10 @@ async function verifyController(engine) {
   assert.equal(first.assetsLocal, false);
   assert.ok(first.assetSession);
   assert.ok((await owner.call('engine.ping', {}, 'engine.pong')).uptimeMs >= 0);
+  const retired = await owner.call('mcu.setGdb', { enabled: false }, 'engine.error');
+  assert.equal(retired.code, 'UNKNOWN_MESSAGE_TYPE');
+  const debug = await owner.call('mcu.openOcdToggle', { enabled: false }, 'mcu.telemetry');
+  assert.ok(Array.isArray(debug.boards));
   const observer = await engine.connect(token, 'B');
   const second = await observer.call('engine.hello', observer.hello, 'engine.welcome');
   assert.equal(second.lease.isSelfActiveController, false);

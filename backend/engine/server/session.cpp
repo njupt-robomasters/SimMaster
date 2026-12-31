@@ -348,7 +348,7 @@ void Session::dispatchHil(Peer &peer, const string &type, const Json &p, const J
     else if (type == "mcu.loadFirmware") {
         if (!peer.local) throw Forbidden();
         hil->program(assets.root(),p,true);
-    } else if (type == "mcu.setGdb" || type == "mcu.openOcdToggle") hil->toggle(p);
+    } else if (type == "mcu.openOcdToggle") hil->toggle(p);
     else { peer.send("engine.error",{{"code","UNKNOWN_MESSAGE_TYPE"},{"message","Unknown MCU request"}},id); return; }
     auto status = hil->status();
     if (start) publishedRoot = assets.root();

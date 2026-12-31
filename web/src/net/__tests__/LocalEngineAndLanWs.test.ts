@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   DEFAULT_WEB_CAPABILITIES,
+  LOCAL_ENGINE_CLIENT_MESSAGE_TYPES,
   LOCAL_ENGINE_PROTOCOL_VERSION,
   type EngineWelcomePayload,
 } from '@/contracts';
@@ -21,6 +22,10 @@ import { APP_BUILD_VERSION } from '@/version';
 import { APP_VERSION } from '../ProtoCodec';
 
 describe('LocalEngineClient & SMIC framing', () => {
+  it('exposes one OpenOCD debug switch on the engine wire', () => {
+    expect(LOCAL_ENGINE_CLIENT_MESSAGE_TYPES.filter(type => /gdb|openocd/i.test(type))).toEqual(['mcu.openOcdToggle']);
+  });
+
   it('encodes and decodes 32-byte little-endian SMIC binary frames accurately', () => {
     const jpegBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x01, 0x02, 0xff, 0xd9]);
     const frame = encodeSmicFrame(SMIC_CODEC.Mjpeg, 1280, 720, 1234567890123n, 42, jpegBytes);
