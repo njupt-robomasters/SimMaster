@@ -11,6 +11,7 @@ import { offlineLogger } from '@/logging';
 import { WebLocalSession } from '@/sim';
 import { useAppStore } from '@/store';
 import { ArenaViewportController } from '@/app/ArenaViewportController';
+import { DEFAULT_DESKTOP_RELEASES_URL } from '@/app/desktopHandoff';
 import { GlobalTopChromeView } from '@/ui/arena/GlobalTopChromeView';
 import { HudRoomPanel } from '@/ui/arena/HudRoomPanel';
 import { PlayerSettingsPanelView } from '@/ui/arena/PlayerSettingsPanelView';
@@ -1734,8 +1735,13 @@ describe('Wave-5 Pre-Experience P0/P1 Interaction Regressions', () => {
     expect(useAppStore.getState().desktopHandoffState.status).toBe('not-installed-fallback');
     expect(parkSessionSpy).not.toHaveBeenCalled();
     expect(leaveRoomSpy).not.toHaveBeenCalled();
-    expect(container.querySelector('[data-handoff-action="download-engine"]')).not.toBeNull();
-    expect(container.querySelector('[data-handoff-action="download-desktop"]')).not.toBeNull();
+    expect(container.querySelector('[data-handoff-action="download-engine"]')?.getAttribute('href'))
+      .toBe(DEFAULT_DESKTOP_RELEASES_URL + '#:~:text=SimMaster-Engine-');
+    const openRelease = vi.spyOn(window, 'open').mockReturnValue(null);
+    click(container.querySelector('[data-handoff-action="download-desktop"]'));
+    expect(openRelease).toHaveBeenCalledWith(
+      DEFAULT_DESKTOP_RELEASES_URL + '#:~:text=SimMaster-Desktop-', '_blank', 'noopener,noreferrer',
+    );
     click(container.querySelector('[data-handoff-action="switch-desktop"]'));
     expect(triggeredUris).toEqual(['simmaster://launch']);
     expect(useAppStore.getState().desktopHandoffState.status).toBe('parked-in-desktop');
@@ -1821,8 +1827,8 @@ describe('Wave-5 Pre-Experience P0/P1 Interaction Regressions', () => {
         latestVersion: '0.14.0',
         tagName: 'v0.14.0',
         releaseUrl: 'https://github.com/njupt-robomasters/SimMaster/releases/tag/v0.14.0',
-        assetName: 'SimMaster-v0.14.0-windows-x64.zip',
-        assetUrl: 'https://example.invalid/SimMaster-v0.14.0-windows-x64.zip',
+        assetName: 'SimMaster-Desktop-v0.14.0-windows-x64.zip',
+        assetUrl: 'https://example.invalid/SimMaster-Desktop-v0.14.0-windows-x64.zip',
         stage: 'idle',
       });
     });

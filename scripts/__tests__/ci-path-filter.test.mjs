@@ -29,6 +29,7 @@ for (const [label, paths, expected] of [
   ['desktop tests', ['desktop/test/cpu.test.cjs'], ['web']],
   ['cross-domain', ['backend/render/main.cpp', 'web/foo.ts', 'backend/engine/foo.cpp'], ['web', 'engine', 'render', 'packages', 'preview']],
   ['Web and docs', ['web/main.ts', 'backend/render/README.md'], ['web', 'preview']],
+  ['Web ZIP workflow', ['.github/workflows/_build-web.yml'], ['web', 'packages', 'preview']],
   ['pipeline', ['.github/workflows/ci.yml'], ['web', 'engine', 'render', 'mcu', 'packages']],
 ]) {
   test('CI paths · ' + label, () => assert.deepEqual(selected(classifyChanges(paths)), expected));
@@ -41,6 +42,8 @@ test('resolve package dependencies separately from the changed scopes', () => {
   assert.deepEqual(plan('docs/design.md'), []);
   assert.deepEqual(plan('web/main.ts'), ['web', 'preview', 'comment']);
   assert.deepEqual(plan('web/main.ts', 'pull_request', { sameRepo: false }), ['web']);
+  assert.deepEqual(plan('.github/workflows/_build-web.yml'),
+    ['web', 'engine', 'render', 'packages', 'preview', 'comment']);
   assert.deepEqual(plan('web/main.ts', 'push'), ['web', 'preview']);
   assert.deepEqual(plan('scripts/engine-contract.mjs'), ['web', 'engine']);
   assert.deepEqual(plan('scripts/verify-engine-package.mjs'), ['web', 'engine', 'render', 'packages', 'comment']);

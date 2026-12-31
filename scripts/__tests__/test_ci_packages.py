@@ -146,6 +146,9 @@ class ProductTest(unittest.TestCase):
             archive.writestr('machine.c', b'corrupt' if fault == 'source' else b'code')
             archive.writestr('SOURCES.json', json.dumps(dict(rid=rid, id='0' * 64, files=files)))
             archive.writestr('NOTICE', notice)
+        return self.verify(rid)
+
+    def verify(self, rid):
         env = {**os.environ, 'GITHUB_REF_TYPE': 'tag', 'GITHUB_REF_NAME': self.tag}
         return subprocess.run([sys.executable, VERIFIER, rid, self.tag], cwd=self.base,
                               capture_output=True, text=True, timeout=10, env=env)
@@ -176,6 +179,25 @@ class ProductTest(unittest.TestCase):
                 self.assertEqual(result.stdout.count('Verified '), 2)
                 for package in self.dist.glob('*.zip'):
                     package.unlink()
+
+    def test_repack_checks_latest_complete_unpacked_copy(self):
+        rid = 'linux-x64'
+        self.assertEqual(self.fixture(rid).returncode, 0)
+        original = self.base / 'release/unpacked' / f'SimMaster-Engine-{self.tag}-{rid}'
+        current = original.with_name(original.name + '-2')
+        renderer = 'runtime/render/render'
+        original.rename(current)
+        self.put(original / renderer, b'old')
+        os.utime(original, (100, 100))
+        os.utime(current, (200, 200))
+        original.with_name(original.name + '-3').mkdir()
+        self.put(original.with_name(original.name + '-other') / renderer, b'unrelated')
+
+        result = self.verify(rid)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.put(original / renderer)
+        self.put(current / renderer, b'altered')
+        self.assertIn('differs from the unpacked product', self.verify(rid).stderr)
 
     def test_broken_products_are_rejected(self):
         for fault, message in [

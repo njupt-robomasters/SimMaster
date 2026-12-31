@@ -3,6 +3,7 @@ from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import re
 import stat
 import sys
 from zipfile import ZipFile, ZIP_DEFLATED, ZIP_STORED
@@ -52,6 +53,19 @@ def release_checksums(tag):
             digest = checksum(stream)
         rows.append(f'{digest}  {name}\n')
     (DIST / 'SHA256SUMS.txt').write_text(''.join(rows), encoding='utf-8')
+
+
+def unpacked_file(archive, relative):
+    # publishUnpackedArtifact preserves earlier copies and touches the new directory.
+    pattern = re.compile(re.escape(archive.stem) + r'(?:-([2-9]|[1-9][0-9]))?')
+    candidates = []
+    for directory in Path('release/unpacked').iterdir():
+        match = pattern.fullmatch(directory.name)
+        if match and (directory / relative).is_file():
+            candidates.append((directory.stat().st_mtime_ns, int(match[1] or 1), directory / relative))
+    if not candidates:
+        raise ValueError(f'{archive}: missing unpacked {relative}')
+    return max(candidates)[2]
 
 
 def verify_archive(archive, rid, version, standalone):
@@ -139,7 +153,7 @@ def verify_archive(archive, rid, version, standalone):
         if zf.read(engine + 'SimMaster.Engine' + ext) != (publish / ('SimMaster.Engine' + ext)).read_bytes():
             raise ValueError(f'{archive}: unexpected Engine executable')
         renderer = render + 'render' + ext
-        unpacked = Path('release/unpacked') / archive.stem / renderer
+        unpacked = unpacked_file(archive, renderer)
         if zf.read(renderer) != unpacked.read_bytes():
             raise ValueError(f'{archive}: render differs from the unpacked product')
         if not mac and zf.read(renderer) != (Path('build/render') / rid / ('render' + ext)).read_bytes():

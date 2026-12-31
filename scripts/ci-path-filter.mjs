@@ -35,6 +35,7 @@ export function classifyChanges(paths) {
     /^scripts\/(?!(?:build-(?:engine|render|qemu)|ci\/linux-render)\.mjs$)/,
   );
   const packages = pipeline || mcu || touches(
+    /^\.github\/workflows\/_build-web\.yml$/,
     /^desktop\/(?!test\/)/,
     /^scripts\/stamp-pe\.py$/,
     /^backend\//,

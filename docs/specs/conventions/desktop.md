@@ -46,8 +46,8 @@
    - 仓库根目录的 `scripts/` 禁止进入应用包或被运行时调用。临时验证脚本放在 `tmp/<任务>/`。根入口 `SimMaster.ps1` 和 `SimMaster.sh` 共用 1–12 号菜单，按 `0` 退出。启动 Web 或桌面成品时优先选取 `release/unpacked/` 下匹配的最新目录，缺失时从 `release/dist/` 解压对应 ZIP。
 2. **发布目录与打包三大硬红线**
    - `release/dist/` 仅放 ZIP 和覆盖全部 ZIP 的 `SHA256SUMS.txt`。本地可按包类型和平台分别更新。正式发版由 [verify-packages.py](../../../scripts/ci/verify-packages.py) 核对同一标签下的 10 份 ZIP，再生成统一校验清单。
-     - Web 共一份 `SimMaster-<ver>-web.zip`。
-     - `windows-x64`、`linux-x64`、`macos-arm64` 各三份，分别为桌面包 `SimMaster-<ver>-<rid>.zip`、独立引擎包 `SimMaster-Engine-<ver>-<rid>.zip` 和两者共用的 `SimMaster-<ver>-<rid>-qemu-source.zip`。两种应用的 QEMU 声明须与配套源码摘要一致。
+     - Web 共一份 `SimMaster-Web-<ver>.zip`。
+     - `windows-x64`、`linux-x64`、`macos-arm64` 各三份，分别为桌面包 `SimMaster-Desktop-<ver>-<rid>.zip`、独立引擎包 `SimMaster-Engine-<ver>-<rid>.zip` 和两者共用的 `SimMaster-QEMU-Source-<ver>-<rid>.zip`。两种应用的 QEMU 声明须与配套源码摘要一致。
    - `release/unpacked/` 存放 Web、桌面和独立引擎成品，目录名取 ZIP 文件名去掉 `.zip`。保留历史版本，遇同名目录或文件锁即顺延 `-2/`、`-3/`…，刷新新目录的 `mtime`。QEMU 源码包只写入 `dist/`。
    - **三大打包硬红线**
      1. 独立引擎与桌面内嵌引擎须逐文件相同。

@@ -9,6 +9,7 @@
 
 # Build & dependencies
 node_modules/
+.pnpm-store/
 **/node_modules/
 /build/
 /openocd_proxy/

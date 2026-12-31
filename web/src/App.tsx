@@ -498,7 +498,7 @@ function SimMasterShell() {
           onReturnToMenu={handleReclaimFromDesktop}
           onRetryWakeup={handleRetryDesktopWakeup}
           onContinueWeb={handleCancelDesktopHandoff}
-          onDownloadDesktop={() => handleManualDownloadDesktop(DEFAULT_DESKTOP_RELEASES_URL)}
+          onDownloadDesktop={handleManualDownloadDesktop}
         />
       )}
     </Suspense>
