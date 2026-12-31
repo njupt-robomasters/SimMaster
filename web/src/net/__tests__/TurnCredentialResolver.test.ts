@@ -1,11 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  DEFAULT_HOSTED_CF_TURN_ORIGIN,
   DEFAULT_STUN_URLS,
   DEFAULT_TURN_CONFIG,
   TURN_CONFIG_STORAGE_KEY,
   TurnCredentialResolver,
+  defaultTurnConfig,
   loadTurnConfig,
   mintLocalTurnCredentials,
+  resolveCfTurnEndpointUrl,
   resolveIceServers,
   saveTurnConfig,
 } from '../TurnCredentialResolver';
@@ -185,5 +188,69 @@ describe('TurnCredentialResolver', () => {
     expect(degraded.turnActive).toBe(false);
     expect(degraded.error).toBe('TURN_NOT_CONFIGURED');
     expect(degraded.iceServers.length).toBe(DEFAULT_STUN_URLS.length);
+  });
+
+  it('defaults to cf-functions when VITE_ENABLE_CF_TURN=true, honors explicit none, and resolves file:// origins to hosted HTTPS', async () => {
+    vi.stubEnv('VITE_ENABLE_CF_TURN', 'true');
+    const store = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => store.set(k, v),
+      removeItem: (k: string) => store.delete(k),
+    });
+
+    // Same-origin HTTPS preview keeps relative endpoint so PR previews call their own Pages Function
+    vi.stubGlobal('location', new URL('https://abcd1234.simmaster.pages.dev/'));
+    expect(defaultTurnConfig()).toMatchObject({
+      mode: 'cf-functions',
+      cfEndpointUrl: '/api/turn-credentials',
+    });
+    expect(loadTurnConfig()).toMatchObject({
+      mode: 'cf-functions',
+      cfEndpointUrl: '/api/turn-credentials',
+    });
+
+    // Explicit user preference for STUN-only is preserved
+    saveTurnConfig({ ...defaultTurnConfig(), mode: 'none' });
+    expect(loadTurnConfig().mode).toBe('none');
+    store.clear();
+
+    // Packaged Electron file:// origin resolves relative endpoint to hosted HTTPS origin
+    vi.stubGlobal('location', new URL('file:///C:/SimMaster/resources/app/web/index.html'));
+    expect(resolveCfTurnEndpointUrl('/api/turn-credentials')).toBe(
+      `${DEFAULT_HOSTED_CF_TURN_ORIGIN}/api/turn-credentials`,
+    );
+    expect(loadTurnConfig()).toMatchObject({
+      mode: 'cf-functions',
+      cfEndpointUrl: `${DEFAULT_HOSTED_CF_TURN_ORIGIN}/api/turn-credentials`,
+    });
+
+    // Relative config saved earlier still fetches absolute hosted URL on file://
+    const fetchUrls: string[] = [];
+    const okRes = await resolveIceServers(
+      { ...DEFAULT_TURN_CONFIG, mode: 'cf-functions', cfEndpointUrl: '/api/turn-credentials' },
+      {
+        peerId: 'desktop_pilot',
+        fetchImpl: (async (url: string | URL | Request) => {
+          fetchUrls.push(String(url));
+          return Response.json({
+            iceServers: [{ urls: ['turns:turn.cloudflare.com:443?transport=tcp'], username: 'u', credential: 'c' }],
+            ttlSeconds: 3600,
+          });
+        }) as typeof fetch,
+      },
+    );
+    expect(fetchUrls).toEqual([`${DEFAULT_HOSTED_CF_TURN_ORIGIN}/api/turn-credentials`]);
+    expect(okRes.turnActive).toBe(true);
+
+    // Custom build-time origin override is honored for non-HTTP(S) origins
+    vi.stubEnv('VITE_CF_TURN_ORIGIN', 'https://custom.example.org/');
+    expect(resolveCfTurnEndpointUrl('/api/turn-credentials')).toBe(
+      'https://custom.example.org/api/turn-credentials',
+    );
+    // Explicit absolute URL is never rewritten
+    expect(resolveCfTurnEndpointUrl('https://team-turn.example/api/turn')).toBe(
+      'https://team-turn.example/api/turn',
+    );
   });
 });

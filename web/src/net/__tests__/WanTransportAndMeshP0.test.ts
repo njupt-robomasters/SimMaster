@@ -1424,4 +1424,86 @@ describe('[P1-2 & Security P1-4] TurnCredentialResolver Timeout & /api/turn-cred
     const okData = (await okRes.json()) as { iceServers: Array<{ username: string }> };
     expect(okData.iceServers[0].username).toMatch(/^\d+:alice_01$/);
   });
+
+  it('calls Cloudflare Realtime TURN generate-ice-servers with Bearer token, ttl, sanitized customIdentifier, normalizes legacy object payloads, and falls back to coturn when configured', async () => {
+    const calls: Array<{ url: string; auth: string | null; body: unknown; hasSignal: boolean }> = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+      const headers = new Headers(init?.headers);
+      calls.push({
+        url: String(url),
+        auth: headers.get('Authorization'),
+        body: init?.body ? JSON.parse(String(init.body)) : null,
+        hasSignal: Boolean(init?.signal),
+      });
+      // Simulate legacy single-object iceServers payload containing both STUN and TURN URLs
+      return new Response(
+        JSON.stringify({
+          iceServers: {
+            urls: [
+              'stun:stun.cloudflare.com:3478',
+              'turn:turn.cloudflare.com:3478?transport=udp',
+              'turns:turn.cloudflare.com:443?transport=tcp',
+            ],
+            username: 'cf-user-legacy',
+            credential: 'cf-cred-legacy',
+          },
+        }),
+        { status: 201, headers: { 'Content-Type': 'application/json' } },
+      );
+    });
+
+    const req = new Request('https://simmaster.example/api/turn-credentials', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ playerId: 'alice/01!@#' }),
+    });
+    const res = await onRequestPost({
+      request: req,
+      env: {
+        CF_TURN_KEY_ID: 'turn-key-abc',
+        CF_TURN_API_TOKEN: 'cf-secret-token',
+      },
+    });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('Cache-Control')).toBe('no-store');
+    expect(calls).toEqual([
+      {
+        url: 'https://rtc.live.cloudflare.com/v1/turn/keys/turn-key-abc/credentials/generate-ice-servers',
+        auth: 'Bearer cf-secret-token',
+        body: { ttl: 3600, customIdentifier: 'alice01' },
+        hasSignal: true,
+      },
+    ]);
+    const data = (await res.json()) as { iceServers: Array<{ urls: string[]; username: string; credential: string }> };
+    expect(data.iceServers).toEqual([
+      {
+        urls: [
+          'turn:turn.cloudflare.com:3478?transport=udp',
+          'turns:turn.cloudflare.com:443?transport=tcp',
+        ],
+        username: 'cf-user-legacy',
+        credential: 'cf-cred-legacy',
+      },
+    ]);
+
+    // When CF upstream fails and coturn fallback is also configured, degrade cleanly to coturn
+    vi.spyOn(globalThis, 'fetch').mockRejectedValueOnce(new Error('cf upstream timeout'));
+    const fallbackRes = await onRequestPost({
+      request: new Request('https://simmaster.example/api/turn-credentials', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ playerId: 'bob_02' }),
+      }),
+      env: {
+        CF_TURN_KEY_ID: 'turn-key-abc',
+        CF_TURN_API_TOKEN: 'cf-secret-token',
+        TURN_SHARED_SECRET: 'fallback-secret',
+        TURN_URLS: 'turn:backup.example.com:3478?transport=udp',
+      },
+    });
+    expect(fallbackRes.status).toBe(200);
+    const fallbackData = (await fallbackRes.json()) as { iceServers: Array<{ urls: string[]; username: string }> };
+    expect(fallbackData.iceServers[0].urls).toEqual(['turn:backup.example.com:3478?transport=udp']);
+    expect(fallbackData.iceServers[0].username).toMatch(/^\d+:bob_02$/);
+  });
 });

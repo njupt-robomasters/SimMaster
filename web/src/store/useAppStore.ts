@@ -2,7 +2,7 @@ import type { RoomConnectionNotice } from '@/contracts/RoomRecovery';
 import { initialWebBackend } from '@/app/WebGpuRecovery';
 import { create } from 'zustand';
 import type { RobotParameters } from '@/sim/types';
-import { availableTurnMode } from '@/net/TurnCredentialResolver';
+import { availableTurnMode, defaultTurnConfig } from '@/net/TurnCredentialResolver';
 import { isRobotSeatAvailableInArena } from '@/net/sync/ArenaMapCodec';
 import {
   DEFAULT_LOBBY_RULES,
@@ -79,7 +79,6 @@ import {
   DEFAULT_RELAYS,
   DEFAULT_ROBOTS,
   DEFAULT_SENSORS_STATUS,
-  DEFAULT_TURN_CONFIG,
   DEFAULT_VENUES,
   DEFAULT_VT13_STATE,
 } from './catalog';
@@ -512,11 +511,7 @@ export function createInitialDataState(hydrateFromStorage = false) {
     roomConnectionNotice: null,
     lobbyRules: { ...DEFAULT_LOBBY_RULES },
     relays: DEFAULT_RELAYS.map((r) => ({ ...r })),
-    turnConfig: {
-      ...DEFAULT_TURN_CONFIG,
-      turnUrls: [...DEFAULT_TURN_CONFIG.turnUrls],
-      stunUrls: [...DEFAULT_TURN_CONFIG.stunUrls],
-    },
+    turnConfig: defaultTurnConfig(),
     keyBindings: savedPrefs?.keyBindings
       ? resolveHydratedKeyBindings(savedPrefs.keyBindings)
       : { ...NATIVE_KEY_BINDINGS },

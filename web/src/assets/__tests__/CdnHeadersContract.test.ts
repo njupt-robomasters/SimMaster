@@ -287,7 +287,7 @@ describe('Cloudflare Pages Function functions/api/turn-credentials.ts Cache-Cont
     expect(resTurnstileErr.status).toBe(502);
     expect(resTurnstileErr.headers.get('Cache-Control')).toBe('no-store');
 
-    // 200 success
+    // 200 success (coturn HMAC-SHA1)
     const resOk = await onRequestPost({
       request: makePostReq({ playerId: 'pilot_01' }),
       env: {
@@ -301,5 +301,57 @@ describe('Cloudflare Pages Function functions/api/turn-credentials.ts Cache-Cont
     expect(okBody.iceServers[0].urls).toHaveLength(2);
     expect(okBody.iceServers[0].username).toContain(':pilot_01');
     expect(okBody.iceServers[0].credential.length).toBeGreaterThan(0);
+
+    // 200 success (Cloudflare Realtime TURN array response, stripping STUN-only entries)
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          iceServers: [
+            { urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.cloudflare.com:443'] },
+            {
+              urls: [
+                'turn:turn.cloudflare.com:3478?transport=udp',
+                'turns:turn.cloudflare.com:443?transport=tcp',
+              ],
+              username: 'cf-opaque-user',
+              credential: 'cf-opaque-cred',
+            },
+          ],
+        }),
+        { status: 201, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+    const resCfOk = await onRequestPost({
+      request: makePostReq({ playerId: 'pilot_cf' }),
+      env: {
+        CF_TURN_KEY_ID: 'key-123',
+        CF_TURN_API_TOKEN: 'tok-secret',
+      },
+    });
+    expect(resCfOk.status).toBe(200);
+    expect(resCfOk.headers.get('Cache-Control')).toBe('no-store');
+    const cfBody = (await resCfOk.json()) as { iceServers: Array<{ urls: string[]; username: string; credential: string }> };
+    expect(cfBody.iceServers).toEqual([
+      {
+        urls: [
+          'turn:turn.cloudflare.com:3478?transport=udp',
+          'turns:turn.cloudflare.com:443?transport=tcp',
+        ],
+        username: 'cf-opaque-user',
+        credential: 'cf-opaque-cred',
+      },
+    ]);
+
+    // 502 Cloudflare Realtime TURN upstream error (no coturn fallback configured)
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response('bad gateway', { status: 500 }));
+    const resCfErr = await onRequestPost({
+      request: makePostReq({ playerId: 'pilot_cf' }),
+      env: {
+        CF_TURN_KEY_ID: 'key-123',
+        CF_TURN_API_TOKEN: 'tok-secret',
+      },
+    });
+    expect(resCfErr.status).toBe(502);
+    expect(resCfErr.headers.get('Cache-Control')).toBe('no-store');
   });
 });

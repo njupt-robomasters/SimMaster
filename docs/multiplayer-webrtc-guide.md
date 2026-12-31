@@ -80,14 +80,19 @@ max-port=65535
 
 ### 模式 1：Cloudflare Pages Functions 临时凭证签发（`cf-functions`）
 
-适合公网托管站点，不在前端暴露 `static-auth-secret`。仓库内置 [`functions/api/turn-credentials.ts`](../functions/api/turn-credentials.ts) 实现了 `draft-uberti-behave-turn-rest`（HMAC-SHA1 临时凭证，默认 TTL 3600 秒）：
+适合公网托管站点与桌面端统一使用，不在前端暴露任何长期密钥。仓库内置 [`functions/api/turn-credentials.ts`](../functions/api/turn-credentials.ts) 支持两种后端（均签发 3600 秒短效临时凭证，强制 `Cache-Control: no-store`）：
 
-1. 默认发布仅上传静态 Web 包。自管部署启用签发服务时，从含有 `functions/` 的仓库根目录执行 Wrangler。
-2. 在 Cloudflare Pages 项目的 **Settings → Environment variables** 配置：
-   - `TURN_SHARED_SECRET`：与 `coturn.conf` 一致的 `static-auth-secret`
-   - `TURN_URLS`：逗号分隔的节点列表，如 `turn:turn.example.com:3478?transport=udp,turns:turn.example.com:5349?transport=tcp`
-   - `TURNSTILE_SECRET_KEY`（可选）：启用 Cloudflare Turnstile 人机校验防止中继滥用
-3. 中继服务就绪后，将 GitHub Actions 仓库变量 `VITE_ENABLE_CF_TURN` 设为 `true`。下次发布会同时启用网页入口和 Pages Functions 部署。手动构建 Web 时使用同名环境变量。玩家可在网络设置选择 `CF Functions`。默认构建隐藏此入口，旧版 `cf-functions` 设置自动转为「仅 STUN」。
+1. **Cloudflare Realtime TURN（推荐，免运维）**：
+   - 在 Cloudflare Dashboard → **Realtime → TURN Server** 创建 TURN Key，记录 **Key ID** 与 **API Token**（仅显示一次）。
+   - 在 Cloudflare Pages 项目的 **Settings → Environment variables**（**Production** 与 **Preview** 均需配置，Token 选 Encrypt）添加：
+     - `CF_TURN_KEY_ID`：Realtime TURN Key ID
+     - `CF_TURN_API_TOKEN`：Realtime TURN API Token
+2. **自建 `coturn`（HMAC-SHA1，可单独使用或作为 CF Realtime 兜底）**：
+   - 在同一环境变量页添加：
+     - `TURN_SHARED_SECRET`：与 `coturn.conf` 一致的 `static-auth-secret`
+     - `TURN_URLS`：逗号分隔的节点列表，如 `turn:turn.example.com:3478?transport=udp,turns:turn.example.com:5349?transport=tcp`
+3. **可选防滥用**：`TURNSTILE_SECRET_KEY` 仅在前端已接入 Turnstile 令牌时配置；未接入前请留空，否则请求会被 `403 TURNSTILE_REQUIRED` 拦截。
+4. **开启构建与部署开关**：将 GitHub Actions **仓库变量（Repository variables）** `VITE_ENABLE_CF_TURN` 设为 `true`（桌面端非 HTTP(S) 来源默认回退请求 `https://simmaster.pages.dev/api/turn-credentials`，自定义托管域名可通过 `VITE_CF_TURN_ORIGIN` 覆盖）。开启后下次 PR 预览或发布会同时部署 `functions/` 并默认启用 `cf-functions`（仍优先直连，穿透失败才走中继）；未开启时隐藏该入口，旧 `cf-functions` 配置自动回退为「仅 STUN」。
 
 ### 模式 2：房主本地密钥签发（`host-local-secret`）
 

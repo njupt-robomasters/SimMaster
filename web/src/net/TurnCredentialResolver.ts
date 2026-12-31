@@ -13,10 +13,12 @@ export const DEFAULT_STUN_URLS: readonly string[] = [
 
 export const DEFAULT_TURN_TTL_SECONDS = 3600;
 export const DEFAULT_TURN_FETCH_TIMEOUT_MS = 3500;
+export const DEFAULT_CF_TURN_ENDPOINT = '/api/turn-credentials';
+export const DEFAULT_HOSTED_CF_TURN_ORIGIN = 'https://simmaster.pages.dev';
 
 export const DEFAULT_TURN_CONFIG: TurnConfig = {
   mode: 'none',
-  cfEndpointUrl: '/api/turn-credentials',
+  cfEndpointUrl: DEFAULT_CF_TURN_ENDPOINT,
   turnUrls: [],
   sharedSecret: '',
   ttlSeconds: DEFAULT_TURN_TTL_SECONDS,
@@ -26,6 +28,43 @@ export const DEFAULT_TURN_CONFIG: TurnConfig = {
 // Hosting the web client alone does not provision a TURN credential service.
 export function isCfTurnEnabled(): boolean {
   return import.meta.env.VITE_ENABLE_CF_TURN === 'true';
+}
+
+export function defaultTurnMode(): TurnConfig['mode'] {
+  return isCfTurnEnabled() ? 'cf-functions' : 'none';
+}
+
+/**
+ * Resolves the hosted credential endpoint. Same-origin HTTP(S) pages (including PR previews)
+ * keep relative paths so they hit their own Pages Function, while non-HTTP(S) documents
+ * (e.g. packaged file:// desktop bundles) resolve against the hosted origin.
+ */
+export function resolveCfTurnEndpointUrl(cfEndpointUrl?: string): string {
+  const raw = (cfEndpointUrl || DEFAULT_CF_TURN_ENDPOINT).trim() || DEFAULT_CF_TURN_ENDPOINT;
+  if (/^https?:\/\//i.test(raw)) return raw;
+  const protocol = globalThis.location?.protocol;
+  if (typeof protocol === 'string' && !/^https?:$/i.test(protocol)) {
+    const origin = (import.meta.env.VITE_CF_TURN_ORIGIN || DEFAULT_HOSTED_CF_TURN_ORIGIN)
+      .trim()
+      .replace(/\/+$/, '');
+    try {
+      return new URL(raw, `${origin}/`).toString();
+    } catch {
+      return `${origin}${DEFAULT_CF_TURN_ENDPOINT}`;
+    }
+  }
+  return raw;
+}
+
+export function defaultTurnConfig(): TurnConfig {
+  return {
+    mode: defaultTurnMode(),
+    cfEndpointUrl: resolveCfTurnEndpointUrl(DEFAULT_CF_TURN_ENDPOINT),
+    turnUrls: [],
+    sharedSecret: '',
+    ttlSeconds: DEFAULT_TURN_TTL_SECONDS,
+    stunUrls: [...DEFAULT_STUN_URLS],
+  };
 }
 
 export function availableTurnMode(mode: TurnConfig['mode'] | undefined): TurnConfig['mode'] {
@@ -202,7 +241,7 @@ export async function resolveIceServers(
   }
 
   // Mode 1: Cloudflare Pages Function (`POST /api/turn-credentials`)
-  const endpoint = (config.cfEndpointUrl || '/api/turn-credentials').trim();
+  const endpoint = resolveCfTurnEndpointUrl(config.cfEndpointUrl);
   const fetchFn = options.fetchImpl ?? globalThis.fetch;
   if (typeof fetchFn !== 'function') {
     return {
@@ -312,14 +351,14 @@ export async function resolveIceServers(
 export function loadTurnConfig(): TurnConfig {
   try {
     const raw = globalThis.localStorage?.getItem(TURN_CONFIG_STORAGE_KEY);
-    if (!raw) return { ...DEFAULT_TURN_CONFIG, stunUrls: [...DEFAULT_STUN_URLS], turnUrls: [] };
+    if (!raw) return defaultTurnConfig();
     const parsed = JSON.parse(raw) as Partial<TurnConfig>;
     const config: TurnConfig = {
-      mode: availableTurnMode(parsed.mode),
+      mode: parsed.mode === undefined ? defaultTurnMode() : availableTurnMode(parsed.mode),
       cfEndpointUrl:
         typeof parsed.cfEndpointUrl === 'string' && parsed.cfEndpointUrl.trim().length > 0
           ? parsed.cfEndpointUrl.trim()
-          : DEFAULT_TURN_CONFIG.cfEndpointUrl,
+          : resolveCfTurnEndpointUrl(DEFAULT_CF_TURN_ENDPOINT),
       turnUrls: Array.isArray(parsed.turnUrls)
         ? parsed.turnUrls.filter((u): u is string => typeof u === 'string')
         : [],
@@ -335,14 +374,14 @@ export function loadTurnConfig(): TurnConfig {
     if (parsed.mode === 'cf-functions' && config.mode === 'none') return saveTurnConfig(config);
     return config;
   } catch {
-    return { ...DEFAULT_TURN_CONFIG, stunUrls: [...DEFAULT_STUN_URLS], turnUrls: [] };
+    return defaultTurnConfig();
   }
 }
 
 export function saveTurnConfig(config: TurnConfig): TurnConfig {
   const sanitized: TurnConfig = {
     mode: availableTurnMode(config.mode),
-    cfEndpointUrl: config.cfEndpointUrl.trim() || DEFAULT_TURN_CONFIG.cfEndpointUrl,
+    cfEndpointUrl: config.cfEndpointUrl.trim() || resolveCfTurnEndpointUrl(DEFAULT_CF_TURN_ENDPOINT),
     turnUrls: normalizeTurnUrls(config.turnUrls),
     sharedSecret: config.sharedSecret,
     ttlSeconds: clampTtlSeconds(config.ttlSeconds),
@@ -387,7 +426,7 @@ export class TurnCredentialResolver {
   async resolve(options: ResolveIceOptions = {}): Promise<ResolvedIceConfig> {
     const peerId = options.peerId ?? 'guest';
     const nowSec = Math.floor((options.nowMs ?? Date.now()) / 1000);
-    const cacheKey = `${this.config.mode}|${peerId}|${this.config.cfEndpointUrl}|${this.config.turnUrls.join(',')}`;
+    const cacheKey = `${this.config.mode}|${peerId}|${resolveCfTurnEndpointUrl(this.config.cfEndpointUrl)}|${this.config.turnUrls.join(',')}`;
 
     if (
       !options.forceRefresh &&

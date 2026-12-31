@@ -11,7 +11,7 @@ import {
 import type { TurnConfig } from '@/contracts';
 import { useI18n } from '@/i18n';
 import { DEFAULT_RELAY_ENDPOINTS } from '@/net/RelayPool';
-import { isCfTurnEnabled } from '@/net/TurnCredentialResolver';
+import { isCfTurnEnabled, resolveCfTurnEndpointUrl } from '@/net/TurnCredentialResolver';
 import { isValidRelayWebSocketUrl, probeRelayWebSocket } from '@/net/relayProbe';
 import { useAppStore } from '@/store';
 import {
@@ -327,6 +327,7 @@ export function SystemNetworkAndToolsTab() {
                 <input
                   type="text"
                   value={turnConfig.cfEndpointUrl}
+                  placeholder={resolveCfTurnEndpointUrl()}
                   onChange={(e) => patchTurnConfig({ cfEndpointUrl: e.target.value })}
                   className={INPUT_CLASS}
                 />

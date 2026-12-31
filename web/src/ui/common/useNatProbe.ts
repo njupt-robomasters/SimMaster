@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { natTypeDetector } from '@/net/NatTypeDetector';
-import { availableTurnMode, resolveIceServers } from '@/net/TurnCredentialResolver';
+import { availableTurnMode, resolveCfTurnEndpointUrl, resolveIceServers } from '@/net/TurnCredentialResolver';
 import { useAppStore } from '@/store';
 
 const subscribe = (update: () => void) => natTypeDetector.subscribeLive(update);
@@ -31,7 +31,7 @@ export function useNatProbe(autoStart = false) {
           if (useAppStore.getState().turnConfig === turnConfig) setTurnError(ice.error);
           return ice.iceServers;
         });
-        await natTypeDetector.detect(stun, force, { endpoint: turnConfig.cfEndpointUrl, servers });
+        await natTypeDetector.detect(stun, force, { endpoint: resolveCfTurnEndpointUrl(turnConfig.cfEndpointUrl), servers });
       } else {
         const ice = await resolving;
         if (useAppStore.getState().turnConfig === turnConfig) {
