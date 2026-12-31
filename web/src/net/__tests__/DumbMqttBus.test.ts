@@ -229,7 +229,7 @@ describe('MQTT 3.1.1 over WebSocket', () => {
     vi.advanceTimersByTime(500);
     Socket.clients.at(-1)!.close();
     expect(vi.mocked(offlineLogger.info).mock.calls).toEqual([['NET', 'MQTT #1 ready']]);
-    expect(vi.mocked(offlineLogger.warn).mock.calls).toEqual([['NET', 'MQTT #1 offline', { phase: 'ready', silentMs: 0 }]]);
+    expect(vi.mocked(offlineLogger.warn).mock.calls).toEqual([['NET', 'MQTT #1 offline', { phase: 'ready', reason: 'socket-close', silentMs: 0 }]]);
   });
 
   it('probes half-open sockets, reconnects and cancels all work on shutdown', () => {
@@ -251,6 +251,26 @@ describe('MQTT 3.1.1 over WebSocket', () => {
     expect(Socket.clients.every(s => s.readyState === 3)).toBe(true);
     vi.advanceTimersByTime(60000);
     expect(Socket.clients).toHaveLength(3);
+  });
+
+  it('reports protocol and transport failures once per outage with fixed, address-free reasons', () => {
+    const [a, b] = Socket.clients;
+    a.feed(0x20, 2, 0, 5);
+    b.connect();
+    b.feed(0x90, 4, 0, 1, 0x80, 0);
+    vi.advanceTimersByTime(500);
+    const [, , c, d] = Socket.clients;
+    c.ready();
+    d.ready();
+    c.onerror?.();
+    vi.advanceTimersByTime(4500);
+    expect(vi.mocked(offlineLogger.warn).mock.calls.map(([, , details]) => details)).toEqual([
+      { phase: 'connect', reason: 'socket-open', silentMs: 0 },
+      { phase: 'connect', reason: 'connack', silentMs: 0 },
+      { phase: 'subscribe', reason: 'suback', silentMs: 0 },
+      { phase: 'ready', reason: 'socket-error', silentMs: 0 },
+      { phase: 'ready', reason: 'timeout', silentMs: 4500 },
+    ]);
   });
 
   it('handles network changes once, ignores stale socket events and detaches listeners', () => {

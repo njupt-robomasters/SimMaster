@@ -152,6 +152,10 @@ describe('General settings and cached assets', () => {
 
   it('exports logs and refreshes storage usage after clearing them', async () => {
     const { container, exportLogsSpy, clearLoggerSpy } = await openGeneralSettings();
+    const actions = container.querySelector('[data-log-actions]');
+    expect(actions?.classList.contains('justify-end')).toBe(true);
+    expect(actions?.querySelector('[data-export-logs-btn]')).not.toBeNull();
+    expect(actions?.querySelector('[data-clear-logs-btn]')).not.toBeNull();
     await click(container.querySelector('[data-export-logs-btn]'));
     expect(exportLogsSpy).toHaveBeenCalledTimes(1);
     await click(container.querySelector('[data-clear-logs-btn]'));
@@ -271,6 +275,8 @@ describe('Preference workflows', () => {
     await click(container.querySelector('[data-system-tab="network"]'));
     expect(container.querySelector('[data-system-tab="network"]')?.getAttribute('aria-selected')).toBe('true');
     expect(container.querySelector('[data-system-relays-section]')).not.toBeNull();
+    expect(container.querySelector('[data-engine-lan]')).toBeNull();
+    expect(container.querySelector('[data-test-all-relays-btn]')).not.toBeNull();
     expect(container.querySelector('[data-system-turn-section]')).toBeNull();
     expect(container.querySelector('[data-system-lan-share-section]')).toBeNull();
     expect(container.querySelector('[data-system-network-status-section]')).toBeNull();

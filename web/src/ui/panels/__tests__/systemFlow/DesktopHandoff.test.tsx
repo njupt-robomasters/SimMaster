@@ -209,7 +209,7 @@ describe('Browser engine and desktop handoff', () => {
     expect(useAppStore.getState().desktopHandoffState.status).toBe('not-installed-fallback');
     const retryBtn = container.querySelector('[data-handoff-action="retry-wakeup"]');
     expect(retryBtn).not.toBeNull();
-    expect(retryBtn!.textContent).toContain('重新连接');
+    expect(retryBtn!.textContent).toContain('重新检测引擎');
 
     await click(retryBtn);
     expect(useAppStore.getState().desktopHandoffState.status).toBe('not-installed-fallback');

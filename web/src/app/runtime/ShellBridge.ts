@@ -209,6 +209,12 @@ export class ShellBridge {
   }
 
   cancelDesktopHandoff(): void {
+    // Inspecting an existing connection never started discovery or paused the web session.
+    const state = useAppStore.getState();
+    if (state.desktopHandoffState.status === 'engine-status') {
+      state.resetDesktopHandoff();
+      return;
+    }
     this.reclaimFromDesktop();
   }
 

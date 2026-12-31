@@ -78,10 +78,7 @@ export function useEscapeRouting(handleCancelDesktopHandoff: () => void): void {
       // Priority 0: z-[120] Desktop handoff overlay blocks ESC from leaking into arena/menu modals
       if (st.desktopHandoffState.status !== 'idle') {
         consumeEscape(e);
-        if (
-          st.desktopHandoffState.status === 'requesting' ||
-          st.desktopHandoffState.status === 'not-installed-fallback'
-        ) {
+        if (st.desktopHandoffState.status !== 'parked-in-desktop') {
           handleCancelDesktopHandoff();
         }
         return;

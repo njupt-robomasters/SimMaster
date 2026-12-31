@@ -396,7 +396,7 @@ export function SystemGeneralAndCacheTab({ onCopyText }: SystemGeneralAndCacheTa
             </div>
           </div>
 
-          <div className="pt-1 flex flex-wrap items-center gap-2">
+          <div className="pt-1 flex flex-wrap items-center justify-end gap-2" data-log-actions>
             <TacticalActionBtn
               variant="primary"
               className="py-1.5 px-3 text-[11.5px]"
