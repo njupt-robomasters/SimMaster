@@ -1086,7 +1086,6 @@ describe('UI Sweep P0/P1/P2 Hover, Layout & Toast Parity Fixes', () => {
 
     // Dispatch pointerdown THEN click on 下载客户端 -> toast fires cleanly without closing popover
     expect(portaledTip!.textContent).toContain('需要本地引擎');
-    const open = vi.spyOn(window, 'open').mockReturnValue(null);
     const downloadBtn = document.body.querySelector<HTMLButtonElement>('[data-desktop-action="download"]');
     expect(downloadBtn).not.toBeNull();
     act(() => {
@@ -1095,7 +1094,7 @@ describe('UI Sweep P0/P1/P2 Hover, Layout & Toast Parity Fixes', () => {
     });
     expect(download).toHaveBeenCalledOnce();
     expect(container.querySelector('[data-quick-graphics-popover]')).not.toBeNull();
-    expect(open).toHaveBeenCalledWith(DEFAULT_DESKTOP_RELEASES_URL, '_blank', 'noopener,noreferrer');
+    expect(download).toHaveBeenCalledWith(DEFAULT_DESKTOP_RELEASES_URL, '_blank', 'noopener,noreferrer');
     expect(
       useAppStore.getState().toastNotifications.some((t) => t.message === DESKTOP_CLIENT_DOWNLOAD_TOAST),
     ).toBe(true);
