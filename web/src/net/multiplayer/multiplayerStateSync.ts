@@ -17,6 +17,7 @@ import { ParticipantPresence, type ParticipantNotice } from './ParticipantPresen
 import { RoomMembership } from './RoomMembership';
 import { evaluateSeatEligibility, initialRoom, type MultiplayerSnapshot, type UnifiedMultiplayerOptions } from './roomShareAndDirectory';
 import type { IRoomTransport } from '../IRoomTransport';
+import { CONNECT_TIMEOUT_MS } from '../netConstants';
 import { isPeerOnline } from '../SimpleRoomCore';
 
 function events<T extends unknown[]>() {
@@ -36,6 +37,7 @@ export abstract class MultiplayerStateSync {
   protected readonly presence = new ParticipantPresence();
   protected readonly peerSid = new Map<string, string>();
   protected readonly rx = new Map<string, number>();
+  protected readonly offlineAt = new Map<string, number>();
   protected roster = new RoomMembership();
   protected snapshot: MultiplayerSnapshot;
   protected tick: MatchTickMsg | null = null;
@@ -63,6 +65,7 @@ export abstract class MultiplayerStateSync {
     this.remoteSync = new RemoteRobotSyncAdapter({ nowFn: this.now, resolveProfileId: id => this.getSeatProfile(id) });
   }
   protected abstract sendRawChannelBytes(ch: DataChannelIndex, bytes: Uint8Array, uid: string): boolean;
+  protected abstract dropPeer(uid: string): void;
   abstract getConnectedPeerIds(): string[];
   protected abstract commit(patch?: Partial<MultiplayerSnapshot>, except?: string): void;
 
@@ -92,25 +95,29 @@ export abstract class MultiplayerStateSync {
     if (next.epoch !== prev.epoch || next.hostUid !== prev.hostUid) this.remoteSync.resetWorldClock();
     if (patch.rules) next.seatEligibility = evaluateSeatEligibility(patch.rules, this.engine.getCapabilities());
     if (next.arenaId !== prev.arenaId || next.roomCode !== prev.roomCode) {
-      this.remoteSync.clear();
-      this.tick = null;
-      this.trackMeta = null;
+      this.remoteSync.clear(); this.tick = this.trackMeta = null;
       if (!patch.propStates) next.propStates = [];
-    } else if (patch.members) {
-      this.prune(patch.members);
-    }
-    this.snapshot = next;
-    this.changes.emit(next);
+    } else if (patch.members) this.prune(patch.members);
+    this.snapshot = next; this.changes.emit(next);
   }
 
   protected refreshLinks(wire: IRoomTransport, now: number, lastHostRx: number | null) {
     const s = this.snapshot;
     let changed = false, publish = false;
-    const members = s.members.map(m => {
+    const expired = new Set<string>();
+    const mapped = s.members.map(m => {
       if (m.uid === wire.selfId || (!s.isHost && m.uid !== s.hostUid)) return m;
       const link = wire.getPeerLink(m.uid);
       const rejoining = s.isHost && m.isOnline && !this.peerSid.has(m.uid);
       const isOnline = isPeerOnline(link.open || rejoining, lastHostRx ?? this.rx.get(m.uid) ?? -Infinity, now);
+      if (s.isHost) {
+        if (isOnline) this.offlineAt.delete(m.uid);
+        else {
+          const since = this.offlineAt.get(m.uid) ?? now;
+          if (!this.offlineAt.has(m.uid)) this.offlineAt.set(m.uid, since);
+          if (now - since >= CONNECT_TIMEOUT_MS) expired.add(m.uid);
+        }
+      }
       const rttMs = Math.max(0, Math.round(link.rttMs));
       if (m.isOnline === isOnline && m.connectionPath === link.path && m.rttMs === rttMs) return m;
       if (m.isOnline && !isOnline) this.presence.interrupt(m, now);
@@ -119,8 +126,10 @@ export abstract class MultiplayerStateSync {
       changed = true;
       return { ...m, connectionPath: link.path, rttMs, isOnline };
     });
+    const members = expired.size ? mapped.filter(m => !expired.has(m.uid)) : mapped;
     if (s.isHost) {
-      if (publish) this.commit({ members });
+      for (const uid of expired) { this.presence.cancel(uid); this.dropPeer(uid); }
+      if (publish || expired.size) this.commit({ members });
       else if (changed) this.update({ members });
       this.presence.flush(now, s.roomCode!, s.epoch, presence => { this.notices.emit(presence); this.sendEnvelope({ presence }); });
     } else {
@@ -129,18 +138,10 @@ export abstract class MultiplayerStateSync {
     }
   }
 
-  private prune(members: RoomMemberView[]) {
-    this.remoteSync.pruneRobotsNotIn(new Set(members.filter(m => m.isOnline && m.role === 0).map(m => m.robotId)));
-  }
-
-  syncArenaEpoch(epoch: number) {
-    if (!this.isMutationFrozen() && epoch > this.snapshot.arenaEpoch) this.update({ arenaEpoch: epoch });
-    return this.getArenaEpoch();
-  }
+  private prune(members: RoomMemberView[]) { this.remoteSync.pruneRobotsNotIn(new Set(members.filter(m => m.isOnline && m.role === 0).map(m => m.robotId))); }
+  syncArenaEpoch(epoch: number) { if (!this.isMutationFrozen() && epoch > this.snapshot.arenaEpoch) this.update({ arenaEpoch: epoch }); return this.getArenaEpoch(); }
   bumpArenaEpoch(minEpoch = 0) { return this.syncArenaEpoch(Math.max(this.getArenaEpoch() + 1, minEpoch)); }
-  requestStateSync() {
-    return !this.snapshot.isHost && this.sendEnvelope({ roomCommand: { kind: RoomCommandKind.REQUEST_STATE } });
-  }
+  requestStateSync() { return !this.snapshot.isHost && this.sendEnvelope({ roomCommand: { kind: RoomCommandKind.REQUEST_STATE } }); }
 
   protected send(payload: NetEnvelopePayload, recipients: string[]): boolean {
     if (!recipients.length) return false;

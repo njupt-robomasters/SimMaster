@@ -282,4 +282,68 @@ describe('Control messages crossing a freeze or an arena load', () => {
     expect(guest.getSnapshot().connectionNotice).toEqual({ reason: 'closed', blocking: true });
     expect(guest.getResumeInfo()).toBeNull();
   });
+
+  it('never hijacks a live host during a 4.5s relay handshake or dead-PC recovery, and sends Ch3 heartbeats despite Ch0 poses', async () => {
+    const { host, guest, hostUid, uid, link, bus, step } = await pair();
+    bus.sentWire.length = 0;
+    // Pump 30 Hz Ch0 poses for 1.2s; reliable Ch3 HEARTBEATs must still be emitted every 500ms.
+    for (let t = 0; t < 1200; t += 33) {
+      host.broadcastWorldFrame(false);
+      step(33, host, guest);
+      await flushBus();
+    }
+    const heartbeats = bus.sentWire.filter(p => p.from === hostUid && p.ch === 3 && decodeEnvelope(p.bytes).roomCommand?.kind === Cmd.HEARTBEAT);
+    expect(heartbeats.length).toBeGreaterThanOrEqual(2);
+
+    // Simulate guest WebRTC silently dying while host remains alive on MQTT.
+    const origSend = bus.endpoint(hostUid).send.bind(bus.endpoint(hostUid));
+    const dropRtc = vi.spyOn(bus.endpoint(hostUid), 'send').mockImplementation((to, ch, bytes) => {
+      if (to === uid && ch !== 3) return true;
+      if (to === uid) return true; // Drop all host WebRTC traffic while keeping MQTT online!
+      return origSend(to, ch, bytes);
+    });
+    const retry = vi.spyOn(link, 'retryHost');
+    for (let elapsed = 0; elapsed < 4500; elapsed += 250) {
+      step(250, guest);
+      await flushBus();
+      expect(guest.getSnapshot()).toMatchObject({ hostUid, epoch: 1, isHost: false });
+      expect(host.getSnapshot()).toMatchObject({ hostUid, epoch: 1, isHost: true });
+    }
+    expect(retry).toHaveBeenCalled();
+    dropRtc.mockRestore();
+    await guest.retryRoomConnection();
+    await flushBus();
+    expect(guest.getSnapshot()).toMatchObject({ hostUid, epoch: 1, connectionNotice: null });
+  });
+
+  it('evicts completely disconnected members after 10s while still letting the original owner rejoin and reclaim', async () => {
+    const { host, guest, hostUid, uid, bus, step, client, code } = await pair();
+    const guestId = guest.getActiveIdentity()!;
+    bus.silence(uid, true);
+    step(3000, host);
+    await flushBus();
+    expect(host.getSnapshot().members.find(m => m.uid === uid)?.isOnline).toBe(false);
+    step(9999, host);
+    expect(host.getSnapshot().members.some(m => m.uid === uid)).toBe(true);
+    step(1, host);
+    await flushBus();
+    expect(host.getSnapshot().members.some(m => m.uid === uid)).toBe(false);
+
+    // Verify evicted owner can still rejoin even after being evicted by proxy host after 10s.
+    const guest2 = await client('guest2');
+    await guest2.joinRoomByCode(code);
+    bus.silence(hostUid, true);
+    step(3000, guest2);
+    await flushBus();
+    expect(guest2.getSnapshot()).toMatchObject({ isHost: true, epoch: 2, ownerUid: hostUid });
+    step(10000, guest2);
+    await flushBus();
+    expect(guest2.getSnapshot().members.some(m => m.uid === hostUid)).toBe(false);
+    bus.silence(hostUid, false);
+    await flushBus();
+    step(16, host, guest2);
+    await flushBus();
+    expect(host.getSnapshot()).toMatchObject({ isHost: true, hostUid, ownerUid: hostUid, epoch: 3 });
+    expect(guestId.publicPlayerId).toBe(uid);
+  });
 });

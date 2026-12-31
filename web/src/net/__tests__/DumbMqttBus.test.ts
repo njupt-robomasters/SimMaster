@@ -119,7 +119,7 @@ describe('MQTT 3.1.1 over WebSocket', () => {
     expect(a.readyState).toBe(3);
   });
 
-  it('probes once at 1500ms and backdates loss to the last response at 3000ms', () => {
+  it('probes once at 1500ms and backdates loss to the last response at 4500ms', () => {
     const [a, b] = Socket.clients;
     a.ready();
     b.ready();
@@ -127,11 +127,11 @@ describe('MQTT 3.1.1 over WebSocket', () => {
     expect(a.sent).toHaveLength(2);
     vi.advanceTimersByTime(1);
     expect([...a.sent.at(-1)!]).toEqual([0xc0, 0]);
-    vi.advanceTimersByTime(1499);
+    vi.advanceTimersByTime(2999);
     expect(a.sent).toHaveLength(3);
     expect(ready).toHaveBeenLastCalledWith(true);
     vi.advanceTimersByTime(1);
-    expect(ready).toHaveBeenLastCalledWith(false, 3000);
+    expect(ready).toHaveBeenLastCalledWith(false, 4500);
   });
 
   it('lets queued packets drain after a 3500ms main-thread stall before judging a half-open socket', () => {
@@ -145,7 +145,7 @@ describe('MQTT 3.1.1 over WebSocket', () => {
     expect(ready).toHaveBeenLastCalledWith(true);
     expect(a.readyState).toBe(1);
     a.feed(0xd0, 0);
-    for (const time of [5500, 6000, 6500]) {
+    for (const time of [5500, 6000, 6500, 7000, 7500, 8000]) {
       now.mockReturnValue(time);
       vi.advanceTimersByTime(500);
     }
@@ -239,7 +239,7 @@ describe('MQTT 3.1.1 over WebSocket', () => {
     vi.advanceTimersByTime(1500);
     expect([...b.sent.at(-1)!]).toEqual([0xc0, 0]);
     b.feed(0xd0, 0);
-    vi.advanceTimersByTime(1500);
+    vi.advanceTimersByTime(3000);
     expect(a.readyState).toBe(3);
     expect(b.readyState).toBe(1);
     expect(ready.mock.calls.some(([r]) => !r)).toBe(false);

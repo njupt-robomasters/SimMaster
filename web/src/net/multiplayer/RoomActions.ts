@@ -27,6 +27,7 @@ export abstract class RoomActions extends MultiplayerStateSync {
   protected resetPeers() {
     this.peerSid.clear();
     this.rx.clear();
+    this.offlineAt.clear();
     this.lastTx.clear();
     this.returnSid = undefined;
     this.reclaim = false;
@@ -67,6 +68,7 @@ export abstract class RoomActions extends MultiplayerStateSync {
     offlineLogger.info('NET', 'JOIN accepted', { epoch: s.epoch, returning: !!old });
     this.peerSid.set(uid, salt);
     if (uid === s.ownerUid) this.returnSid = undefined;
+    this.offlineAt.delete(uid);
     this.rx.set(uid, this.clock());
     const m = { ...old ?? participant(uid, join.name, ++this.roster.joinSeq), displayName: join.name, isOnline: true };
     if (m.robotId) this.remoteSync.resetPilotClock(m.robotId);
@@ -83,12 +85,14 @@ export abstract class RoomActions extends MultiplayerStateSync {
 
   protected sendRawChannelBytes(ch: DataChannelIndex, bytes: Uint8Array, uid: string) {
     if (!this.wire?.send(uid, ch, bytes)) return false;
-    this.lastTx.set(uid, this.clock());
+    // Track reliable Ch3 sends so 30 Hz unreliable Ch0 traffic cannot suppress heartbeats.
+    if (ch === 3) this.lastTx.set(uid, this.clock());
     return true;
   }
-  private dropPeer(uid: string) {
+  protected dropPeer(uid: string) {
     this.lastTx.delete(uid);
     this.rx.delete(uid);
+    this.offlineAt.delete(uid);
     this.peerSid.delete(uid);
     this.wire?.disconnectPeer(uid);
   }

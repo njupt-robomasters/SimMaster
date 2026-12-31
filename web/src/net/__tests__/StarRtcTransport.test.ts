@@ -497,4 +497,48 @@ describe('pure star WebRTC signaling', () => {
     await vi.advanceTimersByTimeAsync(1000);
     expect(transport.getPeerLink('h').rttMs).toBe(-1);
   });
+
+  it('probes a fresh PC when network recovers on a relay link and seamlessly swaps without dropping on failure', async () => {
+    start('g', 'gs');
+    await signal(host);
+    await signal(answer);
+    const [relayPc] = PC.all;
+    relayPc.stats.set('transport', { type: 'transport', selectedCandidatePairId: 'sel' });
+    relayPc.stats.set('sel', { currentRoundTripTime: 0.4, localCandidateId: 'l', remoteCandidateId: 'r' });
+    relayPc.stats.set('l', { candidateType: 'relay' });
+    relayPc.stats.set('r', { candidateType: 'relay' });
+    relayPc.open();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(transport.getPeerLink('h').path).toBe('relay');
+
+    // Network flap: MQTT drops then recovers -> background probe starts without closing relayPc.
+    bus.ready(false, 0);
+    bus.ready(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(PC.all).toHaveLength(2);
+    expect(relayPc.connectionState).not.toBe('closed');
+
+    // If the probe fails, the live relay link stays intact and onClose is NOT fired.
+    const failedProbe = PC.all[1];
+    failedProbe.connectionState = 'failed';
+    failedProbe.onconnectionstatechange?.();
+    expect(events.onClose).not.toHaveBeenCalled();
+    expect(transport.getPeerLink('h').open).toBe(true);
+
+    // Next recovery succeeds on LAN -> activates new PC, calls onOpen first, then drops old relay PC.
+    bus.ready(false, 0);
+    bus.ready(true);
+    await vi.advanceTimersByTimeAsync(0);
+    const lanPc = PC.all[2];
+    lanPc.stats.set('transport', { type: 'transport', selectedCandidatePairId: 'sel' });
+    lanPc.stats.set('sel', { currentRoundTripTime: 0.008, localCandidateId: 'l', remoteCandidateId: 'r' });
+    lanPc.stats.set('l', { candidateType: 'host' });
+    lanPc.stats.set('r', { candidateType: 'host' });
+    await signal({ ...answer, sdp: 'lan-answer' });
+    lanPc.open();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(events.onOpen).toHaveBeenCalledTimes(2);
+    expect(relayPc.connectionState).toBe('closed');
+    expect(transport.getPeerLink('h')).toEqual({ open: true, path: 'lan', rttMs: 8 });
+  });
 });

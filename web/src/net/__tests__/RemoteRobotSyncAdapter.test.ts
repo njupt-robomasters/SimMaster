@@ -355,4 +355,52 @@ describe('RemoteRobotSyncAdapter & 0.13.0 Cross-End Joint/Pose Interop', () => {
     const reEncodedProp = decodeEnvelope(encodeEnvelope({ propOverride: decodedProp.propOverride }));
     expect(reEncodedProp.propOverride?.state?.outpostHp).toBe(900);
   });
+
+  it('keeps remote turret world yaw rock-steady (<0.005 rad) during 9 rad/s spinning top with 30 Hz pose and 10 Hz joints', () => {
+    for (const [profileId, robotId, yawJoint] of [
+      ['wheel_leg', 3, 'gimbal_yaw_joint'],
+      ['tunnel_sentry', 107, 'yaw1_joint'],
+    ] as const) {
+      const adapter = new RemoteRobotSyncAdapter({ resolveProfileId: () => profileId });
+      const omega = 9.0;
+      const targetWorldYaw = 0.75;
+      const quat = (yaw: number) => ({ x: 0, y: 0, z: Math.sin(yaw / 2), w: Math.cos(yaw / 2) });
+      const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+
+      let maxWorldErr = 0;
+      for (let frame = 0; frame < 30; frame++) {
+        const tMs = Math.round(frame * (1000 / 30));
+        const chassisYaw = wrap(omega * (tMs / 1000));
+        const relYaw = wrap(targetWorldYaw - chassisYaw);
+        const cf = adapter.encodeLocalClientFrame({
+          robotId,
+          profileId,
+          clientTick: frame + 1,
+          position: { x: 1, y: 0, z: 0.2 },
+          orientation: quat(chassisYaw),
+          angularVelocityZ: omega,
+          gimbalWorldYawRad: targetWorldYaw,
+          gimbalPitchRad: 0,
+          joints: { [yawJoint]: relYaw },
+          includeJoints: frame % 3 === 0,
+        });
+        adapter.ingestClientFrame(cf, tMs, 'pilot');
+
+        for (const sub of [0, 16]) {
+          const sampled = adapter.sampleRobot(robotId, tMs + sub)!;
+          const sampledChassis = 2 * Math.atan2(sampled.orientation.z, sampled.orientation.w);
+          const worldYaw = wrap(sampledChassis + sampled.joints[yawJoint]);
+          maxWorldErr = Math.max(maxWorldErr, Math.abs(wrap(worldYaw - targetWorldYaw)));
+        }
+      }
+      expect(maxWorldErr).toBeLessThan(0.005);
+
+      const wf = adapter.buildWorldFrameFromTracks({ includeJoints: true, nowMs: 1000 });
+      const peer = new RemoteRobotSyncAdapter({ resolveProfileId: () => profileId });
+      peer.ingestWorldFrame(wf, 1000, 'host');
+      const relayed = peer.getLatestRobotPose(robotId, 1000)!;
+      const relayedChassis = 2 * Math.atan2(relayed.orientation.z, relayed.orientation.w);
+      expect(Math.abs(wrap(relayedChassis + relayed.joints[yawJoint] - targetWorldYaw))).toBeLessThan(0.005);
+    }
+  });
 });

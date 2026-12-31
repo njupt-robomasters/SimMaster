@@ -26,7 +26,9 @@ export class UnifiedMultiplayerManager extends RoomActions {
   private lastTick = 0;
   private offline: number | null = null;
   private connecting: number | null = null;
+  private hostSeenAt: number | null = null;
   private restoredAt = -Infinity;
+  private lastProbe = -Infinity;
   private joining?: { resolve(s: MultiplayerSnapshot): void; reject(e: Error): void };
 
   constructor(options: UnifiedMultiplayerOptions = {}) {
@@ -44,21 +46,10 @@ export class UnifiedMultiplayerManager extends RoomActions {
   }
 
   private directory() { return this.lobby ??= this.network.directory(this.pool.getEnabledUrls()); }
-  async startLobbyDiscovery() {
-    this.network.prefetch();
-    this.directory().startDiscovery(directory => this.update({ directory }));
-  }
+  async startLobbyDiscovery() { this.network.prefetch(); this.directory().startDiscovery(directory => this.update({ directory })); }
   async refreshDiscovery() { return this.lobby ? this.lobby.refreshNow() : this.startLobbyDiscovery(); }
-  async stopLobbyDiscovery() {
-    if (this.snapshot.isHost) return;
-    this.lobby?.stop();
-    this.lobby = undefined;
-  }
-  private advertise() {
-    const entry = lobbyEntry(this.snapshot);
-    if (entry) this.directory().publishRoom(entry);
-    else this.lobby?.publishRoom(null);
-  }
+  async stopLobbyDiscovery() { if (!this.snapshot.isHost) { this.lobby?.stop(); this.lobby = undefined; } }
+  private advertise() { const e = lobbyEntry(this.snapshot); if (e) this.directory().publishRoom(e); else this.lobby?.publishRoom(null); }
   async hostRoom(o: HostRoomOptions) {
     const roomCode = o.roomCode ?? String(100000 + Math.floor(Math.random() * 900000));
     this.open(encodeRoomShareCode(roomCode, o.customRelays), passwordHash(roomCode, o.password), o);
@@ -89,20 +80,20 @@ export class UnifiedMultiplayerManager extends RoomActions {
     this.pwdHash = hash;
     this.lastTick = this.offline = this.clock();
     this.connecting = host ? null : this.clock();
+    this.hostSeenAt = null;
+    this.lastProbe = -Infinity;
     this.roster.vehicles = readSeatVehicles(host?.slotVehicles);
     this.roster.hostParams = host?.robotParameters ?? null;
     this.wire = this.network.room({ urls, roomCode, sid, selfId: id.publicPlayerId, events: {
       onReady: (ready, silent = 0) => {
         if (sid !== this.sid) return;
-        if (ready && !this.closed && this.offline !== null) this.restoredAt = this.clock();
+        if (ready && !this.closed && this.offline !== null) { this.restoredAt = this.clock(); this.lastProbe = -Infinity; }
         this.offline = ready ? null : this.offline ?? this.clock() - silent;
         this.tickSelfHealing();
       },
       onVersion: v => { if (this.joining && this.sid === sid) this.finish(versionMismatch(v)); },
       onHost: (...args) => sid === this.sid && this.follow(...args),
-      onOpen: (uid, salt) => {
-        if (this.sid === sid) this.send({ join: signJoin(id, this.pwdHash, roomCode, salt, sid) }, [uid]);
-      },
+      onOpen: (uid, salt) => { if (this.sid === sid) this.send({ join: signJoin(id, this.pwdHash, roomCode, salt, sid) }, [uid]); },
       onMessage: (uid, salt, ch, bytes, pending) => { if (sid === this.sid) this.receive(uid, salt, ch, bytes, pending); },
       onClose: (uid, salt, graceful) => {
         if (this.sid !== sid || this.peerSid.get(uid) !== salt) return;
@@ -121,10 +112,13 @@ export class UnifiedMultiplayerManager extends RoomActions {
   private follow(uid: string, salt: string, epoch: number, ownerUid: string) {
     const s = this.snapshot;
     if (!epoch) return false;
-    if (s.hostUid === uid && epoch === s.epoch) return !s.isHost && this.peerSid.get(uid) === salt;
-    const candidate = this.member(uid);
+    if (s.hostUid === uid && epoch === s.epoch) {
+      if (s.isHost || this.peerSid.get(uid) !== salt) return false;
+      this.hostSeenAt = this.clock();
+      return true;
+    }
+    const candidate = this.member(uid), now = this.clock();
     if (s.members.length && !candidate) {
-      const now = this.clock();
       const healthy = this.connecting === null && !this.closed &&
         this.getConnectedPeerIds().some(id => now - (this.rx.get(id) ?? -Infinity) < HOST_LOST_MS);
       if (epoch <= s.epoch || healthy) return false;
@@ -137,9 +131,9 @@ export class UnifiedMultiplayerManager extends RoomActions {
     offlineLogger.info('NET', 'Follow host', { epoch });
     this.resetPeers();
     this.peerSid.set(uid, salt);
-    this.connecting ??= this.clock();
-    this.rx.set(uid, this.clock());
-    // Revisions and match sequences are local to the elected host.
+    this.connecting ??= now;
+    this.hostSeenAt = this.lastProbe = now;
+    this.rx.set(uid, now);
     this.tick = null;
     this.update({ isHost: false, hostUid: uid, ownerUid, epoch, metaRevision: 0, arenaEpoch: 0,
       status: s.members.length ? 'connected' : 'joining', localConnectionPath: 'connecting' });
@@ -149,16 +143,19 @@ export class UnifiedMultiplayerManager extends RoomActions {
 
   private promote(ownerUid = this.snapshot.ownerUid!) {
     const { epoch, hostUid, members } = this.snapshot;
-    const self = this.getSelfPeerId();
-    this.connecting = null;
+    const self = this.getSelfPeerId(), now = this.clock();
+    this.connecting = this.hostSeenAt = null;
+    this.lastProbe = -Infinity;
     this.resetPeers();
     offlineLogger.info('NET', 'Promote host', { epoch: epoch + 1 });
     this.wire!.announceHost(epoch + 1, ownerUid);
     this.commit({ status: 'hosting', hostUid: self, ownerUid, epoch: epoch + 1, isHost: true, connectionNotice: null,
       localConnectionPath: 'local-host', members: members.map(m => {
         if (m.uid === self) return { ...m, connectionPath: 'local-host', rttMs: 0, isOnline: true };
-        this.rx.set(m.uid, this.clock());
-        return { ...m, isOnline: m.uid !== hostUid && m.isOnline, connectionPath: 'connecting' };
+        const online = m.uid !== hostUid && m.isOnline;
+        if (online) this.rx.set(m.uid, now);
+        else this.offlineAt.set(m.uid, now);
+        return { ...m, isOnline: online, connectionPath: 'connecting' };
       }) });
   }
 
@@ -233,67 +230,56 @@ export class UnifiedMultiplayerManager extends RoomActions {
     const rank = busy || s.isHost || !s.hostUid || !this.member(s.hostUid) ? -1
       : s.members.filter(m => m.isOnline && m.uid !== s.hostUid).findIndex(m => m.uid === wire.selfId);
     const lastHostRx = !s.isHost && s.hostUid && s.members.length ? Math.max(this.rx.get(s.hostUid) ?? 0, this.restoredAt) : null;
-    const { promote, notice } = evaluateConnection({ now, rank, lastHostRx, closed: this.closed,
+    const silence = lastHostRx === null ? 0 : now - lastHostRx;
+    if (!s.isHost && !this.closed && this.offline === null && s.members.length &&
+        (this.connecting !== null || silence >= HOST_LOST_MS / 2) && now - this.lastProbe >= HOST_LOST_MS / 2) {
+      this.lastProbe = now; wire.queryHost();
+    }
+    const hostAlive = !this.closed && this.hostSeenAt !== null && now - this.hostSeenAt < HOST_LOST_MS;
+    const { promote, notice } = evaluateConnection({ now, rank, lastHostRx, closed: this.closed, hostAlive,
       signalLostAt: this.offline, connectingSince: this.connecting });
     if (promote) return this.promote();
     if (s.connectionNotice?.reason !== notice?.reason || s.connectionNotice?.blocking !== notice?.blocking) this.update({ connectionNotice: notice });
     if (notice?.blocking || this.connecting !== null) return;
+    if (!s.isHost && !busy && !this.closed && this.offline === null && hostAlive && silence >= HOST_LOST_MS) {
+      this.connecting = this.lastProbe = now; wire.retryHost(); wire.queryHost(); return;
+    }
     if (this.reclaim && !busy && this.offline === null && !notice && !this.closed && s.ownerUid === wire.selfId &&
         this.sendEnvelope({ roomCommand: { kind: Cmd.RECLAIM_HOST } })) {
-      this.reclaim = false;
-      offlineLogger.info('NET', 'Auto reclaim host', { epoch: s.epoch });
+      this.reclaim = false; offlineLogger.info('NET', 'Auto reclaim host', { epoch: s.epoch });
     }
     this.maintainLinks(wire, now, lastHostRx);
   }
 
   private hostLeft(uid: string) {
     if (this.closed) return;
-    this.closed = true;
-    this.rx.set(uid, this.clock());
-    this.tickSelfHealing();
+    this.closed = true; this.hostSeenAt = null; this.rx.set(uid, this.clock()); this.tickSelfHealing();
   }
 
   private finish(error?: string, reason?: RoomConnectionNotice['reason']) {
     const prior = this.snapshot;
-    this.sid = '';
-    this.wire?.close();
-    this.wire = undefined;
-    this.resetPeers();
-    this.restoredAt = -Infinity;
-    this.roster = new RoomMembership();
-    this.audio.reset();
-    this.presence.clear();
+    this.sid = ''; this.wire?.close(); this.wire = undefined; this.resetPeers();
+    this.hostSeenAt = null; this.restoredAt = this.lastProbe = -Infinity;
+    this.roster = new RoomMembership(); this.audio.reset(); this.presence.clear();
     if (prior.isHost) this.lobby?.publishRoom(null);
     if (reason) this.update({ isHost: false, connectionNotice: { reason, blocking: true } });
     else this.update({ ...initialRoom(this.engine.getCapabilities(), prior.directory), lastError: error ?? null });
-    if (error) this.joining?.reject(new Error(error));
-    else this.joining?.resolve(this.snapshot);
+    if (error) this.joining?.reject(new Error(error)); else this.joining?.resolve(this.snapshot);
     this.joining = undefined;
   }
   async retryRoomConnection() {
-    const { roomCode, isHost, connectionNotice } = this.snapshot;
+    const { roomCode, isHost, hostUid, connectionNotice } = this.snapshot;
     if (!roomCode) return;
     if (connectionNotice?.reason === 'replaced') await this.joinRoomByCode(roomCode, { pwdHash: this.pwdHash });
     else if (connectionNotice?.reason === 'signal') this.wire?.retrySignal();
     else if (!isHost && this.wire) {
-      this.connecting = this.clock();
-      this.update({ connectionNotice: null });
-      this.wire.retryHost();
-      this.wire.queryHost();
+      const now = this.clock();
+      this.connecting = this.restoredAt = this.lastProbe = now;
+      if (hostUid) this.rx.set(hostUid, now);
+      this.update({ connectionNotice: null }); this.wire.retryHost(); this.wire.queryHost();
     }
   }
-  async closeRoom() {
-    if (!this.snapshot.isHost) return;
-    this.send({ membershipEnded: { code: End.HOST_CLOSED } }, this.getConnectedPeerIds());
-    this.finish();
-  }
-  async leaveRoom() {
-    this.send({ roomCommand: { kind: Cmd.LEAVE } }, this.getConnectedPeerIds());
-    this.finish();
-  }
-  async dispose() {
-    this.finish();
-    this.lobby?.stop();
-    this.stops.forEach(stop => stop());
-  }
+  async closeRoom() { if (this.snapshot.isHost) { this.send({ membershipEnded: { code: End.HOST_CLOSED } }, this.getConnectedPeerIds()); this.finish(); } }
+  async leaveRoom() { this.send({ roomCommand: { kind: Cmd.LEAVE } }, this.getConnectedPeerIds()); this.finish(); }
+  async dispose() { this.finish(); this.lobby?.stop(); this.stops.forEach(stop => stop()); }
 }

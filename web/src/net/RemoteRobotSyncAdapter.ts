@@ -23,12 +23,14 @@ import {
   MIN_JOINT_INTERVAL_MS,
   MIN_POSE_INTERVAL_MS,
   POSE_GAP_MS,
+  applyWorldYawJoint,
   areOresValid,
   createTrackState,
   decodeJointArrayWithSpec,
   encodeJointArrayWithSpec,
   formatTrackPose,
   isFiniteNum,
+  jointToWorldYaw,
   layoutFromManifest,
   packLocalClientFrame,
   packWorldFrame,
@@ -111,6 +113,7 @@ export class RemoteRobotSyncAdapter {
     this.profiles.set(spec.profileId, {
       profileId: spec.profileId,
       syncJoints: [...spec.syncJoints],
+      ...(spec.gimbalYawJoint ? { gimbalYawJoint: { ...spec.gimbalYawJoint } } : {}),
       ...(spec.foldFollower ? { foldFollower: { ...spec.foldFollower } } : {}),
       ...(spec.slideJoints ? { slideJoints: [...spec.slideJoints] } : {}),
     });
@@ -119,6 +122,7 @@ export class RemoteRobotSyncAdapter {
   registerManifest(manifest: {
     profileId: string;
     syncJoints: readonly string[];
+    joints?: { gimbalYaw?: { joint?: string; axisMj?: readonly [number, number, number] } };
     kinematics?: { fold?: { pitchJoint: string; followerJoint: string } };
   }): void {
     this.registerProfile(layoutFromManifest(manifest));
@@ -221,6 +225,9 @@ export class RemoteRobotSyncAdapter {
     if (pose.joints) {
       existing.prevJoints = { ...pose.joints };
       existing.currJoints = { ...pose.joints };
+      const worldYaw = jointToWorldYaw(this.profiles.get(existing.profileId), pose.orientation, pose.joints);
+      existing.prevYawJointWorldRad = worldYaw;
+      existing.currYawJointWorldRad = worldYaw;
     }
     existing.jointReceivedMs = nowMs;
   }
@@ -265,12 +272,14 @@ export class RemoteRobotSyncAdapter {
       // observer can coast for its own bounded interval and then hold still.
       if (track.lastBroadcastMs === track.poseReceivedMs && nowMs - track.poseReceivedMs > POSE_GAP_MS) continue;
       track.lastBroadcastMs = track.poseReceivedMs;
+      const joints = { ...track.currJoints };
+      applyWorldYawJoint(this.profiles.get(track.profileId), track.currPose.orientation, joints, track.currYawJointWorldRad);
       robots.push({
         ...track.currPose,
         profileId: track.profileId,
         gimbalWorldYawRad: track.currGimbalYawRad,
         gimbalPitchRad: track.currGimbalPitchRad,
-        joints: track.currJoints,
+        joints,
       });
     }
     return this.buildWorldFrame({
@@ -403,13 +412,15 @@ export class RemoteRobotSyncAdapter {
   getLatestRobotPose(robotId: number, nowMs = this.nowFn()): NormalizedRemoteRobotPose | null {
     const t = this.tracks.get(robotId);
     if (!t) return null;
+    const joints = { ...t.currJoints };
+    applyWorldYawJoint(this.profiles.get(t.profileId), t.currPose.orientation, joints, t.currYawJointWorldRad);
     return formatTrackPose(
       t,
       { ...t.currPose.position },
       { ...t.currPose.orientation },
       t.currGimbalYawRad,
       t.currGimbalPitchRad,
-      { ...t.currJoints },
+      joints,
       Math.max(0, nowMs - t.poseReceivedMs),
       0,
       this.staleThresholdMs
@@ -468,9 +479,11 @@ export class RemoteRobotSyncAdapter {
     if (!existing || newPilot || existing.profileId !== resolvedProfileId) {
       const decoded = this.decodeJointArray(resolvedProfileId, angles);
       const tick = typeof rawClientFrame?.clientTick === 'number' && rawClientFrame.clientTick > 0 ? rawClientFrame.clientTick : 0;
+      const worldYaw = jointToWorldYaw(this.profiles.get(resolvedProfileId), pose.orientation, decoded.joints);
       this.tracks.set(
         pose.robotId,
-        createTrackState(pose, resolvedProfileId, peerId, serverTimeUs, localReceiveMs, tick, decoded.gimbalWorldYawRad, decoded.gimbalPitchRad, decoded.joints)
+        createTrackState(pose, resolvedProfileId, peerId, serverTimeUs, localReceiveMs, tick,
+          decoded.gimbalWorldYawRad, decoded.gimbalPitchRad, decoded.joints, worldYaw)
       );
       return;
     }
@@ -510,8 +523,13 @@ export class RemoteRobotSyncAdapter {
     track.currGimbalYawRad = decoded.gimbalWorldYawRad;
     track.prevGimbalPitchRad = hasExisting ? displayed.gimbalPitchRad : decoded.gimbalPitchRad;
     track.currGimbalPitchRad = decoded.gimbalPitchRad;
+    const spec = this.profiles.get(profileId);
+    const prevWorld = jointToWorldYaw(spec, displayed.orientation, displayed.joints);
+    const currWorld = jointToWorldYaw(spec, track.currPose.orientation, decoded.joints);
     track.prevJoints = hasExisting ? displayed.joints : { ...decoded.joints };
     track.currJoints = { ...decoded.joints };
+    track.prevYawJointWorldRad = hasExisting && prevWorld !== undefined ? prevWorld : currWorld;
+    track.currYawJointWorldRad = currWorld;
     track.hasPrevJoints = hasExisting;
     if (hasExisting && jDeltaMs > 1) track.jointIntervalMs = clamp(jDeltaMs, MIN_JOINT_INTERVAL_MS, MAX_JOINT_INTERVAL_MS);
     track.jointReceivedMs = localReceiveMs;

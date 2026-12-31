@@ -216,6 +216,10 @@ function SimMasterShell() {
 
   // Warm main-menu sub-page chunks after initial paint so clicking 「开始比赛」/「加入比赛」/「系统设置」 is instant
   useEffect(() => {
+    if (screen === 'arena') {
+      void simMasterRuntime.multiplayer.stopLobbyDiscovery?.();
+      return;
+    }
     if (screen !== 'menu' || loadProgress?.isBlocking || desktopHandoffState.status !== 'idle') return;
     return scheduleMenuSubpagePreload(() => {
       void preloadMenuSubpages();

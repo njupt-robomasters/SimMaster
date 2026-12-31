@@ -109,7 +109,7 @@ export class DumbMqttBus {
         b.pingPending = false;
       }
       const silent = now - b.silentSince;
-      if (silent >= (b.phase === 'ready' ? SIGNAL_OFFLINE_MS / 2 : SIGNAL_OFFLINE_MS)) {
+      if (silent >= (b.phase === 'ready' ? SIGNAL_OFFLINE_MS * 3 / 4 : SIGNAL_OFFLINE_MS)) {
         this.drop(url, b, silent);
       } else if (b.phase === 'ready' && !b.pingPending && silent >= SIGNAL_OFFLINE_MS / 4 && b.socket.readyState === 1) {
         b.socket.send(Uint8Array.of(0xc0, 0));

@@ -7,13 +7,15 @@ export interface ConnectionSample {
   signalLostAt: number | null; connectingSince: number | null;
   /** Last authenticated host traffic, or the instant a closed PC was observed. */
   lastHostRx: number | null; closed: boolean;
+  /** True while the current host is still answering on signaling without a graceful close. */
+  hostAlive?: boolean;
   /** Zero-based position among verified successors, -1 when ineligible. */
   rank: number;
 }
 
 export function evaluateConnection(s: ConnectionSample): { notice: RoomConnectionNotice | null; promote: boolean } {
   const silence = s.lastHostRx === null ? 0 : s.now - s.lastHostRx;
-  const promote = s.signalLostAt === null && s.lastHostRx !== null && s.rank >= 0 &&
+  const promote = s.signalLostAt === null && s.lastHostRx !== null && s.rank >= 0 && !s.hostAlive &&
     silence >= (s.closed ? 0 : HOST_LOST_MS) + s.rank * HOST_LOST_MS / 2;
   if (s.signalLostAt !== null && s.now - s.signalLostAt >= SIGNAL_OFFLINE_MS / 3) {
     return { notice: { reason: 'signal', blocking: s.now - s.signalLostAt >= SIGNAL_OFFLINE_MS }, promote };

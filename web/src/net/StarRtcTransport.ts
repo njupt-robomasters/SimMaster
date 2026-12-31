@@ -58,51 +58,45 @@ export class WebRtcMqttTransport implements IRoomTransport {
   private readonly stats: Timer;
   private serving?: Host;
   private lastForeignReply = -Infinity;
+  private wasOffline = false;
 
   constructor(private readonly options: RoomTransportOptions) {
     this.bus = new DumbMqttBus(options.urls, ['simmaster/v1/room/+/' + options.roomCode], this.receive, (ready, silent) => {
+      const recovered = ready && this.wasOffline;
+      this.wasOffline = !ready;
       this.options.events.onReady(ready, silent);
-      if (ready) this.discover();
+      if (ready) { this.discover(); if (recovered) this.probeDirect(); }
     });
+    globalThis.addEventListener?.('online', this.probeDirect);
+    (globalThis.navigator as { connection?: EventTarget } | undefined)?.connection?.addEventListener?.('change', this.probeDirect);
     this.pulse = setInterval(this.discover, HOST_LOST_MS);
     this.stats = setInterval(() => this.active.forEach(sampleLink), HOST_LOST_MS / 3);
   }
-
-  send(uid: string, ch: DataChannelIndex, bytes: Uint8Array): boolean {
-    return write(this.active.get(uid)?.dc[ch], bytes);
-  }
-
-  disconnectPeer(uid: string): void {
-    const p = this.active.get(uid);
-    if (p) this.drop(p);
-  }
-
+  send(uid: string, ch: DataChannelIndex, bytes: Uint8Array): boolean { return write(this.active.get(uid)?.dc[ch], bytes); }
+  disconnectPeer(uid: string): void { const p = this.active.get(uid); if (p) this.drop(p); }
   getPeerLink(uid: string): PeerLink {
     const p = this.active.get(uid);
     return p ? { ...p.link, open: p.dc[3].readyState === 'open' } : { open: false, path: 'connecting', rttMs: -1 };
   }
-
   announceHost(epoch: number, ownerUid: string): void {
     if (this.serving?.epoch !== epoch) this.reset();
     this.serving = { epoch, ownerUid };
     this.discover();
   }
-
   queryHost(): void { this.publish({ t: 'who' }); }
-
   retrySignal(): void { this.bus.retry(); }
-
-  retryHost(): void {
-    this.reset();
-    void turnCredentialResolver.prefetch();
-  }
-
+  retryHost(): void { this.reset(); void turnCredentialResolver.prefetch(); }
   close(): void {
-    clearInterval(this.pulse);
-    clearInterval(this.stats);
-    this.bus.close();
-    this.reset();
+    clearInterval(this.pulse); clearInterval(this.stats);
+    globalThis.removeEventListener?.('online', this.probeDirect);
+    (globalThis.navigator as { connection?: EventTarget } | undefined)?.connection?.removeEventListener?.('change', this.probeDirect);
+    this.bus.close(); this.reset();
   }
+  private readonly probeDirect = () => {
+    if (this.serving || this.wasOffline || this.peers.size !== 1 || this.waiting.size) return;
+    const [cur] = this.active.values();
+    if (cur?.link.path === 'relay' && cur.dc[3].readyState === 'open') void this.connect({ from: cur.uid, sid: cur.sid, epoch: cur.epoch });
+  };
 
   private readonly discover = () => {
     if (this.serving) this.publish({ t: 'host', ...this.serving });
@@ -209,9 +203,16 @@ export class WebRtcMqttTransport implements IRoomTransport {
       });
       p.dc.push(dc);
       dc.binaryType = 'arraybuffer';
-      if (ch === 3) dc.onclose = () => this.drop(p, pc.connectionState !== 'failed' && pc.connectionState !== 'disconnected');
+      if (ch === 3) dc.onclose = () => {
+        const broken = (s?: string) => s === 'failed' || s === 'disconnected' || s === 'closed';
+        this.drop(p, !broken(pc.connectionState) && !broken(pc.iceConnectionState));
+      };
       dc.onopen = () => {
-        if (++opened === 4 && !this.serving && this.activate(p)) this.options.events.onOpen(uid, sid);
+        if (++opened !== 4 || this.serving) return;
+        const previous = this.active.get(uid);
+        if (!this.activate(p, false)) return;
+        this.options.events.onOpen(uid, sid);
+        if (previous && previous !== p) this.drop(previous);
       };
       dc.onmessage = ({ data }) => {
         if (!this.peers.has(p)) return;
@@ -247,9 +248,9 @@ export class WebRtcMqttTransport implements IRoomTransport {
     this.publish({ t: type as 'offer' | 'answer', sdp, epoch: p.epoch, to: p.uid }, p.sid);
   }
 
-  private activate(p: Peer): boolean {
+  private activate(p: Peer, replace = true): boolean {
     if (!this.peers.has(p) || this.active.get(p.uid) === p || p.dc[3].readyState !== 'open') return false;
-    this.disconnectPeer(p.uid);
+    if (replace) this.disconnectPeer(p.uid);
     clearTimeout(p.expiry);
     this.active.set(p.uid, p);
     offlineLogger.info('NET', 'PC open', { epoch: p.epoch });
@@ -278,6 +279,8 @@ export class WebRtcMqttTransport implements IRoomTransport {
     } else p.pc.close();
     const active = this.active.get(p.uid) === p;
     if (active) this.active.delete(p.uid);
-    if (graceful !== undefined && (active || !this.serving)) this.options.events.onClose(p.uid, p.sid, active && graceful);
+    if (graceful !== undefined && (active || (!this.serving && !this.active.has(p.uid)))) {
+      this.options.events.onClose(p.uid, p.sid, active && graceful);
+    }
   }
 }

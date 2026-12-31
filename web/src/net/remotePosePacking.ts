@@ -1,5 +1,5 @@
 import type { QuatTuple, Vec3Tuple } from '@/contracts';
-import { clamp, mulQuat, normalizeQuat, quatFromAxisAngle, wrapAngleRad } from '@/sim/math3d';
+import { clamp, mulQuat, normalizeQuat, quatFromAxisAngle, wrapAngleRad, yawFromQuat } from '@/sim/math3d';
 import { HOST_LOST_MS } from './netConstants';
 import { interpolatePosition, type RemoteMotionConstraint } from './sync/RemoteMotion';
 import {
@@ -28,6 +28,7 @@ const Z_AXIS: Vec3Tuple = { x: 0, y: 0, z: 1 };
 export interface RobotJointLayoutSpec {
   profileId: string;
   syncJoints: readonly string[];
+  gimbalYawJoint?: { name: string; sign: 1 | -1 };
   foldFollower?: { pitchJoint: string; followerJoint: string; scale?: number };
   slideJoints?: readonly string[];
 }
@@ -127,6 +128,8 @@ export interface RobotTrackState {
   currGimbalPitchRad: number;
   prevJoints: Record<string, number>;
   currJoints: Record<string, number>;
+  prevYawJointWorldRad?: number;
+  currYawJointWorldRad?: number;
   hasPrevJoints: boolean;
   jointReceivedMs: number;
   jointIntervalMs: number;
@@ -198,16 +201,45 @@ const toPackedPose = (r: WorldFrameRobotInput): PackedRobotPose => ({
 export function layoutFromManifest(manifest: {
   profileId: string;
   syncJoints: readonly string[];
+  joints?: { gimbalYaw?: { joint?: string; axisMj?: readonly [number, number, number] } };
   kinematics?: { fold?: { pitchJoint: string; followerJoint: string } };
 }): RobotJointLayoutSpec {
   const slideJoints = manifest.syncJoints.filter(isSlideJointName);
   const fold = manifest.kinematics?.fold;
+  const yaw = manifest.joints?.gimbalYaw;
+  const axisZ = yaw?.axisMj?.[2] ?? 1;
+  const gimbalYawJoint = yaw?.joint && Math.abs(axisZ) > 0.5
+    ? { name: yaw.joint, sign: (axisZ < 0 ? -1 : 1) as 1 | -1 }
+    : undefined;
   return {
     profileId: manifest.profileId,
     syncJoints: [...manifest.syncJoints],
+    ...(gimbalYawJoint ? { gimbalYawJoint } : {}),
     ...(fold ? { foldFollower: { pitchJoint: fold.pitchJoint, followerJoint: fold.followerJoint, scale: -1 } } : {}),
     ...(slideJoints.length > 0 ? { slideJoints } : {}),
   };
+}
+
+export function jointToWorldYaw(
+  spec: RobotJointLayoutSpec | undefined,
+  orientation: QuatTuple,
+  joints: Readonly<Record<string, number>>,
+): number | undefined {
+  const g = spec?.gimbalYawJoint;
+  if (!g) return undefined;
+  const rel = joints[g.name];
+  return isFiniteNum(rel) ? wrapAngleRad(yawFromQuat(orientation) + g.sign * rel) : undefined;
+}
+
+export function applyWorldYawJoint(
+  spec: RobotJointLayoutSpec | undefined,
+  orientation: QuatTuple,
+  joints: Record<string, number>,
+  worldYawRad: number | undefined,
+): void {
+  const g = spec?.gimbalYawJoint;
+  if (!g || !isFiniteNum(worldYawRad)) return;
+  joints[g.name] = wrapAngleRad(g.sign * (worldYawRad - yawFromQuat(orientation)));
 }
 
 export function applyFoldFollower(spec: RobotJointLayoutSpec | undefined, joints: Record<string, number>): void {
@@ -304,6 +336,7 @@ export function createTrackState(
   gimbalYaw: number,
   gimbalPitch: number,
   joints: Record<string, number>,
+  yawJointWorldRad?: number,
 ): RobotTrackState {
   return {
     robotId: pose.robotId,
@@ -322,6 +355,7 @@ export function createTrackState(
     currGimbalPitchRad: gimbalPitch,
     prevJoints: { ...joints },
     currJoints: { ...joints },
+    ...(yawJointWorldRad !== undefined ? { prevYawJointWorldRad: yawJointWorldRad, currYawJointWorldRad: yawJointWorldRad } : {}),
     hasPrevJoints: false,
     jointReceivedMs: receivedMs,
     jointIntervalMs: DEFAULT_JOINT_INTERVAL_MS,
@@ -408,9 +442,14 @@ export function sampleTrackPose(
       const linear = spec?.slideJoints?.includes(name) || isSlideJointName(name);
       joints[name] = isFiniteNum(prevVal) ? (linear ? lerp(prevVal, targetVal, jt) : lerpAngle(prevVal, targetVal, jt)) : targetVal;
     }
+    if (isFiniteNum(track.currYawJointWorldRad)) {
+      const prevWorld = isFiniteNum(track.prevYawJointWorldRad) ? track.prevYawJointWorldRad : track.currYawJointWorldRad;
+      applyWorldYawJoint(spec, orientation, joints, lerpAngle(prevWorld, track.currYawJointWorldRad, jt));
+    }
     applyFoldFollower(spec, joints);
   } else {
     Object.assign(joints, track.currJoints);
+    applyWorldYawJoint(spec, orientation, joints, track.currYawJointWorldRad);
   }
 
   return formatTrackPose(track, position, orientation, gimbalYaw, gimbalPitch, joints, ageMs, extrapolationMs, staleThresholdMs);
