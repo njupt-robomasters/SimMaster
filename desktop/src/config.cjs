@@ -2,7 +2,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { linuxPrimeEnv } = require('./linux-gpu.cjs');
+const { LINUX_GPU_REEXEC_ENV, linuxPrimeEnv } = require('./linux-gpu.cjs');
 
 function defaultGpuPreference(platform) {
   return platform === 'linux' ? 'auto' : 'high-performance';
@@ -237,6 +237,7 @@ function applyGpuEnv(targetEnv, gpuPreference, platform = process.platform, linu
 function engineEnvironment(source) {
   const env = { ...source };
   applyGpuEnv(env, 'auto');
+  delete env[LINUX_GPU_REEXEC_ENV];
   return env;
 }
 

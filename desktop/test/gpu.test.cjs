@@ -11,7 +11,9 @@ const {
   loadDesktopConfig, saveDesktopConfig,
 } = require('../src/config.cjs');
 const { createGpuHealth } = require('../src/gpu-health.cjs');
-const { detectLinuxGpu } = require('../src/linux-gpu.cjs');
+const {
+  LINUX_GPU_REEXEC_ENV, detectLinuxGpu, needsLinuxGpuReexec,
+} = require('../src/linux-gpu.cjs');
 const { createDesktopLogger } = require('../src/logger.cjs');
 
 function tempDir(t) {
@@ -75,19 +77,28 @@ for (const [vendor, driver] of [['8086', 'i915'], ['1002', 'amdgpu'], ['10DE', '
   });
 }
 
-test('only a confirmed NVIDIA hybrid applies offload, GLX variables stay on X11', t => {
+test('only a confirmed NVIDIA hybrid applies offload, GLX variables apply on X11 and XWayland', t => {
   const f = linux(t);
   f.card(0, '10de', 'nvidia', '0000:07:00.0', null);
   f.card(2, '8086', 'i915', '0000:00:02.0', true);
   assert.deepEqual(f.configured({}, 'auto'), {});
   assert.deepEqual(f.configured({}, 'low-power'), {});
-  assert.deepEqual(f.configured(), {
-    __NV_PRIME_RENDER_OFFLOAD: '1', __GLX_VENDOR_LIBRARY_NAME: 'nvidia',
-  });
+  for (const options of [
+    {},
+    { env: { DISPLAY: ':0', WAYLAND_DISPLAY: 'wayland-0' } },
+    { env: { DISPLAY: ':1', WAYLAND_DISPLAY: 'wayland-0', XDG_SESSION_TYPE: 'wayland' } },
+    { env: { DISPLAY: ':0', WAYLAND_DISPLAY: 'wayland-0' }, ozoneHint: 'x11' },
+    { env: { DISPLAY: ':0' }, ozoneHint: 'auto' },
+  ]) {
+    assert.deepEqual(f.configured(options), {
+      __NV_PRIME_RENDER_OFFLOAD: '1', __GLX_VENDOR_LIBRARY_NAME: 'nvidia',
+    });
+  }
   for (const options of [
     { ozone: 'wayland' }, { ozoneHint: 'wayland' }, { gl: 'egl' }, { angle: 'vulkan' },
     { gl: 'egl-angle' },
-    { env: { DISPLAY: ':0', WAYLAND_DISPLAY: 'wayland-0' } },
+    { env: { DISPLAY: ':0', WAYLAND_DISPLAY: 'wayland-0' }, ozoneHint: 'auto' },
+    { env: { WAYLAND_DISPLAY: 'wayland-0' } },
     { env: { XDG_SESSION_TYPE: 'wayland' } },
   ]) {
     assert.deepEqual(f.configured(options), { __NV_PRIME_RENDER_OFFLOAD: '1' });
@@ -100,6 +111,17 @@ test('only a confirmed NVIDIA hybrid applies offload, GLX variables stay on X11'
   }
   f.card(4, '10de', 'nvidia', '0000:09:00.0', false);
   assert.deepEqual(f.configured(), {});
+});
+
+test('needsLinuxGpuReexec detects missing PRIME env before Zygote fork and prevents re-exec loops', () => {
+  const desired = { __NV_PRIME_RENDER_OFFLOAD: '1', __GLX_VENDOR_LIBRARY_NAME: 'nvidia' };
+  assert.equal(needsLinuxGpuReexec({}, desired, MANAGED_GPU_ENV_KEYS), true);
+  assert.equal(needsLinuxGpuReexec({ __NV_PRIME_RENDER_OFFLOAD: '1' }, desired, MANAGED_GPU_ENV_KEYS), true);
+  assert.equal(needsLinuxGpuReexec({ ...desired, DRI_PRIME: '1' }, desired, MANAGED_GPU_ENV_KEYS), true);
+  assert.equal(needsLinuxGpuReexec({ ...desired }, desired, MANAGED_GPU_ENV_KEYS), false);
+  assert.equal(needsLinuxGpuReexec({ [LINUX_GPU_REEXEC_ENV]: '1' }, desired, MANAGED_GPU_ENV_KEYS), false);
+  assert.equal(needsLinuxGpuReexec({ ...desired }, {}, MANAGED_GPU_ENV_KEYS), false);
+  assert.equal(needsLinuxGpuReexec({}, {}, MANAGED_GPU_ENV_KEYS), false);
 });
 
 for (const [name, vendor, driver, primary, accessible] of [
@@ -139,12 +161,12 @@ test('the engine child process never inherits desktop GPU overrides', t => {
   const f = linux(t);
   f.card(1, '1002', 'amdgpu', '0000:00:02.0', true);
   f.card(0, '10de', 'nvidia', '0000:01:00.0', false);
-  const env = { ...process.env, MARKER: 'preserved' };
+  const env = { ...process.env, MARKER: 'preserved', [LINUX_GPU_REEXEC_ENV]: '1' };
   applyGpuEnv(env, 'high-performance', 'linux', f.probe());
   assert.equal(env.__NV_PRIME_RENDER_OFFLOAD, '1');
   const result = execFileSync(process.execPath, [
     '-e', 'console.log(JSON.stringify([process.env.MARKER, ...process.argv.slice(1).filter(k=>k in process.env)]))',
-    ...MANAGED_GPU_ENV_KEYS,
+    ...MANAGED_GPU_ENV_KEYS, LINUX_GPU_REEXEC_ENV,
   ], { env: engineEnvironment(env), encoding: 'utf8' });
   assert.deepEqual(JSON.parse(result), ['preserved']);
   assert.equal(env.__GLX_VENDOR_LIBRARY_NAME, 'nvidia');
