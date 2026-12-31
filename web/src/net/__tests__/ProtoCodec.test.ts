@@ -15,6 +15,15 @@ import {
 } from '../ProtoCodec';
 
 describe('ProtoCodec (simmaster.NetEnvelope wire codec)', () => {
+  it('keeps password rotation on Ch3 field 13 and ignores retired plaintext credentials', () => {
+    const update = { updateConfig: { passwordRotation: { round: 2, sealedPassword: 's' } } };
+    const bytes = Uint8Array.of(0xba, 2, 7, 0x6a, 5, 8, 2, 0x32, 1, 0x73);
+    expect(Array.from(encodeEnvelope(update))).toEqual(Array.from(bytes));
+    expect(decodeEnvelope(bytes)).toMatchObject(update);
+    expect(getChannelForEnvelope(decodeEnvelope(bytes).payload)).toBe(3);
+    expect(decodeEnvelope(Uint8Array.of(0xba, 2, 3, 0x2a, 1, 0x73)).updateConfig).not.toHaveProperty('roomPassword');
+  });
+
   it('preserves update intent and arena epoch presence, including explicit false and zero', () => {
     const vectors: [string, NetEnvelopePayload][] = [
       ['BA020408016000', { updateConfig: { mapId: 1, changeMap: false } }],
@@ -351,5 +360,12 @@ describe('ProtoCodec (simmaster.NetEnvelope wire codec)', () => {
     const cmdDecoded = decodeEnvelope(cmdWire);
     expect(cmdDecoded.roomCommand?.kind).toBe(RoomCommandKind.SELECT_VEHICLE);
     expect(cmdDecoded.roomCommand?.text).toBe('hero_2027');
+  });
+
+  it('keeps self-righting at field 4 and ignores reserved lobby rule 11 on Ch3', () => {
+    const current = Uint8Array.of(0xba, 0x02, 0x04, 0x12, 0x02, 0x20, 0x01);
+    const withReservedField = Uint8Array.of(0xba, 0x02, 0x06, 0x12, 0x04, 0x20, 0x01, 0x58, 0x01);
+    expect(encodeEnvelope({ updateConfig: { rules: { allowRobotUpright: true } } })).toEqual(current);
+    expect(decodeEnvelope(withReservedField).updateConfig?.rules).toEqual(decodeEnvelope(current).updateConfig?.rules);
   });
 });

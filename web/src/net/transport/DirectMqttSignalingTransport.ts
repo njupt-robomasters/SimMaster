@@ -226,6 +226,13 @@ export class DirectMqttSignalingTransport {
     if (!this.closed && this.started) this.signaling.setFallbackRelays(urls);
   }
 
+  rotatePassword(password: string): void {
+    if (!this.started || this.closed) return;
+    const wsCtor = this.options.wsCtor ?? globalThis.WebSocket as unknown as SignalingSocketConstructor;
+    this.signaling.rotatePassword(password, wsCtor);
+    this.options.password = password;
+  }
+
   updateIceServers(iceServers: RTCIceServer[]): void {
     this.iceServers = iceServers;
     for (const session of this.sessions.values()) {

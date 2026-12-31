@@ -53,11 +53,7 @@ export interface QuickSimPopoverProps {
   className?: string;
 }
 
-/** Both direct control and HIL store a full width. Show its signed half-width too. */
-function formatSpeedRange(width: number): string {
-  const half = (width / 2).toFixed(2).replace(/0$/, '');
-  return `${width.toFixed(1)} (±${half}) m/s`;
-}
+const DISPERSION_VALUE_WIDTH = { 'zh-CN': 'w-[120px]', 'en-US': 'w-[140px]' };
 
 const DEFAULT_MCU_SUPPLY_VOLTAGE_V = 25.2;
 const DEFAULT_MCU_BATTERY_RESISTANCE_MOHM = 40;
@@ -924,15 +920,14 @@ export const QuickSimPopover = React.memo(function QuickSimPopover({
                   max={5}
                   step={0.1}
                   precision={1}
-                  valueBoxClassName="w-[126px]"
-                  formatDisplayValue={formatSpeedRange}
+                  unit="m/s"
                   value={params[launcher.range]}
                   onChange={(width) => patchParams({ [launcher.range]: width })}
                 />
                 <TacticalNumberSlider
                   label={t('globalTopChrome.Dispersion')}
                   labelClassName="!w-[76px]"
-                  valueBoxClassName="w-[116px]"
+                  valueBoxClassName={DISPERSION_VALUE_WIDTH[language]}
                   min={0}
                   max={20}
                   step={1}
@@ -1091,15 +1086,14 @@ export const QuickSimPopover = React.memo(function QuickSimPopover({
                   max={5}
                   step={0.1}
                   precision={1}
-                  valueBoxClassName="w-[126px]"
-                  formatDisplayValue={formatSpeedRange}
+                  unit="m/s"
                   value={params[launcher.range]}
                   onChange={(width) => patchParams({ [launcher.range]: width })}
                 />
                 <TacticalNumberSlider
                   label={t('globalTopChrome.Dispersion')}
                   labelClassName="!w-[76px]"
-                  valueBoxClassName="w-[116px]"
+                  valueBoxClassName={DISPERSION_VALUE_WIDTH[language]}
                   min={0}
                   max={20}
                   step={1}
@@ -1153,32 +1147,14 @@ export const QuickSimPopover = React.memo(function QuickSimPopover({
               </span>
             </TacticalActionBtn>
           </div>
-          <div className="grid grid-cols-2 gap-2">
-            <TacticalActionBtn
-              variant="primary"
-              disabled={!lobbyRules.allowRobotUpright}
-              onClick={() => {
-                onRobotAction?.('upright-robot');
-                if (controlSource === 'mcu') {
-                  simMasterRuntime.engineBridge.sendPlayerAction('upright-robot');
-                }
-              }}
-            >
-              {t('globalTopChrome.RightRobot')}
-            </TacticalActionBtn>
-            <TacticalActionBtn
-              variant="primary"
-              disabled={!lobbyRules.allowReturnToSpawn}
-              onClick={() => {
-                onRobotAction?.('return-to-spawn');
-                if (controlSource === 'mcu') {
-                  simMasterRuntime.engineBridge.sendPlayerAction('return-to-spawn');
-                }
-              }}
-            >
-              {t('globalTopChrome.ReturnToSpawn')}
-            </TacticalActionBtn>
-          </div>
+          <TacticalActionBtn
+            className="w-full"
+            variant="primary"
+            disabled={!lobbyRules.allowRobotUpright}
+            onClick={() => onRobotAction?.('upright-robot')}
+          >
+            {t('globalTopChrome.RightRobot')}
+          </TacticalActionBtn>
         </section>
       </div>
     </ArenaChamferFrame>

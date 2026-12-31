@@ -381,7 +381,6 @@ export type PlayerActionKind =
   | 'remote-ammo'
   | 'trigger-power-rune'
   | 'upright-robot'
-  | 'return-to-spawn'
   | 'toggle-chassis-priority'
   | 'toggle-weapon-priority';
 

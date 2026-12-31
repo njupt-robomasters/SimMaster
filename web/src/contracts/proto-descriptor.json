@@ -306,10 +306,6 @@
               "type": "uint32",
               "id": 9
             },
-            "allowReturnToSpawn": {
-              "type": "bool",
-              "id": 11
-            },
             "followHostRobotParams": {
               "type": "bool",
               "id": 21
@@ -321,6 +317,10 @@
               10
             ],
             "unlock_all_controls",
+            [
+              11,
+              11
+            ],
             [
               12,
               20
@@ -697,10 +697,6 @@
               "type": "uint64",
               "id": 28
             },
-            "roomPassword": {
-              "type": "string",
-              "id": 13
-            },
             "allowLanJoin": {
               "type": "bool",
               "id": 14
@@ -770,6 +766,10 @@
             [
               26,
               26
+            ],
+            [
+              13,
+              13
             ]
           ]
         },
@@ -855,10 +855,6 @@
               "type": "uint32",
               "id": 2
             },
-            "roomPassword": {
-              "type": "string",
-              "id": 3
-            },
             "processId": {
               "type": "int32",
               "id": 4
@@ -868,6 +864,10 @@
             [
               6,
               6
+            ],
+            [
+              3,
+              3
             ]
           ]
         },
@@ -932,16 +932,43 @@
             }
           }
         },
+        "PasswordRotation": {
+          "fields": {
+            "round": {
+              "type": "uint64",
+              "id": 1
+            },
+            "exchangeKey": {
+              "type": "bytes",
+              "id": 2
+            },
+            "identityKey": {
+              "type": "string",
+              "id": 3
+            },
+            "algorithm": {
+              "type": "string",
+              "id": 4
+            },
+            "signature": {
+              "type": "string",
+              "id": 5
+            },
+            "sealedPassword": {
+              "type": "string",
+              "id": 6
+            },
+            "sealedReceipt": {
+              "type": "string",
+              "id": 7
+            }
+          }
+        },
         "UpdateConfig": {
           "oneofs": {
             "_roomName": {
               "oneof": [
                 "roomName"
-              ]
-            },
-            "_roomPassword": {
-              "oneof": [
-                "roomPassword"
               ]
             },
             "_networkMode": {
@@ -995,13 +1022,6 @@
                 "proto3_optional": true
               }
             },
-            "roomPassword": {
-              "type": "string",
-              "id": 5,
-              "options": {
-                "proto3_optional": true
-              }
-            },
             "networkMode": {
               "type": "uint32",
               "id": 6,
@@ -1047,8 +1067,18 @@
               "options": {
                 "proto3_optional": true
               }
+            },
+            "passwordRotation": {
+              "type": "PasswordRotation",
+              "id": 13
             }
-          }
+          },
+          "reserved": [
+            [
+              5,
+              5
+            ]
+          ]
         },
         "MembershipEnded": {
           "fields": {

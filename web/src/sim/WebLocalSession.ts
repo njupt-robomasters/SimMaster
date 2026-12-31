@@ -1288,7 +1288,6 @@ export class WebLocalSession implements ISimulationSession {
   }
 
   private applyFormationChangeToPhysics(prevSpawns: ReadonlyMap<number, RobotSpawnPose>): void {
-    this.syncAssignedSpawnPosesToPhysics();
     if (!this.hasStartedArenaOnce || this.referee.currentStage !== MATCH_STAGE.NotStarted) return;
     let movedAny = false;
     for (const r of this.referee.getSnapshot().robots) {
@@ -1308,12 +1307,6 @@ export class WebLocalSession implements ISimulationSession {
       this.syncOnlinePositions();
       this.latestMatchSnapshot = this.buildMatchSnapshot();
       this.latestRenderFrame = this.buildRenderFrame(Date.now());
-    }
-  }
-
-  private syncAssignedSpawnPosesToPhysics(): void {
-    for (const phys of this.physics.getAllRobotStates()) {
-      this.physics.setAssignedSpawnPose(phys.robotId, this.resolveSpawnPose(phys.robotId));
     }
   }
 
@@ -2197,11 +2190,6 @@ export class WebLocalSession implements ISimulationSession {
         break;
       case 'upright-robot':
         this.physics.uprightRobot(this.localRobotId);
-        break;
-      case 'return-to-spawn':
-        this.placeRobotAtSpawn(this.localRobotId, false);
-        this.syncOnlinePositions();
-        this.latestRenderFrame = this.buildRenderFrame(Date.now());
         break;
       case 'toggle-chassis-priority':
         this.referee.toggleChassisPriority(this.localRobotId);

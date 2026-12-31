@@ -83,14 +83,13 @@ const CONTROL_RULES: ReadonlyArray<{ key: keyof LobbyRules; zh: string; en: stri
   { key: 'allowDirectControl', zh: '允许游戏直控', en: 'Allow Direct Control' },
   { key: 'allowManualSentryControl', zh: '哨兵手动控制', en: 'Manual Sentry Control' },
   { key: 'allowRobotUpright', zh: '允许一键扶正', en: 'Allow One-Key Upright' },
-  { key: 'allowReturnToSpawn', zh: '允许一键回出生点', en: 'Allow Return to Spawn' },
   { key: 'followHostRobotParams', zh: '机器人参数跟随房主和管理员', en: 'Follow Host & Admin Robot Parameters' },
 ];
 
 const VISION_RULES: ReadonlyArray<{ key: keyof LobbyRules; zh: string; en: string }> = [
-  { key: 'allowOverheadHealthBars', zh: '头顶血条', en: 'Overhead Health Bars' },
-  { key: 'showEnemyInfo', zh: '查看对方信息', en: 'Show Enemy Details' },
   { key: 'allowExtraCameras', zh: '允许额外视角', en: 'Allow Extra Cameras' },
+  { key: 'showEnemyInfo', zh: '显示敌方信息', en: 'Show Enemy Info' },
+  { key: 'allowOverheadHealthBars', zh: '头顶血条', en: 'Overhead Health Bars' },
 ];
 
 /**

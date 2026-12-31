@@ -148,7 +148,7 @@ void Hil::input(const string &type, const Json &p) {
             startParams["spawnPosition"] = p.at("spawnPosition");
             startParams["spawnYawRad"] = field(p,"spawnYawRad",0.);
         }
-        if (global || action == "upright-robot" || action == "return-to-spawn" || action == "reset-robot" || action == "teleport-spawn")
+        if (global || action == "upright-robot" || action == "reset-robot" || action == "teleport-spawn")
             world->reset(startParams,action == "upright-robot");
     }
 }

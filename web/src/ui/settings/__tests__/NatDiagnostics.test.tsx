@@ -254,7 +254,7 @@ describe('shared NAT diagnostics', () => {
     expect(badge.textContent).toBe('对称 NAT');
     expect((badge as HTMLElement).style.color).toBe('rgb(244, 219, 117)');
     const counts = '锥形NAT 2 · 对称NAT 1';
-    expect(document.querySelector('[data-room-members-section] [data-nat-summary]')?.textContent).toBe(counts);
+    expect(document.querySelector('[data-room-members-section] [data-nat-summary]')).toBeNull();
     act(() => document.querySelector<HTMLButtonElement>('[data-toggle-topology-btn]')!.click());
     expect(document.querySelector('[data-topology-metrics] [data-nat-summary]')?.textContent).toBe(counts);
     act(() => useAppStore.getState().setRoomMembers(users.map((m) => m.peerId === 'spectator' ? { ...m, isOnline: false } : m)));

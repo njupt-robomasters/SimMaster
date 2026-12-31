@@ -71,7 +71,7 @@ afterEach(() => {
 });
 
 describe('Native Parity UI & Controls Suite', () => {
-  it('switches launcher presets with the seat, edits step 0.1, and displays the half-width of each spread', () => {
+  it('switches launcher presets with the seat, edits step 0.1, and displays each spread as a single full width', () => {
     clearUserPreferences();
     const patch = vi.fn();
     useAppStore.setState({ selectedRobotId: 1, selectedTeam: 'red', controlSource: 'direct' });
@@ -81,11 +81,15 @@ describe('Native Parity UI & Controls Suite', () => {
       expect(field('弹丸初速').step).toBe('0.1');
       expect(field('弹丸初速 数值').value).toBe('16.0');
       expect(field('弹速极差').step).toBe('0.1');
+      expect(field('弹速极差 数值').parentElement?.textContent).toBe('m/s');
+      expect(field('弹速极差 数值').parentElement?.className).toBe(field('弹丸初速 数值').parentElement?.className);
+      setRangeValue(field('弹道散布'), '20');
+      expect(field('弹道散布 数值').value).toBe('20 m - 小装甲板');
       expect(field('弹速极差').value).toBe('0.2');
-      expect(field('弹速极差 数值').value).toBe('0.2 (±0.1) m/s');
+      expect(field('弹速极差 数值').value).toBe('0.2');
       setRangeValue(field('弹丸初速'), '16.7');
       setRangeValue(field('弹速极差'), '0.3');
-      expect(field('弹速极差 数值').value).toBe('0.3 (±0.15) m/s');
+      expect(field('弹速极差 数值').value).toBe('0.3');
       expect(patch).toHaveBeenCalledWith({ heavyMuzzleSpeedMps: 16.7 });
       expect(patch).toHaveBeenCalledWith({ heavySpeedRangeMps: 0.3 });
       expect(readUserPreferences().directControlParams).toMatchObject({
@@ -94,12 +98,12 @@ describe('Native Parity UI & Controls Suite', () => {
       });
       act(() => useAppStore.setState({ selectedRobotId: 3 }));
       expect(field('弹丸初速 数值').value).toBe('24.0');
-      expect(field('弹速极差 数值').value).toBe('1.0 (±0.5) m/s');
+      expect(field('弹速极差 数值').value).toBe('1.0');
       act(() => useAppStore.setState({ selectedRobotId: 101, selectedTeam: 'blue' }));
       expect(field('弹丸初速 数值').value).toBe('16.7');
       click(container.querySelector('[data-sim-card="launcher"] button'));
       expect(field('弹丸初速 数值').value).toBe('16.0');
-      expect(field('弹速极差 数值').value).toBe('0.2 (±0.1) m/s');
+      expect(field('弹速极差 数值').value).toBe('0.2');
     } finally {
       clearUserPreferences();
     }
@@ -118,10 +122,12 @@ describe('Native Parity UI & Controls Suite', () => {
         useAppStore.setState({ roomRobotParameters: { heavyMuzzleSpeedMps: 16.3, heavySpeedRangeMps: 0.4 } });
       });
       expect(input('弹丸初速').value).toBe('16.3');
-      expect(input('弹速极差 数值').value).toBe('0.4 (±0.2) m/s');
+      expect(input('弹速极差 数值').value).toBe('0.4');
       expect(input('弹丸初速').matches(':disabled')).toBe(true);
       act(() => useAppStore.setState({ controlSource: 'mcu' }));
       expect(input('弹速极差').value).toBe('0.4');
+      expect(input('弹速极差 数值').value).toBe('0.4');
+      expect(input('弹速极差 数值').parentElement?.textContent).toBe('m/s');
       expect(input('弹速极差').matches(':disabled')).toBe(true);
       act(() => useAppStore.setState({ roomRobotParameters: null, controlSource: 'direct' }));
       expect(input('弹丸初速').matches(':disabled')).toBe(false);
@@ -132,6 +138,23 @@ describe('Native Parity UI & Controls Suite', () => {
     } finally {
       clearUserPreferences();
     }
+  });
+
+  it.each(['direct', 'mcu'] as const)('dispatches self-righting once through room commands in %s mode', (source) => {
+    const action = vi.fn();
+    const bypass = vi.spyOn(simMasterRuntime.engineBridge, 'sendPlayerAction').mockReturnValue(true);
+    useAppStore.getState().patchLobbyRules({ allowRobotUpright: true });
+    const container = mount(
+      <QuickSimPopover onClose={vi.fn()} controlSourceOverride={source} onRobotAction={action} />,
+    );
+    const button = Array.from(container.querySelectorAll('button')).find((el) => el.textContent?.trim() === '一键扶正')!;
+    click(button);
+    expect(action).toHaveBeenCalledExactlyOnceWith('upright-robot');
+    expect(bypass).not.toHaveBeenCalled();
+    act(() => useAppStore.getState().patchLobbyRules({ allowRobotUpright: false }));
+    expect(button.disabled).toBe(true);
+    click(button);
+    expect(action).toHaveBeenCalledTimes(1);
   });
 
   it('limits MCU controls to dispersion and applies the full 42 mm spread width', () => {
