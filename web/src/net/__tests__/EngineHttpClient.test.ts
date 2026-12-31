@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { minEngineApiVersion } from '@/contracts';
-import { EngineHttpClient, pairedEndpoint, requestLocalSession } from '../EngineHttpClient';
+import { EngineHttpClient, manualLoopbackPort, pairedEndpoint, requestLocalSession } from '../EngineHttpClient';
 
 describe('private local engine credentials', () => {
   afterEach(() => vi.unstubAllGlobals());
@@ -8,17 +8,45 @@ describe('private local engine credentials', () => {
 
   it('validates the session before attempting a browser WebSocket', async () => {
     const fetch = vi.fn()
-      .mockResolvedValueOnce(Response.json({ token, engineApiVersion: minEngineApiVersion }))
+      .mockResolvedValueOnce(Response.json({ token, engineApiVersion: minEngineApiVersion, protocolRegistered: true }))
       .mockResolvedValueOnce(Response.json({ token, engineApiVersion: minEngineApiVersion - 1 }))
       .mockResolvedValueOnce(new Response(null, { status: 404 }))
       .mockResolvedValueOnce(Response.json({ engineVersion: '0.13.0' }));
     vi.stubGlobal('fetch', fetch);
-    await expect(requestLocalSession(51001, 100)).resolves.toEqual(token);
+    await expect(requestLocalSession(51001, 100)).resolves.toEqual({ token, protocolRegistered: true });
     expect(fetch).toHaveBeenCalledWith('http://127.0.0.1:51001/v1/session', expect.objectContaining({
       method: 'POST', redirect: 'error', credentials: 'omit', headers: { 'X-SimMaster-Client': '1' },
     }));
     await expect(requestLocalSession(51001, 100)).rejects.toThrow('ENGINE_UPGRADE_REQUIRED');
     await expect(requestLocalSession(51001, 100)).rejects.toThrow('ENGINE_UPGRADE_REQUIRED');
+  });
+
+  it.each([undefined, false, 'true', 1])('does not infer registration from %j', async protocolRegistered => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({
+      token, engineApiVersion: minEngineApiVersion, protocolRegistered,
+    })));
+    await expect(requestLocalSession(51001, 100)).resolves.toEqual({ token, protocolRegistered: false });
+  });
+
+  it('uses session authentication only for a literal IPv4 loopback and canonical port', () => {
+    for (const port of [1, 18740, 52001, 65535]) {
+      expect(manualLoopbackPort('127.0.0.1:' + port)).toBe(port);
+    }
+    for (const input of [
+      '127.1:80', '127.0.0.2:80', '127.000.0.1:80', 'localhost:80', '[::1]:80', '192.168.1.2:80',
+      '127.0.0.1:0', '127.0.0.1:01', '127.0.0.1:1e2', '127.0.0.1:0x50', '127.0.0.1:+80', '127.0.0.1:65536',
+      'http://127.0.0.1:80', 'a@127.0.0.1:80', '127.0.0.1:80@host', '127.0.0.1:80/path',
+      '127.0.0.1:80?x=1', '127.0.0.1:80#x', ' 127.0.0.1:80', '127.0.0.1:80 ', '127.0.0.1:80:80',
+    ]) expect(manualLoopbackPort(input), input).toBeNull();
+  });
+
+  it('rejects invalid numeric ports before any request', async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    for (const port of [0, -1, 65536, 80.5, Number.NaN]) {
+      await expect(requestLocalSession(port, 100)).rejects.toThrow('Invalid local engine port');
+    }
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it('never includes a pairing code in a URL or follows a redirect', async () => {

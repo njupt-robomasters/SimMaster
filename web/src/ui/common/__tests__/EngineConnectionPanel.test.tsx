@@ -2,6 +2,7 @@
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
+import { readUserPreferences } from '@/app/UserPreferencesStore';
 import { beginDesktopHandoff, markDesktopHandoffNotInstalled } from '@/app/desktopHandoff';
 import { LocalEngineBridge } from '@/app/runtime/LocalEngineBridge';
 import { LOCAL_ENGINE_PROTOCOL_VERSION, minEngineApiVersion, type EngineWelcomePayload } from '@/contracts';
@@ -29,7 +30,7 @@ const codeField = () => document.querySelector<HTMLInputElement>('[data-engine-p
 
 function EngineMenu() {
   const status = useAppStore(s => s.desktopHandoffState.status);
-  const close = useAppStore(s => s.resetDesktopHandoff);
+  const close = useAppStore(s => s.commands.cancelDesktopHandoff ?? s.resetDesktopHandoff);
   return (
     <>
       <DesktopClientActions />
@@ -78,6 +79,7 @@ async function openManual() {
 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  localStorage.clear();
   useAppStore.getState().resetStore();
 });
 
@@ -90,6 +92,13 @@ afterEach(async () => {
 });
 
 describe('connected engine menu', () => {
+  it('reports unavailable runtime commands without claiming that an app was launched', async () => {
+    await mount(<EngineMenu />);
+    await click(entry());
+    expect(useAppStore.getState().toastNotifications.at(-1)?.message).toBe('暂时无法连接引擎。');
+    expect(useAppStore.getState().desktopHandoffState.status).toBe('idle');
+  });
+
   it('keeps keyboard focus in the dialog and restores the trigger on Escape', async () => {
     const { disconnect } = localConnection();
     await mount(<EngineMenu />);
@@ -260,6 +269,7 @@ describe('connected engine menu', () => {
 // Only the transport is simulated. Pairing, authentication, welcome, bindings and disconnection are real.
 class PairingSocket implements EngineWebSocketLike {
   static hold = false;
+  static hostMode: EngineWelcomePayload['hostMode'] = 'standalone';
   static latest: PairingSocket;
   readyState = 0;
   binaryType = 'arraybuffer';
@@ -279,7 +289,7 @@ class PairingSocket implements EngineWebSocketLike {
     const state = useAppStore.getState();
     const payload: EngineWelcomePayload = {
       protocolVersion: LOCAL_ENGINE_PROTOCOL_VERSION, engineApiVersion: minEngineApiVersion,
-      hostMode: 'standalone', engineVersion: 'test', enginePid: 1, osPlatform: 'linux',
+      hostMode: PairingSocket.hostMode, engineVersion: 'test', enginePid: 1, osPlatform: 'linux',
       capabilities: { ...state.capabilities, localEngineConnected: true },
       lease: { ...state.lease, isSelfActiveController: true, leaseEpoch: 1 },
       gpus: [], render: state.renderStatus, sensors: state.sensorsStatus, mcuBoards: [],
@@ -295,7 +305,8 @@ describe('manual engine connection', () => {
   });
 
   it('retries invalid input, authenticates a paired client and offers only disconnection', async () => {
-    const bridge = new LocalEngineBridge({ localEngine: client });
+    const triggerProtocolUri = vi.fn();
+    const bridge = new LocalEngineBridge({ localEngine: client, triggerProtocolUri });
     vi.spyOn(client, 'sensorsWslList').mockResolvedValue({ distros: [], selectedDistro: '' });
     bridge.bind();
     try {
@@ -310,6 +321,9 @@ describe('manual engine connection', () => {
       expect(useAppStore.getState().desktopHandoffState.status).toBe('idle');
       expect(client.isConnected()).toBe(true);
       expect(client.isPaired()).toBe(true);
+      expect(triggerProtocolUri).not.toHaveBeenCalled();
+      expect(readUserPreferences().engineLoopbackPort).toBeUndefined();
+      expect(readUserPreferences().engineProtocolRegistered).toBeUndefined();
       await click(entry());
       expect(document.querySelector('[data-engine-kind="remote"]')).not.toBeNull();
       expect(action('toggle-lan')).toBeNull();
@@ -344,5 +358,140 @@ describe('manual engine connection', () => {
     expect(client.isPaired()).toBe(false);
     expect(JSON.stringify(localStorage)).not.toContain(code);
     expect(JSON.stringify(sessionStorage)).not.toContain(code);
+  });
+});
+
+describe('standalone engine dialog with a stubbed browser transport', () => {
+  const token = 'd5'.repeat(32);
+  const session = (protocolRegistered = true) => Response.json({
+    token, engineApiVersion: minEngineApiVersion, protocolRegistered,
+  });
+  const addressField = () => document.querySelector<HTMLInputElement>('[data-engine-address]');
+  const triggerProtocolUri = vi.fn<(uri: string) => void>();
+  const request = vi.fn<typeof globalThis.fetch>();
+  let bridge: LocalEngineBridge;
+
+  beforeEach(() => {
+    PairingSocket.hold = false;
+    PairingSocket.hostMode = 'standalone';
+    triggerProtocolUri.mockReset();
+    request.mockReset().mockRejectedValue(new Error('offline'));
+    vi.stubGlobal('navigator', { language: 'zh-CN', userActivation: { isActive: true } });
+    vi.stubGlobal('WebSocket', PairingSocket);
+    vi.stubGlobal('fetch', request);
+    vi.spyOn(client, 'sensorsWslList').mockResolvedValue({ distros: [], selectedDistro: '' });
+    bridge = new LocalEngineBridge({ localEngine: client, triggerProtocolUri });
+    bridge.bind();
+  });
+
+  afterEach(() => {
+    PairingSocket.hostMode = 'standalone';
+    bridge.dispose();
+    vi.useRealTimers();
+  });
+
+  it('launches only from an explicit click, keeps the web session and reconnects after idle exit', async () => {
+    vi.useFakeTimers();
+    await mount(<EngineMenu />);
+    await click(entry());
+    expect(triggerProtocolUri).not.toHaveBeenCalled();
+    expect(action('launch-engine')?.textContent).toBe('启动并连接');
+    await click(action('launch-engine'));
+    expect(triggerProtocolUri.mock.calls).toEqual([['simmaster-engine://launch']]);
+    expect(action('cancel')).not.toBeNull();
+    expect(client.isConnected()).toBe(false);
+    request.mockResolvedValueOnce(session(false));
+    await act(async () => { await vi.advanceTimersByTimeAsync(220); });
+    expect(client.isConnected()).toBe(true);
+    expect(useAppStore.getState().desktopHandoffState.status).toBe('idle');
+    expect(readUserPreferences()).toMatchObject({ engineLoopbackPort: 18740, engineProtocolRegistered: true });
+    await act(async () => client.disconnect());
+    expect(client.getSnapshot().protocolRegistered).toBeUndefined();
+    await click(entry());
+    expect(triggerProtocolUri.mock.calls).toEqual([['simmaster-engine://launch'], ['simmaster-engine://launch']]);
+    request.mockResolvedValueOnce(session());
+    await act(async () => { await vi.advanceTimersByTimeAsync(220); });
+    expect(client.isConnected()).toBe(true);
+    expect(useAppStore.getState().desktopHandoffState.status).toBe('idle');
+    expect(JSON.stringify(localStorage)).not.toContain(token);
+  });
+
+  it('allows detection, manual pairing or staying in the browser after a silent denial', async () => {
+    vi.useFakeTimers();
+    await mount(<EngineMenu />, 'en-US');
+    await click(entry());
+    expect(action('launch-engine')?.textContent).toBe('Launch and connect');
+    await click(action('launch-engine'));
+    await act(async () => { await vi.advanceTimersByTimeAsync(6500); });
+    expect(document.querySelector('[role="status"]')?.textContent).toContain('Start the engine manually');
+    await click(action('retry-wakeup'));
+    expect(triggerProtocolUri).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('[role="status"]')).toBeNull();
+    await click(action('manual'));
+    expect(action('launch-engine')?.disabled).toBe(true);
+    expect(codeField()).not.toBeNull();
+    await click(action('continue-web'));
+    expect(useAppStore.getState().desktopHandoffState.status).toBe('idle');
+  });
+
+  it('authenticates a custom loopback port, drops an old LAN secret and remembers only a successful port', async () => {
+    await openManual();
+    edit(codeField(), code);
+    edit(addressField(), '127.0.0.1:53000');
+    expect(codeField()).toBeNull();
+    expect(action('connect')?.disabled).toBe(false);
+    edit(addressField(), 'localhost:53000');
+    expect(codeField()?.value).toBe('');
+    expect(action('connect')?.disabled).toBe(true);
+    edit(addressField(), '127.0.0.1:53000');
+    await click(action('connect'));
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('本机引擎和端口');
+    expect(readUserPreferences().engineLoopbackPort).toBeUndefined();
+    request.mockResolvedValueOnce(session());
+    await click(action('connect'));
+    expect(request.mock.calls.map(call => call[0])).toEqual(Array(2).fill('http://127.0.0.1:53000/v1/session'));
+    expect(PairingSocket.latest.url).toBe('ws://127.0.0.1:53000/ws');
+    expect(PairingSocket.latest.protocols).toEqual(['simmaster', 'auth.' + token]);
+    expect(client.isConnected()).toBe(true);
+    expect(client.isPaired()).toBe(false);
+    expect(readUserPreferences()).toMatchObject({ engineLoopbackPort: 53000, engineProtocolRegistered: true });
+    expect(JSON.stringify(localStorage)).not.toContain(token);
+    expect(JSON.stringify(localStorage)).not.toContain(code);
+    await act(async () => client.disconnect());
+    request.mockClear().mockResolvedValueOnce(session());
+    await click(entry());
+    expect(request.mock.calls.map(call => call[0])).toEqual(['http://127.0.0.1:53000/v1/session']);
+    expect(client.isConnected()).toBe(true);
+    expect(triggerProtocolUri).not.toHaveBeenCalled();
+  });
+
+  it('does not cache a valid HTTP credential when the WebSocket welcome belongs to another host mode', async () => {
+    PairingSocket.hostMode = 'desktop-embedded';
+    request.mockResolvedValueOnce(session());
+    await openManual();
+    edit(addressField(), '127.0.0.1:53000');
+    await click(action('connect'));
+    expect(client.isConnected()).toBe(false);
+    expect(document.querySelector('[role="alert"]')).not.toBeNull();
+    expect(readUserPreferences().engineLoopbackPort).toBeUndefined();
+    expect(readUserPreferences().engineProtocolRegistered).toBeUndefined();
+    expect(triggerProtocolUri).not.toHaveBeenCalled();
+  });
+
+  it('cancels manual loopback authentication when leaving the dialog', async () => {
+    let dial: AbortSignal | null = null;
+    request.mockImplementationOnce((_, init) => new Promise<Response>((_, reject) => {
+      dial = init?.signal ?? null;
+      dial?.addEventListener('abort', () => reject(new Error('cancelled')), { once: true });
+    }));
+    await openManual();
+    edit(addressField(), '127.0.0.1:53000');
+    await click(action('connect'));
+    expect(client.isConnecting()).toBe(true);
+    await click(action('continue-web'));
+    expect(dial).toHaveProperty('aborted', true);
+    expect(client.isConnecting()).toBe(false);
+    expect(triggerProtocolUri).not.toHaveBeenCalled();
+    expect(readUserPreferences().engineLoopbackPort).toBeUndefined();
   });
 });

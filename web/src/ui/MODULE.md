@@ -29,7 +29,7 @@ React 19、Tailwind v4 与 Canvas2D 视图层，负责常驻 3D 画布、2027 �
 - 首帧就绪前暂停输入，切图保留同一输入宿主，目标场地与场馆就绪后撤去上一帧。就绪通知不可再次触发切图。
 - `common/RoomBlockingDialog.tsx` 处理确认断连、身份被接管、房主移除及桌面关窗。阻塞期间保留画质、静音、设置与日志导出，短暂波动仅在 `ToastStack` 展示。
 - `arena/McuRuntimeBadge.tsx` 独立订阅倍率与负载。道具调试器仅在展开对应标签页时订阅动画，记分牌与地图按实际显示值更新。
-- `common/DesktopHandoffOverlay.tsx` 按连接状态组合引擎探测、手动配对与主控操作。`settings/useRelayProbes.ts` 单独调度 MQTT 测试和取消，结果按节点展示。
+- `common/DesktopHandoffOverlay.tsx` 按状态组合本机引擎唤起、重新检测、手动地址和主控操作。手动输入本机回环时隐藏配对口令。`settings/useRelayProbes.ts` 单独调度 MQTT 测试和取消，结果按节点展示。
 
 ## 依赖与测试
 

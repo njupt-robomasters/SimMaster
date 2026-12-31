@@ -8,21 +8,42 @@ export interface EngineLanStatus {
   pairingCode: string | null;
 }
 
+export const MANUAL_ENGINE_DIAL_TIMEOUT_MS = 4000;
+
+export function isEnginePort(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0 && value <= 65535;
+}
+
+function parsePort(raw: string): number | null {
+  const port = Number(raw);
+  return isEnginePort(port) && raw === String(port) ? port : null;
+}
+
+/** Never parse a supplied URL or send a loopback credential to aliases or other hosts. */
+export function manualLoopbackPort(address: string): number | null {
+  const prefix = '127.0.0.1:';
+  return address.startsWith(prefix) ? parsePort(address.slice(prefix.length)) : null;
+}
+
 export function pairedEndpoint(address: string, token: string) {
-  const [host, port, ...extra] = address.trim().split(':');
+  const [host, rawPort, ...extra] = address.trim().split(':');
+  const port = parsePort(rawPort);
   const octets = host.split('.');
   if (extra.length || octets.length !== 4 || octets.some(n => !/^(0|[1-9]\d{0,2})$/.test(n) || Number(n) > 255)
-      || !/^[1-9]\d{0,4}$/.test(port) || Number(port) > 65535 || !/^[a-f0-9]{64}$/i.test(token)) {
+      || port === null || !/^[a-f0-9]{64}$/i.test(token)) {
     throw new Error('Invalid pairing address or code');
   }
-  return { host, port: Number(port), token };
+  return { host, port, token };
 }
 
 const httpOptions = { credentials: 'omit', redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer' } as const;
 const requestTimeout = () => AbortSignal.timeout(15_000);
 
 // Only called for an explicitly selected local engine. No cookies or persistent credentials.
-export async function requestLocalSession(port: number, timeoutMs: number, signal?: AbortSignal): Promise<string> {
+export async function requestLocalSession(
+  port: number, timeoutMs: number, signal?: AbortSignal,
+): Promise<{ token: string; protocolRegistered: boolean }> {
+  if (!isEnginePort(port)) throw new Error('Invalid local engine port');
   const root = `http://127.0.0.1:${port}`;
   const timeout = AbortSignal.timeout(timeoutMs);
   const options = { ...httpOptions, signal: signal ? AbortSignal.any([signal, timeout]) : timeout };
@@ -36,12 +57,12 @@ export async function requestLocalSession(port: number, timeoutMs: number, signa
     }
     throw new Error('Engine session unavailable');
   }
-  const { token, engineApiVersion } = await response.json();
+  const { token, engineApiVersion, protocolRegistered } = await response.json();
   if (!Number.isInteger(engineApiVersion) || engineApiVersion < minEngineApiVersion) {
     throw new Error('ENGINE_UPGRADE_REQUIRED');
   }
-  if (!/^[a-f0-9]{64}$/i.test(token)) throw new Error('Invalid engine session');
-  return token;
+  if (typeof token !== 'string' || !/^[a-f0-9]{64}$/i.test(token)) throw new Error('Invalid engine session');
+  return { token, protocolRegistered: protocolRegistered === true };
 }
 
 export class EngineHttpClient implements EngineAssetTransport {

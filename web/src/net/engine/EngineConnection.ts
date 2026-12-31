@@ -5,7 +5,9 @@ import {
 import { bytesToHex, getRandomBytes } from '@/identity/cryptoPrimitives';
 import { offlineLogger } from '@/logging';
 import { APP_BUILD_VERSION } from '@/version';
-import { EngineHttpClient, pairedEndpoint, requestLocalSession } from '../EngineHttpClient';
+import {
+  EngineHttpClient, isEnginePort, MANUAL_ENGINE_DIAL_TIMEOUT_MS, pairedEndpoint, requestLocalSession,
+} from '../EngineHttpClient';
 import {
   dialEngineSocket, type EngineChannel, type EngineWebSocketConstructor, type EngineWebSocketLike,
 } from './EngineChannel';
@@ -31,6 +33,8 @@ export interface ProbeLocalEngineOptions {
    * - `'manual-full'` (default): explicit user-triggered connection/wakeup scanning all ports (`18740..18744`).
    */
   mode?: 'auto-silent' | 'manual-full';
+  /** Last authenticated browser loopback port, for explicit discovery only. */
+  preferredLoopbackPort?: number;
   /** Optional page hostname override (defaults to `window.location.hostname`). */
   pageHostname?: string;
 }
@@ -177,7 +181,7 @@ export class EngineConnection {
     this.token = endpoint.token;
     this.paired = true;
     try {
-      return await this.connectToPort(endpoint.port, 4000);
+      return await this.connectToPort(endpoint.port, MANUAL_ENGINE_DIAL_TIMEOUT_MS);
     } catch (error) {
       this.disconnect();
       throw error;
@@ -225,6 +229,9 @@ export class EngineConnection {
       }
       const defaultPort = this.ports[0] ?? LOCAL_ENGINE_DEFAULT_PORT;
       portsToProbe = [defaultPort];
+    } else if (this.host === '127.0.0.1' && !this.token && isEnginePort(options.preferredLoopbackPort)) {
+      const preferred = options.preferredLoopbackPort;
+      portsToProbe = [preferred, ...this.ports.filter(port => port !== preferred)];
     }
 
     this.probingActive = true;
@@ -267,12 +274,8 @@ export class EngineConnection {
       return this.lastWelcome;
     }
 
-    const rangeDesc =
-      portsToProbe.length === 1
-        ? `${this.host}:${portsToProbe[0]}`
-        : `${this.host}:${portsToProbe[0]}..${portsToProbe[portsToProbe.length - 1]}`;
     this.log('disconnected', 'unavailable');
-    this.state.probeFailed(rangeDesc);
+    this.state.probeFailed(`${this.host}:${portsToProbe.join(',')}`);
     return null;
   }
 
@@ -331,12 +334,13 @@ export class EngineConnection {
 
     let socket: EngineWebSocketLike;
     let token = this.token;
+    let protocolRegistered: boolean | undefined;
     try {
       if (!this.wsCtor && !token) {
         if (this.identity.clientKind === 'electron' || this.host !== '127.0.0.1') {
           throw new Error('Private engine credential required');
         }
-        token = await requestLocalSession(port, timeoutMs, dial.signal);
+        ({ token, protocolRegistered } = await requestLocalSession(port, timeoutMs, dial.signal));
         if (myEpoch !== this.connectEpoch) throw new Error('Engine connection superseded');
       }
       socket = await dialEngineSocket(WsCtor, url, token, timeoutMs, dial.signal);
@@ -400,7 +404,7 @@ export class EngineConnection {
       this.lastWelcome = welcome;
       this.log('connected', 'welcome');
       if (this.state.status !== 'connected') {
-        this.state.applyWelcome(welcome, port);
+        this.state.applyWelcome(welcome, port, protocolRegistered);
       }
       return welcome;
     } catch (err) {

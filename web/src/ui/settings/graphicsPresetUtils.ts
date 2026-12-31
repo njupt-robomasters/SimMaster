@@ -296,7 +296,7 @@ export function invokeLocalClientWakeup(
     void fn();
     return;
   }
-  pushToast('info', isEn ? 'Launching local desktop client…' : '正在尝试唤起本地桌面客户端…');
+  pushToast('info', isEn ? 'Engine connection is unavailable.' : '暂时无法连接引擎。');
 }
 
 export function notifyDesktopClientDownload(
