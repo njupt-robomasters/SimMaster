@@ -6,7 +6,7 @@
 - `ci-check.mjs`：本地与 GitHub Actions 共用的 CI 门禁编排器，支持 `web`/`engine`/`render`/`all` 档位、`--fast`、`--with-render` 与 `--only`。Web 已通过 tsc 时复用结果直接运行 Vite。
 - `doctor.mjs` 供根启动器 `doctor` 检查 Node/pnpm/C++20/QEMU/MuJoCo/CMake 与可开发范围。外设自检用 `SimMaster.Engine doctor`。
 - `gen-proto.mjs`：由 `proto/*.proto` 生成前端运行时描述符 `web/src/contracts/proto-descriptor.json`（`pnpm run proto:gen`）。
-- `assets/build-assets.mjs`、`assets/asset-pipeline.config.json`、`assets/webp_worker.py`：声明式共享资产压缩管线（Meshopt 14-bit + WebP，合并可选 `assets/nir905-materials.json` 标定，强制单文件 `< 25 MiB` 并生成 SHA-256 `assets/manifest.json`）。
+- `assets/build-assets.mjs`、`assets/asset-pipeline.config.json`、`assets/asset-media.mjs`：声明式共享资产压缩管线（Meshopt 14-bit + sharp WebP，合并可选 `assets/nir905-materials.json` 标定，强制单文件 `< 25 MiB` 并生成 SHA-256 `assets/manifest.json`）。
 - `build-engine.mjs`：按 RID 隔离构建、测试与发布 `SimMaster.Engine` 至 `build/engine/<rid>/engine/`，并可选联动原生 `render` 构建。
 - `native-toolchain.mjs` 供 Engine、render 和 doctor 复用平台、编译器与缓存探测。`render-staging.mjs` 按平台校验成品格式和权限。
 - `build-render.mjs`：跨平台 CMake/Ninja 原生 C++17 `render`（`backend/render/CMakeLists.txt`）构建编排器，按 `windows-x64`（D3D12）/ `linux-x64`（Vulkan）/ `macos-arm64`（Metal）输出至 `build/render/<rid>/`，`--test` 同步运行 CTest。
@@ -36,5 +36,5 @@
 - 桌面、引擎、Web 在打包前和 CI 验包时拒绝 Python 与外置辅助脚本。保留 OpenOCD 配置。USB/IP 与外设自检由原生引擎处理。
 
 ## 依赖边界
-- 使用 Node.js 22+（ESM）、C++20、CMake、Ninja。引擎和 render 构建及打包无需 Python。上游 QEMU 编译、CI 离线验包和部分开发工具（Pillow 资产处理、拼图）仍需 Python。
+- 使用 Node.js 22+（ESM）、C++20、CMake、Ninja。资产生成、引擎和 render 构建及打包无需 Python。上游 QEMU 编译、CI 离线验包与可选拼图仍需 Python。
 - **禁止被引用**：`web/`、`desktop/`、`backend/` 生产代码不得导入本目录任何文件。
