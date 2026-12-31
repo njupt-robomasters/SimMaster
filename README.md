@@ -2,25 +2,22 @@
 
 <img src="desktop/resources/icon.png" alt="SimMaster" width="92" height="92" />
 
-<h2><picture><source media="(prefers-color-scheme: dark)" srcset="assets/images/brand/wordmark-white.svg" /><img src="assets/images/brand/wordmark.svg" alt="SimMaster" width="206" align="top" /></picture>&nbsp;&nbsp;机甲全栈模拟器</h2>
-
-<strong>赛场对战 · 电控 · 算法一体化模拟</strong><br /><br />
+<h2><picture><source media="(prefers-color-scheme: dark)" srcset="assets/images/brand/wordmark-white.svg" /><img src="assets/images/brand/wordmark.svg" alt="SimMaster" width="206" align="top" /></picture>&nbsp;&nbsp;机甲全栈模拟器<br /><sub>赛场对战 · 电控 · 算法一体化模拟</sub></h2>
 
 面向 **RoboMaster 2027** 的开源 3D 全栈仿真环境，一套赛场贯通 **赛场直控 · 真单片机 · 视觉自瞄 · 雷达导航**。<br />
 浏览器即开 3D 跨网联机对战；桌面端运行真实 STM32 固件，虚拟工业相机、串口与雷达直连战队算法。
 
 <p>
-  <a href="https://preview.simmaster.pages.dev/"><img src="https://img.shields.io/badge/%E5%9C%A8%E7%BA%BF%E4%BD%93%E9%AA%8C-%E7%BD%91%E9%A1%B5%E7%AB%AF%E5%8D%B3%E5%BC%80-2ea44f?style=for-the-badge" alt="在线体验网页端" /></a>&nbsp;
-  <a href="https://github.com/njupt-robomasters/SimMaster/releases"><img src="https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD%E6%A1%8C%E9%9D%A2%E7%AB%AF-Windows%20%7C%20Linux%20%7C%20macOS-0969da?style=for-the-badge" alt="下载桌面端" /></a>
-</p>
-
-<p>
+  <a href="https://preview.simmaster.pages.dev/"><img src="https://img.shields.io/badge/%E5%9C%A8%E7%BA%BF%E4%BD%93%E9%AA%8C-preview.simmaster.pages.dev-2ea44f?style=flat" alt="在线体验" /></a>
+  <a href="https://github.com/njupt-robomasters/SimMaster/releases"><img src="https://img.shields.io/badge/%E6%A1%8C%E9%9D%A2%E7%AB%AF-Windows%20%7C%20Linux%20%7C%20macOS-0969da?style=flat" alt="下载桌面端" /></a>
   <a href="https://github.com/njupt-robomasters/SimMaster/releases"><img src="https://img.shields.io/github/v/release/njupt-robomasters/SimMaster?include_prereleases&label=version&color=blue&style=flat" alt="Latest Release" /></a>
   <a href="#开源许可与致谢"><img src="https://img.shields.io/badge/license-MIT%20%2F%20GPL--2.0%2B%20%2F%20CC%20BY--NC--SA%204.0-brightgreen?style=flat" alt="License" /></a>
 </p>
 
 <p>
-  <a href="#四大仿真能力"><strong>四大仿真能力</strong></a> ·
+  <a href="https://preview.simmaster.pages.dev/"><strong>在线体验</strong></a> ·
+  <a href="https://github.com/njupt-robomasters/SimMaster/releases"><strong>下载桌面端</strong></a> ·
+  <a href="#四大仿真能力">四大仿真能力</a> ·
   <a href="#全赛制赛场与双渲染引擎">赛场与画质</a> ·
   <a href="#内置战车与后续规划">内置战车</a> ·
   <a href="#快速开始">快速开始</a> ·

@@ -2,25 +2,22 @@
 
 <img src="desktop/resources/icon.png" alt="SimMaster" width="92" height="92" />
 
-<h2><picture><source media="(prefers-color-scheme: dark)" srcset="assets/images/brand/wordmark-white.svg" /><img src="assets/images/brand/wordmark.svg" alt="SimMaster" width="206" align="top" /></picture>&nbsp;&nbsp;Full-Stack RoboMaster Simulator</h2>
-
-<strong>Arena Combat · MCU · Algorithm Simulation</strong><br /><br />
+<h2><picture><source media="(prefers-color-scheme: dark)" srcset="assets/images/brand/wordmark-white.svg" /><img src="assets/images/brand/wordmark.svg" alt="SimMaster" width="206" align="top" /></picture>&nbsp;&nbsp;Full-Stack RoboMaster Simulator<br /><sub>Arena Combat · MCU · Algorithm Simulation</sub></h2>
 
 Open-source **RoboMaster 2027** 3D simulator covering **Direct Play · Real MCU · Auto-Aim · Navigation**.<br />
 Play 3D multiplayer directly in your browser, or run real STM32 firmware with virtual cameras, serial, and LiDAR on desktop.
 
 <p>
-  <a href="https://preview.simmaster.pages.dev/"><img src="https://img.shields.io/badge/Play%20Online-Web%20Edition-2ea44f?style=for-the-badge" alt="Play Web Edition" /></a>&nbsp;
-  <a href="https://github.com/njupt-robomasters/SimMaster/releases"><img src="https://img.shields.io/badge/Download%20Desktop-Windows%20%7C%20Linux%20%7C%20macOS-0969da?style=for-the-badge" alt="Download Desktop" /></a>
-</p>
-
-<p>
+  <a href="https://preview.simmaster.pages.dev/"><img src="https://img.shields.io/badge/web%20demo-preview.simmaster.pages.dev-2ea44f?style=flat" alt="Web Demo" /></a>
+  <a href="https://github.com/njupt-robomasters/SimMaster/releases"><img src="https://img.shields.io/badge/desktop-Windows%20%7C%20Linux%20%7C%20macOS-0969da?style=flat" alt="Desktop Downloads" /></a>
   <a href="https://github.com/njupt-robomasters/SimMaster/releases"><img src="https://img.shields.io/github/v/release/njupt-robomasters/SimMaster?include_prereleases&label=version&color=blue&style=flat" alt="Latest Release" /></a>
   <a href="#licenses--credits"><img src="https://img.shields.io/badge/license-MIT%20%2F%20GPL--2.0%2B%20%2F%20CC%20BY--NC--SA%204.0-brightgreen?style=flat" alt="License" /></a>
 </p>
 
 <p>
-  <a href="#four-simulation-capabilities"><strong>Capabilities</strong></a> ·
+  <a href="https://preview.simmaster.pages.dev/"><strong>Web Demo</strong></a> ·
+  <a href="https://github.com/njupt-robomasters/SimMaster/releases"><strong>Download Desktop</strong></a> ·
+  <a href="#four-simulation-capabilities">Capabilities</a> ·
   <a href="#arenas--dual-rendering-engines">Arenas &amp; Visuals</a> ·
   <a href="#built-in-robots--roadmap">Robots &amp; Roadmap</a> ·
   <a href="#quick-start">Quick Start</a> ·
