@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { buildZipBuffer } from '../__tests__/zip-fixture.mjs';
 import { setup, stable, ready } from './room.mjs';
@@ -32,15 +32,27 @@ function packages(dir) {
 
 async function drop(page, file, hasLocal) {
   await page.eval("__SIMMASTER_DIAG__.setScreen('solo-setup')");
-  const point = await page.until(`(() => {
+  // A lazy screen can have layout before the compositor has presented its drop target.
+  const point = await page.until(`(async () => {
     const el = document.querySelector('[data-start-match-minimap-preview]');
-    if (!el) return false;
-    const b = el.getBoundingClientRect();
-    return b.width && b.height && {x:b.x+b.width/2, y:b.y+b.height/2};
+    if (!el || !state().commands.importRobotZip) return false;
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const b = el.getBoundingClientRect(), x = b.x+b.width/2, y = b.y+b.height/2;
+    if (!el.contains(document.elementFromPoint(x, y))) return false;
+    window.addEventListener('dragover', e => { probe.zipOver = e; }, {capture:true, once:true});
+    window.addEventListener('drop', e => {
+      const file = e.dataTransfer.files[0];
+      probe.zipDrop = { name: file?.name, size: file?.size, onPreview: el.contains(e.target) };
+    }, {capture:true, once:true});
+    return { x, y };
   })()`);
   for (const type of ['dragEnter', 'dragOver', 'drop']) {
     await page.command('Input.dispatchDragEvent', { type, ...point, data: { items: [], files: [file], dragOperationsMask: 1 } });
   }
+  assert.equal(await page.eval('probe.zipOver?.defaultPrevented'), true, page.name + ' did not accept dragover');
+  assert.deepEqual(await page.eval('probe.zipDrop'), {
+    name: basename(file), size: statSync(file).size, onPreview: true,
+  }, page.name + ' did not receive the expected ZIP at the preview');
   const entry = await page.until(`state().robotCatalog.find(r => r.profileId === '${profile}' && r.isCustomImported)`);
   assert.equal(!!entry.local, hasLocal);
   await page.shot('imported');
