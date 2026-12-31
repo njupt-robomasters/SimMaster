@@ -295,15 +295,17 @@ describe('LocalEngineClient & SMIC framing', () => {
       close(): void {}
     }
 
-    // 1) Pure browser on public remote origin -> 0 WebSocket connection attempts!
-    const remoteBrowser = new LocalEngineClient({
-      clientKind: 'browser',
-      WebSocketImpl: AlwaysRefusedWs,
-      probeTimeoutMs: 250,
-    });
-    expect(
-      await remoteBrowser.probeAndConnect({ mode: 'auto-silent', pageHostname: 'simmaster.pages.dev' }),
-    ).toBeNull();
+    // 1) Pure browser on public remote origins -> 0 WebSocket connection attempts!
+    for (const pageHostname of ['simmaster.app', 'preview.simmaster.app', 'canary.simmaster.app', 'simmaster.pages.dev']) {
+      const remoteBrowser = new LocalEngineClient({
+        clientKind: 'browser',
+        WebSocketImpl: AlwaysRefusedWs,
+        probeTimeoutMs: 250,
+      });
+      expect(
+        await remoteBrowser.probeAndConnect({ mode: 'auto-silent', pageHostname }),
+      ).toBeNull();
+    }
     expect(attemptedUrls).toHaveLength(0);
 
     // 2) Pure browser on localhost -> tries ONLY default port 18740 ONCE (even if called twice!)
@@ -323,7 +325,7 @@ describe('LocalEngineClient & SMIC framing', () => {
     // 3) Manual user click ('manual-full') scans all 5 ports 18740..18744
     attemptedUrls.length = 0;
     expect(
-      await localBrowser.probeAndConnect({ mode: 'manual-full', pageHostname: 'simmaster.pages.dev' }),
+      await localBrowser.probeAndConnect({ mode: 'manual-full', pageHostname: 'simmaster.app' }),
     ).toBeNull();
     expect(attemptedUrls).toEqual([
       'ws://127.0.0.1:18740/ws',

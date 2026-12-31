@@ -10,7 +10,7 @@ Open-source **RoboMaster 2027** 3D simulator covering **Direct Play · Real MCU 
 Play 3D multiplayer directly in your browser, or run real STM32 firmware with virtual cameras, serial, and LiDAR on desktop.
 
 <p>
-  <a href="https://preview.simmaster.pages.dev/"><img src="https://img.shields.io/badge/Play%20Online-Web%20Edition-2ea44f?style=for-the-badge" alt="Play Web Edition" /></a>&nbsp;
+  <a href="https://preview.simmaster.app/"><img src="https://img.shields.io/badge/Play%20Online-Web%20Edition-2ea44f?style=for-the-badge" alt="Play Web Edition" /></a>&nbsp;
   <a href="https://github.com/njupt-robomasters/SimMaster/releases"><img src="https://img.shields.io/badge/Download%20Desktop-Windows%20%7C%20Linux%20%7C%20macOS-0969da?style=for-the-badge" alt="Download Desktop" /></a>
 </p>
 
@@ -172,7 +172,8 @@ Ships with two high-fidelity open-source configurations ready for direct play, r
 
 Launch the Web edition directly for instant 2027 arenas, physics simulation, and WebRTC multiplayer (keyboard/mouse, gamepads, touch controls, and offline caching):
 
-> **[Open SimMaster Online → `https://preview.simmaster.pages.dev/`][web-demo]**
+> **[Open SimMaster Online → `https://preview.simmaster.app/`][web-demo]**
+> <sub>Latest `master` build: <a href="https://canary.simmaster.app/"><code>canary.simmaster.app</code></a> (stable releases publish to <code>simmaster.app</code>; mirror: <a href="https://preview.simmaster.pages.dev/"><code>preview.simmaster.pages.dev</code></a>)</sub>
 
 ### Option 2: Download Portable Desktop Edition
 
@@ -246,5 +247,5 @@ If SimMaster helps your team prepare for the season, consider giving it a **Star
 
 </div>
 
-[web-demo]: https://preview.simmaster.pages.dev/
+[web-demo]: https://preview.simmaster.app/
 [releases]: https://github.com/njupt-robomasters/SimMaster/releases

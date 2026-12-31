@@ -10,7 +10,7 @@
 浏览器即开 3D 跨网联机对战；桌面端运行真实 STM32 固件，虚拟工业相机、串口与雷达直连战队算法。
 
 <p>
-  <a href="https://preview.simmaster.pages.dev/"><img src="https://img.shields.io/badge/%E5%9C%A8%E7%BA%BF%E4%BD%93%E9%AA%8C-%E7%BD%91%E9%A1%B5%E7%AB%AF%E5%8D%B3%E5%BC%80-2ea44f?style=for-the-badge" alt="在线体验网页端" /></a>&nbsp;
+  <a href="https://preview.simmaster.app/"><img src="https://img.shields.io/badge/%E5%9C%A8%E7%BA%BF%E4%BD%93%E9%AA%8C-%E7%BD%91%E9%A1%B5%E7%AB%AF%E5%8D%B3%E5%BC%80-2ea44f?style=for-the-badge" alt="在线体验网页端" /></a>&nbsp;
   <a href="https://github.com/njupt-robomasters/SimMaster/releases"><img src="https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD%E6%A1%8C%E9%9D%A2%E7%AB%AF-Windows%20%7C%20Linux%20%7C%20macOS-0969da?style=for-the-badge" alt="下载桌面端" /></a>
 </p>
 
@@ -172,7 +172,8 @@
 
 打开网页版即可直接逛 2027 赛场、试驾战车与 WebRTC 跨网联机（支持键鼠、手柄、触控与离线缓存）：
 
-> **[立即打开 SimMaster 在线版 → `https://preview.simmaster.pages.dev/`][web-demo]**
+> **[立即打开 SimMaster 在线版 → `https://preview.simmaster.app/`][web-demo]**
+> <sub>主分支实时构建：<a href="https://canary.simmaster.app/"><code>canary.simmaster.app</code></a>（正式版发布后启用 <code>simmaster.app</code>；备用入口：<a href="https://preview.simmaster.pages.dev/"><code>preview.simmaster.pages.dev</code></a>）</sub>
 
 ### 方式 2：下载便携桌面端（解压即用）
 
@@ -246,5 +247,5 @@ cd SimMaster
 
 </div>
 
-[web-demo]: https://preview.simmaster.pages.dev/
+[web-demo]: https://preview.simmaster.app/
 [releases]: https://github.com/njupt-robomasters/SimMaster/releases
