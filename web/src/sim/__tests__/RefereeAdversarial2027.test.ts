@@ -1,3 +1,4 @@
+import { ARMOR_HIT_AREA } from '@/contracts/Armor';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -958,7 +959,7 @@ describe('RefereeAdversarial2027 — Full 2027 Official Rule & Edge-Case Audit',
       isAlive: true,
       isEnemy: true,
       armorPlates: [
-        { armorId: 0, localCenterM: vec3(0.26, 0, 0), localNormal: vec3(1, 0, 0), widthM: 0.14, heightM: 0.125 },
+        { armorId: 0, localCenterM: vec3(0.26, 0, 0), localNormal: vec3(1, 0, 0), ...ARMOR_HIT_AREA },
       ],
     };
     const longRangeAim = new WebSimpleAutoAim();

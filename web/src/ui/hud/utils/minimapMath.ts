@@ -1,3 +1,4 @@
+import { BASE_ZONE_BOUNDARIES } from '@/contracts/RmucField';
 import { MinimapVisibilityMode, type ArenaId, type QuatTuple, type TeamSide } from '@/contracts';
 import type { MinimapRobotPose } from '../hudTypes';
 
@@ -176,12 +177,12 @@ export const RMUL_3V3_CONTROL_ZONES: readonly {
   { id: 2, x: 0, y: 0, halfW: 1.5, halfD: 1.5, label: '中心' },
 ];
 
-/** Canonical RMUC 7v7 base and outpost Z-up coordinates for minimap rings. */
-export const RMUC_7V7_STRUCTURES = {
-  redBase: { x: 11.56, y: 0 },
-  blueBase: { x: -11.56, y: 0 },
-  redOutpost: { x: 3.1, y: 3.864 },
-  blueOutpost: { x: -3.1, y: -3.864 },
-  redFortress: { x: 7.45, y: 0 },
-  blueFortress: { x: -7.45, y: 0 },
-} as const;
+export { RMUC_7V7_STRUCTURES } from '@/contracts/RmucField';
+
+/** Match the white boundary and the referee zone on both map sizes. */
+export function baseZonePixels(team: 'red' | 'blue', rect: MinimapFieldRect) {
+  const sign = team === 'red' ? 1 : -1;
+  return BASE_ZONE_BOUNDARIES[team].map(([x, y]) =>
+    worldToMinimapPixel(sign * x, sign * y, 'rmuc2027_7v7', rect),
+  );
+}

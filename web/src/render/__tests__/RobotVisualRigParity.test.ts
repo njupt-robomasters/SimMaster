@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { describe, expect, it, vi } from 'vitest';
 import { RobotLedState, type RenderRobotState } from '@/contracts';
+import { ARMOR_PEAK } from '../ArmorDisplay';
 import { AssetModelLoader } from '../AssetModelLoader';
 import {
   COL_REAR_GREEN,
@@ -33,7 +34,7 @@ function makeRobotState(overrides: Partial<RenderRobotState> = {}): RenderRobotS
     robotId: 3,
     team: 'red',
     profileId: 'test_bot',
-    stickerNumber: 3,
+    armorNumber: 3,
     position: { x: 0, y: 0, z: 0.2 },
     orientation: { x: 0, y: 0, z: 0, w: 1 },
     joints: {},
@@ -54,7 +55,6 @@ interface MockRobotFixture {
   scene: THREE.Scene;
   rig: RobotVisualRigManager;
   templateAtlasTex: THREE.Texture;
-  resolveSticker: (num: number, tex: THREE.Texture) => void;
   cleanup: () => void;
 }
 
@@ -74,6 +74,7 @@ async function createMockRobotRig(options: {
 
   const templateAtlasTex = new THREE.Texture();
   const root = new THREE.Group();
+  root.name = 'base_link';
   const geometries: THREE.BufferGeometry[] = [];
   const materials: THREE.Material[] = [];
 
@@ -118,22 +119,14 @@ async function createMockRobotRig(options: {
   root.add(cncMesh, motorMesh, rubberMesh, armorBodyMesh, housingMesh, sensorMesh);
   materials.push(cncMat, motorMat, rubberMat, armorBodyMat, housingMat, sensorMat);
 
-  // Sticker
-  const stickerGeo = new THREE.PlaneGeometry(0.1, 0.1);
-  geometries.push(stickerGeo);
-  const stickerMat = new THREE.MeshStandardMaterial({
-    name: 'base_link.sticker',
-    map: templateAtlasTex,
-  });
-  root.add(new THREE.Mesh(stickerGeo, stickerMat));
-  materials.push(stickerMat);
-
-  // Armor LED
-  const armorLedGeo = new THREE.BoxGeometry(0.01, 0.06, 0.01);
-  geometries.push(armorLedGeo);
-  const armorLedMat = new THREE.MeshStandardMaterial({ name: 'base_link.armor_led' });
-  root.add(new THREE.Mesh(armorLedGeo, armorLedMat));
-  materials.push(armorLedMat);
+  // Shared parts are loaded from the application even for a package with no armor materials.
+  const module = new THREE.Group();
+  const screenGeo = new THREE.PlaneGeometry(0.115, 0.100);
+  const screen = new THREE.MeshStandardMaterial({ name: 'armor_screen' });
+  const body = new THREE.MeshStandardMaterial({ name: 'armor_body' });
+  module.add(new THREE.Mesh(screenGeo, screen), new THREE.Mesh(mkBoxNoUv(0.141, 0.125, 0.02), body));
+  materials.push(screen, body);
+  geometries.push(screenGeo);
 
   // Health bar with explicit -Z..+Z UVs (inverted when rearLedInverted=true, matching real wheel_leg GLB)
   const healthGeo = new THREE.BufferGeometry();
@@ -166,14 +159,16 @@ async function createMockRobotRig(options: {
   root.add(new THREE.Mesh(auxGeo, auxMat));
   materials.push(auxMat);
 
-  const stickerResolvers = new Map<number, (tex: THREE.Texture) => void>();
   const mockLoader = {
     loadJson: vi.fn(async (rel: string) => {
       if (rel.endsWith('robot.json')) {
         return {
           profileId,
           standingPose: { baseHeightM, bodyHeightM },
-          mounts: { rearLed: { mountLink: 'base_link', inverted: rearLedInverted } },
+          mounts: {
+            armor: [{ id: 0, parentLink: 'base_link', localPosMj: [0.25, 0, 0], outwardNormalMj: [1, 0, 0] }],
+            rearLed: { mountLink: 'base_link', inverted: rearLedInverted },
+          },
         };
       }
       return {
@@ -186,25 +181,17 @@ async function createMockRobotRig(options: {
           'base_link.armor_body': { partId: 'base_link', materialGroup: 'armor_body' },
           'rear.cnc': { partId: 'rear', materialGroup: 'led_housing' },
           'camera.plate': { partId: 'camera', materialGroup: 'sensor_body' },
-          'base_link.sticker': { partId: 'base_link', materialGroup: 'sticker' },
-          'base_link.armor_led': { partId: 'base_link', materialGroup: 'armor_led' },
           'base_link.health_bar': { partId: 'base_link', materialGroup: 'health_bar' },
           'base_link.aux_led': { partId: 'base_link', materialGroup: 'aux_led' },
         },
         links: {},
       };
     }),
-    loadGlb: vi.fn(async () => ({ scene: root }) as unknown as GLTF),
+    loadGlb: vi.fn(async (rel: string) => ({
+      scene: rel === 'textures/armor-module.glb' ? module : root,
+    }) as unknown as GLTF),
     loadText: vi.fn(async () => ''),
-    loadTexture: vi.fn(
-      (rel: string) =>
-        new Promise<THREE.Texture>((resolve) => {
-          const match = /\/(\d+)\.png$/.exec(rel);
-          if (match) {
-            stickerResolvers.set(Number(match[1]), resolve);
-          }
-        }),
-    ),
+    loadTexture: vi.fn(async () => templateAtlasTex),
   } as unknown as AssetModelLoader;
 
   const scene = new THREE.Scene();
@@ -215,9 +202,6 @@ async function createMockRobotRig(options: {
     scene,
     rig,
     templateAtlasTex,
-    resolveSticker: (num: number, tex: THREE.Texture) => {
-      stickerResolvers.get(num)?.(tex);
-    },
     cleanup: () => {
       rig.dispose();
       templateAtlasTex.dispose();
@@ -259,10 +243,8 @@ function findRobotMesh(scene: THREE.Scene, robotId: number, matName: string): TH
 
 describe('RobotVisualRig parity with native render & real RMUC robot photos', () => {
   it('restrains gameplay LED emissive overdrive to prevent red/blue bloom washout while preserving aimbot visibility', async () => {
-    // Gameplay LED drives stay above peak bloom threshold (1.85) for crisp studio glow,
-    // yet strictly restrained (<= 4.5) so bloom excess is >4.5x lower than old 9.0/12.0 blowout!
-    expect(ROBOT_LED_EMISSIVE.gameplay.armor).toBeGreaterThan(DEFAULT_BLOOM_THRESHOLD);
-    expect(ROBOT_LED_EMISSIVE.gameplay.armor).toBeLessThanOrEqual(4.5);
+    expect(ARMOR_PEAK).toBeGreaterThan(DEFAULT_BLOOM_THRESHOLD);
+    expect(ARMOR_PEAK).toBeLessThanOrEqual(7);
     expect(ROBOT_LED_EMISSIVE.gameplay.healthBar).toBeGreaterThan(DEFAULT_BLOOM_THRESHOLD);
     expect(ROBOT_LED_EMISSIVE.gameplay.healthBar).toBeLessThanOrEqual(3.8);
     expect(ROBOT_LED_EMISSIVE.gameplay.aux).toBeGreaterThan(DEFAULT_BLOOM_THRESHOLD);
@@ -281,24 +263,26 @@ describe('RobotVisualRig parity with native render & real RMUC robot photos', ()
     const fixture = await createMockRobotRig({});
     try {
       fixture.rig.syncRobots([makeRobotState()], 1000, true, 2, false);
-      const armorMat = findRobotMaterial(fixture.scene, 3, 'base_link.armor_led');
+      const armorMat = findRobotMaterial(fixture.scene, 3, 'armor_screen');
       const healthMat = findRobotMaterial(fixture.scene, 3, 'base_link.health_bar');
       const auxMat = findRobotMaterial(fixture.scene, 3, 'base_link.aux_led');
 
-      expect(armorMat.emissiveIntensity).toBeCloseTo(ROBOT_LED_EMISSIVE.gameplay.armor, 4);
+      expect(armorMat.emissiveIntensity).toBeCloseTo(ARMOR_PEAK, 4);
       expect(healthMat.emissiveIntensity).toBeCloseTo(ROBOT_LED_EMISSIVE.gameplay.healthBar, 4);
       expect(auxMat.emissiveIntensity).toBeCloseTo(ROBOT_LED_EMISSIVE.gameplay.aux, 4);
       // Unlit regions of health_bar stay dark smoked acrylic (not tinted red!)
       expect(healthMat.color.r).toBeLessThan(0.05);
-      // Anti-z-fighting + FrontSide culling on all LED lenses
-      for (const m of [armorMat, healthMat, auxMat]) {
+      expect(armorMat.side).toBe(THREE.FrontSide);
+      expect(armorMat.color.toArray()).toEqual([0.005, 0.006, 0.009]);
+      expect(armorMat.emissiveMap).toBe(fixture.templateAtlasTex);
+      for (const m of [healthMat, auxMat]) {
         expect(m.side).toBe(THREE.FrontSide);
         expect(m.polygonOffset).toBe(true);
       }
 
-      // Aimbot low-exposure preview boosts cleanly while bloom is disabled
+      // Both cameras use the same armor energy, with separate exposure and bloom.
       fixture.rig.syncRobots([makeRobotState()], 1100, true, 1, true);
-      expect(armorMat.emissiveIntensity).toBeCloseTo(ROBOT_LED_EMISSIVE.aimbotPreview.armor, 4);
+      expect(armorMat.emissiveIntensity).toBeCloseTo(ARMOR_PEAK, 4);
       expect(healthMat.emissiveIntensity).toBeCloseTo(ROBOT_LED_EMISSIVE.aimbotPreview.healthBar, 4);
       expect(auxMat.emissiveIntensity).toBeCloseTo(ROBOT_LED_EMISSIVE.aimbotPreview.aux, 4);
     } finally {
@@ -312,7 +296,7 @@ describe('RobotVisualRig parity with native render & real RMUC robot photos', ()
       const sync = (patch: Partial<RenderRobotState>, timeMs = 1000) => {
         fixture.rig.syncRobots([makeRobotState(patch)], timeMs, true, 2, false);
         return {
-          armor: findRobotMaterial(fixture.scene, 3, 'base_link.armor_led'),
+          armor: findRobotMaterial(fixture.scene, 3, 'armor_screen'),
           bar: findRobotMaterial(fixture.scene, 3, 'base_link.health_bar'),
           aux: findRobotMaterial(fixture.scene, 3, 'base_link.aux_led'),
         };
@@ -324,8 +308,16 @@ describe('RobotVisualRig parity with native render & real RMUC robot photos', ()
         Math.abs(c.g - UNIFIED_GREEN_LED.g) < 0.005 &&
         Math.abs(c.b - UNIFIED_GREEN_LED.b) < 0.005;
       const isRed = (c: THREE.Color) => c.r > 0.95 && c.g < 0.02 && c.b < 0.02;
-      const isBlue = (c: THREE.Color) => c.r < 0.02 && c.g < 0.08 && c.b > 0.95;
+      const isBlue = (c: THREE.Color) => c.r < 0.02 && c.g < 0.09 && c.b > 0.95;
       const isWhite = (c: THREE.Color) => c.r > 0.95 && c.g > 0.95 && c.b > 0.95;
+
+      for (const state of [{ armorNumber: 6 }, { isAlive: false }, { hp: 0 }, { ledState: RobotLedState.Respawning }]) {
+        const { armor } = sync(state);
+        expect(armor.emissiveIntensity).toBe(0);
+        expect(armor.emissive.getHex()).toBe(0);
+        expect(armor.map).toBeNull();
+        expect(armor.color.toArray()).toEqual([0.005, 0.006, 0.009]);
+      }
 
       // 1. Normal (Red & Blue team)
       let m = sync({ team: 'red', ledState: RobotLedState.Normal, hpRatio: 0.75 });
@@ -575,7 +567,7 @@ describe('RobotVisualRig parity with native render & real RMUC robot photos', ()
         expect(rubber.emissive.getHex()).toBe(0);
         expect(rubber.map).toBeNull();
       }
-      const special = ['wheel.rubber', 'launcher.rubber', 'base_link.sticker', 'base_link.armor_led',
+      const special = ['wheel.rubber', 'launcher.rubber', 'armor_body', 'armor_screen',
         'base_link.health_bar', 'base_link.aux_led'].map(get);
       const appearance = (mat: THREE.MeshStandardMaterial) => [
         ...mat.color.toArray(), ...mat.emissive.toArray(), mat.emissiveIntensity, mat.metalness,
@@ -600,7 +592,7 @@ describe('RobotVisualRig parity with native render & real RMUC robot photos', ()
     }
   });
 
-  it('calibrates robot PBR finishes, quantized carbon UV density, envMap binding, and sticker atlas slicing without leaks', async () => {
+  it('calibrates robot PBR finishes, quantized carbon UV density, envMap binding, and matrix atlas UVs', async () => {
     const quantizedFixture = await createMockRobotRig({
       profileId: 'quantized_bot',
       quantizedPlateScale: 0.25,
@@ -611,19 +603,18 @@ describe('RobotVisualRig parity with native render & real RMUC robot photos', ()
     });
 
     const envTex = new THREE.Texture();
-    const dedicatedTex3 = new THREE.Texture();
 
     try {
       quantizedFixture.rig.setEnvironment(envTex);
       quantizedFixture.rig.syncRobots(
-        [makeRobotState({ robotId: 3, profileId: 'quantized_bot', stickerNumber: 3 })],
+        [makeRobotState({ robotId: 3, profileId: 'quantized_bot', armorNumber: 3 })],
         1000,
         false,
         3,
         false,
       );
       unscaledFixture.rig.syncRobots(
-        [makeRobotState({ robotId: 3, profileId: 'unscaled_bot', stickerNumber: 3 })],
+        [makeRobotState({ robotId: 3, profileId: 'unscaled_bot', armorNumber: 3 })],
         1000,
         false,
         3,
@@ -647,11 +638,10 @@ describe('RobotVisualRig parity with native render & real RMUC robot photos', ()
       const armorBodyMat = findRobotMaterial(quantizedFixture.scene, 3, 'base_link.armor_body');
       const housingMat = findRobotMaterial(quantizedFixture.scene, 3, 'rear.cnc');
       const sensorMat = findRobotMaterial(quantizedFixture.scene, 3, 'camera.plate');
-      const stickerMat = findRobotMaterial(quantizedFixture.scene, 3, 'base_link.sticker');
-      const armorLedMat = findRobotMaterial(quantizedFixture.scene, 3, 'base_link.armor_led');
+      const screenMat = findRobotMaterial(quantizedFixture.scene, 3, 'armor_screen');
 
       const hardware = [motorMat, armorBodyMat, housingMat, sensorMat];
-      for (const m of [plateMat, cncMat, rubberMat, ...hardware, stickerMat, armorLedMat]) {
+      for (const m of [plateMat, cncMat, rubberMat, ...hardware, screenMat]) {
         expect(m.envMap).toBe(envTex);
       }
       // Deep matte-satin black carbon weave with restrained studio IBL (zero pale-grey washout!)
@@ -702,49 +692,26 @@ describe('RobotVisualRig parity with native render & real RMUC robot photos', ()
       expect(rubberMat.envMapIntensity).toBeLessThanOrEqual(0.16);
 
       // Unlit LED diffuser lens stays dark smoked acrylic (no milky grey IBL glare)
-      expect(armorLedMat.envMapIntensity).toBeLessThanOrEqual(0.28);
+      expect(screenMat.envMapIntensity).toBeLessThanOrEqual(0.28);
 
-      // Sticker sharpness, anti-z-fighting, and dedicated -> pending-number atlas fallback safety
-      expect(stickerMat.polygonOffset).toBe(true);
-      expect(stickerMat.side).toBe(THREE.FrontSide);
-      expect(stickerMat.map!.wrapS).toBe(THREE.ClampToEdgeWrapping);
-
-      // Swap to dedicated #3 texture, then switch to pending #7 -> MUST slice original 6-col atlas, NOT dedicatedTex3!
-      quantizedFixture.resolveSticker(3, dedicatedTex3);
-      await new Promise((r) => setTimeout(r, 10));
-      quantizedFixture.rig.syncRobots(
-        [makeRobotState({ robotId: 3, profileId: 'quantized_bot', stickerNumber: 3 })],
-        1100,
-        false,
-        3,
-        false,
-      );
-      expect(stickerMat.map).toBe(dedicatedTex3);
-
-      quantizedFixture.rig.syncRobots(
-        [makeRobotState({ robotId: 3, profileId: 'quantized_bot', stickerNumber: 7 })],
-        1200,
-        false,
-        3,
-        false,
-      );
-      const slice7 = stickerMat.map!;
-      expect(slice7).not.toBe(dedicatedTex3);
-      expect(slice7).not.toBe(quantizedFixture.templateAtlasTex);
-      expect(slice7.repeat.x).toBeCloseTo(0.984 / 6, 4);
-      expect(slice7.offset.x).toBeCloseTo((5 + 0.008) / 6, 4);
-
-      let slice7Disposed = false;
-      slice7.addEventListener('dispose', () => {
-        slice7Disposed = true;
-      });
-      quantizedFixture.rig.syncRobots([], 1300, false, 3, false);
-      expect(slice7Disposed).toBe(true);
+      const mesh = findRobotMesh(quantizedFixture.scene, 3, 'armor_screen');
+      const uv = mesh.geometry.getAttribute('uv');
+      const version = screenMat.version;
+      for (const [armorNumber, column, row] of [[1, 0, 0], [3, 1, 0], [4, 2, 0], [7, 0, 1]]) {
+        const state = makeRobotState({ robotId: 3, profileId: 'quantized_bot', armorNumber });
+        quantizedFixture.rig.syncRobots([state], 1200, false, 3, false);
+        expect(uv.getX(0)).toBeCloseTo(column / 3, 6);
+        expect(uv.getY(0)).toBeCloseTo((row + 1) / 2, 6);
+        expect(uv.getX(3)).toBeCloseTo((column + 1) / 3, 6);
+        expect(uv.getY(3)).toBeCloseTo(row / 2, 6);
+        expect(screenMat.version).toBe(version);
+        expect(screenMat.map).toBeNull();
+        expect(screenMat.emissiveMap).toBe(quantizedFixture.templateAtlasTex);
+      }
     } finally {
       quantizedFixture.cleanup();
       unscaledFixture.cleanup();
       envTex.dispose();
-      dedicatedTex3.dispose();
     }
   });
 });

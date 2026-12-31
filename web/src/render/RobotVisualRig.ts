@@ -1,3 +1,8 @@
+import type { RobotArmorMountJson } from '@/contracts/Armor';
+import {
+  loadArmorModule, mountRobotArmor, updateRobotArmor,
+  type ArmorModule, type RobotArmorDisplay,
+} from './ArmorDisplay';
 import { RobotProfileLoads } from './RobotProfileLoads';
 import * as THREE from 'three';
 import {
@@ -36,6 +41,7 @@ interface RobotManifestJson {
     gimbalPitch?: { link?: string; joint?: string };
   };
   mounts?: {
+    armor?: RobotArmorMountJson[];
     fpv?: { mountLink?: string };
     rearLed?: {
       mountLink?: string;
@@ -62,6 +68,7 @@ interface RobotMaterialsJson {
 export interface LoadedRobotProfile {
   profileId: string;
   manifest: RobotManifestJson;
+  armorModule?: ArmorModule;
   materialsCfg: RobotMaterialsJson;
   xmlPivotsThree: Map<string, THREE.Vector3>;
   templateRoot: THREE.Object3D;
@@ -130,19 +137,14 @@ interface RobotInstance {
   visualContainer: THREE.Group;
   isPlaceholderVisual: boolean;
   placeholderTurret: THREE.Group | null;
-  placeholderArmorMats: THREE.MeshStandardMaterial[];
   placeholderWireMat: THREE.MeshBasicMaterial | null;
   links: BoundLinkRuntime[];
   plateMats: THREE.MeshStandardMaterial[];
   cncMats: THREE.MeshStandardMaterial[];
   envBoundMats: THREE.MeshStandardMaterial[];
-  armorLedMats: THREE.MeshStandardMaterial[];
+  armor?: RobotArmorDisplay;
   healthBarMats: THREE.MeshStandardMaterial[];
   auxLedMats: THREE.MeshStandardMaterial[];
-  stickerMats: THREE.MeshStandardMaterial[];
-  stickerBaseMaps: Map<THREE.MeshStandardMaterial, THREE.Texture | null>;
-  ownedAtlasSlices: Set<THREE.Texture>;
-  appliedStickerNum: number;
   baseHeightM: number;
   bodyHeightM: number;
   roofHeightM: number;
@@ -155,7 +157,6 @@ interface RobotInstance {
   healthStrip: RobotHealthStrip | null;
 }
 
-const VALID_STICKER_NUMBERS = new Set([1, 2, 3, 4, 5, 7]);
 const CONTACT_SHADOW_BASE_OPACITY = 0.54;
 const CONTACT_SHADOW_FADE_HEIGHT_M = 0.35;
 const CONTACT_SHADOW_FLOOR_Y_M = 0.0035;
@@ -168,20 +169,16 @@ const CONTACT_SHADOW_FLOOR_Y_M = 0.0035;
  */
 export const ROBOT_LED_EMISSIVE = {
   gameplay: {
-    armor: 4.0,
     healthBar: 3.2,
     aux: 3.4,
     auxWhite: 3.1,
     healingWavePeak: 3.6,
-    placeholderArmor: 4.0,
   },
   aimbotPreview: {
-    armor: 14.0,
     healthBar: 9.0,
     aux: 9.5,
     auxWhite: 8.5,
     healingWavePeak: 10.0,
-    placeholderArmor: 14.0,
   },
 } as const;
 
@@ -811,31 +808,6 @@ function tuneRobotMaterial(
       mat.envMapIntensity = 0.08;
       break;
     }
-    case 'sticker': {
-      mat.color.setRGB(0.92, 0.92, 0.94);
-      mat.metalness = 0.0;
-      mat.roughness = 0.68;
-      mat.envMapIntensity = 0.20;
-      mat.side = THREE.FrontSide;
-      mat.polygonOffset = true;
-      mat.polygonOffsetFactor = -1;
-      mat.polygonOffsetUnits = -2;
-      break;
-    }
-    case 'armor_led': {
-      mat.color.copy(COL_DIFFUSER_UNLIT);
-      mat.metalness = 0.0;
-      mat.roughness = 0.24;
-      mat.envMapIntensity = 0.22;
-      mat.emissive.copy(COL_TEAM_RED);
-      mat.emissiveIntensity = ROBOT_LED_EMISSIVE.gameplay.armor;
-      mat.toneMapped = true;
-      mat.side = THREE.FrontSide;
-      mat.polygonOffset = true;
-      mat.polygonOffsetFactor = -1;
-      mat.polygonOffsetUnits = -2;
-      break;
-    }
     case 'health_bar': {
       mat.color.copy(COL_DIFFUSER_UNLIT);
       mat.metalness = 0.0;
@@ -927,7 +899,7 @@ function redrawOverheadBar(handle: OverheadBarHandle, robot: RenderRobotState): 
     1,
   );
   const ratioBucket = Math.round(ratio * 100);
-  const unit = robot.stickerNumber;
+  const unit = robot.armorNumber;
   const key = `${robot.team}|${unit}|${ratioBucket}|${offline ? 1 : 0}|${isRespawning ? 1 : 0}|${Math.round(robot.maxHp)}`;
   if (key === handle.lastKey) return;
   handle.lastKey = key;
@@ -1038,11 +1010,9 @@ function buildWireframePlaceholder(
 ): {
   group: THREE.Group;
   turret: THREE.Group;
-  armorMats: THREE.MeshStandardMaterial[];
   wireMat: THREE.MeshBasicMaterial;
 } {
   const group = new THREE.Group();
-  const teamCol = team === 'red' ? COL_TEAM_RED : COL_TEAM_BLUE;
 
   const wireMat = new THREE.MeshBasicMaterial({
     color: team === 'red' ? 0xff4540 : 0x3088ff,
@@ -1057,14 +1027,6 @@ function buildWireframePlaceholder(
     transparent: true,
     opacity: 0.55,
   });
-  const armorMat = new THREE.MeshStandardMaterial({
-    color: COL_DIFFUSER_UNLIT.clone(),
-    emissive: teamCol.clone(),
-    emissiveIntensity: ROBOT_LED_EMISSIVE.gameplay.placeholderArmor,
-    roughness: 0.25,
-    metalness: 0.0,
-  });
-
   const chassisH = Math.max(0.16, bodyHeightM * 0.38);
   const chassisGeo = new THREE.BoxGeometry(0.48, chassisH, 0.44);
   const chassisCore = new THREE.Mesh(chassisGeo, coreMat);
@@ -1075,20 +1037,6 @@ function buildWireframePlaceholder(
   chassisWire.position.y = chassisH * 0.5;
   group.add(chassisWire);
 
-  const armorBarGeo = new THREE.BoxGeometry(0.025, 0.075, 0.14);
-  const barOffsets: Array<[number, number, number, number]> = [
-    [0.25, chassisH * 0.5, 0, 0],
-    [-0.25, chassisH * 0.5, 0, 0],
-    [0, chassisH * 0.5, 0.23, Math.PI * 0.5],
-    [0, chassisH * 0.5, -0.23, Math.PI * 0.5],
-  ];
-  for (const [x, y, z, ry] of barOffsets) {
-    const bar = new THREE.Mesh(armorBarGeo, armorMat);
-    bar.position.set(x, y, z);
-    bar.rotation.y = ry;
-    group.add(bar);
-  }
-
   const turret = new THREE.Group();
   turret.position.y = chassisH + 0.08;
   const turretGeo = new THREE.BoxGeometry(0.24, 0.16, 0.22);
@@ -1096,25 +1044,28 @@ function buildWireframePlaceholder(
 
   const barrelGeo = new THREE.CylinderGeometry(0.016, 0.02, 0.34, 8);
   barrelGeo.rotateZ(-Math.PI * 0.5);
-  const barrel = new THREE.Mesh(barrelGeo, armorMat);
+  const barrel = new THREE.Mesh(barrelGeo, wireMat);
   barrel.position.set(0.24, 0.01, 0);
   turret.add(barrel);
 
   group.add(turret);
 
-  return { group, turret, armorMats: [armorMat], wireMat };
+  return { group, turret, wireMat };
 }
 
-function disposeObjectTree(root: THREE.Object3D): void {
-  root.traverse((obj) => {
-    if (obj instanceof THREE.Mesh) {
-      obj.geometry?.dispose();
-      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-      for (const m of mats) {
-        m?.dispose();
-      }
-    }
+/** The package loader owns template geometry. Four mounted panels share one pair of materials. */
+function disposeInstanceVisual(inst: RobotInstance): void {
+  const owned = new Set<THREE.Material | THREE.BufferGeometry>();
+  if (inst.armor) owned.add(inst.armor.geometry);
+  inst.visualContainer.traverse(obj => {
+    if (!(obj instanceof THREE.Mesh)) return;
+    if (inst.isPlaceholderVisual) owned.add(obj.geometry);
+    const materials = Array.isArray(obj.material) ? obj.material : [obj.material];
+    for (const material of materials) owned.add(material);
   });
+  for (const resource of owned) resource.dispose();
+  inst.visualContainer.clear();
+  inst.armor = undefined;
 }
 
 /**
@@ -1134,8 +1085,6 @@ export class RobotVisualRigManager {
   private readonly contactShadowTex: THREE.CanvasTexture;
 
   private readonly profiles: RobotProfileLoads;
-  private readonly stickerTextures = new Map<number, THREE.Texture>();
-  private readonly loadingStickers = new Set<number>();
   private readonly instances = new Map<number, RobotInstance>();
   private readonly seenRobotIds = new Set<number>();
 
@@ -1143,7 +1092,6 @@ export class RobotVisualRigManager {
   private plateFinish: RobotPlateFinish = 'carbon';
   private cncFinish: RobotCncFinish = 'anodized';
   private overheadBarsSuppressed = false;
-  private disposed = false;
 
   constructor(
     loader: AssetModelLoader,
@@ -1256,10 +1204,11 @@ export class RobotVisualRigManager {
       `${baseDir}/${manifest.physicsPath ?? 'physics/mujoco.xml'}`,
     );
 
-    const [materialsCfg, gltf, xmlText] = await Promise.all([
+    const [materialsCfg, gltf, xmlText, armorModule] = await Promise.all([
       loader.loadJson<RobotMaterialsJson>(materialsRel),
       loader.loadGlb(visualRel, onDecode),
       loader.loadText(physicsRel).catch(() => ''),
+      manifest.mounts?.armor?.length ? loadArmorModule(this.loader, this.maxAnisotropy) : undefined,
     ]);
     if (signal.aborted) return null;
 
@@ -1267,6 +1216,11 @@ export class RobotVisualRigManager {
       ? parseRobotXmlBodyPivots(xmlText)
       : new Map<string, THREE.Vector3>();
     const templateRoot = gltf.scene;
+    for (const mount of manifest.mounts?.armor ?? []) {
+      if (!templateRoot.getObjectByName(mount.parentLink)) {
+        throw new Error('Missing armor parent link: ' + mount.parentLink);
+      }
+    }
     templateRoot.updateMatrixWorld(true);
     const matMap = materialsCfg.materials ?? {};
     const ownedGeometries: THREE.BufferGeometry[] = [];
@@ -1313,6 +1267,7 @@ export class RobotVisualRigManager {
     const loaded: LoadedRobotProfile = {
       profileId,
       manifest,
+      armorModule,
       materialsCfg,
       xmlPivotsThree,
       templateRoot,
@@ -1331,41 +1286,11 @@ export class RobotVisualRigManager {
     return loaded;
   }
 
-  private ensureStickerTexture(stickerNum: number): THREE.Texture | null {
-    const normalized = VALID_STICKER_NUMBERS.has(stickerNum) ? stickerNum : 3;
-    const cached = this.stickerTextures.get(normalized);
-    if (cached) return cached;
-    if (!this.loadingStickers.has(normalized)) {
-      this.loadingStickers.add(normalized);
-      this.loader
-        .loadTexture(`images/stickers/${normalized}.png`, {
-          srgb: true,
-          flipY: false,
-          anisotropy: this.maxAnisotropy,
-        })
-        .then((tex) => {
-          if (!this.disposed) {
-            tex.wrapS = THREE.ClampToEdgeWrapping;
-            tex.wrapT = THREE.ClampToEdgeWrapping;
-            tex.anisotropy = this.maxAnisotropy;
-            this.stickerTextures.set(normalized, tex);
-          }
-        })
-        .catch(() => {
-          // Keep embedded atlas slice fallback cleanly
-        })
-        .finally(() => {
-          this.loadingStickers.delete(normalized);
-        });
-    }
-    return null;
-  }
-
   /**
    * Synchronize all active robots in the current frame:
    *  - Spawn/despawn instances by `robotId`
    *  - Seamless wireframe placeholder -> decoded GLB hot-swap
-   *  - Update world pose, articulated links, 2027 LI01 10-state LEDs, stickers, and overhead HP bars
+   *  - Update world pose, articulated links, 2027 LI01 10-state LEDs, dot matrix armor, and overhead HP bars
    */
   syncRobots(
     robots: readonly RenderRobotState[],
@@ -1410,18 +1335,8 @@ export class RobotVisualRigManager {
         if (inst.placeholderTurret) {
           mujocoGimbalToThreeQuat(r.gimbalYawRad, r.gimbalPitchRad, inst.placeholderTurret.quaternion);
         }
-        const teamCol = r.team === 'red' ? COL_TEAM_RED : COL_TEAM_BLUE;
         if (inst.placeholderWireMat) {
           inst.placeholderWireMat.color.set(r.team === 'red' ? 0xff4540 : 0x3088ff);
-        }
-        for (const mat of inst.placeholderArmorMats) {
-          mat.emissive.copy(r.ledState === RobotLedState.Off ? COL_OFF : teamCol);
-          mat.emissiveIntensity =
-            r.ledState === RobotLedState.Off
-              ? 0
-              : previewAimbotCamera
-                ? ROBOT_LED_EMISSIVE.aimbotPreview.placeholderArmor
-                : ROBOT_LED_EMISSIVE.gameplay.placeholderArmor;
         }
       } else if (profile) {
         for (const link of inst.links) {
@@ -1447,7 +1362,6 @@ export class RobotVisualRigManager {
           }
         }
 
-        this.applyStickerNumber(inst, r.stickerNumber);
         this.updateRobotLeds(inst, r, timeSec, previewAimbotCamera);
       }
 
@@ -1542,19 +1456,13 @@ export class RobotVisualRigManager {
       visualContainer,
       isPlaceholderVisual: !profile,
       placeholderTurret: null,
-      placeholderArmorMats: [],
       placeholderWireMat: null,
       links: [],
       plateMats: [],
       cncMats: [],
       envBoundMats: [],
-      armorLedMats: [],
       healthBarMats: [],
       auxLedMats: [],
-      stickerMats: [],
-      stickerBaseMaps: new Map<THREE.MeshStandardMaterial, THREE.Texture | null>(),
-      ownedAtlasSlices: new Set<THREE.Texture>(),
-      appliedStickerNum: -1,
       baseHeightM: profile?.baseHeightM ?? 0,
       bodyHeightM: profile?.bodyHeightM ?? 0.56,
       roofHeightM: profile?.roofHeightM ?? 0.36,
@@ -1576,37 +1484,18 @@ export class RobotVisualRigManager {
     robot: RenderRobotState,
     profile: LoadedRobotProfile | null,
   ): void {
-    this.disposeOwnedAtlasSlices(inst);
-    while (inst.visualContainer.children.length > 0) {
-      const child = inst.visualContainer.children[0];
-      inst.visualContainer.remove(child);
-      if (inst.isPlaceholderVisual) {
-        disposeObjectTree(child);
-      } else {
-        child.traverse((obj) => {
-          if (obj instanceof THREE.Mesh) {
-            const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-            for (const m of mats) m?.dispose();
-          }
-        });
-      }
-    }
+    disposeInstanceVisual(inst);
 
     inst.profileId = robot.profileId;
     inst.isPlaceholderVisual = !profile;
     inst.placeholderTurret = null;
-    inst.placeholderArmorMats = [];
     inst.placeholderWireMat = null;
     inst.links = [];
     inst.plateMats = [];
     inst.cncMats = [];
     inst.envBoundMats = [];
-    inst.armorLedMats = [];
     inst.healthBarMats = [];
     inst.auxLedMats = [];
-    inst.stickerMats = [];
-    inst.stickerBaseMaps.clear();
-    inst.appliedStickerNum = -1;
     inst.baseHeightM = profile?.baseHeightM ?? 0;
     inst.bodyHeightM = profile?.bodyHeightM ?? 0.56;
     inst.roofHeightM = profile?.roofHeightM ?? 0.36;
@@ -1629,7 +1518,6 @@ export class RobotVisualRigManager {
       const ph = buildWireframePlaceholder(robot.team, inst.bodyHeightM);
       inst.visualContainer.add(ph.group);
       inst.placeholderTurret = ph.turret;
-      inst.placeholderArmorMats = ph.armorMats;
       inst.placeholderWireMat = ph.wireMat;
       return;
     }
@@ -1672,15 +1560,10 @@ export class RobotVisualRigManager {
             inst.plateMats.push(copy);
           } else if (group === 'cnc') {
             inst.cncMats.push(copy);
-          } else if (group === 'armor_led') {
-            inst.armorLedMats.push(copy);
           } else if (group === 'health_bar') {
             inst.healthBarMats.push(copy);
           } else if (group === 'aux_led') {
             inst.auxLedMats.push(copy);
-          } else if (group === 'sticker') {
-            inst.stickerMats.push(copy);
-            inst.stickerBaseMaps.set(copy, copy.map ?? null);
           }
         }
         return copy;
@@ -1753,62 +1636,16 @@ export class RobotVisualRigManager {
       });
     }
 
+    const mounts = profile.manifest.mounts?.armor;
+    if (profile.armorModule && mounts?.length) {
+      const armor = mountRobotArmor(profile.armorModule, mounts, namedNodes);
+      tagRobotDynamicCacheKey(armor.screen, 'armor-screen:' + inst.robotId);
+      bindMaterialEnvMap(armor.screen, this.envMap, this.isWebGpu);
+      bindMaterialEnvMap(armor.body, this.envMap, this.isWebGpu);
+      inst.envBoundMats.push(armor.screen, armor.body);
+      inst.armor = armor;
+    }
     inst.visualContainer.add(cloned);
-  }
-
-  private disposeOwnedAtlasSlices(inst: RobotInstance): void {
-    for (const tex of inst.ownedAtlasSlices) {
-      tex.dispose();
-    }
-    inst.ownedAtlasSlices.clear();
-  }
-
-  private applyStickerNumber(inst: RobotInstance, stickerNumber: number): void {
-    if (inst.stickerMats.length === 0) return;
-    const normalized = VALID_STICKER_NUMBERS.has(stickerNumber) ? stickerNumber : 3;
-    const dedicatedTex = this.ensureStickerTexture(normalized);
-
-    if (dedicatedTex && inst.appliedStickerNum !== normalized) {
-      for (const mat of inst.stickerMats) {
-        const prevMap = mat.map;
-        mat.map = dedicatedTex;
-        mat.needsUpdate = true;
-        if (prevMap && inst.ownedAtlasSlices.has(prevMap)) {
-          prevMap.dispose();
-          inst.ownedAtlasSlices.delete(prevMap);
-        }
-      }
-      this.disposeOwnedAtlasSlices(inst);
-      inst.appliedStickerNum = normalized;
-      return;
-    }
-
-    if (inst.appliedStickerNum !== -normalized && !dedicatedTex) {
-      const col = normalized === 7 ? 5 : normalized - 1;
-      const prevSlices = Array.from(inst.ownedAtlasSlices);
-      inst.ownedAtlasSlices.clear();
-      for (const mat of inst.stickerMats) {
-        const sourceAtlas = inst.stickerBaseMaps.get(mat) ?? mat.map;
-        if (sourceAtlas) {
-          const atlasSlice = sourceAtlas.clone();
-          atlasSlice.anisotropy = this.maxAnisotropy;
-          atlasSlice.wrapS = THREE.ClampToEdgeWrapping;
-          atlasSlice.wrapT = THREE.ClampToEdgeWrapping;
-          atlasSlice.minFilter = THREE.LinearMipmapLinearFilter;
-          atlasSlice.magFilter = THREE.LinearFilter;
-          atlasSlice.needsUpdate = true;
-          atlasSlice.repeat.set(0.984 / 6, 1);
-          atlasSlice.offset.set((col + 0.008) / 6, 0);
-          mat.map = atlasSlice;
-          mat.needsUpdate = true;
-          inst.ownedAtlasSlices.add(atlasSlice);
-        }
-      }
-      for (const oldSlice of prevSlices) {
-        oldSlice.dispose();
-      }
-      inst.appliedStickerNum = -normalized;
-    }
   }
 
   /**
@@ -1827,28 +1664,17 @@ export class RobotVisualRigManager {
     const palette = previewAimbotCamera
       ? ROBOT_LED_EMISSIVE.aimbotPreview
       : ROBOT_LED_EMISSIVE.gameplay;
-    const baseArmor = palette.armor;
     const baseBar = palette.healthBar;
     const baseAux = palette.aux;
 
     // 1. Armor plate LEDs (`lightsOn` rail: off when dead, Off, CriticalOffline, or Respawning)
     const armorOn =
-      robot.isAlive &&
+      robot.isAlive && robot.hp > 0 &&
       state !== RobotLedState.Off &&
       state !== RobotLedState.CriticalOffline &&
       state !== RobotLedState.Respawning;
 
-    for (const mat of inst.armorLedMats) {
-      if (armorOn) {
-        mat.emissive.copy(teamCol);
-        mat.emissiveIntensity = baseArmor;
-        mat.color.copy(teamCol).multiplyScalar(0.16);
-      } else {
-        mat.emissive.copy(COL_OFF);
-        mat.emissiveIntensity = 0;
-        mat.color.copy(COL_DIFFUSER_UNLIT);
-      }
-    }
+    if (inst.armor) updateRobotArmor(inst.armor, robot.armorNumber, robot.team, armorOn);
 
     // 2. LI01 rear continuous main HP strip & outer-ledge dual aux strips (exact 10 states, ZERO yellow blink)
     const teamRailOn = robot.isAlive && state !== RobotLedState.Off;
@@ -2028,18 +1854,7 @@ export class RobotVisualRigManager {
 
   private disposeInstance(inst: RobotInstance): void {
     this.container.remove(inst.root);
-    this.disposeOwnedAtlasSlices(inst);
-    inst.stickerBaseMaps.clear();
-    if (inst.isPlaceholderVisual) {
-      disposeObjectTree(inst.visualContainer);
-    } else {
-      inst.visualContainer.traverse((obj) => {
-        if (obj instanceof THREE.Mesh) {
-          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-          for (const m of mats) m?.dispose();
-        }
-      });
-    }
+    disposeInstanceVisual(inst);
     inst.overheadBar.textures[0].dispose();
     inst.overheadBar.textures[1].dispose();
     (inst.overheadBar.sprite.material as THREE.SpriteMaterial).dispose();
@@ -2052,15 +1867,12 @@ export class RobotVisualRigManager {
   }
 
   dispose(): void {
-    this.disposed = true;
     for (const inst of this.instances.values()) {
       this.disposeInstance(inst);
     }
     this.instances.clear();
     this.seenRobotIds.clear();
     this.profiles.dispose();
-    this.stickerTextures.clear();
-    this.loadingStickers.clear();
 
     this.contactShadowGeo.dispose();
     this.contactShadowTex.dispose();

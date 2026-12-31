@@ -434,13 +434,13 @@ describe('MCU VT13 Mouse-Y, Referee Parity, Heat/Energy & 0x0301 Custom UI', () 
       impactNormalSpeedMps: 24.5,
       flightTimeSeconds: 0.08,
       ammoType: '17mm',
-      hitPosXMm: 18.4,
-      hitPosYMm: -6.2,
+      hitPosXMm: 110.8,
+      hitPosYMm: 91,
     });
 
     const hitEnvs = fake.sentEnvelopes.filter((e) => e.type === 'mcu.triggerHit');
     expect(hitEnvs.length).toBe(1);
-    expect(hitEnvs[0].payload).toEqual({ armorId: 2, hitPosXMm: 18, hitPosYMm: -6, reason: 0 });
+    expect(hitEnvs[0].payload).toEqual({ armorId: 2, hitPosXMm: 111, hitPosYMm: 91, reason: 0 });
 
     // Deliver all 8 official 0x0301 graphic primitives (deliberately unsorted layers: 9, 0, 5, 2, 1, 8, 7, 4)
     const graphics: SightGraphicPrimitive[] = [

@@ -1,3 +1,4 @@
+import { ARMOR_HIT_AREA } from '@/contracts/Armor';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -484,8 +485,7 @@ describe('Ballistics Wall Collision — 1:1 Native MuJoCo Parity & Zero Penetrat
           armorId: 0,
           localCenterM: vec3(0.25, 0, 0),
           localNormal: vec3(1, 0, 0),
-          widthM: 0.14,
-          heightM: 0.125,
+          ...ARMOR_HIT_AREA,
         },
       ],
     };

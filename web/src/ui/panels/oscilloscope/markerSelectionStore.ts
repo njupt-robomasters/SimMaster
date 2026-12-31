@@ -1,5 +1,8 @@
-import { useSyncExternalStore } from 'react';
-import { RobotManifestRegistry } from '@/sim/RobotManifestRegistry';
+import { ARMOR_HIT_AREA } from '@/contracts/Armor';
+import { useMemo, useSyncExternalStore } from 'react';
+import { simMasterRuntime } from '@/app/SimMasterRuntime';
+import { useAppStore } from '@/store';
+import type { RobotManifestRegistry } from '@/sim/RobotManifestRegistry';
 import type { RobotManifest } from '@/sim/types';
 import type {
   QuatLike,
@@ -19,8 +22,6 @@ export const ROBOT_ORIGIN_MARKER_ID = '__robot_origin__';
 const STORAGE_KEY = 'simmaster.oscilloscope.3dMarkers.v1';
 const DEG_TO_RAD = Math.PI / 180;
 const RAD_TO_DEG = 180 / Math.PI;
-
-const defaultRegistry = new RobotManifestRegistry();
 
 function readPersistedSelection(): ReadonlySet<string> {
   try {
@@ -423,6 +424,7 @@ export function createRobotOriginMarker(): RobotMarkerItem {
   };
 }
 
+const ARMOR_SIDES = ['front', 'left', 'back', 'right'];
 const ARMOR_SIDE_LABELS: Readonly<Record<string, string>> = {
   front: '前装甲板',
   left: '左装甲板',
@@ -472,9 +474,9 @@ function resolveMountFrameForLink(
  */
 export function resolveManifestMarkers(
   profileId: string,
-  registry: RobotManifestRegistry = defaultRegistry,
+  registry?: RobotManifestRegistry,
 ): RobotMarkerItem[] {
-  const manifest = registry.getSync(profileId);
+  const manifest = getManifestSync(profileId, registry);
   const linkOffsets = buildLinkOffsets(manifest);
   const resolveLink = (link: string): [number, number, number] =>
     linkOffsets.get(link) ?? [0, 0, 0];
@@ -493,14 +495,16 @@ export function resolveManifestMarkers(
   // =========================================================================
   // 1. 裁判系统 (`referee`): Armor Plates, RFID, UWB, Muzzle Velocity/Heat Detector
   // =========================================================================
+  const sideOf = (mount: RobotManifest['mounts']['armor'][number]) =>
+    mount.side?.toLowerCase() || ARMOR_SIDES[mount.id] || String(mount.id);
   const sideCounts = new Map<string, number>();
   for (const armor of manifest.mounts.armor) {
-    const key = armor.side.toLowerCase();
+    const key = sideOf(armor);
     sideCounts.set(key, (sideCounts.get(key) ?? 0) + 1);
   }
   for (const armor of manifest.mounts.armor) {
-    const sideKey = armor.side.toLowerCase();
-    const baseLabel = ARMOR_SIDE_LABELS[sideKey] ?? `${armor.side}装甲板`;
+    const sideKey = sideOf(armor);
+    const baseLabel = ARMOR_SIDE_LABELS[sideKey] ?? `${armor.side || sideKey}装甲板`;
     const dup = (sideCounts.get(sideKey) ?? 0) > 1;
     const normal = normalize3(armor.outwardNormalMj);
     items.push({
@@ -514,7 +518,7 @@ export function resolveManifestMarkers(
       localXyz: add3(resolveLink(armor.parentLink), armor.localPosMj),
       localRpyDeg: rpyDegFromOutwardNormal(normal),
       normalLocal: normal,
-      plateSizeM: [armor.widthM ?? 0.135, armor.heightM ?? 0.125],
+      plateSizeM: [ARMOR_HIT_AREA.widthM, ARMOR_HIT_AREA.heightM],
       color: '#FB7185',
     });
   }
@@ -891,7 +895,13 @@ export function resolveManifestMarkers(
 
 export function getManifestSync(
   profileId: string,
-  registry: RobotManifestRegistry = defaultRegistry,
+  registry?: RobotManifestRegistry,
 ): RobotManifest {
-  return registry.getSync(profileId);
+  return registry ? registry.getSync(profileId) : simMasterRuntime.session.getRobotManifest(profileId);
+}
+
+/** A same-ID ZIP replacement publishes a new catalog entry after installing the new manifest. */
+export function useManifestMarkers(profileId: string) {
+  const revision = useAppStore(state => state.robotCatalog.find(entry => entry.profileId === profileId));
+  return useMemo(() => resolveManifestMarkers(profileId), [profileId, revision]);
 }

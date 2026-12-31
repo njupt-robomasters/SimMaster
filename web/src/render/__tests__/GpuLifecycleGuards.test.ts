@@ -576,49 +576,45 @@ describe('GPU Lifecycle Guards, Leak Fixes & Video Orientation', () => {
     lateHdr.dispose();
   });
 
-  it('GPU-4: RobotVisualRigManager disposes cloned sticker atlasSlice textures on dedicated swap, re-slice, and despawn', async () => {
-    const templateAtlasTex = new THREE.Texture();
-    const stickerMat = new THREE.MeshStandardMaterial({
-      name: 'robot.sticker',
-      map: templateAtlasTex,
-    });
-    const stickerMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.1, 0.1), stickerMat);
-    const gltfScene = new THREE.Group();
-    gltfScene.add(stickerMesh);
-
-    let resolveSticker4!: (tex: THREE.Texture) => void;
-    const mockLoader = {
-      loadJson: vi.fn(async (rel: string) => {
-        if (rel.endsWith('robot.json')) {
-          return { profileId: 'test_bot', standingPose: { bodyHeightM: 0.5 } };
-        }
-        return {
-          materials: { 'robot.sticker': { partId: 'sticker', materialGroup: 'sticker' } },
-          links: {},
-        };
-      }),
-      loadGlb: vi.fn(async () => ({ scene: gltfScene }) as unknown as GLTF),
-      loadText: vi.fn(async () => ''),
-      loadTexture: vi.fn(
-        (rel: string) =>
-          new Promise<THREE.Texture>((resolve) => {
-            if (rel.endsWith('/4.png')) {
-              resolveSticker4 = resolve;
-            }
-            // Leave /3.png pending forever so initial spawn uses atlasSlice fallback
-          }),
-      ),
+  it('GPU-4: a robot owns screen UVs but the shared loader owns the atlas and module', async () => {
+    const atlas = new THREE.Texture();
+    const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.115, 0.100),
+      new THREE.MeshStandardMaterial({ name: 'armor_screen' }));
+    screen.name = 'Screen';
+    const body = new THREE.Group();
+    body.name = 'base_link';
+    body.scale.setScalar(0.25);
+    body.position.set(0.025, 0.010, -0.1);
+    const sharedLoader = {
+      loadGlb: vi.fn(async () => ({ scene: new THREE.Group().add(screen) })),
+      loadTexture: vi.fn(async () => atlas),
     } as unknown as AssetModelLoader;
-
+    const mockLoader = {
+      loadJson: vi.fn(async (rel: string) => rel.endsWith('robot.json') ? {
+        profileId: 'test_bot', mounts: { armor: [
+          { id: 0, parentLink: 'base_link', localPosMj: [0.3, 0.01, 0.1], outwardNormalMj: [1, 0, 0.2] },
+          { id: 1, parentLink: 'base_link', localPosMj: [0.02, -0.3, 0.1], outwardNormalMj: [0, -1, 0.2] },
+        ] },
+      } : { materials: {}, links: {} }),
+      loadGlb: vi.fn(async () => ({ scene: body })),
+      loadText: vi.fn(async () => ''), dispose: vi.fn(),
+    } as unknown as AssetModelLoader;
     const scene = new THREE.Scene();
-    const rig = new RobotVisualRigManager(mockLoader, scene, false, 4);
+    const rig = new RobotVisualRigManager(sharedLoader, scene, true, 4, () => mockLoader);
     await rig.ensureRobotModel('test_bot');
+    expect(sharedLoader.loadGlb).toHaveBeenCalledWith('textures/armor-module.glb');
+    expect(sharedLoader.loadTexture).toHaveBeenCalledWith('textures/armor-matrix.png', expect.objectContaining({
+      srgb: false, flipY: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter,
+    }));
+    const sharedDisposed = vi.fn();
+    atlas.addEventListener('dispose', sharedDisposed);
+    screen.geometry.addEventListener('dispose', sharedDisposed);
 
     const baseRobot = {
       robotId: 3,
       team: 'red' as const,
       profileId: 'test_bot',
-      stickerNumber: 3,
+      armorNumber: 3,
       position: { x: 0, y: 0, z: 0 },
       orientation: { x: 0, y: 0, z: 0, w: 1 },
       joints: {},
@@ -633,52 +629,36 @@ describe('GPU Lifecycle Guards, Leak Fixes & Video Orientation', () => {
       isAlive: true,
     };
 
-    // Frame 1: dedicated texture #3 not loaded yet -> creates cloned atlasSlice #1
-    rig.syncRobots([baseRobot], 100, false, 3, false);
-    const spawnedMat = (scene.getObjectByName('Robot_3')?.children[0].children[0].children[0] as THREE.Mesh)
-      .material as THREE.MeshStandardMaterial;
-    const slice1 = spawnedMat.map!;
-    expect(slice1).not.toBe(templateAtlasTex);
-    let slice1Disposed = false;
-    slice1.addEventListener('dispose', () => {
-      slice1Disposed = true;
-    });
-
-    // Frame 2: change stickerNumber to 4 while #4 still pending -> re-slices & disposes slice1
-    rig.syncRobots([{ ...baseRobot, stickerNumber: 4 }], 200, false, 3, false);
-    expect(slice1Disposed).toBe(true);
-    const slice2 = spawnedMat.map!;
-    expect(slice2).not.toBe(slice1);
-    let slice2Disposed = false;
-    slice2.addEventListener('dispose', () => {
-      slice2Disposed = true;
-    });
-
-    // Dedicated texture #4 resolves -> Frame 3 swaps to dedicatedTex4 & disposes slice2
-    const dedicatedTex4 = new THREE.Texture();
-    resolveSticker4(dedicatedTex4);
-    await new Promise((r) => setTimeout(r, 10));
-    rig.syncRobots([{ ...baseRobot, stickerNumber: 4 }], 300, false, 3, false);
-    expect(spawnedMat.map).toBe(dedicatedTex4);
-    expect(slice2Disposed).toBe(true);
-
-    // Spawn a second robot (#5, pending forever) and despawn it -> slice MUST be disposed on despawn
-    rig.syncRobots([{ ...baseRobot, robotId: 5, stickerNumber: 5 }], 400, false, 3, false);
-    const bot5Mat = (scene.getObjectByName('Robot_5')?.children[0].children[0].children[0] as THREE.Mesh)
-      .material as THREE.MeshStandardMaterial;
-    const slice5 = bot5Mat.map!;
-    let slice5Disposed = false;
-    slice5.addEventListener('dispose', () => {
-      slice5Disposed = true;
-    });
-    rig.syncRobots([], 500, false, 3, false);
-    expect(slice5Disposed).toBe(true);
-
+    const blue = { ...baseRobot, team: 'blue' as const, robotId: 107, armorNumber: 7 };
+    rig.syncRobots([baseRobot, blue], 100, false, 3, false);
+    scene.updateMatrixWorld(true);
+    const mounted = (id: number, mount: number) => scene.getObjectByName('Robot_' + id)!
+      .getObjectByName('Armor_' + mount)!.getObjectByName('Screen') as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+    const front = mounted(3, 0), right = mounted(3, 1), other = mounted(107, 0);
+    expect(front.getWorldPosition(new THREE.Vector3()).distanceTo(new THREE.Vector3(0.3, 0.1, -0.01))).toBeLessThan(1e-8);
+    expect(right.getWorldPosition(new THREE.Vector3()).distanceTo(new THREE.Vector3(0.02, 0.1, 0.3))).toBeLessThan(1e-8);
+    expect(front.getWorldDirection(new THREE.Vector3()).distanceTo(new THREE.Vector3(1, 0.2, 0).normalize())).toBeLessThan(1e-8);
+    expect(front.geometry).toBe(right.geometry);
+    expect(front.geometry).not.toBe(other.geometry);
+    expect(front.material).toBe(right.material);
+    expect(front.material.emissiveMap).toBe(atlas);
+    expect(other.material.emissiveMap).toBe(atlas);
+    expect(front.material.customProgramCacheKey()).not.toEqual(other.material.customProgramCacheKey());
+    const disposed = vi.fn();
+    front.geometry.addEventListener('dispose', disposed);
+    const retired = vi.fn();
+    front.material.addEventListener('dispose', retired);
+    rig.syncRobots([blue], 200, false, 3, false);
+    expect(disposed).toHaveBeenCalledOnce();
+    expect(retired).toHaveBeenCalledOnce();
+    expect(other.material.emissive.b).toBe(1);
+    rig.invalidateRobotModel('test_bot');
+    expect(mockLoader.dispose).toHaveBeenCalledOnce();
+    expect(sharedDisposed).not.toHaveBeenCalled();
     rig.dispose();
-    dedicatedTex4.dispose();
-    templateAtlasTex.dispose();
-    stickerMesh.geometry.dispose();
-    stickerMat.dispose();
+    atlas.dispose();
+    screen.geometry.dispose();
+    screen.material.dispose();
   });
 
   it('GPU-5b: AssetModelLoader.dispose() disposes cached GLB geometries/materials/textures AND post-dispose in-flight textures/HDR/GLBs', async () => {

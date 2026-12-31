@@ -24,7 +24,7 @@ import {
   type CombatTarget,
   type ProjectileAmmoType,
 } from './ballisticKinematics';
-import { predictArmorPlateFrame, RUNE_AXIS, type PlateWorldFrame } from './combatTargetBuilders';
+import { predictAimFrame, RUNE_AXIS, type PlateWorldFrame } from './combatTargetBuilders';
 import { trySolveBallisticPitch } from './AutoAimPitch';
 
 /** Official 4:3 Auto-Aim horizontal FOV default (45°, Hikrobot MV-CS016-10UC + 6 mm lens). */
@@ -209,7 +209,7 @@ export function computeAutoAimCandidates(request: AutoAimRequest): AutoAimSoluti
         continue;
       }
 
-      const frameNow = predictArmorPlateFrame(target, plate, 0);
+      const frameNow = predictAimFrame(target, plate, 0);
       const sightLine = subVec3(frameNow.center, fovOrigin);
       const depth = dotVec3(camFwd, sightLine);
       if (
@@ -298,7 +298,7 @@ function solvePlateIntercept(
   // Do not let a seed skip the original approaching/leaving plate test on spinning targets.
   const previous = hint === 'estimate' ? undefined : hint;
   if (previous && !stationary) {
-    const initial = predictArmorPlateFrame(target, plate, nominalTime);
+    const initial = predictAimFrame(target, plate, nominalTime);
     if (dotVec3(initial.normal, normalizeVec3(subVec3(muzzle, initial.center))) < minFacing) return null;
   }
   let flightTime = previous?.flightTimeSeconds ?? nominalTime;
@@ -306,7 +306,7 @@ function solvePlateIntercept(
   let pitch = previous?.pitchRad ?? 0;
   let missDistanceM = Number.POSITIVE_INFINITY;
   let impactVel = vec3(0, 0, 0);
-  let frame = stationary ? initialFrame : predictArmorPlateFrame(target, plate, flightTime);
+  let frame = stationary ? initialFrame : predictAimFrame(target, plate, flightTime);
   let converged = false;
 
   for (let iter = 0; iter < AUTO_AIM_INTERCEPT_ITERS; iter++) {
@@ -351,7 +351,7 @@ function solvePlateIntercept(
           )
         : request.muzzlePosition;
     const muzzleShift = distanceVec3(nextMuzzle, muzzle);
-    if (!stationary) frame = predictArmorPlateFrame(target, plate, pitchSolved.flightTimeSec);
+    if (!stationary) frame = predictAimFrame(target, plate, pitchSolved.flightTimeSec);
 
     yaw = nextYaw;
     pitch = pitchSolved.pitchRad;

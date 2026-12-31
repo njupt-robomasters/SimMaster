@@ -444,7 +444,7 @@ export class AssetManager {
     return resolveDependencies(this.manifest, bundleIds);
   }
 
-  /** Stage 0: Blocking launch core assets (`i18n`, icons, brand, stickers). */
+  /** Stage 0: Blocking launch core assets (`i18n`, icons, brand). */
   async loadStage0Core(options: LoadBundleOptions = {}): Promise<BundleLoadResult> {
     const lifetime = this.cacheLifetime.signal;
     const forceManifestRefresh = options.forceManifestRefresh ?? true;

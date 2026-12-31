@@ -4,7 +4,7 @@ import { MinimapVisibilityMode, type ArenaId, type MatchSnapshot, type TeamSide 
 import { useI18n } from '@/i18n';
 import type { ControlZoneDisplayItem, MinimapPing, MinimapRobotPose } from '../hudTypes';
 import {
-  computeMinimapFieldRect, filterVisibleRobotsForMinimap,
+  baseZonePixels, computeMinimapFieldRect, filterVisibleRobotsForMinimap,
   getMinimapImageUrl, getRobotNumber, hasOfficial7v7Props,
   minimapPixelToWorld, MINIMAP_LABELS, RMUC_7V7_STRUCTURES, TACTICAL_COLORS,
   worldToMinimapPixel, worldYawToMinimapAngleRad, resolveMapVisibility,
@@ -244,13 +244,14 @@ function InteractiveBigMap({
                 {show7v7 && (
                   <g>
                     {[
-                      { id: 'red-base', pt: p(RMUC_7V7_STRUCTURES.redBase), hp: snapshot.redBaseHp, col: OFFICIAL_RED },
-                      { id: 'blue-base', pt: p(RMUC_7V7_STRUCTURES.blueBase), hp: snapshot.blueBaseHp, col: OFFICIAL_BLUE },
-                    ].map(({ id, pt, hp, col }) => {
+                      { id: 'red-base', team: 'red' as const, pt: p(RMUC_7V7_STRUCTURES.redBase), hp: snapshot.redBaseHp, col: OFFICIAL_RED },
+                      { id: 'blue-base', team: 'blue' as const, pt: p(RMUC_7V7_STRUCTURES.blueBase), hp: snapshot.blueBaseHp, col: OFFICIAL_BLUE },
+                    ].map(({ id, team, pt, hp, col }) => {
                       const r = Math.max(14, 1.55 * rect.scale);
+                      const outline = baseZonePixels(team, rect).map(({ x, y }) => [x, y].join(',')).join(' ');
                       return (
                         <g key={id} data-bigmap-structure={id}>
-                          <polygon points={polyPts(pt.x, pt.y, r, 6)} fill={`${col}28`} stroke={col} strokeWidth={1.6} />
+                          <polygon points={outline} fill={`${col}28`} stroke={col} strokeWidth={1.6} />
                           {progressArc(pt.x, pt.y, r * 0.58, hp / 10000, col, 2.4)}
                         </g>
                       );

@@ -1,3 +1,4 @@
+import { loadArmorAtlas } from './ArmorDisplay';
 import * as THREE from 'three';
 import { bakeLocalMatrices, setJointMatrix } from './RigidTransforms';
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
@@ -34,7 +35,6 @@ import {
   createEnergyRunePatterns,
   createOpticalCrystalSleeveMaterial,
   prepareInteractivePropLightTarget,
-  resolveEffectivePropLightRole,
   updateArenaPropEmissiveMaterials,
   type ArenaPropHpTracker,
   type ArenaPropLightTarget,
@@ -59,17 +59,9 @@ const PROP_GLB_NAMES = ['base', 'station', 'energy', 'core', 'outpost'] as const
 type PropGlbName = (typeof PROP_GLB_NAMES)[number];
 type LoadedPropGlbs = Record<PropGlbName, GLTF | null>;
 
-const STICKER_FILENAMES = [
-  'base_armor_sticker.png',
-  'base_dart_sticker.png',
-  'outpost_armor_sticker.png',
-  'outpost_dart_sticker.png',
-] as const;
-
-interface LoadedArenaStickers {
-  baseArmor: THREE.Texture | null;
+interface PropTextures {
+  armorAtlas: THREE.Texture;
   baseDart: THREE.Texture | null;
-  outpostArmor: THREE.Texture | null;
   outpostDart: THREE.Texture | null;
 }
 
@@ -260,27 +252,6 @@ interface StickerPlacement {
   ny: number;
   nz: number;
 }
-
-const BASE_ARMOR_STICKERS: StickerPlacement[] = [
-  { cx: 11.45524, cy: 1.07729, cz: 0.0002, nx: -0.46175, ny: 0.88701, nz: 0.0 },
-  { cx: 11.65067, cy: 1.07729, cz: -0.11271, nx: 0.23087, ny: 0.88701, nz: -0.39989 },
-  { cx: 11.65074, cy: 1.07729, cz: 0.11299, nx: 0.23087, ny: 0.88701, nz: 0.39989 },
-  { cx: 11.45372, cy: 0.68251, cz: 0.0002, nx: -0.46175, ny: 0.88701, nz: 0.0 },
-  { cx: 11.68947, cy: 0.68251, cz: -0.13631, nx: 0.23087, ny: 0.88701, nz: -0.39989 },
-  { cx: 11.68981, cy: 0.68251, cz: 0.13611, nx: 0.23087, ny: 0.88701, nz: 0.39989 },
-  { cx: -11.45683, cy: 1.07729, cz: 0.00012, nx: 0.46175, ny: 0.88701, nz: 0.0 },
-  { cx: -11.65233, cy: 1.07729, cz: -0.11267, nx: -0.23087, ny: 0.88701, nz: -0.39989 },
-  { cx: -11.65226, cy: 1.07729, cz: 0.11303, nx: -0.23087, ny: 0.88701, nz: 0.39989 },
-  { cx: -11.45372, cy: 0.68251, cz: -0.0002, nx: 0.46175, ny: 0.88701, nz: 0.0 },
-  { cx: -11.68981, cy: 0.68251, cz: -0.13611, nx: -0.23087, ny: 0.88701, nz: -0.39989 },
-  { cx: -11.68947, cy: 0.68251, cz: 0.13631, nx: -0.23087, ny: 0.88701, nz: 0.39989 },
-];
-
-const OUTPOST_ARMOR_STICKERS: StickerPlacement[] = [
-  { cx: -0.27431, cy: 1.00557, cz: 0.0, nx: -0.96593, ny: -0.25882, nz: 0.0 },
-  { cx: 0.13778, cy: 1.10725, cz: -0.23719, nx: 0.48296, ny: -0.25882, nz: -0.83652 },
-  { cx: 0.13781, cy: 1.2097, cz: 0.23724, nx: 0.48296, ny: -0.25882, nz: 0.83652 },
-];
 
 const HIDDEN_VENUE_MATERIALS = new Set(['Venue lamp housings', 'Broadcast ceiling panels']);
 const DEVICE_PROP_JOINT_RE = /^joint_(\d+)$/;
@@ -1259,7 +1230,7 @@ export class ArenaSceneManager {
     };
 
     // Load field, perimeter, venue, props.xml, floor-print.json, off-thread floor-print.png
-    // ImageBitmap, all present prop GLBs, and all present sticker PNGs in ONE parallel wave!
+    // ImageBitmap, all present prop GLBs, and the armor atlas and dart stickers in ONE parallel wave!
     const [
       fieldGltf,
       perimeterGltf,
@@ -1268,7 +1239,7 @@ export class ArenaSceneManager {
       venueGltf,
       preloadedFloorTex,
       preloadedPropGlbs,
-      preloadedStickers,
+      preloadedTextures,
     ] = await Promise.all([
       track(this.loader.loadGlb(fieldRelPath).catch((err) => {
         console.warn(`[ArenaSceneManager] Failed to load arena field '${fieldRelPath}':`, err);
@@ -1284,7 +1255,7 @@ export class ArenaSceneManager {
         ? track(this.loadFloorPrintTexture(arenaDir), this.hasAssetFile(floorPrintPngPath) ? floorPrintPngPath : floorPrintWebpPath)
         : Promise.resolve(null),
       canPreloadProps ? track(this.loadPropGlbs(arenaDir), '赛场道具模型') : Promise.resolve(null),
-      canPreloadProps ? track(this.loadArenaStickers(arenaDir), '赛场道具贴图') : Promise.resolve(null),
+      canPreloadProps ? track(this.loadPropTextures(arenaDir), '赛场道具贴图') : Promise.resolve(null),
     ]);
     if (epoch !== this.loadEpoch) {
       disposeOwnedTexture(preloadedFloorTex);
@@ -1355,7 +1326,7 @@ export class ArenaSceneManager {
         ? this.mountFloorPrintDecals(arenaDir, floorPrintJson, fieldClone, epoch, preloadedFloorTex)
         : Promise.resolve(),
       propsXml
-        ? this.loadAssembledProps(arenaDir, propsXml, epoch, preloadedPropGlbs, preloadedStickers)
+        ? this.loadAssembledProps(arenaDir, propsXml, epoch, preloadedPropGlbs, preloadedTextures)
         : Promise.resolve(),
     ]);
     if (epoch !== this.loadEpoch) return;
@@ -1634,7 +1605,7 @@ export class ArenaSceneManager {
     };
   }
 
-  private async loadArenaStickers(arenaDir: string): Promise<LoadedArenaStickers> {
+  private async loadPropTextures(arenaDir: string): Promise<PropTextures> {
     const tryTex = (file: string) => {
       const rel = `${arenaDir}/stickers/${file}`;
       if (!this.hasAssetFile(rel)) return Promise.resolve(null);
@@ -1647,10 +1618,12 @@ export class ArenaSceneManager {
         .catch(() => null);
     };
 
-    const [baseArmor, baseDart, outpostArmor, outpostDart] = await Promise.all(
-      STICKER_FILENAMES.map((file) => tryTex(file)),
-    );
-    return { baseArmor, baseDart, outpostArmor, outpostDart };
+    const [armorAtlas, baseDart, outpostDart] = await Promise.all([
+      loadArmorAtlas(this.loader, this.maxAnisotropy),
+      tryTex('base_dart_sticker.png'),
+      tryTex('outpost_dart_sticker.png'),
+    ]);
+    return { armorAtlas, baseDart, outpostDart };
   }
 
   private async loadAssembledProps(
@@ -1658,7 +1631,7 @@ export class ArenaSceneManager {
     propsXml: string,
     epoch: number,
     preloadedPropGlbs?: LoadedPropGlbs | null,
-    preloadedStickers?: LoadedArenaStickers | null,
+    preloadedTextures?: PropTextures | null,
   ): Promise<void> {
     try {
       this.propAssembly = PropAssembly.parseMjcf(propsXml);
@@ -1680,9 +1653,9 @@ export class ArenaSceneManager {
       }
     }
 
-    const [loadedProps, loadedStickers] = await Promise.all([
+    const [loadedProps, textures] = await Promise.all([
       preloadedPropGlbs ? Promise.resolve(preloadedPropGlbs) : this.loadPropGlbs(arenaDir),
-      preloadedStickers ? Promise.resolve(preloadedStickers) : this.loadArenaStickers(arenaDir),
+      preloadedTextures ? Promise.resolve(preloadedTextures) : this.loadPropTextures(arenaDir),
     ]);
     if (epoch !== this.loadEpoch) return;
 
@@ -1692,15 +1665,15 @@ export class ArenaSceneManager {
     for (const gltf of [baseGltf, stationGltf, energyGltf, coreGltf]) {
       if (!gltf) continue;
       const rootClone = gltf.scene.clone(true);
-      this.attachDeviceProp(rootClone);
+      this.attachDeviceProp(rootClone, textures.armorAtlas);
     }
 
     if (outpostGltf) {
       // Share calibrated structural (lightRole === 0) materials across Red & Blue Outposts
       // while keeping interactive LED materials (lightRole > 0) strictly independent per instance.
       const outpostStructuralCache = new Map<string, THREE.Material>();
-      this.attachOutpostInstance(outpostGltf.scene.clone(true), 0, outpostStructuralCache);
-      this.attachOutpostInstance(outpostGltf.scene.clone(true), 1, outpostStructuralCache);
+      this.attachOutpostInstance(outpostGltf.scene.clone(true), 0, outpostStructuralCache, textures.armorAtlas);
+      this.attachOutpostInstance(outpostGltf.scene.clone(true), 1, outpostStructuralCache, textures.armorAtlas);
     }
 
     // Share immutable pattern pixels across arena switches. Display textures belong to each prop.
@@ -1710,7 +1683,7 @@ export class ArenaSceneManager {
 
     // Door-gated chamber interior warm lamp for supply / dart stations (Base core intentionally omits
     // an unshadowed PointLight so light never bleeds through solid housings onto lower armor plates,
-    // white Base stickers, dart crown underside, or concrete plinth — matching backend/render/assets/asset.cpp:271
+    // dart crown underside, or concrete plinth — matching backend/render/assets/asset.cpp:271
     // and real RMUC Base photography). Both chamber lamps start at intensity 0 and open smoothly with
     // `stationDoorOpenRed` / `stationDoorOpenBlue` inside a tight <= 1.35 m chamber cutoff so zero
     // warm light bleeds through closed dart doors or solid exterior walls.
@@ -1741,11 +1714,11 @@ export class ArenaSceneManager {
       this.disposableArenaResources.push(redLamp, blueLamp);
     }
 
-    this.mountArenaStickers(loadedStickers);
+    this.mountDartStickers(textures);
     bakeLocalMatrices(this.propsGroup);
   }
 
-  private attachDeviceProp(root: THREE.Object3D): void {
+  private attachDeviceProp(root: THREE.Object3D, armorAtlas: THREE.Texture): void {
     const wrappers = extractDevicePropJoints(root);
     // Lift structural (lightRole === 0) material cache to prop-GLB scope across all joint wrappers
     // to prevent cloning identical PBR materials per joint and inflating WebGPU TSL NodeBuilder compiles.
@@ -1753,7 +1726,7 @@ export class ArenaSceneManager {
 
     for (const { node, wrapper, group } of wrappers) {
       wrapper.updateMatrixWorld(true);
-      this.preparePropNodeMaterials(node, null, structuralMatCache);
+      this.preparePropNodeMaterials(node, null, structuralMatCache, armorAtlas);
       this.propsGroup.add(wrapper);
       this.propTransformGroups[group].push(wrapper);
     }
@@ -1762,7 +1735,8 @@ export class ArenaSceneManager {
   private attachOutpostInstance(
     root: THREE.Object3D,
     team: 0 | 1,
-    structuralMatCache: Map<string, THREE.Material> = new Map(),
+    structuralMatCache: Map<string, THREE.Material>,
+    armorAtlas: THREE.Texture,
   ): void {
     root.updateMatrixWorld(true);
     const footGroup = team === 0 ? PROP_GROUP_OUTPOST_RED_FOOT : PROP_GROUP_OUTPOST_BLUE_FOOT;
@@ -1779,7 +1753,7 @@ export class ArenaSceneManager {
       staticBase.parent?.remove(staticBase);
       wrapper.add(staticBase);
       wrapper.updateMatrixWorld(true);
-      this.preparePropNodeMaterials(staticBase, team, structuralMatCache);
+      this.preparePropNodeMaterials(staticBase, team, structuralMatCache, armorAtlas);
       this.propsGroup.add(wrapper);
       this.propTransformGroups[footGroup].push(wrapper);
     }
@@ -1792,7 +1766,7 @@ export class ArenaSceneManager {
       rotorArmor.parent?.remove(rotorArmor);
       wrapper.add(rotorArmor);
       wrapper.updateMatrixWorld(true);
-      this.preparePropNodeMaterials(rotorArmor, team, structuralMatCache);
+      this.preparePropNodeMaterials(rotorArmor, team, structuralMatCache, armorAtlas);
       this.propsGroup.add(wrapper);
       this.propTransformGroups[rotorGroup].push(wrapper);
     }
@@ -1801,11 +1775,10 @@ export class ArenaSceneManager {
   private preparePropNodeMaterials(
     node: THREE.Object3D,
     overrideTeam: 0 | 1 | null,
-    structuralMatCache: Map<string, THREE.Material> = new Map(),
+    structuralMatCache: Map<string, THREE.Material>,
+    armorAtlas: THREE.Texture,
   ): void {
-    // Interactive (lightRole > 0) clones stay strictly scoped per joint wrapper / instance so
-    // per-slot & per-team emissive updates (roles 1, 2, 3, 4, 5, 6, 7, 10, 14, 15, 16) remain
-    // strictly independent while preserving `resolveEffectivePropLightRole` `${src.uuid}:${lightRole}` separation.
+    // Each team and moving joint drives its own emissive state.
     const interactiveMatCache = new Map<string, THREE.Material>();
     node.traverse((obj) => {
       if (!(obj instanceof THREE.Mesh)) return;
@@ -1819,9 +1792,8 @@ export class ArenaSceneManager {
           slot?: number;
           joint?: number;
         };
-        const rawLightRole = Number(extras.lightRole ?? 0);
-        const lightRole = resolveEffectivePropLightRole(obj, rawLightRole);
-        const cacheKey = `${src.uuid}:${lightRole}`;
+        const lightRole = Number(extras.lightRole ?? 0);
+        const cacheKey = src.uuid;
 
         if (lightRole === 0) {
           const existingByUuid = structuralMatCache.get(cacheKey);
@@ -1881,6 +1853,7 @@ export class ArenaSceneManager {
             Number(extras.slot ?? 0),
             Number(extras.joint ?? 0),
             this.disposableArenaResources,
+            armorAtlas,
           );
           if (lightRole === 10 || cloned.transparent) {
             meshIsTranslucent = true;
@@ -1906,8 +1879,7 @@ export class ArenaSceneManager {
     });
   }
 
-  private mountArenaStickers(stickers: LoadedArenaStickers): void {
-    const { baseArmor, baseDart, outpostArmor, outpostDart } = stickers;
+  private mountDartStickers({ baseDart, outpostDart }: PropTextures): void {
 
     const addStickerToGroup = (groupIdx: number, mesh: THREE.Mesh) => {
       const mat = mesh.material as THREE.Material;
@@ -1915,20 +1887,13 @@ export class ArenaSceneManager {
         this.propMaterials.push(mat);
       }
       this.disposableArenaResources.push(mesh.geometry, mat);
-      if (groupIdx === 0) {
-        this.propsGroup.add(mesh);
-      } else {
-        const wrapper = new THREE.Group();
-        wrapper.matrixAutoUpdate = false;
-        wrapper.add(mesh);
-        this.propsGroup.add(wrapper);
-        this.propTransformGroups[groupIdx].push(wrapper);
-      }
+      const wrapper = new THREE.Group();
+      wrapper.matrixAutoUpdate = false;
+      wrapper.add(mesh);
+      this.propsGroup.add(wrapper);
+      this.propTransformGroups[groupIdx].push(wrapper);
     };
 
-    if (baseArmor) {
-      addStickerToGroup(0, buildStickerQuadMesh(baseArmor, 0.122, 0.106, 0.0014, BASE_ARMOR_STICKERS));
-    }
     if (baseDart) {
       addStickerToGroup(
         PROP_GROUP_CROWN_RED,
@@ -1948,16 +1913,8 @@ export class ArenaSceneManager {
         addStickerToGroup(
           team === 0 ? PROP_GROUP_OUTPOST_RED_FOOT : PROP_GROUP_OUTPOST_BLUE_FOOT,
           buildStickerQuadMesh(outpostDart, 0.124, 0.1144, 0.0014, [
-            { cx: 0.0739, cy: 1.41612, cz: -0.00009, nx: 0.46175, ny: 0.88701, nz: 0.0 },
+            { cx: 0.0739, cy: 1.41581, cz: -0.00009, nx: 0.46175, ny: 0.88701, nz: 0.0 },
           ]),
-        );
-      }
-    }
-    if (outpostArmor) {
-      for (const team of [0, 1] as const) {
-        addStickerToGroup(
-          team === 0 ? PROP_GROUP_OUTPOST_RED_ROTOR : PROP_GROUP_OUTPOST_BLUE_ROTOR,
-          buildStickerQuadMesh(outpostArmor, 0.115, 0.1, 0.0014, OUTPOST_ARMOR_STICKERS),
         );
       }
     }

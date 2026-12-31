@@ -1,4 +1,7 @@
+import type { RobotArmorMountJson } from '@/contracts/Armor';
 import type { QuatTuple, Vec3Tuple } from '@/contracts';
+
+export type { RobotArmorMountJson } from '@/contracts/Armor';
 
 export type ChassisPriority = 'power' | 'health';
 export type WeaponPriority = 'burst' | 'cooling';
@@ -51,16 +54,6 @@ export const DEFAULT_ROBOT_PARAMETERS: RobotParameters = {
 export interface RobotLocalPoseJson {
   xyz: [number, number, number];
   rpyDeg?: [number, number, number];
-}
-
-export interface RobotArmorMountJson {
-  id: number;
-  side: string;
-  parentLink: string;
-  localPosMj: [number, number, number];
-  outwardNormalMj: [number, number, number];
-  widthM?: number;
-  heightM?: number;
 }
 
 export interface RobotSensorMountJson {
@@ -129,7 +122,6 @@ export interface RobotManifest {
   schemaVersion: number;
   sortOrder?: number;
   chassisSummaryKey?: string;
-  armorClearanceM?: number;
   profileId: string;
   displayNameKey: string;
   roles: string[];

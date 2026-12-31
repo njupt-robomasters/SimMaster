@@ -1,3 +1,4 @@
+import { ARMOR_HIT_AREA } from '@/contracts/Armor';
 import {
   resolveRobotFormationPose,
   resolveRobotPowerRails,
@@ -210,8 +211,7 @@ export function assembleCombatTargets(
       armorId: a.id,
       localCenterM: vec3(a.localPosMj[0], a.localPosMj[1], a.localPosMj[2]),
       localNormal: normalizeVec3(vec3(a.outwardNormalMj[0], a.outwardNormalMj[1], a.outwardNormalMj[2])),
-      widthM: a.widthM ?? 0.14,
-      heightM: a.heightM ?? 0.125,
+      ...ARMOR_HIT_AREA,
     }));
     targets.push({
       targetId: rSnap.robotId,
@@ -310,7 +310,7 @@ export function assembleRenderRobots(
         robotId: phys.robotId,
         team: phys.team,
         profileId: phys.profileId,
-        stickerNumber: phys.robotId % 100,
+        armorNumber: phys.robotId % 100,
         position: { ...phys.position },
         orientation: { ...phys.orientation },
         joints: { ...phys.joints },

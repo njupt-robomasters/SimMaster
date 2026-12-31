@@ -1,3 +1,4 @@
+import { ARMOR_HIT_AREA } from '@/contracts/Armor';
 import { describe, expect, it } from 'vitest';
 import { formatReticleTelemetry } from '@/ui/hud/HeatReticleCanvas';
 import { deriveLiveRefereeValues } from '@/ui/panels/oscilloscope/refereeSignalCatalog';
@@ -179,6 +180,7 @@ describe('BallisticsEngine — 1 ms Physics, Dispersion, 0x0206 Armor Hit & Auto
       );
       speeds.push(Math.hypot(v.x, v.y, v.z));
       lateralOffsets.push(Math.hypot(v.y, v.z));
+      expect(10 * Math.hypot(v.y, v.z) / v.x).toBeLessThanOrEqual(0.0555);
     }
     const minSpeed = Math.min(...speeds);
     const maxSpeed = Math.max(...speeds);
@@ -188,7 +190,7 @@ describe('BallisticsEngine — 1 ms Physics, Dispersion, 0x0206 Armor Hit & Auto
     expect(Math.max(...lateralOffsets)).toBeGreaterThan(0.01);
   });
 
-  it('detects 2027 0x0206 OBB armor plate hit with exact armorId and local (hitPosXMm, hitPosYMm)', () => {
+  it('detects 2027 0x0206 octagonal armor plate hit with exact armorId and local (hitPosXMm, hitPosYMm)', () => {
     const engine = new BallisticsEngine();
     const target: CombatTarget = {
       targetId: 103,
@@ -206,8 +208,7 @@ describe('BallisticsEngine — 1 ms Physics, Dispersion, 0x0206 Armor Hit & Auto
           armorId: 2,
           localCenterM: vec3(-0.3, 0, 0),
           localNormal: vec3(-1, 0, 0),
-          widthM: 0.14,
-          heightM: 0.125,
+          ...ARMOR_HIT_AREA,
         },
       ],
     };
@@ -223,15 +224,10 @@ describe('BallisticsEngine — 1 ms Physics, Dispersion, 0x0206 Armor Hit & Auto
     expect(hit.targetId).toBe(103);
     expect(hit.armorId).toBe(2);
     expect(hit.impactNormalSpeedMps).toBeGreaterThan(18);
-    // 2027 0x0206 bottom-left origin mm coordinates in [0..140] x [0..125]
-    expect(hit.hitPosXMm).toBeGreaterThanOrEqual(0);
-    expect(hit.hitPosXMm).toBeLessThanOrEqual(140);
+    // With rear normal (-1, 0, 0), a +25 mm Y offset is 55.5 - 25 mm from the left edge.
+    expect(hit.hitPosXMm).toBe(31);
     expect(hit.hitPosYMm).toBeGreaterThanOrEqual(0);
-    expect(hit.hitPosYMm).toBeLessThanOrEqual(125);
-    // Shot was offset +0.025m in +Y; plate normal is (-1, 0, 0), so plate right = Z × normal = (0, -1, 0)
-    // => localX = -25mm => bottom-left origin hitPosXMm = 70 - 25 = 45mm
-    expect(hit.hitPosXMm).toBeGreaterThan(35);
-    expect(hit.hitPosXMm).toBeLessThan(55);
+    expect(hit.hitPosYMm).toBeLessThanOrEqual(96);
 
     // Back-face hit on an armor plate (even with hullRadiusM = 0) bounces harmlessly & never settles damage
     const backOnlyTarget: CombatTarget = { ...target, hullRadiusM: 0 };
@@ -276,8 +272,7 @@ describe('BallisticsEngine — 1 ms Physics, Dispersion, 0x0206 Armor Hit & Auto
           armorId: 2,
           localCenterM: vec3(-0.27688, 0, 0.04015),
           localNormal: vec3(-0.9659258, 0, 0.258819),
-          widthM: 0.14,
-          heightM: 0.125,
+          ...ARMOR_HIT_AREA,
         },
       ],
     };
@@ -456,10 +451,10 @@ describe('BallisticsEngine — 1 ms Physics, Dispersion, 0x0206 Armor Hit & Auto
       isAlive: true,
       isEnemy: true,
       armorPlates: [
-        { armorId: 0, localCenterM: vec3(0.26, 0, 0), localNormal: vec3(1, 0, 0), widthM: 0.14, heightM: 0.125 },
-        { armorId: 1, localCenterM: vec3(0, 0.26, 0), localNormal: vec3(0, 1, 0), widthM: 0.14, heightM: 0.125 },
-        { armorId: 2, localCenterM: vec3(-0.26, 0, 0), localNormal: vec3(-1, 0, 0), widthM: 0.14, heightM: 0.125 },
-        { armorId: 3, localCenterM: vec3(0, -0.26, 0), localNormal: vec3(0, -1, 0), widthM: 0.14, heightM: 0.125 },
+        { armorId: 0, localCenterM: vec3(0.26, 0, 0), localNormal: vec3(1, 0, 0), ...ARMOR_HIT_AREA },
+        { armorId: 1, localCenterM: vec3(0, 0.26, 0), localNormal: vec3(0, 1, 0), ...ARMOR_HIT_AREA },
+        { armorId: 2, localCenterM: vec3(-0.26, 0, 0), localNormal: vec3(-1, 0, 0), ...ARMOR_HIT_AREA },
+        { armorId: 3, localCenterM: vec3(0, -0.26, 0), localNormal: vec3(0, -1, 0), ...ARMOR_HIT_AREA },
       ],
     };
 
@@ -877,15 +872,13 @@ describe('LocalClockIsolator & WebLocalSession — Slow-Host Local-Only Slowdown
           armorId: 2,
           localCenterM: vec3(-0.3, 0, 0),
           localNormal: vec3(-1, 0, 0),
-          widthM: 0.14,
-          heightM: 0.125,
+          ...ARMOR_HIT_AREA,
         },
         {
           armorId: 1,
           localCenterM: vec3(0, 0.3, 0),
           localNormal: vec3(0, 1, 0),
-          widthM: 0.14,
-          heightM: 0.125,
+          ...ARMOR_HIT_AREA,
         },
       ],
     };

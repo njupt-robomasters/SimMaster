@@ -7,6 +7,7 @@ import { resolveAssetObjectUrl, resolveImportedModelBuffer } from '@/app/runtime
 import { AssetManager } from '@/assets';
 import { AssetModelLoader } from '@/render/AssetModelLoader';
 import { loadRobotZipPackage, loadRobotZipPackageSync, WebLocalSession } from '../index';
+import { addVec3, rotateVec3ByQuat, vec3 } from '../math3d';
 
 function utf8(str: string): Uint8Array {
   return new TextEncoder().encode(str);
@@ -336,6 +337,47 @@ describe('RobotZipLoader — Drag-and-Drop Robot Zip Validation', () => {
     expect(session.getRefereeEngine()).toBe(referee);
     expect(session.getLatestMatchSnapshot().resetSequence).toBe(snapshot.resetSequence);
     session.dispose();
+  });
+
+  it('uses the imported mount and official area for both damage and 0x0206 without armor geometry in the ZIP', async () => {
+    const files = buildValidPackageFiles();
+    const manifest = JSON.parse(new TextDecoder().decode(files['robot.json']));
+    manifest.mounts.armor = [{
+      id: 0, parentLink: 'base_link', localPosMj: [0.35, -0.04, 0.01], outwardNormalMj: [2, 0, 0],
+      widthM: 0.20, heightM: 0.20, // Imported metadata must not enlarge the official detection area.
+    }];
+    files['robot.json'] = utf8(JSON.stringify(manifest));
+    const pkg = loadRobotZipPackageSync(zipSync(files)).package!;
+    const session = new WebLocalSession({ enableWasmWorker: false, autoRunLoop: false });
+    try {
+      session.registerCustomRobotPackage(pkg);
+      await session.startArena('lab_flat', 'none', pkg.profileId, 3);
+      const hp = () => session.getRefereeEngine().getRobotSnapshot(3)!.hp;
+      const initial = hp();
+      const report = vi.fn();
+      session.onArmorHit = report;
+      const fire = (offsetY: number, offsetZ: number) => {
+        const robot = session.getPhysicsBridge().getRobotState(3)!;
+        const local = vec3(0.395, -0.04 + offsetY, 0.01 + offsetZ);
+        const start = addVec3(robot.position, rotateVec3ByQuat(local, robot.orientation));
+        const forward = rotateVec3ByQuat(vec3(-1, 0, 0), robot.orientation);
+        const shot = session.getBallisticsEngine().spawnProjectile(103, start, forward, 24);
+        session.stepFrame(0.005);
+        expect(shot.hasHitTarget).toBe(true);
+        expect(shot.bounceCount).toBe(1);
+      };
+      fire(0.054, 0.047);
+      fire(0.062, 0);
+      expect(report).not.toHaveBeenCalled();
+      expect(hp()).toBe(initial);
+      fire(0.0525, 0.042);
+      expect(report).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        targetId: 3, armorId: 0, hitPosXMm: 108, hitPosYMm: 90,
+      }));
+      expect(hp()).toBeLessThan(initial);
+    } finally {
+      session.dispose();
+    }
   });
 
   it('registers a dropped custom robot .zip into WebLocalSession for immediate preview and driving', async () => {

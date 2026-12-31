@@ -1,3 +1,4 @@
+import { ARMOR_ROLE, bakePropArmorUvs, configureArmorScreen } from '../ArmorDisplay';
 import * as THREE from 'three';
 import {
   BASE_CORE_Y_MIN,
@@ -30,38 +31,6 @@ const RUNE_HUB_Y = 2.597;
 const DYNAMIC_EMISSIVE_MAP_CACHE_TAG = 'prop-emissive-map';
 
 const _tmpVert = new THREE.Vector3();
-
-/**
- * Promote recessed vertical HP bar backplanes authored under `lightRole === 4` (within the
- * Outpost vertical HP bar height span `[0.441, 1.022]`) to `lightRole === 16` so they track
- * vertical HP height cleanly in lockstep with the outer diffuser without bleeding through at
- * partial HP, while leaving upper static/rotating Outpost armor plates (`Y > 1.05` / rotor)
- * untouched as constant-ON `role 4`.
- */
-export function resolveEffectivePropLightRole(mesh: THREE.Mesh, lightRole: number): number {
-  if (lightRole !== 4) return lightRole;
-  const posAttr = mesh.geometry?.getAttribute('position');
-  if (!posAttr || posAttr.count === 0) return lightRole;
-
-  mesh.updateWorldMatrix(true, false);
-  let minY = Infinity;
-  let maxY = -Infinity;
-  for (let i = 0; i < posAttr.count; i++) {
-    _tmpVert.fromBufferAttribute(posAttr, i).applyMatrix4(mesh.matrixWorld);
-    if (_tmpVert.y < minY) minY = _tmpVert.y;
-    if (_tmpVert.y > maxY) maxY = _tmpVert.y;
-  }
-
-  const barTop = OUTPOST_BAR_Y_MIN + OUTPOST_BAR_Y_SPAN;
-  if (
-    minY <= OUTPOST_BAR_Y_MIN + 0.05 &&
-    maxY >= barTop - 0.05 &&
-    maxY <= barTop + 0.05
-  ) {
-    return 16;
-  }
-  return lightRole;
-}
 
 function tagDynamicEmissiveCacheKey(mat: THREE.MeshStandardMaterial, instanceKey = ''): void {
   const prevCacheKey = mat.customProgramCacheKey.bind(mat);
@@ -158,6 +127,10 @@ export function bakeInteractivePropMeshUvs(
   slot: number,
   disposableSink: Array<{ dispose(): void }>,
 ): boolean {
+  if (lightRole === ARMOR_ROLE.base || lightRole === ARMOR_ROLE.outpost) {
+    disposableSink.push(bakePropArmorUvs(mesh, lightRole));
+    return true;
+  }
   if (lightRole === 10 || lightRole === 3) {
     return bakeVerticalSpanUvs(mesh, BASE_CORE_Y_MIN, BASE_CORE_Y_SPAN, disposableSink);
   }
@@ -370,6 +343,7 @@ export function prepareInteractivePropLightTarget(
   slot: number,
   joint: number,
   disposableSink: Array<{ dispose(): void }>,
+  armorAtlas?: THREE.Texture,
 ): ArenaPropLightTarget {
   let hpDataStrip: HpDataStrip | undefined;
   let crystalStrip: CrystalSleeveStrip | undefined;
@@ -391,7 +365,11 @@ export function prepareInteractivePropLightTarget(
   cloned.roughnessMap = null;
   cloned.metalnessMap = null;
 
-  if (lightRole === 10) {
+  if (lightRole === ARMOR_ROLE.base || lightRole === ARMOR_ROLE.outpost) {
+    if (!armorAtlas) throw new Error('Missing armor atlas for light role ' + lightRole);
+    configureArmorScreen(cloned, armorAtlas);
+    tagDynamicEmissiveCacheKey(cloned, `t${team}:r${lightRole}:s${slot}`);
+  } else if (lightRole === 10) {
     if (baked) {
       crystalStrip = createCrystalSleeveStrip(disposableSink);
       updateCrystalSleeveStrip(crystalStrip, 1.0, 0.0);

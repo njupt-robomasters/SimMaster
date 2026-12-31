@@ -398,6 +398,41 @@ describe('RefereeEngine2027 — Official 2027 Rules', () => {
     expect(hasBit(readRfidCards2027('rmul2027_1v1', 1.55, -1.55, true, 0), 47)).toBe(true);
   });
 
+  it.each([true, false])('uses the STEP keyhole bounds for both own and opposing base cards (red=%s)', isRed => {
+    const baseMask = (x: number, y: number) => {
+      const sign = isRed ? 1 : -1;
+      return readRfidCards2027('rmuc2027_7v7', sign * x, sign * y, isRed, 0.16) & 0xcn;
+    };
+    // Red and blue have different front lengths and bevel slopes in the V1.1 drawing.
+    expect(baseMask(8.606, 0)).toBe(0n);
+    expect(baseMask(8.608, 0)).toBe(4n);
+    expect(baseMask(-8.579, 0)).toBe(0n);
+    expect(baseMask(-8.581, 0)).toBe(8n);
+    expect(baseMask(8.66, 1.10)).toBe(0n);
+    expect(baseMask(8.66, 1.00)).toBe(4n);
+    expect(baseMask(-8.66, 1.00)).toBe(0n);
+    expect(baseMask(-8.66, 0.90)).toBe(8n);
+    expect(baseMask(9.65, 1.24)).toBe(4n);
+    expect(baseMask(9.65, 1.26)).toBe(0n);
+    expect(baseMask(-9.65, -1.20)).toBe(8n);
+    expect(baseMask(-9.65, -1.22)).toBe(0n);
+    expect(baseMask(8.55, 0)).toBe(0n);
+    expect(baseMask(-8.55, 0)).toBe(0n);
+
+    const referee = startRunningMatch('rmuc2027_7v7');
+    const id = isRed ? 3 : 103;
+    const x = isRed ? 9.10 : -9.10;
+    referee.updateField(new Map([[id, { x, y: 0, z: 0.16 }]]));
+    const robot = referee.getRobotInternal(id)!;
+    expect(robot.canBuyHere).toBe(true);
+    expect(robot.buffs).toContainEqual(expect.objectContaining({
+      sourceCode: RefereeBuffSource.BaseTerritory, value: 0.5, isSustainedActive: true,
+    }));
+    referee.updateField(new Map([[id, { x: -x, y: 0, z: 0.16 }]]));
+    expect(robot.canBuyHere).toBe(false);
+    expect(robot.buffs.some(b => b.sourceCode === RefereeBuffSource.BaseTerritory && b.isSustainedActive)).toBe(false);
+  });
+
   it('defaults muzzleSpeedMps to 0 before firing and supports Heavy (#1) 42mm local/remote supply, remote HP, and live telemetry fields', () => {
     const ref = new RefereeEngine2027('rmuc2027_7v7');
     expect(ref.getSnapshot().muzzleSpeedMps).toBe(0);

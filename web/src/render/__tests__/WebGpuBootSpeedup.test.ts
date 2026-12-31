@@ -753,7 +753,7 @@ describe('Speedup Part 2A: WebGPU Prewarm Target, Shared Texture Cache, HDR Wait
       robotId: 3,
       team: 'red',
       profileId: 'wheel_leg',
-      stickerNumber: 3,
+      armorNumber: 3,
       position: { x: 0, y: 0, z: 0.2 },
       orientation: { x: 0, y: 0, z: 0, w: 1 },
       joints: {},

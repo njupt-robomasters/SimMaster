@@ -12,7 +12,6 @@ import {
   calibrateStructuralPropMaterial,
   createOpticalCrystalSleeveMaterial,
   prepareInteractivePropLightTarget,
-  resolveEffectivePropLightRole,
   updateArenaPropEmissiveMaterials,
 } from './ArenaPropMaterials';
 import {
@@ -83,7 +82,7 @@ describe('PropAssembly MJCF parser & interactive prop shaders', () => {
     const assembly = PropAssembly.parseMjcf(loadRealPropsXml());
     expect(assembly.bodies.length).toBe(PROP_TRANSFORM_COUNT - 4);
     expect(assembly.bodies.length).toBe(45);
-    expect(assembly.stepSha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(assembly.stepSha256).toBe('c41256f923d4f9e4abd72b41892f5a75a8a5c6e9533e7e9a33cade7ea45ad352');
 
     const byGroup = new Map(assembly.bodies.map((b) => [b.group, b]));
 
@@ -113,17 +112,17 @@ describe('PropAssembly MJCF parser & interactive prop shaders', () => {
 
     const pos = new THREE.Vector3();
 
-    // Red Outpost (group_27): MJCF (3.100, 3.864, 0.350) -> Three.js (3.100, 0.350, -3.864)
+    // Red Outpost (group_27): MJCF (3.100, 3.864, 0.351) -> Three.js (3.100, 0.351, -3.864)
     pos.setFromMatrixPosition(rest[PROP_GROUP_OUTPOST_RED_FOOT]);
     expect(pos.x).toBeCloseTo(3.10003, 3);
-    expect(pos.y).toBeCloseTo(0.35027, 3);
-    expect(pos.z).toBeCloseTo(-3.86414, 3);
+    expect(pos.y).toBeCloseTo(0.350588, 5);
+    expect(pos.z).toBeCloseTo(-3.864149, 5);
 
-    // Blue Outpost (group_28): MJCF (-3.100, -3.864, 0.350) -> Three.js (-3.100, 0.350, +3.864)
+    // Blue Outpost (group_28): MJCF (-3.100, -3.864, 0.351) -> Three.js (-3.100, 0.351, +3.864)
     pos.setFromMatrixPosition(rest[PROP_GROUP_OUTPOST_BLUE_FOOT]);
     expect(pos.x).toBeCloseTo(-3.10002, 3);
-    expect(pos.y).toBeCloseTo(0.35027, 3);
-    expect(pos.z).toBeCloseTo(3.86445, 3);
+    expect(pos.y).toBeCloseTo(0.350588, 5);
+    expect(pos.z).toBeCloseTo(3.864461, 5);
 
     // Energy rotor (group_1) sits at rest identity around its pivot (NOT offset into sky)
     pos.setFromMatrixPosition(rest[1]);
@@ -239,7 +238,7 @@ describe('PropAssembly MJCF parser & interactive prop shaders', () => {
     expect(DART_GREEN.b).toBeCloseTo(UNIFIED_GREEN_LED.b, 4);
     expect(outpostGreenDart.material.emissiveIntensity).toBeCloseTo(11.0, 2);
 
-    // Outpost armor LEDs (role 4) are saturated calibrated team red driving studio bloom
+    // Outpost dart detector indicators (role 4) are saturated calibrated team red driving studio bloom
     expect(outpostArmorRed.material.emissive.r).toBeGreaterThan(0.9);
     expect(outpostArmorRed.material.emissiveIntensity).toBeCloseTo(13.0, 2);
 
@@ -384,7 +383,7 @@ describe('PropAssembly MJCF parser & interactive prop shaders', () => {
           robotId: 3,
           team: 'red',
           profileId: 'wheel_leg',
-          stickerNumber: 3,
+          armorNumber: 3,
           position: { x: 0, y: 0, z: 0.2 },
           orientation: { x: 0, y: 0, z: 0, w: 1 },
           joints: {},
@@ -658,7 +657,51 @@ describe('PropAssembly MJCF parser & interactive prop shaders', () => {
     mesh.geometry.dispose();
   });
 
-  it('contains Base LED & crystal sleeve bloom so lower armor plates and stickers stay clean dark charcoal', () => {
+  it('keeps the matrix atlas and black substrate fixed through base opening, destruction and outpost takeover', () => {
+    const disposables: Array<{ dispose(): void }> = [];
+    const atlas = new THREE.Texture();
+    const makePanel = (role: number, side: 0 | 1, slot: number) => {
+      const mat = new THREE.MeshStandardMaterial({ map: new THREE.Texture() });
+      const source = new THREE.PlaneGeometry(0.115, 0.100);
+      const mesh = new THREE.Mesh(source, mat);
+      disposables.push(source, mat, mat.map!);
+      const target = prepareInteractivePropLightTarget(mesh, mat, role, side, slot, 0, disposables, atlas);
+      const uv = mesh.geometry.getAttribute('uv');
+      expect(uv.getX(0)).toBeCloseTo(role === 22 ? 1 / 3 : 2 / 3);
+      expect(uv.getY(3)).toBeCloseTo(0.5);
+      expect(uv.getY(0)).toBeCloseTo(1);
+      return target;
+    };
+    const base = makePanel(22, 0, 0), lower = makePanel(22, 0, 3), blue = makePanel(22, 1, 0);
+    const rotor = makePanel(23, 0, 2);
+    const targets = [base, lower, blue, rotor];
+    const versions = targets.map(target => target.material.version);
+    const update = (patch: Partial<RenderPropState>) => updateArenaPropEmissiveMaterials(
+      targets, { ...REST_PROPS, ...patch }, 1, { baseMaxHp: 5000, outpostMaxHp: 1000 }, null,
+    );
+    update({ redBaseOpening: 0 });
+    expect(base.material.emissive.r).toBe(1);
+    expect(blue.material.emissive.b).toBe(1);
+    expect(rotor.material.emissive.r).toBe(1);
+    update({ redBaseOpening: 1, redBaseHp: 1, redOutpostHp: 0 });
+    expect(lower.material.emissive.r).toBe(1);
+    expect(rotor.material.emissiveIntensity).toBe(0);
+    update({ redBaseHp: 0, redOutpostHp: 500, redOutpostOwner: 'blue' });
+    expect(rotor.material.emissive.b).toBe(1);
+    expect(base.material.emissiveIntensity).toBe(0);
+    expect(lower.material.emissiveIntensity).toBe(0);
+    expect(blue.material.emissiveIntensity).toBeGreaterThan(0);
+    expect(targets.map(target => target.material.version)).toEqual(versions);
+    for (const { material } of targets) {
+      expect(material.color.toArray()).toEqual([0.005, 0.006, 0.009]);
+      expect(material.map).toBeNull();
+      expect(material.emissiveMap).toBe(atlas);
+    }
+    for (const resource of disposables) resource.dispose();
+    atlas.dispose();
+  });
+
+  it('contains Base LED & crystal sleeve bloom so lower armor frames stay clean dark charcoal', () => {
     const dummyFlatNormal = new THREE.Texture();
     const disposables: Array<{ dispose(): void }> = [];
 
@@ -677,7 +720,7 @@ describe('PropAssembly MJCF parser & interactive prop shaders', () => {
     expect(baseSupport.metalness).toBeLessThanOrEqual(0.12);
     expect(baseSupport.envMapIntensity).toBeLessThanOrEqual(0.26);
 
-    // 2. Base core (role 3), crystal sleeve (role 10), exterior strip (role 2), armor lenses (role 15), dart crown (role 5)
+    // 2. Base core (role 3), crystal sleeve (role 10), exterior strip (role 2), dart detector team indicators (role 15), dart crown (role 5)
     const coreMesh = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.30, 0.07));
     coreMesh.position.set(11.611, 0.86, 0);
     const coreMat = new THREE.MeshStandardMaterial({ name: 'Base light core red' });
@@ -692,8 +735,8 @@ describe('PropAssembly MJCF parser & interactive prop shaders', () => {
     const petalMat = new THREE.MeshStandardMaterial({ name: 'Prop LEDs red' });
     const petalTarget = prepareInteractivePropLightTarget(coreMesh, petalMat, 2, 0, 0, 3, disposables);
 
-    const armorLensMat = new THREE.MeshStandardMaterial({ name: 'Armor lenses' });
-    const armorLensTarget = prepareInteractivePropLightTarget(coreMesh, armorLensMat, 15, 0, 0, 0, disposables);
+    const dartLensMat = new THREE.MeshStandardMaterial({ name: 'Dart detector' });
+    const dartLensTarget = prepareInteractivePropLightTarget(coreMesh, dartLensMat, 15, 0, 0, 0, disposables);
 
     const baseDartMat = new THREE.MeshStandardMaterial({ name: 'Prop LEDs green' });
     const baseDartTarget = prepareInteractivePropLightTarget(coreMesh, baseDartMat, 5, 0, 0, 22, disposables);
@@ -705,7 +748,7 @@ describe('PropAssembly MJCF parser & interactive prop shaders', () => {
       coreTarget,
       sleeveTarget,
       petalTarget,
-      armorLensTarget,
+      dartLensTarget,
       baseDartTarget,
       outpostDartTarget,
     ];
@@ -736,8 +779,8 @@ describe('PropAssembly MJCF parser & interactive prop shaders', () => {
     expect(sleeveMat.opacity).toBeLessThanOrEqual(0.34);
     expect(petalMat.emissiveIntensity).toBeGreaterThanOrEqual(3.2);
     expect(petalMat.emissiveIntensity).toBeLessThanOrEqual(4.5);
-    expect(armorLensMat.emissiveIntensity).toBeGreaterThanOrEqual(2.8);
-    expect(armorLensMat.emissiveIntensity).toBeLessThanOrEqual(3.6);
+    expect(dartLensMat.emissiveIntensity).toBeGreaterThanOrEqual(2.8);
+    expect(dartLensMat.emissiveIntensity).toBeLessThanOrEqual(3.6);
     // Outpost green dart indicator (role 6) stays untouched at 6.4 while Base dart crown (role 5) is tightened
     expect(baseDartMat.emissiveIntensity).toBeCloseTo(4.2, 2);
     expect(outpostDartMat.emissiveIntensity).toBeCloseTo(6.4, 2);
@@ -860,18 +903,8 @@ describe('PropAssembly MJCF parser & interactive prop shaders', () => {
         emissiveMap: dummyWhiteTex,
       });
 
-    // 1. Outpost geometry: recessed vertical HP backplane (role 4 spanning 0.055..1.019) promotes to role 16,
-    //    while top static armor (1.388..1.426) and rotor armor (0.977..1.243) remain constant-ON role 4.
-    const outpostBackplaneMesh = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.964, 0.04));
-    outpostBackplaneMesh.position.set(0, 0.537, 0.16);
     const outpostTopArmorMesh = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.038, 0.14));
     outpostTopArmorMesh.position.set(0.07, 1.407, 0);
-    const outpostRotorArmorMesh = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.266, 0.55));
-    outpostRotorArmorMesh.position.set(0, 1.11, 0);
-
-    expect(resolveEffectivePropLightRole(outpostBackplaneMesh, 4)).toBe(16);
-    expect(resolveEffectivePropLightRole(outpostTopArmorMesh, 4)).toBe(4);
-    expect(resolveEffectivePropLightRole(outpostRotorArmorMesh, 4)).toBe(4);
 
     // 2. Prepare interactive targets with shared dummy 1x1 white GLB texture on all slots
     const outpostBarMesh = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.581, 0.04));
@@ -1059,9 +1092,7 @@ describe('PropAssembly MJCF parser & interactive prop shaders', () => {
     expect(runeBladeTarget.lightRole).toBe(1);
     for (const d of disposables) d.dispose();
     dummyWhiteTex.dispose();
-    outpostBackplaneMesh.geometry.dispose();
     outpostTopArmorMesh.geometry.dispose();
-    outpostRotorArmorMesh.geometry.dispose();
     outpostBarMesh.geometry.dispose();
     baseCoreMesh.geometry.dispose();
     basePetalMesh.geometry.dispose();

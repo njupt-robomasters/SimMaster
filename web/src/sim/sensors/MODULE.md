@@ -7,7 +7,7 @@
 - `Mid360CalibrationUtils.ts`：905 nm 参数边界校验（`validateNir905Params`）、声明式场馆标定覆盖合并（`mergeCalibrationOverrides`）与多角度实测点云拟合（`fitMaterialFromRealScans`）。
 
 ## 契约与不变量
-- 10 组 RMUC 默认材质预设与 `scripts/assets/nir905-materials.json` 严格 1:1 同步。
+- 11 组 RMUC 默认材质预设与 `scripts/assets/nir905-materials.json` 严格 1:1 同步。
 - 非逆反射材质在标称测距严格落于 `0..150`，逆反射目标（`g_retro > 0`）落于 `151..255`；`tag` 保留位恒为 `0`。
 - 透明介质严格满足双向能量守恒（`T_2way = (t_glass * (1 - R_fresnel))^2`），所有非有限数/零向量输入均安全降级。
 

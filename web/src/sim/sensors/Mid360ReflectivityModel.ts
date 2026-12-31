@@ -41,7 +41,8 @@ export interface Nir905MaterialParams {
 
 export type Rmuc905nmMaterialId =
   | 'carbon_matte' | 'anodized_black_aluminum' | 'arena_pvc_floor' | 'concrete_wall' | 'painted_wood_light'
-  | 'marking_white' | 'marking_red_blue' | 'silver_cnc_brushed' | 'acrylic_fence' | 'retro_3m_tape';
+  | 'marking_white' | 'marking_red_blue' | 'silver_cnc_brushed' | 'acrylic_fence' | 'retro_3m_tape'
+  | 'matte_black_polycarbonate';
 
 /** Default RMUC 905 nm material presets; kept in 1-to-1 sync with `scripts/assets/nir905-materials.json`. */
 export const RMUC_905NM_MATERIAL_PRESETS: Readonly<
@@ -56,6 +57,7 @@ export const RMUC_905NM_MATERIAL_PRESETS: Readonly<
   marking_red_blue: Object.freeze({ rho_d: 0.62, k_s: 8, sigma_s: 0.12, alpha: 0.78, g_retro: 0, t_glass: 0 }),
   silver_cnc_brushed: Object.freeze({ rho_d: 0.36, k_s: 92, sigma_s: 0.045, alpha: 0.82, g_retro: 0, t_glass: 0 }),
   acrylic_fence: Object.freeze({ rho_d: 0.08, k_s: 22, sigma_s: 0.035, alpha: 0.9, g_retro: 0, t_glass: 0.88, ior: 1.52 }),
+  matte_black_polycarbonate: Object.freeze({ rho_d: 0.06, k_s: 4, sigma_s: 0.12, alpha: 0.90, g_retro: 0, t_glass: 0 }),
   retro_3m_tape: Object.freeze({ rho_d: 0.85, k_s: 0, sigma_s: 0.1, alpha: 0.6, g_retro: 0.88, t_glass: 0 }),
 });
 

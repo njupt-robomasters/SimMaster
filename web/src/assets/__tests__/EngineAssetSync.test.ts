@@ -58,7 +58,7 @@ describe('Engine asset publication', () => {
     const paths = files.map(file => file.path);
     expect(paths).toEqual(expect.arrayContaining([
       'manifest.json', 'arenas/lab_flat/field.glb', 'arenas/lab_flat/physics/mujoco.xml',
-      'textures/concrete-mr.webp', 'images/stickers/3.png', 'robots/wheel_leg/robot.json',
+      'textures/concrete-mr.webp', 'textures/armor-matrix.png', 'textures/armor-module.glb', 'robots/wheel_leg/robot.json',
       'robots/wheel_leg/model/materials.json', 'robots/wheel_leg/model/robot.glb',
       'robots/wheel_leg/physics/mujoco.xml', 'robots/wheel_leg/ecu.json', 'robots/wheel_leg/firmware/up.elf',
     ]));

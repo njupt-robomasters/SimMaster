@@ -520,7 +520,7 @@ describe('WebGPU IBL / PMREM Parity & Deferred RenderTarget Lifecycle', () => {
               { path: 'arenas/rmuc2027_7v7/perimeter.glb' },
               { path: 'arenas/rmuc2027_7v7/physics/props.xml' },
               { path: 'arenas/rmuc2027_7v7/props/base.glb' },
-              { path: 'arenas/rmuc2027_7v7/stickers/base_armor_sticker.png' },
+              { path: 'arenas/rmuc2027_7v7/stickers/base_dart_sticker.png' },
             ],
           };
         }
@@ -573,7 +573,7 @@ describe('WebGPU IBL / PMREM Parity & Deferred RenderTarget Lifecycle', () => {
       robotId: 1,
       team: 'red',
       profileId: 'test_bot',
-      stickerNumber: 3,
+      armorNumber: 3,
       position: { x: 0, y: 0, z: 0.2 },
       orientation: { x: 0, y: 0, z: 0, w: 1 },
       joints: {},

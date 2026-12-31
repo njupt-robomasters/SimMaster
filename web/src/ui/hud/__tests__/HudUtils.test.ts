@@ -25,7 +25,9 @@ import {
   computeHudScale,
   computeImmediateRespawnCost,
   computeLargeRuneTableStats,
+  baseZonePixels,
   computeMinimapFieldRect,
+  RMUC_7V7_STRUCTURES,
   computeModuleStatus11,
   computeRemoteHealthCost,
   computeScoreboardEditBounds,
@@ -150,8 +152,8 @@ describe('Minimap coordinate mapping (Z-up meters <-> pixels)', () => {
     const dims = getArenaDimensions('rmuc2027_7v7');
     expect(dims).toEqual({ widthM: 28, depthM: 16 });
 
-    const redBase = worldToMinimapPixel(11.56, 0, 'rmuc2027_7v7', rect);
-    const blueBase = worldToMinimapPixel(-11.56, 0, 'rmuc2027_7v7', rect);
+    const redBase = worldToMinimapPixel(RMUC_7V7_STRUCTURES.redBase.x, 0, 'rmuc2027_7v7', rect);
+    const blueBase = worldToMinimapPixel(RMUC_7V7_STRUCTURES.blueBase.x, 0, 'rmuc2027_7v7', rect);
     const center = worldToMinimapPixel(0, 0, 'rmuc2027_7v7', rect);
     const redOutpost = worldToMinimapPixel(3.1, 3.864, 'rmuc2027_7v7', rect);
     const blueOutpost = worldToMinimapPixel(-3.1, -3.864, 'rmuc2027_7v7', rect);
@@ -164,6 +166,23 @@ describe('Minimap coordinate mapping (Z-up meters <-> pixels)', () => {
     expect(redOutpost.y).toBeGreaterThan(center.y);
     expect(blueOutpost.x).toBeGreaterThan(center.x);
     expect(blueOutpost.y).toBeLessThan(center.y);
+  });
+
+  it('aligns the two distinct base outlines with the 1344×768 STEP map at 48 px per metre', () => {
+    const map = computeMinimapFieldRect(1344, 768, 'rmuc2027_7v7', 0);
+    expect(map.scale).toBe(48);
+    const red = baseZonePixels('red', map), blue = baseZonePixels('blue', map);
+    expect(red).toHaveLength(10);
+    expect(blue).toHaveLength(10);
+    expect(red[0].x).toBeCloseTo(258.87, 1);
+    expect(red[0].y).toBeCloseTo(337.06, 1);
+    expect(blue[0].x).toBeCloseTo(1083.84, 1);
+    expect(blue[0].y).toBeCloseTo(426.27, 1);
+    for (const [w, h] of [[400, 214], [756, 392]]) {
+      const rect = computeMinimapFieldRect(w, h, 'rmuc2027_7v7');
+      const edge = baseZonePixels('red', rect)[0];
+      expect(minimapPixelToWorld(edge.x, edge.y, 'rmuc2027_7v7', rect).x).toBeCloseTo(8.60692, 5);
+    }
   });
 
   it('round-trips worldToMinimapPixel <-> minimapPixelToWorld across all arenas', () => {

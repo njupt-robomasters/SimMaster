@@ -405,6 +405,10 @@ export class WebLocalSession implements ISimulationSession {
     return this.localProfileId;
   }
 
+  getRobotManifest(profileId: string): RobotManifest {
+    return this.registry.getSync(profileId);
+  }
+
   hasVehicle(profileId: string): boolean {
     return this.registry.has(profileId);
   }
