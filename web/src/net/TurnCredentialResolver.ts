@@ -14,7 +14,7 @@ export const DEFAULT_STUN_URLS: readonly string[] = [
 export const DEFAULT_TURN_TTL_SECONDS = 3600;
 export const DEFAULT_TURN_FETCH_TIMEOUT_MS = 3500;
 export const DEFAULT_CF_TURN_ENDPOINT = '/api/turn-credentials';
-export const DEFAULT_HOSTED_CF_TURN_ORIGIN = 'https://simmaster.pages.dev';
+export const DEFAULT_HOSTED_CF_TURN_ORIGIN = 'https://simmaster.app';
 
 export const DEFAULT_TURN_CONFIG: TurnConfig = {
   mode: 'none',

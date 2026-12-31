@@ -394,7 +394,7 @@ export class PeerAuthProtocol {
       }
     }
 
-    if (channel === 1 || channel === 3) {
+    if (channel === 1 || channel === 2 || channel === 3) {
       const migrationMsg = tryDecodeMigrationFrame(bytes);
       if (migrationMsg) {
         if (channel !== 3 && (migrationMsg.type === 'session_receipt' ||

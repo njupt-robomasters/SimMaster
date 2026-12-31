@@ -37,8 +37,8 @@ export class PassiveLinkQuality {
   tier(peerId: string): LinkLossTier {
     const sample = this.peers.get(peerId);
     if (!sample) return 0;
-    if (this.sent - sample.confirmed >= 3 || sample.loss >= 0.25) return 3;
-    if (sample.loss >= 0.10) return 2;
+    if (this.sent - sample.confirmed >= 3 || sample.loss >= 0.45) return 3;
+    if (sample.loss >= 0.15) return 2;
     return sample.loss >= 0.02 ? 1 : 0;
   }
 }

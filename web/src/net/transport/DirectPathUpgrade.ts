@@ -72,6 +72,7 @@ export class DirectPathUpgrade {
       const last = this.lastAttempt.get(session);
       if (last !== undefined && now - last < CHANGE_COOLDOWN_MS) continue;
       if (!networkChanged) {
+        if (session.symmetricPair) continue;
         if (this.options.self < id) continue;
         // Stagger the first attempt across the room, even on simultaneous reconnect.
         const jitter = [...id].reduce((n, ch) => (n * 31 + ch.charCodeAt(0)) % 15_000, 0);

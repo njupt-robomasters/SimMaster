@@ -252,10 +252,10 @@ export class DirectMqttSignalingTransport {
     return restarted;
   }
 
-  triggerSelfHeal(): string[] {
+  triggerSelfHeal(allowDirectUpgrade = true): string[] {
     if (this.closed) return [];
     this.signaling.recover(true);
-    this.upgrades.tick(this.sessions.values(), true);
+    if (allowDirectUpgrade) this.upgrades.tick(this.sessions.values(), true);
     const restarted: string[] = [];
     for (const [id, session] of this.sessions) {
       if (session.healthy) continue;

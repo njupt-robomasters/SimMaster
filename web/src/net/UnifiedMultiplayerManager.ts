@@ -225,8 +225,8 @@ export class UnifiedMultiplayerManager {
         shouldApplyCheckpoint: (cp) => this.acceptJoinCheckpoint(cp),
         onHostInterrupted: member => this.interruptedSeats.set(member.robotId, { publicPlayerId: member.publicPlayerId }),
         restoreInterruptedSeats: members => this.restoreInterruptedSeats(members),
-        // Keep ordered admission, ownership proofs and checkpoints on their existing Ch3 path.
-        sendControlFrame: (ch, bytes, target) => this.sendRawChannelBytes(ch, bytes, target, ch !== 3),
+        // Keep ordered Ch3 control and Ch2 lease/vote frames on their direct/overlay path without free-relay detouring.
+        sendControlFrame: (ch, bytes, target) => this.sendRawChannelBytes(ch, bytes, target, ch === 1),
         requestIceRestart: ids => this.recoverPeerLinks(ids),
         recordWorldSequence: (seq) => this.hostMigration.recordWorldSequence(seq),
         getMigrationSnapshot: () => this.hostMigration.getSnapshot(),
@@ -1814,7 +1814,7 @@ export class UnifiedMultiplayerManager {
       return;
     }
     this.nextQuorumIceRestartMs = now + ICE_ATTEMPT_MS;
-    const restarted = transport.triggerSelfHeal();
+    const restarted = transport.triggerSelfHeal(false);
     const remaining = ids.filter(id => !restarted.includes(id) && needsIceRestart(id));
     if (remaining.length) transport.requestIceRestart(remaining);
   }
@@ -2629,7 +2629,9 @@ export class UnifiedMultiplayerManager {
     if (!overlay) return;
     const promoted = overlay.hasIndirectPeer(peerId);
     const diag = this.webrtcTransport?.getPeerDiagnosis?.(peerId);
-    overlay.onDirectPeerJoin(peerId, diag?.rttMs, diag ? mapPeerPathToOverlayTransport(diag.path) : undefined);
+    const peerDiag = this.getSignalingDiagnostics()?.peers.find((p) => p.peerId === peerId);
+    const initialPath = diag?.path === 'connecting' && peerDiag?.relayOnly ? 'turn-relay' : diag?.path;
+    overlay.onDirectPeerJoin(peerId, diag?.rttMs, initialPath ? mapPeerPathToOverlayTransport(initialPath) : undefined);
     if (promoted) this.hostMigration.handleDirectPromotion(peerId);
   }
 

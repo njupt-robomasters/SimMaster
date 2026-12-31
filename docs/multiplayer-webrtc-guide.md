@@ -92,7 +92,7 @@ max-port=65535
      - `TURN_SHARED_SECRET`：与 `coturn.conf` 一致的 `static-auth-secret`
      - `TURN_URLS`：逗号分隔的节点列表，如 `turn:turn.example.com:3478?transport=udp,turns:turn.example.com:5349?transport=tcp`
 3. **可选防滥用**：`TURNSTILE_SECRET_KEY` 仅在前端已接入 Turnstile 令牌时配置；未接入前请留空，否则请求会被 `403 TURNSTILE_REQUIRED` 拦截。
-4. **开启构建与部署开关**：将 GitHub Actions **仓库变量（Repository variables）** `VITE_ENABLE_CF_TURN` 设为 `true`（桌面端非 HTTP(S) 来源默认回退请求 `https://simmaster.pages.dev/api/turn-credentials`，自定义托管域名可通过 `VITE_CF_TURN_ORIGIN` 覆盖）。开启后下次 PR 预览或发布会同时部署 `functions/` 并默认启用 `cf-functions`（仍优先直连，穿透失败才走中继）；未开启时隐藏该入口，旧 `cf-functions` 配置自动回退为「仅 STUN」。
+4. **开启构建与部署开关**：将 GitHub Actions **仓库变量（Repository variables）** `VITE_ENABLE_CF_TURN` 设为 `true`（桌面端非 HTTP(S) 来源默认回退请求 `https://simmaster.app/api/turn-credentials`，自定义托管域名可通过 `VITE_CF_TURN_ORIGIN` 覆盖）。开启后下次 PR 预览或发布会同时部署 `functions/` 并默认启用 `cf-functions`（仍优先直连，穿透失败才走中继）；未开启时隐藏该入口，旧 `cf-functions` 配置自动回退为「仅 STUN」。
 
 ### 模式 2：房主本地密钥签发（`host-local-secret`）
 

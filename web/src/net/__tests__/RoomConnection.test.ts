@@ -200,7 +200,7 @@ describe('Reliable member departure', () => {
           if (msg?.type !== 'member_departure' || ++delivered !== 1) return receive(data, sender);
           for (const leave of endpoint.leaveListeners) leave(sender);
           expect(host.knowsVoter(uid, sender)).toBe(true);
-          expect(host.isMutationFrozen()).toBe(true);
+          expect(host.isMutationFrozen()).toBe(false);
           receive(encodeMigrationFrame({ ...msg, joinSeq: msg.joinSeq + 1 }), sender);
           receive(encodeMigrationFrame({ ...msg, authorityEpoch: msg.authorityEpoch + 1 }), sender);
           receive(data, sender);

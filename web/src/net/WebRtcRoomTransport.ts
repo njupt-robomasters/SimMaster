@@ -431,10 +431,10 @@ export class WebRtcRoomTransport {
    * degraded (`disconnected` / `failed`), resetting their backoff schedules.
    * Called automatically on browser `'online'` events and usable by higher layers.
    */
-  triggerSelfHeal(): string[] {
+  triggerSelfHeal(allowDirectUpgrade = true): string[] {
     if (this.closed) return [];
     if (this.directMqttTransport) {
-      return this.directMqttTransport.triggerSelfHeal();
+      return this.directMqttTransport.triggerSelfHeal(allowDirectUpgrade);
     }
     const degradedIds: string[] = [];
     for (const [peerId, bundle] of this.peers.entries()) {

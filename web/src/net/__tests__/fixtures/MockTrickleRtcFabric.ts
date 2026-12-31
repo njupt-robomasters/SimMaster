@@ -240,8 +240,8 @@ export class FakeTricklePc {
           currentRoundTripTime: 0.028,
         },
       ],
-      ['lc1', { id: 'lc1', type: 'local-candidate', candidateType: 'srflx', ip: '203.0.113.10', protocol: 'udp' }],
-      ['rc1', { id: 'rc1', type: 'remote-candidate', candidateType: 'srflx', ip: '198.51.100.22', protocol: 'udp' }],
+      ['lc1', { id: 'lc1', type: 'local-candidate', candidateType: this.config?.iceTransportPolicy === 'relay' ? 'relay' : 'srflx', ip: '203.0.113.10', protocol: 'udp' }],
+      ['rc1', { id: 'rc1', type: 'remote-candidate', candidateType: this.config?.iceTransportPolicy === 'relay' ? 'relay' : 'srflx', ip: '198.51.100.22', protocol: 'udp' }],
     ]);
     return map as unknown as RTCStatsReport;
   }

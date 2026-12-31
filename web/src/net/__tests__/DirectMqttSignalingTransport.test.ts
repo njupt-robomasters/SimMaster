@@ -278,6 +278,13 @@ describe('DirectMqttSignalingTransport — Trickle ICE, Perfect Negotiation & Un
       await vi.advanceTimersByTimeAsync(50);
       expect(conePeer.getPeerIds()).toEqual(['peer_sym']);
       expect(symPeer.getPeerIds()).toEqual(['peer_cone']);
+      // Relay-only sessions report turn-relay immediately on join (never flashing ipv4-direct)
+      // and skip futile periodic direct-path upgrade probes while symmetric NAT persists.
+      expect(conePeer.getPeerDiagnosis('peer_sym')?.path).toBe('turn-relay');
+      expect(symPeer.getPeerDiagnosis('peer_cone')?.path).toBe('turn-relay');
+      const pcsAfterJoin = fabric.createdPcs.length;
+      await vi.advanceTimersByTimeAsync(50_000);
+      expect(fabric.createdPcs).toHaveLength(pcsAfterJoin);
     } finally {
       await conePeer.close();
       await symPeer.close();

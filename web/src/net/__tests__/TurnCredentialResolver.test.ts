@@ -199,23 +199,26 @@ describe('TurnCredentialResolver', () => {
       removeItem: (k: string) => store.delete(k),
     });
 
-    // Same-origin HTTPS preview keeps relative endpoint so PR previews call their own Pages Function
-    vi.stubGlobal('location', new URL('https://abcd1234.simmaster.pages.dev/'));
-    expect(defaultTurnConfig()).toMatchObject({
-      mode: 'cf-functions',
-      cfEndpointUrl: '/api/turn-credentials',
-    });
-    expect(loadTurnConfig()).toMatchObject({
-      mode: 'cf-functions',
-      cfEndpointUrl: '/api/turn-credentials',
-    });
+    // Same-origin HTTPS deployments (custom domains + PR previews) keep relative endpoint
+    for (const origin of ['https://simmaster.app/', 'https://preview.simmaster.app/', 'https://canary.simmaster.app/', 'https://abcd1234.simmaster.pages.dev/']) {
+      vi.stubGlobal('location', new URL(origin));
+      expect(defaultTurnConfig()).toMatchObject({
+        mode: 'cf-functions',
+        cfEndpointUrl: '/api/turn-credentials',
+      });
+      expect(loadTurnConfig()).toMatchObject({
+        mode: 'cf-functions',
+        cfEndpointUrl: '/api/turn-credentials',
+      });
+    }
 
     // Explicit user preference for STUN-only is preserved
     saveTurnConfig({ ...defaultTurnConfig(), mode: 'none' });
     expect(loadTurnConfig().mode).toBe('none');
     store.clear();
 
-    // Packaged Electron file:// origin resolves relative endpoint to hosted HTTPS origin
+    // Packaged Electron file:// origin resolves relative endpoint to official simmaster.app HTTPS origin
+    expect(DEFAULT_HOSTED_CF_TURN_ORIGIN).toBe('https://simmaster.app');
     vi.stubGlobal('location', new URL('file:///C:/SimMaster/resources/app/web/index.html'));
     expect(resolveCfTurnEndpointUrl('/api/turn-credentials')).toBe(
       `${DEFAULT_HOSTED_CF_TURN_ORIGIN}/api/turn-credentials`,

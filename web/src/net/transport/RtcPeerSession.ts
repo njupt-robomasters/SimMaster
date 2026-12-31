@@ -148,6 +148,10 @@ export class RtcPeerSession {
     return !this.options.forceRelay && (this.ice.relayOnly || this.diagnosis.path === 'turn-relay');
   }
 
+  get symmetricPair(): boolean {
+    return this.isSymmetricPair();
+  }
+
   get directReady(): boolean {
     return this.healthy && !this.canUpgrade && this.diagnosis.path !== 'connecting' &&
       Object.values(this.channels).every(dc => dc.readyState === 'open');
@@ -250,6 +254,9 @@ export class RtcPeerSession {
     if (this.joined || this.disposed) return;
     this.joined = true;
     this.joinedAtMs = this.options.now();
+    if (this.ice.relayOnly && this.diagnosis.path === 'connecting') {
+      this.diagnosis = { ...this.diagnosis, path: 'turn-relay', inspectedAtMs: this.joinedAtMs };
+    }
     this.options.failedIce(false);
     this.backoff.reset();
     clearTimeout(this.handshakeTimer);

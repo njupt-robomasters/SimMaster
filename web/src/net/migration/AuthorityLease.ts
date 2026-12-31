@@ -44,7 +44,8 @@ interface Ballot {
 export const LEASE_MS = 3_600;
 export const VOTE_HOLD_MS = 4_500;
 const RENEW_MS = 900;
-const MAX_INFLIGHT_BALLOTS = 4;
+const MAX_INFLIGHT_BALLOTS = 12;
+const MAX_RECENT_COMMITTED_NONCES = 16;
 const digest = (value: unknown) => bytesToHex(sha256Sync(utf8ToBytes(JSON.stringify(value))));
 function challenge(r: LeaseRequest): string {
   return 'room-lease:' + digest([r.roomId, r.epoch, r.candidate, r.candidateId, r.roster, r.nonce]);
@@ -101,6 +102,7 @@ export interface LeaseRejectEvent {
 export class AuthorityLease {
   readonly voters = new Map<string, string>();
   private readonly pending = new Map<string, Ballot>();
+  private readonly recentCommittedNonces = new Set<string>();
   private latestPending?: Ballot;
   private granted?: { peer: string; epoch: number; until: number };
   private heldUntil = 0;
@@ -133,10 +135,21 @@ export class AuthorityLease {
   private setRoster(s: MigrationRuntimeState, roster: AuthorityRoster) {
     s.electorate = roster;
     this.rosterDigest = digest(roster);
+    for (const nonce of this.pending.keys()) {
+      this.rememberCommittedNonce(nonce);
+    }
     this.pending.clear();
     this.latestPending = undefined;
     this.renewAt = 0;
     this.awaitingRenewalAt = undefined;
+  }
+
+  private rememberCommittedNonce(nonce: string): void {
+    this.recentCommittedNonces.add(nonce);
+    if (this.recentCommittedNonces.size > MAX_RECENT_COMMITTED_NONCES) {
+      const oldest = this.recentCommittedNonces.values().next().value;
+      if (oldest !== undefined) this.recentCommittedNonces.delete(oldest);
+    }
   }
 
   seed(s: MigrationRuntimeState, members: readonly RoomMemberView[]): void {
@@ -279,10 +292,28 @@ export class AuthorityLease {
     this.renewAt = 0;
   }
 
+  /**
+   * A confirmed acting host in a room with at most 2 voters cannot be outvoted by the
+   * lone remaining peer (1/2 is never a strict majority), and `RoomConnection` guards
+   * against dual-host conflicts over signaling. Keep the host writable while signaling
+   * stays connected instead of freezing the host on guest lag or abrupt disconnect.
+   */
+  isAnchoredPairHolder(s: MigrationRuntimeState): boolean {
+    return !this.retired &&
+      s.actingHostPeerId === s.selfPeerId &&
+      this.holderEpoch === s.authorityEpoch &&
+      this.confirmedEpoch === s.authorityEpoch &&
+      this.holderPeer === s.selfPeerId &&
+      this.voters.get(s.selfPublicId) === s.selfPeerId &&
+      this.voters.size <= 2 &&
+      (!s.electorate?.previous || s.electorate.previous.length <= 2);
+  }
+
   isHeld(s: MigrationRuntimeState): boolean {
     if (this.retired || s.actingHostPeerId !== s.selfPeerId) return false;
     return this.holderEpoch === s.authorityEpoch && (
       (this.voters.size === 1 && this.voters.get(s.selfPublicId) === s.selfPeerId && !s.electorate?.previous) ||
+      this.isAnchoredPairHolder(s) ||
       (this.heldUntil > this.now() && this.wallUntil > this.wall())
     );
   }
@@ -426,7 +457,9 @@ export class AuthorityLease {
     const ballot = this.pending.get(vote.requestId);
     const uid = vote.signature?.proof?.publicPlayerId;
     if (!ballot) {
-      this.onReject?.({ op: 'collect', peerId: peer, reason: 'unknown-ballot', detail: { inflight: this.pending.size } });
+      if (!this.recentCommittedNonces.has(vote.requestId)) {
+        this.onReject?.({ op: 'collect', peerId: peer, reason: 'unknown-ballot', detail: { inflight: this.pending.size } });
+      }
       return;
     }
     if (!uid || uid === s.selfPublicId || this.voters.get(uid) !== peer || ballot.votes.has(uid)) {
@@ -458,6 +491,7 @@ export class AuthorityLease {
     if (!majority(s.electorate, new Set([s.selfPublicId, ...ballot.votes.keys()]))) return;
     for (const [id, entry] of this.pending) {
       if (entry.issuedAt <= ballot.issuedAt) {
+        this.rememberCommittedNonce(id);
         this.pending.delete(id);
         if (this.latestPending === entry) this.latestPending = undefined;
       }

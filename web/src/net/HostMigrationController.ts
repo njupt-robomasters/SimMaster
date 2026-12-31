@@ -302,6 +302,21 @@ export class HostMigrationController {
     if (!this.state.active || !peerId || !publicPlayerId) return;
     const replaced = this.voters.get(publicPlayerId);
     if (replaced && replaced !== peerId) this.state.knownVerifiedPeers?.delete(replaced);
+    // If an anchored 2-peer host previously lost its lone guest abruptly (no departure receipt)
+    // and a brand-new 3rd player now joins, release that already-departed non-host voter first
+    // (it holds only 1/2 votes and can never form a majority) so the room never deadlocks 2->3.
+    if (this.isLocalActingHost() && !this.voters.has(publicPlayerId) && this.lease.isAnchoredPairHolder(this.state)) {
+      const reachable = this.callbacks.getDirectReachablePeers();
+      for (const [uid, existingPeer] of [...this.voters.entries()]) {
+        if (uid === this.state.selfPublicId) continue;
+        if (this.state.departedPeerIds.has(existingPeer) && !Object.hasOwn(reachable, existingPeer)) {
+          this.lease.change(this.state, uid, null, true);
+          this.state.knownVerifiedPeers?.delete(existingPeer);
+          this.state.departedPeerIds.delete(existingPeer);
+          this.state.excludedElectionPeerIds.delete(existingPeer);
+        }
+      }
+    }
     recordKnownVerifiedPeer(this.state, peerId, publicPlayerId);
     if (this.isLocalActingHost()) this.lease.change(this.state, publicPlayerId, peerId);
   }
@@ -338,7 +353,8 @@ export class HostMigrationController {
     const others = [...this.voters.values()].filter(id => id !== s.selfPeerId);
     const absent = others.filter(id => !Object.hasOwn(reachable, id) || s.departedPeerIds.has(id));
     const covered = 1 + others.length - absent.length;
-    if (this.blocked || !this.lease.isHeld(s) || !coversRoomQuorum(covered, others.length + 1)) {
+    const anchoredPair = this.lease.isAnchoredPairHolder(s);
+    if (this.blocked || !this.lease.isHeld(s) || (!anchoredPair && !coversRoomQuorum(covered, others.length + 1))) {
       this.suspendForQuorum(absent);
       return;
     }
@@ -741,7 +757,9 @@ export class HostMigrationController {
   private requestLease(election = false): void {
     if (this.blocked || !this.state.active || this.isLocalActingHost() === election) return;
     const request = this.lease.request(this.state, election);
-    if (request) this.sendControl(3, request);
+    // Send lease ballots on reliable-unordered Ch2 so multi-KB Ch3 checkpoints/RoomMeta
+    // can never head-of-line block lease renewals under high-RTT / lossy TURN links.
+    if (request) this.sendControl(2, request);
   }
 
   private evaluateElection(now: number): HostElectionResult {
@@ -791,7 +809,7 @@ export class HostMigrationController {
         const vote = await this.lease.vote(s, fromPeerId, msg, rejoining);
         if (vote && s.active && !this.blocked) {
           this.clearDiagnosticsWithPrefix(`lease.vote_rejected:${fromPeerId}:`);
-          this.sendControl(3, vote, fromPeerId);
+          this.sendControl(2, vote, fromPeerId);
         }
         return;
       }
@@ -901,7 +919,7 @@ export class HostMigrationController {
         if (this.isLocalActingHost()) {
           if (this.isMutationFrozen()) {
             const renewal = this.lease.pendingRenewal(s, fromPeerId) ?? this.lease.request(s, false);
-            if (renewal) this.sendControl(3, renewal, fromPeerId);
+            if (renewal) this.sendControl(2, renewal, fromPeerId);
           } else {
             if (msg.knownAuthorityEpoch && msg.knownAuthorityEpoch < s.authorityEpoch &&
                 s.electorate?.voters.some(([, id]) => id === fromPeerId)) {

@@ -47,7 +47,7 @@ describe('Room quorum', () => {
     }
   });
 
-  it('recovers a silent two-peer outage without needing a fresh transport join event', async () => {
+  it('recovers a silent two-peer outage while keeping a signaling-online host unfrozen and re-syncing the guest without a fresh transport join', async () => {
     const room = await recoveryRoom(undefined, ['pilot']);
     const [pilot] = room.guests;
     try {
@@ -56,10 +56,12 @@ describe('Room quorum', () => {
       room.advance(9000);
       for (const node of [room.host, pilot]) node.tickSelfHealing();
       await Promise.resolve();
-      for (const node of [room.host, pilot]) {
-        expect(node.getHostMigrationController().isMutationFrozen()).toBe(true);
-        expect(node.getSnapshot().lastError).toBe('ROOM_QUORUM_LOST');
-      }
+      // Guest loses host contact and freezes driving/scoring, while the signaling-online
+      // 2-peer host stays anchored and writable (lone guest cannot form a majority).
+      expect(room.host.getHostMigrationController().isMutationFrozen()).toBe(false);
+      expect(room.host.getSnapshot().lastError).toBeNull();
+      expect(pilot.getHostMigrationController().isMutationFrozen()).toBe(true);
+      expect(pilot.getSnapshot().lastError).toBe('ROOM_QUORUM_LOST');
       vi.spyOn(WebRtcRoomTransport.prototype, 'getPeerDiagnosis').mockReturnValue({
         path: 'turn-relay', inspectedAtMs: Date.now(), rttMs: 37,
       });
@@ -82,7 +84,7 @@ describe('Room quorum', () => {
     }
   });
 
-  it('lets an original host continue alone only after a confirmed departure', async () => {
+  it('keeps an anchored 2-peer host writable across an abrupt guest drop and admits a new guest without deadlocking, freezing only on signaling loss', async () => {
     const room = await recoveryRoom(undefined, ['pilot']);
     try {
       await room.guests[0].leaveRoom();
@@ -90,23 +92,32 @@ describe('Room quorum', () => {
       expect(room.host.getSnapshot().lastError).toBeNull();
       await room.guests[0].joinRoomByCode('197538');
       await vi.waitFor(() => expect(room.guests[0].getSnapshot().status).toBe('connected'));
+
+      // Abrupt guest disconnect without signed departure: signaling-online 2-peer host stays writable!
       room.bus.endpoints.delete('pilot');
       for (const leave of room.bus.endpoints.get('host')!.leaveListeners) leave('pilot');
+      expect(room.host.getHostMigrationController().isMutationFrozen()).toBe(false);
+      expect(room.host.getSnapshot().lastError).toBeNull();
+      expect(room.host.publishAuthoritativeMatchTick({ sequence: 42 })).toBe(true);
+      expect(room.host.selectSeat(103, 0).ok).toBe(true);
+
+      // Signaling outage MUST still freeze the host, and signaling recovery unfreezes it cleanly.
+      room.host.getHostMigrationController().setBlocked('signal');
       expect(room.host.getHostMigrationController().isMutationFrozen()).toBe(true);
       expect(room.host.getSnapshot().lastError).toBe('ROOM_QUORUM_LOST');
-      expect(room.host.publishAuthoritativeMatchTick({ sequence: 42 })).toBe(false);
-      const before = room.host.getSnapshot();
-      expect(room.host.updateArena('rmul2027_3v3')).toBe(false);
-      room.host.applyLobbyRules({ allowDirectControl: !before.rules.allowDirectControl });
-      room.host.setRoomAccess({ allowJoin: !before.allowJoin });
-      expect(room.host.selectSeat(103, 0).ok).toBe(false);
-      expect(room.host.getSnapshot()).toEqual(before);
-      for (const join of room.bus.endpoints.get('host')!.joinListeners) join('pilot');
-      expect(room.host.getHostMigrationSnapshot().unreachablePeerIds).toEqual(['pilot']);
-      expect(room.host.getHostMigrationController().isMutationFrozen()).toBe(true);
-      await room.guests[0].joinRoomByCode('197538');
-      await vi.waitFor(() => expect(room.host.getHostMigrationController().isMutationFrozen()).toBe(false));
+      expect(room.host.publishAuthoritativeMatchTick({ sequence: 43 })).toBe(false);
+      room.host.getHostMigrationController().setBlocked(null);
+      expect(room.host.getHostMigrationController().isMutationFrozen()).toBe(false);
       expect(room.host.getSnapshot().lastError).toBeNull();
+
+      // A brand-new guest joining after the previous guest's abrupt drop must NOT deadlock on the departed voter.
+      const newcomer = await room.client('newcomer');
+      await newcomer.joinRoomByCode('197538');
+      await vi.waitFor(() => {
+        expect(newcomer.getSnapshot().status).toBe('connected');
+        expect(room.host.getHostMigrationController().isMutationFrozen()).toBe(false);
+        expect(room.host.getSnapshot().members.filter(m => m.isVerifiedIdentity && m.isOnline)).toHaveLength(2);
+      });
     } finally {
       await room.dispose();
     }
@@ -229,13 +240,14 @@ describe('Room quorum', () => {
     }
   });
 
-  it('keeps a 2-peer host anchored as acting host across a >10s guest stall without flipping to host-unreachable or deadlocking recovery', async () => {
+  it('keeps a 2-peer host unfrozen and anchored across a >10s guest stall and sends lease ballots on unordered Ch2 without deadlocking recovery', async () => {
     const room = await recoveryRoom(undefined, ['pilot']);
     const [pilot] = room.guests;
-    const hostDiag: Array<{ kind: string; detail: Record<string, unknown> }> = [];
-    const unsubDiag = room.host.onDiagnosticEvent((ev) => hostDiag.push(ev));
     try {
-      // Simulate Guest's main thread stalling for 10s (blocking inbound lease votes while WebRTC stays open).
+      // Confirm lease requests travel on reliable-unordered Ch2 (not blocked behind Ch3 checkpoints).
+      expect(room.bus.sentWire.some((w) => w.ns === 'ch2-combat' && tryDecodeMigrationFrame(w.bytes)?.type === 'authority_lease')).toBe(true);
+
+      // Simulate Guest's control plane stalling for 10s while Host's signaling remains online.
       let stallPilot = true;
       const pilotEp = room.bus.endpoints.get('pilot')!;
       const queued: Array<() => void> = [];
@@ -249,22 +261,21 @@ describe('Room quorum', () => {
         });
       }
 
-      // Advance past LEASE_MS (3.6s) + VOTE_HOLD_MS (4.5s) + memberTimeoutMs (8s) = 10s!
+      // Advance past LEASE_MS (3.6s) + VOTE_HOLD_MS (4.5s) = 10s while keeping non-migration traffic alive.
       for (let step = 0; step < 10; step++) {
         room.advance(1_000);
         room.host.tickSelfHealing();
       }
       await Promise.resolve();
 
-      // Host must stay frozen on link loss — NEVER self-step down to actingHostPeerId=null,
-      // NEVER flip modal notice to 'host' ("暂时无法联系房主"), and NEVER evict pilot while frozen.
-      expect(room.host.getHostMigrationController().isMutationFrozen()).toBe(true);
+      // Anchored 2-peer host with live signaling MUST stay writable & unblocked — NEVER freeze,
+      // NEVER self-step down to actingHostPeerId=null, and NEVER flip modal notice to 'host'.
+      expect(room.host.getHostMigrationController().isMutationFrozen()).toBe(false);
       expect(room.host.getHostMigrationSnapshot().actingHostPeerId).toBe('host');
-      expect(room.host.getSnapshot().connectionNotice).toEqual({ reason: 'link', blocking: true });
-      expect(room.host.getSnapshot().members.some((m) => m.peerId === 'pilot' && m.isVerifiedIdentity)).toBe(true);
-      expect(hostDiag.some((e) => e.kind === 'quorum.lost')).toBe(true);
+      expect(room.host.getSnapshot().connectionNotice).toBeNull();
+      expect(room.host.getSnapshot().lastError).toBeNull();
 
-      // Guest wakes up after 10s stall and processes control traffic -> Host recovers cleanly in epoch 1!
+      // Guest wakes up after 10s stall and processes control traffic -> both sides stay converged in epoch 1!
       stallPilot = false;
       for (const deliver of queued.splice(0)) deliver();
       room.advance(1_000);
@@ -281,10 +292,8 @@ describe('Room quorum', () => {
         expect(room.host.getHostMigrationSnapshot().authorityEpoch).toBe(1);
         expect(pilot.getHostMigrationController().isMutationFrozen()).toBe(false);
       });
-      expect(hostDiag.some((e) => e.kind === 'quorum.recovered')).toBe(true);
       expect(LEASE_MS + VOTE_HOLD_MS).toBeLessThan(10_000);
     } finally {
-      unsubDiag();
       await room.dispose();
     }
   });
