@@ -17,6 +17,7 @@ import {
   type RobotInternalState,
   type TeamInternalState,
 } from './refereeInternalTypes';
+import { initializeRuneState } from './refereePowerRune';
 
 export function resolveInitialAmmoForRobot(rules: RuleSetConfig, robotId: number): number {
   if (!isSentryId(robotId)) return rules.initialAmmo;
@@ -191,18 +192,7 @@ export function resetRoundRuntimeState(
   state: RefereeRuntimeState,
   defaultRobotsOffline = false,
 ): void {
-  state.runeMotion = {
-    angle: 0,
-    direction: state.rng() < 0.5 ? -1 : 1,
-    time: 0,
-    amplitude: 0,
-    frequency: 0,
-  };
-  state.runeGranted = 0;
-  state.runePracticeLarge = false;
-  state.runeStopped = false;
-  state.runes[0] = createEmptyRuneSide(1);
-  state.runes[1] = createEmptyRuneSide(1);
+  initializeRuneState(state);
 
   state.controlZones.length = 0;
   state.territories.length = 0;

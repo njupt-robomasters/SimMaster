@@ -3,34 +3,19 @@ import { describe, expect, it } from 'vitest';
 import type { DirectControlInput, RenderPropState } from '@/contracts';
 import {
   DEG_TO_RAD,
-  RAD_TO_DEG,
   vec3,
   wrapAngleRad,
   yawFromQuat,
 } from '../../index';
 import { MujocoDirectEngine } from '../MujocoDirectCore';
 import { KinematicFallbackWorld } from '../KinematicFallbackWorld';
-import { loadManifest, loadRealSceneRequest, makeStep } from './physicsFixture';
+import { loadManifest, loadRealSceneRequest, makeStep, rollPitchDegFromQuat } from './physicsFixture';
 import { analyzeContactsAndClampDepenetration } from '../mujocoContactGuard';
 import {
   createEmptyModelBindings,
   createInitialContactGuardState,
 } from '../mujocoWorkerTypes';
 import { ArenaBallisticsCollider } from '../ArenaBallisticsCollider';
-
-function rollPitchDegFromQuat(q: { x: number; y: number; z: number; w: number }): {
-  rollDeg: number;
-  pitchDeg: number;
-} {
-  const { x, y, z, w } = q;
-  const rm6 = 2 * (x * z - w * y);
-  const rm7 = 2 * (y * z + w * x);
-  const rm8 = 1 - 2 * (x * x + y * y);
-  return {
-    rollDeg: Math.atan2(rm7, rm8) * RAD_TO_DEG,
-    pitchDeg: Math.asin(Math.max(-1, Math.min(1, rm6))) * RAD_TO_DEG,
-  };
-}
 
 function makeBaseProps(overrides: Partial<RenderPropState> = {}): RenderPropState {
   return {

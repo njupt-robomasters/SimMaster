@@ -1,116 +1,8 @@
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import type { ArenaId, RenderPropState } from '@/contracts';
-import { RAD_TO_DEG, RobotManifestRegistry, yawFromQuat } from '../../index';
-import {
-  MujocoDirectEngine,
-  type WorkerLoadSceneRequest,
-  type WorkerStepRequest,
-} from '../MujocoDirectCore';
-import { getDefaultSpawnPose, sampleArenaFloorZ } from '../KinematicFallbackWorld';
-
-const THIS_DIR = path.dirname(fileURLToPath(import.meta.url));
-// web/src/sim/physics/__tests__ -> repository root
-const REPO_ROOT = path.resolve(THIS_DIR, '../../../../..');
-const ASSETS_ROOT = path.join(REPO_ROOT, 'assets');
-
-const registry = new RobotManifestRegistry();
-
-let nextReqId = 1;
-
-function loadRealSceneRequest(
-  arenaId: ArenaId,
-  profileId: 'wheel_leg' | 'tunnel_sentry',
-  robotId: number,
-  spawnYawOverride?: number,
-): WorkerLoadSceneRequest {
-  const arenaDir = path.join(ASSETS_ROOT, 'arenas', arenaId, 'physics');
-  const arenaXml = fs.readFileSync(path.join(arenaDir, 'mujoco.xml'), 'utf8');
-  const propsPath = path.join(arenaDir, 'props.xml');
-  const propsXml = fs.existsSync(propsPath) ? fs.readFileSync(propsPath, 'utf8') : undefined;
-
-  const robotDir = path.join(ASSETS_ROOT, 'robots', profileId);
-  const manifest = JSON.parse(fs.readFileSync(path.join(robotDir, 'robot.json'), 'utf8'));
-  registry.register(manifest);
-
-  const physicsPath = manifest.physicsPath as string;
-  const robotXml = fs.readFileSync(path.join(robotDir, physicsPath), 'utf8');
-  const physicsDir = path.dirname(path.join(robotDir, physicsPath));
-
-  const meshPaths = new Set<string>();
-  const regex = /<mesh[^>]+file="([^"]+)"/g;
-  let match: RegExpExecArray | null;
-  while ((match = regex.exec(robotXml)) !== null) {
-    meshPaths.add(match[1]);
-  }
-
-  const collisionMeshes: Array<{ relativePath: string; bytes: ArrayBuffer }> = [];
-  for (const rel of meshPaths) {
-    const buf = fs.readFileSync(path.join(physicsDir, rel));
-    const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
-    collisionMeshes.push({ relativePath: rel, bytes: ab });
-  }
-
-  const spawn = getDefaultSpawnPose(arenaId, robotId);
-  const floorZ = sampleArenaFloorZ(arenaId, spawn.position.x, spawn.position.y);
-
-  return {
-    type: 'load-scene',
-    requestId: nextReqId++,
-    arenaId,
-    arenaXml,
-    propsXml,
-    robotXml,
-    robotManifest: manifest,
-    spawnPosition: {
-      x: spawn.position.x,
-      y: spawn.position.y,
-      z: floorZ + manifest.standingPose.baseHeightM,
-    },
-    spawnYawRad: spawnYawOverride ?? spawn.yawRad,
-    collisionMeshes,
-  };
-}
-
-function rollPitchDegFromQuat(q: { x: number; y: number; z: number; w: number }): {
-  rollDeg: number;
-  pitchDeg: number;
-} {
-  // Body-to-world 3x3 matrix entries needed for MuJoCo Z-up pitchUp & rollRight
-  const { x, y, z, w } = q;
-  const rm6 = 2 * (x * z - w * y);
-  const rm7 = 2 * (y * z + w * x);
-  const rm8 = 1 - 2 * (x * x + y * y);
-  const pitchRad = Math.asin(Math.max(-1, Math.min(1, rm6)));
-  const rollRad = Math.atan2(rm7, rm8);
-  return {
-    rollDeg: rollRad * RAD_TO_DEG,
-    pitchDeg: pitchRad * RAD_TO_DEG,
-  };
-}
-
-function makeIdleStep(yawRad: number, overrides: Partial<WorkerStepRequest> = {}): WorkerStepRequest {
-  return {
-    type: 'step',
-    dtSec: 0.016, // 6.4 substeps at 0.0025s -> 100 frames = 640 substeps (1.6s)
-    moveForward: 0,
-    moveRight: 0,
-    spinTop: false,
-    spinDirection: 0,
-    jump: false,
-    jumpJustPressed: false,
-    legStance: 'middle',
-    wantFold: false,
-    gimbalWorldYawRad: yawRad,
-    gimbalPitchRad: 0,
-    driveCutActive: false,
-    jumpHeightM: 0.45,
-    wheelFriction: 1.0,
-    ...overrides,
-  };
-}
+import { yawFromQuat } from '../../index';
+import { MujocoDirectEngine } from '../MujocoDirectCore';
+import { loadRealSceneRequest, makeIdleStep, rollPitchDegFromQuat } from './physicsFixture';
 
 function makeTestProps(tSec: number): RenderPropState {
   return {
@@ -157,7 +49,7 @@ describe('Real Headless mujoco-js WASM Stability Soak Suite (Zero Explosions)', 
       async () => {
         const engine = new MujocoDirectEngine();
         try {
-          const req = loadRealSceneRequest(c.arenaId, c.profileId, c.robotId, c.yawRad);
+          const req = loadRealSceneRequest(c.arenaId, c.profileId, c.robotId, { spawnYawOverride: c.yawRad });
           const loaded = await engine.loadScene(req);
           expect(loaded.ok, loaded.error).toBe(true);
 
@@ -226,7 +118,7 @@ describe('Real Headless mujoco-js WASM Stability Soak Suite (Zero Explosions)', 
     const engine = new MujocoDirectEngine();
     try {
       // 1. Red wheel_leg (yaw = pi): forward drive moves along -X, upright < 15 deg
-      const redReq = loadRealSceneRequest('lab_flat', 'wheel_leg', 3, Math.PI);
+      const redReq = loadRealSceneRequest('lab_flat', 'wheel_leg', 3, { spawnYawOverride: Math.PI });
       const redLoaded = await engine.loadScene(redReq);
       expect(redLoaded.ok, redLoaded.error).toBe(true);
 
@@ -263,7 +155,7 @@ describe('Real Headless mujoco-js WASM Stability Soak Suite (Zero Explosions)', 
       expect(minCwWz).toBeLessThan(-2.5);
 
       // 2. Blue tunnel_sentry (yaw = 0): forward drive moves along +X
-      const blueReq = loadRealSceneRequest('lab_flat', 'tunnel_sentry', 107, 0);
+      const blueReq = loadRealSceneRequest('lab_flat', 'tunnel_sentry', 107, { spawnYawOverride: 0 });
       const blueLoaded = await engine.loadScene(blueReq);
       expect(blueLoaded.ok, blueLoaded.error).toBe(true);
 
@@ -283,7 +175,7 @@ describe('Real Headless mujoco-js WASM Stability Soak Suite (Zero Explosions)', 
   it('executes wheel_leg Z/X/C leg height stances and jump impulse + upright landing', async () => {
     const engine = new MujocoDirectEngine();
     try {
-      const req = loadRealSceneRequest('lab_flat', 'wheel_leg', 3, Math.PI);
+      const req = loadRealSceneRequest('lab_flat', 'wheel_leg', 3, { spawnYawOverride: Math.PI });
       const loaded = await engine.loadScene(req);
       expect(loaded.ok, loaded.error).toBe(true);
 
@@ -336,11 +228,11 @@ describe('Real Headless mujoco-js WASM Stability Soak Suite (Zero Explosions)', 
     const engine = new MujocoDirectEngine();
     try {
       // Load wheel_leg first, then switch to tunnel_sentry, then back to wheel_leg
-      const wl1 = await engine.loadScene(loadRealSceneRequest('lab_flat', 'wheel_leg', 3, Math.PI));
+      const wl1 = await engine.loadScene(loadRealSceneRequest('lab_flat', 'wheel_leg', 3, { spawnYawOverride: Math.PI }));
       expect(wl1.ok, wl1.error).toBe(true);
       for (let i = 0; i < 15; i++) engine.step(makeIdleStep(Math.PI));
 
-      const ts = await engine.loadScene(loadRealSceneRequest('lab_flat', 'tunnel_sentry', 7, Math.PI));
+      const ts = await engine.loadScene(loadRealSceneRequest('lab_flat', 'tunnel_sentry', 7, { spawnYawOverride: Math.PI }));
       expect(ts.ok, ts.error).toBe(true);
 
       // Standing pose seeded cleanly
@@ -370,7 +262,7 @@ describe('Real Headless mujoco-js WASM Stability Soak Suite (Zero Explosions)', 
       expect(st.joints['yaw2_joint']).toBeCloseTo(Math.PI * 0.5, 2);
 
       // Switch BACK to wheel_leg (same base_link_col.stl filename, different mesh!) — must stay clean!
-      const wl2 = await engine.loadScene(loadRealSceneRequest('lab_flat', 'wheel_leg', 3, Math.PI));
+      const wl2 = await engine.loadScene(loadRealSceneRequest('lab_flat', 'wheel_leg', 3, { spawnYawOverride: Math.PI }));
       expect(wl2.ok, wl2.error).toBe(true);
       let maxTiltDeg = 0;
       for (let i = 0; i < 60; i++) {

@@ -1,6 +1,3 @@
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
@@ -13,91 +10,16 @@ import {
 } from '@/contracts';
 import {
   MujocoDirectEngine,
-  type WorkerLoadSceneRequest,
   type WorkerStepRequest,
 } from '../MujocoDirectCore';
-import { getDefaultSpawnPose, sampleArenaFloorZ } from '../KinematicFallbackWorld';
+import { loadRealSceneRequest, makeIdleStep } from './physicsFixture';
 import { ChassisEnergy2027 } from '../../referee/ChassisEnergy2027';
 import { RefereeEngine2027 } from '../../referee/RefereeEngine2027';
 import { BottomLeftStatusPanel } from '@/ui/hud/BottomLeftStatusPanel';
 import type { WebMatchSnapshot } from '../../WebLocalSession';
-import type { RobotManifest } from '../../types';
-
-const THIS_DIR = path.dirname(fileURLToPath(import.meta.url));
-const REPO_ROOT = path.resolve(THIS_DIR, '../../../../..');
-const ASSETS_ROOT = path.join(REPO_ROOT, 'assets');
-
-let reqId = 10000;
-
-function loadSceneReq(
-  arenaId: ArenaId,
-  profileId: 'wheel_leg' | 'tunnel_sentry',
-  robotId: number,
-  spawnYawOverride?: number,
-): WorkerLoadSceneRequest {
-  const arenaDir = path.join(ASSETS_ROOT, 'arenas', arenaId, 'physics');
-  const arenaXml = fs.readFileSync(path.join(arenaDir, 'mujoco.xml'), 'utf8');
-  const propsPath = path.join(arenaDir, 'props.xml');
-  const propsXml = fs.existsSync(propsPath) ? fs.readFileSync(propsPath, 'utf8') : undefined;
-
-  const robotDir = path.join(ASSETS_ROOT, 'robots', profileId);
-  const manifest = JSON.parse(
-    fs.readFileSync(path.join(robotDir, 'robot.json'), 'utf8'),
-  ) as RobotManifest;
-  const physicsPath = manifest.physicsPath;
-  const robotXml = fs.readFileSync(path.join(robotDir, physicsPath), 'utf8');
-  const physicsDir = path.dirname(path.join(robotDir, physicsPath));
-
-  const meshPaths = new Set<string>();
-  const regex = /<mesh[^>]+file="([^"]+)"/g;
-  let match: RegExpExecArray | null;
-  while ((match = regex.exec(robotXml)) !== null) {
-    meshPaths.add(match[1]);
-  }
-  const collisionMeshes: Array<{ relativePath: string; bytes: ArrayBuffer }> = [];
-  for (const rel of meshPaths) {
-    const buf = fs.readFileSync(path.join(physicsDir, rel));
-    const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
-    collisionMeshes.push({ relativePath: rel, bytes: ab });
-  }
-
-  const spawn = getDefaultSpawnPose(arenaId, robotId);
-  const floorZ = sampleArenaFloorZ(arenaId, spawn.position.x, spawn.position.y);
-  return {
-    type: 'load-scene',
-    requestId: reqId++,
-    arenaId,
-    arenaXml,
-    propsXml,
-    robotXml,
-    robotManifest: manifest,
-    spawnPosition: {
-      x: spawn.position.x,
-      y: spawn.position.y,
-      z: floorZ + manifest.standingPose.baseHeightM,
-    },
-    spawnYawRad: spawnYawOverride ?? spawn.yawRad,
-    collisionMeshes,
-  };
-}
 
 function makeStep(overrides: Partial<WorkerStepRequest> = {}): WorkerStepRequest {
-  return {
-    type: 'step',
-    dtSec: 0.016,
-    moveForward: 0,
-    moveRight: 0,
-    spinTop: false,
-    spinDirection: 0,
-    jump: false,
-    jumpJustPressed: false,
-    legStance: 'middle',
-    wantFold: false,
-    gimbalWorldYawRad: Math.PI,
-    gimbalPitchRad: 0,
-    driveCutActive: false,
-    jumpHeightM: 0.45,
-    wheelFriction: 1.0,
+  return makeIdleStep(Math.PI, {
     maxSpeedMps: 3.4,
     spinRateRadS: 9.0,
     moveAccelMps2: 24.0,
@@ -108,7 +30,7 @@ function makeStep(overrides: Partial<WorkerStepRequest> = {}): WorkerStepRequest
     powerTripEnabled: false,
     drivePowered: true,
     ...overrides,
-  };
+  });
 }
 
 function assertForwardTranslation(
@@ -157,7 +79,7 @@ describe('WheelLeg & TunnelSentry Sustained Movement, Zero WASM Leak & NaN Immun
     for (const { arenaId, profileId } of scenarios) {
       const engine = new MujocoDirectEngine();
       try {
-        const loaded = await engine.loadScene(loadSceneReq(arenaId, profileId, 3));
+        const loaded = await engine.loadScene(loadRealSceneRequest(arenaId, profileId, 3));
         expect(loaded.ok, loaded.error).toBe(true);
 
         const internal = engine as unknown as { data: { qpos: Float64Array } };
@@ -249,7 +171,7 @@ describe('WheelLeg & TunnelSentry Sustained Movement, Zero WASM Leak & NaN Immun
   it('recovers cleanly from corrupt NaN step inputs and simulated MuJoCo internal reset without wedging energy or translation', async () => {
     const engine = new MujocoDirectEngine();
     try {
-      const loaded = await engine.loadScene(loadSceneReq('lab_flat', 'wheel_leg', 3, Math.PI));
+      const loaded = await engine.loadScene(loadRealSceneRequest('lab_flat', 'wheel_leg', 3, { spawnYawOverride: Math.PI }));
       expect(loaded.ok, loaded.error).toBe(true);
 
       // Move away from spawn first

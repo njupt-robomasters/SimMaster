@@ -6,28 +6,23 @@ import {
 import {
   canActivateRobot,
   emitRefereeEvent,
-  getLogisticsLambdaForTeam,
   getTeamState,
-  isOutOfCombat,
   isPracticeStage,
   isRobotAlive,
   MATCH_STAGE,
   oppositeTeam,
   stopOutpostRotationState,
   teamIndex,
+  type FieldRewardCallbacks,
   type RefereeBuffState,
   type RefereeRuntimeState,
   type RobotInternalState,
   type TerritoryInternal,
 } from './refereeInternalTypes';
+import { updateSupply } from './refereeSupply';
 
-export interface ZoneFieldCallbacks {
-  addBuff: (
-    robotId: number,
-    buff: Omit<RefereeBuffState, 'totalSeconds'> & { totalSeconds?: number },
-  ) => void;
-  addExperience: (robot: RobotInternalState, amount: number) => void;
-}
+export type ZoneFieldCallbacks = FieldRewardCallbacks;
+export { computeHealingRate, friendlyOutpost, updateHealingRate, updateSupply } from './refereeSupply';
 
 export function isFortressShieldBuff(b: RefereeBuffState): boolean {
   return b.sourceCode === RefereeBuffSource.Fortress && b.kind === RefereeBuffKind.Defense;
@@ -39,119 +34,6 @@ export function isEnemyFortressBuff(b: RefereeBuffState): boolean {
 
 export function onFortress(robot: RobotInternalState, half: 'red' | 'blue'): boolean {
   return canActivateRobot(robot) && (robot.rfidMask & (1n << BigInt(4 + teamIndex(half)))) !== 0n;
-}
-
-export function friendlyOutpost(
-  state: RefereeRuntimeState,
-  robot: RobotInternalState,
-): 'red' | 'blue' | null {
-  for (const t of state.territories) {
-    if (
-      t.kind === RefereeTerritoryKind.Outpost &&
-      t.temporaryOwner === null &&
-      t.fullOwner === robot.team &&
-      (robot.rfidMask & (1n << BigInt(8 + teamIndex(t.team)))) !== 0n
-    ) {
-      return t.team;
-    }
-  }
-  return null;
-}
-
-export function computeHealingRate(
-  state: RefereeRuntimeState,
-  robot: RobotInternalState,
-): number {
-  if (state.rules.arenaId === 'rmuc2027_7v7') {
-    const rate = state.matchElapsed >= 240 - 1e-8 && isOutOfCombat(state, robot) ? 0.25 : 0.1;
-    return robot.maxHp * rate * getLogisticsLambdaForTeam(state, robot.team);
-  }
-  const deficit =
-    getTeamState(state, oppositeTeam(robot.team)).control - getTeamState(state, robot.team).control;
-  return robot.maxHp * (deficit >= 400 ? 0.5 : deficit >= 200 ? 0.33 : 0.25);
-}
-
-export function updateHealingRate(state: RefereeRuntimeState, robot: RobotInternalState): void {
-  for (const buff of robot.buffs) {
-    if (
-      buff.kind !== RefereeBuffKind.Healing ||
-      (buff.sourceCode !== RefereeBuffSource.Supply &&
-        buff.sourceCode !== RefereeBuffSource.OutpostTerritory)
-    ) {
-      continue;
-    }
-    buff.value =
-      computeHealingRate(state, robot) *
-      (buff.sourceCode === RefereeBuffSource.OutpostTerritory ? 0.5 : 1);
-  }
-}
-
-export function updateSupply(
-  state: RefereeRuntimeState,
-  robot: RobotInternalState,
-  callbacks: ZoneFieldCallbacks,
-): void {
-  const seven = state.rules.arenaId === 'rmuc2027_7v7';
-  const atBase = seven && (robot.rfidMask & (1n << BigInt(2 + teamIndex(robot.team)))) !== 0n;
-  const post = friendlyOutpost(state, robot);
-
-  if (robot.weaknessRemaining > 0) {
-    if (!robot.atSupply && !atBase && post === null) return;
-    robot.weaknessRemaining = 0;
-    robot.weaknessTotal = 0;
-    if (!seven || robot.invulnerableFromReadBarRespawn) {
-      const minimum = seven ? 10 : 0;
-      robot.invulnerableRemaining = Math.min(
-        robot.invulnerableRemaining,
-        Math.max(0, minimum - robot.invulnerableElapsed),
-      );
-      if (robot.invulnerableRemaining <= 1e-8) {
-        robot.invulnerableRemaining = 0;
-        robot.invulnerableTotal = 0;
-        robot.invulnerableFromReadBarRespawn = false;
-      } else {
-        robot.invulnerableTotal = minimum;
-      }
-    }
-  }
-
-  robot.canBuyHere =
-    robot.atSupply ||
-    atBase ||
-    post !== null ||
-    (seven && (robot.rfidMask & (1n << 10n)) !== 0n);
-
-  if (atBase) {
-    callbacks.addBuff(robot.id, {
-      kind: RefereeBuffKind.Defense,
-      value: 0.5,
-      remainingSeconds: 2.0,
-      source: 'renderOptionsSchema.Base',
-      sourceCode: RefereeBuffSource.BaseTerritory,
-      isSustainedActive: true,
-    });
-  }
-  if (robot.atSupply) {
-    callbacks.addBuff(robot.id, {
-      kind: RefereeBuffKind.Healing,
-      value: computeHealingRate(state, robot),
-      remainingSeconds: 2.0,
-      source: 'refereeModels.SupplyZone',
-      sourceCode: RefereeBuffSource.Supply,
-      isSustainedActive: true,
-    });
-  }
-  if (post !== null) {
-    callbacks.addBuff(robot.id, {
-      kind: RefereeBuffKind.Healing,
-      value: computeHealingRate(state, robot) / 2,
-      remainingSeconds: 2.0,
-      source: 'terrain.OutpostPoint',
-      sourceCode: RefereeBuffSource.OutpostTerritory,
-      isSustainedActive: true,
-      outpostSide: post,
-    });
-  }
 }
 
 export function updateHighGroundState(
@@ -310,16 +192,7 @@ export function updateFortressesState(
       refreshReserveAmmo(state, owner);
     }
 
-    if (!enemyAllowed) {
-      for (const enemy of state.robots.values()) {
-        if (enemy.team !== side) {
-          enemy.buffs = enemy.buffs.filter((b) => !isEnemyFortressBuff(b));
-        }
-      }
-      continue;
-    }
-
-    if ((state.openBaseMask & (1 << i)) !== 0) {
+    if (!enemyAllowed || (state.openBaseMask & (1 << i)) !== 0) {
       for (const enemy of state.robots.values()) {
         if (enemy.team !== side) {
           enemy.buffs = enemy.buffs.filter((b) => !isEnemyFortressBuff(b));

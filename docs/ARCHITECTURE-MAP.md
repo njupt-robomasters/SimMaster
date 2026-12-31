@@ -26,8 +26,8 @@ markmap:
   - `RenderShmBackend`：`RenderProtocolClient` 通过 [Render Protocol v2](../proto/render-v2.md) 控制本机原生渲染。Electron 直读 `SMFB` 共享内存，浏览器优先用 WebCodecs 解码 WS 上传来的 H.264/HEVC，无硬件支持时接收 BGRA8。两种传输共用首帧相机序号和切换代次
   - 预留槽位：`wgpu-native`
 - **物理与 2027 裁判 (`src/sim/`)**
-  - Web Worker `mujoco-js`（WASM 物理步进，按 `robot.json` + `mujoco.xml` 声明式驱动）
-  - 2027 官方裁判内核（7V7 / 3V3 / 1V1 / 平地实验室、动态机关道具、热量/功率/增益/复活）
+  - [物理桥](../web/src/sim/physics/MODULE.md) 管理 Worker 和场景代次，分开处理资产收集、输入积压和回包。Worker 依据 `robot.json` 与 `mujoco.xml` 驱动 `mujoco-js`。
+  - [裁判内核](../web/src/sim/referee/MODULE.md) 拆分赛制参数、伤害与补给、占领、复活和结算。[场地道具](../web/src/sim/props/MODULE.md) 按设备接收操作，向裁判与渲染提供同步快照。
   - 虚拟传感器预览（工业相机成像预设）
 - **跨网联机与身份 (`src/net/`, `src/identity/`)**
   - 无账号 Ed25519 PKCS#8 身份（`.pem` 头部校验 + 公钥派生 12 位 UID）

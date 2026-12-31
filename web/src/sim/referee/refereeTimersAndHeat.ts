@@ -4,17 +4,16 @@ import {
   effectiveCoolingRate,
   emitRefereeEvent,
   getTeamState,
-  isHeavyId,
   isRobotAlive,
   MATCH_STAGE,
   teamIndex,
   type RefereeRuntimeState,
 } from './refereeInternalTypes';
-import { computeRemoteHealing, onRobotDeathState } from './refereeCombatAndEconomy';
+import { onRobotDeathState } from './refereeRespawn';
+import { advanceDeliveries, updateHealingRate } from './refereeSupply';
 import {
   isFortressShieldBuff,
   releaseFortressState,
-  updateHealingRate,
 } from './refereeTerritoriesAndFortress';
 
 function awardAtRemaining(
@@ -163,59 +162,7 @@ export function advanceRobotTimersState(state: RefereeRuntimeState, dt: number):
       robot.healingAccumulator = 0;
     }
 
-    if (robot.pendingAmmoDelay > 0) {
-      robot.pendingAmmoDelay = Math.max(0, robot.pendingAmmoDelay - dt);
-      if (robot.pendingAmmoDelay <= 1e-9) {
-        const ammo = robot.pendingAmmo;
-        if (isRobotAlive(robot)) {
-          robot.ammoRemaining += ammo;
-          const caliber = isHeavyId(robot.id) ? '42mm' : '17mm';
-          emitRefereeEvent(
-            state,
-            'remote_ammo_effective',
-            `${robot.id % 100}号机器人远程兑换 ${caliber} 弹丸已生效`,
-            'success',
-            robot.team === 'red' ? 1 : 2,
-          );
-          state.onSupplyDelivered?.(robot.id, ammo, 0);
-        }
-        robot.pendingAmmo = 0;
-        robot.pendingAmmoDelay = 0;
-      }
-    }
-
-    if (robot.pendingHealDelay > 0) {
-      robot.pendingHealDelay = Math.max(0, robot.pendingHealDelay - dt);
-      if (robot.pendingHealDelay <= 1e-9) {
-        const before = robot.hp;
-        const valid = robot.isOnline && isRobotAlive(robot);
-        if (valid) {
-          robot.hp = Math.min(robot.maxHp, robot.hp + computeRemoteHealing(state, robot));
-        }
-        robot.pendingHealDelay = 0;
-        robot.pendingHealAmount = 0;
-        robot.pendingHealCost = 0;
-        const targetTeam: 1 | 2 = robot.team === 'red' ? 1 : 2;
-        if (valid) {
-          emitRefereeEvent(
-            state,
-            'remote_heal_effective',
-            `${robot.id % 100}号机器人远程兑换 60% 血量已生效`,
-            'success',
-            targetTeam,
-          );
-          state.onSupplyDelivered?.(robot.id, 0, robot.hp - before);
-        } else {
-          emitRefereeEvent(
-            state,
-            'remote_heal_invalid',
-            `${robot.id % 100}号机器人远程兑换 60% 血量无效`,
-            'error',
-            targetTeam,
-          );
-        }
-      }
-    }
+    advanceDeliveries(state, robot, dt);
 
     if (robot.isOnline && !robot.ejected && !isRobotAlive(robot) && robot.respawnRemaining > 0) {
       const accel =

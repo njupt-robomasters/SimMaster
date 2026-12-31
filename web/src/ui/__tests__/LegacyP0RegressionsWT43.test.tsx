@@ -15,6 +15,7 @@ import { resolveRobotLedState } from '@/sim/sessionFrameAssembler';
 import { RefereeBuffKind } from '@/sim/referee/RuleSet2027';
 import { WebLocalSession } from '@/sim/WebLocalSession';
 import { PhysicsBridge } from '@/sim/physics/PhysicsBridge';
+import type { MujocoWorkerInbound } from '@/sim/physics/MujocoDirectCore';
 import { RobotManifestRegistry } from '@/sim/RobotManifestRegistry';
 import { useAppStore } from '@/store';
 import { canOpenRespawnModal } from '@/ui/ArenaViewport';
@@ -628,11 +629,11 @@ describe('WT-43 Legacy P0 & P1 Regressions Suite', () => {
       session.dispose();
 
       // Verify PhysicsBridge forwards non-zero z, gimbalWorldYawRad, and gimbalPitchRad in worker `set-pose`
-      const postedMessages: unknown[] = [];
+      const postedMessages: MujocoWorkerInbound[] = [];
       const fakeWorker = {
         onmessage: null as ((ev: MessageEvent) => void) | null,
         onerror: null as ((ev: ErrorEvent) => void) | null,
-        postMessage: (msg: unknown) => {
+        postMessage: (msg: MujocoWorkerInbound) => {
           postedMessages.push(msg);
         },
         terminate: () => {},
@@ -640,38 +641,36 @@ describe('WT-43 Legacy P0 & P1 Regressions Suite', () => {
       const bridge = new PhysicsBridge({
         enableWasmWorker: true,
         workerFactory: () => fakeWorker as unknown as Worker,
+        fetchImpl: async () => new Response('<mujoco><worldbody/></mujoco>'),
       });
       const manifest = new RobotManifestRegistry().getSync('wheel_leg');
-      bridge.spawnRobot(3, manifest, {
+      await bridge.loadArena('lab_flat', 3, manifest);
+      await bridge.waitForPendingLoad();
+      const load = postedMessages.find((msg) => msg.type === 'load-scene');
+      expect(load).toBeDefined();
+      const spawn = {
         position: { x: 2.5, y: -1.0, z: 0.85 },
         yawRad: 0.9,
         gimbalWorldYawRad: 1.4,
         gimbalPitchRad: -0.22,
-      });
-      // Simulate worker ready & invoke postWorkerSpawnPose via spawnRobot when wasmReady=true
-      (bridge as unknown as { worker: unknown; wasmReady: boolean; localRobotId: number }).worker = fakeWorker;
-      (bridge as unknown as { wasmReady: boolean }).wasmReady = true;
-      (bridge as unknown as { localRobotId: number }).localRobotId = 3;
-      bridge.spawnRobot(3, manifest, {
-        position: { x: 2.5, y: -1.0, z: 0.85 },
-        yawRad: 0.9,
-        gimbalWorldYawRad: 1.4,
-        gimbalPitchRad: -0.22,
-      });
-
-      const setPoseMsg = postedMessages.find(
-        (m) => typeof m === 'object' && m !== null && (m as { type?: string }).type === 'set-pose',
-      ) as {
-        position: { x: number; y: number; z: number };
-        yawRad: number;
-        gimbalWorldYawRad: number;
-        gimbalPitchRad: number;
       };
-      expect(setPoseMsg).toBeDefined();
-      expect(setPoseMsg.position.z).toBeCloseTo(0.85, 3);
-      expect(setPoseMsg.yawRad).toBeCloseTo(0.9, 3);
-      expect(setPoseMsg.gimbalWorldYawRad).toBeCloseTo(1.4, 3);
-      expect(setPoseMsg.gimbalPitchRad).toBeCloseTo(-0.22, 3);
+      const poses = () => postedMessages.filter((msg) => msg.type === 'set-pose');
+      bridge.spawnRobot(3, manifest, spawn);
+      expect(poses()).toHaveLength(0);
+      fakeWorker.onmessage?.(new MessageEvent('message', {
+        data: { type: 'scene-loaded', requestId: load!.requestId, ok: true },
+      }));
+      expect(bridge.isWasmReady()).toBe(true);
+      expect(poses()).toHaveLength(1);
+      bridge.spawnRobot(3, manifest, spawn);
+      expect(poses()).toHaveLength(2);
+      for (const setPoseMsg of poses()) {
+        expect(setPoseMsg).toBeDefined();
+        expect(setPoseMsg.position.z).toBeCloseTo(0.85, 3);
+        expect(setPoseMsg.yawRad).toBeCloseTo(0.9, 3);
+        expect(setPoseMsg.gimbalWorldYawRad).toBeCloseTo(1.4, 3);
+        expect(setPoseMsg.gimbalPitchRad).toBeCloseTo(-0.22, 3);
+      }
 
       bridge.dispose();
     });
