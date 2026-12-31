@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { WebLocalSession } from '@/sim/WebLocalSession';
 import { EMPTY_DIRECT_INPUT } from '@/sim/sessionFrameAssembler';
 import { MultiplayerSessionBridge } from '../MultiplayerSessionBridge';
+import { LEASE_MS, VOTE_HOLD_MS } from '../migration/AuthorityLease';
+import { tryDecodeMigrationFrame } from '../migration/migrationFrames';
 import { WebRtcRoomTransport } from '../WebRtcRoomTransport';
 import { recoveryRoom } from './roomRecoveryFixture';
 
@@ -223,6 +225,66 @@ describe('Room quorum', () => {
       rttSpy.mockRestore();
     } finally {
       vi.restoreAllMocks();
+      await room.dispose();
+    }
+  });
+
+  it('keeps a 2-peer host anchored as acting host across a >10s guest stall without flipping to host-unreachable or deadlocking recovery', async () => {
+    const room = await recoveryRoom(undefined, ['pilot']);
+    const [pilot] = room.guests;
+    const hostDiag: Array<{ kind: string; detail: Record<string, unknown> }> = [];
+    const unsubDiag = room.host.onDiagnosticEvent((ev) => hostDiag.push(ev));
+    try {
+      // Simulate Guest's main thread stalling for 10s (blocking inbound lease votes while WebRTC stays open).
+      let stallPilot = true;
+      const pilotEp = room.bus.endpoints.get('pilot')!;
+      const queued: Array<() => void> = [];
+      for (const [ns, receive] of pilotEp.receivers) {
+        pilotEp.receivers.set(ns, (bytes, from) => {
+          if (stallPilot && tryDecodeMigrationFrame(bytes as Uint8Array)) {
+            queued.push(() => receive(bytes, from));
+          } else {
+            receive(bytes, from);
+          }
+        });
+      }
+
+      // Advance past LEASE_MS (3.6s) + VOTE_HOLD_MS (4.5s) + memberTimeoutMs (8s) = 10s!
+      for (let step = 0; step < 10; step++) {
+        room.advance(1_000);
+        room.host.tickSelfHealing();
+      }
+      await Promise.resolve();
+
+      // Host must stay frozen on link loss — NEVER self-step down to actingHostPeerId=null,
+      // NEVER flip modal notice to 'host' ("暂时无法联系房主"), and NEVER evict pilot while frozen.
+      expect(room.host.getHostMigrationController().isMutationFrozen()).toBe(true);
+      expect(room.host.getHostMigrationSnapshot().actingHostPeerId).toBe('host');
+      expect(room.host.getSnapshot().connectionNotice).toEqual({ reason: 'link', blocking: true });
+      expect(room.host.getSnapshot().members.some((m) => m.peerId === 'pilot' && m.isVerifiedIdentity)).toBe(true);
+      expect(hostDiag.some((e) => e.kind === 'quorum.lost')).toBe(true);
+
+      // Guest wakes up after 10s stall and processes control traffic -> Host recovers cleanly in epoch 1!
+      stallPilot = false;
+      for (const deliver of queued.splice(0)) deliver();
+      room.advance(1_000);
+      room.host.tickSelfHealing();
+      pilot.tickSelfHealing();
+      await vi.waitFor(() => {
+        expect(room.host.getHostMigrationController().isMutationFrozen()).toBe(false);
+        expect(room.host.getSnapshot()).toMatchObject({
+          isHost: true,
+          status: 'connected',
+          lastError: null,
+          connectionNotice: null,
+        });
+        expect(room.host.getHostMigrationSnapshot().authorityEpoch).toBe(1);
+        expect(pilot.getHostMigrationController().isMutationFrozen()).toBe(false);
+      });
+      expect(hostDiag.some((e) => e.kind === 'quorum.recovered')).toBe(true);
+      expect(LEASE_MS + VOTE_HOLD_MS).toBeLessThan(10_000);
+    } finally {
+      unsubDiag();
       await room.dispose();
     }
   });

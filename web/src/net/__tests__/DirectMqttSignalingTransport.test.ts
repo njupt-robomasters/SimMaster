@@ -9,6 +9,7 @@ import {
   DirectMqttSignalingTransport,
   deriveDirectMqttRoomHash,
 } from '../transport/DirectMqttSignalingTransport';
+import { SYMMETRIC_DIRECT_PROBE_MS } from '../transport/RtcPeerSession';
 import { MockTrickleRtcFabric, type FakeTricklePc } from './fixtures/MockTrickleRtcFabric';
 import { InMemoryMqttBrokerNetwork } from './fixtures/InMemoryMqttBrokerNetwork';
 import { bytesToUtf8, utf8ToBytes } from '@/identity/cryptoPrimitives';
@@ -242,6 +243,44 @@ describe('DirectMqttSignalingTransport — Trickle ICE, Perfect Negotiation & Un
       expect(peers.every((peer) => peer.getPeerIds().length === 1)).toBe(true);
     } finally {
       for (const peer of peers) await peer.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it('switches stalled direct ICE to relayOnly in 3s when either side reports symmetric NAT with TURN configured', async () => {
+    vi.useFakeTimers();
+    const net = new InMemoryMqttBrokerNetwork();
+    const fabric = new MockTrickleRtcFabric();
+    fabric.requireRelay = true;
+    const options = {
+      roomCode: 'sym1', mqttRelayUrls: ['wss://broker.test/mqtt'],
+      iceServers: [{ urls: 'turn:relay.test', username: 'temporary', credential: 'mock' }],
+      wsCtor: net.createWebSocketCtor(), rtcPeerConnectionCtor: fabric.createCtor(),
+    };
+    const conePeer = new DirectMqttSignalingTransport({ ...options, selfId: 'peer_cone' });
+    const symPeer = new DirectMqttSignalingTransport({ ...options, selfId: 'peer_sym' });
+    conePeer.setLocalNatType('cone');
+    symPeer.setLocalNatType('symmetric');
+    try {
+      await conePeer.connect();
+      await symPeer.connect();
+      // Before SYMMETRIC_DIRECT_PROBE_MS (3s), direct probe is still open so same-LAN host pairs can win.
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(fabric.createdPcs).toHaveLength(2);
+      expect(fabric.createdPcs.every((pc) => pc.config?.iceTransportPolicy === 'all')).toBe(true);
+      // Right after 3s (well before the 8s generic ICE_ATTEMPT_MS), symmetric pair switches to relayOnly!
+      await vi.advanceTimersByTimeAsync(SYMMETRIC_DIRECT_PROBE_MS - 1_000 + 250);
+      for (const pc of fabric.createdPcs) {
+        expect(pc.config?.iceTransportPolicy).toBe('relay');
+        pc.emitCandidate('relay');
+        pc.finishGathering();
+      }
+      await vi.advanceTimersByTimeAsync(50);
+      expect(conePeer.getPeerIds()).toEqual(['peer_sym']);
+      expect(symPeer.getPeerIds()).toEqual(['peer_cone']);
+    } finally {
+      await conePeer.close();
+      await symPeer.close();
       vi.useRealTimers();
     }
   });

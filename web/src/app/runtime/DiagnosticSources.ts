@@ -29,6 +29,7 @@ export function bindDiagnosticSources(
         const member = roomMembers.find(m => m.peerId === peer.peerId);
         const route = topology?.routes.get(peer.peerId);
         const firstHop = topology?.edges.find(e => e.fromId === topology.selfId && e.toId === route?.nextHopId);
+        const meta = multiplayer.getPeerDiagnosticMeta?.(peer.peerId);
         return {
           localCandidates: peer.localCandidates,
           remoteCandidates: peer.remoteCandidates,
@@ -38,6 +39,11 @@ export function bindDiagnosticSources(
           relayCount: route?.relayCount,
           firstHopLossTier: firstHop?.lossTier,
           relayOnly: peer.relayOnly,
+          ...(meta?.degraded ? { degraded: true } : {}),
+          ...(meta && meta.silenceMs !== null ? { silenceMs: meta.silenceMs } : {}),
+          ...(peer.remoteNatType && peer.remoteNatType !== 'unknown' ? { remoteNat: peer.remoteNatType } : {}),
+          ...(peer.iceConnectionState && peer.iceConnectionState !== 'connected' ? { iceState: peer.iceConnectionState } : {}),
+          ...(peer.connectionState && peer.connectionState !== 'connected' ? { connState: peer.connectionState } : {}),
         };
       }),
       forwarded: stats?.forwarded ?? 0,

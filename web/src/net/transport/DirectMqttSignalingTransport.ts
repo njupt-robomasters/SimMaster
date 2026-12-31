@@ -219,6 +219,9 @@ export class DirectMqttSignalingTransport {
   setLocalNatType(natType: NatType): void {
     if (this.localNatType === natType) return;
     this.localNatType = natType;
+    if (natType === 'symmetric') {
+      for (const session of this.sessions.values()) session.notifyLocalNatUpdated();
+    }
     if (this.started && !this.closed) this.signaling.announce();
   }
 
@@ -345,6 +348,7 @@ export class DirectMqttSignalingTransport {
     const active = (): boolean => this.sessions.get(peerId) === session;
     const session: RtcPeerSession = new RtcPeerSession({
       peerId, polite: this.selfId < peerId, generation: generation ?? this.generationFloor.get(peerId), forceRelay,
+      localNatType: () => this.localNatType,
       pc: new this.pcCtor!({ iceServers, iceTransportPolicy: forceRelay ? 'relay' : 'all' }),
       now: this.now, iceServers,
       handshakeTimeoutMs: Math.max(500, this.options.handshakeTimeoutMs ?? ICE_ATTEMPT_MS),

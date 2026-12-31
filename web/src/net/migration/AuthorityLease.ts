@@ -91,6 +91,13 @@ export function replaceVoter(roster: AuthorityRoster, uid: string, peer: string)
   return proposedRoster(roster.version, voters, roster.previous ?? roster.voters);
 }
 
+export interface LeaseRejectEvent {
+  op: 'vote' | 'collect';
+  peerId: string;
+  reason: string;
+  detail?: Record<string, unknown>;
+}
+
 export class AuthorityLease {
   readonly voters = new Map<string, string>();
   private readonly pending = new Map<string, Ballot>();
@@ -99,6 +106,7 @@ export class AuthorityLease {
   private heldUntil = 0;
   private wallUntil = 0;
   private holderEpoch = 0;
+  private confirmedEpoch = 0;
   private holderPeer?: string;
   private awaitingRenewalAt?: number;
   private retired = false;
@@ -112,6 +120,7 @@ export class AuthorityLease {
     private readonly identity: IdentityService,
     private readonly now: () => number,
     private readonly wall: () => number,
+    private readonly onReject?: (event: LeaseRejectEvent) => void,
   ) {}
 
   private holdFrom(monotonic: number, wall: number): void {
@@ -215,6 +224,21 @@ export class AuthorityLease {
     return this.awaitingRenewalAt !== undefined && this.now() - this.awaitingRenewalAt >= VOTE_HOLD_MS;
   }
 
+  /**
+   * Stepping down to a new election term resolves ties between unconfirmed nominees,
+   * but MUST NOT fire during an uncommitted roster change (`electorate.previous`) or on
+   * an already-confirmed 2-voter incumbent (where the lone peer cannot advance the term
+   * alone and stepping down drops `recovery`, creating a permanent deadlock).
+   */
+  canStepDownOnStall(s: MigrationRuntimeState): boolean {
+    if (!this.stalled()) return false;
+    if (s.electorate?.previous) return false;
+    if (this.voters.size <= 2 && this.confirmedEpoch === s.authorityEpoch && this.holderPeer === s.selfPeerId) {
+      return false;
+    }
+    return true;
+  }
+
   cancelBallot(): void {
     this.pending.clear();
     this.latestPending = undefined;
@@ -242,8 +266,15 @@ export class AuthorityLease {
     this.holderPeer = s.actingHostPeerId;
     // A delayed transfer can arrive after another majority was elected. Nomination
     // changes the intended candidate, not its authority to write before the next vote.
-    if (bootstrap && s.selfPeerId === s.actingHostPeerId) this.holdFrom(now, this.wall());
-    else this.heldUntil = this.wallUntil = 0;
+    if (bootstrap && s.selfPeerId === s.actingHostPeerId) {
+      this.holdFrom(now, this.wall());
+      this.confirmedEpoch = s.authorityEpoch;
+    } else {
+      this.heldUntil = this.wallUntil = 0;
+      if (this.confirmedEpoch !== s.authorityEpoch || s.selfPeerId !== s.actingHostPeerId) {
+        this.confirmedEpoch = 0;
+      }
+    }
     if (s.selfPeerId === s.actingHostPeerId && !this.isHeld(s)) s.mutationFrozen = true;
     this.renewAt = 0;
   }
@@ -266,7 +297,7 @@ export class AuthorityLease {
     return vote.request;
   }
 
-  private reserve(r: LeaseRequest, now: number) {
+  private reserve(r: LeaseRequest, now: number, keepElectionWindow = false) {
     const existing = this.granted;
     if (existing && (r.epoch < existing.epoch || (existing.peer !== r.candidate &&
         (existing.until > now || r.epoch === existing.epoch)))) return false;
@@ -274,7 +305,11 @@ export class AuthorityLease {
     if (this.latestPending && (this.latestPending.request.epoch !== r.epoch || this.latestPending.request.candidate !== r.candidate)) {
       this.cancelBallot();
     }
-    this.granted = { peer: r.candidate, epoch: r.epoch, until: now + VOTE_HOLD_MS };
+    const until = keepElectionWindow && existing && existing.peer === r.candidate &&
+      existing.epoch === r.epoch && existing.until > now
+      ? existing.until
+      : now + VOTE_HOLD_MS;
+    this.granted = { peer: r.candidate, epoch: r.epoch, until };
     return true;
   }
 
@@ -284,13 +319,23 @@ export class AuthorityLease {
     if (this.retired || !s.electorate || now < this.renewAt || this.voters.get(s.selfPublicId) !== s.selfPeerId ||
         (this.voters.size === 1 && !election)) return;
     if (!election && s.mutationFrozen) this.awaitingRenewalAt ??= now;
+    // Keep one active election ballot per VOTE_HOLD_MS window instead of bumping epoch every
+    // RENEW_MS (which would otherwise refresh split-vote promises forever in a 2-vs-2 livelock).
+    if (election && this.latestPending &&
+        this.latestPending.request.epoch > s.authorityEpoch &&
+        this.latestPending.request.candidate === s.selfPeerId &&
+        this.granted && this.granted.until > now &&
+        now < this.latestPending.issuedAt + LEASE_MS && wall < this.latestPending.wallIssuedAt + LEASE_MS) {
+      this.renewAt = now + RENEW_MS;
+      return this.latestPending.request;
+    }
     const epoch = election ? Math.max(s.authorityEpoch, this.granted?.epoch ?? 0) + 1 : s.authorityEpoch;
     const request: LeaseRequest = {
       type: 'authority_lease', roomId: s.roomId, epoch, candidate: s.selfPeerId,
       candidateId: s.selfPublicId, roster: this.rosterDigest, nonce: bytesToHex(getRandomBytes(16)),
-      ...(!election && s.mutationFrozen ? { recovery: s.electorate } : {}),
+      ...(!election && (s.mutationFrozen || Boolean(s.electorate.previous)) ? { recovery: s.electorate } : {}),
     };
-    if (!this.reserve(request, now)) return;
+    if (!this.reserve(request, now, election)) return;
     this.prunePending(now, wall);
     if (this.pending.size >= MAX_INFLIGHT_BALLOTS) {
       const oldest = this.pending.keys().next().value;
@@ -326,31 +371,89 @@ export class AuthorityLease {
 
   async vote(s: MigrationRuntimeState, peer: string, req: LeaseRequest, rejoining = false): Promise<LeaseVote | undefined> {
     const identity = this.identity.getIdentity();
+    const reject = (reason: string, detail?: Record<string, unknown>) => {
+      this.onReject?.({ op: 'vote', peerId: peer, reason, detail });
+      return undefined;
+    };
+    const isCurrentVoter = () => this.voters.get(s.selfPublicId) === s.selfPeerId;
+    const canRecoverFromKnownHost = () =>
+      (this.voters.size === 0 || this.voters.get(req.candidateId) === peer) && this.canRecover(s, peer, req);
     const eligible = () => rejoining ? this.canRecover(s, peer, req) :
-      this.voters.get(s.selfPublicId) === s.selfPeerId && (this.matches(s, peer, req) ||
-        (this.voters.get(req.candidateId) === peer && this.canRecover(s, peer, req)));
-    if (!identity || this.retired || !eligible()) return;
-    if (req.epoch === s.authorityEpoch && peer !== s.actingHostPeerId) return;
+      (isCurrentVoter() && this.matches(s, peer, req)) || canRecoverFromKnownHost();
+    if (!identity) return reject('no-identity');
+    if (this.retired) return reject('retired');
+    if (!eligible()) {
+      return reject(
+        rejoining ? 'rejoining-cannot-recover' : isCurrentVoter() ? 'roster-mismatch' : 'not-in-voters',
+        {
+          reqEpoch: req.epoch,
+          localEpoch: s.authorityEpoch,
+          localVersion: s.electorate?.version ?? 0,
+          reqVersion: req.recovery?.version ?? null,
+          hasRecovery: Boolean(req.recovery),
+          actingHostMatches: s.actingHostPeerId === peer,
+          voters: this.voters.size,
+        },
+      );
+    }
+    if (req.epoch === s.authorityEpoch && peer !== s.actingHostPeerId) {
+      return reject('epoch-host-mismatch', { reqEpoch: req.epoch, localEpoch: s.authorityEpoch });
+    }
     const now = this.now();
-    if (!this.reserve(req, now)) return;
+    if (!this.reserve(req, now, req.epoch > s.authorityEpoch)) {
+      return reject('reserved-other', {
+        reqEpoch: req.epoch,
+        grantedEpoch: this.granted?.epoch ?? 0,
+        grantedRemainingMs: this.granted ? Math.max(0, Math.round(this.granted.until - now)) : 0,
+      });
+    }
     const grant = this.granted;
     const signature = await this.identity.signChallenge(identity, {
       roomId: req.roomId, nonce: challenge(req), issuedAtMs: now,
     });
-    if (!s.active || this.retired || this.granted !== grant || !eligible()) return;
+    if (!s.active || this.retired || this.granted !== grant || !eligible()) {
+      return reject('async-state-changed');
+    }
     return { type: 'authority_vote', requestId: req.nonce, signature };
   }
 
-  async collect(s: MigrationRuntimeState, peer: string, vote: LeaseVote): Promise<LeaseRequest | undefined> {
+  async collect(
+    s: MigrationRuntimeState,
+    peer: string,
+    vote: LeaseVote,
+    onVerifiedVoter?: (peerId: string) => void,
+  ): Promise<LeaseRequest | undefined> {
     const ballot = this.pending.get(vote.requestId);
     const uid = vote.signature?.proof?.publicPlayerId;
-    if (!ballot || !uid || uid === s.selfPublicId || this.voters.get(uid) !== peer ||
-        ballot.votes.has(uid)) return;
-    if (!await this.identity.verifyChallengeSignature(vote.signature, challenge(ballot.request))) return;
+    if (!ballot) {
+      this.onReject?.({ op: 'collect', peerId: peer, reason: 'unknown-ballot', detail: { inflight: this.pending.size } });
+      return;
+    }
+    if (!uid || uid === s.selfPublicId || this.voters.get(uid) !== peer || ballot.votes.has(uid)) {
+      if (!ballot.votes.has(uid ?? '')) {
+        this.onReject?.({ op: 'collect', peerId: peer, reason: 'voter-mismatch', detail: { voters: this.voters.size } });
+      }
+      return;
+    }
+    if (!await this.identity.verifyChallengeSignature(vote.signature, challenge(ballot.request))) {
+      this.onReject?.({ op: 'collect', peerId: peer, reason: 'bad-signature' });
+      return;
+    }
     const now = this.now();
     const wall = this.wall();
     if (!s.active || this.pending.get(vote.requestId) !== ballot || !s.electorate ||
-        now >= ballot.issuedAt + LEASE_MS || wall >= ballot.wallIssuedAt + LEASE_MS) return;
+        now >= ballot.issuedAt + LEASE_MS || wall >= ballot.wallIssuedAt + LEASE_MS) {
+      if (now >= ballot.issuedAt + LEASE_MS || wall >= ballot.wallIssuedAt + LEASE_MS) {
+        this.onReject?.({
+          op: 'collect',
+          peerId: peer,
+          reason: 'ballot-expired',
+          detail: { elapsedMs: Math.round(now - ballot.issuedAt), wallElapsedMs: Math.round(wall - ballot.wallIssuedAt) },
+        });
+      }
+      return;
+    }
+    onVerifiedVoter?.(peer);
     ballot.votes.set(uid, vote.signature);
     if (!majority(s.electorate, new Set([s.selfPublicId, ...ballot.votes.keys()]))) return;
     for (const [id, entry] of this.pending) {
@@ -370,6 +473,7 @@ export class AuthorityLease {
       this.wallUntil = Math.max(this.wallUntil, nextWall);
     }
     this.holderEpoch = ballot.request.epoch;
+    this.confirmedEpoch = ballot.request.epoch;
     this.holderPeer = s.selfPeerId;
     if (this.originalPair && this.voters.size === 2 && ballot.request.epoch === s.authorityEpoch) {
       this.pairedPeer = peer;

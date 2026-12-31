@@ -11,6 +11,12 @@ import {
 const MAX_PENDING_REMOTE_CANDIDATES = 128;
 const MAX_UNRELIABLE_BUFFERED_BYTES = 64 * 1024;
 const OFFER_RESEND_COOLDOWN_MS = 2_500;
+/**
+ * When either side is behind Symmetric NAT and TURN servers are configured, direct
+ * UDP hole-punching rarely succeeds. Keep a short 3s window so same-LAN `host` pairs
+ * and Full-Cone pairs still connect directly, then switch promptly to `relayOnly`.
+ */
+export const SYMMETRIC_DIRECT_PROBE_MS = 3_000;
 
 export interface RtcPeerCallbacks {
   onPeerJoin?: (peerId: string) => void;
@@ -27,6 +33,7 @@ interface Options {
   polite: boolean;
   generation?: number;
   forceRelay?: boolean;
+  localNatType?: () => NatType;
   now: () => number;
   iceServers: RTCIceServer[];
   handshakeTimeoutMs: number;
@@ -193,8 +200,26 @@ export class RtcPeerSession {
     this.options.callbacks.onIceRestartScheduled?.(this.peerId, attempt, delay);
   };
 
-  private armHandshakeTimeout(): void {
-    const timeout = this.options.handshakeTimeoutMs;
+  private hasTurnServers(): boolean {
+    return this.iceServers.some(server =>
+      [server.urls].flat().some(url => /^turns?:/i.test(url)));
+  }
+
+  private isSymmetricPair(): boolean {
+    return this.ice.remoteNatType === 'symmetric' || this.options.localNatType?.() === 'symmetric';
+  }
+
+  private directProbeTimeoutMs(): number {
+    const base = this.options.handshakeTimeoutMs;
+    if (!this.ice.relayOnly && this.handshakeRetries === 0 && this.hasTurnServers() && this.isSymmetricPair()) {
+      return Math.min(base, SYMMETRIC_DIRECT_PROBE_MS);
+    }
+    return base;
+  }
+
+  private armHandshakeTimeout(delayOverrideMs?: number): void {
+    clearTimeout(this.handshakeTimer);
+    const timeout = delayOverrideMs !== undefined ? Math.max(0, delayOverrideMs) : this.directProbeTimeoutMs();
     this.handshakeTimer = setTimeout(() => {
       if (this.disposed || this.joined) return;
       this.options.failedIce(true);
@@ -206,6 +231,19 @@ export class RtcPeerSession {
         this.armHandshakeTimeout();
       }
     }, timeout);
+  }
+
+  notifyLocalNatUpdated(): void {
+    this.maybeAccelerateSymmetricRelay();
+  }
+
+  private maybeAccelerateSymmetricRelay(): void {
+    if (this.disposed || this.joined || this.polite || this.ice.relayOnly ||
+        this.handshakeRetries > 0 || !this.hasTurnServers() || !this.isSymmetricPair()) return;
+    const targetMs = Math.min(this.options.handshakeTimeoutMs, SYMMETRIC_DIRECT_PROBE_MS);
+    if (targetMs >= this.options.handshakeTimeoutMs) return;
+    const elapsedMs = Math.max(0, this.options.now() - this.createdAtMs);
+    this.armHandshakeTimeout(Math.max(0, targetMs - elapsedMs));
   }
 
   private notifyJoined(): void {
@@ -249,7 +287,13 @@ export class RtcPeerSession {
   }
 
   onPresence(isReply: boolean, natType?: NatType): void {
-    if (natType) this.ice.remoteNatType = natType;
+    if (natType) {
+      const prev = this.ice.remoteNatType;
+      this.ice.remoteNatType = natType;
+      if (prev !== 'symmetric' && natType === 'symmetric') {
+        this.maybeAccelerateSymmetricRelay();
+      }
+    }
     if (this.polite) return;
     if (!this.joined && (!this.offerInitiated || this.failed)) return this.offer(this.failed);
     const now = this.options.now();

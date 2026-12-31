@@ -11,6 +11,11 @@ export interface LinkSample {
     relayOnly: boolean;
     relayCount?: number;
     firstHopLossTier?: number;
+    degraded?: boolean;
+    silenceMs?: number;
+    remoteNat?: string;
+    iceState?: string;
+    connState?: string;
   }>;
   forwarded: number;
   droppedNoRoute: number;

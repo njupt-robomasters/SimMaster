@@ -1,5 +1,5 @@
 import { SessionTransfer } from './migration/SessionTransfer';
-import { AuthorityLease, LEASE_MS } from './migration/AuthorityLease';
+import { AuthorityLease, LEASE_MS, type LeaseRejectEvent } from './migration/AuthorityLease';
 import type { DataChannelIndex, HostMigrationEvent, HostMigrationSnapshot, MatchStartingFormations, RoomMemberView } from '@/contracts';
 import type { IdentityService } from '@/identity/IdentityService';
 import {
@@ -71,9 +71,32 @@ export class HostMigrationController {
   private nextRecoveryAtMs = 0;
   private nextDiscoveryAtMs = 0;
   private ownerClaim?: Pick<HostClaimMessage, 'authorityEpoch' | 'ownerProof'>;
+  private readonly reportedDiagnostics = new Set<string>();
 
   private state: MigrationRuntimeState = createInitialMigrationState();
   private timers: Array<ReturnType<typeof setInterval>> = [];
+
+  private readonly handleLeaseReject = (event: LeaseRejectEvent): void => {
+    this.emitDiagnosticOnce(`lease.${event.op}_rejected`, `${event.peerId}:${event.reason}`, {
+      peerId: event.peerId,
+      reason: event.reason,
+      ...(event.detail ?? {}),
+    });
+  };
+
+  private emitDiagnosticOnce(kind: string, dedupKey: string, detail: Record<string, unknown>): void {
+    const key = `${kind}:${dedupKey}`;
+    if (this.reportedDiagnostics.has(key)) return;
+    if (this.reportedDiagnostics.size >= 64) this.reportedDiagnostics.clear();
+    this.reportedDiagnostics.add(key);
+    this.callbacks.onDiagnostic?.(kind, detail);
+  }
+
+  private clearDiagnosticsWithPrefix(prefix: string): void {
+    for (const key of this.reportedDiagnostics) {
+      if (key.startsWith(prefix)) this.reportedDiagnostics.delete(key);
+    }
+  }
 
   constructor(options: HostMigrationControllerOptions) {
     this.identityService = options.identityService;
@@ -87,7 +110,7 @@ export class HostMigrationController {
     this.nowFn = options.nowFn ?? (() => Date.now());
     this.sessionTransfer = new SessionTransfer(this.identityService);
     this.leaseClock = options.nowFn ?? (() => performance.now());
-    this.lease = new AuthorityLease(this.identityService, this.leaseClock, this.nowFn);
+    this.lease = new AuthorityLease(this.identityService, this.leaseClock, this.nowFn, this.handleLeaseReject);
     this.ownerReturn = new OwnerReturnVerifier(
       this.identityService,
       Math.max(1000, options.ownerChallengeTtlMs ?? DEFAULT_OWNER_CHALLENGE_TTL_MS),
@@ -167,7 +190,8 @@ export class HostMigrationController {
     this.ownerReturn.clear();
     this.sessionTransfer.clear();
     this.gossipByPeerId.clear();
-    this.lease = new AuthorityLease(this.identityService, this.leaseClock, this.nowFn);
+    this.reportedDiagnostics.clear();
+    this.lease = new AuthorityLease(this.identityService, this.leaseClock, this.nowFn, this.handleLeaseReject);
     this.pendingElection = undefined;
     this.departing = undefined;
     this.blocked = null;
@@ -232,6 +256,33 @@ export class HostMigrationController {
 
   getSnapshot(): HostMigrationSnapshot {
     return snapshotFromState(this.state);
+  }
+
+  getQuorumDiagnostics(): {
+    role: 'host' | 'guest';
+    epoch: number;
+    voters: number;
+    rosterVersion: number;
+    hasPreviousRoster: boolean;
+    leaseHeld: boolean;
+    blocked: 'signal' | 'conflict' | null;
+    heartbeatAgeMs: number;
+    mutationFrozen: boolean;
+    departedCount: number;
+  } {
+    const s = this.state;
+    return {
+      role: this.isLocalActingHost() ? 'host' : 'guest',
+      epoch: s.authorityEpoch,
+      voters: this.voters.size,
+      rosterVersion: s.electorate?.version ?? 0,
+      hasPreviousRoster: Boolean(s.electorate?.previous),
+      leaseHeld: this.lease.isHeld(s),
+      blocked: this.blocked,
+      heartbeatAgeMs: Math.round(this.heartbeatAgeMs),
+      mutationFrozen: this.isMutationFrozen(),
+      departedCount: s.departedPeerIds.size,
+    };
   }
 
   /**
@@ -308,6 +359,11 @@ export class HostMigrationController {
     else s.lastEventMessage = null;
     this.callbacks.onAuthorityChanged?.(this.getSnapshot(), true);
     if (recovered) {
+      this.callbacks.onDiagnostic?.('quorum.recovered', {
+        ...this.getQuorumDiagnostics(),
+        absentCount: absent.length,
+        reachableCount: Object.keys(reachable).length,
+      });
       this.broadcastHostHeartbeat(undefined, 3);
       this.broadcastCheckpoint();
     }
@@ -324,6 +380,12 @@ export class HostMigrationController {
     const now = this.nowFn();
     if (first) {
       s.lastTransitionAtMs = now;
+      const reachable = this.callbacks.getDirectReachablePeers();
+      this.callbacks.onDiagnostic?.('quorum.lost', {
+        ...this.getQuorumDiagnostics(),
+        absentCount: unreachable.length,
+        reachableCount: Object.keys(reachable).length,
+      });
       this.emitEvent('degraded-partial-mesh', 'ROOM_QUORUM_LOST');
     }
     if (first || changed) {
@@ -586,7 +648,7 @@ export class HostMigrationController {
     const retryPeerId = this.ownerReturn.takeDirectRetry(s, now);
     if (retryPeerId) this.requestOriginalHostReturn(retryPeerId);
     if (this.isLocalActingHost()) {
-      if (s.mutationFrozen && this.lease.stalled()) {
+      if (s.mutationFrozen && this.lease.canStepDownOnStall(s)) {
         const reachable = this.callbacks.getDirectReachablePeers();
         const connected = [...this.voters.values()].filter(p => p === s.selfPeerId || Object.hasOwn(reachable, p));
         if (coversRoomQuorum(connected.length, this.voters.size)) {
@@ -717,13 +779,28 @@ export class HostMigrationController {
     switch (msg.type) {
       case 'authority_lease': {
         const rejoining = this.callbacks.canAssumeAuthority?.() === false;
-        if (rejoining && !this.callbacks.canVoteOnRejoin?.(fromPeerId, msg.roomId)) return;
+        if (rejoining && !this.callbacks.canVoteOnRejoin?.(fromPeerId, msg.roomId)) {
+          this.emitDiagnosticOnce('lease.vote_rejected', `${fromPeerId}:rejoining-unanswered-challenge`, {
+            peerId: fromPeerId,
+            reason: 'rejoining-unanswered-challenge',
+            reqEpoch: msg.epoch,
+            localEpoch: s.authorityEpoch,
+          });
+          return;
+        }
         const vote = await this.lease.vote(s, fromPeerId, msg, rejoining);
-        if (vote && s.active && !this.blocked) this.sendControl(3, vote, fromPeerId);
+        if (vote && s.active && !this.blocked) {
+          this.clearDiagnosticsWithPrefix(`lease.vote_rejected:${fromPeerId}:`);
+          this.sendControl(3, vote, fromPeerId);
+        }
         return;
       }
       case 'authority_vote': {
-        const request = await this.lease.collect(s, fromPeerId, msg);
+        const request = await this.lease.collect(s, fromPeerId, msg, (verifiedPeerId) => {
+          s.departedPeerIds.delete(verifiedPeerId);
+          s.excludedElectionPeerIds.delete(verifiedPeerId);
+          this.clearDiagnosticsWithPrefix(`lease.collect_rejected:${verifiedPeerId}:`);
+        });
         if (!request || !s.active || this.blocked) return;
         if (this.isLocalActingHost() && request.epoch === s.authorityEpoch) {
           this.checkHostQuorum();
@@ -823,7 +900,7 @@ export class HostMigrationController {
       case 'state_sync_request':
         if (this.isLocalActingHost()) {
           if (this.isMutationFrozen()) {
-            const renewal = this.lease.pendingRenewal(s, fromPeerId);
+            const renewal = this.lease.pendingRenewal(s, fromPeerId) ?? this.lease.request(s, false);
             if (renewal) this.sendControl(3, renewal, fromPeerId);
           } else {
             if (msg.knownAuthorityEpoch && msg.knownAuthorityEpoch < s.authorityEpoch &&
@@ -846,10 +923,24 @@ export class HostMigrationController {
     const s = this.state;
     const cp = msg.checkpoint;
     if (!fromPeerId || this.isLocalActingHost()) return;
-    if (s.actingHostPeerId === null || fromPeerId !== s.actingHostPeerId) return;
-    if (!isValidCheckpointShape(cp) || cp.roomCode !== s.roomCode ||
-        (s.roomId !== `room_${s.roomCode}` && cp.roomId !== s.roomId)) return;
-    if (cp.authorityEpoch !== s.authorityEpoch || cp.seq <= s.checkpointSeq) return;
+    const drop = (reason: string, extra?: Record<string, unknown>) => {
+      this.emitDiagnosticOnce('checkpoint.dropped', `${fromPeerId}:${reason}`, {
+        peerId: fromPeerId,
+        reason,
+        ...(extra ?? {}),
+      });
+    };
+    if (s.actingHostPeerId === null || fromPeerId !== s.actingHostPeerId) {
+      return drop('host-mismatch', { hasActingHost: s.actingHostPeerId !== null });
+    }
+    if (!isValidCheckpointShape(cp)) return drop('invalid-shape');
+    if (cp.roomCode !== s.roomCode || (s.roomId !== `room_${s.roomCode}` && cp.roomId !== s.roomId)) {
+      return drop('room-mismatch');
+    }
+    if (cp.authorityEpoch !== s.authorityEpoch) {
+      return drop('epoch-mismatch', { cpEpoch: cp.authorityEpoch, localEpoch: s.authorityEpoch });
+    }
+    if (cp.seq <= s.checkpointSeq) return;
 
     if (!s.originalHostPublicId && cp.originalHostPublicId) s.originalHostPublicId = cp.originalHostPublicId;
     if (
@@ -860,7 +951,10 @@ export class HostMigrationController {
     ) {
       s.roomId = cp.roomId.trim();
     }
-    if (s.electorate && cp.electorate && cp.electorate.version < s.electorate.version) return;
+    if (s.electorate && cp.electorate && cp.electorate.version < s.electorate.version) {
+      return drop('stale-roster', { cpVersion: cp.electorate.version, localVersion: s.electorate.version });
+    }
+    this.clearDiagnosticsWithPrefix(`checkpoint.dropped:${fromPeerId}:`);
     s.lastHostHeartbeatMs = this.nowFn();
     s.checkpointSeq = cp.seq;
     this.lease.adopt(s, cp);

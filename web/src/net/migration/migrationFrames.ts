@@ -113,6 +113,7 @@ export interface HostMigrationControllerCallbacks {
   onStateDriftDetected?: (remoteMetaRevision: number, remoteCheckpointSeq: number) => void;
   onStateSyncRequested?: (fromPeerId: string, msg: StateSyncRequestMessage) => void;
   onFormationUpdateRequested?: (fromPeerId: string, msg: FormationUpdateMessage) => void;
+  onDiagnostic?: (kind: string, detail: Record<string, unknown>) => void;
 }
 
 export interface HostMigrationControllerOptions {

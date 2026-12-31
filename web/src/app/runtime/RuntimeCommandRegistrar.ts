@@ -1830,6 +1830,12 @@ export function bindMultiplayerStoreSync(
     }
     offlineLogger.info('NET', `HostMigration[${evt.kind}]: ${evt.message}`);
   });
+
+  multiplayer.onDiagnosticEvent?.(({ kind, detail }) => {
+    const isWarn = kind === 'quorum.lost' || kind.endsWith('_rejected') || kind.endsWith('.dropped');
+    if (isWarn) offlineLogger.warn('NET', kind, detail);
+    else offlineLogger.info('NET', kind, detail);
+  });
 }
 
 /**

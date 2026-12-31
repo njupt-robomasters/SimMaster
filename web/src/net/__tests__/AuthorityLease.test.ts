@@ -175,4 +175,83 @@ describe('Signed majority leases', () => {
     advance(LEASE_MS - 1_200);
     expect(host.lease.isHeld(host.state)).toBe(true);
   });
+
+  it('attaches recovery during uncommitted roster expansion so a newly confirmed guest can vote before checkpoint adoption', async () => {
+    let clock = 0;
+    const makeNode = async (peer: string) => {
+      const service = new IdentityService({ storage: new MemoryStorage() });
+      const id = (await service.createIdentity(peer)).publicPlayerId;
+      const state = {
+        ...createInitialMigrationState(), roomId: 'test-room', roomCode: '123456', active: true, authorityEpoch: 1,
+        actingHostPeerId: 'host', selfPeerId: peer, selfPublicId: id,
+      };
+      const rejections: Array<{ op: string; reason: string }> = [];
+      const lease = new AuthorityLease(service, () => clock, () => clock, (ev) => {
+        rejections.push({ op: ev.op, reason: ev.reason });
+      });
+      return { state, id, peer, service, lease, rejections };
+    };
+    const host = await makeNode('host');
+    const guest = await makeNode('guest');
+    host.lease.seed(host.state, [electionMember(host.peer, host.id)]);
+    // Guest only received the pre-verification v1 checkpoint (voters = [host]), then RoomMeta confirmed it (`rejoining = false`).
+    guest.lease.adopt(guest.state, { electorate: host.state.electorate });
+    // Host verifies guest and expands roster to v2 (previous = [host]) without freezing yet.
+    host.lease.change(host.state, guest.id, guest.peer);
+    expect(host.state.electorate?.previous).toEqual([[host.id, host.peer]]);
+
+    const req = host.lease.request(host.state, false)!;
+    expect(req.recovery).toEqual(host.state.electorate);
+    const vote = await guest.lease.vote(guest.state, host.peer, req, false);
+    expect(vote).toBeDefined();
+    // Voting via recovery never installs the roster directly on guest.
+    expect(guest.state.electorate?.version).toBe(1);
+    const verifiedPeers: string[] = [];
+    expect(await host.lease.collect(host.state, guest.peer, vote!, (p) => verifiedPeers.push(p))).toEqual(req);
+    expect(verifiedPeers).toEqual(['guest']);
+    expect(host.lease.commitRoster(host.state)).toBe(true);
+    expect(host.state.electorate?.previous).toBeUndefined();
+
+    // Confirmed 2-voter incumbent MUST NOT step down on stall, whereas an unconfirmed 3-voter handover DOES.
+    clock += LEASE_MS + 100;
+    host.state.mutationFrozen = true;
+    expect(host.lease.request(host.state, false)).toBeDefined();
+    clock += VOTE_HOLD_MS + 100;
+    expect(host.lease.stalled()).toBe(true);
+    expect(host.lease.canStepDownOnStall(host.state)).toBe(false);
+
+    const third = await makeNode('third');
+    host.lease.change(host.state, third.id, third.peer);
+    host.lease.commitRoster(host.state);
+    host.state.authorityEpoch = 2;
+    host.lease.transfer(host.state, false); // unconfirmed handover nomination in 3-voter room
+    expect(host.lease.request(host.state, false)).toBeDefined();
+    clock += VOTE_HOLD_MS + 100;
+    expect(host.lease.canStepDownOnStall(host.state)).toBe(true);
+  });
+
+  it('keeps one election epoch per VOTE_HOLD_MS window so split votes cannot livelock by refreshing promises every RENEW_MS', async () => {
+    const { nodes: [, b, c, d, e], advance } = await electorate();
+    advance(VOTE_HOLD_MS + 50);
+    const bFirst = b.lease.request(b.state, true)!;
+    const cFirst = c.lease.request(c.state, true)!;
+    expect(bFirst.epoch).toBe(2);
+    expect(cFirst.epoch).toBe(2);
+    // Split 2-vs-2: e promises b, d promises c.
+    expect(await e.lease.vote(e.state, b.peer, bFirst)).toBeDefined();
+    expect(await d.lease.vote(d.state, c.peer, cFirst)).toBeDefined();
+
+    // Retries at +1s and +2s must keep the SAME epoch=2 ballot and NEVER extend voters' VOTE_HOLD_MS.
+    advance(1_000);
+    const bRetry = b.lease.request(b.state, true)!;
+    expect(bRetry.epoch).toBe(2);
+    expect(bRetry.nonce).toBe(bFirst.nonce);
+    expect(await e.lease.vote(e.state, b.peer, bRetry)).toBeDefined();
+
+    // Once the original VOTE_HOLD_MS expires (without being pushed out by retries), c advances to epoch=3 and wins e's vote!
+    advance(VOTE_HOLD_MS - 900);
+    const cNext = c.lease.request(c.state, true)!;
+    expect(cNext.epoch).toBe(3);
+    expect(await e.lease.vote(e.state, c.peer, cNext)).toBeDefined();
+  });
 });

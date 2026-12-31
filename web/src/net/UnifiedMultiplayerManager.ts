@@ -181,6 +181,7 @@ export class UnifiedMultiplayerManager {
   private readonly presence = new ParticipantPresence();
   private readonly presenceListeners = new Set<(event: ParticipantNotice) => void>();
   private readonly migrationEventListeners = new Set<(event: HostMigrationEvent) => void>();
+  private readonly diagnosticListeners = new Set<(event: { kind: string; detail: Record<string, unknown> }) => void>();
   private readonly unsubscribers: Array<() => void> = [];
 
   private readonly audioCursorMs: UnifiedMultiplayerOptions['audioCursorMs'];
@@ -249,6 +250,7 @@ export class UnifiedMultiplayerManager {
         },
         onStateSyncRequested: (fromPeerId) => this.handleInboundStateSyncRequest(fromPeerId),
         onFormationUpdateRequested: (fromPeerId, msg) => this.handleInboundFormationUpdate(fromPeerId, msg),
+        onDiagnostic: (kind, detail) => this.emitDiagnostic(kind, detail),
       }),
     });
 
@@ -378,6 +380,14 @@ export class UnifiedMultiplayerManager {
   getOverlayForwardStats(): Readonly<RouterForwardStats> | null { return this.overlayRelay?.getForwardStats() ?? null; }
   getSignalingDiagnostics(): DirectMqttSignalingDiagnostics | null { return this.webrtcTransport?.getSignalingDiagnostics() ?? null; }
 
+  getPeerDiagnosticMeta(peerId: string): { degraded: boolean; silenceMs: number | null } {
+    const last = this.lastPeerActivityMs.get(peerId);
+    return {
+      degraded: this.overlayRelay?.isDegradedDirectPeer(peerId) ?? false,
+      silenceMs: last !== undefined ? Math.max(0, Math.round(this.nowFn() - last)) : null,
+    };
+  }
+
   getSelfPeerId(): string {
     return this.localPeerId || this.webrtcTransport?.selfId || this.bcTransport?.selfId || this.identity.getIdentity()?.publicPlayerId || 'local';
   }
@@ -427,10 +437,14 @@ export class UnifiedMultiplayerManager {
    */
   sweepStalePeers(nowMs = this.nowFn()): string[] {
     if (!this.snapshot.isHost || !this.isInActiveRoom()) return [];
+    const frozen = this.hostMigration.isMutationFrozen();
     const selfId = this.getSelfPeerId();
     const stalePeerIds: string[] = [];
     for (const m of this.snapshot.members) {
       if (!m.peerId || m.peerId === selfId || m.isOwner) continue;
+      // A frozen host cannot commit or broadcast evictions; keep verified voters intact so
+      // an open channel waking up after a brief stall can immediately renew the lease.
+      if (frozen && m.isVerifiedIdentity) continue;
       const lastSeen = this.lastPeerActivityMs.get(m.peerId);
       if (lastSeen !== undefined && nowMs - lastSeen >= this.memberTimeoutMs) {
         stalePeerIds.push(m.peerId);
@@ -587,6 +601,45 @@ export class UnifiedMultiplayerManager {
   }
 
   onHostMigrationEvent(l: (event: HostMigrationEvent) => void): () => void { this.migrationEventListeners.add(l); return () => this.migrationEventListeners.delete(l); }
+
+  onDiagnosticEvent(l: (event: { kind: string; detail: Record<string, unknown> }) => void): () => void {
+    this.diagnosticListeners.add(l);
+    return () => this.diagnosticListeners.delete(l);
+  }
+
+  private emitDiagnostic(kind: string, detail: Record<string, unknown>): void {
+    if (this.diagnosticListeners.size === 0) return;
+    let enriched = detail;
+    if (kind === 'quorum.lost' || kind === 'quorum.recovered') {
+      const now = this.nowFn();
+      let maxSilenceMs = -1;
+      for (const peerId of this.activePeerIds) {
+        const last = this.lastPeerActivityMs.get(peerId);
+        if (last !== undefined) maxSilenceMs = Math.max(maxSilenceMs, Math.round(now - last));
+      }
+      const sig = this.getSignalingDiagnostics();
+      enriched = {
+        ...detail,
+        localNat: this.localNatType(),
+        activePeers: this.activePeerIds.size,
+        ...(maxSilenceMs >= 0 ? { maxSilenceMs } : {}),
+        ...(sig ? {
+          readyBrokers: sig.readyBrokers,
+          nostrRelays: sig.connectedNostrRelays ?? 0,
+          peerStates: sig.peers.map((p) => ({
+            peerId: p.peerId,
+            chOpen: p.channels.filter((c) => c === 'open').length,
+            remoteNat: p.remoteNatType,
+            relayOnly: p.relayOnly,
+            ice: p.iceConnectionState,
+            conn: p.connectionState,
+            degraded: this.overlayRelay?.isDegradedDirectPeer(p.peerId) ?? false,
+          })),
+        } : {}),
+      };
+    }
+    safeNotifyListeners(this.diagnosticListeners, (l) => l({ kind, detail: enriched }));
+  }
 
   async refreshDiscovery(): Promise<void> {
     await this.startLobbyDiscovery();
@@ -1533,7 +1586,7 @@ export class UnifiedMultiplayerManager {
     for (const unsub of this.unsubscribers) unsub();
     this.unsubscribers.length = 0;
     this.stateListeners.clear(); this.envelopeListeners.clear();
-    this.worldFrameListeners.clear(); this.matchTickListeners.clear(); this.checkpointListeners.clear(); this.migrationEventListeners.clear(); this.presenceListeners.clear();
+    this.worldFrameListeners.clear(); this.matchTickListeners.clear(); this.checkpointListeners.clear(); this.migrationEventListeners.clear(); this.presenceListeners.clear(); this.diagnosticListeners.clear();
   }
 
   private isInActiveRoom(): boolean {
@@ -1878,11 +1931,13 @@ export class UnifiedMultiplayerManager {
 
   private syncConnectionNotice(): void {
     if (!this.isInActiveRoom() || !this.joinConfirmedByHost) return;
+    const isLocalHost = this.hostMigration.isLocalActingHost() ||
+      (this.hostMigration.isLocalOriginalOwner() && this.hostMigration.getSnapshot().actingHostPeerId === null);
     const notice = this.connection.notice(
       this.hostMigration.isMutationFrozen(),
       this.hostMigration.heartbeatAgeMs,
       this.activePeerIds.size > 0,
-      this.hostMigration.isLocalActingHost(),
+      isLocalHost,
     );
     const old = this.snapshot.connectionNotice;
     if (old?.reason !== notice?.reason || old?.blocking !== notice?.blocking) {
@@ -2023,6 +2078,11 @@ export class UnifiedMultiplayerManager {
     }
     // The first heartbeat may have arrived before identity verification.
     if (this.hostMigration.isLocalOriginalOwner()) this.requestOriginalHostReturn();
+    this.emitDiagnostic('peer.verified', {
+      ...this.hostMigration.getQuorumDiagnostics(),
+      role: 'guest',
+      peerId: this.hostMigration.getSnapshot().actingHostPeerId ?? undefined,
+    });
   }
 
   private requireIdentity(): LocalIdentityRecord {
@@ -2083,6 +2143,7 @@ export class UnifiedMultiplayerManager {
   }
 
   private evictStalePeerInternal(peerId: string, broadcastImmediately: boolean, reason: 'loss' | 'departure' = 'loss'): void {
+    this.emitDiagnostic('peer.left', { peerId, reason, activePeers: Math.max(0, this.activePeerIds.size - 1) });
     this.roomTurn.forget(peerId);
     this.activePeerIds.delete(peerId);
     this.lastPeerActivityMs.delete(peerId);
@@ -2128,6 +2189,8 @@ export class UnifiedMultiplayerManager {
   private retryIncompleteHandshakeIfNeeded(nowMs: number): void {
     if (this.snapshot.isHost || !this.isInActiveRoom() || this.snapshot.transportKind !== 'webrtc') return;
     if (this.isPermanentJoinRejectionError(this.snapshot.lastError)) return;
+    if (this.joinConfirmedByHost && this.hostMigration.isLocalOriginalOwner() &&
+        this.hostMigration.getSnapshot().actingHostPeerId === null) return;
     if (nowMs - this.lastHandshakeRetryMs < 1000) return;
 
     const identity = this.identity.getIdentity();
@@ -2583,6 +2646,18 @@ export class UnifiedMultiplayerManager {
     if (this.activePeerIds.has(peerId) &&
         (!this.snapshot.isHost || this.snapshot.members.some((m) => m.peerId === peerId))) return;
     this.activePeerIds.add(peerId);
+    const peerDiag = this.getSignalingDiagnostics()?.peers.find((p) => p.peerId === peerId);
+    this.emitDiagnostic('peer.joined', {
+      peerId,
+      role: this.snapshot.isHost ? 'host' : 'guest',
+      indirect: isIndirect,
+      localNat: this.localNatType(),
+      ...(peerDiag ? {
+        remoteNat: peerDiag.remoteNatType,
+        relayOnly: peerDiag.relayOnly,
+        chOpen: peerDiag.channels.filter((c) => c === 'open').length,
+      } : {}),
+    });
 
     if (this.snapshot.isHost) {
       if (!this.snapshot.members.some((m) => m.peerId === peerId)) {
@@ -2918,6 +2993,11 @@ export class UnifiedMultiplayerManager {
         this.commitAndBroadcastHostState();
         this.syncRoomTurn(this.nowFn());
         this.syncHostedLobbyBeacon();
+        this.emitDiagnostic('peer.verified', {
+          ...this.hostMigration.getQuorumDiagnostics(),
+          role: 'host',
+          peerId,
+        });
       },
     };
   }

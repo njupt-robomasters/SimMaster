@@ -345,6 +345,7 @@ export function createMigrationControllerCallbacks(deps: {
   onStateDriftDetected?: (remoteMetaRevision: number, remoteCheckpointSeq: number) => void;
   onStateSyncRequested?: (fromPeerId: string, msg: StateSyncRequestMessage) => void;
   onFormationUpdateRequested?: (fromPeerId: string, msg: FormationUpdateMessage) => void;
+  onDiagnostic?: (kind: string, detail: Record<string, unknown>) => void;
 }): HostMigrationControllerCallbacks {
   let prevActingHostPeerId: string | null = null;
   return {
@@ -405,6 +406,7 @@ export function createMigrationControllerCallbacks(deps: {
     onStateDriftDetected: deps.onStateDriftDetected,
     onStateSyncRequested: deps.onStateSyncRequested,
     onFormationUpdateRequested: deps.onFormationUpdateRequested,
+    onDiagnostic: deps.onDiagnostic,
   };
 }
 
