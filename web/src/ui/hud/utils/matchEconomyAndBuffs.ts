@@ -7,7 +7,7 @@ export const DEFAULT_SUPERCAP_CAPACITY_J = 2000;
 export const SUPPLY_AMMO_STEP = 10;
 export const REMOTE_AMMO_AMOUNT = 100;
 export const REMOTE_AMMO_COST = 150;
-export const RMUC_3V3_CONTROL_TARGET_SEC = 200;
+
 export { RM_17MM_SPEED_LIMIT_MPS, RM_42MM_SPEED_LIMIT_MPS } from '@/sim/launcherSettings';
 
 export const LEVEL_EXPERIENCE_THRESHOLDS = [

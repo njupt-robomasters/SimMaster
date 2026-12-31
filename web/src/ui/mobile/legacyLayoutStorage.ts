@@ -25,8 +25,6 @@ import {
   type StoredLayout,
 } from './touchLayoutStorage';
 
-export const LEGACY_TOUCH_LAYOUT_STORAGE_KEYS = [LEGACY_V1_KEY, LEGACY_V2_KEY] as const;
-
 export interface PersistedTouchLayoutsState {
   schemaVersion: typeof TOUCH_LAYOUT_SCHEMA_VERSION;
   version: typeof TOUCH_LAYOUT_SCHEMA_VERSION;

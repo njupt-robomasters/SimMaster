@@ -149,15 +149,6 @@ export function computeSlantedPolygon(slantPx: number): string {
   return `polygon(0 0, calc(100% - ${s}px) 0, 100% 100%, ${s}px 100%)`;
 }
 
-export function isKeyActive(
-  activeKeys: ReadonlySet<string> | Readonly<Record<string, boolean>> | undefined,
-  code: string,
-): boolean {
-  if (!activeKeys) return false;
-  if (activeKeys instanceof Set) return activeKeys.has(code);
-  return Boolean((activeKeys as Readonly<Record<string, boolean>>)[code]);
-}
-
 export function formatRenderBackendBadge(
   backendId: RenderBackendId,
   customBadge?: string,

@@ -71,10 +71,6 @@ export function getShowRobotOrigin(): boolean {
   return selectedMarkerIds.has(ROBOT_ORIGIN_MARKER_ID);
 }
 
-export function setShowRobotOrigin(show: boolean): void {
-  setMarkerSelected(ROBOT_ORIGIN_MARKER_ID, show);
-}
-
 export function toggleRobotOrigin(): void {
   toggleMarker(ROBOT_ORIGIN_MARKER_ID);
 }

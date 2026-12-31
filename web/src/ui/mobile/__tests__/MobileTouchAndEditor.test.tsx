@@ -8,13 +8,13 @@ import {
   ALL_MOBILE_CONTROL_IDS,
   BUILTIN_COMPACT_PRESET_ID,
   BUILTIN_FOUR_FINGER_PRESET_ID,
-  MobileTouchControls,
   MobileTouchLayoutStore,
-  TouchLayoutEditor,
-  TouchLayoutStore,
   clampDragPctToViewport,
   resolveWidgetViewportRect,
-} from '../index';
+} from '../MobileTouchLayoutConfig';
+import { MobileTouchControls } from '../MobileTouchControls';
+import { TouchLayoutEditor } from '../TouchLayoutEditor';
+import { TouchLayoutStore } from '../TouchLayoutStore';
 import { createMemoryStorage, dispatchPointer, mockElementRect } from './touchFixtures';
 
 // React 19 act environment flag for jsdom

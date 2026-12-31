@@ -439,15 +439,4 @@ export function unregisterArenaBallisticsCollider(
   }
 }
 
-/**
- * Convenience adapter wrapping any `IArenaBallisticsCollider` into an Auto-Aim
- * `hasClearLineOfSight` callback compatible with `AutoAimRequest` & `WebSimpleAutoAim`.
- */
-export function createArenaLineOfSightQuery(
-  collider: IArenaBallisticsCollider | null | undefined,
-): ((from: Vec3Tuple, to: Vec3Tuple, targetId: number, armorId: number) => boolean) | undefined {
-  if (!collider) return undefined;
-  return (from, to, targetId) => collider.hasClearLineOfSight(from, to, targetId);
-}
-
 export { normalizeVec3 };

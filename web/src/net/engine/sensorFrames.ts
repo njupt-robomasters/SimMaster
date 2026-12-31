@@ -1,20 +1,20 @@
 import {
-  SMIC_HEADER_BYTES, SMIC_MAGIC, SMLD_HEADER_BYTES, SMLD_MAGIC,
+  SMIC_HEADER_BYTES, SMIC_MAGIC, SMLD_HEADER_BYTES, SMLD_MAGIC, SmicCodec, SmldFlags,
   type Mid360FrameBatch, type Mid360FramePoint,
 } from '@/contracts';
 import { bytesToBase64 } from '@/identity/cryptoPrimitives';
 
 export const SMIC_CODEC = {
-  Mjpeg: 1,
-  H264: 2,
-  Rgba8: 3,
-  BayerRg8: 4,
+  Mjpeg: SmicCodec.Mjpeg,
+  H264: SmicCodec.H264,
+  Rgba8: SmicCodec.Rgba8,
+  BayerRg8: SmicCodec.BayerRg8,
 } as const;
 export type SmicCodecValue = (typeof SMIC_CODEC)[keyof typeof SMIC_CODEC];
 
 export const SMLD_FLAGS = {
-  XyzFloat32: 0,
-  XyzReflectivityTag: 1,
+  XyzFloat32: SmldFlags.XyzFloat32,
+  XyzReflectivityTag: SmldFlags.XyzReflectivityTag,
 } as const;
 export type SmldFlagsValue = (typeof SMLD_FLAGS)[keyof typeof SMLD_FLAGS];
 

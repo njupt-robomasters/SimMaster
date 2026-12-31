@@ -34,10 +34,6 @@ const ROLE_BY_SLOT: Record<number, { label: string; iconKey: string; supportsLev
   7: { label: '哨兵', iconKey: 'sentry', supportsLevel: false },
 };
 
-export function getTeamFromRobotId(robotId: number): 'red' | 'blue' {
-  return robotId < 100 ? 'red' : 'blue';
-}
-
 export function getRobotNumber(robotId: number): number {
   return robotId % 100;
 }

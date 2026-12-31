@@ -160,22 +160,6 @@ export const ALL_TOUCH_CONTROL_IDS: readonly TouchControlId[] = [
   'btn-camera',
 ];
 
-export const TOUCH_WIDGET_BASE_SIZES: Readonly<
-  Record<TouchControlId, { width: number; height: number; shape: 'stick' | 'pad' | 'button' }>
-> = {
-  'move-stick': { width: 136, height: 136, shape: 'stick' },
-  'aim-pad': { width: 156, height: 156, shape: 'pad' },
-  'btn-fire': { width: 78, height: 78, shape: 'button' },
-  'btn-autoaim': { width: 60, height: 60, shape: 'button' },
-  'btn-spin': { width: 58, height: 58, shape: 'button' },
-  'btn-jump': { width: 58, height: 58, shape: 'button' },
-  'btn-fold': { width: 54, height: 54, shape: 'button' },
-  'btn-cap': { width: 58, height: 58, shape: 'button' },
-  'btn-supply': { width: 52, height: 52, shape: 'button' },
-  'btn-rune': { width: 52, height: 52, shape: 'button' },
-  'btn-camera': { width: 50, height: 50, shape: 'button' },
-};
-
 export const BUILTIN_DEFAULT_PRESET_ID = 'default-landscape';
 export const BUILTIN_CLAW_PRESET_ID = 'claw-four-finger';
 

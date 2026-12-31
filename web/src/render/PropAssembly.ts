@@ -4,7 +4,7 @@ import { mjcfWxyzQuatToThree, mujocoDirToThree, mujocoPosToThree } from './Coord
 
 export {
   BASE_CORE_Y_MIN, BASE_CORE_Y_SPAN, configurePropRoleMaterial, createCrystalSleevePhysicalMaterial,
-  ensureBaseCoreVerticalUvs, type PropHpColumnStrip, type PropLightTarget,
+  type PropHpColumnStrip, type PropLightTarget,
 } from './assembly/PropRoleMaterials';
 export { BASE_MAX_HP_REF, OUTPOST_MAX_HP_REF, updatePropEmissiveMaterials } from './assembly/PropLights';
 

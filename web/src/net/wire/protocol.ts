@@ -32,46 +32,6 @@ export class ProtoVersionMismatchError extends ProtoCodecError {
   }
 }
 
-export type VersionMismatchErrorCode =
-  | 'VERSION_LOCAL_OUTDATED'
-  | 'VERSION_REMOTE_OUTDATED'
-  | 'APP_VERSION_MISMATCH';
-
-/**
- * Compares two semantic version strings (`major.minor.patch`).
- * Returns `-1` if `localVersion < remoteVersion`, `1` if `localVersion > remoteVersion`,
- * `0` if numerically equal, or `null` if either string cannot be parsed.
- */
-export function compareSemver(localVersion: string, remoteVersion: string): -1 | 0 | 1 | null {
-  const parse = (raw: string): [number, number, number] | null => {
-    const clean = raw.trim().replace(/^v/i, '').split(/[-+]/)[0] ?? '';
-    const m = /^(\d+)\.(\d+)(?:\.(\d+))?$/.exec(clean);
-    if (!m) return null;
-    return [Number(m[1]), Number(m[2]), m[3] !== undefined ? Number(m[3]) : 0];
-  };
-  const a = parse(localVersion);
-  const b = parse(remoteVersion);
-  if (!a || !b) return null;
-  for (let i = 0; i < 3; i++) {
-    if (a[i] < b[i]) return -1;
-    if (a[i] > b[i]) return 1;
-  }
-  return 0;
-}
-
-export function classifyVersionMismatch(
-  localVersion: string,
-  remoteVersion: string | undefined | null,
-): VersionMismatchErrorCode {
-  if (!remoteVersion || typeof remoteVersion !== 'string') {
-    return 'VERSION_REMOTE_OUTDATED';
-  }
-  const cmp = compareSemver(localVersion, remoteVersion);
-  if (cmp === -1) return 'VERSION_LOCAL_OUTDATED';
-  if (cmp === 1) return 'VERSION_REMOTE_OUTDATED';
-  return 'APP_VERSION_MISMATCH';
-}
-
 export function validateAppVersion(version: string | undefined | null): boolean {
   return typeof version === 'string' && version === APP_VERSION;
 }

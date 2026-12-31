@@ -29,21 +29,6 @@ export const PROP_DIFFUSER_DARK = new THREE.Color(0.024, 0.028, 0.036);
 export const PROP_CORE_UNLIT = new THREE.Color(0.115, 0.120, 0.128);
 export const PROP_CRYSTAL_GLASS = new THREE.Color(0.065, 0.095, 0.13);
 
-function createPropHpColumnStrip(): PropHpColumnStrip | undefined {
-  if (typeof document === 'undefined') return undefined;
-  const canvas = document.createElement('canvas');
-  canvas.width = 4;
-  canvas.height = 64;
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.NoColorSpace;
-  texture.flipY = false;
-  texture.minFilter = THREE.LinearFilter;
-  texture.magFilter = THREE.LinearFilter;
-  texture.wrapS = THREE.ClampToEdgeWrapping;
-  texture.wrapT = THREE.ClampToEdgeWrapping;
-  return { canvas, texture, lastBucket: -1 };
-}
-
 export function redrawPropHpColumnStrip(strip: PropHpColumnStrip, fraction: number): void {
   const clamped = THREE.MathUtils.clamp(fraction, 0, 1);
   const bucket = Math.round(clamped * 64);
@@ -74,32 +59,6 @@ export function redrawPropHpColumnStrip(strip: PropHpColumnStrip, fraction: numb
     ctx.fillRect(0, y, w, 1);
   }
   strip.texture.needsUpdate = true;
-}
-
-/**
- * Synthesize vertical Y-span UVs on `Base light core` (`lightRole === 3`) meshes
- * matching `backend/render/shaders/props.hlsli:245` (`span = (0.7096, 1.0086)`).
- */
-export function ensureBaseCoreVerticalUvs(mesh: THREE.Mesh): PropHpColumnStrip | undefined {
-  const posAttr = mesh.geometry?.getAttribute('position');
-  if (!posAttr || posAttr.count === 0) return undefined;
-
-  const clonedGeo = mesh.geometry.clone();
-  const uvs = new Float32Array(posAttr.count * 2);
-  for (let i = 0; i < posAttr.count; i++) {
-    const y = posAttr.getY(i);
-    const v = THREE.MathUtils.clamp((y - BASE_CORE_Y_MIN) / BASE_CORE_Y_SPAN, 0, 1);
-    uvs[i * 2] = 0.5;
-    uvs[i * 2 + 1] = v;
-  }
-  clonedGeo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
-  mesh.geometry = clonedGeo;
-
-  const strip = createPropHpColumnStrip();
-  if (strip) {
-    redrawPropHpColumnStrip(strip, 1.0);
-  }
-  return strip;
 }
 
 /**

@@ -1,4 +1,3 @@
-import { useSyncExternalStore } from 'react';
 import type {
   TouchControlId,
   TouchLayoutPreset,
@@ -25,7 +24,6 @@ export {
   ALL_TOUCH_CONTROL_IDS,
   BUILTIN_CLAW_PRESET_ID,
   BUILTIN_DEFAULT_PRESET_ID,
-  TOUCH_WIDGET_BASE_SIZES,
   buildDefaultLandscapeWidgets,
   buildFourFingerClawWidgets,
   clampWidgetLayout,
@@ -34,7 +32,7 @@ export {
 } from './touchPresets';
 export { TOUCH_LAYOUT_STORAGE_KEY, TOUCH_LAYOUT_SCHEMA_VERSION, type StorageLike } from './touchLayoutStorage';
 export {
-  LEGACY_TOUCH_LAYOUT_STORAGE_KEYS,
+
   type PersistedTouchLayoutsState,
 } from './legacyLayoutStorage';
 
@@ -185,31 +183,4 @@ export class TouchLayoutStore {
       listener();
     }
   }
-}
-
-export const touchLayoutStore = new TouchLayoutStore();
-
-export function useTouchLayout(store: TouchLayoutStore = touchLayoutStore) {
-  const state = useSyncExternalStore(
-    store.subscribe,
-    () => store.getState(),
-    () => store.getState(),
-  );
-  const activePreset =
-    state.presets.find((p) => p.id === state.activePresetId) ?? state.presets[0];
-  return {
-    state,
-    activePreset,
-    presets: state.presets,
-    selectPreset: (id: string) => store.selectPreset(id),
-    updateWidget: (id: TouchControlId, patch: Partial<Omit<TouchWidgetLayout, 'id'>>) =>
-      store.updateWidget(id, patch),
-    createPreset: (name: string, copyFromActive?: boolean) =>
-      store.createPreset(name, copyFromActive),
-    renamePreset: (id: string, name: string) => store.renamePreset(id, name),
-    deletePreset: (id: string) => store.deletePreset(id),
-    resetActivePresetToDefault: () => store.resetActivePresetToDefault(),
-    resetAllToDefault: () => store.resetAllToDefault(),
-    isBuiltinPreset: (id: string) => store.isBuiltinPreset(id),
-  };
 }

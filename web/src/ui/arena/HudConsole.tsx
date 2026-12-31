@@ -26,7 +26,6 @@ export {
   createInitialPropsConsoleState,
   cycleRuneBladeState,
   masksToRuneBlades,
-  resetActivePropState,
   runeBladesToMasks,
   syncPropsConsoleFromSnapshot,
   type EnergyDemoState,
