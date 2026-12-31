@@ -387,6 +387,33 @@ describe('GPU Lifecycle Guards, Leak Fixes & Video Orientation', () => {
     expect(render).not.toHaveBeenCalled();
   });
 
+  it('keeps foreground FPS through long gaps and short visibility interruptions', async () => {
+    const { canvas } = createMockCanvas();
+    const page = new EventTarget();
+    Object.assign(canvas, { ownerDocument: page });
+    const remove = vi.spyOn(page, 'removeEventListener');
+    const backend = new ThreeJsRenderBackend({ preferredBackend: 'three-webgl2' });
+    vi.spyOn(EffectComposer.prototype, 'render').mockImplementation(() => {});
+    vi.spyOn(ArenaSceneManager.prototype, 'updateFrame').mockImplementation(() => {});
+    await backend.init(canvas, DEFAULT_RENDER_QUALITY);
+    const clock = vi.spyOn(performance, 'now');
+    const frame = makeSampleFrame({ arenaId: '' });
+    const draw = (time: number) => {
+      clock.mockReturnValue(time);
+      backend.render(frame);
+      return backend.getStats();
+    };
+    draw(0);
+    const stats = draw(20);
+    expect(stats.frameTimeMs).toBeGreaterThan(16.67);
+    expect(draw(6020)).toMatchObject({ fps: stats.fps, frameTimeMs: stats.frameTimeMs });
+    page.dispatchEvent(new Event('visibilitychange'));
+    expect(draw(6220)).toMatchObject({ fps: stats.fps, frameTimeMs: stats.frameTimeMs });
+    expect(draw(6250).frameTimeMs).toBeGreaterThan(stats.frameTimeMs);
+    backend.dispose();
+    expect(remove).toHaveBeenCalledWith('visibilitychange', expect.any(Function));
+  });
+
   it('GPU-2 & GPU-5c: WebGL2 UnrealBloomPass & OutputPass are disposed on MSAA toggle and backend dispose (with forceContextLoss)', async () => {
     const bloomDisposeSpy = vi.spyOn(UnrealBloomPass.prototype, 'dispose');
     const outputDisposeSpy = vi.spyOn(OutputPass.prototype, 'dispose');
@@ -414,6 +441,24 @@ describe('GPU Lifecycle Guards, Leak Fixes & Video Orientation', () => {
     expect(rcasDisposeSpy).toHaveBeenCalledTimes(4);
     expect(webglRendererInstances[0].dispose).toHaveBeenCalledTimes(1);
     expect(webglRendererInstances[0].forceContextLoss).toHaveBeenCalledTimes(1);
+  });
+
+  it('resizes the current WebGL compositor without rebuilding or warming passes on scale changes', async () => {
+    const { canvas } = createMockCanvas();
+    const backend = new ThreeJsRenderBackend({ preferredBackend: 'three-webgl2' });
+    await backend.init(canvas, DEFAULT_RENDER_QUALITY);
+    const dispose = vi.spyOn(EffectComposer.prototype, 'dispose');
+    const render = vi.spyOn(EffectComposer.prototype, 'render');
+    const resize = vi.spyOn(EffectComposer.prototype, 'setSize');
+    const scaled = { ...DEFAULT_RENDER_QUALITY, renderScale: 0.75 };
+    await backend.prepareQuality(scaled, new AbortController().signal);
+    expect(resize).not.toHaveBeenCalled();
+    backend.setQuality(scaled);
+    expect(resize).toHaveBeenCalledExactlyOnceWith(960, 540);
+    expect(dispose).not.toHaveBeenCalled();
+    expect(render).not.toHaveBeenCalled();
+    backend.dispose();
+    expect(dispose).toHaveBeenCalledOnce();
   });
 
   it('stages WebGL targets offscreen, releases a reversal and resizes the canvas once on commit', async () => {

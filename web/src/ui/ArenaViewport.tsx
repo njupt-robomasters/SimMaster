@@ -831,9 +831,12 @@ export function ArenaViewport({ blockingSplash = false, assetProgressVisible = f
     [selectedRobotId],
   );
   const prevArenaIdRef = useRef(arenaId);
+  const prevVenueIdRef = useRef(venueId);
   useEffect(() => {
     const arenaChanged = prevArenaIdRef.current !== arenaId;
+    const venueChanged = prevVenueIdRef.current !== venueId;
     prevArenaIdRef.current = arenaId;
+    prevVenueIdRef.current = venueId;
     if (arenaChanged) {
       setSupplyModal('none');
       setBigMapOpen(false);
@@ -849,7 +852,10 @@ export function ArenaViewport({ blockingSplash = false, assetProgressVisible = f
     ) {
       setFreezeVisible(true);
     }
-    if (useAppStore.getState().screen === 'arena') controllerRef.current?.requestArenaSwitch(arenaId, venueId);
+    // Menu map selection owns its own preload. A venue change affects the live background on every screen.
+    if (venueChanged || useAppStore.getState().screen === 'arena') {
+      controllerRef.current?.requestArenaSwitch(arenaId, venueId);
+    }
   }, [arenaId, venueId]);
   useEffect(() => { controllerRef.current?.ensureSelectedRobotModel(screen, selectedProfileId); }, [screen, selectedProfileId]);
   useEffect(() => {

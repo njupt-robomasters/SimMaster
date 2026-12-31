@@ -33,10 +33,10 @@ ProjectileVertex ProjectileVS(uint vertexId : SV_VertexID, uint instanceId : SV_
     radius = max(radius, 2.1 * depth * lens.w / lens.y);
     float trail = distanceOnPlane / radius;
     // The 390–410 nm muzzle lamp charges the phosphor before launch. Render its visible
-    // yellow-green emission, with a fast initial decay and a weaker, longer afterglow.
+    // mint-cyan emission, with a fast initial decay and a weaker, longer afterglow.
     float age = projectile.state.x > 0.5 ? max(0.0, renderClockSec.x - projectile.state.y) : projectile.state.z;
     float charge = projectile.colorAndIntensity.w * (0.70 * exp2(-age / 0.9) + 0.30 * exp2(-age / 3.5));
-    float extent = projectile.state.x > 0.5 ? 1.0 : 1.0 + 0.75 * charge;
+    float extent = projectile.state.x > 0.5 || calibratedCamera() ? 1.0 : 1.0 + 0.60 * charge;
     corner.y *= extent;
     float along = lerp(-extent - trail, extent, corner.x * 0.5 + 0.5);
     float2 offset = radius * (along * axis + corner.y * float2(-axis.y, axis.x));
@@ -46,6 +46,8 @@ ProjectileVertex ProjectileVS(uint vertexId : SV_VertexID, uint instanceId : SV_
     output.uv = float2(along, corner.y);
     output.axis = axis;
     output.colorAndIntensity = projectile.colorAndIntensity;
+    if (projectile.state.w == 0.0)
+        output.colorAndIntensity.rgb = float3(.08, 1.0, .68) * projectile.colorAndIntensity.g;
     output.state = float4(0, charge, trail, projectile.state.w);
     return output;
 }
@@ -86,7 +88,7 @@ float4 ProjectilePS(ProjectileVertex input) : SV_Target {
     float2 capsule = float2(input.uv.x - clamp(input.uv.x, -input.state.z, 0), input.uv.y);
     float radial = length(capsule);
     float charge = input.state.y;
-    float extent = 1.0 + 0.75 * charge;
+    float extent = calibratedCamera() ? 1.0 : 1.0 + 0.60 * charge;
     clip(extent - radial);
     float edge = max(fwidth(radial), 0.015);
     float coverage = saturate(0.5 + (1.0 - radial) / edge);
@@ -107,15 +109,23 @@ float4 ProjectilePS(ProjectileVertex input) : SV_Target {
     float span = min(0.0, input.uv.x + chord) - max(-input.state.z, input.uv.x - chord);
     float dwell = saturate(span / max(0.001, input.state.z));
     if (input.colorAndIntensity.w == 0) return projectileColor(body, coverage * lerp(0.39 * dwell, 1.0, ball));
-    if (radial > 1.0) {
-        float halo = pow(saturate((extent - radial) / max(extent - 1.0, 0.001)), 2);
-        return projectileColor(input.colorAndIntensity.rgb * charge, 0.32 * charge * halo);
-    }
     float3 fluorescence = input.colorAndIntensity.rgb * charge * (0.84 + 0.16 * sphereZ) + float3(1.9, 3.1, 0.35);
     float3 emission = input.colorAndIntensity.rgb * charge;
     float rim = pow(1.0 - sphereZ, 1.6);
     float3 luminous = body + fluorescence;
     if (input.state.w > 0) luminous = body * .45 + fluorescence * (.52 + .29 * diffuse + rim * .42);
     float alpha = lerp(1.0, .68 + rim * .25, input.state.w);
-    return projectileColor(lerp(emission, luminous, ball), coverage * lerp(0.85 * dwell, alpha, ball));
+    if (calibratedCamera())
+        return projectileColor(lerp(emission, luminous, ball), coverage * lerp(0.85 * dwell, alpha, ball));
+
+    // The same projected exposure profile as Web and Metal, in 100x HDR units.
+    float core = 1.0 - smoothstep(.35, 1.0, radial);
+    float halo = 1.0 - smoothstep(.55, extent, radial);
+    float headHalo = 1.0 - smoothstep(.55, extent, headRadius);
+    float tailFade = smoothstep(0.0, input.state.w > 0 ? .20 : .09, (input.uv.x + input.state.z) / max(.001, input.state.z));
+    float trailAlpha = .78 * max(.64, dwell) * tailFade * (.86 * core + .14 * halo);
+    float3 tint = emission / lerp(310.0, 480.0, input.state.w);
+    float3 tail = 680.0 * lerp(tint, tint.ggg, .08) * lerp(float3(.65, 1.0, .94), float3(1, 1, 1), core);
+    float head = coverage * ball;
+    return projectileColor(lerp(tail, luminous, head), lerp(max(trailAlpha, .14 * headHalo), alpha, head));
 }
