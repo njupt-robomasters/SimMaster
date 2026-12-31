@@ -28,6 +28,7 @@ import {
   type WorkerStepRequest,
 } from './mujocoWorkerTypes';
 import { composeCombinedSceneXml, removeDirRecursive, writeSceneToMemfs } from './mujocoSceneComposer';
+import { MujocoMeshCache } from './mujocoMeshCache';
 import { bindRobotModelMetadata } from './mujocoModelBindings';
 import { restorePropJoints, updatePropTargets } from './mujocoPropJoints';
 import { sameObstacle, syncRemoteRobotProxies } from './mujocoRobotProxies';
@@ -64,7 +65,7 @@ export {
  */
 export class MujocoDirectEngine {
   private mujoco: MainModule | null = null;
-  private fsMounted = false;
+  private readonly meshCache = new MujocoMeshCache();
   private model: MjModel | null = null;
   private data: MjData | null = null;
   private projectionData: MjData | null = null;
@@ -84,16 +85,11 @@ export class MujocoDirectEngine {
   async ensureLoaded(): Promise<MainModule> {
     if (this.mujoco) return this.mujoco;
     const mod = await loadMujoco();
-    this.mujoco = mod;
-    if (!this.fsMounted) {
-      try {
-        if (!mod.FS.analyzePath('/working', false).exists) mod.FS.mkdir('/working');
-        mod.FS.mount(mod.MEMFS, { root: '.' }, '/working');
-      } catch {
-        // MEMFS already mounted in this module instance
-      }
-      this.fsMounted = true;
+    if (!mod.FS.analyzePath('/working', false).exists) {
+      mod.FS.mkdir('/working');
+      mod.FS.mount(mod.MEMFS, { root: '.' }, '/working');
     }
+    this.mujoco = mod;
     return mod;
   }
 
@@ -203,11 +199,11 @@ export class MujocoDirectEngine {
 
   private async loadSceneSerial(req: WorkerLoadSceneRequest): Promise<WorkerSceneLoadedResponse> {
     try {
-      const mj = await this.ensureLoaded();
+      // Release handles and MEMFS files through their original module first.
       this.dispose();
-
-      // Unique MEMFS directory per load isolates collision STLs when switching robot models
-      const sceneDir = `/working/scene_${req.requestId}`;
+      const { sceneDir, replaceModule } = this.meshCache.reserve(req.collisionMeshes);
+      if (replaceModule) this.mujoco = null;
+      const mj = await this.ensureLoaded();
       this.activeSceneDir = sceneDir;
       const sceneXmlPath = writeSceneToMemfs(mj.FS, req, sceneDir);
 

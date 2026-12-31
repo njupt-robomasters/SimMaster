@@ -13,6 +13,7 @@
 
 ## Worker 与碰撞
 - `MujocoDirectCore.ts` 串行装载和释放模型。`mujocoSceneComposer.ts` 组合 XML 并管理 MEMFS，`mujocoModelBindings.ts` 从清单和模型绑定关节及执行器。求解和出帧探测各用独立 MjData，单份工作区 16 MiB。切图同步释放，临时 Embind 对象用后显式释放。
+- `mujocoMeshCache.ts` 按相对路径和碰撞网格内容复用目录。单个 WASM 实例累计 8 组或 2 MiB 源网格，下一组超限时先清理旧场景再换实例。单组大文件允许单独使用和复用。
 - `mujocoDirectStep.ts` 编排控制、积分、道具恢复和接触检查。`mujocoDirectController.ts` 驱动底盘，`mujocoAimController.ts` 处理云台及折叠，`mujocoContactGuard.ts` 与 `mujocoCircuitBreaker.ts` 分管接触约束和异常恢复。
 - `mujocoFoldGuard.ts` 沿关节运动路径检查折叠余量。`mujocoContactProjection.ts` 在发布帧前复查静态墙面和顶板，低通道内每子步复查。保留切向速度和角速度，地面支撑、坡道与悬挂受力交给求解器。
 - `mujocoRobotProxies.ts` 同步远车代理，`mujocoPropJoints.ts` 驱动道具，`mujocoRobotState.ts` 写入位姿并发布帧状态。动态几何每项 13 个数，依次为几何 ID、位置和 3×3 旋转矩阵。
@@ -24,3 +25,4 @@
 - `PhysicsWorkerSession` 覆盖乱序回包和输入边沿，`RobotCollisionParity` 覆盖真实 WASM 与无头场景，`CrossEndPhysicsParity` 对拍原生测量基线，`WheelLegSustainedMovement` 检查持续驾驶与内存。
 - `TunnelSentryAssembly` 检查轮轴装配与底盘离地间隙，`TunnelSentryDynamics` 检查高台急停、反打、压坡及实模穿入，`WallContactProjection` 用独立状态复查三张场地的出帧接触距离。
 - `MujocoContactCapacity` 对两种底盘分别施加至少 512 个并发接触，验证约束未被截断且工作区有余量。
+- `MujocoMeshCache` 检查重复装载的堆大小、同名几何变更、串行请求过界时的句柄回收和单个大包复用。
