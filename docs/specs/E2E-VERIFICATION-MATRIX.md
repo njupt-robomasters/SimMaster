@@ -33,9 +33,17 @@
 
 ### L2 Windows 与 Mac 实际 Web 产物
 
+**战车分层专项**
+
+已有 Web、引擎和 QEMU 产物后执行 `node scripts/star-e2e/run.mjs robotLayers robotLayerEngine`。`robotLayers` 用相同车体、不同本机扩展实测 ZIP 导入与双端联机。`robotLayerEngine` 分别启动两辆内置车的 HIL，检查引擎的本机扩展计划互相隔离。
+
+1. 清缓存后进入直控和观战，检查网络请求与引擎计划，默认不下载 `local/`。拖入纯车体 ZIP，检查模型、真实关节、装甲、炮口、相机和雷达挂点。板卡及单片机调试操作不可见。
+2. 同 ID 完整 ZIP 在本机启用单片机仿真，仅本车进入 `localRobotIds`。双端各自导入同一车体，远端无扩展仍能观察运动。检查房间报文与远端引擎文件表均无固件或完整 ZIP。返回直控、换席、切车后核对计划和旧板卡状态。
+3. 比对网页和桌面成品中每个车体与扩展分包的依赖、字节数和 SHA-256。桌面出厂 ELF 小于 500 KB 且只读，原版归档与出厂副本分开，音频保持原样存储。复验缺镜像、未声明镜像和错误传动映射会被拒绝。
+
 生成 `build/web/` 后，从仓库根运行 [`node scripts/star-e2e/run.mjs`](../../scripts/star-e2e/run.mjs)。两个[哑 MQTT Broker](../../scripts/star-e2e/broker.mjs) 和预览服务各监听 `127.0.0.1:0`。每名玩家用独立 Chrome 配置，`--headless=new --mute-audio`。报告、日志、截图均存 `tmp/star/e2e-*/`。保留真实 ICE、DTLS、SCTP 和四条 DataChannel，排除外部 STUN、TURN 与公共信令。压测前清场，失败或超时同样回收全部子进程。
 
-不带场景名时运行全部 16 组。定位问题时按需运行切片，例如 `node scripts/star-e2e/run.mjs guestOffline ownerReload`。独立校验故障注入可用 `node --test scripts/star-e2e/broker.test.mjs`。
+不带场景名时运行默认场景。定位问题时按需运行切片，例如 `node scripts/star-e2e/run.mjs guestOffline ownerReload`。独立校验故障注入可用 `node --test scripts/star-e2e/broker.test.mjs`。
 
 | 场景 | 操作与判据 |
 | --- | --- |

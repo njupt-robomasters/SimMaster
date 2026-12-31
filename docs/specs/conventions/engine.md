@@ -4,6 +4,9 @@
 
 ## 一、1 kHz HIL
 
+- **车体可独立使用**。直控、渲染与安装位读取只依赖 `robots/<profileId>/robot.json` 及其模型、材质和物理文件。电控专用配置放在 `local/`，包括 `local/ecu.json`、`local/firmware/*.elf` 及可选的 `local/motors.json`、`local/supercaps.json`。出厂固件路径相对车体根，必须指向可装入所选板卡 Flash 的小端 ARM ELF32。发射轮半径和每转弹数由车体提供，电控以执行器名绑定发射机构。传动关节与镜像方向须和车体一致。
+- **按需同步**。`POST /v1/assets/plan` 与 `POST /v1/assets/commit` 使用相同的 `files` 与可选 `localRobotIds` 数组。数组元素是本机需要电控的车型 ID，缺省或空数组只同步车体。`imports/<profileId>.zip` 遵循相同规则，直控包不含 `local/`，电控包须包含完整 ECU 和引用的 ELF。缓存按文件清单及所选车型集合区分。内置目录无需上传，叠加自定义包时只把明确选中的电控投影到缓存视图。
+- **按需绑定**。`sim.startArena` 只选择车体。启动 HIL、烧录或操作板卡时才实例化本车电控。结束 HIL 释放运行时板卡，保留本机用户存储。联机只共享车体和位姿。
 - C++20 宿主每毫秒派发全部板卡，使用 Wire v7、CAN 仲裁和原生 MuJoCo。单车慢速与房主时钟隔离。前端负责直控和裁判，向引擎同步裁判快照、场地道具与其他机器人位姿。底层传感器、物理和 MCU 按同一时间轴运行。
 - 每板一个 QEMU 进程和 ELF。只读出厂固件低于 500 KB。用户存储按车型、板 ID 隔离。恢复固件保留板载存储，清空存储保留用户固件。退出时收回 QEMU、调试器与 render，避免在 1 kHz 内记录逐步日志。
 - 电气参数、限功、超电和弹速散布可热更新。`0x0301` 图元按合法帧尾限频并透传。VT13 使用反射多项式 `0x8408`、初值 `0xFFFF` 的 CRC-16/MCRF4XX。
@@ -24,7 +27,7 @@
 3. **外设身份标准化与查看器实战坑**
    - **海康 U3V**：默认 `Hikrobot / MV-CS016-10UC / DA0000001`，`VID:PID` 固定只读 `2bdf:0001`，上报真实 usbfs `/dev/bus/usb/BBB/DDD`，支持自定义偶数宽高与 GenICam 反控；MVS 5.1 关闭引导页路径为 **`/opt/MVS/bin/Cfg/LocalConfig.ini`**（非 `Temp/Data/`！）；WSL2 Aravis 启动附 `GST_PLUGIN_FEATURE_RANK=gtkglsink:NONE,glimagesink:NONE,xvimagesink:NONE` 避开 Mesa ZINK/EGL 空白画面。
    - **标准 UVC**：默认对齐常见免驱摄像头 `0c45:6366 / Generic / USB Camera / 200901010001`，支持自定义偶数宽高热重挂。
-   - **USB CDC 串口**：身份解析优先级 **用户手填 > 固件 EP0 实报 > STM32 官方兜底（`0483:5740` / `STM32 Virtual ComPort`）**；仅映射 `ecu.json` 声明通道；GDB 断停固件时不踢掉 Linux `/dev/ttyACM*`。
+   - **USB CDC 串口**仅映射 `local/ecu.json` 声明的通道。身份依次采用用户填写值、固件 EP0 实报值和 STM32 默认值（`0483:5740` / `STM32 Virtual ComPort`）。GDB 断停固件时保留 Linux `/dev/ttyACM*`。
 4. **Livox MID-360 纯 UDP 虚拟雷达**
    - 标准 5 端口族：`56000` 发现、`56100` 控制、`56200` **1 Hz `0x0102` 状态推送**、`56300` 10 Hz 点云、`56400` 200 Hz 同源纳秒时钟 IMU（冲突静默整体平移 10；自动化测试使用随机临时 UDP 端口避免 CI 冲突）。
    - **WSL2 NAT 同 `/24` 副地址自动增删**：启用雷达时经 `wsl.exe -d <distro> -u root` 自动挂载同 `/24` 副地址（优先 `<雷达前三段>.2`），关闭/切发行版/退出时自动 `ip addr del` 零残留——**严禁在 Linux 跑常驻后台中继进程，也不强制用户改 `.wslconfig` 镜像模式**。术语统一「雷达 IP / 主机 IP」。

@@ -52,8 +52,10 @@ pnpm --filter @simmaster/web build
 
 - `build all` 从源码构建，`package all` 复用当前构建。两者都使用同一版本生成 `SimMaster-Web-<版本>.zip`、`SimMaster-Desktop-<版本>-<rid>.zip`、独立引擎与对应的 QEMU 源码。Web、桌面与独立引擎同步写入 `release/unpacked/` 下与 ZIP 同名的目录，遇重名保留旧目录并追加 `-2`、`-3`。
 - 单独运行 `package --skip-web` 仅产出桌面包。省略该参数可同时生成独立 Web 包。固件覆盖只写入桌面暂存副本。
-- `build engine --with-qemu --build-render` 在装配前联动构建 QEMU 和 render。桌面包用临时配置和回环随机端口逐车检查出厂固件。
-- `--firmware-dir` 依据各车 `ecu.json` 选择 ELF，通过 `arm-none-eabi-strip --strip-debug` 去除调试信息。打包器检查入口地址与所有 PT_LOAD 的加载地址、长度、标志、对齐和内容，保留 GDB 符号。只读出厂镜像小于 500 KB，哈希与大小写回包内资产清单。自定义工具路径可设 `ARM_STRIP`。
+- `build engine --with-qemu --build-render` 在装配前联动构建 QEMU 和 render。桌面包使用临时配置和随机回环端口，逐车检查带本机扩展的出厂固件，跳过纯车体。
+- 网页和桌面包只复制资产清单内的文件，逐项核对 SHA-256。桌面出厂镜像位于 `app/web/assets/robots/<profileId>/local/firmware/`。打包后核验车体与扩展的单向依赖、固件声明、字节数、摘要和只读权限。
+- 官方桌面包必须包含[全部 MCU 场景](../../scripts/fixtures/mcu-scenarios.json)列出的车型和每块板。纯车体定制包经车体与文件校验后可省略空载的板卡启动，空清单或残缺扩展仍须报错。
+- `--firmware-dir` 依据各车 `local/ecu.json` 选择 ELF，通过 `arm-none-eabi-strip --strip-debug` 去除调试信息。打包器检查入口地址与所有 PT_LOAD 的加载地址、长度、标志、对齐和内容，保留 GDB 符号。只读出厂镜像小于 500 KB，哈希与大小写回包内资产清单。自定义工具路径可设 `ARM_STRIP`。
 - `--extra-firmware-dir` 将原版固件原样放入资源根下的 `firmware/original/<profile>/`，同目录树的 `manifest.json` 记录各镜像 SHA-256。可由板卡面板刷入。还原默认只清除用户固件覆盖。
 - `--require-built` 要求桌面包复用版本匹配的 Web 与预编译的原生组件。Web 预览可传 `--web-only --skip-zip` 只生成解压目录。
 - `release/dist/` 中的桌面和独立引擎 ZIP 与 `SimMaster-QEMU-Source-<版本>-<rid>.zip` 共用 `SHA256SUMS.txt`。源包按成品 `runtime/qemu/NOTICE` 校验构建输入，含 QEMU 源码、构建脚本与原生外设测试。
