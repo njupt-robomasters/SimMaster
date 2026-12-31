@@ -24,6 +24,8 @@ test('one PR workflow, no branch push except master, independent clean v* releas
   assert.match(release, /\n      clean: true/);
   assert.match(release, /python3 scripts\/ci\/verify-packages.py --release/);
   assert.match(release, /sha256sum --check --strict SHA256SUMS.txt/);
+  assert.match(preview, /CF_BRANCH: \$\{\{ github\.event_name == 'pull_request' && 'pr-preview' \|\| 'canary' \}\}/);
+  assert.match(preview, /CF_PAGES_CANARY_URL: \$\{\{ vars\.CF_PAGES_CANARY_URL \|\| '' \}\}/);
   for (const content of Object.values(workflows)) {
     assert.doesNotMatch(content, /dorny\/paths-filter/);
     for (const [, target] of content.matchAll(/uses: \.\/\.github\/workflows\/(\S+)/g)) {

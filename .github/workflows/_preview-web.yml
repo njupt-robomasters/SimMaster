@@ -33,7 +33,7 @@ jobs:
     env:
       VERSION: ${{ inputs.version }}
       CF_PROJECT: ${{ vars.CF_PAGES_PROJECT || 'simmaster' }}
-      CF_BRANCH: ${{ github.event_name == 'pull_request' && 'pr-preview' || 'master' }}
+      CF_BRANCH: ${{ github.event_name == 'pull_request' && 'pr-preview' || 'canary' }}
       VITE_ENABLE_CF_TURN: ${{ inputs.vite_enable_cf_turn }}
     steps:
       - uses: actions/checkout@v4
@@ -77,6 +77,6 @@ jobs:
       - name: Resolve the branch alias or immutable PR URL
         id: deploy
         env:
-          CF_PAGES_MASTER_URL: ${{ vars.CF_PAGES_MASTER_URL || '' }}
+          CF_PAGES_CANARY_URL: ${{ vars.CF_PAGES_CANARY_URL || '' }}
         timeout-minutes: 2
         run: node scripts/ci/preview-url.mjs "$RUNNER_TEMP/wrangler.log"
