@@ -44,7 +44,7 @@ markmap:
 - **HUD 与交互 (`src/ui/`, `src/input/`, `src/audio/`)**
   - [前端界面](../web/src/ui/MODULE.md) 的 `ArenaViewport` 组合视口、操作和裁判 HUD。`viewport/` 处理生命周期与输入，`hud/markers/` 和 `hud/settlement/` 负责标记投影和结算。键鼠、触控和 VT13 各有独立适配层。
   - 战车控制与外设分别在 `arena/quickSim/`、`arena/peripherals/`，资产缓存与示波器分属 `panels/assetsCache/` 和 `panels/oscilloscope/`。
-  - 键鼠、手柄与触控共用输入契约。[音频管理](../web/src/audio/MODULE.md) 分开调度联机背景音乐、阶段提示与并发音效，共享解码缓存。
+  - [输入适配](../web/src/input/MODULE.md) 将浏览器事件、按键绑定与逐帧采样分离，键鼠、手柄与触控共用输入契约。[音频管理](../web/src/audio/MODULE.md) 分开调度联机背景音乐、阶段提示与并发音效，共享解码缓存。
 
 ## 2. 桌面壳 (`desktop/`)
 - **架构**：Electron 35（Windows / Linux / macOS arm64），不承载物理/裁判/联机业务逻辑

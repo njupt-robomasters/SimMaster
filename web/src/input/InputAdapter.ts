@@ -6,7 +6,6 @@ import {
   type LegStance,
   type NativeKeyBindingsConfig,
   type PlayerActionKind,
-  type SpinDirection,
 } from '@/contracts';
 import { ViewportMouseCapturePolicy, type ViewportPointerButtonState } from './NativeInputModels';
 import { DEFAULT_GAMEPAD_DEADZONE, DEFAULT_GAMEPAD_LOOK_SPEED, GamepadSampler } from './GamepadSampler';
@@ -15,25 +14,25 @@ import {
   DEFAULT_TOUCH_SENSITIVITY,
   PointerCaptureController,
   isEditableElement,
-  type MouseButtonState,
-  type PointerCaptureCallbacks,
-  type PointerDriverContext,
 } from './PointerCaptureController';
 import {
   IDLE_TOUCH_STATE,
   RUNE_HOLD_DURATION_MS,
   RobotActionLatchState,
   createIdleDirectControlInput,
-  isBoundKeyCode,
-  isMatchingKeyCode,
   isTouchEnvironment,
-  resolveJumpCode,
-  resolveSpinCcwCode,
   type RobotActionLatchCallbacks,
-  type RobotInputCapabilities,
-  type TouchControlState,
 } from './RobotActionLatchState';
+import { KeyboardSampler } from './KeyboardSampler';
+import { dispatchPlayerShortcut, isBoundKeyCode, isMatchingKeyCode } from './KeyboardBindings';
+import { ControlFrameSampler } from './ControlFrameSampler';
+import type {
+  DriverContext, InputAdapterCallbacks, InputAdapterOptions, MouseButtonState,
+  PointerCaptureCallbacks, PointerDriverContext, RobotInputCapabilities, TouchControlState,
+} from './InputTypes';
 
+export { VT13_KEY_BIT_F, VT13_KEY_BITMASK_MAP, computeVt13KeyboardMask } from './KeyboardSampler';
+export type { DriverContext, InputAdapterCallbacks, InputAdapterOptions } from './InputTypes';
 export {
   DEFAULT_GAMEPAD_DEADZONE,
   DEFAULT_GAMEPAD_LOOK_SPEED,
@@ -48,107 +47,6 @@ export {
   type TouchControlState,
 };
 
-export const VT13_KEY_BIT_F = 0x0200; // Official RoboMaster VT13 / 0x0304 bit 9 (KeyF)
-
-/**
- * Official RoboMaster 16-key VT13 / 0x0304 keyboard bitmask mapping
- * (`RobotInput.GetInputStatus @ 0x31B820`: W,S,A,D,Shift,Ctrl,Q,E,R,F,G,Z,X,C,V,B).
- */
-export const VT13_KEY_BITMASK_MAP: Readonly<Record<string, number>> = {
-  KeyW: 1 << 0,
-  KeyS: 1 << 1,
-  KeyA: 1 << 2,
-  KeyD: 1 << 3,
-  ShiftLeft: 1 << 4,
-  ShiftRight: 1 << 4,
-  ControlLeft: 1 << 5,
-  ControlRight: 1 << 5,
-  KeyQ: 1 << 6,
-  KeyE: 1 << 7,
-  KeyR: 1 << 8,
-  KeyF: VT13_KEY_BIT_F, // bit 9 (0x0200) — dual-dispatched alongside Power Rune hold
-  KeyG: 1 << 10,
-  KeyZ: 1 << 11,
-  KeyX: 1 << 12,
-  KeyC: 1 << 13,
-  KeyV: 1 << 14,
-  KeyB: 1 << 15,
-};
-
-/** Computes the official 16-bit VT13 keyboard bitmask from currently pressed DOM key codes. */
-export function computeVt13KeyboardMask(pressedCodes: ReadonlySet<string>): number {
-  let mask = 0;
-  for (const code of pressedCodes) {
-    const bit = VT13_KEY_BITMASK_MAP[code];
-    if (bit !== undefined) mask |= bit;
-  }
-  return mask;
-}
-
-export interface InputAdapterCallbacks {
-  onAction?: (action: PlayerActionKind) => void;
-  onCameraModeChange?: (mode: CameraMode) => void;
-  onCycleSpectatorTarget?: () => void;
-  onOpenSettings?: () => void;
-  onOpenPlayerSettings?: () => void;
-  onOpenSupply?: () => void;
-  onOpenRemoteExchange?: () => void;
-  onOpenBuyRespawn?: () => void;
-  onConfirm?: () => void;
-  onCancel?: () => void;
-  onOpenVt13?: () => void;
-  onToggleFullscreen?: () => void;
-  onWheelZoom?: (deltaY: number) => void;
-  onLegStanceChange?: (stance: LegStance) => void;
-  onFoldChange?: (wantFold: boolean) => void;
-  onMouseButtonsChange?: (buttons: MouseButtonState) => void;
-  onPointerLockChange?: (locked: boolean) => void;
-  onActiveDeviceChange?: (device: InputDeviceKind) => void;
-  onRuneHoldProgress?: (progress: number) => void;
-  /** Fired whenever the official 16-bit VT13 keyboard bitmask changes (includes KeyF -> bit 9 0x0200). */
-  onVt13KeysChange?: (keyMask: number, pressedCodes: ReadonlySet<string>) => void;
-}
-
-export interface DriverContext {
-  isLoggedInPlayer?: boolean;
-  robotActiveOnline?: boolean;
-  allowDirectDrive?: boolean;
-  allowExtraCameras?: boolean;
-  allowRobotUpright?: boolean;
-  /** True only when a spectator is actively following an online robot (unlocks 1 FPV / 2 TPV). */
-  hasSpectatorFollowTarget?: boolean;
-  autoAimMode?: 'off' | 'enemy' | 'both';
-  isMcuMode?: boolean;
-  canActivatePowerRune?: boolean;
-  robotCapabilities?: RobotInputCapabilities;
-}
-
-export interface InputAdapterOptions {
-  keyBindings?: Partial<NativeKeyBindingsConfig>;
-  mouseSensitivity?: number;
-  officialSensitivitySlider?: number;
-  targetFps?: number;
-  actualFps?: number;
-  touchSensitivity?: number;
-  gamepadLookSpeedRadPerSec?: number;
-  gamepadDeadzone?: number;
-  invertYaw?: boolean;
-  invertPitch?: boolean;
-  initialCameraMode?: CameraMode;
-  isLoggedInPlayer?: boolean;
-  robotActiveOnline?: boolean;
-  allowDirectDrive?: boolean;
-  allowExtraCameras?: boolean;
-  allowRobotUpright?: boolean;
-  hasSpectatorFollowTarget?: boolean;
-  autoAimMode?: 'off' | 'enemy' | 'both';
-  /** Official BigRuneStatus gate (logged-in alive Infantry + activatable rune). Defaults true for unit tests. */
-  canActivatePowerRune?: boolean;
-  robotCapabilities?: RobotInputCapabilities;
-  runeHoldDurationMs?: number;
-  callbacks?: InputAdapterCallbacks;
-}
-
 const CAMERA_MODE_CODES: Readonly<Record<string, CameraMode>> = {
   Digit1: 1, Digit2: 2, Digit3: 3, Digit4: 4, Digit5: 5,
 };
@@ -156,16 +54,11 @@ const PREVENT_DEFAULT_CODES = new Set<string>([
   'Space', 'Tab', 'F1', 'F10', 'F11', 'AltLeft', 'AltRight',
 ]);
 
-function clampAxis(value: number): number {
-  return Number.isFinite(value) ? Math.max(-1, Math.min(1, value)) : 0;
-}
-
 /**
  * Facade orchestrating keyboard bindings, touch injection, pointer capture,
  * gamepad sampling, and latched robot posture state into a unified control frame.
  */
 export class InputAdapter {
-  private keyBindings: NativeKeyBindingsConfig;
   private callbacks: InputAdapterCallbacks;
   private cameraMode: CameraMode;
   private isLoggedInPlayer: boolean;
@@ -177,11 +70,11 @@ export class InputAdapter {
   private autoAimMode: 'off' | 'enemy' | 'both';
   private isMcuMode = false;
   private canActivatePowerRune: boolean;
-  private lastVt13KeyMask = 0;
   private activeDevice: InputDeviceKind = 'keyboard-mouse';
   private suspended = false;
 
-  private readonly pressedCodes = new Set<string>();
+  private readonly keyboard: KeyboardSampler;
+  private readonly frames: ControlFrameSampler;
   private readonly pointer: PointerCaptureController;
   private readonly gamepad: GamepadSampler;
   private readonly latch: RobotActionLatchState;
@@ -192,21 +85,21 @@ export class InputAdapter {
   private hostDocument: Document | null = null;
   private attached = false;
 
-  private readonly handleKeyDownBound = (e: KeyboardEvent) => this.handleKeyDown(e);
+  private readonly handleKeyDownBound = (event: KeyboardEvent) => {
+    if (event.defaultPrevented || isEditableElement(event.target)) return;
+    this.routeKeyDown(event.code, event.repeat, event);
+  };
   private readonly handleKeyUpBound = (e: KeyboardEvent) => this.processKeyUp(e.code);
   private readonly handleBlurBound = () => {
     this.pointer.onWindowDeactivated(this.pointerCallbacks());
     this.clearTransientInputs();
   };
   private readonly handleVisibilityChangeBound = () => {
-    if (this.hostDocument?.hidden) {
-      this.pointer.onWindowDeactivated(this.pointerCallbacks());
-      this.clearTransientInputs();
-    }
+    if (this.hostDocument?.hidden) this.handleBlurBound();
   };
 
   constructor(options: InputAdapterOptions = {}) {
-    this.keyBindings = InputAdapter.normalizeKeyBindings(options.keyBindings);
+    this.keyboard = new KeyboardSampler(options.keyBindings);
     this.cameraMode = options.initialCameraMode ?? 1;
     this.isLoggedInPlayer = options.isLoggedInPlayer ?? true;
     this.robotActiveOnline = options.robotActiveOnline ?? true;
@@ -218,15 +111,7 @@ export class InputAdapter {
     this.canActivatePowerRune = options.canActivatePowerRune ?? true;
     this.callbacks = options.callbacks ?? {};
 
-    this.pointer = new PointerCaptureController({
-      mouseSensitivity: options.mouseSensitivity,
-      officialSensitivitySlider: options.officialSensitivitySlider,
-      targetFps: options.targetFps,
-      actualFps: options.actualFps,
-      touchSensitivity: options.touchSensitivity,
-      invertYaw: options.invertYaw,
-      invertPitch: options.invertPitch,
-    });
+    this.pointer = new PointerCaptureController(options);
     this.gamepad = new GamepadSampler({
       lookSpeedRadPerSec: options.gamepadLookSpeedRadPerSec,
       deadzone: options.gamepadDeadzone,
@@ -234,6 +119,7 @@ export class InputAdapter {
       invertPitch: options.invertPitch,
     });
     this.latch = new RobotActionLatchState(options.robotCapabilities, options.runeHoldDurationMs);
+    this.frames = new ControlFrameSampler(this.keyboard, this.pointer, this.latch);
   }
 
   public attach(pointerTarget: HTMLElement | null = null, win?: Window, doc?: Document): void {
@@ -270,24 +156,9 @@ export class InputAdapter {
   public dispose(): void { this.exitPointerLock(); this.detach(); this.callbacks = {}; }
   public setCallbacks(callbacks: InputAdapterCallbacks): void { this.callbacks = callbacks; }
   public setKeyBindings(next: Partial<NativeKeyBindingsConfig>): void {
-    this.keyBindings = InputAdapter.normalizeKeyBindings(next);
+    this.keyboard.setBindings(next);
   }
-  public getKeyBindings(): NativeKeyBindingsConfig { return { ...this.keyBindings }; }
-
-  private static normalizeKeyBindings(
-    next?: Partial<NativeKeyBindingsConfig>,
-  ): NativeKeyBindingsConfig {
-    const merged: NativeKeyBindingsConfig = { ...NATIVE_KEY_BINDINGS, ...next };
-    if (next?.spinTop !== undefined && next.spinTopCcw === undefined) {
-      merged.spinTopCcw = next.spinTop;
-    } else if (next?.spinTopCcw !== undefined && next.spinTop === undefined) {
-      merged.spinTop = next.spinTopCcw;
-    }
-    if (next?.fold !== undefined && next.crouchFold === undefined) {
-      merged.crouchFold = next.fold;
-    }
-    return merged;
-  }
+  public getKeyBindings(): NativeKeyBindingsConfig { return { ...this.keyboard.bindings }; }
 
   public setDriverContext(ctx: DriverContext): void {
     const wasCanDrive = this.canDriveRobot();
@@ -323,7 +194,7 @@ export class InputAdapter {
   /** Returns the official 16-bit VT13 keyboard bitmask (0 when suspended or spectating). */
   public getVt13KeyboardMask(): number {
     if (this.suspended || !this.isLoggedInPlayer) return 0;
-    return computeVt13KeyboardMask(this.pressedCodes);
+    return this.keyboard.getVt13Mask();
   }
 
   public setRobotCapabilities(caps: RobotInputCapabilities): void { this.latch.setRobotCapabilities(caps); }
@@ -434,26 +305,7 @@ export class InputAdapter {
   public getRuneHoldProgress(nowMs: number = performance.now()): number { return this.latch.getRuneHoldProgress(nowMs); }
 
   public injectKeyDown(code: string, nowMs: number = performance.now(), repeat = false): void {
-    if (code === 'F11') { this.callbacks.onToggleFullscreen?.(); return; }
-    if (isMatchingKeyCode(code, this.keyBindings.openSettings)) {
-      if (!repeat) this.handleEscapeKey();
-      return;
-    }
-    if (isMatchingKeyCode(code, this.keyBindings.playerSettings ?? NATIVE_KEY_BINDINGS.playerSettings)) {
-      if (!repeat) { this.exitPointerLock(); this.callbacks.onOpenPlayerSettings?.(); }
-      return;
-    }
-    if (this.suspended) {
-      if (this.isLoggedInPlayer && !repeat) {
-        if (this.callbacks.onOpenSupply && isMatchingKeyCode(code, this.keyBindings.quickBuyAmmo)) {
-          this.callbacks.onOpenSupply();
-        } else if (this.callbacks.onOpenRemoteExchange && isMatchingKeyCode(code, this.keyBindings.quickBuyHp)) {
-          this.callbacks.onOpenRemoteExchange();
-        }
-      }
-      return;
-    }
-    this.processKeyDown(code, nowMs, repeat);
+    this.routeKeyDown(code, repeat, undefined, nowMs);
   }
   public injectKeyUp(code: string): void { this.processKeyUp(code); }
   public injectWheel(deltaNotches: number): void { this.pointer.injectWheel(deltaNotches, this.suspended, this.pointerCallbacks()); }
@@ -476,14 +328,7 @@ export class InputAdapter {
 
     this.pointer.syncNativePointerLockIfLost(this.pointerCallbacks());
     this.latch.pollRuneHold(nowMs, this.latchCallbacks());
-    const kb = this.keyBindings;
-    // Last-key-wins opposing-key resolution (no dead-lock when holding A+D or W+S simultaneously).
-    const kbForward = this.resolveOpposingAxis(kb.moveForward, kb.moveBackward);
-    const kbRight = this.resolveOpposingAxis(kb.moveRight, kb.moveLeft);
-    const kbSpinCcw = this.isCodePressed(resolveSpinCcwCode(kb));
-    const kbSpinCw = this.isCodePressed(kb.spinTopCw ?? NATIVE_KEY_BINDINGS.spinTopCw);
-    const kbJump = this.latch.isJumpBlockedByFold() ? false : this.isCodePressed(resolveJumpCode(kb));
-
+    const keys = this.keyboard.sample(this.latch.isJumpBlockedByFold());
     const gp = this.gamepad.sample(resolvedDt, {
       onAction: (a) => {
         if (!this.isLoggedInPlayer) return;
@@ -494,57 +339,11 @@ export class InputAdapter {
       onCycleCameraMode: () => { this.cycleCameraMode(); },
       onActive: () => this.setActiveDevice('gamepad'),
     });
-    const ts = this.touchState;
-    const deltas = this.pointer.consumeDeltas();
-    const jumpJustPressed = this.latch.consumeJumpEdge();
-
-    const moveForward = clampAxis(kbForward + gp.moveForward + ts.moveForward);
-    const moveRight = clampAxis(kbRight + gp.moveRight + ts.moveRight);
-    const gimbalYawDeltaRad = deltas.yawDeltaRad + gp.yawDeltaRad;
-    const gimbalPitchDeltaRad = deltas.pitchDeltaRad + gp.pitchDeltaRad;
-
-    const isCameraFlightMode = this.cameraMode === 3 || this.cameraMode === 4 || this.cameraMode === 5;
-    const freeFlyUp = isCameraFlightMode
-      ? (this.isCodePressed('ShiftLeft') ? 1 : 0) + (this.isCodePressed('ControlLeft') ? -1 : 0) : 0;
-    const freeFlyFast = this.cameraMode === 5 && this.isCodePressed('Space');
-
-    if (!this.canDriveRobot()) {
-      this.pointer.getPointerButtonState().clearPendingClick();
-      return {
-        moveForward, moveRight, gimbalYawDeltaRad, gimbalPitchDeltaRad,
-        firePrimary: false, fireSecondary: false, spinTop: false, spinDirection: 0,
-        jump: false, jumpJustPressed: false, crouchOrFold: false,
-        wantFold: this.latch.getWantFold(), legStance: this.latch.getLegStance(),
-        boostCap: false, cameraMode: this.cameraMode, freeFlyUp, freeFlyFast,
-        wheelDelta: deltas.wheelDelta, mouseDxPx: deltas.mouseDxPx, mouseDyPx: deltas.mouseDyPx,
-        topDownPanDeltaPx: deltas.topDownPanDeltaPx, isDragLook: deltas.isDragLook,
-      };
-    }
-
-    let spinDirection: SpinDirection = 0;
-    if (kbSpinCcw !== kbSpinCw) spinDirection = kbSpinCcw ? 1 : -1;
-    else if (gp.spinTop || ts.spinTop) spinDirection = 1;
-
-    const btnState = this.pointer.getPointerButtonState();
-    const jump = kbJump || gp.jump || ts.jump;
-    const crouchOrFold = this.latch.getWantFold() || gp.crouchOrFold || ts.crouchOrFold;
-
-    return {
-      moveForward, moveRight, gimbalYawDeltaRad, gimbalPitchDeltaRad,
-      firePrimary: btnState.consumeLeftFireInput() || gp.firePrimary || ts.firePrimary,
-      fireSecondary: btnState.isRightPressed || gp.fireSecondary || ts.fireSecondary,
-      spinTop: spinDirection !== 0, spinDirection, jump,
-      jumpJustPressed: jumpJustPressed || (jump && this.latch.allowsJumpFallbackEdge()),
-      crouchOrFold, wantFold: crouchOrFold, legStance: this.latch.getLegStance(),
-      boostCap: this.isCodePressed(kb.superCap) || gp.boostCap || ts.boostCap, cameraMode: this.cameraMode,
-      freeFlyUp: 0, freeFlyFast: false,
-      wheelDelta: deltas.wheelDelta, mouseDxPx: deltas.mouseDxPx, mouseDyPx: deltas.mouseDyPx,
-      topDownPanDeltaPx: deltas.topDownPanDeltaPx, isDragLook: deltas.isDragLook,
-    };
+    return this.frames.compose(this.cameraMode, this.canDriveRobot(), keys, gp, this.touchState);
   }
 
   public clearTransientInputs(): void {
-    this.pressedCodes.clear();
+    this.keyboard.clear();
     this.touchState = { ...IDLE_TOUCH_STATE };
     this.gamepad.reset();
     this.latch.clearTransient(this.latchCallbacks());
@@ -552,20 +351,8 @@ export class InputAdapter {
     this.emitVt13KeysIfChanged();
   }
 
-  private resolveOpposingAxis(posCode: string | undefined, negCode: string | undefined): number {
-    let result = 0;
-    for (const code of this.pressedCodes) {
-      if (isMatchingKeyCode(code, posCode)) result = 1;
-      else if (isMatchingKeyCode(code, negCode)) result = -1;
-    }
-    return result;
-  }
-
   private emitVt13KeysIfChanged(): void {
-    const mask = this.getVt13KeyboardMask();
-    if (mask === this.lastVt13KeyMask) return;
-    this.lastVt13KeyMask = mask;
-    this.callbacks.onVt13KeysChange?.(mask, new Set(this.pressedCodes));
+    this.keyboard.emitVt13KeysIfChanged(this.getVt13KeyboardMask(), this.callbacks);
   }
 
   private driverContext(): PointerDriverContext {
@@ -596,58 +383,53 @@ export class InputAdapter {
     this.activeDevice = device;
     this.callbacks.onActiveDeviceChange?.(device);
   }
-  private isCodePressed(bindingCode: string | undefined): boolean {
-    if (!bindingCode) return false;
-    if (this.pressedCodes.has(bindingCode)) return true;
-    if (bindingCode === 'ControlLeft') return this.pressedCodes.has('ControlRight');
-    if (bindingCode === 'ShiftLeft') return this.pressedCodes.has('ShiftRight');
-    if (bindingCode === 'AltLeft') return this.pressedCodes.has('AltRight');
-    return false;
-  }
-  private handleEscapeKey(): void {
-    if (!this.tryConsumeEscapeToReleaseCapture()) this.callbacks.onOpenSettings?.();
-  }
 
-  private handleKeyDown(e: KeyboardEvent): void {
-    if (e.defaultPrevented) return;
-    if (isEditableElement(e.target)) return;
-    if (e.code === 'F11') { e.preventDefault(); this.callbacks.onToggleFullscreen?.(); return; }
-    if (isMatchingKeyCode(e.code, this.keyBindings.openSettings)) {
-      if (!e.repeat) { e.preventDefault(); this.handleEscapeKey(); }
+  /** Injected and DOM keys share shortcuts. Only DOM events have browser defaults and modifiers. */
+  private routeKeyDown(code: string, repeat: boolean, event?: KeyboardEvent, nowMs?: number): void {
+    if (code === 'F11') {
+      event?.preventDefault();
+      this.callbacks.onToggleFullscreen?.();
       return;
     }
-    if (
-      !e.ctrlKey &&
-      !e.altKey &&
-      !e.metaKey &&
-      isMatchingKeyCode(e.code, this.keyBindings.playerSettings ?? NATIVE_KEY_BINDINGS.playerSettings)
-    ) {
-      if (!e.repeat) { e.preventDefault(); this.exitPointerLock(); this.callbacks.onOpenPlayerSettings?.(); }
+    const kb = this.keyboard.bindings;
+    if (isMatchingKeyCode(code, kb.openSettings)) {
+      if (!repeat) {
+        event?.preventDefault();
+        if (!this.tryConsumeEscapeToReleaseCapture()) this.callbacks.onOpenSettings?.();
+      }
+      return;
+    }
+    const unmodified = !event?.ctrlKey && !event?.altKey && !event?.metaKey;
+    if (unmodified && isMatchingKeyCode(code, kb.playerSettings ?? NATIVE_KEY_BINDINGS.playerSettings)) {
+      if (!repeat) {
+        event?.preventDefault();
+        this.exitPointerLock();
+        this.callbacks.onOpenPlayerSettings?.();
+      }
       return;
     }
     if (this.suspended) {
-      if (this.isLoggedInPlayer && !e.repeat && !e.ctrlKey && !e.altKey && !e.metaKey) {
-        if (this.callbacks.onOpenSupply && isMatchingKeyCode(e.code, this.keyBindings.quickBuyAmmo)) {
-          e.preventDefault();
+      if (this.isLoggedInPlayer && !repeat && unmodified) {
+        if (this.callbacks.onOpenSupply && isMatchingKeyCode(code, kb.quickBuyAmmo)) {
+          event?.preventDefault();
           this.callbacks.onOpenSupply();
-        } else if (this.callbacks.onOpenRemoteExchange && isMatchingKeyCode(e.code, this.keyBindings.quickBuyHp)) {
-          e.preventDefault();
+        } else if (this.callbacks.onOpenRemoteExchange && isMatchingKeyCode(code, kb.quickBuyHp)) {
+          event?.preventDefault();
           this.callbacks.onOpenRemoteExchange();
         }
       }
       return;
     }
-    if (PREVENT_DEFAULT_CODES.has(e.code) || isBoundKeyCode(e.code, this.keyBindings)) e.preventDefault();
-    this.processKeyDown(e.code, performance.now(), e.repeat);
+    if (event && (PREVENT_DEFAULT_CODES.has(code) || isBoundKeyCode(code, kb))) event.preventDefault();
+    this.processKeyDown(code, nowMs ?? performance.now(), repeat);
   }
 
   private processKeyDown(code: string, nowMs: number, repeat: boolean): void {
-    this.pressedCodes.add(code);
+    this.keyboard.press(code);
     this.setActiveDevice('keyboard-mouse');
-    // Official RoboMasterClient parity: NEVER swallow KeyF before Power Rune hold,
-    // and ALWAYS dual-dispatch KeyF (bit 9 = 0x0200) to the VT13 keyboard bitmask!
+    // Publish VT13 bit 9 before starting the rune hold on the same KeyF press.
     this.emitVt13KeysIfChanged();
-    const kb = this.keyBindings;
+    const kb = this.keyboard.bindings;
     if (isMatchingKeyCode(code, kb.powerRuneInteract)) {
       if (!repeat && this.isLoggedInPlayer && this.canActivatePowerRune) {
         this.latch.beginRuneHold(nowMs, this.latchCallbacks());
@@ -681,41 +463,15 @@ export class InputAdapter {
     if (code === 'Tab') { this.callbacks.onCycleSpectatorTarget?.(); return; }
     if (this.canDriveRobot() && this.latch.applyDrivingKeyDown(code, kb, this.latchCallbacks())) return;
 
-    // Robot economy / supply / respawn / upright actions are strictly ignored for spectators (not logged into a robot).
-    if (this.isLoggedInPlayer) {
-      if (isMatchingKeyCode(code, kb.quickBuyAmmo)) {
-        (this.callbacks.onOpenSupply ?? (() => this.callbacks.onAction?.('buy-ammo')))();
-        return;
-      }
-      if (isMatchingKeyCode(code, kb.quickBuyHp)) {
-        (this.callbacks.onOpenRemoteExchange ?? (() => this.callbacks.onAction?.('buy-hp')))();
-        return;
-      }
-      if (isMatchingKeyCode(code, kb.quickRespawn)) {
-        (this.callbacks.onOpenBuyRespawn ?? (() => this.callbacks.onAction?.('confirm-respawn')))();
-        return;
-      }
-      if (isMatchingKeyCode(code, kb.confirmAction ?? NATIVE_KEY_BINDINGS.confirmAction)) {
-        this.callbacks.onConfirm?.();
-        return;
-      }
-      if (isMatchingKeyCode(code, kb.cancelAction ?? NATIVE_KEY_BINDINGS.cancelAction)) {
-        this.callbacks.onCancel?.();
-        return;
-      }
-      if (isMatchingKeyCode(code, kb.uprightRobot)) {
-        if (this.allowRobotUpright) this.callbacks.onAction?.('upright-robot');
-        return;
-      }
-    }
+    if (this.isLoggedInPlayer && dispatchPlayerShortcut(code, kb, this.callbacks, this.allowRobotUpright)) return;
 
     if (isMatchingKeyCode(code, kb.toggleCursor)) this.togglePointerLock();
     else if (isMatchingKeyCode(code, kb.openVt13)) this.callbacks.onOpenVt13?.();
   }
 
   private processKeyUp(code: string): void {
-    this.pressedCodes.delete(code);
+    this.keyboard.release(code);
     this.emitVt13KeysIfChanged();
-    if (isMatchingKeyCode(code, this.keyBindings.powerRuneInteract)) this.latch.endRuneHold(this.latchCallbacks());
+    if (isMatchingKeyCode(code, this.keyboard.bindings.powerRuneInteract)) this.latch.endRuneHold(this.latchCallbacks());
   }
 }

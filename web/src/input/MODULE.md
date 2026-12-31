@@ -1,19 +1,24 @@
 # web/src/input
 
-跨设备统一输入适配层，将键鼠、Gamepad 手柄与移动端触控归一化为纯数据 `ExtendedDirectControlInput` 及玩家操作回调。
+键鼠、手柄和移动触控共用输入适配器。每帧输出纯数据 `ExtendedDirectControlInput`，离散操作通过回调通知上层。
 
-## 关键入口文件
-- `InputAdapter.ts`：`InputAdapter` 类，统一管理键盘热键（`NATIVE_KEY_BINDINGS`）、1–5 视角切换、俯视拖拽、移动端触控状态注入及聚合输出 `poll()`。
-- `PointerCaptureController.ts`：Pointer Lock 申请/释放/回退（两段式 `Esc` 释放/开菜单）、鼠标按键与开火门控、DPI 与帧率补偿灵敏度及滚轮缩放处理。
-- `NativeInputModels.ts`：官方鼠标灵敏度曲线 `OfficialMouseSensitivity`、视口指针捕获策略 `ViewportMouseCapturePolicy` 与按键消抖状态机 `ViewportPointerButtonState`。
-- `GamepadSampler.ts` & `RobotActionLatchState.ts`：Gamepad 摇杆径向死区轮询、轮腿三档腿高/折叠锁存与能量机关长按进度（`RUNE_HOLD_DURATION_MS`）。
-- `index.ts`：统一导出输入适配器与辅助函数（`isTouchEnvironment`、`isEditableElement`、`createIdleDirectControlInput`）。
+## 入口和分工
+- `index.ts` 导出 `InputAdapter` 和原生输入模型。`InputTypes.ts` 声明设备事件、驾驶上下文与配置。
+- `InputAdapter.ts` 管理视口连接、挂起、玩家权限、视角、热键分发、触控注入和 `poll()` 顺序。
+- `KeyboardBindings.ts` 统一键位归一化、左右修饰键与玩家快捷键。`KeyboardSampler.ts` 跟踪按键顺序和 VT13 位图。
+- `GamepadSampler.ts` 采样双摇杆和按键边沿。`RobotActionLatchState.ts` 管理腿高、折叠、跳跃和能量机关长按。
+- `ControlFrameSampler.ts` 合并多设备采样，区分驾驶与相机控制，消费当帧位移和按键边沿。
+- `PointerCaptureController.ts` 管理原生锁定、逻辑捕获、拖拽归属与两段式 Esc。`PointerDomEvents.ts` 负责浏览器订阅和原始鼠标请求回退。
+- `PointerMouseButtons.ts` 同步完整按键掩码及首击抑制。`PointerMotion.ts` 过滤合并采样中的异常位移，累积像素、弧度、滚轮和俯视平移。
+- `NativeInputModels.ts` 提供官方灵敏度曲线、驾驶捕获策略与鼠标边沿状态机。
 
-## 契约与不变量
-- 依据机器人数据驱动能力（`canJump` / `hasFold` / `hasLegs`）处理 `E`/`Q`/`Z`/`X`/`C`，严禁硬编码车型 ID。
-- 输入框聚焦或界面挂起时自动抑制驾驶键位；支持纯编程注入（`injectKeyDown` / `injectMouseDelta` / `setTouchState`）以便无头测试。
+## 不变量
+- 机器人操作由能力清单驱动，禁止按车型 ID 分支。输入框聚焦和界面挂起时抑制驾驶热键。
+- 驾驶视角的首次鼠标点击只申请捕获，浏览器须确认锁定。多键掩码先于零位移判断，失焦和撤销驾驶权限时清除按键。
+- VT13 按物理键编码。F 键先上报位图再处理长按。相反方向以后按下且仍按住的键为准。
+- `poll()` 先采键盘，再处理手柄回调，最后读取当前视角与触控状态。手柄回调可能切换视角或清空输入。
 
-## 依赖边界与测试
-- **上游依赖**：仅依赖 `@/contracts`。
-- **禁止依赖**：不依赖 `sim/`、`render/`、`net/` 或 React 组件。
-- **测试**：`__tests__/InputAndTouch.test.ts`、`__tests__/PointerLockFireGate.test.ts`。
+## 依赖和验证
+- 生产代码只依赖 `@/contracts` 和浏览器 API，保持无头注入可测。会话与移动布局联测限定在 `__tests__/`。
+- `InputEventOrder`、`InputAndTouch` 覆盖时序与多设备采样。`PointerLockFireGate`、`PointerInteractions` 覆盖锁定与拖拽。
+- `SessionFiring` 联测会话开火门控，`TouchLayoutStore` 验证触控预设与持久化。
