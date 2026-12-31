@@ -3,6 +3,7 @@
 #include <windows.h>
 #else
 #include <fcntl.h>
+#include <poll.h>
 #include <signal.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -79,10 +80,23 @@ void makePipe(Descriptor &in, Descriptor &out) {
 }
 struct Child::Native {
     Descriptor input, output;
+    std::atomic<bool> stopReader{false};
     size_t read(char *ptr, int size) {
-        ssize_t count;
-        do { count = ::read(output.fd, ptr, size); } while (count < 0 && errno == EINTR);
-        return count > 0 ? size_t(count) : 0;
+        for (;;) {
+            pollfd fd{output.fd, POLLIN, 0};
+            int ready = ::poll(&fd, 1, 50);
+            if (ready < 0) {
+                if (errno == EINTR) continue;
+                return 0;
+            }
+            if (ready == 0) {
+                if (stopReader.load(std::memory_order_relaxed)) return 0;
+                continue;
+            }
+            ssize_t count;
+            do { count = ::read(output.fd, ptr, size); } while (count < 0 && errno == EINTR);
+            return count > 0 ? size_t(count) : 0;
+        }
     }
 };
 #endif
@@ -222,7 +236,11 @@ Child::~Child() {
 #else
         kill(-id, SIGKILL);
 #endif
-        wait(2s);
+        if (!wait(2s)) {
+#ifndef _WIN32
+            native->stopReader.store(true, std::memory_order_relaxed);
+#endif
+        }
     }
     if (reader.joinable()) reader.join();
 }

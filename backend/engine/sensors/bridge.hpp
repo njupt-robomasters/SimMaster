@@ -53,7 +53,8 @@ private:
     std::jthread thread;
     void loop(std::stop_token stop);
     void update(const Json &p);
-    void reconcile(const Channels &next);
+    void ensureWsl();
+    void reconcile(const Channels &next, string &failure);
     void syncLidar();
     void stopLidar();
     void publish(const Command &cmd);

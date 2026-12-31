@@ -31,6 +31,10 @@ const ERROR_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
   [/openocd|\bgdb\b/i, '调试服务连接失败，请检查端口占用与桌面端状态'],
   [/qemu|\bmcu\b|\bhil\b/i, '单片机仿真引擎异常，请确认桌面端正常运行后重试'],
   [/firmware|invalid\s+elf|elf32|\belf\b/i, '固件加载失败，请确认固件文件完整且与板卡型号匹配'],
+  [/pkexec\s+must\s+be\s+setuid\s+root/i, '系统提权受限（pkexec 无法以 setuid root 运行），请退出受限沙箱或重启桌面端后重试'],
+  [/request\s+dismissed|authentication\s+dismissed/i, '已取消系统权限授权'],
+  [/no\s+authentication\s+agent|not\s+authorized|\bpkexec\b/i, '系统权限授权失败，请确认桌面认证代理可用后重试'],
+  [/sudo:.*password\s+is\s+required/i, '需要管理员权限，请在桌面图形会话中通过 pkexec 授权挂载'],
   [/wsl|usbip|usb\/ip|mid-?360|hikvision|u3v|uvc/i, '本地传感器桥接异常，请检查桌面端与环境配置'],
 
   // Network, WebSocket, Fetch, Room & Permissions

@@ -76,6 +76,14 @@ void Sensors::stopLidar() {
     old.reset();
     route.close(log);
 }
+void Sensors::ensureWsl() {
+#ifdef _WIN32
+    if (opts.loopbackOnly) return;
+    if (distros.empty()) list();
+    require(std::find(distros.begin(),distros.end(),distro) != distros.end(),"请选择已安装的 WSL2 发行版");
+    if (mounts.hold(distro,true) && lidar) stopLidar();
+#endif
+}
 void Sensors::syncLidar() {
     if (!lidarEnabled) return;
     auto requested = field(settings,"mid360TargetHost");
@@ -89,6 +97,7 @@ void Sensors::syncLidar() {
             throw std::runtime_error("MID-360 requires a paired LAN peer");
         }
     }
+    if (requested.empty()) ensureWsl();
     if (lidar && (target!=requested || port!=destination)) stopLidar();
     if (!lidar) {
         target = requested;
@@ -199,24 +208,49 @@ void Sensors::remove(int bus) {
     else { serial.reset(); rates.clear(); }
     mounts.detach(bus);
 }
-void Sensors::reconcile(const Channels &next) {
-    const bool active = enabled || (cdc && !next.empty());
-    if ((active || (lidarEnabled && field(settings,"mid360TargetHost").empty())) && !opts.loopbackOnly) {
+void Sensors::reconcile(const Channels &next, string &failure) {
+    auto record = [&](const std::exception &e) {
+        auto message = trim(e.what());
+        if (message.empty()) message = "USB/IP mount failed";
+        log.write("SENSORS",message,true);
+        failure = std::move(message);
+    };
 #ifdef _WIN32
-        if (distros.empty()) list();
-        require(std::find(distros.begin(),distros.end(),distro) != distros.end(),"请选择已安装的 WSL2 发行版");
+    constexpr bool autoRetry = true;
+#else
+    constexpr bool autoRetry = false;
 #endif
-        if (mounts.hold(distro,true) && lidar) stopLidar();
-    }
-    if (active && !usb) usb = std::make_unique<UsbServer>(log,timing,wantedPort);
     auto videoId = identity(1,next), cdcId = identity(2,next);
     auto cameraLink = field(settings,"cameraSymlink"), cdcLink = field(settings,"serialSymlink");
     string mode = field(settings,"cameraMode","hikvision-u3v") == "hikvision-u3v" ? "u3v" : "uvc";
-    if (video && (!enabled || mode != protocol || cameraId != videoId || videoLink != cameraLink || (!opts.loopbackOnly && !video->attached))) remove(1);
-    if (serial && (!cdc || channels != next || serialId != cdcId || serialLink != cdcLink || (!opts.loopbackOnly && !serial->attached))) remove(2);
+    const bool videoDropped = video && !opts.loopbackOnly && !video->attached;
+    if (video && (!enabled || mode != protocol || cameraId != videoId || videoLink != cameraLink || videoDropped)) {
+        remove(1);
+        if (videoDropped && mounts.interactive()) enabled = false;
+    }
+    const bool serialDropped = serial && !opts.loopbackOnly && !serial->attached;
+    if (serial && (!cdc || channels != next || serialId != cdcId || serialLink != cdcLink || serialDropped)) {
+        remove(2);
+        if (serialDropped && mounts.interactive()) cdc = false;
+    }
     channels = next;
-    if (!active) usb.reset();
-    if (enabled && !video) {
+    const bool needVideo = enabled && !video;
+    const bool needSerial = cdc && !next.empty() && !serial;
+    if (needVideo || needSerial) {
+        try {
+            ensureWsl();
+            if (!usb) usb = std::make_unique<UsbServer>(log,timing,wantedPort);
+        } catch (const std::exception &e) {
+            record(e);
+            if (!autoRetry) {
+                if (needVideo) enabled = false;
+                if (needSerial) cdc = false;
+            }
+            if (!video && !serial) usb.reset();
+            return;
+        }
+    }
+    if (needVideo) {
         protocol = mode;
         cameraId = videoId;
         videoLink = cameraLink;
@@ -226,17 +260,28 @@ void Sensors::reconcile(const Channels &next) {
         camera.configure(config);
         video = mode == "u3v" ? makeU3v(cameraId,camera,opts.root/"runtime"/"genicam.xml") : makeUvc(cameraId,camera);
         usb->replace(1,video);
-        try { mounts.attach(*usb,distro,1,protocol,videoLink); }
-        catch (...) { remove(1); throw; }
+        try {
+            mounts.attach(*usb,distro,1,protocol,videoLink);
+        } catch (const std::exception &e) {
+            remove(1);
+            if (!autoRetry) enabled = false;
+            record(e);
+        }
     }
-    if (cdc && !next.empty() && !serial) {
+    if (needSerial) {
         serialLink = cdcLink;
         serialId = cdcId;
         serial = makeSerial(cdcId,next);
         usb->replace(2,serial);
-        try { mounts.attach(*usb,distro,2,"serial",serialLink); }
-        catch (...) { remove(2); throw; }
+        try {
+            mounts.attach(*usb,distro,2,"serial",serialLink);
+        } catch (const std::exception &e) {
+            remove(2);
+            if (!autoRetry) cdc = false;
+            record(e);
+        }
     }
+    if (!video && !serial && !enabled && !(cdc && !channels.empty())) usb.reset();
 }
 Json Sensors::describe() {
     auto live = camera.settings(&revision);
@@ -329,15 +374,32 @@ void Sensors::loop(std::stop_token stop) {
             if (rebound && lidar) stopLidar();
             if (cmd.type == "sensors.wslList") list();
             if (cmd.type == "sensors.configure") update(cmd.payload);
-            if (changed || !cmd.type.empty() || (due && Clock::now()>=nextRetry)) {
+            const bool activeWork = video || serial || lidar || enabled || (cdc && !next.empty()) || lidarEnabled;
+            if (changed || !cmd.type.empty() || (due && activeWork && Clock::now()>=nextRetry)) {
+                string failure;
                 if (!lidarEnabled && lidar) stopLidar();
-                reconcile(next);
-                syncLidar();
+                reconcile(next,failure);
+                try {
+                    syncLidar();
+                } catch (const std::exception &e) {
+                    auto message = trim(e.what());
+                    if (message.empty()) message = "MID-360 failed";
+                    log.write("SENSORS",message,true);
+                    failure = std::move(message);
+#ifndef _WIN32
+                    lidarEnabled = false;
+#endif
+                }
                 if (!usb && !lidar) mounts.hold(distro,false);
-                error.clear();
+                if (!failure.empty()) {
+                    error = std::move(failure);
+                    nextRetry = Clock::now()+3s;
+                } else {
+                    error.clear();
+                }
             }
         } catch (const std::exception &e) {
-            error = e.what();
+            error = trim(e.what());
             log.write("SENSORS",error,true);
             channels = next;
             nextRetry = Clock::now()+3s;

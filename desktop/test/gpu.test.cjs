@@ -12,7 +12,7 @@ const {
 } = require('../src/config.cjs');
 const { createGpuHealth } = require('../src/gpu-health.cjs');
 const {
-  LINUX_GPU_REEXEC_ENV, detectLinuxGpu, needsLinuxGpuReexec,
+  LINUX_GPU_REEXEC_ENV, detectLinuxGpu, needsLinuxGpuReexec, relaunchLinuxProcess,
 } = require('../src/linux-gpu.cjs');
 const { createDesktopLogger } = require('../src/logger.cjs');
 
@@ -122,6 +122,71 @@ test('needsLinuxGpuReexec detects missing PRIME env before Zygote fork and preve
   assert.equal(needsLinuxGpuReexec({ [LINUX_GPU_REEXEC_ENV]: '1' }, desired, MANAGED_GPU_ENV_KEYS), false);
   assert.equal(needsLinuxGpuReexec({ ...desired }, {}, MANAGED_GPU_ENV_KEYS), false);
   assert.equal(needsLinuxGpuReexec({}, {}, MANAGED_GPU_ENV_KEYS), false);
+});
+
+test('relaunchLinuxProcess spawns detached without Chromium app.relaunch and preserves args and NoNewPrivs=0', async t => {
+  const calls = [];
+  let unrefCount = 0;
+  const fakeSpawn = (cmd, args, opts) => {
+    calls.push({ cmd, args, opts });
+    return { on() {}, unref() { unrefCount++; } };
+  };
+  const specialArgs = ['--config-dir', '/tmp/SimMaster 中文 (2)', '--flag="quoted"'];
+  relaunchLinuxProcess({
+    execPath: '/opt/SimMaster (2)/SimMaster',
+    args: specialArgs,
+    env: { __NV_PRIME_RENDER_OFFLOAD: '1' },
+    spawnImpl: fakeSpawn,
+  });
+  relaunchLinuxProcess({
+    execPath: '/opt/SimMaster (2)/SimMaster',
+    args: specialArgs,
+    env: { __NV_PRIME_RENDER_OFFLOAD: '1' },
+    waitForPid: 4242,
+    spawnImpl: fakeSpawn,
+  });
+  assert.equal(unrefCount, 2);
+  assert.equal(calls[0].cmd, '/opt/SimMaster (2)/SimMaster');
+  assert.deepEqual(calls[0].args, specialArgs);
+  assert.equal(calls[0].opts.detached, true);
+  assert.equal(calls[0].opts.stdio, 'ignore');
+  assert.equal(calls[1].cmd, '/bin/sh');
+  assert.equal(calls[1].args[2], '--');
+  assert.equal(calls[1].args[3], '4242');
+  assert.equal(calls[1].args[4], '/opt/SimMaster (2)/SimMaster');
+  assert.deepEqual(calls[1].args.slice(5), specialArgs);
+
+  // Verify desktop/src/main.cjs never routes Linux relaunches through Electron's app.relaunch().
+  const mainSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main.cjs'), 'utf8');
+  assert.match(mainSrc, /relaunchLinuxProcess\(\{/);
+  assert.doesNotMatch(mainSrc, /shouldReexecForLinuxGpu[\s\S]{0,400}app\.relaunch/);
+
+  if (process.platform === 'linux') {
+    const dir = tempDir(t);
+    const out = path.join(dir, 'relaunch-result.json');
+    const probeScript = [
+      'const fs = require("node:fs");',
+      'const status = fs.readFileSync("/proc/self/status", "utf8");',
+      'const nnp = (status.match(/^NoNewPrivs:\\s*(\\d+)/m) || [])[1] || "";',
+      'fs.writeFileSync(process.argv[1], JSON.stringify({ nnp, arg: process.argv[2], nv: process.env.__NV_PRIME_RENDER_OFFLOAD }));',
+    ].join('');
+    relaunchLinuxProcess({
+      execPath: process.execPath,
+      args: ['-e', probeScript, out, '中文 空格 (2)'],
+      env: { ...process.env, __NV_PRIME_RENDER_OFFLOAD: '1' },
+      waitForPid: 99999999,
+    });
+    const deadline = Date.now() + 5000;
+    while (!fs.existsSync(out) && Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    assert.ok(fs.existsSync(out), 'relaunched Linux process should write probe output');
+    assert.deepEqual(JSON.parse(fs.readFileSync(out, 'utf8')), {
+      nnp: '0',
+      arg: '中文 空格 (2)',
+      nv: '1',
+    });
+  }
 });
 
 for (const [name, vendor, driver, primary, accessible] of [

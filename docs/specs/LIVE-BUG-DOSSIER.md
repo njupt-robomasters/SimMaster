@@ -4,6 +4,11 @@
 
 ---
 
+## 2026-12-31 Linux 桌面重启动 `NoNewPrivs` 与外设挂载隔离
+
+- **Linux 严禁经 Electron `app.relaunch()` 重启动主进程。** Chromium Linux `relauncher_linux.cc` 默认以 `PR_SET_NO_NEW_PRIVS=1` 启动新进程；该标志不可逆并沿 `SimMaster` → `SimMaster.Engine` → `/usr/bin/pkexec` 传递，导致内核忽略 `/usr/bin/pkexec` 的 setuid-root 位并立即报 `pkexec must be setuid root`，令 Linux 双显卡机器在 PRIME 预重启动后完全无法挂载 USB 相机与 USB 串口。Linux 侧统一经 Node `spawn(..., { detached: true, stdio: 'ignore' })` 直接重启动（并在运行中切偏好重启时通过 `/bin/sh` 位置参数等待原 PID 退出后 `exec "$@"`），保证重启后进程树 `NoNewPrivs: 0`、参数含中文空格括号无损且单实例锁无竞态。
+- **USB 外设挂载与 MID-360 雷达须彼此故障隔离，且 Linux 交互提权失败禁止 3 秒后台死循环重试。** `Sensors::reconcile` 需分别捕获相机、串口与雷达异常，避免相机/串口挂载失败阻断无需特权的 MID-360 雷达；非 Windows（Linux）挂载失败或外部卸载时复位该路运行开关并释放空闲 `UsbServer`，避免 `pkexec` 弹窗或失败日志每 3 秒无限刷屏；`pkexec` 交互卸载超时与 `Child::~Child()` 管道读取退出须兼容无法被普通用户 `SIGKILL` 的 setuid 子进程；`usbip_attach.py` 查找 `modprobe`/`usbip` 须兼容不含 `/usr/sbin` 的精简 `PATH`。
+
 ## 2026-12-31 视角拖动保活与 Linux 双显卡 Zygote 时序
 
 - **非捕鼠态幂等同步不得清空活动拖动（#38）。** 观众态每 40 ms 同步上下文或 React 同模式 `setCameraMode` 时，若在未锁定指针的情况下调用 `exitPointerLock` 并清空 `dragPointerId`，会导致 3/4/5 视角鼠标拖动每拍被打断、只能微动后卡死。仅在驾驶权实际撤销或真实退出 Pointer Lock 时清键与释锁；拖动使用 `setPointerCapture` 保活并在 `up/cancel/blur/detach` 释放，端到端跨越多轮 HUD 同步实测连续旋转与平移。

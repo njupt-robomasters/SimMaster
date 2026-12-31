@@ -2,7 +2,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 
 const MESA_DRIVERS = new Map([
   ['i915', '8086'], ['xe', '8086'], ['radeon', '1002'], ['amdgpu', '1002'], ['nouveau', '10de'],
@@ -130,4 +130,38 @@ function needsLinuxGpuReexec(currentEnv, desiredGpuEnv, managedKeys) {
   return false;
 }
 
-module.exports = { LINUX_GPU_REEXEC_ENV, detectLinuxGpu, linuxPrimeEnv, needsLinuxGpuReexec };
+/**
+ * Electron's app.relaunch() on Linux uses Chromium's relauncher, which launches the new
+ * process with PR_SET_NO_NEW_PRIVS=1. That flag is irreversible and inherited by
+ * SimMaster.Engine, preventing setuid helpers like /usr/bin/pkexec from mounting USB/IP
+ * peripherals ("pkexec must be setuid root"). Spawn directly via Node instead.
+ */
+function relaunchLinuxProcess({
+  execPath = process.execPath,
+  args = [],
+  env = process.env,
+  waitForPid = null,
+  spawnImpl = spawn,
+} = {}) {
+  const child = Number.isInteger(waitForPid) && waitForPid > 0
+    ? spawnImpl('/bin/sh', [
+        '-c',
+        'p="$1"; shift; i=0; while [ "$i" -lt 100 ] && kill -0 "$p" 2>/dev/null; do sleep 0.05; i=$((i+1)); done; exec "$@"',
+        '--',
+        String(waitForPid),
+        execPath,
+        ...args,
+      ], { env, detached: true, stdio: 'ignore' })
+    : spawnImpl(execPath, args, { env, detached: true, stdio: 'ignore' });
+  if (child && typeof child.on === 'function') child.on('error', () => {});
+  if (child && typeof child.unref === 'function') child.unref();
+  return child;
+}
+
+module.exports = {
+  LINUX_GPU_REEXEC_ENV,
+  detectLinuxGpu,
+  linuxPrimeEnv,
+  needsLinuxGpuReexec,
+  relaunchLinuxProcess,
+};

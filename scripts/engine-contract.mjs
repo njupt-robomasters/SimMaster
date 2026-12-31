@@ -2,20 +2,24 @@
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdirSync, mkdtempSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync } from 'node:fs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { launch, root } from './mcu-lab.mjs';
 
-export async function startEngine(binary, work, args = [], timeout = 180000) {
+export async function startEngine(binary, work, args = [], timeout = 180000, launchOptions = {}) {
   const listening = Promise.withResolvers();
   const sockets = new Set();
-  const server = launch(path.resolve(binary), [
+  const command = launchOptions.command ?? path.resolve(binary);
+  const engineArgs = [
     '--port', '0', ...(args.includes('--ephemeral-sensors') ? [] : ['--loopback-only']),
     '--exit-on-stdin-eof', '--config-dir', path.join(work, 'config'),
     '--log-dir', path.join(work, 'logs'), '--cache-dir', path.join(work, 'cache'), ...args,
-  ], {
+  ];
+  const fullArgs = launchOptions.prefixArgs ? [...launchOptions.prefixArgs, path.resolve(binary), ...engineArgs] : engineArgs;
+  const server = launch(command, fullArgs, {
     timeout, cwd: work,
+    ...(launchOptions.env ? { env: launchOptions.env } : {}),
     onText(output) {
       const address = output.match(/listening on (http:\/\/127\.0\.0\.1:\d+)/);
       if (address) listening.resolve(address[1]);
@@ -207,6 +211,51 @@ async function verifyPrivate(engine, token) {
   console.log('OK  private endpoint, desktop IPC credential and embedded assets');
 }
 
+async function verifyLinuxSensorIsolation(binary, work) {
+  if (process.platform !== 'linux' || typeof process.getuid !== 'function' || process.getuid() === 0 ||
+      !existsSync('/usr/bin/pkexec') || !existsSync('/usr/bin/python3')) return;
+  const isolatedWork = mkdtempSync(path.join(work, 'linux-sensors-'));
+  // Force PR_SET_NO_NEW_PRIVS=1 on this test engine only so /usr/bin/pkexec fails deterministically
+  // with "pkexec must be setuid root" without prompting or mutating host vhci_hcd state.
+  const nnpShim = 'import ctypes, os, sys; ctypes.CDLL(None).prctl(38, 1, 0, 0, 0); os.execv(sys.argv[1], sys.argv[1:])';
+  const engine = await startEngine(binary, isolatedWork, ['--ephemeral-sensors'], 180000, {
+    command: '/usr/bin/python3',
+    prefixArgs: ['-c', nnpShim],
+    env: { ...process.env, DISPLAY: process.env.DISPLAY || ':99' },
+  });
+  try {
+    const client = await engine.connect(await engine.session(), 'linux-sensors');
+    await client.call('engine.hello', client.hello, 'engine.welcome');
+    const camFail = await client.call('sensors.configure', { enabled: true }, 'sensors.status');
+    assert.equal(camFail.enabled, false);
+    assert.equal(camFail.usbipListening, false);
+    assert.match(camFail.lastError ?? '', /pkexec must be setuid root/);
+
+    const lidarOnly = await client.call('sensors.configure', { mid360UdpEnabled: true }, 'sensors.status');
+    assert.equal(lidarOnly.mid360UdpEnabled, true, lidarOnly.lastError);
+    assert.equal(lidarOnly.lastError, null);
+    assert.ok(lidarOnly.lidarSourceIp);
+    assert.equal((await client.call('sensors.configure', { mid360UdpEnabled: false }, 'sensors.status')).mid360UdpEnabled, false);
+
+    // Enabling both camera and LiDAR in one configure call must still start LiDAR even when camera mount fails.
+    const combined = await client.call('sensors.configure', { enabled: true, mid360UdpEnabled: true }, 'sensors.status');
+    assert.equal(combined.enabled, false);
+    assert.equal(combined.usbipListening, false);
+    assert.equal(combined.mid360UdpEnabled, true);
+    assert.match(combined.lastError ?? '', /pkexec must be setuid root/);
+
+    const beforeLogs = await client.call('logs.bundleRequest', {}, 'logs.bundleResponse');
+    const countBefore = (beforeLogs.engineLogText.match(/pkexec must be setuid root/g) || []).length;
+    assert.equal(countBefore, 2);
+    await delay(3400);
+    const afterLogs = await client.call('logs.bundleRequest', {}, 'logs.bundleResponse');
+    const countAfter = (afterLogs.engineLogText.match(/pkexec must be setuid root/g) || []).length;
+    assert.equal(countAfter, countBefore, 'Linux interactive pkexec failures must not auto-retry in the background');
+    assert.equal((await client.call('sensors.configure', { mid360UdpEnabled: false }, 'sensors.status')).mid360UdpEnabled, false);
+    console.log('OK  Linux sensor isolation (USB mount failure never blocks MID-360 or triggers pkexec retry storm)');
+  } finally { await engine.stop(); }
+}
+
 async function main() {
   const parent = path.join(root, 'tmp', 'native');
   mkdirSync(parent, { recursive: true });
@@ -226,6 +275,7 @@ async function main() {
   }
   const paired = await startEngine(binary, work, ['--ephemeral-sensors']);
   try { await verifyPairing(paired); } finally { await paired.stop(); }
+  await verifyLinuxSensorIsolation(binary, work);
   const idle = await startEngine(binary, work, ['--idle-timeout-ms', '600']);
   try {
     const peer = await idle.connect(await idle.session(), 'idle');
