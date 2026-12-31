@@ -61,9 +61,31 @@ function parseCloudflareHeaders(raw: string): HeaderRule[] {
   return rules;
 }
 
-function matchesCloudflarePattern(pattern: string, pathname: string): boolean {
-  const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*');
-  return new RegExp(`^${escaped}$`).test(pathname);
+function compileCloudflarePattern(pattern: string): RegExp {
+  const isHostRule = /^https?:\/\//i.test(pattern);
+  const slashIdx = isHostRule ? pattern.indexOf('/', pattern.indexOf('://') + 3) : -1;
+  const hostPart = slashIdx >= 0 ? pattern.slice(0, slashIdx) : isHostRule ? pattern : '';
+  const pathPart = slashIdx >= 0 ? pattern.slice(slashIdx) : isHostRule ? '' : pattern;
+  const escapeRegex = (s: string) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&');
+  const hostRegex = escapeRegex(hostPart)
+    .replace(/:[a-zA-Z0-9_]+/g, '[^./]+')
+    .replace(/\*/g, '.*');
+  const pathRegex = escapeRegex(pathPart)
+    .replace(/:[a-zA-Z0-9_]+/g, '[^/]+')
+    .replace(/\*/g, '.*');
+  return new RegExp(`^${hostRegex}${pathRegex}$`);
+}
+
+function matchesCloudflarePattern(pattern: string, target: string): boolean {
+  const isHostPattern = /^https?:\/\//i.test(pattern);
+  const isFullUrl = /^https?:\/\//i.test(target);
+  if (isHostPattern) {
+    if (!isFullUrl) return false;
+    const url = new URL(target);
+    return compileCloudflarePattern(pattern).test(`https://${url.host}${url.pathname}`);
+  }
+  const pathname = isFullUrl ? new URL(target).pathname : target;
+  return compileCloudflarePattern(pattern).test(pathname);
 }
 
 /**
@@ -197,6 +219,25 @@ describe('Cloudflare Pages web/_headers CDN anti-stale cache contract', () => {
       expect(cc).not.toContain('immutable');
       expect(extractMaxAgeSeconds(cc)).toBe(0);
       expect(resolved.get('access-control-allow-origin')).toEqual(['*']);
+    }
+  });
+
+  it('applies X-Robots-Tag: noindex to pages.dev and preview/canary subdomains while keeping production simmaster.app indexable', () => {
+    for (const url of [
+      'https://simmaster.pages.dev/',
+      'https://simmaster.pages.dev/index.html',
+      'https://preview.simmaster.app/',
+      'https://canary.simmaster.app/index.html',
+    ]) {
+      const resolved = resolveEffectiveHeaders(rules, url);
+      expect(resolved.get('x-robots-tag'), `${url} should be noindex`).toEqual(['noindex']);
+      expect(resolved.get('cache-control')).toEqual(['no-cache, must-revalidate']);
+    }
+
+    for (const url of ['https://simmaster.app/', 'https://simmaster.app/index.html']) {
+      const resolved = resolveEffectiveHeaders(rules, url);
+      expect(resolved.get('x-robots-tag'), `${url} must remain indexable`).toBeUndefined();
+      expect(resolved.get('cache-control')).toEqual(['no-cache, must-revalidate']);
     }
   });
 

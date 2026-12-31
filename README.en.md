@@ -8,14 +8,14 @@ Open-source **RoboMaster 2027** 3D simulator covering **Direct Play · Real MCU 
 Play 3D multiplayer directly in your browser, or run real STM32 firmware with virtual cameras, serial, and LiDAR on desktop.
 
 <p>
-  <a href="https://preview.simmaster.pages.dev/"><img src="https://img.shields.io/badge/web%20demo-preview.simmaster.pages.dev-2ea44f?style=flat" alt="Web Demo" /></a>
+  <a href="https://preview.simmaster.app/"><img src="https://img.shields.io/badge/web%20demo-preview.simmaster.app-2ea44f?style=flat" alt="Web Demo" /></a>
   <a href="https://github.com/njupt-robomasters/SimMaster/releases"><img src="https://img.shields.io/badge/desktop-Windows%20%7C%20Linux%20%7C%20macOS-0969da?style=flat" alt="Desktop Downloads" /></a>
   <a href="https://github.com/njupt-robomasters/SimMaster/releases"><img src="https://img.shields.io/github/v/release/njupt-robomasters/SimMaster?include_prereleases&label=version&color=blue&style=flat" alt="Latest Release" /></a>
   <a href="#licenses--credits"><img src="https://img.shields.io/badge/license-MIT%20%2F%20GPL--2.0%2B%20%2F%20CC%20BY--NC--SA%204.0-brightgreen?style=flat" alt="License" /></a>
 </p>
 
 <p>
-  <a href="https://preview.simmaster.pages.dev/"><strong>Web Demo</strong></a> ·
+  <a href="https://preview.simmaster.app/"><strong>Web Demo</strong></a> ·
   <a href="https://github.com/njupt-robomasters/SimMaster/releases"><strong>Download Desktop</strong></a> ·
   <a href="#four-simulation-capabilities">Capabilities</a> ·
   <a href="#arenas--dual-rendering-engines">Arenas &amp; Visuals</a> ·
@@ -169,7 +169,8 @@ Ships with two high-fidelity open-source configurations ready for direct play, r
 
 Launch the Web edition directly for instant 2027 arenas, physics simulation, and WebRTC multiplayer (keyboard/mouse, gamepads, touch controls, and offline caching):
 
-> **[Open SimMaster Online → `https://preview.simmaster.pages.dev/`][web-demo]**
+> **[Open SimMaster Online → `https://preview.simmaster.app/`][web-demo]**
+> <sub>Latest `master` build: <a href="https://canary.simmaster.app/"><code>canary.simmaster.app</code></a> (stable releases publish to <code>simmaster.app</code>; mirror: <a href="https://preview.simmaster.pages.dev/"><code>preview.simmaster.pages.dev</code></a>)</sub>
 
 ### Option 2: Download Portable Desktop Edition
 
@@ -243,5 +244,5 @@ If SimMaster helps your team prepare for the season, consider giving it a **Star
 
 </div>
 
-[web-demo]: https://preview.simmaster.pages.dev/
+[web-demo]: https://preview.simmaster.app/
 [releases]: https://github.com/njupt-robomasters/SimMaster/releases

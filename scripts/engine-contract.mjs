@@ -84,13 +84,16 @@ export async function startEngine(binary, work, args = [], timeout = 180000) {
 async function verifyController(engine) {
   const { request } = engine;
   for (const origin of ['http://localhost:8080', 'https://127.0.0.1', 'http://[::1]:5012', 'https://team.example',
+    'https://simmaster.app', 'https://simmaster.app:443', 'https://preview.simmaster.app', 'https://canary.simmaster.app',
     'https://simmaster.pages.dev', 'https://a.b.simmaster.pages.dev', 'https://d67013fa.simmaster.pages.dev']) {
     const res = await request('/v1/session', { method: 'OPTIONS', headers: { origin } });
     assert.equal(res.status, 204, origin);
     assert.equal(res.headers.get('access-control-allow-origin'), origin);
     assert.equal(res.headers.get('access-control-allow-private-network'), 'true');
   }
-  for (const origin of ['null', 'file://', 'https://simmaster.pages.dev.example', 'https://x-simmaster.pages.dev',
+  for (const origin of ['null', 'file://', 'https://www.simmaster.app', 'https://evil.simmaster.app',
+    'https://a.preview.simmaster.app', 'https://simmaster.app.example', 'https://simmaster.app:8443',
+    'http://simmaster.app', 'https://simmaster.pages.dev.example', 'https://x-simmaster.pages.dev',
     'https://a.simmaster.pages.dev:8443', 'http://a.simmaster.pages.dev']) {
     const res = await request('/health', { headers: { origin } });
     assert.equal(res.status, 403, origin);

@@ -16,7 +16,7 @@ describe('TurnCredentialResolver', () => {
     vi.unstubAllGlobals();
   });
 
-  it.each(['preview.simmaster.pages.dev', 'simmaster.org'])('uses STUN on %s even after restoring old CF settings', async (hostname) => {
+  it.each(['simmaster.app', 'preview.simmaster.app', 'canary.simmaster.app', 'preview.simmaster.pages.dev', 'simmaster.org'])('uses STUN on %s even after restoring old CF settings', async (hostname) => {
     vi.stubEnv('VITE_ENABLE_CF_TURN', undefined);
     vi.stubGlobal('location', new URL(`https://${hostname}/`));
     vi.resetModules();
