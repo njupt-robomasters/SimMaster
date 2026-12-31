@@ -34,6 +34,7 @@ for (const [label, paths, expected] of [
   ['Web and docs', ['web/main.ts', 'backend/render/README.md'], ['web', 'preview']],
   ['Web ZIP workflow', ['.github/workflows/_build-web.yml'], ['web', 'packages', 'preview']],
   ['pipeline', ['.github/workflows/ci.yml'], ['web', 'engine', 'render', 'mcu', 'packages']],
+  ['native cache policy', ['scripts/ci/native-cache.mjs'], ['web', 'engine', 'render', 'mcu', 'packages']],
 ]) {
   test('CI paths · ' + label, () => assert.deepEqual(selected(classifyChanges(paths)), expected));
 }

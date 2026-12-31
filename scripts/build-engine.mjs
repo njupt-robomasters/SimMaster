@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs as parse } from 'node:util';
-import { detectHostRid, SUPPORTED_RIDS } from './native-toolchain.mjs';
+import { detectHostRid, nativeBuildJobs, SUPPORTED_RIDS } from './native-toolchain.mjs';
 import { archiveTool, engineDependencies, runNative, verifiedSource } from './engine-deps.mjs';
 import { extractMujocoFramework, withReadOnlyDiskImage } from './portable-dmg.mjs';
 
@@ -109,10 +109,19 @@ export function assembleRuntime(options) {
   }
   if (platInfo.isPosix) fs.chmodSync(path.join(runtime, 'scripts', 'usbip_attach.py'), 0o755);
   fs.cpSync(scripts, path.join(publishDir,'openocd_proxy','scripts'), { recursive: true });
-  const qemu = path.join(root,'build','qemu',rid);
-  if (fs.existsSync(qemu)) fs.cpSync(qemu,path.join(runtime,'qemu'),{ recursive: true });
-  const render = path.join(root,'build','render',rid);
-  if (fs.existsSync(path.join(render,platInfo.binaryName))) {
+  attachNativeRuntimes(options);
+}
+
+/** Only the installed Engine core is cacheable. Always attach this run's sibling outputs. */
+export function attachNativeRuntimes({ rid, platInfo, publishDir }, buildRoot = path.join(root, 'build'), selected = {}) {
+  const runtime = path.join(publishDir, 'runtime');
+  const qemu = path.join(buildRoot, 'qemu', rid);
+  if (selected.qemu ?? fs.existsSync(qemu)) {
+    if (!fs.statSync(path.join(qemu, platInfo.qemuBin)).size) throw Error('Missing QEMU binary for ' + rid);
+    fs.cpSync(qemu, path.join(runtime, 'qemu'), { recursive: true, verbatimSymlinks: true });
+  }
+  const render = path.join(buildRoot, 'render', rid);
+  if (selected.render ?? fs.existsSync(path.join(render, platInfo.binaryName))) {
     fs.mkdirSync(path.join(runtime,'render'),{ recursive: true });
     for (const name of platInfo.requiredFiles) fs.copyFileSync(path.join(render,name),path.join(runtime,'render',name));
   }
@@ -137,7 +146,7 @@ function build(options) {
   if (options.setup) return;
   const tree = path.join(output,'cmake');
   runNative(cmake,['-S',source,'-B',tree,...configure,'-DMUJOCO_SDK:PATH='+sdk,'-DCMAKE_INSTALL_PREFIX:PATH='+publishDir],env);
-  runNative(cmake,['--build',tree,'--parallel','6','--target','install'],env);
+  runNative(cmake,['--build',tree,'--parallel',String(nativeBuildJobs()),'--target','install'],env);
   assembleRuntime(options);
   if (options.test) {
     const engine = path.join(publishDir,platInfo.engineBin);
