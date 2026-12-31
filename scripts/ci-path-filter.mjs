@@ -27,7 +27,7 @@ export function classifyChanges(paths) {
   const engine = shared || touches(
     /^backend\/(?!render\/|qemu-mcu\/)/,
     /^proto\//,
-    /^scripts\/(?:build-engine|native-toolchain|portable-dmg|engine-(?:deps|contract|hil|lidar|usb))\.mjs$/,
+    /^scripts\/(?:build-engine|native-toolchain|portable-dmg|engine-(?:deps|contract|hil|lidar|startup|usb))\.mjs$/,
   );
   const render = shared || touches(/^backend\/(?:render|common)\//, /^scripts\/(?:build-render|render-staging|native-toolchain|ci\/linux-render)\.mjs$/);
   const web = shared || preview || touches(

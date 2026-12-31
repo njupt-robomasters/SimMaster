@@ -25,13 +25,13 @@ export async function startEngine(binary, work, args = [], timeout = 180000, lau
     return server.stop();
   };
   try {
-    const { base } = await server.ready;
+    const { base, port } = await server.ready;
     const request = (url, options) => fetch(base + url, { signal: AbortSignal.timeout(8000), ...options });
     const health = await (await request('/health')).json();
     assert.equal(health.ok, true);
     assert.equal(health.pid, server.child.pid);
     assert.equal(health.protocolVersion, 1);
-    assert.equal(health.port, Number(new URL(base).port));
+    assert.equal(health.port, port);
     const connect = async (token, clientId, clientKind = 'browser', endpoint = base) => {
       const ws = new WebSocket(endpoint.replace('http:', 'ws:') + '/ws', ['simmaster', 'auth.' + token]);
       sockets.add(ws);

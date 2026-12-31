@@ -105,19 +105,18 @@ async function verifyHost(engine, options) {
   const args = ['--port', '0', '--loopback-only', '--idle-timeout-ms', '1000'];
   const server = launchEngine(engine, [...args, '--exit-on-stdin-eof'], { ...options, timeout: 30000 });
   try {
-    const { base } = await server.ready;
-    assert.ok(base && Number(new URL(base).port) > 0, 'Expected a random loopback port');
+    const { base, port } = await server.ready;
     const status = await fetch(base + '/', { signal: AbortSignal.timeout(5000) });
     assert.equal(status.status, 200);
     const page = await status.text();
     assert.match(page, /SimMaster Engine/);
-    assert.ok(page.includes(new URL(base).port), 'Status page port');
+    assert.ok(page.includes(String(port)), 'Status page port');
     const response = await fetch(base + '/health', { signal: AbortSignal.timeout(5000) });
     assert.equal(response.status, 200);
     const health = await response.json();
     assert.equal(health.ok, true);
     assert.equal(health.pid, server.child.pid);
-    assert.equal(health.port, Number(new URL(base).port));
+    assert.equal(health.port, port);
     assert.match(invoke(engine, args, options, 1), /already running/i);
     await verifyHandshake(base, health);
     console.log('[package-engine] GET /, /health, exclusive launch and authenticated runtime discovery passed.');

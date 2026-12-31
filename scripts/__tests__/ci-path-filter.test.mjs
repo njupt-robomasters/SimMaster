@@ -15,6 +15,7 @@ for (const [label, paths, expected] of [
   ['hosted TURN', ['functions/api/turn.ts'], ['web', 'preview']],
   ['engine', ['backend/engine/main.cpp'], ['engine', 'packages']],
   ['engine tests', ['scripts/engine-contract.mjs'], ['web', 'engine']],
+  ['engine startup', ['scripts/engine-startup.mjs'], ['web', 'engine']],
   ['render', ['backend/render/platform/macos.mm'], ['render', 'packages']],
   ['Pages helper', ['scripts/ci/preview-url.mjs'], ['web', 'preview']],
   ['Linux linkage gate', ['scripts/ci/linux-render.mjs'], ['render', 'packages']],
