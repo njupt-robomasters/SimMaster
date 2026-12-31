@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "appVersion": "0.13.0",
-  "generatedAtIso": "2026-12-31T06:40:52.296Z",
+  "generatedAtIso": "2026-12-31T08:52:54.325Z",
   "maxSingleFileBytes": 15018504,
-  "totalBytes": 70838204,
+  "totalBytes": 70876053,
   "arenas": [
     {
       "id": "rmuc2027_7v7",
@@ -48,8 +48,8 @@
       "labelKey": "assetBundle.core",
       "stage": 0,
       "kind": "core",
-      "totalBytes": 279714,
-      "fileCount": 25,
+      "totalBytes": 317563,
+      "fileCount": 27,
       "dependencies": []
     },
     "shared_arena_textures": {
@@ -753,6 +753,24 @@
       "sizeBytes": 1167,
       "sha256": "70695017f9a782c0437e185d0aa0fe37eadb27ef62165b158877cd82db7aa57f",
       "contentType": "image/svg+xml",
+      "bundleId": "core",
+      "stage": 0,
+      "compression": "none"
+    },
+    {
+      "path": "images/credits/born-of-fire.png",
+      "sizeBytes": 21622,
+      "sha256": "8518062d675338f612ad262729af643d08ebef13e4901598881011b3bc876f0a",
+      "contentType": "image/png",
+      "bundleId": "core",
+      "stage": 0,
+      "compression": "none"
+    },
+    {
+      "path": "images/credits/south-china-tigers.png",
+      "sizeBytes": 16227,
+      "sha256": "dc332b0c993270715766d2c191908cf913616a7e032f73f28614ee9e19e3b3b8",
+      "contentType": "image/png",
       "bundleId": "core",
       "stage": 0,
       "compression": "none"
