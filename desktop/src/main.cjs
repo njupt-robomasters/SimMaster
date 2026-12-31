@@ -866,7 +866,7 @@ function createMainWindow() {
     minWidth: 800,
     minHeight: 540,
     backgroundColor: '#090d14',
-    title: 'SimMaster',
+    title: 'SimMaster 机甲全栈模拟器',
     ...(windowIcon ? { icon: windowIcon } : {}),
     autoHideMenuBar: true,
     show: !cli.headless,
@@ -996,7 +996,7 @@ function createMainWindow() {
   } else {
     appendLog('WARN', 'No bundled web index.html found; loading diagnostic page.');
     const fallbackHtml =
-      '<!doctype html><html><body style="background:#090d14;color:#e2e8f0;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0"><div><h2>SimMaster Desktop</h2><p>Web frontend bundle not found. Run web build or pass --url.</p></div></body></html>';
+      '<!doctype html><html><body style="background:#090d14;color:#e2e8f0;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0"><div><h2>SimMaster 机甲全栈模拟器</h2><p>Web frontend bundle not found. Run web build or pass --url.</p></div></body></html>';
     win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(fallbackHtml)}`);
   }
 

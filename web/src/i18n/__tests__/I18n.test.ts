@@ -197,6 +197,7 @@ describe('I18nProvider runtime loading and switching', () => {
     });
 
     expect(captured.language).toBe('zh-CN');
+    expect(document.title).toBe('SimMaster 机甲全栈模拟器');
     expect(captured.dictionarySize).toBeGreaterThanOrEqual(1416);
     expect(captured.t('app.RoundsCoins', 100, 150)).toBe('100 发 · 150 金币');
     expect(captured.t('arena.rmuc2027_7v7.label')).toBe('RMUC 2027 7V7');
@@ -209,6 +210,7 @@ describe('I18nProvider runtime loading and switching', () => {
     expect(captured.language).toBe('en-US');
     expect(window.localStorage.getItem(LANGUAGE_STORAGE_KEY)).toBe('en-US');
     expect(document.documentElement.lang).toBe('en-US');
+    expect(document.title).toBe('SimMaster Full-Stack RoboMaster Simulator');
     expect(captured.t('app.RoundsCoins', 100, 150)).toBe(
       formatTemplate(enAsset['app.RoundsCoins'], [100, 150])
     );

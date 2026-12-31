@@ -2,9 +2,11 @@
 
 <img src="desktop/resources/icon.png" alt="SimMaster" width="92" height="92" />
 
-<h2><picture><source media="(prefers-color-scheme: dark)" srcset="assets/images/brand/wordmark-white.svg" /><img src="assets/images/brand/wordmark.svg" alt="SimMaster" width="206" align="top" /></picture>&nbsp;&nbsp;RoboMaster Simulator · Embedded &amp; Algorithm</h2>
+<h2><picture><source media="(prefers-color-scheme: dark)" srcset="assets/images/brand/wordmark-white.svg" /><img src="assets/images/brand/wordmark.svg" alt="SimMaster" width="206" align="top" /></picture>&nbsp;&nbsp;Full-Stack RoboMaster Simulator</h2>
 
-Open-source **RoboMaster 2027** 3D simulator covering **Direct Play · MCU · Auto-Aim · Navigation**.<br />
+<strong>Arena Combat · MCU · Algorithm Simulation</strong><br /><br />
+
+Open-source **RoboMaster 2027** 3D full-stack simulator covering **Direct Play · MCU · Auto-Aim · Navigation**.<br />
 Play 3D multiplayer in your browser, or run real STM32 firmware with virtual cameras, serial, and LiDAR on desktop.
 
 <p>
@@ -20,6 +22,7 @@ Play 3D multiplayer in your browser, or run real STM32 firmware with virtual cam
   <a href="#arenas--dual-rendering-engines">Arenas &amp; Visuals</a> ·
   <a href="#built-in-open-source-robots">Robots</a> ·
   <a href="#four-simulation-workflows">Workflows</a> ·
+  <a href="#roadmap">Roadmap</a> ·
   <a href="#quick-start">Quick Start</a> ·
   <a href="#documentation">Docs</a> ·
   <a href="#licenses--credits">Licenses</a> ·
@@ -30,7 +33,7 @@ Play 3D multiplayer in your browser, or run real STM32 firmware with virtual cam
 
 <img src="docs/assets/showcase-web-gameplay.jpg" alt="SimMaster RMUC 2027 7V7 live raster simulation with third-person view and official HUD" width="100%" />
 
-<sub><strong>Web Real-Time Raster · Third-Person View</strong> — Three.js WebGPU / WebGL2 &amp; MuJoCo WASM driving a wheel-legged infantry robot, active Power Rune, and official RMUC 2027 HUD</sub>
+<sub><strong>Web Real-Time Raster · Third-Person View</strong> — Live physics driving a wheel-legged infantry robot, active Power Rune, and 1:1 official RMUC 2027 HUD</sub>
 
 </div>
 
@@ -64,14 +67,14 @@ Ships with **RMUC 2027 7V7**, **RMUL 2027 3V3**, **RMUL 2027 1V1**, and **Flat L
 
 ### Raster & Hardware Ray Tracing · Multi-Camera Views
 
-Switch between first-person, third-person, broadcast, top-down and free-fly views. The Web and desktop editions use **Three.js WebGPU / WebGL2**. Windows and Linux also support **Diligent Engine C++17 hardware ray tracing (D3D12 / Vulkan)** with GPU selection, quality presets and shared-memory switching without a restart.
+Switch between first-person, third-person, broadcast, top-down, and free-fly views. Both the Web and Desktop editions provide **WebGPU / WebGL2 real-time rasterization**; the Desktop app and browsers connected to the standalone engine can also hot-switch to the **Ray Tracing renderer** (D3D12 on Windows, Vulkan on Linux, Metal on Apple Silicon macOS 14+; hardware ray tracing depends on GPU support).
 
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/assets/showcase-fpv-raster.jpg" alt="First-Person View in Three.js WebGPU / WebGL2 Raster Engine with official HUD" width="100%" />
+      <img src="docs/assets/showcase-fpv-raster.jpg" alt="First-Person View in Real-Time Raster Engine with official HUD" width="100%" />
       <br />
-      <sub><strong>Real-Time Raster · First-Person Camera</strong> · Three.js WebGPU / WebGL2 &amp; Official Aim Reticle</sub>
+      <sub><strong>Real-Time Raster · First-Person Camera</strong> · 1:1 Official Aim Reticle &amp; Minimap HUD</sub>
     </td>
     <td width="50%" align="center">
       <img src="docs/assets/showcase-rt-power-rune.jpg" alt="Hardware Ray-Traced RMUC 2027 Power Rune, Tech Core, and Base close-up" width="100%" />
@@ -85,34 +88,42 @@ Switch between first-person, third-person, broadcast, top-down and free-fly view
 
 ## Built-in Open-Source Robots
 
-Every robot's capabilities, joints, mounts, MCU boards, and device protocols are defined declaratively (`robot.json`, `physics/mujoco.xml`, `model/robot.glb`, and optional `ecu.json`). SimMaster includes two production-ready open-source robots and supports adding custom team robots via `assets/robots/<profileId>/` and the `cad/` offline STEP pipeline.
+Ships with two production-ready open-source robot configurations ready for direct play, real STM32 firmware simulation, and vision/LiDAR algorithm closed-loop testing. **Custom team robot asset packages are not yet supported** and are planned on our [Roadmap](#roadmap).
 
 <div align="center">
   <img src="docs/assets/showcase-robots.jpg" alt="SimMaster Built-in Open-Source Robots: Wheel-Legged Infantry (left) and Folding Tunnel Sentry (right)" width="100%" />
-  <sub><strong>Left: Wheel-Legged Infantry (<code>wheel_leg</code>)</strong> · <strong>Right: Folding Tunnel Sentry (<code>tunnel_sentry</code>)</strong></sub>
+  <sub><strong>Left: Wheel-Legged Infantry</strong> · <strong>Right: Folding Tunnel Sentry</strong></sub>
 </div>
 
 <br />
 
-| Profile ID | Robot | Emulated MCU & Buses | Key Mechanisms & Sensors |
-| :--- | :--- | :--- | :--- |
-| **`wheel_leg`** | **Wheel-Legged Infantry** | Dual STM32F407 Type-C (`up` / `down`)<br>`up.USART6` RC · `down.USART1` Referee · `up.CDC1` | Symmetric five-bar legs, 3 height presets, jump & spin-top, 17mm launcher, gimbal industrial camera, top LiDAR |
-| **`tunnel_sentry`** | **Folding Tunnel Sentry** | Single STM32H723 MC02 (`main`)<br>`main.USART1` RC · `main.FDCAN1` Referee · `CDC1` + `CDC2` | Omni chassis, folding dual-gimbal, 4-wheel independent suspension, gimbal industrial camera, 15° pitched MID-360 LiDAR |
+| Robot | Emulated MCU Architecture | Key Mechanisms & Peripherals |
+| :--- | :--- | :--- |
+| **Wheel-Legged Infantry** | Dual STM32F407 Type-C boards (upper & lower)<br>RC, referee UART, and algorithm virtual serial links | Symmetric five-bar legs, 3 height presets, jump & spin-top, 17mm launcher, gimbal industrial camera, top LiDAR |
+| **Folding Tunnel Sentry** | Single STM32H723 MC02 mainboard<br>RC, CAN referee relay, and dual algorithm virtual serial links | Omni chassis, folding dual-gimbal, 4-wheel independent suspension, gimbal industrial camera, 15° pitched MID-360 LiDAR |
 
-> See the **[Robot Package Guide](docs/robot-package-guide.md)** and **[CAD Offline Pipeline](cad/README.md)** to author custom robots and firmware bindings.
+> For detailed board wiring, factory firmware controls, and debugging setup, see the **[MCU & Algorithm Sensors Guide](docs/mcu-and-sensors-guide.md)**.
 
 ---
 
 ## Four Simulation Workflows
 
-One shared 3D arena and official 2027 referee ruleset connects direct gameplay, real STM32 firmware execution, and vision/navigation algorithm testing:
+One shared 3D arena and official 2027 referee ruleset connects direct gameplay, real STM32 firmware execution, and vision/navigation closed-loop testing:
 
-| Workflow | Runtime | Data & Peripheral Pipeline | Typical Use Cases |
+| Workflow | Runtime | Key Capabilities | Typical Use Cases |
 | :--- | :--- | :--- | :--- |
-| **Direct Gameplay** | Web / Desktop | Keyboard/Mouse · Gamepad · Touch → MuJoCo physics & 2027 Referee → Direct-MQTT + WebRTC peer-to-peer multiplayer (4-ch Proto3 `0.13.0`) | 7V7 / 3V3 / 1V1 scrimmages, operator training, zero-install online rooms |
-| **MCU Firmware** | Desktop or browser with local engine (QEMU 9.2.4) | Real `.elf` binaries (STM32F407 / H723) ↔ 1 kHz native MuJoCo lockstep · CAN / FDCAN / UART / IMU · Virtual VT13 & Referee · OpenOCD SWD/GDB & 100 Hz Oscilloscope | Run real embedded firmware without physical hardware, step-debug in IDE, tune controllers |
-| **Auto-Aim Vision** | Desktop → WSL2 / Linux / Docker | Low-exposure industrial camera → USB/IP virtual Hikvision U3V (`2bdf:0001`, live GenICam exposure/gain sync) & UVC (`/dev/video*`) → Vision pipeline → USB CDC (`/dev/ttyACM*`) back to MCU | Armor detection, target prediction, exposure control & ballistic closed-loop tuning |
-| **SLAM Navigation** | Desktop → WSL2 / Linux / Docker | 3D scene point cloud & IMU → Standard Livox MID-360 UDP (`:56300` point cloud / `:56400` IMU) → SLAM & path planner → USB CDC chassis commands | Mapping, relocalization, tunnel/ramp planning & autonomous sentry validation |
+| **Direct Gameplay** | Web / Desktop | Keyboard/Mouse, Gamepad & Touch controls, live physics with 2027 referee rules, and WebRTC peer-to-peer multiplayer | 7V7 / 3V3 / 1V1 scrimmages, operator training, zero-install online rooms |
+| **MCU Firmware** | Desktop / Browser + Standalone Engine | Real STM32F407 / H723 `.elf` binaries in 1 kHz physics lockstep, virtual VT13 & referee links, OpenOCD SWD/GDB debugging, and 100 Hz live oscilloscope | Run real embedded firmware without physical hardware, step-debug in IDE, tune controllers |
+| **Auto-Aim Vision** | Desktop or Engine → Linux / WSL2 / Docker | Low-exposure industrial camera rendering exposed via USB/IP as virtual Hikvision U3V & UVC cameras, with USB CDC serial feedback to MCU | Armor detection, target prediction, exposure control & ballistic closed-loop tuning |
+| **SLAM Navigation** | Desktop or Engine → Linux / WSL2 / Docker | Real-time 3D arena point cloud & IMU streamed over standard Livox MID-360 UDP, with USB CDC chassis commands | Mapping, relocalization, tunnel/ramp planning & autonomous sentry validation |
+
+---
+
+## Roadmap
+
+- **Custom Team Robot Asset Packages**: Standardized workflow for teams to author and import custom mechanical models, physics parameters, sensor mounts, and firmware configurations.
+- **Additional Official Robot Classes**: Expand built-in configurations to Hero, Engineer, and additional MCU board templates.
+- **Sim2Real Sensors & Autonomous Decision**: Continue 905 nm LiDAR reflectivity / optical camera calibration and end-to-end RL decision simulation support.
 
 ---
 
@@ -131,15 +142,21 @@ Find published builds on **[GitHub Releases][releases]** and local builds in `re
 
 - **Windows (`x64`)**: Extract `SimMaster-<version>-windows-x64.zip` and run **`SimMaster.exe`**
 - **Linux (`x64`)**: Extract `SimMaster-<version>-linux-x64.zip` and run **`./SimMaster`**
-- **macOS (Apple silicon)** Extract `SimMaster-<version>-macos-arm64.zip` and open **`SimMaster.app`**.
+- **macOS (Apple Silicon)**: Extract `SimMaster-<version>-macos-arm64.zip` and open **`SimMaster.app`**
 
-Under **Robot & Control → MCU simulation**, QEMU runs the firmware with virtual OpenOCD debugging. USB/IP mounting requires Windows or Linux. Desktop data lives in `user_data/` beside the executable or the Mac app bundle. On a read-only Mac volume the app uses `~/Library/Application Support/SimMaster/<version>/`.
+Under **Robot & Control → MCU simulation**, QEMU runs real firmware with virtual OpenOCD debugging. USB/IP mounting requires Windows or Linux. Desktop data lives in `user_data/` beside the executable or Mac app bundle (or `~/Library/Application Support/SimMaster/<version>/` on a read-only Mac volume).
 
-For browser use, extract `SimMaster-Engine-<version>-<platform>.zip`, run `SimMaster.Engine` (`.exe` on Windows) and select **Connect local engine**. The browser transfers missing assets over loopback. Compatible GPUs and browsers use low-latency H.264 or HEVC. Electron uses shared memory.
+### Option 3: Browser + Standalone Local Engine
 
-### Option 3: Run & Build from Source
+1. Download `SimMaster-Engine-<version>-<rid>.zip` (`windows-x64`, `linux-x64`, or `macos-arm64`) from [GitHub Releases][releases], verify `SHA256SUMS.txt`, and extract it to a writable directory.
+2. Open the [Web edition][web-demo], then run `.\SimMaster.Engine.exe` (Windows) or `./SimMaster.Engine` (Linux / macOS) in the extracted folder.
+3. Click **Connect local engine** on the Web main menu to enable MCU simulation, debugging, and hardware ray tracing right inside your browser.
 
-Prerequisites: **Node.js 22+** and **`pnpm` 9+** (add **C++20, CMake, Ninja and Python 3** for desktop/engine builds, **Python 3.10+** for WSL2/Linux peripheral checks).
+The standalone engine ships with runtimes only and syncs arena/robot assets from your browser on demand (see [offline preparation](docs/mcu-and-sensors-guide.md#离线使用与资产同步)). Accompanying `*-qemu-source.zip` archives are for source inspection and rebuilding QEMU only.
+
+### Option 4: Run & Build from Source
+
+Prerequisites: **Node.js 22+** and **`pnpm` 9+** (add **C++20, CMake, Ninja, and Python 3** for desktop/engine builds, **Python 3.10+** for WSL2/Linux peripheral checks).
 
 ```bash
 git clone https://github.com/njupt-robomasters/SimMaster.git
@@ -158,17 +175,17 @@ cd SimMaster
 | Guide | Overview |
 | :--- | :--- |
 | **[Architecture Map & Contracts](docs/ARCHITECTURE-MAP.md)** | Full-repo Markmap, [Mermaid topology & CI/PR workflows](docs/ARCHITECTURE-DIAGRAMS.md), [hard contracts](docs/specs/ARCHITECTURE-CONTRACT.md) & [RFCs](docs/rfcs/) |
-| **[Robot Package Guide](docs/robot-package-guide.md)** | Coordinate conventions, custom robot manifests, firmware bindings & asset compression |
-| **[MCU & Algorithm Sensors Guide](docs/mcu-and-sensors-guide.md)** | 1 kHz QEMU simulation, OpenOCD SWD/GDB, virtual cameras/serial, MID-360 & `SimSensors.py` |
+| **[MCU & Algorithm Sensors Guide](docs/mcu-and-sensors-guide.md)** | Standalone engine, offline assets, LAN pairing, 1 kHz QEMU, OpenOCD SWD/GDB, virtual cameras/serial & MID-360 |
 | **[WebRTC Multiplayer Guide](docs/multiplayer-webrtc-guide.md)** | Zero-account PKCS#8 identity, MQTT/Nostr relays, STUN diagnostics & self-hosted TURN |
 | **[CAD Offline Pipeline](cad/README.md)** | Official 2027 STEP checksums, mesh tessellation & collision generation |
+| **[Internal Robot Package Spec](docs/robot-package-guide.md)** | Internal coordinate & manifest reference (team custom asset package import is planned on our Roadmap) |
 
 ---
 
 ## Licenses & Credits
 
 - **Code and original documentation** use the [MIT License](LICENSE) unless marked otherwise. **GPL-2.0-or-later** covers the QEMU 9.2.4 executable and the [STM32 machine sources](backend/qemu-mcu/) bearing that identifier. See [third-party notices](THIRD-PARTY-LICENSES.md) for source archives and component licenses.
-- **3D arena & robot derivative assets**: adapted from the open-source works below under **[CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)** (Attribution-NonCommercial-ShareAlike). Both built-in robots have **modified motor models, gear ratios, selected mechanical details, and sensor/MCU configurations** for simulation and bundled firmware—they are not 1:1 stock hardware of the original teams; always refer to each robot's `robot.json`, `ecu.json`, and `physics/mujoco.xml`.
+- **3D arena & robot derivative assets**: adapted from the open-source works below under **[CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)** (Attribution-NonCommercial-ShareAlike). Both built-in robots have **modified motor models, gear ratios, selected mechanical details, and sensor/MCU configurations** for simulation and bundled firmware—they are not 1:1 stock hardware of the original teams; refer to the robot manifests in this repository for exact simulation parameters.
 
 | Category | Original Open-Source Work | Authors / Teams | Source |
 | :--- | :--- | :--- | :--- |
@@ -182,7 +199,7 @@ cd SimMaster
 
 <div align="center">
 
-Issues, Pull Requests, and open-source robot packages are warmly welcome!<br />
+Issues, Pull Requests, and feedback from teams are warmly welcome!<br />
 If SimMaster helps your team prepare for the season, consider giving it a **Star**.
 
 </div>

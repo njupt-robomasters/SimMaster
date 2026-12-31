@@ -157,7 +157,9 @@ export const BUILTIN_FALLBACK_ZH: Record<string, string> = {
   'roomModels.MainBoard': '主控板',
   'roomModels.TypeC': 'C板',
   'roomModels.Mc02': 'MC02',
-  'web.brand.tagline': '机甲大师模拟器 · 电控 & 算法仿真',
+  'web.brand.windowTitle': 'SimMaster 机甲全栈模拟器',
+  'web.brand.tagline': '机甲全栈模拟器',
+  'web.brand.subtitle': '赛场对战 · 电控 · 算法一体化模拟',
   'mainMenu.StillBuildingYourRobotRun7': '车还没造？没关系，先仿真 7000 次。',
   'mainMenu.Settings': '系统设置',
 
@@ -465,7 +467,9 @@ export const BUILTIN_FALLBACK_EN: Record<string, string> = {
   'roomModels.MainBoard': 'Main Board',
   'roomModels.TypeC': 'Type-C',
   'roomModels.Mc02': 'MC02',
-  'web.brand.tagline': 'RoboMaster Simulator · Embedded & Algorithm',
+  'web.brand.windowTitle': 'SimMaster Full-Stack RoboMaster Simulator',
+  'web.brand.tagline': 'Full-Stack RoboMaster Simulator',
+  'web.brand.subtitle': 'Arena Combat · MCU · Algorithm Simulation',
   'mainMenu.StillBuildingYourRobotRun7': 'Still building your robot? Run 7,000 simulations first.',
   'mainMenu.Settings': 'Settings',
 

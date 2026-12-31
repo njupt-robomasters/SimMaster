@@ -201,26 +201,33 @@ describe('2. Exact Mixed-Case Brand "SimMaster" Across All Sub-Pages & Static Sc
     expect(violations).toEqual([]);
   });
 
-  it('sets web/index.html page title and MainMenuPanel tagline to SimMaster 机甲大师模拟器 · 电控 & 算法仿真 without ROBOMASTER logo', () => {
+  it('sets web/index.html page title and MainMenuPanel lockup to SimMaster 机甲全栈模拟器 without ROBOMASTER logo', () => {
     const indexHtmlPath = path.resolve(__dirname, '../../../index.html');
     const indexHtml = fs.readFileSync(indexHtmlPath, 'utf8');
-    expect(indexHtml).toContain('<title>SimMaster — 机甲大师模拟器</title>');
+    expect(indexHtml).toContain('<title>SimMaster 机甲全栈模拟器</title>');
     expect(indexHtml).toContain('href="./assets/images/brand/app-icon.png"');
 
     const zhMenuHtml = renderWithI18n(<MainMenuPanel />, 'zh-CN');
     expect(zhMenuHtml).toContain('data-brand-tagline');
-    expect(zhMenuHtml).toContain('机甲大师模拟器 · 电控 &amp; 算法仿真');
+    expect(zhMenuHtml).toContain('机甲全栈模拟器');
+    expect(zhMenuHtml).toContain('data-brand-subtitle');
+    expect(zhMenuHtml).toContain('赛场对战 · 电控 · 算法一体化模拟');
     expect(zhMenuHtml).toContain('SimMaster');
     expect(zhMenuHtml).toContain('images/brand/wordmark-white.svg');
     expect(zhMenuHtml).not.toContain('ROBOMASTER');
     expect(zhMenuHtml).not.toContain('emblem.png');
-    expect(zhMenuHtml.indexOf('机甲大师模拟器 · 电控 &amp; 算法仿真')).toBeLessThan(zhMenuHtml.indexOf('SimMaster'));
+    expect(zhMenuHtml.indexOf('机甲全栈模拟器')).toBeLessThan(zhMenuHtml.indexOf('SimMaster'));
+    expect(zhMenuHtml.indexOf('SimMaster')).toBeLessThan(zhMenuHtml.indexOf('赛场对战 · 电控 · 算法一体化模拟'));
 
     const enMenuHtml = renderWithI18n(<MainMenuPanel />, 'en-US');
-    expect(enMenuHtml).toContain('RoboMaster Simulator · Embedded &amp; Algorithm');
+    expect(enMenuHtml).toContain('Full-Stack RoboMaster Simulator');
+    expect(enMenuHtml).toContain('Arena Combat · MCU · Algorithm Simulation');
     expect(enMenuHtml).not.toContain('ROBOMASTER');
-    expect(enMenuHtml.indexOf('RoboMaster Simulator · Embedded &amp; Algorithm')).toBeLessThan(
+    expect(enMenuHtml.indexOf('Full-Stack RoboMaster Simulator')).toBeLessThan(
       enMenuHtml.indexOf('SimMaster'),
+    );
+    expect(enMenuHtml.indexOf('SimMaster')).toBeLessThan(
+      enMenuHtml.indexOf('Arena Combat · MCU · Algorithm Simulation'),
     );
   });
 });
