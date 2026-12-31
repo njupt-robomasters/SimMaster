@@ -213,7 +213,7 @@ export function MainMenuPanel({ onOpenSettings, readSplashText }: MainMenuPanelP
   const isDesktopApp = isRunningInsideDesktopApp(capabilities.isElectronShell);
   const setArenaId = useAppStore((s) => s.setArenaId);
   const setScreen = useAppStore((s) => s.setScreen);
-  const requestMultiplayerEntry = useAppStore((s) => s.requestMultiplayerEntry);
+  const enterMultiplayer = useAppStore((s) => s.enterMultiplayer);
   const openSystemPreferences = useAppStore((s) => s.openSystemPreferences);
   const setSettingsTab = useAppStore((s) => s.setSettingsTab);
   const pushToast = useAppStore((s) => s.pushToast);
@@ -363,7 +363,7 @@ export function MainMenuPanel({ onOpenSettings, readSplashText }: MainMenuPanelP
                 void preloadUnifiedMultiplayerLobby();
                 void preloadIdentityModal();
               }}
-              onClick={requestMultiplayerEntry}
+              onClick={enterMultiplayer}
             />
 
             <div

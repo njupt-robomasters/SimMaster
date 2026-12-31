@@ -47,7 +47,6 @@ export function IdentityModal({
   const isOpen = controlledOpen ?? storeOpen;
   const storeIdentity = useAppStore((s) => s.identity);
   const identity = identityOverride !== undefined ? identityOverride : storeIdentity;
-  const pendingMultiplayerEntry = useAppStore((s) => s.pendingMultiplayerEntry);
   const pendingIdentityAction = useAppStore((s) => s.pendingIdentityAction);
   const localEngineConnected = useAppStore((s) => s.capabilities.localEngineConnected);
   const desktopSystemUsername = useAppStore((s) => s.desktopSystemUsername);
@@ -491,7 +490,7 @@ export function IdentityModal({
                     <span>删除本机身份</span>
                   </TacticalActionBtn>
                   <TacticalActionBtn variant="primary" onClick={() => closeOverlay('identityModal')}>
-                    {pendingMultiplayerEntry ? t('web.identity.continueToLobby') : t('web.common.close')}
+                    {t('web.common.close')}
                   </TacticalActionBtn>
                 </div>
               )}

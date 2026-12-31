@@ -2,7 +2,6 @@ import { DEFAULT_WEB_CAPABILITIES, LOCAL_ENGINE_PROTOCOL_VERSION, type EngineCap
 import { resolveLanguagePreference } from '@/i18n';
 import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import { offlineLogger } from '@/logging';
-import type { LocalEngineClient } from '@/net';
 import { useAppStore } from '@/store';
 import type { ExtendedDesktopBridge } from './EngineContext';
 import type { EngineContext } from './EngineContext';
@@ -62,7 +61,7 @@ export class EngineBindings {
         const rawCode = dl.params?.code ?? (dl as unknown as { code?: string | null }).code ?? '';
         const normalizedCode = rawCode.trim().toUpperCase();
         if (dl.action === 'join' && normalizedCode) {
-          useAppStore.getState().requestMultiplayerEntry();
+          useAppStore.getState().enterMultiplayer();
           this.context.onDeepLinkJoinCode?.(normalizedCode);
         }
       });

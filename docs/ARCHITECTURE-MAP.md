@@ -13,6 +13,7 @@ markmap:
 - **技术栈**：Vite 6 · React 19 · TypeScript 5 · Zustand 5 · Tailwind v4
 - **应用编排 (`src/app/`)**
   - `SimMasterRuntime`：主循环、模式切换（直控 / 本地引擎 HIL / 联机）
+  - [状态与动作](../web/src/store/MODULE.md)：`initialState` 负责冷启与重置，`useAppStore` 组合各领域动作。席位、车型与控制源一次提交，供 HIL 同步订阅
   - 资产冷启预加载（分阶段 Stage 0..3、首帧就绪门槛、零黑屏切换）
   - 三层浏览器持久化
     - 永久身份层（IndexedDB `simmaster-identity`，清缓存与升级豁免）

@@ -278,7 +278,6 @@ export const BUILTIN_FALLBACK_ZH: Record<string, string> = {
   'web.identity.displayNamePlaceholder': '输入联机显示的昵称',
   'web.identity.importBtn': '验证并导入身份',
   'web.identity.importedToast': '身份已导入：{0}',
-  'web.identity.continueToLobby': '进入联机大厅',
 
   // System Preferences, Runtime Logs, Resource Cache & Network
   'web.system.tabsAria': '系统设置分类',
@@ -527,7 +526,6 @@ export const BUILTIN_FALLBACK_EN: Record<string, string> = {
   'web.identity.displayNamePlaceholder': 'Enter your multiplayer nickname',
   'web.identity.importBtn': 'Verify & Import',
   'web.identity.importedToast': 'Identity imported: {0}',
-  'web.identity.continueToLobby': 'Enter Lobby',
 
   // System Preferences, Runtime Logs, Resource Cache & Network
   'web.system.tabsAria': 'System Settings Tabs',
