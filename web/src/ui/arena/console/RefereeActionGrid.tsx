@@ -80,6 +80,7 @@ export function RefereeActionGrid({
           return (
             <button
               key={btn.id}
+              data-referee-command={btn.command}
               type="button"
               onClick={() => onDispatch(btn.command, undefined, undefined, dynamicLabel)}
               className="py-[6px] px-1.5 rounded-[3px] text-[12px] leading-tight font-bold cursor-pointer hover:brightness-110 active:brightness-95 transition whitespace-nowrap"
@@ -131,6 +132,7 @@ export function RefereeActionGrid({
           return (
             <button
               key={btn.id}
+              data-referee-command={btn.command}
               type="button"
               onClick={() => onDispatch(btn.command, undefined, undefined, label)}
               className="py-[6px] px-1.5 rounded-[3px] text-[12px] leading-tight font-bold cursor-pointer hover:brightness-110 active:brightness-95 transition whitespace-nowrap"

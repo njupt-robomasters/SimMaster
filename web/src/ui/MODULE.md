@@ -10,6 +10,8 @@ React 19、Tailwind v4 与 Canvas2D 视图层，负责常驻 3D 画布、2027 �
 - `viewport/playerView.ts` 从快照推导玩家视图，`arenaCommands.ts` 转发操作。`useArenaHud.ts`、`useBattleNotices.ts`、`usePlayerSettings.ts` 分管成员及地图、系统消息、玩家偏好。
 - `hud/ArenaHudRoot.tsx` 组合记分牌、状态栏、热量准星、小地图、命中反馈、判罚与结算。记分牌和浮层分别在 `hud/scoreboard/`、`hud/overlays/`。
 - `hud/reticle/` 管理准星几何与绘制，`hud/markers/` 投影机器人标记，`hud/settlement/` 处理结算统计展示与动画播放。
+- `handheld/` 复用裁判资格与地图投影，手机顶栏、战况、补给、复活与驾驶分区。转屏、开抽屉、换座和权限变化会取消待确认操作。
+- `common/HandheldFrame` 管理安全区、焦点与关闭。`arena/HandheldDrawers` 沿用房间权限、画质和直控设置，系统页连接全屏、触控和离场。`PlayerSettingsPanelView` 支持席位登录。
 - `arena/GlobalTopChromeView.tsx` 连接画质、仿真与快捷浮层。`arena/room/` 支持房间面板，`arena/console/` 支持裁判与道具控制台。
 - `arena/playerSettings/` 管理玩家席位与偏好，`arena/quickGraphics/` 负责画质读数、后端选择和相机成像。
 - `arena/QuickSimPopover.tsx` 组合车型、控制模式和参数。`arena/quickSim/` 分管按键捕获、MCU 板卡操作、参数编辑和外设命令。
@@ -17,8 +19,7 @@ React 19、Tailwind v4 与 Canvas2D 视图层，负责常驻 3D 画布、2027 �
 - `panels/` 包含启动页、主菜单、单机设置和独立浮窗。`lobby/`、`oscilloscope/` 与 `assetsCache/` 分管大厅、示波器和资产缓存。
 - `panels/Vt13Overlay.tsx` 管理遥控器显隐与拖动。`panels/vt13/` 分离 SVG 外观、坐标换算和按键锁定与回弹。
 - `settings/SystemPreferencesPage.tsx` 组合系统设置页，`graphicsPresetUtils.ts` 提供画质预设与桌面入口。
-- `mobile/MobileTouchControls.tsx` 和 `TouchLayoutEditor.tsx` 共用 `touchViewport`、`touchGeometry`、`touchPresets` 以及独立的布局存储模块。
-- `mobile/useTouchAxes.ts`、`useTouchButtons.ts` 绑定触控输入，`TouchAxes.tsx`、`TouchButtons.tsx` 渲染摇杆与按钮。
+- `mobile/MobileTouchControls` 和 `TouchLayoutEditor` 在手机共用 `handheldLayout` 安全区几何、双指与三指预设，`HandheldGestures` 按指针归属合并双开火。平板沿用 `touchGeometry`、`touchPresets`。
 - `panels/mainMenu/`、`panels/lobby/browser/` 组织菜单和房间列表，`common/IdentityBackupControls` 供身份弹窗和设置页共用。
 - `hud/arena/` 组合玩家视图，`hud/status/` 绘制状态信息，`hud/scoreboard/bar/` 管理计分板交互，`arena/theme/` 提供面板控件。
 - `common/` 提供通用面板、按钮、控制权提示、通知、桌面移交与更新提示。

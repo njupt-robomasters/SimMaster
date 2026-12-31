@@ -130,7 +130,7 @@ export function RoomDirectory({ joiningKey, onJoin }: RoomDirectoryProps) {
       cutSize={12}
       surfaceColor="rgba(13, 20, 32, 0.82)"
       className="min-h-0 flex flex-col"
-      bodyClassName="flex-1 min-h-0 flex flex-col p-5 gap-3.5 overflow-hidden"
+      bodyClassName="sm-room-directory flex-1 min-h-0 flex flex-col p-5 gap-3.5 overflow-hidden"
     >
       <div className="shrink-0 flex items-center justify-between gap-3 pb-2.5 border-b border-[#253952]/80">
         <div className="flex items-center gap-2 min-w-0">

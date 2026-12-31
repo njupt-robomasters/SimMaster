@@ -1,5 +1,6 @@
 import { Suspense, lazy, useCallback, useMemo } from 'react';
-import { MinimapVisibilityMode } from '@/contracts';
+import { MatchStage, MinimapVisibilityMode } from '@/contracts';
+import { MobileRotationPrompt, useMobileArenaSession } from '@/mobileArena';
 import { togglePlatformFullscreen } from '@/app/PlatformShellAdapter';
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
 import { useAppStore } from '@/store';
@@ -11,6 +12,8 @@ import { GlobalTopChromeView } from '@/ui/arena/GlobalTopChromeView';
 import { HudConsole } from '@/ui/arena/HudConsole';
 import { HudRoomPanel } from '@/ui/arena/HudRoomPanel';
 import { OfficialMouseInputStrip } from '@/ui/arena/OfficialMouseInputStrip';
+import { isDrawer } from './handheld/handheldAccess';
+import { useHandheldNavigation } from './handheld/useHandheldNavigation';
 import {
   clearCustomUi, handleMemberAction, handlePlayerAction, handleRefereeAction, handleRematch,
   handleScoreEdit, handleSelectPracticeRune, handleToggleAimbotPreview, toggleArenaSettings,
@@ -41,6 +44,9 @@ const MobileTouchControls = lazy(() =>
     default: m.MobileTouchControls,
   })),
 );
+const HandheldDrawer = lazy(() =>
+  import('./arena/HandheldDrawers').then((m) => ({ default: m.HandheldDrawer })),
+);
 
 /**
  * Persistent Layer 0 3D Render Viewport & 1:1 Native In-Arena HUD Shell.
@@ -53,6 +59,7 @@ export function ArenaViewport({ blockingSplash = false, assetProgressVisible = f
   roomDialogOpen?: boolean;
 }) {
   const isArenaScreen = useAppStore((s) => s.screen === 'arena');
+  const { handheld, portrait } = useMobileArenaSession(isArenaScreen);
   const selectedRobotId = useAppStore((s) => s.selectedRobotId);
   const selectedTeam = useAppStore((s) => s.selectedTeam);
   const renderStats = useAppStore((s) => s.renderStats);
@@ -69,8 +76,14 @@ export function ArenaViewport({ blockingSplash = false, assetProgressVisible = f
   const { hudUiPrefs, handleHudUiPrefsChange } = useHudPreferences();
   const { notices, pushNotice, clearNotices } = useBattleNotices(snapshot, player);
   const { minimapRobots, observerPose, minimapPings, handleMinimapPing, clearPings } = useArenaMinimap(player);
-  const panels = useArenaPanels(snapshot, player, roomDialogOpen);
-  const { openOverlays, supplyModal, setSupplyModal, setBigMapOpen, closePanels, anyModalOpen } = panels;
+  const panels = useArenaPanels(snapshot, player, roomDialogOpen || portrait, handheld);
+  const { openOverlays, supplyModal, setSupplyModal, setBigMapOpen, closePanels } = panels;
+  const phone = useHandheldNavigation(
+    handheld, panels.overlayOpen || supplyModal !== 'none',
+    snapshot, player, lobbyRules, canManageRoom,
+  );
+  const anyModalOpen = panels.anyModalOpen || Boolean(phone?.page) ||
+    (handheld && snapshot.stage === MatchStage.Settlement);
   const { canActivatePowerRune, largeRuneDetails } = deriveRuneView(
     snapshot, player, anyModalOpen, simMasterRuntime.session.getRefereeEngine().getRuneSides(),
   );
@@ -143,7 +156,7 @@ export function ArenaViewport({ blockingSplash = false, assetProgressVisible = f
           ejected={competitionBlocked && penaltyState?.kind === 'red'}
         />
       )}
-      {isArenaScreen && !competitionBlocked && !isSpectator && selectedRobotId > 0 && openOverlays.positionIndicators && (
+      {isArenaScreen && !handheld && !competitionBlocked && !isSpectator && selectedRobotId > 0 && openOverlays.positionIndicators && (
         <ArenaMarkers
           selectedRobotId={selectedRobotId}
           cameraMode={cameraMode}
@@ -157,6 +170,7 @@ export function ArenaViewport({ blockingSplash = false, assetProgressVisible = f
           className="relative z-10 opacity-100"
         >
           <ArenaHudRoot
+            handheld={phone}
             snapshot={snapshot}
             viewerTeam={selectedTeam}
             isSpectator={isSpectator}
@@ -223,7 +237,15 @@ export function ArenaViewport({ blockingSplash = false, assetProgressVisible = f
             }
           />
 
-          {!roomDialogOpen && (
+          {phone && isDrawer(phone.page) && (
+            <Suspense fallback={null}>
+              <HandheldDrawer panel={phone.page} onClose={phone.close} competitionBlocked={competitionBlocked}
+                onOpenPlayerSettings={panels.openPlayerSettings} onDirectParamsChange={updateDirectParams}
+                onToggleAimbotPreview={handleToggleAimbotPreview} />
+            </Suspense>
+          )}
+
+          {!handheld && !roomDialogOpen && (
             <GlobalTopChromeView
               showRobotPill={!isSpectator && !competitionBlocked}
               slowdown={competitionBlocked ? undefined : slowdownLabel(perfStats)}
@@ -234,7 +256,7 @@ export function ArenaViewport({ blockingSplash = false, assetProgressVisible = f
             />
           )}
 
-          {!competitionBlocked && <div className="fixed inset-x-0 bottom-0 z-30 pointer-events-auto">
+          {!handheld && !competitionBlocked && <div className="fixed inset-x-0 bottom-0 z-30 pointer-events-auto">
             <ControlHintStrip
               context="arena" cameraMode={cameraMode} isSpectator={isSpectator}
               hasSpectatorTarget={hasValidSpectatorTarget}
@@ -266,17 +288,22 @@ export function ArenaViewport({ blockingSplash = false, assetProgressVisible = f
             </Suspense>
           )}
 
-          {!competitionBlocked && showTouchControls && !openOverlays.touchEditor && (
+          {!competitionBlocked && !openOverlays.touchEditor && (handheld ? !anyModalOpen && keepCanvasOpaque : showTouchControls) && (
             <Suspense fallback={null}>
               <MobileTouchControls
                 inputAdapter={inputAdapter}
                 visible
+                handheld={handheld}
+                robotCapabilities={handheld ? activeRobotCapabilities : undefined}
+                canActivatePowerRune={canActivatePowerRune}
+                runeHoldProgress={runeHoldProgress}
                 onOpenEditor={() => useAppStore.getState().openOverlay('touchEditor')}
               />
             </Suspense>
           )}
         </div>
       )}
+      {portrait && <MobileRotationPrompt />}
     </div>
   );
 }

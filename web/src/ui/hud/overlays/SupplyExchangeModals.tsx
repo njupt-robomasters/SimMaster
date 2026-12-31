@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { useI18n } from '@/i18n';
+import { isHeavyId } from '@/sim/launcherSettings';
+import { HandheldAmmo, HandheldRemote } from '@/ui/handheld/HandheldExchange';
 import type {
   MatchRobotSnapshot,
   MatchSnapshot,
@@ -18,6 +20,7 @@ import { RemoteOrderCards, remoteOrder, type RemoteOrderKind } from './RemoteOrd
 import { RespawnCardModal, TacticalChamferModal } from './RespawnCardModal';
 
 export interface SupplyExchangeModalsProps {
+  handheld?: boolean;
   snapshot: MatchSnapshot;
   robot: MatchRobotSnapshot | undefined;
   viewerTeam: TeamSide;
@@ -35,6 +38,7 @@ const STEPPER_42MM_POS = [1, 2, 5, 10] as const;
 
 /** O/I-key supply ammo modal, H-key 3-card remote exchange modal, and death/respawn card with official keybindings. */
 export function SupplyExchangeModals({
+  handheld = false,
   snapshot,
   robot,
   viewerTeam,
@@ -46,7 +50,7 @@ export function SupplyExchangeModals({
 }: SupplyExchangeModalsProps) {
   const { language } = useI18n();
   const bindings = supplyBindings(useAppStore((st) => st.keyBindings));
-  const isHeavySeat = Boolean(robot && robot.robotId % 100 === 1);
+  const isHeavySeat = Boolean(robot && isHeavyId(robot.robotId));
   const [supplyAmount, setSupplyAmount] = useState(isHeavySeat ? 5 : 50);
   const [localQuote, setLocalQuote] = useState<{ amount: number; cost: number } | null>(null);
   const [remoteQuote, setRemoteQuote] = useState<{ kind: RemoteOrderKind; amount: number; cost: number } | null>(null);
@@ -58,6 +62,7 @@ export function SupplyExchangeModals({
   }, [activeModal, isHeavySeat, robot?.robotId, snapshot.resetSequence, snapshot.arenaId]);
 
   const derived = deriveSupplyModalsState({
+    language: handheld ? language : undefined,
     snapshot,
     robot,
     viewerTeam,
@@ -148,13 +153,26 @@ export function SupplyExchangeModals({
   const isSpectatorViewer = viewerTeam === 'spectator';
 
   useEffect(() => {
-    if (isSpectatorViewer || (derived.supplyModal === 'none' && !derived.showRespawnModal)) return;
+    if (handheld || isSpectatorViewer || (derived.supplyModal === 'none' && !derived.showRespawnModal)) return;
     const onKeyDown = (e: KeyboardEvent) => modalKeyHandlerRef.current(e);
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isSpectatorViewer, derived.supplyModal, derived.showRespawnModal]);
+  }, [handheld, isSpectatorViewer, derived.supplyModal, derived.showRespawnModal]);
 
   if (isSpectatorViewer) return null;
+  if (handheld && derived.supplyModal === 'ammo') {
+    return (
+      <HandheldAmmo state={derived} remaining={robot?.ammoRemaining ?? 0} steps={stepperPos}
+        confirming={supplyStep2} onAdjust={adjustStepper} onRequest={requestLocal}
+        onConfirm={confirmLocalSupply} onCancel={() => setLocalQuote(null)} onClose={() => onModalChange?.('none')} />
+    );
+  }
+  if (handheld && derived.supplyModal === 'hp') {
+    return (
+      <HandheldRemote state={derived} pending={remotePending} onSelect={requestRemote}
+        onConfirm={confirmRemoteOrder} onCancel={() => setRemoteQuote(null)} onClose={() => onModalChange?.('none')} />
+    );
+  }
 
   return (
     <>
@@ -366,6 +384,8 @@ export function SupplyExchangeModals({
       {/* Respawn Card Modal */}
       {derived.showRespawnModal && (
         <RespawnCardModal
+          handheld={handheld}
+          key={`${snapshot.arenaId}-${snapshot.resetSequence}-${robot?.robotId}`}
           language={language}
           confirmKey={keyCaption(bindings.confirm)}
           buybackKey={keyCaption(bindings.buyback)}

@@ -132,13 +132,18 @@ export function usePlayerPreferences(
     }
   };
 
-  const reset = (clearConflict: () => void) => {
+  const reset = (clearConflict: () => void, handheld = false) => {
     const defaults = DEFAULT_PLAYER_PANEL_PREFS;
+    const nextUi = handheld ? {
+      ...uiPrefs,
+      showCrosshair: defaults.uiPrefs.showCrosshair,
+      videoOrientation: defaults.uiPrefs.videoOrientation,
+    } : defaults.uiPrefs;
     // Persist the exact change once. HUD callbacks may synchronously render controlled props.
     patchUserPreferences({
       playerPrefs: {
         sensitivity: defaults.sensitivity,
-        uiPrefs: defaults.uiPrefs,
+        uiPrefs: nextUi,
         ...(!perfLocked && {
           chassisPriority: defaults.chassisPriority,
           weaponPriority: defaults.weaponPriority,
@@ -147,8 +152,8 @@ export function usePlayerPreferences(
     });
     setSensitivity(defaults.sensitivity);
     onSensitivityChange?.(defaults.sensitivity);
-    if (!controlledUiPrefs) setLocalUiPrefs(defaults.uiPrefs);
-    onUiPrefsChange?.({ ...defaults.uiPrefs });
+    if (!controlledUiPrefs) setLocalUiPrefs(nextUi);
+    onUiPrefsChange?.({ ...nextUi });
     patchAudioConfig({ sfxVolume: 0.5, bgmVolume: 0.5 });
     patchRenderQuality({ maxFps: DEFAULT_FPS_CAP });
     clearConflict();

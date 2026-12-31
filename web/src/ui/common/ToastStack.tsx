@@ -1,6 +1,7 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Info, X, XCircle } from 'lucide-react';
 import { useI18n } from '@/i18n';
+import { useMobileArena } from '@/mobileArena';
 import { useAppStore, type ToastItem, type ToastKind } from '@/store';
 import { ChamferPanel, type ChamferAccent } from './ChamferPanel';
 import { useViewportHudScale } from './ScaledAnchorBox';
@@ -63,16 +64,26 @@ function ArenaBanner({ kind, children }: { kind: ToastKind; children: React.Reac
   );
 }
 
+type ToastLayout = 'card' | 'banner' | 'header' | 'hidden';
+
+function HeaderNotice({ kind, children }: { kind: ToastKind; children: React.ReactNode }) {
+  return (
+    <div role="status" data-toast-kind={kind} className="truncate text-xs font-medium" style={{ color: ARENA_TEXT_BY_KIND[kind] }}>
+      {children}
+    </div>
+  );
+}
+
 function ToastRow({
   item,
   onDismiss,
   closeLabel,
-  arenaBanner = false,
+  layout,
 }: {
   item: ToastItem;
   onDismiss: (id: string) => void;
   closeLabel: string;
-  arenaBanner?: boolean;
+  layout: ToastLayout;
 }) {
   useEffect(() => {
     if (item.durationMs <= 0) return;
@@ -82,7 +93,10 @@ function ToastRow({
     return () => window.clearTimeout(timer);
   }, [item.id, item.message, item.createdAtMs, item.durationMs, onDismiss]);
 
-  if (arenaBanner) return <ArenaBanner kind={item.kind}>{item.message}</ArenaBanner>;
+  // Keep expiry active for notices hidden by an overlay or a higher-priority connection warning.
+  if (layout === 'hidden') return null;
+  if (layout === 'header') return <HeaderNotice kind={item.kind}>{item.message}</HeaderNotice>;
+  if (layout === 'banner') return <ArenaBanner kind={item.kind}>{item.message}</ArenaBanner>;
 
   return (
     <ChamferPanel
@@ -113,6 +127,8 @@ function ToastRow({
 
 export interface ToastStackProps {
   className?: string;
+  /** Feedback for actions performed while the arena HUD is covered. */
+  inDrawer?: boolean;
   /** Render inline as a normal flex child inside ArenaHudRoot's unified under-gold vertical stack. */
   embeddedInStack?: boolean;
   /** Force arena banner style even if store.screen is not 'arena' (used by UnderGoldToastHost). */
@@ -127,6 +143,7 @@ export interface ToastStackProps {
 
 export function ToastStack({
   className = '',
+  inDrawer = false,
   embeddedInStack = false,
   forceArenaBanner = false,
   hideInArena = false,
@@ -134,9 +151,14 @@ export function ToastStack({
   hudScaleOverride,
 }: ToastStackProps) {
   const { t } = useI18n();
+  const handheld = useMobileArena();
   const screen = useAppStore((s) => s.screen);
+  const globalOverlay = useAppStore(s => s.openOverlays.settings || s.openOverlays.identityModal);
+  const leaving = useAppStore(s => s.openOverlays.settings && s.settingsOverlayMode === 'esc-confirm');
   const inset = useBottomOverlayInset('toast');
   const toasts = useAppStore((s) => s.toastNotifications);
+  // Opening a drawer must not replay a notice from the previous action.
+  const [earlier] = useState(() => inDrawer ? toasts : []);
   const notice = useAppStore((s) => s.roomConnectionNotice);
   const blocking = notice?.blocking;
   const dismissToast = useAppStore((s) => s.dismissToast);
@@ -144,17 +166,34 @@ export function ToastStack({
   const hudScale = hudScaleOverride ?? viewportHudScale;
   const closeLabel = t('web.common.close');
 
+  if (inDrawer && (screen !== 'arena' || globalOverlay || blocking)) return null;
   if (blocking && embeddedInStack) return null;
   if (toasts.length === 0 && blocking !== false) return null;
   if (hideInArena && screen === 'arena' && !forceArenaBanner) return null;
 
+  const Banner = inDrawer ? HeaderNotice : ArenaBanner;
   const hint = notice?.blocking === false && (
-    <ArenaBanner kind="warning">
+    <Banner kind="warning">
       <span data-room-connection-hint>
         {t(notice.reason === 'handover' ? 'web.recovery.handover' : 'web.recovery.fluctuation')}
       </span>
-    </ArenaBanner>
+    </Banner>
   );
+
+  const compact = handheld || inDrawer;
+  // A deduplicated notice keeps its original array slot. Choose by creation time.
+  let latest: ToastItem | undefined;
+  if (compact && !hint && !leaving) {
+    for (const item of toasts) {
+      if (!earlier.includes(item) && (!latest || item.createdAtMs >= latest.createdAtMs)) latest = item;
+    }
+  }
+  const layout = inDrawer ? 'header' : embeddedInStack || forceArenaBanner || screen === 'arena' ? 'banner' : 'card';
+  const rows = toasts.map(item => (
+    <ToastRow key={item.id} item={item} onDismiss={dismissToast} closeLabel={closeLabel}
+      layout={compact && item !== latest ? 'hidden' : layout} />
+  ));
+  if (inDrawer) return <>{hint}{rows}</>;
 
   if (embeddedInStack) {
     return (
@@ -164,9 +203,7 @@ export function ToastStack({
         className={`pointer-events-none flex flex-col items-center gap-1.5 ${className}`}
       >
         {hint}
-        {toasts.map((item) => (
-          <ToastRow key={item.id} item={item} onDismiss={dismissToast} closeLabel={closeLabel} arenaBanner />
-        ))}
+        {rows}
       </div>
     );
   }
@@ -175,13 +212,11 @@ export function ToastStack({
     return (
       <div
         data-arena-toast-host
-        style={{ top: aboveSettings ? 16 : Math.round(204 * hudScale) }}
+        style={{ top: handheld ? 'calc(env(safe-area-inset-top, 0px) + 8px)' : aboveSettings ? 16 : Math.round(204 * hudScale) }}
         className={`pointer-events-none fixed left-1/2 -translate-x-1/2 z-[90] flex flex-col items-center gap-1.5 ${className}`}
       >
         {hint}
-        {toasts.map((item) => (
-          <ToastRow key={item.id} item={item} onDismiss={dismissToast} closeLabel={closeLabel} arenaBanner />
-        ))}
+        {rows}
       </div>
     );
   }
@@ -193,11 +228,10 @@ export function ToastStack({
       )}
       <div
         data-global-toast-host
+        data-handheld-toast={handheld || undefined}
         className={`pointer-events-none fixed right-4 bottom-12 z-[90] flex max-w-[calc(100vw-2rem)] flex-col gap-2 items-end ${inset} ${className}`}
       >
-        {toasts.map((item) => (
-          <ToastRow key={item.id} item={item} onDismiss={dismissToast} closeLabel={closeLabel} />
-        ))}
+        {rows}
       </div>
     </>
   );

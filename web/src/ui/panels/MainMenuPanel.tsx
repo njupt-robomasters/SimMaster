@@ -1,5 +1,7 @@
 import type { ArenaId } from '@/contracts';
 import { useI18n } from '@/i18n';
+import { useMobileArena } from '@/mobileArena';
+import './handheldMenus.css';
 import { useAppStore } from '@/store';
 import { GlobalTopChromeView } from '@/ui/arena';
 import { ChamferPanel, ControlHintStrip, isRunningInsideDesktopApp, SegmentedControl } from '@/ui/common';
@@ -73,7 +75,7 @@ function ArenaSwitcher() {
   const setArenaId = useAppStore((s) => s.setArenaId);
   const commands = useAppStore((s) => s.commands);
   return (
-    <div className="pointer-events-auto self-end pr-[22px] pb-[18px] hidden sm:block">
+    <div data-arena-switcher className="pointer-events-auto self-end pr-[22px] pb-[18px] hidden sm:block">
       <ChamferPanel
         accent="cyan"
         cutSize={8}
@@ -104,11 +106,12 @@ function ArenaSwitcher() {
 
 /** The menu sits directly over the persistent arena preview. */
 export function MainMenuPanel({ onOpenSettings, readSplashText }: MainMenuPanelProps = {}) {
+  const handheld = useMobileArena();
   const isElectronShell = useAppStore((s) => s.capabilities.isElectronShell);
   const isDesktopApp = isRunningInsideDesktopApp(isElectronShell);
 
   return (
-    <div className="pointer-events-none relative w-full h-full flex flex-col justify-between bg-transparent text-[#F0F4F8] overflow-hidden select-none">
+    <div data-handheld-menu={handheld ? 'home' : undefined} className="pointer-events-none relative w-full h-full flex flex-col justify-between bg-transparent text-[#F0F4F8] overflow-hidden select-none">
       {/* Top-Right Graphics / FPS / Audio Chrome */}
       <GlobalTopChromeView showRobotPill={false} />
 

@@ -10,6 +10,7 @@ import { bindDesktopRoomExit, type DesktopRoomExitPrompt } from '@/app/DesktopRo
 import { useEscapeRouting } from '@/ui/useEscapeRouting';
 import { RoomBlockingDialog } from '@/ui/common/RoomBlockingDialog';
 import { useAppStore } from '@/store';
+import { useMobileArena } from '@/mobileArena';
 import { ControlLeaseBanner, ToastStack } from '@/ui/common';
 import { useBottomOverlayInset } from '@/ui/common/useBottomOverlayInset';
 import { DesktopUpdateBanner } from '@/ui/common/DesktopUpdateBanner';
@@ -78,8 +79,12 @@ async function loadCoreDictionary(language: SupportedLanguage): Promise<Record<s
 
 function SimMasterShell() {
   const screen = useAppStore((s) => s.screen);
+  const handheld = useMobileArena();
+  React.useLayoutEffect(() => {
+    useAppStore.getState().setHandheld(handheld);
+  }, [handheld]);
   const showRobotTools = useAppStore((s) => {
-    if (s.selectedTeam === 'spectator' || s.selectedRobotId <= 0) return false;
+    if (handheld || s.selectedTeam === 'spectator' || s.selectedRobotId <= 0) return false;
     const snap = s.matchSnapshot;
     return !snap || !playerScreenMask(snap.stage, snap.robots.find(r => r.robotId === s.selectedRobotId));
   });

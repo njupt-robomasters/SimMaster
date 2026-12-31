@@ -281,6 +281,7 @@ export function HudConsole({
         </div>
         <button
           type="button"
+          data-hud-console-collapse
           onClick={() => setCollapsed(true)}
           className="px-1.5 py-0.5 text-[11.5px] text-[#A5B8CD] hover:text-white cursor-pointer"
           title="收起到右侧边缘"

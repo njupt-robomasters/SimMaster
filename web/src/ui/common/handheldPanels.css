@@ -1,0 +1,231 @@
+/* Scoped to phone panels. These dimensions are CSS pixels, independent of HUD scaling. */
+.sm-handheld-panel {
+  background: linear-gradient(140deg, #101e30 0%, #091423 40%, #07101d 100%);
+  color: #edf6ff;
+  padding: env(safe-area-inset-top, 0px)
+    calc(12px + env(safe-area-inset-right, 0px))
+    calc(10px + env(safe-area-inset-bottom, 0px))
+    calc(12px + env(safe-area-inset-left, 0px));
+  overflow: hidden;
+  overscroll-behavior: contain;
+  font-size: 13px;
+}
+
+.sm-handheld-header {
+  height: 56px;
+  border-bottom: 1px solid #314960;
+}
+
+.sm-handheld-content {
+  padding-top: 8px;
+  min-width: 0;
+  container: handheld / inline-size;
+}
+
+.sm-handheld-panel :is(.overflow-auto, .overflow-y-auto, .sm-handheld-scroll) {
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+}
+
+.sm-handheld-scroll {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: hidden auto;
+  scrollbar-gutter: stable;
+  scroll-padding-block: 8px;
+}
+
+.sm-handheld-action {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding-inline: 12px;
+  background: #14273d;
+  border: 1px solid #36516e;
+  border-radius: 6px;
+  font-weight: 600;
+}
+
+.sm-handheld-close {
+  padding: 0;
+  background: #172331;
+  color: #d7e6f6;
+}
+
+.sm-handheld-panel :is(button, select, input:not([type=checkbox],[type=radio],[type=hidden])) {
+  min-height: 44px;
+  min-width: 44px;
+}
+.sm-handheld-panel :is(button, select) { font-size: 13px; touch-action: manipulation; }
+.sm-handheld-panel :is(button, select):enabled:active { filter: brightness(1.3); }
+.sm-handheld-panel :is(button, select, input):focus-visible {
+  outline: 2px solid #7ce6fc;
+  outline-offset: -2px;
+}
+.sm-handheld-panel :is(input:not([type=range]), select, textarea) {
+  font-size: 16px;
+  touch-action: manipulation;
+}
+.sm-handheld-panel :is(input, select) { max-width: 100%; }
+.sm-handheld-panel input[type=range] { touch-action: none; }
+.sm-handheld-panel input[type=checkbox] { width: 22px; height: 22px; }
+.sm-handheld-panel [role=tablist] button { padding-inline: 5px; white-space: normal; line-height: 1.2; }
+.sm-handheld-panel [role=tablist] button > span.truncate { white-space: normal; }
+.sm-handheld-panel [role=switch] {
+  background-clip: padding-box;
+  border-block: 10px solid transparent !important;
+  border-inline: 0;
+  border-radius: 14px;
+  box-shadow: none !important;
+}
+.sm-handheld-panel [role=switch] > :last-child { top: 50%; transform: translateY(-50%); }
+.sm-handheld-panel [data-tactical-number-slider] {
+  column-gap: 8px;
+  min-height: 48px;
+}
+.sm-handheld-panel [data-tactical-number-slider] > span {
+  width: min(29%, 132px) !important;
+  white-space: normal;
+  font-size: 12px;
+}
+.sm-handheld-panel [data-tactical-number-slider] > div { height: 44px; }
+.sm-handheld-panel input.sm-range-slider {
+  background-size: 100% 4px !important;
+  background-position: center !important;
+  background-repeat: no-repeat !important;
+}
+.sm-handheld-panel .sm-range-slider::-webkit-slider-thumb { width: 20px; height: 24px; border-radius: 5px; }
+.sm-handheld-panel .sm-range-slider::-moz-range-thumb { width: 20px; height: 24px; border-radius: 5px; }
+
+/* Keep each column readable when the viewport turns or a cutout reduces the working width. */
+.sm-handheld-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 12px;
+}
+.sm-handheld-card {
+  padding: 12px;
+  min-width: 0;
+  border: 1px solid #2c425e;
+  background: #0b1422;
+  border-radius: 8px;
+  font-size: 13px;
+}
+.sm-handheld-card > section + section { margin-top: 12px; }
+.sm-handheld-panel [data-system-tab-panel=general] {
+  display: block;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+}
+.sm-handheld-panel [data-system-tab-panel=general] > :first-child {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  overflow: visible;
+  padding-right: 0;
+}
+.sm-handheld-panel [data-system-tab-panel=general] > :first-child > * { margin: 0; }
+.sm-handheld-panel [data-system-runtime-logs] { grid-column: 1 / -1; }
+.sm-handheld-panel [data-system-tab-panel=general] > :last-child {
+  height: max(310px, calc(100dvh - 142px));
+  margin-top: 10px;
+}
+.sm-handheld-panel :is([data-log-retention-selector], [data-log-size-limit-selector]) > :last-child { height: 44px; }
+.sm-handheld-panel [data-system-prefs-tabs] {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  margin-bottom: 8px;
+}
+.sm-handheld-panel [data-system-tab] { justify-content: center; }
+.sm-handheld-panel [data-relay-row] > label { min-height: 44px; }
+.sm-handheld-panel [data-room-members-list] { max-height: none; overflow: visible; }
+.sm-handheld-panel [data-member-row] > :last-child { gap: 6px; }
+.sm-handheld-panel [data-member-row] button svg { margin-inline: auto; }
+.sm-handheld-panel [data-room-password-input] { padding-right: 44px; }
+.sm-handheld-panel [data-room-password-input] + button { right: 0; }
+.sm-handheld-panel [data-room-password-editor] { flex-wrap: wrap; }
+.sm-handheld-panel [data-room-password-editor] > div { min-width: 112px; }
+.sm-handheld-panel [data-room-settings-grid] { grid-template-columns: repeat(2, minmax(0,1fr)); }
+
+@container handheld (max-width: 610px) {
+  .sm-handheld-columns,
+  .sm-handheld-panel [data-room-settings-grid],
+  .sm-handheld-panel [data-system-tab-panel=general] > :first-child { grid-template-columns: minmax(0, 1fr); }
+  .sm-handheld-panel [data-member-row] { flex-wrap: wrap; }
+  .sm-handheld-panel [data-member-row] > :first-child { flex-basis: 100%; }
+  .sm-handheld-panel [data-member-row] > :nth-child(2) { margin-left: auto; }
+  .sm-handheld-panel [data-system-tab] svg { display: none; }
+  .sm-handheld-panel [data-relay-row] { grid-template-columns: minmax(0, 1fr); }
+}
+
+.sm-handheld-panel [data-quick-sim-popover] > section:first-child {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.sm-handheld-panel [data-quick-sim-profile] { flex: 1; width: 0; }
+@container handheld (min-width: 611px) {
+  .sm-handheld-panel [data-room-members-section] {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: center;
+    gap: 6px;
+  }
+  .sm-handheld-panel [data-room-members-section] > * { min-width: 0; grid-column: 1 / -1; }
+  .sm-handheld-panel [data-member-editor] { grid-column: 1; grid-row: 1; padding: 4px; }
+  .sm-handheld-panel [data-member-filter] { grid-column: 2; grid-row: 1; }
+  .sm-handheld-panel [data-direct-parameter-cards] {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+    gap: 10px;
+  }
+  .sm-handheld-panel [data-sim-card] { margin: 0; }
+  .sm-handheld-panel [data-sim-card=drive] { grid-row: span 2; }
+}
+
+[data-handheld-exit-confirm] button { min-height: 44px; min-width: 94px; }
+@media (max-width: 540px) {
+  .sm-handheld-panel .sm-handheld-compact-label { display: none; }
+  .sm-handheld-header { gap: 5px; }
+  .sm-handheld-header .sm-handheld-action { padding-inline: 8px; }
+}
+
+[data-handheld-chrome] [data-top-chrome-capsule] { height: 46px; }
+[data-handheld-chrome] [data-top-chrome-capsule] > button { min-width: 44px; }
+.sm-handheld-panel [data-hud-console] { width: 100%; max-width: none; flex-shrink: 0; }
+.sm-handheld-panel [data-hud-console-collapse] { display: none; }
+.sm-handheld-panel [data-referee-command] { white-space: normal; }
+
+/* An immediate selected state avoids two highlighted presets during quick taps. */
+.sm-handheld-panel :is([role=tab], [data-room-tab]) { transition: none; }
+.sm-handheld-panel [role=switch]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 1px solid #37516c;
+  border-radius: 5px;
+}
+.sm-handheld-panel [role=switch][aria-checked=true]::before { border-color: #2d99bd; }
+.sm-handheld-panel [data-system-tab-panel=identity] > * { flex-shrink: 0; }
+.sm-handheld-panel [data-system-tab-panel=about] {
+  display: block;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+}
+.sm-handheld-panel [data-system-tab-panel=about] > * { overflow: visible; margin-bottom: 12px; }
+[data-handheld-toast] {
+  margin-bottom: 0;
+  right: calc(12px + env(safe-area-inset-right, 0px));
+  bottom: calc(126px + env(safe-area-inset-bottom, 0px));
+}
+[data-handheld-toast] button { width: 44px; min-height: 44px; margin-block: -10px; }
+[data-handheld-toast] button svg { margin-inline: auto; }
