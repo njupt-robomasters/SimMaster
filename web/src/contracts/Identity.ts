@@ -1,4 +1,4 @@
-/** Locally provisioned identity. Only the public proof is exchanged with peers. */
+/** New identities use Ed25519. Existing P-256 keys remain readable in local storage and backups. */
 export type IdentityAlgorithm = 'Ed25519' | 'ECDSA-P256';
 
 export interface PlayerIdentityRecord {
@@ -14,23 +14,4 @@ export interface PlayerIdentityRecord {
   /** SimMaster metadata header and PKCS#8 PEM private key */
   identityCode: string;
   createdAtIso: string;
-}
-
-export interface PublicIdentityProof {
-  publicPlayerId: string;
-  displayName: string;
-  algorithm: IdentityAlgorithm;
-  publicKeyB64: string;
-}
-
-export interface IdentityChallenge {
-  roomId: string;
-  nonce: string;
-  issuedAtMs: number;
-}
-
-export interface SignedIdentityResponse {
-  proof: PublicIdentityProof;
-  nonce: string;
-  signatureB64: string;
 }

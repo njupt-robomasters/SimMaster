@@ -15,7 +15,7 @@
 
 ## 工程边界
 
-- `web/`：Vite 6/React 19/TS 5/Zustand 5/Tailwind 4，Three.js WebGPU/WebGL2、Worker `mujoco-js`、2027 裁判、MQTT/Nostr+WebRTC、IndexedDB、触控，产物 `build/web/`。
+- `web/` 用 Vite 6/React 19/TS 5/Zustand 5/Tailwind 4，Three.js WebGPU/WebGL2、Worker `mujoco-js`、2027 裁判、MQTT+WebRTC、IndexedDB、触控，产物 `build/web/`。
 - `desktop/`：Electron（Win/Linux/Apple Silicon），`simmaster://`、禁 EcoQoS、`koffi` SHM；含 `resources/app/icons/`、`resources/engine/runtime/scripts/usbip_attach.py`、`LICENSE` 与 `THIRD-PARTY-LICENSES.md`。
 - `backend/`：`engine/` C++20 `SimMaster.Engine`（仅回环，独立版显式 LAN 调试须配对，禁 mDNS、LAN 静态站和外网取资产，1 kHz HIL+QEMU 9.2.4+OpenOCD）；`backend/render/` 用 v2（WS 视频/SHM），D3D12/Vulkan/Metal。产物入 `build/{engine,render,qemu}/<platform>/`。
 - `proto/`：唯一 Proto3（握手强校验 `0.13.0`，C++/TS 同源）；右手 Z-up，米，2027 ID。
@@ -26,11 +26,11 @@
 
 1. **禁硬编码业务分支**：由 `EngineCapabilities` 与清单驱动，禁按车型 ID、板型名或 `if (isWeb)` 分叉。
 2. **渲染严格抽象**：仅经 `IRenderBackend` 传纯数据 `RenderFrameState`（预留 `wgpu`），禁漏底层对象。
-3. **本机降速隔离**：联机时钟以房主为准，本机慢仅降速本车，禁拖慢全场。
+3. **联机**由房主控时，本机慢仅降速本车。死守 0 服务器代码与公开协议哑管道，禁复杂共识、多跳拓扑、散落超时。核心须为纯状态机，单文件 ≤300 行，本地虚拟时钟 100% 覆盖，禁依赖公网真机反复调试。
 4. **单源同更与视图解耦**：`proto/`、WS 与清单双端同更附契约测试；视图仅显示与输入，核心无头可测。
-5. **AI 卫生与零历史包袱**：单文件宜 ≤500 行，禁过度防御与静默兜底，随手清死代码；默认不兼容旧版；`MODULE.md <= 40` 行。
+5. **AI 卫生**要求清死代码，禁过度防御与静默兜底，默认不兼容旧版。单文件宜 ≤500 行，`MODULE.md` ≤40 行。
 
 ## 交付与协作
 
-- **讨论与工单**：讨论期仅分析，待要求再出工单与提示词。任务以 GitHub Issue/PR Checkbox 为真源（会话暂存 `tmp/<task>/TODO.md`，禁散放 `tmp/` 根）；PR 打回原分支补交；架构变动更新 [架构图](docs/ARCHITECTURE-MAP.md)，长期反馈入本页。
+- **讨论期仅分析**，按要求出工单与提示词。以 GitHub Issue/PR 勾选项为准，暂存 `tmp/<task>/TODO.md`，禁散放 `tmp/` 根。PR 打回原分支补交，架构变动更新架构图，长期反馈入本页。
 - **CI 与产物**：本地与云端共用 `scripts/ci-check.mjs`（如 `ci web`）；同仓 PR 改 Web 自动推 CF Pages 短哈希预览并原地刷评。产物入 `build/`，发布入 `release/dist/`（仅 ZIP+`SHA256SUMS.txt`）与 `release/unpacked/`（保历史，遇锁 `-2`）；`web` 默认 `:8080`（顺延至 8089）；非 Tag 名 `SimMaster-YYYYMMDD-HHmm-<sha>-*`，`v*` Tag 直用。

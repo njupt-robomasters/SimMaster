@@ -1,19 +1,17 @@
 # web/src/identity
 
-无账号玩家加密身份与浏览器缓存安全清理模块，负责密钥生成、确定性 12 位 UID 派生、PEM 导出导入、挑战验签与保险库隔离。
+负责本地身份生成、12 位 UID 派生、备份导入导出与清缓存时的身份保护。单机和浏览大厅无需创建身份。
 
-## 关键入口文件
-- `IdentityService.ts` 按需生成 Ed25519，支持无 WebCrypto 环境的纯 JS Ed25519 与 WebCrypto 的 ECDSA-P256。导入时从私钥推导公钥，计算 12 位分组 UID，与备份头一致才写入。改名同步更新备份。
-- `identityBackup.ts` 定义唯一备份格式，依次为 SimMaster Identity Backup 标识、DisplayName、UID 三行注释和一个标准 PKCS#8 私钥块。
-- `pemCodec.ts`：RFC 7468 PKCS#8 PEM（`-----BEGIN PRIVATE KEY-----`）与 ASN.1 DER 编解码器。
-- `identityVault.ts`：独立 IndexedDB 保险库（`simmaster-identity`）与受保护存储范围。
-- `webCacheCleaner.ts`：一键清理资产/日志缓存（`simmaster-assets-v1`、`simmaster-logs-v1`、CacheStorage、ServiceWorker）同时强制保留身份保险库。
-- `cryptoPrimitives.ts`：WebCrypto 与纯 JS SHA-256 / HMAC-SHA1 / HMAC-SHA256 原语；`index.ts` 为统一导出。
+## 关键入口
 
-## 契约与不变量
-- 单人模式永不强制创建身份；清理网页缓存严禁删除 `isIdentityDatabase` 与 `isIdentityStorageKey` 保护的身份数据。
+- [IdentityService](IdentityService.ts) 读写本机身份。改名同步更新备份头。只有确认私钥、公钥及头部 UID 匹配后才提交导入。
+- [identityCrypto](identityCrypto.ts) 只新建 Ed25519 密钥。优先使用 WebCrypto，缺少 Ed25519 时使用 [纯 JS 实现](ed25519Pure.ts)。两种方式共用标准 PKCS#8、SPKI 和 UID 算法。
+- [cryptoPrimitives](cryptoPrimitives.ts) 提供编码和 SHA-256。密钥和会话盐使用 [crypto.getRandomValues](https://developer.mozilla.org/en-US/docs/Web/API/Crypto/getRandomValues)，无安全随机源则停止生成。
+- [identityBackup](identityBackup.ts) 校验备份标识、昵称与 UID 三行注释及单个私钥块。[pemCodec](pemCodec.ts) 处理 PKCS#8 PEM 和 DER。
+- [identityVault](identityVault.ts) 维护独立的 `simmaster-identity` IndexedDB。[webCacheCleaner](webCacheCleaner.ts) 清理缓存时必须保留 `isIdentityDatabase` 与 `isIdentityStorageKey` 保护的数据。
 
-## 依赖边界与测试
-- **上游依赖**：仅依赖 `@/contracts`。
-- **禁止依赖**：不依赖 `sim/`、`render/`、`net/` 或 `ui/`。
-- **测试**：`__tests__/IdentityService.test.ts`、`__tests__/WebCacheCleaner.test.ts`。
+## 依赖与测试
+
+- 保留已有 ECDSA P-256 本机身份和备份，导入需 WebCrypto。禁止自动换密钥。联机仅使用 Ed25519，JOIN 的签名与验证由[网络层](../net/multiplayer/join.ts)负责。
+- 依赖 `@/contracts`，禁止反向引用网络、模拟、渲染或 UI。
+- [本机测试](__tests__/) 核验密钥生成、导入导出与清理豁免。[JOIN 互通测试](../net/__tests__/IdentityInterop.test.ts) 核对原生和纯 JS 签名字节及入房资格。

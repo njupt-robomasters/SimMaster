@@ -1,11 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createPrivateKey } from 'node:crypto';
-import { parseIdentityBackup } from '../identityBackup';
+import { encodeIdentityBackup, parseIdentityBackup } from '../identityBackup';
 import {
   bytesToHex,
-  hmacSha1Sync,
-  hmacSha256Sync,
-  sha1Sync,
+  bytesToBase64Url,
   sha256Sync,
   toArrayBuffer,
   utf8ToBytes,
@@ -17,6 +15,7 @@ import {
 } from '../pemCodec';
 import {
   IDENTITY_STORAGE_KEY,
+  derivePublicPlayerIdSync,
   IdentityService,
   PUBLIC_PLAYER_ID_PATTERN,
   type StorageLike,
@@ -35,25 +34,10 @@ class MockStorage implements StorageLike {
   }
 }
 
-describe('cryptoPrimitives (FIPS 180-4 & RFC 2104 test vectors)', () => {
-  it('matches standard SHA-256, HMAC-SHA256, SHA-1, and HMAC-SHA1 vectors', () => {
-    // NIST SHA-256("abc")
-    expect(bytesToHex(sha256Sync(utf8ToBytes('abc')))).toBe(
-      'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'
-    );
-    // NIST SHA-1("abc")
-    expect(bytesToHex(sha1Sync(utf8ToBytes('abc')))).toBe(
-      'a9993e364706816aba3e25717850c26c9cd0d89d'
-    );
-    // RFC 4231 Test Case 2 (HMAC-SHA256, key="Jefe", data="what do ya want for nothing?")
-    expect(
-      bytesToHex(hmacSha256Sync(utf8ToBytes('Jefe'), utf8ToBytes('what do ya want for nothing?')))
-    ).toBe('5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843');
-    // RFC 2202 Test Case 2 (HMAC-SHA1, key="Jefe", data="what do ya want for nothing?")
-    expect(
-      bytesToHex(hmacSha1Sync(utf8ToBytes('Jefe'), utf8ToBytes('what do ya want for nothing?')))
-    ).toBe('effcdf6ae5eb2fa2d27416d5f184df9c259a7c79');
-  });
+it('matches the NIST SHA-256 vector for the pure-JS UID path', () => {
+  expect(bytesToHex(sha256Sync(utf8ToBytes('abc')))).toBe(
+    'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'
+  );
 });
 
 describe('IdentityService — Standard PKCS#8 PEM, 12-Digit UID & strict identity backup', () => {
@@ -76,7 +60,7 @@ describe('IdentityService — Standard PKCS#8 PEM, 12-Digit UID & strict identit
     expect(storage.store.has(IDENTITY_STORAGE_KEY)).toBe(false);
   });
 
-  it('creates Ed25519 identity with headed PKCS#8 PEM (48-byte DER), 12-digit grouped UID, WebCrypto import compatibility, and challenge verification', async () => {
+  it('creates Ed25519 identity with headed PKCS#8 PEM (48-byte DER), 12-digit grouped UID and WebCrypto import compatibility', async () => {
     const storageA = new MockStorage();
     const serviceA = new IdentityService({ storage: storageA });
 
@@ -127,69 +111,49 @@ describe('IdentityService — Standard PKCS#8 PEM, 12-Digit UID & strict identit
     const importedNoName = await serviceC.importIdentityPem(created.identityCode);
     expect(importedNoName.publicPlayerId).toBe(created.publicPlayerId);
     expect(importedNoName.displayName).toBe(created.displayName);
-
-    // Anti-impersonation challenge sign & verify (bound to full public key & 12-digit UID)
-    const challenge = serviceA.createChallenge('room_482913');
-    const signed = await serviceB.signChallenge(imported, challenge);
-
-    expect(await serviceA.verifyChallengeSignature(signed, challenge.nonce)).toBe(true);
-
-    // Replay / wrong nonce rejection
-    expect(await serviceA.verifyChallengeSignature(signed, 'room_482913:wrongnonce')).toBe(false);
-
-    // Tampered signature rejection
-    const tamperedSig = {
-      ...signed,
-      signatureB64:
-        signed.signatureB64.slice(0, -2) + (signed.signatureB64.endsWith('AA') ? 'BB' : 'AA'),
-    };
-    expect(await serviceA.verifyChallengeSignature(tamperedSig, challenge.nonce)).toBe(false);
-
-    // Spoofed publicPlayerId rejection
-    const spoofedPlayer = {
-      ...signed,
-      proof: {
-        ...signed.proof,
-        publicPlayerId:
-          created.publicPlayerId === '0000-0000-0000' ? '9999-9999-9999' : '0000-0000-0000',
-      },
-    };
-    expect(await serviceA.verifyChallengeSignature(spoofedPlayer, challenge.nonce)).toBe(false);
   });
 
-  it('automatically falls back to WebCrypto ECDSA P-256 with standard PKCS#8 PEM & 12-digit UID when Ed25519 is unavailable', async () => {
-    const realSubtle = globalThis.crypto.subtle;
-    const ecdsaOnlySubtle = {
-      digest: realSubtle.digest.bind(realSubtle),
-      exportKey: realSubtle.exportKey.bind(realSubtle),
-      importKey: realSubtle.importKey.bind(realSubtle),
-      sign: realSubtle.sign.bind(realSubtle),
-      verify: realSubtle.verify.bind(realSubtle),
-      generateKey: (alg: AlgorithmIdentifier, extractable: boolean, usages: KeyUsage[]) => {
-        if (typeof alg === 'object' && 'name' in alg && alg.name === 'Ed25519') {
-          return Promise.reject(new DOMException('Ed25519 not supported', 'NotSupportedError'));
-        }
-        return realSubtle.generateKey(alg as EcKeyGenParams, extractable, usages);
-      },
-    } as unknown as SubtleCrypto;
+  it('creates Ed25519 keys even when WebCrypto cannot generate Ed25519', async () => {
+    const native = globalThis.crypto.subtle;
+    const generateKey = vi.fn().mockRejectedValue(new DOMException('unsupported', 'NotSupportedError'));
+    const subtle = { digest: native.digest.bind(native), generateKey } as unknown as SubtleCrypto;
+    const service = new IdentityService({ storage: new MockStorage(), subtle });
+    const created = await service.createIdentity('Pilot');
+    expect(generateKey).toHaveBeenCalledExactlyOnceWith({ name: 'Ed25519' }, true, ['sign', 'verify']);
+    expect(created.algorithm).toBe('Ed25519');
+    expect(createPrivateKey(created.identityCode).asymmetricKeyType).toBe('ed25519');
+    const restored = await new IdentityService({ storage: new MockStorage() }).importIdentityPem(created.identityCode);
+    expect(restored.publicPlayerId).toBe(created.publicPlayerId);
+    expect(restored.publicKeyB64).toBe(created.publicKeyB64);
+  });
 
-    const serviceA = new IdentityService({ storage: new MockStorage(), subtle: ecdsaOnlySubtle });
-    const created = await serviceA.createIdentity('ECDSA Pilot');
+  it('keeps existing P-256 keys and their original UID readable and exportable', async () => {
+    const subtle = globalThis.crypto.subtle;
+    const pair = await subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+    const spki = new Uint8Array(await subtle.exportKey('spki', pair.publicKey));
+    const pkcs8 = new Uint8Array(await subtle.exportKey('pkcs8', pair.privateKey));
+    const publicPlayerId = derivePublicPlayerIdSync(spki);
+    const backup = encodeIdentityBackup({ displayName: 'Pilot', publicPlayerId, privateKeyB64: bytesToBase64Url(pkcs8) });
+    const storage = new MockStorage();
+    const imported = await new IdentityService({ storage }).importIdentityPem(backup);
+    expect(imported).toMatchObject({ algorithm: 'ECDSA-P256', publicPlayerId, publicKeyB64: bytesToBase64Url(spki) });
+    const stored = storage.getItem(IDENTITY_STORAGE_KEY);
+    const reloaded = new IdentityService({ storage, subtle: null });
+    expect(reloaded.getIdentity()).toEqual(imported);
+    expect(reloaded.exportIdentityPem()).toEqual(backup);
+    await expect(reloaded.importIdentityPem(backup)).rejects.toThrow(/PKCS#8/);
+    expect(storage.getItem(IDENTITY_STORAGE_KEY)).toBe(stored);
+  });
 
-    expect(created.algorithm).toBe('ECDSA-P256');
-    expect(created.cryptoKind).toBe('ECDSA-P256');
-    expect(created.publicPlayerId).toMatch(PUBLIC_PLAYER_ID_PATTERN);
-    expect(parseIdentityBackup(created.identityCode).headerUid).toBe(created.publicPlayerId);
-
-    const serviceB = new IdentityService({ storage: new MockStorage(), subtle: ecdsaOnlySubtle });
-    const imported = await serviceB.importIdentityPem(created.identityCode);
-    expect(imported.publicPlayerId).toBe(created.publicPlayerId);
-    expect(imported.publicKeyB64).toBe(created.publicKeyB64);
-
-    const challenge = serviceA.createChallenge('room_100001');
-    const signed = await serviceB.signChallenge(imported, challenge);
-    expect(await serviceA.verifyChallengeSignature(signed, challenge.nonce)).toBe(true);
-    expect(await serviceA.verifyChallengeSignature(signed, 'wrong_nonce')).toBe(false);
+  it('does not persist a key when no secure random source is available', async () => {
+    const storage = new MockStorage();
+    vi.stubGlobal('crypto', undefined);
+    try {
+      await expect(new IdentityService({ storage }).createIdentity('Pilot')).rejects.toThrow('安全随机数');
+      expect(storage.store.size).toBe(0);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('uses pure-JS RFC 8032 Ed25519 with standard 48-byte PKCS#8 PEM & 12-digit UID when crypto.subtle is unavailable, interoperable bit-for-bit with WebCrypto', async () => {
@@ -207,17 +171,9 @@ describe('IdentityService — Standard PKCS#8 PEM, 12-Digit UID & strict identit
     expect(imported.publicPlayerId).toBe(created.publicPlayerId);
     expect(imported.publicKeyB64).toBe(created.publicKeyB64);
     expect(imported.cryptoKind).toBe('Ed25519');
-
-    // Challenge verification works and cross-verifies with WebCrypto (localhost <-> plain HTTP LAN)
-    const subtleService = new IdentityService({ storage: new MockStorage() });
-    const challenge = lanServiceA.createChallenge('room_lan_1');
-    const signedByPureJs = await lanServiceB.signChallenge(imported, challenge);
-    const resultPure = await lanServiceA.verifyChallengeSignatureDetailed(signedByPureJs, challenge.nonce);
-    expect(resultPure.valid).toBe(true);
-    expect(await subtleService.verifyChallengeSignature(signedByPureJs, challenge.nonce)).toBe(true);
-
-    const tampered = { ...signedByPureJs, signatureB64: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' };
-    expect(await lanServiceA.verifyChallengeSignature(tampered, challenge.nonce)).toBe(false);
+    const native = await new IdentityService({ storage: new MockStorage() }).importIdentityPem(created.identityCode);
+    expect(native.privateKeyB64).toBe(created.privateKeyB64);
+    expect(native.publicKeyB64).toBe(created.publicKeyB64);
   });
 
   it('imports CRLF and Unicode, adopts the header when the override is blank and exports the current name after renaming', async () => {

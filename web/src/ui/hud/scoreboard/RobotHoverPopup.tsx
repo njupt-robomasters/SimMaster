@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Check, Copy } from 'lucide-react';
 import type { MatchRobotSnapshot } from '@/contracts';
 import { useAppStore } from '@/store';
-import { resolveHoverMemberLinkInfo } from '@/ui/arena/room/meshTopologyAdapter';
+import { resolveHoverMemberLinkInfo } from '@/ui/arena/room/roomMemberLinks';
 import { copyRoomText } from '@/ui/arena/room/roomClipboard';
 import { RoomAuthorityBadge } from '@/ui/arena/room/RoomAuthorityBadge';
 import { formatMemberDisplayUid } from '@/ui/arena/room/roomMemberHelpers';
@@ -50,7 +50,7 @@ export function RobotHoverPopup({
     (localRobotId != null && localRobotId > 0 && localRobotId === hoverInfo.meta.robotId
       ? {
           robotId: localRobotId,
-          publicPlayerId: identity?.publicPlayerId,
+          uid: identity?.publicPlayerId,
           displayName: identity?.displayName || '本地操作手',
           isOnline: true,
           isSelf: true,
@@ -59,37 +59,11 @@ export function RobotHoverPopup({
         }
       : undefined);
 
-  const isSelf = Boolean(
-    effectiveMember &&
-      (effectiveMember.isSelf ||
-        effectiveMember.linkBadge?.tone === 'self' ||
-        (identity?.publicPlayerId &&
-          effectiveMember.publicPlayerId &&
-          effectiveMember.publicPlayerId === identity.publicPlayerId) ||
-        (localRobotId != null &&
-          localRobotId > 0 &&
-          localRobotId === hoverInfo.meta.robotId &&
-          effectiveMember.isSelf !== false)),
-  );
-
-  const rawUid = (effectiveMember?.publicPlayerId ?? '').trim();
-  const formattedUid =
-    rawUid.length > 0 && rawUid !== 'solo-local'
-      ? formatMemberDisplayUid({
-          publicPlayerId: rawUid,
-          peerId: effectiveMember?.peerId ?? '',
-        })
-      : null;
-
-  const linkDisplay = effectiveMember
-    ? resolveHoverMemberLinkInfo({
-        isSelf,
-        isOnline: effectiveMember.isOnline,
-        connectionPath: effectiveMember.connectionPath,
-        rttMs: effectiveMember.rttMs,
-        linkBadge: effectiveMember.linkBadge,
-      })
-    : null;
+  const isSelf = Boolean(effectiveMember?.isSelf ||
+    (effectiveMember?.uid && effectiveMember.uid === identity?.publicPlayerId));
+  const rawUid = effectiveMember?.uid?.trim();
+  const formattedUid = rawUid && rawUid !== 'solo-local' ? formatMemberDisplayUid({ uid: rawUid }) : null;
+  const linkDisplay = effectiveMember ? resolveHoverMemberLinkInfo(effectiveMember, isSelf) : null;
 
   const isUidCopied = Boolean(formattedUid && copiedUid === formattedUid);
 
@@ -131,7 +105,7 @@ export function RobotHoverPopup({
 
   const roleTag = effectiveMember?.isActingHost
     ? '代理房主'
-    : effectiveMember?.isOwner || effectiveMember?.isHost ? '房主' : effectiveMember?.isAdmin ? '管理员' : null;
+    : effectiveMember?.isHost ? '房主' : effectiveMember?.isAdmin ? '管理员' : null;
 
   const hasPlayerSection = Boolean(effectiveMember && linkDisplay);
   const showTelemetrySection = Boolean(canInspectTelemetry && unit);
@@ -249,11 +223,10 @@ export function RobotHoverPopup({
               className="shrink-0 font-mono text-[11px] font-semibold"
               style={{ color: linkDisplay.rttColor }}
             >
-              {linkDisplay.rttText}
+              {linkDisplay.rttLabel}
             </span>
           </div>
 
-          {/* Connection relation to self (1:1 same source of truth as top-left topology) */}
           <div className="flex items-center justify-between gap-2">
             <span className="shrink-0 text-[10.5px] text-[#8FA8C4]">连接关系</span>
             <span
@@ -262,15 +235,15 @@ export function RobotHoverPopup({
               className="inline-flex max-w-[178px] items-center gap-1.5 rounded-[3px] px-1.5 py-[1px] text-[10.5px] font-semibold"
               style={{
                 color: linkDisplay.color,
-                backgroundColor: linkDisplay.bg,
-                border: `1px solid ${linkDisplay.border}`,
+                backgroundColor: linkDisplay.color + '24',
+                border: `1px solid ${linkDisplay.color}70`,
               }}
             >
               <span
                 className="h-1.5 w-1.5 shrink-0 rounded-full"
                 style={{ backgroundColor: linkDisplay.color }}
               />
-              <span className="truncate">{linkDisplay.relationLabel}</span>
+              <span className="truncate">{linkDisplay.label}</span>
             </span>
           </div>
         </div>

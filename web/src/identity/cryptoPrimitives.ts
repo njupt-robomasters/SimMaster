@@ -1,10 +1,4 @@
-/**
- * Low-level encoding and deterministic cryptographic primitives.
- *
- * Uses standard WebCrypto (`crypto.subtle`) whenever available and provides
- * pure-JS SHA-256 / HMAC-SHA256 / SHA-1 / HMAC-SHA1 fallbacks for non-HTTPS
- * LAN contexts where `crypto.subtle` is unavailable.
- */
+/** Encoding and SHA-256 for WebCrypto and plain LAN contexts. */
 
 const TEXT_ENCODER = new TextEncoder();
 const TEXT_DECODER = new TextDecoder();
@@ -21,18 +15,6 @@ export function bytesToHex(bytes: Uint8Array): string {
   let out = '';
   for (let i = 0; i < bytes.length; i++) {
     out += bytes[i].toString(16).padStart(2, '0');
-  }
-  return out;
-}
-
-export function hexToBytes(hex: string): Uint8Array {
-  const clean = hex.trim();
-  if (clean.length % 2 !== 0 || !/^[0-9a-fA-F]*$/.test(clean)) {
-    throw new Error('Invalid hex string');
-  }
-  const out = new Uint8Array(clean.length / 2);
-  for (let i = 0; i < out.length; i++) {
-    out[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
   }
   return out;
 }
@@ -121,25 +103,8 @@ export function base64UrlToBytes(input: string): Uint8Array {
 }
 
 export function getRandomBytes(length: number): Uint8Array {
-  const out = new Uint8Array(length);
-  const cryptoObj = globalThis.crypto;
-  if (cryptoObj && typeof cryptoObj.getRandomValues === 'function') {
-    cryptoObj.getRandomValues(out);
-    return out;
-  }
-  for (let i = 0; i < length; i++) {
-    out[i] = Math.floor(Math.random() * 256) & 0xff;
-  }
-  return out;
-}
-
-export function timingSafeEqual(a: Uint8Array, b: Uint8Array): boolean {
-  if (a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) {
-    diff |= a[i] ^ b[i];
-  }
-  return diff === 0;
+  if (!globalThis.crypto?.getRandomValues) throw new Error('当前环境无法生成安全随机数');
+  return globalThis.crypto.getRandomValues(new Uint8Array(length));
 }
 
 export function concatBytes(...chunks: Uint8Array[]): Uint8Array {
@@ -165,7 +130,7 @@ export function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
 }
 
 // ============================================================================
-// Pure-JS SHA-256 (FIPS 180-4) & HMAC-SHA256 (RFC 2104)
+// Pure-JS SHA-256 (FIPS 180-4)
 // ============================================================================
 
 const SHA256_K = new Uint32Array([
@@ -274,142 +239,4 @@ export async function sha256(data: Uint8Array, subtle?: SubtleCrypto | null): Pr
     return new Uint8Array(buf);
   }
   return sha256Sync(data);
-}
-
-export function hmacSha256Sync(key: Uint8Array, message: Uint8Array): Uint8Array {
-  const blockSize = 64;
-  const normalizedKey = key.length > blockSize ? sha256Sync(key) : key;
-  const keyBlock = new Uint8Array(blockSize);
-  keyBlock.set(normalizedKey);
-
-  const oKeyPad = new Uint8Array(blockSize);
-  const iKeyPad = new Uint8Array(blockSize);
-  for (let i = 0; i < blockSize; i++) {
-    oKeyPad[i] = keyBlock[i] ^ 0x5c;
-    iKeyPad[i] = keyBlock[i] ^ 0x36;
-  }
-
-  const innerHash = sha256Sync(concatBytes(iKeyPad, message));
-  return sha256Sync(concatBytes(oKeyPad, innerHash));
-}
-
-// ============================================================================
-// Pure-JS SHA-1 (FIPS 180-4) & HMAC-SHA1 (RFC 2104) for draft-uberti-behave-turn-rest
-// ============================================================================
-
-function rotl32(x: number, n: number): number {
-  return (x << n) | (x >>> (32 - n));
-}
-
-export function sha1Sync(data: Uint8Array): Uint8Array {
-  const len = data.length;
-  const bitLenHi = Math.floor((len * 8) / 0x100000000);
-  const bitLenLo = (len * 8) >>> 0;
-
-  const paddedLen = Math.ceil((len + 9) / 64) * 64;
-  const padded = new Uint8Array(paddedLen);
-  padded.set(data);
-  padded[len] = 0x80;
-  const view = new DataView(padded.buffer);
-  view.setUint32(paddedLen - 8, bitLenHi, false);
-  view.setUint32(paddedLen - 4, bitLenLo, false);
-
-  let h0 = 0x67452301;
-  let h1 = 0xefcdab89;
-  let h2 = 0x98badcfe;
-  let h3 = 0x10325476;
-  let h4 = 0xc3d2e1f0;
-
-  const w = new Uint32Array(80);
-
-  for (let offset = 0; offset < paddedLen; offset += 64) {
-    for (let i = 0; i < 16; i++) {
-      w[i] = view.getUint32(offset + i * 4, false);
-    }
-    for (let i = 16; i < 80; i++) {
-      w[i] = rotl32(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1) >>> 0;
-    }
-
-    let a = h0;
-    let b = h1;
-    let c = h2;
-    let d = h3;
-    let e = h4;
-
-    for (let i = 0; i < 80; i++) {
-      let f = 0;
-      let k = 0;
-      if (i < 20) {
-        f = (b & c) | (~b & d);
-        k = 0x5a827999;
-      } else if (i < 40) {
-        f = b ^ c ^ d;
-        k = 0x6ed9eba1;
-      } else if (i < 60) {
-        f = (b & c) | (b & d) | (c & d);
-        k = 0x8f1bbcdc;
-      } else {
-        f = b ^ c ^ d;
-        k = 0xca62c1d6;
-      }
-      const temp = (rotl32(a, 5) + f + e + k + w[i]) >>> 0;
-      e = d;
-      d = c;
-      c = rotl32(b, 30) >>> 0;
-      b = a;
-      a = temp;
-    }
-
-    h0 = (h0 + a) >>> 0;
-    h1 = (h1 + b) >>> 0;
-    h2 = (h2 + c) >>> 0;
-    h3 = (h3 + d) >>> 0;
-    h4 = (h4 + e) >>> 0;
-  }
-
-  const digest = new Uint8Array(20);
-  const outView = new DataView(digest.buffer);
-  outView.setUint32(0, h0, false);
-  outView.setUint32(4, h1, false);
-  outView.setUint32(8, h2, false);
-  outView.setUint32(12, h3, false);
-  outView.setUint32(16, h4, false);
-  return digest;
-}
-
-export function hmacSha1Sync(key: Uint8Array, message: Uint8Array): Uint8Array {
-  const blockSize = 64;
-  const normalizedKey = key.length > blockSize ? sha1Sync(key) : key;
-  const keyBlock = new Uint8Array(blockSize);
-  keyBlock.set(normalizedKey);
-
-  const oKeyPad = new Uint8Array(blockSize);
-  const iKeyPad = new Uint8Array(blockSize);
-  for (let i = 0; i < blockSize; i++) {
-    oKeyPad[i] = keyBlock[i] ^ 0x5c;
-    iKeyPad[i] = keyBlock[i] ^ 0x36;
-  }
-
-  const innerHash = sha1Sync(concatBytes(iKeyPad, message));
-  return sha1Sync(concatBytes(oKeyPad, innerHash));
-}
-
-export async function hmacSha1(
-  key: Uint8Array,
-  message: Uint8Array,
-  subtle?: SubtleCrypto | null
-): Promise<Uint8Array> {
-  const s = subtle === undefined ? globalThis.crypto?.subtle : subtle;
-  if (s && typeof s.importKey === 'function' && typeof s.sign === 'function') {
-    const cryptoKey = await s.importKey(
-      'raw',
-      toArrayBuffer(key),
-      { name: 'HMAC', hash: 'SHA-1' },
-      false,
-      ['sign']
-    );
-    const sig = await s.sign('HMAC', cryptoKey, toArrayBuffer(message));
-    return new Uint8Array(sig);
-  }
-  return hmacSha1Sync(key, message);
 }

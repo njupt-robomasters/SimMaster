@@ -1,19 +1,7 @@
 /** Anonymous counters only. Keep raw ICE descriptions, addresses and member IDs out of the ring. */
 export interface LinkSample {
-  signaling: number;
-  transport: string;
-  peers: Array<{
-    localCandidates: Record<string, number>;
-    remoteCandidates: Record<string, number>;
-    channelsOpen: number;
-    route: string;
-    rttMs: number;
-    relayOnly: boolean;
-    relayCount?: number;
-    firstHopLossTier?: number;
-  }>;
-  forwarded: number;
-  droppedNoRoute: number;
+  connection: string;
+  peers: Array<{ online: boolean; path: string; rttMs: number }>;
 }
 
 export class DiagnosticSamples {

@@ -3,7 +3,7 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RenderStats, RoomMemberView, SimPerformanceStats } from '@/contracts';
-import { buildHudMembersByRobotId } from '@/ui/arena/room/meshTopologyAdapter';
+import { buildHudMembersByRobotId } from '@/ui/arena/room/roomMemberLinks';
 import { RefereeEngine2027 } from '@/sim';
 import { BottomLeftStatusPanel } from '../BottomLeftStatusPanel';
 import { TabMatchStatsModal } from '../overlays/TabMatchStatsModal';
@@ -72,32 +72,44 @@ describe('RobotPrecisionRefereeMenu & Custom Performance Override HUD Hiding', (
     const ref = new RefereeEngine2027('rmuc2027_7v7');
     const unit = { ...ref.getSnapshot().robots.find((r) => r.robotId === 3)!, isOnline: true };
     const target: RoomMemberView = {
-      peerId: 'guest', publicPlayerId: 'guest-id', displayName: 'Guest', role: 0, robotId: 3,
-      profileId: 'wheel_leg', isReady: true, isOwner: false, isAdmin: true, isOnline: true,
-      isVerifiedIdentity: true, connectionPath: 'lan-direct', rttMs: 12, hasLocalEngine: false,
+      uid: 'guest', joinSeq: 2, displayName: 'Guest', role: 0, robotId: 3,
+      profileId: 'wheel_leg', isReady: true, isAdmin: true, isOnline: true,
+      isVerifiedIdentity: true, connectionPath: 'lan', rttMs: 12, hasLocalEngine: false,
     };
-    const local = { ...target, peerId: 'local', publicPlayerId: 'local-id', role: 1, robotId: 0, isOwner: true };
+    const local = { ...target, uid: 'local', joinSeq: 1, role: 1, robotId: 0 };
     const action = vi.fn();
     const close = vi.fn();
-    const render = (viewer: RoomMemberView, player = target) => {
+    const render = (hostUid: string, ownerUid: string, player = target) => {
       const members = buildHudMembersByRobotId({
-        members: [viewer, player], localPublicPlayerId: viewer.publicPlayerId,
+        members: [local, player], selfUid: local.uid, hostUid, ownerUid,
       });
       return <RobotPrecisionRefereeMenu ctxMenu={{ meta, pos: { left: 0, top: 0 } }} unit={unit}
         member={members.get(3)} onClose={close} onMemberAction={action} />;
     };
-    const el = mount(render(local));
+    const el = mount(render(local.uid, local.uid));
     const button = () => el.querySelector<HTMLButtonElement>('[data-member-action="transfer-host"]');
+    const kick = () => el.querySelector('[data-member-action="kick"]');
+    const toggle = () => el.querySelector('[data-member-action="toggle-admin"]');
     expect(button()?.textContent).toBe('移交房主');
+    expect(kick()).not.toBeNull();
+    expect(toggle()?.textContent).toBe('撤销管理员');
     act(() => button()!.click());
     expect(action).toHaveBeenCalledWith('transfer-host', 3, 'guest');
     expect(close).toHaveBeenCalledOnce();
-    act(() => root!.render(render({ ...local, isActingHost: true, isOriginalOwner: false })));
+    act(() => root!.render(render(local.uid, target.uid)));
     expect(button()).not.toBeNull();
-    act(() => root!.render(render({ ...local, isOwner: false })));
+    expect(kick()).toBeNull();
+    act(() => root!.render(render(target.uid, local.uid)));
     expect(button()).toBeNull();
-    for (const change of [{ isOnline: false }, { isVerifiedIdentity: false }, { isOriginalOwner: true }, { role: 1 }]) {
-      act(() => root!.render(render(local, { ...target, ...change })));
+    expect(kick()).toBeNull();
+    act(() => root!.render(render('other', local.uid)));
+    expect(toggle()).toBeNull();
+    expect(kick()).toBeNull();
+    act(() => root!.render(render('other', local.uid, { ...target, isAdmin: false })));
+    expect(kick()).not.toBeNull();
+    expect(toggle()).toBeNull();
+    for (const change of [{ isOnline: false }, { isVerifiedIdentity: false }, { role: 1 }]) {
+      act(() => root!.render(render(local.uid, local.uid, { ...target, ...change })));
       expect(button()).toBeNull();
     }
   });

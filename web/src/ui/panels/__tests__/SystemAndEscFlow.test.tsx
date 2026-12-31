@@ -9,6 +9,7 @@ import { audioManager } from '@/audio';
 import { InputAdapter, isEditableElement } from '@/input';
 import { offlineLogger } from '@/logging';
 import { WebLocalSession } from '@/sim';
+import { APP_VERSION } from '@/net/ProtoCodec';
 import { useAppStore } from '@/store';
 import { ArenaViewportController } from '@/app/ArenaViewportController';
 import { GlobalTopChromeView } from '@/ui/arena/GlobalTopChromeView';
@@ -43,7 +44,11 @@ vi.mock('@/app/SimMasterRuntime', () => ({
     localEngine: { isPaired: () => false, getHttpClient: () => null },
     subscribeLoadProgress: () => () => {},
     bootstrap: () => Promise.resolve(),
-    multiplayer: { startLobbyDiscovery },
+    multiplayer: {
+      startLobbyDiscovery,
+      getSnapshot: () => ({ status: 'idle', allowJoin: true, publicVisible: false }),
+      subscribe: () => () => {},
+    },
     cancelActiveAssetLoad: () => {},
   },
 }));
@@ -90,32 +95,23 @@ function setRangeValue(input: HTMLInputElement, value: number): void {
 }
 
 const SAMPLE_ROOM: RoomDirectoryEntry = {
-  roomId: 'room-esc-1',
+  protocolVersion: APP_VERSION,
   roomCode: '123456',
   roomName: '测试对抗房间',
-  hostName: 'HostCaptain',
-  arenaId: 'rmuc2027_7v7',
-  venueId: 'default_studio',
   format: '7V7',
   memberCount: 2,
-  maxMembers: 14,
   hasPassword: false,
-  allowDirectControl: true,
-  source: 'webrtc-public',
-  lastSeenMs: 1_700_000_000_000,
 };
 
 const SAMPLE_MEMBERS: RoomMemberView[] = [
   {
-    peerId: 'peer-host',
-    publicPlayerId: '1111-2222-3333',
+    uid: '1111-2222-3333',
+    joinSeq: 1,
     displayName: 'HostCaptain',
     role: 0,
     robotId: 3,
     profileId: 'wheel_leg',
     isReady: true,
-    isOwner: true,
-    isActingHost: true,
     isAdmin: true,
     isOnline: true,
     isVerifiedIdentity: true,
@@ -124,19 +120,17 @@ const SAMPLE_MEMBERS: RoomMemberView[] = [
     hasLocalEngine: true,
   },
   {
-    peerId: 'peer-guest',
-    publicPlayerId: '4444-5555-6666',
+    uid: '4444-5555-6666',
+    joinSeq: 2,
     displayName: 'GuestPilot',
     role: 0,
     robotId: 103,
     profileId: 'wheel_leg',
     isReady: true,
-    isOwner: false,
-    isActingHost: false,
     isAdmin: false,
     isOnline: true,
     isVerifiedIdentity: true,
-    connectionPath: 'ipv6-direct',
+    connectionPath: 'direct',
     rttMs: 18,
     hasLocalEngine: false,
   },
@@ -287,6 +281,7 @@ describe('Screen-specific ESC flow matrix & ArenaEscConfirmModal', () => {
         createdAtIso: '2026-01-01T00:00:00.000Z',
       });
       useAppStore.getState().setCurrentRoom({ ...SAMPLE_ROOM, memberCount: 1 });
+      useAppStore.setState({ hostUid: SAMPLE_MEMBERS[0].uid, ownerUid: SAMPLE_MEMBERS[0].uid });
       useAppStore.getState().setRoomMembers([SAMPLE_MEMBERS[0]]);
     });
     pressEscape();
@@ -641,7 +636,7 @@ describe('Standalone SystemPreferencesPage & Recursive Indented Asset Tree', () 
     expect(container.querySelector('[data-log-storage-usage]')?.textContent).toContain('0 B');
   });
 
-  it('switches cleanly across 常规与缓存 | 选手身份 | 工具与网络 tabs, edits nickname/PEM/relays/LAN share, and keeps Arena ESC untouched', async () => {
+  it('switches cleanly across 常规与缓存 | 选手身份 | 工具与网络 tabs, edits nickname/PEM/MQTT servers, and keeps Arena ESC untouched', async () => {
     const samplePem = [
       '# SimMaster Identity Backup',
       '# DisplayName: PemPilot',
@@ -730,16 +725,17 @@ describe('Standalone SystemPreferencesPage & Recursive Indented Asset Tree', () 
     expect(renameIdentitySpy).toHaveBeenCalledWith('CaptainHero');
     expect(useAppStore.getState().identity?.displayName).toBe('CaptainHero');
 
-    // Switch to Tab 3: 工具与网络 -> Signaling servers & collapsible TURN relay (NO LAN web share or bloated status card!)
+    // The only room network setting is the MQTT server list.
     click(container.querySelector('[data-system-tab="network"]'));
     expect(container.querySelector('[data-system-tab="network"]')?.getAttribute('aria-selected')).toBe('true');
     expect(container.querySelector('[data-system-relays-section]')).not.toBeNull();
-    expect(container.querySelector('[data-system-turn-section]')).not.toBeNull();
+    expect(container.querySelector('[data-system-turn-section]')).toBeNull();
     expect(container.querySelector('[data-system-lan-share-section]')).toBeNull();
     expect(container.querySelector('[data-system-network-status-section]')).toBeNull();
     const networkText = container.querySelector('[data-system-tab-panel="network"]')?.textContent ?? '';
     expect(networkText).toContain('信令服务器');
-    expect(networkText).toContain('TURN 中继配置');
+    expect(networkText).toContain('MQTT');
+    expect(networkText).not.toContain('TURN');
     expect(networkText).not.toContain('局域网网页共享');
     expect(networkText).not.toContain('中继服务器列表');
     expect(networkText).not.toContain('本机联机网络状态');
@@ -747,12 +743,16 @@ describe('Standalone SystemPreferencesPage & Recursive Indented Asset Tree', () 
     expect(networkText).not.toContain('公网直连与穿透');
     expect(networkText).not.toContain('6 位房间号直连');
 
-    // Add a custom relay & click Save
-    setTextVal(container.querySelector<HTMLInputElement>('[data-relay-url-input]'), 'wss://custom.relay.example/mqtt');
+    // The private broker must remain usable when all public brokers are disabled.
+    for (const toggle of container.querySelectorAll('[data-relay-row] input:checked')) click(toggle);
+    setTextVal(container.querySelector<HTMLInputElement>('[data-relay-url-input]'), 'ws://192.168.1.10:8083/mqtt');
     click(container.querySelector('[data-add-relay-btn]'));
-    expect(useAppStore.getState().relays.some((r) => r.url === 'wss://custom.relay.example/mqtt')).toBe(true);
+    expect(useAppStore.getState().relays).toContainEqual(expect.objectContaining({
+      kind: 'mqtt', url: 'ws://192.168.1.10:8083/mqtt', enabled: true,
+    }));
     click(container.querySelector('[data-save-relays-btn]'));
-    expect(saveRelaysSpy).toHaveBeenCalled();
+    expect(saveRelaysSpy).toHaveBeenLastCalledWith(useAppStore.getState().relays);
+    expect(useAppStore.getState().relays.filter(r => r.enabled).map(r => r.url)).toEqual(['ws://192.168.1.10:8083/mqtt']);
 
     // Strictly verify Arena ESC NEVER opens SystemPreferencesPage (only minimalist ArenaEscConfirmModal!)
     act(() => root!.unmount());
@@ -763,7 +763,10 @@ describe('Standalone SystemPreferencesPage & Recursive Indented Asset Tree', () 
     useAppStore.getState().setScreen('arena');
     useAppStore.getState().closeOverlay('settings');
     const arenaApp = mount(React.createElement(App));
-    pressEscape();
+    await act(async () => {
+      pressEscape();
+      await vi.dynamicImportSettled();
+    });
     expect(arenaApp.querySelector('[data-arena-esc-modal]')).not.toBeNull();
     expect(arenaApp.querySelector('[data-system-preferences-page]')).toBeNull();
     expect(arenaApp.querySelector('[data-system-prefs-tabs]')).toBeNull();
@@ -858,7 +861,6 @@ describe('Round-2 UI Polish (UI-1..UI-4, COPY-1, CreateRoom Auto-Enter)', () => 
         React.createElement(HudRoomPanel, {
           inline: true,
           defaultExpanded: true,
-          defaultTopologyOpen: true,
           session: mockSession as never,
         }),
       ),
@@ -893,8 +895,7 @@ describe('Round-2 UI Polish (UI-1..UI-4, COPY-1, CreateRoom Auto-Enter)', () => 
     expect(simPopover!.textContent).not.toContain('完整设置');
     expect(simPopover!.textContent).not.toContain('席位与切车');
 
-    // A blocking modal closes both popovers and the topology attached to the members tab.
-    expect(document.body.querySelector('[data-mesh-topology-window]')).not.toBeNull();
+    // A blocking modal closes both popovers.
     await act(async () => {
       useAppStore.getState().openSystemPreferences();
       await vi.dynamicImportSettled();
@@ -903,12 +904,10 @@ describe('Round-2 UI Polish (UI-1..UI-4, COPY-1, CreateRoom Auto-Enter)', () => 
     expect(container.querySelector('[data-system-preferences-page]')).not.toBeNull();
     expect(container.querySelector('[data-arena-esc-modal]')).toBeNull();
     expect(document.body.querySelector('[data-room-popover]')).toBeNull();
-    expect(document.body.querySelector('[data-mesh-topology-window]')).toBeNull();
 
-    // Escape closes settings without bringing back the topology or opening arena controls.
+    // Escape closes settings without reopening arena controls.
     pressEscape();
     expect(container.querySelector('[data-system-preferences-page]')).toBeNull();
-    expect(document.body.querySelector('[data-mesh-topology-window]')).toBeNull();
     expect(container.querySelector('[data-arena-esc-modal]')).toBeNull();
 
     // The next Escape goes straight to the arena confirmation.
@@ -945,9 +944,11 @@ describe('Round-2 UI Polish (UI-1..UI-4, COPY-1, CreateRoom Auto-Enter)', () => 
       session: {} as never,
       assets: {} as never,
       multiplayer: {
-        hostRoom: vi.fn().mockResolvedValue({ roomCode: '888666', roomName: '华南测试房' }),
+        hostRoom: vi.fn().mockResolvedValue({
+          roomCode: '888666', roomName: '华南测试房', members: [], rules: useAppStore.getState().lobbyRules,
+          format: '7V7', hasPassword: false, arenaId: 'rmuc2027_7v7',
+        }),
       } as never,
-      turnResolver: {} as never,
       engineBridge: bridge,
       registerCustomPackage: vi.fn(),
       switchArenaPreview: vi.fn().mockResolvedValue(undefined),
@@ -1039,6 +1040,7 @@ describe('Round-2 UI Polish (UI-1..UI-4, COPY-1, CreateRoom Auto-Enter)', () => 
 describe('UI Sweep P0/P1/P2 Hover, Layout & Toast Parity Fixes', () => {
   it('P0-1: clicking 唤起本地端 / 下载客户端 inside a portaled DesktopClientHoverTip is NOT swallowed by GlobalTopChromeView pointerdown', () => {
     const wakeupSpy = vi.fn();
+    const download = vi.spyOn(window, 'open').mockReturnValue(null);
     useAppStore.getState().registerCommands({ wakeupLocalEngine: wakeupSpy });
 
     const container = mount(
@@ -1089,6 +1091,7 @@ describe('UI Sweep P0/P1/P2 Hover, Layout & Toast Parity Fixes', () => {
       downloadBtn!.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true }));
       downloadBtn!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
     });
+    expect(download).toHaveBeenCalledOnce();
     expect(container.querySelector('[data-quick-graphics-popover]')).not.toBeNull();
     expect(
       useAppStore.getState().toastNotifications.some((t) => t.message === DESKTOP_CLIENT_DOWNLOAD_TOAST),
@@ -1686,19 +1689,12 @@ describe('Wave-5 Pre-Experience P0/P1 Interaction Regressions', () => {
     useAppStore.getState().setSelectedProfileId('wheel_leg');
     useAppStore.getState().setScreen('arena');
     useAppStore.getState().setCurrentRoom({
-      roomId: 'room-w6b',
+      protocolVersion: APP_VERSION,
       roomCode: '112233',
       roomName: 'Test Room',
-      hostName: 'Host',
-      arenaId: 'rmul2027_3v3',
-      venueId: 'none',
       format: '3V3',
       memberCount: 2,
-      maxMembers: 6,
       hasPassword: false,
-      allowDirectControl: true,
-      source: 'webrtc-public',
-      lastSeenMs: Date.now(),
     });
 
     const fakeEngine = {

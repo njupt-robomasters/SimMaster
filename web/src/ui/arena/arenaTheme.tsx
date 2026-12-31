@@ -1,5 +1,4 @@
 import React, { useEffect, useState } from 'react';
-import type { PeerConnectionPath } from '@/contracts';
 
 /**
  * Exact 1:1 SimMaster native `TacticalTheme.axaml` color palette.
@@ -533,88 +532,5 @@ export function TacticalActionBtn({
     >
       {children}
     </button>
-  );
-}
-
-export interface ConnectionPathMeta {
-  label: string;
-  shortLabel: string;
-  color: string;
-  bg: string;
-  border: string;
-}
-
-export function formatConnectionPath(path: PeerConnectionPath): ConnectionPathMeta {
-  switch (path) {
-    case 'local-host':
-      return {
-        label: '本机',
-        shortLabel: '本机',
-        color: '#36D97C',
-        bg: 'rgba(46, 204, 113, 0.16)',
-        border: 'rgba(46, 204, 113, 0.45)',
-      };
-    case 'lan-direct':
-      return {
-        label: '局域网直连',
-        shortLabel: '局域网直连',
-        color: '#7CE6FC',
-        bg: 'rgba(0, 180, 216, 0.18)',
-        border: 'rgba(0, 180, 216, 0.5)',
-      };
-    case 'ipv6-direct':
-      return {
-        label: 'IPv6 直连',
-        shortLabel: 'IPv6',
-        color: '#5CE1FF',
-        bg: 'rgba(0, 180, 216, 0.16)',
-        border: 'rgba(92, 225, 255, 0.45)',
-      };
-    case 'ipv4-stun':
-      return {
-        label: 'IPv4 打洞',
-        shortLabel: 'IPv4打洞',
-        color: '#F4C461',
-        bg: 'rgba(244, 162, 97, 0.16)',
-        border: 'rgba(244, 162, 97, 0.45)',
-      };
-    case 'turn-relay':
-      return {
-        label: 'TURN 中继',
-        shortLabel: 'TURN',
-        color: '#FF9A76',
-        bg: 'rgba(230, 57, 70, 0.16)',
-        border: 'rgba(244, 162, 97, 0.55)',
-      };
-    default:
-      return {
-        label: '连接中',
-        shortLabel: '连接中',
-        color: '#95ABC6',
-        bg: 'rgba(149, 171, 198, 0.14)',
-        border: 'rgba(149, 171, 198, 0.35)',
-      };
-  }
-}
-
-export function ConnectionPathBadge({
-  path,
-  compact = false,
-}: {
-  path: PeerConnectionPath;
-  compact?: boolean;
-}) {
-  const meta = formatConnectionPath(path);
-  return (
-    <span
-      className="inline-flex items-center rounded-[3px] px-1.5 py-[1px] text-[10px] font-semibold font-mono whitespace-nowrap"
-      style={{
-        color: meta.color,
-        backgroundColor: meta.bg,
-        border: `1px solid ${meta.border}`,
-      }}
-    >
-      {compact ? meta.shortLabel : meta.label}
-    </span>
   );
 }

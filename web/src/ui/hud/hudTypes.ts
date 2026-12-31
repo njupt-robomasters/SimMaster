@@ -11,7 +11,6 @@ import type {
   SimPerformanceStats,
   TeamSide,
 } from '@/contracts';
-import type { PeerLinkBadge } from '@/ui/arena/room/meshTopologyAdapter';
 
 export type HudNoticeTone = 'info' | 'success' | 'warning' | 'error';
 
@@ -172,19 +171,17 @@ export type HudMemberAction = 'toggle-admin' | 'transfer-host' | 'kick';
 
 export interface ArenaHudMemberInfo {
   robotId: number;
-  peerId?: string;
-  publicPlayerId?: string;
+  uid?: string;
   displayName: string;
   isOnline: boolean;
-  isOwner?: boolean;
   isActingHost?: boolean;
   isHost?: boolean;
   canTransferHost?: boolean;
+  canKick?: boolean;
   isAdmin?: boolean;
   isSelf?: boolean;
   connectionPath?: PeerConnectionPath;
   rttMs?: number;
-  linkBadge?: PeerLinkBadge;
 }
 
 export interface ArenaHudRootProps {
@@ -279,7 +276,7 @@ export interface ArenaHudRootProps {
   onPlayerAction?: (action: PlayerActionKind, amount?: number) => void;
   onRefereeAction?: (action: string, targetRobotId?: number, value?: number) => void;
   onScoreEdit?: (target: ScoreboardEditTarget, value: number, extraValue?: number) => void;
-  onMemberAction?: (action: HudMemberAction, robotId: number, peerId?: string) => void;
+  onMemberAction?: (action: HudMemberAction, robotId: number, uid?: string) => void;
   onSelectPracticeRune?: (isLarge: boolean) => void;
   onAttachRobot?: (robotId: number) => void;
   onMinimapPing?: (worldX: number, worldY: number, arenaId: ArenaId) => void;

@@ -215,7 +215,7 @@ cd SimMaster
 | :--- | :--- |
 | **[架构导图与设计契约](docs/ARCHITECTURE-MAP.md)** | 全仓模块思维导图、[系统拓扑与 CI/PR 流程](docs/ARCHITECTURE-DIAGRAMS.md)、[架构硬契约](docs/specs/ARCHITECTURE-CONTRACT.md)与 [RFC](docs/rfcs/) |
 | **[单片机仿真与外设桥接指南](docs/mcu-and-sensors-guide.md)** | 独立引擎连接、离线资源、局域网配对、QEMU、OpenOCD 调试、虚拟相机/串口与 MID-360 |
-| **[WebRTC 多人联机部署指南](docs/multiplayer-webrtc-guide.md)** | 无账号 PKCS#8 身份、MQTT/Nostr 信令池、STUN 诊断与自建 TURN 中继 |
+| **[WebRTC 多人联机部署指南](docs/multiplayer-webrtc-guide.md)** | 无账号 PKCS#8 身份、MQTT 房间发现、星型直连与 Cloudflare Realtime TURN |
 | **[CAD 离线加工管线](cad/README.md)** | 官方 2027 STEP 图纸校验、网格剖分与碰撞体生成管线 |
 
 ---

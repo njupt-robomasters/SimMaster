@@ -175,7 +175,6 @@ describe('OfflineLogger', () => {
           roomCode: '654321',
           format: '7V7',
           memberCount: 4,
-          maxMembers: 14,
           hasPassword: true,
         },
         // Deliberately inject secrets to verify strict redaction
@@ -191,7 +190,7 @@ describe('OfflineLogger', () => {
         renderBackend: 'three-webgl2',
         gpuName: 'NVIDIA RTX 4090',
         sessionMode: 'standalone',
-        webrtcPath: 'none',
+        connectionPath: 'none',
         cachedBundlesCount: 1,
       },
       now: () => Date.UTC(2026, 11, 25, 17, 40, 12),
@@ -231,7 +230,7 @@ describe('OfflineLogger', () => {
     expect(summaryMd).toContain('NVIDIA RTX 4090');
     expect(summaryMd).toContain('Chrome 134');
     expect(summaryMd).toContain('rmuc2027_7v7 / default_studio');
-    expect(summaryMd).toContain('code=[anon-1] (4/14 members');
+    expect(summaryMd).toContain('code=[anon-1] (4 members');
     expect(summaryMd).toContain('Recent Errors & Warnings (Last 20)');
     expect(summaryMd).toContain('ERROR [FATAL] [Render] simulated fatal');
     expect(summaryMd).toContain('warn-item-24');

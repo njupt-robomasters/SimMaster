@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import type { SightGraphicPrimitive } from '@/contracts';
 import { IdentityService } from '@/identity/IdentityService';
 import { WebLocalSession } from '@/sim/WebLocalSession';
@@ -6,7 +6,7 @@ import { LocalEngineClient } from '../LocalEngineClient';
 import { MultiplayerSessionBridge } from '../MultiplayerSessionBridge';
 import { AmmoType, encodeEnvelope, type SightStateMsg } from '../ProtoCodec';
 import { UnifiedMultiplayerManager } from '../UnifiedMultiplayerManager';
-import { createFullMeshWebRtcBus, MemoryStorage } from './roomBus';
+import { createRoomBus, flushBus, MemoryStorage } from './roomBus';
 
 const arena = 'rmuc2027_7v7';
 const roomCode = '721563';
@@ -18,29 +18,30 @@ const cleanup: (() => Promise<void>)[] = [];
 afterEach(async () => { await Promise.all(cleanup.splice(0).map((dispose) => dispose())); });
 
 async function setup(hostId = 3) {
-  const bus = createFullMeshWebRtcBus();
+  const bus = createRoomBus();
   let now = 10_000;
-  async function peer(peerId: string, robotId: number) {
+  async function peer(name: string, robotId: number) {
     const identity = new IdentityService({ storage: new MemoryStorage() });
-    await identity.createIdentity(peerId);
+    await identity.createIdentity(name);
     const mp = new UnifiedMultiplayerManager({
       identityService: identity, localEngineClient: new LocalEngineClient(),
-      webrtcStrategyLoader: bus.makeLoader(peerId), hostMigrationConfig: { enableTimers: false },
+      network: bus, nowFn: () => now,
     });
     const session = new WebLocalSession({ enableWasmWorker: false });
     const bridge = new MultiplayerSessionBridge(mp, session, { nowFn: () => now, enableFallbackTimer: false });
     cleanup.push(async () => { bridge.stop(); session.dispose(); await mp.dispose(); });
     await session.startArena(arena, 'default_studio', 'wheel_leg', robotId);
     bridge.start();
-    if (peerId === 'host') {
+    if (name === 'host') {
       await mp.hostRoom({ roomCode, arenaId: arena, venueId: 'default_studio', roomName: 'Sight', robotId, broadcastInLobby: false });
     } else {
       await mp.joinRoomByCode(roomCode);
-      await vi.waitFor(() => expect(mp.getSnapshot().members.find((m) => m.peerId === peerId)?.isVerifiedIdentity).toBe(true));
+      expect(mp.getSnapshot().members.find(m => m.uid === mp.getSelfPeerId())?.isVerifiedIdentity).toBe(true);
       expect(mp.selectSeat(robotId, robotId > 0 ? 0 : 1, 'wheel_leg').ok).toBe(true);
-      await vi.waitFor(() => expect(host.mp.getSnapshot().members.find((m) => m.peerId === peerId)?.robotId).toBe(robotId));
+      await flushBus();
+      expect(host.mp.getSnapshot().members.find(m => m.uid === mp.getSelfPeerId())?.robotId).toBe(robotId);
     }
-    return { mp, session, bridge, pump: () => bridge.pumpNow(now, true), sight: () => session.getLatestMatchSnapshot().customUiGraphics };
+    return { mp, session, bridge, uid: mp.getSelfPeerId(), pump: () => bridge.pumpNow(now, true), sight: () => session.getLatestMatchSnapshot().customUiGraphics };
   }
   const host = await peer('host', hostId);
   const pilot = await peer('pilot', 103);
@@ -59,16 +60,18 @@ describe('SightState 0x0301', () => {
       projectileMuzzleSpeedMps: 23.8, projectileSpeedRangeMps: 0.8,
       heavyMuzzleSpeedMps: 16.5001, heavySpeedRangeMps: 0,
     })).toBe(true);
-    await vi.waitFor(() => expect(pilot.session.getRobotParameters(1)).toMatchObject({
+    await flushBus();
+    expect(pilot.session.getRobotParameters(1)).toMatchObject({
       projectileMuzzleSpeedMps: 16.5001, projectileSpeedRangeMps: 0,
-    }));
+    });
     expect(pilot.session.getRobotParameters(103).projectileMuzzleSpeedMps).toBeCloseTo(23.8, 4);
     expect(hero.session.getRobotParameters()).toMatchObject({
       projectileMuzzleSpeedMps: 16.5001, projectileSpeedRangeMps: 0,
     });
     hero.session.applyMcuDischargedShot(1, { x: 0, y: 0, z: 1 }, { x: 16.5001, y: 0, z: 0 });
     hero.pump();
-    await vi.waitFor(() => expect(viewer.session.getLatestMatchSnapshot().muzzleSpeedMps).toBeGreaterThan(16.5));
+    await flushBus();
+    expect(viewer.session.getLatestMatchSnapshot().muzzleSpeedMps).toBeGreaterThan(16.5);
     const snapshot = viewer.session.getLatestMatchSnapshot();
     expect(snapshot.muzzleSpeedMps).toBeCloseTo(16.5001, 5);
     expect(snapshot.robots.find(r => r.robotId === 1)?.launcherCaliberMm).toBe(42);
@@ -79,21 +82,25 @@ describe('SightState 0x0301', () => {
     const hero = await peer('hero', 1);
     hero.session.setRobotParameters({ projectileMuzzleSpeedMps: 15.7, projectileSpeedRangeMps: 0.6 });
     host.mp.applyLobbyRules({ followHostRobotParams: true });
-    expect(host.mp.setMemberAdmin('pilot', true)).toBe(true);
-    await vi.waitFor(() => expect(pilot.mp.getSnapshot().members.find(m => m.peerId === 'pilot')?.isAdmin).toBe(true));
+    expect(host.mp.setMemberAdmin(pilot.uid, true)).toBe(true);
+    await flushBus();
+    expect(pilot.mp.getSnapshot().members.find(m => m.uid === pilot.uid)?.isAdmin).toBe(true);
     expect(pilot.mp.updateRobotParameters({
       heavyMuzzleSpeedMps: 16.5001, heavySpeedRangeMps: 0, projectileMuzzleSpeedMps: 23.5,
     })).toBe(true);
     const room = { projectileMuzzleSpeedMps: 16.5001, projectileSpeedRangeMps: 0 };
     const personal = { projectileMuzzleSpeedMps: 15.7, projectileSpeedRangeMps: 0.6 };
-    await vi.waitFor(() => expect(hero.session.getRobotParameters()).toMatchObject(room));
+    await flushBus();
+    expect(hero.session.getRobotParameters()).toMatchObject(room);
     expect(host.session.getRobotParameters(1)).toMatchObject(room);
     expect(host.session.getRobotParameters().projectileMuzzleSpeedMps).toBe(23.5);
     expect(pilot.session.getRobotParameters(101)).toMatchObject(room);
     host.mp.applyLobbyRules({ followHostRobotParams: false });
-    await vi.waitFor(() => expect(hero.session.getRobotParameters()).toMatchObject(personal));
+    await flushBus();
+    expect(hero.session.getRobotParameters()).toMatchObject(personal);
     host.mp.applyLobbyRules({ followHostRobotParams: true });
-    await vi.waitFor(() => expect(hero.session.getRobotParameters()).toMatchObject(room));
+    await flushBus();
+    expect(hero.session.getRobotParameters()).toMatchObject(room);
     await hero.mp.leaveRoom();
     expect(hero.session.getRobotParameters()).toMatchObject(personal);
     expect(hero.session.getRobotParameters(3).projectileMuzzleSpeedMps).toBe(24);
@@ -114,7 +121,8 @@ describe('SightState 0x0301', () => {
     expect(ref.buyAmmo(1, { amount: 5 })).toBe(true);
     host.session.applyAuthoritativeMatchTick(null);
     host.pump();
-    await vi.waitFor(() => expect(hero.session.getRefereeEngine().getRobotSnapshot(1)?.ammoRemaining).toBe(5));
+    await flushBus();
+    expect(hero.session.getRefereeEngine().getRobotSnapshot(1)?.ammoRemaining).toBe(5);
     for (const [x, y, speed, lock] of [
       [Math.fround(vx), Math.fround(vy), 16.5, 0],
       [over, 0, over, 15],
@@ -122,10 +130,11 @@ describe('SightState 0x0301', () => {
       const shot = hero.session.applyMcuDischargedShot(1, { x: 0, y: 0, z: 1 }, { x, y, z: 0 }, speed);
       expect(shot).not.toBeNull();
       hero.pump();
-      await vi.waitFor(() => expect(ref.getRobotSnapshot(1)?.lastShotSpeedMps).toBe(speed));
+      await flushBus();
+      expect(ref.getRobotSnapshot(1)?.lastShotSpeedMps).toBe(speed);
       expect(ref.getRobotSnapshot(1)?.fireLockRemainingSeconds).toBe(lock);
       expect(hero.session.getRefereeEngine().getRobotSnapshot(1)?.fireLockRemainingSeconds).toBe(lock);
-      await vi.waitFor(() => expect(viewer.session.getLatestMatchSnapshot().muzzleSpeedMps).toBe(speed));
+      expect(viewer.session.getLatestMatchSnapshot().muzzleSpeedMps).toBe(speed);
     }
   });
 
@@ -142,14 +151,16 @@ describe('SightState 0x0301', () => {
     const send = (shotId: number) => pilot.mp.sendEnvelope({ fireShot: {
       shotId, shooterId: 103, measuredSpeedMps: 24, ammoType: AmmoType.AMMO_17MM,
       muzzlePos: { x: 0, y: 0, z: 1 }, muzzleVel: { x: 24, y: 0, z: 0 },
-    } }, 'host');
+    } }, host.uid);
     send(1);
-    await vi.waitFor(() => expect(incoming).toEqual([1]));
+    await flushBus();
+    expect(incoming).toEqual([1]);
     expect(host.session.getBallisticsEngine().activeProjectiles).toHaveLength(0);
     expect(ref.getRobotSnapshot(103)?.ammoRemaining).toBe(0);
     ref.advance(5.01);
     send(2);
-    await vi.waitFor(() => expect(relayed).toEqual([2]));
+    await flushBus();
+    expect(relayed).toEqual([2]);
     expect(host.session.getBallisticsEngine().activeProjectiles).toHaveLength(1);
     expect(ref.getRobotSnapshot(103)?.ammoRemaining).toBe(-1);
   });
@@ -167,7 +178,8 @@ describe('SightState 0x0301', () => {
     pilot.session.applyMcuDischargedShot(103, { x: -5, y: 2, z: 0.3 }, { x: 24, y: 0, z: 0 });
     host.pump();
     pilot.pump();
-    await vi.waitFor(() => expect(spectator.sight()).toEqual([graphic]));
+    await flushBus();
+    expect(spectator.sight()).toEqual([graphic]);
     expect(spectator.session.getLatestMatchSnapshot().muzzleSpeedMps).toBeCloseTo(24);
     expect(host.sight().map((g) => g.name)).toEqual([2]);
     expect(pilot.sight()).toEqual([graphic]);
@@ -179,15 +191,19 @@ describe('SightState 0x0301', () => {
     late.session.setObservedRobotId(103);
     advance(510);
     pilot.pump();
-    await vi.waitFor(() => expect(late.sight()).toEqual([graphic]));
+    await flushBus();
+    expect(late.sight()).toEqual([graphic]);
     pilot.session.clearMcuCustomUiGraphics();
     pilot.pump();
-    await vi.waitFor(() => expect(late.sight()).toEqual([]));
+    await flushBus();
+    expect(late.sight()).toEqual([]);
     pilot.session.setMcuCustomUiGraphics([graphic]);
     pilot.pump();
-    await vi.waitFor(() => expect(late.sight()).toEqual([graphic]));
+    await flushBus();
+    expect(late.sight()).toEqual([graphic]);
     pilot.mp.selectSeat(0, 1);
-    await vi.waitFor(() => expect(late.sight()).toEqual([]));
+    await flushBus();
+    expect(late.sight()).toEqual([]);
     await spectator.mp.leaveRoom();
     expect(spectator.sight()).toEqual([]);
   });
@@ -199,26 +215,26 @@ describe('SightState 0x0301', () => {
     host.session.setObservedRobotId(103);
     const room = host.mp.getSnapshot();
     const message = {
-      roomId: room.roomId!, mapId: 0, robotId: 103, resetSequence: room.arenaEpoch, graphics: [graphic], joinSeq: 999,
+      roomCode: room.roomCode!, mapId: 0, robotId: 103, resetSequence: room.arenaEpoch, graphics: [graphic], joinSeq: 999,
     };
     const received: SightStateMsg[] = [];
     viewer.mp.onEnvelope((_id, _channel, env) => { if (env.sightState) received.push(env.sightState); });
-    const wrongChannel = bus.endpoints.get('host')!.receivers.get('ch0-pose')!;
-    wrongChannel(encodeEnvelope({ sightState: message }), 'pilot');
-    viewer.mp.sendEnvelope({ sightState: message }, 'host');
-    pilot.mp.sendEnvelope({ sightState: message }, 'viewer');
+    bus.inject(pilot.uid, host.uid, 0, encodeEnvelope({ sightState: message }));
+    viewer.mp.sendEnvelope({ sightState: message }, host.uid);
+    pilot.mp.sendEnvelope({ sightState: message }, viewer.uid);
     for (const invalid of [
-      { robotId: 4 }, { resetSequence: room.arenaEpoch + 1 }, { mapId: 1 }, { roomId: 'old' },
+      { robotId: 4 }, { resetSequence: room.arenaEpoch + 1 }, { mapId: 1 }, { roomCode: 'old' },
       { muzzleSpeed: -1 }, { graphics: [{ ...graphic, layer: 10 }] }, { graphics: Array(513).fill(graphic) },
-    ]) pilot.mp.sendEnvelope({ sightState: { ...message, ...invalid } }, 'host');
-    await new Promise((resolve) => setTimeout(resolve, 15));
+    ]) pilot.mp.sendEnvelope({ sightState: { ...message, ...invalid } }, host.uid);
+    await flushBus();
     expect(received).toEqual([]);
     expect(host.sight()).toEqual([]);
-    pilot.mp.sendEnvelope({ sightState: message }, 'host');
-    await vi.waitFor(() => expect(viewer.sight()).toEqual([graphic]));
+    pilot.mp.sendEnvelope({ sightState: message }, host.uid);
+    await flushBus();
+    expect(viewer.sight()).toEqual([graphic]);
     expect(host.sight()).toEqual([graphic]);
     expect(received).toHaveLength(1);
-    expect(received[0].joinSeq).toBe(room.members.find((m) => m.peerId === 'pilot')!.joinSeq);
+    expect(received[0].joinSeq).toBe(room.members.find((m) => m.uid === pilot.uid)!.joinSeq);
     expect(received[0].joinSeq).not.toBe(999);
     advance(2100);
     viewer.pump();
@@ -230,13 +246,23 @@ describe('SightState 0x0301', () => {
   it('refreshes the viewer immediately after an authority transfer', async () => {
     const { host, pilot, peer } = await setup();
     const viewer = await peer('viewer', 0);
+    const relays: string[] = [];
+    viewer.mp.onEnvelope((sender, channel, env) => {
+      if (channel === 3 && env.sightState?.robotId === 103) relays.push(sender);
+    });
     viewer.session.setObservedRobotId(103);
     pilot.session.setMcuCustomUiGraphics([graphic]);
     pilot.pump();
-    await vi.waitFor(() => expect(viewer.sight()).toEqual([graphic]));
-    expect(host.mp.transferHost('pilot')).toBe(true);
-    await vi.waitFor(() => expect(pilot.mp.getSnapshot().isHost).toBe(true));
+    await flushBus();
+    expect(viewer.sight()).toEqual([graphic]);
+    expect(relays).toEqual([host.uid]);
+    expect(host.mp.transferHost(pilot.uid)).toBe(true);
+    await flushBus();
+    expect(pilot.mp.getSnapshot().isHost).toBe(true);
+    expect(viewer.mp.getSnapshot().hostUid).toBe(pilot.uid);
     pilot.pump();
-    await vi.waitFor(() => expect(viewer.sight()).toEqual([graphic]));
+    await flushBus();
+    expect(viewer.sight()).toEqual([graphic]);
+    expect(relays).toEqual([host.uid, pilot.uid]);
   });
 });

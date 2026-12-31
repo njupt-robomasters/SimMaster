@@ -1,118 +1,43 @@
 # WebRTC 多人联机部署指南
 
-SimMaster 浏览器端与桌面端共用统一的无服务器 WebRTC 联机架构：通过直连 MQTT WSS / Nostr 信令交换建连信息，优先建立同局域网直连（LAN ICE）或公网直连（IPv6 / IPv4 STUN），默认仅使用 STUN。用户启用自建 TURN 后，可在受限网络下回退至中继。全端共享单一 Proto3 联机契约（[`proto/`](../proto/README.md)，握手强校验版本 `0.13.0`）。
+浏览器和桌面端共用同一套联机协议。客户端通过 MQTT 发现房间、交换建连信息。比赛中每台客机只和房主建立一条 WebRTC 连接。房主负责比赛时钟、房管和裁判。无需搭建游戏服务器。
 
-## 联机协议与通道设计
+## 创建和加入
 
-### 4 条逻辑传输通道
+1. 进入「加入比赛」即可浏览。首次确认创建或加入房间时，按提示创建或导入 Ed25519 身份。客户端从公钥派生 12 位 UID。请妥善保管导出的 PKCS#8 PEM 私钥，切勿分享给其他玩家。
+2. 房主将六位房间号发给同伴。公开房间也会显示在同版大厅，列出房名、赛制、密码标志和在线人数。「其他版本房间」仅显示房号和版本，双方联机协议版本一致才能加入。
+3. 输入房号和房间密码，或从列表选择房间。观战不占战车席位，席位已满仍能加入。房主关闭游戏直控时，参赛还需连接具备单片机仿真能力的本地引擎。
+4. 同页刷新会用本页保存的房号和密码摘要重新入房。使用同一身份在另一端成功登录会替换旧连接，并继承席位及管理权限。双端同时参赛请使用不同身份。
 
-每条对等连接复用 4 条专用 WebRTC DataChannel：
+## 公网和内网信令
 
-| 通道 | 标签 | 传输语义 | 用途 |
-| --- | --- | --- | --- |
-| `ch0` | `ch0-pose` | 不可靠、无序（`maxRetransmits: 0`） | 30 Hz 机器人高频位姿与 10 Hz 关节帧 |
-| `ch1` | `ch1-state` | 不可靠、无序（`maxRetransmits: 0`） | 裁判 `MatchTick`、延迟探测 Ping 与落地弹丸状态 |
-| `ch2` | `ch2-combat` | 可靠、无序 | `FireShot` 开火事件与 `HitReport` 命中上报 |
-| `ch3` | `ch3-control` | 可靠、有序 | 握手校验、加密身份验签、房管指令、`RoomEvent`、`SightState` 与房主迁移控制帧 |
+默认 MQTT 节点为 `wss://broker.emqx.io:8084/mqtt` 和 `wss://broker.hivemq.com:8884/mqtt`。所有已就绪节点并行收发，房主与客机至少要有一个共同可用的节点。WebSocket 连接后需完成 MQTT 订阅，服务器拒绝订阅时该节点不可用。
 
-### 实时时钟与本机降速隔离
+在封闭内网中，所有人可在「工具与网络」配置同一个支持 WebSocket 的 MQTT Broker，停用不需要的公共地址。HTTPS 页面应使用 `wss://` 地址。允许订阅和发布的路径见[联机契约第 2 节](specs/ARCHITECTURE-CONTRACT.md)。无需另开 HTTP 游戏服务或局域网发现端口。
 
-房主维护全局权威比赛时钟，各客户端独立步进本机机器人并上报位姿。当某台设备因算力或单片机负载出现掉速时，仅该设备本机机器人按实际步进比率放慢，不会阻塞或拉慢房主与同场其他战车。
+公共 MQTT 上的房间公告、SDP、ICE 和会话标识为明文。同一话题的订阅者能看到这些内容，隐藏大厅条目无法限制访问。请按需设置房间密码，避免在房名中填写私人信息。密码摘要与身份签名仅在 WebRTC 的 DTLS 通道内发送。比赛数据不经 MQTT。
 
-## 无账号加密身份体系
+## 直连与官方 TURN
 
-- **按需生成**：单人模式不要求创建身份；首次进入联机大厅时输入昵称，在本地自动生成非对称密钥对（优先 `Ed25519`，不支持的环境自动采用 `ECDSA-P256`；非 HTTPS 局域网 IP 访问自动采用 `HMAC-SHA256-LAN`）。
-- **确定性 12 位 UID**：对公钥完整 SHA-256 摘要取模生成全端唯一的 12 位分组数字 ID（如 `4829-1034-7261`）。
-- **独立密钥保险库**：私钥保存在独立的 IndexedDB 数据库（`simmaster-identity-vault`），清理网页资产或日志缓存时不会丢失身份。
-- **跨设备迁移**：支持导出/导入标准 RFC 7468 PKCS#8 PEM 私钥文本（`-----BEGIN PRIVATE KEY-----`），同时兼容 `SMID-1-` 身份码导入。
-- **防冒充握手**：入房及原房主回归时在 `ch3-control` 执行随机 Challenge-Response 验签（`SMA1` 协议帧）。
+两端使用原生 ICE 优先直连。局域网可使用本机候选，跨网可经 STUN 发现公网映射。当直连不可用且已有官方临时凭证时，ICE 可选择 Cloudflare Realtime TURN。成员面板显示实际选中路径和 RTT。连接到哪个 MQTT 节点不决定比赛路径。
 
-## 建房、发现与加入方式
+客户端在大厅后台预取凭证，内存缓存最多一小时。预取失败或超过两秒会继续使用 STUN，建房和加入无需等预取。此时需要中继的网络可能无法连通。玩家无需填写 TURN 地址或密钥。
 
-联机大厅通过以下方式发现并加入房间：
+### 站点维护者
 
-1. **WebRTC 公开大厅与 6 位房间号**：通过直连 MQTT WSS 大厅频道实时同步在线房间列表；创建房间自动生成 6 位数字房间号与 `SMROOM-...` 分享码（可内嵌自定义 MQTT/Nostr 信令地址），支持二维码扫码、分享链接与桌面端 `simmaster://join?code=XXXXXX` 协议直达。
-2. **局域网直连传输**：同局域网设备在完成信令握手后，WebRTC ICE 自动优选局域网主机候选地址（`lan-direct`）直连通信，游戏数据直接在局域网内低延迟转发。
-3. **同机多标签页协作**：同一浏览器的多个标签页支持通过本地 `BroadcastChannel` 快速发现与互通，便于本机双视角调试。
+1. 在 [Cloudflare Realtime](https://developers.cloudflare.com/realtime/turn/generate-credentials/) 创建 TURN Key。将它的 ID 和 secret 分别绑定到 Pages 的 `CF_TURN_KEY_ID` 和 `CF_TURN_API_TOKEN`，预览与生产环境分别配置。只将 secret 存在服务端，禁止写入 Vite 环境、Git、日志或房间数据。默认客户端不提供 Turnstile 令牌。
+2. 在 GitHub Actions 设置仓库变量 `VITE_ENABLE_CF_TURN=true`，手动构建时也使用同名变量。预览、发布和客户端共用这个开关。托管部署需从仓库根目录运行 Wrangler，使其能打包 [Pages 函数](../functions/api/turn-credentials.ts) 和共享常数。仅复制静态 ZIP 不会部署签发函数。
+3. 确认 `POST /api/turn-credentials` 返回 `200`、`Cache-Control: no-store`、可用的 `iceServers`、`expiresAtUnixSec` 和 `ttlSeconds = 3600`。Web 版同源请求，打包桌面版默认请求 `https://simmaster.app/api/turn-credentials`。返回 `503` 时核对两项绑定，`502` 时核对上游服务和 TURN Key。不要将返回的临时口令放入验收报告。
 
-> **直控规则门禁**：当房间规则关闭「允许游戏直控（`allowDirectControl = false`）」时，只有连接本地引擎并具备单片机仿真能力的客户端可进入参赛席位；纯浏览器访客将自动进入观战席，并可随时通过桌面端接管。
+## 重连与排查
 
-## 信令中继池配置
+| 提示 | 处理 |
+| --- | --- |
+| 房间版本不一致 | 使用联机协议版本相同的客户端。展示用提交短哈希不参与判断 |
+| 房间密码错误 | 核对房号和当前密码 |
+| 连接波动，正在重连… | 保持当前画面，可继续操作。房主短时掉线不切主，超时后由顺位成员接任。原房主回来可选择「收回房主」 |
+| 无法连接信令服务器 | 检查双方共用的 MQTT 地址、网络和订阅权限。任一节点重新就绪后自动恢复 |
+| 暂时无法连接房主 | 确认房主仍在房间、双方版本一致且有共同的 MQTT 节点。再检查无线接入点隔离、跨网限制和官方凭证入口 |
+| 当前身份已在其他设备登录 | 检查其他标签页或设备，确认是否需要重新连接 |
 
-WebRTC 建连阶段通过直连 MQTT WSS（以及可选 Nostr WSS 信令池）交换 SDP 与 ICE 候选（游戏业务数据均经 WebRTC DataChannel 传输，不经过信令服务器）：
-
-- **默认 MQTT WSS 中继**：`wss://broker.emqx.io:8084/mqtt`、`wss://broker.hivemq.com:8884/mqtt`、`wss://test.mosquitto.org:8881/mqtt`
-- **默认 Nostr WSS 中继**：`wss://relay.damus.io`、`wss://nos.lol`、`wss://yabu.me/v2`、`wss://relay.nostr.band`、`wss://relay.primal.net`
-
-可在设置界面中实时测速、启停或添加战队自建的 `wss://` / `ws://` 信令地址；生成的 `SMROOM-...` 分享码会自动携带启用的自定义中继列表。
-
-## STUN、路径诊断与双模式 TURN 部署
-
-### 内置 STUN 与实时连接路径诊断
-
-客户端默认配置国内外 STUN 节点（`stun.miwifi.com:3478`、`stun.qq.com:3478`、`stun.cloudflare.com:3478`、`stun.l.google.com:19302`），并通过 `RTCPeerConnection.getStats()` 实时诊断每条对等链路的实际路径与 RTT：
-
-- `lan-direct`：同局域网 ICE 直连（RFC 1918 / Link-Local / 浏览器本地主机候选）
-- `ipv6-direct`：公网 IPv6 端到端直连
-- `ipv4-stun`：IPv4 NAT 穿透直连（`srflx` / `prflx`）
-- `turn-relay`：对称型 NAT / 严格防火墙下的 TURN 中继转发
-
-### 自建 `coturn` 服务器
-
-当双方均处于校园网对称 NAT 或严格企业防火墙后无法直连时，建议部署一台 `coturn` 中继。仓库提供标准配置模板 [`functions/coturn.conf.example`](../functions/coturn.conf.example)：
-
-```ini
-listening-port=3478
-tls-listening-port=5349
-fingerprint
-use-auth-secret
-static-auth-secret=REPLACE_WITH_STRONG_RANDOM_SECRET
-realm=turn.example.com
-total-quota=100
-stale-nonce=600
-no-multicast-peers
-no-loopback-peers
-min-port=49152
-max-port=65535
-```
-
-确保服务器防火墙放行 `3478/udp`、`3478/tcp`、`5349/tcp`（TLS）以及 `49152-65535/udp` 媒体中继端口。
-
-### 模式 1：Cloudflare Pages Functions 临时凭证签发（`cf-functions`）
-
-适合公网托管站点，不在前端暴露 `static-auth-secret`。仓库内置 [`functions/api/turn-credentials.ts`](../functions/api/turn-credentials.ts) 实现了 `draft-uberti-behave-turn-rest`（HMAC-SHA1 临时凭证，默认 TTL 3600 秒）：
-
-1. 默认发布仅上传静态 Web 包。自管部署启用签发服务时，从含有 `functions/` 的仓库根目录执行 Wrangler。
-2. 在 Cloudflare Pages 项目的 **Settings → Environment variables** 配置：
-   - `TURN_SHARED_SECRET`：与 `coturn.conf` 一致的 `static-auth-secret`
-   - `TURN_URLS`：逗号分隔的节点列表，如 `turn:turn.example.com:3478?transport=udp,turns:turn.example.com:5349?transport=tcp`
-   - `TURNSTILE_SECRET_KEY`（可选）：启用 Cloudflare Turnstile 人机校验防止中继滥用
-3. 中继服务就绪后，将 GitHub Actions 仓库变量 `VITE_ENABLE_CF_TURN` 设为 `true`。下次发布会同时启用网页入口和 Pages Functions 部署。手动构建 Web 时使用同名环境变量。玩家可在网络设置选择 `CF Functions`。默认构建隐藏此入口，旧版 `cf-functions` 设置自动转为「仅 STUN」。
-
-### 模式 2：房主本地密钥签发（`host-local-secret`）
-
-适合战队内部自用，无需部署任何后端签发接口：
-
-1. 在房主端网络设置选择 `host-local-secret`，填入自建 `coturn` 的 `turn:` / `turns:` 地址、`static-auth-secret` 与凭证有效期（秒）。
-2. 房主浏览器直接通过 WebCrypto HMAC-SHA1 签发有时效的临时 ICE 凭证并下发给本场连接，无需在公网部署额外 API。
-
-## 全网格房主迁移与原房主回归
-
-WebRTC 房间采用全网格连接与确定性房主容错机制（`SMM1` 控制帧）：
-
-1. **连通性探测与检查点**：成员每 `1.5 s` 交换全网格可达表与 RTT；房主每 `1 s` 发送心跳、每 `2 s` 同步完整房间权威检查点（比赛状态、控制度小数、规则、战车参数、道具与成员列表）。
-2. **自动选举接管**：若房主心跳超时 `3.5 s`，在线成员基于可达人数最多、平均 RTT 最低等确定性规则选出代理房主，递增 `authorityEpoch` 并无缝续跑比赛；若存在部分节点不可达，界面展示局部网状降级提示。
-3. **原房主安全回归**：原创建者（绑定原始 `publicPlayerId`）重连后发起回归请求，由当前代理房主下发加密挑战，验签通过后移交最新检查点与权威控制权。
-
-## 局域网与内网部署建议
-
-在赛场或实验室局域网环境中：
-
-1. **同局域网低延迟直连**：同网段成员建房或入房后，WebRTC ICE 会自动协商 `lan-direct` 局域网直连通道，实际对局流量仅在局域网内传输。
-2. **封闭内网自建信令与中继**：在无公网或受限校园网环境中，可在内网服务器部署轻量 MQTT WSS Broker（如 EMQX / Mosquitto）及 `coturn`，在网络设置中填写内网信令与 TURN 地址后，生成的 `SMROOM-...` 分享码会自动携带自定义配置。
-
-## 常见网络问题排查
-
-- **长期停留在 `connecting`**：优先检查所在校园网/路由器是否开启 AP 隔离；跨公网双方若均为对称 NAT，请配置 TURN（模式 1 或模式 2）。
-- **非 HTTPS 局域网 IP 访问**：使用 `http://192.168.x.x:8080` 等局域网地址访问时，身份模块自动切换至 `HMAC-SHA256-LAN` 签名方案，不影响联机与缓存；若需浏览器 WebGPU 与完整 WebCrypto `Ed25519`，建议使用 `localhost` 或配置 HTTPS。
-- **信令中继连接超时**：在联机设置中执行中继池一键测速，关闭不可达的公共中继，或填入内网/自建 MQTT WSS 地址。
+协议状态、毫秒边界及四通道预算见[网络约定](specs/conventions/net.md)。本地回归和跨网终验见[验收矩阵](specs/E2E-VERIFICATION-MATRIX.md)。

@@ -1,189 +1,95 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import {
-  DEFAULT_STUN_URLS,
-  DEFAULT_TURN_CONFIG,
-  TURN_CONFIG_STORAGE_KEY,
-  TurnCredentialResolver,
-  loadTurnConfig,
-  mintLocalTurnCredentials,
-  resolveIceServers,
-  saveTurnConfig,
-} from '../TurnCredentialResolver';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { TurnCredentialResolver } from '../TurnCredentialResolver';
 
-describe('TurnCredentialResolver', () => {
+const server = { urls: ['turn:turn.cloudflare.com:3478?transport=udp'], username: 'example', credential: 'example' };
+
+describe('official TURN credentials', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['performance', 'setTimeout', 'clearTimeout'] });
+    vi.stubEnv('VITE_ENABLE_CF_TURN', 'true');
+    vi.stubGlobal('location', { protocol: 'https:' });
+  });
   afterEach(() => {
+    vi.useRealTimers();
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
   });
 
-  it.each(['simmaster.app', 'preview.simmaster.app', 'canary.simmaster.app', 'preview.simmaster.pages.dev', 'simmaster.org'])('uses STUN on %s even after restoring old CF settings', async (hostname) => {
-    vi.stubEnv('VITE_ENABLE_CF_TURN', undefined);
-    vi.stubGlobal('location', new URL(`https://${hostname}/`));
-    vi.resetModules();
-    const fresh = await import('../TurnCredentialResolver');
-    expect(fresh.DEFAULT_TURN_CONFIG.mode).toBe('none');
-    const old = { ...DEFAULT_TURN_CONFIG, mode: 'cf-functions' as const, stunUrls: ['stun:team.example'] };
-    const storage = { getItem: () => JSON.stringify(old), setItem: vi.fn() };
-    vi.stubGlobal('localStorage', storage);
-    const fetchImpl = vi.fn();
-    expect(loadTurnConfig()).toMatchObject({ mode: 'none', stunUrls: old.stunUrls });
-    expect(storage.setItem).toHaveBeenCalledWith(TURN_CONFIG_STORAGE_KEY, expect.any(String));
-    expect(JSON.parse(storage.setItem.mock.calls[0][1])).toMatchObject({ mode: 'none', stunUrls: old.stunUrls });
-    expect(saveTurnConfig(old).mode).toBe('none');
-    const resolver = new TurnCredentialResolver(old);
-    expect(resolver.getConfig().mode).toBe('none');
-    expect(resolver.setConfig(old, false).mode).toBe('none');
-    for (const ice of [await resolveIceServers(old, { fetchImpl }), await resolver.resolve({ fetchImpl, forceRefresh: true })]) {
-      expect(ice).toEqual({ iceServers: [{ urls: old.stunUrls[0] }], mode: 'none', turnActive: false, expiresAtUnixSec: null });
+  it('never waits on credentials in the ICE path and aborts a stalled fetch at exactly 2 s', async () => {
+    const aborted = vi.fn();
+    vi.stubGlobal('fetch', (_url: string, { signal }: RequestInit) => new Promise((_resolve, reject) => {
+      signal!.addEventListener('abort', () => { aborted(); reject(signal!.reason); });
+    }));
+    const resolver = new TurnCredentialResolver();
+    const prefetch = resolver.prefetch();
+    expect(resolver.iceServers()).toMatchObject([{ urls: [expect.stringMatching(/^stun:/), expect.anything(), expect.anything(), expect.anything()] }]);
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(aborted).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(prefetch).resolves.toBeUndefined();
+    expect(aborted).toHaveBeenCalledTimes(1);
+    expect(resolver.iceServers()).toHaveLength(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('coalesces concurrent requests, reuses short-lived credentials in memory for at most one hour', async () => {
+    vi.stubGlobal('location', undefined);
+    const fetch = vi.fn(async () => Response.json({ iceServers: [server], ttlSeconds: 86400 }));
+    vi.stubGlobal('fetch', fetch);
+    const resolver = new TurnCredentialResolver();
+    await Promise.all([resolver.prefetch(), resolver.prefetch()]);
+    expect(fetch).toHaveBeenCalledWith('/api/turn-credentials', expect.objectContaining({ method: 'POST' }));
+    await vi.advanceTimersByTimeAsync(3599999);
+    await resolver.prefetch();
+    expect(resolver.iceServers().slice(1)).toEqual([server]);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(resolver.iceServers()).toHaveLength(1);
+    await resolver.prefetch();
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('uses simmaster.app on desktop and retains only usable TURN entries', async () => {
+    vi.stubGlobal('location', { protocol: 'file:' });
+    const fetch = vi.fn(async () => Response.json({ iceServers: [
+      { urls: 'stun:irrelevant' }, { ...server, urls: 'bad' }, { ...server, urls: server.urls[0] },
+    ] }));
+    vi.stubGlobal('fetch', fetch);
+    const resolver = new TurnCredentialResolver();
+    await resolver.prefetch();
+    expect(fetch).toHaveBeenCalledWith('https://simmaster.app/api/turn-credentials', expect.anything());
+    expect(resolver.iceServers().slice(1)).toEqual([server]);
+  });
+
+  it('stays silent on 500, offline, or invalid responses and retries on the next prefetch', async () => {
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(new Response('', { status: 500 }))
+      .mockRejectedValueOnce(new TypeError('offline'))
+      .mockResolvedValueOnce(new Response('<html>'))
+      .mockResolvedValueOnce(Response.json({}))
+      .mockResolvedValueOnce(Response.json({ iceServers: [null] }))
+      .mockResolvedValueOnce(Response.json({ iceServers: [] }))
+      .mockResolvedValueOnce(Response.json({ iceServers: [server], ttlSeconds: 60 }));
+    vi.stubGlobal('fetch', fetch);
+    const resolver = new TurnCredentialResolver();
+    for (let i = 0; i < 6; i++) {
+      await expect(resolver.prefetch()).resolves.toBeUndefined();
+      expect(resolver.iceServers()).toHaveLength(1);
     }
-    expect(fetchImpl).not.toHaveBeenCalled();
+    await resolver.prefetch();
+    expect(resolver.iceServers()).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(resolver.iceServers()).toHaveLength(1);
   });
 
-  it('uses three domestic STUN endpoints followed by the Cloudflare anycast fallback', () => {
-    expect(DEFAULT_STUN_URLS).toEqual([
-      'stun:stun.miwifi.com:3478',
-      'stun:stun.hitv.com:3478',
-      'stun:stun.chat.bilibili.com:3478',
-      'stun:stun.cloudflare.com:3478',
-    ]);
-    expect(DEFAULT_STUN_URLS).not.toContain('stun:stun.qq.com:3478');
-  });
-
-  it('preserves explicitly configured STUN URLs and deduplicates exact repeats', () => {
-    const store = new Map<string, string>();
-    const prevStorage = globalThis.localStorage;
-    Object.defineProperty(globalThis, 'localStorage', {
-      configurable: true,
-      value: {
-        getItem: (k: string) => store.get(k) ?? null,
-        setItem: (k: string, v: string) => store.set(k, v),
-        removeItem: (k: string) => store.delete(k),
-      },
-    });
-    try {
-      const custom = 'stun:stun.team-rm.cn:3478';
-      const stunUrls = [...DEFAULT_STUN_URLS, custom, custom];
-      store.set(TURN_CONFIG_STORAGE_KEY, JSON.stringify({ mode: 'none', stunUrls }));
-      expect(loadTurnConfig().stunUrls).toEqual([...DEFAULT_STUN_URLS, custom]);
-    } finally {
-      Object.defineProperty(globalThis, 'localStorage', {
-        configurable: true,
-        value: prevStorage,
-      });
-    }
-  });
-
-  it('Mode 2 (host-local-secret): mints RFC draft-uberti-behave-turn-rest HMAC-SHA1 credentials with 1h expiry', async () => {
-    const fixedNowMs = 1_760_000_000_000; // Unix sec 1760000000
-
-    // Mint via WebCrypto HMAC-SHA1
-    const mintedWebCrypto = await mintLocalTurnCredentials({
-      turnUrls: ['turn:turn.example.com:3478?transport=udp', 'turns:turn.example.com:5349'],
-      sharedSecret: 'super-secret-coturn-key',
-      peerId: 'sm1_a9f4c28e1b0d',
-      ttlSeconds: 3600,
-      nowMs: fixedNowMs,
-    });
-
-    expect(mintedWebCrypto.expiresAtUnixSec).toBe(1_760_003_600);
-    expect(mintedWebCrypto.username).toBe('1760003600:sm1_a9f4c28e1b0d');
-    expect(mintedWebCrypto.ttlSeconds).toBe(3600);
-    expect(mintedWebCrypto.urls).toEqual([
-      'turn:turn.example.com:3478?transport=udp',
-      'turns:turn.example.com:5349',
-    ]);
-    // SHA-1 digest is 20 bytes -> 28-char Base64 string ending with '='
-    expect(mintedWebCrypto.credential).toMatch(/^[A-Za-z0-9+/]{27}=$/);
-
-    // Verify pure-JS HMAC-SHA1 fallback (non-HTTPS LAN host) produces the exact bit-for-bit same credential
-    const mintedFallback = await mintLocalTurnCredentials({
-      turnUrls: ['turn:turn.example.com:3478?transport=udp', 'turns:turn.example.com:5349'],
-      sharedSecret: 'super-secret-coturn-key',
-      peerId: 'sm1_a9f4c28e1b0d',
-      ttlSeconds: 3600,
-      nowMs: fixedNowMs,
-      subtle: null,
-    });
-    expect(mintedFallback.credential).toBe(mintedWebCrypto.credential);
-    expect(mintedFallback.username).toBe(mintedWebCrypto.username);
-
-    // Resolve complete ICE server list via TurnCredentialResolver and confirm caching
-    const resolver = new TurnCredentialResolver({
-      ...DEFAULT_TURN_CONFIG,
-      mode: 'host-local-secret',
-      turnUrls: ['turn:turn.example.com:3478'],
-      sharedSecret: 'super-secret-coturn-key',
-      ttlSeconds: 3600,
-    });
-
-    const resolved1 = await resolver.resolve({ peerId: 'sm1_a9f4c28e1b0d', nowMs: fixedNowMs });
-    expect(resolved1.turnActive).toBe(true);
-    expect(resolved1.expiresAtUnixSec).toBe(1_760_003_600);
-    expect(resolved1.iceServers.length).toBe(DEFAULT_STUN_URLS.length + 1);
-    const turnEntry = resolved1.iceServers[resolved1.iceServers.length - 1];
-    expect(turnEntry.username).toBe('1760003600:sm1_a9f4c28e1b0d');
-    expect(turnEntry.credential).toBe(mintedWebCrypto.credential);
-
-    // Cached 30 minutes later -> same credential
-    const resolvedCached = await resolver.resolve({
-      peerId: 'sm1_a9f4c28e1b0d',
-      nowMs: fixedNowMs + 1800 * 1000,
-    });
-    expect(resolvedCached.expiresAtUnixSec).toBe(1_760_003_600);
-
-    // Within 60s refresh window -> freshly minted expiry
-    const resolvedRefreshed = await resolver.resolve({
-      peerId: 'sm1_a9f4c28e1b0d',
-      nowMs: fixedNowMs + 3550 * 1000,
-    });
-    expect(resolvedRefreshed.expiresAtUnixSec).toBe(1_760_007_150);
-  });
-
-  it('Mode 1 (cf-functions): fetches temporary credentials and degrades safely on 503', async () => {
-    vi.stubEnv('VITE_ENABLE_CF_TURN', 'true');
-    const mockFetchOk = (async (url: string | URL | Request, init?: RequestInit) => {
-      expect(String(url)).toBe('/api/turn-credentials');
-      expect(init?.method).toBe('POST');
-      return new Response(
-        JSON.stringify({
-          iceServers: [
-            {
-              urls: ['turn:cf.example.com:3478'],
-              username: '1760003600:sm1_test',
-              credential: 'abc123==',
-            },
-          ],
-          expiresAtUnixSec: 1760003600,
-          ttlSeconds: 3600,
-        }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } }
-      );
-    }) as typeof fetch;
-
-    const okRes = await resolveIceServers(
-      { ...DEFAULT_TURN_CONFIG, mode: 'cf-functions', cfEndpointUrl: '/api/turn-credentials' },
-      { peerId: 'sm1_test', fetchImpl: mockFetchOk }
-    );
-    expect(okRes.turnActive).toBe(true);
-    const noRelay = await resolveIceServers({ ...DEFAULT_TURN_CONFIG, mode: 'cf-functions' }, {
-      fetchImpl: async () => Response.json({ iceServers: [{ urls: 'stun:stun.example.org' }, { urls: 'turn:empty.test' }] }),
-    });
-    expect(noRelay.turnActive).toBe(false);
-    expect(noRelay.iceServers).toHaveLength(DEFAULT_STUN_URLS.length);
-    expect(okRes.iceServers.some((s) => s.username === '1760003600:sm1_test')).toBe(true);
-
-    const mockFetch503 = (async () =>
-      new Response(JSON.stringify({ error: 'TURN_NOT_CONFIGURED' }), {
-        status: 503,
-        headers: { 'Content-Type': 'application/json' },
-      })) as typeof fetch;
-
-    const degraded = await resolveIceServers(
-      { ...DEFAULT_TURN_CONFIG, mode: 'cf-functions' },
-      { peerId: 'sm1_test', fetchImpl: mockFetch503 }
-    );
-    expect(degraded.turnActive).toBe(false);
-    expect(degraded.error).toBe('TURN_NOT_CONFIGURED');
-    expect(degraded.iceServers.length).toBe(DEFAULT_STUN_URLS.length);
+  it('performs no request when the official service is disabled', async () => {
+    vi.stubEnv('VITE_ENABLE_CF_TURN', 'false');
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    const resolver = new TurnCredentialResolver();
+    await resolver.prefetch();
+    expect(fetch).not.toHaveBeenCalled();
+    expect(resolver.iceServers()).toHaveLength(1);
   });
 });

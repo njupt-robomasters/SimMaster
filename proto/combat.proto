@@ -44,13 +44,13 @@ message ClientFrame {
   // World sight yaw and pitch (rad), then robot.json syncJoints in declared order
   // (hinge radians, slide metres). Sent every third tick for this seat's vehicle.
   repeated float joints = 5;
-  string profile_id = 6;
+  reserved 6;
   reserved 3;
   repeated OrePoseState ores = 4;
 }
 
 // Same layout as ClientFrame.joints, keyed by robot ID.
-message JointFrame { uint32 robot_id = 1; repeated float angles = 2; string profile_id = 3; }
+message JointFrame { uint32 robot_id = 1; repeated float angles = 2; reserved 3; }
 
 message WorldFrame {
   uint64 server_time_us = 1;
@@ -147,7 +147,7 @@ message SightState {
   uint32 robot_id = 1;
   uint32 map_id = 2;
   int64 reset_sequence = 3;
-  string room_id = 4;
+  string room_code = 4;
   uint64 join_seq = 5;
   optional double muzzle_speed = 6;
   repeated SightGraphic graphics = 7;
@@ -168,11 +168,6 @@ message SightGraphic {
   uint32 end_angle = 12;
   uint32 font_size = 13;
   string text = 14;
-}
-
-message FloorAmmoHeatmap {
-  repeated RestingShot contacts = 2;
-  bytes cells = 1;
 }
 
 enum PlayerActionType {
@@ -208,18 +203,4 @@ message RefereeCommand {
   uint32 action = 1;
   optional uint32 target_id = 2;
   optional int32 value = 3;
-}
-
-message PlayerFeedback {
-  enum Kind {
-    REJECTED = 0;
-    ACCEPTED = 1;
-    DELIVERED = 2;
-    ADMIN_GRANTED = 3;
-    ADMIN_REVOKED = 4;
-    QUOTA_EXCEEDED = 5;
-  }
-  Kind kind = 1;
-  PlayerActionType action = 2;
-  int32 amount = 3;
 }

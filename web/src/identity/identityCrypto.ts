@@ -1,14 +1,5 @@
-import type {
-  IdentityAlgorithm,
-  IdentityChallenge,
-  PlayerIdentityRecord,
-  PublicIdentityProof,
-  SignedIdentityResponse,
-} from '@/contracts';
+import type { IdentityAlgorithm, PlayerIdentityRecord } from '@/contracts';
 import {
-  base64UrlToBytes,
-  bytesToBase64Url,
-  bytesToHex,
   getRandomBytes,
   sha256,
   sha256Sync,
@@ -19,7 +10,6 @@ import {
   ed25519GetPublicKey,
   ed25519Sign,
   ed25519Verify,
-  unwrapEd25519PublicKeyFromSpkiDer,
   unwrapEd25519SeedFromPkcs8Der,
   wrapEd25519PublicKeyAsSpkiDer,
   wrapEd25519SeedAsPkcs8Der,
@@ -32,19 +22,12 @@ import {
 export const PUBLIC_PLAYER_ID_PATTERN = /^\d{4}-\d{4}-\d{4}$/;
 
 const UID_MODULUS = 1_000_000_000_000n; // 10^12 -> 12-digit decimal UID
-const CHALLENGE_DOMAIN = 'simmaster:identity-auth:v1';
 const SELF_CHECK_MSG = utf8ToBytes('simmaster:keypair-selfcheck:v1');
 
 export type IdentityCryptoKind = IdentityAlgorithm;
 
 export interface LocalIdentityRecord extends PlayerIdentityRecord {
   cryptoKind: IdentityCryptoKind;
-}
-
-export interface ChallengeVerificationResult {
-  valid: boolean;
-  reason?: string;
-  cryptoKind?: IdentityCryptoKind;
 }
 
 export interface IdentityKeyMaterial {
@@ -75,10 +58,6 @@ export async function derivePublicPlayerId(
 
 export function derivePublicPlayerIdSync(publicKeyBytes: Uint8Array): string {
   return formatUidFromSha256(sha256Sync(publicKeyBytes));
-}
-
-function buildCanonicalChallengeBytes(publicPlayerId: string, publicKeyB64: string, nonce: string): Uint8Array {
-  return utf8ToBytes(`${CHALLENGE_DOMAIN}\n${publicPlayerId}\n${publicKeyB64}\n${nonce}`);
 }
 
 function getKeyAlgorithm(algorithm: IdentityAlgorithm): AlgorithmIdentifier | EcKeyImportParams {
@@ -130,32 +109,21 @@ async function derivePublicSpkiFromPkcs8(
   return { publicKeyBytes: new Uint8Array(await subtle.exportKey('spki', pubKey)), privKey, pubKey };
 }
 
-/** Generates fresh asymmetric key material: WebCrypto Ed25519 -> ECDSA-P256, or pure-JS RFC 8032 Ed25519 on plain HTTP LAN. */
-export async function generateIdentityKeyMaterial(
-  subtle: SubtleCrypto | null
-): Promise<IdentityKeyMaterial> {
-  if (subtle && typeof subtle.generateKey === 'function') {
-    for (const alg of ['Ed25519', 'ECDSA-P256'] as const) {
-      try {
-        const keyPair = (await subtle.generateKey(
-          getKeyAlgorithm(alg) as AlgorithmIdentifier,
-          true,
-          ['sign', 'verify']
-        )) as CryptoKeyPair;
-        return {
-          algorithm: alg,
-          cryptoKind: alg,
-          publicKeyBytes: new Uint8Array(await subtle.exportKey('spki', keyPair.publicKey)),
-          privateKeyBytes: new Uint8Array(await subtle.exportKey('pkcs8', keyPair.privateKey)),
-        };
-      } catch (err) {
-        if (alg === 'ECDSA-P256') throw err;
-      }
+/** New keys must be usable by the same Ed25519 JOIN on HTTPS and plain LAN. */
+export async function generateIdentityKeyMaterial(subtle: SubtleCrypto | null): Promise<IdentityKeyMaterial> {
+  if (subtle?.generateKey) {
+    try {
+      const pair = await subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'verify']) as CryptoKeyPair;
+      return {
+        algorithm: 'Ed25519',
+        cryptoKind: 'Ed25519',
+        publicKeyBytes: new Uint8Array(await subtle.exportKey('spki', pair.publicKey)),
+        privateKeyBytes: new Uint8Array(await subtle.exportKey('pkcs8', pair.privateKey)),
+      };
+    } catch {
+      // Some browsers expose WebCrypto but cannot generate or export Ed25519 keys.
     }
   }
-
-  // Non-HTTPS LAN context (`crypto.subtle === undefined`): generate real RFC 8032 Ed25519
-  // with standard 48-byte PKCS#8 and 44-byte SPKI DER, 100% interoperable with WebCrypto Ed25519.
   const seed32 = getRandomBytes(32);
   const pub32 = ed25519GetPublicKey(seed32);
   return {
@@ -213,131 +181,4 @@ export async function importPkcs8KeyMaterial(
   const derived = await derivePublicSpkiFromPkcs8(detected, derBytes, subtle);
   await verifyAsymmetricKeypairObjects(detected, derived.privKey, derived.pubKey, subtle);
   return { algorithm: detected, cryptoKind: detected, privateKeyBytes: derBytes, publicKeyBytes: derived.publicKeyBytes };
-}
-
-export function createIdentityChallenge(roomId: string): IdentityChallenge {
-  const safeRoomId = roomId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48);
-  return { roomId: safeRoomId, nonce: `${safeRoomId}:${bytesToHex(getRandomBytes(16))}`, issuedAtMs: Date.now() };
-}
-
-export async function signIdentityChallenge(
-  identity: PlayerIdentityRecord,
-  challenge: IdentityChallenge,
-  subtle: SubtleCrypto | null
-): Promise<SignedIdentityResponse> {
-  const cryptoKind = identity.algorithm;
-  const message = buildCanonicalChallengeBytes(identity.publicPlayerId, identity.publicKeyB64, challenge.nonce);
-
-  let signatureBytes: Uint8Array;
-  if (cryptoKind === 'Ed25519') {
-    const privBytes = base64UrlToBytes(identity.privateKeyB64);
-    let signedWithSubtle: Uint8Array | null = null;
-    if (subtle && typeof subtle.importKey === 'function' && typeof subtle.sign === 'function') {
-      try {
-        const privKey = await subtle.importKey('pkcs8', toArrayBuffer(privBytes), getKeyAlgorithm('Ed25519'), false, ['sign']);
-        signedWithSubtle = new Uint8Array(await subtle.sign(getSignVerifyAlgorithm('Ed25519'), privKey, toArrayBuffer(message)));
-      } catch {
-        // Fallback to deterministic RFC 8032 pure-JS Ed25519.
-      }
-    }
-    signatureBytes = signedWithSubtle ?? ed25519Sign(message, unwrapEd25519SeedFromPkcs8Der(privBytes));
-  } else {
-    if (!subtle) throw new Error(`WebCrypto is unavailable for ${cryptoKind} signing`);
-    const privKey = await subtle.importKey(
-      'pkcs8',
-      toArrayBuffer(base64UrlToBytes(identity.privateKeyB64)),
-      getKeyAlgorithm(cryptoKind),
-      false,
-      ['sign']
-    );
-    signatureBytes = new Uint8Array(await subtle.sign(getSignVerifyAlgorithm(cryptoKind), privKey, toArrayBuffer(message)));
-  }
-
-  const proof: PublicIdentityProof = {
-    publicPlayerId: identity.publicPlayerId,
-    displayName: identity.displayName,
-    algorithm: identity.algorithm,
-    publicKeyB64: identity.publicKeyB64,
-  };
-  return { proof, nonce: challenge.nonce, signatureB64: bytesToBase64Url(signatureBytes) };
-}
-
-export async function verifyIdentityChallengeDetailed(
-  signedResp: SignedIdentityResponse,
-  expectedNonce: string,
-  subtle: SubtleCrypto | null
-): Promise<ChallengeVerificationResult> {
-  if (!signedResp || !signedResp.proof || typeof signedResp.nonce !== 'string') {
-    return { valid: false, reason: 'MALFORMED_RESPONSE' };
-  }
-  if (!expectedNonce || signedResp.nonce !== expectedNonce) {
-    return { valid: false, reason: 'NONCE_MISMATCH' };
-  }
-
-  let publicKeyBytes: Uint8Array;
-  let signatureBytes: Uint8Array;
-  try {
-    publicKeyBytes = base64UrlToBytes(signedResp.proof.publicKeyB64);
-    signatureBytes = base64UrlToBytes(signedResp.signatureB64);
-  } catch {
-    return { valid: false, reason: 'INVALID_ENCODING' };
-  }
-  if (publicKeyBytes.length === 0 || signatureBytes.length === 0) {
-    return { valid: false, reason: 'EMPTY_KEY_OR_SIGNATURE' };
-  }
-
-  if ((await derivePublicPlayerId(publicKeyBytes, subtle)) !== signedResp.proof.publicPlayerId) {
-    return { valid: false, reason: 'PLAYER_ID_MISMATCH' };
-  }
-
-  const message = buildCanonicalChallengeBytes(
-    signedResp.proof.publicPlayerId,
-    signedResp.proof.publicKeyB64,
-    signedResp.nonce
-  );
-  const cryptoKind = signedResp.proof.algorithm;
-  if (cryptoKind !== 'Ed25519' && cryptoKind !== 'ECDSA-P256') {
-    return { valid: false, reason: 'UNSUPPORTED_ALGORITHM' };
-  }
-
-  if (cryptoKind === 'Ed25519') {
-    if (subtle && typeof subtle.importKey === 'function' && typeof subtle.verify === 'function') {
-      try {
-        const pubKey = await subtle.importKey('spki', toArrayBuffer(publicKeyBytes), getKeyAlgorithm('Ed25519'), false, ['verify']);
-        const valid = await subtle.verify(
-          getSignVerifyAlgorithm('Ed25519'),
-          pubKey,
-          toArrayBuffer(signatureBytes),
-          toArrayBuffer(message)
-        );
-        return { valid, reason: valid ? undefined : 'INVALID_SIGNATURE', cryptoKind };
-      } catch {
-        // Fall through to pure-JS Ed25519 verification if WebCrypto lacks Ed25519.
-      }
-    }
-    try {
-      const pub32 = unwrapEd25519PublicKeyFromSpkiDer(publicKeyBytes);
-      const valid = ed25519Verify(signatureBytes, message, pub32);
-      return { valid, reason: valid ? undefined : 'INVALID_SIGNATURE', cryptoKind };
-    } catch {
-      return { valid: false, reason: 'VERIFICATION_ERROR', cryptoKind };
-    }
-  }
-
-  if (!subtle) {
-    return { valid: false, reason: 'WEBCRYPTO_UNAVAILABLE', cryptoKind };
-  }
-
-  try {
-    const pubKey = await subtle.importKey('spki', toArrayBuffer(publicKeyBytes), getKeyAlgorithm(cryptoKind), false, ['verify']);
-    const valid = await subtle.verify(
-      getSignVerifyAlgorithm(cryptoKind),
-      pubKey,
-      toArrayBuffer(signatureBytes),
-      toArrayBuffer(message)
-    );
-    return { valid, reason: valid ? undefined : 'INVALID_SIGNATURE', cryptoKind };
-  } catch {
-    return { valid: false, reason: 'VERIFICATION_ERROR', cryptoKind };
-  }
 }

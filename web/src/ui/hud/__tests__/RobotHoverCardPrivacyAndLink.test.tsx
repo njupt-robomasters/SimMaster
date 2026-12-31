@@ -13,10 +13,8 @@ import { RefereeBuffKind, RefereeBuffSource, RefereeEngine2027 } from '@/sim';
 import { useAppStore } from '@/store';
 import {
   buildHudMembersByRobotId,
-  buildRoomTopologyModel,
   resolveHoverMemberLinkInfo,
-  type MeshEdgeHint,
-} from '@/ui/arena/room/meshTopologyAdapter';
+} from '@/ui/arena/room/roomMemberLinks';
 import { TopScoreboardBar, deriveCanInspectRobotTelemetry } from '../TopScoreboardBar';
 import { HOVER_POPUP_WIDTH } from '../scoreboard/RobotHoverPopup';
 
@@ -42,16 +40,7 @@ const TEST_PERF: SimPerformanceStats = {
   engineBackend: 'mujoco-wasm',
 };
 
-const INTERNAL_ENUM_NAMES = [
-  'local-host',
-  'lan-direct',
-  'ipv6-direct',
-  'ipv4-stun',
-  'turn-relay',
-  'connecting',
-  'solo-local',
-  'multihop',
-];
+const INTERNAL_ENUM_NAMES = ['local-host', 'direct', 'relay', 'connecting', 'solo-local', 'steam-sdr'];
 
 let hostEl: HTMLDivElement | null = null;
 let root: Root | null = null;
@@ -109,114 +98,27 @@ function makeRichSnapshot(): MatchSnapshot {
 }
 
 function makeMultiplayerMembers(): RoomMemberView[] {
+  const member = (
+    robotId: number,
+    displayName: string,
+    connectionPath: RoomMemberView['connectionPath'],
+    rttMs: number,
+    profileId = 'wheel_leg',
+  ): RoomMemberView => ({
+    uid: String(100_000_000_000 + robotId), joinSeq: robotId, displayName, robotId,
+    role: 0, isReady: true, isOnline: true, isVerifiedIdentity: true,
+    isAdmin: robotId === 101, hasLocalEngine: robotId < 100,
+    profileId, connectionPath, rttMs,
+  });
   return [
-    {
-      peerId: 'p-self',
-      publicPlayerId: '100000000003',
-      displayName: 'SelfRed3',
-      role: 0,
-      robotId: 3,
-      profileId: 'wheel_leg',
-      isReady: true,
-      isOwner: false,
-      isAdmin: false,
-      isOnline: true,
-      isVerifiedIdentity: true,
-      connectionPath: 'local-host',
-      rttMs: 0,
-      hasLocalEngine: true,
-    },
-    {
-      peerId: 'p-lan-ally',
-      publicPlayerId: '1000-0000-0004',
-      displayName: 'AllyRed4',
-      role: 0,
-      robotId: 4,
-      profileId: 'wheel_leg',
-      isReady: true,
-      isOwner: true,
-      isAdmin: true,
-      isOnline: true,
-      isVerifiedIdentity: true,
-      connectionPath: 'lan-direct',
-      rttMs: 8,
-      hasLocalEngine: true,
-    },
-    {
-      peerId: 'p-enemy-v6',
-      publicPlayerId: '1000-0000-0103',
-      displayName: 'EnemyBlue3',
-      role: 0,
-      robotId: 103,
-      profileId: 'wheel_leg',
-      isReady: true,
-      isOwner: false,
-      isAdmin: false,
-      isOnline: true,
-      isVerifiedIdentity: true,
-      connectionPath: 'ipv6-direct',
-      rttMs: 19,
-      hasLocalEngine: false,
-    },
-    {
-      peerId: 'p-enemy-v4',
-      publicPlayerId: '1000-0000-0101',
-      displayName: 'EnemyBlue1',
-      role: 0,
-      robotId: 101,
-      profileId: 'hero',
-      isReady: true,
-      isOwner: false,
-      isAdmin: true,
-      isOnline: true,
-      isVerifiedIdentity: true,
-      connectionPath: 'ipv4-stun',
-      rttMs: 34,
-      hasLocalEngine: false,
-    },
-    {
-      peerId: 'p-enemy-turn',
-      publicPlayerId: '1000-0000-0104',
-      displayName: 'EnemyBlue4',
-      role: 0,
-      robotId: 104,
-      profileId: 'wheel_leg',
-      isReady: true,
-      isOwner: false,
-      isAdmin: false,
-      isOnline: true,
-      isVerifiedIdentity: true,
-      connectionPath: 'turn-relay',
-      rttMs: 68,
-      hasLocalEngine: false,
-    },
-    {
-      peerId: 'p-enemy-multihop',
-      publicPlayerId: '1000-0000-0107',
-      displayName: 'EnemyBlue7',
-      role: 0,
-      robotId: 107,
-      profileId: 'tunnel_sentry',
-      isReady: true,
-      isOwner: false,
-      isAdmin: false,
-      isOnline: true,
-      isVerifiedIdentity: true,
-      connectionPath: 'ipv6-direct',
-      rttMs: 27,
-      hasLocalEngine: false,
-    },
+    member(3, 'SelfRed3', 'local-host', 0),
+    member(4, 'AllyRed4', 'lan', 8),
+    member(103, 'EnemyBlue3', 'direct', 19),
+    member(101, 'EnemyBlue1', 'direct', 34, 'hero'),
+    member(104, 'EnemyBlue4', 'relay', 68),
+    member(107, 'EnemyBlue7', 'steam-sdr', 27, 'tunnel_sentry'),
   ];
 }
-
-const MULTI_HOP_MESH_LINKS: MeshEdgeHint[] = [
-  { fromId: 'p-self', toId: 'p-lan-ally', rttMs: 8, transport: 'lan' },
-  { fromId: 'p-self', toId: 'p-enemy-v6', rttMs: 19, transport: 'ipv6' },
-  { fromId: 'p-self', toId: 'p-enemy-v4', rttMs: 34, transport: 'ipv4-direct' },
-  { fromId: 'p-self', toId: 'p-enemy-turn', rttMs: 68, transport: 'turn' },
-  // EnemyBlue7 only reachable via AllyRed4 (1-hop relay: 8 + 27 = 35 ms)
-  { fromId: 'p-lan-ally', toId: 'p-enemy-multihop', rttMs: 27, transport: 'ipv6' },
-];
 
 beforeEach(() => {
   useAppStore.getState().resetStore();
@@ -250,19 +152,11 @@ describe('WT-37: Robot Hover Card — Player/UID/Copy/RTT/Link Visibility & Stri
     const members = makeMultiplayerMembers();
     const membersByRobotId = buildHudMembersByRobotId({
       members,
-      localPublicPlayerId: '100000000003',
-      activeMpSelfPeerId: 'p-self',
-      meshLinks: MULTI_HOP_MESH_LINKS,
+      selfUid: '100000000003', hostUid: '100000000004', ownerUid: '100000000004',
     });
 
-    // Verify 1:1 parity with top-left topology model
-    const topoModel = buildRoomTopologyModel({
-      members,
-      selfPeerId: 'p-self',
-      meshLinks: MULTI_HOP_MESH_LINKS,
-    });
-    expect(membersByRobotId.get(107)?.linkBadge).toEqual(topoModel.linkBadges['p-enemy-multihop']);
-    expect(membersByRobotId.get(103)?.linkBadge).toEqual(topoModel.linkBadges['p-enemy-v6']);
+    expect(membersByRobotId.get(4)).toMatchObject({ isHost: true, isActingHost: false });
+    expect(membersByRobotId.get(103)).toMatchObject({ connectionPath: 'direct', rttMs: 19 });
 
     const container = mount(
       React.createElement(TopScoreboardBar, {
@@ -279,7 +173,7 @@ describe('WT-37: Robot Hover Card — Player/UID/Copy/RTT/Link Visibility & Stri
       }),
     );
 
-    // 1. Hover enemy Blue 3 (IPv6 direct, 19 ms)
+    // 1. Hover enemy Blue 3 (direct, 19 ms)
     const enemy3Card = container.querySelector<HTMLButtonElement>('[data-roster-card="103"]')!;
     act(() => {
       enemy3Card.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
@@ -292,8 +186,8 @@ describe('WT-37: Robot Hover Card — Player/UID/Copy/RTT/Link Visibility & Stri
     expect(popup.querySelector('[data-hover-self-badge]')).toBeNull();
     expect(popup.querySelector('[data-hover-member-uid]')?.textContent).toBe('1000-0000-0103');
     expect(popup.querySelector('[data-hover-member-rtt]')?.textContent).toBe('19 ms');
-    expect(popup.querySelector('[data-hover-member-link]')?.textContent).toContain('IPv6 直连');
-    expect(popup.querySelector('[data-hover-member-link]')?.getAttribute('data-hover-link-tone')).toBe('ipv6');
+    expect(popup.querySelector('[data-hover-member-link]')?.textContent).toContain('直连');
+    expect(popup.querySelector('[data-hover-member-link]')?.getAttribute('data-hover-link-tone')).toBe('direct');
 
     // Click Copy UID -> copies exact UID & displays 已复制 feedback
     const copyBtn = popup.querySelector<HTMLButtonElement>('[data-hover-copy-uid]')!;
@@ -329,12 +223,12 @@ describe('WT-37: Robot Hover Card — Player/UID/Copy/RTT/Link Visibility & Stri
     expect(selfPopup.querySelector('[data-hover-member-link]')?.textContent).toContain('本机');
     expect(selfPopup.querySelector('[data-hover-referee-telemetry]')).toBeNull();
 
-    // 3. Hover ALL other link relation classes (LAN, P2P IPv4, TURN, Multi-hop)
+    // 3. Hover ALL other link relation classes (LAN, direct, relay, Steam)
     const linkExpectations: Array<[number, string, string, string]> = [
       [4, '8 ms', '局域网直连', 'lan'],
-      [101, '34 ms', 'P2P 直连', 'ipv4'],
+      [101, '34 ms', '直连', 'direct'],
       [104, '68 ms', '中继', 'relay'],
-      [107, '35 ms', '中继', 'multihop'],
+      [107, '27 ms', 'Steam 中继', 'steam-sdr'],
     ];
     for (const [robotId, expectedRtt, expectedRelation, expectedTone] of linkExpectations) {
       const card = container.querySelector<HTMLButtonElement>(`[data-roster-card="${robotId}"]`)!;
@@ -363,9 +257,7 @@ describe('WT-37: Robot Hover Card — Player/UID/Copy/RTT/Link Visibility & Stri
     const snapshot = makeRichSnapshot();
     const membersByRobotId = buildHudMembersByRobotId({
       members: makeMultiplayerMembers(),
-      localPublicPlayerId: '100000000003',
-      activeMpSelfPeerId: 'p-self',
-      meshLinks: MULTI_HOP_MESH_LINKS,
+      selfUid: '100000000003', hostUid: '100000000004', ownerUid: '100000000004',
     });
 
     const container = mount(
@@ -434,9 +326,7 @@ describe('WT-37: Robot Hover Card — Player/UID/Copy/RTT/Link Visibility & Stri
     const snapshot = makeRichSnapshot();
     const membersByRobotId = buildHudMembersByRobotId({
       members: makeMultiplayerMembers(),
-      localPublicPlayerId: '100000000003',
-      activeMpSelfPeerId: 'p-self',
-      meshLinks: MULTI_HOP_MESH_LINKS,
+      selfUid: '100000000003', hostUid: '100000000004', ownerUid: '100000000004',
     });
 
     const roles: Array<{
@@ -478,7 +368,7 @@ describe('WT-37: Robot Hover Card — Player/UID/Copy/RTT/Link Visibility & Stri
       expect(popup.querySelector('[data-hover-member-uid]')?.textContent).toBe('1000-0000-0103');
       expect(popup.querySelector('[data-hover-copy-uid]')).not.toBeNull();
       expect(popup.querySelector('[data-hover-member-rtt]')?.textContent).toBe('19 ms');
-      expect(popup.querySelector('[data-hover-member-link]')?.textContent).toContain('IPv6 直连');
+      expect(popup.querySelector('[data-hover-member-link]')?.textContent).toContain('直连');
 
       // Referee telemetry section present with HP, Ammo, Power, Heat, Cooling — and ZERO buffs!
       const telemetry = popup.querySelector('[data-hover-referee-telemetry="true"]');
@@ -505,9 +395,7 @@ describe('WT-37: Robot Hover Card — Player/UID/Copy/RTT/Link Visibility & Stri
     const snapshot = makeRichSnapshot();
     const membersByRobotId = buildHudMembersByRobotId({
       members: makeMultiplayerMembers(),
-      localPublicPlayerId: '100000000003',
-      activeMpSelfPeerId: 'p-self',
-      meshLinks: MULTI_HOP_MESH_LINKS,
+      selfUid: '100000000003', hostUid: '100000000004', ownerUid: '100000000004',
     });
 
     // Normal player hovering unoccupied Blue 6
@@ -575,38 +463,20 @@ describe('WT-37: Robot Hover Card — Player/UID/Copy/RTT/Link Visibility & Stri
     expect(telemetry!.className).not.toContain('border-t');
   });
 
-  it('never uses a diagnostic path or relay peer id for the player-facing relation', () => {
-    const link = resolveHoverMemberLinkInfo({
-      isOnline: true, rttMs: 12,
-      linkBadge: {
-        tone: 'multihop', rttMs: 37, relayCount: 2, label: '经[sm_internal] 2跳 37ms',
-        color: '#fff', bg: '#000', border: '#ddd',
-      },
-    });
-    expect(link.relationLabel).toBe('中继');
-    expect(link.rttText).toBe('37 ms');
-    expect(resolveHoverMemberLinkInfo({ connectionPath: 'turn-relay' }).relationLabel).toBe('中继');
+  it('uses only real path and RTT information, without inferring disconnection from absent stats', () => {
+    expect(resolveHoverMemberLinkInfo({ isOnline: false, connectionPath: 'direct', rttMs: 20 }))
+      .toMatchObject({ label: '重连中', rttLabel: '--' });
+    expect(resolveHoverMemberLinkInfo({ isOnline: true, connectionPath: 'connecting', rttMs: 0 }))
+      .toMatchObject({ label: '连接中', rttLabel: '--' });
+    expect(resolveHoverMemberLinkInfo({ isOnline: true, connectionPath: 'local-host', rttMs: 0 }, false))
+      .toMatchObject({ label: '连接中', rttLabel: '--' });
+    expect(resolveHoverMemberLinkInfo({ isOnline: true, connectionPath: 'direct', rttMs: null }))
+      .toMatchObject({ label: '直连', rttLabel: '--' });
+    expect(resolveHoverMemberLinkInfo({ isOnline: true, connectionPath: 'relay', rttMs: 12.8 }))
+      .toMatchObject({ label: '中继', rttLabel: '13 ms' });
   });
 
-  it('clamps hover card horizontally inside the viewport for left/right edge robots and formats offline/connecting/unreachable states cleanly', () => {
-    // Link relation edge cases: offline, connecting, unreachable
-    const offlineDisp = resolveHoverMemberLinkInfo({ isOnline: false, connectionPath: 'ipv4-stun', rttMs: 20 });
-    expect(offlineDisp.relationLabel).toBe('离线');
-    expect(offlineDisp.rttText).toBe('--');
-
-    const connectingDisp = resolveHoverMemberLinkInfo({ isOnline: true, connectionPath: 'connecting', rttMs: -1 });
-    expect(connectingDisp.relationLabel).toBe('连接中');
-    expect(connectingDisp.rttText).toBe('--');
-
-    const unreachableDisp = resolveHoverMemberLinkInfo({
-      isOnline: true,
-      connectionPath: 'ipv4-stun',
-      rttMs: -1,
-      linkBadge: { label: '重连中', tone: 'offline', color: '#FCA5A5', bg: 'rgba(230,57,70,0.16)', border: 'rgba(230,57,70,0.45)', rttMs: null, relayCount: 0 },
-    });
-    expect(unreachableDisp.relationLabel).toBe('未直连');
-    expect(unreachableDisp.rttText).toBe('--');
-
+  it('clamps hover card horizontally inside the viewport for left/right edge robots', () => {
     // Viewport horizontal clamping on left edge (Red 7) and right edge (Blue 7)
     const origW = window.innerWidth;
     const origH = window.innerHeight;

@@ -17,7 +17,7 @@ markmap:
   - 三层浏览器持久化
     - 永久身份层（IndexedDB `simmaster-identity`，清缓存与升级豁免）
     - 同步偏好层（`localStorage`，音量/画质/键位/语言首帧同步）
-    - 会话恢复层（主标签页 `sessionStorage`，仅同页刷新自动续房与恢复席位）
+    - 会话恢复层（本页 `sessionStorage` 仅凭房号和密码摘要刷新重连，房主按 UID 恢复席位）
 - **渲染抽象与双端引擎 (`src/render/`)**
   - 唯一渲染契约：`IRenderBackend` 接收纯数据 `RenderFrameState`（右手 Z-up → 边界转 Y-up）
   - `ViewportHandoff` 在同一个显示循环内预备候选画布。收到首帧确认后才替换原画布。输入宿主与模拟状态在切换期间保留。
@@ -30,11 +30,12 @@ markmap:
   - 虚拟传感器预览（工业相机成像预设）
 - **跨网联机与身份 (`src/net/`, `src/identity/`)**
   - 无账号 Ed25519 PKCS#8 身份（`.pem` 头部校验 + 公钥派生 12 位 UID）
-  - MQTT 大厅发现，房间逻辑话题经 `SignalingEnvelope` 加密后交给 MQTT / Nostr 适配器
-  - 纯 WebRTC 4 通道 Proto3 `0.13.0`（`ch0-pose` / `ch1-state` / `ch2-combat` / `ch3-control`）
-  - STUN 映射流式探测（锥形 / 对称）、CF Functions / 自建 TURN 逐客短效凭证、队友中继择路
-  - 已验证名册与多数租约（`AuthorityLease`）、信令失联与双主证据（`RoomConnection`）、主动退票（`RoomDeparture`）、原房主验签及检查点和解
-  - `MatchTick` 与检查点共用单调序号，客机平滑校正能量机关相位
+  - `UnifiedMultiplayerManager` 仅依赖 [ILobbyDirectory](../web/src/net/ILobbyDirectory.ts) 和 [IRoomTransport](../web/src/net/IRoomTransport.ts)，预留 Steam 大厅和 SDR 实现
+  - `DumbMqttBus` 并行发布，逐节点验 SUBACK。目录 `MqttLobbyDirectory` 与房内信令共三条话题，按版本路径隔离
+  - `StarRtcTransport.ts` 实现星型连接，客机只连房主。原生 ICE 优先直连，`TurnCredentialResolver` 后台预取 Cloudflare Realtime 临时凭证
+  - `SimpleRoomCore` 按代次和已验顺位交接。断流、全信令丢失、建连三个超时统一在 [netConstants.ts](../web/src/net/netConstants.ts)
+  - `MultiplayerSessionBridge` 同步四通道。Ch0 位姿 30 Hz、关节 10 Hz，Ch1 裁判 2/10 Hz，Ch2 开火命中去重，Ch3 单往返入房、房管与电控自绘
+  - 房主负责比赛和 BGM 时钟，客机平滑校正能量机关相位。本机慢只影响本车
 - **HUD 与交互 (`src/ui/`, `src/input/`, `src/audio/`)**
   - 1:1 对齐 2027 官方选手端 HUD（小地图、准星、状态栏、极简 4 项 `F12` 帮助、设置面板）
   - 键鼠 / 手柄 / 移动触控输入 + 联机同步 BGM 与无损音效
@@ -96,6 +97,6 @@ markmap:
   - **六大领域硬约定与防再犯清单 (`docs/specs/conventions/`)**：[desktop](./specs/conventions/desktop.md) · [engine](./specs/conventions/engine.md) · [hud](./specs/conventions/hud.md) · [net](./specs/conventions/net.md) · [physics](./specs/conventions/physics.md) · [render](./specs/conventions/render.md)
 - **远期蓝图与预研 (`docs/rfcs/`)**
   - [浏览器与独立引擎](./specs/MCU-DESKTOP.md#浏览器配合独立引擎)
-  - **网络与弹丸物理**：[overlay-mesh-routing-rfc.md](./rfcs/overlay-mesh-routing-rfc.md) · [projectile-sync-and-tire-slip-rfc.md](./rfcs/projectile-sync-and-tire-slip-rfc.md)
+  - [弹丸物理](./rfcs/projectile-sync-and-tire-slip-rfc.md)
   - **Sim2Real 视觉与雷达**：[mid360-905nm-calibration.md](./rfcs/mid360-905nm-calibration.md) · [mid360-reflectivity-calibration.md](./rfcs/mid360-reflectivity-calibration.md) · [photoreal-ruler-and-isp-pipeline.md](./rfcs/photoreal-ruler-and-isp-pipeline.md) · [synthetic-cv-dataset-pipeline.md](./rfcs/synthetic-cv-dataset-pipeline.md)
   - **赛事转播与多端生态**：[broadcast-ceremony.md](./rfcs/broadcast-ceremony.md)（自动导播/高光/颁奖） · [mobile-pwa-and-app-packaging.md](./rfcs/mobile-pwa-and-app-packaging.md)

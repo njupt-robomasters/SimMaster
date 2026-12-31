@@ -4,10 +4,11 @@ import { createRoot } from 'react-dom/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MatchStage } from '@/contracts';
 import {
-  formatHostMigrationToastZh,
   formatMultiplayerErrorToast,
   registerRuntimeCommands,
 } from '@/app/runtime/RuntimeCommandRegistrar';
+import { versionMismatch } from '@/net/SimpleRoomCore';
+import { BUILTIN_FALLBACK_ZH } from '@/i18n/fallbackDictionary';
 import { formatRefereeNotice, formatRefereeRobotLabel } from '@/i18n/formatRefereeNotice';
 import { WebLocalSession } from '@/sim';
 import { useAppStore } from '@/store';
@@ -236,8 +237,9 @@ describe('Strict 4-level semantic color policy across toasts & notices', () => {
     }
 
     // Rejected/denied room actions -> Yellow (`warning`)
-    expect(formatMultiplayerErrorToast('JOIN_REJECTED_WRONG_PASSWORD').kind).toBe('warning');
-    expect(formatMultiplayerErrorToast('JOIN_REJECTED_ROOM_LOCKED').kind).toBe('warning');
+    for (const message of ['房间密码错误', '房间已关闭加入', versionMismatch('9.9.9')]) {
+      expect(formatMultiplayerErrorToast(message)).toEqual({ kind: 'warning', message });
+    }
     expect(formatMultiplayerErrorToast('SEAT_REJECTED_OCCUPIED:3').kind).toBe('warning');
     expect(formatMultiplayerErrorToast('SEAT_REJECTED_OCCUPIED:3').message).toBe(
       '红 3 步兵 席位已被其他选手占用',
@@ -246,41 +248,11 @@ describe('Strict 4-level semantic color policy across toasts & notices', () => {
     expect(formatMultiplayerErrorToast('SEAT_REJECTED_OCCUPIED:#103').message).toBe(
       '蓝 3 步兵 席位已被其他选手占用',
     );
-    expect(formatMultiplayerErrorToast('DUPLICATE_IDENTITY').kind).toBe('warning');
-    expect(formatMultiplayerErrorToast('ROOM_CODE_MISMATCH').kind).toBe('warning');
-
-    // Host migrating / degraded link -> Yellow (`warning`), owner restored -> Green (`success`)
-    const baseMigration = {
-      authorityEpoch: 2,
-      actingHostPeerId: 'p2',
-      actingHostPublicId: '1000-0000-0002',
-      originalHostPublicId: '1000-0000-0001',
-      unreachablePeerIds: [],
-      status: 'migrated' as const,
-      timestampMs: Date.now(),
-    };
-    expect(
-      formatHostMigrationToastZh({ ...baseMigration, kind: 'election-started', message: '' })?.kind,
-    ).toBe('warning');
-    expect(
-      formatHostMigrationToastZh({ ...baseMigration, kind: 'degraded-partial-mesh', message: '' })?.kind,
-    ).toBe('warning');
-    expect(
-      formatHostMigrationToastZh({ ...baseMigration, kind: 'owner-return-completed', message: '' })?.kind,
-    ).toBe('success');
-
-    const partition = { ...baseMigration, kind: 'degraded-partial-mesh' as const };
-    expect(formatHostMigrationToastZh({ ...partition, message: 'ROOM_MEMBERS_DISCONNECTED' })).toBeNull();
-    expect(formatHostMigrationToastZh({ ...partition, message: 'ROOM_QUORUM_LOST' })).toBeNull();
-    expect(formatMultiplayerErrorToast('ROOM_QUORUM_LOST')).toEqual({
-      kind: 'error', message: '已与房间断开连接，正在重连…',
-    });
-
-    // Room disconnect & critical errors -> Red (`error`)
-    expect(formatMultiplayerErrorToast('LAN_TRANSPORT_DISCONNECTED').kind).toBe('error');
-    expect(formatMultiplayerErrorToast('ROOM_DISCONNECTED').kind).toBe('error');
-    expect(formatMultiplayerErrorToast('VERSION_LOCAL_OUTDATED').kind).toBe('error');
-    expect(formatMultiplayerErrorToast('Handshake rejected: fatal').kind).toBe('error');
+    for (const message of ['暂时无法连接房主', '无法连接信令服务器']) {
+      expect(formatMultiplayerErrorToast(message)).toEqual({ kind: 'error', message });
+    }
+    expect(BUILTIN_FALLBACK_ZH['web.recovery.host']).toBe('暂时无法连接房主');
+    expect(BUILTIN_FALLBACK_ZH['web.recovery.signal']).toBe('无法连接信令服务器');
   });
 });
 
@@ -323,7 +295,7 @@ describe('pushToast dedupeKey coalescing & RuntimeCommandRegistrar referee integ
     await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3, 1);
 
     let mpSnap = {
-      roomId: null as string | null,
+      roomCode: null as string | null,
       status: 'idle' as 'idle' | 'connected',
       isHost: false,
       rules: useAppStore.getState().lobbyRules,
@@ -340,7 +312,6 @@ describe('pushToast dedupeKey coalescing & RuntimeCommandRegistrar referee integ
         publishAuthoritativeMatchTick: vi.fn(),
         bumpArenaEpoch: vi.fn(),
       } as never,
-      turnResolver: {} as never,
       engineBridge: {} as never,
       registerCustomPackage: () => {},
       switchArenaPreview: async () => {},
@@ -388,7 +359,7 @@ describe('pushToast dedupeKey coalescing & RuntimeCommandRegistrar referee integ
     // 5. Multiplayer Guest Admin routes command intent & displays exact predicted notice
     // (`skip-to-match` resets 7V7 starting gold to official 800, so +150 -> 950)
     useAppStore.getState().clearToasts();
-    mpSnap = { ...mpSnap, roomId: 'room-1', status: 'connected', isHost: false };
+    mpSnap = { ...mpSnap, roomCode: '123456', status: 'connected', isHost: false };
     cmds.applyRefereeCommand?.('set_power_limit', 103, 65);
     cmds.applyRefereeCommand?.('add-gold', 1, 150);
     expect(sendRefereeCommandIntent).toHaveBeenCalledWith('set_power_limit', 103, 65);

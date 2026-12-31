@@ -5,7 +5,6 @@ import type {
   ControlSource,
   EngineCapabilities,
   GpuPreference,
-  HostMigrationSnapshot,
   KeyBindingsConfig,
   LobbyRules,
   LogLevel,
@@ -22,10 +21,8 @@ import type {
   RenderPropState,
   RenderQualityConfig,
   RoomDirectoryEntry,
-  RoomMemberView,
   SensorsBridgeStatus,
   TeamSide,
-  TurnConfig,
   VenueId,
 } from '@/contracts';
 import type {
@@ -137,7 +134,6 @@ export interface ArenaCatalogEntry {
   labelKey: string;
   format: 'LAB' | '1V1' | '3V3' | '7V7';
   minimapPath: string;
-  maxMembers: number;
   redSeatIds: number[];
   blueSeatIds: number[];
 }
@@ -258,15 +254,14 @@ export interface AppCommandBus {
   retryRoomConnection?: () => Promise<void> | void;
   setReady?: (ready: boolean) => Promise<void> | void;
   selectSeat?: (robotId: number, role: 0 | 1, controlSource?: ControlSource) => Promise<void> | void;
-  setMemberAdmin?: (peerId: string, isAdmin: boolean) => Promise<void> | void;
+  setMemberAdmin?: (uid: string, isAdmin: boolean) => Promise<void> | void;
   revokeAllAdmins?: () => boolean;
-  transferHost?: (peerId: string) => boolean;
-  kickMember?: (peerId: string) => Promise<void> | void;
+  transferHost?: (uid: string) => boolean;
+  requestOriginalHostReturn?: () => boolean;
+  kickMember?: (uid: string) => Promise<void> | void;
   startMatch?: () => Promise<void> | void;
   updateLobbyRules?: (rules: LobbyRules) => Promise<void> | void;
-  probeRelay?: (relayId: string, url: string) => Promise<{ ok: boolean; latencyMs: number | null }>;
   saveRelays?: (relays: RelayEndpointConfig[]) => void;
-  saveTurnConfig?: (config: TurnConfig) => void;
 
   // Identity
   createIdentity?: (displayName: string) => Promise<PlayerIdentityRecord>;

@@ -13,35 +13,18 @@ export function bindDiagnosticSources(
     const { identity, roomMembers } = useAppStore.getState();
     return [
       ...(identity ? [{ displayName: identity.displayName }] : []),
-      ...roomMembers.map(({ displayName, peerId }) => ({ displayName, peerId })),
+      ...roomMembers.map(({ displayName, uid }) => ({ displayName, uid })),
     ];
   };
   offlineLogger.samples.getLinkSample = () => {
-    const { currentRoom, roomMembers } = useAppStore.getState();
+    const { currentRoom, roomMembers, hostUid, roomConnectionNotice } = useAppStore.getState();
     if (!currentRoom) return null;
-    const diag = multiplayer.getSignalingDiagnostics();
-    const stats = multiplayer.getOverlayForwardStats();
-    const topology = multiplayer.getOverlayTopologySnapshot();
+    const self = multiplayer.getSelfPeerId();
     return {
-      transport: currentRoom.source,
-      signaling: (diag?.readyBrokers ?? 0) + (diag?.connectedNostrRelays ?? 0),
-      peers: (diag?.peers ?? []).map(peer => {
-        const member = roomMembers.find(m => m.peerId === peer.peerId);
-        const route = topology?.routes.get(peer.peerId);
-        const firstHop = topology?.edges.find(e => e.fromId === topology.selfId && e.toId === route?.nextHopId);
-        return {
-          localCandidates: peer.localCandidates,
-          remoteCandidates: peer.remoteCandidates,
-          channelsOpen: peer.channels.filter(channel => channel === 'open').length,
-          route: route ? route.directTransport ?? 'multihop' : topology ? 'unreachable' : member?.connectionPath ?? 'connecting',
-          rttMs: route?.estimatedRttMs ?? member?.rttMs ?? -1,
-          relayCount: route?.relayCount,
-          firstHopLossTier: firstHop?.lossTier,
-          relayOnly: peer.relayOnly,
-        };
-      }),
-      forwarded: stats?.forwarded ?? 0,
-      droppedNoRoute: stats?.droppedNoRoute ?? 0,
+      connection: roomConnectionNotice?.reason ?? 'online',
+      peers: roomMembers
+        .filter(m => m.uid !== self && (hostUid === self || m.uid === hostUid))
+        .map(m => ({ online: m.isOnline, path: m.connectionPath, rttMs: m.rttMs })),
     };
   };
   lifetime.addEventListener('abort', () => {

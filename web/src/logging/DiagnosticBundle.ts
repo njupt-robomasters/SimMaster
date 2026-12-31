@@ -76,7 +76,7 @@ export function buildDiagnosticBundle({
     userAgent: privacy.text(env.userAgent),
     platform: privacy.text(env.platform),
     sampledAtIso: exportedAtIso,
-    webrtcPath: runtime?.room ? privacy.text(env.webrtcPath) : 'n/a',
+    connectionPath: runtime?.room ? privacy.text(env.connectionPath) : 'n/a',
     cachedBundlesCount: assetCache.status === 'ok'
       ? assetCache.bundles.filter((b) => b.isComplete && b.totalFiles > 0).length
       : null,

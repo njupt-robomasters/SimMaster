@@ -1,13 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useState, type RefObject } from 'react';
 
 const ESC_BLOCKING_SELECTORS =
-  '[data-keybind-capturing="true"], [data-identity-modal], [data-settings-overlay], [data-player-settings-panel], [data-quick-graphics-popover], [data-quick-sim-popover], [data-mesh-topology-window]';
+  '[data-keybind-capturing="true"], [data-identity-modal], [data-settings-overlay], [data-player-settings-panel], [data-quick-graphics-popover], [data-quick-sim-popover]';
 
 export interface UseRoomPopoverBehaviorParams {
   expanded: boolean;
   hudScale: number;
   setExpanded: (next: boolean) => void;
-  topologyOpen: boolean;
   blockingModalOpen: boolean;
   triggerRef: RefObject<HTMLDivElement | null>;
   popoverRef: RefObject<HTMLDivElement | null>;
@@ -21,7 +20,6 @@ export function useRoomPopoverBehavior({
   expanded,
   hudScale,
   setExpanded,
-  topologyOpen,
   blockingModalOpen,
   triggerRef,
   popoverRef,
@@ -56,11 +54,11 @@ export function useRoomPopoverBehavior({
     const onPointerDown = (e: PointerEvent) => {
       const t = e.target as Node | null;
       if (!t || triggerRef.current?.contains(t) || popoverRef.current?.contains(t)) return;
-      if (t instanceof Element && t.closest('[data-mesh-topology-window], [data-member-uid-popover]')) return;
+      if (t instanceof Element && t.closest('[data-member-uid-popover]')) return;
       setExpanded(false);
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.key !== 'Escape' && e.code !== 'Escape') || topologyOpen || blockingModalOpen) return;
+      if ((e.key !== 'Escape' && e.code !== 'Escape') || blockingModalOpen) return;
       const t = e.target;
       if (
         t instanceof HTMLTextAreaElement ||
@@ -80,7 +78,7 @@ export function useRoomPopoverBehavior({
       window.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('keydown', onKeyDown, true);
     };
-  }, [expanded, topologyOpen, blockingModalOpen, triggerRef, popoverRef, setExpanded]);
+  }, [expanded, blockingModalOpen, triggerRef, popoverRef, setExpanded]);
 
   return anchorPos;
 }

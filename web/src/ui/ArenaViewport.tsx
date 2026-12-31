@@ -34,7 +34,7 @@ import { GlobalTopChromeView } from '@/ui/arena/GlobalTopChromeView';
 import { HudConsole } from '@/ui/arena/HudConsole';
 import { HudRoomPanel } from '@/ui/arena/HudRoomPanel';
 import { canBuyRespawn } from '@/ui/hud/overlays/supplyModalState';
-import { buildHudMembersByRobotId } from '@/ui/arena/room/meshTopologyAdapter';
+import { buildHudMembersByRobotId } from '@/ui/arena/room/roomMemberLinks';
 import { OfficialMouseInputStrip } from '@/ui/arena/OfficialMouseInputStrip';
 import type {
   OfficialHudUiPrefs,
@@ -164,7 +164,8 @@ export function ArenaViewport({ blockingSplash = false, assetProgressVisible = f
   const desktopHandoffStatus = useAppStore((s) => s.desktopHandoffState.status);
   const currentRoom = useAppStore((s) => s.currentRoom);
   const identity = useAppStore((s) => s.identity);
-  const hostMigration = useAppStore((s) => s.hostMigration);
+  const hostUid = useAppStore((s) => s.hostUid);
+  const ownerUid = useAppStore((s) => s.ownerUid);
   const roomMembers = useAppStore((s) => s.roomMembers);
 
   const isArenaScreen = screen === 'arena';
@@ -184,8 +185,8 @@ export function ArenaViewport({ blockingSplash = false, assetProgressVisible = f
   }, [arenaVisualReady]);
 
   const canManageRoom = useMemo(
-    () => deriveCanManageRoom({ currentRoom, roomMembers, hostMigration, localPublicPlayerId: identity?.publicPlayerId }),
-    [currentRoom, roomMembers, hostMigration, identity?.publicPlayerId],
+    () => deriveCanManageRoom({ currentRoom, roomMembers, hostUid, localPublicPlayerId: identity?.publicPlayerId }),
+    [currentRoom, roomMembers, hostUid, identity?.publicPlayerId],
   );
   const activeRobotCapabilities = useMemo(
     () => resolveRobotInputCapabilities(robotCatalog, selectedProfileId),
@@ -637,23 +638,9 @@ export function ArenaViewport({ blockingSplash = false, assetProgressVisible = f
         : true),
   );
 
-  const activeMpSelfPeerId = simMasterRuntime.multiplayer.getSelfPeerId?.();
-  const liveOverlayTopology = simMasterRuntime.multiplayer.getOverlayTopologySnapshot?.() ?? null;
-  const liveOverlayRevisionKey = liveOverlayTopology
-    ? `${liveOverlayTopology.selfId}:${liveOverlayTopology.revision}`
-    : null;
-  const liveOverlayRef = useRef(liveOverlayTopology);
-  liveOverlayRef.current = liveOverlayTopology;
   const membersByRobotId = useMemo(
-    () =>
-      buildHudMembersByRobotId({
-        members: roomMembers,
-        localPublicPlayerId: identity?.publicPlayerId,
-        activeMpSelfPeerId,
-        hostMigration,
-        topologyOverride: liveOverlayRevisionKey ? liveOverlayRef.current : null,
-      }),
-    [roomMembers, identity?.publicPlayerId, activeMpSelfPeerId, hostMigration, liveOverlayRevisionKey],
+    () => buildHudMembersByRobotId({ members: roomMembers, selfUid: identity?.publicPlayerId, hostUid, ownerUid }),
+    [roomMembers, identity?.publicPlayerId, hostUid, ownerUid],
   );
   membersByRobotIdRef.current = membersByRobotId;
 
@@ -961,61 +948,21 @@ export function ArenaViewport({ blockingSplash = false, assetProgressVisible = f
     [],
   );
 
-  const handleMemberAction = useCallback(
-    (action: HudMemberAction | 'set-admin' | 'revoke-admin', robotId: number, peerId?: string) => {
-      const st = useAppStore.getState();
-      if (action === 'transfer-host') {
-        const current = st.roomMembers.find((m) => m.peerId === peerId);
-        if (current?.isOnline && current.role === 0 && current.robotId === robotId) {
-          st.commands.transferHost?.(current.peerId);
-        }
-        return;
+  const handleMemberAction = useCallback((action: HudMemberAction, robotId: number, uid?: string) => {
+    const { commands, roomMembers, hostUid, ownerUid, identity } = useAppStore.getState();
+    const member = roomMembers.find((m) => m.isOnline && m.uid === uid && m.role === 0 && m.robotId === robotId);
+    const selfUid = identity?.publicPlayerId;
+    if (!member || member.uid === hostUid || member.uid === selfUid || !selfUid) return;
+    if (action === 'kick') {
+      if (member.uid === ownerUid) return;
+      if (hostUid === selfUid || (!member.isAdmin && roomMembers.some((m) => m.uid === selfUid && m.isAdmin))) {
+        void commands.kickMember?.(member.uid);
       }
-      const member =
-        st.roomMembers.find((m) => m.role === 0 && m.robotId === robotId && m.isOnline) ??
-        st.roomMembers.find((m) => m.role === 0 && m.robotId === robotId);
-      if (!member) {
-        st.pushToast('warning', '该席位暂无在线成员', 2800, 'room:member-action');
-        return;
-      }
-      const cmds = st.commands as unknown as {
-        setRoomMemberAdmin?: (peerId: string, isAdmin: boolean) => Promise<boolean | void> | boolean | void;
-        kickRoomMember?: (peerId: string) => Promise<boolean | void> | boolean | void;
-        kickMember?: (peerId: string) => Promise<boolean | void> | boolean | void;
-      };
-      if (action === 'kick') {
-        if (cmds.kickRoomMember) {
-          void cmds.kickRoomMember(member.peerId);
-        } else if (cmds.kickMember) {
-          void cmds.kickMember(member.peerId);
-        } else {
-          simMasterRuntime.multiplayer.kickMember(member.peerId);
-        }
-        st.pushToast('warning', `已将 ${member.displayName} 移出房间`, 3000, `room:kick:${member.peerId}`);
-        return;
-      }
-      const nextAdmin =
-        action === 'set-admin'
-          ? true
-          : action === 'revoke-admin'
-            ? false
-            : !member.isAdmin;
-      if (cmds.setRoomMemberAdmin) {
-        void cmds.setRoomMemberAdmin(member.peerId, nextAdmin);
-      } else {
-        simMasterRuntime.multiplayer.setMemberAdmin(member.peerId, nextAdmin);
-      }
-      st.pushToast(
-        'info',
-        nextAdmin
-          ? `已将 ${member.displayName} 设为管理员`
-          : `已撤销 ${member.displayName} 管理员权限`,
-        3000,
-        `room:admin:${member.peerId}`,
-      );
-    },
-    [],
-  );
+    } else if (hostUid === selfUid) {
+      if (action === 'transfer-host') commands.transferHost?.(member.uid);
+      else void commands.setMemberAdmin?.(member.uid, !member.isAdmin);
+    }
+  }, []);
   const activeControlText = useMemo(() => formatActiveControlText(activeKeys), [activeKeys]);
   const roomPanel = useMemo(() => <HudRoomPanel inline settingsOnly={competitionBlocked} />, [competitionBlocked]);
   const refereeConsole = useMemo(() => canManageRoom ? (

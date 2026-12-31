@@ -1,20 +1,22 @@
 import assert from 'node:assert/strict';
-import { setImmediate, setTimeout } from 'node:timers/promises';
+import { pathToFileURL } from 'node:url';
+import { loadScenario, newRun } from './source.mjs';
 
-export const roomEntry = `
-export { IdentityService } from '@/identity/IdentityService';
-export { WebLocalSession } from '@/sim/WebLocalSession';
-export { defaultSeatProfile } from '@/sim/seatVehicles';
+export const seatsEntry = `
 export { getRosterForArena } from '@/sim/referee/RuleSet2027';
 export { isInfantryId, isSentryId } from '@/sim/referee/refereeInternalTypes';
 export { isRobotSeatAvailableInArena } from '@/net/sync/ArenaMapCodec';
+`;
+
+export const roomEntry = seatsEntry + `
+export { IdentityService } from '@/identity/IdentityService';
+export { WebLocalSession } from '@/sim/WebLocalSession';
+export { defaultSeatProfile } from '@/sim/seatVehicles';
 export { LocalEngineClient } from '@/net/LocalEngineClient';
-export { DEFAULT_TURN_CONFIG, TurnCredentialResolver } from '@/net/TurnCredentialResolver';
 export { MultiplayerSessionBridge } from '@/net/MultiplayerSessionBridge';
 export { UnifiedMultiplayerManager } from '@/net/UnifiedMultiplayerManager';
-export { isMigrationFrame } from '@/net/HostMigrationController';
 export { AmmoType, decodeEnvelope } from '@/net/ProtoCodec';
-export { createFullMeshWebRtcBus, MemoryStorage } from '@/net/__tests__/roomBus';
+export { createRoomBus, flushBus, MemoryStorage } from '@/net/__tests__/roomBus';
 `;
 
 const arenaId = 'rmuc2027_7v7';
@@ -27,14 +29,6 @@ export function combatSeats(m) {
   return seats;
 }
 
-async function waitFor(check, what) {
-  for (let i = 0; i < 200; i++) {
-    if (check()) return;
-    await setTimeout(5);
-  }
-  throw new Error('Room setup failed: ' + what);
-}
-
 function countCalls(object, name, count) {
   const original = object[name];
   object[name] = function (...args) {
@@ -45,22 +39,12 @@ function countCalls(object, name, count) {
 
 // Isolate the Ch1 cadence from the Ch2 counters. Every guest settles ten more
 // local shots in one virtual second. Count actual envelope lengths on both hops.
-async function floorTraffic(m, host, guests, nowFn, advance) {
+async function floorTraffic(m, bus, hostUid, guests, nowFn, advance) {
   const totals = () => ({ packets: 0, contacts: 0, bytes: 0, largest: 0 });
   const source = totals(), forwarded = totals();
-  const observe = (manager, hop) => countCalls(manager, 'sendRawChannelBytes', (ch, bytes) => {
-    // Ch1 also carries reachability gossip during host migration and teardown.
-    if (ch !== 1 || m.isMigrationFrame(bytes)) return;
-    const batch = m.decodeEnvelope(bytes).restingShots;
-    if (!batch) return;
-    hop.packets++;
-    hop.contacts += batch.contacts.length;
-    hop.bytes += bytes.length;
-    hop.largest = Math.max(bytes.length, hop.largest);
-  });
+  const seatByUid = new Map(guests.map(({ manager, seat }) => [manager.getSelfPeerId(), seat]));
   const pilots = [];
   try {
-    observe(host, forwarded);
     for (const { manager, seat } of guests) {
       const session = new m.WebLocalSession({ enableWasmWorker: false });
       const bridge = new m.MultiplayerSessionBridge(manager, session, { nowFn, enableFallbackTimer: false });
@@ -68,10 +52,10 @@ async function floorTraffic(m, host, guests, nowFn, advance) {
       await session.startArena(arenaId, 'default_studio', m.defaultSeatProfile(seat), seat);
       bridge.start();
       bridge.pumpNow(nowFn(), true);
-      observe(manager, source);
     }
+    const start = bus.sentWire.length;
     for (let round = 0; round < 10; round++) {
-      await advance();
+      advance();
       for (const { seat, session, bridge } of pilots) {
         const position = { x: 1 + round * 0.1, y: seat / 100, z: 0.0085 };
         const shot = session.applyMcuDischargedShot(seat, position, { x: 24, y: 0, z: 0 });
@@ -79,10 +63,30 @@ async function floorTraffic(m, host, guests, nowFn, advance) {
         session.addRemoteRestingShot({ shooterId: seat, position, ammoType: '17mm' }, shot);
         bridge.pumpNow(nowFn());
       }
-      await setImmediate();
+      await m.flushBus();
+    }
+    const deliveries = new Set();
+    for (const { from, to, ch, bytes } of bus.sentWire.slice(start)) {
+      if (ch !== 1) continue;
+      const batch = m.decodeEnvelope(bytes).restingShots;
+      if (!batch) continue;
+      const hop = from === hostUid ? forwarded : source;
+      hop.packets++;
+      hop.contacts += batch.contacts.length;
+      hop.bytes += bytes.length;
+      hop.largest = Math.max(bytes.length, hop.largest);
+      for (const { shooterId, shotId } of batch.contacts) {
+        if (from === hostUid) assert.notEqual(seatByUid.get(to), shooterId, 'unexpected Ch1 echo');
+        else {
+          assert.equal(to, hostUid);
+          assert.equal(seatByUid.get(from), shooterId);
+        }
+        deliveries.add([to, shooterId, shotId].join(':'));
+      }
     }
     assert.equal(source.contacts, 10 * guests.length);
     assert.equal(forwarded.contacts, source.contacts * (guests.length - 1));
+    assert.equal(deliveries.size, source.contacts + forwarded.contacts, 'duplicate Ch1 contact');
     return { source, forwarded, totalBytes: source.bytes + forwarded.bytes };
   } finally {
     for (const { session, bridge } of pilots) {
@@ -93,15 +97,16 @@ async function floorTraffic(m, host, guests, nowFn, advance) {
 }
 
 /**
- * Real manager, room transport, codec, referee, bridge and session. The injected roomBus
- * queues in-memory channel deliveries as microtasks. It has no native SCTP buffer.
+ * The application stack runs on the test suite's virtual star. Queue depth counts
+ * pending application deliveries, excluding transport headers and SCTP buffering.
  */
 export async function runRoom(m, seats, rounds) {
   const roomCode = '710253';
-  const bus = m.createFullMeshWebRtcBus();
+  const bus = m.createRoomBus();
   const managers = [];
   const session = new m.WebLocalSession({ enableWasmWorker: false });
-  let clock = Date.now();
+  let clock = 1_800_000_000_000;
+  const nowFn = () => clock;
   let bridge;
   let publish = 0;
   async function connect(id, robotId) {
@@ -109,46 +114,48 @@ export async function runRoom(m, seats, rounds) {
     await identity.createIdentity(id);
     const manager = new m.UnifiedMultiplayerManager({
       identityService: identity, localEngineClient: new m.LocalEngineClient(),
-      turnResolver: new m.TurnCredentialResolver({ ...m.DEFAULT_TURN_CONFIG, mode: 'none', stunUrls: ['stun:127.0.0.1:0'] }),
-      webrtcStrategyLoader: bus.makeLoader(id), enableBroadcastChannel: false,
-      hostMigrationConfig: { enableTimers: false, nowFn: () => clock },
+      network: bus, nowFn,
     });
     managers.push(manager);
     if (id === 'host') {
       await session.startArena(arenaId, 'default_studio', 'wheel_leg', 0);
       bridge = new m.MultiplayerSessionBridge(manager, session, {
-        nowFn: () => clock, enableFallbackTimer: false, onMatchSnapshotUpdated: () => { publish++; },
+        nowFn, enableFallbackTimer: false, onMatchSnapshotUpdated: () => { publish++; },
       });
       bridge.start();
       await manager.hostRoom({
         roomCode, arenaId, roomName: 'Combat', venueId: 'default_studio',
-        robotId: 0, maxMembers: 12, rules, broadcastInLobby: false,
+        robotId: 0, rules, broadcastInLobby: false,
       });
     } else {
       await manager.joinRoomByCode(roomCode);
-      const member = owner => owner.getSnapshot().members.find(row => row.peerId === id);
-      await waitFor(() => manager.getSnapshot().status === 'connected' && member(manager)?.isVerifiedIdentity, 'admit ' + id);
+      assert.equal(manager.getSnapshot().status, 'connected');
       assert.ok(manager.selectSeat(robotId, 0, m.defaultSeatProfile(robotId)).ok);
-      await waitFor(() => member(managers[0])?.robotId === robotId, 'seat ' + robotId);
+      await m.flushBus();
     }
     return manager;
   }
 
   try {
     const host = await connect('host', 0);
+    const hostUid = host.getSelfPeerId();
     const guests = [];
     for (const seat of seats) {
-      const id = 'guest-' + seat;
-      const manager = await connect(id, seat);
-      const joinSeq = host.getSnapshot().members.find(member => member.peerId === id).joinSeq;
+      const manager = await connect('guest-' + seat, seat);
+      const { joinSeq, robotId } = host.getSnapshot().members.find(row => row.uid === manager.getSelfPeerId());
+      assert.equal(robotId, seat);
+      assert.deepEqual(manager.getConnectedPeerIds(), [hostUid]);
       guests.push({ manager, seat, prefix: (joinSeq & 0xffff) * 65536 });
     }
-    await waitFor(() => managers.every(manager =>
-      manager.getSnapshot().members.filter(row => row.isOnline && row.isVerifiedIdentity).length === managers.length,
-    ), 'all six guest routes');
+    assert.equal(host.getConnectedPeerIds().length, guests.length);
+    for (const manager of managers) {
+      const verified = manager.getSnapshot().members.filter(row => row.isOnline && row.isVerifiedIdentity);
+      assert.equal(verified.length, managers.length);
+    }
     bridge.pumpNow(clock, true);
-    await setImmediate();
+    await m.flushBus();
 
+    const start = bus.sentWire.length;
     publish = 0;
     let frames = 0, snapshots = 0, matchTicks = 0, fired = 0, hits = 0;
     let delivered = 0, sent = 0, peakPending = 0, maxCarry = 0, payloadBytes = 0;
@@ -169,7 +176,8 @@ export async function runRoom(m, seats, rounds) {
     const received = new Set();
     for (const { manager, seat } of guests) {
       manager.onEnvelope((from, channel, env) => {
-        if (channel !== 2 || from !== 'host') return;
+        if (channel !== 2) return;
+        assert.equal(from, hostUid);
         const shooter = env.fireShot?.shooterId ?? env.hitReport?.attackerId;
         assert.notEqual(shooter, seat, 'unexpected combat echo');
         received.add([seat, shooter, env.fireShot ? 'fire' : 'hit', (env.fireShot || env.hitReport).shotId].join(':'));
@@ -185,14 +193,14 @@ export async function runRoom(m, seats, rounds) {
         assert.ok(manager.sendEnvelope({ fireShot: {
           shotId, shooterId: seat, ammoType,
           muzzlePos: { x: 0, y: 0, z: 4 }, muzzleVel: { x: 0, y: 0, z: 24 },
-        } }, 'host'));
+        } }, hostUid));
         assert.ok(manager.sendEnvelope({ hitReport: {
           shotId, attackerId: seat, victimId: seat < 100 ? 110 : 10, impactSpeed: 24, ammoType,
-        } }, 'host'));
+        } }, hostUid));
       }
-      await setImmediate();
+      await m.flushBus();
       session.stepFrame(1 / 60);
-      await setImmediate();
+      await m.flushBus();
       maxCarry = Math.max(maxCarry, sent - delivered);
       assert.equal(sent, delivered, 'roomBus still has Ch2 packets at the frame boundary');
     }
@@ -200,24 +208,17 @@ export async function runRoom(m, seats, rounds) {
     assert.equal(hits, fired);
     assert.equal(sent, fired * (seats.length - 1) * 2);
     assert.equal(received.size, sent, 'duplicate relay or dropped messages');
+    const ticks = bus.sentWire.slice(start)
+      .filter(packet => packet.from === hostUid && packet.ch === 1 && m.decodeEnvelope(packet.bytes).matchTick)
+      .map(packet => packet.bytes.length);
+    assert.equal(ticks.length, matchTicks * guests.length);
     const combat = {
-      transport: 'WebRtcRoomTransport + roomBus', guests: guests.length, rounds,
+      transport: 'roomBus (virtual star)', guests: guests.length, rounds,
       fired, hits, snapshots, frames, publish, matchTicks,
+      ticks: { packets: ticks.length, largest: Math.max(0, ...ticks), bytes: ticks.reduce((a, b) => a + b, 0) },
       ch2: { sent, delivered, payloadBytes, encodedBuffers: uniqueBuffers.size, peakPending, maxCarry },
     };
-    let nextLeaseTickMs = clock + 500;
-    async function advanceClock(deltaMs) {
-      clock += deltaMs;
-      if (clock >= nextLeaseTickMs && typeof host.getHostMigrationController === 'function') {
-        nextLeaseTickMs = clock + 500;
-        const hm = host.getHostMigrationController();
-        if (typeof hm.checkWatchdog === 'function') hm.checkWatchdog();
-        if (typeof hm.broadcastHostHeartbeat === 'function') hm.broadcastHostHeartbeat();
-        await setImmediate();
-        await setTimeout(10);
-      }
-    }
-    const floor = await floorTraffic(m, host, guests, () => clock, () => advanceClock(100));
+    const floor = await floorTraffic(m, bus, hostUid, guests, nowFn, () => { clock += 100; });
     return { ...combat, floor };
   } finally {
     bridge?.stop();
@@ -233,5 +234,13 @@ export function assertCoalesced(result) {
   assert.equal(ch2.maxCarry, 0);
   const { source, forwarded } = result.floor;
   assert.equal(source.packets, result.guests * 5);
-  assert.ok(Math.max(source.largest, forwarded.largest) <= 1100);
+  assert.equal(forwarded.packets, source.packets * (result.guests - 1));
+  assert.ok(Math.max(result.ticks.largest, source.largest, forwarded.largest) <= 1100);
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const { hash, mod } = await loadScenario(newRun(), 'room', process.argv[2] ?? 'worktree', roomEntry);
+  const room = await runRoom(mod, combatSeats(mod), 10);
+  console.log(JSON.stringify({ candidate: hash, room }, null, 2));
+  assertCoalesced(room);
 }

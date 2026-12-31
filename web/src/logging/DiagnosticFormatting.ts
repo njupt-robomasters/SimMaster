@@ -174,7 +174,7 @@ export function formatEnvironmentBanner(env: DiagnosticEnvironmentInfo): string 
     `platform=${env.platform} secureContext=${env.isSecureContext}`,
     `userAgent=${env.userAgent}`,
     `renderBackend=${env.renderBackend} gpu=${env.gpuName}`,
-    `sessionMode=${env.sessionMode} webrtcPath=${env.webrtcPath} cachedBundles=${env.cachedBundlesCount}`,
+    `sessionMode=${env.sessionMode} connectionPath=${env.connectionPath} cachedBundles=${env.cachedBundlesCount}`,
     '========================================================================',
   ].join('\n');
 }
@@ -285,7 +285,7 @@ export function buildDiagnosticSummaryMarkdown(params: {
     `| GPU | ${escapeMdCell(env.gpuName)} |`,
     `| Render Backend | ${escapeMdCell(env.renderBackend)} |`,
     `| Session Mode | ${escapeMdCell(env.sessionMode)} |`,
-    `| WebRTC Path | ${escapeMdCell(env.webrtcPath)} |`,
+    `| Connection Path | ${escapeMdCell(env.connectionPath)} |`,
     `| Secure Context | ${env.isSecureContext ? 'true' : 'false'} |`,
     `| Log Level | ${escapeMdCell(stats.currentLevel)} |`,
     `| Log Policy | ${escapeMdCell(`${stats.retentionDays}d / ${maxMbDisplay} (${formatCompactBytes(stats.estimatedBytes)} used, ${stats.totalRecords} records)`)} |`,
@@ -299,7 +299,7 @@ export function buildDiagnosticSummaryMarkdown(params: {
 
   if (runtimeState) {
     const roomSummary = runtimeState.room
-      ? `code=${runtimeState.room.roomCode ?? '—'} (${runtimeState.room.memberCount ?? 0}/${runtimeState.room.maxMembers ?? 0} members${runtimeState.room.format ? `, ${runtimeState.room.format}` : ''}${runtimeState.room.hasPassword ? ', password-protected' : ''})`
+      ? `code=${runtimeState.room.roomCode ?? '—'} (${runtimeState.room.memberCount ?? 0} members${runtimeState.room.format ? `, ${runtimeState.room.format}` : ''}${runtimeState.room.hasPassword ? ', password-protected' : ''})`
       : 'None (Solo)';
     const robotSummary =
       runtimeState.selectedTeam === 'spectator' || !runtimeState.selectedRobotId

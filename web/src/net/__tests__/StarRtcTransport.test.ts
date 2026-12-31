@@ -1,0 +1,355 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { WebRtcMqttTransport } from '../StarRtcTransport';
+import { APP_VERSION } from '../ProtoCodec';
+import type { RoomTransportEvents } from '../IRoomTransport';
+
+const bus = vi.hoisted(() => ({
+  publish: vi.fn(), close: vi.fn(), topics: [] as string[],
+  receive: (_name: string, _bytes: Uint8Array) => {},
+  ready: (_value: boolean, _silent?: number) => {},
+}));
+
+vi.mock('../DumbMqttBus', async importOriginal => ({
+  ...await importOriginal<typeof import('../DumbMqttBus')>(),
+  DumbMqttBus: class {
+    constructor(_urls: string[], topics: string[], receive: typeof bus.receive, ready: typeof bus.ready) {
+      Object.assign(bus, { topics, receive, ready });
+    }
+    publish = bus.publish;
+    close = bus.close;
+  },
+}));
+
+class Channel {
+  readyState = 'connecting';
+  bufferedAmount = 0;
+  get maxRetransmits() { return this.options.maxRetransmits; }
+  onmessage?: (event: { data: ArrayBufferLike }) => void;
+  onopen?: () => void;
+  onclose?: () => void;
+  send = vi.fn();
+  constructor(readonly options: RTCDataChannelInit) {}
+  open() { this.readyState = 'open'; this.onopen?.(); }
+  receive(...data: number[]) { this.onmessage?.({ data: Uint8Array.from(data).buffer }); }
+  close() { this.readyState = 'closed'; this.onclose?.(); }
+}
+
+class PC {
+  static all: PC[] = [];
+  channels: Channel[] = [];
+  connectionState = 'new';
+  onconnectionstatechange?: () => void;
+  onicecandidate?: (event: { candidate: null | { toJSON(): RTCIceCandidateInit } }) => void;
+  remoteDescription?: RTCSessionDescriptionInit;
+  localDescription?: RTCSessionDescriptionInit;
+  stats = new Map<string, object>();
+  addIceCandidate = vi.fn(async (_value: RTCIceCandidateInit) => {});
+  constructor(readonly config: RTCConfiguration) { PC.all.push(this); }
+  createDataChannel(_label: string, options: RTCDataChannelInit) {
+    const channel = new Channel(options);
+    this.channels.push(channel);
+    return channel;
+  }
+  async setLocalDescription() {
+    const type = this.remoteDescription ? 'answer' : 'offer';
+    this.localDescription = { type, sdp: type + '-sdp' };
+  }
+  async setRemoteDescription(description: RTCSessionDescriptionInit) { this.remoteDescription = description; }
+  async getStats() { return this.stats; }
+  ice(candidate: string | null) { this.onicecandidate?.({ candidate: candidate ? { toJSON: () => ({ candidate }) } : null }); }
+  open() { this.channels.forEach(dc => dc.open()); }
+  close() { this.connectionState = 'closed'; this.onconnectionstatechange?.(); }
+}
+
+const topic = 'simmaster/v1/room/' + APP_VERSION + '/123456';
+const foreign = 'simmaster/v1/room/9.9.9/123456';
+const host = { t: 'host', epoch: 1, from: 'h', sid: 'hs', ownerUid: 'h' };
+const offer = { t: 'offer', epoch: 1, to: 'h', from: 'g', sid: 'gs', sdp: 'offer-sdp' };
+const answer = { t: 'answer', epoch: 1, to: 'g', from: 'h', sid: 'hs', sdp: 'answer-sdp' };
+const events = {
+  onHost: vi.fn<RoomTransportEvents['onHost']>(() => true),
+  onReady: vi.fn(), onVersion: vi.fn(), onOpen: vi.fn(), onClose: vi.fn(),
+  onMessage: vi.fn<RoomTransportEvents['onMessage']>(),
+};
+let transport: WebRtcMqttTransport;
+let recipient: string;
+let counter = 0;
+function start(selfId: string, sid: string) {
+  recipient = sid;
+  transport = new WebRtcMqttTransport({ selfId, sid, roomCode: '123456', urls: ['a', 'b'], events });
+}
+async function signal(data: object, id = recipient + '/' + (++counter)) {
+  bus.receive(topic, new TextEncoder().encode(JSON.stringify({ ...data, id })));
+  await vi.advanceTimersByTimeAsync(0);
+}
+const sent = (type: string) => bus.publish.mock.calls.map(([, text]) => JSON.parse(text)).filter(m => m.t === type);
+
+describe('pure star WebRTC signaling', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['performance', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+    PC.all = [];
+    vi.stubGlobal('RTCPeerConnection', PC);
+  });
+  afterEach(() => {
+    transport.close();
+    expect(vi.getTimerCount()).toBe(0);
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    vi.clearAllMocks();
+  });
+
+  it('rejects foreign paths without touching any payload bytes; a host responds at most every 500ms', () => {
+    start('g', 'gs');
+    const decode = vi.spyOn(TextDecoder.prototype, 'decode');
+    const parse = vi.spyOn(JSON, 'parse');
+    vi.advanceTimersByTime(200);
+    bus.receive(foreign, Uint8Array.of(255, 0));
+    expect(events.onVersion).toHaveBeenCalledWith('9.9.9');
+    transport.announceHost(2, 'h');
+    bus.publish.mockClear();
+    bus.receive(foreign, Uint8Array.of(255));
+    vi.advanceTimersByTime(499);
+    bus.receive(foreign, Uint8Array.of(255));
+    expect(bus.publish).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(1);
+    bus.receive(foreign, Uint8Array.of(255));
+    expect(bus.publish).toHaveBeenCalledTimes(2);
+    expect(decode).not.toHaveBeenCalled();
+    expect(parse).not.toHaveBeenCalled();
+    expect(sent('host')[0]).toEqual({ t: 'host', from: 'g', sid: 'gs', epoch: 2, ownerUid: 'h', id: expect.any(String) });
+  });
+
+  it('publishes who on SUBACK, deduplicates by ID, and retries an identical SDP on the same PC until answered', async () => {
+    start('g', 'gs');
+    expect(bus.topics).toEqual(['simmaster/v1/room/+/123456']);
+    bus.ready(true);
+    expect(sent('who')).toEqual([{ id: expect.any(String), t: 'who', from: 'g', sid: 'gs' }]);
+    expect(bus.publish.mock.calls[0][0]).toBe(topic);
+    await signal(host, 'seen');
+    await signal(host, 'seen');
+    expect(events.onHost).toHaveBeenCalledTimes(1);
+    const [pc] = PC.all;
+    expect(pc.config.iceTransportPolicy).toBe('all');
+    expect(pc.config.iceServers?.length).toBeGreaterThan(0);
+    expect(pc.channels.map(c => c.options)).toEqual([0, 1, 2, 3].map(id => ({
+      id, negotiated: true, ordered: id === 3, maxRetransmits: id < 2 ? 0 : undefined,
+    })));
+    vi.advanceTimersByTime(2999);
+    expect(sent('offer')).toHaveLength(1);
+    vi.advanceTimersByTime(1);
+    expect(sent('offer')).toEqual([0, 1].map(() => ({ ...offer, id: expect.stringMatching(/^hs\//) })));
+    expect(sent('offer')[0].id).not.toBe(sent('offer')[1].id);
+    await signal(answer, 'other-page/abc');
+    expect(pc.remoteDescription).toBeUndefined();
+    await signal(answer);
+    expect(pc.remoteDescription).toEqual({ type: 'answer', sdp: answer.sdp });
+    await signal(host);
+    expect(PC.all).toHaveLength(1);
+    pc.channels.slice(0, 3).forEach(c => c.open());
+    expect(events.onOpen).not.toHaveBeenCalled();
+    pc.channels[3].open();
+    expect(events.onOpen).toHaveBeenCalledWith('h', 'hs');
+    vi.advanceTimersByTime(5000);
+    expect(sent('offer')).toHaveLength(2);
+    bus.ready(false, 2000);
+    expect(events.onReady).toHaveBeenLastCalledWith(false, 2000);
+  });
+
+  it('answers who immediately, resends a cached answer without tearing down the peer, and trickles plus batches ICE', async () => {
+    start('h', 'hs');
+    transport.announceHost(1, 'h');
+    await signal({ t: 'who', from: 'g', sid: 'gs' });
+    expect(sent('host')).toHaveLength(2);
+    vi.advanceTimersByTime(3000);
+    expect(sent('host')).toHaveLength(3);
+    await signal({ ...offer, t: 'ice', candidates: [{ candidate: 'c0' }] });
+    await signal(offer);
+    await signal(offer);
+    expect(PC.all).toHaveLength(1);
+    expect(sent('answer')).toEqual([0, 1].map(() => ({ ...answer, id: expect.stringMatching(/^gs\//) })));
+    const [pc] = PC.all;
+    expect(pc.addIceCandidate).toHaveBeenCalledWith({ candidate: 'c0' });
+    pc.ice('local1');
+    pc.ice('local2');
+    pc.ice(null);
+    expect(sent('ice').map(m => m.candidates)).toEqual([
+      [{ candidate: 'local1' }], [{ candidate: 'local2' }], [{ candidate: 'local1' }, { candidate: 'local2' }],
+    ]);
+    await signal({ ...offer, t: 'ice', candidates: [{ candidate: 'c1' }] });
+    expect(pc.addIceCandidate).toHaveBeenCalledWith({ candidate: 'c1' });
+  });
+
+  it('allows only a verified Ch3 JOIN to replace the active UID and can reject just the pending tab', async () => {
+    start('h', 'hs');
+    transport.announceHost(1, 'h');
+    const pending = async (sid: string) => {
+      await signal({ ...offer, sid });
+      const pc = PC.all.at(-1)!;
+      pc.open();
+      pc.channels[0].receive(1);
+      pc.channels[3].receive(2);
+      pc.channels[3].receive(3);
+      expect(events.onMessage).toHaveBeenLastCalledWith('g', sid, 3, Uint8Array.of(2), expect.any(Object));
+      return events.onMessage.mock.calls.at(-1)![4]!;
+    };
+    const first = await pending('gs');
+    expect(events.onMessage).toHaveBeenCalledTimes(1);
+    expect(transport.send('g', 3, Uint8Array.of(9))).toBe(false);
+    expect(first.accept()).toBe(true);
+    const bad = await pending('invalid');
+    bad.reject(Uint8Array.of(4));
+    expect(PC.all[1].channels[3].send).toHaveBeenCalledWith(Uint8Array.of(4));
+    expect(bad.accept()).toBe(false);
+    expect(transport.getPeerLink('g').open).toBe(true);
+    const next = await pending('new');
+    transport.send('g', 3, Uint8Array.of(5));
+    expect(PC.all[0].channels[3].send).toHaveBeenCalledWith(Uint8Array.of(5));
+    expect(next.accept()).toBe(true);
+    expect(PC.all[0].connectionState).toBe('closed');
+    expect(events.onClose).not.toHaveBeenCalled();
+    PC.all[2].channels[1].receive(7);
+    expect(events.onMessage).toHaveBeenLastCalledWith('g', 'new', 1, Uint8Array.of(7));
+    PC.all[2].close();
+    expect(events.onClose).toHaveBeenCalledExactlyOnceWith('g', 'new');
+  });
+
+  it('routes host takeover by SID, suppresses old close callbacks and tears down stale negotiations', async () => {
+    start('h', 'new-host-tab');
+    await signal(host);
+    await signal({ ...answer, to: 'h' });
+    PC.all[0].open();
+    expect(events.onOpen).toHaveBeenCalledWith('h', 'hs');
+    transport.announceHost(2, 'h');
+    expect(PC.all[0].connectionState).toBe('closed');
+    expect(events.onClose).not.toHaveBeenCalled();
+    await signal({ ...offer, epoch: 1 });
+    await signal({ ...offer, epoch: 2 });
+    expect(PC.all).toHaveLength(2);
+    vi.advanceTimersByTime(10000);
+    expect(PC.all[1].connectionState).toBe('closed');
+    await signal({ ...host, epoch: 3, from: 'g', sid: 'gs' });
+    expect(sent('offer').at(-1)).toMatchObject({ to: 'g', epoch: 3 });
+  });
+
+  it('reads only the selected candidate pair, without converting a stats sample into peer traffic', async () => {
+    start('g', 'gs');
+    await signal(host);
+    await signal(answer);
+    const [pc] = PC.all;
+    pc.stats.set('not-selected', { type: 'candidate-pair', currentRoundTripTime: 4, nominated: true });
+    pc.open();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(transport.getPeerLink('h')).toEqual({ open: true, path: 'connecting', rttMs: -1 });
+    pc.stats.set('transport', { type: 'transport', selectedCandidatePairId: 'selected' });
+    pc.stats.set('selected', { currentRoundTripTime: 0.023, localCandidateId: 'local', remoteCandidateId: 'remote' });
+    pc.stats.set('local', { candidateType: 'host' });
+    for (const [candidateType, path] of [['host', 'lan'], ['srflx', 'direct'], ['relay', 'relay']]) {
+      pc.stats.set('remote', { candidateType });
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(transport.getPeerLink('h')).toEqual({ open: true, path, rttMs: 23 });
+    }
+    expect(events.onMessage).not.toHaveBeenCalled();
+    transport.disconnectPeer('h');
+    expect(transport.getPeerLink('h').open).toBe(false);
+    transport.queryHost();
+    await signal(host);
+    expect(PC.all).toHaveLength(2);
+    expect(events.onClose).not.toHaveBeenCalled();
+  });
+
+  it('drops queued unreliable samples and drains other streams on remote Ch3 close, even if a channel stalls', async () => {
+    start('g', 'gs');
+    await signal(host);
+    await signal(answer);
+    const [pc] = PC.all;
+    const [pose, , combat, control] = pc.channels;
+    pc.open();
+    pose.bufferedAmount = combat.bufferedAmount = 32768;
+    expect(transport.send('h', 0, Uint8Array.of(1))).toBe(false);
+    expect(transport.send('h', 2, Uint8Array.of(1))).toBe(true);
+    combat.send.mockImplementationOnce(() => { throw new DOMException('queue full', 'OperationError'); });
+    expect(transport.send('h', 2, Uint8Array.of(2))).toBe(false);
+    const lateClose = control.onclose;
+    pose.close = () => {};
+    control.close();
+    lateClose?.();
+    expect(events.onClose).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(3000);
+    expect(pc.connectionState).toBe('closed');
+  });
+
+  it('ignores bad signals, advertises the latest host to a recovered stale owner, and never answers as a guest', async () => {
+    start('g', 'gs');
+    bus.receive('simmaster/v1/room/9.9.9/111111', Uint8Array.of(255));
+    await signal({ ...host, epoch: -1 });
+    await signal({ t: 'who', from: 'x', sid: 'x' });
+    await signal({ ...offer, to: 'g', sid: 'x' });
+    expect(events.onVersion).not.toHaveBeenCalled();
+    expect(bus.publish).not.toHaveBeenCalled();
+    events.onHost.mockReturnValueOnce(false);
+    await signal(host);
+    expect(PC.all).toHaveLength(0);
+    transport.announceHost(2, 'h');
+    transport.announceHost(2, 'h');
+    await signal(host);
+    expect(sent('host')).toHaveLength(3);
+    expect(sent('host').at(-1).epoch).toBe(2);
+  });
+
+  it('bounds orphan ICE and keeps only the latest pending SDP without touching active sessions', async () => {
+    start('h', 'hs');
+    transport.announceHost(1, 'h');
+    for (let i = 0; i <= 256; i++) {
+      const ice = { ...offer, sid: 's' + i, t: 'ice', candidates: [{ candidate: 'c' + i }], id: 'hs/' + i };
+      bus.receive(topic, new TextEncoder().encode(JSON.stringify(ice)));
+    }
+    await signal({ ...offer, sid: 's0' }, 'hs/fresh');
+    expect(PC.all[0].addIceCandidate).not.toHaveBeenCalled();
+    await signal({ ...offer, sid: 's256' }, 'hs/first');
+    expect(PC.all[1].addIceCandidate).toHaveBeenCalledWith({ candidate: 'c256' });
+    await signal({ ...offer, sid: 's256', sdp: 'new' }, 'hs/second');
+    expect(PC.all[1].connectionState).toBe('closed');
+    expect(PC.all[2].remoteDescription?.sdp).toBe('new');
+    PC.all[2].addIceCandidate.mockRejectedValueOnce(new Error('stale generation'));
+    await signal({ ...offer, sid: 's256', t: 'ice', candidates: [{ candidate: 'stale' }] }, 'hs/third');
+    expect(PC.all[2].addIceCandidate).toHaveBeenCalledOnce();
+  });
+
+  it('cancels descriptions in flight on a role change and releases failed offers and answers', async () => {
+    start('g', 'gs');
+    const connecting = signal(host);
+    transport.announceHost(2, 'h');
+    await connecting;
+    expect(sent('offer')).toHaveLength(0);
+    const pending = signal({ ...offer, sid: 'a', to: 'g', epoch: 2 });
+    transport.announceHost(3, 'h');
+    await pending;
+    expect(sent('answer')).toHaveLength(0);
+    vi.spyOn(PC.prototype, 'setRemoteDescription').mockRejectedValueOnce(new Error('invalid offer'));
+    await signal({ ...offer, sid: 'a', to: 'g', epoch: 3 });
+    expect(PC.all[2].connectionState).toBe('closed');
+    await signal({ ...host, epoch: 4 });
+    vi.spyOn(PC.prototype, 'setRemoteDescription').mockRejectedValueOnce(new Error('invalid answer'));
+    await signal({ ...answer, epoch: 4 });
+    expect(PC.all[3].connectionState).toBe('closed');
+  });
+
+  it('ignores disappearing stats pairs and unavailable samples after shutdown', async () => {
+    start('g', 'gs');
+    await signal(host);
+    await signal(answer);
+    const [pc] = PC.all;
+    pc.stats.set('transport', { type: 'transport', selectedCandidatePairId: 'missing' });
+    pc.open();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(transport.getPeerLink('h').path).toBe('connecting');
+    pc.stats.set('missing', { localCandidateId: 'a', remoteCandidateId: 'b' });
+    pc.stats.set('a', { candidateType: 'relay' });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(transport.getPeerLink('h')).toEqual({ path: 'relay', open: true, rttMs: -1 });
+    vi.spyOn(pc, 'getStats').mockRejectedValueOnce(new Error('closing'));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(transport.getPeerLink('h').rttMs).toBe(-1);
+  });
+});

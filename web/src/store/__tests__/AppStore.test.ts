@@ -17,7 +17,7 @@ import {
 const MOCK_IDENTITY: PlayerIdentityRecord = {
   version: 1,
   algorithm: 'Ed25519',
-  publicPlayerId: 'sm1_a9f4c28e1b0d',
+  publicPlayerId: '1234-5678-9012',
   displayName: 'TestPilot',
   publicKeyB64: 'pub',
   privateKeyB64: 'priv',
@@ -183,39 +183,23 @@ describe('useAppStore capability gating & state transitions', () => {
     expect(deferredAction).toHaveBeenCalledWith(MOCK_IDENTITY);
   });
 
-  it('merges WebRTC public rooms into a single sorted list without duplicates', () => {
-    const webrtcRoom: RoomDirectoryEntry = {
-      roomId: 'r1',
-      roomCode: '123456',
-      roomName: 'Public Scrim',
-      hostName: 'Alice',
-      arenaId: 'rmul2027_3v3',
-      venueId: 'default_studio',
-      format: '3V3',
-      memberCount: 4,
-      maxMembers: 8,
-      hasPassword: false,
-      allowDirectControl: true,
-      source: 'webrtc-public',
-      lastSeenMs: 1000,
+  it('replaces room listings without dropping equal room codes across versions', () => {
+    const room: RoomDirectoryEntry = {
+      protocolVersion: '0.13.0', roomCode: '123456', roomName: 'Scrim',
+      format: '3V3', memberCount: 4, hasPassword: false,
     };
-    const otherRoom: RoomDirectoryEntry = {
-      ...webrtcRoom,
-      roomId: 'r2',
-      roomCode: '654321',
-      roomName: 'Lab Scrim Room',
-      memberCount: 2,
-      lastSeenMs: 2000,
-    };
+    const other = { ...room, roomCode: '654321', memberCount: 16 };
+    const foreign = { ...room, protocolVersion: '9.9.9', roomName: '', format: '', memberCount: 0 };
+    const store = useAppStore.getState();
+    store.setRooms([room, other, foreign]);
+    expect(useAppStore.getState().rooms).toEqual([other, room, foreign]);
+    store.setRooms([room]);
+    expect(useAppStore.getState().rooms).toEqual([room]);
 
-    useAppStore.getState().mergeRooms([webrtcRoom]);
-    useAppStore.getState().mergeRooms([otherRoom, { ...webrtcRoom, memberCount: 5 }]);
-
-    const list = useAppStore.getState().rooms;
-    expect(list).toHaveLength(2);
-    expect(list[0].roomId).toBe('r1');
-    expect(list[0].memberCount).toBe(5);
-    expect(list[1].roomId).toBe('r2');
+    store.setCurrentRoom(room);
+    useAppStore.setState({ hostUid: '1000-0000-0001', ownerUid: '1000-0000-0002' });
+    store.setCurrentRoom(null);
+    expect(useAppStore.getState()).toMatchObject({ currentRoom: null, hostUid: null, ownerUid: null, roomMembers: [] });
   });
 
   it('updates render imaging presets independently and invokes command bus hooks', () => {
@@ -302,13 +286,22 @@ describe('useAppStore capability gating & state transitions', () => {
     expect(adapter.getKeyBindings()).toMatchObject(expectedExtended);
   });
 
-  it('manages relays, probe latency, oscilloscope buffer cap, and toasts', () => {
-    const relay = useAppStore.getState().addRelay('nostr', 'wss://relay.test.local');
-    useAppStore.getState().updateRelayProbe(relay.id, 'online', 42);
-    const updated = useAppStore.getState().relays.find((r) => r.id === relay.id);
-    expect(updated?.status).toBe('online');
-    expect(updated?.latencyMs).toBe(42);
+  it('persists only MQTT endpoint settings and avoids duplicate additions', () => {
+    const store = useAppStore.getState();
+    const saveRelays = vi.fn();
+    store.registerCommands({ saveRelays });
+    const url = 'wss://example.org/RM/Mqtt?room=Lab';
+    const relay = store.addRelay('mqtt', ' wss://Example.ORG:443/RM/Mqtt?room=Lab ');
+    expect(relay).toEqual({ id: relay.id, kind: 'mqtt', url, enabled: true });
+    expect(store.addRelay('mqtt', url)).toBe(relay);
+    expect(saveRelays).toHaveBeenCalledTimes(1);
+    store.toggleRelay(relay.id);
+    expect(useAppStore.getState().relays.find(r => r.id === relay.id)?.enabled).toBe(false);
+    store.removeRelay(relay.id);
+    expect(saveRelays).toHaveBeenLastCalledWith(store.relays);
+  });
 
+  it('manages oscilloscope buffer cap and toasts', () => {
     for (let i = 0; i < MAX_OSCILLOSCOPE_SAMPLES + 25; i += 1) {
       useAppStore.getState().pushOscilloscopeSample({ timestampS: i * 0.01, values: { a: i } });
     }

@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import type { HostMigrationSnapshot, RoomDirectoryEntry, RoomMemberView } from '@/contracts';
+import type { RoomDirectoryEntry } from '@/contracts';
 import type { AppScreen } from '@/contracts/SessionPersistenceTypes';
 import { useAppStore } from '@/store';
 import type { SettingsOverlayMode } from '@/store/types';
@@ -24,18 +24,10 @@ const SYSTEM_PAGE_POPOVER_SEL =
 
 export function deriveIsMultiplayerHost(params: {
   currentRoom: RoomDirectoryEntry | null;
-  roomMembers: readonly RoomMemberView[];
-  hostMigration: HostMigrationSnapshot | null;
+  hostUid: string | null;
   localPublicPlayerId: string | null | undefined;
 }): boolean {
-  if (!params.currentRoom) return false;
-  const selfId = params.localPublicPlayerId?.trim();
-  if (!selfId) return false;
-  if (params.hostMigration?.actingHostPublicId && params.hostMigration.authorityEpoch > 0) {
-    return params.hostMigration.actingHostPublicId === selfId;
-  }
-  const selfMember = params.roomMembers.find((m) => m.publicPlayerId === selfId);
-  return Boolean(selfMember?.isActingHost || selfMember?.isOwner);
+  return Boolean(params.currentRoom && params.hostUid && params.hostUid === params.localPublicPlayerId);
 }
 
 /**
@@ -57,7 +49,7 @@ export function SettingsOverlay({
   const screen = screenOverride ?? storeScreen;
   const currentRoom = useAppStore((s) => s.currentRoom);
   const roomMembers = useAppStore((s) => s.roomMembers);
-  const hostMigration = useAppStore((s) => s.hostMigration);
+  const hostUid = useAppStore((s) => s.hostUid);
   const identity = useAppStore((s) => s.identity);
   const closeOverlay = useAppStore((s) => s.closeOverlay);
   const commands = useAppStore((s) => s.commands);
@@ -102,10 +94,10 @@ export function SettingsOverlay({
     const localPlayerId = identity?.publicPlayerId;
     const resolvedIsHost =
       hostOverride ??
-      deriveIsMultiplayerHost({ currentRoom, roomMembers, hostMigration, localPublicPlayerId: localPlayerId });
+      deriveIsMultiplayerHost({ currentRoom, hostUid, localPublicPlayerId: localPlayerId });
     const hasOtherMembers =
       roomMembers.length > 0
-        ? roomMembers.some((member) => !localPlayerId || member.publicPlayerId !== localPlayerId)
+        ? roomMembers.some((member) => !localPlayerId || member.uid !== localPlayerId)
         : (currentRoom?.memberCount ?? 1) > 1;
     return (
       <ArenaEscConfirmModal

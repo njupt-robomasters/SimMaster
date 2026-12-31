@@ -24,7 +24,7 @@ export class EngineDiagnostics {
       renderBackend: store.activeRenderBackendId,
       gpuName: 'Detecting...',
       sessionMode: 'web-local',
-      webrtcPath: 'n/a',
+      connectionPath: 'n/a',
       cachedBundlesCount: 0,
     });
     const MATCH_STAGE_NAMES: Readonly<Record<number, string>> = {
@@ -57,10 +57,8 @@ export class EngineDiagnostics {
               roomCode: s.currentRoom.roomCode,
               roomName: s.currentRoom.roomName,
               format: s.currentRoom.format,
-              memberCount: s.roomMembers.length || s.currentRoom.memberCount,
-              maxMembers: s.currentRoom.maxMembers,
+              memberCount: s.currentRoom.memberCount,
               hasPassword: s.currentRoom.hasPassword,
-              source: s.currentRoom.source,
             }
           : null,
         localEngineConnected: s.capabilities.localEngineConnected,

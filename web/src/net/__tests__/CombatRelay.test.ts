@@ -6,7 +6,7 @@ import { MultiplayerSessionBridge } from '../MultiplayerSessionBridge';
 import { AmmoType, decodeEnvelope, encodeEnvelope, type RestingShotMsg } from '../ProtoCodec';
 import { UnifiedMultiplayerManager } from '../UnifiedMultiplayerManager';
 import { encodeRestingShotBatches } from '../multiplayer/CombatRelay';
-import { createFullMeshWebRtcBus, MemoryStorage } from './roomBus';
+import { createRoomBus, flushBus, MemoryStorage } from './roomBus';
 
 const now = 1_800_000_000_000;
 const arena = 'rmuc2027_7v7';
@@ -19,19 +19,18 @@ afterEach(async () => {
 
 function watchChannel(mp: UnifiedMultiplayerManager) {
   return vi.spyOn(mp as unknown as {
-    sendRawChannelBytes(channel: number, bytes: Uint8Array, target?: string): void;
+    sendRawChannelBytes(channel: number, bytes: Uint8Array, target: string): boolean;
   }, 'sendRawChannelBytes');
 }
 
 async function room(viewers = 0) {
-  const bus = createFullMeshWebRtcBus();
+  const bus = createRoomBus();
   async function play(id: string, robotId: number) {
     const identity = new IdentityService({ storage: new MemoryStorage() });
     await identity.createIdentity(id);
     const mp = new UnifiedMultiplayerManager({
       identityService: identity, localEngineClient: new LocalEngineClient(),
-      webrtcStrategyLoader: bus.makeLoader(id), enableBroadcastChannel: false,
-      hostMigrationConfig: { enableTimers: false },
+      network: bus, nowFn: () => now,
     });
     const session = new WebLocalSession({ enableWasmWorker: false });
     const publish = vi.fn();
@@ -48,19 +47,22 @@ async function room(viewers = 0) {
       });
     } else {
       await mp.joinRoomByCode(code);
-      await vi.waitFor(() => expect(mp.getSnapshot().members.find(m => m.peerId === id)?.isVerifiedIdentity).toBe(true));
+      expect(mp.getSnapshot().members.find(m => m.uid === mp.getSelfPeerId())?.isVerifiedIdentity).toBe(true);
       expect(mp.selectSeat(robotId, robotId ? 0 : 1, 'wheel_leg').ok).toBe(true);
-      await vi.waitFor(() => expect(host.mp.getSnapshot().members.find(m => m.peerId === id)?.robotId).toBe(robotId));
+      await flushBus();
+      expect(host.mp.getSnapshot().members.find(m => m.uid === mp.getSelfPeerId())?.robotId).toBe(robotId);
     }
-    return { mp, session, bridge, publish };
+    return { mp, session, bridge, publish, uid: mp.getSelfPeerId() };
   }
   const host = await play('host', 3);
   const pilot = await play('pilot', 103);
-  for (let i = 0; i < viewers; ++i) await play('viewer' + i, 0);
+  const observerUids: string[] = [];
+  for (let i = 0; i < viewers; ++i) observerUids.push((await play('viewer' + i, 0)).uid);
   host.bridge.pumpNow(now, true);
   host.publish.mockClear();
-  const receivers = bus.endpoints.get('host')!.receivers;
-  return { host, pilot, raw: watchChannel(host.mp), receivers };
+  await flushBus();
+  const inject = (ch: 1 | 2, bytes: Uint8Array) => bus.inject(pilot.uid, host.uid, ch, bytes);
+  return { host, pilot, raw: watchChannel(host.mp), inject, observerUids };
 }
 
 const position = { x: 1, y: 3, z: 0.125 };
@@ -94,12 +96,10 @@ describe('Combat publication and forwarding', () => {
     }
     const send = vi.spyOn(mp, 'sendRestingBatch');
     const raw = watchChannel(mp);
-    const migration = vi.spyOn(mp, 'getHostMigrationSnapshot').mockReturnValue({
-      ...mp.getHostMigrationSnapshot(), actingHostPeerId: null,
-    });
+    const noHost = vi.spyOn(mp, 'getSnapshot').mockReturnValue({ ...mp.getSnapshot(), hostUid: null });
     bridge.pumpNow(now, true);
     expect(send).not.toHaveBeenCalled();
-    migration.mockRestore();
+    noHost.mockRestore();
     const offline = vi.spyOn(mp, 'getConnectedPeerIds').mockReturnValue([]);
     bridge.pumpNow(now, true);
     expect(send).toHaveReturnedWith(false);
@@ -108,11 +108,12 @@ describe('Combat publication and forwarding', () => {
     bridge.pumpNow(now, true);
     expect(send).toHaveBeenCalledTimes(2);
     const shots = host.session.getBallisticsEngine().activeProjectiles;
-    await vi.waitFor(() => expect(shots.filter(s => s.isResting)).toHaveLength(80));
+    await flushBus();
+    expect(shots.filter(s => s.isResting)).toHaveLength(80);
     expect(shots).toHaveLength(80);
     const packets = raw.mock.calls.filter(([ch]) => ch === 1);
     expect(packets.length).toBeGreaterThan(2);
-    expect(packets.every(([, bytes, to]) => bytes.byteLength <= 1100 && to === 'host')).toBe(true);
+    expect(packets.every(([, bytes, to]) => bytes.byteLength <= 1100 && to === host.uid)).toBe(true);
     expect(packets.flatMap(([, bytes]) => decodeEnvelope(bytes).restingShots!.contacts)).toHaveLength(80);
   });
 
@@ -132,29 +133,27 @@ describe('Combat publication and forwarding', () => {
     bridge.pumpNow(now + 400);
     expect(batches()).toHaveLength(1);
     const [, bytes, target] = batches()[0];
-    expect(target).toBe('host');
+    expect(target).toBe(host.uid);
     expect(bytes.length).toBeLessThanOrEqual(1100);
     expect(decodeEnvelope(bytes).restingShots?.contacts).toHaveLength(2);
-    await vi.waitFor(() => {
-      expect(host.session.getBallisticsEngine().activeProjectiles.filter(p => p.isResting)).toHaveLength(2);
-    });
+    await flushBus();
+    expect(host.session.getBallisticsEngine().activeProjectiles.filter(p => p.isResting)).toHaveLength(2);
   });
 
   it('repacks an oversized inbound Ch1 batch once for both observers with no echo', async () => {
-    const { host, raw, receivers } = await room(2);
+    const { host, raw, inject, observerUids } = await room(2);
     const contacts = Array.from({ length: 64 }, (_, i) => contact(i));
     const bytes = encodeEnvelope({ restingShots: { contacts, mapId: 0, resetSequence: host.mp.getArenaEpoch() } });
     expect(bytes.length).toBeGreaterThan(1100);
-    const receive = receivers.get('ch1-state')!;
-    receive(bytes, 'pilot');
-    receive(bytes, 'pilot');
+    inject(1, bytes);
+    inject(1, bytes);
     const packets = raw.mock.calls.filter(([ch]) => ch === 1);
     const sharedBytes = new Set(packets.map(([, data]) => data));
     expect(sharedBytes.size).toBeGreaterThan(1);
     expect(packets.length).toBe(sharedBytes.size * 2);
     for (const data of sharedBytes) {
       expect(data.length).toBeLessThanOrEqual(1100);
-      expect(packets.filter(([, b]) => b === data).map(([, , id]) => id).sort()).toEqual(['viewer0', 'viewer1']);
+      expect(packets.filter(([, b]) => b === data).map(([, , id]) => id).sort()).toEqual([...observerUids].sort());
     }
     expect([...sharedBytes].flatMap(b => decodeEnvelope(b).restingShots!.contacts)).toEqual(contacts);
     const engine = host.session.getBallisticsEngine();
@@ -164,12 +163,11 @@ describe('Combat publication and forwarding', () => {
     expect(host.session.getLatestRenderFrame()).toBe(frame);
   });
 
-  it('keeps migration frozen on both combat channels and never broadcasts a denied burst', async () => {
-    const { host, raw, receivers } = await room(1);
-    const migration = host.mp.getHostMigrationController();
-    const freeze = vi.spyOn(migration, 'isMutationFrozen').mockReturnValue(true);
+  it('keeps both combat channels frozen during an outage and never broadcasts a denied burst', async () => {
+    const { host, pilot, raw, inject } = await room(1);
+    const freeze = vi.spyOn(host.mp, 'isMutationFrozen').mockReturnValue(true);
     const fireShot = { shotId: 1, shooterId: 103, muzzlePos: position, muzzleVel: { x: 24, y: 0, z: 0 } };
-    host.mp.sendCombatRelay('pilot', { fireShot });
+    host.mp.sendCombatRelay(pilot.uid, { fireShot });
     expect(host.mp.sendRestingBatch({ contacts: [contact(1)] })).toBe(false);
     expect(raw).not.toHaveBeenCalled();
     freeze.mockRestore();
@@ -177,9 +175,8 @@ describe('Combat publication and forwarding', () => {
     host.session.applyRefereeCommand('pause-toggle');
     const tick = vi.spyOn(host.mp, 'publishAuthoritativeMatchTick');
     const fire = vi.spyOn(host.session.getRefereeEngine(), 'tryFire');
-    const receive = receivers.get('ch2-combat')!;
     for (let shotId = 1; shotId <= 3; ++shotId) {
-      receive(encodeEnvelope({ fireShot: { ...fireShot, shotId } }), 'pilot');
+      inject(2, encodeEnvelope({ fireShot: { ...fireShot, shotId } }));
     }
     expect(fire).toHaveBeenCalledTimes(3);
     expect(host.session.getBallisticsEngine().activeProjectiles).toHaveLength(0);
@@ -190,7 +187,7 @@ describe('Combat publication and forwarding', () => {
   });
 
   it('accounts and relays a burst immediately but publishes one snapshot per frame and only scheduled ticks', async () => {
-    const { host, raw, receivers } = await room(2);
+    const { host, pilot, raw, inject } = await room(2);
     const session = host.session;
     const projection = session as unknown as { buildMatchSnapshot(): unknown; buildRenderFrame(): unknown };
     const snapshots = vi.spyOn(projection, 'buildMatchSnapshot');
@@ -198,21 +195,20 @@ describe('Combat publication and forwarding', () => {
     const fire = vi.spyOn(session.getRefereeEngine(), 'tryFire');
     const hit = vi.spyOn(session, 'applyRemoteArmorHit');
     const tick = vi.spyOn(host.mp, 'publishAuthoritativeMatchTick');
-    const receive = receivers.get('ch2-combat')!;
     for (let shotId = 1; shotId <= 6; ++shotId) {
       const muzzle = encodeEnvelope({ fireShot: {
         shotId, shooterId: 103, muzzlePos: position, muzzleVel: { x: 24, y: 0, z: 0 },
         ammoType: AmmoType.AMMO_17MM,
       } });
       const report = encodeEnvelope({ hitReport: { attackerId: 103, shotId, victimId: 3, impactSpeed: 24 } });
-      for (const bytes of [muzzle, muzzle, report, report]) receive(bytes, 'pilot');
+      for (const bytes of [muzzle, muzzle, report, report]) inject(2, bytes);
     }
     expect(fire).toHaveBeenCalledTimes(6);
     expect(hit).toHaveBeenCalledTimes(6);
     const packets = raw.mock.calls.filter(([ch]) => ch === 2);
     expect(packets).toHaveLength(24);
     expect(new Set(packets.map(([, data]) => data)).size).toBe(12);
-    expect(packets.some(([, , id]) => id === 'pilot')).toBe(false);
+    expect(packets.some(([, , id]) => id === pilot.uid)).toBe(false);
     for (const spy of [renders, snapshots, host.publish, tick]) expect(spy).not.toHaveBeenCalled();
     session.stepFrame(1 / 60);
     host.bridge.pumpNow(now + 16);

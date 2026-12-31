@@ -240,11 +240,3 @@ message TerritoryControlState {
   bool blue_active = 8;
   uint32 high_ground_holder = 9; // 0 unoccupied, 1 red, 2 blue
 }
-
-// Only used if a full roster with buffs exceeds one sequenced datagram.
-message TickPart {
-  uint64 frame_id = 1;
-  uint32 index = 2;
-  uint32 count = 3;
-  bytes data = 4;
-}

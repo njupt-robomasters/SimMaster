@@ -1,0 +1,76 @@
+import { canReceiveHostTransfer, type PeerConnectionPath, type RoomMemberView } from '@/contracts';
+import type { ArenaHudMemberInfo } from '@/ui/hud/hudTypes';
+import { SM_THEME } from '../arenaTheme';
+
+export interface SeatBadgeInfo {
+  short: string;
+  full: string;
+  color: string;
+  team: 'red' | 'blue' | 'spectator';
+}
+
+const SEAT_ROLE_LABELS: Readonly<Record<number, string>> = { 1: '重装', 3: '步兵', 4: '步兵', 6: '空中', 7: '哨兵' };
+
+export function formatSeatBadge(robotId: number, role: number): SeatBadgeInfo {
+  if (role !== 0 || robotId <= 0) return { short: '观战', full: '观众', color: '#7A92AD', team: 'spectator' };
+  const isBlue = robotId >= 100;
+  const num = isBlue ? robotId - 100 : robotId;
+  const roleName = SEAT_ROLE_LABELS[num] ?? '战车';
+  return isBlue
+    ? { short: `蓝${num}`, full: `蓝 ${num} ${roleName}`, color: SM_THEME.blue, team: 'blue' }
+    : { short: `红${num}`, full: `红 ${num} ${roleName}`, color: SM_THEME.red, team: 'red' };
+}
+
+const LINKS: Record<PeerConnectionPath | 'offline', [string, string]> = {
+  'local-host': ['本机', '#34D399'],
+  lan: ['局域网直连', '#34D399'],
+  direct: ['直连', '#38BDF8'],
+  relay: ['中继', '#FBBF24'],
+  'steam-sdr': ['Steam 中继', '#FBBF24'],
+  connecting: ['连接中', '#F4A261'],
+  offline: ['重连中', '#FCA5A5'],
+};
+
+export function resolveHoverMemberLinkInfo(
+  member: { isSelf?: boolean; isOnline?: boolean; connectionPath?: PeerConnectionPath; rttMs?: number | null },
+  self = member.isSelf,
+) {
+  const path = member.connectionPath === 'local-host' ? 'connecting' : member.connectionPath ?? 'connecting';
+  const tone = self ? 'local-host' : member.isOnline === false ? 'offline' : path;
+  const [label, color] = LINKS[tone];
+  const ms = self ? 0 : tone === 'offline' || tone === 'connecting' ? null : member.rttMs;
+  const rtt = typeof ms === 'number' && Number.isFinite(ms) && ms >= 0 ? ms : null;
+  return {
+    label, color, tone,
+    rttLabel: rtt === null ? '--' : rtt < 1 ? '<1 ms' : `${Math.round(rtt)} ms`,
+    rttColor: rtt === null ? '#8B9AAC' : rtt >= 150 ? '#FF6B77' : rtt >= 80 ? '#F4A261' : '#36D97C',
+  };
+}
+
+export function buildHudMembersByRobotId({
+  members, selfUid, hostUid, ownerUid,
+}: {
+  members: readonly RoomMemberView[];
+  selfUid?: string | null;
+  hostUid: string | null;
+  ownerUid: string | null;
+}): Map<number, ArenaHudMemberInfo> {
+  const map = new Map<number, ArenaHudMemberInfo>();
+  const self = members.find((m) => m.uid === selfUid && m.isOnline && m.isVerifiedIdentity);
+  const host = self?.uid === hostUid;
+  for (const member of members) {
+    const { robotId, uid, displayName, isOnline, isAdmin, connectionPath, rttMs } = member;
+    if (member.role !== 0 || robotId <= 0 || (!isOnline && map.get(robotId)?.isOnline)) continue;
+    const isHost = uid === hostUid;
+    const eligible = !!self && !isHost && canReceiveHostTransfer(member, self.uid);
+    map.set(robotId, {
+      robotId, uid, displayName, isOnline, isHost, isAdmin, connectionPath,
+      isActingHost: isHost && !!ownerUid && hostUid !== ownerUid,
+      canTransferHost: host && eligible,
+      canKick: eligible && uid !== ownerUid && (host || (self.isAdmin && !isAdmin)),
+      isSelf: uid === selfUid,
+      rttMs: uid === selfUid ? 0 : isOnline && rttMs >= 0 ? rttMs : undefined,
+    });
+  }
+  return map;
+}

@@ -75,24 +75,7 @@ export function RobotPrecisionRefereeMenu({
               : '未上线（待命）';
 
   const displayLevel = Math.max(1, Math.min(10, Math.round(unit?.level ?? 1)));
-  const isTargetSelf = Boolean(
-    member?.isSelf || (localRobotId !== null && localRobotId > 0 && robotId === localRobotId),
-  );
-  const isTargetHost = Boolean(member?.isHost);
-  const memberActionsLocked = isTargetSelf || isTargetHost;
-  const adminDisabledReason = isTargetHost
-    ? isTargetSelf
-      ? '您是房主，已拥有全部管理权限'
-      : '房主默认拥有管理权限，不可变更'
-    : isTargetSelf
-      ? '您已是管理员，不可修改自身权限'
-      : undefined;
-  const kickDisabledReason = isTargetSelf
-    ? '不能踢出自己'
-    : isTargetHost
-      ? '不能踢出房主'
-      : undefined;
-
+  const allowTransfer = member?.canTransferHost && member.isOnline && member.uid && unit?.isOnline;
   return (
     <div
       className="pointer-events-auto fixed z-50 w-[276px] max-h-[calc(100vh-120px)] overflow-y-auto sm-scroll rounded-[4px] border p-2.5 shadow-2xl"
@@ -310,50 +293,40 @@ export function RobotPrecisionRefereeMenu({
       </div>
 
       {/* Room member management */}
-      {!ctxMenu.refereeOnly && (member || onMemberAction) && (
+      {!ctxMenu.refereeOnly && member && onMemberAction && (member.canTransferHost || member.canKick) && (
         <div className="mt-2 grid grid-cols-2 gap-1.5 border-t border-[#22344D] pt-2">
-          <button
-            type="button"
-            disabled={memberActionsLocked}
-            data-member-action="toggle-admin"
-            title={adminDisabledReason}
-            onClick={() => {
-              if (memberActionsLocked) return;
-              onMemberAction?.('toggle-admin', robotId);
-              onClose();
-            }}
-            className={
-              memberActionsLocked
-                ? 'rounded-[3px] border border-[#344052] bg-[#1A212C] py-1 text-[10.4px] font-semibold text-[#7D8A9C] opacity-45 cursor-not-allowed'
-                : 'rounded-[3px] border border-[#8F6A2E] bg-[#3B2E1A] py-1 text-[10.4px] font-semibold text-[#E8C37D] hover:brightness-110'
-            }
-          >
-            {memberActionsLocked ? '已是管理员' : member?.isAdmin ? '撤销管理员' : '设为管理员'}
-          </button>
-          <button
-            type="button"
-            disabled={memberActionsLocked}
-            data-member-action="kick"
-            title={kickDisabledReason}
-            onClick={() => {
-              if (memberActionsLocked) return;
-              onMemberAction?.('kick', robotId);
-              onClose();
-            }}
-            className={
-              memberActionsLocked
-                ? 'rounded-[3px] border border-[#344052] border-l-[3px] bg-[#1A212C] py-1 text-[10.4px] font-semibold text-[#7D8A9C] opacity-45 cursor-not-allowed'
-                : 'rounded-[3px] border border-[#D9424A] border-l-[3px] bg-[#2B313B] py-1 text-[10.4px] font-semibold text-[#F2F5F8] hover:brightness-110'
-            }
-          >
-            踢出战车
-          </button>
-          {member?.canTransferHost && member.isOnline && member.peerId && unit?.isOnline && !memberActionsLocked && onMemberAction && (
+          {member.canTransferHost && (
+            <button
+              type="button"
+              data-member-action="toggle-admin"
+              onClick={() => {
+                onMemberAction('toggle-admin', robotId, member.uid);
+                onClose();
+              }}
+              className="rounded-[3px] border border-[#8F6A2E] bg-[#3B2E1A] py-1 text-[10.4px] font-semibold text-[#E8C37D] hover:brightness-110"
+            >
+              {member.isAdmin ? '撤销管理员' : '设为管理员'}
+            </button>
+          )}
+          {member.canKick && (
+            <button
+              type="button"
+              data-member-action="kick"
+              onClick={() => {
+                onMemberAction('kick', robotId, member.uid);
+                onClose();
+              }}
+              className="rounded-[3px] border border-[#D9424A] border-l-[3px] bg-[#2B313B] py-1 text-[10.4px] font-semibold text-[#F2F5F8] hover:brightness-110"
+            >
+              踢出战车
+            </button>
+          )}
+          {allowTransfer && (
             <button
               type="button"
               data-member-action="transfer-host"
               onClick={() => {
-                onMemberAction('transfer-host', robotId, member.peerId);
+                onMemberAction('transfer-host', robotId, member.uid);
                 onClose();
               }}
               className="col-span-2 rounded-[3px] border border-[#38BDF8]/65 bg-[#10263B] py-1 text-[10.4px] font-semibold text-[#7CE6FC] hover:brightness-110 cursor-pointer"

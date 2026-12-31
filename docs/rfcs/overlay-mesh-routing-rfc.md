@@ -1,9 +1,6 @@
-# 去中心化覆盖网络层（Overlay Mesh）、链路状态路由与拓扑诊断图架构预研 RFC
+# 已废止 · 覆盖网络与链路状态路由预研 RFC
 
-> **文档路径**：`agents/future/notes/overlay-mesh-routing-rfc.md`  
-> **归属阶段**：远期演进架构预研（Post-Parity Backlog，承接 [`agents/review/FUTURE-ROADMAP.md`](../../review/FUTURE-ROADMAP.md) §2.2）  
-> **实施红线**：本 RFC 为纯架构预研与详细设计规范；在 1:1 原版对齐主线未全部冻结前，**不提前改写线上网络层**。待立项实施时，工程师可直接按本文接口、字节布局与状态机逐模块编码落地。  
-> **目标代码锚点**：`web/src/net/UnifiedMultiplayerManager.ts`、`web/src/net/WebRtcRoomTransport.ts`、`web/src/net/HostMigrationController.ts`、`web/src/net/WebRtcPathDiagnosis.ts`、`web/src/contracts/NetworkTypes.ts`、`web/src/ui/panels/UnifiedMultiplayerLobby.tsx`
+> 本文仅存档历史设计。联机采用纯星型，当前实现与验收以[硬契约第 2 节](../specs/ARCHITECTURE-CONTRACT.md)为准。后文的「当前实现」、文件与规划均指提案当时的版本。
 
 ---
 

@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict';
-import { closeSync, mkdirSync, openSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, unlinkSync, writeFileSync } from 'node:fs';
 import { cpus, platform, arch } from 'node:os';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
-import { assertCoalesced, combatSeats, roomEntry, runRoom } from './room.mjs';
+import { assertCoalesced, combatSeats, roomEntry, runRoom, seatsEntry } from './room.mjs';
 import { groupFrames, runeTransitions } from './runeTransitions.mjs';
 import { structures, structureTracker } from './structures.mjs';
 import { combatEntry, loadScenario, newRun, repo } from './source.mjs';
@@ -103,9 +103,10 @@ function paired(modules, build, warmup, samplesPerBlock, check) {
 }
 
 const run = newRun();
-const entry = combatEntry + roomEntry;
-const baseline = await loadScenario(run, 'baseline', before, entry);
-const candidate = await loadScenario(run, 'candidate', after, entry);
+// Historical CPU baselines can predate the star transport. Always compare combat and seats.
+const baseline = await loadScenario(run, 'baseline', before, source =>
+  combatEntry + (existsSync(join(source, 'net', 'IRoomTransport.ts')) ? roomEntry : seatsEntry));
+const candidate = await loadScenario(run, 'candidate', after, combatEntry + roomEntry);
 const modules = [baseline.mod, candidate.mod];
 const seats = combatSeats(baseline.mod);
 assert.deepEqual(combatSeats(candidate.mod), seats);
@@ -165,7 +166,7 @@ const report = {
   }),
 };
 report.room = {
-  baseline: await runRoom(baseline.mod, seats, 10),
+  baseline: baseline.mod.createRoomBus ? await runRoom(baseline.mod, seats, 10) : null,
   candidate: await runRoom(candidate.mod, seats, 10),
 };
 const path = join(run, 'results.json');

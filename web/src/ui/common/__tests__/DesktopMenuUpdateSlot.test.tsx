@@ -537,7 +537,6 @@ describe('DesktopMenuUpdateSlot state matrix & command actions', () => {
       session: {} as never,
       assets: {} as never,
       multiplayer: {} as never,
-      turnResolver: {} as never,
       engineBridge: bridge,
       registerCustomPackage: () => {},
       switchArenaPreview: async () => {},

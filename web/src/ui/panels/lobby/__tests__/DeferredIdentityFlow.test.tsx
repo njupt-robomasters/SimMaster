@@ -11,6 +11,7 @@ import {
 import { getPlatformSystemUsername } from '@/app/PlatformShellAdapter';
 import { LocalEngineBridge } from '@/app/runtime/LocalEngineBridge';
 import {
+  bindMultiplayerStoreSync,
   joinRoomByCodeAndSync,
   registerRuntimeCommands,
 } from '@/app/runtime/RuntimeCommandRegistrar';
@@ -18,6 +19,8 @@ import { I18nProvider, BUILTIN_FALLBACK_EN, BUILTIN_FALLBACK_ZH } from '@/i18n';
 import { LocalEngineClient, type EngineWebSocketLike } from '@/net/LocalEngineClient';
 import { IdentityService } from '@/identity';
 import { SystemIdentityTab } from '@/ui/settings/SystemIdentityTab';
+import { recoveryRoom } from '@/net/__tests__/roomRecoveryFixture';
+import { APP_VERSION } from '@/net/ProtoCodec';
 import { useAppStore } from '@/store';
 import { IdentityModal } from '@/ui/panels/IdentityModal';
 import { MainMenuPanel } from '@/ui/panels/MainMenuPanel';
@@ -95,29 +98,19 @@ function makeIdentity(displayName: string): PlayerIdentityRecord {
 }
 
 const OPEN_ROOM: RoomDirectoryEntry = {
-  roomId: 'room-open-1',
+  protocolVersion: APP_VERSION,
   roomCode: '482916',
   roomName: '华南公开对抗房',
-  hostName: 'CaptainA',
-  arenaId: 'rmuc2027_7v7',
-  venueId: 'default_studio',
   format: '7V7',
   memberCount: 3,
-  maxMembers: 14,
   hasPassword: false,
-  allowDirectControl: true,
-  source: 'webrtc-public',
-  rttMs: 24,
-  lastSeenMs: 1_700_000_000_000,
 };
 
 const LOCKED_ROOM: RoomDirectoryEntry = {
   ...OPEN_ROOM,
-  roomId: 'room-locked-2',
   roomCode: '778899',
   roomName: '队内加密训练房',
   hasPassword: true,
-  source: 'webrtc-public',
 };
 
 const ENGINE_WELCOME_WITH_USER: EngineWelcomePayload = {
@@ -235,7 +228,7 @@ describe('Deferred Multiplayer Identity Flow', () => {
     expect(container.querySelector('[data-identity-modal]')).toBeNull();
 
     // Commit to joining open room -> IdentityModal opens, joinRoom NOT called yet
-    click(container.querySelector(`[data-lobby-join-room="${OPEN_ROOM.roomId}"]`));
+    click(container.querySelector(`[data-lobby-join-room="${OPEN_ROOM.roomCode}"]`));
     expect(joinRoomSpy).not.toHaveBeenCalled();
     expect(useAppStore.getState().openOverlays.identityModal).toBe(true);
     expect(container.querySelector('[data-identity-modal]')).not.toBeNull();
@@ -261,12 +254,12 @@ describe('Deferred Multiplayer Identity Flow', () => {
     expect(joinRoomSpy).toHaveBeenCalledWith(OPEN_ROOM);
 
     // Subsequent join with existing identity proceeds immediately without IdentityModal
-    click(container.querySelector(`[data-lobby-join-room="${OPEN_ROOM.roomId}"]`));
+    await clickAsync(container.querySelector(`[data-lobby-join-room="${OPEN_ROOM.roomCode}"]`));
     expect(useAppStore.getState().openOverlays.identityModal).toBe(false);
     expect(joinRoomSpy).toHaveBeenCalledTimes(2);
   });
 
-  it('defers identity across password join, direct room-code join (including pasted legacy share tokens), removes 分享码 UI, and cancels cleanly', async () => {
+  it('defers identity across password join, direct room-code join (including pasted room invites), removes 分享码 UI, and cancels cleanly', async () => {
     const joinRoomSpy = vi.fn().mockResolvedValue(undefined);
     const joinCodeSpy = vi.fn().mockResolvedValue(undefined);
     const createIdentitySpy = vi.fn(async (name: string) => {
@@ -300,7 +293,7 @@ describe('Deferred Multiplayer Identity Flow', () => {
     expect(container.querySelector('[data-lobby-import-share-btn]')).toBeNull();
 
     // 1. Locked room opens password dialog first (NOT identity modal)
-    click(container.querySelector(`[data-lobby-join-room="${LOCKED_ROOM.roomId}"]`));
+    click(container.querySelector(`[data-lobby-join-room="${LOCKED_ROOM.roomCode}"]`));
     expect(useAppStore.getState().openOverlays.identityModal).toBe(false);
     const pwdInput = container.querySelector<HTMLInputElement>('[data-join-password-input]');
     expect(pwdInput).not.toBeNull();
@@ -385,6 +378,39 @@ describe('Deferred Multiplayer Identity Flow', () => {
     expect(joinCodeSpy).toHaveBeenLastCalledWith('SMROOM-654321', undefined);
   });
 
+  it('keeps a rejected guest in the lobby with one password warning, then accepts the corrected password', async () => {
+    const { client, code, dispose } = await recoveryRoom([], 'training');
+    const viewer = await client('guest');
+    bindMultiplayerStoreSync(viewer);
+    const preview = vi.fn().mockResolvedValue(undefined);
+    const store = useAppStore.getState();
+    store.setIdentity(viewer.getActiveIdentity());
+    store.registerCommands({
+      joinRoomByCode: (room, password) => joinRoomByCodeAndSync(viewer, preview, room, password),
+    });
+    store.enterMultiplayer();
+    const container = await mount(<UnifiedMultiplayerLobby />);
+    const button = container.querySelector<HTMLButtonElement>('[data-lobby-join-code-btn]')!;
+    const password = container.querySelector<HTMLInputElement>('[data-lobby-room-password-input]');
+    try {
+      setInputValue(container.querySelector<HTMLInputElement>('[data-lobby-room-code-input]'), code);
+      setInputValue(password, 'wrong');
+      await clickAsync(button);
+      expect(useAppStore.getState().toastNotifications).toMatchObject([{ kind: 'warning', message: '房间密码错误' }]);
+      expect(useAppStore.getState().screen).toBe('lobby');
+      expect(useAppStore.getState().currentRoom).toBeNull();
+      expect(preview).not.toHaveBeenCalled();
+      expect(button.disabled).toBe(false);
+      setInputValue(password, 'training');
+      await clickAsync(button);
+      expect(useAppStore.getState().currentRoom?.roomCode).toBe(code);
+      expect(useAppStore.getState().screen).toBe('arena');
+      expect(useAppStore.getState().selectedTeam).toBe('spectator');
+    } finally {
+      await act(async () => { await dispose(); });
+    }
+  });
+
   it('enters 3D Arena directly as a spectator when joining by room code or lobby room (skipping intermediate waiting room page)', async () => {
     const startSoloSpy = vi.fn().mockImplementation(async (params) => {
       const st = useAppStore.getState();
@@ -395,15 +421,12 @@ describe('Deferred Multiplayer Identity Flow', () => {
       st.setScreen('arena');
     });
     const fakeSnap = {
-      roomId: 'room_482916',
       roomCode: '482916',
       roomName: '华南公开对抗房',
       arenaId: 'rmul2027_3v3' as const,
       venueId: 'default_studio' as const,
       format: '3V3' as const,
-      maxMembers: 6,
       hasPassword: false,
-      transportKind: 'webrtc' as const,
       rules: useAppStore.getState().lobbyRules,
       members: [],
       seatEligibility: { canJoinCombatSeat: true, forcedRole: 0 as const, lockReason: null, guidanceAction: 'none' as const, guidanceMessage: null },
@@ -445,7 +468,6 @@ describe('Deferred Multiplayer Identity Flow', () => {
       session: {} as never,
       assets: {} as never,
       multiplayer: fakeMp as never,
-      turnResolver: {} as never,
       engineBridge: {} as never,
       registerCustomPackage: vi.fn(),
       switchArenaPreview: vi.fn().mockResolvedValue(undefined),
@@ -511,11 +533,11 @@ describe('Deferred Multiplayer Identity Flow', () => {
       Array.from(container.querySelectorAll('button')).some((b) => b.textContent?.includes('全部')),
     ).toBe(false);
 
-    // Displays ALL discovered rooms (both public & LAN) directly in the unified room list
+    // Displays both same-version rooms in the unified room list
     const roomList = container.querySelector('[data-lobby-room-list]');
     expect(roomList).not.toBeNull();
-    expect(roomList!.querySelector(`[data-lobby-join-room="${OPEN_ROOM.roomId}"]`)).not.toBeNull();
-    expect(roomList!.querySelector(`[data-lobby-join-room="${LOCKED_ROOM.roomId}"]`)).not.toBeNull();
+    expect(roomList!.querySelector(`[data-lobby-join-room="${OPEN_ROOM.roomCode}"]`)).not.toBeNull();
+    expect(roomList!.querySelector(`[data-lobby-join-room="${LOCKED_ROOM.roomCode}"]`)).not.toBeNull();
     expect(container.querySelector('[data-lobby-room-count]')?.textContent).toBe('2');
 
     // Inline editable "我的昵称" when identity does not exist yet -> saving creates identity immediately
@@ -727,79 +749,29 @@ describe('Desktop OS Username Prefill & IdentityModal onIdentityReady', () => {
 });
 
 describe('Join Match Room Row Cleanup & IdentityModal Polish (WT-39)', () => {
-  it('omits 公网联机, membersRatio, hostName, and all latency (-- / ms) from Join Match room rows while keeping format, room code, fairness summary, and LAN badge', async () => {
-    const publicRoom: RoomDirectoryEntry = {
-      roomId: 'room-pub-clean',
-      roomCode: '482916',
-      roomName: '7V7 公开对抗房',
-      hostName: 'HiddenHostCaptain',
-      arenaId: 'rmuc2027_7v7',
-      venueId: 'default_studio',
-      format: '7V7',
-      memberCount: 3,
-      maxMembers: 14,
-      hasPassword: false,
-      allowDirectControl: true,
-      source: 'webrtc-public',
-      rttMs: 28,
-      lastSeenMs: 1_700_000_000_000,
-    };
-    const labNoDirectRoom: RoomDirectoryEntry = {
-      roomId: 'room-lab-clean',
-      roomCode: '778899',
-      roomName: '实验平地训练房',
-      hostName: 'LabHostHidden',
-      arenaId: 'lab_flat',
-      venueId: 'default_studio',
-      format: 'LAB',
-      memberCount: 1,
-      maxMembers: 14,
-      hasPassword: true,
-      allowDirectControl: false,
-      source: 'webrtc-public',
-      rttMs: 2,
-      lastSeenMs: 1_700_000_000_000,
-    };
-    const publicNoRttRoom: RoomDirectoryEntry = {
-      ...publicRoom,
-      roomId: 'room-pub-nortt',
-      roomCode: '112233',
-      roomName: '无延迟字段公开房',
-      rttMs: undefined,
-    };
-
-    useAppStore.getState().setRooms([publicRoom, labNoDirectRoom, publicNoRttRoom]);
+  it('shows only room name, lock, format, code and online count while allowing spectators over capacity', async () => {
+    const lab = { ...LOCKED_ROOM, roomName: '实验平地训练房', format: 'LAB', memberCount: 1 };
+    useAppStore.getState().setRooms([{ ...OPEN_ROOM, memberCount: 20 }, lab]);
     useAppStore.getState().enterMultiplayer();
     const container = await mount(<UnifiedMultiplayerLobby />);
 
-    const pubRow = container.querySelector('[data-lobby-room-row="room-pub-clean"]');
-    expect(pubRow).not.toBeNull();
-    expect(pubRow!.textContent).toContain('7V7 公开对抗房');
-    expect(pubRow!.textContent).toContain('7V7');
-    expect(pubRow!.textContent).toContain('#482916');
-    expect(pubRow!.textContent).toContain('允许直控');
-    expect(pubRow!.textContent).not.toContain('公网联机');
-    expect(pubRow!.textContent).not.toContain('Public Match');
-    expect(pubRow!.textContent).not.toContain('HiddenHostCaptain');
-    expect(pubRow!.textContent).not.toContain('3/14');
-    expect(pubRow!.textContent).not.toContain('28 ms');
-    expect(pubRow!.textContent).not.toContain('--');
+    const pubRow = container.querySelector('[data-lobby-room-row="482916"]')!;
+    expect(pubRow.textContent).toContain(OPEN_ROOM.roomName);
+    expect(pubRow.textContent).toContain('7V7');
+    expect(pubRow.textContent).toContain('#482916');
+    expect(pubRow.querySelector('[data-lobby-member-count]')?.textContent).toBe('20 人在线');
+    expect(pubRow.querySelector<HTMLButtonElement>('button')!.disabled).toBe(false);
+    expect(pubRow.querySelector('[aria-label="需要密码"]')).toBeNull();
 
-    const labRow = container.querySelector('[data-lobby-room-row="room-lab-clean"]');
-    expect(labRow).not.toBeNull();
-    expect(labRow!.textContent).toContain('实验平地训练房');
-    expect(labRow!.textContent).toContain('平地');
-    expect(labRow!.textContent).toContain('#778899');
-    expect(labRow!.textContent).toContain('禁止直控');
-    expect(labRow!.textContent).not.toContain('LabHostHidden');
-    expect(labRow!.textContent).not.toContain('1/14');
-    expect(labRow!.textContent).not.toContain('2 ms');
-    expect(labRow!.textContent).not.toContain('--');
-
-    const noRttRow = container.querySelector('[data-lobby-room-row="room-pub-nortt"]');
-    expect(noRttRow).not.toBeNull();
-    expect(noRttRow!.textContent).not.toContain('--');
-    expect(noRttRow!.textContent).not.toContain('ms');
+    const labRow = container.querySelector('[data-lobby-room-row="778899"]')!;
+    expect(labRow.textContent).toContain('实验平地训练房');
+    expect(labRow.textContent).toContain('平地');
+    expect(labRow.textContent).toContain('#778899');
+    expect(labRow.querySelector('[aria-label="需要密码"]')).not.toBeNull();
+    expect(labRow.querySelector('[data-lobby-member-count]')?.textContent).toBe('1 人在线');
+    for (const row of [pubRow, labRow]) {
+      expect(row.textContent).not.toMatch(/直控|公网联机|Public Match|NAT|--|ms|\d+\s*\/\s*\d+/);
+    }
   });
 
   it.each(['modal', 'settings'])('discards replaced backups and ignores late file reads after a paste in %s', async (which) => {

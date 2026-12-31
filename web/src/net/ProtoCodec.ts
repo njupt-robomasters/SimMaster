@@ -1,6 +1,7 @@
 import protobuf from 'protobufjs';
 import type { DataChannelIndex } from '@/contracts';
-import { isNatType, type NatType } from '@/contracts/NatTypes';
+import type { MatchStartingFormations, PeerConnectionPath } from '@/contracts';
+import type { ParticipantNotice } from './multiplayer/ParticipantPresence';
 import protoDescriptor from '@/contracts/proto-descriptor.json';
 
 /**
@@ -22,21 +23,13 @@ export const MAX_ORES_PER_FRAME = 256;
 // Proto3 Enum Constants (1:1 with proto/*.proto)
 // ============================================================================
 
-export const HelloRejectCode = {
-  NONE: 0,
-  APP_VERSION_MISMATCH: 1,
-  DUPLICATE_IDENTITY: 2,
-  ROOM_CODE_MISMATCH: 3,
-} as const;
-export type HelloRejectCodeValue = (typeof HelloRejectCode)[keyof typeof HelloRejectCode];
-
 export const JoinRejectCode = {
   NONE: 0,
   ROOM_LOCKED: 1,
   WRONG_PASSWORD: 2,
   MEMBERSHIP_ENDED: 3,
-  MISSING_ROBOT: 4,
-  ROOM_CHANGED: 5,
+  INVALID_IDENTITY: 4,
+  VERSION_MISMATCH: 5,
 } as const;
 export type JoinRejectCodeValue = (typeof JoinRejectCode)[keyof typeof JoinRejectCode];
 
@@ -44,7 +37,6 @@ export const SeatRejectCode = {
   NONE: 0,
   UNAVAILABLE: 1,
   OCCUPIED: 2,
-  MISSING_ROBOT: 3,
 } as const;
 export type SeatRejectCodeValue = (typeof SeatRejectCode)[keyof typeof SeatRejectCode];
 
@@ -52,26 +44,24 @@ export const MembershipEndCode = {
   UNKNOWN: 0,
   HOST_CLOSED: 1,
   KICKED: 2,
-  KICKED_SPECTATOR: 3,
   SESSION_REPLACED: 4,
 } as const;
 export type MembershipEndCodeValue = (typeof MembershipEndCode)[keyof typeof MembershipEndCode];
-
-export const JoinIntent = { EXPLICIT: 1, RELOAD: 2, AUTOMATIC: 3 } as const;
-export type JoinIntentValue = (typeof JoinIntent)[keyof typeof JoinIntent];
 
 export const RoomCommandKind = {
   NONE: 0,
   SEAT_UPDATE: 1,
   RENAME_MEMBER: 2,
   SET_READY: 3,
-  STAGE_CHANGE: 4,
   KICK_MEMBER: 5,
-  KICK_ALL_MEMBERS: 6,
-  KICK_ALL_SPECTATORS: 7,
   SET_ADMIN: 8,
   REVOKE_ADMINS: 9,
   SELECT_VEHICLE: 10,
+  TRANSFER_HOST: 11,
+  RECLAIM_HOST: 12,
+  LEAVE: 13,
+  REQUEST_STATE: 14,
+  HEARTBEAT: 15,
 } as const;
 export type RoomCommandKindValue = (typeof RoomCommandKind)[keyof typeof RoomCommandKind];
 
@@ -122,16 +112,6 @@ export const PlayerActionType = {
 } as const;
 export type PlayerActionTypeValue = (typeof PlayerActionType)[keyof typeof PlayerActionType];
 
-export const PlayerFeedbackKind = {
-  REJECTED: 0,
-  ACCEPTED: 1,
-  DELIVERED: 2,
-  ADMIN_GRANTED: 3,
-  ADMIN_REVOKED: 4,
-  QUOTA_EXCEEDED: 5,
-} as const;
-export type PlayerFeedbackKindValue = (typeof PlayerFeedbackKind)[keyof typeof PlayerFeedbackKind];
-
 export const MatchWinReasonCode = {
   NONE: 0,
   BASE_DESTROYED: 1,
@@ -177,49 +157,34 @@ export interface OrePoseStateProto {
   holderRobotId?: number;
 }
 
-export interface HelloReqMsg {
-  appVersion?: string;
-  accountId?: string;
-  displayName?: string;
-  authToken?: string;
-  platformKind?: string;
-  platformId?: string;
-  roomCode?: string;
-  natType?: NatType;
-  resumeRoomId?: string;
-  supportsPasswordProof?: boolean;
-  joinIntent?: JoinIntentValue;
-  previousPeerId?: string;
+export interface JoinMsg {
+  appVersion: string;
+  pubKey: string;
+  name: string;
+  pwdHash: string;
+  sig: string;
 }
 
-export interface HelloRespMsg {
-  accepted?: boolean;
-  serverAppVersion?: string;
-  rejectCode?: number;
-  assignedPeerId?: string;
-  joinIntent?: JoinIntentValue;
+export interface WelcomeMsg {
+  epoch: number;
+  roomMeta: RoomMetaMsg;
+  matchTick?: MatchTickMsg;
+  props?: PropPoseStateMsg[];
 }
 
 export interface RoomMemberMsg {
-  peerId?: string;
-  accountId?: string;
-  displayName?: string;
-  role?: number;
-  robotId?: number;
-  isReady?: boolean;
-  isOwner?: boolean;
-  platformKind?: string;
-  platformId?: string;
-  joinSeq?: number;
-  isAdmin?: boolean;
-  processId?: number;
-  isOnline?: boolean;
-  address?: string;
-  natType?: NatType;
-}
-
-export interface MemberNetworkUpdateMsg {
-  natType?: NatType;
+  uid: string;
+  displayName: string;
+  role: number;
+  robotId: number;
+  isReady: boolean;
+  joinSeq: number;
+  isAdmin: boolean;
+  isOnline: boolean;
+  hasLocalEngine: boolean;
+  connectionPath: PeerConnectionPath;
+  rttMs: number;
+  lastShot?: number;
 }
 
 export interface LobbyRulesStateMsg {
@@ -231,7 +196,6 @@ export interface LobbyRulesStateMsg {
   minimapVisibility?: number;
   allowOverheadHealthBars?: boolean;
   showEnemyInfo?: boolean;
-  manualRules?: number;
   allowReturnToSpawn?: boolean;
   followHostRobotParams?: boolean;
 }
@@ -258,75 +222,26 @@ export interface RobotParametersStateMsg {
   directControlSpinAccelRadS2?: number;
 }
 
-export interface SimulationConfigStateMsg {
-  controlSource?: number;
-  firmwarePath?: string;
-  enableGdbDebug?: boolean;
-  gdbPort?: number;
-  visionNav?: number;
-  selectedWslDistro?: string;
-  selectedDockerTarget?: string;
-  dockerTarImportPath?: string;
-  virtualVideoDevice?: string;
-  virtualSerialDevice?: string;
-  selectedVehiclePackageId?: string;
-  targetSimSpeed?: number;
-  openOcdBoardId?: string;
-  slotVehicles?: Record<string, string>;
-}
-
 export interface RoomMetaMsg {
-  roomId?: string;
   roomName?: string;
-  hostAddress?: string;
-  hostPort?: number;
   mapId?: string;
-  format?: string;
   rules?: LobbyRulesStateMsg;
-  simConfig?: SimulationConfigStateMsg;
-  inArena?: boolean;
   members?: RoomMemberMsg[];
   revision?: number;
-  roomPassword?: string;
-  allowLanJoin?: boolean;
-  allowWanJoin?: boolean;
   hasPassword?: boolean;
-  networkMode?: number;
   acceptsNewConnections?: boolean;
   roomCode?: string;
   broadcastInLobby?: boolean;
   bgmEpochUnixMs?: number;
   robotParameters?: RobotParametersStateMsg;
-}
-
-export interface RoomEventMsg {
-  id?: number;
-  unixMs?: number;
-  text?: string;
-  textEn?: string;
-  severity?: number;
-  targetTeam?: number;
-}
-
-export type ProbeRoomMsg = Record<string, never>;
-
-export interface ProbeResultMsg {
-  serverName?: string;
-  memberCount?: number;
-  hasPassword?: boolean;
-}
-
-export interface JoinRoomReqMsg {
-  localOwnerToken?: string;
-  resumeRoomId?: string;
-  resumeResetSequence?: number;
-  resumeMap?: number;
-  lastEventId?: number;
-  robotProfiles?: string[];
-  displayName?: string;
-  robotId?: number;
-  roomPassword?: string;
-  processId?: number;
+  hostUid?: string;
+  ownerUid?: string;
+  epoch?: number;
+  arenaEpoch?: number;
+  venueId?: string;
+  startingFormations?: MatchStartingFormations;
+  slotVehicles?: Record<string, string>;
+  kicked?: string[];
 }
 
 export interface JoinRejectedMsg {
@@ -335,7 +250,7 @@ export interface JoinRejectedMsg {
 
 export interface RoomCommandMsg {
   kind?: number;
-  targetPeerId?: string;
+  targetUid?: string;
   value?: number;
   flag?: boolean;
   text?: string;
@@ -350,30 +265,16 @@ export interface UpdateConfigMsg {
   mapId?: number;
   changeMap?: boolean;
   rules?: LobbyRulesStateMsg;
-  simConfig?: SimulationConfigStateMsg;
-  roomName?: string;
-  roomPassword?: string;
-  networkMode?: number;
+  pwdHash?: string;
   acceptsNewConnections?: boolean;
   broadcastInLobby?: boolean;
-  allowLanJoin?: boolean;
-  allowWanJoin?: boolean;
+  venueId?: string;
+  startingFormations?: MatchStartingFormations;
   robotParameters?: RobotParametersStateMsg;
 }
 
 export interface MembershipEndedMsg {
   code?: number;
-}
-
-export interface RoomPingMsg {
-  timestampMs?: number;
-  pingSeq?: number;
-  lastRttMs?: number;
-}
-
-export interface RoomPongMsg {
-  timestampMs?: number;
-  pingSeq?: number;
 }
 
 export interface TerrainSyncState {
@@ -584,13 +485,6 @@ export interface MatchTickMsg {
   rune?: PowerRuneTickMsg;
 }
 
-export interface TickPartMsg {
-  frameId?: number;
-  index?: number;
-  count?: number;
-  data?: Uint8Array;
-}
-
 export interface FireShotMsg {
   shotId?: number;
   shooterId?: number;
@@ -701,15 +595,10 @@ export interface SightStateMsg {
   robotId?: number;
   mapId?: number;
   resetSequence?: number;
-  roomId?: string;
+  roomCode?: string;
   joinSeq?: number;
   muzzleSpeed?: number;
   graphics?: SightGraphicMsg[];
-}
-
-export interface FloorAmmoHeatmapMsg {
-  cells?: Uint8Array;
-  contacts?: RestingShotMsg[];
 }
 
 export interface ChassisOverpowerMsg {
@@ -733,25 +622,13 @@ export interface RefereeCommandMsg {
   value?: number;
 }
 
-export interface PlayerFeedbackMsg {
-  kind?: number;
-  action?: number;
-  amount?: number;
-}
-
-export interface ReliableEnvelopeBatchMsg {
-  envelopes?: NetEnvelopePayload[];
-}
-
 export interface NetEnvelopePayload {
-  helloReq?: HelloReqMsg;
-  helloResp?: HelloRespMsg;
+  join?: JoinMsg;
+  welcome?: WelcomeMsg;
+  presence?: ParticipantNotice;
   roomMeta?: RoomMetaMsg;
   matchTick?: MatchTickMsg;
-  roomEvent?: RoomEventMsg;
-  tickPart?: TickPartMsg;
   sightState?: SightStateMsg;
-  memberNetworkUpdate?: MemberNetworkUpdateMsg;
   clientFrame?: ClientFrameMsg;
   worldFrame?: WorldFrameMsg;
   hitReport?: HitReportMsg;
@@ -759,20 +636,12 @@ export interface NetEnvelopePayload {
   refereeCmd?: RefereeCommandMsg;
   fireShot?: FireShotMsg;
   propOverride?: PropOverrideCommandMsg;
-  floorAmmoHeatmap?: FloorAmmoHeatmapMsg;
-  probeRoom?: ProbeRoomMsg;
-  probeResult?: ProbeResultMsg;
-  joinRoomReq?: JoinRoomReqMsg;
   joinRejected?: JoinRejectedMsg;
   roomCommand?: RoomCommandMsg;
   seatRejected?: SeatRejectedMsg;
   updateConfig?: UpdateConfigMsg;
   membershipEnded?: MembershipEndedMsg;
-  roomPing?: RoomPingMsg;
-  roomPong?: RoomPongMsg;
-  reliableBatch?: ReliableEnvelopeBatchMsg;
   restingShots?: RestingShotsMsg;
-  playerFeedback?: PlayerFeedbackMsg;
 }
 
 export type NetEnvelopePayloadKind = keyof NetEnvelopePayload;
@@ -822,14 +691,6 @@ const DECODE_TO_OBJECT_OPTIONS: protobuf.IConversionOptions = {
   oneofs: true,
 };
 
-export interface EncodeEnvelopeOptions {
-  /**
-   * When true (default), `helloReq` must carry `APP_VERSION` (`0.13.0`)
-   * (automatically filled when omitted) and mismatches throw `ProtoVersionMismatchError`.
-   */
-  enforceVersionGate?: boolean;
-}
-
 export type VersionMismatchErrorCode =
   | 'VERSION_LOCAL_OUTDATED'
   | 'VERSION_REMOTE_OUTDATED'
@@ -874,92 +735,12 @@ export function validateAppVersion(version: string | undefined | null): boolean 
   return typeof version === 'string' && version === APP_VERSION;
 }
 
-function validIntent(value: unknown): value is JoinIntentValue {
-  return value === JoinIntent.AUTOMATIC || value === JoinIntent.EXPLICIT || value === JoinIntent.RELOAD;
-}
-
-export function validateHelloReq(req: HelloReqMsg | undefined): {
-  ok: boolean;
-  rejectCode: HelloRejectCodeValue;
-  errorCode?: VersionMismatchErrorCode;
-  reason?: string;
-} {
-  if (!req) {
-    return {
-      ok: false,
-      rejectCode: HelloRejectCode.APP_VERSION_MISMATCH,
-      errorCode: 'VERSION_REMOTE_OUTDATED',
-      reason: 'MISSING_HELLO_REQ',
-    };
-  }
-  if (!validateAppVersion(req.appVersion)) {
-    const errorCode = classifyVersionMismatch(APP_VERSION, req.appVersion);
-    return {
-      ok: false,
-      rejectCode: HelloRejectCode.APP_VERSION_MISMATCH,
-      errorCode,
-      reason: `${errorCode}: local=${APP_VERSION}, remote=${req.appVersion ?? ''}`,
-    };
-  }
-  if (!validIntent(req.joinIntent) || (req.joinIntent === JoinIntent.RELOAD
-    ? !req.resumeRoomId || !req.previousPeerId || req.previousPeerId.length > 256
-    : !!req.previousPeerId)) {
-    return {
-      ok: false, rejectCode: HelloRejectCode.APP_VERSION_MISMATCH,
-      errorCode: 'VERSION_REMOTE_OUTDATED', reason: 'VERSION_REMOTE_OUTDATED',
-    };
-  }
-  return { ok: true, rejectCode: HelloRejectCode.NONE };
-}
-
-export function validateHelloResp(resp: HelloRespMsg | undefined, expected?: JoinIntentValue): {
-  ok: boolean;
-  errorCode?: VersionMismatchErrorCode;
-  reason?: string;
-} {
-  if (!resp) {
-    return { ok: false, reason: 'MISSING_HELLO_RESP' };
-  }
-  if (!validateAppVersion(resp.serverAppVersion)) {
-    const errorCode = classifyVersionMismatch(APP_VERSION, resp.serverAppVersion);
-    return {
-      ok: false,
-      errorCode,
-      reason: `${errorCode}: local=${APP_VERSION}, remote=${resp.serverAppVersion ?? ''}`,
-    };
-  }
-  if (!validIntent(resp.joinIntent) || (expected !== undefined && expected !== resp.joinIntent)) {
-    return { ok: false, errorCode: 'VERSION_REMOTE_OUTDATED', reason: 'VERSION_REMOTE_OUTDATED' };
-  }
-  if (!resp.accepted) {
-    if (resp.rejectCode === HelloRejectCode.APP_VERSION_MISMATCH) {
-      const errorCode = classifyVersionMismatch(APP_VERSION, resp.serverAppVersion);
-      return {
-        ok: false,
-        errorCode,
-        reason: `${errorCode}: local=${APP_VERSION}, remote=${resp.serverAppVersion ?? ''}`,
-      };
-    }
-    return {
-      ok: false,
-      reason: `Handshake rejected (code=${resp.rejectCode ?? 0})`,
-    };
-  }
-  return { ok: true };
-}
-
-/**
- * Maps a `simmaster.NetEnvelope` payload variant to its canonical 4-channel assignment.
- */
 export function getChannelForEnvelope(payloadKind: NetEnvelopePayloadKind | undefined): DataChannelIndex {
   switch (payloadKind) {
     case 'clientFrame':
     case 'worldFrame':
       return 0;
     case 'matchTick':
-    case 'tickPart':
-    case 'roomPing':
-    case 'roomPong':
     case 'restingShots':
       return 1;
     case 'fireShot':
@@ -980,12 +761,18 @@ export function getEnvelopePayloadKind(envelope: NetEnvelopePayload): NetEnvelop
   return undefined;
 }
 
+// MatchTick decoders restore scalar defaults. Preserve optional presence and round/arena metadata.
+const KEEP_TICK_ZERO = new Set([
+  'firstDamage', 'firstShot', 'dartWindowSeconds', 'minimumBaseHp', 'customCoolingRate',
+  'format', 'currentRound', 'totalRounds',
+]);
+
 /**
  * Prepares a payload clone for protobufjs `verify`/`create`:
  * - Strips synthetic `_fieldName` proto3-optional oneof discriminator properties left by `decodeEnvelope`.
  * - Bridges `rfidMask1`/`rfidMask2` onto protobufjs descriptor names `rfidMask_1`/`rfidMask_2`.
  */
-function sanitizePayloadForEncode(value: unknown): unknown {
+function sanitizePayloadForEncode(value: unknown, inTick = false): unknown {
   if (value === null || value === undefined || typeof value !== 'object') {
     return value;
   }
@@ -993,7 +780,7 @@ function sanitizePayloadForEncode(value: unknown): unknown {
     return value;
   }
   if (Array.isArray(value)) {
-    return value.map((item) => sanitizePayloadForEncode(item));
+    return value.map((item) => sanitizePayloadForEncode(item, inTick));
   }
 
   const src = value as Record<string, unknown>;
@@ -1002,6 +789,7 @@ function sanitizePayloadForEncode(value: unknown): unknown {
     if (val === undefined) continue;
     // Skip protobufjs oneof wrapper / proto3_optional synthetic fields (`_fieldName` or `payload`)
     if (key === 'payload' || key.startsWith('_')) continue;
+    if (inTick && (val === 0 || val === false) && !KEEP_TICK_ZERO.has(key)) continue;
     if (key === 'rfidMask1') {
       if (src.rfidMask_1 === undefined) {
         out.rfidMask_1 = val;
@@ -1014,7 +802,7 @@ function sanitizePayloadForEncode(value: unknown): unknown {
       }
       continue;
     }
-    out[key] = sanitizePayloadForEncode(val);
+    out[key] = sanitizePayloadForEncode(val, inTick || key === 'matchTick');
   }
   return out;
 }
@@ -1022,39 +810,12 @@ function sanitizePayloadForEncode(value: unknown): unknown {
 /**
  * Encodes a strongly-typed `simmaster.NetEnvelope` payload to Proto3 wire bytes.
  */
-export function encodeEnvelope(
-  payload: NetEnvelopePayload,
-  options: EncodeEnvelopeOptions = {}
-): Uint8Array {
-  const enforceVersionGate = options.enforceVersionGate ?? true;
-  let normalized: NetEnvelopePayload = payload;
-
-  if (payload.helloReq && enforceVersionGate) {
-    const ver = payload.helloReq.appVersion;
-    if (ver === undefined || ver === '') {
-      normalized = {
-        ...payload,
-        helloReq: { ...payload.helloReq, appVersion: APP_VERSION },
-      };
-    } else if (!validateAppVersion(ver)) {
-      throw new ProtoVersionMismatchError(ver, APP_VERSION);
-    }
+export function encodeEnvelope(payload: NetEnvelopePayload): Uint8Array {
+  if (payload.join && !validateAppVersion(payload.join.appVersion)) {
+    throw new ProtoVersionMismatchError(payload.join.appVersion);
   }
-
-  if (payload.helloResp && enforceVersionGate) {
-    const ver = payload.helloResp.serverAppVersion;
-    if (ver === undefined || ver === '') {
-      normalized = {
-        ...normalized,
-        helloResp: { ...payload.helloResp, serverAppVersion: APP_VERSION },
-      };
-    } else if (!validateAppVersion(ver)) {
-      throw new ProtoVersionMismatchError(ver, APP_VERSION);
-    }
-  }
-
   const netEnvelopeType = getNetEnvelopeType();
-  const wirePayload = sanitizePayloadForEncode(normalized) as Record<string, unknown>;
+  const wirePayload = sanitizePayloadForEncode(payload) as Record<string, unknown>;
   const verifyErr = netEnvelopeType.verify(wirePayload);
   if (verifyErr) {
     throw new ProtoCodecError(`Invalid NetEnvelope payload: ${verifyErr}`);
@@ -1091,8 +852,6 @@ export function decodeEnvelope(bytes: Uint8Array | ArrayBuffer): DecodedNetEnvel
   }
 }
 
-const MAX_RELIABLE_BATCH_DEPTH = 4;
-
 function normalizeDecodedLobbyRules(rules: LobbyRulesStateMsg): void {
   if (rules.allowExtraCameras === undefined) rules.allowExtraCameras = false;
   if (rules.allowManualSentryControl === undefined) rules.allowManualSentryControl = false;
@@ -1102,7 +861,6 @@ function normalizeDecodedLobbyRules(rules: LobbyRulesStateMsg): void {
   if (rules.minimapVisibility === undefined) rules.minimapVisibility = 0;
   if (rules.allowOverheadHealthBars === undefined) rules.allowOverheadHealthBars = false;
   if (rules.showEnemyInfo === undefined) rules.showEnemyInfo = false;
-  if (rules.manualRules === undefined) rules.manualRules = 0;
   if (rules.allowReturnToSpawn === undefined) rules.allowReturnToSpawn = false;
   if (rules.followHostRobotParams === undefined) rules.followHostRobotParams = false;
 }
@@ -1316,13 +1074,8 @@ function normalizeDecodedMatchTick(tick: MatchTickMsg): void {
 }
 
 function normalizeDecodedRoomMeta(meta: RoomMetaMsg): void {
-  if (meta.hostPort === undefined) meta.hostPort = 0;
-  if (meta.inArena === undefined) meta.inArena = false;
   if (meta.revision === undefined) meta.revision = 0;
-  if (meta.allowLanJoin === undefined) meta.allowLanJoin = false;
-  if (meta.allowWanJoin === undefined) meta.allowWanJoin = false;
   if (meta.hasPassword === undefined) meta.hasPassword = false;
-  if (meta.networkMode === undefined) meta.networkMode = 0;
   if (meta.acceptsNewConnections === undefined) meta.acceptsNewConnections = false;
   if (meta.broadcastInLobby === undefined) meta.broadcastInLobby = false;
   if (meta.bgmEpochUnixMs === undefined) meta.bgmEpochUnixMs = 0;
@@ -1331,14 +1084,11 @@ function normalizeDecodedRoomMeta(meta: RoomMetaMsg): void {
   }
   if (meta.members) {
     for (const m of meta.members) {
-      if (m.natType !== undefined && !isNatType(m.natType)) delete m.natType;
       if (m.role === undefined) m.role = 0;
       if (m.robotId === undefined) m.robotId = 0;
       if (m.isReady === undefined) m.isReady = false;
-      if (m.isOwner === undefined) m.isOwner = false;
       if (m.joinSeq === undefined) m.joinSeq = 0;
       if (m.isAdmin === undefined) m.isAdmin = false;
-      if (m.processId === undefined) m.processId = 0;
       if (m.isOnline === undefined) m.isOnline = false;
     }
   }
@@ -1349,7 +1099,7 @@ function normalizeDecodedRoomMeta(meta: RoomMetaMsg): void {
  * stripped on the wire (`defaults: false`), and bridges `rfidMask_1`/`rfidMask_2`
  * to canonical camelCase `rfidMask1`/`rfidMask2` across Node and Browser runtimes.
  */
-function normalizeDecodedEnvelope(env: DecodedNetEnvelope, depth = 0): void {
+function normalizeDecodedEnvelope(env: DecodedNetEnvelope): void {
   const toPlainU8 = (v: Uint8Array | undefined): Uint8Array | undefined => {
     if (!v) return v;
     return v.constructor === Uint8Array
@@ -1357,12 +1107,9 @@ function normalizeDecodedEnvelope(env: DecodedNetEnvelope, depth = 0): void {
       : new Uint8Array(v.buffer, v.byteOffset, v.byteLength).slice();
   };
 
-  if (env.helloReq?.natType !== undefined && !isNatType(env.helloReq.natType)) delete env.helloReq.natType;
-  if (env.memberNetworkUpdate && !isNatType(env.memberNetworkUpdate.natType)) delete env.memberNetworkUpdate;
-  if (env.helloResp) {
-    if (env.helloResp.accepted === undefined) env.helloResp.accepted = false;
-    if (env.helloResp.rejectCode === undefined) env.helloResp.rejectCode = 0;
-  }
+  if (env.welcome?.roomMeta) normalizeDecodedRoomMeta(env.welcome.roomMeta);
+  if (env.welcome?.matchTick) normalizeDecodedMatchTick(env.welcome.matchTick);
+  if (env.join) env.join.pwdHash ??= '';
   if (env.joinRejected) {
     if (env.joinRejected.code === undefined) env.joinRejected.code = 0;
   }
@@ -1384,34 +1131,14 @@ function normalizeDecodedEnvelope(env: DecodedNetEnvelope, depth = 0): void {
   if (env.updateConfig?.rules) {
     normalizeDecodedLobbyRules(env.updateConfig.rules);
   }
-  if (env.probeResult) {
-    if (env.probeResult.memberCount === undefined) env.probeResult.memberCount = 0;
-    if (env.probeResult.hasPassword === undefined) env.probeResult.hasPassword = false;
-  }
   if (env.clientFrame?.packedRobot) {
     env.clientFrame.packedRobot = toPlainU8(env.clientFrame.packedRobot);
   }
   if (env.worldFrame?.packedRobots) {
     env.worldFrame.packedRobots = toPlainU8(env.worldFrame.packedRobots);
   }
-  if (env.tickPart?.data) {
-    env.tickPart.data = toPlainU8(env.tickPart.data);
-  }
-  if (env.floorAmmoHeatmap?.cells) {
-    env.floorAmmoHeatmap.cells = toPlainU8(env.floorAmmoHeatmap.cells);
-  }
   if (env.matchTick) {
     normalizeDecodedMatchTick(env.matchTick);
-  }
-  if (env.reliableBatch?.envelopes) {
-    if (depth >= MAX_RELIABLE_BATCH_DEPTH) {
-      throw new ProtoCodecError(
-        `ReliableEnvelopeBatch exceeds maximum nesting depth (${MAX_RELIABLE_BATCH_DEPTH})`
-      );
-    }
-    for (const nested of env.reliableBatch.envelopes) {
-      normalizeDecodedEnvelope(nested as DecodedNetEnvelope, depth + 1);
-    }
   }
 }
 

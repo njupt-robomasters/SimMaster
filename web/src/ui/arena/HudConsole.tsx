@@ -137,7 +137,7 @@ export function HudConsole({
     (cmd: ArenaPropCommand) => {
       const mp = !session ? simMasterRuntime?.multiplayer : undefined;
       const mpSnap = mp?.getSnapshot?.();
-      const inLiveMp = Boolean(mpSnap?.roomId && mpSnap.status !== 'idle');
+      const inLiveMp = Boolean(mpSnap?.roomCode && mpSnap.status !== 'idle');
       const protoProp = inLiveMp ? arenaPropCommandToProto(cmd) : null;
 
       if (inLiveMp && mp && !mpSnap?.isHost) {

@@ -58,7 +58,9 @@ describe('RemoteRobotSyncAdapter & 0.13.0 Cross-End Joint/Pose Interop', () => {
   });
 
   it('Test 6: Decodes native 0.13.0 WorldFrame & ClientFrame robot poses + full articulated joint arrays for both wheel_leg and tunnel_sentry (including derived uwb_joint)', () => {
-    const adapter = new RemoteRobotSyncAdapter();
+    const adapter = new RemoteRobotSyncAdapter({
+      resolveProfileId: (id) => id === 107 ? 'tunnel_sentry' : 'wheel_leg',
+    });
 
     // Build wire-encoded 0.13.0 WorldFrame containing BOTH a wheel_leg (Red-3) and a tunnel_sentry (Blue-107)
     const wheelLegJoints: Record<string, number> = {
@@ -125,14 +127,16 @@ describe('RemoteRobotSyncAdapter & 0.13.0 Cross-End Joint/Pose Interop', () => {
     const wireBytes = encodeEnvelope({ worldFrame: rawWorld });
     const decodedEnv = decodeEnvelope(wireBytes);
     expect(decodedEnv.payload).toBe('worldFrame');
+    expect(decodedEnv.worldFrame?.joints?.[0]).not.toHaveProperty('profileId');
 
-    const ingested = adapter.ingestWorldFrame(decodedEnv.worldFrame!, 1000, 'webrtc', 'peer-host');
+    const ingested = adapter.ingestWorldFrame(decodedEnv.worldFrame!, 1000, 'peer-host');
     expect(ingested).toHaveLength(2);
 
     const red3 = adapter.getLatestRobotPose(3, 1000);
     expect(red3).not.toBeNull();
     expect(red3?.profileId).toBe('wheel_leg');
-    expect(red3?.source).toBe('webrtc');
+    expect(red3?.peerId).toBe('peer-host');
+    expect(adapter.getLatestWorldMeta()?.peerId).toBe('peer-host');
     expect(red3?.position.x).toBeCloseTo(4.25, 3);
     expect(red3?.position.y).toBeCloseTo(-1.5, 3);
     expect(red3?.gimbalWorldYawRad).toBeCloseTo(0.92, 5);
@@ -173,10 +177,10 @@ describe('RemoteRobotSyncAdapter & 0.13.0 Cross-End Joint/Pose Interop', () => {
     });
     const clientWire = encodeEnvelope({ clientFrame });
     const decodedClient = decodeEnvelope(clientWire);
+    expect(decodedClient.clientFrame).not.toHaveProperty('profileId');
     const ingestedClient = adapter.ingestClientFrame(
       decodedClient.clientFrame!,
       1050,
-      'webrtc',
       'peer-4'
     );
     expect(ingestedClient?.robotId).toBe(4);
@@ -289,7 +293,6 @@ describe('RemoteRobotSyncAdapter & 0.13.0 Cross-End Joint/Pose Interop', () => {
 
     const metaWire = encodeEnvelope({
       roomMeta: {
-        roomId: 'room_999',
         roomName: 'Interop 7V7',
         roomCode: '112233',
         rules: {

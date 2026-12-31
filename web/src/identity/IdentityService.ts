@@ -1,8 +1,4 @@
-import {
-  type IdentityChallenge,
-  type PlayerIdentityRecord,
-  type SignedIdentityResponse,
-} from '@/contracts';
+import type { PlayerIdentityRecord } from '@/contracts';
 import { base64UrlToBytes, bytesToBase64Url } from './cryptoPrimitives';
 import { encodeIdentityBackup, normalizeDisplayName, parseIdentityBackup } from './identityBackup';
 import {
@@ -13,7 +9,6 @@ import {
   saveIdentityToVault,
 } from './identityVault';
 import {
-  createIdentityChallenge,
   derivePublicPlayerId,
   derivePublicPlayerIdSync,
   formatUidFromSha256,
@@ -21,9 +16,6 @@ import {
   importPkcs8KeyMaterial,
   isValidPublicPlayerId,
   PUBLIC_PLAYER_ID_PATTERN,
-  signIdentityChallenge,
-  verifyIdentityChallengeDetailed,
-  type ChallengeVerificationResult,
   type IdentityCryptoKind,
   type IdentityKeyMaterial,
   type LocalIdentityRecord,
@@ -38,7 +30,7 @@ export {
   formatUidFromSha256,
   isValidPublicPlayerId,
 };
-export type { ChallengeVerificationResult, IdentityCryptoKind, LocalIdentityRecord };
+export type { IdentityCryptoKind, LocalIdentityRecord };
 
 export interface StorageLike {
   getItem(key: string): string | null;
@@ -203,25 +195,6 @@ export class IdentityService {
     this.emitChange(null);
   }
 
-  createChallenge(roomId: string): IdentityChallenge {
-    return createIdentityChallenge(roomId);
-  }
-
-  signChallenge(identity: PlayerIdentityRecord, challenge: IdentityChallenge): Promise<SignedIdentityResponse> {
-    return signIdentityChallenge(identity, challenge, this.getSubtle());
-  }
-
-  verifyChallengeSignatureDetailed(
-    signedResp: SignedIdentityResponse,
-    expectedNonce: string
-  ): Promise<ChallengeVerificationResult> {
-    return verifyIdentityChallengeDetailed(signedResp, expectedNonce, this.getSubtle());
-  }
-
-  async verifyChallengeSignature(signedResp: SignedIdentityResponse, expectedNonce: string): Promise<boolean> {
-    return (await this.verifyChallengeSignatureDetailed(signedResp, expectedNonce)).valid;
-  }
-
   private persistIdentity(record: LocalIdentityRecord): void {
     this.storage.setItem(IDENTITY_STORAGE_KEY, JSON.stringify(record));
     this.cachedIdentity = record;
@@ -239,8 +212,3 @@ export const importIdentityPem = (pem: string, overrideName?: string): Promise<L
 export const exportIdentityPem = (record?: PlayerIdentityRecord | null): string | null =>
   identityService.exportIdentityPem(record);
 export const restoreIdentityFromVault = (): Promise<LocalIdentityRecord | null> => identityService.restoreFromVault();
-export const createChallenge = (roomId: string): IdentityChallenge => identityService.createChallenge(roomId);
-export const signChallenge = (identity: PlayerIdentityRecord, challenge: IdentityChallenge): Promise<SignedIdentityResponse> =>
-  identityService.signChallenge(identity, challenge);
-export const verifyChallengeSignature = (signedResp: SignedIdentityResponse, expectedNonce: string): Promise<boolean> =>
-  identityService.verifyChallengeSignature(signedResp, expectedNonce);

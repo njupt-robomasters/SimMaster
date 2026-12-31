@@ -37,87 +37,33 @@ export function isReloadNavigation(navigationType?: SessionNavigationType): bool
   return resolved === 'reload';
 }
 
-const LEASE_KEY = 'simmaster.resume.writer';
-let primary = true;
+let active = true;
 
 export function ownsResumeSession(): boolean {
-  return primary;
+  return active;
 }
 
-/** Acquire before importing the store. Even a duplicated tab can contain a full copy of sessionStorage. */
-export async function claimSessionTab(): Promise<void> {
-  primary = false;
+/** Each tab may resume its own explicit join. A copied or reopened tab starts at the menu. */
+export function claimSessionTab(): void {
+  active = true;
   const clearTab = () => {
     try { window.sessionStorage.removeItem(SESSION_STORAGE_KEY); }
     catch { /* Storage denied. Reload will start at the menu. */ }
   };
   if (!isReloadNavigation()) clearTab();
+  window.addEventListener('pagehide', () => { active = false; }, { once: true });
   window.addEventListener('pageshow', (event) => {
-    // A BFCache restore has stale transports and no lock. Its clean reload must
-    // never convert an ordinary back/forward navigation into an automatic rejoin.
-    if (event.persisted) {
-      clearTab();
-      window.location.reload();
-    }
-  });
-  if (navigator.locks) {
-    try {
-      await new Promise<void>((ready, reject) => {
-        void navigator.locks.request(LEASE_KEY, { ifAvailable: true }, (lock) => {
-          primary = Boolean(lock);
-          if (!primary) clearTab();
-          ready();
-          if (!lock) return;
-          return new Promise<void>((release) => {
-            window.addEventListener('pagehide', () => {
-              primary = false;
-              release();
-            }, { once: true });
-          });
-        }).catch(reject);
-      });
-      return;
-    } catch {
-      // Some embedded browsers expose the API but deny the lock request.
-    }
-  }
-
-  // Insecure LAN origins do not expose Web Locks. Keep one expiring lease per origin.
-  const owner = crypto.getRandomValues(new Uint32Array(4)).join('-');
-  try {
-    const current = localStorage.getItem(LEASE_KEY);
-    if (current && Number(current.split(':')[1]) > Date.now()) return clearTab();
-    const renew = () => localStorage.setItem(LEASE_KEY, owner + ':' + (Date.now() + 75_000));
-    const held = () => localStorage.getItem(LEASE_KEY)?.startsWith(owner + ':');
-    renew();
-    // Concurrent opens may both have read the empty lease before the first write.
-    await new Promise((resolve) => setTimeout(resolve, 40));
-    if (!held()) return clearTab();
-    primary = true;
-    const timer = window.setInterval(() => {
-      if (held()) renew();
-      else stop();
-    }, 15_000);
-    const changed = (event: StorageEvent) => {
-      if (event.key === LEASE_KEY && !held()) stop();
-    };
-    function stop() {
-      primary = false;
-      window.clearInterval(timer);
-      window.removeEventListener('storage', changed);
-      if (held()) localStorage.removeItem(LEASE_KEY);
-    }
-    window.addEventListener('storage', changed);
-    window.addEventListener('pagehide', stop, { once: true });
-  } catch {
+    if (!event.persisted) return;
+    // History navigation restores a stale transport. Clear before reloading it.
     clearTab();
-  }
+    window.location.reload();
+  });
 }
 
-type ExitSource = Pick<UnifiedMultiplayerManager, 'getSnapshot' | 'getSelfPeerId' | 'subscribe'>;
+type ExitSource = Pick<UnifiedMultiplayerManager, 'getSnapshot' | 'getSelfPeerId' | 'subscribe' | 'dispose'>;
 
 /** Web browsers own the native prompt. No async resignation is inferred from pagehide. */
-export function bindRoomUnloadGuard(source: ExitSource, lifetime: AbortSignal): void {
+export function bindRoomUnloadGuard(source: ExitSource, lifetime: AbortSignal, prompt = true): void {
   if (typeof window === 'undefined' || lifetime.aborted) return;
   let attached = false;
   const warn = (event: BeforeUnloadEvent) => {
@@ -125,8 +71,8 @@ export function bindRoomUnloadGuard(source: ExitSource, lifetime: AbortSignal): 
     event.returnValue = true;
   };
   const update = (room: ReturnType<ExitSource['getSnapshot']>) => {
-    const self = room.roomId && room.members.find(m => m.peerId === source.getSelfPeerId());
-    const costly = !!(self && self.isVerifiedIdentity && (self.isOwner || self.isActingHost ||
+    const self = room.roomCode && room.members.find(m => m.uid === source.getSelfPeerId());
+    const costly = prompt && !!(self && self.isVerifiedIdentity && (self.uid === room.hostUid ||
       self.isAdmin || (self.role === 0 && self.robotId > 0)));
     if (costly === attached) return;
     attached = costly;
@@ -137,10 +83,15 @@ export function bindRoomUnloadGuard(source: ExitSource, lifetime: AbortSignal): 
   const stop = () => {
     unsubscribe();
     window.removeEventListener('beforeunload', warn);
-    window.removeEventListener('pagehide', stop);
+    window.removeEventListener('pagehide', close);
     lifetime.removeEventListener('abort', stop);
+  };
+  const close = () => {
+    stop();
+    // Close the links synchronously without sending a voluntary seat release on refresh.
+    void source.dispose();
   };
   update(source.getSnapshot());
   lifetime.addEventListener('abort', stop, { once: true });
-  window.addEventListener('pagehide', stop, { once: true });
+  window.addEventListener('pagehide', close, { once: true });
 }
