@@ -1,6 +1,8 @@
 <div align="center">
 
-<img src="desktop/resources/icon.png" alt="SimMaster" width="92" height="92" />
+<p>
+  <img src="desktop/resources/icon.png" alt="SimMaster" width="84" height="84" align="center" />&nbsp;&nbsp;&nbsp;<strong>×</strong>&nbsp;&nbsp;&nbsp;<picture><source media="(prefers-color-scheme: dark)" srcset="assets/images/brand/luoma-logo-white.svg" /><img src="assets/images/brand/luoma-logo.svg" alt="LuoMa" height="72" align="center" /></picture>
+</p>
 
 <h2><picture><source media="(prefers-color-scheme: dark)" srcset="assets/images/brand/wordmark-white.svg" /><img src="assets/images/brand/wordmark.svg" alt="SimMaster" width="206" align="top" /></picture>&nbsp;&nbsp;Full-Stack RoboMaster Simulator<br /><sub>Arena Combat · MCU · Algorithm Simulation</sub></h2>
 

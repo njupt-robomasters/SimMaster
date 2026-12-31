@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "appVersion": "0.13.0",
-  "generatedAtIso": "2026-12-31T13:30:42.331Z",
+  "generatedAtIso": "2026-12-31T15:30:47.050Z",
   "maxSingleFileBytes": 20992816,
-  "totalBytes": 95583231,
+  "totalBytes": 95602807,
   "arenas": [
     {
       "id": "rmuc2027_7v7",
@@ -48,8 +48,8 @@
       "labelKey": "assetBundle.core",
       "stage": 0,
       "kind": "core",
-      "totalBytes": 264654,
-      "fileCount": 21,
+      "totalBytes": 284230,
+      "fileCount": 23,
       "dependencies": []
     },
     "shared_arena_textures": {
@@ -717,6 +717,24 @@
       "sizeBytes": 6602,
       "sha256": "fa29b419bd781f0f6c0d367fcebbc3d45325badcc2ebd98e2cd4836474ae0c3e",
       "contentType": "image/png",
+      "bundleId": "core",
+      "stage": 0,
+      "compression": "none"
+    },
+    {
+      "path": "images/brand/luoma-logo-white.svg",
+      "sizeBytes": 9788,
+      "sha256": "777df65456fdbd7367a4ed010cca6db00bd8953df3b6eba772dff4fc29816e5b",
+      "contentType": "image/svg+xml",
+      "bundleId": "core",
+      "stage": 0,
+      "compression": "none"
+    },
+    {
+      "path": "images/brand/luoma-logo.svg",
+      "sizeBytes": 9788,
+      "sha256": "9030ccbaaa5104de5946f96281c9ae7dea1a4d814bd14a969d46b70eef2053c6",
+      "contentType": "image/svg+xml",
       "bundleId": "core",
       "stage": 0,
       "compression": "none"

@@ -146,6 +146,8 @@ describe('Cloudflare Pages web/_headers CDN anti-stale cache contract', () => {
       '/assets/images/brand/app-icon.png',
       '/assets/images/brand/wordmark.svg',
       '/assets/images/brand/wordmark-white.svg',
+      '/assets/images/brand/luoma-logo.svg',
+      '/assets/images/brand/luoma-logo-white.svg',
     ];
 
     for (const pathname of mustRevalidatePaths) {

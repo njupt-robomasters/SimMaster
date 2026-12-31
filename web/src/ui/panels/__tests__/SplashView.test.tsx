@@ -248,7 +248,9 @@ describe('SplashView Desktop vs Web version refresh wording, update indicator & 
     expect(zhHtml).toContain('data-splash-subtitle');
     expect(zhHtml).toContain('赛场对战 · 电控 · 算法一体化模拟');
     expect(zhHtml).toContain('SimMaster');
+    expect(zhHtml).toContain('data-splash-cobrand');
     expect(zhHtml).toContain('images/brand/emblem.png');
+    expect(zhHtml).toContain('images/brand/luoma-logo-white.svg');
     expect(zhHtml).toContain('images/brand/wordmark-white.svg');
     expect(zhHtml).not.toContain('ROBOMASTER');
     expect(zhHtml.indexOf('机甲全栈模拟器')).toBeLessThan(zhHtml.indexOf('SimMaster'));
@@ -265,7 +267,9 @@ describe('SplashView Desktop vs Web version refresh wording, update indicator & 
     expect(enHtml).toContain('data-splash-subtitle');
     expect(enHtml).toContain('Arena Combat · MCU · Algorithm Simulation');
     expect(enHtml).toContain('SimMaster');
+    expect(enHtml).toContain('data-splash-cobrand');
     expect(enHtml).toContain('images/brand/emblem.png');
+    expect(enHtml).toContain('images/brand/luoma-logo-white.svg');
     expect(enHtml).toContain('images/brand/wordmark-white.svg');
     expect(enHtml).not.toContain('ROBOMASTER');
     expect(enHtml.indexOf('Full-Stack RoboMaster Simulator')).toBeLessThan(
