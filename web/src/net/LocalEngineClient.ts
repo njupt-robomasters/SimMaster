@@ -197,6 +197,7 @@ export interface EngineWebSocketLike {
   onmessage: ((ev: { data: unknown }) => void) | null;
   onerror: ((ev: unknown) => void) | null;
   onclose: ((ev: unknown) => void) | null;
+  readonly bufferedAmount?: number;
   send(data: string | Uint8Array | ArrayBuffer): void;
   close(code?: number, reason?: string): void;
 }
@@ -204,6 +205,7 @@ export interface EngineWebSocketLike {
 export type EngineWebSocketConstructor = new (url: string, protocols?: string[]) => EngineWebSocketLike;
 
 const WS_OPEN = 1;
+const PERIODIC_SYNC_MAX_BUFFERED_BYTES = 64 * 1024;
 
 export type LocalEngineConnectionStatus =
   | 'disconnected'
@@ -1011,6 +1013,7 @@ export class LocalEngineClient {
 
   /** Fire-and-forget dynamic arena prop sync for native MCU HIL physics. */
   sendPropSync(payload: SimPropSyncPayload): boolean {
+    if (this.isBackpressured()) return false;
     return this.sendEnvelope({ type: 'sim.propSync', payload });
   }
 
@@ -1021,7 +1024,12 @@ export class LocalEngineClient {
 
   /** Fire-and-forget remote robot pose sync for native MCU HIL collision obstacles. */
   sendRemotePoses(payload: SimRemotePosesPayload): boolean {
+    if (this.isBackpressured()) return false;
     return this.sendEnvelope({ type: 'sim.remotePoses', payload });
+  }
+
+  private isBackpressured(): boolean {
+    return typeof this.ws?.bufferedAmount === 'number' && this.ws.bufferedAmount > PERIODIC_SYNC_MAX_BUFFERED_BYTES;
   }
 
   sendPlayerAction(action: string, amount?: number, robotId?: number): boolean {

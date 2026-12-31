@@ -370,6 +370,10 @@ export class ArenaViewportController {
   private readonly manifestRegistry = new RobotManifestRegistry();
   private lastVt13SendMs = 0;
   private lastVt13Signature = '';
+  private lastVt13DiscreteSignature = '';
+  private pendingVt13MouseX = 0;
+  private pendingVt13MouseY = 0;
+  private pendingVt13MouseZ = 0;
   private mcuCaptureOverrideActive = false;
   private lastSpectatorFollowTarget: boolean | null = null;
   private readonly scope = new McuScopeBuffer();
@@ -824,7 +828,11 @@ export class ArenaViewportController {
   clearLatestMcuHilPose(): void {
     this.scope.clear();
     this.lastVt13Signature = '';
+    this.lastVt13DiscreteSignature = '';
     this.lastVt13SendMs = 0;
+    this.pendingVt13MouseX = 0;
+    this.pendingVt13MouseY = 0;
+    this.pendingVt13MouseZ = 0;
     this.runtime.session.clearMcuHilPose?.();
   }
 
@@ -1031,19 +1039,38 @@ export class ArenaViewportController {
     const effectiveMiddle = isDrivingCam && buttons.middle;
     const keysMask = adapter ? adapter.getVt13KeyboardMask() : 0;
 
-    const hasMotion = mouseX !== 0 || mouseY !== 0 || mouseZ !== 0;
     const vt = st.vt13State;
-    const sig = `${vt.modeSwitch}|${vt.leftX}|${vt.leftY}|${vt.rightX}|${vt.rightY}|${vt.wheel}|${vt.pause ? 1 : 0}${vt.fn1 ? 1 : 0}${vt.fn2 ? 1 : 0}${vt.trigger ? 1 : 0}${vt.power ? 1 : 0}|${effectiveLeft ? 1 : 0}${effectiveRight ? 1 : 0}${effectiveMiddle ? 1 : 0}|${keysMask}`;
+    const discreteSig = `${vt.modeSwitch}|${vt.pause ? 1 : 0}${vt.fn1 ? 1 : 0}${vt.fn2 ? 1 : 0}${vt.trigger ? 1 : 0}${vt.power ? 1 : 0}|${effectiveLeft ? 1 : 0}${effectiveRight ? 1 : 0}${effectiveMiddle ? 1 : 0}|${keysMask}`;
+    const sig = `${discreteSig}|${vt.leftX}|${vt.leftY}|${vt.rightX}|${vt.rightY}|${vt.wheel}`;
+    this.pendingVt13MouseX = Math.max(-32768, Math.min(32767, this.pendingVt13MouseX + mouseX));
+    this.pendingVt13MouseY = Math.max(-32768, Math.min(32767, this.pendingVt13MouseY + mouseY));
+    this.pendingVt13MouseZ = Math.max(-32768, Math.min(32767, this.pendingVt13MouseZ + mouseZ));
 
-    if (!hasMotion && sig === this.lastVt13Signature && nowMs - this.lastVt13SendMs < 33) {
-      return;
+    const hasMotion = this.pendingVt13MouseX !== 0 || this.pendingVt13MouseY !== 0 || this.pendingVt13MouseZ !== 0;
+    const discreteChanged = discreteSig !== this.lastVt13DiscreteSignature;
+    const elapsedMs = nowMs - this.lastVt13SendMs;
+    // Align continuous VT13 frames to official 14 ms (~71.4 Hz) link rate and 33 ms (~30 Hz) idle heartbeat;
+    // discrete button/key/switch edges flush immediately so clicks and key taps add zero latency.
+    if (!discreteChanged) {
+      if (hasMotion || sig !== this.lastVt13Signature) {
+        if (elapsedMs < 14) return;
+      } else if (elapsedMs < 33) {
+        return;
+      }
     }
+    const sendMouseX = this.pendingVt13MouseX;
+    const sendMouseY = this.pendingVt13MouseY;
+    const sendMouseZ = this.pendingVt13MouseZ;
+    this.pendingVt13MouseX = 0;
+    this.pendingVt13MouseY = 0;
+    this.pendingVt13MouseZ = 0;
+    this.lastVt13DiscreteSignature = discreteSig;
     this.lastVt13Signature = sig;
     this.lastVt13SendMs = nowMs;
     this.runtime.engineBridge.sendVt13Input(vt, {
-      mouseX,
-      mouseY,
-      mouseZ,
+      mouseX: sendMouseX,
+      mouseY: sendMouseY,
+      mouseZ: sendMouseZ,
       mouseLeft: effectiveLeft,
       mouseRight: effectiveRight,
       mouseMiddle: effectiveMiddle,

@@ -13,7 +13,12 @@ class Hil {
     fs::path boundRoot;
     int robot = 0, publishHz = 60, gdbPort = 0, tclPort = 0;
     std::vector<Board> boards;
-    Json startParams, match, props, remote, radio, latched, lastPose, pendingShots, scope;
+    Json startParams, match, props, remote, lastPose, pendingShots, scope;
+    struct PendingInput {
+        Json radio, latched, props, remote, match, tuning;
+        bool hasProps = false, hasRemote = false, hasMatch = false, hasTuning = false, clearUi = false;
+        std::vector<Json> hits, actions;
+    } pending;
     Clock::time_point nextFrozen{};
     Tuning tuning;
     std::unique_ptr<World> world;
@@ -29,7 +34,15 @@ class Hil {
     Strings receivers;
     Metrics metrics;
     std::vector<int> processes;
-    std::mutex gate;
+    std::mutex gate, inputGate, poseGate;
+    std::condition_variable gateCv;
+    std::atomic<int> gateWaiters{0};
+    struct GateGuard {
+        Hil &hil;
+        std::unique_lock<std::mutex> lock;
+        explicit GateGuard(Hil &hil);
+        ~GateGuard();
+    };
     std::atomic<bool> running{false}, subscribed{false};
     std::jthread thread;
     double rtf = 0, loadPct = 0;
@@ -37,6 +50,8 @@ class Hil {
     size_t boardIndex(const string &id) const;
     void startDebug();
     void stopDebug();
+    void drainInputs();
+    void applyAction(const Json &p);
     Json telemetry();
     void loop(std::stop_token stop);
     void publish(uint64_t endUs, bool frozen = false);
