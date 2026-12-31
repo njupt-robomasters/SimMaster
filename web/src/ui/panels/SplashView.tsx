@@ -274,8 +274,8 @@ export function SplashView({
                 data-splash-tagline
                 className={`block font-bold leading-snug bg-gradient-to-r from-[#22D3EE] via-[#67E8F9] to-[#BAE6FD] bg-clip-text text-transparent ${
                   isEn
-                    ? 'text-[12px] sm:text-[13px] tracking-[0.03em]'
-                    : 'text-[15.5px] sm:text-[17px] tracking-[0.16em] pl-[0.16em]'
+                    ? 'text-[12.5px] sm:text-[13.5px] tracking-[0.04em]'
+                    : 'text-[16px] sm:text-[18px] tracking-[0.18em] pl-[0.18em]'
                 }`}
                 style={{
                   filter: 'drop-shadow(0 0 10px rgba(0, 212, 255, 0.34))',
@@ -292,6 +292,17 @@ export function SplashView({
                   className="w-[260px] max-w-full sm:w-[300px]"
                 />
               </h1>
+              <p
+                data-brand-subtitle
+                data-splash-subtitle
+                className={`mt-1.5 font-medium leading-snug text-[#94B6D6] ${
+                  isEn
+                    ? 'text-[11.5px] sm:text-[12px] tracking-[0.03em]'
+                    : 'text-[12.5px] sm:text-[13px] tracking-[0.1em] pl-[0.1em]'
+                }`}
+              >
+                {t('web.brand.subtitle')}
+              </p>
               <div
                 aria-hidden="true"
                 className="w-[72px] h-[3px] rounded-full mt-2.5"

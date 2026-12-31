@@ -73,6 +73,8 @@ describe('SystemPreferencesPage About Tab & MainMenuPanel jump link', () => {
     expect(cards[2].textContent).toContain('CC BY-NC-SA 4.0');
 
     expect(panel!.textContent).toContain('MIT License');
+    expect(panel!.textContent).toContain('SimMaster 机甲全栈模拟器');
+    expect(panel!.textContent).toContain('赛场对战 · 电控 · 算法一体化模拟');
   });
 
   it.each(['zh-CN', 'en-US'] as const)('keeps attribution links and icons inside their cards in %s', async language => {

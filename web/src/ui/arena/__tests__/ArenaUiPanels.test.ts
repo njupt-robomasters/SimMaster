@@ -682,13 +682,15 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
     const mainMenuHtml = renderWithI18n(React.createElement(MainMenuPanel));
     expect(mainMenuHtml).toContain('data-global-top-chrome');
     expect(mainMenuHtml).toContain('data-brand-tagline');
-    expect(mainMenuHtml).toContain('机甲大师模拟器 · 电控 &amp; 算法仿真');
+    expect(mainMenuHtml).toContain('机甲全栈模拟器');
+    expect(mainMenuHtml).toContain('赛场对战 · 电控 · 算法一体化模拟');
     expect(mainMenuHtml).not.toContain('ROBOMASTER');
     expect(mainMenuHtml).toContain('SimMaster');
     expect(mainMenuHtml).not.toContain('emblem.png');
     expect(mainMenuHtml).not.toContain('开源机器人仿真平台');
     const mainMenuEnHtml = renderWithI18n(React.createElement(MainMenuPanel), 'en-US');
-    expect(mainMenuEnHtml).toContain('RoboMaster Simulator · Embedded &amp; Algorithm');
+    expect(mainMenuEnHtml).toContain('Full-Stack RoboMaster Simulator');
+    expect(mainMenuEnHtml).toContain('Arena Combat · MCU · Algorithm Simulation');
     expect(mainMenuEnHtml).not.toContain('ROBOMASTER');
     expect(mainMenuHtml).toContain('开始比赛');
     expect(mainMenuHtml).toContain('加入比赛');
