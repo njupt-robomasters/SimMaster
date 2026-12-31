@@ -92,6 +92,7 @@ doctorTest('serial and MID-360 validate binary input, target and explicit tempor
   for (const args of [['serial', 'hex', '--send', 'FFF'], ['serial', 'hex', '--baud', '12345'],
     ['serial', 'hex', '--duration', 'Infinity'], ['uvc', 'config', '--gain', '-1'],
     ['uvc', 'config', '-d', '/dev/../../tmp/name'], ['lidar', '--port', '65536'], ['lidar', '--host', 'localhost'],
+    ['lidar', '--host', '1.2.3'], ['lidar', '--host', '127.1'], ['lidar', '--host', '127.00.0.1'],
     ['wsl', '--wsl=--exec'], ['--menu'], ['install-deps', 'check'], ['hik', 'fix-mvs', '--redirect']]) {
     assert.deepEqual(preview(args, 'check', 2).commands, []);
   }

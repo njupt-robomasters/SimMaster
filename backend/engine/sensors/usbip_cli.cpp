@@ -65,10 +65,9 @@ Options parse(const Strings &args) {
     if (!opts.link.empty()) validateLink(opts.link);
     if (opts.host == "localhost") opts.host = "127.0.0.1";
     if (!opts.host.empty()) {
-        asio::error_code error;
-        const auto address = asio::ip::make_address_v4(opts.host,error);
-        require(!error && !address.is_unspecified() && !address.is_multicast() && address != Address::broadcast(),
-                "USB/IP 主机应为单播 IPv4 地址");
+        constexpr auto message = "USB/IP 主机应为单播 IPv4 地址";
+        const auto address = parseIpv4(opts.host, message);
+        require(!address.is_unspecified() && !address.is_multicast() && address != Address::broadcast(), message);
     }
     if (opts.bus == serial) opts.protocol = "serial";
     if (opts.protocol.empty()) opts.protocol = "uvc";

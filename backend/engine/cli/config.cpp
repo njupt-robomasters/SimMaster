@@ -1,4 +1,5 @@
 #include "config.hpp"
+#include "core/socket.hpp"
 #include "server/origin.hpp"
 #include <asio/ip/network_v4.hpp>
 
@@ -33,10 +34,8 @@ LanScope lanScopeFor(const string &text, bool allowLocal = false) {
     if (text == "0.0.0.0") return {};
     constexpr auto message = "请输入本机网卡 IPv4 地址或网段，如 192.168.1.0/24";
     auto sep = text.find('/');
-    auto host = text.substr(0, sep);
-    asio::error_code error;
-    auto ip = asio::ip::make_address_v4(host, error);
-    require(!error && ip.to_string() == host && (!ip.is_loopback() || (allowLocal && text == "127.0.0.1")) &&
+    const auto ip = parseIpv4(text.substr(0, sep), message);
+    require((!ip.is_loopback() || (allowLocal && text == "127.0.0.1")) &&
             (ip.to_uint() >> 24) > 0 && (ip.to_uint() >> 24) < 224, message);
     int prefix = sep == text.npos ? 32 : number(string_view(text).substr(sep + 1), 1, 32, message);
     const asio::ip::network_v4 range(ip, static_cast<unsigned short>(prefix));

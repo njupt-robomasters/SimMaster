@@ -1,4 +1,5 @@
 #include "bridge.hpp"
+#include "core/socket.hpp"
 #include <cstdio>
 
 namespace sm {
@@ -155,7 +156,8 @@ void Sensors::update(const Json &p) {
     next["lidarNoiseMm"] = std::clamp(field(p,"lidarNoiseMm",field(next,"lidarNoiseMm",0.)),0.,50.);
     next["mid360TargetPort"] = field(p,"mid360TargetPort",field(next,"mid360TargetPort",56301));
     require(next.at("mid360TargetPort")>0 && next.at("mid360TargetPort")<=65535,"Invalid LiDAR destination port");
-    if (auto target = field(next,"mid360TargetHost"); !target.empty()) asio::ip::make_address_v4(target);
+    if (auto target = field(next,"mid360TargetHost"); !target.empty())
+        parseIpv4(target, "Invalid LiDAR destination IPv4 address");
     int requested = opts.ephemeralSensors ? 0 : field(p,"usbipPort",wantedPort);
     require(unsigned(requested)<=65535,"Invalid USB/IP port");
     auto selected = trim(field(p,"selectedWslDistro",distro.empty() ? field(next,"selectedWslDistro") : distro));

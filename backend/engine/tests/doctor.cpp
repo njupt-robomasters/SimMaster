@@ -34,8 +34,9 @@ void parsing() {
         {"lidar","check","--port","65536"}, {"lidar","--port","0"}, {"lidar","--host","1.2.3"},
         {"lidar","--host","224.0.0.1"}, {"hik","fix-mvs","--config","--other"},
         {"--menu","--dry-run"}, {"--wsl","-x"}, {"--wsl=--exec"}, {"install-deps","--json"},
-        {"install-deps","check"}, {"hik","--redirect"}, {"--json","--json"}, {"uvc","config","--json"}, {"bogus"}
-    }) rejects([&] { parseRequest(bad); },"bad arguments");
+        {"install-deps","check"}, {"hik","--redirect"}, {"--json","--json"}, {"uvc","config","--json"}, {"bogus"},
+        {"lidar","--host","127.1"}, {"lidar","--host","127.00.0.1"}, {"lidar","--host","127.0.0.1 "}
+    }) rejects([&] { parseRequest(bad); },"bad arguments: " + bad.front() + " " + bad.back());
     auto serial = parseRequest({"serial","hex","--send=AA55","--duration=.5","-b","921600"});
     check(serial.baud == 921600 && serial.send == Bytes{170,85} && serial.duration == .5,"serial options");
     auto lidar = parseRequest({"lidar","check","--host","127.0.0.101","--port","56010","--redirect"});

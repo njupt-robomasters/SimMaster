@@ -22,6 +22,7 @@ void argumentsAndRoutes() {
              {"--port","1x"},{"--bus","1-3"},{"--protocol","shell"},{"--detach","-1"},
              {"--detach","0","--status"},{"--detach-bus","1-1","--replace"},
              {"--host","0.0.0.0"},{"--host","127.0.0.1; echo invalid"},{"--symlink","/dev/../file"},
+             {"--host","1.2.3"},{"--host","127.1"},{"--host","127.00.0.1"},{"--host","127.0.0.1 "},
              {"--unlink","/dev/sim"},{"--unlink","/dev/x;z","--detach","1"},{"--reverse=x"},
              {"--distro","--invalid"},{"--bus","1-1","--protocol","serial"},
              {"--mount-id","bad","--detach","0"},{"--mount-id",string(32,'0'),"--status"}})

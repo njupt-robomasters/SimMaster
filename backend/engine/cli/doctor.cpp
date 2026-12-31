@@ -129,10 +129,10 @@ Request parseRequest(const Strings &args) {
             r.duration = seconds;
         } else if (key == "--port" && r.scope == "lidar") r.port = uint16_t(parseNumber(key, value, 1, 65535));
         else if (key == "--host" && r.scope == "lidar") {
-            asio::error_code ec;
-            auto address = asio::ip::make_address_v4(value,ec);
-            require(!ec && !address.is_unspecified() && !address.is_multicast(), "请指定雷达 IPv4 地址或广播地址");
-            r.host = address.to_string();
+            constexpr auto message = "请指定雷达 IPv4 地址或广播地址";
+            const auto address = parseIpv4(value, message);
+            require(!address.is_unspecified() && !address.is_multicast(), message);
+            r.host = value;
         } else if (key == "--baud" && hex) {
             r.baud = parseNumber(key,value,9600,921600);
             constexpr int rates[]{9600,19200,38400,57600,115200,230400,460800,921600};

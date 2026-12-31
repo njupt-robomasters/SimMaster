@@ -127,7 +127,7 @@ cliTest('engine CLI validates interface ranges and requires a separate explicit 
   reject('--listen', '192.168.2.5');
   reject('--allow-lan', '--loopback-only');
   reject('--allow-lan', '--session-token', token);
-  for (const address of ['127.0.0.1', '127.0.0.2', '224.0.0.1', '192.168.1.4/24',
+  for (const address of ['127.0.0.1', '127.0.0.2', '224.0.0.1', '192.168.1.4/24', '1.2.3', '10.00.0.1',
     '10.1.0.0/33', '10.0.0.0/', '127.0.0.1/32', '::1', 'example.net', '1.2.3.4:80', '1.2.3.4,127.0.0.1']) {
     reject('--allow-lan', '--listen', address);
   }
