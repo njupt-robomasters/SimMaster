@@ -36,7 +36,7 @@
 
 生成 `build/web/` 后，从仓库根运行 [`node scripts/star-e2e/run.mjs`](../../scripts/star-e2e/run.mjs)。两个[哑 MQTT Broker](../../scripts/star-e2e/broker.mjs) 和预览服务各监听 `127.0.0.1:0`。每名玩家用独立 Chrome 配置，`--headless=new --mute-audio`。报告、日志、截图均存 `tmp/star/e2e-*/`。保留真实 ICE、DTLS、SCTP 和四条 DataChannel，排除外部 STUN、TURN 与公共信令。压测前清场，失败或超时同样回收全部子进程。
 
-不带场景名时运行全部 16 组。定位问题时按需运行切片，例如 `node scripts/star-e2e/run.mjs guestOffline ownerReload`。独立校验故障注入可用 `node --test scripts/star-e2e/broker.test.mjs`。
+不带场景名时运行默认场景。定位问题时按需运行切片，例如 `node scripts/star-e2e/run.mjs guestOffline ownerReload`。独立校验故障注入可用 `node --test scripts/star-e2e/broker.test.mjs`。
 
 | 场景 | 操作与判据 |
 | --- | --- |
