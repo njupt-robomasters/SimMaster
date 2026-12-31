@@ -9,8 +9,6 @@ import {
   RobotLedState,
   type CameraMode,
   type RenderRobotState,
-  type RobotCncFinish,
-  type RobotPlateFinish,
 } from '@/contracts';
 import { bindMaterialEnvMap } from './ArenaEnvironmentAndLighting';
 import { AssetModelLoader, normalizeAssetPath } from './AssetModelLoader';
@@ -122,14 +120,6 @@ interface RobotHealthStrip {
   lastKey: string;
 }
 
-interface ProceduralFinishTextures {
-  carbonAlbedo: THREE.CanvasTexture | null;
-  carbonNormal: THREE.CanvasTexture;
-  carbonRoughness: THREE.CanvasTexture;
-  cncNormal: THREE.CanvasTexture;
-  cncRoughness: THREE.CanvasTexture;
-}
-
 interface RobotInstance {
   robotId: number;
   profileId: string;
@@ -139,8 +129,6 @@ interface RobotInstance {
   placeholderTurret: THREE.Group | null;
   placeholderWireMat: THREE.MeshBasicMaterial | null;
   links: BoundLinkRuntime[];
-  plateMats: THREE.MeshStandardMaterial[];
-  cncMats: THREE.MeshStandardMaterial[];
   envBoundMats: THREE.MeshStandardMaterial[];
   armor?: RobotArmorDisplay;
   healthBarMats: THREE.MeshStandardMaterial[];
@@ -165,7 +153,7 @@ const CONTACT_SHADOW_FLOOR_Y_M = 0.0035;
  * Calibrated HDR emissive drives aligned with real RMUC/RMUL photos, native `render`,
  * and Web peak-channel studio bloom (`threshold = 1.85`).
  * Keeps armor/LI01 LEDs crisp and richly saturated while restraining bloom spill so
- * adjacent dark carbon-fiber and CNC chassis panels never wash out in neon haze.
+ * adjacent chassis surfaces never wash out in neon haze.
  */
 export const ROBOT_LED_EMISSIVE = {
   gameplay: {
@@ -205,7 +193,6 @@ const COL_DIFFUSER_UNLIT = new THREE.Color(0.014, 0.016, 0.021);
 const _tmpQuat = new THREE.Quaternion();
 const _tmpInvQuat = new THREE.Quaternion();
 const _tmpVec = new THREE.Vector3();
-const _tmpScale = new THREE.Vector3();
 
 function createCanvas2D(width: number, height: number): HTMLCanvasElement {
   if (typeof document !== 'undefined') {
@@ -215,152 +202,6 @@ function createCanvas2D(width: number, height: number): HTMLCanvasElement {
     return canvas;
   }
   return { width, height, getContext: () => null } as unknown as HTMLCanvasElement;
-}
-
-function linearToSrgbByte(linear: number): number {
-  const c = THREE.MathUtils.clamp(linear, 0, 1);
-  const srgb = c <= 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055;
-  return Math.round(THREE.MathUtils.clamp(srgb, 0, 1) * 255);
-}
-
-/**
- * Generate cached procedural tileable 2x2 carbon-twill and brushed anodized CNC
- * albedo, normal & roughness maps (matching backend/render/shaders/material.hlsli carbonTwill + surfaceGrain).
- */
-function createProceduralFinishTextures(maxAnisotropy: number): ProceduralFinishTextures {
-  const size = 256;
-
-  // 1. Carbon 2x2 twill albedo modulation, normal & roughness maps
-  const cAlbedoCanvas = createCanvas2D(size, size);
-  const cNormCanvas = createCanvas2D(size, size);
-  const cRoughCanvas = createCanvas2D(size, size);
-  const cAlbedoCtx = typeof cAlbedoCanvas.getContext === 'function' ? cAlbedoCanvas.getContext('2d') : null;
-  const cNormCtx = typeof cNormCanvas.getContext === 'function' ? cNormCanvas.getContext('2d') : null;
-  const cRoughCtx = typeof cRoughCanvas.getContext === 'function' ? cRoughCanvas.getContext('2d') : null;
-  let hasCarbonAlbedo = false;
-
-  if (cAlbedoCtx && cNormCtx && cRoughCtx && typeof ImageData !== 'undefined') {
-    const aImg = cAlbedoCtx.createImageData(size, size);
-    const nImg = cNormCtx.createImageData(size, size);
-    const rImg = cRoughCtx.createImageData(size, size);
-    const cell = 32; // 8x8 weave cells across 256px tile
-    for (let y = 0; y < size; y++) {
-      for (let x = 0; x < size; x++) {
-        const cx = Math.floor(x / cell);
-        const cy = Math.floor(y / cell);
-        const lx = (x % cell) / cell;
-        const ly = (y % cell) / cell;
-        const phase = ((cx + cy) & 3) < 2; // 2x2 diagonal twill pattern
-        const u = phase ? lx : ly;
-        const v = phase ? ly : lx;
-        // Smooth crowned tow profile + subtle cross-tow slope
-        const slope = Math.cos(u * Math.PI) * 0.44;
-        const crossSlope = Math.cos(v * Math.PI) * 0.15;
-        const nx = phase ? slope : crossSlope;
-        const ny = phase ? crossSlope : slope;
-        const nz = Math.sqrt(Math.max(0.1, 1 - nx * nx - ny * ny));
-        const idx = (y * size + x) * 4;
-        nImg.data[idx] = Math.round((nx * 0.5 + 0.5) * 255);
-        nImg.data[idx + 1] = Math.round((ny * 0.5 + 0.5) * 255);
-        nImg.data[idx + 2] = Math.round((nz * 0.5 + 0.5) * 255);
-        nImg.data[idx + 3] = 255;
-
-        // Crisp 2x2 twill albedo contrast: alternating warp/weft tows with dark interstitial resin valleys
-        const crown = Math.sin(u * Math.PI);
-        const crossCrown = Math.sin(v * Math.PI);
-        const towBase = phase ? 0.96 : 0.78;
-        const albedoLin = THREE.MathUtils.clamp(
-          towBase * (0.66 + 0.34 * Math.pow(crown, 0.65)) * (0.88 + 0.12 * crossCrown),
-          0.52,
-          1.0,
-        );
-        const aByte = linearToSrgbByte(albedoLin);
-        aImg.data[idx] = aByte;
-        aImg.data[idx + 1] = aByte;
-        aImg.data[idx + 2] = aByte;
-        aImg.data[idx + 3] = 255;
-
-        // Roughness variation: alternating warp/weft satin tow sheen vs matte crevices (0.72..1.00)
-        const roughVal = phase ? 0.72 + 0.24 * (1 - crown) : 0.86 + 0.14 * (1 - crown);
-        const rByte = Math.round(THREE.MathUtils.clamp(roughVal, 0, 1) * 255);
-        rImg.data[idx] = rByte;
-        rImg.data[idx + 1] = rByte;
-        rImg.data[idx + 2] = rByte;
-        rImg.data[idx + 3] = 255;
-      }
-    }
-    cAlbedoCtx.putImageData(aImg, 0, 0);
-    cNormCtx.putImageData(nImg, 0, 0);
-    cRoughCtx.putImageData(rImg, 0, 0);
-    hasCarbonAlbedo = true;
-  }
-
-  // 2. Brushed anodized CNC micro-grain normal & roughness maps
-  const mNormCanvas = createCanvas2D(size, size);
-  const mRoughCanvas = createCanvas2D(size, size);
-  const mNormCtx = typeof mNormCanvas.getContext === 'function' ? mNormCanvas.getContext('2d') : null;
-  const mRoughCtx = typeof mRoughCanvas.getContext === 'function' ? mRoughCanvas.getContext('2d') : null;
-
-  if (mNormCtx && mRoughCtx && typeof ImageData !== 'undefined') {
-    const nImg = mNormCtx.createImageData(size, size);
-    const rImg = mRoughCtx.createImageData(size, size);
-    // Deterministic row streaks (machining tool marks)
-    const rowNoise = new Float32Array(size);
-    let seed = 1337;
-    for (let y = 0; y < size; y++) {
-      seed = (seed * 1664525 + 1013904223) >>> 0;
-      rowNoise[y] = (seed / 0xffffffff) * 2 - 1;
-    }
-    for (let y = 0; y < size; y++) {
-      const prev = rowNoise[(y + size - 1) % size];
-      const cur = rowNoise[y];
-      const next = rowNoise[(y + 1) % size];
-      const dy = (next - prev) * 0.14;
-      for (let x = 0; x < size; x++) {
-        const fine = Math.sin((x / size) * Math.PI * 16 + cur * 4.0) * 0.04;
-        const nx = fine;
-        const ny = dy;
-        const nz = Math.sqrt(Math.max(0.2, 1 - nx * nx - ny * ny));
-        const idx = (y * size + x) * 4;
-        nImg.data[idx] = Math.round((nx * 0.5 + 0.5) * 255);
-        nImg.data[idx + 1] = Math.round((ny * 0.5 + 0.5) * 255);
-        nImg.data[idx + 2] = Math.round((nz * 0.5 + 0.5) * 255);
-        nImg.data[idx + 3] = 255;
-
-        const rVal = THREE.MathUtils.clamp(0.84 + cur * 0.12 + fine * 0.5, 0.70, 1.0);
-        const rByte = Math.round(rVal * 255);
-        rImg.data[idx] = rByte;
-        rImg.data[idx + 1] = rByte;
-        rImg.data[idx + 2] = rByte;
-        rImg.data[idx + 3] = 255;
-      }
-    }
-    mNormCtx.putImageData(nImg, 0, 0);
-    mRoughCtx.putImageData(rImg, 0, 0);
-  }
-
-  const setup = (
-    canvas: HTMLCanvasElement,
-    colorSpace: THREE.ColorSpace = THREE.NoColorSpace,
-  ): THREE.CanvasTexture => {
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = colorSpace;
-    tex.wrapS = THREE.RepeatWrapping;
-    tex.wrapT = THREE.RepeatWrapping;
-    tex.minFilter = THREE.LinearMipmapLinearFilter;
-    tex.magFilter = THREE.LinearFilter;
-    tex.anisotropy = maxAnisotropy;
-    tex.needsUpdate = true;
-    return tex;
-  };
-
-  return {
-    carbonAlbedo: hasCarbonAlbedo ? setup(cAlbedoCanvas, THREE.SRGBColorSpace) : null,
-    carbonNormal: setup(cNormCanvas),
-    carbonRoughness: setup(cRoughCanvas),
-    cncNormal: setup(mNormCanvas),
-    cncRoughness: setup(mRoughCanvas),
-  };
 }
 
 /**
@@ -619,57 +460,6 @@ export function evaluateHealthStripMask(
   return edge;
 }
 
-/**
- * Synthesize physical-meter box-projected UVs for UV-less CAD `plate` and `cnc` meshes so
- * procedural carbon-twill and brushed-CNC normal/roughness maps stay uniform across
- * `KHR_mesh_quantization` link scales without stretching or subpixel moiré.
- */
-function synthesizeBoxProjectedUvs(
-  mesh: THREE.Mesh,
-  tilesPerMeter: number,
-  ownedGeometries: THREE.BufferGeometry[],
-): void {
-  const geo = mesh.geometry;
-  if (!geo || hasUsableUvs(geo)) return;
-  const posAttr = geo.getAttribute('position');
-  if (!posAttr || posAttr.count === 0) return;
-  const normAttr = geo.getAttribute('normal');
-
-  mesh.getWorldScale(_tmpScale);
-  const sx = Math.abs(_tmpScale.x) > 1e-5 ? Math.abs(_tmpScale.x) : 1;
-  const sy = Math.abs(_tmpScale.y) > 1e-5 ? Math.abs(_tmpScale.y) : 1;
-  const sz = Math.abs(_tmpScale.z) > 1e-5 ? Math.abs(_tmpScale.z) : 1;
-
-  const cloned = geo.clone();
-  const uvs = new Float32Array(posAttr.count * 2);
-  for (let i = 0; i < posAttr.count; i++) {
-    const x = posAttr.getX(i) * sx;
-    const y = posAttr.getY(i) * sy;
-    const z = posAttr.getZ(i) * sz;
-    const nx = normAttr ? Math.abs(normAttr.getX(i)) : 0;
-    const ny = normAttr ? Math.abs(normAttr.getY(i)) : 1;
-    const nz = normAttr ? Math.abs(normAttr.getZ(i)) : 0;
-
-    let u: number;
-    let v: number;
-    if (nx >= ny && nx >= nz) {
-      u = z * tilesPerMeter;
-      v = y * tilesPerMeter;
-    } else if (ny >= nx && ny >= nz) {
-      u = x * tilesPerMeter;
-      v = z * tilesPerMeter;
-    } else {
-      u = x * tilesPerMeter;
-      v = y * tilesPerMeter;
-    }
-    uvs[i * 2] = u;
-    uvs[i * 2 + 1] = v;
-  }
-  cloned.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
-  mesh.geometry = cloned;
-  ownedGeometries.push(cloned);
-}
-
 function parseRobotXmlBodyPivots(xml: string): Map<string, THREE.Vector3> {
   const pivots = new Map<string, THREE.Vector3>();
   const bodyRe = /<body\b([^>]*?)>/g;
@@ -690,113 +480,9 @@ function parseRobotXmlBodyPivots(xml: string): Map<string, THREE.Vector3> {
   return pivots;
 }
 
-function applyPlateFinishStyle(
-  mat: THREE.MeshStandardMaterial,
-  finish: RobotPlateFinish,
-  textures: ProceduralFinishTextures,
-): void {
-  // Deep photorealistic plate finishes calibrated for explicit `env.hdr` PMREM IBL
-  // (upper-hemisphere mean ~3.10) + dual studio rim lights under ACESFilmicToneMapping.
-  // Restrained envMapIntensity avoids the pale milky-grey washout on dark carbon/composite plates.
-  switch (finish) {
-    case 'matte':
-      mat.color.setRGB(0.017, 0.020, 0.025);
-      mat.metalness = 0.03;
-      mat.roughness = 0.74;
-      mat.map = null;
-      mat.normalMap = null;
-      mat.roughnessMap = null;
-      mat.envMapIntensity = 0.16;
-      break;
-    case 'green':
-      mat.color.setRGB(0.088, 0.349, 0.194);
-      mat.metalness = 0.03;
-      mat.roughness = 0.50;
-      mat.map = null;
-      mat.normalMap = null;
-      mat.roughnessMap = null;
-      mat.envMapIntensity = 0.24;
-      break;
-    case 'amber':
-      mat.color.setRGB(0.741, 0.394, 0.064);
-      mat.metalness = 0.03;
-      mat.roughness = 0.44;
-      mat.map = null;
-      mat.normalMap = null;
-      mat.roughnessMap = null;
-      mat.envMapIntensity = 0.26;
-      break;
-    case 'carbon':
-    default:
-      mat.color.setRGB(0.025, 0.028, 0.034);
-      mat.metalness = 0.12;
-      mat.roughness = 0.44;
-      mat.map = textures.carbonAlbedo;
-      mat.normalMap = textures.carbonNormal;
-      mat.normalScale.set(0.48, 0.48);
-      mat.roughnessMap = textures.carbonRoughness;
-      mat.envMapIntensity = 0.22;
-      break;
-  }
-  mat.needsUpdate = true;
-}
-
-function isMachinedMetal(group: string): boolean {
-  return group === 'cnc' || group === 'motor' || group === 'armor_body' ||
-    group === 'led_housing' || group === 'sensor_body';
-}
-
-function applyCncFinishStyle(
-  mat: THREE.MeshStandardMaterial,
-  finish: RobotCncFinish,
-  textures: ProceduralFinishTextures,
-): void {
-  mat.map = null;
-  mat.metalnessMap = null;
-  if (finish === 'raw') {
-    // Gleaming brushed silver aluminum with rich tonal shading (pops starkly against black carbon/anodized)
-    mat.color.setRGB(0.68, 0.71, 0.75);
-    mat.metalness = 0.92;
-    mat.roughness = 0.26;
-    mat.normalMap = textures.cncNormal;
-    mat.normalScale.set(0.22, 0.22);
-    mat.roughnessMap = textures.cncRoughness;
-    mat.envMapIntensity = 0.48;
-  } else {
-    // Rich dark black anodized aluminum with tight, crisp metallic bevel speculars
-    mat.color.setRGB(0.036, 0.042, 0.050);
-    mat.metalness = 0.78;
-    mat.roughness = 0.34;
-    mat.normalMap = textures.cncNormal;
-    mat.normalScale.set(0.18, 0.18);
-    mat.roughnessMap = textures.cncRoughness;
-    mat.envMapIntensity = 0.32;
-  }
-  mat.needsUpdate = true;
-}
-
-/**
- * Tune robot material finishes from `materials.json` `materialGroup` calibrated against
- * studio HDR PMREM IBL (`env.hdr`) and ACESFilmicToneMapping so dark carbon, anodized frames,
- * armor shells, and rubber tires retain deep contrast while brushed metal & LEDs pop crisply.
- */
-function tuneRobotMaterial(
-  mat: THREE.MeshStandardMaterial,
-  group: string,
-  plateFinish: RobotPlateFinish,
-  cncFinish: RobotCncFinish,
-  textures: ProceduralFinishTextures,
-): void {
-  if (isMachinedMetal(group)) {
-    // Only CNC stock has a user-selectable finish. Housings always use black anodizing.
-    applyCncFinishStyle(mat, group === 'cnc' ? cncFinish : 'anodized', textures);
-    return;
-  }
+/** Keep the model's PBR surfaces. Only functional parts need runtime overrides. */
+function tuneRobotMaterial(mat: THREE.MeshStandardMaterial, group: string): void {
   switch (group) {
-    case 'plate': {
-      applyPlateFinishStyle(mat, plateFinish, textures);
-      return;
-    }
     case 'rubber':
     case 'friction_rubber': {
       if (group === 'friction_rubber') mat.color.setRGB(0.80, 0.80, 0.80);
@@ -1071,8 +757,7 @@ function disposeInstanceVisual(inst: RobotInstance): void {
 /**
  * Purely data-driven robot visual manager.
  * Loads any robot package via `robots/<profileId>/robot.json` + `materials.json` + `robot.glb`,
- * synthesizes `TEXCOORD_0` UVs on UV-less `health_bar` / `plate` / `cnc` meshes, applies procedural
- * carbon-twill & brushed CNC finishes, renders instant tactical wireframe placeholders while streaming,
+ * synthesizes missing health-strip UVs, renders wireframe placeholders while streaming,
  * and seamlessly hot-swaps to full articulated GLB rigs with 2027 LI01 10-state LEDs and overhead HP bars.
  */
 export class RobotVisualRigManager {
@@ -1080,7 +765,6 @@ export class RobotVisualRigManager {
   private readonly container: THREE.Group;
   private readonly isWebGpu: boolean;
   private readonly maxAnisotropy: number;
-  private finishTextures: ProceduralFinishTextures | null = null;
   private readonly contactShadowGeo: THREE.PlaneGeometry;
   private readonly contactShadowTex: THREE.CanvasTexture;
 
@@ -1089,8 +773,6 @@ export class RobotVisualRigManager {
   private readonly seenRobotIds = new Set<number>();
 
   private envMap: THREE.Texture | null = null;
-  private plateFinish: RobotPlateFinish = 'carbon';
-  private cncFinish: RobotCncFinish = 'anodized';
   private overheadBarsSuppressed = false;
 
   constructor(
@@ -1113,17 +795,9 @@ export class RobotVisualRigManager {
     parentScene.add(this.container);
   }
 
-  private getFinishTextures(): ProceduralFinishTextures {
-    if (!this.finishTextures) {
-      this.finishTextures = createProceduralFinishTextures(this.maxAnisotropy);
-    }
-    return this.finishTextures;
-  }
-
   /**
-   * Bind PMREM environment map explicitly on all robot PBR materials (including dark carbon,
-   * anodized CNC, rubber, and unlit LED diffusers) so WebGPU (`three@0.175.0`) and WebGL2
-   * honor per-material `envMapIntensity` identically.
+   * Bind the environment map explicitly so WebGPU and WebGL2 honor the same
+   * per-material intensity on model surfaces, rubber and LED diffusers.
    */
   setEnvironment(envMap: THREE.Texture | null): void {
     this.envMap = envMap;
@@ -1143,33 +817,6 @@ export class RobotVisualRigManager {
     if (suppressed) {
       for (const inst of this.instances.values()) {
         inst.overheadBar.sprite.visible = false;
-      }
-    }
-  }
-
-  /** Dynamically update procedural robot plate / CNC surface finishes. */
-  setSurfaceFinishes(plateFinish?: RobotPlateFinish, cncFinish?: RobotCncFinish): void {
-    const nextPlate: RobotPlateFinish = plateFinish ?? 'carbon';
-    const nextCnc: RobotCncFinish = cncFinish ?? 'anodized';
-    const plateChanged = nextPlate !== this.plateFinish;
-    const cncChanged = nextCnc !== this.cncFinish;
-    if (!plateChanged && !cncChanged) return;
-
-    this.plateFinish = nextPlate;
-    this.cncFinish = nextCnc;
-
-    for (const inst of this.instances.values()) {
-      if (plateChanged && inst.plateMats.length > 0) {
-        const finishTextures = this.getFinishTextures();
-        for (const m of inst.plateMats) {
-          applyPlateFinishStyle(m, this.plateFinish, finishTextures);
-        }
-      }
-      if (cncChanged && inst.cncMats.length > 0) {
-        const finishTextures = this.getFinishTextures();
-        for (const m of inst.cncMats) {
-          applyCncFinishStyle(m, this.cncFinish, finishTextures);
-        }
       }
     }
   }
@@ -1227,8 +874,7 @@ export class RobotVisualRigManager {
     const rearLedInverted = Boolean(manifest.mounts?.rearLed?.inverted);
     let detectedHealthUvReversed: boolean | null = null;
 
-    // Synthesize missing/degenerate UVs once on template meshes (health bar, plate, metal)
-    // using real-meter worldScale so quantized GLB links keep uniform weave density.
+    // Only the dynamic health strip requires generated UVs.
     templateRoot.traverse((obj) => {
       if (!(obj instanceof THREE.Mesh)) return;
       obj.castShadow = true;
@@ -1243,10 +889,6 @@ export class RobotVisualRigManager {
         if (detected !== null) {
           detectedHealthUvReversed = detected;
         }
-      } else if (group === 'plate') {
-        synthesizeBoxProjectedUvs(obj, 39, ownedGeometries);
-      } else if (isMachinedMetal(group)) {
-        synthesizeBoxProjectedUvs(obj, 28, ownedGeometries);
       }
     });
 
@@ -1458,8 +1100,6 @@ export class RobotVisualRigManager {
       placeholderTurret: null,
       placeholderWireMat: null,
       links: [],
-      plateMats: [],
-      cncMats: [],
       envBoundMats: [],
       healthBarMats: [],
       auxLedMats: [],
@@ -1491,8 +1131,6 @@ export class RobotVisualRigManager {
     inst.placeholderTurret = null;
     inst.placeholderWireMat = null;
     inst.links = [];
-    inst.plateMats = [];
-    inst.cncMats = [];
     inst.envBoundMats = [];
     inst.healthBarMats = [];
     inst.auxLedMats = [];
@@ -1524,7 +1162,6 @@ export class RobotVisualRigManager {
 
     const cloned = profile.templateRoot.clone(true);
     const matMap = profile.materialsCfg.materials ?? {};
-    const finishTextures = this.getFinishTextures();
     const clonedMatCache = new Map<THREE.Material, THREE.Material>();
 
     cloned.traverse((obj) => {
@@ -1541,7 +1178,7 @@ export class RobotVisualRigManager {
         if (copy instanceof THREE.MeshStandardMaterial) {
           const entry = matMap[copy.name];
           const group = entry?.materialGroup ?? inferMaterialGroupFromName(copy.name);
-          tuneRobotMaterial(copy, group, this.plateFinish, this.cncFinish, finishTextures);
+          tuneRobotMaterial(copy, group);
           if (group === 'health_bar') {
             // Clear any GLB dummy textures so Three.js r175 WebGPU TextureNode.getUniformHash()
             // never aliases emissiveMap to a shared 1x1 white map, and isolate each robot instance's
@@ -1556,11 +1193,7 @@ export class RobotVisualRigManager {
           }
           bindMaterialEnvMap(copy, this.envMap, this.isWebGpu);
           inst.envBoundMats.push(copy);
-          if (group === 'plate') {
-            inst.plateMats.push(copy);
-          } else if (group === 'cnc') {
-            inst.cncMats.push(copy);
-          } else if (group === 'health_bar') {
+          if (group === 'health_bar') {
             inst.healthBarMats.push(copy);
           } else if (group === 'aux_led') {
             inst.auxLedMats.push(copy);
@@ -1876,14 +1509,6 @@ export class RobotVisualRigManager {
 
     this.contactShadowGeo.dispose();
     this.contactShadowTex.dispose();
-    if (this.finishTextures) {
-      this.finishTextures.carbonAlbedo?.dispose();
-      this.finishTextures.carbonNormal.dispose();
-      this.finishTextures.carbonRoughness.dispose();
-      this.finishTextures.cncNormal.dispose();
-      this.finishTextures.cncRoughness.dispose();
-      this.finishTextures = null;
-    }
   }
 }
 

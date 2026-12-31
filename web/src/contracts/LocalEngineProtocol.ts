@@ -155,7 +155,7 @@ export interface RenderAdapterDetail {
   hwRtCapable: boolean;
 }
 
-export type RenderRayFallback = 'simulated' | 'off';
+export type RenderRayFallback = 'off';
 export type RenderStartupStage = 'arenas' | 'shaders' | 'accel' | 'ready' | (string & {});
 
 export interface RenderProcessStatus {
@@ -179,7 +179,6 @@ export interface RenderStatus extends Omit<RenderProcessStatus, 'ticket'> {
   adapterFallback?: boolean;
   hwRtCapable?: boolean;
   supportsPlanarReflections?: boolean;
-  supportsSimulatedRayTracing?: boolean;
   /** Effective mode after hardware failure. The user's preference is retained for the next adapter. */
   rayFallback?: RenderRayFallback;
   /** Optional real GPU utilization percentage (0..100) reported by native render telemetry. */
@@ -270,8 +269,6 @@ export interface SimPlayerActionPayload {
   action: string;
   amount?: number | null;
   robotId?: number | null;
-  spawnPosition?: Vec3Tuple | null;
-  spawnYawRad?: number | null;
 }
 
 export interface SimRefereeCommandPayload {

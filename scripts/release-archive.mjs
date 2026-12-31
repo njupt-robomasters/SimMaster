@@ -43,6 +43,17 @@ export function resolvePythonCommand() {
   throw new Error('Python 3.7+ with zipfile is required to package archives, but no working python/python3 binary was found on PATH.');
 }
 
+// The same stem identifies a ZIP, its unpacked directory and its Actions artifact.
+export function archiveStem(component, version, rid) {
+  if (typeof version !== 'string' || !/^\w[\w.+-]*$/.test(version)) throw Error('Invalid package version');
+  if (component === 'Web' && !rid) return 'SimMaster-Web-' + version;
+  if (!['Desktop', 'Engine', 'QEMU-Source'].includes(component) ||
+      !['windows-x64', 'linux-x64', 'macos-arm64'].includes(rid)) {
+    throw Error('Invalid package component or platform');
+  }
+  return 'SimMaster-' + component + '-' + version + '-' + rid;
+}
+
 export function formatLocalBuildTimestamp(date = new Date()) {
   const pad = (n) => String(n).padStart(2, '0');
   return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}`;
@@ -316,7 +327,7 @@ export async function publishUnpackedArtifact(stageDir, unpackedRoot, baseName, 
       await fs.rm(tmpSyncDir, { recursive: true, force: true }).catch(() => {});
       if (isLockError(err) || (err && err.code === 'EEXIST')) {
         warnYellow(
-          `[package-desktop] WARNING: ${targetDir} is currently unavailable (${err.code}); falling back to next suffix.`,
+          `[release-archive] WARNING: ${targetDir} is currently unavailable (${err.code}); falling back to next suffix.`,
         );
         continue;
       }
@@ -326,7 +337,7 @@ export async function publishUnpackedArtifact(stageDir, unpackedRoot, baseName, 
     const now = new Date();
     await fs.utimes(targetDir, now, now).catch(() => {});
 
-    console.log(`[package-desktop] Published ${label} -> ${targetDir}`);
+    console.log(`[release-archive] Published ${label} -> ${targetDir}`);
     return { targetDir, suffixIndex: attempt };
   }
 
@@ -345,10 +356,10 @@ export async function pruneOldDistArchives(distDir, matchRegex, keepFileName) {
       const oldPath = path.join(distDir, entry.name);
       try {
         await fs.rm(oldPath, { force: true });
-        console.log(`[package-desktop] Removed older archive -> ${oldPath}`);
+        console.log(`[release-archive] Removed older archive -> ${oldPath}`);
       } catch (err) {
         if (isLockError(err)) {
-          warnYellow(`[package-desktop] WARNING: Could not remove older archive ${oldPath} (${err.code}); skipped.`);
+          warnYellow(`[release-archive] WARNING: Could not remove older archive ${oldPath} (${err.code}); skipped.`);
         } else {
           throw err;
         }

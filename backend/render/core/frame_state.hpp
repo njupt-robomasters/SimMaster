@@ -31,7 +31,6 @@ struct CameraProfile {
     float illumination = 1.f;
     RaySettings rays;
     Imaging imaging;
-    int plateMaterial = 0, cncMaterial = 0;
     bool planarReflections = true;
 
     struct Exposure { float shutterMs, gain; };

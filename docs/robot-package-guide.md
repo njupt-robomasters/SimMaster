@@ -74,7 +74,7 @@ SimMaster 采用清单驱动的机器人描述体系，能力、关节、挂点�
 - **`links`**：将可视化连杆名绑定到 `syncJoints` 中的关节、`axis` 旋转/平移轴、`scale`、`slide` 与 `rest`，必须覆盖 `syncJoints` 中的每一项。
 - **`materials`**：须覆盖 GLB 中的全部材质名，记录所属 `partId` 与 `materialGroup`（支持 `plate`、`cnc`、`armor_body`、`motor`、`rubber`、`friction_rubber`、`sensor_body`、`led_housing`、`health_bar`、`aux_led`）。
 - **加工面**：按单件区分。正反两面加工、通孔、沉孔或同轴台阶孔均归板材 `plate`。另有侧向钻孔、斜面加工等多向特征时归 `cnc`。外轮廓厚度、网格三角面数量不决定分组。
-- **固定件**：底盘轮胎 `rubber` 为黑色橡胶，发射摩擦轮 `friction_rubber` 为白色橡胶。轮毂和驱动电机分别建组。电机 `motor`、裁判系统外壳 `armor_body`、成品传感器外壳 `sensor_body` 和灯条外壳 `led_housing` 固定黑色阳极氧化。尾部灯窗和血条各自独立分组。仅 `plate` 和 `cnc` 随玩家设置变化。
+- **固定件**：底盘轮胎 `rubber` 为黑色橡胶，发射摩擦轮 `friction_rubber` 为白色橡胶。轮毂和驱动电机分别建组。电机 `motor`、裁判系统外壳 `armor_body`、成品传感器外壳 `sensor_body` 和灯条外壳 `led_housing` 固定黑色阳极氧化。尾部灯窗和血条各自独立分组。`plate` 与 `cnc` 使用固定的包内分组，Web 与原生端保持一致。
 - **可选 905 nm 近红外参数**：每个材质条目支持附加可选 `nir905` 对象（`rhoD`、`ks`、`sigmaS`、`alpha`、`gRetro`、`tGlass`），用于激光雷达反射率扩展。两种橡胶的 905 nm 反射率沿用橡胶默认值。可见光颜色不用于推算红外参数。
 
 ### 2027 点阵装甲（`mounts.armor`）
@@ -117,9 +117,10 @@ Web、D3D12、Vulkan 与 Metal 会按清单为每个挂点安装共享装甲模�
 
 仅用于直控的机器人包可省略 `ecu.json`；需要运行真单片机固件时，在包根目录添加 `ecu.json`（`schemaVersion: 2`）并将出厂固件放在 `firmware/<boardId>.elf`：
 
+- **可选 `firmwareControls`** 声明当前随包固件的操作说明。`vt13` 以遥控器控件为键，值含 `zh-CN` 和 `en-US`。`keyboard` 按显示顺序列出 `key` 与双语 `label`，仅用于单片机模式左下底栏。无声明时不推断车型或板型。
 - **`boards`**：声明 1–32 块控制板。内置 `profile` 支持 `f407`（如 `C_BOARD`，默认 `168` MIPS）与 `h723`（如 `MC02`，默认 `45` MIPS），自研同芯板可自定义 `type` 并用可选 `mips` 覆写指令预算；通过 `imu` 声明挂载外设与零偏，通过 `serialBindings` 映射 `VT13`、`Referee` 及算法串口 `CDC1` / `CDC2`。
 - **`canLinks` / `actuators`**：使用 `boardId.bus` 互联共享总线；执行器声明 `motorType`、`protocol`、`commandId`、`feedbackId`、`reduction`、`powerPort`（`chassis` / `gimbal` / `shooter`）及反馈相位。
-- **`referee` / `superCap` / `launcher` / `transmissions`**：配置串口直连（`uart`）或 CAN 中继（`can_relay`）、超级电容型号、摩擦轮/拨盘几何参数以及五连杆传动映射。
+- **`referee` / `superCap` / `launcher` / `transmissions`**：配置串口直连（`uart`）或 CAN 中继（`can_relay`）、超级电容型号、摩擦轮/拨盘几何参数以及五连杆传动映射。示波器从 `launcher` 读取左右摩擦轮和拨盘标识、`wheelRadiusM` 与 `shotsPerRev`。
 
 ### 自定义 `motors.json` 与 `supercaps.json`
 

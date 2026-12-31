@@ -82,25 +82,7 @@ float3 sampledEmission(float3 local, uint slot, float2 uv) {
     }
     return light * EmissionMap.Sample(EmissionMap_sampler, uv).rgb;
 }
-float4 robotSurface(float3 local, out float roughness) {
-    uint group = uint(animation.z);
-    float4 finish = robotFinish(group, roughness);
-    bool carbon = group == 1u && dynamicLightMeta.y < .5;
-    bool brushed = rawRobotMetal(group);
-    // Object-space textile coordinates stay attached to moving links. Fade at the Nyquist limit.
-    float2 uv = local.xy + local.z * float2(.68, -.72);
-    float2 cell = uv * (carbon ? 385. : brushed ? 1800. : 895.);
-    float2 footprint = fwidth(cell);
-    float weight = 1. - smoothstep(.25, 1.45, max(footprint.x, footprint.y));
-    float2 weave = cos(6.2831853 * cell);
-    float stripe = frac(dot(floor(cell), float2(.25, -.25)));
-    float grain = carbon ? (stripe < .5 ? weave.x : weave.y) + (stripe < .5 ? -.45 : .45)
-                         : brushed ? weave.y : .5 * (weave.x + weave.y);
-    finish.rgb *= 1. + weight * (carbon ? .25 : .085) * grain;
-    roughness += weight * grain * .055;
-    return finish;
-}
-Texture3D<float2> SurfaceNoise;
+Texture3D<float> SurfaceNoise;
 SamplerState SurfaceNoise_sampler;
 
 // Coordinates are in voxels. The sampler interpolates between adjacent 3D
@@ -108,56 +90,14 @@ SamplerState SurfaceNoise_sampler;
 float surfaceGrain(float3 cell) {
     float3 footprint = fwidth(cell);
     float span = max(max(footprint.x, footprint.y), footprint.z);
-    float value = SurfaceNoise.Sample(SurfaceNoise_sampler, cell / 64.).r;
+    float value = SurfaceNoise.Sample(SurfaceNoise_sampler, cell / 64.);
     float fade = smoothstep(.28, .55, span);
     return (2. * value - 1.) * (1. - fade);
 }
 
-float carbonTwill(float3 local) {
-    // Project along the dominant link-local face normal. Many CAD plates have
-    // no UVs and can rotate independently of both the chassis and camera.
-    float3 tow = local / .0032;
-    float3 dx = ddx(tow), dy = ddy(tow);
-    float3 face = abs(cross(dx, dy));
-    if (face.x > max(face.y, face.z)) {
-        tow = tow.zyx;
-        dx = dx.zyx;
-        dy = dy.zyx;
-    } else if (face.y > face.z) {
-        tow = tow.xzy;
-        dx = dx.xzy;
-        dy = dy.xzy;
-    }
-    // fwidth in the selected plane, without differentiating the face selection.
-    float2 footprint = abs(dx.xy) + abs(dy.xy);
-    float2 weave = SurfaceNoise.SampleGrad(SurfaceNoise_sampler, tow / 8., dx / 8., dy / 8.);
-    float fade = 1. - smoothstep(.48, 1.65, max(footprint.x, footprint.y));
-    return (2. * weave.g - 1. + .16 * (2. * weave.r - 1.)) * fade;
-}
-
 void finishSurface(float3 local, inout float4 base, inout float4 normal) {
-    bool replaceFinish = animation.w < 0.;
-    if (settings.x <= 1.) {
-        if (replaceFinish) base = robotSurface(local, normal.w);
-        return;
-    }
-    if (replaceFinish) {
-        uint group = uint(animation.z);
-        base = robotFinish(group, normal.w);
-        if (group == 1u && dynamicLightMeta.y < .5) {
-            float twill = carbonTwill(local);
-            base.rgb *= 1. + .34 * twill;
-            normal.w -= .064 * twill;
-        } else {
-            // Long tool marks along the machining axis, softer on anodised aluminium.
-            bool metal = group != 1u;
-            float3 scale = metal ? float3(65., 880., 660.) : float3(650., 650., 650.);
-            float grain = surfaceGrain(local * scale);
-            float contrast = metal ? (rawRobotMetal(group) ? 1. : .78) : .55;
-            base.rgb *= 1. + .17 * grain * contrast;
-            normal.w += .069 * grain * contrast;
-        }
-    } else if (animation.y == 0. && animation.z == 4.) {
+    if (settings.x <= 1.) return;
+    if (animation.y == 0. && animation.z == 4.) {
         float grain = surfaceGrain(local * 430.);
         base.rgb *= 1. + .32 * grain;
         normal.w = saturate(normal.w + .085 * grain);
@@ -226,20 +166,6 @@ float3 infiniteLabGridAlbedo(float2 worldXZ, float3 eyePos, out float roughOut) 
     roughOut = lerp(0.56, 0.76, saturate((minorLine * 0.4 + majorLine * 0.8) * gridFade));
     return col;
 }
-// Mips filter each source separately. Bound their combined modulation of both
-// albedo and GGX roughness before the finest period falls below two pixels.
-void filterRobotFinish(float3 local, inout float4 base, inout float roughness) {
-    uint group = uint(animation.z);
-    bool carbon = group == 1u && dynamicLightMeta.y < .5;
-    float frequency = carbon ? 385. : rawRobotMetal(group) ? 1800. : 895.;
-    float3 span = fwidth(local) * frequency;
-    float fade = smoothstep(.15, .50, max(span.x, max(span.y, span.z)));
-    float meanRoughness;
-    float4 mean = robotFinish(group, meanRoughness);
-    base = lerp(base, mean, fade);
-    roughness = lerp(roughness, meanRoughness, fade);
-}
-
 float sampleCutoutAlpha(float rawAlpha) {
     if (tint.a >= .99) return 1.;
     if (frameMeta.y > 1.5) {
@@ -309,7 +235,6 @@ GBuffer sampleMaterial(Vertex v, out float cutoutAlpha) {
         }
     }
     float3 light = sampledEmission(v.local, v.boneSlot, v.uv);
-    if (animation.w < 0.) filterRobotFinish(v.local, o.base, o.normal.w);
     if (frontLamp(animation.y) && dot(v.n, now.eye.xyz - v.p) <= 0.) light = 0.;
     o.base.rgb=diffuserColor(o.base.rgb,animation.y,light);
     o.emissive=float4(light,factors.w);

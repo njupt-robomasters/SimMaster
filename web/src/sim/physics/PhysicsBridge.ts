@@ -414,26 +414,6 @@ export class PhysicsBridge {
     }
   }
 
-  setAssignedSpawnPose(robotId: number, pose: RobotSpawnPose): void {
-    this.fallback.setAssignedSpawnPose(robotId, pose);
-  }
-
-  returnToSpawn(robotId: number, customSpawn?: RobotSpawnPose): void {
-    this.fallback.returnToSpawn(robotId, customSpawn);
-    const s = this.fallback.getRobotState(robotId);
-    if (!s) return;
-    const targetPose: RobotSpawnPose = {
-      position: { ...s.position },
-      yawRad: yawFromQuat(s.orientation),
-    };
-    if (this.wasmReady && this.worker && robotId === this.localRobotId) {
-      this.pendingSpawnPoses.delete(robotId);
-      this.postWorkerSpawnPose(targetPose);
-    } else if (!this.wasmReady) {
-      this.pendingSpawnPoses.set(robotId, targetPose);
-    }
-  }
-
   setGimbalAngles(robotId: number, worldYawRad: number, pitchRad: number): void {
     this.fallback.setGimbalAngles(robotId, worldYawRad, pitchRad);
   }
@@ -454,7 +434,6 @@ export class PhysicsBridge {
     };
 
     if (this.fallback.hasRobot(robotId)) {
-      this.fallback.setAssignedSpawnPose(robotId, recordedPose);
       this.fallback.setRobotPoseDirect(
         robotId,
         recordedPose.position,

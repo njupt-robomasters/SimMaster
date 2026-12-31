@@ -28,7 +28,7 @@ export interface GlobalTopChromeViewProps {
   activePopover?: TopChromePopoverId;
   onActivePopoverChange?: (next: TopChromePopoverId) => void;
   onOpenPlayerSettings?: () => void;
-  onRobotAction?: (action: 'upright-robot' | 'return-to-spawn') => void;
+  onRobotAction?: (action: 'upright-robot') => void;
   onDirectParamsChange?: (patch: Partial<RobotParameters>) => void;
   onToggleAimbotPreview?: () => void;
   controlSourceOverride?: ControlSource;

@@ -262,7 +262,7 @@ describe('Part 3: Top-right muted speaker icon uses clean neutral cool-slate sty
 });
 
 describe('GPU controls in the quick graphics panel', () => {
-  it('reports the current adapter separately from the native preference and keeps the restart action accessible', async () => {
+  it('reports the current adapter separately from the native preference without a restart prompt', async () => {
     useAppStore.getState().patchCapabilities({
       isElectronShell: true, localEngineConnected: true, canUseNativeRender: true,
       availableRenderBackends: ['three-webgpu', 'three-webgl2', 'render-shm'],
@@ -276,17 +276,13 @@ describe('GPU controls in the quick graphics panel', () => {
         { id: 'dxgi:493846', vendorId: 0x10de, deviceId: 0x2684, index: 1, name: 'NVIDIA GeForce RTX 4090', type: 'discrete', vramMb: 24576, hwRtCapable: true },
       ],
     });
-    const restart = vi.fn();
-    useAppStore.getState().registerCommands({ restartDesktopForGpuChange: restart });
-    useAppStore.getState().setPendingGpuRestart({ gpuPreference: 'low-power', restarting: false });
     useAppStore.getState().setActiveRenderBackendId('three-webgpu');
     const container = mount(<QuickGraphicsPopover onClose={() => {}} />);
     await act(async () => Promise.resolve());
     expect(container.textContent).toContain('光追渲染器');
     expect(container.textContent).not.toContain('本地渲染器');
     expect(container.querySelector('[data-native-render-gpu-section]')).toBeNull();
-    expect(container.querySelector('[data-gpu-restart-notice]')?.textContent).toContain('立即重启生效');
-    expect(restart).not.toHaveBeenCalled();
+    expect(container.querySelector('[data-gpu-restart-notice]')).toBeNull();
 
     act(() => { useAppStore.getState().setRenderStarting(true); });
     const startingTab = container.querySelector<HTMLButtonElement>('[data-backend-starting="true"]')!;
@@ -309,7 +305,7 @@ describe('GPU controls in the quick graphics panel', () => {
       ['dxgi:493846', 'NVIDIA GeForce RTX 4090 (支持硬件光追)'],
     ]);
     expect(container.textContent).toContain('NVIDIA GeForce RTX 4090 · 10DE:2684');
-    expect(container.querySelector('[data-gpu-restart-notice]')).not.toBeNull();
+    expect(container.querySelector('[data-gpu-restart-notice]')).toBeNull();
     act(() => {
       useAppStore.getState().patchRenderQuality({ selectedAdapterId: 'dxgi:97654' });
       useAppStore.getState().setRenderStatus({ ...useAppStore.getState().renderStatus, adapterFallback: true });
@@ -318,26 +314,24 @@ describe('GPU controls in the quick graphics panel', () => {
     expect(select.selectedOptions[0].disabled).toBe(true);
     expect(container.textContent).toContain('所选显卡不可用，已自动选卡');
     expect(container.textContent).toContain('NVIDIA GeForce RTX 4090 · 10DE:2684');
-    expect(restart).not.toHaveBeenCalled();
   });
 
-  it.each(['three-webgl2', 'three-webgpu'] as const)('shows actual %s device and source without guessing from a power hint', async (id) => {
+  it.each(['three-webgl2', 'three-webgpu'] as const)('shows the read-only %s device between the backend and FPS rows', async (id) => {
     useAppStore.getState().setActiveRenderBackendId(id);
     const source = id === 'three-webgl2' ? 'WEBGL_debug_renderer_info' : 'GPUDevice.adapterInfo';
     const container = mount(<QuickGraphicsPopover
       onClose={() => {}} defaultQualityDetailsOpen
-      renderStatsOverride={makeStats({ backendId: id, gpuName: 'Apple M4', gpuSource: source })}
+      renderStatsOverride={makeStats({ backendId: id, gpuName: 'Apple M4' })}
     />, 'en-US');
     await act(async () => Promise.resolve());
     const web = container.querySelector('[data-web-gpu-section]')!;
     expect(web.querySelector('select')).toBeNull();
-    expect(web.textContent).toContain('GPU power preference');
     expect(web.textContent).toContain('Current GPUApple M4');
-    expect(web.textContent).toContain(`Reported by${source}`);
-    const revision = useAppStore.getState().renderContextRevision;
-    act(() => { web.querySelector<HTMLButtonElement>('[data-gpu-rebuild]')!.click(); });
-    expect(useAppStore.getState().renderContextRevision).toBe(revision + 1);
-    expect(useAppStore.getState().activeRenderBackendId).toBe(id);
+    expect(web.textContent).not.toContain(source);
+    expect(container.textContent).not.toContain('GPU power preference');
+    expect(container.querySelector('[data-gpu-rebuild]')).toBeNull();
+    expect(container.querySelector('[data-rt-details-panel]')).toBeNull();
+    expect(container.textContent).toMatch(/渲染后端.*Current GPU.*帧率上限/);
   });
 
   it('starts in WebGL2 after a GPU crash and refuses a WebGPU retry until the shell acknowledges it', async () => {
@@ -375,22 +369,19 @@ describe('GPU controls in the quick graphics panel', () => {
   });
 });
 
-it.each([
-  ['simulated', '模拟光追', '模拟光追'],
-  ['off', '关闭', '标准光栅化'],
-] as const)('shows the effective %s fallback without overwriting the hardware preference', async (fallback, selected, description) => {
+it('shows an off fallback without overwriting the hardware preference', async () => {
   const state = useAppStore.getState();
   state.patchCapabilities({ localEngineConnected: true, canUseNativeRender: true });
   state.setActiveRenderBackendId('render-shm');
-  state.patchRenderQuality({ rayTracing: true, simulatedRayTracing: true, planarReflections: true });
-  state.setRenderStatus({ ...state.renderStatus, running: true, hwRtCapable: false, rayFallback: fallback });
-  const container = mount(<QuickGraphicsPopover onClose={() => {}} defaultRtDetailsOpen />);
+  state.patchRenderQuality({ rayTracing: true, planarReflections: true });
+  state.setRenderStatus({ ...state.renderStatus, running: true, hwRtCapable: false, rayFallback: 'off' });
+  const container = mount(<QuickGraphicsPopover onClose={() => {}} />);
   await act(async () => Promise.resolve());
   const tabs = Array.from(container.querySelectorAll<HTMLButtonElement>('button[role=tab]'));
   const hardware = tabs.find(tab => tab.textContent?.trim() === '硬件光追')!;
   expect(hardware.disabled).toBe(true);
-  expect(hardware.closest('[role=tablist]')?.querySelector('[aria-selected=true]')?.textContent?.trim()).toBe(selected);
-  expect(container.querySelector('[data-rt-details-panel]')?.textContent).toContain(description);
+  expect(hardware.closest('[role=tablist]')?.querySelector('[aria-selected=true]')?.textContent?.trim()).toBe('关闭');
+  expect(container.querySelector('[data-rt-details-panel]')).toBeNull();
   expect(useAppStore.getState().renderQuality.rayTracing).toBe(true);
 });
 
@@ -398,37 +389,106 @@ it('uses renderer capabilities for reflection controls, and keeps native resolut
   const state = useAppStore.getState();
   state.patchCapabilities({ localEngineConnected: true, canUseNativeRender: true });
   state.setActiveRenderBackendId('render-shm');
-  state.patchRenderQuality({ preset: 'high', rayTracing: false, simulatedRayTracing: true, planarReflections: true });
+  state.patchRenderQuality({ preset: 'high', rayTracing: false, planarReflections: true });
   state.setRenderStatus({
     ...state.renderStatus, running: true, hwRtCapable: true,
-    supportsPlanarReflections: false, supportsSimulatedRayTracing: false,
+    supportsPlanarReflections: false,
   });
-  const container = mount(<QuickGraphicsPopover onClose={() => {}} defaultRtDetailsOpen defaultQualityDetailsOpen />);
-  const details = () => container.querySelector('[data-rt-details-panel]')?.textContent;
+  const container = mount(<QuickGraphicsPopover onClose={() => {}} defaultQualityDetailsOpen />);
+  const selected = () => hardware().closest('[role=tablist]')?.querySelector('[aria-selected=true]')?.textContent?.trim();
   const quality = () => container.querySelector('[data-quality-details-panel]')?.textContent;
   const hardware = () => Array.from(container.querySelectorAll<HTMLButtonElement>('button[role=tab]'))
     .find(tab => tab.textContent?.trim() === '硬件光追')!;
   expect(container.textContent).not.toContain('平面反射');
   expect(container.textContent).not.toContain('模拟光追');
   expect(quality()).not.toContain('渲染分辨率倍率');
-  expect(details()).toContain('标准光栅化');
+  expect(selected()).toBe('关闭');
   expect(hardware().disabled).toBe(false);
   act(() => hardware().click());
-  expect(details()).toContain('硬件光追');
+  expect(selected()).toBe('硬件光追');
   act(() => state.patchRenderQuality({ preset: 'low' }));
   expect(hardware().disabled).toBe(true);
-  expect(details()).toContain('标准光栅化');
+  expect(selected()).toBe('关闭');
   expect(quality()).not.toContain('实时阴影');
   expect(quality()).not.toContain('泛光');
   expect(quality()).toContain('多重采样');
   act(() => state.patchRenderQuality({ preset: 'high' }));
-  expect(details()).toContain('硬件光追');
+  expect(selected()).toBe('硬件光追');
   act(() => state.setActiveRenderBackendId('three-webgpu'));
   await act(async () => Promise.resolve());
   expect(quality()).toContain('渲染分辨率倍率');
-  expect(quality()).toContain('平面反射');
-  expect(details()).toContain('模拟光追');
-  const selected = hardware().closest('[role=tablist]')?.querySelector('[aria-selected=true]');
-  expect(selected?.textContent?.trim()).toBe('模拟光追');
+  expect(quality()).not.toContain('平面反射');
+  expect(selected()).toBe('关闭');
   expect(useAppStore.getState().renderQuality.rayTracing).toBe(true);
+});
+
+function preset(container: HTMLElement, label: string) {
+  return Array.from(container.querySelectorAll<HTMLButtonElement>('button[role=tab]'))
+    .find(tab => tab.textContent?.trim() === label)!;
+}
+
+it('keeps quality, reflections and imaging controls in their own sections', async () => {
+  const panel = mount(<QuickGraphicsPopover onClose={vi.fn()} defaultQualityDetailsOpen defaultImagingDetailsOpen />);
+  await act(async () => Promise.resolve());
+  const quality = panel.querySelector('[data-quality-details-panel]')!;
+  expect(quality.classList.contains('grid-cols-2')).toBe(false);
+  expect(quality.textContent).toMatch(/渲染分辨率倍率.*实时阴影.*多重采样/);
+  expect(quality.textContent).not.toMatch(/平面反射|泛光/);
+  expect(panel.querySelector('[data-imaging-details-panel]')?.textContent).toMatch(/灯条辉光.*灯条泛光.*泛光强度.*泛光阈值/);
+  expect(panel.textContent).not.toMatch(/自定义|模拟光追|光追细节|显卡电源偏好|重建上下文|识别来源/);
+});
+
+it.each([
+  ['直播', 'clean', 68], ['图传', 'fpv-link', 82], ['海康', 'hikvision-low-exp', 56],
+] as const)('restores %s imaging and FOV on re-click and after switching away', async (label, profile, fov) => {
+  const panel = mount(<QuickGraphicsPopover onClose={vi.fn()} defaultImagingDetailsOpen />);
+  await act(async () => Promise.resolve());
+  const state = useAppStore.getState;
+  const choose = (value: string) => act(() => preset(panel, value).click());
+  choose(label);
+  const defaults = state().renderQuality;
+  expect(defaults).toMatchObject({ mainImaging: { ispProfile: profile }, bloom: true, cameraFovDeg: fov });
+  for (const switchAway of [false, true]) {
+    act(() => state().patchRenderQuality({
+      mainImaging: { ...defaults.mainImaging, saturation: 0.4, bloomStrength: 0.2, gainDb: 4 },
+      cameraFovDeg: 90, bloom: false, previewAimbotCamera: false,
+    }));
+    expect(preset(panel, label).getAttribute('aria-selected')).toBe('true');
+    if (switchAway) choose(label === '直播' ? '图传' : '直播');
+    choose(label);
+    expect(state().renderQuality).toEqual(defaults);
+  }
+});
+
+it.each([
+  ['低', 0.75, false, false], ['中', 1, true, false], ['高', 1, true, true], ['极致', 1.25, true, true],
+] as const)('restores %s quality without resetting other groups', async (label, scale, shadows, msaa) => {
+  const state = useAppStore.getState;
+  state().patchRenderQuality({ cameraFovDeg: 91, bloom: false, planarReflections: false });
+  const panel = mount(<QuickGraphicsPopover onClose={vi.fn()} />);
+  await act(async () => Promise.resolve());
+  const choose = (value: string) => act(() => preset(panel, value).click());
+  choose(label);
+  for (const switchAway of [false, true]) {
+    act(() => state().patchRenderQuality({ renderScale: 1.5, shadows: !shadows, msaa: !msaa }));
+    if (switchAway) choose(label === '低' ? '高' : '低');
+    choose(label);
+    expect(state().renderQuality).toMatchObject({
+      renderScale: scale, shadows, msaa, cameraFovDeg: 91, bloom: false, planarReflections: false,
+    });
+  }
+});
+
+it('reapplies reflection choices even when the active tab masks a saved hardware preference', async () => {
+  const state = useAppStore.getState;
+  state().patchRenderQuality({ rayTracing: true, planarReflections: false, bloom: false, cameraFovDeg: 74 });
+  const panel = mount(<QuickGraphicsPopover onClose={vi.fn()} />);
+  await act(async () => Promise.resolve());
+  expect(preset(panel, '关闭').getAttribute('aria-selected')).toBe('true');
+  for (const label of ['关闭', '平面反射', '关闭']) {
+    act(() => preset(panel, label).click());
+    expect(state().renderQuality).toMatchObject({
+      rayTracing: false, planarReflections: label === '平面反射', bloom: false, cameraFovDeg: 74,
+    });
+  }
 });

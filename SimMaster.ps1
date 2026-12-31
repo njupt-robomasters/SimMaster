@@ -1,4 +1,4 @@
-﻿# SimMaster 2027 - Windows CLI Entrypoint (PowerShell 5.1+)
+﻿# SimMaster - Windows CLI Entrypoint (PowerShell 5.1+)
 $ErrorActionPreference = 'Stop'
 $RepoRoot = $PSScriptRoot
 $script:LastCommandExitCode = 0
@@ -74,9 +74,9 @@ function Resolve-LatestDesktopExe {
     $unpackedRoot = Join-Path $RepoRoot 'release\unpacked'
     if (-not (Test-Path -LiteralPath $unpackedRoot -PathType Container)) { return $null }
     $rid = Get-HostRid
-    $pattern = "^SimMaster-(?!Engine-).+-$([regex]::Escape($rid))($|-\d+$)"
+    $pattern = "^SimMaster-Desktop-.+-$([regex]::Escape($rid))($|-\d+$)"
     $dirs = @(Get-ChildItem -LiteralPath $unpackedRoot -Directory -ErrorAction SilentlyContinue |
-        Where-Object { ($_.Name -notmatch '^\.') -and ($_.Name -notmatch '-web($|-\d+$)') -and ($_.Name -match $pattern) } |
+        Where-Object { ($_.Name -notmatch '^\.') -and ($_.Name -match $pattern) } |
         Sort-Object @{ Expression = { $_.LastWriteTimeUtc }; Descending = $true }, @{ Expression = { $_.Name }; Descending = $true })
     foreach ($dir in $dirs) {
         if (-not $dir) { continue }
@@ -93,7 +93,7 @@ function Resolve-OrExtractDesktopExe {
     $distRoot = Join-Path $RepoRoot 'release\dist'
     if (-not (Test-Path -LiteralPath $distRoot -PathType Container)) { return $null }
     $rid = Get-HostRid
-    $zipPattern = "^SimMaster-(?!Engine-).+-$([regex]::Escape($rid))\.zip$"
+    $zipPattern = "^SimMaster-Desktop-.+-$([regex]::Escape($rid))\.zip$"
     $zips = @(Get-ChildItem -LiteralPath $distRoot -File -ErrorAction SilentlyContinue |
         Where-Object { ($_.Name -notmatch '^\.') -and ($_.Name -match $zipPattern) } |
         Sort-Object @{ Expression = { $_.LastWriteTimeUtc }; Descending = $true }, @{ Expression = { $_.Name }; Descending = $true })
@@ -112,7 +112,7 @@ function Resolve-LatestUnpackedWebDir {
     $unpackedRoot = Join-Path $RepoRoot 'release\unpacked'
     if (-not (Test-Path -LiteralPath $unpackedRoot -PathType Container)) { return $null }
     $dirs = @(Get-ChildItem -LiteralPath $unpackedRoot -Directory -ErrorAction SilentlyContinue |
-        Where-Object { ($_.Name -notmatch '^\.') -and ($_.Name -match '^SimMaster-.+-web($|-\d+$)') } |
+        Where-Object { ($_.Name -notmatch '^\.') -and ($_.Name -match '^SimMaster-Web-.+$') } |
         Sort-Object @{ Expression = { $_.LastWriteTimeUtc }; Descending = $true }, @{ Expression = { $_.Name }; Descending = $true })
     foreach ($dir in $dirs) {
         if (-not $dir) { continue }
@@ -129,7 +129,7 @@ function Resolve-OrExtractUnpackedWebDir {
     $distRoot = Join-Path $RepoRoot 'release\dist'
     if (-not (Test-Path -LiteralPath $distRoot -PathType Container)) { return $null }
     $zips = @(Get-ChildItem -LiteralPath $distRoot -File -ErrorAction SilentlyContinue |
-        Where-Object { ($_.Name -notmatch '^\.') -and ($_.Name -match '^SimMaster-.+-web\.zip$') } |
+        Where-Object { ($_.Name -notmatch '^\.') -and ($_.Name -match '^SimMaster-Web-.+\.zip$') } |
         Sort-Object @{ Expression = { $_.LastWriteTimeUtc }; Descending = $true }, @{ Expression = { $_.Name }; Descending = $true })
     foreach ($zip in $zips) {
         if (-not $zip) { continue }
@@ -141,7 +141,7 @@ function Resolve-OrExtractUnpackedWebDir {
 
 function Show-Help {
     Write-Output @"
-SimMaster 2027 - Windows Entrypoint
+SimMaster - Windows Entrypoint
 
 Usage:
   .\SimMaster.ps1                              Open the interactive numbered menu
@@ -149,7 +149,7 @@ Usage:
 
 Commands:
   web [--dev | --port N | --dir PATH | --lan | --no-open]
-                                               Serve newest release\unpacked\SimMaster-*-web\
+                                               Serve newest release\unpacked\SimMaster-Web-*\
                                                (extracting from release\dist\ or building if absent)
                                                and open the bound localhost URL, or run Vite with --dev
   desktop [--dev | args...]                    Launch newest packaged SimMaster.exe (auto-extracting
@@ -168,6 +168,8 @@ Commands:
   package [args...]                            Package release\dist\ (*.zip + SHA256SUMS.txt)
                                                and release\unpacked\
   package engine [args...]                     Package the standalone Engine from prebuilt runtimes
+  package qemu-source [args...]                Package matching sources for the native ZIPs
+  package all [args...]                        Package Web, Desktop, Engine and QEMU sources
   clean [--all | -All]                         Remove build\ (pass --all / -All to also remove
                                                release\ and tmp\)
   help                                         Show this help message
@@ -232,7 +234,7 @@ function Ensure-UnpackedWebDir {
 
     $webDir = Resolve-LatestUnpackedWebDir
     if (-not $webDir) {
-        [Console]::Error.WriteLine("Failed to locate unpacked web build under release\unpacked\SimMaster-*-web\.")
+        [Console]::Error.WriteLine("Failed to locate unpacked web build under release\unpacked\SimMaster-Web-*\.")
         Throw-CommandExit 1
     }
     return $webDir
@@ -416,7 +418,7 @@ function Invoke-SimMasterCommand([string]$Cmd, [string[]]$Rest) {
                     Invoke-Step 'pnpm' @('--filter', '@simmaster/web', 'build')
                     Invoke-Step 'pnpm' @('--filter', '@simmaster/desktop', 'build')
                     Invoke-Step 'node' (@('scripts/build-engine.mjs', '--build-render', '--with-qemu') + $split.EngineArgs)
-                    Invoke-Step 'node' (@('scripts/package-desktop.mjs') + $split.PackageArgs)
+                    Invoke-Step 'node' (@('scripts/package-desktop.mjs', '--all') + $split.PackageArgs)
                 }
             }
             'build-assets' { Require-Tool 'node'; Invoke-Step 'node' (@('scripts/assets/build-assets.mjs') + $Rest) }
@@ -473,8 +475,10 @@ function Invoke-SimMasterCommand([string]$Cmd, [string[]]$Rest) {
             }
             'package' {
                 Require-Tool 'node'
-                if ($Rest.Count -gt 0 -and $Rest[0] -eq 'engine') {
-                    $packageArgs = @('scripts/package-engine.mjs')
+                if ($Rest.Count -gt 0 -and $Rest[0] -in 'engine', 'qemu-source', 'all') {
+                    $packageArgs = @('scripts/package-desktop.mjs', '--all')
+                    if ($Rest[0] -eq 'engine') { $packageArgs = @('scripts/package-engine.mjs') }
+                    if ($Rest[0] -eq 'qemu-source') { $packageArgs = @('scripts/package-qemu-source.mjs') }
                     if ($Rest.Count -gt 1) { $packageArgs += $Rest[1..($Rest.Count - 1)] }
                     Invoke-Step 'node' $packageArgs
                 } else {
@@ -543,12 +547,12 @@ function Start-InteractiveMenu {
 
     while ($true) {
         Write-Host ''
-        Write-Host '=== SimMaster 2027 操作菜单 (Windows) ==='
+        Write-Host '=== SimMaster 操作菜单 (Windows) ==='
         Write-Host '  1. web              启动最新解包网页版（缺失时自动解包或构建）'
         Write-Host '  2. desktop          启动最新解包桌面客户端（缺失时自动解包）'
         Write-Host '  3. build web        构建并打包网页版 -> release/unpacked & release/dist'
         Write-Host '  4. build desktop    构建并打包桌面客户端 -> release/unpacked & release/dist'
-        Write-Host '  5. build all        全量构建并打包网页版 + 桌面客户端'
+        Write-Host '  5. build all        打包网页版、桌面客户端、独立引擎与 QEMU 源码'
         Write-Host '  6. web --dev        启动网页端 Vite 开发服（热重载）'
         Write-Host '  7. desktop --dev    启动桌面端 Electron 开发模式'
         Write-Host '  8. test             运行 web / desktop / backend 单元测试'

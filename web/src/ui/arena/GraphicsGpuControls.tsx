@@ -1,31 +1,6 @@
-import React from 'react';
-import { isNativeAdapterId, type GpuPreference, type RenderStats } from '@/contracts';
+import { isNativeAdapterId, type RenderStats } from '@/contracts';
 import { useI18n } from '@/i18n';
 import { useAppStore } from '@/store';
-import { NativeSegmentedSelector } from './arenaTheme';
-
-const powerLabels: Record<GpuPreference, string> = {
-  auto: 'gpu.auto',
-  'high-performance': 'gpu.high-performance',
-  'low-power': 'gpu.low-power',
-};
-const powerHints = Object.keys(powerLabels) as GpuPreference[];
-const buttonClass = 'shrink-0 cursor-pointer rounded-[3px] border border-[#227F9D] bg-[#0D4764]/65 px-2 py-1 text-[11px] font-semibold text-[#9EEBFF] hover:bg-[#126181] hover:text-white disabled:cursor-wait disabled:opacity-60';
-
-export function GpuRestartNotice() {
-  const { t } = useI18n();
-  const pending = useAppStore((s) => s.pendingGpuRestart);
-  const restart = useAppStore((s) => s.commands.restartDesktopForGpuChange);
-  if (!pending || !restart) return null;
-  return (
-    <div data-gpu-restart-notice className="mt-2 flex shrink-0 items-center justify-between gap-2 rounded border border-[#304663] bg-[#102137] px-2 py-1.5 text-[11px] text-[#DCE8F5]">
-      <span role="status">{t('gpu.saved')} · {t(powerLabels[pending.gpuPreference])}</span>
-      <button type="button" disabled={pending.restarting} className={buttonClass} onClick={() => void restart()}>
-        {t(pending.restarting ? 'gpu.restarting' : 'gpu.restart')}
-      </button>
-    </div>
-  );
-}
 
 function DeviceRow({ label, value }: { label: string; value: string }) {
   return (
@@ -41,35 +16,14 @@ export function reportedGpuName(name?: string) {
   return trimmed && !/^(?:auto|detecting\.*|webgpu adapter|webgl2 gpu|unknown(?: gpu)?)$/i.test(trimmed) ? trimmed : '';
 }
 
-export function WebGpuControls({ desktop, stats }: { desktop: boolean; stats?: RenderStats }) {
+export function WebGpuControls({ stats }: { stats?: RenderStats }) {
   const { t } = useI18n();
-  const preference = useAppStore((s) => s.renderQuality.gpuPreference);
   const gpuName = useAppStore((s) => s.renderStats.gpuName);
-  const gpuSource = useAppStore((s) => s.renderStats.gpuSource);
-  const patch = useAppStore((s) => s.patchRenderQuality);
-  const rebuild = useAppStore((s) => s.rebuildRenderContext);
-  const restarting = useAppStore((s) => s.pendingGpuRestart?.restarting);
   const actual = reportedGpuName(stats ? stats.gpuName : gpuName);
-  const source = stats ? stats.gpuSource : gpuSource;
   return (
-    <div className="space-y-1.5 border-t border-[#1D3048] pt-1" data-web-gpu-section>
-      <div className="text-[10.5px] text-[#95ABC6]">{t('gpu.preference')}</div>
-      <NativeSegmentedSelector<GpuPreference>
-        height={23}
-        value={preference}
-        options={powerHints.map((value) => ({ value, label: t(powerLabels[value]), disabled: restarting }))}
-        onChange={(gpuPreference) => patch({ gpuPreference })}
-      />
-      <dl className="space-y-1">
-        <DeviceRow label={t('gpu.actual')} value={actual || t('gpu.unknown')} />
-        <DeviceRow label={t('gpu.source')} value={(actual && source) || t('gpu.unknown')} />
-      </dl>
-      {!desktop && (
-        <button type="button" className={`${buttonClass} w-full`} data-gpu-rebuild onClick={rebuild}>
-          {t('gpu.rebuild')}
-        </button>
-      )}
-    </div>
+    <dl data-web-gpu-section>
+      <DeviceRow label={t('gpu.actual')} value={actual || t('gpu.unknown')} />
+    </dl>
   );
 }
 

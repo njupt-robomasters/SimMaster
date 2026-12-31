@@ -81,9 +81,11 @@ function buildInitialSelectedChannels(): SelectedScopeChannel[] {
   if (savedChannels !== undefined) {
     const valid: SelectedScopeChannel[] = [];
     for (const ch of savedChannels) {
-      if (!getRefereeSignalById(ch.signalId)) continue;
+      // Only migrate the channel preference. Old numeric samples have different units.
+      const signalId = ch.signalId.replace(/_rpm$/, '_rad_s');
+      if (!getRefereeSignalById(signalId) || valid.some((c) => c.signalId === signalId)) continue;
       valid.push({
-        signalId: ch.signalId,
+        signalId,
         visible: Boolean(ch.visible),
         color: ch.color || allocateChannelColor(valid.map((c) => c.color)),
       });

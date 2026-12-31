@@ -366,25 +366,25 @@ void Overlay::frame(unsigned w, unsigned h, float dt, const std::string &gpu, bo
             endDetails();
         }
 
-        // 2. Ray tracing preset (5 options, NO Performance RT!) + flat Ray details directly below
+        // 2. Ray tracing preset and hardware controls
         s.apply(supported);
         ImGui::BeginDisabled(!q.pbr);
         const std::vector<render::ChoiceMeta> rtChoices = schema_.findOption("rayTracing")
             ? schema_.findOption("rayTracing")->choices
             : std::vector<render::ChoiceMeta>{
-                  {"off", tr("common.Close"), "Off"}, {"simulated", tr("renderModels.Simulated"), "Simulated"},
+                  {"off", tr("common.Close"), "Off"},
                   {"balanced", tr("renderModels.BalancedRt"), "Balanced"}, {"full", tr("renderModels.FullRt"), "Full"}, {"custom", tr("renderModels.Custom"), "Custom"}};
-        int rtIndex = s.rayCustom ? 4 : std::clamp(s.rt, 0, 3);
-        const unsigned rtMask = supported ? 31u : 3u; // bits 0..4 (off, simulated, balanced, full, custom)
+        int rtIndex = s.rayCustom ? 3 : s.rt == 3 ? 2 : s.rt == 2 ? 1 : 0;
+        const unsigned rtMask = supported ? 15u : 1u; // off, balanced, full, custom
         if (comboChoices("rayTracing", optLabel("rayTracing", tr("globalTopChrome.RayTracing"), "Ray tracing"), rtIndex, rtChoices,
                          nullptr, 0, rtMask)) {
-            s.rayCustom = (rtIndex == 4);
+            s.rayCustom = (rtIndex == 3);
             if (s.rayCustom) {
                 s.rayDetails = true;
                 if (s.requestedRt < 2) s.requestedRt = 2;
             } else {
-                s.requestedRt = rtIndex;
-                s.rays = RaySettings::preset(rtIndex);
+                s.requestedRt = rtIndex == 0 ? 0 : rtIndex + 1;
+                s.rays = RaySettings::preset(s.requestedRt);
             }
         }
         s.apply(supported);

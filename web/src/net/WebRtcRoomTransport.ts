@@ -217,6 +217,12 @@ export class WebRtcRoomTransport {
     this.directMqttTransport?.setLocalNatType(natType);
   }
 
+  rotatePassword(password: string): void {
+    if (this.closed) return;
+    this.options.password = password;
+    this.directMqttTransport?.rotatePassword(password);
+  }
+
   updateIceServers(iceServers: RTCIceServer[]): void {
     this.directMqttTransport?.updateIceServers(iceServers);
   }

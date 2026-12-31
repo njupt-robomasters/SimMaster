@@ -8,10 +8,11 @@ import { desktopLayout } from './desktop-layout.mjs';
 import { detectHostRid, parseArgs as engineArgs } from './build-engine.mjs';
 import { lockFactoryImages, stageDesktopFirmware, verifyPackagedQemu } from './desktop-firmware.mjs';
 import { configureMacBundle, includeMacLocale, macLocaleDirs, signMacBundle } from './macos-bundle.mjs';
-import { createZipArchive, pruneOldDistArchives, publishUnpackedArtifact, resolveEffectiveAppVersion,
+import { archiveStem, createZipArchive, pruneOldDistArchives, publishUnpackedArtifact, resolveEffectiveAppVersion,
   resolvePythonCommand, resolveReleaseVersionInfo, writeSha256Sums } from './release-archive.mjs';
 import { verifyEngineArchive } from './verify-engine-package.mjs';
-import { copyEngine, verifyEngineTree } from './package-engine.mjs';
+import { copyEngine, packageEngine, verifyEngineTree } from './package-engine.mjs';
+import { packageQemuSource } from './package-qemu-source.mjs';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '..');
 const DESKTOP_ROOT = path.join(REPO_ROOT, 'desktop');
@@ -26,7 +27,7 @@ export function parseArgs(argv) {
     output: { type: 'string', short: 'o', default: path.join(REPO_ROOT, 'release') },
     version: { type: 'string' }, 'firmware-dir': { type: 'string' }, 'extra-firmware-dir': { type: 'string' },
     'require-built': { type: 'boolean' }, 'skip-zip': { type: 'boolean' }, 'web-only': { type: 'boolean' },
-    'skip-web': { type: 'boolean' }, 'dry-run': { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
+    'all': { type: 'boolean' }, 'skip-web': { type: 'boolean' }, 'dry-run': { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
   } });
   if (values['web-only'] && values['skip-web']) throw Error('Incompatible Web options');
   const { rid, platInfo, publishDir } = engineArgs(['--rid', values.rid]);
@@ -37,7 +38,7 @@ export function parseArgs(argv) {
     firmwareDir: values['firmware-dir'] && path.resolve(values['firmware-dir']),
     extraFirmwareDir: values['extra-firmware-dir'] && path.resolve(values['extra-firmware-dir']),
     requireBuilt: values['require-built'], skipZip: values['skip-zip'], webOnly: values['web-only'],
-    skipWeb: values['skip-web'], dryRun: values['dry-run'], showHelp: values.help };
+    all: values.all && !values['web-only'], skipWeb: values['skip-web'], dryRun: values['dry-run'], showHelp: values.help };
 }
 
 function resolveSources() {
@@ -208,7 +209,7 @@ export async function packageWebRelease(sources, opts, releaseVer) {
   }
   const distDir = path.join(opts.releaseDir, 'dist');
   const unpackedRoot = path.join(opts.releaseDir, 'unpacked');
-  const webBaseName = `SimMaster-${releaseVer}-web`;
+  const webBaseName = archiveStem('Web', releaseVer);
   const zipName = `${webBaseName}.zip`;
   const destZip = path.join(distDir, zipName);
   const staging = path.join(DESKTOP_BUILD_ROOT, 'web');
@@ -257,7 +258,7 @@ export async function packageWebRelease(sources, opts, releaseVer) {
     if (!opts.skipZip) {
       await fs.mkdir(distDir, { recursive: true });
       await createZipArchive(stageDir, destZip, { posixExec: false });
-      await pruneOldDistArchives(distDir, /^SimMaster-.+-web\.zip$/i, zipName);
+      await pruneOldDistArchives(distDir, /^SimMaster-Web-.+\.zip$/i, zipName);
       const stat = await fs.stat(destZip);
       console.log(
         `[package-desktop] Created web archive -> ${destZip} (${formatMB(stat.size)}, verified PK\\x03\\x04 + _headers + <= 25 MiB/file)`,
@@ -359,7 +360,7 @@ async function runDeterministicAssembler(opts, sources, appVersion, releaseVer) 
     await verifyNoRepoScriptsBundled(stageDir, { appDir });
     if (layout.bundle) signMacBundle(layout);
     await verifyPackagedQemu(layout, spec);
-    const name = `SimMaster-${releaseVer}-${rid}`;
+    const name = archiveStem('Desktop', releaseVer, rid);
     if (!opts.skipZip) {
       const dist = path.join(opts.releaseDir, 'dist');
       const zip = path.join(dist, name + '.zip');
@@ -369,7 +370,7 @@ async function runDeterministicAssembler(opts, sources, appVersion, releaseVer) 
         if (spec.platform === 'win32') await verifyEngineArchive(candidate, opts, true);
         await fs.rename(candidate, zip);
       } finally { await fs.rm(candidate, { force: true }); }
-      await pruneOldDistArchives(dist, new RegExp('^SimMaster-(?!Engine-).+-' + rid + '\\.zip$'), name + '.zip');
+      await pruneOldDistArchives(dist, new RegExp('^SimMaster-Desktop-.+-' + rid + '\\.zip$'), name + '.zip');
     }
     await publishUnpackedArtifact(stageDir, path.join(opts.releaseDir, 'unpacked'), name, 'desktop');
   } finally {
@@ -381,7 +382,7 @@ async function main() {
   const opts = parseArgs(process.argv.slice(2));
   if (opts.showHelp) {
     console.log('node scripts/package-desktop.mjs [-r windows-x64|linux-x64|macos-arm64] [-o DIR] [--version TAG]\n' +
-      '  [--firmware-dir DIR] [--extra-firmware-dir DIR] [--require-built] [--web-only | --skip-web] [--skip-zip] [--dry-run]');
+      '  [--firmware-dir DIR] [--extra-firmware-dir DIR] [--require-built] [--web-only | --skip-web] [--all] [--skip-zip] [--dry-run]');
     return;
   }
   const pkgJson = JSON.parse(await fs.readFile(path.join(REPO_ROOT, 'package.json'), 'utf8'));
@@ -394,8 +395,16 @@ async function main() {
   if (!/^[\w][\w.+-]*$/.test(releaseVer)) throw Error('Invalid package version');
   const sources = resolveSources();
   if (opts.dryRun) {
-    if (!opts.skipWeb) console.log(path.join(opts.releaseDir, 'dist', `SimMaster-${releaseVer}-web.zip`));
-    if (!opts.webOnly) console.log(path.join(opts.releaseDir, 'dist', `SimMaster-${releaseVer}-${opts.rid}.zip`));
+    const print = (component, rid) => {
+      const stem = archiveStem(component, releaseVer, rid);
+      console.log(path.join(opts.releaseDir, opts.skipZip ? 'unpacked' : 'dist', opts.skipZip ? stem : stem + '.zip'));
+    };
+    if (!opts.skipWeb) print('Web');
+    if (!opts.webOnly) print('Desktop', opts.rid);
+    if (opts.all) {
+      print('Engine', opts.rid);
+      if (!opts.skipZip) print('QEMU-Source', opts.rid);
+    }
     return;
   }
   if (!opts.webOnly) {
@@ -421,7 +430,13 @@ async function main() {
   }
   if (!opts.skipWeb) await packageWebRelease(sources, opts, releaseVer);
   if (!opts.webOnly) await runDeterministicAssembler(opts, sources, effectiveAppVersion, releaseVer);
-  if (!opts.skipZip) await writeSha256Sums(path.join(opts.releaseDir, 'dist'));
+  if (opts.all) {
+    // Freeze the version across minute boundaries and reuse the same native build.
+    await packageEngine({ ...opts, versionOverride: releaseVer });
+    if (!opts.skipZip) await packageQemuSource({ rid: opts.rid, output: opts.releaseDir });
+  } else if (!opts.skipZip) {
+    await writeSha256Sums(path.join(opts.releaseDir, 'dist'));
+  }
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename) await main();

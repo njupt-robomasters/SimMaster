@@ -1332,7 +1332,6 @@ export function AlgorithmPeripheralsSection({
       <DesktopClientHoverTip
         disabled
         placement="left"
-        featureLabel="算法外设 (USB 串口 / 工业相机 / MID-360 雷达)"
         onWakeup={onWakeupDesktop}
         onDownload={onDownloadDesktop}
         className="block w-full"

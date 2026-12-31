@@ -110,14 +110,18 @@ export function OscilloscopeAddedSignalsPanel({
                 <div
                   className="min-w-0 flex-1 leading-tight cursor-pointer"
                   onClick={() => onToggleChannel(ch.signalId, !ch.visible)}
-                  title={`${ch.signal.zhLabel} (${ch.signal.packetCode} · ${ch.signal.fieldName})`}
+                  title={ch.signal.packetCode
+                    ? `${ch.signal.zhLabel} (${ch.signal.packetCode} · ${ch.signal.fieldName})`
+                    : ch.signal.zhLabel}
                 >
                   <div className="text-[11px] font-medium text-[#EEF6FF] truncate">
                     {ch.signal.zhLabel}
                   </div>
-                  <div className="font-mono text-[9.3px] text-[#7F9DBA] truncate">
-                    {ch.signal.packetCode} · {ch.signal.fieldName}
-                  </div>
+                  {ch.signal.packetCode && (
+                    <div className="font-mono text-[9.3px] text-[#7F9DBA] truncate">
+                      {ch.signal.packetCode} · {ch.signal.fieldName}
+                    </div>
+                  )}
                 </div>
 
                 <span
@@ -132,7 +136,7 @@ export function OscilloscopeAddedSignalsPanel({
                   type="button"
                   onClick={() => onRemoveChannel(ch.signalId)}
                   data-scope-remove={ch.signal.fieldName}
-                  aria-label={`移除通道 ${ch.signal.fieldName}`}
+                  aria-label={`移除通道 ${ch.signal.zhLabel}`}
                   className="w-4 h-4 rounded-[3px] flex items-center justify-center text-[#7B96B2] hover:bg-[#3A2230] hover:text-[#FF9DAD] cursor-pointer shrink-0 transition-colors"
                 >
                   <X className="w-3 h-3" />

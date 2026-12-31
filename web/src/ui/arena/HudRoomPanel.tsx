@@ -708,7 +708,6 @@ export function HudRoomPanel({
 
   const handleUpdateRoomAccess = (patch: { allowJoin?: boolean; publicVisible?: boolean }) => {
     if (!(isLocalHost || isLocalActingHost)) return;
-    const allowJoinChanging = patch.allowJoin !== undefined && patch.allowJoin !== mpAccess.allowJoin;
     if (isLiveMultiplayerRoom() && activeMultiplayer?.setRoomAccess) {
       const next = activeMultiplayer.setRoomAccess(patch);
       setMpAccess((prev) => ({ ...prev, ...next }));
@@ -722,12 +721,6 @@ export function HudRoomPanel({
         const allowJoin = patch.allowJoin ?? prev.allowJoin;
         return { ...prev, allowJoin, publicVisible: allowJoin ? (patch.publicVisible ?? prev.publicVisible) : false };
       });
-    }
-    if (allowJoinChanging) {
-      const st = useAppStore.getState();
-      const nextRules = getDefaultLobbyRulesForMode(st.arenaId, Boolean(currentRoom));
-      st.setLobbyRules(nextRules);
-      syncRulesToCommands(nextRules);
     }
   };
 
@@ -798,7 +791,7 @@ export function HudRoomPanel({
           {activeTab === 'members' ? (
             <div className="space-y-2">
               <RoomMembersAndAdminsSection
-                members={displayedMembers} natSummary={topologyModel.natSummary} selfPeerId={selfPeerId} actingHostPeerId={actingHostPeerId}
+                members={displayedMembers} selfPeerId={selfPeerId} actingHostPeerId={actingHostPeerId}
                 isMigrated={migration.isMigrated}
                 isLocalHost={isLocalHost || isLocalActingHost} isLocalAdmin={isLocalAdmin}
                 showAuthoritySection={Boolean(currentRoom)}
@@ -818,9 +811,10 @@ export function HudRoomPanel({
           ) : activeTab === 'settings' ? (
             <div className="space-y-2.5">
               <RoomMultiplayerSection
-                currentRoom={currentRoom} canControlSession={isLocalHost || isLocalActingHost} enablingMultiplayer={enablingMultiplayer}
+                currentRoom={currentRoom} canControlSession={hasLiveMpRoom ? authoritativeMpIsHost : isLocalHost || isLocalActingHost} enablingMultiplayer={enablingMultiplayer}
                 allowJoin={mpAccess.allowJoin} publicVisible={mpAccess.publicVisible} otherOnlineCount={otherOnlineCount}
                 confirmLeaveSolo={confirmLeaveSolo}
+                onSavePassword={(password) => activeMultiplayer.setRoomPassword(password)}
                 onToggleMultiplayer={handleToggleMultiplayer} onConfirmLeaveSolo={() => void executeReturnToSolo()}
                 onCancelLeaveSolo={() => setConfirmLeaveSolo(false)} onUpdateRoomAccess={handleUpdateRoomAccess}
               />

@@ -704,21 +704,12 @@ describe('LocalEngineBridge MCU HIL Lifecycle & WSL Auto-Fetch (MCU P0-1 & Senso
   it('rebuilds native sessions only for a changed hardware ID or automatic selection, isolated from desktop power hints', async () => {
     const { WsCtor } = createFakeLocalEngineWs();
     const client = new LocalEngineClient({ clientId: 'gpu-cli', WebSocketImpl: WsCtor });
-    const saveGpuPreference = vi.fn();
-    const restart = vi.fn();
-    const shell = new PlatformShellAdapter(() => ({
-      isElectron: true,
-      getGpuPreference: async () => ({ currentPreference: 'auto', appliedPreference: 'auto' }),
-      saveGpuPreference,
-      setGpuPreferenceAndRestart: restart,
-    }));
+    const shell = new PlatformShellAdapter(() => ({ isElectron: true }));
     const bridge = new LocalEngineBridge({ localEngine: client, shell });
     bridge.bind();
     try {
       const state = useAppStore.getState;
-      state().registerCommands({ applyRenderQuality: (quality) => bridge.applyGpuPreference(quality) });
       await client.connectToPort(18740);
-      await vi.waitFor(() => expect(state().renderQuality.gpuPreference).toBe('auto'));
       state().patchCapabilities({
         isElectronShell: true, canUseNativeRender: true,
         availableRenderBackends: ['three-webgpu', 'three-webgl2', 'render-shm'],
@@ -735,9 +726,6 @@ describe('LocalEngineBridge MCU HIL Lifecycle & WSL Auto-Fetch (MCU P0-1 & Senso
       expect(state().renderContextRevision).toBe(1);
       state().patchRenderQuality({ selectedAdapterId: null });
       expect(state().renderContextRevision).toBe(2);
-      expect(state().pendingGpuRestart).toBeNull();
-      expect(saveGpuPreference).not.toHaveBeenCalled();
-      expect(restart).not.toHaveBeenCalled();
       expect(configure).not.toHaveBeenCalled();
       state().setAvailableGpus([{ id: 'dxgi:80', name: 'Intel', vendor: 'Intel', kind: 'integrated' }]);
       state().clearLocalEngineConnection();

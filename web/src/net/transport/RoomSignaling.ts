@@ -71,7 +71,7 @@ function parseSignal(json: string): IncomingSignal | null {
 
 /** Logical room signaling over two interchangeable drivers sharing a single replay window. */
 export class RoomSignaling {
-  private readonly envelope: SignalingEnvelope;
+  private envelope: SignalingEnvelope;
   private readonly seen = new SignalReplayWindow();
   private readonly fallbackPeers = new Set<string>();
   private readonly discoveryInterval: number;
@@ -93,7 +93,10 @@ export class RoomSignaling {
   connect(wsCtor: SignalingSocketConstructor): void {
     const primaryUrls = endpoints(this.options.mqttRelayUrls);
     const fallbackUrls = endpoints(this.options.nostrRelayUrls);
-    if (!primaryUrls.length && !fallbackUrls.length) throw new Error('No valid signaling relay URLs configured');
+    if (!this.primary && !primaryUrls.length && !fallbackUrls.length) throw new Error('No valid signaling relay URLs configured');
+    // An existing Nostr-only session may temporarily have no relays selected.
+    // Rebuild its subscriptions so restoring those relays uses the new key.
+    if (this.primary) this.stopAdapters();
     const roomHash = deriveDirectMqttRoomHash(this.options.roomCode, this.options.password);
     this.primary = new MqttSignalingAdapter({
       roomHash, wsCtor, now: this.options.now,
@@ -144,7 +147,17 @@ export class RoomSignaling {
     };
   }
 
+  /** Change only the route and AEAD. A bye would tear down the existing RTC sessions. */
+  rotatePassword(password: string, wsCtor: SignalingSocketConstructor): void {
+    if (password === (this.options.password ?? '')) return;
+    this.options.password = password;
+    this.envelope = new SignalingEnvelope(this.options.roomCode, password, this.options.now);
+    this.lastPrimaryDelivery = this.lastPresence = -Infinity;
+    this.connect(wsCtor);
+  }
+
   setFallbackRelays(urls: string[]): void {
+    this.options.nostrRelayUrls = urls;
     this.fallback?.connect(endpoints(urls));
     if (!this.fallback?.getStatus().length) this.fallbackPeers.clear();
   }
@@ -233,9 +246,14 @@ export class RoomSignaling {
   }
 
   close(): void {
+    this.goodbye();
+    this.stopAdapters();
+  }
+
+  private stopAdapters(): void {
     clearTimeout(this.grace);
     clearInterval(this.timer);
-    this.goodbye();
+    this.grace = this.timer = undefined;
     this.primary?.close();
     this.fallback?.close();
     this.primary = this.fallback = undefined;

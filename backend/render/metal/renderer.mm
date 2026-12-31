@@ -248,7 +248,7 @@ class MetalRenderer final : public IHostedRenderer {
     }
 
   public:
-    RenderCapabilities capabilities() const override { return {false, false, canTrace}; }
+    RenderCapabilities capabilities() const override { return {false, canTrace}; }
     const char *backend() const override { return "Metal"; }
 
     std::vector<Adapter> adapters() const override {

@@ -85,14 +85,13 @@ struct RenderOptionsSchema {
 struct PanelState {
     bool useChinese = true;
     int tier = 2;        // 1=basic, 2=medium, 3=high, 4=custom
-    int rt = 0;          // effective: 0=off, 1=simulated, 2=balanced, 3=full
-    int requestedRt = 2; // requested: 0=off, 1=simulated, 2=balanced, 3=full
+    int rt = 0;          // effective: 0=off, 2=balanced, 3=full
+    int requestedRt = 2; // requested: 0=off, 2=balanced, 3=full
     bool rayCustom = false;
     int camera = 1;
     int view = 1;
     int arena = 0;
     int venue = 0;
-    int plateMaterial = 0, cncMaterial = 0;
     int preset = 0;      // 0=broadcast, 1=fpv, 2=hikvision, 3=custom
     int device = 0;
     int targetFps = 60;
@@ -111,7 +110,7 @@ struct PanelState {
     Imaging imaging;
 
     void apply(bool hwRtSupported) {
-        rt = !quality.pbr ? 0 : (requestedRt >= 2 && !hwRtSupported) ? 1 : requestedRt;
+        rt = quality.pbr && hwRtSupported ? requestedRt : 0;
         if (view == 7 && rt < 2) view = 1;
     }
 

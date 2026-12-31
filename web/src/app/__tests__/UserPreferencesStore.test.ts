@@ -187,7 +187,6 @@ describe('Task 1: Tier-2 UserPreferencesStore F5 Round-Trip & Safety', () => {
         rayTracing: true,
         maxFps: 120,
         cameraFovDeg: 82,
-        gpuPreference: 'low-power',
         mainImaging: {
           ...DEFAULT_RENDER_QUALITY.mainImaging,
           ispProfile: 'fpv-link',
@@ -248,7 +247,6 @@ describe('Task 1: Tier-2 UserPreferencesStore F5 Round-Trip & Safety', () => {
       rayTracing: true,
       maxFps: 120,
       cameraFovDeg: 82,
-      gpuPreference: 'low-power',
     });
     expect(loaded.renderQuality?.mainImaging?.ispProfile).toBe('fpv-link');
     expect(loaded.renderQuality?.mainImaging?.exposureEv).toBe(-0.75);
@@ -341,6 +339,23 @@ describe('Task 1: Tier-2 UserPreferencesStore F5 Round-Trip & Safety', () => {
     ]);
   });
 
+  it('ignores retired renderer controls when reading a saved profile', () => {
+    window.localStorage.setItem(USER_PREFERENCES_STORAGE_KEY, JSON.stringify({
+      version: 1,
+      robotAppearance: { plateFinish: 'amber' },
+      renderQuality: {
+        gpuPreference: 'low-power',
+        simulatedRayTracing: true,
+        mainImaging: { ispProfile: 'custom', gamma: 1.1 },
+      },
+    }));
+    const saved = readUserPreferences();
+    expect(saved).not.toHaveProperty('robotAppearance');
+    expect(saved.renderQuality).not.toHaveProperty('gpuPreference');
+    expect(saved.renderQuality).not.toHaveProperty('simulatedRayTracing');
+    expect(saved.renderQuality?.mainImaging).toMatchObject({ ispProfile: 'clean', gamma: 1.1 });
+  });
+
   it('persists useAppStore mutations and hydrates renderQuality, activeRenderBackendId & keyBindings synchronously at t=0 on F5', () => {
     const store = useAppStore.getState();
     store.patchRenderQuality({
@@ -349,9 +364,7 @@ describe('Task 1: Tier-2 UserPreferencesStore F5 Round-Trip & Safety', () => {
       bloom: false,
       maxFps: 120,
       cameraFovDeg: 90,
-      gpuPreference: 'low-power',
     });
-    store.patchRobotAppearance({ plateFinish: 'amber', cncFinish: 'raw' });
     store.setActiveRenderBackendId('three-webgl2');
     store.setKeyBinding('moveForward', 'KeyU');
 
@@ -362,9 +375,6 @@ describe('Task 1: Tier-2 UserPreferencesStore F5 Round-Trip & Safety', () => {
     expect(hydrated.renderQuality.bloom).toBe(false);
     expect(hydrated.renderQuality.maxFps).toBe(120);
     expect(hydrated.renderQuality.cameraFovDeg).toBe(90);
-    expect(hydrated.robotAppearance.plateFinish).toBe('amber');
-    expect(hydrated.robotAppearance.cncFinish).toBe('raw');
-    expect(hydrated.renderQuality.gpuPreference).toBe('low-power');
     expect(hydrated.activeRenderBackendId).toBe('three-webgl2');
     expect(hydrated.keyBindings.moveForward).toBe('KeyU');
 
@@ -785,9 +795,9 @@ describe('Task 2: Novice Mouse-Only UX P0/P1 Sweep', () => {
 
     // Localized Chinese copy checks
     const gfxHtml = renderToStaticMarkup(
-      React.createElement(QuickGraphicsPopover, { onClose: () => {}, defaultRtDetailsOpen: true }),
+      React.createElement(QuickGraphicsPopover, { onClose: () => {} }),
     );
-    expect(gfxHtml).toContain('绘制调用');
+    expect(gfxHtml).not.toContain('绘制调用');
     expect(gfxHtml).not.toContain('Draw Calls');
 
     mount(

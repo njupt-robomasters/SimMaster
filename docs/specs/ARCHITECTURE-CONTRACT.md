@@ -19,7 +19,7 @@
   - `ch0-pose`：不可靠无序（`ordered: false, maxRetransmits: 0`），30 Hz 位姿 + 10 Hz 关节
   - `ch1-state`：不可靠无序（`ordered: false, maxRetransmits: 0`），裁判 `MatchTick` / Ping / `RestingShots`
   - `ch2-combat`：可靠无序（`ordered: false`），`FireShot` / `HitReport`
-  - `ch3-control`：可靠有序（`ordered: true`），握手、身份验签、房管、元数据、`RoomEvent`、`SightState`
+  - `ch3-control`：可靠有序（`ordered: true`），握手、身份验签、房管、元数据、`RoomEvent`、`SightState`、在线成员口令轮换。口令由房主逐成员加密传递，房间元数据只带锁定状态
 - **权威收敛与本机慢速隔离**：房主维护全局权威实时时钟与单调 `(authorityEpoch, metaVersion, arenaEpoch)`；未完成握手成员严禁假冒房主或参与选举；各客户端独立驱动本机机器人并上报位姿，本机算力或 MCU 掉速仅放慢本车步进，严禁阻塞或拉慢全场。
 - **唯一可写房主**。按已验证名册中的身份计票，获严格多数且持有短租约者方可写入。名册变更需新旧多数确认，退票须有可验证的离房意图或权威移除。离线、超时、不可见均不减票。原房主仅保留候选优先与验签回归权，禁凭静默重建多人房。客机按权威代次过滤 `MatchTick` 与检查点的重复和旧序号。
 - **失联与冲突**。信令广播签名权威摘要。冲突立即锁定，全信令不可用满 2 秒亦按离线处理。失权时停发权威，冻结驾驶、开火、裁判时钟与房管操作，仍可查看设置和导出诊断。恢复需有效租约与权威快照。
@@ -30,6 +30,7 @@
 - 定义位置：`web/src/contracts/IRenderBackend.ts`。
 - 业务层仅提交纯数据 `RenderFrameState`（赛场/场馆 ID、主/副相机姿态、机器人位姿+关节+`LI01` 10 态灯条+血量/复活比例+点阵车号 `armorNumber`、场地道具权威状态、弹丸列表、画质/曝光配置、预览自瞄开关）。
 - 注册后端槽位：`three-webgpu`（自动回退 `three-webgl2`）、`render-shm`（浏览器和桌面均可热切原生光追渲染器，Web 经本地 WS 接收 SMVC H.264/HEVC 并用 WebCodecs 直绘，硬件能力不足时回退 BGRA8，Electron 通过 preload 读 SMFB，两端以 rAF 展示）、`wgpu-native`（预留）。
+- 机器人材质由资产绑定，Render Protocol v2 不传玩家材质覆盖。光追细节仅供原生后端。
 - 主画面与自瞄工业相机共用基础场景与画质底座，各自维护独立曝光与成像预设（工业相机跳过艺术泛光与 3D 调试指示器）。
 
 ## 4. 本地引擎通信协议（`SimMaster.Engine` WS，默认回环 `127.0.0.1:18740`）

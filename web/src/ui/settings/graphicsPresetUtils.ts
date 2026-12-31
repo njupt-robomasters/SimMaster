@@ -1,4 +1,5 @@
 import {
+  DEFAULT_RENDER_QUALITY,
   exposureEvToMs,
   exposureMsToEv,
   type CameraImagingPreset,
@@ -12,9 +13,8 @@ import {
 import { DEFAULT_DESKTOP_RELEASES_URL } from '@/app/desktopHandoff';
 import { useAppStore } from '@/store';
 
-export type RayTracingMode = 'off' | 'planar' | 'sim' | 'hw';
+export type RayTracingMode = 'off' | 'planar' | 'hw';
 
-export const DESKTOP_CLIENT_REQUIRED_TIP = '需安装本地桌面客户端';
 export const DESKTOP_CLIENT_DOWNLOAD_TOAST = '已打开 SimMaster 桌面端下载页';
 
 export const VENUE_OPTIONS: Array<{ value: VenueId; label: string }> = [
@@ -47,93 +47,43 @@ export const ISP_PROFILE_OPTIONS_COMPACT: Array<{ value: IspProfile; label: stri
   { value: 'clean', label: '直播' },
   { value: 'fpv-link', label: '图传' },
   { value: 'hikvision-low-exp', label: '海康' },
-  { value: 'custom', label: '自定义' },
 ];
 
-const QUALITY_PRESET_PATCHES: Record<QualityPreset, Partial<RenderQualityConfig>> = {
-  low: {
-    preset: 'low',
-    renderScale: 0.75,
-    shadows: false,
-    bloom: false,
-    msaa: false,
-    planarReflections: false,
-    simulatedRayTracing: false,
-  },
-  medium: {
-    preset: 'medium',
-    renderScale: 1.0,
-    shadows: true,
-    bloom: true,
-    msaa: false,
-    planarReflections: false,
-    simulatedRayTracing: false,
-  },
-  high: {
-    preset: 'high',
-    renderScale: 1.0,
-    shadows: true,
-    bloom: true,
-    msaa: true,
-    planarReflections: true,
-    simulatedRayTracing: false,
-  },
-  ultra: {
-    preset: 'ultra',
-    renderScale: 1.25,
-    shadows: true,
-    bloom: true,
-    msaa: true,
-    planarReflections: true,
-    simulatedRayTracing: true,
-  },
+type QualityDefaults = Pick<RenderQualityConfig, 'preset' | 'renderScale' | 'shadows' | 'msaa'>;
+const QUALITY_PRESET_PATCHES: Record<QualityPreset, QualityDefaults> = {
+  low: { preset: 'low', renderScale: 0.75, shadows: false, msaa: false },
+  medium: { preset: 'medium', renderScale: 1, shadows: true, msaa: false },
+  high: { preset: 'high', renderScale: 1, shadows: true, msaa: true },
+  ultra: { preset: 'ultra', renderScale: 1.25, shadows: true, msaa: true },
 };
 
-const MAIN_ISP_PATCHES: Record<IspProfile, Partial<CameraImagingPreset>> = {
+type ImagingDefaults = Pick<RenderQualityConfig, 'mainImaging' | 'bloom' | 'cameraFovDeg'>;
+const IMAGING_PRESETS: Record<IspProfile, ImagingDefaults> = {
   clean: {
-    ispProfile: 'clean',
-    autoExposure: true,
-    exposureEv: 0.065,
-    exposureMs: 10.0,
-    gainDb: 0.0,
-    temperature: -0.029,
-    tint: 0.012,
-    gamma: 1.03,
-    contrast: 1.035,
-    saturation: 1.08,
-    bloomStrength: 0.085,
-    bloomThreshold: 2.55,
+    mainImaging: DEFAULT_RENDER_QUALITY.mainImaging,
+    cameraFovDeg: DEFAULT_RENDER_QUALITY.cameraFovDeg,
+    bloom: true,
   },
   'fpv-link': {
-    ispProfile: 'fpv-link',
-    autoExposure: true,
-    exposureEv: 0.31,
-    exposureMs: 10.0,
-    gainDb: 0.0,
-    temperature: 0.047,
-    tint: 0.021,
-    gamma: 1.09,
-    contrast: 1.045,
-    saturation: 1.35,
-    bloomStrength: 0.115,
-    bloomThreshold: 2.28,
+    mainImaging: {
+      ...DEFAULT_RENDER_QUALITY.mainImaging,
+      ispProfile: 'fpv-link',
+      exposureEv: 0.31,
+      temperature: 0.047,
+      tint: 0.021,
+      gamma: 1.09,
+      contrast: 1.045,
+      saturation: 1.35,
+      bloomStrength: 0.115,
+      bloomThreshold: 2.28,
+    },
+    cameraFovDeg: 82,
+    bloom: true,
   },
   'hikvision-low-exp': {
-    ispProfile: 'hikvision-low-exp',
-    autoExposure: false,
-    exposureMs: 2.0,
-    gainDb: 0.0,
-    exposureEv: -3.0,
-    temperature: 0.0,
-    tint: 0.0,
-    gamma: 1.0,
-    contrast: 1.0,
-    saturation: 1.0,
-    bloomStrength: 0.035,
-    bloomThreshold: 2.55,
-  },
-  custom: {
-    ispProfile: 'custom',
+    mainImaging: DEFAULT_RENDER_QUALITY.aimbotImaging,
+    cameraFovDeg: 56,
+    bloom: true,
   },
 };
 
@@ -197,39 +147,14 @@ export function applyManualExposure(
   );
   const syncedEv = exposureMsToEv(nextMs, nextGain);
 
-  const nextAimbot: CameraImagingPreset = {
-    ...renderQuality.aimbotImaging,
-    autoExposure: false,
-    exposureMs: nextMs,
-    gainDb: nextGain,
-    exposureEv: syncedEv,
-  };
-  const nextMain: CameraImagingPreset =
-    inHikvision || renderQuality.mainImaging.autoExposure === false
-      ? {
-          ...renderQuality.mainImaging,
-          autoExposure: false,
-          exposureMs: nextMs,
-          gainDb: nextGain,
-          exposureEv: syncedEv,
-          // Editing exposureMs / gainDb while in Hikvision keeps 'hikvision-low-exp' (never flips to 'custom')
-          ispProfile: inHikvision ? 'hikvision-low-exp' : 'custom',
-        }
-      : renderQuality.mainImaging;
-
+  const exposure = { autoExposure: false, exposureMs: nextMs, gainDb: nextGain, exposureEv: syncedEv };
   patchRenderQuality({
-    aimbotExposureMs: nextMs,
-    aimbotImaging: nextAimbot,
-    mainImaging: nextMain,
+    mainImaging: { ...renderQuality.mainImaging, ...exposure },
+    ...(inHikvision && {
+      aimbotExposureMs: nextMs,
+      aimbotImaging: { ...renderQuality.aimbotImaging, ...exposure },
+    }),
   });
-}
-
-export function applyAimbotExposureMs(
-  ms: number,
-  renderQuality: RenderQualityConfig,
-  patchRenderQuality: (patch: Partial<RenderQualityConfig>) => void
-): void {
-  applyManualExposure({ exposureMs: ms }, renderQuality, patchRenderQuality);
 }
 
 export function applyImagingDetailPatch(
@@ -240,7 +165,7 @@ export function applyImagingDetailPatch(
   const nextMain: CameraImagingPreset = {
     ...renderQuality.mainImaging,
     ...patch,
-    ispProfile: 'custom',
+    ispProfile: renderQuality.mainImaging.ispProfile,
   };
   if (patch.autoExposure === false) {
     const ms = Number(
@@ -274,36 +199,19 @@ export function applyQualityPreset(
 
 export function applyImagingPreset(
   ispProfile: IspProfile,
-  currentQuality: RenderQualityConfig,
+  _currentQuality: RenderQualityConfig,
   patchRenderQuality: (patch: Partial<RenderQualityConfig>) => void
 ): void {
-  const basePatch = MAIN_ISP_PATCHES[ispProfile];
-  const nextMain: CameraImagingPreset = {
-    ...currentQuality.mainImaging,
-    ...basePatch,
-  };
-  if (ispProfile === 'hikvision-low-exp') {
-    const ms = basePatch.exposureMs ?? 2.0;
-    const gainDb = basePatch.gainDb ?? 0.0;
-    const syncedEv = exposureMsToEv(ms, gainDb);
-    const nextAimbot: CameraImagingPreset = {
-      ...currentQuality.aimbotImaging,
-      ...basePatch,
-      exposureMs: ms,
-      gainDb,
-      exposureEv: syncedEv,
-    };
-    patchRenderQuality({
-      mainImaging: { ...nextMain, exposureEv: syncedEv },
-      aimbotImaging: nextAimbot,
-      aimbotExposureMs: ms,
-      previewAimbotCamera: true,
-    });
-    return;
-  }
+  const defaults = IMAGING_PRESETS[ispProfile];
+  const previewAimbotCamera = ispProfile === 'hikvision-low-exp';
   patchRenderQuality({
-    mainImaging: nextMain,
-    previewAimbotCamera: false,
+    ...defaults,
+    mainImaging: { ...defaults.mainImaging },
+    previewAimbotCamera,
+    ...(previewAimbotCamera && {
+      aimbotImaging: { ...defaults.mainImaging },
+      aimbotExposureMs: defaults.mainImaging.exposureMs,
+    }),
   });
 }
 
@@ -319,6 +227,7 @@ export interface SegmentedCapabilityOption<T extends string | number> {
 export function getRenderBackendOptions(
   capabilities: EngineCapabilities,
   renderStarting = false,
+  connectingTitle = '本地引擎连接中…',
 ): Array<SegmentedCapabilityOption<RenderBackendId>> {
   const electronEngineConnecting = Boolean(
     capabilities.isElectronShell && !capabilities.localEngineConnected,
@@ -340,7 +249,7 @@ export function getRenderBackendOptions(
       disabled: !capabilities.canUseNativeRender && !electronEngineConnecting,
       requiresDesktopClient: !capabilities.canUseNativeRender && !capabilities.isElectronShell,
       loading: renderStarting,
-      ...(electronEngineConnecting ? { title: '桌面端引擎连接中… 点击立即尝试连接' } : {}),
+      ...(electronEngineConnecting ? { title: connectingTitle } : {}),
     },
   ];
 }
@@ -352,7 +261,6 @@ export function getRayTracingOptions(
   return [
     { value: 'off', label: '关闭' },
     { value: 'planar', label: '平面反射' },
-    { value: 'sim', label: '模拟光追' },
     {
       value: 'hw',
       label: '硬件光追',
@@ -364,7 +272,6 @@ export function getRayTracingOptions(
 
 export function getRayTracingMode(renderQuality: RenderQualityConfig): RayTracingMode {
   if (renderQuality.rayTracing) return 'hw';
-  if (renderQuality.simulatedRayTracing) return 'sim';
   if (renderQuality.planarReflections) return 'planar';
   return 'off';
 }
@@ -373,31 +280,7 @@ export function applyRayTracingMode(
   mode: RayTracingMode,
   patchRenderQuality: (patch: Partial<RenderQualityConfig>) => void
 ): void {
-  if (mode === 'off') {
-    patchRenderQuality({
-      rayTracing: false,
-      simulatedRayTracing: false,
-      planarReflections: false,
-    });
-  } else if (mode === 'planar') {
-    patchRenderQuality({
-      rayTracing: false,
-      simulatedRayTracing: false,
-      planarReflections: true,
-    });
-  } else if (mode === 'sim') {
-    patchRenderQuality({
-      rayTracing: false,
-      simulatedRayTracing: true,
-      planarReflections: true,
-    });
-  } else {
-    patchRenderQuality({
-      rayTracing: true,
-      simulatedRayTracing: true,
-      planarReflections: true,
-    });
-  }
+  patchRenderQuality({ rayTracing: mode === 'hw', planarReflections: mode === 'planar' });
 }
 
 export function invokeLocalClientWakeup(

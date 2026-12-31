@@ -134,20 +134,6 @@ fragment half4 shade(Varying v [[stage_in]],
     float3 n = safeUnit(v.normal,float3(0,1,0));
     float3 eye = normalize(c.eye.xyz - v.world);
     float rough = s.pbr.x, metalness = s.pbr.y;
-    if (s.robot.x > 0.f) {
-        bool carbon = s.robot.x == 1 && s.robot.w == 0;
-        bool raw = s.robot.x == 2 && s.robot.w > 0;
-        float4 finish = finishParameters(uint(s.robot.x),uint(s.robot.w),raw,rough);
-        float2 cell = (v.local.xy+v.local.z*float2(.68f,-.72f))*(carbon ? 385.f : raw ? 1800.f : 895.f);
-        float2 footprint = fwidth(cell);
-        float weight = 1.f-smoothstep(.25f,1.45f,max(footprint.x,footprint.y));
-        float2 weave = cos(6.2831853f*cell);
-        bool stripe = fract(dot(floor(cell),float2(.25f,-.25f))) < .5f;
-        float grain = carbon ? (stripe ? weave.x-.45f : weave.y+.45f) : raw ? weave.y : .5f*(weave.x+weave.y);
-        albedo.rgb = finish.rgb*(1.f+weight*(carbon ? .25f : .085f)*grain);
-        rough += weight*grain*.055f;
-        metalness = finish.a;
-    }
     // Filter the link-local normal before the two-sided flip to avoid white CAD edges.
     rough = clamp(filteredRoughness(rough,dfdx(n),dfdy(n)),.07f,1.f);
     if (dot(n,eye) < 0) n = -n;
@@ -173,8 +159,7 @@ fragment half4 shade(Varying v [[stage_in]],
 #endif
     float3 light = lightSurface(env,v.world,n,eye,albedo.rgb,rough,saturate(metalness),
                                 visibility,s.paint.x > 0.f,s.probeStrength);
-    // Broad scattering from brushed metal and fibre. The
-    // substrate is lit only by the environment and follows the panel shadow.
+    // Matte rubber scatters the studio light under the same shadow.
     if (s.scattering > 0.f) {
         float3 bank = environment(env,float3(0,1,0),7.f);
         light += s.scattering*albedo.rgb*bank*mix(.7f,1.f,visibility);
@@ -240,6 +225,7 @@ struct Ball {
     float2 uv, axis;
     float4 state; // exposure trail, phosphor charge, radius, resting
     float luminous [[flat]];
+    float extent [[flat]];
 };
 constant float2 corners[] = {{-1,-1},{1,-1},{1,1},{-1,-1},{1,1},{-1,1}};
 vertex Ball projectile(const device Shot *shots [[buffer(0)]], constant Camera &c [[buffer(1)]],
@@ -264,11 +250,11 @@ vertex Ball projectile(const device Shot *shots [[buffer(0)]], constant Camera &
     float trail = span / radius;
     float age = sleeping ? max(0.f,time - shot.state.y) : shot.state.z;
     float charge = shot.velocity.w * (.70f * exp2(-age / .9f) + .30f * exp2(-age / 3.5f));
-    float extent = sleeping ? 1.f : 1.f + .4f * charge;
+    float extent = sleeping || c.lighting.x > 0.f ? 1.f : 1.f + .6f * charge;
     float2 uv = corner * extent - float2(corner.x < 0 ? trail : 0.f,0.f);
     float2 offset = radius * (axis * uv.x + float2(-axis.y,axis.x) * uv.y);
     float3 p = shot.center.xyz + c.right.xyz * offset.x + c.up.xyz * offset.y;
-    return {projection(p,c),uv,axis,{trail,charge,shot.center.w,shot.state.x},shot.velocity.w};
+    return {projection(p,c),uv,axis,{trail,charge,shot.center.w,shot.state.x},shot.velocity.w,extent};
 }
 
 float dimpleLighting(float2 xy) {
@@ -295,19 +281,14 @@ fragment half4 projectileColor(Ball b [[stage_in]]) {
     const float3 heavyChroma = float3(.19f,.97f,.52f);
     float3 base = heavy ? (phosphor ? float3(.445f,.896f,.638f) : float3(.95f,.97f,.99f))
                         : float3(.58f,.75f,.40f);
-    float3 emission = charge * (heavy ? heavyChroma : float3(48.f/310.f,1.f,178.f/310.f));
+    float3 emission = charge * (heavy ? heavyChroma : float3(.08f,1.f,.68f));
     if (sleeping) {
         if (r > 1) discard_fragment();
         // Same stable, opaque material as the Web depth-writing resting pass.
         if (heavy && phosphor) emission = .72f * heavyChroma;
         return half4(half3(base * diffuse + emission),1.h);
     }
-    float extent = 1.f + .4f * charge;
-    if (r > extent) discard_fragment();
-    if (r > 1) {
-        float halo = saturate((extent - r) / max(extent - 1.f,.001f));
-        return half4(half3(emission),half(.12f * halo * halo));
-    }
+    if (r > b.extent) discard_fragment();
     float coverage = saturate(.5f + (1-r)/edge);
     float head = saturate(.5f + (1-length(b.uv))/edge);
     float3 color = base * diffuse;
@@ -322,9 +303,21 @@ fragment half4 projectileColor(Ball b [[stage_in]]) {
     // spreads the same energy along the path, fading at the trailing edge.
     float chord = sqrt(saturate(1.f - b.uv.y*b.uv.y));
     float span = min(0.f,b.uv.x + chord) - max(-b.state.x,b.uv.x - chord);
-    float trailAlpha = (phosphor ? .78f : .39f) * saturate(span / max(.001f,b.state.x));
-    float3 tail = phosphor ? emission * 1.9f : base * .67f;
-    return half4(half3(mix(tail,color,head)),half(coverage * mix(trailAlpha,opacity,head)));
+    float dwell = saturate(span / max(.001f,b.state.x));
+    if (b.extent <= 1.f) {
+        // White TPE and industrial captures use the physical shutter only.
+        float alpha = (phosphor ? .78f : .39f) * dwell;
+        float3 tail = phosphor ? emission * 1.9f : base * .67f;
+        return half4(half3(mix(tail,color,head)),half(coverage * mix(alpha,opacity,head)));
+    }
+    float core = 1.f - smoothstep(.35f,1.f,r);
+    float halo = 1.f - smoothstep(.55f,b.extent,r);
+    float headHalo = 1.f - smoothstep(.55f,b.extent,length(b.uv));
+    float tailFade = smoothstep(0.f,heavy ? .20f : .09f,(b.uv.x + b.state.x) / max(.001f,b.state.x));
+    float trailAlpha = .78f * max(.64f,dwell) * tailFade * (.86f * core + .14f * halo);
+    float3 tail = 6.8f * mix(emission,emission.ggg,.08f) * mix(float3(.65f,1.f,.94f),float3(1.f),core);
+    head *= coverage;
+    return half4(half3(mix(tail,color,head)),half(mix(max(trailAlpha,.14f * headHalo),opacity,head)));
 }
 
 struct Quad { float4 position [[position]]; float2 uv; };

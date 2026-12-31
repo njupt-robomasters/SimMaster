@@ -12,8 +12,8 @@ export interface PostPipelineOptions {
 // Live photographic studio bloom: significantly tighter radius & restrained strength matching real RMUC broadcast photography
 // (crisp saturated LED strips with only a subtle 2-5px tight edge glare — zero wide neon haze bleeding onto dark armor).
 export const LIVE_BLOOM_THRESHOLD = 2.55;
-export const LIVE_BLOOM_STRENGTH = 0.056;
-export const LIVE_BLOOM_RADIUS = 0.13;
+export const LIVE_BLOOM_STRENGTH = 0.068;
+export const LIVE_BLOOM_RADIUS = 0.16;
 export const LIVE_BLOOM_REF_STRENGTH = 0.085;
 export const LIVE_EXPOSURE_EV_REF = 0.065;
 export const DEFAULT_RCAS_SHARPNESS = 0.26;

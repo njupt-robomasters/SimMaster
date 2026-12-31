@@ -1467,14 +1467,12 @@ export class SimMasterRuntime {
             reload: false,
           });
           // Reset in-memory store prefs and re-sync audioManager without re-persisting cleared keys.
-          // The desktop process owns the browser power hint. Native hardware identity
-          // is persisted separately and remains valid across application upgrades.
-          const { gpuPreference, selectedAdapterId } = useAppStore.getState().renderQuality;
+          // The native hardware ID remains valid across application upgrades.
+          const { selectedAdapterId } = useAppStore.getState().renderQuality;
           if (selectedAdapterId) patchUserPreferences({ renderQuality: { selectedAdapterId } });
           const defaultRenderQuality = {
             ...DEFAULT_RENDER_QUALITY,
             selectedAdapterId,
-            ...(this.shell.isElectron() ? { gpuPreference } : {}),
             mainImaging: { ...DEFAULT_RENDER_QUALITY.mainImaging },
             aimbotImaging: { ...DEFAULT_RENDER_QUALITY.aimbotImaging },
           };
@@ -1482,7 +1480,6 @@ export class SimMasterRuntime {
           const defaultKeyBindings = { ...NATIVE_KEY_BINDINGS };
           const defaultLanguage = detectInitialLanguagePreference();
           useAppStore.setState({
-            robotAppearance: {},
             renderQuality: defaultRenderQuality,
             audioConfig: defaultAudioConfig,
             keyBindings: defaultKeyBindings,

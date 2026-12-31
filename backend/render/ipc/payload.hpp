@@ -40,7 +40,7 @@ const json::Value &required(const json::Value &obj, const char *key);
 const json::Value &field(const json::Value &obj, const char *key);
 
 struct RenderCapabilities {
-    bool planarReflections, simulatedRays, hardwareRt;
+    bool planarReflections, hardwareRt;
 };
 
 struct ViewSettings : CameraProfile {
@@ -48,9 +48,7 @@ struct ViewSettings : CameraProfile {
     int requestedRt = 0, rt = 0, targetFps = 60, delayMs = 0;
 
     void apply(RenderCapabilities caps) {
-        rt = quality.pbr ? requestedRt : 0;
-        if (rt >= 2 && !caps.hardwareRt) rt = 1;
-        if (rt == 1 && !caps.simulatedRays) rt = 0;
+        rt = quality.pbr && caps.hardwareRt ? requestedRt : 0;
         rays = RaySettings::preset(rt);
     }
 };

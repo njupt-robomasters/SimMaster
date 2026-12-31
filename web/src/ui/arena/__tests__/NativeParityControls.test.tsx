@@ -71,7 +71,7 @@ afterEach(() => {
 });
 
 describe('Native Parity UI & Controls Suite', () => {
-  it('switches launcher presets with the seat, edits step 0.1, and displays the half-width of each spread', () => {
+  it('switches launcher presets with the seat, edits step 0.1, and displays each spread as a single full width', () => {
     clearUserPreferences();
     const patch = vi.fn();
     useAppStore.setState({ selectedRobotId: 1, selectedTeam: 'red', controlSource: 'direct' });
@@ -81,11 +81,15 @@ describe('Native Parity UI & Controls Suite', () => {
       expect(field('弹丸初速').step).toBe('0.1');
       expect(field('弹丸初速 数值').value).toBe('16.0');
       expect(field('弹速极差').step).toBe('0.1');
+      expect(field('弹速极差 数值').parentElement?.textContent).toBe('m/s');
+      expect(field('弹速极差 数值').parentElement?.className).toBe(field('弹丸初速 数值').parentElement?.className);
+      setRangeValue(field('弹道散布'), '20');
+      expect(field('弹道散布 数值').value).toBe('20 m - 小装甲板');
       expect(field('弹速极差').value).toBe('0.2');
-      expect(field('弹速极差 数值').value).toBe('0.2 (±0.1) m/s');
+      expect(field('弹速极差 数值').value).toBe('0.2');
       setRangeValue(field('弹丸初速'), '16.7');
       setRangeValue(field('弹速极差'), '0.3');
-      expect(field('弹速极差 数值').value).toBe('0.3 (±0.15) m/s');
+      expect(field('弹速极差 数值').value).toBe('0.3');
       expect(patch).toHaveBeenCalledWith({ heavyMuzzleSpeedMps: 16.7 });
       expect(patch).toHaveBeenCalledWith({ heavySpeedRangeMps: 0.3 });
       expect(readUserPreferences().directControlParams).toMatchObject({
@@ -94,12 +98,12 @@ describe('Native Parity UI & Controls Suite', () => {
       });
       act(() => useAppStore.setState({ selectedRobotId: 3 }));
       expect(field('弹丸初速 数值').value).toBe('24.0');
-      expect(field('弹速极差 数值').value).toBe('1.0 (±0.5) m/s');
+      expect(field('弹速极差 数值').value).toBe('1.0');
       act(() => useAppStore.setState({ selectedRobotId: 101, selectedTeam: 'blue' }));
       expect(field('弹丸初速 数值').value).toBe('16.7');
       click(container.querySelector('[data-sim-card="launcher"] button'));
       expect(field('弹丸初速 数值').value).toBe('16.0');
-      expect(field('弹速极差 数值').value).toBe('0.2 (±0.1) m/s');
+      expect(field('弹速极差 数值').value).toBe('0.2');
     } finally {
       clearUserPreferences();
     }
@@ -118,10 +122,12 @@ describe('Native Parity UI & Controls Suite', () => {
         useAppStore.setState({ roomRobotParameters: { heavyMuzzleSpeedMps: 16.3, heavySpeedRangeMps: 0.4 } });
       });
       expect(input('弹丸初速').value).toBe('16.3');
-      expect(input('弹速极差 数值').value).toBe('0.4 (±0.2) m/s');
+      expect(input('弹速极差 数值').value).toBe('0.4');
       expect(input('弹丸初速').matches(':disabled')).toBe(true);
       act(() => useAppStore.setState({ controlSource: 'mcu' }));
       expect(input('弹速极差').value).toBe('0.4');
+      expect(input('弹速极差 数值').value).toBe('0.4');
+      expect(input('弹速极差 数值').parentElement?.textContent).toBe('m/s');
       expect(input('弹速极差').matches(':disabled')).toBe(true);
       act(() => useAppStore.setState({ roomRobotParameters: null, controlSource: 'direct' }));
       expect(input('弹丸初速').matches(':disabled')).toBe(false);
@@ -132,6 +138,23 @@ describe('Native Parity UI & Controls Suite', () => {
     } finally {
       clearUserPreferences();
     }
+  });
+
+  it.each(['direct', 'mcu'] as const)('dispatches self-righting once through room commands in %s mode', (source) => {
+    const action = vi.fn();
+    const bypass = vi.spyOn(simMasterRuntime.engineBridge, 'sendPlayerAction').mockReturnValue(true);
+    useAppStore.getState().patchLobbyRules({ allowRobotUpright: true });
+    const container = mount(
+      <QuickSimPopover onClose={vi.fn()} controlSourceOverride={source} onRobotAction={action} />,
+    );
+    const button = Array.from(container.querySelectorAll('button')).find((el) => el.textContent?.trim() === '一键扶正')!;
+    click(button);
+    expect(action).toHaveBeenCalledExactlyOnceWith('upright-robot');
+    expect(bypass).not.toHaveBeenCalled();
+    act(() => useAppStore.getState().patchLobbyRules({ allowRobotUpright: false }));
+    expect(button.disabled).toBe(true);
+    click(button);
+    expect(action).toHaveBeenCalledTimes(1);
   });
 
   it('limits MCU controls to dispersion and applies the full 42 mm spread width', () => {
@@ -248,7 +271,7 @@ describe('Native Parity UI & Controls Suite', () => {
     );
   });
 
-  it('2. QuickGraphicsPopover wires FOV (45°-105°) in 成像细节 and separates appearance into robot controls without cluttering collapsed presets', () => {
+  it('2. QuickGraphicsPopover wires FOV (45°-105°) in 成像细节 and omits robot finish selectors', () => {
     const collapsed = mount(<QuickGraphicsPopover onClose={() => {}} />);
     expect(collapsed.textContent).not.toContain('视场角 (FOV)');
     expect(collapsed.textContent).not.toContain('战车板材');
@@ -278,21 +301,8 @@ describe('Native Parity UI & Controls Suite', () => {
     hostEl!.remove();
     root = null;
     hostEl = null;
-    const quality = useAppStore.getState().renderQuality;
     const panel = mount(<QuickSimPopover onClose={vi.fn()} />);
-    expect(panel.querySelector('[data-surface-finish-controls]')).not.toBeNull();
-    // Switch plateFinish -> green FR-4, cncFinish -> raw brushed aluminum
-    const greenBtn = Array.from(panel.querySelectorAll('button[role="tab"]')).find(
-      (b) => b.textContent?.trim() === '绿 FR-4',
-    ) ?? null;
-    const rawBtn = Array.from(panel.querySelectorAll('button[role="tab"]')).find(
-      (b) => b.textContent?.trim() === '本色拉丝铝',
-    ) ?? null;
-    click(greenBtn);
-    click(rawBtn);
-    expect(useAppStore.getState().renderQuality).toBe(quality);
-    expect(useAppStore.getState().robotAppearance.plateFinish).toBe('green');
-    expect(useAppStore.getState().robotAppearance.cncFinish).toBe('raw');
+    expect(panel.querySelector('[data-surface-finish-controls]')).toBeNull();
   });
 
   it('keeps all four P panel columns at native size on narrow screens and wraps keyboard focus', async () => {
@@ -337,31 +347,15 @@ describe('Native Parity UI & Controls Suite', () => {
     expect(tab()).toBe(false);
   });
 
-  it('3. PlayerSettingsPanelView removes hollow vsync/videoDecode/linkStatus, disables 信道配置 in the operator UI, and wires real 4-card 1380px controls', () => {
+  it('shows the official read-only decoder, channel and VSync values in the P panel', () => {
     const container = mount(<PlayerSettingsPanelView isOpen onClose={() => {}} />);
     expect(container.innerHTML).toContain('w-[1380px]');
-    expect(container.textContent).not.toContain('垂直同步');
-    expect(container.textContent).not.toContain('图传解码方式');
-    expect(container.textContent).not.toContain('链路状态');
-
-    const channelSelect = container.querySelector<HTMLSelectElement>('select[aria-label="信道配置"]');
-    expect(channelSelect).not.toBeNull();
-    expect(channelSelect!.disabled).toBe(true);
-    expect(channelSelect!.selectedOptions[0]?.textContent).toBe('自动');
-
-    const imagingSelect = container.querySelector<HTMLSelectElement>('select[aria-label="图传成像"]');
-    const qualitySelect = container.querySelector<HTMLSelectElement>('select[aria-label="画质预设"]');
-    expect(imagingSelect).not.toBeNull();
-    expect(qualitySelect).not.toBeNull();
-
-    act(() => {
-      imagingSelect!.value = 'fpv-link';
-      imagingSelect!.dispatchEvent(new Event('change', { bubbles: true }));
-      qualitySelect!.value = 'ultra';
-      qualitySelect!.dispatchEvent(new Event('change', { bubbles: true }));
-    });
-    expect(useAppStore.getState().renderQuality.mainImaging.ispProfile).toBe('fpv-link');
-    expect(useAppStore.getState().renderQuality.preset).toBe('ultra');
+    expect(container.textContent).not.toMatch(/图传成像|画质预设|链路状态/);
+    for (const [label, expected] of [['图传解码方式', '自动调节'], ['垂直同步', '开启'], ['信道配置', '自动']]) {
+      const select = container.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`)!;
+      expect(select.disabled).toBe(true);
+      expect(select.selectedOptions[0].textContent).toBe(expected);
+    }
   });
 
   it('4. QuickSimPopover exposes 电池内阻 (0-100 mΩ) in MCU mode and dispatches live mcu.updateConfig WITHOUT cold-rebooting mcuStartHil', () => {

@@ -10,7 +10,6 @@ export type RenderBackendId =
   | 'render-shm'
   | 'wgpu-native'; // Reserved slot for future native/WebAssembly wgpu backend
 
-export type GpuPreference = 'auto' | 'high-performance' | 'low-power';
 
 /** Preserve native hardware identity as text. Numeric desktop IDs may exceed JS integer precision. */
 export function isNativeAdapterId(value: unknown): value is string {
@@ -24,11 +23,7 @@ export type QualityPreset = 'low' | 'medium' | 'high' | 'ultra';
 
 export type CameraMode = 1 | 2 | 3 | 4 | 5; // 1=FPV, 2=TPV, 3=Broadcast, 4=TopDown, 5=FreeFly
 
-export type RobotPlateFinish = 'carbon' | 'matte' | 'green' | 'amber';
-
-export type RobotCncFinish = 'anodized' | 'raw';
-
-export type IspProfile = 'clean' | 'fpv-link' | 'hikvision-low-exp' | 'custom';
+export type IspProfile = 'clean' | 'fpv-link' | 'hikvision-low-exp';
 
 export interface GpuAdapterInfo {
   id: string;
@@ -79,26 +74,15 @@ export function exposureEvToMs(exposureEv: number): number {
   return Number(clampedMs.toFixed(2));
 }
 
-export interface RobotAppearanceConfig {
-  /** Optional procedural robot plate surface finish (defaults to carbon weave) */
-  plateFinish?: RobotPlateFinish;
-  /** Optional procedural robot CNC metal finish (defaults to dark anodized) */
-  cncFinish?: RobotCncFinish;
-}
-
 export interface RenderQualityConfig {
   preset: QualityPreset;
   renderScale: number; // 0.5 .. 1.5
   shadows: boolean;
   msaa: boolean;
   planarReflections: boolean;
-  /** Software simulated ray-tracing upgrade on Three.js (WebGPU & WebGL2): roughness-aware soft floor reflections, grazing Fresnel sheen, higher-res soft contact shadows & GI bounce */
-  simulatedRayTracing?: boolean;
   bloom: boolean;
   rayTracing: boolean; // Honored by native render / future wgpu hardware ray tracing
   maxFps: number; // 0 = uncapped
-  /** Browser/Chromium power hint, independent of the native adapter. */
-  gpuPreference: GpuPreference;
   /** Stable DXGI LUID, Vulkan device UUID or Metal registry ID. Null requests automatic selection. */
   selectedAdapterId: string | null;
   /** Main viewport imaging preset (shares base quality & lighting with aimbot camera) */
@@ -116,15 +100,14 @@ export interface RenderQualityConfig {
 
 export const DEFAULT_RENDER_QUALITY: RenderQualityConfig = {
   preset: 'high',
+  cameraFovDeg: 68,
   renderScale: 1.0,
   shadows: true,
   msaa: true,
   planarReflections: true,
-  simulatedRayTracing: false,
   bloom: true,
   rayTracing: false,
   maxFps: 60,
-  gpuPreference: 'high-performance',
   selectedAdapterId: null,
   mainImaging: {
     autoExposure: true,
@@ -307,6 +290,8 @@ export interface RenderFrameState {
   arenaId: string;
   venueId: string;
   cameraMode: CameraMode;
+  /** Menu-only orbit, independent of the selected lens and live broadcast view. */
+  menuOrbit?: boolean;
   /** Robot used for camera mounts, including a spectator target. Grants no local control. */
   viewedRobotId?: number;
   mainCamera: RenderCameraPose;
@@ -344,8 +329,6 @@ export interface RenderStats {
   /** Short badge label shown at top-right, e.g. "WebGPU", "WebGL2", "Render · D3D12" */
   backendBadge: string;
   gpuName: string;
-  /** API that reported this context’s adapter, when exposed by the driver. */
-  gpuSource?: string;
   fps: number;
   /** Frame-to-frame interval in ms (e.g. ~16.67 ms at 60 FPS). */
   frameTimeMs: number;
@@ -376,7 +359,6 @@ export interface IRenderBackend {
   ensureRobotModel(profileId: string, onProgress?: RobotModelProgress): Promise<void>;
   /** Retire the previous package and its pending decode when a profile is replaced. */
   invalidateRobotModel?(profileId: string): void;
-  setRobotAppearance?(appearance: RobotAppearanceConfig): void;
   /** Prepare expensive targets offscreen. Commit with setQuality at the next draw. */
   prepareQuality?(quality: RenderQualityConfig, signal: AbortSignal): Promise<void>;
   setQuality(quality: RenderQualityConfig): void;

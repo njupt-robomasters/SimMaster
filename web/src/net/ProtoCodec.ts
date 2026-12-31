@@ -232,7 +232,6 @@ export interface LobbyRulesStateMsg {
   allowOverheadHealthBars?: boolean;
   showEnemyInfo?: boolean;
   manualRules?: number;
-  allowReturnToSpawn?: boolean;
   followHostRobotParams?: boolean;
 }
 
@@ -287,7 +286,6 @@ export interface RoomMetaMsg {
   inArena?: boolean;
   members?: RoomMemberMsg[];
   revision?: number;
-  roomPassword?: string;
   allowLanJoin?: boolean;
   allowWanJoin?: boolean;
   hasPassword?: boolean;
@@ -325,7 +323,6 @@ export interface JoinRoomReqMsg {
   robotProfiles?: string[];
   displayName?: string;
   robotId?: number;
-  roomPassword?: string;
   processId?: number;
 }
 
@@ -346,13 +343,23 @@ export interface SeatRejectedMsg {
   code?: number;
 }
 
+export interface PasswordRotationMsg {
+  round?: number;
+  exchangeKey?: Uint8Array;
+  identityKey?: string;
+  algorithm?: string;
+  signature?: string;
+  sealedPassword?: string;
+  sealedReceipt?: string;
+}
+
 export interface UpdateConfigMsg {
+  passwordRotation?: PasswordRotationMsg;
   mapId?: number;
   changeMap?: boolean;
   rules?: LobbyRulesStateMsg;
   simConfig?: SimulationConfigStateMsg;
   roomName?: string;
-  roomPassword?: string;
   networkMode?: number;
   acceptsNewConnections?: boolean;
   broadcastInLobby?: boolean;
@@ -1103,7 +1110,6 @@ function normalizeDecodedLobbyRules(rules: LobbyRulesStateMsg): void {
   if (rules.allowOverheadHealthBars === undefined) rules.allowOverheadHealthBars = false;
   if (rules.showEnemyInfo === undefined) rules.showEnemyInfo = false;
   if (rules.manualRules === undefined) rules.manualRules = 0;
-  if (rules.allowReturnToSpawn === undefined) rules.allowReturnToSpawn = false;
   if (rules.followHostRobotParams === undefined) rules.followHostRobotParams = false;
 }
 
@@ -1380,6 +1386,9 @@ function normalizeDecodedEnvelope(env: DecodedNetEnvelope, depth = 0): void {
   }
   if (env.roomMeta) {
     normalizeDecodedRoomMeta(env.roomMeta);
+  }
+  if (env.updateConfig?.passwordRotation?.exchangeKey) {
+    env.updateConfig.passwordRotation.exchangeKey = toPlainU8(env.updateConfig.passwordRotation.exchangeKey);
   }
   if (env.updateConfig?.rules) {
     normalizeDecodedLobbyRules(env.updateConfig.rules);

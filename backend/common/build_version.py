@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from datetime import datetime
 from pathlib import Path, PureWindowsPath
 import subprocess
@@ -52,10 +53,25 @@ def git_version(root: Path) -> str:
         return "unknown"
 
 
+def numeric_version(version: str) -> str:
+    """Windows VERSIONINFO requires four unsigned 16-bit decimal components."""
+    tag = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)(?:[-+].*)?", version)
+    if tag:
+        parts = (*map(int, tag.groups()), 0)
+    else:
+        # Both native and archive builds carry YYYYMMDD-HHmm alongside the commit.
+        stamp = re.search(r"(?:^|-)(\d{4})(\d{2})(\d{2})-(\d{4})(?:-|$)", version)
+        parts = tuple(map(int, stamp.groups())) if stamp else (0, 0, 0, 0)
+    if max(parts) > 65535:
+        raise ValueError(f"Version component exceeds VERSIONINFO limit: {version}")
+    return ",".join(map(str, parts))
+
+
 def generate(target: Path, version: str) -> None:
     literal = json.dumps(version, ensure_ascii=False)
     if target.name == 'engine_version.hpp':
-        content = f"#pragma once\n#define ENGINE_VERSION {literal}\n"
+        content = (f"#pragma once\n#define ENGINE_VERSION {literal}\n"
+                   f"#define ENGINE_VERSION_NUMERIC {numeric_version(version)}\n")
     else:
         content = ("#pragma once\nnamespace render {\n"
                    f"inline constexpr char kAppVersion[] = {literal};\n}}\n")

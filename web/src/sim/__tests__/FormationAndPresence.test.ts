@@ -613,7 +613,7 @@ describe('Default Offline Presence, Force Login, Reset & Formation Spawn in WebL
     session.dispose();
   });
 
-  it('return-to-spawn, teleport_spawn, KinematicFallbackWorld.returnToSpawn & WASM set-pose all honor active custom formation with a single clean dispatch', async () => {
+  it('dispatches the custom formation pose once for referee teleport and match reset', async () => {
     const worker = new MockPoseWorker();
     const session = new WebLocalSession({
       enableWasmWorker: true,
@@ -631,24 +631,18 @@ describe('Default Offline Presence, Force Login, Reset & Formation Spawn in WebL
     const expectedRearRight = getFormationSlotPose('rmuc2027_7v7', 'red', 'rearRight');
     const fb = session.getPhysicsBridge().getFallbackWorld();
 
-    // 1. Direct KinematicFallbackWorld.returnToSpawn(3) MUST use assigned custom formation pose (NOT default frontLeft!)
-    fb.setRobotPoseDirect(3, vec3(0, 0, 0.25), fb.getRobotState(3)!.orientation);
-    fb.returnToSpawn(3);
+    fb.setRobotPoseDirect(3, vec3(-2, 1, 0.25), fb.getRobotState(3)!.orientation);
+    const postedBeforeTeleport = worker.posted.length;
+    session.applyRefereeCommand('teleport_spawn', 3);
+    const teleportMsgs = worker.posted.slice(postedBeforeTeleport) as WorkerResetPoseRequest[];
+    expect(teleportMsgs).toHaveLength(1);
+    expect(teleportMsgs[0].type).toBe('set-pose');
+    expect(teleportMsgs[0].position.x).toBeCloseTo(expectedRearRight.position.x, 3);
+    expect(teleportMsgs[0].position.y).toBeCloseTo(expectedRearRight.position.y, 3);
+    expect(teleportMsgs[0].yawRad).toBeCloseTo(Math.PI, 6);
     expect(fb.getRobotState(3)!.position.x).toBeCloseTo(expectedRearRight.position.x, 3);
     expect(fb.getRobotState(3)!.position.y).toBeCloseTo(expectedRearRight.position.y, 3);
 
-    // 2. session.sendPlayerAction('return-to-spawn') sends a SINGLE clean set-pose (no duplicate uprightRobot bounce)
-    fb.setRobotPoseDirect(3, vec3(-2, 1, 0.25), fb.getRobotState(3)!.orientation);
-    const postedBeforeReturn = worker.posted.length;
-    session.sendPlayerAction('return-to-spawn');
-    const returnMsgs = worker.posted.slice(postedBeforeReturn) as WorkerResetPoseRequest[];
-    expect(returnMsgs).toHaveLength(1);
-    expect(returnMsgs[0].type).toBe('set-pose');
-    expect(returnMsgs[0].position.x).toBeCloseTo(expectedRearRight.position.x, 3);
-    expect(returnMsgs[0].position.y).toBeCloseTo(expectedRearRight.position.y, 3);
-    expect(returnMsgs[0].yawRad).toBeCloseTo(Math.PI, 6);
-
-    // 3. reset_match also dispatches exactly ONE set-pose at exact customized preset pose
     const postedBeforeReset = worker.posted.length;
     session.applyRefereeCommand('reset_match');
     const resetMsgs = worker.posted.slice(postedBeforeReset) as WorkerResetPoseRequest[];

@@ -1,4 +1,10 @@
+import { readEcuManifest } from './ecuManifest';
 import type { RobotManifest } from './types';
+
+const builtinEcus = import.meta.glob<Record<string, unknown>>('../../../assets/robots/*/ecu.json', {
+  eager: true,
+  import: 'default',
+});
 
 /**
  * Pure data-driven registry for RobotManifest (`robot.json`) definitions.
@@ -276,7 +282,8 @@ export class RobotManifestRegistry {
   constructor(assetBaseUrl = './assets') {
     this.assetBaseUrl = assetBaseUrl.replace(/\/+$/, '');
     for (const [id, manifest] of Object.entries(BUILTIN_MANIFESTS)) {
-      this.manifests.set(id, structuredClone(manifest));
+      const ecu = builtinEcus[`../../../assets/robots/${id}/ecu.json`];
+      this.register({ ...manifest, ...readEcuManifest(ecu) });
     }
   }
 

@@ -5,7 +5,7 @@
  * Root resolution order:
  *   1. Explicit `--dir <path>` or `SIMMASTER_PREVIEW_DIR` (legacy `PREVIEW_DIR`)
  *   2. `build/web/` (when `build/web/index.html` exists; `/assets/*` falls back to repo `assets/`)
- *   3. Newest `release/unpacked/SimMaster-*-web/` directory by mtime then name (containing `index.html`)
+ *   3. Newest `release/unpacked/SimMaster-Web-<ver>/` directory by mtime then name (containing `index.html`)
  *
  * Usage:
  *   node scripts/preview-server.mjs [--port <port>] [--dir <path>] [--host <addr>] [--lan] [--open | --no-open]
@@ -26,7 +26,7 @@ const __dirname = path.dirname(__filename);
 const REPO_ROOT = path.resolve(__dirname, '..');
 const DEFAULT_PORT = 8080;
 const AUTO_PORT_MAX_OFFSET = 9; // 8080..8089
-const UNPACKED_WEB_DIR_RE = /^SimMaster-.+-web(?:-\d+)?$/i;
+const UNPACKED_WEB_DIR_RE = /^SimMaster-Web-.+$/;
 
 export function findNewestUnpackedWebDir(repoRoot = REPO_ROOT) {
   const unpackedRoot = path.join(repoRoot, 'release', 'unpacked');
@@ -418,7 +418,7 @@ function runCli() {
       'Usage: node scripts/preview-server.mjs [--port <port>] [--dir <path>] [--host <addr>] [--lan] [--open | --no-open]\n' +
         `  Default host: 127.0.0.1 (pass --lan or --host 0.0.0.0 for LAN access)\n` +
         `  Default port: ${DEFAULT_PORT} (auto-fallback ${DEFAULT_PORT + 1}..${DEFAULT_PORT + AUTO_PORT_MAX_OFFSET} if occupied)\n` +
-        '  Root order:   --dir / SIMMASTER_PREVIEW_DIR -> build/web/ -> newest release/unpacked/SimMaster-*-web/\n' +
+        '  Root order:   --dir / SIMMASTER_PREVIEW_DIR -> build/web/ -> newest release/unpacked/SimMaster-Web-<ver>/\n' +
         `  Resolved dir: ${opts.webDir} (${opts.webDirSource})`,
     );
     process.exit(0);

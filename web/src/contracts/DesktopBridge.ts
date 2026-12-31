@@ -1,4 +1,3 @@
-import type { GpuPreference } from './IRenderBackend';
 import type { McuPoseBridge } from './LocalEngineProtocol';
 
 export interface DesktopClearCacheResult {
@@ -34,8 +33,6 @@ export interface RenderShmPollOptions {
   textureHeight?: number;
 }
 
-type SavePreference = (preference: GpuPreference) => Promise<{ ok: boolean; relaunching?: boolean; cancelled?: boolean }>;
-
 export interface DesktopRoomExitRequest {
   id: number;
   reason: 'close' | 'quit' | 'restart' | 'update';
@@ -51,12 +48,8 @@ export interface DesktopRoomExitBridge {
 export interface SimMasterDesktopBridge extends McuPoseBridge, DesktopRoomExitBridge {
   readonly platform?: string;
   readonly versions?: { electron: string; chrome: string; node: string };
-  readonly appliedGpuPreference?: GpuPreference;
   readonly webGpuRecovery?: 'gpu-crash' | 'renderer-crash' | 'interrupted' | null;
   webGpuAttempt?: (event: 'begin' | 'ready' | 'dispose' | 'retry', id: number) => boolean;
-  getGpuPreference?: () => Promise<{ currentPreference: GpuPreference; appliedPreference: GpuPreference }>;
-  saveGpuPreference?: SavePreference;
-  setGpuPreferenceAndRestart?: SavePreference;
   readonly hasDirectRenderShm?: boolean;
   openDirectRenderShm?: (
     name: string, width: number, height: number, slotBytes: number,

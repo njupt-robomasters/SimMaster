@@ -59,10 +59,6 @@ float3 incident(RayDesc r,float rough,bool diffuseBounce,inout uint seed) {
         float lod = clamp(log2(1. + cone * m.emission.x * float(w)), 0., 5.);
         m.baseMetal.rgb = applyFieldPaint(m.baseMetal.rgb, FieldPaint.SampleLevel(SkySampler, uv, lod).rgb);
     }
-    if(anim.w < 0.) {
-        float skinRoughness = 0.;
-        m.baseMetal = robotFinish(uint(anim.z), skinRoughness);
-    }
     float3 emission=surfaceEmission(m.emission,anim,local,robotIndex);
     if (backFace && frontLamp(anim.y)) emission=0.;
     if (armorScreen(anim.y)) {

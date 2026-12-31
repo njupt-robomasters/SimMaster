@@ -32,7 +32,6 @@ describe('Render Protocol v2', () => {
     });
     expect(peer.outbound).toHaveLength(0);
     await backend.loadArena(frame.arenaId, frame.venueId);
-    backend.setRobotAppearance({ plateFinish: 'amber', cncFinish: 'raw' });
     frame.industrialCamera = frame.mainCamera;
     render();
     render();
@@ -42,11 +41,12 @@ describe('Render Protocol v2', () => {
       protocolVersion: 2, transport: 'ws', cameraSeq: 1, surfaceSeq: 1, adapterId: gpu.id,
       width: 1920, height: 1080, arenaId: frame.arenaId,
       settings: {
-        quality: { preset: 'high', msaa: true }, appearance: { plateFinish: 'amber', cncFinish: 'raw' },
+        quality: { preset: 'high', msaa: true },
         mainImaging: DEFAULT_RENDER_QUALITY.mainImaging, aimbotImaging: DEFAULT_RENDER_QUALITY.aimbotImaging,
       },
     });
-    for (const key of ['mainImaging', 'aimbotImaging', 'showOverheadHealthBars', 'selectedAdapterId', 'gpuPreference']) {
+    expect(peer.init.settings).not.toHaveProperty('appearance');
+    for (const key of ['simulatedRayTracing', 'mainImaging', 'aimbotImaging', 'showOverheadHealthBars', 'selectedAdapterId', 'gpuPreference']) {
       expect(peer.init.settings.quality).not.toHaveProperty(key);
     }
     const scene = peer.scenes[0];
@@ -93,7 +93,7 @@ describe('Render Protocol v2', () => {
     peer.notify('load.progress', { stage: 'shaders', progress: 0, current: 0, total: 8, label: 'PSO', coldCompile: true });
     expect(latest()).toMatchObject({
       running: true, activeGpu: gpu.name, activeAdapterId: gpu.id, adapterFallback: true, hwRtCapable: true,
-      supportsPlanarReflections: false, supportsSimulatedRayTracing: false,
+      supportsPlanarReflections: false,
       startupStage: 'shaders', startupProgress: 0, startupCurrent: 0, startupTotal: 8, startupColdCompile: true,
     });
     expect(peer.host.warn).toHaveBeenCalledWith('adapter', expect.stringContaining(gpu.id));
@@ -219,6 +219,36 @@ describe('Render Protocol v2', () => {
     backend.dispose();
   });
 
+  it('keeps the actual presentation rate across suspension and the first visible readback', async () => {
+    const peer = new RenderPeer();
+    const { canvas, ctx } = canvasFixture();
+    const page = new EventTarget();
+    Object.assign(canvas, { ownerDocument: page });
+    const remove = vi.spyOn(page, 'removeEventListener');
+    const backend = new RenderShmBackend(() => peer.host);
+    await backend.init(canvas, DEFAULT_RENDER_QUALITY);
+    const frame = createSampleFrame();
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(0);
+    backend.render(frame);
+    peer.ready();
+    const draw = (seq: number, time: number) => {
+      clock.mockReturnValue(time);
+      peer.image(seq);
+      backend.render(frame);
+      expect(ctx.putImageData).toHaveBeenCalledTimes(seq);
+      return backend.getStats();
+    };
+    draw(1, 0);
+    const stats = draw(2, 20);
+    expect(stats).toMatchObject({ fps: 50, frameTimeMs: 20 });
+    expect(draw(3, 6020)).toMatchObject({ fps: 50, frameTimeMs: 20 });
+    page.dispatchEvent(new Event('visibilitychange'));
+    expect(draw(4, 6220)).toMatchObject({ fps: 50, frameTimeMs: 20 });
+    expect(draw(5, 6250).frameTimeMs).toBeGreaterThan(20);
+    backend.dispose();
+    expect(remove).toHaveBeenCalledWith('visibilitychange', expect.any(Function));
+  });
+
   it('times out a stuck write queue even when the last submitted camera was acknowledged', async () => {
     const { peer, backend, render } = await setup();
     const clock = vi.spyOn(performance, 'now').mockReturnValue(1);
@@ -266,41 +296,42 @@ describe('Render Protocol v2', () => {
   it('resets scene deltas on arena.load, coalesces settings and never puts an image into control JSON', async () => {
     const { peer, backend, render, frame } = await setup();
     render();
-    peer.ready({ backend: 'Vulkan', supportsPlanarReflections: true, supportsSimulatedRayTracing: true });
+    peer.ready({ backend: 'Vulkan', supportsPlanarReflections: true });
     peer.image();
     render();
     const previousSize = peer.scenes[0].byteLength;
     backend.setQuality({ ...DEFAULT_RENDER_QUALITY, preset: 'low' });
     backend.setQuality({ ...DEFAULT_RENDER_QUALITY, preset: 'ultra', rayTracing: true });
-    backend.setRobotAppearance({ plateFinish: 'green' });
     frame.arenaId = 'rmul2027_3v3';
     await backend.loadArena(frame.arenaId, frame.venueId);
     await backend.ensureRobotModel('wheel_leg');
     render();
     expect(peer.commands('settings.apply')).toMatchObject([{
-      quality: { preset: 'ultra', rayTracing: true }, appearance: { plateFinish: 'green' },
+      quality: { preset: 'ultra', rayTracing: true },
     }]);
+    expect(peer.commands('settings.apply')[0]).not.toHaveProperty('appearance');
+    expect(peer.commands('settings.apply')[0].quality).not.toHaveProperty('simulatedRayTracing');
     expect(peer.commands('arena.load')).toEqual([{ arenaId: frame.arenaId }]);
     expect(peer.commands('robot.load')).toEqual([{ profileId: 'wheel_leg' }]);
     expect(peer.scenes.at(-1)!.byteLength).toBe(previousSize);
     for (const payload of peer.outbound.filter(item => typeof item === 'string')) {
       expect(payload).not.toMatch(/render\.configure|robots|projectiles|mainCamera/);
     }
-    peer.notify('render.rayFallback', { reason: 'No RT', hwRtCapable: false, rayTracing: 'simulated' });
+    peer.notify('render.rayFallback', { reason: 'No RT', hwRtCapable: false, rayTracing: 'off' });
     backend.setQuality({ ...DEFAULT_RENDER_QUALITY, preset: 'ultra', rayTracing: true });
     render();
     expect(peer.host.warn).toHaveBeenCalledExactlyOnceWith('ray', 'No RT');
-    expect(peer.commands('settings.apply').at(-1)?.quality).toMatchObject({ rayTracing: false, simulatedRayTracing: true });
+    expect(peer.commands('settings.apply').at(-1)?.quality).toMatchObject({ rayTracing: false });
     backend.dispose();
   });
 
   it('recovers the hardware preference after basic lighting and masks unsupported reflection controls', async () => {
     const { peer, backend, render, latest } = await setup();
-    const quality = { ...DEFAULT_RENDER_QUALITY, rayTracing: true, simulatedRayTracing: true, planarReflections: true };
+    const quality = { ...DEFAULT_RENDER_QUALITY, rayTracing: true, planarReflections: true };
     backend.setQuality({ ...quality, preset: 'low' });
     render();
     expect(peer.init.settings.quality).toMatchObject({
-      shadows: false, bloom: false, rayTracing: false, simulatedRayTracing: false, planarReflections: false,
+      shadows: false, bloom: false, rayTracing: false, planarReflections: false,
     });
     peer.ready();
     peer.notify('render.rayFallback', { reason: 'Basic shading', hwRtCapable: true, rayTracing: 'off' });
@@ -310,14 +341,14 @@ describe('Render Protocol v2', () => {
     expect(latest().hwRtCapable).toBe(true);
     expect(latest().rayFallback).toBeUndefined();
     expect(peer.commands('settings.apply').at(-1)?.quality).toMatchObject({
-      shadows: true, bloom: true, rayTracing: true, simulatedRayTracing: false, planarReflections: false,
+      shadows: true, bloom: true, rayTracing: true, planarReflections: false,
     });
     backend.dispose();
   });
 
   it('keeps an explicit raster fallback when later settings still request hardware reflections', async () => {
     const { peer, backend, render, latest } = await setup();
-    backend.setQuality({ ...DEFAULT_RENDER_QUALITY, rayTracing: true, simulatedRayTracing: true, planarReflections: true });
+    backend.setQuality({ ...DEFAULT_RENDER_QUALITY, rayTracing: true, planarReflections: true });
     render();
     peer.ready();
     peer.notify('render.rayFallback', { reason: 'PSO unavailable', hwRtCapable: false, rayTracing: 'off' });
@@ -325,7 +356,7 @@ describe('Render Protocol v2', () => {
     render();
     expect(latest()).toMatchObject({ hwRtCapable: false, rayFallback: 'off' });
     expect(peer.commands('settings.apply').at(-1)?.quality).toMatchObject({
-      rayTracing: false, simulatedRayTracing: false, planarReflections: false,
+      rayTracing: false, planarReflections: false,
     });
     backend.dispose();
   });
@@ -385,7 +416,7 @@ describe('Render Protocol v2', () => {
   });
 
   it('refuses ambiguous capability and fallback reports', async () => {
-    for (const invalid of ['session.ready', 'render.rayFallback']) {
+    for (const invalid of ['session.ready', 'simulated', 'unknown']) {
       const { backend, peer, render } = await setup();
       const loss = vi.fn();
       backend.onDeviceLost(loss);
@@ -393,7 +424,7 @@ describe('Render Protocol v2', () => {
       if (invalid === 'session.ready') peer.ready({ adapterDetails: [{ ...gpu, hwRtCapable: 'false' }] });
       else {
         peer.ready();
-        peer.notify(invalid, { reason: 'Unknown mode', hwRtCapable: false, rayTracing: 'unknown' });
+        peer.notify('render.rayFallback', { reason: 'Unknown mode', hwRtCapable: false, rayTracing: invalid });
       }
       expect(loss).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
         message: invalid === 'session.ready' ? 'Invalid render session' : 'Invalid render fallback',

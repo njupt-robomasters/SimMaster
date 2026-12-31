@@ -117,7 +117,6 @@ export function sanitizeLobbyRules(
     allowOverheadHealthBars:
       typeof r.allowOverheadHealthBars === 'boolean' ? r.allowOverheadHealthBars : fallback.allowOverheadHealthBars,
     showEnemyInfo: typeof r.showEnemyInfo === 'boolean' ? r.showEnemyInfo : fallback.showEnemyInfo,
-    allowReturnToSpawn: typeof r.allowReturnToSpawn === 'boolean' ? r.allowReturnToSpawn : fallback.allowReturnToSpawn,
     followHostRobotParams:
       typeof r.followHostRobotParams === 'boolean' ? r.followHostRobotParams : fallback.followHostRobotParams,
   };
@@ -188,7 +187,6 @@ const PROTO3_ZERO_LOBBY_RULES: LobbyRules = {
   minimapVisibility: MinimapVisibilityMode.Off,
   allowOverheadHealthBars: false,
   showEnemyInfo: false,
-  allowReturnToSpawn: false,
   followHostRobotParams: false,
 };
 

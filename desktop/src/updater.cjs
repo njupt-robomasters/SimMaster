@@ -170,18 +170,18 @@ function resolvePlatformAssetTokens(platform = process.platform, arch = process.
   return [`${platform}-${normalizedArch}`];
 }
 
-function matchPlatformZipAsset(assets, platform = process.platform, arch = process.arch) {
+function matchPlatformZipAsset(assets, platform = process.platform, arch = process.arch, tagName) {
   if (!Array.isArray(assets)) return null;
   const tokens = resolvePlatformAssetTokens(platform, arch);
   for (const token of tokens) {
     const suffix = `-${token}.zip`;
     const found = assets.find((asset) => {
       if (!asset || typeof asset.name !== 'string') return false;
-      const lower = asset.name.toLowerCase();
+      const stem = asset.name.slice(0, -suffix.length);
       return (
-        lower.startsWith('simmaster-') &&
-        lower.endsWith(suffix) &&
-        !/-(?:engine|web)-/.test(lower) &&
+        asset.name.endsWith(suffix) &&
+        (!tagName || stem === 'SimMaster-Desktop-' + tagName) &&
+        /^SimMaster-Desktop-[\w][\w.+-]*$/.test(stem) &&
         typeof asset.browser_download_url === 'string' &&
         asset.browser_download_url.length > 0
       );
@@ -304,7 +304,7 @@ async function checkForReleaseUpdate({
       : `https://github.com/${resolvedRepo}/releases/tag/${encodeURIComponent(tagName)}`;
   const releaseNotes = typeof release.body === 'string' ? release.body : '';
   const assets = Array.isArray(release.assets) ? release.assets : [];
-  const matchedAsset = matchPlatformZipAsset(assets, platform, arch);
+  const matchedAsset = matchPlatformZipAsset(assets, platform, arch, tagName);
   const sha256Asset = matchSha256SumsAsset(assets);
 
   const cmp = compareSemver(cleanCurrent, latestVersion);

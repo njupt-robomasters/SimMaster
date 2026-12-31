@@ -73,7 +73,7 @@ class DiligentRenderer final : public IHostedRenderer {
           devices(platform::enumerateAdapters(cli.dx12Debug, cli.allowSoftwareAdapter)) {}
 
     const char *backend() const override { return platform::graphicsBackendLabel(); }
-    RenderCapabilities capabilities() const override { return {true, true, rays}; }
+    RenderCapabilities capabilities() const override { return {true, rays}; }
     std::vector<Adapter> adapters() const override { return describeDiligent(devices); }
 
     void start(size_t index, const Notice &callback) override {

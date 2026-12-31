@@ -80,7 +80,6 @@ interface InternalRobotBody {
   externalCutSeconds: number;
   drivePowered: boolean;
   gimbalPowered: boolean;
-  assignedSpawnPose: RobotSpawnPose;
   collidable: boolean;
   collisionPushDampingActive: boolean;
 }
@@ -264,10 +263,6 @@ export class KinematicFallbackWorld {
       externalCutSeconds: 0,
       drivePowered: true,
       gimbalPowered: true,
-      assignedSpawnPose: {
-        position: vec3(spawn.position.x, spawn.position.y, 0),
-        yawRad: spawn.yawRad,
-      },
       collidable: this.collidableRobotIds ? this.collidableRobotIds.has(robotId) : true,
       collisionPushDampingActive: false,
     };
@@ -435,46 +430,6 @@ export class KinematicFallbackWorld {
     b.position.z = Math.max(b.position.z, floorZ + baseHeight + 0.04);
     b.linearVelocity.z = Math.max(0, b.linearVelocity.z);
     b.orientation = quatFromAxisAngle(vec3(0, 0, 1), b.yawRad);
-    this.resetChildJoints(b);
-  }
-
-  setAssignedSpawnPose(robotId: number, spawn: RobotSpawnPose): void {
-    const b = this.bodies.get(robotId);
-    if (!b) return;
-    b.assignedSpawnPose = {
-      position: vec3(spawn.position.x, spawn.position.y, 0),
-      yawRad: spawn.yawRad,
-    };
-  }
-
-  returnToSpawn(robotId: number, customSpawn?: RobotSpawnPose): void {
-    const b = this.bodies.get(robotId);
-    if (!b) return;
-    const spawn = customSpawn ?? b.assignedSpawnPose ?? getDefaultSpawnPose(this.arenaId, robotId);
-    if (customSpawn) {
-      b.assignedSpawnPose = {
-        position: vec3(customSpawn.position.x, customSpawn.position.y, 0),
-        yawRad: customSpawn.yawRad,
-      };
-    }
-    const floorZ = sampleArenaFloorZ(this.arenaId, spawn.position.x, spawn.position.y);
-    const hasLegs = hasFiveBarLegs(b.manifest);
-    const baseHeight = hasLegs
-      ? (b.manifest.kinematics.lowLengthM ?? 0.14) + b.manifest.standingPose.wheelRadiusM
-      : b.manifest.standingPose.baseHeightM;
-    b.position = vec3(spawn.position.x, spawn.position.y, floorZ + baseHeight);
-    b.yawRad = spawn.yawRad;
-    b.rollRad = 0;
-    b.pitchRad = 0;
-    b.gimbalWorldYawRad = spawn.yawRad;
-    b.gimbalPitchRad = 0;
-    b.linearVelocity = vec3(0, 0, 0);
-    b.angularVelocity = vec3(0, 0, 0);
-    b.orientation = quatFromAxisAngle(vec3(0, 0, 1), b.yawRad);
-    b.collisionPushDampingActive = false;
-    b.isGrounded = true;
-    b.coyoteTimer = 0;
-    b.jumpBufferTimer = 0;
     this.resetChildJoints(b);
   }
 

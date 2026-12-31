@@ -106,6 +106,43 @@ describe('CameraStateMachine — Native 1-5 Numbering, OrbitMenu & SpectatorCame
   });
 
 
+  it('hydrates a session lens at the first frame and applies edits on the next arena tick', async () => {
+    const session = new WebLocalSession({
+      enableWasmWorker: false, autoRunLoop: false, initialCameraMode: 1,
+      renderQuality: { cameraFovDeg: 82 },
+    });
+    try {
+      expect(session.getLatestRenderFrame().mainCamera.fovDeg).toBe(82);
+      await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3, 1);
+      expect(session.getLatestRenderFrame().mainCamera.fovDeg).toBe(82);
+      session.setRenderQuality({ cameraFovDeg: 91 });
+      session.stepFrame(0.016);
+      const { mainCamera, industrialCamera } = session.getLatestRenderFrame();
+      expect(mainCamera.fovDeg).toBe(91);
+      expect(industrialCamera?.fovDeg).toBe(DEFAULT_INDUSTRIAL_CAMERA_FOV_DEG);
+    } finally {
+      session.dispose();
+    }
+  });
+
+  it('updates the live main lens across all views without changing the industrial lens', () => {
+    const cam = new CameraStateMachine();
+    cam.configureArena('rmuc2027_7v7', 1);
+    const robot = makeDummyRobot('wheel_leg', 0);
+    const manifest = registry.getSync('wheel_leg');
+    for (const mode of [1, 2, 3, 4, 5] as const) {
+      for (const [value, expected] of [[82, 82], [68, 68], [120, 105], [20, 45]]) {
+        cam.setFovDeg(value);
+        const frame = cam.update(0.016, idleInput(mode), robot, manifest);
+        expect(frame.mainCamera.fovDeg).toBe(expected);
+        expect(frame.industrialCamera?.fovDeg).toBe(DEFAULT_INDUSTRIAL_CAMERA_FOV_DEG);
+      }
+    }
+    cam.setOrbitMenuActive(true);
+    cam.setFovDeg(75);
+    expect(cam.update(0.016, idleInput(5), robot, manifest).mainCamera.fovDeg).toBe(75);
+  });
+
   it('implements exact native 1=FPV, 2=TPV (+wheel zoom), 3=Broadcast (Red left), 4=TopDown (Red left / -Y top), 5=FreeFly', () => {
     const cam = new CameraStateMachine();
     cam.configureArena('rmuc2027_7v7', 1);

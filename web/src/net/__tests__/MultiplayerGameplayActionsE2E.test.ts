@@ -766,36 +766,29 @@ describe('MultiplayerGameplayActionsE2E (Host + Guest full action matrix)', () =
     }
   });
 
-  it('Guest G Return-to-Spawn updates pose & syncs to Host, and respects allowReturnToSpawn rule', async () => {
+  it('self-rights a guest in place and immediately publishes its pose only when allowed', async () => {
     const { host, guest, nowRef, pumpBoth } = await setupHostAndGuest7v7();
     try {
-      const spawnPose = guest.session.resolveSpawnPose(103);
-      stepDriveForward(guest, 35, nowRef, host);
+      host.mp.applyLobbyRules({ allowRobotUpright: true });
+      stepDriveForward(guest, 12, nowRef, host);
       await pumpBoth();
+      const physics = guest.session.getPhysicsBridge();
+      const before = { ...physics.getRobotState(103)!.position };
+      const correct = vi.spyOn(physics, 'uprightRobot');
+      const publish = vi.spyOn(guest.bridge, 'pumpNow');
 
-      const movedPos = guest.session.getPhysicsBridge().getRobotState(103)!.position;
-      expect(Math.hypot(movedPos.x - spawnPose.position.x, movedPos.y - spawnPose.position.y)).toBeGreaterThan(0.3);
+      guest.commands.sendPlayerAction!('upright-robot');
+      expect(correct).toHaveBeenCalledExactlyOnceWith(103);
+      expect(publish).toHaveBeenCalledExactlyOnceWith(expect.any(Number), true);
+      expect(physics.getRobotState(103)!.position).toMatchObject({ x: before.x, y: before.y });
 
-      // Guest triggers return-to-spawn -> returns near spawn AND Host immediately sees it
-      guest.commands.sendPlayerAction!('return-to-spawn');
-      await flushMicrotasks();
-      host.session.stepFrame(1 / 30);
-      await pumpBoth();
-
-      const returnedPos = guest.session.getPhysicsBridge().getRobotState(103)!.position;
-      expect(Math.hypot(returnedPos.x - spawnPose.position.x, returnedPos.y - spawnPose.position.y)).toBeLessThan(0.2);
-      const onHostPos = host.session.getPhysicsBridge().getRobotState(103)!.position;
-      expect(Math.hypot(onHostPos.x - spawnPose.position.x, onHostPos.y - spawnPose.position.y)).toBeLessThan(0.3);
-
-      // Host disables allowReturnToSpawn -> Guest cannot return-to-spawn
-      host.mp.applyLobbyRules({ allowReturnToSpawn: false });
-      await flushMicrotasks();
-      stepDriveForward(guest, 30, nowRef, host);
-      const farPos = { ...guest.session.getPhysicsBridge().getRobotState(103)!.position };
-      guest.commands.sendPlayerAction!('return-to-spawn');
-      await flushMicrotasks();
-      const stillFarPos = guest.session.getPhysicsBridge().getRobotState(103)!.position;
-      expect(Math.hypot(stillFarPos.x - farPos.x, stillFarPos.y - farPos.y)).toBeLessThan(0.05);
+      host.mp.applyLobbyRules({ allowRobotUpright: false });
+      await vi.waitFor(() => expect(guest.mp.getSnapshot().rules.allowRobotUpright).toBe(false));
+      correct.mockClear();
+      publish.mockClear();
+      guest.commands.sendPlayerAction!('upright-robot');
+      expect(correct).not.toHaveBeenCalled();
+      expect(publish).not.toHaveBeenCalled();
     } finally {
       await host.dispose();
       await guest.dispose();

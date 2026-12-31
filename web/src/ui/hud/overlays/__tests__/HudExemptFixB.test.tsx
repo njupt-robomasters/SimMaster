@@ -2,6 +2,7 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { MatchStage, type MatchRobotSnapshot, type MatchSnapshot } from '@/contracts';
+import { I18nProvider } from '@/i18n';
 import { useAppStore } from '@/store';
 import { PlayerSettingsPanelView } from '@/ui/arena/PlayerSettingsPanelView';
 import { BottomLeftStatusPanel } from '../../BottomLeftStatusPanel';
@@ -105,7 +106,7 @@ describe('HUD-EXEMPT-FIX-B + D6/D7/D10/D11/D12 Parity Tests', () => {
 
   it('aligns P-key PlayerSettingsPanelView (D10 1380px 4 sub-cards, D11 重装, P1 #11-#17 copy/tooltips/check icon)', () => {
     const html = renderToStaticMarkup(
-      React.createElement(PlayerSettingsPanelView, { isOpen: true, onClose: () => {} }),
+      <I18nProvider language="zh-CN"><PlayerSettingsPanelView isOpen onClose={() => {}} /></I18nProvider>,
     );
 
     // D10: 1380px width & 4 distinct bordered sub-cards in Native dark palette
@@ -123,11 +124,11 @@ describe('HUD-EXEMPT-FIX-B + D6/D7/D10/D11/D12 Parity Tests', () => {
     // P1 #11: exact reset warning
     expect(html).toContain('一键重置所有设置项，请谨慎使用');
 
-    // P1 #12: real wired imaging & quality controls (zero hollow VSync/decode controls)
+    // Official read-only decoder and VSync rows belong to the player panel.
     expect(html).toContain('图传方向');
-    expect(html).toContain('图传成像');
-    expect(html).toContain('画质预设');
-    expect(html).not.toContain('垂直同步');
+    expect(html).toContain('图传解码方式');
+    expect(html).not.toContain('画质预设');
+    expect(html).toContain('垂直同步');
 
     // P1 #13-#16: exact official tooltip strings for wired controls
     expect(html).toContain(

@@ -140,19 +140,9 @@ function relaunchLinuxProcess({
   execPath = process.execPath,
   args = [],
   env = process.env,
-  waitForPid = null,
   spawnImpl = spawn,
 } = {}) {
-  const child = Number.isInteger(waitForPid) && waitForPid > 0
-    ? spawnImpl('/bin/sh', [
-        '-c',
-        'p="$1"; shift; i=0; while [ "$i" -lt 100 ] && kill -0 "$p" 2>/dev/null; do sleep 0.05; i=$((i+1)); done; exec "$@"',
-        '--',
-        String(waitForPid),
-        execPath,
-        ...args,
-      ], { env, detached: true, stdio: 'ignore' })
-    : spawnImpl(execPath, args, { env, detached: true, stdio: 'ignore' });
+  const child = spawnImpl(execPath, args, { env, detached: true, stdio: 'ignore' });
   if (child && typeof child.on === 'function') child.on('error', () => {});
   if (child && typeof child.unref === 'function') child.unref();
   return child;

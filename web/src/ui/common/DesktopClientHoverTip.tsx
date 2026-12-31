@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertTriangle } from 'lucide-react';
+import { useI18n } from '@/i18n';
 import { useAppStore } from '@/store';
 import {
   DESKTOP_CLIENT_DOWNLOAD_TOAST,
@@ -12,8 +13,6 @@ import { DesktopClientActions, isRunningInsideDesktopApp } from './DesktopClient
 export interface DesktopClientHoverTipProps {
   children?: React.ReactNode;
   disabled?: boolean;
-  featureLabel?: string;
-  description?: string;
   placement?: 'top' | 'bottom' | 'left' | 'right';
   onWakeup?: () => Promise<void> | void;
   onDownload?: () => void;
@@ -83,8 +82,6 @@ export function computeAnchoredPos(
 export function DesktopClientHoverTip({
   children,
   disabled = true,
-  featureLabel,
-  description,
   placement = 'bottom',
   onWakeup,
   onDownload,
@@ -94,9 +91,9 @@ export function DesktopClientHoverTip({
 }: DesktopClientHoverTipProps) {
   const commands = useAppStore((s) => s.commands);
   const pushToast = useAppStore((s) => s.pushToast);
-  const languagePref = useAppStore((s) => s.language);
+  const { t, language } = useI18n();
   const isElectronShell = useAppStore((s) => s.capabilities.isElectronShell);
-  const isEn = languagePref === 'en-US';
+  const isEn = language === 'en-US';
   const [open, setOpen] = useState(defaultOpen);
   const [coords, setCoords] = useState<FloatingPos | null>(null);
   const triggerRef = useRef<HTMLDivElement | null>(null);
@@ -141,7 +138,7 @@ export function DesktopClientHoverTip({
   useLayoutEffect(() => {
     if (!open) return;
     syncCoords();
-  }, [open, syncCoords]);
+  }, [open, syncCoords, language]);
 
   useEffect(() => {
     if (!open) return;
@@ -176,16 +173,6 @@ export function DesktopClientHoverTip({
     notifyDesktopClientDownload(pushToast, isEn, commands);
   };
 
-  const resolvedDesc =
-    description ??
-    (featureLabel
-      ? isEn
-        ? `"${featureLabel}" requires the SimMaster Desktop app.`
-        : `「${featureLabel}」需使用桌面端启用。`
-      : isEn
-        ? 'This feature requires the SimMaster Desktop app.'
-        : '此功能需使用桌面端启用。');
-
   const tooltipNode = open ? (
     <div
       ref={tipRef}
@@ -196,20 +183,21 @@ export function DesktopClientHoverTip({
       data-desktop-hover-tone="warning"
       style={
         coords
-          ? { position: 'fixed', left: `${coords.left}px`, top: `${coords.top}px`, width: `${TIP_WIDTH}px` }
+          ? { position: 'fixed', left: `${coords.left}px`, top: `${coords.top}px` }
           : undefined
       }
-      className={`${coords ? 'fixed' : 'absolute top-full left-1/2 -translate-x-1/2 mt-1.5'} z-[90] w-[236px] rounded-[5px] bg-[#0D1524]/96 backdrop-blur-md border border-[#F5B041]/75 shadow-[0_12px_30px_rgba(0,0,0,0.84),0_0_16px_rgba(245,176,65,0.16)] p-2.5 text-left`}
+      className={`${coords ? 'fixed' : 'absolute top-full left-1/2 -translate-x-1/2 mt-1.5'} z-[90] w-max min-w-[236px] max-w-[calc(100vw-20px)] rounded-[5px] bg-[#0D1524]/96 backdrop-blur-md border border-[#F5B041]/75 shadow-[0_12px_30px_rgba(0,0,0,0.84),0_0_16px_rgba(245,176,65,0.16)] p-2.5 text-left`}
     >
       <span aria-hidden className="pointer-events-none absolute top-0 inset-x-0 h-[2px] rounded-t-[5px] bg-gradient-to-r from-[#F5B041] via-[#FACC15] to-[#00B4D8]/80" />
       <div className="flex items-start gap-1.5 text-[11px] leading-snug text-[#FDECC8]">
         <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0 text-[#FACC15]" />
-        <span>{resolvedDesc}</span>
+        <span>{t('mcu.DesktopRequired')}</span>
       </div>
       <div className="mt-2">
         <DesktopClientActions
           size="xs"
           layout="equal"
+          className="flex-wrap"
           launchLabel={isEn ? 'Connect Engine' : '连接本地引擎'}
           downloadLabel={isEn ? 'Download Desktop' : '下载桌面端'}
           onWakeup={handleWakeup}
@@ -239,7 +227,7 @@ export function DesktopClientHoverTip({
       {children ?? (
         <span className="inline-flex items-center gap-1 rounded-[3px] px-2 py-0.5 text-[11px] font-medium bg-[#2B200D]/90 text-[#FDE68A] border border-[#D4942A] cursor-default select-none">
           <AlertTriangle className="w-3 h-3 shrink-0 text-[#FACC15]" />
-          <span>需桌面端</span>
+          <span>{t('mcu.DesktopRequired')}</span>
         </span>
       )}
 

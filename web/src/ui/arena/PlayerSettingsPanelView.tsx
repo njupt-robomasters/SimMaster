@@ -3,11 +3,8 @@ import { X } from 'lucide-react';
 import { defaultSeatProfile } from '@/sim/seatVehicles';
 import { isRobotSeatAvailableInArena } from '@/net/sync/ArenaMapCodec';
 import {
-  DEFAULT_RENDER_QUALITY,
   MatchStage,
   type ControlSource,
-  type IspProfile,
-  type QualityPreset,
   type SensorsBridgeStatus,
   type TeamSide,
 } from '@/contracts';
@@ -17,9 +14,9 @@ import { simMasterRuntime } from '@/app/SimMasterRuntime';
 import { patchUserPreferences, readUserPreferences } from '@/app/UserPreferencesStore';
 import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import type { AutoAimMode, ChassisPriority, WeaponPriority } from '@/sim/types';
-import { DEFAULT_AUDIO_CONFIG, useAppStore } from '@/store';
+import { useI18n } from '@/i18n';
+import { DEFAULT_FPS_CAP, useAppStore } from '@/store';
 import { useViewportHudScale } from '@/ui/common/ScaledAnchorBox';
-import { applyImagingPreset, applyQualityPreset } from '@/ui/settings/graphicsPresetUtils';
 import { useHudScale } from './arenaTheme';
 
 function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
@@ -134,24 +131,6 @@ function readHydratedPlayerPanelPrefs(): PlayerPanelPrefs {
   };
 }
 
-let lastAppliedPrefs: PlayerPanelPrefs = readHydratedPlayerPanelPrefs();
-
-function persistPlayerPanelPrefs(next: PlayerPanelPrefs): void {
-  lastAppliedPrefs = {
-    ...next,
-    uiPrefs: { ...next.uiPrefs },
-  };
-  patchUserPreferences({
-    playerPrefs: {
-      autoAimMode: next.autoAimMode,
-      sensitivity: next.sensitivity,
-      chassisPriority: next.chassisPriority,
-      weaponPriority: next.weaponPriority,
-      uiPrefs: { ...next.uiPrefs },
-    },
-  });
-}
-
 function formatSeatCode(robotId: number): string {
   const blue = robotId >= 100;
   const num = blue ? robotId - 100 : robotId;
@@ -194,7 +173,7 @@ function ComboRow({
   label: string;
   value: string;
   options: ReadonlyArray<readonly [string, string]>;
-  onChange: (val: string) => void;
+  onChange?: (val: string) => void;
   widthClass?: string;
   valueColor?: string;
   disabled?: boolean;
@@ -219,7 +198,7 @@ function ComboRow({
         aria-label={label}
         disabled={disabled}
         value={value}
-        onChange={(e) => onChange(e.target.value)}
+        onChange={onChange && ((e) => onChange(e.target.value))}
         className={COMBO_CLS}
         style={{ color: valueColor }}
       >
@@ -283,6 +262,7 @@ export function PlayerSettingsPanelView({
   onUiPrefsChange,
   onClearCustomUi,
 }: PlayerSettingsPanelViewProps) {
+  const { t } = useI18n();
   const panelRef = useRef<HTMLDivElement>(null);
   const panelScale = useViewportHudScale(1380 + 32, 462 + 32, 0, 1);
   const fitScale = Math.min(useHudScale(), panelScale);
@@ -328,16 +308,11 @@ export function PlayerSettingsPanelView({
   };
 
   const [selectedSlotId, setSelectedSlotId] = useState<number>(pickDefaultSeat);
-  const [sensitivity, setSensitivity] = useState(() => readHydratedPlayerPanelPrefs().sensitivity);
-  const [chassisPriority, setChassisPriority] = useState<ChassisPriority>(
-    () => readHydratedPlayerPanelPrefs().chassisPriority,
-  );
-  const [weaponPriority, setWeaponPriority] = useState<WeaponPriority>(
-    () => readHydratedPlayerPanelPrefs().weaponPriority,
-  );
-  const [localUiPrefs, setLocalUiPrefs] = useState<OfficialHudUiPrefs>(
-    () => readHydratedPlayerPanelPrefs().uiPrefs,
-  );
+  const [initialPrefs] = useState(readHydratedPlayerPanelPrefs);
+  const [sensitivity, setSensitivity] = useState(initialPrefs.sensitivity);
+  const [chassisPriority, setChassisPriority] = useState(initialPrefs.chassisPriority);
+  const [weaponPriority, setWeaponPriority] = useState(initialPrefs.weaponPriority);
+  const [localUiPrefs, setLocalUiPrefs] = useState(initialPrefs.uiPrefs);
   const [conflictMsg, setConflictMsg] = useState<string | null>(null);
   const [loginBusy, setLoginBusy] = useState(false);
 
@@ -349,36 +324,27 @@ export function PlayerSettingsPanelView({
     const saved = readUserPreferences().playerPrefs;
     if (!saved) return;
     const hydrated = readHydratedPlayerPanelPrefs();
-    lastAppliedPrefs = hydrated;
     if (saved.sensitivity !== undefined) {
       onSensitivityChange?.(hydrated.sensitivity);
     }
-    if (saved.uiPrefs) {
+    if (saved.uiPrefs && !controlledUiPrefs) {
       onUiPrefsChange?.({ ...hydrated.uiPrefs });
     }
-  }, [onSensitivityChange, onUiPrefsChange]);
+  }, [onSensitivityChange, onUiPrefsChange, controlledUiPrefs]);
 
   const uiPrefs = controlledUiPrefs ?? localUiPrefs;
   const updateUiPrefs = (patch: Partial<OfficialHudUiPrefs>) => {
-    const next = { ...uiPrefs, ...patch };
-    persistPlayerPanelPrefs({
-      ...lastAppliedPrefs,
-      sensitivity,
-      chassisPriority,
-      weaponPriority,
-      uiPrefs: next,
-    });
-    if (!controlledUiPrefs) setLocalUiPrefs(next);
+    patchUserPreferences({ playerPrefs: { uiPrefs: patch } });
+    if (!controlledUiPrefs) setLocalUiPrefs((prev) => ({ ...prev, ...patch }));
     onUiPrefsChange?.(patch);
   };
 
   useEffect(() => {
     if (!isOpen) return;
     const hydrated = readHydratedPlayerPanelPrefs();
-    lastAppliedPrefs = hydrated;
     setSelectedSlotId(pickDefaultSeat());
     setSensitivity(hydrated.sensitivity);
-    if (!controlledUiPrefs) setLocalUiPrefs(hydrated.uiPrefs);
+    setLocalUiPrefs(hydrated.uiPrefs);
     const liveInternal = loggedIn
       ? simMasterRuntime?.session?.getRefereeEngine?.()?.getRobotInternal?.(selectedRobotId)
       : undefined;
@@ -386,7 +352,7 @@ export function PlayerSettingsPanelView({
     setWeaponPriority(liveInternal?.weaponPriority ?? hydrated.weaponPriority);
     setConflictMsg(null);
     setLoginBusy(false);
-  }, [isOpen, loggedIn, selectedRobotId, redSeats, allSeats, allowManualSentryControl, controlledUiPrefs]);
+  }, [isOpen, loggedIn, selectedRobotId, redSeats, allSeats, allowManualSentryControl]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -426,25 +392,15 @@ export function PlayerSettingsPanelView({
   const liveRobot = matchSnapshot?.robots.find((r) => r.robotId === activeSeatForPerf);
   const isHeroSeat = activeSeatForPerf % 100 === 1;
   const isSentrySeat = activeSeatForPerf % 100 === 7;
-  const perfLocked = matchSnapshot?.stage === MatchStage.InProgress || isSentrySeat;
+  const phase = matchSnapshot?.stage === MatchStage.Paused ? matchSnapshot.pausedFromStage : matchSnapshot?.stage;
+  const perfLocked = isSentrySeat || phase === MatchStage.InProgress || phase === MatchStage.Settlement;
 
   const emitApplyConfig = (
     team: TeamSide,
     robotId: number,
-    overrides?: Partial<{ chassisPriority: ChassisPriority; weaponPriority: WeaponPriority; sensitivity: number }>,
   ): void | Promise<boolean | void> => {
     const isSpec = team === 'spectator' || robotId <= 0;
     const effectiveId = isSpec ? 0 : robotId;
-    const nextChassis = overrides?.chassisPriority ?? chassisPriority;
-    const nextWeapon = overrides?.weaponPriority ?? weaponPriority;
-    const nextSens = overrides?.sensitivity ?? sensitivity;
-    persistPlayerPanelPrefs({
-      ...lastAppliedPrefs,
-      sensitivity: nextSens,
-      chassisPriority: nextChassis,
-      weaponPriority: nextWeapon,
-      uiPrefs,
-    });
     if (onApply) {
       return onApply({
         team: isSpec ? 'spectator' : team,
@@ -452,10 +408,10 @@ export function PlayerSettingsPanelView({
         profileId: isSpec ? selectedProfileId : simMasterRuntime?.multiplayer?.getSeatProfile?.(effectiveId)
           ?? simMasterRuntime?.session?.getSeatProfile?.(effectiveId) ?? defaultSeatProfile(effectiveId),
         controlSource,
-        autoAimMode: lastAppliedPrefs.autoAimMode,
-        sensitivity: nextSens,
-        chassisPriority: nextChassis,
-        weaponPriority: nextWeapon,
+        autoAimMode: readHydratedPlayerPanelPrefs().autoAimMode,
+        sensitivity,
+        chassisPriority,
+        weaponPriority,
         powerLimitWatts: liveRobot?.chassisPowerLimitWatts ?? 80,
         heatLimit: liveRobot?.heatLimit ?? 200,
         initialAmmo: liveRobot?.ammoRemaining ?? 200,
@@ -552,38 +508,36 @@ export function PlayerSettingsPanelView({
   };
 
   const handleResetPanel = () => {
-    setSensitivity(36);
-    setChassisPriority('health');
-    setWeaponPriority('cooling');
-    persistPlayerPanelPrefs({
-      ...DEFAULT_PLAYER_PANEL_PREFS,
-      uiPrefs: { ...DEFAULT_UI_PREFS },
+    const defaults = DEFAULT_PLAYER_PANEL_PREFS;
+    // Persist the exact change once. HUD callbacks may synchronously render controlled props.
+    patchUserPreferences({
+      playerPrefs: {
+        sensitivity: defaults.sensitivity,
+        uiPrefs: defaults.uiPrefs,
+        ...(!perfLocked && {
+          chassisPriority: defaults.chassisPriority,
+          weaponPriority: defaults.weaponPriority,
+        }),
+      },
     });
-    patchAudioConfig({ ...DEFAULT_AUDIO_CONFIG });
-    patchRenderQuality({
-      ...DEFAULT_RENDER_QUALITY,
-      mainImaging: { ...DEFAULT_RENDER_QUALITY.mainImaging },
-      aimbotImaging: { ...DEFAULT_RENDER_QUALITY.aimbotImaging },
-    });
-    updateUiPrefs({ ...DEFAULT_UI_PREFS });
-    onClearCustomUi?.();
+    setSensitivity(defaults.sensitivity);
+    onSensitivityChange?.(defaults.sensitivity);
+    if (!controlledUiPrefs) setLocalUiPrefs(defaults.uiPrefs);
+    onUiPrefsChange?.({ ...defaults.uiPrefs });
+    patchAudioConfig({ sfxVolume: 0.5, bgmVolume: 0.5 });
+    patchRenderQuality({ maxFps: DEFAULT_FPS_CAP });
     setConflictMsg(null);
-    onSensitivityChange?.(36);
-    if (loggedIn && !perfLocked) {
-      applyLivePerformance(selectedRobotId, 'health', 'cooling');
+    if (!perfLocked) {
+      setChassisPriority(defaults.chassisPriority);
+      setWeaponPriority(defaults.weaponPriority);
+      if (loggedIn) applyLivePerformance(selectedRobotId, defaults.chassisPriority, defaults.weaponPriority);
     }
     pushToast('info', '已重置选手设置', 2400, 'settings:player-reset');
   };
 
   const handleChassisChange = (next: ChassisPriority) => {
     setChassisPriority(next);
-    persistPlayerPanelPrefs({
-      ...lastAppliedPrefs,
-      sensitivity,
-      chassisPriority: next,
-      weaponPriority,
-      uiPrefs,
-    });
+    patchUserPreferences({ playerPrefs: { chassisPriority: next } });
     if (loggedIn && !perfLocked) {
       applyLivePerformance(selectedRobotId, next, weaponPriority);
     }
@@ -591,13 +545,7 @@ export function PlayerSettingsPanelView({
 
   const handleWeaponChange = (next: WeaponPriority) => {
     setWeaponPriority(next);
-    persistPlayerPanelPrefs({
-      ...lastAppliedPrefs,
-      sensitivity,
-      chassisPriority,
-      weaponPriority: next,
-      uiPrefs,
-    });
+    patchUserPreferences({ playerPrefs: { weaponPriority: next } });
     if (loggedIn && !perfLocked) {
       applyLivePerformance(selectedRobotId, chassisPriority, next);
     }
@@ -606,13 +554,7 @@ export function PlayerSettingsPanelView({
   const handleSensitivityChange = (next: number) => {
     const clamped = Math.max(1, Math.min(100, Math.round(next)));
     setSensitivity(clamped);
-    persistPlayerPanelPrefs({
-      ...lastAppliedPrefs,
-      sensitivity: clamped,
-      chassisPriority,
-      weaponPriority,
-      uiPrefs,
-    });
+    patchUserPreferences({ playerPrefs: { sensitivity: clamped } });
     onSensitivityChange?.(clamped);
   };
 
@@ -847,18 +789,11 @@ export function PlayerSettingsPanelView({
                   onChange={(v) => updateUiPrefs({ videoOrientation: v as 'normal' | 'reversed' })}
                 />
                 <ComboRow
-                  label="图传成像"
-                  value={renderQuality.mainImaging.ispProfile}
-                  valueColor="#42C4DC"
-                  options={[
-                    ['clean', '直播'],
-                    ['fpv-link', '图传'],
-                    ['hikvision-low-exp', '海康'],
-                    ['custom', '自定义'],
-                  ]}
-                  onChange={(v) =>
-                    applyImagingPreset(v as IspProfile, renderQuality, patchRenderQuality)
-                  }
+                  label={t('playerSettingsPanel.VideoDecoding')}
+                  value="auto"
+                  disabled
+                  valueColor="#C8D0DA"
+                  options={[['auto', t('playerSettingsPanel.Auto')]]}
                 />
                 <ComboRow
                   label="信道配置"
@@ -875,7 +810,6 @@ export function PlayerSettingsPanelView({
                     ['ch3', '信道 3'],
                     ['ch4', '信道 4'],
                   ]}
-                  onChange={() => {}}
                 />
               </div>
             </div>
@@ -908,17 +842,12 @@ export function PlayerSettingsPanelView({
 
               <div className="pt-[2px] space-y-[10px]">
                 <ComboRow
-                  label="画质预设"
+                  label={t('globalTopChrome.Vsync')}
                   widthClass="w-[110px]"
-                  value={renderQuality.preset}
-                  valueColor="#42C4DC"
-                  options={[
-                    ['low', '低'],
-                    ['medium', '中'],
-                    ['high', '高'],
-                    ['ultra', '极致'],
-                  ]}
-                  onChange={(v) => applyQualityPreset(v as QualityPreset, patchRenderQuality)}
+                  value="on"
+                  disabled
+                  valueColor="#C8D0DA"
+                  options={[['on', t('playerSettingsPanel.On')]]}
                 />
                 <ComboRow
                   label="帧率设置"
