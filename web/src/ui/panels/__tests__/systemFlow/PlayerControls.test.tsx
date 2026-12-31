@@ -211,6 +211,7 @@ describe('Quick simulation and supply', () => {
       arenaId: 'lab_flat',
       stage: MatchStage.NotStarted,
       redGold: 9999,
+      redAmmoPurchased: 1000,
       robots: [
         { ...baseRobot, robotId: 1, ammoRemaining: 999 },
         { ...baseRobot, robotId: 3, ammoRemaining: 999 },
@@ -223,7 +224,6 @@ describe('Quick simulation and supply', () => {
       viewerTeam: 'red',
       activeModal: 'ammo',
       supplyAmount: 50,
-      teamAmmoQuotaTotal: 1000,
       outOfCombatSeconds: 0,
     });
     expect(flatState.localSupplyError).toBeNull();
@@ -249,7 +249,6 @@ describe('Quick simulation and supply', () => {
         viewerTeam: 'red',
         activeModal: 'ammo',
         supplyAmount: 50,
-        teamAmmoQuotaTotal: 1000,
         outOfCombatSeconds: 0,
       }).localSupplyError,
     ).toBeNull();

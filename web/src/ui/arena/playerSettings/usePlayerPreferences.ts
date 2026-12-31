@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
+import { canChoosePerformance, isPlayerInfantry } from '@/app/runtime/PlayerEligibility';
+import { isHeavyId } from '@/sim/launcherSettings';
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
 import { patchUserPreferences, readUserPreferences } from '@/app/UserPreferencesStore';
 import { MatchStage } from '@/contracts';
@@ -91,10 +93,11 @@ export function usePlayerPreferences(
 
   const activeSeatForPerf = loggedIn ? selectedRobotId : selected.id;
   const liveRobot = matchSnapshot?.robots.find((r) => r.robotId === activeSeatForPerf);
-  const isHeroSeat = activeSeatForPerf % 100 === 1;
-  const isSentrySeat = activeSeatForPerf % 100 === 7;
-  const phase = matchSnapshot?.stage === MatchStage.Paused ? matchSnapshot.pausedFromStage : matchSnapshot?.stage;
-  const perfLocked = isSentrySeat || phase === MatchStage.InProgress || phase === MatchStage.Settlement;
+  const isHeroSeat = isHeavyId(activeSeatForPerf);
+  const fixedPerformance = !isPlayerInfantry(activeSeatForPerf) || roster.arenaId === 'rmul2027_1v1' ||
+    Boolean(liveRobot?.hasCustomPerformanceOverride);
+  const phase = matchSnapshot ?? { arenaId: roster.arenaId, stage: MatchStage.NotStarted };
+  const perfLocked = fixedPerformance || !canChoosePerformance(phase, activeSeatForPerf);
 
   const vehicleSettings = (): VehicleSettings => ({
     autoAimMode: readHydratedPlayerPanelPrefs().autoAimMode,
@@ -158,17 +161,19 @@ export function usePlayerPreferences(
   };
 
   const handleChassisChange = (next: ChassisPriority) => {
+    if (perfLocked) return;
     setChassisPriority(next);
     patchUserPreferences({ playerPrefs: { chassisPriority: next } });
-    if (loggedIn && !perfLocked) {
+    if (loggedIn) {
       applyLivePerformance(selectedRobotId, next, weaponPriority);
     }
   };
 
   const handleWeaponChange = (next: WeaponPriority) => {
+    if (perfLocked) return;
     setWeaponPriority(next);
     patchUserPreferences({ playerPrefs: { weaponPriority: next } });
-    if (loggedIn && !perfLocked) {
+    if (loggedIn) {
       applyLivePerformance(selectedRobotId, chassisPriority, next);
     }
   };
@@ -182,7 +187,11 @@ export function usePlayerPreferences(
 
   return {
     vehicleSettings, reset,
-    performance: { chassisPriority, weaponPriority, perfLocked, isHeroSeat, handleChassisChange, handleWeaponChange },
+    performance: {
+      chassisPriority, weaponPriority, perfLocked, fixedPerformance, isHeroSeat,
+      chassisPower: liveRobot?.chassisPowerLimitWatts, heatLimit: liveRobot?.heatLimit,
+      handleChassisChange, handleWeaponChange,
+    },
     sensitivity: { value: sensitivity, onChange: handleSensitivityChange },
     hud: { uiPrefs, updateUiPrefs },
   };

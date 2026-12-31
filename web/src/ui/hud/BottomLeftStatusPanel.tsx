@@ -1,4 +1,5 @@
 import React from 'react';
+import { useI18n } from '@/i18n';
 import type { MatchRobotSnapshot, MatchSnapshot } from '@/contracts';
 import type { HudNoticeEntry, HudTelemetryLinks, MouseInputDisplayState } from './hudTypes';
 import {
@@ -23,7 +24,6 @@ export interface BottomLeftStatusPanelProps extends ChassisEnergyOverrides {
   activeKeys?: ReadonlySet<string> | Readonly<Record<string, boolean>>;
   mouseInput?: MouseInputDisplayState;
   moduleLinks?: Partial<HudTelemetryLinks>;
-  onQuickKeyAction?: (code: string) => void;
   onOpenLoginPanel?: () => void;
   hudScale?: number;
 }
@@ -33,10 +33,15 @@ export const BottomLeftStatusPanel = React.memo(function BottomLeftStatusPanel({
   outOfCombatSeconds = 0, bufferEnergyJ, superCapCapacityJ, superCapEnabled, powerLimitEnabled,
   moduleLinks, hudScale = 1,
 }: BottomLeftStatusPanelProps) {
+  const { t } = useI18n();
   if (isSpectator || !robot) return null;
   const {
-    factionHex, factionGlow, hpMax, hpVal, hpRatio, statusMeta, isInCombat, isCustomOverride, showLevel, expInfo,
-  } = robotStatusDisplay(robot, snapshot.arenaId, outOfCombatSeconds);
+    factionHex, factionGlow, hpMax, hpVal, hpRatio, statusMeta, isInCombat, isCustomOverride,
+    showLevel, showExperience, expInfo, assemblyLevel, heavy, launcherStatus,
+  } = robotStatusDisplay(robot, snapshot, outOfCombatSeconds);
+  const levelLabel = heavy
+    ? `${t('hud.assemblyLevel', assemblyLevel)} · ${t(launcherStatus)}`
+    : expInfo.label;
   const energy = chassisEnergyDisplay(robot, snapshot, {
     bufferEnergyJ, superCapCapacityJ, superCapEnabled, powerLimitEnabled,
   });
@@ -84,7 +89,7 @@ export const BottomLeftStatusPanel = React.memo(function BottomLeftStatusPanel({
             </div>
 
             <div className="absolute left-[-3px] top-[14px] z-[3]">
-              <OfficialMyRobotBadgeSvg unitNumber={String(getRobotNumber(robot.robotId))} roleLabel={getRobotRoleLabel(robot.robotId)} factionColor={factionHex} expRatio={expInfo.ratio} level={robot.level} showLevel={showLevel} hideLevelBadge={isCustomOverride} />
+              <OfficialMyRobotBadgeSvg unitNumber={String(getRobotNumber(robot.robotId))} roleLabel={getRobotRoleLabel(robot.robotId)} factionColor={factionHex} expRatio={expInfo.ratio} level={robot.level} showLevel={showLevel} showExperience={showExperience} hideLevelBadge={isCustomOverride} />
             </div>
 
             {robot.yellowCards > 0 && (
@@ -118,7 +123,7 @@ export const BottomLeftStatusPanel = React.memo(function BottomLeftStatusPanel({
             )}
 
             {/* Keep the power stack in flow so a cut warning clears the module lamps. */}
-            <ChassisEnergyBars energy={energy} expLabel={showLevel ? expInfo.label : undefined} />
+            <ChassisEnergyBars energy={energy} expLabel={showLevel ? levelLabel : undefined} />
           </div>
           <OfficialModuleStatusStripView items={moduleItems} />
         </div>

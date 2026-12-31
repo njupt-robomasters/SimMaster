@@ -66,7 +66,11 @@ export interface HitMarkerState {
   relativeAngleRad?: number;
 }
 
-export interface PendingDeliveryState {
+export interface PendingDeliveryState extends PendingDeliveryItem {
+  concurrent?: PendingDeliveryItem;
+}
+
+export interface PendingDeliveryItem {
   kind: 'ammo' | 'hp';
   remainingSeconds: number;
   totalSeconds: number;
@@ -224,10 +228,6 @@ export interface ArenaHudRootProps {
   pendingDelivery?: PendingDeliveryState | null;
   /** Active O / H / F1 modal */
   activeSupplyModal?: SupplyModalMode;
-  /** Team shared 17mm ammo purchase quota total (default 1000) */
-  teamAmmoQuotaTotal?: number;
-  /** Team shared 17mm ammo purchased so far */
-  teamAmmoQuotaUsed?: number;
   /** Out-of-combat remaining seconds override (seconds) */
   outOfCombatSeconds?: number;
   /** Optional chassis buffer energy override in Joules (0..60 J) */
@@ -273,7 +273,6 @@ export interface ArenaHudRootProps {
   onMinimapPing?: (worldX: number, worldY: number, arenaId: ArenaId) => void;
   onTacticalMove?: (worldX: number, worldY: number, arenaId: ArenaId) => void;
   onSupplyModalChange?: (mode: SupplyModalMode) => void;
-  onQuickKeyAction?: (code: string) => void;
   onRematch?: () => void;
   onReturnToLobby?: () => void;
   onCloseSettlement?: () => void;

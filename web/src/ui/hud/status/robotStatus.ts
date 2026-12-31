@@ -1,4 +1,6 @@
 import type { MatchRobotSnapshot, MatchSnapshot } from '@/contracts';
+import { isHeavyId } from '@/sim/launcherSettings';
+import { getInfantryLevelCap2027 } from '@/sim/referee/RuleSet2027';
 import type { WebMatchSnapshot } from '@/sim/sessionFrameAssembler';
 import {
   CHASSIS_BUFFER_CAPACITY_J, computeExpProgress, computeRobotUnitStatus,
@@ -90,25 +92,34 @@ export function chassisEnergyDisplay(
   };
 }
 
-export function robotStatusDisplay(robot: MatchRobotSnapshot, arenaId: MatchSnapshot['arenaId'], outOfCombatSeconds: number) {
+export function robotStatusDisplay(robot: MatchRobotSnapshot, snapshot: MatchSnapshot, outOfCombatSeconds: number) {
+  const { arenaId } = snapshot;
   const isBlue = robot.team === 'blue';
   const factionHex = isBlue ? '#199EEE' : '#F03C32';
   const factionGlow = isBlue ? 'rgba(25,158,238,0.48)' : 'rgba(240,60,50,0.50)';
   const hpMax = Math.max(1, safeFinite(robot.maxHp, 200));
   const hpVal = Math.max(0, Math.min(hpMax, safeFinite(robot.hp, 0)));
   const hpRatio = hpVal / hpMax;
-  const statusMeta = computeRobotUnitStatus(robot, outOfCombatSeconds);
+  const combatTime = Math.max(outOfCombatSeconds, robot.outOfCombatSeconds ?? 0);
+  const statusMeta = computeRobotUnitStatus(robot, combatTime);
   const isInCombat =
     robot.isAlive &&
     robot.isOnline &&
     !robot.isRedCardEjected &&
     robot.weaknessRemainingSeconds <= 0 &&
-    (outOfCombatSeconds > 0.05 || statusMeta.text === '未脱战' || statusMeta.text.includes('后脱战'));
+    combatTime > 0;
   const isCustomOverride = Boolean(robot.hasCustomPerformanceOverride);
   const showLevel = arenaId === 'rmuc2027_7v7' && robotSupportsLevel(robot.robotId) && !isCustomOverride;
-  const expInfo = computeExpProgress(robot.level, robot.experience);
+  const assemblyLevel = (isBlue ? snapshot.blueAssemblyLevel : snapshot.redAssemblyLevel) ?? 0;
+  const levelCap = getInfantryLevelCap2027(arenaId, assemblyLevel);
+  const heavy = isHeavyId(robot.robotId);
+  const showExperience = showLevel && !heavy && robot.level < levelCap;
+  const expInfo = computeExpProgress(robot.level, robot.experience, levelCap);
+  const launcherStatus = robot.heavyInstalled ? 'hud.launcherInstalled' :
+    robot.heavyUnlocked ? 'hud.launcherReady' : 'hud.launcherLocked';
 
   return {
-    factionHex, factionGlow, hpMax, hpVal, hpRatio, statusMeta, isInCombat, isCustomOverride, showLevel, expInfo,
+    factionHex, factionGlow, hpMax, hpVal, hpRatio, statusMeta, isInCombat, isCustomOverride,
+    showLevel, showExperience, expInfo, assemblyLevel, heavy, launcherStatus,
   };
 }

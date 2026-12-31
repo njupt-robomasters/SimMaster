@@ -97,9 +97,9 @@ export const OfficialRobotBarConnectorSvg = React.memo(function OfficialRobotBar
 });
 
 export const OfficialMyRobotBadgeSvg = React.memo(function OfficialMyRobotBadgeSvg({
-  unitNumber, roleLabel, factionColor, expRatio, level, showLevel, hideLevelBadge = false,
+  unitNumber, roleLabel, factionColor, expRatio, level, showLevel, showExperience, hideLevelBadge = false,
 }: {
-  unitNumber: string; roleLabel: string; factionColor: string; expRatio: number; level: number; showLevel: boolean; hideLevelBadge?: boolean;
+  unitNumber: string; roleLabel: string; factionColor: string; expRatio: number; level: number; showLevel: boolean; showExperience: boolean; hideLevelBadge?: boolean;
 }) {
   const [portraitErr, setPortraitErr] = useState(false);
   const cx = 57.5, cy = 55.5, r = 47;
@@ -117,7 +117,7 @@ export const OfficialMyRobotBadgeSvg = React.memo(function OfficialMyRobotBadgeS
         <clipPath id="badge-portrait-clip"><circle cx={cx} cy={cy} r={r - 1.5} /></clipPath>
       </defs>
       <circle cx={cx} cy={cy} r={r + 9} fill="url(#badge-shadow)" />
-      {showLevel && level < 10 && (
+      {showExperience && (
         <g>
           <path d={expTrack} fill="none" stroke="rgba(94,106,120,0.34)" strokeWidth="4.2" strokeLinecap="round" />
           {expFill && (<><path d={expFill} fill="none" stroke="rgba(246,210,46,0.28)" strokeWidth="7.2" strokeLinecap="round" /><path d={expFill} fill="none" stroke="#F7D430" strokeWidth="4.4" strokeLinecap="round" /></>)}

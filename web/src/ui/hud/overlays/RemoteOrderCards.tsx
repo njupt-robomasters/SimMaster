@@ -12,7 +12,7 @@ export function remoteOrder(state: DerivedSupplyModalsState, kind: RemoteOrderKi
   switch (kind) {
     case 'hp':
       return { action: 'buy-hp', amount: state.remoteHpRestoreAmount, cost: state.remoteHpCost,
-        error: state.remoteHpError, label: '60%血量' } as const;
+        error: state.remoteHpError, label: `${state.remoteHpPercent}%血量` } as const;
     case 'ammo17':
       return { action: 'remote-ammo', amount: state.remoteAmmo17Amount, cost: state.remoteAmmo17Cost,
         error: state.remoteAmmo17Error, label: '17mm弹丸' } as const;

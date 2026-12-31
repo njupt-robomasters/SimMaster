@@ -47,8 +47,8 @@ export function buildRefereeCommands(
         ...(value !== undefined ? { value } : {}),
       });
       if (inMp && !mpSnap.isHost) {
-        // Non-host Admin routes referee command over Ch3 to Acting Host without local bypass!
-        deps.multiplayer.sendRefereeCommandIntent(normalizedAction, targetId, value);
+        // A rejected or unauthorized request has no effect and must not announce a decision.
+        if (!deps.multiplayer.sendRefereeCommandIntent(normalizedAction, targetId, value)) return;
         const notice = formatRefereeNotice(normalizedAction, targetId, value, {
           preSnapshot,
           language: stBefore.language,

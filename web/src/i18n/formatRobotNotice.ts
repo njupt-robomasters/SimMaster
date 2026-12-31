@@ -2,6 +2,7 @@ import type { MatchSnapshot } from '@/contracts';
 import {
   formatRefereeRobotLabel,
   formatSignedDelta,
+  isRedCardDeferred,
   type FormatRefereeNoticeContext,
   type RefereeNoticePayload,
 } from './refereeNoticeLabels';
@@ -257,11 +258,16 @@ export function formatRobotNotice(
           (!postRobot && preRobot && !preRobot.isRedCardEjected && preRobot.yellowCards >= 2),
       );
       if (escalatedToRed) {
+        const deferred = isRedCardDeferred(snap ?? pre, robotId);
         return {
           kind: 'warning',
-          message: en
-            ? `${prefix}${label} reached 3 yellow cards and was ejected by red card`
-            : `${prefix}${label} 累计 3 次黄牌，已红牌罚下`,
+          message: deferred
+            ? en
+              ? `${prefix}${label} reached 3 yellow cards and will be ejected at match start`
+              : `${prefix}${label} 累计 3 次黄牌，开赛时罚下`
+            : en
+              ? `${prefix}${label} reached 3 yellow cards and was ejected by red card`
+              : `${prefix}${label} 累计 3 次黄牌，已红牌罚下`,
           dedupeKey: `referee:card:${robotId}`,
         };
       }
@@ -285,17 +291,20 @@ export function formatRobotNotice(
       };
     }
 
-    case 'red-card':
-    case 'eject-robot': {
+    case 'red-card': {
+      const deferred = isRedCardDeferred(snap ?? pre, robotId);
       return {
         kind: 'warning',
-        message: en ? `${prefix}${label} ejected by red card` : `${prefix}${label} 已红牌罚下`,
+        message: deferred
+          ? en
+            ? `${prefix}${label} received a red card and will be ejected at match start`
+            : `${prefix}${label} 已判红牌，开赛时罚下`
+          : en ? `${prefix}${label} ejected by red card` : `${prefix}${label} 已红牌罚下`,
         dedupeKey: `referee:card:${robotId}`,
       };
     }
 
-    case 'revive':
-    case 'revive-robot': {
+    case 'revive': {
       return {
         kind: 'success',
         message: en ? `${prefix}Revived ${label}` : `${prefix}已复活 ${label}`,
@@ -319,8 +328,7 @@ export function formatRobotNotice(
       };
     }
 
-    case 'teleport-spawn':
-    case 'return-spawn': {
+    case 'teleport-spawn': {
       return {
         kind: 'info',
         message: en ? `${prefix}Returned ${label} to spawn` : `${prefix}${label} 已回出生点`,

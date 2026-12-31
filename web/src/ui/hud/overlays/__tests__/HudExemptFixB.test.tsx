@@ -141,7 +141,7 @@ describe('HUD-EXEMPT-FIX-B + D6/D7/D10/D11/D12 Parity Tests', () => {
     expect(html).toContain('#8AE59D');
   });
 
-  it('supports Heavy 42mm I-key stepper (±1/2/5/10, 15 gold/rd) and Infantry 17mm O-key copy', () => {
+  it('supports Heavy 42mm I-key stepper (±1/2/5/10, 10 gold/rd) and Infantry 17mm O-key copy', () => {
     const snap = makeSnapshot({ redGold: 800 });
     const heavy = snap.robots[0]; // robotId = 1
     const infantry = snap.robots[1]; // robotId = 3
@@ -157,14 +157,13 @@ describe('HUD-EXEMPT-FIX-B + D6/D7/D10/D11/D12 Parity Tests', () => {
       viewerTeam: 'red',
       activeModal: 'ammo',
       supplyAmount: 5,
-      teamAmmoQuotaTotal: 1000,
       outOfCombatSeconds: 0,
     });
     expect(heavyDerived.isHero).toBe(true);
     expect(heavyDerived.supplyStep).toBe(1);
-    expect(heavyDerived.unitCost).toBe(15);
-    expect(heavyDerived.localSupplyCost).toBe(75);
-    expect(heavyDerived.maxPurchasable).toBe(Math.floor(800 / 15));
+    expect(heavyDerived.unitCost).toBe(10);
+    expect(heavyDerived.localSupplyCost).toBe(50);
+    expect(heavyDerived.maxPurchasable).toBe(80);
 
     const heavyHtml = renderToStaticMarkup(
       React.createElement(SupplyExchangeModals, {
@@ -177,14 +176,14 @@ describe('HUD-EXEMPT-FIX-B + D6/D7/D10/D11/D12 Parity Tests', () => {
     expect(heavyHtml).toContain('42mm弹丸补给面板');
     expect(heavyHtml).not.toContain('I键关闭面板');
     expect(heavyHtml).toContain('已有/可兑换允许发弹量');
-    expect(heavyHtml).toContain('10/53');
+    expect(heavyHtml).toContain('10/80');
     expect(heavyHtml).toContain('>-1<');
     expect(heavyHtml).toContain('>+1<');
     expect(heavyHtml).toContain('>-5<');
     expect(heavyHtml).toContain('>+5<');
     expect(heavyHtml).toContain('>5<');
     expect(heavyHtml).not.toContain('5 发');
-    expect(heavyHtml).not.toContain('消耗 75 金币');
+    expect(heavyHtml).not.toContain('消耗 50 金币');
     expect(heavyHtml).not.toContain('确认后立即发放允许发弹量');
     expect(heavyHtml).not.toContain('ESC');
 

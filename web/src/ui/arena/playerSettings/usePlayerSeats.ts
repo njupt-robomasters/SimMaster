@@ -4,22 +4,11 @@ import { simMasterRuntime } from '@/app/SimMasterRuntime';
 import type { ArenaId, TeamSide } from '@/contracts';
 import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import { isRobotSeatAvailableInArena } from '@/net/sync/ArenaMapCodec';
+import { getRosterForArena } from '@/sim/referee/RuleSet2027';
+import { getRobotFullLabel } from '@/ui/hud/utils/robotRosterMeta';
 import { defaultSeatProfile } from '@/sim/seatVehicles';
 import { useAppStore } from '@/store';
 import type { PlayerSettingsPanelViewProps, PlayerVehicleConfig } from '../PlayerSettingsPanelView';
-
-const SEAT_ROLES: Record<number, string> = {
-  1: '重装',
-  2: '工程',
-  3: '步兵',
-  4: '步兵',
-  5: '步兵',
-  6: '空中',
-  7: '哨兵',
-};
-
-const RED_DEFAULT = [1, 3, 4, 6, 7];
-const BLUE_DEFAULT = [101, 103, 104, 106, 107];
 
 function formatSeatCode(robotId: number): string {
   const blue = robotId >= 100;
@@ -28,11 +17,7 @@ function formatSeatCode(robotId: number): string {
 }
 
 function formatSeatFull(robotId: number): string {
-  const blue = robotId >= 100;
-  const num = blue ? robotId - 100 : robotId;
-  const side = blue ? '蓝' : '红';
-  const role = SEAT_ROLES[num] ?? '战车';
-  return `${formatSeatCode(robotId)} - ${side} ${num} ${role}`;
+  return `${formatSeatCode(robotId)} - ${getRobotFullLabel(robotId)}`;
 }
 
 export interface SeatRoster {
@@ -82,9 +67,15 @@ export function usePlayerSeats(isOpen: boolean) {
   const roomMembers = useAppStore((s) => s.roomMembers);
   const identity = useAppStore((s) => s.identity);
   const allowManualSentryControl = useAppStore((s) => s.lobbyRules.allowManualSentryControl);
-  const activeArena = arenaCatalog.find((a) => a.id === arenaId) ?? arenaCatalog[0];
-  const redSeats = activeArena?.redSeatIds ?? RED_DEFAULT;
-  const blueSeats = activeArena?.blueSeatIds ?? BLUE_DEFAULT;
+  const { redSeats, blueSeats } = useMemo(() => {
+    const activeArena = arenaCatalog.find((a) => a.id === arenaId);
+    if (activeArena) return { redSeats: activeArena.redSeatIds, blueSeats: activeArena.blueSeatIds };
+    const roster = getRosterForArena(arenaId);
+    return {
+      redSeats: roster.filter((r) => r.team === 'red').map((r) => r.robotId),
+      blueSeats: roster.filter((r) => r.team === 'blue').map((r) => r.robotId),
+    };
+  }, [arenaCatalog, arenaId]);
   const loggedIn = selectedTeam !== 'spectator' && selectedRobotId > 0;
 
   // Occupancy and telemetry may update while editing. Only the seat roster resets a draft.
@@ -130,7 +121,7 @@ export function useSeatLogin(
 
   function submit() {
     const robotId = selected.current ? 0 : selected.id;
-    if (!onApply) return commands.selectSeat?.(robotId, selected.current ? 1 : 0);
+    if (!onApply) return commands.selectSeat ? commands.selectSeat(robotId, selected.current ? 1 : 0) : Promise.resolve(false);
 
     const team: TeamSide = selected.current ? 'spectator' : robotId >= 100 ? 'blue' : 'red';
     const profileId = selected.current ? selectedProfileId

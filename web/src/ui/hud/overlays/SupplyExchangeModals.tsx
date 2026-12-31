@@ -12,7 +12,9 @@ import {
   computeSupplyAmountStepper,
   deriveSupplyModalsState,
 } from './supplyModalState';
-import { RemoteOrderCards, remoteOrder, remoteShortcut, type RemoteOrderKind } from './RemoteOrderCards';
+import { useAppStore } from '@/store';
+import { keyCaption, supplyBindings, supplyHotkey, supplyShortcutBlocked } from './supplyHotkeys';
+import { RemoteOrderCards, remoteOrder, type RemoteOrderKind } from './RemoteOrderCards';
 import { RespawnCardModal, TacticalChamferModal } from './RespawnCardModal';
 
 export interface SupplyExchangeModalsProps {
@@ -22,8 +24,6 @@ export interface SupplyExchangeModalsProps {
   activeModal: SupplyModalMode;
   onModalChange?: (mode: SupplyModalMode) => void;
   pendingDelivery?: PendingDeliveryState | null;
-  teamAmmoQuotaTotal?: number;
-  teamAmmoQuotaUsed?: number;
   outOfCombatSeconds?: number;
   onPlayerAction?: (action: PlayerActionKind, amount?: number) => void;
 }
@@ -41,22 +41,21 @@ export function SupplyExchangeModals({
   activeModal,
   onModalChange,
   pendingDelivery,
-  teamAmmoQuotaTotal = 1000,
-  teamAmmoQuotaUsed,
   outOfCombatSeconds = 0,
   onPlayerAction,
 }: SupplyExchangeModalsProps) {
   const { language } = useI18n();
+  const bindings = supplyBindings(useAppStore((st) => st.keyBindings));
   const isHeavySeat = Boolean(robot && robot.robotId % 100 === 1);
   const [supplyAmount, setSupplyAmount] = useState(isHeavySeat ? 5 : 50);
-  const [supplyStep2, setSupplyStep2] = useState(false);
-  const [remotePending, setRemotePending] = useState<RemoteOrderKind | null>(null);
+  const [localQuote, setLocalQuote] = useState<{ amount: number; cost: number } | null>(null);
+  const [remoteQuote, setRemoteQuote] = useState<{ kind: RemoteOrderKind; amount: number; cost: number } | null>(null);
 
   useEffect(() => {
     setSupplyAmount(isHeavySeat ? 5 : 50);
-    setSupplyStep2(false);
-    setRemotePending(null);
-  }, [activeModal, isHeavySeat]);
+    setLocalQuote(null);
+    setRemoteQuote(null);
+  }, [activeModal, isHeavySeat, robot?.robotId, snapshot.resetSequence, snapshot.arenaId]);
 
   const derived = deriveSupplyModalsState({
     snapshot,
@@ -65,10 +64,26 @@ export function SupplyExchangeModals({
     activeModal,
     supplyAmount,
     pendingDelivery,
-    teamAmmoQuotaTotal,
-    teamAmmoQuotaUsed,
     outOfCombatSeconds,
   });
+
+  // Reconfirm if another teammate spends the remaining quota or the price changes with match time.
+  const supplyStep2 = Boolean(localQuote && !derived.localSupplyError &&
+    localQuote.amount === derived.clampedSupplyAmount && localQuote.cost === derived.localSupplyCost);
+  const currentOrder = remoteQuote && remoteOrder(derived, remoteQuote.kind);
+  const remotePending = remoteQuote && currentOrder && !currentOrder.error &&
+    currentOrder.amount === remoteQuote.amount && currentOrder.cost === remoteQuote.cost ? remoteQuote.kind : null;
+  const requestLocal = () => {
+    if (!derived.localSupplyError) setLocalQuote({ amount: derived.clampedSupplyAmount, cost: derived.localSupplyCost });
+  };
+  const requestRemote = (kind: RemoteOrderKind) => {
+    const { amount, cost, error } = remoteOrder(derived, kind);
+    if (!error) setRemoteQuote({ kind, amount, cost });
+  };
+  useEffect(() => {
+    if (!supplyStep2) setLocalQuote(null);
+    if (!remotePending) setRemoteQuote(null);
+  }, [supplyStep2, remotePending]);
 
   const stepperNeg = derived.isHero ? STEPPER_42MM_NEG : STEPPER_17MM_NEG;
   const stepperPos = derived.isHero ? STEPPER_42MM_POS : STEPPER_17MM_POS;
@@ -76,18 +91,16 @@ export function SupplyExchangeModals({
 
   const adjustStepper = (deltaOrAction: number | 'max' | 'clear') => {
     setSupplyAmount((cur) =>
-      computeSupplyAmountStepper(cur, deltaOrAction, derived.maxPurchasable, derived.supplyStep),
+      computeSupplyAmountStepper(Math.min(cur, derived.maxPurchasable), deltaOrAction, derived.maxPurchasable, derived.supplyStep),
     );
-    setSupplyStep2(false);
+    setLocalQuote(null);
   };
 
   const confirmLocalSupply = () => {
-    if (derived.localSupplyError) return;
-    onPlayerAction?.(
-      robot?.inSupplyZone || derived.isPractice ? 'buy-ammo' : 'remote-ammo',
-      derived.clampedSupplyAmount,
-    );
-    setSupplyStep2(false);
+    if (!supplyStep2) return;
+    // O/I always requests a local exchange, including at base, outpost and sniper RFID points.
+    onPlayerAction?.('buy-ammo', derived.clampedSupplyAmount);
+    setLocalQuote(null);
     onModalChange?.('none');
   };
 
@@ -95,84 +108,40 @@ export function SupplyExchangeModals({
     const { action, amount, error } = remoteOrder(derived, order);
     if (error) return;
     onPlayerAction?.(action, amount);
-    setRemotePending(null);
+    setRemoteQuote(null);
     onModalChange?.('none');
   };
 
-  // Keyboard shortcuts:
-  // - O/I-key Supply: Enter -> Step 2, Y/Enter -> Confirm, N -> Back, O/I/Escape -> Close
-  // - H-key Remote: Ctrl+1 -> HP, Ctrl+2 -> 17mm (100), Ctrl+3 -> 42mm (10), Y/Enter -> Confirm, N -> Back, H/Escape -> Close
-  // - RespawnCard: Y -> Free Respawn, F1 -> Buy Respawn
-  // Keep a stable listener across 25Hz matchSnapshot ticks so sibling listeners cannot
-  // flush React effects and tear down this listener mid-dispatch (React 18 SyncLane race).
+  // Keep a stable listener across 25 Hz snapshot updates and read only the latest quote.
   const modalKeyHandlerRef = useRef<(e: KeyboardEvent) => void>(() => {});
   modalKeyHandlerRef.current = (e: KeyboardEvent) => {
-    const target = e.target as HTMLElement | null;
-    if (target?.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target?.tagName ?? '')) return;
-
-    if (derived.showRespawnModal) {
-      if (e.ctrlKey || e.altKey || e.metaKey || (e.code !== 'KeyY' && e.code !== 'F1')) return;
-      e.preventDefault();
-      if (e.repeat || document.querySelector('[data-settings-overlay], [data-identity-modal], [data-keybind-capturing="true"]')) return;
-      if (e.code === 'KeyY' ? !derived.respawnReady : !derived.canBuyImmediateRespawn) return;
-      onPlayerAction?.(e.code === 'KeyY' ? 'confirm-respawn' : 'buy-respawn');
-      onModalChange?.('none');
-      return;
-    }
-
-    if (e.code === 'Escape' && derived.supplyModal !== 'none') {
-      e.preventDefault();
-      onModalChange?.('none');
-      return;
-    }
-
-    if (derived.supplyModal === 'ammo') {
-      if (
-        !e.repeat &&
-        !e.ctrlKey &&
-        !e.altKey &&
-        !e.metaKey &&
-        (e.code === 'KeyO' || (derived.isHero && e.code === 'KeyI'))
-      ) {
-        e.preventDefault();
+    const action = supplyHotkey(e, bindings, derived, supplyStep2 || Boolean(remotePending));
+    if (!action || supplyShortcutBlocked()) return;
+    e.preventDefault();
+    if (e.repeat) return;
+    switch (action) {
+      case 'buy-respawn':
+      case 'confirm-respawn':
+        if (action === 'buy-respawn' ? !derived.canBuyImmediateRespawn : !derived.respawnReady) return;
+        onPlayerAction?.(action);
         onModalChange?.('none');
         return;
-      }
-      if (supplyStep2) {
-        if (e.code === 'KeyY' || e.code === 'Enter') {
-          e.preventDefault();
-          confirmLocalSupply();
-        } else if (e.code === 'KeyN') {
-          e.preventDefault();
-          setSupplyStep2(false);
-        }
-      } else if (e.code === 'Enter' && !derived.localSupplyError) {
-        e.preventDefault();
-        setSupplyStep2(true);
-      }
-      return;
-    }
-
-    if (derived.supplyModal === 'hp') {
-      if (!e.repeat && !e.ctrlKey && !e.altKey && !e.metaKey && e.code === 'KeyH') {
-        e.preventDefault();
+      case 'close':
         onModalChange?.('none');
         return;
-      }
-      if (remotePending) {
-        if (e.code === 'KeyY' || e.code === 'Enter') {
-          e.preventDefault();
-          confirmRemoteOrder(remotePending);
-        } else if (e.code === 'KeyN') {
-          e.preventDefault();
-          setRemotePending(null);
-        }
-      } else if (e.ctrlKey) {
-        const kind = remoteShortcut(e.code);
-        if (!kind) return;
-        e.preventDefault();
-        if (!remoteOrder(derived, kind).error) setRemotePending(kind);
-      }
+      case 'back':
+        setLocalQuote(null);
+        setRemoteQuote(null);
+        return;
+      case 'step':
+        requestLocal();
+        return;
+      case 'confirm':
+        if (derived.supplyModal === 'ammo') confirmLocalSupply();
+        else if (remotePending) confirmRemoteOrder(remotePending);
+        return;
+      default:
+        requestRemote(action);
     }
   };
 
@@ -272,7 +241,7 @@ export function SupplyExchangeModals({
                   <button
                     type="button"
                     disabled={Boolean(derived.localSupplyError)}
-                    onClick={() => setSupplyStep2(true)}
+                    onClick={requestLocal}
                     className="h-[34px] min-w-[120px] rounded-[4px] px-6 text-[13.5px] font-bold text-[#05141C] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
                     style={{
                       background: 'linear-gradient(180deg, #27C5E8 0%, #0E96BA 100%)',
@@ -293,6 +262,7 @@ export function SupplyExchangeModals({
                   <div className="flex items-center gap-3.5">
                     <button
                       type="button"
+                      disabled={Boolean(derived.localSupplyError)}
                       onClick={confirmLocalSupply}
                       className="rounded-[3px] bg-[#36D97C] px-6 py-1.5 text-[13px] font-bold text-[#061410] hover:brightness-110 cursor-pointer"
                     >
@@ -300,7 +270,7 @@ export function SupplyExchangeModals({
                     </button>
                     <button
                       type="button"
-                      onClick={() => setSupplyStep2(false)}
+                      onClick={() => setLocalQuote(null)}
                       className="rounded-[3px] bg-[#D9424A] px-6 py-1.5 text-[13px] font-bold text-white hover:brightness-110 cursor-pointer"
                     >
                       否
@@ -338,7 +308,7 @@ export function SupplyExchangeModals({
 
             <div className="flex flex-col gap-[14px] pt-5">
               {!remotePending ? (
-                <RemoteOrderCards state={derived} onSelect={setRemotePending} />
+                <RemoteOrderCards state={derived} onSelect={requestRemote} />
               ) : (
                 <div
                   className="flex flex-col items-center gap-3 rounded-[4px] border border-[#52C8E8] bg-[#162436]/65 px-4 py-3.5"
@@ -352,7 +322,7 @@ export function SupplyExchangeModals({
                     </div>
                     <div>
                       {remotePending === 'hp'
-                        ? '兑换60%血量回复'
+                        ? `兑换${derived.remoteHpPercent}%血量回复`
                         : remotePending === 'ammo17'
                           ? `兑换${derived.remoteAmmo17Amount}发17mm弹丸`
                           : `兑换${derived.remoteAmmo42Amount}发42mm弹丸`}
@@ -361,6 +331,7 @@ export function SupplyExchangeModals({
                   <div className="flex items-center gap-4">
                     <button
                       type="button"
+                      disabled={Boolean(currentOrder?.error)}
                       onClick={() => confirmRemoteOrder(remotePending)}
                       className="rounded-[3px] bg-[#36D97C] px-6 py-1.5 text-[13.5px] font-bold text-[#061410] hover:brightness-110 cursor-pointer"
                     >
@@ -368,7 +339,7 @@ export function SupplyExchangeModals({
                     </button>
                     <button
                       type="button"
-                      onClick={() => setRemotePending(null)}
+                      onClick={() => setRemoteQuote(null)}
                       className="rounded-[3px] bg-[#D9424A] px-6 py-1.5 text-[13.5px] font-bold text-white hover:brightness-110 cursor-pointer"
                     >
                       取消
@@ -384,7 +355,7 @@ export function SupplyExchangeModals({
                   onClick={() => onModalChange?.('none')}
                   className="px-2 py-0.5 text-[12px] text-[#B4C6DA] transition hover:text-white cursor-pointer"
                 >
-                  按&quot;H&quot;关闭远程兑换面板
+                  按&quot;{keyCaption(bindings.remote)}&quot;关闭远程兑换面板
                 </button>
               </div>
             </div>
@@ -396,10 +367,13 @@ export function SupplyExchangeModals({
       {derived.showRespawnModal && (
         <RespawnCardModal
           language={language}
+          confirmKey={keyCaption(bindings.confirm)}
+          buybackKey={keyCaption(bindings.buyback)}
           isPractice={derived.isPractice}
           paused={derived.isPaused}
           is7v7={derived.is7v7}
           timedRespawn={derived.timedRespawn}
+          automaticRespawn={derived.automaticRespawn}
           respawnCost={derived.respawnCost}
           respawnRemaining={derived.respawnRemaining}
           respawnReady={derived.respawnReady}

@@ -19,7 +19,7 @@ import {
   deriveCanInspectRobotTelemetry, resolveSpectator, scoreboardMatch, scoreboardTeam,
 } from './scoreboard/bar/scoreboardState';
 import { useScoreboardPopovers } from './scoreboard/bar/useScoreboardPopovers';
-import { placeBesidePlayerMask, resolveFortressState } from './scoreboard/scoreboardHelpers';
+import { resolveFortressState } from './scoreboard/scoreboardHelpers';
 import {
   OfficialControlProgressBarSvg,
   OfficialEconomyFortressBarSvg,
@@ -113,9 +113,9 @@ export const TopScoreboardBar = React.memo(function TopScoreboardBar({
   const canSeeRed = canSeeBoth || viewerTeam === 'red';
   const canSeeBlue = canSeeBoth || viewerTeam === 'blue';
   const resolved3v3Zones = is3v3 ? derive3v3ControlZones(snapshot, controlZones) : [];
-  const { ctxMenu, openValueEditorAt, roster, popovers } = useScoreboardPopovers(
+  const { barRef, ctxMenu, openValueEditorAt, roster, popovers } = useScoreboardPopovers(
     snapshot,
-    { canManageRoom, canInspectTelemetry, controlsOnly },
+    { canManageRoom, canInspectTelemetry, controlsOnly, hudScale },
     { onAttachRobot, onRefereeAction: dispatchReferee, onScoreEdit },
   );
 
@@ -170,8 +170,10 @@ export const TopScoreboardBar = React.memo(function TopScoreboardBar({
   );
 
   return (
-    // The bar owns the stacking context for all roster popovers, above the z-20 HUD docks.
-    <div className="pointer-events-none fixed inset-x-0 top-0 z-[21] flex flex-col items-center">
+    // Lift the stacking context itself while editing, including over penalty and respawn cards.
+    <div ref={barRef} className={`pointer-events-none fixed inset-x-0 top-0 flex flex-col items-center ${
+      controlsOnly || ctxMenu || popovers.valEditor || popovers.roundEditor ? 'z-40' : 'z-[21]'
+    }`}>
       {!controlsOnly && <div
         className="pointer-events-none absolute inset-x-0 top-0"
         style={{
@@ -208,7 +210,7 @@ export const TopScoreboardBar = React.memo(function TopScoreboardBar({
       )}
       {!controlsOnly && !collapsed && (
         <div
-          className="relative z-20 flex w-max shrink-0 flex-col items-center gap-[10px]"
+          className="relative z-20 flex w-max shrink-0 flex-col items-center gap-[10px] max-[960px]:mt-12"
           style={{ transform: `scale(${hudScale})`, transformOrigin: 'top center' }}
           data-official-scoreboard
         >
@@ -283,11 +285,7 @@ export const TopScoreboardBar = React.memo(function TopScoreboardBar({
         canInspectTelemetry={canInspectTelemetry}
         localRobotId={resolvedLocalRobotId}
         {...popovers}
-        ctxMenu={controlsOnly && ctxMenu ? {
-          ...ctxMenu,
-          refereeOnly: true,
-          pos: placeBesidePlayerMask(ctxMenu.pos, ctxMenu.meta.team, window.innerWidth),
-        } : ctxMenu}
+        ctxMenu={controlsOnly && ctxMenu ? { ...ctxMenu, refereeOnly: true } : ctxMenu}
         onRefereeAction={dispatchReferee}
         onMemberAction={onMemberAction}
       />

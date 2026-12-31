@@ -3,6 +3,7 @@ import { formatRobotNotice } from './formatRobotNotice';
 import {
   formatSignedDelta,
   isEnglish,
+  isRedCardDeferred,
   type FormatRefereeNoticeContext,
   type RefereeNoticePayload,
 } from './refereeNoticeLabels';
@@ -56,9 +57,7 @@ export function formatRefereeNotice(
   switch (norm) {
     // ── Team & Field Inline Edits ────────────────────────────────────────────
     case 'set-red-base-hp':
-    case 'edit-red-base-hp':
-    case 'set-blue-base-hp':
-    case 'edit-blue-base-hp': {
+    case 'set-blue-base-hp': {
       const isBlue = norm.includes('blue');
       const hp =
         snap && snap.arenaId === 'rmuc2027_7v7'
@@ -77,9 +76,7 @@ export function formatRefereeNotice(
     }
 
     case 'set-red-outpost-hp':
-    case 'edit-red-outpost-hp':
-    case 'set-blue-outpost-hp':
-    case 'edit-blue-outpost-hp': {
+    case 'set-blue-outpost-hp': {
       const isBlue = norm.includes('blue');
       const hp =
         snap && snap.arenaId === 'rmuc2027_7v7'
@@ -98,9 +95,7 @@ export function formatRefereeNotice(
     }
 
     case 'set-red-gold':
-    case 'edit-red-gold':
     case 'set-blue-gold':
-    case 'edit-blue-gold':
     case 'add-gold': {
       const isBlue = norm === 'add-gold' ? isBlueTeamTarget(targetId) : norm.includes('blue');
       let resolvedGold: number | null = null;
@@ -135,8 +130,7 @@ export function formatRefereeNotice(
       };
     }
 
-    case 'set-match-time':
-    case 'edit-match-time': {
+    case 'set-match-time': {
       const resolvedSec =
         snap && snap.stage !== MatchStage.Settlement
           ? Math.max(0, Math.round(snap.phaseRemainingSeconds))
@@ -155,9 +149,7 @@ export function formatRefereeNotice(
     }
 
     case 'set-red-control':
-    case 'edit-red-control':
-    case 'set-blue-control':
-    case 'edit-blue-control': {
+    case 'set-blue-control': {
       const isBlue = norm.includes('blue');
       const ctrl = snap
         ? Math.round(isBlue ? snap.blueControl : snap.redControl)
@@ -175,9 +167,7 @@ export function formatRefereeNotice(
     }
 
     case 'set-red-score':
-    case 'edit-red-score':
-    case 'set-blue-score':
-    case 'edit-blue-score': {
+    case 'set-blue-score': {
       const isBlue = norm.includes('blue');
       const score = snap
         ? Math.round(isBlue ? snap.blueScore : snap.redScore)
@@ -266,7 +256,6 @@ export function formatRefereeNotice(
     // ── Match Flow & Batch Actions ───────────────────────────────────────────
     case 'start':
     case 'start-match':
-    case 'start-prep':
       return {
         kind: 'info',
         message: en ? `${prefix}Entered preparation phase` : `${prefix}已进入准备阶段`,
@@ -336,8 +325,7 @@ export function formatRefereeNotice(
         dedupeKey: 'referee:match-stage',
       };
 
-    case 'abort':
-    case 'verdict': {
+    case 'abort': {
       // Convention (RefereeEngine2027.abortMatch & HudConsole):
       // value === 1 -> Red wins (Blue loses), value === 2 -> Blue wins (Red loses), else -> Aborted.
       if (finiteVal === 2) {
@@ -362,7 +350,6 @@ export function formatRefereeNotice(
     }
 
     case 'yellow-both':
-    case 'both-yellow':
       return {
         kind: 'warning',
         message: en ? `${prefix}Issued yellow card to both teams` : `${prefix}已向双方判罚黄牌`,
@@ -376,12 +363,16 @@ export function formatRefereeNotice(
         dedupeKey: 'referee:batch-penalty',
       };
 
-    case 'eject-all':
+    case 'eject-all': {
+      const deferred = isRedCardDeferred(snap ?? pre);
       return {
         kind: 'warning',
-        message: en ? `${prefix}Ejected all robots` : `${prefix}已罚下全部战车`,
+        message: deferred
+          ? en ? `${prefix}All robots will be ejected at match start` : `${prefix}开赛时将罚下全部战车`
+          : en ? `${prefix}Ejected all robots` : `${prefix}已罚下全部战车`,
         dedupeKey: 'referee:batch-penalty',
       };
+    }
 
     default:
       return formatRobotNotice(norm, targetId, finiteVal, ctx, en, prefix);

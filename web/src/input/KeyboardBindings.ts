@@ -69,7 +69,7 @@ export function dispatchPlayerShortcut(
   } else if (isMatchingKeyCode(code, kb.quickBuyHp)) {
     (callbacks.onOpenRemoteExchange ?? (() => callbacks.onAction?.('buy-hp')))();
   } else if (isMatchingKeyCode(code, kb.quickRespawn)) {
-    (callbacks.onOpenBuyRespawn ?? (() => callbacks.onAction?.('confirm-respawn')))();
+    (callbacks.onOpenBuyRespawn ?? (() => callbacks.onAction?.('buy-respawn')))();
   } else if (isMatchingKeyCode(code, kb.confirmAction ?? NATIVE_KEY_BINDINGS.confirmAction)) {
     callbacks.onConfirm?.();
   } else if (isMatchingKeyCode(code, kb.cancelAction ?? NATIVE_KEY_BINDINGS.cancelAction)) {

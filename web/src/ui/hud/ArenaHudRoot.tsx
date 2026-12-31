@@ -4,7 +4,7 @@ import { isHeavyId } from '@/sim/launcherSettings';
 import { useI18n } from '@/i18n';
 import { useAppStore } from '@/store';
 import type { ArenaHudRootProps } from './hudTypes';
-import { resolveHudPenalty, resolveHudSeat, resolveSupplyRobot } from './arena/arenaHudState';
+import { resolveHudPenalty, resolveHudSeat } from './arena/arenaHudState';
 import { useHudViewport, useMinimapCollapse } from './arena/useHudLayout';
 import { useHudSupply } from './arena/useHudSupply';
 import { TopScoreboardBar } from './TopScoreboardBar';
@@ -74,8 +74,6 @@ export function ArenaHudRoot({
   largeRuneDetails,
   pendingDelivery = null,
   activeSupplyModal: controlledSupplyModal,
-  teamAmmoQuotaTotal,
-  teamAmmoQuotaUsed,
   outOfCombatSeconds = 0,
   bufferEnergyJ,
   superCapCapacityJ,
@@ -104,7 +102,6 @@ export function ArenaHudRoot({
   onMinimapPing,
   onTacticalMove,
   onSupplyModalChange,
-  onQuickKeyAction,
   onRematch,
   onReturnToLobby,
   onCloseSettlement,
@@ -134,12 +131,12 @@ export function ArenaHudRoot({
     : t('hud.ToggleMatchPanelAndMinimap');
 
   const isLocalHeavy = Boolean(activePlayerRobot && isHeavyId(activePlayerRobot.robotId));
-  const { activeSupplyModal, setSupplyModal, handleQuickKey } = useHudSupply(
+  const { activeSupplyModal, setSupplyModal } = useHudSupply(
     snapshot,
     localRobot,
     isLocalHeavy,
     competitionBlocked,
-    { activeSupplyModal: controlledSupplyModal, onSupplyModalChange, onQuickKeyAction, onPlayerAction },
+    { activeSupplyModal: controlledSupplyModal, onSupplyModalChange },
   );
   const isFpv = cameraMode === 1;
   const showCustomUi = Boolean(
@@ -154,9 +151,6 @@ export function ArenaHudRoot({
       possessedRobot !== undefined &&
       (showCrosshair || possessedRobot.isHeatLocked),
   );
-  const normalizedSupplyRobot = mask === 'yellow' ? undefined : resolveSupplyRobot(snapshot, activePlayerRobot);
-  const resolvedQuotaTotal = teamAmmoQuotaTotal ?? (snapshot.arenaId === 'rmuc2027_7v7' ? 1000 : 9990);
-
   return (
     <div
       className="pointer-events-none fixed inset-0 z-20 select-none overflow-hidden text-slate-100"
@@ -249,7 +243,6 @@ export function ArenaHudRoot({
           activeKeys={activeKeys}
           mouseInput={mouseInput}
           moduleLinks={moduleLinks}
-          onQuickKeyAction={handleQuickKey}
           onOpenLoginPanel={onOpenPlayerSettings}
           hudScale={hudScale}
         />
@@ -305,7 +298,7 @@ export function ArenaHudRoot({
       {/* Unified Zero-Overlap Under-Gold Vertical Stack: Capture Banners -> 6s Delivery Countdown -> 4-Color Toasts */}
       {!competitionBlocked && (
         <div
-          className="pointer-events-none fixed left-1/2 z-[25] flex flex-col items-center gap-2"
+          className="pointer-events-none fixed left-1/2 z-[25] flex flex-col items-center gap-2 max-[960px]:mt-12"
           style={{
             top: Math.round((topBarCollapsed ? 52 : 192) * hudScale),
             transform: `translateX(-50%) scale(${hudScale})`,
@@ -333,10 +326,10 @@ export function ArenaHudRoot({
       )}
 
       {/* Power Rune F-key Hold & 5-Group Large Rune Table + O/H/Respawn Modals */}
-      {mask !== 'yellow' && (
+      {(mask === null || mask === 'respawn') && (
         <PowerRuneAndSupplyOverlays
           snapshot={snapshot}
-          robot={normalizedSupplyRobot}
+          robot={activePlayerRobot}
           viewerTeam={mapTeam}
           externalHoldProgress={powerRuneHoldProgress}
           largeRuneDetails={largeRuneDetails}
@@ -344,8 +337,6 @@ export function ArenaHudRoot({
           onModalChange={setSupplyModal}
           pendingDelivery={pendingDelivery}
           renderDeliveryBanner={false}
-          teamAmmoQuotaTotal={resolvedQuotaTotal}
-          teamAmmoQuotaUsed={teamAmmoQuotaUsed}
           outOfCombatSeconds={outOfCombatSeconds}
           onPlayerAction={onPlayerAction}
           onSelectPracticeRune={onSelectPracticeRune}

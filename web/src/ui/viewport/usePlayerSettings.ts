@@ -38,7 +38,7 @@ export function useHudPreferences() {
 }
 
 export function useApplyPlayerConfig(
-  controllerRef: RefObject<ArenaViewportController | null>,
+  controllerRef: RefObject<Pick<ArenaViewportController, 'applyPlayerVehicleConfig'> | null>,
   { inputRef, setSpectatorObservedRobotId }: ReturnType<typeof useSpectatorCamera>,
   pushNotice: ReturnType<typeof useBattleNotices>['pushNotice'],
 ) {
@@ -47,7 +47,7 @@ export function useApplyPlayerConfig(
       const isSpec = cfg.team === 'spectator' || cfg.robotId <= 0;
       const ctrl = controllerRef.current;
       if (!ctrl) return false;
-      useAppStore.getState().closeOverlay('playerSettings');
+      // The panel closes through its success handler only after the requested seat is confirmed.
       await ctrl.applyPlayerVehicleConfig(cfg, inputRef.current);
       const appState = useAppStore.getState();
       if (ctrl !== controllerRef.current || appState.selectedRobotId !== cfg.robotId ||

@@ -893,12 +893,15 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
     expect(
       derivePenaltyScreenState({ ...baseRobot, screenBlockSeconds: 5.0 }),
     ).toMatchObject({ kind: 'yellow', penaltyPercent: 15, remainingSeconds: 5.0, offenderLabel: 'R3' });
-    // Red Card ejection (including 3rd-yellow escalation) produces non-blocking grayscale `kind: 'red'` (NEVER a yellow vision shield).
+    // The referee announces an ejection at match start for a third yellow in self-check.
     expect(
       derivePenaltyScreenState({ ...baseRobot, isRedCardEjected: true, screenBlockSeconds: 5.0 }),
     ).toMatchObject({ kind: 'red', remainingSeconds: 0, offenderLabel: 'R3' });
     expect(
-      derivePenaltyScreenState({ ...baseRobot, yellowCards: 3, screenBlockSeconds: 5.0 }),
+      derivePenaltyScreenState({ ...baseRobot, yellowCards: 3, pendingRedCard: true, screenBlockSeconds: 5.0 }),
+    ).toMatchObject({ kind: 'yellow', remainingSeconds: 5, offenderLabel: 'R3' });
+    expect(
+      derivePenaltyScreenState({ ...baseRobot, yellowCards: 3, isRedCardEjected: true, screenBlockSeconds: 5.0 }),
     ).toMatchObject({ kind: 'red', remainingSeconds: 0, offenderLabel: 'R3' });
   });
 

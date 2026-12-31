@@ -29,7 +29,9 @@ describe('reticle redraw boundaries', () => {
     const lock = (fireLockRemainingSeconds: number) => ({
       ...props, robot: { ...robot, fireLockRemainingSeconds },
     });
-    expect(computeReticleFireLock(lock(0.05).robot)).toEqual({ locked: false, tenths: 0, seconds: 0 });
+    expect(computeReticleFireLock(lock(0).robot)).toEqual({ locked: false, tenths: 0, seconds: 0 });
+    expect(computeReticleFireLock(lock(0.01).robot)).toEqual({ locked: true, tenths: 1, seconds: 1 });
+    expect(computeReticleFireLock(lock(0.05).robot)).toEqual({ locked: true, tenths: 1, seconds: 1 });
     expect(computeReticleFireLock(lock(1.01).robot)).toEqual({ locked: true, tenths: 10, seconds: 2 });
     expect(areHeatReticlePropsEqual(lock(1), lock(1.01))).toBe(false);
     expect(areHeatReticlePropsEqual(lock(1.01), lock(1.04))).toBe(true);

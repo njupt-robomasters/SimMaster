@@ -2,7 +2,8 @@
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearUserPreferences, patchUserPreferences } from '@/app/UserPreferencesStore';
-import type { RoomMemberView } from '@/contracts';
+import { MatchStage, type RoomMemberView } from '@/contracts';
+import { RefereeEngine2027 } from '@/sim/referee/RefereeEngine2027';
 import { useAppStore } from '@/store';
 import { click, createUiTestRoot, setRangeValue } from '@/ui/__tests__/uiTestRoot';
 import { PlayerSettingsPanelView, type PlayerVehicleConfig } from '../../PlayerSettingsPanelView';
@@ -99,5 +100,68 @@ describe('P-panel seat changes', () => {
     await click(login);
     expect(selectSeat).toHaveBeenCalledExactlyOnceWith(0, 1);
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('2027 roster and performance selectors', () => {
+  it.each([
+    ['rmuc2027_7v7', [1, 3, 4, 6, 7, 101, 103, 104, 106, 107]],
+    ['rmul2027_3v3', [1, 3, 7, 101, 103, 107]],
+    ['rmul2027_1v1', [3, 103]],
+  ] as const)('retains the %s roster while the asset catalog loads', async (arenaId, ids) => {
+    const matchSnapshot = new RefereeEngine2027(arenaId).getSnapshot();
+    useAppStore.setState({ arenaId, arenaCatalog: [], matchSnapshot });
+    store().patchLobbyRules({ allowManualSentryControl: false });
+    const host = await mount(<PlayerSettingsPanelView isOpen onClose={vi.fn()} />);
+    const seat = host.querySelector<HTMLSelectElement>('[data-login-seat-select]')!;
+    expect(Array.from(seat.options, (option) => Number(option.value))).toEqual(ids);
+    for (const option of Array.from(seat.options)) {
+      const role = Number(option.value) % 100;
+      expect(option.disabled).toBe(role === 6 || role === 7);
+    }
+    const chassis = host.querySelector<HTMLSelectElement>('select[aria-label="底盘类型"]');
+    if (arenaId === 'rmul2027_1v1') {
+      expect(chassis).toBeNull();
+      expect(host.querySelector<HTMLSelectElement>('select[aria-label="底盘功率上限"]')?.disabled).toBe(true);
+    } else {
+      expect(chassis?.disabled).toBe(false);
+      chooseSeat(host, 1);
+      expect(host.querySelector<HTMLSelectElement>('select[aria-label="42mm 热量上限"]')?.disabled).toBe(true);
+      expect(host.querySelector('[aria-label="42mm发射机构类型"]')).toBeNull();
+    }
+  });
+
+  it.each([
+    [MatchStage.NotStarted, false], [MatchStage.Preparation, false], [MatchStage.SelfCheck, false],
+    [MatchStage.Countdown5s, true], [MatchStage.Paused, true], [MatchStage.InProgress, true],
+    [MatchStage.Settlement, true],
+  ] as const)('enforces phase %i on direct change handlers as well as disabled controls', async (stage, locked) => {
+    const snapshot = new RefereeEngine2027('rmuc2027_7v7').getSnapshot();
+    useAppStore.setState({
+      selectedTeam: 'red', selectedRobotId: 3,
+      matchSnapshot: { ...snapshot, stage, pausedFromStage: MatchStage.SelfCheck },
+    });
+    const onPerformanceChange = vi.fn();
+    const host = await mount(<PlayerSettingsPanelView isOpen onClose={vi.fn()} onPerformanceChange={onPerformanceChange} />);
+    for (const label of ['底盘类型', '17mm发射机构类型']) {
+      const select = host.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`)!;
+      expect(select.disabled).toBe(locked);
+      act(() => {
+        select.selectedIndex = 1;
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+    }
+    expect(onPerformanceChange).toHaveBeenCalledTimes(locked ? 0 : 2);
+  });
+
+  it('does not persist or apply a priority while a custom performance override is active', async () => {
+    const snapshot = new RefereeEngine2027('rmuc2027_7v7').getSnapshot();
+    const robots = snapshot.robots.map((r) => ({ ...r, hasCustomPerformanceOverride: true }));
+    useAppStore.setState({ selectedTeam: 'red', selectedRobotId: 3, matchSnapshot: { ...snapshot, robots } });
+    const performance = vi.fn();
+    const host = await mount(<PlayerSettingsPanelView isOpen onClose={vi.fn()} onPerformanceChange={performance} />);
+    expect(host.querySelector('[aria-label="底盘类型"]')).toBeNull();
+    expect(host.querySelector('[aria-label="17mm发射机构类型"]')).toBeNull();
+    expect(performance).not.toHaveBeenCalled();
   });
 });

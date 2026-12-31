@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { MatchSnapshot } from '@/contracts';
 import type { ArenaHudRootProps, ScoreboardEditTarget } from '../../hudTypes';
 import { computeScoreboardEditBounds, getRosterForArena, type RosterSlotMeta } from '../../hudUtils';
 import { HOVER_POPUP_WIDTH } from '../RobotHoverPopup';
-import { computeAnchoredPos } from '../scoreboardHelpers';
+import { computeAnchoredPos, ROBOT_MENU_WIDTH } from '../scoreboardHelpers';
 import type {
   HoverPopoverState,
   RobotContextMenuState,
@@ -17,19 +17,36 @@ interface ScoreboardAccess {
   canManageRoom: boolean;
   canInspectTelemetry: boolean;
   controlsOnly: boolean;
+  hudScale: number;
 }
 
 type ScoreboardActions = Pick<ArenaHudRootProps, 'onAttachRobot' | 'onRefereeAction' | 'onScoreEdit'>;
 
 export function useScoreboardPopovers(
   snapshot: MatchSnapshot,
-  { canManageRoom, canInspectTelemetry, controlsOnly }: ScoreboardAccess,
+  { canManageRoom, canInspectTelemetry, controlsOnly, hudScale }: ScoreboardAccess,
   { onAttachRobot, onRefereeAction: dispatchReferee, onScoreEdit }: ScoreboardActions,
 ) {
   const [hoverInfo, setHoverInfo] = useState<HoverPopoverState | null>(null);
   const [ctxMenu, setCtxMenu] = useState<RobotContextMenuState | null>(null);
   const [valEditor, setValEditor] = useState<ValueEditorState | null>(null);
   const [roundEditor, setRoundEditor] = useState<RoundEditorState | null>(null);
+
+  // Both rosters use the same data attribute. A mask or viewport change can move an open target.
+  const barRef = useRef<HTMLDivElement>(null);
+  const menuRobotId = ctxMenu?.meta.robotId;
+  useLayoutEffect(() => {
+    if (menuRobotId === undefined) return;
+    const button = barRef.current?.querySelector(`[data-roster-card="${menuRobotId}"]`);
+    if (!button) return;
+    const update = () => {
+      const pos = computeAnchoredPos(button.getBoundingClientRect(), ROBOT_MENU_WIDTH);
+      setCtxMenu((menu) => menu && (menu.pos.left !== pos.left || menu.pos.top !== pos.top) ? { ...menu, pos } : menu);
+    };
+    update();
+    window.addEventListener('resize', update);
+    return () => window.removeEventListener('resize', update);
+  }, [menuRobotId, controlsOnly, hudScale]);
 
   const hoverCloseTimerRef = useRef<number | null>(null);
 
@@ -196,12 +213,13 @@ export function useScoreboardPopovers(
     (meta: RosterSlotMeta, rect: DOMRect) => {
       if (!canManageRoomRef.current) return;
       closeAllFloating();
-      setCtxMenu({ meta, pos: computeAnchoredPos(rect, 276, 420) });
+      setCtxMenu({ meta, pos: computeAnchoredPos(rect, ROBOT_MENU_WIDTH) });
     },
     [closeAllFloating],
   );
 
   return {
+    barRef,
     ctxMenu,
     openValueEditorAt,
     roster: {

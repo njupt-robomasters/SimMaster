@@ -1,62 +1,47 @@
 import type { MatchRobotSnapshot, MatchSnapshot } from '@/contracts';
-import { RefereeBuffKind } from '@/sim/referee/RuleSet2027';
+import {
+  getExperienceThreshold2027,
+  RefereeBuffKind,
+  RMUC_AMMO_QUOTA,
+  SUPPLY_AMMO_STEP,
+} from '@/sim/referee/RuleSet2027';
 import type { ControlZoneDisplayItem, OfficialBuffDisplayItem } from '../hudTypes';
 
 export const CHASSIS_BUFFER_CAPACITY_J = 60;
 export const DEFAULT_SUPERCAP_CAPACITY_J = 2000;
-export const SUPPLY_AMMO_STEP = 10;
-export const REMOTE_AMMO_AMOUNT = 100;
-export const REMOTE_AMMO_COST = 150;
+export {
+  getImmediateRespawnCost2027 as computeImmediateRespawnCost,
+  getRemoteHealthCost2027 as computeRemoteHealthCost,
+  REMOTE_AMMO_AMOUNT,
+  REMOTE_AMMO_COST,
+  SUPPLY_AMMO_STEP,
+} from '@/sim/referee/RuleSet2027';
 
 export { RM_17MM_SPEED_LIMIT_MPS, RM_42MM_SPEED_LIMIT_MPS } from '@/sim/launcherSettings';
 
-export const LEVEL_EXPERIENCE_THRESHOLDS = [
-  0, 550, 1100, 1650, 2200, 2750, 3300, 3850, 4400, 5000,
-] as const;
+export const LEVEL_EXPERIENCE_THRESHOLDS = Array.from(
+  { length: 10 }, (_, i) => getExperienceThreshold2027('rmuc2027_7v7', i + 1),
+);
 
-/** Matches `RefereeTeamSnapshot.ImmediateRespawnCost`: ceil(elapsed/60)*80 + level*20. */
-export function computeImmediateRespawnCost(elapsedSeconds: number, level: number): number {
-  const minutesCeil = Math.ceil(Math.max(0, elapsedSeconds) / 60);
-  const safeLevel = Math.max(1, Math.min(10, Math.trunc(level)));
-  return minutesCeil * 80 + safeLevel * 20;
-}
-
-/** Matches `RuleSet2027.RemoteHealthCost`: 50 + ceil((elapsed/60)*20). */
-export function computeRemoteHealthCost(elapsedSeconds: number): number {
-  return 50 + Math.ceil((Math.max(0, elapsedSeconds) / 60) * 20);
-}
-
-/**
- * Exact 2027 O-Key Supply Stepper clamping:
- * aligns to 10-round increments, clamped to [10, max(10, available)].
- */
+/** Align an order to its caliber step. One disabled step is still shown if nothing is affordable. */
 export function computeSupplyStepper(
   currentAmount: number,
   deltaOrAction: number | 'max' | 'clear',
   available: number,
+  step = SUPPLY_AMMO_STEP,
 ): number {
-  const safeAvail = Math.max(0, Math.floor(available / SUPPLY_AMMO_STEP) * SUPPLY_AMMO_STEP);
-  const upper = Math.max(SUPPLY_AMMO_STEP, safeAvail);
+  const upper = Math.max(step, Math.floor(available / step) * step);
   if (deltaOrAction === 'max') return upper;
-  if (deltaOrAction === 'clear') return SUPPLY_AMMO_STEP;
-  const raw = currentAmount + deltaOrAction;
-  const aligned = Math.trunc(raw / SUPPLY_AMMO_STEP) * SUPPLY_AMMO_STEP;
-  return Math.max(SUPPLY_AMMO_STEP, Math.min(upper, aligned));
+  if (deltaOrAction === 'clear') return step;
+  const aligned = Math.trunc((currentAmount + deltaOrAction) / step) * step;
+  return Math.max(step, Math.min(upper, aligned));
 }
 
-export function computeAmmoQuotaStatus(
-  teamRobots: readonly MatchRobotSnapshot[],
-  quotaTotal = 1000,
-  explicitUsed?: number,
-): { used: number; remaining: number; total: number; ratio: number } {
-  const derivedUsed = teamRobots.reduce(
-    (sum, r) => sum + Math.max(0, r.ammoReserve) + Math.max(0, r.ammoRemaining),
-    0,
-  );
-  const used = Math.max(0, Math.trunc(explicitUsed ?? derivedUsed));
-  const total = Math.max(1, Math.trunc(quotaTotal));
+/** RMUC table 5-7 counts purchased rounds by caliber, independently of the magazines. */
+export function computeAmmoQuotaStatus(purchased: number, total = RMUC_AMMO_QUOTA) {
+  const used = Math.max(0, Math.trunc(purchased));
   const remaining = Math.max(0, total - used);
-  return { used, remaining, total, ratio: Math.max(0, Math.min(1, remaining / total)) };
+  return { used, remaining, total, ratio: remaining / total };
 }
 
 export interface ExpProgressInfo {
@@ -69,19 +54,19 @@ export interface ExpProgressInfo {
 }
 
 /** Matches OfficialArenaHudView.Refresh.cs & RuleSet2027 experience progression. */
-export function computeExpProgress(level: number, experience: number): ExpProgressInfo {
+export function computeExpProgress(level: number, experience: number, levelCap = 10): ExpProgressInfo {
   const safeLv = Math.max(1, Math.min(10, Math.trunc(level)));
   const safeExp = Math.max(0, Number.isFinite(experience) ? experience : 0);
   const currentThreshold = LEVEL_EXPERIENCE_THRESHOLDS[safeLv - 1] ?? 0;
-  const nextThreshold = safeLv < 10 ? LEVEL_EXPERIENCE_THRESHOLDS[safeLv] : currentThreshold;
+  const nextThreshold = safeLv < levelCap ? LEVEL_EXPERIENCE_THRESHOLDS[safeLv] : currentThreshold;
   const span = nextThreshold - currentThreshold;
   const ratio =
-    safeLv >= 10 || span <= 0
+    span <= 0
       ? 1
       : Math.max(0, Math.min(1, (safeExp - currentThreshold) / span));
   const expText = Number.isInteger(safeExp) ? String(safeExp) : safeExp.toFixed(1);
   const label =
-    safeLv < 10 && nextThreshold > currentThreshold
+    nextThreshold > currentThreshold
       ? `Lv.${safeLv} 经验 ${expText}/${nextThreshold}`
       : `Lv.${safeLv} 经验 ${expText}`;
   return { level: safeLv, experience: safeExp, currentThreshold, nextThreshold, ratio, label };
@@ -182,7 +167,9 @@ export function formatOfficialBuffItems(
 
   const strongest = new Map<number, MatchRobotSnapshot['buffs'][number]>();
   const strength = (buff: MatchRobotSnapshot['buffs'][number]) =>
-    buff.kind === RefereeBuffKind.CoolingMultiplier ? (buff.value - 1) * robot.coolingRate : buff.value;
+    buff.kind === RefereeBuffKind.CoolingMultiplier
+      ? (buff.value - 1) * (robot.baseCoolingRate ?? robot.coolingRate)
+      : buff.value;
   for (const buff of robot.buffs) {
     const remainingSeconds = buff.isSustainedActive ? buff.totalSeconds : buff.remainingSeconds;
     if (remainingSeconds <= 0 || strength(buff) <= 0) continue;
@@ -227,12 +214,12 @@ export function formatOfficialBuffItems(
   const cooling = strongest.get(RefereeBuffKind.CoolingBonus);
   if (cooling) {
     const text = cooling.kind === RefereeBuffKind.CoolingMultiplier
-      ? `×${Number(cooling.value.toFixed(1))}`
+      ? `×${Number(cooling.value.toFixed(2))}`
       : `+${Math.round(cooling.value)}/s`;
     addBuff(cooling, 'cooling', text, '冷却增益');
   }
   const attack = strongest.get(RefereeBuffKind.Attack);
-  if (attack) addBuff(attack, 'attack', `×${Number(attack.value.toFixed(1))}`, '攻击增益');
+  if (attack) addBuff(attack, 'attack', `×${Number(attack.value.toFixed(2))}`, '攻击增益');
 
   return items;
 }

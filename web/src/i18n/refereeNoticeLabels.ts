@@ -1,4 +1,4 @@
-import type { MatchSnapshot } from '@/contracts';
+import { MatchStage, type MatchSnapshot } from '@/contracts';
 import type { ToastKind } from '@/store/types';
 import { resolveLanguagePreference, type LanguagePreference, type SupportedLanguage } from './I18nProvider';
 
@@ -18,6 +18,18 @@ export interface FormatRefereeNoticeContext {
   language?: LanguagePreference | SupportedLanguage;
   /** Fallback robot ID when a robot-scoped command omits `targetId`. */
   fallbackRobotId?: number;
+}
+
+/** Guest admins only have a pre-command snapshot until the host's verdict arrives. */
+export function isRedCardDeferred(snapshot: MatchSnapshot | null | undefined, robotId?: number): boolean {
+  if (!snapshot) return false;
+  if (robotId !== undefined) {
+    const robot = snapshot.robots.find((item) => item.robotId === robotId);
+    if (robot?.isRedCardEjected) return false;
+    if (robot?.pendingRedCard) return true;
+  }
+  const stage = snapshot.stage === MatchStage.Paused ? snapshot.pausedFromStage : snapshot.stage;
+  return stage === MatchStage.SelfCheck;
 }
 
 const ROLE_ZH: Readonly<Record<number, string>> = {

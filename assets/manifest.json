@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "appVersion": "0.13.0",
-  "generatedAtIso": "2026-12-31T19:16:47.790Z",
+  "generatedAtIso": "2026-12-31T19:32:40.759Z",
   "maxSingleFileBytes": 20992816,
-  "totalBytes": 95626051,
+  "totalBytes": 95626386,
   "arenas": [
     {
       "id": "rmuc2027_7v7",
@@ -48,7 +48,7 @@
       "labelKey": "assetBundle.core",
       "stage": 0,
       "kind": "core",
-      "totalBytes": 288710,
+      "totalBytes": 289045,
       "fileCount": 23,
       "dependencies": []
     },
@@ -678,8 +678,8 @@
     },
     {
       "path": "i18n/en-US.json",
-      "sizeBytes": 79264,
-      "sha256": "942aaff803055714202226ec94bc395308edc3ff7ab9d8272844d48f7ef9dd7d",
+      "sizeBytes": 79430,
+      "sha256": "d59bb67fbb773998bb9b3995aa33d4a492c4a0ac5caf5c024b9f4d442075f974",
       "contentType": "application/json",
       "bundleId": "core",
       "stage": 0,
@@ -696,8 +696,8 @@
     },
     {
       "path": "i18n/zh-CN.json",
-      "sizeBytes": 84020,
-      "sha256": "eda04334fbcb87b830074d873a815cb52107b64f5463295b69d8eac35953a363",
+      "sizeBytes": 84189,
+      "sha256": "69d0d99e7ff6f7b7dfdf1890ecbfe6ab40e4b9093e66dd27d1033d1b31dcd902",
       "contentType": "application/json",
       "bundleId": "core",
       "stage": 0,

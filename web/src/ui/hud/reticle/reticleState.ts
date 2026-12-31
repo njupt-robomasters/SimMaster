@@ -119,13 +119,13 @@ export function shouldShowReticleFireLock(
 ): boolean {
   if (!robot || isMatchFinished) return false;
   if (robot.isRedCardEjected || !robot.isAlive) return false;
-  return Math.max(0, robot.fireLockRemainingSeconds) > 0.05;
+  return robot.fireLockRemainingSeconds > 0;
 }
 
 export function computeReticleFireLock(robot: MatchRobotSnapshot | undefined, isMatchFinished = false) {
   const locked = shouldShowReticleFireLock(robot, isMatchFinished);
   const remaining = locked ? Math.max(0, robot?.fireLockRemainingSeconds ?? 0) : 0;
-  return { locked, tenths: Math.round(remaining * 10), seconds: Math.ceil(remaining) };
+  return { locked, tenths: locked ? Math.max(1, Math.round(remaining * 10)) : 0, seconds: Math.ceil(remaining) };
 }
 
 export type ReticleFireLock = ReturnType<typeof computeReticleFireLock>;

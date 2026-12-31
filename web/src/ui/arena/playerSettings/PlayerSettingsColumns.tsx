@@ -13,36 +13,39 @@ export function PerformanceSettings({ performance, hud, loggedIn }: {
   loggedIn: boolean;
 }) {
   const { t } = useI18n();
-  const { chassisPriority, weaponPriority, perfLocked, isHeroSeat, handleChassisChange, handleWeaponChange } = performance;
+  const {
+    chassisPriority, weaponPriority, perfLocked, fixedPerformance, isHeroSeat,
+    chassisPower, heatLimit, handleChassisChange, handleWeaponChange,
+  } = performance;
   const { uiPrefs, updateUiPrefs } = hud;
   return (
     <div className="flex flex-col gap-[14px]">
       <div className="rounded-[4px] border border-[#363D48] bg-[#191C22]/75 p-[18px] space-y-[10px]">
         <div className="flex items-center gap-[6px]">
           <h3 className="text-[14.5px] font-bold text-[#EFF4F8]">性能设置</h3>
-          <InfoDot tip="每局比赛需设置机器人性能，准备及自检阶段允许修改性能设置，比赛过程中不允许修改已有性能设置；若比赛前未手动选择，比赛开始后底盘和发射机构类型将被系统设置为指定类型" />
+          {!fixedPerformance && <InfoDot tip="每局比赛需设置机器人性能，准备及自检阶段允许修改性能设置，比赛过程中不允许修改已有性能设置；若比赛前未手动选择，比赛开始后底盘和发射机构类型将被系统设置为指定类型" />}
         </div>
-        <ComboRow
-          label="底盘类型"
-          value={chassisPriority}
+        <ComboRow<typeof chassisPriority | 'fixed'>
+          label={fixedPerformance ? '底盘功率上限' : '底盘类型'}
+          value={fixedPerformance ? 'fixed' : chassisPriority}
           disabled={perfLocked}
           valueColor="#E8EEF5"
-          options={[
+          options={fixedPerformance ? [['fixed', chassisPower === undefined ? '—' : `${chassisPower} W`]] : [
             ['health', '血量优先'],
             ['power', '功率优先'],
           ]}
-          onChange={handleChassisChange}
+          onChange={(value) => { if (value !== 'fixed') handleChassisChange(value); }}
         />
-        <ComboRow
-          label={isHeroSeat ? '42mm发射机构类型' : '17mm发射机构类型'}
-          value={weaponPriority}
+        <ComboRow<typeof weaponPriority | 'fixed'>
+          label={fixedPerformance ? (isHeroSeat ? '42mm 热量上限' : '17mm 热量上限') : '17mm发射机构类型'}
+          value={fixedPerformance ? 'fixed' : weaponPriority}
           disabled={perfLocked}
           valueColor="#E8EEF5"
-          options={[
+          options={fixedPerformance ? [['fixed', heatLimit === undefined ? '—' : `${heatLimit}`]] : [
             ['cooling', '冷却优先'],
             ['burst', '爆发优先'],
           ]}
-          onChange={handleWeaponChange}
+          onChange={(value) => { if (value !== 'fixed') handleWeaponChange(value); }}
         />
       </div>
 

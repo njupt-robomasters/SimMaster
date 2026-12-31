@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { canOpenExchange } from '@/app/runtime/PlayerEligibility';
+import { isHeavyId } from '@/sim/launcherSettings';
+import { supplyShortcutBlocked } from '@/ui/hud/overlays/supplyHotkeys';
 import { playerScreenMask } from '@/app/runtime/PlayerScreen';
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
-import { MatchStage, type MatchSnapshot } from '@/contracts';
+import { isMatchCountdown, MatchStage, type MatchSnapshot } from '@/contracts';
 import type { InputAdapterCallbacks } from '@/input';
 import { useAppStore, type AppStoreState } from '@/store';
 import type { SupplyModalMode } from '@/ui/hud/hudTypes';
@@ -13,11 +16,11 @@ function blocksPanelShortcut({ screen, openOverlays }: AppStoreState) {
 
 type PanelShortcuts = Pick<InputAdapterCallbacks,
   'onOpenSettings' | 'onOpenPlayerSettings' | 'onOpenSupply' | 'onOpenRemoteExchange' | 'onOpenBuyRespawn'
->;
+> & { onTouchSupply: () => void };
 
 export function useArenaPanels(
   snapshot: MatchSnapshot,
-  { isArenaScreen, isSpectator, competitionBlocked }: PlayerView,
+  { isArenaScreen, isSpectator, selectedRobotId, competitionBlocked, countdownLocked }: PlayerView,
   roomDialogOpen: boolean,
 ) {
   const [supplyModal, setSupplyModal] = useState<SupplyModalMode>('none');
@@ -28,7 +31,7 @@ export function useArenaPanels(
     roomDialogOpen || !isArenaScreen || desktopHandoffStatus !== 'idle' ||
     openOverlays.settings || openOverlays.playerSettings ||
     openOverlays.identityModal || openOverlays.touchEditor || supplyModal !== 'none' ||
-    bigMapOpen || competitionBlocked;
+    bigMapOpen || competitionBlocked || countdownLocked;
 
   const closePanels = useCallback(() => {
     setSupplyModal('none');
@@ -36,8 +39,12 @@ export function useArenaPanels(
   }, []);
 
   const openPlayerSettings = useCallback(() => {
+    const st = useAppStore.getState();
+    const snap = st.matchSnapshot;
+    if (snap && st.selectedTeam !== 'spectator' && st.selectedRobotId > 0 &&
+        (isMatchCountdown(snap) || playerScreenMask(snap.stage, snap.robots.find((r) => r.robotId === st.selectedRobotId)))) return;
     closePanels();
-    useAppStore.getState().openOverlay('playerSettings');
+    st.openOverlay('playerSettings');
   }, [closePanels]);
 
   const togglePlayerSettings = useCallback(() => {
@@ -51,18 +58,20 @@ export function useArenaPanels(
   }, [isArenaScreen, closePanels]);
 
   useEffect(() => {
-    if (isSpectator || snapshot.stage === MatchStage.Settlement || competitionBlocked) {
+    if (isSpectator || snapshot.stage === MatchStage.Settlement || competitionBlocked || countdownLocked) {
       setSupplyModal('none');
     } else {
       setSupplyModal((cur) => (cur === 'respawn' ? 'none' : cur));
     }
-  }, [isSpectator, snapshot.stage, snapshot.resetSequence, competitionBlocked]);
+  }, [isSpectator, snapshot.stage, competitionBlocked, countdownLocked]);
+
+  useEffect(() => setSupplyModal('none'), [selectedRobotId, snapshot.arenaId, snapshot.resetSequence]);
 
   // The input adapter persists across screen and seat changes. Evaluate eligibility at keydown.
   const shortcuts = useMemo<PanelShortcuts>(() => {
-    function toggleSupply(mode: 'ammo' | 'hp' | 'respawn') {
+    function toggleSupply(mode: 'ammo' | 'hp' | 'respawn', touch = false) {
       const st = useAppStore.getState();
-      if (blocksPanelShortcut(st) || st.selectedTeam === 'spectator' || st.selectedRobotId <= 0) return;
+      if (blocksPanelShortcut(st) || supplyShortcutBlocked() || st.selectedTeam === 'spectator' || st.selectedRobotId <= 0) return;
       const snap = st.matchSnapshot ?? simMasterRuntime.session.getLatestMatchSnapshot();
       if (mode === 'respawn') {
         if (!canOpenRespawnModal(snap, st.selectedRobotId)) return;
@@ -70,7 +79,8 @@ export function useArenaPanels(
         setBigMapOpen(false);
       } else {
         const local = snap.robots.find((r) => r.robotId === st.selectedRobotId);
-        if (snap.stage === MatchStage.Settlement || !local?.isAlive || playerScreenMask(snap.stage, local)) return;
+        if (!local || local.team !== st.selectedTeam || !canOpenExchange(snap, local, mode)) return;
+        if (!touch && mode === 'ammo' && isHeavyId(local.robotId)) return;
         setBigMapOpen(false);
         if (st.openOverlays.playerSettings) {
           st.closeOverlay('playerSettings');
@@ -95,8 +105,6 @@ export function useArenaPanels(
       },
       onOpenPlayerSettings: () => {
         const st = useAppStore.getState();
-        const snap = st.matchSnapshot;
-        if (snap && playerScreenMask(snap.stage, snap.robots.find((r) => r.robotId === st.selectedRobotId))) return;
         if (st.openOverlays.playerSettings) {
           st.closeOverlay('playerSettings');
           return;
@@ -104,6 +112,7 @@ export function useArenaPanels(
         if (!blocksPanelShortcut(st)) openPlayerSettings();
       },
       onOpenSupply: () => toggleSupply('ammo'),
+      onTouchSupply: () => toggleSupply('ammo', true),
       onOpenRemoteExchange: () => toggleSupply('hp'),
       onOpenBuyRespawn: () => toggleSupply('respawn'),
     };

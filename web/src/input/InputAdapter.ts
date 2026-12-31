@@ -70,6 +70,7 @@ export class InputAdapter {
   private autoAimMode: 'off' | 'enemy' | 'both';
   private isMcuMode = false;
   private canActivatePowerRune: boolean;
+  private runeSource: 'keyboard' | 'gamepad' | null = null;
   private activeDevice: InputDeviceKind = 'keyboard-mouse';
   private suspended = false;
 
@@ -86,7 +87,8 @@ export class InputAdapter {
   private attached = false;
 
   private readonly handleKeyDownBound = (event: KeyboardEvent) => {
-    if (event.defaultPrevented || isEditableElement(event.target)) return;
+    if (event.defaultPrevented || event.isComposing || isEditableElement(event.target) ||
+        (typeof HTMLSelectElement !== 'undefined' && event.target instanceof HTMLSelectElement)) return;
     this.routeKeyDown(event.code, event.repeat, event);
   };
   private readonly handleKeyUpBound = (e: KeyboardEvent) => this.processKeyUp(e.code);
@@ -156,7 +158,9 @@ export class InputAdapter {
   public dispose(): void { this.exitPointerLock(); this.detach(); this.callbacks = {}; }
   public setCallbacks(callbacks: InputAdapterCallbacks): void { this.callbacks = callbacks; }
   public setKeyBindings(next: Partial<NativeKeyBindingsConfig>): void {
+    const oldRuneKey = this.keyboard.bindings.powerRuneInteract;
     this.keyboard.setBindings(next);
+    if (this.keyboard.bindings.powerRuneInteract !== oldRuneKey) this.releaseRune('keyboard');
   }
   public getKeyBindings(): NativeKeyBindingsConfig { return { ...this.keyboard.bindings }; }
 
@@ -178,7 +182,7 @@ export class InputAdapter {
       this.canActivatePowerRune = ctx.canActivatePowerRune;
     }
     if (!this.isLoggedInPlayer || !this.canActivatePowerRune) {
-      this.latch.endRuneHold(this.latchCallbacks());
+      if (this.runeSource) this.releaseRune(this.runeSource);
     }
     if (ctx.robotCapabilities !== undefined) this.latch.setRobotCapabilities(ctx.robotCapabilities);
     if (!this.canDriveRobot()) {
@@ -283,6 +287,7 @@ export class InputAdapter {
   }
 
   public setTouchState(patch: Partial<TouchControlState>): void {
+    if (this.suspended) return;
     this.touchState = { ...this.touchState, ...patch };
     if (patch.crouchOrFold !== undefined) this.latch.setWantFold(patch.crouchOrFold);
     if (
@@ -298,6 +303,7 @@ export class InputAdapter {
   public addTouchAimDelta(dxPx: number, dyPx: number): void { this.pointer.addTouchAimDelta(dxPx, dyPx, this.suspended, this.pointerCallbacks()); }
   public triggerTouchAction(action: PlayerActionKind): void {
     if (this.suspended || !this.isLoggedInPlayer) return;
+    if (action === 'trigger-power-rune' && (!this.canActivatePowerRune || this.runeSource)) return;
     if (action === 'upright-robot' && !this.allowRobotUpright) return;
     this.setActiveDevice('touch');
     this.callbacks.onAction?.(action);
@@ -327,9 +333,12 @@ export class InputAdapter {
     }
 
     this.pointer.syncNativePointerLockIfLost(this.pointerCallbacks());
-    this.latch.pollRuneHold(nowMs, this.latchCallbacks());
     const keys = this.keyboard.sample(this.latch.isJumpBlockedByFold());
     const gp = this.gamepad.sample(resolvedDt, {
+      onRuneButtonChange: (pressed) => {
+        if (pressed) this.holdRune('gamepad', nowMs);
+        else this.releaseRune('gamepad');
+      },
       onAction: (a) => {
         if (!this.isLoggedInPlayer) return;
         if (a === 'upright-robot' && !this.allowRobotUpright) return;
@@ -339,6 +348,7 @@ export class InputAdapter {
       onCycleCameraMode: () => { this.cycleCameraMode(); },
       onActive: () => this.setActiveDevice('gamepad'),
     });
+    this.latch.pollRuneHold(nowMs, this.latchCallbacks());
     return this.frames.compose(this.cameraMode, this.canDriveRobot(), keys, gp, this.touchState);
   }
 
@@ -346,6 +356,7 @@ export class InputAdapter {
     this.keyboard.clear();
     this.touchState = { ...IDLE_TOUCH_STATE };
     this.gamepad.reset();
+    this.runeSource = null;
     this.latch.clearTransient(this.latchCallbacks());
     this.pointer.clearTransient(this.pointerCallbacks());
     this.emitVt13KeysIfChanged();
@@ -370,6 +381,18 @@ export class InputAdapter {
       onActiveDevice: (d) => this.setActiveDevice(d),
     };
   }
+  private holdRune(source: 'keyboard' | 'gamepad', nowMs: number): void {
+    if (this.runeSource || this.suspended || !this.isLoggedInPlayer || !this.canActivatePowerRune) return;
+    this.runeSource = source;
+    this.latch.beginRuneHold(nowMs, this.latchCallbacks());
+  }
+
+  private releaseRune(source: 'keyboard' | 'gamepad'): void {
+    if (source !== this.runeSource) return;
+    this.runeSource = null;
+    this.latch.endRuneHold(this.latchCallbacks());
+  }
+
   private latchCallbacks(): RobotActionLatchCallbacks {
     return {
       onLegStanceChange: (s) => this.callbacks.onLegStanceChange?.(s),
@@ -421,28 +444,21 @@ export class InputAdapter {
       return;
     }
     if (event && (PREVENT_DEFAULT_CODES.has(code) || isBoundKeyCode(code, kb))) event.preventDefault();
-    this.processKeyDown(code, nowMs ?? performance.now(), repeat);
+    this.processKeyDown(code, nowMs ?? performance.now(), repeat, unmodified);
   }
 
-  private processKeyDown(code: string, nowMs: number, repeat: boolean): void {
+  private processKeyDown(code: string, nowMs: number, repeat: boolean, unmodified: boolean): void {
     this.keyboard.press(code);
     this.setActiveDevice('keyboard-mouse');
     // Publish VT13 bit 9 before starting the rune hold on the same KeyF press.
     this.emitVt13KeysIfChanged();
     const kb = this.keyboard.bindings;
     if (isMatchingKeyCode(code, kb.powerRuneInteract)) {
-      if (!repeat && this.isLoggedInPlayer && this.canActivatePowerRune) {
-        this.latch.beginRuneHold(nowMs, this.latchCallbacks());
-      }
+      if (unmodified && !repeat) this.holdRune('keyboard', nowMs);
       return;
     }
     if (repeat) return;
 
-    if (isMatchingKeyCode(code, kb.playerSettings ?? NATIVE_KEY_BINDINGS.playerSettings)) {
-      this.exitPointerLock();
-      this.callbacks.onOpenPlayerSettings?.();
-      return;
-    }
     const camMode = CAMERA_MODE_CODES[code];
     if (camMode !== undefined) {
       if (this.isLoggedInPlayer && !this.allowExtraCameras && camMode !== 1) {
@@ -463,7 +479,7 @@ export class InputAdapter {
     if (code === 'Tab') { this.callbacks.onCycleSpectatorTarget?.(); return; }
     if (this.canDriveRobot() && this.latch.applyDrivingKeyDown(code, kb, this.latchCallbacks())) return;
 
-    if (this.isLoggedInPlayer && dispatchPlayerShortcut(code, kb, this.callbacks, this.allowRobotUpright)) return;
+    if (unmodified && this.isLoggedInPlayer && dispatchPlayerShortcut(code, kb, this.callbacks, this.allowRobotUpright)) return;
 
     if (isMatchingKeyCode(code, kb.toggleCursor)) this.togglePointerLock();
     else if (isMatchingKeyCode(code, kb.openVt13)) this.callbacks.onOpenVt13?.();
@@ -472,6 +488,6 @@ export class InputAdapter {
   private processKeyUp(code: string): void {
     this.keyboard.release(code);
     this.emitVt13KeysIfChanged();
-    if (isMatchingKeyCode(code, this.keyboard.bindings.powerRuneInteract)) this.latch.endRuneHold(this.latchCallbacks());
+    if (isMatchingKeyCode(code, this.keyboard.bindings.powerRuneInteract)) this.releaseRune('keyboard');
   }
 }

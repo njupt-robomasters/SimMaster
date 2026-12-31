@@ -1,6 +1,6 @@
 import type { MatchRobotSnapshot, MatchSnapshot } from '@/contracts';
+import { isLivingGroundCompetitor } from '@/sim/referee/RuleSet2027';
 import {
-  getRobotNumber,
   getRobotRoleLabel,
   getRobotShortCode,
   getRosterForArena,
@@ -39,37 +39,29 @@ function buildSortedTeamRows(
       robotId,
       shortCode: getRobotShortCode(robotId),
       roleLabel: getRobotRoleLabel(robotId),
-      supportsLevel: robotSupportsLevel(robotId),
+      supportsLevel: snapshot.arenaId === 'rmuc2027_7v7' && robotSupportsLevel(robotId),
       robot: byId.get(robotId),
     };
   });
 }
 
 function computeDisplaySlots(snapshot: MatchSnapshot): number[] {
-  const set = new Set<number>();
-  for (const meta of getRosterForArena(snapshot.arenaId, 'blue')) {
-    set.add(meta.slotNumber);
-  }
-  for (const r of snapshot.robots) {
-    const slot = getRobotNumber(r.robotId);
-    if (slot >= 1 && slot <= 7) set.add(slot);
-  }
-  return Array.from(set).sort((a, b) => a - b);
+  return getRosterForArena(snapshot.arenaId, 'blue').map((meta) => meta.slotNumber);
 }
 
-function computeTeamTotals(robots: readonly MatchRobotSnapshot[], team: 'red' | 'blue') {
+function computeTeamTotals(snapshot: MatchSnapshot, team: 'red' | 'blue') {
   let remainingHp = 0;
-  let totalDamage = 0;
   let totalKills = 0;
-  for (const r of robots) {
+  for (const r of snapshot.robots) {
     if (r.team !== team) continue;
-    if (r.isAlive && !r.isRedCardEjected) {
+    if (isLivingGroundCompetitor(r.robotId, r.hasParticipated !== false, r.isOnline, r.isAlive && !r.isRedCardEjected)) {
       remainingHp += Math.max(0, Math.round(r.hp));
     }
-    totalDamage += Math.max(0, Math.round(r.damageDealt));
     totalKills += Math.max(0, Math.round(r.kills));
   }
-  return { remainingHp, totalDamage, totalKills };
+  // Anonymous hits and penalty damage have no individual shooter to sum.
+  const totalDamage = team === 'red' ? snapshot.redDamageDealt : snapshot.blueDamageDealt;
+  return { remainingHp, totalDamage: totalDamage === undefined ? '—' : Math.round(totalDamage), totalKills };
 }
 
 function formatMetric(value: number | undefined, suffix = ''): string {
@@ -283,8 +275,8 @@ export function TabMatchStatsModal({
   const slots = computeDisplaySlots(snapshot);
   const redRows = buildSortedTeamRows(snapshot, 'red', slots);
   const blueRows = buildSortedTeamRows(snapshot, 'blue', slots);
-  const redTotals = computeTeamTotals(snapshot.robots, 'red');
-  const blueTotals = computeTeamTotals(snapshot.robots, 'blue');
+  const redTotals = computeTeamTotals(snapshot, 'red');
+  const blueTotals = computeTeamTotals(snapshot, 'blue');
   const showControl = snapshot.arenaId !== 'rmul2027_1v1';
 
   return (

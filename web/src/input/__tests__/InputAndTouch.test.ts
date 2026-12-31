@@ -298,7 +298,7 @@ describe('InputAdapter — Native Keybinds, Driving Mode Gate, Sensitivity & Poi
       'trigger-power-rune',
       'buy-ammo',
       'buy-hp',
-      'confirm-respawn',
+      'buy-respawn',
       'upright-robot',
     ]);
     expect(events).toEqual(['player-settings', 'confirm', 'cancel', 'fullscreen', 'tab', 'wheel:2']);
@@ -370,6 +370,13 @@ describe('InputAdapter — Native Keybinds, Driving Mode Gate, Sensitivity & Poi
     const suspendedFrame = adapter.poll(1 / 60, 48);
     expect(suspendedFrame.moveForward).toBe(0);
     expect(suspendedFrame.firePrimary).toBe(false);
+
+    // Pointer updates can still arrive from a drag begun before a match countdown.
+    adapter.setTouchState({ moveForward: 1, firePrimary: true });
+    adapter.setSuspended(false);
+    const resumed = adapter.poll(1 / 60, 64);
+    expect(resumed.moveForward).toBe(0);
+    expect(resumed.firePrimary).toBe(false);
   });
 
   it('enforces A/D and W/S last-key-wins opposing-key resolution (zero deadlock) and defaults wheel-leg stance to low', () => {

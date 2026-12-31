@@ -1,4 +1,5 @@
-import type { PlayerActionKind } from '@/contracts';
+import { MatchStage, type PlayerActionKind } from '@/contracts';
+import { canApplyPerformance, canSendPlayerAction, canUseOperatorRune } from '../PlayerEligibility';
 import { logUserAction } from '@/logging';
 import { PlayerActionType, type PlayerActionReqMsg } from '@/net';
 import type { ChassisPriority, WeaponPriority } from '@/sim';
@@ -10,10 +11,7 @@ import { publishHostMatchTickNow } from './RefereeCommands';
 let nextPlayerActionReqId = 0;
 
 function resolveActiveLocalRobotId(deps: Pick<RuntimeCommandRegistrarDeps, 'session'>): number {
-  const sessionRobotId = deps.session.isSpectatorMode() ? 0 : deps.session.getLocalRobotId();
-  if (sessionRobotId > 0) return sessionRobotId;
-  const st = useAppStore.getState();
-  return st.selectedTeam !== 'spectator' && st.selectedRobotId > 0 ? st.selectedRobotId : 0;
+  return deps.session.isSpectatorMode() ? 0 : deps.session.getLocalRobotId();
 }
 
 export function buildPlayerCommands(
@@ -23,6 +21,9 @@ export function buildPlayerCommands(
     sendPlayerAction: (action: PlayerActionKind, amount?: number) => {
       const robotId = resolveActiveLocalRobotId(deps);
       if (robotId <= 0) return;
+      const snapshot = deps.session.getLatestMatchSnapshot();
+      const robot = snapshot.robots.find((r) => r.robotId === robotId);
+      if (!canSendPlayerAction(snapshot, robot, action)) return;
       logUserAction('player.action', {
         action,
         robotId,
@@ -136,11 +137,13 @@ export function buildPlayerCommands(
     },
 
     selectPracticeRune: (large: boolean) => {
+      const robotId = resolveActiveLocalRobotId(deps);
+      const snapshot = deps.session.getLatestMatchSnapshot();
+      const robot = snapshot.robots.find((r) => r.robotId === robotId);
+      if (snapshot.stage !== MatchStage.NotStarted || !canUseOperatorRune(snapshot, robot)) return;
       const mpSnap = deps.multiplayer.getSnapshot();
       const inMp = Boolean(mpSnap.roomCode && mpSnap.status !== 'idle');
       if (inMp && !mpSnap.isHost) {
-        const robotId = resolveActiveLocalRobotId(deps);
-        if (robotId <= 0) return;
         deps.multiplayer.sendPlayerActionIntent({
           reqId: ++nextPlayerActionReqId,
           robotId,
@@ -157,7 +160,10 @@ export function buildPlayerCommands(
     },
 
     setRobotPerformance: (robotId: number, chassisPriority: ChassisPriority, weaponPriority: WeaponPriority) => {
-      if (robotId <= 0) return false;
+      if (robotId <= 0 || robotId !== resolveActiveLocalRobotId(deps)) return false;
+      const snapshot = deps.session.getLatestMatchSnapshot();
+      const robot = snapshot.robots.find((r) => r.robotId === robotId);
+      if (!canApplyPerformance(snapshot, robot)) return false;
       const mpSnap = deps.multiplayer.getSnapshot();
       const inMp = Boolean(mpSnap.roomCode && mpSnap.status !== 'idle');
       if (inMp && !mpSnap.isHost) {

@@ -1,7 +1,6 @@
 import { MatchStage, type MatchSnapshot, type MatchRobotSnapshot, type TeamSide } from '@/contracts';
 import { derivePenaltyScreenState, playerScreenMask } from '@/app/runtime/PlayerScreen';
 import type { ArenaHudRootProps, PenaltyScreenState } from '../hudTypes';
-import { canRobotUseLocalSupplyZone } from '../overlays/supplyModalState';
 
 interface HudSeat {
   viewerTeam: TeamSide;
@@ -45,10 +44,4 @@ export function resolveHudPenalty(
   const mask = playerScreenMask(stage, localRobot, resolvedPenalty);
   const competitionBlocked = mask !== null;
   return { resolvedPenalty, mask, competitionBlocked };
-}
-
-export function resolveSupplyRobot(snapshot: MatchSnapshot, robot: MatchRobotSnapshot | undefined) {
-  return robot && !robot.inSupplyZone && canRobotUseLocalSupplyZone(snapshot, robot)
-    ? { ...robot, inSupplyZone: true }
-    : robot;
 }

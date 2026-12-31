@@ -1,8 +1,9 @@
-import { MatchStage, type MatchSnapshot, type MatchRobotSnapshot, type TeamSide } from '@/contracts';
+import { isMatchCountdown, MatchStage, type MatchSnapshot, type MatchRobotSnapshot, type TeamSide } from '@/contracts';
 import { derivePenaltyScreenState, playerScreenMask } from '@/app/runtime/PlayerScreen';
 import type { RuneSideState } from '@/sim/referee';
-import type { LargeRuneScoreState, PendingDeliveryState } from '@/ui/hud/hudTypes';
-import { canBuyRespawn } from '@/ui/hud/overlays/supplyModalState';
+import type { LargeRuneScoreState, PendingDeliveryItem, PendingDeliveryState } from '@/ui/hud/hudTypes';
+import { REMOTE_DELAY_SECONDS } from '@/sim/referee/RuleSet2027';
+import { canBuyRespawn, canUseOperatorRune } from '@/app/runtime/PlayerEligibility';
 
 /**
  * Returns true strictly when `robotId` represents an actively ONLINE robot that a Spectator
@@ -21,11 +22,7 @@ export function isRobotOnlineForSpectator(
   return true;
 }
 
-/**
- * Matches legacy `MatchModels.cs:175-182` (`CanBuyRespawn`):
- * F1 buy-respawn is strictly eligible only in RMUC 7V7 while the local robot is dead, online,
- * not red-card ejected, not Paused/Settlement, and (practice or team gold >= immediate respawn cost).
- */
+/** F1 requires a paid, available buyback while revival is still counting down. */
 export function canOpenRespawnModal(
   snapshot: MatchSnapshot | null | undefined,
   robotId: number,
@@ -44,7 +41,9 @@ export function derivePlayerView(
   const localMatchRobot = !isSpectator ? snapshot.robots.find((r) => r.robotId === selectedRobotId) : undefined;
   const penaltyState = derivePenaltyScreenState(localMatchRobot);
   const competitionBlocked = isArenaScreen && playerScreenMask(snapshot.stage, localMatchRobot, penaltyState) !== null;
+  const countdownLocked = isArenaScreen && !isSpectator && isMatchCountdown(snapshot);
   const robotActiveOnline = Boolean(
+    !countdownLocked &&
     isArenaScreen &&
       !isSpectator &&
       snapshot.stage !== MatchStage.Settlement &&
@@ -58,7 +57,7 @@ export function derivePlayerView(
   );
   return {
     isArenaScreen, selectedTeam, selectedRobotId, isSpectator, localMatchRobot,
-    penaltyState, competitionBlocked, robotActiveOnline,
+    penaltyState, competitionBlocked, countdownLocked, robotActiveOnline,
   };
 }
 
@@ -68,56 +67,32 @@ export function pendingDeliveryFor(localMatchRobot?: MatchRobotSnapshot): Pendin
   if (!localMatchRobot) return null;
   const ammoDelay = localMatchRobot.pendingAmmoDelaySeconds ?? 0;
   const healDelay = localMatchRobot.pendingHealDelaySeconds ?? 0;
-  if (ammoDelay > 0.05 && ammoDelay >= healDelay) {
-    const defaultAmt = localMatchRobot.robotId % 100 === 1 ? 10 : 100;
-    return {
-      kind: 'ammo',
-      remainingSeconds: ammoDelay,
-      totalSeconds: 6,
-      amount:
-        localMatchRobot.pendingAmmoAmount && localMatchRobot.pendingAmmoAmount > 0
-          ? localMatchRobot.pendingAmmoAmount
-          : defaultAmt,
-    };
-  }
-  if (healDelay > 0.05) {
-    return {
-      kind: 'hp',
-      remainingSeconds: healDelay,
-      totalSeconds: 6,
-      amount:
-        localMatchRobot.pendingHealAmount && localMatchRobot.pendingHealAmount > 0
-          ? localMatchRobot.pendingHealAmount
-          : Math.round(localMatchRobot.maxHp * 0.6),
-    };
-  }
-  return null;
+  const ammo: PendingDeliveryItem | null = ammoDelay > 0 ? {
+    kind: 'ammo',
+    remainingSeconds: ammoDelay,
+    totalSeconds: REMOTE_DELAY_SECONDS,
+    amount: localMatchRobot.pendingAmmoAmount ?? 0,
+  } : null;
+  const hp: PendingDeliveryItem | null = healDelay > 0 ? {
+    kind: 'hp',
+    remainingSeconds: healDelay,
+    totalSeconds: REMOTE_DELAY_SECONDS,
+    amount: localMatchRobot.pendingHealAmount ?? 0,
+  } : null;
+  if (!ammo || !hp) return ammo ?? hp;
+  return ammoDelay >= healDelay ? { ...ammo, concurrent: hp } : { ...hp, concurrent: ammo };
 }
 
 export function deriveRuneView(
   snapshot: MatchSnapshot,
-  { localMatchRobot, selectedRobotId, isSpectator, isArenaScreen }: PlayerView,
+  { localMatchRobot, isSpectator, isArenaScreen }: PlayerView,
   anyModalOpen: boolean,
   runeSides: readonly [RuneSideState, RuneSideState],
 ) {
   const teamRuneSide = localMatchRobot?.team === 'blue' ? runeSides[1] : runeSides[0];
-  const localSlotNum = selectedRobotId % 100;
-  const isInfantrySeat = !isSpectator && (localSlotNum === 3 || localSlotNum === 4 || localSlotNum === 5);
-
-  // Official BigRuneStatus gate (`GameAssembly.dll` RVA 0x3DA70B):
-  // Logged-in Infantry, online, alive, no modal open, 7V7 idle rune with opportunities >= 1.
-  const canActivatePowerRune = Boolean(
-    isArenaScreen &&
-      !anyModalOpen &&
-      isInfantrySeat &&
-      snapshot.arenaId === 'rmuc2027_7v7' &&
-      (snapshot.stage === MatchStage.NotStarted || snapshot.stage === MatchStage.InProgress) &&
-      localMatchRobot?.isOnline &&
-      localMatchRobot.isAlive &&
-      !localMatchRobot.isRedCardEjected &&
-      teamRuneSide.stage === 0 &&
-      teamRuneSide.opportunities >= 1,
-  );
+  const canActivatePowerRune = isArenaScreen && !anyModalOpen && !isSpectator &&
+    canUseOperatorRune(snapshot, localMatchRobot) &&
+    teamRuneSide.stage === 0 && teamRuneSide.opportunities >= 1;
 
   const largeRuneDetails: LargeRuneScoreState | null =
     !isSpectator && snapshot.arenaId === 'rmuc2027_7v7'

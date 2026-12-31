@@ -135,9 +135,12 @@ describe('WT-43 Legacy P0 & P1 Regressions Suite', () => {
         stage: MatchStage.InProgress,
         elapsedSeconds: 30,
         redGold: 500,
-        robots: [makeRobot({ robotId: 3, isAlive: false, hp: 0, isOnline: true, level: 1 })],
+        robots: [makeRobot({ robotId: 3, isAlive: false, hp: 0, isOnline: true, level: 1, respawnRemainingSeconds: 5 })],
       });
       expect(canOpenRespawnModal(deadSnap, 3)).toBe(true);
+      expect(canOpenRespawnModal({
+        ...deadSnap, robots: [{ ...deadSnap.robots[0], respawnRemainingSeconds: 0 }],
+      }, 3)).toBe(false);
 
       // Insufficient gold during InProgress (cost = ceil(30/60)*80 + 1*20 = 100)
       expect(canOpenRespawnModal({ ...deadSnap, redGold: 99 }, 3)).toBe(false);

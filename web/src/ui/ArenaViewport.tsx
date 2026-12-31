@@ -5,6 +5,7 @@ import { simMasterRuntime } from '@/app/SimMasterRuntime';
 import { useAppStore } from '@/store';
 import { ControlHintStrip } from '@/ui/common';
 import { ArenaHudRoot } from '@/ui/hud';
+import { slowdownLabel } from '@/ui/hud/scoreboard/SlowdownStatus';
 import { RenderProgressOverlay } from './arena/RenderProgressOverlay';
 import { GlobalTopChromeView } from '@/ui/arena/GlobalTopChromeView';
 import { HudConsole } from '@/ui/arena/HudConsole';
@@ -16,6 +17,7 @@ import {
   toggleArenaVt13, updateDirectParams,
 } from './viewport/arenaCommands';
 import { ArenaMarkers } from './viewport/ArenaMarkers';
+import { EjectedPlayerFrame } from './viewport/EjectedPlayerFrame';
 import { derivePlayerView, deriveRuneView, pendingDeliveryFor } from './viewport/playerView';
 import { useArenaMinimap, useHudMembers } from './viewport/useArenaHud';
 import { useArenaInput } from './viewport/useArenaInput';
@@ -133,6 +135,14 @@ export function ArenaViewport({ blockingSplash = false, assetProgressVisible = f
           freezeVisible ? 'opacity-100' : 'opacity-0'
         }`}
       />
+      {isArenaScreen && !isSpectator && localMatchRobot && (
+        <EjectedPlayerFrame
+          key={`${arenaId}:${selectedRobotId}:${snapshot.resetSequence}`}
+          source={controllerRef}
+          ready={visibility.arenaVisualReady && snapshot.arenaId === arenaId}
+          ejected={competitionBlocked && penaltyState?.kind === 'red'}
+        />
+      )}
       {isArenaScreen && !competitionBlocked && !isSpectator && selectedRobotId > 0 && openOverlays.positionIndicators && (
         <ArenaMarkers
           selectedRobotId={selectedRobotId}
@@ -216,6 +226,7 @@ export function ArenaViewport({ blockingSplash = false, assetProgressVisible = f
           {!roomDialogOpen && (
             <GlobalTopChromeView
               showRobotPill={!isSpectator && !competitionBlocked}
+              slowdown={competitionBlocked ? undefined : slowdownLabel(perfStats)}
               onOpenPlayerSettings={panels.togglePlayerSettings}
               onRobotAction={handlePlayerAction}
               onDirectParamsChange={updateDirectParams}
