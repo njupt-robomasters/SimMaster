@@ -25,7 +25,7 @@ string linuxPath(const fs::path &file) {
 Strings Mounts::distros() {
     Strings result;
 #ifdef _WIN32
-    if (opts.loopbackOnly || !fs::is_regular_file(wsl())) return result;
+    if (opts.loopbackOnly || opts.noAutoMount || !fs::is_regular_file(wsl())) return result;
     auto text = run(wsl(),{"--list","--verbose"},5s,{{"WSL_UTF8","1"}});
     if (text.find('\0') != string::npos) {
         std::wstring wide(text.size()/2,L'\0');
@@ -47,7 +47,7 @@ Strings Mounts::distros() {
 bool Mounts::hold(const string &distro, bool enabled) {
 #ifdef _WIN32
     if (!enabled) keepAlive.reset();
-    else if (!opts.loopbackOnly && (!keepAlive || !keepAlive->running())) {
+    else if (!opts.loopbackOnly && !opts.noAutoMount && (!keepAlive || !keepAlive->running())) {
         keepAlive = std::make_unique<Child>(wsl(),Strings{"-d",distro,"--exec","/bin/cat"});
         return true;
     }
@@ -58,7 +58,7 @@ bool Mounts::interactive() const {
 #if defined(_WIN32) || defined(__APPLE__)
     return false;
 #else
-    return !opts.loopbackOnly && geteuid() != 0;
+    return !opts.loopbackOnly && !opts.noAutoMount && geteuid() != 0;
 #endif
 }
 Json Mounts::helper(const string &distro, Strings args, UsbServer *server, bool closing) {
@@ -108,7 +108,7 @@ Json Mounts::helper(const string &distro, Strings args, UsbServer *server, bool 
     return result;
 }
 void Mounts::attach(UsbServer &server, const string &distro, int bus, const string &protocol, const string &link) {
-    if (opts.loopbackOnly) return;
+    if (opts.loopbackOnly || opts.noAutoMount) return;
     Strings args{"--host","127.0.0.1","--port",to_string(server.port()),"--bus","1-"+to_string(bus),"--replace"};
 #ifdef _WIN32
     args.insert(args.end(),{"--reverse","--protocol",protocol});

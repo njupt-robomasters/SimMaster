@@ -10,6 +10,7 @@ class Scanner {
     Data data;
     struct State {
         uint64_t stamp = 0;
+        bool raySlice = false;
         bool sweep = false;
         std::vector<double> state, dimensions;
     };
@@ -18,7 +19,7 @@ class Scanner {
     std::atomic<unsigned> head{0}, tail{0};
     struct Sensor { Mount mount; Vec velocity{}; uint64_t last = 0; };
     std::vector<Sensor> sensors;
-    uint64_t sweep = 0;
+    uint64_t slice = 0;
     void rays(const Sensor &sensor, Scan &scan);
 public:
     const Json mounts;
