@@ -35,7 +35,7 @@
 
 生成 `build/web/` 后，从仓库根运行 [`node scripts/star-e2e/run.mjs`](../../scripts/star-e2e/run.mjs)。两个[哑 MQTT Broker](../../scripts/star-e2e/broker.mjs) 和预览服务各监听 `127.0.0.1:0`。每名玩家用独立 Chrome 配置，`--headless=new --mute-audio`。报告、日志、截图均存 `tmp/star/e2e-*/`。保留真实 ICE、DTLS、SCTP 和四条 DataChannel，排除外部 STUN、TURN 与公共信令。压测前清场，失败或超时同样回收全部子进程。
 
-不带场景名时运行全部 16 组。定位问题时按需运行切片，例如 `node scripts/star-e2e/run.mjs guestOffline ownerReload`。独立校验故障注入可用 `node --test scripts/star-e2e/broker.test.mjs`。
+不带场景名时运行默认场景。定位问题时按需运行切片，例如 `node scripts/star-e2e/run.mjs guestOffline ownerReload`。独立校验故障注入可用 `node --test scripts/star-e2e/broker.test.mjs`。
 
 | 场景 | 操作与判据 |
 | --- | --- |
@@ -48,6 +48,15 @@
 | 慢机 | `lag` 以 `Emulation.setCPUThrottlingRate(6)` 模拟约 8 FPS 渲染 15 s。另阻塞客机主线程 3.5 s 后立即跑检查。核对本机降速只影响本车，无误切主、冻结、假重连和 MQTT 重建 |
 | 自动收回与诊断 | 查房间面板和 DOM，确认无「收回房主」按钮。导出 ZIP，核对 `events.jsonl` 中 `cat=NET` 和 `logs/frontend.log` 中 `[NET]` 的节点、连接路径、入房、提示与交接记录，排查高频包、密码和凭证泄漏 |
 | 截图与错误 | 发布 `simmaster/v1/lobby/9.9.9/654321` 乱码。展开异版折叠框，核对 `#654321 · v9.9.9` 和禁用按钮。输码应报版本不一致，错误密码 <1 s 报「房间密码错误」。目检大厅、成员列表与 UID 悬停、实际路径与 RTT、顶部黄条及「暂时无法连接房主」阻塞框。无网络类型或拓扑入口，零黑屏、错位、控制台错误和未捕获异常 |
+
+### 手机横屏与桌面互通
+
+构建 Web 后执行 `node scripts/star-e2e/run.mjs mobile mobileRoom`。使用支持安全区模拟的 Chromium，检查每个控件中心的实际命中目标和触控发送后的比赛状态。
+
+1. 844×390 和带安全区的 915×412 覆盖 HUD、抽屉、大地图、画质、战车和系统。667×375 复查窄屏，切到竖屏和平板，验证输入释放、布局复位及手机无 MCU、外设入口。
+2. 按住移动摇杆，同时滑瞄、开火。分别验证双指与三指预设，修改主火位置再入场。打开地图应立即停火，关闭后不能自动续射。
+3. 复核 O/I、H、P、F1、R，实际执行买活，核对费用和确认点隔离。手机建房后桌面端加入，实测双方扶正权限及开火同步。退出时连续提示不得遮挡确认框。
+4. 模拟视口无法覆盖系统手势和横屏授权。另在 iOS Safari 和 Android Chrome 真机核实全屏拒绝回退、刘海安全区与后台返回。
 
 ### 合流与跨网终验
 
