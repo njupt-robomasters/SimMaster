@@ -332,7 +332,8 @@ async function renderAssets(srcDir, stageDir, catalog, config, calibrationOverri
           if (!paths.has(resolved)) throw new Error('Missing texture for ' + relPath + ': ' + uri);
         }
       } else if (ext === '.png' && textures.enabled && raw.length >= textures.minBytesToConvert &&
-          textures.includePrefixes.some((prefix) => relPath.startsWith(prefix)) && !/floor-(print|nir905)[.]png$/.test(relPath)) {
+          textures.includePrefixes.some((prefix) => relPath.startsWith(prefix)) &&
+          !/(floor-print|floor-nir905|armor-matrix)[.]png$/.test(relPath)) {
         const encoded = await worker.encode(raw, textures.quality, 2048);
         if (encoded && encoded.length < raw.length) {
           converted.add(relPath);

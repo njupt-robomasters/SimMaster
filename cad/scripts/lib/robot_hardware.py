@@ -17,7 +17,7 @@ FINISHES = {
     'rubber': ((.015, .017, .021), .90, 0.),
     'friction_rubber': ((.80, .80, .80), .90, 0.),
 }
-WINDOWS = {'sticker', 'armor_led', 'health_bar', 'aux_led'}
+WINDOWS = {'health_bar', 'aux_led'}
 
 # Main envelopes include the casing only. Do not grow them over adjacent drive
 # sprockets, pulleys, bearings, mounting brackets or LED diffusers.
@@ -159,21 +159,29 @@ def armor_frames(mounts, link):
     for mount in mounts.get('armor', []):
         if mount['parentLink'] != link:
             continue
-        normal = np.asarray(mount['outwardNormalMj'], dtype=float)
+        normal = np.array(mount['outwardNormalMj'], dtype=float)
+        normal /= np.linalg.norm(normal)
         lateral = np.cross([0, 0, 1], normal)
-        lateral /= np.linalg.norm(lateral)
+        length = np.linalg.norm(lateral)
+        lateral = lateral / length if length > 1e-8 else np.array([1., 0., 0.])
         yield np.asarray(mount['localPosMj']) * 1000, np.column_stack(
             (normal, lateral, np.cross(normal, lateral)))
 
 
 def in_armor_module(part, points, faces, frames):
-    # The load cells, fasteners and side strips are inside the 141 x 135 mm
-    # housing. Check the entire solid, so external backing plates stay editable.
+    # Recognise complete solids in the original module envelope. Keep external
+    # supports and backing plates even if a fastening tip enters this volume.
     for origin, axes in frames:
-        if np.any(np.abs((part.center - origin) @ axes + [9.5, 0, 0]) > [12, 72, 69]):
+        if np.any(np.abs((part.center - origin) @ axes + [9.5, 0, 0]) > [13, 72, 69]):
             continue
         local = (points[np.unique(faces[part.faces])] - origin) @ axes
         if np.all(abs(local + [9.5, 0, 0]) <= [10, 71, 68]):
+            return True
+        # A complete V1.1.0 housing includes the 2.5 mm lip and the 22.1 mm
+        # rear bosses. Only expand the depth gate for a full-size casing.
+        if (np.ptp(local[:, 1:], axis=0) > [135, 120]).all() and np.all(
+            abs(local + [9.8, 0, 0]) <= [12.5, 71, 68]
+        ):
             return True
     return False
 
@@ -186,11 +194,11 @@ def identify(parts, meshes, mounts, link, authored, wheel):
     rings, drives, housings = [], [], []
     for part in parts:
         hint, points, faces = meshes[part.primitive]
-        if authored and hint in FINISHES:
-            part.group, part.reason = hint, 'authored hardware'
-            continue
         if in_armor_module(part, points, faces, frames):
             part.group, part.reason = 'armor_body', 'armor module'
+            continue
+        if authored and hint in FINISHES:
+            part.group, part.reason = hint, 'authored hardware'
             continue
         size = np.sort(part.size)
         if rear and link == rear['mountLink']:

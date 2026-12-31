@@ -69,6 +69,14 @@
       "g_retro": 0,
       "t_glass": 0
     },
+    "matte_black_polycarbonate": {
+      "rho_d": 0.06,
+      "k_s": 4,
+      "sigma_s": 0.12,
+      "alpha": 0.90,
+      "g_retro": 0,
+      "t_glass": 0
+    },
     "acrylic_fence": {
       "rho_d": 0.08,
       "k_s": 22,
@@ -96,8 +104,7 @@
     "rubber": "carbon_matte",
     "friction_rubber": "carbon_matte",
     "motor": "anodized_black_aluminum",
-    "sticker": "retro_3m_tape",
-    "armor_led": "acrylic_fence",
+    "armor_screen": "matte_black_polycarbonate",
     "health_bar": "acrylic_fence",
     "aux_led": "acrylic_fence",
     "pvc_floor": "arena_pvc_floor",

@@ -14,11 +14,9 @@ import shapely
 import trimesh
 from scipy.spatial import ConvexHull
 from scipy.spatial.transform import Rotation
-from scipy.sparse import coo_matrix
-from scipy.sparse.csgraph import connected_components
 
 from OCP.BRep import BRep_Tool
-from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Surface
+from OCP.BRepAdaptor import BRepAdaptor_Surface
 from OCP.GeomAbs import GeomAbs_Cylinder
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse
 from OCP.BRepBuilderAPI import (
@@ -34,30 +32,30 @@ from OCP.BRepPrimAPI import (
     BRepPrimAPI_MakePrism,
 )
 from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt, gp_Trsf, gp_Vec
-from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_REVERSED, TopAbs_SHELL, TopAbs_SOLID
+from OCP.TopAbs import TopAbs_FACE, TopAbs_REVERSED, TopAbs_SHELL, TopAbs_SOLID
 from OCP.TopLoc import TopLoc_Location
-from OCP.TopoDS import TopoDS, TopoDS_Shape
+from OCP.TopoDS import TopoDS
 
+from . import armor
+from .armor import UPRIGHT_MM, placed
 from .derived import add_surface, add_hull, gltf_to_mj_pts, write_arena_xml
 from .occt_gltf import SHARED_TEXTURES, Geometry, field_material, bbox_of, explore, make_mesh_params, surface_normals
 
 
-SOURCE_7V7_SHA256 = "a5ad3ede3b7674fc98f2e73b71717216383cb2b4b5dcdbe900c2038918bea8e0"
+SOURCE_7V7_SHA256 = "c41256f923d4f9e4abd72b41892f5a75a8a5c6e9533e7e9a33cade7ea45ad352"
 CORE_CLEARANCE = 0.006 * np.array([0.713690063, 0.0, 0.700461629])
 
 NODES = {
-    "base": [(106, 4774230), (107, 4774235), (109, 4774230), (110, 4774235)],
-    "station": [(39, 3749785), (40, 3749790), (57, 3749785), (58, 3749790)],
-    "energy": [(6, 1354614), (7, 1354619)],
-    "core": [(8, 1751924), (9, 1751924)],
+    "base": [(389, 4998292), (390, 4998297), (386, 4998292), (387, 4998297)],
+    "station": [(128, 3744433), (129, 3744438), (230, 3744433), (231, 3744438)],
+    "energy": [(6, 1271427), (7, 1271432)],
+    "core": [(12, 1920905), (13, 1920910), (15, 1920905), (16, 1920910)],
+    "outpost": [(30, 2583745), (31, 2583750), (27, 2583745), (28, 2583750)],
 }
 
 PROP_REPS = {
-    "outpost": [(2603221, TopAbs_SOLID), (2603226, TopAbs_SHELL)],
-    "base": [(4774230, TopAbs_SOLID), (4774235, TopAbs_SHELL)],
-    "station": [(3749785, TopAbs_SOLID), (3749790, TopAbs_SHELL)],
-    "energy": [(1354614, TopAbs_SOLID), (1354619, TopAbs_SHELL)],
-    "core": [(1751924, TopAbs_SHELL)],
+    name: [(parts[0][1], TopAbs_SOLID), (parts[1][1], TopAbs_SHELL)]
+    for name, parts in NODES.items()
 }
 
 PROP_CN_NAMES = {
@@ -68,7 +66,6 @@ PROP_CN_NAMES = {
     "outpost": "前哨站",
 }
 
-UPRIGHT_MM = np.array([[1, 0, 0], [0, 0, -1], [0, 1, 0]], dtype=np.float64)
 CENTRES_MM = {
     "base": np.array([11611.0, 0.0, 0.0]),
     "station": np.array([13149.0, -6708.0, 0.0]),
@@ -79,43 +76,28 @@ CENTRES_MM = {
 
 
 def joint_for(reference: int, rank: int, team: int) -> int:
-    if reference == 4774230:
-        if rank in (7, 8, 9):
-            return 2 + 3 * team + {7: 1, 8: 2, 9: 0}[rank]
-        if rank in (0, 1, 24, 25):
+    if reference == 4998292:
+        if rank in (6, 7, 8):
+            return 2 + 3 * team + {6: 0, 7: 2, 8: 1}[rank]
+        if rank >= 18:
             return 22 + team
-    if reference == 4774235:
-        if 47 <= rank < 77:
-            return 2 + 3 * team + (0 if rank < 57 else 2 if rank < 67 else 1)
-        if rank == 0 or rank >= 267:
+    if reference == 4998297:
+        if 56 <= rank < 86:
+            return 2 + 3 * team + (0 if rank < 66 else 2 if rank < 76 else 1)
+        if rank >= 307:
             return 22 + team
-    if (reference == 3749785 and 46 <= rank <= 60) or (reference == 3749790 and 339 <= rank <= 362):
+    if (reference == 3744433 and 46 <= rank <= 60) or (reference == 3744438 and 339 <= rank <= 362):
         return 20 + team
-    if reference == 1354614:
-        return int(14 <= rank <= 51 or 58 <= rank <= 157)
-    if reference == 1354619:
-        return int(83 <= rank <= 102 or 110 <= rank <= 584 or 587 <= rank <= 1061)
-    if reference == 1751924:
-        root = 10 + 3 * team
-        if rank in (21, 22) or 24 <= rank <= 32:
-            return 29 + team
-        if rank < 33:
-            return 0
-        if rank in (33, 34, 35, 36, 37, 38, 39, 40, 69, 72):
-            return root
-        if rank in (41, 42, 43, 44, 71):
-            return root + 1
-        if 45 <= rank <= 50 or rank in (52, 70):
-            return 18 + team
-        if rank in (51, 53, 54, 55, 56, 67, 68):
-            return 31 + team
-        if 1269 <= rank <= 1294 or rank == 1668:
-            return 33 + team
-        if 1502 <= rank <= 1504 or 1658 <= rank <= 1667:
-            return 35 + team
-        if 1295 <= rank <= 1667:
-            return 16 + team
-        return root + 2
+    if reference == 1271427:
+        return int(9 <= rank <= 108)
+    if reference == 1271432:
+        return int(6 <= rank <= 25 or 29 <= rank <= 677)
+    if reference in (1920905, 1920910):
+        from . import tech_core
+        return tech_core.joint_for(reference, rank, team)
+    # The V1.1.0 hub has a separate solid, including the three complete armors.
+    if (reference == 2583745 and rank == 6) or (reference == 2583750 and 85 <= rank <= 170):
+        return 8 + team
     return 0
 
 
@@ -139,32 +121,24 @@ def bindings(name, reference, rank, face_index, material, center, team, finish, 
     group = joint_for(reference, rank, team)
     role = slot = 0
     color = (0.008, 0.055, 1.0) if team else (1.0, 0.006, 0.002)
-    if name == "core":
-        if (
-            material == 2 and (rank < 1295 or 1506 <= rank <= 1511)
-            or rank in (619, 1123) and material == 0
-            or rank in (1305, 1306, 1307)
-        ):
-            role = 9 if rank >= 1295 else 8 if rank in (619, 1123) else 7
-            finish = geometry.material("Tech core LED " + str(role), "robot", (0.65, 0.68, 0.72), 0.38)
-        else:
-            finish = geometry.material("Tech core housing", "metal", (0.009, 0.011, 0.017), 0.71, 0.14)
-    elif name == "base":
-        if reference == 4774230 and rank == 10 and material == -1:
+    if name == "base":
+        if reference == 4998292 and rank == 0 and material == -1:
             finish = geometry.material("Base insignia", "metal", (0.38, 0.39, 0.42), 0.78, 0.14)
-        elif reference == 4774230 and rank in (10, 11, 12, 13, 14, 15):
+        elif reference == 4998292 and rank <= 4:
             finish = geometry.material("Official prop finish", "metal", (0.025, 0.03, 0.039), 0.78, 0.14)
-        elif reference == 4774230 and (rank in (21, 22, 23, 24, 25) or rank in (2, 3, 4) and material == 0):
-            role = 15
-            finish = geometry.material("Armor lenses", "robot", color, 0.42, 0, 18.0)
-        elif finish[5]:
-            role = 5 if finish[2][1] > 0.9 else 2 if 2 <= group <= 7 else 15
-        elif material in (-1, 38, 39, 40, 41) or max(finish[2]) > 0.65:
+        elif reference == 4998292 and rank in (20, 21):
+            role = 15  # Team-color lenses on the moving dart detector.
+            finish = geometry.material("Dart detector lenses", "robot", color, 0.42, 0, 18.0)
+        elif reference == 4998292 and rank == 22 and material == 14:
+            role = 5
+        elif reference == 4998292 and rank in (6, 7, 8) and face_index == 870:
+            role = 2
+        elif material in (-1, 26, 27, 28, 29) or finish[5] or max(finish[2]) > 0.65:
             finish = geometry.material("Official prop finish", "metal", (0.023, 0.026, 0.032), 0.68, 0.14)
     elif name == "station":
-        if reference == 3749785 and rank == 60:
+        if reference == 3744433 and rank == 60:
             finish = geometry.material("Door bracket", "metal", (0.014, 0.017, 0.023), 0.62, 0.24)
-        elif reference == 3749785 and rank == 49 and material == -1:
+        elif reference == 3744433 and rank == 49 and material == -1:
             if face_index in (1398, 1399):
                 finish = geometry.material("Prop LEDs white R", "robot", (1.0, 1.0, 1.0), 0.55, 0, 14.0)
                 role = 11
@@ -172,7 +146,7 @@ def bindings(name, reference, rank, face_index, material, center, team, finish, 
                 finish = geometry.material("Official prop finish", "metal", (0.009, 0.011, 0.017), 0.72, 0.13)
         elif finish[5]:
             finish = geometry.material("Station paint", "metal", color, 0.69, 0.05)
-    elif name == "energy" and (finish[5] or (reference == 1354614 and 58 <= rank < 158 and rank % 10 == 4)):
+    elif name == "energy" and (finish[5] or (reference == 1271427 and 9 <= rank <= 108 and rank % 10 == 5)):
         team = int(center[0] + center[2] < 0)
         horizontal = (center[0] - center[2]) / np.sqrt(2)
         vertical = center[1] - 2.599
@@ -181,12 +155,6 @@ def bindings(name, reference, rank, face_index, material, center, team, finish, 
         role = 1 if finish[5] else 14
         finish = geometry.material("Prop LEDs " + ("blue" if team else "red"), "robot", color, 0.42, 0, 18.0 if slot == 5 else 28.0)
     return (*finish, f"joint_{group}", role, team, slot, group)
-
-
-def placed(shape, rotation, offset):
-    trsf = gp_Trsf()
-    trsf.SetValues(*np.column_stack([rotation, offset]).flatten())
-    return BRepBuilderAPI_Transform(shape, trsf, False).Shape()
 
 
 def extrusion(size):
@@ -206,11 +174,11 @@ def revision_parts(name: str, shapes: dict, worlds: dict):
     """Synthesize official missing B-Rep detail solids (Base crystal/struts/lower armors/linkages; Station lightbox/bracket)."""
     identity = np.eye(3)
     if name == "station":
-        source = list(explore(shapes[3749785], TopAbs_SOLID))[60]
+        source = list(explore(shapes[3744433], TopAbs_SOLID))[60]
         reflection = gp_Trsf()
         reflection.SetMirror(gp_Ax2(gp_Pnt(0, 0, 0), gp_Dir(1, 0, 0)))
         mirrored = BRepBuilderAPI_Transform(source, reflection, False).Shape()
-        world = worlds[39]
+        world = worlds[128]
         orient = UPRIGHT_MM @ world[:3, :3] @ UPRIGHT_MM.T
         offset = UPRIGHT_MM @ world[:3, 3] * 1000.0 - CENTRES_MM[name]
         yield "可动_滑块镜像支架", 20, 0, placed(mirrored, orient, offset)
@@ -219,12 +187,6 @@ def revision_parts(name: str, shapes: dict, worlds: dict):
         return
     if name != "base":
         return
-    world = worlds[106]
-    solids = list(explore(shapes[4774230], TopAbs_SOLID))
-    source = solids[2]
-    left_lens = solids[23]
-    orient = UPRIGHT_MM @ world[:3, :3] @ UPRIGHT_MM.T
-    offset = UPRIGHT_MM @ world[:3, 3] * 1000.0 - CENTRES_MM[name] + np.array([0.0, 0.0, -397.7])
     flange = BRepPrimAPI_MakeCylinder(212, 27.5).Shape()
     taper = placed(BRepPrimAPI_MakeCone(186, 148, 144.5).Shape(), identity, [0, 0, 27.0])
     pedestal = BRepAlgoAPI_Fuse(flange, taper).Shape()
@@ -241,8 +203,6 @@ def revision_parts(name: str, shapes: dict, worlds: dict):
         yield f"固定_下圈托架_{index+1}", 0, 0, placed(extrusion([78, 92, 12]), turn, turn @ [-127, 0, 644])
         yield f"固定_下圈背托_{index+1}", 0, 0, placed(extrusion([34, 72, 24]), turn, turn @ [-105, 0, 660])
         yield f"固定_护柱_{index+1}", 0, 0, placed(extrusion([16, 18, 299]), turn, turn @ [87, 0, 859.1])
-        yield f"内部_底圈小装甲_{index+1}", 0, 0, placed(source, turn @ orient, turn @ offset)
-        yield f"内部_底圈左灯条_{index+1}", 0, 15, placed(left_lens, turn @ orient, turn @ offset)
         for link in range(2):
             start = turn @ [299, 0, 352 + link * 165]
             rotation = turn @ Rotation.from_euler("y", -0.17).as_matrix()
@@ -255,11 +215,7 @@ def revision_parts(name: str, shapes: dict, worlds: dict):
             )
 
 
-def render_revision_parts(geometry, name: str, shapes: dict, worlds: dict, scene):
-    lenses = set()
-    if name == "base":
-        faces = scene.nodes[106].faces
-        lenses = {i for i, face in enumerate(faces[191:743]) if face.material == 0}
+def render_revision_parts(geometry, name: str, shapes: dict, worlds: dict):
     p_rev = make_mesh_params(0.30, 0.14, 1.5)
     for label, group, role, shape in revision_parts(name, shapes, worlds):
         if not BRepCheck_Analyzer(shape).IsValid():
@@ -294,18 +250,7 @@ def render_revision_parts(geometry, name: str, shapes: dict, worlds: dict, scene
                     1.8 if role == 13 else 6.0,
                 )
             default = (*finish, f"joint_{joint}", role, team, 0, joint)
-            for face_index, raw in enumerate(explore(shape, TopAbs_FACE)):
-                binding = default
-                if label.startswith("内部_底圈左灯条"):
-                    binding = (
-                        *geometry.material("Prop LEDs " + ("blue" if team else "red"), "robot", tint, 0.42, 0, 18.0),
-                        "joint_0", 15, team, 0, 0,
-                    )
-                elif label.startswith("内部_底圈小装甲") and face_index in lenses:
-                    binding = (
-                        *geometry.material("Armor lenses", "robot", tint, 0.42, 0, 12.0),
-                        "joint_0", 15, team, 0, 0,
-                    )
+            for raw in explore(shape, TopAbs_FACE):
                 face = TopoDS.Face(raw)
                 loc = TopLoc_Location()
                 mesh = BRep_Tool.Triangulation_s(face, loc)
@@ -322,50 +267,22 @@ def render_revision_parts(geometry, name: str, shapes: dict, worlds: dict, scene
                 if face.Orientation() == TopAbs_REVERSED:
                     triangles = triangles[:, ::-1]
                 geometry.triangle_counts["revision solids"]["input"] += len(triangles)
-                geometry.triangles(points, normals, triangles, binding, category="revision solids")
+                geometry.triangles(points, normals, triangles, default, category="revision solids")
 
 
-def is_whitelisted_protected(prop: str, ref: int, rank: int, diag_mm: float, lo_mm: np.ndarray, hi_mm: np.ndarray) -> bool:
-    """
-    HARD WHITELIST GUARD:
-    1. Base (基地): 100% protect ALL internal structures (visible when outer armor opens) AND ALL armor plates/internals!
-    2. Outpost (前哨站): 100% protect ALL armor plates, rotor, and bearing-seam solids (body_id 1..42).
-    3. All props: protect any body with diag >= 36 mm, any armor/lens/LED/moving-joint part, or gap-visible piece.
-    """
-    if diag_mm >= 36.0:
+def is_whitelisted_protected(prop, ref, rank, diag_mm, limit):
+    # Retain whole interiors, optical/electrical modules, and all moving hardware.
+    # Never run the enclosed-fastener test on a tower or the articulated core.
+    if prop in ("base", "outpost", "core") or diag_mm >= limit:
         return True
-    if prop == "base":
-        # Protect 100% of Base solids (#4774230) AND 100% of Base inner tower / armor / crown / linkage shells!
-        return True
-    if prop == "outpost":
-        # Protect 100% of Outpost armor plates, LEDs, rotor, and bearing seam bodies.
-        return True
-    if prop == "station":
-        # Protect door/bracket/R-logo/window solids and anything on the moving gate (joint 20)
-        if ref == 3749785 and (46 <= rank <= 60):
-            return True
-        if ref == 3749790 and (339 <= rank <= 362):
-            return True
-    if prop == "energy":
-        # Protect all LED/armor hit target plates and moving rotor blades
-        if ref == 1354614 and (58 <= rank < 158 and rank % 10 == 4):
-            return True
-    if prop == "core":
-        # Protect all LED ticks, dial indicators, socket face & moving joint references
-        if rank in (21, 22, 34, 38, 41, 51, 57, 619, 1123, 1287, 1296, 1305, 1306, 1307):
-            return True
-        if 1506 <= rank <= 1511:
-            return True
-    return False
+    return joint_for(ref, rank, 0) != 0
 
 
 def analyze_hidden_fasteners(shapes: dict, max_fastener_diag_mm: float = 36.0):
     """
     Step 1 STEP-level solid/shell visibility analyzer.
-    Finds strictly enclosed micro-fasteners (screws, nuts, washers, internal pins/bearings) inside
-    Station, Energy, and Core housings while 100% whitelisting ALL Base internals and ALL Armor internals.
-    Uses multi-direction AABB containment + exterior occlusion checks (strictly conservative: never deletes
-    any part on the outer boundary or near open gaps!).
+    Test small static parts against the station and energy housings in local millimetres.
+    Preserve the base, outpost and core assemblies in full.
     """
     pruned = {}
     audit = {}
@@ -396,7 +313,7 @@ def analyze_hidden_fasteners(shapes: dict, max_fastener_diag_mm: float = 36.0):
             for rank, (lo, hi) in enumerate(boxes):
                 total_bodies += 1
                 diag = float(np.linalg.norm(hi - lo))
-                if is_whitelisted_protected(prop, ref, rank, diag, lo, hi):
+                if is_whitelisted_protected(prop, ref, rank, diag, max_fastener_diag_mm):
                     protected_count += 1
                     continue
                 candidate_count += 1
@@ -426,75 +343,6 @@ def analyze_hidden_fasteners(shapes: dict, max_fastener_diag_mm: float = 36.0):
     return pruned, audit
 
 
-def bearing_partition_topological(body_shape: TopoDS_Shape, axis_xz_mm: np.ndarray):
-    """
-    Exact B-Rep topological adjacency partition for Outpost body_id=7 (4,422 faces -> 2,899 rotor faces).
-    Immune to mesh tessellation density changes because adjacency comes directly from OCCT B-Rep edges!
-    """
-    faces = [TopoDS.Face(f) for f in explore(body_shape, TopAbs_FACE)]
-    n_faces = len(faces)
-    face_map = {}
-    for idx, f in enumerate(faces):
-        face_map[f.TShape()] = idx
-
-    # Find shoulder height from r=41mm ring vertices across faces
-    ring_ys = []
-    for f in faces:
-        loc = TopLoc_Location()
-        tri = BRep_Tool.Triangulation_s(f, loc)
-        if not tri or tri.NbNodes() == 0:
-            continue
-        trsf = loc.Transformation()
-        pts = np.array([tri.Node(i).Transformed(trsf).Coord() for i in range(1, tri.NbNodes() + 1)])
-        r = np.linalg.norm(pts[:, [0, 2]] - axis_xz_mm, axis=1)
-        hit = pts[np.isclose(r, 41.0, atol=0.15)]
-        if len(hit):
-            ring_ys.append(hit[:, 1].max())
-    if not ring_ys:
-        raise ValueError("Outpost bearing shoulder ring not found")
-    shoulder = float(max(ring_ys))
-
-    # Build face-face adjacency directly from shared OCCT B-Rep edges, cutting edges on the bearing seam
-    edge_groups = defaultdict(list)
-    edge_sample = {}
-    for fid, f in enumerate(faces):
-        for raw_e in explore(f, TopAbs_EDGE):
-            e = TopoDS.Edge(raw_e)
-            key = e.TShape()
-            edge_groups[key].append(fid)
-            if key not in edge_sample:
-                edge_sample[key] = e
-
-    rows, cols = [], []
-    for key, fids in edge_groups.items():
-        if len(fids) < 2:
-            continue
-        edge = edge_sample[key]
-        if BRep_Tool.Degenerated_s(edge):
-            continue
-        curve = BRepAdaptor_Curve(edge)
-        u0, u1 = curve.FirstParameter(), curve.LastParameter()
-        pts = np.array([curve.Value(u).Coord() for u in (u0, 0.5 * (u0 + u1), u1)])
-        if np.all(np.abs(pts[:, 1] - shoulder) < 0.05) and np.linalg.norm(pts[:, [0, 2]] - axis_xz_mm, axis=1).max() < 142.0:
-            continue
-        uniq = list(dict.fromkeys(fids))
-        for a in range(len(uniq)):
-            for b in range(a + 1, len(uniq)):
-                rows.append(uniq[a])
-                cols.append(uniq[b])
-                rows.append(uniq[b])
-                cols.append(uniq[a])
-
-    graph = coo_matrix((np.ones(len(rows)), (rows, cols)), shape=(n_faces, n_faces))
-    _, comp = connected_components(graph, directed=False)
-    rotating = comp == comp[0]
-    if int(rotating.sum()) != 2899 or int(np.bincount(comp).max()) != 2899:
-        raise ValueError(
-            f"Bearing topological partition changed: rotating={int(rotating.sum())}, max_comp={int(np.bincount(comp).max())}"
-        )
-    return rotating
-
-
 def _build_body_topology(shapes: dict, reps: dict):
     """Extract per-body meshed-face maps and analytic cylinder axes directly from in-memory OCCT B-Reps."""
     bodies = defaultdict(list)
@@ -502,8 +350,8 @@ def _build_body_topology(shapes: dict, reps: dict):
         sh = shapes[ref]
         for body in explore(sh, kind):
             cylinders = []
-            orig_face_indices = []
-            for orig_idx, raw_f in enumerate(explore(body, TopAbs_FACE)):
+            face_count = 0
+            for raw_f in explore(body, TopAbs_FACE):
                 face = TopoDS.Face(raw_f)
                 surf = BRepAdaptor_Surface(face)
                 if surf.GetType() == GeomAbs_Cylinder:
@@ -512,275 +360,241 @@ def _build_body_topology(shapes: dict, reps: dict):
                 loc = TopLoc_Location()
                 tri = BRep_Tool.Triangulation_s(face, loc)
                 if tri and tri.NbTriangles() > 0:
-                    orig_face_indices.append(orig_idx)
-            bodies[ref].append(
-                dict(
-                    representation=ref,
-                    faceCount=len(orig_face_indices),
-                    origFaceIndices=orig_face_indices,
-                    cylinders=cylinders,
-                )
-            )
+                    face_count += 1
+            bodies[ref].append(dict(faceCount=face_count, cylinders=cylinders))
     return bodies
 
 
-OUTPOST_ROTORS = set(range(7, 23)) | {49, 50, 51}
-
-
 def outpost_shaft(shapes):
-    outpost_reps = {2603221: TopAbs_SOLID, 2603226: TopAbs_SHELL}
-    outpost_topo = _build_body_topology(shapes, outpost_reps)
-    outpost_bodies = outpost_topo[2603221] + outpost_topo[2603226]
-    cylinders = np.array(outpost_bodies[6]["cylinders"])
-    bearings = cylinders[(np.abs(cylinders[:, 4]) > 0.999999) & np.isclose(cylinders[:, 6], 95.0)]
-    axis = np.median(bearings[:, [0, 2]], axis=0)
-    coaxial = cylinders[
-        (np.abs(cylinders[:, 4]) > 0.999999) & (np.linalg.norm(cylinders[:, [0, 2]] - axis, axis=1) < 0.001)
+    bodies = _build_body_topology(shapes, dict(PROP_REPS["outpost"]))
+    solids = bodies[2583745]
+    if len(solids) != 13 or len(bodies[2583750]) != 223:
+        raise ValueError("Unexpected 261201 outpost topology")
+    cylinders = np.array(solids[6]["cylinders"])
+    bearings = cylinders[(np.abs(cylinders[:, 4]) > .999999) & np.isclose(cylinders[:, 6], 41)]
+    if len(bearings) != 2 or np.ptp(bearings[:, :3], axis=0).max() > .001:
+        raise ValueError("Outpost 41 mm shaft is not concentric")
+    center = bearings[:, :3].mean(axis=0)
+    foot = next(explore(shapes[2583745], TopAbs_SOLID))
+    origin = outpost_origin(foot, center[[0, 2]])
+    return bodies, origin, (center - origin) * .001
+
+
+def outpost_origin(foot, axis):
+    # Exact local foot plane shared by inspection STEP and GLB. Avoid BRep bounding-box padding.
+    bottom = []
+    for raw in explore(foot, TopAbs_FACE):
+        loc = TopLoc_Location()
+        mesh = BRep_Tool.Triangulation_s(TopoDS.Face(raw), loc)
+        if mesh and mesh.NbNodes():
+            trsf = loc.Transformation()
+            bottom.extend(mesh.Node(i).Transformed(trsf).Y() for i in range(1, mesh.NbNodes() + 1))
+    return np.array([axis[0], min(bottom), axis[1]])
+
+
+def patched_components(prop, shapes, worlds, pruned_map, labels):
+    """Place the same revision solids and joint members into the local inspection STEP."""
+    if prop == "outpost":
+        _, origin, _ = outpost_shaft(shapes)
+    for (node, ref), (_, kind) in zip(NODES[prop][:2], PROP_REPS[prop], strict=True):
+        world = worlds[node]
+        rotation = UPRIGHT_MM @ world[:3, :3] @ UPRIGHT_MM.T
+        offset = UPRIGHT_MM @ world[:3, 3] * 1000 - CENTRES_MM[prop]
+        if prop == "outpost":
+            rotation, offset = UPRIGHT_MM, -UPRIGHT_MM @ origin
+        for rank, shape in enumerate(explore(shapes[ref], kind)):
+            if rank in pruned_map[prop][str(ref)] or (ref == 3744433 and rank == 53):
+                continue
+            group = joint_for(ref, rank, 0)
+            title = labels.get(group, "固定_底座外框")
+            if prop == "outpost":
+                title = "可动_转子与装甲" if group == 8 else "固定_立柱与底座"
+            if ref == 4998292 and rank in (15, 16, 17):
+                title = "固定_上圈点阵装甲"
+                if rank == 17:
+                    for index in range(3):
+                        turn = Rotation.from_euler("z", -120 * index, degrees=True).as_matrix()
+                        yield f"内部_下圈点阵装甲_{index+1}", placed(shape, turn @ rotation, turn @ (offset - [0, 0, 397.7]))
+            corr = UPRIGHT_MM @ CORE_CLEARANCE * 1000 if prop == "core" and group in (16, 35) else 0
+            yield title + ("_实体" if kind == TopAbs_SOLID else "_曲面") + str(rank + 1), placed(shape, rotation, offset + corr)
+    for label, _, _, shape in revision_parts(prop, shapes, worlds):
+        yield label, shape
+
+
+def _chunks(node, topology):
+    cursor = 0
+    for rank, body in enumerate(topology):
+        count = body["faceCount"]
+        chunk = node.faces[cursor:cursor + count]
+        if len(chunk) != count:
+            raise ValueError(f"Truncated {node.name} at body {rank}")
+        yield rank, chunk
+        cursor += count
+    if cursor != len(node.faces):
+        raise ValueError(f"Unmapped {node.name} surfaces")
+
+
+def _geometry_batches(geometry, batches, matrix, pivot=None):
+    for key, chunk in batches.items():
+        offsets = np.cumsum([0] + [len(face.points) for face in chunk[:-1]])
+        triangles = np.concatenate([face.indices + k for k, face in zip(offsets, chunk, strict=True)])
+        points = np.concatenate([face.points for face in chunk]) @ matrix[:3, :3].T + matrix[:3, 3]
+        if key[7] == "rotor_armor":
+            points -= pivot
+        normals = np.concatenate([face.normals for face in chunk]) @ matrix[:3, :3].T
+        geometry.triangle_counts["official STEP"]["input"] += len(triangles)
+        geometry.triangles(points, normals, triangles, key, category="official STEP")
+
+
+def _base_module(geometry, chunk, matrix, team, slot, assets_dir):
+    # The middle module and its two siblings share a B-Rep, but the ordering
+    # of two seam faces differs. Locate the optical face by its STEP geometry.
+    screen, = (face for face in chunk if len(face.points) == 56 and len(face.indices) == 54
+               and np.linalg.norm(np.ptp(face.points, axis=0)) > .14)
+    armor.add_screen(geometry, screen, matrix, "base", slot, team)
+    finish = geometry.material("Armor housing", "robot", armor.BODY, .55, .6)
+    key = (*finish, "joint_0", 0, team, 0, 0)
+    _geometry_batches(geometry, {key: [f for f in chunk if f is not screen]}, matrix)
+    if team == 0 and slot == 0:
+        armor.export_shared_module(assets_dir, chunk, screen, matrix)
+        # The inner set is a three-way copy of the forward module. Preserve
+        # the measured clocking of the original, including its cable exit.
+        source_axes, source = armor.plate_frame(armor.MOUNTS["base"]["red"][0])
+        for side, mounts in enumerate(armor.MOUNTS["base"].values()):
+            for i, mount in enumerate(mounts[3:], 3):
+                axes, dest = armor.plate_frame(mount)
+                rotation = axes @ source_axes.T
+                local = np.eye(4)
+                local[:3, :3] = UPRIGHT_MM.T @ rotation @ UPRIGHT_MM
+                local[:3, 3] = UPRIGHT_MM.T @ (dest - rotation @ source) * .001
+                _base_module(geometry, chunk, local @ matrix, side, i, assets_dir)
+
+
+def _export_fixed(scene, name, assets_dir):
+    titles = {"base": "基地_261201", "station": "/飞镖发射井/", "energy": "能量机关"}
+    geometry = Geometry(tex_prefix="../" + SHARED_TEXTURES)
+    bodies = _build_body_topology(scene.shapes, dict(PROP_REPS[name]))
+    for node_id, ref in NODES[name]:
+        node = scene.nodes[node_id]
+        matrix = node.world
+        team = int(matrix[0, 3] < 0)
+        pruned = set(scene.pruned[name][str(ref)])
+        batches = defaultdict(list)
+        for rank, chunk in _chunks(node, bodies[ref]):
+            if rank in pruned or (ref == 3744433 and rank == 53):
+                continue
+            if ref == 4998292 and rank in (15, 16, 17):
+                slot = (2, 1, 0)[rank - 15] if not team else (1, 2, 0)[rank - 15]
+                _base_module(geometry, chunk, matrix, team, slot, assets_dir)
+                continue
+            mins = np.array([pr.points.min(0) for pr in chunk])
+            maxs = np.array([pr.points.max(0) for pr in chunk])
+            center = (mins.min(0) + maxs.max(0)) * .5 @ matrix[:3, :3].T + matrix[:3, 3]
+            for index, face in enumerate(chunk):
+                rgb = scene.color(face.material)
+                finish = field_material(geometry, rgb, False, False, titles[name], matrix[0, 3])
+                key = bindings(name, ref, rank, index, face.material, center, team, finish, geometry)
+                if ref == 4998292 and rank == 0 and face.material == -1:
+                    position = face.center @ matrix[:3, :3].T + matrix[:3, 3]
+                    if abs(position[2]) > .16 or position[1] < .32:
+                        key = (*geometry.material("Base frame", "metal", (.022, .026, .031), .78, .14), *key[7:])
+                batches[key].append(face)
+        _geometry_batches(geometry, batches, matrix)
+    render_revision_parts(geometry, name, scene.shapes, [node.world for node in scene.nodes])
+    groups = sorted({key[11] for key in geometry.parts})
+    geometry.nodes = [dict(name=name + "_root", children=list(range(1, len(groups) + 1)))] + [
+        dict(name=f"joint_{group}", mesh=index) for index, group in enumerate(groups)
     ]
-    if len(coaxial) < 10 or len(outpost_bodies) != 56:
-        raise ValueError("Unexpected outpost main shaft topology")
-    axis = coaxial[:, [0, 2]].mean(0)
-    return outpost_bodies, axis, coaxial
+    return geometry
+
+
+def _rotor_contacts(faces, origin):
+    """Fit each moving arm outside the central 180 mm bearing in its own radial frame."""
+    points = (np.concatenate([face.points for face in faces]) @ UPRIGHT_MM.T - origin * .001) @ UPRIGHT_MM.T
+    contacts = []
+    for mount in armor.MOUNTS["outpost"]:
+        nx, ny, _ = mount["normal"]
+        yaw = math.atan2(ny, nx)
+        basis = Rotation.from_euler("z", yaw).as_matrix()
+        local = points @ basis
+        arm = local[local[:, 0] > .18]
+        low, high = arm.min(0), arm.max(0)
+        # The three arms have different elevations. Include their support all
+        # the way to the shaft, even where there is no vertex at the junction.
+        low[0] = .18
+        contacts.append((basis @ ((low + high) * .5), (high - low) * .5, yaw))
+    return contacts
+
+
+def _export_outpost(scene):
+    bodies, origin, pivot = outpost_shaft(scene.shapes)
+    poses = []
+    for node_id, _ in NODES["outpost"][::2]:
+        world = scene.nodes[node_id].world.copy()
+        world[:3, :3] = world[:3, :3] @ UPRIGHT_MM.T
+        world[:3, 3] += world[:3, :3] @ origin * .001
+        poses.append(world)
+    matrix = np.eye(4)
+    matrix[:3, :3] = UPRIGHT_MM
+    matrix[:3, 3] = -origin * .001
+    geometry = Geometry(tex_prefix="../" + SHARED_TEXTURES)
+    geometry.nodes = [dict(name="outpost_root", children=[1, 2]), dict(name="static_base", mesh=0),
+                      dict(name="rotor_armor", mesh=1, translation=pivot.tolist())]
+    # These faces belong to the same solid as the three rotor arms. The six
+    # cover faces are the front and rear diffusers of the three vertical HP bars.
+    screens = {8144: 0, 1692: 1, 4382: 2}
+    covers = {15, 29, 309, 323, 631, 645}
+    batches = defaultdict(list)
+    for node_id, ref in NODES["outpost"][:2]:
+        for rank, chunk in _chunks(scene.nodes[node_id], bodies[ref]):
+            rotor = joint_for(ref, rank, 0) == 8
+            if ref == 2583745 and rank == 6:
+                contacts = _rotor_contacts(chunk, origin)
+            group = "rotor_armor" if rotor else "static_base"
+            for index, face in enumerate(chunk):
+                if ref == 2583745 and rank == 6 and index in screens:
+                    armor.add_screen(geometry, face, matrix, "outpost", screens[index], joint=pivot)
+                    continue
+                role = 0
+                rgb = scene.color(face.material)
+                if ref == 2583745 and rank in (11, 12):
+                    role = 4  # Independent team-color lenses on the dart detector.
+                    rgb = scene.color(7)
+                elif ref == 2583745 and rank == 7 and face.material == 14:
+                    role = 6
+                elif ref == 2583745 and rank == 2 and (face.material == 7 or index in covers):
+                    role = 16
+                    rgb = scene.color(7)
+                if rotor and face.material == -1:
+                    finish = geometry.material("Armor housing", "robot", armor.BODY, .55, .6)
+                else:
+                    finish = field_material(geometry, rgb, False, False, "前哨站_261201", 1)
+                batches[(*finish, group, role)].append(face)
+    _geometry_batches(geometry, batches, matrix, pivot)
+    return geometry, pivot, poses, contacts
 
 
 def export_7v7_props(scene, assets_dir: Path):
+    from .tech_core import export_core
     t0 = time.perf_counter()
-    digest = SOURCE_7V7_SHA256
-    shapes = scene.shapes
-    worlds = [node.world for node in scene.nodes]
-    pruned_map = scene.pruned
-    props_out = assets_dir / "arenas" / "rmuc2027_7v7" / "props"
-    props_out.mkdir(parents=True, exist_ok=True)
-
-    device_reps = {
-        1354614: TopAbs_SOLID, 1354619: TopAbs_SHELL, 1751924: TopAbs_SHELL,
-        3749785: TopAbs_SOLID, 3749790: TopAbs_SHELL,
-        4774230: TopAbs_SOLID, 4774235: TopAbs_SHELL,
-    }
-    bodies = _build_body_topology(shapes, device_reps)
-    titles = {"base": "基地_26_", "station": "/飞镖发射井/", "energy": "能量机关", "core": "科技核心"}
-
-    summary = {}
+    props = assets_dir / "arenas" / "rmuc2027_7v7" / "props"
+    props.mkdir(parents=True, exist_ok=True)
     axes = {}
-    for name, records in NODES.items():
-        geometry = Geometry(tex_prefix="../" + SHARED_TEXTURES)
-        pruned_for_prop = pruned_map.get(name, {})
-
-        for node_id, reference in records:
-            primitives = scene.nodes[node_id].faces
-            matrix = worlds[node_id]
-            team = int(matrix[0, 3] < 0)
-            pruned_ranks = set(pruned_for_prop.get(str(reference), []))
-
-            if name == "core":
-                positive = np.array([1.0, 0.0, -1.0]) * (1 - 2 * team)
-                for joint, rank, radius in [
-                    ("shoulder", 38, 73.5), ("elbow", 34, 59), ("wrist", 41, 46),
-                    ("yaw", 51, 37.5), ("pitch", 1287, 6), ("turn", 22, 76), ("spin", 57, 37.5),
-                ]:
-                    orientation = (
-                        positive * [1, 1, -1]
-                        if joint == "spin"
-                        else np.array([0.0, 1.0, 0.0])
-                        if joint in ("yaw", "turn")
-                        else positive
-                    )
-                    axis, _ = axis_for(bodies[reference][rank], radius, matrix, orientation)
-                    axes[joint + str(team)] = axis
-                axes["roll" + str(team)] = axes["spin" + str(team)]
-                clearance = CORE_CLEARANCE * (1 - 2 * team)
-                pitch = axes["pitch" + str(team)]
-                pitch[:3] = (np.asarray(pitch[:3]) + clearance).tolist()
-
-            cursor = 0
-            batches = defaultdict(list)
-            for rank, body in enumerate(bodies[reference]):
-                nf = body["faceCount"]
-                chunk = primitives[cursor : cursor + nf]
-                cursor += nf
-                if len(chunk) != nf:
-                    raise ValueError(f"Face count mismatch for {name} node={node_id} ref={reference} rank={rank}: {len(chunk)} != {nf}")
-                if rank in pruned_ranks:
-                    continue
-                if reference == 3749785 and rank == 53:
-                    continue  # Replaced by mirrored bracket in revision solids.
-                mins = np.array([pr.points.min(0) for pr in chunk])
-                maxs = np.array([pr.points.max(0) for pr in chunk])
-                center = (mins.min(0) + maxs.max(0)) * 0.5 @ matrix[:3, :3].T + matrix[:3, 3]
-                for chunk_idx, primitive in enumerate(chunk):
-                    face_index = body["origFaceIndices"][chunk_idx]
-                    material = primitive.material
-                    rgb = scene.color(material)
-                    finish = field_material(geometry, rgb, False, False, titles[name], matrix[0, 3])
-                    key = bindings(name, reference, rank, face_index, material, center, team, finish, geometry)
-                    if key[8] == 7:
-                        mid = primitive.center @ matrix[:3, :3].T + matrix[:3, 3]
-                        lateral = (mid[0] * 0.700461629 - mid[2] * 0.713690063) * (1 - 2 * team) - 0.281
-                        if abs(lateral) < 0.18:
-                            step_idx = np.argmin(
-                                abs(abs(lateral) - np.array([0.019, 0.035, 0.051, 0.066, 0.080, 0.094, 0.108, 0.122, 0.137, 0.153, 0.169]))
-                            ) + 1
-                        else:
-                            step_idx = 12 + np.argmin(
-                                abs(mid[1] - 0.94214 - np.array([0.342, 0.322, 0.303, 0.285, 0.268, 0.252, 0.235]))
-                            )
-                        key = (*key[:10], int(18 - step_idx if lateral > 0 else 18 + step_idx), key[11])
-                    if reference == 4774230 and rank == 10 and material == -1:
-                        position = primitive.center @ matrix[:3, :3].T + matrix[:3, 3]
-                        if abs(position[2]) > 0.16 or position[1] < 0.32:
-                            key = (*geometry.material("Base frame", "metal", (0.022, 0.026, 0.031), 0.78, 0.14), *key[7:])
-                    batches[key].append(primitive)
-
-            if cursor != len(primitives):
-                raise ValueError(f"Unassigned faces in {name} node={node_id}: cursor={cursor} != {len(primitives)}")
-
-            for key, chunk in batches.items():
-                positions, normals, indices = [], [], []
-                offset = 0
-                for primitive in chunk:
-                    points = primitive.points
-                    positions.append(points)
-                    normals.append(primitive.normals)
-                    indices.append(primitive.indices + offset)
-                    offset += len(points)
-                triangles = np.concatenate(indices)
-                geometry.triangle_counts["official STEP"]["input"] += len(triangles)
-                pts = np.concatenate(positions) @ matrix[:3, :3].T + matrix[:3, 3]
-                if name == "core" and key[11] in (16, 17, 35, 36):
-                    pts += clearance
-                nrm = np.concatenate(normals) @ matrix[:3, :3].T
-                geometry.triangles(pts, nrm, triangles, key, category="official STEP")
-
-        render_revision_parts(geometry, name, shapes, worlds, scene)
-        groups = sorted({key[11] for key in geometry.parts})
-        geometry.nodes = [dict(name=name + "_root")] + [
-            dict(name=f"joint_{group}", mesh=index) for index, group in enumerate(groups)
-        ]
-        parents = {
-            10: 29, 11: 10, 18: 11, 31: 18, 12: 31, 33: 12, 35: 33, 16: 35,
-            13: 30, 14: 13, 19: 14, 32: 19, 15: 32, 34: 15, 36: 34, 17: 36,
-        }
-        for index, group in enumerate(groups, 1):
-            parent = groups.index(parents[group]) + 1 if group in parents else 0
-            geometry.nodes[parent].setdefault("children", []).append(index)
-
-        glb_path = props_out / f"{name}.glb"
-        geometry.save(glb_path, digest)
-        summary[name] = dict(
-            sizeMb=round(glb_path.stat().st_size / 1048576.0, 2),
-            tris=int(sum(v["output"] for v in geometry.triangle_counts.values())),
-        )
-
-    outpost_bodies, axis, coaxial = outpost_shaft(shapes)
-
-    sh_outpost_solid = shapes[2603221]
-    outpost_solids = list(explore(sh_outpost_solid, TopAbs_SOLID))
-    # Exact bottom from body 0 faces
-    b0_ys = []
-    for raw_f in explore(outpost_solids[0], TopAbs_FACE):
-        loc = TopLoc_Location()
-        tri = BRep_Tool.Triangulation_s(TopoDS.Face(raw_f), loc)
-        if tri and tri.NbNodes():
-            trsf = loc.Transformation()
-            b0_ys.extend(tri.Node(i).Transformed(trsf).Y() for i in range(1, tri.NbNodes() + 1))
-    bottom = float(min(b0_ys))
-    origin = np.array([axis[0], bottom, axis[1]]) * 0.001
-    references = []
-    for ordinal, body in enumerate(outpost_bodies[48:51]):
-        center = np.mean(np.array(body["cylinders"])[:, [0, 2]], axis=0) - axis
-        references.append(Rotation.from_euler("z", ordinal * 120, degrees=True).apply([*center, 0]))
-    residual = float(np.linalg.norm(references - references[0], axis=1).max())
-    if residual > 0.5:
-        raise ValueError(f"Outpost symmetry outside 0.5 mm: {residual}")
-
-    bearing_rotating = bearing_partition_topological(outpost_solids[6], axis)
-
-    upright = Rotation.from_euler("x", 90, degrees=True).as_matrix()
-    poses = []
-
-    for node in scene.nodes:
-        if "新前哨" in node.name:
-            world = node.world.copy()
-            world[:3, :3] = world[:3, :3] @ upright.T
-            world[:3, 3] += world[:3, :3] @ origin
-            poses.append((world, node.children))
-    if len(poses) != 2:
-        raise ValueError(f"Expected 2 outposts, found {len(poses)}")
-    poses.sort(key=lambda item: -item[0][0, 3])
-
-    joint = [0.0, float(np.median(coaxial[:, 1]) * 0.001 - origin[1]), 0.0]
-    geom_outpost = Geometry(tex_prefix="../" + SHARED_TEXTURES)
-    geom_outpost.nodes = [
-        dict(name="outpost_root", children=[1, 2]),
-        dict(name="static_base", mesh=0),
-        dict(name="rotor_armor", mesh=1, translation=joint),
-    ]
-    groups = defaultdict(list)
-    for node_id, other_id, start, end in zip(poses[0][1], poses[1][1], (0, 42), (42, 56), strict=True):
-        pieces = scene.nodes[node_id].faces
-        other_pieces = scene.nodes[other_id].faces
-        if len(pieces) != len(other_pieces):
-            raise ValueError("Outpost instances disagree")
-        cursor = 0
-        for body_id in range(start + 1, end + 1):
-            nf = outpost_bodies[body_id - 1]["faceCount"]
-            chunk = pieces[cursor : cursor + nf]
-            cursor += nf
-            moving = body_id in OUTPOST_ROTORS
-            group = "rotor_armor" if moving else "static_base"
-            split = bearing_rotating if body_id == 7 else None
-            for chunk_idx, primitive in enumerate(chunk):
-                face_id = outpost_bodies[body_id - 1]["origFaceIndices"][chunk_idx]
-                binding = "static_base" if (split is not None and not split[face_id]) else group
-                cover = body_id == 4 and face_id in (124, 138, 371, 392, 902, 916)
-                top_led = body_id in (30, 31)
-                groups[binding, 7 if cover else primitive.material, cover, top_led].append(primitive)
-        if cursor != len(pieces):
-            raise ValueError("Unmapped outpost surface")
-
-    for (node_name, material_id, cover, top_led), chunk in groups.items():
-        rgb = scene.color(material_id)
-        if top_led:
-            material = geom_outpost.material("Prop LEDs red", "robot", (1.0, 0.006, 0.002), 0.42, 0, 38.0)
-            role = 4
+    summary = {}
+    for name in ("base", "outpost", "station", "energy", "core"):
+        path = props / f"{name}.glb"
+        if name == "core":
+            summary[name] = export_core(scene, path, SOURCE_7V7_SHA256, axes)
+            continue
+        if name == "outpost":
+            geometry, pivot, poses, contacts = _export_outpost(scene)
         else:
-            material = field_material(geom_outpost, rgb, False, False, "新前哨", 1)
-            role = 16 if cover else (6 if rgb[1] > 0.9 else 4) if material[5] else 0
-        verts, norms, tris = [], [], []
-        count = 0
-        for primitive in chunk:
-            pos = primitive.points
-            verts.append(pos)
-            norms.append(primitive.normals)
-            tris.append(primitive.indices + count)
-            count += len(pos)
-        positions = np.concatenate(verts) @ upright.T - origin
-        if node_name == "rotor_armor":
-            positions -= joint
-        triangles = np.concatenate(tris)
-        geom_outpost.triangle_counts["official STEP"]["input"] += len(triangles)
-        geom_outpost.triangles(
-            positions,
-            np.concatenate(norms) @ upright.T,
-            triangles,
-            (*material, node_name, role),
-            category="official STEP",
-        )
-
-    outpost_glb = props_out / "outpost.glb"
-    geom_outpost.save(outpost_glb, digest)
-    export_prop_mjcf(props_out.parent, axes, joint, [pose for pose, _ in poses])
-    summary["outpost"] = dict(
-        sizeMb=round(outpost_glb.stat().st_size / 1048576.0, 2),
-        tris=int(sum(v["output"] for v in geom_outpost.triangle_counts.values())),
-    )
-
-    print(
-        f"[Step 2] Exported all 5 7V7 props in {time.perf_counter()-t0:.1f}s: "
-        f"total={sum(v['sizeMb'] for v in summary.values()):.2f} MB, "
-        f"tris={sum(v['tris'] for v in summary.values()):,d}",
-        flush=True,
-    )
+            geometry = _export_fixed(scene, name, assets_dir)
+        geometry.save(path, SOURCE_7V7_SHA256)
+        summary[name] = dict(sizeMb=round(path.stat().st_size / 1048576, 2),
+                             tris=int(sum(v["output"] for v in geometry.triangle_counts.values())))
+    export_prop_mjcf(props.parent, axes, pivot, poses, contacts)
+    print(f"[Step 2] Exported 5 RMUC props in {time.perf_counter()-t0:.1f}s: {summary}", flush=True)
     return summary
 
 
@@ -844,7 +658,7 @@ def vector(values):
     return " ".join(f"{value:.12g}" for value in values)
 
 
-def export_prop_mjcf(arena, axes, outpost_pivot, instances):
+def export_prop_mjcf(arena, axes, outpost_pivot, instances, contacts):
     """Bind the GLB rest-space meshes to the native Z-up articulated hierarchy."""
     mj = ET.Element("mujoco", model="rmuc2027_props")
     mj.append(ET.Comment(f'stepSha256="{SOURCE_7V7_SHA256}"'))
@@ -914,11 +728,9 @@ def export_prop_mjcf(arena, axes, outpost_pivot, instances):
                       pos="0 0 0.525", size="0.18 0.525", contype="0", conaffinity="0")
         rotor = body(8 + team, 27 + team)
         joint(rotor, f"{post}_rotor", (0, 0, 1), UPRIGHT_MM @ outpost_pivot)
-        for blade in range(3):
-            yaw = math.radians(180 + blade * 120)
-            geom(rotor, f"prop_{post}_arm_{blade}", "box",
-                 (.23 * math.cos(yaw), .23 * math.sin(yaw), outpost_pivot[1] - .03),
-                 (.065, .12, .16), group="5", euler=vector((0, 0, yaw)))
+        for blade, (center, half_extents, yaw) in enumerate(contacts):
+            geom(rotor, f"prop_{post}_arm_{blade}", "box", center, half_extents,
+                 group="5", euler=vector((0, 0, yaw)))
 
         # CAD exports the door in its raised pose. Travel is the rail length, not vertical height.
         door = body(20 + team)

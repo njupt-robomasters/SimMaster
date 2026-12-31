@@ -2,7 +2,6 @@
   "schemaVersion": 4,
   "sortOrder": 10,
   "chassisSummaryKey": "roomModels.TunnelMc02",
-  "armorClearanceM": 0.0016,
   "profileId": "tunnel_sentry",
   "displayNameKey": "robotPackage.TunnelSentry",
   "roles": [

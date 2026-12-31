@@ -2,7 +2,6 @@
   "schemaVersion": 4,
   "sortOrder": 0,
   "chassisSummaryKey": "roomModels.WheelLeggedDualTypeC",
-  "armorClearanceM": 0.00045,
   "profileId": "wheel_leg",
   "displayNameKey": "robotPackage.WheelLeggedInfantry",
   "roles": [

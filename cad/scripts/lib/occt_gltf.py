@@ -399,13 +399,30 @@ class Geometry:
 
 
 def field_material(arena: Geometry, rgb, court: bool, deck: bool, assembly: str, center_x: float):
-    if "带丝印" in assembly and min(rgb) > 0.95:
+    part = assembly.rsplit("/", 1)[-1]
+    # The blue wide step is a root component. Classify both sides by the step itself.
+    if part in ("窄台阶", "宽台阶") and np.allclose(rgb, (0.053,) * 3, atol=0.002):
+        label = "Printed platform deck" if part == "窄台阶" else "Road deck"
+        return arena.material(label, "rubber", (0.62, 0.66, 0.72), 0.98)
+    if part in ("防护网", "木质结构防护网", "木质结构防护网大"):
+        return arena.material("Black powder coated grille", "metal", (0.018, 0.021, 0.026), 0.69, 0.38)
+    if "50MM涵道装配" in assembly:
+        if part.startswith("50MM"):
+            return arena.material("Ducted fan", "robot", (0.28, 0.31, 0.34), 0.68, 0.14)
+        if "玻纤" in part or "木质" in part:
+            return arena.material("Fan support", "robot", (0.085, 0.094, 0.103), 0.82, 0.05)
+        return arena.material("Fan cast housing", "metal", (0.015, 0.018, 0.022), 0.81, 0.22)
+    if part == "顶板":
+        return arena.material("Tunnel cover", "metal", (0.31, 0.32, 0.34), 0.74, 0.22)
+    if part == "交换机座":
+        return arena.material("Switch pedestal", "metal", (0.10, 0.11, 0.12), 0.81, 0.26)
+    if ("带丝印" in assembly or "侧边隧道挡边" in assembly or "制高点_" in assembly) and min(rgb) > 0.95:
         return arena.material("Floor markings white", "rubber", (1.0, 1.0, 1.0), 0.88, 0, 0)
     if "风机铁网" in assembly or ("风机框" in assembly and np.allclose(rgb, (0, 1, 1), atol=0.001)):
         return arena.material("Black powder coated grille", "metal", (0.018, 0.021, 0.026), 0.69, 0.38)
     if assembly.endswith("/风机"):
         return arena.material("Fan cast housing", "metal", (0.015, 0.018, 0.022), 0.81, 0.22)
-    if "科技核心" in assembly:
+    if "KJHX_ASM" in assembly:
         if min(rgb) > 0.95 or rgb[0] > 0.95 or (rgb[1] > 0.29 and rgb[2] > 0.29):
             return arena.material("Tech core LED cover", "robot", (0.76, 0.78, 0.80), 0.38, 0)
         return arena.material("Tech core housing", "metal", (0.009, 0.011, 0.017), 0.71, 0.14)
@@ -420,9 +437,9 @@ def field_material(arena: Geometry, rgb, court: bool, deck: bool, assembly: str,
         return arena.material("Printed platform deck", "rubber", (0.62, 0.66, 0.72), 0.98)
     red = rgb[0] > 0.85 and max(rgb[1:]) < 0.13
     blue = rgb[2] > 0.28 and max(rgb[:2]) < 0.1
-    tower = "基地_26" in assembly or "新前哨" in assembly
+    tower = "基地_261201" in assembly or "前哨站_261201" in assembly
     dart = "飞镖发射井" in assembly
-    prop = tower or dart or any(part in assembly for part in ("能量机关", "科技核心", "兑换"))
+    prop = tower or dart or any(tag in assembly for tag in ("能量机关", "KJHX_ASM", "兑换"))
     dart_lamp = "/飞镖发射井/" in assembly
     if (red or blue) and prop and (not dart or dart_lamp):
         if tower or dart_lamp:
@@ -495,7 +512,7 @@ def make_flat_shaded_tris(tris_v: np.ndarray, uv_scale: float = 1.4, flip_windin
 
 
 def write_simple_glb(out_path: Path, materials_spec: list, primitives_data: list, node_name: str, generator_note: str):
-    """Write a compact glTF 2.0 binary (.glb) for 3V3/1V1/LabFlat fields."""
+    """Write a compact single-mesh glTF 2.0 binary with optional external PBR textures."""
     out_path.parent.mkdir(parents=True, exist_ok=True)
     bin_buf = bytearray()
     buffer_views = []
@@ -533,12 +550,15 @@ def write_simple_glb(out_path: Path, materials_spec: list, primitives_data: list
                 "baseColorFactor": [float(x) for x in m["baseColor"]],
                 "metallicFactor": float(m["metallic"]),
                 "roughnessFactor": float(m["roughness"]),
-                "baseColorTexture": {"index": get_tex(m["baseTex"])},
-                "metallicRoughnessTexture": {"index": get_tex(m["mrTex"])},
             },
-            "normalTexture": {"index": get_tex(m["normalTex"]), "scale": float(m.get("normalScale", 1.0))},
             "doubleSided": True,
         }
+        if "baseTex" in m:
+            gm["pbrMetallicRoughness"]["baseColorTexture"] = {"index": get_tex(m["baseTex"])}
+            gm["pbrMetallicRoughness"]["metallicRoughnessTexture"] = {"index": get_tex(m["mrTex"])}
+            gm["normalTexture"] = {"index": get_tex(m["normalTex"]), "scale": float(m.get("normalScale", 1.0))}
+        if "extras" in m:
+            gm["extras"] = m["extras"]
         if m.get("emissive"):
             gm["emissiveFactor"] = [float(x) for x in m["emissive"]]
             if m.get("emissiveTex"):
@@ -598,12 +618,12 @@ def write_simple_glb(out_path: Path, materials_spec: list, primitives_data: list
         "nodes": [{"name": node_name, "mesh": 0}],
         "meshes": [{"name": node_name, "primitives": gltf_prims}],
         "materials": gltf_materials,
-        "textures": textures,
-        "images": images,
         "accessors": accessors,
         "bufferViews": buffer_views,
         "buffers": [{"byteLength": len(bin_buf)}],
     }
+    if textures:
+        gltf.update(textures=textures, images=images)
     if uses_emissive_ext:
         gltf["extensionsUsed"] = ["KHR_materials_emissive_strength"]
 

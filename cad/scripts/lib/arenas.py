@@ -41,6 +41,17 @@ def frame_mesh(arena, points, steel):
         arena.intakes.append(dict(center=center.round(4).tolist(), rows=rows, uprights=columns))
 
 
+def complete_fortress_markers(arena, vertices, normals, faces, material, center_x):
+    # V1.1.0 has five chevrons. The one at the inner vertex straddles the
+    # PVC ridge. Mirror both halves onto the empty corner beside the base.
+    inner = np.abs(vertices[faces, 0]).max(axis=1) < abs(center_x) - 1.1
+    if not inner.any():
+        raise ValueError("Missing fortress ridge marker")
+    points = vertices.copy()
+    points[:, 0] = 2 * center_x - points[:, 0]
+    arena.triangles(points, normals * [-1, 1, 1], faces[inner, ::-1], material, category="fortress print")
+
+
 def export_7v7_field(scene, assets_dir, digest):
     """Use the same dual-tolerance STEP mesh as the five articulated devices."""
     arena = Geometry()
@@ -48,14 +59,14 @@ def export_7v7_field(scene, assets_dir, digest):
     def walk(idx, assembly):
         node = scene.nodes[idx]
         world, name = node.world, node.name
-        if any(tag in name for tag in ('新前哨','基地_26_','能量机关','科技核心')) or name=='飞镖发射井':
+        if name in {"前哨站_261201", "基地_261201", "能量机关", "KJHX_ASM", "飞镖发射井"}:
             return
         if node.faces:
             grouped = defaultdict(list)
             for face in node.faces:
                 grouped[face.material].append(face)
-            court = node.definition == "_0001"
-            deck = node.definition in ("_0002", "_0004", "_0008")
+            court = name == "战场大地面_带丝印"
+            deck = name == "中央高地_地面带丝印" or name.startswith("梯形高地带丝印_")
             for material_id, group in grouped.items():
                 rgb = scene.color(material_id)
                 path = assembly + "/" + name
@@ -80,9 +91,11 @@ def export_7v7_field(scene, assets_dir, digest):
                 n = n @ np.linalg.inv(world[:3, :3])
                 n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-12)
                 material = field_material(arena, rgb, court, deck, path, p[:, 0].mean())
-                if material[0].startswith('Floor markings ') and material[0].endswith(('red','blue')):
-                    if np.max(p[:,0])<0 and material[0].endswith('red'):
-                        material=arena.material('Floor markings blue','rubber',(.008,.055,1.),.88)
+                if material[0] == 'Floor markings red' and np.max(p[:, 0]) < 0:
+                    material = arena.material('Floor markings blue', 'rubber', (.008, .055, 1.), .88)
+                if name == '堡垒_新' and material[0].startswith('Floor markings '):
+                    crest = p[p[:, 1] > .14, 0]
+                    complete_fortress_markers(arena, p, n, f, material, (crest.min() + crest.max()) / 2)
                 if not len(f):
                     continue
                 if material[0] == 'Black powder coated grille' and '风机框' in path:

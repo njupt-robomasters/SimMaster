@@ -27,19 +27,11 @@ from .occt_gltf import (
     make_mesh_params,
     sha256_file,
 )
-from .props import (
-    OUTPOST_ROTORS, outpost_shaft,
-    CENTRES_MM,
-    CORE_CLEARANCE,
-    NODES,
-    PROP_CN_NAMES,
-    SOURCE_7V7_SHA256,
-    UPRIGHT_MM,
-    analyze_hidden_fasteners,
-    joint_for,
-    placed,
-    revision_parts,
-)
+from .props import NODES, PROP_CN_NAMES, SOURCE_7V7_SHA256, UPRIGHT_MM, analyze_hidden_fasteners
+
+
+# Root translation in the glTF Y-up basis, in metres.
+FIELD_OFFSET_M = np.array([0.0, 1.6403, 1.6245])
 
 
 def read_xcaf_step(step_path: Path, stream=None):
@@ -74,7 +66,7 @@ def write_xcaf_step(doc: TDocStd_Document, out_path: Path):
 
 
 def strip_step_layers(src_step: Path):
-    # The official 7V7 file devotes more than half its size to redundant layer assignments.
+    # The official 7V7 file devotes about 167 MiB to redundant layer assignments.
     data = BytesIO()
     skipping = False
     with src_step.open("rb") as source:
@@ -211,7 +203,7 @@ def build_scene(doc, seven):
     basis = UPRIGHT_MM.T if seven else np.eye(3)
     palette = {}
     parents = []
-    references = {index: ref for pairs in NODES.values() for index, ref in pairs}
+    references = {index: ref for pairs in NODES.values() for index, ref in pairs} if seven else {}
     while explorer.More():
         current = explorer.Current()
         depth = explorer.CurrentDepth()
@@ -222,22 +214,23 @@ def build_scene(doc, seven):
         world[:3, :3] = basis @ matrix[:, :3] @ basis.T
         world[:3, 3] = basis @ matrix[:, 3] * 0.001
         if seven:
-            world[:3, 3] += [0, 1.6403, 1.6245]
+            world[:3, 3] += FIELD_OFFSET_M
         node = AssemblyNode(label_name(current.Label), label_name(current.RefLabel), world)
         scene.nodes.append(node)
         if depth:
             parent = parents[depth - 1]
             parent.children.append(index)
-            if "新前哨" in parent.name:
-                references[index] = (2603221, 2603226)[len(parent.children) - 1]
         parents[depth:] = [node]
         if not current.IsAssembly:
             if index in references:
                 scene.shapes[references[index]] = tool.GetShape_s(current.RefLabel)
             node.faces = list(read_faces(current, basis, palette))
         explorer.Next()
-    if seven and (len(scene.nodes), len(palette), len(scene.shapes)) != (111, 42, 9):
-        raise ValueError("Unexpected RMUC assembly, material palette or device topology")
+    if seven:
+        # XCAF expands repeated ducted fan assemblies and both teams' prop instances.
+        counts = (len(scene.nodes), len(palette), len(scene.shapes))
+        if counts != (496, 30, 10):
+            raise ValueError(f"Unexpected RMUC V1.1.0 nodes, palette or device definitions: {counts}")
     scene.colors = list(palette)
     print(f"[Step 1] {len(scene.nodes)} nodes, {len(scene.colors)} colors, {len(scene.shapes)} device definitions", flush=True)
     return scene
@@ -245,7 +238,7 @@ def build_scene(doc, seven):
 
 def export_patched_prop_steps(shapes: dict, worlds: dict, pruned_map: dict, out_props_dir: Path):
     """Write 5 clean patched prop sub-assembly .stp files in original mm & right-handed Z-up."""
-    _, axis, _ = outpost_shaft(shapes)
+    from .props import patched_components
     labels = {
         0: "固定_底座外框", 1: "可动_叶片与转盘", 2: "可动_外护甲甲", 3: "可动_外护甲乙",
         4: "可动_外护甲丙", 10: "可动_大臂", 11: "可动_小臂", 12: "可动_刻度盘",
@@ -275,41 +268,8 @@ def export_patched_prop_steps(shapes: dict, worlds: dict, pruned_map: dict, out_
             set_title(defn, comp_label)
             set_title(tool.AddComponent(groups[category], defn, TopLoc_Location()), comp_label)
 
-        if prop == "outpost":
-            refs = [(None, 2603221), (None, 2603226)]
-        else:
-            refs = NODES[prop] if prop == "energy" else NODES[prop][: 1 if prop == "core" else 2]
-
-        for node, ref in refs:
-            solid = ref in (2603221, 4774230, 1354614, 3749785)
-            pruned_ranks = set(pruned_map.get(prop, {}).get(str(ref), []))
-            if node is None:
-                rotation = UPRIGHT_MM
-                sh0 = list(explore(shapes[2603221], TopAbs_SOLID))[0]
-                lo0, _ = bbox_of(sh0)
-                offset = -UPRIGHT_MM @ np.array([axis[0], lo0[1], axis[1]])
-            else:
-                rotation = UPRIGHT_MM @ worlds[node][:3, :3] @ UPRIGHT_MM.T
-                offset = UPRIGHT_MM @ worlds[node][:3, 3] * 1000.0 - CENTRES_MM[prop]
-
-            for rank, shape in enumerate(explore(shapes[ref], TopAbs_SOLID if solid else TopAbs_SHELL)):
-                if rank in pruned_ranks:
-                    continue
-                if ref == 3749785 and rank == 53:
-                    continue  # Replaced by complete mirrored bracket.
-                group = joint_for(ref, rank, 0)
-                title = labels.get(group, "固定_底座外框")
-                if node is None:
-                    bidx = rank + (0 if solid else 42)
-                    title = "固定_立柱与底座" if bidx + 1 not in OUTPOST_ROTORS else "可动_转子与装甲"
-                if ref == 4774230:
-                    title = {5: "固定_顶部横移滑轨", 2: "固定_上圈装甲", 3: "固定_上圈装甲", 4: "固定_上圈装甲"}.get(rank, title)
-                corr = UPRIGHT_MM @ CORE_CLEARANCE * 1000.0 if prop == "core" and group in (16, 35) else 0.0
-                add_comp(title + ("_实体" if solid else "_曲面") + str(rank + 1), placed(shape, rotation, offset + corr))
-
-        for rev_label, _group, _role, rev_shape in revision_parts(prop, shapes, worlds):
-            add_comp(rev_label, rev_shape)
-
+        for title, shape in patched_components(prop, shapes, worlds, pruned_map, labels):
+            add_comp(title, shape)
         tool.UpdateAssemblies()
         dst = out_props_dir / f"{PROP_CN_NAMES[prop]}_patched.stp"
         write_xcaf_step(doc, dst)
@@ -319,7 +279,7 @@ def export_patched_prop_steps(shapes: dict, worlds: dict, pruned_map: dict, out_
 
 def import_arena(key, step_dir, patched_dir=None):
     seven = key == "7v7"
-    source = step_dir / ("RMUC2027_V1.0.0.stp" if seven else f"RMUL2027_{key.upper()}_V1.0.0.stp")
+    source = step_dir / ("RMUC2027_V1.1.0.stp" if seven else f"RMUL2027_{key.upper()}_V1.0.0.stp")
     if seven and sha256_file(source) != SOURCE_7V7_SHA256:
         raise ValueError("7V7 STEP version mismatch")
     stream = strip_step_layers(source) if seven else None
