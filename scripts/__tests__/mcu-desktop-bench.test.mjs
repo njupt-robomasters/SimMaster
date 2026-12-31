@@ -92,9 +92,7 @@ test('isolates one Electron tree and distinguishes both vCPU processes from GPU 
   const delta = end => processDeltas({ at: 0, tree }, { at: 60000, tree: end }, 'qemu', 'render-shm');
   assert.deepEqual(delta(tree.map(p => ({ ...p, cpu: 32 }))).map(p => p.cores), Array(7).fill(.5));
   assert.throws(() => delta(tree.slice(1)), /Lost desktop CPU/);
-  assert.throws(() => processDeltas({ at: 0, tree }, { at: 1000, tree }, 'renode', 'three-webgpu'), /renode/);
   assert.equal(processRole('SimMaster.Engin', 5, 3), 'engine');
-  assert.equal(processRole('/usr/bin/renode', 5, 3), 'renode');
   assert.equal(processRole('SimMaster Helper (Renderer)', 5, 3), 'renderer');
   assert.equal(processRole('--type=gpu-process', 5, 3), 'gpu');
 });

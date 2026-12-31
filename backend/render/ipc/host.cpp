@@ -1,5 +1,7 @@
 #include "host.hpp"
 #include "camera_pacer.hpp"
+#include "camera_link.hpp"
+#include "precision_timer.hpp"
 #include "telemetry.hpp"
 #include <chrono>
 #include <cstdlib>
@@ -43,7 +45,10 @@ class Session {
     FrameState frame;
     uint32_t epoch = 0, surfaceSeq = 0;
     std::string arena;
-    CameraPacer camera;
+    CameraPacer camera, viewport;
+    std::shared_ptr<sm::CameraMapping> mapping;
+    sm::CameraControl live{};
+    uint64_t receivedNs = 0;
     bool pending = false;
     uint64_t nextTag = 0;
 
@@ -63,7 +68,8 @@ class Session {
         if (surface.sink) surface.sink->invalidate();
         pending = false;
         surfaceSeq = seq;
-        surface = {width, height, makeTransport(rpc, type, width, height)};
+        surface = {width, height, makeTransport(rpc, type, width, height, adapters[active].id,
+            field(params, "codecs").asArray(), surfaceSeq, settings.primary.targetFps)};
         surface.sink->setDelay(settings.primary.delayMs);
         auto descriptor = surface.sink->descriptor();
         descriptor["switchEpoch"] = epoch;
@@ -79,16 +85,54 @@ class Session {
                 p.requestedRt == 1 ? "Simulated ray tracing unavailable" : "Hardware ray queries unavailable";
             notify("render.rayFallback", rayFallback(reason, p.rt == 1, caps.hardwareRt));
         }
-        driver.configure(settings);
+        viewport.configure(p.targetFps);
+        updateCamera(true);
         if (surface.sink) surface.sink->setDelay(settings.primary.delayMs);
-        if (sensor.sink && (!settings.sensorFps || settings.sensorWidth != sensor.width || settings.sensorHeight != sensor.height))
-            sensor.sink->invalidate();
-        if (!settings.sensorFps) sensor = {};
-        else if (settings.sensorWidth != sensor.width || settings.sensorHeight != sensor.height) {
-            sensor = {settings.sensorWidth, settings.sensorHeight,
-                      makeSensorTransport(rpc, settings.sensorWidth, settings.sensorHeight)};
+    }
+    void updateCamera(bool changed) {
+        // The USB endpoint owns the capture switch, including while the tab is hidden.
+        const auto next = mapping ? mapping->get<sm::CameraLink>()->control.read() : sm::CameraControl{};
+        if (!changed && !std::memcmp(&next,&live,sizeof(live))) return;
+        live = next;
+        settings.sensorFps = int(live.fps);
+        if (live.fps) {
+            if (live.width<64 || live.width>1440 || live.height<64 || live.height>1080 || live.fps>240)
+                throw std::runtime_error("Invalid camera mapping");
+            settings.sensor.exposureMs = live.exposureUs*.001f;
+            settings.sensor.imaging.gainDb = live.gainDb;
+            settings.sensor.imaging.automatic = false;
         }
+        if (sensor.sink && (!live.fps || live.width != sensor.width || live.height != sensor.height)) {
+            sensor.sink->invalidate();
+            sensor = {};
+        }
+        if (live.fps && !sensor.sink)
+            sensor = {live.width,live.height,makeSensorTransport(mapping,live.width,live.height)};
         camera.configure(settings.sensorFps);
+        driver.configure(settings);
+    }
+    bool exposure(Clock::time_point now) {
+        if (!sensor.sink || !frame.epoch) return false;
+        auto pose = mapping->get<sm::CameraLink>()->pose.read();
+        if (!pose.sampleNs) {
+            if (!frame.sensor || !camera.consume(now,receivedNs)) return false;
+            frame.sensorSampleNs = receivedNs | sm::noPhysicalSample;
+            return true;
+        }
+        if (!camera.consume(now,pose.sampleNs)) return false;
+        frame.sensorSampleNs = pose.sampleNs;
+        if (!frame.sensor) frame.sensor = CameraState{{},56.f,.04f,140.f};
+        auto &v = frame.sensor->view;
+        auto yUp = [](const std::array<float,3> &xyz){ return std::array<float,3>{xyz[0],xyz[2],-xyz[1]}; };
+        v.eye = yUp(pose.eye);
+        v.forward = yUp(pose.forward);
+        v.up = yUp(pose.up);
+        for (int i=0; i<3; ++i) {
+            const int a = (i+1)%3, b = (i+2)%3;
+            v.right[i] = v.forward[a]*v.up[b]-v.forward[b]*v.up[a];
+        }
+        v.owner = (pose.robot<100 ? "r" : "b") + std::to_string(pose.robot);
+        return true;
     }
     void load(const json::Value &params) {
         auto id = required(params, "arenaId").asString();
@@ -132,7 +176,9 @@ class Session {
 
   public:
     Session(RpcChannel &channel, const std::filesystem::path &path, IHostedRenderer &d)
-        : rpc(channel), root(path), driver(d), adapters(d.adapters()), decoder(root) {}
+        : rpc(channel), root(path), driver(d), adapters(d.adapters()), decoder(root) {
+        if (const auto *name = std::getenv("SIMMASTER_CAMERA_SHM")) mapping = std::make_shared<sm::CameraMapping>(name,false);
+    }
 
     bool receive(int timeout) {
         json::Value msg;
@@ -146,7 +192,7 @@ class Session {
                 decoder.decode(bytes, epoch, frame);
                 if (nextTag && frame.stamp() != nextTag) throw std::runtime_error("Initial camera stamp mismatch");
                 nextTag = 0;
-                if (frame.sensor) camera.pose(Clock::now());
+                receivedNs = std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now().time_since_epoch()).count();
                 pending = true;
                 if (first) break; // Submit the promised initial camera even during bursts.
                 continue;
@@ -177,18 +223,28 @@ class Session {
     }
 
     void run(platform::StdinEofWatcher &watcher) {
-        platform::FramePacer pacer;
         FrameTelemetry stats;
-        while (!watcher.eofReached() && receive(pending ? 0 : 2)) {
-            const auto now = Clock::now();
+        bool submitted = false;
+        while (!watcher.eofReached()) {
+            if (!submitted && (sensor.sink || pending))
+                sm::waitUntil(Clock::now()+std::chrono::microseconds(450));
+            if (!receive(submitted || sensor.sink || pending ? 0 : 2)) break;
             driver.poll();
             if (surface.sink) surface.sink->poll();
-            if (!pending) continue;
-            const bool aux = frame.sensor && sensor.sink && camera.consume(now, settings.primary.rt >= 2 && driver.capabilities().hardwareRt);
-            driver.draw(frame, surface, aux ? sensor : Surface{});
-            pending = false;
-            stats.finish(now, driver, rpc);
-            pacer.wait(now, settings.primary.targetFps);
+            if (epoch) updateCamera(false);
+            const auto now = Clock::now();
+            const bool capture = exposure(now);
+            // During capture keep at most one display readback in flight. Coalesce
+            // updates before drawing so the next exposure can use a fresh pose.
+            const bool present = pending && (!sensor.sink || !driver.viewportInFlight()) &&
+                                 (!settings.primary.targetFps || viewport.consume(now,frame.cameraSeq));
+            submitted = present || capture;
+            if (!submitted) continue;
+            driver.draw(frame, present ? surface : Surface{}, capture ? sensor : Surface{});
+            if (present) {
+                pending = false;
+                stats.finish(now, driver, rpc);
+            }
         }
     }
 

@@ -22,7 +22,7 @@ test('long MCU faults retain the original exception and final frames across outp
 });
 
 test('a read-only release image seeds a writable, independent firmware slot', (t) => {
-  const tmp = path.join(root, 'tmp', 'qemu-mcu-macos');
+  const tmp = path.join(root, 'tmp', 'native');
   fs.mkdirSync(tmp, { recursive: true });
   const run = fs.mkdtempSync(path.join(tmp, 'firmware-slot-'));
   const source = path.join(run, '只读 固件.elf');
@@ -131,25 +131,12 @@ test('cross-programming probes shared PT_LOAD file bytes at flash LMAs, not RAM 
   assert.throws(() => flashDifference(source, target, flash), /exceeds board flash/);
 });
 
-test('fresh MCU startup must select QEMU before any tab click, with Renode-only fallback', () => {
-  const boot = (backend, installed = ['qemu', 'renode']) => ({
-    installed, saved: null, requested: backend, status: backend, pose: backend,
-    tabs: installed.length === 1 ? [] : installed.map(id => ({
-      label: id === 'renode' ? 'Renode 1.17.1' : 'QEMU', selected: id === backend,
-    })),
-  });
-  const dual = boot('qemu');
-  const renode = boot('renode');
-  assert.equal(verifyMcuSelection(dual), 'qemu');
-  assert.equal(verifyMcuSelection(boot('renode', ['renode'])), 'renode');
-  assert.equal(verifyMcuSelection(boot('qemu', ['qemu'])), 'qemu');
-  assert.throws(() => verifyMcuSelection({ ...dual, saved: 'qemu' }), /preference/);
-  assert.throws(() => verifyMcuSelection(renode), /tabs/);
-  assert.throws(() => verifyMcuSelection({ ...dual, tabs: [] }), /tabs/);
-  assert.throws(() => verifyMcuSelection({ ...dual, tabs: [...dual.tabs].reverse() }), /tabs/);
-  for (const field of ['requested', 'status', 'pose']) {
-    assert.throws(() => verifyMcuSelection({ ...dual, [field]: 'renode' }), /start/);
+test('MCU startup uses QEMU without a preference or selection tabs', () => {
+  const state = { installed: ['qemu'], saved: null, requested: 'qemu', status: 'qemu', pose: 'qemu', tabs: [] };
+  assert.equal(verifyMcuSelection(state), 'qemu');
+  assert.throws(() => verifyMcuSelection({ ...state, saved: 'qemu' }), /preference/);
+  assert.throws(() => verifyMcuSelection({ ...state, tabs: [{}] }), /tabs/);
+  for (const key of ['requested', 'status', 'pose']) {
+    assert.throws(() => verifyMcuSelection({ ...state, [key]: null }), /start/);
   }
-  assert.equal(verifyMcuSelection({ ...renode, previous: 'renode', saved: 'renode' }), 'renode');
-  assert.throws(() => verifyMcuSelection({ ...dual, previous: 'renode' }), /preference/);
 });

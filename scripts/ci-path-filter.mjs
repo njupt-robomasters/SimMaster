@@ -15,28 +15,29 @@ export function classifyChanges(paths) {
   const preview = touches(
     /^(?:web|assets|proto|functions)\//,
     /^(?:package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|\.npmrc|LICENSE)$/,
-    /^scripts\/(?:gen-proto|package-desktop|ci\/preview-url)\.mjs$/,
+    /^scripts\/(?:gen-proto|package-desktop|release-archive|ci\/preview-url)\.mjs$/,
     /^\.github\/workflows\/(?:_build-web|_preview-web)\.yml$/,
   );
   const mcu = pipeline || touches(
-    /^backend\/(?:qemu-mcu|SimMaster\.Core\/Boards|SimMaster\.Mcu[^/]*|SimMaster\.RenodePlugins)\//,
-    /^scripts\/(?:__tests__\/)?[^/]*(?:qemu|mcu|board-repl)[^/]*\.mjs$/,
+    /^backend\/(?:qemu-mcu|engine\/(?:mcu|openocd|boards))\//,
+    /^scripts\/(?:__tests__\/)?[^/]*(?:qemu|mcu)[^/]*\.mjs$/,
     /^scripts\/fixtures\/mcu-/,
   );
   const engine = shared || touches(
     /^backend\/(?!render\/|qemu-mcu\/)/,
     /^proto\//,
-    /^scripts\/(?:build-engine|board-repl|portable-dmg|verify-mujoco-abi)\.mjs$/,
+    /^scripts\/(?:build-engine|portable-dmg|engine-(?:deps|contract|hil|lidar|usb))\.mjs$/,
   );
-  const render = shared || touches(/^backend\/render\//, /^scripts\/(?:build-render|ci\/linux-render)\.mjs$/);
+  const render = shared || touches(/^backend\/(?:render|common)\//, /^scripts\/(?:build-render|ci\/linux-render)\.mjs$/);
   const web = shared || preview || touches(
     /^desktop\//, /^SimMaster\.(?:ps1|sh)$/,
     /^scripts\/(?!(?:build-(?:engine|render|qemu)|ci\/linux-render)\.mjs$)/,
   );
   const packages = pipeline || mcu || touches(
     /^desktop\/(?!test\/)/,
-    /^backend\/(?![^/]*\.Tests\/)/,
-    /^scripts\/(?:build-engine|build-render|ci\/linux-render|package-desktop|package-engine|verify-engine-package|desktop-layout|desktop-firmware|macos-bundle|portable-dmg)\.mjs$/,
+    /^scripts\/stamp-pe\.py$/,
+    /^backend\//,
+    /^scripts\/(?:build-engine|build-render|ci\/linux-render|package-desktop|package-engine|verify-engine-package|desktop-layout|desktop-firmware|release-archive|engine-deps|macos-bundle|portable-dmg)\.mjs$/,
   );
   return { web, engine, render, mcu, packages, preview };
 }

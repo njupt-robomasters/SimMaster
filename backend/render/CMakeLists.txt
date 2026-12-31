@@ -5,25 +5,7 @@ endif()
 project(render LANGUAGES C CXX)
 include(FetchContent)
 
-if(MSVC AND CMAKE_GENERATOR STREQUAL "Ninja" AND CMAKE_CL_SHOWINCLUDES_PREFIX MATCHES "[^ -~]")
-    # CMake's AUTO decoding can convert UTF-8 /showIncludes through the system
-    # codepage. Ninja compares raw bytes. A mismatch silently loses all header deps.
-    set(probe_dir "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/RenderIncludes")
-    file(MAKE_DIRECTORY "${probe_dir}")
-    file(WRITE "${probe_dir}/probe.h" "\n")
-    file(WRITE "${probe_dir}/probe.c" "#include \"probe.h\"\nint probe;\n")
-    execute_process(COMMAND "${CMAKE_C_COMPILER}" /nologo /showIncludes /c probe.c
-        WORKING_DIRECTORY "${probe_dir}" OUTPUT_VARIABLE includes ENCODING NONE COMMAND_ERROR_IS_FATAL ANY)
-    if(includes MATCHES "\n([^\n]+: +)[A-Za-z]:")
-        set(CMAKE_CL_SHOWINCLUDES_PREFIX "${CMAKE_MATCH_1}")
-    endif()
-elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT DEFINED CMAKE_CXX_COMPILER_LAUNCHER)
-    find_program(compiler_cache ccache NO_CACHE)
-    if(compiler_cache)
-        set(CMAKE_CXX_COMPILER_LAUNCHER "${compiler_cache}")
-        message(STATUS "C++ compiler cache: ${compiler_cache}")
-    endif()
-endif()
+include(../common/toolchain.cmake)
 
 foreach(component IN ITEMS OPENGL DIRECT3D11 WEBGPU ARCHIVER)
     set(DILIGENT_NO_${component} ON CACHE BOOL "Unused by Render")
@@ -193,11 +175,11 @@ endif()
 
 # Native implementations share the framebuffer and lifetime logic in platform/common.cpp.
 if(WIN32)
-    set(RENDER_PLATFORM_SRC platform/win.cpp)
+    set(RENDER_PLATFORM_SRC platform/win.cpp video/foundation.cpp)
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    set(RENDER_PLATFORM_SRC platform/linux.cpp platform/posix.cpp)
+    set(RENDER_PLATFORM_SRC platform/linux.cpp platform/posix.cpp video/linux.cpp video/nvenc.cpp video/vaapi.cpp)
 elseif(APPLE)
-    set(RENDER_PLATFORM_SRC platform/macos.cpp platform/posix.cpp)
+    set(RENDER_PLATFORM_SRC platform/macos.cpp platform/posix.cpp video/toolbox.mm)
 endif()
 
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
@@ -228,6 +210,7 @@ set(host_sources
     ipc/host.cpp
     ipc/rpc.cpp
     ipc/transport.cpp
+    video/stream.cpp
     ipc/telemetry.cpp
     platform/common.cpp)
 
@@ -260,6 +243,7 @@ set(render_sources
     pipeline/prop_panel.cpp
     pipeline/reflection.cpp
     pipeline/scene.cpp
+    pipeline/camera_view.cpp
     pipeline/scene_passes.cpp
     pipeline/scene_robots.cpp
     pipeline/surface_noise.cpp
@@ -280,7 +264,7 @@ add_executable(render
     ${host_sources})
 set_target_properties(render PROPERTIES OUTPUT_NAME "render")
 
-set(version_generator "${CMAKE_CURRENT_SOURCE_DIR}/cmake/build_version.py")
+set(version_generator "${CMAKE_CURRENT_SOURCE_DIR}/../common/build_version.py")
 add_custom_target(RenderVersion
     COMMAND Python3::Interpreter "${version_generator}" "${CMAKE_CURRENT_BINARY_DIR}/app_version.hpp"
     BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/app_version.hpp"
@@ -291,7 +275,7 @@ target_compile_features(render PRIVATE cxx_std_17)
 target_compile_definitions(render PRIVATE RENDER_OS="${CMAKE_SYSTEM_NAME}")
 target_link_libraries(render PRIVATE render_meshopt webpdecoder)
 target_include_directories(render PRIVATE
-    core ipc assets pipeline
+    core ipc assets pipeline ../common
     "${CMAKE_CURRENT_SOURCE_DIR}"
     "${CMAKE_CURRENT_BINARY_DIR}"
     "$<$<NOT:$<BOOL:${APPLE}>>:${imgui_SOURCE_DIR}>"
@@ -308,6 +292,7 @@ if(APPLE)
     set_target_properties(render PROPERTIES OBJCXX_STANDARD 17 OBJCXX_STANDARD_REQUIRED YES)
     target_compile_options(render PRIVATE "$<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>")
     target_link_libraries(render PRIVATE "-framework Metal" "-framework Foundation" "-framework QuartzCore")
+    target_link_libraries(render PRIVATE "-framework VideoToolbox" "-framework CoreMedia" "-framework CoreVideo")
 elseif(WIN32)
     if(NOT TARGET Diligent-GraphicsEngineD3D12-static)
         message(FATAL_ERROR "Install MSVC x64, C++ ATL and Windows SDK with DX12 headers")
@@ -320,7 +305,8 @@ elseif(WIN32)
     target_sources(render PRIVATE platform/utf8.manifest)
     target_link_libraries(render PRIVATE
         Diligent-GraphicsEngineD3D12-static
-        ws2_32 user32 shell32 imm32 gdi32 pdh dxgi d3d12 dxguid)
+        ws2_32 user32 shell32 imm32 gdi32 pdh dxgi d3d12 dxguid winmm mfplat mfuuid ole32 oleaut32 delayimp)
+    target_link_options(render PRIVATE "/DELAYLOAD:mfplat.dll")
     get_filename_component(sdk_bin "${CMAKE_RC_COMPILER}" DIRECTORY)
     find_file(DXC_RUNTIME dxcompiler.dll HINTS "${sdk_bin}" ENV PATH REQUIRED)
     get_filename_component(dxc_dir "${DXC_RUNTIME}" DIRECTORY)
@@ -342,6 +328,10 @@ elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     find_package(Vulkan REQUIRED)
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(XCB REQUIRED IMPORTED_TARGET xcb)
+    find_path(NVENC_HEADERS ffnvcodec/nvEncodeAPI.h REQUIRED)
+    find_path(VA_HEADERS va/va_drm.h REQUIRED)
+    target_include_directories(render SYSTEM PRIVATE "${NVENC_HEADERS}" "${VA_HEADERS}")
+    target_link_libraries(render PRIVATE ${CMAKE_DL_LIBS})
     target_compile_options(Diligent-GraphicsEngineVk-static PRIVATE -UVK_USE_PLATFORM_XLIB_KHR)
     # Resolve the system Vulkan loader at runtime through Volk. Even without
     # libvulkan.so.1 we can emit a precise diagnostic to the launcher's stderr.

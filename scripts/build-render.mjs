@@ -4,12 +4,12 @@
  * (`backend/render/CMakeLists.txt`).
  *
  * Stages platform deliverables into `build/render/<rid>/`:
- *   - `win-x64`  (D3D12):  `render.exe`, `dxcompiler.dll`, `dxil.dll`
- *   - `osx-arm64` (Metal): `render` (Mach-O binary, chmod 0755)
+ *   - `windows-x64`  (D3D12):  `render.exe`, `dxcompiler.dll`, `dxil.dll`
+ *   - `macos-arm64` (Metal): `render` (Mach-O binary, chmod 0755)
  *   - `linux-x64` (Vulkan): `render` (ELF binary, chmod 0755)
  *
  * Usage:
- *   node scripts/build-render.mjs [--rid win-x64|linux-x64|osx-arm64]
+ *   node scripts/build-render.mjs [--rid windows-x64|linux-x64|macos-arm64]
  *                                 [--configuration Release|Debug]
  *                                 [--build-dir <path>]
  *                                 [--out <path>]
@@ -36,7 +36,7 @@ const PE_MAGIC = Buffer.from([0x4d, 0x5a]); // "MZ"
 const ELF_MAGIC = Buffer.from([0x7f, 0x45, 0x4c, 0x46]); // "\x7fELF"
 
 export const SUPPORTED_RIDS = {
-  'win-x64': {
+  'windows-x64': {
     platform: 'win32',
     platformDir: 'windows',
     backend: 'D3D12',
@@ -44,7 +44,7 @@ export const SUPPORTED_RIDS = {
     requiredFiles: ['render.exe', 'dxcompiler.dll', 'dxil.dll'],
     isPosix: false,
   },
-  'osx-arm64': {
+  'macos-arm64': {
     platform: 'darwin',
     platformDir: 'macos',
     backend: 'Metal',
@@ -62,13 +62,9 @@ export const SUPPORTED_RIDS = {
   },
 };
 
-export function detectHostRid() {
-  if (process.platform === 'darwin' && process.arch === 'arm64') return 'osx-arm64';
-  if (process.platform === 'win32') return 'win-x64';
-  if (process.platform === 'linux') return 'linux-x64';
-  throw new Error(
-    `Host platform "${process.platform}" is not supported for native Render builds (supported: win-x64, linux-x64, osx-arm64).`,
-  );
+export function detectHostRid(platform = process.platform, arch = process.arch) {
+  const system = { darwin: 'macos', win32: 'windows', linux: 'linux' }[platform];
+  return (system || platform) + '-' + arch;
 }
 
 function normalizeConfiguration(value) {
@@ -474,8 +470,8 @@ function prepareWindowsToolchain(baseEnv) {
     );
   }
   extraPaths.push(
-    path.join(REPO_ROOT, 'tools', 'windows', 'cmake', 'bin'),
-    path.join(REPO_ROOT, 'tools', 'windows', 'ninja'),
+    path.join(REPO_ROOT, 'tools', 'cmake', 'windows-x64', 'bin'),
+    path.join(REPO_ROOT, 'tools', 'ninja', 'windows-x64'),
   );
   if (!findExecutableInEnv(['dxcompiler.dll'], env, 'win32')) {
     extraPaths.push(...collectWindowsSdkX64Dirs());
@@ -512,8 +508,12 @@ function prepareWindowsToolchain(baseEnv) {
     isMultiConfig: !useNinja,
     cCompiler: useNinja ? 'cl' : null,
     cxxCompiler: useNinja ? 'cl' : null,
-    ccache: null,
+    ccache: findExecutableInEnv(['sccache.exe'], env, 'win32'),
   };
+}
+
+export function nativeToolchain(env = process.env) {
+  return process.platform === 'win32' ? prepareWindowsToolchain(env) : preparePosixToolchain(env);
 }
 
 function preparePosixToolchain(baseEnv) {
@@ -687,8 +687,8 @@ function buildCmakeConfigureArgs(opts, toolchain, cachedDepsOverrides) {
     args.push(`-DCMAKE_CXX_COMPILER=${toolchain.cxxCompiler}`);
   }
 
-  if (opts.rid === 'osx-arm64') args.push('-DCMAKE_OSX_ARCHITECTURES=arm64');
-  if (opts.rid === 'linux-x64' && toolchain.ccache) {
+  if (opts.rid === 'macos-arm64') args.push('-DCMAKE_OSX_ARCHITECTURES=arm64');
+  if (toolchain.ccache && !toolchain.isMultiConfig) {
     args.push(`-DCMAKE_C_COMPILER_LAUNCHER=${toolchain.ccache}`);
     args.push(`-DCMAKE_CXX_COMPILER_LAUNCHER=${toolchain.ccache}`);
   }
@@ -780,12 +780,12 @@ export function stageAndVerifyOutputs(opts, isMultiConfig) {
       throw new Error(`Staged artifact is empty or not a regular file: ${dst}`);
     }
 
-    if (rid === 'win-x64') {
+    if (rid === 'windows-x64') {
       const magic = readMagicHeader(dst, 2);
       if (!magic.equals(PE_MAGIC)) {
         throw new Error(`Staged Windows binary ${dst} failed PE magic verification (expected MZ).`);
       }
-    } else if (rid === 'osx-arm64') {
+    } else if (rid === 'macos-arm64') {
       const header = readMagicHeader(dst, 8);
       if (header.length !== 8 || header.readUInt32LE(0) !== 0xfeedfacf || header.readUInt32LE(4) !== 0x0100000c) {
         throw new Error(`Staged macOS binary ${dst} must be an arm64 Mach-O executable.`);
@@ -827,7 +827,7 @@ function formatSizeMB(bytes) {
 }
 
 function printHelp() {
-  let defaultRid = 'win-x64 | linux-x64 | osx-arm64';
+  let defaultRid = 'windows-x64 | linux-x64 | macos-arm64';
   try {
     defaultRid = detectHostRid();
   } catch {
@@ -838,7 +838,7 @@ function printHelp() {
       'Usage: node scripts/build-render.mjs [options]',
       '',
       'Options:',
-      `  --rid, -r <rid>             Target RID: win-x64 | linux-x64 | osx-arm64 (default: ${defaultRid})`,
+      `  --rid, -r <rid>             Target RID: windows-x64 | linux-x64 | macos-arm64 (default: ${defaultRid})`,
       '  --configuration, -c <cfg>   Build configuration: Release | Debug (default: Release)',
       '  --build-dir <path>          CMake build directory (default: build/render/<rid>/cmake)',
       '  --out, -o <path>            Staged output directory (default: build/render/<rid>)',
@@ -876,7 +876,7 @@ function main() {
   }
 
   const toolchain =
-    opts.rid === 'win-x64'
+    opts.rid === 'windows-x64'
       ? hostMismatch
         ? {
             env: process.env,
@@ -906,7 +906,7 @@ function main() {
   console.log(`[build-render] Generator:     ${toolchain.generator}`);
   console.log(`[build-render] CMake:         ${toolchain.cmake}`);
   console.log(`[build-render] Toolchain:     ${toolchain.activationNote}`);
-  if (opts.rid === 'win-x64' && !hostMismatch) {
+  if (opts.rid === 'windows-x64' && !hostMismatch) {
     console.log(`[build-render] MSVC cl:       ${toolchain.cl}`);
     console.log(`[build-render] Ninja:         ${toolchain.ninja || '(not found; using VS generator fallback)'}`);
     console.log(`[build-render] DXC runtime:   ${toolchain.dxc || '(resolved via CMAKE_RC_COMPILER)'}`);

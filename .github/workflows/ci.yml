@@ -47,6 +47,7 @@ jobs:
         id: plan
         env:
           GITHUB_TOKEN: ${{ github.event_name == 'push' && github.token || '' }}
+        timeout-minutes: 2
         run: node scripts/ci-path-filter.mjs
 
   web:
@@ -162,6 +163,7 @@ jobs:
         if: github.event_name == 'pull_request' && needs.changes.outputs.packages == 'true' && github.event.pull_request.head.repo.full_name == github.repository
         env:
           TREE: ${{ needs.changes.outputs.tree }}
+        timeout-minutes: 2
         run: echo "$TREE" > checked-tree.txt
 
       - name: Identify verified packages on a later master push

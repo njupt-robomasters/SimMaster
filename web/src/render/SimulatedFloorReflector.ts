@@ -35,7 +35,6 @@ export interface SimulatedReflectionRenderOptions {
   viewportWidth: number;
   viewportHeight: number;
   preset: QualityPreset;
-  previewAimbot: boolean;
 }
 
 const DEFAULT_ARENA_HALF_W = 14.0;
@@ -321,12 +320,6 @@ export class SimulatedFloorReflector {
     }
   }
 
-  setOverlayVisible(visible: boolean): void {
-    if (this.overlayMesh) {
-      this.overlayMesh.visible = visible;
-    }
-  }
-
   /**
    * Ensure resources are ready (sync on WebGL2, one-time async TSL build on WebGPU) and render
    * the soft-blurred planar reflection target prior to the main scene pass.
@@ -424,8 +417,7 @@ export class SimulatedFloorReflector {
     applyObliqueNearClipPlane(vcam.projectionMatrix, this.reflectorPlane, options.isWebGpu);
 
     // Calibrated reflection intensity & roughness blur spread
-    const baseStrength = options.isLabFlat ? 0.50 : 0.62;
-    const strength = options.previewAimbot ? baseStrength * 0.72 : baseStrength;
+    const strength = options.isLabFlat ? 0.50 : 0.62;
     const blurRadius = options.preset === 'ultra' ? 2.5 : 2.8;
 
     if (this.webglUniforms) {

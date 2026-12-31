@@ -1,0 +1,180 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import fs from 'node:fs';
+import { inflateRawSync } from 'node:zlib';
+import net from 'node:net';
+import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { startEngine } from './engine-contract.mjs';
+import { usbDevice } from './engine-usb.mjs';
+import { verifyLidar } from './engine-lidar.mjs';
+import { root } from './mcu-lab.mjs';
+
+async function tcl(port, query) {
+  const socket = net.connect(port, '127.0.0.1');
+  socket.setTimeout(5000, () => socket.destroy(new Error('Tcl timed out')));
+  try {
+    await once(socket, 'connect');
+    socket.write(query + '\x1a');
+    let result = '';
+    for await (const chunk of socket) {
+      result += chunk;
+      if (result.includes('\x1a')) return result.split('\x1a')[0].trim();
+    }
+    throw Error('Tcl closed before reply');
+  } finally { socket.destroy(); }
+}
+
+async function verifyHil(client, debug) {
+  const arena = { arenaId: 'lab_flat', profileId: 'wheel_leg', robotId: 3 };
+  await client.call('sim.startArena', arena, 'engine.statePush');
+  client.send('mcu.scopeSubscribe', { enabled: true });
+  const status = await client.call('mcu.startHil', {
+    ...arena, backend: 'qemu', boardId: 'up', gdbPort: 0, tclPort: 0, gdbEnabled: debug,
+    poseShmVersion: 1, publishHz: 60,
+  }, 'mcu.hilStatus', 30000);
+  assert.ok(status.running, status.error ?? JSON.stringify(status));
+  assert.equal(status.backend, 'qemu');
+  assert.equal(status.poseShm?.version, 1);
+  assert.ok(status.poseShm.joints.length > 0);
+  assert.deepEqual(status.boards.map(b => b.boardId).sort(), ['down', 'up']);
+  if (debug) {
+    assert.ok(status.gdbPort > 0 && status.tclPort > 0 && status.gdbPort !== status.tclPort, JSON.stringify(status.boards));
+    assert.equal(await tcl(status.tclPort, 'emberprobe_read_scatter version'), '1');
+    assert.equal(await tcl(status.tclPort, 'emberprobe_read_scatter {0xe000ed00 32 1} {0xe0042000 32 1}'), '41c20f41\n13640710');
+    assert.equal(await tcl(status.tclPort, 'halt; poll; resume; poll'), 'halted\nrunning');
+  }
+  let previous = 0, count = 0, pose;
+  client.send('mcu.vt13', { mode: 1, mouseX: 2, keys: 0 });
+  while (count < 130) {
+    const { payload } = await client.take(m => m.type === 'mcu.hilPose' && m.payload.scopeSamples?.length, 'HIL samples');
+    pose = payload;
+    assert.equal(pose.backend, 'qemu');
+    assert.equal(pose.mcuTimeUs % 1000, 0);
+    for (const sample of pose.scopeSamples) {
+      assert.equal(sample.mcuTimeUs % 10000, 0);
+      if (previous) assert.equal(sample.mcuTimeUs - previous, 10000);
+      assert.ok(sample.mcuTimeUs <= pose.mcuTimeUs);
+      assert.ok(Number.isFinite(sample.gimbalYawRad) && sample.motors.length > 0);
+      previous = sample.mcuTimeUs;
+      ++count;
+    }
+  }
+  assert.ok(Object.keys(pose.joints).length > 0);
+  assert.ok(Object.values(pose.position).every(Number.isFinite));
+  assert.ok(pose.motors.some(m => m.feedbackHz > 0));
+  assert.ok(pose.motors.every(m => m.online), 'Factory motors must receive CAN commands');
+  assert.equal(pose.circuitBreakerTrips, 0);
+  assert.ok(pose.memoryMb > 0);
+  if (process.argv.includes('--shm')) {
+    const { McuPoseReader } = await import('../desktop/src/pose-shm-bridge.cjs');
+    const reader = new McuPoseReader();
+    try {
+      assert.equal(reader.open(status.poseShm), true);
+      const sample = reader.poll();
+      assert.ok(sample && sample[1] >= pose.mcuTimeUs);
+      const time = sample[1];
+      await delay(25);
+      const next = reader.poll();
+      assert.ok(next[1] > time && next[1] % 1000 === 0 && next[2] === 3);
+      assert.ok(next.every(Number.isFinite));
+    } finally { reader.close(); }
+  }
+  client.send('sim.refereeSync', { ...arena, stage: 6, pausedFromStage: 4 });
+  await client.call('engine.ping', {}, 'engine.pong');
+  client.inbox.length = 0;
+  const nextPose = async () => (await client.take(m => m.type === 'mcu.hilPose', 'paused pose')).payload;
+  const frozen = (await nextPose()).mcuTimeUs;
+  const reset = await client.call('mcu.resetBoard', { boardId: 'up', action: 'Restart' }, 'mcu.telemetry');
+  assert.equal(reset.boards.find(b => b.boardId === 'up').uptimeUs, 0);
+  assert.equal((await nextPose()).mcuTimeUs, frozen);
+  client.send('sim.refereeSync', { ...arena, stage: 0 });
+  await client.take(m => m.type === 'mcu.hilPose' && m.payload.mcuTimeUs > frozen, 'resumed pose');
+  console.log('OK  dual QEMU, MuJoCo, SMP1, CAN, 100 Hz scope, pause, board reset' + (debug ? ', SWD/FastTcl' : ''), {
+    count, rtf: pose.rtf, position: pose.position, motors: pose.motors.length,
+    online: pose.motors.filter(x => x.online).length, clock: pose.mcuTimeUs,
+  });
+  return status;
+}
+
+function smic(width, height) {
+  const data = Buffer.alloc(32 + width * height * 4, 128);
+  [0x534d4943, 3, width, height, 1000000, 0, 7, data.length - 32].forEach((v, i) => data.writeUInt32LE(v, 4 * i));
+  return data;
+}
+
+async function verifyCameras(client) {
+  for (const mode of ['uvc-mjpeg', 'hikvision-u3v']) {
+    const settings = { cameraMode: mode, cameraWidth: 128, cameraHeight: 96, cameraFps: 120,
+      enabled: true, usbipPort: 0, cdcSerialEnabled: false, mid360UdpEnabled: false };
+    const status = await client.call('sensors.configure', settings, 'sensors.status');
+    assert.ok(status.usbipListening && status.usbipPort > 0, status.lastError);
+    assert.equal(status.cameraLiveSettings.streaming, false);
+    await usbDevice(status.usbipPort, '1-1', async (transfer, descriptor) => {
+      const u3v = mode === 'hikvision-u3v';
+      assert.equal(descriptor.readUInt32BE(300), u3v ? 0x2bdf0001 : 0x0c456366);
+      const get = async () => client.call('sensors.configure', {}, 'sensors.status');
+      assert.equal((await get()).cameraLiveSettings.streaming, false);
+      if (u3v) {
+        async function register(addr, value, bytes = 4) {
+          const packet = Buffer.alloc(24);
+          packet.write('U3VC');
+          packet.writeUInt16LE(0x4000, 4);
+          packet.writeUInt16LE(value == null ? 0x800 : 0x802, 6);
+          packet.writeUInt16LE(12, 8);
+          packet.writeUInt16LE(19, 10);
+          packet.writeUInt32LE(addr, 12);
+          if (value == null) packet.writeUInt16LE(bytes, 22);
+          else packet.writeUInt32LE(value, 20);
+          await transfer(1, 0, packet);
+          const ack = await transfer(1, 12 + bytes);
+          assert.equal(ack.subarray(0, 4).toString(), 'U3VC');
+          assert.equal(ack.readUInt16LE(4), 0);
+          assert.equal(ack.readUInt16LE(10), 19);
+          return ack.subarray(12);
+        }
+        assert.equal((await register(0x4000)).readUInt32LE(), 128);
+        const size = (await register(0x3018)).readUInt32LE();
+        const zip = await register(0x10000, null, size);
+        const offset = 30 + zip.readUInt16LE(26) + zip.readUInt16LE(28);
+        const body = zip.subarray(offset, offset + zip.readUInt32LE(18));
+        const xml = zip.readUInt16LE(8) === 8 ? inflateRawSync(body) : body;
+        assert.match(xml.toString(), /RegisterDescription/);
+        assert.match(xml.toString(), /AcquisitionStart/);
+        await register(0x2004, 1);
+        await register(0x4024, 1);
+        assert.equal((await get()).cameraLiveSettings.streaming, true);
+        await register(0x4024, 0);
+        assert.equal((await get()).cameraLiveSettings.streaming, false);
+      } else {
+        const image = transfer(1, 1024 * 1024);
+        await delay(60);
+        client.ws.send(smic(128, 96));
+        const block = await image;
+        assert.equal(block.readUInt16BE(block[0]), 0xffd8);
+        assert.equal(block.readUInt16BE(block.length - 2), 0xffd9);
+      }
+      console.log('OK  USB/IP 1.1.1', mode, u3v ? 'GenICam acquisition' : 'SMIC to MJPEG');
+    });
+    await client.call('sensors.configure', { enabled: false }, 'sensors.status');
+  }
+}
+
+const workRoot = path.join(root, 'tmp', 'native');
+fs.mkdirSync(workRoot, { recursive: true });
+const work = fs.mkdtempSync(path.join(workRoot, 'hil-'));
+console.log(work);
+const engine = await startEngine(process.argv[2], work, ['--assets-dir', path.join(root, 'assets'),
+  ...(process.argv[3] && !process.argv[3].startsWith('--') ? ['--qemu-dir', path.resolve(process.argv[3])] : [])]);
+try {
+  const client = await engine.connect(await engine.session(), 'hil');
+  const welcome = await client.call('engine.hello', client.hello, 'engine.welcome');
+  assert.ok(welcome.capabilities.availableMcuBackends.includes('qemu'));
+  if (!process.argv.includes('--usb-only')) {
+    await verifyHil(client, !process.argv.includes('--no-debug'));
+    if (!process.argv.includes('--hil-only')) await verifyLidar(client, true);
+    assert.equal((await client.call('mcu.stopHil', {}, 'mcu.hilStatus')).running, false);
+    if (!process.argv.includes('--hil-only')) await verifyLidar(client, false);
+  }
+  if (process.platform !== 'darwin' && !process.argv.includes('--hil-only')) await verifyCameras(client);
+} finally { await engine.stop(); }

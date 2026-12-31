@@ -9,7 +9,7 @@ export const DEFAULT_AUTO_AIM_FOV_DEG = 45.0;
 export const AUTO_AIM_SENSOR_VERTICAL_RATIO = 0.75;
 
 /**
- * 1:1 port of native `SimMaster.Core.AutoAimProjection`:
+ * 1:1 port of native `AutoAimProjection`:
  * 4:3 auto-aim sensor field expressed in camera space, clipped to the visible viewport.
  */
 export interface AutoAimProjection {
@@ -34,7 +34,7 @@ export function normalizeAutoAimFovDeg(value: number): number {
 }
 
 /**
- * Exact 1:1 port of `SimMaster.Core.AutoAimProjection.Create`:
+ * Exact 1:1 port of `AutoAimProjection.Create`:
  * - `aimX = tan(halfHorizontalRadians)`
  * - `aimY = 0.75 * aimX` (4:3 sensor aspect)
  * - `screenY = tan(cameraVerticalDeg * PI / 360)`

@@ -63,7 +63,7 @@ function createFakeLocalEngineWs(assetInfo: Pick<EngineWelcomePayload, 'assetsLo
           capabilities: {
             ...DEFAULT_WEB_CAPABILITIES,
             localEngineConnected: true,
-            availableMcuBackends: ['renode'], canUseOpenOcd: true,
+            availableMcuBackends: ['qemu'], canUseOpenOcd: true,
             canBridgeWslSensors: true,
           },
           lease: {
@@ -142,7 +142,7 @@ function createFakeLocalEngineWs(assetInfo: Pick<EngineWelcomePayload, 'assetsLo
               robotId: Number(env.payload.robotId ?? 3),
               localRobotTimeScale: 1.0,
               publishHz: 60,
-              backend: env.payload.backend ?? 'renode',
+              backend: env.payload.backend ?? 'qemu',
               propJointCount: 40,
               activeRemoteCount: 0,
               boards: [
@@ -178,7 +178,7 @@ function createFakeLocalEngineWs(assetInfo: Pick<EngineWelcomePayload, 'assetsLo
               robotId: 3,
               localRobotTimeScale: 0,
               publishHz: 60,
-              backend: 'renode',
+              backend: 'qemu',
               propJointCount: 0,
               activeRemoteCount: 0,
               boards: [],
@@ -202,7 +202,7 @@ function createFakeLocalEngineWs(assetInfo: Pick<EngineWelcomePayload, 'assetsLo
 }
 
 describe('VT13 Payload Mapping & Fire-and-Forget Verification (MCU P0-2)', () => {
-  it('maps every single VT13 bit (0..15 including KeyF bit 9 = 0x0200), C/N/S mode, power->disconnected, and mouse fields 1:1 with C# McuVt13Payload', () => {
+  it('maps every single VT13 bit (0..15 including KeyF bit 9 = 0x0200), C/N/S mode, power->disconnected, and mouse fields 1:1 with the native VT13 payload', () => {
     const bitTable: ReadonlyArray<readonly [string, number]> = [
       ['KeyW', 1 << 0],
       ['KeyS', 1 << 1],
@@ -648,7 +648,7 @@ describe('LocalEngineBridge MCU HIL Lifecycle & WSL Auto-Fetch (MCU P0-1 & Senso
     });
 
     // Updating electrical, power, and ballistic params while HIL is active pushes live `mcu.updateConfig`
-    // in place with ZERO Renode/MuJoCo cold reboot (`mcu.startHil` count remains 1)!
+    // in place with ZERO QEMU/MuJoCo cold reboot (`mcu.startHil` count remains 1)!
     bridge.setMcuElectricalConfig(
       {
         supplyVoltageV: 21.6,
@@ -851,9 +851,9 @@ describe('ArenaViewportController MCU HIL Consumption, Slowdown Banner & MID-360
       boards: [],
       shots: [{ speedMps: Math.hypot(24, 1), origin: { x: 2.9, y: -1.25, z: 0.45 }, velocity: { x: 24, y: 0, z: 1 } }],
     };
-    getSocket()!.emitServer('mcu.hilPose', { ...hilPose, backend: 'qemu' });
+    getSocket()!.emitServer('mcu.hilPose', { ...hilPose, backend: 'qemu', robotId: 4 });
     expect(client.getLatestMcuHilPose()).toBeNull();
-    getSocket()!.emitServer('mcu.hilPose', { ...hilPose, backend: 'renode' });
+    getSocket()!.emitServer('mcu.hilPose', { ...hilPose, backend: 'qemu' });
 
     // Shot was immediately spawned into BallisticsEngine
     expect(runtime.session.getBallisticsEngine().activeProjectiles.length).toBeGreaterThanOrEqual(1);
@@ -872,7 +872,7 @@ describe('ArenaViewportController MCU HIL Consumption, Slowdown Banner & MID-360
 
     // MCU RTF 0.72x fed into perfStats and triggers slowdown banner (< 0.95)
     const perfSlow = useAppStore.getState().perfStats;
-    expect(perfSlow.engineBackend).toBe('local-dotnet-mujoco');
+    expect(perfSlow.engineBackend).toBe('local-native-mujoco');
     expect(perfSlow.localRobotTimeScale).toBeCloseTo(0.72, 5);
     expect(perfSlow.isLocalSlowdownActive).toBe(true);
 
@@ -897,9 +897,7 @@ describe('ArenaViewportController MCU HIL Consumption, Slowdown Banner & MID-360
     useAppStore.getState().patchSensorsStatus({ mid360UdpEnabled: false });
     ctrl.stepFrameTick(1600);
     const mid360Msgs = sentEnvelopes.filter((e) => e.type === 'sensors.mid360Frame');
-    expect(mid360Msgs).toHaveLength(1);
-    expect(typeof mid360Msgs[0].payload.smldBase64).toBe('string');
-    expect(mid360Msgs[0].payload.imu).toBeDefined();
+    expect(mid360Msgs).toHaveLength(0);
 
     ctrl.dispose();
     runtime.engineBridge.dispose();

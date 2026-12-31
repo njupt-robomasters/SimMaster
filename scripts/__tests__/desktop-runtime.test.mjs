@@ -4,9 +4,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { containsBoardProfiles, lockFactoryImages, stageDesktopFirmware, preserveLoads } from '../desktop-firmware.mjs';
-import { desktopLayout } from '../desktop-layout.mjs';
-import { copyKoffiForAbi, parseArgs, stageDesktopRuntimes } from '../package-desktop.mjs';
+import { lockFactoryImages, stageDesktopFirmware, preserveLoads } from '../desktop-firmware.mjs';
+import { copyKoffiForAbi, parseArgs } from '../package-desktop.mjs';
 
 async function fixture(t) {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), '桌面 包-'));
@@ -68,40 +67,6 @@ test('desktop ECU overlay updates the file, bundle and manifest digests and only
   await assert.rejects(stageDesktopFirmware(root, path.join(tmp, 'build')), /No ECU firmware/);
 });
 
-for (const rid of ['osx-arm64', 'linux-x64', 'win-x64']) {
-  test(rid + ' stages QEMU, licenses, MuJoCo, and only supported platform helpers', async t => {
-    const { tmp, put } = await fixture(t);
-    const { spec, withQemu, firmwareDir, extraFirmwareDir } = parseArgs(['--rid', rid, '--with-qemu', '--firmware-dir', tmp, '--extra-firmware-dir=' + tmp]);
-    assert.equal(withQemu, true);
-    assert.equal(firmwareDir, tmp);
-    assert.equal(extraFirmwareDir, tmp);
-    const stageDir = path.join(tmp, 'stage');
-    const layout = desktopLayout(stageDir, spec);
-    const exe = rid === 'win-x64' ? 'qemu-system-arm.exe' : 'qemu-system-arm';
-    const qemuDir = path.dirname(await put('qemu/' + exe, 'qemu'));
-    await put('qemu/COPYING', 'license');
-    await put('qemu/LICENSES/dtc.txt', 'device tree license');
-    const mujocoDir = path.dirname(await put('mujoco/' + spec.mujocoLib, 'lib'));
-    const renderExe = rid === 'win-x64' ? 'render.exe' : 'render';
-    const renderDir = path.dirname(await put('render/' + renderExe, 'render'));
-    const usbipAttachScript = await put('scripts/usbip_attach.py', 'usbip');
-    await stageDesktopRuntimes({ stageDir, spec, sources: { qemuDir, renderDir, usbipAttachScript, mujocoDir } });
-    const read = rel => fs.readFile(path.join(layout.runtime, rel), 'utf8');
-    assert.equal(await read('qemu/' + exe), 'qemu');
-    assert.equal(await read('qemu/LICENSES/dtc.txt'), 'device tree license');
-    assert.equal(await read('mujoco/' + spec.mujocoLib), 'lib');
-    assert.equal(await read('render/' + renderExe), 'render');
-    if (spec.isPosixTarget && process.platform !== 'win32') {
-      assert.equal((await fs.stat(path.join(layout.runtime, 'render', renderExe))).mode & 0o777, 0o755);
-    }
-    if (rid === 'osx-arm64') {
-      await assert.rejects(read('scripts/usbip_attach.py'), { code: 'ENOENT' });
-    } else {
-      assert.equal(await read('scripts/usbip_attach.py'), 'usbip');
-    }
-  });
-}
-
 test('stripped firmware preserves each LOAD byte and separate zero-fill extents', () => {
   const elf = Buffer.alloc(124);
   elf.writeUInt32LE(0x8000001, 24);
@@ -130,7 +95,7 @@ test('Koffi selects the native module for each RID and rejects missing binaries'
   const { tmp, put } = await fixture(t);
   for (const file of ['LICENSE.txt', 'index.js', 'indirect.js', 'package.json']) await put('ffi/' + file, file);
   const src = path.join(tmp, 'ffi');
-  for (const [rid, abi] of [['win-x64', 'win32_x64'], ['linux-x64', 'linux_x64'], ['osx-arm64', 'darwin_arm64']]) {
+  for (const [rid, abi] of [['windows-x64', 'win32_x64'], ['linux-x64', 'linux_x64'], ['macos-arm64', 'darwin_arm64']]) {
     const { spec } = parseArgs(['--rid', rid]);
     const dir = path.join(tmp, rid);
     const base = path.join(dir, 'build', 'koffi');
@@ -142,21 +107,6 @@ test('Koffi selects the native module for each RID and rejects missing binaries'
     assert.deepEqual(await fs.readdir(path.join(base, abi)), ['koffi.node']);
     assert.equal(await fs.readFile(path.join(base, abi, 'koffi.node'), 'utf8'), abi);
   }
-});
-
-test('a prebuilt engine must carry every current board manifest', async t => {
-  const { tmp, put } = await fixture(t);
-  const root = path.join(tmp, 'boards');
-  const engine = path.join(tmp, 'publish');
-  const a = '{"platform":"a","revision":1}';
-  const b = '{"platform":"b","revision":2}';
-  await put('boards/a.board.json', a);
-  await put('boards/b.board.json', b);
-  assert.equal(await containsBoardProfiles(engine, root), false);
-  await put('publish/SimMaster.Core.dll', 'payload' + a + '\0' + b + 'end');
-  assert.equal(await containsBoardProfiles(engine, root), true);
-  await put('boards/a.board.json', '{"platform":"a","revision":3}');
-  assert.equal(await containsBoardProfiles(engine, root), false);
 });
 
 test('tracked factory ELF files are read-only and below 500 KB even without overrides', async t => {

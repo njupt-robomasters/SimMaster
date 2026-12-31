@@ -131,7 +131,7 @@ const ENGINE_WELCOME_WITH_USER: EngineWelcomePayload = {
   capabilities: {
     ...DEFAULT_WEB_CAPABILITIES,
     localEngineConnected: true,
-    availableMcuBackends: ['renode'], canUseOpenOcd: true,
+    availableMcuBackends: ['qemu'], canUseOpenOcd: true,
   },
   lease: {
     activeControllerClientId: 'self',
@@ -614,7 +614,7 @@ describe('Desktop OS Username Prefill & IdentityModal onIdentityReady', () => {
     );
   });
 
-  it('pre-fills OS username from connected .NET 8 SimMaster.Engine welcome snapshot and clears on disconnect', async () => {
+  it('pre-fills OS username from connected SimMaster.Engine welcome snapshot and clears on disconnect', async () => {
     useAppStore.getState().applyEngineWelcome(ENGINE_WELCOME_WITH_USER);
     expect(useAppStore.getState().desktopSystemUsername).toBe('EngineOperator');
     expect(getPlatformSystemUsername()).toBe('EngineOperator');

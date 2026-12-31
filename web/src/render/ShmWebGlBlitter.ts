@@ -134,7 +134,7 @@ export class ShmWebGlBlitter {
 
   /** A null byte buffer reuses a texture filled by preload or the last complete frame. */
   present(
-    bytes: Uint8Array | null, width: number, height: number, swap: boolean,
+    bytes: Uint8Array | VideoFrame | null, width: number, height: number, swap: boolean,
     canvasWidth: number, canvasHeight: number,
   ): void {
     const { gl, canvas, resources } = this;
@@ -147,7 +147,10 @@ export class ShmWebGlBlitter {
     gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, resources.texture);
-    if (bytes) {
+    if (bytes && !ArrayBuffer.isView(bytes)) {
+      // Import the decoder's surface directly, without a JS pixel buffer.
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
+    } else if (bytes) {
       if (width !== this.width || height !== this.height) {
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
       } else {

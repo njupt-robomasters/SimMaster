@@ -239,8 +239,7 @@ static void parse_devices(void)
     sm.devices = g_new0(SmDevice, qlist_size(items));
     QLIST_FOREACH_ENTRY(items, e) {
         QDict *spec = qobject_to(QDict, qlist_entry_obj(e));
-        if (qdict_get_try_bool(spec, "renodeOnly", false) ||
-            !qdict_get_try_bool(spec, "enabled", true)) {
+        if (!qdict_get_try_bool(spec, "enabled", true)) {
             continue;
         }
         SmDevice *d = &sm.devices[sm.device_count++];

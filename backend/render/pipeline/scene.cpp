@@ -108,12 +108,13 @@ Scene::Impl::Impl(IRenderDevice *d, IDeviceContext *c, TEXTURE_FORMAT fmt, const
                   const fs::path &cacheDir)
     : dev(d), ctx(c), colorFormat(fmt),
       shaderCache(!cacheDir.empty()
-                      ? std::make_unique<render::ShaderPsoCache>(
+                      ? std::make_shared<render::ShaderPsoCache>(
                             d, cacheDir,
                             render::shaders::digest)
                       : nullptr),
       startupProgress(onProgress),
-      shared(d, c, initialArenaPath, robotRoot, makeArenaProgressAdapter(8, 14)),
+      resident(std::make_unique<SharedRenderAssets>(d, c, initialArenaPath, robotRoot, makeArenaProgressAdapter(8, 14))),
+      shared(*resident),
       keepHeavyArenaCached(dedicatedVramBytes == 0 || dedicatedVramBytes >= 4096ull * 1024ull * 1024ull),
       quality(q), shadowSize(desiredShadowSize(q.shadow)) {
     const auto shaderStart = std::chrono::steady_clock::now();
@@ -229,7 +230,7 @@ Scene::Impl::ArenaCacheEntry *Scene::Impl::loadOrGetArena(const fs::path &arenaP
             onProgress(info);
         };
     }
-    entry->asset = std::make_unique<ArenaAsset>(dev, ctx, arenaPath, shared, assetProgress);
+    entry->asset = std::make_shared<ArenaAsset>(dev, ctx, arenaPath, shared, assetProgress);
     createMaterialConstantBuffers(entry->asset->materials, entry->bindings);
     bindCoreMaterialsFor(entry->asset->materials, entry->asset->textures, entry->bindings);
     auto *ptr = entry.get();
@@ -252,7 +253,7 @@ void Scene::Impl::ensureEntryAcceleration(ArenaCacheEntry &entry, const Progress
     };
     emitAccel(76);
     sharedAccel.ensureBuilt(dev, ctx, shared);
-    entry.acceleration = std::make_unique<Acceleration>(dev, ctx, *entry.asset, sharedAccel);
+    entry.acceleration = std::make_shared<Acceleration>(dev, ctx, *entry.asset, sharedAccel);
     entry.asset->rayMeshes = {};
     emitAccel(82);
     render::logMsg(render::LogLevel::Info, "bvh_build_ms arena=", entry.arenaId, " ms=",
@@ -325,7 +326,10 @@ catch (...) {
 
 Scene::~Scene() = default;
 
-double Scene::switchArena(const fs::path &arenaPath) { return impl->switchArena(arenaPath); }
+double Scene::switchArena(const fs::path &arenaPath) {
+    releaseCamera();
+    return impl->switchArena(arenaPath);
+}
 
 QualityLimits Scene::limits(IRenderDevice *device, TEXTURE_FORMAT format) {
     const unsigned depth = device->GetTextureFormatInfoExt(TEX_FORMAT_D32_FLOAT).SampleCounts;
@@ -436,14 +440,24 @@ void Scene::rays(int mode, const ProgressFn &onProgress) {
 }
 
 void Scene::resetHistory() {
+    releaseCamera();
     impl->sequence = 0;
     impl->history = false;
 }
 
 void Scene::draw(ITextureView *target, ITextureView *depth, unsigned w, unsigned h, const Camera &cam,
-                 int view, const CameraProfile &p, const PropState &props, const IndustrialView *sensor) {
-    impl->draw(target, depth, w, h, cam, view, p, props, sensor);
+                 int view, const CameraProfile &p, const PropState &props, const IndustrialView *sensor, bool secondary) {
+    if (!secondary) return impl->draw(target, depth, w, h, cam, view, p, props, sensor);
+    if (!cameraView || cameraView->rt != impl->rt) cameraView = std::make_unique<Impl>(*impl);
+    cameraView->robots = impl->robots;
+    cameraView->projectiles = impl->projectiles;
+    cameraView->restingCount = impl->restingCount;
+    cameraView->renderClockSec = impl->renderClockSec;
+    cameraView->draw(target, depth, w, h, cam, view, p, props, sensor);
+    if (cameraView->rayFailed && !impl->rayFailed) impl->disableRays("Camera ray pipeline failed");
 }
+
+void Scene::releaseCamera() { cameraView.reset(); }
 
 void Scene::display(ITextureView *source, ITextureView *target) {
     impl->ensureDisplayPass();

@@ -5,7 +5,6 @@ import type { RenderShmFrame } from '@/contracts/DesktopBridge';
 import type { InputAdapter } from '@/input';
 import { LocalEngineClient } from '@/net';
 import { RenderShmBackend } from '@/render/RenderShmBackend';
-import { packSmicFrame } from '@/render/SmicPacker';
 import { canvasFixture, RenderPeer } from '@/render/__tests__/nativeRenderFixture';
 import { createSampleFrame } from '@/render/__tests__/renderFrameFixture';
 import { useAppStore } from '@/store';
@@ -26,7 +25,9 @@ beforeEach(() => {
     activeRenderBackendId: 'three-webgl2', screen: 'arena', selectedTeam: 'red', selectedRobotId: 3, cameraMode: 2,
     capabilities: { ...original.capabilities, canUseNativeRender: true, localEngineConnected: true },
     lease: { ...original.lease, isSelfActiveController: true },
-    sensorsStatus: { ...original.sensorsStatus, enabled: true, cameraWidth: 64, cameraHeight: 64, cameraFps: 30 },
+    sensorsStatus: { ...original.sensorsStatus, enabled: true, cameraWidth: 64, cameraHeight: 64, cameraFps: 30,
+      cameraLiveSettings: { width: 64, height: 64, gainDb: 0, autoExposure: false, exposureUs: 2000,
+        frameRate: 30, streaming: true, revision: 1 } },
   });
 });
 
@@ -101,10 +102,6 @@ it.each(['ws', 'shm'])('hands the live viewport and industrial camera to a v2 %s
       timestampNs: String((BigInt(epoch) << 32n) | BigInt(seq)),
     });
   };
-  const packet = packSmicFrame({
-    seq: 9, timestampNs: 342000000n, codec: 'rgba', width: 64, height: 64,
-    payload: new Uint8Array(64 * 64 * 4),
-  });
   client.bind();
   try {
     viewport.mount(canvasFixture().canvas, 'three-webgl2', input as unknown as InputAdapter);
@@ -118,7 +115,6 @@ it.each(['ws', 'shm'])('hands the live viewport and industrial camera to a v2 %s
     expect(peer.scenes[0].getUint8(12)).toBe(2);
     expect(peer.scenes[0].getFloat32(24, true)).toBe(originalWeb.render.mock.lastCall![0].mainCamera.position.x);
     peer.ready();
-    peer.onmessage!({ data: packet.buffer as ArrayBuffer });
     image(1, peer.init.switchEpoch + 1);
     viewport.stepFrameTick(80);
     expect(sensor).not.toHaveBeenCalled();
@@ -132,10 +128,8 @@ it.each(['ws', 'shm'])('hands the live viewport and industrial camera to a v2 %s
     expect(layers.reveal.mock.invocationCallOrder[1]).toBeLessThan(originalWeb.dispose.mock.invocationCallOrder[0]);
     expect(useAppStore.getState().renderStatus.startupStage).toBe('ready');
     viewport.stepFrameTick(120);
-    expect(peer.commands('settings.apply').at(-1)?.industrial).toMatchObject({ enabled: true, width: 64, height: 64 });
-    peer.onmessage!({ data: packet.buffer as ArrayBuffer });
-    expect(sensor).toHaveBeenCalledExactlyOnceWith(packet);
-    expect(sensor.mock.calls[0][0].buffer).toBe(packet.buffer);
+    expect(peer.init.settings).not.toHaveProperty('industrial');
+    expect(sensor).not.toHaveBeenCalled();
     await client.switchRenderBackend('three-webgl2');
     await vi.advanceTimersByTimeAsync(0);
     expect(peer.close).not.toHaveBeenCalled();

@@ -56,7 +56,7 @@ export const enum SmldFlags {
 
 /**
  * Canonical client -> engine WebSocket message types.
- * Guarded for exact cross-end parity by backend/SimMaster.Engine.Tests/LocalEngineProtocolParityTests.cs.
+ * Guarded for exact cross-end parity by scripts/engine-contract.mjs and scripts/engine-hil.mjs.
  */
 export const LOCAL_ENGINE_CLIENT_MESSAGE_TYPES = [
   'engine.hello',
@@ -92,7 +92,7 @@ export type LocalEngineClientMessageType =
 
 /**
  * Canonical engine -> client WebSocket message types.
- * Guarded for exact cross-end parity by backend/SimMaster.Engine.Tests/LocalEngineProtocolParityTests.cs.
+ * Guarded for exact cross-end parity by scripts/engine-contract.mjs and scripts/engine-hil.mjs.
  */
 export const LOCAL_ENGINE_SERVER_MESSAGE_TYPES = [
   'engine.welcome',

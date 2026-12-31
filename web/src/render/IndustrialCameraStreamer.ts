@@ -497,7 +497,7 @@ export function toneMapLinearHdrToSrgbRgba(
  * Pack top-down RGBA8 pixels (`width * height * 4`) into Hikrobot-native `BayerRG8` (`width * height`):
  * - Even row y: R at even x, G at odd x
  * - Odd row  y: G at even x, B at odd x
- * Matches `SimMaster.Sensors.CameraPixels.WriteBayerRg8` bit-for-bit.
+ * Matches the `backend/engine/sensors/camera.cpp` Bayer layout bit-for-bit.
  */
 export function packRgbaToBayerRg8(
   rgba: Uint8Array | Uint8ClampedArray,
@@ -840,7 +840,7 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
       enabled: Boolean(config.enabled),
       width: clampedW,
       height: clampedH,
-      targetFps: Math.max(1, Math.min(120, config.targetFps || 30)),
+      targetFps: Math.max(1, Math.min(240, config.targetFps || 30)),
       codec: config.codec,
       jpegQuality: Math.max(0.5, Math.min(0.95, config.jpegQuality || 0.82)),
       exposureEv: Number.isFinite(config.exposureEv) ? config.exposureEv : -3.0,
@@ -851,11 +851,8 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
     this.camera.updateProjectionMatrix();
     this.webGpuOffscreenFailed = false;
 
-    if (sizeChanged) {
+    if (sizeChanged || !config.enabled) {
       this.disposeCaptureBuffers();
-      this.closeH264Encoder();
-    }
-    if (!this.config.enabled) {
       this.closeH264Encoder();
     }
   }
@@ -895,6 +892,8 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
     webGpuCapture: WebGpuOffscreenCaptureHandle | null = null,
     localRobotId?: number | null,
     projectiles?: ProjectileTrailRenderer,
+    prepareView?: (camera: THREE.PerspectiveCamera) => void,
+    samples = 0,
   ): void {
     if (this.disposed || !this.config.enabled || this.listeners.size === 0) return;
 
@@ -923,6 +922,8 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
     }
 
     projectiles?.exposeTrails(this.camera.position, aimbotImaging, this.camera);
+    prepareView?.(this.camera);
+    this.ensureCaptureBuffers(w, h, !sharedWebGlRenderer, samples);
     const grading = resolveIndustrialGradingParams(aimbotImaging, this.config.exposureEv);
     const timestampNs = BigInt(Math.round(nowMs * 1_000_000));
 
@@ -966,7 +967,6 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
     timestampNs: bigint,
     localRobotId?: number | null,
   ): void {
-    this.ensureCaptureBuffers(w, h, false);
     this.ensureWebGlPostPass();
     if (
       !this.hdrRenderTarget ||
@@ -1223,7 +1223,6 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
     timestampNs: bigint,
     localRobotId?: number | null,
   ): void {
-    this.ensureCaptureBuffers(w, h, true);
     const r = handle.renderer;
     const isRealWebGpuBackend = r.backend?.isWebGPUBackend === true;
     const hasDirectWebGpuReadback =
@@ -1996,7 +1995,7 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
     }
   }
 
-  private ensureCaptureBuffers(w: number, h: number, forWebGpu: boolean): void {
+  private ensureCaptureBuffers(w: number, h: number, forWebGpu: boolean, samples = 0): void {
     const existingHdr = forWebGpu ? this.webGpuHdrTarget : this.hdrRenderTarget;
     const existingLdr = forWebGpu ? this.webGpuLdrTarget : this.ldrRenderTarget;
     if (
@@ -2004,6 +2003,7 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
       existingLdr &&
       existingHdr.width === w &&
       existingHdr.height === h &&
+      existingHdr.samples === samples &&
       this.flippedBuf
     ) {
       return;
@@ -2013,6 +2013,7 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
     if (forWebGpu) {
       // Linear HDR HalfFloatType target preserves full emissive LED / highlight dynamic range
       this.webGpuHdrTarget = new THREE.RenderTarget(w, h, {
+        samples,
         minFilter: THREE.LinearFilter,
         magFilter: THREE.LinearFilter,
         format: THREE.RGBAFormat,
@@ -2045,6 +2046,7 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
       }
     } else {
       this.hdrRenderTarget = new THREE.WebGLRenderTarget(w, h, {
+        samples,
         minFilter: THREE.LinearFilter,
         magFilter: THREE.LinearFilter,
         format: THREE.RGBAFormat,

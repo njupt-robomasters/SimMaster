@@ -261,7 +261,6 @@ export interface RobotParametersStateMsg {
 export interface SimulationConfigStateMsg {
   controlSource?: number;
   firmwarePath?: string;
-  renodeMips?: number;
   enableGdbDebug?: boolean;
   gdbPort?: number;
   visionNav?: number;

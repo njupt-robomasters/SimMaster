@@ -37,7 +37,8 @@ class Scene {
 
     double switchArena(const std::filesystem::path &arenaPath);
     void draw(Diligent::ITextureView *target, Diligent::ITextureView *depth, unsigned w, unsigned h,
-              const Camera &, int view, const CameraProfile &, const PropState &, const IndustrialView *sensor = nullptr);
+              const Camera &, int view, const CameraProfile &, const PropState &, const IndustrialView *sensor = nullptr,
+              bool secondary = false);
     void display(Diligent::ITextureView *source, Diligent::ITextureView *target);
     static QualityLimits limits(Diligent::IRenderDevice *, Diligent::TEXTURE_FORMAT);
     void quality(Quality quality);
@@ -52,6 +53,7 @@ class Scene {
     void setProjectiles(std::vector<ProjectileRenderState> projectiles);
     void warmup(unsigned width, unsigned height, bool trace);
     void resetHistory();
+    void releaseCamera();
     bool hasOfficialProps() const;
     bool hasVenue() const;
     const std::string &arenaId() const;
@@ -64,4 +66,5 @@ class Scene {
   private:
     struct Impl;
     std::unique_ptr<Impl> impl;
+    std::unique_ptr<Impl> cameraView;
 };

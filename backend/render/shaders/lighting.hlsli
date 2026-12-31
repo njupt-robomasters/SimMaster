@@ -119,20 +119,15 @@ float4 shadeSurface(Vertex v,GBuffer surface) {
     // each plate consistently with the normal used by the ray pass.
     if (dot(N,V)<0) N=-N;
     float rough=surface.normal.w, metal=surface.base.a;
-    if (calibratedCamera()) {
-        float variance=dot(ddx(N),ddx(N))+dot(ddy(N),ddy(N));
-        rough=sqrt(min(1.,rough*rough+min(.14,.25*variance)));
-    } else {
-        // Evaluate normal variance BEFORE the two-sided flip so thin double-sided
-        // CAD silhouettes never spike ddx(N) to 2.0 across a 2x2 pixel quad.
-        rough=filteredRoughness(rough,dNdxRaw,dNdyRaw);
-    }
+    // Evaluate normal variance BEFORE the two-sided flip so thin double-sided
+    // CAD silhouettes never spike ddx(N) to 2.0 across a 2x2 pixel quad.
+    rough=filteredRoughness(rough,dNdxRaw,dNdyRaw);
     float3 base=surface.base.rgb, R=reflect(-V,N);
     float nv=saturate(dot(N,V));
     float3 f0=lerp(.04,base,metal);
     // Rough dark microfacets lose grazing reflectance to Smith masking; quadratic
     // roughness attenuation removes white rim glare on carbon/anodized/vent bevels.
-    float grazingMax=calibratedCamera() ? (1.-rough) : (1.-rough)*(1.-rough);
+    float grazingMax=(1.-rough)*(1.-rough);
     float3 F=f0+(max(f0,grazingMax)-f0)*pow(1.-nv,5.);
     bool diffuser=surface.emissive.w<0;
     bool court=surface.emissive.w==2. && N.y>.96 && renderClockSec.z>.5;
@@ -189,10 +184,8 @@ float4 shadeSurface(Vertex v,GBuffer surface) {
                 shadow=occ.x; ao=occ.y;
                 float3 traced=specSum*invW;
                 rawOrDenoisedSpec=traced;
-                float tailOcc=calibratedCamera() ? 1. : ao*lerp(.35,1.,shadow);
-                float tailMix=calibratedCamera()
-                    ? (metal*saturate(1.8*rough)*lerp(.45,1.,ao))
-                    : (metal*saturate(1.1*rough)*ao*.45);
+                float tailOcc=ao*lerp(.35,1.,shadow);
+                float tailMix=metal*saturate(1.1*rough)*ao*.45;
                 spec=lerp(traced, envSpec*tailOcc, tailMix);
                 indirect=indSum*invW;
                 hasIndirect=true;
@@ -211,10 +204,8 @@ float4 shadeSurface(Vertex v,GBuffer surface) {
             rawOrDenoisedSpec=traced;
             // Occlude the broad studio GGX tail by local shadow & AO so dark shadowed
             // anodized metal never leaks unoccluded bright ceiling skybox.
-            float tailOcc=calibratedCamera() ? 1. : ao*lerp(.35,1.,shadow);
-            float tailMix=calibratedCamera()
-                ? (metal*saturate(1.8*rough)*lerp(.45,1.,ao))
-                : (metal*saturate(1.1*rough)*ao*.45);
+            float tailOcc=ao*lerp(.35,1.,shadow);
+            float tailMix=metal*saturate(1.1*rough)*ao*.45;
             spec=lerp(traced, envSpec*tailOcc, tailMix);
             indirect=raw?RawDiffuse.Load(centerIdx).rgb:DiffuseLight.Load(centerIdx).rgb;
             hasIndirect=true;
@@ -271,10 +262,8 @@ float4 shadeSurface(Vertex v,GBuffer surface) {
                 shadow=occ.x; ao=occ.y;
                 float3 traced=specSum*invW;
                 rawOrDenoisedSpec=traced;
-                float tailOcc=calibratedCamera() ? 1. : ao*lerp(.35,1.,shadow);
-                float tailMix=calibratedCamera()
-                    ? (metal*saturate(1.8*rough)*lerp(.45,1.,ao))
-                    : (metal*saturate(1.1*rough)*ao*.45);
+                float tailOcc=ao*lerp(.35,1.,shadow);
+                float tailMix=metal*saturate(1.1*rough)*ao*.45;
                 spec=lerp(traced, envSpec*tailOcc, tailMix);
                 indirect=indSum*invW;
                 hasIndirect=true;
@@ -297,11 +286,7 @@ float4 shadeSurface(Vertex v,GBuffer surface) {
     } else {
         if(settings.z>1) shadow=visibility(v.p,N);
         if(settings.x>=3) ao=sampleRasterAo(px,v.viewZ,N);
-        if(!calibratedCamera()) {
-            // Distant sky/ceiling probe lacks local shadow occlusion; attenuate in shadowed
-            // recesses so vents and under-chassis grilles never reflect unoccluded ceiling light.
-            spec=envSpec*lerp(.20,1.,shadow);
-        }
+        spec=envSpec*lerp(.20,1.,shadow);
     }
     if (settings.y==7 && temporal.y>=2) {
         // Dedicated RT Raw | Denoised lighting comparison: keep genuine RT shadow,
@@ -332,24 +317,22 @@ float4 shadeSurface(Vertex v,GBuffer surface) {
         spec=env(R,6);
     }
     float3 reflected=spec*lerp(F,.022+.11*F,coat)*(1-.22*rough);
-    float specOcc=calibratedCamera()
-        ? lerp(.32,1.,ao)
-        : saturate(pow(saturate(nv+ao),exp2(-16.*rough-1.))-1.+ao);
+    float specOcc=saturate(pow(saturate(nv+ao),exp2(-16.*rough-1.))-1.+ao);
     // Retain the broad environment tail outside the planar footprint.
-    float3 c=ambient*lerp(.32,1.,ao)+reflected*(court ? .44 : 1.)*(calibratedCamera() ? lerp(.32,1.,ao) : lerp(.24,1.,specOcc));
+    float3 c=ambient*lerp(.32,1.,ao)+reflected*(court ? .44 : 1.)*lerp(.24,1.,specOcc);
     // A single projected shadow map approximates the coverage of the lamp bank.
     // Match its integrated key energy to the area-sampled hardware path.
     float keyEnergy=temporal.y<2 ? 1.025 : 1.;
     c+=direct(N,V,keyDir,base,metal,rough,float3(.90,.97,1.10)*lerp(.10,5.8,key)*shadow*keyEnergy);
     float3 rim=normalize(float3(.64,.32,-.71));
-    float rimOcc=calibratedCamera() ? 1. : (lerp(.20,1.,shadow)*lerp(.25,1.,ao));
-    c+=direct(N,V,rim,base,metal,max(calibratedCamera() ? .32 : .36,rough),float3(.68,.85,1.12)*(.25+.7*key)*rimOcc);
+    float rimOcc=(lerp(.20,1.,shadow)*lerp(.25,1.,ao));
+    c+=direct(N,V,rim,base,metal,max(.36,rough),float3(.68,.85,1.12)*(.25+.7*key)*rimOcc);
     // Integrate broad, camera-independent broadcast softboxes using the closest
     // direction on their angular disks. Finite emitter size bounds peak radiance.
     const float3 bank[2]={float3(.44,.35,.83),float3(-.79,.48,-.38)};
-    float bankOcc=calibratedCamera() ? 1. : (lerp(.15,1.,shadow)*specOcc);
-    float bankWrap=calibratedCamera() ? .22 : .08;
-    float bankGain=calibratedCamera() ? .70 : .52;
+    float bankOcc=(lerp(.15,1.,shadow)*specOcc);
+    float bankWrap=.08;
+    float bankGain=.52;
     [unroll] for(int b=0;b<2;b++) {
         float3 L=normalize(bank[b]);
         float3 closest=normalize(L+clamp(length(R-L),0,.34)*safeUnit(R-L,N));
@@ -360,10 +343,10 @@ float4 shadeSurface(Vertex v,GBuffer surface) {
         // Approximate the broad bank by a diffuse fill, retaining the specular key and rim lights.
         float3 fill=normalize(float3(-v.p.x*.32,8.83-v.p.y,-v.p.z*.52));
         float flux=1.38-.52*saturate(dot(v.p.xz*v.p.xz,float2(.0045,.010)));
-        c+=base*(1-metal)*.3056*flux*saturate(dot(N,fill))*lerp(calibratedCamera() ? .6 : lerp(.16,.36,ao),1.,shadow);
+        c+=base*(1-metal)*.3056*flux*saturate(dot(N,fill))*lerp(lerp(.16,.36,ao),1.,shadow);
     } else {
         float2 lampOrigin = (arenaBounds.z < -0.5) ? floor(now.eye.xz / 6.0) * 6.0 : float2(0.0, 0.0);
-        float lampShadowFloor=calibratedCamera() ? .6 : lerp(.16,.36,ao);
+        float lampShadowFloor=lerp(.16,.36,ao);
         [unroll] for(int x=-2;x<=2;x++) [unroll] for(int j=-1;j<=1;j++) {
             float3 delta=float3(lampOrigin.x+6*x,8.83,lampOrigin.y+6*j)-v.p;
             float d2=max(dot(delta,delta),1); float3 L=delta*rsqrt(d2);

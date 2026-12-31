@@ -2,8 +2,6 @@ import {
   DEFAULT_RENDER_QUALITY,
   isNativeAdapterId,
   NATIVE_KEY_BINDINGS,
-  MCU_BACKEND_LABELS,
-  type McuBackend,
   type CameraImagingPreset,
   type GpuPreference,
   type IspProfile,
@@ -79,7 +77,6 @@ export interface UserPreferencesV1 {
   keyBindings?: Partial<NativeKeyBindingsConfig>;
   playerPrefs?: PersistedPlayerPrefs;
   directControlParams?: Partial<RobotParameters>;
-  mcuBackend?: McuBackend;
   mcuSupplyVoltageV?: number;
   mcuBatteryResistanceMOhm?: number;
   oscilloscope?: PersistedOscilloscopePrefs;
@@ -93,7 +90,6 @@ export interface UserPreferencesPatch {
   keyBindings?: Partial<NativeKeyBindingsConfig>;
   playerPrefs?: PersistedPlayerPrefs;
   directControlParams?: Partial<RobotParameters>;
-  mcuBackend?: McuBackend;
   mcuSupplyVoltageV?: number;
   mcuBatteryResistanceMOhm?: number;
   oscilloscope?: PersistedOscilloscopePrefs;
@@ -488,9 +484,6 @@ function sanitizePreferencesRecord(raw: unknown): UserPreferencesV1 {
   const directControlParams = sanitizeDirectControlParams(raw.directControlParams);
   if (directControlParams) out.directControlParams = directControlParams;
 
-  if (typeof raw.mcuBackend === 'string' && Object.hasOwn(MCU_BACKEND_LABELS, raw.mcuBackend)) {
-    out.mcuBackend = raw.mcuBackend as McuBackend;
-  }
   const mcuSupplyVoltageV = clampFinite(raw.mcuSupplyVoltageV, 18, 26);
   if (mcuSupplyVoltageV !== undefined) out.mcuSupplyVoltageV = mcuSupplyVoltageV;
 
@@ -594,7 +587,6 @@ export function patchUserPreferences(
           },
         }
       : {}),
-    mcuBackend: patch.mcuBackend ?? current.mcuBackend,
     ...(patch.mcuSupplyVoltageV !== undefined
       ? { mcuSupplyVoltageV: patch.mcuSupplyVoltageV }
       : current.mcuSupplyVoltageV !== undefined

@@ -174,7 +174,7 @@ describe('1. localizeRuntimeError & formatKeybindActionLabelZh', () => {
     expect(localizeRuntimeError(new Error('WebSocket disconnected'))).toContain('连接已断开');
     expect(localizeRuntimeError(new Error('WebGPU requestAdapter returned null'))).toContain('WebGPU');
     expect(localizeRuntimeError(new Error('render.exe shared memory open failed'))).toContain('光追渲染器');
-    expect(localizeRuntimeError(new Error('Renode process exited unexpectedly'))).toContain('单片机仿真');
+    expect(localizeRuntimeError(new Error('QEMU process exited unexpectedly'))).toContain('单片机仿真');
     expect(localizeRuntimeError(new Error('Invalid ELF32 firmware header'))).toContain('固件');
     expect(localizeRuntimeError(new Error('OpenOCD GDB port busy'))).toContain('调试服务');
     expect(localizeRuntimeError(new Error('connect ECONNREFUSED 127.0.0.1:18080'))).toContain('无法连接');

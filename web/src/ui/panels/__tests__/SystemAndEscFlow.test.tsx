@@ -1821,8 +1821,8 @@ describe('Wave-5 Pre-Experience P0/P1 Interaction Regressions', () => {
         latestVersion: '0.14.0',
         tagName: 'v0.14.0',
         releaseUrl: 'https://github.com/njupt-robomasters/SimMaster/releases/tag/v0.14.0',
-        assetName: 'SimMaster-v0.14.0-win-x64.zip',
-        assetUrl: 'https://example.invalid/SimMaster-v0.14.0-win-x64.zip',
+        assetName: 'SimMaster-v0.14.0-windows-x64.zip',
+        assetUrl: 'https://example.invalid/SimMaster-v0.14.0-windows-x64.zip',
         stage: 'idle',
       });
     });

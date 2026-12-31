@@ -58,8 +58,7 @@ float4 SmaaEdgePS(Screen s):SV_Target {
     float3 CL=loadMappedClamped(px+int2(-1,0),maxPx);
     float3 CT=loadMappedClamped(px+int2(0,-1),maxPx);
     float dL=colorContrast(C,CL), dT=colorContrast(C,CT);
-    bool calibrated = renderClockSec.y == 2.;
-    float kThreshold = calibrated ? .065 : lerp(.036, .052, saturate(luma(C) * 3.));
+    float kThreshold = lerp(.036, .052, saturate(luma(C) * 3.));
     if(max(dL,dT)<kThreshold) return float4(0,0,0,0);
     float dR=colorContrast(C,loadMappedClamped(px+int2(1,0),maxPx));
     float dB=colorContrast(C,loadMappedClamped(px+int2(0,1),maxPx));
@@ -155,15 +154,12 @@ float4 SmaaWeightPS(Screen s):SV_Target {
     float2 e=SmaaEdges.Load(int3(px,0)).rg;
     if(e.r<.5 && e.g<.5) return float4(0,0,0,0);
     float4 weights=0.;
-    // Search beyond the old 20-pixel boundary on shallow edges. Keep the
-    // calibrated sensor kernel and avoid long waves on integrated devices.
-    bool calibrated=renderClockSec.y==2.;
-    int kMaxSteps=calibrated ? 20 : (integratedGpu ? 32 : 48);
+    int kMaxSteps=integratedGpu ? 32 : 48;
     int kMaxDiagSteps=integratedGpu ? 8 : 12;
 
     // Horizontal edge at top of px (between y-1 and y)
     if(e.g>.5) {
-        float2 diagArea = calibrated ? float2(0., 0.) : smaaDiagWeightsH(px, maxPx, kMaxDiagSteps);
+        float2 diagArea = smaaDiagWeightsH(px, maxPx, kMaxDiagSteps);
         if (diagArea.x + diagArea.y > 1e-4) {
             weights.r = diagArea.y;
             weights.g = diagArea.x;
@@ -193,7 +189,7 @@ float4 SmaaWeightPS(Screen s):SV_Target {
             if(dLeft==0 && ((cLUp && loadEdgeClamped(int2(xL,px.y-2),maxPx).r>.5) || (cLDn && loadEdgeClamped(int2(xL,px.y+1),maxPx).r>.5))) yL*=.25;
             if(dRight==0 && ((cRUp && loadEdgeClamped(int2(xR+1,px.y-2),maxPx).r>.5) || (cRDn && loadEdgeClamped(int2(xR+1,px.y+1),maxPx).r>.5))) yR*=.25;
             float2 area=smaaArea(float(dLeft),float(dRight),yL,yR);
-            if(!calibrated && dLeft+dRight<=1 && yL*yR<0.) {
+            if(dLeft+dRight<=1 && yL*yR<0.) {
                 int dy=yL>0. ? -1 : 1;
                 float l=loadEdgeClamped(px+int2(-1,dy),maxPx).g;
                 float r=loadEdgeClamped(px+int2(1,-dy),maxPx).g;
@@ -206,7 +202,7 @@ float4 SmaaWeightPS(Screen s):SV_Target {
 
     // Vertical edge at left of px (between x-1 and x)
     if(e.r>.5) {
-        float2 diagArea = calibrated ? float2(0., 0.) : smaaDiagWeightsV(px, maxPx, kMaxDiagSteps);
+        float2 diagArea = smaaDiagWeightsV(px, maxPx, kMaxDiagSteps);
         if (diagArea.x + diagArea.y > 1e-4) {
             weights.b = diagArea.y;
             weights.a = diagArea.x;
@@ -235,7 +231,7 @@ float4 SmaaWeightPS(Screen s):SV_Target {
             if(dUp==0 && ((cULt && loadEdgeClamped(int2(px.x-2,yT),maxPx).g>.5) || (cURt && loadEdgeClamped(int2(px.x+1,yT),maxPx).g>.5))) xU*=.25;
             if(dDn==0 && ((cDLt && loadEdgeClamped(int2(px.x-2,yB+1),maxPx).g>.5) || (cDRt && loadEdgeClamped(int2(px.x+1,yB+1),maxPx).g>.5))) xD*=.25;
             float2 area=smaaArea(float(dUp),float(dDn),xU,xD);
-            if(!calibrated && dUp+dDn<=1 && xU*xD<0.) {
+            if(dUp+dDn<=1 && xU*xD<0.) {
                 int dx=xU>0. ? -1 : 1;
                 float t=loadEdgeClamped(px+int2(dx,-1),maxPx).r;
                 float b=loadEdgeClamped(px+int2(-dx,1),maxPx).r;
@@ -273,7 +269,6 @@ float4 SmaaBlendPS(Screen s):SV_Target {
         float3 cB=lerp(c0,srgbToLinear(loadMappedClamped(px+int2(0,1),maxPx)),wBottom);
         blended=(cT*wTop+cB*wBottom)/max(sum,1e-5);
     }
-    // Full 0.85 SMAA blend weight for non-calibrated viewports (retains 0.48 for calibrated Hikvision).
-    float strength = renderClockSec.y == 2. ? .48 : .85;
+    float strength = .85;
     return float4(linearToSrgb(lerp(c0, blended, strength)),1);
 }

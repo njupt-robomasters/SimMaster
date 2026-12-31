@@ -206,7 +206,7 @@ class InProcessRealMujocoWorker {
   }
 }
 
-describe('Robot-to-Robot Collision Parity (Legacy .NET SimMaster 1:1)', () => {
+describe('Robot-to-Robot Collision Parity (SimMaster 1:1)', () => {
   it('keeps MuJoCo prop transforms live while the local robot is driven exclusively by HIL', async () => {
     const worker = new InProcessRealMujocoWorker();
     const session = new WebLocalSession({
@@ -288,7 +288,7 @@ describe('Robot-to-Robot Collision Parity (Legacy .NET SimMaster 1:1)', () => {
     expect(wlXml).toMatch(/name="base_link_col_geom"[^>]*contype="2"[^>]*conaffinity="5"/);
     expect(wlXml).toMatch(/name="left_wheel_link_col_cyl"[^>]*contype="2"[^>]*conaffinity="5"/);
 
-    // 13 parked mocap obstacle proxies compiled with non-zero broadphase mask (4/2) matching native SimMaster.Physics
+    // 13 parked mocap obstacle proxies compiled with non-zero broadphase mask (4/2) matching the native solver
     for (let i = 0; i < 13; i++) {
       expect(wlXml).toContain(`<body name="remote_${i}" mocap="true"`);
       expect(wlXml).toContain(

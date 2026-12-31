@@ -362,7 +362,7 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
     useAppStore.getState().commands.openDesktopDownload?.();
     const toasts = useAppStore.getState().toastNotifications;
     expect(toasts.some((t) => t.message.includes('SimMaster 桌面端'))).toBe(true);
-    expect(toasts.some((t) => t.message.includes('release/win-x64'))).toBe(false);
+    expect(toasts.some((t) => t.message.includes('release/windows-x64'))).toBe(false);
     expect(toasts.some((t) => t.message.includes('dist-preview'))).toBe(false);
 
     await runtime.dispose();

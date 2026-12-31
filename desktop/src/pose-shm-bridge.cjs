@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-// SMP1, little endian. See SimMaster.Core/McuPoseShm.cs.
+// SMP1, little endian. See backend/engine/mcu/hil.cpp.
 const HEADER = 64, SLOT = 384, SIZE = HEADER + 2 * SLOT;
 const MAGIC = 0x31504d53, MAX_JOINTS = 32;
 

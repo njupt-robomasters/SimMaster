@@ -30,7 +30,7 @@ export function isElectronShell(): boolean {
 /**
  * Resolves the OS username when running inside the Electron desktop shell
  * (`window.simmasterDesktop?.systemUsername`) or when connected to the local
- * `.NET 8 SimMaster.Engine` (`systemUserName` in welcome/state snapshot).
+ * `SimMaster.Engine` (`systemUserName` in welcome/state snapshot).
  * Returns `null` on pure Web (no Electron, no local engine).
  */
 export function getPlatformSystemUsername(

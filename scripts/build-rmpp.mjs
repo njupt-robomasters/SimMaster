@@ -114,12 +114,12 @@ function run(argv) {
   const jobs = Number(options.jobs ?? Math.min(6, availableParallelism()));
   if (!Number.isSafeInteger(jobs) || jobs < 1) throw new Error('Expected a positive integer for --jobs');
   const targets = rmppTargets(options.profile, options.board);
-  const { platInfo, rid } = engineArgs([]);
-  const tools = join(root, 'tools', platInfo.platformDir);
+  const { rid } = engineArgs([]);
+  const tools = join(root, 'tools');
   const env = { ...process.env };
   const key = Object.keys(env).find(k => k.toLowerCase() === 'path') ?? 'PATH';
-  env[key] = [join(tools, 'arm-none-eabi', 'bin'), join(tools, 'rmpp-tools', 'cmake', 'data', 'bin'),
-    join(tools, 'rmpp-tools', 'bin'), env[key]].join(path.delimiter);
+  env[key] = [join(tools, 'arm-none-eabi', rid, 'bin'), join(tools, 'rmpp-tools', rid, 'cmake', 'data', 'bin'),
+    join(tools, 'rmpp-tools', rid, 'bin'), env[key]].join(path.delimiter);
   const versions = Object.fromEntries(['arm-none-eabi-gcc', 'cmake', 'ninja'].map(tool =>
     [tool, command(tool, ['--version'], { env }).split(/\r?\n/)[0]]));
   const checkout = options.source ? path.resolve(options.source) : path.resolve(root, '../rmpp');
@@ -129,7 +129,7 @@ function run(argv) {
     if (!fs.existsSync(file)) throw new Error('Missing rmpp target ' + file);
   }
   const commit = command('git', ['rev-parse', 'HEAD'], { cwd: checkout });
-  const out = join(root, 'build', protocol === '2027' ? 'rmpp-2027' : 'rmpp');
+  const out = join(root, 'build', protocol === '2027' ? 'rmpp-2027' : 'rmpp', rid);
   fs.mkdirSync(out, { recursive: true });
   const source = protocol === '2027' ? snapshot(checkout, commit, out, env) : checkout;
   const changes = protocol === '2027' ? patch2027(source, rmppTargets()) : [];

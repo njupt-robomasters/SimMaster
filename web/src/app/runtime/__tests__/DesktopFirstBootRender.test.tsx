@@ -22,7 +22,7 @@ import {
   type EngineWebSocketLike,
 } from '@/net';
 import { patchUserPreferences, readUserPreferences } from '@/app/UserPreferencesStore';
-import { createInitialDataState, selectSessionMcuBackend, useAppStore } from '@/store';
+import { createInitialDataState, useAppStore } from '@/store';
 import { AlgorithmPeripheralsSection } from '@/ui/arena/AlgorithmPeripheralsSection';
 import { McuBoardCard, sortMcuBoardsUpperFirst } from '@/ui/arena/McuBoardCard';
 import { QuickGraphicsPopover } from '@/ui/arena/QuickGraphicsPopover';
@@ -51,7 +51,7 @@ function makeWelcomePayload(overrides: Partial<EngineWelcomePayload> = {}): Engi
       ...DEFAULT_WEB_CAPABILITIES,
       isElectronShell: true,
       localEngineConnected: true,
-      availableMcuBackends: ['renode'], canUseOpenOcd: true,
+      availableMcuBackends: ['qemu'], canUseOpenOcd: true,
       canBridgeWslSensors: true,
       canUseNativeRender: true,
       availableRenderBackends: ['three-webgpu', 'three-webgl2', 'render-shm'],
@@ -685,20 +685,18 @@ describe('Desktop first-boot native render cold-boot fixes', () => {
     manager.dispose();
   });
 
-  it('switches within one seat, ignores delayed old status and streams scope only on demand', async () => {
-    patchUserPreferences({ mcuBackend: 'renode' });
+  it('starts the selected seat and streams scope only on demand', async () => {
     const server = createFakeServer({ openPorts: [18740] });
     const client = new LocalEngineClient({
       clientKind: 'electron', WebSocketImpl: server.WsCtor, probeTimeoutMs: 250,
     });
     const ready: McuHilStatusPayload = {
-      running: true, phase: 'running', backend: 'renode',
+      running: true, phase: 'running', backend: 'qemu',
       arenaId: 'lab_flat', profileId: 'wheel_leg', robotId: 3,
       localRobotTimeScale: 0.55, publishHz: 60, propJointCount: 0, activeRemoteCount: 0, boards: [],
     };
     const start = vi.spyOn(client, 'mcuStartHil')
-      .mockResolvedValueOnce(ready)
-      .mockResolvedValueOnce({ ...ready, backend: 'qemu', localRobotTimeScale: 1 });
+      .mockResolvedValueOnce(ready);
     const subscription = vi.spyOn(client, 'sendMcuScopeSubscription');
     const bridge = new LocalEngineBridge({ localEngine: client, shell: new PlatformShellAdapter(() => undefined) });
     bridge.bind();
@@ -709,10 +707,10 @@ describe('Desktop first-boot native render cold-boot fixes', () => {
         selectedRobotId: 3, selectedProfileId: 'wheel_leg',
       });
       const store = useAppStore.getState();
-      store.patchCapabilities({ availableMcuBackends: ['qemu', 'renode'], canBridgeWslSensors: false });
+      store.patchCapabilities({ availableMcuBackends: ['qemu'], canBridgeWslSensors: false });
       store.setControlSource('mcu');
       await vi.waitFor(() => expect(useAppStore.getState().mcuRuntime.rtf).toBe(0.55));
-      expect(start).toHaveBeenLastCalledWith(expect.objectContaining({ backend: 'renode' }));
+      expect(start).toHaveBeenLastCalledWith(expect.objectContaining({ backend: 'qemu' }));
       store.openOverlay('oscilloscope');
       expect(subscription).toHaveBeenLastCalledWith(true);
       store.pushOscilloscopeSample({ timestampS: 1, values: {} });
@@ -722,38 +720,19 @@ describe('Desktop first-boot native render cold-boot fixes', () => {
       await act(async () => {
         root!.render(<I18nProvider language="zh-CN"><QuickSimPopover onClose={() => {}} /></I18nProvider>);
       });
-      const choices = Array.from(hostEl.querySelectorAll<HTMLButtonElement>('[data-mcu-backends] button'));
-      expect(choices.map(b => b.textContent?.trim())).toEqual(['QEMU', 'Renode 1.17.1']);
-      await act(async () => { choices[0].click(); });
-      expect(start).toHaveBeenCalledTimes(2);
-      expect(start).toHaveBeenLastCalledWith(expect.objectContaining({
-        backend: 'qemu', profileId: 'wheel_leg', robotId: 3, arenaId: 'lab_flat',
-      }));
-      expect(useAppStore.getState().oscilloscopeSamples).toEqual([]);
       expect(subscription.mock.calls).toEqual([[true]]);
-      act(() => {
-        const emit = (type: string, payload: unknown) =>
-          server.activeSockets[0].onmessage?.({ data: JSON.stringify({ type, payload }) });
-        emit('mcu.hilStatus', { ...ready, backend: 'qemu', localRobotTimeScale: 1 });
-        emit('mcu.hilStatus', { ...ready, running: false, phase: 'idle' });
-        emit('mcu.hilPose', { ...ready, backend: 'qemu', mcuTimeUs: 10000 });
-      });
-      expect(client.getLatestMcuHilPose()?.backend).toBe('qemu');
-      expect(bridge.isMcuHilActive()).toBe(true);
-      expect(useAppStore.getState().mcuRuntime).toMatchObject({ phase: 'running', rtf: 1 });
       act(() => { store.closeOverlay('oscilloscope'); });
       expect(subscription.mock.calls).toEqual([[true], [false]]);
       act(() => { store.patchCapabilities({ availableMcuBackends: ['qemu'] }); });
       expect(hostEl.querySelector('[data-mcu-backends]')).toBeNull();
-      expect(start).toHaveBeenCalledTimes(2);
+      expect(start).toHaveBeenCalledOnce();
     } finally {
       bridge.dispose();
       client.disconnect();
     }
   });
 
-  it('follows the same seat with a private scope subscription and preserves the local backend preference', async () => {
-    patchUserPreferences({ mcuBackend: 'renode' });
+  it('follows the same seat with a private scope subscription and adopts the live session on takeover', async () => {
     const server = createFakeServer({ openPorts: [18740] });
     const client = new LocalEngineClient({
       clientKind: 'electron', WebSocketImpl: server.WsCtor, probeTimeoutMs: 250,
@@ -774,7 +753,7 @@ describe('Desktop first-boot native render cold-boot fixes', () => {
         selectedRobotId: 3, selectedProfileId: 'wheel_leg',
       });
       const store = useAppStore.getState();
-      store.patchCapabilities({ availableMcuBackends: ['qemu', 'renode'], canBridgeWslSensors: false });
+      store.patchCapabilities({ availableMcuBackends: ['qemu'], canBridgeWslSensors: false });
       store.setControlSource('mcu');
       store.openOverlay('oscilloscope');
       const active = {
@@ -783,35 +762,25 @@ describe('Desktop first-boot native render cold-boot fixes', () => {
       };
       store.pushOscilloscopeSample({ timestampS: 5, values: {} });
       emit('mcu.hilStatus', { ...active, robotId: 4 });
-      expect(selectSessionMcuBackend(useAppStore.getState())).toBe('renode');
+      expect(useAppStore.getState().mcuRuntime.backend).toBeUndefined();
       emit('mcu.hilStatus', { ...active, running: false, phase: 'starting' });
       expect(useAppStore.getState().oscilloscopeSamples).toEqual([]);
       emit('mcu.hilStatus', active);
-      expect(selectSessionMcuBackend(useAppStore.getState())).toBe('qemu');
-      expect(useAppStore.getState().mcuBackend).toBe('renode');
+      expect(useAppStore.getState().mcuRuntime.backend).toBe('qemu');
       hostEl = document.createElement('div');
       document.body.appendChild(hostEl);
       root = createRoot(hostEl);
       await act(async () => {
         root!.render(<I18nProvider language="zh-CN"><QuickSimPopover onClose={() => {}} /></I18nProvider>);
       });
-      const selected = hostEl.querySelector<HTMLButtonElement>('[data-mcu-backends] [aria-selected="true"]');
-      expect(selected?.textContent?.trim()).toBe('QEMU');
-      expect(selected?.disabled).toBe(true);
+      expect(hostEl.querySelector('[data-mcu-backends]')).toBeNull();
       expect(subscription.mock.calls).toEqual([[true]]);
       expect(config).not.toHaveBeenCalled();
       const control = makeWelcomePayload().lease;
       act(() => emit('control.leaseChanged', { ...control, connectedClientsCount: 2, leaseEpoch: 3 }));
       expect(bridge.isMcuHilActive()).toBe(true);
-      expect(selectSessionMcuBackend(useAppStore.getState())).toBe('qemu');
-      expect(useAppStore.getState().mcuBackend).toBe('renode');
+      expect(useAppStore.getState().mcuRuntime.backend).toBe('qemu');
       expect(start).not.toHaveBeenCalled();
-      // Switching back to the saved preference is an explicit change even though it matches storage.
-      start.mockResolvedValue({ ...active, backend: 'renode', phase: 'running', publishHz: 60,
-        propJointCount: 0, activeRemoteCount: 0 });
-      await act(async () => store.setMcuBackend('renode'));
-      expect(start).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ backend: 'renode' }));
-      expect(selectSessionMcuBackend(useAppStore.getState())).toBe('renode');
       act(() => bridge.dispose());
       expect(subscription.mock.calls).toEqual([[true], [false]]);
     } finally {
@@ -839,7 +808,7 @@ describe('Desktop first-boot native render cold-boot fixes', () => {
         robotId: 3,
         localRobotTimeScale: 0,
         publishHz: 60,
-        backend: 'renode',
+        backend: 'qemu',
         propJointCount: 0,
         activeRemoteCount: 0,
         boards: [],
@@ -852,7 +821,7 @@ describe('Desktop first-boot native render cold-boot fixes', () => {
         robotId: 3,
         localRobotTimeScale: 1.0,
         publishHz: 60,
-        backend: 'renode',
+        backend: 'qemu',
         propJointCount: 0,
         activeRemoteCount: 0,
         boards: [],
@@ -947,7 +916,7 @@ describe('Desktop first-boot native render cold-boot fixes', () => {
               capabilitiesOverride={{
                 isElectronShell: true,
                 localEngineConnected: true,
-                availableMcuBackends: ['renode'], canUseOpenOcd: true,
+                availableMcuBackends: ['qemu'], canUseOpenOcd: true,
                 canBridgeWslSensors: true,
               }}
             />

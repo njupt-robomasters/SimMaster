@@ -129,7 +129,7 @@ float3 healthBarColor(float4 robot, float lateral, bool areaLight, float lateral
         color *= .58 + 1.25 * (1. - smoothstep(.02, .39, sweep));
     }
     float posFp = green ? .5 * lateralFp : lateralFp;
-    float halfBand = (posFp > 0. && !calibratedCamera()) ? max(posFp * .75, .004) : .004;
+    float halfBand = (posFp > 0.) ? max(posFp * .75, .004) : .004;
     return color * (1. - smoothstep(robot.z - halfBand, robot.z + halfBand, position));
 }
 // The GGX slope parameter is roughness squared. Add the widest projected
@@ -138,17 +138,12 @@ bool robotLamp(float role) { return role == 17. || role == 19. || role == 20.; }
 float3 robotIrradiance(float4 direction, float3 L, float distanceSq, float area) {
     uint id = uint(direction.w), channel = id % 7u;
     float facing;
-    if (calibratedCamera()) {
-        facing = channel < 4u ? smoothstep(-.28, .48, dot(-L.xz, direction.xz) + .18 * L.y)
-                             : saturate(dot(-L, direction.xyz));
-    } else {
-        // Reject light behind the housing. Near the emitter a single point at
-        // the centre of a pair of strips overestimates their subtended area.
-        float cosine = saturate(dot(-L, direction.xyz));
-        float radiusSq = area / 3.141593;
-        float nearField = smoothstep(.0001, .0004, distanceSq) * distanceSq / (distanceSq + 9. * radiusSq);
-        facing = (channel < 4u ? smoothstep(0., .62, cosine) : cosine) * nearField;
-    }
+    // Reject light behind the housing. Near the emitter a single point at
+    // the centre of a pair of strips overestimates their subtended area.
+    float cosine = saturate(dot(-L, direction.xyz));
+    float radiusSq = area / 3.141593;
+    float nearField = smoothstep(.0001, .0004, distanceSq) * distanceSq / (distanceSq + 9. * radiusSq);
+    facing = (channel < 4u ? smoothstep(0., .62, cosine) : cosine) * nearField;
     float4 robot = robotLeds[id / 7u];
     float3 color = channel == 4u ? healthBarColor(robot, 0., true) : robotLedColor(robot, channel >= 5u);
     return 26. * facing * color;
@@ -213,7 +208,7 @@ float rotorLight(uint team, float arm, float3 p, float3 localFp = 0.) {
     float along=dot(delta,radial), across=abs(dot(delta,tangent));
     float2 rVec=delta-.698*radial;
     float radius=length(rVec);
-    bool useAA = !calibratedCamera() && any(localFp > 0.);
+    bool useAA = any(localFp > 0.);
     float2 deltaFp = useAA ? float2((localFp.x + localFp.z) * .70710678, localFp.y) : float2(0., 0.);
     float alongFp = useAA ? dot(abs(radial), deltaFp) : 0.;
     float acrossFp = useAA ? dot(abs(tangent), deltaFp) : 0.;
@@ -279,7 +274,7 @@ float3 propEmission(float4 source, float4 binding, float3 p, float3 localFp = 0.
     uint role=uint(binding.y), team=min(uint(binding.z),1u);
     if(role==0) return source.rgb*source.a;
     float4 tower=towerState[team];
-    bool useAA = !calibratedCamera() && any(localFp > 0.);
+    bool useAA = any(localFp > 0.);
     if(role==14) {
         float2 offset=float2((p.x-p.z)*.70710678,p.y-2.597)-.698*float2(sin(binding.w*1.256637),cos(binding.w*1.256637));
         float dist=length(offset);

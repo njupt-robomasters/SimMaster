@@ -49,7 +49,7 @@ void Scene::Impl::drawParts(const std::vector<Primitive> &parts, const std::vect
 void Scene::Impl::draw(ITextureView *target, ITextureView *depth, unsigned w, unsigned h, const Camera &cam, int view,
                        const CameraProfile &optics, const PropState &props, const IndustrialView *sensor) {
     auto &arena = activeArena();
-    if (!sensor && (w != outWidth || h != outHeight)) resize(w, h);
+    if (w != outWidth || h != outHeight) resize(w, h);
     const bool doProf = !sensor && gpuProfReady && render::logger().level() <= render::LogLevel::Debug;
     const unsigned pSlot = profRingIdx;
     if (doProf && profRecorded[pSlot]) {
@@ -113,9 +113,8 @@ void Scene::Impl::draw(ITextureView *target, ITextureView *depth, unsigned w, un
     f.previous = history ? prior : f.now;
     const bool calibrated = sensor || optics.preset == 2;
     f.clipPlanes = {cam.nearM, cam.farM, cam.nearM / (cam.farM - cam.nearM), 0.f};
-    f.frameMeta = {calibrated ? 1.f : 0.f, float(sensor ? 1 : quality.samples), float(sensor ? w : outWidth), float(sensor ? h : outHeight)};
+    f.frameMeta = {calibrated ? 1.f : 0.f, float(quality.samples), float(outWidth), float(outHeight)};
     f.lens = {cam.focal * float(height) / float(width), cam.focal, 1.f / float(width), 1.f / float(height)};
-    if (sensor) f.lens = {cam.focal * float(h) / float(w), cam.focal, 1.f / float(w), 1.f / float(h)};
     for (unsigned index = 0; index < planes.size(); ++index) {
         auto &plane = planes[index];
         plane[3] = index == 4 ? -cam.nearM : index == 5 ? cam.farM : 0.f;
@@ -169,11 +168,11 @@ void Scene::Impl::draw(ITextureView *target, ITextureView *depth, unsigned w, un
     }
     f.propClock = {float(props.energyTime), float(props.outpost[0].color), float(props.outpost[1].color), props.energyBig ? 1.f : 0.f};
 
-    if (sensor) f.settings[0] = 0.f;
+    if (calibrated && !quality.pbr) f.settings[0] = 0.f;
     const bool robotsMoved = prepareRobotsForFrame(f, sensor);
     f.dynamicLightMeta[1] = static_cast<float>(optics.plateMaterial);
     f.dynamicLightMeta[2] = static_cast<float>(optics.cncMaterial);
-    const bool reflectCourt = optics.planarReflections && !sensor && optics.preset != 2 && !optics.inspection && quality.pbr && view == 1 &&
+    const bool reflectCourt = optics.planarReflections && !optics.inspection && quality.pbr && view == 1 &&
                               arena.courtPlanes[0][1] > 0.f && arena.courtPlanes[1][1] > 0.f;
     f.renderClockSec[2] = reflectCourt ? 1.f : 0.f;
 
@@ -212,22 +211,6 @@ void Scene::Impl::draw(ITextureView *target, ITextureView *depth, unsigned w, un
         }
     };
 
-    if (sensor) {
-        // Single-sample forward pass with its own lens, target and depth buffer.
-        // Temporal reprojection and shadow history belong to the main view.
-        ensureForwardPass(sensorPass);
-        ctx->SetRenderTargets(1, &target, depth, kTransition);
-        setViewport(w, h);
-        const float dark[] = {0.f, 0.f, 0.f, 1.f};
-        ctx->ClearRenderTarget(target, dark, kTransition);
-        ctx->ClearDepthStencil(depth, CLEAR_DEPTH_FLAG, 0.f, 0, kTransition);
-        drawOpaqueWorld(sensorPass, active->bindings.sensorMaterials, venueBindings.sensorMaterials,
-                        robotBindings.sensorMaterials);
-        if (restingCount) drawProjectiles(target, depth, true, true);
-        if (!projectiles.empty()) drawProjectiles(target, depth, false, true);
-        ctx->SetRenderTargets(0, nullptr, nullptr, kTransition);
-        return;
-    }
     priorPropTransforms = transforms;
     prior = f.now;
     history = true;

@@ -3,7 +3,7 @@ import type { CameraMode } from '@/contracts';
 const DEG_TO_RAD = Math.PI / 180;
 
 /**
- * 1:1 port of native `OfficialMouseSensitivity` (`SimMaster.Core/CameraController.cs`):
+ * 1:1 port of native `OfficialMouseSensitivity`:
  * - Slider range 0..100 (default 36 => 0.36).
  * - Official 33 ms single-frame model scales effective turn rate with `60 / targetFps`.
  * - Frame-drop compensation scales by `actualFps / targetFps` when `actualFps < targetFps`.

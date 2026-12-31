@@ -3,11 +3,13 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { lab, readJson, root, run, stringOption, writeJson } from './mcu-lab.mjs';
+import { lab, root, run, seedFirmwareSlot, stringOption, writeJson } from './mcu-lab.mjs';
+import { openEngine } from './mcu-debug-client.mjs';
+import { usbDevice } from './engine-usb.mjs';
 import { digest, fetchFixture, mcuSources, targets } from './mcu-fixture.mjs';
 
 const settings = lab('mcu-usb', { source: stringOption });
-const { backends, dotnet, env, out, runtimes, spec, values } = settings;
+const { env, out, rid, spec, values } = settings;
 const join = path.join;
 const rmpp = values.source ? path.resolve(values.source) : path.resolve(root, '../rmpp');
 const fixture = join(mcuSources, 'usb');
@@ -18,7 +20,7 @@ const upstream = {
 };
 const vendor = await fetchFixture(join(root, 'tools', 'cache', 'usb-cdc'), env, upstream);
 const binary = 'arm-none-eabi-gcc' + (spec.isPosix ? '' : '.exe');
-const localGcc = join(root, 'tools', spec.platformDir, 'arm-none-eabi', 'bin', binary);
+const localGcc = join(root, 'tools', 'arm-none-eabi', rid, 'bin', binary);
 const gcc = process.env.ARM_GCC || (fs.existsSync(localGcc) ? localGcc : binary);
 
 function only(directory, pattern) {
@@ -68,22 +70,44 @@ async function compile({ chip, scenario, board }) {
   return elf;
 }
 
-const host = join(out, 'host');
-await run(dotnet, ['build', 'backend/SimMaster.Mcu.Bench', '-c', 'Release', '--nologo',
-  '--disable-build-servers', '-p:ArtifactsPath=' + host], { env, log: join(out, 'build.log'), timeout: 180000 });
-const bench = join(host, 'bin', 'SimMaster.Mcu.Bench', 'release', 'SimMaster.Mcu.Bench.dll');
+async function verify({ chip, scenario, board }, elf) {
+  const dir = join(out, chip.platform);
+  seedFirmwareSlot(join(dir, 'config', 'robots', scenario.profile, 'boards', board.boardId), elf);
+  const server = await openEngine(settings, dir);
+  try {
+    const start = await server.call('mcu.startHil', {
+      profileId: scenario.profile, arenaId: 'lab_flat', robotId: scenario.robotId,
+      gdbEnabled: false, gdbPort: 0, tclPort: 0,
+    }, 'mcu.hilStatus');
+    assert.ok(start.running, start.error);
+    assert.ok(start.boards.some(b => b.boardId === board.boardId && b.userFirmware));
+    const status = await server.call('sensors.configure', {
+      enabled: false, cdcSerialEnabled: true, usbipPort: 0, mid360UdpEnabled: false,
+    }, 'sensors.status');
+    const nodes = status.serialNodes;
+    assert.equal(nodes.filter(n => n.boardName === board.boardId).length, chip.cdcCount);
+    const echoed = {};
+    await usbDevice(status.usbipPort, '1-2', async transfer => {
+      await transfer(0, 0, undefined, [0, 9, 1, 0, 0, 0, 0, 0]);
+      for (const [i, node] of nodes.entries()) {
+        if (node.boardName !== board.boardId) continue;
+        const endpoint = 2 * (i + 1);
+        await transfer(0, 0, undefined, [0x21, 0x22, 3, 0, i * 2, 0, 0, 0]);
+        const payload = Buffer.from([0x41 + i, 0, 1, 2, 127, 128, 255]);
+        await transfer(endpoint, 0, payload);
+        assert.deepEqual(await transfer(endpoint, 512), payload);
+        echoed[node.peripheralName] = payload.length;
+        await transfer(0, 0, undefined, [0x21, 0x22, 0, 0, i * 2, 0, 0, 0]);
+      }
+    });
+    return { platform: chip.platform, echoed, sha256: await digest(elf) };
+  } finally { await server.close(); }
+}
+
 const results = [];
 for (const target of targets(settings)) {
-  const elf = await compile(target);
-  const sha256 = await digest(elf);
-  for (const backend of backends) {
-    const { platform } = target.chip;
-    const dir = join(out, platform, backend);
-    await run(dotnet, [bench, 'usb', backend, runtimes[backend], platform, elf, dir], { env });
-    const result = readJson(join(dir, 'result.json'));
-    console.log(platform, backend, result.enumerationMs + ' ms', result.echoed);
-    results.push({ ...result, sha256 });
-  }
+  const result = await verify(target, await compile(target));
+  console.log(result.platform, result.echoed);
+  results.push(result);
 }
 writeJson(join(out, 'summary.json'), { upstream, results });
-console.log(out);

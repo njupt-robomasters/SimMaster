@@ -1,4 +1,4 @@
-// node --experimental-strip-types backend/render/tests/protocol.mjs build/render/<rid>/render [--shm] [--asset-view=<dir>] [--sustain] [--close-during-stream]
+// node --experimental-strip-types backend/render/tests/protocol.mjs build/render/<rid>/render [--shm] [--video] [--asset-view=<dir>] [--sustain] [--close-during-stream]
 // Uses the production TS frame writer, renderer and (optionally) Electron's SHM reader.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -13,7 +13,7 @@ import { RenderFrameEncoder } from '../../../web/src/render/RenderFrameEncoder.t
 import { NativeSharedFramebufferReader } from '../../../desktop/src/shm-bridge.cjs';
 
 const root = resolve(import.meta.dirname, '../../..');
-const out = resolve(root, 'tmp', 'render-protocol-' + process.pid);
+const out = resolve(root, 'tmp', process.env.SIMMASTER_TEST_DIR || 'render-protocol', 'render-' + process.pid);
 mkdirSync(out, { recursive: true });
 const executable = resolve(process.argv[2]);
 const view = process.argv.find(a => a.startsWith('--asset-view='))?.slice('--asset-view='.length);
@@ -30,13 +30,13 @@ await once(listener, 'listening');
 const reader = new NativeSharedFramebufferReader();
 const child = spawn(executable, [
   '--host-port', String(listener.address().port), '--headless', '--mute-audio', '--no-activate',
-  '--assets-dir', assets, '--log-dir', out, '--cache-dir', out,
+  '--assets-dir', assets, '--log-dir', out, '--cache-dir', out, '--config-dir', out,
   ...(process.argv.includes('--software') ? ['--allow-software-adapter'] : []),
-], { env: { ...process.env, SIMMASTER_RENDER_NONCE: nonce }, stdio: ['pipe', 'inherit', 'inherit'] });
+], { env: { ...process.env, SIMMASTER_RENDER_NONCE: nonce }, windowsHide: true, stdio: ['pipe', 'inherit', 'inherit'] });
 const exit = once(child, 'exit');
 const timer = setTimeout(() => { child.kill('SIGKILL'); listener.close(); }, 90_000);
 
-function png(name, data, width, height, rgba = false) {
+function png(name, data, width, height) {
   const u32 = value => { const b = Buffer.alloc(4); b.writeUInt32BE(value); return b; };
   const chunk = (kind, bytes) => {
     const encoded = Buffer.concat([Buffer.from(kind), bytes]);
@@ -46,9 +46,9 @@ function png(name, data, width, height, rgba = false) {
   for (let y = 0; y < height; ++y) {
     for (let x = 0; x < width; ++x) {
       const i = (y * width + x) * 4, j = y * (1 + 3 * width) + 1 + 3 * x;
-      lines[j] = data[i + (rgba ? 0 : 2)];
+      lines[j] = data[i + 2];
       lines[j + 1] = data[i + 1];
-      lines[j + 2] = data[i + (rgba ? 2 : 0)];
+      lines[j + 2] = data[i];
     }
   }
   assert.ok(lines.some(c => c >= 40), 'Received black frame');
@@ -88,13 +88,7 @@ try {
   };
   const call = (method, params, id) => send(Buffer.from(JSON.stringify({ jsonrpc: '2.0', method, params, id })));
   let fallback;
-  const pending = new Map();
   async function receive(type) {
-    if (pending.has(type)) {
-      const packet = pending.get(type);
-      pending.delete(type);
-      return packet;
-    }
     for (;;) {
       const tag = (await read(4)).readUInt32LE();
       assert.ok((tag & 0x7fffffff) <= 34 * 1024 * 1024);
@@ -102,13 +96,9 @@ try {
       if (tag & 0x80000000) {
         const kind = bytes.readUInt32LE(0);
         assert.equal(bytes.readUInt32LE(28), bytes.length - 32);
-        assert.equal(bytes.length, 32 + bytes.readUInt32LE(8) * bytes.readUInt32LE(12) * 4);
-        if (kind === type) return bytes;
-        // Independent camera fences can become ready in either order.
-        assert.ok((kind === smic && type === smfb) || (kind === smfb && type === smic));
-        assert.ok(!pending.has(kind), 'Multiple unconsumed images on a serial request');
-        pending.set(kind, bytes);
-        continue;
+        assert.equal(kind, type, 'Unexpected binary channel');
+        if (kind === smfb) assert.equal(bytes.length, 32 + bytes.readUInt32LE(8) * bytes.readUInt32LE(12) * 4);
+        return bytes;
       }
       const msg = JSON.parse(bytes.toString());
       assert.ok(!msg.error && msg.method !== 'session.error', bytes.toString());
@@ -129,7 +119,6 @@ try {
     quality: { preset: 'high', maxFps: 60, msaa: true, shadows: true, rayTracing: true, bloom: true },
     appearance: { plateFinish: 'matte', cncFinish: 'raw' },
     mainImaging: { ispProfile: 'clean' }, aimbotImaging: { ispProfile: 'hikvision-low-exp' },
-    industrial: { enabled: true, targetFps: 30, width: 320, height: 180 },
   };
   const origin = arenaId === 'rmuc2027_7v7' ? -7 : 0;
   const camera = { position: v(origin - 1.2, 0, .949), target: v(origin, 0, .499), up: v(0, 0, 1),
@@ -148,7 +137,7 @@ try {
   const encoder = new RenderFrameEncoder();
   const epoch = 15254;
   const width = 960, height = 540;
-  const smfb = 0x534d4642, smic = 0x534d4943;
+  const smfb = 0x534d4642, smvc = 0x534d5643;
   const stamp = seq => (BigInt(epoch) << 32n) | BigInt(seq);
   call('adapters.list', {}, 11);
   const [gpu] = await receive(11);
@@ -180,9 +169,13 @@ try {
   };
   function diameter(x) {
     assert.ok(glow(x), 'Missing phosphor at ' + x);
+    // The halo can be just as saturated as the ball. Measure the bright
+    // core independently of the transparent glow and the surface beneath it.
+    const threshold = rgb(x)[1] * .9;
+    const core = at => glow(at) && rgb(at)[1] >= threshold;
     let lo = x, hi = x;
-    while (glow(lo - 1)) --lo;
-    while (glow(hi + 1)) ++hi;
+    while (core(lo - 1)) --lo;
+    while (core(hi + 1)) ++hi;
     return hi - lo + 1;
   }
   const large = diameter(228), small = diameter(341), white = rgb(454);
@@ -190,10 +183,6 @@ try {
   assert.ok(large >= 48 && large <= 58 && small >= 18 && small <= 25);
   assert.ok(Math.min(...white) >= 140 && Math.max(...white) - Math.min(...white) < 20);
   console.log({ large, small, luminousRgb: rgb(228), whiteRgb: white });
-  const sensor = await receive(smic);
-  assert.equal(sensor.readUInt32LE(4), 3);
-  assert.equal(sensor.readBigUInt64LE(16), 4321000000n);
-
   call('robot.load', { profileId }, 12);
   assert.equal((await receive(12)).ok, true);
   const disconnect = process.argv.includes('--close-during-stream');
@@ -208,7 +197,6 @@ try {
     // Opt-in performance measurement only on an idle machine. Each completed
     // BGRA frame permits exactly one new SRF2 submission, with no pipelining.
     delete frame.industrialCamera;
-    delete settings.industrial;
     call('settings.apply', settings);
     const intervals = [];
     let last, finalImage;
@@ -241,7 +229,6 @@ try {
     console.log(report);
   } else if (!view) {
     delete frame.industrialCamera;
-    delete settings.industrial;
     settings.appearance = { plateFinish: 'amber', cncFinish: 'anodized' };
     call('settings.apply', settings);
     send(encoder.encode(frame, epoch, 2), true);
@@ -350,11 +337,6 @@ try {
     let firstGreen;
     for (const seq of [6, 7, 8]) {
       frame.timestampMs += 4000;
-      if (seq === 8) {
-        frame.industrialCamera = camera;
-        settings.industrial = { enabled: true, targetFps: 60, width: 320, height: 180 };
-        call('settings.apply', settings);
-      }
       send(encoder.encode(frame, epoch, seq), true);
       const resting = await receive(smfb);
       assert.equal(resting.readBigUInt64LE(16), stamp(seq));
@@ -365,28 +347,28 @@ try {
       assert.ok(Math.min(...neutral) > 140 && Math.max(...neutral) - Math.min(...neutral) < 20);
       firstGreen ??= green;
       assert.ok(Math.abs(firstGreen - green) <= 2, 'Resting heavy phosphor should remain steady');
-      if (seq === 8) {
-        png('resting', pixels, width, height);
-        const aux = await receive(smic);
-        assert.equal(aux.readBigUInt64LE(16), BigInt(frame.timestampMs) * 1000000n);
-        const data = aux.subarray(32);
-        const low = x => Array.from(data.subarray((55 * 320 + x) * 4, (55 * 320 + x) * 4 + 3));
-        const [r, g, b] = low(76);
-        const whiteLow = low(151);
-        assert.ok(g > r + 18 && g > b && b > r, 'Lost mint 42 mm on industrial camera');
-        assert.ok(Math.max(...whiteLow) - Math.min(...whiteLow) < 15);
-        console.log({ restingMs: 8000, mainMint: [red, green, blue], mainWhite: neutral, lowMint: [r, g, b], lowWhite: whiteLow });
-        png('industrial', data, 320, 180, true);
-      }
+      if (seq === 8) png('resting', pixels, width, height);
     }
+
+    // Exercise the same low-exposure ISP via preview. USB output is read directly
+    // from the engine's device in the HIL test, never over the display socket.
+    frame.industrialCamera = camera;
+    settings.previewAimbotCamera = true;
+    call('settings.apply', settings);
+    send(encoder.encode(frame, epoch, 9), true);
+    const previewFrame = await receive(smfb);
+    assert.equal(previewFrame.readBigUInt64LE(16), stamp(9));
+    const data = previewFrame.subarray(32);
+    const [red, green, blue] = rgb(228, data);
+    const neutral = rgb(454, data);
+    assert.ok(green > red + 18 && green > blue && blue > red, 'Lost mint 42 mm on industrial camera');
+    assert.ok(Math.max(...neutral) - Math.min(...neutral) < 15);
+    png('industrial', data, width, height);
 
     // The mounted camera follows a spectated robot independently of local input.
     // Keep the same lens, pose and draw list, changing only the mount ID.
     frame.robots = robots;
     frame.projectiles = [];
-    settings.previewAimbotCamera = true;
-    delete settings.industrial;
-    call('settings.apply', settings);
     const preview = async (seq, viewedRobotId) => {
       frame.viewedRobotId = viewedRobotId;
       send(encoder.encode(frame, epoch, seq), true);
@@ -394,8 +376,8 @@ try {
       assert.equal(raw.readBigUInt64LE(16), stamp(seq));
       return raw.subarray(32);
     };
-    const mounted = await preview(9, frame.robots[0].robotId);
-    const other = await preview(10, 107);
+    const mounted = await preview(10, frame.robots[0].robotId);
+    const other = await preview(11, 107);
     let changed = 0;
     for (let y = 220; y < 430; y++) for (let x = 405; x < 555; x++) {
       const i = (y * width + x) * 4;
@@ -404,6 +386,27 @@ try {
     assert.ok(changed > 2500, 'Spectator camera did not hide the mounted robot');
     png('mounted', mounted, width, height);
     png('other', other, width, height);
+
+    if (process.argv.includes('--video')) {
+      const codecs = ['avc1.640034', 'hev1.1.6.L153.B0'];
+      call('transport.select', { transport: 'ws', width, height, codecs, surfaceSeq: 4 });
+      const video = await receive('surface.ready');
+      assert.equal(video.format, 'annex-b');
+      assert.ok(codecs.includes(video.codec) && video.encoder);
+      for (let i = 1; i <= 5; ++i) {
+        send(encoder.encode(frame, epoch, i + 11), true);
+        const packet = await receive(smvc);
+        assert.equal(packet.readUInt32LE(8), 4);
+        assert.equal(packet.readBigUInt64LE(16), stamp(i + 11));
+        assert.equal(packet.readUInt32LE(24), i);
+        if (i === 1) assert.equal(packet.readUInt32LE(12), 1);
+        assert.match(packet.subarray(32, 36).toString('hex'), /^0000(?:00)?01/);
+      }
+      call('transport.select', { transport: 'ws', width, height, surfaceSeq: 5 });
+      assert.equal((await receive('surface.ready')).format, 'BGRA8');
+      send(encoder.encode(frame, epoch, 17), true);
+      assert.equal((await receive(smfb)).readBigUInt64LE(16), stamp(17));
+    }
 
     const quality = { ...settings.quality, preset: 'low', maxFps: 0, rayTracing: true };
     call('settings.apply', { ...settings, quality });

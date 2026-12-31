@@ -1,21 +1,15 @@
 #!/usr/bin/env node
 /**
  * Read-only local toolchain inspector for SimMaster (`./SimMaster.sh doctor` / `.\SimMaster.ps1 doctor`).
- * Reports installed runtimes, repo-local portable tools under `tools/<platform>/`, and ready dev scopes.
+ * Reports installed runtimes, repo-local portable tools under `tools/<tool>/<platform>/`, and ready dev scopes.
  */
 
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import {
-  MUJOCO_VERSION,
-  RENODE_VERSION,
-  isPortableMujocoInstalled,
-  isPortableRenodeInstalled,
-} from './build-engine.mjs';
-import { SUPPORTED_RIDS as RENDER_TARGETS } from './build-render.mjs';
-import { detectHostRid, resolveDotnetExecutable } from './ci-check.mjs';
+import { hasMujoco, MUJOCO_VERSION, parseArgs as engineArgs } from './build-engine.mjs';
+import { detectHostRid, nativeToolchain, SUPPORTED_RIDS as RENDER_TARGETS } from './build-render.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -50,9 +44,6 @@ export function inspectEnvironment({
   const rid = detectHostRid(platform, arch);
   const platDir = platform === 'win32' ? 'windows' : platform === 'darwin' ? 'macos' : 'linux';
   const isWin = platform === 'win32';
-  const renodeBin = isWin ? 'renode.exe' : 'renode';
-  const mujocoLib = isWin ? 'mujoco.dll' : platform === 'darwin' ? 'libmujoco.dylib' : 'libmujoco.so';
-
   const nodeVer = process.version;
   const nodeOk = (parseMajor(nodeVer) ?? 0) >= 22;
 
@@ -63,18 +54,12 @@ export function inspectEnvironment({
   const webDepsOk = fs.existsSync(path.join(repoRoot, 'web', 'node_modules'));
   const electronBinOk = fs.existsSync(path.join(repoRoot, 'desktop', 'node_modules', 'electron', 'path.txt'));
 
-  let dotnetInfo = null;
-  try {
-    dotnetInfo = resolveDotnetExecutable({ repoRoot, env, platform });
-  } catch {
-    dotnetInfo = null;
+  const sdk = path.join(repoRoot, 'tools', 'mujoco', rid);
+  const mujocoOk = !!RENDER_TARGETS[rid] && hasMujoco(engineArgs(['--rid', rid]), sdk);
+  let toolchain;
+  if (platform === process.platform) {
+    try { toolchain = nativeToolchain(env); } catch (error) { toolchain = { error: error.message }; }
   }
-
-  const renodeDir = path.join(repoRoot, 'tools', platDir, 'renode');
-  const renodeOk = isPortableRenodeInstalled(renodeDir, renodeBin);
-
-  const mujocoDir = path.join(repoRoot, 'tools', platDir, 'mujoco');
-  const mujocoOk = isPortableMujocoInstalled(mujocoDir, mujocoLib);
 
   const qemuBin = path.join('build', 'qemu', rid, isWin ? 'qemu-system-arm.exe' : 'qemu-system-arm');
   const qemuOk = fs.existsSync(path.join(repoRoot, qemuBin));
@@ -83,15 +68,15 @@ export function inspectEnvironment({
     ? (runVersion('python', ['--version']) || runVersion('py', ['-3', '--version']))
     : (runVersion('python3', ['--version']) || runVersion('python', ['--version']));
 
-  const cmakeVer = runVersion('cmake', ['--version']);
-  const ninjaVer = runVersion('ninja', ['--version']);
+  const cmakeVer = toolchain?.cmake && runVersion(toolchain.cmake);
+  const ninjaVer = toolchain?.ninja && runVersion(toolchain.ninja);
   const renderTarget = RENDER_TARGETS[rid];
   const renderSupported = renderTarget?.platform === platform;
 
   const readyScopes = [];
   if (nodeOk && pnpmOk) readyScopes.push('web');
   if (nodeOk && pnpmOk && electronBinOk) readyScopes.push('desktop');
-  if (dotnetInfo) readyScopes.push('engine');
+  if (mujocoOk && cmakeVer && ninjaVer && pythonVer) readyScopes.push('engine');
   if (qemuOk) readyScopes.push('qemu');
   if (renderSupported && cmakeVer && ninjaVer) readyScopes.push('render');
 
@@ -104,28 +89,18 @@ export function inspectEnvironment({
       { name: 'Web node_modules', ok: webDepsOk, detail: webDepsOk ? 'installed' : 'run setup web' },
       { name: 'Electron binary', ok: electronBinOk, detail: electronBinOk ? 'installed' : 'skipped or not installed (setup desktop)' },
       {
-        name: '.NET 8+ SDK',
-        ok: Boolean(dotnetInfo),
-        detail: dotnetInfo ? `${dotnetInfo.version} (${dotnetInfo.source})` : `not found (optional; portable dir: tools/${platDir}/dotnet)`,
-      },
-      {
-        name: `Portable Renode ${RENODE_VERSION}`,
-        ok: renodeOk,
-        detail: renodeOk ? `tools/${platDir}/renode` : 'not installed (setup engine)',
-      },
-      {
         name: `Portable MuJoCo ${MUJOCO_VERSION}`,
         ok: mujocoOk,
-        detail: mujocoOk ? `tools/${platDir}/mujoco` : 'not installed (setup engine)',
+        detail: mujocoOk ? `tools/mujoco/${rid}` : 'not installed (setup engine)',
       },
       { name: 'QEMU MCU (optional)', ok: qemuOk, detail: qemuOk ? qemuBin : 'not built (build qemu)' },
-      { name: 'Python 3 (optional)', ok: Boolean(pythonVer), detail: pythonVer || 'not found (only needed for assets/CAD)' },
+      { name: 'Python 3 (optional)', ok: Boolean(pythonVer), detail: pythonVer || 'not found (required for native builds)' },
       {
         name: 'CMake + Ninja (optional)',
         ok: Boolean(renderSupported && cmakeVer && ninjaVer),
         detail: !renderSupported
           ? `native render is unavailable for ${rid}`
-          : `${renderTarget.backend} · ${cmakeVer && ninjaVer ? `${cmakeVer}, Ninja ${ninjaVer}` : 'missing CMake or Ninja (needed for build render)'}`,
+          : `${renderTarget.backend} · ${cmakeVer && ninjaVer ? `${cmakeVer}, Ninja ${ninjaVer}` : toolchain?.error || 'missing CMake or Ninja'}`,
       },
     ],
     readyScopes,

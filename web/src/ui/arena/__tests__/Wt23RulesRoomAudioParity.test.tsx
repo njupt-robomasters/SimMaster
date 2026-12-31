@@ -437,7 +437,7 @@ describe('WT-23: Ballistic Spread Label (10m - 小装甲板) & Unified 弹速极
       <QuickSimPopover
         onClose={() => {}}
         controlSourceOverride="mcu"
-        capabilitiesOverride={{ availableMcuBackends: ['renode'], canUseOpenOcd: true }}
+        capabilitiesOverride={{ availableMcuBackends: ['qemu'], canUseOpenOcd: true }}
       />,
     );
     const mcuDispInput = mcuEl.querySelector<HTMLInputElement>('input[aria-label="弹道散布 数值"]');

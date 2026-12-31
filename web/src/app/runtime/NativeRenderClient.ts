@@ -151,7 +151,7 @@ export class NativeRenderClient {
       },
       warn(kind: NativeRenderWarning, detail: string) {
         offlineLogger.warn('RENDER', detail);
-        if (!active()) return;
+        if (!active() || kind === 'video') return;
         session.warnings.add(kind);
         warn(kind);
       },

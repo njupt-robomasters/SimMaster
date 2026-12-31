@@ -1,6 +1,6 @@
 # 单片机仿真、SWD 调试与算法外设桥接指南
 
-本地引擎 `SimMaster.Engine` 使用 QEMU 9.2.4 或 Renode 1.17.1 运行单片机固件，与原生 MuJoCo 3.17.0 以 1 kHz 锁步。连接后可使用 OpenOCD 虚拟 SWD、算法外设和光追渲染器。
+本地引擎 `SimMaster.Engine` 使用 QEMU 9.2.4 运行单片机固件，与原生 MuJoCo 3.17.0 以 1 kHz 锁步。连接后可使用 OpenOCD 虚拟 SWD、算法外设和光追渲染器。
 
 ## 连接本地引擎
 
@@ -14,7 +14,7 @@
 
 ### 离线使用与资产同步
 
-桌面包已包含网页和资源。独立包包含 QEMU、Renode、MuJoCo、OpenOCD 代理和 `render`，需另备网页与资产。
+桌面包已包含网页和资源。独立包包含 QEMU、MuJoCo、OpenOCD 代理和 `render`，需另备网页与资产。
 
 - **断网前**，在「系统设置 → 常规与缓存 → 资源缓存」点击「下载全部」，等到「已全部缓存」。断网后保持该网页打开。若要离线重新打开网页，可提前在源码仓库构建 Web，保留仓库的 `assets/`，在仓库根目录用 `./SimMaster.sh web --dir build/web`（Windows 用 `.\SimMaster.ps1 web --dir build/web`）启动。
 - **已有完整资产时**，启动前将同版本的完整 `assets/` 放到 `SimMaster.Engine` 旁，或用 `--assets-dir <目录>` 指定。检测到 `manifest.json` 后引擎直接读取官方资产，请保留清单中的文件。浏览器仍需自己的网页资源。
@@ -26,21 +26,19 @@
 
 仅在可信网络中使用，调试流量为明文。默认关闭，桌面内置引擎不提供此入口。
 
-1. 在引擎所在电脑用网页版连接独立引擎。主控打开「系统设置 → 工具与网络 → 引擎 · 局域网调试」，点击「开启」，查看地址和配对口令。也可启动时加 `--allow-lan`，从终端读取。
+1. 在引擎所在电脑用网页版连接独立引擎。主控打开「系统设置 → 工具与网络 → 引擎 · 局域网调试」，点击「开启」，查看地址和配对口令。也可启动时加 `--allow-lan`，在本机主控网页读取。
 2. 在另一台电脑用尚未连接引擎的浏览器打开同一设置，填入显示的 `IPv4:端口` 和完整口令，点击「连接」。需要控制时先接管。使用 OpenOCD 或 USB/IP 时，保留该机网页连接，并使用已启用的对应外设端口。
 3. 调试结束后，在引擎所在电脑点击「关闭」。即使已让出控制权也能关闭。关闭会断开跨机连接并撤销口令。
 
 浏览器若限制 HTTPS 页面连接局域网明文服务，可在第二台电脑用本机 HTTP 预览打开网页。自建网页来源需在引擎启动时用 `--allow-origin <来源>` 明确允许，来源应包含协议、主机和非默认端口。本机回环来源与官方站点已获允许。`SimMaster.sh web --lan` 只开放网页预览，不开启引擎配对。
 
-## 单片机仿真与后端切换
+## 单片机仿真
 
-在「战车与操控」选择「单片机仿真」。首次使用优先选择 **QEMU**，缺少 QEMU 时自动使用 **Renode 1.17.1**。手动选择的后端会保存在本机。临时回退不会覆盖这项偏好。
+在「战车与操控」选择「单片机仿真」，引擎按战车清单启动 QEMU。板载存储与自定义固件按车和板保留。换车前先结束烧录，等待新板卡运行后连接调试器。
 
-切换后端会重启当前车的固件。调试会话会断开，板载存储与自定义固件按车和板保留。切换前先结束烧录，切换后等待板卡运行，再按需连接 GDB。仅有一个后端时隐藏选择器。
+macOS arm64 的桌面包支持原生 MuJoCo、虚拟 SWD、GDB 和实时示波器。可使用 WebGPU / WebGL2 或 Metal 渲染。板内 CDC 可由固件和仿真端收发，挂载到外部系统的 USB/IP 设备需要 Windows 或 Linux。参见[桌面组装](specs/MCU-DESKTOP.md)和[自动验证](specs/MCU-BENCHMARK.md)。
 
-macOS arm64 的双后端包支持原生 MuJoCo、虚拟 SWD、GDB 和实时示波器。可使用 WebGPU / WebGL2 或 Metal 渲染。板内 CDC 可由固件和仿真端收发，挂载到外部系统的 USB/IP 设备需要 Windows 或 Linux。参见[桌面组装](specs/MCU-DESKTOP.md)和[自动验证](specs/MCU-BENCHMARK.md)。
-
-双固件包默认使用 [rmpp 内置 2027 协议头构建的版本](specs/MCU-FIRMWARE.md)，原版 ELF 位于 `runtime/firmware/original/`。原版裁判状态包长度与 2027 不同，会影响自绘 UI 和自主巡航。过洞车的自主射击还取决于 CDC1 视觉许可。
+双固件包默认使用 [rmpp 内置 2027 协议头构建的版本](specs/MCU-FIRMWARE.md)，原版 ELF 位于 桌面资源根的 `firmware/original/`。原版裁判状态包长度与 2027 不同，会影响自绘 UI 和自主巡航。过洞车的自主射击还取决于 CDC1 视觉许可。
 
 ### 快速上手出厂固件
 
@@ -69,7 +67,7 @@ macOS arm64 的双后端包支持原生 MuJoCo、虚拟 SWD、GDB 和实时示�
 
 ### IDE 与 EmberProbe
 
-下表和命令示例以桌面包根目录或源码项目根目录为准。源码版先运行 `node scripts/build-engine.mjs`。独立包可直接指定根目录的 `openocd_proxy`（Windows 带 `.exe`）。独立包使用 EmberProbe 或命令行示例时，以 `runtime/` 为下表的起始目录。移动时请保留完整目录。
+以下路径以引擎根目录为准。独立版用解压目录，桌面版用 `resources/engine/`，macOS 用 `SimMaster.app/Contents/Resources/engine/`。源码构建用 `build/engine/<平台>/engine/`。
 
 | 配置项 | 相对根目录路径或端口 |
 | --- | --- |
@@ -112,11 +110,12 @@ macOS arm64 的双后端包支持原生 MuJoCo、虚拟 SWD、GDB 和实时示�
 
 ## 算法外设桥接（Windows → WSL2 / 原生 Linux / Docker）
 
-本地引擎通过 `SimMaster.Sensors` 向 Linux 内核暴露标准虚拟硬件设备，使自瞄、导航与通信算法无需修改即可按真机方式读写外设：
+本地引擎通过 USB/IP 和 Livox UDP 向 Linux 内核暴露标准虚拟硬件设备，使自瞄、导航与通信算法无需修改即可按真机方式读写外设：
 
 ### 1. 工业相机（USB/IP `1-1`）
 
-- **画面来源**：支持前端 Three.js 副相机低曝光实时推流（32 字节小端 `SMIC` `0x534D4943` 二进制 WebSocket 帧，支持 MJPEG / H.264 / RGBA8）或光追渲染器的离屏目标；主界面可一键切换预览自瞄相机画面并独立调节曝光（默认 `-4.0 EV`）与对比度。
+- **画面来源** 选择原生光追渲染器时，副相机按最新物理位姿独立采样，直接写入引擎共享内存。场景、画质、光追、阴影和反射跟随主相机，工业相机独立设置成像与外参。使用 Three.js 时通过 `SMIC` 提交 MJPEG 或 BayerRG8。
+- **采集状态** 挂载后打开相机流才开始采集。图像与 IMU 延迟表示最近一秒内从物理采样到 USB/IP 发完的平均耗时，Δt 等于图像延迟减 IMU 延迟。面板在有对应采样时间时显示。
 - **标准 UVC 1.1 模式**：默认标识 `0c45:6366`，映射为 `/dev/video*`，支持自定义分辨率、帧率及固定软链（如 `/dev/video0`）。
 - **海康 USB3 Vision 1.2 模式**：默认型号 `MV-CS016-10UC`、序列号 `DA0000001`（`2bdf:0001`），挂载为标准 `/dev/bus/usb/BBB/DDD`，兼容海康官方 Linux MVS 与开源 Aravis（`arv-viewer-0.8` / `arv-tool-0.8`）。
 
@@ -127,7 +126,7 @@ macOS arm64 的双后端包支持原生 MuJoCo、虚拟 SWD、GDB 和实时示�
 
 ### 3. Livox MID-360 激光雷达（标准 UDP 协议）
 
-- 采用标准 Livox Ethernet v0 端口族：发现 `56000`、控制 `56100`、状态推送 `56200`、点云 `56300`、IMU `56400`，按 `1 Hz` 广播发现通告并接收前端或本地 `SMLD`（`0x534D4C44`）点云帧封包发送。
+- 采用标准 Livox Ethernet v0 端口族：发现 `56000`、控制 `56100`、状态推送 `56200`、点云 `56300`、IMU `56400`，原生线程以 MuJoCo 几何和物理位姿采样，每秒发 10 批点云、200 包 IMU 和 1 次状态。
 - **WSL2 自动子网配置**：Windows → WSL2 环境下开启雷达开关时，引擎自动为目标 WSL2 网卡配置与雷达 IP 同 `/24` 的临时副地址，在 Livox SDK2 / ROS2 MID-360 驱动中绑定面板显示的「主机 IP」，关闭开关或退出程序时自动清理。WSL2 的 NAT 模式下，Windows 与 Linux 的 `127.0.0.1` 各自独立。将 Linux 版引擎和算法都运行在同一发行版时，可直接使用本机回环。
 
 ### 4. 挂载机制与 Docker 透传
@@ -169,5 +168,5 @@ python3 SimSensors.py lidar check --duration 3
 桌面端或连接独立引擎的主控网页可在「画质与光追」中切换 Three.js（WebGPU / WebGL2）与光追渲染器。新视口收到匹配当前场景和相机的首帧后才显示，切换失败时保留原画面。切换渲染器无需重启固件。
 
 - Windows 使用 D3D12，Linux 使用 Vulkan，Apple Silicon 使用 Metal（macOS 14+）。硬件光追是否可用取决于显卡与当前画质设置。
-- 引擎托管 `render`（Windows 为 `render.exe`）。两端均通过 [Render Protocol v2](../proto/render-v2.md) 的 `/render` WebSocket 控制。浏览器接收 WebSocket 帧，桌面端通过 SMFB 双槽共享内存读取画面。
+- 引擎托管 `render`（Windows 为 `render.exe`）。两端均通过 [Render Protocol v2](../proto/render-v2.md) 的 `/render` WebSocket 控制。浏览器优先用 WebCodecs 解码 H.264 或 HEVC，硬件编解码不可用时回退到 BGRA8，桌面端通过 SMFB 双槽共享内存读取画面。
 - 桌面端可在系统设置中导出合并诊断 ZIP。

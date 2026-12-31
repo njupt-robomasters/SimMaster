@@ -816,6 +816,10 @@ describe('GPU Lifecycle Guards, Leak Fixes & Video Orientation', () => {
         cameraWidth: 1280,
         cameraHeight: 720,
         cameraFps: 45,
+        cameraLiveSettings: {
+          streaming: true, width: 1280, height: 720, frameRate: 45,
+          gainDb: 0, exposureUs: 2000, autoExposure: false, revision: 1,
+        },
       },
       renderQuality: {
         ...prevState.renderQuality,

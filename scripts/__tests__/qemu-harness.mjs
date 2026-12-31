@@ -8,8 +8,8 @@ import { fileURLToPath } from 'node:url';
 import { qemuPlan } from '../build-qemu.mjs';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
-const manifests = path.join(root, 'backend', 'SimMaster.Core', 'Boards');
-const rid = { darwin: 'osx-arm64', win32: 'win-x64', linux: 'linux-x64' }[process.platform];
+const manifests = path.join(root, 'backend', 'engine', 'boards');
+const rid = { darwin: 'macos-arm64', win32: 'windows-x64', linux: 'linux-x64' }[process.platform];
 const plan = rid && qemuPlan(rid);
 const executable = plan && path.join(process.env.SIMMASTER_TEST_QEMU_DIR ?? plan.output, plan.exe);
 if (process.env.SIMMASTER_REQUIRE_QEMU === '1') {
@@ -105,7 +105,7 @@ function frames(packet) {
 }
 
 export async function probe(t, board, { store, directory, linked = 0, trace, profile = false } = {}) {
-  const temp = path.join(root, 'tmp', 'qemu-mcu-macos', 'qemu');
+  const temp = path.join(root, 'tmp', 'native', 'qemu');
   fs.mkdirSync(temp, { recursive: true });
   const dir = directory ?? fs.mkdtempSync(path.join(temp, 'qemu 测试-'));
   const manifest = path.join(dir, 'board.json');
@@ -153,7 +153,7 @@ export async function probe(t, board, { store, directory, linked = 0, trace, pro
   const ready = once(server, 'connection', { signal: AbortSignal.timeout(5000) });
   [wire] = await Promise.race([ready, exit.then(() => { throw new Error('QEMU did not start'); })]);
   server.close();
-  const active = board.peripherals.filter(p => p.enabled && !p.renodeOnly);
+  const active = board.peripherals.filter(p => p.enabled);
   const uarts = active.filter(p => p.kind === 'uart');
   const can = active.filter(p => ['can', 'fdcan'].includes(p.kind));
   const bus = stream(wire);

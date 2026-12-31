@@ -138,7 +138,7 @@ describe('UnifiedMultiplayerManager helpers', () => {
     const localMcuCaps: EngineCapabilities = {
       ...DEFAULT_WEB_CAPABILITIES,
       localEngineConnected: true,
-      availableMcuBackends: ['renode'], canUseOpenOcd: true,
+      availableMcuBackends: ['qemu'], canUseOpenOcd: true,
     };
     const allowedMcu = evaluateSeatEligibility({ allowDirectControl: false }, localMcuCaps);
     expect(allowedMcu.canJoinCombatSeat).toBe(true);

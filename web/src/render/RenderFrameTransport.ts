@@ -6,7 +6,8 @@ const SMFB_STREAM_HEADER = 32;
 
 export interface FrameImage extends RenderSize {
   cameraSeq: number;
-  pixels: Uint8Array | null; // Null only for an already uploaded direct SMFB texture.
+  pixels: Uint8Array | null;
+  video?: VideoFrame; // Borrowed until the next read or surface retirement.
   bgra: boolean;
 }
 

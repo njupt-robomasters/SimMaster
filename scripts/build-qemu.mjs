@@ -23,7 +23,7 @@ const downloads = {
   glib: ['https://download.gnome.org/sources/glib/2.82/glib-2.82.5.tar.xz', '05c2031f9bdf6b5aba7a06ca84f0b4aced28b19bf1b50c6ab25cc675277cbc3f'],
   intl: ['https://codeload.github.com/frida/proxy-libintl/tar.gz/refs/tags/0.4', '13ef3eea0a3bc0df55293be368dfbcff5a8dd5f4759280f28e030d1494a5dffb', 'proxy-libintl-0.4.tar.gz'],
 };
-const platforms = { 'osx-arm64': 'darwin-arm64', 'linux-x64': 'linux-x64', 'win-x64': 'win32-x64' };
+const platforms = { 'macos-arm64': 'darwin-arm64', 'linux-x64': 'linux-x64', 'windows-x64': 'win32-x64' };
 const host = process.platform + '-' + process.arch;
 const hostRid = Object.keys(platforms).find((rid) => platforms[rid] === host);
 const jobs = String(Math.min(8, availableParallelism()));
@@ -31,7 +31,7 @@ const env = { ...process.env, PYTHONDONTWRITEBYTECODE: '1' };
 
 export function qemuPlan(rid = hostRid) {
   if (!Object.hasOwn(platforms, rid)) throw new Error('Unsupported QEMU RID: ' + rid);
-  const exe = 'qemu-system-arm' + (rid === 'win-x64' ? '.exe' : '');
+  const exe = 'qemu-system-arm' + (rid === 'windows-x64' ? '.exe' : '');
   return {
     version, rid, exe, output: path.join(root, 'build', 'qemu', rid),
     configure: [
@@ -41,7 +41,7 @@ export function qemuPlan(rid = hostRid) {
       '--disable-user', '--disable-download', '--disable-install-blobs',
       '--disable-qom-cast-debug', '--extra-cflags=-O3',
       // UCRT64's glib-2.0.pc lists libintl but omits its static dependency on libiconv.
-      ...(rid === 'win-x64' ? ['--static', '--extra-ldflags=-liconv'] : []),
+      ...(rid === 'windows-x64' ? ['--static', '--extra-ldflags=-liconv'] : []),
     ],
   };
 }
@@ -64,7 +64,7 @@ const machineFiles = () => fs.readdirSync(integration).filter(name => /^[a-z0-9_
 // separate source archive, even if the current tree has changed since build.
 export function qemuSourcePlan(rid = hostRid) {
   const { version, configure } = qemuPlan(rid);
-  const keys = rid === 'osx-arm64' ? Object.keys(downloads) : ['qemu', 'dtc'];
+  const keys = rid === 'macos-arm64' ? Object.keys(downloads) : ['qemu', 'dtc'];
   const files = ['scripts/build-qemu.mjs', ...machineFiles().map(n => 'backend/qemu-mcu/' + n)]
     .map(name => ({ name, sha256: digest(path.join(root, name)) }));
   for (const key of keys) {
@@ -279,7 +279,7 @@ function integrateMachine() {
 // Match upstream configure before any network or toolchain work. MSYS2
 // converts the drive prefix to /c/... before configure sees the path.
 export function checkQemuBuildPath(dir, rid) {
-  const sourcePath = rid === 'win-x64' ? dir.replace(/^[A-Za-z]:/, '') : dir;
+  const sourcePath = rid === 'windows-x64' ? dir.replace(/^[A-Za-z]:/, '') : dir;
   if (/[\s:]/.test(sourcePath)) {
     throw new Error('QEMU configure requires a build path without spaces or colons: ' + dir);
   }
@@ -303,19 +303,28 @@ export function buildQemu(rid, reconfigure = false) {
   if (rid !== hostRid) throw new Error('QEMU requires a native ' + rid + ' builder');
   checkQemuBuildPath(root, rid);
   fs.mkdirSync(cache, { recursive: true });
-  if (rid === 'win-x64') {
+  if (rid === 'windows-x64') {
+    const drive = path.parse(process.execPath).root;
+    const msys = [process.env.MSYS2_ROOT, path.join(drive, 'msys64'), 'C:\\msys64']
+      .find(dir => dir && fs.existsSync(path.join(dir, 'ucrt64/bin/gcc.exe')));
+    if (msys && !env.MSYSTEM) {
+      const key = Object.keys(env).find(name => name.toUpperCase() === 'PATH') || 'Path';
+      env[key] = [path.join(msys, 'ucrt64/bin'), path.join(msys, 'usr/bin'), env[key]].join(';');
+      env.MSYSTEM = 'UCRT64';
+      env.MSYS = 'winsymlinks:native';
+    }
     checkWindowsSymlinks();
     // QEMU 9.2's mkvenv passes file://C:/... to pip, which ignores the drive.
     env.PIP_FIND_LINKS = pathToFileURL(path.join(source, 'python', 'wheels')).href;
   }
   fetchSource('qemu', source, 'configure');
   fetchSource('dtc', path.join(source, 'subprojects', 'dtc'), 'meson.build');
-  if (rid === 'osx-arm64') macDependencies();
+  if (rid === 'macos-arm64') macDependencies();
   const sourceId = qemuSourcePlan(rid).id;
   integrateMachine();
   integrateClock();
   integrateNativeSources();
-  const build = path.join(cache, 'qemu-build');
+  const build = path.join(cache, 'qemu-build-' + rid);
   fs.mkdirSync(build, { recursive: true });
   const stamp = path.join(build, '.simmaster-configure');
   const options = JSON.stringify([version, ...plan.configure]);
@@ -332,7 +341,7 @@ export function buildQemu(rid, reconfigure = false) {
   const dest = path.join(plan.output, plan.exe);
   const binary = path.join(build, 'simmaster-' + plan.exe);
   fs.copyFileSync(compiled, binary);
-  if (rid === 'osx-arm64') {
+  if (rid === 'macos-arm64') {
     run('strip', ['-x', binary]);
     run('codesign', ['--force', '--sign', '-', binary]);
     run('codesign', ['--verify', '--strict', binary]);
@@ -347,7 +356,7 @@ export function buildQemu(rid, reconfigure = false) {
   const licenses = path.join(plan.output, 'LICENSES');
   fs.mkdirSync(licenses, { recursive: true });
   const deps = { dtc: ['qemu-' + version + '/subprojects/dtc', 'GPL'] };
-  if (rid === 'osx-arm64') Object.assign(deps, {
+  if (rid === 'macos-arm64') Object.assign(deps, {
     ffi: ['libffi-3.4.8', 'LICENSE'], glib: ['glib-2.82.5', 'COPYING'], intl: ['glib-2.82.5/subprojects/proxy-libintl', 'COPYING'], pcre: ['pcre2-10.45', 'LICENCE.md'],
   });
   for (const [key, [dir, name]] of Object.entries(deps)) {
@@ -363,7 +372,7 @@ export function buildQemu(rid, reconfigure = false) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const { values } = parseArgs({ options: { rid: { type: 'string', default: hostRid }, 'dry-run': { type: 'boolean' },
     reconfigure: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } } });
-  if (values.help) console.log('node scripts/build-qemu.mjs [--rid osx-arm64|linux-x64|win-x64] [--dry-run] [--reconfigure]');
+  if (values.help) console.log('node scripts/build-qemu.mjs [--rid macos-arm64|linux-x64|windows-x64] [--dry-run] [--reconfigure]');
   else if (values['dry-run']) console.log(JSON.stringify(qemuPlan(values.rid), null, 2));
   else console.log(buildQemu(values.rid, values.reconfigure));
 }

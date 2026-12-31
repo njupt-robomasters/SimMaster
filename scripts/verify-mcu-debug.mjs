@@ -13,7 +13,7 @@ const repeat = Number(settings.values['gdb-repeat'] ?? 1);
 assert.ok(Number.isInteger(repeat) && repeat >= 1 && repeat <= 100, '--gdb-repeat requires 1 to 100 attaches');
 const { engine, proxy, spec, env, out, gdb, values, scenarios, backends } = settings;
 const openocd = path.join(proxy, 'bin', spec.openOcdBin);
-const boardsRoot = path.join(root, 'backend', 'SimMaster.Core', 'Boards');
+const boardsRoot = path.join(root, 'backend', 'engine', 'boards');
 const chips = fs.readdirSync(boardsRoot).filter(f => f.endsWith('.board.json')).map(f => readJson(path.join(boardsRoot, f)));
 const hash = file => createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 const hex = n => '0x' + n.toString(16);
@@ -64,7 +64,7 @@ async function exercise(scenario, backend, board, record, alternate) {
   const dir = path.join(out, record.firmwareSet, backend, scenario.profile, boardId);
   fs.mkdirSync(dir, { recursive: true });
   const log = path.join(dir, 'debug.log');
-  const overrides = path.join(dir, 'config', 'user_data', 'robots', scenario.profile, 'boards');
+  const overrides = path.join(dir, 'config', 'robots', scenario.profile, 'boards');
   // In a two-set run only the selected board boots the opposite image.
   // Peers stay on the target version so the whole robot matches after program.
   const boot = alternate ? alternate.scenario.boards.find(b => b.boardId === boardId) : board;
@@ -86,10 +86,10 @@ async function exercise(scenario, backend, board, record, alternate) {
       assert.equal(capabilities.localEngineConnected, true);
       assert.equal(capabilities.isElectronShell, true);
       assert.equal(capabilities.hasWebGpu, true);
-      assert.equal(capabilities.canUseNativeRender, false);
+      assert.equal(capabilities.canUseNativeRender, true);
       assert.equal(capabilities.canBridgeWslSensors, false);
-      assert.deepEqual(capabilities.availableRenderBackends.toSorted(), ['three-webgl2', 'three-webgpu']);
-      assert.deepEqual(capabilities.availableMcuBackends.toSorted(), ['qemu', 'renode']);
+      assert.deepEqual(capabilities.availableRenderBackends.toSorted(), ['render-shm', 'three-webgl2', 'three-webgpu']);
+      assert.deepEqual(capabilities.availableMcuBackends.toSorted(), ['qemu']);
     }
     // Exercise both the desktop switch on a running session and pre-armed debugging.
     const toggle = record.firmwareSet === 'factory';
@@ -114,7 +114,7 @@ async function exercise(scenario, backend, board, record, alternate) {
     assert.ok(start.running && start.boards.find(b => b.boardId === boardId)?.gdbConnected, JSON.stringify(start));
     record.gdbPort = start.gdbPort;
     record.tclPort = start.tclPort;
-    const endpoint = path.join(server.config, 'user_data', 'swd');
+    const endpoint = path.join(server.config, 'swd');
     const swdPort = Number(fs.readFileSync(endpoint, 'utf8'));
     assert.ok(swdPort > 0 && start.tclPort > 0 && start.gdbPort > 0);
     assert.equal(new Set([swdPort, start.tclPort, start.gdbPort]).size, 3);

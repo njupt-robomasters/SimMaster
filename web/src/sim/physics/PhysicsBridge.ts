@@ -190,7 +190,7 @@ export class PhysicsBridge {
   }
 
   get engineBackend(): SimPerformanceStats['engineBackend'] {
-    if (this.externalDriveActive) return 'local-dotnet-mujoco';
+    if (this.externalDriveActive) return 'local-native-mujoco';
     if (this.wasmReady) return 'mujoco-wasm';
     if (this.allowKinematicFallback) return 'fallback-kinematic';
     return 'mujoco-wasm';

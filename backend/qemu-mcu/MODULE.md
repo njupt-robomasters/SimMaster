@@ -9,7 +9,7 @@
 - `rr-loop.inc` 在单 vCPU、`-icount shift=3,sleep=off` 下用 QEMU 原生时钟推进 WFI，按原序运行虚拟定时器。单步、回放及连续未唤醒时交回主循环。只对空 AIO 虚拟定时器表略去时钟广播，首个新表头独立唤醒，主时钟和 I/O 仍走原路径。
 - 宿主先向所有板写入一整包，再接收仲裁结果并推进 MuJoCo。虚拟 CAN 为 1 Mbit/s 经典 CAN，按帧格式与 DLC 算总线占用，不含数据相关位填充。只有显式协商 `can-sync` 时，状态包后附独立待仲裁帧包。双端在下一量子共同仲裁，接收帧不会再转发。
 - 同总线排队先比较标准或扩展仲裁字段，时间相同且 ID 相同的同源分片必须保序。Wire 允许不同长度的相邻分片落在同一时刻，按 DLC 或数据重排会破坏字节流。跨进程相同 ID 的同时发送按双方队首确定次序，不模拟碰撞错误帧。
-- `bxcan.c` 实现共享滤波器和可容纳 3 帧的 RX FIFO。`mcan.c` 通过单块 10 KiB 消息 RAM 提供双 FIFO、高优先级过滤、专用接收缓冲和 TX 事件队列。为与 Renode 1.17.1 一致，未分配 TX 事件槽时发送置 TEFL。线上负载符合 Wire v7 的经典 CAN 0–8 字节范围。
+- `bxcan.c` 实现共享滤波器和可容纳 3 帧的 RX FIFO。`mcan.c` 通过单块 10 KiB 消息 RAM 提供双 FIFO、高优先级过滤、专用接收缓冲和 TX 事件队列。未分配 TX 事件槽时发送置 TEFL。线上负载符合 Wire v7 的经典 CAN 0–8 字节范围。
 - `clock-read.inc` 按 TCG 翻译块元数据还原 DWT CYCCNT 与 SysTick 当前值的精确读取时刻。只复用同代宿主指令的块内位置，代码区刷新即失效。SysTick 用原有 ptimer 计数与回绕逻辑，ICSR 的 ISRPENDING 与 RETTOBASE 在 NVIC 状态重算或复位时失效。只有已检查权限且无副作用的对齐 32 位读可在块内取值，读清、FIFO 弹出、写、单步和 SWD 走常规 MMIO。
 - `timer.c` 按需调度更新 IRQ，PWM 保留计数器及寄存器。只有非白名单 TIM 的高频更新中断封顶 2 kHz。DMA 与 BDMA 在 EN 上升沿绑定当前缓冲，串口在 UE、TE、DMAT 就绪后触发 DMA 发送，IDLE 按时钟、预分频、BRR、OVER8、字长和停止位确定，SPI 支持 BMI088 和完整 TX 缓冲回调。
 - `storage.c` 按 ELF 物理地址载入 Flash，非代码扇区沿用 SMF1 格式。`octospi.c` 保存 W25Q64。首次修改时预约一次提交，同量子写入合并，空闲时没有写回定时事件。恢复出厂固件与清空板载存储相互独立。热烧录前后均在量子边界切换。

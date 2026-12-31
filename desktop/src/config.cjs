@@ -25,23 +25,22 @@ const MANAGED_GPU_ENV_KEYS = Object.freeze([
   '__VK_LAYER_NV_optimus',
 ]);
 
-function resolveDotnetExecutable(repoRoot, resourcesPath, platform = process.platform) {
-  const bin = platform === 'win32' ? 'dotnet.exe' : 'dotnet';
-  const toolsDir = { win32: 'windows', darwin: 'macos', linux: 'linux' }[platform] || platform;
-  return [
-    path.join(resourcesPath, 'runtime', 'dotnet', bin),
-    path.join(repoRoot, 'tools', toolsDir, 'dotnet', bin),
-  ].find(file => fs.existsSync(file)) || 'dotnet';
-}
-
-function bundledMcuArgs(resourcesPath, platform = process.platform) {
-  const args = [];
-  for (const [backend, command] of [['renode', 'renode'], ['qemu', 'qemu-system-arm']]) {
-    const dir = path.join(resourcesPath, 'runtime', backend);
-    const binary = platform === 'win32' ? command + '.exe' : command;
-    if (fs.existsSync(path.join(dir, binary))) args.push('--' + backend + '-dir', dir);
+function portableUserData({ executable, platform, appData, version, override }) {
+  if (override) return path.resolve(override);
+  const base = path.dirname(executable);
+  const isBundle = platform === 'darwin' && path.basename(base) === 'MacOS' &&
+    path.basename(path.dirname(base)) === 'Contents';
+  const dir = path.resolve(base, isBundle ? '../../..' : '.', 'user_data');
+  if (platform !== 'darwin') return dir;
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    // A read-only volume can pass access(W_OK). Test a real create in the directory.
+    fs.rmdirSync(fs.mkdtempSync(path.join(dir, '.write-')));
+    return dir;
+  } catch (error) {
+    if (!['EROFS', 'EACCES', 'EPERM', 'ENOTDIR', 'EEXIST'].includes(error.code)) throw error;
+    return path.join(appData, 'SimMaster', version);
   }
-  return args;
 }
 
 function parseCliArgs(argv) {
@@ -321,8 +320,7 @@ module.exports = {
   DEFAULT_DESKTOP_CONFIG,
   MANAGED_GPU_ENV_KEYS,
   parseCliArgs,
-  resolveDotnetExecutable,
-  bundledMcuArgs,
+  portableUserData,
   parseDeepLinkUrl,
   buildRelaunchArgs,
   parseEngineListeningPort,

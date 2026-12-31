@@ -4,7 +4,7 @@
  * injection, custom URLs, fake transports or host mouse/keyboard events.
  *
  * node scripts/verify-mcu-desktop.mjs --package path/to/SimMaster.app
- *   [--profile name] [--backend renode|qemu] [--seconds 10] [--language zh-CN|en-US] [--both-firmware]
+ *   [--profile name] [--backend qemu] [--seconds 10] [--language zh-CN|en-US] [--both-firmware]
  *   [--steady-seconds 60] [--renderer three-webgpu|render-shm] [--live-fire]
  */
 import { once } from 'node:events';
@@ -39,7 +39,7 @@ const native = {};
 const pending = new Map();
 const scopeYaw = new Map();
 const env = { ...process.env, HOME: work, XDG_CONFIG_HOME: work, TMPDIR: work, TEMP: work, TMP: work };
-for (const key of ['SIMMASTER_MEM_PORT', 'SIMMASTER_CONFIG_DIR', 'SIMMASTER_MUJOCO_LIB', 'DOTNET_ROOT']) delete env[key];
+for (const key of ['SIMMASTER_MEM_PORT', 'SIMMASTER_CONFIG_DIR']) delete env[key];
 const app = launch(pkg.executable, [
   '--headless=new', '--windowed', '--no-activate', '--mute-audio', '--engine-port', '0',
   ...(steadySeconds ? ['--headless-fps=60'] : []),
@@ -346,8 +346,8 @@ async function verifyFirmware(name, profile, boardId) {
   const input = card + '[data-mcu-firmware-input]';
   const board = () => pose?.boards?.find(b => b.boardId === boardId);
   const factory = board().firmwarePath;
-  const backup = path.join(pkg.runtime, 'firmware', 'original', profile, path.basename(factory));
-  const slot = path.join(work, 'config', 'user_data', 'robots', profile, 'boards', boardId, 'firmware.elf');
+  const backup = path.join(pkg.firmware, profile, path.basename(factory));
+  const slot = path.join(work, 'config', 'robots', profile, 'boards', boardId, 'firmware.elf');
   const read = sel => evaluate(s => document.querySelector(s)?.value, sel);
   const check = async (expected, custom) => {
     const b = board();
@@ -391,15 +391,6 @@ async function waitRunning(profile, robotId, backend) {
 
 async function runCase(profile, backend, expectedBoards, robotId, motorCount, expected) {
   const name = profile + '-' + backend;
-  const selection = await evaluate(sel =>
-    document.querySelector(sel + '[aria-selected=true]')?.innerText.trim(), backendTabs);
-  if (selection && !selection.toLowerCase().startsWith(backend)) {
-    await point(backendTabs, '^' + backend, true);
-    await delay(180);
-    await screenshot(name + '-hover');
-    await point(backendTabs, '^' + backend);
-    await waitRunning(profile, robotId, backend);
-  }
   if (pose.backend !== backend || status.backend !== backend) throw new Error(name + ': engine backend mismatch');
   const vt13 = await driveRadio(name, motorCount, expected);
   const ui = await evaluate(sel => ({
@@ -435,7 +426,6 @@ async function runCase(profile, backend, expectedBoards, robotId, motorCount, ex
   if (!(Math.abs(vt13.yawChange) > .05)) throw new Error(name + ': VT13 yaw control had no effect');
   if (!Number.isFinite(tilt) || tilt > 60) throw new Error(name + ': unstable final pose');
   if (values.language && ui.language !== values.language) throw new Error(name + ': unexpected UI language ' + ui.language);
-  if (installed.length > 1 && !ui.selected?.toLowerCase().startsWith(backend)) throw new Error(name + ': renderer backend mismatch');
   if (!(parseFloat(ui.rate) > 0) || !ui.load?.includes('%') || !ui.cpu?.includes('%')) throw new Error(name + ': missing telemetry');
   if (ui.boards.length !== expectedBoards.length || ui.debugSwitches !== expectedBoards.length ||
       !expectedBoards.every(id => ui.boards.some(b => b.id === id && b.state === 'running' && b.status?.trim()) &&
@@ -455,13 +445,11 @@ async function runCase(profile, backend, expectedBoards, robotId, motorCount, ex
 try {
   await connect();
   await enterArena();
-  let order = backends;
   for (const { profile, robotId, boards, motorCount, expected } of scenarios) {
     await enterSeat(robotId);
     await select(profileSelect, profile);
     await screenshot(profile + '-direct');
     await checkControlWidths(evaluate, panel, profile);
-    const previous = report.cases.at(-1)?.backend;
     const saved = await evaluate(() => JSON.parse(localStorage.getItem('simmaster.prefs.v1'))?.mcuBackend ?? null);
     firstStart = undefined;
     await point(panel + ' [data-quick-sim-mode="mcu"]');
@@ -470,11 +458,10 @@ try {
     const tabs = await evaluate(sel => Array.from(document.querySelectorAll(sel), tab => ({
       label: tab.innerText, selected: tab.getAttribute('aria-selected') === 'true',
     })), backendTabs);
-    const start = { profile, previous, saved, requested: firstStart?.backend, status: status.backend, pose: pose.backend, tabs };
+    const start = { profile, saved, requested: firstStart?.backend, status: status.backend, pose: pose.backend, tabs };
     report.starts.push(start);
     console.log('[MCU start]', profile, verifyMcuSelection({ installed, ...start }), saved);
-    for (const backend of order) await runCase(profile, backend, boards.map(b => b.boardId), robotId, motorCount, expected);
-    order = [...order].reverse();
+    for (const backend of backends) await runCase(profile, backend, boards.map(b => b.boardId), robotId, motorCount, expected);
     await point(panel + ' [data-quick-sim-mode="direct"]');
     await waitFor('stopped MCU', () => status && !status.running && status.phase !== 'stopping');
     await closePanel();

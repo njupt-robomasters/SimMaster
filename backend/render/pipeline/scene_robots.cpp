@@ -71,10 +71,10 @@ void Scene::setRestingSlot(unsigned slot, const ProjectileRenderState &shot) {
     impl->restingCount = std::max(impl->restingCount, slot + 1);
 }
 
-void Scene::Impl::ensureProjectilePass(Pass &pass, bool resting, bool sensor) {
+void Scene::Impl::ensureProjectilePass(Pass &pass, bool resting) {
     if (!pass.pipeline) {
-        const auto format = sensor ? colorFormat : activeSurfaceFormat();
-        const auto samples = sensor ? 1u : quality.samples;
+        const auto format = activeSurfaceFormat();
+        const auto samples = quality.samples;
         // Sleeping rounds are opaque depth writers, including at one sample.
         pass = make("ProjectileVS", resting ? "RestingPS" : "ProjectilePS", &format,
                     1, true, false, !resting, samples, false, resting && samples > 1);
@@ -86,7 +86,7 @@ void Scene::Impl::ensureProjectilePass(Pass &pass, bool resting, bool sensor) {
     }
 }
 
-void Scene::Impl::drawProjectiles(ITextureView *target, ITextureView *depth, bool resting, bool sensor) {
+void Scene::Impl::drawProjectiles(ITextureView *target, ITextureView *depth, bool resting) {
     const auto count = resting ? restingCount : static_cast<unsigned>(std::min<size_t>(projectiles.size(), MaxProjectileUpdates));
     if (!count || !target) return;
     if (!resting) {
@@ -98,9 +98,8 @@ void Scene::Impl::drawProjectiles(ITextureView *target, ITextureView *depth, boo
             instances[i] = projectileInstance(projectiles[i]);
         ctx->UnmapBuffer(projectileBuffer, MAP_WRITE);
     }
-    auto &pass = sensor ? (resting ? sensorRestingPass : sensorProjectilePass)
-                        : (resting ? restingPass : projectilePass);
-    ensureProjectilePass(pass, resting, sensor);
+    auto &pass = resting ? restingPass : projectilePass;
+    ensureProjectilePass(pass, resting);
     const auto &size = target->GetTexture()->GetDesc();
     setViewport(size.Width, size.Height);
     ctx->SetRenderTargets(1, &target, depth, kTransition);
@@ -150,7 +149,7 @@ bool Scene::Impl::prepareRobotsForFrame(Frame &f, const IndustrialView *sensor) 
         std::array<InstanceMatrix, MaxRobotBonesPerRobot> nodeWorld{};
         for (size_t ri = 0; ri < activeRobots; ++ri) {
             const auto &r = robots[ri];
-            if (!r.visible || (sensor && r.id == sensor->owner)) continue;
+            if (!r.visible) continue;
             float fraction = r.hpRatio;
             if (r.ledState == RobotLedState::Respawning) fraction = r.respawnProgress;
             if (r.ledState == RobotLedState::Penalty || r.ledState == RobotLedState::Offline) fraction = 1.f;
@@ -189,10 +188,10 @@ bool Scene::Impl::prepareRobotsForFrame(Frame &f, const IndustrialView *sensor) 
                     std::copy_n(prevM.data[row], 4, gs.prev[row].begin());
                 }
                 // prevM aliases the history slot until the upload record is complete.
-                if (!sensor) priorBoneTransforms[slot] = curM;
+                priorBoneTransforms[slot] = curM;
                 gs.meta = {float(ri), moved ? 1.f : 0.f, 0.f, float(r.unitNumber)};
 
-                const bool hideThisNode = !sensor && r.hidePitchInFpv && node.hideInFpv;
+                const bool hideThisNode = (sensor ? r.id == sensor->owner : r.hidePitchInFpv) && node.hideInFpv;
                 if (!hideThisNode) {
                     for (const auto &pr : node.draws) frameRobotOpaqueDraws.push_back({&pr, slot});
                     for (const auto &pr : node.transparentDraws) frameRobotTransparentDraws.push_back({&pr, slot});
@@ -233,7 +232,6 @@ bool Scene::Impl::prepareRobotsForFrame(Frame &f, const IndustrialView *sensor) 
     if (!boneDst) throw std::runtime_error("Bone buffer upload failed");
     std::memcpy(boneDst, gpuSlots.data(), sizeof(gpuSlots));
     ctx->UnmapBuffer(boneBuffer, MAP_WRITE);
-    if (sensor) return false;
     hasPriorBones = true;
 
     return anyMoved;

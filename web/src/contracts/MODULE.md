@@ -1,6 +1,6 @@
 # web/src/contracts
 
-全前端零副作用纯类型与协议常量契约层，是 `web/` 内部跨模块通信及与 `backend/SimMaster.Engine`、`proto/` 同步的唯一真源。
+全前端零副作用纯类型与协议常量契约层，是 `web/` 内部跨模块通信及与 `backend/engine`、`proto/` 同步的唯一真源。
 
 ## 关键入口文件
 - `EngineCapabilities.ts`：运行时能力表 `EngineCapabilities`（`DEFAULT_WEB_CAPABILITIES`）、会话模式 `SessionMode` 与单一操作权租约 `ControlLeaseState`。
@@ -12,8 +12,8 @@
 - `index.ts`：统一聚合导出全部契约。
 
 ## 契约与不变量
-- `EngineCapabilities.availableMcuBackends` 按 QEMU、Renode 的顺序列出可用后端。新会话沿用可用的本地偏好，否则选择首项。`canUseOpenOcd` 控制调试入口。`LocalEngineProtocolParityTests` 对拍启动、状态、位姿、采样与日志字段。
-- 任何对 `LocalEngineProtocol.ts` 或 `proto/*.proto` 的修改须同步更新 `backend/SimMaster.Engine/Protocol/EngineProtocol.cs` 与对应契约测试。
+- `EngineCapabilities.availableMcuBackends` 按安装情况报告 QEMU。`canUseOpenOcd` 控制调试入口。`scripts/engine-hil.mjs` 对拍启动、状态、位姿和采样。
+- 任何对 `LocalEngineProtocol.ts` 或 `proto/*.proto` 的修改须同步更新 `backend/engine/server/session.cpp` 与对应契约测试。
 
 ## 依赖边界与测试
 - **上游依赖**：零外部与内部业务模块依赖（仅模块内相互引用类型）。

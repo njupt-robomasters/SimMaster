@@ -6,7 +6,7 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
-import { clearUserPreferences, patchUserPreferences } from '@/app/UserPreferencesStore';
+import { clearUserPreferences } from '@/app/UserPreferencesStore';
 import { I18nProvider, type SupportedLanguage } from '@/i18n';
 import { useAppStore } from '@/store';
 import { QuickSimPopover } from '../QuickSimPopover';
@@ -92,23 +92,11 @@ describe('MCU controls', () => {
     await act(async () => mode()!.click());
     expect(connect).toHaveBeenCalledOnce();
     expect(store().controlSource).toBe('mcu');
-    expect(store().mcuBackend).toBe('qemu');
     expect(document.querySelector('[data-mcu-backends]')).toBeNull();
     act(() => store().patchCapabilities({ availableMcuBackends: [] }));
     expect(store().controlSource).toBe('direct');
     expect(document.querySelector('[data-quick-sim-mode]')).toBeNull();
     expect(document.querySelector('[data-keybind-cap]')).not.toBeNull();
-  });
-
-  it('restores the saved Renode tab after a QEMU-only connection', async () => {
-    patchUserPreferences({ mcuBackend: 'renode' });
-    store().patchCapabilities({ isElectronShell: true, localEngineConnected: true,
-      availableMcuBackends: ['qemu'] });
-    store().patchCapabilities({ availableMcuBackends: ['qemu', 'renode'] });
-    store().setControlSource('mcu');
-    await mount('en-US');
-    expect(document.querySelector('[data-mcu-backends] [aria-selected="true"]')?.textContent?.trim())
-      .toBe('Renode 1.17.1');
   });
 
   it('keeps the board status, SWD, firmware drawer and both parameter groups in English', async () => {
@@ -117,7 +105,7 @@ describe('MCU controls', () => {
       act(() => panel().querySelector<HTMLButtonElement>(selector)!.click());
     };
     store().patchCapabilities({ isElectronShell: true, localEngineConnected: true,
-      availableMcuBackends: ['renode'], canUseOpenOcd: true });
+      availableMcuBackends: ['qemu'], canUseOpenOcd: true });
     await mount('en-US');
     expect(panel().textContent).toContain('Key bindings');
     expect(panel().textContent).not.toMatch(/\p{Script=Han}/u);
@@ -186,19 +174,16 @@ describe('MCU controls', () => {
   });
 
   it.each([
-    ['zh-CN', '单片机仿真', '仿真后端', '切换后将重启单片机', '负载 123%'],
-    ['en-US', 'MCU simulation', 'Backend', 'Switching backends restarts the MCU.', 'Load 123%'],
-  ] as const)('renders the live selector and load in %s', async (locale, label, heading, warning, load) => {
+    ['zh-CN', '单片机仿真', '负载 123%'],
+    ['en-US', 'MCU simulation', 'Load 123%'],
+  ] as const)('renders the live load in %s', async (locale, label, load) => {
     store().patchCapabilities({ isElectronShell: true, localEngineConnected: true,
-      availableMcuBackends: ['qemu', 'renode'] });
+      availableMcuBackends: ['qemu'] });
     store().setControlSource('mcu');
     store().setMcuRuntime({ phase: 'running', rtf: 0.81, loadPct: 123.4 });
     await mount(locale);
     expect(mode()?.textContent?.trim()).toBe(label);
-    const choices = document.querySelector('[data-mcu-backends]');
-    expect(choices?.textContent).toContain(heading);
-    expect(choices?.querySelector('[aria-selected="true"]')?.textContent?.trim()).toBe('QEMU');
-    expect(choices?.querySelector('[aria-selected="false"]')?.getAttribute('title')).toBe(warning);
+    expect(document.querySelector('[data-mcu-backends]')).toBeNull();
     expect(document.querySelector('[data-mcu-header-load]')?.textContent).toBe(load);
   });
 });

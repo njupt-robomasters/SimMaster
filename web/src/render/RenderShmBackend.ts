@@ -148,7 +148,7 @@ export class RenderShmBackend implements IRenderBackend {
     if (!image) return;
     const { width, height, bgra, pixels } = image;
     if (this.blitter) {
-      this.blitter.present(pixels, width, height, bgra, this.physical.width, this.physical.height);
+      this.blitter.present(image.video ?? pixels, width, height, bgra, this.physical.width, this.physical.height);
       if (!this.blitter.ready) return;
     } else {
       this.draw2d(image);
@@ -167,8 +167,15 @@ export class RenderShmBackend implements IRenderBackend {
     this.protocol.confirmPresentation();
   }
 
-  private draw2d({ width, height, bgra, pixels }: FrameImage): void {
-    if (!this.canvas || !this.ctx || !pixels) throw new Error('Missing native image');
+  private draw2d({ width, height, bgra, pixels, video }: FrameImage): void {
+    if (!this.canvas || !this.ctx) throw new Error('Missing native canvas');
+    if (video) {
+      if (this.canvas.width !== width) this.canvas.width = width;
+      if (this.canvas.height !== height) this.canvas.height = height;
+      this.ctx.drawImage(video, 0, 0, width, height);
+      return;
+    }
+    if (!pixels) throw new Error('Missing native image');
     if (!this.image || this.image.width !== width || this.image.height !== height) {
       this.canvas.width = width;
       this.canvas.height = height;
@@ -203,7 +210,7 @@ export class RenderShmBackend implements IRenderBackend {
   }
 
   getIndustrialCameraSource(): IIndustrialCameraSource | null {
-    return this.protocol?.industrial ?? null;
+    return null; // Engine reads camera slots directly from its render child.
   }
 
   getStats(): RenderStats {

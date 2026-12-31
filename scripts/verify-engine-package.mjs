@@ -5,9 +5,8 @@ import { once } from 'node:events';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { SUPPORTED_RIDS } from './build-render.mjs';
-import { boardDescriptionNames } from './board-repl.mjs';
-import { resolvePythonCommand } from './package-desktop.mjs';
+import { desktopLayout } from './desktop-layout.mjs';
+import { resolvePythonCommand } from './release-archive.mjs';
 
 const extraction = String.raw`
 import os, stat, sys, zipfile
@@ -24,8 +23,9 @@ with zipfile.ZipFile(archive) as z:
         if stat.S_ISLNK(mode):
             links.append((output, z.read(item).decode("utf-8")))
             continue
-        if item.compress_type != zipfile.ZIP_DEFLATED:
-            raise ValueError("Expected DEFLATE: " + name)
+        compression = zipfile.ZIP_STORED if "/assets/audio/" in "/" + name else zipfile.ZIP_DEFLATED
+        if item.compress_type != compression:
+            raise ValueError("Wrong compression: " + name)
         z.extract(item, root)
         if os.name != "nt": os.chmod(output, mode & 0o777)
     for output, target in links:
@@ -54,32 +54,13 @@ export function extractEngineArchive(archive, target) {
 export function coldEnvironment(profile, scratch) {
   const env = { ...process.env };
   for (const name of Object.keys(env)) {
-    if (/^(?:SIMMASTER_|DOTNET_|COREHOST_|DYLD_|LD_|ASPNETCORE_|NUGET_|PATH$)/i.test(name)) delete env[name];
+    if (/^(?:SIMMASTER_|DYLD_|LD_|PATH$)/i.test(name)) delete env[name];
   }
   const system = process.platform === 'win32' ? path.join(process.env.SystemRoot, 'System32') : '/usr/bin:/bin:/usr/sbin:/sbin';
   return { ...env, PATH: system, HOME: profile, USERPROFILE: profile, CFFIXED_USER_HOME: profile,
     APPDATA: profile, LOCALAPPDATA: profile,
     XDG_CONFIG_HOME: profile, XDG_CACHE_HOME: profile, XDG_DATA_HOME: profile,
-    DOTNET_BUNDLE_EXTRACT_BASE_DIR: profile, DOTNET_MULTILEVEL_LOOKUP: '0', DOTNET_EnableDiagnostics: '0',
     TMPDIR: scratch, TEMP: scratch, TMP: scratch };
-}
-
-async function verifyRenode(runtime, binary, scratch, env) {
-  const { renodeProfile, run } = await import('./mcu-lab.mjs');
-  const cwd = await fs.mkdtemp(path.join(scratch, 'Renode 冷启 '));
-  const profile = renodeProfile(cwd, env);
-  const script = [];
-  for (const [i, name] of boardDescriptionNames().entries()) {
-    await fs.copyFile(path.join(runtime, name), path.join(cwd, name));
-    script.push('emulation CreateBoard "probe' + i + '" false', 'mach set "probe' + i + '"',
-      'machine LoadPlatformDescription @' + name);
-  }
-  script.push('echo "BOARDS-READY"', 'quit', '');
-  await fs.writeFile(path.join(cwd, 'boot.resc'), script.join('\n'));
-  const output = await run(path.join(runtime, binary), [
-    '--disable-gui', '--plain', '--console', '--config', profile.config, '-e', 'include @boot.resc',
-  ], { cwd, env: profile.env, timeout: 45000 });
-  assert.match(output, /^BOARDS-READY$/m, 'Renode did not load all packaged board descriptions');
 }
 
 async function verifyHandshake(base, health) {
@@ -105,7 +86,7 @@ async function verifyHandshake(base, health) {
       assert.equal(payload.enginePid, health.pid);
       assert.equal(payload.assetsLocal, false, 'A fresh Engine must not discover checkout assets');
       assert.equal(payload.assetsOverridden, false, 'A fresh Engine must not reuse an old view');
-      assert.deepEqual(payload.capabilities.availableMcuBackends, ['qemu', 'renode']);
+      assert.deepEqual(payload.capabilities.availableMcuBackends, ['qemu']);
       assert.equal(payload.capabilities.canUseOpenOcd, true);
       assert.equal(payload.capabilities.canUseNativeRender, true, 'Missing native render capability');
       assert.ok(payload.capabilities.availableRenderBackends.includes('render-shm'));
@@ -122,10 +103,10 @@ async function verifyHandshake(base, health) {
 
 async function verifyHost(engine, options) {
   const { launch } = await import('./mcu-lab.mjs');
-  const args = ['--port', '0', '--loopback-only'];
+  const args = ['--port', '0', '--loopback-only', '--idle-timeout-ms', '1000'];
   const listening = Promise.withResolvers();
   const server = launch(engine, [...args, '--exit-on-stdin-eof'], {
-    ...options, timeout: 80000, onText(text) {
+    ...options, timeout: 30000, onText(text) {
       const match = text.match(/listening on (http:\/\/127\.0\.0\.1:\d+)/);
       if (match) listening.resolve(match[1]);
     },
@@ -152,15 +133,15 @@ async function verifyHost(engine, options) {
     const start = performance.now();
     await server.done;
     const elapsed = performance.now() - start;
-    assert.ok(elapsed >= 29000 && elapsed < 45000, 'Expected a clean 30 s idle exit after WS close, got ' + elapsed + ' ms');
+    assert.ok(elapsed >= 900 && elapsed < 20000, 'Expected a clean short idle exit after WS close, got ' + elapsed + ' ms');
     console.log('[package-engine] Clean idle exit after ' + (elapsed / 1000).toFixed(1) + ' s.');
   } finally {
     await server.stop().catch(() => {});
   }
 }
 
-export async function verifyEngineArchive(archive, { rid, spec }, sources) {
-  const base = path.resolve(import.meta.dirname, '../tmp/engine-package');
+export async function verifyEngineArchive(archive, { spec }, desktop = false) {
+  const base = path.resolve(import.meta.dirname, '../tmp/native');
   await fs.mkdir(base, { recursive: true });
   const sandbox = await fs.mkdtemp(path.join(base, 'verify-'));
   const target = path.join(sandbox, '中文 空格');
@@ -171,19 +152,20 @@ export async function verifyEngineArchive(archive, { rid, spec }, sources) {
     extractEngineArchive(archive, target);
     const options = { cwd: sandbox, env: coldEnvironment(profile, scratch) };
     const initial = await fs.readdir(target);
-    for (const name of ['assets', 'user_data', 'logs', 'cache', 'scripts', 'settings.json', 'resources']) {
-      assert.ok(!initial.includes(name), 'Unexpected release content: ' + name);
+    if (desktop) {
+      await verifyDesktop(target, spec, options);
+    } else {
+      for (const name of ['assets', 'user_data', 'logs', 'cache', 'scripts', 'settings.json', 'resources']) {
+        assert.ok(!initial.includes(name), 'Unexpected release content: ' + name);
+      }
+      assert.match(invoke(path.join(target, 'openocd_proxy/bin', spec.openOcdBin),
+        ['-f', 'interface/simmaster.cfg', '--version'], options), /Open On-Chip Debugger.*\(SimMaster\)/);
+      assert.match(invoke(path.join(target, 'runtime', 'qemu', spec.qemuBin), ['-machine', 'help'], options),
+        /^simmaster-stm32\s/m);
+      assert.match(invoke(path.join(target, 'runtime/render', spec.renderBin),
+        ['--headless', '--mute-audio', '--no-activate', '--help'], options), /--headless/);
+      await verifyHost(path.join(target, spec.engineBin), options);
     }
-    for (const proxy of [sources.proxy, 'runtime/openocd_proxy/bin/' + sources.ide]) {
-      assert.match(invoke(path.join(target, proxy), ['-f', 'interface/simmaster.cfg', '--version'], options),
-        /Open On-Chip Debugger.*\(SimMaster\)/);
-    }
-    assert.match(invoke(path.join(target, 'runtime', 'qemu', sources.qemuBin), ['-machine', 'help'], options),
-      /^simmaster-stm32\s/m);
-    await verifyRenode(path.join(target, 'runtime', 'renode'), spec.renodeBin, scratch, options.env);
-    assert.match(invoke(path.join(target, SUPPORTED_RIDS[rid].binaryName),
-      ['--headless', '--mute-audio', '--no-activate', '--help'], options), /--headless/);
-    await verifyHost(path.join(target, spec.engineBin), options);
     const leakedFiles = [];
     const walkProfile = async (dir, prefix = '') => {
       for (const item of await fs.readdir(dir, { withFileTypes: true })) {
@@ -204,8 +186,25 @@ export async function verifyEngineArchive(archive, { rid, spec }, sources) {
     assert.deepEqual(leakedFiles, [], 'Package wrote into the user profile');
     assert.deepEqual((await fs.readdir(target)).filter(file => !initial.includes(file)), ['user_data']);
     await fs.access(path.join(target, 'user_data', 'logs'));
-    console.log('[package-engine] Cold start under 中文 空格 passed. The user profile stayed empty.');
+    console.log('[package-engine] Cold start under 中文 空格 passed. Application data stayed portable.');
   } finally {
     await fs.rm(sandbox, { recursive: true, force: true, maxRetries: 3 });
   }
+}
+
+async function verifyDesktop(target, spec, options) {
+  const { launch } = await import('./mcu-lab.mjs');
+  const layout = desktopLayout(target, spec);
+  const desktop = launch(layout.executable,
+    ['--headless=new', '--headless-check', '--mute-audio', '--no-activate', '--noerrdialogs', '--disable-background-networking'],
+    { ...options, timeout: 30000 });
+  await desktop.done;
+  const dir = path.join(target, 'user_data');
+  const log = await fs.readFile(path.join(dir, 'logs', 'desktop.log'), 'utf8');
+  assert.match(log, /Headless desktop check passed/);
+  assert.match(log, /SimMaster.Engine listening on http:\/\/127\.0\.0\.1:[1-9]\d*/);
+  assert.doesNotMatch(log, /ERROR/);
+  await fs.access(path.join(dir, 'cache'));
+  await fs.access(path.join(dir, 'desktop-config.json'));
+  assert.equal(await fs.stat(path.join(layout.engine, 'user_data')).catch(() => null), null);
 }

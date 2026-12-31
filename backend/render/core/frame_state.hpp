@@ -44,7 +44,7 @@ struct CameraProfile {
     }
 };
 
-// Renderer IPC: same numeric values as SimMaster.Physics.RobotLedState and props.hlsli.
+// Renderer IPC: same numeric values as RobotLedState and props.hlsli.
 enum class RobotLedState { Normal, Buff, Invulnerable, Offline, Off, Warning, Healing, Respawning, Penalty };
 
 // Simulated clock, 55% duty cycle, phase zero starts lit (RobotVisualRig and props.hlsli).

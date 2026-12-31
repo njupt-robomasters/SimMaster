@@ -589,10 +589,6 @@
               "type": "string",
               "id": 3
             },
-            "renodeMips": {
-              "type": "int32",
-              "id": 4
-            },
             "enableGdbDebug": {
               "type": "bool",
               "id": 5
@@ -647,6 +643,10 @@
             [
               2,
               2
+            ],
+            [
+              4,
+              4
             ]
           ]
         },

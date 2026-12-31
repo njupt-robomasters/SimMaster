@@ -24,7 +24,7 @@ class ReleaseTest(unittest.TestCase):
         self.dist.mkdir(parents=True)
         self.tag = 'v1.2.3-rc.1'
         self.names = [f'SimMaster-{self.tag}-web.zip']
-        for rid in ('linux-x64', 'win-x64', 'osx-arm64'):
+        for rid in ('linux-x64', 'windows-x64', 'macos-arm64'):
             self.names.extend([
                 f'SimMaster-{self.tag}-{rid}.zip',
                 f'SimMaster-Engine-{self.tag}-{rid}.zip',
@@ -78,64 +78,49 @@ class ProductTest(unittest.TestCase):
 
     def fixture(self, rid, fault=None):
         platform, mujoco = {
-            'linux-x64': ('linux', 'libmujoco.so'), 'win-x64': ('windows', 'mujoco.dll'),
-            'osx-arm64': ('macos', 'libmujoco.dylib'),
+            'linux-x64': ('linux', 'libmujoco.so.3.17.0'), 'windows-x64': ('windows', 'mujoco.dll'),
+            'macos-arm64': ('macos', 'libmujoco.dylib'),
         }[rid]
         mac = platform == 'macos'
         exe = '.exe' if platform == 'windows' else ''
         self.put('build/web/index.html')
-        self.put('backend/SimMaster.Core/Boards/demo.board.json')
-        self.put('backend/SimMaster.OpenOcd/scripts/interface/simmaster.cfg')
-        self.put(f'build/backend/{rid}/publish/SimMaster.Engine.dll')
+        self.put('backend/engine/boards/demo.board.json')
+        self.put('backend/engine/openocd/scripts/interface/simmaster.cfg')
+        self.put(f'build/engine/{rid}/engine/SimMaster.Engine{exe}')
         self.put(f'build/render/{rid}/render{exe}')
-        self.put(f'tools/{platform}/renode/.renode-root')
-        self.put(f'tools/{platform}/renode/.nested/extra')
-        if not exe and os.name != 'nt':
-            alias = self.base / f'tools/{platform}/renode/alias'
-            if not alias.is_symlink():
-                alias.symlink_to('.nested', target_is_directory=True)
         notice = b'Source SHA-256 ' + b'0' * 64
         for standalone in [False, True]:
             product = 'Engine-' if standalone else ''
             stem = f'SimMaster-{product}{self.tag}-{rid}'
             resources = 'SimMaster.app/Contents/Resources/' if mac else 'resources/'
-            metadata = '' if standalone else resources
-            runtime = metadata + 'runtime/'
-            proxy = (runtime if mac or standalone else '') + 'openocd_proxy/'
-            legal = metadata if mac else ''
-            engine = '' if standalone else runtime + 'engine/'
-            renderer = '' if standalone else runtime + 'render/'
+            engine = '' if standalone else resources + 'engine/'
+            runtime = engine + 'runtime/'
+            proxy = engine + 'openocd_proxy/'
+            legal = resources if mac else ''
+            renderer = runtime + 'render/'
             manifest = dict(rid=rid, version='2.4.6', releaseVersion=self.tag, kind='standalone' if standalone else 'desktop')
             with ZipFile(self.dist / (stem + '.zip'), 'w', ZIP_DEFLATED, compresslevel=6) as archive:
                 def add(name, data=b'content', compression=ZIP_DEFLATED):
                     item = ZipInfo(name)
-                    item.external_attr = (0o100644 if fault == 'permission' and name == 'render' else 0o100755) << 16
+                    item.external_attr = (0o100644 if fault == 'permission' and name == renderer + 'render' else 0o100755) << 16
                     archive.writestr(item, data, compress_type=compression, compresslevel=6)
 
                 for name in ['LICENSE', 'THIRD-PARTY-LICENSES.md']:
-                    add(legal + name)
-                add(metadata + 'package-manifest.json', json.dumps(manifest))
+                    add(engine + name)
+                    if not standalone:
+                        add(legal + name)
+                if not standalone:
+                    add(resources + 'package-manifest.json', json.dumps(manifest))
                 for name in ['scripts/interface/simmaster.cfg', 'scripts/target/stm32f4x.cfg',
                              'scripts/target/stm32h7x.cfg', 'bin/openocd' + exe]:
                     add(proxy + name)
-                for name in ['SimMaster.Engine' + exe, 'SimMaster.Engine.dll', 'SimMaster.OpenOcd.dll',
-                             'SimMaster.OpenOcd.deps.json', 'SimMaster.OpenOcd.runtimeconfig.json']:
-                    add(engine + name)
-                if platform == 'linux':
-                    add(engine + 'sim-child')
-                    add(runtime + 'renode/renode-test')
-                if not mac or standalone:
-                    add(runtime + 'scripts/usbip_attach.py')
-                for name in ['renode' + exe, 'index.html', '.renode-root', 'tests/example.robot', 'f407.repl',
-                             'tools/NativeInterface/example/.clang-format', 'SimMaster.RenodePlugins.dll',
-                             'h723.repl', 'scripts/monitor.py']:
-                    add(runtime + 'renode/' + name)
-                if fault != 'trimmed':
-                    add(runtime + 'renode/.nested/extra', b'changed' if fault == 'altered' else b'content')
-                if not exe and os.name != 'nt':
-                    link = ZipInfo(runtime + 'renode/alias')
-                    link.external_attr = 0o120777 << 16
-                    archive.writestr(link, 'broken' if fault == 'link' else '.nested', compress_type=ZIP_STORED)
+                add(engine + 'SimMaster.Engine' + exe)
+                add(runtime + 'scripts/usbip_attach.py')
+                add(runtime + 'genicam.xml')
+                add(runtime + 'boards/demo.board.json')
+                add(runtime + 'mujoco/LICENSE')
+                if standalone or fault != 'trimmed':
+                    add(engine + 'licenses/README.ijg', b'changed' if not standalone and fault == 'altered' else b'content')
                 for name in ['qemu-system-arm' + exe, 'COPYING', 'COPYING.LIB', 'LICENSES/dtc.txt']:
                     add(runtime + 'qemu/' + name)
                 add(runtime + 'qemu/NOTICE', b'wrong' if standalone and fault == 'notice' else notice)
@@ -146,10 +131,7 @@ class ProductTest(unittest.TestCase):
                 if exe:
                     add(renderer + 'dxcompiler.dll')
                     add(renderer + 'dxil.dll')
-                if standalone:
-                    add('openocd_proxy' + exe)
-                    add('runtime/boards/demo.board.json')
-                else:
+                if not standalone:
                     add('SimMaster.app/Contents/MacOS/SimMaster' if mac else 'SimMaster' + exe)
                     add(legal + 'licenses/chromium.html')
                     add(legal + 'licenses/electron-LICENSE.txt')
@@ -169,7 +151,7 @@ class ProductTest(unittest.TestCase):
                               capture_output=True, text=True, timeout=10, env=env)
 
     def test_native_products(self):
-        for rid in ['win-x64', 'linux-x64', 'osx-arm64']:
+        for rid in ['windows-x64', 'linux-x64', 'macos-arm64']:
             with self.subTest(rid=rid):
                 result = self.fixture(rid)
                 self.assertEqual(result.returncode, 0, result.stderr)
@@ -177,18 +159,12 @@ class ProductTest(unittest.TestCase):
                 for package in self.dist.glob('*.zip'):
                     package.unlink()
 
-    @unittest.skipIf(os.name == 'nt', 'POSIX symbolic links')
-    def test_changed_symbolic_link_is_rejected(self):
-        result = self.fixture('linux-x64', 'link')
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn('incorrect portable Renode symlink', result.stderr)
-
     def test_broken_products_are_rejected(self):
         for fault, message in [
-            ('trimmed', 'incomplete portable Renode'), ('altered', 'changed portable Renode'),
+            ('trimmed', 'Embedded engine differs'), ('altered', 'Embedded engine differs'),
             ('permission', 'lacks executable permission'),
             ('audio', 'incorrect compression'), ('web', 'Web bundle differs'),
-            ('notice', 'QEMU source archive does not match'), ('source', 'QEMU source checksum mismatch'),
+            ('notice', 'Embedded engine differs'), ('source', 'QEMU source checksum mismatch'),
         ]:
             with self.subTest(fault=fault):
                 result = self.fixture('linux-x64', fault)

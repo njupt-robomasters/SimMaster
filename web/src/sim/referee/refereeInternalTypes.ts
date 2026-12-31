@@ -296,7 +296,7 @@ export function isPracticeStage(state: RefereeRuntimeState): boolean {
   );
 }
 
-/** 1:1 legacy `.NET` `MatchStateSnapshot.InMatch`: official arena in InProgress (or Paused from InProgress). */
+/** An official arena in InProgress (or Paused from InProgress). */
 export function isInMatchStage(state: RefereeRuntimeState): boolean {
   if (state.rules.isFreeRoam) return false;
   const effective = state.stage === MATCH_STAGE.Paused ? state.pausedFrom : state.stage;
@@ -305,7 +305,7 @@ export function isInMatchStage(state: RefereeRuntimeState): boolean {
 
 /**
  * Computes exact real-time 2027 3-rail power output booleans (`chassis`, `gimbal`, `shooter`)
- * matching legacy `.NET` `RefereeState.From` + `RobotMatchUnitState.HasShooterPower` 1:1.
+ * for the shared referee snapshot.
  */
 export function computeRobotPowerRails(
   state: RefereeRuntimeState,

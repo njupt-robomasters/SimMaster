@@ -25,7 +25,6 @@ import {
   type LogLevel,
   type LogStorageStats,
   type MatchSnapshot,
-  type McuBackend,
   type McuBoardTelemetry,
   type MinimapRobotPose,
   type NativeKeyBindingsConfig,
@@ -228,7 +227,6 @@ export interface AppStoreState {
   matchSnapshot: MatchSnapshot | null;
   minimapRobots: readonly MinimapRobotPose[];
   perfStats: SimPerformanceStats;
-  mcuBackend: McuBackend;
   mcuRuntime: McuRuntimeTelemetry;
   mcuBoards: McuBoardTelemetry[];
   sensorsStatus: SensorsBridgeStatus;
@@ -336,7 +334,6 @@ export interface AppStoreState {
   // Actions — Telemetry & Simulation
   setMatchSnapshot: (snapshot: MatchSnapshot | null) => void;
   setPerfStats: (stats: SimPerformanceStats) => void;
-  setMcuBackend: (backend: McuBackend) => void;
   setMcuRuntime: (patch: Partial<McuRuntimeTelemetry>) => void;
   resetMcuRuntime: (phase?: McuRuntimePhase) => void;
   setMcuBoards: (boards: McuBoardTelemetry[]) => void;
@@ -450,8 +447,6 @@ function readInitialLogLevel(): LogLevel {
   return offlineLogger.getLevel();
 }
 
-const DEFAULT_MCU_BACKEND: McuBackend = 'qemu';
-
 export function createInitialDataState(hydrateFromStorage = false) {
   const hydrated = hydrateFromStorage ? readHydratedSessionInitials() : null;
   const savedPrefs = hydrateFromStorage ? readUserPreferences() : null;
@@ -499,7 +494,6 @@ export function createInitialDataState(hydrateFromStorage = false) {
     selectedTeam: (hydrated?.selectedTeam ?? 'red') as TeamSide,
     selectedRobotId: hydrated?.selectedRobotId ?? 3,
     controlSource: (hydrated?.controlSource ?? 'direct') as ControlSource,
-    mcuBackend: savedPrefs?.mcuBackend ?? DEFAULT_MCU_BACKEND,
     matchSnapshot: null as MatchSnapshot | null,
     minimapRobots: [],
     perfStats: { ...INITIAL_PERF_STATS },
@@ -552,39 +546,20 @@ function pickDefaultSeat(arenas: ArenaCatalogEntry[], arenaId: ArenaId, team: Te
   return seats.find((id) => isRobotSeatAvailableInArena(arenaId, id)) ?? (team === 'red' ? 3 : 103);
 }
 
-export function selectSessionMcuBackend(s: AppStoreState): McuBackend {
-  return s.mcuRuntime.backend ?? s.mcuBackend;
-}
-
 interface PlayerSelection {
   team: TeamSide;
   robotId: number;
   profileId?: string;
   controlSource?: ControlSource;
-  mcuBackend?: McuBackend;
   arenaId?: ArenaId;
   venueId?: VenueId;
 }
 
 function capabilityPatch(s: AppStoreState, capabilities: EngineCapabilities): Partial<AppStoreState> {
-  const available = capabilities.availableMcuBackends;
-  // A single-runtime host may have temporarily displaced the user's selection.
-  const regainedChoice = available.length > 1 &&
-    available.some(backend => !s.capabilities.availableMcuBackends.includes(backend));
-  const preferred = regainedChoice ? readUserPreferences().mcuBackend ?? DEFAULT_MCU_BACKEND : s.mcuBackend;
-  const mcuBackend = available.includes(preferred) ? preferred : available[0] ?? s.mcuBackend;
-  // Restoring the local choice must not restart a live or followed session.
-  if (s.mcuRuntime.backend && available.includes(s.mcuRuntime.backend)) return { capabilities, mcuBackend };
-  const dropMcu = available.length === 0 && s.controlSource === 'mcu';
-  if (!dropMcu && !s.mcuRuntime.backend && mcuBackend === s.mcuBackend) return { capabilities };
+  if (capabilities.availableMcuBackends.length || s.controlSource !== 'mcu') return { capabilities };
   return {
     capabilities,
-    ...playerSelectionPatch(s, {
-      team: s.selectedTeam,
-      robotId: s.selectedRobotId,
-      mcuBackend,
-      controlSource: dropMcu ? 'direct' : s.controlSource,
-    }),
+    ...playerSelectionPatch(s, { team: s.selectedTeam, robotId: s.selectedRobotId, controlSource: 'direct' }),
   };
 }
 
@@ -602,9 +577,7 @@ function playerSelectionPatch(s: AppStoreState, selection: PlayerSelection): Par
   }
   const seatChanged = robotId !== s.selectedRobotId || team !== s.selectedTeam ||
     arenaId !== s.arenaId || profileId !== s.selectedProfileId;
-  if (selection.mcuBackend) patch.mcuBackend = selection.mcuBackend;
   const resetMcu = controlSource !== s.controlSource ||
-    (controlSource === 'mcu' && !!selection.mcuBackend && selection.mcuBackend !== selectSessionMcuBackend(s)) ||
     (controlSource === 'mcu' && s.screen === 'arena' && seatChanged) ||
     (selection.controlSource === 'direct' && s.mcuRuntime.phase !== 'idle');
   if (resetMcu) {
@@ -1100,19 +1073,11 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   setControlSource: (controlSource) => set((s) =>
     playerSelectionPatch(s, { controlSource, team: s.selectedTeam, robotId: s.selectedRobotId })),
 
-  setMcuBackend: (mcuBackend) => {
-    const s = get();
-    if (mcuBackend === selectSessionMcuBackend(s) || !s.capabilities.availableMcuBackends.includes(mcuBackend) ||
-      !s.lease.isSelfActiveController) return;
-    patchUserPreferences({ mcuBackend });
-    set(playerSelectionPatch(s, { mcuBackend, team: s.selectedTeam, robotId: s.selectedRobotId }));
-  },
   setMatchSnapshot: (matchSnapshot) => set({ matchSnapshot }),
   setPerfStats: (perfStats) => set({ perfStats }),
   setMcuRuntime: (patch) =>
     set((s) => ({
       mcuRuntime: { ...s.mcuRuntime, ...patch },
-      ...(patch.backend && patch.backend !== selectSessionMcuBackend(s) && { oscilloscopeSamples: [] }),
     })),
   resetMcuRuntime: (phase = 'idle') =>
     set({

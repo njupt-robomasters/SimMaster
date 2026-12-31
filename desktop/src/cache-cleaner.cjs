@@ -29,7 +29,7 @@ function isDerivedCacheRootFile(fileName) {
 }
 
 /**
- * Resolves the canonical desktop derived-cache root (matching SimMaster.Core.UserDataPaths)
+ * Resolves the canonical desktop derived-cache root
  * plus any case-variant or portable fallback directories that may hold render shader caches
  * or MuJoCo compiled model caches.
  */

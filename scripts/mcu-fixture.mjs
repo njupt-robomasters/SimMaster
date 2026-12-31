@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { connectTcl, openEngine } from './mcu-debug-client.mjs';
+import { archiveTool } from './engine-deps.mjs';
 import { root, readJson, run, seedFirmwareSlot, writeJson } from './mcu-lab.mjs';
 
 export const mcuSources = path.join(root, 'scripts', 'fixtures', 'mcu');
@@ -35,14 +36,14 @@ export async function fetchFixture(cache, env, { repository, tag, sha256, files 
   }
   if (!fs.existsSync(marker) || fs.readFileSync(marker, 'utf8') !== sha256 ||
       files.some(rel => !fs.existsSync(path.join(source, rel)))) {
-    await run('tar', ['-xzf', archive, ...files.map(rel => folder + '/' + rel)], { cwd: cache, env, timeout: 120000 });
+    await run(archiveTool, ['-xzf', archive, ...files.map(rel => folder + '/' + rel)], { cwd: cache, env, timeout: 120000 });
     fs.writeFileSync(marker, sha256);
   }
   return source;
 }
 
 export function targets(settings) {
-  const dir = path.join(root, 'backend', 'SimMaster.Core', 'Boards');
+  const dir = path.join(root, 'backend', 'engine', 'boards');
   const profiles = fs.readdirSync(dir).filter(file => file.endsWith('.board.json')).map(file => readJson(path.join(dir, file)));
   const selected = new Map();
   for (const scenario of settings.scenarios) for (const board of scenario.boards) {
@@ -70,7 +71,7 @@ export async function compileFixture(settings, { chip }, { name, sources, flags 
   fs.mkdirSync(dir, { recursive: true });
   const elf = path.join(dir, name + '.elf');
   const gcc = 'arm-none-eabi-gcc' + (settings.spec.isPosix ? '' : '.exe');
-  const tool = path.join(root, 'tools', settings.spec.platformDir, 'arm-none-eabi', 'bin', gcc);
+  const tool = path.join(root, 'tools', 'arm-none-eabi', settings.rid, 'bin', gcc);
   const compiler = process.env.ARM_GCC || (fs.existsSync(tool) ? tool : gcc);
   const rcc = chip.peripherals.find(p => p.kind === 'rcc');
   const dwt = chip.peripherals.find(p => p.kind === 'dwt');
@@ -107,7 +108,7 @@ export async function runFixture(settings, target, backend, elf, {
   // on the same chip receive the same test image, each in its own Flash slot.
   for (const peer of scenario.boards) {
     if (peer.profile !== board.profile) continue;
-    const slot = path.join(dir, 'config', 'user_data', 'robots', scenario.profile, 'boards', peer.boardId);
+    const slot = path.join(dir, 'config', 'robots', scenario.profile, 'boards', peer.boardId);
     seedFirmwareSlot(slot, elf);
   }
   const server = await openEngine(settings, dir);

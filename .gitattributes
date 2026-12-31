@@ -1,4 +1,5 @@
 /SimMaster.sh text eol=lf
+/web/src/contracts/proto-descriptor.json text eol=lf
 # The asset manifest indexes exact bytes on Windows, Linux, and the static host.
 assets/** -text
 assets/**/*.json text eol=lf
@@ -6,5 +7,5 @@ assets/**/*.xml text eol=lf
 assets/**/*.txt text eol=lf
 assets/**/*.svg text eol=lf
 # Preserve upstream OpenOCD script bytes, including their mixed line endings.
-backend/SimMaster.OpenOcd/scripts/** -text -whitespace linguist-vendored
-backend/SimMaster.OpenOcd/scripts/interface/simmaster.cfg text eol=lf whitespace -linguist-vendored
+backend/engine/openocd/scripts/** -text -whitespace linguist-vendored
+backend/engine/openocd/scripts/interface/simmaster.cfg text eol=lf whitespace -linguist-vendored

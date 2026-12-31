@@ -1,18 +1,20 @@
-# 双后端桌面包与独立引擎
+# 原生桌面包与独立引擎
 
 ## 运行
 
-从 `release/unpacked/SimMaster-<版本>-<rid>/` 启动桌面客户端。仓库入口 `./SimMaster.sh desktop` 和 `.\SimMaster.ps1 desktop` 选择本机最新成品。只有 ZIP 时先解压。运行客户端无需安装 .NET、Renode、QEMU、MuJoCo 或交叉编译器。
+从 `release/unpacked/SimMaster-<版本>-<rid>/` 启动桌面客户端。仓库入口 `./SimMaster.sh desktop` 和 `.\SimMaster.ps1 desktop` 选择本机最新成品。只有 ZIP 时先解压。运行客户端无需安装 QEMU、MuJoCo 或交叉编译器。
 
 | RID | 启动文件 | 资源根 |
 |---|---|---|
-| `osx-arm64` | `SimMaster.app` | `SimMaster.app/Contents/Resources/` |
+| `macos-arm64` | `SimMaster.app` | `SimMaster.app/Contents/Resources/` |
 | `linux-x64` | `SimMaster` | `resources/` |
-| `win-x64` | `SimMaster.exe` | `resources/` |
+| `windows-x64` | `SimMaster.exe` | `resources/` |
 
-在单机赛场按 P 进入席位，打开「战车与操控」，选车后进入「单片机仿真」。双后端包首次进入时使用 QEMU。引擎只提供 Renode 时自动选用 Renode。下次进入会沿用可用的本地选择。切换后重新启动该车的固件进程，面板显示当前倍率、负载和 CPU。F10 打开 VT13，实时示波器可导出 CSV。Apple Silicon 在 macOS 14 及以上支持 Metal 渲染，硬件光追取决于显卡能力。macOS 隐藏 USB/IP 挂载入口。
+在单机赛场按 P 进入席位，打开「战车与操控」，选车后进入「单片机仿真」。引擎按车包启动 QEMU。面板显示当前倍率、负载和 CPU。F10 打开 VT13，实时示波器可导出 CSV。Apple Silicon 在 macOS 14 及以上支持 Metal 渲染，硬件光追取决于显卡能力。macOS 隐藏 USB/IP 挂载入口。
 
-桌面包根的 `openocd_proxy/bin/openocd`（Windows 带 `.exe`）供开发工具使用。macOS 的 `openocd_proxy` 是相对链接，单独移动应用后也可直接使用应用内 `Contents/Resources/runtime/openocd_proxy/bin/openocd`。配置文件在相邻的 `../scripts/`。先在对应板卡上开启 SWD。
+桌面资源根下的 `engine/openocd_proxy/bin/openocd`（Windows 带 `.exe`）供开发工具使用。配置在相邻的 `../scripts/`。先在对应板卡上开启 SWD。
+
+Windows 和 Linux 桌面配置、Electron 会话、缓存、日志、板载存储均在可执行文件旁的 `user_data/`。macOS 写在应用包外的同级目录，无法写入时使用 `~/Library/Application Support/SimMaster/<发布版本>/`。测试用 `--config-dir` 覆盖。
 
 ## 浏览器配合独立引擎
 
@@ -20,8 +22,8 @@
 
 终端显示的本机地址仅提供状态和退出按钮。无客户端连接和活跃外设持续 30 秒后自动退出，`--keep-alive` 可保持运行。桌面端自带私有引擎，使用随机回环端口。
 
-- 同目录提供 `render` 和 `openocd_proxy`，Windows 均带 `.exe`。IDE 可直接指定代理。要求 `openocd` 文件名和相邻 `../scripts/` 的工具可选择 `runtime/openocd_proxy/bin/openocd`（Windows 带 `.exe`）。
-- `runtime/` 保留完整 QEMU 和便携 Renode、MuJoCo、`boards/` 板卡清单及 `scripts/usbip_attach.py`。保留包根的 `package-manifest.json`、许可证和自包含 .NET 文件。
+- 独立包目录与桌面资源根下的 `engine/` 逐文件一致。根目录有 `SimMaster.Engine`、`openocd_proxy/` 和许可。IDE 选择 `openocd_proxy/bin/openocd`，Windows 可执行文件带 `.exe`。
+- `runtime/` 放置 `qemu/`、`mujoco/`、`render/`、`boards/`、`genicam.xml` 与 `scripts/usbip_attach.py`。
 - 独立包不含网页、赛场和战车资产。引擎优先读取包根含 `manifest.json` 的完整 `assets/`，也可由浏览器[按需同步](../mcu-and-sensors-guide.md#离线使用与资产同步)。设置、日志、缓存与板卡存储默认写入包内 `user_data/`。`--config-dir`、`--log-dir`、`--cache-dir` 可分别指定其他位置。
 
 组装独立包无需 Electron。先按本机平台构建原生组件，Windows 将下列命令的 `./SimMaster.sh` 换为 `.\SimMaster.ps1`。
@@ -29,50 +31,50 @@
 ```sh
 ./SimMaster.sh build qemu
 ./SimMaster.sh build render
-./SimMaster.sh build engine --publish
+./SimMaster.sh build engine --test
 ./SimMaster.sh package engine
 ```
 
-打包只读取已构建的文件，逐项核对便携 Renode、OpenOCD 脚本与 QEMU 源码摘要。脚本使用 ZIP DEFLATE 级别 6，核对 `PK\x03\x04` 后在中文和空格目录解压。冷启验证会让 Renode 加载各板型，检查 QEMU 机器列表和两个代理入口，以随机回环端口验证状态页、健康检查、单实例、鉴权握手、运行时发现和空闲退出。通过后写入 `release/dist/` 与 `release/unpacked/`。`--output <目录>` 可改用独立的输出根。
+打包只读取已构建的文件，核对板卡、挂载脚本、渲染器与 QEMU 源码摘要。脚本使用 ZIP DEFLATE 级别 6，核对 `PK\x03\x04` 后在中文和空格目录解压。冷启验证检查 QEMU 机器列表和调试代理入口，以随机回环端口验证状态页、健康检查、单实例、鉴权握手、运行时发现和空闲退出。通过后写入 `release/dist/` 与 `release/unpacked/`。`--output <目录>` 可改用独立的输出根。
 
 ## 开发机组装
 
-按 [固件构建说明](MCU-FIRMWARE.md) 准备 `build/rmpp-2027/` 与 `build/rmpp/`。开发机需要 Node.js 22+、pnpm 9+、Python 3、.NET 8 SDK、目标平台 Electron 和对应的原生构建工具。先运行仓库的 `doctor` 与 `setup desktop`。以下命令默认使用本机 RID，在工作树根目录执行。
+按 [固件构建说明](MCU-FIRMWARE.md) 准备 `build/rmpp-2027/<platform>/` 与 `build/rmpp/<platform>/`。开发机需要 Node.js 22+、pnpm 9+、Python 3、C++20 编译器、CMake 3.24+ 和 Ninja、目标平台 Electron 和对应的原生构建工具。先运行仓库的 `doctor` 与 `setup desktop`。以下命令默认使用本机平台，在工作树根目录执行。Windows 需 Visual Studio 2022 Build Tools、Windows SDK 和 MSYS2 UCRT64。Linux 需 OpenSSL、Vulkan、XCB、libva、nv-codec-headers 开发包及 NASM。macOS 需 Xcode 开发工具及 uv。QEMU 构建工具见 [模块说明](../../backend/qemu-mcu/MODULE.md)。
 
 ```sh
 node scripts/build-qemu.mjs
 node scripts/build-render.mjs
 node scripts/build-engine.mjs --test
 pnpm --filter @simmaster/web build
-node scripts/package-desktop.mjs --skip-web --with-qemu --firmware-dir build/rmpp-2027 --extra-firmware-dir build/rmpp
+node scripts/package-desktop.mjs --skip-web
 node scripts/package-qemu-source.mjs
 ```
 
 - `--skip-web` 复用 `build/web/`，仅产出桌面包。省略该参数可同时发布独立 Web 包。固件覆盖只写入桌面暂存副本。
-- `--with-qemu` 强制存在 `build/qemu/<rid>/qemu-system-arm[.exe]`。打包器核对 `SimMaster.Core.dll` 内嵌的全部 `*.board.json`。本机打包还会从独立临时目录启动成品引擎，以随机回环端口逐车检查全部板卡推进。缺少预构建 QEMU 且未指定此开关时，默认包可只带 Renode。
+- `build engine --with-qemu --build-render` 在装配前联动构建 QEMU 和 render。桌面包用临时配置和回环随机端口逐车检查出厂固件。
 - `--firmware-dir` 依据各车 `ecu.json` 选择 ELF，通过 `arm-none-eabi-strip --strip-debug` 去除调试信息。打包器检查入口地址与所有 PT_LOAD 的加载地址、长度、标志、对齐和内容，保留 GDB 符号。只读出厂镜像小于 500 KB，哈希与大小写回包内资产清单。自定义工具路径可设 `ARM_STRIP`。
-- `--extra-firmware-dir` 将原版固件原样放入资源根下的 `runtime/firmware/original/<profile>/`，同目录树的 `manifest.json` 记录各镜像 SHA-256。可由板卡面板刷入。还原默认只清除用户固件覆盖。
+- `--extra-firmware-dir` 将原版固件原样放入资源根下的 `firmware/original/<profile>/`，同目录树的 `manifest.json` 记录各镜像 SHA-256。可由板卡面板刷入。还原默认只清除用户固件覆盖。
 - `--require-built` 要求桌面包复用版本匹配的 Web 与预编译的原生组件。Web 预览可传 `--web-only --skip-zip` 只生成解压目录。
 - `release/dist/` 中的桌面和独立引擎 ZIP 与 `SimMaster-<版本>-<rid>-qemu-source.zip` 共用 `SHA256SUMS.txt`。源包按成品 `runtime/qemu/NOTICE` 校验构建输入，含 QEMU 源码、构建脚本与原生外设测试。
 
 ## macOS 冷启动与回归
 
-Apple Silicon 运行时从官方 `renode-1.17.1.osx-arm64-portable.dmg` 和 `mujoco-3.17.0-macos-universal2.dmg` 校验后只读挂载，提取到 `tools/macos/`，结束时卸载。保留完整 Renode、同平台 Koffi 原生模块、英文及简繁中文语言包。应用使用本地 ad hoc 签名，未做 Developer ID 签名或公证。
+Apple Silicon 校验官方 `mujoco-3.17.0-macos-universal2.dmg`，只读挂载后提取头文件和动态库到 `tools/mujoco/macos-arm64/`。发行包使用本地 ad hoc 签名。
 
 在 macOS 用保留符号链接与执行位的工具解压。下例核对 ZIP 摘要、签名、相对代理入口，并从含中文和空格的独立目录冷启。
 
 ```sh
 (cd release/dist && shasum -a 256 -c SHA256SUMS.txt)
-mkdir -p tmp/qemu-mcu-macos
-target=$(mktemp -d "$PWD/tmp/qemu-mcu-macos/桌面 验收-XXXXXX")
-archive=$(ls -t release/dist/SimMaster-*-osx-arm64.zip | grep -v '/SimMaster-Engine-' | head -1)
+mkdir -p tmp/native
+target=$(mktemp -d "$PWD/tmp/native/桌面 验收-XXXXXX")
+archive=$(ls -t release/dist/SimMaster-*-macos-arm64.zip | grep -v '/SimMaster-Engine-' | head -1)
 ditto -x -k "$archive" "$target"
 codesign --verify --deep --strict "$target/SimMaster.app"
-"$target/openocd_proxy/bin/openocd" -f interface/simmaster.cfg --version
+"$target/SimMaster.app/Contents/Resources/engine/openocd_proxy/bin/openocd" -f interface/simmaster.cfg --version
 node scripts/verify-mcu-desktop.mjs --package "$target/SimMaster.app"
 ```
 
-若包内附有原始固件，加 `--both-firmware` 逐板验证固件导入与还原。桌面验收使用静音无头窗口。脚本在点击后端标签前核对首次启动请求、状态、位姿与面板选中项，再验证切换、换车保留偏好、VT13、固件抽屉和示波器。报告、截图与 CSV 存在 `tmp/qemu-mcu-macos/verify-mcu-desktop-*/`。脚本逐点对照引擎发出的云台偏航样本，检查时间戳间隔为 10 ms。
+若包内附有原始固件，加 `--both-firmware` 逐板验证固件导入与还原。桌面验收使用静音无头窗口。脚本核对首次启动请求、状态、位姿与面板，再验证换车、VT13、固件抽屉和示波器。报告、截图与 CSV 存在 `tmp/native/verify-mcu-desktop-*/`。脚本逐点对照引擎发出的云台偏航样本，检查时间戳间隔为 10 ms。
 
 其他复验可将 `--package latest` 换成实际成品目录或应用路径。性能测试应单独运行，先停止其余测试实例。
 
@@ -82,4 +84,4 @@ node scripts/verify-mcu-rtos.mjs --package latest
 node scripts/bench-mcu.mjs --package latest --both-firmware --repeat 3
 ```
 
-调试脚本需要 Arm GDB，RTOS 测试需要 Arm GCC 并按 SHA-256 缓存 FreeRTOS 与 RT-Thread 上游源码。基准脚本用 .NET SDK 构建无头测试程序。未附原版 ELF 的包省略 `--both-firmware`。
+调试脚本需要 Arm GDB，RTOS 测试需要 Arm GCC 并按 SHA-256 缓存 FreeRTOS 与 RT-Thread 上游源码。未附原版 ELF 的包省略 `--both-firmware`。

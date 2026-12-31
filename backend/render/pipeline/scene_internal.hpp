@@ -113,7 +113,7 @@ struct Scene::Impl {
         std::vector<Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding>> depthMaterials;
         std::vector<Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding>> depthPreMaterials;
         std::vector<Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding>> depthPreCutoutMaterials;
-        std::vector<Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding>> cadMaterials, sensorMaterials;
+        std::vector<Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding>> cadMaterials;
         std::vector<Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding>> forwardMaterials;
         std::array<std::vector<Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding>>, 2> tracedMaterials;
 
@@ -124,7 +124,6 @@ struct Scene::Impl {
             depthPreMaterials.clear();
             depthPreCutoutMaterials.clear();
             cadMaterials.clear();
-            sensorMaterials.clear();
             forwardMaterials.clear();
             tracedMaterials[0].clear();
             tracedMaterials[1].clear();
@@ -134,8 +133,8 @@ struct Scene::Impl {
     struct ArenaCacheEntry {
         std::string arenaId;
         std::filesystem::path path;
-        std::unique_ptr<ArenaAsset> asset;
-        std::unique_ptr<Acceleration> acceleration;
+        std::shared_ptr<ArenaAsset> asset;
+        std::shared_ptr<Acceleration> acceleration;
         MaterialBindings bindings;
         Diligent::RefCntAutoPtr<Diligent::IBuffer> activeEmitters, activeLightCells;
     };
@@ -152,10 +151,11 @@ struct Scene::Impl {
     Diligent::IRenderDevice *dev;
     Diligent::IDeviceContext *ctx;
     Diligent::TEXTURE_FORMAT colorFormat;
-    std::unique_ptr<render::ShaderPsoCache> shaderCache;
+    std::shared_ptr<render::ShaderPsoCache> shaderCache;
     Scene::ProgressFn startupProgress;
     int startupLastPercent = 0;
-    SharedRenderAssets shared;
+    std::unique_ptr<SharedRenderAssets> resident;
+    SharedRenderAssets &shared;
     SharedAcceleration sharedAccel;
     MaterialBindings venueBindings;
     MaterialBindings robotBindings;
@@ -215,8 +215,8 @@ struct Scene::Impl {
     std::vector<RobotDrawItem> frameRobotTransparentDraws;
     std::vector<RobotBlasInstance> frameRobotBlas;
     Pass geometry, depthOnly, depthPrePass, depthPreCutout, shadowPass, light, lightCutout, transparent, meterPass, bloomPass, output;
-    Pass sensorPass, forward, forwardCutout, debug, displayPass, resolvePass, studioFloor;
-    Pass projectilePass, restingPass, sensorProjectilePass, sensorRestingPass;
+    Pass forward, forwardCutout, debug, displayPass, resolvePass, studioFloor;
+    Pass projectilePass, restingPass;
     struct BloomMip {
         Pass reduce, reconstruct;
         Diligent::RefCntAutoPtr<Diligent::ITexture> highlights, filtered;
@@ -250,6 +250,7 @@ struct Scene::Impl {
          const std::filesystem::path &initialArenaPath, Quality q, const std::filesystem::path &robotRoot,
          const ProgressFn &onProgress, uint64_t dedicatedVramBytes, const std::filesystem::path &cacheDir);
 
+    explicit Impl(Impl &source);
     ArenaAsset &activeArena() const { return *active->asset; }
     Diligent::TEXTURE_FORMAT activeSurfaceFormat() const;
     unsigned desiredShadowSize(int shadowQuality) const;
@@ -326,8 +327,8 @@ struct Scene::Impl {
     bool prepareRobotsForFrame(Frame &f, const IndustrialView *sensor);
     void drawRobotParts(const std::vector<RobotDrawItem> &items, Pass &pass,
                         const std::vector<Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding>> *bindings = nullptr);
-    void ensureProjectilePass(Pass &pass, bool resting, bool sensor);
-    void drawProjectiles(Diligent::ITextureView *target, Diligent::ITextureView *depth, bool resting, bool sensor = false);
+    void ensureProjectilePass(Pass &pass, bool resting);
+    void drawProjectiles(Diligent::ITextureView *target, Diligent::ITextureView *depth, bool resting);
 
     // scene.cpp: arena cache, culling, world drawing & frame orchestration
     bool isColdShaderCompile() const;

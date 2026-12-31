@@ -900,7 +900,6 @@ describe('WebGPU IBL / PMREM Parity & Deferred RenderTarget Lifecycle', () => {
       viewportWidth: 1280,
       viewportHeight: 720,
       preset: 'high',
-      previewAimbot: false,
     });
     expect(ok).toBe(true);
     expect(shadowAutoDuringRender).toBe(false);

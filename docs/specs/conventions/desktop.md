@@ -31,25 +31,26 @@
 3. **官方图标、许可证布局、品牌大小写与语言包瘦身**
    - 全平台用户可见位置（PE `ProductName / FileDescription / OriginalFilename`、任务管理器、防火墙弹窗、窗口标题、任务栏、favicon）一律统一标准 **`SimMaster`**（绝不出现全小写 `simmaster.exe` 或 `SimMaster-Web`）。
    - `desktop/resources/icon.svg` 的白色闪电 S 配深灰渐变底、斜切纹理和透明圆角。导出 16/32/48/64/128/256 px `icon.ico` 和 512 px `icon.png`，用于桌面 PE 和 `BrowserWindow({ icon })`。网站独立使用黑色 `app-icon.png`。Electron 只保留简体中文、繁体中文和英语语言包。
-   - **桌面包布局**由 [desktop-layout.mjs](../../../scripts/desktop-layout.mjs) 定义。Windows 和 Linux 的资源目录为 `resources/`，macOS 为 `SimMaster.app/Contents/Resources/`。图标在资源目录下的 `app/icons/`，运行时分置 `runtime/{engine,mujoco,qemu,renode,render}/`。Windows 和 Linux 另带 `resources/runtime/scripts/usbip_attach.py`。
+   - **桌面包布局**由 [desktop-layout.mjs](../../../scripts/desktop-layout.mjs) 定义。Windows 和 Linux 的资源目录为 `resources/`，macOS 为 `SimMaster.app/Contents/Resources/`。图标在资源目录下的 `app/icons/`，引擎整体放入 `engine/`，挂载脚本位于 `engine/runtime/scripts/usbip_attach.py`。
+   - 用户数据写在桌面启动文件同级 `user_data/`。macOS 使用 .app 外部同级目录，只读时用 `~/Library/Application Support/SimMaster/<发布版本>/`。更新与回滚均保留该目录。
    - **许可证** `LICENSE` 和 `THIRD-PARTY-LICENSES.md` 放在包根，macOS 桌面包放在上述资源目录。桌面包在同一位置保留 `licenses/electron-LICENSE.txt` 和 `licenses/chromium.html`。
    - **Magpie 风格 GitHub Releases 自动更新**：强制校验 `SHA256SUMS.txt`、备份中断安全回滚不误删、支持 Win32 带空格路径安全重启。
-   - [package-desktop.mjs](../../../scripts/package-desktop.mjs) 组装 Web 和桌面包。[package-engine.mjs](../../../scripts/package-engine.mjs) 供 `package engine` 复用已构建的原生组件。独立引擎包根提供 `SimMaster.Engine`、`render`、`openocd_proxy`（Windows 带 `.exe`），`runtime/` 下保留 `boards/`、`mujoco/`、`openocd_proxy/`、`qemu/`、`renode/` 和 `scripts/usbip_attach.py`。
+   - [桌面打包](../../../scripts/package-desktop.mjs) 与 [独立引擎](../../../scripts/package-engine.mjs) 共用同一份 `engine/`。包根含 `SimMaster.Engine`、`openocd_proxy/` 及 `runtime/{boards,mujoco,render,qemu,scripts}/`。
 
 ---
 
 ## 三、统一 `build/`、发布目录、打包三大硬红线与测试静默纪律
 
 1. **目录与脚本边界**
-   - 编译产物归入 `build/`。打包使用 `build/web/`、`build/backend/<rid>/publish/`、`build/render/<rid>/` 和 `build/qemu/<rid>/`。普通 `clean` 仅清 `build/`，`clean --all` 会同时清空 `release/` 和 `tmp/`。
+   - 编译产物归入 `build/`。打包使用 `build/web/`、`build/engine/<rid>/engine/`、`build/render/<rid>/` 和 `build/qemu/<rid>/`。普通 `clean` 仅清 `build/`，`clean --all` 会同时清空 `release/` 和 `tmp/`。
    - 仓库根目录的 `scripts/` 禁止进入应用包或被运行时调用。临时验证脚本放在 `tmp/<任务>/`。根入口 `SimMaster.ps1` 和 `SimMaster.sh` 共用 1–12 号菜单，按 `0` 退出。启动 Web 或桌面成品时优先选取 `release/unpacked/` 下匹配的最新目录，缺失时从 `release/dist/` 解压对应 ZIP。
 2. **发布目录与打包三大硬红线**
    - `release/dist/` 仅放 ZIP 和覆盖全部 ZIP 的 `SHA256SUMS.txt`。本地可按包类型和平台分别更新。正式发版由 [verify-packages.py](../../../scripts/ci/verify-packages.py) 核对同一标签下的 10 份 ZIP，再生成统一校验清单。
      - Web 共一份 `SimMaster-<ver>-web.zip`。
-     - `win-x64`、`linux-x64`、`osx-arm64` 各三份，分别为桌面包 `SimMaster-<ver>-<rid>.zip`、独立引擎包 `SimMaster-Engine-<ver>-<rid>.zip` 和两者共用的 `SimMaster-<ver>-<rid>-qemu-source.zip`。两种应用的 QEMU 声明须与配套源码摘要一致。
+     - `windows-x64`、`linux-x64`、`macos-arm64` 各三份，分别为桌面包 `SimMaster-<ver>-<rid>.zip`、独立引擎包 `SimMaster-Engine-<ver>-<rid>.zip` 和两者共用的 `SimMaster-<ver>-<rid>-qemu-source.zip`。两种应用的 QEMU 声明须与配套源码摘要一致。
    - `release/unpacked/` 存放 Web、桌面和独立引擎成品，目录名取 ZIP 文件名去掉 `.zip`。保留历史版本，遇同名目录或文件锁即顺延 `-2/`、`-3/`…，刷新新目录的 `mtime`。QEMU 源码包只写入 `dist/`。
    - **三大打包硬红线**
-     1. 桌面和独立引擎包**完整保留便携 Renode 1.17.1**。
+     1. 独立引擎与桌面内嵌引擎须逐文件相同。
      2. **严禁压缩 `assets/audio/`**，音频文件用 `ZIP_STORED` 原样存储。
      3. 各平台统一使用 **`ZIP_DEFLATED level 6`** 并核对魔数 `50 4B 03 04`（`PK\x03\x04`）。Linux 和 macOS 写入 POSIX 可执行权限 `0o100755`，相对符号链接用 `ZIP_STORED` 保存。
    - 开发构建的 `<ver>` 默认取本地时间与短哈希 `YYYYMMDD-HHmm-<sha>`，工作区有改动时追加 `-dirty`。正式发版直接用 `v*` 标签。**未经用户明确指令严禁执行 `git tag`、推送 Tag 或触发 GitHub Release / Cloudflare Pages 生产部署**。
@@ -67,4 +68,4 @@
 - **绝不再犯 2**：用 `bsdtar -a -f xxx.zip.tmp` 打包退化成未压缩 TAR 冒充 `.zip`。
 - **绝不再犯 3**：漏写 PE 版本元数据与官方图标导致弹窗出现小写 `simmaster.exe` 或 Electron 默认图标，或忘裁剪 50+ 种无用 `locales/`。
 - **绝不再犯 4**：自动化测试弹前台窗口抢焦点、开着扬声器出声、绑 `0.0.0.0` 弹防火墙、或在运行中 `SimMaster.exe` 锁文件时强杀/中止打包。
-- **绝不再犯 5**：Electron 漏关 Win11 EcoQoS 导致后台切窗口渲染/WebRTC 掉帧，或窗口失焦未清键造成后台卡键，或裁剪随包便携 Renode / 压缩 `assets/audio/` / 未经授权打 `git tag`。
+- **绝不再犯 5**：Electron 漏关 Win11 EcoQoS 导致后台切窗口渲染/WebRTC 掉帧，或窗口失焦未清键造成后台卡键，或压缩 `assets/audio/` / 未经授权打 `git tag`。

@@ -228,7 +228,7 @@ export const GlobalTopChromeView = React.memo(function GlobalTopChromeView({
       }
     } else if (
       perfStatsOverride !== undefined &&
-      perfStatsOverride.engineBackend === 'local-dotnet-mujoco'
+      perfStatsOverride.engineBackend === 'local-native-mujoco'
     ) {
       const rtf = perfStatsOverride.localRobotTimeScale;
       mcuRate = `${rtf.toFixed(2)}×`;

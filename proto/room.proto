@@ -145,7 +145,7 @@ message SimulationConfigState {
   uint32 control_source = 1;
   reserved 2; // The vehicle ECU manifest owns its boards.
   string firmware_path = 3;
-  int32 renode_mips = 4;
+  reserved 4; // Instruction budgets are local to the board manifest.
   bool enable_gdb_debug = 5;
   int32 gdb_port = 6;
   uint32 vision_nav = 7;

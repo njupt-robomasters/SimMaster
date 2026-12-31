@@ -447,7 +447,7 @@ describe('Clean-Slate Version Update, MCU Runtime Telemetry & Zero-Freeze Robot 
     st.patchCapabilities({
       ...DEFAULT_WEB_CAPABILITIES,
       localEngineConnected: true,
-      availableMcuBackends: ['renode'], canUseOpenOcd: true,
+      availableMcuBackends: ['qemu'], canUseOpenOcd: true,
     });
     st.setScreen('arena');
     st.setArenaId('lab_flat');
@@ -641,16 +641,14 @@ describe('Clean-Slate Version Update, MCU Runtime Telemetry & Zero-Freeze Robot 
     });
     expect(useAppStore.getState().perfStats.localRobotTimeScale).toBeCloseTo(0.84, 5);
 
-    // Late joiners receive poses immediately, even if the last backend change preceded their connection.
+    // Late joiners receive the current seat and ignore other seats.
     const state = useAppStore.getState();
-    state.patchCapabilities({ availableMcuBackends: ['qemu', 'renode'] });
+    state.patchCapabilities({ availableMcuBackends: ['qemu'] });
     state.setLease({ ...state.lease, isSelfActiveController: false });
-    expect(useAppStore.getState().mcuBackend).toBe('qemu');
-    emitHilPose!({ ...pose, backend: 'renode', localRobotTimeScale: 0.96, mcuTimeUs: 2_010_000 });
-    expect(useAppStore.getState().mcuRuntime.backend).toBe('renode');
-    expect(useAppStore.getState().mcuBackend).toBe('qemu');
+    emitHilPose!({ ...pose, backend: 'qemu', localRobotTimeScale: 0.96, mcuTimeUs: 2_010_000 });
+    expect(useAppStore.getState().mcuRuntime.backend).toBe('qemu');
     expect(session.getMcuHilTelemetry()?.localRobotTimeScale).toBe(0.96);
-    emitHilPose!({ ...pose, backend: 'qemu', mcuTimeUs: 2_020_000 });
+    emitHilPose!({ ...pose, backend: 'qemu', robotId: 3, mcuTimeUs: 2_020_000 });
     expect(session.getMcuHilTelemetry()?.localRobotTimeScale).toBe(0.96);
 
     // clearLatestMcuHilPose() prevents stale pose from continuing to report running RTF

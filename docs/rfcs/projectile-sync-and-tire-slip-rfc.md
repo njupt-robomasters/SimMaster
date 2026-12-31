@@ -5,7 +5,7 @@
 > **实施红线**：本 RFC 为纯架构预研与详细工程规范；**前置条件**是独立 1 ms 解析弹道 + 扫掠求交已完成原版 1:1 对齐（弹丸不作为 MuJoCo 刚体）。立项后，Web 与原生双端可直接按本规范协议、算法与物理耦合细节落地。  
 > **目标代码锚点**：  
 > - Web 端：`web/src/sim/combat/BallisticsEngine.ts`、`web/src/sim/physics/MujocoDirectCore.ts`、`web/src/sim/physics/PhysicsBridge.ts`、`web/src/render/ArenaSceneManager.ts`、`web/src/net/ProtoCodec.ts`  
-> - 原生参考端：`proto/combat.proto`、`proto/envelope.proto`、`src/SimMaster.Shell/Simulation/ArenaCombatController.cs`、`src/SimMaster.Shell/Simulation/ArenaNetwork.cs`、`src/SimMaster.Physics/MujocoArenaPhysicsWorld.Peripherals.cs`、`src/SimMaster.Physics/MujocoModelBuilder.cs`
+> - 原生参考端为 `backend/engine/physics/`。线上格式见 `proto/combat.proto` 与 `proto/envelope.proto`。
 
 ---
 
@@ -15,7 +15,7 @@
 
 | 维度 | 现状实现（原生 & Web） | 7V7 满局实战痛点 |
 |---|---|---|
-| **静止弹丸上限** | 原生 `ArenaCombatController.cs:11` 硬限 `MaxRestingSlots = 1500`；Web `BallisticsEngine.ts:57` 设定 `maxRestingSeconds = 15.0` 过期清除且 `ArenaSceneManager.ts:81` 上限 `2048` | 7V7 七分钟交战实际落地弹丸可达 `6,000 ~ 10,000+` 颗，早中局满地弹丸被过早裁切，丢失赛场真实残骸氛围与打滑热区 |
+| **静止弹丸上限** | Web `BallisticsEngine.ts:57` 设定 `maxRestingSeconds = 15.0` 过期清除且 `ArenaSceneManager.ts:81` 上限 `2048` | 7V7 七分钟交战实际落地弹丸可达 `6,000 ~ 10,000+` 颗，早中局满地弹丸被过早裁切，丢失赛场真实残骸氛围与打滑热区 |
 | **入房全量快照体积** | `combat.proto` 中 `FloorAmmoHeatmap.contacts` 逐颗编码 Proto3 `RestingShot`（含 3×float `Vec3` + 嵌套 tag ≈ `28~34 B/颗`） | 若放开至 10,000 颗直接用原 Proto 结构，单次快照高达 `300+ KB`，触发 DataChannel 队头阻塞与重连卡顿 |
 | **落点收敛跳变** | 原生 `ArenaCombatController.UpsertResting()`（第 126–144 行）收到发射方 `RestingShot` 时直接移除飞行实例并瞬移定格 | 跨网延迟下常见弹丸仍在半空或刚弹起半米就突然“闪现定死”在地面某处，观感极假 |
 | **地面弹丸交互** | 静止弹丸为纯静态渲染点，车轮穿过毫无响应；机器人压过百颗弹丸抓地力丝毫不变 | 缺失真实 RoboMaster 赛场核心物理体验——战车碾压弹丸堆时“弹丸四散滚飞 + 轮胎像踩滚珠一样打滑、单侧跑偏、轮式里程计滑移飘移” |
@@ -38,7 +38,7 @@ flowchart LR
   subgraph Physics["③ 双端单轮摩擦耦合层 (不把弹丸变刚体)"]
     Sample["轮迹 3×3 网格密度采样<br/>计算每轮有效滚珠数 n_eff & 摩擦衰减 m_i"]
     Wasm["Web mujoco-js Worker<br/>直控单轮 μ_i / 偏航扰动力矩 + geom_friction"]
-    Native["原生 MuJoCo (Renode MCU)<br/>单轮 geom_friction (priority=1) + 真实轮速打滑"]
+    Native["原生 MuJoCo (QEMU MCU)<br/>单轮 geom_friction (priority=1) + 真实轮速打滑"]
   end
 
   subgraph Render["④ 渲染合批与分级降级层"]
@@ -70,7 +70,7 @@ flowchart LR
 
 #### 2.1.1 逻辑数据布局（按 `shooterId` 分桶 + SoA 列式排布）
 
-为最大化 `deflate-raw`（Web 原生 `CompressionStream('deflate-raw')` 与 .NET `System.IO.Compression.DeflateStream` 100% 字节互通，零第三方库依赖）的 LZ77 + Huffman 压缩率，将每颗弹丸的 6 字节量化坐标与极简 ID 增量拆分为 **Structure-of-Arrays（列式流）**，并按 `(shooterId, shotId)` 升序存储：
+为最大化 `deflate-raw`（Web 原生 `CompressionStream('deflate-raw')`）的 LZ77 + Huffman 压缩率，将每颗弹丸的 6 字节量化坐标与极简 ID 增量拆分为 **Structure-of-Arrays（列式流）**，并按 `(shooterId, shotId)` 升序存储：
 
 ```text
 【解压后的完整二进制载荷（Little-Endian）】
@@ -323,7 +323,7 @@ export function stepConvergingRoll(
 
 ### 4.2 跨语言比特一致的确定性哈希（严格禁用 `Math.random()`）
 
-为了确保 Web（TypeScript）与原生桌面（C#）对同一颗被踢弹丸算出**比特级完全一致**的扰动方向，采用无符号 32-bit `SplitMix32 / MurmurHash3 fmix32` 哈希，仅以 `(shooterId, shotId, eventIndex)` 为输入：
+为了确保 Web（TypeScript）与原生桌面（C++）对同一颗被踢弹丸算出**比特级完全一致**的扰动方向，采用无符号 32-bit `SplitMix32 / MurmurHash3 fmix32` 哈希，仅以 `(shooterId, shotId, eventIndex)` 为输入：
 
 ```ts
 // TypeScript 版（web/src/sim/combat/DeterministicKickHash.ts）
@@ -352,23 +352,6 @@ export function sampleDeterministicKickJitter(
   const uSpeed = (((h1 >>> 11) & 0x7ff) / 1023.5) - 1.0; // [-1, +1]
   const uLift = (h2 & 0x3ff) / 1023.0;                   // [0, +1]
   return { uAngle, uSpeed, uLift };
-}
-```
-
-```csharp
-// C# 原生端 1:1 对等实现（unchecked uint 乘法与 TS Math.imul 比特全同）
-public static uint KickHashU32(uint shooterId, uint shotId, uint eventIndex)
-{
-    unchecked
-    {
-        uint h = (shooterId * 0x9E3779B1u) ^ (shotId * 0x85EBCA6Bu) ^ (eventIndex * 0xC2B2AE35u);
-        h ^= h >> 16;
-        h *= 0x85EBCA6Bu;
-        h ^= h >> 13;
-        h *= 0xC2B2AE35u;
-        h ^= h >> 16;
-        return h;
-    }
 }
 ```
 
@@ -442,12 +425,12 @@ export class RestingPelletSpatialGrid {
 
 > **重大代码实证防坑（必须先修）**：  
 > 查阅 `assets/arenas/*/physics/arena.xml` 可见场地地面定义均为 `friction="1.0 0.01 0.002"` 且默认 `priority="0"`。MuJoCo 接触对默认在同 `priority` 下取 **`max(geom1.friction, geom2.friction)`**！  
-> - 原生端 `MujocoModelBuilder.cs:342` 已给所有机器人 geom 注入了 `el.SetAttributeValue("priority", "1")`，因此修改轮胶 `geom_friction` 可以直接把接地摩擦压低到 `< 1.0`；  
+> - 原生端在 `backend/engine/physics/` 中按接地几何设置摩擦优先级。
 > - **但 Web 端 `MujocoDirectCore.ts:276`（`composeCombinedSceneXml`）目前尚未为机器人 geom 注入 `priority="1"`**！若直接调低 `model.geom_friction[treadGeomId * 3]` 而不把 `model.geom_priority[treadGeomId]` 设为 `1`，MuJoCo 仍会取地面的 `1.0`，踩弹打滑将在 WASM 物理接触层完全静默失效！
 
-#### 5.3.1 模式 A：原生 MuJoCo / 本地引擎 Renode MCU 硬件在环模式
+#### 5.3.1 模式 A：原生 MuJoCo / 本地引擎 QEMU MCU 硬件在环模式
 
-在 `MujocoArenaPhysicsWorld.cs`（第 79、409–423 行）与 `MujocoArenaPhysicsWorld.Peripherals.cs`（第 72–77 行）中，原生端已把轮与全向轮滚子 geom 收集在 `b.Treads` 并能直接写入 `OffModelGeomFriction`：
+原生端通过 MuJoCo 的 `geom_friction` 设置轮和全向轮滚子的摩擦系数。
 
 1. 将扁平的 `List<int> Treads` 升级为按车轮分组的 `WheelTreadGroup[]`：
    ```csharp
@@ -555,13 +538,13 @@ export interface WorkerStateResponse {
 
 ## 7. 多端一致性与物理真实性验证方案
 
-所有自动化测试严格遵循无头静默规范（Node Vitest / `.NET xUnit` / Chromium `--headless=new`，绝不弹可见前台窗口）。
+所有自动化测试严格遵循无头静默规范（Node Vitest / 原生黑盒契约 / Chromium `--headless=new`，绝不弹可见前台窗口）。
 
 ### 7.1 协议与编解码契约测试（Web + Native 双端互通）
 
 1. **10,000 颗往返精度与体积基准**：
    - 生成模拟 7V7 实战聚簇分布的 `10,000` 颗 17mm/42mm 弹丸（含斜坡、高地、隧道不同 Z 高度）；
-   - Web 编码 → `deflate-raw` → 断言压缩体积 **`< 30 KB`** → .NET `DeflateStream` 解压（及反向）；
+   - Web 编码 → `deflate-raw` → 断言压缩体积 **`< 30 KB`** → 原生 miniz 解压（及反向）；
    - 断言 100% 弹丸的 `(shooterId, shotId, ammoType, kickEpoch)` 精确还原，三维坐标误差严格 **`<= 0.5 mm`**，全流程解压耗时 **`< 3 ms`**。
 2. **Zip-Bomb 与异常包防御**：输入篡改 `uncompressed_bytes > 128 KB` 或损坏 CRC32 的分片，断言安全拒绝并触发重传退避，零内存溢出。
 
@@ -574,7 +557,7 @@ export interface WorkerStateResponse {
 
 ### 7.3 确定性踢弹与多端一致性仿真测试
 
-1. **TS ↔ C# 跨语言哈希 Golden Vectors 测试**：准备 1,000 组 `(shooterId, shotId, eventIndex)` 固定测试向量，断言 TypeScript `kickHashU32` 与 C# `KickHashU32` 逐比特 100% 相同。
+1. **TS ↔ C++ 跨语言哈希 Golden Vectors 测试**：准备 1,000 组 `(shooterId, shotId, eventIndex)` 固定测试向量，断言 TypeScript `kickHashU32` 与 C++ `kickHashU32` 逐比特 100% 相同。
 2. **双端无头对抗漂移压测（60 秒，1,000 颗弹丸走廊）**：
    - 模拟主机（本地 400Hz 轨迹）与远端客户端（经 30Hz 打包 + `40 ms` 延迟 + `10 ms` 抖动插值轨迹）同步驾驶小陀螺战车反复碾压 1,000 颗弹丸堆：
      - **纯确定性基线（关闭 2 Hz 纠偏）**：断言 30 秒后 `>= 88%` 的被踢弹丸双端距离偏差 `< 15 cm`，且两端的 2D 网格车轮平均密度误差 `< 10%`；

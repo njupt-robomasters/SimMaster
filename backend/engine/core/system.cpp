@@ -1,0 +1,194 @@
+#include "system.hpp"
+#ifdef _WIN32
+#include <winsock2.h>
+#include <windows.h>
+#include <iphlpapi.h>
+#include <bcrypt.h>
+#include <shellapi.h>
+#else
+#include <unistd.h>
+#include <poll.h>
+#include <fcntl.h>
+#include <sys/file.h>
+#include <ifaddrs.h>
+#include <arpa/inet.h>
+#include <net/if.h>
+#include <pwd.h>
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#include <CommonCrypto/CommonDigest.h>
+#else
+#include <openssl/sha.h>
+#include <sys/random.h>
+#endif
+#endif
+
+namespace sm {
+bool stdinClosed() {
+#ifdef _WIN32
+    auto pipe = GetStdHandle(STD_INPUT_HANDLE);
+    DWORD available = 0;
+    if (GetFileType(pipe) != FILE_TYPE_PIPE) return false;
+    if (!PeekNamedPipe(pipe, nullptr, 0, nullptr, &available, nullptr)) return true;
+    char buf[256];
+    if (available) ReadFile(pipe, buf, std::min<DWORD>(available, sizeof(buf)), &available, nullptr);
+    return false;
+#else
+    if (isatty(STDIN_FILENO)) return false;
+    pollfd in{STDIN_FILENO, POLLIN, 0};
+    char buf[256];
+    return poll(&in, 1, 0) > 0 && read(STDIN_FILENO, buf, sizeof(buf)) == 0;
+#endif
+}
+int processId() {
+#ifdef _WIN32
+    return static_cast<int>(GetCurrentProcessId());
+#else
+    return getpid();
+#endif
+}
+string userName() {
+#ifdef _WIN32
+    wchar_t name[257];
+    DWORD size = std::size(name);
+    return GetUserNameW(name, &size) ? utf8(name) : "";
+#else
+    const auto pw = getpwuid(geteuid());
+    return pw ? pw->pw_name : "";
+#endif
+}
+Strings arguments(int argc, char **argv) {
+#ifdef _WIN32
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+    auto args = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (!args) throw std::runtime_error("Invalid command line");
+    Strings result;
+    for (int i = 1; i < argc; ++i) result.push_back(utf8(args[i]));
+    LocalFree(args);
+    return result;
+#else
+    return {argv + 1, argv + argc};
+#endif
+}
+fs::path executableDir() {
+#ifdef _WIN32
+    std::wstring path(32768, L'\0');
+    const auto n = GetModuleFileNameW(nullptr, path.data(), DWORD(path.size()));
+    if (!n || n == path.size()) throw std::runtime_error("Invalid executable path");
+    path.resize(n);
+    return fs::path(path).parent_path();
+#elif defined(__APPLE__)
+    uint32_t n = 0;
+    _NSGetExecutablePath(nullptr, &n);
+    string path(n, '\0');
+    if (_NSGetExecutablePath(path.data(), &n)) throw std::runtime_error("Invalid executable path");
+    return fs::canonical(path.c_str()).parent_path();
+#else
+    return fs::read_symlink("/proc/self/exe").parent_path();
+#endif
+}
+string randomToken(size_t length) {
+    Bytes bytes(length);
+#ifdef _WIN32
+    if (BCryptGenRandom(nullptr, bytes.data(), ULONG(length), BCRYPT_USE_SYSTEM_PREFERRED_RNG))
+        throw std::runtime_error("System random generator failed");
+#elif defined(__APPLE__)
+    arc4random_buf(bytes.data(), length);
+#else
+    if (getrandom(bytes.data(), length, 0) != static_cast<ssize_t>(length))
+        throw std::runtime_error("System random generator failed");
+#endif
+    string result;
+    for (auto b : bytes) {
+        result += "0123456789abcdef"[b >> 4];
+        result += "0123456789abcdef"[b & 15];
+    }
+    return result;
+}
+bool equalSecret(string_view a, string_view b) {
+    if (a.size() != b.size() || a.empty()) return false;
+    volatile unsigned difference = 0;
+    for (size_t i = 0; i < a.size(); ++i) difference = difference | unsigned(a[i] ^ b[i]);
+    return difference == 0;
+}
+std::array<uint8_t, 20> sha1(View bytes) {
+    std::array<uint8_t, 20> result;
+#ifdef _WIN32
+    if (BCryptHash(BCRYPT_SHA1_ALG_HANDLE, nullptr, 0, const_cast<PUCHAR>(bytes.data()), ULONG(bytes.size()),
+                   result.data(), ULONG(result.size()))) throw std::runtime_error("GenCP checksum failed");
+#elif defined(__APPLE__)
+    CC_SHA1(bytes.data(), CC_LONG(bytes.size()), result.data());
+#else
+    SHA1(bytes.data(), bytes.size(), result.data());
+#endif
+    return result;
+}
+Strings lanAddresses() {
+    std::set<string> addresses;
+    auto append = [&](const sockaddr *addr) {
+        if (!addr || addr->sa_family != AF_INET) return;
+        auto ip = reinterpret_cast<const sockaddr_in *>(addr)->sin_addr;
+        const auto host = ntohl(ip.s_addr);
+        if (!host || (host >> 24) == 127) return;
+        addresses.insert(to_string(host >> 24) + "." + to_string((host >> 16) & 255) + "." +
+                         to_string((host >> 8) & 255) + "." + to_string(host & 255));
+    };
+#ifdef _WIN32
+    ULONG size = 16384;
+    for (;;) {
+        Bytes data(size);
+        auto first = reinterpret_cast<IP_ADAPTER_ADDRESSES *>(data.data());
+        auto status = GetAdaptersAddresses(AF_INET, GAA_FLAG_SKIP_DNS_SERVER | GAA_FLAG_SKIP_MULTICAST, nullptr, first, &size);
+        if (status == ERROR_BUFFER_OVERFLOW) continue;
+        if (status != NO_ERROR) break;
+        for (auto a = first; a; a = a->Next) if (a->OperStatus == IfOperStatusUp)
+            for (auto u = a->FirstUnicastAddress; u; u = u->Next) append(u->Address.lpSockaddr);
+        break;
+    }
+#else
+    ifaddrs *list = nullptr;
+    if (!getifaddrs(&list)) {
+        for (auto a = list; a; a = a->ifa_next) if (a->ifa_flags & IFF_UP) append(a->ifa_addr);
+        freeifaddrs(list);
+    }
+#endif
+    return {addresses.begin(), addresses.end()};
+}
+void atomicWrite(const fs::path &target, string_view bytes) {
+    auto tmp = target.parent_path() / (randomToken(16) + ".part");
+    try {
+        writeFile(tmp, bytes);
+#ifdef _WIN32
+        if (!MoveFileExW(tmp.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+            throw std::runtime_error("Cannot publish " + utf8(target));
+#else
+        fs::rename(tmp, target);
+#endif
+    } catch (...) {
+        std::error_code ec;
+        fs::remove(tmp, ec);
+        throw;
+    }
+}
+FileLock::FileLock(const fs::path &file) {
+    fs::create_directories(file.parent_path());
+#ifdef _WIN32
+    handle = reinterpret_cast<intptr_t>(CreateFileW(file.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS,
+                                                   FILE_FLAG_DELETE_ON_CLOSE, nullptr));
+#else
+    handle = open(file.c_str(), O_CLOEXEC | O_CREAT | O_WRONLY | O_NOFOLLOW, 0600);
+    if (handle != -1 && flock(int(handle), LOCK_EX | LOCK_NB) != 0) {
+        close(int(handle));
+        handle = -1;
+    }
+#endif
+    if (handle == -1) throw std::runtime_error("Already running or directory is not writable: " + utf8(file.parent_path()));
+}
+FileLock::~FileLock() {
+#ifdef _WIN32
+    CloseHandle(reinterpret_cast<HANDLE>(handle));
+#else
+    close(int(handle));
+#endif
+}
+} // namespace sm

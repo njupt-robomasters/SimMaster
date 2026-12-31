@@ -140,7 +140,7 @@ describe('Native Parity UI & Controls Suite', () => {
     useAppStore.setState({ selectedRobotId: 101, selectedTeam: 'blue' });
     const container = mount(
       <QuickSimPopover onClose={vi.fn()} controlSourceOverride="mcu"
-        capabilitiesOverride={{ localEngineConnected: true, availableMcuBackends: ['renode'] }} />,
+        capabilitiesOverride={{ localEngineConnected: true, availableMcuBackends: ['qemu'] }} />,
     );
     try {
       expect(container.querySelector('input[aria-label="弹丸初速"]')).toBeNull();
@@ -337,7 +337,7 @@ describe('Native Parity UI & Controls Suite', () => {
     expect(tab()).toBe(false);
   });
 
-  it('3. PlayerSettingsPanelView removes hollow vsync/videoDecode/linkStatus, disables 信道配置 like .NET parity, and wires real 4-card 1380px controls', () => {
+  it('3. PlayerSettingsPanelView removes hollow vsync/videoDecode/linkStatus, disables 信道配置 in the operator UI, and wires real 4-card 1380px controls', () => {
     const container = mount(<PlayerSettingsPanelView isOpen onClose={() => {}} />);
     expect(container.innerHTML).toContain('w-[1380px]');
     expect(container.textContent).not.toContain('垂直同步');
@@ -386,7 +386,7 @@ describe('Native Parity UI & Controls Suite', () => {
         controlSourceOverride="mcu"
         capabilitiesOverride={{
           localEngineConnected: true,
-          availableMcuBackends: ['renode'], canUseOpenOcd: true,
+          availableMcuBackends: ['qemu'], canUseOpenOcd: true,
           canBridgeWslSensors: true,
         }}
       />,

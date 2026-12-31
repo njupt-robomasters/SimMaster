@@ -12,7 +12,7 @@ export const gpu = {
 export function canvasFixture(width = 96, height = 64) {
   const ctx = {
     createImageData: (w: number, h: number) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }),
-    putImageData: vi.fn(),
+    putImageData: vi.fn(), drawImage: vi.fn(),
   };
   const canvas = {
     width, height, getContext: (kind: string) => kind === '2d' ? ctx : null,
@@ -78,13 +78,13 @@ export class RenderPeer {
     this.onmessage?.({ data: JSON.stringify({ jsonrpc: '2.0', method, params }) });
   }
 
-  ready(overrides: object = {}): void {
+  ready(overrides: object = {}, surface: object = {}): void {
     this.notify('session.ready', {
       protocolVersion: 2, backend: 'Metal', adapterDetails: [gpu],
       activeAdapterIndex: 0, adapterFallback: false,
       supportsPlanarReflections: false, supportsSimulatedRayTracing: false, ...overrides,
     });
-    this.surface();
+    this.surface(surface);
   }
 
   surface(overrides: object = {}): void {

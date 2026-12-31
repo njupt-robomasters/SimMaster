@@ -28,17 +28,15 @@ flowchart LR
   end
 
   subgraph Backend["本地无头后端 (backend/)"]
-    Engine["SimMaster.Engine (.NET 8)<br/>独立版默认 127.0.0.1:18740–18744"]
-    Phys["SimMaster.Physics<br/>(原生 MuJoCo 1 kHz)"]
+    Engine["SimMaster.Engine (C++20)<br/>独立版默认 127.0.0.1:18740–18744"]
+    Phys["engine/physics<br/>(原生 MuJoCo 1 kHz)"]
     Boards["*.board.json + ecu.json"]
-    Mcu["SimMaster.Mcu · Wire v7<br/>IMcuEmulatorSession"]
-    Renode["Renode 1.17.1<br/>one process per vehicle"]
+    Mcu["engine/mcu · Wire v7"]
     Qemu["QEMU · simmaster-stm32<br/>one process per board"]
     Boards --> Mcu
-    Mcu <--> Renode
     Mcu <--> Qemu
-    Ocd["SimMaster.OpenOcd<br/>(SWD/GDB :3333)"]
-    Sensors["SimMaster.Sensors<br/>(USB/IP :3241 & MID-360 UDP)"]
+    Ocd["openocd_proxy<br/>(SWD/GDB :3333)"]
+    Sensors["engine/sensors<br/>(USB/IP :3241 & MID-360 UDP)"]
     Render["render / render.exe (C++17)<br/>D3D12 / Vulkan / Metal"]
   end
 
@@ -50,13 +48,16 @@ flowchart LR
 
   Client <-->|"/ws 主控租约与 SMIC · HTTP 资产同步"| Engine
   Main -->|"内置引擎 · 私有随机回环端口"| Engine
-  NativeView <-->|"/render WS 控制与浏览器画面"| Engine
+  NativeView <-->|"/render WS 控制与 SMVC / BGRA8"| Engine
   Render -->|"SMFB 双槽共享内存"| ShmBridge --> NativeView
   Engine <--> Phys
   Engine <--> Mcu
   Mcu <--> Ocd <--> Ide
   Engine <--> Sensors
   Engine <--> Render
+  Render -->|工业相机 SHM| Sensors
+  Phys -->|1 kHz 位姿| Sensors
+  Phys -->|SMP1| ShmBridge
   Sensors -->|"USB/IP (2bdf:0001 / /dev/video* / /dev/ttyACM*)"| Vision
   Sensors -->|"UDP :56300 / :56400"| Slam
   Vision -->|"USB CDC 控制回传"| Sensors

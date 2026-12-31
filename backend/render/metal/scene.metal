@@ -74,10 +74,10 @@ float3 environment(texture2d<half> env, float3 dir, float lod) {
 }
 
 float3 lightSurface(texture2d<half> env, float3 world, float3 n, float3 eye,
-                    float3 base, float rough, float metalness, float shadow, bool sensor, bool court, float probeStrength) {
+                    float3 base, float rough, float metalness, float shadow, bool court, float probeStrength) {
     float3 r = reflect(-eye,n);
     float3 f0 = mix(float3(.04f),base,metalness);
-    float grazing = sensor ? 1.f-rough : (1.f-rough)*(1.f-rough);
+    float grazing = (1.f-rough)*(1.f-rough);
     float3 fresnel = f0 + (max(f0,grazing)-f0)*powr(1.f-saturate(dot(n,eye)),5.f);
     float3 ambient = base*(1.f-metalness)*(.018f+environment(env,n,7.f)*.18f);
     float3 specular = environment(env,r,log2(1.f+(512.f/M_PI_F)*rough*rough));
@@ -85,17 +85,17 @@ float3 lightSurface(texture2d<half> env, float3 world, float3 n, float3 eye,
     rgb += direct(n,eye,float3(0,1,0),base,metalness,rough,float3(.90f,.97f,1.10f)*5.8f*shadow);
     float3 rim = normalize(float3(.64f,.32f,-.71f));
     rgb += direct(n,eye,rim,base,metalness,max(.36f,rough),
-                  float3(.68f,.85f,1.12f)*.95f*(sensor ? 1.f : mix(.20f,1.f,shadow)));
+                  float3(.68f,.85f,1.12f)*.95f*(mix(.20f,1.f,shadow)));
     // Integrate the overhead bank and the two broad studio softboxes.
     float3 fill = normalize(float3(-world.x*.32f,8.83f-world.y,-world.z*.52f));
     float flux = 1.38f-.52f*saturate(dot(world.xz*world.xz,float2(.0045f,.010f)));
-    rgb += base*(1.f-metalness)*.3056f*flux*saturate(dot(n,fill))*mix(sensor ? .6f : .36f,1.f,shadow);
+    rgb += base*(1.f-metalness)*.3056f*flux*saturate(dot(n,fill))*mix(.36f,1.f,shadow);
     for (int i=0; i<2; ++i) {
         float3 l = normalize(i ? float3(-.79f,.48f,-.38f) : float3(.44f,.35f,.83f));
         float3 closest = normalize(l+min(length(r-l),.34f)*safeUnit(r-l,n));
         float spread = saturate(1.f-length(closest-r)*.58f);
-        float bank = sensor ? .70f : .52f*mix(.15f,1.f,shadow);
-        rgb += fresnel*powr(spread,4.f)*saturate((sensor ? .22f : .08f)+dot(n,l))*
+        float bank = .52f*mix(.15f,1.f,shadow);
+        rgb += fresnel*powr(spread,4.f)*saturate(.08f+dot(n,l))*
                (1.f-rough)*(1.f-rough)*bank*(i ? float3(.63f,.72f,.9f) : float3(.94f,1.f,1.08f));
     }
     // Diffuse fill from the lateral banks reaches the vertical surfaces missed by the top key.
@@ -174,7 +174,7 @@ fragment half4 shade(Varying v [[stage_in]],
     }
 #endif
     float3 light = lightSurface(env,v.world,n,eye,albedo.rgb,rough,saturate(metalness),
-                                visibility,c.lighting.x > 0.f,s.paint.x > 0.f,s.probeStrength);
+                                visibility,s.paint.x > 0.f,s.probeStrength);
     // Broad scattering from brushed metal, fibre and reflective number film. The
     // substrate is lit only by the environment and follows the panel shadow.
     if (s.scattering > 0.f) {

@@ -40,7 +40,7 @@ function getRobot(ref: RefereeEngine2027, id: number) {
 }
 
 describe('2027 3-Rail Power Supply (Chassis / Gimbal / Shooter 17mm·42mm)', () => {
-  it('computes exact 1:1 legacy .NET 3-rail states across match stages, zero ammo, chassis cut, locks, death, red card, offline, and FreeRoam', () => {
+  it('computes exact 1:1 2027 3-rail states across match stages, zero ammo, chassis cut, locks, death, red card, offline, and FreeRoam', () => {
     const ref = new RefereeEngine2027('rmuc2027_7v7');
 
     // Practice / NotStarted with 0 ammo -> all 3 rails ON

@@ -105,9 +105,9 @@ export function runtimeEnvironment(lab, cwd) {
   if (!lab.desk) return lab.env;
   const env = { ...lab.env };
   for (const key of Object.keys(env)) {
-    if (/^(?:SIMMASTER_|DOTNET_|COREHOST_|DYLD_|LD_|PATH$)/i.test(key)) delete env[key];
+    if (/^(?:SIMMASTER_|DYLD_|LD_|PATH$)/i.test(key)) delete env[key];
   }
-  return { ...env, HOME: cwd, USERPROFILE: cwd, XDG_CONFIG_HOME: cwd, DOTNET_EnableDiagnostics: '0' };
+  return { ...env, HOME: cwd, USERPROFILE: cwd, XDG_CONFIG_HOME: cwd };
 }
 
 // The Engine supplies the actual port after binding. Avoid the race inherent
@@ -116,7 +116,7 @@ export async function openEngine(lab, cwd) {
   let resolve;
   const listening = new Promise(ok => { resolve = ok; });
   const config = path.join(cwd, 'config');
-  const runtimeArgs = lab.desk ? [] : ['--renode-dir', lab.runtimes.renode, '--qemu-dir', lab.runtimes.qemu];
+  const runtimeArgs = lab.desk ? [] : ['--qemu-dir', lab.runtimes.qemu];
   const env = runtimeEnvironment(lab, cwd);
   const server = launch(lab.engine, [
     '--port', '0', '--loopback-only', '--exit-on-stdin-eof',
