@@ -1,4 +1,3 @@
-import React from 'react';
 import type { MatchSnapshot } from '@/contracts';
 import type { ArenaHudMemberInfo, ArenaHudRootProps } from '../hudTypes';
 import type { RosterSlotMeta } from '../hudUtils';

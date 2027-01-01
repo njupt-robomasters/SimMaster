@@ -163,10 +163,9 @@ describe('useAppStore capability gating & state transitions', () => {
     expect(useAppStore.getState().screen).toBe('solo-setup');
     expect(useAppStore.getState().openOverlays.identityModal).toBe(false);
 
-    store.requestMultiplayerEntry();
+    store.enterMultiplayer();
     expect(useAppStore.getState().screen).toBe('lobby');
     expect(useAppStore.getState().openOverlays.identityModal).toBe(false);
-    expect(useAppStore.getState().pendingMultiplayerEntry).toBe(false);
 
     const deferredAction = vi.fn();
     store.requestIdentityThen(deferredAction);
@@ -175,6 +174,8 @@ describe('useAppStore capability gating & state transitions', () => {
     expect(useAppStore.getState().pendingIdentityAction).toBe(deferredAction);
 
     store.setIdentity(MOCK_IDENTITY);
+    expect(useAppStore.getState().screen).toBe('lobby');
+    expect(useAppStore.getState().pendingIdentityAction).toBe(deferredAction);
     const consumed = useAppStore.getState().consumePendingIdentityAction();
     expect(consumed).toBe(deferredAction);
     expect(useAppStore.getState().openOverlays.identityModal).toBe(false);

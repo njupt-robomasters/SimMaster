@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import React, { act } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { mockHudCanvas } from './hudCanvas';
+import { click, createUiTestRoot, setRangeValue } from './uiTestRoot';
 import {
   MatchStage,
   type MatchRobotSnapshot,
@@ -9,12 +10,12 @@ import {
 } from '@/contracts';
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
 import { McuHilClient } from '@/app/runtime/McuHilClient';
-import { I18nProvider } from '@/i18n';
 import { InputAdapter } from '@/input';
 import { resolveRobotLedState } from '@/sim/sessionFrameAssembler';
 import { RefereeBuffKind } from '@/sim/referee/RuleSet2027';
 import { WebLocalSession } from '@/sim/WebLocalSession';
 import { PhysicsBridge } from '@/sim/physics/PhysicsBridge';
+import type { MujocoWorkerInbound } from '@/sim/physics/MujocoDirectCore';
 import { RobotManifestRegistry } from '@/sim/RobotManifestRegistry';
 import { useAppStore } from '@/store';
 import { canOpenRespawnModal } from '@/ui/ArenaViewport';
@@ -110,50 +111,15 @@ function makeSnapshot(overrides: Partial<MatchSnapshot> = {}): MatchSnapshot {
   };
 }
 
-let hostEl: HTMLDivElement | null = null;
-let root: Root | null = null;
-
-function mount(node: React.ReactElement): HTMLDivElement {
-  hostEl = document.createElement('div');
-  document.body.appendChild(hostEl);
-  root = createRoot(hostEl);
-  act(() => {
-    root!.render(<I18nProvider language="zh-CN">{node}</I18nProvider>);
-  });
-  return hostEl;
-}
-
-function setRangeValue(input: HTMLInputElement | null, value: string): void {
-  expect(input).not.toBeNull();
-  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
-  act(() => {
-    setter?.call(input, value);
-    input!.dispatchEvent(new Event('input', { bubbles: true }));
-    input!.dispatchEvent(new Event('change', { bubbles: true }));
-  });
-}
-
-function click(el: Element | null): void {
-  expect(el).not.toBeNull();
-  act(() => {
-    el!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-  });
-}
+const { mount, unmount } = createUiTestRoot();
 
 beforeEach(() => {
   useAppStore.getState().resetStore();
   useAppStore.getState().setLanguage('zh-CN');
 });
 
-afterEach(() => {
-  if (root) {
-    act(() => root!.unmount());
-    root = null;
-  }
-  if (hostEl) {
-    hostEl.remove();
-    hostEl = null;
-  }
+afterEach(async () => {
+  await unmount();
   useAppStore.getState().resetStore();
   vi.restoreAllMocks();
 });
@@ -169,9 +135,12 @@ describe('WT-43 Legacy P0 & P1 Regressions Suite', () => {
         stage: MatchStage.InProgress,
         elapsedSeconds: 30,
         redGold: 500,
-        robots: [makeRobot({ robotId: 3, isAlive: false, hp: 0, isOnline: true, level: 1 })],
+        robots: [makeRobot({ robotId: 3, isAlive: false, hp: 0, isOnline: true, level: 1, respawnRemainingSeconds: 5 })],
       });
       expect(canOpenRespawnModal(deadSnap, 3)).toBe(true);
+      expect(canOpenRespawnModal({
+        ...deadSnap, robots: [{ ...deadSnap.robots[0], respawnRemainingSeconds: 0 }],
+      }, 3)).toBe(false);
 
       // Insufficient gold during InProgress (cost = ceil(30/60)*80 + 1*20 = 100)
       expect(canOpenRespawnModal({ ...deadSnap, redGold: 99 }, 3)).toBe(false);
@@ -217,11 +186,13 @@ describe('WT-43 Legacy P0 & P1 Regressions Suite', () => {
       adapter.dispose();
     });
 
-    it('ArenaHudRoot quick-key F1 while alive does not emit supplyModal="respawn"', () => {
+    it('ArenaHudRoot quick-key F1 while alive does not emit supplyModal="respawn"', async () => {
+      const { cleared } = mockHudCanvas();
       const aliveSnap = makeSnapshot({ robots: [makeRobot({ robotId: 3, isAlive: true })] });
       const onSupplyModalChange = vi.fn();
+      const onPlayerAction = vi.fn();
 
-      const container = mount(
+      const container = await mount(
         <ArenaHudRoot
           snapshot={aliveSnap}
           viewerTeam="red"
@@ -247,15 +218,22 @@ describe('WT-43 Legacy P0 & P1 Regressions Suite', () => {
           }}
           minimapVisibility={2}
           onSupplyModalChange={onSupplyModalChange}
+          onPlayerAction={onPlayerAction}
         />,
       );
 
-      // Trigger F1 via any button with F1 text if rendered, or verify no respawn modal opens
+      expect(cleared).toContain(container.querySelector('[data-heat-reticle-canvas]'));
+      expect(cleared).toContain(container.querySelector('[data-hit-feedback-overlay]'));
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { code: 'F1', bubbles: true, cancelable: true }));
+      });
       const f1Btn = Array.from(container.querySelectorAll('button')).find((b) =>
-        b.textContent?.includes('F1'),
+        /\bF1\b/.test(b.textContent ?? ''),
       );
-      if (f1Btn) click(f1Btn);
+      if (f1Btn) await click(f1Btn);
       expect(onSupplyModalChange).not.toHaveBeenCalledWith('respawn');
+      expect(onPlayerAction).not.toHaveBeenCalledWith('buy-respawn');
+      expect(container.querySelector('[data-respawn-screen]')).toBeNull();
     });
   });
 
@@ -334,25 +312,23 @@ describe('WT-43 Legacy P0 & P1 Regressions Suite', () => {
       adapter.dispose();
     });
 
-    it('Heavy (#1) I-key switches directly from P (playerSettings) and H (hp) to 42mm supply modal without stacking', () => {
+    it('Heavy (#1) I-key switches directly from P (playerSettings) and H (hp) to 42mm supply modal without stacking', async () => {
+      mockHudCanvas();
       const heroSnap = makeSnapshot({
         robots: [makeRobot({ robotId: 1, isAlive: true })],
       });
-      let modalState: 'none' | 'ammo' | 'hp' | 'respawn' = 'none';
-      const setModal = vi.fn((next: 'none' | 'ammo' | 'hp' | 'respawn') => {
-        modalState = next;
-      });
+      const setModal = vi.fn();
 
       useAppStore.getState().openOverlay('playerSettings');
       expect(useAppStore.getState().openOverlays.playerSettings).toBe(true);
 
-      mount(
+      const renderHero = (activeSupplyModal: 'none' | 'hp') => mount(
         <ArenaHudRoot
           snapshot={heroSnap}
           viewerTeam="red"
           localRobotId={1}
           cameraMode={1}
-          activeSupplyModal={modalState}
+          activeSupplyModal={activeSupplyModal}
           onSupplyModalChange={setModal}
           renderStats={{
             backendId: 'three-webgl2',
@@ -376,50 +352,21 @@ describe('WT-43 Legacy P0 & P1 Regressions Suite', () => {
         />,
       );
 
+      await renderHero('none');
       // Press I while P is open -> closes playerSettings and opens 'ammo'
       act(() => {
         window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyI', bubbles: true, cancelable: true }));
       });
       expect(useAppStore.getState().openOverlays.playerSettings).toBe(false);
+      expect(setModal).toHaveBeenCalledTimes(1);
       expect(setModal).toHaveBeenLastCalledWith('ammo');
 
       // Re-render with H ('hp') open, press I -> switches directly to 'ammo'
-      act(() => {
-        root!.render(
-          <I18nProvider language="zh-CN">
-            <ArenaHudRoot
-              snapshot={heroSnap}
-              viewerTeam="red"
-              localRobotId={1}
-              cameraMode={1}
-              activeSupplyModal="hp"
-              onSupplyModalChange={setModal}
-              renderStats={{
-                backendId: 'three-webgl2',
-                backendBadge: 'WebGL2',
-                gpuName: 'Test',
-                fps: 60,
-                frameTimeMs: 16.6,
-                drawCalls: 1,
-                triangles: 100,
-                activeArenaId: 'rmuc2027_7v7',
-              }}
-              perf={{
-                worldTimeScale: 1,
-                localRobotTimeScale: 1,
-                physicsStepMs: 1,
-                physicsHz: 60,
-                isLocalSlowdownActive: false,
-                engineBackend: 'fallback-kinematic',
-              }}
-              minimapVisibility={2}
-            />
-          </I18nProvider>,
-        );
-      });
+      await renderHero('hp');
       act(() => {
         window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyI', bubbles: true, cancelable: true }));
       });
+      expect(setModal).toHaveBeenCalledTimes(2);
       expect(setModal).toHaveBeenLastCalledWith('ammo');
     });
   });
@@ -516,7 +463,7 @@ describe('WT-43 Legacy P0 & P1 Regressions Suite', () => {
   });
 
   describe('P1 #10 & P0 #5: QuickSimPopover Paused lock + live MCU config without cold reboot + in-place pose/Z/pitch preservation', () => {
-    it('locks vehicle selector on BOTH MatchStage.Paused and MatchStage.InProgress, and updates MCU electrical/power/dispersion sliders in-place without mcuStartHil', () => {
+    it('locks vehicle selector on BOTH MatchStage.Paused and MatchStage.InProgress, and updates MCU electrical/power/dispersion sliders in-place without mcuStartHil', async () => {
       useAppStore.getState().setMatchSnapshot(makeSnapshot({ stage: MatchStage.Paused }));
       useAppStore.getState().setLease({
         activeControllerClientId: 'self',
@@ -534,7 +481,7 @@ describe('WT-43 Legacy P0 & P1 Regressions Suite', () => {
       vi.spyOn(simMasterRuntime.localEngine, 'mcuStartHil').mockImplementation(startHilSpy);
       vi.spyOn(simMasterRuntime.localEngine, 'sendMcuUpdateConfig').mockImplementation(updateConfigSpy);
 
-      const container = mount(
+      const container = await mount(
         <QuickSimPopover
           onClose={() => {}}
           controlSourceOverride="mcu"
@@ -567,8 +514,8 @@ describe('WT-43 Legacy P0 & P1 Regressions Suite', () => {
         Array.from(energyCard.querySelectorAll('button[role="switch"]')).find((b) =>
           b.parentElement?.textContent?.includes('超级电容'),
         ) ?? null;
-      click(unlimitedBtn);
-      click(superCapBtn);
+      await click(unlimitedBtn);
+      await click(superCapBtn);
 
       const spreadCard = container.querySelector('[data-sim-card="mcu-spread"]')!;
       const speedRangeSlider = spreadCard.querySelector<HTMLInputElement>('input[type="range"][min="0"][max="5"]');
@@ -588,6 +535,9 @@ describe('WT-43 Legacy P0 & P1 Regressions Suite', () => {
         muzzleSpeedRangeMps: 1.5,
         ballisticDispersionDistM: 14,
       });
+      act(() => useAppStore.getState().setMatchSnapshot(makeSnapshot({ stage: MatchStage.InProgress })));
+      expect(container.querySelector<HTMLSelectElement>('select[aria-label="当前战车"]')?.disabled).toBe(true);
+      expect(startHilSpy).not.toHaveBeenCalled();
     });
 
     it('preserves elevated (x, y, z), yaw, gimbalWorldYawRad, and gimbalPitchRad across in-place vehicle switch and forwards them to worker set-pose', async () => {
@@ -628,11 +578,11 @@ describe('WT-43 Legacy P0 & P1 Regressions Suite', () => {
       session.dispose();
 
       // Verify PhysicsBridge forwards non-zero z, gimbalWorldYawRad, and gimbalPitchRad in worker `set-pose`
-      const postedMessages: unknown[] = [];
+      const postedMessages: MujocoWorkerInbound[] = [];
       const fakeWorker = {
         onmessage: null as ((ev: MessageEvent) => void) | null,
         onerror: null as ((ev: ErrorEvent) => void) | null,
-        postMessage: (msg: unknown) => {
+        postMessage: (msg: MujocoWorkerInbound) => {
           postedMessages.push(msg);
         },
         terminate: () => {},
@@ -640,38 +590,36 @@ describe('WT-43 Legacy P0 & P1 Regressions Suite', () => {
       const bridge = new PhysicsBridge({
         enableWasmWorker: true,
         workerFactory: () => fakeWorker as unknown as Worker,
+        fetchImpl: async () => new Response('<mujoco><worldbody/></mujoco>'),
       });
       const manifest = new RobotManifestRegistry().getSync('wheel_leg');
-      bridge.spawnRobot(3, manifest, {
+      await bridge.loadArena('lab_flat', 3, manifest);
+      await bridge.waitForPendingLoad();
+      const load = postedMessages.find((msg) => msg.type === 'load-scene');
+      expect(load).toBeDefined();
+      const spawn = {
         position: { x: 2.5, y: -1.0, z: 0.85 },
         yawRad: 0.9,
         gimbalWorldYawRad: 1.4,
         gimbalPitchRad: -0.22,
-      });
-      // Simulate worker ready & invoke postWorkerSpawnPose via spawnRobot when wasmReady=true
-      (bridge as unknown as { worker: unknown; wasmReady: boolean; localRobotId: number }).worker = fakeWorker;
-      (bridge as unknown as { wasmReady: boolean }).wasmReady = true;
-      (bridge as unknown as { localRobotId: number }).localRobotId = 3;
-      bridge.spawnRobot(3, manifest, {
-        position: { x: 2.5, y: -1.0, z: 0.85 },
-        yawRad: 0.9,
-        gimbalWorldYawRad: 1.4,
-        gimbalPitchRad: -0.22,
-      });
-
-      const setPoseMsg = postedMessages.find(
-        (m) => typeof m === 'object' && m !== null && (m as { type?: string }).type === 'set-pose',
-      ) as {
-        position: { x: number; y: number; z: number };
-        yawRad: number;
-        gimbalWorldYawRad: number;
-        gimbalPitchRad: number;
       };
-      expect(setPoseMsg).toBeDefined();
-      expect(setPoseMsg.position.z).toBeCloseTo(0.85, 3);
-      expect(setPoseMsg.yawRad).toBeCloseTo(0.9, 3);
-      expect(setPoseMsg.gimbalWorldYawRad).toBeCloseTo(1.4, 3);
-      expect(setPoseMsg.gimbalPitchRad).toBeCloseTo(-0.22, 3);
+      const poses = () => postedMessages.filter((msg) => msg.type === 'set-pose');
+      bridge.spawnRobot(3, manifest, spawn);
+      expect(poses()).toHaveLength(0);
+      fakeWorker.onmessage?.(new MessageEvent('message', {
+        data: { type: 'scene-loaded', requestId: load!.requestId, ok: true },
+      }));
+      expect(bridge.isWasmReady()).toBe(true);
+      expect(poses()).toHaveLength(1);
+      bridge.spawnRobot(3, manifest, spawn);
+      expect(poses()).toHaveLength(2);
+      for (const setPoseMsg of poses()) {
+        expect(setPoseMsg).toBeDefined();
+        expect(setPoseMsg.position.z).toBeCloseTo(0.85, 3);
+        expect(setPoseMsg.yawRad).toBeCloseTo(0.9, 3);
+        expect(setPoseMsg.gimbalWorldYawRad).toBeCloseTo(1.4, 3);
+        expect(setPoseMsg.gimbalPitchRad).toBeCloseTo(-0.22, 3);
+      }
 
       bridge.dispose();
     });

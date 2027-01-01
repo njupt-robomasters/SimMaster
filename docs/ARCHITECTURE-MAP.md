@@ -12,21 +12,28 @@ markmap:
 ## 1. 网页前端 (`web/`)
 - **技术栈**：Vite 6 · React 19 · TypeScript 5 · Zustand 5 · Tailwind v4
 - **应用编排 (`src/app/`)**
-  - `SimMasterRuntime`：主循环、模式切换（直控 / 本地引擎 HIL / 联机）
-  - 资产冷启预加载（分阶段 Stage 0..3、首帧就绪门槛、零黑屏切换）
+  - [前端契约](../web/src/contracts/MODULE.md) 将引擎信封和 MCU 载荷分开定义。[国际化](../web/src/i18n/MODULE.md) 统一词典和比赛、战车通知。
+  - [应用运行时](../web/src/app/MODULE.md) 由 `SimMasterRuntime` 组织启动、切图、音频和领域命令。`ArenaViewportController` 持有唯一帧循环，`runtime/viewport/` 协调场景、HUD、HIL 与相机。
+  - [状态与动作](../web/src/store/MODULE.md)：`initialState` 负责冷启与重置，`useAppStore` 组合各领域动作。席位、车型与控制源一次提交，供 HIL 同步订阅
+  - [资产管理](../web/src/assets/MODULE.md) 按清单分四阶段预加载，分开管理目录、分包、单文件和持久缓存。`sim/robotZip/` 校验用户战车包的物理与外观资源。
+  - [离线日志](../web/src/logging/MODULE.md) 分开管理写入策略、浏览器钩子和批量落盘。诊断包合并引擎记录，先脱敏再建立 `SUMMARY.md` 的首错、聚合和时间线索引。
   - 三层浏览器持久化
     - 永久身份层（IndexedDB `simmaster-identity`，清缓存与升级豁免）
-    - 同步偏好层（`localStorage`，音量/画质/键位/语言首帧同步）
-    - 会话恢复层（本页 `sessionStorage` 仅凭房号和密码摘要刷新重连，房主按 UID 恢复席位）
+    - `UserPreferencesStore` 合并本地偏好，`UserPreferencesValidation` 校验字段，首帧同步音量、画质、键位和语言
+    - `SessionPersistence` 仅保存本页会话和密码摘要，`SessionRestorePolicy` 核对版本、缓存与有效期，刷新后房主按 UID 恢复席位
 - **渲染抽象与双端引擎 (`src/render/`)**
   - 唯一渲染契约：`IRenderBackend` 接收纯数据 `RenderFrameState`（右手 Z-up → 边界转 Y-up）
-  - `ViewportHandoff` 在同一个显示循环内预备候选画布。收到首帧确认后才替换原画布。输入宿主与模拟状态在切换期间保留。
-  - `ThreeJsRenderBackend`：WebGPU 优先，自动回退 WebGL2；主视口 + 低曝光自瞄副相机（`SMIC`）
+  - `ViewportHandoff` 在同一个显示循环内预备候选画布。预热必须在异步等待前还原渲染目标。只有当前场地、尺寸与画布的首帧确认才能解除冻结。输入宿主与模拟状态在切换期间保留。
+  - [Three.js 后端](../web/src/render/MODULE.md) 的 `three/` 管理设备、预热和后处理，`industrial/` 管理低曝光自瞄相机与 `SMIC` 推流。WebGPU 优先，失败后回退 WebGL2。
+  - `model/` 负责文件与贴图解码，`scene/` 组装场地、场馆和道具，`rig/` 同步机器人骨骼与装甲。
   - `RenderShmBackend`：`RenderProtocolClient` 通过 [Render Protocol v2](../proto/render-v2.md) 控制本机原生渲染。Electron 直读 `SMFB` 共享内存，浏览器优先用 WebCodecs 解码 WS 上传来的 H.264/HEVC，无硬件支持时接收 BGRA8。两种传输共用首帧相机序号和切换代次
   - 预留槽位：`wgpu-native`
 - **物理与 2027 裁判 (`src/sim/`)**
-  - Web Worker `mujoco-js`（WASM 物理步进，按 `robot.json` + `mujoco.xml` 声明式驱动）
-  - 2027 官方裁判内核（7V7 / 3V3 / 1V1 / 平地实验室、动态机关道具、热量/功率/增益/复活）
+  - [本机会话](../web/src/sim/MODULE.md) 由 `WebLocalSession` 编排。`session/` 维护机器人与弹道生命周期、比赛投影和物理步进，`camera/` 负责视角切换与镜头采样。
+  - [物理桥](../web/src/sim/physics/MODULE.md) 管理 Worker 和场景代次，分开处理资产收集、输入积压和回包。Worker 依据 `robot.json` 与 `mujoco.xml` 驱动 `mujoco-js`。
+  - [裁判内核](../web/src/sim/referee/MODULE.md) 拆分赛制参数、伤害与补给、占领、复活和结算。[场地道具](../web/src/sim/props/MODULE.md) 按设备接收操作，向裁判与渲染提供同步快照。
+  - `frame/` 组装弹道碰撞与瞄准目标，`coreArm/` 提供机械臂几何与间隙检测。[传感器](../web/src/sim/sensors/MODULE.md) 的反射率仿真和标定共用 `mid360/optics.ts`。
+  - [2027 正赛核查](./specs/2027-RULES-AUDIT.md) 列出各赛制依据、真实输入和模拟边界。`RefereeSnapshotForSync` 将同一裁判结果投影到 HIL 与示波器。
   - 虚拟传感器预览（工业相机成像预设）
 - **跨网联机与身份 (`src/net/`, `src/identity/`)**
   - 无账号 Ed25519 PKCS#8 身份（`.pem` 头部校验 + 公钥派生 12 位 UID）
@@ -34,19 +41,22 @@ markmap:
   - `DumbMqttBus` 并行发布，逐节点验 SUBACK、独立退避重连。目录 `MqttLobbyDirectory` 与房内信令共三条话题，按版本路径隔离
   - `StarRtcTransport.ts` 实现星型连接，客机只连房主。`TurnCredentialResolver` 与大厅共享官方 TURN 预取，冷启动建连最多等 2 秒。原生 ICE 优先直连
   - `SimpleRoomCore` 按代次和已验顺位交接。管理器排除本机卡顿与入场加载，原房主恢复同步并进场后自动收回。断流、全信令丢失、建连三个超时统一在 [netConstants.ts](../web/src/net/netConstants.ts)
+  - [网络层](../web/src/net/MODULE.md) 用 `wire/` 编解码协议，`engine/` 维护本机 WS 请求与流，`sync/` 处理比赛、战斗和运动快照。
   - `MultiplayerSessionBridge` 同步四通道。Ch0 位姿 30 Hz、关节 10 Hz，Ch1 裁判 2/10 Hz，Ch2 开火命中去重，Ch3 单往返入房、房管与电控自绘
-  - 房主负责比赛和 BGM 时钟，客机平滑校正能量机关相位。本机慢只影响本车
+  - 房主负责比赛和 BGM 时钟，客机平滑校正能量机关相位。本机慢只影响本车。本地战车调参留在本机，房主只广播共同规则。
+  - `ownerUid` 标识永久房主，`hostUid` 标识当前执权者。代理只可移交执权，房主身份随已核验的永久移交更新。
 - **HUD 与交互 (`src/ui/`, `src/input/`, `src/audio/`)**
-  - 1:1 对齐 2027 官方选手端 HUD（小地图、准星、状态栏、极简 4 项 `F12` 帮助、设置面板）
-  - 键鼠 / 手柄 / 移动触控输入 + 联机同步 BGM 与无损音效
+  - [前端界面](../web/src/ui/MODULE.md) 的 `ArenaViewport` 组合视口、操作和裁判 HUD。`viewport/` 处理生命周期与输入，`hud/markers/` 和 `hud/settlement/` 负责标记投影和结算。键鼠、触控和 VT13 各有独立适配层。
+  - 战车控制与外设分别在 `arena/quickSim/`、`arena/peripherals/`，资产缓存与示波器分属 `panels/assetsCache/` 和 `panels/oscilloscope/`。
+  - [输入适配](../web/src/input/MODULE.md) 将浏览器事件、按键绑定与逐帧采样分离，键鼠、手柄与触控共用输入契约。[音频管理](../web/src/audio/MODULE.md) 分开调度联机背景音乐、阶段提示与并发音效，共享解码缓存。
 
 ## 2. 桌面壳 (`desktop/`)
 - **架构**：Electron 35（Windows / Linux / macOS arm64），不承载物理/裁判/联机业务逻辑
 - **核心模块**
-  - `main.cjs`：单实例锁、禁 Windows EcoQoS、拉起嵌入式 `SimMaster.Engine`、`simmaster://` 深链
+  - [桌面入口](../desktop/MODULE.md) `main.cjs` 管理单实例锁、退出和 Windows EcoQoS。窗口、深链及内置引擎分别由 `desktop-window`、`desktop-protocol` 与 `embedded-engine` 管理
   - `preload.cjs`：经 `contextBridge` 暴露 `window.simmasterDesktop`（GPU 选择、SHM 帧、缓存清理）
   - `shm-bridge.cjs` 只读映射 v2 `SMFB` 双槽，在 64 字节头两次验序后由预加载脚本直接上传已绑定的 WebGL2 纹理。Canvas2D 路径使用像素副本
-  - `updater.cjs` & `logger.cjs`：GitHub Releases 校验更新与滚动日志
+  - `updater.cjs` 按版本选择、下载校验、解压和替换回滚四步更新。退房与重启由 `desktop-updates` 协调，`logger.cjs` 写滚动日志
 
 ## 3. 无头本地引擎 (`backend/engine/`)
 
@@ -62,6 +72,7 @@ markmap:
   - MID-360 独立线程按物理位姿对场地几何批量发射射线，通过 Livox UDP 发送点云与 IMU。
 
 ## 4. 原生光追渲染器 (`backend/render/`)
+- [原生模块](../backend/render/MODULE.md) 的 `platform/` 分离系统监测、窗口输入和设备初始化，`assets/` 管理场景导入与驻留，`pipeline/` 管理绘制和后处理，`ipc/` 处理宿主会话。
 - **技术栈**：Windows D3D12 与 Linux Vulkan 使用 C++17 / HLSL + Diligent Engine。macOS 14+ Apple Silicon 使用 Objective-C++ / Metal / MSL，无需窗口或额外运行库
 - **产物命名**：全小写 `render` / `render.exe`（产物 `build/render/<rid>/`）
 - **数据流**：共用 `assets/`（Meshopt + WebP），`SRF2` 传输相机、机器人、动态赛场和增量弹丸状态。渲染边界统一从 Z-up 转 Y-up，按设备能力启用光追。主相机双槽异步回读，副相机以独立节拍读取物理位姿并通过共享内存交付。比赛 HUD 归前端管理
@@ -78,7 +89,8 @@ markmap:
   - `doctor`（工具链体检）、`build` / `test` / `ci`（按模块细分）、`web` / `desktop` / `package` / `clean`
   - [`package engine`](./specs/MCU-DESKTOP.md#浏览器配合独立引擎) 复用原生构建，组装 `SimMaster-Engine-<ver>-<rid>.zip`，从中文空格目录冷启。包根放置 Engine 和 `openocd_proxy/`，`runtime/` 含 render、QEMU、MuJoCo、板卡与挂载脚本，运行数据默认写在包内 `user_data/`
 - `build qemu` 只编译 `arm-softmmu`。上游缓存在 `tools/cache/qemu/`，输出到 `build/qemu/<rid>/`，配套源码归档按成品指纹校验
-- [ci.yml](../.github/workflows/ci.yml) 接收面向 `master` 的 PR、`master` 推送和手动验证。普通分支推送不自动构建。`scripts/ci-path-filter.mjs` 先按路径划分 Web、Engine、render 和 MCU，再计算打包依赖。`CI Gate` 汇总所选任务。
+- [工具脚本](../scripts/MODULE.md) 通过 `native-toolchain.mjs` 统一发现编译器、生成器与编译缓存，`render-staging.mjs` 校验平台二进制与可执行权限。
+- [ci.yml](../.github/workflows/ci.yml) 接收面向 `master` 或 `refactor/**` 基线的 PR、`master` 推送和手动验证。普通分支推送不自动构建。`scripts/ci-path-filter.mjs` 先按路径划分 Web、Engine、render 和 MCU，再计算打包依赖。`CI Gate` 汇总所选任务。
 - [_build-web.yml](../.github/workflows/_build-web.yml) 从 `scripts/ci-check.mjs` 选择类型、构建与核心单测，将已测 Web 产物与版本戳共享给预览和打包。[_preview-web.yml](../.github/workflows/_preview-web.yml) 在 Web 变更时部署 Cloudflare Pages，同仓 PR 原地更新短哈希链接，合入后部署 Pages `canary` 分支并刷新 `canary.simmaster.app`。
 - [_build-native.yml](../.github/workflows/_build-native.yml) 默认按 `windows-x64`、`linux-x64` 构建、测试并按需打包，`macos-arm64` 仅在显式指定时启用（仓库变量 `INCLUDE_MACOS=true`、PR 标签 `include-macos` 或手动 `workflow_dispatch`）。PR 预览包按路径或本次修订已有的 `package-preview` 标签生成。合入的 Git 树与已验收的同仓 PR 一致且验收记录有效时，跳过重复打包。
 - [release.yml](../.github/workflows/release.yml) 仅由 `v*` 标签触发独立洁净全量构建。默认核对 Web 与 Windows/Linux 共 7 份 ZIP（设 `INCLUDE_MACOS=true` 时核对含 macOS 共 10 份）及 `SHA256SUMS.txt`，发布 GitHub Release 后从该版 Web ZIP 部署 Pages。

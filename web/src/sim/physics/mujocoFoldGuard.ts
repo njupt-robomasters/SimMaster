@@ -9,8 +9,8 @@ import type { FoldBinding, GimbalFoldState, RobotModelBindings } from './mujocoW
 const CONTACT_MARGIN_M = 0.006;
 // The display mesh extends ~0.5 mm beyond the simplified collision hull near
 // the yaw bearing. Account for that gap even for a *positive* MuJoCo distance.
-const VISUAL_PAD_M = 0.001;
-const MAX_TRAVEL_M = CONTACT_MARGIN_M - VISUAL_PAD_M;
+export const FOLD_VISUAL_PAD_M = 0.001;
+const MAX_TRAVEL_M = CONTACT_MARGIN_M - FOLD_VISUAL_PAD_M;
 
 /** Limit travel per step at low openings. A 6 m/s approach otherwise covers
  * 15 mm before MuJoCo can react to a 20 mm lintel, even with the turret still. */
@@ -138,55 +138,4 @@ export function applyGuardedFold(
   }
   state.foldState = next;
   return true;
-}
-
-/** MuJoCo integrates *after* its contact pass. Chassis inertia, notably tipping
- * under braking, can still carry a stationary turret into the ceiling. Project
- * only that small solver residual along the contact normal, never the wheels'
- * floor contacts or the tangential drive velocity needed to back out. */
-export function projectFoldContacts(
-  mj: DirectControllerContext['mj'], model: MjModel, data: MjData,
-  bindings: RobotModelBindings, arena: ArenaId,
-): void {
-  const { foldBinding, rootQposAdr: root, rootDofAdr: dof } = bindings;
-  if (!foldBinding) return;
-  const position = data.qpos;
-  if (!needsLowProfileTunnel(arena, position[root], position[root + 1], position[root + 2])) return;
-  for (let pass = 0; pass < 3; pass++) {
-    mj.mj_fwdPosition(model, data);
-    const body = model.geom_bodyid;
-    const contacts = data.contact;
-    let depth = 0, nx = 0, ny = 0, nz = 0;
-    try {
-      for (let i = 0; i < data.ncon; i++) {
-        const c = contacts.get(i);
-        if (!c) continue;
-        try {
-          if (VISUAL_PAD_M - c.dist <= depth) continue;
-          const a = body[c.geom1], b = body[c.geom2];
-          const sign = foldBinding.movingBodies.has(b) && a === 0 ? 1 :
-            foldBinding.movingBodies.has(a) && b === 0 ? -1 : 0;
-          if (!sign) continue;
-          const normal = c.frame;
-          nx = sign * normal[0];
-          ny = sign * normal[1];
-          nz = sign * normal[2];
-          depth = VISUAL_PAD_M - c.dist;
-        } finally {
-          c.delete();
-        }
-      }
-    } finally {
-      contacts.delete();
-    }
-    if (!depth) break;
-    const { qpos, qvel } = data;
-    const inward = Math.min(0, nx * qvel[dof] + ny * qvel[dof + 1] + nz * qvel[dof + 2]);
-    qpos[root] += nx * depth;
-    qpos[root + 1] += ny * depth;
-    qpos[root + 2] += nz * depth;
-    qvel[dof] -= nx * inward;
-    qvel[dof + 1] -= ny * inward;
-    qvel[dof + 2] -= nz * inward;
-  }
 }

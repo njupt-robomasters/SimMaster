@@ -19,6 +19,7 @@ export function pairedEndpoint(address: string, token: string) {
 }
 
 const httpOptions = { credentials: 'omit', redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer' } as const;
+const requestTimeout = () => AbortSignal.timeout(15_000);
 
 // Only called for an explicitly selected local engine. No cookies or persistent credentials.
 export async function requestLocalSession(port: number, timeoutMs: number, signal?: AbortSignal): Promise<string> {
@@ -54,7 +55,7 @@ export class EngineHttpClient implements EngineAssetTransport {
     const headers = new Headers(init.headers);
     headers.set('Authorization', 'Bearer ' + this.token);
     const res = await fetch('http://' + this.address + '/v1/' + path, {
-      signal: AbortSignal.timeout(15_000), ...init, ...httpOptions, headers,
+      ...init, ...httpOptions, headers, signal: init.signal ?? requestTimeout(),
     });
     if (!res.ok) throw new Error('Engine request failed (' + res.status + ')');
     return res;
@@ -89,13 +90,23 @@ export class EngineHttpClient implements EngineAssetTransport {
     if (response.status !== 204) throw new Error('Engine asset commit failed');
   }
 
-  async lan(enabled?: boolean): Promise<EngineLanStatus> {
+  /** The standalone engine exposes this endpoint only on its authenticated loopback listener. */
+  async shutdown(): Promise<void> {
+    const response = await this.request('exit', { method: 'POST' });
+    if (response.status !== 204) throw new Error('Engine shutdown was not acknowledged');
+  }
+
+  async lan(enabled?: boolean, signal?: AbortSignal): Promise<EngineLanStatus> {
     const headers = new Headers();
     if (this.assetSession) headers.set('X-SimMaster-Client', this.assetSession);
     if (enabled !== undefined) headers.set('Content-Type', 'application/json');
-    const response = await this.request('lan', enabled === undefined ? { headers } : {
-      method: 'POST', headers, body: JSON.stringify({ enabled }),
-    });
+    const init: RequestInit = { headers };
+    if (enabled !== undefined) {
+      init.method = 'POST';
+      init.body = JSON.stringify({ enabled });
+    }
+    if (signal) init.signal = AbortSignal.any([signal, requestTimeout()]);
+    const response = await this.request('lan', init);
     return response.json();
   }
 }

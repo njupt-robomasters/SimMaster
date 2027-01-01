@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { AlertTriangle, RefreshCw, X } from 'lucide-react';
 import type { AssetLoadProgress } from '@/contracts';
 import { isElectronShell } from '@/app/PlatformShellAdapter';

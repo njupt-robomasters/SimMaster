@@ -4,7 +4,6 @@ import { spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
 import { desktopLayout } from './desktop-layout.mjs';
 import { resolvePythonCommand } from './release-archive.mjs';
 
@@ -102,31 +101,22 @@ async function verifyHandshake(base, health) {
 }
 
 async function verifyHost(engine, options) {
-  const { launch } = await import('./mcu-lab.mjs');
-  const args = ['--port', '0', '--loopback-only', '--idle-timeout-ms', '1000'];
-  const listening = Promise.withResolvers();
-  const server = launch(engine, [...args, '--exit-on-stdin-eof'], {
-    ...options, timeout: 30000, onText(text) {
-      const match = text.match(/listening on (http:\/\/127\.0\.0\.1:\d+)/);
-      if (match) listening.resolve(match[1]);
-    },
-  });
+  const { launchEngine } = await import('./engine-startup.mjs');
+  const args = ['--headless=new', '--mute-audio', '--port', '0', '--loopback-only', '--idle-timeout-ms', '1000'];
+  const server = launchEngine(engine, [...args, '--exit-on-stdin-eof'], { ...options, timeout: 30000 });
   try {
-    const base = await Promise.race([listening.promise, server.done.then(() => {
-      throw new Error('Engine exited before opening a loopback port.');
-    }), delay(20000, null, { ref: false })]);
-    assert.ok(base && Number(new URL(base).port) > 0, 'Expected a random loopback port');
+    const { base, port } = await server.ready;
     const status = await fetch(base + '/', { signal: AbortSignal.timeout(5000) });
     assert.equal(status.status, 200);
     const page = await status.text();
     assert.match(page, /SimMaster Engine/);
-    assert.ok(page.includes(new URL(base).port), 'Status page port');
+    assert.ok(page.includes(String(port)), 'Status page port');
     const response = await fetch(base + '/health', { signal: AbortSignal.timeout(5000) });
     assert.equal(response.status, 200);
     const health = await response.json();
     assert.equal(health.ok, true);
     assert.equal(health.pid, server.child.pid);
-    assert.equal(health.port, Number(new URL(base).port));
+    assert.equal(health.port, port);
     assert.match(invoke(engine, args, options, 1), /already running/i);
     await verifyHandshake(base, health);
     console.log('[package-engine] GET /, /health, exclusive launch and authenticated runtime discovery passed.');
@@ -163,7 +153,7 @@ export async function verifyEngineArchive(archive, { spec }, desktop = false) {
       assert.match(invoke(path.join(target, 'runtime', 'qemu', spec.qemuBin), ['-machine', 'help'], options),
         /^simmaster-stm32\s/m);
       assert.match(invoke(path.join(target, 'runtime/render', spec.renderBin),
-        ['--headless', '--mute-audio', '--no-activate', '--help'], options), /--headless/);
+        ['--headless=new', '--mute-audio', '--no-activate', '--help'], options), /--headless/);
       await verifyHost(path.join(target, spec.engineBin), options);
     }
     const leakedFiles = [];

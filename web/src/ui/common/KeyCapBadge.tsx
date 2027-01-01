@@ -1,4 +1,3 @@
-import React from 'react';
 import { buildChamferClipPath } from './ChamferPanel';
 
 export interface KeyCapBadgeProps {

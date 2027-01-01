@@ -3,7 +3,8 @@ export function configure(urls) {
   const relays = urls.map((url, i) => ({ id: 'local' + i, kind: 'mqtt', url, enabled: true }));
   localStorage.setItem('simmaster.relays.v1', JSON.stringify(relays));
   localStorage.setItem('simmaster.language', 'zh-CN');
-  localStorage.setItem('simmaster.prefs.v1', JSON.stringify({ version: 1, language: 'zh-CN',
+  localStorage.setItem('simmaster.prefs.v1', JSON.stringify({
+    ...JSON.parse(localStorage.getItem('simmaster.prefs.v1') ?? '{}'), version: 1, language: 'zh-CN',
     renderQuality: { preset: 'low', maxFps: 60, msaa: false, shadows: false, bloom: false, planarReflections: false } }));
 
   // Headless Chrome cannot provide desktop pointer lock. Exercise the app's built-in capture path.
@@ -43,8 +44,10 @@ export function configure(urls) {
   window.fetch = (target, options) => {
     const url = new URL(target?.url ?? target, location.href);
     if (url.pathname === '/api/turn-credentials') return Promise.resolve(Response.json({ iceServers: [] }));
-    // No engine on this fixture. Avoid contacting any local engine running in another workspace.
-    if (url.hostname === '127.0.0.1' && url.port !== location.port) return Promise.reject(new TypeError('Offline'));
+    // Only the native scenario can grant access to its own temporary engine.
+    if (url.hostname === '127.0.0.1' && url.port !== location.port && url.port !== probe.enginePort) {
+      return Promise.reject(new TypeError('Offline'));
+    }
     return fetch(target, options);
   };
   const raf = window.requestAnimationFrame.bind(window);
@@ -69,6 +72,10 @@ export async function observe() {
   if (!store || !runtime) throw Error('Missing shared runtime or store in App bundle');
   const { multiplayer: mp, session } = runtime;
   const { probe } = window;
+  probe.connectEngine = port => {
+    probe.enginePort = String(port);
+    return runtime.localEngine.connectToPort(port).then(() => runtime.localEngine.isConnected());
+  };
   const state = () => store.getState(), room = () => mp.getSnapshot(), match = () => session.getLatestMatchSnapshot();
   Object.assign(window, { state, room, match, mp, session, cmd: state().commands,
     pilot: () => room().members.find(m => m.uid === state().identity.publicPlayerId),

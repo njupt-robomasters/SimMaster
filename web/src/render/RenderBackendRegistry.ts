@@ -296,13 +296,6 @@ export class RenderBackendRegistry {
 
 export const defaultRenderBackendRegistry = new RenderBackendRegistry();
 
-export function createRenderBackend(
-  id: RenderBackendId,
-  options?: RenderBackendFactoryOptions,
-): IRenderBackend {
-  return defaultRenderBackendRegistry.create(id, options);
-}
-
 export function createRenderBackendAsync(
   id: RenderBackendId,
   options?: RenderBackendFactoryOptions,

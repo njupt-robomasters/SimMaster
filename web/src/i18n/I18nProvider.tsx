@@ -76,10 +76,6 @@ export function detectInitialLanguagePreference(): LanguagePreference {
   return 'auto';
 }
 
-export function detectInitialLanguage(): SupportedLanguage {
-  return resolveLanguagePreference(detectInitialLanguagePreference());
-}
-
 export async function loadLanguageDictionary(
   lang: SupportedLanguage,
   baseUrl = './assets/i18n'

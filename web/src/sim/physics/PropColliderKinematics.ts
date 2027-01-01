@@ -1,7 +1,7 @@
 import type { MjData, MjModel } from 'mujoco-js';
 import type { RenderPropState } from '@/contracts';
-import type { SerializedArenaGeom } from './ArenaBallisticsCollider';
-import { updatePropTargets } from './mujocoSceneComposer';
+import type { SerializedArenaGeom } from './arenaGeometry';
+import { updatePropTargets } from './mujocoPropJoints';
 import type { PropJointBinding } from './mujocoWorkerTypes';
 
 interface ColliderJoint extends PropJointBinding {

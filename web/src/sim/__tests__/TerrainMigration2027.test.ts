@@ -79,6 +79,125 @@ describe.each(['Ch1', 'Ch3'] as const)('%s terrain handover', path => {
     expect(deputy.getRobotInternal(3)!.experience).toBe(300);
   });
 
+  it('preserves independent grace deadlines and local purchase rights across a paused handover', () => {
+    const host = start();
+    read(host, 12, 6);
+    read(host, 9.2, 0);
+    host.advance(0.85);
+    read(host, 0, 0);
+    host.advance(0.34);
+    host.pause();
+    const deputy = transfer(host);
+    deputy.advance(7);
+    const r = deputy.getRobotInternal(3)!;
+    expect(r.rfidMask).toBe(0n);
+    expect(r.activeZoneMask).toBe(5);
+    expect(r.atSupply).toBe(true);
+    deputy.resume();
+    deputy.advance(0.81);
+    expect(r.atSupply).toBe(false);
+    expect(r.activeZoneMask).toBe(4);
+    expect(r.canBuyHere).toBe(true);
+    transfer(deputy, host);
+    expect(host.getRobotInternal(3)!.canBuyHere).toBe(true);
+    host.advance(0.85);
+    expect(host.getRobotInternal(3)!.canBuyHere).toBe(false);
+    expect(host.getRobotInternal(3)!.activeZoneMask).toBe(0);
+  });
+
+  it('keeps the defender queue in arrival order and transfers the unspent team reserve once', () => {
+    const host = start();
+    const fort = { x: 7.45, y: 0, z: 0.16 };
+    const positions = new Map([[103, { x: 3.1, y: 3.86, z: 0.35 }], [4, fort]]);
+    host.updateField(positions);
+    positions.set(7, fort);
+    host.updateField(positions);
+    positions.set(3, fort);
+    host.updateField(positions);
+    host.advance(5);
+    expect(host.isFortressActive(4)).toBe(true);
+    expect(host.tryFire(4, 20).allowed).toBe(true);
+    expect(host.getSnapshot().redFortressAmmo).toBe(99);
+    positions.delete(4);
+    host.updateField(positions);
+    host.advance(0.42);
+    const deputy = transfer(host);
+    deputy.advance(1.57);
+    expect(deputy.getRobotSnapshot(4)!.ammoReserve).toBe(99);
+    expect(deputy.getRobotSnapshot(7)!.ammoReserve).toBe(0);
+    deputy.advance(0.01);
+    expect(deputy.getRobotSnapshot(4)!.ammoReserve).toBe(0);
+    expect(deputy.getRobotSnapshot(7)!.ammoReserve).toBe(99);
+    expect(deputy.getRobotSnapshot(3)!.ammoReserve).toBe(0);
+    deputy.setRobotOnline(7, false);
+    expect(deputy.getRobotSnapshot(3)!.ammoReserve).toBe(99);
+    expect(deputy.getSnapshot().redFortressAmmo).toBe(99);
+  });
+
+  it('separates enemy fortress activation grace from the suspended capture timer', () => {
+    const host = start();
+    host.advance(180);
+    host.updateField(new Map([
+      [3, { x: -7.45, y: 0, z: 0.16 }],
+      [4, { x: -3.1, y: -3.86, z: 0.35 }],
+    ]));
+    host.advance(7);
+    host.updateField(new Map());
+    host.advance(1.6);
+    const deputy = transfer(host);
+    deputy.advance(0.4);
+    expect(deputy.getRobotSnapshot(3)!.captureSeconds).toBeCloseTo(4, 6);
+    expect(deputy.getRobotSnapshot(3)!.captureHoldSeconds).toBe(3);
+    deputy.advance(2.99);
+    transfer(deputy, host);
+    expect(host.getRobotSnapshot(3)!.captureSeconds).toBeCloseTo(4, 6);
+    host.advance(0.01);
+    expect(host.getRobotSnapshot(3)!.captureSeconds).toBe(0);
+    expect(host.openBaseBitmask).toBe(0);
+  });
+
+  it('counts a neutral 3v3 zone to the grace deadline, then keeps its partial progress', () => {
+    const host = start('rmul2027_3v3');
+    read(host, 0, 0);
+    host.advance(0.73);
+    read(host, 0, 3);
+    host.advance(0.46);
+    const deputy = transfer(host);
+    deputy.advance(4.28);
+    const zone = deputy.getSnapshot().controlZones!.find(z => z.id === 2)!;
+    expect(zone.redActive).toBe(false);
+    expect(zone.redCaptureProgressSeconds).toBeCloseTo(2.73, 6);
+    expect(zone.owner).toBe('none');
+  });
+
+  it.each(['road', 'tunnel'])('ignores the 120s cooling duration with %s first', first => {
+    const road = (ref: RefereeEngine2027) => {
+      read(ref, 5.78, 5.04);
+      read(ref, 5.78, 5.9);
+    };
+    const tunnel = (ref: RefereeEngine2027) => {
+      const gate = SEVEN_TUNNEL_GATES[0];
+      for (const index of [-1, 0, 1]) read(ref, gate.centerX, gate.centerY + 0.59 * index, 3, 0);
+    };
+    const host = start();
+    (first === 'road' ? road : tunnel)(host);
+    host.advance(4);
+    const deputy = transfer(host);
+    (first === 'road' ? tunnel : road)(deputy);
+    expect(effect(deputy, 'terrain.DoubleCrossing')).toMatchObject({ value: 0.5, remainingSeconds: 5 });
+  });
+
+  it('uses the original 30s highland reward even when only 1s remains', () => {
+    const host = start();
+    read(host, 5.23, 0);
+    read(host, 3.2, 0);
+    host.advance(29);
+    const deputy = transfer(host);
+    read(deputy, 5.78, 5.04);
+    read(deputy, 5.78, 5.9);
+    expect(effect(deputy, 'terrain.DoubleCrossing')).toMatchObject({ value: 0.5, remainingSeconds: 30 });
+  });
+
   it.each([0, 0.0001])('keeps the separate 5s high-ground window + %fs', extra => {
     const host = start();
     read(host, 5.23, 0);
@@ -106,6 +225,7 @@ describe.each(['Ch1', 'Ch3'] as const)('%s terrain handover', path => {
     card(host, -1);
     expect(effect(host, 'terrain.TunnelCrossing')?.value).toBe(0.25);
     expect(effect(host, 'terrain.DoubleCrossing')?.value).toBe(0.5);
+    expect(effect(host, 'terrain.DoubleCrossing')?.remainingSeconds).toBe(30);
     expect(host.getRobotInternal(3)!.experience).toBe(300);
   });
 

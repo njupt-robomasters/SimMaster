@@ -1,4 +1,4 @@
-import type { RoomDirectoryEntry } from '@/contracts';
+import { normalizeRoomName, type RoomDirectoryEntry } from '@/contracts';
 import { DumbMqttBus, messageId, readUnique } from './DumbMqttBus';
 import type { ILobbyDirectory } from './ILobbyDirectory';
 import { APP_VERSION } from './ProtoCodec';
@@ -15,7 +15,8 @@ function entryFor(path: RegExpMatchArray, bytes: Uint8Array): RoomDirectoryEntry
   }
   try {
     const { roomName, format, hasPassword, memberCount } = JSON.parse(new TextDecoder().decode(bytes));
-    if (typeof roomName !== 'string' || !['7V7', '3V3', '1V1', 'LAB'].includes(format) ||
+    if (typeof roomName !== 'string' || !roomName || roomName !== normalizeRoomName(roomName) ||
+      !['7V7', '3V3', '1V1', 'LAB'].includes(format) ||
       typeof hasPassword !== 'boolean' || !Number.isSafeInteger(memberCount) || memberCount < 0) return null;
     return { protocolVersion, roomCode, roomName, format, hasPassword, memberCount };
   } catch { return null; }

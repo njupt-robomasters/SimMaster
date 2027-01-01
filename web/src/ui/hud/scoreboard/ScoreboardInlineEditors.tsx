@@ -1,4 +1,3 @@
-import React from 'react';
 import { X } from 'lucide-react';
 import type { MatchSnapshot } from '@/contracts';
 import type { ScoreboardEditTarget } from '../hudTypes';

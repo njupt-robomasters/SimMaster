@@ -128,6 +128,24 @@ describe('desktopHandoff zero-parameter launch URI & SemVer comparison', () => {
 });
 
 describe('DesktopHandoffState transitions', () => {
+  it('opens engine status without launching a client or interrupting an active handoff', () => {
+    const idle = createInitialDesktopHandoffState();
+    const status = transitionDesktopHandoffState(idle, { type: 'engine-status' });
+    expect(status).toEqual({ ...idle, status: 'engine-status' });
+    const probe = beginDesktopHandoff(idle);
+    const parked = markDesktopHandoffParked(probe);
+    expect(transitionDesktopHandoffState(probe, { type: 'engine-status' })).toBe(probe);
+    expect(transitionDesktopHandoffState(parked, { type: 'engine-status' })).toBe(parked);
+    useAppStore.getState().setDesktopHandoffState(status);
+    const client = new LocalEngineClient({ clientKind: 'browser' });
+    const disconnect = vi.spyOn(client, 'disconnect');
+    const bridge = new LocalEngineBridge({ localEngine: client });
+    bridge.cancelDesktopHandoff();
+    expect(useAppStore.getState().desktopHandoffState).toEqual(idle);
+    expect(disconnect).not.toHaveBeenCalled();
+    bridge.dispose();
+  });
+
   it('transitions idle -> requesting -> parked-in-desktop -> idle cleanly with plain simmaster://launch', () => {
     const s0 = createInitialDesktopHandoffState();
     expect(s0.status).toBe('idle');
@@ -181,6 +199,10 @@ describe('DesktopHandoffState transitions', () => {
 });
 
 describe('DesktopHandoffOverlay & DesktopUpdateBanner UI rendering', () => {
+  beforeEach(() => {
+    vi.spyOn(navigator, 'language', 'get').mockReturnValue('zh-CN');
+  });
+
   it('renders crisp DesktopHandoffOverlay states without summary cards or chamfer clips', () => {
     expect(renderToStaticMarkup(React.createElement(DesktopHandoffOverlay, { status: 'idle' }))).toBe('');
 
@@ -206,10 +228,10 @@ describe('DesktopHandoffOverlay & DesktopUpdateBanner UI rendering', () => {
       React.createElement(DesktopHandoffOverlay, { status: 'not-installed-fallback' }),
     );
     expect(fallbackHtml).toContain('未检测到本地引擎');
-    expect(fallbackHtml).toContain('下载独立引擎');
-    expect(fallbackHtml).toContain('下载完整桌面端');
-    expect(fallbackHtml).toContain('重新连接');
-    expect(fallbackHtml).toContain('继续使用网页端');
+    expect(fallbackHtml).toContain('下载引擎');
+    expect(fallbackHtml).toContain('下载客户端');
+    expect(fallbackHtml).toContain('重新检测引擎');
+    expect(fallbackHtml).toContain('继续在网页版使用');
     expect(fallbackHtml).not.toContain('当前请求模块');
     expect(fallbackHtml).not.toContain('clip-path');
   });
@@ -524,7 +546,7 @@ describe('DesktopHandoffOverlay & DesktopUpdateBanner UI rendering', () => {
 
     const retryBtn = container.querySelector('[data-handoff-action="retry-wakeup"]') as HTMLButtonElement;
     expect(retryBtn).not.toBeNull();
-    expect(retryBtn.textContent).toContain('重新连接');
+    expect(retryBtn.textContent).toContain('重新检测引擎');
     act(() => {
       retryBtn.click();
     });

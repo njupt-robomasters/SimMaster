@@ -280,7 +280,7 @@ describe('Requirement 3 — Official BattleMessage templates, unified 00:00 / MM
     ref.skipToStage(MATCH_STAGE.InProgress);
     ref.drainEvents();
 
-    // Advance 61s -> triggers 359s periodic_gold (+100) and 60s sentry_ammo (+100)
+    // Advance past 60s -> triggers 360s periodic_gold (+100) and 60s sentry_ammo (+100)
     ref.updateField(new Map([[7, { x: 12.0, y: 5.5, z: 0 }], [3, { x: 12.0, y: 5.5, z: 0 }], [1, { x: 12.0, y: 5.5, z: 0 }]]));
     ref.advance(61.1);
     const evts1 = ref.drainEvents();
@@ -289,7 +289,7 @@ describe('Requirement 3 — Official BattleMessage templates, unified 00:00 / MM
     expect(formatOfficialRefereeEvent(goldEv, red3Ctx)[0]).toMatchObject({
       message: '获得 100 金币',
       tone: 'info',
-      timestamp24h: '05:59',
+      timestamp24h: '06:00',
     });
     expect(formatOfficialRefereeEvent(sentryEv, red3Ctx)[0]).toMatchObject({
       message: '7号机器人已获得 17mm 弹丸补给 100 发',
@@ -306,7 +306,7 @@ describe('Requirement 3 — Official BattleMessage templates, unified 00:00 / MM
       tone: 'info',
     });
     expect(formatOfficialRefereeEvent(buyEvts[1], red3Ctx)[0]).toMatchObject({
-      message: '1号机器人兑换42mm弹丸, 消耗150金币',
+      message: '1号机器人兑换42mm弹丸, 消耗100金币',
       tone: 'info',
     });
     expect(formatOfficialRefereeEvent(buyEvts[0], blue3Ctx)).toEqual([]);
@@ -484,6 +484,7 @@ describe('Requirement 3 — Official BattleMessage templates, unified 00:00 / MM
     refFort.advance(180);
     refFort.drainEvents();
     refFort.recordOutpostDestroyed('blue');
+    refFort.updateField(new Map([[3, { x: -2.8, y: -3.8, z: 0 }]]));
     refFort.advance(5.0);
     const rebuildEv = refFort.drainEvents().find((e) => e.code === 'outpost_rebuilt')!;
     expect(formatOfficialRefereeEvent(rebuildEv, red3Ctx)[0]).toMatchObject({
@@ -696,9 +697,9 @@ describe('Requirement 3 — Official BattleMessage templates, unified 00:00 / MM
       tone: 'success',
     });
 
-    // Blue leaves for 5s -> Red restores full control -> outpost_restored
-    refTer.updateField(new Map());
-    refTer.advance(5.0);
+    // Red takes the point. The blue RFID lingers 2s, then 5s of uncontested red occupancy restores it.
+    refTer.updateField(new Map([[3, { x: 2.8, y: 3.8, z: 0 }]]));
+    refTer.advance(7.0);
     const outRestEv = refTer.drainEvents().find((e) => e.code === 'outpost_restored')!;
     expect(formatOfficialRefereeEvent(outRestEv, red3Live)[0]).toMatchObject({
       message: '我方已恢复前哨阵地完全控制',
@@ -708,6 +709,15 @@ describe('Requirement 3 — Official BattleMessage templates, unified 00:00 / MM
       message: '敌方已恢复前哨阵地完全控制',
       tone: 'error',
     });
+
+    // Sniper Peak first-time +300 XP -> terrain_leap_first (self-filtered!)
+    refTer.updateField(new Map([[3, { x: 12.55, y: -4.62, z: 0 }]]));
+    const leapEv = refTer.drainEvents().find((e) => e.code === 'terrain_leap_first')!;
+    expect(formatOfficialRefereeEvent(leapEv, red3Live)[0]).toMatchObject({
+      message: '首次占领制高点，获得 300 经验',
+      tone: 'success',
+    });
+    expect(formatOfficialRefereeEvent(leapEv, red4Live)).toEqual([]); // self-filtered
 
     // Destroy Blue outpost -> outpost_destroyed_temporary
     refTer.applyOutpostDamage('blue', 1000, 3);
@@ -744,15 +754,6 @@ describe('Requirement 3 — Official BattleMessage templates, unified 00:00 / MM
       message: '敌方飞镖发射站闸门已开启，请注意隐蔽',
       tone: 'error',
     });
-
-    // Sniper Peak first-time +300 XP -> terrain_leap_first (self-filtered!)
-    refTer.updateField(new Map([[3, { x: 12.55, y: -4.62, z: 0 }]]));
-    const leapEv = refTer.drainEvents().find((e) => e.code === 'terrain_leap_first')!;
-    expect(formatOfficialRefereeEvent(leapEv, red3Live)[0]).toMatchObject({
-      message: '首次占领制高点，获得 300 经验',
-      tone: 'success',
-    });
-    expect(formatOfficialRefereeEvent(leapEv, red4Live)).toEqual([]); // self-filtered
 
     // Destroy Blue base -> match_end (Settlement stage -> 00:00 prefix!)
     refTer.applyBaseDamage('blue', 4000, 3);

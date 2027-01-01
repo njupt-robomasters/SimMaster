@@ -822,7 +822,7 @@ describe('WebGPU IBL / PMREM Parity & Deferred RenderTarget Lifecycle', () => {
     stationScene.add(joint0);
 
     const mockLoader = {
-      loadJson: vi.fn(async (relPath: string) => {
+      loadJson: vi.fn(async () => {
         return {
           arenas: [{ id: 'rmuc2027_7v7', assetPath: 'arenas/rmuc2027_7v7/field.glb' }],
           venues: [],

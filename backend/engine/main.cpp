@@ -27,7 +27,7 @@ Options::Options(const Strings &args) {
         else if (key == "--loopback-only") loopbackOnly = ephemeralSensors = true;
         else if (key == "--ephemeral-sensors") ephemeralSensors = true;
         else if (key == "--no-auto-mount") noAutoMount = true;
-        else if (key == "--headless" || key == "--headless=new" || key == "--no-activate" || key == "--mute-audio") continue;
+        else if (key == "--headless" || key == "--no-activate" || key == "--mute-audio") continue;
         else {
             require(sep != string::npos || i + 1 < args.size(), "Missing option value");
             auto value = sep != string::npos ? args[i].substr(sep + 1) : args[++i];
@@ -93,7 +93,7 @@ int main(int argc, char **argv) {
         }
         if (!args.empty() && (args.front() == "--help" || args.front() == "-h")) {
             std::cout << "SimMaster.Engine [--port 0..65535] [--session-token HEX] [--allow-origin URL]\n"
-                         "  [--allow-lan | --loopback-only] [--ephemeral-sensors] [--keep-alive] [--idle-timeout-ms 30000] [--exit-on-stdin-eof]\n"
+                         "  [--allow-lan | --loopback-only] [--ephemeral-sensors] [--no-auto-mount] [--keep-alive] [--idle-timeout-ms 30000] [--exit-on-stdin-eof]\n"
                          "  [--assets-dir DIR] [--config-dir DIR] [--cache-dir DIR] [--log-dir DIR] [--qemu-dir DIR] [--render-path FILE]\n";
             return 0;
         }

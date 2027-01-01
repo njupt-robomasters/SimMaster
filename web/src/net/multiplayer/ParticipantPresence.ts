@@ -1,7 +1,9 @@
 import { SIGNAL_OFFLINE_MS } from '../netConstants';
 import type { RoomMemberView } from '@/contracts';
+import type { MultiplayerSnapshot } from './roomShareAndDirectory';
 
 type Seat = Pick<RoomMemberView, 'uid' | 'displayName' | 'robotId' | 'profileId' | 'joinSeq'>;
+type HostRoster = Pick<MultiplayerSnapshot, 'roomCode' | 'epoch' | 'hostUid' | 'members' | 'connectionNotice'>;
 
 export interface ParticipantNotice extends Seat {
   type: 'participant_presence';
@@ -13,7 +15,7 @@ export interface ParticipantNotice extends Seat {
 
 interface Interruption {
   seat: Seat;
-  time: number;
+  time: number | null;
   reported: boolean;
   restored: boolean;
 }
@@ -60,14 +62,22 @@ export class ParticipantPresence {
     pending.restored = true;
   }
 
-  flush(time: number, roomCode: string, authorityEpoch: number, emit: (event: ParticipantNotice) => void): void {
+  flush(time: number, room: HostRoster, emit: (event: ParticipantNotice) => void): void {
+    if (!this.interruptions.size || !room.roomCode) return;
+    // With neither signaling nor a live peer, this host may itself be isolated.
+    // A successor clears these pending reports. Otherwise observe a fresh grace period on recovery.
+    if (room.connectionNotice?.reason === 'signal' && !room.members.some(m => m.uid !== room.hostUid && m.isOnline)) {
+      for (const pending of this.interruptions.values()) if (!pending.reported) pending.time = null;
+      return;
+    }
     for (const [uid, pending] of this.interruptions) {
+      pending.time ??= time;
       const age = time - pending.time;
       if (age < SIGNAL_OFFLINE_MS / 3 || (pending.reported && !pending.restored)) continue;
       if (pending.restored) this.cancel(uid);
       else pending.reported = true;
       emit({
-        ...pending.seat, type: 'participant_presence', roomCode, authorityEpoch,
+        ...pending.seat, type: 'participant_presence', roomCode: room.roomCode, authorityEpoch: room.epoch,
         kind: pending.restored ? 'restored' : 'lost', serial: ++this.serial,
       });
     }

@@ -51,7 +51,7 @@ export class ChassisEnergy2027 {
   private cut = 0.0;
   private interval = 0.0;
   private excessJ = 0.0;
-  private uncoveredJ = 0.0;
+  private dead = false;
 
   private state: ChassisEnergySnapshot = {
     powerW: 0,
@@ -71,14 +71,28 @@ export class ChassisEnergy2027 {
     return this.state;
   }
 
-  reset(): void {
+  /** RMUC §5.3.2 / RMUL §3.3.2.2. An actual death, independent of a rail
+   * cut, restores the referee buffer without charging the physical capacitor. */
+  setRobotDead(dead: boolean): void {
+    if (dead === this.dead) return;
+    this.dead = dead;
+    if (!dead) return;
+    this.resetBuffer();
+    this.state = { ...this.state, bufferJ: this.buffer, cutSeconds: 0, trippedNow: false };
+  }
+
+  private resetBuffer(): void {
     this.buffer = ChassisEnergy2027.BUFFER_CAPACITY_J;
-    this.capacitor = ChassisEnergy2027.IDEAL_CAP_CAPACITY_J;
-    this.scale = 1.0;
     this.cut = 0;
     this.interval = 0;
     this.excessJ = 0;
-    this.uncoveredJ = 0;
+  }
+
+  reset(): void {
+    this.dead = false;
+    this.resetBuffer();
+    this.capacitor = ChassisEnergy2027.IDEAL_CAP_CAPACITY_J;
+    this.scale = 1.0;
     this.state = {
       ...this.state,
       powerW: 0,
@@ -107,9 +121,8 @@ export class ChassisEnergy2027 {
     );
     this.scale = safeClamp(this.scale, 0, 1, 1);
     this.cut = Math.max(0, safeFinite(this.cut, 0));
-    this.interval = safeClamp(this.interval, 0, 0.2, 0);
+    this.interval = safeClamp(this.interval, 0, 0.1, 0);
     this.excessJ = safeFinite(this.excessJ, 0);
-    this.uncoveredJ = Math.max(0, safeFinite(this.uncoveredJ, 0));
     const capacityJ = Math.max(
       0,
       safeFinite(this.state.capacityJ, ChassisEnergy2027.IDEAL_CAP_CAPACITY_J),
@@ -182,7 +195,9 @@ export class ChassisEnergy2027 {
     const maxVoltage = Math.min(ChassisEnergy2027.FULL_VOLTAGE_V, voltage + voltageStep);
     const supplyW = Math.max(0, safeFinite((0.5 * C * (voltage - minVoltage) * (voltage + minVoltage)) / dt, 0));
 
-    const target = maxEffort(limit + supplyW + this.buffer / 0.12);
+    // Reserve a small positive margin. Spending exactly the last joule is a trip.
+    const usable = Math.max(0, this.buffer - Math.max(0, this.excessJ) - 0.001);
+    const target = maxEffort(limit + supplyW + usable / 0.12);
     this.scale = safeClamp(
       this.scale + (target - this.scale) * (1 - Math.exp(-dt / 0.035)),
       0,
@@ -190,7 +205,7 @@ export class ChassisEnergy2027 {
       this.scale,
     );
 
-    const available = limit + supplyW + this.buffer / dt;
+    const available = limit + supplyW + usable / dt;
     const thrust = this.cut > 0 ? 0 : safeClamp(Math.min(this.scale, maxEffort(available)), 0, 1, 0);
     const rawLoad =
       this.cut > 0
@@ -237,13 +252,9 @@ export class ChassisEnergy2027 {
     const safeDt = dt > 0 && Number.isFinite(dt) ? dt : 0;
 
     if (!policy.enabled) {
-      this.buffer = ChassisEnergy2027.BUFFER_CAPACITY_J;
+      this.resetBuffer();
       this.capacitor = ChassisEnergy2027.IDEAL_CAP_CAPACITY_J;
       this.scale = 1;
-      this.cut = 0;
-      this.interval = 0;
-      this.excessJ = 0;
-      this.uncoveredJ = 0;
       this.state = {
         powerW: safeBatteryW,
         bufferJ: this.buffer,
@@ -260,29 +271,26 @@ export class ChassisEnergy2027 {
       return this.state;
     }
 
-    this.cut = policy.tripEnabled ? Math.max(0, this.cut - safeDt) : 0;
-    const delta = (safeBatteryW - limit) * safeDt;
-    this.excessJ += delta;
-    this.uncoveredJ += Math.max(0, delta - this.buffer);
-    this.interval += safeDt;
-    this.buffer = safeClamp(this.buffer - delta, 0, ChassisEnergy2027.BUFFER_CAPACITY_J, this.buffer);
-
+    // Integrate net work over a complete 100 ms period before applying either
+    // clamp. Clipping individual physics substeps changes the result at 0/60 J.
+    let remaining = safeDt;
     let trippedNow = false;
-    if (this.interval >= 0.1 - 1e-9) {
-      if (
-        policy.tripEnabled &&
-        this.buffer < 1e-6 &&
-        safeBatteryW > limit + 0.01 &&
-        this.excessJ > 1e-5 &&
-        this.uncoveredJ > 1e-5 &&
-        this.cut <= 0
-      ) {
-        this.cut = 5.0;
+    if (!policy.tripEnabled) this.cut = 0;
+    while (remaining > 0) {
+      const step = Math.min(remaining, 0.1 - this.interval);
+      this.cut = Math.max(0, this.cut - step);
+      this.excessJ += (safeBatteryW - limit) * step;
+      this.interval += step;
+      remaining -= step;
+      if (this.interval < 0.1 - 1e-9) break;
+      this.buffer = clamp(this.buffer - this.excessJ, 0, ChassisEnergy2027.BUFFER_CAPACITY_J);
+      if (policy.tripEnabled && this.buffer <= 1e-9 && this.excessJ > 0 && this.cut <= 1e-9) {
+        this.buffer = 0;
+        this.cut = 5;
         trippedNow = true;
       }
-      this.interval = Math.max(0, this.interval - 0.1);
+      this.interval = 0;
       this.excessJ = 0;
-      this.uncoveredJ = 0;
     }
 
     this.state = {
@@ -306,6 +314,8 @@ export class ChassisEnergy2027 {
     const safeSec = Math.max(0, safeFinite(seconds, 5.0));
     this.cut = Math.max(this.cut, safeSec);
     this.buffer = 0;
+    this.interval = 0;
+    this.excessJ = 0;
     this.state = {
       ...this.state,
       bufferJ: 0,

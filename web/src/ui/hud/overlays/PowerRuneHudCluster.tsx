@@ -1,16 +1,17 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React from 'react';
+import { canUseOperatorRune } from '@/app/runtime/PlayerEligibility';
+import { useRuneHold } from './useRuneHold';
 import type { MatchRobotSnapshot, MatchSnapshot, TeamSide } from '@/contracts';
 import { MatchStage } from '@/contracts';
 import type { LargeRuneScoreState } from '../hudTypes';
-import { computeLargeRuneTableStats, hasOfficial7v7Props } from '../hudUtils';
-
-const RUNE_HOLD_DURATION_MS = 1000;
+import { computeLargeRuneTableStats } from '../hudUtils';
 
 export interface PowerRuneHudClusterProps {
   snapshot: MatchSnapshot;
   robot: MatchRobotSnapshot | undefined;
   viewerTeam: TeamSide;
   externalHoldProgress?: number;
+  inputBlocked?: boolean;
   largeRuneDetails?: LargeRuneScoreState | null;
   onTrigger?: () => void;
   onSelectPracticeRune?: (isLarge: boolean) => void;
@@ -28,18 +29,12 @@ export function PowerRuneHudCluster({
   robot,
   viewerTeam,
   externalHoldProgress,
+  inputBlocked = false,
   largeRuneDetails,
   onTrigger,
   onSelectPracticeRune,
   hudScale,
 }: PowerRuneHudClusterProps) {
-  const [internalProgress, setInternalProgress] = useState(0);
-  const [practiceLargeLocal, setPracticeLargeLocal] = useState(snapshot.rune.isLarge);
-  const holdStartRef = useRef<number | null>(null);
-  const pointerRafRef = useRef<number | null>(null);
-  const firedRef = useRef(false);
-
-  const is7v7 = hasOfficial7v7Props(snapshot.arenaId);
   const isBlue = robot ? robot.team === 'blue' : viewerTeam === 'blue';
   const stage = isBlue ? snapshot.rune.blueStage : snapshot.rune.redStage;
   const remainingSec = isBlue ? snapshot.rune.blueRemainingSec : snapshot.rune.redRemainingSec;
@@ -47,112 +42,19 @@ export function PowerRuneHudCluster({
     ? (snapshot.rune.blueLarge ?? snapshot.rune.isLarge)
     : (snapshot.rune.redLarge ?? snapshot.rune.isLarge);
   const isWaiting = snapshot.stage === MatchStage.NotStarted;
-  const slotNumber = robot ? robot.robotId % 100 : 0;
-  const isInfantry = slotNumber === 3 || slotNumber === 4 || slotNumber === 5;
-  const isAliveOnlineInfantry = Boolean(
-    robot && isInfantry && robot.isOnline && robot.isAlive && !robot.isRedCardEjected,
-  );
-  const isVisible = Boolean(
-    is7v7 &&
-      viewerTeam !== 'spectator' &&
-      isAliveOnlineInfantry &&
-      snapshot.stage !== MatchStage.Settlement,
-  );
-  const isLarge = isWaiting ? practiceLargeLocal : snapshotTeamLarge;
-
-  useEffect(() => {
-    setPracticeLargeLocal(snapshotTeamLarge);
-  }, [snapshotTeamLarge]);
-
-  const stopHold = () => {
-    holdStartRef.current = null;
-    firedRef.current = false;
-    setInternalProgress(0);
-    if (pointerRafRef.current !== null) {
-      window.cancelAnimationFrame(pointerRafRef.current);
-      pointerRafRef.current = null;
-    }
-  };
-
+  const isVisible = robot?.team === viewerTeam && canUseOperatorRune(snapshot, robot);
+  const isLarge = snapshotTeamLarge;
   const opportunities =
     largeRuneDetails?.opportunities ??
     (isBlue ? snapshot.rune.blueOpportunities : snapshot.rune.redOpportunities) ??
     1;
 
-  const available = Boolean(
-    isVisible &&
-      stage === 0 &&
-      opportunities >= 1 &&
-      (snapshot.stage === MatchStage.NotStarted || snapshot.stage === MatchStage.InProgress),
+  const available = isVisible && !inputBlocked && stage === 0 && opportunities >= 1;
+  const { progress, key, startPointerHold, stopPointerHold } = useRuneHold(
+    available, robot?.robotId, externalHoldProgress, onTrigger,
   );
 
-  useEffect(() => {
-    if (!isVisible || !available) {
-      stopHold();
-    }
-  }, [isVisible, available]);
-
-  useEffect(() => {
-    return () => {
-      holdStartRef.current = null;
-      firedRef.current = false;
-      if (pointerRafRef.current !== null) {
-        window.cancelAnimationFrame(pointerRafRef.current);
-        pointerRafRef.current = null;
-      }
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!isVisible || !available || externalHoldProgress !== undefined) return;
-
-    const tick = () => {
-      if (holdStartRef.current === null) return;
-      const elapsed = performance.now() - holdStartRef.current;
-      const prog = Math.max(0, Math.min(1, elapsed / RUNE_HOLD_DURATION_MS));
-      setInternalProgress(prog);
-      if (prog >= 1 && !firedRef.current) {
-        firedRef.current = true;
-        pointerRafRef.current = null;
-        onTrigger?.();
-      } else {
-        pointerRafRef.current = window.requestAnimationFrame(tick);
-      }
-    };
-
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.code !== 'KeyF' || e.repeat) return;
-      const target = e.target as HTMLElement | null;
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
-      if (typeof document !== 'undefined' && document.querySelector('[role="dialog"], [aria-modal="true"]')) {
-        return;
-      }
-      holdStartRef.current = performance.now();
-      firedRef.current = false;
-      pointerRafRef.current = window.requestAnimationFrame(tick);
-    };
-
-    const onKeyUp = (e: KeyboardEvent) => {
-      if (e.code !== 'KeyF') return;
-      stopHold();
-    };
-
-    window.addEventListener('keydown', onKeyDown);
-    window.addEventListener('keyup', onKeyUp);
-    return () => {
-      window.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('keyup', onKeyUp);
-      if (pointerRafRef.current !== null) {
-        window.cancelAnimationFrame(pointerRafRef.current);
-        pointerRafRef.current = null;
-      }
-      holdStartRef.current = null;
-    };
-  }, [isVisible, available, externalHoldProgress, onTrigger]);
-
   if (!isVisible) return null;
-
-  const progress = Math.max(0, Math.min(1, externalHoldProgress ?? internalProgress));
   const open = stage !== 0;
   const explicitActivated = largeRuneDetails?.activatedCount;
   const activatedCount =
@@ -183,26 +85,6 @@ export function PowerRuneHudCluster({
   const pressing = progress > 0.01;
   const teamStroke = isBlue ? '#68BFFF' : '#FF7680';
 
-  const startPointerHold = () => {
-    if (!available) return;
-    stopHold();
-    holdStartRef.current = performance.now();
-    firedRef.current = false;
-    const step = () => {
-      if (holdStartRef.current === null) return;
-      const p = Math.min(1, (performance.now() - holdStartRef.current) / RUNE_HOLD_DURATION_MS);
-      setInternalProgress(p);
-      if (p >= 1 && !firedRef.current) {
-        firedRef.current = true;
-        pointerRafRef.current = null;
-        onTrigger?.();
-      } else {
-        pointerRafRef.current = window.requestAnimationFrame(step);
-      }
-    };
-    pointerRafRef.current = window.requestAnimationFrame(step);
-  };
-
   return (
     <div
       className="pointer-events-none fixed left-0 z-20 flex flex-col items-start gap-[4px]"
@@ -226,10 +108,11 @@ export function PowerRuneHudCluster({
         {/* Soft frosted 40x40 [F] keycap with 1.0s vertical progress drain overlay */}
         <button
           type="button"
-          onPointerDown={startPointerHold}
-          onPointerUp={stopHold}
-          onPointerLeave={stopHold}
-          onPointerCancel={stopHold}
+          disabled={!available}
+          onPointerDown={(event) => { if (event.button === 0) startPointerHold(); }}
+          onPointerUp={stopPointerHold}
+          onPointerLeave={stopPointerHold}
+          onPointerCancel={stopPointerHold}
           className="relative flex h-[40px] w-[40px] shrink-0 items-center justify-center overflow-hidden rounded-[4px] transition active:scale-95"
           style={{
             background: available
@@ -243,7 +126,7 @@ export function PowerRuneHudCluster({
               : undefined,
             backdropFilter: 'blur(4px)',
           }}
-          aria-label="长按 F 触发能量机关"
+          aria-label={`长按 ${key} 触发能量机关`}
         >
           {pressing && progress < 1 && (
             <div
@@ -262,7 +145,7 @@ export function PowerRuneHudCluster({
               fontFamily: '"DIN Alternate", "Bahnschrift", "Segoe UI", sans-serif',
             }}
           >
-            F
+            {key}
           </span>
         </button>
 
@@ -290,8 +173,8 @@ export function PowerRuneHudCluster({
           <div className="inline-flex items-center overflow-hidden rounded-[3px] border border-[#5B6E82]/40 bg-[#0E1520]/70 p-[1.5px]">
             <button
               type="button"
+              disabled={inputBlocked}
               onClick={() => {
-                setPracticeLargeLocal(false);
                 onSelectPracticeRune?.(false);
               }}
               className="h-[20px] min-w-[46px] rounded-[2px] px-2 text-[11.5px] font-semibold transition"
@@ -304,8 +187,8 @@ export function PowerRuneHudCluster({
             </button>
             <button
               type="button"
+              disabled={inputBlocked}
               onClick={() => {
-                setPracticeLargeLocal(true);
                 onSelectPracticeRune?.(true);
               }}
               className="h-[20px] min-w-[46px] rounded-[2px] px-2 text-[11.5px] font-semibold transition"

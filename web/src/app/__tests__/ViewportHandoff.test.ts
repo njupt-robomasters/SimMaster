@@ -254,6 +254,35 @@ it('keeps the last surface available until the recovery overlay has copied it', 
   expect(controller.drawLastFrameToCanvas(freeze)).toBe(false);
 });
 
+it('does not reuse an old ready key or accept an obsolete failure on a rapid round trip', async () => {
+  const front = makeBackend(webgpu);
+  const { ready, tick, onArena, frame, runtime } = await fixture(front);
+  tick(); tick();
+  ready.mockClear();
+  runtime.notifyArenaVisualReady.mockClear();
+  let reject!: (error: Error) => void;
+  front.loadArena.mockImplementationOnce(() => new Promise<void>((_, fail) => { reject = fail; }));
+  const { arenaId, venueId } = original;
+  const other = arenaId === 'lab_flat' ? 'rmuc2027_7v7' : 'lab_flat';
+  onArena(other, venueId);
+  expect(ready).toHaveBeenLastCalledWith(null);
+  front.hasPresentedFrame.mockReturnValue(false);
+  onArena(arenaId, venueId);
+  await settle();
+  reject(new Error('retired load'));
+  await settle();
+  tick(); tick();
+  expect(frame.arenaId).toBe(arenaId);
+  expect(runtime.notifyArenaVisualFailure).not.toHaveBeenCalled();
+  expect(runtime.notifyArenaVisualReady).not.toHaveBeenCalled();
+  front.hasPresentedFrame.mockReturnValue(true);
+  tick();
+  expect(runtime.notifyArenaVisualReady).not.toHaveBeenCalled();
+  tick();
+  expect(runtime.notifyArenaVisualReady).toHaveBeenCalledExactlyOnceWith(arenaId, venueId);
+  expect(ready).toHaveBeenLastCalledWith(`${arenaId}|${venueId}`);
+});
+
 it('waits for native replay to republish ready after a transient upload context loss', async () => {
   const front = makeBackend(native);
   const { tick, ready, runtime, factory } = await fixture(front);

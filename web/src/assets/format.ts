@@ -37,9 +37,3 @@ export function normalizeAssetPath(relPath: string): string {
     .replace(/^\.\/+/, '')
     .replace(/^\/+/, '');
 }
-
-export function basenameOfPath(relPath: string): string {
-  const normalized = normalizeAssetPath(relPath);
-  const idx = normalized.lastIndexOf('/');
-  return idx >= 0 ? normalized.slice(idx + 1) : normalized;
-}

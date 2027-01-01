@@ -1,6 +1,6 @@
-import { type LogLevel } from '@/contracts';
+import type { EngineLogsBundleResp, LogLevel } from '@/contracts';
 import { resolveLanguagePreference } from '@/i18n';
-import { logUserAction, offlineLogger } from '@/logging';
+import { type ExportDiagnosticOptions, logUserAction, offlineLogger } from '@/logging';
 import { useAppStore } from '@/store';
 import type { EngineContext } from './EngineContext';
 
@@ -39,6 +39,7 @@ export class EngineDiagnostics {
     offlineLogger.setRuntimeStateProvider(() => {
       const s = useAppStore.getState();
       const snap = s.matchSnapshot;
+      const stats = s.renderStats;
       return {
         screen: s.screen,
         arenaId: s.arenaId,
@@ -49,6 +50,20 @@ export class EngineDiagnostics {
         controlSource: s.controlSource,
         cameraMode: s.cameraMode,
         activeRenderBackendId: s.activeRenderBackendId,
+        render: {
+          backendId: stats.backendId,
+          backendBadge: stats.backendBadge,
+          gpuName: stats.gpuName,
+          contextRevision: s.renderContextRevision,
+          fps: stats.fps,
+          frameTimeMs: stats.frameTimeMs,
+          gpuUtilizationPct: stats.gpuUtilizationPct,
+          renderWorkMs: stats.renderWorkMs,
+          ...(s.renderStatus.running && {
+            adapterFallback: s.renderStatus.adapterFallback,
+            rayFallback: s.renderStatus.rayFallback,
+          }),
+        },
         renderPreset: s.renderQuality.preset,
         matchStage: snap ? (MATCH_STAGE_NAMES[snap.stage] ?? String(snap.stage)) : null,
         matchTimeRemainingSec: snap ? snap.phaseRemainingSeconds : null,
@@ -106,15 +121,26 @@ export class EngineDiagnostics {
       if (autoDownload) {
         logUserAction('logs.export', { localEngine: this.context.localEngine.isConnected() });
       }
-      const engineLogs = this.context.localEngine.isConnected() && !this.context.localEngine.isPaired?.()
-        ? await this.context.localEngine.requestLogsBundle().catch(() => undefined)
-        : undefined;
-      const res = await offlineLogger.exportDiagnosticBundle(engineLogs, { autoDownload });
+      const engine = this.context.localEngine;
+      let engineLogs: EngineLogsBundleResp | undefined;
+      let engineStatus: ExportDiagnosticOptions['engineStatus'];
+      if (!engine.isConnected()) engineStatus = 'disconnected';
+      else if (engine.isPaired?.()) engineStatus = 'paired';
+      else {
+        try {
+          engineLogs = await engine.requestLogsBundle();
+        } catch (error) {
+          engineStatus = error instanceof Error && /timed?\s*out/i.test(error.message) ? 'timeout' : 'failed';
+        }
+      }
+      const res = await offlineLogger.exportDiagnosticBundle(engineLogs, { autoDownload, engineStatus });
       await this.refreshLogStats();
       if (notifyToast) {
-        useAppStore
-          .getState()
-          .pushToast('success', isEn ? 'Diagnostics exported' : '诊断包已导出', 3600, 'logs:export');
+        const partial = engineStatus === 'failed' || engineStatus === 'timeout';
+        const message = partial
+          ? (isEn ? 'Diagnostics exported without engine logs' : '已导出诊断包，未能读取引擎日志')
+          : (isEn ? 'Diagnostics exported' : '诊断包已导出');
+        useAppStore.getState().pushToast(partial ? 'warning' : 'success', message, 3600, 'logs:export');
       }
       return {
         sizeBytes: res.zipBytes.byteLength,

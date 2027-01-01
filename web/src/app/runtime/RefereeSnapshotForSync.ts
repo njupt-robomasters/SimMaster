@@ -13,6 +13,20 @@ function safeUint32(value: number | undefined): number {
   return (Math.trunc(value) >>> 0);
 }
 
+function warning(record: MatchSnapshot['redWarning']) {
+  if (!record) return undefined;
+  const level = Math.min(4, Math.max(0, safeInt(record.level)));
+  return {
+    level,
+    offendingRobotId: level === 2 || level === 3 ? Math.min(255, Math.max(0, safeInt(record.offendingRobotId))) : 0,
+    count: Math.min(255, Math.max(0, safeInt(record.count))),
+  };
+}
+
+function postureTimers(values: number[]) {
+  return [0, 1, 2].map(index => Math.max(0, safeFinite(values[index])));
+}
+
 /**
  * Project the shared referee state for `sim.refereeSync`. Keep local histories and aiming
  * telemetry in the HUD. Normalize non-finite values before JSON serialization.
@@ -45,6 +59,10 @@ export function sanitizeMatchSnapshotForRefereeSync(snapshot: MatchSnapshot): Ma
     blueDamageDealt: snapshot.blueDamageDealt !== undefined ? Math.max(0, safeInt(snapshot.blueDamageDealt)) : undefined,
     redAmmoPurchased: snapshot.redAmmoPurchased !== undefined ? Math.max(0, safeInt(snapshot.redAmmoPurchased)) : undefined,
     blueAmmoPurchased: snapshot.blueAmmoPurchased !== undefined ? Math.max(0, safeInt(snapshot.blueAmmoPurchased)) : undefined,
+    redWarning: warning(snapshot.redWarning),
+    blueWarning: warning(snapshot.blueWarning),
+    redFortressAmmo: snapshot.redFortressAmmo !== undefined ? Math.max(0, safeInt(snapshot.redFortressAmmo)) : undefined,
+    blueFortressAmmo: snapshot.blueFortressAmmo !== undefined ? Math.max(0, safeInt(snapshot.blueFortressAmmo)) : undefined,
     redDartWindowSeconds: snapshot.redDartWindowSeconds == null
       ? snapshot.redDartWindowSeconds : Math.max(0, safeFinite(snapshot.redDartWindowSeconds)),
     blueDartWindowSeconds: snapshot.blueDartWindowSeconds == null
@@ -68,6 +86,25 @@ export function sanitizeMatchSnapshotForRefereeSync(snapshot: MatchSnapshot): Ma
       experience: Math.max(0, safeFinite(r.experience)),
       ammoRemaining: safeInt(r.ammoRemaining),
       ammoReserve: Math.max(0, safeInt(r.ammoReserve)),
+      launcherCaliberMm: r.launcherCaliberMm,
+      assemblyActive: r.assemblyActive,
+      assemblyEscapeSeconds: r.assemblyEscapeSeconds === undefined ? undefined : Math.max(0, safeFinite(r.assemblyEscapeSeconds)),
+      heavyInstalled: r.heavyInstalled,
+      shooterOffline: r.shooterOffline,
+      activeZoneMask: safeUint32(r.activeZoneMask) & 0x3fff,
+      canConfirmRespawn: r.canConfirmRespawn,
+      canBuyRespawn: r.canBuyRespawn,
+      buyRespawnCost: r.buyRespawnCost !== undefined ? Math.max(0, safeInt(r.buyRespawnCost)) : undefined,
+      sentry: r.sentry && {
+        posture: safeInt(r.sentry.posture),
+        enhanced: r.sentry.enhanced,
+        remaining: postureTimers(r.sentry.remaining),
+        enhancedRemaining: postureTimers(r.sentry.enhancedRemaining),
+        ammoPurchased: Math.max(0, safeInt(r.sentry.ammoPurchased)),
+        remoteAmmoOrders: Math.max(0, safeInt(r.sentry.remoteAmmoOrders)),
+        remoteHealOrders: Math.max(0, safeInt(r.sentry.remoteHealOrders)),
+        runeAvailable: r.sentry.runeAvailable,
+      },
       currentHeat: Math.max(0, safeFinite(r.currentHeat)),
       heatLimit: Math.max(0, safeInt(r.heatLimit)),
       coolingRate: Math.max(0, safeFinite(r.coolingRate)),

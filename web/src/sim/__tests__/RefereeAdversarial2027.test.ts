@@ -234,7 +234,7 @@ describe('RefereeAdversarial2027 — Full 2027 Official Rule & Edge-Case Audit',
     expect(getRobot(ref, 7).chassisCutSeconds).toBe(0);
 
     // Non-lethal floor check on 1st yellow card when robot is at 2 HP
-    ref.applyRobotDamage(3, 103, 198); // 200 -> 2 HP
+    ref.applyRobotDamage(3, 103, getRobot(ref, 103).hp - 2); // Previous penalties granted experience.
     expect(getRobot(ref, 103).hp).toBe(2);
     expect(ref.issueYellowCard(103)).toBe(true);
     expect(getRobot(ref, 103).hp).toBe(1);
@@ -314,7 +314,7 @@ describe('RefereeAdversarial2027 — Full 2027 Official Rule & Edge-Case Audit',
     expect(onDelivered).toHaveBeenCalledWith(3, 0, 120);
   });
 
-  it('enforces chassis overpower 5s power cut, non-lethal 1 HP penalty only in InProgress, and 60J buffer trip', () => {
+  it('enforces chassis overpower 5s power cut, unchanged HP and combat clock, and 60J buffer trip', () => {
     const ref = new RefereeEngine2027('rmuc2027_7v7');
 
     // NotStarted: overpower ignored
@@ -329,18 +329,21 @@ describe('RefereeAdversarial2027 — Full 2027 Official Rule & Edge-Case Audit',
     ref.advance(5.05);
     expect(getRobot(ref, 3).chassisCutSeconds).toBe(0);
 
-    // InProgress: 5s power cut + 1 HP penalty, non-lethal at 1 HP
+    // RMUC §5.1.4 has no damage component.
     ref.skipToStage(MATCH_STAGE.InProgress);
     ref.applyRobotDamage(103, 3, 198); // 200 -> 2 HP
     expect(ref.applyChassisOverpower(3)).toBe(true);
-    expect(getRobot(ref, 3).hp).toBe(1);
+    expect(getRobot(ref, 3).hp).toBe(2);
     expect(getRobot(ref, 3).chassisCutSeconds).toBeCloseTo(5.0, 6);
 
     ref.advance(5.05);
-    // At 1 HP, overpower still cuts chassis for 5s without killing robot
+    ref.applyCommand('set-hp', 3, 1);
+    ref.advance(1);
+    // At 1 HP, overpower still cuts chassis for 5s without re-entering combat.
     expect(ref.applyChassisOverpower(3)).toBe(true);
     expect(getRobot(ref, 3).hp).toBe(1);
     expect(getRobot(ref, 3).isAlive).toBe(true);
+    expect(getRobot(ref, 3).outOfCombatSeconds).toBe(0);
 
     // Verify ChassisEnergy2027 60J buffer protects brief surges and trips only when depleted
     const energy = new ChassisEnergy2027();
@@ -374,10 +377,11 @@ describe('RefereeAdversarial2027 — Full 2027 Official Rule & Edge-Case Audit',
   it('validates Small & Large Power Rune activation windows, variable-speed motion curve, 5-group ring scoring, and escalating minRing', () => {
     // Bullseye ring geometry boundary check
     expect(computeRuneRing(0, 0)).toBe(10);
-    expect(computeRuneRing(-9, 12)).toBe(10); // r=15mm < 15.5mm
+    expect(computeRuneRing(-9, 10)).toBe(10);
+    expect(computeRuneRing(-9, 12)).toBe(9); // 15 mm internal line uses the outer band
     expect(computeRuneRing(16, 0)).toBe(9);
-    expect(computeRuneRing(0, -155)).toBe(1);
-    expect(computeRuneRing(1, 155)).toBe(0); // r > 155mm -> miss
+    expect(computeRuneRing(0, -150)).toBe(1);
+    expect(computeRuneRing(1, 150)).toBe(0);
 
     const ref = new RefereeEngine2027('rmuc2027_7v7', makeDeterministicRng(0.21));
     ref.skipToStage(MATCH_STAGE.InProgress);
@@ -446,16 +450,19 @@ describe('RefereeAdversarial2027 — Full 2027 Official Rule & Edge-Case Audit',
     // Building damage also receives 50% rune defense reduction
     expect(ref.applyOutpostDamage('red', 100)).toBe(50);
 
-    // 2nd Large Power Rune at >= 255s enforces escalated minRing = 4 (1-ring hit scored -1 & rejected)
+    // Table 5-25. On the next activation only rings 4 through 10 can detect an impact.
     ref.advance(80); // elapsed > 260s, active rune expired, new large opportunity granted
     expect(ref.triggerPowerRune(3)).toBe(true);
     const secondRunMask = ref.getSnapshot().rune.redLitMask;
     const sb1 = Math.round(Math.log2(secondRunMask & -secondRunMask));
-    // Hit 10-ring on 1st arm, then 1-ring (x=150mm) on 2nd arm -> recorded as -1, only 1 counted hit
+    // The second arm stays available after a miss in the outer rings.
     expect(ref.hitPowerRune(3, 12, sb1, 0, 0, 23, true)).toBe(true);
     const sb2 = Math.round(Math.log2(ref.getSnapshot().rune.redLitMask & -ref.getSnapshot().rune.redLitMask));
-    expect(ref.hitPowerRune(3, 12, sb2, 150, 0, 23, true)).toBe(true);
-    expect(ref.getRuneSides()[0].rings[1]).toBe(-1);
+    expect(ref.hitPowerRune(3, 12, sb2, 150, 0, 23, true)).toBe(false);
+    expect(ref.getRuneSides()[0].rings[1]).toBe(0);
+    expect(ref.getSnapshot().rune.redLitMask).toBe(1 << sb2);
+    expect(ref.hitPowerRune(3, 12, sb2, 104, 0, 23, true)).toBe(true);
+    expect(ref.getRuneSides()[0].rings[1]).toBe(4);
     expect(ref.getSnapshot().rune.redLitMask).toBe(0);
   });
 
@@ -509,7 +516,8 @@ describe('RefereeAdversarial2027 — Full 2027 Official Rule & Edge-Case Audit',
     r7Fort.advance(180);
     r7Fort.recordOutpostDestroyed('blue');
     // Blue fortress is at (-7.3, 0) world (mirror of Red fortress at (+7.3, 0))
-    // Wait 5s for outpost to be captured by Red (temporaryOwner = blue -> fullOwner = red)
+    // Red 4 captures the destroyed post, then Red 3 can open the base armor.
+    r7Fort.updateField(new Map([[4, { x: -3.1, y: -3.86, z: 0.35 }]]));
     r7Fort.advance(5.0);
     expect(r7Fort.getOutpostOwner('blue')).toBe('red');
     expect(r7Fort.openBaseBitmask).toBe(0);
@@ -559,7 +567,7 @@ describe('RefereeAdversarial2027 — Full 2027 Official Rule & Edge-Case Audit',
     expect(resetR4.isAlive).toBe(true);
   });
 
-  it('verifies 2027 Fortress (0-buff when outpost controlled; Defense/CoolingBonus/Reserve + 2s grace when outpost lost in Practice & Match), Fig 5-23 [8]/[9], exclusive Highland [12], temp-control FullControlProgress reset, free-respawn weakness persistence, pre-match rune 0 opportunities, and team-private sentry ammo', () => {
+  it('verifies fortress reserve and grace, Fig 5-23 terrain, contested control, respawn weakness, rune opportunities and private sentry ammo', () => {
     // 1. Own Fortress (x = ±7.45, y = 0) in BOTH NotStarted (Practice) and InProgress
     for (const mode of ['practice', 'match'] as const) {
       const ref = new RefereeEngine2027('rmuc2027_7v7');
@@ -572,8 +580,11 @@ describe('RefereeAdversarial2027 — Full 2027 Official Rule & Edge-Case Audit',
       expect(r3.buffs).toHaveLength(0);
       expect(r3.ammoReserve).toBe(0);
 
-      // Destroy Red outpost & wait 5s for Blue ownership -> Red Fortress activates with 50% Defense + 100 Reserve!
+      // On the match field, Blue must capture the destroyed post.
       ref.applyOutpostDamage('red', 1000, 103);
+      if (mode === 'match') {
+        ref.updateField(new Map([[3, { x: 7.45, y: 0, z: 0 }], [103, { x: 3.1, y: 3.86, z: 0.35 }]]));
+      }
       ref.advance(5.0);
       ref.updateField(new Map([[3, { x: 7.45, y: 0, z: 0 }]]));
       r3 = getRobot(ref, 3);
@@ -610,28 +621,32 @@ describe('RefereeAdversarial2027 — Full 2027 Official Rule & Edge-Case Audit',
     refZones.updateField(new Map([[3, { x: 2.8, y: 3.8, z: 0 }]]));
     expect(getRobot(refZones, 3).buffs.some((b) => b.kind === RefereeBuffKind.Healing && b.value === 10)).toBe(true);
 
-    // 3. Central Highland [12] first-come exclusive & Temp Control FullControlProgress zeroes even while contested
+    // 3. Both teams can activate [12]. Contests suspend either transition (Table 5-22).
     const refHill = new RefereeEngine2027('rmuc2027_7v7');
     refHill.skipToStage(MATCH_STAGE.InProgress);
     refHill.updateField(new Map([[103, { x: 3.2, y: 0, z: 0.4 }]]));
     refHill.advance(1.0);
-    // Red 3 steps on same Red-half highland while Blue 103 holds it -> Blue keeps 25% Defense, Red gets 0!
+    // Both robots receive 25% defense on the same hill.
     refHill.updateField(new Map([[103, { x: 3.2, y: 0, z: 0.4 }], [3, { x: 3.2, y: 0, z: 0.4 }]]));
     expect(getRobot(refHill, 103).buffs.some((b) => b.kind === RefereeBuffKind.Defense && b.value === 0.25)).toBe(true);
-    expect(getRobot(refHill, 3).buffs).toHaveLength(0);
+    expect(getRobot(refHill, 3).buffs.some((b) => b.kind === RefereeBuffKind.Defense && b.value === 0.25)).toBe(true);
 
-    // Finish Blue's 5s capture to get temporary control, build FullControlProgress for 3s, then Blue contests with Red -> FullControlProgress MUST zero immediately!
-    refHill.advance(4.0);
     const outpostTerr = () =>
       refHill.getSnapshot().territories.find((t) => t.team === 'red' && t.kind === RefereeTerritoryKind.Outpost)!;
+    refHill.advance(4);
+    expect(outpostTerr().captureProgressSeconds).toBeCloseTo(1, 6);
+    refHill.updateField(new Map([[103, { x: 3.2, y: 0, z: 0.4 }]]));
+    refHill.advance(6); // 2s Red grace and 4s Blue occupation
     expect(outpostTerr().temporaryOwner).toBe('blue');
-    refHill.updateField(new Map([[3, { x: 2.8, y: 3.8, z: 0 }]])); // Blue leaves -> Red progresses restore
-    refHill.advance(3.0);
+    refHill.updateField(new Map([[3, { x: 2.8, y: 3.8, z: 0 }]]));
+    refHill.advance(5); // 2s Blue grace and 3s Red restoration
     expect(outpostTerr().fullControlProgressSeconds).toBeCloseTo(3.0, 2);
-    // Both Blue (temporaryOwner) and Red stand on Outpost [9] simultaneously -> FullControlProgress MUST reset to 0!
     refHill.updateField(new Map([[3, { x: 2.8, y: 3.8, z: 0 }], [103, { x: 2.8, y: 3.8, z: 0 }]]));
     refHill.advance(0.1);
-    expect(outpostTerr().fullControlProgressSeconds).toBe(0);
+    expect(outpostTerr().fullControlProgressSeconds).toBeCloseTo(3, 6);
+    refHill.updateField(new Map());
+    refHill.advance(3);
+    expect(outpostTerr().fullControlProgressSeconds).toBeCloseTo(2, 6);
 
     // 4. Free-respawn weakness persists past 30s invulnerability expiry until Supply/Base/Outpost RFID card
     const refWeak = new RefereeEngine2027('rmuc2027_7v7');
@@ -671,6 +686,7 @@ describe('RefereeAdversarial2027 — Full 2027 Official Rule & Edge-Case Audit',
     const refFort = new RefereeEngine2027('rmuc2027_7v7');
     refFort.skipToStage(MATCH_STAGE.InProgress);
     refFort.applyOutpostDamage('red', 1000, 103);
+    refFort.updateField(new Map([[103, { x: 3.1, y: 3.86, z: 0.35 }]]));
     refFort.advance(5.0);
     refFort.updateField(new Map([[3, { x: 7.45, y: 0, z: 0 }]]));
     expect(getRobot(refFort, 3).ammoReserve).toBe(100);
@@ -773,9 +789,10 @@ describe('RefereeAdversarial2027 — Full 2027 Official Rule & Edge-Case Audit',
       expect(refLock.getRobotInternal(103)!.matchLockActive).toBe(false);
       expect(refTimed.getRobotInternal(103)!.fireLockRemaining).toBe(0);
       expect(refTimed.getRobotInternal(103)!.fireLockTotal).toBe(0);
-      expect(refLock.tryFire(3, 24).allowed).toBe(true);
-      expect(refLock.tryFire(103, 24).allowed).toBe(true);
-      expect(refTimed.tryFire(103, 24).allowed).toBe(true);
+      const acceptsInput = nonMatchStage !== MATCH_STAGE.Countdown5s;
+      expect(refLock.tryFire(3, 24).allowed).toBe(acceptsInput);
+      expect(refLock.tryFire(103, 24).allowed).toBe(acceptsInput);
+      expect(refTimed.tryFire(103, 24).allowed).toBe(acceptsInput);
 
       // Offline & dead robots remain strictly blocked in practice
       refLock.setRobotOnline(103, false);
@@ -798,6 +815,7 @@ describe('RefereeAdversarial2027 — Full 2027 Official Rule & Edge-Case Audit',
     refCap.skipToStage(MATCH_STAGE.InProgress);
     refCap.advance(180);
     refCap.recordOutpostDestroyed('blue');
+    refCap.updateField(new Map([[4, { x: -3.1, y: -3.86, z: 0.35 }]]));
     refCap.advance(5.0);
     for (let i = 0; i < 40; i++) {
       refCap.updateField(new Map([[3, { x: -7.3, y: 0, z: 0 }]]));
@@ -883,8 +901,12 @@ describe('RefereeAdversarial2027 — Full 2027 Official Rule & Edge-Case Audit',
     refDmg.executeRefereeCommand('set-hp', 3, 500);
 
     refDmg.applyRobotDamage(103, 3, 20); // 17mm armor hit -> 20
-    refDmg.applyRobotDamage(101, 3, 100); // 42mm hero armor hit -> 100
-    refDmg.applyChassisOverpower(3); // overpower -> 1
+    refDmg.applyCommand('set-match-time', undefined, 120);
+    refDmg.updateField(new Map([[101, { x: -12, y: -5.5, z: 0 }]]));
+    expect(refDmg.buyAmmo(101, { amount: 1 })).toBe(true);
+    expect(refDmg.tryFire(101, 16).allowed).toBe(true);
+    expect(refDmg.applyRobotDamage(101, 3, 200)).toBe(200);
+    refDmg.applyChassisOverpower(3); // rail cut only
     refDmg.issueYellowCard(3); // 15% of 500 = 75 penalty
 
     // Offline decay: set Blue 103 offline and advance 2s (5%/s of 200 HP = 20 HP)
@@ -896,10 +918,10 @@ describe('RefereeAdversarial2027 — Full 2027 Official Rule & Edge-Case Audit',
     };
     expect(r3Snap.damageBreakdown).toMatchObject({
       projectile17mm: 20,
-      projectile42mm: 100,
-      armorHit: 120,
-      overpower: 1,
-      penalty: 76,
+      projectile42mm: 200,
+      armorHit: 220,
+      overpower: 0,
+      penalty: 75,
       offline: 0,
       moduleOffline: 0,
     });
@@ -907,15 +929,15 @@ describe('RefereeAdversarial2027 — Full 2027 Official Rule & Edge-Case Audit',
     // Verify direct integration with TildeDiagnosticsModal's computeDamageBreakdownRows
     const rows = computeDamageBreakdownRows(r3Snap);
     expect(rows.find((r) => r.key === 'projectile17mm')?.amount).toBe(20);
-    expect(rows.find((r) => r.key === 'projectile42mm')?.amount).toBe(100);
-    expect(rows.find((r) => r.key === 'penalty')?.amount).toBe(76);
+    expect(rows.find((r) => r.key === 'projectile42mm')?.amount).toBe(200);
+    expect(rows.find((r) => r.key === 'penalty')?.amount).toBe(75);
     expect(rows.reduce((sum, r) => sum + r.percent, 0)).toBeGreaterThanOrEqual(99);
 
     const b103Snap = getRobot(refDmg, 103) as ReturnType<typeof getRobot> & {
       damageBreakdown?: Record<string, number>;
     };
     expect(b103Snap.damageBreakdown?.offline).toBe(20);
-    expect(b103Snap.damageBreakdown?.moduleOffline).toBe(20);
+    expect(b103Snap.damageBreakdown?.moduleOffline).toBe(0);
 
     // Cleared on resetMatch()
     refDmg.resetMatch();
@@ -1152,27 +1174,30 @@ describe('RefereeAdversarial2027 — Full 2027 Official Rule & Edge-Case Audit',
       expect(refEject.getRobotInternal(3)?.matchLockActive).toBe(true);
     }
 
-    // 3. Friendly-fire armor hits & friendly kills NEVER credit damage or XP to the enemy team!
+    // 3. RMUC table 5-15 distributes friendly-fire XP to eligible opponents.
     const refFriendly = new RefereeEngine2027('rmuc2027_7v7');
     refFriendly.skipToStage(MATCH_STAGE.InProgress);
     const dealtFriendly = refFriendly.applyRobotDamage(3, 4, 20);
     expect(dealtFriendly).toBe(20); // piezo armor plate registers impact
     expect(refFriendly.getTeamInternalStats('blue').damageDealt).toBe(0);
     expect(refFriendly.getTeamInternalStats('red').damageDealt).toBe(0);
-    expect(getRobot(refFriendly, 103).experience).toBe(0);
-    expect(getRobot(refFriendly, 104).experience).toBe(0);
-    // Fatal friendly kill also grants ZERO enemy damage, ZERO enemy kill XP, and ZERO attacker kills
+    expect(getRobot(refFriendly, 103).experience).toBe(40);
+    expect(getRobot(refFriendly, 104).experience).toBe(40);
+    // Fatal: split the additional 180 × 4 + 50 XP, with no personal kill.
     refFriendly.applyRobotDamage(3, 4, 500);
     expect(getRobot(refFriendly, 4).isAlive).toBe(false);
     expect(getRobot(refFriendly, 3).kills).toBe(0);
     expect(refFriendly.getTeamInternalStats('blue').damageDealt).toBe(0);
-    expect(getRobot(refFriendly, 103).experience).toBe(0);
-    expect(getRobot(refFriendly, 104).experience).toBe(0);
+    expect(getRobot(refFriendly, 103).experience).toBe(425);
+    expect(getRobot(refFriendly, 104).experience).toBe(425);
 
     // 4. 42mm Hero (#1 / #101) 10:1 fortress reserve conversion for shooterPowerOn
     const refHero = new RefereeEngine2027('rmuc2027_7v7');
     refHero.skipToStage(MATCH_STAGE.InProgress);
+    refHero.applyCommand('set-match-time', undefined, 120);
+    refHero.setShooterTelemetry(1, true);
     refHero.applyOutpostDamage('red', 1000, 103);
+    refHero.updateField(new Map([[103, { x: 3.1, y: 3.86, z: 0.35 }]]));
     refHero.advance(5.0);
     refHero.updateField(new Map([[1, { x: 7.45, y: 0, z: 0 }]])); // Hero #1 claims Red Fortress (reserve = 100)
     expect(getRobot(refHero, 1).ammoReserve).toBe(100);
@@ -1204,6 +1229,7 @@ describe('RefereeAdversarial2027 — Full 2027 Official Rule & Edge-Case Audit',
     const r3HpBefore = getRobot(refDual, 3).hp;
     const r7HpBefore = getRobot(refDual, 7).hp;
     const r4HpBefore = getRobot(refDual, 4).hp;
+    const offlineClock = getRobot(refDual, 4).outOfCombatSeconds;
     refDual.executeRefereeCommand('yellow-both');
 
     const r3After = getRobot(refDual, 3);
@@ -1231,7 +1257,7 @@ describe('RefereeAdversarial2027 — Full 2027 Official Rule & Edge-Case Audit',
     // Offline Red 4 & dead Blue 104 -> completely untouched!
     expect(r4After.hp).toBe(r4HpBefore);
     expect(r4After.screenBlockSeconds).toBe(0);
-    expect(r4After.outOfCombatSeconds).toBe(0);
+    expect(r4After.outOfCombatSeconds).toBe(offlineClock); // Offline decay still restarts its own combat timer.
     expect(b104After.hp).toBe(0);
     expect(b104After.screenBlockSeconds).toBe(0);
   });

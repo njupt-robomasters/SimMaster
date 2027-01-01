@@ -940,8 +940,11 @@ describe('WebSimpleAutoAim & WebLocalSession Driving Mode Gate', () => {
   it('enforces strict RMB auto-aim fire gate (blocks when unlocked/slewing, fires reliably once converged on stationary/moving/spinning robots & outpost, and manual fires without RMB)', async () => {
     const session = new WebLocalSession({ enableWasmWorker: false, autoRunLoop: false });
     await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3);
-    session.applyRefereeCommand('start_match');
-    session.applyRefereeCommand('add_ammo', 3, 200);
+    session.applyRefereeCommand('skip-to-match');
+    const referee = session.getRefereeEngine();
+    referee.updateField(new Map([[3, { x: 12, y: 5.5, z: 0 }]]));
+    expect(referee.buyAmmo(3, { amount: 100 })).toBe(true);
+    session.applyRefereeCommand('set-heat-limit', 3, 1000);
     const fb = session.getPhysicsBridge().getFallbackWorld();
 
     let shotsFired = 0;
@@ -952,7 +955,10 @@ describe('WebSimpleAutoAim & WebLocalSession Driving Mode Gate', () => {
     // Place Red 3 looking into empty space (-X) with NO online enemies in sight
     fb.setRobotPoseDirect(3, vec3(0, -6.0, 0.28), quatFromAxisAngle(vec3(0, 0, 1), -Math.PI * 0.5));
     fb.setGimbalAngles(3, -Math.PI * 0.5, 0);
-    session.setRobotParameters({ autoAimMode: 'enemy', autoAimFovDeg: 45, directControlFireRateHz: 20 });
+    session.setRobotParameters({
+      autoAimMode: 'enemy', autoAimFovDeg: 45, directControlFireRateHz: 20,
+      projectileSpeedRangeMps: 0, dispersionDistanceM: 0,
+    });
 
     // Case 1: Holding RMB with NO target + LMB -> MUST fire 0 shots!
     for (let i = 0; i < 12; i++) {
@@ -985,13 +991,17 @@ describe('WebSimpleAutoAim & WebLocalSession Driving Mode Gate', () => {
 
     // Case 4: Holding RMB while gimbal is >12° off-target + LMB -> 0 shots while slewing, then fires once converged!
     session.applyRefereeCommand('force_login_robot', 103);
-    fb.setRobotPoseDirect(3, vec3(2.0, 0.0, 0.28), quatFromAxisAngle(vec3(0, 0, 1), Math.PI));
+    session.applyRefereeCommand('set-max-hp', 103, 1000);
+    session.applyRefereeCommand('full-hp', 103);
+    // A centre-line sight points directly at Blue Base 110. Keep this lane aimed at robot 103.
+    const laneY = 4.5;
+    fb.setRobotPoseDirect(3, vec3(2.0, laneY, 0.28), quatFromAxisAngle(vec3(0, 0, 1), Math.PI));
     fb.setGimbalAngles(3, Math.PI, 0);
     // Blue 103 at 5.5m ahead and ~14° off-axis (inside 60° FOV, well outside initial bore)
     fb.setRobotPoseDirect(
       103,
-      vec3(-3.5, 5.5 * Math.tan(14 * DEG_TO_RAD), 0.28),
-      quatFromAxisAngle(vec3(0, 0, 1), 0),
+      vec3(-3.5, laneY + 5.5 * Math.tan(14 * DEG_TO_RAD), 0.28),
+      quatFromAxisAngle(vec3(0, 0, 1), -14 * DEG_TO_RAD),
     );
     // Step cooldown clear
     for (let i = 0; i < 5; i++) {
@@ -1003,15 +1013,20 @@ describe('WebSimpleAutoAim & WebLocalSession Driving Mode Gate', () => {
     session.stepFrame(0.02);
     // Frame 1: gimbal has only just begun accelerating from 14° off-target -> MUST NOT fire yet!
     expect(session.getAutoAimTelemetry().locked).toBe(true);
+    expect(session.getAutoAimTelemetry().lockedTargetId).toBe(103);
     expect(session.getAutoAimTelemetry().firePermitted).toBe(false);
     expect(shotsFired).toBe(beforeSlewShots);
 
     // Continue holding RMB + LMB -> converges cleanly onto stationary enemy & fires!
+    const mayFireAt103 = () => {
+      const telemetry = session.getAutoAimTelemetry();
+      return telemetry.lockedTargetId === 103 && telemetry.firePermitted;
+    };
     let sawPermittedStationary = false;
     for (let i = 0; i < 25; i++) {
       session.pushInput(idleInput(1, { firePrimary: true, fireSecondary: true }));
       session.stepFrame(0.02);
-      if (session.getAutoAimTelemetry().firePermitted) sawPermittedStationary = true;
+      if (mayFireAt103()) sawPermittedStationary = true;
     }
     expect(sawPermittedStationary).toBe(true);
     expect(shotsFired).toBeGreaterThan(beforeSlewShots);
@@ -1025,7 +1040,7 @@ describe('WebSimpleAutoAim & WebLocalSession Driving Mode Gate', () => {
       enemyY += 2.0 * 0.02;
       fb.setRobotPoseDirect(
         103,
-        vec3(-3.5, enemyY, 0.28),
+        vec3(-3.5, laneY + enemyY, 0.28),
         quatFromAxisAngle(vec3(0, 0, 1), 0),
         undefined,
         vec3(0, 2.0, 0),
@@ -1033,7 +1048,7 @@ describe('WebSimpleAutoAim & WebLocalSession Driving Mode Gate', () => {
       );
       session.pushInput(idleInput(1, { firePrimary: true, fireSecondary: true }));
       session.stepFrame(0.02);
-      if (session.getAutoAimTelemetry().firePermitted) sawPermittedMoving = true;
+      if (mayFireAt103()) sawPermittedMoving = true;
     }
     expect(sawPermittedMoving).toBe(true);
     expect(shotsFired).toBeGreaterThan(beforeMovingShots);
@@ -1047,7 +1062,7 @@ describe('WebSimpleAutoAim & WebLocalSession Driving Mode Gate', () => {
       spinYaw += 6.0 * 0.02;
       fb.setRobotPoseDirect(
         103,
-        vec3(-3.0, 0.0, 0.28),
+        vec3(-3.0, laneY, 0.28),
         quatFromAxisAngle(vec3(0, 0, 1), spinYaw),
         undefined,
         vec3(0, 0, 0),
@@ -1055,7 +1070,7 @@ describe('WebSimpleAutoAim & WebLocalSession Driving Mode Gate', () => {
       );
       session.pushInput(idleInput(1, { firePrimary: true, fireSecondary: true }));
       session.stepFrame(0.02);
-      if (session.getAutoAimTelemetry().firePermitted) sawPermittedSpin = true;
+      if (mayFireAt103()) sawPermittedSpin = true;
     }
     expect(sawPermittedSpin).toBe(true);
     expect(shotsFired).toBeGreaterThan(beforeSpinShots);
@@ -1080,6 +1095,7 @@ describe('WebSimpleAutoAim & WebLocalSession Driving Mode Gate', () => {
     expect(lockedOutpost).toBe(true);
     expect(sawPermittedOutpost).toBe(true);
     expect(shotsFired).toBeGreaterThan(beforeOutpostShots);
+    expect(referee.getRobotSnapshot(3)?.ammoRemaining).toBe(100 - shotsFired);
 
     session.dispose();
   });

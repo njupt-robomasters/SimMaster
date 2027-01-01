@@ -2,8 +2,9 @@ import React, { useLayoutEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowRightLeft, Check, Copy, Crown, Search, ShieldOff, UserMinus, Users } from 'lucide-react';
 import { canReceiveHostTransfer, type RoomMemberView } from '@/contracts';
+import { useI18n } from '@/i18n';
 import { RoomAuthorityBadge } from './RoomAuthorityBadge';
-import { formatSeatBadge, resolveHoverMemberLinkInfo } from './roomMemberLinks';
+import { formatSeatBadge, hostTransferKey, resolveHoverMemberLinkInfo } from './roomMemberLinks';
 import {
   formatMemberDisplayUid,
   partitionAndSortRoomMembers,
@@ -39,6 +40,7 @@ export function RoomMembersAndAdminsSection({
   onCopyMemberUid, copiedKey,
   onKickRegularMembers, onKickSpectators, onRevokeAllAdmins,
 }: RoomMembersAndAdminsSectionProps) {
+  const { t } = useI18n();
   const [searchQuery, setSearchQuery] = useState('');
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const [pos, setPos] = useState({ left: 0, top: 0 });
@@ -109,6 +111,7 @@ export function RoomMembersAndAdminsSection({
     const canManageTarget = showAuthoritySection && !isSelf && !host && m.isVerifiedIdentity;
     const canToggleAdmin = canManageTarget && isLocalHost;
     const canTransfer = canManageTarget && isLocalHost && canReceiveHostTransfer(m, selfUid);
+    const transferLabel = canTransfer ? t(hostTransferKey(selfUid, ownerUid, m.uid)) : '';
     const canKick = canManageTarget && m.uid !== ownerUid && (isLocalHost || (isLocalAdmin && !m.isAdmin));
 
     return (
@@ -182,8 +185,9 @@ export function RoomMembersAndAdminsSection({
               <button
                 type="button"
                 onClick={() => onTransferHost(m.uid)}
-                title="移交房主"
-                aria-label={`移交房主给 ${m.displayName}`}
+                data-member-transfer-btn={m.uid}
+                title={transferLabel}
+                aria-label={`${transferLabel} · ${m.displayName}`}
                 className="p-[3px] rounded-[4px] bg-[#10263B] border border-[#38BDF8]/65 text-[#7CE6FC] hover:brightness-125 cursor-pointer"
               >
                 <ArrowRightLeft className="w-3 h-3" />

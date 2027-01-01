@@ -25,6 +25,7 @@ import {
   type TeamStartingFormation,
 } from '@/contracts';
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
+import { preferredRoomName } from '@/app/roomNamePreferences';
 import { formatMultiplayerErrorToast } from '@/app/runtime/RuntimeCommandRegistrar';
 import type { UnifiedMultiplayerManager } from '@/net';
 import { isRobotSeatAvailableInArena } from '@/net/sync/ArenaMapCodec';
@@ -54,7 +55,7 @@ export interface HudRoomPanelProps {
   defaultExpanded?: boolean;
   defaultTab?: RoomPanelTabId;
   inline?: boolean;
-  settingsOnly?: boolean;
+  competitionBlocked?: boolean;
   className?: string;
 }
 
@@ -67,7 +68,7 @@ export function HudRoomPanel({
   defaultExpanded = false,
   defaultTab = 'members',
   inline = false,
-  settingsOnly = false,
+  competitionBlocked = false,
   className = '',
 }: HudRoomPanelProps) {
   const { language, t } = useI18n();
@@ -91,13 +92,11 @@ export function HudRoomPanel({
     (s) => s.openOverlays.playerSettings || s.openOverlays.settings || s.openOverlays.identityModal
   );
 
-  const [expanded, setExpanded] = useState(defaultExpanded), [selectedTab, setActiveTab] = useState<RoomPanelTabId>(defaultTab);
-  const activeTab = settingsOnly ? 'settings' : selectedTab;
+  const [expanded, setExpanded] = useState(defaultExpanded);
+  const [selectedTab, setActiveTab] = useState<RoomPanelTabId>(competitionBlocked ? 'settings' : defaultTab);
   useEffect(() => {
-    if (settingsOnly && expanded) setActiveTab('settings');
-  }, [settingsOnly, expanded]);
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
-  useEffect(() => setCopiedKey(null), [expanded, activeTab, currentRoom?.roomCode]);
+    if (competitionBlocked) setActiveTab('settings');
+  }, [competitionBlocked]);
   const [remarkDraft, setRemarkDraft] = useState(() => identity?.displayName ?? '');
   const [formations, setFormations] = useState<MatchStartingFormations>(() => activeSession.getStartingFormations());
   const [enablingMultiplayer, setEnablingMultiplayer] = useState(false), [confirmLeaveSolo, setConfirmLeaveSolo] = useState(false);
@@ -131,6 +130,10 @@ export function HudRoomPanel({
   const isLocalActingHost = isLocalHost && !!ownerUid && ownerUid !== hostUid;
   const isLocalAdmin = Boolean(selfMember?.isAdmin);
   const canManageRoom = isLocalHost || isLocalAdmin;
+  const settingsOnly = competitionBlocked && !canManageRoom;
+  const activeTab = settingsOnly ? 'settings' : selectedTab;
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  useEffect(() => setCopiedKey(null), [expanded, activeTab, currentRoom?.roomCode]);
   const effectiveMembers = useMemo<RoomMemberView[]>(() => {
     if (roomMembers.length) return roomMembers;
     // An unconfirmed join never grants room or admin permissions.
@@ -343,14 +346,14 @@ export function HudRoomPanel({
   };
 
   const otherOnlineCount = roomMembers.filter(m => m.isOnline && m.uid !== selfUid).length;
-  const startHostedRoom = useCallback(async (idRecord: PlayerIdentityRecord) => {
+  const startHostedRoom = useCallback(async (idRecord: PlayerIdentityRecord, roomName?: string) => {
     const st = useAppStore.getState();
     const nextRules = getDefaultLobbyRulesForMode(st.arenaId, true);
     st.setLobbyRules(nextRules);
     setEnablingMultiplayer(true);
     try {
       await st.commands.createRoom?.({
-        roomName: `${idRecord.displayName}的房间`,
+        roomName: preferredRoomName(idRecord.displayName, roomName),
         arenaId: st.arenaId,
         venueId: st.venueId,
         rules: nextRules,
@@ -373,11 +376,11 @@ export function HudRoomPanel({
     pushToast('info', '已关闭联机，切回单机模式');
   };
 
-  const handleToggleMultiplayer = (nextEnabled: boolean) => {
+  const handleToggleMultiplayer = (nextEnabled: boolean, roomName?: string) => {
     if (nextEnabled) {
       if (currentRoom || enablingMultiplayer) return;
-      if (identity) void startHostedRoom(identity);
-      else useAppStore.getState().requestIdentityThen((created) => startHostedRoom(created));
+      if (identity) void startHostedRoom(identity, roomName);
+      else useAppStore.getState().requestIdentityThen((created) => startHostedRoom(created, roomName));
       return;
     }
     if (!currentRoom || !isLocalHost) return;
@@ -400,10 +403,12 @@ export function HudRoomPanel({
     ? {}
     : { position: 'fixed', top: 8, left: 12, zIndex: 35, transform: `scale(${scale})`, transformOrigin: 'top left' };
 
+  const { top, left, maxWidth, maxHeight } = anchorPos;
+  const splitSettings = competitionBlocked && activeTab === 'settings' && anchorPos.splitSettings;
   const popoverContent = expanded ? (
     <div ref={popoverRef} data-room-popover className="fixed z-[45] pointer-events-auto select-none"
-      style={{ top: anchorPos.top, left: anchorPos.left, width: 460, maxWidth: 'calc(100vw - 24px)', maxHeight: 'calc(100vh - 92px)' }}>
-      <ArenaChamferFrame cutSize={10} accentEdge="top" accentColor={SM_THEME.blue} showBrackets className="w-full flex flex-col p-[13px]" style={{ maxHeight: 'calc(100vh - 92px)' }}>
+      style={{ top, left, width: splitSettings ? 800 : 460, maxWidth, maxHeight }}>
+      <ArenaChamferFrame cutSize={10} accentEdge="top" accentColor={SM_THEME.blue} showBrackets className="w-full flex flex-col p-[13px]" style={{ maxHeight }}>
         <RoomPopoverHeader
           activeTab={activeTab} onTabChange={setActiveTab}
           settingsTitle={settingsOnly ? settingsLabel : undefined}
@@ -416,7 +421,7 @@ export function HudRoomPanel({
             onRetry={() => void activeMultiplayer.retryRoomConnection()}
           />
         )}
-        <div className="flex-1 min-h-0 overflow-y-auto pr-0.5 [scrollbar-width:thin]">
+        <div key={activeTab} data-room-panel-scroll className="flex-1 min-h-0 overflow-auto overscroll-contain pr-0.5 [scrollbar-width:thin]">
           {activeTab === 'members' ? (
             <div className="space-y-2">
               <RoomMembersAndAdminsSection
@@ -432,12 +437,13 @@ export function HudRoomPanel({
               />
             </div>
           ) : activeTab === 'settings' ? (
-            <div className="space-y-2.5">
+            <div className={splitSettings ? 'grid grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)] items-start gap-2.5' : 'space-y-2.5'}>
               <RoomMultiplayerSection
                 currentRoom={currentRoom} canControlSession={isLocalHost} enablingMultiplayer={enablingMultiplayer}
                 allowJoin={mpAccess.allowJoin} publicVisible={mpAccess.publicVisible} otherOnlineCount={otherOnlineCount}
                 confirmLeaveSolo={confirmLeaveSolo}
                 onToggleMultiplayer={handleToggleMultiplayer} onConfirmLeaveSolo={() => void executeReturnToSolo()}
+                onRenameRoom={(name) => isLocalHost && !activeMultiplayer.isMutationFrozen() && activeMultiplayer.renameRoom(name)}
                 onCancelLeaveSolo={() => setConfirmLeaveSolo(false)} onUpdateRoomAccess={handleUpdateRoomAccess}
                 onSavePassword={async (password) => {
                   if (!isLocalHost || activeMultiplayer.isMutationFrozen()) return false;
@@ -461,10 +467,13 @@ export function HudRoomPanel({
 
   return (
     <div ref={triggerRef} style={containerStyle} className={`pointer-events-none flex flex-col items-start gap-1.5 select-none ${className}`} data-hud-room-panel>
-      {settingsOnly ? (
+      {competitionBlocked ? (
         <button
           type="button" data-room-capsule-trigger aria-expanded={expanded}
-          onClick={() => setExpanded((v) => !v)}
+          onClick={() => {
+            if (!expanded) setActiveTab('settings');
+            setExpanded(!expanded);
+          }}
           className="pointer-events-auto flex h-9 cursor-pointer items-center gap-2 rounded-md border border-sky-400/30 bg-slate-950/80 px-3 text-xs font-semibold text-slate-100 hover:border-sky-400 hover:text-white"
         >
           <Settings size={15} />{settingsLabel}

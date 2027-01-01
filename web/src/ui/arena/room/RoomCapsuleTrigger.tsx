@@ -1,4 +1,3 @@
-import React from 'react';
 import { Check, Copy } from 'lucide-react';
 import { useI18n } from '@/i18n';
 import { SM_THEME } from '../arenaTheme';

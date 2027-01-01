@@ -1,4 +1,3 @@
-import React from 'react';
 import { Lock, RotateCcw } from 'lucide-react';
 import {
   DEFAULT_BLUE_3V3_FORMATION,

@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "appVersion": "0.13.0",
-  "generatedAtIso": "2026-12-31T15:30:47.050Z",
+  "generatedAtIso": "2026-12-31T19:35:32.630Z",
   "maxSingleFileBytes": 20992816,
-  "totalBytes": 95602807,
+  "totalBytes": 95636950,
   "arenas": [
     {
       "id": "rmuc2027_7v7",
@@ -48,7 +48,7 @@
       "labelKey": "assetBundle.core",
       "stage": 0,
       "kind": "core",
-      "totalBytes": 284230,
+      "totalBytes": 289045,
       "fileCount": 23,
       "dependencies": []
     },
@@ -140,7 +140,7 @@
       "labelKey": "robotPackage.TunnelSentry",
       "stage": 1,
       "kind": "robot",
-      "totalBytes": 8361373,
+      "totalBytes": 8390701,
       "fileCount": 11,
       "dependencies": [
         "core"
@@ -678,8 +678,8 @@
     },
     {
       "path": "i18n/en-US.json",
-      "sizeBytes": 77010,
-      "sha256": "2bf1ad3448585a9715443c82a16d2327f42a6304c759cbbd17be87676ed7a6f7",
+      "sizeBytes": 79430,
+      "sha256": "d59bb67fbb773998bb9b3995aa33d4a492c4a0ac5caf5c024b9f4d442075f974",
       "contentType": "application/json",
       "bundleId": "core",
       "stage": 0,
@@ -696,8 +696,8 @@
     },
     {
       "path": "i18n/zh-CN.json",
-      "sizeBytes": 81794,
-      "sha256": "481baecd6d5faaa95f3bdfa90daef4e4dd514fb386d6b66ae114c46baf756dff",
+      "sizeBytes": 84189,
+      "sha256": "69d0d99e7ff6f7b7dfdf1890ecbfe6ab40e4b9093e66dd27d1033d1b31dcd902",
       "contentType": "application/json",
       "bundleId": "core",
       "stage": 0,
@@ -912,8 +912,8 @@
     },
     {
       "path": "robots/tunnel_sentry/model/robot.glb",
-      "sizeBytes": 8186516,
-      "sha256": "658ec9a12c4b60d69171184431a7e5cb6daf81994e8a63f2c473867011b59a6b",
+      "sizeBytes": 8205280,
+      "sha256": "92c0cbf67fcfd52b17b02c09453c3c03b3cb36df15b3ab4102e9622561d23dfc",
       "contentType": "model/gltf-binary",
       "bundleId": "robot_tunnel_sentry",
       "stage": 1,
@@ -921,8 +921,8 @@
     },
     {
       "path": "robots/tunnel_sentry/physics/collision/base_link_col.stl",
-      "sizeBytes": 13784,
-      "sha256": "6e31aa8c96f581d8aaed243b102fb029f4599fd29561187f8f69857476b14b6b",
+      "sizeBytes": 23984,
+      "sha256": "721f55017e97e0dbd30fff7015493bee62a1848dedaeb4397e0bf891f7f62398",
       "contentType": "model/stl",
       "bundleId": "robot_tunnel_sentry",
       "stage": 1,
@@ -975,8 +975,8 @@
     },
     {
       "path": "robots/tunnel_sentry/physics/mujoco.xml",
-      "sizeBytes": 50692,
-      "sha256": "10ac488ac84f9735bfc059da82b57823fb0d50c87e155f09884d9a368ca65c0b",
+      "sizeBytes": 51056,
+      "sha256": "fa682c8aec9f03ceb02741caa92f8b58f7876a2d00a10cadc9c92c56b77d529a",
       "contentType": "application/xml",
       "bundleId": "robot_tunnel_sentry",
       "stage": 1,

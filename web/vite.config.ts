@@ -116,9 +116,7 @@ export default defineConfig({
         moduleSideEffects(id) {
           const normalized = id.replace(/\\/g, '/');
           if (normalized.endsWith('.css')) return true;
-          // Pure render / UI barrel modules have no intentional import-time side effects;
-          // allow Rollup to drop unused barrel re-exports (e.g. CoordinateTransform -> three)
-          // when entry modules only import RenderBackendRegistry from '@/render'.
+          // Keep unused UI and renderer dependencies out of the startup chunk.
           if (
             normalized.includes('/src/render/') ||
             normalized.includes('/src/ui/arena/') ||

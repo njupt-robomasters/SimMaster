@@ -27,19 +27,19 @@ export function classifyChanges(paths) {
   const engine = shared || touches(
     /^backend\/(?!render\/|qemu-mcu\/)/,
     /^proto\//,
-    /^scripts\/(?:build-engine|portable-dmg|engine-(?:deps|contract|hil|lidar|usb))\.mjs$/,
+    /^scripts\/(?:build-engine|native-toolchain|portable-dmg|engine-(?:deps|contract|hil|lidar|startup|usb))\.mjs$/,
   );
-  const render = shared || touches(/^backend\/(?:render|common)\//, /^scripts\/(?:build-render|ci\/linux-render)\.mjs$/);
+  const render = shared || touches(/^backend\/(?:render|common)\//, /^scripts\/(?:build-render|render-staging|native-toolchain|ci\/linux-render)\.mjs$/);
   const web = shared || preview || touches(
     /^desktop\//, /^SimMaster\.(?:ps1|sh)$/,
-    /^scripts\/(?!(?:build-(?:engine|render|qemu)|ci\/linux-render)\.mjs$)/,
+    /^scripts\/(?!(?:build-(?:engine|render|qemu)|render-staging|ci\/linux-render)\.mjs$)/,
   );
   const packages = pipeline || mcu || touches(
     /^\.github\/workflows\/_build-web\.yml$/,
     /^desktop\/(?!test\/)/,
     /^scripts\/stamp-pe\.py$/,
     /^backend\//,
-    /^scripts\/(?:build-engine|build-render|ci\/linux-render|package-desktop|package-engine|verify-engine-package|desktop-layout|desktop-firmware|release-archive|engine-deps|macos-bundle|portable-dmg)\.mjs$/,
+    /^scripts\/(?:build-engine|build-render|render-staging|native-toolchain|ci\/linux-render|package-desktop|package-engine|verify-engine-package|desktop-layout|desktop-firmware|release-archive|engine-deps|macos-bundle|portable-dmg)\.mjs$/,
   );
   return { web, engine, render, mcu, packages, preview };
 }

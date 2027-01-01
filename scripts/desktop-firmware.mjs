@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { detectHostRid } from './build-render.mjs';
+import { detectHostRid } from './native-toolchain.mjs';
 import { existsSync } from 'node:fs';
 
 const json = async file => JSON.parse(await fs.readFile(file, 'utf8'));

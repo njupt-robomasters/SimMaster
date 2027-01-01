@@ -2,43 +2,36 @@
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { launch, root } from './mcu-lab.mjs';
+import { launchEngine } from './engine-startup.mjs';
+import { root } from './mcu-lab.mjs';
 
 export async function startEngine(binary, work, args = [], timeout = 180000, launchOptions = {}) {
-  const listening = Promise.withResolvers();
   const sockets = new Set();
   const command = launchOptions.command ?? path.resolve(binary);
   const engineArgs = [
-    '--port', '0', ...(args.includes('--ephemeral-sensors') ? [] : ['--loopback-only']),
+    '--headless=new', '--mute-audio', '--port', '0', ...(args.includes('--ephemeral-sensors') ? [] : ['--loopback-only']),
     '--exit-on-stdin-eof', '--config-dir', path.join(work, 'config'),
     '--log-dir', path.join(work, 'logs'), '--cache-dir', path.join(work, 'cache'), ...args,
   ];
   const fullArgs = launchOptions.prefixArgs ? [...launchOptions.prefixArgs, path.resolve(binary), ...engineArgs] : engineArgs;
-  const server = launch(command, fullArgs, {
-    timeout, cwd: work,
-    ...(launchOptions.env ? { env: launchOptions.env } : {}),
-    onText(output) {
-      const address = output.match(/listening on (http:\/\/127\.0\.0\.1:\d+)/);
-      if (address) listening.resolve(address[1]);
-    },
+  const server = launchEngine(command, fullArgs, {
+    timeout, startupTimeout: 15000, cwd: work, env: launchOptions.env,
   });
   const stop = async () => {
     for (const socket of sockets) socket.close();
     return server.stop();
   };
   try {
-    const base = await Promise.race([listening.promise, delay(15000, null, { ref: false }),
-      server.done.then(() => { throw Error('Engine closed before announcing its port'); })]);
-    assert.ok(base);
+    const { base, port } = await server.ready;
     const request = (url, options) => fetch(base + url, { signal: AbortSignal.timeout(8000), ...options });
     const health = await (await request('/health')).json();
     assert.equal(health.ok, true);
     assert.equal(health.pid, server.child.pid);
     assert.equal(health.protocolVersion, 1);
-    assert.equal(health.port, Number(new URL(base).port));
+    assert.equal(health.port, port);
     const connect = async (token, clientId, clientKind = 'browser', endpoint = base) => {
       const ws = new WebSocket(endpoint.replace('http:', 'ws:') + '/ws', ['simmaster', 'auth.' + token]);
       sockets.add(ws);
@@ -85,7 +78,7 @@ export async function startEngine(binary, work, args = [], timeout = 180000, lau
   }
 }
 
-async function verifyController(engine) {
+async function verifyController(engine, work) {
   const { request } = engine;
   for (const origin of ['http://localhost:8080', 'https://127.0.0.1', 'http://[::1]:5012', 'https://team.example',
     'https://simmaster.app', 'https://simmaster.app:443', 'https://preview.simmaster.app', 'https://canary.simmaster.app',
@@ -121,11 +114,18 @@ async function verifyController(engine) {
   assert.equal(first.assetsLocal, false);
   assert.ok(first.assetSession);
   assert.ok((await owner.call('engine.ping', {}, 'engine.pong')).uptimeMs >= 0);
+  const retired = await owner.call('mcu.setGdb', { enabled: false }, 'engine.error');
+  assert.equal(retired.code, 'UNKNOWN_MESSAGE_TYPE');
+  const debug = await owner.call('mcu.openOcdToggle', { enabled: false }, 'mcu.telemetry');
+  assert.ok(Array.isArray(debug.boards));
   const observer = await engine.connect(token, 'B');
   const second = await observer.call('engine.hello', observer.hello, 'engine.welcome');
   assert.equal(second.lease.isSelfActiveController, false);
   assert.equal(second.lease.connectedClientsCount, 2);
   assert.notEqual(first.assetSession, second.assetSession);
+  const observerLogs = await observer.call('logs.bundleRequest', {}, 'logs.bundleResponse');
+  assert.match(observerLogs.engineLogText, /role=observer clients=2 epoch=1/);
+  await observer.call('logs.setPolicy', { level: 'Error' }, 'control.rejected');
   await observer.call('render.configure', { enabled: false }, 'control.rejected');
   const snapshot = await observer.call('control.takeover', { clientId: 'B' }, 'engine.statePush');
   assert.ok(snapshot.sensors && snapshot.match);
@@ -153,9 +153,31 @@ async function verifyController(engine) {
   assert.equal((await put(data)).status, 204);
   assert.equal((await post('assets/commit', plan)).status, 204);
   assert.deepEqual(await (await post('assets/plan', plan)).json(), { missing: [], local: false, ready: true });
+  // Use the isolated contract run's directory. The archive begins inside a
+  // multiline record, so the bounded tail must start at the next full header.
+  const dir = path.join(work, 'logs');
+  const older = '2027-01-01 01:00:00.000 WARN  [DESKTOP] previous release\n';
+  const active = '2027-01-01 02:00:00.000 INFO  [DESKTOP] active release\n';
+  writeFileSync(path.join(dir, 'desktop_20270101-010000.log'), 'x'.repeat(1 << 20) + '\ncontinuation\n' + older);
+  writeFileSync(path.join(dir, 'desktop.log'), active);
+  writeFileSync(path.join(dir, 'not-desktop.log'), 'unrelated file\n');
+  observer.send('logs.setPolicy', { level: 'Error' });
+  await observer.call('mcu.stopHil', {}, 'mcu.hilStatus');
+  const unavailable = await observer.call('mcu.startHil', { backend: 'unavailable' }, 'engine.error');
+  assert.equal(unavailable.code, 'MCU_BACKEND_UNAVAILABLE');
   const logs = await observer.call('logs.bundleRequest', {}, 'logs.bundleResponse');
   assert.match(logs.engineLogText, /SimMaster.Engine/);
+  assert.match(logs.engineLogText, /Controller assigned epoch=2/);
+  assert.match(logs.engineLogText, /Asset commit completed/);
+  assert.match(logs.mcuLogText, /ERROR \[MCU\] MCU_BACKEND_UNAVAILABLE/);
+  assert.doesNotMatch(logs.mcuLogText, /HIL stopped reason=request/);
+  assert.equal(logs.desktopLogText, older + active);
+  assert.deepEqual(logs.capture, { truncated: ['desktop'], desktopReadErrors: 0, engineWriteErrors: 0 });
+  assert.ok(Number.isFinite(Date.parse(logs.generatedAtIso)));
   for (const secret of [token, first.assetSession, second.assetSession]) assert.ok(!JSON.stringify(logs).includes(secret));
+  observer.send('logs.setPolicy', { level: 'Info' });
+  await observer.call('mcu.stopHil', {}, 'mcu.hilStatus');
+  assert.match((await owner.call('logs.bundleRequest', {}, 'logs.bundleResponse')).mcuLogText, /HIL stopped reason=request/);
   console.log('OK  Origin/PNA, version, lease transfer, local management, logs, SHA-256 plan/upload/commit');
 }
 
@@ -185,7 +207,9 @@ async function verifyPairing(engine) {
   const peer = await remote.call('engine.hello', remote.hello, 'engine.welcome');
   assert.equal(peer.systemUserName, undefined);
   assert.equal(peer.lease.isSelfActiveController, false);
+  assert.equal((await remote.call('logs.bundleRequest', {}, 'engine.error')).code, 'FORBIDDEN');
   await remote.call('control.takeover', {}, 'engine.statePush');
+  assert.equal((await remote.call('logs.bundleRequest', {}, 'engine.error')).code, 'FORBIDDEN');
   assert.equal((await lan()).pairingCode, null);
   const disconnected = new Promise(resolve => remote.ws.addEventListener('close', resolve, { once: true }));
   assert.equal((await lan(false)).enabled, false);
@@ -286,7 +310,7 @@ async function main() {
       '--allow-origin', 'https://team.example', ...(embedded ? ['--session-token', secret] : [])]);
     try {
       if (embedded) await verifyPrivate(engine, secret);
-      else await verifyController(engine);
+      else await verifyController(engine, work);
     } finally {
       const output = await engine.stop();
       assert.ok(!output.includes(secret));

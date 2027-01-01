@@ -1,4 +1,3 @@
-import React from 'react';
 import { ToastStack } from '@/ui/common/ToastStack';
 
 export interface UnderGoldToastHostProps {

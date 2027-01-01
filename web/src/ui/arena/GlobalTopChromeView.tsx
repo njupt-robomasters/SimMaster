@@ -11,6 +11,7 @@ import type {
 import type { RobotParameters } from '@/sim/types';
 import { useI18n } from '@/i18n';
 import { useAppStore } from '@/store';
+import { SlowdownStatus } from '@/ui/hud/scoreboard/SlowdownStatus';
 import type { McuRuntimeTelemetry } from '@/store/types';
 import { getFpsStatusColor, SM_THEME, useHudScale } from './arenaTheme';
 import { QuickGraphicsPopover } from './QuickGraphicsPopover';
@@ -23,6 +24,7 @@ export type TopChromePopoverId = 'none' | 'sim' | 'graphics';
 export interface GlobalTopChromeViewProps {
   /** Show the left-most 「战车与操控 ▾」 segment (true in arena, optional in lobby) */
   showRobotPill?: boolean;
+  slowdown?: string;
   extraActions?: React.ReactNode;
   /** Controlled active popover */
   activePopover?: TopChromePopoverId;
@@ -60,6 +62,7 @@ export function formatBackendShortLabel(
  */
 export const GlobalTopChromeView = React.memo(function GlobalTopChromeView({
   showRobotPill = true,
+  slowdown,
   extraActions,
   activePopover: controlledPopover,
   onActivePopoverChange,
@@ -95,8 +98,8 @@ export const GlobalTopChromeView = React.memo(function GlobalTopChromeView({
 
   const activePopover = controlledPopover ?? internalPopover;
   const maxPopoverHeightPx = Math.max(
-    420,
-    Math.floor((viewport.height - 86) / Math.max(0.5, scale))
+    120,
+    Math.floor((viewport.height - 50) / scale) - 38 - (slowdown ? 30 : 0),
   );
   const setPopover = useCallback(
     (next: TopChromePopoverId) => {
@@ -393,6 +396,8 @@ export const GlobalTopChromeView = React.memo(function GlobalTopChromeView({
           {!compact && <span>{audioLabel}</span>}
         </button>
       </div>
+
+      <SlowdownStatus label={slowdown} />
 
       {/* Popovers */}
       {activePopover === 'graphics' && (

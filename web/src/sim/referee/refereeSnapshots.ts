@@ -1,3 +1,4 @@
+import { resolveRobotPowerRails } from '@/contracts';
 import type {
   MatchControlZoneSnapshot,
   MatchRobotSnapshot,
@@ -5,197 +6,118 @@ import type {
   MatchSnapshot,
   MatchTerritorySnapshot,
 } from '@/contracts';
-import { MatchWinReasonCode, splitRfidMask } from './RuleSet2027';
-import { getRobotDamageBreakdown } from './refereeCombatAndEconomy';
+import { getImmediateRespawnCost2027, RefereeBuffKind, RefereeBuffSource, splitRfidMask } from './RuleSet2027';
+import { sentryEffects } from './refereeRobotStats';
+import { remainingZoneGrace } from './refereeZoneActivations';
+import { equipmentDefense, hasHeavyProtection, heavyUnlocked } from './refereeHeavyLauncher';
+import { sentrySnapshot } from './refereeSentry';
+import { canRespawn } from './refereeRespawn';
+import { canTriggerPowerRune } from './refereePowerRune';
+import { getActiveZoneMask, getFortressAmmo } from './refereeTerritoriesAndFortress';
+import { displayedControl } from './refereeSettlement';
+import { getRobotDamageBreakdown } from './refereeDamageAccounting';
 import {
-  computeRobotPowerRails,
   effectiveChassisPowerLimit,
   effectiveCoolingRate,
-  emitRefereeEvent,
+  getLogisticsLambdaForTeam,
   isBaseInvulnerableState,
   isFireLocked,
+  isHeavyId,
   isRobotAlive,
   MATCH_STAGE,
   outOfCombatRemaining,
   teamIndex,
   type RefereeRuntimeState,
   type RobotInternalState,
+  type RuneSideState,
 } from './refereeInternalTypes';
 
-function sumLivingHp(state: RefereeRuntimeState, team: 'red' | 'blue'): number {
-  let sum = 0;
-  for (const r of state.robots.values()) {
-    if (r.team === team && isRobotAlive(r)) sum += r.hp;
-  }
-  return sum;
-}
-
-function laterTimeWinner(red: number | null, blue: number | null): 'red' | 'blue' | null {
-  if (red === null) return blue === null ? null : 'red';
-  if (blue === null) return 'blue';
-  return red === blue ? null : red > blue ? 'red' : 'blue';
-}
-
-function earlierTimeWinner(red: number | null, blue: number | null): 'red' | 'blue' | null {
-  if (red === null) return blue === null ? null : 'blue';
-  if (blue === null) return 'red';
-  return red === blue ? null : red < blue ? 'red' : 'blue';
-}
-
-const MATCH_END_REASON_ZH: Readonly<Record<number, string>> = {
-  [MatchWinReasonCode.BaseDestroyed]: '敌方基地被摧毁',
-  [MatchWinReasonCode.AllAnnihilated]: '对方战车全部战亡',
-  [MatchWinReasonCode.VpZero]: '对方控制度归零',
-  [MatchWinReasonCode.HigherVp]: '按控制度判定',
-  [MatchWinReasonCode.HigherBaseHp]: '按基地剩余血量判定',
-  [MatchWinReasonCode.HigherOutpostHp]: '按前哨站剩余血量判定',
-  [MatchWinReasonCode.HigherDamage]: '按总攻击伤害判定',
-  [MatchWinReasonCode.HigherLivingHp]: '按存活总血量判定',
-  [MatchWinReasonCode.EarlierFirstDamage]: '按首次扣血时间判定',
-  [MatchWinReasonCode.HigherAmmoFired]: '按总发弹量判定',
-  [MatchWinReasonCode.EarlierFirstShot]: '按首次发弹时间判定',
-  [MatchWinReasonCode.HigherControl]: '按累计控制度判定',
-};
-
-export function emitMatchEndEvent(state: RefereeRuntimeState): void {
-  if (state.winReason === MatchWinReasonCode.Aborted || state.aborted) {
-    emitRefereeEvent(state, 'match_end', '比赛已中止', 'warn', 0);
-    return;
-  }
-  if (!state.winner) {
-    emitRefereeEvent(state, 'match_end', '比赛结束，双方平局', 'info', 0);
-    return;
-  }
-  const teamZh = state.winner === 'red' ? '红方' : '蓝方';
-  if (state.winReason === MatchWinReasonCode.ManualDecision) {
-    emitRefereeEvent(state, 'match_end', `比赛结束，主裁判判定${teamZh}获胜`, 'info', 0);
-    return;
-  }
-  const reasonZh = MATCH_END_REASON_ZH[state.winReason];
-  emitRefereeEvent(
-    state,
-    'match_end',
-    reasonZh ? `比赛结束，${teamZh}获胜（${reasonZh}）` : `比赛结束，${teamZh}获胜`,
-    'info',
-    0,
-  );
-}
-
-/**
- * Evaluates immediate win conditions during a running match:
- * - 1V1: AllAnnihilated
- * - 3V3: VpZero (control <= 0)
- * - 7V7: BaseDestroyed (baseHp <= 0)
- */
-export function checkImmediateWinnerState(state: RefereeRuntimeState): boolean {
-  if (state.stage !== MATCH_STAGE.InProgress || state.rules.isFreeRoam) return false;
-  let w: 'red' | 'blue' | null = null;
-  let reason = MatchWinReasonCode.None;
-
-  if (state.rules.arenaId === 'rmul2027_1v1') {
-    const red = state.robots.get(3);
-    const blue = state.robots.get(103);
-    if (red && blue && isRobotAlive(red) !== isRobotAlive(blue)) {
-      w = isRobotAlive(red) ? 'red' : 'blue';
-      reason = MatchWinReasonCode.AllAnnihilated;
-    }
-  } else if (state.rules.arenaId === 'rmul2027_3v3') {
-    if ((state.red.control <= 0) !== (state.blue.control <= 0)) {
-      w = state.red.control > 0 ? 'red' : 'blue';
-      reason = MatchWinReasonCode.VpZero;
-    }
-  } else if (state.rules.arenaId === 'rmuc2027_7v7') {
-    if ((state.red.baseHp <= 0) !== (state.blue.baseHp <= 0)) {
-      w = state.red.baseHp > 0 ? 'red' : 'blue';
-      reason = MatchWinReasonCode.BaseDestroyed;
-    }
-  }
-
-  if (w !== null) {
-    state.winner = w;
-    state.winReason = reason;
-    state.stage = MATCH_STAGE.Settlement;
-    state.phaseRemaining = 0;
-    if (w === 'red') state.redScore++;
-    else state.blueScore++;
-    emitMatchEndEvent(state);
-    state.sequence++;
-    return true;
-  }
-  return false;
-}
-
-/**
- * Evaluates 2027 timed tie-breaker rules matching native `RefereeEngine.Scoring.cs`:
- * - 1V1: HigherLivingHp -> EarlierFirstDamage -> HigherAmmoFired -> EarlierFirstShot -> Draw
- * - 3V3: HigherVp -> HigherDamage -> HigherLivingHp -> Draw
- * - 7V7: HigherControl -> HigherDamage -> HigherLivingHp -> Draw
- */
-export function determineTimedWinnerState(state: RefereeRuntimeState): 'red' | 'blue' | null {
-  const decide = (redVal: number, blueVal: number, reason: MatchWinReasonCode) => {
-    state.winReason = reason;
-    return redVal === blueVal ? null : redVal > blueVal ? 'red' : 'blue';
+export function buildTeamStats(state: RefereeRuntimeState, team: 'red' | 'blue') {
+  const t = state[team];
+  const control = displayedControl(state, t.control);
+  const controlRemainder = t.control - control;
+  return {
+    control,
+    compensationSteps: t.compensationSteps,
+    controlRemainder: Math.abs(controlRemainder) > 1e-9 ? controlRemainder : 0,
+    damageDealt: t.damageDealt,
+    ammoFired: t.ammoFired,
+    ammoPurchased: t.ammoPurchased,
+    ammo42Purchased: t.ammo42Purchased,
+    outpostStoppedAt: t.outpostStoppedAt,
+    assemblyLevel: t.assemblyLevel,
+    assemblyIncome: t.assemblyIncome,
+    assemblyClock: t.assemblyClock,
+    maxBaseDeficit: t.maxBaseDeficit,
+    maxControlDeficit: t.maxControlDeficit,
+    dualYellowCards: t.dualYellowCards,
+    warning: t.warning ? { ...t.warning } : undefined,
+    assembly: t.assembly.difficulty || t.assembly.immunityUsed || t.assembly.escape ? { ...t.assembly } : undefined,
+    armor: t.armor.used ? {
+      used: t.armor.used, x: t.armor.x, y: t.armor.y, radius: t.armor.radius, active: t.armor.active,
+    } : undefined,
+    dartWindowSeconds: t.dartWindowSeconds,
+    minimumBaseHp: t.minimumBaseHp,
+    firstDamageTime: t.firstDamageTime,
+    firstShotTime: t.firstShotTime,
+    shield: state.baseShields[teamIndex(team)],
+    logistics: getLogisticsLambdaForTeam(state, team),
   };
+}
 
-  if (state.rules.arenaId === 'rmul2027_1v1') {
-    const red = state.robots.get(3)!;
-    const blue = state.robots.get(103)!;
-    if (red.hp !== blue.hp) return decide(red.hp, blue.hp, MatchWinReasonCode.HigherLivingHp);
-    if (state.red.firstDamageTime !== state.blue.firstDamageTime) {
-      state.winReason = MatchWinReasonCode.EarlierFirstDamage;
-      return laterTimeWinner(state.red.firstDamageTime, state.blue.firstDamageTime);
+function projectBuffs(state: RefereeRuntimeState, r: RobotInternalState): MatchRobotSnapshot['buffs'] {
+  const buffs: MatchRobotSnapshot['buffs'] = r.buffs.map((b) => {
+    // The point stays active through the grace period. Its HUD clock starts
+    // counting down as soon as the final physical card has been lost.
+    const grace = b.isSustainedActive && r.zoneGrace.size
+      ? remainingZoneGrace(r, b, state.fieldClockSeconds) : undefined;
+    return {
+      kind: b.kind,
+      value: b.value,
+      remainingSeconds: grace ?? b.remainingSeconds,
+      totalSeconds: b.totalSeconds,
+      sourceCode: b.sourceCode,
+      outpostSide: b.outpostSide,
+      isSustainedActive: grace === undefined && b.isSustainedActive,
+    };
+  });
+  if (!isRobotAlive(r) || !r.isOnline) return buffs;
+  const passive = (kind: RefereeBuffKind, value: number, sourceCode: RefereeBuffSource) => {
+    if (value > 0) buffs.push({
+      kind, value, sourceCode, remainingSeconds: state.matchRemaining,
+      totalSeconds: state.rules.matchSeconds, isSustainedActive: true,
+    });
+  };
+  passive(RefereeBuffKind.Defense, equipmentDefense(state, r.team), RefereeBuffSource.Assembly);
+  if (hasHeavyProtection(state, r)) {
+    buffs.push({
+      kind: RefereeBuffKind.Defense, value: equipmentDefense(state, r.team, r),
+      sourceCode: RefereeBuffSource.HeavyProtection, remainingSeconds: 180 - state.matchElapsed,
+      totalSeconds: 180,
+    });
+  }
+  if (r.sentry) {
+    const { defense, vulnerability, coolingMultiplier } = sentryEffects(r);
+    passive(RefereeBuffKind.Defense, defense, RefereeBuffSource.SentryPosture);
+    passive(RefereeBuffKind.Vulnerability, vulnerability, RefereeBuffSource.SentryPosture);
+    if (coolingMultiplier > 1) {
+      passive(RefereeBuffKind.CoolingMultiplier, coolingMultiplier, RefereeBuffSource.SentryPosture);
     }
-    if (red.hp === red.maxHp && blue.hp === blue.maxHp) {
-      if (state.red.ammoFired !== state.blue.ammoFired) {
-        return decide(state.red.ammoFired, state.blue.ammoFired, MatchWinReasonCode.HigherAmmoFired);
-      }
-      if (state.red.firstShotTime !== state.blue.firstShotTime) {
-        state.winReason = MatchWinReasonCode.EarlierFirstShot;
-        return earlierTimeWinner(state.red.firstShotTime, state.blue.firstShotTime);
-      }
-    }
-    state.winReason = MatchWinReasonCode.Draw;
-    return null;
   }
-
-  const redControl =
-    state.rules.arenaId === 'rmul2027_3v3'
-      ? Math.max(0, Math.ceil(state.red.control - 1e-8)) || 0
-      : Math.max(0, Math.floor(state.red.control + 1e-8)) || 0;
-  const blueControl =
-    state.rules.arenaId === 'rmul2027_3v3'
-      ? Math.max(0, Math.ceil(state.blue.control - 1e-8)) || 0
-      : Math.max(0, Math.floor(state.blue.control + 1e-8)) || 0;
-
-  if (redControl !== blueControl) {
-    return decide(
-      redControl,
-      blueControl,
-      state.rules.arenaId === 'rmul2027_3v3'
-        ? MatchWinReasonCode.HigherVp
-        : MatchWinReasonCode.HigherControl,
-    );
-  }
-
-  if (state.red.damageDealt !== state.blue.damageDealt) {
-    return decide(state.red.damageDealt, state.blue.damageDealt, MatchWinReasonCode.HigherDamage);
-  }
-
-  const redLivingHp = sumLivingHp(state, 'red');
-  const blueLivingHp = sumLivingHp(state, 'blue');
-  if (redLivingHp !== blueLivingHp) {
-    return decide(redLivingHp, blueLivingHp, MatchWinReasonCode.HigherLivingHp);
-  }
-
-  state.winReason = MatchWinReasonCode.Draw;
-  return null;
+  return buffs;
 }
 
 export function buildRobotSnapshot(state: RefereeRuntimeState, r: RobotInternalState): MatchRobotSnapshot {
   const { rfidMask1, rfidMask2 } = splitRfidMask(r.rfidMask);
   const alive = isRobotAlive(r);
+  const team = state[r.team];
+  const respawn = state.rules.arenaId === 'rmuc2027_7v7' && canRespawn(state, r);
+  const buyRespawnCost = getImmediateRespawnCost2027(state.matchElapsed, r.level);
+  const heavy = isHeavyId(r.id);
+  const assemblyActive = heavy && team.assembly.difficulty > 0 && (r.activeZoneMask & 2) !== 0;
   const fireLocked =
-    isFireLocked(r) || r.weaknessRemaining > 0 || (r.participated && !r.isOnline);
+    isFireLocked(r) || r.shooterOffline || assemblyActive ||
+    r.weaknessRemaining > 0 || (r.participated && !r.isOnline);
   const reserve =
     state.stage !== MATCH_STAGE.Settlement &&
     state.fortressOwner[teamIndex(r.team)] === r.id &&
@@ -203,11 +125,6 @@ export function buildRobotSnapshot(state: RefereeRuntimeState, r: RobotInternalS
     r.weaknessRemaining <= 0
       ? r.ammoReserve
       : 0;
-  const { chassisPowerOn, gimbalPowerOn, shooterPowerOn } = computeRobotPowerRails(
-    state,
-    r,
-    reserve,
-  );
   const robotSnap: MatchRobotSnapshot = {
     robotId: r.id,
     team: r.team,
@@ -218,6 +135,19 @@ export function buildRobotSnapshot(state: RefereeRuntimeState, r: RobotInternalS
     experience: r.experience,
     ammoRemaining: state.stage === MATCH_STAGE.Settlement ? 0 : r.ammoRemaining,
     ammoReserve: reserve,
+    pendingRedCard: r.pendingRedCard,
+    activeZoneMask: getActiveZoneMask(state, r),
+    canConfirmRespawn: respawn && r.respawnRemaining === 0,
+    canBuyRespawn: respawn && r.respawnRemaining > 0 && team.gold >= buyRespawnCost,
+    buyRespawnCost,
+    shooterOffline: r.shooterOffline,
+    ...(heavy ? {
+      heavyInstalled: r.heavyInstalled,
+      heavyUnlocked: heavyUnlocked(state, team),
+      assemblyActive,
+      assemblyEscapeSeconds: team.assembly.escape,
+    } : {}),
+    ...(r.sentry ? { sentry: sentrySnapshot(r.sentry, canTriggerPowerRune(state, r.id)) } : {}),
     currentHeat: r.heat,
     heatLimit: r.heatLimit,
     coolingRate: effectiveCoolingRate(r),
@@ -241,9 +171,6 @@ export function buildRobotSnapshot(state: RefereeRuntimeState, r: RobotInternalS
     isHeatLocked: r.heatLockActive,
     isMatchFireLocked: r.matchLockActive,
     isRedCardEjected: r.ejected,
-    chassisPowerOn,
-    gimbalPowerOn,
-    shooterPowerOn,
     yellowCards: r.yellowCards,
     yellowWindowSeconds: r.ejected ? 0 : r.yellowWindowSeconds,
     screenBlockSeconds: r.ejected ? 0 : r.screenBlockSeconds,
@@ -264,17 +191,11 @@ export function buildRobotSnapshot(state: RefereeRuntimeState, r: RobotInternalS
     pendingHealAmount: r.pendingHealAmount,
     deliverySeconds: Math.max(r.pendingAmmoDelay, r.pendingHealDelay),
     damageBreakdown: getRobotDamageBreakdown(r),
-    buffs: r.buffs.map((b) => ({
-      kind: b.kind,
-      value: b.value,
-      remainingSeconds: b.remainingSeconds,
-      totalSeconds: b.totalSeconds,
-      sourceCode: b.sourceCode,
-      outpostSide: b.outpostSide,
-      isSustainedActive: b.isSustainedActive,
-    })),
+    buffs: projectBuffs(state, r),
   };
-  return robotSnap;
+  return Object.assign(robotSnap, resolveRobotPowerRails(robotSnap, {
+    arenaId: state.rules.arenaId, stage: state.stage, pausedFromStage: state.pausedFrom,
+  }));
 }
 
 /** Projects internal referee runtime state into an immutable `MatchSnapshot` for HUD & sync. */
@@ -326,14 +247,8 @@ export function buildMatchSnapshot(state: RefereeRuntimeState): MatchSnapshot {
     blueLarge: state.runes[1].large,
   };
 
-  const redControl =
-    state.rules.arenaId === 'rmul2027_3v3'
-      ? Math.max(0, Math.ceil(state.red.control - 1e-8)) || 0
-      : Math.max(0, Math.floor(state.red.control + 1e-8)) || 0;
-  const blueControl =
-    state.rules.arenaId === 'rmul2027_3v3'
-      ? Math.max(0, Math.ceil(state.blue.control - 1e-8)) || 0
-      : Math.max(0, Math.floor(state.blue.control + 1e-8)) || 0;
+  const redControl = displayedControl(state, state.red.control);
+  const blueControl = displayedControl(state, state.blue.control);
 
   return {
     sequence: state.sequence,
@@ -377,9 +292,53 @@ export function buildMatchSnapshot(state: RefereeRuntimeState): MatchSnapshot {
     pausedFromStage: state.pausedFrom,
     redDamageDealt: state.red.damageDealt,
     blueDamageDealt: state.blue.damageDealt,
+    redAmmoFired: state.red.ammoFired,
+    blueAmmoFired: state.blue.ammoFired,
+    redOutpostStoppedAt: state.red.outpostStoppedAt ?? undefined,
+    blueOutpostStoppedAt: state.blue.outpostStoppedAt ?? undefined,
+    redWarning: state.red.warning ? { ...state.red.warning } : undefined,
+    blueWarning: state.blue.warning ? { ...state.blue.warning } : undefined,
+    redFortressAmmo: getFortressAmmo(state, 'red'),
+    blueFortressAmmo: getFortressAmmo(state, 'blue'),
+    redAssemblyLevel: state.red.assemblyLevel,
+    blueAssemblyLevel: state.blue.assemblyLevel,
+    redAmmo42Purchased: state.red.ammo42Purchased,
+    blueAmmo42Purchased: state.blue.ammo42Purchased,
     redAmmoPurchased: state.red.ammoPurchased,
     blueAmmoPurchased: state.blue.ammoPurchased,
     redDartWindowSeconds: state.red.dartWindowSeconds,
     blueDartWindowSeconds: state.blue.dartWindowSeconds,
   };
 }
+
+export function collectCollidableRobotIds(state: RefereeRuntimeState): Set<number> {
+  const ids = new Set<number>();
+  for (const robot of state.robots.values()) {
+    if (robot.isOnline && isRobotAlive(robot) && !robot.ejected) ids.add(robot.id);
+  }
+  return ids;
+}
+
+export function buildArenaPropState(state: RefereeRuntimeState): Pick<MatchSnapshot,
+  'elapsedSeconds' | 'redOutpostStoppedAt' | 'blueOutpostStoppedAt' |
+  'redBaseHp' | 'blueBaseHp' | 'redOutpostHp' | 'blueOutpostHp' | 'redOutpostRebuilds' | 'blueOutpostRebuilds'
+> & { rune: Pick<MatchSnapshot['rune'], 'angleRad' | 'isStopped'> } {
+  return {
+    elapsedSeconds: state.matchElapsed,
+    redOutpostStoppedAt: state.red.outpostStoppedAt ?? undefined,
+    blueOutpostStoppedAt: state.blue.outpostStoppedAt ?? undefined,
+    redBaseHp: state.red.baseHp, blueBaseHp: state.blue.baseHp,
+    redOutpostHp: state.red.outpostHp, blueOutpostHp: state.blue.outpostHp,
+    redOutpostRebuilds: state.rebuildCounts[0], blueOutpostRebuilds: state.rebuildCounts[1],
+    rune: { angleRad: state.runeMotion.angle, isStopped: state.runeStopped },
+  };
+}
+
+export function copyRuneSides(state: RefereeRuntimeState): [RuneSideState, RuneSideState] {
+  return [
+    { ...state.runes[0], rings: [...state.runes[0].rings] },
+    { ...state.runes[1], rings: [...state.runes[1].rings] },
+  ];
+}
+
+export { checkImmediateWinnerState, determineTimedWinnerState, emitMatchEndEvent } from './refereeSettlement';

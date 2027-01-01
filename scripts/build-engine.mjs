@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs as parse } from 'node:util';
-import { detectHostRid, SUPPORTED_RIDS } from './build-render.mjs';
+import { detectHostRid, SUPPORTED_RIDS } from './native-toolchain.mjs';
 import { archiveTool, engineDependencies, runNative, verifiedSource } from './engine-deps.mjs';
 import { extractMujocoFramework, withReadOnlyDiskImage } from './portable-dmg.mjs';
 

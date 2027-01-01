@@ -5,19 +5,13 @@ import {
   type LegStance,
   type NativeKeyBindingsConfig,
 } from '@/contracts';
+import { isMatchingKeyCode, resolveJumpCode } from './KeyboardBindings';
+import type { RobotInputCapabilities, TouchControlState } from './InputTypes';
+
+export { isBoundKeyCode, isMatchingKeyCode, resolveJumpCode, resolveSpinCcwCode } from './KeyboardBindings';
+export type { RobotInputCapabilities, TouchControlState } from './InputTypes';
 
 export const RUNE_HOLD_DURATION_MS = 1000;
-
-export interface TouchControlState {
-  moveForward: number;
-  moveRight: number;
-  firePrimary: boolean;
-  fireSecondary: boolean;
-  spinTop: boolean;
-  jump: boolean;
-  crouchOrFold: boolean;
-  boostCap: boolean;
-}
 
 export const IDLE_TOUCH_STATE: TouchControlState = {
   moveForward: 0,
@@ -43,12 +37,6 @@ export function isTouchEnvironment(): boolean {
   if (fineHover && window.innerWidth >= 1024) return false;
   const maxTouchPoints = typeof navigator !== 'undefined' ? navigator.maxTouchPoints || 0 : 0;
   return coarse && (maxTouchPoints > 0 || window.innerWidth <= 1024);
-}
-
-export interface RobotInputCapabilities {
-  canJump?: boolean;
-  hasFold?: boolean;
-  hasLegs?: boolean;
 }
 
 export interface RobotActionLatchCallbacks {
@@ -82,41 +70,6 @@ export function createIdleDirectControlInput(
     wheelDelta: 0,
     isDragLook: false,
   };
-}
-
-export function isMatchingKeyCode(eventCode: string, bindingCode: string | undefined): boolean {
-  if (!bindingCode) return false;
-  if (eventCode === bindingCode) return true;
-  if (bindingCode === 'ControlLeft' && eventCode === 'ControlRight') return true;
-  if (bindingCode === 'ShiftLeft' && eventCode === 'ShiftRight') return true;
-  if (bindingCode === 'AltLeft' && eventCode === 'AltRight') return true;
-  return false;
-}
-
-export function resolveSpinCcwCode(kb: NativeKeyBindingsConfig): string {
-  return kb.spinTopCcw || kb.spinTop || NATIVE_KEY_BINDINGS.spinTopCcw;
-}
-
-export function resolveJumpCode(kb: NativeKeyBindingsConfig): string {
-  return kb.jump || NATIVE_KEY_BINDINGS.jump;
-}
-
-export function isBoundKeyCode(code: string, kb: NativeKeyBindingsConfig): boolean {
-  if (Object.values(kb).some((binding) => isMatchingKeyCode(code, binding))) return true;
-  const fallbacks = [
-    resolveSpinCcwCode(kb),
-    kb.spinTopCw ?? NATIVE_KEY_BINDINGS.spinTopCw,
-    resolveJumpCode(kb),
-    kb.fold ?? NATIVE_KEY_BINDINGS.fold,
-    kb.unfold ?? NATIVE_KEY_BINDINGS.unfold,
-    kb.legLow ?? NATIVE_KEY_BINDINGS.legLow,
-    kb.legMiddle ?? NATIVE_KEY_BINDINGS.legMiddle,
-    kb.legHigh ?? NATIVE_KEY_BINDINGS.legHigh,
-    kb.playerSettings ?? NATIVE_KEY_BINDINGS.playerSettings,
-    kb.confirmAction ?? NATIVE_KEY_BINDINGS.confirmAction,
-    kb.cancelAction ?? NATIVE_KEY_BINDINGS.cancelAction,
-  ];
-  return fallbacks.some((binding) => isMatchingKeyCode(code, binding));
 }
 
 /**

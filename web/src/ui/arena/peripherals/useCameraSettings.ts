@@ -1,0 +1,161 @@
+import { useState } from 'react';
+import type { SensorsBridgeStatus } from '@/contracts';
+import {
+  formatNumberDraft, readUsbIdentity, useAdvancedSettings, useSensorDraft, type SensorEditor,
+} from './useSensorDraft';
+
+export const CAMERA_RESOLUTION_PRESETS: ReadonlyArray<{ width: number; height: number; label: string }> = [
+  { width: 1440, height: 1080, label: '1440 × 1080' },
+  { width: 1280, height: 1024, label: '1280 × 1024' },
+  { width: 1280, height: 720, label: '1280 × 720' },
+  { width: 640, height: 480, label: '640 × 480' },
+];
+
+export const DEFAULT_HIK_VID_PID = '2bdf:0001';
+const DEFAULT_HIK_MODEL = 'MV-CS016-10UC';
+const DEFAULT_HIK_SERIAL = 'DA0000001';
+const DEFAULT_UVC_DEVICE_NAME = 'USB Camera';
+const DEFAULT_UVC_VID_PID = '0c45:6366';
+const DEFAULT_EXPOSURE_MS = 2.0;
+const DEFAULT_GAIN_DB = 0.0;
+const DEFAULT_TARGET_FPS = 60;
+
+/**
+ * Resolves the clean integer configured target FPS (`10..240`), preferring authoritative
+ * `cameraLiveSettings.frameRate` so measured fractional capture FPS (e.g. `6.07`) never
+ * pollutes the `目标帧率 (FPS)` input field.
+ */
+export function resolveTargetCameraFps(sensorsStatus: SensorsBridgeStatus): number {
+  const liveRate = sensorsStatus.cameraLiveSettings?.frameRate;
+  const raw =
+    liveRate !== undefined && Number.isFinite(liveRate) && liveRate > 0
+      ? liveRate
+      : sensorsStatus.cameraFps;
+  if (!Number.isFinite(raw) || raw <= 0) return DEFAULT_TARGET_FPS;
+  return Math.max(10, Math.min(240, Math.round(raw)));
+}
+
+function useCameraResolution({ sensorsStatus, onConfigure, showNotice }: SensorEditor) {
+  const [customSizeExplicit, setCustomSizeExplicit] = useState(false);
+  const width = useSensorDraft(sensorsStatus.cameraWidth);
+  const height = useSensorDraft(sensorsStatus.cameraHeight);
+  const matchedPreset = CAMERA_RESOLUTION_PRESETS.find(
+    (p) => p.width === sensorsStatus.cameraWidth && p.height === sensorsStatus.cameraHeight,
+  );
+  const isCustomSize = customSizeExplicit || !matchedPreset;
+  const resolutionSelectValue = isCustomSize
+    ? 'custom'
+    : `${matchedPreset.width}x${matchedPreset.height}`;
+
+  function select(value: string) {
+    if (value === 'custom') {
+      setCustomSizeExplicit(true);
+      return;
+    }
+    const preset = CAMERA_RESOLUTION_PRESETS.find((p) => `${p.width}x${p.height}` === value);
+    if (preset) {
+      setCustomSizeExplicit(false);
+      onConfigure({ cameraWidth: preset.width, cameraHeight: preset.height });
+    }
+  }
+
+  function commit() {
+    const w = Number.parseInt(width.value.trim(), 10);
+    const h = Number.parseInt(height.value.trim(), 10);
+    if (Number.isFinite(w) && Number.isFinite(h) &&
+        w >= 64 && w <= 1440 && h >= 64 && h <= 1080 && w % 2 === 0 && h % 2 === 0) {
+      onConfigure({ cameraWidth: w, cameraHeight: h });
+      return;
+    }
+    showNotice('分辨率范围 64–1440 × 64–1080（偶数）');
+    width.reset();
+    height.reset();
+  }
+
+  return { width, height, value: resolutionSelectValue, isCustomSize, select, commit };
+}
+
+function useCameraTuning({ sensorsStatus, onConfigure, showNotice }: SensorEditor) {
+  const fps = useSensorDraft(resolveTargetCameraFps(sensorsStatus));
+  const exposure = useSensorDraft(sensorsStatus.cameraExposureMs, (v) => formatNumberDraft(v ?? DEFAULT_EXPOSURE_MS, 3));
+  const gain = useSensorDraft(sensorsStatus.cameraGainDb, (v) => formatNumberDraft(v ?? DEFAULT_GAIN_DB, 2));
+  const rangeNotice = '帧率 10–240，曝光 0.01–1000 ms，增益 0–48 dB';
+
+  function commitFps() {
+    const v = Number(fps.value.trim());
+    if (Number.isFinite(v) && v >= 10 && v <= 240) {
+      const rounded = Math.round(v);
+      fps.setValue(String(rounded));
+      onConfigure({ cameraFps: rounded });
+      return;
+    }
+    showNotice(rangeNotice);
+    fps.reset();
+  }
+
+  function commitExposure() {
+    const v = Number(exposure.value.trim());
+    if (Number.isFinite(v) && v >= 0.01 && v <= 1000) {
+      onConfigure({ cameraExposureMs: v });
+      return;
+    }
+    showNotice(rangeNotice);
+    exposure.reset();
+  }
+
+  function commitGain() {
+    const v = Number(gain.value.trim());
+    if (Number.isFinite(v) && v >= 0 && v <= 48) {
+      onConfigure({ cameraGainDb: v });
+      return;
+    }
+    showNotice(rangeNotice);
+    gain.reset();
+  }
+
+  return { fps, exposure, gain, commitFps, commitExposure, commitGain };
+}
+
+function useHikIdentity({ sensorsStatus, onConfigure }: SensorEditor) {
+  const model = useSensorDraft(sensorsStatus.cameraModelName, (v) => v ?? DEFAULT_HIK_MODEL);
+  const serial = useSensorDraft(sensorsStatus.cameraSerialNumber, (v) => v ?? DEFAULT_HIK_SERIAL);
+  const name = useSensorDraft(sensorsStatus.cameraCustomName, (v) => v ?? '');
+
+  function commit() {
+    onConfigure({
+      cameraModelName: model.value.trim() || DEFAULT_HIK_MODEL,
+      cameraSerialNumber: serial.value.trim() || DEFAULT_HIK_SERIAL,
+      cameraCustomName: name.value.trim(),
+    });
+  }
+  return { model, serial, name, commit };
+}
+
+function useUvcIdentity({ sensorsStatus, onConfigure, showNotice }: SensorEditor) {
+  const name = useSensorDraft(sensorsStatus.cameraDeviceName, (v) => v ?? DEFAULT_UVC_DEVICE_NAME);
+  const vidPid = useSensorDraft(sensorsStatus.cameraVendorProduct, (v) => v ?? DEFAULT_UVC_VID_PID);
+  const serial = useSensorDraft(sensorsStatus.cameraSerialNumber, (v) => v ?? '');
+  const symlink = useSensorDraft(sensorsStatus.cameraSymlink, (v) => v ?? '');
+
+  function commit() {
+    const usb = readUsbIdentity(vidPid, symlink, DEFAULT_UVC_VID_PID, showNotice);
+    if (!usb) return;
+    onConfigure({
+      cameraDeviceName: name.value.trim() || DEFAULT_UVC_DEVICE_NAME,
+      cameraVendorProduct: usb.vidPid || DEFAULT_UVC_VID_PID,
+      cameraSerialNumber: serial.value.trim(),
+      cameraSymlink: usb.symlink,
+    });
+  }
+  return { name, vidPid, serial, symlink, commit };
+}
+
+export function useCameraSettings(editor: SensorEditor) {
+  const advanced = useAdvancedSettings();
+  const resolution = useCameraResolution(editor);
+  const tuning = useCameraTuning(editor);
+  const hik = useHikIdentity(editor);
+  const uvc = useUvcIdentity(editor);
+  const selectMode = (cameraMode: SensorsBridgeStatus['cameraMode']) => editor.onConfigure({ cameraMode });
+  return { advanced, resolution, tuning, hik, uvc, selectMode };
+}

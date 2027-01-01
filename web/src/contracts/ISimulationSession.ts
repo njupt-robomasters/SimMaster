@@ -6,6 +6,19 @@ export type VenueId = 'default_studio' | 'none';
 export type TeamSide = 'red' | 'blue' | 'spectator';
 export type ControlSource = 'direct' | 'mcu';
 
+export type ScoreboardEditTarget =
+  | 'red-score'
+  | 'blue-score'
+  | 'rounds'
+  | 'red-gold'
+  | 'blue-gold'
+  | 'red-base-hp'
+  | 'blue-base-hp'
+  | 'red-outpost-hp'
+  | 'blue-outpost-hp'
+  | 'red-control'
+  | 'blue-control';
+
 export const enum MatchStage {
   NotStarted = 0,
   Preparation = 1,
@@ -47,6 +60,12 @@ export interface MatchRobotDamageBreakdownSnapshot {
   offline: number;
 }
 
+export interface MatchWarningSnapshot {
+  level: number;
+  offendingRobotId: number;
+  count: number;
+}
+
 export interface MatchRobotSnapshot {
   robotId: number;
   team: 'red' | 'blue';
@@ -84,12 +103,32 @@ export interface MatchRobotSnapshot {
   isHeatLocked: boolean;
   isMatchFireLocked?: boolean;
   isRedCardEjected: boolean;
+  pendingRedCard?: boolean;
   /** Real-time 2027 24V chassis power rail state (`0x0201` bit 1). */
   chassisPowerOn?: boolean;
   /** Real-time 2027 24V gimbal power rail state (`0x0201` bit 0). */
   gimbalPowerOn?: boolean;
   /** Real-time 2027 24V shooter (17mm/42mm) power rail state (`0x0201` bit 2). */
   shooterPowerOn?: boolean;
+  activeZoneMask?: number; // Effective RFID activations, including the grace period.
+  canConfirmRespawn?: boolean;
+  canBuyRespawn?: boolean;
+  buyRespawnCost?: number;
+  heavyUnlocked?: boolean;
+  heavyInstalled?: boolean;
+  assemblyActive?: boolean;
+  assemblyEscapeSeconds?: number;
+  shooterOffline?: boolean;
+  sentry?: {
+    posture: number;
+    enhanced: boolean;
+    remaining: number[];
+    enhancedRemaining: number[];
+    ammoPurchased: number;
+    remoteAmmoOrders: number;
+    remoteHealOrders: number;
+    runeAvailable: boolean;
+  };
   yellowCards: number;
   yellowWindowSeconds?: number;
   screenBlockSeconds?: number;
@@ -244,7 +283,9 @@ export interface MatchSnapshot {
   territories: MatchTerritorySnapshot[];
   /** RMUL 3V3 capture zones (id 0 = RedHighGround, 1 = BlueHighGround, 2 = ControlZone). */
   controlZones?: MatchControlZoneSnapshot[];
-  /** Outpost rebuild counts projected from authoritative referee state. */
+  /** Elapsed match seconds at first outpost stop, or absent while the outpost is rotating. */
+  redOutpostStoppedAt?: number;
+  blueOutpostStoppedAt?: number;
   redOutpostRebuilds?: number;
   blueOutpostRebuilds?: number;
   /** Recent official referee events (deduplicatable by monotonic `seq`). */
@@ -262,12 +303,28 @@ export interface MatchSnapshot {
   pausedFromStage?: MatchStage;
   redDamageDealt?: number;
   blueDamageDealt?: number;
+  redAmmoFired?: number;
+  blueAmmoFired?: number;
+  redAssemblyLevel?: number;
+  blueAssemblyLevel?: number;
+  redWarning?: MatchWarningSnapshot;
+  blueWarning?: MatchWarningSnapshot;
+  redFortressAmmo?: number;
+  blueFortressAmmo?: number;
+  redAmmo42Purchased?: number;
+  blueAmmo42Purchased?: number;
+  /** Only 17 mm ammunition shares this team counter. */
   redAmmoPurchased?: number;
   blueAmmoPurchased?: number;
   redDartWindowSeconds?: number | null;
   blueDartWindowSeconds?: number | null;
   redDartInfo?: number;
   blueDartInfo?: number;
+}
+
+export function isMatchCountdown(snapshot: Pick<MatchSnapshot, 'stage' | 'pausedFromStage'>): boolean {
+  return snapshot.stage === MatchStage.Countdown5s ||
+    (snapshot.stage === MatchStage.Paused && snapshot.pausedFromStage === MatchStage.Countdown5s);
 }
 
 export interface McuBoardTelemetry {
@@ -291,6 +348,7 @@ export interface McuBoardTelemetry {
 }
 
 export interface OscilloscopeSample {
+  refereeCaptured?: true;
   timestampS: number;
   values: Record<string, number>;
 }
@@ -390,44 +448,29 @@ export interface RobotPowerRails {
   shooterPowerOn: boolean;
 }
 
-/**
- * Resolves the three power rails from explicit values or partial 2027 match snapshots.
- */
+/** Derive the three 24 V rails for snapshots and partial wire updates. Explicit cuts always win. */
 export function resolveRobotPowerRails(
   robot: MatchRobotSnapshot | undefined,
   snapshot?: Partial<Pick<MatchSnapshot, 'arenaId' | 'stage' | 'pausedFromStage'>>,
 ): RobotPowerRails {
-  if (!robot) {
-    return { chassisPowerOn: false, gimbalPowerOn: false, shooterPowerOn: false };
-  }
+  if (!robot) return { chassisPowerOn: false, gimbalPowerOn: false, shooterPowerOn: false };
   const stage = snapshot?.stage;
-  const isFinished = stage === 5; // MatchStage.Settlement
-  const effectiveStage =
-    stage === 6 && snapshot?.pausedFromStage !== undefined
-      ? snapshot.pausedFromStage
-      : stage;
-  const inMatch =
-    snapshot !== undefined &&
-    snapshot.arenaId !== 'lab_flat' &&
-    effectiveStage === 4; // MatchStage.InProgress
-
-  const baseOn = !isFinished && robot.isOnline && robot.isAlive && !robot.isRedCardEjected;
+  const active = stage === MatchStage.Paused ? snapshot?.pausedFromStage : stage;
+  const inMatch = snapshot?.arenaId !== 'lab_flat' && active === MatchStage.InProgress;
+  const escaping = (robot.assemblyEscapeSeconds ?? 0) > 0;
+  const baseOn = stage !== MatchStage.Settlement && robot.isOnline &&
+    (robot.isAlive || escaping) && !robot.isRedCardEjected;
   const chassisCut = robot.chassisCutSeconds > 0 || robot.overpowerRemainingSeconds > 0;
-  const fireLocked =
-    robot.isHeatLocked ||
-    robot.fireLockRemainingSeconds > 0 ||
-    robot.weaknessRemainingSeconds > 0;
-  const reserveShots = robot.robotId % 100 === 1 ? Math.floor(robot.ammoReserve / 10) : robot.ammoReserve;
-  const availableAmmo = robot.ammoRemaining + reserveShots;
-
-  const derivedChassis = baseOn && !chassisCut;
-  const derivedGimbal = baseOn;
-  const derivedShooter = baseOn && !fireLocked && (!inMatch || availableAmmo > 0);
-
+  const fireLocked = !robot.isAlive || robot.assemblyActive || robot.shooterOffline ||
+    robot.isHeatLocked || robot.isMatchFireLocked || robot.fireLockRemainingSeconds > 0 ||
+    robot.weaknessRemainingSeconds > 0 || (inMatch && robot.heavyInstalled === false);
+  const heavy = robot.launcherCaliberMm === undefined ? robot.robotId % 100 === 1 : robot.launcherCaliberMm === 42;
+  const reserveShots = heavy ? Math.floor(robot.ammoReserve / 10) : robot.ammoReserve;
+  const hasAmmo = !inMatch || robot.ammoRemaining + reserveShots > 0;
   return {
-    chassisPowerOn: derivedChassis && (robot.chassisPowerOn ?? true),
-    gimbalPowerOn: derivedGimbal && (robot.gimbalPowerOn ?? true),
-    shooterPowerOn: derivedShooter && (robot.shooterPowerOn ?? true),
+    chassisPowerOn: baseOn && !chassisCut && (robot.chassisPowerOn ?? true),
+    gimbalPowerOn: baseOn && (robot.gimbalPowerOn ?? true),
+    shooterPowerOn: baseOn && !fireLocked && hasAmmo && (robot.shooterPowerOn ?? true),
   };
 }
 

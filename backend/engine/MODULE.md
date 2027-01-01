@@ -9,7 +9,7 @@
 ## 仿真与外设
 
 - `boards/` 存放芯片和器件库。`mcu/hil.cpp` 协调 `qemu.cpp` / `wire.cpp` 的 1 ms 量子、CAN 仲裁和原生 MuJoCo 步进。`physics/` 以 MuJoCo C API 加载场景与传感器挂点。WS 传遥测、事件与 100 Hz 示波器，桌面可同时读 SMP1 双槽位姿。
-- `mcu/drive.cpp`、`power.cpp`、`motor.cpp` 模拟电源与执行器。`referee.cpp`、`downlink.cpp` 处理 VT13 和前端裁判快照到串口或 CAN 的编解码。`openocd/` 构建原生 SWD/GDB/FastTcl 代理。
+- `mcu/drive.cpp`、`power.cpp`、`motor.cpp` 模拟电源与执行器。`referee.cpp`、`downlink.cpp` 处理 VT13 和前端裁判快照到串口或 CAN 的编解码。`openocd/` 构建原生 SWD/GDB/FastTcl 代理，开关命令统一为 `mcu.openOcdToggle`。
 - `sensors/bridge.cpp` 在外设线程配置和重挂。`usb.cpp`、`device.cpp` 驱动 USB/IP，`mount.cpp` 调用 `usbip_attach.py`。`uvc.cpp` 和 `u3v.cpp` 按设备读流或 GenICam 采集状态开关相机，CDC 只连接清单声明的接口。
 - `camera.cpp` 消费 render 的共享槽或 Three.js 的 SMIC。libjpeg-turbo 负责 MJPEG。图像与串口均统计单调采样到 USB/IP 发完的时间。`scanner.cpp` 在独立 MuJoCo 场景批量射线采样，`lidar.cpp` 按 Livox 协议发送。
 

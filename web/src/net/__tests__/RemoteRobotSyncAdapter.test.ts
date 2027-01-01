@@ -272,7 +272,7 @@ describe('RemoteRobotSyncAdapter & 0.13.0 Cross-End Joint/Pose Interop', () => {
     expect(targets[0].joints.uwb_joint).toBeCloseTo(-0.4, 3);
   });
 
-  it('round-trips complete 0.13.0 Proto3 MatchTick (controlRemainder + rfidMask1/rfidMask2), RoomMeta (LobbyRules + RobotParameters), and PropOverride including re-encoding decoded objects', () => {
+  it('round-trips complete 0.13.0 Proto3 MatchTick (controlRemainder + rfidMask1/rfidMask2), RoomMeta (LobbyRules), and PropOverride including re-encoding decoded objects', () => {
     const matchWire = encodeEnvelope({
       matchTick: {
         stage: 4,
@@ -319,24 +319,14 @@ describe('RemoteRobotSyncAdapter & 0.13.0 Cross-End Joint/Pose Interop', () => {
         rules: {
           allowDirectControl: false,
           allowExtraCameras: true,
-          followHostRobotParams: true,
-        },
-        robotParameters: {
-          directControlMoveSpeedMps: 4.3,
-          projectileMuzzleSpeedMps: 28.0,
-          wheelFriction: 1.15,
-          superCapEnabled: true,
-          autoAimMode: 1,
-          autoAimFovDeg: 24.5,
         },
       },
     });
     const decodedMeta = decodeEnvelope(metaWire);
     expect(decodedMeta.roomMeta?.rules?.allowDirectControl).toBe(false);
-    expect(decodedMeta.roomMeta?.robotParameters?.directControlMoveSpeedMps).toBeCloseTo(4.3, 4);
-    expect(decodedMeta.roomMeta?.robotParameters?.wheelFriction).toBeCloseTo(1.15, 6);
+    expect(decodedMeta.roomMeta?.rules?.allowExtraCameras).toBe(true);
     const reEncodedMeta = decodeEnvelope(encodeEnvelope({ roomMeta: decodedMeta.roomMeta }));
-    expect(reEncodedMeta.roomMeta?.robotParameters?.autoAimFovDeg).toBeCloseTo(24.5, 4);
+    expect(reEncodedMeta.roomMeta).toEqual(decodedMeta.roomMeta);
 
     const propWire = encodeEnvelope({
       propOverride: {

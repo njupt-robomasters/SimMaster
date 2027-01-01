@@ -3,7 +3,11 @@
 基于 Zustand 5 的全局状态单一真源，集中管理页面导航、浮层开关、战车与赛场目录、画质/音频/联机配置、运行时遥测与通知队列。
 
 ## 关键入口文件
-- `useAppStore.ts`：核心 Zustand store（`useAppStore`），承载屏幕切换（`menu` / `solo-setup` / `lobby` / `room` / `arena`）、叠加浮层（设置、选手设置、示波器、VT13、触控编辑器、身份弹窗、操作权接管）、画质/控制/语言配置更新、本地引擎遥测与房间权限状态。
+- `useAppStore.ts` 组合各组动作。状态与动作的完整类型见 `appState.ts`，冷启和重置共用 `initialState.ts`。
+- `navigationActions.ts` 管页面、浮层和待执行的身份操作。大厅入口无需身份，建房或加入时再请求。
+- `selectionActions.ts` 一次提交席位、车型和控制源。引擎能力变化通过 `engineActions.ts` 复用该规则。
+- `renderActions.ts` 区分持久画质和相机实时值。`telemetryActions.ts` 接收 MCU、外设和示波器采样。
+- `roomActions.ts` 维护名册和信令节点。`preferenceActions.ts` 管按键、音频与日志。`notificationActions.ts` 管通知和命令。
 - `types.ts`：`AppScreen`、`OverlayId`、`SettingsTabId`、`ArenaCatalogEntry`、`RobotCatalogEntry`、`Vt13ControlState` 等状态类型定义。
 - `catalog.ts`：赛场（`lab_flat`、`rmul2027_1v1`、`rmul2027_3v3`、`rmuc2027_7v7`）、场馆与内置战车目录元数据。
 - `index.ts`：统一桶导出。
@@ -19,3 +23,4 @@
 - **上游依赖**：`@/contracts`、`@/app/SessionPersistence`（类型）、`@/i18n`（类型）、`zustand`。
 - **禁止依赖**：不直接依赖 `render/`、`net/` 实现或 React 视图组件。
 - **测试**：`__tests__/AppStore.test.ts`。
+- 房间快照保存房主确认的当前名称，重建、离房和换主均不得将其覆盖到用户指定的建房名。

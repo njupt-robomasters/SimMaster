@@ -33,19 +33,6 @@ export function getArenaShortName(arenaId: ArenaId): string {
   }
 }
 
-export function getArenaFormatCode(arenaId: ArenaId): '7V7' | '3V3' | '1V1' | 'LAB' {
-  switch (arenaId) {
-    case 'rmuc2027_7v7':
-      return '7V7';
-    case 'rmul2027_3v3':
-      return '3V3';
-    case 'rmul2027_1v1':
-      return '1V1';
-    case 'lab_flat':
-      return 'LAB';
-  }
-}
-
 export function hasOfficial7v7Props(arenaId: ArenaId): boolean {
   return arenaId === 'rmuc2027_7v7';
 }
@@ -162,20 +149,6 @@ export function filterVisibleRobotsForMinimap(
   if (mode === MinimapVisibilityMode.TeamOnly) return robots.filter((r) => r.team === viewerTeam);
   return [];
 }
-
-/** Control-zone geometry in MuJoCo Z-up meters for RMUL 3v3 minimap overlay. */
-export const RMUL_3V3_CONTROL_ZONES: readonly {
-  id: number;
-  x: number;
-  y: number;
-  halfW: number;
-  halfD: number;
-  label: string;
-}[] = [
-  { id: 0, x: 2.5, y: -0.8, halfW: 0.65, halfD: 0.65, label: '红高' },
-  { id: 1, x: -2.5, y: 0.8, halfW: 0.65, halfD: 0.65, label: '蓝高' },
-  { id: 2, x: 0, y: 0, halfW: 1.5, halfD: 1.5, label: '中心' },
-];
 
 export { RMUC_7V7_STRUCTURES } from '@/contracts/RmucField';
 

@@ -64,7 +64,7 @@ describe('FPV tracking of the opened base', () => {
   it.each([
     { team: 'red', shooter: 103, ammo: '17mm' }, { team: 'blue', shooter: 3, ammo: '17mm' },
     { team: 'red', shooter: 101, ammo: '42mm' }, { team: 'blue', shooter: 1, ammo: '42mm' },
-  ] as const)('hits the selected plate from the fortress and highland ($team, $ammo)', ({
+  ] as const)('tracks the selected plate but holds fire at grazing angles ($team, $ammo)', ({
     team, shooter, ammo,
   }) => {
     const target = ballistics.buildBaseTarget(team, 1, true);
@@ -82,6 +82,9 @@ describe('FPV tracking of the opened base', () => {
         const engine = new ballistics.BallisticsEngine();
         engine.configureArena(arena);
         const track = (armorId: number) => {
+          // At these launch heights only the longer 42 mm arc reaches the inclined face above threshold.
+          const allowed = ammo === '42mm' && x === sign * 3.2;
+          let shot: ballistics.ProjectileInstance | undefined;
           for (let n = 1; n <= 12; n++) {
             const state = world.getRobotState(shooter)!;
             const mounts = computeRobotMountPosesWorld(state, manifest);
@@ -93,9 +96,9 @@ describe('FPV tracking of the opened base', () => {
             expect(result.telemetry.lockedArmorId, `x=${x}, pitch=${initialPitch}, frame=${n}`).toBe(armorId);
             world.setGimbalAngles(shooter, result.nextYawRad, result.nextPitchRad);
             if (n === 12) {
-              expect(result.telemetry.firePermitted).toBe(true);
+              expect(result.telemetry.firePermitted).toBe(allowed);
               const pose = computeRobotMountPosesWorld(world.getRobotState(shooter)!, manifest);
-              engine.spawnProjectile(
+              shot = engine.spawnProjectile(
                 shooter, pose.muzzlePosition, pose.muzzleForward, frame.projectileSpeedMps!,
                 frame.isHeavy42mm ? '42mm' : '17mm',
               );
@@ -105,7 +108,8 @@ describe('FPV tracking of the opened base', () => {
           for (let i = 0; i < 4; i++) {
             hits.push(...engine.step(0.2, [target], { halfWidthX: 14, halfDepthY: 8, collider }));
           }
-          expect(hits, `x=${x}, pitch=${initialPitch}`).toMatchObject([{ targetId: target.targetId, armorId, ammoType: ammo }]);
+          expect(shot?.hasHitTarget).toBe(true);
+          expect(hits, `x=${x}, pitch=${initialPitch}`).toMatchObject(allowed ? [{ targetId: target.targetId, armorId, ammoType: ammo }] : []);
         };
         track(3);
         world.setGimbalAngles(shooter, yawRad, 12 * DEG_TO_RAD);
@@ -223,14 +227,16 @@ describe('7V7 base and outpost fire control', () => {
     for (let i = 0; i < 4; i++) step(aim, frame);
     const solves = vi.spyOn(pitch, 'trySolveBallisticPitch');
     const result = step(aim, frame);
-    expect(result.telemetry).toMatchObject({ lockedTargetId: 110, lockedArmorId: 0, firePermitted: true });
+    expect(result.telemetry).toMatchObject({ lockedTargetId: 110, lockedArmorId: 0, firePermitted: heavy });
     expect(solves).toHaveBeenCalledOnce();
     expect(solves.mock.calls[0][6]).toBeDefined();
 
     const frames = vi.spyOn(ballistics, 'predictArmorPlateFrame');
     const hit = verifyShot(frame);
-    expect(hit?.armorId).toBe(0);
-    expect(Math.hypot(hit!.localXM, hit!.localYM)).toBeLessThan(0.001);
+    if (heavy) {
+      expect(hit?.armorId).toBe(0);
+      expect(Math.hypot(hit!.localXM, hit!.localYM)).toBeLessThan(0.001);
+    } else expect(hit).toBeNull();
     expect(frames).toHaveBeenCalledTimes(base.armorPlates.length);
   });
 
@@ -295,7 +301,8 @@ describe('7V7 base and outpost fire control', () => {
       if (i % 15 === 4) {
         const hit = verifyShot(frame);
         expect(result.telemetry.firePermitted).toBe(Boolean(hit));
-        expect(hit?.armorId).toBe(plate);
+        const grazing = heavy ? i === 109 : i === 19 || i === 124;
+        expect(hit?.armorId).toBe(grazing ? undefined : plate);
       }
     }
     expect(locks).toEqual([2, 0, 1, 2]);

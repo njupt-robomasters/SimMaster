@@ -2,8 +2,6 @@ import type { ArenaId, AssetLoadProgress, AssetManifest, VenueId } from '@/contr
 import type { AssetManager } from '@/assets';
 import { AssetIntegrityError } from '@/assets/assetIntegrity';
 import type { LoadedRobotZipPackage } from '@/sim';
-import { DEFAULT_ARENAS } from '@/store/catalog';
-import type { ArenaCatalogEntry } from '@/store/types';
 
 const ARENA_DISPLAY_LABELS: Record<ArenaId, string> = {
   lab_flat: '平地实验室',
@@ -57,13 +55,6 @@ export function venueIdToBundle(venueId: VenueId): string | null {
 
 export function getArenaDisplayLabel(arenaId: ArenaId): string {
   return ARENA_DISPLAY_LABELS[arenaId] ?? arenaId;
-}
-
-export function getFormatForArena(
-  arenaId: ArenaId,
-  arenas: readonly ArenaCatalogEntry[] = DEFAULT_ARENAS,
-): 'LAB' | '1V1' | '3V3' | '7V7' {
-  return arenas.find((item) => item.id === arenaId)?.format ?? '7V7';
 }
 
 export function resolveArenaBundleId(

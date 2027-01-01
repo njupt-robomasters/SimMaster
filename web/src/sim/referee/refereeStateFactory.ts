@@ -1,6 +1,9 @@
 import type { ArenaId } from '@/contracts';
+import { initialArmor } from './refereeAdaptiveArmor';
+import { initialAssembly } from './refereeAssembly';
 import { defaultSeatProfile } from '../seatVehicles';
 import {
+  getHeavyAttributes2027,
   getRobotBaseAttributes2027,
   getRosterForArena,
   getRuleSet2027,
@@ -11,12 +14,14 @@ import {
 } from './RuleSet2027';
 import {
   createEmptyRuneSide,
+  isHeavyId,
   isSentryId,
   MATCH_STAGE,
   type RefereeRuntimeState,
   type RobotInternalState,
   type TeamInternalState,
 } from './refereeInternalTypes';
+import { initializeRuneState } from './refereePowerRune';
 
 export function resolveInitialAmmoForRobot(rules: RuleSetConfig, robotId: number): number {
   if (!isSentryId(robotId)) return rules.initialAmmo;
@@ -54,6 +59,18 @@ export function createRobotInternal(
     ammoRemaining: ammo,
     ammoReserve: 0,
     sentryMinutesCollected: 0,
+    offlineModules: 0,
+    moduleTimer: 0,
+    shooterOffline: false,
+    shooterLossRatio: 0,
+    heavyInstalled: false,
+    heavyShotWindow: 0,
+    heavyInactiveSeconds: 0,
+    heavyShotsAfterDeath: 0,
+    heavyBlocked: false,
+    pendingRedCard: false,
+    activeZoneMask: 0,
+    zoneGrace: new Map(),
     captureSeconds: 0,
     captureHoldSeconds: 0,
     level: 1,
@@ -115,9 +132,20 @@ export function createInitialTeamState(
     baseHp: rules.baseHp,
     minimumBaseHp: rules.baseHp,
     outpostHp: rules.outpostHp,
+    outpostStoppedAt: null,
     damageDealt: 0,
     compensationSteps: 0,
     ammoPurchased: 0,
+    ammo42Purchased: 0,
+    warning: null,
+    dualYellowCards: 0,
+    armor: initialArmor(),
+    assembly: initialAssembly(),
+    assemblyLevel: 0,
+    assemblyIncome: 0,
+    assemblyClock: 0,
+    maxBaseDeficit: 0,
+    maxControlDeficit: 0,
     dartWindowSeconds: null,
     ammoFired: 0,
     firstDamageTime: null,
@@ -191,18 +219,7 @@ export function resetRoundRuntimeState(
   state: RefereeRuntimeState,
   defaultRobotsOffline = false,
 ): void {
-  state.runeMotion = {
-    angle: 0,
-    direction: state.rng() < 0.5 ? -1 : 1,
-    time: 0,
-    amplitude: 0,
-    frequency: 0,
-  };
-  state.runeGranted = 0;
-  state.runePracticeLarge = false;
-  state.runeStopped = false;
-  state.runes[0] = createEmptyRuneSide(1);
-  state.runes[1] = createEmptyRuneSide(1);
+  initializeRuneState(state);
 
   state.controlZones.length = 0;
   state.territories.length = 0;
@@ -269,7 +286,10 @@ export function resetRoundRuntimeState(
   }
 
   for (const entry of getRosterForArena(state.rules.arenaId)) {
-    const attrs = getRobotBaseAttributes2027(state.rules.arenaId, entry.robotId, 1);
+    // Outside a match the simulator allows launcher training without an assembly task.
+    const attrs = isHeavyId(entry.robotId)
+      ? getHeavyAttributes2027(state.rules.arenaId, 0, true)
+      : getRobotBaseAttributes2027(state.rules.arenaId, entry.robotId, 1);
     const ammo = resolveInitialAmmoForRobot(state.rules, entry.robotId);
     state.robots.set(
       entry.robotId,

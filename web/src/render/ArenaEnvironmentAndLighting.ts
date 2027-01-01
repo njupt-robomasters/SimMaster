@@ -1,18 +1,22 @@
-import * as THREE from 'three';
-import type { QualityPreset, RenderQualityConfig } from '@/contracts';
+import type * as THREE from 'three';
+import type { RenderQualityConfig } from '@/contracts';
 import type { AssetModelLoader } from './AssetModelLoader';
+import { ArenaLights } from './lighting/ArenaLights';
+import {
+  bindArenaSurfaces, bindMaterialEnvMap, buildProceduralStudioEnvScene,
+  disposeSceneGeometriesAndMaterials, type ArenaEnvMaterialBuckets,
+} from './lighting/EnvironmentMaterials';
 
-export const STUDIO_BG_HEX = 0x05080d;
+export {
+  LAB_HORIZON_HEX, LAB_ZENITH_HEX, STUDIO_BG_HEX, shadowMapSizeForPreset,
+} from './lighting/ArenaLights';
+export {
+  bindMaterialEnvMap, buildProceduralStudioEnvScene, COURT_SURFACE_PROFILES,
+  disposeSceneGeometriesAndMaterials, type ArenaEnvMaterialBuckets, type EnvMapBindableMaterial,
+} from './lighting/EnvironmentMaterials';
+
 export const DEFAULT_STUDIO_HDR = 'environments/default_studio/env.hdr';
-// ACES-calibrated linear scene colors displaying as sRGB #142031 (zenith) -> #384557 (horizon)
-export const LAB_ZENITH_HEX = 0x2a3544;
-export const LAB_HORIZON_HEX = 0x444f5c;
 export const DEFAULT_SCENE_ENV_INTENSITY = 0.22;
-
-export const COURT_SURFACE_PROFILES = {
-  off: { roughness: 0.90, envMapIntensity: 0.14 },
-  planar: { roughness: 0.84, envMapIntensity: 0.24 },
-} as const;
 
 export interface PmremRenderTargetLike {
   texture: THREE.Texture;
@@ -26,25 +30,6 @@ export interface PmremGeneratorLike {
   dispose(): void;
 }
 
-export type EnvMapBindableMaterial = THREE.Material & {
-  envMap: THREE.Texture | null;
-  envMapIntensity?: number;
-  roughness?: number;
-};
-
-export interface ArenaEnvMaterialBuckets {
-  venue: ReadonlyArray<EnvMapBindableMaterial>;
-  court: ReadonlyArray<EnvMapBindableMaterial>;
-  prop: ReadonlyArray<EnvMapBindableMaterial>;
-}
-
-interface PendingRafDispose {
-  id1: number;
-  id2: number;
-  cancelled: boolean;
-}
-
-const BASE_CACHE_KEY_FN = new WeakMap<THREE.Material, () => string>();
 const SCENE_ENV_INSTANCES = new WeakMap<THREE.Scene, ArenaEnvironmentAndLighting>();
 
 /**
@@ -62,123 +47,15 @@ export function waitForSceneInitialHdrReady(
 }
 
 /**
- * Bind an explicit PMREM `envMap` safely across WebGPU (`three@0.175.0`) and WebGL2:
- *  - Ensures per-material `envMapIntensity` is honored identically on both backends
- *    (`three@0.175.0` WebGPU `materialEnvIntensity` uses `material.envMapIntensity` only when `envMap` is non-null).
- *  - On WebGPU, `EnvironmentNode.setup()` snapshots `material.envMap` by value into `_envNodeCache` (`PMREMNode`)
- *    while `RenderObject.getMaterialCacheKey()` hashes only `texture.mapping`. Appending the active `envMap.id` to
- *    `customProgramCacheKey()` forces `RenderObjects.get()` to rebuild whenever `envMap` swaps (procedural -> `env.hdr`).
- */
-export function bindMaterialEnvMap(
-  mat: EnvMapBindableMaterial,
-  envMap: THREE.Texture | null,
-  isWebGpu: boolean,
-): boolean {
-  const prevEnv = mat.envMap ?? null;
-  const alreadyHooked = !isWebGpu || BASE_CACHE_KEY_FN.has(mat);
-  if (prevEnv === envMap && alreadyHooked) return false;
-
-  mat.envMap = envMap;
-
-  if (isWebGpu && !BASE_CACHE_KEY_FN.has(mat)) {
-    const baseFn = mat.customProgramCacheKey.bind(mat);
-    BASE_CACHE_KEY_FN.set(mat, baseFn);
-    mat.customProgramCacheKey = () => {
-      const base = baseFn();
-      const envId = mat.envMap ? mat.envMap.id : 0;
-      return base ? `${base}|env:${envId}` : `env:${envId}`;
-    };
-  }
-
-  mat.needsUpdate = true;
-  return true;
-}
-
-export function buildProceduralStudioEnvScene(): THREE.Scene {
-  const envScene = new THREE.Scene();
-  envScene.background = new THREE.Color(0x05080f);
-
-  const mkPanelMat = (r: number, g: number, b: number) =>
-    new THREE.MeshBasicMaterial({ color: new THREE.Color(r, g, b), side: THREE.DoubleSide });
-
-  // 3x5 broadcast ceiling softbox lamp bank matching backend/render/shaders/lighting.hlsli overhead grid
-  const panelGeo = new THREE.PlaneGeometry(3.8, 1.45);
-  const centerLampMat = mkPanelMat(5.4, 5.8, 6.4);
-  const outerLampMat = mkPanelMat(3.6, 3.9, 4.4);
-  const coolRimBankMat = mkPanelMat(0.52, 0.78, 1.18);
-  const warmSideBankMat = mkPanelMat(0.32, 0.40, 0.56);
-  const floorBounceMat = mkPanelMat(0.08, 0.10, 0.14);
-
-  for (const x of [-10, -5, 0, 5, 10]) {
-    for (const z of [-4.8, 0, 4.8]) {
-      const panel = new THREE.Mesh(panelGeo, Math.abs(x) <= 5 && z === 0 ? centerLampMat : outerLampMat);
-      panel.position.set(x, 9.2, z);
-      panel.rotation.x = Math.PI * 0.5;
-      envScene.add(panel);
-    }
-  }
-  const rimBankGeo = new THREE.PlaneGeometry(18, 3.2);
-  for (const [x, y, z, mat] of [
-    [6, 5.2, -13, coolRimBankMat],
-    [-8, 4.6, 13, warmSideBankMat],
-  ] as const) {
-    const rim = new THREE.Mesh(rimBankGeo, mat);
-    rim.position.set(x, y, z);
-    rim.lookAt(0, 0, 0);
-    envScene.add(rim);
-  }
-  const floorBounce = new THREE.Mesh(new THREE.PlaneGeometry(34, 34), floorBounceMat);
-  floorBounce.position.set(0, -4, 0);
-  floorBounce.rotation.x = -Math.PI * 0.5;
-  envScene.add(floorBounce);
-  return envScene;
-}
-
-export function disposeSceneGeometriesAndMaterials(scene: THREE.Scene): void {
-  const geometries = new Set<THREE.BufferGeometry>();
-  const materials = new Set<THREE.Material>();
-  scene.traverse((obj) => {
-    if (!(obj instanceof THREE.Mesh)) return;
-    if (obj.geometry) geometries.add(obj.geometry);
-    if (Array.isArray(obj.material)) {
-      for (const m of obj.material) if (m) materials.add(m);
-    } else if (obj.material) {
-      materials.add(obj.material);
-    }
-  });
-  for (const geo of geometries) geo.dispose();
-  for (const mat of materials) mat.dispose();
-  scene.clear();
-}
-
-export function shadowMapSizeForPreset(preset: QualityPreset): number {
-  if (preset === 'low') return 1024;
-  return preset === 'ultra' ? 4096 : 2048;
-}
-
-/**
  * Manages studio & `lab_flat` broadcast lighting rigs, shadow frustum / quality controls,
  * instant procedural PMREM baking, async HDRI upgrades with WebGPU-safe 2-rAF deferred disposal
  * of retired render targets, and explicit per-material `envMap` synchronization.
  */
 export class ArenaEnvironmentAndLighting {
-  private readonly scene: THREE.Scene;
-  private readonly loader: AssetModelLoader;
-  private readonly isWebGpu: boolean;
-  private readonly getMaterialBuckets: () => ArenaEnvMaterialBuckets;
-
-  private readonly keyLight: THREE.DirectionalLight;
-  private readonly rimLightA: THREE.DirectionalLight;
-  private readonly rimLightB: THREE.DirectionalLight;
-  private readonly hemiLight: THREE.HemisphereLight;
-  private readonly courtFixtures: THREE.PointLight[] = [];
-
+  private readonly lights: ArenaLights;
   private pmremRenderTarget: PmremRenderTargetLike | null = null;
   private activePmremGenerator: PmremGeneratorLike | null = null;
-  private readonly retiredTargets = new Set<{ dispose(): void }>();
-  private readonly pendingRafs = new Set<PendingRafDispose>();
-  private readonly pendingTimers = new Set<ReturnType<typeof setTimeout>>();
-
+  private readonly retiredTargets = new Map<PmremRenderTargetLike, () => void>();
   private onEnvironmentChanged?: (envMap: THREE.Texture | null) => void;
   private lastPlanarReflections = true;
   private envEpoch = 0;
@@ -188,50 +65,13 @@ export class ArenaEnvironmentAndLighting {
   private readonly pendingHdrWaiters = new Set<() => void>();
 
   constructor(
-    scene: THREE.Scene,
-    loader: AssetModelLoader,
-    isWebGpu: boolean,
-    getMaterialBuckets: () => ArenaEnvMaterialBuckets,
+    private readonly scene: THREE.Scene,
+    private readonly loader: AssetModelLoader,
+    private readonly isWebGpu: boolean,
+    private readonly getMaterialBuckets: () => ArenaEnvMaterialBuckets,
   ) {
-    this.scene = scene;
-    this.loader = loader;
-    this.isWebGpu = isWebGpu;
-    this.getMaterialBuckets = getMaterialBuckets;
     SCENE_ENV_INSTANCES.set(scene, this);
-    this.scene.background = new THREE.Color(STUDIO_BG_HEX);
-
-    // Near-vertical shadow-casting overhead key (~1.5 deg tilt -> <9cm drop shadow) + opposing softbox rims
-    this.hemiLight = new THREE.HemisphereLight(0xc4dcff, 0x161f2e, 0.24);
-    this.scene.add(this.hemiLight);
-
-    this.keyLight = new THREE.DirectionalLight(0xf0f6ff, 2.55);
-    this.keyLight.position.set(0.45, 22.0, 0.35);
-    this.keyLight.castShadow = true;
-    this.keyLight.shadow.bias = -0.00035;
-    this.keyLight.shadow.normalBias = 0.022;
-    this.keyLight.shadow.radius = 3.2;
-    this.keyLight.shadow.camera.near = 4.0;
-    this.keyLight.shadow.camera.far = 28.0;
-    this.scene.add(this.keyLight, this.keyLight.target);
-
-    this.rimLightA = new THREE.DirectionalLight(0xe4f0ff, 0.62);
-    this.rimLightA.position.set(-10.0, 9.5, 14.0);
-    this.rimLightA.castShadow = false;
-    this.scene.add(this.rimLightA);
-
-    this.rimLightB = new THREE.DirectionalLight(0xbcd8ff, 0.56);
-    this.rimLightB.position.set(12.0, 9.0, -11.0);
-    this.rimLightB.castShadow = false;
-    this.scene.add(this.rimLightB);
-
-    // Overhead ceiling truss pool fixtures at native truss height (y = 8.83m), naturally rolling off over grandstands
-    for (const x of [-9.0, 0.0, 9.0]) {
-      const fixture = new THREE.PointLight(0xedf4ff, 34, 18.0, 2.0);
-      fixture.position.set(x, 8.83, 0);
-      fixture.castShadow = false;
-      this.scene.add(fixture);
-      this.courtFixtures.push(fixture);
-    }
+    this.lights = new ArenaLights(scene, isWebGpu);
   }
 
   get planarReflectionsEnabled(): boolean {
@@ -344,7 +184,6 @@ export class ArenaEnvironmentAndLighting {
     })();
 
     this.initialHdrReadyPromise = hdrUpgradePromise;
-    void hdrUpgradePromise;
   }
 
   /**
@@ -405,52 +244,25 @@ export class ArenaEnvironmentAndLighting {
     }
   }
 
-  private scheduleDeferredDispose(target: { dispose(): void }): void {
+  private scheduleDeferredDispose(target: PmremRenderTargetLike): void {
     if (this.disposed) {
       target.dispose();
       return;
     }
-    this.retiredTargets.add(target);
-
+    const release = () => {
+      if (this.retiredTargets.delete(target)) target.dispose();
+    };
     if (typeof requestAnimationFrame === 'function') {
-      const state: PendingRafDispose = { id1: 0, id2: 0, cancelled: false };
-      this.pendingRafs.add(state);
-      state.id1 = requestAnimationFrame(() => {
-        if (state.cancelled || this.disposed) return;
-        state.id2 = requestAnimationFrame(() => {
-          this.pendingRafs.delete(state);
-          if (!state.cancelled && !this.disposed && this.retiredTargets.delete(target)) {
-            target.dispose();
-          }
-        });
+      let frame = requestAnimationFrame(() => {
+        if (!this.disposed) frame = requestAnimationFrame(release);
+      });
+      this.retiredTargets.set(target, () => {
+        if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(frame);
       });
     } else {
-      const timer = setTimeout(() => {
-        this.pendingTimers.delete(timer);
-        if (!this.disposed && this.retiredTargets.delete(target)) {
-          target.dispose();
-        }
-      }, 34);
-      this.pendingTimers.add(timer);
+      const timer = setTimeout(release, 34);
+      this.retiredTargets.set(target, () => clearTimeout(timer));
     }
-  }
-
-  private resolveCourtSurfaceProfile(): { roughness: number; envMapIntensity: number } {
-    if (this.lastPlanarReflections) return COURT_SURFACE_PROFILES.planar;
-    return COURT_SURFACE_PROFILES.off;
-  }
-
-  private applyLightingCalibration(isLabFlat: boolean): void {
-    this.hemiLight.intensity = isLabFlat ? 0.36 : 0.24;
-    this.keyLight.intensity = isLabFlat ? 2.45 : 2.55;
-    this.rimLightA.intensity = isLabFlat ? 0.36 : 0.62;
-    this.rimLightB.intensity = isLabFlat ? 0.24 : 0.56;
-    for (const fixture of this.courtFixtures) fixture.intensity = isLabFlat ? 0 : 34;
-  }
-
-  private applyShadowCalibration(preset: QualityPreset): void {
-    this.keyLight.shadow.normalBias = preset === 'ultra' ? 0.014 : 0.022;
-    this.keyLight.shadow.radius = preset === 'ultra' ? 2.4 : 3.2;
   }
 
   syncExplicitEnvMaps(): void {
@@ -459,50 +271,11 @@ export class ArenaEnvironmentAndLighting {
 
     const buckets = this.getMaterialBuckets();
     for (const m of buckets.venue) bindMaterialEnvMap(m, env, this.isWebGpu);
-    const courtProfile = this.resolveCourtSurfaceProfile();
-    for (const m of buckets.court) {
-      m.envMapIntensity = courtProfile.envMapIntensity;
-      m.roughness = courtProfile.roughness;
-      bindMaterialEnvMap(m, env, this.isWebGpu);
-    }
-    for (const m of buckets.prop) {
-      bindMaterialEnvMap(m, env, this.isWebGpu);
-    }
+    bindArenaSurfaces(buckets, env, this.isWebGpu, this.lastPlanarReflections);
   }
 
-  /** Reserve a WebGL target before the swap. WebGPU's ShadowNode owns its target
-   * and must resize it in place during the preceding warm frame. */
   prepareShadowSize(quality: RenderQualityConfig, renderer: THREE.WebGLRenderer | null) {
-    const shadow = this.keyLight.shadow;
-    const size = shadowMapSizeForPreset(quality.preset);
-    if (size === shadow.mapSize.x) return;
-    const resize = (value: number) => {
-      shadow.mapSize.set(value, value);
-      shadow.needsUpdate = true;
-    };
-    if (this.isWebGpu) {
-      const previous = shadow.mapSize.x;
-      resize(size);
-      return { cancel: () => resize(previous) };
-    }
-    if (!renderer || !shadow.map || size > renderer.capabilities.maxTextureSize) return;
-    const target = shadow.map.clone();
-    target.setSize(size, size);
-    try {
-      renderer.initRenderTarget(target);
-    } catch (error) {
-      target.dispose();
-      throw error;
-    }
-    return {
-      cancel: () => target.dispose(),
-      commit: () => {
-        shadow.map?.dispose();
-        shadow.map = target;
-        resize(size);
-        shadow.camera.updateProjectionMatrix();
-      },
-    };
+    return this.lights.prepareShadowSize(quality, renderer);
   }
 
   applyQuality(
@@ -513,62 +286,16 @@ export class ArenaEnvironmentAndLighting {
   ): void {
     const prevPlanar = this.lastPlanarReflections;
     this.lastPlanarReflections = quality.planarReflections;
-
-    // Keep keyLight.castShadow = true constant; toggle shadows in 0 ms via shadow.intensity uniform
-    this.keyLight.castShadow = true;
-    const shadowWithIntensity = this.keyLight.shadow as THREE.DirectionalLightShadow & {
-      intensity?: number;
-      autoUpdate?: boolean;
-      needsUpdate?: boolean;
-    };
-    shadowWithIntensity.intensity = quality.shadows ? 1.0 : 0.0;
-    shadowWithIntensity.autoUpdate = quality.shadows;
-    if (quality.shadows) shadowWithIntensity.needsUpdate = true;
-
-    this.applyShadowCalibration(quality.preset);
-
-    const mapSize = shadowMapSizeForPreset(quality.preset);
-    if (this.keyLight.shadow.mapSize.x !== mapSize) {
-      this.keyLight.shadow.mapSize.set(mapSize, mapSize);
-      // WebGLRenderer requires disposing & nulling shadow.map to resize it.
-      // WebGPURenderer's ShadowNode holds `this.shadowMap` internally and calls
-      // `shadowMap.setSize(shadow.mapSize.width, shadow.mapSize.height)` in-place;
-      // disposing shadow.map on WebGPU destroys ShadowNode's live depth/color textures
-      // and triggers `Bindings._update: binding should be available: false`.
-      if (!this.isWebGpu && this.keyLight.shadow.map) {
-        this.keyLight.shadow.map.dispose();
-        this.keyLight.shadow.map = null;
-      }
-      shadowWithIntensity.needsUpdate = true;
-    }
-    this.updateShadowFrustum(isLabFlat, arenaHalfW, arenaHalfD);
-    this.applyLightingCalibration(isLabFlat);
-
+    this.lights.applyQuality(quality, isLabFlat, arenaHalfW, arenaHalfD);
     this.scene.environmentIntensity = DEFAULT_SCENE_ENV_INTENSITY;
-
-    const courtProfile = this.resolveCourtSurfaceProfile();
-    const env = this.pmremRenderTarget?.texture ?? null;
-    const buckets = this.getMaterialBuckets();
-    const reflectionModeChanged = prevPlanar !== quality.planarReflections;
-    for (const mat of buckets.court) {
-      mat.envMapIntensity = courtProfile.envMapIntensity;
-      mat.roughness = courtProfile.roughness;
-      const rebound = env ? bindMaterialEnvMap(mat, env, this.isWebGpu) : false;
-      if (!rebound && reflectionModeChanged && !env) {
-        mat.needsUpdate = true;
-      }
-    }
-    for (const mat of buckets.prop) {
-      if (env) {
-        bindMaterialEnvMap(mat, env, this.isWebGpu);
-      }
-    }
+    bindArenaSurfaces(
+      this.getMaterialBuckets(), this.getEnvironmentTexture(), this.isWebGpu,
+      this.lastPlanarReflections, prevPlanar !== quality.planarReflections,
+    );
   }
 
   configureLightingMode(isLabFlat: boolean): void {
-    this.scene.background = new THREE.Color(isLabFlat ? LAB_ZENITH_HEX : STUDIO_BG_HEX);
-    this.scene.fog = isLabFlat ? new THREE.Fog(LAB_HORIZON_HEX, 36, 115) : null;
-    this.applyLightingCalibration(isLabFlat);
+    this.lights.configureLightingMode(isLabFlat);
   }
 
   updateShadowFrustum(
@@ -578,24 +305,7 @@ export class ArenaEnvironmentAndLighting {
     centerX = 0,
     centerZ = 0,
   ): void {
-    const cam = this.keyLight.shadow.camera;
-    const padX = isLabFlat ? 16 : Math.max(6, arenaHalfW + 1.4);
-    const padZ = isLabFlat ? 16 : Math.max(6, arenaHalfD + 1.4);
-    cam.left = -padX;
-    cam.right = padX;
-    cam.top = padZ;
-    cam.bottom = -padZ;
-    cam.near = 4.0;
-    cam.far = 28.0;
-    cam.updateProjectionMatrix();
-
-    this.keyLight.position.set(
-      centerX + (isLabFlat ? 0.60 : 0.45),
-      isLabFlat ? 18.0 : 22.0,
-      centerZ + (isLabFlat ? 0.50 : 0.35),
-    );
-    this.keyLight.target.position.set(centerX, 0, centerZ);
-    this.keyLight.target.updateMatrixWorld();
+    this.lights.updateShadowFrustum(isLabFlat, arenaHalfW, arenaHalfD, centerX, centerZ);
   }
 
   dispose(): void {
@@ -613,28 +323,16 @@ export class ArenaEnvironmentAndLighting {
     }
     this.pendingHdrWaiters.clear();
 
-    for (const raf of this.pendingRafs) {
-      raf.cancelled = true;
-      if (typeof cancelAnimationFrame === 'function') {
-        if (raf.id1) cancelAnimationFrame(raf.id1);
-        if (raf.id2) cancelAnimationFrame(raf.id2);
-      }
+    for (const [target, cancel] of this.retiredTargets) {
+      cancel();
+      target.dispose();
     }
-    this.pendingRafs.clear();
-
-    for (const timer of this.pendingTimers) clearTimeout(timer);
-    this.pendingTimers.clear();
-
-    for (const retired of this.retiredTargets) retired.dispose();
     this.retiredTargets.clear();
 
     this.pmremRenderTarget?.dispose();
     this.pmremRenderTarget = null;
     this.activePmremGenerator = null;
     this.scene.environment = null;
-    this.scene.fog = null;
-
-    for (const f of this.courtFixtures) this.scene.remove(f);
-    this.courtFixtures.length = 0;
+    this.lights.dispose();
   }
 }

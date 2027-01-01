@@ -14,6 +14,63 @@ function frame(tick: number, x: number, velocity: number, yaw = 0) {
 }
 
 describe('Remote pose continuity', () => {
+  it('moves a relocated pilot immediately without sweeping a collision proxy through other robots', () => {
+    const host = new RemoteRobotSyncAdapter();
+    const first = host.encodeLocalClientFrame({ ...frame(8, 10.34, 0, 0.3), position: vec3(10.34, 0.52, 0.27) });
+    const next = host.encodeLocalClientFrame({
+      ...frame(9, -7.8, 0), position: vec3(-7.8, -2.4, 0.217), includeJoints: false,
+    });
+    host.ingestClientFrame(first, 1000, 'pilot');
+    const oldJoints = host.sampleRobot(3, 1000)!.joints;
+    expect(oldJoints.left_hip_joint).toBeCloseTo(0.3, 3);
+    host.ingestClientFrame(next, 1033, 'pilot');
+    for (const ms of [1033, 1049, 1066]) {
+      const [target] = host.toRemoteRobotMotionTargets(ms);
+      expect(target.position.x).toBeCloseTo(-7.8, 3);
+      expect(target.position.y).toBeCloseTo(-2.4, 3);
+      expect(target.joints.left_hip_joint).toBe(oldJoints.left_hip_joint);
+    }
+    expect(host.ingestClientFrame(first, 1070, 'pilot')).toBeNull();
+    const moving = { ...frame(10, -7.7, 0), position: vec3(-7.7, -2.4, 0.217) };
+    host.ingestClientFrame(host.encodeLocalClientFrame(moving), 1073, 'pilot');
+    expect(host.sampleRobot(3, 1093)!.position.x).toBeCloseTo(-7.75, 3);
+  });
+
+  it('snaps the relocated chassis and its supplied joints together, even during short loss recovery', () => {
+    const guest = new RemoteRobotSyncAdapter();
+    const publish = (tick: number, x: number, yaw: number, at: number) =>
+      guest.ingestWorldFrame(guest.buildWorldFrame({ robots: [frame(tick, x, 0, yaw)], serverTimeUs: at * 1000 }), at, 'host');
+    publish(1, -10, 0.3, 1000);
+    publish(2, -9.8, 0.4, 1200);
+    publish(3, 8, -0.9, 1230);
+    const settled = guest.sampleRobot(3, 1230)!;
+    expect(settled.position.x).toBeCloseTo(8, 3);
+    expect(yawFromQuat(settled.orientation)).toBeCloseTo(-0.9, 3);
+    expect(settled.gimbalWorldYawRad).toBeCloseTo(-0.9, 3);
+    expect(settled.joints.left_hip_joint).toBeCloseTo(-0.9, 3);
+    publish(4, 8.1, -0.9, 1260);
+    expect(guest.sampleRobot(3, 1275)!.position.x).toBeCloseTo(8.05, 3);
+  });
+
+  it('isolates invalid duplicate joints and accepts a corrected frame after a complete rejection', () => {
+    const adapter = new RemoteRobotSyncAdapter();
+    const robots = [frame(1, 2, 0), { ...frame(1, 5, 0), robotId: 103 }];
+    const world = adapter.buildWorldFrame({ robots, serverTimeUs: 1000 });
+    const bad = { robotId: 3, angles: [Number.NaN] };
+    const mixed = { ...world, joints: [bad, ...world.joints!] };
+    const partial = adapter.ingestWorldFrameChecked(mixed, 1000, 'host');
+    expect(partial.accepted).toBe(true);
+    expect(partial.robots.map(r => r.robotId)).toEqual([103]);
+    expect(adapter.getLatestRobotPose(3, 1000)).toBeNull();
+
+    const next = adapter.buildWorldFrame({ robots: [robots[0]], serverTimeUs: 2000 });
+    expect(adapter.ingestWorldFrameChecked({ ...next, joints: [bad] }, 1033, 'host'))
+      .toMatchObject({ accepted: false, reason: 'ALL_ROBOT_JOINTS_POISONED' });
+    expect(adapter.getLatestWorldMeta()?.serverTimeUs).toBe(1000);
+    expect(adapter.ingestWorldFrameChecked(next, 1034, 'host').accepted).toBe(true);
+    expect(adapter.getLatestRobotPose(3, 1034)?.position.x).toBe(2);
+  });
+
   it('interpolates with endpoint speeds and starts a jittered update at the displayed pose, gimbal and joint values', () => {
     const adapter = new RemoteRobotSyncAdapter();
     adapter.ingestClientFrame(adapter.encodeLocalClientFrame(frame(1, 0, 0)), 1000);

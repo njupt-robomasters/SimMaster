@@ -107,7 +107,7 @@ sequenceDiagram
 
 ```mermaid
 flowchart TD
-  Local["本地验证后推送功能分支<br/>./SimMaster.sh ci web"] -->|"普通推送免 CI"| PR["面向 master 的 PR"]
+  Local["本地验证后推送功能分支<br/>./SimMaster.sh ci web"] -->|"普通推送免 CI"| PR["面向 master 或 refactor/** 的 PR"]
   PR --> CI["ci.yml · ci-path-filter.mjs<br/>按路径选择任务和依赖"]
   Master["master 推送"] --> CI
   Manual["手动全量验证<br/>workflow_dispatch"] --> CI

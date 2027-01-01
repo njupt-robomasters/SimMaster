@@ -339,7 +339,7 @@ async function runBrowserE2E(baseUrl) {
     if (
       !diagZip ||
       diagZip.sizeBytes < 100 ||
-      !diagZip.files.includes('summary.md') ||
+      !diagZip.files.includes('SUMMARY.md') ||
       !diagZip.files.includes('events.jsonl') ||
       !diagZip.files.includes('logs/frontend.log')
     ) {

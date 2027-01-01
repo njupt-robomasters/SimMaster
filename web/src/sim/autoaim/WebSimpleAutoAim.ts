@@ -471,30 +471,3 @@ export class WebSimpleAutoAim {
     };
   }
 }
-
-/** Helper to compute exact predicted intercept armor position for tests & diagnostics */
-export function estimateSimpleBallisticLead(
-  shooterPos: Vec3Tuple,
-  targetPos: Vec3Tuple,
-  targetVel: Vec3Tuple,
-  muzzleSpeedMps: number,
-  gravityMps2 = 9.7833,
-): { aimPoint: Vec3Tuple; yawRad: number; pitchRad: number; flightTimeSec: number } {
-  const dist0 = distanceVec3(shooterPos, targetPos);
-  let t = dist0 / Math.max(1, muzzleSpeedMps);
-  for (let i = 0; i < 4; i++) {
-    const leadPos = addVec3(targetPos, scaleVec3(targetVel, t));
-    t = distanceVec3(shooterPos, leadPos) / Math.max(1, muzzleSpeedMps);
-  }
-  const leadPos = addVec3(targetPos, scaleVec3(targetVel, t));
-  const drop = 0.5 * gravityMps2 * t * t;
-  const aimPoint = vec3(leadPos.x, leadPos.y, leadPos.z + drop);
-  const rel = subVec3(aimPoint, shooterPos);
-  const hDist = Math.hypot(rel.x, rel.y);
-  return {
-    aimPoint,
-    yawRad: Math.atan2(rel.y, rel.x),
-    pitchRad: Math.atan2(rel.z, Math.max(1e-5, hDist)),
-    flightTimeSec: t,
-  };
-}

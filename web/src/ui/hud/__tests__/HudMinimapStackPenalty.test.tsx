@@ -666,7 +666,7 @@ describe('3. Official Yellow Card (YellowWarningMask) & Red Card Grayscale (Serv
     expect(host.querySelector('canvas[aria-label="0x0301 Custom UI"]')).toBeNull();
   });
 
-  it('auto-renders grayscale Red Card ServerKillMask inside ArenaHudRoot without hiding HUD and enforces CardPenalty.cs 15%/30%/5% teammate + dual yellow parity over Proto3', async () => {
+  it('masks live HUD and retains permitted controls on a grayscale red card and enforces CardPenalty.cs 15%/30%/5% teammate + dual yellow parity over Proto3', async () => {
     // 1. ArenaHudRoot with local robot red-card ejected (no explicit penaltyState override)
     const ejectedSnap = makeSnapshot({
       robots: [
@@ -700,11 +700,12 @@ describe('3. Official Yellow Card (YellowWarningMask) & Red Card Grayscale (Serv
       '严重违反规则规定；被处以红牌警告，不可复活',
     );
     expect(redEl!.querySelector('[data-penalty-headline]')).toBeNull();
-    // HUD stays 100% mounted above z-[8]
     expect(host.querySelector('[data-hud-console]')).not.toBeNull();
-    expect(host.querySelector('[data-official-minimap-dock]')).not.toBeNull();
-    expect(host.querySelector('[data-bottom-left-status-panel]')).not.toBeNull();
-    expect(host.querySelector('[data-heat-reticle-canvas="true"]')).not.toBeNull();
+    expect(host.querySelector('[data-referee-controls]')).not.toBeNull();
+    expect(host.querySelector('[data-official-minimap-frameless]')).toBeNull();
+    expect(host.querySelector('[data-bottom-left-status-panel]')).toBeNull();
+    expect(host.querySelector('[data-heat-reticle-canvas="true"]')).toBeNull();
+    expect(host.querySelector('[data-respawn-screen]')).toBeNull();
 
     // 2. CardPenalty.cs parity: single yellow card #1 on Red 3 -> offender (-15%, +5s) & alive teammate Red 4 (-5%, +2s, min 1 HP floor); enemy Blue 103 untouched
     const hostRef = new RefereeEngine2027('rmuc2027_7v7');

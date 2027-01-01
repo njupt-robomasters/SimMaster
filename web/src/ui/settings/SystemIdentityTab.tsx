@@ -1,22 +1,18 @@
-import React, { useEffect, useState } from 'react';
-import {
-  Check,
-  Copy,
-  Download,
-  Eye,
-  EyeOff,
-  FileKey2,
-  ShieldAlert,
-  ShieldCheck,
-  Trash2,
-  Upload,
-} from 'lucide-react';
-import { getPlatformSystemUsername } from '@/app/PlatformShellAdapter';
+import { useEffect, useState } from 'react';
+import { Check, Copy, ShieldAlert, ShieldCheck, Trash2, Upload } from 'lucide-react';
 import { useI18n } from '@/i18n';
-import { identityService, parseIdentityBackup } from '@/identity';
-import { downloadPemBackup, IdentityHeading, MASKED_PEM_PREVIEW, useIdentityImport } from '@/ui/common/IdentityBackup';
+import { identityService } from '@/identity';
 import { useAppStore } from '@/store';
 import { ArenaChamferFrame, SM_THEME, TacticalActionBtn } from '@/ui/arena/arenaTheme';
+import { IdentityHeading, useIdentityImport } from '@/ui/common/IdentityBackup';
+import { IdentityBackupPreview, IdentityDeleteConfirmation } from '@/ui/common/IdentityBackupControls';
+import { IdentityBackupInput } from '@/ui/common/IdentityBackupInput';
+import {
+  createIdentityFromName,
+  downloadIdentityBackup,
+  restoreIdentityFromBackup,
+  useIdentityPlatformUsername,
+} from '@/ui/common/identityActions';
 
 const CARD_SURFACE = 'rgba(11, 18, 31, 0.86)';
 const CARD_BORDER = '#334964';
@@ -33,14 +29,10 @@ export function SystemIdentityTab({ onCopyText }: SystemIdentityTabProps) {
   const { t } = useI18n();
   const identity = useAppStore((s) => s.identity);
   const setIdentity = useAppStore((s) => s.setIdentity);
-  const localEngineConnected = useAppStore((s) => s.capabilities.localEngineConnected);
-  const desktopSystemUsername = useAppStore((s) => s.desktopSystemUsername);
   const commands = useAppStore((s) => s.commands);
   const pushToast = useAppStore((s) => s.pushToast);
 
-  const platformUsername = getPlatformSystemUsername(
-    localEngineConnected ? desktopSystemUsername : null,
-  );
+  const platformUsername = useIdentityPlatformUsername();
 
   const [nicknameDraft, setNicknameDraft] = useState(() => identity?.displayName ?? '');
   const [createNameDraft, setCreateNameDraft] = useState(() => platformUsername ?? '');
@@ -51,10 +43,8 @@ export function SystemIdentityTab({ onCopyText }: SystemIdentityTabProps) {
     null,
   );
   const [error, setError] = useState<string | null>(null);
-  const {
-    importText, setImportText, importName, setImportName, loadedFileName, isDraggingFile,
-    setIsDraggingFile, fileInputRef, handleFileLoad, placeholder,
-  } = useIdentityImport(setError);
+  const draft = useIdentityImport(setError);
+  const { importText, setImportText, importName, setImportName } = draft;
 
   useEffect(() => {
     if (identity) {
@@ -72,6 +62,10 @@ export function SystemIdentityTab({ onCopyText }: SystemIdentityTabProps) {
     setCopiedField(field);
     window.setTimeout(() => setCopiedField((cur) => (cur === field ? null : cur)), 1500);
   };
+
+  function showError(err: unknown) {
+    setError(err instanceof Error ? err.message : String(err));
+  }
 
   const handleSaveNickname = async () => {
     if (!identity) return;
@@ -92,25 +86,21 @@ export function SystemIdentityTab({ onCopyText }: SystemIdentityTabProps) {
       }
       pushToast('success', `已更新昵称：${nextName}`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      showError(err);
     } finally {
       setBusyAction(null);
     }
   };
 
   const handleCreateIdentity = async () => {
-    const cleanName =
-      createNameDraft.trim() || `Pilot-${Math.floor(1000 + Math.random() * 9000)}`;
     setBusyAction('create');
     setError(null);
     try {
-      const record = commands.createIdentity
-        ? await commands.createIdentity(cleanName)
-        : await identityService.createIdentity(cleanName);
+      const record = await createIdentityFromName(commands, createNameDraft);
       setIdentity(record);
       setRevealPem(false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      showError(err);
     } finally {
       setBusyAction(null);
     }
@@ -120,30 +110,24 @@ export function SystemIdentityTab({ onCopyText }: SystemIdentityTabProps) {
     setBusyAction('import');
     setError(null);
     try {
-      parseIdentityBackup(importText);
-      const overrideName = importName.trim() || undefined;
-      const record = commands.importIdentity
-        ? await commands.importIdentity(importText, overrideName)
-        : await identityService.importIdentityPem(importText, overrideName);
+      const record = await restoreIdentityFromBackup(commands, importText, importName);
       setIdentity(record);
       setImportText('');
       setRevealPem(false);
       setConfirmDelete(false);
       pushToast('success', `已恢复身份：${record.displayName}`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      showError(err);
     } finally {
       setBusyAction(null);
     }
   };
 
   const handleDownloadPem = () => {
-    if (!identity || !currentPem) return;
     try {
-      downloadPemBackup(currentPem, identity.publicPlayerId);
-      pushToast('success', `已下载私钥备份：simmaster-identity-${identity.publicPlayerId}.pem`);
+      downloadIdentityBackup(identity, pushToast);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      showError(err);
     }
   };
 
@@ -159,7 +143,7 @@ export function SystemIdentityTab({ onCopyText }: SystemIdentityTabProps) {
       setCreateNameDraft(platformUsername ?? '');
       pushToast('info', '已从本机删除身份私钥');
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      showError(err);
     } finally {
       setBusyAction(null);
     }
@@ -178,63 +162,7 @@ export function SystemIdentityTab({ onCopyText }: SystemIdentityTabProps) {
         {identity ? '从身份备份 (.pem) 恢复 / 切换' : '导入身份备份 (.pem)'}
       </IdentityHeading>
 
-      <div
-        onDragOver={(e) => {
-          e.preventDefault();
-          setIsDraggingFile(true);
-        }}
-        onDragLeave={() => setIsDraggingFile(false)}
-        onDrop={(e) => {
-          e.preventDefault();
-          setIsDraggingFile(false);
-          void handleFileLoad(e.dataTransfer?.files?.[0]);
-        }}
-        className={`flex items-center justify-between gap-3 px-3 py-2 rounded-[3px] border border-dashed transition-colors ${
-          isDraggingFile
-            ? 'bg-[#00B4D8]/15 border-[#00B4D8]'
-            : 'bg-[#070C15]/85 border-[#2C425D]'
-        }`}
-        data-system-pem-dropzone
-      >
-        <div className="flex items-center gap-2 min-w-0">
-          <FileKey2 className="w-4 h-4 shrink-0 text-[#7CE6FC]" />
-          <span className="text-[11.5px] text-[#C2D4E8] truncate">
-            {loadedFileName ? `已载入：${loadedFileName}` : '拖拽或选择 .pem 私钥文件'}
-          </span>
-        </div>
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept=".pem,application/x-pem-file"
-          className="hidden"
-          onChange={(e) => {
-            void handleFileLoad(e.target.files?.[0]);
-            e.target.value = '';
-          }}
-        />
-        <TacticalActionBtn
-          variant="ghost"
-          className="py-1 px-2.5 text-[11px] shrink-0"
-          onClick={() => fileInputRef.current?.click()}
-        >
-          <Upload className="w-3 h-3" />
-          <span>选择 .pem 文件</span>
-        </TacticalActionBtn>
-      </div>
-
-      <div className="space-y-1">
-        <label className="text-[11.5px] text-[#95ABC6]">
-          身份备份文本
-        </label>
-        <textarea
-          rows={3}
-          data-system-identity-import-text
-          value={importText}
-          onChange={(e) => setImportText(e.target.value)}
-          placeholder={placeholder}
-          className="w-full px-2.5 py-2 rounded-[2px] bg-[#070C15] border border-[#2D425C] text-[11px] font-mono text-[#F1F6FC] focus:outline-none focus:border-[#00B4D8]"
-        />
-      </div>
+      <IdentityBackupInput surface="settings" draft={draft} />
 
       <div className="flex flex-wrap items-center gap-2">
         <input
@@ -372,35 +300,14 @@ export function SystemIdentityTab({ onCopyText }: SystemIdentityTabProps) {
 
               {/* 2-Step Permanent Delete */}
               {confirmDelete ? (
-                <div
-                  className="p-3 rounded-[3px] bg-[#E63946]/15 border border-[#E63946]/55 space-y-2"
-                  data-system-identity-confirm-delete
-                >
-                  <div className="text-xs text-[#FFB3BA] leading-relaxed">
-                    确认从本机永久删除身份私钥（UID {identity.publicPlayerId}）？未备份 .pem
-                    文件将无法找回原 UID。
-                  </div>
-                  <div className="flex justify-end gap-2">
-                    <TacticalActionBtn
-                      variant="ghost"
-                      className="py-1 px-2.5 text-[11px]"
-                      disabled={busyAction !== null}
-                      onClick={() => setConfirmDelete(false)}
-                    >
-                      取消
-                    </TacticalActionBtn>
-                    <TacticalActionBtn
-                      variant="danger"
-                      className="py-1 px-2.5 text-[11px]"
-                      disabled={busyAction !== null}
-                      onClick={() => void handleConfirmDelete()}
-                      data-system-identity-confirm-delete-btn
-                    >
-                      <Trash2 className="w-3 h-3" />
-                      <span>{busyAction === 'delete' ? '删除中…' : '确认永久删除'}</span>
-                    </TacticalActionBtn>
-                  </div>
-                </div>
+                <IdentityDeleteConfirmation
+                  surface="settings"
+                  uid={identity.publicPlayerId}
+                  busy={busyAction !== null}
+                  deleting={busyAction === 'delete'}
+                  onCancel={() => setConfirmDelete(false)}
+                  onConfirm={() => void handleConfirmDelete()}
+                />
               ) : (
                 <div className="pt-1 flex justify-end">
                   <TacticalActionBtn
@@ -427,50 +334,15 @@ export function SystemIdentityTab({ onCopyText }: SystemIdentityTabProps) {
               borderColor={CARD_BORDER}
               className="p-4 space-y-3"
             >
-              <div className="flex items-center justify-between gap-2">
-                <IdentityHeading>身份备份文件 (.pem)</IdentityHeading>
-                <button
-                  type="button"
-                  onClick={() => setRevealPem((v) => !v)}
-                  className="inline-flex items-center gap-1 text-[11.5px] text-[#38C8E8] hover:text-white cursor-pointer"
-                  data-system-identity-toggle-pem-btn
-                >
-                  {revealPem ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                  <span>{revealPem ? '隐藏内容' : '查看内容'}</span>
-                </button>
-              </div>
-
-              <pre
-                data-system-identity-pem-preview
-                className="w-full px-3 py-2 rounded-[2px] bg-[#070C15] border border-[#243850] text-[11px] leading-snug font-mono text-[#F4C461] whitespace-pre-wrap break-all max-h-28 overflow-y-auto m-0"
-              >
-                {revealPem ? currentPem : MASKED_PEM_PREVIEW}
-              </pre>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <TacticalActionBtn
-                  variant="ghost"
-                  className="py-1.5 px-3 text-[11.5px]"
-                  onClick={() => void copyField(currentPem, 'pem', '已复制 PKCS#8 PEM 私钥')}
-                  data-system-identity-copy-pem-btn
-                >
-                  {copiedField === 'pem' ? (
-                    <Check className="w-3.5 h-3.5 text-[#36D97C]" />
-                  ) : (
-                    <Copy className="w-3.5 h-3.5" />
-                  )}
-                  <span>复制 PEM 私钥</span>
-                </TacticalActionBtn>
-                <TacticalActionBtn
-                  variant="primary"
-                  className="py-1.5 px-3 text-[11.5px]"
-                  onClick={handleDownloadPem}
-                  data-system-identity-download-pem-btn
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>下载 .pem 备份</span>
-                </TacticalActionBtn>
-              </div>
+              <IdentityBackupPreview
+                surface="settings"
+                pem={currentPem}
+                revealed={revealPem}
+                copied={copiedField === 'pem'}
+                onToggle={() => setRevealPem((v) => !v)}
+                onCopy={() => void copyField(currentPem, 'pem', '已复制 PKCS#8 PEM 私钥')}
+                onDownload={handleDownloadPem}
+              />
             </ArenaChamferFrame>
 
             {restoreCard}

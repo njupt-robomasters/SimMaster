@@ -275,7 +275,7 @@ afterEach(() => {
 
 describe('TabMatchStatsModal — SSR & 2027 roster accuracy', () => {
   it('renders side-by-side Red vs Blue tactical stats using 2027 重装 terminology, L1..L10 levels, metrics & Gold/Control summary', () => {
-    const snapshot = makeFull7v7Snapshot();
+    const snapshot = { ...makeFull7v7Snapshot(), redDamageDealt: 1580, blueDamageDealt: 0 };
     const html = renderToStaticMarkup(
       React.createElement(TabMatchStatsModal, {
         snapshot,
@@ -308,8 +308,9 @@ describe('TabMatchStatsModal — SSR & 2027 roster accuracy', () => {
 
     // Team Gold, Control, Remaining HP & Total Damage Comparison
     expect(html).toContain('总伤害对比');
-    expect(html).toContain('1460'); // Red total damage: 640+320+90+150+260
-    expect(html).toContain('1060'); // Blue total damage: 510+280+0+80+190
+    expect(html).toContain('1580'); // Includes 120 in damage not attributed to a shooter.
+    expect(html).not.toContain('>1460<');
+    expect(html).not.toContain('>1060<'); // Authoritative zero must not fall back to the sum of individual counters.
     expect(html).toContain('850'); // Red Gold
     expect(html).toContain('620'); // Blue Gold
     expect(html).toContain('145'); // Red Control
@@ -344,6 +345,10 @@ describe('TildeDiagnosticsModal — Damage Breakdown & Strict Green/Red Referee 
       ['警告', 10, 3],
     ]);
 
+    const offline = computeDamageBreakdownRows(robot, { offline: 11, moduleOffline: 4, penalty: 5 });
+    expect(offline).toHaveLength(5);
+    expect(offline.find((r) => r.key === 'moduleOffline')).toMatchObject({ amount: 15, percent: 75 });
+    expect(offline.find((r) => r.key === 'penalty')).toMatchObject({ amount: 5, percent: 25 });
     const zeroRows = computeDamageBreakdownRows(robot);
     expect(zeroRows.every((r) => r.amount === 0 && r.percent === 0)).toBe(true);
 

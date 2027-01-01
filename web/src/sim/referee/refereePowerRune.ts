@@ -2,7 +2,6 @@ import { runeMotionAngleAt } from '../types';
 import { TWO_PI } from '../math3d';
 import {
   POWER_RUNE_HOLD_TRIGGER_SECONDS,
-  RefereeBuffKind,
   RefereeBuffSource,
   RuneStage,
 } from './RuleSet2027';
@@ -12,58 +11,24 @@ import {
   isInfantryId,
   isPracticeStage,
   isRobotAlive,
+  isSentryId,
   MATCH_STAGE,
   teamIndex,
-  type RefereeBuffState,
+  type FieldRewardCallbacks,
   type RefereeRuntimeState,
-  type RobotInternalState,
   type RuneSideState,
 } from './refereeInternalTypes';
+import {
+  computeRuneRing,
+  finishRuneGroup,
+  runeArmClockRunning,
+  runeMinimumRing,
+  runeSecondWindow,
+} from './refereeRuneScoring';
 
-export interface PowerRuneCallbacks {
-  addBuff: (
-    robotId: number,
-    buff: Omit<RefereeBuffState, 'totalSeconds'> & { totalSeconds?: number },
-  ) => void;
-  addExperience: (robot: RobotInternalState, amount: number) => void;
-}
-
-export function runeMinimumRing(side: RuneSideState): number {
-  return side.large ? 1 + 3 * Math.min(2, side.completedLarge) : 1;
-}
-
-export function runeHits(side: RuneSideState): number {
-  let count = 0;
-  for (const r of side.rings) if (r > 0) count++;
-  return count;
-}
-
-export function runeAverage(side: RuneSideState): number {
-  let sum = 0;
-  let count = 0;
-  for (const r of side.rings) {
-    if (r > 0) {
-      sum += r;
-      count++;
-    }
-  }
-  return count > 0 ? sum / count : 0;
-}
-
-export function runeSecondWindow(side: RuneSideState): boolean {
-  return side.large && side.groups < 5 && (side.rings[side.groups * 2] ?? 0) > 0;
-}
-
-export function runeDefense(side: RuneSideState): number {
-  if (side.stage !== RuneStage.Active || side.noTimeout) return 0;
-  return side.large && runeAverage(side) > 9 ? 0.5 : 0.25;
-}
-
-/** Official 2027 Power Rune bullseye ring formula (radius 155 mm -> rings 1..10, >155 mm -> 0). */
-export function computeRuneRing(xMm: number, yMm: number): number {
-  const radius = Math.sqrt(xMm * xMm + yMm * yMm);
-  return radius > 155 ? 0 : Math.max(1, 10 - Math.floor((radius * 10) / 155));
-}
+export type PowerRuneCallbacks = FieldRewardCallbacks;
+export { computeRuneRing, runeMinimumRing, runeSecondWindow };
+export { runeAverage, runeDefense, runeHits } from './refereeRuneScoring';
 
 export function initializeRuneState(state: RefereeRuntimeState, opportunities = 1): void {
   state.runeMotion = {
@@ -88,10 +53,34 @@ export function resetPracticeRuneState(state: RefereeRuntimeState): void {
   }
 }
 
+function runeGrantsDue(elapsedSeconds: number): number {
+  const t = elapsedSeconds + 1e-8;
+  return t >= 330 ? 5 : t >= 255 ? 4 : t >= 180 ? 3 : t >= 90 ? 2 : 1;
+}
+
+/** A referee time edit may cross the small-to-large rune boundary backwards. */
+export function syncRuneOpportunitiesAfterSeek(state: RefereeRuntimeState): void {
+  if (state.rules.arenaId !== 'rmuc2027_7v7') return;
+  const due = runeGrantsDue(state.matchElapsed);
+  if (due < state.runeGranted) {
+    const previous = state.runeGranted;
+    state.runeGranted = due;
+    const maxOps = due >= 3 ? due - 2 : due;
+    for (const side of state.runes) {
+      side.opportunities = previous >= 3 && due < 3 ? due : Math.min(side.opportunities, maxOps);
+      if (side.stage === RuneStage.Idle) side.large = due >= 3;
+    }
+  } else if (state.matchElapsed < 180 - 1e-8) {
+    for (const side of state.runes) {
+      if (side.stage === RuneStage.Idle) side.large = false;
+    }
+  }
+  updateRuneOpportunitiesState(state);
+}
+
 export function updateRuneOpportunitiesState(state: RefereeRuntimeState): void {
   if (state.rules.arenaId !== 'rmuc2027_7v7' || state.stage !== MATCH_STAGE.InProgress) return;
-  const t = state.matchElapsed + 1e-8;
-  const due = t >= 330 ? 5 : t >= 255 ? 4 : t >= 180 ? 3 : t >= 90 ? 2 : 1;
+  const due = runeGrantsDue(state.matchElapsed);
   if (due <= state.runeGranted) return;
   const prevGranted = state.runeGranted;
   for (let i = 0; i < 2; i++) {
@@ -297,79 +286,6 @@ export function advanceRuneDemoState(
   return true;
 }
 
-function finishRuneGroup(
-  state: RefereeRuntimeState,
-  teamIdx: number,
-  side: RuneSideState,
-  callbacks: PowerRuneCallbacks,
-): RuneSideState {
-  const updated: RuneSideState = { ...side, groups: side.groups + 1, lit: 0, armTime: 0 };
-  if (updated.groups < 5) {
-    return { ...updated, blanking: 0.15 };
-  }
-  for (let g = 0; g < 5; g++) {
-    if ((updated.rings[g * 2] ?? 0) <= 0) {
-      return { ...updated, stage: RuneStage.Active, locked: 31, autoStepRemaining: 0 };
-    }
-  }
-  const hits = runeHits(updated);
-  const duration = !updated.large ? 45 : hits === 10 ? 60 : 30 + 5 * (hits - 5);
-  const active: RuneSideState = {
-    ...updated,
-    stage: RuneStage.Active,
-    remaining: duration,
-    noTimeout: false,
-    inStepMode: false,
-    autoStepRemaining: 0,
-    locked: 31,
-    completedLarge: updated.completedLarge + (updated.large ? 1 : 0),
-  };
-
-  const avg = runeAverage(active);
-  const members = Array.from(state.robots.values()).filter((r) => teamIndex(r.team) === teamIdx);
-  const livingInfantry = members.filter(
-    (r) => isInfantryId(r.id) && r.participated && isRobotAlive(r),
-  );
-  if (active.large && livingInfantry.length > 0) {
-    for (const r of livingInfantry) callbacks.addExperience(r, 750 / livingInfantry.length);
-  }
-
-  const defVal = runeDefense(active);
-  for (const r of members) {
-    callbacks.addBuff(r.id, {
-      kind: RefereeBuffKind.Defense,
-      value: defVal,
-      remainingSeconds: duration,
-      source: 'PowerRune',
-      sourceCode: RefereeBuffSource.PowerRune,
-      isSustainedActive: false,
-    });
-    if (!active.large) continue;
-    callbacks.addBuff(r.id, {
-      kind: RefereeBuffKind.Attack,
-      value: avg > 9 ? 3 : avg > 7 ? 2 : 1.5,
-      remainingSeconds: duration,
-      source: 'PowerRune',
-      sourceCode: RefereeBuffSource.PowerRune,
-      isSustainedActive: false,
-    });
-    if (avg > 3) {
-      callbacks.addBuff(r.id, {
-        kind: RefereeBuffKind.CoolingMultiplier,
-        value: avg > 9 ? 5 : avg > 8 ? 3 : 2,
-        remainingSeconds: duration,
-        source: 'PowerRune',
-        sourceCode: RefereeBuffSource.PowerRune,
-        isSustainedActive: false,
-      });
-    }
-  }
-  const teamZh = teamIdx === 0 ? '红方' : '蓝方';
-  const runeKindZh = active.large ? '大能量机关' : '小能量机关';
-  emitRefereeEvent(state, 'power_rune_active', `${teamZh}${runeKindZh}已激活！`, 'success', 0);
-  return active;
-}
-
 /**
  * 2027 Power Rune F-key 1-second continuous hold trigger.
  * Returns true on the step when the hold reaches 1.0s and triggers the rune.
@@ -414,21 +330,22 @@ export function selectPracticeRuneState(
   return true;
 }
 
-export function triggerPowerRuneState(state: RefereeRuntimeState, robotId: number): boolean {
-  if (
-    state.rules.arenaId !== 'rmuc2027_7v7' ||
-    (state.stage !== MATCH_STAGE.NotStarted && state.stage !== MATCH_STAGE.InProgress)
-  ) {
-    return false;
-  }
+export function canTriggerPowerRune(state: RefereeRuntimeState, robotId: number): boolean {
+  if (state.rules.arenaId !== 'rmuc2027_7v7') return false;
+  if (state.stage !== MATCH_STAGE.NotStarted && state.stage !== MATCH_STAGE.InProgress) return false;
   const robot = state.robots.get(robotId);
-  if (!robot || !isInfantryId(robotId) || !robot.isOnline || !isRobotAlive(robot)) {
-    return false;
-  }
+  if (!robot?.isOnline || !isRobotAlive(robot)) return false;
+  if (!isInfantryId(robotId) && !(isSentryId(robotId) && state.stage === MATCH_STAGE.InProgress)) return false;
+  const side = state.runes[teamIndex(robot.team)];
+  return side.stage === RuneStage.Idle && side.opportunities > 0;
+}
+
+/** The sentry uses 0x0120 bit 24. Operator input is restricted to infantry. */
+export function triggerPowerRuneState(state: RefereeRuntimeState, robotId: number, sentryCommand = false): boolean {
+  if (sentryCommand !== isSentryId(robotId) || !canTriggerPowerRune(state, robotId)) return false;
+  const robot = state.robots.get(robotId)!;
   const ti = teamIndex(robot.team);
-  const side = state.runes[ti];
-  if (side.stage !== RuneStage.Idle || side.opportunities <= 0) return false;
-  const isLarge = side.large;
+  const isLarge = state.runes[ti].large;
   startRuneState(state, ti, isLarge, false);
   const teamZh = robot.team === 'red' ? '红方' : '蓝方';
   emitRefereeEvent(
@@ -462,6 +379,7 @@ export function hitPowerRuneState(
 ): boolean {
   if (
     (victimId !== 12 && victimId !== 112) ||
+    !Number.isInteger(blade) ||
     blade < 0 ||
     blade >= 5 ||
     !is17Mm ||
@@ -482,19 +400,17 @@ export function hitPowerRuneState(
     side.stage !== RuneStage.Activating ||
     side.blanking > 0 ||
     side.autoStepRemaining > 0 ||
-    ring === 0
+    // Table 5-25 removes the outer rings from the detector itself. A miss
+    // cannot reset a wrong blade or consume the optional second-arm window.
+    ring < runeMinimumRing(side)
   ) {
     return false;
   }
 
   const bit = 1 << blade;
   if ((side.lit & bit) === 0) {
-    // Official RMUC §5.6.3.1: Large Power Rune only resets when hitting a non-lit blade
-    // ("击中非随机点亮的装甲模块"). Each Large Rune group clears `locked` to 0 on entry, so
-    // `(side.locked & bit) !== 0` can only refer to a blade randomly lit in the CURRENT pair
-    // that was already scored (e.g. a follow-up round of a burst arriving while `blanking === 0`
-    // or during the remaining portion of the 1.0s second-arm window). Ignore duplicate impacts
-    // on the already-hit blade(s) of the current pair instead of wiping the entire activation.
+    // Large groups reset locked on entry. A second impact on a scored blade
+    // still belongs to this pair and cannot count as a wrong-arm hit.
     if (side.large && (side.locked & bit) !== 0) {
       return false;
     }
@@ -505,22 +421,12 @@ export function hitPowerRuneState(
 
   const second = runeSecondWindow(side);
   const scores = side.rings.slice();
-  const minRing = runeMinimumRing(side);
-  scores[side.groups * 2 + (second ? 1 : 0)] = ring >= minRing ? ring : -1;
-  let updated: RuneSideState = { ...side, rings: scores };
-
-  if (ring >= minRing) {
-    updated = { ...updated, lit: updated.lit & ~bit, locked: updated.locked | bit };
-    if (!updated.large) {
-      updated = finishRuneGroup(state, ti, updated, callbacks);
-    } else if (!second) {
-      updated = { ...updated, armTime: 1.0 };
-    }
-  } else if (second) {
-    updated = { ...updated, lit: 0 };
-  }
-  if (updated.inStepMode && second) {
+  scores[side.groups * 2 + (second ? 1 : 0)] = ring;
+  let updated: RuneSideState = { ...side, rings: scores, lit: side.lit & ~bit, locked: side.locked | bit };
+  if (!updated.large || (updated.inStepMode && second)) {
     updated = finishRuneGroup(state, ti, updated, callbacks);
+  } else if (!second) {
+    updated.armTime = 1;
   }
 
   state.runes[ti] = updated;
@@ -561,10 +467,7 @@ export function advanceRuneState(
     if (side.blanking > 0) {
       side = { ...side, blanking: side.blanking - dt };
       if (side.blanking <= 1e-8) side = lightNextRune(state, side);
-    } else if (
-      side.stage === RuneStage.Activating &&
-      (!side.noTimeout || (runeSecondWindow(side) && !side.inStepMode))
-    ) {
+    } else if (runeArmClockRunning(side)) {
       side = { ...side, armTime: side.armTime - dt };
       if (side.armTime <= 1e-8) {
         side = runeSecondWindow(side)

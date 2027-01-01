@@ -33,6 +33,37 @@ describe('private local engine credentials', () => {
     expect(JSON.parse(request.body)).toEqual({ enabled: true });
   });
 
+  it('cancels a LAN query when the view closes without changing the pairing configuration', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json({ enabled: false }));
+    vi.stubGlobal('fetch', fetch);
+    const controller = new AbortController();
+    const http = new EngineHttpClient('127.0.0.1:51001', token, 'active-controller');
+    await http.lan(undefined, controller.signal);
+    const [url, request] = fetch.mock.calls[0];
+    expect(url).toBe('http://127.0.0.1:51001/v1/lan');
+    expect(request?.method).toBeUndefined();
+    expect(request?.body).toBeUndefined();
+    expect(request?.signal?.aborted).toBe(false);
+    controller.abort();
+    expect(request?.signal?.aborted).toBe(true);
+  });
+
+  it('shuts down through an authenticated POST and requires the standalone engine acknowledgement', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(new Response(null, { status: 403 }))
+      .mockResolvedValueOnce(Response.json({}));
+    vi.stubGlobal('fetch', fetch);
+    const http = new EngineHttpClient('127.0.0.1:51001', token);
+    await expect(http.shutdown()).resolves.toBeUndefined();
+    const [url, request] = fetch.mock.calls[0];
+    expect(url).toBe('http://127.0.0.1:51001/v1/exit');
+    expect(request).toMatchObject({ method: 'POST', credentials: 'omit', redirect: 'error', cache: 'no-store' });
+    expect(new Headers(request?.headers).get('Authorization')).toBe('Bearer ' + token);
+    await expect(http.shutdown()).rejects.toThrow('403');
+    await expect(http.shutdown()).rejects.toThrow('not acknowledged');
+  });
+
   it('sends raw bytes and the socket lease only to authenticated asset endpoints', async () => {
     const sha256 = 'bf'.repeat(32);
     const plan = { files: [{ path: 'imports/test.zip', sha256, size: 3 }] };
