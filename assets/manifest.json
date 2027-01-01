@@ -3,7 +3,7 @@
   "appVersion": "0.1.0",
   "generatedAtIso": "2027-01-01T14:43:29.641Z",
   "maxSingleFileBytes": 20992816,
-  "totalBytes": 95639184,
+  "totalBytes": 95632676,
   "arenas": [
     {
       "id": "rmuc2027_7v7",
@@ -104,7 +104,7 @@
       "labelKey": "arena.rmuc2027_7v7.label",
       "stage": 1,
       "kind": "arena",
-      "totalBytes": 54477698,
+      "totalBytes": 54471190,
       "fileCount": 14,
       "dependencies": [
         "core",
@@ -268,8 +268,8 @@
     },
     {
       "path": "arenas/rmuc2027_7v7/minimap.png",
-      "sizeBytes": 183470,
-      "sha256": "41cdfad6bafc781987239945d4a1dc80dc0a1b9a4da14918ff23888435c53f21",
+      "sizeBytes": 176962,
+      "sha256": "1d00383910ed34ce45fb6d0c7f22e460d411d7366b0655935f782532a8dbd0be",
       "contentType": "image/png",
       "bundleId": "arena_rmuc2027_7v7",
       "stage": 1,

@@ -314,31 +314,7 @@ describe('3. Stale HUD/Overlay State Across Arena Switch & Rematch', () => {
     expect(container.querySelectorAll('[data-bigmap-ping]').length).toBe(0);
 
     // C. MinimapOverlay controlled mode draws each ping circle strictly once (not duplicated via localPings)
-    let arcCalls = 0;
-    const fakeCtx = {
-      setTransform: vi.fn(),
-      clearRect: vi.fn(),
-      fillRect: vi.fn(),
-      strokeRect: vi.fn(),
-      beginPath: vi.fn(),
-      moveTo: vi.fn(),
-      lineTo: vi.fn(),
-      closePath: vi.fn(),
-      fill: vi.fn(),
-      stroke: vi.fn(),
-      arc: vi.fn(() => { arcCalls += 1; }),
-      fillText: vi.fn(),
-      drawImage: vi.fn(),
-      fillStyle: '',
-      strokeStyle: '',
-      lineWidth: 1,
-      globalAlpha: 1,
-      font: '',
-      textAlign: 'center',
-      textBaseline: 'middle',
-    };
-    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(fakeCtx as never);
-
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
     const onPing = vi.fn();
     let controlledPings = [] as Array<{ id: number; x: number; y: number; team: 'red'; createdAtMs: number; ttlMs: number }>;
     onPing.mockImplementation((x: number, y: number) => {
@@ -357,13 +333,11 @@ describe('3. Stale HUD/Overlay State Across Arena Switch & Rematch', () => {
     );
     const canvas = container.querySelector('canvas')!;
     vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 214));
-    arcCalls = 0;
     act(() => {
       canvas.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX: 200, clientY: 100 }));
     });
     expect(onPing).toHaveBeenCalledTimes(1);
-    // Re-render with parent's single ping -> 2 arc calls total (outer ring + center dot for 1 ping, NOT 4!)
-    arcCalls = 0;
+    // The parent supplies one mark with an outer ring and a center dot.
     rerender(
       <MinimapOverlay
         snapshot={snap3}
@@ -374,7 +348,7 @@ describe('3. Stale HUD/Overlay State Across Arena Switch & Rematch', () => {
         onPing={onPing}
       />,
     );
-    expect(arcCalls).toBe(2);
+    expect(container.querySelectorAll('[data-minimap-ping] circle')).toHaveLength(2);
   });
 
   it('TopScoreboardBar closes floating menus/editors when arenaId or resetSequence changes', () => {

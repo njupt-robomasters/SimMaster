@@ -8,6 +8,9 @@ import {
   type SightGraphicPrimitive,
 } from '@/contracts';
 import { ArenaHudRoot } from '../ArenaHudRoot';
+import { RefereeBuffKind, RefereeBuffSource, RefereeTerritoryKind } from '@/sim/referee/RuleSet2027';
+import { resolveFortressState } from '../scoreboard/scoreboardHelpers';
+import { fortressStatus } from '../utils/minimapMath';
 import { formatReticleTelemetry } from '../HeatReticleCanvas';
 import { MatchStartOverlay } from '../MatchStartOverlay';
 import { PowerRuneHudCluster } from '../overlays/PowerRuneHudCluster';
@@ -147,10 +150,32 @@ describe('Continuous 1920x1080 HUD scaling', () => {
 });
 
 describe('Minimap coordinate mapping (Z-up meters <-> pixels)', () => {
+  it.each(['red', 'blue'] as const)('separates %s base control, defense, retained capture and armor opening', team => {
+    const snapshot = makeSnapshot({ territories: [{
+      team, kind: RefereeTerritoryKind.Base, fullOwner: team, temporaryOwner: team,
+      captureProgressSeconds: 2, fullControlProgressSeconds: 0, highGroundHolder: 'none',
+    }] });
+    expect(resolveFortressState(snapshot, team)).toBe('neutral');
+    const defender = snapshot.robots.find(r => r.team === team)!;
+    defender.buffs.push({ kind: RefereeBuffKind.Defense, sourceCode: RefereeBuffSource.Fortress,
+      isSustainedActive: true, value: 0.5, remainingSeconds: 2, totalSeconds: 2 });
+    expect(resolveFortressState(snapshot, team)).toBe('occupied');
+    const attacker = snapshot.robots.find(r => r.team !== team)!;
+    attacker.captureSeconds = 6;
+    attacker.captureHoldSeconds = 2;
+    attacker.activeZoneMask = 0;
+    expect(resolveFortressState(snapshot, team)).toBe('contested');
+    expect(fortressStatus(snapshot, team)).toMatchObject({ holding: true, progress: 0.6 });
+    attacker.captureSeconds = 0;
+    snapshot.openBaseMask = team === 'red' ? 1 : 2;
+    expect(fortressStatus(snapshot, team)).toMatchObject({ open: true, progress: 1 });
+    expect(resolveFortressState(snapshot, attacker.team)).toBe('neutral');
+  });
+
   it('maps Red (+X) left, Blue (-X) right, and +Y downward on RMUC 7v7', () => {
     const rect = computeMinimapFieldRect(400, 240, 'rmuc2027_7v7', 10);
     const dims = getArenaDimensions('rmuc2027_7v7');
-    expect(dims).toEqual({ widthM: 28, depthM: 16 });
+    expect(dims).toEqual({ widthM: 28, depthM: 15 });
 
     const redBase = worldToMinimapPixel(RMUC_7V7_STRUCTURES.redBase.x, 0, 'rmuc2027_7v7', rect);
     const blueBase = worldToMinimapPixel(RMUC_7V7_STRUCTURES.blueBase.x, 0, 'rmuc2027_7v7', rect);
@@ -168,18 +193,25 @@ describe('Minimap coordinate mapping (Z-up meters <-> pixels)', () => {
     expect(blueOutpost.y).toBeLessThan(center.y);
   });
 
-  it('aligns the two distinct base outlines with the 1344×768 STEP map at 48 px per metre', () => {
-    const map = computeMinimapFieldRect(1344, 768, 'rmuc2027_7v7', 0);
+  it('aligns the two distinct base outlines with the 1344×720 STEP map at 48 px per metre', () => {
+    const map = computeMinimapFieldRect(1344, 720, 'rmuc2027_7v7', 0);
     expect(map.scale).toBe(48);
     const red = baseZonePixels('red', map), blue = baseZonePixels('blue', map);
     expect(red).toHaveLength(10);
     expect(blue).toHaveLength(10);
     expect(red[0].x).toBeCloseTo(258.87, 1);
-    expect(red[0].y).toBeCloseTo(337.06, 1);
+    expect(red[0].y).toBeCloseTo(313.06, 1);
     expect(blue[0].x).toBeCloseTo(1083.84, 1);
-    expect(blue[0].y).toBeCloseTo(426.27, 1);
+    expect(blue[0].y).toBeCloseTo(402.27, 1);
     for (const [w, h] of [[400, 214], [756, 392]]) {
       const rect = computeMinimapFieldRect(w, h, 'rmuc2027_7v7');
+      expect(rect).toMatchObject({ x: 0, y: 0, width: w, height: h });
+      for (const point of Object.values(RMUC_7V7_STRUCTURES)) {
+        const px = worldToMinimapPixel(point.x, point.y, 'rmuc2027_7v7', rect);
+        const back = minimapPixelToWorld(px.x, px.y, 'rmuc2027_7v7', rect);
+        expect(back.x).toBeCloseTo(point.x, 8);
+        expect(back.y).toBeCloseTo(point.y, 8);
+      }
       const edge = baseZonePixels('red', rect)[0];
       expect(minimapPixelToWorld(edge.x, edge.y, 'rmuc2027_7v7', rect).x).toBeCloseTo(8.60692, 5);
     }
@@ -231,6 +263,12 @@ describe('Minimap fairness visibility filtering', () => {
   it('mode 0 never reveals a player marker, including the local robot', () => {
     expect(filterVisibleRobotsForMinimap(sampleRobots, 'red', 0)).toEqual([]);
     expect(filterVisibleRobotsForMinimap(sampleRobots, 'blue', 0)).toEqual([]);
+  });
+
+  it('stacks destroyed robots below living robots and the local player above all', () => {
+    const poses = sampleRobots.map(r => ({ ...r, isAlive: r.robotId !== 103 }));
+    expect(filterVisibleRobotsForMinimap(poses, 'red', 2).map(r => r.robotId)).toEqual([103, 3, 101, 1]);
+    expect(poses[0].robotId).toBe(1);
   });
 
   it('mode 1 only shows allies', () => {

@@ -574,6 +574,7 @@ describe('Task 2: Novice Mouse-Only UX P0/P1 Sweep', () => {
 
       // MinimapOverlay ⤢ button opens BigMapOverlay via OfficialAuxPanelsHost
       const snap = makeSnapshot();
+      const toggleBigMapRef = React.createRef<() => void>();
       const mapHost = mount(
         React.createElement(
           React.Fragment,
@@ -583,9 +584,11 @@ describe('Task 2: Novice Mouse-Only UX P0/P1 Sweep', () => {
             viewerTeam: 'red',
             minimapVisibility: 2,
             robots: [],
+            onToggleBigMap: () => toggleBigMapRef.current?.(),
           }),
           React.createElement(OfficialAuxPanelsHost, {
             snapshot: snap,
+            toggleBigMapRef,
             localRobot: undefined,
             isSpectator: true,
           }),
@@ -596,6 +599,7 @@ describe('Task 2: Novice Mouse-Only UX P0/P1 Sweep', () => {
       act(() => {
         expandMapBtn!.click();
       });
+      expect(capturedCodes).toEqual(['KeyO', 'KeyH', 'KeyM']);
       expect(mapHost.querySelector('[data-official-aux-panel="map"]')).not.toBeNull();
 
       // Mutual exclusion: [data-room-popover] present dismisses BigMapOverlay

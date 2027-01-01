@@ -330,7 +330,7 @@ def export_7v7_minimap(assets_dir: Path):
         min_area = 0 if mesh.visual.material.name.startswith('Floor markings ') else .00002
         keep = (mesh.face_normals[:, 1] > .15) & (mesh.area_faces > min_area)
         buckets.setdefault(mesh.visual.material.name, []).extend(mesh.triangles[keep])
-    render_tactical_minimap(output / "minimap.png", buckets, 14, 8, 1344, 768, palette)
+    render_tactical_minimap(output / "minimap.png", buckets, 14, 7.5, 1344, 720, palette)
 
 
 def export_lab_flat_minimap(assets_dir: Path):
