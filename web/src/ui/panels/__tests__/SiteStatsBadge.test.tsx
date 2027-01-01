@@ -11,6 +11,7 @@ function Page() {
 }
 
 afterEach(() => {
+  localStorage.clear();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
@@ -31,7 +32,7 @@ it('pauses heartbeats while hidden, resumes immediately and hides on failure', a
     await act(async () => root.render(<Page />));
     expect(host.textContent).toBe('在线 2 · 今日 3 · 累计 5');
     expect(fetchStats).toHaveBeenCalledTimes(2);
-    await act(async () => vi.advanceTimersByTimeAsync(45_000));
+    await act(async () => vi.advanceTimersByTimeAsync(60_000));
     expect(fetchStats).toHaveBeenCalledTimes(3);
     hidden.mockReturnValue(true);
     act(() => { document.dispatchEvent(new Event('visibilitychange')); });
@@ -41,9 +42,30 @@ it('pauses heartbeats while hidden, resumes immediately and hides on failure', a
     await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
     expect(fetchStats).toHaveBeenCalledTimes(4);
     fetchStats.mockResolvedValueOnce(new Response(null, { status: 204 }));
-    await act(async () => vi.advanceTimersByTimeAsync(45_000));
+    await act(async () => vi.advanceTimersByTimeAsync(60_000));
     expect(host.textContent).toBe('');
   } finally {
     act(() => root.unmount());
   }
+});
+
+it('shares one client ID across desktop tabs using the production origin', async () => {
+  vi.stubEnv('DEV', false);
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('location', new URL('simmaster://app/'));
+  vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+  const ids: string[] = [];
+  const endpoint = 'https://simmaster.app/api/stats?optional=1';
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    if (url === endpoint && init.method === 'POST') ids.push(new Headers(init.headers).get('X-Stats-Client')!);
+    return Response.json({ online: 1, todayDau: 1, totalUniqueVisitors: 1 });
+  });
+  for (let tab = 0; tab < 2; tab++) {
+    const root = createRoot(document.createElement('div'));
+    try { await act(async () => root.render(<Page />)); }
+    finally { act(() => root.unmount()); }
+  }
+  expect(ids).toHaveLength(2);
+  expect(ids[0]).toMatch(/^[a-f0-9-]{36}$/);
+  expect(ids[1]).toBe(ids[0]);
 });

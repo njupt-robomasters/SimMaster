@@ -14,7 +14,6 @@ permissions:
 
 env:
   NODE_VERSION: '22'
-  VITE_ENABLE_CF_TURN: ${{ vars.VITE_ENABLE_CF_TURN == 'true' && 'true' || 'false' }}
   INCLUDE_MACOS: ${{ vars.INCLUDE_MACOS == 'true' && 'true' || 'false' }}
 
 jobs:
@@ -23,7 +22,6 @@ jobs:
     with:
       upload_artifact: true
       packages: true
-      vite_enable_cf_turn: ${{ vars.VITE_ENABLE_CF_TURN == 'true' && 'true' || 'false' }}
 
   native:
     needs: web
@@ -231,6 +229,13 @@ jobs:
           print(f"Verified {zip_path} -> {out_dir} (index.html + _headers present, all files <= 25 MiB)")
           PY
 
+      - name: Deploy production site stats Worker
+        if: ${{ !contains(github.ref_name, '-') }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx --yes wrangler@4 deploy --config workers/stats/wrangler.toml
+
       - name: Deploy web bundle to Cloudflare Pages
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -240,9 +245,6 @@ jobs:
         timeout-minutes: 6
         run: |
           set -euo pipefail
-          if [ "$VITE_ENABLE_CF_TURN" != true ]; then
-            mv functions/api/turn-credentials.ts "$RUNNER_TEMP/turn-credentials.ts"
-          fi
           npx --yes wrangler@3 pages deploy build/pages-deploy \
             --project-name="$CF_PROJECT" \
             --branch="$CF_BRANCH" \
