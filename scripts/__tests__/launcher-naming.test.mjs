@@ -660,7 +660,7 @@ test('SimMaster.sh passes bash -n syntax validation, menu dispatch, and LF check
           await fsp.writeFile(engineZip, buildZipBuffer([{ name: 'SimMaster.Engine', content: 'engine' }]));
           const future = new Date(Date.now() + 60000);
           await fsp.utimes(engineZip, future, future);
-          const sourceZip = path.join(dist, 'SimMaster-QEMU-Source-v1-' + rid + '.zip');
+          const sourceZip = path.join(dist, 'SimMaster-QEMU-Source-123abcde.zip');
           await fsp.writeFile(sourceZip, buildZipBuffer([{ name: 'NOTICE', content: 'source' }]));
           await fsp.utimes(sourceZip, future, future);
           const helper = normalizedSh.slice(0, normalizedSh.indexOf('dispatch_command()'));

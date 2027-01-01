@@ -5,10 +5,11 @@ namespace sm {
 struct Supply {
     bool chassis = true, gimbal = true, shooter = true, trip = false, coast = false, dead = false;
     double limit = 60;
+    bool unlimited() const { return limit >= 65535; }
 };
 struct Tuning {
     double voltage = 25.2, resistance = 40, friction = .9, spread = 0, dispersion = 0;
-    bool unlimited = false, capacitor = true;
+    bool capacitor = true;
     void update(const Json &settings);
 };
 int16_t signed16(double raw);

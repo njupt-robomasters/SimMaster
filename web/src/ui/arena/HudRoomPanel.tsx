@@ -419,7 +419,7 @@ export function HudRoomPanel({
               remarkDraft={remarkDraft}
               onRemarkDraftChange={setRemarkDraft} onSaveRemark={handleSaveRemark}
               onToggleAdmin={handleToggleAdmin} onTransferHost={handleTransferHost} onKickMember={handleKickMember}
-              onCopyMemberUid={(memberUid, uid) => { void copyValue(uid, `uid:${memberUid}`, '玩家 UID', `已复制玩家 UID：${uid}`); }}
+              onCopyMemberUid={(memberUid, uid) => { void copyValue(uid, `uid:${memberUid}`, '玩家 UID', '已复制玩家 UID'); }}
               copiedKey={copiedKey}
               onKickRegularMembers={() => handleKickBatch(false)} onKickSpectators={() => handleKickBatch(true)} onRevokeAllAdmins={handleRevokeAllAdmins}
             />

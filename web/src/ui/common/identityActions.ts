@@ -31,5 +31,5 @@ export function downloadIdentityBackup(
 ) {
   if (!identity?.identityCode) return;
   downloadPemBackup(identity.identityCode, identity.publicPlayerId);
-  pushToast('success', `已下载私钥备份：simmaster-identity-${identity.publicPlayerId}.pem`);
+  pushToast('success', '已下载密钥');
 }

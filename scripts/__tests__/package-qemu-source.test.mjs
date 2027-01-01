@@ -6,21 +6,20 @@ import { test } from 'node:test';
 import { qemuSourcePlan } from '../build-qemu.mjs';
 import { publishSourceArchive, sourceArchiveName } from '../package-qemu-source.mjs';
 
+test('one source fingerprint covers the build inputs of every native platform', () => {
+  const { id, manifest } = qemuSourcePlan('linux-x64');
+  assert.equal(sourceArchiveName(id), 'SimMaster-QEMU-Source-' + id.slice(0, 8) + '.zip');
+  assert.ok(manifest.files.some(f => f.name.includes('glib-')));
+  for (const invalid of [id.slice(0, 8), '../' + id, 'v1.0.0', id.toUpperCase()]) {
+    assert.throws(() => sourceArchiveName(invalid));
+  }
+});
+
 for (const rid of ['linux-x64', 'macos-arm64', 'windows-x64']) {
-  test('source companion matches the desktop build and excludes native artifacts for ' + rid, () => {
-    const version = 'SimMaster-Desktop-20261227-1630-cafef00';
-    const expected = 'SimMaster-QEMU-Source-20261227-1630-cafef00-' + rid + '.zip';
-    assert.equal(sourceArchiveName(version + '-' + rid + '.zip', rid), expected);
-    assert.equal(sourceArchiveName(version.replace('Desktop-', 'Engine-') + '-' + rid + '.zip', rid), expected);
-    assert.equal(sourceArchiveName('SimMaster-Engine-v1.2.3-rc.1+beta-' + rid + '.zip', rid),
-      'SimMaster-QEMU-Source-v1.2.3-rc.1+beta-' + rid + '.zip');
-    assert.throws(() => sourceArchiveName('../' + version + '-' + rid + '.zip', rid));
-    assert.throws(() => sourceArchiveName('SimMaster-Web-v1.zip', rid));
-    assert.throws(() => sourceArchiveName(expected, rid));
-    assert.throws(() => sourceArchiveName('SimMaster-v1-' + rid + '.zip', rid));
+  test('source companion includes complete inputs and excludes native artifacts for ' + rid, () => {
     const plan = qemuSourcePlan(rid);
     assert.match(plan.id, /^[0-9a-f]{64}$/);
-    assert.equal(plan.id, qemuSourcePlan(rid).id);
+    assert.equal(plan.id, qemuSourcePlan('linux-x64').id);
     const names = plan.files.map(f => f.name);
     assert.ok(names.includes('backend/qemu-mcu/machine.c'));
     assert.ok(names.includes('backend/qemu-mcu/clock-read.inc'));
@@ -36,7 +35,7 @@ for (const rid of ['linux-x64', 'macos-arm64', 'windows-x64']) {
   });
 }
 
-test('a second QEMU source package replaces only the previous companion of that RID before checksumming', async t => {
+test('a second QEMU source package replaces only the previous source companion before checksumming', async t => {
   const scratch = path.resolve(import.meta.dirname, '../../tmp/qemu-source');
   await fs.mkdir(scratch, { recursive: true });
   const root = await fs.mkdtemp(path.join(scratch, 'batch-'));
@@ -45,13 +44,12 @@ test('a second QEMU source package replaces only the previous companion of that 
   const dist = path.join(root, 'dist');
   await fs.mkdir(staging);
   await fs.writeFile(path.join(staging, 'NOTICE'), 'Test source');
-  const first = await publishSourceArchive(staging, dist, 'SimMaster-Desktop-v1.0.0-macos-arm64.zip', 'macos-arm64');
-  const other = await publishSourceArchive(staging, dist, 'SimMaster-Desktop-v1.0.0-linux-x64.zip', 'linux-x64');
+  const first = await publishSourceArchive(staging, dist, 'a'.repeat(64));
   const app = 'SimMaster-Engine-20261230-0600-abcd123-macos-arm64.zip';
   await fs.copyFile(first, path.join(dist, app));
-  const next = await publishSourceArchive(staging, dist, app, 'macos-arm64');
+  const next = await publishSourceArchive(staging, dist, 'b'.repeat(64));
 
-  const keep = [app, path.basename(other), path.basename(next)].sort();
+  const keep = [app, path.basename(next)].sort();
   assert.deepEqual((await fs.readdir(dist)).sort(), ['SHA256SUMS.txt', ...keep].sort());
   const sums = (await fs.readFile(path.join(dist, 'SHA256SUMS.txt'), 'utf8')).trim().split('\n');
   const expected = await Promise.all(keep.map(async file =>

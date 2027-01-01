@@ -253,8 +253,6 @@ function sanitizeDirectControlParams(raw: unknown): Partial<RobotParameters> | u
 
   const superCap = asBoolean(raw.superCapEnabled);
   if (superCap !== undefined) out.superCapEnabled = superCap;
-  const unlimitedPower = asBoolean(raw.chassisUnlimitedPower);
-  if (unlimitedPower !== undefined) out.chassisUnlimitedPower = unlimitedPower;
 
   const muzzleSpeed = clampFinite(raw.projectileMuzzleSpeedMps, 10, 35);
   if (muzzleSpeed !== undefined) out.projectileMuzzleSpeedMps = muzzleSpeed;

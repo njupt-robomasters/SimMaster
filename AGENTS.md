@@ -5,7 +5,7 @@
 ## 最高交付铁律
 
 - **实测** 用成品端到端真测，目检含悬停/浮层的截图。零黑屏/错位/报错，如实报未验与异常。
-- **看板** 长任务开工/阶段末/每10m/改计划发「**阶段进度 · X/Y** · HH:mm 更新 · 预计 HH:mm 完成」。仅总时间配进度条。阶段句末只列耗时（1m、1h1m），未开列计划，进行中列实耗/预估（2m / 5m），完成列实耗。细节另行缩进，可分条或略。小结单发。动态预估，质量优先。子代理报预估与实耗，超时才问。压缩续读 `tmp/<task>/TODO.md`。
+- **看板** 长任务开工/阶段末/每10m/改计划发「**阶段进度 · X/Y** · HH:mm 更新 · 预计 HH:mm 完成」。仅总时间配进度条。阶段句末只列耗时（1m、1h1m），未开列计划，进行中列实耗/预估（2m / 5m），完成列实耗。细节另行缩进，可分条或略。小结单发。按剩余工作大胆上调或下调预计完成时间，提前完成立即交付，严禁为凑初始估时拖延。子代理报预估与实耗，超时才问。压缩续读 `tmp/<task>/TODO.md`。
 - **静默清场**：自测静音（`--mute-audio`）、无头（`--headless=new`；实窗 `--windowed --no-activate` 置底不抢焦/不动鼠标），仅绑 **`127.0.0.1:0`+`tmp/`** 零弹窗；压测先清场，异常/超时必收子进程。
 - **对齐**：UI/交互/2027 裁判 1:1 对齐原版与官方端（[REA](docs/specs/OFFICIAL-CLIENT-REA-SPEC.md)）；微调限配色样式，位置/形态/流程差异先确认。
 - **文案** 简练客观，禁堆副标题/啰嗦空态，无功能直隐。禁露开发史、内部代号或纠偏词。
@@ -34,4 +34,4 @@
 ## 交付与协作
 
 - **讨论期仅分析**，按要求出工单与提示词。以 GitHub Issue/PR 勾选项为准，暂存 `tmp/<task>/TODO.md`，禁散放 `tmp/` 根。PR 打回原分支补交，架构变动更新架构图，长期反馈入本页。
-- **CI 与产物**：本地云端共用 `scripts/ci-check.mjs`，同仓 PR 改 Web 自动推 CF Pages 短哈希预览并原地刷评。`build/` 构建，`release/dist/` 仅 ZIP+`SHA256SUMS.txt`，`release/unpacked/` 保历史、遇锁 `-2`。`web` 默认 `:8080` 顺延至 8089。`SimMaster-{Desktop,Engine,QEMU-Source}-<ver>-<rid>.zip`、`SimMaster-Web-<ver>.zip`，版本 `YYYYMMDD-HHmm-<sha>` 或 `v*` Tag。
+- **CI 与产物**：本地云端共用 `scripts/ci-check.mjs`，同仓 PR 改 Web 自动推 CF Pages 短哈希预览并原地刷评。`build/` 构建，`release/dist/` 仅 ZIP+`SHA256SUMS.txt`，`release/unpacked/` 保历史、遇锁 `-2`。`web` 默认 `:8080` 顺延至 8089。`SimMaster-{Desktop,Engine}-<ver>-<rid>.zip`、独立 `qemu-sources` 归档 `SimMaster-QEMU-Source-<sourceHash8>.zip`、`SimMaster-Web-<ver>.zip`，版本 `YYYYMMDD-HHmm-<sha>` 或 `v*` Tag。

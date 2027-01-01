@@ -11,7 +11,7 @@
 - `native-toolchain.mjs` 供 Engine、render 和 doctor 复用平台、编译器与缓存探测。`render-staging.mjs` 按平台校验成品格式和权限。
 - `build-render.mjs`：跨平台 CMake/Ninja 原生 C++17 `render`（`backend/render/CMakeLists.txt`）构建编排器，按 `windows-x64`（D3D12）/ `linux-x64`（Vulkan）/ `macos-arm64`（Metal）输出至 `build/render/<rid>/`，`--test` 同步运行 CTest。
 - `preview-server.mjs`：提供兼容非 HTTPS 局域网 IP 的静态预览服（默认端口 `8080`，冲突顺延 `8081..8089`，按 `--dir` / `build/web/` / 最新 `release/unpacked/SimMaster-Web-*/` 自动解析，含 `/assets/*` 根资产回退与 `/__health` 探针）。
-- `build-qemu.mjs` 按 RID 编译 ARM 系统模拟器，`build-rmpp.mjs` 从独立工作树构建两种裁判协议的 ELF。`package-qemu-source.mjs` 校验桌面端及独立引擎的 NOTICE，生成对应的 `SimMaster-QEMU-Source-<ver>-<rid>.zip`。
+- `build-qemu.mjs` 按 RID 编译 ARM 系统模拟器，`build-rmpp.mjs` 从独立工作树构建两种裁判协议的 ELF。`package-qemu-source.mjs` 校验桌面端及独立引擎的 NOTICE，生成对应的 `SimMaster-QEMU-Source-<sourceHash8>.zip`。
 - `bench-mcu.mjs` 与 `verify-mcu-*.mjs` 使用独立进程、临时配置和回环端口。本机基准通过生产 WS、USB/IP 和示波器访问真机固件。详见 [HIL 验收](../docs/specs/MCU-BENCHMARK.md)。
 - `package-desktop.mjs` 暂存至 `build/desktop/<platform>/`。CI 使用 `--require-built` 校验并复用已构建 Web 和运行时，叠加 `--web-only --skip-zip` 生成 Pages 目录。
 - `engine-deps.mjs` 验证原生依赖。`engine-startup.mjs` 统一启动回环测试引擎。`engine-contract.mjs`、`engine-hil.mjs`、`engine-usb.mjs` 与 `engine-lidar.mjs` 验证可执行文件的协议。
@@ -28,7 +28,7 @@
 - `ci.yml` 响应面向 master 和 refactor/** 基线的 PR、master 推送及手动验证，汇总门禁为 `CI Gate`。同仓 PR 按路径或本次修订已有的 `package-preview` 标签打包，评论原地更新。master 与成功 PR 已验收的 Git 树相同时跳过重复打包。
 - `_build-web.yml` 共享版本戳与 Web 产物。`_build-native.yml` 每个 RID 在同一 runner 分别校验 render、QEMU 和 Engine 缓存，再组装、复测和打包。用 `node scripts/ci/native-cache.mjs --dry-run --hits render,qemu` 演练增量计划，`--clean` 模拟全量发布。
 - `ci/linux-render.mjs` 用 readelf、ldd、Mesa 软件 ICD 校验 Linux 产物与 Vulkan 失败提示。`ci/verify-packages.py` 核对 ZIP 结构、权限、版本与已测试文件。
-- `release.yml` 只接收 `v*` 标签，独立构建全部平台。发布前核对 Web 与三平台桌面、引擎、QEMU 源码共 10 份 ZIP 并生成 `SHA256SUMS.txt`。
+- `release.yml` 只接收 `v*` 标签，核对 Web、各目标平台桌面和引擎包。跨平台 QEMU 源码按指纹归档到 `qemu-sources`，两处分别生成 `SHA256SUMS.txt`。
 
 ## 契约与不变量
 - 顶层入口 `SimMaster.ps1` 与 `SimMaster.sh` 必须保持子命令、位置参数（`setup` / `build` / `test` / `ci` / `doctor`）及菜单编号 1:1 行为一致，变更须同步更新双方并跑过 `__tests__/launcher-naming.test.mjs`。

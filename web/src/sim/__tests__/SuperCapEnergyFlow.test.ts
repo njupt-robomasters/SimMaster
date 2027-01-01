@@ -433,11 +433,17 @@ describe('Supercapacitor & Buffer Energy Flow in Real MuJoCo WASM', () => {
       session.stepFrame(0.016);
       expect(worker.stepRequests[worker.stepRequests.length - 1].superCapEnabled).toBe(false);
 
-      // Unlimited power toggle -> disables power limit in snapshot & next worker step
-      session.setRobotParameters({ chassisUnlimitedPower: true });
-      expect(session.getLatestMatchSnapshot().localChassisEnergy?.limitEnabled).toBe(false);
+      // Only a referee ruling for the driven seat can change the worker's power policy.
+      session.applyRefereeCommand('set_power_limit', 103, 65535);
       session.stepFrame(0.016);
-      expect(worker.stepRequests[worker.stepRequests.length - 1].powerLimitEnabled).toBe(false);
+      expect(worker.stepRequests.at(-1)?.powerLimitEnabled).toBe(true);
+      session.applyRefereeCommand('set_power_limit', 3, 65535);
+      session.stepFrame(0.016);
+      expect(worker.stepRequests.at(-1)?.powerLimitEnabled).toBe(false);
+      expect(session.getLatestMatchSnapshot().localChassisEnergy?.limitEnabled).toBe(false);
+      session.applyRefereeCommand('reset_robot', 3);
+      session.stepFrame(0.016);
+      expect(worker.stepRequests.at(-1)?.powerLimitEnabled).toBe(true);
     } finally {
       session.dispose();
     }
