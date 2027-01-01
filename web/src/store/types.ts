@@ -185,6 +185,7 @@ export interface CreateRoomParams {
  */
 export interface AppCommandBus {
   wakeupLocalEngine?: () => Promise<void> | void;
+  startStandaloneEngine?: (trustedClick: boolean) => Promise<void> | void;
   switchToDesktop?: () => void;
   launchLocalEngine?: () => Promise<void> | void;
   openDesktopDownload?: () => void;

@@ -20,6 +20,7 @@
 - [LocalEngineClient](LocalEngineClient.ts) 管理控制权租约与设备命令。[EngineConnection](engine/EngineConnection.ts) 负责探测、配对和握手，[EngineChannel](engine/EngineChannel.ts) 关联 WS 请求与响应并发送 [SMIC、SMLD](engine/sensorFrames.ts)。
 - [EngineState](engine/EngineState.ts) 分发快照和 MCU 遥测。切后端丢弃旧会话位姿，渲染票据不进入快照。
 - [EngineHttpClient](EngineHttpClient.ts) 上传资产时附 Bearer 与握手签发的 `X-SimMaster-Client`，禁重定向。撤权中止上传，`prepareAssets()` 与原生服务共享场景提交结果。
+- 仅精确 `127.0.0.1:端口` 可通过 `POST /v1/session` 获取回环凭据，其他手动地址必须配对。只有独立引擎握手通过才发布 `protocolRegistered`。显式检测优先尝试上次成功的本机端口，然后检测默认范围并去重。
 
 ## 依赖与测试
 

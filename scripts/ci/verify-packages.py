@@ -3,6 +3,7 @@ from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import plistlib
 import re
 import stat
 import sys
@@ -14,10 +15,23 @@ PLATFORMS = {
     'macos-arm64': ('macos', 'libmujoco.dylib'),
 }
 DIST = Path('release/dist')
+SCRIPT = re.compile(r'\.(?:py[cdiowz]?|mjs|sh|bash|zsh|ps1|psm1|bat|cmd|vbs)$', re.I)
+PYTHON = re.compile(r'__pycache__|pyvenv\.cfg|pyw?\.exe|(?:lib)?pythonw?(?:\d[\d.]*[td]?)?'
+                    r'(?:\.(?:exe|dll|dylib|framework|zip|so[\d.]*))?', re.I)
 
 
 def filenames(rid, version):
     return tuple(f'SimMaster-{component}-{version}-{rid}.zip' for component in ('Desktop', 'Engine', 'QEMU-Source'))
+
+
+def verify_runtime_paths(archive, entries):
+    for file in entries:
+        parent = ''
+        for part in file.replace('\\', '/').split('/'):
+            if (SCRIPT.search(part) or PYTHON.fullmatch(part) or
+                    (part.lower() == 'scripts' and parent != 'openocd_proxy')):
+                raise ValueError(f'{archive}: forbidden runtime script or interpreter {file}')
+            parent = part
 
 
 def verify_names(expected):
@@ -29,8 +43,13 @@ def verify_names(expected):
             if stream.read(4) != b'PK\x03\x04':
                 raise ValueError(f'Invalid ZIP local file header in {name}')
         with ZipFile(DIST / name) as archive:
-            if not archive.namelist():
+            entries = archive.namelist()
+            if not entries:
                 raise ValueError(f'Empty ZIP in {name}')
+            # The upstream QEMU source distribution includes its own build tools.
+            # Inspect every runnable product, including Web in release-only CI.
+            if not name.startswith('SimMaster-QEMU-Source-'):
+                verify_runtime_paths(name, entries)
 
 
 def checksum(stream):
@@ -84,7 +103,7 @@ def verify_archive(archive, rid, version, standalone):
     runtime = engine + 'runtime/'
     render = runtime + 'render/'
     proxy = engine + 'openocd_proxy/'
-    attach = runtime + 'scripts/usbip_attach.py'
+    launcher = engine + 'SimMaster Engine.app/Contents/'
     required = [
         legal + 'LICENSE', legal + 'THIRD-PARTY-LICENSES.md',
         proxy + 'scripts/interface/simmaster.cfg', proxy + 'scripts/target/stm32f4x.cfg',
@@ -94,7 +113,10 @@ def verify_archive(archive, rid, version, standalone):
         *[runtime + 'boards/' + board.name for board in Path('backend/engine/boards').glob('*.json')],
     ]
     binaries = [engine + 'SimMaster.Engine' + ext, proxy + 'bin/openocd' + ext,
-                render + 'render' + ext, runtime + 'qemu/qemu-system-arm' + ext, attach]
+                render + 'render' + ext, runtime + 'qemu/qemu-system-arm' + ext]
+    if mac:
+        required.extend([launcher + 'Info.plist', launcher + '_CodeSignature/CodeResources'])
+        binaries.append(launcher + 'MacOS/SimMaster Engine')
     if ext:
         required.extend([render + 'dxcompiler.dll', render + 'dxil.dll'])
     forbidden = ['Launch-SimMaster.cmd', 'LICENSES.chromium.html', 'package-manifest.json']
@@ -131,9 +153,11 @@ def verify_archive(archive, rid, version, standalone):
             compressed = ZIP_STORED if '/assets/audio/' in '/' + name or stat.S_ISLNK(mode) else ZIP_DEFLATED
             if info.compress_type != compressed:
                 raise ValueError(f'{archive}: incorrect compression for {name}')
-        attached = [name for name in entries if name.split('/')[-1].lower() == 'usbip_attach.py']
-        if attached != [attach]:
-            raise ValueError(f'{archive}: unexpected USB/IP layout {attached}')
+        if mac:
+            info = plistlib.loads(zf.read(launcher + 'Info.plist'))
+            schemes = [scheme for item in info.get('CFBundleURLTypes', []) for scheme in item.get('CFBundleURLSchemes', [])]
+            if info.get('CFBundleExecutable') != 'SimMaster Engine' or schemes != ['simmaster-engine']:
+                raise ValueError(f'{archive}: invalid Engine launcher registration')
         configs = Path('backend/engine/openocd/scripts')
         for source in configs.rglob('*'):
             if source.is_file():
@@ -158,6 +182,10 @@ def verify_archive(archive, rid, version, standalone):
         publish = Path('build/engine') / rid / 'engine'
         if zf.read(engine + 'SimMaster.Engine' + ext) != (publish / ('SimMaster.Engine' + ext)).read_bytes():
             raise ValueError(f'{archive}: unexpected Engine executable')
+        if mac:
+            launcher_binary = 'SimMaster Engine.app/Contents/MacOS/SimMaster Engine'
+            if zf.read(engine + launcher_binary) != (publish / launcher_binary).read_bytes():
+                raise ValueError(f'{archive}: unexpected Engine launcher executable')
         renderer = render + 'render' + ext
         unpacked = unpacked_file(archive, renderer)
         if zf.read(renderer) != unpacked.read_bytes():

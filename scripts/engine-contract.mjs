@@ -1,11 +1,13 @@
 /** Public wire contract, exercised against the same executable as the desktop launcher. */
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { launchEngine } from './engine-startup.mjs';
+import { usbDevice } from './engine-usb.mjs';
 import { root } from './mcu-lab.mjs';
 
 export async function startEngine(binary, work, args = [], timeout = 180000, launchOptions = {}) {
@@ -66,9 +68,10 @@ export async function startEngine(binary, work, args = [], timeout = 180000, lau
     const session = async () => {
       const session = await request('/v1/session', { method: 'POST', headers: { 'X-SimMaster-Client': '1' } });
       assert.equal(session.status, 200);
-      const { token, engineApiVersion } = await session.json();
+      const { token, engineApiVersion, protocolRegistered } = await session.json();
       assert.ok(/^[a-f0-9]{64}$/i.test(token));
       assert.equal(engineApiVersion, 2);
+      assert.equal(protocolRegistered, false, 'Headless tests must ignore desktop registration');
       return token;
     };
     return { base, health, request, session, connect, stop, done: server.done };
@@ -237,14 +240,13 @@ async function verifyPrivate(engine, token) {
 
 async function verifyLinuxSensorIsolation(binary, work) {
   if (process.platform !== 'linux' || typeof process.getuid !== 'function' || process.getuid() === 0 ||
-      !existsSync('/usr/bin/pkexec') || !existsSync('/usr/bin/python3')) return;
+      !existsSync('/usr/bin/pkexec')) return;
   const isolatedWork = mkdtempSync(path.join(work, 'linux-sensors-'));
   // Force PR_SET_NO_NEW_PRIVS=1 on this test engine only so /usr/bin/pkexec fails deterministically
   // with "pkexec must be setuid root" without prompting or mutating host vhci_hcd state.
-  const nnpShim = 'import ctypes, os, sys; ctypes.CDLL(None).prctl(38, 1, 0, 0, 0); os.execv(sys.argv[1], sys.argv[1:])';
   const engine = await startEngine(binary, isolatedWork, ['--ephemeral-sensors'], 180000, {
-    command: '/usr/bin/python3',
-    prefixArgs: ['-c', nnpShim],
+    command: '/usr/bin/setpriv',
+    prefixArgs: ['--no-new-privs', '--'],
     env: { ...process.env, DISPLAY: process.env.DISPLAY || ':99' },
   });
   try {
@@ -299,11 +301,48 @@ async function verifyNoAutoMount(binary, work) {
   } finally { await engine.stop(); }
 }
 
+async function verifyIdle(binary, work, withCamera) {
+  const dir = mkdtempSync(path.join(work, 'idle-'));
+  const idle = await startEngine(binary, dir, ['--idle-timeout-ms', '600', '--no-auto-mount']);
+  try {
+    const peer = await idle.connect(await idle.session(), 'idle');
+    await peer.call('engine.hello', peer.hello, 'engine.welcome');
+    if (withCamera) {
+      // Keep only a loopback USB/IP client. No OS driver or real device is involved.
+      const status = await peer.call('sensors.configure', { enabled: true }, 'sensors.status');
+      assert.ok(status.enabled && status.usbipPort > 0, status.lastError);
+      await usbDevice(status.usbipPort, '1-1', async () => {
+        const closed = once(peer.ws, 'close', { signal: AbortSignal.timeout(4000) });
+        peer.ws.close();
+        await closed;
+        await delay(850);
+        assert.equal((await idle.request('/health')).status, 200, 'USB/IP client must prevent idle exit');
+      });
+    } else {
+      await delay(850);
+      await peer.call('engine.ping', {}, 'engine.pong');
+      peer.ws.close();
+    }
+    const time = performance.now();
+    const exited = await Promise.race([idle.done.then(() => true), delay(4000, false, { ref: false })]);
+    const elapsed = performance.now() - time;
+    assert.ok(exited && elapsed >= 550 && elapsed < 4000, 'Unexpected idle interval ' + elapsed);
+    console.log('OK  idle exit after ' + (withCamera ? 'USB/IP' : 'socket') + ' close (' + Math.round(elapsed) + ' ms)');
+  } finally { await idle.stop(); }
+}
+
 async function main() {
+  // Both the local build and cached CI jobs exercise the exact staged CLI.
+  const binary = path.resolve(process.argv[2]);
   const parent = path.join(root, 'tmp', 'native');
   mkdirSync(parent, { recursive: true });
   const work = mkdtempSync(path.join(parent, 'contract-'));
-  const binary = process.argv[2];
+  const tests = ['engine-cli', 'engine-doctor', 'usbip'].map(name => 'scripts/__tests__/' + name + '.test.mjs');
+  execFileSync(process.execPath, ['--test', '--test-concurrency=1', ...tests], {
+    cwd: root, env: { ...process.env, SIMMASTER_ENGINE_CLI_BIN: binary,
+      SIMMASTER_ENGINE_CLI_TMP: process.env.SIMMASTER_ENGINE_CLI_TMP ?? work },
+    stdio: 'inherit', windowsHide: true, timeout: 90000,
+  });
   const secret = randomBytes(32).toString('hex');
   for (const embedded of [false, true]) {
     const engine = await startEngine(binary, work, ['--assets-dir', embedded ? path.join(root, 'assets') : path.join(work, 'missing'),
@@ -320,18 +359,7 @@ async function main() {
   try { await verifyPairing(paired); } finally { await paired.stop(); }
   await verifyLinuxSensorIsolation(binary, work);
   await verifyNoAutoMount(binary, work);
-  const idle = await startEngine(binary, work, ['--idle-timeout-ms', '600']);
-  try {
-    const peer = await idle.connect(await idle.session(), 'idle');
-    await peer.call('engine.hello', peer.hello, 'engine.welcome');
-    await delay(850);
-    await peer.call('engine.ping', {}, 'engine.pong');
-    const time = performance.now();
-    peer.ws.close();
-    await Promise.race([idle.done, delay(4000, null, { ref: false })]);
-    const elapsed = performance.now() - time;
-    assert.ok(elapsed >= 550 && elapsed < 4000, 'Unexpected idle interval ' + elapsed);
-    console.log('OK  idle exit after socket close (' + Math.round(elapsed) + ' ms)');
-  } finally { await idle.stop(); }
+  await verifyIdle(binary, work, false);
+  await verifyIdle(binary, work, true);
 }
 if (path.resolve(process.argv[1]) === import.meta.filename) await main();

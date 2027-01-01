@@ -1,5 +1,6 @@
 #include "engine_version.hpp"
 #include "http.hpp"
+#include "origin.hpp"
 
 namespace sm {
 namespace {
@@ -69,47 +70,18 @@ struct Channel {
 Channel *channel(const mg_connection *conn) {
     return static_cast<Channel *>(mg_get_user_connection_data(conn));
 }
-bool validPort(string_view v) {
-    unsigned port = 0;
-    const auto result = std::from_chars(v.data(), v.data()+v.size(), port);
-    return result.ec == std::errc{} && result.ptr == v.data()+v.size() && port <= 65535;
-}
 } // namespace
 
-bool trustedOrigin(string origin, const Options &opts, bool validateOnly) {
-    if (origin == "null" || origin == "file://") return opts.embedded && !validateOnly;
-    origin = lower(origin);
-    const bool https = origin.starts_with("https://");
-    if (!https && !origin.starts_with("http://")) return false;
-    auto host = origin.substr(https ? 8 : 7);
-    auto colon = host.rfind(':');
-    string port;
-    if (colon != string::npos && !host.ends_with(']')) {
-        port = host.substr(colon + 1);
-        if (!validPort(port)) return false;
-        host.resize(colon);
-    }
-    if (host == "[::1]" || host == "localhost" || host == "127.0.0.1") return true;
-    if (host.empty() || host.size() > 253) return false;
-    for (const auto &label : split(host, '.')) {
-        if (label.empty() || label.size() > 63 || label.front() == '-' || label.back() == '-' ||
-            label.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-") != label.npos) return false;
-    }
-    return validateOnly || opts.origins.contains(origin) || (https && (port.empty() || port == "443") &&
-           (host == "simmaster.app" || host == "preview.simmaster.app" || host == "canary.simmaster.app" ||
-            host == "simmaster.pages.dev" || host.ends_with(".simmaster.pages.dev")));
-}
 Http::Http(const Options &opts, Log &log, Session &session, Lan &lan, Strings addresses, string secret)
     : opts(opts), log(log), session(session), lan(lan), addresses(std::move(addresses)),
       secret(secret.empty() ? opts.token : secret), local(this->addresses.empty()) {
     if (local) this->addresses.push_back("127.0.0.1");
 }
 Http::~Http() { if (context) mg_stop(context); }
-void Http::start(int requested) {
+void Http::start(int first, int last) {
     mg_callbacks hooks{};
     hooks.begin_request = begin;
     hooks.connection_closed = [](const mg_connection *conn) { delete channel(conn); };
-    const int first = requested < 0 ? 18740 : requested, last = requested < 0 ? 18744 : requested;
     for (int candidate = first; candidate <= last; ++candidate) {
         string bindings;
         for (auto &address : addresses) {
@@ -192,7 +164,7 @@ if((await fetch('/v1/exit',{method:'POST',headers:{Authorization:'Bearer '+token
         }
         if (post && path == "/v1/session") {
             if (grant != "1") throw Forbidden();
-            return reply({{"token", secret}, {"engineApiVersion", 2}});
+            return reply({{"token", secret}, {"engineApiVersion", 2}, {"protocolRegistered", opts.protocolRegistered}});
         }
         if (post && path == "/v1/exit") {
             authenticated();
@@ -203,7 +175,7 @@ if((await fetch('/v1/exit',{method:'POST',headers:{Authorization:'Bearer '+token
         if ((post || get) && path == "/v1/lan") {
             authenticated();
             if (post) {
-                if (opts.loopbackOnly) throw Forbidden();
+                if (!opts.canEnableLan()) throw Forbidden();
                 bool enable = jsonBody(conn).at("enabled");
                 lan.configure(enable, port, enable ? session.controller(grant, true) : Assets::Authorize{});
             }

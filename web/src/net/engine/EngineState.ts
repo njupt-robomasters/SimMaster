@@ -17,6 +17,8 @@ export interface LocalEngineSnapshot {
   engineVersion: string | null;
   engineApiVersion: number | null;
   hostMode: EngineWelcomePayload['hostMode'] | null;
+  /** Only the authenticated browser loopback session reports registration. */
+  protocolRegistered?: boolean;
   enginePid: number | null;
   osPlatform: 'windows' | 'linux' | 'macos' | null;
   systemUserName: string | null;
@@ -86,6 +88,7 @@ export class EngineState {
       engineVersion: null,
       engineApiVersion: null,
       hostMode: null,
+      protocolRegistered: undefined,
       enginePid: null,
       osPlatform: null,
       systemUserName: null,
@@ -180,7 +183,7 @@ export class EngineState {
     this.updateSnapshot({ lease });
   }
 
-  applyWelcome(welcome: EngineWelcomePayload, port: number): void {
+  applyWelcome(welcome: EngineWelcomePayload, port: number, protocolRegistered?: boolean): void {
     const mergedCaps: EngineCapabilities = {
       ...welcome.capabilities,
       localEngineConnected: true,
@@ -200,6 +203,7 @@ export class EngineState {
       engineVersion: welcome.engineVersion,
       engineApiVersion: welcome.engineApiVersion,
       hostMode: welcome.hostMode,
+      protocolRegistered,
       enginePid: welcome.enginePid,
       osPlatform: welcome.osPlatform,
       systemUserName,

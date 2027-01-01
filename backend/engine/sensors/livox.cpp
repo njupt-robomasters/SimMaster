@@ -1,29 +1,11 @@
 #include "livox.hpp"
-#include <miniz.h>
+#include "livox_wire.hpp"
 #include <cstdio>
 
 namespace sm {
 namespace {
-uint16_t crc16(View data) {
-    uint16_t crc = 0xffff;
-    for (auto byte : data) {
-        crc ^= uint16_t(byte)<<8;
-        for (int i=0; i<8; ++i) crc = uint16_t((crc<<1)^((crc&0x8000) ? 0x1021 : 0));
-    }
-    return crc;
-}
-uint32_t checksum(View data) { return uint32_t(mz_crc32(0,data.data(),data.size())); }
-Bytes command(uint32_t seq, uint16_t id, uint8_t type, View data) {
-    Bytes packet(24+data.size());
-    packet[0] = 170;
-    store<uint16_t>(&packet[2],uint16_t(packet.size()));
-    store(&packet[4],seq); store(&packet[8],id);
-    packet[10] = type; packet[11] = 1;
-    store(&packet[18],crc16(View(packet).first(18)));
-    store(&packet[20],checksum(data));
-    std::copy(data.begin(),data.end(),packet.begin()+24);
-    return packet;
-}
+using livox_wire::command;
+using livox_wire::checksum;
 void header(std::span<uint8_t> data, uint8_t format, uint8_t frame, uint16_t counter, uint16_t points, uint64_t ns) {
     std::fill_n(data.begin(),36,0);
     store<uint16_t>(&data[1],uint16_t(data.size()));
@@ -130,12 +112,10 @@ Bytes Livox::query(std::span<const uint16_t> keys, bool push) {
     return std::move(packet.bytes);
 }
 Bytes Livox::respond(View data, bool discovery) {
-    if (data.size()<24 || data[0]!=170 || data[1] || data[10] || data[11] || load<uint16_t>(&data[2])!=data.size() ||
-        crc16(data.first(18))!=load<uint16_t>(&data[18]) || checksum(data.subspan(24))!=load<uint32_t>(&data[20])) return {};
-    auto seq = load<uint32_t>(&data[4]);
-    auto id = load<uint16_t>(&data[8]);
+    auto request = livox_wire::decode(data,0,0);
+    if (!request) return {};
+    auto [seq,id,payload] = *request;
     if (discovery && id) return {};
-    auto payload = data.subspan(24);
     Bytes reply{0x20,0,0};
     if (!id && payload.empty()) reply = identity;
     if (id==0x100) reply = configure(payload);

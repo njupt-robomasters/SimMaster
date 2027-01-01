@@ -5,7 +5,7 @@
 ## 关键入口文件
 - `src/main.cjs` 负责 Electron 启动顺序、单实例锁、禁用后台节流与 Windows EcoQoS、主窗口 IPC 和退出清理。
 - `src/desktop-window.cjs` 创建窗口、限制导航、处理全局按键并加载前端。`src/desktop-protocol.cjs` 注册 `simmaster://`，按接收顺序交付待处理的深链。
-- `src/embedded-engine.cjs` 托管内置引擎、解析私有端点、请求清缓存并管理进程退出。主窗口就绪后由 IPC 补发端点。
+- `src/embedded-engine.cjs` 托管内置引擎、解析私有端点、请求清缓存并管理进程退出。主窗口就绪后由 IPC 补发端点。macOS 也直接带参运行 `resources/engine/SimMaster.Engine`，不经独立版 Finder 启动器。
 - `src/preload.cjs`：通过 `contextBridge` 向前端安全暴露 `window.simmasterDesktop` 桥接 API（WebGPU 恢复、SHM 帧读取、深链监听、全局按键拦截、本地引擎端点查询）。
 - `src/room-exit.cjs` 串行处理关窗、退出与更新重启。房内由渲染端确认并等待主动退房或移交，之后才继续原退出流程。
 - `src/pose-shm-bridge.cjs` 通过 koffi 只读映射本机 MCU 位姿，复制前后验序，再由 preload 同步返回标量。
@@ -15,7 +15,7 @@
 - `src/gpu-health.cjs` 记录图形状态与进程退出。WebGPU 首帧前同步落盘，正常提交或取消后清除标记。异常恢复使用 WebGL2，手动选择 WebGPU 可重试。
 - `src/logger.cjs`：桌面壳滚动日志（对齐 `YYYY-MM-DD HH:mm:ss.SSS LEVEL [DESKTOP]` 格式，单文件 2 MB 轮转，默认 7 天 / 10 MB 自动清理）。
 - `src/desktop-updates.cjs` 协调更新状态、下载进度、手动下载与退房后重启。`src/updater.cjs` 提供更新 API，管理安装目录、暂存与清理。
-- `src/update-release.cjs` 选择 GitHub Releases 版本和平台包，`update-transfer.cjs` 流式下载并校验 SHA-256，`update-archive.cjs` 解压 ZIP，`update-swap.cjs` 生成并启动替换和回滚脚本。
+- `src/update-release.cjs` 选择 GitHub Releases 版本和平台包，`update-transfer.cjs` 流式下载并校验 SHA-256，`update-archive.cjs` 解压 ZIP 并为打包验收提供单文件元数据读取，`update-swap.cjs` 生成并启动替换和回滚脚本。
 - `src/types.d.ts` 声明 `window.simmasterDesktop` 类型。`scripts/build-desktop.cjs` 检查语法和测试，仓库根目录的 [package-desktop.mjs](../scripts/package-desktop.mjs) 组装各平台便携包。
 
 ## 契约与不变量

@@ -107,7 +107,14 @@ export function assembleRuntime(options) {
   for (const [file, src] of Object.entries(notices)) {
     fs.copyFileSync(path.join(root, 'tools', 'engine', rid, src), path.join(licenses, file));
   }
-  if (platInfo.isPosix) fs.chmodSync(path.join(runtime, 'scripts', 'usbip_attach.py'), 0o755);
+  // Incremental installs keep files absent from the new CMake install list.
+  // Remove only the retired helper directory, preserving the user's profile.
+  fs.rmSync(path.join(runtime, 'scripts'), { recursive: true, force: true });
+  if (platInfo.platform === 'darwin') {
+    const launcher = path.join(publishDir, 'SimMaster Engine.app');
+    runNative('codesign', ['--force', '--sign', '-', '--timestamp=none', launcher]);
+    runNative('codesign', ['--verify', '--strict', launcher]);
+  }
   fs.cpSync(scripts, path.join(publishDir,'openocd_proxy','scripts'), { recursive: true });
   attachNativeRuntimes(options);
 }
@@ -144,6 +151,7 @@ function build(options) {
   }
   const { cmake, configure, env } = engineDependencies(rid, configuration);
   if (options.setup) return;
+  configure.push('-DNODE_EXECUTABLE:FILEPATH=' + process.execPath, '-DBUILD_TESTING=' + (options.test ? 'ON' : 'OFF'));
   const tree = path.join(output,'cmake');
   runNative(cmake,['-S',source,'-B',tree,...configure,'-DMUJOCO_SDK:PATH='+sdk,'-DCMAKE_INSTALL_PREFIX:PATH='+publishDir],env);
   runNative(cmake,['--build',tree,'--parallel',String(nativeBuildJobs()),'--target','install'],env);

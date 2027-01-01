@@ -13,7 +13,7 @@
 - `runtime/RuntimeCommandRegistrar.ts` 将硬件、身份、系统与 `runtime/commands/` 下的会话、战车、玩家、裁判和房间命令注册到 Zustand。`RoomStoreSync.ts` 订阅房间变更，`RoomView.ts` 提供房间和成员投影。
 - `runtime/RoomRestore.ts` 仅同页刷新时凭房号和口令摘要重发一次 JOIN，席位和权限取自房主确认的 WELCOME。
 - `runtime/bundleCatalogResolver.ts` & `runtime/RuntimeDiagnostics.ts`：赛场/场馆/战车资源分包解析与 `window.__SIMMASTER_DIAG__` 诊断钩子。
-- `desktopHandoff.ts`：`simmaster://launch` 桌面端唤醒、语义版本比对与网页端暂停/回退状态机。
+- `desktopHandoff.ts`：`simmaster://launch` 桌面端唤醒、语义版本比对与网页端暂停/回退状态机。 `runtime/StandaloneEngineDiscovery.ts` 仅在用户请求本机连接时唤起独立引擎。确认注册后先探测再按需唤起，首次未知时保留手动启动。重试只检测，取消同时停止计时和探测。
 - `UserPreferencesStore.ts` 合并并持久化本地偏好，`UserPreferencesValidation.ts` 在读取与写入时统一校验各项类型与范围。
 - `PlatformShellAdapter.ts` 封装桌面桥、全屏、系统用户名和深链。
 - 原生渲染保存硬件 ID，切卡只重建视口。
@@ -37,4 +37,4 @@
 - **上游依赖**：`@/contracts`、`@/assets`、`@/audio`、`@/identity`、`@/logging`、`@/net`、`@/render`、`@/sim`、`@/store`。
 - **禁止依赖**：不直接依赖 `ui/` 组件或操作 DOM 细节。
 - 在 `web/` 运行 `pnpm exec vitest run src/app`。重点用例包括 `RuntimeLoading`、`SimMasterRuntime`、`SessionPersistence`、`ViewportHandoff`、`DesktopFirstBootRender` 和 `RoomStoreSync`。
-- `UserPreferencesStore.roomName` 只保存主动指定的名称，空值由当前昵称派生。正赛操作资格由 `runtime/PlayerEligibility` 统一检查。
+- `UserPreferencesStore.roomName` 只保存主动指定的名称，空值由当前昵称派生。本机独立引擎握手后只记端口与注册标志。正赛操作资格由 `runtime/PlayerEligibility` 统一检查。

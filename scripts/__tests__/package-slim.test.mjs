@@ -131,7 +131,8 @@ test('repo-root LICENSE and THIRD-PARTY-LICENSES.md exist and package-desktop.mj
   assert.match(thirdParty, /CC BY-NC-SA 4\.0/);
 
   const src = await fsp.readFile(path.join(REPO_ROOT, 'scripts', 'release-archive.mjs'), 'utf8');
-  assert.match(src, /zipfile\.ZipFile\(out,\s*"w",\s*compression=zipfile\.ZIP_DEFLATED,\s*compresslevel=6\)/);
+  assert.match(src, /await writePackageZip/);
+  assert.doesNotMatch(src, /resolvePythonCommand|zipfile/);
   assert.doesNotMatch(src, /nativeRenderAssets/);
   assert.doesNotMatch(src, /Launch-SimMaster\.cmd['"],\s*'@echo off/);
   assert.doesNotMatch(src, /REF_SIMMASTER_ROOT/);
