@@ -85,7 +85,7 @@ function makeSelfHealManifest(payloads: Record<string, string | ArrayBuffer | Ui
 
   return {
     schemaVersion: 1,
-    appVersion: '0.13.0',
+    appVersion: '0.1.0',
     generatedAtIso: '2026-12-25T18:00:00.000Z',
     maxSingleFileBytes: 26_214_400,
     totalBytes: files.reduce((s, f) => s + f.sizeBytes, 0),

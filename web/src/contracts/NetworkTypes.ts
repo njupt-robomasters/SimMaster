@@ -1,6 +1,7 @@
+import type { NatType } from './NatTypes';
 import type { ArenaId } from './ISimulationSession';
 
-export type PeerConnectionPath = 'local-host' | 'lan' | 'direct' | 'relay' | 'steam-sdr' | 'connecting';
+export type PeerConnectionPath = 'local-host' | 'lan' | 'ipv4' | 'ipv6' | 'relay' | 'steam-sdr' | 'connecting';
 export type DataChannelIndex = 0 | 1 | 2 | 3;
 
 export const ROOM_NAME_MAX_LENGTH = 48;
@@ -37,6 +38,7 @@ export interface RoomMemberView {
   isVerifiedIdentity: boolean;
   joinSeq: number;
   connectionPath: PeerConnectionPath;
+  natType?: NatType;
   rttMs: number;
   hasLocalEngine: boolean;
 }

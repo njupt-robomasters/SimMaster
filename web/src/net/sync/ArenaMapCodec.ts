@@ -2,7 +2,7 @@ import type { ArenaId, LobbyRules, VenueId } from '@/contracts';
 import { getRosterForArena, isReservedAerialSeat } from '@/sim/referee/RuleSet2027';
 
 /**
- * Canonical Desktop `0.13.0` wire map/format enum (`ArenaMapId` / `MatchFormat`):
+ * Canonical Desktop wire map/format enum (`ArenaMapId` / `MatchFormat`):
  *  - `0 = rmuc2027_7v7` (7V7)
  *  - `1 = rmul2027_3v3` (3V3)
  *  - `2 = rmul2027_1v1` (1V1)
@@ -100,7 +100,7 @@ export function isRobotSeatAvailableInArena(
 }
 
 /**
- * Canonical Desktop `0.13.0` `SimMaster.Net.RefereeCommandKind` wire ordinals (0..26),
+ * Canonical Desktop `SimMaster.Net.RefereeCommandKind` wire ordinals (0..26),
  * plus Web-extended action codes (`>= 100`) ignored safely by Desktop `Enum.IsDefined`.
  */
 export const RefereeWireAction = {

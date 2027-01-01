@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { offlineLogger } from '@/logging';
 import { WebRtcMqttTransport } from '../StarRtcTransport';
 import { turnCredentialResolver, TurnCredentialResolver } from '../TurnCredentialResolver';
-import { APP_VERSION } from '../ProtoCodec';
+import { VERSION_TOPIC } from '../ProtoCodec';
 import type { RoomTransportEvents } from '../IRoomTransport';
 
 const bus = vi.hoisted(() => ({
@@ -65,7 +65,7 @@ class PC {
   close() { this.connectionState = 'closed'; this.onconnectionstatechange?.(); }
 }
 
-const topic = 'simmaster/v1/room/' + APP_VERSION + '/123456';
+const topic = 'simmaster/v1/room/' + VERSION_TOPIC + '/123456';
 const foreign = 'simmaster/v1/room/9.9.9/123456';
 const host = { t: 'host', epoch: 1, from: 'h', sid: 'hs', ownerUid: 'h' };
 const offer = { t: 'offer', epoch: 1, to: 'h', from: 'g', sid: 'gs', sdp: 'offer-sdp' };
@@ -276,8 +276,10 @@ describe('pure star WebRTC signaling', () => {
     pc.stats.set('local', { candidateType: 'host', protocol: 'udp', address: '192.168.1.10' });
     for (const [candidateType, address, family, path] of [
       ['host', '192.168.1.11', 'v4', 'lan'],
-      ['srflx', '2408:8207::1', 'v6', 'direct'],
-      ['prflx', '2408:8207::2', 'v6', 'direct'],
+      ['srflx', '2408:8207::1', 'v6', 'ipv6'],
+      ['prflx', '2408:8207::2', 'v6', 'ipv6'],
+      ['host', '2001:db8::2', 'v6', 'ipv6'],
+      ['host', '203.0.113.2', 'v4', 'ipv4'],
       ['relay', '162.159.192.1', 'v4', 'relay'],
     ] as const) {
       pc.stats.set('remote', { candidateType, protocol: 'udp', address });
@@ -289,7 +291,7 @@ describe('pure star WebRTC signaling', () => {
       });
     }
     await vi.advanceTimersByTimeAsync(2000);
-    expect(offlineLogger.info).toHaveBeenCalledTimes(6); // Start, open and four changes, no repeated samples.
+    expect(offlineLogger.info).toHaveBeenCalledTimes(8); // Start, open and six changes, no repeated samples.
     expect(events.onMessage).not.toHaveBeenCalled();
     transport.disconnectPeer('h');
     expect(offlineLogger.info).toHaveBeenCalledWith('NET', 'PC closed', expect.objectContaining({ reason: 'removed' }));
@@ -543,8 +545,8 @@ describe('pure star WebRTC signaling', () => {
     const lanPc = PC.all[2];
     lanPc.stats.set('transport', { type: 'transport', selectedCandidatePairId: 'sel' });
     lanPc.stats.set('sel', { currentRoundTripTime: 0.008, localCandidateId: 'l', remoteCandidateId: 'r' });
-    lanPc.stats.set('l', { candidateType: 'host' });
-    lanPc.stats.set('r', { candidateType: 'host' });
+    lanPc.stats.set('l', { candidateType: 'host', address: '192.168.1.1' });
+    lanPc.stats.set('r', { candidateType: 'host', address: 'peer.local' });
     await signal({ ...answer, sdp: 'lan-answer' });
     lanPc.open();
     await vi.advanceTimersByTimeAsync(0);
@@ -569,7 +571,7 @@ describe('pure star WebRTC signaling', () => {
     expect(offlineLogger.info).toHaveBeenCalledWith('NET', 'PC open', expect.objectContaining({
       localCands: 'host:1(v4:1,v6:0)', remoteCands: 'unknown:1(v4:0,v6:0,mdns:1)',
     }));
-    expect(offlineLogger.info).toHaveBeenCalledWith('NET', 'PC path direct', expect.objectContaining({
+    expect(offlineLogger.info).toHaveBeenCalledWith('NET', 'PC path ipv4', expect.objectContaining({
       localCandidateType: 'host', remoteCandidateType: 'unknown',
     }));
     expect(JSON.stringify(vi.mocked(offlineLogger.info).mock.calls)).not.toMatch(/private|192\.168|sdp|candidate:/i);

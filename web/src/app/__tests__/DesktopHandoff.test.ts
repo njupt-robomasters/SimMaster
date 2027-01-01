@@ -94,34 +94,34 @@ describe('desktopHandoff zero-parameter launch URI & SemVer comparison', () => {
   });
 
   it('compares versions cleanly across v-prefix, build metadata, and prereleases', () => {
-    expect(compareProtocolOrAppVersion('0.13.0', '0.13.0')).toBe('match');
-    expect(compareProtocolOrAppVersion('v0.13.0+sha.111', '0.13.0+sha.222')).toBe('match');
-    expect(compareProtocolOrAppVersion('0.13.0', '0.14.0')).toBe('local-outdated');
+    expect(compareProtocolOrAppVersion('0.1.0', '0.1.0')).toBe('match');
+    expect(compareProtocolOrAppVersion('v0.1.0+sha.111', '0.1.0+sha.222')).toBe('match');
+    expect(compareProtocolOrAppVersion('0.1.0', '0.14.0')).toBe('local-outdated');
     expect(compareProtocolOrAppVersion('0.14.0-rc.1', '0.14.0')).toBe('local-outdated');
     expect(compareProtocolOrAppVersion('0.14.0', '0.13.9')).toBe('remote-outdated');
     expect(compareProtocolOrAppVersion('1.0.0', '0.99.99')).toBe('remote-outdated');
   });
 
   it('formats objective Chinese version messages', () => {
-    expect(formatVersionMismatchMessageZh('0.13.0', '0.13.0')).toContain('版本一致');
-    const localOld = formatVersionMismatchMessageZh('0.13.0', '0.14.0', {
+    expect(formatVersionMismatchMessageZh('0.1.0', '0.1.0')).toContain('版本一致');
+    const localOld = formatVersionMismatchMessageZh('0.1.0', '0.14.0', {
       localLabel: '本地桌面端',
       remoteLabel: '房主端',
     });
     expect(localOld).toContain('本地桌面端');
-    expect(localOld).toContain('v0.13.0');
+    expect(localOld).toContain('v0.1.0');
     expect(localOld).toContain('v0.14.0');
 
-    const remoteOld = formatVersionMismatchMessageZh('0.14.0', '0.13.0', {
+    const remoteOld = formatVersionMismatchMessageZh('0.14.0', '0.1.0', {
       localLabel: '当前客户端',
       remoteLabel: '本地引擎',
     });
     expect(remoteOld).toContain('高于');
     expect(remoteOld).toContain('本地引擎');
 
-    const outdatedNotice = formatDesktopOutdatedNotice('0.13.0', '0.14.0',
+    const outdatedNotice = formatDesktopOutdatedNotice('0.1.0', '0.14.0',
       (key, ...args) => formatTemplate(BUILTIN_FALLBACK_ZH[key], args));
-    expect(outdatedNotice).toContain('v0.13.0');
+    expect(outdatedNotice).toContain('v0.1.0');
     expect(outdatedNotice).toContain('v0.14.0');
     expect(outdatedNotice).toContain('更新桌面端');
   });
@@ -265,7 +265,7 @@ describe('DesktopHandoffOverlay & DesktopUpdateBanner UI rendering', () => {
     useAppStore.getState().setSelectedRobotId(3);
     useAppStore.getState().openOverlay('settings');
     useAppStore.getState().setCurrentRoom({
-      protocolVersion: '0.13.0',
+      protocolVersion: '0.1.0',
       roomCode: '654321',
       roomName: 'Live Match Room',
       format: '7V7',
@@ -493,7 +493,7 @@ describe('DesktopHandoffOverlay & DesktopUpdateBanner UI rendering', () => {
       protocolVersion: 1,
       engineApiVersion: 2,
       hostMode: 'standalone' as const,
-      engineVersion: '0.13.0',
+      engineVersion: '0.1.0',
       enginePid: 1234,
       osPlatform: 'windows',
       capabilities: useAppStore.getState().capabilities,
@@ -561,7 +561,7 @@ describe('DesktopHandoffOverlay & DesktopUpdateBanner UI rendering', () => {
   it('renders DesktopUpdateBanner states (available, downloading, verifying, restarting, web outdated) without chamfer clips', () => {
     const updateInfo = {
       status: 'update-available' as const,
-      currentVersion: '0.13.0',
+      currentVersion: '0.1.0',
       latestVersion: '0.14.0',
       tagName: 'v0.14.0',
       releaseUrl: 'https://github.com/njupt-robomasters/SimMaster/releases/tag/v0.14.0',
@@ -581,7 +581,7 @@ describe('DesktopHandoffOverlay & DesktopUpdateBanner UI rendering', () => {
       }),
     );
     expect(idleHtml).toContain('发现新版本 v0.14.0');
-    expect(idleHtml).toContain('当前 v0.13.0');
+    expect(idleHtml).toContain('当前 v0.1.0');
     expect(idleHtml).toContain('自动下载并更新');
     expect(idleHtml).toContain('手动下载');
     expect(idleHtml).toContain('稍后再说');
@@ -622,7 +622,7 @@ describe('DesktopHandoffOverlay & DesktopUpdateBanner UI rendering', () => {
     const webOutdatedHtml = renderBanner(
       React.createElement(DesktopUpdateBanner, {
         desktopOutdated: {
-          desktopVersion: '0.13.0',
+          desktopVersion: '0.1.0',
           latestVersion: '0.14.0',
         },
       }),
@@ -641,13 +641,13 @@ describe('DesktopHandoffOverlay & DesktopUpdateBanner UI rendering', () => {
         onAutoUpdate: () => {},
       }), 'en-US');
       expect(en).toContain('Update available');
-      expect(en).toContain('Current v0.13.0');
+      expect(en).toContain('Current v0.1.0');
       expect(en).toContain('Manual download');
       expect(en).toContain(label);
       expect(en).not.toMatch(/[\u3400-\u9fff]/u);
     }
     const outdatedEn = renderBanner(React.createElement(DesktopUpdateBanner, {
-      desktopOutdated: { desktopVersion: '0.13.0', latestVersion: '0.14.0' },
+      desktopOutdated: { desktopVersion: '0.1.0', latestVersion: '0.14.0' },
     }), 'en-US');
     expect(outdatedEn).toContain('SimMaster Desktop');
     expect(outdatedEn).not.toMatch(/[\u3400-\u9fff]/u);

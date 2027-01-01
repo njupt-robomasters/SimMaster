@@ -13,7 +13,7 @@ import {
   RemoteRobotSyncAdapter,
 } from '../RemoteRobotSyncAdapter';
 
-describe('RemoteRobotSyncAdapter & 0.13.0 Cross-End Joint/Pose Interop', () => {
+describe('RemoteRobotSyncAdapter & Cross-End Joint/Pose Interop', () => {
   it('bit-accurately round-trips 22-byte PackedRobotPose (centered negative Z-up coords, smallest-three quat, velocities)', () => {
     const yaw = 1.234;
     const pose = {
@@ -57,12 +57,12 @@ describe('RemoteRobotSyncAdapter & 0.13.0 Cross-End Joint/Pose Interop', () => {
     expect(decoded.angularVelocityZ).toBeCloseTo(7.25, 3);
   });
 
-  it('Test 6: Decodes native 0.13.0 WorldFrame & ClientFrame robot poses + full articulated joint arrays for both wheel_leg and tunnel_sentry (including derived uwb_joint)', () => {
+  it('Test 6: Decodes native WorldFrame & ClientFrame robot poses + full articulated joint arrays for both wheel_leg and tunnel_sentry (including derived uwb_joint)', () => {
     const adapter = new RemoteRobotSyncAdapter({
       resolveProfileId: (id) => id === 107 ? 'tunnel_sentry' : 'wheel_leg',
     });
 
-    // Build wire-encoded 0.13.0 WorldFrame containing BOTH a wheel_leg (Red-3) and a tunnel_sentry (Blue-107)
+    // Build wire-encoded WorldFrame containing BOTH a wheel_leg (Red-3) and a tunnel_sentry (Blue-107)
     const wheelLegJoints: Record<string, number> = {
       left_hip_joint: 0.42,
       left_knee_joint: -0.78,
@@ -119,7 +119,7 @@ describe('RemoteRobotSyncAdapter & 0.13.0 Cross-End Joint/Pose Interop', () => {
       ],
     });
 
-    // Verify canonical 0.13.0 wire joint array lengths: syncJoints.length + 2
+    // Verify canonical wire joint array lengths: syncJoints.length + 2
     expect(rawWorld.joints?.[0].angles).toHaveLength(8 + 2);
     expect(rawWorld.joints?.[1].angles).toHaveLength(12 + 2);
     for (const joint of rawWorld.joints!) expect(joint).not.toHaveProperty('profileId');
@@ -272,7 +272,7 @@ describe('RemoteRobotSyncAdapter & 0.13.0 Cross-End Joint/Pose Interop', () => {
     expect(targets[0].joints.uwb_joint).toBeCloseTo(-0.4, 3);
   });
 
-  it('round-trips complete 0.13.0 Proto3 MatchTick (controlRemainder + rfidMask1/rfidMask2), RoomMeta (LobbyRules), and PropOverride including re-encoding decoded objects', () => {
+  it('round-trips complete Proto3 MatchTick (controlRemainder + rfidMask1/rfidMask2), RoomMeta (LobbyRules), and PropOverride including re-encoding decoded objects', () => {
     const matchWire = encodeEnvelope({
       matchTick: {
         stage: 4,

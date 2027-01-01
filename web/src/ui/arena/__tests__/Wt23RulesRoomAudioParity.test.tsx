@@ -74,7 +74,7 @@ const SAMPLE_MEMBERS: RoomMemberView[] = [
     isAdmin: false,
     isOnline: true,
     isVerifiedIdentity: true,
-    connectionPath: 'direct',
+    connectionPath: 'ipv4',
     rttMs: 24,
     hasLocalEngine: false,
   },

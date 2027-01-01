@@ -229,14 +229,14 @@ describe('Clean-Slate Version Update, MCU Runtime Telemetry & Zero-Freeze Robot 
     window.localStorage.setItem('simmaster.stale.config', '{"old":true}');
     window.sessionStorage.setItem('simmaster.temp.flag', 'stale');
 
-    const oldManifest = makeTestManifest('0.13.0', 'v1');
+    const oldManifest = makeTestManifest('0.1.0', 'v1');
     const newManifest = makeTestManifest('0.14.0', 'v2');
 
     // Verify evaluateBootRestore detects currentBuildVersion mismatch directly
     const directBuildDecision = evaluateBootRestore(
       {
         schemaVersion: 2,
-        appVersion: '0.13.0',
+        appVersion: '0.1.0',
         manifestHash: computeManifestHash(oldManifest),
         savedAtMs: Date.now(),
         screen: 'arena',
@@ -255,7 +255,7 @@ describe('Clean-Slate Version Update, MCU Runtime Telemetry & Zero-Freeze Robot 
     expect(directBuildDecision.mode).toBe('full-reload-updated');
     expect(directBuildDecision.skipSplash).toBe(false);
     if (directBuildDecision.mode === 'full-reload-updated') {
-      expect(directBuildDecision.previousVersion).toBe('0.13.0');
+      expect(directBuildDecision.previousVersion).toBe('0.1.0');
       expect(directBuildDecision.nextVersion).toBe('0.14.0-rc1');
     }
 
@@ -296,7 +296,7 @@ describe('Clean-Slate Version Update, MCU Runtime Telemetry & Zero-Freeze Robot 
       keyBindings: { ...NATIVE_KEY_BINDINGS, moveForward: 'KeyI' },
       language: 'en-US',
       currentRoom: {
-        protocolVersion: '0.13.0',
+        protocolVersion: '0.1.0',
         roomCode: '999888',
         roomName: 'Old Room',
         format: '3V3',

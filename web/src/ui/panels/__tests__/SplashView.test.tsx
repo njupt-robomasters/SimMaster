@@ -13,7 +13,7 @@ const UPDATE_DECISION: BootRestoreDecision = {
   skipSplash: false,
   reason: 'app-or-assets-updated',
   fallbackScreen: 'menu',
-  previousVersion: '0.13.0',
+  previousVersion: '0.1.0',
   nextVersion: '0.14.0',
   manifestHash: 'mf2-updated',
 };

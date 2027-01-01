@@ -34,13 +34,15 @@ async function lobbyUI(ctx) {
   assert.deepEqual(ui.primary, [code]);
   assert.match(ui.other, /#654321 · v9\.9\.9/);
   assert.match(ui.count, /^1 人在线$/);
-  assert.doesNotMatch(ui.text, /NAT|锥形|对称型|1\s*\/\s*14/);
+  assert.match(ui.text, /NAT/);
+  assert.doesNotMatch(ui.text, /1\s*\/\s*14/);
   await guest.shot('lobby');
+  const version = await owner.eval('state().currentRoom.protocolVersion');
   ctx.published = (broker, { topic }) => {
-    if (topic === 'simmaster/v1/room/0.13.0/654321') broker.publish('simmaster/v1/room/9.9.9/654321', invalid);
+    if (topic === 'simmaster/v1/room/' + encodeURIComponent(version) + '/654321') broker.publish('simmaster/v1/room/9.9.9/654321', invalid);
   };
   const entered = await submit(guest, '654321');
-  await guest.until(`document.body.innerText.includes('房间版本 (v9.9.9) 与当前客户端 (v0.13.0) 不一致，无法加入')`, 1200, 10);
+  await guest.until(`document.body.innerText.includes('房间版本 (v9.9.9) 与当前客户端 (${version}) 不一致，无法加入')`, 1200, 10);
   const versionMs = Date.now() - entered;
   ctx.record('versionMismatchMs', versionMs);
   assert.ok(versionMs < 500);
@@ -170,7 +172,7 @@ async function silence(ctx, long = false) {
   await b.shot('host-warning');
   await cut(false);
   // The 1.5 s host warning can clear before the 2 s signal notice even appears.
-  const topic = 'simmaster/v1/room/0.13.0/' + code;
+  const topic = 'simmaster/v1/room/' + encodeURIComponent(await a.eval('state().currentRoom.protocolVersion')) + '/' + code;
   const resumed = () => ctx.brokers.some(broker => broker.subscribed(a.name, topic));
   const deadline = Date.now() + 4500;
   while (!resumed() && Date.now() < deadline) await wait(50);

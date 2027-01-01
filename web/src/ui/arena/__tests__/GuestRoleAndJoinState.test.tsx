@@ -155,7 +155,7 @@ describe('WT-55: Guest Joining Role Truth (NEVER Falsely Displays 房主)', () =
         isAdmin: true,
         isOnline: true,
         isVerifiedIdentity: true,
-        connectionPath: 'direct',
+        connectionPath: 'ipv4',
         rttMs: 22,
         hasLocalEngine: false,
       },
@@ -170,7 +170,7 @@ describe('WT-55: Guest Joining Role Truth (NEVER Falsely Displays 房主)', () =
         isAdmin: false,
         isOnline: true,
         isVerifiedIdentity: true,
-        connectionPath: 'direct',
+        connectionPath: 'ipv4',
         rttMs: 22,
         hasLocalEngine: false,
       },
@@ -193,7 +193,7 @@ describe('WT-55: Guest Joining Role Truth (NEVER Falsely Displays 房主)', () =
 
   it.each([
     '房间密码错误',
-    '房间版本 (v9.9.9) 与当前客户端 (v' + APP_VERSION + ') 不一致，无法加入',
+    '房间版本 (v9.9.9) 与当前客户端 (' + APP_VERSION + ') 不一致，无法加入',
   ])('preserves the specific join warning %s', message => {
     expect(formatMultiplayerErrorToast(message)).toEqual({ kind: 'warning', message });
   });

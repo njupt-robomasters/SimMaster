@@ -79,7 +79,7 @@ export function RoomMembersAndAdminsSection({
     const host = m.uid === hostUid;
     const isActing = host && !!ownerUid && ownerUid !== hostUid;
     const roleLabel = isActing ? '代理房主' : host ? '房主' : m.isAdmin ? '管理员' : null;
-    const badge = resolveHoverMemberLinkInfo(m, isSelf);
+    const badge = resolveHoverMemberLinkInfo(m, isSelf, t);
     const canManageTarget = showAuthoritySection && !isSelf && !host && m.isVerifiedIdentity;
     const canToggleAdmin = canManageTarget && isLocalHost;
     const canTransfer = canManageTarget && isLocalHost && canReceiveHostTransfer(m, selfUid);
@@ -112,13 +112,18 @@ export function RoomMembersAndAdminsSection({
               {host && !isActing && <Crown className="w-2.5 h-2.5" />}{roleLabel}
             </RoomAuthorityBadge>
           )}
+          {m.natType && (
+            <span data-member-nat={m.natType} className="shrink-0 text-[10px] text-[#9BB0C9] whitespace-nowrap">
+              {t('web.network.nat.' + m.natType)}
+            </span>
+          )}
           {isSelf && (
             <span
               className="inline-flex items-center rounded-[4px] px-1.5 py-[0.5px] text-[9.6px] font-semibold border border-[#2ECC71]/60 bg-[#2ECC71]/16 text-[#6EE7A8] shrink-0 whitespace-nowrap"
               data-member-local-badge={m.uid}
               data-member-link-badge={m.uid}
             >
-              本机
+              {badge.label}
             </span>
           )}
           {!isSelf && (

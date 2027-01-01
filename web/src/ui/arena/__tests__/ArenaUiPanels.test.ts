@@ -134,8 +134,8 @@ describe('Arena Theme, Scaling & DualSegmentUsageBar helpers', () => {
 
     const path = (connectionPath: RoomMemberView['connectionPath']) =>
       resolveHoverMemberLinkInfo({ isOnline: true, connectionPath, rttMs: 8 });
-    expect(path('lan')).toMatchObject({ label: '局域网直连', rttLabel: '8 ms' });
-    expect(path('direct').label).toBe('直连');
+    expect(path('lan')).toMatchObject({ label: 'LAN', rttLabel: '8 ms' });
+    expect(path('ipv4').label).toBe('IPv4');
     expect(path('relay').label).toBe('中继');
     expect(path('steam-sdr').label).toBe('Steam 中继');
   });
@@ -732,7 +732,7 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
           skipSplash: true,
           targetState: {
             schemaVersion: 2,
-            appVersion: '0.13.0',
+            appVersion: '0.1.0',
             manifestHash: 'mf2-abc',
             savedAtMs: Date.now(),
             screen: 'menu',
@@ -1082,7 +1082,7 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
         isAdmin: false,
         isOnline: true,
         isVerifiedIdentity: true,
-        connectionPath: 'direct',
+        connectionPath: 'ipv4',
         rttMs: 22,
         hasLocalEngine: false,
       },
@@ -1454,7 +1454,7 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
       venueId: 'default_studio',
       format: '3V3',
       hasPassword: false,
-      localConnectionPath: 'direct',
+      localConnectionPath: 'ipv4',
       directory: [],
       members: [],
       rules: useAppStore.getState().lobbyRules,

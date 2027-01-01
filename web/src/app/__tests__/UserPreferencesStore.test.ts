@@ -146,7 +146,7 @@ const SAMPLE_IDENTITY: PlayerIdentityRecord = {
 };
 
 const LOCKED_ROOM: RoomDirectoryEntry = {
-  protocolVersion: '0.13.0',
+  protocolVersion: '0.1.0',
   roomCode: '778899',
   roomName: '密码测试房',
   format: '7V7',

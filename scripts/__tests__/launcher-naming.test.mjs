@@ -83,13 +83,13 @@ function normalizePathForAssert(p) {
 test('resolveReleaseVersion formats non-tag dev builds as YYYYMMDD-HHmm-<shortSha> and keeps tag builds clean', () => {
   const fixedNow = new Date(2026, 11, 26, 20, 40, 0); // 2026-12-26 20:40 local time
   assert.equal(formatLocalBuildTimestamp(fixedNow), '20261226-2040');
-  assert.equal(isReleaseTagString('v0.13.0'), true);
+  assert.equal(isReleaseTagString('v0.1.0'), true);
   assert.equal(isReleaseTagString('v0.14.0-rc.1'), true);
   assert.equal(isReleaseTagString('70383e4'), false);
   assert.equal(isReleaseTagString(''), false);
 
   // 1. Clean non-tag dev build -> YYYYMMDD-HHmm-<shortSha>
-  const devInfo = resolveReleaseVersionInfo('0.13.0', {
+  const devInfo = resolveReleaseVersionInfo('0.1.0', {
     env: {},
     now: fixedNow,
     gitInfo: { isDirty: false, exactVTag: null, shortSha: '70383e4' },
@@ -100,7 +100,7 @@ test('resolveReleaseVersion formats non-tag dev builds as YYYYMMDD-HHmm-<shortSh
   assert.equal(devInfo.expectedWebStampVersion, '70383e4');
 
   // 2. Dirty non-tag dev build -> appends -dirty, keeps expectedWebStampVersion matching vite stamp
-  const dirtyDevInfo = resolveReleaseVersionInfo('0.13.0', {
+  const dirtyDevInfo = resolveReleaseVersionInfo('0.1.0', {
     env: {},
     now: fixedNow,
     gitInfo: { isDirty: true, exactVTag: null, shortSha: '70383e4' },
@@ -109,33 +109,33 @@ test('resolveReleaseVersion formats non-tag dev builds as YYYYMMDD-HHmm-<shortSh
   assert.equal(dirtyDevInfo.releaseVersion, '20261226-2040-70383e4-dirty');
   assert.equal(dirtyDevInfo.expectedWebStampVersion, '70383e4-dirty');
 
-  // 3. Tag release via --version v0.13.0 -> omits timestamp
-  const parsed = parsePackagerArgs(['--version', 'v0.13.0', '--web-only']);
-  assert.equal(parsed.versionOverride, 'v0.13.0');
+  // 3. Tag release via --version v0.1.0 -> omits timestamp
+  const parsed = parsePackagerArgs(['--version', 'v0.1.0', '--web-only']);
+  assert.equal(parsed.versionOverride, 'v0.1.0');
   assert.equal(parsed.webOnly, true);
   assert.equal(
-    resolveReleaseVersion('0.13.0', {
+    resolveReleaseVersion('0.1.0', {
       versionOverride: parsed.versionOverride,
       env: {},
       now: fixedNow,
       gitInfo: { isDirty: true, exactVTag: null, shortSha: '70383e4' },
     }),
-    'v0.13.0',
+    'v0.1.0',
   );
 
   // 4. Tag release via SIMMASTER_RELEASE_TAG -> omits timestamp
   assert.equal(
-    resolveReleaseVersion('0.13.0', {
-      env: { SIMMASTER_RELEASE_TAG: 'v0.13.0' },
+    resolveReleaseVersion('0.1.0', {
+      env: { SIMMASTER_RELEASE_TAG: 'v0.1.0' },
       now: fixedNow,
       gitInfo: { isDirty: false, exactVTag: null, shortSha: '70383e4' },
     }),
-    'v0.13.0',
+    'v0.1.0',
   );
 
   // 5. Tag release via GITHUB_REF_NAME starting with v -> omits timestamp
   assert.equal(
-    resolveReleaseVersion('0.13.0', {
+    resolveReleaseVersion('0.1.0', {
       env: { GITHUB_REF_TYPE: 'tag', GITHUB_REF_NAME: 'v0.14.0-rc.1' },
       now: fixedNow,
       gitInfo: { isDirty: false, exactVTag: null, shortSha: '70383e4' },
@@ -145,7 +145,7 @@ test('resolveReleaseVersion formats non-tag dev builds as YYYYMMDD-HHmm-<shortSh
 
   // 6. Branch named v2-dev with GITHUB_REF_TYPE=branch is NOT a tag build
   assert.equal(
-    resolveReleaseVersion('0.13.0', {
+    resolveReleaseVersion('0.1.0', {
       env: { GITHUB_REF_TYPE: 'branch', GITHUB_REF_NAME: 'v2-dev' },
       now: fixedNow,
       gitInfo: { isDirty: false, exactVTag: null, shortSha: '70383e4' },
@@ -155,20 +155,20 @@ test('resolveReleaseVersion formats non-tag dev builds as YYYYMMDD-HHmm-<shortSh
 
   // 7. Exact v* git tag on clean HEAD -> omits timestamp
   assert.equal(
-    resolveReleaseVersion('0.13.0', {
+    resolveReleaseVersion('0.1.0', {
       env: {},
       now: fixedNow,
-      gitInfo: { isDirty: false, exactVTag: 'v0.13.0', shortSha: '70383e4' },
+      gitInfo: { isDirty: false, exactVTag: 'v0.1.0', shortSha: '70383e4' },
     }),
-    'v0.13.0',
+    'v0.1.0',
   );
 
   // 8. Exact v* git tag on DIRTY HEAD -> gets timestamp (not clean tag build)
   assert.equal(
-    resolveReleaseVersion('0.13.0', {
+    resolveReleaseVersion('0.1.0', {
       env: {},
       now: fixedNow,
-      gitInfo: { isDirty: true, exactVTag: 'v0.13.0', shortSha: '70383e4' },
+      gitInfo: { isDirty: true, exactVTag: 'v0.1.0', shortSha: '70383e4' },
     }),
     '20261226-2040-70383e4-dirty',
   );

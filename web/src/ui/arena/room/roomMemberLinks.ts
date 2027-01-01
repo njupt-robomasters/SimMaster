@@ -22,29 +22,33 @@ export function formatSeatBadge(robotId: number, role: number): SeatBadgeInfo {
     : { short: `红${num}`, full: `红 ${num} ${roleName}`, color: SM_THEME.red, team: 'red' };
 }
 
-const LINKS: Record<PeerConnectionPath | 'offline', [string, string]> = {
-  'local-host': ['本机', '#34D399'],
-  lan: ['局域网直连', '#34D399'],
-  direct: ['直连', '#38BDF8'],
-  relay: ['中继', '#FBBF24'],
-  'steam-sdr': ['Steam 中继', '#FBBF24'],
-  connecting: ['连接中', '#F4A261'],
-  offline: ['重连中', '#FCA5A5'],
+const LINKS: Record<PeerConnectionPath | 'offline', string> = {
+  'local-host': '#34D399', lan: '#34D399', ipv4: '#38BDF8', ipv6: '#38BDF8',
+  relay: '#FBBF24', 'steam-sdr': '#FBBF24', connecting: '#F4A261', offline: '#FCA5A5',
 };
+
+export function getRttColor(ms?: number | null): string {
+  if (ms == null || !Number.isFinite(ms) || ms < 0) return '#8B9AAC';
+  if (ms < 80) return '#36D97C';
+  if (ms < 200) return '#38BDF8';
+  return ms < 600 ? '#F4A261' : '#FF6B77';
+}
 
 export function resolveHoverMemberLinkInfo(
   member: { isSelf?: boolean; isOnline?: boolean; connectionPath?: PeerConnectionPath; rttMs?: number | null },
   self = member.isSelf,
+  t = createLanguageTranslator('zh-CN'),
 ) {
   const path = member.connectionPath === 'local-host' ? 'connecting' : member.connectionPath ?? 'connecting';
   const tone = self ? 'local-host' : member.isOnline === false ? 'offline' : path;
-  const [label, color] = LINKS[tone];
+  const label = t('web.network.path.' + tone);
+  const color = LINKS[tone];
   const ms = self ? 0 : tone === 'offline' || tone === 'connecting' ? null : member.rttMs;
   const rtt = typeof ms === 'number' && Number.isFinite(ms) && ms >= 0 ? ms : null;
   return {
     label, color, tone,
     rttLabel: rtt === null ? '--' : rtt < 1 ? '<1 ms' : `${Math.round(rtt)} ms`,
-    rttColor: rtt === null ? '#8B9AAC' : rtt >= 150 ? '#FF6B77' : rtt >= 80 ? '#F4A261' : '#36D97C',
+    rttColor: getRttColor(rtt),
   };
 }
 

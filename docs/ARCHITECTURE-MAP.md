@@ -82,7 +82,7 @@ markmap:
 
 ## 5. 唯一协议与共享资产 (`proto/`, `assets/`, `cad/`)
 - [战车分层](../scripts/assets/robot-layers.mjs)按实际目录生成车体 `robot_<profileId>` 和可选本机扩展 `robot-local:<profileId>`。车体保留真实关节、发射机构几何与传感器挂点。独立 CAD 导出默认仅车体，`--include-local` 附带本机扩展。
-- **Proto3 单源 (`proto/`)**：`common` / `room` / `match` / `combat` / `envelope`，握手强校验 `0.13.0`；`scripts/gen-proto.mjs` 同步生成 TS 描述符，本地引擎的 WS 契约见 `scripts/engine-contract.mjs`
+- **Proto3 单源 (`proto/`)**：`common` / `room` / `match` / `combat` / `envelope`，握手强校验构建版本；`scripts/gen-proto.mjs` 同步生成 TS 描述符，本地引擎的 WS 契约见 `scripts/engine-contract.mjs`
 - **共享压缩资产 (`assets/`)**：`scripts/assets/build-assets.mjs` 压制（Meshopt 14-bit + WebP，无损 `floor-print.png`，`audio/` 禁压缩，单文件 `≤ 25 MiB`，SHA-256 `manifest.json`）
 - **离线 CAD 管线 (`cad/`)**：Python + OCCT 从官方 2027 STEP（7V7 V1.1.0）生成 GLB / 小地图 / MJCF 碰撞体（`cad/raw/` 不入库）
 - **2027 装甲**：`cad/scripts/lib/armor.py` 从基地实体提取 `textures/armor-module.glb`，按 `scripts/assets/armor-2027.json` 生成 `textures/armor-matrix.png`。渲染端依 `mounts.armor` 挂载。场地屏面与命中判定共用 `web/src/sim/combat/armorMounts.json`。

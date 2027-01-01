@@ -29,7 +29,7 @@ const MOCK_WELCOME: EngineWelcomePayload = {
   protocolVersion: 1,
   engineApiVersion: 2,
   hostMode: 'standalone' as const,
-  engineVersion: '0.13.0',
+  engineVersion: '0.1.0',
   enginePid: 12345,
   osPlatform: 'windows',
   assetsLocal: true,
@@ -186,7 +186,7 @@ describe('useAppStore capability gating & state transitions', () => {
 
   it('replaces room listings without dropping equal room codes across versions', () => {
     const room: RoomDirectoryEntry = {
-      protocolVersion: '0.13.0', roomCode: '123456', roomName: 'Scrim',
+      protocolVersion: '0.1.0', roomCode: '123456', roomName: 'Scrim',
       format: '3V3', memberCount: 4, hasPassword: false,
     };
     const other = { ...room, roomCode: '654321', memberCount: 16 };
@@ -365,7 +365,7 @@ describe('useAppStore capability gating & state transitions', () => {
     store.setDesktopUpdateState({
       mode: 'web-desktop-outdated',
       status: 'update-available',
-      currentVersion: '0.13.0',
+      currentVersion: '0.1.0',
       latestVersion: '0.14.0',
       releaseUrl: 'https://github.com/njupt-robomasters/SimMaster/releases',
       stage: 'idle',

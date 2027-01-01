@@ -154,7 +154,7 @@ describe('OfflineLogger', () => {
     };
 
     const logger = new OfflineLogger({
-      buildVersion: '0.13.0',
+      buildVersion: '0.1.0',
       forceMemory: true,
       persistLevel: false,
       mirrorConsole: false,
@@ -266,7 +266,7 @@ describe('OfflineLogger', () => {
     }))).not.toThrow();
 
     const frontendLog = strFromU8(webZip['logs/frontend.log']);
-    expect(frontendLog).toContain('SimMaster v0.13.0 Diagnostic Log');
+    expect(frontendLog).toContain('SimMaster v0.1.0 Diagnostic Log');
     expect(frontendLog).toContain('gpu=NVIDIA RTX 4090');
     expect(frontendLog).toContain('ERROR [FATAL] [Render] simulated fatal');
     expect(frontendLog).not.toContain('[SimMaster]');

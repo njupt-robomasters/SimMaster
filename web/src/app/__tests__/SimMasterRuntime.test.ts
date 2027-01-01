@@ -85,7 +85,7 @@ function makeTestManifest(): AssetManifest {
 
   return {
     schemaVersion: 1,
-    appVersion: '0.13.0',
+    appVersion: '0.1.0',
     generatedAtIso: '2026-12-25T19:00:00.000Z',
     maxSingleFileBytes: 26_214_400,
     totalBytes: files.reduce((acc, f) => acc + f.sizeBytes, 0),
@@ -219,7 +219,7 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
         expect(JSON.parse(strFromU8(zip['state/asset-cache.json']))).toMatchObject({ ...summary, status: 'ok' });
         expect(strFromU8(zip['SUMMARY.md'])).toContain(empty ? '0 bundles · 0 files · 0 B' : '4 bundles · 4 files');
         expect(JSON.parse(strFromU8(zip['state/environment.json']))).toMatchObject({
-          protocolVersion: '0.13.0', manifestVersion: '0.13.0', connectionPath: 'n/a',
+          protocolVersion: '0.1.0', manifestVersion: '0.1.0', connectionPath: 'n/a',
         });
         const { renderStats, renderContextRevision } = useAppStore.getState();
         expect(JSON.parse(strFromU8(zip['state/runtime-state.json'])).state.render).toMatchObject({
@@ -1295,8 +1295,8 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
     // Simulate upgrading packaged SimMaster.exe sharing %APPDATA%\SimMaster localStorage
     saveBuildStamp({
       schemaVersion: 1,
-      buildVersion: 'desktop-v0.13.0-old',
-      appVersion: '0.13.0',
+      buildVersion: 'desktop-v0.1.0-old',
+      appVersion: '0.1.0',
       manifestHash: 'mf2-old-hash',
       savedAtMs: Date.now() - 60_000,
     });

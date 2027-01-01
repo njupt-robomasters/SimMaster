@@ -407,7 +407,7 @@ describe('pushToast dedupeKey coalescing & RuntimeCommandRegistrar referee integ
     const baseMember = (uid: string, name: string, robotId: number, isOnline = true) => ({
       uid, displayName: name, role: robotId > 0 ? 0 : 1, robotId, isOnline,
       isAdmin: false, isReady: false, isVerifiedIdentity: true, joinSeq: 1,
-      hasLocalEngine: false, connectionPath: 'direct', rttMs: 30,
+      hasLocalEngine: false, connectionPath: 'ipv4', rttMs: 30,
     });
     const makeSnap = (members: ReturnType<typeof baseMember>[]) => ({
       roomCode: '123456', shareCode: '123456', roomName: 'Test', status: 'hosting',

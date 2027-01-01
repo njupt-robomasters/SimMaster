@@ -1,3 +1,4 @@
+import { isNatType } from '@/contracts/NatTypes';
 import protobuf from 'protobufjs';
 import type { DataChannelIndex } from '@/contracts';
 import type { ParticipantNotice } from './multiplayer/ParticipantPresence';
@@ -213,6 +214,7 @@ function normalizeDecodedRoomMeta(meta: RoomMetaMsg): void {
   }
   if (meta.members) {
     for (const m of meta.members) {
+      if (!isNatType(m.natType)) m.natType = 'unknown';
       if (m.role === undefined) m.role = 0;
       if (m.robotId === undefined) m.robotId = 0;
       if (m.isReady === undefined) m.isReady = false;

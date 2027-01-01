@@ -1,3 +1,4 @@
+import { APP_VERSION, versionLabel } from '../ProtoCodec';
 import { describe, expect, it } from 'vitest';
 import { participant } from '../multiplayer/RoomMembership';
 import {
@@ -76,7 +77,10 @@ describe('star room clock', () => {
     expect(isPeerOnline(false, 0, 1)).toBe(false);
     expect(isPeerOnline(true, 1, 3000)).toBe(true);
     expect(isPeerOnline(true, 1, 3001)).toBe(false);
-    expect(versionMismatch('9.9.9')).toBe('房间版本 (v9.9.9) 与当前客户端 (v0.13.0) 不一致，无法加入');
+    for (const version of ['v0.1.0', 'v0.1.0-alpha.10+rc.2', '88aecd0', '88aecd0-dirty']) {
+      expect(versionLabel(version)).toBe(version);
+    }
+    expect(versionMismatch('9.9.9')).toBe('房间版本 (v9.9.9) 与当前客户端 (' + APP_VERSION + ') 不一致，无法加入');
   });
 });
 

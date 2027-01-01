@@ -1,4 +1,5 @@
 import React from 'react';
+import { getRttColor } from '@/ui/arena/room/roomMemberLinks';
 import { ChevronDown, ChevronUp, Cpu } from 'lucide-react';
 import type {
   MatchSnapshot,
@@ -13,7 +14,6 @@ import {
   formatRenderBackendBadge,
   formatRttMs,
   getArenaShortName,
-  TACTICAL_COLORS,
   type RosterSlotMeta,
 } from '../hudUtils';
 import type { ArenaPrimaryMetric } from './scoreboardHelpers';
@@ -105,7 +105,7 @@ export function TopScoreboardCornerChrome({
             <span
               className="font-mono font-semibold"
               style={{
-                color: rttMs !== undefined && rttMs >= 100 ? TACTICAL_COLORS.amber : '#36D97C',
+                color: getRttColor(rttMs),
               }}
             >
               {formatRttMs(rttMs)}

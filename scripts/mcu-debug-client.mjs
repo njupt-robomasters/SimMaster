@@ -127,6 +127,7 @@ export async function openEngine(lab, cwd) {
     });
     if (!session.ok) throw new Error('Engine session refused');
     const { token } = await session.json();
+    const health = await (await fetch(base + '/health')).json();
     ws = new WebSocket(wsUrl, ['simmaster', 'auth.' + token]);
     const closed = server.done.then(() => { throw new Error('Engine stopped unexpectedly'); });
     await Promise.race([closed, once(ws, 'open', { signal: AbortSignal.timeout(10000) })]);
@@ -158,7 +159,7 @@ export async function openEngine(lab, cwd) {
       } finally { waiting.delete(id); }
     }
     const welcome = await call('engine.hello', {
-      token, protocolVersion: 1, appVersion: '0.13.0', clientId: 'mcu-debug-test',
+      token, protocolVersion: health.protocolVersion, appVersion: health.engineVersion, clientId: 'mcu-debug-test',
       clientKind: 'electron', clientLabel: 'MCU debug test',
     }, 'engine.welcome');
     return { config, call, welcome, get pose() { return pose; },
