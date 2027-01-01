@@ -118,13 +118,20 @@ export function AlgorithmPeripheralsSection({
   className = '',
 }: AlgorithmPeripheralsSectionProps) {
   const { noticeText, showNotice, handleCopy } = useSensorNotices(onCopyNotice);
-  const toggles = useSensorToggles({ sensorsStatus, pendingTransitions, unlocked, onConfigure, onNotifyToast });
 
   // The desktop hover wrapper can appear or disappear. Keep drafts outside its subtree.
   const editor = { sensorsStatus, onConfigure, showNotice };
   const serial = useSerialSettings(editor);
   const camera = useCameraSettings(editor);
   const lidar = useLidarSettings(editor);
+  const toggles = useSensorToggles({
+    sensorsStatus,
+    pendingTransitions,
+    unlocked,
+    onConfigure,
+    onNotifyToast,
+    readLidarEnablePatch: lidar.readPendingHostsPatch,
+  });
 
   const resolvedShowWslRow =
     showWslRow ?? (isWindowsHost() || sensorsStatus.availableWslDistros.length > 0);

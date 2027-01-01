@@ -136,8 +136,9 @@ export function buildSensorToggleToast(
 
   // key === 'mid360'
   if (!settledStatus?.mid360UdpEnabled) {
-    const detail = lastError
-      ? localizeRuntimeError(lastError, lastError)
+    const lidarError = settledStatus?.lidarError?.trim() || lastError;
+    const detail = lidarError
+      ? localizeRuntimeError(lidarError, lidarError)
       : '请检查网络与 WSL2 路由';
     return {
       kind: 'error',
