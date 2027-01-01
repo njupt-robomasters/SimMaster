@@ -8,6 +8,25 @@ afterEach(() => {
 });
 
 describe('InputAdapter event order', () => {
+  it.each([3, 4, 5] as const)('clears driving edges and routes movement only to camera %i', mode => {
+    const onAction = vi.fn();
+    const adapter = new InputAdapter({ callbacks: { onAction } });
+    adapter.injectKeyDown('KeyW', 0);
+    adapter.injectKeyDown('KeyF', 0);
+    adapter.injectKeyDown('Digit' + mode, 100);
+    expect(adapter.getVt13KeyboardMask()).toBe(0);
+    expect(adapter.poll(0.02, 1200).moveForward).toBe(0);
+    adapter.injectKeyDown('KeyW', 1300);
+    adapter.injectKeyDown('KeyF', 1300);
+    adapter.injectMouseButton(0, true);
+    expect(adapter.poll(0.02, 2400)).toMatchObject({ moveForward: 1, firePrimary: false });
+    expect(adapter.getVt13KeyboardMask()).toBe(0);
+    expect(onAction).not.toHaveBeenCalled();
+    adapter.injectKeyDown('Digit1');
+    adapter.injectKeyDown('KeyW', 2500, true);
+    expect(adapter.poll()).toMatchObject({ moveForward: 0, firePrimary: false });
+  });
+
   it('publishes physical keys before rune progress on both press and release', () => {
     class TextField { tagName = 'INPUT'; type = 'text'; }
     vi.stubGlobal('HTMLElement', TextField);

@@ -97,6 +97,10 @@ export class PhysicsBridge {
     return this.session.ready;
   }
 
+  getWorkerStepTimeSec(): number | undefined {
+    return this.session.latestState?.simTimeSec;
+  }
+
   isWasmLoading(): boolean {
     return this.session.loading;
   }
@@ -406,9 +410,7 @@ export class PhysicsBridge {
     }
 
     const localMs = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0;
-    const measuredStepMs = this.session.ready && !this.session.externalDrive
-      ? Math.max(localMs, this.session.lastStepMs)
-      : localMs;
+    const measuredStepMs = this.session.latestState?.stepDurationMs ?? localMs;
     return {
       localOverpowerTripped,
       measuredStepMs,

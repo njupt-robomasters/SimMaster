@@ -134,10 +134,10 @@ export class ProjectileTrailRenderer {
     const mats = createProjectileMaterials();
     this.textures = mats.textures;
     this.flyingBallMesh = makeInstancedMesh(
-      new THREE.SphereGeometry(1, 10, 8), mats.flyingMat, MAX_ACTIVE_INSTANCES, 'ProjectileFlyingBalls', true, 7,
+      new THREE.SphereGeometry(1, 24, 16), mats.flyingMat, MAX_ACTIVE_INSTANCES, 'ProjectileFlyingBalls', true, 7,
     );
     this.restingBallMesh = makeInstancedMesh(
-      new THREE.SphereGeometry(1, 8, 6), mats.restingMat, MAX_RESTING_INSTANCES, 'ProjectileRestingBalls', false, 0,
+      new THREE.SphereGeometry(1, 20, 14), mats.restingMat, MAX_RESTING_INSTANCES, 'ProjectileRestingBalls', false, 0,
     );
     this.streakMesh = makeInstancedMesh(
       buildCapsuleStreakGeometry(), mats.streakMat, MAX_ACTIVE_INSTANCES, 'ProjectileMotionStreaks', true, 8,
@@ -146,7 +146,7 @@ export class ProjectileTrailRenderer {
       buildCapsuleStreakGeometry(), mats.heavyStreakMat, MAX_HEAVY_ACTIVE_INSTANCES, 'ProjectileHeavy42mmMotionStreaks', true, 7,
     );
     const heavyBall = (mat: THREE.Material, name: string, resting: boolean) => makeInstancedMesh(
-      new THREE.SphereGeometry(1, resting ? 16 : 18, resting ? 10 : 12), mat,
+      new THREE.SphereGeometry(1, resting ? 28 : 32, resting ? 18 : 20), mat,
       resting ? MAX_HEAVY_RESTING_INSTANCES : MAX_HEAVY_ACTIVE_INSTANCES, name, false, resting ? 0 : 6,
     );
     this.heavyFlyingBallMesh = heavyBall(mats.heavyFlyingMat, 'ProjectileHeavy42mmFlyingBalls', false);

@@ -110,6 +110,23 @@ describe('Lossless floor-print asset integrity & legacy marking suppression', ()
     expect([keptIdx.getX(0), keptIdx.getX(1), keptIdx.getX(2)]).toEqual([6, 7, 8]);
   });
 
+  it('removes a Road deck print skirt and its back while retaining the upward deck under the decal', () => {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute([
+      0, 0, 0, 1, 0, 0, 1, 0.00482, 0,
+      0, 0, 0, 1, 0, 0, 0, 0, 1,
+      0, 0, 0, 0, 0, 1, 1, 0, 0,
+    ], 3));
+    geometry.setIndex([0, 1, 2, 3, 4, 5, 6, 7, 8]);
+    geometry.computeVertexNormals();
+    const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ name: 'Road deck' }));
+    suppressLegacyFloorMarkingsForPatches(mesh, {
+      version: 1, pixelsPerMetre: 128, remove: { 'Road deck': [[1, 2]] },
+      patches: [{ material: 'Matte PVC court', plane: [0, 0, 0], offset: [0, 0], vertices: [[0, 0], [1, 0], [0, 1]] }],
+    });
+    expect(Array.from(mesh.geometry.getIndex()!.array)).toEqual([6, 7, 8]);
+  });
+
   it('does not fetch non-existent props.xml or floor-print.json when loading rmul2027_3v3 or rmul2027_1v1', async () => {
     const manifestJson = JSON.parse(
       fs.readFileSync(path.join(ASSETS_ROOT, 'manifest.json'), 'utf8'),
