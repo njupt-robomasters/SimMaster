@@ -1,6 +1,6 @@
-import { createElement, useLayoutEffect, useState, useSyncExternalStore } from 'react';
+import { createElement, useLayoutEffect, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
-import { isMobileArena, phoneViewport, subscribePhoneViewport } from '@/app/PhoneViewport';
+import { isMobileArena, phoneViewport, requestPhoneLandscape, subscribePhoneViewport } from '@/app/PhoneViewport';
 import { useI18n } from '@/i18n/I18nProvider';
 
 export { isMobileArena };
@@ -52,6 +52,7 @@ function beginSession() {
   return () => {
     active = false;
     delete root.dataset.mobileArena;
+    requestPhoneLandscape(false);
     document.removeEventListener('fullscreenchange', fullscreenChanged);
     document.removeEventListener('gesturestart', preventZoom);
     document.removeEventListener('gesturechange', preventZoom);
@@ -72,7 +73,6 @@ export function useMobileArenaSession(inArena: boolean) {
 
 export function MobileRotationPrompt() {
   const english = useI18n().language === 'en-US';
-  const [attempted, setAttempted] = useState(false);
   // The layout editor and system overlays live outside the viewport stacking context.
   useLayoutEffect(() => {
     const app = document.getElementById('root');
@@ -80,15 +80,15 @@ export function MobileRotationPrompt() {
     app.setAttribute('inert', '');
     return () => app.removeAttribute('inert');
   }, []);
-  const orientation: LockableOrientation | undefined = window.screen.orientation;
-  const canRetry = !attempted && document.fullscreenEnabled && !document.fullscreenElement && orientation?.lock;
   async function fullscreen() {
-    setAttempted(true);
+    // Establish a usable landscape HUD before fullscreen changes device metrics.
+    requestPhoneLandscape(true);
+    if (!document.fullscreenEnabled || document.fullscreenElement) return;
     const root = document.documentElement;
     try {
       await root.requestFullscreen({ navigationUI: 'hide' });
     } catch {
-      // Manual rotation remains available when fullscreen is denied.
+      // The rotated HUD remains active when fullscreen is denied.
       return;
     }
     if (!root.hasAttribute('data-mobile-arena')) await leaveFullscreen();
@@ -96,7 +96,7 @@ export function MobileRotationPrompt() {
   return createPortal(createElement('div', { 'data-mobile-rotation': '', role: 'status' },
     createElement('span', { 'aria-hidden': true }),
     english ? 'Rotate your phone to landscape' : '请将手机转至横屏',
-    canRetry && createElement('button', { type: 'button', onClick: fullscreen },
-      english ? 'Enter fullscreen' : '进入全屏'),
+    createElement('button', { type: 'button', onClick: fullscreen },
+      english ? 'Enter landscape' : '进入横屏'),
   ), document.body);
 }

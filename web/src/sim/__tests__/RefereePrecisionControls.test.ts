@@ -125,7 +125,7 @@ describe('RefereePrecisionControls — Host/Admin Precision Referee, Spawn & Sco
     ref.applyCommand('set_max_hp', 3, 99999);
     expect(getSnapRobot(ref, 3).maxHp).toBe(CUSTOM_MAX_HP_MAX);
 
-    // Independent chassis powerLimit override clamped to [10, 500] W without disturbing HP/maxHp
+    // Independent chassis powerLimit override clamped to [10, 65535] W without disturbing HP/maxHp
     ref.applyCommand('set_power_limit', 3, 120);
     expect(getSnapRobot(ref, 3).chassisPowerLimitWatts).toBe(120);
     ref.applyCommand('adjust_power_limit', 3, -10);
@@ -134,7 +134,7 @@ describe('RefereePrecisionControls — Host/Admin Precision Referee, Spawn & Sco
     expect(getSnapRobot(ref, 3).chassisPowerLimitWatts).toBe(120);
     ref.applyCommand('set_power_limit', 3, 2);
     expect(getSnapRobot(ref, 3).chassisPowerLimitWatts).toBe(CUSTOM_POWER_LIMIT_MIN_W);
-    ref.applyCommand('set_power_limit', 3, 900);
+    ref.applyCommand('set_power_limit', 3, 70000);
     expect(getSnapRobot(ref, 3).chassisPowerLimitWatts).toBe(CUSTOM_POWER_LIMIT_MAX_W);
     expect(getSnapRobot(ref, 3).maxHp).toBe(CUSTOM_MAX_HP_MAX);
   });
@@ -384,7 +384,7 @@ describe('RefereePrecisionControls — Host/Admin Precision Referee, Spawn & Sco
     expect(hostHtml).not.toContain('>+5<');
     expect(hostHtml).not.toContain('重置比赛');
     expect(hostHtml).not.toContain('扣血 -50');
-    // Verify top-to-bottom section ordering: Reset -> Cards -> Level -> MaxHP -> HP -> Power -> Heat -> Cooling
+    // Verify top-to-bottom section ordering: Reset -> Cards -> Level -> HP -> MaxHP -> Heat -> Cooling -> Power
     const idxReset = hostHtml.indexOf('重置该车');
     const idxCard = hostHtml.indexOf('红牌罚下');
     const idxLevel = hostHtml.indexOf('等级 (1–10)');
@@ -395,11 +395,11 @@ describe('RefereePrecisionControls — Host/Admin Precision Referee, Spawn & Sco
     const idxCooling = hostHtml.indexOf('每秒冷却');
     expect(idxReset).toBeLessThan(idxCard);
     expect(idxCard).toBeLessThan(idxLevel);
-    expect(idxLevel).toBeLessThan(idxMaxHp);
-    expect(idxMaxHp).toBeLessThan(idxHp);
-    expect(idxHp).toBeLessThan(idxPower);
-    expect(idxPower).toBeLessThan(idxHeat);
+    expect(idxLevel).toBeLessThan(idxHp);
+    expect(idxHp).toBeLessThan(idxMaxHp);
+    expect(idxMaxHp).toBeLessThan(idxHeat);
     expect(idxHeat).toBeLessThan(idxCooling);
+    expect(idxCooling).toBeLessThan(idxPower);
 
     // Non-Host / Non-Admin renders NO context menu at all
     const guestHtml = renderToStaticMarkup(
@@ -565,7 +565,9 @@ describe('RefereePrecisionControls — Host/Admin Precision Referee, Spawn & Sco
     const guestRef = new RefereeEngine2027('rmuc2027_7v7');
 
     hostRef.applyCommand('set-max-hp', 3, 660);
-    hostRef.applyCommand('set-power-limit', 3, 185);
+    const power = encodeRefereeCommandAction('set_power_limit', 3, 65535)!;
+    const command = decodeRefereeCommandAction(decodeEnvelope(encodeEnvelope({ refereeCmd: power })).refereeCmd!)!;
+    hostRef.applyCommand(command.action, command.targetId, command.value);
     hostRef.applyCommand('set-heat-limit', 3, 350);
     hostRef.applyCommand('set-cooling-rate', 3, 0);
 
@@ -580,7 +582,7 @@ describe('RefereePrecisionControls — Host/Admin Precision Referee, Spawn & Sco
     const guestR3 = getSnapRobot(guestRef, 3);
     expect(guestR3.hasCustomPerformanceOverride).toBe(true);
     expect(guestR3.maxHp).toBe(660);
-    expect(guestR3.chassisPowerLimitWatts).toBe(185);
+    expect(guestR3.chassisPowerLimitWatts).toBe(65535);
     expect(guestR3.heatLimit).toBe(350);
     expect(guestR3.coolingRate).toBe(0);
 

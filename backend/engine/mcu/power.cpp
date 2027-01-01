@@ -7,7 +7,6 @@ void Tuning::update(const Json &settings) {
     friction = std::clamp(field(settings, "wheelFriction", friction), .01, 3.);
     spread = std::clamp(field(settings, "muzzleSpeedRangeMps", spread), 0., 5.);
     dispersion = std::clamp(field(settings, "ballisticDispersionDistM", dispersion), 0., 20.);
-    unlimited = field(settings, "chassisUnlimitedPower", unlimited);
     capacitor = field(settings, "superCapEnabled", capacitor);
 }
 struct PowerBus::Capacitor {
@@ -114,7 +113,7 @@ void PowerBus::reset() {
     if (cap) { cap->charge = cap->full*cap->capacitance; cap->current = 0; cap->buffer = 60; }
 }
 void PowerBus::prepare(const Tuning &settings, Supply &ports, uint64_t timeUs, Frames &out) {
-    if (settings.unlimited) reset();
+    if (ports.unlimited()) reset();
     if (ports.dead) {
         // Death restores referee energy, not the physical supercapacitor charge.
         buffer = 60;
@@ -163,7 +162,7 @@ void PowerBus::solve(const Tuning &settings, const Supply &ports, std::vector<Mo
     }
     voltage = high;
     amps = demand(voltage, true, constant)/voltage;
-    if (settings.unlimited) { reset(); return; }
+    if (ports.unlimited()) { reset(); return; }
     if (ports.dead) return;
     cut = ports.trip && cut > .001+1e-9 ? cut-.001 : 0;
     // RMUC and RMUL settle net work once per 100 ms, including exact exhaustion.
@@ -176,9 +175,9 @@ void PowerBus::solve(const Tuning &settings, const Supply &ports, std::vector<Mo
 }
 void PowerBus::describe(Json &out, const Tuning &settings, const Supply &ports) const {
     double joules = cap ? cap->energy() : 0, capacity = cap ? cap->capacity() : 0;
-    out["energy"] = {{"powerW", watts}, {"bufferJ", buffer}, {"capacitorJ", settings.unlimited ? 2000 : joules},
-        {"capacityJ", settings.unlimited ? 2000 : capacity}, {"thrustScale", ports.chassis ? 1 : 0}, {"cutSeconds", cut},
-        {"capacitorEnabled", settings.capacitor}, {"limitEnabled", !settings.unlimited}, {"limitW", limit}};
+    out["energy"] = {{"powerW", watts}, {"bufferJ", buffer}, {"capacitorJ", ports.unlimited() ? 2000 : joules},
+        {"capacityJ", ports.unlimited() ? 2000 : capacity}, {"thrustScale", ports.chassis ? 1 : 0}, {"cutSeconds", cut},
+        {"capacitorEnabled", settings.capacitor}, {"limitEnabled", !ports.unlimited()}, {"limitW", limit}};
     out["battery"] = {{"openCircuitV", supply}, {"resistanceMilliOhm", settings.resistance}, {"voltageV", voltage},
         {"currentA", amps}, {"dropV", supply-voltage}, {"powerW", voltage*amps}};
     out["capacitor"] = {{"connected", connected}, {"converterEnabled", connected && cap->converting()},

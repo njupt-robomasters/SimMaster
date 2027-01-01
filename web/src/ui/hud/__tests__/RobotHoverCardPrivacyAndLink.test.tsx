@@ -10,6 +10,7 @@ import {
   type SimPerformanceStats,
 } from '@/contracts';
 import { RefereeBuffKind, RefereeBuffSource, RefereeEngine2027 } from '@/sim';
+import { I18nProvider } from '@/i18n';
 import { useAppStore } from '@/store';
 import {
   buildHudMembersByRobotId,
@@ -50,7 +51,7 @@ function mount(node: React.ReactElement): HTMLDivElement {
   document.body.appendChild(hostEl);
   root = createRoot(hostEl);
   act(() => {
-    root!.render(node);
+    root!.render(<I18nProvider language="zh-CN">{node}</I18nProvider>);
   });
   return hostEl;
 }
@@ -184,13 +185,14 @@ describe('WT-37: Robot Hover Card — Player/UID/Copy/RTT/Link Visibility & Stri
     expect(popup.className).toContain('pointer-events-auto');
     expect(popup.querySelector('[data-hover-player-name]')?.textContent).toBe('EnemyBlue3');
     expect(popup.querySelector('[data-hover-self-badge]')).toBeNull();
-    expect(popup.querySelector('[data-hover-member-uid]')?.textContent).toBe('1000-0000-0103');
+    expect(popup.textContent).not.toContain('1000-0000-0103');
     expect(popup.querySelector('[data-hover-member-rtt]')?.textContent).toBe('19 ms');
     expect(popup.querySelector('[data-hover-member-link]')?.textContent).toContain('直连');
     expect(popup.querySelector('[data-hover-member-link]')?.getAttribute('data-hover-link-tone')).toBe('direct');
 
     // Click Copy UID -> copies exact UID & displays 已复制 feedback
-    const copyBtn = popup.querySelector<HTMLButtonElement>('[data-hover-copy-uid]')!;
+    act(() => popup.querySelector<HTMLElement>('[data-hover-player-name]')!.click());
+    const copyBtn = document.querySelector<HTMLButtonElement>('[data-copy-member-uid]')!;
     expect(copyBtn).not.toBeNull();
     expect(copyBtn.textContent).toContain('复制');
     await act(async () => {
@@ -218,9 +220,8 @@ describe('WT-37: Robot Hover Card — Player/UID/Copy/RTT/Link Visibility & Stri
     const selfPopup = container.querySelector<HTMLElement>('[data-robot-hover-popup]')!;
     expect(selfPopup.querySelector('[data-hover-player-name]')?.textContent).toBe('SelfRed3');
     expect(selfPopup.querySelector('[data-hover-self-badge]')?.textContent).toBe('本机');
-    expect(selfPopup.querySelector('[data-hover-member-uid]')?.textContent).toBe('1000-0000-0003');
-    expect(selfPopup.querySelector('[data-hover-member-rtt]')?.textContent).toBe('<1 ms');
-    expect(selfPopup.querySelector('[data-hover-member-link]')?.textContent).toContain('本机');
+    expect(selfPopup.textContent).not.toContain('1000-0000-0003');
+    expect(selfPopup.querySelector('[data-hover-member-rtt], [data-hover-member-link]')).toBeNull();
     expect(selfPopup.querySelector('[data-hover-referee-telemetry]')).toBeNull();
 
     // 3. Hover ALL other link relation classes (LAN, direct, relay, Steam)
@@ -300,9 +301,9 @@ describe('WT-37: Robot Hover Card — Player/UID/Copy/RTT/Link Visibility & Stri
     });
     expect(container.querySelector('[data-robot-hover-popup]')).not.toBeNull();
 
-    // Click Copy UID while hovering popup
+    act(() => popup.querySelector<HTMLElement>('[data-hover-player-name]')!.click());
     await act(async () => {
-      container.querySelector<HTMLButtonElement>('[data-hover-copy-uid]')!.click();
+      document.querySelector<HTMLButtonElement>('[data-copy-member-uid]')!.click();
     });
     expect(writeTextMock).toHaveBeenCalledWith('1000-0000-0103');
 
@@ -318,7 +319,7 @@ describe('WT-37: Robot Hover Card — Player/UID/Copy/RTT/Link Visibility & Stri
     expect(container.querySelector('[data-robot-hover-popup]')).toBeNull();
   });
 
-  it('shows BOTH player/UID/RTT/link AND full referee telemetry (HP, ammo, power, heat, cooling) with ZERO buffs for Host, Admin, and Spectator', () => {
+  it('shows player and effective performance limits for Host, Admin, and Spectator', () => {
     expect(deriveCanInspectRobotTelemetry({ canManageRoom: true, isSpectator: false, viewerTeam: 'red', localRobotId: 3 })).toBe(true);
     expect(deriveCanInspectRobotTelemetry({ canManageRoom: false, isSpectator: true, viewerTeam: 'spectator', localRobotId: null })).toBe(true);
     expect(deriveCanInspectRobotTelemetry({ canManageRoom: false, isSpectator: false, viewerTeam: 'red', localRobotId: 3 })).toBe(false);
@@ -365,21 +366,20 @@ describe('WT-37: Robot Hover Card — Player/UID/Copy/RTT/Link Visibility & Stri
 
       // Player & network section present
       expect(popup.querySelector('[data-hover-player-name]')?.textContent).toBe('EnemyBlue3');
-      expect(popup.querySelector('[data-hover-member-uid]')?.textContent).toBe('1000-0000-0103');
-      expect(popup.querySelector('[data-hover-copy-uid]')).not.toBeNull();
+      expect(popup.textContent).not.toContain('1000-0000-0103');
+      expect(document.querySelector('[data-copy-member-uid]')).toBeNull();
       expect(popup.querySelector('[data-hover-member-rtt]')?.textContent).toBe('19 ms');
       expect(popup.querySelector('[data-hover-member-link]')?.textContent).toContain('直连');
 
-      // Referee telemetry section present with HP, Ammo, Power, Heat, Cooling — and ZERO buffs!
+      // Only effective performance limits are exposed.
       const telemetry = popup.querySelector('[data-hover-referee-telemetry="true"]');
       expect(telemetry, role.name).not.toBeNull();
       const text = popup.textContent ?? '';
       expect(text).toContain('Lv.3');
-      expect(text).toContain('血量 137/200');
-      expect(text).toContain('弹量 145发');
-      expect(text).toContain('功率 63/45W');
-      expect(text).toContain('热量 88/40');
-      expect(text).toContain('冷却 42/s');
+      expect(text).toContain('血量上限200');
+      expect(text).toContain('功率上限45 W');
+      expect(text).toContain('冷却速率42/s');
+      expect(text).not.toMatch(/热量|弹量|137|145发|63\//);
       expect(text).not.toContain('增益');
 
       act(() => {

@@ -171,7 +171,6 @@ export class PhysicsBridge {
 
   setRobotParameters(params: Partial<RobotParameters>): void {
     this.parameters = { ...this.parameters, ...params };
-    this.drive.limitEnabled = !this.parameters.chassisUnlimitedPower;
     this.fallback.setRobotParameters(params);
   }
 
@@ -188,6 +187,7 @@ export class PhysicsBridge {
     this.fallback.setChassisPowerLimit(robotId, safeLimitW, safeCutSec, drivePowered, gimbalPowered, refereeDead);
     if (robotId === this.localRobotId || this.localRobotId === 0) {
       this.drive.limitW = safeLimitW;
+      this.drive.limitEnabled = safeLimitW < 65535;
       this.drive.externalCutSeconds = safeCutSec;
       if (refereeDead !== undefined) this.drive.refereeDead = refereeDead;
       if (drivePowered !== undefined) {
@@ -288,7 +288,7 @@ export class PhysicsBridge {
     this.session.activateSeat();
     this.externalEnergy = null;
     this.localManifest = manifest;
-    this.drive = initialDrivePower(manifest, !this.parameters.chassisUnlimitedPower);
+    this.drive = initialDrivePower(manifest);
     this.spawnRobot(robotId, manifest, spawn);
   }
 
@@ -327,7 +327,7 @@ export class PhysicsBridge {
     this.localRobotId = localRobotId;
     this.localManifest = localManifest;
     this.pendingSpawnPoses.clear();
-    this.drive = initialDrivePower(localManifest, !this.parameters.chassisUnlimitedPower);
+    this.drive = initialDrivePower(localManifest);
     this.lastAuthoritativeRemoteIds.clear();
 
     this.session.loadScene(arenaId, localRobotId, localManifest, customPhysicsAssets, () => {
@@ -354,7 +354,7 @@ export class PhysicsBridge {
     const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
     let localOverpowerTripped = false;
     if (localRobotId > 0) this.localRobotId = localRobotId;
-    this.drive.limitEnabled = powerLimitEnabled && !this.parameters.chassisUnlimitedPower;
+    this.drive.limitEnabled = powerLimitEnabled && this.drive.limitW < 65535;
     const authoritativeRemoteIds = new Set<number>();
     if (remoteMotion) {
       for (const r of remoteMotion) authoritativeRemoteIds.add(r.robotId);

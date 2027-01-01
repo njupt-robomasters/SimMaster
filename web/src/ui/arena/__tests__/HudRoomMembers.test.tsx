@@ -426,7 +426,7 @@ describe('Room membership, link badges and UID copy', () => {
     expect(document.body.querySelector('[data-room-popover]')).not.toBeNull();
     expect(writeTextSpy).toHaveBeenCalledWith('1000-0000-0002');
     expect(
-      useAppStore.getState().toastNotifications.some((t) => t.message.includes('已复制玩家 UID：1000-0000-0002')),
+      useAppStore.getState().toastNotifications.some((t) => !t.message.includes('1000-0000-0002') && t.message.includes('已复制')),
     ).toBe(true);
     act(() => {
       uidBar.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: relayRow }));

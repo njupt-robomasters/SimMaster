@@ -578,9 +578,9 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
         },
       })
     );
-    expect(idProfileHtml).toContain('4829-1034-7261');
-    expect(idProfileHtml).toContain('复制 PEM 私钥');
-    expect(idProfileHtml).toContain('下载 .pem 备份');
+    expect(idProfileHtml).not.toContain('>4829-1034-7261<');
+    expect(idProfileHtml).toContain('复制密钥');
+    expect(idProfileHtml).toContain('下载密钥');
     expect(idProfileHtml).toContain('本机私钥');
     expect(idProfileHtml).toContain('删除本机身份');
 

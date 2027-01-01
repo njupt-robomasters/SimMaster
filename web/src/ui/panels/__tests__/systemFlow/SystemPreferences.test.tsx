@@ -258,7 +258,9 @@ describe('Preference workflows', () => {
     await setInputValue(container.querySelector<HTMLInputElement>('[data-system-identity-create-name-input]'), 'InfantryZero');
     await click(container.querySelector('[data-system-identity-create-btn]'));
     expect(createIdentitySpy).toHaveBeenCalledWith('InfantryZero');
-    const sysUidEl = container.querySelector<HTMLElement>('[data-system-identity-uid]');
+    expect(container.textContent).not.toContain('4829-1034-7261');
+    await click(container.querySelector('[data-system-identity-nickname-input]'));
+    const sysUidEl = document.querySelector<HTMLElement>('[data-member-uid-value]');
     expect(sysUidEl?.textContent).toBe('4829-1034-7261');
     expect(sysUidEl?.className).toContain('text-[#7CE6FC]');
     expect(sysUidEl?.className).not.toContain('text-[#36D97C]');

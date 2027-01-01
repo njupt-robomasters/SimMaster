@@ -11,7 +11,7 @@ import { getDefaultSpawnPose, type RobotSpawnPose } from './physics/KinematicFal
 import type { LocalChassisEnergySnapshot } from './physics/PhysicsBridge';
 import { MATCH_STAGE, type RefereeEngine2027 } from './referee/RefereeEngine2027';
 import { getArenaPlayableBounds, RefereeBuffKind } from './referee/RuleSet2027';
-import type { PhysicsRobotState, RobotManifest, RobotParameters } from './types';
+import type { PhysicsRobotState, RobotManifest } from './types';
 
 export {
   applyArmorHitsToReferee, assembleCombatTargets, buildAutoAimUpdateParams,
@@ -281,7 +281,6 @@ export function resolveLocalChassisPowerPolicy(
   stage: RefereeEngine2027['currentStage'],
   localRef: MatchRobotSnapshot | undefined,
   localManifest: RobotManifest,
-  parameters: RobotParameters,
   pausedFromStage?: RefereeEngine2027['currentStage'],
 ) {
   const resolvedPowerLimitW =
@@ -298,7 +297,7 @@ export function resolveLocalChassisPowerPolicy(
   const drivePowered = rails.chassisPowerOn;
   const gimbalPowered = rails.gimbalPowerOn;
   const shooterPowered = rails.shooterPowerOn;
-  const powerLimitEnabled = !parameters.chassisUnlimitedPower;
+  const powerLimitEnabled = resolvedPowerLimitW < 65535;
   const effectiveStage = stage === MATCH_STAGE.Paused && pausedFromStage !== undefined ? pausedFromStage : stage;
   const powerTripEnabled =
     powerLimitEnabled &&

@@ -183,7 +183,7 @@ export function stepLocalRobot(
     (isDrivingMode && input.boostCap ? 45.0 : 0);
   const quadW = speedNorm * speedNorm * 2.4;
   const policy: PowerControlPolicy = {
-    enabled: powerLimitEnabled && !parameters.chassisUnlimitedPower,
+    enabled: powerLimitEnabled && b.chassisPowerLimitW < 65535,
     drivePowered: !driveCutActive,
     superCapEnabled: parameters.superCapEnabled,
     tripEnabled,
