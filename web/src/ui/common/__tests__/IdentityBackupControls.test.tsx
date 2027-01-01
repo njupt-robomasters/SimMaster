@@ -48,12 +48,13 @@ describe.each(['modal', 'settings'])('identity backup in %s', (surface) => {
 
   it('uses the local service for creation and restore when the command bus is empty', async () => {
     useAppStore.getState().setIdentity(null);
+    useAppStore.getState().setLanguage('zh-CN');
     const create = vi.spyOn(identityService, 'createIdentity').mockResolvedValue(identity);
     const restored = { ...identity, displayName: 'Restored' };
     const restore = vi.spyOn(identityService, 'importIdentityPem').mockResolvedValue(restored);
     const view = await renderIdentity();
     await click(view.querySelector(modal ? '[data-identity-create-btn]' : '[data-system-identity-create-btn]'));
-    expect(create).toHaveBeenCalledWith(expect.stringMatching(/^(?:操作手|Pilot)-[1-9]\d{3}$/));
+    expect(create).toHaveBeenCalledWith(expect.stringMatching(/^操作手-[1-9]\d{3}$/));
     expect(useAppStore.getState().identity).toBe(identity);
 
     if (modal) await click(view.querySelectorAll('[role=tab]')[2]);

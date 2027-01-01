@@ -19,13 +19,11 @@ import {
 import type { ArenaPrimaryMetric } from './scoreboardHelpers';
 import { OfficialOutpostRing, SlantedGlossBar } from './ScoreboardPlatesSvg';
 import { OfficialRobotRosterCardItem, sameRosterDisplay } from './RobotRosterCardItem';
-import { slowdownLabel, SlowdownStatus } from './SlowdownStatus';
 
 export function TopScoreboardCornerChrome({
   snapshot,
   clockText,
   renderStats,
-  perf,
   rttMs,
   collapsed,
   controlsOnly,
@@ -78,7 +76,7 @@ export function TopScoreboardCornerChrome({
         )}
       </div>
 
-      {/* Top-right render stats badge & local slowdown banner */}
+      {/* Top-right render stats badge */}
       <div
         className="pointer-events-none absolute right-0 top-0 z-30 flex flex-col items-end gap-1"
         style={{
@@ -124,7 +122,6 @@ export function TopScoreboardCornerChrome({
           </div>
         )}
 
-        {!controlsOnly && showTopRightStats && <SlowdownStatus label={slowdownLabel(perf)} />}
       </div>
     </>
   );

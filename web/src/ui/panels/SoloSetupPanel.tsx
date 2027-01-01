@@ -167,6 +167,7 @@ export function SoloSetupPanel() {
 
     setLaunching(true);
     try {
+      useAppStore.getState().setCurrentRoom(null);
       if (commands.startSoloSession) {
         await commands.startSoloSession({
           arenaId,

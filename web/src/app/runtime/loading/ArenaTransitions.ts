@@ -1,6 +1,7 @@
 import type { AssetManager, BundleLoadResult } from '@/assets';
 import { isAbortError } from '@/assets/assetLoad';
 import type { ArenaId, CameraMode, VenueId } from '@/contracts';
+import { isCameraModeAllowed } from '@/contracts/CameraPermissions';
 import { resolveLanguagePreference } from '@/i18n';
 import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import { logUserAction, offlineLogger } from '@/logging';
@@ -22,7 +23,7 @@ interface ArenaDependencies {
   assets: Pick<AssetManager,
     'cancelActiveLoad' | 'getManifest' | 'prefetchStage3Audio' | 'getCacheSummary' | 'loadBundlesWithDeps'>;
   localEngine: Pick<LocalEngineClient, 'isConnected' | 'getControlLease' | 'prepareAssets'>;
-  multiplayer: Pick<UnifiedMultiplayerManager, 'getSelfPeerId' | 'getSnapshot' | 'getArenaEpoch'>;
+  multiplayer: Pick<UnifiedMultiplayerManager, 'getSelfPeerId' | 'getSnapshot' | 'getArenaEpoch' | 'leaveRoom'>;
   shell: Pick<PlatformShellAdapter, 'isElectron'>;
   lifetime: AbortSignal;
   customProfiles: () => ReadonlySet<string>;
@@ -179,6 +180,15 @@ export class ArenaTransitions {
     this.progress.beginEntry(this.activeSwitchKey);
     let seq = this.activeSwitchSeq;
     try {
+      if (!params.joiningRoomCode && !params.silentRestore) {
+        const room = this.deps.multiplayer.getSnapshot();
+        if (room.roomCode || room.status === 'joining' || room.connectionNotice) {
+          await this.deps.multiplayer.leaveRoom();
+          if (seq !== this.activeSwitchSeq || this.deps.multiplayer.getSnapshot().roomCode ||
+              useAppStore.getState().screen !== screen) return;
+        }
+        useAppStore.getState().setCurrentRoom(null);
+      }
       // Keep the last reader of a menu preview alive, including its GPU commit.
       if (this.activeSwitchPromise && this.activeSwitchKey === makeVisualKey(params.arenaId, params.venueId)) {
         const preview = this.activeAbortController;
@@ -284,8 +294,10 @@ export class ArenaTransitions {
 
       const effectiveRobotId = params.team === 'spectator' ? 0 : params.robotId;
       const rawNextCamMode: CameraMode = params.initialCameraMode ?? (effectiveRobotId > 0 ? 1 : 3);
-      const nextCamMode: CameraMode =
-        effectiveRobotId <= 0 && (rawNextCamMode === 1 || rawNextCamMode === 2) ? 3 : rawNextCamMode;
+      const isSpectator = effectiveRobotId <= 0;
+      const nextCamMode = isCameraModeAllowed(rawNextCamMode, {
+        isSpectator, hasSpectatorTarget: false, allowExtraCameras: useAppStore.getState().lobbyRules.allowExtraCameras,
+      }) ? rawNextCamMode : isSpectator ? 3 : 1;
       const options = params.joiningRoomCode ? { minResetSequence: this.deps.multiplayer.getArenaEpoch() }
         : params.slotVehicles ? { slotVehicles: params.slotVehicles } : undefined;
       await Promise.all([

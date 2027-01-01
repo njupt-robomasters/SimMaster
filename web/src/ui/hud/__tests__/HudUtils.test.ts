@@ -686,7 +686,7 @@ describe('ArenaHudRoot & New Overlays SSR smoke tests', () => {
     );
 
     expect(html).toContain('Three.js · WebGPU');
-    expect(html).toContain('本机降速 0.72×');
+    expect(html).not.toContain('本机降速');
     expect(html).toContain('底盘断电保护');
     expect(html).toContain('0x0301 Custom UI');
     expect(html).toContain('17mm弹丸补给面板');

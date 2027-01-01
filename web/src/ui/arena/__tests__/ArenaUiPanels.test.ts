@@ -931,7 +931,7 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
     expect(directPlayerHtml).not.toContain('VT13 遥控器');
 
     // Direct-control arena spectator without followed target: NO oscilloscope chip, NO VT13 chip,
-    // and camera pills 1 & 2 are visibly disabled while 3/4/5 remain active
+    // and camera pills 1 & 2 are hidden while 3/4/5 remain active
     const directSpectatorHtml = renderWithI18n(
       React.createElement(ControlHintStrip, {
         context: 'arena',
@@ -944,8 +944,8 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
     );
     expect(directSpectatorHtml).not.toContain('data-hint-chip="oscilloscope"');
     expect(directSpectatorHtml).not.toContain('data-hint-chip="vt13"');
-    expect(directSpectatorHtml).toMatch(/<span[^>]*data-hint-chip="camera-1"[^>]*pointer-events-none/);
-    expect(directSpectatorHtml).toMatch(/<span[^>]*data-hint-chip="camera-2"[^>]*pointer-events-none/);
+    expect(directSpectatorHtml).not.toContain('data-hint-chip="camera-1"');
+    expect(directSpectatorHtml).not.toContain('data-hint-chip="camera-2"');
     expect(directSpectatorHtml).toMatch(/<button[^>]*data-hint-chip="camera-3"/);
 
     // Spectator WITH followed online robot: camera pills 1 & 2 become enabled clickable buttons

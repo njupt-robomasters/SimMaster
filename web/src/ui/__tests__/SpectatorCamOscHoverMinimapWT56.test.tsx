@@ -213,7 +213,7 @@ describe('WT-56 #1: Spectator Camera Gate (1 FPV / 2 TPV requires clicking an ON
     session.dispose();
   });
 
-  it('disables camera pills 1 & 2 on ControlHintStrip when spectator has no followed robot and enables them once attached', async () => {
+  it('hides camera pills 1 & 2 on ControlHintStrip when spectator has no followed robot and enables them once attached', async () => {
     const onSelect = vi.fn();
     const unattached = await mount(
       React.createElement(ControlHintStrip, {
@@ -221,15 +221,19 @@ describe('WT-56 #1: Spectator Camera Gate (1 FPV / 2 TPV requires clicking an ON
         cameraMode: 3,
         isSpectator: true,
         hasSpectatorTarget: false,
+        allowExtraCameras: false,
         onSelectCameraMode: onSelect,
       }),
     );
-    const cam1 = unattached.querySelector('[data-hint-chip="camera-1"]')!;
-    const cam2 = unattached.querySelector('[data-hint-chip="camera-2"]')!;
-    const cam3 = unattached.querySelector<HTMLButtonElement>('[data-hint-chip="camera-3"]')!;
-    expect(cam1.tagName).toBe('SPAN');
-    expect(cam2.tagName).toBe('SPAN');
-    expect(cam3.tagName).toBe('BUTTON');
+    expect(unattached.querySelector('[data-hint-chip="camera-1"]')).toBeNull();
+    expect(unattached.querySelector('[data-hint-chip="camera-2"]')).toBeNull();
+    expect(unattached.querySelectorAll('button[data-hint-chip^="camera-"]')).toHaveLength(3);
+    await unmount();
+
+    const driver = await mount(<ControlHintStrip context="arena" cameraMode={1}
+      allowExtraCameras={false} onSelectCameraMode={onSelect} />);
+    expect(driver.querySelectorAll('[data-hint-chip^="camera-"]')).toHaveLength(1);
+    expect(driver.querySelector('button[data-hint-chip="camera-1"]')).not.toBeNull();
     await unmount();
 
     const attached = await mount(

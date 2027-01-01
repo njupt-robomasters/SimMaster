@@ -12,8 +12,8 @@ export function normalizeRoomName(roomName: string): string {
   return Array.from(line).slice(0, ROOM_NAME_MAX_LENGTH).join('').trimEnd();
 }
 
-export function resolveRoomName(roomName: string, displayName: string): string {
-  return normalizeRoomName(roomName) || `${displayName}的房间`;
+export function resolveRoomName(roomName: string, displayName: string, language: 'zh-CN' | 'en-US' = 'zh-CN'): string {
+  return normalizeRoomName(roomName) || normalizeRoomName(displayName + (language === 'en-US' ? "'s Room" : '的房间'));
 }
 
 /** Version and room code come exclusively from the topic. */
@@ -77,22 +77,16 @@ export interface LobbyRules {
   showEnemyInfo: boolean;
 }
 
-export function getDefaultLobbyRulesForMode(arenaId: ArenaId, isMultiplayer: boolean): LobbyRules {
-  const solo = !isMultiplayer;
-  const minimapVisibility = solo
-    ? MinimapVisibilityMode.Both
-    : arenaId === 'rmuc2027_7v7'
-      ? MinimapVisibilityMode.TeamOnly
-      : MinimapVisibilityMode.Off;
+export function getDefaultLobbyRulesForMode(_arenaId: ArenaId, _isMultiplayer: boolean): LobbyRules {
   return {
     allowDirectControl: true,
-    allowExtraCameras: solo,
+    allowExtraCameras: true,
     allowManualSentryControl: true,
-    allowRobotUpright: solo,
+    allowRobotUpright: true,
     allowDebugMode: false,
-    minimapVisibility,
-    allowOverheadHealthBars: solo,
-    showEnemyInfo: solo,
+    minimapVisibility: MinimapVisibilityMode.Both,
+    allowOverheadHealthBars: true,
+    showEnemyInfo: true,
   };
 }
 

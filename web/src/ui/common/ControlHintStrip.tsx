@@ -1,5 +1,6 @@
 import React from 'react';
 import type { CameraMode } from '@/contracts';
+import { isCameraModeAllowed } from '@/contracts/CameraPermissions';
 import { togglePlatformFullscreen } from '@/app/PlatformShellAdapter';
 import { useI18n } from '@/i18n';
 import { useMobileArena } from '@/mobileArena';
@@ -46,7 +47,7 @@ export interface ControlHintStripProps {
   hasLegs?: boolean;
   /** Show clickable 1..5 camera pills on the right side (auto-true in 'arena') */
   showCameraPills?: boolean;
-  /** Allow modes 3-5 camera pills (honors room fairness rule) */
+  /** Allow drivers to switch away from first person. */
   allowExtraCameras?: boolean;
   allowBigMap?: boolean;
   /** True when currently in MCU firmware simulation mode (reveals persistent VT13 entry chip) */
@@ -351,24 +352,21 @@ export const ControlHintStrip = React.memo(function ControlHintStrip({
     if (rightHints) return rightHints;
     const items: ControlHintItem[] = [];
     if (shouldShowCameras) {
-      const camDefs: Array<{ mode: CameraMode; zh: string; en: string; extra?: boolean }> = [
+      const camDefs: Array<{ mode: CameraMode; zh: string; en: string }> = [
         { mode: 1, zh: '第一人称', en: 'FPV' },
         { mode: 2, zh: '第三人称', en: 'TPV' },
-        { mode: 3, zh: '导播视角', en: 'Broadcast', extra: true },
-        { mode: 4, zh: '俯视视角', en: 'Top-Down', extra: true },
-        { mode: 5, zh: '自由飞行', en: 'Free-Fly', extra: true },
+        { mode: 3, zh: '导播视角', en: 'Broadcast' },
+        { mode: 4, zh: '俯视视角', en: 'Top-Down' },
+        { mode: 5, zh: '自由飞行', en: 'Free-Fly' },
       ];
       for (const cam of camDefs) {
-        const spectatorFpvTpvBlocked =
-          isSpectator && !hasSpectatorTarget && (cam.mode === 1 || cam.mode === 2);
-        const disabled = Boolean((cam.extra && !allowExtraCameras) || spectatorFpvTpvBlocked);
+        if (!isCameraModeAllowed(cam.mode, { isSpectator, hasSpectatorTarget, allowExtraCameras })) continue;
         items.push({
           keyCap: String(cam.mode),
           label: isEn ? cam.en : cam.zh,
-          highlight: !disabled && cameraMode === cam.mode,
-          disabled,
+          highlight: cameraMode === cam.mode,
           dataAttr: `camera-${cam.mode}`,
-          onClick: disabled || !onSelectCameraMode ? undefined : () => onSelectCameraMode(cam.mode),
+          onClick: onSelectCameraMode && (() => onSelectCameraMode(cam.mode)),
         });
       }
     }
