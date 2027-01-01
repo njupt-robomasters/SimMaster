@@ -1,4 +1,4 @@
-import type { MatchSnapshot } from '@/contracts';
+import { MatchStage, type MatchSnapshot } from '@/contracts';
 import type { ArenaHudMemberInfo, ArenaHudRootProps } from '../hudTypes';
 import type { RosterSlotMeta } from '../hudUtils';
 import type { AnchorPos } from './scoreboardHelpers';
@@ -100,10 +100,11 @@ export function ScoreboardPopovers({
         />
       )}
 
-      {ctxMenu && canManageRoom && (
+      {ctxMenu && (canManageRoom || (snapshot.stage === MatchStage.NotStarted && localRobotId === ctxMenu.meta.robotId)) && (
         <RobotPrecisionRefereeMenu
           key={ctxMenu.meta.robotId}
           ctxMenu={ctxMenu}
+          canManageRoom={canManageRoom}
           unit={ctxUnit}
           member={ctxMember}
           localRobotId={localRobotId}

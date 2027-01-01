@@ -1,5 +1,6 @@
 import { ChartNoAxesColumn, Eye } from 'lucide-react';
 import { useI18n } from '@/i18n';
+import { PlayerNameUidPopover } from '@/ui/common/PlayerNameUidPopover';
 import { HandheldFrame } from '@/ui/common/HandheldFrame';
 import type { ArenaHudRootProps } from '@/ui/hud/hudTypes';
 import { getRosterForArena } from '@/ui/hud/hudUtils';
@@ -56,7 +57,9 @@ export function HandheldScoreSheet({
             <div key={id} data-handheld-slot={id} className={`flex min-h-11 items-center gap-2 rounded-lg border bg-[#112234] pl-2 pr-1 ${selected ? 'border-[#7ce6fc]' : 'border-[#2d465e]'}`}>
               <img className="size-8 shrink-0 object-contain" alt="" src={meta.iconUrl} />
               <b className="text-[13px]">{meta.shortCode}</b>
-              <span className="min-w-0 flex-1 truncate text-xs text-[#c7dbec]">{member?.displayName}</span>
+              <PlayerNameUidPopover uid={member?.uid} className="min-w-0 flex-1 truncate py-2 text-xs text-[#c7dbec]">
+                {member?.displayName}
+              </PlayerNameUidPopover>
               {level !== null && <span className="text-xs text-[#f8ce76]">Lv.{level}</span>}
               <span className="pr-1 font-mono text-xs">{detail}</span>
               {canFollow && (

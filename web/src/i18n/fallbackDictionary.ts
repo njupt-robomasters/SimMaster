@@ -74,7 +74,7 @@ const fallbackLabels = {
   'web.lobby.roomPassword': ['房间密码', 'Room Password'],
 
   // Top Chrome & Audio Popover
-  'globalTopChrome.RobotControls': ['战车与操控', 'Robot & Control'],
+  'globalTopChrome.RobotControls': ['战车', 'Robot'],
   // The controls may be opened while the locale asset is still loading.
   'createRoom.DirectControl': ['游戏直控', 'Direct control'],
   'diagnostics.TabIndicators': ['3D 位置指示', '3D Indicators'],
@@ -83,7 +83,7 @@ const fallbackLabels = {
   'globalTopChrome.AutoAimFov': ['自瞄视场', 'Aim FOV'],
   'globalTopChrome.Both': ['全部', 'All'],
   'globalTopChrome.CloseIndicators': ['关闭位置指示', 'Close indicators'],
-  'globalTopChrome.CloseRobotControls': ['关闭战车与操控面板', 'Close Robot & Control'],
+  'globalTopChrome.CloseRobotControls': ['关闭战车面板', 'Close Robot'],
   'globalTopChrome.CloseScope': ['关闭示波器', 'Close scope'],
   'globalTopChrome.Copied': ['已复制：{0}', 'Copied {0}'],
   'globalTopChrome.CurrentRobot': ['当前战车', 'Current robot'],
@@ -121,6 +121,7 @@ const fallbackLabels = {
   'globalTopChrome.SpinRate': ['小陀螺转速', 'Spin rate'],
   'globalTopChrome.Starting': ['启动中', 'Starting'],
   'globalTopChrome.SuperCap': ['超级电容', 'Supercapacitor'],
+  'globalTopChrome.Unlimited': ['无限', 'Unlimited'],
   'globalTopChrome.UnlimitedPower': ['无限功率', 'Unlimited power'],
   'globalTopChrome.WheelFriction': ['车轮摩擦', 'Friction'],
   'globalTopChrome.Vsync': ['垂直同步', 'VSync'],

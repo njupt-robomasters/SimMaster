@@ -190,7 +190,7 @@ describe('Escape priority', () => {
     });
 
     const simBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('战车与操控'),
+      b.textContent?.includes('战车'),
     ) ?? null;
     await click(simBtn);
     const simPopover = container.querySelector('[data-quick-sim-popover]');

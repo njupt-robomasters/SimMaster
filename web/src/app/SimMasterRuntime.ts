@@ -147,6 +147,9 @@ export class SimMasterRuntime {
       onEntered: () => this.syncBgmForCurrentContext(),
     }, this.viewport, this.progress);
     this.sessionBridge = new MultiplayerSessionBridge(this.multiplayer, this.session, {
+      onLocalUpright: (id) => {
+        if (this.engineBridge.isMcuHilActive()) this.engineBridge.sendPlayerAction('upright-robot', undefined, id);
+      },
       onMatchSnapshotUpdated: (snap) => {
         if (useAppStore.getState().screen === 'arena') {
           useAppStore.getState().setMatchSnapshot(snap);

@@ -262,7 +262,7 @@ describe('Task 1: Tier-2 UserPreferencesStore F5 Round-Trip & Safety', () => {
     expect(loaded.directControlParams).toMatchObject({
       directControlMoveSpeedMps: 4.8,
       wheelFriction: 1.85,
-      superCapEnabled: false,
+      superCapEnabled: true,
       projectileMuzzleSpeedMps: 28.5,
       heavyMuzzleSpeedMps: 16.3,
       heavySpeedRangeMps: 0.4,

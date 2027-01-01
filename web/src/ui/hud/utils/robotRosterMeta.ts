@@ -362,30 +362,30 @@ export function computeScoreboardEditBounds(
         return { title: '编辑 红 3 步兵血量', min: 0, max: u?.maxHp ?? 200, step: 20, current: u?.hp ?? 200 };
       }
       if (arenaId === 'rmul2027_3v3') {
-        return { title: '编辑 红方控制度', min: 0, max: 600, step: 50, current: snapshot.redControl };
+        return computeScoreboardEditBounds('red-control', snapshot);
       }
-      return { title: '编辑 红方基地血量', min: 0, max: 10000, step: 100, current: snapshot.redBaseHp };
+      return { title: '编辑 红方基地血量', min: 0, max: 10000, step: 200, current: snapshot.redBaseHp };
     case 'blue-base-hp':
       if (arenaId === 'rmul2027_1v1') {
         const u = snapshot.robots.find((r) => r.robotId === 103);
         return { title: '编辑 蓝 3 步兵血量', min: 0, max: u?.maxHp ?? 200, step: 20, current: u?.hp ?? 200 };
       }
       if (arenaId === 'rmul2027_3v3') {
-        return { title: '编辑 蓝方控制度', min: 0, max: 600, step: 50, current: snapshot.blueControl };
+        return computeScoreboardEditBounds('blue-control', snapshot);
       }
-      return { title: '编辑 蓝方基地血量', min: 0, max: 10000, step: 100, current: snapshot.blueBaseHp };
+      return { title: '编辑 蓝方基地血量', min: 0, max: 10000, step: 200, current: snapshot.blueBaseHp };
     case 'red-outpost-hp':
-      return { title: '编辑 红方前哨站血量', min: 0, max: 1000, step: 100, current: snapshot.redOutpostHp };
+      return { title: '编辑 红方前哨站血量', min: 0, max: 1000, step: 200, current: snapshot.redOutpostHp };
     case 'blue-outpost-hp':
-      return { title: '编辑 蓝方前哨站血量', min: 0, max: 1000, step: 100, current: snapshot.blueOutpostHp };
+      return { title: '编辑 蓝方前哨站血量', min: 0, max: 1000, step: 200, current: snapshot.blueOutpostHp };
     case 'red-score':
       return { title: '编辑 红方胜场数', min: 0, max: 99, step: 1, current: snapshot.redScore };
     case 'blue-score':
       return { title: '编辑 蓝方胜场数', min: 0, max: 99, step: 1, current: snapshot.blueScore };
     case 'red-control':
-      return { title: '编辑 红方控制度', min: 0, max: 600, step: 50, current: snapshot.redControl };
+      return { title: '编辑 红方控制度', min: 0, max: arenaId === 'rmul2027_3v3' ? 600 : Infinity, step: 0, current: snapshot.redControl };
     case 'blue-control':
-      return { title: '编辑 蓝方控制度', min: 0, max: 600, step: 50, current: snapshot.blueControl };
+      return { title: '编辑 蓝方控制度', min: 0, max: arenaId === 'rmul2027_3v3' ? 600 : Infinity, step: 0, current: snapshot.blueControl };
     case 'rounds':
     default:
       return { title: '编辑比赛局数', min: 1, max: 99, step: 1, current: Math.max(1, snapshot.currentRound) };

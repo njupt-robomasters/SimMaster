@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { MatchSnapshot } from '@/contracts';
+import { MatchStage, type MatchSnapshot } from '@/contracts';
 import type { ArenaHudRootProps, ScoreboardEditTarget } from '../../hudTypes';
 import { computeScoreboardEditBounds, getRosterForArena, type RosterSlotMeta } from '../../hudUtils';
 import { HOVER_POPUP_WIDTH } from '../RobotHoverPopup';
@@ -15,6 +15,7 @@ const HOVER_LEAVE_DELAY_MS = 180;
 
 interface ScoreboardAccess {
   canManageRoom: boolean;
+  localRobotId?: number | null;
   canInspectTelemetry: boolean;
   controlsOnly: boolean;
   hudScale: number;
@@ -24,7 +25,7 @@ type ScoreboardActions = Pick<ArenaHudRootProps, 'onAttachRobot' | 'onRefereeAct
 
 export function useScoreboardPopovers(
   snapshot: MatchSnapshot,
-  { canManageRoom, canInspectTelemetry, controlsOnly, hudScale }: ScoreboardAccess,
+  { canManageRoom, canInspectTelemetry, controlsOnly, hudScale, localRobotId }: ScoreboardAccess,
   { onAttachRobot, onRefereeAction: dispatchReferee, onScoreEdit }: ScoreboardActions,
 ) {
   const [hoverInfo, setHoverInfo] = useState<HoverPopoverState | null>(null);
@@ -71,6 +72,9 @@ export function useScoreboardPopovers(
   hasFloatingOpenRef.current = Boolean(ctxMenu || valEditor || roundEditor);
   const onAttachRobotRef = useRef(onAttachRobot);
   onAttachRobotRef.current = onAttachRobot;
+  const editableSeat = !canManageRoom && snapshot.stage === MatchStage.NotStarted ? localRobotId : null;
+  const editableSeatRef = useRef(editableSeat);
+  editableSeatRef.current = editableSeat;
   const canManageRoomRef = useRef(canManageRoom);
   canManageRoomRef.current = canManageRoom;
   const canInspectTelemetryRef = useRef(canInspectTelemetry);
@@ -78,7 +82,7 @@ export function useScoreboardPopovers(
 
   useEffect(() => {
     closeAllFloating();
-  }, [snapshot.arenaId, snapshot.resetSequence, canManageRoom, closeAllFloating]);
+  }, [snapshot.arenaId, snapshot.resetSequence, canManageRoom, editableSeat, closeAllFloating]);
 
   useEffect(() => {
     if (!controlsOnly) return;
@@ -104,7 +108,7 @@ export function useScoreboardPopovers(
             ? target.parentElement
             : null;
       if (
-        el?.closest('[data-robot-context-menu], [data-value-editor-popup], [data-round-editor-popup]')
+        el?.closest('[data-robot-context-menu], [data-value-editor-popup], [data-round-editor-popup], [data-uid-popover-floating]')
       ) {
         return;
       }
@@ -211,7 +215,7 @@ export function useScoreboardPopovers(
 
   const handleRosterRightClick = useCallback(
     (meta: RosterSlotMeta, rect: DOMRect) => {
-      if (!canManageRoomRef.current) return;
+      if (!canManageRoomRef.current && editableSeatRef.current !== meta.robotId) return;
       closeAllFloating();
       setCtxMenu({ meta, pos: computeAnchoredPos(rect, ROBOT_MENU_WIDTH) });
     },

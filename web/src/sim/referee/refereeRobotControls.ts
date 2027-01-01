@@ -76,6 +76,7 @@ export function setRobotHpState(
 
   const wasAlive = isRobotAlive(robot);
   const clamped = Math.round(clamp(targetHp, 0, robot.maxHp));
+  robot.customPerformanceOverride = true;
   if (clamped === 0) {
     if (wasAlive) {
       onRobotDeathState(state, robot, null);
@@ -199,7 +200,12 @@ export function setRobotLevelState(
 ): boolean {
   if (!Number.isFinite(targetLevel)) return false;
   const robot = state.robots.get(robotId);
-  if (!robot || robot.customPerformanceOverride) return false;
+  if (!robot) return false;
+  robot.customPerformanceOverride = false;
+  robot.maxHpOverride = null;
+  robot.heatLimitOverride = null;
+  robot.coolingRateOverride = null;
+  robot.powerLimitOverride = null;
 
   const nextLevel = Math.round(clamp(targetLevel, 1, 10));
   robot.level = nextLevel;

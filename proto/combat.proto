@@ -211,5 +211,5 @@ message PlayerActionReq {
 message RefereeCommand {
   uint32 action = 1;
   optional uint32 target_id = 2;
-  optional int32 value = 3;
+  optional int64 value = 3;
 }

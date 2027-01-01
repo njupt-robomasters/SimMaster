@@ -312,16 +312,26 @@ it.each([false, true])('sends edits to the actual arena metric (masked=%s)', (ma
   const metric = (team: string) => find(masked
     ? `[data-referee-edit="${team}-base-hp"]`
     : `[data-base-metric-bar="${team}"]`);
-  const edit = (team: string) => {
+  const edit = (team: string, value?: string) => {
     const target = metric(team)!;
     act(() => { target.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })); });
-    act(() => find('[data-value-editor-popup] input + button')!.click());
+    if (value === undefined) {
+      act(() => find('[data-value-editor-popup] input + button')!.click());
+    } else {
+      expect(find('[data-value-editor-popup] input + button')).toBeNull();
+      const input = find('[data-value-editor-popup] input')!;
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      act(() => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
+    }
     key('Escape');
   };
   renderHud({ ...props, snapshot: { ...state, arenaId: 'rmul2027_3v3', redControl: 105, blueControl: 25 } });
-  edit('red');
-  edit('blue');
-  expect(onScoreEdit.mock.calls).toEqual([['red-control', 155], ['blue-control', 75]]);
+  edit('red', '730');
+  edit('blue', '-3');
+  expect(onScoreEdit.mock.calls).toEqual([['red-control', 600], ['blue-control', 0]]);
   expect(onRefereeAction).not.toHaveBeenCalled();
   onScoreEdit.mockClear();
   renderHud({ ...props, snapshot: {
