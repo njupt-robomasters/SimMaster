@@ -1,12 +1,15 @@
 #pragma once
 #include "usb.hpp"
-#include "usbip_cli.hpp"
+#include "usbip.hpp"
 
 namespace sm {
 class Mounts {
     const Options &opts;
     Log &log;
     std::unique_ptr<Child> keepAlive;
+#ifdef __linux__
+    usbip::Session session{opts.data/"usbip.json"};
+#endif
     struct Mount { string distro; int port = -1; string id; Strings nodes; };
     std::array<Mount,9> mounts;
     Json helper(const string &distro, Strings args, UsbServer *server, bool closing = false);
@@ -18,6 +21,8 @@ public:
     };
     explicit Mounts(const Options &opts, Log &log) : opts(opts), log(log) {}
     ~Mounts();
+    void allowRetry();
+    void close();
     bool interactive() const;
     Strings distros();
     bool hold(const string &distro, bool enabled);

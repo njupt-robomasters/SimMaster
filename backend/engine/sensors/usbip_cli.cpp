@@ -1,6 +1,9 @@
 #include "usbip_protocol.hpp"
 #include "core/system.hpp"
 #ifdef __linux__
+#include <csignal>
+#include <poll.h>
+#include <sys/prctl.h>
 #include <unistd.h>
 #endif
 
@@ -109,7 +112,8 @@ Options parse(const Strings &args) {
 }
 
 namespace {
-Json perform(Options opts, Guest &guest, const Ready &ready) {
+using MountIds = std::map<int,string>;
+Json perform(Options opts, Guest &guest, const Ready &ready, MountIds *owned = nullptr) {
     const bool status = opts.action == Action::Status;
     std::optional<FileLock> lock;
     if (!status) {
@@ -147,11 +151,97 @@ Json perform(Options opts, Guest &guest, const Ready &ready) {
             require(!found.empty(),"请检查 USB/IP 主机、端口和外设开关。" + errors);
         }
     }
+    const auto previous = owned ? ports : Json{};
     return transact(guest,opts,found,ports,[&](const Json &current) {
         atomicWrite(opts.state,Json{{"ports",current}}.dump(2));
+        if (!owned) return;
+        // Track each committed generation, including partial imports if rollback fails.
+        std::erase_if(*owned,[&](const auto &entry) {
+            const auto key = to_string(entry.first);
+            return !current.contains(key) || field(current.at(key),"mountId") != entry.second;
+        });
+        for (auto &[key,record] : current.items()) {
+            const auto id = field(record,"mountId");
+            if (!id.empty() && (!previous.contains(key) || field(previous.at(key),"mountId") != id))
+                (*owned)[decimal(key)] = id;
+        }
     },ready);
 }
 }
+
+#ifdef __linux__
+namespace {
+volatile std::sig_atomic_t terminating = 0;
+void terminateSession(int) { terminating = 1; }
+
+bool nextLine(string &pending, string &line) {
+    while (!terminating) {
+        auto end = pending.find('\n');
+        if (end != string::npos) {
+            line = pending.substr(0,end);
+            pending.erase(0,end+1);
+            return true;
+        }
+        pollfd input{STDIN_FILENO,POLLIN,0};
+        auto n = ::poll(&input,1,250);
+        if (!n || (n < 0 && errno == EINTR)) continue;
+        if (n < 0 || !(input.revents & POLLIN)) return false;
+        char buffer[4096];
+        auto count = ::read(input.fd,buffer,sizeof(buffer));
+        if (count < 0 && errno == EINTR) continue;
+        if (count <= 0) return false;
+        pending.append(buffer,count);
+        if (pending.size() > 65536) return false;
+    }
+    return false;
+}
+}
+
+int serveSession(Guest &guest, const fs::path &state, const string &user) {
+    std::signal(SIGPIPE,SIG_IGN);
+    std::signal(SIGTERM,terminateSession);
+    require(!::prctl(PR_SET_PDEATHSIG,SIGTERM),"无法绑定 USB/IP 助手生命周期");
+    MountIds owned;
+    string pending, line;
+    auto send = [](const Json &value) {
+        std::cout << value.dump(-1,' ',false,Json::error_handler_t::replace) << std::endl;
+    };
+    send({{"ok",true},{"started",true}});
+    while (std::cout && nextLine(pending,line)) {
+        try {
+            const auto request = Json::parse(line);
+            if (request == Json{{"method","shutdown"}}) break;
+            require(request.size() == 2 && field(request,"method") == "usbip","USB/IP 请求无效");
+            auto opts = parse(request.at("args").get<Strings>());
+            require(opts.state.empty() && opts.user.empty() && opts.distro.empty() && opts.unlink.empty(),
+                    "USB/IP 会话参数已固定");
+            if (opts.action == Action::Attach) {
+                require(!opts.buses.empty() && opts.host == "127.0.0.1","USB/IP 会话只允许本机外设");
+            } else {
+                require(opts.action == Action::Detach && !opts.detachPorts.empty(),"USB/IP 会话操作无效");
+                for (const auto &[port,id] : opts.detachPorts)
+                    require(owned.contains(port) && owned.at(port) == id,"USB/IP 挂载不属于当前会话");
+            }
+            opts.state = state;
+            opts.user = user;
+            send(perform(std::move(opts),guest,[&](int port) {
+                send({{"ready",true},{"listenPort",port}});
+                require(bool(std::cout),"USB/IP 主进程已退出");
+            },&owned));
+        } catch (const std::exception &error) {
+            send({{"ok",false},{"error",error.what()}});
+        }
+    }
+    if (!owned.empty()) {
+        Options cleanup;
+        cleanup.action = Action::Detach;
+        cleanup.state = state;
+        cleanup.detachPorts = std::move(owned);
+        perform(std::move(cleanup),guest,{});
+    }
+    return 0;
+}
+#endif
 
 Json execute(const Strings &args, const Ready &ready, [[maybe_unused]] bool closing) {
     auto options = parse(args);
@@ -191,6 +281,18 @@ int runUsbip(const Strings &args) {
     }
     const bool json = std::find(args.begin(),args.end(),"--json") != args.end();
     try {
+#ifdef __linux__
+        if (args.front() == "--daemon") {
+            require(!geteuid() && args.size() == 5 && args[1] == "--state-file" && args[3] == "--user",
+                    "USB/IP 助手启动参数无效");
+            for (auto fd : {STDIN_FILENO,STDOUT_FILENO})
+                require(fs::read_symlink("/proc/self/fd/"+to_string(fd)).string().starts_with("pipe:["),
+                        "USB/IP 助手需要匿名管道");
+            auto opts = usbip::parse(Strings(args.begin()+1,args.end()));
+            require(opts.state.filename() == "usbip.json","USB/IP 会话状态文件无效");
+            return usbip::serveSession(*usbip::nativeGuest(),opts.state,opts.user);
+        }
+#endif
         auto result = usbip::execute(args,[](int port) {
             std::cout << Json{{"ready",true},{"listenPort",port}}.dump() << std::endl;
         },false);

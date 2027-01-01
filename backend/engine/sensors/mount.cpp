@@ -1,5 +1,4 @@
 #include "mount.hpp"
-#include "usbip.hpp"
 #ifndef _WIN32
 #include <unistd.h>
 #endif
@@ -29,14 +28,18 @@ bool Mounts::interactive() const {
 #endif
 }
 Json Mounts::helper([[maybe_unused]] const string &distro, Strings args, UsbServer *server, bool closing) {
+    auto ready = [server](int port) {
+        require(server != nullptr,"Unexpected USB/IP reverse listener");
+        server->serve(connectTo(port,3s));
+    };
+#ifdef __linux__
+    if (interactive()) return session.request(args,ready,closing);
+#endif
     args.insert(args.end(),{"--state-file",utf8(opts.data/"usbip.json")});
 #ifdef _WIN32
     args.insert(args.end(),{"--distro",distro});
 #endif
-    return usbip::execute(args,[server](int port) {
-        require(server != nullptr,"Unexpected USB/IP reverse listener");
-        server->serve(connectTo(port,3s));
-    },closing);
+    return usbip::execute(args,ready,closing);
 }
 void Mounts::applyEntry(const Json &entry, const string &distro) {
     const auto bus = field(entry,"bus");
@@ -97,5 +100,16 @@ void Mounts::detachMany(const std::vector<int> &buses, bool closing) {
         } catch (const std::exception &error) { log.write("USB",error.what(),true); }
     }
 }
-Mounts::~Mounts() { detachMany({1,2,3,4,5,6,7,8},true); }
+void Mounts::allowRetry() {
+#ifdef __linux__
+    session.allowRetry();
+#endif
+}
+void Mounts::close() {
+    detachMany({1,2,3,4,5,6,7,8},true);
+#ifdef __linux__
+    session.shutdown();
+#endif
+}
+Mounts::~Mounts() { close(); }
 } // namespace sm
