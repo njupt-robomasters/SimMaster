@@ -326,12 +326,14 @@ export interface SensorsBridgeStatus {
   cameraBandwidthMbps: number;
   cdcSerialAttached: boolean;
   mid360UdpEnabled: boolean;
+  mid360SourceHost?: string;
   mid360TargetHost: string;
   mid360TargetPort: number;
   mid360PointsPerSec: number;
   selectedWslDistro: string;
   availableWslDistros: string[];
   lastError: string | null;
+  lidarError?: string | null;
   cdcSerialEnabled?: boolean;
   cameraExposureMs?: number;
   cameraGainDb?: number;

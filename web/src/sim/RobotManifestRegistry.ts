@@ -148,7 +148,7 @@ const BUILTIN_MANIFESTS: Record<string, RobotManifest> = {
         { id: 'aim', mountLink: 'gimbal_pitch_link', localPose: { xyz: [0.165, 0, 0.078] } },
       ],
       lidars: [
-        { id: 'lidar', mountLink: 'gimbal_yaw_link', localPose: { xyz: [0, 0, 0.305] } },
+        { id: 'lidar', mountLink: 'gimbal_yaw_link', localPose: { xyz: [0, 0, 0.305] }, imuOffsetM: [0.011, 0.02329, -0.04412] },
       ],
     },
   },
@@ -269,7 +269,12 @@ const BUILTIN_MANIFESTS: Record<string, RobotManifest> = {
         { id: 'aim', mountLink: 'pitch2_link', localPose: { xyz: [0, -0.14, 0.0262], rpyDeg: [0, 0, -90] } },
       ],
       lidars: [
-        { id: 'lidar', mountLink: 'yaw1_link', localPose: { xyz: [0.0558, -0.1691, 0.127], rpyDeg: [15, 0, 0] } },
+        {
+          id: 'lidar',
+          mountLink: 'yaw1_link',
+          localPose: { xyz: [0.0558, -0.1636, 0.1136], rpyDeg: [-15, 0, 180] },
+          imuOffsetM: [0.011, 0.02329, -0.04412],
+        },
       ],
     },
   },

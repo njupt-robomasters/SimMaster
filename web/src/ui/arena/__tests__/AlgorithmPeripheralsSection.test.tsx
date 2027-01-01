@@ -590,4 +590,88 @@ describe('AlgorithmPeripheralsSection order, defaults, integer target FPS, anti-
     bridge2.dispose();
     client2.disconnect();
   });
+
+  it('5. keeps MID-360 advanced settings accessible when OFF with error, shows Chinese error, edits both IPs, and resets defaults', () => {
+    const onConfigure = vi.fn();
+    const container = mount(
+      <AlgorithmPeripheralsSection
+        sensorsStatus={makeStatus({
+          mid360UdpEnabled: false,
+          mid360SourceHost: '',
+          mid360TargetHost: '192.168.10.145',
+          lidarError: 'MID-360 requires a paired LAN peer',
+        })}
+        unlocked
+        onConfigure={onConfigure}
+      />,
+    );
+
+    // Status row body stays collapsed while OFF, yet error + advanced settings remain accessible (no UI deadlock).
+    expect(container.querySelector('[data-sensor-lidar-body]')).toBeNull();
+    const errRow = container.querySelector('[data-lidar-error-row]');
+    expect(errRow).not.toBeNull();
+    expect(errRow?.textContent).toContain('目标主机 IP 未配对且不属于本机地址');
+
+    // Auto-expanded on error so user can recover immediately.
+    const advPanel = container.querySelector('[data-lidar-advanced-panel]');
+    expect(advPanel).not.toBeNull();
+    const targetInput = container.querySelector<HTMLInputElement>('[data-lidar-target-host-input]');
+    const sourceInput = container.querySelector<HTMLInputElement>('[data-lidar-source-host-input]');
+    expect(targetInput).not.toBeNull();
+    expect(sourceInput).not.toBeNull();
+    expect(sourceInput!.readOnly).toBe(false);
+    expect(targetInput!.value).toBe('192.168.10.145');
+
+    // Configure matching real-hardware IP pair and commit together.
+    act(() => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+      setter.call(targetInput, '192.168.10.50');
+      targetInput!.dispatchEvent(new Event('input', { bubbles: true }));
+      setter.call(sourceInput, '192.168.10.145');
+      sourceInput!.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    act(() => {
+      sourceInput!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    expect(onConfigure).toHaveBeenCalledWith({
+      mid360SourceHost: '192.168.10.145',
+      mid360TargetHost: '192.168.10.50',
+    });
+
+    // Reject multicast IP client-side before sending to engine.
+    onConfigure.mockClear();
+    act(() => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+      setter.call(sourceInput, '224.0.0.1');
+      sourceInput!.dispatchEvent(new Event('input', { bubbles: true }));
+      sourceInput!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    expect(onConfigure).not.toHaveBeenCalled();
+    expect(container.querySelector('[data-sensor-notice]')?.textContent).toContain('IPv4 单播地址');
+
+    // Reset button restores empty auto defaults + port 56301.
+    click(container.querySelector('[data-lidar-reset-btn]'));
+    expect(onConfigure).toHaveBeenCalledWith({
+      mid360SourceHost: '',
+      mid360TargetHost: '',
+      mid360TargetPort: 56301,
+    });
+  });
+
+  it('6. does not leak unrelated camera error into MID-360 card', () => {
+    const container = mount(
+      <AlgorithmPeripheralsSection
+        sensorsStatus={makeStatus({
+          mid360UdpEnabled: false,
+          lastError: 'pkexec must be setuid root',
+          lidarError: null,
+        })}
+        unlocked
+        onConfigure={() => {}}
+      />,
+    );
+    expect(container.querySelector('[data-lidar-error-row]')).toBeNull();
+    expect(container.querySelector('[data-lidar-advanced-panel]')).toBeNull();
+    expect(container.querySelector('[data-lidar-advanced-toggle]')).not.toBeNull();
+  });
 });

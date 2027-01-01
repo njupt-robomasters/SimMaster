@@ -643,6 +643,20 @@ function validateManifestSchema(
     'invalid mounts.tpv',
   );
 
+  const lidars = mounts?.lidars;
+  if (lidars !== undefined) {
+    if (!Array.isArray(lidars)) {
+      req(false, 'mounts.lidars must be an array');
+    } else {
+      lidars.forEach((entry, index) => {
+        const item = entry as Record<string, unknown>;
+        if (item?.imuOffsetM !== undefined) {
+          req(isVec3Array(item.imuOffsetM), `mounts.lidars[${index}].imuOffsetM must be a finite [x, y, z] array`);
+        }
+      });
+    }
+  }
+
   if (errors.length > 0) return null;
   return raw as unknown as RobotManifest;
 }

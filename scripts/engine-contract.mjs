@@ -2,10 +2,11 @@
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { launch, root } from './mcu-lab.mjs';
+import { verifyLidarCustomLoopback } from './engine-lidar.mjs';
 
 export async function startEngine(binary, work, args = [], timeout = 180000, launchOptions = {}) {
   const listening = Promise.withResolvers();
@@ -275,6 +276,45 @@ async function verifyNoAutoMount(binary, work) {
   } finally { await engine.stop(); }
 }
 
+async function verifyLidarIpRecovery(binary, work) {
+  const isolatedWork = mkdtempSync(path.join(work, 'lidar-ip-'));
+  const configDir = path.join(isolatedWork, 'config');
+  mkdirSync(configDir, { recursive: true });
+  const sensorsPath = path.join(configDir, 'sensors.json');
+  // Seed a poisoned sensors.json state mirroring the desktop bug report (RFC 5737 TEST-NET-2 avoids host collisions).
+  writeFileSync(sensorsPath, JSON.stringify({
+    mid360TargetHost: '198.51.100.145',
+    mid360TargetPort: 56301,
+    mid360UdpEnabled: true,
+  }, null, 2));
+  const engine = await startEngine(binary, isolatedWork, ['--ephemeral-sensors', '--no-auto-mount']);
+  try {
+    const client = await engine.connect(await engine.session(), 'lidar-ip');
+    await client.call('engine.hello', client.hello, 'engine.welcome');
+    // Unpaired lone non-local target must be rejected AND self-heal savedMid360UdpEnabled to false.
+    const rejected = await client.call('sensors.configure', { mid360UdpEnabled: true }, 'sensors.status');
+    assert.equal(rejected.mid360UdpEnabled, false);
+    assert.equal(rejected.savedMid360UdpEnabled, false);
+    assert.match(rejected.lidarError ?? '', /MID-360 requires a paired LAN peer/);
+    const healed = JSON.parse(readFileSync(sensorsPath, 'utf8'));
+    assert.equal(healed.mid360UdpEnabled, false);
+    // Resetting both fields restores default loopback operation immediately.
+    const reset = await client.call('sensors.configure', {
+      mid360SourceHost: '', mid360TargetHost: '', mid360TargetPort: 56301, mid360UdpEnabled: true,
+    }, 'sensors.status');
+    assert.equal(reset.mid360UdpEnabled, true, reset.lidarError ?? reset.lastError);
+    assert.equal(reset.lidarError, null);
+    await client.call('sensors.configure', { mid360UdpEnabled: false }, 'sensors.status');
+    // Active LAN subnet conflict check when a non-local target sits on an existing interface subnet without pairing.
+    await verifyLidarCustomLoopback(client);
+    // Reject invalid multicast / broadcast / unspecified IPv4 values without poisoning sensors.json.
+    const bad = await client.call('sensors.configure', { mid360SourceHost: '224.0.0.1' }, 'sensors.status');
+    assert.match(bad.lidarError ?? '', /Invalid LiDAR source IP/);
+    assert.notEqual(bad.mid360SourceHost, '224.0.0.1');
+    console.log('OK  MID-360 IP validation, poisoned sensors.json self-healing, and custom loopback pair');
+  } finally { await engine.stop(); }
+}
+
 async function main() {
   const parent = path.join(root, 'tmp', 'native');
   mkdirSync(parent, { recursive: true });
@@ -296,6 +336,7 @@ async function main() {
   try { await verifyPairing(paired); } finally { await paired.stop(); }
   await verifyLinuxSensorIsolation(binary, work);
   await verifyNoAutoMount(binary, work);
+  await verifyLidarIpRecovery(binary, work);
   const idle = await startEngine(binary, work, ['--idle-timeout-ms', '600']);
   try {
     const peer = await idle.connect(await idle.session(), 'idle');

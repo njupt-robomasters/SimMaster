@@ -50,6 +50,54 @@ function validateData(data, type) {
   assert.equal(data.readUInt32LE(24), crc32(data.subarray(28)));
 }
 
+export async function verifyLidarCustomLoopback(client) {
+  const sockets = [];
+  const open = async host => {
+    const socket = createSocket('udp4');
+    sockets.push(socket);
+    socket.bind(0, host);
+    await once(socket, 'listening');
+    return socket;
+  };
+  const next = async socket => (await once(socket, 'message', { signal: AbortSignal.timeout(4000) }))[0];
+  const apply = config => client.call('sensors.configure', config, 'sensors.status');
+  try {
+    // macOS only assigns 127.0.0.1 to lo0 by default; Linux and Windows support all of 127.0.0.0/8.
+    const srcIp = process.platform === 'darwin' ? loopback : '127.0.0.145';
+    const dstIp = process.platform === 'darwin' ? loopback : '127.0.0.50';
+    const control = await open(dstIp), points = await open(dstIp);
+    const targetPort = points.address().port;
+    const st = await apply({
+      mid360UdpEnabled: true,
+      mid360SourceHost: srcIp,
+      mid360TargetHost: dstIp,
+      mid360TargetPort: targetPort,
+    });
+    assert.equal(st.mid360UdpEnabled, true, st.lidarError ?? st.lastError);
+    assert.equal(st.mid360SourceHost, srcIp);
+    assert.equal(st.lidarSourceIp, srcIp);
+    assert.equal(st.mid360TargetHost, dstIp);
+    control.send(command(0), st.lidarPorts.discovery, srcIp);
+    const [reply, rinfo] = await once(control, 'message', { signal: AbortSignal.timeout(4000) });
+    validateCommand(reply, 0);
+    assert.equal(rinfo.address, srcIp);
+    const smld = Buffer.alloc(48);
+    [0x534d4c44, 1, 0, 1, 1000, 0, 9, 16].forEach((v, i) => smld.writeUInt32LE(v, i * 4));
+    smld.writeFloatLE(2.5, 32);
+    smld[44] = 77;
+    client.ws.send(smld);
+    const pkt = await next(points);
+    validateData(pkt, 1);
+    assert.equal(pkt.readInt32LE(36), 2500);
+    assert.equal(pkt[48], 77);
+    const off = await apply({ mid360UdpEnabled: false, mid360SourceHost: '', mid360TargetHost: '' });
+    assert.equal(off.mid360UdpEnabled, false);
+    assert.equal(off.mid360SourceHost, '');
+  } finally {
+    for (const socket of sockets) socket.close();
+  }
+}
+
 export async function verifyLidar(client, native) {
   const sockets = [];
   const open = async () => {

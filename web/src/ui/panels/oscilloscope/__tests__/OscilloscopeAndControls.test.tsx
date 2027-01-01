@@ -1326,7 +1326,9 @@ describe('OscilloscopeOverlay — Empty Default, 3-Column Right-Side Manager, Di
     expect(sentryMarkers.some((m) => m.id === 'actuator_yaw2_joint')).toBe(true);
     expect(sentryMarkers.filter((m) => m.id.startsWith('mcu_board_'))).toHaveLength(1);
     const sentryLidar = sentryMarkers.find((m) => m.shape === 'lidar-360')!;
-    expect(sentryLidar.localRpyDeg?.[0]).toBeCloseTo(15, 2);
+    expect(sentryLidar.localRpyDeg?.[0]).toBeCloseTo(-15, 2);
+    expect(sentryLidar.localRpyDeg?.[1]).toBeCloseTo(0, 2);
+    expect(sentryLidar.localRpyDeg?.[2]).toBeCloseTo(180, 2);
   });
 });
 

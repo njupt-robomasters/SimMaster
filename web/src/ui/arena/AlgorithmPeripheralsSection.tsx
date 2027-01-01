@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { buildSensorToggleToast } from '@/app/sensorToggleFeedback';
 import type { SensorsBridgeStatus } from '@/contracts';
 import { useI18n } from '@/i18n';
+import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import { useAppStore } from '@/store';
 import type {
   SensorPendingAction,
@@ -56,7 +57,8 @@ const DEFAULT_UVC_DEVICE_NAME = 'USB Camera';
 const DEFAULT_UVC_VID_PID = '0c45:6366';
 const DEFAULT_SERIAL_VID_PID = '0483:5740';
 const DEFAULT_SERIAL_DEVICE_NAME = 'STM32 Virtual ComPort';
-const DEFAULT_LIDAR_SOURCE_IP = '192.168.1.12';
+const DEFAULT_LIDAR_SOURCE_IP = '127.0.0.101';
+const DEFAULT_LIDAR_TARGET_PORT = 56301;
 const DEFAULT_EXPOSURE_MS = 2.0;
 const DEFAULT_GAIN_DB = 0.0;
 const DEFAULT_TARGET_FPS = 60;
@@ -65,6 +67,12 @@ const VID_PID_RE = /^[0-9a-fA-F]{4}:[0-9a-fA-F]{4}$/;
 const LINUX_SYMLINK_RE = /^\/dev\/[A-Za-z0-9._-]+$/;
 const IPV4_RE =
   /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)$/;
+
+function isUsableIpv4Host(host: string): boolean {
+  if (!IPV4_RE.test(host) || host === '0.0.0.0') return false;
+  const firstOctet = Number.parseInt(host.split('.')[0] ?? '', 10);
+  return firstOctet < 224;
+}
 
 function formatBytesPerSec(bytesPerSec: number): string {
   const safe = Number.isFinite(bytesPerSec) && bytesPerSec > 0 ? bytesPerSec : 0;
@@ -272,9 +280,13 @@ export function AlgorithmPeripheralsSection({
   const [lidarTargetHostDraft, setLidarTargetHostDraft] = useState(
     sensorsStatus.mid360TargetHost ?? '',
   );
+  const [lidarSourceHostDraft, setLidarSourceHostDraft] = useState(
+    sensorsStatus.mid360SourceHost ?? '',
+  );
   const [lidarNoiseDraft, setLidarNoiseDraft] = useState(
     formatNumberDraft(sensorsStatus.lidarNoiseMm ?? 0, 1),
   );
+  const prevLidarErrorRef = useRef('');
 
   useEffect(() => {
     mountedRef.current = true;
@@ -348,6 +360,10 @@ export function AlgorithmPeripheralsSection({
   useEffect(() => {
     setLidarTargetHostDraft(sensorsStatus.mid360TargetHost ?? '');
   }, [sensorsStatus.mid360TargetHost]);
+
+  useEffect(() => {
+    setLidarSourceHostDraft(sensorsStatus.mid360SourceHost ?? '');
+  }, [sensorsStatus.mid360SourceHost]);
 
   useEffect(() => {
     setLidarNoiseDraft(formatNumberDraft(sensorsStatus.lidarNoiseMm ?? 0, 1));
@@ -586,14 +602,30 @@ export function AlgorithmPeripheralsSection({
     });
   };
 
-  const commitLidarTargetHost = () => {
-    const host = lidarTargetHostDraft.trim();
-    if (host && !IPV4_RE.test(host)) {
-      showNotice('请输入可达的 IPv4 地址，留空自动探测');
+  const commitLidarHosts = () => {
+    const target = lidarTargetHostDraft.trim();
+    const source = lidarSourceHostDraft.trim();
+    if (target && !isUsableIpv4Host(target)) {
+      showNotice('主机 IP 格式无效，请输入有效的 IPv4 单播地址或留空自动探测');
       setLidarTargetHostDraft(sensorsStatus.mid360TargetHost ?? '');
       return;
     }
-    onConfigure({ mid360TargetHost: host });
+    if (source && !isUsableIpv4Host(source)) {
+      showNotice('雷达 IP 格式无效，请输入有效的 IPv4 单播地址或留空使用默认值');
+      setLidarSourceHostDraft(sensorsStatus.mid360SourceHost ?? '');
+      return;
+    }
+    onConfigure({ mid360SourceHost: source, mid360TargetHost: target });
+  };
+
+  const resetLidarDefaults = () => {
+    setLidarSourceHostDraft('');
+    setLidarTargetHostDraft('');
+    onConfigure({
+      mid360SourceHost: '',
+      mid360TargetHost: '',
+      mid360TargetPort: DEFAULT_LIDAR_TARGET_PORT,
+    });
   };
 
   const commitLidarNoise = () => {
@@ -696,7 +728,27 @@ export function AlgorithmPeripheralsSection({
     serialMountCommand ||
     `usbip attach --remote=127.0.0.1 --tcp-port=${sensorsStatus.usbipPort || 3240} --busid=1-2`;
 
-  const lidarIp = sensorsStatus.lidarSourceIp?.trim() || DEFAULT_LIDAR_SOURCE_IP;
+  const lidarIp =
+    sensorsStatus.lidarSourceIp?.trim() ||
+    sensorsStatus.mid360SourceHost?.trim() ||
+    DEFAULT_LIDAR_SOURCE_IP;
+  const resolvedLidarError = (() => {
+    if (sensorsStatus.lidarError !== undefined) {
+      const raw = sensorsStatus.lidarError?.trim() || '';
+      return raw ? localizeRuntimeError(raw, raw) : '';
+    }
+    const raw = sensorsStatus.lastError?.trim() || '';
+    if (!raw || lidarOn) return '';
+    return /mid-?360|lidar|paired|lan|subnet|ip/i.test(raw)
+      ? localizeRuntimeError(raw, raw)
+      : '';
+  })();
+  useEffect(() => {
+    if (resolvedLidarError && resolvedLidarError !== prevLidarErrorRef.current) {
+      setLidarAdvOpen(true);
+    }
+    prevLidarErrorRef.current = resolvedLidarError;
+  }, [resolvedLidarError]);
   const lidarPointHz = Math.round(
     sensorsStatus.lidarPointHz ??
       (sensorsStatus.mid360PointsPerSec > 0
@@ -1266,53 +1318,85 @@ export function AlgorithmPeripheralsSection({
                 点云 {lidarPointHz} Hz · 惯导 {lidarImuHz} Hz
               </span>
             </div>
-
-            {/* Collapsible Lidar Advanced Settings */}
-            <div>
-              <button
-                type="button"
-                onClick={() => setLidarAdvOpen((prev) => !prev)}
-                className={ADV_TOGGLE_CLASS}
-                data-lidar-advanced-toggle
-              >
-                {lidarAdvOpen ? '高级设置 ▴' : '高级设置 ▾'}
-              </button>
-
-              {lidarAdvOpen && (
-                <div className={`mt-1 ${ADV_PANEL_CLASS}`} data-lidar-advanced-panel>
-                  <div className="grid grid-cols-[96px_1fr] items-center gap-1.5">
-                    <span className="text-[10.5px] text-[#B4C6DA]">主机 IP</span>
-                    <input
-                      type="text"
-                      placeholder="自动探测"
-                      value={lidarTargetHostDraft}
-                      onChange={(e) => setLidarTargetHostDraft(e.target.value)}
-                      onBlur={commitLidarTargetHost}
-                      onKeyDown={handleCommitOnEnter(commitLidarTargetHost)}
-                      className={INPUT_CLASS}
-                    />
-                  </div>
-                  <div className="grid grid-cols-[96px_1fr] items-center gap-1.5">
-                    <span className="text-[10.5px] text-[#B4C6DA]">雷达 IP</span>
-                    <input type="text" readOnly value={lidarIp} className={READONLY_INPUT_CLASS} />
-                  </div>
-                  <div className="grid grid-cols-[96px_1fr] items-center gap-1.5">
-                    <span className="text-[10.5px] text-[#B4C6DA]">测距噪声 (mm)</span>
-                    <input
-                      type="text"
-                      inputMode="decimal"
-                      value={lidarNoiseDraft}
-                      onChange={(e) => setLidarNoiseDraft(e.target.value)}
-                      onBlur={commitLidarNoise}
-                      onKeyDown={handleCommitOnEnter(commitLidarNoise)}
-                      className={INPUT_CLASS}
-                    />
-                  </div>
-                </div>
-              )}
-            </div>
           </div>
         )}
+
+        {/* Conditional Lidar Error Row (visible even when OFF so user can recover immediately) */}
+        {lidarPending === null && resolvedLidarError && (
+          <div className="text-[10.5px] text-[#F4C461] leading-snug break-words" data-lidar-error-row>
+            {resolvedLidarError}
+          </div>
+        )}
+
+        {/* Collapsible Lidar Advanced Settings (always accessible so rejected IPs never deadlock UI) */}
+        <div>
+          <button
+            type="button"
+            disabled={!unlocked}
+            onClick={() => setLidarAdvOpen((prev) => !prev)}
+            className={ADV_TOGGLE_CLASS}
+            data-lidar-advanced-toggle
+          >
+            {lidarAdvOpen ? '高级设置 ▴' : '高级设置 ▾'}
+          </button>
+
+          {lidarAdvOpen && (
+            <div className={`mt-1 ${ADV_PANEL_CLASS}`} data-lidar-advanced-panel>
+              <div className="grid grid-cols-[96px_1fr] items-center gap-1.5">
+                <span className="text-[10.5px] text-[#B4C6DA]">主机 IP</span>
+                <input
+                  type="text"
+                  disabled={!unlocked}
+                  placeholder="留空自动（127.0.0.1）"
+                  value={lidarTargetHostDraft}
+                  onChange={(e) => setLidarTargetHostDraft(e.target.value)}
+                  onBlur={commitLidarHosts}
+                  onKeyDown={handleCommitOnEnter(commitLidarHosts)}
+                  className={INPUT_CLASS}
+                  data-lidar-target-host-input
+                />
+              </div>
+              <div className="grid grid-cols-[96px_1fr] items-center gap-1.5">
+                <span className="text-[10.5px] text-[#B4C6DA]">雷达 IP</span>
+                <input
+                  type="text"
+                  disabled={!unlocked}
+                  placeholder="留空自动（127.0.0.101）"
+                  value={lidarSourceHostDraft}
+                  onChange={(e) => setLidarSourceHostDraft(e.target.value)}
+                  onBlur={commitLidarHosts}
+                  onKeyDown={handleCommitOnEnter(commitLidarHosts)}
+                  className={INPUT_CLASS}
+                  data-lidar-source-host-input
+                />
+              </div>
+              <div className="grid grid-cols-[96px_1fr] items-center gap-1.5">
+                <span className="text-[10.5px] text-[#B4C6DA]">测距噪声 (mm)</span>
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  disabled={!unlocked}
+                  value={lidarNoiseDraft}
+                  onChange={(e) => setLidarNoiseDraft(e.target.value)}
+                  onBlur={commitLidarNoise}
+                  onKeyDown={handleCommitOnEnter(commitLidarNoise)}
+                  className={INPUT_CLASS}
+                />
+              </div>
+              <div className="flex items-center justify-end gap-1.5 pt-0.5">
+                <button
+                  type="button"
+                  disabled={!unlocked}
+                  onClick={resetLidarDefaults}
+                  className="h-[22px] px-2 rounded-[3px] bg-[#142338] border border-[#385371] text-[10.5px] text-[#B4C6DA] hover:text-[#EEF4FC] hover:bg-[#1B2F4B] hover:border-[#4E83B5] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                  data-lidar-reset-btn
+                >
+                  重置默认
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Transient feedback / validation notice */}

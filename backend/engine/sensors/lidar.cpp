@@ -27,7 +27,7 @@ struct Lidar::Device {
     bool ephemeral;
     Device(unsigned index, const Json &mount, const LidarRoute &route, int port, bool ephemeral) : ephemeral(ephemeral) {
         Address local = route.local;
-        if (!ephemeral && local.is_loopback()) local = Address(0x7f000065+index);
+        if (!ephemeral && !route.explicitLocal && local.is_loopback()) local = Address(0x7f000065+index);
         int offset = 0;
         for (;;) {
             try {

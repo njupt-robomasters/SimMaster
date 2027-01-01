@@ -21,7 +21,7 @@ private:
     std::unique_ptr<UsbServer> usb;
     Channels channels;
     UsbId cameraId, serialId;
-    string distro, error, protocol, videoLink, serialLink;
+    string distro, error, lidarError, protocol, videoLink, serialLink;
     Strings distros;
     Json settings = Json::object();
     bool enabled = false, cdc = false;
@@ -45,7 +45,7 @@ private:
     LidarRoute route;
     std::shared_ptr<Lidar> lidar;
     bool lidarEnabled = false;
-    string target;
+    string target, sourceHost;
     int destination = 0;
     Json snapshot;
     std::atomic<int> port{0};

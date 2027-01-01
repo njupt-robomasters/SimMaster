@@ -17,7 +17,7 @@ class Scanner {
     std::vector<int> proxies;
     std::array<State,32> queue;
     std::atomic<unsigned> head{0}, tail{0};
-    struct Sensor { Mount mount; Vec velocity{}; uint64_t last = 0; };
+    struct Sensor { Mount mount; Vec imuOffset{}; Vec velocity{}; uint64_t last = 0; };
     std::vector<Sensor> sensors;
     uint64_t slice = 0;
     bool pendingSweep = false;
@@ -29,10 +29,15 @@ public:
     void sample(const World &world, uint64_t tick, uint64_t stamp);
     bool read(std::vector<Scan> &scans);
 };
+bool usableUnicastV4(const Address &address);
+bool localIpv4(const Address &address);
 struct LidarRoute {
     Address local = loopback(), target = loopback();
+    bool explicitLocal = false;
     string distro, alias, interfaceName;
-    void open(const string &name, const string &requested, bool loopbackOnly);
+    Strings loopbackAliases;
+    void open(const string &name, const string &requestedTarget, const string &requestedSource,
+              const std::set<string> &paired, bool loopbackOnly, bool noAutoMount);
     void close(Log &log);
 };
 class Lidar {

@@ -62,6 +62,7 @@ export interface RobotSensorMountJson {
   localPose: RobotLocalPoseJson;
   fovDeg?: number;
   nearPlaneM?: number;
+  imuOffsetM?: [number, number, number];
 }
 
 export interface RobotFoldKinematicsJson {

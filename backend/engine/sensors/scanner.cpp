@@ -1,11 +1,20 @@
 #include "lidar.hpp"
 
 namespace sm {
+namespace {
+constexpr Vec defaultMid360ImuOffset{0.011, 0.02329, -0.04412};
+Vec parseImuOffset(const Json &item) {
+    if (!item.contains("imuOffsetM") || item.at("imuOffsetM").is_null()) return defaultMid360ImuOffset;
+    auto offset = vectorOf(item.at("imuOffsetM"));
+    for (double v : offset) require(std::isfinite(v), "Invalid imuOffsetM");
+    return offset;
+}
+}
 Scanner::Scanner(const World &world)
     : model(mj_copyModel(nullptr,world.model.get()),mj_deleteModel), data(mj_makeData(model.get()),mj_deleteData),
       mounts(field(world.robot.at("mounts"),"lidars",Json::array())) {
     auto m = model.get();
-    for (auto &item : mounts) sensors.push_back({Mount(m,item)});
+    for (auto &item : mounts) sensors.push_back({Mount(m,item), parseImuOffset(item)});
     for (int i=0; i<m->ngeom; ++i) {
         // Exclude the host vehicle. All field and moving prop groups remain visible.
         if (m->geom_contype[i] == 2 && m->geom_conaffinity[i] == 5) m->geom_rgba[4*i+3] = 0;
@@ -102,14 +111,16 @@ bool Scanner::read(std::vector<Scan> &scans) {
         scan.endOfSweep = endOfSweep;
         scan.points.clear();
         if (castRays) rays(sensor,scan);
-        Vec origin, linear, acceleration{};
+        Vec origin, imuArmWorld, linear, acceleration{};
         Quat rotation, inverse;
         sensor.mount.pose(d,origin,rotation);
         mju_negQuat(inverse.data(),rotation.data());
+        mju_rotVecQuat(imuArmWorld.data(),sensor.imuOffset.data(),rotation.data());
         double velocity[6];
         mj_objectVelocity(m,d,mjOBJ_XBODY,sensor.mount.body,velocity,0);
         Vec arm;
         mju_sub3(arm.data(),origin.data(),d->xpos+sensor.mount.body*3);
+        mju_addTo3(arm.data(),imuArmWorld.data());
         mju_cross(linear.data(),velocity,arm.data());
         mju_addTo3(linear.data(),velocity+3);
         if (sensor.last && slot.stamp-sensor.last < 50000000)
