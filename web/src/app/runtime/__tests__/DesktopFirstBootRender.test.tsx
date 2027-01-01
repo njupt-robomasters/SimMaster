@@ -857,10 +857,10 @@ describe('Desktop first-boot native render cold-boot fixes', () => {
     // Verify board ordering (上板 before 下板), C_BOARD -> C板, cyan-blue MCU button, and removed dialout hint
     const unsortedBoards = [
       {
-        boardId: 'down',
+        boardId: 'chassis',
         boardName: 'Chassis Board',
         role: 'c_board',
-        firmwarePath: 'down.elf',
+        firmwarePath: 'chassis.elf',
         running: true,
         simSpeedRatio: 1,
         mips: 45,
@@ -873,10 +873,10 @@ describe('Desktop first-boot native render cold-boot fixes', () => {
         faultText: null,
       },
       {
-        boardId: 'up',
+        boardId: 'gimbal',
         boardName: 'Gimbal Board',
         role: 'C_BOARD',
-        firmwarePath: 'up.elf',
+        firmwarePath: 'gimbal.elf',
         running: true,
         simSpeedRatio: 1,
         mips: 45,
@@ -889,7 +889,7 @@ describe('Desktop first-boot native render cold-boot fixes', () => {
         faultText: null,
       },
     ];
-    expect(sortMcuBoardsUpperFirst(unsortedBoards).map((b) => b.boardId)).toEqual(['up', 'down']);
+    expect(sortMcuBoardsUpperFirst(unsortedBoards).map((b) => b.boardId)).toEqual(['gimbal', 'chassis']);
 
     useAppStore.getState().patchSensorsStatus({ cdcSerialEnabled: true, cdcSerialAttached: true });
     hostEl = document.createElement('div');
@@ -916,7 +916,7 @@ describe('Desktop first-boot native render cold-boot fixes', () => {
                 cdcSerialEnabled: true,
                 serialNodes: [
                   {
-                    boardName: 'up',
+                    boardName: 'gimbal',
                     peripheralName: 'CDC1',
                     devicePath: '/dev/ttyACM0',
                     opened: true,
@@ -924,7 +924,7 @@ describe('Desktop first-boot native render cold-boot fixes', () => {
                     rxBytesPerSec: 64,
                   },
                   {
-                    boardName: 'down',
+                    boardName: 'chassis',
                     peripheralName: 'CDC1',
                     devicePath: '/dev/ttyACM1',
                     opened: false,
@@ -955,8 +955,8 @@ describe('Desktop first-boot native render cold-boot fixes', () => {
     });
 
     const cards = Array.from(hostEl.querySelectorAll('[data-mcu-board-card]'));
-    expect(cards[0]?.getAttribute('data-mcu-board-card')).toBe('up');
-    expect(cards[1]?.getAttribute('data-mcu-board-card')).toBe('down');
+    expect(cards[0]?.getAttribute('data-mcu-board-card')).toBe('gimbal');
+    expect(cards[1]?.getAttribute('data-mcu-board-card')).toBe('chassis');
     expect(cards[0]?.textContent).toContain('上板 · C板');
     expect(cards[1]?.textContent).toContain('下板 · C板');
     expect(hostEl.textContent).not.toMatch(/C_BOARD|c_board/);

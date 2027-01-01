@@ -167,7 +167,7 @@ export function buildValidPackageFiles(prefix = ''): Record<string, Uint8Array> 
   const ecu = {
     schemaVersion: 2,
     boards: [
-      { boardId: 'main', type: 'C_BOARD', mountLink: 'base_link', firmwarePath: 'local/firmware/main.elf' },
+      { boardId: 'main', type: 'C_BOARD', clockMHz: 168, mountLink: 'base_link', firmwarePath: 'local/firmware/main.elf' },
     ],
   };
 
@@ -175,7 +175,7 @@ export function buildValidPackageFiles(prefix = ''): Record<string, Uint8Array> 
     ...buildBodyFiles(prefix),
     [prefix + 'local/ecu.json']: utf8(JSON.stringify(ecu)),
     [prefix + 'local/firmware/main.elf']: new Uint8Array(readFileSync(
-      resolve(__dirname, '../../../../../assets/robots/wheel_leg/local/firmware/up.elf'),
+      resolve(__dirname, '../../../../../assets/robots/wheel_leg/local/firmware/gimbal.elf'),
     )),
   };
 }

@@ -68,8 +68,8 @@ it('rejects reverse dependencies, mixed owners, misplaced firmware and a missing
   ecu.path = 'robots/tunnel_sentry/local/config.json';
   expect(() => indexManifest(mixed)).toThrow('Invalid local robot bundle');
   const foreign = manifest();
-  foreign.files.find(file => file.path.endsWith('/firmware/up.elf'))!.path =
-    'robots/tunnel_sentry/local/firmware/up.elf';
+  foreign.files.find(file => file.path.endsWith('/firmware/gimbal.elf'))!.path =
+    'robots/tunnel_sentry/local/firmware/gimbal.elf';
   expect(() => indexManifest(foreign)).toThrow('Invalid local robot bundle');
   for (const path of ['ecu.json', 'firmware/link.elf', 'model/module.elf', 'local/config.json']) {
     const flat = manifest();

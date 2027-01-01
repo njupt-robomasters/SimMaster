@@ -929,12 +929,12 @@ describe('LocalEngineClient & SMIC framing', () => {
       ]);
       expect(seenTimeoutMs).toEqual([]);
       await client.mcuStartHil({ arenaId: 'lab_flat', profileId: 'wheel_leg', robotId: 3 });
-      await client.mcuLoadFirmware({ profileId: 'wheel_leg', boardId: 'up', firmwarePath: 'C:\\fw\\up.elf' });
+      await client.mcuLoadFirmware({ profileId: 'wheel_leg', boardId: 'gimbal', firmwarePath: 'C:\\fw\\gimbal.elf' });
       expect(seenTimeoutMs).toEqual([MCU_LONG_REQUEST_TIMEOUT_MS, MCU_LONG_REQUEST_TIMEOUT_MS]);
       expect(MCU_LONG_REQUEST_TIMEOUT_MS).toBe(35_000);
 
-      await client.mcuRestoreDefaultFirmware('up');
-      await client.mcuClearStorage('up');
+      await client.mcuRestoreDefaultFirmware('gimbal');
+      await client.mcuClearStorage('gimbal');
       const wsl = await client.sensorsWslList();
       expect(wsl.distros).toEqual(['Ubuntu-22.04', 'Ubuntu-24.04']);
       expect(client.getSnapshot().sensors?.availableWslDistros).toEqual(['Ubuntu-22.04', 'Ubuntu-24.04']);
@@ -953,8 +953,8 @@ describe('LocalEngineClient & SMIC framing', () => {
 
       const resetPayloads = sentJson.filter((m) => m.type === 'mcu.resetBoard').map((m) => m.payload);
       expect(resetPayloads).toEqual([
-        { boardId: 'up', action: 'Restore' },
-        { boardId: 'up', action: 'Clear' },
+        { boardId: 'gimbal', action: 'Restore' },
+        { boardId: 'gimbal', action: 'Clear' },
       ]);
       const mid360Env = sentJson.find((m) => m.type === 'sensors.mid360Frame');
       expect(mid360Env).toBeDefined();

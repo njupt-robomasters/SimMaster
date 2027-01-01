@@ -22,7 +22,6 @@ export function formatSerialBoardLabel(boardName: string, peripheralName?: strin
     if (!trimmed) return '';
     const normalized = trimmed.toLowerCase();
     if (
-      normalized === 'up' ||
       normalized === 'upper' ||
       normalized === 'upper board' ||
       normalized === 'gimbal' ||
@@ -33,7 +32,6 @@ export function formatSerialBoardLabel(boardName: string, peripheralName?: strin
       return '上板';
     }
     if (
-      normalized === 'down' ||
       normalized === 'lower' ||
       normalized === 'lower board' ||
       normalized === 'chassis' ||
@@ -47,11 +45,11 @@ export function formatSerialBoardLabel(boardName: string, peripheralName?: strin
       return '主控板';
     }
     return trimmed.replace(
-      /^(up|upper|gimbal|turret|down|lower|chassis|base|main)\b/i,
+      /^(upper|gimbal|turret|lower|chassis|base|main)\b/i,
       (tok) => {
         const k = tok.toLowerCase();
-        if (k === 'up' || k === 'upper' || k === 'gimbal' || k === 'turret') return '上板';
-        if (k === 'down' || k === 'lower' || k === 'chassis' || k === 'base') return '下板';
+        if (k === 'upper' || k === 'gimbal' || k === 'turret') return '上板';
+        if (k === 'lower' || k === 'chassis' || k === 'base') return '下板';
         return '主控板';
       },
     );

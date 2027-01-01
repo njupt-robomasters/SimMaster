@@ -449,10 +449,10 @@ describe('Clean-Slate Version Update, MCU Runtime Telemetry & Zero-Freeze Robot 
     st.setSelectedProfileId('wheel_leg');
     st.setMcuBoards([
       {
-        boardId: 'up',
+        boardId: 'gimbal',
         boardName: 'Gimbal Board',
         role: 'C_BOARD',
-        firmwarePath: 'up.elf',
+        firmwarePath: 'gimbal.elf',
         running: true,
         simSpeedRatio: 0.99,
         mips: 42,

@@ -82,10 +82,10 @@ const MOCK_WELCOME: EngineWelcomePayload = {
   },
   mcuBoards: [
     {
-      boardId: 'up',
+      boardId: 'gimbal',
       boardName: 'Upper Board',
       role: 'C_BOARD',
-      firmwarePath: 'local/firmware/up.elf',
+      firmwarePath: 'local/firmware/gimbal.elf',
       running: true,
       simSpeedRatio: 1.0,
       mips: 42.5,

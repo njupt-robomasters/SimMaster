@@ -19,15 +19,14 @@
 └── local/                     # 可选，本机电控和算法配置
     ├── ecu.json               # 本机扩展必填，schemaVersion: 2
     ├── firmware/*.elf         # 每块板声明的出厂固件
-    ├── motors.json            # 可选，自定义电机参数库
-    └── supercaps.json         # 可选，自定义超级电容协议
+    └── drivers/*.js           # 可选，本机电机、超电、裁判中继及传动驱动
 ```
 
 `profileId` 须匹配 `^[A-Za-z0-9_-]{1,64}$`，发布目录名与它一致。资源引用必须在移除 `local/` 后仍能解析。板卡、固件、电机库和算法配置只放在 `local/`。
 
 ZIP 文件名和唯一一层外包装目录名可含中文与空格。以 `robot.json` 所在目录为根，内部资源相对路径只用 ASCII 字母、数字、`_`、`-`、`.` 与分隔符 `/`，总长最多 260 个字符，单段最多 128 个字符。各段不得以点开头或结尾，不得使用设备保留名。禁止绝对路径、`..`、软链接和大小写冲突。
 
-可用的文件扩展名为 `.json`、`.xml`、`.glb`、`.webp`、`.png`、`.jpg`、`.hdr`、`.stl`、`.obj`、`.elf`、`.bin`、`.svg`、`.txt`、`.md`。固件专用 `.elf` 只能放在 `local/firmware/`。
+可用的文件扩展名为 `.json`、`.xml`、`.glb`、`.webp`、`.png`、`.jpg`、`.hdr`、`.stl`、`.obj`、`.elf`、`.bin`、`.svg`、`.txt`、`.md`。固件专用 `.elf` 只能放在 `local/firmware/`。设备驱动 `.js` 只放在 `local/drivers/`。
 
 ## 两种导入方式
 
@@ -123,27 +122,26 @@ Web、D3D12、Vulkan 与 Metal 会按清单为每个挂点安装共享装甲模�
 }
 ```
 
+共享后灯条 `robots/shared/rear-led.glb` 的 `localPose.xyz` 是灯窗中心，单位米，`rpyDeg` 按 ZYX 顺序组合旋转，局部 +X 指向外法线、+Y 沿灯条、+Z 向上。旧字段等价于 `xyz = localPosMm / 1000` 与 `rpyDeg = [0, -atan(tilt) * 180/π, 180]`。`inverted` 绕法线翻转 180°，`clearanceM` 沿外法线偏移。CAD 的根字段 `stripOriginalAtMounts` 默认开启，在装甲与灯条挂点包络内裁剪旧件。
+
 运行时由渲染层按 2027 `LI01` 规范自动驱动 `health_bar`（血量对称收缩、回血/复活绿条）与 `aux_led`（阵营色、4 Hz 增益白闪、8 Hz 无敌白闪、判罚/过热/断连黄亮及阵亡熄灭）。
 
 ## 本机扩展与自定义器件库
 
 参考[双板轮腿](../assets/robots/wheel_leg/local/ecu.json)或[单板哨兵](../assets/robots/tunnel_sentry/local/ecu.json)的 `local/ecu.json`。控制板通过 `mountLink` 绑定车体 MJCF 中的连杆。`boardId` 格式与 `profileId` 相同，忽略大小写后不得重复。
 
-每块板的 `firmwarePath` 均从车体根目录算起，例如 `"local/firmware/up.elf"`。文件名最长 128 个 ASCII 字符，以字母、数字、下划线或连字符开头，后续还可含点，以 `.elf` 结尾。出厂镜像须为可装入对应板卡 Flash 的小端 ARM ELF32。`local/firmware/` 只放声明的镜像。工业相机、雷达的挂点与位姿始终保留在车体，算法专用配置可随本机扩展存放。
+每块板的 `firmwarePath` 均从车体根目录算起，例如 `"local/firmware/gimbal.elf"`。文件名最长 128 个 ASCII 字符，以字母、数字、下划线或连字符开头，后续还可含点，以 `.elf` 结尾。出厂镜像须为可装入对应板卡 Flash 的小端 ARM ELF32。`local/firmware/` 只放声明的镜像。工业相机、雷达的挂点与位姿始终保留在车体，算法专用配置可随本机扩展存放。
 
 - **可选 `firmwareControls`** 声明当前随包固件的操作说明。`vt13` 以遥控器控件为键，值含 `zh-CN` 和 `en-US`。`keyboard` 按显示顺序列出 `key` 与双语 `label`，仅用于单片机模式左下底栏。无声明时不推断车型或板型。
-- **`boards`**：声明 1–32 块控制板。内置 `profile` 支持 `f407`（如 `C_BOARD`，默认 `168` MIPS）与 `h723`（如 `MC02`，默认 `45` MIPS），自研同芯板可自定义 `type` 并用可选 `mips` 覆写指令预算；通过 `imu` 声明挂载外设与零偏，通过 `serialBindings` 映射 `VT13`、`Referee` 及算法串口 `CDC1` / `CDC2`。
-- **`canLinks` / `actuators`**：使用 `boardId.bus` 互联共享总线；执行器声明 `motorType`、`protocol`、`commandId`、`feedbackId`、`reduction`、`powerPort`（`chassis` / `gimbal` / `shooter`）及反馈相位。
-- `referee` 与 `superCap` 配置裁判串口直连（`uart`）或 CAN 中继（`can_relay`）及超级电容型号。
+- 每车声明 1–32 块 `boards`。每板必填整数 `clockMHz`（1–1000），轮腿的 `gimbal` 和 `chassis` 采用 168 MHz，过洞车采用 520 MHz。`f407` 和 `h723` 默认均为 96 MIPS，可按板用 `mips` 覆写。`imu` 声明偏置，`serialBindings` 绑定 VT13、裁判与 CDC。
+- `canLinks` 连接板卡总线。`actuators` 通过 `boardId`、`canBus`、`powerPort`、减速比及反馈相位绑定硬件。`driver` 指向相对本车的 `local/drivers/*.js` 或相对机器人目录的 `shared/drivers/*.js`，例如 `shared/drivers/dji_m3508.js`。`params` 按实例覆写脚本导出的 `parameters`，电机地址用 `params.id`。大疆控制协议和器件固有量内置于驱动。
+- `referee` 支持串口和 CAN 中继。中继由 `onRefereeTx(bytes)` 切帧、`onCanRx(frame)` 还原字节。`superCap` 绑定 `shared/drivers/birdfly_supercap.js`，CAN 地址由脚本定义。
 - `launcher` 中的 `left`、`right`、`feeder` 分别引用三个不同的 `actuators[].name`。有此映射时，`robot.json` 必须有 `launcher` 几何参数。
-- `transmissions` 绑定五连杆输入端。每项的名称、`mirror`、`hip`、`knee` 须与车体同名传动和关节顺序一致。执行器的 `transmissionInput` 要覆盖 `A`、`E` 两个输入。
+- `transmissions` 的 `name`、`mirror` 与有序 `joints` 对应车体。`inputs` 逐个匹配执行器的 `transmissionInput`。轮腿使用 `shared/drivers/five_bar.js` 输出轴角与雅可比，C++ 计算广义力。
 
-### 自定义 `motors.json` 与 `supercaps.json`
+### 设备驱动
 
-在 `local/motors.json` 或 `local/supercaps.json` 中按型号键覆写或新增器件描述。内置库见 [`motors.json`](../backend/engine/boards/motors.json) 与 [`supercaps.json`](../backend/engine/boards/supercaps.json)。
-
-- **内置电机型号**：`M3508`、`M2006`、`GM6020`（`DJI_CURRENT`，支持 `voltage` 电压控表）、`DM8009`、`DM4310`（`DM_MIT`）、`RMD-L-7025`（`RMD`）、`VESC`、`EL05`。
-- **内置超电型号**：`birdfly_g474`。自定义超电支持标准/29 位扩展帧（`protocol.extended`）、`big`/`little` 字节序、使能位掩码、功率缩放与多路有符号 16 位反馈信号（`busVoltage`、`terminalVoltage`、`openCircuitVoltage`、`inputCurrent`、`outputCurrent`、`current`、`energy`、`buffer`、`targetPower`）。
+QuickJS-NG 按绑定创建独立实例。脚本导出 `create(params, mirror)`，可选导出 `parameters` 指定可覆写值。每个设备接收所属总线的完整报文，按自身协议判断 ID 和帧类型。电机实现 `onCanRx`、`effort` 和 `feedback`，报告 `spec` 中的电流、力矩和电气特性。C++ 统一解算母线电压、电容储能与内阻、限功及供电状态。参见[共享驱动](../assets/robots/shared/drivers/)和[本机中继](../assets/robots/tunnel_sentry/local/drivers/referee_can_relay.js)。
 
 ## 上线前自检清单
 

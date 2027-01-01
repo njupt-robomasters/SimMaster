@@ -25,7 +25,7 @@ markmap:
   - 唯一渲染契约：`IRenderBackend` 接收纯数据 `RenderFrameState`（右手 Z-up → 边界转 Y-up）
   - `ViewportHandoff` 在同一个显示循环内预备候选画布。预热必须在异步等待前还原渲染目标。只有当前场地、尺寸与画布的首帧确认才能解除冻结。输入宿主与模拟状态在切换期间保留。
   - [Three.js 后端](../web/src/render/MODULE.md) 的 `three/` 管理设备、预热和后处理，`industrial/` 管理低曝光自瞄相机与 `SMIC` 推流。WebGPU 优先，失败后回退 WebGL2。
-  - `model/` 负责文件与贴图解码，`scene/` 组装场地、场馆和道具，`rig/` 同步机器人骨骼与装甲。
+  - `model/` 负责文件与贴图解码，`scene/` 组装场地、场馆和道具，`rig/` 按挂点组装共享装甲、后灯与测速热量条。碰撞体透视从物理快照和装甲命中面生成。
   - `RenderShmBackend`：`RenderProtocolClient` 通过 [Render Protocol v2](../proto/render-v2.md) 控制本机原生渲染。Electron 直读 `SMFB` 共享内存，浏览器优先用 WebCodecs 解码 WS 上传来的 H.264/HEVC，无硬件支持时接收 BGRA8。两种传输共用首帧相机序号和切换代次
   - 预留槽位：`wgpu-native`
 - **物理与 2027 裁判 (`src/sim/`)**
@@ -69,7 +69,7 @@ markmap:
   - 仅主控可修改状态。`control.takeover` 交接时撤销旧资产凭据和渲染票据，返回新快照。各连接独立订阅 100 Hz 示波器。
   - `core/` 校验板卡与战车包。主控按 SHA-256 上传缺失文件，物理与渲染共用已提交的资产视图。`localRobotIds` 限定本机单片机仿真需要的车型，房间不传送扩展。
 - `mcu/` 和 `physics/` 每 1 ms 并行派发 Wire v7 时间片，仲裁 CAN，调用 MuJoCo 3.17.0 C API，推进 UART、VT13、裁判串口和电源。WS 同步遥测，Electron 可读 SMP1 双槽位姿。
-  - `boards/*.board.json` 描述芯片、存储、总线和 IRQ。`local/ecu.json` 将设备绑定到车体，固件在 `local/firmware/`。每板一个 [QEMU 9.2.4 ARM TCG](../backend/qemu-mcu/MODULE.md) 进程。
+  - `boards/*.board.json` 描述芯片、存储、总线和 IRQ。`local/ecu.json` 指定主频、接线与驱动，固件在 `local/firmware/`。QuickJS-NG 执行本机与共享设备脚本，C++ 求解供电、能量与动力学。每板一个 [QEMU 9.2.4 ARM TCG](../backend/qemu-mcu/MODULE.md) 进程。
   - `openocd/` 对接虚拟 SWD，提供 GDB `:3333`、FastTcl `:6666`。`EngineCapabilities` 按实际可用文件报告能力。
 - `sensors/` 以 USB/IP 1.1.1 接入海康 U3V、UVC 1.1 和 CDC。引擎内置挂载管理。Windows 自动反连 WSL2，Linux 直接挂本机内核。
   - 设备开流才采集。原生副相机经共享内存交给引擎，Three.js 通过 `SMIC` 输入。图像和串口以采样到发完的时间计延迟。
@@ -86,7 +86,7 @@ markmap:
 - **Proto3 单源 (`proto/`)**：`common` / `room` / `match` / `combat` / `envelope`，握手强校验构建版本；`scripts/gen-proto.mjs` 同步生成 TS 描述符，本地引擎的 WS 契约见 `scripts/engine-contract.mjs`
 - **共享压缩资产 (`assets/`)**：`scripts/assets/build-assets.mjs` 压制（Meshopt 14-bit + WebP，无损 `floor-print.png`，`audio/` 禁压缩，单文件 `≤ 25 MiB`，SHA-256 `manifest.json`）
 - **离线 CAD 管线 (`cad/`)**：Python + OCCT 从官方 2027 STEP（7V7 V1.1.0）生成 GLB / 小地图 / MJCF 碰撞体（`cad/raw/` 不入库）
-- **2027 装甲**：`cad/scripts/lib/armor.py` 从基地实体提取 `textures/armor-module.glb`，按 `scripts/assets/armor-2027.json` 生成 `textures/armor-matrix.png`。渲染端依 `mounts.armor` 挂载。场地屏面与命中判定共用 `web/src/sim/combat/armorMounts.json`。
+- **2027 装甲**：`cad/scripts/lib/armor.py` 从基地实体提取 `robots/shared/armor-module.glb`，按 `scripts/assets/armor-2027.json` 生成 `robots/shared/armor-matrix.png`。渲染端依 `mounts.armor` 与 `mounts.rearLed` 挂载装甲和 `rear-led.glb`。场地 PBR 收在 `arenas/shared/`，场馆自带贴图，界面图标由 Vite 打包。场地屏面与命中判定共用 `web/src/sim/combat/armorMounts.json`。
 
 ## 6. 工具链、CI 与开源协作 (`scripts/`, `.github/`)
 - **双端统一 CLI**：`SimMaster.ps1` / `SimMaster.sh`
@@ -96,7 +96,7 @@ markmap:
 - `build qemu` 只编译 `arm-softmmu`。上游缓存在 `tools/cache/qemu/`，输出到 `build/qemu/<rid>/`，配套源码归档按成品指纹校验
 - [工具脚本](../scripts/MODULE.md) 通过 `native-toolchain.mjs` 统一发现编译器、生成器与编译缓存，`render-staging.mjs` 校验平台二进制与可执行权限。
 - [ci.yml](../.github/workflows/ci.yml) 接收面向 `master` 或 `refactor/**` 基线的 PR、`master` 推送和手动验证。普通分支推送不自动构建。`scripts/ci-path-filter.mjs` 先按路径划分 Web、Engine、render 和 MCU，再计算打包依赖。`CI Gate` 汇总所选任务。
-- [站点统计](../functions/MODULE.md) 由 Pages 接收心跳，按加盐哈希汇总访客。独立的 SQLite Durable Object 维护会话和日活。
+- [站点统计](../functions/MODULE.md) 由 Pages 转发设备心跳。Durable Object 内存统计在线人数，SQLite 保存盐与每日访客哈希。正式版标签先更新统计 Worker 再部署 Pages。
 - [_build-web.yml](../.github/workflows/_build-web.yml) 从 `scripts/ci-check.mjs` 选择类型、构建与核心单测，将已测 Web 产物与版本戳共享给预览和打包。[_preview-web.yml](../.github/workflows/_preview-web.yml) 在 Web 变更时部署 Cloudflare Pages，同仓 PR 原地更新短哈希链接，合入后部署 Pages `canary` 分支并刷新 `canary.simmaster.app`。
 - [_build-native.yml](../.github/workflows/_build-native.yml) 默认按 `windows-x64`、`linux-x64` 构建、测试并按需打包，`macos-arm64` 仅在显式指定时启用（仓库变量 `INCLUDE_MACOS=true`、PR 标签 `include-macos` 或手动 `workflow_dispatch`）。PR 预览包按路径或本次修订已有的 `package-preview` 标签生成。合入的 Git 树与已验收的同仓 PR 一致且验收记录有效时，跳过重复打包。
 - [release.yml](../.github/workflows/release.yml) 仅由 `v*` 标签触发独立洁净全量构建。主版本默认发布 Web 与 Windows/Linux 共 5 份 ZIP（设 `INCLUDE_MACOS=true` 时含 macOS 共 7 份）及 `SHA256SUMS.txt`，随后从该版 Web ZIP 部署 Pages。

@@ -101,16 +101,16 @@ async function fixture(t) {
   };
   const ecu = {
     schemaVersion: 2,
-    boards: [{ boardId: 'ctl', type: 'demo', mountLink: 'base', firmwarePath: 'local/firmware/ctrl.elf' }],
+    boards: [{ boardId: 'ctl', type: 'demo', clockMHz: 168, mountLink: 'base', firmwarePath: 'local/firmware/ctrl.elf' }],
     actuators: [{ name: 'l' }, { name: 'r' }, { name: 'f' },
       { name: 'front', transmission: 'leg', transmissionInput: 'E' },
-      { name: 'back', transmission: 'leg', transmissionInput: 'A' }],
+      { name: 'back', transmission: 'leg', transmissionInput: 'A' }].map(motor => ({ ...motor, driver: 'local/drivers/motor.js' })),
     launcher: { left: 'l', right: 'r', feeder: 'f' },
-    transmissions: [{ name: 'leg', mirror: 1, hip: 'hip', knee: 'knee' }],
+    transmissions: [{ name: 'leg', mirror: 1, driver: 'local/drivers/link.js', joints: ['hip', 'knee'], inputs: ['A', 'E'] }],
   };
   const item = name => ({ relPath: 'robots/' + profile + '/' + name, fullPath: path.join(dir, name) });
   const base = ['robot.json', body.visualPath, body.materialsPath, body.physicsPath].map(item);
-  const local = [LOCAL_ECU, ecu.boards[0].firmwarePath, 'local/sensors/aim.bin'].map(item);
+  const local = [LOCAL_ECU, ecu.boards[0].firmwarePath, 'local/sensors/aim.bin', 'local/drivers/motor.js', 'local/drivers/link.js'].map(item);
   const save = async (name, doc) => {
     const { fullPath } = item(name);
     await fs.mkdir(path.dirname(fullPath), { recursive: true });
@@ -134,7 +134,7 @@ test('body-only profiles never create a reverse dependency on an optional extens
     bundles: full,
   };
   assert.deepEqual(publishedLocalProfiles(manifest).get(profile), new Set([
-    LOCAL_ECU, 'local/firmware/ctrl.elf', 'local/sensors/aim.bin',
+    LOCAL_ECU, 'local/firmware/ctrl.elf', 'local/sensors/aim.bin', 'local/drivers/motor.js', 'local/drivers/link.js',
   ]));
   full[id].dependencies.push(extension);
   assert.throws(() => publishedLocalProfiles(manifest), /Incorrect robot layer/);
@@ -172,7 +172,11 @@ test('ECU mapping relies on body launcher geometry, joint order and unique board
   for (const [fields, reason] of [
     [{ boards: [] }, /1\.\.32 boards/],
     [{ boards: [...ecu.boards, { ...ecu.boards[0], boardId: 'CTL' }] }, /duplicate board ID/],
+    [{ boards: [{ ...ecu.boards[0], clockMHz: 0 }] }, /clockMHz/],
+    [{ actuators: [{ ...ecu.actuators[0], driver: 'local/drivers/missing.js' }] }, /driver/],
     [{ transmissions: [{ ...ecu.transmissions[0], mirror: -1 }] }, /Transmission/],
+    [{ transmissions: [{ ...ecu.transmissions[0], inputs: ['E', 'E'] }] }, /Transmission/],
+    [{ transmissions: [{ ...ecu.transmissions[0], joints: ['knee', 'hip'] }] }, /Transmission/],
     [{ actuators: ecu.actuators.slice(0, -1) }, /Transmission/],
     [{ launcher: { ...ecu.launcher, wheelRadiusM: 1 } }, /launcher actuators/],
     [{ launcher: { ...ecu.launcher, feeder: 'unknown' } }, /launcher actuators/],

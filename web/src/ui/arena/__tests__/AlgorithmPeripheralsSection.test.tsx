@@ -113,7 +113,7 @@ class MockPeripheralsSocket implements EngineWebSocketLike {
           ...patch,
           cdcSerialAttached: Boolean(patch.cdcSerialEnabled),
           serialNodes: patch.cdcSerialEnabled
-            ? [{ boardName: 'up', peripheralName: 'CDC1', devicePath: '/dev/ttyACM0', opened: false }]
+            ? [{ boardName: 'gimbal', peripheralName: 'CDC1', devicePath: '/dev/ttyACM0', opened: false }]
             : [],
           cameraNodes: patch.enabled ? ['/dev/video0'] : [],
           lidarSourceIp: patch.mid360UdpEnabled ? '192.168.1.12' : '',
@@ -317,7 +317,7 @@ describe('AlgorithmPeripheralsSection order, defaults, integer target FPS, anti-
       usbipListening: true,
       serialNodes: [
         {
-          boardName: 'up',
+          boardName: 'gimbal',
           peripheralName: 'CDC1',
           devicePath: '/dev/ttyACM0',
           opened: false,
