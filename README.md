@@ -187,7 +187,7 @@
 - **Linux (`x64`)**：解压 `SimMaster-Desktop-<version>-linux-x64.zip`，执行 **`./SimMaster`**
 - **macOS（Apple Silicon）**：解压 `SimMaster-Desktop-<version>-macos-arm64.zip`，打开 **`SimMaster.app`**
 
-每版另提供静态站点包 `SimMaster-Web-<version>.zip` 与对应平台的 `SimMaster-QEMU-Source-<version>-<rid>.zip`。下载后可用 `SHA256SUMS.txt` 核对文件。
+每版另提供静态站点包 `SimMaster-Web-<version>.zip`。各平台共用一份 [QEMU 对应源码](https://github.com/njupt-robomasters/SimMaster/releases/tag/qemu-sources)。从版本说明或 `runtime/qemu/NOTICE` 中的直链下载 `SimMaster-QEMU-Source-<源码指纹前8位>.zip`。各下载页的 `SHA256SUMS.txt` 可用于核对文件。
 
 <sub>提示：在赛场右上角「战车与操控 → 单片机仿真」中即可一键运行出厂固件并开启虚拟 OpenOCD 调试；USB/IP 工业相机与虚拟串口挂载支持 Windows（WSL2）与原生 Linux。</sub>
 

@@ -97,9 +97,9 @@ markmap:
 - [ci.yml](../.github/workflows/ci.yml) 接收面向 `master` 或 `refactor/**` 基线的 PR、`master` 推送和手动验证。普通分支推送不自动构建。`scripts/ci-path-filter.mjs` 先按路径划分 Web、Engine、render 和 MCU，再计算打包依赖。`CI Gate` 汇总所选任务。
 - [_build-web.yml](../.github/workflows/_build-web.yml) 从 `scripts/ci-check.mjs` 选择类型、构建与核心单测，将已测 Web 产物与版本戳共享给预览和打包。[_preview-web.yml](../.github/workflows/_preview-web.yml) 在 Web 变更时部署 Cloudflare Pages，同仓 PR 原地更新短哈希链接，合入后部署 Pages `canary` 分支并刷新 `canary.simmaster.app`。
 - [_build-native.yml](../.github/workflows/_build-native.yml) 默认按 `windows-x64`、`linux-x64` 构建、测试并按需打包，`macos-arm64` 仅在显式指定时启用（仓库变量 `INCLUDE_MACOS=true`、PR 标签 `include-macos` 或手动 `workflow_dispatch`）。PR 预览包按路径或本次修订已有的 `package-preview` 标签生成。合入的 Git 树与已验收的同仓 PR 一致且验收记录有效时，跳过重复打包。
-- [release.yml](../.github/workflows/release.yml) 仅由 `v*` 标签触发独立洁净全量构建。默认核对 Web 与 Windows/Linux 共 7 份 ZIP（设 `INCLUDE_MACOS=true` 时核对含 macOS 共 10 份）及 `SHA256SUMS.txt`，发布 GitHub Release 后从该版 Web ZIP 部署 Pages。
+- [release.yml](../.github/workflows/release.yml) 仅由 `v*` 标签触发独立洁净全量构建。主版本默认发布 Web 与 Windows/Linux 共 5 份 ZIP（设 `INCLUDE_MACOS=true` 时含 macOS 共 7 份）及 `SHA256SUMS.txt`，随后从该版 Web ZIP 部署 Pages。
   - Web 一份 `SimMaster-Web-<ver>.zip`。
-  - 每个 RID 各三份 `SimMaster-Desktop-<ver>-<rid>.zip`、`SimMaster-Engine-<ver>-<rid>.zip`、`SimMaster-QEMU-Source-<ver>-<rid>.zip`。两种应用的 QEMU 声明与配套源码指纹必须一致。
+  - 每个 RID 各两份 `SimMaster-Desktop-<ver>-<rid>.zip`、`SimMaster-Engine-<ver>-<rid>.zip`。Linux 生成三平台共用的 `SimMaster-QEMU-Source-<sourceHash8>.zip`。发布前逐包比对 QEMU 声明与完整源码指纹，源码按指纹复用或上传到 `qemu-sources`，独立维护校验和。
   - 归档使用 `ZIP_DEFLATED` 级别 6，音频原样存储。桌面包的 `resources/engine/` 与独立包逐文件比对，独立引擎在含中文与空格的解压路径冷启动验收。
 
 ## 7. 架构规范与远期 RFC (`docs/`)

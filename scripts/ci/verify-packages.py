@@ -1,4 +1,4 @@
-"""Validate shipped archives and the release manifest, including architecture-specific QEMU sources."""
+"""Validate product archives and their common QEMU source distribution."""
 from hashlib import sha256
 import json
 import os
@@ -15,13 +15,55 @@ PLATFORMS = {
     'macos-arm64': ('macos', 'libmujoco.dylib'),
 }
 DIST = Path('release/dist')
+SOURCE_URL = 'https://github.com/njupt-robomasters/SimMaster/releases/download/qemu-sources/'
 SCRIPT = re.compile(r'\.(?:py[cdiowz]?|mjs|sh|bash|zsh|ps1|psm1|bat|cmd|vbs)$', re.I)
 PYTHON = re.compile(r'__pycache__|pyvenv\.cfg|pyw?\.exe|(?:lib)?pythonw?(?:\d[\d.]*[td]?)?'
                     r'(?:\.(?:exe|dll|dylib|framework|zip|so[\d.]*))?', re.I)
 
 
 def filenames(rid, version):
-    return tuple(f'SimMaster-{component}-{version}-{rid}.zip' for component in ('Desktop', 'Engine', 'QEMU-Source'))
+    return tuple(f'SimMaster-{component}-{version}-{rid}.zip' for component in ('Desktop', 'Engine'))
+
+
+def source_name(source_id):
+    return f'SimMaster-QEMU-Source-{source_id[:8]}.zip'
+
+
+def notice_id(notice):
+    lines = notice.decode().splitlines()
+    ids = [line.removeprefix('Source SHA-256 ') for line in lines if line.startswith('Source SHA-256 ')]
+    if len(ids) != 1 or not re.fullmatch(r'[0-9a-f]{64}', ids[0]):
+        raise ValueError('Invalid QEMU source fingerprint')
+    links = [line for line in lines if line.startswith('Corresponding source: ')]
+    if links != ['Corresponding source: ' + SOURCE_URL + source_name(ids[0])]:
+        raise ValueError('Incorrect QEMU source URL')
+    return ids[0]
+
+
+def verify_source(archive, source_id):
+    with ZipFile(archive) as zf:
+        manifest = json.loads(zf.read('SOURCES.json'))
+        declared = manifest.pop('id')
+        fingerprint = sha256(json.dumps(manifest, separators=(',', ':'), ensure_ascii=False).encode()).hexdigest()
+        if (fingerprint != source_id or declared != source_id or notice_id(zf.read('NOTICE')) != source_id
+                or set(manifest['platforms']) != set(PLATFORMS) or archive.name != source_name(source_id)):
+            raise ValueError('QEMU source archive does not match the packaged products')
+        names = zf.namelist()
+        if len(names) != len(set(names)) or any(i.compress_type != ZIP_DEFLATED for i in zf.infolist()):
+            raise ValueError('Duplicate or incorrectly compressed QEMU source entry')
+        required = ['BUILDING.md', 'COPYING', 'COPYING.LIB', 'scripts/build-qemu.mjs',
+                    *[f'LICENSES/{key}.txt' for key in ('dtc', 'ffi', 'glib', 'intl', 'pcre', 'pkgconf')],
+                    'backend/qemu-mcu/machine.c', 'scripts/__tests__/qemu-harness.mjs']
+        files = manifest['files']
+        if (any(name not in names or not zf.getinfo(name).file_size for name in required)
+                or {f['key'] for f in files if 'key' in f} != {'qemu', 'dtc', 'pcre', 'ffi', 'glib', 'intl', 'pkgconf'}
+                or not any(f['name'].endswith('.board.json') for f in files)
+                or not any(f['name'].endswith('.test.mjs') for f in files)):
+            raise ValueError('Missing QEMU sources')
+        for entry in files:
+            with zf.open(entry['name']) as stream:
+                if checksum(stream) != entry['sha256']:
+                    raise ValueError('QEMU source checksum mismatch for ' + entry['name'])
 
 
 def verify_runtime_paths(archive, entries):
@@ -72,6 +114,19 @@ def release_checksums(tag, excluded=()):
     for rid in platforms:
         expected.update(filenames(rid, tag))
     verify_names(expected)
+    ids = set()
+    for rid in platforms:
+        for name in filenames(rid, tag):
+            with ZipFile(DIST / name) as zf:
+                [notice] = [file for file in zf.namelist() if ('/' + file).endswith('/runtime/qemu/NOTICE')]
+                ids.add(notice_id(zf.read(notice)))
+    if len(ids) != 1:
+        raise ValueError('Platforms have different QEMU source fingerprints')
+    source_id = ids.pop()
+    verify_source(Path('release/sources') / source_name(source_id), source_id)
+    if os.getenv('GITHUB_OUTPUT'):
+        with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
+            output.write(f'source_id={source_id}\nsource_name={source_name(source_id)}\n')
     rows = []
     for name in sorted(expected):
         with (DIST / name).open('rb') as stream:
@@ -261,11 +316,16 @@ def verify_archive(archive, rid, version, standalone):
         return zf.read(runtime + 'qemu/NOTICE'), hashes
 
 
-def verify_platform(rid, version):
+def verify_platform(rid, version, mode=None):
     if os.getenv('GITHUB_REF_TYPE') == 'tag' and os.getenv('GITHUB_REF_NAME') != version:
         raise ValueError('Package name does not match the tag')
-    desktop, engine, source = filenames(rid, version)
-    expected = {desktop, engine, source}
+    if mode not in (None, '--products-only'):
+        raise ValueError(f'Unknown verification option: {mode}')
+    desktop, engine = filenames(rid, version)
+    expected = {desktop, engine}
+    if not mode:
+        [source] = DIST.glob('SimMaster-QEMU-Source-*.zip')
+        expected.add(source.name)
     web = f'SimMaster-Web-{version}.zip'
     if (DIST / web).is_file():
         expected.add(web)  # Local build all includes the static Web package.
@@ -275,23 +335,17 @@ def verify_platform(rid, version):
     if nested != standalone:
         changed = sorted(name for name in set(nested) | set(standalone) if nested.get(name) != standalone.get(name))
         raise ValueError(f'Embedded engine differs from standalone at {changed[:5]}')
-    with ZipFile(DIST / source) as zf:
-        manifest = json.loads(zf.read('SOURCES.json'))
-        notice = zf.read('NOTICE')
-        if (desktop_notice != notice or engine_notice != notice or manifest['rid'] != rid or
-                ('Source SHA-256 ' + manifest['id']) not in notice.decode().splitlines()):
-            raise ValueError('QEMU source archive does not match the packaged platform')
-        if not manifest['files']:
-            raise ValueError('Missing QEMU sources')
-        for entry in manifest['files']:
-            with zf.open(entry['name']) as stream:
-                digest = checksum(stream)
-            if digest != entry['sha256']:
-                raise ValueError('QEMU source checksum mismatch for ' + entry['name'])
+    source_id = notice_id(desktop_notice)
+    if source_id != notice_id(engine_notice):
+        raise ValueError('QEMU source fingerprints differ')
+    if not mode:
+        verify_source(source, source_id)
 
 
 if __name__ == '__main__':
-    if sys.argv[1] == '--release':
+    if sys.argv[1] == '--source':
+        verify_source(Path(sys.argv[2]), sys.argv[3])
+    elif sys.argv[1] == '--release':
         excluded = []
         args = sys.argv[3:]
         index = 0

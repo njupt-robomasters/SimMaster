@@ -39,6 +39,7 @@ jobs:
 
   publish-release:
     name: Publish GitHub Release
+    concurrency: qemu-sources-publish
     timeout-minutes: 15
     if: startsWith(github.ref, 'refs/tags/v')
     needs:
@@ -60,15 +61,18 @@ jobs:
           pattern: SimMaster-*
           path: build/archives
 
-      - name: Verify the Web ZIP and each desktop, standalone Engine and QEMU source ZIP
-        timeout-minutes: 2
+      - name: Verify all products against one cross-platform QEMU source archive
+        id: verified
+        timeout-minutes: 4
         run: |
           set -euo pipefail
-          mkdir -p release/dist
+          mkdir -p release/dist release/sources
           for artifact in build/archives/SimMaster-*; do
             # Each runner includes its own manifest. Verify before combining the release ZIPs.
             (cd "$artifact" && sha256sum --check --strict --ignore-missing SHA256SUMS.txt)
-            mv "$artifact/${artifact##*/}.zip" release/dist/
+            dest=release/dist
+            if [[ "$artifact" == build/archives/SimMaster-QEMU-Source-* ]]; then dest=release/sources; fi
+            mv "$artifact/${artifact##*/}.zip" "$dest/"
           done
           if [ "$INCLUDE_MACOS" = true ]; then
             python3 scripts/ci/verify-packages.py --release "$GITHUB_REF_NAME"
@@ -78,14 +82,58 @@ jobs:
           cd release/dist
           sha256sum --check --strict SHA256SUMS.txt
 
+      - name: Archive the exact GPL sources before publishing binaries
+        timeout-minutes: 6
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_NAME: ${{ steps.verified.outputs.source_name }}
+          SOURCE_ID: ${{ steps.verified.outputs.source_id }}
+        run: |
+          set -euo pipefail
+          if ! gh release view qemu-sources >/dev/null; then
+            gh release create qemu-sources --target "$GITHUB_SHA" --latest=false --prerelease \
+              --title 'QEMU corresponding sources' \
+              --notes 'GPL-2.0-or-later. Match the Source SHA-256 in runtime/qemu/NOTICE with SOURCES.json in the linked archive.'
+          fi
+          release_id=$(gh release view qemu-sources --json databaseId -q .databaseId)
+          list_assets() {
+            gh api --paginate "repos/$GITHUB_REPOSITORY/releases/$release_id/assets?per_page=100" \
+              --jq '.[] | select(.name | startswith("SimMaster-QEMU-Source-")) | [.name, .digest] | @tsv'
+          }
+          list_assets > build/assets.tsv
+          if cut -f1 build/assets.tsv | grep -Fx "$SOURCE_NAME"; then
+            # Validate the full fingerprint even if two sources share the short filename.
+            gh release download qemu-sources --pattern "$SOURCE_NAME" --dir build/existing
+            python3 scripts/ci/verify-packages.py --source "build/existing/$SOURCE_NAME" "$SOURCE_ID"
+          else
+            gh release upload qemu-sources "release/sources/$SOURCE_NAME"
+            list_assets > build/assets.tsv
+          fi
+          # Rebuild from the stored assets so a retry can repair an interrupted checksum upload.
+          while IFS=$'\t' read -r name digest; do
+            [[ "$name" =~ ^SimMaster-QEMU-Source-[a-f0-9]{8}\.zip$ && "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+            echo "${digest#sha256:}  $name"
+          done < build/assets.tsv > build/source-sums.txt
+          sort build/source-sums.txt > release/sources/SHA256SUMS.txt
+          grep -F "  $SOURCE_NAME" release/sources/SHA256SUMS.txt
+          gh release upload qemu-sources release/sources/SHA256SUMS.txt --clobber
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          body: |
+            **下载** · 按平台选择 Desktop 桌面客户端或 Engine 独立引擎。Web 用于自托管静态站点。使用 SHA256SUMS.txt 校验下载文件。
+
+            **QEMU · GPL-2.0-or-later** · [下载对应源码](https://github.com/njupt-robomasters/SimMaster/releases/download/qemu-sources/${{ steps.verified.outputs.source_name }})
+
+            Source SHA-256 ${{ steps.verified.outputs.source_id }}
           prerelease: ${{ contains(github.ref_name, '-') }}
           generate_release_notes: true
           fail_on_unmatched_files: true
           files: |
-            release/dist/SimMaster-*.zip
+            release/dist/SimMaster-Web-*.zip
+            release/dist/SimMaster-Desktop-*.zip
+            release/dist/SimMaster-Engine-*.zip
             release/dist/SHA256SUMS.txt
 
   deploy-cloudflare-pages:

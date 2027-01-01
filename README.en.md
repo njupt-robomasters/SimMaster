@@ -187,7 +187,7 @@ Download the portable archive for your platform from **[GitHub Releases][release
 - **Linux (`x64`)**: Extract `SimMaster-Desktop-<version>-linux-x64.zip` and run **`./SimMaster`**
 - **macOS (Apple Silicon)**: Extract `SimMaster-Desktop-<version>-macos-arm64.zip` and open **`SimMaster.app`**
 
-Each release also includes the static site in `SimMaster-Web-<version>.zip` and the corresponding source in `SimMaster-QEMU-Source-<version>-<rid>.zip` for each platform. Verify downloads against `SHA256SUMS.txt`.
+Each release also includes the static site in `SimMaster-Web-<version>.zip`. All platforms share one [QEMU source archive](https://github.com/njupt-robomasters/SimMaster/releases/tag/qemu-sources). Follow the link in the release notes or `runtime/qemu/NOTICE` to download `SimMaster-QEMU-Source-<sourceHash8>.zip`. Verify each download against `SHA256SUMS.txt` on its release page.
 
 <sub>Note: Open **Robot & Control → MCU Simulation** inside the arena to launch factory firmware and virtual OpenOCD debugging. USB/IP camera & serial mounting supports Windows (WSL2) and native Linux.</sub>
 
