@@ -10,7 +10,7 @@ export function classifyChanges(paths) {
   const touches = (...patterns) => files.some(file => patterns.some(pattern => pattern.test(file)));
   const pipeline = touches(
     /^\.github\/workflows\/(?:ci|release|_build-native)\.yml$/,
-    /^scripts\/(?:ci-path-filter\.mjs|ci\/verify-packages\.py|__tests__\/test_ci_packages\.py)$/,
+    /^scripts\/(?:ci-path-filter\.mjs|ci\/native-cache\.mjs|ci\/verify-packages\.py|__tests__\/test_ci_packages\.py)$/,
   );
   const shared = pipeline || touches(/^scripts\/ci-check\.mjs$/);
   const preview = touches(

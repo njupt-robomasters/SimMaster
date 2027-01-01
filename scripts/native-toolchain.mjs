@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { availableParallelism, totalmem } from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -37,6 +38,17 @@ export const SUPPORTED_RIDS = {
 export function detectHostRid(platform = process.platform, arch = process.arch) {
   const system = { darwin: 'macos', win32: 'windows', linux: 'linux' }[platform];
   return (system || platform) + '-' + arch;
+}
+
+/** Respect an explicit lower CMake limit and leave memory for linking and the runner. */
+export function nativeBuildJobs({
+  cpus = availableParallelism(),
+  memory = process.constrainedMemory?.() || totalmem(),
+  limit = process.env.CMAKE_BUILD_PARALLEL_LEVEL,
+} = {}) {
+  const requested = Number(limit);
+  const maxJobs = Number.isSafeInteger(requested) && requested > 0 ? Math.min(requested, 8) : 8;
+  return Math.max(1, Math.min(cpus, maxJobs, Math.floor(memory / (1.5 * 1024 ** 3))));
 }
 
 function getEnvKey(env, targetName) {
@@ -385,7 +397,7 @@ function prepareWindowsToolchain(baseEnv) {
     isMultiConfig: !useNinja,
     cCompiler: useNinja ? 'cl' : null,
     cxxCompiler: useNinja ? 'cl' : null,
-    ccache: findExecutableInEnv(['sccache.exe'], env, 'win32'),
+    ccache: baseEnv.SIMMASTER_CLEAN_BUILD === 'true' ? null : findExecutableInEnv(['sccache.exe'], env, 'win32'),
   };
 }
 
@@ -397,7 +409,7 @@ function preparePosixToolchain(baseEnv) {
   const env = { ...baseEnv };
   const cmake = findExecutableInEnv(['cmake'], env, 'linux');
   const ninja = findExecutableInEnv(['ninja'], env, 'linux');
-  const ccache = findExecutableInEnv(['ccache'], env, 'linux');
+  const ccache = env.SIMMASTER_CLEAN_BUILD === 'true' ? null : findExecutableInEnv(['ccache'], env, 'linux');
 
   const envCc = getEnvValue(env, 'CC');
   const envCxx = getEnvValue(env, 'CXX');
