@@ -2,6 +2,7 @@ import { PlayerNameUidPopover } from '@/ui/common/PlayerNameUidPopover';
 import { useMemo, useState } from 'react';
 import { ArrowRightLeft, Crown, Search, ShieldOff, UserMinus, Users } from 'lucide-react';
 import { canReceiveHostTransfer, type RoomMemberView } from '@/contracts';
+import { NAT_LABELS } from '@/i18n/networkLabels';
 import { useI18n } from '@/i18n';
 import { RoomAuthorityBadge } from './RoomAuthorityBadge';
 import { formatSeatBadge, hostTransferKey, resolveHoverMemberLinkInfo } from './roomMemberLinks';
@@ -114,7 +115,7 @@ export function RoomMembersAndAdminsSection({
           )}
           {m.natType && (
             <span data-member-nat={m.natType} className="shrink-0 text-[10px] text-[#9BB0C9] whitespace-nowrap">
-              {t('web.network.nat.' + m.natType)}
+              {t(NAT_LABELS[m.natType])}
             </span>
           )}
           {isSelf && (

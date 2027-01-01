@@ -3,6 +3,7 @@ import { strFromU8, unzipSync } from 'fflate';
 import { offlineLogger } from '@/logging';
 import { createHash } from 'node:crypto';
 import { Blob as NodeBlob } from 'node:buffer';
+import { APP_VERSION } from '@/net/ProtoCodec';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AssetLoadProgress, AssetManifest, IRenderBackend } from '@/contracts';
 import { AssetManager } from '@/assets';
@@ -219,7 +220,7 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
         expect(JSON.parse(strFromU8(zip['state/asset-cache.json']))).toMatchObject({ ...summary, status: 'ok' });
         expect(strFromU8(zip['SUMMARY.md'])).toContain(empty ? '0 bundles · 0 files · 0 B' : '4 bundles · 4 files');
         expect(JSON.parse(strFromU8(zip['state/environment.json']))).toMatchObject({
-          protocolVersion: '0.1.0', manifestVersion: '0.1.0', connectionPath: 'n/a',
+          protocolVersion: APP_VERSION, manifestVersion: '0.1.0', connectionPath: 'n/a',
         });
         const { renderStats, renderContextRevision } = useAppStore.getState();
         expect(JSON.parse(strFromU8(zip['state/runtime-state.json'])).state.render).toMatchObject({

@@ -68,6 +68,7 @@ describe('Browser engine and desktop handoff', () => {
       session: {} as never,
       assets: {} as never,
       multiplayer: {
+        getSnapshot: () => ({ roomCode: '888666' }),
         hostRoom: vi.fn().mockResolvedValue({
           roomCode: '888666', roomName: '华南测试房', members: [], rules: useAppStore.getState().lobbyRules,
           format: '7V7', hasPassword: false, arenaId: 'rmuc2027_7v7',

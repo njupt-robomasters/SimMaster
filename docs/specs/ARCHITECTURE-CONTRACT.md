@@ -116,6 +116,8 @@ MQTT Keep Alive 为 12 秒。就绪后静默 1.5 秒发一次 `PINGREQ`，满 3 
 - 平台名为 `windows-x64`、`linux-x64`、`macos-arm64`。`tools/<tool>/<platform>/` 与 `build/<module>/<platform>/` 隔离。`build/engine/<platform>/engine/` 直接成包并原样嵌入桌面资源根。挂载与诊断集成于引擎内，运行时不依赖 Python 或随包外置脚本。macOS 同时保留命令行二进制和 `SimMaster Engine.app`。
 - 独立引擎和桌面端各自使用可执行文件同级 `user_data/`。Electron 启动前将用户数据、会话、日志与缓存定位到此目录。macOS 使用 `.app` 外部同级，遇只读目录按发布版本落到 `~/Library/Application Support/SimMaster/<version>/`。`--config-dir` 可覆盖。
 
+- Linux 外设线程按需启动单个 `usbip --daemon`，以匿名管道传递经白名单校验的挂载指令。断管清理会话，认证失败后需手动重新开启外设。
+- 底盘功率沿用 `set_power_limit` 与 `chassis_power_limit_watts`。65535 W 由裁判逐车设定，Web 与 MCU 同步停用超功率熔断，重置恢复等级上限。
 - 本机 MCU 在 `mcu.startHil` 请求 `poseShmVersion: 1`。可用时 `mcu.hilStatus.poseShm` 返回会话名、版本和 `SyncJoints` 顺序。无映射时沿用 `mcu.hilPose`。示波器、功率、击发和自绘事件始终由 WS 驱动。
 - SMP1 小端 832 B。64 B 头在 0/4/8/12 存魔数、版本、槽长、关节数，28 存写入起始低 32 位，32 存发布序号 uint64。按奇偶选择两个 384 B 槽，读前后验序。槽内 0/8 为秒和 MCU 微秒，16/20 为席位和标志，24 起为 15 个 float32（位置、xyzw、线速度、角速度、云台 yaw/pitch），88 起为最多 32 个 float64 关节角。
 

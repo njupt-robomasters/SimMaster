@@ -246,6 +246,10 @@ describe('2. InputAdapter fairness enforcement (allowExtraCameras & allowRobotUp
     adapter.injectKeyUp('KeyR');
     expect(adapter.getCameraMode()).toBe(3);
     expect(camEvents).toEqual([1, 3]);
+    expect(actions).toEqual([]);
+    adapter.setCameraMode(1);
+    adapter.injectKeyDown('KeyR', 60);
+    adapter.injectKeyUp('KeyR');
     expect(actions).toEqual(['upright-robot']);
   });
 });

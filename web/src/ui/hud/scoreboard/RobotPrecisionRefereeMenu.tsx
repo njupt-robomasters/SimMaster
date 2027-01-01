@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, Crosshair, RotateCcw, UserPlus, X } from 'lucide-react';
 import type { MatchRobotSnapshot } from '@/contracts';
+import { useI18n } from '@/i18n';
 import { isReservedAerialSeat } from '@/sim/referee/RuleSet2027';
 import {
   CUSTOM_COOLING_RATE_MAX,
@@ -345,6 +346,7 @@ function DirectNumericInputRow({
   dataTestId: string;
   onCommit: (nextValue: number) => void;
 }) {
+  const { t } = useI18n();
   const [draft, setDraft] = useState(String(value));
   const [focused, setFocused] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -414,7 +416,7 @@ function DirectNumericInputRow({
       />
       {unlimitedOption && (
         <datalist id="ref-power-values">
-          <option value={max} label="无限功率" />
+          <option value={max} label={t('globalTopChrome.UnlimitedPower')} />
         </datalist>
       )}
       <button

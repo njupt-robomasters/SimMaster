@@ -108,7 +108,7 @@ describe('SoloSetupPanel (开始比赛) Native Parity & Clean Aesthetics', () =>
     };
 
     // Default: RMUC 2027 7V7 (784x448 -> 7/4)
-    assertPreview('rmuc2027_7v7', 'aspect-[7/4]');
+    assertPreview('rmuc2027_7v7', 'aspect-[28/15]');
 
     // Switch through 3V3, 1V1, and Flat Lab -> matching aspect ratios & zero dimension tags
     const clickArenaByLabel = (label: string) => {

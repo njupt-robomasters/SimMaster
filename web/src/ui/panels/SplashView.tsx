@@ -5,7 +5,6 @@ import { isElectronShell } from '@/app/PlatformShellAdapter';
 import type { BootRestoreDecision } from '@/app/SessionPersistence';
 import { AssetTransferDetails } from '@/assets/AssetLoadingOverlay';
 import { BrandLogos } from './mainMenu/MenuBrand';
-import { useSiteStatsHeartbeat } from './mainMenu/SiteStatsBadge';
 import { useI18n } from '@/i18n';
 import { ChamferPanel, ControlHintStrip, TacticalButton } from '@/ui/common';
 
@@ -82,7 +81,6 @@ export function SplashView({
   onRetry,
   className = '',
 }: SplashViewProps) {
-  useSiteStatsHeartbeat();
   const { t, language } = useI18n();
   const isEn = language === 'en-US';
   const isElectron = isElectronShell();

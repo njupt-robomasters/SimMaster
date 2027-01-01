@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Activity, Globe, RotateCcw, Save, Trash2 } from 'lucide-react';
+import { NAT_LABELS } from '@/i18n/networkLabels';
 import { useI18n } from '@/i18n';
 import { natDetector } from '@/net/NatTypeDetector';
 import { DEFAULT_STUN_SERVERS, isStunUrl, probeStun, type ProbeResult } from '@/net/StunProbe';
@@ -12,7 +13,7 @@ function StunResult({ result }: { result?: ProbeResult | null }) {
   const ipv6 = result?.mappings.find(m => m.address.includes(':'));
   if (result?.latencyMs === undefined) {
     const status = result === undefined ? 'untested' : result === null ? 'testing' : result.timedOut ? 'timedOut' : 'unreachable';
-    return <span className="text-[11px] text-[#9BB0C9]" role="status">{t('web.network.' + status)}</span>;
+    return <span className="text-[11px] text-[#9BB0C9]" role="status">{t(`web.network.${status}`)}</span>;
   }
   return (
     <div role="status" className="min-w-0 break-all font-mono text-[11px] text-[#B4C6DA]">
@@ -67,7 +68,7 @@ export function StunServers() {
         <Globe className="w-4 h-4 text-[#00B4D8]" />
         <h2 className="text-[13.5px] font-bold text-[#F1F6FC]">{t('web.network.stunTitle')}</h2>
         <span className="text-[11px] text-[#9BB0C9]" data-stun-summary>
-          {t('web.network.nat.' + (nat.testing ? 'testing' : nat.natType))}
+          {t(NAT_LABELS[nat.testing ? 'testing' : nat.natType])}
           {!nat.testing && nat.measured && ' · ' + t(nat.ipv6 ? 'web.network.hasIPv6' : 'web.network.noIPv6')}
         </span>
         <div className="flex flex-wrap gap-1.5 ml-auto">

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { landscapePoint, landscapeRect } from '@/app/PhoneViewport';
 import { X } from 'lucide-react';
 import { MinimapVisibilityMode, type ArenaId, type MatchSnapshot, type TeamSide } from '@/contracts';
 import { useI18n } from '@/i18n';
@@ -84,9 +85,10 @@ function InteractiveBigMap({
   const toWorld = (e: React.MouseEvent<SVGSVGElement>) => {
     const svg = svgRef.current;
     if (!svg) return null;
-    const b = svg.getBoundingClientRect();
-    const vx = ((e.clientX - b.left) / (b.width > 0 ? b.width : BIG_MAP_WIDTH)) * BIG_MAP_WIDTH;
-    const vy = ((e.clientY - b.top) / (b.height > 0 ? b.height : BIG_MAP_HEIGHT)) * BIG_MAP_HEIGHT;
+    const b = landscapeRect(svg.getBoundingClientRect());
+    const { x, y } = landscapePoint(e.clientX, e.clientY);
+    const vx = ((x - b.left) / (b.width > 0 ? b.width : BIG_MAP_WIDTH)) * BIG_MAP_WIDTH;
+    const vy = ((y - b.top) / (b.height > 0 ? b.height : BIG_MAP_HEIGHT)) * BIG_MAP_HEIGHT;
     return minimapPixelToWorld(vx, vy, arenaId, rect);
   };
 

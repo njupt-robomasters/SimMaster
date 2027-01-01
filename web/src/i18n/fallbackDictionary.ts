@@ -223,7 +223,6 @@ const fallbackLabels = {
   'web.recovery.leaveFailed': ['退出房间失败', 'Could not leave the room'],
   'createRoom.RoomName': ['房间名称', 'Room name'],
   'createRoom.PasswordOptional': ['房间密码（可选）', 'Password (optional)'],
-  'web.room.defaultName': ['留空使用昵称', 'Leave blank to use your nickname'],
   'web.room.optionalName': ['房间名称（可选）', 'Room name (optional)'],
   'web.room.saveName': ['保存房间名称', 'Save room name'],
   'web.room.multiplayer': ['联机房间', 'Multiplayer room'],

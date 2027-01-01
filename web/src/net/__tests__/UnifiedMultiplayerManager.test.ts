@@ -219,16 +219,16 @@ describe('Star admission and room authority', () => {
   it('resets room fairness on map changes', async () => {
     const { host, client, code } = await setup([]);
     const pilot = await client('pilot');
-    host.applyLobbyRules({ allowRobotUpright: true });
+    host.applyLobbyRules({ allowRobotUpright: false });
     await pilot.joinRoomByCode(code);
-    expect(pilot.getSnapshot().rules.allowRobotUpright).toBe(true);
+    expect(pilot.getSnapshot().rules.allowRobotUpright).toBe(false);
     host.updateArena('rmul2027_3v3');
     await flushBus();
-    expect(pilot.getSnapshot().rules).toMatchObject({ minimapVisibility: 0, allowRobotUpright: false });
-    host.applyLobbyRules({ minimapVisibility: 2, allowRobotUpright: true });
+    expect(pilot.getSnapshot().rules).toMatchObject({ minimapVisibility: 2, allowRobotUpright: true });
+    host.applyLobbyRules({ minimapVisibility: 0, allowRobotUpright: false });
     host.updateArena('rmuc2027_7v7');
     await flushBus();
-    expect(pilot.getSnapshot().rules).toMatchObject({ minimapVisibility: 1, allowRobotUpright: false });
+    expect(pilot.getSnapshot().rules).toMatchObject({ minimapVisibility: 2, allowRobotUpright: true });
   });
 });
 

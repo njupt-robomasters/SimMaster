@@ -1,4 +1,5 @@
 import { canReceiveHostTransfer, type PeerConnectionPath, type RoomMemberView } from '@/contracts';
+import { PATH_LABELS } from '@/i18n/networkLabels';
 import { createLanguageTranslator, type I18nContextValue } from '@/i18n';
 import type { ArenaHudMemberInfo } from '@/ui/hud/hudTypes';
 import { SM_THEME } from '../arenaTheme';
@@ -41,7 +42,7 @@ export function resolveHoverMemberLinkInfo(
 ) {
   const path = member.connectionPath === 'local-host' ? 'connecting' : member.connectionPath ?? 'connecting';
   const tone = self ? 'local-host' : member.isOnline === false ? 'offline' : path;
-  const label = t('web.network.path.' + tone);
+  const label = t(PATH_LABELS[tone]);
   const color = LINKS[tone];
   const ms = self ? 0 : tone === 'offline' || tone === 'connecting' ? null : member.rttMs;
   const rtt = typeof ms === 'number' && Number.isFinite(ms) && ms >= 0 ? ms : null;

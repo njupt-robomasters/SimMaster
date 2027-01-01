@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { Lock, RefreshCw, Users } from 'lucide-react';
 import type { RoomDirectoryEntry } from '@/contracts';
+import { NAT_LABELS } from '@/i18n/networkLabels';
 import { useI18n } from '@/i18n';
 import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import { natDetector } from '@/net/NatTypeDetector';
@@ -149,7 +150,7 @@ export function RoomDirectory({ joiningKey, onJoin }: RoomDirectoryProps) {
         </div>
         <div className="inline-flex items-center gap-2 shrink-0">
           <span data-lobby-nat={nat.natType} className="text-[11px] text-[#9BB0C9]">
-            {t('web.network.nat.' + (nat.testing ? 'testing' : nat.natType))}
+            {t(NAT_LABELS[nat.testing ? 'testing' : nat.natType])}
           </span>
           <TacticalButton
             variant="ghost"

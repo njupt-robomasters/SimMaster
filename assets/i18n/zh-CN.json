@@ -1563,7 +1563,6 @@
   "web.render.rtStartup.title": "正在启动光追渲染器",
   "web.room.allowJoin": "允许新成员加入",
   "web.room.confirmSolo": "当前有 {0} 名成员在线，确认关闭联机并切回单机？",
-  "web.room.defaultName": "留空使用昵称",
   "web.room.enableMultiplayer": "开启联机",
   "web.room.multiplayer": "联机房间",
   "web.room.online": "联机中",

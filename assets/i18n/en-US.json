@@ -1563,7 +1563,6 @@
   "web.render.rtStartup.title": "Starting Ray Tracing Renderer",
   "web.room.allowJoin": "Allow new members",
   "web.room.confirmSolo": "{0} still online. Close the room and return to solo?",
-  "web.room.defaultName": "Leave blank to use your nickname",
   "web.room.enableMultiplayer": "Enable multiplayer",
   "web.room.multiplayer": "Multiplayer room",
   "web.room.online": "Online",

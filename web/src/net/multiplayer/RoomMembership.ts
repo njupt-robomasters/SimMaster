@@ -21,8 +21,11 @@ export function sanitizeLobbyRules(raw: Partial<LobbyRules>, fallback = getDefau
 }
 
 export function extractLobbyRulesFromMeta(raw: NonNullable<RoomMetaMsg['rules']>) {
-  return sanitizeLobbyRules(raw, { ...getDefaultLobbyRulesForMode('rmul2027_3v3', true),
-    allowDirectControl: false, allowManualSentryControl: false });
+  return sanitizeLobbyRules(raw, {
+    allowDirectControl: false, allowManualSentryControl: false, allowRobotUpright: false,
+    allowExtraCameras: false, showEnemyInfo: false, allowOverheadHealthBars: false,
+    allowDebugMode: false, minimapVisibility: 0,
+  });
 }
 
 export function mergeFormations(current: MatchStartingFormations, next: MatchStartingFormations, team?: 'red' | 'blue') {
