@@ -94,9 +94,15 @@ function checkBody(body, id, files) {
   for (const key of LOCAL_FIELDS) {
     if (Object.hasOwn(body, key)) throw new Error(id + '/robot.json contains local field ' + key);
   }
-  for (const sensor of [...(body.mounts?.industrialCameras ?? []), ...(body.mounts?.lidars ?? [])]) {
-    if (Object.keys(sensor).some(key => !SENSOR_FIELDS.has(key))) {
-      throw new Error('Only physical sensor mounts belong in ' + id + '/robot.json');
+  for (const kind of ['industrialCameras', 'lidars']) {
+    for (const sensor of body.mounts?.[kind] ?? []) {
+      for (const key of Object.keys(sensor)) {
+        if (SENSOR_FIELDS.has(key)) continue;
+        const offset = sensor.imuOffsetM;
+        if (kind === 'lidars' && key === 'imuOffsetM' && Array.isArray(offset) &&
+            offset.length === 3 && offset.every(Number.isFinite)) continue;
+        throw new Error('Only physical sensor mounts belong in ' + id + '/robot.json');
+      }
     }
   }
   for (const key of ['visualPath', 'materialsPath', 'physicsPath']) {

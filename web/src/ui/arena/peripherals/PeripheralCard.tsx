@@ -47,7 +47,8 @@ export function PendingBadge({ toggle }: { toggle: SensorToggle }) {
   );
 }
 
-export function PeripheralCard({ title, toggle, children }: {
+export function PeripheralCard({ title, toggle, children, footer }: {
+  footer?: ReactNode;
   title: string;
   toggle: SensorToggle;
   children: ReactNode;
@@ -62,6 +63,7 @@ export function PeripheralCard({ title, toggle, children }: {
         </div>
       )}
       {checked && children}
+      {footer}
     </div>
   );
 }

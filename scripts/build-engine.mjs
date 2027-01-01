@@ -157,6 +157,7 @@ function build(options) {
   runNative(cmake,['--build',tree,'--parallel',String(nativeBuildJobs()),'--target','install'],env);
   assembleRuntime(options);
   if (options.test) {
+    runNative(path.join(tree,'lidar_imu_test'+(platInfo.isPosix ? '' : '.exe')),[path.join(root,'assets'),path.join(output,'test-cache'),publishDir],env);
     const engine = path.join(publishDir,platInfo.engineBin);
     runNative(process.execPath,['scripts/engine-contract.mjs',engine]);
     if (fs.existsSync(path.join(publishDir,'runtime','qemu'))) runNative(process.execPath,['scripts/engine-hil.mjs',engine]);

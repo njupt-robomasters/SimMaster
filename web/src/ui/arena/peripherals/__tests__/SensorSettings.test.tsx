@@ -146,7 +146,7 @@ describe('Algorithm peripheral settings drafts', () => {
   it('validates the lidar destination and noise independently', () => {
     toggle('lidar');
     const [ip, source, noise] = fields('lidar');
-    expect(source.readOnly).toBe(true);
+    expect(source.readOnly).toBe(false);
     edit(noise, '51');
     edit(ip, '192.168.1.300');
     commit(ip);
@@ -157,6 +157,6 @@ describe('Algorithm peripheral settings drafts', () => {
     expect(configure).not.toHaveBeenCalled();
     edit(ip, ' ');
     commit(ip);
-    expect(configure).toHaveBeenCalledExactlyOnceWith({ mid360TargetHost: '' });
+    expect(configure).toHaveBeenCalledExactlyOnceWith({ mid360TargetHost: '', mid360SourceHost: '' });
   });
 });

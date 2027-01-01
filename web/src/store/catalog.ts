@@ -82,12 +82,14 @@ export const DEFAULT_SENSORS_STATUS: SensorsBridgeStatus = {
   cdcSerialEnabled: false,
   cdcSerialAttached: false,
   mid360UdpEnabled: false,
+  mid360SourceHost: '',
   mid360TargetHost: '127.0.0.1',
   mid360TargetPort: 56301,
   mid360PointsPerSec: 0,
   selectedWslDistro: 'Ubuntu',
   availableWslDistros: ['Ubuntu'],
   lastError: null,
+  lidarError: null,
 };
 
 export const DEFAULT_FPS_CAP = 60;

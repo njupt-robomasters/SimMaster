@@ -39,12 +39,14 @@ function validLocalPose(value: unknown): value is RobotLocalPoseJson {
     isVec3Array(value.xyz) && (value.rpyDeg === undefined || isVec3Array(value.rpyDeg));
 }
 
-function validSensors(value: unknown, maxFovDeg: number) {
+function validSensors(value: unknown, kind: 'industrialCameras' | 'lidars') {
+  const maxFovDeg = kind === 'lidars' ? 360 : 179;
   if (value === undefined) return true;
   if (!Array.isArray(value)) return false;
   const ids = new Set<string>();
   for (const mount of value) {
-    if (!isRecord(mount) || Object.keys(mount).some(key => !SENSOR_FIELDS.has(key)) ||
+    if (!isRecord(mount) || Object.keys(mount).some(key =>
+        !SENSOR_FIELDS.has(key) && !(kind === 'lidars' && key === 'imuOffsetM' && isVec3Array(mount.imuOffsetM))) ||
         !isNonEmptyString(mount.id) || ids.has(mount.id) || !isNonEmptyString(mount.mountLink) ||
         !validLocalPose(mount.localPose) || (mount.fovDeg !== undefined && !isFiniteNumber(mount.fovDeg, 1, maxFovDeg)) ||
         (mount.nearPlaneM !== undefined && !positive(mount.nearPlaneM))) return false;
@@ -155,8 +157,8 @@ function validateManifestSchema(raw: unknown, errors: RobotZipValidationIssue[])
   req(isRecord(tpv) && isNonEmptyString(tpv.mountLink) && positive(tpv.distanceM) &&
     isFiniteNumber(tpv.heightOffsetM) && isFiniteNumber(tpv.lookAheadHeightM) &&
     isFiniteNumber(tpv.fovDeg, 1, 179), 'invalid mounts.tpv');
-  req(validSensors(mounts.industrialCameras, 179), 'invalid mounts.industrialCameras');
-  req(validSensors(mounts.lidars, 360), 'invalid mounts.lidars');
+  req(validSensors(mounts.industrialCameras, 'industrialCameras'), 'invalid mounts.industrialCameras');
+  req(validSensors(mounts.lidars, 'lidars'), 'invalid mounts.lidars');
   req(rearLed === undefined || (isRecord(rearLed) && isNonEmptyString(rearLed.mountLink) &&
     isVec3Array(rearLed.localPosMm)), 'invalid mounts.rearLed');
   return errors.length === 0;

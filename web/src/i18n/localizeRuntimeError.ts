@@ -35,6 +35,14 @@ const ERROR_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
   [/request\s+dismissed|authentication\s+dismissed/i, '已取消系统权限授权'],
   [/no\s+authentication\s+agent|not\s+authorized|\bpkexec\b/i, '系统权限授权失败，请确认桌面认证代理可用后重试'],
   [/sudo:.*password\s+is\s+required/i, '需要管理员权限，请在桌面图形会话中通过 pkexec 授权挂载'],
+  [/mid-?360 requires a paired lan peer/i, '目标主机 IP 未配对且不属于本机地址；本机虚拟雷达请同时填写雷达 IP 与主机 IP，或留空使用回环地址'],
+  [/virtual host ip conflicts with an active lan subnet/i, '虚拟主机 IP 与当前物理网卡网段冲突，请更换为未占用的网段或先完成配对'],
+  [/only loopback lidar targets are allowed/i, '当前模式仅允许使用回环地址（127.x.x.x）'],
+  [/cannot bind non-local source ip for paired lan peer/i, '向已配对局域网主机发送时，雷达 IP 必须为空或本机已有地址'],
+  [/virtual ip pair requires local interface addresses/i, '虚拟雷达 IP 尚未绑定到本机网卡，当前已禁用自动配置'],
+  [/virtual source ip is not assigned on a local interface/i, '虚拟雷达 IP 尚未绑定到本机网卡，请先配置本机地址或留空使用默认回环'],
+  [/invalid lidar (?:source|target|destination) (?:ip|address|host)|make_address_v4/i, '雷达或主机 IP 格式无效，请输入有效的 IPv4 单播地址或留空使用默认值'],
+  [/ip command not found|cannot query.*network/i, '无法查询或配置本机网络接口，请确认系统已安装 iproute2 工具'],
   [/wsl|usbip|usb\/ip|mid-?360|hikvision|u3v|uvc/i, '本地传感器桥接异常，请检查桌面端与环境配置'],
 
   // Network, WebSocket, Fetch, Room & Permissions

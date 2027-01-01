@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "appVersion": "0.13.0",
-  "generatedAtIso": "2027-01-01T04:55:15.748Z",
+  "generatedAtIso": "2027-01-01T14:43:29.641Z",
   "maxSingleFileBytes": 20992816,
-  "totalBytes": 95637395,
+  "totalBytes": 95637579,
   "arenas": [
     {
       "id": "rmuc2027_7v7",
@@ -162,7 +162,7 @@
       "labelKey": "robotPackage.TunnelSentry",
       "stage": 1,
       "kind": "robot",
-      "totalBytes": 8383279,
+      "totalBytes": 8383373,
       "fileCount": 10,
       "dependencies": [
         "core"
@@ -184,7 +184,7 @@
       "labelKey": "robotPackage.WheelLeggedInfantry",
       "stage": 1,
       "kind": "robot",
-      "totalBytes": 11893016,
+      "totalBytes": 11893106,
       "fileCount": 11,
       "dependencies": [
         "core"
@@ -997,8 +997,8 @@
     },
     {
       "path": "robots/tunnel_sentry/robot.json",
-      "sizeBytes": 5275,
-      "sha256": "1d0a8e88dae16c0502b6929c2757adfa3e131170b67aebf081e4f5d9689b7644",
+      "sizeBytes": 5369,
+      "sha256": "2d9d7ad3f943352672454e77c163840c28530d4117d935f045e70c7abf4a2f64",
       "contentType": "application/json",
       "bundleId": "robot_tunnel_sentry",
       "stage": 1,
@@ -1123,8 +1123,8 @@
     },
     {
       "path": "robots/wheel_leg/robot.json",
-      "sizeBytes": 5764,
-      "sha256": "1892e6b929331eedab21e357ecf743ea4bce3963a20d45d5aa9bca10aba92aaf",
+      "sizeBytes": 5854,
+      "sha256": "8d4f6a1292878ade3857cabdfa2b55963d05c38001dd78932f3633c450075bf8",
       "contentType": "application/json",
       "bundleId": "robot_wheel_leg",
       "stage": 1,

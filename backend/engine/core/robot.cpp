@@ -215,7 +215,13 @@ Json validateRobot(const fs::path &root, bool withLocal) {
         require(mounts.at(key).at("mountLink") == pitch.at("link") && (key == string_view("fpv") || offset > 1e-8), "Invalid sight attachment");
     }
     for (auto key : {"industrialCameras", "lidars"}) if (mounts.contains(key))
-        for (auto &item : mounts.at(key)) checkMount(item);
+        for (auto &item : mounts.at(key)) {
+            checkMount(item);
+            if (item.contains("imuOffsetM")) {
+                require(key == string_view("lidars"), "IMU offset requires a LiDAR mount");
+                length2(item.at("imuOffsetM"));
+            }
+        }
     int index = 0;
     for (auto &armor : mounts.at("armor")) {
         require(armor.at("id") == index++ && armor.at("parentLink") == "base_link" && length2(armor.at("outwardNormalMj")) > 1e-8,

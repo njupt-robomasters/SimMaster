@@ -88,28 +88,33 @@ void Sensors::ensureWsl() {
 void Sensors::syncLidar() {
     if (!lidarEnabled) return;
     auto requested = field(settings,"mid360TargetHost");
+    auto requestedSource = field(settings,"mid360SourceHost");
     auto port = field(settings,"mid360TargetPort",56301);
-    if (!requested.empty() && !asio::ip::make_address_v4(requested).is_loopback()) {
-        bool allowed;
-        { std::lock_guard lock(gate); allowed = paired.contains(requested); }
-        if (!allowed) {
-            stopLidar();
-            lidarEnabled = false;
-            throw std::runtime_error("MID-360 requires a paired LAN peer");
-        }
+    std::set<string> currentPeers;
+    { std::lock_guard lock(gate); currentPeers = paired; }
+    if (lidar && (target!=requested || sourceHost!=requestedSource || port!=destination)) stopLidar();
+    if (lidar && route.requiresPairing && !currentPeers.contains(target)) {
+        stopLidar();
+        lidarEnabled = false;
+        throw std::runtime_error("MID-360 requires a paired LAN peer");
     }
-    if (requested.empty()) ensureWsl();
-    if (lidar && (target!=requested || port!=destination)) stopLidar();
+    if (requested.empty() && requestedSource.empty()) ensureWsl();
     if (!lidar) {
         target = requested;
+        sourceHost = requestedSource;
         destination = port;
         try {
-            route.open(distro,target,opts.ephemeralSensors);
+            route.open(distro,target,sourceHost,currentPeers,opts.loopbackOnly,opts.noAutoMount);
             auto next = std::make_shared<Lidar>(log,route,port,opts.ephemeralSensors,lidarMounts,source);
             std::lock_guard lock(gate);
             lidar = std::move(next);
         } catch (...) { route.close(log); throw; }
+        if (!field(settings,"mid360UdpEnabled",false)) {
+            settings["mid360UdpEnabled"] = true;
+            atomicWrite(file,settings.dump(2));
+        }
     }
+    lidarError.clear();
     lidar->setNoise(field(settings,"lidarNoiseMm",0.));
 }
 Json Sensors::status() { std::lock_guard guard(gate); return snapshot; }
@@ -127,7 +132,7 @@ void Sensors::update(const Json &p) {
     require(mode == "hikvision-u3v" || mode == "uvc-mjpeg","Invalid camera mode");
     next["cameraMode"] = mode;
     for (auto name : {"enabled","cdcSerialEnabled","mid360UdpEnabled"}) next[name] = field(p,name,field(next,name,false));
-    for (auto name : {"cameraSymlink","serialSymlink","selectedWslDistro","mid360TargetHost"}) {
+    for (auto name : {"cameraSymlink","serialSymlink","selectedWslDistro","mid360TargetHost","mid360SourceHost"}) {
         auto value = trim(field(p,name,field(next,name)));
         require(value.size()<=128,"Sensor option too long");
         next[name] = value;
@@ -157,12 +162,18 @@ void Sensors::update(const Json &p) {
     next["mid360TargetPort"] = field(p,"mid360TargetPort",field(next,"mid360TargetPort",56301));
     require(next.at("mid360TargetPort")>0 && next.at("mid360TargetPort")<=65535,"Invalid LiDAR destination port");
     if (auto target = field(next,"mid360TargetHost"); !target.empty())
-        parseIpv4(target, "Invalid LiDAR destination IPv4 address");
+        require(usableUnicastV4(parseIpv4(target,"Invalid LiDAR destination IPv4 address")), "Invalid LiDAR target IP");
+    if (auto host = field(next,"mid360SourceHost"); !host.empty())
+        require(usableUnicastV4(parseIpv4(host,"Invalid LiDAR source IP")), "Invalid LiDAR source IP");
     int requested = opts.ephemeralSensors ? 0 : field(p,"usbipPort",wantedPort);
     require(unsigned(requested)<=65535,"Invalid USB/IP port");
     auto selected = trim(field(p,"selectedWslDistro",distro.empty() ? field(next,"selectedWslDistro") : distro));
     if (selected.empty() && !distros.empty()) selected = distros.front();
     next["selectedWslDistro"] = selected;
+    // Commit the enable flag only after the new route binds successfully.
+    if (field(next,"mid360UdpEnabled",false) && (!lidar || selected != distro ||
+        target != field(next,"mid360TargetHost") || sourceHost != field(next,"mid360SourceHost") ||
+        destination != field(next,"mid360TargetPort",56301)) && !p.empty()) next["mid360UdpEnabled"] = false;
     if (next != settings && !p.empty()) atomicWrite(file,next.dump(2));
     if (selected != distro || (usb && requested && requested != wantedPort && usb->port()!=requested)) {
         stopLidar(); remove(1); remove(2); usb.reset(); mounts.hold(distro,false);
@@ -318,8 +329,10 @@ Json Sensors::describe() {
         {"serialNodes",nodes},{"cdcSerialAttached",serial && serial->attached},{"cdcSerialEnabled",cdc},
         {"serialVendorProduct",cdcId.vidPid},{"serialDeviceName",cdcId.product},{"serialSerialNumber",cdcId.serial},
         {"serialSymlink",field(settings,"serialSymlink")},{"lastError",error.empty() ? Json(nullptr) : Json(error)},
+        {"lidarError",lidarError.empty() ? Json(nullptr) : Json(lidarError)},
         {"savedCameraEnabled",field(settings,"enabled",false)},{"savedCdcSerialEnabled",field(settings,"cdcSerialEnabled",false)},
         {"savedMid360UdpEnabled",field(settings,"mid360UdpEnabled",false)},{"mid360UdpEnabled",false},
+        {"mid360SourceHost",field(settings,"mid360SourceHost")},
         {"mid360TargetHost",lidar ? route.target.to_string() : field(settings,"mid360TargetHost","127.0.0.1")},
         {"mid360TargetPort",field(settings,"mid360TargetPort",56301)},
         {"mid360PointsPerSec",0},{"lidarSourceIp",""},{"lidarPointHz",0},{"lidarImuHz",0},{"lidarNoiseMm",field(settings,"lidarNoiseMm",0.)}};
@@ -371,8 +384,13 @@ void Sensors::loop(std::stop_token stop) {
         bool changed = rebound || channels != next;
         bool due = Clock::now() >= nextStatus;
         if (cmd.type.empty() && !changed && !due && revision == current) continue;
+        const bool touchesLidar = cmd.type == "sensors.configure" &&
+            (cmd.payload.contains("mid360SourceHost") || cmd.payload.contains("mid360TargetHost") ||
+             cmd.payload.contains("mid360TargetPort") || cmd.payload.contains("mid360UdpEnabled") ||
+             cmd.payload.contains("lidarNoiseMm"));
         try {
             if (!cmd.type.empty()) error.clear();
+            if (touchesLidar) lidarError.clear();
             if (rebound && lidar) stopLidar();
             if (cmd.type == "sensors.wslList") list();
             if (cmd.type == "sensors.configure") update(cmd.payload);
@@ -387,10 +405,14 @@ void Sensors::loop(std::stop_token stop) {
                     auto message = trim(e.what());
                     if (message.empty()) message = "MID-360 failed";
                     log.write("SENSORS",message,true);
+                    if (lidar) stopLidar();
+                    lidarError = message;
                     failure = std::move(message);
-#ifndef _WIN32
                     lidarEnabled = false;
-#endif
+                    if (field(settings,"mid360UdpEnabled",false)) {
+                        settings["mid360UdpEnabled"] = false;
+                        atomicWrite(file,settings.dump(2));
+                    }
                 }
                 if (!usb && !lidar) mounts.hold(distro,false);
                 if (!failure.empty()) {
@@ -402,6 +424,7 @@ void Sensors::loop(std::stop_token stop) {
             }
         } catch (const std::exception &e) {
             error = trim(e.what());
+            if (touchesLidar) lidarError = error;
             log.write("SENSORS",error,true);
             channels = next;
             nextRetry = Clock::now()+3s;

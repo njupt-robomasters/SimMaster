@@ -318,6 +318,7 @@ export interface SensorsConfigurePayload {
   cameraFps?: number | null;
   selectedWslDistro?: string | null;
   mid360UdpEnabled?: boolean | null;
+  mid360SourceHost?: string | null;
   mid360TargetHost?: string | null;
   mid360TargetPort?: number | null;
   cdcSerialEnabled?: boolean | null;

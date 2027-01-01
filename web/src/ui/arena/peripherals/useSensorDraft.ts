@@ -26,8 +26,9 @@ export function useSensorDraft<T>(source: T, format: (source: T) => string = Str
 
 export type SensorDraft = ReturnType<typeof useSensorDraft>;
 
-export function useAdvancedSettings() {
+export function useAdvancedSettings(error?: string) {
   const [open, setOpen] = useState(false);
+  useEffect(() => { if (error) setOpen(true); }, [error]);
   return { open, toggle: () => setOpen((prev) => !prev) };
 }
 
