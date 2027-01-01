@@ -1,5 +1,6 @@
-import { Unzip, UnzipInflate, unzipSync } from 'fflate';
-import { isSafeRelativePath, type RobotZipValidationIssue } from './validation';
+import { Unzip, UnzipInflate, unzipSync, zipSync } from 'fflate';
+import { isRobotBodyPath, isRobotLocalPath, isSafeRelativePath, MAX_ASSET_BYTES } from '@/contracts/RobotAssetPaths';
+import type { RobotZipValidationIssue } from './validation';
 
 const MAX_ARCHIVE_FILES = 256;
 export const MAX_UNCOMPRESSED_BYTES = 128 * 1024 * 1024; // 128 MiB zip-bomb guard
@@ -14,7 +15,7 @@ class ZipArchiveLimitError extends Error {
 
 /**
  * Unpacks a ZIP archive with two-stage ZIP-bomb defense:
- * 1) Zero-allocation central-directory pre-flight validating EOCD, file count, paths, and declared sizes.
+ * 1) Check the central directory, entry count, paths, and declared sizes without inflating any data.
  * 2) Streaming `fflate.Unzip` + `UnzipInflate` fed in 4 KiB slices with a live emitted-byte cap so
  *    forged-header ZIP bombs abort immediately before allocating more than `maxUncompressedBytes`.
  */
@@ -24,19 +25,30 @@ function unzipWithSafetyLimits(
   maxUncompressedBytes = MAX_UNCOMPRESSED_BYTES,
 ): Record<string, Uint8Array> {
   const limitMiB = Math.round(maxUncompressedBytes / (1024 * 1024));
-  let declaredFiles = 0;
+  let declaredEntries = 0;
   let declaredBytes = 0;
+  const declaredPaths = new Set<string>();
+  const encoder = new TextEncoder();
+  if (zipBytes.length > maxUncompressedBytes) {
+    throw new ZipArchiveLimitError(`Zip archive exceeds maximum size (${limitMiB} MiB).`);
+  }
 
   unzipSync(zipBytes, {
     filter(info) {
-      if (info.name.endsWith('/')) return false;
-      declaredFiles += 1;
-      if (declaredFiles > maxFiles) {
+      if (++declaredEntries > maxFiles) {
         throw new ZipArchiveLimitError(`Zip archive exceeds maximum file limit (${maxFiles}).`);
       }
-      if (!isSafeRelativePath(info.name)) {
+      const directory = info.name.endsWith('/');
+      if (((info.attrs >>> 16) & 0xf000) === 0xa000 || encoder.encode(info.name).length > 512 ||
+          !isSafeRelativePath(directory ? info.name.slice(0, -1) : info.name)) {
         throw new ZipArchiveLimitError(`Unsafe file path in zip: '${info.name}'.`);
       }
+      if (directory) return false;
+      if (info.originalSize > MAX_ASSET_BYTES) {
+        throw new ZipArchiveLimitError(`File exceeds 25 MiB: '${info.name}'.`);
+      }
+      if (declaredPaths.has(info.name)) throw new ZipArchiveLimitError(`Duplicate file '${info.name}'.`);
+      declaredPaths.add(info.name);
       declaredBytes += info.originalSize;
       if (declaredBytes > maxUncompressedBytes) {
         throw new ZipArchiveLimitError(`Uncompressed zip size exceeds safety limit (${limitMiB} MiB).`);
@@ -44,6 +56,7 @@ function unzipWithSafetyLimits(
       return false;
     },
   });
+  const declaredFiles = declaredPaths.size;
 
   const entries: Record<string, Uint8Array> = Object.create(null);
   let streamFiles = 0;
@@ -61,6 +74,10 @@ function unzipWithSafetyLimits(
     }
     if (!isSafeRelativePath(file.name)) {
       abortError = new ZipArchiveLimitError(`Unsafe file path in zip: '${file.name}'.`);
+      return;
+    }
+    if (!declaredPaths.delete(file.name)) {
+      abortError = new ZipArchiveLimitError(`Inconsistent ZIP entry '${file.name}'.`);
       return;
     }
     if (file.compression !== 0 && file.compression !== 8) {
@@ -139,6 +156,9 @@ function unzipWithSafetyLimits(
     throw abortError;
   }
 
+  if (declaredPaths.size || Object.keys(entries).length !== declaredFiles) {
+    throw new ZipArchiveLimitError('Incomplete ZIP entries.');
+  }
   return entries;
 }
 
@@ -168,7 +188,12 @@ function normalizeArchiveEntries(
       errors.push({ stage: 'archive', severity: 'error', message: `Unsafe file path in zip: '${name}'.` });
       return { files: new Map(), rootFolderName: null };
     }
-    totalBytes += rawEntries[name].byteLength;
+    const size = rawEntries[name].byteLength;
+    if (size > MAX_ASSET_BYTES) {
+      errors.push({ stage: 'archive', severity: 'error', message: `File exceeds 25 MiB: '${name}'.` });
+      return { files: new Map(), rootFolderName: null };
+    }
+    totalBytes += size;
     if (totalBytes > MAX_UNCOMPRESSED_BYTES) {
       errors.push({
         stage: 'archive',
@@ -193,12 +218,15 @@ function normalizeArchiveEntries(
   }
 
   const prefix = rootFolderName ? `${rootFolderName}/` : '';
+  const normalized = new Set<string>();
   for (const name of rawNames) {
     const rel = prefix && name.startsWith(prefix) ? name.slice(prefix.length) : name;
-    if (!isSafeRelativePath(rel)) {
+    const key = rel.toLowerCase();
+    if (!isSafeRelativePath(rel) || normalized.has(key) || key.endsWith('/robot.json')) {
       errors.push({ stage: 'archive', severity: 'error', message: `Invalid normalized path '${rel}'.` });
       continue;
     }
+    normalized.add(key);
     files.set(rel, rawEntries[name]);
   }
 
@@ -221,5 +249,23 @@ export function readRobotArchive(zipBytes: Uint8Array, errors: RobotZipValidatio
     return null;
   }
   const archive = normalizeArchiveEntries(unzipped, errors);
-  return errors.length ? null : archive;
+  const bodyFiles = new Map<string, Uint8Array>();
+  const localFiles = new Map<string, Uint8Array>();
+  for (const [path, bytes] of archive.files) {
+    if (isRobotLocalPath(path)) {
+      localFiles.set(path, bytes);
+    } else if (isRobotBodyPath(path)) {
+      bodyFiles.set(path, bytes);
+    } else {
+      errors.push({ stage: 'archive', severity: 'error', message: `Invalid robot asset path: '${path}'.` });
+    }
+  }
+  return errors.length ? null : { ...archive, bodyFiles, localFiles };
+}
+
+/** Strip wrapper, ZIP metadata and all local files. Identical bodies yield identical archives. */
+export function packRobotBody(bodyFiles: ReadonlyMap<string, Uint8Array>): Blob {
+  const ordered = Array.from(bodyFiles.keys()).sort().map(path => [path, bodyFiles.get(path)!]);
+  const bytes = zipSync(Object.fromEntries(ordered), { level: 6, mtime: new Date(1980, 0, 1) });
+  return new Blob([new Uint8Array(bytes)], { type: 'application/zip' });
 }

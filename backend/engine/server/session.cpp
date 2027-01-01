@@ -258,7 +258,9 @@ void Session::dispatch(Peer &peer, const string &type, const Json &p, const Json
         if (hil->active()) peer.send("mcu.hilStatus", hil->status());
     } else if (type == "logs.setPolicy") log.policy(p);
     else if (type == "sim.startArena") {
-        hil->bind(assets.root(), field(p, "arenaId", arena), field(p, "profileId", profile), field(p, "robotId", robot));
+        const auto root = assets.root();
+        hil->bind(root, field(p, "arenaId", arena), field(p, "profileId", profile), field(p, "robotId", robot));
+        publishedRoot = root;
         arena = field(p, "arenaId", arena);
         profile = field(p, "profileId", profile);
         robot = field(p, "robotId", robot);
@@ -353,13 +355,18 @@ void Session::dispatchHil(Peer &peer, const string &type, const Json &p, const J
             peer.send("engine.error",{{"code","MCU_BACKEND_UNAVAILABLE"},{"message","QEMU unavailable"},{"requestType",type}},id);
             return;
         }
+        const auto root = assets.root();
         if (!field(p,"firmwarePath").empty()) {
             if (!peer.local) throw Forbidden();
-            hil->program(assets.root(),p,false);
+            hil->program(root,p,false);
         }
-        hil->start(assets.root(),p,match);
+        hil->start(root,p,match);
+        publishedRoot = root;
         arena = field(p,"arenaId",arena); robot = field(p,"robotId",robot); profile = field(p,"profileId",profile);
-    } else if (stop) hil->shutdown();
+    } else if (stop) {
+        hil->shutdown();
+        refreshAssets();
+    }
     else if (type == "mcu.resetBoard") hil->resetBoard(p);
     else if (type == "mcu.loadFirmware") {
         if (!peer.local) throw Forbidden();
@@ -369,7 +376,6 @@ void Session::dispatchHil(Peer &peer, const string &type, const Json &p, const J
     auto status = hil->status();
     if (start && status.contains("error")) log.error("MCU", "HIL startup failed: " + field(status,"error"));
     if (stop) log.write("MCU", "HIL stopped reason=request");
-    if (start) publishedRoot = assets.root();
     bindSensors();
     wasRunning = hil->active();
     if (start || stop) peer.send("mcu.hilStatus",status,id);

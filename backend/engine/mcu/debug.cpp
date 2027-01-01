@@ -1,4 +1,5 @@
 #include "hil.hpp"
+#include "core/assets.hpp"
 #include "core/elf.hpp"
 
 namespace sm {
@@ -58,7 +59,15 @@ void Hil::startDebug() {
         throw std::runtime_error("OpenOCD startup failed: " + proxy->tail());
     } catch (...) { stopDebug(); throw; }
 }
+// Reset and debug can also be requested before the first HIL start.
+void Hil::ensureBoards() {
+    if (!boards.empty()) return;
+    require(!boundRoot.empty() && identifier(profile), "No robot selected");
+    const auto ecu = validateRobot(boundRoot / "robots" / profile, true);
+    bind(boundRoot, arena, profile, robot, ecu);
+}
 void Hil::toggle(const Json &p) {
+    if (field(p, "enabled", false)) ensureBoards();
     GateGuard lock(*this);
     string target = field(p,"enabled",false) ? boards.at(boardIndex(field(p,"boardId"))).id : "";
     stopDebug();
@@ -71,6 +80,7 @@ void Hil::toggle(const Json &p) {
     }
 }
 void Hil::resetBoard(const Json &p) {
+    ensureBoards();
     GateGuard lock(*this);
     auto i = boardIndex(field(p,"boardId"));
     auto &b = boards.at(i);
@@ -98,9 +108,9 @@ void Hil::resetBoard(const Json &p) {
 void Hil::program(const fs::path &assets, const Json &p, bool restart) {
     auto profileId = field(p,"profileId",profile);
     auto boardId = field(p,"boardId");
-    require(identifier(profileId) && identifier(boardId), "Invalid board selection");
+    require(!assets.empty() && identifier(profileId) && identifier(boardId), "Invalid board selection");
     auto root = assets / "robots" / profileId;
-    const auto ecu = readJson(root / "ecu.json");
+    const auto ecu = validateRobot(root, true);
     auto &list = ecu.at("boards");
     auto it = std::find_if(list.begin(),list.end(),[&](auto &b){return lower(field(b,"boardId")) == lower(boardId);});
     require(it != list.end(), "Unknown firmware target");
@@ -110,7 +120,7 @@ void Hil::program(const fs::path &assets, const Json &p, bool restart) {
     auto elf = readFile(path);
     Flash(target.manifest).segments(elf);
     restart &= running;
-    if (profile != profileId) bind(assets,arena,profileId,robot);
+    if (profile != profileId || boards.empty() || boundRoot != assets) bind(assets,arena,profileId,robot,ecu);
     else stop();
     {
         FileLock lease(target.storage / ".lock");

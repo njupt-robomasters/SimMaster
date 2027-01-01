@@ -4,7 +4,7 @@ import {
 import { logUserAction } from '@/logging';
 import type { MultiplayerSnapshot, UnifiedMultiplayerManager } from '@/net';
 import { isRobotSeatAvailableInArena } from '@/net/sync/ArenaMapCodec';
-import { useAppStore } from '@/store';
+import { supportsRobotMcu, useAppStore } from '@/store';
 import type { AppCommandBus } from '@/store/types';
 import { beginRoomEntry } from '../RoomEntry';
 import type { RuntimeCommandRegistrarDeps, StartSoloCommandParams } from '../RuntimeCommandRegistrar';
@@ -32,6 +32,8 @@ export function buildRoomCommands(
             pre.screen === 'arena' &&
             pre.selectedTeam !== 'spectator' &&
             pre.selectedRobotId > 0 &&
+            (effectiveRules.allowDirectControl ||
+              supportsRobotMcu(pre.robotCatalog.find(robot => robot.profileId === pre.selectedProfileId))) &&
             isRobotSeatAvailableInArena(params.arenaId, pre.selectedRobotId, effectiveRules),
         );
         const initialRole: 0 | 1 = preserveSeat ? 0 : 1;

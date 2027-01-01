@@ -6,7 +6,7 @@
 - `ci-check.mjs`：本地与 GitHub Actions 共用的 CI 门禁编排器，支持 `web`/`engine`/`render`/`all` 档位、`--fast`、`--with-render` 与 `--only`。Web 已通过 tsc 时复用结果直接运行 Vite。
 - `doctor.mjs` 供根启动器 `doctor` 检查 Node/pnpm/C++20/QEMU/MuJoCo/CMake 与可开发范围。外设自检用 `SimMaster.Engine doctor`。
 - `gen-proto.mjs`：由 `proto/*.proto` 生成前端运行时描述符 `web/src/contracts/proto-descriptor.json`（`pnpm run proto:gen`）。
-- `assets/build-assets.mjs`、`assets/asset-pipeline.config.json`、`assets/asset-media.mjs`：声明式共享资产压缩管线（Meshopt 14-bit + sharp WebP，合并可选 `assets/nir905-materials.json` 标定，强制单文件 `< 25 MiB` 并生成 SHA-256 `assets/manifest.json`）。
+- `assets/build-assets.mjs` 与 `assets/asset-media.mjs` 按配置处理 Meshopt 14-bit、sharp WebP 与可选近红外标定，单文件 ≤25 MiB。`assets/robot-layers.mjs` 校验车体和可选 `local/` 并生成独立分包。`assets/published-assets.mjs` 仅复制 `assets/manifest.json` 登记且摘要匹配的文件。
 - `build-engine.mjs`：按 RID 隔离构建、测试与发布 `SimMaster.Engine` 至 `build/engine/<rid>/engine/`，并可选联动原生 `render` 构建。
 - `native-toolchain.mjs` 供 Engine、render 和 doctor 复用平台、编译器与缓存探测。`render-staging.mjs` 按平台校验成品格式和权限。
 - `build-render.mjs`：跨平台 CMake/Ninja 原生 C++17 `render`（`backend/render/CMakeLists.txt`）构建编排器，按 `windows-x64`（D3D12）/ `linux-x64`（Vulkan）/ `macos-arm64`（Metal）输出至 `build/render/<rid>/`，`--test` 同步运行 CTest。
@@ -21,7 +21,7 @@
 - `star-e2e/run.mjs` 在回环服驱动独立浏览器，切图与引擎场景显式传参。见[实测矩阵](../docs/specs/E2E-VERIFICATION-MATRIX.md)和[双口径弹道、开火许可及六席同步检查](combat/README.md)。
 - `verify-e2e.mjs` 与 `verify-e2e-engine.mjs` 用本地成品验证主控交接、相机、LAN 隔离和日志，逐张核查 `tmp/verify/run-*`。
 - `visual-parity-audit.mjs --mode full --strict --no-stitch` 用静音无头 Chrome 核验 `build/web`。`parity/` 管理回环站点、MQTT、输入与断言。省略 `--no-stitch` 时，`stitch-parity-sheets.py` 调用 `parity/sheet_*.py` 配对截图、统计亮度并拼图。
-- `__tests__/launcher-naming.test.mjs`、`__tests__/package-slim.test.mjs`：启动脚本命名与发布包精简/零泄漏回归测试。
+- `__tests__/launcher-naming.test.mjs`、`package-slim.test.mjs` 检查命名和打包。`robot-layers.test.mjs`、`desktop-runtime.test.mjs` 核对独立车体、扩展、固件覆盖与只读镜像。
 
 ## CI 与发布
 - `ci-path-filter.mjs` 用 Git 差异分域，再计算构建依赖。PR 对比合并基点到分支头，master 对比推送前后。文档跳过构建，单改 Web 仅跑 Web 门禁，合入及同仓 PR 复用产物更新 Pages。

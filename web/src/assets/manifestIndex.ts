@@ -1,6 +1,48 @@
 import type { AssetFileEntry, AssetManifest } from '@/contracts';
+import { isRobotBodyPath, isRobotLocalPath, isRobotProfileId, LOCAL_ECU_PATH } from '@/contracts/RobotAssetPaths';
 import { AssetIntegrityError, validateEntry } from './assetIntegrity';
 import { normalizeAssetPath } from './format';
+
+/** Each optional ECU has a single owner and a one-way dependency on its own body. */
+function checkRobotLayers(
+  manifest: AssetManifest,
+  filesByPath: ReadonlyMap<string, AssetFileEntry>,
+  filesByBundle: ReadonlyMap<string, readonly AssetFileEntry[]>,
+): void {
+  for (const bundle of Object.values(manifest.bundles)) {
+    if (bundle.dependencies.some(id => manifest.bundles[id]?.kind === 'robot-local')) {
+      throw new AssetIntegrityError('Unexpected dependency on local robot assets: ' + bundle.id);
+    }
+    const files = filesByBundle.get(bundle.id)!;
+    if (bundle.kind !== 'robot-local') {
+      if (files.some(file => {
+        const path = file.path.match(/^robots\/[^/]+\/(.+)$/)?.[1];
+        return path !== undefined && !isRobotBodyPath(path);
+      })) {
+        throw new AssetIntegrityError('Local robot assets in shared bundle: ' + bundle.id);
+      }
+      continue;
+    }
+    const profile = files[0]?.path.split('/', 2)[1];
+    const root = 'robots/' + profile + '/';
+    const body = filesByPath.get(root + 'robot.json');
+    if (!isRobotProfileId(profile) || !body || manifest.bundles[body.bundleId].kind !== 'robot' ||
+        bundle.dependencies.length !== 1 || bundle.dependencies[0] !== body.bundleId ||
+        filesByPath.get(root + LOCAL_ECU_PATH)?.bundleId !== bundle.id || bundle.stage !== 2 ||
+        files.some(file => !file.path.startsWith(root) || !isRobotLocalPath(file.path.slice(root.length)) ||
+          file.stage !== bundle.stage)) {
+      throw new AssetIntegrityError('Invalid local robot bundle: ' + bundle.id);
+    }
+  }
+}
+
+export function robotLocalAssets(manifest: AssetManifest, profileId: string) {
+  const root = 'robots/' + profileId + '/';
+  const ecu = manifest.files.find(file => file.path === root + LOCAL_ECU_PATH);
+  if (!ecu || manifest.bundles[ecu.bundleId]?.kind !== 'robot-local') return;
+  const body = manifest.files.find(file => file.path === root + 'robot.json');
+  if (body) return { body, ecu, key: body.sha256 + ':' + ecu.sha256 };
+}
 
 export function resolveDependencies(manifest: AssetManifest, bundleIds: readonly string[]): string[] {
   const ordered: string[] = [];
@@ -60,6 +102,7 @@ export function indexManifest(manifest: AssetManifest) {
     }
   }
   resolveDependencies(manifest, Object.keys(manifest.bundles));
+  checkRobotLayers(manifest, filesByPath, filesByBundle);
   for (const key of ['arenas', 'venues'] as const) {
     const entries = manifest[key];
     if (entries === undefined) continue;

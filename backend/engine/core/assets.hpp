@@ -11,8 +11,13 @@ class Assets {
     std::map<string, size_t> expected;
     string active, pending;
     bool overlay = false;
-    Json validate(const Json &plan) const;
-    fs::path assemble(const Json &files);
+    struct Plan {
+        Json files = Json::array();
+        std::set<string> localRobotIds;
+        string key() const;
+    };
+    Plan validate(const Json &body) const;
+    fs::path assemble(const Plan &plan);
 public:
     static constexpr size_t maxArchive = 128 << 20;
     using Authorize = std::function<void()>;
@@ -26,6 +31,10 @@ public:
     void commit(const Json &body, const Authorize &check);
 };
 const Json &boardProfile(const Json &binding);
-void validateRobot(const fs::path &root);
+// Body-only validation never opens the optional subtree. HIL requests the
+// validated ECU explicitly so binding and programming use the same manifest.
+Json validateRobot(const fs::path &root, bool withLocal);
+bool isFactoryPath(string_view relative);
+fs::path factoryFirmware(const fs::path &root, const Json &binding);
 void validateRelative(string_view path);
 } // namespace sm

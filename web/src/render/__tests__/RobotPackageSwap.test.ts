@@ -1,8 +1,10 @@
 import * as THREE from 'three';
 import { expect, it, vi } from 'vitest';
+import { robotBodyPaths, robotBodyXml } from './robotBodyFixture';
 import { RobotLedState, type RenderRobotState } from '@/contracts';
 import type { AssetModelLoader } from '../AssetModelLoader';
 import { RobotVisualRigManager } from '../RobotVisualRig';
+import { readRobotProfile } from '../rig/RobotProfile';
 
 const robot = (robotId: number, profileId = 'custom'): RenderRobotState => ({
   robotId, profileId, team: 'red', armorNumber: 3,
@@ -25,13 +27,35 @@ function source(name: string, gate?: Promise<void>) {
   const dispose = vi.fn();
   const loader = {
     loadJson: async (rel: string) => rel.endsWith('robot.json')
-      ? { mounts: { fpv: { mountLink: 'pitch_link' } } }
+      ? { profileId: rel.split('/')[1], ...robotBodyPaths, mounts: { fpv: { mountLink: 'pitch_link' } } }
       : { links: { pitch_link: { joint: 'pitch', axis: [0, 1, 0] } } },
-    loadText: async () => '', loadGlb, dispose,
+    loadText: async () => robotBodyXml, loadGlb, dispose,
     loadTexture: async () => new THREE.Texture(),
   } as unknown as AssetModelLoader;
   return { loader, loadGlb, dispose };
 }
+
+it.each(['visualPath', 'materialsPath', 'physicsPath'])('blocks a renderer dependency on local/ via %s', async field => {
+  const { loader, loadGlb } = source('custom');
+  const json = vi.spyOn(loader, 'loadJson').mockResolvedValue({
+    profileId: 'custom', ...robotBodyPaths, [field]: 'local/ecu.json',
+  });
+  const xml = vi.spyOn(loader, 'loadText');
+  await expect(readRobotProfile(loader, 4, 'custom', loader, new AbortController().signal, vi.fn()))
+    .rejects.toThrow(/body paths/);
+  expect(json).toHaveBeenCalledExactlyOnceWith('robots/custom/robot.json');
+  expect(loadGlb).not.toHaveBeenCalled();
+  expect(xml).not.toHaveBeenCalled();
+});
+
+it('propagates missing body physics during visual loading', async () => {
+  const { loader } = source('custom');
+  const xml = vi.spyOn(loader, 'loadText').mockRejectedValueOnce(new Error('missing robot XML')).mockResolvedValueOnce('');
+  const read = () => readRobotProfile(loader, 4, 'custom', loader, new AbortController().signal, vi.fn());
+  await expect(read()).rejects.toThrow('missing robot XML');
+  await expect(read()).rejects.toThrow('Empty robot XML');
+  expect(xml).toHaveBeenCalledWith('robots/custom/physics/mujoco.xml');
+});
 
 it('retires a same-ID warmup and ignores late bytes without disturbing other live robots', async () => {
   let finish!: () => void;

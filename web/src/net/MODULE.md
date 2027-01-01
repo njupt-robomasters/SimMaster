@@ -12,7 +12,7 @@
 
 ## 比赛与本机
 
-- [RoomMembership](multiplayer/RoomMembership.ts) 维护名册与房间元数据。[RoomActions](multiplayer/RoomActions.ts) 在房主侧核权、改名、切图并提交席位和规则。大厅与房内共用[房名规则](../contracts/NetworkTypes.ts)，车辆设置由本机保存。
+- [RoomMembership](multiplayer/RoomMembership.ts) 维护名册与房间元数据。[RoomActions](multiplayer/RoomActions.ts) 在房主侧核权、改名、切图并提交席位和规则。大厅与房内共用[房名规则](../contracts/NetworkTypes.ts)。选车只传合规车型 ID，各端自行提供车体，ZIP 与 MCU 扩展不进房间协议。
 - [MultiplayerStateSync](multiplayer/multiplayerStateSync.ts) 处理认证后的包。[ProtoCodec](ProtoCodec.ts) 依 [Proto3 单源](../../../proto/README.md) 编解码信封，[wire](wire/) 存放消息类型、默认值、22 字节位姿与协议版本校验 `0.13.0`。
 - [MultiplayerSessionBridge](MultiplayerSessionBridge.ts) 绑定房间、驱动四通道与后台补帧。[RoomMatchSync](sync/RoomMatchSync.ts) 在换主、切图和重置时校验代次并恢复赛况。[RoomMatchPublisher](sync/RoomMatchPublisher.ts) 按 2/10 Hz 发布[裁判快照](sync/buildMatchTick.ts)，比赛钟和音乐以房主为准。
 - [RoomRobotSync](sync/RoomRobotSync.ts) 按名册对齐远端车辆，发送 30 Hz 位姿与 10 Hz 关节。[RemoteRobotSyncAdapter](RemoteRobotSyncAdapter.ts) 对[校验后的帧](sync/poseFrameDecoder.ts)插值和短时外推。[位姿采样](remotePosePacking.ts) 对超过运动窗口的换位直接采用权威坐标，避免远车碰撞体横扫场地。

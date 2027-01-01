@@ -19,6 +19,8 @@ const available = {
   mobile: { count: 1, phoneHost: true, check: async ctx => (await import('./mobile.mjs')).mobile(ctx) },
   mobileRoom: { count: 2, phoneHost: true, check: async ctx => (await import('./mobile.mjs')).mobileRoom(ctx) },
   engineUI: { count: 2, check: async ctx => (await import('./engine.mjs')).engineUI(ctx) },
+  robotLayers: { count: 2, check: async ctx => (await import('./robot-layers.mjs')).robotLayers(ctx) },
+  robotLayerEngine: { count: 2, check: async ctx => (await import('./robot-layers.mjs')).robotLayerEngine(ctx) },
   soloMaps: { count: 1, check: maps },
   roomMaps: { count: 2, check: maps },
   trioMaps: { count: 3, check: maps },

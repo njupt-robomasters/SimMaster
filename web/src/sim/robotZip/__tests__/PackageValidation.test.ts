@@ -2,8 +2,8 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { zipSync } from 'fflate';
 import { describe, expect, it, vi } from 'vitest';
-import { loadRobotZipPackage, type RobotZipValidationIssue } from '../../RobotZipLoader';
-import { readRobotEcu } from '../manifest';
+import { loadRobotZipPackage, loadRobotZipPackageSync } from '../../RobotZipLoader';
+import { buildValidPackageFiles } from './fixtures';
 
 const encode = (text: string) => new TextEncoder().encode(text);
 
@@ -15,7 +15,7 @@ describe('robot package validation stages', () => {
       '未完成 战车/physics/mujoco.xml': encode('<mujoco><asset><mesh file="../other.stl"/></asset></mujoco>'),
       '未完成 战车/model/robot.glb': new Uint8Array(),
       '未完成 战车/model/materials.json': encode('[]'),
-      '未完成 战车/ecu.json': encode('{"schemaVersion":2,"boards":[]}'),
+      '未完成 战车/local/ecu.json': encode('{"schemaVersion":2,"boards":[]}'),
     }, { level: 6 });
     const createUrl = vi.spyOn(URL, 'createObjectURL');
     try {
@@ -27,7 +27,7 @@ describe('robot package validation stages', () => {
       expect(result.warnings.map(issue => issue.stage)).toEqual(['archive']);
       expect(result.errors.some(issue => issue.message.includes('Unsafe mesh path'))).toBe(true);
       expect([...new Set(result.errors.map(issue => issue.stage))]).toEqual([
-        'physicsPath', 'model/robot.glb', 'materialsPath', 'ecu.json',
+        'physicsPath', 'model/robot.glb', 'materialsPath', 'local/ecu.json',
       ]);
     } finally {
       createUrl.mockRestore();
@@ -35,24 +35,20 @@ describe('robot package validation stages', () => {
   });
 
   it('checks board IDs without case distinctions and separates missing firmware from invalid mount links', () => {
-    const errors: RobotZipValidationIssue[] = [];
-    const warnings: RobotZipValidationIssue[] = [];
-    const files = new Map([
-      ['ecu.json', encode(JSON.stringify({
-        schemaVersion: 2,
-        boards: [
-          { boardId: 'X', mountLink: 'base_link', firmwarePath: 'present.elf' },
-          { boardId: 'x', mountLink: 'missing', firmwarePath: 'absent.elf' },
-        ],
-      }))],
-      ['present.elf', new Uint8Array(1)],
-    ]);
-    readRobotEcu(files, new Set(['base_link']), errors, warnings);
+    const files = buildValidPackageFiles();
+    files['local/ecu.json'] = encode(JSON.stringify({
+      schemaVersion: 2,
+      boards: [
+        { boardId: 'X', type: 'A', mountLink: 'base_link', firmwarePath: 'local/firmware/main.elf' },
+        { boardId: 'x', type: 'B', mountLink: 'missing', firmwarePath: 'local/firmware/absent.elf' },
+      ],
+    }));
+    const { valid, errors, warnings } = loadRobotZipPackageSync(zipSync(files));
+    expect(valid).toBe(false);
     expect(errors.map(issue => issue.message)).toEqual([
       "Invalid or duplicate boardId 'x'.", "Invalid mountLink 'missing' in ecu.json.",
+      "Referenced firmware file 'local/firmware/absent.elf' not bundled inside zip.",
     ]);
-    expect(warnings.map(issue => issue.message)).toEqual([
-      "Referenced firmware file 'absent.elf' not bundled inside zip.",
-    ]);
+    expect(warnings).toEqual([]);
   });
 });

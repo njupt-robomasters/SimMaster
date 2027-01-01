@@ -14,6 +14,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { encodeWebp, createModelIO, compressGlb, readGlbJson } from './asset-media.mjs';
+import { collectRobotBundles, robotBundleId } from './robot-layers.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '../..');
@@ -40,14 +41,14 @@ function toPosix(relPath) {
 
 function classifyFile(relPath, bundles) {
   const [dir, id, subdir] = relPath.split('/');
-  const category = { arenas: 'arena', environments: 'venue', robots: 'robot' }[dir];
+  const category = { arenas: 'arena', environments: 'venue' }[dir];
   let bundleId = 'core';
-  if (dir === 'robots' && subdir === 'firmware' && relPath.endsWith('.elf')) {
-    bundleId = 'desktop_firmware';
+  if (dir === 'robots') {
+    bundleId = robotBundleId(id, subdir === 'local');
   } else if (category) {
     bundleId = category + '_' + id;
     if (!bundles[bundleId]) {
-      const dependencies = category === 'robot' ? ['core'] : ['core', 'shared_arena_textures'];
+      const dependencies = ['core', 'shared_arena_textures'];
       bundles[bundleId] = { kind: category, labelKey: id, stage: 1, dependencies };
     }
   } else if (dir === 'textures') {
@@ -300,6 +301,8 @@ function buildBundleIndex(files, config) {
 }
 
 async function renderAssets(srcDir, stageDir, catalog, config, calibrationOverride) {
+  const items = (await walkFiles(srcDir)).filter((file) => file.relPath !== 'manifest.json');
+  Object.assign(config.bundles, await collectRobotBundles(items));
   const previous = new Map(catalog.files?.map((entry) => [entry.path, entry]));
   const calibration = await loadNir905Calibration(DEFAULT_NIR905_PATH, calibrationOverride);
   const calibrationDir = path.resolve(REPO_ROOT, config.calibrationDir);
@@ -308,7 +311,6 @@ async function renderAssets(srcDir, stageDir, catalog, config, calibrationOverri
   const converted = new Set();
   const paths = new Set();
   const files = [];
-  const items = (await walkFiles(srcDir)).filter((file) => file.relPath !== 'manifest.json');
   // Resolve generated texture names before patching external image references in GLBs.
   const order = (name) => name.endsWith('.glb') ? 2 : Number(name.endsWith('.webp'));
   items.sort((a, b) => order(a.relPath) - order(b.relPath) || a.relPath.localeCompare(b.relPath));
@@ -322,11 +324,16 @@ async function renderAssets(srcDir, stageDir, catalog, config, calibrationOverri
     let filePath = relPath;
     let bytes = raw;
     let compression = ext === '.webp' ? 'webp' : 'none';
-    if (ext === '.glb') {
+    if (/^robots\/[^/]+\/local\//.test(relPath)) {
+      // Firmware and algorithm resources are byte-for-byte inputs to the local runtime.
+      compression = 'none';
+    } else if (ext === '.glb') {
       ({ bytes, compression } = await compressGlb(io, item, raw, config.glbCompression, converted, unchanged));
-      for (const { uri } of readGlbJson(bytes, relPath).images ?? []) {
+      const gltf = readGlbJson(bytes, relPath);
+      for (const { uri } of [...(gltf.images ?? []), ...(gltf.buffers ?? [])]) {
         if (!uri || uri.startsWith('data:')) continue;
         const resolved = path.posix.join(path.posix.dirname(relPath), decodeURIComponent(uri));
+        if (/^robots\/[^/]+\/local\//.test(resolved)) throw new Error('GLB requires private asset: ' + resolved);
         if (!paths.has(resolved)) throw new Error('Missing texture for ' + relPath + ': ' + uri);
       }
     } else if (ext === '.png' && textures.enabled && raw.length >= textures.minBytesToConvert &&

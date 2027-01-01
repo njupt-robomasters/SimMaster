@@ -13,6 +13,7 @@
 - `ArenaSceneManager.ts` 协调赛场与场馆切换。`scene/` 负责并行加载、组装、材质标定、地板标线与实验场。`ArenaEnvironmentAndLighting.ts` 与 `lighting/` 管理灯阵、阴影和环境贴图。
 - `scene/ArenaProps.ts` 挂接五类道具，`PropAssembly.ts` 求解 MJCF 关节，`assembly/`、`ArenaPropMaterials.ts` 与 `props/` 按装配和运动阶段驱动材质与灯效，`ProjectileTrailRenderer.ts` 绘制弹丸和尾迹。
 - `RobotVisualRig.ts` 按机器人 ID 同步实例。`rig/` 解析车型清单、挂载骨骼和点阵装甲，驱动 `LI01` 尾灯、头顶血条与接触阴影。
+- `rig/RobotProfile.ts` 按 [车体路径契约](../contracts/RobotAssetPaths.ts) 加载清单指定的模型、材质和 MJCF。缺失物理文件时报告加载失败，不读取车型的 `local/` 扩展。
 - `CoordinateTransform.ts`：唯一逻辑边界变换，将 MuJoCo 右手 Z-up 转为 Three.js 右手 Y-up `(x, z, -y)`。
 - `IndustrialCameraStreamer.ts` 负责工业相机推流。`industrial/` 让预览与取帧共用曝光和 ISP，处理 WebGL2 PBO 与 WebGPU 双槽读回、Bayer 转换和视频编码。`SmicPacker.ts` 封装 32 字节小端 `SMIC` 帧头。
 - `RenderShmBackend.ts` 实现光追渲染器的视口。通过 `NativeRenderHost.ts` 获取每个画布独立的会话，匹配相机与场景的首帧上传完成后才允许揭幕。

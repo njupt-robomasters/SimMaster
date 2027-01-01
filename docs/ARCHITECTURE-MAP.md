@@ -15,7 +15,7 @@ markmap:
   - [前端契约](../web/src/contracts/MODULE.md) 将引擎信封和 MCU 载荷分开定义。[国际化](../web/src/i18n/MODULE.md) 统一词典和比赛、战车通知。
   - [应用运行时](../web/src/app/MODULE.md) 由 `SimMasterRuntime` 组织启动、切图、音频和领域命令。`ArenaViewportController` 持有唯一帧循环，`runtime/viewport/` 协调场景、HUD、HIL 与相机。
   - [状态与动作](../web/src/store/MODULE.md)：`initialState` 负责冷启与重置，`useAppStore` 组合各领域动作。席位、车型与控制源一次提交，供 HIL 同步订阅
-  - [资产管理](../web/src/assets/MODULE.md) 按清单分四阶段预加载，分开管理目录、分包、单文件和持久缓存。`sim/robotZip/` 校验用户战车包的物理与外观资源。
+  - [资产管理](../web/src/assets/MODULE.md) 按清单分四阶段加载，分开管理目录、分包、单文件和持久缓存。`sim/robotZip/` 校验[车体和本机扩展](robot-package-guide.md)，为直控、观战与远端车辆提供纯车体。
   - [离线日志](../web/src/logging/MODULE.md) 分开管理写入策略、浏览器钩子和批量落盘。诊断包合并引擎记录，先脱敏再建立 `SUMMARY.md` 的首错、聚合和时间线索引。
   - 三层浏览器持久化
     - 永久身份层（IndexedDB `simmaster-identity`，清缓存与升级豁免）
@@ -66,9 +66,9 @@ markmap:
 - `server/` 的 CivetWeb 宿主默认监听 `127.0.0.1:18740..18744`，支持自定义端口和范围。桌面使用随机回环端口与私有凭据。显式开启局域网调试时，按本机网卡或网段筛选地址并独立配对。
   - [无界面示例](../examples/engine/) 通过 `/v1/session`、`/ws`、`/render` 演示外部裁判快照、QEMU HIL 和原生图像回读。
   - 仅主控可修改状态。`control.takeover` 交接时撤销旧资产凭据和渲染票据，返回新快照。各连接独立订阅 100 Hz 示波器。
-  - `core/` 校验板卡与战车包。主控按 SHA-256 上传缺失文件，物理与渲染共用已提交的资产视图。
+  - `core/` 校验板卡与战车包。主控按 SHA-256 上传缺失文件，物理与渲染共用已提交的资产视图。`localRobotIds` 限定本机单片机仿真需要的车型，房间不传送扩展。
 - `mcu/` 和 `physics/` 每 1 ms 并行派发 Wire v7 时间片，仲裁 CAN，调用 MuJoCo 3.17.0 C API，推进 UART、VT13、裁判串口和电源。WS 同步遥测，Electron 可读 SMP1 双槽位姿。
-  - `boards/*.board.json` 描述芯片、存储、总线和 IRQ。`ecu.json` 绑定设备。每板一个 [QEMU 9.2.4 ARM TCG](../backend/qemu-mcu/MODULE.md) 进程。
+  - `boards/*.board.json` 描述芯片、存储、总线和 IRQ。`local/ecu.json` 将设备绑定到车体，固件在 `local/firmware/`。每板一个 [QEMU 9.2.4 ARM TCG](../backend/qemu-mcu/MODULE.md) 进程。
   - `openocd/` 对接虚拟 SWD，提供 GDB `:3333`、FastTcl `:6666`。`EngineCapabilities` 按实际可用文件报告能力。
 - `sensors/` 以 USB/IP 1.1.1 接入海康 U3V、UVC 1.1 和 CDC。引擎内置挂载管理。Windows 自动反连 WSL2，Linux 直接挂本机内核。
   - 设备开流才采集。原生副相机经共享内存交给引擎，Three.js 通过 `SMIC` 输入。图像和串口以采样到发完的时间计延迟。
@@ -81,6 +81,7 @@ markmap:
 - **数据流**：共用 `assets/`（Meshopt + WebP），`SRF2` 传输相机、机器人、动态赛场和增量弹丸状态。渲染边界统一从 Z-up 转 Y-up，按设备能力启用光追。主相机双槽异步回读，副相机以独立节拍读取物理位姿并通过共享内存交付。比赛 HUD 归前端管理
 
 ## 5. 唯一协议与共享资产 (`proto/`, `assets/`, `cad/`)
+- [战车分层](../scripts/assets/robot-layers.mjs)按实际目录生成车体 `robot_<profileId>` 和可选本机扩展 `robot-local:<profileId>`。车体保留真实关节、发射机构几何与传感器挂点。独立 CAD 导出默认仅车体，`--include-local` 附带本机扩展。
 - **Proto3 单源 (`proto/`)**：`common` / `room` / `match` / `combat` / `envelope`，握手强校验 `0.13.0`；`scripts/gen-proto.mjs` 同步生成 TS 描述符，本地引擎的 WS 契约见 `scripts/engine-contract.mjs`
 - **共享压缩资产 (`assets/`)**：`scripts/assets/build-assets.mjs` 压制（Meshopt 14-bit + WebP，无损 `floor-print.png`，`audio/` 禁压缩，单文件 `≤ 25 MiB`，SHA-256 `manifest.json`）
 - **离线 CAD 管线 (`cad/`)**：Python + OCCT 从官方 2027 STEP（7V7 V1.1.0）生成 GLB / 小地图 / MJCF 碰撞体（`cad/raw/` 不入库）

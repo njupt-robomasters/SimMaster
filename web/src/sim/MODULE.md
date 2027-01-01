@@ -26,9 +26,12 @@ TypeScript 无头仿真核心。逻辑使用右手 Z-up、SI 单位和 2027 官�
 - `combat/BallisticsEngine.ts` 与 `autoaim/WebSimpleAutoAim.ts` 共用 17/42 mm 弹道与 111×96 mm 切角检测面。`combat/armorMounts.json` 与 CAD 共用装甲中心和法线。
 - `combat/ProjectileSweep.ts` 按扫掠范围筛选并缓存同时刻装甲变换，近场和最终验证保持 1 ms。自瞄锁定失效才扩大搜索，续解失败恢复完整搜索。
 - `combat/ProjectileRenderList.ts` 仅限制本机落地弹显示，权威弹号、失效时刻及伤害独立维护。见[战斗验收](../../../scripts/combat/README.md)及 [MID-360 905 nm 反射率模型](sensors/MODULE.md)。
-- `RobotManifestRegistry.ts` 注册战车清单。`RobotZipLoader.ts` 与 [robotZip/](robotZip/) 校验归档、Schema 和 MJCF，`robotGlb.ts` 校验内嵌 Meshopt 与骨骼。`types.ts`、`math3d.ts` 提供数据类型和空间运算。
+- `RobotManifestRegistry.ts` 读取内置 `robot.json`，与导入车共用车体校验。默认席位优先匹配 `roles` 中靠前的角色，同优先级按车型清单顺序选择。
+- `RobotZipLoader.ts` 与 [robotZip/](robotZip/) 校验归档、车体挂点、运动关节和 MJCF。`robotGlb.ts` 校验内嵌 Meshopt 与骨骼。`types.ts`、`math3d.ts` 提供数据类型和空间运算。
+- 车体保留发射轮半径与每转供弹数。可选的 `local/ecu.json` 由 `ecuManifest.ts` 校验板卡、固件和电机映射。带扩展的 ZIP 另行导出纯车体包，直控、渲染和远端位姿都只依赖车体。
 
 ## 边界与测试
 - 依赖 `@/contracts`、`@/logging`、`@/store`、`mujoco-js` 和 `fflate`。核心不依赖 `render/`、Three.js、DOM 或 React 视图。
 - 在 `web/` 运行 `pnpm exec vitest run --maxWorkers=2 src/sim/session src/sim/camera src/sim/__tests__/CameraAndAutoAim.test.ts`。完整仿真回归覆盖 `src/sim` 下各级 `__tests__/`。
+- `robotZip/__tests__/DirectBody.test.ts` 在离线 MuJoCo WASM 中用新车型 ID 驾驶两款纯车体 ZIP，禁止加载本机扩展或回退到运动学模拟。
 - `combat/ProjectileSweep` 按弹丸轨迹与装甲相对运动取接触法向速度及板面坐标，房主再以比赛代次、口径、碰撞部位与事件序号判重。见[正赛规则](../../../docs/specs/2027-RULES-AUDIT.md)。

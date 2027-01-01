@@ -1,12 +1,15 @@
 import type { ArenaId } from '@/contracts';
+import { isRobotBodyPath } from '@/contracts/RobotAssetPaths';
 import { assetManager } from '@/assets';
 import { bytesToHex, sha256Sync } from '@/identity/cryptoPrimitives';
-import type { LoadedRobotZipPackage } from '../RobotZipLoader';
 import type { RobotManifest } from '../types';
 import type { WorkerLoadSceneRequest } from './mujocoWorkerTypes';
 
 export type PhysicsAssetUrlResolver = (relPath: string) => Promise<string>;
-export type CustomPhysicsAssets = Pick<LoadedRobotZipPackage, 'robotXml' | 'collisionMeshes'>;
+export interface CustomPhysicsAssets {
+  robotXml: string;
+  collisionMeshes: Array<{ relativePath: string; bytes: Uint8Array }>;
+}
 
 // A same-ID import can replace collision geometry or motor bindings without changing MJCF text.
 // Keep a content snapshot rather than retaining a second copy of all the collision buffers.
@@ -94,8 +97,8 @@ export class PhysicsSceneAssets {
     const robotRelBase = customPhysicsAssets
       ? ''
       : `robots/${encodeURIComponent(manifest.profileId)}`;
-    const cleanPhysicsPath = customPhysicsAssets ? '' : manifest.physicsPath.replace(/^\/+/, '');
-    const robotRelPath = customPhysicsAssets ? null : `${robotRelBase}/${cleanPhysicsPath}`;
+    if (!isRobotBodyPath(manifest.physicsPath)) return { ok: false, reason: '战车物理文件路径无效' };
+    const robotRelPath = customPhysicsAssets ? null : `${robotRelBase}/${manifest.physicsPath}`;
 
     // Fetch the arena and robot MJCF files alongside the optional props include.
     const [arenaXmlResp, propsResp, robotXmlResp] = await Promise.all([
@@ -149,17 +152,13 @@ export class PhysicsSceneAssets {
         }
       }
 
-      const physicsDir = cleanPhysicsPath.includes('/')
-        ? cleanPhysicsPath.slice(0, cleanPhysicsPath.lastIndexOf('/'))
-        : '';
+      if (!meshPaths.every(isRobotBodyPath)) return { ok: false, reason: '战车碰撞网格路径无效' };
+      const physicsDir = manifest.physicsPath.slice(0, manifest.physicsPath.lastIndexOf('/') + 1);
 
       // Fetch and decode all collision .stl meshes concurrently.
       const meshResults = await Promise.all(
         meshPaths.map(async (rel) => {
-          const cleanMeshRel = rel.replace(/^\/+/, '');
-          const meshRelPath = physicsDir
-            ? `${robotRelBase}/${physicsDir}/${cleanMeshRel}`
-            : `${robotRelBase}/${cleanMeshRel}`;
+          const meshRelPath = `${robotRelBase}/${physicsDir}${rel}`;
           const meshResp = await this.fetchPhysicsAsset(meshRelPath, fetchImpl);
           if (!meshResp.ok) {
             return { ok: false as const, rel, status: meshResp.status };

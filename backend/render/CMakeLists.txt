@@ -359,7 +359,7 @@ if(BUILD_TESTING)
     add_test(NAME render_prop_snapshot COMMAND render_prop_tests
         "${SIMMASTER_REPO_ROOT}/assets/arenas/rmuc2027_7v7/physics/props.xml")
     add_executable(render_frame_tests tests/frame_decoder.cpp ipc/payload.cpp ipc/session_settings.cpp core/props.cpp core/prop_rpc.cpp)
-    target_include_directories(render_frame_tests PRIVATE . core ipc)
+    target_include_directories(render_frame_tests PRIVATE . core ipc ../common)
     target_compile_features(render_frame_tests PRIVATE cxx_std_17)
     set_property(TARGET render_frame_tests PROPERTY COMPILE_WARNING_AS_ERROR ON)
     add_test(NAME render_frame_decoder COMMAND render_frame_tests "${SIMMASTER_REPO_ROOT}/assets")

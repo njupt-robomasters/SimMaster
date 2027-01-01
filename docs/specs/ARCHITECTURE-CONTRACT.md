@@ -119,7 +119,10 @@ MQTT Keep Alive 为 12 秒。就绪后静默 1.5 秒发一次 `PINGREQ`，满 3 
 
 ## 5. 共享资产、`assets/manifest.json` 与三层浏览器存储
 - 引擎有本地 `assets/` 时直读。缺少资源时，由浏览器从已缓存的数据生成文件表。引擎和原生进程不访问外网获取资产。HTTP 请求带 Bearer 及 `X-SimMaster-Client`（当前主控的 `assetSession`）。
-- `POST /v1/assets/plan` 和 `POST /v1/assets/commit` 都接收 `{files:[{path,sha256,size}]}`。计划返回 `{missing,local,ready}`，仅对缺失内容调用 `PUT /v1/assets/blobs/{sha256}` 上传二进制文件。按实际字节和 SHA-256 校验，提交完整视图后才通知物理、传感器与渲染。重启命中缓存仍需发布视图。
+- `POST /v1/assets/plan` 和 `POST /v1/assets/commit` 都接收 `{files:[{path,sha256,size}],localRobotIds?:string[]}`。计划返回 `{missing,local,ready}`，仅对缺失内容调用 `PUT /v1/assets/blobs/{sha256}` 上传二进制文件。按实际字节和 SHA-256 校验，提交完整视图后才通知物理、传感器与渲染。重启命中缓存仍需发布视图。
+- `robots/<profileId>/robot.json` v4、`model/`、`physics/` 构成车体。真实运动关节、发射机构几何、装甲、炮口、相机与雷达挂点均归车体。`robot_<profileId>` 分包的 `kind` 为 `robot`，阶段 1，仅依赖 `core`。车体必须能脱离扩展独立加载。
+- 可选的 `local/` 保存 `ecu.json` v2、`firmware/*.elf`、器件库与算法配置。`robot-local:<profileId>` 的 `kind` 为 `robot-local`，阶段 2，仅依赖同 ID 车体，默认加载计划排除该包。板卡的 `firmwarePath` 从车体根算起。`launcher` 执行器映射引用车体几何，五连杆映射须匹配传动名称、镜像和关节。详见[机器人包契约](../robot-package-guide.md)。
+- `localRobotIds` 缺省或为空时，传入文件与 ZIP 只含车体。只有本机驾驶且启用单片机仿真的车型可加入此列表。直控、观战、预览和其他玩家的车辆无需扩展。房间仅同步车型与运动状态，各端自行安装车体，不经联机协议交换 ZIP、板卡配置或固件。
 - 自定义包按 `imports/<profileId>.zip` 投递。同名覆盖不改原文件，仅大小写不同的 ID 不可并存。本地树提交空计划会撤销覆盖。量化 GLB 中挂在父节点下的无名网格叶子共用父变换。Meshopt 的虚拟缓冲区必须由内嵌数据供给。
 - 所有运行资产由 `scripts/assets/build-assets.mjs` 声明式生成，单文件严格 `≤ 25 MiB`（`26214400` 字节）；`floor-print.png` 永久无损 PNG，`assets/audio/` 原样无损严禁压缩，新增 3D 文件使用 `<= 64` 字符纯 ASCII 短名，严禁打包官方闭源原图；C++ `render` 与 Web 共用同一套压缩 `assets/`。
 - 根 `assets/manifest.json` 同时提供 `arenas`、`venues`、`bundles` 和 `files`。`web/_headers` 与本地预览对该清单使用 `Cache-Control: no-cache`。资源记录包含相对路径、字节数、SHA-256、分包与加载阶段（`0..3`），拉取时附加 `?v=<sha8>`。材质清单 `materials.json` 保留可选 `nir905` 与 `floor-nir905.png` 槽位。

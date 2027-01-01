@@ -85,7 +85,7 @@ const MOCK_WELCOME: EngineWelcomePayload = {
       boardId: 'up',
       boardName: 'Upper Board',
       role: 'C_BOARD',
-      firmwarePath: 'firmware/up.elf',
+      firmwarePath: 'local/firmware/up.elf',
       running: true,
       simSpeedRatio: 1.0,
       mips: 42.5,

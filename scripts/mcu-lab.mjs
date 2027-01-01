@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { parseArgs as engineArgs } from './build-engine.mjs';
 import { desktopLayout } from './desktop-layout.mjs';
+import { firmwareFilename, LOCAL_ECU } from './assets/robot-layers.mjs';
 
 export const root = fileURLToPath(new URL('../', import.meta.url));
 export const readJson = file => JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -137,12 +138,13 @@ export function lab(name, extra = {}) {
   delete env.SIMMASTER_CONFIG_DIR;
   for (const scenario of scenarios) {
     const dir = join(assets, 'robots', scenario.profile);
-    const manifest = readJson(join(dir, 'ecu.json'));
+    const manifest = readJson(join(dir, LOCAL_ECU));
     scenario.motorCount = manifest.actuators.length;
-    scenario.boards = manifest.boards.map(b => ({
-      ...b, elf: firmware === '-' ? join(dir, b.firmwarePath) :
-        join(firmware, scenario.profile, path.basename(b.firmwarePath)),
-    }));
+    scenario.boards = manifest.boards.map(board => {
+      const name = firmwareFilename(board.firmwarePath);
+      const elf = firmware === '-' ? join(dir, board.firmwarePath) : join(firmware, scenario.profile, name);
+      return { ...board, elf };
+    });
     if (values.board && !scenario.boards.some(b => b.boardId === values.board))
       throw new Error(`Unknown board ${values.board} in ${scenario.profile}`);
     for (const { elf } of scenario.boards) if (!fs.existsSync(elf)) throw new Error(`Missing ${elf}`);
@@ -176,7 +178,7 @@ export function firmwareSets({ values, firmware, desk }) {
 export function scenarioImages(scenario, set) {
   if (set.dir === '-') return scenario;
   return { ...scenario, boards: scenario.boards.map(board => {
-    const elf = join(set.dir, scenario.profile, path.basename(board.firmwarePath));
+    const elf = join(set.dir, scenario.profile, firmwareFilename(board.firmwarePath));
     if (!fs.existsSync(elf)) throw new Error('Missing firmware ' + elf);
     return { ...board, elf };
   }) };

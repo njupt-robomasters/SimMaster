@@ -11,7 +11,7 @@ import { robotZipDrop } from '@/ui/common/robotZipDrop';
 import { AlgorithmPeripheralsSection } from './AlgorithmPeripheralsSection';
 import { ArenaChamferFrame, SM_THEME, TacticalActionBtn } from './arenaTheme';
 import { McuRuntimeBadge } from './McuRuntimeBadge';
-import { McuBoardList, useMcuBoardControls } from './quickSim/McuBoardList';
+import { McuBoardList } from './quickSim/McuBoardList';
 import { QuickKeyBindings, useKeyCapture } from './quickSim/QuickKeyBindings';
 import { HandheldRobot } from './quickSim/HandheldRobot';
 import { RobotProfilePicker } from './quickSim/RobotProfilePicker';
@@ -173,15 +173,12 @@ function DesktopRobotPopover({
   const { t } = useI18n();
   const importRobotZip = useAppStore((s) => s.commands.importRobotZip);
   const pushToast = useAppStore((s) => s.pushToast);
-  const mode = useControlMode(controlSourceOverride, capabilitiesOverride);
+  const mode = useControlMode(controlSourceOverride, capabilitiesOverride, profileIdOverride);
   const { controlSource, capabilities, handleWakeup, handleDownload } = mode;
   const profile = useRobotProfile(controlSource, profileIdOverride);
   const { activeRobot, selectedProfileId, selectedRobotId, isLoggedInRobot } = profile;
   const capture = useKeyCapture();
-  const boards = useMcuBoardControls({
-    selectedProfileId, canUseOpenOcd: capabilities.canUseOpenOcd, mcuRuntimeOverride, mcuBoardsOverride,
-  });
-  const sensors = useSensorBridge(capabilities.canBridgeWslSensors);
+  const sensors = useSensorBridge(controlSource === 'mcu' && capabilities.canBridgeWslSensors);
 
   return (
     <ArenaChamferFrame
@@ -224,7 +221,12 @@ function DesktopRobotPopover({
           {controlSource === 'direct' ? (
             <QuickKeyBindings capture={capture} activeRobot={activeRobot} />
           ) : (
-            <McuBoardList controls={boards} />
+            <McuBoardList
+              selectedProfileId={selectedProfileId}
+              canUseOpenOcd={capabilities.canUseOpenOcd}
+              mcuRuntimeOverride={mcuRuntimeOverride}
+              mcuBoardsOverride={mcuBoardsOverride}
+            />
           )}
         </section>
 

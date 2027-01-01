@@ -3,6 +3,7 @@ import path from 'node:path';
 import * as THREE from 'three';
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { describe, expect, it, vi } from 'vitest';
+import { robotBodyPaths, robotBodyXml } from './robotBodyFixture';
 import { RobotLedState, type RenderRobotState } from '@/contracts';
 import { buildMatchTickFromSnapshot } from '@/net/MultiplayerSessionBridge';
 import { decodeEnvelope, encodeEnvelope } from '@/net/ProtoCodec';
@@ -97,9 +98,7 @@ async function createHealthBarRigFixture(options: {
       if (rel.endsWith('robot.json')) {
         return {
           profileId,
-          visualPath: 'model/robot.glb',
-          materialsPath: 'model/materials.json',
-          physicsPath: 'physics/mujoco.xml',
+          ...robotBodyPaths,
           standingPose: { baseHeightM: 0.2, bodyHeightM: 0.568, collisionRadiusM: 0.3 },
           mounts: { rearLed: { mountLink: 'base_link', inverted: rearLedInverted } },
         };
@@ -113,7 +112,7 @@ async function createHealthBarRigFixture(options: {
       };
     }),
     loadGlb: vi.fn(async () => ({ scene: root }) as unknown as GLTF),
-    loadText: vi.fn(async () => ''),
+    loadText: vi.fn(async () => robotBodyXml),
     loadTexture: vi.fn(async () => new THREE.Texture()),
   } as unknown as AssetModelLoader;
 

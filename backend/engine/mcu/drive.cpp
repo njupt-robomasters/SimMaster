@@ -4,8 +4,9 @@ namespace sm {
 namespace {
 Json library(const Options &opts, const fs::path &root, const char *name) {
     Json contents = readJson(opts.root / "runtime" / "boards" / name);
-    if (fs::is_regular_file(root / name)) {
-        auto overrides = readJson(root / name);
+    auto path = root / "local" / name;
+    if (fs::is_regular_file(path)) {
+        auto overrides = readJson(path);
         for (auto &[key, value] : overrides.items()) contents[key].update(value);
     }
     return contents;
@@ -38,7 +39,8 @@ Drive::Drive(const Options &opts, const fs::path &root, const Json &ecu, World &
     if (ecu.contains("launcher") && ecu.at("launcher").is_object()) {
         auto &b = ecu.at("launcher");
         left = indices.at(field(b,"left")); right = indices.at(field(b,"right")); feeder = indices.at(field(b,"feeder"));
-        radius = b.at("wheelRadiusM"); shotsPerRev = b.at("shotsPerRev");
+        const auto &geometry = world.robot.at("launcher");
+        radius = geometry.at("wheelRadiusM"); shotsPerRev = geometry.at("shotsPerRev");
         require(radius > 0 && shotsPerRev > 0, "Invalid launcher geometry");
     }
 }

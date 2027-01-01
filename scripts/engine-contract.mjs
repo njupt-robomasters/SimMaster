@@ -9,6 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { launchEngine } from './engine-startup.mjs';
 import { usbDevice } from './engine-usb.mjs';
 import { root } from './mcu-lab.mjs';
+import { robotAssetFixtures, verifyRobotAssetPlans } from './__tests__/engine-assets.mjs';
 
 export async function startEngine(binary, work, args = [], timeout = 180000, launchOptions = {}) {
   const sockets = new Set();
@@ -81,7 +82,7 @@ export async function startEngine(binary, work, args = [], timeout = 180000, lau
   }
 }
 
-async function verifyController(engine, work) {
+async function verifyController(engine, work, fixture) {
   const { request } = engine;
   for (const origin of ['http://localhost:8080', 'https://127.0.0.1', 'http://[::1]:5012', 'https://team.example',
     'https://simmaster.app', 'https://simmaster.app:443', 'https://preview.simmaster.app', 'https://canary.simmaster.app',
@@ -182,6 +183,7 @@ async function verifyController(engine, work) {
   await observer.call('mcu.stopHil', {}, 'mcu.hilStatus');
   assert.match((await owner.call('logs.bundleRequest', {}, 'logs.bundleResponse')).mcuLogText, /HIL stopped reason=request/);
   console.log('OK  Origin/PNA, version, lease transfer, local management, logs, SHA-256 plan/upload/commit');
+  await verifyRobotAssetPlans(engine, observer, token, second, fixture);
 }
 
 async function verifyPairing(engine) {
@@ -225,7 +227,7 @@ async function verifyPairing(engine) {
   console.log('OK  paired loopback endpoint, local-only management, disconnect, lease return and fresh pairing code');
 }
 
-async function verifyPrivate(engine, token) {
+async function verifyPrivate(engine, token, fixture) {
   const headers = { 'X-SimMaster-Client': '1', origin: 'null' };
   assert.equal((await engine.request('/health', { headers })).status, 200);
   assert.equal((await engine.request('/v1/session', { method: 'POST', headers })).status, 404);
@@ -234,8 +236,10 @@ async function verifyPrivate(engine, token) {
   assert.equal(welcome.hostMode, 'desktop-embedded');
   assert.equal(welcome.capabilities.isElectronShell, true);
   assert.equal(welcome.assetsLocal, true);
+  assert.deepEqual(welcome.mcuBoards, []);
   assert.equal((await engine.request('/v1/lan', { headers: { Authorization: 'Bearer ' + token } })).status, 404);
   console.log('OK  private endpoint, desktop IPC credential and embedded assets');
+  await verifyRobotAssetPlans(engine, client, token, welcome, fixture);
 }
 
 async function verifyLinuxSensorIsolation(binary, work) {
@@ -344,12 +348,13 @@ async function main() {
     stdio: 'inherit', windowsHide: true, timeout: 90000,
   });
   const secret = randomBytes(32).toString('hex');
+  const fixture = robotAssetFixtures(path.join(root, 'assets'));
   for (const embedded of [false, true]) {
     const engine = await startEngine(binary, work, ['--assets-dir', embedded ? path.join(root, 'assets') : path.join(work, 'missing'),
       '--allow-origin', 'https://team.example', ...(embedded ? ['--session-token', secret] : [])]);
     try {
-      if (embedded) await verifyPrivate(engine, secret);
-      else await verifyController(engine, work);
+      if (embedded) await verifyPrivate(engine, secret, fixture);
+      else await verifyController(engine, work, fixture);
     } finally {
       const output = await engine.stop();
       assert.ok(!output.includes(secret));

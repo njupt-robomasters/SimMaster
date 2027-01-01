@@ -27,11 +27,17 @@ flowchart LR
     ShmBridge["shm-bridge.cjs<br/>(koffi 64B SMFB)"]
   end
 
+  subgraph Robot["战车包 (robots/profileId/)"]
+    Body["车体 · robot.json + model/ + physics/"]
+    Local["本机扩展 · local/ecu.json + local/firmware/"]
+    Local -.->|绑定关节和挂点| Body
+  end
+
   subgraph Backend["本地无头后端 (backend/)"]
     CLI["engine/cli<br/>启动与注册 · 配置 · 外设自检"]
     Engine["SimMaster.Engine (C++20)<br/>独立版默认 127.0.0.1:18740–18744"]
     Phys["engine/physics<br/>(原生 MuJoCo 1 kHz)"]
-    Boards["*.board.json + ecu.json"]
+    Boards["boards/*.board.json"]
     Mcu["engine/mcu · Wire v7"]
     Qemu["QEMU · simmaster-stm32<br/>one process per board"]
     Boards --> Mcu
@@ -47,6 +53,10 @@ flowchart LR
     Ide["IDE / GDB 调试器"]
   end
 
+  Body --> Sim
+  Body --> Phys
+  Body --> Render
+  Local -.->|按需选用| Mcu
   Client <-->|"/ws 主控租约与 SMIC · HTTP 资产同步"| Engine
   Main -->|"内置引擎 · 私有随机回环端口"| Engine
   Client -->|"用户请求唤起 · simmaster-engine://launch"| CLI
