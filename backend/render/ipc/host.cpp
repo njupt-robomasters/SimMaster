@@ -48,7 +48,6 @@ class Session {
     CameraPacer camera, viewport;
     std::shared_ptr<sm::CameraMapping> mapping;
     sm::CameraControl live{};
-    uint64_t receivedNs = 0;
     bool pending = false;
     uint64_t nextTag = 0;
 
@@ -113,13 +112,14 @@ class Session {
     bool exposure(Clock::time_point now) {
         if (!sensor.sink || !frame.epoch) return false;
         auto pose = mapping->get<sm::CameraLink>()->pose.read();
+        if (!pose.sampleNs && !frame.sensor) return false;
+        if (!camera.consume(now)) return false;
+        const uint64_t captureNs = std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count();
         if (!pose.sampleNs) {
-            if (!frame.sensor || !camera.consume(now,receivedNs)) return false;
-            frame.sensorSampleNs = receivedNs | sm::noPhysicalSample;
+            frame.sensorSampleNs = captureNs | sm::noPhysicalSample;
             return true;
         }
-        if (!camera.consume(now,pose.sampleNs)) return false;
-        frame.sensorSampleNs = pose.sampleNs;
+        frame.sensorSampleNs = captureNs;
         if (!frame.sensor) frame.sensor = CameraState{{},56.f,.04f,140.f};
         auto &v = frame.sensor->view;
         auto yUp = [](const std::array<float,3> &xyz){ return std::array<float,3>{xyz[0],xyz[2],-xyz[1]}; };
@@ -191,7 +191,6 @@ class Session {
                 decoder.decode(bytes, epoch, frame);
                 if (nextTag && frame.stamp() != nextTag) throw std::runtime_error("Initial camera stamp mismatch");
                 nextTag = 0;
-                receivedNs = std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now().time_since_epoch()).count();
                 pending = true;
                 if (first) break; // Submit the promised initial camera even during bursts.
                 continue;
