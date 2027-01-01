@@ -44,7 +44,7 @@ function makeWelcomePayload(overrides: Partial<EngineWelcomePayload> = {}): Engi
     engineApiVersion: 2,
     hostMode: 'desktop-embedded' as const,
     assetsLocal: true,
-    engineVersion: '0.13.0',
+    engineVersion: '0.1.0',
     enginePid: 4242,
     osPlatform: 'windows',
     capabilities: {
@@ -578,8 +578,8 @@ describe('Desktop first-boot native render cold-boot fixes', () => {
     // Seed an older desktop build stamp so SimMasterRuntime enters `full-reload-updated`
     saveBuildStamp({
       schemaVersion: 1,
-      buildVersion: 'desktop-v0.13.0-old',
-      appVersion: '0.13.0',
+      buildVersion: 'desktop-v0.1.0-old',
+      appVersion: '0.1.0',
       manifestHash: 'mf-old',
       savedAtMs: Date.now() - 60_000,
     });

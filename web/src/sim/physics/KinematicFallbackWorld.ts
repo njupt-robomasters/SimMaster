@@ -263,7 +263,7 @@ export class KinematicFallbackWorld {
         (isDrivingMode ? Math.hypot(input.moveForward, input.moveRight) * b.manifest.directDrive.maxSpeedMps * 14 : 0) +
         Math.abs(b.angularVelocity.z) * 4.0;
       const policy: PowerControlPolicy = {
-        enabled: powerLimitEnabled && !this.parameters.chassisUnlimitedPower,
+        enabled: powerLimitEnabled && b.chassisPowerLimitW < 65535,
         drivePowered: !driveCutActive,
         superCapEnabled: this.parameters.superCapEnabled,
         tripEnabled,

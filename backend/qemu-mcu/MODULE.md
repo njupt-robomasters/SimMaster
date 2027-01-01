@@ -17,4 +17,4 @@
 - `debug.c` 与 `fast-tcl.c` 对接 SWD、原生 GDB 及实时内存。正常运行时禁止挂指令钩子、关闭翻译块直链、按固件地址或车型专门优化。
 - `SIMMASTER_QEMU_PROFILE=1` 开启按板诊断，每 1,000 步向 stderr 输出一行 JSON。时段为 [调用数, 累计纳秒]，`io.*` 为 [读, 写, IRQ 拉高]。poll 含等待和分发，exec 含 TCG 内 MMIO 及回退，idle 为 WFI 推进或等待，wake 为通知后到 vCPU 继续的间隔。各项墙钟有重叠，正式测速关闭此开关。
 - `node --test scripts/__tests__/qemu*.test.mjs` 在有本机构建时通过真实 Wire 与 SWD 运行微型 ELF，验证同一时刻的仲裁和保序、跨毫秒时序、所有引出串口和 SPI、Flash、GPIO、DMA 和 NVIC 的中断行为，以及不同指令预算下的 DWT 回绕。再用 `scripts/verify-mcu-rtos.mjs`、`scripts/verify-mcu-timers.mjs` 验证系统与中断。
-- 桌面打包完成后运行 `node scripts/package-qemu-source.mjs`。脚本校验桌面包内来源指纹，单独打出同版本源码 ZIP 并更新 SHA256SUMS，应用内不带构建脚本。
+- 桌面打包完成后运行 `node scripts/package-qemu-source.mjs`。脚本校验桌面包内来源指纹，打出一份跨平台源码 ZIP，按指纹归档至 `qemu-sources` 并更新 SHA256SUMS，应用内不带构建脚本。

@@ -366,7 +366,7 @@ async function renderAssets(srcDir, stageDir, catalog, config, calibrationOverri
   files.sort((a, b) => a.path.localeCompare(b.path, 'en'));
   const manifest = {
     schemaVersion: config.schemaVersion,
-    appVersion: config.appVersion,
+    appVersion: JSON.parse(await fs.readFile(path.join(REPO_ROOT, 'package.json'), 'utf8')).version,
     generatedAtIso: catalog.generatedAtIso,
     maxSingleFileBytes: Math.max(...files.map((f) => f.sizeBytes)),
     totalBytes: files.reduce((sum, f) => sum + f.sizeBytes, 0),

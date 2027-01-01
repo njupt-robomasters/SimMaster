@@ -1,5 +1,7 @@
+import { natDetector } from '../NatTypeDetector';
 import { canReceiveHostTransfer, getDefaultLobbyRulesForMode, resolveRoomName, type DataChannelIndex, type ArenaId, type LobbyRules, type MatchStartingFormations,
   type RoomMemberView, type VenueId } from '@/contracts';
+import { isNatType } from '@/contracts/NatTypes';
 import { normalizeDisplayName } from '@/identity/identityBackup';
 import { isRobotProfileId } from '@/contracts/RobotAssetPaths';
 import { offlineLogger } from '@/logging';
@@ -25,7 +27,15 @@ export abstract class RoomActions extends MultiplayerStateSync {
   protected transfer?: { target: string; permanent: boolean; at: number };
   protected reclaim = false;
   protected closed = false;
-
+  protected readonly nat = this.options.natDetector ?? natDetector;
+  protected syncNat() {
+    const self = this.member();
+    const text = this.nat.snapshot().natType;
+    if (!self || this.isMutationFrozen() || self.natType === text) return;
+    const cmd = { kind: Cmd.UPDATE_NAT, text };
+    if (this.snapshot.isHost) this.applyCommand(self, cmd);
+    else this.sendEnvelope({ roomCommand: cmd });
+  }
   protected resetPeers() {
     this.peerSid.clear();
     this.rx.clear();
@@ -37,12 +47,6 @@ export abstract class RoomActions extends MultiplayerStateSync {
     this.reclaim = false;
     this.closed = false;
   }
-
-  getAuthorityFence() {
-    const { epoch, metaRevision, arenaEpoch } = this.snapshot;
-    return { authorityEpoch: epoch, metaRevision, arenaEpoch };
-  }
-
   protected maintainLinks(wire: IRoomTransport, now: number, lastHostRx: number | null) {
     const idle = this.getConnectedPeerIds().filter(uid => now - (this.lastTx.get(uid) ?? -Infinity) >= HOST_LOST_MS / 6);
     if (idle.length) this.send({ roomCommand: { kind: Cmd.HEARTBEAT } }, idle);
@@ -50,12 +54,10 @@ export abstract class RoomActions extends MultiplayerStateSync {
     const { isHost, ownerUid } = this.snapshot;
     if (isHost && ownerUid && this.returnSid && this.returnSid === this.peerSid.get(ownerUid)) this.returnHost(ownerUid);
   }
-
   getResumeInfo() {
     const { roomCode, status } = this.snapshot;
     return this.wire && roomCode && (status === 'hosting' || status === 'connected') ? { roomCode, pwdHash: this.pwdHash } : null;
   }
-
   protected admit(uid: string, salt: string, pending: PendingPeer, join?: JoinMsg) {
     const s = this.snapshot;
     const old = this.member(uid);
@@ -75,19 +77,14 @@ export abstract class RoomActions extends MultiplayerStateSync {
     if (uid === s.ownerUid) this.returnSid = undefined;
     this.offlineAt.delete(uid);
     this.rx.set(uid, this.clock());
-    const m = { ...old ?? participant(uid, join.name, ++this.roster.joinSeq), displayName: join.name, isOnline: true };
+    const m: RoomMemberView = { ...old ?? participant(uid, join.name, ++this.roster.joinSeq), displayName: join.name,
+      natType: isNatType(join.natType) ? join.natType : 'unknown', isOnline: true };
     if (m.robotId) this.remoteSync.resetPilotClock(m.robotId);
     this.presence.verified(m);
     this.commit({ members: old ? s.members.map(x => x === old ? m : x) : [...s.members, m] }, uid);
     this.welcome(uid);
     return true;
   }
-
-  protected welcome(uid: string) {
-    this.send({ welcome: { epoch: this.snapshot.epoch, roomMeta: this.meta(),
-      matchTick: this.tick ?? undefined, props: this.snapshot.propStates } }, [uid]);
-  }
-
   protected sendRawChannelBytes(ch: DataChannelIndex, bytes: Uint8Array, uid: string) {
     if (!this.wire?.send(uid, ch, bytes)) return false;
     // Track reliable Ch3 sends so 30 Hz unreliable Ch0 traffic cannot suppress heartbeats.
@@ -209,6 +206,10 @@ export abstract class RoomActions extends MultiplayerStateSync {
         this.commit({ members: members.map(m => ({ ...m, isAdmin: false })) });
         return true;
       case Cmd.SET_READY: patch = { isReady: !!cmd.flag }; break;
+      case Cmd.UPDATE_NAT:
+        if (!isNatType(cmd.text) || sender.natType === cmd.text) return false;
+        patch = { natType: cmd.text };
+        break;
       case Cmd.RENAME_MEMBER:
         try { patch = { displayName: normalizeDisplayName(cmd.text ?? '') }; }
         catch { return false; }

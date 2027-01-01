@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Settings } from 'lucide-react';
+import { useDefaultNickname } from '@/ui/common/identityActions';
 import { formatRefereeRobotLabel, useI18n } from '@/i18n';
 import {
   DEFAULT_BLUE_3V3_FORMATION, DEFAULT_RED_3V3_FORMATION,
@@ -65,6 +66,7 @@ export function HudRoomPanel({
   className = '',
 }: HudRoomPanelProps) {
   const { language, t } = useI18n();
+  const defaultNickname = useDefaultNickname();
   const settingsLabel = language === 'en-US' ? 'Room settings' : '房间设置';
   const activeSession = sessionProp ?? simMasterRuntime.session;
   const activeMultiplayer = multiplayerProp ?? simMasterRuntime.multiplayer;
@@ -131,7 +133,7 @@ export function HudRoomPanel({
     // An unconfirmed join never grants room or admin permissions.
     return [{
       uid: selfUid,
-      displayName: identity?.displayName ?? (remarkDraft.trim() || '本地操作手'),
+      displayName: identity?.displayName ?? (remarkDraft.trim() || defaultNickname),
       role: selectedTeam === 'spectator' ? 1 : 0,
       robotId: selectedTeam === 'spectator' ? 0 : selectedRobotId,
       profileId: selectedProfileId,
@@ -141,7 +143,7 @@ export function HudRoomPanel({
       hasLocalEngine: capabilities.localEngineConnected,
     }];
   }, [
-    roomMembers, currentRoom, selfUid, identity, remarkDraft,
+    roomMembers, currentRoom, selfUid, identity, remarkDraft, defaultNickname,
     selectedTeam, selectedRobotId, selectedProfileId, capabilities.localEngineConnected,
   ]);
   const specCount = effectiveMembers.filter(isRoomMemberSpectator).length;
@@ -419,7 +421,7 @@ export function HudRoomPanel({
               remarkDraft={remarkDraft}
               onRemarkDraftChange={setRemarkDraft} onSaveRemark={handleSaveRemark}
               onToggleAdmin={handleToggleAdmin} onTransferHost={handleTransferHost} onKickMember={handleKickMember}
-              onCopyMemberUid={(memberUid, uid) => { void copyValue(uid, `uid:${memberUid}`, '玩家 UID', `已复制玩家 UID：${uid}`); }}
+              onCopyMemberUid={(memberUid, uid) => { void copyValue(uid, `uid:${memberUid}`, '玩家 UID', '已复制玩家 UID'); }}
               copiedKey={copiedKey}
               onKickRegularMembers={() => handleKickBatch(false)} onKickSpectators={() => handleKickBatch(true)} onRevokeAllAdmins={handleRevokeAllAdmins}
             />

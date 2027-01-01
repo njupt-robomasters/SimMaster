@@ -46,8 +46,8 @@ export function applyDirectController(
   const followWheels = !kin.canStrafe;
 
   const manifestPower = cfg.powerLimit;
-  const powerLimitEnabled = req.powerLimitEnabled ?? manifestPower?.enabled ?? false;
   const powerLimitW = Math.max(1, finiteOr(req.powerLimitW, finiteOr(manifestPower?.maxPowerW, 80)));
+  const powerLimitEnabled = powerLimitW < 65535 && (req.powerLimitEnabled ?? manifestPower?.enabled ?? false);
   const superCapEnabled = req.superCapEnabled ?? true;
   const powerTripEnabled = req.powerTripEnabled ?? false;
   const drivePowered = (req.drivePowered ?? true) && !req.driveCutActive;

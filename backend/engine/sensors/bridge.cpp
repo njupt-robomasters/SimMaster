@@ -22,7 +22,6 @@ Sensors::~Sensors() {
     wake.notify_all();
     thread.join();
     stopLidar();
-    usb.reset();
 }
 void Sensors::request(Command cmd) {
     std::lock_guard guard(gate);
@@ -358,7 +357,10 @@ void Sensors::loop(std::stop_token stop) {
             if (touchesLidar) lidarError.clear();
             if (rebound && lidar) stopLidar();
             if (cmd.type == "sensors.wslList") list();
-            if (cmd.type == "sensors.configure") update(cmd.payload);
+            if (cmd.type == "sensors.configure") {
+                update(cmd.payload);
+                if (field(cmd.payload,"enabled",false) || field(cmd.payload,"cdcSerialEnabled",false)) mounts.allowRetry();
+            }
             const bool activeWork = video || !serials.empty() || lidar || enabled || (cdc && !next.empty()) || lidarEnabled;
             if (changed || !cmd.type.empty() || (due && activeWork && Clock::now()>=nextRetry)) {
                 string failure;
@@ -396,5 +398,7 @@ void Sensors::loop(std::stop_token stop) {
         }
         publish(cmd);
     }
+    usb.reset();
+    mounts.close();
 }
 } // namespace sm

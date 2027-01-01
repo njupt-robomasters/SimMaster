@@ -142,7 +142,7 @@ describe('Room panel, roles and formations', () => {
     // Member row is single-row with green 本机 pill and NO redundant (我) suffix
     const localRow = popover!.querySelector('[data-member-row="local-self"]')!;
     expect(localRow.className).toContain('flex-nowrap');
-    expect(localRow.querySelector('[data-member-name="local-self"]')?.textContent).toBe('本地操作手');
+    expect(localRow.querySelector('[data-member-name="local-self"]')?.textContent).toMatch(/^操作手-[1-9]\d{3}$/);
     const localBadge = localRow.querySelector('[data-member-local-badge="local-self"]')!;
     expect(localBadge.textContent?.trim()).toBe('本机');
     expect(localBadge.className).toContain('#2ECC71');

@@ -1,10 +1,10 @@
 <div align="center">
 
 <p>
-  <img src="desktop/resources/icon.png" alt="SimMaster" width="84" height="84" align="center" />&nbsp;&nbsp;&nbsp;<strong>×</strong>&nbsp;&nbsp;&nbsp;<picture><source media="(prefers-color-scheme: dark)" srcset="assets/images/brand/luoma-logo-white.svg" /><img src="assets/images/brand/luoma-logo.svg" alt="LuoMa" height="72" align="center" /></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="assets/images/brand/wordmark-white.svg" /><img src="assets/images/brand/wordmark.svg" alt="SimMaster" width="288" align="center" /></picture>&nbsp;&nbsp;&nbsp;<strong>×</strong>&nbsp;&nbsp;&nbsp;<picture><source media="(prefers-color-scheme: dark)" srcset="assets/images/brand/luoma-logo-white.svg" /><img src="assets/images/brand/luoma-logo.svg" alt="LuoMa" height="48" align="center" /></picture>
 </p>
 
-<h2><picture><source media="(prefers-color-scheme: dark)" srcset="assets/images/brand/wordmark-white.svg" /><img src="assets/images/brand/wordmark.svg" alt="SimMaster" width="206" align="top" /></picture>&nbsp;&nbsp;Full-Stack RoboMaster Simulator<br /><sub>Arena Combat · MCU · Algorithm Simulation</sub></h2>
+<h2>Full-Stack RoboMaster Simulator<br /><sub>Arena Combat · MCU · Algorithm Simulation</sub></h2>
 
 Open-source **RoboMaster 2027** 3D simulator covering **Direct Play · Real MCU · Auto-Aim · Navigation**.<br />
 Play 3D multiplayer directly in your browser, or run real STM32 firmware with virtual cameras, serial, and LiDAR on desktop.
@@ -187,7 +187,7 @@ Download the portable archive for your platform from **[GitHub Releases][release
 - **Linux (`x64`)**: Extract `SimMaster-Desktop-<version>-linux-x64.zip` and run **`./SimMaster`**
 - **macOS (Apple Silicon)**: Extract `SimMaster-Desktop-<version>-macos-arm64.zip` and open **`SimMaster.app`**
 
-Each release also includes the static site in `SimMaster-Web-<version>.zip` and the corresponding source in `SimMaster-QEMU-Source-<version>-<rid>.zip` for each platform. Verify downloads against `SHA256SUMS.txt`.
+Each release also includes the static site in `SimMaster-Web-<version>.zip`. All platforms share one [QEMU source archive](https://github.com/njupt-robomasters/SimMaster/releases/tag/qemu-sources). Follow the link in the release notes or `runtime/qemu/NOTICE` to download `SimMaster-QEMU-Source-<sourceHash8>.zip`. Verify each download against `SHA256SUMS.txt` on its release page.
 
 <sub>Note: Open **Robot & Control → MCU Simulation** inside the arena to launch factory firmware and virtual OpenOCD debugging. USB/IP camera & serial mounting supports Windows (WSL2) and native Linux.</sub>
 

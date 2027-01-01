@@ -1,5 +1,6 @@
 import { getDefaultLobbyRulesForMode, normalizeRoomName, resolveRoomName, type RoomMemberView, type MatchStartingFormations,
   type EngineCapabilities, type LobbyRules } from '@/contracts';
+import type { NatType } from '@/contracts/NatTypes';
 import type { LocalIdentityRecord } from '@/identity/IdentityService';
 import { defaultSeatProfile, readSeatVehicles } from '@/sim/seatVehicles';
 import { profileName } from '../sync/roomSeats';
@@ -20,8 +21,11 @@ export function sanitizeLobbyRules(raw: Partial<LobbyRules>, fallback = getDefau
 }
 
 export function extractLobbyRulesFromMeta(raw: NonNullable<RoomMetaMsg['rules']>) {
-  return sanitizeLobbyRules(raw, { ...getDefaultLobbyRulesForMode('rmul2027_3v3', true),
-    allowDirectControl: false, allowManualSentryControl: false });
+  return sanitizeLobbyRules(raw, {
+    allowDirectControl: false, allowManualSentryControl: false, allowRobotUpright: false,
+    allowExtraCameras: false, showEnemyInfo: false, allowOverheadHealthBars: false,
+    allowDebugMode: false, minimapVisibility: 0,
+  });
 }
 
 export function mergeFormations(current: MatchStartingFormations, next: MatchStartingFormations, team?: 'red' | 'blue') {
@@ -60,7 +64,7 @@ export function participant(uid: string, displayName: string, joinSeq: number): 
     connectionPath: 'connecting', rttMs: 0, hasLocalEngine: false };
 }
 
-export function hostPatch(id: LocalIdentityRecord, options: HostRoomOptions, caps: EngineCapabilities) {
+export function hostPatch(id: LocalIdentityRecord, options: HostRoomOptions, caps: EngineCapabilities, natType: NatType = 'unknown') {
   const { arenaId, venueId, roomName = '', allowJoin = true, broadcastInLobby = true } = options;
   const rules = sanitizeLobbyRules(options.rules ?? {}, getDefaultLobbyRulesForMode(arenaId, true));
   const seatEligibility = evaluateSeatEligibility(rules, caps);
@@ -69,7 +73,7 @@ export function hostPatch(id: LocalIdentityRecord, options: HostRoomOptions, cap
     isRobotSeatAvailableInArena(arenaId, seat, rules) ? seat : 0;
   const uid = id.publicPlayerId;
   const member: RoomMemberView = {
-    ...participant(uid, id.displayName, 1), robotId, role: robotId ? 0 : 1, isReady: true,
+    ...participant(uid, id.displayName, 1), natType, robotId, role: robotId ? 0 : 1, isReady: true,
     profileId: profileName(options.profileId) ?? profileName(options.slotVehicles?.[robotId]) ?? defaultSeatProfile(robotId),
     connectionPath: 'local-host', hasLocalEngine: caps.localEngineConnected && caps.availableMcuBackends.length > 0,
   };

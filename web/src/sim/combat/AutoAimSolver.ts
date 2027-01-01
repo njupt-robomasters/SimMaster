@@ -420,7 +420,7 @@ function solvePlateIntercept(
   }
 
   const normalSpeed = -dotVec3(impactVel, frame.normal);
-  const firePermitted = detectsImpact(target.kind, ammoType, normalSpeed, settings);
+  const firePermitted = target.kind === 'base-armor' || detectsImpact(target.kind, ammoType, normalSpeed, settings);
   if (normalSpeed <= 1e-3 || (target.kind === 'power-rune-blade' && !firePermitted)) return null;
 
   if (request.hasClearLineOfSight) {

@@ -149,7 +149,7 @@ describe('real arena panels + DOM input + seat controls', () => {
   });
 
   it('flushes keyboard, touch and MCU state from countdown entry through a paused countdown', async () => {
-    useAppStore.setState({ controlSource: 'mcu' });
+    useAppStore.setState({ controlSource: 'mcu', cameraMode: 1 });
     const host = await mount(<PlayerControls />);
     act(() => {
       adapter.injectKeyDown('KeyW', 0);

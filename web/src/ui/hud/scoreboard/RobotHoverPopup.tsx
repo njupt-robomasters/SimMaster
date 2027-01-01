@@ -1,11 +1,10 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Check, Copy } from 'lucide-react';
+import { useI18n } from '@/i18n';
+import { useDefaultNickname } from '@/ui/common/identityActions';
+import { PlayerNameUidPopover } from '@/ui/common/PlayerNameUidPopover';
 import type { MatchRobotSnapshot } from '@/contracts';
 import { useAppStore } from '@/store';
 import { resolveHoverMemberLinkInfo } from '@/ui/arena/room/roomMemberLinks';
-import { copyRoomText } from '@/ui/arena/room/roomClipboard';
 import { RoomAuthorityBadge } from '@/ui/arena/room/RoomAuthorityBadge';
-import { formatMemberDisplayUid } from '@/ui/arena/room/roomMemberHelpers';
 import type { ArenaHudMemberInfo } from '../hudTypes';
 import type { HoverPopoverState } from './ScoreboardPopovers';
 
@@ -32,26 +31,16 @@ export function RobotHoverPopup({
   onMouseLeave,
 }: RobotHoverPopupProps) {
   const identity = useAppStore((s) => s.identity);
-  const [copiedUid, setCopiedUid] = useState<string | null>(null);
-  const copyResetTimerRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    setCopiedUid(null);
-    return () => {
-      if (copyResetTimerRef.current !== null) {
-        window.clearTimeout(copyResetTimerRef.current);
-        copyResetTimerRef.current = null;
-      }
-    };
-  }, [hoverInfo.meta.robotId]);
-
+  const { t, language } = useI18n();
+  const defaultNickname = useDefaultNickname();
+  const en = language === 'en-US';
   const effectiveMember: ArenaHudMemberInfo | undefined =
     member ??
     (localRobotId != null && localRobotId > 0 && localRobotId === hoverInfo.meta.robotId
       ? {
           robotId: localRobotId,
           uid: identity?.publicPlayerId,
-          displayName: identity?.displayName || '本地操作手',
+          displayName: identity?.displayName || defaultNickname,
           isOnline: true,
           isSelf: true,
           connectionPath: 'local-host',
@@ -61,35 +50,7 @@ export function RobotHoverPopup({
 
   const isSelf = Boolean(effectiveMember?.isSelf ||
     (effectiveMember?.uid && effectiveMember.uid === identity?.publicPlayerId));
-  const rawUid = effectiveMember?.uid?.trim();
-  const formattedUid = rawUid && rawUid !== 'solo-local' ? formatMemberDisplayUid({ uid: rawUid }) : null;
-  const linkDisplay = effectiveMember ? resolveHoverMemberLinkInfo(effectiveMember, isSelf) : null;
-
-  const isUidCopied = Boolean(formattedUid && copiedUid === formattedUid);
-
-  const handleCopyUid = async (e: React.MouseEvent<HTMLButtonElement>) => {
-    e.stopPropagation();
-    if (!formattedUid) return;
-    const button = e.currentTarget;
-    const key = `scoreboard:copy-uid:${formattedUid}`;
-    try {
-      await copyRoomText(formattedUid);
-    } catch {
-      useAppStore.getState().pushToast('info', `玩家 UID：${formattedUid}`, 3200, key);
-      return;
-    }
-    useAppStore.getState().pushToast('success', `已复制玩家 UID：${formattedUid}`, 2200, key);
-    if (!button.isConnected) return;
-    setCopiedUid(formattedUid);
-    if (copyResetTimerRef.current !== null) {
-      window.clearTimeout(copyResetTimerRef.current);
-    }
-    copyResetTimerRef.current = window.setTimeout(() => {
-      setCopiedUid((cur) => (cur === formattedUid ? null : cur));
-      copyResetTimerRef.current = null;
-    }, 1500);
-  };
-
+  const linkDisplay = effectiveMember ? resolveHoverMemberLinkInfo(effectiveMember, isSelf, t) : null;
   const teamAccent = hoverInfo.meta.team === 'red' ? '#EE3026' : '#18A6E8';
   const statusPill = effectiveMember
     ? !effectiveMember.isOnline
@@ -107,7 +68,6 @@ export function RobotHoverPopup({
     ? '代理房主'
     : effectiveMember?.isHost ? '房主' : effectiveMember?.isAdmin ? '管理员' : null;
 
-  const hasPlayerSection = Boolean(effectiveMember && linkDisplay);
   const showTelemetrySection = Boolean(canInspectTelemetry && unit);
 
   return (
@@ -160,18 +120,15 @@ export function RobotHoverPopup({
       </div>
 
       {/* Player & Network Info Block (Shown to ALL users when occupied; compact single line only when unoccupied & no telemetry below) */}
-      {hasPlayerSection && effectiveMember && linkDisplay ? (
+      {effectiveMember && linkDisplay ? (
         <div className="mt-1.5 space-y-1.5 text-[11px]" data-hover-player-section>
           {/* Logged-in player nickname + role / self badges */}
           <div className="flex items-center justify-between gap-2">
             <span className="shrink-0 text-[10.5px] text-[#8FA8C4]">登录玩家</span>
             <div className="flex items-center justify-end gap-1 min-w-0">
-              <span
-                className="truncate text-[11.5px] font-semibold text-[#F1F6FC]"
-                data-hover-player-name
-              >
-                {effectiveMember.displayName}
-              </span>
+              <PlayerNameUidPopover uid={effectiveMember.uid} className="truncate text-[11.5px] font-semibold text-[#F1F6FC]">
+                <span data-hover-player-name>{effectiveMember.displayName}</span>
+              </PlayerNameUidPopover>
               {roleTag && <RoomAuthorityBadge data-hover-role>{roleTag}</RoomAuthorityBadge>}
               {isSelf && (
                 <span
@@ -184,68 +141,38 @@ export function RobotHoverPopup({
             </div>
           </div>
 
-          {/* UID row: monospace #7CE6FC strictly baseline-aligned with UID label + clickable Copy button */}
-          <div className="flex items-center justify-between gap-2 rounded-[4px] border border-[#1E3B5A]/80 bg-[#081322] px-2 py-1">
-            <div className="flex items-baseline gap-1.5 min-w-0 leading-none">
-              <span className="shrink-0 font-mono text-[10.5px] leading-none font-semibold uppercase tracking-wider text-[#8FB5D4]">
-                UID
-              </span>
+          {!isSelf && <>
+            <div className="flex items-center justify-between gap-2">
+              <span className="shrink-0 text-[10.5px] text-[#8FA8C4]">{en ? 'Latency' : '延迟'}</span>
               <span
-                data-hover-member-uid
-                className="truncate font-mono text-[10.5px] leading-none font-semibold text-[#7CE6FC] select-all"
+                data-hover-member-rtt
+                className="shrink-0 font-mono text-[11px] font-semibold"
+                style={{ color: linkDisplay.rttColor }}
               >
-                {formattedUid ?? '--'}
+                {linkDisplay.rttLabel}
               </span>
             </div>
-            {formattedUid && (
-              <button
-                type="button"
-                data-hover-copy-uid
-                onClick={handleCopyUid}
-                aria-label={`复制 UID ${formattedUid}`}
-                className="inline-flex h-[20px] shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-[3px] border border-[#00B4D8]/70 bg-[#0E253B] px-1.5 text-[9.8px] leading-none font-semibold text-[#7CE6FC] transition-colors hover:border-[#38C8E8] hover:text-white"
-              >
-                {isUidCopied ? (
-                  <Check className="h-2.5 w-2.5 text-[#36D97C]" />
-                ) : (
-                  <Copy className="h-2.5 w-2.5" />
-                )}
-                <span>{isUidCopied ? '已复制' : '复制'}</span>
-              </button>
-            )}
-          </div>
 
-          {/* RTT latency to self */}
-          <div className="flex items-center justify-between gap-2">
-            <span className="shrink-0 text-[10.5px] text-[#8FA8C4]">到本机延迟</span>
-            <span
-              data-hover-member-rtt
-              className="shrink-0 font-mono text-[11px] font-semibold"
-              style={{ color: linkDisplay.rttColor }}
-            >
-              {linkDisplay.rttLabel}
-            </span>
-          </div>
-
-          <div className="flex items-center justify-between gap-2">
-            <span className="shrink-0 text-[10.5px] text-[#8FA8C4]">连接关系</span>
-            <span
-              data-hover-member-link
-              data-hover-link-tone={linkDisplay.tone}
-              className="inline-flex max-w-[178px] items-center gap-1.5 rounded-[3px] px-1.5 py-[1px] text-[10.5px] font-semibold"
-              style={{
-                color: linkDisplay.color,
-                backgroundColor: linkDisplay.color + '24',
-                border: `1px solid ${linkDisplay.color}70`,
-              }}
-            >
+            <div className="flex items-center justify-between gap-2">
+              <span className="shrink-0 text-[10.5px] text-[#8FA8C4]">{en ? 'Connection' : '连接关系'}</span>
               <span
-                className="h-1.5 w-1.5 shrink-0 rounded-full"
-                style={{ backgroundColor: linkDisplay.color }}
-              />
-              <span className="truncate">{linkDisplay.label}</span>
-            </span>
-          </div>
+                data-hover-member-link
+                data-hover-link-tone={linkDisplay.tone}
+                className="inline-flex max-w-[178px] items-center gap-1.5 rounded-[3px] px-1.5 py-[1px] text-[10.5px] font-semibold"
+                style={{
+                  color: linkDisplay.color,
+                  backgroundColor: linkDisplay.color + '24',
+                  border: `1px solid ${linkDisplay.color}70`,
+                }}
+              >
+                <span
+                  className="h-1.5 w-1.5 shrink-0 rounded-full"
+                  style={{ backgroundColor: linkDisplay.color }}
+                />
+                <span className="truncate">{linkDisplay.label}</span>
+              </span>
+            </div>
+          </>}
         </div>
       ) : !showTelemetrySection ? (
         <div
@@ -256,53 +183,12 @@ export function RobotHoverPopup({
         </div>
       ) : null}
 
-      {/* Referee Combat Telemetry Section: STRICTLY Host / ActingHost / Admin / Spectator / Solo ONLY (ZERO buffs!) */}
       {showTelemetrySection && unit && (
-        <div
-          className={
-            hasPlayerSection
-              ? 'mt-2 space-y-1 border-t border-slate-700/60 pt-1.5 font-mono text-[10.5px] text-slate-400'
-              : 'mt-1.5 space-y-1 font-mono text-[10.5px] text-slate-400'
-          }
-          data-hover-referee-telemetry="true"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <span>
-              血量 <span className="font-semibold text-[#E8F1FA]">{unit.hp}/{unit.maxHp}</span>
-            </span>
-            {unit.ammoRemaining !== undefined && (
-              <span>
-                弹量 <span className="font-semibold text-[#E8F1FA]">{unit.ammoRemaining}发</span>
-              </span>
-            )}
-          </div>
-          <div className="flex items-center justify-between gap-2">
-            <span>
-              功率{' '}
-              <span className="font-semibold text-[#E8F1FA]">
-                {Math.round(unit.chassisPowerWatts)}/{Math.round(unit.chassisPowerLimitWatts)}W
-              </span>
-            </span>
-            <span>
-              热量{' '}
-              <span className="font-semibold text-[#E8F1FA]">
-                {Math.round(unit.currentHeat)}/{unit.heatLimit}
-              </span>
-            </span>
-          </div>
-          <div className="flex items-center justify-between gap-2">
-            <span>
-              冷却 <span className="font-semibold text-[#E8F1FA]">{Math.round(unit.coolingRate)}/s</span>
-            </span>
-            {unit.isRedCardEjected ? (
-              <span className="font-sans text-[10px] font-semibold text-[#FF6B77]">红牌罚下</span>
-            ) : unit.yellowCards > 0 ? (
-              <span className="font-sans text-[10px] font-semibold text-[#F4C461]">
-                黄牌 {unit.yellowCards}/3
-              </span>
-            ) : null}
-          </div>
-        </div>
+        <dl className={`mt-2 space-y-1 text-[11px] text-slate-400 ${effectiveMember ? 'border-t border-slate-700/60 pt-1.5' : ''}`} data-hover-referee-telemetry="true">
+          <div className="flex justify-between"><dt>{en ? 'Max HP' : '血量上限'}</dt><dd>{unit.maxHp}</dd></div>
+          <div className="flex justify-between"><dt>{en ? 'Power limit' : '功率上限'}</dt><dd>{unit.chassisPowerLimitWatts} W</dd></div>
+          <div className="flex justify-between"><dt>{en ? 'Cooling rate' : '冷却速率'}</dt><dd>{unit.coolingRate}/s</dd></div>
+        </dl>
       )}
     </div>
   );

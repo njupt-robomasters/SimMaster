@@ -13,7 +13,7 @@ const {
 } = require('../src/updater.cjs');
 
 test('quoteWindowsArg and buildSwapScript preserve Windows relaunch arguments with spaces and quotes', async () => {
-  assert.equal(quoteWindowsArg('--updated-from=0.13.0'), '--updated-from=0.13.0');
+  assert.equal(quoteWindowsArg('--updated-from=0.1.0'), '--updated-from=0.1.0');
   assert.equal(quoteWindowsArg(''), '""');
   assert.equal(quoteWindowsArg('C:\\Users\\John Doe\\cfg'), '"C:\\Users\\John Doe\\cfg"');
   assert.equal(quoteWindowsArg('C:\\Users\\John Doe\\cfg\\'), '"C:\\Users\\John Doe\\cfg\\\\"');
@@ -37,7 +37,7 @@ test('quoteWindowsArg and buildSwapScript preserve Windows relaunch arguments wi
       exePath,
       parentPid: 0,
       platform: 'win32',
-      currentVersion: '0.13.0',
+      currentVersion: '0.1.0',
       relaunchArgs: ['--config-dir', spacedConfigDir, quotedFlag],
     });
 
@@ -65,7 +65,7 @@ test('quoteWindowsArg and buildSwapScript preserve Windows relaunch arguments wi
         exePath: process.execPath,
         parentPid: 0,
         platform: 'win32',
-        currentVersion: '0.13.0',
+        currentVersion: '0.1.0',
         relaunchArgs: ['--config-dir', spacedConfigDir, quotedFlag],
       });
       const psScript = path.join(tmpDir, 'verify-relaunch-args.ps1');
@@ -90,7 +90,7 @@ test('quoteWindowsArg and buildSwapScript preserve Windows relaunch arguments wi
 
       const received = JSON.parse(await fsp.readFile(outJson, 'utf8'));
       assert.deepEqual(received, [
-        '--updated-from=0.13.0',
+        '--updated-from=0.1.0',
         '--config-dir',
         spacedConfigDir,
         quotedFlag,
@@ -116,14 +116,14 @@ test('buildSwapScript, launchDetachedSwapUpdater, parseUpdatedFromArg, and clean
       exePath: exeWin,
       parentPid: 4242,
       platform: 'win32',
-      currentVersion: '0.13.0',
+      currentVersion: '0.1.0',
     });
     assert.equal(winBuilt.extension, '.ps1');
     assert.match(winBuilt.scriptContent, /\$ParentPid = 4242/);
     assert.match(winBuilt.scriptContent, /AddSeconds\(15\)/);
     assert.match(winBuilt.scriptContent, /'\.prev-backup'/);
     assert.match(winBuilt.scriptContent, /'\.update'/);
-    assert.match(winBuilt.scriptContent, /--updated-from=0\.13\.0/);
+    assert.match(winBuilt.scriptContent, /--updated-from=0\.1\.0/);
     assert.match(winBuilt.scriptContent, /SimMaster''s App Dir/); // single quote safely escaped
     // P0-1 & P0-4: $step3Started guard, child-process wait, Move-Item retry backoff, updater log, and non-nesting Step-3 rollback
     assert.match(winBuilt.scriptContent, /\$step3Started = \$false/);
@@ -151,7 +151,7 @@ test('buildSwapScript, launchDetachedSwapUpdater, parseUpdatedFromArg, and clean
       exePath: exeWin,
       parentPid: 4242,
       platform: 'win32',
-      currentVersion: '0.13.0',
+      currentVersion: '0.1.0',
       tempDir: tmpDir,
       spawnImpl: (cmd, args, opts) => {
         spawnCalls.push({ cmd, args, opts });
@@ -190,7 +190,7 @@ test('buildSwapScript, launchDetachedSwapUpdater, parseUpdatedFromArg, and clean
       exePath: exeLinux,
       parentPid: 7777,
       platform: 'linux',
-      currentVersion: '0.13.0',
+      currentVersion: '0.1.0',
       tempDir: tmpDir,
       dryRun: true,
     });
@@ -200,7 +200,7 @@ test('buildSwapScript, launchDetachedSwapUpdater, parseUpdatedFromArg, and clean
     assert.match(linuxLaunch.scriptContent, /^#!\/usr\/bin\/env sh/);
     assert.match(linuxLaunch.scriptContent, /PARENT_PID=7777/);
     assert.match(linuxLaunch.scriptContent, /rollback\(\)/);
-    assert.match(linuxLaunch.scriptContent, /--updated-from=0\.13\.0/);
+    assert.match(linuxLaunch.scriptContent, /--updated-from=0\.1\.0/);
     assert.match(linuxLaunch.scriptContent, /SimMaster'\\''s App Dir/);
     // P0-1 & P0-4: STEP3_STARTED guard, /tmp/simmaster-updater.log, non-nesting copy rollback, and rollback relaunch
     assert.match(linuxLaunch.scriptContent, /STEP3_STARTED=0/);
@@ -217,7 +217,7 @@ test('buildSwapScript, launchDetachedSwapUpdater, parseUpdatedFromArg, and clean
     );
 
     // 3. parseUpdatedFromArg
-    assert.equal(parseUpdatedFromArg(['--foo', '--updated-from=0.13.0']), '0.13.0');
+    assert.equal(parseUpdatedFromArg(['--foo', '--updated-from=0.1.0']), '0.1.0');
     assert.equal(parseUpdatedFromArg(['--updated-from', '0.13.5']), '0.13.5');
     assert.equal(parseUpdatedFromArg(['--no-engine']), null);
 
@@ -266,7 +266,7 @@ for (const rollback of [false, true]) {
     if (rollback) await fsp.mkdir(path.join(stagedDir, 'user_data'));
     const swap = launchDetachedSwapUpdater({
       installDir, stagedDir, exePath, tempDir, parentPid: 0, dryRun: true,
-      currentVersion: '0.13.0', relaunchArgs: ['--config-dir', '中文 配置'],
+      currentVersion: '0.1.0', relaunchArgs: ['--config-dir', '中文 配置'],
     });
     execFileSync(swap.command, ['-n', swap.scriptPath]);
     // Keep the generated updater's diagnostic log inside this isolated fixture.
@@ -283,7 +283,7 @@ for (const rollback of [false, true]) {
       await new Promise(resolve => setTimeout(resolve, 20));
     }
     const args = (await fsp.readFile(marker, 'utf8')).trim().split('\n');
-    assert.deepEqual(args, rollback ? ['old'] : ['new', '--updated-from=0.13.0', '--config-dir', '中文 配置']);
+    assert.deepEqual(args, rollback ? ['old'] : ['new', '--updated-from=0.1.0', '--config-dir', '中文 配置']);
     assert.equal(await fsp.readFile(path.join(dataDir, 'profile'), 'utf8'), 'untouched');
     assert.equal(await fsp.readFile(path.join(installDir, 'version'), 'utf8'), rollback ? 'old' : 'new');
     assert.equal(fs.existsSync(path.join(installDir, UPDATE_BACKUP_DIRNAME)), !rollback);

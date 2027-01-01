@@ -485,6 +485,21 @@ describe('BallisticsEngine — 1 ms Physics, Dispersion, 0x0206 Armor Hit & Auto
 });
 
 describe('LocalClockIsolator & WebLocalSession — Slow-Host Local-Only Slowdown Isolation', () => {
+  it.each([120, 144, 165])('ignores one delayed Worker reply at %i Hz but isolates sustained overload', hz => {
+    const clock = new LocalClockIsolator();
+    const dt = 1 / hz;
+    for (let i = 0; i < hz; i++) {
+      // One stall, replayed by eight render ticks, is still one measurement.
+      const stalled = i >= 10 && i < 18;
+      clock.recordWorkerStep(stalled ? 80 : 9, (stalled ? 10 : i) * dt);
+      expect(clock.tick(dt).localRobotDtSec).toBe(dt);
+    }
+    for (let i = 0; i < 4; i++) clock.recordWorkerStep(70, 1 + i * 0.04);
+    expect(clock.tick(dt)).toMatchObject({ worldTimeScale: 1, isLocalSlowdownActive: true });
+    for (let i = 0; i < 30; i++) clock.recordWorkerStep(4, 1.2 + i * dt);
+    expect(clock.localRobotTimeScale).toBe(1);
+  });
+
   it('proves a simulated 0.3x slow local host NEVER slows the world clock, referee countdown, or remote robots', async () => {
     // 1. Unit test LocalClockIsolator directly under simulated 0.3x slow host
     const isolator = new LocalClockIsolator({ smoothingAlpha: 1.0, budgetUtilizationRatio: 1.0 });

@@ -5,7 +5,7 @@ import { useAppStore } from '@/store';
 import { bindDesktopRoomExit, type DesktopRoomExitPrompt } from '../DesktopRoomExit';
 
 const room: RoomDirectoryEntry = {
-  protocolVersion: '0.13.0', roomCode: '123456', roomName: 'Room', format: '7V7',
+  protocolVersion: '0.1.0', roomCode: '123456', roomName: 'Room', format: '7V7',
   memberCount: 2, hasPassword: false,
 };
 

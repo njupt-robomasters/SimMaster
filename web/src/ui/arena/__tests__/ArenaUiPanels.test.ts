@@ -134,8 +134,8 @@ describe('Arena Theme, Scaling & DualSegmentUsageBar helpers', () => {
 
     const path = (connectionPath: RoomMemberView['connectionPath']) =>
       resolveHoverMemberLinkInfo({ isOnline: true, connectionPath, rttMs: 8 });
-    expect(path('lan')).toMatchObject({ label: '局域网直连', rttLabel: '8 ms' });
-    expect(path('direct').label).toBe('直连');
+    expect(path('lan')).toMatchObject({ label: 'LAN', rttLabel: '8 ms' });
+    expect(path('ipv4').label).toBe('IPv4');
     expect(path('relay').label).toBe('中继');
     expect(path('steam-sdr').label).toBe('Steam 中继');
   });
@@ -578,9 +578,9 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
         },
       })
     );
-    expect(idProfileHtml).toContain('4829-1034-7261');
-    expect(idProfileHtml).toContain('复制 PEM 私钥');
-    expect(idProfileHtml).toContain('下载 .pem 备份');
+    expect(idProfileHtml).not.toContain('>4829-1034-7261<');
+    expect(idProfileHtml).toContain('复制密钥');
+    expect(idProfileHtml).toContain('下载密钥');
     expect(idProfileHtml).toContain('本机私钥');
     expect(idProfileHtml).toContain('删除本机身份');
 
@@ -720,8 +720,10 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
     );
     expect(coldSplashHtml).toContain('正在装配 3D 赛场...');
     expect(coldSplashHtml).toContain('76%');
-    expect(coldSplashHtml).toContain('3D 装配中');
-    expect(coldSplashHtml).toContain('>63/63<');
+    expect(coldSplashHtml).not.toContain('3D 装配中');
+    expect(coldSplashHtml).not.toContain('data-asset-file-progress');
+    expect(coldSplashHtml).not.toContain('28.00 MB');
+    expect(coldSplashHtml).toContain('assets/arenas/rmuc2027_7v7/field.glb');
     expect(coldSplashHtml).not.toContain('缓存命中');
 
     // Zero-splash instant-restore MUST never render SplashView
@@ -732,7 +734,7 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
           skipSplash: true,
           targetState: {
             schemaVersion: 2,
-            appVersion: '0.13.0',
+            appVersion: '0.1.0',
             manifestHash: 'mf2-abc',
             savedAtMs: Date.now(),
             screen: 'menu',
@@ -931,7 +933,7 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
     expect(directPlayerHtml).not.toContain('VT13 遥控器');
 
     // Direct-control arena spectator without followed target: NO oscilloscope chip, NO VT13 chip,
-    // and camera pills 1 & 2 are visibly disabled while 3/4/5 remain active
+    // and camera pills 1 & 2 are hidden while 3/4/5 remain active
     const directSpectatorHtml = renderWithI18n(
       React.createElement(ControlHintStrip, {
         context: 'arena',
@@ -944,8 +946,8 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
     );
     expect(directSpectatorHtml).not.toContain('data-hint-chip="oscilloscope"');
     expect(directSpectatorHtml).not.toContain('data-hint-chip="vt13"');
-    expect(directSpectatorHtml).toMatch(/<span[^>]*data-hint-chip="camera-1"[^>]*pointer-events-none/);
-    expect(directSpectatorHtml).toMatch(/<span[^>]*data-hint-chip="camera-2"[^>]*pointer-events-none/);
+    expect(directSpectatorHtml).not.toContain('data-hint-chip="camera-1"');
+    expect(directSpectatorHtml).not.toContain('data-hint-chip="camera-2"');
     expect(directSpectatorHtml).toMatch(/<button[^>]*data-hint-chip="camera-3"/);
 
     // Spectator WITH followed online robot: camera pills 1 & 2 become enabled clickable buttons
@@ -1082,7 +1084,7 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
         isAdmin: false,
         isOnline: true,
         isVerifiedIdentity: true,
-        connectionPath: 'direct',
+        connectionPath: 'ipv4',
         rttMs: 22,
         hasLocalEngine: false,
       },
@@ -1454,7 +1456,7 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
       venueId: 'default_studio',
       format: '3V3',
       hasPassword: false,
-      localConnectionPath: 'direct',
+      localConnectionPath: 'ipv4',
       directory: [],
       members: [],
       rules: useAppStore.getState().lobbyRules,

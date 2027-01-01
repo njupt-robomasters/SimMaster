@@ -14,6 +14,32 @@ ROOT = Path(__file__).resolve().parents[2]
 VERIFIER = ROOT / 'scripts/ci/verify-packages.py'
 
 
+def source_fixture(directory, fault=None):
+    directory.mkdir(parents=True, exist_ok=True)
+    files = [{'name': name, 'sha256': sha256(b'code').hexdigest()} for name in (
+        'backend/qemu-mcu/machine.c', 'scripts/build-qemu.mjs', 'scripts/__tests__/qemu-harness.mjs',
+        'scripts/__tests__/qemu-machine.test.mjs', 'backend/engine/boards/demo.board.json')]
+    files.extend(dict(name='upstream/' + key, key=key, sha256=sha256(b'code').hexdigest())
+                 for key in ('qemu', 'dtc', 'pcre', 'ffi', 'glib', 'intl', 'pkgconf'))
+    plan = dict(version='9.2.4', platforms=['macos-arm64', 'linux-x64', 'windows-x64'], files=files)
+    source_id = sha256(json.dumps(plan, separators=(',', ':')).encode()).hexdigest()
+    name = f'SimMaster-QEMU-Source-{source_id[:8]}.zip'
+    link = 'https://github.com/njupt-robomasters/SimMaster/releases/download/qemu-sources/' + name
+    notice = f'Corresponding source: {link}\nSource SHA-256 {source_id}\n'.encode()
+    with ZipFile(directory / name, 'w', ZIP_DEFLATED, compresslevel=6) as archive:
+        for file in files:
+            archive.writestr(file['name'], b'corrupt' if fault == 'source' else b'code')
+        for key in ('dtc', 'ffi', 'glib', 'intl', 'pcre', 'pkgconf'):
+            archive.writestr(f'LICENSES/{key}.txt', 'fixture')
+        for file in ('COPYING', 'COPYING.LIB', 'BUILDING.md'):
+            archive.writestr(file, 'fixture')
+        if fault == 'fingerprint':
+            plan['version'] = 'other'
+        archive.writestr('SOURCES.json', json.dumps(dict(plan, id=source_id)))
+        archive.writestr('NOTICE', notice)
+    return notice.replace(b'qemu-sources/', b'other/') if fault == 'link' else notice
+
+
 class ReleaseTest(unittest.TestCase):
     def setUp(self):
         work = ROOT / 'tmp' / 'ci'
@@ -24,26 +50,40 @@ class ReleaseTest(unittest.TestCase):
         self.dist = self.base / 'release' / 'dist'
         self.dist.mkdir(parents=True)
         self.tag = 'v1.2.3-rc.1'
+        self.sources = self.base / 'release' / 'sources'
+        self.notice = source_fixture(self.sources)
         self.names = [f'SimMaster-Web-{self.tag}.zip']
         for rid in ('linux-x64', 'windows-x64', 'macos-arm64'):
             self.names.extend([
                 f'SimMaster-Desktop-{self.tag}-{rid}.zip',
                 f'SimMaster-Engine-{self.tag}-{rid}.zip',
-                f'SimMaster-QEMU-Source-{self.tag}-{rid}.zip',
             ])
         for name in self.names:
             with ZipFile(self.dist / name, 'w', ZIP_DEFLATED, compresslevel=6) as package:
                 package.writestr('fixture', name)
+                if not name.startswith('SimMaster-Web-'):
+                    package.writestr('runtime/qemu/NOTICE', self.notice)
 
     def verify(self, *extra):
-        return subprocess.run([sys.executable, VERIFIER, '--release', self.tag, *extra],
+        env = {**os.environ, 'GITHUB_OUTPUT': str(self.base / 'outputs')}
+        return subprocess.run([sys.executable, VERIFIER, '--release', self.tag, *extra], env=env,
                               cwd=self.base, capture_output=True, text=True, timeout=10)
 
-    def test_checksums_match_all_ten_archives(self):
+    def test_checksums_match_seven_products_and_exclude_shared_source(self):
         result = self.verify()
         self.assertEqual(result.returncode, 0, result.stderr)
         expected = [f'{sha256((self.dist / name).read_bytes()).hexdigest()}  {name}' for name in sorted(self.names)]
         self.assertEqual((self.dist / 'SHA256SUMS.txt').read_text().splitlines(), expected)
+        [source] = self.sources.glob('*.zip')
+        self.assertIn('source_name=' + source.name, (self.base / 'outputs').read_text())
+        source.rename(self.dist / source.name)
+        self.assertIn('Archive mismatch', self.verify().stderr)
+
+    def test_release_rejects_platform_with_same_prefix_and_another_full_fingerprint(self):
+        altered = self.notice[:-3] + (b'ff\n' if self.notice[-3:] != b'ff\n' else b'00\n')
+        with ZipFile(self.dist / self.names[-1], 'w', ZIP_DEFLATED) as package:
+            package.writestr('runtime/qemu/NOTICE', altered)
+        self.assertIn('different QEMU source fingerprints', self.verify().stderr)
 
     def test_checksums_can_exclude_optional_platform(self):
         kept = []
@@ -76,7 +116,7 @@ class ReleaseTest(unittest.TestCase):
                 self.assertFalse((self.dist / 'SHA256SUMS.txt').exists())
 
     def test_python_allowed_only_in_upstream_source_archive(self):
-        with ZipFile(self.dist / self.names[3], 'a', ZIP_DEFLATED) as package:
+        with ZipFile(next(self.sources.glob('*.zip')), 'a', ZIP_DEFLATED) as package:
             package.writestr('upstream/meson.py', 'source')
         self.assertEqual(self.verify().returncode, 0)
         for name, file in [
@@ -85,7 +125,7 @@ class ReleaseTest(unittest.TestCase):
             (self.names[2], 'runtime/libpython3.12.so.1.0'),
             (self.names[5], 'runtime/python312.dll'),
             (self.names[5], 'runtime/py.exe'),
-            (self.names[8], 'Python.framework/Versions/Current/Python'),
+            (self.names[6], 'Python.framework/Versions/Current/Python'),
         ]:
             with self.subTest(file=file):
                 with ZipFile(self.dist / name, 'w', ZIP_DEFLATED) as package:
@@ -93,6 +133,8 @@ class ReleaseTest(unittest.TestCase):
                 self.assertIn('forbidden runtime script or interpreter', self.verify().stderr)
                 with ZipFile(self.dist / name, 'w', ZIP_DEFLATED) as package:
                     package.writestr('fixture', name)
+                    if name != self.names[0]:
+                        package.writestr('runtime/qemu/NOTICE', self.notice)
 
 
 class ProductTest(unittest.TestCase):
@@ -168,7 +210,7 @@ class ProductTest(unittest.TestCase):
         if mac:
             self.put(f'build/engine/{rid}/engine/SimMaster Engine.app/Contents/MacOS/SimMaster Engine')
         self.put(f'build/render/{rid}/render{exe}')
-        notice = b'Source SHA-256 ' + b'0' * 64
+        notice = source_fixture(self.dist, fault)
         for standalone in [False, True]:
             product = 'Engine-' if standalone else 'Desktop-'
             stem = f'SimMaster-{product}{self.tag}-{rid}'
@@ -236,11 +278,6 @@ class ProductTest(unittest.TestCase):
                     add(resources + 'app/web/index.html', b'other' if fault == 'web' else b'content')
                     self.robot_assets(archive, resources + 'app/web/assets/', fault)
                     add(resources + 'app/assets/audio/sound.ogg', compression=ZIP_DEFLATED if fault == 'audio' else ZIP_STORED)
-        with ZipFile(self.dist / f'SimMaster-QEMU-Source-{self.tag}-{rid}.zip', 'w', ZIP_DEFLATED, compresslevel=6) as archive:
-            files = [{'name': 'machine.c', 'sha256': sha256(b'code').hexdigest()}]
-            archive.writestr('machine.c', b'corrupt' if fault == 'source' else b'code')
-            archive.writestr('SOURCES.json', json.dumps(dict(rid=rid, id='0' * 64, files=files)))
-            archive.writestr('NOTICE', notice)
         return self.verify(rid)
 
     def verify(self, rid):
@@ -301,6 +338,7 @@ class ProductTest(unittest.TestCase):
             ('permission', 'lacks executable permission'),
             ('audio', 'incorrect compression'), ('web', 'Web bundle differs'),
             ('notice', 'Embedded engine differs'), ('source', 'QEMU source checksum mismatch'),
+            ('fingerprint', 'QEMU source archive does not match'), ('link', 'Incorrect QEMU source URL'),
             ('firmware-path', 'Wrong factory firmware path'), ('firmware-mode', 'Invalid read-only factory image'),
             ('firmware-dos', 'Invalid read-only factory image'),
             ('firmware-layer', 'Wrong robot layer'), ('firmware-sha', 'Robot SHA-256 mismatch'),

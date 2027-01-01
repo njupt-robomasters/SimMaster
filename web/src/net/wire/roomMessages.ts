@@ -1,3 +1,4 @@
+import type { NatType } from '@/contracts/NatTypes';
 import type { MatchStartingFormations, PeerConnectionPath } from '@/contracts';
 import type { MatchTickMsg } from './matchMessages';
 import type { PropPoseStateMsg } from './gameplayMessages';
@@ -41,6 +42,7 @@ export const RoomCommandKind = {
   LEAVE: 13,
   REQUEST_STATE: 14,
   HEARTBEAT: 15,
+  UPDATE_NAT: 16,
 } as const;
 export type RoomCommandKindValue = (typeof RoomCommandKind)[keyof typeof RoomCommandKind];
 
@@ -50,6 +52,7 @@ export interface JoinMsg {
   name: string;
   pwdHash: string;
   sig: string;
+  natType?: NatType;
 }
 
 export interface WelcomeMsg {
@@ -72,6 +75,7 @@ export interface RoomMemberMsg {
   connectionPath: PeerConnectionPath;
   rttMs: number;
   lastShot?: number;
+  natType?: NatType;
 }
 
 export interface LobbyRulesStateMsg {

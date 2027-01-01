@@ -2,7 +2,7 @@ import type { DataChannelIndex } from '@/contracts';
 import { offlineLogger } from '@/logging';
 import { DumbMqttBus, messageId, readUnique } from './DumbMqttBus';
 import type { IRoomTransport, PeerLink, RoomTransportOptions } from './IRoomTransport';
-import { APP_VERSION } from './ProtoCodec';
+import { APP_VERSION, VERSION_TOPIC } from './ProtoCodec';
 import { CONNECT_TIMEOUT_MS, HOST_LOST_MS } from './netConstants';
 import { samplePeerLink, connectionSummary } from './rtcDiagnostics';
 import { turnCredentialResolver } from './TurnCredentialResolver';
@@ -33,7 +33,7 @@ async function sampleLink(p: Peer) {
   if (!info) return;
   p.link.rttMs = info.rttMs;
   const types = info.localCandidateType + '/' + info.remoteCandidateType;
-  if (types !== p.selected) {
+  if (types !== p.selected || info.path !== p.link.path) {
     p.selected = types;
     offlineLogger.info('NET', 'PC path ' + info.path, {
       epoch: p.epoch, rttMs: Math.round(info.rttMs), local: info.local, remote: info.remote,
@@ -116,13 +116,14 @@ export class WebRtcMqttTransport implements IRoomTransport {
   private publish(signal: Signal, targetSid?: string): void {
     // Two tabs can have the same UID during admission. Address one session without adding a wire field.
     const id = (targetSid ? targetSid + '/' : '') + messageId();
-    this.bus.publish(`simmaster/v1/room/${APP_VERSION}/${this.options.roomCode}`,
+    this.bus.publish(`simmaster/v1/room/${VERSION_TOPIC}/${this.options.roomCode}`,
       JSON.stringify({ id, from: this.selfId, sid: this.options.sid, ...signal }));
   }
 
   private readonly receive = (topic: string, bytes: Uint8Array) => {
-    const path = topic.match(/^simmaster\/v1\/room\/([\w.-]+)\/(\d{6})$/);
+    const path = topic.match(/^simmaster\/v1\/room\/((?:[\w.+-]|%2[Bb])+)\/(\d{6})$/);
     if (!path || path[2] !== this.options.roomCode) return;
+    path[1] = decodeURIComponent(path[1]);
     if (path[1] !== APP_VERSION) {
       if (!this.serving && !this.peers.size && !this.waiting.size) this.options.events.onVersion(path[1]);
       if (this.serving && performance.now() - this.lastForeignReply >= HOST_LOST_MS / 6) {
@@ -193,7 +194,7 @@ export class WebRtcMqttTransport implements IRoomTransport {
     const pc = new RTCPeerConnection({ iceServers, iceTransportPolicy: 'all' });
     const p: Peer = { uid, sid, epoch, pc, offer, dc: [], gathered: [], remoteCands: [], link: { path: 'connecting', rttMs: -1 }, startedAt: performance.now() };
     this.peers.add(p);
-    offlineLogger.info('NET', 'PC start', { epoch, role: offer ? 'answerer' : 'offerer', turn: iceServers.length > 1 });
+    offlineLogger.info('NET', 'PC start', { epoch, role: offer ? 'answerer' : 'offerer', turn: iceServers.some(server => !!server.username) });
     p.expiry = setTimeout(() => { this.drop(p, undefined, 'timeout'); this.discover(); }, CONNECT_TIMEOUT_MS);
     pc.onicecandidate = ({ candidate }) => {
       if (!this.peers.has(p)) return;

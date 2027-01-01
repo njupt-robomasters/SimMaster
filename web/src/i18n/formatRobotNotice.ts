@@ -142,11 +142,11 @@ export function formatRobotNotice(
         if (preRobot && finiteVal !== null) {
           resolvedWatts = Math.max(
             10,
-            Math.min(500, Math.round(preRobot.chassisPowerLimitWatts + finiteVal)),
+            Math.min(65535, Math.round(preRobot.chassisPowerLimitWatts + finiteVal)),
           );
         }
       } else if (finiteVal !== null) {
-        resolvedWatts = Math.max(10, Math.round(finiteVal));
+        resolvedWatts = Math.max(10, Math.min(65535, Math.round(finiteVal)));
       }
 
       if (resolvedWatts !== null) {

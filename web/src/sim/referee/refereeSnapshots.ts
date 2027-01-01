@@ -259,6 +259,7 @@ export function buildMatchSnapshot(state: RefereeRuntimeState): MatchSnapshot {
     elapsedSeconds: state.matchElapsed,
     redGold: state.red.gold,
     blueGold: state.blue.gold,
+    openBaseMask: state.openBaseMask,
     redBaseHp: state.red.baseHp,
     blueBaseHp: state.blue.baseHp,
     redBaseInvulnerable: isBaseInvulnerableState(state, 'red'),

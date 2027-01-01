@@ -64,6 +64,19 @@ export function connectionSummary(peer: {
   };
 }
 
+function isLanAddress(address: string): boolean {
+  return /^(?:10\.|172\.(?:1[6-9]|2\d|3[01])\.|192\.168\.|169\.254\.|fe[89ab][\da-f]:|f[cd][\da-f]{2}:)|\.local\.?$/i.test(address);
+}
+
+export function candidatePath(local?: CandidateStats, remote?: CandidateStats): PeerLink['path'] {
+  if (local?.candidateType === 'relay' || remote?.candidateType === 'relay') return 'relay';
+  const addresses = [local?.address || local?.ip || '', remote?.address || remote?.ip || ''];
+  if (local?.candidateType === 'host' && remote?.candidateType === 'host' && addresses.every(isLanAddress)) return 'lan';
+  const families = addresses.map(ipFamily);
+  if (families.includes('v6')) return 'ipv6';
+  return families.includes('v4') ? 'ipv4' : 'connecting';
+}
+
 export async function samplePeerLink(pc: RTCPeerConnection): Promise<SampledLinkInfo | null> {
   const stats = await pc.getStats().catch(() => null);
   let info: SampledLinkInfo | null = null;
@@ -75,8 +88,7 @@ export async function samplePeerLink(pc: RTCPeerConnection): Promise<SampledLink
     const remoteCand = stats.get(pair.remoteCandidateId) as CandidateStats | undefined;
     const localType = candidateType(localCand?.candidateType);
     const remoteType = candidateType(remoteCand?.candidateType);
-    const path: PeerLink['path'] = localType === 'relay' || remoteType === 'relay' ? 'relay'
-      : localType === 'host' && remoteType === 'host' ? 'lan' : 'direct';
+    const path = candidatePath(localCand, remoteCand);
     const rttMs = typeof pair.currentRoundTripTime === 'number' ? pair.currentRoundTripTime * 1000 : -1;
     info = { path, rttMs, local: describeCandidate(localCand), remote: describeCandidate(remoteCand),
       localCandidateType: localType, remoteCandidateType: remoteType };

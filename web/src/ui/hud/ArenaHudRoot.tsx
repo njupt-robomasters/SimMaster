@@ -1,4 +1,4 @@
-import { useState, type CSSProperties } from 'react';
+import { useRef, useState, type CSSProperties } from 'react';
 import { MatchStage, MinimapVisibilityMode } from '@/contracts';
 import { isHeavyId } from '@/sim/launcherSettings';
 import { useI18n } from '@/i18n';
@@ -125,6 +125,7 @@ export function ArenaHudRoot({
   );
   const [topBarCollapsed, setTopBarCollapsed] = useState(defaultTopBarCollapsed);
   const [rightColumnCollapsed, setRightColumnCollapsed] = useState(false);
+  const toggleBigMapRef = useRef<(() => void) | null>(null);
   const { isMinimapCollapsed, handleMinimapCollapsedChange } =
     useMinimapCollapse(showMinimap, defaultMinimapCollapsed, onShowMinimapChange);
 
@@ -317,6 +318,7 @@ export function ArenaHudRoot({
           defaultCollapsed={defaultMinimapCollapsed}
           onCollapsedChange={handleMinimapCollapsedChange}
           onPing={onMinimapPing}
+          onToggleBigMap={() => toggleBigMapRef.current?.()}
           onTacticalMove={onTacticalMove}
           controlZones={controlZones}
           rightDockSlot={rightDockSlot}
@@ -395,6 +397,7 @@ export function ArenaHudRoot({
         onMinimapPing={onMinimapPing}
         onTacticalMove={onTacticalMove}
         onBigMapOpenChange={onBigMapOpenChange}
+        toggleBigMapRef={toggleBigMapRef}
       />}
 
       {/* Official 2-Stage Match Settlement Burst & Stats Breakdown Card */}

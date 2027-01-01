@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, Crosshair, RotateCcw, UserPlus, X } from 'lucide-react';
 import type { MatchRobotSnapshot } from '@/contracts';
+import { useI18n } from '@/i18n';
 import { isReservedAerialSeat } from '@/sim/referee/RuleSet2027';
 import {
   CUSTOM_COOLING_RATE_MAX,
@@ -226,17 +227,7 @@ export function RobotPrecisionRefereeMenu({
         </div>
       )}
 
-      {/* 4. Five direct-input performance fields (max HP, HP, power limit, heat limit, cooling rate) */}
-      <div className="mt-2 space-y-1.5 border-t border-[#22344D] pt-2" data-direct-param-inputs>
-        <DirectNumericInputRow
-          label="血量上限"
-          unit="HP"
-          value={maxHp}
-          min={CUSTOM_MAX_HP_MIN}
-          max={CUSTOM_MAX_HP_MAX}
-          dataTestId="ref-max-hp"
-          onCommit={(val) => onRefereeAction?.('set_max_hp', robotId, val)}
-        />
+      <div className="mt-2 grid grid-cols-2 gap-1.5 border-t border-[#22344D] pt-2" data-direct-param-inputs>
         <DirectNumericInputRow
           label="当前血量"
           unit="HP"
@@ -248,13 +239,13 @@ export function RobotPrecisionRefereeMenu({
           onCommit={(val) => onRefereeAction?.('set_hp', robotId, val)}
         />
         <DirectNumericInputRow
-          label="底盘功率"
-          unit="W"
-          value={powerLimitW}
-          min={CUSTOM_POWER_LIMIT_MIN_W}
-          max={CUSTOM_POWER_LIMIT_MAX_W}
-          dataTestId="ref-power-limit"
-          onCommit={(val) => onRefereeAction?.('set_power_limit', robotId, val)}
+          label="血量上限"
+          unit="HP"
+          value={maxHp}
+          min={CUSTOM_MAX_HP_MIN}
+          max={CUSTOM_MAX_HP_MAX}
+          dataTestId="ref-max-hp"
+          onCommit={(val) => onRefereeAction?.('set_max_hp', robotId, val)}
         />
         <DirectNumericInputRow
           label="热量上限"
@@ -273,6 +264,16 @@ export function RobotPrecisionRefereeMenu({
           max={CUSTOM_COOLING_RATE_MAX}
           dataTestId="ref-cooling-rate"
           onCommit={(val) => onRefereeAction?.('set_cooling_rate', robotId, val)}
+        />
+        <DirectNumericInputRow
+          label="底盘功率"
+          unit="W"
+          value={powerLimitW}
+          min={CUSTOM_POWER_LIMIT_MIN_W}
+          max={CUSTOM_POWER_LIMIT_MAX_W}
+          unlimitedOption
+          dataTestId="ref-power-limit"
+          onCommit={(val) => onRefereeAction?.('set_power_limit', robotId, val)}
         />
       </div>
 
@@ -331,6 +332,7 @@ function DirectNumericInputRow({
   min,
   max,
   disabled = false,
+  unlimitedOption = false,
   dataTestId,
   onCommit,
 }: {
@@ -340,9 +342,11 @@ function DirectNumericInputRow({
   min: number;
   max: number;
   disabled?: boolean;
+  unlimitedOption?: boolean;
   dataTestId: string;
   onCommit: (nextValue: number) => void;
 }) {
+  const { t } = useI18n();
   const [draft, setDraft] = useState(String(value));
   const [focused, setFocused] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -370,12 +374,13 @@ function DirectNumericInputRow({
   };
 
   return (
-    <div className="flex items-center gap-1.5" data-precision-row={dataTestId}>
-      <span className="w-[56px] shrink-0 text-[10.6px] font-semibold text-[#CFE0F2]">{label}</span>
+    <div className={unlimitedOption ? "col-span-2 flex items-center gap-1" : "grid grid-cols-[1fr_24px] gap-1"} data-precision-row={dataTestId}>
+      <span className="col-span-2 shrink-0 text-[10.6px] font-semibold text-[#CFE0F2]">{label} ({unit})</span>
       <input
         ref={inputRef}
         type="number"
         inputMode="numeric"
+        list={unlimitedOption ? "ref-power-values" : undefined}
         min={min}
         max={max}
         disabled={disabled}
@@ -386,6 +391,10 @@ function DirectNumericInputRow({
         onChange={(e) => {
           lastCommittedRef.current = null;
           setDraft(e.target.value);
+          if (unlimitedOption && e.target.valueAsNumber === max && value !== max) {
+            lastCommittedRef.current = max;
+            onCommit(max);
+          }
         }}
         onBlur={() => {
           setFocused(false);
@@ -405,7 +414,11 @@ function DirectNumericInputRow({
         onKeyUp={(e) => e.stopPropagation()}
         className="h-[24px] min-w-0 flex-1 rounded-[2px] border border-[#354B66] bg-[#0B121E] px-2 text-right font-mono text-[11px] font-bold text-white outline-none focus:border-cyan-400 disabled:opacity-40 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
       />
-      <span className="w-[22px] shrink-0 font-mono text-[9.6px] text-[#7D97B4]">{unit}</span>
+      {unlimitedOption && (
+        <datalist id="ref-power-values">
+          <option value={max} label={t('globalTopChrome.UnlimitedPower')} />
+        </datalist>
+      )}
       <button
         type="button"
         disabled={disabled}

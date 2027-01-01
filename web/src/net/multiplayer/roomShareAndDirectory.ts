@@ -8,6 +8,7 @@ import type { SeatVehicles } from '@/sim/seatVehicles';
 import type { PropPoseStateMsg } from '../ProtoCodec';
 import { isValidRelayWebSocketUrl, type RelayPool } from '../RelayPool';
 import type { LocalEngineClient } from '../LocalEngineClient';
+import type { NatTypeDetector } from '../NatTypeDetector';
 import type { ILobbyDirectory } from '../ILobbyDirectory';
 import type { IRoomTransport, RoomTransportOptions } from '../IRoomTransport';
 
@@ -86,6 +87,7 @@ export interface UnifiedMultiplayerOptions {
   localEngineClient?: LocalEngineClient;
   relayPool?: RelayPool;
   network?: NetworkProvider;
+  natDetector?: NatTypeDetector;
   nowFn?: () => number;
 }
 

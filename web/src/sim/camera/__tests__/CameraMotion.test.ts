@@ -4,10 +4,25 @@ import { KinematicFallbackWorld } from '../../physics/KinematicFallbackWorld';
 import { RobotManifestRegistry } from '../../RobotManifestRegistry';
 import { EMPTY_DIRECT_INPUT } from '../../sessionFrameAssembler';
 import { FreeFlyCamera } from '../FreeFlyCamera';
+import { CameraStateMachine } from '../../CameraStateMachine';
 import { OverviewCamera } from '../OverviewCamera';
 import { ThirdPersonCamera } from '../ThirdPersonCamera';
 
 describe('Camera motion across discontinuities', () => {
+  it.each([3, 4] as const)('restores arena framing when reselecting overview %i', cameraMode => {
+    const camera = new CameraStateMachine();
+    camera.configureArena('rmuc2027_7v7', cameraMode);
+    const idle = { ...EMPTY_DIRECT_INPUT, cameraMode };
+    const initial = camera.update(0, idle, null, null).mainCamera;
+    for (const previous of [cameraMode, 5] as const) {
+      camera.applyWheelZoom(4);
+      camera.update(0.1, { ...idle, gimbalYawDeltaRad: 0.5, gimbalPitchDeltaRad: 0.2, moveRight: 1 }, null, null);
+      if (previous !== cameraMode) camera.setMode(previous);
+      camera.setMode(cameraMode);
+      expect(camera.update(0, idle, null, null).mainCamera).toEqual(initial);
+    }
+  });
+
   it('damps small spectator corrections but snaps to a new robot, teleport or zero-time sample', () => {
     const manifest = new RobotManifestRegistry().getSync('wheel_leg');
     const world = new KinematicFallbackWorld();

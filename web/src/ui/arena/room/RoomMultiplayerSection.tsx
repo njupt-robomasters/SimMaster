@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { AlertTriangle, Eye, EyeOff } from 'lucide-react';
-import { rememberRoomName, savedRoomName } from '@/app/roomNamePreferences';
+import { preferredRoomName, rememberRoomName, savedRoomName } from '@/app/roomNamePreferences';
+import { useAppStore } from '@/store';
 import { useI18n } from '@/i18n';
 import { normalizeRoomName, type RoomDirectoryEntry } from '@/contracts';
 import { RoomNameInput } from './RoomNameInput';
@@ -166,12 +167,13 @@ function RoomNameEditor({
 }) {
   const { t } = useI18n();
   const [draft, setDraft] = useState(currentRoom?.roomName ?? '');
+  const nickname = useAppStore((s) => s.identity?.displayName);
   const [failed, setFailed] = useState(false);
   const normalized = normalizeRoomName(draft);
   const changed = currentRoom && normalized !== currentRoom.roomName;
   const save = () => {
     if (!currentRoom || !changed || disabled) return;
-    if (!onRename(normalized)) {
+    if (!onRename(nickname ? preferredRoomName(nickname, normalized) : normalized)) {
       setFailed(true);
       return;
     }

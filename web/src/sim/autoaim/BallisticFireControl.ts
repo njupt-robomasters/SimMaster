@@ -238,7 +238,7 @@ export function willBallisticShotHit(
           : tHit === nextTime ? f1 : predictArmorPlateFrame(target, plate, tHit);
 
         const normalSpeed = normalSpeedAtContact(velocity, nextVel, fHit.normal, frac);
-        if (!detectsImpact(target.kind, ammoType, normalSpeed, settings)) continue;
+        if (target.kind === 'base-armor' ? normalSpeed <= 1e-3 : !detectsImpact(target.kind, ammoType, normalSpeed, settings)) continue;
 
         const rel = subVec3(hitPos, fHit.center);
         const localX = dotVec3(rel, fHit.right);

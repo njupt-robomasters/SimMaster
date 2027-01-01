@@ -5,9 +5,8 @@ import { useAppStore } from '@/store';
 import { GlobalTopChromeView } from '@/ui/arena/GlobalTopChromeView';
 import { HudRoomPanel } from '@/ui/arena/HudRoomPanel';
 import {
-  clickEl, enterRoom, makeMembers, mountElement, rerender, setParticipant,
+  clickEl, enterRoom, makeMembers, mountElement, setParticipant,
 } from '@/ui/arena/__tests__/hudRoomFixture';
-import { slowdownLabel } from '../scoreboard/SlowdownStatus';
 
 const find = (selector: string) => document.querySelector<HTMLElement>(selector);
 const roomTabs = () => [...document.querySelectorAll('[data-room-tab]')].map(el => el.getAttribute('data-room-tab'));
@@ -95,19 +94,11 @@ describe('Room management while the competition feed is blocked', () => {
   });
 });
 
-it('lays out slowdown in the same column below the capsule and above open settings', () => {
+it('keeps the graphics popover directly below the capsule during local slowdown', () => {
   useAppStore.getState().setScreen('arena');
-  const perf = { ...useAppStore.getState().perfStats, localRobotTimeScale: 0.72, worldTimeScale: 1 };
-  const label = slowdownLabel({ ...perf, isLocalSlowdownActive: true });
-  const host = mountElement(<GlobalTopChromeView slowdown={label} activePopover="graphics" />);
-  const toolbar = find('[data-global-top-chrome]')!;
-  const status = find('[data-slowdown-status]')!;
-  expect(host.querySelectorAll('[data-slowdown-status]')).toHaveLength(1);
-  expect(toolbar.classList.contains('flex-col')).toBe(true);
-  expect(status.parentElement).toBe(toolbar);
-  expect(status.previousElementSibling).toBe(find('[data-top-chrome-capsule]'));
-  expect(status.nextElementSibling?.contains(find('[data-quick-graphics-popover]'))).toBe(true);
-  expect(status.textContent).toBe('本机降速 0.72× · 世界时钟 1.00×');
-  rerender(<GlobalTopChromeView slowdown={slowdownLabel({ ...perf, isLocalSlowdownActive: false })} />);
-  expect(find('[data-slowdown-status]')).toBeNull();
+  const perf = { ...useAppStore.getState().perfStats, localRobotTimeScale: 0.72, isLocalSlowdownActive: true };
+  const host = mountElement(<GlobalTopChromeView perfStatsOverride={perf} activePopover="graphics" />);
+  expect(host.querySelector('[data-slowdown-status]')).toBeNull();
+  const capsule = find('[data-top-chrome-capsule]')!;
+  expect(capsule.nextElementSibling?.contains(find('[data-quick-graphics-popover]'))).toBe(true);
 });

@@ -20,7 +20,6 @@ export interface McuStartHilPayload {
   publishHz?: number | null;
   spawnPosition?: Vec3Tuple | null;
   spawnYawRad?: number | null;
-  chassisUnlimitedPower?: boolean | null;
   superCapEnabled?: boolean | null;
   muzzleSpeedRangeMps?: number | null;
   ballisticDispersionDistM?: number | null;
@@ -34,7 +33,6 @@ export interface McuUpdateConfigPayload {
   wheelFriction?: number | null;
   supplyVoltage?: number | null;
   batteryResistanceMilliOhm?: number | null;
-  chassisUnlimitedPower?: boolean | null;
   superCapEnabled?: boolean | null;
   muzzleSpeedRangeMps?: number | null;
   ballisticDispersionDistM?: number | null;

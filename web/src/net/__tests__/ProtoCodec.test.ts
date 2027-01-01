@@ -145,7 +145,7 @@ describe('ProtoCodec (simmaster.NetEnvelope wire codec)', () => {
     const root = getProtoRoot();
     for (const type of ['RoomMeta', 'RoomMember']) {
       const fields = Object.keys(root.lookupType('simmaster.' + type).fields).join(' ');
-      expect(fields).not.toMatch(/roomPassword|pwdHash|filePath|firmware|simConfig|secret|token|natType|address/i);
+      expect(fields).not.toMatch(/roomPassword|pwdHash|filePath|firmware|simConfig|secret|token|address/i);
       expect(fields).not.toMatch(/localRobotIds|localAssetKey|ecuJson|bodyZip|robotArchive|boardCount/i);
     }
     const welcome = { epoch: 3, roomMeta: { hostUid: 'h', ownerUid: 'o', roomCode: '001122', revision: 5 },

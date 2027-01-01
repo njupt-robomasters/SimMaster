@@ -50,7 +50,7 @@ ZIP 文件名和唯一一层外包装目录名可含中文与空格。以 `robot
    ```
    管线使用 Meshopt（14-bit 位置量化）与 WebP 压缩大型 GLB，合并可选近红外标定文件，校验单文件 `≤ 25 MiB` 后更新 `assets/manifest.json`。已有 ZIP 包按 `robot.json` 声明的 `physicsPath`、`visualPath`、`materialsPath` 读取。
    每个车体独立生成 `robot_<profileId>`。存在 `local/` 时，额外生成 `robot-local:<profileId>`。网页和桌面发行包会包含这两类已登记资源，请勿把私有扩展放进待发布目录。
-3. 联机协议 `0.13.0` 按席位同步 `profileId` 及车体运动状态。各端各自安装同 ID、同版本车体，可使用不同的本机扩展。房间不传输 ZIP、ECU 或固件。比赛期间锁定车型，赛外切车保留位置和朝向。
+3. 联机协议按席位同步 `profileId` 及车体运动状态。各端各自安装同 ID、同版本车体，可使用不同的本机扩展。房间不传输 ZIP、ECU 或固件。比赛期间锁定车型，赛外切车保留位置和朝向。
 
 ## 核心清单规范
 

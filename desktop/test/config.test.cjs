@@ -51,7 +51,7 @@ test('parseDeepLinkUrl handles zero-parameter simmaster://launch, join, and reje
 test('parseEngineListeningPort and buildRelaunchArgs handle fallback ports and strip one-shot flags', () => {
   assert.equal(
     parseEngineListeningPort(
-      'SimMaster.Engine v0.13.0 listening on http://127.0.0.1:18742 (WS: ws://127.0.0.1:18742/ws, PID: 42)',
+      'SimMaster.Engine v0.1.0 listening on http://127.0.0.1:18742 (WS: ws://127.0.0.1:18742/ws, PID: 42)',
     ),
     18742,
   );

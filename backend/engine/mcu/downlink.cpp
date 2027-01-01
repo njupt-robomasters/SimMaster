@@ -48,7 +48,7 @@ void Referee::sync(const Json &snapshot) {
     ports.limit = field(self,"chassisPowerLimitWatts",0.);
     if (ports.limit <= 0) ports.limit = field(self,"chassisPowerWatts",45.);
     if (ports.limit <= 0) ports.limit = 45;
-    ports.trip = arena != "lab_flat" && (phase == 1 || phase == 4);
+    ports.trip = !ports.unlimited() && arena != "lab_flat" && (phase == 1 || phase == 4);
 }
 void Referee::remote(const Json &data) {
     positions.clear();
@@ -103,7 +103,7 @@ Bytes Referee::payload(int command, const RefereeReadings &reading) {
         put16(data,2,value("hp",200)); put16(data,4,value("maxHp",200));
         put16(data,6,cooling);
         put16(data,8,value("heatLimit",40));
-        put16(data,10,reading.unlimited ? 65535 : ports.limit);
+        put16(data,10,ports.limit);
         store(data.data()+12, heavy ? 16.5f : 25.f);
         data[16] = (reading.ports.gimbal ? 1 : 0) | (reading.ports.chassis ? 2 : 0) | (reading.ports.shooter ? 4 : 0);
         return data;

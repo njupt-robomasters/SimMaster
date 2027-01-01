@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { offlineLogger } from '@/logging';
+import { DEFAULT_STUN_SERVERS } from '../StunProbe';
 import { TurnCredentialResolver } from '../TurnCredentialResolver';
 
 vi.mock('@/logging', () => ({ offlineLogger: { info: vi.fn(), warn: vi.fn() } }));
@@ -26,7 +27,7 @@ describe('official TURN credentials', () => {
     }));
     const resolver = new TurnCredentialResolver();
     const prefetch = resolver.prefetch();
-    expect(resolver.iceServers()).toMatchObject([{ urls: [expect.stringMatching(/^stun:/), expect.anything(), expect.anything(), expect.anything()] }]);
+    expect(resolver.iceServers()).toMatchObject([{ urls: DEFAULT_STUN_SERVERS.map(s => s.url) }]);
     await vi.advanceTimersByTimeAsync(1999);
     expect(aborted).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);

@@ -93,6 +93,7 @@ function TabletTouchControls({
   const profileId = useAppStore((s) => s.selectedProfileId);
   const { canJump, hasFold, hasLegs } = useResolvedCapabilities(profileId, robotCapabilities);
   const buttons = useTouchButtons(inputAdapter, visible, profileId);
+  const access = useSyncExternalStore(inputAdapter.subscribeTouchAccess, inputAdapter.getTouchAccess);
   if (!visible) return null;
 
   // Fold occupies the jump slot unless the profile supports both actions.
@@ -156,7 +157,7 @@ function TabletTouchControls({
         <RuneButton widget={widgets['btn-rune']} binding={buttons.rune} />
         <TouchButton widget={widgets['btn-supply']} tap="amber" binding={buttons.supply} />
         <TouchButton widget={widgets['btn-remote']} tap="emerald" binding={buttons.remote} />
-        <TouchButton widget={widgets['btn-camera']} tap="cyan" binding={buttons.camera} />
+        {access.camera && <TouchButton widget={widgets['btn-camera']} tap="cyan" binding={buttons.camera} />}
       </div>
     </div>
   );

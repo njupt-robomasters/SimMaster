@@ -5,6 +5,7 @@ import { useI18n } from '@/i18n';
 import { isValidRelayWebSocketUrl } from '@/net/RelayPool';
 import { useAppStore } from '@/store';
 import { ArenaChamferFrame, SM_THEME, TacticalActionBtn } from '@/ui/arena/arenaTheme';
+import { StunServers } from './StunServers';
 import { useRelayProbes, type RelayReading } from './useRelayProbes';
 
 const statusLabels = {
@@ -130,7 +131,7 @@ export function SystemNetworkAndToolsTab() {
         accentColor={SM_THEME.blue}
         surfaceColor="rgba(11, 18, 31, 0.86)"
         borderColor={SM_THEME.border}
-        className="p-4 flex flex-col gap-3 h-full min-h-[260px]"
+        className="p-4 flex flex-col gap-3 mb-3"
         data-system-relays-section
       >
         <div className="flex flex-wrap items-center justify-between gap-2 shrink-0">
@@ -197,6 +198,7 @@ export function SystemNetworkAndToolsTab() {
           ))}
         </div>
       </ArenaChamferFrame>
+      <StunServers />
     </div>
   );
 }

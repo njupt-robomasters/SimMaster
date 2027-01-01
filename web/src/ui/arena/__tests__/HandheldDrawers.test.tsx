@@ -222,9 +222,10 @@ describe('phone drawer interaction', () => {
     await click(find('[data-capsule-room-code]'));
     expect(copy).toHaveBeenCalledWith(SAMPLE_ROOM.roomCode);
     await click(find('[data-room-tab="members"]'));
-    await click(find(`[data-copy-member-uid="${guest.uid}"]`));
+    expect(document.querySelector('[data-member-uid-popover]')).toBeNull();
+    await click(find(`[data-member-name="${guest.uid}"]`));
+    await click(document.querySelector(`[data-copy-member-uid="${guest.uid}"]`));
     expect(copy).toHaveBeenCalledWith(guest.uid);
-    expect(find('[data-member-uid-popover]')).toBeNull();
     expect(find(`[data-member-admin-btn="${guest.uid}"]`)).toBeTruthy();
     act(() => useAppStore.setState({ hostUid: guest.uid, ownerUid: guest.uid }));
     expect(find('[data-member-admin-btn]')).toBeNull();

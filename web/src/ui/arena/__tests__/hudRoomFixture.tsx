@@ -30,7 +30,7 @@ export function makeMembers(): RoomMemberView[] {
       uid: '1000-0000-0003', joinSeq: 3, displayName: 'RemoteBlue7',
       role: 0, robotId: 107, profileId: 'tunnel_sentry', isReady: true,
       isAdmin: false, isOnline: true, isVerifiedIdentity: true,
-      connectionPath: 'direct', rttMs: 35, hasLocalEngine: false,
+      connectionPath: 'ipv4', rttMs: 35, hasLocalEngine: false,
     },
   ];
 }

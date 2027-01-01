@@ -11,6 +11,7 @@ import { IdentityService } from '@/identity/IdentityService';
 import { LocalEngineClient, UnifiedMultiplayerManager } from '@/net';
 import { createRoomBus, flushBus, MemoryStorage } from '@/net/__tests__/roomBus';
 import { useAppStore } from '@/store';
+import { createIdentityFromName } from '@/ui/common/identityActions';
 import { click, createUiTestRoot, setRangeValue as setInputValue } from '@/ui/__tests__/uiTestRoot';
 import { enterRoom, makeMembers, SAMPLE_ROOM, setParticipant } from '@/ui/arena/__tests__/hudRoomFixture';
 import { HudRoomPanel } from '@/ui/arena/HudRoomPanel';
@@ -33,6 +34,21 @@ afterEach(async () => {
 });
 
 describe('room name preferences', () => {
+  it('uses the same localized suggestion before registration and on empty nickname submission', async () => {
+    await mount(<SoloSetupPanel />);
+    await click(button('开放联机'));
+    const placeholder = nameField().placeholder;
+    expect(placeholder).toMatch(/^操作手-[1-9]\d{3}的房间$/);
+    expect(nameField().classList.contains('placeholder:text-[#6B829E]')).toBe(true);
+    const createIdentity = vi.fn();
+    await createIdentityFromName({ createIdentity }, ' ');
+    expect(createIdentity).toHaveBeenCalledWith(placeholder.slice(0, -3));
+    await unmount();
+    useAppStore.getState().setLanguage('en-US');
+    await createIdentityFromName({ createIdentity }, '');
+    expect(createIdentity).toHaveBeenLastCalledWith(expect.stringMatching(/^Pilot-[1-9]\d{3}$/));
+  });
+
   it('sanitizes stored names and keeps entering the requested room possible without browser storage', () => {
     const storage = new MemoryStorage();
     storage.setItem(USER_PREFERENCES_STORAGE_KEY, JSON.stringify({ version: 1, roomName: ['invalid'] }));

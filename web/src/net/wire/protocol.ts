@@ -1,8 +1,9 @@
-/**
- * Single authoritative application version enforced during room handshake.
- * Matches `proto/common.proto` and `proto/README.md`.
- */
-export const APP_VERSION = '0.13.0';
+import { APP_BUILD_VERSION } from '@/version';
+
+export const APP_VERSION = APP_BUILD_VERSION;
+// MQTT forbids a literal '+' in PUBLISH topic names, including SemVer build metadata.
+export const VERSION_TOPIC = encodeURIComponent(APP_VERSION);
+export const versionLabel = (value: string) => /^\d+\.\d+\.\d+/.test(value) ? 'v' + value : value;
 
 /** Upper bound on a single serialized `simmaster.NetEnvelope` wire packet (2 MiB DoS guard). */
 export const MAX_ENVELOPE_BYTES = 2 * 1024 * 1024;

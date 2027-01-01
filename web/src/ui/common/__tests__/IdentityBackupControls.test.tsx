@@ -9,7 +9,6 @@ import { useAppStore } from '@/store';
 import { click, createUiTestRoot } from '@/ui/__tests__/uiTestRoot';
 import { IdentityModal } from '@/ui/panels/IdentityModal';
 import { SystemIdentityTab } from '@/ui/settings/SystemIdentityTab';
-import { MASKED_PEM_PREVIEW } from '../IdentityBackup';
 
 const identity: LocalIdentityRecord = {
   version: 1,
@@ -43,18 +42,19 @@ describe.each(['modal', 'settings'])('identity backup in %s', (surface) => {
   const modal = surface === 'modal';
   const deleteSelector = modal ? '[data-delete-identity-btn]' : '[data-system-identity-delete-btn]';
   const confirmSelector = modal ? '[data-confirm-delete-identity-btn]' : '[data-system-identity-confirm-delete-btn]';
-  const renderIdentity = (onCopyText = async () => true) => mount(
+  const renderIdentity = (onCopyText = async (_text: string) => true) => mount(
     modal ? <IdentityModal isOpen /> : <SystemIdentityTab onCopyText={onCopyText} />,
   );
 
   it('uses the local service for creation and restore when the command bus is empty', async () => {
     useAppStore.getState().setIdentity(null);
+    useAppStore.getState().setLanguage('zh-CN');
     const create = vi.spyOn(identityService, 'createIdentity').mockResolvedValue(identity);
     const restored = { ...identity, displayName: 'Restored' };
     const restore = vi.spyOn(identityService, 'importIdentityPem').mockResolvedValue(restored);
     const view = await renderIdentity();
     await click(view.querySelector(modal ? '[data-identity-create-btn]' : '[data-system-identity-create-btn]'));
-    expect(create).toHaveBeenCalledWith(expect.stringMatching(/^Pilot-[1-9]\d{3}$/));
+    expect(create).toHaveBeenCalledWith(expect.stringMatching(/^操作手-[1-9]\d{3}$/));
     expect(useAppStore.getState().identity).toBe(identity);
 
     if (modal) await click(view.querySelectorAll('[role=tab]')[2]);
@@ -66,34 +66,24 @@ describe.each(['modal', 'settings'])('identity backup in %s', (surface) => {
     Object.defineProperty(fileInput, 'files', { value: [{ name: 'restore.pem', text: async () => backup }] });
     await act(async () => { fileInput.dispatchEvent(new Event('change', { bubbles: true })); });
     await click(view.querySelector(modal ? '[data-identity-import-btn]' : '[data-system-identity-import-btn]'));
-    expect(restore).toHaveBeenCalledWith(backup, restored.displayName);
+    expect(restore).toHaveBeenCalledWith(backup, modal ? restored.displayName : undefined);
     expect(useAppStore.getState().identity).toBe(restored);
     expect(view.textContent).not.toContain('restore.pem');
   });
 
-  it('masks the preview and copies the full backup without revealing it', async () => {
-    const copy = vi.fn(async () => true);
+  it('copies the full backup without revealing it', async () => {
+    const copy = vi.fn(async (_text: string) => true);
     const view = await renderIdentity(copy);
     vi.stubGlobal('navigator', { clipboard: { writeText: copy } });
     vi.useFakeTimers();
-    const preview = view.querySelector(modal ? 'pre' : '[data-system-identity-pem-preview]')!;
-    const toggle = Array.from(view.querySelectorAll('button')).find((b) => b.textContent === '查看内容')!;
-    expect(preview.textContent).toBe(MASKED_PEM_PREVIEW);
+    expect(view.querySelector('pre')).toBeNull();
     expect(view.textContent).not.toContain(identity.identityCode);
-    await click(toggle);
-    expect(preview.textContent).toBe(identity.identityCode);
-    await click(toggle);
-    expect(preview.textContent).toBe(MASKED_PEM_PREVIEW);
-
+    expect(view.textContent).not.toContain(identity.publicPlayerId);
     const button = view.querySelector(modal ? '[data-copy-pem-btn]' : '[data-system-identity-copy-pem-btn]')!;
     await click(button);
     expect(copy).toHaveBeenCalledTimes(1);
-    if (modal) expect(copy).toHaveBeenCalledWith(identity.identityCode);
-    else expect(copy).toHaveBeenCalledWith(identity.identityCode, '已复制 PKCS#8 PEM 私钥');
-    expect(preview.textContent).toBe(MASKED_PEM_PREVIEW);
-    expect(button.querySelector('.lucide-check')).not.toBeNull();
-    await act(async () => vi.advanceTimersByTimeAsync(modal ? 1600 : 1500));
-    expect(button.querySelector('.lucide-copy')).not.toBeNull();
+    expect(copy.mock.calls[0][0]).toBe(identity.identityCode);
+    expect(view.textContent).not.toContain(identity.identityCode);
   });
 
   it('downloads a UID-named backup and releases its object URL', async () => {
@@ -135,7 +125,8 @@ describe.each(['modal', 'settings'])('identity backup in %s', (surface) => {
     const request = () => click(view.querySelector(deleteSelector));
     const confirmation = () => view.querySelector(modal ? '[data-confirm-delete-identity]' : '[data-system-identity-confirm-delete]');
     await request();
-    expect(confirmation()?.textContent).toContain(identity.publicPlayerId);
+    expect(confirmation()?.textContent).toContain(identity.displayName);
+    expect(confirmation()?.textContent).not.toContain(identity.publicPlayerId);
     await click(confirmation()!.querySelector('button'));
     expect(confirmation()).toBeNull();
     expect(clear).not.toHaveBeenCalled();

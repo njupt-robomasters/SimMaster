@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState, type PointerEvent } from 'react';
 import { Check, Eye, EyeOff, Move, RotateCcw, Settings2, X } from 'lucide-react';
+import { landscapePoint } from '@/app/PhoneViewport';
 import { useI18n } from '@/i18n';
 import {
   AIM_SENSITIVITY_MAX, AIM_SENSITIVITY_MIN, STICK_DEADZONE_MAX, STICK_DEADZONE_MIN,
@@ -137,7 +138,8 @@ export function HandheldLayoutEditor({ onClose, viewportSize }: EditorProps) {
   function start(event: PointerEvent<HTMLButtonElement>, widget: HandheldWidget) {
     event.preventDefault();
     if (drag.current || event.button !== 0) return;
-    const { pointerId, currentTarget, clientX: startX, clientY: startY } = event;
+    const { pointerId, currentTarget } = event;
+    const { x: startX, y: startY } = landscapePoint(event.clientX, event.clientY);
     drag.current = { pointerId, currentTarget, startX, startY, widget, before: draft };
     select(widget.id);
     capturePointer(event);
@@ -146,8 +148,9 @@ export function HandheldLayoutEditor({ onClose, viewportSize }: EditorProps) {
   function move(event: PointerEvent<HTMLButtonElement>) {
     const owner = drag.current;
     if (owner?.pointerId !== event.pointerId) return;
-    const dx = event.clientX - owner.startX;
-    const dy = event.clientY - owner.startY;
+    const { x, y } = landscapePoint(event.clientX, event.clientY);
+    const dx = x - owner.startX;
+    const dy = y - owner.startY;
     if (Math.abs(dx) + Math.abs(dy) < 3) return;
     const { id, left, top, width, height } = owner.widget;
     setTuning(false);

@@ -109,7 +109,7 @@ test('main and preload replay links and the private endpoint from a portable pac
   const icon = path.join(appDir, 'icons', 'icon.png');
   const enginePath = path.join(resourcesPath, 'engine', process.platform === 'win32' ? 'SimMaster.Engine.exe' : 'SimMaster.Engine');
   fs.cpSync(path.join(__dirname, '../src'), srcDir, { recursive: true, filter: file => !file.endsWith('.d.ts') });
-  fs.writeFileSync(path.join(appDir, 'package.json'), JSON.stringify({ version: '0.13.0', main: 'src/main.cjs' }));
+  fs.writeFileSync(path.join(appDir, 'package.json'), JSON.stringify({ version: '0.1.0', main: 'src/main.cjs' }));
   for (const file of [index, icon, enginePath]) {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, '');
@@ -129,7 +129,7 @@ test('main and preload replay links and the private endpoint from a portable pac
   });
   const app = Object.assign(new EventEmitter(), {
     isPackaged: true,
-    getVersion: () => '0.13.0',
+    getVersion: () => '0.1.0',
     setPath: (key, value) => paths.set(key, value),
     getPath: key => paths.get(key) || root,
     setAppLogsPath: dir => paths.set('logs', dir),

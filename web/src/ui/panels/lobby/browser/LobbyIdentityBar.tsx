@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, Copy, Fingerprint } from 'lucide-react';
+import { PlayerNameUidPopover } from '@/ui/common/PlayerNameUidPopover';
+import { Fingerprint } from 'lucide-react';
 import { getPlatformSystemUsername } from '@/app/PlatformShellAdapter';
 import { useI18n } from '@/i18n';
 import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
@@ -97,7 +98,7 @@ function useNickname(isEn: boolean) {
   return { identity, nicknameDraft, editNickname, savingNickname, handleSaveNickname };
 }
 
-export function LobbyIdentityBar({ copiedKey, onCopyText }: Pick<LobbyRoomBrowserViewProps, 'copiedKey' | 'onCopyText'>) {
+export function LobbyIdentityBar(_props: Pick<LobbyRoomBrowserViewProps, 'copiedKey' | 'onCopyText'>) {
   const { t, language } = useI18n();
   const isEn = language === 'en-US';
   const { identity, nicknameDraft, editNickname, savingNickname, handleSaveNickname } = useNickname(isEn);
@@ -113,22 +114,24 @@ export function LobbyIdentityBar({ copiedKey, onCopyText }: Pick<LobbyRoomBrowse
       >
         {isEn ? 'My Nickname' : '我的昵称'}
       </label>
-      <input
-        id="lobby-nickname-input"
-        type="text"
-        maxLength={32}
-        data-lobby-nickname-input
-        value={nicknameDraft}
-        onChange={(e) => editNickname(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') {
-            e.preventDefault();
-            void handleSaveNickname();
-          }
-        }}
-        placeholder={t('web.identity.displayNamePlaceholder')}
-        className="w-[152px] sm:w-[176px] h-[28px] px-2.5 rounded-[2px] bg-[#070C15] border border-[#2D4561] text-[12px] text-[#F1F6FC] focus:outline-none focus:border-[#00B4D8]"
-      />
+      <PlayerNameUidPopover embedded uid={identity?.publicPlayerId}>
+        <input
+          id="lobby-nickname-input"
+          type="text"
+          maxLength={32}
+          data-lobby-nickname-input
+          value={nicknameDraft}
+          onChange={(e) => editNickname(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              void handleSaveNickname();
+            }
+          }}
+          placeholder={t('web.identity.displayNamePlaceholder')}
+          className="w-[152px] sm:w-[176px] h-[28px] px-2.5 rounded-[2px] bg-[#070C15] border border-[#2D4561] text-[12px] text-[#F1F6FC] focus:outline-none focus:border-[#00B4D8]"
+        />
+      </PlayerNameUidPopover>
       <TacticalButton
         variant="primary"
         size="xs"
@@ -141,41 +144,7 @@ export function LobbyIdentityBar({ copiedKey, onCopyText }: Pick<LobbyRoomBrowse
         {isEn ? 'Save' : '保存'}
       </TacticalButton>
 
-      {identity ? (
-        <div className="inline-flex items-center h-[28px] pl-2 ml-0.5 border-l border-[#253B55]">
-          <div
-            data-lobby-player-uid-pill
-            className="inline-flex items-center h-[28px] gap-1.5 px-2.5 rounded-[2px] bg-[#00B4D8]/12 border border-[#00B4D8]/40"
-          >
-            <span className="inline-flex items-baseline gap-1.5 leading-none">
-              <span
-                data-lobby-player-uid-label
-                className="sm-mono text-[11px] leading-none font-semibold tracking-wider text-[#8FB5D4] select-none"
-              >
-                UID
-              </span>
-              <span
-                className="sm-mono text-[11px] leading-none font-semibold tracking-[0.06em] text-[#7CE6FC]"
-                data-lobby-player-uid
-              >
-                {identity.publicPlayerId}
-              </span>
-            </span>
-            <button
-              type="button"
-              onClick={() => onCopyText(identity.publicPlayerId, 'playerId')}
-              className="inline-flex items-center justify-center w-4 h-4 rounded-[2px] text-[#8FB5D4] hover:text-[#7CE6FC] transition-colors cursor-pointer shrink-0"
-              title={isEn ? 'Copy Public UID' : '复制选手 UID'}
-            >
-              {copiedKey === 'playerId' ? (
-                <Check className="w-3 h-3 text-[#36D97C]" />
-              ) : (
-                <Copy className="w-3 h-3" />
-              )}
-            </button>
-          </div>
-        </div>
-      ) : (
+      {!identity && (
         <span
           className="inline-flex items-center h-[28px] text-[10.5px] leading-none text-[#7D95B2] pl-2 border-l border-[#253B55]"
           data-lobby-identity-lazy-hint

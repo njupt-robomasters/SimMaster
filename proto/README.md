@@ -1,6 +1,6 @@
 # SimMaster 联机与进程间契约
 
-五份 Proto3 源文件共用 simmaster 包和 SimMaster.Proto 命名空间。以 proto/ 为导入根目录，握手版本 0.13.0。Ch3 首包 Join 携带版本、Ed25519 公钥、昵称、口令摘要和绑定房号与双方 sid 的签名。房主校验并派生 UID，一次回复 Welcome（epoch、RoomMeta、MatchTick、props）或 JoinRejected。LobbyRulesState 保留旧号 9–10、12–21，RoomMeta 保留 29，UpdateConfig 保留 11。房规、阵营、席位车型随房间同步，各车调校保存在本机。
+五份 Proto3 源文件共用 simmaster 包和 SimMaster.Proto 命名空间。以 proto/ 为导入根目录，握手版本取发布 `v*` Tag 或短提交哈希。Ch3 首包 Join 携带版本、Ed25519 公钥、昵称、口令摘要、NAT 类型和绑定房号与双方 sid 的签名。房主校验并派生 UID，一次回复 Welcome（epoch、RoomMeta、MatchTick、props）或 JoinRejected。LobbyRulesState 保留旧号 9–10、12–21，RoomMeta 保留 29，UpdateConfig 保留 11。房规、阵营、席位车型随房间同步，各车调校保存在本机。
 
 - common.proto 定义坐标、单位和矿石姿态。
 - room.proto 管理入房、席位、权限、房间快照和时钟。SELECT_VEHICLE 请求按席位选车，RoomMeta.slot_vehicles 覆盖对应席位的默认车型。

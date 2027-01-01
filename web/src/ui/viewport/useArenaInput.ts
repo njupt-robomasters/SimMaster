@@ -79,7 +79,7 @@ function useInputAdapter({ inputRef, handleSelectCameraMode, cycleSpectatorTarge
         // InputAdapter emits the action once after a full second of local input.
         // A parallel simulation timer would fire early at accelerated match speeds.
         onRuneHoldProgress: setRuneHoldProgress,
-        onVt13KeysChange: (_keyMask, pressed) => {
+        onVt13KeysChange: (keyMask, pressed) => {
           // Official binary parity: KeyF (bit 9 = 0x0200) & all 16 VT13 keys dual-dispatch cleanly
           // without ever swallowing KeyF before the Power Rune hold handler.
           const st = useAppStore.getState();
@@ -87,7 +87,9 @@ function useInputAdapter({ inputRef, handleSelectCameraMode, cycleSpectatorTarge
           if (st.matchSnapshot && isMatchCountdown(st.matchSnapshot)) return;
           if (st.selectedTeam === 'spectator' || st.selectedRobotId <= 0) return;
           const pressedKeys: Record<string, boolean> = {};
-          for (const code of pressed) pressedKeys[code] = true;
+          if (keyMask && inputRef.current?.canDriveRobot()) {
+            for (const code of pressed) pressedKeys[code] = true;
+          }
           st.patchVt13State({ pressedKeys });
         },
       },
