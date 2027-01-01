@@ -55,8 +55,8 @@ jobs:
         run: |
           node scripts/package-desktop.mjs --require-built --version "$VERSION" --web-only --skip-zip
           test -s "release/unpacked/SimMaster-Web-$VERSION/index.html"
-          if [ "$VITE_ENABLE_CF_TURN" != true ] && [ -d functions ]; then
-            mv functions .functions-disabled
+          if [ "$VITE_ENABLE_CF_TURN" != true ]; then
+            mv functions/api/turn-credentials.ts "$RUNNER_TEMP/turn-credentials.ts"
           fi
 
       - name: Deploy Web preview

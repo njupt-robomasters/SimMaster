@@ -46,7 +46,7 @@ const ARENA_CARD_LIST: ArenaCardMeta[] = [
     enTitle: 'RMUC 2027 7V7 Arena',
     zhRoster: '1重装、3/4步兵、6无人机、7哨兵、飞镖、雷达',
     enRoster: '1 Heavy, 3/4 Infantry, 6 Aerial, 7 Sentry, Dart, Radar',
-    minimapAspectClass: 'aspect-[7/4]',
+    minimapAspectClass: 'aspect-[28/15]',
     minimapWidthClass: 'w-[161px]',
   },
   {

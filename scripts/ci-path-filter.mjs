@@ -15,7 +15,7 @@ export function classifyChanges(paths) {
   );
   const shared = pipeline || touches(/^scripts\/ci-check\.mjs$/);
   const preview = touches(
-    /^(?:web|assets|proto|functions)\//,
+    /^(?:web|assets|proto|functions|workers)\//,
     /^(?:package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|\.npmrc|LICENSE)$/,
     /^scripts\/(?:gen-proto|package-desktop|package-zip|release-archive|ci\/preview-url)\.mjs$/,
     /^\.github\/workflows\/(?:_build-web|_preview-web)\.yml$/,

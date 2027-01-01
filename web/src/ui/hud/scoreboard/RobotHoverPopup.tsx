@@ -1,4 +1,5 @@
 import { useI18n } from '@/i18n';
+import { useDefaultNickname } from '@/ui/common/identityActions';
 import { PlayerNameUidPopover } from '@/ui/common/PlayerNameUidPopover';
 import type { MatchRobotSnapshot } from '@/contracts';
 import { useAppStore } from '@/store';
@@ -31,6 +32,7 @@ export function RobotHoverPopup({
 }: RobotHoverPopupProps) {
   const identity = useAppStore((s) => s.identity);
   const { t, language } = useI18n();
+  const defaultNickname = useDefaultNickname();
   const en = language === 'en-US';
   const effectiveMember: ArenaHudMemberInfo | undefined =
     member ??
@@ -38,7 +40,7 @@ export function RobotHoverPopup({
       ? {
           robotId: localRobotId,
           uid: identity?.publicPlayerId,
-          displayName: identity?.displayName || '本地操作手',
+          displayName: identity?.displayName || defaultNickname,
           isOnline: true,
           isSelf: true,
           connectionPath: 'local-host',

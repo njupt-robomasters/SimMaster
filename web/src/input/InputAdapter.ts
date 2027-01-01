@@ -2,6 +2,7 @@ import {
   NATIVE_KEY_BINDINGS, type CameraMode, type ExtendedDirectControlInput, type InputDeviceKind,
   type LegStance, type NativeKeyBindingsConfig, type PlayerActionKind,
 } from '@/contracts';
+import { isCameraModeAllowed } from '@/contracts/CameraPermissions';
 import { ViewportMouseCapturePolicy, type ViewportPointerButtonState } from './NativeInputModels';
 import { DEFAULT_GAMEPAD_DEADZONE, DEFAULT_GAMEPAD_LOOK_SPEED, GamepadSampler } from './GamepadSampler';
 import {
@@ -29,6 +30,7 @@ export {
 };
 
 type RuneSource = 'keyboard' | 'gamepad' | 'touch';
+
 const CAMERA_MODE_CODES: Readonly<Record<string, CameraMode>> = {
   Digit1: 1, Digit2: 2, Digit3: 3, Digit4: 4, Digit5: 5,
 };
@@ -230,15 +232,22 @@ export class InputAdapter {
     this.syncTouchAccess();
   }
   public getCameraMode(): CameraMode { return this.cameraMode; }
+  private cameraAllowed(mode: CameraMode) {
+    return isCameraModeAllowed(mode, {
+      isSpectator: !this.isLoggedInPlayer,
+      hasSpectatorTarget: this.hasSpectatorFollowTarget,
+      allowExtraCameras: this.allowExtraCameras,
+    });
+  }
   public cycleCameraMode(): CameraMode {
-    if (this.isLoggedInPlayer && !this.allowExtraCameras) {
+    if (!this.cameraAllowed(3)) {
       if (this.cameraMode !== 1) {
         this.setCameraMode(1);
         this.callbacks.onCameraModeChange?.(1);
       }
       return 1;
     }
-    if (!this.isLoggedInPlayer && !this.hasSpectatorFollowTarget) {
+    if (!this.cameraAllowed(1)) {
       const next: CameraMode =
         this.cameraMode === 3 ? 4 : this.cameraMode === 4 ? 5 : 3;
       this.setCameraMode(next);
@@ -281,7 +290,7 @@ export class InputAdapter {
     if (drive !== this.touch.getAccess().drive) this.resetTouchState();
     this.touch.setAccess({
       suspended: this.suspended, drive,
-      camera: !this.isLoggedInPlayer || this.allowExtraCameras,
+      camera: this.cameraAllowed(3),
       autoAim: this.autoAimMode !== 'off',
     });
   }
@@ -465,17 +474,8 @@ export class InputAdapter {
 
     const camMode = CAMERA_MODE_CODES[code];
     if (camMode !== undefined) {
-      if (this.isLoggedInPlayer && !this.allowExtraCameras && camMode !== 1) {
-        return;
-      }
-      if (!this.isLoggedInPlayer) {
-        if ((camMode === 1 || camMode === 2) && !this.hasSpectatorFollowTarget) {
-          return;
-        }
-        if (camMode === 3 || camMode === 4 || camMode === 5) {
-          this.hasSpectatorFollowTarget = false;
-        }
-      }
+      if (!this.cameraAllowed(camMode)) return;
+      if (!this.isLoggedInPlayer && camMode >= 3) this.hasSpectatorFollowTarget = false;
       if (camMode === this.cameraMode && (camMode === 3 || camMode === 4)) this.clearTransientInputs();
       this.setCameraMode(camMode);
       this.callbacks.onCameraModeChange?.(camMode);

@@ -145,9 +145,7 @@ jobs:
     runs-on: ubuntu-latest
     environment: simmaster
     steps:
-      # Wrangler discovers functions/ in the working directory. Static releases use only the ZIP.
-      - name: Checkout Pages Functions for hosted TURN
-        if: env.VITE_ENABLE_CF_TURN == 'true'
+      - name: Checkout Pages Functions for stats and hosted TURN
         uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -242,6 +240,9 @@ jobs:
         timeout-minutes: 6
         run: |
           set -euo pipefail
+          if [ "$VITE_ENABLE_CF_TURN" != true ]; then
+            mv functions/api/turn-credentials.ts "$RUNNER_TEMP/turn-credentials.ts"
+          fi
           npx --yes wrangler@3 pages deploy build/pages-deploy \
             --project-name="$CF_PROJECT" \
             --branch="$CF_BRANCH" \

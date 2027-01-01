@@ -36,5 +36,5 @@ React 19、Tailwind v4 与 Canvas2D 视图层，负责常驻 3D 画布、2027 �
 
 - 上游为 `@/contracts`、`@/store`、`@/i18n`、`@/input`、`@/app`、`@/render`、`@/sim`、`@/audio`、`@/logging`。
 - 各目录的 `__tests__/` 由 `pnpm --filter @simmaster/web test` 运行。切图、快捷仿真、外设编辑和遥控器输入分别见 `ArenaViewportLifecycle`、`QuickSimSelection`、`SensorSettings`、`Vt13Axes`。
-- `hud/scoreboard/` 的房间管理和精细裁判按权限显示在判罚层上方，`viewport/EjectedPlayerFrame` 冻结红牌画面。`SlowdownStatus` 跟随右上状态区排版。
-- `hud/overlays/supplyModalState` 从裁判快照计算补给和复活资格，`supplyHotkeys` 解析玩家绑定。手动引擎地址与配对在引擎状态弹窗，网络页只管理信令。
+- `hud/scoreboard/` 的房间管理和精细裁判按权限显示在判罚层上方，`viewport/EjectedPlayerFrame` 冻结红牌画面。
+- `hud/overlays/supplyModalState` 从裁判快照计算补给和复活资格，`supplyHotkeys` 解析玩家绑定。手动引擎地址与配对在引擎状态弹窗，网络页管理信令、STUN 节点与 NAT 检测。

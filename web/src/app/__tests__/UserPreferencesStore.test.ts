@@ -18,6 +18,7 @@ import {
   readUserPreferences,
   resolveHydratedDirectParams,
 } from '@/app/UserPreferencesStore';
+import { APP_VERSION } from '@/net/ProtoCodec';
 import { RefereeEngine2027 } from '@/sim/referee/RefereeEngine2027';
 import { DEFAULT_ROBOT_PARAMETERS } from '@/sim/types';
 import { registerRuntimeCommands } from '@/app/runtime/RuntimeCommandRegistrar';
@@ -146,7 +147,7 @@ const SAMPLE_IDENTITY: PlayerIdentityRecord = {
 };
 
 const LOCKED_ROOM: RoomDirectoryEntry = {
-  protocolVersion: '0.1.0',
+  protocolVersion: APP_VERSION,
   roomCode: '778899',
   roomName: '密码测试房',
   format: '7V7',
