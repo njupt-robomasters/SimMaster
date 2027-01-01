@@ -1,5 +1,9 @@
 import { useEffect, useRef, type CSSProperties } from 'react';
-import { X } from 'lucide-react';
+import { UserRound, X } from 'lucide-react';
+import { useI18n } from '@/i18n';
+import { useMobileArena } from '@/mobileArena';
+import { HandheldFrame } from '@/ui/common/HandheldFrame';
+import { isTextEntryTarget } from '@/ui/common/isTextEntryTarget';
 import type { ControlSource, SensorsBridgeStatus, TeamSide } from '@/contracts';
 import type { AutoAimMode, ChassisPriority, WeaponPriority } from '@/sim/types';
 import { useAppStore } from '@/store';
@@ -50,17 +54,6 @@ export interface PlayerSettingsPanelViewProps {
   onClearCustomUi?: () => void;
 }
 
-function isTextEntryTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  if (target.isContentEditable) return true;
-  if (target.tagName === 'TEXTAREA') return true;
-  if (target.tagName === 'INPUT') {
-    const inputType = (target as HTMLInputElement).type?.toLowerCase() ?? 'text';
-    return !['range', 'checkbox', 'radio', 'button'].includes(inputType);
-  }
-  return false;
-}
-
 function usePanelKeys(isOpen: boolean, onClose: () => void) {
   const panelRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -97,6 +90,8 @@ export function PlayerSettingsPanelView({
   isOpen, onClose, onApply, onSensitivityChange, onPerformanceChange, sensorsStatusOverride,
   uiPrefs, onUiPrefsChange, onClearCustomUi,
 }: PlayerSettingsPanelViewProps) {
+  const handheld = useMobileArena();
+  const { t, language } = useI18n();
   const panelScale = useViewportHudScale(1380 + 32, 462 + 32, 0, 1);
   const fitScale = Math.min(useHudScale(), panelScale);
   const seats = usePlayerSeats(isOpen);
@@ -107,6 +102,25 @@ export function PlayerSettingsPanelView({
   const login = useSeatLogin(seats, vehicleSettings, { onApply, onClose });
   const panelRef = usePanelKeys(isOpen, onClose);
   if (!isOpen) return null;
+
+  if (handheld) {
+    const resetAction = (
+      <button type="button" className="sm-handheld-action" data-handheld-player-reset
+        onClick={() => reset(login.clearConflict, true)}>{t('settings.Defaults')}</button>
+    );
+    return (
+      <HandheldFrame panel="player" icon={UserRound} title={language === 'en-US' ? 'Seat settings' : '席位设置'}
+        onClose={onClose} actions={resetAction}>
+        <div data-player-settings-columns className="sm-handheld-scroll sm-handheld-columns">
+          <div className="min-w-0 space-y-2.5">
+            <SeatLoginCard handheld seats={seats} login={login} />
+            <PerformanceSettings handheld performance={performance} hud={hud} loggedIn={loggedIn} />
+          </div>
+          <HardwareSettings handheld sensitivity={sensitivity} />
+        </div>
+      </HandheldFrame>
+    );
+  }
 
   return (
     <div

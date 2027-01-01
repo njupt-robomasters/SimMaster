@@ -6,7 +6,7 @@ import { useAppStore } from '@/store';
 import {
   applyQualityPreset, applyRayTracingMode, FPS_LIMIT_OPTIONS, getRayTracingMode, getRayTracingOptions,
   getRenderBackendOptions, invokeLocalClientWakeup, notifyDesktopClientDownload, QUALITY_PRESET_OPTIONS,
-  RENDER_SCALE_OPTIONS, snapRenderScale, VENUE_OPTIONS, type RayTracingMode,
+  HANDHELD_SCALE_OPTIONS, RENDER_SCALE_OPTIONS, snapRenderScale, VENUE_OPTIONS, type RayTracingMode,
 } from '@/ui/settings/graphicsPresetUtils';
 import { NativeGpuControls, WebGpuControls } from '../GraphicsGpuControls';
 import { NativeSegmentedSelector, SM_THEME, TacticalToggleSwitch } from '../arenaTheme';
@@ -49,7 +49,8 @@ export function useRenderBackend(
 
 type Backend = ReturnType<typeof useRenderBackend>;
 
-export function BackendSettings({ backend, renderStatsOverride, maxFps }: {
+export function BackendSettings({ backend, renderStatsOverride, maxFps, handheld }: {
+  handheld?: boolean;
   backend: Backend;
   renderStatsOverride?: RenderStats;
   maxFps: number;
@@ -61,6 +62,8 @@ export function BackendSettings({ backend, renderStatsOverride, maxFps }: {
   const setVenueId = useAppStore((s) => s.setVenueId);
   const patchRenderQuality = useAppStore((s) => s.patchRenderQuality);
   const recoveryKey = webGpuRecoveryMessageKey();
+  const backends = getRenderBackendOptions(capabilities, renderStarting, t('mcu.Connect'))
+    .filter(option => !handheld || !option.requiresDesktopClient);
   return (
     <section className="space-y-1.5">
       <div className="space-y-1">
@@ -80,7 +83,7 @@ export function BackendSettings({ backend, renderStatsOverride, maxFps }: {
         <CapabilitySegmentedBar<RenderBackendId>
           height={25}
           value={activeRenderBackendId}
-          options={getRenderBackendOptions(capabilities, renderStarting, t('mcu.Connect'))}
+          options={backends}
           onChange={selectBackend}
           {...desktopActions}
         />
@@ -107,7 +110,8 @@ export function BackendSettings({ backend, renderStatsOverride, maxFps }: {
   );
 }
 
-export function QualitySettings({ backend, renderQuality, defaultOpen }: {
+export function QualitySettings({ backend, renderQuality, defaultOpen, handheld = false }: {
+  handheld?: boolean;
   backend: Backend;
   renderQuality: RenderQualityConfig;
   defaultOpen?: boolean;
@@ -120,7 +124,9 @@ export function QualitySettings({ backend, renderQuality, defaultOpen }: {
   const pipeline = getRayTracingMode({
     ...renderQuality, ...(nativeLighting?.settings ?? { rayTracing: false }),
   });
+  const scaleOptions = handheld ? HANDHELD_SCALE_OPTIONS : RENDER_SCALE_OPTIONS;
   const rtOptions = getRayTracingOptions(hasHardwareRt, capabilities.isElectronShell || isNativeRenderActive)
+    .filter(option => !handheld || !option.requiresDesktopClient)
     .filter(({ value }) => value !== 'planar' || nativeLighting?.planar !== false);
 
   function selectPipeline(mode: RayTracingMode) {
@@ -137,7 +143,7 @@ export function QualitySettings({ backend, renderQuality, defaultOpen }: {
           accentColor={SM_THEME.greenBright}
           value={renderQuality.preset}
           options={QUALITY_PRESET_OPTIONS}
-          onChange={(preset) => applyQualityPreset(preset, patchRenderQuality)}
+          onChange={(preset) => applyQualityPreset(preset, patchRenderQuality, handheld)}
         >
           <div
             className="p-2 rounded-[4px] bg-[#070C15]/85 border border-[#283C54] space-y-1.5"
@@ -148,8 +154,8 @@ export function QualitySettings({ backend, renderQuality, defaultOpen }: {
                 <div className="text-[11px] text-[#B4C6DA]">渲染分辨率倍率</div>
                 <NativeSegmentedSelector<number>
                   height={24}
-                  value={snapRenderScale(renderQuality.renderScale)}
-                  options={RENDER_SCALE_OPTIONS}
+                  value={snapRenderScale(renderQuality.renderScale, scaleOptions)}
+                  options={scaleOptions}
                   onChange={(renderScale) => patchRenderQuality({ renderScale })}
                 />
               </div>

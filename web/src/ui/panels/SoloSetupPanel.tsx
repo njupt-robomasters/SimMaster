@@ -5,6 +5,8 @@ import { CONTROL_RULES, VISION_RULES } from '@/ui/arena/room/fairnessRules';
 import { RoomNameInput } from '@/ui/arena/room/RoomNameInput';
 import { getDefaultLobbyRulesForMode, type ArenaId, type MinimapVisibilityMode } from '@/contracts';
 import { useI18n } from '@/i18n';
+import { useMobileArena } from '@/mobileArena';
+import './handheldMenus.css';
 import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import { useAppStore } from '@/store';
 import { GlobalTopChromeView } from '@/ui/arena';
@@ -88,6 +90,7 @@ const ARENA_CARD_LIST: ArenaCardMeta[] = [
  * Players always enter as Spectator and press P inside the arena to log into a robot seat.
  */
 export function SoloSetupPanel() {
+  const handheld = useMobileArena();
   const { language, t } = useI18n();
   const isEn = language === 'en-US';
 
@@ -184,7 +187,7 @@ export function SoloSetupPanel() {
   };
 
   return (
-    <div
+    <div data-handheld-menu={handheld ? 'start' : undefined}
       className="relative w-full h-full flex flex-col justify-between text-[#F0F4F8] overflow-hidden"
       {...robotZipDrop(commands.importRobotZip)}
       style={{
@@ -194,7 +197,7 @@ export function SoloSetupPanel() {
     >
       <GlobalTopChromeView showRobotPill={false} />
 
-      <div className="flex-1 min-h-0 flex flex-col px-6 sm:px-9 pt-4 pb-2 max-w-[1200px] w-full mx-auto">
+      <div data-menu-content className="flex-1 min-h-0 flex flex-col px-6 sm:px-9 pt-4 pb-2 max-w-[1200px] w-full mx-auto">
         <PageBreadcrumbBar
           breadcrumbTrail={isEn ? 'SimMaster  /  Start Match' : 'SimMaster  /  开始比赛'}
           pageTitle={isEn ? 'Start Match' : '开始比赛'}
@@ -204,7 +207,7 @@ export function SoloSetupPanel() {
           className="mb-2.5 shrink-0"
         />
 
-        <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[0.95fr_1.2fr] gap-5 overflow-hidden">
+        <div data-menu-grid className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[0.95fr_1.2fr] gap-5 overflow-hidden">
           {/* LEFT COLUMN: Clean 4-Arena Selector (1:1 Native Layout) */}
           <div className="min-h-0 overflow-y-auto sm-scroll pr-1.5 space-y-2.5">
             <div className="pb-0.5">
@@ -250,7 +253,7 @@ export function SoloSetupPanel() {
             surfaceColor="rgba(15, 22, 34, 0.86)"
             borderColor="#334964"
             className="min-h-0 flex flex-col"
-            bodyClassName="flex-1 min-h-0 flex flex-col px-5 py-3.5 overflow-y-auto sm-scroll space-y-2.5"
+            bodyClassName="sm-match-options flex-1 min-h-0 flex flex-col px-5 py-3.5 overflow-y-auto sm-scroll space-y-2.5"
           >
             {/* Arena Title + Aspect-Exact Minimap Preview (Zero Letterboxing) */}
             <div className="flex items-center justify-between gap-4">
@@ -291,7 +294,7 @@ export function SoloSetupPanel() {
                 <span className="text-[12.5px] font-medium text-[#B4C6DA] shrink-0">
                   {isEn ? 'Multiplayer' : '联机模式'}
                 </span>
-                <div className="w-[260px] max-w-full">
+                <div data-match-network-mode className="w-[260px] max-w-full">
                   <SegmentedControl<MatchNetworkMode>
                     fullWidth
                     size="xs"
@@ -413,6 +416,7 @@ export function SoloSetupPanel() {
             loading={launching}
             className="min-w-[156px]"
             leftIcon={<Play className="w-3.5 h-3.5 fill-current" />}
+            data-start-match-confirm
             onClick={() => void handleLaunch()}
           >
             {networkMode === 'solo'
@@ -432,9 +436,9 @@ export function SoloSetupPanel() {
           data-solo-spectator-hint
           className="pointer-events-none absolute inset-y-0 left-6 sm:left-9 flex items-center text-[11.5px] text-[#7F97B4] select-none max-w-[calc(100%-220px)] truncate"
         >
-          {isEn
-            ? 'Spectator entry by default · Press P in arena to log into a robot'
-            : '默认观众入场，按 P 登录战车'}
+          {handheld
+            ? (isEn ? 'Join as spectator · Select a seat in Actions' : '默认观战，点「操作」选择席位')
+            : (isEn ? 'Spectator entry by default · Press P in arena to log into a robot' : '默认观众入场，按 P 登录战车')}
         </div>
       </div>
     </div>

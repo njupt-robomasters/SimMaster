@@ -40,7 +40,9 @@ interface PlayerSelection {
 }
 
 /** HIL subscribes synchronously. Publish one complete selection, including changes of team and profile. */
-export function playerSelectionPatch(s: AppStoreData, selection: PlayerSelection): Partial<AppStoreData> {
+export function playerSelectionPatch(s: AppStoreData, input: PlayerSelection): Partial<AppStoreData> {
+  // A resize alone must not interrupt a live hardware session. New phone seats use touch.
+  const selection: PlayerSelection = s.handheld ? { ...input, controlSource: 'direct' } : input;
   const { team, robotId, profileId = s.selectedProfileId, arenaId = s.arenaId, venueId = s.venueId } = selection;
   const controlSource = selection.controlSource === 'mcu' && s.capabilities.availableMcuBackends.length === 0
     ? s.controlSource : selection.controlSource ?? s.controlSource;

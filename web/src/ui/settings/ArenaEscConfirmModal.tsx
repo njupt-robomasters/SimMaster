@@ -1,4 +1,6 @@
 import { AlertTriangle, LogOut } from 'lucide-react';
+import { useI18n } from '@/i18n';
+import { useMobileArena } from '@/mobileArena';
 import { ArenaChamferFrame, SM_THEME, TacticalActionBtn } from '@/ui/arena/arenaTheme';
 
 export interface ArenaEscConfirmModalProps {
@@ -20,13 +22,18 @@ export function ArenaEscConfirmModal({
   onConfirm,
   onCancel,
 }: ArenaEscConfirmModalProps) {
+  const { language, t } = useI18n();
+  const handheld = useMobileArena();
+  const en = handheld && language === 'en-US';
+  const title = en ? 'Main menu' : '返回主菜单';
   const showHostHandoverWarning = isHost && hasOtherMembers;
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#05080E]/74 backdrop-blur-sm select-none"
       role="dialog"
       aria-modal="true"
-      aria-label="返回主菜单"
+      aria-label={title}
+      data-handheld-exit-confirm={handheld || undefined}
       data-arena-esc-modal
       data-settings-overlay
       onClick={(e) => {
@@ -50,11 +57,11 @@ export function ArenaEscConfirmModal({
             ) : (
               <LogOut className="w-4 h-4 text-[#00B4D8] shrink-0" />
             )}
-            <h2 className="text-[15px] font-bold tracking-wide text-[#F1F6FC]">返回主菜单</h2>
+            <h2 className="text-[15px] font-bold tracking-wide text-[#F1F6FC]">{title}</h2>
           </div>
-          <span className="px-1.5 py-0.5 rounded-[2px] border border-[#304865] bg-[#0B1321] font-mono text-[10px] text-[#8DA6C2]">
+          {!handheld && <span className="px-1.5 py-0.5 rounded-[2px] border border-[#304865] bg-[#0B1321] font-mono text-[10px] text-[#8DA6C2]">
             ESC 返回赛场
-          </span>
+          </span>}
         </div>
 
         {/* Concise Confirmation Body */}
@@ -65,10 +72,10 @@ export function ArenaEscConfirmModal({
           data-arena-esc-message
         >
           {showHostHandoverWarning
-            ? '确认返回主菜单？退出后房主权限将移交其他成员。'
+            ? en ? 'Return to the main menu and transfer hosting to another member?' : '确认返回主菜单？退出后房主权限将移交其他成员。'
             : isHost
-              ? '确认返回主菜单？当前房间仅您一人，退出后将关闭房间。'
-              : '确认离开当前赛场并返回主菜单？'}
+              ? en ? 'You are the last member. Close the room and return to the main menu?' : '确认返回主菜单？当前房间仅您一人，退出后将关闭房间。'
+              : en ? 'Leave the arena and return to the main menu?' : '确认离开当前赛场并返回主菜单？'}
         </p>
 
         {/* Actions */}
@@ -79,7 +86,7 @@ export function ArenaEscConfirmModal({
             onClick={onCancel}
             data-arena-esc-cancel
           >
-            取消
+            {handheld ? t('web.common.cancel') : '取消'}
           </TacticalActionBtn>
           <TacticalActionBtn
             variant={showHostHandoverWarning ? 'amber' : 'primary'}
@@ -87,7 +94,7 @@ export function ArenaEscConfirmModal({
             onClick={onConfirm}
             data-arena-esc-confirm
           >
-            确认返回
+            {en ? 'Leave' : '确认返回'}
           </TacticalActionBtn>
         </div>
       </ArenaChamferFrame>

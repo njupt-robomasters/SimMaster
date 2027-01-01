@@ -138,6 +138,8 @@ export function PresetSelector<T extends string>({
         <button
           type="button"
           data-imaging-details-toggle={imaging || undefined}
+          data-quality-details-toggle={!imaging || undefined}
+          aria-expanded={open}
           onClick={() => setOpen((v) => !v)}
           className="px-2 py-0.5 rounded-[3px] bg-[#172436] border border-[#2F4766] text-[10px] text-[#9EC4E6] hover:text-white cursor-pointer"
         >

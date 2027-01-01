@@ -47,6 +47,7 @@ markmap:
   - `ownerUid` 标识永久房主，`hostUid` 标识当前执权者。代理只可移交执权，房主身份随已核验的永久移交更新。
 - **HUD 与交互 (`src/ui/`, `src/input/`, `src/audio/`)**
   - [前端界面](../web/src/ui/MODULE.md) 的 `ArenaViewport` 组合视口、操作和裁判 HUD。`viewport/` 处理生命周期与输入，`hud/markers/` 和 `hud/settlement/` 负责标记投影和结算。键鼠、触控和 VT13 各有独立适配层。
+    - 手机由 [PhoneViewport](../web/src/app/PhoneViewport.ts) 订阅视口和指针能力，[mobileArena](../web/src/mobileArena.ts) 管理转屏与全屏。赛场用 `ui/handheld/` 展示抽屉和地图，`ui/mobile/` 管理触控区、双指与三指布局。
   - 战车控制与外设分别在 `arena/quickSim/`、`arena/peripherals/`，资产缓存与示波器分属 `panels/assetsCache/` 和 `panels/oscilloscope/`。
   - [输入适配](../web/src/input/MODULE.md) 将浏览器事件、按键绑定与逐帧采样分离，键鼠、手柄与触控共用输入契约。[音频管理](../web/src/audio/MODULE.md) 分开调度联机背景音乐、阶段提示与并发音效，共享解码缓存。
 

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { RotateCcw } from 'lucide-react';
 import type { MatchSnapshot, TeamSide } from '@/contracts';
+import { useI18n } from '@/i18n';
 import { formatMatchClock } from './hudUtils';
 import { SettlementBreakdown } from './settlement/SettlementBreakdown';
 import { SettlementBurstCanvas } from './settlement/SettlementBurstCanvas';
@@ -9,6 +10,7 @@ import { settlementReason } from './settlement/settlementStats';
 import { useSettlementPlayback } from './settlement/useSettlementPlayback';
 
 export interface SettlementOverlayProps {
+  handheld?: boolean;
   snapshot: MatchSnapshot;
   viewerTeam: TeamSide;
   /** Optional stage override (1 = dramatic burst, 2 = stats panel) */
@@ -34,6 +36,7 @@ function WinnerLabel({ red }: { red: boolean }) {
 }
 
 export function SettlementOverlay({
+  handheld = false,
   snapshot,
   viewerTeam,
   stageOverride,
@@ -43,7 +46,8 @@ export function SettlementOverlay({
   onClose,
 }: SettlementOverlayProps) {
   const [emblemErr, setEmblemErr] = useState(false);
-  const { visible, panelFade, effectiveTime, skipBurst } = useSettlementPlayback(
+  const en = useI18n().language === 'en-US';
+  const { visible, panelFade, effectiveTime, skipBurst, dismiss } = useSettlementPlayback(
     snapshot,
     stageOverride,
     onClose,
@@ -78,6 +82,7 @@ export function SettlementOverlay({
     <div
       className="pointer-events-auto fixed inset-0 z-[95] flex flex-col items-center justify-center overflow-hidden bg-[#02070E]/75"
       data-settlement-overlay
+      data-handheld-settlement={handheld || undefined}
     >
       {panelFade < 1 && (
         <div
@@ -138,8 +143,8 @@ export function SettlementOverlay({
             <SettlementBreakdown snapshot={snapshot} />
           </div>
 
-          {/* Native-Aligned Footer: ESC-only panel close + Host/Solo reset or Guest wait status */}
-          <div className="mt-3 flex shrink-0 flex-col items-center justify-center gap-1 border-t border-slate-600/40 pt-2 [@media(min-height:820px)]:mt-5 [@media(min-height:820px)]:gap-2.5 [@media(min-height:820px)]:pt-4">
+          <div className={handheld ? 'mt-2 flex shrink-0 items-center justify-center gap-4 border-t border-slate-600/40 pt-2'
+            : 'mt-3 flex shrink-0 flex-col items-center justify-center gap-1 border-t border-slate-600/40 pt-2 [@media(min-height:820px)]:mt-5 [@media(min-height:820px)]:gap-2.5 [@media(min-height:820px)]:pt-4'}>
             {canManageRoom && onRematch ? (
               <button
                 type="button"
@@ -148,22 +153,27 @@ export function SettlementOverlay({
                 className="inline-flex items-center gap-2 rounded-[4px] border border-sky-400/80 bg-sky-600/85 px-5 py-2 text-sm font-bold text-white transition hover:bg-sky-500 cursor-pointer"
               >
                 <RotateCcw className="h-4 w-4" />
-                重置比赛
+                {handheld && en ? 'Reset match' : '重置比赛'}
               </button>
             ) : isMultiplayer && !canManageRoom ? (
               <div
                 data-settlement-wait-host
                 className="rounded-[4px] border border-amber-400/45 bg-amber-950/45 px-4 py-1.5 text-[13px] font-semibold text-amber-200"
               >
-                等待房主重置比赛
+                {handheld && en ? 'Waiting for host to reset' : '等待房主重置比赛'}
               </div>
             ) : null}
-            <div
+            {handheld ? (
+              <button type="button" data-handheld-close onClick={dismiss}
+                className="min-h-11 min-w-24 rounded-md border border-[#446888] bg-[#142639] px-4 text-sm font-semibold">
+                {en ? 'Close' : '关闭'}
+              </button>
+            ) : <div
               data-settlement-esc-hint
               className="text-center text-[12px] font-semibold tracking-wide text-slate-400"
             >
               按下 ESC 关闭该面板
-            </div>
+            </div>}
           </div>
         </div>
       )}

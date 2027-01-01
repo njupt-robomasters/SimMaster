@@ -2,6 +2,7 @@ import React from 'react';
 import type { SupportedLanguage } from '@/i18n';
 import type { PlayerActionKind } from '@/contracts';
 import type { SupplyModalMode } from '../hudTypes';
+import { HandheldRespawnActions } from '@/ui/handheld/HandheldRespawnActions';
 
 export interface TacticalChamferModalProps {
   width: number;
@@ -13,6 +14,7 @@ export interface TacticalChamferModalProps {
 }
 
 export interface RespawnCardModalProps {
+  handheld?: boolean;
   language?: SupportedLanguage;
   confirmKey?: string;
   buybackKey?: string;
@@ -67,6 +69,7 @@ export function TacticalChamferModal({
 
 /** Respawn countdown and confirmation modal (free respawn or immediate gold buyout). */
 export function RespawnCardModal({
+  handheld = false,
   language = 'zh-CN',
   confirmKey = 'Y',
   buybackKey = 'F1',
@@ -101,7 +104,7 @@ export function RespawnCardModal({
         : '自动复活后返回己方补给区解除虚弱与无敌');
   return (
     <div
-      className="pointer-events-none fixed inset-0 z-[8] flex items-center justify-center p-4"
+      className={`pointer-events-none fixed inset-0 z-[8] flex items-center justify-center ${handheld ? 'hh-respawn' : 'p-4'}`}
       style={{ background: 'radial-gradient(ellipse at center, #777B7F 0%, #55595D 65%, #292E33 100%)' }}
       data-respawn-screen
     >
@@ -112,7 +115,7 @@ export function RespawnCardModal({
         ariaLabel={eliminated ? title : en ? 'Respawn' : '复活确认'}
         dataAttr="respawn-card"
       >
-        <div className="flex flex-col gap-[16px]">
+        <div className={`flex flex-col ${handheld ? 'gap-2.5' : 'gap-[16px]'}`}>
           <div className="flex items-center justify-center gap-2.5">
             <span className="text-[22px] font-bold text-[#F4F8FC]">
               {title}
@@ -130,7 +133,12 @@ export function RespawnCardModal({
                 style={{ width: `${respawnPct.toFixed(1)}%` }}
               />
             </div>
-            {!automaticRespawn && <div className="grid grid-cols-2 gap-3.5">
+            {!automaticRespawn && handheld && (
+              <HandheldRespawnActions key={`${canBuyImmediateRespawn}-${respawnCost}`}
+                language={language} respawnReady={respawnReady} canBuyImmediateRespawn={canBuyImmediateRespawn}
+                respawnCost={respawnCost} onPlayerAction={onPlayerAction} onModalChange={onModalChange} />
+            )}
+            {!automaticRespawn && !handheld && <div className="grid grid-cols-2 gap-3.5">
               {is7v7 && (
                 <button
                   type="button"

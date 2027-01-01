@@ -1,4 +1,6 @@
 import { MatchStage, type MatchRobotSnapshot, type MatchSnapshot, type TeamSide } from '@/contracts';
+import type { SupportedLanguage } from '@/i18n';
+import { isHeavyId } from '@/sim/launcherSettings';
 import { playerScreenMask } from '@/app/runtime/PlayerScreen';
 import {
   canBuyRespawn,
@@ -47,6 +49,7 @@ function purchasedRounds(snapshot: MatchSnapshot, red: boolean, heavy: boolean):
 }
 
 interface SupplyInputs {
+  language?: SupportedLanguage;
   snapshot: MatchSnapshot;
   robot: MatchRobotSnapshot | undefined;
   viewerTeam: TeamSide;
@@ -59,12 +62,15 @@ interface SupplyInputs {
 export type DerivedSupplyModalsState = ReturnType<typeof deriveSupplyModalsState>;
 
 export function deriveSupplyModalsState({
-  snapshot, robot, viewerTeam, activeModal, supplyAmount, pendingDelivery, outOfCombatSeconds,
+  snapshot, robot, viewerTeam, activeModal, supplyAmount, pendingDelivery, outOfCombatSeconds, language,
 }: SupplyInputs) {
+  const en = language === 'en-US';
+  const unavailable = en ? 'Unavailable' : '无法兑换';
+  const insufficient = en ? 'Not enough gold' : '金币不足，无法兑换';
   const is7v7 = snapshot.arenaId === 'rmuc2027_7v7';
   const is1v1 = snapshot.arenaId === 'rmul2027_1v1';
   const isPractice = playerPracticeStage(snapshot);
-  const isHero = Boolean(robot && robot.robotId % 100 === 1);
+  const isHero = Boolean(robot && isHeavyId(robot.robotId));
   const isRed = (robot?.team ?? viewerTeam) === 'red';
   const teamGold = isRed ? snapshot.redGold : snapshot.blueGold;
   const supplyStep = isHero ? HERO_42MM_SUPPLY_STEP : SUPPLY_AMMO_STEP;
@@ -81,14 +87,14 @@ export function deriveSupplyModalsState({
   const remoteAllowed = canOpenExchange(snapshot, seated, 'hp');
 
   const localSupplyError = !localAllowed || !seated
-    ? '无法兑换'
+    ? unavailable
     : seated.weaknessRemainingSeconds > 0
-      ? '虚弱中，无法兑换'
+      ? (en ? 'Unavailable while weakened' : '虚弱中，无法兑换')
       : !isPractice && !canRobotUseLocalSupplyZone(snapshot, seated)
-        ? '未在补给区'
+        ? (en ? 'Outside supply zone' : '未在补给区')
         : !isPractice && is7v7 && quota.remaining < supplyStep
-          ? '已达兑换上限，无法兑换'
-          : teamGold < localSupplyCost ? '金币不足，无法兑换' : null;
+          ? (en ? 'Team purchase limit reached' : '已达兑换上限，无法兑换')
+          : teamGold < localSupplyCost ? insufficient : null;
 
   // Health and ammo have independent in-flight orders. The server computes healing again on arrival.
   const baseHp = isRed ? snapshot.redBaseHp : snapshot.blueBaseHp;
@@ -99,22 +105,23 @@ export function deriveSupplyModalsState({
   const remoteAmmoCost = isPractice ? 0 : REMOTE_AMMO_COST;
   const combatSeconds = Math.max(outOfCombatSeconds, robot?.outOfCombatSeconds ?? 0);
   const remoteCommonError = !remoteAllowed
-    ? '无法兑换'
+    ? unavailable
     : combatSeconds > 0
-      ? `未脱战（剩余 ${Math.ceil(combatSeconds)}s）`
+      ? (en ? `In combat (${Math.ceil(combatSeconds)}s)` : `未脱战（剩余 ${Math.ceil(combatSeconds)}s）`)
       : null;
   const deliveryError = (kind: PendingDeliveryState['kind'], remaining = 0) => {
     const order = pendingDelivery?.kind === kind ? pendingDelivery : pendingDelivery?.concurrent;
     const delay = Math.max(remaining, order?.kind === kind ? order.remainingSeconds : 0);
-    return delay > 0 ? `物资运送中（剩余 ${Math.ceil(delay)}s）` : null;
+    if (delay <= 0) return null;
+    return en ? `In transit (${Math.ceil(delay)}s)` : `物资运送中（剩余 ${Math.ceil(delay)}s）`;
   };
   const remoteHpError = remoteCommonError ?? deliveryError('hp', robot?.pendingHealDelaySeconds) ??
-    (teamGold < remoteHpCost ? '金币不足，无法兑换' : null);
+    (teamGold < remoteHpCost ? insufficient : null);
   const remoteAmmoAmount = isHero ? REMOTE_42MM_AMMO_AMOUNT : REMOTE_AMMO_AMOUNT;
   const remoteAmmoError = remoteCommonError ?? deliveryError('ammo', robot?.pendingAmmoDelaySeconds) ??
     (!isPractice && quota.remaining < remoteAmmoAmount
-      ? '本次兑换将超过全队购弹上限'
-      : teamGold < remoteAmmoCost ? '金币不足，无法兑换' : null);
+      ? (en ? 'Exceeds team ammunition limit' : '本次兑换将超过全队购弹上限')
+      : teamGold < remoteAmmoCost ? insufficient : null);
 
   const showRespawnModal = playerScreenMask(snapshot.stage, seated) === 'respawn';
   const isPaused = snapshot.stage === MatchStage.Paused;

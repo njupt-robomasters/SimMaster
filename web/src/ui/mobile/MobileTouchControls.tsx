@@ -1,5 +1,5 @@
 import { useMemo, useSyncExternalStore } from 'react';
-import type { InputAdapter, RobotInputCapabilities } from '@/input/InputAdapter';
+import type { RobotInputCapabilities } from '@/input/InputAdapter';
 import { useAppStore } from '@/store';
 import {
   mobileTouchLayoutStore,
@@ -11,23 +11,18 @@ import { RuneButton, StanceSelector, TouchButton } from './TouchButtons';
 import { CHAMFER_PLATE_CLIP, SAFE_AREA_STYLE, useTouchViewport, useTouchWidgets } from './touchViewport';
 import { useTouchButtons } from './useTouchButtons';
 import type { TouchLayoutStore } from './TouchLayoutStore';
+import { HandheldTouchControls, type HandheldControlsProps } from './HandheldTouchControls';
 
 const NOOP_SUBSCRIBE = () => () => {};
 const NOOP_SNAPSHOT = () => null;
 
-export interface MobileTouchControlsProps {
-  inputAdapter: InputAdapter;
+export interface MobileTouchControlsProps extends HandheldControlsProps {
+  handheld?: boolean;
   visible?: boolean;
-  /** 'floating' anchors thumbstick gently where touched inside its zone; 'fixed' centers strictly at widget center */
-  stickMode?: 'floating' | 'fixed';
   /** Legacy layout store prop preserved for backward compatibility */
   store?: TouchLayoutStore;
   /** Primary mobile layout, preset, and sensitivity store */
   layoutStore?: MobileTouchLayoutStore;
-  /** Optional capability override (defaults to active robot capability flags from catalog) */
-  robotCapabilities?: RobotInputCapabilities;
-  /** Optional viewport override for deterministic layout resolution and testing */
-  viewportSize?: { width: number; height: number };
   onOpenEditor?: () => void;
   className?: string;
 }
@@ -65,7 +60,22 @@ function useResolvedCapabilities(
   }, [override, robotCatalog, selectedProfileId]);
 }
 
-export function MobileTouchControls({
+export function MobileTouchControls(props: MobileTouchControlsProps) {
+  if (!props.handheld) return <TabletTouchControls {...props} />;
+  if (props.visible === false) return null;
+  return (
+    <HandheldTouchControls
+      inputAdapter={props.inputAdapter}
+      robotCapabilities={props.robotCapabilities}
+      canActivatePowerRune={props.canActivatePowerRune}
+      runeHoldProgress={props.runeHoldProgress}
+      viewportSize={props.viewportSize}
+      stickMode={props.stickMode}
+    />
+  );
+}
+
+function TabletTouchControls({
   inputAdapter,
   visible = true,
   stickMode = 'floating',

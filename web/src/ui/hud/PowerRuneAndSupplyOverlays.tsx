@@ -15,6 +15,7 @@ import { DeliveryCountdownBanner } from './overlays/DeliveryCountdownBanner';
 import { SupplyExchangeModals } from './overlays/SupplyExchangeModals';
 
 export interface PowerRuneAndSupplyOverlaysProps {
+  handheld?: boolean;
   snapshot: MatchSnapshot;
   robot: MatchRobotSnapshot | undefined;
   viewerTeam: TeamSide;
@@ -37,6 +38,7 @@ export interface PowerRuneAndSupplyOverlaysProps {
 }
 
 export function PowerRuneAndSupplyOverlays({
+  handheld = false,
   snapshot,
   robot,
   viewerTeam,
@@ -54,7 +56,7 @@ export function PowerRuneAndSupplyOverlays({
   const blocked = viewerTeam !== 'spectator' && playerScreenMask(snapshot.stage, robot) !== null;
   return (
     <>
-      {!blocked && <PowerRuneHudCluster
+      {!handheld && !blocked && <PowerRuneHudCluster
         snapshot={snapshot}
         robot={robot}
         viewerTeam={viewerTeam}
@@ -71,6 +73,7 @@ export function PowerRuneAndSupplyOverlays({
       )}
 
       <SupplyExchangeModals
+        handheld={handheld}
         snapshot={snapshot}
         robot={robot}
         viewerTeam={viewerTeam}

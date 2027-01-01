@@ -4,7 +4,7 @@ import { useI18n } from '@/i18n';
 import type { AutoAimMode } from '@/sim/types';
 import { TacticalNumberSlider } from '@/ui/common/TacticalNumberSlider';
 import { NativeSegmentedSelector, TacticalToggleSwitch } from '../arenaTheme';
-import { useRobotParameters, type RobotParameterOptions } from './useRobotParameters';
+import { useMcuEnergy, useRobotParameters, type RobotParameterOptions } from './useRobotParameters';
 
 const DISPERSION_VALUE_WIDTH = { 'zh-CN': 'w-[120px]', 'en-US': 'w-[140px]' };
 
@@ -99,7 +99,7 @@ function DirectCards({ editor, hasJumpCap }: { editor: ParameterEditor; hasJumpC
   const { t } = useI18n();
   const { params, patchParams, launcher, resetDriveParams, resetLauncherParams, resetAimParams } = editor;
   return (
-    <fieldset className="min-w-0 space-y-2">
+    <fieldset data-direct-parameter-cards className="min-w-0 space-y-2">
       {/* Card 1: 直控运动 */}
       <div
         className="p-2.5 rounded-[4px] bg-[#070C15]/85 border border-[#2C425E] space-y-1.5"
@@ -249,11 +249,11 @@ function DirectCards({ editor, hasJumpCap }: { editor: ParameterEditor; hasJumpC
 
 function McuCards({ editor }: { editor: ParameterEditor }) {
   const { t } = useI18n();
-  const { params, patchParams, launcher, energy, resetMcuSpreadParams } = editor;
+  const { params, patchParams, launcher, resetMcuSpreadParams } = editor;
   const {
     mcuSupplyVoltageV, mcuBatteryResistanceMilliOhm,
     updateMcuSupplyVoltage, updateMcuBatteryResistance, resetMcuEnergyParams,
-  } = energy;
+  } = useMcuEnergy(patchParams);
   return (
     <div className="space-y-2">
       {/* MCU Card 1: 底盘与能量 */}

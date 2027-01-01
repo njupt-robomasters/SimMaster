@@ -60,7 +60,7 @@ export function DirectJoinCard({ busy, connecting, onJoin }: DirectJoinCardProps
       cutSize={12}
       surfaceColor="rgba(13, 20, 32, 0.82)"
       className="min-h-0 flex flex-col self-start w-full"
-      bodyClassName="p-5 space-y-3.5"
+      bodyClassName="sm-direct-join-fields p-5 space-y-3.5"
     >
       <div className="shrink-0 flex items-center justify-between gap-3 pb-2.5 border-b border-[#253952]/80">
         <span className="text-[14px] font-bold text-[#F1F6FC] truncate">
