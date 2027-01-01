@@ -112,6 +112,7 @@ export class ViewportHud {
         const selfPose = minimapRobots.find((p) => p.robotId === st.selectedRobotId);
         st.pushOscilloscopeSamples(collectScopeSamples({
           pending, session: this.session, manifestRegistry: this.manifestRegistry,
+          local: isMcuDriver ? st.robotCatalog.find(robot => robot.profileId === selfMatch.profileId)?.local : undefined,
           selfMatch, selfYawRad: selfPose?.yawRad ?? 0, frame, snap, effectivePerf, nowMs,
           previous: st.oscilloscopeSamples.at(-1),
           events: isMcuDriver ? undefined : this.directScope.sample(this.session, snap.arenaId, selfMatch.robotId, snap.resetSequence),

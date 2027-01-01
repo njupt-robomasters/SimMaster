@@ -6,7 +6,7 @@ import { logUserAction, offlineLogger } from '@/logging';
 import type { MultiplayerSessionBridge, RelayPool, UnifiedMultiplayerManager } from '@/net';
 import type { LoadedRobotZipPackage, WebLocalSession } from '@/sim';
 import { useAppStore } from '@/store';
-import type { AppCommandBus } from '@/store/types';
+import type { AppCommandBus, RobotCatalogEntry } from '@/store/types';
 import type { LocalEngineBridge } from './LocalEngineBridge';
 import { buildPlayerCommands } from './commands/PlayerCommands';
 import { buildRefereeCommands } from './commands/RefereeCommands';
@@ -40,7 +40,7 @@ export interface RuntimeCommandRegistrarDeps {
   relayPool?: RelayPool;
   engineBridge: LocalEngineBridge;
   registerCustomPackage: (
-    pkg: LoadedRobotZipPackage, archive: File, fileHashes: ReadonlyMap<string, string>,
+    pkg: LoadedRobotZipPackage, archive: File, fileHashes: ReadonlyMap<string, string>, entry: RobotCatalogEntry,
   ) => void | Promise<void>;
   switchArenaPreview: (arenaId: ArenaId, venueId: VenueId) => Promise<void>;
   startSoloSession: (params: StartSoloCommandParams) => Promise<void>;

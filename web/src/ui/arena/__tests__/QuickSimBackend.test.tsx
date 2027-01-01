@@ -46,6 +46,43 @@ afterEach(() => {
 });
 
 describe('MCU controls', () => {
+  it('accepts a ZIP from the vehicle panel without implicitly switching the driver', async () => {
+    const importRobotZip = vi.fn();
+    store().registerCommands({ importRobotZip });
+    const current = store().selectedProfileId;
+    await mount('en-US');
+    const panel = document.querySelector('[data-quick-sim-popover]')!;
+    const zip = new File([], '测试 车.ZIP');
+    const firmware = new File([], 'board.elf');
+    for (const files of [[firmware], [zip, firmware]]) {
+      const drop = new Event('drop', { bubbles: true, cancelable: true });
+      Object.defineProperty(drop, 'dataTransfer', { value: { files, types: ['Files'] } });
+      act(() => { panel.dispatchEvent(drop); });
+      expect(drop.defaultPrevented).toBe(true);
+    }
+    expect(importRobotZip).toHaveBeenCalledExactlyOnceWith(zip);
+    expect(store().selectedProfileId).toBe(current);
+  });
+
+  it('drops a replaced local ECU and hides its controls on a body-only import', async () => {
+    store().patchCapabilities({ localEngineConnected: true, availableMcuBackends: ['qemu'], canUseOpenOcd: true });
+    const body = store().robotCatalog.find(robot => robot.profileId === store().selectedProfileId)!;
+    store().registerCustomRobot({ ...body, local: { boardCount: 1 } });
+    store().setControlSource('mcu');
+    await mount('en-US');
+    expect(mode()).not.toBeNull();
+    act(() => {
+      store().setMcuRuntime({ phase: 'running' });
+      store().registerCustomRobot({ ...body, local: undefined });
+      store().setControlSource('mcu');
+    });
+    expect(store()).toMatchObject({ controlSource: 'direct', mcuRuntime: { phase: 'idle' }, mcuBoards: [] });
+    expect(mode()).toBeNull();
+    expect(document.querySelector('[data-mcu-firmware-input]')).toBeNull();
+    expect(document.querySelector('input[accept=".elf"]')).toBeNull();
+    expect(document.querySelector('[data-keybind-cap]')).not.toBeNull();
+  });
+
   it('updates the live MCU readout without rebuilding the board controls', async () => {
     store().patchCapabilities({ isElectronShell: true, localEngineConnected: true, availableMcuBackends: ['qemu'] });
     store().setControlSource('mcu');

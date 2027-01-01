@@ -532,7 +532,7 @@ describe('LocalEngineBridge MCU HIL Lifecycle & WSL Auto-Fetch (MCU P0-1 & Senso
     client.disconnect();
   });
 
-  it.each(['success', 'rollback', 'lease loss', 'seat switch', 'stop failed'])('coordinates MCU package replacement on %s', async outcome => {
+  it.each(['success', 'rollback', 'lease loss', 'seat switch', 'stop failed', 'body only'])('coordinates MCU package replacement on %s', async outcome => {
     const { WsCtor, getSocket, sentEnvelopes } = createFakeLocalEngineWs();
     const client = new LocalEngineClient({ clientId: 'hil-packages', WebSocketImpl: WsCtor });
     const spawn = { position: { x: 1, y: 2, z: 0.12 }, yawRad: 0.5 };
@@ -569,11 +569,21 @@ describe('LocalEngineBridge MCU HIL Lifecycle & WSL Auto-Fetch (MCU P0-1 & Senso
           throw new Error('lease loss');
         }
         if (outcome === 'seat switch') useAppStore.getState().setSelectedRobotId(4);
+        if (outcome === 'body only') {
+          const state = useAppStore.getState();
+          const robot = state.robotCatalog.find(item => item.profileId === state.selectedProfileId)!;
+          state.registerCustomRobot({ ...robot, local: undefined });
+        }
         if (outcome === 'rollback') throw new Error('rollback');
       });
-      if (outcome === 'success' || outcome === 'seat switch') await change;
+      if (outcome === 'success' || outcome === 'seat switch' || outcome === 'body only') await change;
       else await expect(change).rejects.toThrow(outcome);
-      if (outcome === 'lease loss') {
+      if (outcome === 'body only') {
+        expect(useAppStore.getState()).toMatchObject({
+          controlSource: 'direct', mcuRuntime: { phase: 'idle' }, mcuBoards: [], perfStats: { localRobotTimeScale: 1 },
+        });
+      }
+      if (outcome === 'lease loss' || outcome === 'body only') {
         expect(bridge.isMcuHilActive()).toBe(false);
         expect(commands()).toEqual(['mcu.startHil', 'mcu.stopHil']);
       } else {

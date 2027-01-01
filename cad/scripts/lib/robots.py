@@ -13,26 +13,18 @@ from scipy.sparse.csgraph import connected_components
 
 from .robot_assembly import calibrate_contacts, chassis_envelopes, write_collision_mesh
 from .robot_hardware import FINISHES, STRUCTURAL
+from .robot_layers import asset_path, export_files, export_plan
 from .robot_parts import classify_link
 
 
 ROOT = Path(__file__).resolve().parents[3] / 'assets' / 'robots'
-# Linear sRGB, roughness and metallic. The renderer can override plate and cnc locally.
+# Linear sRGB, roughness and metallic for the published material slots.
 MATERIALS = {
     **STRUCTURAL,
     **FINISHES,
     'health_bar': ((.085, .085, .09), .33, 0.),
     'aux_led': ((.085, .085, .09), .33, 0.),
 }
-
-
-def asset_path(directory, name):
-    if not name or '\\' in name or ':' in name or any(part in ('', '.', '..') for part in name.split('/')):
-        raise ValueError(f'Invalid package path: {name}')
-    file = directory / name
-    if not file.resolve().is_relative_to(directory.resolve()):
-        raise ValueError(f'Path escapes package: {file}')
-    return file
 
 
 def import_mjcf(source, xml, template, profile):
@@ -388,7 +380,7 @@ class Model:
         print(f"{profile_id}: {self.triangles:,} triangles, {len(self.gltf['nodes'])} links, {len(self.data):,} bytes")
 
 
-def build_robot(source: Path, profile_id: str, output: Path | None = None):
+def build_robot(source: Path, profile_id: str, output: Path | None = None, *, include_local: bool = False):
     """Regenerate visual mesh, PBR slots and colliders from external authoring files."""
     if not 1 <= len(profile_id) <= 64 or not all(c.isascii() and (c.isalnum() or c in '_-') for c in profile_id):
         raise ValueError(f'Invalid profile ID: {profile_id!r}')
@@ -397,6 +389,7 @@ def build_robot(source: Path, profile_id: str, output: Path | None = None):
     profile = json.loads((template / 'robot.json').read_bytes())
     if profile['profileId'] != profile_id or profile['schemaVersion'] != 4:
         raise ValueError(f'Expected robot.json v4 for {profile_id}')
+    files = export_plan(template, target, include_local)
     reference = asset_path(template, profile['physicsPath'])
     xml = asset_path(target, profile['physicsPath'])
     use_step = (source / 'step').is_dir()
@@ -409,16 +402,6 @@ def build_robot(source: Path, profile_id: str, output: Path | None = None):
             visual = import_urdf(source, xml.parent, ET.parse(xml))
     else:
         import_mjcf(source, xml, reference, profile)
-    if target != template:
-        shutil.copyfile(template / 'robot.json', target / 'robot.json')
-        ecu = template / 'ecu.json'
-        if ecu.is_file():
-            shutil.copyfile(ecu, target / 'ecu.json')
-            for board in json.loads(ecu.read_bytes())['boards']:
-                if path := board.get('firmwarePath'):
-                    firmware = asset_path(target, path)
-                    firmware.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copyfile(asset_path(template, path), firmware)
     physics = ET.parse(xml)
     mimic = {j.get('joint1'): (j.get('joint2'), float(j.get('polycoef').split()[1]))
              for j in physics.findall('equality/joint')}
@@ -493,3 +476,4 @@ def build_robot(source: Path, profile_id: str, output: Path | None = None):
     if used != set(sync) or len(sync) != len(used):
         raise ValueError(f'Joint mismatch: {set(sync) ^ used}')
     model.write(target, bindings, profile)
+    export_files(files)

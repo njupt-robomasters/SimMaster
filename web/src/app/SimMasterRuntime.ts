@@ -7,13 +7,13 @@ import {
   APP_VERSION, LocalEngineClient, MultiplayerSessionBridge, RelayPool,
   UnifiedMultiplayerManager, type NetworkProvider,
 } from '@/net';
-import { WebLocalSession, type LoadedRobotZipPackage } from '@/sim';
+import { WebLocalSession } from '@/sim';
 import { useAppStore } from '@/store';
 import { platformShellAdapter, type PlatformShellAdapter } from './PlatformShellAdapter';
 import { fromPersistedScreen, loadFreshPersistedSession } from './SessionPersistence';
 import { readUserPreferences, resolveHydratedDirectParams } from './UserPreferencesStore';
 import {
-  makeVisualKey, resolveAssetObjectUrl, resolveImportedModelBuffer, type RestoreProgressPatch,
+  makeVisualKey, resolveAssetObjectUrl, resolveImportedModelBuffer, type ImportedRobotBody, type RestoreProgressPatch,
 } from './runtime/bundleCatalogResolver';
 import { bindDiagnosticSources } from './runtime/DiagnosticSources';
 import { LocalEngineBridge } from './runtime/LocalEngineBridge';
@@ -67,7 +67,7 @@ export class SimMasterRuntime {
   private readonly progress: LoadProgress;
   private readonly transitions: ArenaTransitions;
   private readonly lifetime = new AbortController();
-  private readonly customPackages = new Map<string, LoadedRobotZipPackage>();
+  private readonly customPackages = new Map<string, ImportedRobotBody>();
   private initialized = false;
   private testSlowdownEnabled = false;
 
@@ -192,6 +192,7 @@ export class SimMasterRuntime {
     this.engineBridge.dispose();
     this.localEngine.disconnect();
     this.session.dispose();
+    this.customPackages.clear();
     await this.multiplayer.dispose();
   }
 
@@ -334,9 +335,9 @@ export class SimMasterRuntime {
       session: this.session, assets: this.assets, multiplayer: this.multiplayer,
       sessionBridge: this.sessionBridge,
       relayPool: this.relayPool, engineBridge: this.engineBridge,
-      registerCustomPackage: (pkg, archive, files) => engineAssets.registerArchive(pkg.profileId, archive, files, async changed => {
+      registerCustomPackage: (pkg, archive, files, entry) => engineAssets.registerArchive(pkg.profileId, archive, files, async bodyChanged => {
         const current = useAppStore.getState();
-        if (changed && current.screen === 'arena' && current.controlSource === 'mcu' &&
+        if (bodyChanged && current.screen === 'arena' && current.controlSource === 'mcu' &&
             current.selectedProfileId === pkg.profileId && current.selectedRobotId > 0 &&
             this.session.getLocalRobotId() === current.selectedRobotId && this.session.getLocalProfileId() === pkg.profileId) {
           // Keep the local fallback and a later switch back to direct control in sync without resetting the match.
@@ -344,8 +345,13 @@ export class SimMasterRuntime {
         } else {
           this.session.registerCustomRobotPackage(pkg);
         }
-        this.customPackages.set(pkg.profileId, pkg);
-      }),
+        const { profileId, manifest, visualBytes, manifestBlobUrl, visualBlobUrl, materialsBlobUrl, physicsBlobUrl } = pkg;
+        this.customPackages.set(profileId, {
+          profileId, manifest, visualBytes, manifestBlobUrl, visualBlobUrl, materialsBlobUrl, physicsBlobUrl,
+        });
+        // Commit capability changes before the paused HIL session decides whether to resume.
+        current.registerCustomRobot(entry);
+      }, pkg.bodyZip),
       switchArenaPreview: (a, v) => this.switchArenaPreview(a, v),
       startSoloSession: (p) => this.handleStartSolo(p),
       joinRoomByCode: (code, pwd) =>

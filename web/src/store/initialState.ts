@@ -154,7 +154,7 @@ export function createInitialDataState(hydrateFromStorage = false): AppStoreData
     robotCatalog: DEFAULT_ROBOTS.map((r) => ({ ...r, roles: [...r.roles], capabilitySlots: [...r.capabilitySlots] })),
     arenaId: initialArenaId,
     venueId: hydrated?.venueId ?? 'default_studio',
-    selectedProfileId: hydrated?.selectedProfileId ?? 'wheel_leg',
+    selectedProfileId: hydrated?.selectedProfileId ?? DEFAULT_ROBOTS[0].profileId,
     selectedTeam: hydrated?.selectedTeam ?? 'red',
     selectedRobotId: hydrated?.selectedRobotId ?? 3,
     controlSource: handheld ? 'direct' : hydrated?.controlSource ?? 'direct',

@@ -2,6 +2,7 @@ import type { CameraMode } from '@/contracts';
 import { yawFromQuat } from '../math3d';
 import type { RemoteRobotMotionTarget, RobotSpawnPose } from '../physics/KinematicFallbackWorld';
 import type { PhysicsBridge } from '../physics/PhysicsBridge';
+import type { CustomPhysicsAssets } from '../physics/PhysicsSceneAssets';
 import { getRosterForArena } from '../referee/RuleSet2027';
 import type { RobotManifestRegistry } from '../RobotManifestRegistry';
 import type { LoadedRobotZipPackage } from '../RobotZipLoader';
@@ -27,7 +28,7 @@ function transferredState(id: number, pose?: RemoteRobotMotionTarget) {
 
 /** Vehicle package lifetime and scene changes share one generation across seat and arena requests. */
 export class SessionVehicles {
-  private readonly packages = new Map<string, LoadedRobotZipPackage>();
+  private readonly packages = new Map<string, { assets: CustomPhysicsAssets; dispose(): void }>();
   private generation = 0;
   private closed = false;
 
@@ -46,11 +47,17 @@ export class SessionVehicles {
 
   close(): void { this.closed = true; }
 
+  /** The session retains only the geometry and the handle for releasing the package URLs. */
+  private install({ profileId, manifest, robotXml, collisionMeshes, dispose }: LoadedRobotZipPackage): void {
+    if (manifest.profileId !== profileId) throw new Error('Package and robot.json profileId must match.');
+    this.registry.register(manifest);
+    this.packages.set(profileId, { assets: { robotXml, collisionMeshes }, dispose });
+  }
+
   register(pkg: LoadedRobotZipPackage): void {
     const existing = this.packages.get(pkg.profileId);
-    this.registry.register(pkg.manifest);
-    this.packages.set(pkg.profileId, pkg);
-    if (existing && existing !== pkg) existing.dispose();
+    this.install(pkg);
+    if (existing && existing.dispose !== pkg.dispose) existing.dispose();
   }
 
   /** Keep the old manifest and its blob URLs valid until the replacement scene is active. */
@@ -61,8 +68,7 @@ export class SessionVehicles {
     const seat = this.roster.localRobotId;
     const previous = this.packages.get(id);
     const manifest = this.registry.getSync(id);
-    this.registry.register(pkg.manifest);
-    this.packages.set(id, pkg);
+    this.install(pkg);
     try {
       await activate(seat, id, mode);
     } catch (error) {
@@ -74,7 +80,7 @@ export class SessionVehicles {
       }
       throw error;
     }
-    if (previous && previous !== pkg) previous.dispose();
+    if (previous && previous.dispose !== pkg.dispose) previous.dispose();
   }
 
   livePose(id: number): RobotSpawnPose | null {
@@ -100,9 +106,9 @@ export class SessionVehicles {
         additional.push({ robotId, manifest: this.registry.getSync(profile) });
       }
     }
-    const pkg = this.packages.get(manifest.profileId);
+    const assets = this.packages.get(manifest.profileId)?.assets;
     return {
-      pending: this.physics.loadArena(arenaId, primary, manifest, additional, pkg),
+      pending: this.physics.loadArena(arenaId, primary, manifest, additional, assets),
       activate: () => {
         this.physics.setExternalLocalPose(null, this.usingMcu());
         if (this.roster.isSpectator) {
@@ -131,13 +137,13 @@ export class SessionVehicles {
         }
       : this.roster.spawnPose(id, true);
 
-    const pkg = this.packages.get(manifest.profileId);
-    const reload = !this.physics.matchesLoadedScene(arenaId, manifest, pkg);
+    const assets = this.packages.get(manifest.profileId)?.assets;
+    const reload = !this.physics.matchesLoadedScene(arenaId, manifest, assets);
     const peers = reload ? bodies
       .filter(r => r.robotId !== id && r.robotId !== previous && this.roster.referee.getRobotInternal(r.robotId)?.isOnline)
       .map(state => ({ robotId: state.robotId, manifest: this.registry.getSync(state.profileId), state })) : [];
     const pending = reload ? this.physics.loadArena(arenaId, id, manifest,
-      peers.map(({ robotId, manifest }) => ({ robotId, manifest })), pkg) : undefined;
+      peers.map(({ robotId, manifest }) => ({ robotId, manifest })), assets) : undefined;
     return {
       pending,
       activate: () => {

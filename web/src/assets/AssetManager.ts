@@ -37,6 +37,7 @@ export class AssetManager {
   private readonly bundles: AssetBundleLoader;
   private readonly progress = new AssetProgressChannel();
   private readonly downloadAllProgress = new AssetProgressChannel();
+  private readonly manifestListeners = new Set<(manifest: AssetManifest) => void>();
   private activeDownloadAllController: AbortController | null = null;
   private activeDownloadAllPromise: Promise<BundleLoadResult> | null = null;
 
@@ -99,8 +100,19 @@ export class AssetManager {
     this.bundles.cancel();
   }
 
-  loadManifest(forceRefresh = true, signal?: AbortSignal): Promise<AssetManifest> {
-    return this.catalog.load(forceRefresh, signal, next => this.files.invalidateUrls(next));
+  onManifest(listener: (manifest: AssetManifest) => void): () => void {
+    this.manifestListeners.add(listener);
+    if (this.catalog.manifest) listener(this.catalog.manifest);
+    return () => this.manifestListeners.delete(listener);
+  }
+
+  async loadManifest(forceRefresh = true, signal?: AbortSignal): Promise<AssetManifest> {
+    const before = this.catalog.manifest;
+    const manifest = await this.catalog.load(forceRefresh, signal, next => this.files.invalidateUrls(next));
+    if (manifest !== before) {
+      for (const listener of this.manifestListeners) listener(manifest);
+    }
+    return manifest;
   }
 
   resolveBundleDependencies(bundleId: string): string[] {
@@ -424,6 +436,7 @@ export class AssetManager {
 
   dispose(): void {
     this.catalog.dispose();
+    this.manifestListeners.clear();
     this.cancelActiveLoad();
     this.cancelDownloadAll();
     this.files.revokeAll();

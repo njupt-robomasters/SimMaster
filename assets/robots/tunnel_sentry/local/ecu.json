@@ -43,7 +43,7 @@
           -180
         ]
       },
-      "firmwarePath": "firmware/main.elf",
+      "firmwarePath": "local/firmware/main.elf",
       "peripheralWhitelist": [
         "SPI2",
         "FDCAN1",
@@ -290,8 +290,6 @@
   "launcher": {
     "left": "flywheel_left",
     "right": "flywheel_right",
-    "feeder": "feeder",
-    "wheelRadiusM": 0.03,
-    "shotsPerRev": 9
+    "feeder": "feeder"
   }
 }

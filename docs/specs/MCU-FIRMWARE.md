@@ -2,7 +2,9 @@
 
 ## 来源与构建
 
-实测基线为 [rmpp fd0314d](https://github.com/njupt-robomasters/rmpp/tree/fd0314d14509086b780d5dd86db61353366b5585)。[场景表](../../scripts/fixtures/mcu-scenarios.json) 选择目标和视觉串口。输出文件名与端点取自各车 `ecu.json`。
+车体目录下的 `local/ecu.json` 通过 `boards[].firmwarePath` 选择 `local/firmware/<文件名>.elf`。该路径相对于车体根目录。构建工具在输出目录中继续按 `<profileId>/<文件名>.elf` 存放镜像，打包时只按已登记的本机扩展选择文件。车体不依赖固件。
+
+实测基线为 [rmpp fd0314d](https://github.com/njupt-robomasters/rmpp/tree/fd0314d14509086b780d5dd86db61353366b5585)。[场景表](../../scripts/fixtures/mcu-scenarios.json) 选择目标和视觉串口。输出文件名与端点取自各车 `local/ecu.json`。
 
 | 目标 | rmpp 应用 | MCU | 输出 |
 |---|---|---|---|

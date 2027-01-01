@@ -45,7 +45,7 @@ export interface AssetBundleInfo {
   id: string;
   labelKey: string;
   stage: AssetStage;
-  kind: 'core' | 'arena' | 'venue' | 'robot' | 'audio' | 'firmware';
+  kind: 'core' | 'arena' | 'venue' | 'robot' | 'robot-local' | 'audio';
   totalBytes: number;
   fileCount: number;
   dependencies: string[];

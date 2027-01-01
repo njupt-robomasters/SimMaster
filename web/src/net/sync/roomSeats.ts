@@ -1,9 +1,10 @@
 import { MatchStage, type ArenaId } from '@/contracts';
+import { isRobotProfileId } from '@/contracts/RobotAssetPaths';
 import type { MultiplayerSnapshot } from '../UnifiedMultiplayerManager';
 import { isRobotSeatAvailableInArena, isValidRobotSeatForArena } from './ArenaMapCodec';
 
 export function profileName(id: string | undefined): string | undefined {
-  return typeof id === 'string' && id.trim().length ? id.trim() : undefined;
+  return isRobotProfileId(id) ? id : undefined;
 }
 
 export function isActiveMatch(stage?: MatchStage, pausedFrom?: MatchStage): boolean {

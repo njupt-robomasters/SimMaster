@@ -1,14 +1,12 @@
 import * as THREE from 'three';
 import type { RobotArmorMountJson } from '@/contracts/Armor';
+import { isRobotBodyPath, isRobotProfileId, type RobotBodyPaths } from '@/contracts/RobotAssetPaths';
 import { loadArmorModule, type ArmorModule } from '../ArmorDisplay';
-import { normalizeAssetPath, type AssetModelLoader } from '../AssetModelLoader';
+import type { AssetModelLoader } from '../AssetModelLoader';
 import { mujocoPosToThree } from '../CoordinateTransform';
 
-interface RobotManifestJson {
+interface RobotManifestJson extends RobotBodyPaths {
   profileId: string;
-  visualPath?: string;
-  materialsPath?: string;
-  physicsPath?: string;
   standingPose?: {
     baseHeightM?: number;
     bodyHeightM?: number;
@@ -199,30 +197,25 @@ export async function readRobotProfile(
   shared: AssetModelLoader, maxAnisotropy: number, profileId: string,
   loader: AssetModelLoader, signal: AbortSignal, onDecode: () => void,
 ): Promise<LoadedRobotProfile | null> {
+  if (!isRobotProfileId(profileId)) throw new Error('Invalid robot profileId.');
   const baseDir = `robots/${profileId}`;
   const manifest = await loader.loadJson<RobotManifestJson>(`${baseDir}/robot.json`);
   if (signal.aborted) return null;
-  const materialsRel = normalizeAssetPath(
-    `${baseDir}/${manifest.materialsPath ?? 'model/materials.json'}`,
-  );
-  const visualRel = normalizeAssetPath(
-    `${baseDir}/${manifest.visualPath ?? 'model/robot.glb'}`,
-  );
-  const physicsRel = normalizeAssetPath(
-    `${baseDir}/${manifest.physicsPath ?? 'physics/mujoco.xml'}`,
-  );
+  if (manifest.profileId !== profileId ||
+      ![manifest.materialsPath, manifest.visualPath, manifest.physicsPath].every(isRobotBodyPath)) {
+    throw new Error(`Invalid robot.json body paths for '${profileId}'.`);
+  }
 
   const [materialsCfg, gltf, xmlText, armorModule] = await Promise.all([
-    loader.loadJson<RobotMaterialsJson>(materialsRel),
-    loader.loadGlb(visualRel, onDecode),
-    loader.loadText(physicsRel).catch(() => ''),
+    loader.loadJson<RobotMaterialsJson>(`${baseDir}/${manifest.materialsPath}`),
+    loader.loadGlb(`${baseDir}/${manifest.visualPath}`, onDecode),
+    loader.loadText(`${baseDir}/${manifest.physicsPath}`),
     manifest.mounts?.armor?.length ? loadArmorModule(shared, maxAnisotropy) : undefined,
   ]);
   if (signal.aborted) return null;
 
-  const xmlPivotsThree = xmlText
-    ? parseRobotXmlBodyPivots(xmlText)
-    : new Map<string, THREE.Vector3>();
+  if (!xmlText.trim()) throw new Error(`Empty robot XML for '${profileId}'.`);
+  const xmlPivotsThree = parseRobotXmlBodyPivots(xmlText);
   const templateRoot = gltf.scene;
   for (const mount of manifest.mounts?.armor ?? []) {
     if (!templateRoot.getObjectByName(mount.parentLink)) {

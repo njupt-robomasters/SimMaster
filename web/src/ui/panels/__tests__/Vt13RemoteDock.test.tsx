@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
 import React, { act } from 'react';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '@/i18n';
 import { InputAdapter } from '@/input';
+import { readEcuManifest } from '@/sim/ecuManifest';
 import { DEFAULT_VT13_STATE, useAppStore } from '@/store';
 
 vi.mock('@/app/ArenaViewportController', async (importOriginal) => {
@@ -139,6 +142,11 @@ afterEach(() => {
 describe('VT13 RemoteDock Auto-Display, Collapse Tab, Momentary/Latch & MCU Input Guard', () => {
   it('tracks the current ECU in the VT13 body and the read-only MCU footer without changing direct controls', async () => {
     enableMcuCapabilities();
+    const { robotCatalog, setRobotCatalog } = useAppStore.getState();
+    setRobotCatalog(robotCatalog.map(robot => {
+      const path = resolve(__dirname, '../../../../../assets/robots', robot.profileId, 'local/ecu.json');
+      return { ...robot, local: readEcuManifest(JSON.parse(readFileSync(path, 'utf8'))) };
+    }));
     useAppStore.setState({ screen: 'arena', controlSource: 'mcu', selectedTeam: 'red', selectedRobotId: 3,
       selectedProfileId: 'wheel_leg', cameraMode: 1 });
     const container = await mount(<>

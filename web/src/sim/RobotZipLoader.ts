@@ -1,21 +1,20 @@
 import { bytesToHex, sha256 } from '@/identity/cryptoPrimitives';
-import type { RobotManifest } from './types';
-import { readRobotArchive } from './robotZip/archive';
-import { readRobotEcu, readRobotManifest } from './robotZip/manifest';
+import type { CustomPhysicsAssets } from './physics/PhysicsSceneAssets';
+import type { RobotLocalMetadata, RobotManifest } from './types';
+import { packRobotBody, readRobotArchive } from './robotZip/archive';
+import { readRobotEcu } from './robotZip/local';
+import { readRobotManifest } from './robotZip/manifest';
 import { readRobotPhysics } from './robotZip/physics';
 import type { RobotZipValidationIssue } from './robotZip/validation';
 import { readRobotMaterials } from './robotZip/visual';
 
 export type { RobotZipValidationIssue } from './robotZip/validation';
 
-export interface LoadedRobotZipPackage {
+interface LoadedRobotBody extends CustomPhysicsAssets {
   profileId: string;
   manifest: RobotManifest;
   materialsJson: Record<string, unknown>;
-  ecuJson?: Record<string, unknown>;
-  robotXml: string;
   visualBytes: Uint8Array;
-  collisionMeshes: Array<{ relativePath: string; bytes: Uint8Array }>;
   manifestBlobUrl?: string;
   visualBlobUrl: string;
   materialsBlobUrl: string;
@@ -24,6 +23,12 @@ export interface LoadedRobotZipPackage {
   warnings: RobotZipValidationIssue[];
   dispose(): void;
 }
+
+/** A package with controller data always has a separate archive for direct control and rendering. */
+export type LoadedRobotZipPackage = LoadedRobotBody & (
+  | { readonly local: RobotLocalMetadata; readonly bodyZip: Blob }
+  | { readonly local?: never; readonly bodyZip?: never }
+);
 
 export interface RobotZipValidationResult {
   valid: boolean;
@@ -78,9 +83,9 @@ function inspectPackage(zipBytes: Uint8Array): RobotZipValidationResult & { file
   const warnings: RobotZipValidationIssue[] = [];
   const archive = readRobotArchive(zipBytes, errors);
   if (!archive) return { valid: false, errors, warnings };
-  const { files, rootFolderName } = archive;
+  const { bodyFiles, localFiles, rootFolderName } = archive;
 
-  const manifestBytes = files.get('robot.json');
+  const manifestBytes = bodyFiles.get('robot.json');
   if (!manifestBytes) {
     errors.push({ stage: 'robot.json', severity: 'error', message: 'Missing required robot.json manifest.' });
     return { valid: false, errors, warnings };
@@ -97,9 +102,9 @@ function inspectPackage(zipBytes: Uint8Array): RobotZipValidationResult & { file
   }
 
   // Check required files exist
-  const visualBytes = files.get(manifest.visualPath);
-  const materialsBytes = files.get(manifest.materialsPath);
-  const physicsBytes = files.get(manifest.physicsPath);
+  const visualBytes = bodyFiles.get(manifest.visualPath);
+  const materialsBytes = bodyFiles.get(manifest.materialsPath);
+  const physicsBytes = bodyFiles.get(manifest.physicsPath);
 
   if (!visualBytes) {
     errors.push({ stage: 'visualPath', severity: 'error', message: `Missing visual file '${manifest.visualPath}'.` });
@@ -122,13 +127,13 @@ function inspectPackage(zipBytes: Uint8Array): RobotZipValidationResult & { file
     return { valid: false, errors, warnings };
   }
 
-  const { robotXml, bodies, collisionMeshes } = readRobotPhysics(physicsBytes, manifest, files, errors);
+  const { robotXml, bodies, collisionMeshes } = readRobotPhysics(physicsBytes, manifest, bodyFiles, errors);
   const materialsJson = readRobotMaterials(visualBytes, materialsBytes, manifest, bodies, errors);
-  const ecu = readRobotEcu(files, bodies, errors, warnings);
-  if (errors.length > 0 || !materialsJson || !ecu) {
+  const local = readRobotEcu(localFiles, manifest, bodies, errors);
+  if (errors.length > 0 || !materialsJson) {
     return { valid: false, errors, warnings };
   }
-  const { ecuJson, ecuMetadata } = ecu;
+  const extension = local ? { local, bodyZip: packRobotBody(bodyFiles) } : {};
 
   const revokeList: string[] = [];
   const manifestBlobUrl = createSafeBlobUrl(manifestBytes, 'application/json', revokeList);
@@ -142,9 +147,9 @@ function inspectPackage(zipBytes: Uint8Array): RobotZipValidationResult & { file
 
   const pkg: LoadedRobotZipPackage = {
     profileId: manifest.profileId,
-    manifest: { ...manifest, ...ecuMetadata },
+    manifest,
     materialsJson,
-    ecuJson,
+    ...extension,
     robotXml,
     visualBytes,
     collisionMeshes,
@@ -164,5 +169,5 @@ function inspectPackage(zipBytes: Uint8Array): RobotZipValidationResult & { file
     },
   };
 
-  return { valid: true, package: pkg, errors, warnings, files };
+  return { valid: true, package: pkg, errors, warnings, files: archive.files };
 }

@@ -1,6 +1,7 @@
 #pragma once
 #include "file_io.hpp"
 #include "json.hpp"
+#include "robot_layers.hpp"
 #include <algorithm>
 #include <array>
 #include <map>
@@ -26,6 +27,7 @@ inline const Value &field(const Value &object, const char *key) {
 inline fs::path packageFile(const fs::path &folder, const std::string &name) {
     const auto path = render::pathFromUtf8(name);
     if (name.empty() || name.find_first_of(":\\") != std::string::npos || path.has_root_path() ||
+        !sm::robot::bodyPath(path.lexically_normal().generic_u8string()) ||
         std::find(path.begin(), path.end(), "..") != path.end() || !isAssetPath(folder, folder / path))
         throw std::runtime_error("Invalid relative robot asset path: " + name);
     if (!fs::is_regular_file(folder / path)) throw std::runtime_error("Missing robot asset: " + name);

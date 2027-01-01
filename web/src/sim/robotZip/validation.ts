@@ -4,6 +4,10 @@ export interface RobotZipValidationIssue {
   message: string;
 }
 
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 export function isFiniteNumber(v: unknown, min = -Infinity, max = Infinity): v is number {
   return typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max;
 }
@@ -24,17 +28,6 @@ export function isVec3Array(v: unknown): v is [number, number, number] {
 
 export function vec3LengthSq(v: [number, number, number]): number {
   return v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
-}
-
-export function isSafeRelativePath(path: string): boolean {
-  if (!path || path.includes('\\') || path.includes(':') || path.includes('\0')) return false;
-  if (path.startsWith('/')) return false;
-  const parts = path.split('/');
-  for (const part of parts) {
-    if (!part || part === '.' || part === '..') return false;
-    if (part !== part.replace(/[ .]+$/, '')) return false;
-  }
-  return true;
 }
 
 export function decodeUtf8(bytes: Uint8Array): string {

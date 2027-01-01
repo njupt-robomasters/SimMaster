@@ -29,7 +29,7 @@ interface BoardSelection {
   mcuBoardsOverride?: McuBoardTelemetry[];
 }
 
-export function useMcuBoardControls({
+function useMcuBoardControls({
   selectedProfileId, canUseOpenOcd, mcuRuntimeOverride, mcuBoardsOverride,
 }: BoardSelection) {
   const { t } = useI18n();
@@ -116,9 +116,9 @@ export function useMcuBoardControls({
   return { mcuPhase, mcuError, mcuBoards, elfPickerRef, handleElfFileSelected, boardProps };
 }
 
-export function McuBoardList({ controls }: { controls: ReturnType<typeof useMcuBoardControls> }) {
+export function McuBoardList(props: BoardSelection) {
   const { t } = useI18n();
-  const { mcuPhase, mcuError, mcuBoards, elfPickerRef, handleElfFileSelected, boardProps } = controls;
+  const { mcuPhase, mcuError, mcuBoards, elfPickerRef, handleElfFileSelected, boardProps } = useMcuBoardControls(props);
   const orderedMcuBoards = sortMcuBoardsUpperFirst(mcuBoards);
   return (
     <div className="space-y-1.5">

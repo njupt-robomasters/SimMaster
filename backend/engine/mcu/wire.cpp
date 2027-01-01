@@ -69,10 +69,7 @@ Board::Board(const Options &opts, const fs::path &root, const Json &binding) {
     role = field(binding, "type");
     require(identifier(id) && identifier(utf8(root.filename())), "Invalid board or robot identifier");
     storage = opts.data / "robots" / root.filename() / "boards" / id;
-    auto relative = field(binding, "firmwarePath");
-    validateRelative(relative);
-    factory = root / relative;
-    require(fs::is_regular_file(factory), "Missing factory firmware");
+    factory = factoryFirmware(root, binding);
     manifest = boardProfile(binding);
     budget = field(binding, "mips", manifest.at("defaultMips").get<int>());
     require(budget > 0 && budget <= 10000, "Invalid MCU instruction budget");

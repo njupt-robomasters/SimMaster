@@ -3,7 +3,7 @@ import type {
   RenderFrameState, SimPerformanceStats, Vec3Tuple,
 } from '@/contracts';
 import type { RobotManifestRegistry } from '@/sim';
-import type { RobotManifest } from '@/sim/types';
+import type { RobotLocalMetadata, RobotManifest } from '@/sim/types';
 import { applyRefereeFrames } from './ScopeRefereeFrames';
 import type { DirectScopeSample } from './DirectScopeEvents';
 import { dartFields } from './ScopeRefereeFields';
@@ -84,9 +84,11 @@ export class McuScopeBuffer {
 }
 
 /** Hardware samples already contain the packets that reached this robot. Missing frames stay absent. */
-function capturedSample(tick: Tick, manifest: RobotManifest, timeScale: number): OscilloscopeSample {
+function capturedSample(
+  tick: Tick, manifest: RobotManifest, timeScale: number, launcher?: RobotLocalMetadata['launcher'],
+): OscilloscopeSample {
   const { motors, energy, battery, capacitor, linearVelocity, boards } = tick;
-  const { launcher, kinematics } = manifest;
+  const { kinematics } = manifest;
   const left = wheelMotor(motors, kinematics.wheelJoints, LEFT);
   const right = wheelMotor(motors, kinematics.wheelJoints, RIGHT);
   const feeder = motors.find(m => launcher ? m.name === launcher.feeder : /feed|loader|dial|trigger/i.test(m.name));
@@ -129,6 +131,7 @@ function capturedSample(tick: Tick, manifest: RobotManifest, timeScale: number):
 
 interface ScopeSources {
   pending: readonly (Tick | null)[];
+  local?: RobotLocalMetadata;
   session: SimMasterRuntime['session'];
   manifestRegistry: RobotManifestRegistry;
   selfMatch: MatchRobotSnapshot;
@@ -151,7 +154,7 @@ export function collectScopeSamples(sources: ScopeSources): OscilloscopeSample[]
   for (const activeHilPose of pending) {
     if (activeHilPose) {
       if (activeHilPose.refereeResetSequence === undefined || activeHilPose.refereeResetSequence === snap.resetSequence) {
-        samples.push(capturedSample(activeHilPose, manifest, effectivePerf.localRobotTimeScale));
+        samples.push(capturedSample(activeHilPose, manifest, effectivePerf.localRobotTimeScale, sources.local?.launcher));
       }
       continue;
     }
@@ -233,7 +236,7 @@ export function collectScopeSamples(sources: ScopeSources): OscilloscopeSample[]
     const shotsInStep = sources.events?.shots ?? 0;
     const feederRateHz = Math.min(30, shotsInStep / dtSec);
     const resolvedInitialSpeed = selfMatch.lastShotSpeedMps ?? snap.muzzleSpeedMps;
-    // Direct control uses a kinematic equivalent (8 pockets and 30 mm rollers without an ECU).
+    // Direct control uses the body's transmission ratio (8 pockets and 30 mm rollers if unspecified).
     const feederRadS = (feederRateHz * 2 * Math.PI) / (launcher?.shotsPerRev ?? 8);
     const shooterRailOn =
       selfMatch.shooterPowerOn ??

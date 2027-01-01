@@ -115,6 +115,12 @@ export class AssetFileCache {
     for (const file of aliases) {
       const current = this.catalog.filesByPath.get(normalizeAssetPath(file.path));
       if (!current || !sameAssetContent(current, file)) throw new Error('Asset manifest changed');
+      if (this.catalog.localBundledMode) {
+        const url = this.catalog.getLocalBundledUrl(current.path);
+        const response = await this.catalog.fetchImpl(url, { signal: lifetime });
+        if (!response.ok) throw new AssetHttpError('Missing bundled asset: ' + current.path);
+        return new Blob([await readAssetResponse(current, response, lifetime)], { type: current.contentType });
+      }
       const cached = await this.catalog.storage.getRecord(current.path);
       lifetime.throwIfAborted();
       if (cached && matchesAsset(cached, current)) return cached.blob;

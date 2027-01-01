@@ -233,6 +233,8 @@ export interface EngineAssetEntry {
 
 export interface EngineAssetPlan {
   files: EngineAssetEntry[];
+  /** Profile IDs whose local ECU and firmware this controller explicitly needs. Omitted means bodies only. */
+  localRobotIds?: string[];
 }
 
 export interface EngineAssetDelta {

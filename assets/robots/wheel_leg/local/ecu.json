@@ -46,7 +46,7 @@
           180.0
         ]
       },
-      "firmwarePath": "firmware/up.elf",
+      "firmwarePath": "local/firmware/up.elf",
       "peripheralWhitelist": [
         "SPI1",
         "CAN1",
@@ -87,7 +87,7 @@
           180.0
         ]
       },
-      "firmwarePath": "firmware/down.elf",
+      "firmwarePath": "local/firmware/down.elf",
       "peripheralWhitelist": [
         "SPI1",
         "CAN1",
@@ -389,8 +389,6 @@
   "launcher": {
     "left": "flywheel_left",
     "right": "flywheel_right",
-    "feeder": "feeder",
-    "wheelRadiusM": 0.03,
-    "shotsPerRev": 3.9285714285714284
+    "feeder": "feeder"
   }
 }

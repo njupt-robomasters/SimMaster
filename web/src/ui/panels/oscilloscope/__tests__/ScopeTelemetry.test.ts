@@ -3,24 +3,28 @@ import { serialFrame } from '@/app/runtime/__tests__/scopeFrameFixtures';
 import { collectScopeSamples, McuScopeBuffer } from '@/app/runtime/ScopeSamples';
 import type { McuScopeSample } from '@/contracts';
 import { readEcuManifest } from '@/sim/ecuManifest';
+import { checkedManifest } from '@/sim/robotZip/manifest';
 import { RobotManifestRegistry } from '@/sim/RobotManifestRegistry';
 import { RefereePacketLatch } from '../refereePacketLatch';
 import { deriveLiveRefereeValues, getSignalsForPacket } from '../refereeSignalCatalog';
 
 type Sources = Parameters<typeof collectScopeSamples>[0];
 
+const ecu = {
+  schemaVersion: 2,
+  boards: [{ boardId: 'main', type: 'C_BOARD', mountLink: 'base_link', firmwarePath: 'local/firmware/main.elf' }],
+  actuators: ['flywheel_left', 'flywheel_right', 'feeder'].map(name => ({ name })),
+};
+const motorIds = { left: 'flywheel_left', right: 'flywheel_right', feeder: 'feeder' };
+
 function sources(profileId: string, pending: Sources['pending'] = [null]): Sources {
   const manifestRegistry = new RobotManifestRegistry();
   const manifest = manifestRegistry.getSync(profileId);
-  const launcher = {
-    left: 'flywheel_left', right: 'flywheel_right', feeder: 'feeder',
-    wheelRadiusM: 0.025, shotsPerRev: 5.5,
-  };
   return {
     pending,
     manifestRegistry,
     session: {
-      getRobotManifest: () => ({ ...manifest, ...readEcuManifest({ launcher }) }),
+      getRobotManifest: () => ({ ...manifest, launcher: { wheelRadiusM: 0.025, shotsPerRev: 5.5 } }),
       getPhysicsBridge: () => ({
         getRobotState: () => ({
           linearVelocity: { x: 0, y: 1.2, z: 0 },
@@ -72,16 +76,24 @@ function collectHil(profileId: string, ...scopeSamples: McuScopeSample[]) {
     simTimeSec: last.mcuTimeUs / 1e6, localRobotTimeScale: 1, physicsStepMs: 1,
     scopeSamples, boards: [], cpuLoadPct: 23, joints: {}, isGrounded: true, memoryMb: 0, circuitBreakerTrips: 0,
   });
-  return collectScopeSamples(sources(profileId, queue.drain()));
+  return collectScopeSamples({
+    ...sources(profileId, queue.drain()), local: readEcuManifest({ ...ecu, launcher: motorIds }),
+  });
 }
 
 describe('oscilloscope SI samples', () => {
   it('requires positive geometry and named motors when the ECU declares a launcher', () => {
-    const launcher = { left: 'a', right: 'b', feeder: 'c', wheelRadiusM: 0.04, shotsPerRev: 5.5 };
-    expect(readEcuManifest({ launcher }).launcher).toEqual(launcher);
-    expect(readEcuManifest({}).launcher).toBeUndefined();
-    for (const invalid of [{ left: '' }, { right: null }, { feeder: ' ' }, { wheelRadiusM: 0 }, { shotsPerRev: -2 }]) {
-      expect(() => readEcuManifest({ launcher: { ...launcher, ...invalid } })).toThrow(/launcher/);
+    const manifest = new RobotManifestRegistry().getSync('wheel_leg');
+    const config = { ...ecu, launcher: motorIds };
+    expect(readEcuManifest(config, { manifest }).launcher).toEqual(motorIds);
+    expect(readEcuManifest(ecu).launcher).toBeUndefined();
+    expect(() => readEcuManifest(config, { manifest: { ...manifest, launcher: undefined } })).toThrow(/launcher/);
+    for (const invalid of [{ left: '' }, { right: null }, { feeder: ' ' }, { feeder: 'unmapped' }]) {
+      expect(() => readEcuManifest({ ...ecu, launcher: { ...motorIds, ...invalid } })).toThrow(/launcher/);
+    }
+    for (const invalid of [{ wheelRadiusM: 0 }, { shotsPerRev: -2 }]) {
+      const body = { ...manifest, launcher: { ...manifest.launcher, ...invalid } };
+      expect(() => checkedManifest(body, manifest.profileId)).toThrow(/launcher/);
     }
   });
 

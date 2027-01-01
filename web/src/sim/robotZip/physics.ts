@@ -1,9 +1,10 @@
+import { isSafeRelativePath } from '@/contracts/RobotAssetPaths';
 import type { RobotManifest } from '../types';
-import { decodeUtf8, isSafeRelativePath, type RobotZipValidationIssue } from './validation';
+import { decodeUtf8, type RobotZipValidationIssue } from './validation';
 
 interface ParsedXmlSummary {
   bodies: Set<string>;
-  joints: Set<string>;
+  jointBodies: Map<string, string>;
   actuators: Set<string>;
   meshFiles: string[];
   hasMujocoRoot: boolean;
@@ -20,7 +21,7 @@ interface ParsedXmlSummary {
  */
 function inspectMujocoXml(xml: string): ParsedXmlSummary {
   const bodies = new Set<string>();
-  const joints = new Set<string>();
+  const jointBodies = new Map<string, string>();
   const actuators = new Set<string>();
   const meshFiles: string[] = [];
 
@@ -97,7 +98,7 @@ function inspectMujocoXml(xml: string): ParsedXmlSummary {
         invalidJointType = jType;
       }
       if (name) {
-        joints.add(name);
+        jointBodies.set(name, bodyStack[bodyStack.length - 1]);
       }
       continue;
     }
@@ -116,7 +117,7 @@ function inspectMujocoXml(xml: string): ParsedXmlSummary {
 
   return {
     bodies,
-    joints,
+    jointBodies,
     actuators,
     meshFiles,
     hasMujocoRoot,
@@ -159,12 +160,17 @@ export function readRobotPhysics(
   }
 
   for (const jointName of manifest.syncJoints) {
-    if (!xmlInfo.joints.has(jointName)) {
+    if (!xmlInfo.jointBodies.has(jointName)) {
       errors.push({
         stage: 'physicsPath',
         severity: 'error',
         message: `syncJoints references missing XML joint '${jointName}'.`,
       });
+    }
+  }
+  for (const { joint, link } of Object.values(manifest.joints)) {
+    if (xmlInfo.jointBodies.get(joint) !== link) {
+      errors.push({ stage: 'physicsPath', severity: 'error', message: `Joint '${joint}' must belong to '${link}'.` });
     }
   }
 
@@ -174,8 +180,15 @@ export function readRobotPhysics(
     ...manifest.kinematics.wheelJoints,
   ]);
   if (manifest.kinematics.fold) {
-    requiredMotors.add(manifest.kinematics.fold.smallYawJoint);
-    requiredMotors.add(manifest.kinematics.fold.pitchJoint);
+    const { smallYawJoint, pitchJoint, followerJoint } = manifest.kinematics.fold;
+    requiredMotors.add(smallYawJoint);
+    requiredMotors.add(pitchJoint);
+    if (!xmlInfo.jointBodies.has(followerJoint)) {
+      errors.push({ stage: 'physicsPath', severity: 'error', message: `Missing follower joint '${followerJoint}'.` });
+    }
+  }
+  for (const drive of Object.values(manifest.transmissions ?? {})) {
+    for (const joint of drive.joints) requiredMotors.add(joint);
   }
   for (const motor of requiredMotors) {
     if (!xmlInfo.actuators.has(motor)) {

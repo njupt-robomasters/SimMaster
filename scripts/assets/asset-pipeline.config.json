@@ -64,24 +64,6 @@
       "kind": "venue",
       "dependencies": ["core", "shared_arena_textures"]
     },
-    "robot_wheel_leg": {
-      "labelKey": "robotPackage.WheelLeggedInfantry",
-      "stage": 1,
-      "kind": "robot",
-      "dependencies": ["core"]
-    },
-    "robot_tunnel_sentry": {
-      "labelKey": "robotPackage.TunnelSentry",
-      "stage": 1,
-      "kind": "robot",
-      "dependencies": ["core"]
-    },
-    "desktop_firmware": {
-      "labelKey": "assetBundle.desktopFirmware",
-      "stage": 2,
-      "kind": "firmware",
-      "dependencies": []
-    },
     "audio_menu": {
       "labelKey": "assetBundle.audioMenu",
       "stage": 1,

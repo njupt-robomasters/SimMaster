@@ -2,6 +2,7 @@ import { getDefaultLobbyRulesForMode, normalizeRoomName, resolveRoomName, type R
   type EngineCapabilities, type LobbyRules } from '@/contracts';
 import type { LocalIdentityRecord } from '@/identity/IdentityService';
 import { defaultSeatProfile, readSeatVehicles } from '@/sim/seatVehicles';
+import { profileName } from '../sync/roomSeats';
 import { arenaIdToFormat, decodeWireMapIdDefaultZero, isRobotSeatAvailableInArena, isValidArenaId, isValidVenueId } from '../sync/ArenaMapCodec';
 import { sanitizeStartingFormations } from '../sync/StartingFormations';
 import { APP_VERSION, type RoomMetaMsg, type UpdateConfigMsg } from '../ProtoCodec';
@@ -69,7 +70,7 @@ export function hostPatch(id: LocalIdentityRecord, options: HostRoomOptions, cap
   const uid = id.publicPlayerId;
   const member: RoomMemberView = {
     ...participant(uid, id.displayName, 1), robotId, role: robotId ? 0 : 1, isReady: true,
-    profileId: options.profileId || options.slotVehicles?.[robotId] || defaultSeatProfile(robotId),
+    profileId: profileName(options.profileId) ?? profileName(options.slotVehicles?.[robotId]) ?? defaultSeatProfile(robotId),
     connectionPath: 'local-host', hasLocalEngine: caps.localEngineConnected && caps.availableMcuBackends.length > 0,
   };
   return {
