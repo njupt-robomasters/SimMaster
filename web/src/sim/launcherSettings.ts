@@ -37,7 +37,7 @@ export const LAUNCHER_FIELDS = {
   '42mm': { speed: 'heavyMuzzleSpeedMps', range: 'heavySpeedRangeMps' },
 } as const;
 
-/** Local edits use the selected launcher. Full preferences and room packets carry both profiles. */
+/** Local edits use the selected launcher. Saved preferences carry both profiles. */
 export function selectedLauncherPatch(
   patch: Partial<RobotParameters>,
   ammoType: keyof typeof LAUNCHER_FIELDS,

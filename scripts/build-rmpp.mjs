@@ -8,6 +8,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { parseArgs as engineArgs } from './build-engine.mjs';
+import { firmwareFilename, LOCAL_ECU } from './assets/robot-layers.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const join = path.join;
@@ -20,14 +21,13 @@ export function rmppTargets(profile, board) {
   const targets = [];
   for (const item of scenarios) {
     if (profile && profile !== item.profile) continue;
-    const ecu = readJson(join(root, 'assets', 'robots', item.profile, 'ecu.json'));
+    const ecu = readJson(join(root, 'assets', 'robots', item.profile, LOCAL_ECU));
     for (const { boardId, firmwarePath } of ecu.boards) {
       if (board && board !== boardId) continue;
       if (!/^[\w-]+$/.test(boardId)) throw new Error('Invalid board ID');
       const app = item.rmppApps?.[boardId];
       if (!app || !/^[\w-]+(?:\/[\w-]+)*$/.test(app)) throw new Error('Missing rmpp app for ' + item.profile + '/' + boardId);
-      const file = path.basename(firmwarePath);
-      if (!/^[\w.-]+\.elf$/.test(file)) throw new Error('Invalid firmware name in ecu.json');
+      const file = firmwareFilename(firmwarePath);
       targets.push({ profile: item.profile, board: boardId, app, file });
     }
   }

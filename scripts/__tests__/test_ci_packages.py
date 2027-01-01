@@ -3,6 +3,7 @@ from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import plistlib
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -74,6 +75,25 @@ class ReleaseTest(unittest.TestCase):
                 self.assertNotEqual(self.verify().returncode, 0)
                 self.assertFalse((self.dist / 'SHA256SUMS.txt').exists())
 
+    def test_python_allowed_only_in_upstream_source_archive(self):
+        with ZipFile(self.dist / self.names[3], 'a', ZIP_DEFLATED) as package:
+            package.writestr('upstream/meson.py', 'source')
+        self.assertEqual(self.verify().returncode, 0)
+        for name, file in [
+            (self.names[0], 'assets/tool.Py'),
+            (self.names[1], 'resources/app/modules/__pycache__/index.pyc'),
+            (self.names[2], 'runtime/libpython3.12.so.1.0'),
+            (self.names[5], 'runtime/python312.dll'),
+            (self.names[5], 'runtime/py.exe'),
+            (self.names[8], 'Python.framework/Versions/Current/Python'),
+        ]:
+            with self.subTest(file=file):
+                with ZipFile(self.dist / name, 'w', ZIP_DEFLATED) as package:
+                    package.writestr(file, 'unexpected')
+                self.assertIn('forbidden runtime script or interpreter', self.verify().stderr)
+                with ZipFile(self.dist / name, 'w', ZIP_DEFLATED) as package:
+                    package.writestr('fixture', name)
+
 
 class ProductTest(unittest.TestCase):
     """Exercise the same CLI as the three native runners with tiny, portable fixtures."""
@@ -93,6 +113,41 @@ class ProductTest(unittest.TestCase):
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_bytes(data)
 
+    @staticmethod
+    def robot_assets(archive, root, fault):
+        body, local = 'robot_demo', 'robot-local:demo'
+        index = {
+            'files': [], 'bundles': {
+                body: {'kind': 'robot', 'dependencies': ['core']},
+                local: {'kind': 'robot-local', 'dependencies': [body]},
+                'robot_pure': {'kind': 'robot', 'dependencies': ['core']},
+            },
+        }
+        firmware = 'local/firmware/ctrl.elf'
+        config = {'schemaVersion': 2, 'boards': [{'boardId': 'ctrl', 'firmwarePath': firmware}]}
+        if fault == 'firmware-path':
+            config['boards'][0]['firmwarePath'] = 'firmware/ctrl.elf'
+        for path, bundle, data in [
+            ('robots/pure/robot.json', 'robot_pure', b'{}'),
+            ('robots/demo/robot.json', body, b'{}'),
+            ('robots/demo/local/ecu.json', local, json.dumps(config).encode()),
+            ('robots/demo/' + firmware, local, b'firmware'),
+        ]:
+            elf = path.endswith('.elf')
+            info = ZipInfo(root + path)
+            info.external_attr = (0o100444 if elf and fault != 'firmware-mode' else 0o100644) << 16
+            if elf and fault != 'firmware-dos':
+                info.external_attr |= 1
+            archive.writestr(info, data, compress_type=ZIP_DEFLATED, compresslevel=6)
+            if elf and fault == 'firmware-layer':
+                bundle = body
+            if elf and fault == 'firmware-sha':
+                data = b'corrupt!'
+            index['files'].append(dict(path=path, bundleId=bundle, sizeBytes=len(data), sha256=sha256(data).hexdigest()))
+        if fault == 'loose-file':
+            archive.writestr(root + 'robots/pure/local/firmware/private.elf', b'private')
+        archive.writestr(root + 'manifest.json', json.dumps(index))
+
     def fixture(self, rid, fault=None):
         platform, mujoco = {
             'linux-x64': ('linux', 'libmujoco.so.3.17.0'), 'windows-x64': ('windows', 'mujoco.dll'),
@@ -101,9 +156,17 @@ class ProductTest(unittest.TestCase):
         mac = platform == 'macos'
         exe = '.exe' if platform == 'windows' else ''
         self.put('build/web/index.html')
+        expected = [{'profile': 'demo', 'rmppApps': {'ctrl': 'demo/app'}}]
+        if fault == 'missing-profile':
+            expected.append({'profile': 'other', 'rmppApps': {'ctrl': 'other/app'}})
+        if fault == 'missing-board':
+            expected[0]['rmppApps']['another'] = 'demo/extra'
+        self.put('scripts/fixtures/mcu-scenarios.json', json.dumps(expected).encode())
         self.put('backend/engine/boards/demo.board.json')
         self.put('backend/engine/openocd/scripts/interface/simmaster.cfg')
         self.put(f'build/engine/{rid}/engine/SimMaster.Engine{exe}')
+        if mac:
+            self.put(f'build/engine/{rid}/engine/SimMaster Engine.app/Contents/MacOS/SimMaster Engine')
         self.put(f'build/render/{rid}/render{exe}')
         notice = b'Source SHA-256 ' + b'0' * 64
         for standalone in [False, True]:
@@ -119,7 +182,9 @@ class ProductTest(unittest.TestCase):
             with ZipFile(self.dist / (stem + '.zip'), 'w', ZIP_DEFLATED, compresslevel=6) as archive:
                 def add(name, data=b'content', compression=ZIP_DEFLATED):
                     item = ZipInfo(name)
-                    item.external_attr = (0o100644 if fault == 'permission' and name == renderer + 'render' else 0o100755) << 16
+                    no_exec = (fault == 'permission' and name == renderer + 'render' or
+                               fault == 'launcher-permission' and name.endswith('/MacOS/SimMaster Engine'))
+                    item.external_attr = (0o100644 if no_exec else 0o100755) << 16
                     archive.writestr(item, data, compress_type=compression, compresslevel=6)
 
                 for name in ['LICENSE', 'THIRD-PARTY-LICENSES.md']:
@@ -132,7 +197,19 @@ class ProductTest(unittest.TestCase):
                              'scripts/target/stm32h7x.cfg', 'bin/openocd' + exe]:
                     add(proxy + name)
                 add(engine + 'SimMaster.Engine' + exe)
-                add(runtime + 'scripts/usbip_attach.py')
+                if mac and fault != 'missing-launcher':
+                    prefix = engine + 'SimMaster Engine.app/Contents/'
+                    add(prefix + 'MacOS/SimMaster Engine', b'other' if fault == 'launcher-binary' else b'content')
+                    add(prefix + '_CodeSignature/CodeResources')
+                    scheme = 'simmaster' if fault == 'launcher-scheme' else 'simmaster-engine'
+                    add(prefix + 'Info.plist', plistlib.dumps({
+                        'CFBundleExecutable': 'SimMaster Engine',
+                        'CFBundleURLTypes': [{'CFBundleURLSchemes': [scheme]}],
+                    }))
+                if fault == 'external-helper':
+                    add(runtime + 'scripts/attach')
+                if fault == 'python':
+                    add(runtime + 'sensors/attach.py')
                 add(runtime + 'genicam.xml')
                 add(runtime + 'boards/demo.board.json')
                 add(runtime + 'mujoco/LICENSE')
@@ -157,6 +234,7 @@ class ProductTest(unittest.TestCase):
                     if exe:
                         add(resources + 'app/icons/icon.ico')
                     add(resources + 'app/web/index.html', b'other' if fault == 'web' else b'content')
+                    self.robot_assets(archive, resources + 'app/web/assets/', fault)
                     add(resources + 'app/assets/audio/sound.ogg', compression=ZIP_DEFLATED if fault == 'audio' else ZIP_STORED)
         with ZipFile(self.dist / f'SimMaster-QEMU-Source-{self.tag}-{rid}.zip', 'w', ZIP_DEFLATED, compresslevel=6) as archive:
             files = [{'name': 'machine.c', 'sha256': sha256(b'code').hexdigest()}]
@@ -182,7 +260,7 @@ class ProductTest(unittest.TestCase):
             ('unknown', '0,0,0,0'),
         ]:
             with self.subTest(version=version):
-                subprocess.run([sys.executable, ROOT / 'backend/common/build_version.py', target],
+                subprocess.run(['node', ROOT / 'backend/common/build_version.mjs', target],
                                check=True, timeout=10, env={**os.environ, 'SIMMASTER_BUILD_VERSION': version})
                 lines = target.read_text(encoding='utf-8').splitlines()
                 self.assertIn(f'#define ENGINE_VERSION "{version}"', lines)
@@ -218,13 +296,29 @@ class ProductTest(unittest.TestCase):
 
     def test_broken_products_are_rejected(self):
         for fault, message in [
+            ('external-helper', 'forbidden runtime script'), ('python', 'forbidden runtime script'),
             ('trimmed', 'Embedded engine differs'), ('altered', 'Embedded engine differs'),
             ('permission', 'lacks executable permission'),
             ('audio', 'incorrect compression'), ('web', 'Web bundle differs'),
             ('notice', 'Embedded engine differs'), ('source', 'QEMU source checksum mismatch'),
+            ('firmware-path', 'Wrong factory firmware path'), ('firmware-mode', 'Invalid read-only factory image'),
+            ('firmware-dos', 'Invalid read-only factory image'),
+            ('firmware-layer', 'Wrong robot layer'), ('firmware-sha', 'Robot SHA-256 mismatch'),
+            ('loose-file', 'Robot files differ from the asset index'),
+            ('missing-profile', 'Missing official MCU profiles'), ('missing-board', 'Incomplete official board set'),
         ]:
             with self.subTest(fault=fault):
                 result = self.fixture('linux-x64', fault)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
+
+    def test_broken_mac_launchers_are_rejected(self):
+        for fault, message in [
+            ('missing-launcher', 'missing or empty'), ('launcher-scheme', 'invalid Engine launcher registration'),
+            ('launcher-permission', 'lacks executable permission'), ('launcher-binary', 'unexpected Engine launcher executable'),
+        ]:
+            with self.subTest(fault=fault):
+                result = self.fixture('macos-arm64', fault)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(message, result.stderr)
 

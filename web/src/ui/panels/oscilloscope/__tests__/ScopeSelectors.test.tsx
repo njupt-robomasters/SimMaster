@@ -83,6 +83,26 @@ describe('real-time scope signal browser', () => {
     expect(find('[data-scope-field-list]')?.textContent).toContain('stage_remain_time');
   });
 
+  it('moves electrical preferences to measured channels and keeps only the first occurrence', () => {
+    patchUserPreferences({ oscilloscope: { selectedChannels: [
+      { signalId: 'ref.0x0202.chassis_power', color: '#abcdef', visible: true },
+      { signalId: 'ref.0x0202.chassis_current', color: '#334455', visible: false },
+      { signalId: 'ref.0x0202.chassis_voltage', color: '#123456', visible: true },
+      { signalId: 'battery.bus_voltage_v', color: '#654321', visible: true },
+    ] } });
+    useAppStore.getState().pushOscilloscopeSample({
+      timestampS: 1, values: { chassis_power: 62.5, battery_bus_current_a: 2.25, battery_bus_voltage_v: 24.15 },
+    });
+    act(() => root.render(<OscilloscopeOverlay isOpen />));
+    expect(find('[data-scope-channel-count]')?.textContent).toBe('2/3');
+    expect(find('[data-scope-channel="battery_bus_voltage_v"]')?.dataset.channelColor).toBe('#123456');
+    expect(find('[data-channel-value="chassis_power"]')?.textContent).toBe('62.5 W');
+    expect(find('[data-channel-value="battery_bus_voltage_v"]')?.textContent).toBe('24.15 V');
+    act(() => find('[data-channel-checkbox="battery_bus_current_a"]')!.click());
+    expect(readUserPreferences().oscilloscope?.selectedChannels?.map(c => c.signalId))
+      .toEqual(['motor.chassis_power', 'battery.bus_current_a', 'battery.bus_voltage_v']);
+  });
+
   it('restores the color and visibility of renamed channels, deduplicates and drops retired channels', () => {
     patchUserPreferences({ oscilloscope: { selectedChannels: [
       { signalId: 'motor.wheel_left_rpm', color: '#012345', visible: false },

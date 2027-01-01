@@ -137,7 +137,7 @@ describe('OfflineLogger', () => {
     logger.dispose();
   });
 
-  it('exports AI-friendly pure Web ZIP and merged Local Engine ZIP with summary.md, events.jsonl, logs/*, and redacted state/*', async () => {
+  it('exports AI-friendly pure Web ZIP and merged Local Engine ZIP with SUMMARY.md, events.jsonl, logs/*, and redacted state/*', async () => {
     const mockCacheSummary: AssetCacheSummary = {
       totalCachedBytes: 2048,
       totalCachedFiles: 2,
@@ -215,7 +215,7 @@ describe('OfflineLogger', () => {
     const webBundle = await logger.exportDiagnosticBundle(null, { autoDownload: false });
     expect(webBundle.fileName).toMatch(/^SimMaster-diag-\d{8}-\d{6}\.zip$/);
     expect(webBundle.includedFiles).toEqual([
-      'summary.md',
+      'SUMMARY.md',
       'events.jsonl',
       'logs/frontend.log',
       'state/environment.json',
@@ -225,7 +225,7 @@ describe('OfflineLogger', () => {
     ]);
 
     const webZip = unzipSync(webBundle.zipBytes);
-    const summaryMd = strFromU8(webZip['summary.md']);
+    const summaryMd = strFromU8(webZip['SUMMARY.md']);
     expect(summaryMd).toContain('# SimMaster Diagnostic Summary');
     expect(summaryMd).toContain('NVIDIA RTX 4090');
     expect(summaryMd).toContain('Chrome 134');
@@ -298,7 +298,7 @@ describe('OfflineLogger', () => {
 
     const mergedBundle = await logger.exportDiagnosticBundle(backendLogs, { autoDownload: false });
     expect(mergedBundle.includedFiles).toEqual([
-      'summary.md',
+      'SUMMARY.md',
       'events.jsonl',
       'logs/frontend.log',
       'logs/engine.log',
@@ -507,6 +507,7 @@ describe('OfflineLogger', () => {
     const idbRows = new Map<number, Record<string, unknown>>();
     let nextId = 1;
     let simulateQuotaExceeded = false;
+    let failRead = false;
 
     const mockIdb = {
       deleteDatabase() {
@@ -556,6 +557,7 @@ describe('OfflineLogger', () => {
                     queueMicrotask(() => tx.oncomplete?.());
                   },
                   getAll: () => {
+                    if (failRead) throw new Error('IndexedDB read failed');
                     const r = {
                       result: Array.from(idbRows.values()),
                       onsuccess: null as (() => void) | null,
@@ -627,6 +629,15 @@ describe('OfflineLogger', () => {
         sessionId: 's1',
       },
     ]);
+
+    const mixed = await store.snapshot(4096, 7, 'Info');
+    expect(mixed.source).toBe('mixed');
+    expect(mixed.stats.totalRecords).toBe(4);
+    failRead = true;
+    const incomplete = await store.snapshot(4096, 7, 'Info');
+    expect(incomplete.source).toBe('read-error');
+    expect(incomplete.records.map(record => record.category)).toEqual(['MEM', 'MEM']);
+    failRead = false;
 
     // 3) Prune to a tight byte cap that drops ONLY the 2 older IDB records (IDs 1 & 2)
     //    and MUST keep BOTH newer memory fallback records (which ALSO have IDs 1 & 2)!

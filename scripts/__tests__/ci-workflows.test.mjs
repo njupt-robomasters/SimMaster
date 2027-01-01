@@ -18,7 +18,7 @@ test('one PR workflow, no branch push except master, independent clean v* releas
   const triggeredBy = pattern => Object.keys(workflows).filter(file => pattern.test(workflows[file]));
   assert.deepEqual(triggeredBy(/^  pull_request(?:_target)?:/m), ['ci.yml']);
   assert.deepEqual(triggeredBy(/^  push:/m), ['ci.yml', 'release.yml']);
-  assert.match(ci, /^  push:\n    branches: \[master\]\n  pull_request:\n    branches: \[master\]/m);
+  assert.match(ci, /^  push:\n    branches: \[master\]\n  pull_request:\n    branches: \[master, 'refactor\/\*\*'\]$/m);
   assert.match(ci, /^  workflow_dispatch:/m);
   assert.match(release, /^  push:\n    tags:\n      - 'v\*'/m);
   assert.match(release, /\n      clean: true/);
@@ -71,6 +71,35 @@ test('Web, Engine and render each have one build site, and all consumers reuse c
   assert.match(native, /lipo .* -verify_arch arm64/);
   assert.match(native, /node scripts\/build-render.mjs .*--test/);
   assert.equal(native.match(/node scripts\/ci\/linux-render.mjs/g)?.length, 1);
+});
+
+test('native caches roll compiler objects forward but reuse only verified target outputs outside releases', () => {
+  const steps = native.split('\n      - ').slice(1);
+  const cached = steps.filter(step => /uses: (?:actions\/cache|mozilla-actions\/sccache-action)/.test(step));
+  for (const step of cached) assert.match(step, /if: .*?!inputs\.clean/, step.split('\n')[0]);
+  assert.match(native, /SIMMASTER_CLEAN_BUILD: \$\{\{ inputs\.clean \}\}/);
+  assert.match(native, /CCACHE_DISABLE=1/);
+  assert.match(native, /SCCACHE_GHA_ENABLED: \$\{\{ !inputs\.clean \}\}/);
+  const compiler = cached.find(step => step.includes('env.CCACHE_DIR'));
+  assert.match(compiler, /key: .*outputs\.ccache .*github\.sha .*github\.run_id .*github\.run_attempt /);
+  assert.match(compiler, /restore-keys: .*outputs\.ccache .*-/);
+  assert.doesNotMatch(native, /~\/.cache\/ccache/);
+  assert.equal(native.match(/sudo apt-get update/g)?.length, 1);
+  assert.equal(native.match(/sudo apt-get install/g)?.length, 1);
+  for (const target of ['render', 'engine', 'qemu']) {
+    const scoped = cached.filter(step => step.includes('path: build/native-cache/${{ matrix.rid }}/' + target));
+    assert.equal(scoped.length, 2, target);
+    assert.match(scoped[0], /uses: actions\/cache\/restore@/);
+    assert.ok(scoped[0].includes('restore-keys: ${{ steps.keys.outputs.' + target + ' }}-'));
+    assert.match(scoped[1], /uses: actions\/cache\/save@/);
+    assert.ok(scoped[1].includes('steps.plan.outputs.' + target + " == 'true'"));
+    assert.ok(scoped[1].includes('steps.' + target + '_cache.outputs.cache-primary-key'));
+  }
+  const attach = steps.find(step => step.includes('native-cache.mjs --attach'));
+  assert.match(attach, /engine-contract\.mjs/);
+  assert.match(attach, /engine-hil\.mjs/);
+  assert.match(attach, /CTestTestfile\.cmake[\s\S]*--no-tests=error/);
+  assert.match(native, /ctest .*\^render_.*--no-tests=error/);
 });
 
 test('Actions upload one ZIP per public artifact and identify the same build throughout', () => {

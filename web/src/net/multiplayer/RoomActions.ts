@@ -1,16 +1,17 @@
-import { getDefaultLobbyRulesForMode, type DataChannelIndex, type ArenaId, type LobbyRules, type MatchStartingFormations,
+import { canReceiveHostTransfer, getDefaultLobbyRulesForMode, resolveRoomName, type DataChannelIndex, type ArenaId, type LobbyRules, type MatchStartingFormations,
   type RoomMemberView, type VenueId } from '@/contracts';
 import { normalizeDisplayName } from '@/identity/identityBackup';
+import { isRobotProfileId } from '@/contracts/RobotAssetPaths';
 import { offlineLogger } from '@/logging';
 import { defaultSeatProfile } from '@/sim/seatVehicles';
 import type { IRoomTransport, PendingPeer } from '../IRoomTransport';
 import { HOST_LOST_MS } from '../netConstants';
+import { grantsOwnership } from '../SimpleRoomCore';
 import { encodeEnvelope, JoinRejectCode as Reject, type JoinMsg, MembershipEndCode, RoomCommandKind as Cmd, SeatRejectCode,
-  type PlayerActionReqMsg, type PropPoseStateMsg, type RobotParametersStateMsg, type RoomCommandMsg, type UpdateConfigMsg } from '../ProtoCodec';
-import { arenaIdToFormat, arenaIdToWireMapId, decodeWireMapIdDefaultZero, encodeRefereeCommandAction,
-  isRobotSeatAvailableInArena, isValidVenueId } from '../sync/ArenaMapCodec';
+  type PlayerActionReqMsg, type PropPoseStateMsg, type RoomCommandMsg, type UpdateConfigMsg } from '../ProtoCodec';
+import { arenaIdToWireMapId, encodeRefereeCommandAction, isRobotSeatAvailableInArena } from '../sync/ArenaMapCodec';
 import { MultiplayerStateSync } from './multiplayerStateSync';
-import { participant, mergeFormations, sanitizeLobbyRules } from './RoomMembership';
+import { configurationPatch, participant, mergeFormations } from './RoomMembership';
 import { passwordHash, validateJoin } from './join';
 
 /** Every guest action is an intent. Only the current host can commit a roster or rules change. */
@@ -21,6 +22,7 @@ export abstract class RoomActions extends MultiplayerStateSync {
   protected readonly clock = this.options.nowFn ?? (() => performance.now());
   private readonly lastTx = new Map<string, number>();
   private returnSid?: string;
+  protected transfer?: { target: string; permanent: boolean; at: number };
   protected reclaim = false;
   protected closed = false;
 
@@ -30,6 +32,8 @@ export abstract class RoomActions extends MultiplayerStateSync {
     this.offlineAt.clear();
     this.lastTx.clear();
     this.returnSid = undefined;
+    this.transfer = undefined;
+    this.presence.clear();
     this.reclaim = false;
     this.closed = false;
   }
@@ -65,6 +69,7 @@ export abstract class RoomActions extends MultiplayerStateSync {
     }
     if (old && this.peerSid.get(uid) !== salt) this.send({ membershipEnded: { code: MembershipEndCode.SESSION_REPLACED } }, [uid]);
     if (!pending.accept()) return;
+    if (this.transfer?.target === uid && this.peerSid.get(uid) !== salt) this.transfer = undefined;
     offlineLogger.info('NET', 'JOIN accepted', { epoch: s.epoch, returning: !!old });
     this.peerSid.set(uid, salt);
     if (uid === s.ownerUid) this.returnSid = undefined;
@@ -109,34 +114,9 @@ export abstract class RoomActions extends MultiplayerStateSync {
   }
 
   protected applyConfig(cfg: UpdateConfigMsg, sender?: RoomMemberView) {
-    const s = this.snapshot;
-    const arenaId = decodeWireMapIdDefaultZero(cfg.mapId);
-    if (!arenaId || (arenaId !== s.arenaId && !cfg.changeMap)) return false;
-    if (sender && !sender.isAdmin) {
-      if (!cfg.startingFormations || !sender.robotId || arenaId !== s.arenaId) return false;
-      const team = sender.robotId < 100 ? 'red' : 'blue';
-      this.commit({ startingFormations: mergeFormations(s.startingFormations, cfg.startingFormations, team) });
-      return true;
-    }
-    const changed = arenaId !== s.arenaId;
-    const allowJoin = (!sender && cfg.acceptsNewConnections !== undefined) ? cfg.acceptsNewConnections : s.allowJoin;
-    const publicVisible = allowJoin && (!sender ? cfg.broadcastInLobby ?? s.publicVisible : s.publicVisible);
-    const defaults = changed ? getDefaultLobbyRulesForMode(arenaId, !!s.roomCode) : s.rules;
-    const rules = sanitizeLobbyRules(cfg.rules ?? {}, defaults);
-    const members = s.members.map(m => m.robotId && ((!rules.allowDirectControl && !m.hasLocalEngine) ||
-      !isRobotSeatAvailableInArena(arenaId, m.robotId, rules)) ? { ...m, robotId: 0, role: 1, isReady: false } : m);
-    if (cfg.robotParameters) {
-      const params = Object.fromEntries(Object.entries(cfg.robotParameters)
-        .filter(([, value]) => typeof value === 'boolean' || Number.isFinite(value)));
-      this.roster.hostParams = { ...this.roster.hostParams, ...params };
-    }
-    const patch = {
-      members, rules, arenaId, venueId: isValidVenueId(cfg.venueId) ? cfg.venueId : s.venueId,
-      format: arenaIdToFormat(arenaId), arenaEpoch: s.arenaEpoch + Number(changed), allowJoin, publicVisible,
-      startingFormations: cfg.startingFormations ?? s.startingFormations, hasPassword: !!this.pwdHash,
-      robotParameters: this.roster.hostParams,
-    };
-    if (s.isHost) this.commit(patch);
+    const patch = configurationPatch(this.snapshot, cfg, !!this.pwdHash, sender);
+    if (!patch) return false;
+    if (this.snapshot.isHost) this.commit(patch);
     else this.update(patch);
     return true;
   }
@@ -171,12 +151,13 @@ export abstract class RoomActions extends MultiplayerStateSync {
     return this.configure({ startingFormations: mergeFormations(this.snapshot.startingFormations, formations, team) });
   }
 
-  updateRobotParameters(robotParameters: RobotParametersStateMsg) {
-    if (!this.snapshot.isHost && !this.snapshot.rules.followHostRobotParams) {
-      this.roster.localParams = { ...this.roster.localParams, ...robotParameters };
-      this.update({ robotParameters: this.roster.localParams });
-    }
-    return this.configure({ robotParameters });
+  renameRoom(name: string): boolean {
+    const self = this.member();
+    const s = this.snapshot;
+    if (!s.isHost || !self?.isOnline || !self.isVerifiedIdentity || self.uid !== s.hostUid || this.isMutationFrozen()) return false;
+    const roomName = resolveRoomName(name, self.displayName);
+    if (roomName !== s.roomName) this.commit({ roomName });
+    return true;
   }
 
   sendRefereeCommandIntent(action: string, target?: number, value?: number) {
@@ -233,8 +214,8 @@ export abstract class RoomActions extends MultiplayerStateSync {
         catch { return false; }
         break;
       case Cmd.SELECT_VEHICLE:
-        if (!sender.robotId || sender.robotId !== cmd.value || !cmd.text?.trim()) return false;
-        patch = { profileId: cmd.text.trim().slice(0, 64) };
+        if (!sender.robotId || sender.robotId !== cmd.value || !isRobotProfileId(cmd.text)) return false;
+        patch = { profileId: cmd.text };
         break;
       case Cmd.SEAT_UPDATE: {
         const id = cmd.value ?? 0;
@@ -265,8 +246,30 @@ export abstract class RoomActions extends MultiplayerStateSync {
     this.returnSid = this.transferHost(uid, false) ? undefined : this.peerSid.get(uid);
   }
   transferHost(uid: string, permanent = true) {
-    if (!this.snapshot.isHost || !this.member(uid)?.isOnline || uid === this.getSelfPeerId()) return false;
-    return this.sendEnvelope({ roomCommand: { kind: Cmd.TRANSFER_HOST, targetUid: uid, flag: permanent } }, uid);
+    const { isHost, hostUid, ownerUid } = this.snapshot;
+    const self = this.getSelfPeerId(), target = this.member(uid);
+    if (!isHost || self !== hostUid || !target || !canReceiveHostTransfer(target, self)) return false;
+    const flag = grantsOwnership(self, ownerUid, permanent);
+    const intent = { roomCommand: { kind: Cmd.TRANSFER_HOST, targetUid: uid, flag } };
+    if (!this.sendEnvelope(intent, uid)) return false;
+    // A live guest must see the owner's Ch3 grant before trusting a changed owner on MQTT.
+    if (flag) this.send(intent, this.getConnectedPeerIds().filter(id => id !== uid));
+    this.observeTransfer(uid, flag);
+    return true;
+  }
+  private observeTransfer(target: string, permanent: boolean) {
+    this.transfer = { target, permanent, at: this.clock() };
+    this.update({ connectionNotice: { reason: 'handover', blocking: false } });
+  }
+  protected acceptTransfer(sender: string, cmd: RoomCommandMsg) {
+    const target = cmd.targetUid && this.member(cmd.targetUid);
+    if (!target || !canReceiveHostTransfer(target, sender)) return;
+    const permanent = grantsOwnership(sender, this.snapshot.ownerUid, cmd.flag);
+    if (target.uid === this.getSelfPeerId()) return permanent;
+    if (permanent) {
+      this.observeTransfer(target.uid, true);
+      this.wire?.queryHost(); // The first announcement may already have arrived ahead of Ch3.
+    }
   }
   kickMember(targetUid: string) {
     const target = this.member(targetUid);
@@ -289,6 +292,7 @@ export abstract class RoomActions extends MultiplayerStateSync {
   }
 
   selectVehicle(text: string, robotId?: number) {
+    if (!isRobotProfileId(text)) return false;
     const value = robotId ?? this.member()?.robotId;
     return !!value && this.member()?.robotId === value && this.command({ kind: Cmd.SELECT_VEHICLE, value, text });
   }

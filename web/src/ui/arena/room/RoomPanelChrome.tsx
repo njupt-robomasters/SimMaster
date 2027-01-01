@@ -1,4 +1,4 @@
-import React from 'react';
+import { useI18n } from '@/i18n';
 import { X } from 'lucide-react';
 
 export type RoomPanelTabId = 'members' | 'settings' | 'formation';
@@ -74,12 +74,14 @@ export interface RoomPopoverHeaderProps {
   settingsTitle?: string;
   activeTab: RoomPanelTabId;
   onTabChange: (tab: RoomPanelTabId) => void;
-  onClose: () => void;
+  onClose?: () => void;
 }
 
 export function RoomPopoverHeader({
   activeTab, onTabChange, onClose, settingsTitle,
 }: RoomPopoverHeaderProps) {
+  const { language } = useI18n();
+  const en = !onClose && language === 'en-US' ? { members: 'Members', settings: 'Room settings', formation: 'Formation' } : null;
   return (
     <div className="mb-2.5 shrink-0" data-room-header-row>
       <div className="flex items-center justify-between gap-1.5">
@@ -88,21 +90,22 @@ export function RoomPopoverHeader({
         ) : <div className="flex-1 grid grid-cols-3 gap-1 p-1 rounded-md border border-[#2C415C] bg-[#08101C]/95">
           {ROOM_PANEL_TABS.map(([tabId, label]) => (
             <button
-              key={tabId} type="button" onClick={() => onTabChange(tabId)} data-room-tab={tabId} data-tab-active={activeTab === tabId ? 'true' : 'false'}
+              key={tabId} type="button" onClick={() => onTabChange(tabId)} aria-pressed={activeTab === tabId}
+              data-room-tab={tabId} data-tab-active={activeTab === tabId ? 'true' : 'false'}
               className={`h-[26px] w-full text-[11.2px] rounded-[4px] border font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                 activeTab === tabId
                   ? 'border-[#38BDF8] bg-[rgba(0,180,216,0.22)] text-white shadow-[inset_0_1px_0_rgba(124,230,252,0.2)]'
                   : 'border-[#1E3148] bg-[#101C2D]/85 text-[#B4C6DC] hover:border-[#3A5678] hover:text-white'
               }`}
             >
-              {label}
+              {en?.[tabId] ?? label}
             </button>
           ))}
         </div>}
-        <button type="button" onClick={onClose} aria-label="关闭房间面板"
+        {onClose && <button type="button" onClick={onClose} aria-label="关闭房间面板"
           className="inline-flex items-center justify-center w-[28px] h-[28px] rounded-md border border-[#2C415C] bg-[#0B1422]/90 text-[#95ABC6] hover:border-[#38BDF8] hover:text-white cursor-pointer shrink-0 transition-colors">
           <X className="w-3.5 h-3.5" />
-        </button>
+        </button>}
       </div>
     </div>
   );

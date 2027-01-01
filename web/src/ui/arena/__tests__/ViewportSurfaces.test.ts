@@ -71,6 +71,25 @@ it('retains the live layer if copying or presenting a constrained-device freeze 
   expect(front.style.visibility).toBe('visible');
 });
 
+it('preserves the last confirmed image across interrupted map and backend loads', async () => {
+  const { layers, freeze, copy } = fixture();
+  layers.markReady(false);
+  layers.syncArenaReady(false);
+  layers.markReady(false);
+  expect(copy).toHaveBeenCalledOnce();
+  const abort = new AbortController();
+  const pending = layers.freeze(abort.signal);
+  abort.abort();
+  paint(); paint();
+  expect(await pending).toBe(false);
+  expect(copy).toHaveBeenCalledOnce();
+  expect(freeze.style.opacity).toBe('1');
+  layers.markReady(true);
+  expect(freeze.style.opacity).toBe('0');
+  layers.markReady(false);
+  expect(copy).toHaveBeenCalledTimes(2);
+});
+
 it('does not let stale requests hide a replacement freeze or claim readiness before reveal', async () => {
   const { layers, front, candidate, freeze, host } = fixture();
   const previous = new AbortController();

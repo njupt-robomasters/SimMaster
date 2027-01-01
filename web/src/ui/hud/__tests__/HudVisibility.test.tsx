@@ -1,10 +1,9 @@
 // @vitest-environment jsdom
-import React, { act } from 'react';
+import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { MatchStage, MinimapVisibilityMode as Mode, type MatchRobotSnapshot, type MatchSnapshot } from '@/contracts';
 import { playerScreenMask } from '@/app/runtime/PlayerScreen';
-import { placeBesidePlayerMask, playerMaskScale } from '../scoreboard/scoreboardHelpers';
 import { WebLocalSession } from '@/sim/WebLocalSession';
 import { useAppStore } from '@/store';
 import { GlobalTopChromeView } from '@/ui/arena/GlobalTopChromeView';
@@ -138,7 +137,10 @@ function playerState(patch: Partial<MatchRobotSnapshot>) {
   };
 }
 
-const dead = { isAlive: false, hp: 0, respawnRemainingSeconds: 6 };
+const dead = {
+  isAlive: false, hp: 0, respawnRemainingSeconds: 6, hasParticipated: true,
+  canBuyRespawn: true, canConfirmRespawn: false, buyRespawnCost: 100,
+};
 const yellow = { screenBlockSeconds: 5, yellowCards: 1, penaltyOffenderId: 3 };
 const hidden = [
   mini, map, expand, '[data-input]', '[data-official-scoreboard]', '[data-base-metric-bar]',
@@ -209,7 +211,9 @@ it('lets only the respawn card take clicks, with F1 / Y gated by eligibility and
   renderHud({ ...props, snapshot: { ...snapshot, redGold: 0 } });
   key('F1');
   expect(onPlayerAction).not.toHaveBeenCalled();
-  renderHud({ ...props, snapshot: playerState({ ...dead, respawnRemainingSeconds: 0 }) });
+  renderHud({ ...props, snapshot: playerState({
+    ...dead, respawnRemainingSeconds: 0, canBuyRespawn: false, canConfirmRespawn: true,
+  }) });
   const input = document.body.appendChild(document.createElement('input'));
   act(() => { input.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyY', bubbles: true })); });
   expect(onPlayerAction).not.toHaveBeenCalled();
@@ -217,7 +221,7 @@ it('lets only the respawn card take clicks, with F1 / Y gated by eligibility and
   expect(onPlayerAction).toHaveBeenCalledExactlyOnceWith('confirm-respawn');
 });
 
-it('prioritizes yellow over death and exempts attached spectators, red cards and settlement', () => {
+it('prioritizes yellow over death and exempts attached spectators and settlement', () => {
   const snapshot = playerState({ ...dead, ...yellow });
   const onPlayerAction = vi.fn();
   renderHud({ snapshot, onPlayerAction });
@@ -231,23 +235,45 @@ it('prioritizes yellow over death and exempts attached spectators, red cards and
   expect(find(mini)).not.toBeNull();
   const robot = snapshot.robots.find(r => r.robotId === 3)!;
   expect(playerScreenMask(MatchStage.Settlement, robot)).toBeNull();
-  expect(playerScreenMask(snapshot.stage, { ...robot, isRedCardEjected: true })).toBeNull();
+  expect(playerScreenMask(snapshot.stage, { ...robot, isRedCardEjected: true })).toBe('red');
   expect(playerScreenMask(snapshot.stage, { ...robot, ...dead, screenBlockSeconds: 0, isOnline: false })).toBeNull();
 });
 
-it('keeps precision edits outside the central warning or respawn card when space permits', () => {
-  const pos = { left: 622, top: 104 };
-  expect(placeBesidePlayerMask(pos, 'red', 1440)).toEqual({ left: 140, top: 104 });
-  expect(placeBesidePlayerMask(pos, 'blue', 1440)).toEqual({ left: 1024, top: 104 });
-  for (const width of [800, 960, 1080, 1280, 1440]) {
-    const left = placeBesidePlayerMask(pos, 'red', width);
-    const right = placeBesidePlayerMask(pos, 'blue', width);
-    const edge = (width - 584 * playerMaskScale(width)) / 2;
-    expect(left.left).toBeGreaterThanOrEqual(10);
-    expect(left.left + 276 * (left.scale ?? 1)).toBeLessThan(edge);
-    expect(right.left).toBeGreaterThan(width - edge);
-    expect(right.left + 276 * (right.scale ?? 1)).toBeLessThanOrEqual(width - 10);
-    expect(edge).toBeGreaterThan(418 * Math.max(0.5, width / 1920));
+it('blocks game information on a red card without offering respawn or removing referee controls', () => {
+  renderHud({ snapshot: playerState({ ...dead, isRedCardEjected: true }), canManageRoom: true });
+  expect(find('[data-competition-mask]')?.dataset.competitionMask).toBe('red');
+  expect(find('[data-red-card-grayscale]')).not.toBeNull();
+  expect(find('[data-referee-controls]')).not.toBeNull();
+  expect(find('[data-respawn-screen]')).toBeNull();
+  for (const selector of hidden) expect(find(selector), selector).toBeNull();
+});
+
+it.each([dead, yellow])('anchors precision edits to the card across masks, DPRs and resize', (patch) => {
+  vi.stubGlobal('innerWidth', 1280);
+  vi.stubGlobal('innerHeight', 720);
+  vi.stubGlobal('devicePixelRatio', 2);
+  try {
+    renderHud({ snapshot: playerState(patch), canManageRoom: true });
+    const robot = find('[data-referee-robot="101"]')!;
+    const rect = vi.spyOn(robot, 'getBoundingClientRect').mockReturnValue(new DOMRect(760, 66, 68, 21));
+    act(() => { robot.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })); });
+    const menu = find('[data-robot-context-menu]')!;
+    expect(menu.style.width).toBe('276px');
+    expect(menu.style.scale).toBe('');
+    expect(menu.style.left).toBe('656px');
+    expect(menu.style.top).toBe('93px');
+    expect(menu.closest('.z-40')).not.toBeNull();
+
+    rect.mockReturnValue(new DOMRect(262, 84, 44, 16));
+    vi.stubGlobal('innerWidth', 320);
+    vi.stubGlobal('innerHeight', 480);
+    vi.stubGlobal('devicePixelRatio', 3);
+    act(() => { window.dispatchEvent(new Event('resize')); });
+    expect(menu.style.left).toBe('34px');
+    expect(menu.style.top).toBe('106px');
+    expect(menu.style.maxHeight).toBe('calc(100dvh - 116px)');
+  } finally {
+    vi.unstubAllGlobals();
   }
 });
 

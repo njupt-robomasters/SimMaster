@@ -30,12 +30,35 @@ export async function copyEngine(source, target) {
     filter: file => file !== path.join(source, 'user_data') });
 }
 
+// Inspect everything that will ship, including Electron resources outside app/.
+// Keep OpenOCD target files for the probe.
+export async function verifyNoRepoScriptsBundled(rootDir, { excludeProfile = false } = {}) {
+  const scripts = /\.(?:py[cdiowz]?|mjs|sh|bash|zsh|ps1|psm1|bat|cmd|vbs)$/i;
+  const python = /^(?:__pycache__|pyvenv\.cfg|pyw?\.exe|(?:lib)?pythonw?(?:\d[\d.]*[td]?)?(?:\.(?:exe|dll|dylib|framework|zip|so[\d.]*))?)$/i;
+  async function scan(dir) {
+    for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
+      if (excludeProfile && dir === rootDir && entry.name === 'user_data') continue;
+      const file = path.join(dir, entry.name);
+      const rel = path.relative(rootDir, file).replaceAll('\\', '/');
+      if ((entry.name.toLowerCase() === 'scripts' && !/(^|\/)openocd_proxy\/scripts$/.test(rel)) ||
+          scripts.test(entry.name) || python.test(entry.name)) {
+        throw Error('Build script leakage detected in package: ' + rel);
+      }
+      if (entry.isDirectory()) await scan(file);
+    }
+  }
+  await scan(rootDir);
+}
+
 export async function verifyEngineTree({ rid, spec, publishDir }) {
   const source = path.join(root, 'backend', 'engine');
   const library = spec.platformDir === 'linux' ? spec.mujocoLib + '.' + MUJOCO_VERSION : spec.mujocoLib;
-  const licenses = spec.platformDir === 'macos' ? ['dtc', 'ffi', 'glib', 'intl', 'pcre'] : ['dtc'];
+  const mac = spec.platformDir === 'macos';
+  const licenses = mac ? ['dtc', 'ffi', 'glib', 'intl', 'pcre'] : ['dtc'];
+  const launcher = 'SimMaster Engine.app/Contents/';
   const files = [spec.engineBin, 'LICENSE', 'THIRD-PARTY-LICENSES.md', 'openocd_proxy/bin/' + spec.openOcdBin,
-    'runtime/scripts/usbip_attach.py', 'runtime/genicam.xml', 'runtime/mujoco/' + library,
+    ...(mac ? [launcher + 'Info.plist', launcher + 'MacOS/SimMaster Engine', launcher + '_CodeSignature/CodeResources'] : []),
+    'runtime/genicam.xml', 'runtime/mujoco/' + library,
     'runtime/mujoco/VERSION', 'runtime/mujoco/LICENSE', 'runtime/qemu/' + spec.qemuBin,
     'runtime/qemu/COPYING', 'runtime/qemu/COPYING.LIB', 'runtime/qemu/NOTICE',
     ...licenses.map(name => 'runtime/qemu/LICENSES/' + name + '.txt'),
@@ -44,7 +67,11 @@ export async function verifyEngineTree({ rid, spec, publishDir }) {
     const file = path.join(publishDir, name);
     const stat = await fs.lstat(file).catch(() => null);
     if (!stat?.isFile() || !stat.size) throw Error('Missing prebuilt file: ' + file);
+    if (name === launcher + 'MacOS/SimMaster Engine' && !(stat.mode & 0o111)) {
+      throw Error('Engine launcher is not executable: ' + file);
+    }
   }
+  await verifyNoRepoScriptsBundled(publishDir, { excludeProfile: true });
   const compare = async (file, original) => {
     const bytes = await fs.readFile(path.join(publishDir, file));
     if (!bytes.equals(await fs.readFile(original))) throw Error('Run build engine to refresh ' + file);
@@ -55,13 +82,13 @@ export async function verifyEngineTree({ rid, spec, publishDir }) {
   for (const name of spec.requiredFiles) {
     await compare('runtime/render/' + name, path.join(root, 'build', 'render', rid, name));
   }
-  await compare('runtime/scripts/usbip_attach.py', path.join(source, 'sensors', 'usbip_attach.py'));
   await compare('runtime/genicam.xml', path.join(source, 'sensors', 'genicam.xml'));
   const notice = await fs.readFile(path.join(publishDir, 'runtime/qemu/NOTICE'), 'utf8');
   const qemu = qemuSourcePlan(rid);
   if (!notice.split(/\r?\n/).includes('Source SHA-256 ' + qemu.id)) throw Error('QEMU build is out of date');
   const entries = await fs.readdir(publishDir);
   const known = [spec.engineBin, 'runtime', 'openocd_proxy', 'user_data', 'LICENSE', 'THIRD-PARTY-LICENSES.md', 'licenses'];
+  if (mac) known.push('SimMaster Engine.app');
   for (const file of entries) if (!known.includes(file)) throw Error('Unexpected file in engine: ' + file);
 }
 

@@ -1,4 +1,3 @@
-import React from 'react';
 import type { ArenaId } from '@/contracts';
 
 interface F12ShortcutsHelpModalProps {

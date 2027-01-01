@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-import React, { act } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { click, createUiTestRoot } from '@/ui/__tests__/uiTestRoot';
 import type { SensorsBridgeStatus } from '@/contracts';
 import { LocalEngineBridge } from '@/app/runtime/LocalEngineBridge';
 import {
@@ -10,7 +10,6 @@ import {
   readUserPreferences,
   resolveHydratedAlgorithmPeripherals,
 } from '@/app/UserPreferencesStore';
-import { I18nProvider } from '@/i18n';
 import { LocalEngineClient, type EngineWebSocketLike } from '@/net/LocalEngineClient';
 import { useAppStore } from '@/store';
 import { DEFAULT_SENSORS_STATUS } from '@/store/catalog';
@@ -21,27 +20,7 @@ import {
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-let hostEl: HTMLDivElement | null = null;
-let root: Root | null = null;
-
-function mount(node: React.ReactElement): HTMLDivElement {
-  if (!hostEl) {
-    hostEl = document.createElement('div');
-    document.body.appendChild(hostEl);
-    root = createRoot(hostEl);
-  }
-  act(() => {
-    root!.render(<I18nProvider language="zh-CN">{node}</I18nProvider>);
-  });
-  return hostEl;
-}
-
-function click(el: Element | null): void {
-  expect(el).not.toBeNull();
-  act(() => {
-    el!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-  });
-}
+const { mount, unmount } = createUiTestRoot();
 
 function makeStatus(overrides: Partial<SensorsBridgeStatus> = {}): SensorsBridgeStatus {
   return {
@@ -59,10 +38,6 @@ class MockPeripheralsSocket implements EngineWebSocketLike {
   onclose: ((ev: unknown) => void) | null = null;
 
   sentEnvelopes: Array<{ id?: string; type: string; payload: unknown }> = [];
-  onConfigureHandler?: (
-    env: { id?: string; type: string; payload: Partial<SensorsBridgeStatus> },
-    emit: (reply: { id?: string; type: string; payload: unknown }) => void,
-  ) => void;
 
   constructor(_url: string) {
     queueMicrotask(() => {
@@ -130,27 +105,20 @@ class MockPeripheralsSocket implements EngineWebSocketLike {
         payload: { distros: ['Ubuntu'], selectedDistro: 'Ubuntu' },
       });
     } else if (env.type === 'sensors.configure') {
-      if (this.onConfigureHandler) {
-        this.onConfigureHandler(
-          env as { id?: string; type: string; payload: Partial<SensorsBridgeStatus> },
-          (reply) => this.emitServer(reply),
-        );
-      } else {
-        const patch = (env.payload ?? {}) as Partial<SensorsBridgeStatus>;
-        this.emitServer({
-          id: env.id,
-          type: 'sensors.status',
-          payload: makeStatus({
-            ...patch,
-            cdcSerialAttached: Boolean(patch.cdcSerialEnabled),
-            serialNodes: patch.cdcSerialEnabled
-              ? [{ boardName: 'up', peripheralName: 'CDC1', devicePath: '/dev/ttyACM0', opened: false }]
-              : [],
-            cameraNodes: patch.enabled ? ['/dev/video0'] : [],
-            lidarSourceIp: patch.mid360UdpEnabled ? '192.168.1.12' : '',
-          }),
-        });
-      }
+      const patch = (env.payload ?? {}) as Partial<SensorsBridgeStatus>;
+      this.emitServer({
+        id: env.id,
+        type: 'sensors.status',
+        payload: makeStatus({
+          ...patch,
+          cdcSerialAttached: Boolean(patch.cdcSerialEnabled),
+          serialNodes: patch.cdcSerialEnabled
+            ? [{ boardName: 'up', peripheralName: 'CDC1', devicePath: '/dev/ttyACM0', opened: false }]
+            : [],
+          cameraNodes: patch.enabled ? ['/dev/video0'] : [],
+          lidarSourceIp: patch.mid360UdpEnabled ? '192.168.1.12' : '',
+        }),
+      });
     }
   }
 
@@ -167,30 +135,23 @@ class MockPeripheralsSocket implements EngineWebSocketLike {
 }
 
 beforeEach(() => {
-  vi.useRealTimers();
   window.localStorage.clear();
   clearUserPreferences();
   useAppStore.getState().resetStore();
   useAppStore.getState().setLanguage('zh-CN');
 });
 
-afterEach(() => {
-  if (root) {
-    act(() => root!.unmount());
-    root = null;
-  }
-  if (hostEl) {
-    hostEl.remove();
-    hostEl = null;
-  }
+afterEach(async () => {
+  await unmount();
   window.localStorage.clear();
   clearUserPreferences();
   useAppStore.getState().resetStore();
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 describe('AlgorithmPeripheralsSection order, defaults, integer target FPS, anti-flicker & auto-mount', () => {
-  it('1. renders cards strictly in order USB 串口 -> 工业相机 -> MID-360 雷达 and defaults all 3 switches OFF', () => {
+  it('1. renders cards strictly in order USB 串口 -> 工业相机 -> MID-360 雷达 and defaults all 3 switches OFF', async () => {
     expect(DEFAULT_SENSORS_STATUS.cdcSerialEnabled).toBe(false);
     expect(DEFAULT_SENSORS_STATUS.enabled).toBe(false);
     expect(DEFAULT_SENSORS_STATUS.mid360UdpEnabled).toBe(false);
@@ -200,7 +161,7 @@ describe('AlgorithmPeripheralsSection order, defaults, integer target FPS, anti-
       mid360UdpEnabled: false,
     });
 
-    const container = mount(
+    const container = await mount(
       <AlgorithmPeripheralsSection
         sensorsStatus={makeStatus()}
         unlocked
@@ -227,7 +188,7 @@ describe('AlgorithmPeripheralsSection order, defaults, integer target FPS, anti-
     expect(container.querySelector('[data-sensor-lidar-body]')).toBeNull();
   });
 
-  it('2. keeps 目标帧率 (FPS) a clean integer and never overwrites it with fractional measured FPS (6.07)', () => {
+  it('2. keeps 目标帧率 (FPS) a clean integer and never overwrites it with fractional measured FPS (6.07)', async () => {
     // Even if measured capture FPS is 6.07 (and even if legacy cameraFps was fractional alongside cameraLiveSettings),
     // target FPS input MUST stay clean integer 30 while measured badge displays 6.1 FPS.
     const statusWithMeasured = makeStatus({
@@ -273,7 +234,7 @@ describe('AlgorithmPeripheralsSection order, defaults, integer target FPS, anti-
     // Defensive check against fractional cameraFps without cameraLiveSettings: rounds cleanly to integer.
     expect(resolveTargetCameraFps(makeStatus({ cameraFps: 29.97 }))).toBe(30);
 
-    const container = mount(
+    const container = await mount(
       <AlgorithmPeripheralsSection
         sensorsStatus={statusWithMeasured}
         unlocked
@@ -293,7 +254,7 @@ describe('AlgorithmPeripheralsSection order, defaults, integer target FPS, anti-
     expect(container.querySelector('[data-sensor-camera-body]')?.textContent).toContain('正在采集');
     const stopped = { ...statusWithMeasured, cameraLatencyMs: 8.2,
       cameraLiveSettings: { ...statusWithMeasured.cameraLiveSettings!, streaming: false } };
-    mount(<AlgorithmPeripheralsSection sensorsStatus={stopped} unlocked onConfigure={() => {}} />);
+    await mount(<AlgorithmPeripheralsSection sensorsStatus={stopped} unlocked onConfigure={() => {}} />);
     expect(container.querySelector('[data-sensor-camera-body]')?.textContent).toContain('已挂载');
     expect(container.querySelector('[data-camera-measured-fps]')?.textContent).toBe('0.0 FPS');
     expect(container.querySelector('[data-sensor-latency]')).toBeNull();
@@ -323,14 +284,10 @@ describe('AlgorithmPeripheralsSection order, defaults, integer target FPS, anti-
       return undefined;
     });
 
-    const initial = makeStatus();
-    const container = mount(
-      <AlgorithmPeripheralsSection
-        sensorsStatus={initial}
-        unlocked
-        onConfigure={onConfigure}
-      />,
+    const renderSensors = (sensorsStatus: SensorsBridgeStatus) => mount(
+      <AlgorithmPeripheralsSection sensorsStatus={sensorsStatus} unlocked onConfigure={onConfigure} />,
     );
+    const container = await renderSensors(makeStatus());
 
     const serialSwitch = () =>
       container.querySelector('[data-sensor-card="serial"] button[role="switch"]');
@@ -340,20 +297,14 @@ describe('AlgorithmPeripheralsSection order, defaults, integer target FPS, anti-
       container.querySelector('[data-sensor-card="lidar"] button[role="switch"]');
 
     // Click USB 串口 ON -> immediately locks toggle ON + shows yellow 挂载中… badge
-    click(serialSwitch());
+    await click(serialSwitch());
     expect(serialSwitch()?.getAttribute('aria-checked')).toBe('true');
     expect(container.querySelector('[data-sensor-pending-badge="serial"]')?.textContent).toContain(
       '挂载中…',
     );
 
     // Simulate stale intermediate sensorsStatus push (still cdcSerialEnabled=false) -> ZERO flicker!
-    mount(
-      <AlgorithmPeripheralsSection
-        sensorsStatus={makeStatus({ cdcSerialEnabled: false, usbipListening: false })}
-        unlocked
-        onConfigure={onConfigure}
-      />,
-    );
+    await renderSensors(makeStatus({ cdcSerialEnabled: false, usbipListening: false }));
     expect(serialSwitch()?.getAttribute('aria-checked')).toBe('true');
     expect(container.querySelector('[data-sensor-pending-badge="serial"]')?.textContent).toContain(
       '挂载中…',
@@ -375,17 +326,8 @@ describe('AlgorithmPeripheralsSection order, defaults, integer target FPS, anti-
         },
       ],
     });
-    await act(async () => {
-      resolveSerial(serialMounted);
-      await Promise.resolve();
-    });
-    mount(
-      <AlgorithmPeripheralsSection
-        sensorsStatus={serialMounted}
-        unlocked
-        onConfigure={onConfigure}
-      />,
-    );
+    await act(async () => resolveSerial(serialMounted));
+    await renderSensors(serialMounted);
     expect(container.querySelector('[data-sensor-pending-badge="serial"]')).toBeNull();
     expect(serialSwitch()?.getAttribute('aria-checked')).toBe('true');
     expect(
@@ -397,7 +339,7 @@ describe('AlgorithmPeripheralsSection order, defaults, integer target FPS, anti-
     ).toBe(true);
 
     // Click 工业相机 ON while USB 串口 is already listening -> MUST show 挂载中… (NOT premature 已挂载!)
-    click(cameraSwitch());
+    await click(cameraSwitch());
     expect(cameraSwitch()?.getAttribute('aria-checked')).toBe('true');
     expect(container.querySelector('[data-sensor-pending-badge="camera"]')?.textContent).toContain(
       '挂载中…',
@@ -408,17 +350,8 @@ describe('AlgorithmPeripheralsSection order, defaults, integer target FPS, anti-
       enabled: true,
       cameraNodes: ['/dev/video0'],
     });
-    await act(async () => {
-      resolveCamera(camMounted);
-      await Promise.resolve();
-    });
-    mount(
-      <AlgorithmPeripheralsSection
-        sensorsStatus={camMounted}
-        unlocked
-        onConfigure={onConfigure}
-      />,
-    );
+    await act(async () => resolveCamera(camMounted));
+    await renderSensors(camMounted);
     expect(
       useAppStore
         .getState()
@@ -428,34 +361,20 @@ describe('AlgorithmPeripheralsSection order, defaults, integer target FPS, anti-
     ).toBe(true);
 
     // Now click 工业相机 OFF -> holds switch OFF + shows yellow 卸载中… even under stale enabled=true push!
-    click(cameraSwitch());
+    await click(cameraSwitch());
     expect(cameraSwitch()?.getAttribute('aria-checked')).toBe('false');
     expect(container.querySelector('[data-sensor-pending-badge="camera"]')?.textContent).toContain(
       '卸载中…',
     );
-    mount(
-      <AlgorithmPeripheralsSection
-        sensorsStatus={camMounted}
-        unlocked
-        onConfigure={onConfigure}
-      />,
-    );
+    await renderSensors(camMounted);
     expect(cameraSwitch()?.getAttribute('aria-checked')).toBe('false');
     expect(container.querySelector('[data-sensor-pending-badge="camera"]')?.textContent).toContain(
       '卸载中…',
     );
 
-    await act(async () => {
-      resolveCamera(makeStatus({ ...serialMounted, enabled: false, cameraNodes: [] }));
-      await Promise.resolve();
-    });
-    mount(
-      <AlgorithmPeripheralsSection
-        sensorsStatus={makeStatus({ ...serialMounted, enabled: false, cameraNodes: [] })}
-        unlocked
-        onConfigure={onConfigure}
-      />,
-    );
+    const camUnmounted = makeStatus({ ...serialMounted, enabled: false, cameraNodes: [] });
+    await act(async () => resolveCamera(camUnmounted));
+    await renderSensors(camUnmounted);
     expect(container.querySelector('[data-sensor-pending-badge="camera"]')).toBeNull();
     expect(
       useAppStore
@@ -466,15 +385,12 @@ describe('AlgorithmPeripheralsSection order, defaults, integer target FPS, anti-
     ).toBe(true);
 
     // Click MID-360 ON and reject -> reverts toggle to OFF and emits error toast!
-    click(lidarSwitch());
+    await click(lidarSwitch());
     expect(lidarSwitch()?.getAttribute('aria-checked')).toBe('true');
     expect(container.querySelector('[data-sensor-pending-badge="mid360"]')?.textContent).toContain(
       '挂载中…',
     );
-    await act(async () => {
-      rejectLidar(new Error('WSL2 route unavailable'));
-      await Promise.resolve();
-    });
+    await act(async () => rejectLidar(new Error('WSL2 route unavailable')));
     expect(container.querySelector('[data-sensor-pending-badge="mid360"]')).toBeNull();
     expect(lidarSwitch()?.getAttribute('aria-checked')).toBe('false');
     expect(
@@ -487,7 +403,8 @@ describe('AlgorithmPeripheralsSection order, defaults, integer target FPS, anti-
   });
 
   it('4. persists user peripheral settings and auto-mounts ONLY saved-ON peripherals when dependencies become available', async () => {
-    let activeSocket: MockPeripheralsSocket | null = null;
+    vi.useFakeTimers();
+    let activeSocket: MockPeripheralsSocket;
     class CapturingSocket extends MockPeripheralsSocket {
       constructor(url: string) {
         super(url);
@@ -495,103 +412,176 @@ describe('AlgorithmPeripheralsSection order, defaults, integer target FPS, anti-
       }
     }
 
-    // Part A: Fresh user (empty prefs) entering Arena + MCU -> ZERO auto-mount sensors.configure sent!
-    const client1 = new LocalEngineClient({
-      clientId: 'periph-cli',
-      clientKind: 'electron',
-      WebSocketImpl: CapturingSocket,
+    const configurations = () => activeSocket.sentEnvelopes
+      .filter((e) => e.type === 'sensors.configure')
+      .map((e) => e.payload as Partial<SensorsBridgeStatus>);
+
+    async function withBridge(run: (bridge: LocalEngineBridge) => Promise<void>) {
+      const client = new LocalEngineClient({
+        clientId: 'periph-cli', clientKind: 'electron', WebSocketImpl: CapturingSocket,
+      });
+      const bridge = new LocalEngineBridge({ localEngine: client });
+      try {
+        bridge.bind();
+        await client.connectToPort(18740);
+        await vi.advanceTimersByTimeAsync(15);
+        await run(bridge);
+      } finally {
+        bridge.dispose();
+        client.disconnect();
+      }
+    }
+
+    // A fresh user has no saved peripherals to mount.
+    await withBridge(async (bridge) => {
+      useAppStore.getState().setScreen('arena');
+      useAppStore.getState().setControlSource('mcu');
+      useAppStore.getState().setMcuRuntime({ phase: 'running' });
+      await vi.advanceTimersByTimeAsync(15);
+
+      expect(configurations()).toHaveLength(0);
+
+      // User manually turns ON USB 串口 & 工业相机 (leaves MID-360 OFF) -> persisted in UserPreferencesStore!
+      await bridge.updateSensorsConfig({ cdcSerialEnabled: true });
+      await bridge.updateSensorsConfig({
+        enabled: true,
+        cameraMode: 'uvc-mjpeg',
+        cameraWidth: 1280,
+        cameraHeight: 720,
+        cameraFps: 30,
+      });
+
+      const saved = readUserPreferences().algorithmPeripherals;
+      expect(saved).toMatchObject({
+        cdcSerialEnabled: true,
+        cameraEnabled: true,
+        cameraMode: 'uvc-mjpeg',
+        cameraWidth: 1280,
+        cameraHeight: 720,
+        cameraFps: 30,
+      });
+      expect(saved?.mid360UdpEnabled).toBeUndefined();
     });
-    const bridge1 = new LocalEngineBridge({ localEngine: client1 });
-    bridge1.bind();
-    await client1.connectToPort(18740);
-    await new Promise((r) => setTimeout(r, 15));
 
-    useAppStore.getState().setScreen('arena');
-    useAppStore.getState().setControlSource('mcu');
-    useAppStore.getState().setMcuRuntime({ phase: 'running' });
-    await new Promise((r) => setTimeout(r, 15));
-
-    expect(
-      activeSocket!.sentEnvelopes.filter((e) => e.type === 'sensors.configure'),
-    ).toHaveLength(0);
-
-    // User manually turns ON USB 串口 & 工业相机 (leaves MID-360 OFF) -> persisted in UserPreferencesStore!
-    await bridge1.updateSensorsConfig({ cdcSerialEnabled: true });
-    await bridge1.updateSensorsConfig({
-      enabled: true,
-      cameraMode: 'uvc-mjpeg',
-      cameraWidth: 1280,
-      cameraHeight: 720,
-      cameraFps: 30,
-    });
-
-    const saved = readUserPreferences().algorithmPeripherals;
-    expect(saved).toMatchObject({
-      cdcSerialEnabled: true,
-      cameraEnabled: true,
-      cameraMode: 'uvc-mjpeg',
-      cameraWidth: 1280,
-      cameraHeight: 720,
-      cameraFps: 30,
-    });
-    expect(saved?.mid360UdpEnabled).toBeUndefined();
-
-    bridge1.dispose();
-    client1.disconnect();
+    // A new session uses the saved preferences only after entering the arena.
     useAppStore.getState().resetStore();
-
-    // Part B: Returning user (saved prefs kept in localStorage) connects in a new session.
-    // While on main menu: ZERO auto-mount!
     patchUserPreferences({ algorithmPeripherals: { mid360UdpEnabled: false } });
-    const client2 = new LocalEngineClient({
-      clientId: 'periph-cli',
-      clientKind: 'electron',
-      WebSocketImpl: CapturingSocket,
+    await withBridge(async () => {
+      expect(configurations()).toHaveLength(0);
+
+      // Enter Arena + MCU mode -> camera auto-mounts (NOT mid360, and serial waits for MCU HIL running!)
+      useAppStore.getState().setScreen('arena');
+      useAppStore.getState().setControlSource('mcu');
+      await vi.advanceTimersByTimeAsync(20);
+
+      const cfgAfterArena = configurations();
+      expect(cfgAfterArena.some((p) => p.enabled === true && p.cameraFps === 30)).toBe(true);
+      expect(cfgAfterArena.some((p) => p.mid360UdpEnabled === true)).toBe(false);
+      expect(cfgAfterArena.some((p) => p.cdcSerialEnabled === true)).toBe(false);
+
+      // Once MCU HIL reaches running phase -> USB 串口 auto-mounts and emits toast!
+      useAppStore.getState().setMcuRuntime({ phase: 'running' });
+      await vi.advanceTimersByTimeAsync(20);
+
+      const cfgAfterMcu = configurations();
+      expect(cfgAfterMcu.some((p) => p.cdcSerialEnabled === true)).toBe(true);
+      expect(cfgAfterMcu.some((p) => p.mid360UdpEnabled === true)).toBe(false);
+
+      const toasts = useAppStore.getState().toastNotifications;
+      expect(toasts.some((t) => t.kind === 'success' && t.message.includes('工业相机已挂载'))).toBe(
+        true,
+      );
+      expect(
+        toasts.some((t) => t.kind === 'success' && t.message.includes('USB 串口已挂载 (/dev/ttyACM0)')),
+      ).toBe(true);
     });
-    const bridge2 = new LocalEngineBridge({ localEngine: client2 });
-    bridge2.bind();
-    await client2.connectToPort(18740);
-    await new Promise((r) => setTimeout(r, 15));
-
-    expect(
-      activeSocket!.sentEnvelopes.filter((e) => e.type === 'sensors.configure'),
-    ).toHaveLength(0);
-
-    // Enter Arena + MCU mode -> camera auto-mounts (NOT mid360, and serial waits for MCU HIL running!)
-    useAppStore.getState().setScreen('arena');
-    useAppStore.getState().setControlSource('mcu');
-    await new Promise((r) => setTimeout(r, 20));
-
-    const cfgAfterArena = activeSocket!.sentEnvelopes
-      .filter((e) => e.type === 'sensors.configure')
-      .map((e) => e.payload as Partial<SensorsBridgeStatus>);
-    expect(cfgAfterArena.some((p) => p.enabled === true && p.cameraFps === 30)).toBe(true);
-    expect(cfgAfterArena.some((p) => p.mid360UdpEnabled === true)).toBe(false);
-    expect(cfgAfterArena.some((p) => p.cdcSerialEnabled === true)).toBe(false);
-
-    // Once MCU HIL reaches running phase -> USB 串口 auto-mounts and emits toast!
-    useAppStore.getState().setMcuRuntime({ phase: 'running' });
-    await new Promise((r) => setTimeout(r, 20));
-
-    const cfgAfterMcu = activeSocket!.sentEnvelopes
-      .filter((e) => e.type === 'sensors.configure')
-      .map((e) => e.payload as Partial<SensorsBridgeStatus>);
-    expect(cfgAfterMcu.some((p) => p.cdcSerialEnabled === true)).toBe(true);
-    expect(cfgAfterMcu.some((p) => p.mid360UdpEnabled === true)).toBe(false);
-
-    const toasts = useAppStore.getState().toastNotifications;
-    expect(toasts.some((t) => t.kind === 'success' && t.message.includes('工业相机已挂载'))).toBe(
-      true,
-    );
-    expect(
-      toasts.some((t) => t.kind === 'success' && t.message.includes('USB 串口已挂载 (/dev/ttyACM0)')),
-    ).toBe(true);
-
-    bridge2.dispose();
-    client2.disconnect();
   });
 
-  it('5. renders independent expandable advanced settings for each USB CDC port, isolates edits, preserves typing across TX/RX updates, and blocks duplicate symlinks', () => {
+  it('5. keeps MID-360 advanced settings accessible when OFF with error, shows Chinese error, edits both IPs, and resets defaults', async () => {
+    const onConfigure = vi.fn();
+    const container = await mount(
+      <AlgorithmPeripheralsSection
+        sensorsStatus={makeStatus({
+          mid360UdpEnabled: false,
+          mid360SourceHost: '',
+          mid360TargetHost: '192.168.10.145',
+          lidarError: 'MID-360 requires a paired LAN peer',
+        })}
+        unlocked
+        onConfigure={onConfigure}
+      />,
+    );
+
+    // Status row body stays collapsed while OFF, yet error + advanced settings remain accessible (no UI deadlock).
+    expect(container.querySelector('[data-sensor-lidar-body]')).toBeNull();
+    const errRow = container.querySelector('[data-lidar-error-row]');
+    expect(errRow).not.toBeNull();
+    expect(errRow?.textContent).toContain('目标主机 IP 未配对且不属于本机地址');
+
+    // Auto-expanded on error so user can recover immediately.
+    const advPanel = container.querySelector('[data-lidar-advanced-panel]');
+    expect(advPanel).not.toBeNull();
+    const targetInput = container.querySelector<HTMLInputElement>('[data-lidar-target-host-input]');
+    const sourceInput = container.querySelector<HTMLInputElement>('[data-lidar-source-host-input]');
+    expect(targetInput).not.toBeNull();
+    expect(sourceInput).not.toBeNull();
+    expect(sourceInput!.readOnly).toBe(false);
+    expect(targetInput!.value).toBe('192.168.10.145');
+
+    // Configure matching real-hardware IP pair and commit together.
+    act(() => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+      setter.call(targetInput, '192.168.10.50');
+      targetInput!.dispatchEvent(new Event('input', { bubbles: true }));
+      setter.call(sourceInput, '192.168.10.145');
+      sourceInput!.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    act(() => {
+      sourceInput!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    expect(onConfigure).toHaveBeenCalledWith({
+      mid360SourceHost: '192.168.10.145',
+      mid360TargetHost: '192.168.10.50',
+    });
+
+    // Reject multicast IP client-side before sending to engine.
+    onConfigure.mockClear();
+    act(() => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+      setter.call(sourceInput, '224.0.0.1');
+      sourceInput!.dispatchEvent(new Event('input', { bubbles: true }));
+      sourceInput!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    expect(onConfigure).not.toHaveBeenCalled();
+    expect(container.querySelector('[data-sensor-notice]')?.textContent).toContain('IPv4 单播地址');
+
+    // Reset button restores empty auto defaults + port 56301.
+    await click(container.querySelector('[data-lidar-reset-btn]'));
+    expect(onConfigure).toHaveBeenCalledWith({
+      mid360SourceHost: '',
+      mid360TargetHost: '',
+      mid360TargetPort: 56301,
+    });
+  });
+
+  it('6. does not leak unrelated camera error into MID-360 card', async () => {
+    const container = await mount(
+      <AlgorithmPeripheralsSection
+        sensorsStatus={makeStatus({
+          mid360UdpEnabled: false,
+          lastError: 'pkexec must be setuid root',
+          lidarError: null,
+        })}
+        unlocked
+        onConfigure={() => {}}
+      />,
+    );
+    expect(container.querySelector('[data-lidar-error-row]')).toBeNull();
+    expect(container.querySelector('[data-lidar-advanced-panel]')).toBeNull();
+    expect(container.querySelector('[data-lidar-advanced-toggle]')).not.toBeNull();
+  });
+
+  it('7. renders independent expandable advanced settings for each USB CDC port, isolates edits, preserves typing across TX/RX updates, and blocks duplicate symlinks', async () => {
     const onConfigure = vi.fn();
     const dualStatus = makeStatus({
       cdcSerialEnabled: true,
@@ -629,7 +619,7 @@ describe('AlgorithmPeripheralsSection order, defaults, integer target FPS, anti-
       ],
     });
 
-    const container = mount(
+    const container = await mount(
       <AlgorithmPeripheralsSection
         sensorsStatus={dualStatus}
         unlocked
@@ -649,12 +639,12 @@ describe('AlgorithmPeripheralsSection order, defaults, integer target FPS, anti-
     ]);
 
     // Expanding CDC1 opens ONLY CDC1; CDC2 stays collapsed.
-    click(container.querySelector('[data-serial-advanced-toggle="main:CDC1"]'));
+    await click(container.querySelector('[data-serial-advanced-toggle="main:CDC1"]'));
     expect(container.querySelector('[data-serial-advanced-panel="main:CDC1"]')).not.toBeNull();
     expect(container.querySelector('[data-serial-advanced-panel="main:CDC2"]')).toBeNull();
 
     // Expanding CDC2 allows BOTH advanced panels to be open simultaneously.
-    click(container.querySelector('[data-serial-advanced-toggle="main:CDC2"]'));
+    await click(container.querySelector('[data-serial-advanced-toggle="main:CDC2"]'));
     expect(container.querySelector('[data-serial-advanced-panel="main:CDC1"]')).not.toBeNull();
     expect(container.querySelector('[data-serial-advanced-panel="main:CDC2"]')).not.toBeNull();
 
@@ -678,7 +668,7 @@ describe('AlgorithmPeripheralsSection order, defaults, integer target FPS, anti-
     setInput(cdc2VidPid, '1a86:7523');
     setInput(cdc2Name, 'Nav MCU');
     setInput(cdc2Sn, 'NAV02');
-    mount(
+    await mount(
       <AlgorithmPeripheralsSection
         sensorsStatus={{
           ...dualStatus,
@@ -722,9 +712,9 @@ describe('AlgorithmPeripheralsSection order, defaults, integer target FPS, anti-
     expect(container.querySelector('[data-sensor-notice]')?.textContent).toContain('不能使用相同的 Linux 固定软链');
   });
 
-  it('6. renders per-CDC advanced toggles from serialPorts even while waiting to mount', () => {
+  it('8. renders per-CDC advanced toggles from serialPorts even while waiting to mount', async () => {
     const onConfigure = vi.fn();
-    const container = mount(
+    const container = await mount(
       <AlgorithmPeripheralsSection
         sensorsStatus={makeStatus({
           cdcSerialEnabled: true,
@@ -745,7 +735,7 @@ describe('AlgorithmPeripheralsSection order, defaults, integer target FPS, anti-
       'main:CDC1',
       'main:CDC2',
     ]);
-    click(container.querySelector('[data-serial-advanced-toggle="main:CDC2"]'));
+    await click(container.querySelector('[data-serial-advanced-toggle="main:CDC2"]'));
     expect(container.querySelector<HTMLInputElement>('[data-serial-symlink-input="main:CDC2"]')?.value).toBe('/dev/pnav_mcu');
   });
 });

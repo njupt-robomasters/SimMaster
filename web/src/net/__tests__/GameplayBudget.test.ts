@@ -5,11 +5,53 @@ import { WebLocalSession } from '@/sim/WebLocalSession';
 import { buildMatchTickFromSnapshot, MultiplayerSessionBridge } from '../MultiplayerSessionBridge';
 import { decodeEnvelope, encodeEnvelope, type MatchTickMsg } from '../ProtoCodec';
 import { RemoteRobotSyncAdapter, type LocalRobotPoseInput } from '../RemoteRobotSyncAdapter';
+import { startRoomFrameFallback } from '../sync/roomFrameFallback';
 import type { UnifiedMultiplayerManager } from '../UnifiedMultiplayerManager';
 
 const arenaId = 'rmuc2027_7v7';
 
 describe('4-channel gameplay budget', () => {
+  it.each([true, false])('shares one fallback cadence and releases the worker URL, worker available %s', (available) => {
+    vi.useFakeTimers({ now: 0 });
+    let poseTime = 0;
+    const advance = vi.fn(() => { poseTime = Date.now(); });
+    const terminate = vi.fn();
+    let workerTick = () => {};
+    vi.stubGlobal('Worker', class {
+      onmessage: (() => void) | null = null;
+      terminate = terminate;
+      constructor() {
+        if (!available) throw new Error('Worker disabled');
+        workerTick = () => { this.onmessage?.(); };
+      }
+    });
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:test-clock');
+    const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+    const stop = startRoomFrameFallback(advance, () => Date.now() - poseTime);
+    try {
+      expect(revoke).toHaveBeenCalledTimes(available ? 0 : 1);
+      vi.advanceTimersByTime(249);
+      workerTick();
+      expect(advance).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      workerTick();
+      expect(advance).toHaveBeenCalledTimes(1);
+      vi.setSystemTime(500);
+      workerTick();
+      expect(advance).toHaveBeenCalledTimes(available ? 2 : 1);
+      stop();
+      vi.advanceTimersByTime(500);
+      expect(advance).toHaveBeenCalledTimes(available ? 2 : 1);
+      expect(terminate).toHaveBeenCalledTimes(available ? 1 : 0);
+      expect(revoke).toHaveBeenCalledExactlyOnceWith('blob:test-clock');
+    } finally {
+      stop();
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+
   it('keeps a real two-driver 7V7 Ch1 under 600 bytes including current and former drivers', () => {
     const referee = new RefereeEngine2027(arenaId, () => 0.5, { defaultRobotsOffline: true });
     referee.setRobotOnline(3, true);

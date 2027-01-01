@@ -93,11 +93,55 @@ message RobotMatchStatus {
   // During a buyback, field 63 is the effective limit capped at 200 W.
   uint32 base_chassis_power_limit_watts = 66;
   TerrainSyncState terrain = 67;
+  bool pending_red_card = 68;
+  double healing_remainder = 69;
+  double offline_remainder = 70;
+  LauncherStatus launcher = 71;
+  SentryStatus sentry = 72;
+  DamageBreakdown damage_breakdown = 73;
+  uint32 offline_modules = 74;
+  double module_timer = 75;
   uint32 rfid_mask_1 = 10;
   uint32 rfid_mask_2 = 11;
 }
 
-// Only sent for robots with a claimed award, active RFID card, crossing or cooldown.
+message LauncherStatus {
+  bool offline = 1;
+  bool installed = 2;
+  double loss_ratio = 3;
+  double shot_window = 4; // Seconds until the 4 s inactivity shield engages.
+  double inactive = 5;
+  uint32 shots_after_death = 6;
+  bool blocked = 7;
+}
+
+message SentryStatus {
+  bool semi_automatic = 1;
+  uint32 posture = 2;
+  bool enhanced = 3;
+  repeated double used = 4; // Attack, defense and movement, including enhanced time.
+  repeated double enhanced_used = 5;
+  double switch_cooldown = 6;
+  uint32 ammo_purchased = 7;
+  uint32 remote_ammo_orders = 8;
+  uint32 remote_heal_orders = 9;
+}
+
+// HP lost since this robot's last respawn.
+message DamageBreakdown {
+  uint32 projectile17mm = 1;
+  uint32 projectile42mm = 2;
+  uint32 collision = 3;
+  uint32 module_offline = 4;
+  uint32 penalty = 5;
+  uint32 armor_hit = 6;
+  uint32 overspeed = 7;
+  uint32 overheat = 8;
+  uint32 overpower = 9;
+  uint32 offline = 10;
+}
+
+// Only sent for robots with field state to preserve.
 message TerrainSyncState {
   uint32 awards = 1; // Bits 0..3: road, high ground, tunnel and sniper point.
   sint32 last_card = 2; // Signed (route * 16 + zone kind), zero for no card.
@@ -105,6 +149,8 @@ message TerrainSyncState {
   double elapsed = 4; // Seconds since the crossing began.
   bool middle = 5;
   double road_cooldown = 6; // Remaining seconds, independent of the local clock.
+  repeated double zone_grace = 7; // Remaining seconds by card bit. Trailing zeros omitted.
+  uint32 fortress_order = 8; // One-based activation order within the queue.
 }
 
 message TeamStats {
@@ -116,11 +162,46 @@ message TeamStats {
   optional double first_shot = 6;
   double logistics = 7;
   bool shield = 8;
-  int32 ammo_purchased = 9;
+  int32 ammo_purchased = 9; // 17 mm only.
   optional double dart_window_seconds = 10; // Absent while closed, zero when the open gate's window has elapsed.
   optional int32 minimum_base_hp = 11; // Lowest HP this round. An absent value falls back to the current HP.
   double control_remainder = 12; // Fraction not included in the integer scoreboard, retained across host migration.
   uint32 compensation_steps = 13; // Comeback tiers already credited this round, even if the lead changes.
+  uint32 ammo42_purchased = 14;
+  uint32 assembly_level = 15;
+  uint32 assembly_income = 16; // Team gold earned every ten seconds.
+  double assembly_clock = 17;
+  uint32 max_base_deficit = 18;
+  double max_control_deficit = 19;
+  uint32 dual_yellow_cards = 20;
+  RefereeWarning warning = 21;
+  AssemblyTask assembly = 22;
+  ArmorArea armor = 23;
+  optional double outpost_stopped_at = 24; // Elapsed match seconds at the first stop event.
+}
+
+message AssemblyTask {
+  uint32 difficulty = 1;
+  double immunity_used = 2;
+  double off_card = 3;
+  bool in_position = 4;
+  double time_left = 5;
+  double escape = 6;
+}
+
+// Live area and spent attempts transfer. Sampling restarts when authority changes.
+message ArmorArea {
+  uint32 used = 1;
+  uint32 x = 2;
+  uint32 y = 3;
+  double radius = 4;
+  bool active = 5;
+}
+
+message RefereeWarning {
+  uint32 level = 1; // 0x0104 encoding.
+  uint32 offending_robot_id = 2;
+  uint32 count = 3;
 }
 
 message ZoneState {

@@ -6,6 +6,7 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { robotBodyPaths, robotBodyXml } from './robotBodyFixture';
 import {
   DEFAULT_RENDER_QUALITY,
   RobotLedState,
@@ -665,13 +666,13 @@ describe('GPU Lifecycle Guards, Leak Fixes & Video Orientation', () => {
     } as unknown as AssetModelLoader;
     const mockLoader = {
       loadJson: vi.fn(async (rel: string) => rel.endsWith('robot.json') ? {
-        profileId: 'test_bot', mounts: { armor: [
+        profileId: 'test_bot', ...robotBodyPaths, mounts: { armor: [
           { id: 0, parentLink: 'base_link', localPosMj: [0.3, 0.01, 0.1], outwardNormalMj: [1, 0, 0.2] },
           { id: 1, parentLink: 'base_link', localPosMj: [0.02, -0.3, 0.1], outwardNormalMj: [0, -1, 0.2] },
         ] },
       } : { materials: {}, links: {} }),
       loadGlb: vi.fn(async () => ({ scene: body })),
-      loadText: vi.fn(async () => ''), dispose: vi.fn(),
+      loadText: vi.fn(async () => robotBodyXml), dispose: vi.fn(),
     } as unknown as AssetModelLoader;
     const scene = new THREE.Scene();
     const rig = new RobotVisualRigManager(sharedLoader, scene, true, 4, () => mockLoader);

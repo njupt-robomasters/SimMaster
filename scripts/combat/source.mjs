@@ -20,7 +20,12 @@ function stageSource(ref, out) {
   const hash = execFileSync('git', ['rev-parse', '--verify', '--end-of-options', ref + '^{commit}'], {
     cwd: repo, encoding: 'utf8',
   }).trim();
-  const zip = execFileSync('git', ['archive', '--format=zip', hash, 'web/src'], {
+  // The registry discovers body documents relative to web/src. Resolve them in
+  // the requested revision, including older trees without that registry.
+  const bodies = execFileSync('git', ['ls-tree', '-rz', '--name-only', hash, '--', 'assets/robots'], {
+    cwd: repo, encoding: 'utf8',
+  }).split('\0').filter(name => /^assets\/robots\/[\w-]{1,64}\/robot\.json$/.test(name));
+  const zip = execFileSync('git', ['archive', '--format=zip', hash, 'web/src', ...bodies], {
     cwd: repo, maxBuffer: 64 * 1024 * 1024,
   });
   for (const [name, bytes] of Object.entries(unzipSync(zip))) {

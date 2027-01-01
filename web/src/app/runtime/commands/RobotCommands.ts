@@ -1,0 +1,58 @@
+import { createLanguageTranslator } from '@/i18n';
+import { offlineLogger } from '@/logging';
+import { loadRobotZipPackage } from '@/sim';
+import { robotParameterPatch } from '@/sim/robotParameterPatch';
+import { useAppStore } from '@/store';
+import { robotCatalogEntry } from '@/store/catalog';
+import type { AppCommandBus, RobotCatalogEntry } from '@/store/types';
+import { EngineAssetSyncError } from '../EngineAssetBinding';
+import type { RuntimeCommandRegistrarDeps } from '../RuntimeCommandRegistrar';
+
+export function buildRobotCommands(
+  deps: Pick<RuntimeCommandRegistrarDeps, 'session' | 'engineBridge' | 'registerCustomPackage'>,
+): Partial<AppCommandBus> {
+  return {
+    importRobotZip: async (file) => {
+      const t = createLanguageTranslator(useAppStore.getState().language);
+      try {
+        const result = await loadRobotZipPackage(file);
+        if (!result.valid || !result.package) {
+          const issue = result.errors[0];
+          const message = issue?.stage === 'archive' ? t('robotPackage.InvalidArchive')
+            : issue?.stage === 'robot.json' ? t('robotPackage.InvalidManifest')
+            : t('robotPackage.InvalidContents');
+          useAppStore.getState().pushToast('error', message);
+          offlineLogger.error('ROBOT', `Robot zip validation failed: ${issue?.message ?? message}`);
+          return;
+        }
+        const pkg = result.package;
+        const entry: RobotCatalogEntry = {
+          ...robotCatalogEntry(pkg.manifest),
+          isCustomImported: true,
+          local: pkg.local,
+        };
+        try {
+          await deps.registerCustomPackage(pkg, file, result.fileHashes, entry);
+        } catch (error) {
+          pkg.dispose();
+          if (error instanceof EngineAssetSyncError) return;
+          throw error;
+        }
+        const st = useAppStore.getState();
+        st.pushToast('success', t('robotPackage.Imported', pkg.profileId));
+        offlineLogger.info('ROBOT', `Imported custom robot package: ${pkg.profileId}`);
+        return entry;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        useAppStore.getState().pushToast('error', t('robotPackage.ImportFailed'));
+        offlineLogger.error('ROBOT', `Robot zip import failed: ${msg}`);
+      }
+    },
+
+    updateRobotParams: (patch) => {
+      const { simulation, electrical } = robotParameterPatch(patch, deps.session.getLauncherAmmoType());
+      if (electrical) deps.engineBridge.setMcuElectricalConfig(electrical);
+      if (Object.keys(simulation).length) deps.session.setRobotParameters(simulation);
+    },
+  };
+}

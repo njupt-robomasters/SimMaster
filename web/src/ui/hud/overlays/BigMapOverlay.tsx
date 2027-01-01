@@ -23,6 +23,7 @@ const CHAMFER_CLIP =
   'polygon(14px 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%, 0 14px)';
 
 export interface BigMapOverlayProps {
+  handheld?: boolean;
   snapshot: MatchSnapshot;
   viewerTeam: TeamSide;
   minimapVisibility: MinimapVisibilityMode;
@@ -75,7 +76,7 @@ export function BigMapOverlay(props: BigMapOverlayProps) {
 
 function InteractiveBigMap({
   snapshot, viewerTeam, minimapVisibility, robots, observerPose: _observerPose,
-  pings = [], onMinimapPing, onTacticalMove, onClose, hudScale = 1,
+  pings = [], onMinimapPing, onTacticalMove, onClose, hudScale = 1, handheld = false,
 }: BigMapOverlayProps) {
   const svgRef = useRef<SVGSVGElement | null>(null);
   const pingSeqRef = useRef(1);
@@ -84,8 +85,10 @@ function InteractiveBigMap({
   const [imgFailed, setImgFailed] = useState(false);
 
   const arenaId = snapshot.arenaId;
-  const arenaLabel = getBigMapArenaLabel(arenaId);
-  const { t } = useI18n();
+  const { t, language } = useI18n();
+  const en = handheld && language === 'en-US';
+  const arenaLabel = en && arenaId === 'lab_flat' ? 'Flat arena' : getBigMapArenaLabel(arenaId);
+  const title = en ? 'Tactical map' : '战术大地图';
   const visibilityLabel = t(MINIMAP_LABELS[minimapVisibility]);
   const imgUrl = useMinimapImageUrl(arenaId);
   const rect = computeMinimapFieldRect(BIG_MAP_WIDTH, BIG_MAP_HEIGHT, arenaId, 6);
@@ -163,72 +166,100 @@ function InteractiveBigMap({
 
   return (
     <div
-      className="pointer-events-auto fixed inset-0 z-[45] flex items-center justify-center bg-[#04080F]/45 p-4"
+      className={handheld ? 'hh-map pointer-events-auto fixed inset-0' :
+        'pointer-events-auto fixed inset-0 z-[45] flex items-center justify-center bg-[#04080F]/45 p-4'}
       style={{ zIndex: 45 }}
       data-official-aux-panel="map"
-      role="region"
-      aria-label="战术大地图"
+      data-handheld-map={handheld || undefined}
+      role={handheld ? 'dialog' : 'region'}
+      aria-modal={handheld || undefined}
+      aria-label={title}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose?.();
       }}
     >
       <div
-        className="pointer-events-auto w-[780px] max-w-[94vw] p-[1px]"
-        style={{
+        className={handheld ? 'h-full w-full' : 'pointer-events-auto w-[780px] max-w-[94vw] p-[1px]'}
+        style={handheld ? undefined : {
           transform: `scale(${hudScale})`, transformOrigin: 'center center', clipPath: CHAMFER_CLIP,
           background: 'linear-gradient(135deg, rgba(138,168,196,0.52), rgba(74,100,128,0.34))',
           filter: 'drop-shadow(0 20px 44px rgba(2, 6, 14, 0.78))',
         }}
         data-bigmap-panel
       >
-        <div className="flex flex-col overflow-hidden text-[#F1F6FC]" style={{ clipPath: CHAMFER_CLIP, background: 'rgba(11, 17, 26, 0.92)', backdropFilter: 'blur(8px)', WebkitBackdropFilter: 'blur(8px)' }}>
-          <div className="grid h-[2px] grid-cols-2">
-            <div style={{ background: 'linear-gradient(90deg, #E63946 0%, rgba(230,57,70,0.22) 100%)' }} />
-            <div style={{ background: 'linear-gradient(270deg, #1FA4F5 0%, rgba(31,164,245,0.22) 100%)' }} />
-          </div>
-
-          <div className="flex items-center justify-between border-b border-[#2C3E53] px-4 py-2" style={{ background: 'rgba(15, 23, 35, 0.88)' }}>
-            <div className="flex items-center gap-2.5">
-              <h2 className="text-[14.5px] font-bold tracking-wide text-[#F5F9FD]">战术大地图</h2>
-              <span className="rounded-[3px] border border-[#3C536D] bg-[#152131] px-2 py-0.5 font-mono text-[11px] font-semibold text-[#D6E4F2]" data-bigmap-arena={arenaId}>
-                {arenaLabel}
-              </span>
-              <span className="rounded-[3px] border border-[#2F455C] bg-[#101A28] px-1.5 py-0.5 text-[11px] font-medium text-[#9BB2CA]" data-bigmap-visibility={minimapVisibility}>
-                {visibilityLabel}
-              </span>
-            </div>
-
-            <div className="flex items-center gap-3">
-              {show7v7 && (
-                <div className="flex items-center gap-2 font-mono text-[11.5px] tabular-nums">
-                  <span className="text-[#FF4655]">红基地 {Math.max(0, Math.round(snapshot.redBaseHp))}</span>
-                  <span className="text-[#4B6178]">|</span>
-                  <span className="text-[#28B2FF]">蓝基地 {Math.max(0, Math.round(snapshot.blueBaseHp))}</span>
-                </div>
-              )}
-              <span className="rounded-[3px] border border-[#2E4258] bg-[#121D2B] px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-[#9EB5CC]">
-                M / ESC
-              </span>
-              <button
-                type="button"
-                onClick={onClose}
-                className="inline-flex h-[26px] w-[26px] items-center justify-center rounded-[3px] border border-[#3E536B] bg-[#162231] text-[#C8D8E8] transition hover:border-[#6D8CAE] hover:bg-[#1E2E42] hover:text-white cursor-pointer"
-                data-bigmap-close
-                aria-label="关闭战术大地图"
-                title="关闭战术大地图 (M / ESC)"
-              >
-                <X className="w-3.5 h-3.5" />
+        <div className={handheld ? 'flex h-full flex-col' : 'flex flex-col overflow-hidden text-[#F1F6FC]'}
+          style={handheld ? undefined : { clipPath: CHAMFER_CLIP, background: 'rgba(11, 17, 26, 0.92)', backdropFilter: 'blur(8px)', WebkitBackdropFilter: 'blur(8px)' }}>
+          {handheld ? (
+            <header className="flex h-[52px] shrink-0 items-center gap-3 border-b border-[#314960]">
+              <h2 className="text-base font-semibold">{title}</h2>
+              <span data-bigmap-visibility={minimapVisibility} className="text-xs text-[#7ce6fc]">{visibilityLabel}</span>
+              <span className="ml-auto text-xs text-slate-300">{en ? 'Tap to mark' : '轻触标点'}</span>
+              <button type="button" data-handheld-close data-bigmap-close onClick={onClose}
+                aria-label={en ? 'Close map' : '关闭战术大地图'}
+                className="flex size-11 items-center justify-center rounded-lg border border-[#36516e] bg-[#152638]">
+                <X size={20} aria-hidden />
               </button>
-            </div>
-          </div>
+            </header>
+          ) : (
+            <>
+              <div className="grid h-[2px] grid-cols-2">
+                <div style={{ background: 'linear-gradient(90deg, #E63946 0%, rgba(230,57,70,0.22) 100%)' }} />
+                <div style={{ background: 'linear-gradient(270deg, #1FA4F5 0%, rgba(31,164,245,0.22) 100%)' }} />
+              </div>
 
-          <div className="flex justify-center px-3 py-2">
-            <div className="relative overflow-hidden rounded-[2px] border border-[#34485E]/80 bg-[#0D131A]" style={{ width: BIG_MAP_WIDTH, height: BIG_MAP_HEIGHT }}>
+              <div className="flex items-center justify-between border-b border-[#2C3E53] px-4 py-2" style={{ background: 'rgba(15, 23, 35, 0.88)' }}>
+                <div className="flex items-center gap-2.5">
+                  <h2 className="text-[14.5px] font-bold tracking-wide text-[#F5F9FD]">战术大地图</h2>
+                  <span className="rounded-[3px] border border-[#3C536D] bg-[#152131] px-2 py-0.5 font-mono text-[11px] font-semibold text-[#D6E4F2]" data-bigmap-arena={arenaId}>
+                    {arenaLabel}
+                  </span>
+                  <span className="rounded-[3px] border border-[#2F455C] bg-[#101A28] px-1.5 py-0.5 text-[11px] font-medium text-[#9BB2CA]" data-bigmap-visibility={minimapVisibility}>
+                    {visibilityLabel}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-3">
+                  {show7v7 && (
+                    <div className="flex items-center gap-2 font-mono text-[11.5px] tabular-nums">
+                      <span className="text-[#FF4655]">红基地 {Math.max(0, Math.round(snapshot.redBaseHp))}</span>
+                      <span className="text-[#4B6178]">|</span>
+                      <span className="text-[#28B2FF]">蓝基地 {Math.max(0, Math.round(snapshot.blueBaseHp))}</span>
+                    </div>
+                  )}
+                  <span className="rounded-[3px] border border-[#2E4258] bg-[#121D2B] px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-[#9EB5CC]">
+                    M / ESC
+                  </span>
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="inline-flex h-[26px] w-[26px] items-center justify-center rounded-[3px] border border-[#3E536B] bg-[#162231] text-[#C8D8E8] transition hover:border-[#6D8CAE] hover:bg-[#1E2E42] hover:text-white cursor-pointer"
+                    data-bigmap-close
+                    aria-label="关闭战术大地图"
+                    title="关闭战术大地图 (M / ESC)"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            </>
+          )}
+          <div className={handheld ? 'flex min-h-0 flex-1 items-center justify-center' : 'flex justify-center px-3 py-2'}>
+            <div className="relative overflow-hidden rounded-[2px] border border-[#34485E]/80 bg-[#0D131A]"
+              style={handheld ? { width: `min(100%, calc(var(--map-height) * ${BIG_MAP_WIDTH / BIG_MAP_HEIGHT}))`,
+                aspectRatio: `${BIG_MAP_WIDTH} / ${BIG_MAP_HEIGHT}` } : { width: BIG_MAP_WIDTH, height: BIG_MAP_HEIGHT }}>
               {imgUrl && !imgFailed && (
-                <img src={imgUrl} alt={arenaLabel} draggable={false} onError={() => setImgFailed(true)} className="pointer-events-none absolute select-none" style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height }} data-bigmap-image={getMinimapImageUrl(arenaId)} />
+                <img src={imgUrl} alt={arenaLabel} draggable={false} onError={() => setImgFailed(true)}
+                  className="pointer-events-none absolute select-none" data-bigmap-image={getMinimapImageUrl(arenaId)}
+                  style={handheld ? {
+                    left: `${100 * rect.x / BIG_MAP_WIDTH}%`, top: `${100 * rect.y / BIG_MAP_HEIGHT}%`,
+                    width: `${100 * rect.width / BIG_MAP_WIDTH}%`, height: `${100 * rect.height / BIG_MAP_HEIGHT}%`,
+                  } : { left: rect.x, top: rect.y, width: rect.width, height: rect.height }} />
               )}
 
-              <svg ref={svgRef} viewBox={`0 0 ${BIG_MAP_WIDTH} ${BIG_MAP_HEIGHT}`} className="absolute inset-0 h-full w-full cursor-crosshair select-none" onClick={handleClick} onContextMenu={handleContextMenu} aria-label={`${arenaLabel} 交互战术地图`} data-bigmap-surface>
+              <svg ref={svgRef} viewBox={`0 0 ${BIG_MAP_WIDTH} ${BIG_MAP_HEIGHT}`}
+                className="absolute inset-0 h-full w-full cursor-crosshair select-none" onClick={handleClick}
+                onContextMenu={handleContextMenu} aria-label={`${arenaLabel} ${en ? 'interactive map' : '交互战术地图'}`}
+                data-bigmap-surface>
                 {(!imgUrl || imgFailed) && (
                   <g>
                     <rect x={rect.x} y={rect.y} width={rect.width} height={rect.height} fill="#0D131A" />
@@ -335,7 +366,7 @@ function InteractiveBigMap({
             </div>
           </div>
 
-          <div className="flex items-center justify-between border-t border-[#263648] bg-[#090F18]/80 px-4 py-1.5 text-[11px] text-[#8DA3BC]">
+          {!handheld && <div className="flex items-center justify-between border-t border-[#263648] bg-[#090F18]/80 px-4 py-1.5 text-[11px] text-[#8DA3BC]">
             <div className="flex items-center gap-3">
               <span className="inline-flex items-center gap-1"><span className="inline-block h-2 w-2 rounded-full" style={{ background: OFFICIAL_RED }} />红方</span>
               <span className="inline-flex items-center gap-1"><span className="inline-block h-2 w-2 rounded-full" style={{ background: OFFICIAL_BLUE }} />蓝方</span>
@@ -343,7 +374,7 @@ function InteractiveBigMap({
               <span>{onTacticalMove ? '左键标点 · 右键 / Shift+左键 战术路径' : '左键标点'}</span>
             </div>
             <span className="font-mono text-[#B7C8DB]">短按 M 开关 · 长按 M 速览 · ESC 关闭</span>
-          </div>
+          </div>}
         </div>
       </div>
     </div>

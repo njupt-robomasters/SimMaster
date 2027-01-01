@@ -1,4 +1,4 @@
-import { type McuBoardTelemetry, type McuTriggerHitPayload, type McuVt13Payload } from '@/contracts';
+import type { McuBoardTelemetry, McuTriggerHitPayload } from '@/contracts';
 import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import { logUserAction, offlineLogger } from '@/logging';
 import { useAppStore } from '@/store';

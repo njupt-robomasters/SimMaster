@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, Loader2, Sparkles } from 'lucide-react';
 import type { RenderBackendId, RenderStatus } from '@/contracts';
 import { useI18n } from '@/i18n';

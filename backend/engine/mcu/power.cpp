@@ -109,12 +109,18 @@ PowerBus::PowerBus(const Json &ecu, const Json &library) {
 PowerBus::~PowerBus() = default;
 void PowerBus::reset() {
     buffer = 60;
-    cut = excess = uncovered = 0;
+    cut = excess = 0;
     intervals = 0;
     if (cap) { cap->charge = cap->full*cap->capacitance; cap->current = 0; cap->buffer = 60; }
 }
 void PowerBus::prepare(const Tuning &settings, Supply &ports, uint64_t timeUs, Frames &out) {
     if (settings.unlimited) reset();
+    if (ports.dead) {
+        // Death restores referee energy, not the physical supercapacitor charge.
+        buffer = 60;
+        cut = excess = 0;
+        intervals = 0;
+    }
     ports.chassis &= cut <= 0;
     connected = cap && settings.capacitor && ports.chassis;
     if (!cap) return;
@@ -158,13 +164,14 @@ void PowerBus::solve(const Tuning &settings, const Supply &ports, std::vector<Mo
     voltage = high;
     amps = demand(voltage, true, constant)/voltage;
     if (settings.unlimited) { reset(); return; }
-    cut = ports.trip ? std::max(0., cut-.001) : 0;
-    const auto delta = (watts-limit)*.001;
-    excess += delta; uncovered += std::max(0., delta-buffer);
-    buffer = std::clamp(buffer-delta, 0., 60.);
+    if (ports.dead) return;
+    cut = ports.trip && cut > .001+1e-9 ? cut-.001 : 0;
+    // RMUC and RMUL settle net work once per 100 ms, including exact exhaustion.
+    excess += (watts-limit)*.001;
     if (++intervals == 100) {
-        if (ports.trip && buffer < 1e-6 && watts > limit+.01 && excess > 1e-5 && uncovered > 1e-5 && cut <= 0) cut = 5;
-        intervals = 0; excess = uncovered = 0;
+        buffer = std::clamp(buffer-excess, 0., 60.);
+        if (ports.trip && buffer <= 1e-9 && excess > 0 && cut <= 0) cut = 5;
+        intervals = 0; excess = 0;
     }
 }
 void PowerBus::describe(Json &out, const Tuning &settings, const Supply &ports) const {

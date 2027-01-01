@@ -22,20 +22,24 @@ Hil::GateGuard::~GateGuard() {
 }
 Hil::Hil(const Options &opts, Log &log) : opts(opts), log(log) { loadMujoco(opts.root); }
 Hil::~Hil() { stop(); }
-void Hil::bind(const fs::path &assets, const string &arenaId, const string &profileId, int robotId) {
+void Hil::bind(const fs::path &assets, const string &arenaId, const string &profileId, int robotId, const Json &ecu) {
     require(identifier(arenaId) && (profileId.empty() || identifier(profileId)), "Invalid session ID");
     std::vector<Board> next;
-    auto root = assets / "robots" / profileId;
-    if (!assets.empty() && !profileId.empty() && fs::is_regular_file(root / "ecu.json")) {
-        const auto ecu = readJson(root / "ecu.json");
+    // Selecting a vehicle (including an embedded one) binds only its body.
+    if (!ecu.is_null()) {
+        auto root = assets / "robots" / profileId;
         for (auto &board : ecu.at("boards")) next.emplace_back(opts, root, board);
     }
     stop();
     boards = std::move(next);
+    if (boards.empty() || profileId != profile || boundRoot != assets) debugBoard.clear();
+    fault.clear();
+    // Attaching boards to the current body is not a new arena. Keep the host's
+    // queued prop and collision frames until start() builds their physics world.
+    if (!ecu.is_null() && boundRoot == assets && arena == arenaId && profile == profileId && robot == robotId) return;
     boundRoot = assets;
-    if (profileId != profile) debugBoard.clear();
     arena = arenaId; profile = profileId; robot = robotId;
-    fault.clear(); props = remote = Json::object();
+    props = remote = Json::object();
     std::lock_guard inLock(inputGate);
     pending.props = pending.remote = Json::object();
     pending.hasProps = pending.hasRemote = false;
@@ -44,11 +48,10 @@ void Hil::start(const fs::path &assets, const Json &request, const Json &snapsho
     auto id = field(request,"profileId",profile), map = field(request,"arenaId",arena);
     require(identifier(map) && identifier(id) && !assets.empty(), "HIL assets are missing");
     auto root = assets / "robots" / id;
-    validateRobot(root);
-    const auto ecu = readJson(root / "ecu.json");
+    const auto ecu = validateRobot(root, true);
     auto nextRobot = field(request,"robotId",robot);
     if (profile != id || arena != map || nextRobot != robot || boards.empty() ||
-        boundRoot != assets) bind(assets,map,id,nextRobot);
+        boundRoot != assets) bind(assets,map,id,nextRobot,ecu);
     else stop();
     require(!boards.empty(), "No board in ECU manifest");
     fault.clear(); tick = 0; loadPct = 0; rtf = 1;
@@ -85,7 +88,7 @@ void Hil::start(const fs::path &assets, const Json &request, const Json &snapsho
         drive = std::make_unique<Drive>(opts,root,ecu,*world);
         drive->tuning = tuning;
         world->friction(tuning.friction);
-        referee = std::make_unique<Referee>(ecu.at("referee"), *world);
+        referee = std::make_unique<Referee>(ecu.at("referee"), arena, robot, subscribed);
         referee->sync(snapshot);
         if (remote.contains("robots")) referee->remote(remote);
         receivers.clear();
@@ -142,7 +145,7 @@ void Hil::stop() {
         b.custom = fs::is_regular_file(b.storage / "firmware.elf");
     }
 }
-void Hil::shutdown() { stop(); fault.clear(); debugBoard.clear(); }
+void Hil::shutdown() { stop(); boards.clear(); fault.clear(); debugBoard.clear(); }
 void Hil::applyAction(const Json &p) {
     if (!world || !drive) return;
     auto action = lower(field(p,"action"));
@@ -332,7 +335,7 @@ void Hil::loop(std::stop_token stop) {
                     for (auto &receiver : receivers) serial.push_back({receiver,vt13(current)});
             }
             drive->prepare(*world, referee->ports, tick*1000, commands);
-            referee->update(tick*1000, *world, *drive, serial, commands);
+            referee->update(tick*1000, {world->position(), world->yaw, drive->buffer(), drive->ports, drive->tuning.unlimited}, serial, commands);
             qemu->begin(tick, world->samples, serial, commands, arrivals);
             drive->apply(*world, arrivals);
             uint64_t endUs = (++tick)*1000;
@@ -397,7 +400,8 @@ Json Hil::status() {
     return result;
 }
 void Hil::publish(uint64_t endUs, bool frozen) {
-    bool sample = !frozen && subscribed && tick%10 == 0;
+    const bool capture = subscribed.load(std::memory_order_relaxed);
+    bool sample = !frozen && capture && tick%10 == 0;
     bool frame = frozen || tick*publishHz/1000 != (tick-1)*publishHz/1000;
     if (!frame && !sample) return;
     auto pose = world->pose(frame);
@@ -406,6 +410,11 @@ void Hil::publish(uint64_t endUs, bool frozen) {
     if (sample) {
         if (scope.size() == 50) scope.erase(scope.begin());
         scope.push_back(pose);
+        scope.back()["refereeFrames"] = referee->takeScopeFrames();
+        scope.back()["refereeResetSequence"] = field(match,"resetSequence",0);
+    } else if (!capture) {
+        if (!scope.empty()) scope.clear();
+        referee->clearScopeFrames();
     }
     if (!frame) return;
     pose.update({{"running",true}, {"phase","running"}, {"backend","qemu"}, {"arenaId",arena}, {"profileId",profile},
@@ -415,8 +424,22 @@ void Hil::publish(uint64_t endUs, bool frozen) {
                  {"cpuLoadPct",loadPct}, {"loadPct",loadPct}, {"customUiGraphics",referee->customUi()}});
     // Carry undelivered events forward, never attach a sample newer than this pose.
     std::lock_guard poseLock(poseGate);
+    if (robot%100 == 7) {
+        const int round = field(match,"resetSequence",0);
+        auto requests = referee->takeSentryCommands();
+        if (field(lastPose,"sentryResetSequence",-1) == round)
+            pose["sentryCommands"] = std::move(lastPose.at("sentryCommands"));
+        for (auto request : requests) pose["sentryCommands"].push_back(request);
+        if (pose.contains("sentryCommands")) {
+            auto &list = pose.at("sentryCommands");
+            if (list.size() > 50) list.erase(list.begin(), list.end()-50);
+            pose["sentryResetSequence"] = round;
+        }
+    }
     for (auto key : {"shots", "scopeSamples"}) {
-        auto &pendingList = string_view(key) == "shots" ? pendingShots : scope;
+        const bool shots = string_view(key) == "shots";
+        if (!shots && !capture) continue;
+        auto &pendingList = shots ? pendingShots : scope;
         if (lastPose.contains(key)) pose[key] = std::move(lastPose.at(key));
         if (!pendingList.empty()) {
             auto &list = pose[key];

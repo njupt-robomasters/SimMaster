@@ -1,7 +1,7 @@
 import { MatchStage, type MatchRobotSnapshot } from '@/contracts';
 
 const PENALTY_ROLE_LABELS: Record<number, string> = {
-  1: '重装', 2: '工程', 3: '步兵', 4: '步兵', 5: '步兵', 6: '空中', 7: '哨兵',
+  1: '重装', 3: '步兵', 4: '步兵', 6: '空中', 7: '哨兵',
 };
 
 export type ExtendedPenaltyRobotSnapshot = MatchRobotSnapshot & {
@@ -25,7 +25,8 @@ export function derivePenaltyScreenState(robot: ExtendedPenaltyRobotSnapshot | u
   if (!robot) return null;
 
   // Official Red Card (`ServerKillMask`): grayscale-only FPV + compact `罚下` plaque (ZERO opaque blackout).
-  if (robot.isRedCardEjected || robot.isEjected || (robot.yellowCards ?? 0) >= 3) {
+  // A third yellow in self-check schedules an ejection for match start.
+  if (robot.isRedCardEjected || robot.isEjected) {
     const slot = robot.robotId % 100;
     const offenderLabel = `${robot.robotId < 100 ? 'R' : 'B'}${slot}`;
     const robotName = `${robot.robotId < 100 ? '红' : '蓝'} ${slot} ${PENALTY_ROLE_LABELS[slot] ?? `单位${slot}`}`;
@@ -81,8 +82,9 @@ export function playerScreenMask(
   stage: MatchStage,
   robot: MatchRobotSnapshot | undefined,
   penalty = derivePenaltyScreenState(robot),
-): 'yellow' | 'respawn' | null {
-  if (stage === MatchStage.Settlement || penalty?.kind === 'red') return null;
+): 'red' | 'yellow' | 'respawn' | null {
+  if (stage === MatchStage.Settlement) return null;
+  if (penalty?.kind === 'red') return 'red';
   if (penalty?.kind === 'yellow' && penalty.remainingSeconds > 0) return 'yellow';
   return robot?.isOnline && !robot.isAlive && !robot.isRedCardEjected ? 'respawn' : null;
 }

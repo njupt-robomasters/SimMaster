@@ -27,10 +27,17 @@ flowchart LR
     ShmBridge["shm-bridge.cjs<br/>(koffi 64B SMFB)"]
   end
 
+  subgraph Robot["战车包 (robots/profileId/)"]
+    Body["车体 · robot.json + model/ + physics/"]
+    Local["本机扩展 · local/ecu.json + local/firmware/"]
+    Local -.->|绑定关节和挂点| Body
+  end
+
   subgraph Backend["本地无头后端 (backend/)"]
+    CLI["engine/cli<br/>启动与注册 · 配置 · 外设自检"]
     Engine["SimMaster.Engine (C++20)<br/>独立版默认 127.0.0.1:18740–18744"]
     Phys["engine/physics<br/>(原生 MuJoCo 1 kHz)"]
-    Boards["*.board.json + ecu.json"]
+    Boards["boards/*.board.json"]
     Mcu["engine/mcu · Wire v7"]
     Qemu["QEMU · simmaster-stm32<br/>one process per board"]
     Boards --> Mcu
@@ -46,8 +53,15 @@ flowchart LR
     Ide["IDE / GDB 调试器"]
   end
 
+  Body --> Sim
+  Body --> Phys
+  Body --> Render
+  Local -.->|按需选用| Mcu
   Client <-->|"/ws 主控租约与 SMIC · HTTP 资产同步"| Engine
   Main -->|"内置引擎 · 私有随机回环端口"| Engine
+  Client -->|"用户请求唤起 · simmaster-engine://launch"| CLI
+  CLI --> Engine
+  External["无界面调用示例"] <-->|"HTTP · /ws · /render"| Engine
   NativeView <-->|"/render WS 控制与 SMVC / BGRA8"| Engine
   Render -->|"SMFB 双槽共享内存"| ShmBridge --> NativeView
   Engine <--> Phys
@@ -64,7 +78,7 @@ flowchart LR
   Slam -->|"USB CDC 底盘指令"| Sensors
 ```
 
-独立引擎默认仅限本机。跨机调试须[显式开启局域网配对](mcu-and-sensors-guide.md#局域网配对)。
+[独立引擎和命令行示例](engine-cli.md)默认仅限本机。跨机调试须[显式开启局域网配对](mcu-and-sensors-guide.md#局域网配对)。
 
 ---
 
@@ -107,7 +121,7 @@ sequenceDiagram
 
 ```mermaid
 flowchart TD
-  Local["本地验证后推送功能分支<br/>./SimMaster.sh ci web"] -->|"普通推送免 CI"| PR["面向 master 的 PR"]
+  Local["本地验证后推送功能分支<br/>./SimMaster.sh ci web"] -->|"普通推送免 CI"| PR["面向 master 或 refactor/** 的 PR"]
   PR --> CI["ci.yml · ci-path-filter.mjs<br/>按路径选择任务和依赖"]
   Master["master 推送"] --> CI
   Manual["手动全量验证<br/>workflow_dispatch"] --> CI

@@ -15,11 +15,24 @@ export const structures = {
   outpostNear: { origin: [0, -5, 0.78], speed: spin },
 };
 
+// Keep the four 17 mm timing cases stable. The comparison also checks both
+// origins with 42 mm. Only the longer arc at the first origin clears the
+// normal-speed threshold on the inclined plate.
+const checks = {
+  base: { ...structures.base, expectFire: false },
+  baseClosed: { ...structures.baseClosed, expectFire: false },
+  baseHeavy: { ...structures.base, heavy: true, expectFire: true },
+  baseClosedHeavy: { ...structures.baseClosed, heavy: true, expectFire: false },
+  outpost: { ...structures.outpost, expectFire: true },
+  outpostNear: { ...structures.outpostNear, expectFire: true },
+};
+
 export function structureTracker(m, config) {
   const aim = new m.WebSimpleAutoAim();
   const collider = m.buildArenaColliderFromXml('rmuc2027_7v7', field, props);
   const pivot = m.vec3(...config.origin);
   const isBase = config.opening !== undefined;
+  const heavy = config.heavy === true;
   const visible = (from, to, id) => collider.hasClearLineOfSight(from, to, id);
   let yaw;
   let pitch;
@@ -32,9 +45,9 @@ export function structureTracker(m, config) {
     pitch ??= Math.asin(forward.z);
     const bore = m.directionFromYawPitch(yaw, pitch);
     const output = update(aim, {
-      active: true, shooterId: 3, dtSec: 1 / 60, targets: [target], fovDeg: 45,
+      active: true, shooterId: heavy ? 1 : 3, isHeavy42mm: heavy, dtSec: 1 / 60, targets: [target], fovDeg: 45,
       currentYawRad: yaw, currentPitchRad: pitch, cameraPosition: pivot, cameraForward: forward,
-      gimbalPivot: pivot, barrelLengthM: 0.27, projectileSpeedMps: 24,
+      gimbalPivot: pivot, barrelLengthM: 0.27, projectileSpeedMps: heavy ? 16 : 24,
       muzzlePosition: m.addVec3(pivot, m.scaleVec3(bore, 0.27)),
       minPitchRad: -pitchLimit, maxPitchRad: pitchLimit, hasClearLineOfSight: visible,
     });
@@ -47,7 +60,7 @@ export function structureTracker(m, config) {
 export function compareStructures(before, after) {
   const results = {};
   const plain = (aim, input) => aim.update(input);
-  for (const [name, config] of Object.entries(structures)) {
+  for (const [name, config] of Object.entries(checks)) {
     const run = [before, after].map(m => structureTracker(m, config));
     let shotsAllowed = 0, locked = 0, maxImpactDeltaMm = 0;
     const plates = new Set();
@@ -60,7 +73,8 @@ export function compareStructures(before, after) {
         assert.equal(actual.telemetry[key], ref.telemetry[key], where + ' ' + key);
       }
       assert.equal(Boolean(actual.solution), Boolean(ref.solution), where + ' intercept');
-      if (!actual.solution) continue;
+      assert.ok(actual.solution && actual.telemetry.locked, where + ' lost the structure');
+      assert.equal(actual.telemetry.lockedTargetId, config.speed ? 111 : 110, where + ' target');
       locked++;
       plates.add(actual.telemetry.lockedArmorId);
       if (actual.telemetry.firePermitted) shotsAllowed++;
@@ -68,8 +82,9 @@ export function compareStructures(before, after) {
       assert.ok(delta < 1, where + ' intercept shifted ' + delta + ' mm');
       maxImpactDeltaMm = Math.max(delta, maxImpactDeltaMm);
     }
-    assert.ok(locked && shotsAllowed, name + ' never acquired a firing solution');
+    assert.equal(shotsAllowed > 0, config.expectFire, name + ' firing permission');
     if (config.speed) assert.equal(plates.size, 3, name + ' must track all three plates');
+    else assert.deepEqual([...plates], [0], name + ' must track the upper center plate');
     results[name] = { frames, locked, shotsAllowed, plates: [...plates], maxImpactDeltaMm };
   }
   return results;

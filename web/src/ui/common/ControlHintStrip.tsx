@@ -1,8 +1,8 @@
 import React from 'react';
 import type { CameraMode } from '@/contracts';
-import { simMasterRuntime } from '@/app/SimMasterRuntime';
 import { togglePlatformFullscreen } from '@/app/PlatformShellAdapter';
 import { useI18n } from '@/i18n';
+import { useMobileArena } from '@/mobileArena';
 import { useAppStore } from '@/store';
 import { KeyCapBadge } from './KeyCapBadge';
 import { useViewportHudScale } from './ScaledAnchorBox';
@@ -62,12 +62,9 @@ export interface ControlHintStripProps {
 
 export function useActiveFirmwareControls(enabled: boolean) {
   // A same-ID ZIP replacement changes the catalog entry, even when the selected ID stays the same.
-  const robot = useAppStore((s) => enabled
-    ? s.robotCatalog.find((entry) => entry.profileId === s.selectedProfileId)
+  return useAppStore((s) => enabled
+    ? s.robotCatalog.find((entry) => entry.profileId === s.selectedProfileId)?.local?.firmwareControls
     : undefined);
-  if (!robot) return undefined;
-  const manifest = simMasterRuntime.session.getRobotManifest(robot.profileId);
-  return manifest.profileId === robot.profileId ? manifest.firmwareControls : undefined;
 }
 
 function formatKeyCapLabel(code: string | undefined, fallback: string): string {
@@ -167,7 +164,7 @@ export const ControlHintStrip = React.memo(function ControlHintStrip({
   showCameraPills,
   allowExtraCameras = true,
   allowBigMap = true,
-  isMcuMode = false,
+  isMcuMode: requestedMcuMode = false,
   vt13Open = false,
   onSelectCameraMode,
   onOpenVt13,
@@ -177,6 +174,8 @@ export const ControlHintStrip = React.memo(function ControlHintStrip({
 }: ControlHintStripProps) {
   const { language } = useI18n();
   const isEn = language === 'en-US';
+  const handheld = useMobileArena();
+  const isMcuMode = !handheld && requestedMcuMode;
   const firmware = useActiveFirmwareControls(context === 'arena' && isMcuMode && !isSpectator);
   const toggleOverlay = useAppStore((s) => s.toggleOverlay);
   const setScreen = useAppStore((s) => s.setScreen);
@@ -189,13 +188,9 @@ export const ControlHintStrip = React.memo(function ControlHintStrip({
     else setScreen('menu');
   }, [context, toggleOverlay, setScreen]);
   const handleMenu = onOpenMenu ?? defaultHandleMenu;
-  const defaultHandleVt13 = React.useCallback(() => {
-    toggleOverlay('vt13');
-  }, [toggleOverlay]);
+  const defaultHandleVt13 = React.useCallback(() => toggleOverlay('vt13'), [toggleOverlay]);
   const handleVt13 = onOpenVt13 ?? defaultHandleVt13;
-  const handleOpenPlayerSettings = React.useCallback(() => {
-    toggleOverlay('playerSettings');
-  }, [toggleOverlay]);
+  const handleOpenPlayerSettings = React.useCallback(() => toggleOverlay('playerSettings'), [toggleOverlay]);
   const handleOpenSupply = React.useCallback(() => {
     const code = keyBindings.quickBuyAmmo || 'KeyO';
     const key = formatKeyCapLabel(code, 'O').toLowerCase();
@@ -206,12 +201,8 @@ export const ControlHintStrip = React.memo(function ControlHintStrip({
     const key = formatKeyCapLabel(code, 'H').toLowerCase();
     dispatchSyntheticKeyTap(code, key);
   }, [keyBindings.quickBuyHp]);
-  const handleToggleBigMap = React.useCallback(() => {
-    dispatchSyntheticKeyTap('KeyM', 'm');
-  }, []);
-  const handleNextSpectatorTarget = React.useCallback(() => {
-    dispatchSyntheticKeyTap('Tab', 'Tab');
-  }, []);
+  const handleToggleBigMap = React.useCallback(() => dispatchSyntheticKeyTap('KeyM', 'm'), []);
+  const handleNextSpectatorTarget = React.useCallback(() => dispatchSyntheticKeyTap('Tab', 'Tab'), []);
 
   const supplyKeyCap = formatKeyCapLabel(keyBindings.quickBuyAmmo, 'O');
   const exchangeKeyCap = formatKeyCapLabel(keyBindings.quickBuyHp, 'H');
@@ -394,7 +385,7 @@ export const ControlHintStrip = React.memo(function ControlHintStrip({
       });
     }
 
-    items.push({
+    if (!handheld || document.fullscreenEnabled) items.push({
       keyCap: 'F11',
       label: isEn ? 'Fullscreen' : '全屏',
       startGroup: items.length > 0,
@@ -417,6 +408,7 @@ export const ControlHintStrip = React.memo(function ControlHintStrip({
     return items;
   }, [
     rightHints,
+    handheld,
     shouldShowCameras,
     allowExtraCameras,
     isSpectator,
@@ -437,7 +429,7 @@ export const ControlHintStrip = React.memo(function ControlHintStrip({
   // exceed the virtual canvas at the minimum HUD scale, covering the M/P buttons.
   const rowRef = React.useRef<HTMLDivElement>(null);
   const [fitScale, setFitScale] = React.useState(1);
-  const baseScale = hudScale < 0.98 ? hudScale : 1;
+  const baseScale = !handheld && hudScale < 0.98 ? hudScale : 1;
   React.useLayoutEffect(() => {
     const row = rowRef.current;
     const footer = row?.parentElement;
@@ -461,6 +453,7 @@ export const ControlHintStrip = React.memo(function ControlHintStrip({
     transformOrigin: 'left center',
   };
 
+  if (handheld && !resolvedLeftHints.length && !resolvedRightHints.length) return null;
   return (
     <footer
       aria-label="Control hints"

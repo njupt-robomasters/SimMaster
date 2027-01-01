@@ -1,36 +1,23 @@
 import type { MjData, MjModel } from 'mujoco-js';
-import { describe, expect, it } from 'vitest';
+import { Quaternion, Vector3 } from 'three';
+import { describe, expect, it, vi } from 'vitest';
+import { physics } from './tunnelVisualProbe';
 import type { DirectControlInput, RenderPropState } from '@/contracts';
 import {
   DEG_TO_RAD,
-  RAD_TO_DEG,
   vec3,
   wrapAngleRad,
   yawFromQuat,
 } from '../../index';
 import { MujocoDirectEngine } from '../MujocoDirectCore';
 import { KinematicFallbackWorld } from '../KinematicFallbackWorld';
-import { loadManifest, loadRealSceneRequest, makeStep } from './physicsFixture';
+import { loadManifest, loadRealSceneRequest, makeStep, rollPitchDegFromQuat } from './physicsFixture';
 import { analyzeContactsAndClampDepenetration } from '../mujocoContactGuard';
 import {
   createEmptyModelBindings,
   createInitialContactGuardState,
 } from '../mujocoWorkerTypes';
 import { ArenaBallisticsCollider } from '../ArenaBallisticsCollider';
-
-function rollPitchDegFromQuat(q: { x: number; y: number; z: number; w: number }): {
-  rollDeg: number;
-  pitchDeg: number;
-} {
-  const { x, y, z, w } = q;
-  const rm6 = 2 * (x * z - w * y);
-  const rm7 = 2 * (y * z + w * x);
-  const rm8 = 1 - 2 * (x * x + y * y);
-  return {
-    rollDeg: Math.atan2(rm7, rm8) * RAD_TO_DEG,
-    pitchDeg: Math.asin(Math.max(-1, Math.min(1, rm6))) * RAD_TO_DEG,
-  };
-}
 
 function makeBaseProps(overrides: Partial<RenderPropState> = {}): RenderPropState {
   return {
@@ -243,40 +230,40 @@ describe('Rigid 4-Wheel Slope Physics vs 2-Wheel Leg Balance Gating', () => {
       const loaded = await sentryEngine.loadScene(req);
       expect(loaded.ok, loaded.error).toBe(true);
 
-      let settledPitchDeg = 0;
-      for (let f = 0; f < 80; f++) {
-        const st = sentryEngine.step(makeStep(0, { dtSec: 0.016 }))!;
-        settledPitchDeg = rollPitchDegFromQuat(st.orientation).pitchDeg;
-      }
-
-      // Inspect MuJoCo base_link body-frame applied torque directly:
-      // subtracting the contact-patch lever-arm compensation (0.085 * fBody) must leave STRICTLY 0 N·m
-      // of balance uprighting torque (NOT 320 * 0.35 ≈ 112 N·m fighting the 20-deg slope!).
-      const internal = sentryEngine as unknown as {
-        data: { xfrc_applied: Float64Array; xmat: Float64Array };
-        bindings: { baseBodyId: number };
-      };
-      const bId = internal.bindings.baseBodyId;
-      const off = bId * 6;
-      const mOff = bId * 9;
-      const rm = internal.data.xmat;
-      const fxW = internal.data.xfrc_applied[off + 0];
-      const fyW = internal.data.xfrc_applied[off + 1];
-      const tauXW = internal.data.xfrc_applied[off + 3];
-      const tauYW = internal.data.xfrc_applied[off + 4];
-      const tauZW = internal.data.xfrc_applied[off + 5];
-
-      const fxBody = rm[mOff + 0] * fxW + rm[mOff + 3] * fyW;
-      const fyBody = rm[mOff + 1] * fxW + rm[mOff + 4] * fyW;
-      const tauXBody = rm[mOff + 0] * tauXW + rm[mOff + 3] * tauYW + rm[mOff + 6] * tauZW;
-      const tauYBody = rm[mOff + 1] * tauXW + rm[mOff + 4] * tauYW + rm[mOff + 7] * tauZW;
-
+      // Compare the applied force and torque at the same instant. The matrix
+      // exposed after integration can reflect a different pose from the one
+      // that supplied the actuator command. Check every substep on the slope.
+      const { mujoco, bindings } = physics(sentryEngine);
+      const original = mujoco.mj_step.bind(mujoco);
+      const root = bindings.rootQposAdr;
+      const off = bindings.baseBodyId * 6;
       const clamp55 = (v: number) => Math.max(-55, Math.min(55, v));
-      const balanceRollTorque = tauXBody - clamp55(fyBody * 0.085);
-      const balancePitchTorque = tauYBody + clamp55(fxBody * 0.085);
-
-      expect(Math.abs(balanceRollTorque)).toBeLessThan(1e-4);
-      expect(Math.abs(balancePitchTorque)).toBeLessThan(1e-4);
+      let maxRollTorque = 0, maxPitchTorque = 0, samples = 0;
+      const observer = vi.spyOn(mujoco, 'mj_step').mockImplementation((model, data) => {
+        const q = data.qpos;
+        const inverse = new Quaternion(q[root + 4], q[root + 5], q[root + 6], q[root + 3]).normalize().invert();
+        const load = data.xfrc_applied;
+        const force = new Vector3(load[off], load[off + 1], 0).applyQuaternion(inverse);
+        const torque = new Vector3(load[off + 3], load[off + 4], load[off + 5]).applyQuaternion(inverse);
+        // Remove the 85 mm contact-patch moment. A rigid chassis must have
+        // zero extra uprighting torque, including while approaching rest.
+        maxRollTorque = Math.max(maxRollTorque, Math.abs(torque.x - clamp55(force.y * 0.085)));
+        maxPitchTorque = Math.max(maxPitchTorque, Math.abs(torque.y + clamp55(force.x * 0.085)));
+        samples++;
+        original(model, data);
+      });
+      let settledPitchDeg = 0;
+      try {
+        for (let f = 0; f < 80; f++) {
+          const st = sentryEngine.step(makeStep(0, { dtSec: 0.016 }))!;
+          settledPitchDeg = rollPitchDegFromQuat(st.orientation).pitchDeg;
+        }
+      } finally {
+        observer.mockRestore();
+      }
+      expect(samples).toBeGreaterThanOrEqual(80);
+      expect(maxRollTorque).toBeLessThan(1e-4);
+      expect(maxPitchTorque).toBeLessThan(1e-4);
       // Chassis naturally rests flush with the 20-deg ramp slope (within ±4 deg) with zero wheel lift!
       expect(Math.abs(settledPitchDeg)).toBeGreaterThan(15.0);
       expect(Math.abs(settledPitchDeg)).toBeLessThan(24.0);

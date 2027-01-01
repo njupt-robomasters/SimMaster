@@ -2,6 +2,9 @@
 #include "base.hpp"
 
 namespace sm {
+#ifdef _WIN32
+std::wstring quoteWindowsArg(const std::wstring &word);
+#endif
 class Child {
 public:
     using Env = std::map<string, string>;

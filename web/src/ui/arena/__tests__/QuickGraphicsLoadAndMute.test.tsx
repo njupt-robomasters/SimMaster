@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import React, { act } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createUiTestRoot } from '@/ui/__tests__/uiTestRoot';
 import type { AssetLoadProgress, RenderStats } from '@/contracts';
+import { assetManager } from '@/assets';
 import { I18nProvider } from '@/i18n';
 import { useAppStore } from '@/store';
 import { GlobalTopChromeView } from '../GlobalTopChromeView';
@@ -25,6 +26,8 @@ vi.mock('@/app/SimMasterRuntime', () => ({
       return () => {};
     },
     bootstrap: () => Promise.resolve(),
+    waitForBootAssetsReady: async () => {},
+    multiplayer: { startLobbyDiscovery: vi.fn() },
     cancelActiveAssetLoad: () => {},
   },
 }));
@@ -33,18 +36,7 @@ import { App } from '@/App';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-let hostEl: HTMLDivElement | null = null;
-let root: Root | null = null;
-
-function mount(node: React.ReactElement, language: 'zh-CN' | 'en-US' = 'zh-CN'): HTMLDivElement {
-  hostEl = document.createElement('div');
-  document.body.appendChild(hostEl);
-  root = createRoot(hostEl);
-  act(() => {
-    root!.render(<I18nProvider language={language}>{node}</I18nProvider>);
-  });
-  return hostEl;
-}
+const { mount, unmount } = createUiTestRoot();
 
 function makeStats(patch: Partial<RenderStats> = {}): RenderStats {
   return {
@@ -68,22 +60,15 @@ beforeEach(() => {
   useAppStore.getState().setLanguage('zh-CN');
 });
 
-afterEach(() => {
-  if (root) {
-    act(() => root!.unmount());
-    root = null;
-  }
-  if (hostEl) {
-    hostEl.remove();
-    hostEl = null;
-  }
+afterEach(async () => {
+  await unmount();
   mockSplashProgress = null;
   useAppStore.getState().resetStore();
   vi.restoreAllMocks();
 });
 
 describe('Part 1: QuickGraphicsPopover strict 3-tier GPU utilization / estimated render load / FPS-only fallback', () => {
-  it('Tier 1: displays GPU XX% when native GPU utilization is provided (takes priority over renderWorkMs)', () => {
+  it('Tier 1: displays GPU XX% when native GPU utilization is provided (takes priority over renderWorkMs)', async () => {
     const stats = makeStats({ fps: 60, frameTimeMs: 16.67, gpuUtilizationPct: 48.4, renderWorkMs: 6.2 });
     expect(resolveGraphicsLoadTelemetry(stats)).toEqual({
       kind: 'gpu',
@@ -92,7 +77,7 @@ describe('Part 1: QuickGraphicsPopover strict 3-tier GPU utilization / estimated
     });
 
     useAppStore.getState().setRenderStats(stats);
-    const container = mount(<QuickGraphicsPopover onClose={() => {}} />);
+    const container = await mount(<QuickGraphicsPopover onClose={() => {}} />);
     expect(container.querySelector('[data-quick-graphics-fps]')?.textContent).toBe('60 FPS');
     expect(container.querySelector('[data-quick-graphics-load]')?.textContent).toBe('GPU 48%');
     expect(container.textContent).not.toContain('16.7 ms');
@@ -150,7 +135,7 @@ describe('Part 1: QuickGraphicsPopover strict 3-tier GPU utilization / estimated
     expect(html).not.toContain('GPU 30%');
   });
 
-  it('Tier 3: hides load & ms completely when neither native GPU % nor real renderWorkMs is available (shows ONLY XX FPS)', () => {
+  it('Tier 3: hides load & ms completely when neither native GPU % nor real renderWorkMs is available (shows ONLY XX FPS)', async () => {
     const unmeasuredStats = makeStats({
       fps: 60,
       frameTimeMs: 16.67,
@@ -165,7 +150,7 @@ describe('Part 1: QuickGraphicsPopover strict 3-tier GPU utilization / estimated
     ).toBeNull();
 
     useAppStore.getState().setRenderStats(unmeasuredStats);
-    const container = mount(<QuickGraphicsPopover onClose={() => {}} />);
+    const container = await mount(<QuickGraphicsPopover onClose={() => {}} />);
     const fpsEl = container.querySelector('[data-quick-graphics-fps]');
     expect(fpsEl?.textContent).toBe('60 FPS');
     expect(container.querySelector('[data-quick-graphics-load]')).toBeNull();
@@ -177,7 +162,10 @@ describe('Part 1: QuickGraphicsPopover strict 3-tier GPU utilization / estimated
 });
 
 describe('Part 2 (App integration): SplashView update notice during silent full-reload-updated', () => {
-  it('passes updateReason and renders amber update notice + clickable asset link even when bootDecision.silent is true', () => {
+  it('shows the update notice and plain asset path even when bootDecision.silent is true', async () => {
+    const readAsset = vi.spyOn(assetManager, 'getText').mockImplementation(async path =>
+      path.endsWith('.json') ? '{}' : '赛场见',
+    );
     mockSplashProgress = {
       phaseLabel: '预加载核心与 RMUC 2027 7V7 赛场',
       bundleId: 'arena_rmuc2027_7v7',
@@ -204,7 +192,9 @@ describe('Part 2 (App integration): SplashView update notice during silent full-
       silent: true,
     });
 
-    const container = mount(<App />);
+    const container = await mount(<App />, null);
+    expect(readAsset).toHaveBeenCalledWith('i18n/zh-CN.json');
+    expect(readAsset).toHaveBeenCalledWith('i18n/splashes.zh-CN.txt');
     const updateNotice = container.querySelector('[data-splash-update-notice]');
     expect(updateNotice).not.toBeNull();
     expect(updateNotice!.textContent).toContain('检测到资源更新');
@@ -223,11 +213,11 @@ describe('Part 3: Top-right muted speaker icon uses clean neutral cool-slate sty
   const FORBIDDEN_MUDDY_COLOR_RE =
     /E8848E|E63946|F4A261|F4C461|D4942A|bg-red|bg-rose|bg-amber|bg-yellow|text-red|text-rose|text-amber|text-yellow/i;
 
-  it('applies crisp neutral cool-slate muted styling with zero red/yellow fill in both Arena and Menu/Settings top-chrome', () => {
+  it('applies crisp neutral cool-slate muted styling with zero red/yellow fill in both Arena and Menu/Settings top-chrome', async () => {
     useAppStore.getState().patchAudioConfig({ enabled: false });
 
     // Arena top-chrome (`showRobotPill: true`)
-    const arenaEl = mount(<GlobalTopChromeView showRobotPill inline />);
+    const arenaEl = await mount(<GlobalTopChromeView showRobotPill inline />);
     const arenaAudioBtn = arenaEl.querySelector<HTMLButtonElement>('[data-top-chrome-audio-btn]');
     const arenaMutedIcon = arenaAudioBtn?.querySelector('[data-muted-speaker-icon]');
     expect(arenaAudioBtn).not.toBeNull();
@@ -237,17 +227,10 @@ describe('Part 3: Top-right muted speaker icon uses clean neutral cool-slate sty
     expect(arenaMutedIcon!.getAttribute('class') ?? '').toContain('text-[#94A3B8]');
     expect(arenaMutedIcon!.getAttribute('class') ?? '').not.toMatch(FORBIDDEN_MUDDY_COLOR_RE);
 
-    act(() => root!.unmount());
-    hostEl!.remove();
-    root = null;
-    hostEl = null;
+    await unmount();
 
     // Main Menu / Settings top-chrome (`showRobotPill: false`)
-    const menuEl = mount(
-      <>
-        <GlobalTopChromeView showRobotPill={false} inline />
-      </>,
-    );
+    const menuEl = await mount(<GlobalTopChromeView showRobotPill={false} inline />);
     const menuAudioBtn = menuEl.querySelector<HTMLButtonElement>('[data-top-chrome-audio-btn]');
     expect(menuAudioBtn).not.toBeNull();
     expect(menuAudioBtn!.className).not.toMatch(FORBIDDEN_MUDDY_COLOR_RE);
@@ -277,8 +260,7 @@ describe('GPU controls in the quick graphics panel', () => {
       ],
     });
     useAppStore.getState().setActiveRenderBackendId('three-webgpu');
-    const container = mount(<QuickGraphicsPopover onClose={() => {}} />);
-    await act(async () => Promise.resolve());
+    const container = await mount(<QuickGraphicsPopover onClose={() => {}} />);
     expect(container.textContent).toContain('光追渲染器');
     expect(container.textContent).not.toContain('本地渲染器');
     expect(container.querySelector('[data-native-render-gpu-section]')).toBeNull();
@@ -319,11 +301,10 @@ describe('GPU controls in the quick graphics panel', () => {
   it.each(['three-webgl2', 'three-webgpu'] as const)('shows the read-only %s device between the backend and FPS rows', async (id) => {
     useAppStore.getState().setActiveRenderBackendId(id);
     const source = id === 'three-webgl2' ? 'WEBGL_debug_renderer_info' : 'GPUDevice.adapterInfo';
-    const container = mount(<QuickGraphicsPopover
+    const container = await mount(<QuickGraphicsPopover
       onClose={() => {}} defaultQualityDetailsOpen
       renderStatsOverride={makeStats({ backendId: id, gpuName: 'Apple M4' })}
     />, 'en-US');
-    await act(async () => Promise.resolve());
     const web = container.querySelector('[data-web-gpu-section]')!;
     expect(web.querySelector('select')).toBeNull();
     expect(web.textContent).toContain('Current GPUApple M4');
@@ -345,8 +326,7 @@ describe('GPU controls in the quick graphics panel', () => {
       useAppStore.getState().setLanguage('zh-CN');
       expect(useAppStore.getState().activeRenderBackendId).toBe('three-webgl2');
       expect(useAppStore.getState().renderStats.backendBadge).toBe('WebGL2');
-      const container = mount(<QuickGraphicsPopover onClose={() => {}} />);
-      await act(async () => Promise.resolve());
+      const container = await mount(<QuickGraphicsPopover onClose={() => {}} />);
       expect(container.querySelector('[data-webgpu-recovery]')?.textContent).toBe('GPU 进程异常退出，已切换至 WebGL2');
       expect(attempt).not.toHaveBeenCalled();
       const tab = Array.from(container.querySelectorAll<HTMLButtonElement>('button[role="tab"]'))
@@ -375,8 +355,7 @@ it('shows an off fallback without overwriting the hardware preference', async ()
   state.setActiveRenderBackendId('render-shm');
   state.patchRenderQuality({ rayTracing: true, planarReflections: true });
   state.setRenderStatus({ ...state.renderStatus, running: true, hwRtCapable: false, rayFallback: 'off' });
-  const container = mount(<QuickGraphicsPopover onClose={() => {}} />);
-  await act(async () => Promise.resolve());
+  const container = await mount(<QuickGraphicsPopover onClose={() => {}} />);
   const tabs = Array.from(container.querySelectorAll<HTMLButtonElement>('button[role=tab]'));
   const hardware = tabs.find(tab => tab.textContent?.trim() === '硬件光追')!;
   expect(hardware.disabled).toBe(true);
@@ -394,7 +373,7 @@ it('uses renderer capabilities for reflection controls, and keeps native resolut
     ...state.renderStatus, running: true, hwRtCapable: true,
     supportsPlanarReflections: false,
   });
-  const container = mount(<QuickGraphicsPopover onClose={() => {}} defaultQualityDetailsOpen />);
+  const container = await mount(<QuickGraphicsPopover onClose={() => {}} defaultQualityDetailsOpen />);
   const selected = () => hardware().closest('[role=tablist]')?.querySelector('[aria-selected=true]')?.textContent?.trim();
   const quality = () => container.querySelector('[data-quality-details-panel]')?.textContent;
   const hardware = () => Array.from(container.querySelectorAll<HTMLButtonElement>('button[role=tab]'))
@@ -414,8 +393,7 @@ it('uses renderer capabilities for reflection controls, and keeps native resolut
   expect(quality()).toContain('多重采样');
   act(() => state.patchRenderQuality({ preset: 'high' }));
   expect(selected()).toBe('硬件光追');
-  act(() => state.setActiveRenderBackendId('three-webgpu'));
-  await act(async () => Promise.resolve());
+  await act(async () => state.setActiveRenderBackendId('three-webgpu'));
   expect(quality()).toContain('渲染分辨率倍率');
   expect(quality()).not.toContain('平面反射');
   expect(selected()).toBe('关闭');
@@ -428,8 +406,7 @@ function preset(container: HTMLElement, label: string) {
 }
 
 it('keeps quality, reflections and imaging controls in their own sections', async () => {
-  const panel = mount(<QuickGraphicsPopover onClose={vi.fn()} defaultQualityDetailsOpen defaultImagingDetailsOpen />);
-  await act(async () => Promise.resolve());
+  const panel = await mount(<QuickGraphicsPopover onClose={vi.fn()} defaultQualityDetailsOpen defaultImagingDetailsOpen />);
   const quality = panel.querySelector('[data-quality-details-panel]')!;
   expect(quality.classList.contains('grid-cols-2')).toBe(false);
   expect(quality.textContent).toMatch(/渲染分辨率倍率.*实时阴影.*多重采样/);
@@ -441,8 +418,7 @@ it('keeps quality, reflections and imaging controls in their own sections', asyn
 it.each([
   ['直播', 'clean', 68], ['图传', 'fpv-link', 82], ['海康', 'hikvision-low-exp', 56],
 ] as const)('restores %s imaging and FOV on re-click and after switching away', async (label, profile, fov) => {
-  const panel = mount(<QuickGraphicsPopover onClose={vi.fn()} defaultImagingDetailsOpen />);
-  await act(async () => Promise.resolve());
+  const panel = await mount(<QuickGraphicsPopover onClose={vi.fn()} defaultImagingDetailsOpen />);
   const state = useAppStore.getState;
   const choose = (value: string) => act(() => preset(panel, value).click());
   choose(label);
@@ -465,8 +441,7 @@ it.each([
 ] as const)('restores %s quality without resetting other groups', async (label, scale, shadows, msaa) => {
   const state = useAppStore.getState;
   state().patchRenderQuality({ cameraFovDeg: 91, bloom: false, planarReflections: false });
-  const panel = mount(<QuickGraphicsPopover onClose={vi.fn()} />);
-  await act(async () => Promise.resolve());
+  const panel = await mount(<QuickGraphicsPopover onClose={vi.fn()} />);
   const choose = (value: string) => act(() => preset(panel, value).click());
   choose(label);
   for (const switchAway of [false, true]) {
@@ -482,8 +457,7 @@ it.each([
 it('reapplies reflection choices even when the active tab masks a saved hardware preference', async () => {
   const state = useAppStore.getState;
   state().patchRenderQuality({ rayTracing: true, planarReflections: false, bloom: false, cameraFovDeg: 74 });
-  const panel = mount(<QuickGraphicsPopover onClose={vi.fn()} />);
-  await act(async () => Promise.resolve());
+  const panel = await mount(<QuickGraphicsPopover onClose={vi.fn()} />);
   expect(preset(panel, '关闭').getAttribute('aria-selected')).toBe('true');
   for (const label of ['关闭', '平面反射', '关闭']) {
     act(() => preset(panel, label).click());

@@ -59,21 +59,6 @@ export function getPlatformSystemUsername(
   return null;
 }
 
-export function getEngineClientKind(): 'electron' | 'browser' {
-  return isElectronShell() ? 'electron' : 'browser';
-}
-
-export function getRuntimePlatformLabel(): string {
-  const bridge = getDesktopBridge();
-  if (bridge?.isElectron) {
-    return `electron-${bridge.platform ?? 'desktop'}`;
-  }
-  if (typeof navigator !== 'undefined' && navigator.platform) {
-    return navigator.platform;
-  }
-  return 'web';
-}
-
 export function hasWebGpuSupport(): boolean {
   return typeof navigator !== 'undefined' && 'gpu' in navigator;
 }

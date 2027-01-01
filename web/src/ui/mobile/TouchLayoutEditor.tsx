@@ -1,4 +1,6 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type PointerEvent } from 'react';
+import { useMobileArena } from '@/mobileArena';
+import { HandheldLayoutEditor } from './HandheldLayoutEditor';
 import {
   ALL_MOBILE_CONTROL_IDS,
   AIM_SENSITIVITY_MAX,
@@ -10,13 +12,19 @@ import {
   WIDGET_SCALE_MIN,
   clampDragPctToViewport,
   mobileTouchLayoutStore,
-  resolveWidgetViewportRect,
   useMobileTouchLayout,
   type MobileTouchControlId,
   type MobileTouchLayoutStore,
-  type MobileTouchWidgetLayout,
-  type ResolvedWidgetRect,
 } from './MobileTouchLayoutConfig';
+import { capturePointer, releasePointer } from './touchPointer';
+import {
+  CHAMFER_PLATE_CLIP,
+  SAFE_AREA_STYLE,
+  useTouchViewport,
+  useTouchWidgets,
+  widgetBoxProps,
+  type ResolvedTouchWidget,
+} from './touchViewport';
 import type { TouchLayoutStore } from './TouchLayoutStore';
 
 export interface TouchLayoutEditorProps {
@@ -38,67 +46,15 @@ interface DragState {
   scale: number;
 }
 
-const SAFE_AREA_STYLE: React.CSSProperties = {
-  paddingTop: 'env(safe-area-inset-top, 0px)',
-  paddingRight: 'env(safe-area-inset-right, 0px)',
-  paddingBottom: 'env(safe-area-inset-bottom, 0px)',
-  paddingLeft: 'env(safe-area-inset-left, 0px)',
-};
-
-const OCTAGON_CLIP =
-  'polygon(22% 0%, 78% 0%, 100% 22%, 100% 78%, 78% 100%, 22% 100%, 0% 78%, 0% 22%)';
-
-const CHAMFER_PLATE_CLIP =
-  'polygon(0 0, calc(100% - 8px) 0, 100% 8px, 100% 100%, 8px 100%, 0 calc(100% - 8px))';
-
-function useEditorViewport(override?: { width: number; height: number }): {
-  width: number;
-  height: number;
-} {
-  const [size, setSize] = useState<{ width: number; height: number }>(() => {
-    if (override) return override;
-    if (typeof window !== 'undefined') {
-      return {
-        width: Math.max(320, window.innerWidth || 844),
-        height: Math.max(240, window.innerHeight || 390),
-      };
-    }
-    return { width: 844, height: 390 };
-  });
-
-  useEffect(() => {
-    if (override) {
-      setSize(override);
-      return;
-    }
-    if (typeof window === 'undefined') return;
-    const onResize = () => {
-      setSize({
-        width: Math.max(320, window.innerWidth || 844),
-        height: Math.max(240, window.innerHeight || 390),
-      });
-    };
-    onResize();
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
-  }, [override?.width, override?.height]);
-
-  return override ?? size;
+export function TouchLayoutEditor(props: TouchLayoutEditorProps) {
+  const handheld = useMobileArena();
+  if (handheld) return props.open ? <HandheldLayoutEditor onClose={props.onClose} viewportSize={props.viewportSize} /> : null;
+  return <TabletLayoutEditor {...props} />;
 }
 
-function getWidgetClipPath(id: MobileTouchControlId): string | undefined {
-  const shape = MOBILE_WIDGET_SPECS[id].shape;
-  if (shape === 'stick') return undefined;
-  if (shape === 'pad' || shape === 'utility' || shape === 'stance') {
-    return CHAMFER_PLATE_CLIP;
-  }
-  return OCTAGON_CLIP;
-}
-
-export function TouchLayoutEditor({
+function TabletLayoutEditor({
   open,
   onClose,
-  store: _legacyStore,
   layoutStore = mobileTouchLayoutStore,
   viewportSize,
 }: TouchLayoutEditorProps) {
@@ -114,7 +70,7 @@ export function TouchLayoutEditor({
     resetActivePresetToDefault,
   } = useMobileTouchLayout(layoutStore);
 
-  const viewport = useEditorViewport(viewportSize);
+  const viewport = useTouchViewport(viewportSize);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<DragState | null>(null);
 
@@ -136,21 +92,11 @@ export function TouchLayoutEditor({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [open, onClose]);
 
-  const resolvedRects = useMemo(() => {
-    const map = {} as Record<MobileTouchControlId, ResolvedWidgetRect>;
-    for (const id of ALL_MOBILE_CONTROL_IDS) {
-      map[id] = resolveWidgetViewportRect(
-        activePreset.widgets[id],
-        viewport.width,
-        viewport.height,
-      );
-    }
-    return map;
-  }, [activePreset.widgets, viewport.width, viewport.height]);
+  const widgets = useTouchWidgets(activePreset.widgets, viewport);
 
   if (!open) return null;
 
-  const selectedWidget: MobileTouchWidgetLayout = activePreset.widgets[selectedId];
+  const selectedWidget = widgets[selectedId];
 
   const readStageBox = () => {
     const stage = stageRef.current;
@@ -163,8 +109,8 @@ export function TouchLayoutEditor({
   };
 
   const handleWidgetPointerDown = (
-    e: React.PointerEvent<HTMLDivElement>,
-    widget: MobileTouchWidgetLayout,
+    e: PointerEvent<HTMLDivElement>,
+    widget: ResolvedTouchWidget,
   ) => {
     e.stopPropagation();
     e.preventDefault();
@@ -174,9 +120,8 @@ export function TouchLayoutEditor({
     setSelectedId(widget.id);
 
     const { left, top } = readStageBox();
-    const resolved = resolvedRects[widget.id];
-    const centerX = left + resolved.cx;
-    const centerY = top + resolved.cy;
+    const centerX = left + widget.rect.cx;
+    const centerY = top + widget.rect.cy;
 
     dragRef.current = {
       id: widget.id,
@@ -186,14 +131,10 @@ export function TouchLayoutEditor({
       scale: widget.scale,
     };
 
-    try {
-      e.currentTarget.setPointerCapture?.(e.pointerId);
-    } catch {
-      // Capture unavailable for synthetic events
-    }
+    capturePointer(e);
   };
 
-  const handleWidgetPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+  const handleWidgetPointerMove = (e: PointerEvent<HTMLDivElement>) => {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== e.pointerId) return;
     e.stopPropagation();
@@ -216,17 +157,11 @@ export function TouchLayoutEditor({
     updateWidget(drag.id, clamped);
   };
 
-  const handleWidgetPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+  const handleWidgetPointerUp = (e: PointerEvent<HTMLDivElement>) => {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== e.pointerId) return;
     e.stopPropagation();
-    try {
-      if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
-        e.currentTarget.releasePointerCapture?.(e.pointerId);
-      }
-    } catch {
-      // Ignore
-    }
+    releasePointer(e);
     dragRef.current = null;
   };
 
@@ -238,17 +173,14 @@ export function TouchLayoutEditor({
       data-active-preset={activePreset.id}
       onContextMenu={(e) => e.preventDefault()}
     >
-      {/* Interactive Drag Canvas */}
       <div
         ref={stageRef}
         className={`relative w-full h-full ${snapToGrid ? 'sm-tactical-grid' : ''}`}
       >
-        {/* Reference Safe-Zone Guides (Top Scoreboard / Bottom-Left Status / Center Aim) */}
         <div className="absolute inset-0 pointer-events-none">
           <div className="absolute left-1/2 top-0 bottom-0 w-px bg-cyan-400/15" />
           <div className="absolute top-1/2 left-0 right-0 h-px bg-cyan-400/15" />
 
-          {/* Top Scoreboard Clear-Zone Outline */}
           <div
             className="absolute top-1 left-1/2 -translate-x-1/2 w-[44%] h-[14%] rounded-b border border-dashed border-cyan-300/20 bg-cyan-950/15 flex items-center justify-center"
             aria-hidden="true"
@@ -256,7 +188,6 @@ export function TouchLayoutEditor({
             <span className="text-[10px] tracking-widest text-cyan-200/40">计分板区</span>
           </div>
 
-          {/* Bottom-Left HP Bar Clear-Zone Outline */}
           <div
             className="absolute left-2 bottom-9 w-[27%] h-[22%] rounded border border-dashed border-cyan-300/20 bg-cyan-950/15 flex items-center justify-center"
             aria-hidden="true"
@@ -265,13 +196,10 @@ export function TouchLayoutEditor({
           </div>
         </div>
 
-        {/* Draggable Tactical Controls */}
         {ALL_MOBILE_CONTROL_IDS.map((id) => {
-          const widget = activePreset.widgets[id];
+          const widget = widgets[id];
           const spec = MOBILE_WIDGET_SPECS[id];
-          const rect = resolvedRects[id];
           const isSelected = id === selectedId;
-          const clipPath = getWidgetClipPath(id);
           const isStick = spec.shape === 'stick';
           const isFire = spec.shape === 'primary';
 
@@ -283,10 +211,7 @@ export function TouchLayoutEditor({
               data-editor-widget-id={id}
               data-selected={isSelected ? 'true' : 'false'}
               data-visible={widget.visible ? 'true' : 'false'}
-              data-rect-left={Math.round(rect.left)}
-              data-rect-top={Math.round(rect.top)}
-              data-rect-right={Math.round(rect.right)}
-              data-rect-bottom={Math.round(rect.bottom)}
+              {...widgetBoxProps(widget, widget.visible ? widget.opacity : 0.28)}
               onClick={() => setSelectedId(id)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' || e.key === ' ') {
@@ -299,14 +224,6 @@ export function TouchLayoutEditor({
               onPointerUp={handleWidgetPointerUp}
               onPointerCancel={handleWidgetPointerUp}
               onLostPointerCapture={handleWidgetPointerUp}
-              style={{
-                left: `${rect.left.toFixed(1)}px`,
-                top: `${rect.top.toFixed(1)}px`,
-                width: `${rect.width}px`,
-                height: `${rect.height}px`,
-                opacity: widget.visible ? widget.opacity : 0.28,
-                ...(clipPath ? { clipPath } : {}),
-              }}
               className={[
                 'absolute cursor-grab active:cursor-grabbing touch-none',
                 'flex flex-col items-center justify-center text-center font-semibold transition-shadow',
@@ -347,7 +264,6 @@ export function TouchLayoutEditor({
           );
         })}
 
-        {/* Compact Floating Inspector & Preset Bar */}
         <div
           className={[
             'absolute left-1/2 -translate-x-1/2 z-30 max-w-[calc(100%-16px)] w-[700px]',
@@ -358,13 +274,11 @@ export function TouchLayoutEditor({
           style={{ clipPath: CHAMFER_PLATE_CLIP }}
           onPointerDown={(e) => e.stopPropagation()}
         >
-          {/* Row 1: Presets & Global Actions */}
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="text-xs font-bold tracking-wider text-cyan-300 mr-1">
               按键布局
             </span>
 
-            {/* One-Click Preset Pills */}
             <div className="flex items-center gap-1" role="group" aria-label="预设方案">
               {presets.map((preset) => {
                 const active = preset.id === activePreset.id;
@@ -389,7 +303,6 @@ export function TouchLayoutEditor({
             </div>
 
             <div className="flex items-center gap-1.5 ml-auto">
-              {/* Snap to Grid Toggle */}
               <button
                 type="button"
                 data-action="toggle-snap"
@@ -405,7 +318,6 @@ export function TouchLayoutEditor({
                 网格吸附
               </button>
 
-              {/* Dock Top / Bottom Switch */}
               <button
                 type="button"
                 data-action="toggle-dock"
@@ -415,7 +327,6 @@ export function TouchLayoutEditor({
                 {dockBottom ? '移至顶部' : '移至底部'}
               </button>
 
-              {/* Reset Default */}
               <button
                 type="button"
                 data-action="reset-default"
@@ -425,7 +336,6 @@ export function TouchLayoutEditor({
                 恢复默认
               </button>
 
-              {/* Save & Close */}
               <button
                 type="button"
                 data-action="done"
@@ -437,7 +347,6 @@ export function TouchLayoutEditor({
             </div>
           </div>
 
-          {/* Row 2: Selected Control Tuning + Aim Sensitivity */}
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 pt-1.5 border-t border-[#26415C]/65 text-[11px]">
             <div className="flex items-center gap-1.5 min-w-[92px]">
               <span className="text-slate-400">当前</span>
@@ -446,7 +355,6 @@ export function TouchLayoutEditor({
               </span>
             </div>
 
-            {/* Scale Slider (0.7x - 1.5x) */}
             <label className="flex items-center gap-1.5 flex-1 min-w-[132px]">
               <span className="text-slate-300 shrink-0">大小</span>
               <input
@@ -466,7 +374,6 @@ export function TouchLayoutEditor({
               </span>
             </label>
 
-            {/* Opacity Slider (20% - 100%) */}
             <label className="flex items-center gap-1.5 flex-1 min-w-[132px]">
               <span className="text-slate-300 shrink-0">透明度</span>
               <input
@@ -486,7 +393,6 @@ export function TouchLayoutEditor({
               </span>
             </label>
 
-            {/* Aim Sensitivity Slider */}
             <label className="flex items-center gap-1.5 flex-1 min-w-[132px]">
               <span className="text-slate-300 shrink-0">灵敏度</span>
               <input
@@ -504,7 +410,6 @@ export function TouchLayoutEditor({
               </span>
             </label>
 
-            {/* Show / Hide Single Button */}
             <button
               type="button"
               data-action="toggle-visible"

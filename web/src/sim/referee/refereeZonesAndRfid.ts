@@ -1,15 +1,9 @@
 import type { Vec3Tuple } from '@/contracts';
+import { advanceZoneProgress } from './fieldProgress';
+import { readFieldCards2027 } from './arenaGeometry2027';
+import { isReservedAerialSeat, RefereeBuffKind, RefereeBuffSource } from './RuleSet2027';
 import {
-  getZonesForArena,
-  hasZoneKind,
-  readRfidCards2027,
-  RefereeBuffKind,
-  RefereeBuffSource,
-  ZoneKind,
-  zoneContainsPoint,
-  type ArenaZone2027,
-} from './RuleSet2027';
-import {
+  canActivateRobot,
   emitRefereeEvent,
   getTeamState,
   isRobotAlive,
@@ -22,12 +16,23 @@ import {
   type RobotInternalState,
 } from './refereeInternalTypes';
 import {
+  getActiveZoneMask,
   isEnemyFortressBuff,
   updateFortressesState,
   updateHighGroundState,
   updateSupply,
   type ZoneFieldCallbacks,
 } from './refereeTerritoriesAndFortress';
+import { grantTerrainExperience, updateTerrain } from './refereeTerrainCrossings';
+import {
+  clearRobotActivations,
+  detectedZones,
+  expireZones,
+  observeZones,
+  removeContinuousEffects,
+} from './refereeZoneActivations';
+
+export { clearRobotActivations };
 
 export function collectSentryAmmo(state: RefereeRuntimeState, robot: RobotInternalState): void {
   if (
@@ -35,8 +40,7 @@ export function collectSentryAmmo(state: RefereeRuntimeState, robot: RobotIntern
     state.rules.arenaId !== 'rmuc2027_7v7' ||
     !isSentryId(robot.id) ||
     !robot.atSupply ||
-    !robot.isOnline ||
-    !isRobotAlive(robot)
+    !canActivateRobot(robot)
   ) {
     return;
   }
@@ -56,169 +60,62 @@ export function collectSentryAmmo(state: RefereeRuntimeState, robot: RobotIntern
   state.onSupplyDelivered?.(robot.id, amount, 0);
 }
 
-export function terrainWindowOpen(first: ZoneKind, elapsed: number): boolean {
-  if (first === ZoneKind.HighlandLow) return elapsed >= 0 && elapsed <= 5 + 1e-8;
-  return (first === ZoneKind.RoadLow || first === ZoneKind.TunnelA || first === ZoneKind.TunnelB)
-    && elapsed >= 0 && elapsed <= 3 + 1e-8;
-}
-
-function updateTerrain(
+function applyZoneEffects(
   state: RefereeRuntimeState,
   r: RobotInternalState,
-  zones: readonly ArenaZone2027[],
-  pos: Vec3Tuple,
-  seven: boolean,
   callbacks: ZoneFieldCallbacks,
 ): void {
-  const localX = r.team === 'red' ? pos.x : -pos.x;
-  const localY = r.team === 'red' ? pos.y : -pos.y;
-  let card: ArenaZone2027 | null = null;
-  let side = 1;
-  const signs = seven ? [1, -1] : [1];
-  for (const sign of signs) {
-    const found = zones.find(
-      (z) => z.route !== 0 && zoneContainsPoint(z, localX * sign, localY * sign, pos.z),
-    );
-    if (found) {
-      card = found;
-      side = sign;
-      break;
-    }
+  removeContinuousEffects(r);
+  updateSupply(state, r, callbacks);
+  if (r.weaknessRemaining > 0) {
+    clearRobotActivations(r);
+    return;
   }
-  if (card === null && r.rfidMask !== 0n) state.crossings.delete(r.id);
-  const prev = state.lastCard.get(r.id);
-  if (prev && prev.side === side && prev.card === card) return;
-  state.lastCard.set(r.id, { side, card });
-  if (!card) return;
+  collectSentryAmmo(state, r);
+  if (state.rules.arenaId !== 'rmuc2027_7v7' || !(r.activeZoneMask & (1 << 10))) return;
+  callbacks.addBuff(r.id, {
+    kind: RefereeBuffKind.Defense,
+    value: 0.5,
+    remainingSeconds: 2,
+    source: 'terrain.SniperPoint',
+    sourceCode: RefereeBuffSource.Highland,
+    isSustainedActive: true,
+  });
+  grantTerrainExperience(state, r, callbacks, 'terrain.SniperPoint', '占领制高点');
+}
 
-  const existing = state.crossings.get(r.id);
-  if (
-    existing &&
-    existing.route === card.route &&
-    existing.side === side &&
-    terrainWindowOpen(existing.first, state.fieldClockSeconds - existing.time)
-  ) {
-    if (card.kind === ZoneKind.TunnelMiddle) {
-      existing.middle = true;
-      return;
-    }
-    let source: string | null = null;
-    if (
-      existing.first === ZoneKind.RoadLow &&
-      card.kind === ZoneKind.RoadHigh &&
-      (state.roadCooldown.get(r.id) ?? 0) <= state.fieldClockSeconds + 1e-8
-    ) {
-      source = 'terrain.RoadCrossing';
-    } else if (existing.first === ZoneKind.HighlandLow && card.kind === ZoneKind.HighGround) {
-      source = 'terrain.HighGroundCrossing';
-    } else if (
-      (existing.first === ZoneKind.TunnelA && card.kind === ZoneKind.TunnelB) ||
-      (existing.first === ZoneKind.TunnelB && card.kind === ZoneKind.TunnelA)
-    ) {
-      // Official 2027 rulebooks:
-      // - RMUL 2027 3V3 §3.3.5.2 & Fig. 3-9: each half has ONLY 2 own-side tunnel RFID cards (no internal
-      //   card under the 350mm lintel); detecting both within 3s without other cards grants 1.5x cooling (60s)
-      //   with NO 25% defense leap variant, NO 50% double-crossing, and NO 300 XP.
-      // - RMUC 2027 7V7 §5.6.4.5 Table 5-27: each tunnel has 3 cards (end / middle / end); skipping the
-      //   middle card (jumping over) grants 25% defense (30s) while passing through middle grants 1.5x cooling (120s).
-      source = existing.middle || !seven ? 'terrain.TunnelPassage' : 'terrain.TunnelCrossing';
-    }
-
-    if (source !== null) {
-      const duration =
-        source === 'terrain.RoadCrossing'
-          ? 5
-          : source === 'terrain.TunnelPassage'
-            ? seven
-              ? 120
-              : 60
-            : 30;
-      let otherMax = 0;
-      for (const b of r.buffs) {
-        if (
-          b.source !== source &&
-          (b.source === 'terrain.RoadCrossing' ||
-            b.source === 'terrain.HighGroundCrossing' ||
-            b.source === 'terrain.TunnelPassage' ||
-            b.source === 'terrain.TunnelCrossing')
-        ) {
-          otherMax = Math.max(otherMax, b.remainingSeconds);
-        }
-      }
-      if (source === 'terrain.RoadCrossing') {
-        state.roadCooldown.set(r.id, state.fieldClockSeconds + 15);
-      }
-      if (source === 'terrain.TunnelPassage') {
-        callbacks.addBuff(r.id, {
-          kind: RefereeBuffKind.CoolingMultiplier,
-          value: 1.5,
-          remainingSeconds: duration,
-          source,
-          sourceCode: RefereeBuffSource.TerrainLeap,
-          isSustainedActive: false,
-        });
-      } else {
+function updateControlZoneActivations(
+  state: RefereeRuntimeState,
+  callbacks: ZoneFieldCallbacks,
+): void {
+  for (const zone of state.controlZones) {
+    zone.redActive = false;
+    zone.blueActive = false;
+    const zoneBit = 1 << (11 + zone.id);
+    for (const r of state.robots.values()) {
+      if (!canActivateRobot(r) || !(r.activeZoneMask & zoneBit)) continue;
+      if (r.team === 'red') zone.redActive = true;
+      else zone.blueActive = true;
+      if (zone.id !== 2) {
         callbacks.addBuff(r.id, {
           kind: RefereeBuffKind.Defense,
           value: 0.25,
-          remainingSeconds: duration,
-          source,
-          sourceCode: RefereeBuffSource.TerrainLeap,
-          isSustainedActive: false,
+          remainingSeconds: 2,
+          source: 'refereeModels.HighGround',
+          sourceCode: RefereeBuffSource.Highland,
+          isSustainedActive: true,
         });
-      }
-      if (seven && otherMax > 0) {
-        callbacks.addBuff(r.id, {
-          kind: RefereeBuffKind.Defense,
-          value: 0.5,
-          remainingSeconds: Math.max(duration, otherMax),
-          source: 'terrain.DoubleCrossing',
-          sourceCode: RefereeBuffSource.TerrainLeap,
-          isSustainedActive: false,
-        });
-      }
-      const category =
-        source === 'terrain.TunnelPassage' || source === 'terrain.TunnelCrossing'
-          ? 'terrain.Tunnel'
-          : source;
-      const awardKey = `${r.id}:${category}`;
-      if (seven && !state.terrainAwards.has(awardKey)) {
-        state.terrainAwards.add(awardKey);
-        callbacks.addExperience(r, 300);
-        const terrainLabelZh =
-          source === 'terrain.RoadCrossing'
-            ? '跨越公路'
-            : source === 'terrain.HighGroundCrossing'
-              ? '跨越高地'
-              : source === 'terrain.TunnelPassage'
-                ? '穿越隧道'
-                : '跨越隧道';
-        emitRefereeEvent(
-          state,
-          'terrain_leap_first',
-          `[#${r.id}] 首次${terrainLabelZh}成功，获得 300 经验`,
-          'success',
-          r.team === 'red' ? 1 : 2,
-        );
       }
     }
   }
+}
 
-  if (
-    card.kind === ZoneKind.RoadLow ||
-    card.kind === ZoneKind.HighlandLow ||
-    card.kind === ZoneKind.TunnelA ||
-    card.kind === ZoneKind.TunnelB
-  ) {
-    state.crossings.set(r.id, {
-      side,
-      route: card.route,
-      first: card.kind,
-      time: state.fieldClockSeconds,
-      middle: false,
-    });
-  } else {
-    state.crossings.delete(r.id);
+export function refreshOccupants(state: RefereeRuntimeState, callbacks: ZoneFieldCallbacks): void {
+  if (state.rules.arenaId === 'rmuc2027_7v7') {
+    updateHighGroundState(state, callbacks);
+    updateFortressesState(state, callbacks);
+  } else if (state.rules.arenaId === 'rmul2027_3v3') {
+    updateControlZoneActivations(state, callbacks);
   }
 }
 
@@ -227,93 +124,40 @@ export function updateFieldState(
   positions: ReadonlyMap<number, Vec3Tuple>,
   callbacks: ZoneFieldCallbacks,
 ): void {
-  if (state.stage === MATCH_STAGE.Paused) return;
-  for (const zone of state.controlZones) {
-    zone.redActive = false;
-    zone.blueActive = false;
-  }
-  const zones = getZonesForArena(state.rules.arenaId);
-  const seven = state.rules.arenaId === 'rmuc2027_7v7';
-
+  if (state.stage === MATCH_STAGE.Paused || state.stage === MATCH_STAGE.Settlement) return;
   for (const r of state.robots.values()) {
-    for (const buff of r.buffs) {
-      if (buff.isSustainedActive) buff.isSustainedActive = false;
-    }
-    r.atSupply = false;
-    r.canBuyHere = false;
-    r.rfidMask = 0n;
-
-    const pos = positions.get(r.id);
-    if (!r.isOnline || !pos) {
+    const pos = r.isOnline ? positions.get(r.id) : undefined;
+    const isRed = r.team === 'red';
+    const sign = isRed ? 1 : -1;
+    const reading = pos
+      ? readFieldCards2027(state.rules.arenaId, pos.x * sign, pos.y * sign, isRed, pos.z)
+      : null;
+    r.rfidMask = reading?.mask ?? 0n;
+    observeZones(r, state.fieldClockSeconds, getActiveZoneMask(state, r));
+    if (r.isOnline && isRobotAlive(r)) applyZoneEffects(state, r, callbacks);
+    if (!reading || !canActivateRobot(r) || isReservedAerialSeat(r.id)) {
       state.crossings.delete(r.id);
       state.lastCard.delete(r.id);
-      continue;
-    }
-
-    const isRed = r.team === 'red';
-    const localX = isRed ? pos.x : -pos.x;
-    const localY = isRed ? pos.y : -pos.y;
-    r.rfidMask = readRfidCards2027(state.rules.arenaId, localX, localY, isRed, pos.z);
-    r.atSupply = (r.rfidMask & 1n) !== 0n;
-
-    if (!isRobotAlive(r)) continue;
-    updateSupply(state, r, callbacks);
-    if (r.weaknessRemaining > 0) continue;
-
-    collectSentryAmmo(state, r);
-    if (seven && (r.rfidMask & (1n << 10n)) !== 0n) {
-      callbacks.addBuff(r.id, {
-        kind: RefereeBuffKind.Defense,
-        value: 0.5,
-        remainingSeconds: 2.0,
-        source: 'terrain.SniperPoint',
-        sourceCode: RefereeBuffSource.Highland,
-        isSustainedActive: true,
-      });
-      const key = `${r.id}:terrain.SniperPoint`;
-      if (!state.terrainAwards.has(key)) {
-        state.terrainAwards.add(key);
-        callbacks.addExperience(r, 300);
-        emitRefereeEvent(
-          state,
-          'terrain_leap_first',
-          `[#${r.id}] 首次占领制高点，获得 300 经验`,
-          'success',
-          r.team === 'red' ? 1 : 2,
-        );
-      }
-    }
-
-    if (state.rules.arenaId !== 'rmul2027_1v1' && state.rules.arenaId !== 'lab_flat') {
-      updateTerrain(state, r, zones, pos, seven, callbacks);
-    }
-
-    for (const z of state.controlZones) {
-      const sign = 1 - z.id * 2;
-      const inZone =
-        z.id === 2
-          ? Math.abs(pos.x) <= 1.5 && Math.abs(pos.y) <= 1.5
-          : hasZoneKind(zones, ZoneKind.Control, pos.x * sign, pos.y * sign, pos.z);
-      if (!inZone) continue;
-      if (isRed) z.redActive = true;
-      else z.blueActive = true;
-      if (z.id !== 2) {
-        callbacks.addBuff(r.id, {
-          kind: RefereeBuffKind.Defense,
-          value: 0.25,
-          remainingSeconds: 2.0,
-          source: 'refereeModels.HighGround',
-          sourceCode: RefereeBuffSource.Highland,
-          isSustainedActive: true,
-        });
-      }
+    } else {
+      updateTerrain(state, r, reading, callbacks);
     }
   }
+  refreshOccupants(state, callbacks);
+}
 
-  if (seven) {
-    updateHighGroundState(state, callbacks);
-    updateFortressesState(state, callbacks);
+/** Called at the end of a referee substep, even when no new position was received. */
+export function expireFieldActivations(state: RefereeRuntimeState, callbacks: ZoneFieldCallbacks): void {
+  let changed = false;
+  for (const r of state.robots.values()) {
+    if (!r.isOnline || !isRobotAlive(r)) continue;
+    // A respawn can complete while a supply card is still in the reader.
+    const newDetection = (detectedZones(r) & ~r.activeZoneMask) !== 0;
+    if (!expireZones(r, state.fieldClockSeconds) && !newDetection) continue;
+    if (newDetection) observeZones(r, state.fieldClockSeconds, getActiveZoneMask(state, r));
+    applyZoneEffects(state, r, callbacks);
+    changed = true;
   }
+  if (changed) refreshOccupants(state, callbacks);
 }
 
 export function advanceControlZonesState(state: RefereeRuntimeState, dt: number): void {
@@ -323,23 +167,8 @@ export function advanceControlZonesState(state: RefereeRuntimeState, dt: number)
       opp.control = Math.max(0, opp.control - dt);
       if (opp.control < 1e-8) opp.control = 0;
     }
-    const red = z.redActive;
-    const blue = z.blueActive;
-    if (red && blue) continue;
-    if (red && z.blueProgress === 0) z.redProgress = Math.min(5, z.redProgress + dt);
-    else if (red && z.blueProgress > 0) z.blueProgress = Math.max(0, z.blueProgress - dt);
-    else if (blue && z.redProgress === 0) z.blueProgress = Math.min(5, z.blueProgress + dt);
-    else if (blue && z.redProgress > 0) z.redProgress = Math.max(0, z.redProgress - dt);
-    else if (z.redProgress > 0 || z.blueProgress > 0) {
-      z.redProgress = Math.max(0, z.redProgress - dt);
-      z.blueProgress = Math.max(0, z.blueProgress - dt);
-    }
-    if (z.redProgress < 1e-6) z.redProgress = 0;
-    if (z.blueProgress < 1e-6) z.blueProgress = 0;
     const prevOwner = z.owner;
-    if (z.redProgress >= 5 - 1e-8) z.owner = 'red';
-    else if (z.blueProgress >= 5 - 1e-8) z.owner = 'blue';
-    else if (z.redProgress === 0 && z.blueProgress === 0) z.owner = null;
+    advanceZoneProgress(z, dt);
     if (z.owner !== null && z.owner !== prevOwner) {
       const zoneName =
         z.id === 0 ? '红方高地控制区' : z.id === 1 ? '蓝方高地控制区' : '中央控制区';

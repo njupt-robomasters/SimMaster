@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Check, Crosshair, RotateCcw, UserPlus, X } from 'lucide-react';
 import type { MatchRobotSnapshot } from '@/contracts';
 import { isReservedAerialSeat } from '@/sim/referee/RuleSet2027';
@@ -14,7 +14,8 @@ import {
 } from '@/sim/referee/refereeCommands';
 import type { ArenaHudMemberInfo, ArenaHudRootProps } from '../hudTypes';
 import type { RosterSlotMeta } from '../hudUtils';
-import type { AnchorPos } from './scoreboardHelpers';
+import { ROBOT_MENU_WIDTH, type AnchorPos } from './scoreboardHelpers';
+import { RobotPenaltyActions } from './RobotPenaltyActions';
 
 export interface RobotContextMenuState {
   refereeOnly?: boolean;
@@ -78,12 +79,12 @@ export function RobotPrecisionRefereeMenu({
   const allowTransfer = member?.canTransferHost && member.isOnline && member.uid && unit?.isOnline;
   return (
     <div
-      className="pointer-events-auto fixed z-50 w-[276px] max-h-[calc(100vh-120px)] overflow-y-auto sm-scroll rounded-[4px] border p-2.5 shadow-2xl"
+      className="pointer-events-auto fixed z-50 max-w-[calc(100vw-20px)] overflow-auto overscroll-contain sm-scroll rounded-[4px] border p-2.5 shadow-2xl"
       style={{
         left: ctxMenu.pos.left,
         top: ctxMenu.pos.top,
-        scale: ctxMenu.pos.scale,
-        transformOrigin: 'top left',
+        width: ROBOT_MENU_WIDTH,
+        maxHeight: `calc(100dvh - ${ctxMenu.pos.top + 10}px)`,
         background: 'rgba(10, 16, 26, 0.97)',
         borderColor: 'rgba(0, 180, 216, 0.58)',
       }}
@@ -164,31 +165,14 @@ export function RobotPrecisionRefereeMenu({
       </div>
 
       {/* 2. Penalty (yellow/red cards) and revive controls */}
-      <div className="mt-2 grid grid-cols-3 gap-1.5 border-t border-[#22344D] pt-2">
-        <button
-          type="button"
-          disabled={isEjected}
-          onClick={() => onRefereeAction?.('yellow-card', robotId)}
-          className="rounded-[3px] border border-[#8F6A2E] bg-[#5C431C] py-1 text-[10.5px] font-bold text-[#E8C37D] hover:brightness-110 disabled:opacity-40"
-        >
-          {unit && unit.yellowCards > 0 ? `黄牌 (${unit.yellowCards}/3)` : '黄牌 5s'}
-        </button>
-        <button
-          type="button"
-          disabled={isEjected}
-          onClick={() => onRefereeAction?.('red-card', robotId)}
-          className="rounded-[3px] bg-[#E03B34] py-1 text-[10.5px] font-bold text-white hover:brightness-110 disabled:opacity-40"
-        >
-          红牌罚下
-        </button>
-        <button
-          type="button"
-          onClick={() => onRefereeAction?.('revive', robotId)}
-          className="rounded-[3px] bg-[#F2F5F8] py-1 text-[10.5px] font-bold text-[#151922] hover:brightness-95"
-        >
-          复活
-        </button>
-      </div>
+      <RobotPenaltyActions
+        key={`${robotId}-${isEjected}`}
+        meta={ctxMenu.meta}
+        ejected={isEjected}
+        yellowCards={unit?.yellowCards ?? 0}
+        onRefereeAction={onRefereeAction}
+        onClose={onClose}
+      />
 
       {/* 3. Level 1-10 quick grid (locked when custom performance override is active) */}
       {ctxMenu.meta.supportsLevel && (
@@ -331,7 +315,7 @@ export function RobotPrecisionRefereeMenu({
               }}
               className="col-span-2 rounded-[3px] border border-[#38BDF8]/65 bg-[#10263B] py-1 text-[10.4px] font-semibold text-[#7CE6FC] hover:brightness-110 cursor-pointer"
             >
-              移交房主
+              {member.transferHostLabel}
             </button>
           )}
         </div>

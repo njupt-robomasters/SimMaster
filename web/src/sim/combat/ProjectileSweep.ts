@@ -10,6 +10,10 @@ import {
   type BallisticsSettings, type CombatTarget, type ProjectileInstance,
 } from './ballisticKinematics';
 import { predictArmorPlateFrame, type PlateWorldFrame } from './combatTargetBuilders';
+import { runeContactMm } from './ArmorDetection';
+
+// RMUC §4.3: the physical disc extends 4 mm beyond its detection area.
+const RUNE_PLATE_RADIUS_M = 0.154;
 
 export interface SweepHit {
   fraction: number;
@@ -79,6 +83,12 @@ function prepareTarget(target: CombatTarget, duration: number): TargetSweep {
 function signedDistance(point: Vec3Tuple, frame: PlateWorldFrame): number {
   const { center, normal } = frame;
   return (point.x - center.x) * normal.x + (point.y - center.y) * normal.y + (point.z - center.z) * normal.z;
+}
+
+/** Break exact half-millimetre ties inward so independent rounding cannot cross a chamfer. */
+function detectorMm(offsetM: number, spanM: number): number {
+  const distance = clamp(offsetM + spanM / 2, 0, spanM);
+  return Math.round(distance * 1000 - Math.sign(offsetM) * 1e-6);
 }
 
 /** One cache per simulation frame. Shared only between shots at the same integer time offset. */
@@ -184,21 +194,18 @@ export class ProjectileSweep {
         const localY = dotVec3(rel, frame.up);
         const isRune = target.kind === 'power-rune-blade';
         if (isRune) {
-          if (localX * localX + localY * localY > 0.155 * 0.155) continue;
+          if (localX * localX + localY * localY > RUNE_PLATE_RADIUS_M ** 2) continue;
         } else {
           // The ball can graze the frame, but only the normal contact point scores.
           const dx = Math.max(0, Math.abs(localX) - ARMOR_SHELL.widthM * 0.5);
           const dy = Math.max(0, Math.abs(localY) - ARMOR_SHELL.heightM * 0.5);
           if (dx * dx + dy * dy > radius * radius) continue;
         }
-        const scores = frontFace && (isRune || insideArmorArea(plate, localX, localY));
+        const runePoint = isRune ? runeContactMm(localX, localY) : undefined;
+        const scores = frontFace && (isRune ? !!runePoint : insideArmorArea(plate, localX, localY));
         // 0x0206 uses the full face's lower left origin. Rune rings use signed centre coordinates.
-        const localXMm = isRune
-          ? Math.round(localX * 1000)
-          : Math.round(clamp(localX + plate.widthM * 0.5, 0, plate.widthM) * 1000);
-        const localYMm = isRune
-          ? Math.round(localY * 1000)
-          : Math.round(clamp(localY + plate.heightM * 0.5, 0, plate.heightM) * 1000);
+        const localXMm = runePoint?.[0] ?? detectorMm(localX, plate.widthM);
+        const localYMm = runePoint?.[1] ?? detectorMm(localY, plate.heightM);
 
         if (frontFace) hitFrontPlateOnTarget = true;
         best = {

@@ -18,6 +18,7 @@ export interface GamepadSampleFrame {
 
 export interface GamepadActionCallbacks {
   onAction?: (action: PlayerActionKind) => void;
+  onRuneButtonChange?: (pressed: boolean) => void;
   onOpenSettings?: () => void;
   onCycleCameraMode?: () => void;
   onActive?: () => void;
@@ -77,6 +78,7 @@ export class GamepadSampler {
   private invertYaw: boolean;
   private invertPitch: boolean;
   private readonly prevButtons = new Map<number, boolean>();
+  private runePad: number | null = null;
 
   constructor(options: GamepadSamplerOptions = {}) {
     this.lookSpeedRadPerSec = options.lookSpeedRadPerSec ?? DEFAULT_GAMEPAD_LOOK_SPEED;
@@ -98,11 +100,20 @@ export class GamepadSampler {
 
   public reset(): void {
     this.prevButtons.clear();
+    // A held rune button must be released before the next match or focus can arm it again.
+  }
+
+  private updateRuneButton(pad: number | null, callbacks: GamepadActionCallbacks): void {
+    if (this.runePad === pad) return;
+    if (this.runePad !== null) callbacks.onRuneButtonChange?.(false);
+    this.runePad = pad;
+    if (pad !== null) callbacks.onRuneButtonChange?.(true);
   }
 
   public sample(dtSec: number, callbacks: GamepadActionCallbacks): GamepadSampleFrame {
     const pad = readGamepadArray().find((g): g is Gamepad => Boolean(g && g.connected));
     if (!pad) {
+      this.updateRuneButton(null, callbacks);
       this.prevButtons.clear();
       return { ...IDLE_GAMEPAD_FRAME };
     }
@@ -129,7 +140,8 @@ export class GamepadSampler {
     const spinTop = btn(2);
     const boostCap = btn(4) || btn(5);
 
-    if (justPressed(3)) callbacks.onAction?.('trigger-power-rune');
+    const rune = btn(3);
+    this.updateRuneButton(rune ? pad.index : null, callbacks);
     if (justPressed(8)) callbacks.onOpenSettings?.();
     if (justPressed(9)) callbacks.onCycleCameraMode?.();
     if (justPressed(12)) callbacks.onAction?.('buy-ammo');
@@ -152,7 +164,7 @@ export class GamepadSampler {
       jump ||
       crouchOrFold ||
       spinTop ||
-      boostCap;
+      boostCap || rune;
     if (anyActive) callbacks.onActive?.();
 
     return {

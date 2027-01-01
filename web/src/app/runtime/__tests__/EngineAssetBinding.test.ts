@@ -1,106 +1,8 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AssetManager } from '@/assets';
-import {
-  LOCAL_ENGINE_PROTOCOL_VERSION, minEngineApiVersion,
-  type EngineAssetPlan, type EngineWelcomePayload, type MatchSnapshot, type RoomMemberView,
-} from '@/contracts';
-import { LocalEngineClient, type EngineWebSocketLike } from '@/net';
+import { describe, expect, it, vi } from 'vitest';
+import type { MatchSnapshot, RoomMemberView } from '@/contracts';
 import { useAppStore } from '@/store';
-import { EngineAssetBinding, EngineAssetSyncError } from '../EngineAssetBinding';
-
-const cleanups: Array<() => void> = [];
-const paths = (plan: EngineAssetPlan) => plan.files.map(f => f.path);
-
-beforeEach(() => {
-  useAppStore.getState().resetStore();
-  useAppStore.setState({ language: 'en-US', arenaId: 'lab_flat', venueId: 'none', selectedProfileId: 'wheel_leg' });
-});
-afterEach(() => {
-  for (const cleanup of cleanups.splice(0)) cleanup();
-  vi.unstubAllGlobals();
-  vi.restoreAllMocks();
-});
-
-async function createContext(options: { local?: boolean; overridden?: boolean; follower?: boolean; entry?: () => AbortSignal | undefined } = {}) {
-  const state = useAppStore.getState();
-  const welcome: EngineWelcomePayload = {
-    protocolVersion: LOCAL_ENGINE_PROTOCOL_VERSION, engineApiVersion: minEngineApiVersion,
-    engineVersion: 'test', enginePid: 1, hostMode: 'standalone', osPlatform: 'linux',
-    assetsLocal: Boolean(options.local), assetsOverridden: options.overridden, assetSession: 'lease-token',
-    capabilities: { ...state.capabilities, localEngineConnected: true },
-    lease: {
-      ...state.lease, isSelfActiveController: !options.follower, activeControllerClientId: options.follower ? 'other' : 'me',
-      leaseEpoch: 1, connectedClientsCount: 1,
-    },
-    sensors: state.sensorsStatus, mcuBoards: [], gpus: [], render: state.renderStatus,
-  };
-  let socket!: TestSocket;
-  class TestSocket implements EngineWebSocketLike {
-    readyState = 1;
-    binaryType = 'arraybuffer';
-    onopen: EngineWebSocketLike['onopen'] = null;
-    onclose: EngineWebSocketLike['onclose'] = null;
-    onerror: EngineWebSocketLike['onerror'] = null;
-    onmessage: EngineWebSocketLike['onmessage'] = null;
-    constructor() {
-      socket = this;
-      queueMicrotask(() => this.onopen?.({}));
-    }
-    send(data: string | ArrayBuffer | Uint8Array): void {
-      const { id, type } = JSON.parse(String(data));
-      if (type === 'engine.hello') this.emit('engine.welcome', welcome, id);
-    }
-    emit(type: string, payload: unknown, id?: string): void {
-      this.onmessage?.({ data: JSON.stringify({ id, type, payload }) });
-    }
-    close(): void { this.readyState = 3; }
-  }
-  const assets = new AssetManager({
-    forceMemory: true,
-    fetchImpl: async () => new Response(readFileSync(resolve(__dirname, '../../../../../assets/manifest.json'), 'utf8')),
-  });
-  if (!options.local) await assets.loadManifest();
-  const engine = new LocalEngineClient({ clientId: 'me', token: 'client-secret', WebSocketImpl: TestSocket });
-  const lifetime = new AbortController();
-  const updateMcuPackage = vi.fn(async (_profile: string, publish: () => Promise<void>) => publish());
-  const binding = new EngineAssetBinding(engine, assets, async () => {}, updateMcuPackage, options.entry);
-  binding.bind(lifetime.signal);
-  const notify = vi.fn();
-  engine.onAssetsCommitted(notify);
-  const plans: EngineAssetPlan[] = [];
-  const commits: EngineAssetPlan[] = [];
-  const uploads: Blob[] = [];
-  const http = vi.fn(async (url: string, init: RequestInit) => {
-    const headers = new Headers(init.headers);
-    expect(headers.get('Authorization')).toBe('Bearer client-secret');
-    expect(headers.get('X-SimMaster-Client')).toBe('lease-token');
-    if (init.method === 'PUT') uploads.push(init.body as Blob);
-    else {
-      const plan = JSON.parse(String(init.body)) as EngineAssetPlan;
-      if (url.endsWith('/plan')) {
-        plans.push(plan);
-        const missing = plan.files.filter(f => f.path.startsWith('imports/')).map(f => f.sha256);
-        return Response.json({ local: welcome.assetsLocal, ready: false, missing });
-      }
-      commits.push(plan);
-    }
-    return new Response(null, { status: 204 });
-  });
-  vi.stubGlobal('fetch', http);
-  cleanups.push(() => { lifetime.abort(); engine.disconnect(); assets.dispose(); });
-  return {
-    engine, binding, notify, plans, commits, uploads, http, updateMcuPackage, assets,
-    connect: async () => state.applyEngineWelcome(await engine.connectToPort(18740)),
-    changeLease: (active: boolean) => {
-      const prev = engine.getControlLease();
-      const lease = { ...prev, isSelfActiveController: active, leaseEpoch: prev.leaseEpoch + 1 };
-      socket.emit('control.leaseChanged', lease);
-      state.setLease(lease);
-    },
-  };
-}
+import { EngineAssetSyncError } from '../EngineAssetBinding';
+import { createContext, paths } from './engineAssetFixture';
 
 describe('Engine scene lifecycle', () => {
   it('keeps an idle controller from preloading the selected robot or room before entry', async () => {
@@ -149,7 +51,8 @@ describe('Engine scene lifecycle', () => {
     useAppStore.getState().setScreen('arena');
     await Promise.all([first, engine.prepareAssets()]);
     expect(commits).toHaveLength(1);
-    expect(paths(commits[0])).toContain('robots/wheel_leg/firmware/up.elf');
+    expect(paths(commits[0])).toContain('robots/wheel_leg/model/robot.glb');
+    expect(paths(commits[0]).some(path => path.includes('/local/'))).toBe(false);
     expect(notify).toHaveBeenCalledOnce();
   });
 
@@ -187,7 +90,7 @@ describe('Engine scene lifecycle', () => {
       .rejects.toThrow('Robot control changed');
     await engine.prepareAssets();
     expect(install).not.toHaveBeenCalled();
-    expect(commits).toEqual([{ files: [] }]);
+    expect(commits).toEqual([{ files: [], localRobotIds: ['wheel_leg'] }]);
   });
 
   it('publishes on arena welcome, map, vehicle, venue and newly occupied profiles only', async () => {
@@ -202,7 +105,8 @@ describe('Engine scene lifecycle', () => {
     expect(paths(commits[1])).toContain('arenas/rmul2027_3v3/field.glb');
     store.setSelectedProfileId('tunnel_sentry');
     await vi.waitFor(() => expect(commits).toHaveLength(3));
-    expect(paths(commits[2])).toContain('robots/tunnel_sentry/firmware/main.elf');
+    expect(paths(commits[2])).toContain('robots/tunnel_sentry/physics/mujoco.xml');
+    expect(paths(commits[2]).some(path => path.includes('/local/'))).toBe(false);
     expect(paths(commits[2])).not.toContain('robots/wheel_leg/robot.json');
     store.setVenueId('default_studio');
     await vi.waitFor(() => expect(commits).toHaveLength(4));
@@ -303,13 +207,14 @@ describe('Engine scene lifecycle', () => {
     await expect(binding.registerArchive('WHEEL_LEG', new Blob(['bad']), files, install)).rejects.toThrow('capitalization');
     expect(install).not.toHaveBeenCalled();
     expect(commits).toHaveLength(1);
-    await binding.registerArchive('wheel_leg', new Blob(['official']), files, install);
-    await binding.registerArchive('wheel_leg', new Blob(['repacked']), new Map(files), install);
+    const body = new Blob(['body']);
+    await binding.registerArchive('wheel_leg', new Blob(['official']), files, install, body);
+    await binding.registerArchive('wheel_leg', new Blob(['repacked']), new Map(files), install, body);
     expect(install).toHaveBeenCalledTimes(2);
     expect(updateMcuPackage).not.toHaveBeenCalled();
     expect(commits).toHaveLength(2);
-    const changed = new Map(files).set('firmware/up.elf', 'replacement');
-    await binding.registerArchive('wheel_leg', new Blob(['new']), changed, install);
+    const changed = new Map(files).set('local/firmware/up.elf', 'replacement');
+    await binding.registerArchive('wheel_leg', new Blob(['new']), changed, install, body);
     expect(updateMcuPackage).toHaveBeenCalledOnce();
     expect(commits).toHaveLength(3);
   });
@@ -377,7 +282,7 @@ describe('Engine scene lifecycle', () => {
     expect(commits).toHaveLength(0);
     changeLease(true);
     await engine.prepareAssets();
-    expect(commits).toEqual([{ files: [] }]);
+    expect(commits).toEqual([{ files: [], localRobotIds: ['wheel_leg'] }]);
   });
 
   it('keeps the pending ZIP in a replacement scene when switching maps during its plan', async () => {

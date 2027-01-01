@@ -204,11 +204,3 @@ export class IdentityService {
 }
 
 export const identityService = new IdentityService();
-
-export const getIdentity = (): LocalIdentityRecord | null => identityService.getIdentity();
-export const createIdentity = (displayName: string): Promise<LocalIdentityRecord> => identityService.createIdentity(displayName);
-export const importIdentityPem = (pem: string, overrideName?: string): Promise<LocalIdentityRecord> =>
-  identityService.importIdentityPem(pem, overrideName);
-export const exportIdentityPem = (record?: PlayerIdentityRecord | null): string | null =>
-  identityService.exportIdentityPem(record);
-export const restoreIdentityFromVault = (): Promise<LocalIdentityRecord | null> => identityService.restoreFromVault();

@@ -1,15 +1,19 @@
 import { strToU8, zipSync } from 'fflate';
 import type { DiagnosticEnvironmentInfo, DiagnosticRuntimeState, EngineLogsBundleResp, AssetCacheSummary, LogRecord, LogStorageStats } from '@/contracts';
 import { formatCompactBrowserVersion } from '@/version';
+import type { LogReadSource } from './logDb';
 import { DiagnosticPrivacy } from './DiagnosticPrivacy';
+import { captureNativeLogs, type EngineCollectionFailure } from './DiagnosticNative';
+import { buildDiagnosticSummaryMarkdown } from './DiagnosticSummary';
 import {
-  type DiagnosticCache, buildDiagnosticSummaryMarkdown, formatEnvironmentBanner,
+  type DiagnosticCache, formatEnvironmentBanner,
   formatFileTimestamp, formatLogEventJsonLine, formatLogLine, redactSensitiveData,
   safeJsonStringify,
 } from './DiagnosticFormatting';
 
 export interface ExportDiagnosticOptions {
   autoDownload?: boolean;
+  engineStatus?: EngineCollectionFailure;
   assetCacheSummary?: AssetCacheSummary;
   runtimeState?: DiagnosticRuntimeState | null;
 }
@@ -48,6 +52,7 @@ function triggerBrowserDownload(blob: Blob, fileName: string): boolean {
 interface DiagnosticInput {
   records: LogRecord[];
   stats: LogStorageStats;
+  source: LogReadSource;
   samples: unknown;
   env: DiagnosticEnvironmentInfo;
   labels?: unknown;
@@ -56,25 +61,24 @@ interface DiagnosticInput {
   engine?: EngineLogsBundleResp | null;
   nowMs: number;
   autoDownload?: boolean;
+  engineStatus?: EngineCollectionFailure;
 }
 
 export function buildDiagnosticBundle({
-  records: rawRecords, stats, samples, env, labels, cache: assetCache, runtimeState,
-  engine: localEngineLogs, nowMs, autoDownload,
+  records: rawRecords, stats, source, samples, env, labels, cache, runtimeState,
+  engine: localEngineLogs, engineStatus, nowMs, autoDownload,
 }: DiagnosticInput): DiagnosticExportResult {
   const exportedAtIso = new Date(Number.isFinite(nowMs) ? nowMs : Date.now()).toISOString();
   const privacy = new DiagnosticPrivacy();
   const runtime = redactSensitiveData(runtimeState);
-  privacy.index(rawRecords, [runtime, labels, localEngineLogs, env, assetCache]);
+  privacy.index(rawRecords, [runtime, labels, localEngineLogs, env, cache, samples]);
+  const assetCache = privacy.value(redactSensitiveData(cache), false);
+  const native = captureNativeLogs(localEngineLogs, engineStatus, privacy);
   const sanitizedRuntimeState = privacy.value(runtime);
   const records = rawRecords.map(record => privacy.record(record));
 
   const envSnapshot: DiagnosticEnvironmentInfo = {
-    ...env,
-    renderBackend: privacy.text(env.renderBackend),
-    gpuName: privacy.text(env.gpuName),
-    userAgent: privacy.text(env.userAgent),
-    platform: privacy.text(env.platform),
+    ...privacy.value(redactSensitiveData(env), false),
     sampledAtIso: exportedAtIso,
     connectionPath: runtime?.room ? privacy.text(env.connectionPath) : 'n/a',
     cachedBundlesCount: assetCache.status === 'ok'
@@ -95,8 +99,10 @@ export function buildDiagnosticBundle({
       exportedAtIso,
       logLevel: stats.currentLevel,
       storageStats: stats,
-      localEngineAttached: Boolean(localEngineLogs),
-      localEngineGeneratedAtIso: localEngineLogs?.generatedAtIso ?? null,
+      frontendStorage: source,
+      localEngineAttached: native.capture.sources.some(s => s.state !== 'empty'),
+      localEngineGeneratedAtIso: native.capture.generatedAtIso,
+      nativeCapture: native.capture,
     },
     2,
   );
@@ -109,64 +115,35 @@ export function buildDiagnosticBundle({
     2,
   );
 
-  const assetCacheJson = safeJsonStringify({
-    ...assetCache,
-    ...(assetCache.status === 'ok' && {
-      bundles: assetCache.bundles.map(bundle => ({ ...bundle, bundleId: privacy.text(bundle.bundleId) })),
-    }),
-    sampledAtIso: exportedAtIso,
-  }, 2);
+  const assetCacheJson = safeJsonStringify({ ...assetCache, sampledAtIso: exportedAtIso }, 2);
 
   const fileEntries: Array<[string, string]> = [
     ['events.jsonl', eventsJsonl],
     ['logs/frontend.log', frontendLogText],
-  ];
-
-  if (localEngineLogs) {
-    fileEntries.push(
-      [
-        'logs/engine.log',
-        typeof localEngineLogs.engineLogText === 'string' ? localEngineLogs.engineLogText : '',
-      ],
-      [
-        'logs/render.log',
-        typeof localEngineLogs.renderLogText === 'string' ? localEngineLogs.renderLogText : '',
-      ],
-      [
-        'logs/mcu.log',
-        typeof localEngineLogs.mcuLogText === 'string' ? localEngineLogs.mcuLogText : '',
-      ],
-    );
-    if (typeof localEngineLogs.desktopLogText === 'string' && localEngineLogs.desktopLogText.length > 0) {
-      fileEntries.push(['logs/desktop.log', localEngineLogs.desktopLogText]);
-    }
-  }
-
-  fileEntries.push(
+    ...native.files,
     ['state/environment.json', environmentJson],
     ['state/runtime-state.json', runtimeStateJson],
     ['state/asset-cache.json', assetCacheJson],
-    ['state/samples.json', safeJsonStringify(privacy.value(samples, false), 2)],
-  );
+    ['state/samples.json', safeJsonStringify(privacy.value(redactSensitiveData(samples), false), 2)],
+  ];
 
-  const includedFiles = ['summary.md', ...fileEntries.map(([name]) => name)];
+  const includedFiles = ['SUMMARY.md', ...fileEntries.map(([name]) => name)];
   const summaryMd = buildDiagnosticSummaryMarkdown({
     exportedAtIso,
     env: envSnapshot,
-    stats,
+    stats, source,
     assetCache,
     runtimeState: sanitizedRuntimeState,
     records,
     includedFiles,
-    localEngineAttached: Boolean(localEngineLogs),
+    capture: native.capture, nativeEvents: native.events,
   });
 
   const files: Record<string, Uint8Array> = {
-    'summary.md': strToU8(summaryMd),
+    'SUMMARY.md': strToU8(summaryMd),
   };
   for (const [name, content] of fileEntries) {
-    files[name] = strToU8(name.startsWith('logs/') && name !== 'logs/frontend.log'
-      ? privacy.text(content) : content);
+    files[name] = strToU8(content);
   }
 
   const zipBytes = zipSync(files, { level: 6 });

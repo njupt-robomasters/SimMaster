@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "appVersion": "0.13.0",
-  "generatedAtIso": "2026-12-31T15:30:47.050Z",
+  "generatedAtIso": "2027-01-01T14:43:29.641Z",
   "maxSingleFileBytes": 20992816,
-  "totalBytes": 95602807,
+  "totalBytes": 95637579,
   "arenas": [
     {
       "id": "rmuc2027_7v7",
@@ -48,7 +48,7 @@
       "labelKey": "assetBundle.core",
       "stage": 0,
       "kind": "core",
-      "totalBytes": 284230,
+      "totalBytes": 289432,
       "fileCount": 23,
       "dependencies": []
     },
@@ -124,37 +124,6 @@
         "shared_arena_textures"
       ]
     },
-    "robot_wheel_leg": {
-      "id": "robot_wheel_leg",
-      "labelKey": "robotPackage.WheelLeggedInfantry",
-      "stage": 1,
-      "kind": "robot",
-      "totalBytes": 11902600,
-      "fileCount": 12,
-      "dependencies": [
-        "core"
-      ]
-    },
-    "robot_tunnel_sentry": {
-      "id": "robot_tunnel_sentry",
-      "labelKey": "robotPackage.TunnelSentry",
-      "stage": 1,
-      "kind": "robot",
-      "totalBytes": 8361373,
-      "fileCount": 11,
-      "dependencies": [
-        "core"
-      ]
-    },
-    "desktop_firmware": {
-      "id": "desktop_firmware",
-      "labelKey": "assetBundle.desktopFirmware",
-      "stage": 2,
-      "kind": "firmware",
-      "totalBytes": 372400,
-      "fileCount": 3,
-      "dependencies": []
-    },
     "audio_menu": {
       "id": "audio_menu",
       "labelKey": "assetBundle.audioMenu",
@@ -186,6 +155,50 @@
       "fileCount": 2,
       "dependencies": [
         "core"
+      ]
+    },
+    "robot_tunnel_sentry": {
+      "id": "robot_tunnel_sentry",
+      "labelKey": "robotPackage.TunnelSentry",
+      "stage": 1,
+      "kind": "robot",
+      "totalBytes": 8383373,
+      "fileCount": 10,
+      "dependencies": [
+        "core"
+      ]
+    },
+    "robot-local:tunnel_sentry": {
+      "id": "robot-local:tunnel_sentry",
+      "labelKey": "robotPackage.TunnelSentry",
+      "stage": 2,
+      "kind": "robot-local",
+      "totalBytes": 165416,
+      "fileCount": 2,
+      "dependencies": [
+        "robot_tunnel_sentry"
+      ]
+    },
+    "robot_wheel_leg": {
+      "id": "robot_wheel_leg",
+      "labelKey": "robotPackage.WheelLeggedInfantry",
+      "stage": 1,
+      "kind": "robot",
+      "totalBytes": 11893106,
+      "fileCount": 11,
+      "dependencies": [
+        "core"
+      ]
+    },
+    "robot-local:wheel_leg": {
+      "id": "robot-local:wheel_leg",
+      "labelKey": "robotPackage.WheelLeggedInfantry",
+      "stage": 2,
+      "kind": "robot-local",
+      "totalBytes": 224048,
+      "fileCount": 3,
+      "dependencies": [
+        "robot_wheel_leg"
       ]
     }
   },
@@ -678,8 +691,8 @@
     },
     {
       "path": "i18n/en-US.json",
-      "sizeBytes": 77010,
-      "sha256": "2bf1ad3448585a9715443c82a16d2327f42a6304c759cbbd17be87676ed7a6f7",
+      "sizeBytes": 79634,
+      "sha256": "f991250cf57d9bde68dabc53b08444a2793b0924ff66ecbf8fa5517e87b8bc13",
       "contentType": "application/json",
       "bundleId": "core",
       "stage": 0,
@@ -696,8 +709,8 @@
     },
     {
       "path": "i18n/zh-CN.json",
-      "sizeBytes": 81794,
-      "sha256": "481baecd6d5faaa95f3bdfa90daef4e4dd514fb386d6b66ae114c46baf756dff",
+      "sizeBytes": 84372,
+      "sha256": "6e39c1f15780faf90300a78c4692fa545758d62142eaba85584166c2e46eef8d",
       "contentType": "application/json",
       "bundleId": "core",
       "stage": 0,
@@ -884,20 +897,20 @@
       "compression": "none"
     },
     {
-      "path": "robots/tunnel_sentry/ecu.json",
-      "sizeBytes": 7490,
-      "sha256": "ba2981011e18a64d158fe950e5287337eeca70a90768eb2880cc2b9fdc877253",
+      "path": "robots/tunnel_sentry/local/ecu.json",
+      "sizeBytes": 7448,
+      "sha256": "3ede34322d0c2591398cbe05c7bb96efc0258353652f923c0c7de5bc644bacbf",
       "contentType": "application/json",
-      "bundleId": "robot_tunnel_sentry",
-      "stage": 1,
+      "bundleId": "robot-local:tunnel_sentry",
+      "stage": 2,
       "compression": "none"
     },
     {
-      "path": "robots/tunnel_sentry/firmware/main.elf",
+      "path": "robots/tunnel_sentry/local/firmware/main.elf",
       "sizeBytes": 157968,
       "sha256": "548b740419f568abf4d9eb7355dfa4f09579b4e76455105fb4f45ae43ad140c8",
       "contentType": "application/octet-stream",
-      "bundleId": "desktop_firmware",
+      "bundleId": "robot-local:tunnel_sentry",
       "stage": 2,
       "compression": "none"
     },
@@ -912,8 +925,8 @@
     },
     {
       "path": "robots/tunnel_sentry/model/robot.glb",
-      "sizeBytes": 8186516,
-      "sha256": "658ec9a12c4b60d69171184431a7e5cb6daf81994e8a63f2c473867011b59a6b",
+      "sizeBytes": 8205280,
+      "sha256": "92c0cbf67fcfd52b17b02c09453c3c03b3cb36df15b3ab4102e9622561d23dfc",
       "contentType": "model/gltf-binary",
       "bundleId": "robot_tunnel_sentry",
       "stage": 1,
@@ -921,8 +934,8 @@
     },
     {
       "path": "robots/tunnel_sentry/physics/collision/base_link_col.stl",
-      "sizeBytes": 13784,
-      "sha256": "6e31aa8c96f581d8aaed243b102fb029f4599fd29561187f8f69857476b14b6b",
+      "sizeBytes": 23984,
+      "sha256": "721f55017e97e0dbd30fff7015493bee62a1848dedaeb4397e0bf891f7f62398",
       "contentType": "model/stl",
       "bundleId": "robot_tunnel_sentry",
       "stage": 1,
@@ -975,8 +988,8 @@
     },
     {
       "path": "robots/tunnel_sentry/physics/mujoco.xml",
-      "sizeBytes": 50692,
-      "sha256": "10ac488ac84f9735bfc059da82b57823fb0d50c87e155f09884d9a368ca65c0b",
+      "sizeBytes": 51056,
+      "sha256": "fa682c8aec9f03ceb02741caa92f8b58f7876a2d00a10cadc9c92c56b77d529a",
       "contentType": "application/xml",
       "bundleId": "robot_tunnel_sentry",
       "stage": 1,
@@ -984,37 +997,37 @@
     },
     {
       "path": "robots/tunnel_sentry/robot.json",
-      "sizeBytes": 5207,
-      "sha256": "33a09d8acea2811a8236f52aa7f5fa9657560e64dc14323055d3d979d7339a14",
+      "sizeBytes": 5369,
+      "sha256": "2d9d7ad3f943352672454e77c163840c28530d4117d935f045e70c7abf4a2f64",
       "contentType": "application/json",
       "bundleId": "robot_tunnel_sentry",
       "stage": 1,
       "compression": "none"
     },
     {
-      "path": "robots/wheel_leg/ecu.json",
-      "sizeBytes": 9669,
-      "sha256": "4e27a604e6430c2abcab01f88ef9266fb92c9fae7fc1f6eb05b9762aa3f0893b",
+      "path": "robots/wheel_leg/local/ecu.json",
+      "sizeBytes": 9616,
+      "sha256": "27a64e28297d83a925c63ac8a361149f4ea03143cfbb1a08383005f92870294f",
       "contentType": "application/json",
-      "bundleId": "robot_wheel_leg",
-      "stage": 1,
-      "compression": "none"
-    },
-    {
-      "path": "robots/wheel_leg/firmware/down.elf",
-      "sizeBytes": 98988,
-      "sha256": "2f26ebe74d60084f589b677a211c353d60e131ad980dc5f49fa3cb8f4995a34c",
-      "contentType": "application/octet-stream",
-      "bundleId": "desktop_firmware",
+      "bundleId": "robot-local:wheel_leg",
       "stage": 2,
       "compression": "none"
     },
     {
-      "path": "robots/wheel_leg/firmware/up.elf",
+      "path": "robots/wheel_leg/local/firmware/down.elf",
+      "sizeBytes": 98988,
+      "sha256": "2f26ebe74d60084f589b677a211c353d60e131ad980dc5f49fa3cb8f4995a34c",
+      "contentType": "application/octet-stream",
+      "bundleId": "robot-local:wheel_leg",
+      "stage": 2,
+      "compression": "none"
+    },
+    {
+      "path": "robots/wheel_leg/local/firmware/up.elf",
       "sizeBytes": 115444,
       "sha256": "844a4e3a60725cdf78fbe691f337b85ec27bdbccf159f828bdc7625623cd7933",
       "contentType": "application/octet-stream",
-      "bundleId": "desktop_firmware",
+      "bundleId": "robot-local:wheel_leg",
       "stage": 2,
       "compression": "none"
     },
@@ -1110,8 +1123,8 @@
     },
     {
       "path": "robots/wheel_leg/robot.json",
-      "sizeBytes": 5679,
-      "sha256": "e78e040965d0f243cd755a6a51cb0e9fb33a961822d66f4624a3b5e7d5df2e05",
+      "sizeBytes": 5854,
+      "sha256": "8d4f6a1292878ade3857cabdfa2b55963d05c38001dd78932f3633c450075bf8",
       "contentType": "application/json",
       "bundleId": "robot_wheel_leg",
       "stage": 1,

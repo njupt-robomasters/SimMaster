@@ -6,28 +6,25 @@ import {
 import {
   canActivateRobot,
   emitRefereeEvent,
-  getLogisticsLambdaForTeam,
   getTeamState,
-  isOutOfCombat,
   isPracticeStage,
   isRobotAlive,
   MATCH_STAGE,
   oppositeTeam,
   stopOutpostRotationState,
   teamIndex,
+  type FieldRewardCallbacks,
   type RefereeBuffState,
   type RefereeRuntimeState,
   type RobotInternalState,
   type TerritoryInternal,
 } from './refereeInternalTypes';
+import { territoryProgressRate } from './fieldProgress';
+import { updateSupply } from './refereeSupply';
+import { nextRuneTransition } from './refereeRuneScoring';
 
-export interface ZoneFieldCallbacks {
-  addBuff: (
-    robotId: number,
-    buff: Omit<RefereeBuffState, 'totalSeconds'> & { totalSeconds?: number },
-  ) => void;
-  addExperience: (robot: RobotInternalState, amount: number) => void;
-}
+export type ZoneFieldCallbacks = FieldRewardCallbacks;
+export { computeHealingRate, friendlyOutpost, updateHealingRate, updateSupply } from './refereeSupply';
 
 export function isFortressShieldBuff(b: RefereeBuffState): boolean {
   return b.sourceCode === RefereeBuffSource.Fortress && b.kind === RefereeBuffKind.Defense;
@@ -38,120 +35,7 @@ export function isEnemyFortressBuff(b: RefereeBuffState): boolean {
 }
 
 export function onFortress(robot: RobotInternalState, half: 'red' | 'blue'): boolean {
-  return canActivateRobot(robot) && (robot.rfidMask & (1n << BigInt(4 + teamIndex(half)))) !== 0n;
-}
-
-export function friendlyOutpost(
-  state: RefereeRuntimeState,
-  robot: RobotInternalState,
-): 'red' | 'blue' | null {
-  for (const t of state.territories) {
-    if (
-      t.kind === RefereeTerritoryKind.Outpost &&
-      t.temporaryOwner === null &&
-      t.fullOwner === robot.team &&
-      (robot.rfidMask & (1n << BigInt(8 + teamIndex(t.team)))) !== 0n
-    ) {
-      return t.team;
-    }
-  }
-  return null;
-}
-
-export function computeHealingRate(
-  state: RefereeRuntimeState,
-  robot: RobotInternalState,
-): number {
-  if (state.rules.arenaId === 'rmuc2027_7v7') {
-    const rate = state.matchElapsed >= 240 - 1e-8 && isOutOfCombat(state, robot) ? 0.25 : 0.1;
-    return robot.maxHp * rate * getLogisticsLambdaForTeam(state, robot.team);
-  }
-  const deficit =
-    getTeamState(state, oppositeTeam(robot.team)).control - getTeamState(state, robot.team).control;
-  return robot.maxHp * (deficit >= 400 ? 0.5 : deficit >= 200 ? 0.33 : 0.25);
-}
-
-export function updateHealingRate(state: RefereeRuntimeState, robot: RobotInternalState): void {
-  for (const buff of robot.buffs) {
-    if (
-      buff.kind !== RefereeBuffKind.Healing ||
-      (buff.sourceCode !== RefereeBuffSource.Supply &&
-        buff.sourceCode !== RefereeBuffSource.OutpostTerritory)
-    ) {
-      continue;
-    }
-    buff.value =
-      computeHealingRate(state, robot) *
-      (buff.sourceCode === RefereeBuffSource.OutpostTerritory ? 0.5 : 1);
-  }
-}
-
-export function updateSupply(
-  state: RefereeRuntimeState,
-  robot: RobotInternalState,
-  callbacks: ZoneFieldCallbacks,
-): void {
-  const seven = state.rules.arenaId === 'rmuc2027_7v7';
-  const atBase = seven && (robot.rfidMask & (1n << BigInt(2 + teamIndex(robot.team)))) !== 0n;
-  const post = friendlyOutpost(state, robot);
-
-  if (robot.weaknessRemaining > 0) {
-    if (!robot.atSupply && !atBase && post === null) return;
-    robot.weaknessRemaining = 0;
-    robot.weaknessTotal = 0;
-    if (!seven || robot.invulnerableFromReadBarRespawn) {
-      const minimum = seven ? 10 : 0;
-      robot.invulnerableRemaining = Math.min(
-        robot.invulnerableRemaining,
-        Math.max(0, minimum - robot.invulnerableElapsed),
-      );
-      if (robot.invulnerableRemaining <= 1e-8) {
-        robot.invulnerableRemaining = 0;
-        robot.invulnerableTotal = 0;
-        robot.invulnerableFromReadBarRespawn = false;
-      } else {
-        robot.invulnerableTotal = minimum;
-      }
-    }
-  }
-
-  robot.canBuyHere =
-    robot.atSupply ||
-    atBase ||
-    post !== null ||
-    (seven && (robot.rfidMask & (1n << 10n)) !== 0n);
-
-  if (atBase) {
-    callbacks.addBuff(robot.id, {
-      kind: RefereeBuffKind.Defense,
-      value: 0.5,
-      remainingSeconds: 2.0,
-      source: 'renderOptionsSchema.Base',
-      sourceCode: RefereeBuffSource.BaseTerritory,
-      isSustainedActive: true,
-    });
-  }
-  if (robot.atSupply) {
-    callbacks.addBuff(robot.id, {
-      kind: RefereeBuffKind.Healing,
-      value: computeHealingRate(state, robot),
-      remainingSeconds: 2.0,
-      source: 'refereeModels.SupplyZone',
-      sourceCode: RefereeBuffSource.Supply,
-      isSustainedActive: true,
-    });
-  }
-  if (post !== null) {
-    callbacks.addBuff(robot.id, {
-      kind: RefereeBuffKind.Healing,
-      value: computeHealingRate(state, robot) / 2,
-      remainingSeconds: 2.0,
-      source: 'terrain.OutpostPoint',
-      sourceCode: RefereeBuffSource.OutpostTerritory,
-      isSustainedActive: true,
-      outpostSide: post,
-    });
-  }
+  return canActivateRobot(robot) && (robot.activeZoneMask & (1 << (4 + teamIndex(half)))) !== 0;
 }
 
 export function updateHighGroundState(
@@ -163,47 +47,34 @@ export function updateHighGroundState(
   }
   for (const t of state.territories) {
     if (t.kind !== RefereeTerritoryKind.Outpost) continue;
-    const hillBit = 1n << BigInt(6 + teamIndex(t.team));
-    const towerBit = 1n << BigInt(8 + teamIndex(t.team));
-    const onHill = (r: RobotInternalState) => canActivateRobot(r) && (r.rfidMask & hillBit) !== 0n;
-
-    let holderStillOn = false;
-    for (const r of state.robots.values()) {
-      if (r.team === t.highGroundHolder && onHill(r)) {
-        holderStillOn = true;
-        break;
-      }
-    }
-    if (!holderStillOn) {
-      let nextHolder: 'red' | 'blue' | null = null;
-      for (const r of state.robots.values()) {
-        if (onHill(r)) {
-          nextHolder = r.team;
-          break;
-        }
-      }
-      t.highGroundHolder = nextHolder;
-    }
-
+    const hillBit = 1 << (6 + teamIndex(t.team));
+    const towerBit = 1 << (8 + teamIndex(t.team));
+    let redHill = false;
+    let blueHill = false;
     t.redActive = false;
     t.blueActive = false;
     for (const r of state.robots.values()) {
       if (!canActivateRobot(r)) continue;
-      if (r.team === t.highGroundHolder && (r.rfidMask & hillBit) !== 0n) {
+      if ((r.activeZoneMask & hillBit) !== 0) {
+        if (r.team === 'red') redHill = true;
+        else blueHill = true;
         callbacks.addBuff(r.id, {
           kind: RefereeBuffKind.Defense,
           value: 0.25,
-          remainingSeconds: 2.0,
+          remainingSeconds: 2,
           source: 'terrain.CentralHighGround',
           sourceCode: RefereeBuffSource.Highland,
           isSustainedActive: true,
         });
-      } else if ((r.rfidMask & towerBit) === 0n) {
+      } else if ((r.activeZoneMask & towerBit) === 0) {
         continue;
       }
       if (r.team === 'red') t.redActive = true;
       else t.blueActive = true;
     }
+    // V1.1.0 §5.6.4.4 allows both teams on the same hill. This legacy
+    // single-team display field is meaningful only when one team is alone.
+    t.highGroundHolder = redHill === blueHill ? null : redHill ? 'red' : 'blue';
   }
 }
 
@@ -218,14 +89,32 @@ export function releaseFortressState(
   state.fortressOwner[teamIndex(owner.team)] = null;
 }
 
-function refreshReserveAmmo(state: RefereeRuntimeState, owner: RobotInternalState): void {
-  const i = teamIndex(owner.team);
-  const t = getTeamState(state, owner.team);
-  const damage = state.rules.baseHp - t.minimumBaseHp;
-  owner.ammoReserve = Math.max(
-    0,
-    Math.min(500, 100 + Math.floor(damage / 15)) - state.fortressSpent[i],
-  );
+/** 0x0208 reports the team pool. Only the active defender can spend it. */
+export function getFortressAmmo(state: RefereeRuntimeState, team: 'red' | 'blue'): number {
+  if (state.rules.arenaId !== 'rmuc2027_7v7') return 0;
+  const damage = state.rules.baseHp - getTeamState(state, team).minimumBaseHp;
+  const capacity = Math.min(500, 100 + Math.floor(damage / 15));
+  return Math.max(0, capacity - state.fortressSpent[teamIndex(team)]);
+}
+
+function allowsEnemyFortress(state: RefereeRuntimeState, post: TerritoryInternal): boolean {
+  return (post.temporaryOwner ?? post.fullOwner) !== post.team &&
+    (isPracticeStage(state) || state.matchElapsed >= 180 - 1e-8);
+}
+
+/** A robot in the queue can read the card without owning the one defender slot. */
+export function getActiveZoneMask(state: RefereeRuntimeState, robot: RobotInternalState): number {
+  if (!canActivateRobot(robot) || state.stage === MATCH_STAGE.Settlement) return 0;
+  let mask = robot.activeZoneMask;
+  if (!(mask & 0x30)) return mask;
+  const index = teamIndex(robot.team);
+  if (state.fortressOwner[index] !== robot.id) mask &= ~(1 << (4 + index));
+  const enemyBit = 1 << (5 - index);
+  if (mask & enemyBit) {
+    const post = state.territories.find(t => t.kind === RefereeTerritoryKind.Outpost && t.team !== robot.team);
+    if (!post || !allowsEnemyFortress(state, post)) mask &= ~enemyBit;
+  }
+  return mask;
 }
 
 export function updateFortressesState(
@@ -250,8 +139,7 @@ export function updateFortressesState(
     const i = teamIndex(side);
     const controller = post.temporaryOwner ?? post.fullOwner;
     const active = controller !== side;
-    const enemyAllowed =
-      controller !== side && (isPracticeStage(state) || state.matchElapsed >= 180 - 1e-8);
+    const enemyAllowed = allowsEnemyFortress(state, post);
 
     const sector = state.territories.find(
       (t) => t.team === side && t.kind === RefereeTerritoryKind.Base,
@@ -261,9 +149,8 @@ export function updateFortressesState(
       sector.blueActive = false;
       for (const r of state.robots.values()) {
         if (!canActivateRobot(r)) continue;
-        const onBase = (r.rfidMask & (1n << BigInt(2 + i))) !== 0n;
-        const onF = (r.team === side ? active : enemyAllowed) && onFortress(r, side);
-        if (!onBase && !onF) continue;
+        // RMUC 2027 Table 5-21. A fortress opens armor independently.
+        if (!(r.activeZoneMask & (1 << (2 + i)))) continue;
         if (r.team === 'red') sector.redActive = true;
         else sector.blueActive = true;
       }
@@ -273,9 +160,8 @@ export function updateFortressesState(
     const prevOwnerId = state.fortressOwner[i];
     if (prevOwnerId !== null && prevOwnerId !== owner?.id) {
       const previous = state.robots.get(prevOwnerId);
-      if (previous && (!active || owner !== null || !canActivateRobot(previous))) {
-        releaseFortressState(state, previous);
-      }
+      if (previous) releaseFortressState(state, previous);
+      else state.fortressOwner[i] = null;
     }
 
     if (owner) {
@@ -307,28 +193,14 @@ export function updateFortressesState(
             ),
         );
       }
-      refreshReserveAmmo(state, owner);
+      owner.ammoReserve = getFortressAmmo(state, owner.team);
     }
 
-    if (!enemyAllowed) {
-      for (const enemy of state.robots.values()) {
-        if (enemy.team !== side) {
-          enemy.buffs = enemy.buffs.filter((b) => !isEnemyFortressBuff(b));
-        }
-      }
-      continue;
-    }
-
-    if ((state.openBaseMask & (1 << i)) !== 0) {
-      for (const enemy of state.robots.values()) {
-        if (enemy.team !== side) {
-          enemy.buffs = enemy.buffs.filter((b) => !isEnemyFortressBuff(b));
-        }
-      }
-      continue;
-    }
     for (const r of state.robots.values()) {
-      if (r.team !== side && onFortress(r, side)) {
+      if (r.team === side) continue;
+      if (!enemyAllowed || (state.openBaseMask & (1 << i)) !== 0 || !onFortress(r, side)) {
+        r.buffs = r.buffs.filter((b) => !isEnemyFortressBuff(b));
+      } else {
         callbacks.addBuff(r.id, {
           kind: RefereeBuffKind.Vulnerability,
           value: 1.0,
@@ -342,8 +214,40 @@ export function updateFortressesState(
   }
 }
 
+/** Both transfers in RMUC 2027 Table 5-22 use the same contest rules. */
+function territoryRate(state: RefereeRuntimeState, t: TerritoryInternal): -1 | 0 | 1 {
+  // In the practice sandbox a destroyed station rebuilds without a second player.
+  if (!t.redActive && !t.blueActive && t.kind === RefereeTerritoryKind.Outpost &&
+      t.temporaryOwner === t.fullOwner && isPracticeStage(state)) return 1;
+  return territoryProgressRate(t.temporaryOwner ?? t.fullOwner, t.redActive, t.blueActive);
+}
+
 export function splitAtFieldBoundary(state: RefereeRuntimeState, step: number): number {
   let s = step;
+  for (const r of state.robots.values()) {
+    for (const deadline of r.zoneGrace.values()) {
+      const remaining = deadline - state.fieldClockSeconds;
+      if (remaining > 1e-8) s = Math.min(s, remaining);
+    }
+    if (r.captureSeconds > 0 && r.captureSeconds < 10 - 1e-8 &&
+        r.buffs.some(b => isEnemyFortressBuff(b) && b.isSustainedActive)) {
+      s = Math.min(s, 10 - r.captureSeconds);
+    }
+  }
+  for (const z of state.controlZones) {
+    if (z.redActive && z.blueActive) continue;
+    const own = z.redActive ? z.redProgress : z.blueProgress;
+    const other = z.redActive ? z.blueProgress : z.redProgress;
+    const boundary = z.redActive || z.blueActive
+      ? other > 0 ? other : 5 - own
+      : z.owner === null ? 0 : Math.max(own, other);
+    if (boundary > 1e-8) s = Math.min(s, boundary);
+  }
+  if (state.rules.arenaId !== 'rmuc2027_7v7') return s;
+  for (const side of state.runes) {
+    const boundary = nextRuneTransition(side);
+    if (boundary > 1e-8) s = Math.min(s, boundary);
+  }
   if (state.stage === MATCH_STAGE.InProgress && state.matchElapsed < 180 - 1e-8) {
     s = Math.min(s, 180 - state.matchElapsed);
   }
@@ -352,13 +256,7 @@ export function splitAtFieldBoundary(state: RefereeRuntimeState, step: number): 
   }
   for (const t of state.territories) {
     const progress = t.temporaryOwner !== null ? t.fullControlProgress : t.captureProgress;
-    if (progress <= 0 || progress >= 5 - 1e-8) continue;
-    const activeFor = (side: 'red' | 'blue') => (side === 'red' ? t.redActive : t.blueActive);
-    const progressing =
-      t.temporaryOwner !== null
-        ? !activeFor(t.temporaryOwner)
-        : !activeFor(t.fullOwner) && activeFor(oppositeTeam(t.fullOwner));
-    if (progressing) s = Math.min(s, 5 - progress);
+    if (progress > 0 && progress < 5 - 1e-8 && territoryRate(state, t) === 1) s = Math.min(s, 5 - progress);
   }
   return s;
 }
@@ -446,23 +344,18 @@ export function advanceTerritoriesState(
 
   for (let idx = state.territories.length - 1; idx >= 0; idx--) {
     const t = state.territories[idx];
-    const activeFor = (side: 'red' | 'blue') => (side === 'red' ? t.redActive : t.blueActive);
+    const rate = territoryRate(state, t);
+    if (!rate) continue;
     if (t.temporaryOwner !== null) {
-      t.fullControlProgress = activeFor(t.temporaryOwner) ? 0 : t.fullControlProgress + dt;
+      t.fullControlProgress = Math.max(0, t.fullControlProgress + rate * dt);
       if (t.fullControlProgress >= 5 - 1e-8) {
         setFullControl(state, t, oppositeTeam(t.temporaryOwner), callbacks);
       }
       continue;
     }
-    if (t.redActive && t.blueActive) continue;
-    const attacker = oppositeTeam(t.fullOwner);
-    if (!activeFor(attacker)) {
-      t.captureProgress = Math.max(0, t.captureProgress - dt);
-      continue;
-    }
-    t.captureProgress += dt;
+    t.captureProgress = Math.max(0, t.captureProgress + rate * dt);
     if (t.captureProgress < 5 - 1e-8) continue;
-    t.temporaryOwner = attacker;
+    t.temporaryOwner = oppositeTeam(t.fullOwner);
     t.captureProgress = 0;
     if (t.kind === RefereeTerritoryKind.Outpost) {
       onOutpostChanged(state, t, false, callbacks);

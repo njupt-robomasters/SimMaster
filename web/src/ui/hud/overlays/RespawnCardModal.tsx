@@ -2,6 +2,7 @@ import React from 'react';
 import type { SupportedLanguage } from '@/i18n';
 import type { PlayerActionKind } from '@/contracts';
 import type { SupplyModalMode } from '../hudTypes';
+import { HandheldRespawnActions } from '@/ui/handheld/HandheldRespawnActions';
 
 export interface TacticalChamferModalProps {
   width: number;
@@ -13,11 +14,15 @@ export interface TacticalChamferModalProps {
 }
 
 export interface RespawnCardModalProps {
+  handheld?: boolean;
   language?: SupportedLanguage;
+  confirmKey?: string;
+  buybackKey?: string;
   isPractice?: boolean;
   paused?: boolean;
   is7v7: boolean;
   timedRespawn: boolean;
+  automaticRespawn?: boolean;
   respawnCost: number;
   respawnRemaining: number;
   respawnReady: boolean;
@@ -64,11 +69,15 @@ export function TacticalChamferModal({
 
 /** Respawn countdown and confirmation modal (free respawn or immediate gold buyout). */
 export function RespawnCardModal({
+  handheld = false,
   language = 'zh-CN',
+  confirmKey = 'Y',
+  buybackKey = 'F1',
   isPractice = false,
   paused = false,
   is7v7,
   timedRespawn,
+  automaticRespawn = false,
   respawnCost,
   respawnRemaining,
   respawnReady,
@@ -81,6 +90,7 @@ export function RespawnCardModal({
   const eliminated = !isPractice && !timedRespawn;
   const title = eliminated ? (en ? 'Eliminated' : '已阵亡')
     : paused ? (en ? 'Match paused' : '比赛暂停')
+    : automaticRespawn ? (en ? 'Auto respawn' : '自动复活')
     : respawnReady ? (en ? 'Ready to respawn' : '复活读条完成')
     : (en ? 'Respawning' : '复活中');
   const freeHint = isPractice
@@ -91,10 +101,10 @@ export function RespawnCardModal({
         : '免费复活后至少无敌 10 秒，返回己方补给区、前哨站或基地解除虚弱')
       : (en
         ? 'Return to your supply zone to end weakness and invincibility.'
-        : '免费复活后返回己方补给区解除虚弱与无敌');
+        : '自动复活后返回己方补给区解除虚弱与无敌');
   return (
     <div
-      className="pointer-events-none fixed inset-0 z-[8] flex items-center justify-center p-4"
+      className={`pointer-events-none fixed inset-0 z-[8] flex items-center justify-center ${handheld ? 'hh-respawn' : 'p-4'}`}
       style={{ background: 'radial-gradient(ellipse at center, #777B7F 0%, #55595D 65%, #292E33 100%)' }}
       data-respawn-screen
     >
@@ -105,7 +115,7 @@ export function RespawnCardModal({
         ariaLabel={eliminated ? title : en ? 'Respawn' : '复活确认'}
         dataAttr="respawn-card"
       >
-        <div className="flex flex-col gap-[16px]">
+        <div className={`flex flex-col ${handheld ? 'gap-2.5' : 'gap-[16px]'}`}>
           <div className="flex items-center justify-center gap-2.5">
             <span className="text-[22px] font-bold text-[#F4F8FC]">
               {title}
@@ -123,7 +133,12 @@ export function RespawnCardModal({
                 style={{ width: `${respawnPct.toFixed(1)}%` }}
               />
             </div>
-            <div className="grid grid-cols-2 gap-3.5">
+            {!automaticRespawn && handheld && (
+              <HandheldRespawnActions key={`${canBuyImmediateRespawn}-${respawnCost}`}
+                language={language} respawnReady={respawnReady} canBuyImmediateRespawn={canBuyImmediateRespawn}
+                respawnCost={respawnCost} onPlayerAction={onPlayerAction} onModalChange={onModalChange} />
+            )}
+            {!automaticRespawn && !handheld && <div className="grid grid-cols-2 gap-3.5">
               {is7v7 && (
                 <button
                   type="button"
@@ -135,7 +150,7 @@ export function RespawnCardModal({
                   }}
                   className="h-[40px] cursor-pointer rounded-[4px] border border-[#D8A73C] bg-[#36280E] px-3 text-[13.5px] font-bold text-[#FFE599] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-42"
                 >
-                  <span>{en ? 'Buyback [F1]' : '买活[ F1 ]'}</span>
+                  <span>{en ? `Buyback [${buybackKey}]` : `买活[ ${buybackKey} ]`}</span>
                   <span className="ml-1.5 font-mono text-[11.5px] opacity-85">({respawnCost} {en ? 'gold' : '金币'})</span>
                 </button>
               )}
@@ -149,9 +164,9 @@ export function RespawnCardModal({
                 }}
                 className={`h-[40px] cursor-pointer rounded-[4px] border border-[#3AD684] bg-[#18382C] px-3 text-[13.5px] font-bold text-[#E8FFF4] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-42 ${is7v7 ? '' : 'col-span-2'}`}
               >
-                {timedRespawn ? (en ? 'Free respawn [Y]' : '免费复活[ Y ]') : (en ? 'Respawn [Y]' : '确认复活[ Y ]')}
+                {timedRespawn ? (en ? `Free respawn [${confirmKey}]` : `免费复活[ ${confirmKey} ]`) : (en ? `Respawn [${confirmKey}]` : `确认复活[ ${confirmKey} ]`)}
               </button>
-            </div>
+            </div>}
             <div className="flex items-start gap-2.5 rounded-[4px] border border-[#334A62] bg-[#182434]/35 px-3 py-2.5">
               <span className="mt-0.5 shrink-0 rounded-[3px] bg-[#E88A2E] px-1.5 py-0.5 text-[10.5px] font-black text-[#10141B]">
                 {en ? 'Tip' : '提示'}

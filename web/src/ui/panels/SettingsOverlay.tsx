@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import { useEffect } from 'react';
 import type { RoomDirectoryEntry } from '@/contracts';
 import type { AppScreen } from '@/contracts/SessionPersistenceTypes';
 import { useAppStore } from '@/store';

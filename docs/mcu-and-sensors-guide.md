@@ -6,9 +6,11 @@
 
 **桌面端**自动连接内置引擎，使用随机回环端口和私有凭据，与独立引擎互不干扰。
 
-**浏览器**可连接[独立引擎](specs/MCU-DESKTOP.md#浏览器配合独立引擎)。先打开网页版，再从解压目录运行 `.\SimMaster.Engine.exe`（Windows）或 `./SimMaster.Engine`（Linux / macOS）。点击网页主菜单的「连接本地引擎」，看到「引擎已连接」后继续在当前页操作。
+**浏览器**可连接[独立引擎](engine-cli.md)。首次使用时，在解压目录双击 `SimMaster.Engine.exe`（Windows）、`SimMaster.Engine`（Linux）或 `SimMaster Engine.app`（macOS），登记当前路径并打开网页版。也可在终端使用 `.\SimMaster.Engine.exe serve` 或 `./SimMaster.Engine serve` 单独启动服务。
 
-- 默认仅监听 `127.0.0.1`，从 `18740` 到 `18744` 顺次尝试。指定 `--port <N>` 时只尝试该端口。网页仅在上述五个端口查找本机引擎。
+在网页主菜单点「连接本地引擎」。已登记的引擎可由网页唤起。若浏览器阻止打开应用，手动启动后点「重新检测引擎」。
+
+- 默认仅监听 `127.0.0.1`，从 `18740` 到 `18744` 顺次尝试。通过 `--port` 指定其他端口或范围时，在「手动连接引擎」中填写 `127.0.0.1:实际端口`，本机回环无需配对。
 - 终端显示的本机地址可查看连接数或退出引擎。连续 30 秒没有客户端和活跃外设时自动退出。需要长时间等待时，启动命令加 `--keep-alive`。
 - 同一引擎只有一个主控。其他网页可跟随或接管。看到「请升级本地引擎」时，请下载与网页匹配的新版本。
 
@@ -18,17 +20,19 @@
 
 - **断网前**，在「系统设置 → 常规与缓存 → 资源缓存」点击「下载全部」，等到「已全部缓存」。断网后保持该网页打开。若要离线重新打开网页，可提前在源码仓库构建 Web，保留仓库的 `assets/`，在仓库根目录用 `./SimMaster.sh web --dir build/web`（Windows 用 `.\SimMaster.ps1 web --dir build/web`）启动。
 - **已有完整资产时**，启动前将同版本的完整 `assets/` 放到 `SimMaster.Engine` 旁，或用 `--assets-dir <目录>` 指定。检测到 `manifest.json` 后引擎直接读取官方资产，请保留清单中的文件。浏览器仍需自己的网页资源。
-- **没有本地资产时**，主控浏览器按需同步当前赛场、战车和固件。引擎按 SHA-256 列出缺失文件，浏览器从缓存读取并上传。未缓存的文件需先从网页的资源来源获取。
+- **没有本地资产时**，主控浏览器按需同步当前赛场和车体。启用单片机仿真时才同步自己驾驶车型的电控配置和固件。引擎按 SHA-256 列出缺失文件，浏览器从缓存读取并上传。未缓存的文件需先从网页的资源来源获取。
 
-无论是否提供本地资产，导入的自定义战车 ZIP 都按需同步，不改写原件。引擎和渲染器共用已校验的本地资源，不从外网下载资产。
+「下载全部」会缓存官方本机扩展。默认预热、预览、直控和观战都不主动下载它。工业相机与雷达使用车体挂点。
+
+导入[自定义战车 ZIP](robot-package-guide.md) 后，直控只向引擎同步车体。需要单片机仿真时，选择带 `local/ecu.json` 和 `local/firmware/` 的包，此时所连接的引擎会收到完整 ZIP。房间成员不接收战车文件。引擎与渲染器共用已校验的本地资源，不从外网下载资产。
 
 ### 局域网配对
 
 仅在可信网络中使用，调试流量为明文。默认关闭，桌面内置引擎不提供此入口。
 
-1. 在引擎所在电脑用网页版连接独立引擎。主控打开「系统设置 → 工具与网络 → 引擎 · 局域网调试」，点击「开启」，查看地址和配对口令。也可启动时加 `--allow-lan`，在本机主控网页读取。
-2. 在另一台电脑用尚未连接引擎的浏览器打开同一设置，填入显示的 `IPv4:端口` 和完整口令，点击「连接」。需要控制时先接管。使用 OpenOCD 或 USB/IP 时，保留该机网页连接，并使用已启用的对应外设端口。
-3. 调试结束后，在引擎所在电脑点击「关闭」。即使已让出控制权也能关闭。关闭会断开跨机连接并撤销口令。
+1. 在引擎所在电脑用网页版连接独立引擎。主控在主菜单打开「引擎已连接」，在「局域网配对」中点击「开启配对」，查看地址和配对口令。也可启动时加 `--allow-lan`，在本机主控网页读取。
+2. 在另一台电脑用尚未连接引擎的浏览器点击主菜单「连接本地引擎」，展开「手动连接引擎」，填入显示的 `IPv4:端口` 和完整口令，点击「连接」。需要控制时先接管。使用 OpenOCD 或 USB/IP 时，保留该机网页连接，并使用已启用的对应外设端口。
+3. 调试结束后，在引擎所在电脑点击「关闭配对」。即使已让出控制权也能关闭。关闭会断开跨机连接并撤销口令。
 
 浏览器若限制 HTTPS 页面连接局域网明文服务，可在第二台电脑用本机 HTTP 预览打开网页。自建网页来源需在引擎启动时用 `--allow-origin <来源>` 明确允许，来源应包含协议、主机和非默认端口。本机回环来源与官方站点已获允许。`SimMaster.sh web --lan` 只开放网页预览，不开启引擎配对。
 
@@ -57,7 +61,7 @@ macOS arm64 的桌面包支持原生 MuJoCo、虚拟 SWD、GDB 和实时示波�
 
 板卡每 `1 ms` 与进程内原生 MuJoCo 锁步同步，VT13 每 `14 ms` 投递 21 字节遥控帧。可在面板实时调节轮地摩擦（默认 `0.90`）、电池开路电压（默认 `25.2 V`）、电池内阻（默认 `40 mΩ`）、超电开关、无限功率模式及弹速极差/弹道散布。
 
-遥控器按键用途显示在 `F10` 窗口相应控件旁，固件键盘操作只列于左下底栏。两处均按随车 `ecu.json` 的 `firmwareControls` 更新。切回游戏直控后底栏恢复个人键位。按默认键位，`R` 同时受房间的扶正规则控制。单独测试固件掉头时先关闭「允许一键扶正」。
+遥控器按键用途显示在 `F10` 窗口相应控件旁，固件键盘操作只列于左下底栏。两处均按随车 `local/ecu.json` 的 `firmwareControls` 更新。切回游戏直控后底栏恢复个人键位。按默认键位，`R` 同时受房间的扶正规则控制。单独测试固件掉头时先关闭「允许一键扶正」。
 
 ### 100 Hz 调试示波器
 
@@ -125,7 +129,7 @@ macOS arm64 的桌面包支持原生 MuJoCo、虚拟 SWD、GDB 和实时示波�
 
 ### 2. USB 虚拟串口（USB/IP `1-2`）
 
-- 对应 `ecu.json` 声明的板端 `CDC1` / `CDC2` 端点，经 Linux `cdc-acm` 驱动映射为 `/dev/ttyACM*`。
+- 对应 `local/ecu.json` 声明的板端 `CDC1` / `CDC2` 端点，经 Linux `cdc-acm` 驱动映射为 `/dev/ttyACM*`。
 - 默认自动透传当前固件的 USB 设备描述符（固件未提供时回退为 `0483:5740` / `STM32 Virtual ComPort`），支持覆写 VID/PID/序列号与自定义固定软链。
 
 ### 3. Livox MID-360 激光雷达（标准 UDP 协议）
@@ -135,37 +139,70 @@ macOS arm64 的桌面包支持原生 MuJoCo、虚拟 SWD、GDB 和实时示波�
 
 ### 4. 挂载机制与 Docker 透传
 
-- **Windows → WSL2**：在「算法外设」面板选择目标 WSL2 发行版并打开对应开关，引擎自动唤醒发行版、加载 `vhci-hcd` / `cdc-acm` / `uvcvideo` 并挂载设备，退出时自动卸载。
-- **原生 Linux**：开启开关时通过 `pkexec` 授权调用随包 `runtime/scripts/usbip_attach.py`；普通用户读写串口与视频设备需加入 `dialout` 与 `video` 组（`sudo usermod -aG dialout,video $USER` 后重新登录）。
+- **Windows → WSL2** 在「算法外设」选择目标发行版并开启设备。引擎唤醒发行版，按需加载 `vhci-hcd`、`cdc-acm` 和 `uvcvideo`，退出时自动卸载。反向挂载使用发行版中的 `systemd-socket-activate`、`sh`、`timeout`、`od`、`awk` 和按需调用的 `modprobe`。无需将 systemd 配为 PID 1。手动正向挂载另需发行版的 `usbip` 命令。
+- **原生 Linux** 开启开关后，引擎通过 `pkexec` 或 `sudo` 授权挂载。普通用户读写串口与视频设备时请检查 `dialout` 和 `video` 组。手动挂载、状态查询与卸载参数见 `./SimMaster.Engine usbip --help`。
 - **Docker 容器**：WSL2 各发行版与 Docker Desktop 共享同一内核，宿主机/WSL 挂载完成后容器可直接通过 `--device=/dev/ttyACM0`、`--device=/dev/video0`、`--privileged -v /dev:/dev` 或 `--network=host` 访问全部虚拟传感器。
 
-## 使用 `SimSensors.py` 诊断与预览
+## 引擎内置外设诊断
 
-仓库根目录提供零第三方依赖的 Linux / WSL2 外设排查脚本 [`SimSensors.py`](../SimSensors.py)（每次执行均先打印等效底层命令，无参运行打开交互菜单）：
+在解压目录运行 `./SimMaster.Engine doctor` 做只读检查，`check` 是同义入口。Linux 会列出调试包、用户组与查看器状态。Windows 会列出 WSL2 发行版，并在首个可用发行版内检查调试包、用户组、挂载工具和内核模块。只想列出发行版时用 `doctor wsl`。macOS 支持 MID-360 检查。其他命令与外部调用示例见[独立引擎命令行](engine-cli.md)。
 
-```bash
-# 检查或安装 v4l-utils / ffmpeg / gstreamer / usbutils 并核对用户组
-python3 SimSensors.py install-deps --dry-run
-python3 SimSensors.py install-deps
+- 加 `--menu` 打开交互菜单。加 `--help` 查看选项。
+- 在命令后加 `--dry-run` 只预览计划，不访问设备、启动 WSL2 或修改配置。检查与预览均可加 `--json`。退出码 `0` 表示完成，`1` 表示检查或操作失败，`2` 表示参数错误。
+- Windows 可在 PowerShell 选择目标发行版。下面以 `Ubuntu` 为例，名称含空格时请加引号。
 
-# 标准 UVC 相机：节点检测 / 参数配置 / 实时预览
-python3 SimSensors.py uvc check
-python3 SimSensors.py uvc config --width 1440 --height 1080 --fps 120 --format MJPG --exposure 20 --gain 0
-python3 SimSensors.py uvc view
-
-# 海康 USB3 Vision：检测 / 关闭 MVS 引导弹窗 / 启动 MVS 或 Aravis 预览
-python3 SimSensors.py hik check
-python3 SimSensors.py hik fix-mvs
-python3 SimSensors.py hik view
-python3 SimSensors.py hik aravis
-
-# USB 虚拟串口：节点与权限检测 / 交互式 16 进制收发终端
-python3 SimSensors.py serial check
-python3 SimSensors.py serial hex -d /dev/ttyACM0 -b 115200 --send "AA 55 01 02"
-
-# MID-360 激光雷达：发现、点云/IMU 速率与 CRC32 校验
-python3 SimSensors.py lidar check --duration 3
+```powershell
+.\SimMaster.Engine.exe doctor wsl
+.\SimMaster.Engine.exe doctor --wsl Ubuntu wsl
+.\SimMaster.Engine.exe doctor --wsl Ubuntu uvc check
+.\SimMaster.Engine.exe doctor --wsl Ubuntu --menu
 ```
+
+从 Windows 转发 `serial hex` 或 `lidar check` 时，目标发行版需有 `socat`。也可直接在 WSL2 内运行 Linux 版引擎，使用与原生 Linux 相同的内置串口与 UDP 收发功能。
+
+### 调试工具与相机
+
+在 Linux 或 WSL2 内，先检查环境。Debian / Ubuntu 上的 `install-deps` 会安装缺失的调试包，按需将当前用户加入 `dialout` 和 `video` 组，并在已装 MVS 时关闭其引导页。更改用户组后请重新登录。需要时自行安装海康 Linux MVS 或可选的 `aravis-tools`。
+
+```sh
+./SimMaster.Engine doctor
+./SimMaster.Engine doctor install-deps --dry-run
+./SimMaster.Engine doctor install-deps
+```
+
+在「算法外设」中开启对应相机。UVC 可用 `-d /dev/video0` 指定节点或固定软链，手动曝光以 100 μs 为单位，增益以 0.1 dB 为单位。
+
+```sh
+./SimMaster.Engine doctor uvc check
+./SimMaster.Engine doctor uvc config --width 1440 --height 1080 --fps 120 --format MJPG --exposure 20 --gain 0
+./SimMaster.Engine doctor uvc view
+```
+
+海康模式先检查 `2bdf:0001` 与 usbfs 权限，再用 MVS 或 Aravis 预览。`hik fix-mvs` 会把 `/opt/MVS/bin/Cfg/LocalConfig.ini` 的 `[GuidePage]` 段设为 `ShowPage=false`。默认目录需要写权限时会提示使用 `sudo`。也可用 `--config <路径>` 指定当前用户可写的配置文件。`hik view` 启动前会尝试关闭引导页，无法写入时仍可预览。
+
+```sh
+./SimMaster.Engine doctor hik check
+./SimMaster.Engine doctor hik fix-mvs
+./SimMaster.Engine doctor hik view
+./SimMaster.Engine doctor hik aravis
+```
+
+安装 Aravis 后，另可运行 `arv-tool-0.8 control Width Height ExposureTime Gain` 查看分辨率、曝光与增益。预览 BayerRG8 时需要 GStreamer 的 `bayer2rgb` 插件。
+
+### 串口和雷达
+
+串口终端接受 `AA 55 01 02`、`0xAA,0x55` 或连续十六进制字节。输入 `:stats` 查看统计，`:quit` 退出。加 `--duration 3` 可采样 3 秒后退出。
+
+```sh
+./SimMaster.Engine doctor serial check
+./SimMaster.Engine doctor serial hex -d /dev/ttyACM0 -b 115200 --send "AA 55 01 02"
+./SimMaster.Engine doctor lidar check --duration 3
+./SimMaster.Engine doctor lidar check --host 127.0.0.101 --port 56000 --dry-run --json
+```
+
+MID-360 检查默认通过本机回环、广播和可用的 WSL2 网关发现设备，读取目标端口，统计点云、IMU 与 CRC32 校验结果。多台雷达可用 `--host` 指定一台，并按面板中的实际发现端口设置 `--port`。
+
+若端口被占用，可先停止订阅，或明确加 `--redirect` 暂时把点云和 IMU 切换到诊断端口。原订阅会暂时中断。程序会在结束、采样报错或收到 Ctrl+C 后尝试恢复。若进程被强制终止或控制应答丢失，请重新开启雷达并核对目标端口。
 
 ## 热切换光追渲染器
 

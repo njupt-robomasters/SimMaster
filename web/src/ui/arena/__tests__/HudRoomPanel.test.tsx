@@ -1,12 +1,17 @@
 // @vitest-environment jsdom
-import React, { act } from 'react';
-import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import { act } from 'react';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { DEFAULT_BLUE_FORMATION, DEFAULT_RED_FORMATION, type LobbyRules, type RoomMemberView } from '@/contracts';
 import type { UnifiedMultiplayerManager } from '@/net';
 import { WebLocalSession } from '@/sim';
 import { useAppStore } from '@/store';
 import { HudRoomPanel } from '../HudRoomPanel';
 import { changeSelect, clickEl, enterRoom, makeMembers, mountElement, rerender, SAMPLE_ROOM, setParticipant } from './hudRoomFixture';
+
+beforeEach(() => {
+  const language = vi.spyOn(navigator, 'language', 'get').mockReturnValue('zh-CN');
+  return () => language.mockRestore();
+});
 
 describe('Room panel, roles and formations', () => {
   it.each([
@@ -15,8 +20,7 @@ describe('Room panel, roles and formations', () => {
   ] as const)('keeps %s capsule counts and the accessible name in sync outside the popover', (language, title, solo, total, room) => {
     const st = useAppStore.getState();
     st.setSelectedTeam('spectator');
-    const locale = vi.spyOn(navigator, 'language', 'get').mockReturnValue(language);
-    onTestFinished(() => locale.mockRestore());
+    vi.spyOn(navigator, 'language', 'get').mockReturnValue(language);
     const host = mountElement(<HudRoomPanel inline />);
     const capsule = host.querySelector<HTMLElement>('[data-room-capsule-trigger]')!;
     expect(capsule.textContent).toContain(title);
@@ -89,14 +93,14 @@ describe('Room panel, roles and formations', () => {
     });
     const ownerRow = document.querySelector('[data-member-row="1000-0000-0001"]')!;
     expect(ownerRow.querySelector('[data-member-kick-btn]')).toBeNull();
-    expect(ownerRow.querySelector('button[title="移交房主"]')).not.toBeNull();
+    expect(ownerRow.querySelector('button[title="归还房主"]')).not.toBeNull();
+    expect(document.querySelector('[data-member-transfer-btn="1000-0000-0003"]')?.getAttribute('title')).toBe('转交代理房主');
+    expect(document.querySelector('button[title="移交房主"]')).toBeNull();
     clickEl(document.querySelector('[data-batch-action="kick-regular-members"]'));
     expect(kickMember.mock.calls).toEqual([[remote.uid]]);
   });
 
   it('restores management only when the returning owner becomes host again', () => {
-    const locale = vi.spyOn(navigator, 'language', 'get').mockReturnValue('zh-CN');
-    onTestFinished(() => locale.mockRestore());
     const [owner, acting, remote] = makeMembers();
     setParticipant(owner.uid, owner.displayName);
     useAppStore.setState({ currentRoom: SAMPLE_ROOM, hostUid: acting.uid, ownerUid: owner.uid,
@@ -123,7 +127,7 @@ describe('Room panel, roles and formations', () => {
     expect(popover).not.toBeNull();
     expect(popover!.parentElement).toBe(document.body);
     expect(popover!.className).toContain('z-[45]');
-    expect(popover!.style.maxHeight).toBe('calc(100vh - 92px)');
+    expect(popover!.style.maxHeight).toBe('calc(100dvh - 64px)');
 
     const text = popover!.textContent ?? '';
     expect(text).toContain('我的昵称');
@@ -144,10 +148,13 @@ describe('Room panel, roles and formations', () => {
     expect(localBadge.className).toContain('#2ECC71');
   });
 
-  it('keeps only settings accessible when the local competition screen is blocked', () => {
+  it('keeps only settings accessible for a regular member behind the competition screen', () => {
+    const members = makeMembers();
+    setParticipant(members[1].uid, members[1].displayName);
+    enterRoom(members);
     const host = mountElement(<HudRoomPanel inline defaultExpanded />);
     expect(document.querySelector('[data-member-row]')).not.toBeNull();
-    rerender(<HudRoomPanel inline settingsOnly />);
+    rerender(<HudRoomPanel inline competitionBlocked />);
     expect(document.querySelector('[data-room-tab="members"], [data-room-tab="formation"], [data-member-row]')).toBeNull();
     const trigger = host.querySelector('[data-room-capsule-trigger]')!;
     expect(trigger.textContent).not.toMatch(/参赛|观赛|Playing|Watching/);
@@ -170,7 +177,7 @@ describe('Room panel, roles and formations', () => {
     const text = popover.textContent ?? '';
 
     for (const label of [
-      '控制规则', '允许游戏直控', '哨兵手动控制', '机器人参数跟随房主和管理员', '允许一键扶正',
+      '控制规则', '允许游戏直控', '哨兵手动控制', '允许一键扶正',
       '小地图可见性', '关闭', '仅己方',
       '全部可见', '头顶血条', '显示敌方信息', '允许额外视角',
     ]) {
@@ -182,8 +189,8 @@ describe('Room panel, roles and formations', () => {
 
     const fairnessSection = popover.querySelector('[data-room-fairness-section]')!;
     const switches = Array.from(fairnessSection.querySelectorAll('button[role="switch"]'));
-    expect(switches).toHaveLength(7);
-    const enemyInfoSwitch = switches[5];
+    expect(switches).toHaveLength(6);
+    const enemyInfoSwitch = switches[4];
     const prevEnemyInfo = useAppStore.getState().lobbyRules.showEnemyInfo;
     clickEl(enemyInfoSwitch);
     expect(useAppStore.getState().lobbyRules.showEnemyInfo).toBe(!prevEnemyInfo);

@@ -1,5 +1,5 @@
 import React from 'react';
-import { AlertTriangle, ChevronDown, ChevronUp, Cpu } from 'lucide-react';
+import { ChevronDown, ChevronUp, Cpu } from 'lucide-react';
 import type {
   MatchSnapshot,
   MatchTerritorySnapshot,
@@ -19,6 +19,7 @@ import {
 import type { ArenaPrimaryMetric } from './scoreboardHelpers';
 import { OfficialOutpostRing, SlantedGlossBar } from './ScoreboardPlatesSvg';
 import { OfficialRobotRosterCardItem, sameRosterDisplay } from './RobotRosterCardItem';
+import { slowdownLabel, SlowdownStatus } from './SlowdownStatus';
 
 export function TopScoreboardCornerChrome({
   snapshot,
@@ -48,6 +49,7 @@ export function TopScoreboardCornerChrome({
   const maxFps = useAppStore((s) => s.renderQuality.maxFps);
   const backendBadge = formatRenderBackendBadge(renderStats.backendId, renderStats.backendBadge);
   const fpsColor = getFpsStatusColor(renderStats.fps, maxFps);
+  const triggerScale = controlsOnly ? Math.max(1, hudScale) : hudScale;
 
   return (
     <>
@@ -55,9 +57,9 @@ export function TopScoreboardCornerChrome({
       <div
         className="pointer-events-none absolute left-0 top-0 z-30 flex items-center gap-2"
         style={{
-          marginLeft: Math.round(12 * hudScale),
-          marginTop: Math.round(8 * hudScale),
-          transform: `scale(${hudScale})`,
+          marginLeft: Math.round(12 * triggerScale),
+          marginTop: Math.round(8 * triggerScale),
+          transform: `scale(${triggerScale})`,
           transformOrigin: 'top left',
         }}
       >
@@ -122,22 +124,7 @@ export function TopScoreboardCornerChrome({
           </div>
         )}
 
-        {!controlsOnly && perf.isLocalSlowdownActive && (
-          <div
-            className="flex items-center gap-1.5 rounded-[3px] border px-2 py-0.5 text-[11px] font-bold"
-            style={{
-              background: 'rgba(68, 42, 12, 0.90)',
-              borderColor: 'rgba(244, 162, 97, 0.8)',
-              color: '#FFE0A3',
-            }}
-            role="status"
-          >
-            <AlertTriangle className="h-3.5 w-3.5 text-amber-400" />
-            <span className="font-mono">
-              本机降速 {perf.localRobotTimeScale.toFixed(2)}× · 世界时钟 {perf.worldTimeScale.toFixed(2)}×
-            </span>
-          </div>
-        )}
+        {!controlsOnly && showTopRightStats && <SlowdownStatus label={slowdownLabel(perf)} />}
       </div>
     </>
   );

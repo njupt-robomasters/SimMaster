@@ -4,11 +4,12 @@ import { offlineLogger } from '@/logging';
 import { useAppStore } from '@/store';
 import type { DesktopUpdateState } from '@/store/types';
 import { APP_BUILD_VERSION, FALLBACK_PACKAGE_VERSION } from '@/version';
-import { beginDesktopHandoff, cancelOrResumeWebHandoff, DEFAULT_DESKTOP_RELEASES_URL, DESKTOP_LAUNCH_URI, markDesktopHandoffNotInstalled, markDesktopHandoffParked } from '../desktopHandoff';
+import { beginDesktopHandoff, cancelOrResumeWebHandoff, DEFAULT_DESKTOP_RELEASES_URL, DESKTOP_LAUNCH_URI, markDesktopHandoffParked } from '../desktopHandoff';
 import type { ExtendedDesktopBridge } from './EngineContext';
 import type { EngineContext } from './EngineContext';
 import type { McuHilClient } from './McuHilClient';
 import type { EngineConnection } from './EngineConnection';
+import { StandaloneEngineDiscovery } from './StandaloneEngineDiscovery';
 
 function resolveComparableWebVersion(appVersionOverride?: string): string {
   const candidate = (appVersionOverride ?? APP_BUILD_VERSION).trim();
@@ -24,10 +25,11 @@ export class ShellBridge {
     private readonly context: EngineContext,
     private readonly connection: EngineConnection,
     private readonly hil: McuHilClient,
-  ) {}
+  ) {
+    this.standalone = new StandaloneEngineDiscovery(context, connection);
+  }
 
-  private handoffGeneration = 0;
-  private handoffTimeoutTimer: ReturnType<typeof setTimeout> | null = null;
+  readonly standalone: StandaloneEngineDiscovery;
   parkedAudioByHandoff = false;
   manualUpdateCheckInFlight = false;
 
@@ -71,7 +73,7 @@ export class ShellBridge {
 
   private parkWebSessionForDesktop(): void {
     this.connection.clearRetryTimer();
-    this.clearHandoffTimeoutTimer();
+    this.standalone.cancel();
     this.hil.clearMcuConfigDebounceTimer();
 
     const s = useAppStore.getState();
@@ -126,30 +128,8 @@ export class ShellBridge {
     }
   }
 
-  private startHandoffFallbackTimer(): void {
-    this.clearHandoffTimeoutTimer();
-    this.handoffTimeoutTimer = setTimeout(() => {
-      this.handoffTimeoutTimer = null;
-      if (this.context.disposed) return;
-      const st = useAppStore.getState();
-      if (st.desktopHandoffState.status === 'requesting') {
-        this.connection.clearRetryTimer();
-        this.context.localEngine.cancelProbe();
-        st.setDesktopHandoffState(
-          markDesktopHandoffNotInstalled(st.desktopHandoffState, 'desktop-not-detected'),
-        );
-      }
-    }, this.context.handoffTimeoutMs);
-  }
-
-  clearHandoffTimeoutTimer(): void {
-    if (this.handoffTimeoutTimer !== null) {
-      clearTimeout(this.handoffTimeoutTimer);
-      this.handoffTimeoutTimer = null;
-    }
-  }
-
   async launchLocalEngine(): Promise<void> {
+    if (this.context.disposed) return;
     if (this.context.localEngine.isConnected()) {
       if (!this.context.shell.isElectron() && useAppStore.getState().desktopHandoffState.status !== 'idle')
         this.reclaimFromDesktop();
@@ -165,24 +145,7 @@ export class ShellBridge {
       return;
     }
 
-    this.connection.clearRetryTimer();
-    this.clearHandoffTimeoutTimer();
-
-    const generation = ++this.handoffGeneration;
-    const nextState = beginDesktopHandoff(useAppStore.getState().desktopHandoffState);
-    useAppStore.getState().setDesktopHandoffState(nextState);
-
-    this.startHandoffFallbackTimer();
-    const welcome = await this.context.localEngine.probeAndConnect({ mode: 'manual-full' }).catch(() => null);
-    if (this.context.disposed || generation !== this.handoffGeneration) return;
-    const st = useAppStore.getState();
-    if (st.desktopHandoffState.status !== 'requesting') return;
-    this.clearHandoffTimeoutTimer();
-    if (welcome || this.context.localEngine.isConnected()) {
-      this.reclaimFromDesktop();
-      return;
-    }
-    st.setDesktopHandoffState(markDesktopHandoffNotInstalled(st.desktopHandoffState, 'engine-not-detected'));
+    return this.standalone.request('connect');
   }
 
   async wakeupLocalEngine(): Promise<void> {
@@ -190,11 +153,8 @@ export class ShellBridge {
   }
 
   reclaimFromDesktop(): void {
-    this.handoffGeneration++;
-    if (useAppStore.getState().desktopHandoffState.status === 'requesting')
-      this.context.localEngine.cancelProbe();
+    this.standalone.cancel();
     this.connection.clearRetryTimer();
-    this.clearHandoffTimeoutTimer();
     this.hil.clearMcuConfigDebounceTimer();
     const st = useAppStore.getState();
     const wasParked = st.desktopHandoffState.status === 'parked-in-desktop';
@@ -209,6 +169,12 @@ export class ShellBridge {
   }
 
   cancelDesktopHandoff(): void {
+    // Inspecting an existing connection never started discovery or paused the web session.
+    const state = useAppStore.getState();
+    if (state.desktopHandoffState.status === 'engine-status') {
+      state.resetDesktopHandoff();
+      return;
+    }
     this.reclaimFromDesktop();
   }
 

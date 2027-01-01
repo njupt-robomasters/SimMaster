@@ -4,7 +4,7 @@ on:
   push:
     branches: [master]
   pull_request:
-    branches: [master]
+    branches: [master, 'refactor/**']
     # Read package-preview on each revision. Other label edits must never cancel the running gate.
     types: [opened, synchronize, reopened]
   workflow_dispatch:
@@ -42,7 +42,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          # Keep the merge base and all tree objects. The planner reads only
+          # scripts and Git paths, so it does not need the asset blobs.
           fetch-depth: 0
+          sparse-checkout: scripts
           persist-credentials: false
 
       - uses: actions/setup-node@v4

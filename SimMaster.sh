@@ -60,35 +60,9 @@ extract_dist_zip_to_unpacked() {
     elif command -v unzip >/dev/null 2>&1; then
         unzip -q "$zip_path" -d "$tmp_dir" || { rm -rf "$tmp_dir"; return 1; }
     else
-        local py_bin=""
-        if command -v python3 >/dev/null 2>&1; then
-            py_bin="python3"
-        elif command -v python >/dev/null 2>&1; then
-            py_bin="python"
-        else
-            rm -rf "$tmp_dir"
-            echo "Missing unzip or python3 to extract $zip_file." >&2
-            return 1
-        fi
-        "$py_bin" - "$zip_path" "$tmp_dir" <<'PY' || { rm -rf "$tmp_dir"; return 1; }
-import os, stat, sys, zipfile
-zip_path, out_dir = sys.argv[1], sys.argv[2]
-out_real = os.path.realpath(out_dir)
-with zipfile.ZipFile(zip_path, "r") as zf:
-    for zi in zf.infolist():
-        dest = os.path.realpath(os.path.join(out_dir, zi.filename))
-        if not (dest == out_real or dest.startswith(out_real + os.sep)):
-            raise RuntimeError(f"Unsafe ZIP entry: {zi.filename}")
-        mode = (zi.external_attr >> 16) & 0o177777
-        if stat.S_ISLNK(mode):
-            os.makedirs(os.path.dirname(dest), exist_ok=True)
-            os.symlink(zf.read(zi).decode("utf-8"), dest)
-            continue
-        zf.extract(zi, out_dir)
-        perm = mode & 0o777
-        if perm and not zi.is_dir():
-            os.chmod(dest, perm)
-PY
+        rm -rf "$tmp_dir"
+        echo "Missing unzip to extract $zip_file." >&2
+        return 1
     fi
 
     local extract_root="$tmp_dir"

@@ -8,6 +8,7 @@ export type VersionComparisonResult = 'match' | 'local-outdated' | 'remote-outda
 
 export type DesktopHandoffStatus =
   | 'idle'
+  | 'engine-status'
   | 'requesting'
   | 'parked-in-desktop'
   | 'not-installed-fallback';
@@ -21,6 +22,7 @@ export interface DesktopHandoffState {
 }
 
 export type DesktopHandoffEvent =
+  | { type: 'engine-status' }
   | { type: 'request'; nowMs?: number }
   | { type: 'parked'; nowMs?: number }
   | { type: 'not-installed'; reason?: string }
@@ -223,6 +225,8 @@ export function transitionDesktopHandoffState(
   event: DesktopHandoffEvent,
 ): DesktopHandoffState {
   switch (event.type) {
+    case 'engine-status':
+      return state.status === 'idle' ? { ...state, status: 'engine-status' } : state;
     case 'request':
       return beginDesktopHandoff(state, event.nowMs);
     case 'parked':

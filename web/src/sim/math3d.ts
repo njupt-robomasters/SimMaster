@@ -84,10 +84,6 @@ export function quatIdentity(): QuatTuple {
   return { x: 0, y: 0, z: 0, w: 1 };
 }
 
-export function cloneQuat(q: QuatTuple): QuatTuple {
-  return { x: q.x, y: q.y, z: q.z, w: q.w };
-}
-
 export function normalizeQuat(q: QuatTuple): QuatTuple {
   const len = Math.sqrt(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w);
   if (len <= 1e-9 || !Number.isFinite(len)) return quatIdentity();
@@ -106,22 +102,6 @@ export function quatFromAxisAngle(axis: Vec3Tuple, angleRad: number): QuatTuple 
   };
 }
 
-/** Intrinsic ZYX (yaw-pitch-roll) in MuJoCo Z-up radians */
-export function quatFromRpyRad(roll: number, pitch: number, yaw: number): QuatTuple {
-  const cr = Math.cos(roll * 0.5);
-  const sr = Math.sin(roll * 0.5);
-  const cp = Math.cos(pitch * 0.5);
-  const sp = Math.sin(pitch * 0.5);
-  const cy = Math.cos(yaw * 0.5);
-  const sy = Math.sin(yaw * 0.5);
-  return {
-    w: cr * cp * cy + sr * sp * sy,
-    x: sr * cp * cy - cr * sp * sy,
-    y: cr * sp * cy + sr * cp * sy,
-    z: cr * cp * sy - sr * sp * cy,
-  };
-}
-
 export function mulQuat(a: QuatTuple, b: QuatTuple): QuatTuple {
   return {
     x: a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
@@ -129,10 +109,6 @@ export function mulQuat(a: QuatTuple, b: QuatTuple): QuatTuple {
     z: a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
     w: a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z,
   };
-}
-
-export function conjugateQuat(q: QuatTuple): QuatTuple {
-  return { x: -q.x, y: -q.y, z: -q.z, w: q.w };
 }
 
 export function rotateVec3ByQuat(v: Vec3Tuple, q: QuatTuple): Vec3Tuple {

@@ -259,7 +259,7 @@ describe('MultiplayerGameplayActionsE2E (Host + Guest full action matrix)', () =
     }
   });
 
-  it('reports each live HIL power cut once and applies the host penalty to both peers', async () => {
+  it('reports each HIL power cut once and synchronizes the 5 s lock without HP loss', async () => {
     const { host, guest, pumpBoth } = await setupHostAndGuest7v7();
     try {
       host.commands.applyRefereeCommand!('start-match');
@@ -294,7 +294,7 @@ describe('MultiplayerGameplayActionsE2E (Host + Guest full action matrix)', () =
       await flushBus();
       expect(reports).toBe(1);
       for (const peer of [host, guest]) {
-        expect(robot(peer).hp).toBe(hp - 1);
+        expect(robot(peer).hp).toBe(hp);
         expect(robot(peer).overpowerRemainingSeconds).toBe(5);
       }
     } finally {
@@ -864,6 +864,7 @@ describe('MultiplayerGameplayActionsE2E (Host + Guest full action matrix)', () =
       guest.mp.sendEnvelope(
         {
           fireShot: {
+            mapId: 0, resetSequence: guest.mp.getArenaEpoch(),
             shotId: 7701,
             shooterId: 103,
             muzzlePos: { x: 0, y: 0, z: 2.0 },
@@ -877,14 +878,15 @@ describe('MultiplayerGameplayActionsE2E (Host + Guest full action matrix)', () =
       guest.mp.sendEnvelope(
         {
           hitReport: {
+            mapId: 0, resetSequence: guest.mp.getArenaEpoch(),
             attackerId: 103,
             victimId: 10,
             armorId: 0,
             targetType: HitTargetType.HIT_TARGET_ARMOR,
             shotId: 7701,
             impactSpeed: 24,
-            hitPosXMm: 0,
-            hitPosYMm: 0,
+            hitPosXMm: 55,
+            hitPosYMm: 48,
             ammoType: AmmoType.AMMO_17MM,
           },
         },

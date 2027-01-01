@@ -152,7 +152,7 @@ describe('RefereeRulesParity — 1:1 the reference simulator Referee & ArenaProp
     session.dispose();
   });
 
-  it('RMUC Table 5-21 & RepairOutpost: instant enemy 500 HP rebuild when enemy holds temp control, and RepairOutpost cancels pending rebuild without cancelling enemy capture', () => {
+  it('Practice uses RMUC table 5-22 for a contested outpost and keeps editor repairs separate from capture', () => {
     // 1. Enemy holds temporary control of Red Outpost -> destroying it IMMEDIATELY rebuilds as Blue 500 HP (0s delay)
     const refInstant = new RefereeEngine2027('rmuc2027_7v7');
     expect(refInstant.currentStage).toBe(MATCH_STAGE.NotStarted);
@@ -250,7 +250,7 @@ describe('RefereeRulesParity — 1:1 the reference simulator Referee & ArenaProp
     expect(refTime.isOutpostRotationStopped('red')).toBe(true);
     expect(refTime.isOutpostRotationStopped('blue')).toBe(true);
 
-    // 5. Dart Station door full open triggers 30s DartWindowSeconds & closing clears it (RMUC §5.7.3)
+    // 5. The practice door tool starts one 30-second test window and closes it on demand.
     const session = new WebLocalSession({
       enableWasmWorker: false,
       allowKinematicFallback: true,

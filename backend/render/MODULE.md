@@ -7,7 +7,9 @@ C++17 独立渲染进程。Windows D3D12 和 Linux Vulkan 使用 Diligent Engine
 - `IHostedRenderer` 绑定 Diligent 或 Metal，`IFrameTransport` 选择双槽 SMFB 共享内存或 WS 帧。`video/` 独立线程使用 Media Foundation、VideoToolbox、NVENC 或 VA-API。WebCodecs 优先硬解，异常时重选 BGRA8。渲染器仅连接宿主提供的回环端口，监视父进程 EOF。通过 `frame.stats` 报告帧间隔及渲染耗时。
 - 工业副相机复用场景和骨骼，同档光追、阴影、反射和抗锯齿，独立 ISP、节拍与历史。仅在 USB 开流时读取 1 kHz 位姿，按 10..240 FPS 将 Bayer 或 BGRA 槽直接写入 Engine 共享内存。
 - 资产直接读取 `assets/` 或 Engine 提供的离线缓存，`assets/gltf_io.hpp` 解码 Meshopt、WebP，`assets/robot_manifest.hpp` 复用 MJCF 骨架支点与材质绑定，`core/props_mjcf.cpp` 解析赛场道具关节。
+- 战车仅从车体层读取 `robot.json`、模型、材质与物理关节。`../common/robot_layers.hpp` 统一限制车体引用，启用电控不会改变渲染资源路径。
 - Diligent 在 DXGI LUID 或 Vulkan deviceUUID 选卡后核对实际设备，Vulkan 依次尝试 1.3、1.2、1.1。WARP 和 Lavapipe 仅供显式 `--allow-software-adapter` 诊断。Windows/Linux 保留独立调试窗口。
+- `platform/` 下窗口事件、设备创建和系统监测各自独立，跨平台共用 `window_input.hpp` 与 `diligent_log.hpp`。Diligent 的场景导入、调试选项和后处理分别由 `assets/gltf_scene.cpp`、`pipeline/panel_options.cpp` 和 `pipeline/post_processing.cpp` 管理。
 - Metal 按 registryID 选卡，通过离屏 HDR、MSAA、反向深度与异步双槽缓冲区读回。支持硬件光追的 GPU 在主副视口查询场地加速结构；无法启用时使用光栅阴影并报告降级。macOS 提供托管和离线截图模式。
 - 渲染后端共用线性 HDR 场馆探针、曝光与快门换算、材质参数、GGX 及 AgX 色调映射。校色时固定同一 RenderFrameState，检查模型默认材质、橡胶、车号、灯条与场地各自的明暗分布。
 - 便携构建不依赖未公开的 DiligentCorePro Metal 模块。着色器与画质配置由 CMake 内嵌。

@@ -4,7 +4,7 @@ import { logUserAction, offlineLogger } from '@/logging';
 import type { McuHilStatusPayload } from '@/net';
 import { DEFAULT_ROBOT_PARAMETERS } from '@/sim/types';
 import { LAUNCHER_FIELDS, resolveWeaponAmmoType } from '@/sim/launcherSettings';
-import { useAppStore } from '@/store';
+import { supportsRobotMcu, useAppStore } from '@/store';
 import { sanitizeMatchSnapshotForRefereeSync } from './RefereeSnapshotForSync';
 import type { EngineContext, McuStartPose } from './EngineContext';
 import { EngineAssetSyncError } from './EngineAssetBinding';
@@ -383,6 +383,7 @@ export class McuHilClient {
       s.controlSource === 'mcu' &&
       s.selectedTeam !== 'spectator' &&
       s.selectedRobotId > 0 &&
+      supportsRobotMcu(s.robotCatalog.find(robot => robot.profileId === s.selectedProfileId)) &&
       s.capabilities.localEngineConnected &&
       backend !== undefined &&
       s.lease.isSelfActiveController &&

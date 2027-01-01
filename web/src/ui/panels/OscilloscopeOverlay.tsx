@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect } from 'react';
 import {
   Activity,
   Download,
@@ -8,99 +8,15 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type { ArenaId, OscilloscopeSample } from '@/contracts';
-import { patchUserPreferences, readUserPreferences } from '@/app/UserPreferencesStore';
 import { useAppStore } from '@/store';
 import { NativeSegmentedSelector } from '@/ui/arena';
 import { OscilloscopeAddedSignalsPanel } from './oscilloscope/OscilloscopeAddedSignalsPanel';
 import { OscilloscopeCanvas } from './oscilloscope/OscilloscopeCanvas';
 import { OscilloscopeChannelSidebar } from './oscilloscope/OscilloscopeChannelSidebar';
-import type {
-  ResolvedScopeChannel,
-  SelectedScopeChannel,
-} from './oscilloscope/oscilloscopeTypes';
-import { RefereePacketLatch } from './oscilloscope/refereePacketLatch';
-import {
-  allocateChannelColor,
-  DEFAULT_SCOPE_SIGNAL_IDS,
-  deriveLiveRefereeValues,
-  getRefereeSignalById,
-  nextPaletteColor,
-  quantizeRefereeValues,
-  resolveSampleSignalValue,
-} from './oscilloscope/refereeSignalCatalog';
-
-const SCOPE_MIN_WIDTH = 760;
-const SCOPE_MIN_HEIGHT = 380;
-const SCOPE_DEFAULT_WIDTH = 1120;
-const SCOPE_DEFAULT_HEIGHT = 556;
-const SCOPE_VIEWPORT_MARGIN = 8;
-/** Keep oscilloscope bottom >= 44px above viewport bottom so it never covers the 36px ControlHintStrip. */
-const SCOPE_BOTTOM_CLEARANCE = 44;
-
-function clampScopePosToViewport(
-  posX: number,
-  posY: number,
-  width: number,
-  height: number,
-): { x: number; y: number } {
-  const vw = typeof window !== 'undefined' && window.innerWidth > 0 ? window.innerWidth : 1280;
-  const vh = typeof window !== 'undefined' && window.innerHeight > 0 ? window.innerHeight : 720;
-  const maxX = Math.max(
-    SCOPE_VIEWPORT_MARGIN,
-    vw - Math.min(width, vw) - SCOPE_VIEWPORT_MARGIN,
-  );
-  const maxY = Math.max(
-    SCOPE_VIEWPORT_MARGIN,
-    vh - Math.min(height, vh - SCOPE_BOTTOM_CLEARANCE) - SCOPE_BOTTOM_CLEARANCE,
-  );
-  return {
-    x: Math.round(Math.max(SCOPE_VIEWPORT_MARGIN, Math.min(maxX, posX))),
-    y: Math.round(Math.max(SCOPE_VIEWPORT_MARGIN, Math.min(maxY, posY))),
-  };
-}
-
-function clampScopeSizeToViewport(
-  width: number,
-  height: number,
-  posX: number,
-  posY: number,
-): { width: number; height: number } {
-  const vw = typeof window !== 'undefined' && window.innerWidth > 0 ? window.innerWidth : 1280;
-  const vh = typeof window !== 'undefined' && window.innerHeight > 0 ? window.innerHeight : 720;
-  const maxW = Math.max(SCOPE_MIN_WIDTH, vw - posX - SCOPE_VIEWPORT_MARGIN);
-  const maxH = Math.max(SCOPE_MIN_HEIGHT, vh - posY - SCOPE_BOTTOM_CLEARANCE);
-  return {
-    width: Math.round(Math.max(SCOPE_MIN_WIDTH, Math.min(maxW, width))),
-    height: Math.round(Math.max(SCOPE_MIN_HEIGHT, Math.min(maxH, height))),
-  };
-}
-
-function buildInitialSelectedChannels(): SelectedScopeChannel[] {
-  const savedChannels = readUserPreferences().oscilloscope?.selectedChannels;
-  if (savedChannels !== undefined) {
-    const valid: SelectedScopeChannel[] = [];
-    for (const ch of savedChannels) {
-      // Only migrate the channel preference. Old numeric samples have different units.
-      const signalId = ch.signalId.replace(/_rpm$/, '_rad_s');
-      if (!getRefereeSignalById(signalId) || valid.some((c) => c.signalId === signalId)) continue;
-      valid.push({
-        signalId,
-        visible: Boolean(ch.visible),
-        color: ch.color || allocateChannelColor(valid.map((c) => c.color)),
-      });
-    }
-    return valid;
-  }
-  const list: SelectedScopeChannel[] = [];
-  for (const id of DEFAULT_SCOPE_SIGNAL_IDS) {
-    const sig = getRefereeSignalById(id);
-    if (!sig) continue;
-    const color = allocateChannelColor(list.map((c) => c.color));
-    list.push({ signalId: sig.id, visible: true, color });
-  }
-  return list;
-}
+import { formatScopeCsv } from './oscilloscope/scopeSeries';
+import { useScopePreferences } from './oscilloscope/useScopePreferences';
+import { useScopeSamples } from './oscilloscope/useScopeSamples';
+import { useScopeWindow } from './oscilloscope/useScopeWindow';
 
 export interface OscilloscopeOverlayProps {
   isOpen?: boolean;
@@ -119,382 +35,28 @@ export function OscilloscopeOverlay({
 }: OscilloscopeOverlayProps) {
   const storeOpen = useAppStore((s) => s.openOverlays.oscilloscope);
   const isOpen = controlledOpen ?? storeOpen;
-  const samples = useAppStore((s) => s.oscilloscopeSamples);
-  const mcuBoards = useAppStore((s) => s.mcuBoards);
-  const arenaId = useAppStore((s) => s.arenaId);
-  const matchSnapshot = useAppStore((s) => s.matchSnapshot);
-  const resetSequence = matchSnapshot?.resetSequence ?? null;
-  const perfStats = useAppStore((s) => s.perfStats);
-  const selectedRobotId = useAppStore((s) => s.selectedRobotId);
-  const controlSource = useAppStore((s) => s.controlSource);
-  const pushSample = useAppStore((s) => s.pushOscilloscopeSample);
-  const clearSamples = useAppStore((s) => s.clearOscilloscopeSamples);
   const closeOverlayStore = useAppStore((s) => s.closeOverlay);
   const pushToast = useAppStore((s) => s.pushToast);
 
   const closeOverlay = () =>
     controlledClose ? controlledClose() : closeOverlayStore('oscilloscope');
 
-  const dragRef = useRef<{
-    startX: number;
-    startY: number;
-    originX: number;
-    originY: number;
-  } | null>(null);
-  const resizeRef = useRef<{
-    startX: number;
-    startY: number;
-    originW: number;
-    originH: number;
-  } | null>(null);
-  const enrichedCacheRef = useRef(new WeakMap<OscilloscopeSample, OscilloscopeSample>());
-  const packetLatchRef = useRef(new RefereePacketLatch());
-  const latchScopeRef = useRef<{
-    arenaId: ArenaId;
-    resetSequence: number | null;
-    selectedRobotId: number;
-  }>({
-    arenaId,
-    resetSequence,
-    selectedRobotId,
-  });
-  const lastExternalSampleAtRef = useRef(0);
-  const lastSelfSampleRef = useRef<OscilloscopeSample | null>(null);
-  const fallbackClockRef = useRef(0);
-  const latestTelemetryRef = useRef({
-    matchSnapshot,
-    selectedRobotId,
-    perfStats,
-    mcuBoards,
-    controlSource,
-  });
-  latestTelemetryRef.current = {
-    matchSnapshot,
-    selectedRobotId,
-    perfStats,
-    mcuBoards,
-    controlSource,
-  };
-
-  const [panelPos, setPanelPos] = useState(() => {
-    const initialSize = clampScopeSizeToViewport(SCOPE_DEFAULT_WIDTH, SCOPE_DEFAULT_HEIGHT, 56, 60);
-    return clampScopePosToViewport(56, 60, initialSize.width, initialSize.height);
-  });
-  const [panelSize, setPanelSize] = useState(() => {
-    const initialSize = clampScopeSizeToViewport(SCOPE_DEFAULT_WIDTH, SCOPE_DEFAULT_HEIGHT, 56, 60);
-    const initialPos = clampScopePosToViewport(56, 60, initialSize.width, initialSize.height);
-    return clampScopeSizeToViewport(SCOPE_DEFAULT_WIDTH, SCOPE_DEFAULT_HEIGHT, initialPos.x, initialPos.y);
-  });
-  const panelBoundsRef = useRef({ pos: panelPos, size: panelSize });
-  panelBoundsRef.current = { pos: panelPos, size: panelSize };
-  const [paused, setPaused] = useState(false);
-  const [autoScale, setAutoScale] = useState(() => readUserPreferences().oscilloscope?.autoScale ?? true);
-  const [normalize, setNormalize] = useState(() => readUserPreferences().oscilloscope?.normalize ?? false);
-  const [timebaseSec, setTimebaseSec] = useState<number>(
-    () => readUserPreferences().oscilloscope?.timebaseSec ?? 10,
-  );
-  const [cursorRatio, setCursorRatio] = useState<number | null>(null);
-  const [selectedChannels, setSelectedChannels] = useState<SelectedScopeChannel[]>(
-    buildInitialSelectedChannels,
-  );
-
-  // Enrich incoming raw store samples with full 2027 Referee/Motor/Battery/Capacitor telemetry,
-  // then pass through protocol-accurate RefereePacketLatch (discrete 1/3/10 Hz / triggered ZOH
-  // + exact C wire-type quantization) while keeping motor/battery/capacitor streams continuous.
-  const enrichedSamples = useMemo<OscilloscopeSample[]>(() => {
-    const prevLatchScope = latchScopeRef.current;
-    const scopeChanged =
-      prevLatchScope.arenaId !== arenaId ||
-      prevLatchScope.selectedRobotId !== selectedRobotId ||
-      (prevLatchScope.resetSequence !== null &&
-        resetSequence !== null &&
-        prevLatchScope.resetSequence !== resetSequence);
-    if (scopeChanged || samples.length === 0) {
-      latchScopeRef.current = { arenaId, resetSequence, selectedRobotId };
-      packetLatchRef.current.reset();
-      enrichedCacheRef.current = new WeakMap<OscilloscopeSample, OscilloscopeSample>();
-    } else if (prevLatchScope.resetSequence !== resetSequence) {
-      latchScopeRef.current = { arenaId, resetSequence, selectedRobotId };
-    }
-
-    if (samples.length === 0) return [];
-    const cache = enrichedCacheRef.current;
-    const latch = packetLatchRef.current;
-    // If even the earliest sample in the buffer has never been processed, the store buffer was
-    // cleared and repopulated within a single React batch — reset the packet latch cleanly.
-    if (!cache.has(samples[0])) {
-      latch.reset();
-    }
-    const tail = samples[samples.length - 1];
-    if (tail !== lastSelfSampleRef.current) {
-      lastExternalSampleAtRef.current = Date.now();
-    }
-    return samples.map((raw) => {
-      const cached = cache.get(raw);
-      if (cached) return cached;
-      const continuousValues = matchSnapshot
-        ? {
-            ...deriveLiveRefereeValues({
-              matchSnapshot,
-              selectedRobotId,
-              perfStats,
-              mcuBoards,
-              controlSource,
-              timeSec: raw.timestampS,
-              rawSample: raw.values,
-            }),
-            ...raw.values,
-          }
-        : raw.values;
-      const latched = latch.processSample(raw.timestampS, continuousValues);
-      cache.set(raw, latched);
-      return latched;
-    });
-  }, [samples, arenaId, resetSequence, matchSnapshot, selectedRobotId, perfStats, mcuBoards, controlSource]);
-
-  const [frozenSamples, setFrozenSamples] = useState<OscilloscopeSample[]>(enrichedSamples);
-  const prevMatchScopeRef = useRef<{ arenaId: ArenaId; resetSequence: number | null }>({
-    arenaId,
-    resetSequence,
-  });
-
-  useEffect(() => {
-    const prev = prevMatchScopeRef.current;
-    const arenaChanged = prev.arenaId !== arenaId;
-    const resetChanged =
-      prev.resetSequence !== null &&
-      resetSequence !== null &&
-      prev.resetSequence !== resetSequence;
-    prevMatchScopeRef.current = { arenaId, resetSequence };
-
-    if (!arenaChanged && !resetChanged) return;
-    fallbackClockRef.current = 0;
-    lastExternalSampleAtRef.current = 0;
-    lastSelfSampleRef.current = null;
-    packetLatchRef.current.reset();
-    enrichedCacheRef.current = new WeakMap<OscilloscopeSample, OscilloscopeSample>();
-    setPaused(false);
-    setFrozenSamples([]);
-    setCursorRatio(null);
-    clearSamples();
-  }, [arenaId, resetSequence, clearSamples]);
-
-  const updateSelectedChannels = (updater: (prev: SelectedScopeChannel[]) => SelectedScopeChannel[]) => {
-    setSelectedChannels((prev) => {
-      const next = updater(prev);
-      if (next !== prev) {
-        patchUserPreferences({ oscilloscope: { selectedChannels: next } });
-      }
-      return next;
-    });
-  };
-
-  const handleAddChannel = (signalId: string) => {
-    const sig = getRefereeSignalById(signalId);
-    if (!sig) return;
-    updateSelectedChannels((prev) => {
-      const existing = prev.find((c) => c.signalId === sig.id);
-      if (existing) {
-        if (existing.visible) return prev;
-        return prev.map((c) => (c.signalId === sig.id ? { ...c, visible: true } : c));
-      }
-      const color = allocateChannelColor(prev.map((c) => c.color));
-      return [...prev, { signalId: sig.id, visible: true, color }];
-    });
-  };
-
-  const handleToggleChannel = (signalId: string, visible: boolean) => {
-    updateSelectedChannels((prev) =>
-      prev.map((c) => (c.signalId === signalId ? { ...c, visible } : c)),
-    );
-  };
-
-  const handleCycleChannelColor = (signalId: string) => {
-    updateSelectedChannels((prev) =>
-      prev.map((c) =>
-        c.signalId === signalId ? { ...c, color: nextPaletteColor(c.color) } : c,
-      ),
-    );
-  };
-
-  const handleRemoveChannel = (signalId: string) => {
-    updateSelectedChannels((prev) => prev.filter((c) => c.signalId !== signalId));
-  };
-
-  const handleClearSamples = () => {
-    fallbackClockRef.current = 0;
-    lastExternalSampleAtRef.current = 0;
-    lastSelfSampleRef.current = null;
-    packetLatchRef.current.reset();
-    enrichedCacheRef.current = new WeakMap<OscilloscopeSample, OscilloscopeSample>();
-    setFrozenSamples([]);
-    setCursorRatio(null);
-    clearSamples();
-  };
-
-  const handleClearChannels = () => {
-    updateSelectedChannels(() => []);
-  };
-
-  const handleTimebaseChange = (nextSec: number) => {
-    setTimebaseSec(nextSec);
-    patchUserPreferences({ oscilloscope: { timebaseSec: nextSec } });
-  };
-
-  const handleToggleAutoScale = () => {
-    setAutoScale((prev) => {
-      const next = !prev;
-      patchUserPreferences({ oscilloscope: { autoScale: next } });
-      return next;
-    });
-  };
-
-  const handleToggleNormalize = () => {
-    setNormalize((prev) => {
-      const next = !prev;
-      patchUserPreferences({ oscilloscope: { normalize: next } });
-      return next;
-    });
-  };
+  const { panelPos, panelSize, startDrag, startResize } = useScopeWindow();
+  const {
+    timebaseSec, autoScale, normalize, resolvedChannels, activeChannels,
+    handleTimebaseChange, handleToggleAutoScale, handleToggleNormalize,
+    handleAddChannel, handleToggleChannel, handleCycleChannelColor, handleRemoveChannel, handleClearChannels,
+  } = useScopePreferences();
+  const {
+    paused, setPaused, cursorRatio, setCursorRatio, handleClearSamples,
+    visibleSamples, cursorSample, livePreviewSample, latestTime,
+  } = useScopeSamples(isOpen, timebaseSec);
 
   useEffect(() => {
     if (isOpen && useAppStore.getState().openOverlays.settings) {
       useAppStore.getState().closeOverlay('settings');
     }
   }, [isOpen]);
-
-  useEffect(() => {
-    if (!paused) setFrozenSamples(enrichedSamples);
-  }, [paused, enrichedSamples]);
-
-  // Fallback live sampler when matchSnapshot is active (e.g. spectator seat) without ArenaViewport pushes.
-  useEffect(() => {
-    if (!isOpen || paused || controlSource === 'mcu') return;
-    const timer = window.setInterval(() => {
-      const ctx = latestTelemetryRef.current;
-      if (!ctx.matchSnapshot) return;
-      if (Date.now() - lastExternalSampleAtRef.current < 140) return;
-      const storeSamples = useAppStore.getState().oscilloscopeSamples;
-      const lastT = storeSamples[storeSamples.length - 1]?.timestampS ?? 0;
-      const snapT = ctx.matchSnapshot.elapsedSeconds;
-      const nextT =
-        snapT > lastT + 1e-4
-          ? snapT
-          : Math.max(lastT, fallbackClockRef.current) + 0.05;
-      fallbackClockRef.current = nextT;
-      const latestRaw = storeSamples[storeSamples.length - 1]?.values;
-      const nextSample: OscilloscopeSample = {
-        timestampS: nextT,
-        values: deriveLiveRefereeValues({
-          matchSnapshot: ctx.matchSnapshot,
-          selectedRobotId: ctx.selectedRobotId,
-          perfStats: ctx.perfStats,
-          mcuBoards: ctx.mcuBoards,
-          controlSource: ctx.controlSource,
-          timeSec: nextT,
-          rawSample: latestRaw,
-        }),
-      };
-      lastSelfSampleRef.current = nextSample;
-      pushSample(nextSample);
-    }, 50);
-    return () => window.clearInterval(timer);
-  }, [isOpen, paused, pushSample, controlSource]);
-
-  useEffect(() => {
-    const onMove = (e: PointerEvent) => {
-      const drag = dragRef.current;
-      if (drag) {
-        const curSize = panelBoundsRef.current.size;
-        setPanelPos(
-          clampScopePosToViewport(
-            drag.originX + e.clientX - drag.startX,
-            drag.originY + e.clientY - drag.startY,
-            curSize.width,
-            curSize.height,
-          ),
-        );
-        return;
-      }
-      const resize = resizeRef.current;
-      if (resize) {
-        const curPos = panelBoundsRef.current.pos;
-        setPanelSize(
-          clampScopeSizeToViewport(
-            resize.originW + (e.clientX - resize.startX),
-            resize.originH + (e.clientY - resize.startY),
-            curPos.x,
-            curPos.y,
-          ),
-        );
-      }
-    };
-    const onUp = () => {
-      dragRef.current = null;
-      resizeRef.current = null;
-    };
-    const onViewportResize = () => {
-      const { pos, size } = panelBoundsRef.current;
-      const prelimSize = clampScopeSizeToViewport(size.width, size.height, SCOPE_VIEWPORT_MARGIN, SCOPE_VIEWPORT_MARGIN);
-      const clampedPos = clampScopePosToViewport(pos.x, pos.y, prelimSize.width, prelimSize.height);
-      const clampedSize = clampScopeSizeToViewport(prelimSize.width, prelimSize.height, clampedPos.x, clampedPos.y);
-      setPanelPos(clampedPos);
-      setPanelSize(clampedSize);
-    };
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-    window.addEventListener('pointercancel', onUp);
-    window.addEventListener('blur', onUp);
-    window.addEventListener('resize', onViewportResize);
-    return () => {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-      window.removeEventListener('pointercancel', onUp);
-      window.removeEventListener('blur', onUp);
-      window.removeEventListener('resize', onViewportResize);
-    };
-  }, []);
-
-  const resolvedChannels = useMemo<ResolvedScopeChannel[]>(() => {
-    const out: ResolvedScopeChannel[] = [];
-    for (const ch of selectedChannels) {
-      const sig = getRefereeSignalById(ch.signalId);
-      if (sig) out.push({ ...ch, signal: sig });
-    }
-    return out;
-  }, [selectedChannels]);
-
-  const activeChannels = useMemo(
-    () => resolvedChannels.filter((c) => c.visible),
-    [resolvedChannels],
-  );
-
-  const displaySamples = paused ? frozenSamples : enrichedSamples;
-  const visibleSamples = useMemo(() => {
-    if (displaySamples.length === 0) return [];
-    const minT = displaySamples[displaySamples.length - 1].timestampS - timebaseSec;
-    return displaySamples.filter((s) => s.timestampS >= minT);
-  }, [displaySamples, timebaseSec]);
-
-  // Live preview sample for the packet field browser even before sampling starts
-  const livePreviewSample = useMemo<OscilloscopeSample | null>(() => {
-    const latest = displaySamples[displaySamples.length - 1];
-    if (latest) return latest;
-    if (!matchSnapshot) return null;
-    const tSec = matchSnapshot.elapsedSeconds;
-    const derived = deriveLiveRefereeValues({
-      matchSnapshot,
-      selectedRobotId,
-      perfStats,
-      mcuBoards,
-      controlSource,
-      timeSec: tSec,
-    });
-    return {
-      timestampS: tSec,
-      values: quantizeRefereeValues(derived),
-    };
-  }, [displaySamples, matchSnapshot, selectedRobotId, perfStats, mcuBoards, controlSource]);
 
   if (!isOpen) return null;
 
@@ -507,19 +69,8 @@ export function OscilloscopeOverlay({
       pushToast('warning', '当前无采样数据可导出');
       return;
     }
-    const lines = [
-      ['timestamp_s', ...activeChannels.map((c) => c.signal.fieldName)].join(','),
-      ...visibleSamples.map((s) =>
-        [
-          s.timestampS.toFixed(4),
-          ...activeChannels.map((c) => {
-            const v = resolveSampleSignalValue(s, c.signal);
-            return v !== undefined ? v.toString() : '';
-          }),
-        ].join(','),
-      ),
-    ];
-    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8' });
+    const csv = formatScopeCsv(visibleSamples, activeChannels);
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -528,25 +79,6 @@ export function OscilloscopeOverlay({
     URL.revokeObjectURL(url);
     pushToast('success', `已导出 ${visibleSamples.length} 行波形 CSV`);
   };
-
-  let cursorSample: OscilloscopeSample | null = visibleSamples[visibleSamples.length - 1] ?? null;
-  if (cursorRatio !== null && visibleSamples.length > 0) {
-    const targetT =
-      visibleSamples[visibleSamples.length - 1].timestampS - timebaseSec + cursorRatio * timebaseSec;
-    let best = visibleSamples[0];
-    let bestDiff = Math.abs(best.timestampS - targetT);
-    for (const s of visibleSamples) {
-      const diff = Math.abs(s.timestampS - targetT);
-      if (diff < bestDiff) {
-        best = s;
-        bestDiff = diff;
-      }
-    }
-    cursorSample = best;
-  }
-
-  const latestTime =
-    visibleSamples[visibleSamples.length - 1]?.timestampS ?? matchSnapshot?.elapsedSeconds ?? 0;
 
   return (
     <div
@@ -565,14 +97,7 @@ export function OscilloscopeOverlay({
         <div className="flex items-center justify-between gap-2 pb-2 mb-2 border-b border-[#1E354D]">
           <div
             className="flex-1 flex items-center justify-between gap-3 cursor-move pr-2"
-            onPointerDown={(e) => {
-              dragRef.current = {
-                startX: e.clientX,
-                startY: e.clientY,
-                originX: panelPos.x,
-                originY: panelPos.y,
-              };
-            }}
+            onPointerDown={startDrag}
           >
             <div className="flex items-center gap-2">
               <GripHorizontal className="w-4 h-4 text-[#7A94B0]" />
@@ -719,16 +244,7 @@ export function OscilloscopeOverlay({
           aria-label="调整示波器尺寸"
           title="拖动调整尺寸"
           data-scope-resize-grip
-          onPointerDown={(e) => {
-            e.stopPropagation();
-            e.preventDefault();
-            resizeRef.current = {
-              startX: e.clientX,
-              startY: e.clientY,
-              originW: panelSize.width,
-              originH: panelSize.height,
-            };
-          }}
+          onPointerDown={startResize}
           className="absolute right-0.5 bottom-0.5 w-4 h-4 flex items-end justify-end p-0.5 cursor-nwse-resize text-[#799AB4] hover:text-[#00D4FF] transition-colors z-10"
         >
           <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true">

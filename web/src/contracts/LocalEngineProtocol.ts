@@ -1,4 +1,4 @@
-import type { ClientKind, ControlLeaseState, EngineCapabilities, McuBackend } from './EngineCapabilities';
+import type { ClientKind, ControlLeaseState, EngineCapabilities } from './EngineCapabilities';
 import type { GpuAdapterInfo, QuatTuple, Vec3Tuple } from './IRenderBackend';
 import type {
   CameraLiveSettings,
@@ -6,9 +6,11 @@ import type {
   McuBoardTelemetry,
   SensorSerialPortConfig,
   SensorsBridgeStatus,
-  SightGraphicPrimitive,
 } from './ISimulationSession';
 
+import type * as Mcu from './McuProtocol';
+
+export type * from './McuProtocol';
 export type { CameraLiveSettings };
 
 export const LOCAL_ENGINE_DEFAULT_PORT = 18740;
@@ -75,7 +77,6 @@ export const LOCAL_ENGINE_CLIENT_MESSAGE_TYPES = [
   'mcu.scopeSubscribe',
   'mcu.loadFirmware',
   'mcu.resetBoard',
-  'mcu.setGdb',
   'mcu.openOcdToggle',
   'mcu.vt13',
   'mcu.triggerHit',
@@ -233,6 +234,8 @@ export interface EngineAssetEntry {
 
 export interface EngineAssetPlan {
   files: EngineAssetEntry[];
+  /** Profile IDs whose local ECU and firmware this controller explicitly needs. Omitted means bodies only. */
+  localRobotIds?: string[];
 }
 
 export interface EngineAssetDelta {
@@ -308,256 +311,6 @@ export interface SimRemotePosesPayload {
   robots: RemoteRobotPosePayload[];
 }
 
-export interface McuStartHilPayload {
-  poseShmVersion?: number;
-  backend?: McuBackend | null;
-  gdbEnabled?: boolean | null;
-  gdbPort?: number | null;
-  tclPort?: number | null;
-  arenaId?: string | null;
-  profileId?: string | null;
-  robotId?: number | null;
-  boardId?: string | null;
-  firmwarePath?: string | null;
-  mips?: number | null;
-  wheelFriction?: number | null;
-  supplyVoltage?: number | null;
-  batteryResistanceMilliOhm?: number | null;
-  publishHz?: number | null;
-  spawnPosition?: Vec3Tuple | null;
-  spawnYawRad?: number | null;
-  chassisUnlimitedPower?: boolean | null;
-  superCapEnabled?: boolean | null;
-  muzzleSpeedRangeMps?: number | null;
-  ballisticDispersionDistM?: number | null;
-}
-
-export interface McuScopeSubscribePayload {
-  enabled: boolean;
-}
-
-export interface McuUpdateConfigPayload {
-  wheelFriction?: number | null;
-  supplyVoltage?: number | null;
-  batteryResistanceMilliOhm?: number | null;
-  chassisUnlimitedPower?: boolean | null;
-  superCapEnabled?: boolean | null;
-  muzzleSpeedRangeMps?: number | null;
-  ballisticDispersionDistM?: number | null;
-}
-
-export interface McuStopHilPayload {
-  reason?: string | null;
-}
-
-export interface McuLoadFirmwarePayload {
-  profileId?: string | null;
-  boardId: string;
-  firmwarePath: string;
-  mips?: number | null;
-}
-
-export interface McuResetBoardPayload {
-  boardId: string;
-  action?: string | null;
-}
-
-export interface McuOpenOcdTogglePayload {
-  enabled: boolean;
-  boardId?: string | null;
-  gdbPort?: number | null;
-  tclPort?: number | null;
-}
-
-export interface McuVt13Payload {
-  mode?: number;
-  leftX?: number;
-  leftY?: number;
-  rightX?: number;
-  rightY?: number;
-  wheel?: number;
-  pause?: boolean;
-  fn1?: boolean;
-  fn2?: boolean;
-  trigger?: boolean;
-  mouseX?: number;
-  mouseY?: number;
-  mouseZ?: number;
-  mouseLeft?: boolean;
-  mouseRight?: boolean;
-  mouseMiddle?: boolean;
-  keys?: number;
-  disconnected?: boolean;
-}
-
-export interface McuTelemetryEventPayload {
-  boards: McuBoardTelemetry[];
-}
-
-export interface McuMotorTelemetry {
-  name: string;
-  boardId: string;
-  canBus: string;
-  online: boolean;
-  powered: boolean;
-  angleRad: number;
-  speedRadS: number;
-  torqueNm: number;
-  targetTorqueNm: number;
-  commandHz: number;
-  feedbackHz: number;
-}
-
-export interface HilShotEvent {
-  speedMps: number;
-  origin: Vec3Tuple;
-  velocity: Vec3Tuple;
-}
-
-export interface McuTriggerHitPayload {
-  armorId: number;
-  reason?: number;
-  hitPosXMm?: number;
-  hitPosYMm?: number;
-}
-
-export type McuClearCustomUiPayload = Record<string, never>;
-
-export interface McuEnergyTelemetry {
-  powerW: number;
-  bufferJ: number;
-  capacitorJ: number;
-  capacityJ: number;
-  thrustScale: number;
-  cutSeconds: number;
-  capacitorEnabled: boolean;
-  limitEnabled: boolean;
-  limitW: number;
-}
-
-export interface McuBatteryTelemetry {
-  openCircuitV: number;
-  resistanceMilliOhm: number;
-  voltageV: number;
-  currentA: number;
-  dropV: number;
-  powerW: number;
-}
-
-export interface McuCapacitorTelemetry {
-  connected: boolean;
-  converterEnabled: boolean;
-  busVoltageV: number;
-  busCurrentA: number;
-  outputCurrentA: number;
-  terminalV: number;
-  openCircuitV: number;
-  currentA: number;
-  energyJ: number;
-  capacityJ: number;
-  virtualBufferJ: number;
-  targetPowerW: number;
-}
-
-export interface McuScopeSample {
-  mcuTimeUs: number;
-  position: Vec3Tuple;
-  orientation: QuatTuple;
-  linearVelocity: Vec3Tuple;
-  angularVelocity: Vec3Tuple;
-  gimbalYawRad: number;
-  gimbalPitchRad: number;
-  motors: McuMotorTelemetry[];
-  energy: McuEnergyTelemetry;
-  battery: McuBatteryTelemetry;
-  capacitor: McuCapacitorTelemetry;
-  launcherRateHz: number;
-  lastShotSpeedMps?: number | null;
-  shotCount: number;
-}
-
-export interface McuHilPosePayload {
-  phase?: McuHilStatusPayload['phase'];
-  rtf?: number;
-  loadPct?: number;
-  hostCpuPct?: number;
-  cpuUsagePct?: number;
-  gdbEnabled?: boolean;
-  gdbBoardId?: string | null;
-  gdbPort?: number;
-  backend?: McuBackend | null;
-  scopeSamples?: McuScopeSample[] | null;
-  running: boolean;
-  robotId: number;
-  profileId: string;
-  arenaId: string;
-  simTimeSec: number;
-  mcuTimeUs: number;
-  localRobotTimeScale: number;
-  position: Vec3Tuple;
-  orientation: QuatTuple;
-  linearVelocity: Vec3Tuple;
-  angularVelocity: Vec3Tuple;
-  gimbalYawRad: number;
-  gimbalPitchRad: number;
-  joints: Record<string, number>;
-  isGrounded: boolean;
-  physicsStepMs: number;
-  cpuLoadPct: number;
-  systemCpuPct?: number;
-  memoryMb: number;
-  circuitBreakerTrips: number;
-  boards: McuBoardTelemetry[];
-  motors?: McuMotorTelemetry[] | null;
-  shots?: HilShotEvent[] | null;
-  error?: string | null;
-  customUiGraphics?: SightGraphicPrimitive[] | null;
-  energy?: McuEnergyTelemetry | null;
-  battery?: McuBatteryTelemetry | null;
-  capacitor?: McuCapacitorTelemetry | null;
-  launcherSpeedMps?: number | null;
-  launcherRateHz?: number | null;
-  lastShotSpeedMps?: number | null;
-}
-
-export interface McuPoseShmDescriptor {
-  name: string;
-  version: number;
-  joints: string[];
-}
-
-export interface McuPoseBridge {
-  openMcuPoseShm?(descriptor: McuPoseShmDescriptor): boolean;
-  pollMcuPoseShm?(): Float64Array | null;
-  closeMcuPoseShm?(): void;
-}
-
-export interface McuHilStatusPayload {
-  poseShm?: McuPoseShmDescriptor | null;
-  running: boolean;
-  arenaId: string;
-  profileId: string;
-  robotId: number;
-  localRobotTimeScale: number;
-  publishHz: number;
-  backend: McuBackend | null;
-  phase?: 'idle' | 'starting' | 'running' | 'stopping' | 'error';
-  cpuLoadPct?: number;
-  loadPct?: number;
-  hostCpuPct?: number;
-  cpuUsagePct?: number;
-  rtf?: number;
-  gdbEnabled?: boolean;
-  gdbBoardId?: string | null;
-  gdbPort?: number;
-  tclPort?: number;
-  propJointCount: number;
-  activeRemoteCount: number;
-  systemCpuPct?: number;
-  boards: McuBoardTelemetry[];
-  error?: string | null;
-}
-
 export interface SensorsConfigurePayload {
   enabled?: boolean | null;
   cameraMode?: 'uvc-mjpeg' | 'hikvision-u3v' | null;
@@ -566,6 +319,7 @@ export interface SensorsConfigurePayload {
   cameraFps?: number | null;
   selectedWslDistro?: string | null;
   mid360UdpEnabled?: boolean | null;
+  mid360SourceHost?: string | null;
   mid360TargetHost?: string | null;
   mid360TargetPort?: number | null;
   cdcSerialEnabled?: boolean | null;
@@ -623,6 +377,12 @@ export interface EngineLogsBundleResp {
   renderLogText: string;
   generatedAtIso: string;
   desktopLogText?: string;
+  /** Per-source capture limits and I/O failures, without filenames or host paths. */
+  capture?: {
+    truncated: Array<'engine' | 'mcu' | 'render' | 'desktop'>;
+    desktopReadErrors: number;
+    engineWriteErrors: number;
+  };
 }
 
 export interface EngineLogsSetPolicyPayload {
@@ -657,17 +417,16 @@ export interface LocalEngineClientPayloadMap {
   'sim.refereeSync': MatchSnapshot;
   'sim.propSync': SimPropSyncPayload;
   'sim.remotePoses': SimRemotePosesPayload;
-  'mcu.startHil': McuStartHilPayload;
-  'mcu.stopHil': McuStopHilPayload;
-  'mcu.updateConfig': McuUpdateConfigPayload;
-  'mcu.scopeSubscribe': McuScopeSubscribePayload;
-  'mcu.loadFirmware': McuLoadFirmwarePayload;
-  'mcu.resetBoard': McuResetBoardPayload;
-  'mcu.setGdb': McuOpenOcdTogglePayload;
-  'mcu.openOcdToggle': McuOpenOcdTogglePayload;
-  'mcu.vt13': McuVt13Payload;
-  'mcu.triggerHit': McuTriggerHitPayload;
-  'mcu.clearCustomUi': McuClearCustomUiPayload;
+  'mcu.startHil': Mcu.McuStartHilPayload;
+  'mcu.stopHil': Mcu.McuStopHilPayload;
+  'mcu.updateConfig': Mcu.McuUpdateConfigPayload;
+  'mcu.scopeSubscribe': Mcu.McuScopeSubscribePayload;
+  'mcu.loadFirmware': Mcu.McuLoadFirmwarePayload;
+  'mcu.resetBoard': Mcu.McuResetBoardPayload;
+  'mcu.openOcdToggle': Mcu.McuOpenOcdTogglePayload;
+  'mcu.vt13': Mcu.McuVt13Payload;
+  'mcu.triggerHit': Mcu.McuTriggerHitPayload;
+  'mcu.clearCustomUi': Mcu.McuClearCustomUiPayload;
   'sensors.mid360Frame': Mid360FrameBatch;
   'sensors.configure': SensorsConfigurePayload;
   'sensors.wslList': Record<string, never>;
@@ -683,9 +442,9 @@ export interface LocalEngineServerPayloadMap {
   'engine.statePush': EngineStatePushPayload;
   'control.leaseChanged': ControlLeaseState;
   'control.rejected': ControlRejectedPayload;
-  'mcu.hilStatus': McuHilStatusPayload;
-  'mcu.hilPose': McuHilPosePayload;
-  'mcu.telemetry': McuTelemetryEventPayload;
+  'mcu.hilStatus': Mcu.McuHilStatusPayload;
+  'mcu.hilPose': Mcu.McuHilPosePayload;
+  'mcu.telemetry': Mcu.McuTelemetryEventPayload;
   'sensors.status': SensorsBridgeStatus;
   'sensors.wslList': SensorsWslListResponse;
   'render.status': RenderProcessStatus;

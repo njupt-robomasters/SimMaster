@@ -203,17 +203,12 @@ describe('Star admission and room authority', () => {
     expect(browser.getSnapshot().directory).toEqual([]);
   });
 
-  it('restores local robot parameters after opting out and resets fairness on map changes', async () => {
+  it('resets room fairness on map changes', async () => {
     const { host, client, code } = await setup([]);
     const pilot = await client('pilot');
-    pilot.updateRobotParameters({ directControlMoveSpeedMps: 3.1 });
-    host.updateRobotParameters({ directControlMoveSpeedMps: 4.8 });
-    host.applyLobbyRules({ followHostRobotParams: true, allowRobotUpright: true });
+    host.applyLobbyRules({ allowRobotUpright: true });
     await pilot.joinRoomByCode(code);
-    expect(pilot.getSnapshot().robotParameters?.directControlMoveSpeedMps).toBeCloseTo(4.8);
-    host.applyLobbyRules({ followHostRobotParams: false });
-    await flushBus();
-    expect(pilot.getSnapshot().robotParameters?.directControlMoveSpeedMps).toBeCloseTo(3.1);
+    expect(pilot.getSnapshot().rules.allowRobotUpright).toBe(true);
     host.updateArena('rmul2027_3v3');
     await flushBus();
     expect(pilot.getSnapshot().rules).toMatchObject({ minimapVisibility: 0, allowRobotUpright: false });

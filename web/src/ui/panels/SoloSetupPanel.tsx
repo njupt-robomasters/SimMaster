@@ -1,7 +1,12 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Play } from 'lucide-react';
-import { getDefaultLobbyRulesForMode, type ArenaId, type LobbyRules, type MinimapVisibilityMode } from '@/contracts';
+import { preferredRoomName, rememberRoomName, savedRoomName } from '@/app/roomNamePreferences';
+import { CONTROL_RULES, VISION_RULES } from '@/ui/arena/room/fairnessRules';
+import { RoomNameInput } from '@/ui/arena/room/RoomNameInput';
+import { getDefaultLobbyRulesForMode, type ArenaId, type MinimapVisibilityMode } from '@/contracts';
 import { useI18n } from '@/i18n';
+import { useMobileArena } from '@/mobileArena';
+import './handheldMenus.css';
 import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import { useAppStore } from '@/store';
 import { GlobalTopChromeView } from '@/ui/arena';
@@ -79,29 +84,16 @@ const ARENA_CARD_LIST: ArenaCardMeta[] = [
   },
 ];
 
-const CONTROL_RULES: ReadonlyArray<{ key: keyof LobbyRules; zh: string; en: string }> = [
-  { key: 'allowDirectControl', zh: '允许游戏直控', en: 'Allow Direct Control' },
-  { key: 'allowManualSentryControl', zh: '哨兵手动控制', en: 'Manual Sentry Control' },
-  { key: 'allowRobotUpright', zh: '允许一键扶正', en: 'Allow One-Key Upright' },
-  { key: 'followHostRobotParams', zh: '机器人参数跟随房主和管理员', en: 'Follow Host & Admin Robot Parameters' },
-];
-
-const VISION_RULES: ReadonlyArray<{ key: keyof LobbyRules; zh: string; en: string }> = [
-  { key: 'allowExtraCameras', zh: '允许额外视角', en: 'Allow Extra Cameras' },
-  { key: 'showEnemyInfo', zh: '显示敌方信息', en: 'Show Enemy Info' },
-  { key: 'allowOverheadHealthBars', zh: '头顶血条', en: 'Overhead Health Bars' },
-];
-
 /**
  * Start Match view over live Layer 0 3D Arena.
  * Matches native layout: left pure arena selector, right minimap preview + network toggle + unified fairness card.
  * Players always enter as Spectator and press P inside the arena to log into a robot seat.
  */
 export function SoloSetupPanel() {
+  const handheld = useMobileArena();
   const { language, t } = useI18n();
   const isEn = language === 'en-US';
 
-  const arenaCatalog = useAppStore((s) => s.arenaCatalog);
   // Editing this card must not switch the live background or the engine's active scene.
   const [arenaId, setArenaId] = useState(() => useAppStore.getState().arenaId);
   const minimapUrl = useMinimapImageUrl(arenaId);
@@ -118,12 +110,11 @@ export function SoloSetupPanel() {
   const requestIdentityThen = useAppStore((s) => s.requestIdentityThen);
 
   const [networkMode, setNetworkMode] = useState<MatchNetworkMode>('solo');
-  const [roomName, setRoomName] = useState('');
+  const [roomName, setRoomName] = useState(() => savedRoomName());
   const [roomPassword, setRoomPassword] = useState('');
   const [launching, setLaunching] = useState(false);
 
   const activeMeta = ARENA_CARD_LIST.find((m) => m.id === arenaId) ?? ARENA_CARD_LIST[0];
-  const activeCatalogEntry = arenaCatalog.find((a) => a.id === arenaId) ?? arenaCatalog[0];
 
   useEffect(() => {
     setLobbyRules(getDefaultLobbyRulesForMode(useAppStore.getState().arenaId, false));
@@ -150,13 +141,12 @@ export function SoloSetupPanel() {
     setLobbyRules(getDefaultLobbyRulesForMode(arenaId, nextMode === 'multiplayer'));
   };
 
-  const executeCreateMultiplayerRoom = async () => {
-    const curIdentity = useAppStore.getState().identity;
-    const ownerName = curIdentity?.displayName || 'Player';
+  const executeCreateMultiplayerRoom = async (ownerName: string) => {
     setLaunching(true);
     try {
+      const customName = rememberRoomName(roomName);
       await commands.createRoom?.({
-        roomName: roomName.trim() || `${ownerName} · ${activeCatalogEntry?.format ?? '7V7'}`,
+        roomName: preferredRoomName(ownerName, customName),
         arenaId,
         venueId,
         password: roomPassword.trim() || undefined,
@@ -171,9 +161,7 @@ export function SoloSetupPanel() {
 
   const handleLaunch = async () => {
     if (networkMode === 'multiplayer') {
-      requestIdentityThen(() => {
-        void executeCreateMultiplayerRoom();
-      });
+      requestIdentityThen((identity) => executeCreateMultiplayerRoom(identity.displayName));
       return;
     }
 
@@ -199,7 +187,7 @@ export function SoloSetupPanel() {
   };
 
   return (
-    <div
+    <div data-handheld-menu={handheld ? 'start' : undefined}
       className="relative w-full h-full flex flex-col justify-between text-[#F0F4F8] overflow-hidden"
       {...robotZipDrop(commands.importRobotZip)}
       style={{
@@ -209,7 +197,7 @@ export function SoloSetupPanel() {
     >
       <GlobalTopChromeView showRobotPill={false} />
 
-      <div className="flex-1 min-h-0 flex flex-col px-6 sm:px-9 pt-4 pb-2 max-w-[1200px] w-full mx-auto">
+      <div data-menu-content className="flex-1 min-h-0 flex flex-col px-6 sm:px-9 pt-4 pb-2 max-w-[1200px] w-full mx-auto">
         <PageBreadcrumbBar
           breadcrumbTrail={isEn ? 'SimMaster  /  Start Match' : 'SimMaster  /  开始比赛'}
           pageTitle={isEn ? 'Start Match' : '开始比赛'}
@@ -219,7 +207,7 @@ export function SoloSetupPanel() {
           className="mb-2.5 shrink-0"
         />
 
-        <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[0.95fr_1.2fr] gap-5 overflow-hidden">
+        <div data-menu-grid className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[0.95fr_1.2fr] gap-5 overflow-hidden">
           {/* LEFT COLUMN: Clean 4-Arena Selector (1:1 Native Layout) */}
           <div className="min-h-0 overflow-y-auto sm-scroll pr-1.5 space-y-2.5">
             <div className="pb-0.5">
@@ -265,7 +253,7 @@ export function SoloSetupPanel() {
             surfaceColor="rgba(15, 22, 34, 0.86)"
             borderColor="#334964"
             className="min-h-0 flex flex-col"
-            bodyClassName="flex-1 min-h-0 flex flex-col px-5 py-3.5 overflow-y-auto sm-scroll space-y-2.5"
+            bodyClassName="sm-match-options flex-1 min-h-0 flex flex-col px-5 py-3.5 overflow-y-auto sm-scroll space-y-2.5"
           >
             {/* Arena Title + Aspect-Exact Minimap Preview (Zero Letterboxing) */}
             <div className="flex items-center justify-between gap-4">
@@ -306,7 +294,7 @@ export function SoloSetupPanel() {
                 <span className="text-[12.5px] font-medium text-[#B4C6DA] shrink-0">
                   {isEn ? 'Multiplayer' : '联机模式'}
                 </span>
-                <div className="w-[260px] max-w-full">
+                <div data-match-network-mode className="w-[260px] max-w-full">
                   <SegmentedControl<MatchNetworkMode>
                     fullWidth
                     size="xs"
@@ -322,22 +310,22 @@ export function SoloSetupPanel() {
 
               {networkMode === 'multiplayer' && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 p-2.5 rounded-[4px] bg-[#0B121F]/70 border border-[#24364E]">
-                  <div className="space-y-1">
-                    <label className="block text-[11px] text-[#95ABC6]">
-                      {isEn ? 'Room Name (Optional)' : '房间名称（可选）'}
-                    </label>
-                    <input
-                      type="text"
+                  <label className="block min-w-0 space-y-1">
+                    <span className="block text-[11px] text-[#95ABC6]">
+                      {t('web.room.optionalName')}
+                    </span>
+                    <RoomNameInput
                       value={roomName}
-                      onChange={(e) => setRoomName(e.target.value)}
-                      placeholder={isEn ? 'Auto-named if blank' : '留空自动命名'}
+                      onChange={setRoomName}
+                      onBlur={rememberRoomName}
+                      disabled={launching}
                       className="sm-input w-full"
                     />
-                  </div>
-                  <div className="space-y-1">
-                    <label className="block text-[11px] text-[#95ABC6]">
-                      {isEn ? 'Password (Optional)' : '房间密码（可选）'}
-                    </label>
+                  </label>
+                  <label className="block min-w-0 space-y-1">
+                    <span className="block text-[11px] text-[#95ABC6]">
+                      {t('createRoom.PasswordOptional')}
+                    </span>
                     <input
                       type="password"
                       value={roomPassword}
@@ -345,7 +333,7 @@ export function SoloSetupPanel() {
                       placeholder={isEn ? 'Public if blank' : '留空公开加入'}
                       className="sm-input w-full"
                     />
-                  </div>
+                  </label>
                 </div>
               )}
             </div>
@@ -364,14 +352,14 @@ export function SoloSetupPanel() {
                 className="rounded-[4px] bg-[#0B121F]/70 border border-[#24364E] px-4 py-3"
               >
                 <div className="text-[12px] font-semibold text-[#EEF4FC] pb-1">
-                  {isEn ? 'Control Rules' : '控制规则'}
+                  {t('web.room.rulesCardControls')}
                 </div>
                 {CONTROL_RULES.map((rule, idx) => (
                   <TacticalToggleRow
                     key={rule.key}
                     flush
-                    title={isEn ? rule.en : rule.zh}
-                    checked={Boolean(lobbyRules[rule.key])}
+                    title={t(rule.i18nKey)}
+                    checked={lobbyRules[rule.key]}
                     onChange={(v) => patchLobbyRules({ [rule.key]: v })}
                     showBottomDivider={idx < CONTROL_RULES.length - 1}
                     className="!h-[29px]"
@@ -401,8 +389,8 @@ export function SoloSetupPanel() {
                   <TacticalToggleRow
                     key={rule.key}
                     flush
-                    title={isEn ? rule.en : rule.zh}
-                    checked={Boolean(lobbyRules[rule.key])}
+                    title={t(rule.i18nKey)}
+                    checked={lobbyRules[rule.key]}
                     onChange={(v) => patchLobbyRules({ [rule.key]: v })}
                     showBottomDivider={idx < VISION_RULES.length - 1}
                     className="!h-[29px]"
@@ -428,6 +416,7 @@ export function SoloSetupPanel() {
             loading={launching}
             className="min-w-[156px]"
             leftIcon={<Play className="w-3.5 h-3.5 fill-current" />}
+            data-start-match-confirm
             onClick={() => void handleLaunch()}
           >
             {networkMode === 'solo'
@@ -447,9 +436,9 @@ export function SoloSetupPanel() {
           data-solo-spectator-hint
           className="pointer-events-none absolute inset-y-0 left-6 sm:left-9 flex items-center text-[11.5px] text-[#7F97B4] select-none max-w-[calc(100%-220px)] truncate"
         >
-          {isEn
-            ? 'Spectator entry by default · Press P in arena to log into a robot'
-            : '默认观众入场，按 P 登录战车'}
+          {handheld
+            ? (isEn ? 'Join as spectator · Select a seat in Actions' : '默认观战，点「操作」选择席位')
+            : (isEn ? 'Spectator entry by default · Press P in arena to log into a robot' : '默认观众入场，按 P 登录战车')}
         </div>
       </div>
     </div>

@@ -1,5 +1,4 @@
 import type { DataChannelIndex, RoomDirectoryEntry } from '@/contracts';
-import type { RoomConnectionNotice } from '@/contracts/RoomRecovery';
 import { getRandomBytes, bytesToHex } from '@/identity/cryptoPrimitives';
 import { offlineLogger } from '@/logging';
 import { readSeatVehicles } from '@/sim/seatVehicles';
@@ -8,7 +7,7 @@ import type { PendingPeer } from './IRoomTransport';
 import { HOST_LOST_MS } from './netConstants';
 import { webNetwork } from './NetworkProvider';
 import { RelayPool } from './RelayPool';
-import { evaluateConnection, winsElection, versionMismatch } from './SimpleRoomCore';
+import { decideAnnouncement, evaluateConnection, followingHost, promotedHost, versionMismatch } from './SimpleRoomCore';
 import { APP_VERSION, decodeEnvelope, getChannelForEnvelope,
   MembershipEndCode as End, RoomCommandKind as Cmd } from './ProtoCodec';
 import { RoomActions } from './multiplayer/RoomActions';
@@ -28,6 +27,7 @@ export class UnifiedMultiplayerManager extends RoomActions {
   private connecting: number | null = null;
   private hostSeenAt: number | null = null;
   private departedHost?: string;
+  private pendingTransfer?: boolean;
   private restoredAt = -Infinity;
   private lastProbe = -Infinity;
   private joining?: { resolve(s: MultiplayerSnapshot): void; reject(e: Error): void };
@@ -74,7 +74,7 @@ export class UnifiedMultiplayerManager extends RoomActions {
     if (!id) throw new Error('PLAYER_IDENTITY_REQUIRED');
     if (id.algorithm !== 'Ed25519') throw new Error('联机需要 Ed25519 身份，请先备份当前身份，再创建或导入联机身份');
     const { roomCode, rawShareCode: shareCode, customMqttRelays } = parseRoomShareCode(code)!;
-    if (this.snapshot.roomCode) this.finish();
+    if (this.snapshot.roomCode) this.finish('switch');
     this.network.prefetch();
     const sid = this.sid = bytesToHex(getRandomBytes(12));
     const urls = [...new Set([...this.pool.getEnabledUrls(), ...customMqttRelays])];
@@ -85,7 +85,6 @@ export class UnifiedMultiplayerManager extends RoomActions {
     this.departedHost = undefined;
     this.lastProbe = -Infinity;
     this.roster.vehicles = readSeatVehicles(host?.slotVehicles);
-    this.roster.hostParams = host?.robotParameters ?? null;
     this.wire = this.network.room({ urls, roomCode, sid, selfId: id.publicPlayerId, events: {
       onReady: (ready, silent = 0) => {
         if (sid !== this.sid) return;
@@ -97,13 +96,14 @@ export class UnifiedMultiplayerManager extends RoomActions {
         this.offline = ready ? null : this.offline ?? this.clock() - silent;
         this.tickSelfHealing();
       },
-      onVersion: v => { if (this.joining && this.sid === sid) this.finish(versionMismatch(v)); },
+      onVersion: v => { if (this.joining && this.sid === sid) this.finish('version', versionMismatch(v)); },
       onHost: (...args) => sid === this.sid && this.follow(...args),
       onOpen: (uid, salt) => { if (this.sid === sid) this.send({ join: signJoin(id, this.pwdHash, roomCode, salt, sid) }, [uid]); },
       onMessage: (uid, salt, ch, bytes, pending) => { if (sid === this.sid) this.receive(uid, salt, ch, bytes, pending); },
       onClose: (uid, salt, graceful) => {
         if (this.sid !== sid || this.peerSid.get(uid) !== salt) return;
         if (this.snapshot.isHost) return this.tickSelfHealing();
+        this.pendingTransfer = undefined;
         if (graceful && this.connecting === null) return this.hostLeft(uid);
         this.connecting ??= this.clock();
         this.wire?.queryHost();
@@ -111,62 +111,45 @@ export class UnifiedMultiplayerManager extends RoomActions {
     } });
     this.update({ roomCode, shareCode, lastError: null, hasPassword: !!hash,
       ...(host ? hostPatch(id, host, this.engine.getCapabilities()) : { status: 'joining' }) });
+    offlineLogger.info('NET', 'Room start', { phase: host ? 'host' : 'join', epoch: this.snapshot.epoch });
     if (host) { this.wire.announceHost(1, id.publicPlayerId); this.advertise(); }
     else this.wire.queryHost();
   }
 
   private follow(uid: string, salt: string, epoch: number, ownerUid: string) {
     const s = this.snapshot;
-    if (!epoch) return false;
+    const now = this.clock();
     if (s.hostUid === uid && epoch === s.epoch) {
-      if (s.isHost || this.peerSid.get(uid) !== salt) return false;
-      this.hostSeenAt = this.clock();
+      if (s.isHost || this.peerSid.get(uid) !== salt || ownerUid !== s.ownerUid) return false;
+      this.hostSeenAt = now;
       return true;
     }
-    const candidate = this.member(uid), now = this.clock();
-    const sameRoom = !s.ownerUid || ownerUid === s.ownerUid;
-    if (s.members.length && !candidate && (!s.isHost || !sameRoom)) {
-      const healthy = this.connecting === null && !this.closed &&
-        this.getConnectedPeerIds().some(id => now - (this.rx.get(id) ?? -Infinity) < HOST_LOST_MS);
-      if (epoch <= s.epoch || healthy) return false;
-    }
-    const incumbent = this.member(s.hostUid!)?.joinSeq ?? Infinity;
-    const tiedSplit = s.isHost && sameRoom && epoch === s.epoch && !candidate;
-    const splitWin = tiedSplit && (uid === ownerUid ? s.hostUid !== ownerUid : s.hostUid !== ownerUid && uid < s.hostUid!);
-    if (!splitWin && !winsElection(epoch, candidate?.joinSeq ?? Infinity, s.epoch, incumbent)) {
-      if (s.isHost && epoch === s.epoch && ((candidate && incumbent < candidate.joinSeq) || tiedSplit)) {
-        this.wire!.announceHost(epoch, s.ownerUid!);
-      }
-      return false;
-    }
-    const diverged = s.members.length > 0 && (s.isHost || !candidate);
-    offlineLogger.info('NET', 'Follow host', { epoch, fromEpoch: s.epoch, hadMember: !!candidate, wasHost: s.isHost });
-    this.resetPeers(); this.departedHost = undefined; this.peerSid.set(uid, salt);
+    const candidate = this.member(uid);
+    const healthy = (!candidate || ownerUid !== s.ownerUid) && this.connecting === null && !this.closed &&
+      this.getConnectedPeerIds().some(id => now - (this.rx.get(id) ?? -Infinity) < HOST_LOST_MS);
+    const grant = this.transfer?.permanent && (!s.isHost || this.peerSid.get(uid) === salt) ? this.transfer.target : undefined;
+    const decision = decideAnnouncement(s, uid, epoch, ownerUid, healthy, grant, this.getSelfPeerId());
+    if (decision === 'defend') this.wire!.announceHost(epoch, s.ownerUid!);
+    if (decision !== 'follow') return false;
+    const { reason, patch } = followingHost(s, uid, ownerUid, epoch);
+    offlineLogger.info('NET', 'Follow host', { epoch, fromEpoch: s.epoch, reason, hadMember: !!candidate, wasHost: s.isHost });
+    this.resetPeers(); this.departedHost = this.pendingTransfer = undefined; this.peerSid.set(uid, salt);
     this.connecting ??= now; this.hostSeenAt = this.lastProbe = now;
-    this.rx.set(uid, diverged ? now - HOST_LOST_MS / 2 : now); this.tick = null;
-    this.update({ isHost: false, hostUid: uid, ownerUid, epoch, metaRevision: 0, arenaEpoch: 0,
-      status: s.members.length ? 'connected' : 'joining', localConnectionPath: 'connecting',
-      ...(diverged ? { members: [], connectionNotice: s.connectionNotice?.blocking ? s.connectionNotice : { reason: 'host', blocking: false } } : {}) });
+    this.rx.set(uid, now); this.tick = null;
+    this.update(patch);
     if (s.isHost) this.lobby?.publishRoom(null, false);
     return true;
   }
 
-  private promote(ownerUid = this.snapshot.ownerUid!) {
-    const { epoch, hostUid, members } = this.snapshot;
-    const self = this.getSelfPeerId(), now = this.clock();
-    const departed = this.departedHost === hostUid ? hostUid : undefined;
-    const reason = departed ? 'leave' : this.closed ? 'close' : 'timeout';
-    this.connecting = this.hostSeenAt = null; this.departedHost = undefined; this.lastProbe = -Infinity; this.resetPeers();
-    offlineLogger.info('NET', 'Promote host', { epoch: epoch + 1, reason });
-    this.wire!.announceHost(epoch + 1, ownerUid);
-    this.commit({ status: 'hosting', hostUid: self, ownerUid, epoch: epoch + 1, isHost: true, connectionNotice: null,
-      localConnectionPath: 'local-host', members: members.filter(m => m.uid !== departed).map(m => {
-        if (m.uid === self) return { ...m, connectionPath: 'local-host', rttMs: 0, isOnline: true };
-        const online = m.uid !== hostUid && m.isOnline;
-        if (online) this.rx.set(m.uid, now);
-        else this.offlineAt.set(m.uid, now);
-        return { ...m, isOnline: online, connectionPath: 'connecting' };
-      }) });
+  private promote(kind?: 'transfer' | 'return' | 'replacement', permanent = false) {
+    const s = this.snapshot, self = this.getSelfPeerId(), now = this.clock();
+    const reason = kind ?? (this.departedHost === s.hostUid ? 'leave' : this.closed ? 'close' : 'timeout');
+    const patch = promotedHost(s, self, reason, permanent);
+    this.connecting = this.hostSeenAt = null; this.departedHost = this.pendingTransfer = undefined; this.lastProbe = -Infinity; this.resetPeers();
+    offlineLogger.info('NET', 'Promote host', { fromEpoch: s.epoch, epoch: patch.epoch, reason });
+    this.wire!.announceHost(patch.epoch, patch.ownerUid);
+    for (const m of patch.members) if (m.uid !== self) (m.isOnline ? this.rx : this.offlineAt).set(m.uid, now);
+    this.commit(patch);
   }
 
   private receive(uid: string, salt: string, ch: DataChannelIndex, bytes: Uint8Array, pending?: PendingPeer) {
@@ -174,7 +157,7 @@ export class UnifiedMultiplayerManager extends RoomActions {
     try { e = decodeEnvelope(bytes); } catch { return; }
     if (getChannelForEnvelope(e.payload) !== ch) return;
     if (pending) {
-      if (this.admit(uid, salt, pending, e.join) && uid === this.getSelfPeerId()) this.finish(undefined, 'replaced');
+      if (this.admit(uid, salt, pending, e.join) && uid === this.getSelfPeerId()) this.finish('replaced');
       return;
     }
     const s = this.snapshot;
@@ -193,19 +176,22 @@ export class UnifiedMultiplayerManager extends RoomActions {
     } else {
       if (e.membershipEnded) {
         const code = e.membershipEnded.code;
-        return this.finish(undefined, code === End.HOST_CLOSED ? 'closed' : code === End.SESSION_REPLACED ? 'replaced' : 'kicked');
+        return this.finish(code === End.HOST_CLOSED ? 'closed' : code === End.SESSION_REPLACED ? 'replaced' : 'kicked');
       }
       if (e.joinRejected) {
         const reason = ['入房失败', '房间已关闭加入', '房间密码错误', '已被房主移出房间', '身份验证失败', '房间版本不一致'];
-        return this.finish(reason[e.joinRejected.code ?? 0]);
+        return this.finish('rejected', reason[e.joinRejected.code ?? 0] ?? reason[0]);
       }
       if (e.welcome) {
         const { roomMeta, epoch } = e.welcome;
         if (epoch !== s.epoch || roomMeta?.hostUid !== uid || roomMeta.epoch !== epoch || !this.applyMeta(roomMeta, e.welcome)) return;
-        if (this.connecting !== null) this.reclaim = this.snapshot.ownerUid === this.getSelfPeerId();
+        if (this.connecting !== null) {
+          this.reclaim = this.snapshot.ownerUid === this.getSelfPeerId();
+          offlineLogger.info('NET', 'WELCOME', { phase: s.status === 'joining' ? 'join' : 'resync', epoch });
+        }
         this.connecting = null;
         this.closed = false;
-        if (uid === this.getSelfPeerId()) this.promote();
+        if (uid === this.getSelfPeerId()) this.promote('replacement');
         this.joining?.resolve(this.snapshot);
         this.joining = undefined;
         return;
@@ -214,9 +200,13 @@ export class UnifiedMultiplayerManager extends RoomActions {
       if (cmd?.kind === Cmd.LEAVE) return this.hostLeft(uid, true);
       if (e.roomMeta) return e.roomMeta.hostUid === uid && e.roomMeta.epoch === s.epoch && this.applyMeta(e.roomMeta);
       if (e.updateConfig?.pwdHash !== undefined) { this.pwdHash = e.updateConfig.pwdHash; return; }
-      if (cmd?.kind === Cmd.TRANSFER_HOST && cmd.targetUid === this.getSelfPeerId()) {
-        if (!cmd.flag && (this.offline !== null || this.options.isRoomEntryPending?.())) this.reclaim = true;
-        else this.promote(cmd.flag ? cmd.targetUid : s.ownerUid!);
+      if (cmd?.kind === Cmd.TRANSFER_HOST) {
+        const permanent = this.acceptTransfer(uid, cmd);
+        if (permanent === undefined) return;
+        if (this.offline !== null || this.options.isRoomEntryPending?.()) {
+          if (cmd.targetUid === s.ownerUid) this.reclaim = true;
+          else this.pendingTransfer = permanent;
+        } else this.promote(cmd.targetUid === s.ownerUid ? 'return' : 'transfer', permanent);
         return;
       }
       if (e.presence && this.presence.accept(e.presence, s.roomCode, s.epoch)) this.notices.emit(e.presence);
@@ -226,6 +216,8 @@ export class UnifiedMultiplayerManager extends RoomActions {
   }
 
   protected commit(patch: Partial<MultiplayerSnapshot> = {}, except?: string) {
+    if (!this.transfer && this.snapshot.connectionNotice?.reason === 'handover' && patch.members &&
+        patch.members.every(m => !m.isOnline || m.uid === this.getSelfPeerId() || this.peerSid.has(m.uid))) patch.connectionNotice = null;
     this.update({ ...patch, metaRevision: this.snapshot.metaRevision + 1 });
     this.send({ roomMeta: this.meta() }, this.getConnectedPeerIds().filter(uid => uid !== except));
     this.advertise();
@@ -248,11 +240,16 @@ export class UnifiedMultiplayerManager extends RoomActions {
     }
     if (this.offline !== null) this.offlineAt.clear();
     const hostAlive = !this.closed && this.hostSeenAt !== null && now - this.hostSeenAt < HOST_LOST_MS;
-    const { promote, notice } = evaluateConnection({ now, rank, lastHostRx, closed: this.closed, hostAlive,
+    const handover = this.transfer ? now - this.transfer.at < HOST_LOST_MS :
+      s.isHost ? s.connectionNotice?.reason === 'handover' : s.status === 'connected' && !s.metaRevision;
+    if (this.pendingTransfer !== undefined && !busy && !this.closed && this.offline === null && this.connecting === null) {
+      return this.promote('transfer', this.pendingTransfer);
+    }
+    const { promote, notice } = evaluateConnection({ now, rank, lastHostRx, closed: this.closed, hostAlive, handover,
       signalLostAt: this.offline, connectingSince: this.connecting });
     if (promote) return this.promote();
     if (s.connectionNotice?.reason !== notice?.reason || s.connectionNotice?.blocking !== notice?.blocking) this.update({ connectionNotice: notice });
-    if (notice?.blocking || this.connecting !== null) return;
+    if (notice?.blocking || this.connecting !== null || (handover && this.closed)) return;
     if (!s.isHost && !busy && !this.closed && this.offline === null && hostAlive && silence >= HOST_LOST_MS) {
       this.connecting = this.lastProbe = now; wire.retryHost(); wire.queryHost(); return;
     }
@@ -269,13 +266,15 @@ export class UnifiedMultiplayerManager extends RoomActions {
     this.closed = true; this.hostSeenAt = null; this.rx.set(uid, this.clock()); this.tickSelfHealing();
   }
 
-  private finish(error?: string, reason?: RoomConnectionNotice['reason']) {
+  private finish(reason: 'leave' | 'switch' | 'close' | 'dispose' | 'version' | 'rejected' | 'closed' | 'replaced' | 'kicked', error?: string) {
     const prior = this.snapshot;
+    if (this.wire) offlineLogger.info('NET', 'Room end', { epoch: prior.epoch, reason });
+    this.pendingTransfer = undefined;
     this.sid = ''; this.wire?.close(); this.wire = undefined; this.resetPeers();
     this.hostSeenAt = null; this.departedHost = undefined; this.restoredAt = this.lastProbe = -Infinity;
-    this.roster = new RoomMembership(); this.audio.reset(); this.presence.clear();
+    this.roster = new RoomMembership(); this.audio.reset();
     if (prior.isHost) this.lobby?.publishRoom(null);
-    if (reason) this.update({ isHost: false, connectionNotice: { reason, blocking: true } });
+    if (reason === 'closed' || reason === 'replaced' || reason === 'kicked') this.update({ isHost: false, connectionNotice: { reason, blocking: true } });
     else this.update({ ...initialRoom(this.engine.getCapabilities(), prior.directory), lastError: error ?? null });
     if (error) this.joining?.reject(new Error(error)); else this.joining?.resolve(this.snapshot);
     this.joining = undefined;
@@ -292,7 +291,7 @@ export class UnifiedMultiplayerManager extends RoomActions {
       this.update({ connectionNotice: null }); this.wire.retryHost(); this.wire.queryHost();
     }
   }
-  async closeRoom() { if (this.snapshot.isHost) { this.send({ membershipEnded: { code: End.HOST_CLOSED } }, this.getConnectedPeerIds()); this.finish(); } }
-  async leaveRoom() { this.send({ roomCommand: { kind: Cmd.LEAVE } }, this.getConnectedPeerIds()); this.finish(); }
-  async dispose() { this.finish(); this.lobby?.stop(); this.stops.forEach(stop => stop()); }
+  async closeRoom() { if (this.snapshot.isHost) { this.send({ membershipEnded: { code: End.HOST_CLOSED } }, this.getConnectedPeerIds()); this.finish('close'); } }
+  async leaveRoom() { this.send({ roomCommand: { kind: Cmd.LEAVE } }, this.getConnectedPeerIds()); this.finish('leave'); }
+  async dispose() { this.finish('dispose'); this.lobby?.stop(); this.stops.forEach(stop => stop()); }
 }

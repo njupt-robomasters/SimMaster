@@ -1,0 +1,55 @@
+import { describe, expect, it } from 'vitest';
+import { distanceVec3, vec3 } from '../../math3d';
+import { KinematicFallbackWorld } from '../../physics/KinematicFallbackWorld';
+import { RobotManifestRegistry } from '../../RobotManifestRegistry';
+import { EMPTY_DIRECT_INPUT } from '../../sessionFrameAssembler';
+import { FreeFlyCamera } from '../FreeFlyCamera';
+import { OverviewCamera } from '../OverviewCamera';
+import { ThirdPersonCamera } from '../ThirdPersonCamera';
+
+describe('Camera motion across discontinuities', () => {
+  it('damps small spectator corrections but snaps to a new robot, teleport or zero-time sample', () => {
+    const manifest = new RobotManifestRegistry().getSync('wheel_leg');
+    const world = new KinematicFallbackWorld();
+    world.spawnRobot(3, manifest);
+    const robot = world.getRobotState(3)!;
+    const camera = new ThirdPersonCamera();
+    const follow = (robotId: number, x: number, dt = 0.02) => {
+      const state = { ...robot, robotId, position: vec3(x, 0, 0.3) };
+      return camera.update(dt, EMPTY_DIRECT_INPUT, state, manifest.mounts.tpv, true).target.x;
+    };
+
+    expect(follow(3, 0)).toBe(0);
+    expect(follow(3, 1)).toBeCloseTo(1 - Math.exp(-26 * 0.02), 10);
+    expect(follow(4, 1)).toBe(1);
+    expect(follow(4, 2.51)).toBe(2.51);
+    expect(follow(4, 3, 0)).toBe(3);
+  });
+
+  it('allows free flight back inside the arena without snapping an inherited pose to the boundary', () => {
+    const camera = new FreeFlyCamera();
+    camera.focus(vec3(200, 0, 1), vec3(201, 0, 1), 68);
+    const move = (moveForward: number) =>
+      camera.update(0.1, { ...EMPTY_DIRECT_INPUT, moveForward }, 'lab_flat').position.x;
+
+    expect(move(1)).toBe(200);
+    const retreat = move(-1);
+    expect(retreat).toBeLessThan(200);
+    expect(retreat).toBeGreaterThan(199);
+  });
+
+  it('pans only the tactical map and preserves the two different zoom metrics while tilting', () => {
+    const broadcast = new OverviewCamera(3);
+    const map = new OverviewCamera(4);
+    const input = { ...EMPTY_DIRECT_INPUT, topDownPanDeltaPx: { x: 50, y: 10 }, gimbalPitchDeltaRad: 0.3 };
+    const view = broadcast.update(0.02, input, 'lab_flat');
+    const top = map.update(0.02, input, 'lab_flat');
+
+    expect(view.target.x).toBe(0);
+    expect(view.target.y).toBe(0);
+    expect(distanceVec3(view.position, view.target)).toBeCloseTo(broadcast.zoomM);
+    expect(top.target.x).toBeCloseTo(50 * map.zoomM * 0.0018);
+    expect(top.target.y).toBeCloseTo(-10 * map.zoomM * 0.0018);
+    expect(top.position.z).toBeCloseTo(map.zoomM);
+  });
+});

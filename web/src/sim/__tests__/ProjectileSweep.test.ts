@@ -49,6 +49,19 @@ describe('2027 octagonal armor contact and 0x0206', () => {
     }
   });
 
+  it('keeps a contact on each 45° edge inside the detector after integer rounding', () => {
+    for (const margin of [0.5, 1.5, 2.5, 3.5, 4.5]) {
+      for (const [x, y] of [[margin, 5 - margin], [margin, 91 + margin],
+                            [111 - margin, 5 - margin], [111 - margin, 91 + margin]]) {
+        const [event] = impactAt(target, 1, x, y, '17mm');
+        const { hitPosXMm: u, hitPosYMm: v } = event;
+        expect(Math.min(u, 111 - u) + Math.min(v, 96 - v)).toBeGreaterThanOrEqual(5);
+        expect(Math.abs(u - x)).toBe(0.5);
+        expect(Math.abs(v - y)).toBe(0.5);
+      }
+    }
+  });
+
   it.each(['red', 'blue'] as const)('keeps the full origin under a moving base shield and rotating outpost (%s)', team => {
     const base = frames.buildBaseTarget(team, 0.5, true);
     const outpost = frames.buildOutpostTarget(team, 1.2, 0, true);

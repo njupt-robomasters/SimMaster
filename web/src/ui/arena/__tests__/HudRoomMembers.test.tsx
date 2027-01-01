@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
-import React, { act } from 'react';
+import { act } from 'react';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { RoomMemberView } from '@/contracts';
+import { createLanguageTranslator } from '@/i18n';
 import { useAppStore } from '@/store';
 import { HudRoomPanel } from '../HudRoomPanel';
 import { copyRoomText } from '../room/roomClipboard';
+import { buildHudMembersByRobotId } from '../room/roomMemberLinks';
 import {
   formatMemberDisplayUid, partitionAndSortRoomMembers, sortRoomMembers,
   selectRemovableRegularUids, selectRevocableAdminUids,
@@ -12,7 +14,29 @@ import {
 import { clickEl, enterRoom, makeMembers, mountElement, SAMPLE_ROOM, setParticipant } from './hudRoomFixture';
 
 describe('Room membership, link badges and UID copy', () => {
+  it('uses the same localized acting-host actions in the roster and the scoreboard', () => {
+    const locale = vi.spyOn(navigator, 'language', 'get').mockReturnValue('en-US');
+    onTestFinished(() => locale.mockRestore());
+    const [owner, acting, other] = makeMembers();
+    setParticipant(acting.uid, acting.displayName);
+    enterRoom([owner, acting, other]);
+    useAppStore.setState({ hostUid: acting.uid });
+    mountElement(<HudRoomPanel inline defaultExpanded />);
+    const members = buildHudMembersByRobotId({
+      members: [owner, acting, other], selfUid: acting.uid, hostUid: acting.uid, ownerUid: owner.uid,
+      t: createLanguageTranslator('en-US'),
+    });
+    for (const [target, label] of [[owner, 'Return hosting to owner'], [other, 'Transfer temporary host role']] as const) {
+      const button = document.querySelector(`[data-member-transfer-btn="${target.uid}"]`);
+      expect(button?.getAttribute('title')).toBe(label);
+      expect(members.get(target.robotId)?.transferHostLabel).toBe(label);
+    }
+    expect(members.get(acting.robotId)?.canTransferHost).toBe(false);
+  });
+
   it('deduplicates cyan Room Code, removes 分享码/已通过身份验证/房主与管理员 chrome, uses 参赛/观众 sections, and executes member actions', () => {
+    const locale = vi.spyOn(navigator, 'language', 'get').mockReturnValue('zh-CN');
+    onTestFinished(() => locale.mockRestore());
     const toggleAdminSpy = vi.fn();
     const transferHostSpy = vi.fn();
     const transferCommand = vi.fn(() => true);

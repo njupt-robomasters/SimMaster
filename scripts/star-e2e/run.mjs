@@ -9,9 +9,24 @@ import { startBroker } from './broker.mjs';
 import { launch } from './chrome.mjs';
 import { open } from './room.mjs';
 import { scenarios } from './scenarios.mjs';
+import { maps } from './maps.mjs';
 
+// The map stress cases require a real WebGPU swap chain. Request them explicitly
+// with `node scripts/star-e2e/run.mjs soloMaps roomMaps trioMaps` on a GPU host.
+const available = {
+  ...scenarios,
+  // The host boots with touch emulation before the first navigation. The guest retains desktop input.
+  mobile: { count: 1, phoneHost: true, check: async ctx => (await import('./mobile.mjs')).mobile(ctx) },
+  mobileRoom: { count: 2, phoneHost: true, check: async ctx => (await import('./mobile.mjs')).mobileRoom(ctx) },
+  engineUI: { count: 2, check: async ctx => (await import('./engine.mjs')).engineUI(ctx) },
+  robotLayers: { count: 2, check: async ctx => (await import('./robot-layers.mjs')).robotLayers(ctx) },
+  robotLayerEngine: { count: 2, check: async ctx => (await import('./robot-layers.mjs')).robotLayerEngine(ctx) },
+  soloMaps: { count: 1, check: maps },
+  roomMaps: { count: 2, check: maps },
+  trioMaps: { count: 3, check: maps },
+};
 const names = process.argv.length > 2 ? process.argv.slice(2) : Object.keys(scenarios);
-for (const name of names) assert.ok(Object.hasOwn(scenarios, name), 'Unknown test ' + name);
+for (const name of names) assert.ok(Object.hasOwn(available, name), 'Unknown test ' + name);
 const webDir = resolve('build/web');
 assert.ok(existsSync(join(webDir, 'index.html')), 'Missing build/web. Build the production web app first.');
 mkdirSync('tmp/star', { recursive: true });
@@ -20,7 +35,7 @@ console.log('[L2] ' + output);
 const results = {};
 const save = () => writeFileSync(join(output, 'report.json'), JSON.stringify(results, null, 2));
 
-async function run(name, { count, check }) {
+async function run(name, { count, check, phoneHost = false }) {
   const dir = join(output, name);
   mkdirSync(dir);
   const start = Date.now();
@@ -64,7 +79,9 @@ async function run(name, { count, check }) {
       brokers.push(b);
     }
     const labels = ['Owner', 'Guest', 'Third'].slice(0, count);
-    for (const label of labels) browsers.push(launch(dir, label, result.errors));
+    for (const label of labels) {
+      browsers.push(launch(dir, label, result.errors, { phone: phoneHost && label === 'Owner' }));
+    }
     console.log(name, 'Chrome PIDs', browsers.map(b => b.pid));
     ctx.players = await Promise.all(browsers.map((b, i) => open(b, ctx, labels[i])));
     await check(ctx);
@@ -94,5 +111,5 @@ async function run(name, { count, check }) {
   if (!result.ok) process.exitCode = 1;
 }
 
-for (const name of names) await run(name, scenarios[name]);
+for (const name of names) await run(name, available[name]);
 console.log('[L2] report', join(output, 'report.json'));

@@ -189,17 +189,25 @@ describe('RespawnFlowE2E: Real UI + RuntimeCommandRegistrar + WebLocalSession + 
     expect(useAppStore.getState().matchSnapshot?.stage).toBe(MatchStage.InProgress);
     expect(container.querySelector('[data-hud-modal="respawn-card"]')).not.toBeNull();
 
-    // While countdown > 0.05s, Free Respawn button is disabled
+    // A positive countdown (including the last 30 ms) still requires buyback.
     const freeBtnInitial = container.querySelector<HTMLButtonElement>('[data-respawn-free-btn]');
     expect(freeBtnInitial?.disabled).toBe(true);
 
-    // Step simulation until countdown reaches <= 0.05s (testing real 0.03s edge boundary too!)
+    // Advance to the last 30 ms, then cross the actual completion boundary.
     const totalWait = useAppStore.getState().matchSnapshot!.robots.find((r) => r.robotId === 3)!.respawnRemainingSeconds;
     act(() => {
       session.stepFrame(Math.max(0.1, totalWait - 0.03));
       useAppStore.getState().setMatchSnapshot(session.getLatestMatchSnapshot());
     });
 
+    expect(freeBtnInitial?.disabled).toBe(true);
+    const lastTick = session.getLatestMatchSnapshot().robots.find((r) => r.robotId === 3)!;
+    expect(lastTick.respawnRemainingSeconds).toBeGreaterThan(0);
+    expect(lastTick.respawnRemainingSeconds).toBeLessThan(0.05);
+    act(() => {
+      session.stepFrame(0.05);
+      useAppStore.getState().setMatchSnapshot(session.getLatestMatchSnapshot());
+    });
     const freeBtnReady = container.querySelector<HTMLButtonElement>('[data-respawn-free-btn]');
     expect(freeBtnReady?.disabled).toBe(false);
     clickBtn(freeBtnReady);

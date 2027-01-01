@@ -12,7 +12,7 @@ import numpy as np
 
 from .robot_hardware import FINISHES, STRUCTURAL, WINDOWS
 from .robot_parts import classify_link
-from .robots import asset_path
+from .robot_layers import asset_path
 
 MESHOPT = 'EXT_meshopt_compression'
 DTYPES = {5122: '<i2', 5123: '<u2', 5125: '<u4'}

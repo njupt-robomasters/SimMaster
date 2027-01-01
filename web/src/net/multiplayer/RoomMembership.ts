@@ -1,10 +1,11 @@
-import { getDefaultLobbyRulesForMode, type RoomMemberView, type MatchStartingFormations,
+import { getDefaultLobbyRulesForMode, normalizeRoomName, resolveRoomName, type RoomMemberView, type MatchStartingFormations,
   type EngineCapabilities, type LobbyRules } from '@/contracts';
 import type { LocalIdentityRecord } from '@/identity/IdentityService';
 import { defaultSeatProfile, readSeatVehicles } from '@/sim/seatVehicles';
-import { arenaIdToFormat, isRobotSeatAvailableInArena, isValidArenaId, isValidVenueId } from '../sync/ArenaMapCodec';
+import { profileName } from '../sync/roomSeats';
+import { arenaIdToFormat, decodeWireMapIdDefaultZero, isRobotSeatAvailableInArena, isValidArenaId, isValidVenueId } from '../sync/ArenaMapCodec';
 import { sanitizeStartingFormations } from '../sync/StartingFormations';
-import { APP_VERSION, type RoomMetaMsg, type RobotParametersStateMsg } from '../ProtoCodec';
+import { APP_VERSION, type RoomMetaMsg, type UpdateConfigMsg } from '../ProtoCodec';
 import { evaluateSeatEligibility, type HostRoomOptions, type MultiplayerSnapshot } from './roomShareAndDirectory';
 
 export function sanitizeLobbyRules(raw: Partial<LobbyRules>, fallback = getDefaultLobbyRulesForMode('rmul2027_3v3', true)) {
@@ -30,6 +31,29 @@ export function mergeFormations(current: MatchStartingFormations, next: MatchSta
     { ...current, blue: safe.blue, blue3v3: safe.blue3v3 };
 }
 
+export function configurationPatch(s: MultiplayerSnapshot, cfg: UpdateConfigMsg, hasPassword: boolean,
+  sender?: RoomMemberView): Partial<MultiplayerSnapshot> | null {
+  const arenaId = decodeWireMapIdDefaultZero(cfg.mapId);
+  if (!arenaId || (arenaId !== s.arenaId && !cfg.changeMap)) return null;
+  if (sender && !sender.isAdmin) {
+    if (!cfg.startingFormations || !sender.robotId || arenaId !== s.arenaId) return null;
+    const team = sender.robotId < 100 ? 'red' : 'blue';
+    return { startingFormations: mergeFormations(s.startingFormations, cfg.startingFormations, team) };
+  }
+  const changed = arenaId !== s.arenaId;
+  const allowJoin = (!sender && cfg.acceptsNewConnections !== undefined) ? cfg.acceptsNewConnections : s.allowJoin;
+  const publicVisible = allowJoin && (!sender ? cfg.broadcastInLobby ?? s.publicVisible : s.publicVisible);
+  const defaults = changed ? getDefaultLobbyRulesForMode(arenaId, !!s.roomCode) : s.rules;
+  const rules = sanitizeLobbyRules(cfg.rules ?? {}, defaults);
+  const members = s.members.map(m => m.robotId && ((!rules.allowDirectControl && !m.hasLocalEngine) ||
+    !isRobotSeatAvailableInArena(arenaId, m.robotId, rules)) ? { ...m, robotId: 0, role: 1, isReady: false } : m);
+  return {
+    members, rules, arenaId, venueId: isValidVenueId(cfg.venueId) ? cfg.venueId : s.venueId,
+    format: arenaIdToFormat(arenaId), arenaEpoch: s.arenaEpoch + Number(changed), allowJoin, publicVisible,
+    startingFormations: cfg.startingFormations ?? s.startingFormations, hasPassword,
+  };
+}
+
 export function participant(uid: string, displayName: string, joinSeq: number): RoomMemberView {
   return { uid, displayName, role: 1, robotId: 0, profileId: '', joinSeq,
     isReady: false, isAdmin: false, isOnline: true, isVerifiedIdentity: true,
@@ -37,7 +61,7 @@ export function participant(uid: string, displayName: string, joinSeq: number): 
 }
 
 export function hostPatch(id: LocalIdentityRecord, options: HostRoomOptions, caps: EngineCapabilities) {
-  const { arenaId, venueId, roomName, allowJoin = true, broadcastInLobby = true } = options;
+  const { arenaId, venueId, roomName = '', allowJoin = true, broadcastInLobby = true } = options;
   const rules = sanitizeLobbyRules(options.rules ?? {}, getDefaultLobbyRulesForMode(arenaId, true));
   const seatEligibility = evaluateSeatEligibility(rules, caps);
   const seat = options.robotId ?? 3;
@@ -46,15 +70,14 @@ export function hostPatch(id: LocalIdentityRecord, options: HostRoomOptions, cap
   const uid = id.publicPlayerId;
   const member: RoomMemberView = {
     ...participant(uid, id.displayName, 1), robotId, role: robotId ? 0 : 1, isReady: true,
-    profileId: options.profileId || options.slotVehicles?.[robotId] || defaultSeatProfile(robotId),
+    profileId: profileName(options.profileId) ?? profileName(options.slotVehicles?.[robotId]) ?? defaultSeatProfile(robotId),
     connectionPath: 'local-host', hasLocalEngine: caps.localEngineConnected && caps.availableMcuBackends.length > 0,
   };
   return {
     status: 'hosting', isHost: true, hostUid: uid, ownerUid: uid, epoch: 1, metaRevision: 1,
-    roomName, arenaId, venueId, format: arenaIdToFormat(arenaId), rules, seatEligibility, allowJoin,
+    roomName: resolveRoomName(roomName, id.displayName), arenaId, venueId, format: arenaIdToFormat(arenaId), rules, seatEligibility, allowJoin,
     publicVisible: allowJoin && broadcastInLobby, members: [member], localConnectionPath: 'local-host',
     startingFormations: sanitizeStartingFormations(options.startingFormations),
-    robotParameters: options.robotParameters ?? null,
   } satisfies Partial<MultiplayerSnapshot>;
 }
 
@@ -68,8 +91,6 @@ export class RoomMembership {
   vehicles: Record<string, string> = {};
   kicked = new Set<string>();
   private shots = new Map<number, number>();
-  localParams: RobotParametersStateMsg | null = null;
-  hostParams: RobotParametersStateMsg | null = null;
   joinSeq = 1;
 
   lastShot(join: number): number { return this.shots.get(join) ?? 0; }
@@ -88,7 +109,7 @@ export class RoomMembership {
       roomCode: s.roomCode!, hostUid: s.hostUid!, ownerUid: s.ownerUid!, epoch: s.epoch,
       roomName: s.roomName, mapId: s.arenaId, venueId: s.venueId, arenaEpoch: s.arenaEpoch,
       revision: s.metaRevision, rules: s.rules, startingFormations: s.startingFormations, bgmEpochUnixMs,
-      slotVehicles: this.vehicles, robotParameters: this.hostParams ?? undefined, kicked: [...this.kicked],
+      slotVehicles: this.vehicles, kicked: [...this.kicked],
       hasPassword: s.hasPassword, acceptsNewConnections: s.allowJoin, broadcastInLobby: s.publicVisible,
       members: s.members.map(({ profileId, isVerifiedIdentity, ...m }) => ({
         ...m, rttMs: Math.round(m.rttMs), lastShot: this.lastShot(m.joinSeq),
@@ -100,12 +121,12 @@ export class RoomMembership {
     const { mapId, venueId, hostUid, ownerUid, epoch, revision, arenaEpoch = 0 } = meta;
     if (!epoch || !revision || !hostUid || !ownerUid || !meta.rules || meta.roomCode !== s.roomCode ||
         !isValidArenaId(mapId) || !isValidVenueId(venueId) || epoch < s.epoch || arenaEpoch < s.arenaEpoch ||
-        (epoch === s.epoch && revision < s.metaRevision)) return null;
+        (epoch === s.epoch && (revision < s.metaRevision || ownerUid !== s.ownerUid))) return null;
+    if (!meta.roomName || meta.roomName !== normalizeRoomName(meta.roomName)) return null;
     if (!meta.members?.some(m => m.uid === self && m.isOnline) || !meta.members.some(m => m.uid === hostUid)) return null;
     const rules = extractLobbyRulesFromMeta(meta.rules);
     this.kicked = new Set(meta.kicked);
     this.vehicles = readSeatVehicles(meta.slotVehicles);
-    this.hostParams = meta.robotParameters ?? null;
     const localHostLink = s.members.find(peer => peer.uid === hostUid);
     const members = meta.members.map(({ lastShot, ...m }) => {
       this.joinSeq = Math.max(this.joinSeq, m.joinSeq);
@@ -115,11 +136,10 @@ export class RoomMembership {
       return { ...m, ...link, profileId: this.vehicles[m.robotId] || defaultSeatProfile(m.robotId), isVerifiedIdentity: true };
     });
     return {
-      members, hostUid, ownerUid, epoch, metaRevision: revision, arenaEpoch, roomName: meta.roomName ?? '',
+      members, hostUid, ownerUid, epoch, metaRevision: revision, arenaEpoch, roomName: meta.roomName,
       arenaId: mapId, venueId, format: arenaIdToFormat(mapId), rules,
       hasPassword: !!meta.hasPassword, allowJoin: !!meta.acceptsNewConnections, publicVisible: !!meta.broadcastInLobby,
       startingFormations: sanitizeStartingFormations(meta.startingFormations),
-      robotParameters: rules.followHostRobotParams ? this.hostParams : this.localParams,
     };
   }
 }

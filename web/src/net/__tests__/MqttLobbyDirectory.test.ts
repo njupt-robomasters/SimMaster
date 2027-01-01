@@ -102,7 +102,8 @@ describe('public lobby directory', () => {
   it('never accepts bad lobby fields or malformed payloads', () => {
     bus.receive(topic, encode(room));
     directory.startDiscovery(rooms);
-    for (const bad of [null, {}, { format: 'unknown' }, { hasPassword: 1 }, { memberCount: -1 }, { roomName: 1 }]) {
+    for (const bad of [null, {}, { format: 'unknown' }, { hasPassword: 1 }, { memberCount: -1 }, { roomName: 1 },
+      { roomName: '' }, { roomName: '  ' }, { roomName: 'A\nB' }, { roomName: '车'.repeat(49) }]) {
       bus.receive(topic, encode(bad && Object.keys(bad).length ? { ...room, ...bad } : bad));
     }
     bus.receive(topic, Uint8Array.of(255));

@@ -48,6 +48,7 @@ class Hil {
     double rtf = 0, loadPct = 0;
     uint64_t tick = 0;
     size_t boardIndex(const string &id) const;
+    void ensureBoards();
     void startDebug();
     void stopDebug();
     void drainInputs();
@@ -59,7 +60,7 @@ class Hil {
 public:
     Hil(const Options &opts, Log &log);
     ~Hil();
-    void bind(const fs::path &assets, const string &arena, const string &profile, int robot);
+    void bind(const fs::path &assets, const string &arena, const string &profile, int robot, const Json &ecu = nullptr);
     void start(const fs::path &assets, const Json &request, const Json &snapshot);
     void shutdown();
     void toggle(const Json &p);

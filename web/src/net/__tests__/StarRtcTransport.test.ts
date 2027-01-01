@@ -277,6 +277,7 @@ describe('pure star WebRTC signaling', () => {
     for (const [candidateType, address, family, path] of [
       ['host', '192.168.1.11', 'v4', 'lan'],
       ['srflx', '2408:8207::1', 'v6', 'direct'],
+      ['prflx', '2408:8207::2', 'v6', 'direct'],
       ['relay', '162.159.192.1', 'v4', 'relay'],
     ] as const) {
       pc.stats.set('remote', { candidateType, protocol: 'udp', address });
@@ -284,12 +285,14 @@ describe('pure star WebRTC signaling', () => {
       expect(transport.getPeerLink('h')).toEqual({ open: true, path, rttMs: 23 });
       expect(offlineLogger.info).toHaveBeenCalledWith('NET', 'PC path ' + path, {
         epoch: 1, rttMs: 23, local: 'host/udp/v4', remote: `${candidateType}/udp/${family}`,
+        localCandidateType: 'host', remoteCandidateType: candidateType,
       });
     }
     await vi.advanceTimersByTimeAsync(2000);
-    expect(offlineLogger.info).toHaveBeenCalledTimes(5); // Start, open and three changes, no repeated samples.
+    expect(offlineLogger.info).toHaveBeenCalledTimes(6); // Start, open and four changes, no repeated samples.
     expect(events.onMessage).not.toHaveBeenCalled();
     transport.disconnectPeer('h');
+    expect(offlineLogger.info).toHaveBeenCalledWith('NET', 'PC closed', expect.objectContaining({ reason: 'removed' }));
     expect(transport.getPeerLink('h').open).toBe(false);
     transport.queryHost();
     await signal(host);
@@ -478,7 +481,9 @@ describe('pure star WebRTC signaling', () => {
     pc.onconnectionstatechange?.();
     pc.channels[3].close();
     expect(events.onClose).toHaveBeenCalledExactlyOnceWith('h', 'hs', false);
-    expect(offlineLogger.warn).toHaveBeenCalledWith('NET', 'PC failed', expect.objectContaining({ epoch: 1, conn: state }));
+    expect(offlineLogger.warn).toHaveBeenCalledWith('NET', 'PC failed', expect.objectContaining({
+      epoch: 1, conn: state, reason: state === 'failed' ? 'failed' : 'control-closed',
+    }));
     expect(pc.connectionState).toBe('closed');
     await signal(host);
     await signal(answer);
@@ -546,6 +551,28 @@ describe('pure star WebRTC signaling', () => {
     expect(events.onOpen).toHaveBeenCalledTimes(2);
     expect(relayPc.connectionState).toBe('closed');
     expect(transport.getPeerLink('h')).toEqual({ open: true, path: 'lan', rttMs: 8 });
+  });
+
+  it('records only recognized candidate types and excludes address, SDP and free text from successful ICE diagnostics', async () => {
+    start('g', 'gs');
+    await signal(host);
+    await signal(answer);
+    const [pc] = PC.all;
+    pc.ice('candidate:1 1 udp 1 192.168.1.5 50000 typ host');
+    await signal({ ...answer, t: 'ice', candidates: [{ candidate: 'candidate:2 1 udp 2 private.local 50001 typ private-label' }] });
+    pc.stats.set('transport', { type: 'transport', selectedCandidatePairId: 'pair' });
+    pc.stats.set('pair', { localCandidateId: 'l', remoteCandidateId: 'r' });
+    pc.stats.set('l', { candidateType: 'host', protocol: 'udp', address: '192.168.1.5' });
+    pc.stats.set('r', { candidateType: 'private-label', protocol: 'private-protocol', address: 'private.local' });
+    pc.open();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(offlineLogger.info).toHaveBeenCalledWith('NET', 'PC open', expect.objectContaining({
+      localCands: 'host:1(v4:1,v6:0)', remoteCands: 'unknown:1(v4:0,v6:0,mdns:1)',
+    }));
+    expect(offlineLogger.info).toHaveBeenCalledWith('NET', 'PC path direct', expect.objectContaining({
+      localCandidateType: 'host', remoteCandidateType: 'unknown',
+    }));
+    expect(JSON.stringify(vi.mocked(offlineLogger.info).mock.calls)).not.toMatch(/private|192\.168|sdp|candidate:/i);
   });
 
   it('logs detailed timeout diagnostics with candidate counts and retries answerer ICE candidates over QoS-0 MQTT', async () => {

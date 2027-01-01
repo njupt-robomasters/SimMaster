@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { robotBodyPaths } from './robotBodyFixture';
 import { DEFAULT_RENDER_QUALITY, RobotLedState, type RenderRobotState } from '@/contracts';
 import {
   ArenaEnvironmentAndLighting,
@@ -517,7 +518,7 @@ describe('WebGPU IBL / PMREM Parity & Deferred RenderTarget Lifecycle', () => {
           };
         }
         if (relPath.endsWith('robot.json')) {
-          return { profileId: 'test_bot', standingPose: { bodyHeightM: 0.5 } };
+          return { profileId: 'test_bot', ...robotBodyPaths, standingPose: { bodyHeightM: 0.5 } };
         }
         return {
           materials: {
@@ -822,7 +823,7 @@ describe('WebGPU IBL / PMREM Parity & Deferred RenderTarget Lifecycle', () => {
     stationScene.add(joint0);
 
     const mockLoader = {
-      loadJson: vi.fn(async (relPath: string) => {
+      loadJson: vi.fn(async () => {
         return {
           arenas: [{ id: 'rmuc2027_7v7', assetPath: 'arenas/rmuc2027_7v7/field.glb' }],
           venues: [],

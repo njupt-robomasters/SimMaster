@@ -1,8 +1,9 @@
-import React from 'react';
-import type { PendingDeliveryState } from '../hudTypes';
+import type { PendingDeliveryItem, PendingDeliveryState } from '../hudTypes';
+import type { SupportedLanguage } from '@/i18n';
 
 export interface DeliveryCountdownBannerProps {
   delivery: PendingDeliveryState;
+  compactLanguage?: SupportedLanguage;
   hudScale: number;
   /** When true, renders inline as a normal flex child inside ArenaHudRoot's unified under-gold stack. */
   embeddedInStack?: boolean;
@@ -11,15 +12,41 @@ export interface DeliveryCountdownBannerProps {
 /** Remote exchange 6-second delivery countdown banner. */
 export function DeliveryCountdownBanner({
   delivery,
+  compactLanguage,
   hudScale,
   embeddedInStack = false,
 }: DeliveryCountdownBannerProps) {
+  const card = (
+    <>
+      <DeliveryOrder delivery={delivery} compactLanguage={compactLanguage} />
+      {delivery.concurrent && <DeliveryOrder delivery={delivery.concurrent} compactLanguage={compactLanguage} />}
+    </>
+  );
+  const placement = embeddedInStack ? undefined : {
+    top: Math.round(244 * hudScale),
+    transform: `translateX(-50%) scale(${hudScale})`,
+    transformOrigin: 'top center',
+  };
+  return (
+    <div
+      className={`pointer-events-none flex flex-col gap-1${embeddedInStack ? '' : ' fixed left-1/2 z-30'}`}
+      style={placement}
+      role="status"
+      data-remote-delivery-banner
+    >
+      {card}
+    </div>
+  );
+}
+
+function DeliveryOrder({ delivery, compactLanguage }: { delivery: PendingDeliveryItem; compactLanguage?: SupportedLanguage }) {
   const total = Math.max(0.1, delivery.totalSeconds);
   const rem = Math.max(0, delivery.remainingSeconds);
   const pct = Math.max(0, Math.min(100, (rem / total) * 100));
   const isHp = delivery.kind === 'hp';
+  const amount = isHp ? `+${delivery.amount} HP` : `+${delivery.amount} ${compactLanguage === 'en-US' ? 'rds' : '发'}`;
 
-  const card = (
+  return (
     <div
       className="flex min-w-[290px] flex-col gap-[5px] px-4 py-2 shadow-xl"
       style={{
@@ -33,7 +60,7 @@ export function DeliveryCountdownBanner({
         <div className="flex items-center gap-2">
           <span className="h-2 w-2 rounded-full bg-[#38B6FF]" />
           <span className="text-[12.8px] font-semibold text-[#EBF5FF]">
-            {isHp
+            {compactLanguage ? amount : isHp
               ? `远程回血 (+${delivery.amount} HP) 生效倒计时`
               : `远程兑换 ${delivery.amount} 发弹丸生效倒计时`}
           </span>
@@ -48,34 +75,6 @@ export function DeliveryCountdownBanner({
           style={{ width: `${pct.toFixed(1)}%` }}
         />
       </div>
-    </div>
-  );
-
-  if (embeddedInStack) {
-    return (
-      <div
-        className="pointer-events-none"
-        role="status"
-        data-remote-delivery-banner
-      >
-        {card}
-      </div>
-    );
-  }
-
-  return (
-    <div
-      className="pointer-events-none fixed left-1/2 z-30"
-      style={{
-        // Clears Row 2 Gold bar (y=181), UnderGoldCaptureBanners (y=188..236), and ToastStack (top=204).
-        top: Math.round(244 * hudScale),
-        transform: `translateX(-50%) scale(${hudScale})`,
-        transformOrigin: 'top center',
-      }}
-      role="status"
-      data-remote-delivery-banner
-    >
-      {card}
     </div>
   );
 }

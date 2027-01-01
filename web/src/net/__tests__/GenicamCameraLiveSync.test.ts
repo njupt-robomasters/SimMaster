@@ -430,7 +430,7 @@ describe('Hikrobot GenICam live exposure/gain/resolution back-propagation & pre-
   });
 
   it('pre-pack fix #1: WebLocalSession.buildMatchSnapshot propagates isMatchFireLocked from authoritative tick', async () => {
-    const session = new WebLocalSession();
+    const session = new WebLocalSession({ enableWasmWorker: false, autoRunLoop: false });
     await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3);
 
     session.applyAuthoritativeMatchTick({

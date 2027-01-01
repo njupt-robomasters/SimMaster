@@ -149,7 +149,3 @@ export function inspectPkcs8Der(derBytes: Uint8Array): {
 
   return { algorithm, privateKeyOctets };
 }
-
-export function detectPkcs8Algorithm(derBytes: Uint8Array): Pkcs8DetectedAlgorithm | null {
-  return inspectPkcs8Der(derBytes).algorithm;
-}

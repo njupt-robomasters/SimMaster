@@ -1,13 +1,11 @@
 'use strict';
 
 const fs = require('node:fs');
-const { randomBytes } = require('node:crypto');
-const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
-const { spawn, spawnSync } = require('node:child_process');
-const { pathToFileURL } = require('node:url');
-const { app, BrowserWindow, ipcMain, screen, session, shell } = require('electron');
+const { spawnSync } = require('node:child_process');
+const electron = require('electron');
+const { app, BrowserWindow, ipcMain, session, shell } = electron;
 
 const {
   ELECTRON_SAFE_CLEAR_STORAGES,
@@ -18,24 +16,11 @@ const {
   MANAGED_GPU_ENV_KEYS,
   parseCliArgs,
   portableUserData,
-  parseDeepLinkUrl,
-  buildRelaunchArgs,
-  parseEngineListeningPort,
   buildGpuEnv,
   applyGpuEnv,
-  engineEnvironment,
   loadDesktopConfig,
   saveDesktopConfig,
-  resolveWindowIconPath: resolveWindowIconPathFromRoots,
 } = require('./config.cjs');
-const {
-  DEFAULT_GITHUB_REPO,
-  checkForReleaseUpdate,
-  downloadAndStageUpdate,
-  launchDetachedSwapUpdater,
-  parseUpdatedFromArg,
-  cleanupUpdateBackup,
-} = require('./updater.cjs');
 const { createDesktopLogger } = require('./logger.cjs');
 const {
   LINUX_GPU_REEXEC_ENV,
@@ -45,12 +30,20 @@ const {
 } = require('./linux-gpu.cjs');
 const { createGpuHealth } = require('./gpu-health.cjs');
 const { createRoomExitGate } = require('./room-exit.cjs');
+const { createEmbeddedEngine } = require('./embedded-engine.cjs');
+const { createDesktopProtocol } = require('./desktop-protocol.cjs');
+const { createDesktopUpdates } = require('./desktop-updates.cjs');
+const { createDesktopWindow, loadDesktopWindow } = require('./desktop-window.cjs');
 
-const DEFAULT_RELEASES_URL = `https://github.com/${DEFAULT_GITHUB_REPO}/releases`;
-
-const PROTOCOL_SCHEME = 'simmaster';
-const ENGINE_GRACEFUL_SHUTDOWN_TIMEOUT_MS = 4000;
-const cli = parseCliArgs(process.argv.slice(1));
+const argv = process.argv.slice(1);
+const cli = parseCliArgs(argv);
+const desktopRoot = path.resolve(__dirname, '..');
+const roots = {
+  desktopRoot,
+  repoRoot: path.resolve(desktopRoot, '..'),
+  resourcesPath: process.resourcesPath || path.join(desktopRoot, 'resources'),
+};
+const installDir = app.isPackaged ? path.dirname(process.execPath) : desktopRoot;
 
 // Set both paths before Electron opens the default session or takes its instance lock.
 const configDir = portableUserData({
@@ -102,35 +95,13 @@ app.commandLine.appendSwitch('disable-renderer-backgrounding');
 app.commandLine.appendSwitch('disable-background-timer-throttling');
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
 
-function makeEngineEndpoint(port, overrides = {}) {
-  return {
-    host: '127.0.0.1',
-    port,
-    wsUrl: `ws://127.0.0.1:${port}/ws`,
-    healthUrl: `http://127.0.0.1:${port}/health`,
-    pid: null,
-    running: false,
-    ready: false,
-    executable: null,
-    ...overrides,
-  };
-}
-
 const isMac = process.platform === 'darwin';
 let mainWindow = null;
-let engineProcess = null;
-let engineEndpoint = makeEngineEndpoint(0);
 let rendererReady = false;
-const pendingDeepLinks = [];
-let protocolStatus = {
-  scheme: PROTOCOL_SCHEME,
-  registered: false,
-  platform: process.platform,
-  supported: !isMac,
-  error: null,
-};
 let isShuttingDown = false;
 let isQuitting = false;
+let shutdownPromise = null;
+
 const gpuHealth = createGpuHealth({
   app, configDir, config: desktopConfig, log: appendLog,
   reload() {
@@ -141,287 +112,29 @@ const gpuHealth = createGpuHealth({
   },
 });
 const roomExit = createRoomExitGate({ getWindow: () => mainWindow, ipcMain, log: appendLog });
-let shutdownPromise = null;
-const updatedFromVersion = parseUpdatedFromArg(process.argv.slice(1));
-let startupUpdateCheckStarted = false;
-let updateInstallInFlight = false;
+const engine = createEmbeddedEngine({
+  cli, roots, isPackaged: app.isPackaged, configDir, logDir, cacheDir, log: appendLog,
+  notify: endpoint => sendToWindow('simmaster:engine-endpoint', endpoint),
+});
+const protocol = createDesktopProtocol({
+  app, initialLinks: cli.deepLinks, log: appendLog, focus: focusMainWindow,
+  deliver: link => rendererReady && sendToWindow('simmaster:deep-link', link),
+});
+const updates = createDesktopUpdates({
+  app, argv, installDir, roomExit, headless: cli.headless, log: appendLog,
+  publish: state => rendererReady && sendToWindow('simmaster:update-state', state),
+  openExternal: url => shell.openExternal(url),
+  onRestart: () => setTimeout(() => {
+    saveDesktopConfig(configDir, desktopConfig);
+    isQuitting = true;
+    quitAfterCleanup();
+  }, 150),
+});
 
-function getCurrentAppVersion() {
-  try {
-    const v = typeof app.getVersion === 'function' ? app.getVersion() : '';
-    if (typeof v === 'string' && v.trim()) return v.trim();
-  } catch {
-    // Fall back to package.json
-  }
-  try {
-    const pkg = require('../package.json');
-    if (pkg && typeof pkg.version === 'string' && pkg.version.trim()) {
-      return pkg.version.trim();
-    }
-  } catch {
-    // Fall back to default version
-  }
-  return '0.1.0';
-}
-
-function resolveInstallDir() {
-  if (app.isPackaged) {
-    return path.dirname(process.execPath);
-  }
-  return path.resolve(__dirname, '..');
-}
-
-function stripUpdatedFromArgs(argv) {
-  const out = [];
-  for (let i = 0; i < argv.length; i++) {
-    const arg = String(argv[i] || '');
-    if (arg.startsWith('--updated-from=')) continue;
-    if (arg === '--updated-from') {
-      i += 1;
-      continue;
-    }
-    out.push(arg);
-  }
-  return out;
-}
-
-let desktopUpdateState = {
-  mode: 'desktop-release',
-  status: 'idle',
-  currentVersion: getCurrentAppVersion(),
-  stage: 'idle',
-  releaseUrl: DEFAULT_RELEASES_URL,
-  updatedFromVersion,
-};
-
-function broadcastUpdateState(nextState) {
-  desktopUpdateState = {
-    ...desktopUpdateState,
-    ...nextState,
-    mode: 'desktop-release',
-    currentVersion: nextState.currentVersion || getCurrentAppVersion(),
-    updatedFromVersion,
-  };
-  if (rendererReady && mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.webContents.send('simmaster:update-state', desktopUpdateState);
-  }
-  return desktopUpdateState;
-}
-
-async function runCheckForUpdates() {
-  if (updateInstallInFlight) {
-    return desktopUpdateState;
-  }
-  const currentVersion = getCurrentAppVersion();
-  broadcastUpdateState({
-    status: 'checking',
-    currentVersion,
-    stage: 'idle',
-    errorMessage: null,
-  });
-  try {
-    const result = await checkForReleaseUpdate({
-      currentVersion,
-      platform: process.platform,
-      arch: process.arch,
-    });
-    return broadcastUpdateState({
-      status: result.status,
-      currentVersion: result.currentVersion || currentVersion,
-      latestVersion: result.latestVersion,
-      tagName: result.tagName,
-      releaseUrl: result.releaseUrl || DEFAULT_RELEASES_URL,
-      releaseNotes: result.releaseNotes,
-      assetName: result.assetName ?? null,
-      assetUrl: result.assetUrl ?? null,
-      assetSizeBytes: result.assetSizeBytes ?? null,
-      sha256Url: result.sha256Url ?? null,
-      stage: 'idle',
-      downloadedBytes: 0,
-      totalBytes: result.assetSizeBytes ?? null,
-      percent: null,
-      bytesPerSec: null,
-      errorMessage: null,
-      fallbackManualPath: null,
-    });
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    appendLog('WARN', `Release update check failed safely: ${msg}`);
-    return broadcastUpdateState({
-      status: 'offline',
-      currentVersion,
-      stage: 'idle',
-      errorMessage: null,
-    });
-  }
-}
-
-function triggerStartupUpdateCheckOnce() {
-  if (startupUpdateCheckStarted || cli.headless) return;
-  startupUpdateCheckStarted = true;
-  void runCheckForUpdates().catch(() => {});
-}
-
-async function runDownloadAndInstallUpdate() {
-  if (updateInstallInFlight) {
-    return { ok: false, error: 'Update already in progress', state: desktopUpdateState };
-  }
-  updateInstallInFlight = true;
-  try {
-    if (desktopUpdateState.status !== 'update-available' || !desktopUpdateState.assetUrl) {
-      await runCheckForUpdates();
-    }
-    if (desktopUpdateState.status !== 'update-available' || !desktopUpdateState.assetUrl) {
-      updateInstallInFlight = false;
-      return {
-        ok: false,
-        error: 'No downloadable release archive available for this platform.',
-        state: desktopUpdateState,
-      };
-    }
-
-    const installDir = resolveInstallDir();
-    const currentVersion = getCurrentAppVersion();
-    let lastEmitMs = 0;
-    let lastPhase = '';
-
-    broadcastUpdateState({
-      stage: 'downloading',
-      downloadedBytes: 0,
-      totalBytes: desktopUpdateState.assetSizeBytes ?? null,
-      percent: 0,
-      bytesPerSec: 0,
-      errorMessage: null,
-      fallbackManualPath: null,
-    });
-
-    const staged = await downloadAndStageUpdate({
-      assetUrl: desktopUpdateState.assetUrl,
-      sha256Url: desktopUpdateState.sha256Url,
-      assetName: desktopUpdateState.assetName,
-      releaseUrl: desktopUpdateState.releaseUrl,
-      installDir,
-      onProgress: (ev) => {
-        const now = Date.now();
-        const phase = ev.phase || 'downloading';
-        const phaseChanged = phase !== lastPhase;
-        const completed = ev.percent === 100;
-        if (!phaseChanged && !completed && now - lastEmitMs < 80) {
-          return;
-        }
-        lastEmitMs = now;
-        lastPhase = phase;
-        broadcastUpdateState({
-          stage: phase,
-          downloadedBytes: ev.downloadedBytes,
-          totalBytes: ev.totalBytes,
-          percent: ev.percent,
-          bytesPerSec: ev.bytesPerSec,
-        });
-      },
-    });
-
-    if (!staged.ok && !staged.writable) {
-      updateInstallInFlight = false;
-      const state = broadcastUpdateState({
-        stage: 'readonly-fallback',
-        fallbackManualPath: staged.fallbackManualPath || null,
-        releaseUrl:
-          staged.manualDownloadUrl || desktopUpdateState.releaseUrl || DEFAULT_RELEASES_URL,
-        errorMessage: staged.error || 'Install directory is not writable.',
-      });
-      return {
-        ok: false,
-        writable: false,
-        fallbackManualPath: staged.fallbackManualPath || null,
-        state,
-      };
-    }
-
-    if (!staged.ok) {
-      updateInstallInFlight = false;
-      const fallbackUrl =
-        staged.fallbackManualUrl ||
-        staged.manualDownloadUrl ||
-        desktopUpdateState.releaseUrl ||
-        DEFAULT_RELEASES_URL;
-      const errMsg = staged.error || 'Update verification failed; please download manually.';
-      appendLog('WARN', `Auto-update refused (fail-closed): ${errMsg}`);
-      const state = broadcastUpdateState({
-        stage: 'error',
-        releaseUrl: fallbackUrl,
-        errorMessage: errMsg,
-      });
-      return {
-        ok: false,
-        sha256Verified: Boolean(staged.sha256Verified),
-        fallbackManualUrl: fallbackUrl,
-        error: errMsg,
-        state,
-      };
-    }
-
-    if (!(await roomExit.request('update'))) {
-      updateInstallInFlight = false;
-      const state = broadcastUpdateState({ stage: 'idle', percent: 0 });
-      return { ok: false, cancelled: true, state };
-    }
-
-    broadcastUpdateState({
-      stage: 'restarting',
-      percent: 100,
-      bytesPerSec: 0,
-      errorMessage: null,
-    });
-
-    const relaunchArgs = stripUpdatedFromArgs(buildRelaunchArgs(process.argv.slice(1)));
-    const swap = launchDetachedSwapUpdater({
-      installDir: staged.installDir,
-      stagedDir: staged.stagedDir,
-      exePath: process.execPath,
-      parentPid: process.pid,
-      platform: process.platform,
-      currentVersion,
-      relaunchArgs,
-    });
-    appendLog(
-      'INFO',
-      `Spawned detached swap updater (pid=${swap.pid ?? 'unknown'}): ${swap.scriptPath}`,
-    );
-
-    setTimeout(() => {
-      saveDesktopConfig(configDir, desktopConfig);
-      isQuitting = true;
-      void cleanupResourcesAsync(ENGINE_GRACEFUL_SHUTDOWN_TIMEOUT_MS).finally(() => {
-        app.quit();
-      });
-    }, 150);
-
-    return {
-      ok: true,
-      restarting: true,
-      swapPid: swap.pid,
-      state: desktopUpdateState,
-    };
-  } catch (err) {
-    roomExit.abortRestart('update');
-    updateInstallInFlight = false;
-    const msg = err instanceof Error ? err.message : String(err);
-    appendLog('ERROR', `Auto-update failed: ${msg}`);
-    const state = broadcastUpdateState({
-      stage: 'error',
-      errorMessage: msg,
-    });
-    return { ok: false, error: msg, state };
-  }
-}
-
-// Collect initial deep links passed via CLI (cold-start `simmaster://launch` opens home menu directly)
-for (const rawLink of cli.deepLinks) {
-  const parsed = parseDeepLinkUrl(rawLink);
-  if (parsed && parsed.action !== 'launch') {
-    pendingDeepLinks.push(parsed);
-  }
+function sendToWindow(channel, data) {
+  if (!mainWindow || mainWindow.isDestroyed()) return false;
+  mainWindow.webContents.send(channel, data);
+  return true;
 }
 
 // Single-instance lock
@@ -433,7 +146,7 @@ if (!hasInstanceLock) {
   process.env[LINUX_GPU_REEXEC_ENV] = '1';
   appendLog('INFO', 'Re-launching before Chromium GPU Zygote init for Linux GPU env ' + JSON.stringify(gpuEnv));
   if (cli.headless) {
-    const res = spawnSync(process.execPath, process.argv.slice(1), {
+    const res = spawnSync(process.execPath, argv, {
       env: process.env,
       stdio: 'inherit',
     });
@@ -441,7 +154,7 @@ if (!hasInstanceLock) {
   } else {
     relaunchLinuxProcess({
       execPath: process.execPath,
-      args: process.argv.slice(1),
+      args: argv,
       env: process.env,
     });
     app.exit(0);
@@ -449,13 +162,8 @@ if (!hasInstanceLock) {
 } else {
   app.on('second-instance', (_event, commandLine) => {
     const args = parseCliArgs(commandLine);
-    for (const raw of args.deepLinks) {
-      const parsed = parseDeepLinkUrl(raw);
-      if (parsed) {
-        enqueueDeepLink(parsed);
-      }
-    }
-    startEmbeddedEngineIfAvailable();
+    for (const raw of args.deepLinks) protocol.receive(raw);
+    engine.start();
     focusMainWindow();
   });
 }
@@ -463,89 +171,8 @@ if (!hasInstanceLock) {
 // macOS reserved URL handler
 app.on('open-url', (event, rawUrl) => {
   event.preventDefault();
-  const parsed = parseDeepLinkUrl(rawUrl);
-  if (parsed) {
-    enqueueDeepLink(parsed);
-    focusMainWindow();
-  }
+  if (protocol.receive(rawUrl)) focusMainWindow();
 });
-
-function protocolRegistrationError() {
-  if (process.platform !== 'linux') return 'The OS declined the protocol handler.';
-  const desktop = path.basename(process.env.CHROME_DESKTOP || '');
-  const apps = [
-    process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share'),
-    ...(process.env.XDG_DATA_DIRS || '/usr/local/share:/usr/share').split(':'),
-  ];
-  if (!desktop || !apps.some(dir => fs.existsSync(path.join(dir, 'applications', desktop)))) {
-    return 'Linux desktop entry not found: ' + (desktop || 'CHROME_DESKTOP unset');
-  }
-  return 'Linux declined the scheme handler for ' + desktop + '. Check xdg-settings and session permissions.';
-}
-
-function registerProtocolClient() {
-  if (isMac) {
-    // macOS protocol registration is configured through app bundle CFBundleURLTypes
-    protocolStatus = {
-      scheme: PROTOCOL_SCHEME,
-      registered: false,
-      platform: process.platform,
-      supported: false,
-      error: 'macOS handler uses bundle Info.plist registration.',
-    };
-    return protocolStatus;
-  }
-  try {
-    let ok = false;
-    if (process.defaultApp && process.argv.length >= 2) {
-      ok = app.setAsDefaultProtocolClient(PROTOCOL_SCHEME, process.execPath, [
-        path.resolve(process.argv[1]),
-      ]);
-    } else {
-      ok = app.setAsDefaultProtocolClient(PROTOCOL_SCHEME);
-    }
-    protocolStatus = {
-      scheme: PROTOCOL_SCHEME,
-      registered: ok,
-      platform: process.platform,
-      supported: true,
-      error: ok ? null : protocolRegistrationError(),
-    };
-    appendLog(ok ? 'INFO' : 'WARN', `Protocol ${PROTOCOL_SCHEME}:// registration: ${ok}` +
-      (ok ? '' : ' (' + protocolStatus.error + ')'));
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    protocolStatus = {
-      scheme: PROTOCOL_SCHEME,
-      registered: false,
-      platform: process.platform,
-      supported: true,
-      error: msg,
-    };
-    appendLog('WARN', `Protocol registration error: ${msg}`);
-  }
-  return protocolStatus;
-}
-
-function enqueueDeepLink(parsed) {
-  if (parsed.action === 'launch') {
-    focusMainWindow();
-    return;
-  }
-  if (rendererReady && mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.webContents.send('simmaster:deep-link', parsed);
-  } else {
-    pendingDeepLinks.push(parsed);
-  }
-}
-
-function flushPendingDeepLinks() {
-  if (!mainWindow || mainWindow.isDestroyed()) return;
-  while (pendingDeepLinks.length > 0) {
-    const next = pendingDeepLinks.shift();
-    mainWindow.webContents.send('simmaster:deep-link', next);
-  }
-}
 
 function focusMainWindow() {
   if (cli.headless) return;
@@ -561,13 +188,6 @@ function focusMainWindow() {
   }
 }
 
-function resolveBundledRoots() {
-  const desktopRoot = path.resolve(__dirname, '..');
-  const repoRoot = path.resolve(desktopRoot, '..');
-  const resourcesPath = process.resourcesPath || path.join(desktopRoot, 'resources');
-  return { desktopRoot, repoRoot, resourcesPath };
-}
-
 function resolveSystemUsername() {
   try {
     const name = os.userInfo().username;
@@ -581,384 +201,30 @@ function resolveSystemUsername() {
   return typeof envName === 'string' ? envName.trim() : '';
 }
 
-function resolveWindowIconPath() {
-  const { desktopRoot, resourcesPath } = resolveBundledRoots();
-  return resolveWindowIconPathFromRoots({
-    resourcesPath,
-    desktopRoot,
-    srcDir: __dirname,
-    platform: process.platform,
-  });
-}
-
-function detectHostRid() {
-  const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
-  if (process.platform === 'win32') return `windows-${arch}`;
-  if (process.platform === 'darwin') return `macos-${arch}`;
-  return `linux-${arch}`;
-}
-
-function resolveWebEntryUrl() {
-  if (cli.url) {
-    const url = new URL(cli.url);
-    if (!['http:', 'https:'].includes(url.protocol) || !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)) {
-      throw new Error('Desktop development URL must be loopback');
-    }
-    return url.href;
-  }
-  const { desktopRoot, repoRoot, resourcesPath } = resolveBundledRoots();
-  const candidates = [
-    path.join(resourcesPath, 'app', 'web', 'index.html'),
-    path.join(desktopRoot, 'web', 'index.html'),
-    path.join(repoRoot, 'build', 'web', 'index.html'),
-  ];
-  for (const file of candidates) {
-    if (fs.existsSync(file)) {
-      return pathToFileURL(file).href;
-    }
-  }
-  return null;
-}
-
-function resolveEngineLaunchSpec() {
-  const { repoRoot, resourcesPath } = resolveBundledRoots();
-  const hostRid = detectHostRid();
-  const exeName = process.platform === 'win32' ? 'SimMaster.Engine.exe' : 'SimMaster.Engine';
-
-  const command = cli.enginePath || (app.isPackaged
-    ? path.join(resourcesPath, 'engine', exeName)
-    : path.join(repoRoot, 'build', 'engine', hostRid, 'engine', exeName));
-  return fs.existsSync(command) ? { command, cwd: path.dirname(command) } : null;
-}
-
-function startEmbeddedEngineIfAvailable() {
-  if (cli.noEngine || engineProcess) return;
-  const spec = resolveEngineLaunchSpec();
-  if (!spec) {
-    appendLog('INFO', 'SimMaster.Engine binary not found; running in standalone Web/Hybrid mode.');
-    return;
-  }
-
-  const { resourcesPath } = resolveBundledRoots();
-  const token = randomBytes(32).toString('hex');
-  const childArgs = [
-    '--port', '0', '--session-token', token,
-    '--exit-on-stdin-eof',
-    '--config-dir', configDir,
-    '--log-dir', logDir,
-    '--cache-dir', cacheDir,
-  ];
-  const assets = app.isPackaged
-    ? path.join(resourcesPath, 'app', 'web', 'assets')
-    : path.join(resolveBundledRoots().repoRoot, 'assets');
-  childArgs.push('--assets-dir', assets);
-  try {
-    appendLog('INFO', `Spawning SimMaster.Engine: ${spec.command} (private endpoint)`);
-    const child = spawn(spec.command, childArgs, {
-      cwd: spec.cwd,
-      env: engineEnvironment(process.env),
-      stdio: ['pipe', 'pipe', 'pipe'],
-      detached: process.platform === 'linux',
-      windowsHide: true,
-    });
-    engineProcess = child;
-    engineEndpoint = makeEngineEndpoint(0, {
-      pid: child.pid || null,
-      running: true,
-      ready: false,
-      executable: spec.command,
-    });
-
-    let stdoutBuffer = '';
-    child.stdout?.on('data', (chunk) => {
-      const text = String(chunk);
-      stdoutBuffer += text;
-      const lines = stdoutBuffer.split(/\r?\n/);
-      stdoutBuffer = lines.pop() || '';
-      for (const line of lines) {
-        if (!line.trim()) continue;
-        appendLog('INFO', `[Engine] ${line}`);
-        const boundPort = parseEngineListeningPort(line);
-        if (boundPort !== null && engineProcess === child) {
-          engineEndpoint = makeEngineEndpoint(boundPort, {
-            token,
-            pid: child.pid || null,
-            running: true,
-            ready: true,
-            executable: spec.command,
-          });
-          if (mainWindow && !mainWindow.isDestroyed()) {
-            mainWindow.webContents.send('simmaster:engine-endpoint', engineEndpoint);
-          }
-        }
-      }
-    });
-    child.stderr?.on('data', (chunk) => {
-      appendLog('WARN', `[Engine] ${String(chunk).trimEnd()}`);
-    });
-    child.on('exit', (code, signal) => {
-      appendLog('INFO', `SimMaster.Engine exited (code=${code}, signal=${signal})`);
-      if (engineProcess === child) {
-        engineProcess = null;
-        engineEndpoint = makeEngineEndpoint(0);
-        if (mainWindow && !mainWindow.isDestroyed()) {
-          mainWindow.webContents.send('simmaster:engine-endpoint', engineEndpoint);
-        }
-      }
-    });
-    child.on('error', (err) => {
-      appendLog('ERROR', `SimMaster.Engine spawn error: ${err.message}`);
-      if (engineProcess === child) {
-        engineProcess = null;
-        engineEndpoint = makeEngineEndpoint(0);
-        if (mainWindow && !mainWindow.isDestroyed()) {
-          mainWindow.webContents.send('simmaster:engine-endpoint', engineEndpoint);
-        }
-      }
-    });
-  } catch (err) {
-    appendLog('ERROR', `Failed to launch SimMaster.Engine: ${err instanceof Error ? err.message : String(err)}`);
-  }
-}
-
-function killEngineProcessSync(proc, { force = false } = {}) {
-  if (!proc) return;
-  const pid = proc.pid;
-  try {
-    proc.stdin?.end();
-  } catch {
-    // Ignore closed pipe
-  }
-  if (!pid || proc.exitCode !== null) return;
-  try {
-    if (process.platform === 'win32') {
-      spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], {
-        windowsHide: true,
-        timeout: 3000,
-      });
-    } else {
-      if (process.platform === 'linux' && force) {
-        try {
-          process.kill(-pid, 'SIGKILL');
-        } catch {
-          try {
-            process.kill(pid, 'SIGKILL');
-          } catch {
-            // Already exited
-          }
-        }
-      } else {
-        try {
-          process.kill(pid, force ? 'SIGKILL' : 'SIGTERM');
-        } catch {
-          // Already exited
-        }
-      }
-    }
-  } catch (err) {
-    appendLog('WARN', `Engine cleanup error: ${err instanceof Error ? err.message : String(err)}`);
-  }
-}
-
-function stopEmbeddedEngineSync() {
-  if (!engineProcess) return;
-  const proc = engineProcess;
-  engineProcess = null;
-  killEngineProcessSync(proc, { force: false });
-  engineEndpoint = makeEngineEndpoint(0);
-}
-
-async function stopEmbeddedEngineGracefully(timeoutMs = ENGINE_GRACEFUL_SHUTDOWN_TIMEOUT_MS) {
-  const proc = engineProcess;
-  if (!proc) return;
-  engineProcess = null;
-
-  if (proc.exitCode === null) {
-    await new Promise((resolve) => {
-      let done = false;
-      const finish = () => {
-        if (done) return;
-        done = true;
-        clearTimeout(timer);
-        resolve();
-      };
-      const timer = setTimeout(() => {
-        killEngineProcessSync(proc, { force: true });
-        finish();
-      }, timeoutMs);
-      proc.once('exit', finish);
-      try {
-        proc.stdin?.end();
-      } catch {
-        // Ignore closed pipe
-      }
-      if (process.platform !== 'win32' && proc.pid) {
-        try {
-          process.kill(proc.pid, 'SIGTERM');
-        } catch {
-          finish();
-        }
-      }
-    });
-  }
-  engineEndpoint = makeEngineEndpoint(0);
-}
-
-function requestEngineCacheClearAsync(timeoutMs = 6000) {
-  const port = engineEndpoint && Number(engineEndpoint.port);
-  if (!Number.isInteger(port) || port <= 0 || (!engineEndpoint.ready || !engineEndpoint.token)) {
-    return Promise.resolve(null);
-  }
-  return new Promise((resolve) => {
-    let settled = false;
-    const finish = (val) => {
-      if (settled) return;
-      settled = true;
-      resolve(val);
-    };
-    const req = http.request(
-      {
-        hostname: '127.0.0.1',
-        port,
-        path: '/api/cache/clear',
-        headers: { Authorization: `Bearer ${engineEndpoint.token}` },
-        method: 'POST',
-        timeout: timeoutMs,
-      },
-      (res) => {
-        let body = '';
-        res.setEncoding('utf8');
-        res.on('data', (chunk) => {
-          body += chunk;
-        });
-        res.on('end', () => {
-          if (res.statusCode && res.statusCode >= 200 && res.statusCode < 300) {
-            try {
-              finish(JSON.parse(body));
-              return;
-            } catch {
-              finish(null);
-              return;
-            }
-          }
-          finish(null);
-        });
-      },
-    );
-    req.on('timeout', () => {
-      try {
-        req.destroy();
-      } catch {
-        // Ignore destroy errors
-      }
-      finish(null);
-    });
-    req.on('error', () => finish(null));
-    req.end();
-  });
-}
-
 function cleanupResources() {
   if (isShuttingDown) return;
   isShuttingDown = true;
-  stopEmbeddedEngineSync();
+  engine.stopSync();
 }
 
-function cleanupResourcesAsync(timeoutMs = ENGINE_GRACEFUL_SHUTDOWN_TIMEOUT_MS) {
+function cleanupResourcesAsync() {
   if (shutdownPromise) return shutdownPromise;
   isShuttingDown = true;
-  shutdownPromise = stopEmbeddedEngineGracefully(timeoutMs);
+  shutdownPromise = engine.stopGracefully();
   return shutdownPromise;
 }
 
-function getTargetRefreshRate() {
-  try {
-    const primary = screen.getPrimaryDisplay();
-    const freq = primary && primary.displayFrequency ? primary.displayFrequency : 60;
-    return Math.max(30, Math.min(144, Math.round(freq)));
-  } catch {
-    return 60;
-  }
+function quitAfterCleanup() {
+  void cleanupResourcesAsync().finally(() => app.quit());
+}
+
+function handleLoadFailure() {
+  if (cli.headlessCheck) void cleanupResourcesAsync().finally(() => app.exit(1));
 }
 
 function createMainWindow() {
   if (mainWindow && !mainWindow.isDestroyed()) return mainWindow;
-
-  const windowIcon = resolveWindowIconPath();
-  const win = new BrowserWindow({
-    width: desktopConfig.windowBounds.width,
-    height: desktopConfig.windowBounds.height,
-    minWidth: 800,
-    minHeight: 540,
-    backgroundColor: '#090d14',
-    title: 'SimMaster 机甲全栈模拟器',
-    ...(windowIcon ? { icon: windowIcon } : {}),
-    autoHideMenuBar: true,
-    show: !cli.headless,
-    webPreferences: {
-      preload: path.join(__dirname, 'preload.cjs'),
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: false,
-      backgroundThrottling: false,
-      offscreen: cli.headless && !cli.headlessCheck,
-    },
-  });
-
-  if (win.webContents.isOffscreen()) {
-    // A remote or headless display can report 30 Hz even in a 60 FPS test.
-    // This only controls Electron's offscreen clock, never the game's FPS cap.
-    const hz = Number(app.commandLine.getSwitchValue('headless-fps'));
-    win.webContents.setFrameRate(Number.isInteger(hz) && hz > 0 && hz <= 240 ? hz : getTargetRefreshRate());
-  }
-
-  // Route target="_blank" external https:// links (e.g. open-source attribution URLs) to the system browser
-  // Keep privileged preload and the embedded engine credential on the initial document.
-  win.webContents.on('will-navigate', (event) => event.preventDefault());
-  win.webContents.on('will-redirect', (event) => event.preventDefault());
-  win.webContents.setWindowOpenHandler(({ url }) => {
-    if (typeof url === 'string' && /^https?:\/\//i.test(url.trim())) {
-      void shell.openExternal(url.trim()).catch(() => {});
-    }
-    return { action: 'deny' };
-  });
-
-  // Global key takeover inside the arena window
-  win.webContents.on('before-input-event', (event, input) => {
-    if (input.type !== 'keyDown') return;
-
-    // F11 toggles fullscreen cleanly
-    if (input.key === 'F11') {
-      event.preventDefault();
-      win.setFullScreen(!win.isFullScreen());
-      win.webContents.send('simmaster:key-intercept', { key: 'F11', fullscreen: win.isFullScreen() });
-      return;
-    }
-
-    // Ctrl+W / Cmd+W prevented to avoid accidental tab/window close during matches
-    if ((input.control || input.meta) && String(input.key).toLowerCase() === 'w') {
-      event.preventDefault();
-      win.webContents.send('simmaster:key-intercept', { key: 'Ctrl+W', blocked: true });
-      return;
-    }
-
-    // Prevent accidental reload in packaged mode
-    if (app.isPackaged && (input.key === 'F5' || ((input.control || input.meta) && String(input.key).toLowerCase() === 'r'))) {
-      event.preventDefault();
-      return;
-    }
-
-    // Escape forwarded cleanly to game settings / cursor release
-    if (input.key === 'Escape') {
-      win.webContents.send('simmaster:key-intercept', { key: 'Escape' });
-    }
-  });
-
-  win.on('resize', () => {
-    if (win.isMaximized() || win.isFullScreen()) return;
-    const [width, height] = win.getSize();
-    desktopConfig.windowBounds = { width, height };
-  });
+  const win = createDesktopWindow({ electron, cli, roots, desktopConfig });
 
   win.on('close', (event) => {
     if (!isQuitting) roomExit.intercept(event, 'close', () => win.close());
@@ -983,11 +249,7 @@ function createMainWindow() {
 
   win.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL) => {
     appendLog('ERROR', `Renderer failed to load (${errorCode} ${errorDescription}): ${validatedURL}`);
-    if (cli.headlessCheck) {
-      void cleanupResourcesAsync(ENGINE_GRACEFUL_SHUTDOWN_TIMEOUT_MS).finally(() => {
-        app.exit(1);
-      });
-    }
+    handleLoadFailure();
   });
 
   win.webContents.on('did-start-loading', () => {
@@ -998,33 +260,14 @@ function createMainWindow() {
     if (cli.headlessCheck) {
       appendLog('INFO', 'Headless desktop check passed; exiting cleanly.');
       setTimeout(() => {
-        void cleanupResourcesAsync(ENGINE_GRACEFUL_SHUTDOWN_TIMEOUT_MS).finally(() => {
-          app.exit(0);
-        });
+        void cleanupResourcesAsync().finally(() => app.exit(0));
       }, 250);
       return;
     }
-    triggerStartupUpdateCheckOnce();
+    updates.checkAtStartup();
   });
 
-  const entryUrl = resolveWebEntryUrl();
-  if (entryUrl) {
-    appendLog('INFO', `Loading renderer URL: ${entryUrl}`);
-    win.loadURL(entryUrl).catch((err) => {
-      appendLog('ERROR', `Failed to load renderer URL: ${err.message}`);
-      if (cli.headlessCheck) {
-        void cleanupResourcesAsync(ENGINE_GRACEFUL_SHUTDOWN_TIMEOUT_MS).finally(() => {
-          app.exit(1);
-        });
-      }
-    });
-  } else {
-    appendLog('WARN', 'No bundled web index.html found; loading diagnostic page.');
-    const fallbackHtml =
-      '<!doctype html><html><body style="background:#090d14;color:#e2e8f0;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0"><div><h2>SimMaster 机甲全栈模拟器</h2><p>Web frontend bundle not found. Run web build or pass --url.</p></div></body></html>';
-    win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(fallbackHtml)}`);
-  }
-
+  loadDesktopWindow(win, { roots, cli, log: appendLog, onFailure: handleLoadFailure });
   mainWindow = win;
   return win;
 }
@@ -1047,13 +290,13 @@ function registerIpcHandlers() {
     return { fullscreen: next };
   });
 
-  ipcMain.handle('simmaster:protocol-status', async () => protocolStatus);
+  ipcMain.handle('simmaster:protocol-status', async () => protocol.status);
 
   ipcMain.handle('simmaster:get-engine-endpoint', async (event) => {
-    if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame) {
+    if (!fromMainFrame(event)) {
       throw new Error('Private engine endpoint');
     }
-    return engineEndpoint;
+    return engine.endpoint;
   });
 
   ipcMain.handle('simmaster:clear-cache', async () => {
@@ -1061,9 +304,9 @@ function registerIpcHandlers() {
       configDir,
       cacheDir,
       userDataDir: app.getPath('userData'),
-      installDir: resolveInstallDir(),
+      installDir,
       platform: process.platform,
-      requestEngineCacheClear: () => requestEngineCacheClearAsync(6000),
+      requestEngineCacheClear: engine.clearCache,
       clearSessionCaches: async (storages = ELECTRON_SAFE_CLEAR_STORAGES) => {
         const ses = session && session.defaultSession;
         if (!ses) return;
@@ -1084,40 +327,19 @@ function registerIpcHandlers() {
     event.returnValue = resolveSystemUsername();
   });
 
-  ipcMain.handle('simmaster:get-update-state', async () => desktopUpdateState);
-
-  ipcMain.handle('simmaster:check-for-updates', async () => runCheckForUpdates());
-
-  ipcMain.handle('simmaster:download-and-install-update', async () =>
-    runDownloadAndInstallUpdate(),
-  );
-
-  ipcMain.handle('simmaster:open-manual-download', async (_event, rawUrl) => {
-    const candidate =
-      typeof rawUrl === 'string' && rawUrl.trim()
-        ? rawUrl.trim()
-        : desktopUpdateState.releaseUrl || DEFAULT_RELEASES_URL;
-    const safeUrl = /^https?:\/\//i.test(candidate) ? candidate : DEFAULT_RELEASES_URL;
-    try {
-      await shell.openExternal(safeUrl);
-      return { ok: true, url: safeUrl };
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      appendLog('WARN', `Failed to open manual download URL (${safeUrl}): ${msg}`);
-      return { ok: false, url: safeUrl, error: msg };
-    }
-  });
+  ipcMain.handle('simmaster:get-update-state', async () => updates.state);
+  ipcMain.handle('simmaster:check-for-updates', () => updates.check());
+  ipcMain.handle('simmaster:download-and-install-update', () => updates.install());
+  ipcMain.handle('simmaster:open-manual-download', (_event, rawUrl) => updates.openManualDownload(rawUrl));
 
   ipcMain.on('simmaster:renderer-ready', () => {
     rendererReady = true;
-    flushPendingDeepLinks();
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send('simmaster:update-state', desktopUpdateState);
-      if (engineEndpoint.ready && engineEndpoint.port > 0) {
-        mainWindow.webContents.send('simmaster:engine-endpoint', engineEndpoint);
-      }
+    protocol.flush();
+    sendToWindow('simmaster:update-state', updates.state);
+    if (engine.endpoint.ready && engine.endpoint.port > 0) {
+      sendToWindow('simmaster:engine-endpoint', engine.endpoint);
     }
-    triggerStartupUpdateCheckOnce();
+    updates.checkAtStartup();
   });
 }
 
@@ -1133,26 +355,11 @@ if (hasInstanceLock && !shouldReexecForLinuxGpu) {
     }));
     void gpuHealth.snapshot('ready');
     if (!cli.headless) {
-      registerProtocolClient();
+      protocol.register();
     }
     registerIpcHandlers();
-    startEmbeddedEngineIfAvailable();
-
-    const installDir = resolveInstallDir();
-    if (!cli.headless) void cleanupUpdateBackup(installDir)
-      .then((res) => {
-        if (updatedFromVersion || res.cleanedBackup || res.cleanedStaging) {
-          appendLog(
-            'INFO',
-            `Startup update cleanup (updatedFrom=${updatedFromVersion || 'none'}): backup=${res.cleanedBackup}, staging=${res.cleanedStaging}`,
-          );
-        }
-        if (res.errors.length > 0) {
-          appendLog('WARN', `Startup update cleanup warnings: ${res.errors.join('; ')}`);
-        }
-      })
-      .catch(() => {});
-
+    engine.start();
+    void updates.cleanup();
     createMainWindow();
 
     app.on('activate', () => {
@@ -1165,12 +372,10 @@ if (hasInstanceLock && !shouldReexecForLinuxGpu) {
   app.on('before-quit', (event) => {
     if (!isQuitting && roomExit.intercept(event, 'quit', () => app.quit())) return;
     saveDesktopConfig(configDir, desktopConfig);
-    if (engineProcess && !isQuitting) {
+    if (engine.running && !isQuitting) {
       event.preventDefault();
       isQuitting = true;
-      void cleanupResourcesAsync(ENGINE_GRACEFUL_SHUTDOWN_TIMEOUT_MS).finally(() => {
-        app.quit();
-      });
+      quitAfterCleanup();
       return;
     }
     cleanupResources();
@@ -1187,9 +392,7 @@ if (hasInstanceLock && !shouldReexecForLinuxGpu) {
     if (isQuitting) return;
     isQuitting = true;
     saveDesktopConfig(configDir, desktopConfig);
-    void cleanupResourcesAsync(ENGINE_GRACEFUL_SHUTDOWN_TIMEOUT_MS).finally(() => {
-      app.quit();
-    });
+    quitAfterCleanup();
   };
 
   process.on('SIGINT', () => handleTerminationSignal('SIGINT'));

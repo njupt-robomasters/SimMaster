@@ -1,4 +1,5 @@
 import { canReceiveHostTransfer, type PeerConnectionPath, type RoomMemberView } from '@/contracts';
+import { createLanguageTranslator, type I18nContextValue } from '@/i18n';
 import type { ArenaHudMemberInfo } from '@/ui/hud/hudTypes';
 import { SM_THEME } from '../arenaTheme';
 
@@ -47,13 +48,19 @@ export function resolveHoverMemberLinkInfo(
   };
 }
 
+export function hostTransferKey(hostUid: string, ownerUid: string | null, targetUid: string) {
+  return hostUid === ownerUid ? 'web.room.transferHost'
+    : targetUid === ownerUid ? 'web.room.returnHost' : 'web.room.transferActingHost';
+}
+
 export function buildHudMembersByRobotId({
-  members, selfUid, hostUid, ownerUid,
+  members, selfUid, hostUid, ownerUid, t = createLanguageTranslator('zh-CN'),
 }: {
   members: readonly RoomMemberView[];
   selfUid?: string | null;
   hostUid: string | null;
   ownerUid: string | null;
+  t?: I18nContextValue['t'];
 }): Map<number, ArenaHudMemberInfo> {
   const map = new Map<number, ArenaHudMemberInfo>();
   const self = members.find((m) => m.uid === selfUid && m.isOnline && m.isVerifiedIdentity);
@@ -67,6 +74,7 @@ export function buildHudMembersByRobotId({
       robotId, uid, displayName, isOnline, isHost, isAdmin, connectionPath,
       isActingHost: isHost && !!ownerUid && hostUid !== ownerUid,
       canTransferHost: host && eligible,
+      transferHostLabel: host && eligible ? t(hostTransferKey(self.uid, ownerUid, uid)) : undefined,
       canKick: eligible && uid !== ownerUid && (host || (self.isAdmin && !isAdmin)),
       isSelf: uid === selfUid,
       rttMs: uid === selfUid ? 0 : isOnline && rttMs >= 0 ? rttMs : undefined,

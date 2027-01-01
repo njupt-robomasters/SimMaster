@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { nativeToolchain } from './build-render.mjs';
+import { nativeBuildJobs, nativeToolchain } from './native-toolchain.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 // Git Bash's GNU tar treats a Windows drive letter as a remote host and lacks ZIP support.
@@ -68,6 +68,13 @@ function prepare(name, destination) {
   fs.writeFileSync(marker, digest);
 }
 
+/** The CI cache restores the static library alone, without CMake's host-specific paths. */
+export function jpegLibraryStamp(file) {
+  const stat = fs.statSync(file, { throwIfNoEntry: false });
+  if (!stat?.isFile() || !stat.size) return null;
+  return archives['jpeg.tar.gz'][1] + ' ' + createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+}
+
 export function engineDependencies(platform, configuration) {
   const dir = path.join(root, 'tools', 'engine', platform);
   fs.mkdirSync(dir, { recursive: true });
@@ -78,15 +85,18 @@ export function engineDependencies(platform, configuration) {
     '-DCMAKE_C_COMPILER=' + cCompiler, ...(ccache ? ['-DCMAKE_C_COMPILER_LAUNCHER=' + ccache] : [])];
   const jpeg = path.join(dir, 'jpeg');
   const build = path.join(dir, 'jpeg-' + configuration);
-  const marker = path.join(build, '.source-sha256');
-  const hash = archives['jpeg.tar.gz'][1];
-  if (!fs.existsSync(marker) || fs.readFileSync(marker, 'utf8') !== hash) {
+  const marker = path.join(build, '.library-sha256');
+  const library = path.join(build, process.platform === 'win32' ? 'turbojpeg-static.lib' : 'libturbojpeg.a');
+  const stamp = jpegLibraryStamp(library);
+  if (!stamp || !fs.existsSync(marker) || fs.readFileSync(marker, 'utf8') !== stamp) {
     const nasm = process.platform === 'win32' ? ['-DCMAKE_ASM_NASM_COMPILER=' + path.join(dir, 'nasm', 'nasm.exe')] : [];
     runNative(cmake, ['-S', jpeg, '-B', build, ...configure, ...nasm,
       '-DCMAKE_PROJECT_INCLUDE:FILEPATH=' + path.join(root, 'backend/common/toolchain.cmake'), '-DENABLE_SHARED=OFF', '-DWITH_CRT_DLL=OFF',
       '-DWITH_TOOLS=OFF', '-DWITH_TESTS=OFF', '-DWITH_SIMD=ON'], env);
-    runNative(cmake, ['--build', build, '--target', 'turbojpeg-static', '--parallel', '8'], env);
-    fs.writeFileSync(marker, hash);
+    runNative(cmake, ['--build', build, '--clean-first', '--target', 'turbojpeg-static', '--parallel', String(nativeBuildJobs())], env);
+    const built = jpegLibraryStamp(library);
+    if (!built) throw Error('Missing static JPEG library: ' + library);
+    fs.writeFileSync(marker, built);
   }
   configure.push('-DCMAKE_CXX_COMPILER=' + cxxCompiler, '-DENGINE_DEPS:PATH=' + dir, '-DJPEG_BUILD:PATH=' + build);
   if (ccache) configure.push('-DCMAKE_CXX_COMPILER_LAUNCHER=' + ccache);

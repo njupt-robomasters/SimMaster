@@ -175,25 +175,27 @@ endif()
 
 # Native implementations share the framebuffer and lifetime logic in platform/common.cpp.
 if(WIN32)
-    set(RENDER_PLATFORM_SRC platform/win.cpp video/foundation.cpp)
+    set(RENDER_PLATFORM_SRC platform/win.cpp platform/win_window.cpp
+        platform/win_d3d12.cpp platform/win_monitor.cpp video/foundation.cpp)
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    set(RENDER_PLATFORM_SRC platform/linux.cpp platform/posix.cpp video/linux.cpp video/nvenc.cpp video/vaapi.cpp)
+    set(RENDER_PLATFORM_SRC platform/linux.cpp platform/linux_window.cpp
+        platform/linux_vulkan.cpp platform/posix.cpp video/linux.cpp video/nvenc.cpp video/vaapi.cpp)
 elseif(APPLE)
     set(RENDER_PLATFORM_SRC platform/macos.cpp platform/posix.cpp video/toolbox.mm)
 endif()
 
-find_package(Python3 REQUIRED COMPONENTS Interpreter)
+find_program(NODE_EXECUTABLE NAMES node nodejs REQUIRED)
 file(GLOB shader_files CONFIGURE_DEPENDS shaders/*.hlsl shaders/*.hlsli)
 add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/shader.hpp"
-    COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/shaders/embed.py" "${CMAKE_CURRENT_BINARY_DIR}/shader.hpp"
-    DEPENDS shaders/embed.py ${shader_files}
+    COMMAND "${NODE_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/embed.mjs" "${CMAKE_CURRENT_BINARY_DIR}/shader.hpp"
+    DEPENDS shaders/embed.mjs ${shader_files}
     VERBATIM)
 
 set(render_schema "${CMAKE_CURRENT_SOURCE_DIR}/cmake/render_settings.json")
-set(schema_embedder "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_render_settings.py")
+set(schema_embedder "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_render_settings.mjs")
 set(schema_header "${CMAKE_CURRENT_BINARY_DIR}/render_settings.hpp")
 add_custom_command(OUTPUT "${schema_header}"
-    COMMAND Python3::Interpreter "${schema_embedder}" "${render_schema}" "${schema_header}"
+    COMMAND "${NODE_EXECUTABLE}" "${schema_embedder}" "${render_schema}" "${schema_header}"
     DEPENDS "${render_schema}" "${schema_embedder}"
     VERBATIM)
 set_property(SOURCE core/options.cpp APPEND PROPERTY OBJECT_DEPENDS "${schema_header}")
@@ -231,6 +233,7 @@ set(render_sources
     assets/asset.cpp
     assets/asset_io.cpp
     assets/floor_print.cpp
+    assets/gltf_scene.cpp
     assets/resident.cpp
     assets/stickers.cpp
     ipc/hosted_session.cpp
@@ -240,6 +243,8 @@ set(render_sources
     pipeline/frame.cpp
     pipeline/overlay.cpp
     pipeline/panel.cpp
+    pipeline/panel_options.cpp
+    pipeline/post_processing.cpp
     pipeline/prop_panel.cpp
     pipeline/reflection.cpp
     pipeline/scene.cpp
@@ -264,9 +269,9 @@ add_executable(render
     ${host_sources})
 set_target_properties(render PROPERTIES OUTPUT_NAME "render")
 
-set(version_generator "${CMAKE_CURRENT_SOURCE_DIR}/../common/build_version.py")
+set(version_generator "${CMAKE_CURRENT_SOURCE_DIR}/../common/build_version.mjs")
 add_custom_target(RenderVersion
-    COMMAND Python3::Interpreter "${version_generator}" "${CMAKE_CURRENT_BINARY_DIR}/app_version.hpp"
+    COMMAND "${NODE_EXECUTABLE}" "${version_generator}" "${CMAKE_CURRENT_BINARY_DIR}/app_version.hpp"
     BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/app_version.hpp"
     VERBATIM)
 add_dependencies(render RenderVersion)
@@ -354,7 +359,7 @@ if(BUILD_TESTING)
     add_test(NAME render_prop_snapshot COMMAND render_prop_tests
         "${SIMMASTER_REPO_ROOT}/assets/arenas/rmuc2027_7v7/physics/props.xml")
     add_executable(render_frame_tests tests/frame_decoder.cpp ipc/payload.cpp ipc/session_settings.cpp core/props.cpp core/prop_rpc.cpp)
-    target_include_directories(render_frame_tests PRIVATE . core ipc)
+    target_include_directories(render_frame_tests PRIVATE . core ipc ../common)
     target_compile_features(render_frame_tests PRIVATE cxx_std_17)
     set_property(TARGET render_frame_tests PROPERTY COMPILE_WARNING_AS_ERROR ON)
     add_test(NAME render_frame_decoder COMMAND render_frame_tests "${SIMMASTER_REPO_ROOT}/assets")

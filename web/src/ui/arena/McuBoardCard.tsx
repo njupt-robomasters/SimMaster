@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import type { McuBoardTelemetry } from '@/contracts';
 import { useI18n, type I18nContextValue } from '@/i18n';

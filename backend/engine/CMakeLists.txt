@@ -8,6 +8,7 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 find_package(Threads REQUIRED)
+find_program(NODE_EXECUTABLE NAMES node nodejs REQUIRED)
 
 # Sources and licenses are staged and verified once by scripts/engine-deps.mjs.
 add_library(http STATIC "${ENGINE_DEPS}/civetweb/src/civetweb.c")
@@ -48,30 +49,51 @@ else()
     target_link_libraries(platform PUBLIC OpenSSL::Crypto)
 endif()
 
+add_library(usbip STATIC sensors/usbip_cli.cpp sensors/usbip_protocol.cpp sensors/usbip_state.cpp
+    sensors/usbip_nodes.cpp sensors/usbip_linux.cpp sensors/usbip_wsl.cpp)
+target_link_libraries(usbip PUBLIC platform)
+target_precompile_headers(usbip PRIVATE core/base.hpp)
+
+add_library(peripherals OBJECT cli/doctor.cpp cli/peripheral.cpp cli/peripheral_camera.cpp
+    cli/peripheral_serial.cpp cli/peripheral_lidar.cpp cli/peripheral_wsl.cpp)
+target_link_libraries(peripherals PUBLIC platform miniz)
+target_precompile_headers(peripherals PRIVATE core/base.hpp)
+
 add_executable(SimMaster.Engine main.cpp core/assets.cpp core/robot.cpp core/log.cpp core/metrics.cpp
+    cli/entry.cpp cli/config.cpp cli/registration.cpp cli/launch.cpp
     mcu/wire.cpp mcu/qemu.cpp physics/model.cpp physics/world.cpp physics/scene.cpp
     mcu/motor.cpp mcu/power.cpp mcu/drive.cpp
     mcu/referee.cpp mcu/downlink.cpp mcu/hil.cpp mcu/debug.cpp
     sensors/camera.cpp sensors/device.cpp sensors/usb.cpp sensors/uvc.cpp
-    sensors/u3v.cpp sensors/genicam.cpp sensors/mount.cpp sensors/bridge.cpp
+    sensors/u3v.cpp sensors/genicam.cpp sensors/mount.cpp sensors/bridge.cpp sensors/bridge_settings.cpp
     sensors/livox.cpp sensors/scanner.cpp sensors/scan_input.cpp sensors/lidar.cpp sensors/lidar_route.cpp
     server/http.cpp server/session.cpp server/render.cpp server/lan.cpp)
-find_package(Python3 REQUIRED COMPONENTS Interpreter)
 set(version_header "${CMAKE_CURRENT_BINARY_DIR}/engine_version.hpp")
 add_custom_target(EngineVersion
-    COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/../common/build_version.py" "${version_header}"
+    COMMAND "${NODE_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/../common/build_version.mjs" "${version_header}"
     BYPRODUCTS "${version_header}" VERBATIM)
 add_dependencies(SimMaster.Engine EngineVersion)
 target_include_directories(SimMaster.Engine PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_include_directories(SimMaster.Engine PRIVATE "${MUJOCO_SDK}/include" "${ENGINE_DEPS}/jpeg/src")
-target_link_libraries(SimMaster.Engine PRIVATE platform http xml miniz "${TURBOJPEG}" "${MUJOCO}")
+target_link_libraries(SimMaster.Engine PRIVATE platform peripherals usbip http xml miniz "${TURBOJPEG}" "${MUJOCO}")
 target_precompile_headers(SimMaster.Engine PRIVATE core/base.hpp core/socket.hpp)
 if(WIN32)
     target_sources(SimMaster.Engine PRIVATE engine.rc)
-    target_link_libraries(SimMaster.Engine PRIVATE delayimp)
+    target_link_libraries(SimMaster.Engine PRIVATE delayimp advapi32 ole32 shell32 shlwapi user32)
     target_link_options(SimMaster.Engine PRIVATE /DELAYLOAD:mujoco.dll)
 elseif(APPLE)
+    target_link_libraries(SimMaster.Engine PRIVATE "-framework CoreServices" "-framework CoreFoundation")
     set_target_properties(SimMaster.Engine PROPERTIES BUILD_WITH_INSTALL_RPATH YES INSTALL_RPATH "@executable_path/runtime/mujoco")
+    # Launch Services needs a registered .app for URL events. Keep the native
+    # command-line executable beside it for headless and embedded launches.
+    enable_language(OBJCXX)
+    add_executable(SimMasterEngineLauncher MACOSX_BUNDLE cli/launch_macos.mm)
+    set_target_properties(SimMasterEngineLauncher PROPERTIES OUTPUT_NAME "SimMaster Engine"
+        MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/cli/launch_macos.plist"
+        OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED YES)
+    target_compile_options(SimMasterEngineLauncher PRIVATE -fobjc-arc)
+    target_link_libraries(SimMasterEngineLauncher PRIVATE "-framework AppKit" "-framework Foundation")
+    install(TARGETS SimMasterEngineLauncher BUNDLE DESTINATION .)
 else()
     set_target_properties(SimMaster.Engine PROPERTIES BUILD_WITH_INSTALL_RPATH YES INSTALL_RPATH "$ORIGIN/runtime/mujoco")
 endif()
@@ -82,7 +104,6 @@ target_precompile_headers(openocd PRIVATE core/base.hpp core/socket.hpp)
 install(TARGETS openocd RUNTIME DESTINATION openocd_proxy/bin)
 install(DIRECTORY boards DESTINATION runtime)
 install(FILES sensors/genicam.xml DESTINATION runtime)
-install(FILES sensors/usbip_attach.py DESTINATION runtime/scripts)
 install(FILES "${MUJOCO_SDK}/VERSION" "${MUJOCO_SDK}/LICENSE" DESTINATION runtime/mujoco)
 install(FILES "${MUJOCO_SDK}/THIRD_PARTY_NOTICES" DESTINATION runtime/mujoco OPTIONAL)
 if(WIN32)
@@ -92,4 +113,30 @@ elseif(APPLE)
 else()
     file(STRINGS "${MUJOCO_SDK}/VERSION" sdk_version LIMIT_COUNT 1)
     install(FILES "${MUJOCO_SDK}/libmujoco.so" DESTINATION runtime/mujoco RENAME "libmujoco.so.${sdk_version}")
+endif()
+
+if(BUILD_TESTING)
+    enable_testing()
+    add_executable(lidar_imu_test sensors/scanner_test.cpp sensors/scanner.cpp
+        core/assets.cpp core/robot.cpp physics/model.cpp physics/world.cpp physics/scene.cpp)
+    target_include_directories(lidar_imu_test PRIVATE "${MUJOCO_SDK}/include")
+    target_link_libraries(lidar_imu_test PRIVATE platform xml miniz "${MUJOCO}")
+    target_precompile_headers(lidar_imu_test PRIVATE core/base.hpp core/socket.hpp)
+    if(WIN32)
+        target_link_libraries(lidar_imu_test PRIVATE delayimp)
+        target_link_options(lidar_imu_test PRIVATE /DELAYLOAD:mujoco.dll)
+    else()
+        set_target_properties(lidar_imu_test PROPERTIES BUILD_WITH_INSTALL_RPATH YES INSTALL_RPATH "${CMAKE_INSTALL_PREFIX}/runtime/mujoco")
+    endif()
+    add_executable(usbip_test tests/usbip_test.cpp)
+    target_link_libraries(usbip_test PRIVATE usbip)
+    add_test(NAME engine_usbip COMMAND usbip_test)
+    add_executable(doctor_test tests/doctor.cpp)
+    target_link_libraries(doctor_test PRIVATE peripherals)
+    add_test(NAME engine_doctor COMMAND doctor_test)
+    add_custom_target(engine_tests ALL
+        COMMAND "${CMAKE_CTEST_COMMAND}" --output-on-failure --no-tests=error -R "^engine_" -C "$<CONFIG>"
+        DEPENDS usbip_test doctor_test
+        WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
+        VERBATIM USES_TERMINAL)
 endif()

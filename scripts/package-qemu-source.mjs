@@ -1,29 +1,19 @@
 #!/usr/bin/env node
 /** Match the source bundle against the actual desktop and standalone engine ZIPs for one platform. */
-import { spawnSync } from 'node:child_process';
+import { readZipMetadata } from '../desktop/src/update-archive.cjs';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { qemuPlan, qemuSourcePlan } from './build-qemu.mjs';
-import { archiveStem, createZipArchive, pruneOldDistArchives, resolvePythonCommand, writeSha256Sums } from './release-archive.mjs';
+import { archiveStem, createZipArchive, pruneOldDistArchives, writeSha256Sums } from './release-archive.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 
-function packageNotice(archive) {
-  const python = resolvePythonCommand();
-  const read = [
-    'import sys,zipfile',
-    'with zipfile.ZipFile(sys.argv[1]) as z:',
-    '    notices = [name for name in z.namelist() if name == "runtime/qemu/NOTICE" or name.endswith("/runtime/qemu/NOTICE")]',
-    '    if len(notices) != 1: raise ValueError("No unique packaged QEMU notice")',
-    '    sys.stdout.buffer.write(z.read(notices[0]))',
-  ].join('\n');
-  const p = spawnSync(python.bin, [...python.prefixArgs, '-c', read, archive],
-    { encoding: 'utf8', windowsHide: true });
-  if (p.error || p.status) throw new Error(p.error?.message ?? p.stderr);
-  return p.stdout;
+async function packageNotice(archive) {
+  const bytes = await readZipMetadata(archive, name => ('/' + name).endsWith('/runtime/qemu/NOTICE'));
+  return bytes.toString('utf8');
 }
 
 export function sourceArchiveName(app, rid) {
@@ -104,7 +94,7 @@ export async function packageQemuSource({ rid, output = 'release' } = {}) {
     /^SimMaster-(?:Desktop|Engine)-/.test(f) && f.endsWith('-' + plan.rid + '.zip'));
   const names = new Set(archives.map(file => sourceArchiveName(file, plan.rid)));
   if (names.size !== 1) throw new Error('Expected one release version for ' + plan.rid + ' in ' + dist);
-  const notices = new Set(archives.map(file => packageNotice(path.join(dist, file))));
+  const notices = new Set(await Promise.all(archives.map(file => packageNotice(path.join(dist, file)))));
   const [notice] = notices;
   if (notices.size !== 1 || !notice.split(/\r?\n/).includes('Source SHA-256 ' + plan.id)) {
     throw new Error('QEMU sources differ from the application archives. Rebuild QEMU and its packages together.');

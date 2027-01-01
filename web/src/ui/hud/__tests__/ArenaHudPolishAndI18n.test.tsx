@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import React, { act } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { mockHudCanvas } from '@/ui/__tests__/hudCanvas';
+import { createUiTestRoot } from '@/ui/__tests__/uiTestRoot';
 import { DEFAULT_LOBBY_RULES, MatchStage, type MatchRobotSnapshot, type MatchSnapshot } from '@/contracts';
 import { I18nProvider } from '@/i18n';
 import { useAppStore } from '@/store';
@@ -96,67 +97,47 @@ function makeSnapshot(overrides: Partial<MatchSnapshot> = {}): MatchSnapshot {
   };
 }
 
-let container: HTMLDivElement | null = null;
-let root: Root | null = null;
-
-function mount(node: React.ReactElement): HTMLDivElement {
-  container = document.createElement('div');
-  document.body.appendChild(container);
-  root = createRoot(container);
-  act(() => {
-    root!.render(node);
-  });
-  return container;
-}
+const { mount, unmount } = createUiTestRoot();
 
 beforeEach(() => {
   useAppStore.getState().resetStore();
-  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
 });
 
-afterEach(() => {
-  if (root) {
-    act(() => {
-      root!.unmount();
-    });
-    root = null;
-  }
-  container?.remove();
-  container = null;
+afterEach(async () => {
+  await unmount();
   vi.restoreAllMocks();
 });
 
 describe('ArenaHudRoot Right-Edge Collapse/Expand Tab & Referee Verdict Parity', () => {
-  it('renders native right-edge collapse/expand tab (« / ») and toggles right console + minimap column', () => {
-    const host = mount(
-      <I18nProvider language="zh-CN" loadDictionary={async () => ({})}>
-        <ArenaHudRoot
-          snapshot={makeSnapshot()}
-          viewerTeam="red"
-          localRobotId={3}
-          cameraMode={2}
-          minimapVisibility={2}
-          renderStats={{
-            backendId: 'three-webgpu',
-            backendBadge: 'WebGPU',
-            gpuName: 'Test GPU',
-            fps: 60,
-            frameTimeMs: 16.6,
-            drawCalls: 10,
-            triangles: 1000,
-            activeArenaId: 'rmuc2027_7v7',
-          }}
-          perf={{
-            worldTimeScale: 1,
-            localRobotTimeScale: 1,
-            physicsStepMs: 2,
-            physicsHz: 200,
-            isLocalSlowdownActive: false,
-            engineBackend: 'mujoco-wasm',
-          }}
-          rightDockSlot={<div data-test-console-slot="true">console</div>}
-        />
-      </I18nProvider>,
+  it('renders native right-edge collapse/expand tab (« / ») and toggles right console + minimap column', async () => {
+    mockHudCanvas();
+    const host = await mount(
+      <ArenaHudRoot
+        snapshot={makeSnapshot()}
+        viewerTeam="red"
+        localRobotId={3}
+        cameraMode={2}
+        minimapVisibility={2}
+        renderStats={{
+          backendId: 'three-webgpu',
+          backendBadge: 'WebGPU',
+          gpuName: 'Test GPU',
+          fps: 60,
+          frameTimeMs: 16.6,
+          drawCalls: 10,
+          triangles: 1000,
+          activeArenaId: 'rmuc2027_7v7',
+        }}
+        perf={{
+          worldTimeScale: 1,
+          localRobotTimeScale: 1,
+          physicsStepMs: 2,
+          physicsHz: 200,
+          isLocalSlowdownActive: false,
+          engineBackend: 'mujoco-wasm',
+        }}
+        rightDockSlot={<div data-test-console-slot="true">console</div>}
+      />,
     );
 
     const tab = host.querySelector('[data-right-edge-collapse-tab]') as HTMLButtonElement | null;
@@ -186,17 +167,15 @@ describe('ArenaHudRoot Right-Edge Collapse/Expand Tab & Referee Verdict Parity',
     expect(host.querySelector('[data-test-console-slot]')).not.toBeNull();
   });
 
-  it('aligns RefereeActionGrid verdict wording with native HudConsole.axaml and maps Red Loses -> blue-win, Blue Loses -> red-win, Abort -> draw', () => {
+  it('aligns RefereeActionGrid verdict wording with native HudConsole.axaml and maps Red Loses -> blue-win, Blue Loses -> red-win, Abort -> draw', async () => {
     const onVerdict = vi.fn();
-    const host = mount(
-      <I18nProvider language="zh-CN" loadDictionary={async () => ({})}>
-        <RefereeActionGrid
-          matchStage={MatchStage.InProgress}
-          verdictMenuOpen
-          onDispatch={() => {}}
-          onVerdictChoice={onVerdict}
-        />
-      </I18nProvider>,
+    const host = await mount(
+      <RefereeActionGrid
+        matchStage={MatchStage.InProgress}
+        verdictMenuOpen
+        onDispatch={() => {}}
+        onVerdictChoice={onVerdict}
+      />,
     );
 
     const redLosesBtn = host.querySelector('[data-verdict-choice="red-loses"]') as HTMLButtonElement;

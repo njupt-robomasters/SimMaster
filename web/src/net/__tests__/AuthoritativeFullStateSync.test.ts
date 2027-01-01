@@ -75,7 +75,6 @@ describe('Authoritative room state', () => {
     const { session, enter } = await attach(guest, 4, () => advance(0));
     const from = host.getSelfPeerId(), to = guest.getSelfPeerId();
     const inject = (ch: DataChannelIndex, payload: NetEnvelopePayload) => bus.inject(from, to, ch, encodeEnvelope(payload));
-    host.applyLobbyRules({ followHostRobotParams: true });
     expect(host.setMemberAdmin(admin.getSelfPeerId(), true)).toBe(true);
     expect(guest.selectSeat(4, 0).ok).toBe(true);
     await flushBus();
@@ -95,7 +94,6 @@ describe('Authoritative room state', () => {
     expect(host.updateArena('rmul2027_3v3')).toBe(true);
     // These edits were made on the previous arena, before the admin heard back.
     admin.applyLobbyRules({ showEnemyInfo: true });
-    admin.updateRobotParameters({ directControlMoveSpeedMps: 4.2 });
     await flushBus();
     const fence = host.getAuthorityFence();
     expect(fence.metaRevision).toBeGreaterThan(previous.metaRevision);
@@ -104,7 +102,6 @@ describe('Authoritative room state', () => {
       const snap = mp.getSnapshot();
       expect(snap.arenaId).toBe('rmul2027_3v3');
       expect(snap.rules).toMatchObject({ minimapVisibility: 0, showEnemyInfo: false });
-      expect(snap.robotParameters?.directControlMoveSpeedMps ?? 0).not.toBeCloseTo(4.2);
       expect(snap.propStates).toEqual([]);
       expect(snap.members.find(m => m.uid === to)).toMatchObject({ role: 1, robotId: 0 });
     }
@@ -191,19 +188,12 @@ describe('Authoritative room state', () => {
     const { host, guest: admin, red, blue, client, code, advance } = await battle();
     expect(host.setMemberAdmin(admin.getSelfPeerId(), true)).toBe(true);
     await flushBus();
-    admin.applyLobbyRules({ showEnemyInfo: true, minimapVisibility: 2, followHostRobotParams: true });
+    admin.applyLobbyRules({ showEnemyInfo: true, minimapVisibility: 2 });
     expect(admin.getSnapshot().rules.showEnemyInfo).toBe(false);
     await flushBus();
     for (const mp of [host, admin]) {
       expect(mp.getSnapshot().rules).toMatchObject({ showEnemyInfo: true, minimapVisibility: 2 });
     }
-    expect(admin.updateRobotParameters({ directControlMoveSpeedMps: 4.9, projectileMuzzleSpeedMps: 23.5 })).toBe(true);
-    await flushBus();
-    for (const mp of [host, admin]) {
-      expect(mp.getSnapshot().robotParameters?.directControlMoveSpeedMps).toBeCloseTo(4.9, 2);
-    }
-    expect(blue.session.getRobotParameters().directControlMoveSpeedMps).toBeCloseTo(4.9, 2);
-    expect(blue.session.getRobotParameters().projectileMuzzleSpeedMps).toBeCloseTo(23.5, 2);
     const formations = {
       red: { frontLeft: 3, frontRight: 7, rearLeft: 4, rearRight: 1 },
       blue: { frontLeft: 103, frontRight: 107, rearLeft: 104, rearRight: 101 },

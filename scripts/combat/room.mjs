@@ -145,7 +145,8 @@ export async function runRoom(m, seats, rounds) {
       const { joinSeq, robotId } = host.getSnapshot().members.find(row => row.uid === manager.getSelfPeerId());
       assert.equal(robotId, seat);
       assert.deepEqual(manager.getConnectedPeerIds(), [hostUid]);
-      guests.push({ manager, seat, prefix: (joinSeq & 0xffff) * 65536 });
+      const armorId = guests.filter(g => (g.seat < 100) === (seat < 100)).length;
+      guests.push({ manager, seat, armorId, prefix: (joinSeq & 0xffff) * 65536 });
     }
     assert.equal(host.getConnectedPeerIds().length, guests.length);
     for (const manager of managers) {
@@ -187,19 +188,21 @@ export async function runRoom(m, seats, rounds) {
 
     for (let i = 1; i <= rounds; i++) {
       clock += 100;
-      for (const { manager, seat, prefix } of guests) {
+      for (const { manager, seat, armorId, prefix } of guests) {
         const shotId = prefix + 1000 + i;
         const ammoType = m.AmmoType.AMMO_17MM;
+        const round = { mapId: 0, resetSequence: manager.getArenaEpoch() };
         assert.ok(manager.sendEnvelope({ fireShot: {
-          shotId, shooterId: seat, ammoType,
+          ...round, shotId, shooterId: seat, ammoType,
           muzzlePos: { x: 0, y: 0, z: 4 }, muzzleVel: { x: 0, y: 0, z: 24 },
         } }, hostUid));
         assert.ok(manager.sendEnvelope({ hitReport: {
-          shotId, attackerId: seat, victimId: seat < 100 ? 110 : 10, impactSpeed: 24, ammoType,
+          ...round, shotId, attackerId: seat, victimId: seat < 100 ? 110 : 10, impactSpeed: 24, ammoType,
+          armorId, hitPosXMm: 55, hitPosYMm: 48,
         } }, hostUid));
       }
       await m.flushBus();
-      session.stepFrame(1 / 60);
+      session.stepFrame(0.1);
       await m.flushBus();
       maxCarry = Math.max(maxCarry, sent - delivered);
       assert.equal(sent, delivered, 'roomBus still has Ch2 packets at the frame boundary');

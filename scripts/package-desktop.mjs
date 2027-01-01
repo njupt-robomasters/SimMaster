@@ -7,11 +7,12 @@ import { parseArgs as parse } from 'node:util';
 import { desktopLayout } from './desktop-layout.mjs';
 import { detectHostRid, parseArgs as engineArgs } from './build-engine.mjs';
 import { lockFactoryImages, stageDesktopFirmware, verifyPackagedQemu } from './desktop-firmware.mjs';
+import { copyPublishedAssets } from './assets/published-assets.mjs';
 import { configureMacBundle, includeMacLocale, macLocaleDirs, signMacBundle } from './macos-bundle.mjs';
 import { archiveStem, createZipArchive, pruneOldDistArchives, publishUnpackedArtifact, resolveEffectiveAppVersion,
-  resolvePythonCommand, resolveReleaseVersionInfo, writeSha256Sums } from './release-archive.mjs';
+  resolveReleaseVersionInfo, writeSha256Sums } from './release-archive.mjs';
 import { verifyEngineArchive } from './verify-engine-package.mjs';
-import { copyEngine, packageEngine, verifyEngineTree } from './package-engine.mjs';
+import { copyEngine, packageEngine, verifyEngineTree, verifyNoRepoScriptsBundled } from './package-engine.mjs';
 import { packageQemuSource } from './package-qemu-source.mjs';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '..');
@@ -78,56 +79,6 @@ async function copyDir(src, dst, filterFn = null) {
 
 function formatMB(bytes) {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MiB`;
-}
-
-async function verifyNoRepoScriptsBundled(rootDir, { checkResourcesApp = true, appDir = path.join(rootDir, 'resources', 'app') } = {}) {
-  const violations = [];
-  const forbiddenDirs = [
-    path.join(rootDir, 'scripts'),
-    ...(checkResourcesApp ? [path.join(appDir, 'scripts')] : []),
-  ];
-  for (const d of forbiddenDirs) {
-    if (exists(d)) violations.push(path.relative(rootDir, d));
-  }
-
-  async function scanDir(dir) {
-    if (!exists(dir)) return;
-    const entries = await fs.readdir(dir, { withFileTypes: true });
-    for (const entry of entries) {
-      const full = path.join(dir, entry.name);
-      const rel = path.relative(rootDir, full).replace(/\\/g, '/');
-      if (entry.isDirectory()) {
-        await scanDir(full);
-      } else if (entry.isFile()) {
-        const ext = path.extname(entry.name).toLowerCase();
-        if (
-          ext === '.mjs' ||
-          ext === '.py' ||
-          entry.name === 'package-desktop.mjs' ||
-          entry.name === 'build-assets.mjs'
-        ) {
-          violations.push(rel);
-        }
-      }
-    }
-  }
-
-  const topEntries = await fs.readdir(rootDir, { withFileTypes: true });
-  for (const entry of topEntries) {
-    if (entry.isFile()) {
-      const ext = path.extname(entry.name).toLowerCase();
-      if (ext === '.mjs' || ext === '.py') violations.push(entry.name);
-    }
-  }
-  if (checkResourcesApp) {
-    await scanDir(appDir);
-  } else {
-    await scanDir(rootDir);
-  }
-
-  if (violations.length > 0) {
-    throw new Error(`Build script leakage detected in package: ${violations.join(', ')}`);
-  }
 }
 
 async function assertCloudflarePagesFileSizeLimit(rootDir, maxBytes = CF_PAGES_MAX_FILE_BYTES) {
@@ -223,7 +174,7 @@ export async function packageWebRelease(sources, opts, releaseVer) {
       await fs.copyFile(sources.webHeadersFile, stagedHeaders);
     }
     if (sources.sharedAssets) {
-      await copyDir(sources.sharedAssets, path.join(stageDir, 'assets'));
+      await copyPublishedAssets(sources.sharedAssets, path.join(stageDir, 'assets'));
     }
     if (sources.licenseFile && exists(sources.licenseFile)) {
       await fs.copyFile(sources.licenseFile, path.join(stageDir, 'LICENSE'));
@@ -246,7 +197,7 @@ export async function packageWebRelease(sources, opts, releaseVer) {
         throw new Error(`Web release verification failed: missing non-empty ${legalPath}`);
       }
     }
-    await verifyNoRepoScriptsBundled(stageDir, { checkResourcesApp: false });
+    await verifyNoRepoScriptsBundled(stageDir);
     const cfSizeStats = await assertCloudflarePagesFileSizeLimit(stageDir);
     const largestSummary = cfSizeStats.largestFile
       ? `largest: ${cfSizeStats.largestFile.rel} ${formatMB(cfSizeStats.largestFile.size)}`
@@ -331,7 +282,7 @@ async function runDeterministicAssembler(opts, sources, appVersion, releaseVer) 
     const webDst = path.join(appDir, 'web');
     await copyDir(sources.webSource, webDst);
     if (sources.sharedAssets) {
-      await copyDir(sources.sharedAssets, path.join(webDst, 'assets'));
+      await copyPublishedAssets(sources.sharedAssets, path.join(webDst, 'assets'));
     }
 
     const assets = path.join(webDst, 'assets');
@@ -353,11 +304,10 @@ async function runDeterministicAssembler(opts, sources, appVersion, releaseVer) 
       keptLocales: layout.bundle ? macLocaleDirs : [...ALLOWED_ELECTRON_LOCALES],
     }, null, 2) + '\n');
     if (!spec.isPosix) {
-      const python = resolvePythonCommand();
-      execFileSync(python.bin, [...python.prefixArgs, path.join(import.meta.dirname, 'stamp-pe.py'),
+      execFileSync(process.execPath, [path.join(import.meta.dirname, 'stamp-pe.mjs'),
         layout.executable, sources.iconIco, appVersion], { stdio: 'inherit', windowsHide: true, timeout: 30000 });
     }
-    await verifyNoRepoScriptsBundled(stageDir, { appDir });
+    await verifyNoRepoScriptsBundled(stageDir);
     if (layout.bundle) signMacBundle(layout);
     await verifyPackagedQemu(layout, spec);
     const name = archiveStem('Desktop', releaseVer, rid);

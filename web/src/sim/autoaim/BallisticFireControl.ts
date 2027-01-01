@@ -1,4 +1,6 @@
 import { insideArmorArea } from '../combat/ballisticKinematics';
+import { detectsImpact, normalSpeedAtContact, runeContactMm } from '../combat/ArmorDetection';
+import { computeRuneRing } from '../referee/refereeRuneScoring';
 import type { Vec3Tuple } from '@/contracts';
 import { runeMotionSpeedBound, type AutoAimMode } from '../types';
 import { hasStationaryArmor } from '../combat/AutoAimSolver';
@@ -20,7 +22,6 @@ import {
 } from '../combat/BallisticsEngine';
 
 const AUTO_AIM_MAX_FLIGHT_SEC = 4.0;
-const RUNE_TEN_RING_RADIUS_M = 0.015;
 const PLANE_EPSILON_M = 1e-4;
 
 export interface BallisticShotHit {
@@ -236,25 +237,19 @@ export function willBallisticShotHit(
         const fHit = stationary || tHit === elapsed ? f0
           : tHit === nextTime ? f1 : predictArmorPlateFrame(target, plate, tHit);
 
-        if (dotVec3(nextVel, fHit.normal) >= -1e-3) continue;
+        const normalSpeed = normalSpeedAtContact(velocity, nextVel, fHit.normal, frac);
+        if (!detectsImpact(target.kind, ammoType, normalSpeed, settings)) continue;
 
         const rel = subVec3(hitPos, fHit.center);
         const localX = dotVec3(rel, fHit.right);
         const localY = dotVec3(rel, fHit.up);
-        if (!insideArmorArea(plate, localX, localY)) {
-          continue;
-        }
-
-        // Power Rune 10-ring & deadline fire-control gate matching native IdealAutoAimer
+        // Use the same signed millimetre coordinates and ring boundaries as settlement.
         if (target.kind === 'power-rune-blade') {
           const deadline = target.hitDeadlineSec ?? Number.POSITIVE_INFINITY;
-          if (
-            tHit >= deadline ||
-            dotVec3(nextVel, fHit.normal) >= -12.0 ||
-            localX * localX + localY * localY > RUNE_TEN_RING_RADIUS_M * RUNE_TEN_RING_RADIUS_M
-          ) {
-            continue;
-          }
+          const contact = runeContactMm(localX, localY);
+          if (tHit >= deadline || !contact || computeRuneRing(...contact) !== 10) continue;
+        } else if (!insideArmorArea(plate, localX, localY)) {
+          continue;
         }
 
         if (

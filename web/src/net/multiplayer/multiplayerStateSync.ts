@@ -74,7 +74,7 @@ export abstract class MultiplayerStateSync {
   getSelfPeerId() { return this.getActiveIdentity()?.publicPlayerId ?? ''; }
   getRemoteRobotSyncAdapter() { return this.remoteSync; }
   getRoomAudioAnchor() { return this.audio.current; }
-  isMutationFrozen() { return !!this.snapshot.connectionNotice?.blocking || this.snapshot.status === 'joining'; }
+  isMutationFrozen() { const s = this.snapshot; return !!s.connectionNotice?.blocking || (!!s.roomCode && !s.metaRevision); }
   getArenaEpoch() { return this.snapshot.arenaEpoch; }
   getAcceptedMatchTick() { return (this.tick?.resetSequence ?? 0) < this.getArenaEpoch() ? null : this.tick; }
   lastShotSequence(join: number) { return this.roster.lastShot(join); }
@@ -108,7 +108,7 @@ export abstract class MultiplayerStateSync {
     const mapped = s.members.map(m => {
       if (m.uid === wire.selfId || (!s.isHost && m.uid !== s.hostUid)) return m;
       const link = wire.getPeerLink(m.uid);
-      const rejoining = s.isHost && m.isOnline && !this.peerSid.has(m.uid);
+      const rejoining = s.isHost && m.isOnline && (!this.peerSid.has(m.uid) || s.connectionNotice?.reason === 'handover');
       const isOnline = isPeerOnline(link.open || rejoining, lastHostRx ?? this.rx.get(m.uid) ?? -Infinity, now);
       if (s.isHost) {
         if (isOnline) this.offlineAt.delete(m.uid);
@@ -120,8 +120,8 @@ export abstract class MultiplayerStateSync {
       }
       const rttMs = Math.max(0, Math.round(link.rttMs));
       if (m.isOnline === isOnline && m.connectionPath === link.path && m.rttMs === rttMs) return m;
-      if (m.isOnline && !isOnline) this.presence.interrupt(m, now);
-      if (!m.isOnline && isOnline) this.presence.verified({ ...m, isOnline });
+      if (s.isHost && m.isOnline && !isOnline) this.presence.interrupt(m, now);
+      if (s.isHost && !m.isOnline && isOnline) this.presence.verified({ ...m, isOnline });
       publish ||= m.isOnline !== isOnline || (s.members.length > 2 && m.connectionPath !== link.path);
       changed = true;
       return { ...m, connectionPath: link.path, rttMs, isOnline };
@@ -131,7 +131,7 @@ export abstract class MultiplayerStateSync {
       for (const uid of expired) { this.presence.cancel(uid); this.dropPeer(uid); }
       if (expired.size) offlineLogger.info('NET', 'Evict offline', { epoch: s.epoch, count: expired.size, remaining: members.length });
       if (publish || expired.size) this.commit({ members }); else if (changed) this.update({ members });
-      this.presence.flush(now, s.roomCode!, s.epoch, presence => { this.notices.emit(presence); this.sendEnvelope({ presence }); });
+      this.presence.flush(now, this.snapshot, presence => { this.notices.emit(presence); this.sendEnvelope({ presence }); });
     } else {
       const localConnectionPath = wire.getPeerLink(s.hostUid!).path;
       if (changed || localConnectionPath !== s.localConnectionPath) this.update({ members, localConnectionPath });

@@ -1,4 +1,3 @@
-import React from 'react';
 import { playerScreenMask } from '@/app/runtime/PlayerScreen';
 import type {
   MatchRobotSnapshot,
@@ -16,6 +15,7 @@ import { DeliveryCountdownBanner } from './overlays/DeliveryCountdownBanner';
 import { SupplyExchangeModals } from './overlays/SupplyExchangeModals';
 
 export interface PowerRuneAndSupplyOverlaysProps {
+  handheld?: boolean;
   snapshot: MatchSnapshot;
   robot: MatchRobotSnapshot | undefined;
   viewerTeam: TeamSide;
@@ -30,10 +30,6 @@ export interface PowerRuneAndSupplyOverlaysProps {
   pendingDelivery?: PendingDeliveryState | null;
   /** Whether to render DeliveryCountdownBanner directly (default true; set false when ArenaHudRoot embeds it in the unified under-gold stack). */
   renderDeliveryBanner?: boolean;
-  /** Team shared 17mm quota total (default 1000) */
-  teamAmmoQuotaTotal?: number;
-  /** Team shared 17mm quota already used */
-  teamAmmoQuotaUsed?: number;
   /** Out-of-combat remaining seconds */
   outOfCombatSeconds?: number;
   onPlayerAction?: (action: PlayerActionKind, amount?: number) => void;
@@ -42,6 +38,7 @@ export interface PowerRuneAndSupplyOverlaysProps {
 }
 
 export function PowerRuneAndSupplyOverlays({
+  handheld = false,
   snapshot,
   robot,
   viewerTeam,
@@ -51,8 +48,6 @@ export function PowerRuneAndSupplyOverlays({
   onModalChange,
   pendingDelivery,
   renderDeliveryBanner = true,
-  teamAmmoQuotaTotal = 1000,
-  teamAmmoQuotaUsed,
   outOfCombatSeconds = 0,
   onPlayerAction,
   onSelectPracticeRune,
@@ -61,30 +56,30 @@ export function PowerRuneAndSupplyOverlays({
   const blocked = viewerTeam !== 'spectator' && playerScreenMask(snapshot.stage, robot) !== null;
   return (
     <>
-      {!blocked && <PowerRuneHudCluster
+      {!handheld && !blocked && <PowerRuneHudCluster
         snapshot={snapshot}
         robot={robot}
         viewerTeam={viewerTeam}
         externalHoldProgress={externalHoldProgress}
+        inputBlocked={activeModal !== 'none'}
         largeRuneDetails={largeRuneDetails}
         onTrigger={() => onPlayerAction?.('trigger-power-rune')}
         onSelectPracticeRune={onSelectPracticeRune}
         hudScale={hudScale}
       />}
 
-      {!blocked && renderDeliveryBanner && pendingDelivery && pendingDelivery.remainingSeconds > 0 && (
+      {!blocked && robot?.team === viewerTeam && renderDeliveryBanner && pendingDelivery && pendingDelivery.remainingSeconds > 0 && (
         <DeliveryCountdownBanner delivery={pendingDelivery} hudScale={hudScale} />
       )}
 
       <SupplyExchangeModals
+        handheld={handheld}
         snapshot={snapshot}
         robot={robot}
         viewerTeam={viewerTeam}
         activeModal={activeModal}
         onModalChange={onModalChange}
         pendingDelivery={pendingDelivery}
-        teamAmmoQuotaTotal={teamAmmoQuotaTotal}
-        teamAmmoQuotaUsed={teamAmmoQuotaUsed}
         outOfCombatSeconds={outOfCombatSeconds}
         onPlayerAction={onPlayerAction}
       />

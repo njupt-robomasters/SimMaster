@@ -49,7 +49,7 @@ export const RefereeControls = React.memo(function RefereeControls({
         data-roster-card={robot?.robotId}
         aria-label={title} title={title}
         className={`pointer-events-auto h-8 cursor-pointer rounded border bg-slate-950/75 text-sm font-semibold hover:border-white focus-visible:outline-white ${colors}`}
-        style={{ width }} onClick={open} onContextMenu={open}
+        style={{ width: width && `min(${width}px, ${robot ? 14 : 25}vw)` }} onClick={open} onContextMenu={open}
       >
         {label}
       </button>
@@ -59,7 +59,7 @@ export const RefereeControls = React.memo(function RefereeControls({
   return (
     <div
       data-referee-controls
-      className="relative flex w-max shrink-0 flex-col items-center gap-[10px]"
+      className="relative flex w-max shrink-0 flex-col items-center gap-[10px] max-[960px]:mt-12"
       style={{ transform: `scale(${hudScale})`, transformOrigin: 'top center' }}
     >
       <div className="flex h-[70px] items-center gap-2 pt-[10px]">
@@ -71,9 +71,9 @@ export const RefereeControls = React.memo(function RefereeControls({
         {arenaId !== 'lab_flat' && button('blue-base-hp', metric, 252)}
         {is7v7 && button('blue-outpost-hp', outpost, 108)}
       </div>
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-2 max-[480px]:flex-col">
         <div className="flex gap-1">{red.map((m) => button(m, m.shortCode, 104))}</div>
-        <div className="grid grid-cols-2 gap-1.5" style={{ width: is7v7 ? 340 : is3v3 ? 522 : 328 }}>
+        <div className="grid grid-cols-2 gap-1.5 min-[480px]:max-w-[44vw]" style={{ width: is7v7 ? 340 : is3v3 ? 522 : 328 }}>
           {is7v7 && button('red-control', control)}
           {is7v7 && button('blue-control', control)}
           {button('red-gold', gold)}

@@ -16,12 +16,11 @@ for (const file of files) {
   }
 }
 
-const testFile = path.join(desktopRoot, 'test', 'shm-bridge.test.cjs');
-if (fs.existsSync(testFile)) {
-  const res = spawnSync(process.execPath, [testFile], { stdio: 'inherit' });
-  if (res.status !== 0) {
-    process.exit(res.status || 1);
-  }
+const smokeTests = ['config', 'desktop-wiring', 'shm-bridge']
+  .map(name => path.join(desktopRoot, 'test', name + '.test.cjs'));
+const smoke = spawnSync(process.execPath, ['--test', ...smokeTests], { stdio: 'inherit' });
+if (smoke.status !== 0) {
+  process.exit(smoke.status || 1);
 }
 
 console.log(`[desktop:build] Verified ${files.length} desktop source modules and tests.`);
