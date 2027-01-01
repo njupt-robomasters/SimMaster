@@ -57,11 +57,22 @@ struct Guest {
     virtual string access(const Strings &nodes, const string &user) = 0;
     virtual void link(const string &path, const string &target) = 0;
     virtual bool unlink(const string &path, const string &target) = 0;
+    virtual void addLoopbackAlias(const string &cidr) {
+        (void)cidr;
+        throw std::runtime_error("仅 Linux 支持回环地址配置");
+    }
+    virtual void removeLoopbackAlias(const string &cidr) {
+        (void)cidr;
+        throw std::runtime_error("仅 Linux 支持回环地址配置");
+    }
     virtual void pause(std::chrono::milliseconds delay) { std::this_thread::sleep_for(delay); }
     virtual Clock::time_point now() const { return Clock::now(); }
 };
 
 Options parse(const Strings &args);
+void validateLoopbackCidr(const string &cidr);
+void validateLoopbackCidrs(const Strings &cidrs);
+void applyLoopbackAliases(Guest &guest, const Strings &cidrs, bool add);
 Json execute(const Strings &args, const Ready &ready = {}, bool closing = false);
 Json transact(Guest &, const Options &, const Devices &, Json &ports, const Save &, const Ready &);
 Strings parseDistros(string text);
@@ -93,11 +104,14 @@ class Session {
     fs::path state;
     std::function<Strings()> launcher;
     bool blocked = false;
+    Clock::time_point blockedAt{};
+    void ensureStarted(std::chrono::milliseconds authTimeout);
 public:
     explicit Session(fs::path state, std::function<Strings()> launcher = {});
     ~Session();
-    void allowRetry();
+    void allowRetry(Clock::time_point requestedAt = Clock::now());
     Json request(const Strings &args, const Ready &ready = {}, bool closing = false);
+    void loopback(const Strings &cidrs, bool add, bool closing = false);
     void shutdown();
 };
 #endif

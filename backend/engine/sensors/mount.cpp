@@ -100,11 +100,25 @@ void Mounts::detachMany(const std::vector<int> &buses, bool closing) {
         } catch (const std::exception &error) { log.write("USB",error.what(),true); }
     }
 }
-void Mounts::allowRetry() {
+void Mounts::allowRetry([[maybe_unused]] Clock::time_point requestedAt) {
 #ifdef __linux__
-    session.allowRetry();
+    session.allowRetry(requestedAt);
 #endif
 }
+#ifdef __linux__
+void Mounts::loopbackAliases(const Strings &cidrs, bool add, bool closing) {
+    if (cidrs.empty()) return;
+    if (interactive()) {
+        session.loopback(cidrs,add,closing);
+        return;
+    }
+    if (geteuid() == 0) {
+        usbip::applyLoopbackAliases(*usbip::nativeGuest(),cidrs,add);
+        return;
+    }
+    throw std::runtime_error("MID-360 virtual IP pair requires local interface addresses");
+}
+#endif
 void Mounts::close() {
     detachMany({1,2,3,4,5,6,7,8},true);
 #ifdef __linux__

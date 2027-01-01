@@ -8,7 +8,6 @@
 #include <arpa/inet.h>
 #include <ifaddrs.h>
 #include <net/if.h>
-#include <unistd.h>
 #endif
 
 namespace sm {
@@ -83,50 +82,14 @@ Json network(const string &distro, Strings args) {
     require(start!=string::npos,"Cannot query WSL network");
     return Json::parse(text.substr(start));
 }
-#elif defined(__linux__)
-fs::path ipTool() {
-    for (auto candidate : {"/usr/sbin/ip", "/sbin/ip", "/usr/bin/ip", "/bin/ip"})
-        if (fs::is_regular_file(candidate)) return candidate;
-    throw std::runtime_error("ip command not found");
-}
-void linuxLoopbackAliases(const Strings &cidrs, bool add, bool closing) {
-    if (cidrs.empty()) return;
-    auto ip = ipTool();
-    fs::path executable = ip;
-    Strings command;
-    bool usingPkexec = false;
-    if (cidrs.size() == 1) {
-        command = {"addr", add ? "add" : "del", cidrs[0], "dev", "lo"};
-    } else {
-        executable = "/bin/sh";
-        const char *script = add
-            ? "set -e; ipbin=\"$1\"; shift; added=\"\"; "
-              "cleanup() { for a in $added; do \"$ipbin\" addr del \"$a\" dev lo >/dev/null 2>&1 || true; done; }; "
-              "trap cleanup EXIT; for c in \"$@\"; do \"$ipbin\" addr add \"$c\" dev lo; added=\"$added $c\"; done; trap - EXIT"
-            : "ipbin=\"$1\"; shift; rc=0; for c in \"$@\"; do \"$ipbin\" addr del \"$c\" dev lo || rc=1; done; exit $rc";
-        command = {"-c", script, "simmaster-ip", utf8(ip)};
-        command.insert(command.end(), cidrs.begin(), cidrs.end());
-    }
-    if (geteuid() != 0) {
-        command.insert(command.begin(), utf8(executable));
-        if (fs::exists("/usr/bin/pkexec") && (std::getenv("DISPLAY") || std::getenv("WAYLAND_DISPLAY"))) {
-            executable = "/usr/bin/pkexec";
-            usingPkexec = true;
-        } else {
-            executable = "/usr/bin/sudo";
-            command.insert(command.begin(), "-n");
-        }
-    }
-    const auto timeout = usingPkexec && !closing ? 25s : (closing ? 10s : 8s);
-    run(executable, command, timeout);
-}
 #endif
 }
 bool usableUnicastV4(const Address &address) {
     return !address.is_unspecified() && !address.is_multicast() && (address.to_uint() >> 28) != 0xfu;
 }
 void LidarRoute::open(const string &name, const string &requestedTarget, const string &requestedSource,
-                      const std::set<string> &paired, bool loopbackOnly, bool noAutoMount) {
+                      const std::set<string> &paired, bool loopbackOnly, bool noAutoMount,
+                      [[maybe_unused]] Mounts &mounts) {
     *this = {};
     const auto parsedTarget = requestedTarget.empty() ? loopback() : parseIpv4(requestedTarget,"Invalid LiDAR target IP");
     const auto parsedSource = requestedSource.empty() ? loopback() : parseIpv4(requestedSource,"Invalid LiDAR source IP");
@@ -208,7 +171,7 @@ void LidarRoute::open(const string &name, const string &requestedTarget, const s
     if (explicitLocal) queueAlias(local);
     if (!needed.empty()) {
         require(!noAutoMount, "MID-360 virtual IP pair requires local interface addresses");
-        linuxLoopbackAliases(needed, true, false);
+        mounts.loopbackAliases(needed, true, false);
         loopbackAliases = std::move(needed);
     }
 #else
@@ -218,7 +181,7 @@ void LidarRoute::open(const string &name, const string &requestedTarget, const s
         throw std::runtime_error("MID-360 virtual source IP is not assigned on a local interface");
 #endif
 }
-void LidarRoute::close(Log &log) {
+void LidarRoute::close(Log &log, [[maybe_unused]] Mounts &mounts) {
 #ifdef _WIN32
     if (!alias.empty()) {
         try { command(distro,{"ip","addr","del",alias,"dev",interfaceName}); }
@@ -226,7 +189,7 @@ void LidarRoute::close(Log &log) {
     }
 #elif defined(__linux__)
     if (!loopbackAliases.empty()) {
-        try { linuxLoopbackAliases(loopbackAliases, false, true); }
+        try { mounts.loopbackAliases(loopbackAliases, false, true); }
         catch (const std::exception &e) { log.write("MID360",e.what(),true); }
     }
 #endif
