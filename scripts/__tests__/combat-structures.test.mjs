@@ -10,11 +10,10 @@ test('structure replay distinguishes sustained tracking from permission to fire'
   const { mod } = await loadScenario(run, 'current', 'worktree', combatEntry);
   // Exercise the replay's absolute checks in shallow CI checkouts without fetching another revision.
   const replay = compareStructures(mod, mod);
-  assert.equal(replay.base.locked, 150);
-  assert.equal(replay.base.shotsAllowed, 0);
-  assert.ok(replay.baseHeavy.shotsAllowed > 0);
-  assert.equal(replay.baseClosed.shotsAllowed, 0);
-  assert.equal(replay.baseClosedHeavy.shotsAllowed, 0);
+  for (const base of [replay.base, replay.baseHeavy, replay.baseClosed, replay.baseClosedHeavy]) {
+    assert.equal(base.locked, 150);
+    assert.ok(base.shotsAllowed > 0, 'Front-facing base armor should permit fire for both calibers');
+  }
   for (const post of [replay.outpost, replay.outpostNear]) {
     assert.deepEqual(new Set(post.plates), new Set([0, 1, 2]));
     assert.ok(post.shotsAllowed > 0);
