@@ -101,7 +101,7 @@ function makeManifest(overrides: Partial<AssetManifest> = {}): AssetManifest {
         stage: 0,
       },
       {
-        path: 'images/brand/emblem.png',
+        path: 'robots/shared/armor-matrix.png',
         sizeBytes: 12_000,
         sha256: 'bbbb2222',
         contentType: 'image/png',

@@ -8,7 +8,7 @@ export interface RobotBodyPaths {
 }
 
 export function isRobotProfileId(value: unknown): value is string {
-  return typeof value === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(value);
+  return typeof value === 'string' && value.toLowerCase() !== 'shared' && /^[A-Za-z0-9_-]{1,64}$/.test(value);
 }
 
 export function isSafeRelativePath(path: string): boolean {
@@ -27,7 +27,7 @@ export function isLocalFirmwarePath(path: unknown): path is string {
 }
 
 // Match Engine checkPath + validateRelative after stripping the optional, localized ZIP wrapper.
-const ROBOT_FILE_EXTENSION = /\.(?:json|xml|glb|webp|png|jpg|hdr|stl|obj|elf|bin|svg|txt|md)$/i;
+const ROBOT_FILE_EXTENSION = /\.(?:json|xml|glb|webp|png|jpg|hdr|stl|obj|elf|bin|svg|txt|md|js)$/i;
 const DEVICE_NAME = /^(?:com\d|lpt\d|con|prn|aux|nul)(?:\.|$)/i;
 
 function isAssetPath(path: unknown): path is string {
@@ -39,12 +39,13 @@ function isAssetPath(path: unknown): path is string {
 
 /** Existing flat ECU layouts must never become ordinary files in a shared body. */
 export function isRobotBodyPath(path: unknown): path is string {
-  return isAssetPath(path) &&
+  return isAssetPath(path) && !/\.js$/i.test(path) &&
     !/(?:^|\/)(?:(?:local|firmware)(?:\/|$)|(?:ecu|motors|supercaps)\.json$)|(?:\.elf|\.board\.json)$/i.test(path);
 }
 
 /** All robot asset paths are relative to the profile root, including board firmwarePath. */
 export function isRobotLocalPath(path: unknown): path is string {
   if (!isAssetPath(path) || !path.startsWith('local/')) return false;
+  if (/\.js$/i.test(path)) return path === 'local/controller.js' || /^local\/drivers\/[\w-][\w.-]*\.js$/.test(path);
   return (/^local\/firmware\//i.test(path) || /\.elf$/i.test(path)) ? isLocalFirmwarePath(path) : true;
 }

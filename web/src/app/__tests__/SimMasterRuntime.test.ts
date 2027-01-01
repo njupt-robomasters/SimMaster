@@ -41,7 +41,7 @@ function makeTestManifest(): AssetManifest {
       contentType: 'application/json',
     },
     {
-      path: 'textures/floor.webp',
+      path: 'arenas/shared/floor.webp',
       body: 'shared-floor-tex-payload-0123456789',
       bundleId: 'shared_arena_textures',
       stage: 1 as const,
@@ -344,7 +344,7 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
 
     // 1) Downloaded core + shared_arena_textures + venue_default_studio + arena_rmuc2027_7v7 during Splash!
     expect(fetchedUrls).toContain('./assets/i18n/zh-CN.json');
-    expect(fetchedUrls).toContain('./assets/textures/floor.webp');
+    expect(fetchedUrls).toContain('./assets/arenas/shared/floor.webp');
     expect(fetchedUrls).toContain('./assets/environments/default_studio/stadium.glb');
     expect(fetchedUrls).toContain('./assets/arenas/rmuc2027_7v7/field.glb');
     expect(fetchedUrls).not.toContain('./assets/arenas/rmul2027_3v3/field.glb');

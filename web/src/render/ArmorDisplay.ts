@@ -12,7 +12,7 @@ const TILES: readonly (number | string)[] = [1, 3, 4, 7, 'base', 'outpost'];
 const UNIT_SCALE = new THREE.Vector3(1, 1, 1);
 
 export function loadArmorAtlas(loader: AssetModelLoader, anisotropy: number): Promise<THREE.Texture> {
-  return loader.loadTexture('textures/armor-matrix.png', {
+  return loader.loadTexture('robots/shared/armor-matrix.png', {
     srgb: false, preserveFormat: true, flipY: false, anisotropy,
     minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: true,
   });
@@ -85,7 +85,7 @@ export interface ArmorModule {
 
 export async function loadArmorModule(loader: AssetModelLoader, anisotropy: number): Promise<ArmorModule> {
   const [{ scene }, atlas] = await Promise.all([
-    loader.loadGlb('textures/armor-module.glb'), loadArmorAtlas(loader, anisotropy),
+    loader.loadGlb('robots/shared/armor-module.glb'), loadArmorAtlas(loader, anisotropy),
   ]);
   let screen: THREE.BufferGeometry | undefined;
   scene.traverse(obj => {

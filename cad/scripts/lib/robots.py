@@ -236,78 +236,6 @@ def smooth_corners(vertices, faces, group):
     return points, weighted, remap
 
 
-def li01_main_window():
-    """Outline of the STEP diffuser face in mm, with +Y pointing at the auxiliary lights."""
-    # One side in perimeter order. The long edge has a 15° bevel, the inner
-    # shoulder a 45° step. Preserve all five blends instead of cutting corners.
-    side = []
-    for x, y, radius, start, end in [
-        (117.465346, -11.756089, 1, -90, -15),
-        (118.5, -.167301, 3, -15, 0),
-        (121, 6.256089, .5, 0, 90),
-        (80.121320, 9.256089, 2.5, -90, -135),
-        (72.671573, 11.756089, 1, 45, 90),
-    ]:
-        angles = np.deg2rad(np.linspace(start, end, 1 + abs(end - start) // 5))
-        side.extend(zip(x + radius * np.cos(angles), y + radius * np.sin(angles)))
-    outline = np.array(side + [(-x, y) for x, y in reversed(side)])
-    # The centre sees the entire outline, including both recessed shoulders.
-    rim = np.arange(1, len(outline) + 1)
-    faces = np.column_stack((np.zeros_like(rim), rim, np.roll(rim, -1)))
-    xy = np.vstack(([0., 0.], outline))
-    return xy, faces, np.zeros(len(xy)), np.zeros(len(xy))
-
-
-def li01_edge_windows():
-    """Two thin diffusers continuing over the raised outer lip of the LI01 shell."""
-    # Cross sections (inner X, height, depth, normal angle). First the R0.5
-    # blend on the flat face, then the measured trim of the R4, 60° crown.
-    rows = []
-    for angle in np.deg2rad(np.linspace(-90, -135, 10)):
-        rows.append((82.828427 + .5 * math.cos(angle), 15.756089 + .5 * math.sin(angle), 0., 0.))
-    crown_trim = (79.430721, 79.212841, 78.996597, 78.855927, 78.830591, 78.894183, 79.061870,
-                  79.245799, 79.418853, 79.579654, 79.726930, 79.859716, 79.976983)
-    for i, inner in enumerate(crown_trim):
-        angle = math.radians(i * 5)
-        rows.append((inner, 18.446688 + 4 * math.sin(angle), 4 * (math.cos(angle) - 1), angle))
-    rows.append((80.718064, 22.377777, -2.808846, math.radians(60)))
-    points, triangles = [], []
-    for sign in (-1, 1):
-        for i, (inner, y, depth, angle) in enumerate(rows):
-            first = len(points)
-            ends = (-128.5, -inner) if sign < 0 else (inner, 128.5)
-            points.extend((x, y, depth, angle) for x in ends)
-            if i:
-                triangles.extend(((first - 2, first - 1, first + 1), (first - 2, first + 1, first)))
-    xyz = np.array(points)
-    return xyz[:, :2], np.array(triangles), xyz[:, 2], xyz[:, 3]
-
-
-def rear_led_module(mount):
-    """Fit the LI01 lenses over the original CAD housing, in link-local mm."""
-    center = np.array(mount['localPosMm'], dtype=float)
-    tilt = float(mount['tilt'])
-    clearance = float(mount['clearanceM']) * 1000
-    if (center.shape != (3,) or not np.isfinite(center).all() or not math.isfinite(tilt)
-            or not math.isfinite(clearance) or clearance < 0):
-        raise ValueError('Invalid mounts.rearLed position, tilt or clearance')
-    length = math.hypot(1., tilt)
-    normal = np.array([-1., 0., tilt]) / length
-    up = np.array([tilt, 0., 1.]) / length
-    right = np.array([0., -1., 0.])
-    if mount.get('inverted', False):
-        up, right = -up, -right
-    # Keep the original shell and the 0.1 mm anti-coincidence allowance.
-    anchor = center + normal * (clearance + .1)
-    for group, window in [('health_bar', li01_main_window), ('aux_led', li01_edge_windows)]:
-        xy, faces, depth, angle = window()
-        points = anchor + xy[:, :1] * right + xy[:, 1:] * up + depth[:, None] * normal
-        normals = np.cos(angle)[:, None] * normal + np.sin(angle)[:, None] * up
-        uv = (xy - xy.min(axis=0)) / np.ptp(xy, axis=0)
-        uv[:, 1] = 1 - uv[:, 1]
-        yield group, points * .001, normals, faces.ravel(), uv
-
-
 def gltf(vectors):
     return np.asarray(vectors)[..., [0, 2, 1]] * [1., 1., -1.]
 
@@ -458,9 +386,6 @@ def build_robot(source: Path, profile_id: str, output: Path | None = None, *, in
             combined = np.concatenate([i + base for i, base in zip(indices, offsets)])
             if combined.size:
                 primitives.append(model.primitive(name, group, np.vstack(points), np.vstack(normals), combined))
-        if rear_led is not None and name == rear_led['mountLink']:
-            for part in rear_led_module(rear_led):
-                primitives.append(model.primitive(name, *part))
         if primitives:
             node['mesh'] = len(model.gltf['meshes'])
             model.gltf['meshes'].append(dict(name=name, primitives=primitives))
@@ -470,7 +395,7 @@ def build_robot(source: Path, profile_id: str, output: Path | None = None, *, in
         return node_index
 
     build_link(physics.find('worldbody/body'))
-    if rear_led is not None and f"{rear_led['mountLink']}.health_bar" not in model.slots:
+    if rear_led is not None and not any(node['name'] == rear_led['mountLink'] for node in model.gltf['nodes']):
         raise ValueError(f"Unknown mounts.rearLed link: {rear_led['mountLink']}")
     used = {data['joint'] for data in bindings.values()}
     if used != set(sync) or len(sync) != len(used):

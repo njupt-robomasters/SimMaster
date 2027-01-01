@@ -155,7 +155,7 @@ def export_shared_module(assets_dir, faces, screen, transform):
             points, normals, indices = mounting_heads(points, normals, indices)
             uv = np.zeros((len(points), 2))
         meshes.append((index, points, normals, np.clip(uv, 0, 1), indices.ravel()))
-    textures = assets_dir / "textures"
+    textures = assets_dir / "robots/shared"
     write_mask(textures / "armor-matrix.png")
     data = [
         dict(name="armor_body", baseColor=[*BODY, 1], roughness=.55, metallic=.6, extras=dict(lightRole=0)),

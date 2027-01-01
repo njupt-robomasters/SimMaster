@@ -145,6 +145,9 @@ function validateManifestSchema(raw: unknown, errors: RobotZipValidationIssue[])
     });
   }
 
+  const speedMonitor = mounts.speedMonitor;
+  req(speedMonitor === undefined || (isRecord(speedMonitor) && isNonEmptyString(speedMonitor.mountLink) &&
+    validLocalPose(speedMonitor.localPose)), 'invalid mounts.speedMonitor');
   req(isRecord(muzzle) && isNonEmptyString(muzzle.mountLink) && validLocalPose(muzzle.localPose) &&
     vec3LengthSq(muzzle.localPose.xyz) > 1e-8,
     'mounts.muzzle requires mountLink and non-zero localPose.xyz');
@@ -160,6 +163,9 @@ function validateManifestSchema(raw: unknown, errors: RobotZipValidationIssue[])
   req(validSensors(mounts.industrialCameras, 'industrialCameras'), 'invalid mounts.industrialCameras');
   req(validSensors(mounts.lidars, 'lidars'), 'invalid mounts.lidars');
   req(rearLed === undefined || (isRecord(rearLed) && isNonEmptyString(rearLed.mountLink) &&
-    isVec3Array(rearLed.localPosMm)), 'invalid mounts.rearLed');
+    (rearLed.localPose !== undefined ? validLocalPose(rearLed.localPose) :
+      isVec3Array(rearLed.localPosMm) && (rearLed.tilt === undefined || isFiniteNumber(rearLed.tilt))) &&
+    (rearLed.inverted === undefined || typeof rearLed.inverted === 'boolean') &&
+    (rearLed.clearanceM === undefined || isFiniteNumber(rearLed.clearanceM, 0))), 'invalid mounts.rearLed');
   return errors.length === 0;
 }

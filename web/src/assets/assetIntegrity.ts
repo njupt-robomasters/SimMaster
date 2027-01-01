@@ -4,6 +4,7 @@ import { bytesToHex, sha256Sync } from '@/identity/cryptoPrimitives';
 import type { CachedAssetMeta, CachedAssetRecord } from './assetDb';
 
 const aliases: Record<string, readonly string[]> = {
+  'text/javascript': ['application/javascript'],
   'application/json': ['text/json', 'text/plain'],
   'application/xml': ['text/xml', 'text/plain'],
   'image/vnd.radiance': ['image/x-hdr', 'image/hdr', 'image/x-radiance'],

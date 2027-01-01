@@ -78,7 +78,9 @@ for (const { id, wheels, diameter, thickness, gap } of samples) {
         }
       }
     }
-    assert.deepEqual(seen, new Set(Object.keys(materials)));
+    const rear = new Set(['health_bar', 'aux_led', 'led_housing']);
+    const body = Object.keys(materials).filter(name => !rear.has(materials[name].materialGroup));
+    assert.deepEqual(seen, new Set(body));
     assert.equal(tires.size, wheels);
     for (const [partId, points] of tires) {
       const outer = bounds(points)[2].span;

@@ -186,7 +186,7 @@ export async function packagedRobotProfiles(assets, manifest) {
     }
     items.push({ relPath: file.path, fullPath });
   }
-  if (!items.length) throw new Error('Desktop verification requires at least one robot body.');
+  if (!items.some(item => item.relPath.endsWith('/robot.json'))) throw new Error('Desktop verification requires at least one robot body.');
   await collectRobotBundles(items);
   return profiles;
 }

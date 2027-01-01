@@ -1,7 +1,7 @@
 <div align="center">
 
 <p>
-  <picture><source media="(prefers-color-scheme: dark)" srcset="assets/images/brand/wordmark-white.svg" /><img src="assets/images/brand/wordmark.svg" alt="SimMaster" width="288" align="center" /></picture>&nbsp;&nbsp;&nbsp;<strong>×</strong>&nbsp;&nbsp;&nbsp;<picture><source media="(prefers-color-scheme: dark)" srcset="assets/images/brand/luoma-logo-white.svg" /><img src="assets/images/brand/luoma-logo.svg" alt="萝马车圈" height="48" align="center" /></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="web/src/assets/images/brand/simmaster-wordmark-white.svg" /><img src="web/src/assets/images/brand/simmaster-wordmark.svg" alt="SimMaster" width="288" align="center" /></picture>&nbsp;&nbsp;&nbsp;<strong>×</strong>&nbsp;&nbsp;&nbsp;<picture><source media="(prefers-color-scheme: dark)" srcset="web/src/assets/images/brand/luoma-logo-white.svg" /><img src="web/src/assets/images/brand/luoma-logo.svg" alt="萝马车圈" height="48" align="center" /></picture>
 </p>
 
 <h2>机甲全栈模拟器<br /><sub>赛场对战 · 电控 · 算法一体化模拟</sub></h2>

@@ -36,6 +36,8 @@ python cad/scripts/build.py --robot wheel_leg --robot-source <source-directory>
 
 ### 机器人零件分组
 
+从 STEP、DAE 或 MSH 导入时，默认按 `mounts.armor` 与 `mounts.rearLed` 在各自连杆的局部坐标系内裁剪旧件。裁剪仅移除三个顶点均在包络内的三角面，跨边界的支架面保留。需要保留原几何时，在 `robot.json` 根设置 `"stripOriginalAtMounts": false`。运行时从 `assets/robots/shared/` 挂载标准装甲与 LI01 后灯条。
+
 有源图时，STEP、DAE 和 MSH 导入共用 `lib/robot_parts.py`，先按共享边拆件，再按加工方向归组。两个封闭实心件只共用一条边时分别判定，重叠面和未封闭碎片保留在原件内。STEP 可用文件名显式标注成品件。仅有量化 Meshopt GLB 时，安装上述 Python 依赖和仓库的 Web 依赖后，在根目录运行以下命令。输入为含 `robot.json` 和 MJCF 的完整机器人目录。
 
 ```sh
@@ -67,7 +69,7 @@ python -m cad.scripts.lib.robot_cables assets/robots/tunnel_sentry \
 1. `lib/step_import.py` 读取 STEP、去图层、构建 XCAF 场景，保护装甲、灯带、关节和外露件，剔除遮蔽紧固件。7V7 校验上表中的原始文件摘要。
 2. `lib/occt_gltf.py` 使用 OCCT 剖分和 NURBS 解析法线。 `lib/arenas.py` 导出赛场与围网，`lib/environment.py` 从校验过的 ambientCG 素材生成共享 PBR 贴图，导出场馆和环境光。`lib/props.py` 修补结构、切分运动部件并导出 5 份 GLB 与 `assets/arenas/rmuc2027_7v7/physics/props.xml`。单跑第 2 步会自动完成内存导入。
 3. `lib/derived.py` 生成小地图及四赛场碰撞模型。7V7 的 `mujoco.xml` 通过标准 `<include file="props.xml"/>` 引入道具。`lib/floor_print.py` 由 `field.glb` 生成 7V7 各层画线承载面 `floor-print.json` 及覆盖率和边缘距离图 `floor-print.png`。更新场地后用 `--arena 7v7 --steps 3` 同步重建。联赛小地图依赖第 2 步产生的分区数据，重建时使用 `--steps 2,3`。
-4. STEP 产出原始 GLB 后，在仓库根目录运行 `pnpm run assets:build`，执行 Meshopt 量化和 WebP 纹理压缩。管线从 `assets/manifest.json` 读取赛场和场馆目录，在临时目录验证模型引用、大小与摘要后更新资产。独立 CAD 输出可运行 `node scripts/assets/build-assets.mjs --src <目录>`，管线将缺少根清单的导出目录叠加到已有资产。共享纹理位于 `textures/`，场馆位于 `environments/default_studio/`。
+4. STEP 产出原始 GLB 后，在仓库根目录运行 `pnpm run assets:build`，执行 Meshopt 量化和 WebP 纹理压缩。管线从 `assets/manifest.json` 读取赛场和场馆目录，在临时目录验证模型引用、大小与摘要后更新资产。独立 CAD 输出可运行 `node scripts/assets/build-assets.mjs --src <目录>`，管线将缺少根清单的导出目录叠加到已有资产。赛场共享纹理位于 `arenas/shared/`，场馆模型与纹理均位于 `environments/default_studio/`。
 
 7V7 V1.1.0 在 XCAF 中展开为 496 个节点、30 种颜色和 10 个道具定义。红蓝宽台阶分别挂于公路与根节点。两种台阶的涵道和防护网参与显示，碰撞采用覆盖整段的连续行车平面。堡垒五处外围角标由六片丝印组成，导出时将跨坡脊的角标镜像到靠近基地的一角。基地护盾的浮雕高约 4.82 mm，烘焙时与其下方 PVC 配对。
 

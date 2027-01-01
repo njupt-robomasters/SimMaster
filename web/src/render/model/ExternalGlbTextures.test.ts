@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { AssetModelLoader } from '../AssetModelLoader';
 
 const modelPath = 'arenas/test/field.glb';
-const imagePath = 'textures/court-color.webp';
+const imagePath = 'arenas/shared/court-color.webp';
 
 function externalTextureGlb(): ArrayBuffer {
   const data = new TextEncoder().encode(JSON.stringify({
@@ -15,7 +15,7 @@ function externalTextureGlb(): ArrayBuffer {
     materials: [{ pbrMetallicRoughness: { baseColorTexture: { index: 0 } } }],
     textures: [{ source: 0, sampler: 0 }],
     samplers: [{ minFilter: 9728, wrapS: 33648 }],
-    images: [{ uri: '../../textures/court-color.png', extras: { surface: 'court' } }],
+    images: [{ uri: '../shared/court-color.png', extras: { surface: 'court' } }],
   }));
   const jsonLength = Math.ceil(data.byteLength / 4) * 4;
   const glb = new ArrayBuffer(20 + jsonLength);
