@@ -68,7 +68,8 @@ export function PeripheralCard({ title, toggle, children, footer }: {
   );
 }
 
-export function AdvancedPanel({ sensor, state, children }: {
+export function AdvancedPanel({ sensor, state, portKey, children }: {
+  portKey?: string;
   sensor: 'serial' | 'camera' | 'lidar';
   state: ReturnType<typeof useAdvancedSettings>;
   children: ReactNode;
@@ -79,12 +80,12 @@ export function AdvancedPanel({ sensor, state, children }: {
         type="button"
         onClick={state.toggle}
         className={ADV_TOGGLE_CLASS}
-        {...{ [`data-${sensor}-advanced-toggle`]: true }}
+        {...{ [`data-${sensor}-advanced-toggle`]: portKey ?? true }}
       >
         {state.open ? '高级设置 ▴' : '高级设置 ▾'}
       </button>
       {state.open && (
-        <div className={`mt-1 ${ADV_PANEL_CLASS}`} {...{ [`data-${sensor}-advanced-panel`]: true }}>
+        <div className={`mt-1 ${ADV_PANEL_CLASS}`} {...{ [`data-${sensor}-advanced-panel`]: portKey ?? true }}>
           {children}
         </div>
       )}

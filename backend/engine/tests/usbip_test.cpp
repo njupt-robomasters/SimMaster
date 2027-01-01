@@ -19,7 +19,10 @@ void argumentsAndRoutes() {
                              "--symlink","/dev/ttySIM7","--user","robot"});
     check(opts.reverse && opts.protocol == "serial" && opts.port == 3242 && opts.json,"serial options");
     for (auto &bad : std::vector<Strings>{{"--reverse"},{"--port","0"},{"--port","65536"},
-             {"--port","1x"},{"--bus","1-3"},{"--protocol","shell"},{"--detach","-1"},
+             {"--port","1x"},{"--bus","1-9"},{"--bus","1-2","--bus","1-2"},
+             {"--detach-ports","0,-1"},{"--detach-ports","2,3","--mount-id",string(32,'a')},
+             {"--symlinks-json",R"({"1-2":["/dev/sim"],"1-3":["/dev/sim"]})"},
+             {"--symlinks-json",R"({"1-3":["/dev/../bad"]})"},{"--protocol","shell"},{"--detach","-1"},
              {"--detach","0","--status"},{"--detach-bus","1-1","--replace"},
              {"--host","0.0.0.0"},{"--host","127.0.0.1; echo invalid"},{"--symlink","/dev/../file"},
              {"--host","1.2.3"},{"--host","127.1"},{"--host","127.00.0.1"},{"--host","127.0.0.1 "},
@@ -27,7 +30,7 @@ void argumentsAndRoutes() {
              {"--distro","--invalid"},{"--bus","1-1","--protocol","serial"},
              {"--mount-id","bad","--detach","0"},{"--mount-id",string(32,'0'),"--status"}})
         rejects([&] { parse(bad); },"invalid option accepted: "+bad[0]);
-    check(parse({"--detach","0"}).rhport == 0,"zero is a valid local port");
+    check(parse({"--detach","0"}).detachPorts.contains(0),"zero is a valid local port");
     std::ostringstream output;
     auto buffer = std::cout.rdbuf(output.rdbuf());
     int code = sensors::runUsbip({"--json","--port","0"});
@@ -155,7 +158,7 @@ struct Fake : Guest {
         require(!rejectSerial || request.bus != serial,"serial unavailable");
         if (request.reverse) ready(42817);
         if (waiting >= 0) check(elapsed >= 220ms,"port replaced before sysfs and settle delay");
-        int speed = request.bus == serial ? 3 : 5;
+        int speed = serialBus(request.bus) ? 3 : 5;
         int port = freePort(table,speed,avoid);
         require(port >= 0,"no free port");
         waiting = -1;
@@ -190,7 +193,7 @@ struct Fake : Guest {
     }
     Json apply(const Strings &args, Devices devices = {}) {
         auto opts = parse(args);
-        if (opts.reverse) devices[opts.bus]=opts.protocol;
+        if (opts.reverse) for (auto &bus : opts.buses) devices[bus]=serialBus(bus) ? "serial" : opts.protocol;
         auto result = transact(*this,opts,devices,records,[&](const Json &snapshot) { saved=snapshot; ++writes; },
             [](int port) { check(port == 42817,"reverse ready"); });
         check(saved == records,"persisted state differs from device ownership");
@@ -279,6 +282,26 @@ void lifecycle() {
     check(saveFailure.detaches==1,"recording failure must not leave a kernel import");
 }
 
+void multipleSerialBuses() {
+    Fake guest;
+    const Strings args{"--reverse","--bus","1-2","--bus","1-3","--symlinks-json",
+                       R"({"1-2":["","/dev/nav"],"1-3":["/dev/aim"]})"};
+    auto result = guest.apply(args);
+    check(result.at("attached").size()==2 && guest.records.size()==2,"batch reverse import");
+    check(guest.links.at("/dev/nav")=="/dev/ttyACM5" && guest.links.at("/dev/aim")=="/dev/ttyACM0",
+          "explicit link preserves empty interface slots");
+    const auto second = field(guest.records.at("1"),"mountId");
+    guest.apply({"--detach-ports","1, 0","--mount-id",second+","+string(32,'a')});
+    check(guest.records.contains("0") && guest.records.size()==1 && guest.links.contains("/dev/nav"),
+          "batch shutdown checks each mount generation");
+    guest.apply({"--detach-bus","serial"});
+    check(guest.records.empty() && guest.links.empty(),"detach all serial buses");
+    Fake rollback;
+    rollback.rejectLink = true;
+    rejects([&] { rollback.apply(args); },"second device link failure");
+    check(rollback.links.empty() && rollback.records.empty() && rollback.detaches==2,"undo both bus imports");
+}
+
 void wsl() {
     bool announced=false;
     int calls=0;
@@ -334,6 +357,7 @@ void run() {
     protocol();
     kernelParsing();
     lifecycle();
+    multipleSerialBuses();
     wsl();
     std::cout << "USB/IP offline checks passed: " << assertions << '\n';
 }

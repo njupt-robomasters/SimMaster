@@ -65,7 +65,7 @@ add_executable(SimMaster.Engine main.cpp core/assets.cpp core/robot.cpp core/log
     mcu/motor.cpp mcu/power.cpp mcu/drive.cpp
     mcu/referee.cpp mcu/downlink.cpp mcu/hil.cpp mcu/debug.cpp
     sensors/camera.cpp sensors/device.cpp sensors/usb.cpp sensors/uvc.cpp
-    sensors/u3v.cpp sensors/genicam.cpp sensors/mount.cpp sensors/bridge.cpp
+    sensors/u3v.cpp sensors/genicam.cpp sensors/mount.cpp sensors/bridge.cpp sensors/bridge_settings.cpp
     sensors/livox.cpp sensors/scanner.cpp sensors/scan_input.cpp sensors/lidar.cpp sensors/lidar_route.cpp
     server/http.cpp server/session.cpp server/render.cpp server/lan.cpp)
 set(version_header "${CMAKE_CURRENT_BINARY_DIR}/engine_version.hpp")

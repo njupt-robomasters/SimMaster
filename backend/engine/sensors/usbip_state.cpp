@@ -40,12 +40,12 @@ class Transaction {
             guest.pause(25ms);
         }
     }
-    void detach(int port) {
+    void detach(int port, const string &mountId = {}) {
         const string key = to_string(port);
         const Json record = records.value(key,Json::object());
         // A delayed shutdown may follow a manual detach and a fresh import
         // with the same local port, bus ID and device number.
-        if (!options.mountId.empty() && options.mountId != field(record,"mountId")) return;
+        if (!mountId.empty() && mountId != field(record,"mountId")) return;
         require(owned(record),"USB/IP 端口属于其他发行版");
         string local = field(record,"localBusId");
         if (!validLocalId(local)) local.clear();
@@ -87,7 +87,8 @@ class Transaction {
         std::set<int> matching;
         for (auto &[key,record] : records.items()) {
             const int port = decimal(key);
-            if (port >= 0 && owned(record) && field(record,"bus") == bus) matching.insert(port);
+            const auto id = field(record,"bus");
+            if (owned(record) && (id == bus || (bus == "serial" && serialBus(id)))) matching.insert(port);
         }
         for (int port : matching) detach(port);
         return matching;
@@ -100,6 +101,8 @@ class Transaction {
                   {"distro",req.distro},{"protocol",req.protocol},{"localBusId",""},
                   {"symlinks",Json::array()},{"targets",Json::object()}};
         save(records);
+        const auto mapping = req.symlinks.find(req.bus);
+        const size_t expected = mapping == req.symlinks.end() ? 1 : std::max<size_t>(1,mapping->second.size());
         Discovery found;
         const auto deadline = guest.now()+2500ms;
         for (;;) {
@@ -114,18 +117,19 @@ class Transaction {
                 }
                 require(sameDevice(record,it->second),"USB/IP 设备在枚举时发生变更");
                 found = guest.discover(local,req.protocol);
-                if (!found.nodes.empty()) break;
+                if (found.nodes.size() >= expected) break;
             }
             require(guest.now() < deadline,"USB/IP 设备节点未就绪，请检查内核模块及 udev");
             guest.pause(50ms);
         }
         auto hint = guest.access(found.nodes,req.user);
         const size_t count = req.protocol == "uvc" ? 1 : req.protocol == "serial" ? found.nodes.size() : 0;
-        const auto links = linkPaths(req.link,count);
+        const auto links = mapping == req.symlinks.end() ? linkPaths(req.link,count) : mapping->second;
+        require(links.size() <= count,"USB/IP 软链数量超过可用接口数");
         Json created = Json::array();
         for (size_t i = 0; i < links.size(); ++i) {
             const auto &link = links[i], &target = found.nodes[i];
-            if (link == target) continue;
+            if (link.empty() || link == target) continue;
             require(validTarget(target),"USB/IP 节点路径无效");
             guest.link(link,target);
             record["symlinks"].push_back(link);
@@ -153,7 +157,7 @@ public:
             const int port = decimal(key);
             const auto bus = field(record,"bus");
             require(port >= 0 && key == to_string(port) && record.is_object() &&
-                    (bus == camera || bus == serial),"USB/IP 端口记录无效");
+                    (bus == camera || serialBus(bus)),"USB/IP 端口记录无效");
             for (auto &link : field(record,"symlinks",Strings{})) validateLink(link);
             require(!record.contains("targets") || record.at("targets").is_object(),"USB/IP 软链记录无效");
         }
@@ -170,13 +174,22 @@ public:
             return {{"ok",true},{"ports",active}};
         }
         if (options.action == Action::Detach || options.action == Action::DetachBus) {
-            if (options.action == Action::Detach) detach(options.rhport);
-            else detachBus(options.bus);
+            if (options.action == Action::DetachBus) detachBus(options.bus);
+            else {
+                string errors;
+                for (const auto &[port,id] : options.detachPorts) {
+                    try { detach(port,id); }
+                    catch (const std::exception &error) { errors += " " + string(error.what()); }
+                }
+                require(errors.empty(),errors);
+            }
             for (auto &path : options.unlink) removeLink(path);
             return {{"ok",true},{"bus",options.bus},{"detached",detached},{"unlinked",unlinked}};
         }
         require(!devices.empty(),"SimMaster 尚未开启 USB 外设");
         require(options.link.empty() || devices.size() == 1,"指定软链时请用 --bus 选择一种外设");
+        for (const auto &item : options.symlinks)
+            require(devices.contains(item.first),"未选择软链所属总线 " + item.first);
         guest.loadModules(modulesFor(devices));
         Json attached = Json::array();
         std::vector<int> acquired;

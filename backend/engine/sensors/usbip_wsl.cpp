@@ -92,7 +92,7 @@ public:
            {to_string(opts.port),opts.host,opts.bus},7s);
         // usbip reports status in the kernel table rather than emitting a
         // stable machine-readable port. Match both transition and remote ID.
-        const auto device = opts.bus == serial ? "00010002" : "00010001";
+        const auto device = "0001000" + opts.bus.substr(2);
         const auto deadline = now()+2s;
         do {
             for (auto &[index,item] : ports()) {

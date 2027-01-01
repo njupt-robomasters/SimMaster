@@ -56,7 +56,7 @@ function response(bus, speed) {
 
 test('WSL import sends a padded 40-byte USB/IP request and decodes both kernel hub speeds', { skip: noShell }, () => {
   assert.ok(shells.length > 0);
-  for (const shell of shells) for (const [bus, speed, expected] of [[1, 5, '9 65537 5'], [2, 3, '2 65538 3']]) {
+  for (const shell of shells) for (const [bus, speed, expected] of [[1, 5, '9 65537 5'], [2, 3, '2 65538 3'], [8, 3, '2 65544 3']]) {
     const reply = exchange(response(bus, speed), bus, 2, 9, shell);
     assert.equal(reply.status, 0, reply.stderr.toString());
     const request = Buffer.alloc(40);

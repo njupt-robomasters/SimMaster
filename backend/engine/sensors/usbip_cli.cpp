@@ -5,7 +5,25 @@
 #endif
 
 namespace sm::usbip {
+namespace {
+std::map<string,Strings> parseLinks(const string &text) {
+    auto links = Json::parse(text).get<std::map<string,Strings>>();
+    std::set<string> used;
+    for (auto &[bus,paths] : links) {
+        require(bus == camera || serialBus(bus),"USB/IP 总线无效");
+        require(paths.size() <= (bus == camera ? 1u : 7u),"USB/IP 软链数量超出接口上限");
+        for (auto &path : paths) {
+            path = trim(path);
+            if (path.empty()) continue;
+            validateLink(path);
+            require(used.insert(path).second,"Duplicate serial symlink: " + path);
+        }
+    }
+    return links;
+}
+}
 Options parse(const Strings &args) {
+    Strings ports, ids;
     Options opts;
     std::set<string> seen;
     auto select = [&](Action action) {
@@ -15,7 +33,7 @@ Options parse(const Strings &args) {
     for (size_t i = 0; i < args.size(); ++i) {
         const auto equals = args[i].find('=');
         const string flag = args[i].substr(0,equals);
-        require(flag == "--unlink" || seen.insert(flag).second,"重复的 USB/IP 参数 " + flag);
+        require(flag == "--unlink" || flag == "--bus" || seen.insert(flag).second,"重复的 USB/IP 参数 " + flag);
         auto value = [&]() {
             require(equals != string::npos || i+1 < args.size(),"缺少 USB/IP 参数值 " + flag);
             auto text = equals == string::npos ? args[++i] : args[i].substr(equals+1);
@@ -25,15 +43,23 @@ Options parse(const Strings &args) {
         };
         if (flag == "--host") opts.host = value();
         else if (flag == "--port") opts.port = decimal(value());
-        else if (flag == "--bus") opts.bus = value();
+        else if (flag == "--bus") {
+            auto bus = value();
+            require(bus == camera || serialBus(bus),"USB/IP 总线应为 1-1 至 1-8");
+            require(opts.buses.insert(bus).second,"重复的 USB/IP 总线 " + bus);
+        }
+        else if (flag == "--symlinks-json") opts.symlinks = parseLinks(value());
         else if (flag == "--protocol") opts.protocol = value();
         else if (flag == "--symlink") opts.link = value();
         else if (flag == "--unlink") opts.unlink.push_back(value());
         else if (flag == "--user") opts.user = value();
-        else if (flag == "--mount-id") opts.mountId = value();
+        else if (flag == "--mount-id") ids = split(value(),',');
         else if (flag == "--distro") opts.distro = value();
         else if (flag == "--state-file") opts.state = fs::absolute(pathOf(value()));
-        else if (flag == "--detach") { select(Action::Detach); opts.rhport = decimal(value()); }
+        else if (flag == "--detach" || flag == "--detach-ports") {
+            select(Action::Detach);
+            ports = flag == "--detach" ? Strings{value()} : split(value(),',');
+        }
         else if (flag == "--detach-bus") { select(Action::DetachBus); opts.bus = value(); }
         else {
             require(equals == string::npos,"USB/IP 开关不接受参数值 " + flag);
@@ -46,22 +72,29 @@ Options parse(const Strings &args) {
         }
     }
     require(opts.port > 0 && opts.port <= 65535,"端口范围 1–65535");
-    require(opts.action != Action::Detach || opts.rhport >= 0,"本地端口号必须为非负整数");
-    require(opts.mountId.empty() || (opts.action == Action::Detach && opts.unlink.empty() &&
-            opts.mountId.size() == 32 && opts.mountId.find_first_not_of("0123456789abcdef") == string::npos),
-            "USB/IP 挂载标识无效");
-    require(opts.bus.empty() || opts.bus == camera || opts.bus == serial,"USB/IP 总线应为 1-1 或 1-2");
+    require(ids.empty() || (ids.size() == ports.size() && opts.unlink.empty()),"USB/IP 挂载标识数量无效");
+    for (size_t i=0; i<ports.size(); ++i) {
+        const int port = decimal(trim(ports[i]));
+        require(port >= 0,"本地端口号必须为非负整数");
+        if (!ids.empty()) require(ids[i].size() == 32 && ids[i].find_first_not_of("0123456789abcdef") == string::npos,
+                                  "USB/IP 挂载标识无效");
+        require(opts.detachPorts.emplace(port,ids.empty() ? string{} : ids[i]).second,"重复的本地端口号");
+    }
+    if (opts.action == Action::DetachBus)
+        require(opts.bus == camera || serialBus(opts.bus) || opts.bus == "serial","USB/IP 卸载总线无效");
     require(opts.protocol.empty() || opts.protocol == "uvc" || opts.protocol == "u3v" || opts.protocol == "serial",
             "未知 USB/IP 协议");
     if (opts.action != Action::Attach) {
-        require(!opts.reverse && !opts.replace && opts.link.empty() && !seen.contains("--bus") &&
+        require(!opts.reverse && !opts.replace && opts.link.empty() && opts.buses.empty() && !seen.contains("--symlinks-json") &&
                 !seen.contains("--protocol") && !seen.contains("--host") && !seen.contains("--port"),
                 "挂载参数不能用于卸载或查询");
     }
     require(opts.unlink.empty() || opts.action == Action::Detach || opts.action == Action::DetachBus,
             "--unlink 仅用于卸载");
     for (auto &path : opts.unlink) validateLink(path);
-    require(!opts.reverse || !opts.bus.empty(),"--reverse 需要 --bus");
+    require(!opts.reverse || !opts.buses.empty(),"--reverse 需要 --bus");
+    require(opts.link.empty() || (opts.symlinks.empty() && opts.buses.size() <= 1),"多总线软链请使用 --symlinks-json");
+    if (opts.buses.size() == 1) opts.bus = *opts.buses.begin();
     if (!opts.link.empty()) validateLink(opts.link);
     if (opts.host == "localhost") opts.host = "127.0.0.1";
     if (!opts.host.empty()) {
@@ -69,9 +102,9 @@ Options parse(const Strings &args) {
         const auto address = parseIpv4(opts.host, message);
         require(!address.is_unspecified() && !address.is_multicast() && address != Address::broadcast(), message);
     }
-    if (opts.bus == serial) opts.protocol = "serial";
+    if (!opts.buses.empty() && !opts.buses.contains(camera)) opts.protocol = "serial";
     if (opts.protocol.empty()) opts.protocol = "uvc";
-    require(opts.bus != camera || opts.protocol != "serial","相机协议应为 uvc 或 u3v");
+    require(!opts.buses.contains(camera) || opts.protocol != "serial","相机协议应为 uvc 或 u3v");
     return opts;
 }
 
@@ -96,14 +129,17 @@ Json perform(Options opts, Guest &guest, const Ready &ready) {
     if (opts.action == Action::Attach) {
         if (opts.reverse) {
             if (opts.host.empty()) opts.host = "127.0.0.1";
-            found[opts.bus] = opts.protocol;
+            for (const auto &bus : opts.buses) found[bus] = serialBus(bus) ? "serial" : opts.protocol;
         } else {
             string errors;
             for (auto &host : nativeHosts(opts.host)) {
                 try {
                     auto devices = queryDevices(host,opts.port);
-                    if (opts.bus.empty()) found = std::move(devices);
-                    else if (devices.contains(opts.bus)) found[opts.bus] = devices.at(opts.bus);
+                    if (!opts.buses.empty()) {
+                        std::erase_if(devices,[&](const auto &item) { return !opts.buses.contains(item.first); });
+                        require(devices.size() == opts.buses.size(),"未导出全部指定外设");
+                    }
+                    found = std::move(devices);
                     if (!found.empty()) { opts.host = host; break; }
                     errors += " " + host + " 未导出指定外设";
                 } catch (const std::exception &error) { errors += " " + string(error.what()); }
@@ -146,11 +182,11 @@ namespace sm::sensors {
 int runUsbip(const Strings &args) {
     if (args.empty() || std::find(args.begin(),args.end(),"--help") != args.end() || args.front() == "-h") {
         std::cout <<
-            "SimMaster.Engine usbip [--host IPv4] [--port 3241] [--bus 1-1|1-2] [--replace]\n"
-            "  [--reverse --bus 1-1|1-2 --protocol uvc|u3v|serial] [--symlink /dev/NAME] [--user USER]\n"
-            "  [--detach PORT [--mount-id ID] | --detach-bus 1-1|1-2] [--unlink /dev/NAME] [--status]\n"
+            "SimMaster.Engine usbip [--host IPv4] [--port 3241] [--bus ID]... [--replace]\n"
+            "  [--reverse --bus ID --protocol uvc|u3v|serial] [--symlink /dev/NAME | --symlinks-json JSON] [--user USER]\n"
+            "  [--detach PORT [--mount-id ID] | --detach-ports PORT,... | --detach-bus ID|serial] [--unlink /dev/NAME] [--status]\n"
             "  [--state-file FILE] [--json] [--distro NAME | --list-distros]\n"
-            "1-1 相机，1-2 串口。挂载需要 Linux 或 WSL2 内核支持。\n";
+            "1-1 相机，1-2 至 1-8 串口。挂载需要 Linux 或 WSL2 内核支持。\n";
         return 0;
     }
     const bool json = std::find(args.begin(),args.end(),"--json") != args.end();

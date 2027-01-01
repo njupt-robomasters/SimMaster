@@ -42,13 +42,13 @@ export function readUsbIdentity(
   showNotice: SensorEditor['showNotice'],
 ) {
   const vidPid = vidPidDraft.value.trim();
-  if (vidPid && !VID_PID_RE.test(vidPid)) {
+  if (vidPid && (!VID_PID_RE.test(vidPid) || vidPid.split(':').includes('0000'))) {
     showNotice(`VID:PID 格式需为 4 位十六进制，如 ${example}`);
     vidPidDraft.reset();
     return null;
   }
   const symlink = symlinkDraft.value.trim();
-  if (symlink && !LINUX_SYMLINK_RE.test(symlink)) {
+  if (symlink && (!LINUX_SYMLINK_RE.test(symlink) || symlink === '/dev/.' || symlink.includes('..') || symlink.length > 128)) {
     showNotice('软链路径仅支持 /dev/ 下的字母、数字、点、横线或下划线');
     symlinkDraft.reset();
     return null;

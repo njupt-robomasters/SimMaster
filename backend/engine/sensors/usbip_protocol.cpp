@@ -72,13 +72,13 @@ Devices listDevices(const Read &read, const Write &write) {
         if (!interfaces.empty()) read(interfaces);
         bool video = false;
         for (size_t j = 0; j < interfaces.size(); j+=4) video |= interfaces[j] == 14;
-        if (bus == serial) found[bus] = "serial";
+        if (serialBus(bus)) found[bus] = "serial";
         if (bus == camera) found[bus] = video ? "uvc" : "u3v";
     }
     return found;
 }
 Imported importDevice(const string &bus, const Read &read, const Write &write) {
-    require(bus == serial || bus == camera,"未知 USB/IP 总线");
+    require(serialBus(bus) || bus == camera,"未知 USB/IP 总线");
     request(3,bus,read,write);
     std::array<uint8_t,312> device{};
     read(device);

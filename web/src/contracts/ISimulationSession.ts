@@ -353,13 +353,36 @@ export interface OscilloscopeSample {
   values: Record<string, number>;
 }
 
+export interface SensorSerialPortConfig {
+  vendorProduct?: string | null;
+  deviceName?: string | null;
+  serialNumber?: string | null;
+  symlink?: string | null;
+}
+
+export interface SensorSerialPortInfo {
+  key: string;
+  boardName: string;
+  peripheralName: string;
+  vendorProduct?: string;
+  deviceName?: string;
+  serialNumber?: string;
+  symlink?: string;
+}
+
 export interface SensorSerialNodeInfo {
+  key?: string;
   boardName: string;
   peripheralName: string;
   devicePath: string;
   opened: boolean;
   txBytesPerSec?: number;
   rxBytesPerSec?: number;
+  vendorProduct?: string;
+  deviceName?: string;
+  serialNumber?: string;
+  symlink?: string;
+  busId?: string;
 }
 
 export interface CameraLiveSettings {
@@ -403,6 +426,8 @@ export interface SensorsBridgeStatus {
   cameraDeviceName?: string;
   cameraSymlink?: string;
   serialNodes?: SensorSerialNodeInfo[];
+  serialPorts?: SensorSerialPortInfo[];
+  serialConfigs?: Record<string, SensorSerialPortConfig>;
   serialVendorProduct?: string;
   serialDeviceName?: string;
   serialSerialNumber?: string;

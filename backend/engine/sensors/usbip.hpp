@@ -3,6 +3,9 @@
 
 namespace sm::usbip {
 inline constexpr auto camera = "1-1", serial = "1-2";
+inline bool serialBus(string_view bus) {
+    return bus.size() == 3 && bus.starts_with("1-") && bus[2] >= '2' && bus[2] <= '8';
+}
 inline constexpr auto vhci = "/sys/devices/platform/vhci_hcd.0";
 inline constexpr auto sysDevices = "/sys/bus/usb/devices";
 inline constexpr int defaultPort = 3241;
@@ -10,10 +13,13 @@ inline constexpr int defaultPort = 3241;
 enum class Action { Attach, Detach, DetachBus, Status, Distros };
 struct Options {
     Action action = Action::Attach;
-    string host, bus, protocol, link, user, distro, mountId;
+    string host, bus, protocol, link, user, distro;
+    std::set<string> buses;
+    std::map<string,Strings> symlinks;
+    std::map<int,string> detachPorts; // local port -> expected mount ID for automatic cleanup
     fs::path state;
     Strings unlink;
-    int port = defaultPort, rhport = -1;
+    int port = defaultPort;
     bool reverse = false, replace = false, json = false;
 };
 struct Port {

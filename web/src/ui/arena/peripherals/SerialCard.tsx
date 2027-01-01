@@ -1,3 +1,5 @@
+import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
+import { useSerialPorts } from './useSerialPorts';
 import type { SensorsBridgeStatus } from '@/contracts';
 import {
   AdvancedField, AdvancedPanel, COPY_CHIP_CLASS, MountError, PendingBadge, PeripheralCard, type SensorCardProps,
@@ -65,7 +67,9 @@ export function formatSerialBoardLabel(boardName: string, peripheralName?: strin
   return localizedBoard || localizedPeripheral;
 }
 
-export function useSerialSettings({ sensorsStatus, onConfigure, showNotice }: SensorEditor) {
+export function useSerialSettings(editor: SensorEditor) {
+  const { sensorsStatus, onConfigure, showNotice } = editor;
+  const ports = useSerialPorts(editor);
   const advanced = useAdvancedSettings();
   const vidPid = useSensorDraft(sensorsStatus.serialVendorProduct, (v) => v ?? '');
   const name = useSensorDraft(sensorsStatus.serialDeviceName, (v) => v ?? '');
@@ -82,7 +86,24 @@ export function useSerialSettings({ sensorsStatus, onConfigure, showNotice }: Se
       serialSymlink: usb.symlink,
     });
   }
-  return { advanced, vidPid, name, number, symlink, commit };
+  return { ports, advanced, vidPid, name, number, symlink, commit };
+}
+
+type SerialEditor = Omit<ReturnType<typeof useSerialSettings>, 'ports'>;
+
+function SerialFields({ settings, portKey }: { settings: SerialEditor; portKey?: string }) {
+  const { advanced, vidPid, name, number, symlink, commit } = settings;
+  return (
+    <AdvancedPanel sensor="serial" state={advanced} portKey={portKey}>
+      <AdvancedField label="VID:PID" draft={vidPid} commit={commit} placeholder={DEFAULT_SERIAL_VID_PID}
+        data-serial-vidpid-input={portKey} />
+      <AdvancedField label="设备名称" draft={name} commit={commit} placeholder={DEFAULT_SERIAL_DEVICE_NAME}
+        data-serial-name-input={portKey} />
+      <AdvancedField label="序列号" draft={number} commit={commit} data-serial-sn-input={portKey} />
+      <AdvancedField label="Linux 固定软链" draft={symlink} commit={commit} placeholder="/dev/ttyACM0"
+        data-serial-symlink-input={portKey} />
+    </AdvancedPanel>
+  );
 }
 
 interface SerialCardProps extends SensorCardProps {
@@ -94,20 +115,27 @@ interface SerialCardProps extends SensorCardProps {
 export function SerialCard({
   sensorsStatus, toggle, settings, handleCopy, serialError, serialMountCommand,
 }: SerialCardProps) {
-  const { advanced, vidPid, name, number, symlink, commit } = settings;
+  const { ports } = settings;
   const serialNodes = sensorsStatus.serialNodes ?? [];
-  const sensorsStatusExt = sensorsStatus as SensorsBridgeStatus & {
-    serialError?: string | null;
-  };
-  const resolvedSerialError = (
-    serialError ??
-    sensorsStatusExt.serialError ??
-    (!sensorsStatus.cdcSerialAttached ? sensorsStatus.lastError : null) ??
-    ''
-  ).trim();
+  const sensorsStatusExt = sensorsStatus as SensorsBridgeStatus & { serialError?: string | null };
+  const error = (serialError ?? sensorsStatusExt.serialError ??
+    (!sensorsStatus.cdcSerialAttached && sensorsStatus.lastError !== sensorsStatus.lidarError
+      ? sensorsStatus.lastError : '') ?? '').trim();
+  const serialBusIds = Array.from(
+    new Set(
+      serialNodes
+        .map((n) => n.busId?.trim())
+        .filter((b): b is string => Boolean(b)),
+    ),
+  );
   const resolvedSerialMountCommand =
     serialMountCommand ||
-    `usbip attach --remote=127.0.0.1 --tcp-port=${sensorsStatus.usbipPort || 3240} --busid=1-2`;
+    (serialBusIds.length > 0 ? serialBusIds : ['1-2'])
+      .map(
+        (busId) =>
+          `usbip attach --remote=127.0.0.1 --tcp-port=${sensorsStatus.usbipPort || 3240} --busid=${busId}`,
+      )
+      .join(' && ');
 
   return (
     <PeripheralCard title="USB 串口" toggle={toggle}>
@@ -116,25 +144,31 @@ export function SerialCard({
           <div className="min-h-[22px] flex items-center" data-sensor-pending-row="serial">
             <PendingBadge toggle={toggle} />
           </div>
-        ) : serialNodes.length > 0 ? (
-          <div className="space-y-1">
-            {serialNodes.map((node, idx) => (
-              <div
-                key={`${node.boardName}-${node.peripheralName}-${node.devicePath}-${idx}`}
-                className="flex items-center justify-between gap-2 min-h-[22px]"
-              >
+        ) : serialNodes.length === 0 && (
+          <div className="min-h-[22px] flex items-center text-[11px] text-[#B4C6DA]">
+            {sensorsStatus.cdcSerialAttached ? '已挂载' : '等待挂载'}
+          </div>
+        )}
+        {ports.map((entry) => {
+          const { node } = entry;
+          return (
+            <div key={entry.key} data-serial-port-item={entry.key}
+              className="space-y-1 border-t border-[#1E3148] pt-1.5 first:border-0 first:pt-0">
+              <div className="flex items-center justify-between flex-wrap gap-x-2 gap-y-1 min-h-[22px]">
                 <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
-                  <span
-                    className={`text-[10.5px] text-[#36D97C] whitespace-nowrap ${
-                      node.opened ? 'font-semibold' : ''
-                    }`}
-                  >
-                    {node.opened ? '已打开' : '已挂载'}
-                  </span>
+                  {node && (
+                    <span
+                      className={`text-[10.5px] text-[#36D97C] whitespace-nowrap ${
+                        node.opened ? 'font-semibold' : ''
+                      }`}
+                    >
+                      {node.opened ? '已打开' : '已挂载'}
+                    </span>
+                  )}
                   <span className="text-[11px] text-[#B4C6DA] truncate">
-                    {formatSerialBoardLabel(node.boardName, node.peripheralName)}
+                    {formatSerialBoardLabel(entry.boardName, entry.peripheralName)}
                   </span>
-                  {node.devicePath && (
+                  {node?.devicePath && (
                     <button
                       type="button"
                       title="点击复制地址或设备路径"
@@ -145,38 +179,22 @@ export function SerialCard({
                     </button>
                   )}
                 </div>
-                <span className="shrink-0 font-mono text-[10.5px] font-semibold text-[#7CE6FC] tabular-nums whitespace-nowrap">
-                  ↑ {formatBytesPerSec(node.txBytesPerSec ?? 0)} · ↓{' '}
-                  {formatBytesPerSec(node.rxBytesPerSec ?? 0)}
-                </span>
+                {node && (
+                  <span className="shrink-0 font-mono text-[10.5px] font-semibold text-[#7CE6FC] tabular-nums whitespace-nowrap">
+                    ↑ {formatBytesPerSec(node.txBytesPerSec ?? 0)} · ↓{' '}
+                    {formatBytesPerSec(node.rxBytesPerSec ?? 0)}
+                  </span>
+                )}
               </div>
-            ))}
-          </div>
-        ) : (
-          <div className="min-h-[22px] flex items-center">
-            <span
-              className="text-[11px]"
-              style={{ color: sensorsStatus.cdcSerialAttached ? '#36D97C' : '#B4C6DA' }}
-            >
-              {sensorsStatus.cdcSerialAttached ? '已挂载' : '等待挂载'}
-            </span>
-          </div>
+              <SerialFields portKey={entry.key} settings={entry} />
+            </div>
+          );
+        })}
+        {!toggle.pending && error && (
+          <MountError sensor="serial" message={localizeRuntimeError(error, error)}
+            command={resolvedSerialMountCommand} handleCopy={handleCopy} />
         )}
-
-        {toggle.pending === null && resolvedSerialError && (
-          <MountError
-            sensor="serial"
-            message={resolvedSerialError}
-            command={resolvedSerialMountCommand}
-            handleCopy={handleCopy}
-          />
-        )}
-        <AdvancedPanel sensor="serial" state={advanced}>
-          <AdvancedField label="VID:PID" draft={vidPid} commit={commit} placeholder={DEFAULT_SERIAL_VID_PID} />
-          <AdvancedField label="设备名称" draft={name} commit={commit} placeholder={DEFAULT_SERIAL_DEVICE_NAME} />
-          <AdvancedField label="序列号" draft={number} commit={commit} />
-          <AdvancedField label="Linux 固定软链" draft={symlink} commit={commit} placeholder="/dev/ttyACM0" />
-        </AdvancedPanel>
+        {ports.length === 0 && <SerialFields settings={settings} />}
       </div>
     </PeripheralCard>
   );

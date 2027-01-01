@@ -13,7 +13,7 @@ dir=$1
 mkdir "$dir/client" || exit 1
 trap 'touch "$dir/failed"' EXIT
 bus=$2 hs=$3 ss=$4
-case $bus in 1) id=49;; 2) id=50;; *) exit 1;; esac
+case $bus in [1-8]) id=$((48+bus));; *) exit 1;; esac
 printf '\001\021\200\003\000\000\000\0001-%s' "$bus"
 printf '\000%.0s' 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29
 set -- $(od -An -v -tu1 -N320)

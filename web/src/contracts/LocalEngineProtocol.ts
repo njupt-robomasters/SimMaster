@@ -4,6 +4,7 @@ import type {
   CameraLiveSettings,
   MatchSnapshot,
   McuBoardTelemetry,
+  SensorSerialPortConfig,
   SensorsBridgeStatus,
 } from './ISimulationSession';
 
@@ -335,6 +336,7 @@ export interface SensorsConfigurePayload {
   serialDeviceName?: string | null;
   serialSerialNumber?: string | null;
   serialSymlink?: string | null;
+  serialConfigs?: Record<string, SensorSerialPortConfig | null> | null;
   lidarSourceIp?: string | null;
   lidarPointHz?: number | null;
   lidarImuHz?: number | null;

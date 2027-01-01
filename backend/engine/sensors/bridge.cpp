@@ -1,30 +1,6 @@
 #include "bridge.hpp"
-#include "core/socket.hpp"
-#include <cstdio>
 
 namespace sm {
-namespace {
-string printable(string value, const string &fallback = {}) {
-    auto result = trim(value);
-    if (result.empty()) return fallback;
-    require(result.size()<=63 && std::all_of(result.begin(),result.end(),[](unsigned char c){return c>=32 && c<127;}),
-            "Invalid USB identity");
-    return result;
-}
-string descriptorText(const Json &fw, const char *key, const string &fallback) {
-    auto text = field(fw,key);
-    std::erase_if(text,[](unsigned char c){ return c<32 || c>=127; });
-    return printable(text.substr(0,63),fallback);
-}
-string vidPid(const string &value, const string &fallback) {
-    if (value.empty()) return fallback;
-    auto parts = split(lower(trim(value)),':');
-    require(parts.size() == 2,"Invalid USB VID:PID");
-    for (auto &p : parts) require(p.size() == 4 && p != "0000" && p.find_first_not_of("0123456789abcdef") == string::npos,
-                                  "Invalid USB VID:PID");
-    return parts[0]+":"+parts[1];
-}
-}
 Sensors::Sensors(const Options &opts, Log &log) : opts(opts), log(log), file(opts.data/"sensors.json"),
     mounts(opts,log), wantedPort(opts.ephemeralSensors ? 0 : 3241) {
     if (fs::is_regular_file(file)) {
@@ -126,100 +102,20 @@ void Sensors::list() {
     distros = mounts.distros();
     if (!distros.empty() && std::find(distros.begin(),distros.end(),distro) == distros.end()) distro = distros.front();
 }
-void Sensors::update(const Json &p) {
-    auto next = settings;
-    auto mode = field(p,"cameraMode",field(next,"cameraMode","hikvision-u3v"));
-    require(mode == "hikvision-u3v" || mode == "uvc-mjpeg","Invalid camera mode");
-    next["cameraMode"] = mode;
-    for (auto name : {"enabled","cdcSerialEnabled","mid360UdpEnabled"}) next[name] = field(p,name,field(next,name,false));
-    for (auto name : {"cameraSymlink","serialSymlink","selectedWslDistro","mid360TargetHost","mid360SourceHost"}) {
-        auto value = trim(field(p,name,field(next,name)));
-        require(value.size()<=128,"Sensor option too long");
-        next[name] = value;
-    }
-    for (auto name : {"serialDeviceName","serialSerialNumber"}) next[name] = printable(field(p,name,field(next,name)));
-    next["serialVendorProduct"] = vidPid(field(p,"serialVendorProduct",field(next,"serialVendorProduct")),"");
-    bool hik = mode == "hikvision-u3v";
-    if (hik) {
-        next["hikModel"] = printable(field(p,"cameraModelName",field(next,"hikModel")),"MV-CS016-10UC");
-        next["hikSerial"] = printable(field(p,"cameraSerialNumber",field(next,"hikSerial")),"DA0000001");
-        next["hikUser"] = printable(field(p,"cameraCustomName",field(next,"hikUser")));
-    } else {
-        next["uvcProduct"] = printable(field(p,"cameraDeviceName",field(p,"cameraModelName",field(next,"uvcProduct"))),"USB Camera");
-        next["uvcSerial"] = printable(field(p,"cameraSerialNumber",field(next,"uvcSerial")),"200901010001");
-        next["uvcVidPid"] = vidPid(field(p,"cameraVendorProduct",field(next,"uvcVidPid")),"0c45:6366");
-    }
-    auto current = camera.settings(), config = current;
-    config.width = field(p,"cameraWidth",revision ? current.width : field(next,"cameraWidth",1440))&~1;
-    config.height = field(p,"cameraHeight",revision ? current.height : field(next,"cameraHeight",1080))&~1;
-    config.fps = field(p,"cameraFps",revision ? current.fps : field(next,"cameraFps",120));
-    config.exposureUs = field(p,"cameraExposureMs",revision ? current.exposureUs*.001 : field(next,"cameraExposureMs",2.))*1000;
-    config.gainDb = field(p,"cameraGainDb",revision ? current.gainDb : field(next,"cameraGainDb",0.));
-    require(config.valid(),"Invalid camera settings");
-    for (auto name : {"cameraWidth","cameraHeight","cameraFps","cameraExposureMs","cameraGainDb"})
-        if (p.contains(name) && !p.at(name).is_null()) next[name] = p.at(name);
-    next["lidarNoiseMm"] = std::clamp(field(p,"lidarNoiseMm",field(next,"lidarNoiseMm",0.)),0.,50.);
-    next["mid360TargetPort"] = field(p,"mid360TargetPort",field(next,"mid360TargetPort",56301));
-    require(next.at("mid360TargetPort")>0 && next.at("mid360TargetPort")<=65535,"Invalid LiDAR destination port");
-    if (auto target = field(next,"mid360TargetHost"); !target.empty())
-        require(usableUnicastV4(parseIpv4(target,"Invalid LiDAR destination IPv4 address")), "Invalid LiDAR target IP");
-    if (auto host = field(next,"mid360SourceHost"); !host.empty())
-        require(usableUnicastV4(parseIpv4(host,"Invalid LiDAR source IP")), "Invalid LiDAR source IP");
-    int requested = opts.ephemeralSensors ? 0 : field(p,"usbipPort",wantedPort);
-    require(unsigned(requested)<=65535,"Invalid USB/IP port");
-    auto selected = trim(field(p,"selectedWslDistro",distro.empty() ? field(next,"selectedWslDistro") : distro));
-    if (selected.empty() && !distros.empty()) selected = distros.front();
-    next["selectedWslDistro"] = selected;
-    // Commit the enable flag only after the new route binds successfully.
-    if (field(next,"mid360UdpEnabled",false) && (!lidar || selected != distro ||
-        target != field(next,"mid360TargetHost") || sourceHost != field(next,"mid360SourceHost") ||
-        destination != field(next,"mid360TargetPort",56301)) && !p.empty()) next["mid360UdpEnabled"] = false;
-    if (next != settings && !p.empty()) atomicWrite(file,next.dump(2));
-    if (selected != distro || (usb && requested && requested != wantedPort && usb->port()!=requested)) {
-        stopLidar(); remove(1); remove(2); usb.reset(); mounts.hold(distro,false);
-    }
-    distro = selected;
-    wantedPort = requested;
-    settings = std::move(next);
-    enabled = field(p,"enabled",enabled);
-    cdc = field(p,"cdcSerialEnabled",cdc);
-    lidarEnabled = field(p,"mid360UdpEnabled",lidarEnabled);
-    if (!hik && (config.width != current.width || config.height != current.height)) remove(1);
-    if (!video || !enabled || protocol != (hik ? "u3v" : "uvc")) {
-        config.streaming = false;
-        config.bayer = hik;
-    }
-    if (config != current) camera.configure(config);
-}
-UsbId Sensors::identity(int bus, const Channels &next) const {
-    if (bus == 1) {
-        if (field(settings,"cameraMode","hikvision-u3v") == "hikvision-u3v")
-            return {"2bdf:0001","Hikrobot",field(settings,"hikModel","MV-CS016-10UC"),field(settings,"hikSerial","DA0000001"),field(settings,"hikUser")};
-        return {field(settings,"uvcVidPid","0c45:6366"),"Generic",field(settings,"uvcProduct","USB Camera"),field(settings,"uvcSerial","200901010001")};
-    }
-    UsbId id{"0483:5740","STMicroelectronics","STM32 Virtual ComPort","00000000001A"};
-    if (!next.empty()) {
-        std::lock_guard lock(next.front()->mutex);
-        auto &fw = next.front()->descriptor;
-        if (field(fw,"vid",0) && field(fw,"pid",0)) {
-            char text[10];
-            std::snprintf(text,sizeof(text),"%04x:%04x",field(fw,"vid",0u),field(fw,"pid",0u));
-            id.vidPid = text;
-            id.vendor = descriptorText(fw,"vendor",id.vendor);
-            id.product = descriptorText(fw,"product",id.product);
-            id.serial = descriptorText(fw,"serial",id.serial);
-        }
-    }
-    id.vidPid = vidPid(field(settings,"serialVendorProduct"),id.vidPid);
-    id.product = printable(field(settings,"serialDeviceName"),id.product);
-    id.serial = printable(field(settings,"serialSerialNumber"),id.serial);
-    return id;
-}
 void Sensors::remove(int bus) {
     if (usb) usb->replace(bus,{});
     if (bus == 1) video.reset();
-    else { serial.reset(); rates.clear(); }
     mounts.detach(bus);
+}
+void Sensors::removeSerials() {
+    std::vector<int> buses;
+    for (auto &slot : serials) {
+        if (usb) usb->replace(slot.bus,{});
+        buses.push_back(slot.bus);
+    }
+    serials.clear();
+    rates.clear();
+    if (!buses.empty()) mounts.detachMany(buses);
 }
 void Sensors::reconcile(const Channels &next, string &failure) {
     auto record = [&](const std::exception &e) {
@@ -233,22 +129,55 @@ void Sensors::reconcile(const Channels &next, string &failure) {
 #else
     constexpr bool autoRetry = false;
 #endif
-    auto videoId = identity(1,next), cdcId = identity(2,next);
-    auto cameraLink = field(settings,"cameraSymlink"), cdcLink = field(settings,"serialSymlink");
+    auto videoId = cameraIdentity();
+    auto cameraLink = field(settings,"cameraSymlink");
     string mode = field(settings,"cameraMode","hikvision-u3v") == "hikvision-u3v" ? "u3v" : "uvc";
     const bool videoDropped = video && !opts.loopbackOnly && !opts.noAutoMount && !video->attached;
     if (video && (!enabled || mode != protocol || cameraId != videoId || videoLink != cameraLink || videoDropped)) {
         remove(1);
         if (videoDropped && mounts.interactive()) enabled = false;
     }
-    const bool serialDropped = serial && !opts.loopbackOnly && !opts.noAutoMount && !serial->attached;
-    if (serial && (!cdc || channels != next || serialId != cdcId || serialLink != cdcLink || serialDropped)) {
-        remove(2);
-        if (serialDropped && mounts.interactive()) cdc = false;
+    std::vector<SerialSlot> desiredSerials;
+    bool serialPlanFailed = false;
+    if (cdc && !next.empty()) {
+        try { desiredSerials = planSerial(next,settings); }
+        catch (const std::exception &e) {
+            record(e);
+            serialPlanFailed = true;
+            if (!autoRetry) cdc = false;
+        }
+    }
+    auto sameSlot = [](const SerialSlot &a, const SerialSlot &b) {
+        return a.bus == b.bus && a.id == b.id && a.channels == b.channels && a.symlinks == b.symlinks;
+    };
+    bool anySerialDropped = false;
+    std::vector<int> detachBuses;
+    for (auto it = serials.begin(); it != serials.end(); ) {
+        const bool dropped = !opts.loopbackOnly && !opts.noAutoMount && (!it->device || !it->device->attached);
+        if (dropped) anySerialDropped = true;
+        const bool keep = !serialPlanFailed && !dropped &&
+            std::any_of(desiredSerials.begin(),desiredSerials.end(),[&](const SerialSlot &w){ return sameSlot(*it,w); });
+        if (!keep) {
+            if (usb) usb->replace(it->bus,{});
+            detachBuses.push_back(it->bus);
+            it = serials.erase(it);
+        } else ++it;
+    }
+    if (!detachBuses.empty()) mounts.detachMany(detachBuses);
+    if (anySerialDropped && mounts.interactive()) {
+        cdc = false;
+        removeSerials();
+        desiredSerials.clear();
+    }
+    if (serials.empty()) rates.clear();
+    std::vector<SerialSlot> toAttach;
+    for (auto &w : desiredSerials) {
+        if (std::none_of(serials.begin(),serials.end(),[&](const SerialSlot &s){ return sameSlot(s,w); }))
+            toAttach.push_back(w);
     }
     channels = next;
     const bool needVideo = enabled && !video;
-    const bool needSerial = cdc && !next.empty() && !serial;
+    const bool needSerial = !toAttach.empty();
     if (needVideo || needSerial) {
         try {
             ensureWsl();
@@ -259,7 +188,7 @@ void Sensors::reconcile(const Channels &next, string &failure) {
                 if (needVideo) enabled = false;
                 if (needSerial) cdc = false;
             }
-            if (!video && !serial) usb.reset();
+            if (!video && serials.empty()) usb.reset();
             return;
         }
     }
@@ -282,42 +211,76 @@ void Sensors::reconcile(const Channels &next, string &failure) {
         }
     }
     if (needSerial) {
-        serialLink = cdcLink;
-        serialId = cdcId;
-        serial = makeSerial(cdcId,next);
-        usb->replace(2,serial);
+        std::vector<Mounts::SerialSpec> specs;
+        std::vector<int> addedBuses;
+        specs.reserve(toAttach.size());
+        addedBuses.reserve(toAttach.size());
+        for (auto &slot : toAttach) {
+            slot.device = makeSerial(slot.id,slot.channels,slot.bus);
+            usb->replace(slot.bus,slot.device);
+            specs.push_back({slot.bus,slot.symlinks});
+            addedBuses.push_back(slot.bus);
+        }
         try {
-            mounts.attach(*usb,distro,2,"serial",serialLink);
+            mounts.attachSerial(*usb,distro,specs);
+            for (auto &slot : toAttach) serials.push_back(std::move(slot));
+            std::sort(serials.begin(),serials.end(),[](const SerialSlot &a, const SerialSlot &b){ return a.bus < b.bus; });
         } catch (const std::exception &e) {
-            remove(2);
-            if (!autoRetry) cdc = false;
+            for (int b : addedBuses) usb->replace(b,{});
+            mounts.detachMany(addedBuses);
+            if (!autoRetry && serials.empty()) cdc = false;
             record(e);
         }
     }
-    if (!video && !serial && !enabled && !(cdc && !channels.empty())) usb.reset();
+    if (!video && serials.empty() && !enabled && !(cdc && !channels.empty())) usb.reset();
 }
 Json Sensors::describe() {
     auto live = camera.settings(&revision);
-    auto videoId = identity(1,channels), cdcId = identity(2,channels);
+    auto videoId = cameraIdentity();
+    auto primarySerialId = serialIdentity(channels.empty() ? nullptr : channels.front().get(),settings);
+    auto primarySerialLink = channels.empty() ? field(settings,"serialSymlink")
+        : serialLinkFor(*channels.front(),0,channels.size(),settings);
     Json nodes = Json::array();
+    Json ports = Json::array();
     auto now = Clock::now();
     double seconds = std::chrono::duration<double>(now-lastRates).count();
-    auto &names = mounts.nodes(2);
-    if (serial && (serial->attached || opts.loopbackOnly || opts.noAutoMount)) for (auto &c : channels) {
-        std::lock_guard lock(c->mutex);
-        auto &rate = rates[c.get()];
-        if (seconds >= .25) {
-            rate.tx = (c->delivered-rate.sent)/seconds;
-            rate.rx = (c->accepted-rate.received)/seconds;
-            rate.sent = c->delivered; rate.received = c->accepted;
+    size_t globalIndex = 0;
+    for (auto &slot : serials) {
+        if (!slot.device || !(slot.device->attached || opts.loopbackOnly || opts.noAutoMount)) continue;
+        auto &names = mounts.nodes(slot.bus);
+        const auto busId = "1-" + to_string(slot.bus);
+        for (size_t i=0; i<slot.channels.size(); ++i) {
+            auto &c = slot.channels[i];
+            std::lock_guard lock(c->mutex);
+            auto &rate = rates[c.get()];
+            if (seconds >= .25) {
+                rate.tx = (c->delivered-rate.sent)/seconds;
+                rate.rx = (c->accepted-rate.received)/seconds;
+                rate.sent = c->delivered; rate.received = c->accepted;
+            }
+            const auto link = i < slot.symlinks.size() ? slot.symlinks[i] : string{};
+            const auto fallbackPath = !link.empty() ? link : "/dev/ttyACM" + to_string(globalIndex);
+            nodes.push_back({{"key",channelKey(*c)},{"boardName",c->board},{"peripheralName","CDC"+to_string(c->endpoint)},
+                {"devicePath",i<names.size() ? names[i] : fallbackPath},
+                {"opened",c->connected},{"txBytesPerSec",rate.tx},{"rxBytesPerSec",rate.rx},
+                {"vendorProduct",slot.id.vidPid},{"deviceName",slot.id.product},{"serialNumber",slot.id.serial},
+                {"symlink",link},{"busId",busId}});
+            ++globalIndex;
         }
-        auto index = nodes.size();
-        nodes.push_back({{"boardName",c->board},{"peripheralName","CDC"+to_string(c->endpoint)},
-            {"devicePath",index<names.size() ? names[index] : "/dev/ttyACM"+to_string(index)},
-            {"opened",c->connected},{"txBytesPerSec",rate.tx},{"rxBytesPerSec",rate.rx}});
+    }
+    for (size_t i=0; i<channels.size(); ++i) {
+        auto &c = *channels[i];
+        auto id = serialIdentity(&c,settings);
+        auto link = serialLinkFor(c,i,channels.size(),settings);
+        ports.push_back({{"key",channelKey(c)},{"boardName",c.board},{"peripheralName","CDC"+to_string(c.endpoint)},
+            {"vendorProduct",id.vidPid},{"deviceName",id.product},{"serialNumber",id.serial},{"symlink",link}});
     }
     if (seconds >= .25) lastRates = now;
+    const bool allSerialAttached = !serials.empty() && nodes.size() == channels.size() &&
+        std::all_of(serials.begin(),serials.end(),[](const SerialSlot &s){ return s.device && s.device->attached; });
     auto mode = field(settings,"cameraMode","hikvision-u3v");
+    Json serialConfigs = settings.contains("serialConfigs") && settings.at("serialConfigs").is_object()
+        ? settings.at("serialConfigs") : Json::object();
     Json value = {{"enabled",bool(video)}, {"usbipPort",usb ? usb->port() : 0},{"usbipListening",bool(usb)},
         {"cameraMode",mode},{"cameraWidth",live.width},{"cameraHeight",live.height},{"cameraFps",live.fps},
         {"cameraLiveSettings",{{"width",live.width},{"height",live.height},{"frameRate",live.fps},{"exposureUs",live.exposureUs},
@@ -326,9 +289,10 @@ Json Sensors::describe() {
         {"cameraVendorProduct",videoId.vidPid},{"cameraModelName",videoId.product},{"cameraSerialNumber",videoId.serial},
         {"cameraCustomName",videoId.user},{"cameraDeviceName",mode == "hikvision-u3v" ? videoId.vendor : videoId.product},
         {"cameraSymlink",field(settings,"cameraSymlink")},{"selectedWslDistro",distro},{"availableWslDistros",distros},
-        {"serialNodes",nodes},{"cdcSerialAttached",serial && serial->attached},{"cdcSerialEnabled",cdc},
-        {"serialVendorProduct",cdcId.vidPid},{"serialDeviceName",cdcId.product},{"serialSerialNumber",cdcId.serial},
-        {"serialSymlink",field(settings,"serialSymlink")},{"lastError",error.empty() ? Json(nullptr) : Json(error)},
+        {"serialNodes",nodes},{"serialPorts",ports},{"serialConfigs",std::move(serialConfigs)},
+        {"cdcSerialAttached",allSerialAttached},{"cdcSerialEnabled",cdc},
+        {"serialVendorProduct",primarySerialId.vidPid},{"serialDeviceName",primarySerialId.product},{"serialSerialNumber",primarySerialId.serial},
+        {"serialSymlink",primarySerialLink},{"lastError",error.empty() ? Json(nullptr) : Json(error)},
         {"lidarError",lidarError.empty() ? Json(nullptr) : Json(lidarError)},
         {"savedCameraEnabled",field(settings,"enabled",false)},{"savedCdcSerialEnabled",field(settings,"cdcSerialEnabled",false)},
         {"savedMid360UdpEnabled",field(settings,"mid360UdpEnabled",false)},{"mid360UdpEnabled",false},
@@ -343,7 +307,8 @@ Json Sensors::describe() {
 void Sensors::publish(const Command &cmd) {
     auto next = describe();
     port = usb ? usb->port() : 0;
-    occupied = (video && video->attached) || (serial && serial->attached) || (lidar && lidar->inUse());
+    const bool anySerialAttached = std::any_of(serials.begin(),serials.end(),[](const SerialSlot &s){ return s.device && s.device->attached; });
+    occupied = (video && video->attached) || anySerialAttached || (lidar && lidar->inUse());
     std::lock_guard guard(gate);
     if (cmd.type == "sensors.wslList") responses.push_back({cmd.peer,cmd.type,cmd.id,{{"distros",distros},{"selectedDistro",distro}}});
     bool requested = cmd.type == "sensors.configure";
@@ -360,7 +325,7 @@ void Sensors::loop(std::stop_token stop) {
         bool rebound = false;
         {
             std::unique_lock lock(gate);
-            if (commands.empty()) wake.wait_for(lock,video || serial || lidar ? 12ms : 250ms);
+            if (commands.empty()) wake.wait_for(lock,video || !serials.empty() || lidar ? 12ms : 250ms);
             if (stop.stop_requested()) break;
             if (!commands.empty()) { cmd = std::move(commands.front()); commands.pop_front(); }
             next = desired;
@@ -394,7 +359,7 @@ void Sensors::loop(std::stop_token stop) {
             if (rebound && lidar) stopLidar();
             if (cmd.type == "sensors.wslList") list();
             if (cmd.type == "sensors.configure") update(cmd.payload);
-            const bool activeWork = video || serial || lidar || enabled || (cdc && !next.empty()) || lidarEnabled;
+            const bool activeWork = video || !serials.empty() || lidar || enabled || (cdc && !next.empty()) || lidarEnabled;
             if (changed || !cmd.type.empty() || (due && activeWork && Clock::now()>=nextRetry)) {
                 string failure;
                 if (!lidarEnabled && lidar) stopLidar();

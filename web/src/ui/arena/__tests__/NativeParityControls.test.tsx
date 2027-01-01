@@ -428,7 +428,7 @@ describe('Native Parity UI & Controls Suite', () => {
     expect(container.querySelector('[data-copy-dialout-btn]')).toBeNull();
 
     const serialErrorRow = container.querySelector('[data-serial-error-row]');
-    expect(serialErrorRow?.textContent).toContain('WSL2 usbip attach failed');
+    expect(serialErrorRow?.textContent).toContain('本地传感器桥接异常');
     await click(container.querySelector('[data-copy-serial-mount-btn]'));
     expect(writeTextSpy).toHaveBeenCalledWith(expect.stringContaining('usbip attach'));
     expect(copySpy).toHaveBeenCalledExactlyOnceWith(writeTextSpy.mock.calls[0][0]);
