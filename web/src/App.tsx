@@ -336,11 +336,6 @@ function SimMasterShell() {
       <SplashView
         progress={loadProgress}
         bootDecision={bootDecision}
-        updateReason={
-          bootDecision?.mode === 'full-reload-updated'
-            ? '检测到资源更新，正在同步最新素材'
-            : undefined
-        }
         onCancel={() => simMasterRuntime.cancelActiveAssetLoad()}
         onRetry={() => window.location.reload()}
       />

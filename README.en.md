@@ -1,10 +1,10 @@
 <div align="center">
 
 <p>
-  <img src="desktop/resources/icon.png" alt="SimMaster" width="84" height="84" align="center" />&nbsp;&nbsp;&nbsp;<strong>×</strong>&nbsp;&nbsp;&nbsp;<picture><source media="(prefers-color-scheme: dark)" srcset="assets/images/brand/luoma-logo-white.svg" /><img src="assets/images/brand/luoma-logo.svg" alt="LuoMa" height="72" align="center" /></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="assets/images/brand/wordmark-white.svg" /><img src="assets/images/brand/wordmark.svg" alt="SimMaster" width="288" align="center" /></picture>&nbsp;&nbsp;&nbsp;<strong>×</strong>&nbsp;&nbsp;&nbsp;<picture><source media="(prefers-color-scheme: dark)" srcset="assets/images/brand/luoma-logo-white.svg" /><img src="assets/images/brand/luoma-logo.svg" alt="LuoMa" height="48" align="center" /></picture>
 </p>
 
-<h2><picture><source media="(prefers-color-scheme: dark)" srcset="assets/images/brand/wordmark-white.svg" /><img src="assets/images/brand/wordmark.svg" alt="SimMaster" width="206" align="top" /></picture>&nbsp;&nbsp;Full-Stack RoboMaster Simulator<br /><sub>Arena Combat · MCU · Algorithm Simulation</sub></h2>
+<h2>Full-Stack RoboMaster Simulator<br /><sub>Arena Combat · MCU · Algorithm Simulation</sub></h2>
 
 Open-source **RoboMaster 2027** 3D simulator covering **Direct Play · Real MCU · Auto-Aim · Navigation**.<br />
 Play 3D multiplayer directly in your browser, or run real STM32 firmware with virtual cameras, serial, and LiDAR on desktop.

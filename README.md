@@ -1,10 +1,10 @@
 <div align="center">
 
 <p>
-  <img src="desktop/resources/icon.png" alt="SimMaster" width="84" height="84" align="center" />&nbsp;&nbsp;&nbsp;<strong>×</strong>&nbsp;&nbsp;&nbsp;<picture><source media="(prefers-color-scheme: dark)" srcset="assets/images/brand/luoma-logo-white.svg" /><img src="assets/images/brand/luoma-logo.svg" alt="萝马车圈" height="72" align="center" /></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="assets/images/brand/wordmark-white.svg" /><img src="assets/images/brand/wordmark.svg" alt="SimMaster" width="288" align="center" /></picture>&nbsp;&nbsp;&nbsp;<strong>×</strong>&nbsp;&nbsp;&nbsp;<picture><source media="(prefers-color-scheme: dark)" srcset="assets/images/brand/luoma-logo-white.svg" /><img src="assets/images/brand/luoma-logo.svg" alt="萝马车圈" height="48" align="center" /></picture>
 </p>
 
-<h2><picture><source media="(prefers-color-scheme: dark)" srcset="assets/images/brand/wordmark-white.svg" /><img src="assets/images/brand/wordmark.svg" alt="SimMaster" width="206" align="top" /></picture>&nbsp;&nbsp;机甲全栈模拟器<br /><sub>赛场对战 · 电控 · 算法一体化模拟</sub></h2>
+<h2>机甲全栈模拟器<br /><sub>赛场对战 · 电控 · 算法一体化模拟</sub></h2>
 
 面向 **RoboMaster 2027** 的开源 3D 全栈仿真环境，一套赛场贯通 **赛场直控 · 真单片机 · 视觉自瞄 · 雷达导航**。<br />
 浏览器即开 3D 跨网联机对战；桌面端运行真实 STM32 固件，虚拟工业相机、串口与雷达直连战队算法。

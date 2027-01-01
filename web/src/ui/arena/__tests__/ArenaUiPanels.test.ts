@@ -720,8 +720,10 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
     );
     expect(coldSplashHtml).toContain('正在装配 3D 赛场...');
     expect(coldSplashHtml).toContain('76%');
-    expect(coldSplashHtml).toContain('3D 装配中');
-    expect(coldSplashHtml).toContain('>63/63<');
+    expect(coldSplashHtml).not.toContain('3D 装配中');
+    expect(coldSplashHtml).not.toContain('data-asset-file-progress');
+    expect(coldSplashHtml).not.toContain('28.00 MB');
+    expect(coldSplashHtml).toContain('assets/arenas/rmuc2027_7v7/field.glb');
     expect(coldSplashHtml).not.toContain('缓存命中');
 
     // Zero-splash instant-restore MUST never render SplashView
