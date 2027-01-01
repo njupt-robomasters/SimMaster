@@ -269,3 +269,159 @@ test('main and preload replay links and the private endpoint from a portable pac
   assert.equal(quits, 1);
   assert.ok(fs.existsSync(path.join(profile, 'desktop-config.json')));
 });
+
+test('dev mode falls back missing build/web/assets/* file:// requests to repo assets/* safely', async t => {
+  const {
+    resolveDevAssetFallbackUrl,
+    registerDevAssetsFallback,
+  } = require('../src/desktop-window.cjs');
+
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), '桌面 开发 ')));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+
+  const buildWebDir = path.join(root, 'build', 'web');
+  const buildAssetsDir = path.join(buildWebDir, 'assets');
+  const repoAssetsDir = path.join(root, 'assets');
+  const outsideSecret = path.join(root, 'secret.txt');
+  fs.mkdirSync(buildAssetsDir, { recursive: true });
+  fs.mkdirSync(path.join(repoAssetsDir, 'robots', 'tunnel_sentry', 'local'), { recursive: true });
+  fs.writeFileSync(path.join(buildWebDir, 'index.html'), '<!doctype html>');
+  fs.writeFileSync(path.join(buildAssetsDir, 'App-chunk.js'), 'export {};');
+  fs.writeFileSync(path.join(repoAssetsDir, 'manifest.json'), '{"schemaVersion":1,"files":[]}');
+  fs.writeFileSync(path.join(repoAssetsDir, 'robots', 'tunnel_sentry', 'local', 'ecu.json'), '{}');
+  fs.writeFileSync(outsideSecret, 'do-not-leak');
+
+  const symlinkEscape = path.join(repoAssetsDir, 'escape.txt');
+  try {
+    fs.symlinkSync(outsideSecret, symlinkEscape);
+  } catch {
+    // Symlink creation may require elevation on Windows; skip symlink sub-check if unavailable.
+  }
+
+  // Missing manifest & versioned asset query fall back to <repoRoot>/assets
+  assert.equal(
+    resolveDevAssetFallbackUrl(pathToFileURL(path.join(buildAssetsDir, 'manifest.json')).href, {
+      buildAssetsDir, repoAssetsDir,
+    }),
+    pathToFileURL(path.join(repoAssetsDir, 'manifest.json')).href,
+  );
+  assert.equal(
+    resolveDevAssetFallbackUrl(
+      `${pathToFileURL(path.join(buildAssetsDir, 'robots', 'tunnel_sentry', 'local', 'ecu.json')).href}?v=abcdef12`,
+      { buildAssetsDir, repoAssetsDir },
+    ),
+    pathToFileURL(path.join(repoAssetsDir, 'robots', 'tunnel_sentry', 'local', 'ecu.json')).href,
+  );
+
+  // Existing Vite chunk in build/web/assets must NOT be overridden
+  assert.equal(
+    resolveDevAssetFallbackUrl(pathToFileURL(path.join(buildAssetsDir, 'App-chunk.js')).href, {
+      buildAssetsDir, repoAssetsDir,
+    }),
+    null,
+  );
+
+  // Non-existent file, non-file URL, path traversal, and symlink escape are rejected
+  assert.equal(
+    resolveDevAssetFallbackUrl(pathToFileURL(path.join(buildAssetsDir, 'missing.json')).href, {
+      buildAssetsDir, repoAssetsDir,
+    }),
+    null,
+  );
+  assert.equal(
+    resolveDevAssetFallbackUrl('https://example.com/assets/manifest.json', { buildAssetsDir, repoAssetsDir }),
+    null,
+  );
+  assert.equal(
+    resolveDevAssetFallbackUrl(`${pathToFileURL(buildAssetsDir).href}/..%2f..%2fsecret.txt`, {
+      buildAssetsDir, repoAssetsDir,
+    }),
+    null,
+  );
+  if (fs.existsSync(symlinkEscape)) {
+    assert.equal(
+      resolveDevAssetFallbackUrl(pathToFileURL(path.join(buildAssetsDir, 'escape.txt')).href, {
+        buildAssetsDir, repoAssetsDir,
+      }),
+      null,
+    );
+  }
+
+  const roots = {
+    desktopRoot: path.join(root, 'desktop'),
+    repoRoot: root,
+    resourcesPath: path.join(root, 'electron', 'resources'),
+  };
+
+  // Packaged builds and explicit --url dev servers do NOT register the file:// fallback
+  let registered = null;
+  const fetchCalls = [];
+  const makeElectron = (isPackaged) => ({
+    app: { isPackaged },
+    net: {
+      fetch: async (input, init) => {
+        fetchCalls.push({ input, init });
+        return { ok: true };
+      },
+    },
+    session: {
+      defaultSession: {
+        protocol: {
+          isProtocolHandled: scheme => registered === scheme,
+          handle: (scheme, handler) => {
+            registered = scheme;
+            makeElectron.handler = handler;
+          },
+        },
+      },
+    },
+  });
+
+  assert.equal(registerDevAssetsFallback({ electron: makeElectron(true), roots, cli: { url: null } }), false);
+  assert.equal(registered, null);
+  assert.equal(
+    registerDevAssetsFallback({ electron: makeElectron(false), roots, cli: { url: 'http://127.0.0.1:5173/' } }),
+    false,
+  );
+  assert.equal(registered, null);
+
+  // Unpackaged dev mode loading build/web/index.html registers the fallback once
+  const logs = [];
+  const devElectron = makeElectron(false);
+  assert.equal(
+    registerDevAssetsFallback({
+      electron: devElectron,
+      roots,
+      cli: { url: null },
+      log: (level, msg) => logs.push(`${level}:${msg}`),
+    }),
+    true,
+  );
+  assert.equal(registered, 'file');
+  assert.equal(logs.length, 1);
+  // Idempotent on second call
+  assert.equal(registerDevAssetsFallback({ electron: devElectron, roots, cli: { url: null } }), false);
+
+  // Rewrites missing asset to repo assets with bypassCustomProtocolHandlers: true
+  const manifestReq = {
+    url: `${pathToFileURL(path.join(buildAssetsDir, 'manifest.json')).href}?v=12345678`,
+    method: 'GET',
+    headers: { accept: 'application/json' },
+  };
+  await makeElectron.handler(manifestReq);
+  assert.equal(fetchCalls.length, 1);
+  assert.equal(fetchCalls[0].input, pathToFileURL(path.join(repoAssetsDir, 'manifest.json')).href);
+  assert.equal(fetchCalls[0].init.bypassCustomProtocolHandlers, true);
+  assert.equal(fetchCalls[0].init.method, 'GET');
+
+  // Passes existing Vite chunks straight through with bypassCustomProtocolHandlers: true
+  const chunkReq = {
+    url: pathToFileURL(path.join(buildAssetsDir, 'App-chunk.js')).href,
+    method: 'GET',
+    headers: {},
+  };
+  await makeElectron.handler(chunkReq);
+  assert.equal(fetchCalls.length, 2);
+  assert.equal(fetchCalls[1].input, chunkReq);
+  assert.equal(fetchCalls[1].init.bypassCustomProtocolHandlers, true);
+});
