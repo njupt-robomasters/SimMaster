@@ -9,6 +9,7 @@ import type { McuHilClient } from './McuHilClient';
 import type { SensorsClient } from './SensorsClient';
 import type { EngineConnection } from './EngineConnection';
 import type { ShellBridge } from './ShellBridge';
+import { onStandaloneWelcome } from './StandaloneEngineDiscovery';
 import type { NativeRenderClient } from './NativeRenderClient';
 import type { EngineDiagnostics } from './EngineDiagnostics';
 
@@ -37,6 +38,9 @@ export class EngineBindings {
     const store = useAppStore.getState();
     store.registerCommands({
       launchLocalEngine: () => this.desktop.launchLocalEngine(),
+      startStandaloneEngine: !this.context.shell.isElectron() && this.context.localEngine.clientKind === 'browser'
+        ? trustedClick => this.desktop.standalone.request('launch', trustedClick)
+        : undefined,
       switchToDesktop: () => this.desktop.switchToDesktop(),
       wakeupLocalEngine: () => this.desktop.wakeupLocalEngine(),
       reclaimFromDesktop: () => this.desktop.reclaimFromDesktop(),
@@ -139,6 +143,7 @@ export class EngineBindings {
           offlineLogger.updateEnvironment({ sessionMode: 'local-engine' });
           this.diagnostics.syncLogPolicyToEngine();
           if (snap.hostMode === 'standalone') {
+            onStandaloneWelcome(snap.protocolRegistered, snap.connectedPort);
             if (s.desktopHandoffState.status === 'requesting' || s.desktopHandoffState.status === 'not-installed-fallback') this.desktop.reclaimFromDesktop();
           }
           if (!this.wslListFetchedForConnection) {
@@ -336,7 +341,7 @@ export class EngineBindings {
     this.sensors.sensorConfigSeq = { serial: 0, camera: 0, mid360: 0 };
     useAppStore.getState().clearSensorsPending();
     this.connection.clearRetryTimer();
-    this.desktop.clearHandoffTimeoutTimer();
+    this.desktop.standalone.cancel();
     this.hil.clearMcuConfigDebounceTimer();
     for (const cancel of Array.from(this.connection.activeEnsureCancels)) {
       cancel();

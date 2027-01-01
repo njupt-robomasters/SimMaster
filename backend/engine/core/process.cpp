@@ -27,7 +27,8 @@ struct Handle {
     void close() { if (h) CloseHandle(std::exchange(h, nullptr)); }
     ~Handle() { close(); }
 };
-std::wstring quoted(const std::wstring &word) {
+} // namespace
+std::wstring quoteWindowsArg(const std::wstring &word) {
     // wsl.exe parses the raw command line, including quotes around switches.
     if (!word.empty() && word.find_first_of(L" \t\n\v\"") == word.npos) return word;
     std::wstring result = L"\"";
@@ -40,6 +41,7 @@ std::wstring quoted(const std::wstring &word) {
     }
     return result.append(backslashes * 2, '\\') + L'"';
 }
+namespace {
 std::wstring environment(const Child::Env &extra) {
     std::map<std::wstring, std::wstring> values;
     LPWCH env = GetEnvironmentStringsW();
@@ -117,8 +119,8 @@ Child::Child(const fs::path &executable, const Strings &args, const Env &extra, 
     info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
     if (!SetInformationJobObject(native->job.h, JobObjectExtendedLimitInformation, &info, sizeof(info)))
         throw std::runtime_error("Cannot initialize child job");
-    std::wstring command = quoted(executable.wstring());
-    for (auto &arg : args) command += L' ' + quoted(pathOf(arg).wstring());
+    std::wstring command = quoteWindowsArg(executable.wstring());
+    for (auto &arg : args) command += L' ' + quoteWindowsArg(pathOf(arg).wstring());
     auto env = environment(extra);
     STARTUPINFOW start{};
     start.cb = sizeof(start);

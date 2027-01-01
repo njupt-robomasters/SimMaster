@@ -99,17 +99,19 @@ MQTT Keep Alive 为 12 秒。就绪后静默 1.5 秒发一次 `PINGREQ`，满 3 
 
 ## 4. 本地引擎通信协议（`SimMaster.Engine` WS，默认回环 `127.0.0.1:18740`）
 - 协议定义：`web/src/contracts/LocalEngineProtocol.ts` 与 `backend/engine/server/session.cpp` 双端强同步。
-- 独立版默认只绑定 `127.0.0.1:18740`，占用时顺延到 18744。桌面内置版用 `--port 0 --session-token <随机 32 字节十六进制>`，凭证和端口只在主窗口 IPC 传递，禁止扫描独立版。
-- 本机状态页 `GET /` 与探针 `GET /health`。`https://simmaster.app`、`https://preview.simmaster.app`、`https://canary.simmaster.app`、`https://simmaster.pages.dev` 及 `.simmaster.pages.dev` 所有默认 HTTPS 端口子域名、显式私有来源 `--allow-origin` 和本机页面可带 `X-SimMaster-Client: 1` 请求 `POST /v1/session`。仅有效 Origin 回显 CORS/PNA。浏览器 WS 子协议为 `simmaster` 和 `auth.<token>`，握手 `engine.hello.token` 同源校验。打包的 Electron 仅在私有端点允许精确的 `file://` 或 `null` 来源，仍须验证凭证。原生工具可用 Bearer。禁止凭证进 URL、日志、持久化或诊断包。
-- 独立版由本机主控经 `POST /v1/lan` 或操作者经 `--allow-lan` 开启调试。网卡监听使用独立随机口令，只有本机主控能读取口令，本机跟随者仍能紧急关闭。关闭时移除外部监听、断开跨机连接、撤销配对。OpenOCD 与 USB/IP 在已配对来源上转发实际运行的端口。MID-360 定向发送给配对端。无 mDNS 或静态站。跨机明文调试限可信网络。
-- 无 WS 和活跃外设连续 30 秒后退出。测试可用 `--idle-timeout-ms` 缩短期限。`--ephemeral-sensors` 令 USB/IP 和雷达使用回环随机端口并保留本机挂载，显式开启配对也只开第二个回环随机端口。`--loopback-only` 另外关闭自动挂载与 LAN。`--keep-alive` 与内置版常驻。独立目录锁在进程退出时释放。
+- [独立版](../engine-cli.md)默认绑定 `127.0.0.1:18740`，占用时顺延到 18744。`serve --port` 可指定端口、范围或临时端口 0。网页只在本机认证成功后记住自定义端口。桌面内置版用 `--port 0 --session-token <随机 32 字节十六进制>`，凭证和端口只在主窗口 IPC 传递，禁止扫描独立版。
+- 显式 `serve` 和桌面内嵌启动禁止注册协议或打开网页。双击独立版登记当前路径、启动并打开固定网页版。网页仅经用户发起的本机连接请求调用 `simmaster-engine://launch`，拒绝附带参数或其他地址。协议启动不重复注册、开网页或开启局域网。
+- 独立版 `configure` 只持久化端口、空闲时间、网卡范围及自动挂载选项。`--port 0`、`--loopback-only`、`--headless`、内嵌与隔离测试模式忽略持久配置。
+- 本机状态页 `GET /` 与探针 `GET /health`。`https://simmaster.app`、`https://preview.simmaster.app`、`https://canary.simmaster.app`、`https://simmaster.pages.dev` 及 `.simmaster.pages.dev` 所有默认 HTTPS 端口子域名、显式私有来源 `--allow-origin` 和本机页面可带 `X-SimMaster-Client: 1` 请求 `POST /v1/session`。仅本机独立版返回 `token`、`engineApiVersion=2` 和 `protocolRegistered`。仅有效 Origin 回显 CORS/PNA。浏览器 WS 子协议为 `simmaster` 和 `auth.<token>`，握手 `engine.hello.token` 同源校验。打包的 Electron 仅在私有端点允许精确的 `file://` 或 `null` 来源，仍须验证凭证。原生工具可用 Bearer。禁止凭证进 URL、日志、持久化或诊断包。
+- 独立版由本机主控经 `POST /v1/lan` 或操作者经 `--allow-lan` 开启调试。回环入口始终保留。非回环 `--listen` 必须同时指定 `--allow-lan`，IPv4 或 CIDR 选择本机网卡。网卡监听使用独立随机口令，只有本机主控能读取口令，本机跟随者仍能紧急关闭。关闭时移除外部监听、断开跨机连接、撤销配对。OpenOCD 与 USB/IP 在已配对来源上转发实际运行的端口。MID-360 定向发送给配对端。无 mDNS 或静态站。跨机明文调试限可信网络。
+- 默认无 WS 和活跃外设连续 30 秒后退出。测试可用 `--idle-timeout-ms` 缩短期限。`--ephemeral-sensors` 令 USB/IP 和雷达使用回环随机端口并保留本机挂载，显式开启配对也只开第二个回环随机端口。`--loopback-only` 另外关闭自动挂载与 LAN。`--keep-alive` 与内置版常驻。独立目录锁在进程退出时释放。
 - **单一操作权租约**：引擎仅允许一个 `ActiveControllerClientId` 写入控制与配置；其余连入客户端处于只读跟随态，可发送 `control.takeover` 原子接管并立即获发完整现场快照，接管期间 MCU/WSL/联机不断开。
 - `engine.welcome` 含 `hostMode`、`engineApiVersion`、`assetsLocal`、`assetsOverridden` 与连接级 `assetSession`。接管后重新确认资产选择。原生会话经 [Render Protocol v2](../../proto/render-v2.md) 的 `/render` 建立，仅回显 `simmaster-render-v2`。原生进程仅接收场景与相机数据，HUD 由前端绘制。
 - 未启用原生渲染时，Three.js 副相机发送 `SMIC`。32 字节小端头包含 magic `0x534D4943`、codec `1=MJPEG/3=RGBA/4=BayerRG8`、width、height、timestampNs uint64、seq uint32、payloadLen uint32。编码 2 保留。
 - 原生渲染的副相机使用会话专属 SHM，独立节拍读取最新 1 kHz 位姿，不重发旧采样。主副共用场地、道具、阴影、反射、光追与画质。曝光、外参、FOV、泛光和调试层可独立。仅 `cameraLiveSettings.streaming === true` 时采集。
 - `cameraLatencyMs` 和 `imuLatencyMs` 以同一单调时钟从采样计至 USB/IP 发送完成，取最近一秒有效样本均值。`imageImuDeltaMs` 为图像均值减串口均值。缺测返回 `null`。
 - MID-360 由 C++ 独立线程使用 MuJoCo 场地与动态位姿采样，10 Hz 点云与 200 Hz IMU 经 UDP 发送，保留外部 `SMLD` 输入。
-- 平台名为 `windows-x64`、`linux-x64`、`macos-arm64`。`tools/<tool>/<platform>/` 与 `build/<module>/<platform>/` 隔离。`build/engine/<platform>/engine/` 直接成包并原样嵌入桌面资源根。辅助脚本仅位于引擎相对路径 `runtime/scripts/usbip_attach.py`。
+- 平台名为 `windows-x64`、`linux-x64`、`macos-arm64`。`tools/<tool>/<platform>/` 与 `build/<module>/<platform>/` 隔离。`build/engine/<platform>/engine/` 直接成包并原样嵌入桌面资源根。挂载与诊断集成于引擎内，运行时不依赖 Python 或随包外置脚本。macOS 同时保留命令行二进制和 `SimMaster Engine.app`。
 - 独立引擎和桌面端各自使用可执行文件同级 `user_data/`。Electron 启动前将用户数据、会话、日志与缓存定位到此目录。macOS 使用 `.app` 外部同级，遇只读目录按发布版本落到 `~/Library/Application Support/SimMaster/<version>/`。`--config-dir` 可覆盖。
 
 - 本机 MCU 在 `mcu.startHil` 请求 `poseShmVersion: 1`。可用时 `mcu.hilStatus.poseShm` 返回会话名、版本和 `SyncJoints` 顺序。无映射时沿用 `mcu.hilPose`。示波器、功率、击发和自绘事件始终由 WS 驱动。

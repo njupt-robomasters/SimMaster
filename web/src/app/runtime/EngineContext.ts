@@ -25,8 +25,11 @@ function defaultTriggerProtocolUri(uri: string): void {
   anchor.href = uri;
   anchor.style.display = 'none';
   document.body.appendChild(anchor);
-  anchor.click();
-  document.body.removeChild(anchor);
+  try {
+    anchor.click();
+  } finally {
+    anchor.remove();
+  }
 }
 
 export type McuStartPose = { position: Vec3Tuple; yawRad: number };

@@ -4,9 +4,9 @@
 
 ## 关键入口文件
 - `ci-check.mjs`：本地与 GitHub Actions 共用的 CI 门禁编排器，支持 `web`/`engine`/`render`/`all` 档位、`--fast`、`--with-render` 与 `--only`。Web 已通过 tsc 时复用结果直接运行 Vite。
-- `doctor.mjs`：只读工具链体检脚本（`./SimMaster.sh doctor` / `.\SimMaster.ps1 doctor`），报告 Node/pnpm/C++20/QEMU/MuJoCo/Python/CMake 与当前机器可开发范围。
+- `doctor.mjs` 供根启动器 `doctor` 检查 Node/pnpm/C++20/QEMU/MuJoCo/CMake 与可开发范围。外设自检用 `SimMaster.Engine doctor`。
 - `gen-proto.mjs`：由 `proto/*.proto` 生成前端运行时描述符 `web/src/contracts/proto-descriptor.json`（`pnpm run proto:gen`）。
-- `assets/build-assets.mjs`、`assets/asset-pipeline.config.json`、`assets/webp_worker.py`：声明式共享资产压缩管线（Meshopt 14-bit + WebP，合并可选 `assets/nir905-materials.json` 标定，强制单文件 `< 25 MiB` 并生成 SHA-256 `assets/manifest.json`）。
+- `assets/build-assets.mjs`、`assets/asset-pipeline.config.json`、`assets/asset-media.mjs`：声明式共享资产压缩管线（Meshopt 14-bit + sharp WebP，合并可选 `assets/nir905-materials.json` 标定，强制单文件 `< 25 MiB` 并生成 SHA-256 `assets/manifest.json`）。
 - `build-engine.mjs`：按 RID 隔离构建、测试与发布 `SimMaster.Engine` 至 `build/engine/<rid>/engine/`，并可选联动原生 `render` 构建。
 - `native-toolchain.mjs` 供 Engine、render 和 doctor 复用平台、编译器与缓存探测。`render-staging.mjs` 按平台校验成品格式和权限。
 - `build-render.mjs`：跨平台 CMake/Ninja 原生 C++17 `render`（`backend/render/CMakeLists.txt`）构建编排器，按 `windows-x64`（D3D12）/ `linux-x64`（Vulkan）/ `macos-arm64`（Metal）输出至 `build/render/<rid>/`，`--test` 同步运行 CTest。
@@ -15,7 +15,7 @@
 - `bench-mcu.mjs` 与 `verify-mcu-*.mjs` 使用独立进程、临时配置和回环端口。本机基准通过生产 WS、USB/IP 和示波器访问真机固件。详见 [HIL 验收](../docs/specs/MCU-BENCHMARK.md)。
 - `package-desktop.mjs` 暂存至 `build/desktop/<platform>/`。CI 使用 `--require-built` 校验并复用已构建 Web 和运行时，叠加 `--web-only --skip-zip` 生成 Pages 目录。
 - `engine-deps.mjs` 验证原生依赖。`engine-startup.mjs` 统一启动回环测试引擎。`engine-contract.mjs`、`engine-hil.mjs`、`engine-usb.mjs` 与 `engine-lidar.mjs` 验证可执行文件的协议。
-- `release-archive.mjs` 统一版本、ZIP、校验清单与解压目录，`stamp-pe.py` 校验 Windows PE 的图标和版本。
+- `release-archive.mjs` 统一版本、ZIP、校验清单与解压目录，`stamp-pe.mjs` 写入并校验 Windows PE 的图标和版本。
 - `package-engine.mjs --rid <rid> --version <ver>` 复用完整 Engine、render、QEMU 产物，生成 `SimMaster-Engine-<ver>-<rid>.zip`。`verify-engine-package.mjs` 解压到含中文和空格的临时路径冷启动验收。
 - 桌面包 `SimMaster-Desktop-<ver>-<rid>.zip`、网页包 `SimMaster-Web-<ver>.zip` 和引擎包共用 `release/unpacked/` 与 `release/dist/`，按文件摘要比对同源引擎。ZIP 用 DEFLATE 6，`assets/audio/` 原样存储。
 - `star-e2e/run.mjs` 在回环服驱动独立浏览器，切图与引擎场景显式传参。见[实测矩阵](../docs/specs/E2E-VERIFICATION-MATRIX.md)和[双口径弹道、开火许可及六席同步检查](combat/README.md)。
@@ -33,8 +33,8 @@
 ## 契约与不变量
 - 顶层入口 `SimMaster.ps1` 与 `SimMaster.sh` 必须保持子命令、位置参数（`setup` / `build` / `test` / `ci` / `doctor`）及菜单编号 1:1 行为一致，变更须同步更新双方并跑过 `__tests__/launcher-naming.test.mjs`。
 - `setup` 为纯 CLI 命令，无参数时仅打印使用引导并退出，不做交互式安装，也不擅自默认装全量工具链。
-- `package-desktop.mjs` 在发布前检查仓库构建脚本零泄漏。OpenOCD 脚本与运行时所需的 `usbip_attach.py` 随包保留。
+- 桌面、引擎、Web 在打包前和 CI 验包时拒绝 Python 与外置辅助脚本。保留 OpenOCD 配置。USB/IP 与外设自检由原生引擎处理。
 
 ## 依赖边界
-- **运行环境**：Node.js 22+（ESM）、Python 3.10+（Pillow 用于 `assets/webp_worker.py` / 拼图）、C++20、CMake 和 Ninja。
+- 使用 Node.js 22+（ESM）、C++20、CMake、Ninja。资产生成、引擎和 render 构建及打包无需 Python。上游 QEMU 编译、CI 离线验包与可选拼图仍需 Python。
 - **禁止被引用**：`web/`、`desktop/`、`backend/` 生产代码不得导入本目录任何文件。

@@ -9,6 +9,13 @@ using Socket = Tcp::socket;
 using Listener = Tcp::acceptor;
 using Address = asio::ip::address_v4;
 inline Address loopback() { return Address::loopback(); }
+// Winsock accepts shorthand such as 1.2.3. Keep all user-facing IPv4 inputs canonical.
+inline Address parseIpv4(const string &text, const char *message) {
+    asio::error_code error;
+    const auto address = asio::ip::make_address_v4(text, error);
+    require(!error && address.to_string() == text, message);
+    return address;
+}
 asio::io_context &io();
 void listen(Listener &acceptor, uint16_t port = 0, Address address = loopback());
 Socket acceptUntil(Listener &acceptor, Clock::time_point deadline, const std::function<bool()> &alive);

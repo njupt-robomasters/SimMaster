@@ -68,6 +68,8 @@ export interface UserPreferencesV1 extends UserPreferencesPatch {
 
 export interface UserPreferencesPatch {
   roomName?: string;
+  engineProtocolRegistered?: boolean;
+  engineLoopbackPort?: number;
   renderQuality?: Partial<RenderQualityConfig>;
   mobileRenderQuality?: Partial<RenderQualityConfig>;
   activeRenderBackendId?: RenderBackendId;
@@ -135,6 +137,8 @@ export function patchUserPreferences(
       : current.activeRenderBackendId !== undefined
         ? { activeRenderBackendId: current.activeRenderBackendId }
         : {}),
+    engineProtocolRegistered: patch.engineProtocolRegistered ?? current.engineProtocolRegistered,
+    engineLoopbackPort: patch.engineLoopbackPort ?? current.engineLoopbackPort,
     ...(current.keyBindings || patch.keyBindings
       ? { keyBindings: { ...current.keyBindings, ...patch.keyBindings } }
       : {}),

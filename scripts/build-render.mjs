@@ -226,6 +226,7 @@ function buildCmakeConfigureArgs(opts, toolchain, cachedDepsOverrides) {
     '-G',
     toolchain.generator,
     '-DCMAKE_WARN_DEPRECATED=OFF',
+    `-DNODE_EXECUTABLE:FILEPATH=${toCmakePath(process.execPath)}`,
     `-DBUILD_TESTING=${opts.test ? 'ON' : 'OFF'}`,
     `-DRENDER_CACHE_ROOT=${toCmakePath(opts.cacheRoot)}`,
   ];

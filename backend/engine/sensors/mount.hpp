@@ -1,12 +1,13 @@
 #pragma once
 #include "usb.hpp"
+#include "usbip_cli.hpp"
 
 namespace sm {
 class Mounts {
     const Options &opts;
     Log &log;
     std::unique_ptr<Child> keepAlive;
-    struct Mount { string distro; int port = -1; Strings nodes; };
+    struct Mount { string distro; int port = -1; string id; Strings nodes; };
     std::array<Mount,3> mounts;
     Json helper(const string &distro, Strings args, UsbServer *server, bool closing = false);
 public:
@@ -19,7 +20,4 @@ public:
     void detach(int bus, bool closing = false);
     const Strings &nodes(int bus) const { return mounts[bus].nodes; }
 };
-#ifdef _WIN32
-fs::path wsl();
-#endif
 } // namespace sm

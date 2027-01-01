@@ -1,6 +1,7 @@
-import { AlertCircle, ChevronDown, Download, Loader2, RotateCw } from 'lucide-react';
+import { AlertCircle, ChevronDown, Download, Loader2, Play, RotateCw } from 'lucide-react';
 import { useState } from 'react';
 import { useEnginePairing } from '@/app/runtime/useEngineNetwork';
+import { LOCAL_ENGINE_DEFAULT_PORT } from '@/contracts';
 import { useI18n } from '@/i18n';
 import { useAppStore } from '@/store';
 
@@ -21,8 +22,10 @@ export function EngineConnectionPanel({
 }: EngineConnectionPanelProps) {
   const { t } = useI18n();
   const switchToDesktop = useAppStore(s => s.commands.switchToDesktop);
+  const startEngine = useAppStore(s => s.commands.startStandaloneEngine);
+  const launchFailed = useAppStore(s => s.desktopHandoffState.reason === 'engine-launch-failed');
   const [manual, setManual] = useState(false);
-  const { address, code, setAddress, setCode, phase, connect, clear } = useEnginePairing();
+  const { address, code, setAddress, setCode, phase, connect, clear, canConnect, local } = useEnginePairing();
   const busy = phase === 'connecting';
 
   return (
@@ -31,6 +34,17 @@ export function EngineConnectionPanel({
         <AlertCircle className="size-5 text-[#F4A261]" />
         {t('web.engine.notDetected')}
       </h2>
+      {startEngine && (
+        <div className="space-y-2">
+          <button type="button" data-handoff-action="launch-engine" disabled={manual || busy}
+            onClick={event => { void startEngine(event.isTrusted); }}
+            className={`${button} w-full bg-[#00B4D8] hover:bg-[#38C8E8] text-[#051018] font-semibold`}>
+            <Play className="size-3.5" />
+            {t('web.engine.launch')}
+          </button>
+          {launchFailed && <p role="status" className="text-xs text-[#FFD0A3]">{t('web.engine.launchHelp')}</p>}
+        </div>
+      )}
       <div className="grid gap-2.5 min-[400px]:grid-cols-2">
         <a href={downloadUrl + '#:~:text=SimMaster-Engine-'} target="_blank" rel="noopener noreferrer"
           data-handoff-action="download-engine"
@@ -60,25 +74,31 @@ export function EngineConnectionPanel({
             onSubmit={e => { e.preventDefault(); void connect(); }}>
             <label className="block space-y-1 text-xs text-[#BCD1E9]">
               <span>{t('web.engine.address')}</span>
-              <input className={field} type="text" autoComplete="off" spellCheck={false} placeholder="IP:port"
+              <input className={field} type="text" autoComplete="off" spellCheck={false} placeholder={`127.0.0.1:${LOCAL_ENGINE_DEFAULT_PORT}`}
                 data-engine-address value={address} required disabled={busy}
                 onChange={e => setAddress(e.currentTarget.value)} />
             </label>
-            <label className="block space-y-1 text-xs text-[#BCD1E9]">
-              <span>{t('web.engine.pairingCode')}</span>
-              <input className={field} type="password" autoComplete="off" data-engine-pairing-code
-                value={code} required disabled={busy} onChange={e => setCode(e.currentTarget.value)} />
-            </label>
+            {!local && (
+              <label className="block space-y-1 text-xs text-[#BCD1E9]">
+                <span>{t('web.engine.pairingCode')}</span>
+                <input className={field} type="password" autoComplete="off" data-engine-pairing-code
+                  value={code} required disabled={busy} onChange={e => setCode(e.currentTarget.value)} />
+              </label>
+            )}
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-[11px] text-[#9BB0C9]">{t('web.engine.trustedLan')}</span>
+              <span className="text-[11px] text-[#9BB0C9]">{t(local ? 'web.engine.local' : 'web.engine.trustedLan')}</span>
               <button type="submit" data-handoff-action="connect"
-                disabled={busy || !address.trim() || !code.trim()}
+                disabled={busy || !canConnect}
                 className={`${button} ml-auto bg-[#009EC0] hover:bg-[#14C1E6] text-[#051018] font-semibold`}>
                 {busy && <Loader2 className="size-3.5 animate-spin" />}
                 {busy ? t('web.engine.connecting') : t('web.engine.connect')}
               </button>
             </div>
-            {phase === 'failed' && <p role="alert" className="text-xs text-[#FF947B]">{t('web.engine.pairingFailed')}</p>}
+            {phase === 'failed' && (
+              <p role="alert" className="text-xs text-[#FF947B]">
+                {t(local ? 'web.engine.localFailed' : 'web.engine.pairingFailed')}
+              </p>
+            )}
           </form>
         )}
       </div>
