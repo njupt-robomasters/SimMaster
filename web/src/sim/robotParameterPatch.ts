@@ -7,7 +7,7 @@ const NUMERIC_SETTINGS = [
   'directControlSpinAccelRadS2', 'jumpHeightM', 'wheelFriction', 'directControlFireRateHz',
   'dispersionDistanceM', 'autoAimFovDeg',
 ] as const;
-const SWITCH_SETTINGS = ['superCapEnabled', 'chassisUnlimitedPower', 'directControlHeatProtectionEnabled'] as const;
+const SWITCH_SETTINGS = ['superCapEnabled', 'directControlHeatProtectionEnabled'] as const;
 
 /** Editable local settings are explicit. Adding telemetry to RobotParameters never grants write access. */
 type EditableSetting = typeof NUMERIC_SETTINGS[number] | typeof SWITCH_SETTINGS[number] | 'autoAimMode';
@@ -28,11 +28,10 @@ export function robotParameterPatch(input: RobotParameterPatch, ammoType: keyof 
   if (patch.autoAimMode === 'off' || patch.autoAimMode === 'enemy' || patch.autoAimMode === 'both') {
     simulation.autoAimMode = patch.autoAimMode;
   }
-  const { wheelFriction, chassisUnlimitedPower, superCapEnabled, dispersionDistanceM } = simulation;
+  const { wheelFriction, superCapEnabled, dispersionDistanceM } = simulation;
   const muzzleSpeedRangeMps = simulation[LAUNCHER_FIELDS[ammoType].range];
   const electrical = {
     ...(wheelFriction !== undefined && { wheelFriction }),
-    ...(chassisUnlimitedPower !== undefined && { chassisUnlimitedPower }),
     ...(superCapEnabled !== undefined && { superCapEnabled }),
     ...(muzzleSpeedRangeMps !== undefined && { muzzleSpeedRangeMps }),
     ...(dispersionDistanceM !== undefined && { ballisticDispersionDistM: dispersionDistanceM }),

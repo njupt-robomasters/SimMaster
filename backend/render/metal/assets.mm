@@ -1,4 +1,6 @@
 #include "assets.hpp"
+#include "floor_print_geometry.hpp"
+#include <CommonCrypto/CommonDigest.h>
 #include "robot_manifest.hpp"
 #include "robot_rubber.hpp"
 #include "logger.hpp"
@@ -80,6 +82,8 @@ struct Loader {
     std::map<const cgltf_image *, id<MTLTexture>> textures;
     std::map<std::string, Draw> deckMaterials;
     json::Value profile, materials, deck;
+    bool exactIndexMatch = false;
+    std::vector<FloorPrintPatchBounds> deckBounds;
     std::map<std::string, std::array<float, 3>> pivots;
     bool outpost = false;
 
@@ -217,19 +221,29 @@ struct Loader {
                 }
             }
             d.first = uint32_t(indices.size());
-            const auto &remove = field(field(deck, "remove"), p.material && p.material->name ? p.material->name : "").asArray();
+            const std::string material = p.material && p.material->name ? p.material->name : "";
+            const auto &remove = field(field(deck, "remove"), material.c_str()).asArray();
             size_t range = 0;
-            for (size_t k = 0; k < p.indices->count; ++k) {
-                while (range < remove.size()) {
-                    const auto &pair = remove[range].asArray();
-                    if (pair.size() != 2) throw std::runtime_error("Invalid deck range");
-                    if (k / 3 < size_t(pair[0].asInt() + pair[1].asInt())) break;
-                    ++range;
+            for (size_t k = 0; k + 2 < p.indices->count; k += 3) {
+                if (exactIndexMatch) {
+                    while (range < remove.size()) {
+                        const auto &pair = remove[range].asArray();
+                        if (pair.size() != 2) throw std::runtime_error("Invalid deck range");
+                        if (k / 3 < size_t(pair[0].asInt() + pair[1].asInt())) break;
+                        ++range;
+                    }
+                    if (range < remove.size() && k / 3 >= size_t(remove[range].asArray()[0].asInt())) continue;
                 }
-                if (range < remove.size() && k / 3 >= size_t(remove[range].asArray()[0].asInt())) continue;
-                auto idx = cgltf_accessor_read_index(p.indices, k);
-                if (idx >= pos->count) throw std::runtime_error("Invalid GLB index");
-                indices.push_back(uint32_t(base + idx));
+                uint32_t face[3];
+                for (size_t j = 0; j < 3; ++j) {
+                    const auto idx = cgltf_accessor_read_index(p.indices, k + j);
+                    if (idx >= pos->count) throw std::runtime_error("Invalid GLB index");
+                    face[j] = uint32_t(base + idx);
+                }
+                if (!exactIndexMatch && !remove.empty() && (material == "Floor markings white" ||
+                    overlapsFloorPrint(deckBounds, vertices[face[0]].position,
+                        vertices[face[1]].position, vertices[face[2]].position))) continue;
+                indices.insert(indices.end(), face, face + 3);
             }
             d.count = uint32_t(indices.size()) - d.first;
             if (!d.count) continue;
@@ -297,6 +311,24 @@ struct Loader {
             throw std::runtime_error("Cannot parse " + file.string());
         std::unique_ptr<cgltf_data, decltype(&cgltf_free)> guard(parsed, cgltf_free);
         requireEmbeddedGeometry(parsed);
+        if (!deck.isNull()) {
+            if (!parsed->bin || !parsed->file_data) throw std::runtime_error("Missing field geometry");
+            const auto size = static_cast<const char *>(parsed->bin) - static_cast<const char *>(parsed->file_data)
+                            + parsed->bin_size;
+            unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+            CC_SHA256(parsed->file_data, CC_LONG(size), digest);
+            constexpr char hex[] = "0123456789abcdef";
+            std::string hash;
+            for (const auto byte : digest) {
+                hash.push_back(hex[byte >> 4]);
+                hash.push_back(hex[byte & 15]);
+            }
+            exactIndexMatch = hash == field(deck, "field").asString();
+            if (!exactIndexMatch) {
+                for (const auto &patch : field(deck, "patches").asArray())
+                    deckBounds.push_back(floorPatchBounds(field(patch, "plane").asArray(), field(patch, "vertices").asArray()));
+            }
+        }
         if (cgltf_load_buffers(&options, parsed, file.c_str()) != cgltf_result_success)
             throw std::runtime_error("Cannot load " + file.string());
         decodeMeshoptBuffers(parsed);

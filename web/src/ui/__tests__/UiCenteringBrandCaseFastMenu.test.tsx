@@ -215,8 +215,9 @@ describe('2. Exact Mixed-Case Brand "SimMaster" Across All Sub-Pages & Static Sc
       menu.innerHTML = renderWithI18n(<MainMenuPanel />, language);
       const label = menu.querySelector('[data-brand-tagline]');
       expect(label?.textContent).toBe(tagline);
-      expect(label?.nextElementSibling?.querySelector('img[alt="SimMaster"]')?.getAttribute('src'))
+      expect(label?.previousElementSibling?.querySelector('img[alt="SimMaster"]')?.getAttribute('src'))
         .toBe('./assets/images/brand/wordmark-white.svg');
+      expect(label?.previousElementSibling?.querySelector('img[src$="luoma-logo-white.svg"]')).not.toBeNull();
       expect(label?.parentElement?.children).toHaveLength(2);
       expect(menu.querySelector('[data-brand-subtitle]')).toBeNull();
       expect(menu.textContent).not.toContain(subtitle);

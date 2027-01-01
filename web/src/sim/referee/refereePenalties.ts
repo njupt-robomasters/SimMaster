@@ -27,6 +27,7 @@ export function applyChassisOverpowerState(state: RefereeRuntimeState, robotId: 
   if (state.stage !== MATCH_STAGE.Preparation && state.stage !== MATCH_STAGE.InProgress) return false;
   const robot = state.robots.get(robotId);
   if (!robot || !isLivingCompetitor(robot) || robot.overpowerRemainingSeconds > 0) return false;
+  if (robot.chassisPowerWatts >= 65535) return false;
   robot.chassisCutSeconds = Math.max(robot.chassisCutSeconds, POWER_CUT_SECONDS);
   robot.overpowerRemainingSeconds = POWER_CUT_SECONDS;
   emitRefereeEvent(

@@ -34,3 +34,8 @@ export function validateJoin(join: JoinMsg, from: string, hostSid: string, guest
   if (!room.allow) return Reject.ROOM_LOCKED;
   return room.pwdHash === join.pwdHash ? Reject.NONE : Reject.WRONG_PASSWORD;
 }
+
+export function joinRejectionReason(code = 0) {
+  const reasons = ['入房失败', '房间已关闭加入', '房间密码错误', '已被房主移出房间', '身份验证失败', '房间版本不一致'];
+  return reasons[code] ?? reasons[0];
+}

@@ -38,7 +38,7 @@ export const SAMPLE_MEMBERS: RoomMemberView[] = [
     isAdmin: false,
     isOnline: true,
     isVerifiedIdentity: true,
-    connectionPath: 'direct',
+    connectionPath: 'ipv4',
     rttMs: 18,
     hasLocalEngine: false,
   },
@@ -94,7 +94,7 @@ export function assetDirectory(): Awaited<ReturnType<typeof assetManager.getAsse
   return {
     origin: 'https://sim.example.com',
     manifestUrl: 'https://sim.example.com/assets/manifest.json',
-    appVersion: '0.13.0',
+    appVersion: '0.1.0',
     generatedAtIso: '2026-01-01T00:00:00.000Z',
     storageBackend: 'indexeddb',
     folders: [

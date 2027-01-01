@@ -28,7 +28,6 @@ export class McuHilClient {
   private mcuSupplyVoltageV = DEFAULT_MCU_SUPPLY_VOLTAGE_V;
   private mcuBatteryResistanceMilliOhm = DEFAULT_MCU_BATTERY_RESISTANCE_MOHM;
   private mcuWheelFriction: number | null = null;
-  private mcuChassisUnlimitedPower = DEFAULT_ROBOT_PARAMETERS.chassisUnlimitedPower;
   private mcuSuperCapEnabled = DEFAULT_ROBOT_PARAMETERS.superCapEnabled;
   private mcuMuzzleSpeedRangeMps = DEFAULT_ROBOT_PARAMETERS.projectileSpeedRangeMps;
   private mcuBallisticDispersionDistM = DEFAULT_ROBOT_PARAMETERS.dispersionDistanceM;
@@ -61,7 +60,6 @@ export class McuHilClient {
       supplyVoltageV?: number;
       batteryResistanceMilliOhm?: number;
       wheelFriction?: number;
-      chassisUnlimitedPower?: boolean;
       superCapEnabled?: boolean;
       muzzleSpeedRangeMps?: number;
       ballisticDispersionDistM?: number;
@@ -92,13 +90,6 @@ export class McuHilClient {
         this.mcuWheelFriction = clamped;
         changed = true;
       }
-    }
-    if (
-      patch.chassisUnlimitedPower !== undefined &&
-      patch.chassisUnlimitedPower !== this.mcuChassisUnlimitedPower
-    ) {
-      this.mcuChassisUnlimitedPower = Boolean(patch.chassisUnlimitedPower);
-      changed = true;
     }
     if (
       patch.superCapEnabled !== undefined &&
@@ -140,7 +131,6 @@ export class McuHilClient {
         supplyVoltage: this.mcuSupplyVoltageV,
         batteryResistanceMilliOhm: this.mcuBatteryResistanceMilliOhm,
         ...(this.mcuWheelFriction !== null ? { wheelFriction: this.mcuWheelFriction } : {}),
-        chassisUnlimitedPower: this.mcuChassisUnlimitedPower,
         superCapEnabled: this.mcuSuperCapEnabled,
         muzzleSpeedRangeMps: this.mcuMuzzleSpeedRangeMps,
         ballisticDispersionDistM: this.mcuBallisticDispersionDistM,
@@ -270,7 +260,6 @@ export class McuHilClient {
         supplyVoltage: this.mcuSupplyVoltageV,
         batteryResistanceMilliOhm: this.mcuBatteryResistanceMilliOhm,
         ...(this.mcuWheelFriction !== null ? { wheelFriction: this.mcuWheelFriction } : {}),
-        chassisUnlimitedPower: this.mcuChassisUnlimitedPower,
         superCapEnabled: this.mcuSuperCapEnabled,
         muzzleSpeedRangeMps: this.mcuMuzzleSpeedRangeMps,
         ballisticDispersionDistM: this.mcuBallisticDispersionDistM,

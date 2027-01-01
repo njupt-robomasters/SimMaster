@@ -50,6 +50,7 @@ beforeEach(() => {
 afterEach(async () => {
   await view.unmount();
   expect(root.hasAttribute('data-mobile-arena')).toBe(false);
+  expect(root.hasAttribute('data-landscape-fallback')).toBe(false);
   vi.unstubAllGlobals();
   vi.clearAllMocks();
   for (const key of ['fullscreenEnabled', 'fullscreenElement', 'exitFullscreen']) Reflect.deleteProperty(document, key);
@@ -104,7 +105,8 @@ describe('Phone viewport and browser ownership', () => {
     await view.mount(<Screen />, 'en-US');
     const prompt = document.querySelector('[data-mobile-rotation]');
     expect(prompt?.textContent).toContain('Rotate your phone');
-    expect(prompt?.querySelector('button')).toBeNull();
+    await act(async () => prompt!.querySelector('button')!.click());
+    expect(root.hasAttribute('data-landscape-fallback')).toBe(true);
     resize(844, 390);
     expect(document.querySelector('[data-mobile-rotation]')).toBeNull();
   });
@@ -121,7 +123,8 @@ describe('Phone viewport and browser ownership', () => {
     await act(async () => button!.click());
     expect(requestFullscreen).toHaveBeenCalledTimes(1);
     expect(document.querySelector('[data-mobile-rotation] button')).toBeNull();
-    expect(document.querySelector('[data-mobile-rotation]')?.textContent).toContain('横屏');
+    expect(document.querySelector('[data-mobile-rotation]')).toBeNull();
+    expect(root.hasAttribute('data-landscape-fallback')).toBe(true);
     resize(844, 390);
     expect(document.querySelector('[data-mobile-rotation]')).toBeNull();
     expect(host.hasAttribute('inert')).toBe(true);
@@ -163,6 +166,9 @@ describe('Phone viewport and browser ownership', () => {
     expect(enter).not.toHaveBeenCalled();
     await act(async () => document.querySelector<HTMLButtonElement>('[data-mobile-rotation] button')!.click());
     expect(enter).toHaveBeenCalledTimes(1);
+    resize(1280, 720);
+    expect(isMobileArena()).toBe(true);
+    expect(root.hasAttribute('data-landscape-fallback')).toBe(false);
     expect(lock).toHaveBeenCalledTimes(2);
     resize(844, 390);
     expect(exit).not.toHaveBeenCalled();

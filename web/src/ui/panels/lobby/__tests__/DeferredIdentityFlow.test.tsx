@@ -117,7 +117,7 @@ const ENGINE_WELCOME_WITH_USER: EngineWelcomePayload = {
   protocolVersion: 1,
   engineApiVersion: 2,
   hostMode: 'standalone' as const,
-  engineVersion: '0.13.0',
+  engineVersion: '0.1.0',
   enginePid: 24680,
   osPlatform: 'windows',
   systemUserName: 'EngineOperator',
@@ -552,22 +552,11 @@ describe('Deferred Multiplayer Identity Flow', () => {
     await clickAsync(saveBtn);
     expect(createIdentitySpy).toHaveBeenCalledWith('LobbyPilot01');
     expect(useAppStore.getState().identity?.displayName).toBe('LobbyPilot01');
-    const lobbyUidEl = container.querySelector<HTMLElement>('[data-lobby-player-uid]');
-    const lobbyUidLabel = container.querySelector<HTMLElement>('[data-lobby-player-uid-label]');
-    expect(lobbyUidEl?.textContent).toBe('4829-1034-7261');
-    // UID uses bright cyan-blue (#7CE6FC, never green) and shares sm-mono + leading-none on same baseline as label
-    expect(lobbyUidEl?.className).toContain('text-[#7CE6FC]');
-    expect(lobbyUidEl?.className).not.toContain('text-[#36D97C]');
-    expect(lobbyUidEl?.className).toContain('sm-mono');
-    expect(lobbyUidEl?.className).toContain('leading-none');
-    expect(lobbyUidLabel?.className).toContain('sm-mono');
-    expect(lobbyUidLabel?.className).toContain('leading-none');
-
-    // Identity bar controls share unified h-[28px] row height
-    const lobbyUidPill = container.querySelector<HTMLElement>('[data-lobby-player-uid-pill]');
+    expect(container.textContent).not.toContain('4829-1034-7261');
+    await clickAsync(nickInput);
+    expect(document.querySelector('[data-member-uid-value]')?.textContent).toBe('4829-1034-7261');
     expect(nickInput?.className).toContain('h-[28px]');
     expect(saveBtn?.className).toContain('h-[28px]');
-    expect(lobbyUidPill?.className).toContain('h-[28px]');
 
     // Unified PageBreadcrumbBar renders exact mixed-case SimMaster eyebrow without uppercase or repeating 加入比赛 + clickable ← 返回
     const eyebrow = container.querySelector<HTMLElement>('[data-page-breadcrumb-eyebrow]');
@@ -803,7 +792,8 @@ describe('Join Match Room Row Cleanup & IdentityModal Polish (WT-39)', () => {
     expect(view.textContent).toContain('无法读取身份备份');
     expect(view.textContent).not.toContain('pilot.pem');
     expect(text.value.length).toBe(0);
-    expect(name.value).toBe('');
+    if (which === 'modal') expect(name.value).toBe('');
+    else expect(name).toBeNull();
     expect(submit.disabled).toBe(true);
 
     setInputValue(text, SAMPLE_PEM);
@@ -813,7 +803,8 @@ describe('Join Match Room Row Cleanup & IdentityModal Polish (WT-39)', () => {
     expect(submit.disabled).toBe(true);
     setInputValue(text, SAMPLE_PEM.replace('PemPilot', '刚粘贴'));
     await act(async () => { finishRead(SAMPLE_PEM); });
-    expect(name.value).toBe('刚粘贴');
+    if (which === 'modal') expect(name.value).toBe('刚粘贴');
+    else expect(name).toBeNull();
     expect(submit.disabled).toBe(false);
     expect(view.textContent).not.toContain('pilot.pem');
   });
@@ -836,23 +827,26 @@ describe('Join Match Room Row Cleanup & IdentityModal Polish (WT-39)', () => {
     const input = zone.querySelector('input[type=file]')!;
     Object.defineProperty(input, 'files', { value: [file] });
     await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })); });
-    expect(name.value).toBe(original.displayName);
+    if (which === 'modal') expect(name.value).toBe(original.displayName);
+    else expect(name).toBeNull();
     setInputValue(text, original.identityCode.replace(original.publicPlayerId, badUid));
     await clickAsync(submit);
     expect(view.textContent).toContain('UID 与私钥不匹配');
     expect(service.getIdentity()).toBeNull();
     setInputValue(text, original.identityCode.split('\n').slice(3).join('\n'));
-    expect(name.value).toBe('');
+    if (which === 'modal') expect(name.value).toBe('');
+    else expect(name).toBeNull();
     await clickAsync(submit);
     expect(view.textContent).toContain('备份标识');
     const drop = new Event('drop', { bubbles: true, cancelable: true });
     Object.defineProperty(drop, 'dataTransfer', { value: { files: [file] } });
     await act(async () => { zone.dispatchEvent(drop); });
-    expect(name.value).toBe(original.displayName);
-    setInputValue(name, modal ? '' : '新昵称');
+    if (which === 'modal') expect(name.value).toBe(original.displayName);
+    else expect(name).toBeNull();
+    if (modal) setInputValue(name, '');
     await clickAsync(submit);
     expect(service.getIdentity()?.publicPlayerId).toBe(original.publicPlayerId);
-    expect(useAppStore.getState().identity?.displayName).toBe(modal ? original.displayName : '新昵称');
+    expect(useAppStore.getState().identity?.displayName).toBe(original.displayName);
     expect(view.textContent).not.toContain(original.identityCode.split('\n')[4]);
     expect(view.textContent).not.toContain('UID 与私钥不匹配');
   });

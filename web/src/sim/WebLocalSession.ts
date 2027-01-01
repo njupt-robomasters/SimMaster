@@ -229,7 +229,9 @@ export class WebLocalSession implements ISimulationSession {
   }
 
   setCameraMode(mode: CameraMode): void {
+    const previous = this.view.camera.currentMode;
     this.view.setMode(mode);
+    if (mode === 3 || mode === 4 || (previous !== mode && (previous >= 3 || mode >= 3))) this.view.discardInput();
     if (!this.roster.isSpectator && mode !== 1 && mode !== 2) this.combat.releaseTracking();
   }
 
@@ -324,6 +326,7 @@ export class WebLocalSession implements ISimulationSession {
   }
 
   private resetControl(next?: ControlSource): void {
+    this.clock.resetLoad();
     this.drive.reset(next);
     this.view.discardInput();
     this.combat.resetControl();
@@ -432,7 +435,10 @@ export class WebLocalSession implements ISimulationSession {
     const tick = this.clock.tick(realDtSec, options?.measuredStepMs);
     const props = this.props.controller;
     const local = this.drive.step(tick, input, props, options?.remoteMotion);
-    if (options?.measuredStepMs === undefined) this.clock.recordStepDuration(local.measuredStepMs, tick.worldDtSec);
+    if (options?.measuredStepMs === undefined && !this.drive.isMcu) {
+      if (this.physics.isWasmReady()) this.clock.recordWorkerStep(local.measuredStepMs, this.physics.getWorkerStepTimeSec());
+      else this.clock.recordDirectStep(local.measuredStepMs, tick.worldDtSec);
+    }
     if (local.localOverpowerTripped) this.applyLocalChassisOverpower(localRobotId);
 
     this.match.advance(stage, tick.worldDtSec);

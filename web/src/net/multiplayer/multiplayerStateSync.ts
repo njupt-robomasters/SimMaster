@@ -1,3 +1,4 @@
+import { events } from './events';
 import { type DataChannelIndex, type RoomMemberView } from '@/contracts';
 import { identityService } from '@/identity/IdentityService';
 import { offlineLogger } from '@/logging';
@@ -19,14 +20,6 @@ import { evaluateSeatEligibility, initialRoom, type MultiplayerSnapshot, type Un
 import type { IRoomTransport } from '../IRoomTransport';
 import { CONNECT_TIMEOUT_MS } from '../netConstants';
 import { isPeerOnline } from '../SimpleRoomCore';
-
-function events<T extends unknown[]>() {
-  const listeners = new Set<(...args: T) => void>();
-  return {
-    subscribe(fn: (...args: T) => void) { listeners.add(fn); return () => { listeners.delete(fn); }; },
-    emit(...args: T) { for (const fn of listeners) fn(...args); },
-  };
-}
 
 /** Gameplay traffic after admission. The room manager owns the transport and authority decisions. */
 export abstract class MultiplayerStateSync {
@@ -69,6 +62,14 @@ export abstract class MultiplayerStateSync {
   abstract getConnectedPeerIds(): string[];
   protected abstract commit(patch?: Partial<MultiplayerSnapshot>, except?: string): void;
 
+  getAuthorityFence() {
+    const { epoch: authorityEpoch, metaRevision, arenaEpoch } = this.snapshot;
+    return { authorityEpoch, metaRevision, arenaEpoch };
+  }
+  protected welcome(uid: string) {
+    this.send({ welcome: { epoch: this.snapshot.epoch, roomMeta: this.meta(),
+      matchTick: this.tick ?? undefined, props: this.snapshot.propStates } }, [uid]);
+  }
   getSnapshot() { return this.snapshot; }
   getActiveIdentity() { return this.identity.getIdentity(); }
   getSelfPeerId() { return this.getActiveIdentity()?.publicPlayerId ?? ''; }
@@ -85,7 +86,6 @@ export abstract class MultiplayerStateSync {
   }
   protected member(uid = this.getSelfPeerId()) { return this.snapshot.members.find(m => m.uid === uid); }
   protected meta() { return this.roster.meta(this.snapshot, this.audio.epochFor(this.tick)); }
-
   protected update(patch: Partial<MultiplayerSnapshot>) {
     const prev = this.snapshot;
     const next = { ...prev, ...patch };

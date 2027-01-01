@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { qemuSourcePlan, sourceArchiveName } from '../build-qemu.mjs';
 import { changedPaths, classifyChanges, hasVerifiedPackages, resolveIncludeMacos, resolveJobs } from '../ci-path-filter.mjs';
 
 const selected = record => Object.keys(record).filter(name => record[name]);
@@ -25,6 +26,7 @@ for (const [label, paths, expected] of [
   ['MCU', ['backend/qemu-mcu/clock.c'], ['mcu', 'packages']],
   ['board', ['backend/engine/boards/mcu.board.json'], ['engine', 'mcu', 'packages']],
   ['MCU tooling', ['scripts/build-qemu.mjs'], ['mcu', 'packages']],
+  ['source archive', ['scripts/package-qemu-source.mjs'], ['web', 'mcu', 'packages']],
   ['protocol', ['proto/pose.proto'], ['web', 'engine', 'preview']],
   ['desktop', ['desktop/src/main.cjs'], ['web', 'packages']],
   ['native CLI checks', ['scripts/__tests__/engine-cli.test.mjs'], ['web', 'engine']],
@@ -76,10 +78,11 @@ test('only a complete unexpired batch from this repository’s successful PR CI 
   const makeArtifacts = platforms => {
     const list = [{ name: 'SimMaster-Web-' + version, size_in_bytes: 10 }];
     for (const rid of platforms) {
-      for (const kind of ['Desktop', 'Engine', 'QEMU-Source']) {
+      for (const kind of ['Desktop', 'Engine']) {
         list.push({ name: 'SimMaster-' + kind + '-' + version + '-' + rid, size_in_bytes: 10 });
       }
     }
+    list.push({ name: sourceArchiveName(qemuSourcePlan('linux-x64').id).slice(0, -4), size_in_bytes: 10 });
     return list;
   };
   const artifacts = makeArtifacts(['windows-x64', 'linux-x64']);
@@ -108,7 +111,7 @@ test('only a complete unexpired batch from this repository’s successful PR CI 
   assert.equal(await check({}, { expired: true }), false);
   for (const [index, file] of artifacts.entries()) {
     assert.equal(await check({}, {}, artifacts.filter(a => a !== file)), false, 'Missing ' + file.name);
-    for (const patch of [{ expired: true }, { size_in_bytes: 0 }, { name: file.name.replace(version, 'v1.0.0') }]) {
+    for (const patch of [{ expired: true }, { size_in_bytes: 0 }, { name: file.name.replace(/-[a-f0-9]{8}$/, '-invalid').replace(version, 'v1.0.0') }]) {
       const batch = artifacts.with(index, { ...file, ...patch });
       assert.equal(await check({}, {}, batch), false, 'Unusable ' + file.name);
     }

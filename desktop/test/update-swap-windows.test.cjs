@@ -21,7 +21,7 @@ test('generated Windows swap script executes end-to-end swap, backup, relaunch, 
 
     await fsp.mkdir(stagedDir, { recursive: true });
     // Old installed files
-    await fsp.writeFile(path.join(installDir, 'version.txt'), '0.13.0', 'utf8');
+    await fsp.writeFile(path.join(installDir, 'version.txt'), '0.1.0', 'utf8');
     await fsp.writeFile(path.join(installDir, 'obsolete-old.txt'), 'OLD', 'utf8');
     await fsp.writeFile(exePath, '@echo off\r\nexit /b 0\r\n', 'utf8');
 
@@ -39,7 +39,7 @@ test('generated Windows swap script executes end-to-end swap, backup, relaunch, 
       exePath,
       parentPid: 0, // no live parent to wait for
       platform: 'win32',
-      currentVersion: '0.13.0',
+      currentVersion: '0.1.0',
       tempDir: tmpDir,
       dryRun: true,
     });
@@ -60,11 +60,11 @@ test('generated Windows swap script executes end-to-end swap, backup, relaunch, 
     assert.equal(fs.existsSync(path.join(installDir, UPDATE_STAGING_DIRNAME)), false);
     assert.equal(
       await fsp.readFile(path.join(installDir, UPDATE_BACKUP_DIRNAME, 'version.txt'), 'utf8'),
-      '0.13.0',
+      '0.1.0',
     );
     assert.ok(fs.existsSync(markerFile), 'updated executable should have relaunched');
     const relaunchedArgs = (await fsp.readFile(markerFile, 'utf8')).trim();
-    assert.match(relaunchedArgs, /--updated-from=0\.13\.0/);
+    assert.match(relaunchedArgs, /--updated-from=0\.1\.0/);
 
     // Healthy startup cleanup removes .prev-backup
     const cleanup = await cleanupUpdateBackup(installDir);
@@ -122,7 +122,7 @@ test('generated Windows swap script mid-Step-2 rollback preserves unbacked-up in
       exePath,
       parentPid: 0,
       platform: 'win32',
-      currentVersion: '0.13.0',
+      currentVersion: '0.1.0',
       moveRetrySeconds: 1,
       tempDir: tmpDir,
       dryRun: true,
@@ -179,7 +179,7 @@ test('generated Windows swap script mid-Step-2 rollback preserves unbacked-up in
       exePath,
       parentPid: 0,
       platform: 'win32',
-      currentVersion: '0.13.0',
+      currentVersion: '0.1.0',
       tempDir: tmpDir,
       dryRun: true,
     });
@@ -222,7 +222,7 @@ test('generated Windows swap script Step-3 rollback merges into surviving direct
 
     // Existing installation with resources/app/version.txt and SimMaster.cmd
     await fsp.mkdir(path.join(installDir, 'resources', 'app'), { recursive: true });
-    await fsp.writeFile(path.join(installDir, 'resources', 'app', 'version.txt'), 'OLD-0.13.0', 'utf8');
+    await fsp.writeFile(path.join(installDir, 'resources', 'app', 'version.txt'), 'OLD-0.1.0', 'utf8');
     await fsp.writeFile(
       exePath,
       `@echo off\r\necho ROLLBACK_OK > "${rollbackMarker}"\r\nexit /b 0\r\n`,
@@ -268,7 +268,7 @@ test('generated Windows swap script Step-3 rollback merges into surviving direct
       exePath,
       parentPid: 0,
       platform: 'win32',
-      currentVersion: '0.13.0',
+      currentVersion: '0.1.0',
       moveRetrySeconds: 1,
       tempDir: tmpDir,
       dryRun: true,
@@ -302,7 +302,7 @@ test('generated Windows swap script Step-3 rollback merges into surviving direct
     // 1. Old resources/app/version.txt restored at exact path (NO resources/resources nesting!)
     assert.equal(
       await fsp.readFile(path.join(installDir, 'resources', 'app', 'version.txt'), 'utf8'),
-      'OLD-0.13.0',
+      'OLD-0.1.0',
     );
     assert.equal(
       fs.existsSync(path.join(installDir, 'resources', 'resources')),

@@ -39,6 +39,7 @@ markmap:
   - 无账号 Ed25519 PKCS#8 身份（`.pem` 头部校验 + 公钥派生 12 位 UID）
   - `UnifiedMultiplayerManager` 仅依赖 [ILobbyDirectory](../web/src/net/ILobbyDirectory.ts) 和 [IRoomTransport](../web/src/net/IRoomTransport.ts)，预留 Steam 大厅和 SDR 实现
   - `DumbMqttBus` 并行发布，逐节点验 SUBACK、独立退避重连。目录 `MqttLobbyDirectory` 与房内信令共三条话题，按版本路径隔离
+  - `NatTypeDetector` 复用大厅、入房与切网检测，在同一出口比对 STUN 映射，通过 Ch3 同步 NAT 类型。
   - `StarRtcTransport.ts` 实现星型连接，客机只连房主。`TurnCredentialResolver` 与大厅共享官方 TURN 预取，冷启动建连最多等 2 秒。原生 ICE 优先直连
   - `SimpleRoomCore` 按代次和已验顺位交接。管理器排除本机卡顿与入场加载，原房主恢复同步并进场后自动收回。断流、全信令丢失、建连三个超时统一在 [netConstants.ts](../web/src/net/netConstants.ts)
   - [网络层](../web/src/net/MODULE.md) 用 `wire/` 编解码协议，`engine/` 维护本机 WS 请求与流，`sync/` 处理比赛、战斗和运动快照。
@@ -82,7 +83,7 @@ markmap:
 
 ## 5. 唯一协议与共享资产 (`proto/`, `assets/`, `cad/`)
 - [战车分层](../scripts/assets/robot-layers.mjs)按实际目录生成车体 `robot_<profileId>` 和可选本机扩展 `robot-local:<profileId>`。车体保留真实关节、发射机构几何与传感器挂点。独立 CAD 导出默认仅车体，`--include-local` 附带本机扩展。
-- **Proto3 单源 (`proto/`)**：`common` / `room` / `match` / `combat` / `envelope`，握手强校验 `0.13.0`；`scripts/gen-proto.mjs` 同步生成 TS 描述符，本地引擎的 WS 契约见 `scripts/engine-contract.mjs`
+- **Proto3 单源 (`proto/`)**：`common` / `room` / `match` / `combat` / `envelope`，握手强校验构建版本；`scripts/gen-proto.mjs` 同步生成 TS 描述符，本地引擎的 WS 契约见 `scripts/engine-contract.mjs`
 - **共享压缩资产 (`assets/`)**：`scripts/assets/build-assets.mjs` 压制（Meshopt 14-bit + WebP，无损 `floor-print.png`，`audio/` 禁压缩，单文件 `≤ 25 MiB`，SHA-256 `manifest.json`）
 - **离线 CAD 管线 (`cad/`)**：Python + OCCT 从官方 2027 STEP（7V7 V1.1.0）生成 GLB / 小地图 / MJCF 碰撞体（`cad/raw/` 不入库）
 - **2027 装甲**：`cad/scripts/lib/armor.py` 从基地实体提取 `textures/armor-module.glb`，按 `scripts/assets/armor-2027.json` 生成 `textures/armor-matrix.png`。渲染端依 `mounts.armor` 挂载。场地屏面与命中判定共用 `web/src/sim/combat/armorMounts.json`。
@@ -95,11 +96,12 @@ markmap:
 - `build qemu` 只编译 `arm-softmmu`。上游缓存在 `tools/cache/qemu/`，输出到 `build/qemu/<rid>/`，配套源码归档按成品指纹校验
 - [工具脚本](../scripts/MODULE.md) 通过 `native-toolchain.mjs` 统一发现编译器、生成器与编译缓存，`render-staging.mjs` 校验平台二进制与可执行权限。
 - [ci.yml](../.github/workflows/ci.yml) 接收面向 `master` 或 `refactor/**` 基线的 PR、`master` 推送和手动验证。普通分支推送不自动构建。`scripts/ci-path-filter.mjs` 先按路径划分 Web、Engine、render 和 MCU，再计算打包依赖。`CI Gate` 汇总所选任务。
+- [站点统计](../functions/MODULE.md) 由 Pages 接收心跳，按加盐哈希汇总访客。独立的 SQLite Durable Object 维护会话和日活。
 - [_build-web.yml](../.github/workflows/_build-web.yml) 从 `scripts/ci-check.mjs` 选择类型、构建与核心单测，将已测 Web 产物与版本戳共享给预览和打包。[_preview-web.yml](../.github/workflows/_preview-web.yml) 在 Web 变更时部署 Cloudflare Pages，同仓 PR 原地更新短哈希链接，合入后部署 Pages `canary` 分支并刷新 `canary.simmaster.app`。
 - [_build-native.yml](../.github/workflows/_build-native.yml) 默认按 `windows-x64`、`linux-x64` 构建、测试并按需打包，`macos-arm64` 仅在显式指定时启用（仓库变量 `INCLUDE_MACOS=true`、PR 标签 `include-macos` 或手动 `workflow_dispatch`）。PR 预览包按路径或本次修订已有的 `package-preview` 标签生成。合入的 Git 树与已验收的同仓 PR 一致且验收记录有效时，跳过重复打包。
-- [release.yml](../.github/workflows/release.yml) 仅由 `v*` 标签触发独立洁净全量构建。默认核对 Web 与 Windows/Linux 共 7 份 ZIP（设 `INCLUDE_MACOS=true` 时核对含 macOS 共 10 份）及 `SHA256SUMS.txt`，发布 GitHub Release 后从该版 Web ZIP 部署 Pages。
+- [release.yml](../.github/workflows/release.yml) 仅由 `v*` 标签触发独立洁净全量构建。主版本默认发布 Web 与 Windows/Linux 共 5 份 ZIP（设 `INCLUDE_MACOS=true` 时含 macOS 共 7 份）及 `SHA256SUMS.txt`，随后从该版 Web ZIP 部署 Pages。
   - Web 一份 `SimMaster-Web-<ver>.zip`。
-  - 每个 RID 各三份 `SimMaster-Desktop-<ver>-<rid>.zip`、`SimMaster-Engine-<ver>-<rid>.zip`、`SimMaster-QEMU-Source-<ver>-<rid>.zip`。两种应用的 QEMU 声明与配套源码指纹必须一致。
+  - 每个 RID 各两份 `SimMaster-Desktop-<ver>-<rid>.zip`、`SimMaster-Engine-<ver>-<rid>.zip`。Linux 生成三平台共用的 `SimMaster-QEMU-Source-<sourceHash8>.zip`。发布前逐包比对 QEMU 声明与完整源码指纹，源码按指纹复用或上传到 `qemu-sources`，独立维护校验和。
   - 归档使用 `ZIP_DEFLATED` 级别 6，音频原样存储。桌面包的 `resources/engine/` 与独立包逐文件比对，独立引擎在含中文与空格的解压路径冷启动验收。
 
 ## 7. 架构规范与远期 RFC (`docs/`)

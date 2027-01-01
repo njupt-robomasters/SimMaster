@@ -1,6 +1,6 @@
 import type { RoomConnectionNotice } from '@/contracts/RoomRecovery';
 import type { MultiplayerSnapshot } from './multiplayer/roomShareAndDirectory';
-import { APP_VERSION } from './ProtoCodec';
+import { APP_VERSION, versionLabel } from './ProtoCodec';
 import { CONNECT_TIMEOUT_MS, HOST_LOST_MS, SIGNAL_OFFLINE_MS } from './netConstants';
 
 export interface ConnectionSample {
@@ -94,4 +94,4 @@ export function promotedHost(s: Authority, self: string, reason: Promotion, perm
 
 export const isPeerOnline = (open: boolean, lastRx: number, now: number) => open && now - lastRx < HOST_LOST_MS;
 
-export const versionMismatch = (version: string) => `房间版本 (v${version}) 与当前客户端 (v${APP_VERSION}) 不一致，无法加入`;
+export const versionMismatch = (version: string) => `房间版本 (${versionLabel(version)}) 与当前客户端 (${versionLabel(APP_VERSION)}) 不一致，无法加入`;

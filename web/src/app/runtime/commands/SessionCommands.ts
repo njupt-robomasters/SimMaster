@@ -1,4 +1,5 @@
 import type { CameraMode } from '@/contracts';
+import { isCameraModeAllowed } from '@/contracts/CameraPermissions';
 import { createLanguageTranslator } from '@/i18n';
 import { logUserAction } from '@/logging';
 import { isRobotSeatAvailableInArena } from '@/net/sync/ArenaMapCodec';
@@ -94,6 +95,7 @@ export function buildSessionCommands(
     // Official UX: enter arena in Spectator Broadcast overview (Mode 3) by default,
     // while preserving an explicitly requested valid combat seat (e.g. in-arena map switch).
     startSoloSession: (params) => {
+      useAppStore.getState().setCurrentRoom(null);
       const rules = useAppStore.getState().lobbyRules;
       const keepSeat =
         params.team !== 'spectator' &&
@@ -131,14 +133,14 @@ export function buildSessionCommands(
     selectCameraMode: (mode) => {
       const st = useAppStore.getState();
       const isSpectator = st.selectedTeam === 'spectator' || st.selectedRobotId <= 0;
-      if (isSpectator && (mode === 1 || mode === 2)) {
+      let hasSpectatorTarget = false;
+      if (isSpectator && mode <= 2) {
         const obsId = deps.session.getObservedRobotId();
         const snap = st.matchSnapshot ?? deps.session.getLatestMatchSnapshot();
-        const obsRobot = snap.robots.find((r) => r.robotId === obsId);
-        if (!obsRobot || !obsRobot.isOnline) {
-          return;
-        }
+        hasSpectatorTarget = obsId > 0 && snap.robots.some(r => r.robotId === obsId && r.isOnline) &&
+          !st.roomMembers.some(m => m.robotId === obsId && !m.isOnline);
       }
+      if (!isCameraModeAllowed(mode, { isSpectator, hasSpectatorTarget, allowExtraCameras: st.lobbyRules.allowExtraCameras })) return;
       const prevMode = deps.session.getCameraStateMachine().currentMode;
       deps.session.setCameraMode(mode);
       const nextMode = deps.session.getCameraStateMachine().currentMode;

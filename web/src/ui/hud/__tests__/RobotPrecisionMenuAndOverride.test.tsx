@@ -170,6 +170,19 @@ describe('RobotPrecisionRefereeMenu & Custom Performance Override HUD Hiding', (
     expect(action).toHaveBeenCalledTimes(1);
   });
 
+  it('selects unlimited power through the wattage input and commits the existing referee command once', () => {
+    const meta = getRosterForArena('rmuc2027_7v7', 'red').find(m => m.robotId === 3)!;
+    const action = vi.fn();
+    const menu = mount(<RobotPrecisionRefereeMenu ctxMenu={{ meta, pos: { left: 0, top: 0 } }}
+      onClose={() => {}} onRefereeAction={action} />);
+    const field = menu.querySelector<HTMLInputElement>('[data-param-input=ref-power-limit]')!;
+    expect(field.list?.options[0].value).toBe('65535');
+    act(() => field.focus());
+    act(() => setInputValue(field, '65535'));
+    act(() => field.blur());
+    expect(action).toHaveBeenCalledExactlyOnceWith('set_power_limit', 3, 65535);
+  });
+
   it('renders 5 direct numeric inputs with ZERO ± buttons, commits exact values via Enter / apply button without duplicate calls, and syncs live values', () => {
     const ref = new RefereeEngine2027('rmuc2027_7v7');
     const red3Meta = getRosterForArena('rmuc2027_7v7', 'red').find((m) => m.robotId === 3)!;

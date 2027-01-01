@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { Lock, RefreshCw, Users } from 'lucide-react';
 import type { RoomDirectoryEntry } from '@/contracts';
+import { NAT_LABELS } from '@/i18n/networkLabels';
 import { useI18n } from '@/i18n';
 import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
-import { APP_VERSION } from '@/net/ProtoCodec';
+import { natDetector } from '@/net/NatTypeDetector';
+import { APP_VERSION, versionLabel } from '@/net/ProtoCodec';
 import { useAppStore } from '@/store';
 import { ChamferPanel, TacticalButton } from '@/ui/common';
 import { formatArenaBadge } from '../lobbyBadges';
@@ -120,6 +122,8 @@ function RoomRow({ room, joiningKey, onJoin }: RoomDirectoryProps & { room: Room
 
 export function RoomDirectory({ joiningKey, onJoin }: RoomDirectoryProps) {
   const isEn = useI18n().language === 'en-US';
+  const { t } = useI18n();
+  const nat = useSyncExternalStore(natDetector.subscribe, natDetector.snapshot, natDetector.snapshot);
   const { rooms, otherRooms, refreshing, isScanningRooms, handleRefresh } = useRoomDirectory();
 
   return (
@@ -145,6 +149,9 @@ export function RoomDirectory({ joiningKey, onJoin }: RoomDirectoryProps) {
           </span>
         </div>
         <div className="inline-flex items-center gap-2 shrink-0">
+          <span data-lobby-nat={nat.natType} className="text-[11px] text-[#9BB0C9]">
+            {t(NAT_LABELS[nat.testing ? 'testing' : nat.natType])}
+          </span>
           <TacticalButton
             variant="ghost"
             size="xs"
@@ -189,7 +196,7 @@ export function RoomDirectory({ joiningKey, onJoin }: RoomDirectoryProps) {
           {otherRooms.map(({ roomCode, protocolVersion }) => (
             <div key={protocolVersion + '/' + roomCode} data-lobby-other-room={roomCode}
               className="mt-2.5 flex items-center justify-between gap-3 rounded-[3px] bg-[#0B121F]/75 px-4 py-2.5">
-              <span className="text-[12px] sm-mono text-[#9BB0C9] truncate">#{roomCode} · v{protocolVersion}</span>
+              <span className="text-[12px] sm-mono text-[#9BB0C9] truncate">#{roomCode} · {versionLabel(protocolVersion)}</span>
               <TacticalButton variant="ghost" size="sm" className="min-w-[76px]" disabled>
                 {isEn ? 'Join' : '加入'}
               </TacticalButton>

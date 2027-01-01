@@ -131,7 +131,7 @@
 .sm-handheld-panel [data-system-tab-panel=general] > :first-child > * { margin: 0; }
 .sm-handheld-panel [data-system-runtime-logs] { grid-column: 1 / -1; }
 .sm-handheld-panel [data-system-tab-panel=general] > :last-child {
-  height: max(310px, calc(100dvh - 142px));
+  height: max(310px, calc(var(--arena-height, 100dvh) - 142px));
   margin-top: 10px;
 }
 .sm-handheld-panel :is([data-log-retention-selector], [data-log-size-limit-selector]) > :last-child { height: 44px; }

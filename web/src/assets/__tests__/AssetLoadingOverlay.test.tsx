@@ -91,8 +91,8 @@ describe('AssetLoadingOverlay', () => {
     expect(html).toContain('data-asset-switch-overlay');
     expect(html).toContain('正在装配 3D 赛场...');
     expect(html).toContain('97%');
-    expect(html).not.toContain('field.glb');
-    expect(html).toContain('>16/16<');
+    expect(html).toContain('assets/arenas/rmul2027_3v3/field.glb');
+    expect(html).not.toContain('data-asset-file-progress');
     expect(html).not.toContain('assets/assets/');
     expect(html).not.toContain('arena_rmul2027_3v3');
     expect(html).not.toContain('缓存命中');

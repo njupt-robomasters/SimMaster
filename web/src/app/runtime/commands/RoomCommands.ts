@@ -22,6 +22,7 @@ export function buildRoomCommands(
     createRoom: async (params) => {
       const pre = useAppStore.getState();
       const entry = params.preserveArenaSession ? undefined : beginRoomEntry(deps.multiplayer);
+      let createdRoomCode: string | null = null;
       try {
         const effectiveRules: LobbyRules = {
           ...getDefaultLobbyRulesForMode(params.arenaId, true),
@@ -56,7 +57,8 @@ export function buildRoomCommands(
           profileId: initialProfileId,
           slotVehicles: params.preserveArenaSession ? deps.session.getSeatVehicles() : undefined,
         });
-        if (entry && !entry.accept(snap.roomCode)) return;
+        createdRoomCode = snap.roomCode;
+        if (!createdRoomCode || (entry && !entry.accept(createdRoomCode))) return;
         const st = useAppStore.getState();
         st.setLobbyRules(snap.rules);
         if (
@@ -83,6 +85,7 @@ export function buildRoomCommands(
         }
         if (!params.preserveArenaSession) {
           await deps.startSoloSession({
+            joiningRoomCode: createdRoomCode,
             arenaId: params.arenaId,
             venueId: params.venueId,
             profileId: st.selectedProfileId,
@@ -102,6 +105,9 @@ export function buildRoomCommands(
         cur.pushToast('error', `创建房间失败：${formatRoomActionErrorZh(err)}`);
       } finally {
         await entry?.finish();
+        const state = useAppStore.getState();
+        if (entry && createdRoomCode && state.currentRoom?.roomCode === createdRoomCode &&
+            !deps.multiplayer.getSnapshot().roomCode) state.setCurrentRoom(null);
       }
     },
 
@@ -186,6 +192,7 @@ export function buildRoomCommands(
       }
 
       await deps.startSoloSession({
+        joiningRoomCode: inRoom ? mpSnap.roomCode ?? undefined : undefined,
         arenaId: s.arenaId,
         venueId: s.venueId,
         profileId: effectiveProfileId,

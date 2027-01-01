@@ -383,13 +383,23 @@ jobs:
         timeout-minutes: 2
         run: node scripts/package-engine.mjs --rid "$RID" --version "$ARCHIVE_VERSION"
 
+      - name: Package cross-platform QEMU sources once
+        id: source
+        if: inputs.packages && matrix.rid == 'linux-x64'
+        timeout-minutes: 5
+        run: |
+          node scripts/package-qemu-source.mjs --rid "$RID"
+          id=$(sed -n 's/^Source SHA-256 //p' "build/qemu/$RID/NOTICE")
+          echo "hash8=${id:0:8}" >> "$GITHUB_OUTPUT"
+
       - name: Compare the embedded payload with the standalone ZIP and check matching sources
         if: inputs.packages
         timeout-minutes: 5
         run: |
-          node scripts/package-qemu-source.mjs --rid "$RID"
           if [ "$RUNNER_OS" = Windows ]; then py=python; else py=python3; fi
-          "$py" scripts/ci/verify-packages.py "$RID" "$ARCHIVE_VERSION"
+          options=()
+          if [ "$RID" != linux-x64 ]; then options+=(--products-only); fi
+          "$py" scripts/ci/verify-packages.py "$RID" "$ARCHIVE_VERSION" "${options[@]}"
 
       - name: Upload Desktop ZIP
         if: inputs.packages
@@ -416,12 +426,12 @@ jobs:
           compression-level: 0
 
       - name: Upload QEMU-Source ZIP
-        if: inputs.packages
+        if: inputs.packages && matrix.rid == 'linux-x64'
         uses: actions/upload-artifact@v4
         with:
-          name: SimMaster-QEMU-Source-${{ inputs.version }}-${{ matrix.rid }}
+          name: SimMaster-QEMU-Source-${{ steps.source.outputs.hash8 }}
           path: |
-            release/dist/SimMaster-QEMU-Source-${{ inputs.version }}-${{ matrix.rid }}.zip
+            release/dist/SimMaster-QEMU-Source-${{ steps.source.outputs.hash8 }}.zip
             release/dist/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: ${{ inputs.retention_days }}

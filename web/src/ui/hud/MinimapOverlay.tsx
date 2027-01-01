@@ -1,12 +1,16 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useId, useRef, useState } from 'react';
 import { MinimapVisibilityMode, type ArenaId, type MatchSnapshot, type TeamSide } from '@/contracts';
 import type { ControlZoneDisplayItem, MinimapPing, MinimapRobotPose, MouseInputDisplayState } from './hudTypes';
 import {
-  baseZonePixels, computeHudScale, computeMinimapFieldRect, filterVisibleRobotsForMinimap,
+  fortressStatus, type MinimapFieldRect, baseZonePixels, computeHudScale, computeMinimapFieldRect, filterVisibleRobotsForMinimap,
   getRobotNumber, hasOfficial7v7Props, minimapPixelToWorld,
   RMUC_7V7_STRUCTURES, TACTICAL_COLORS, worldToMinimapPixel,
   worldYawToMinimapAngleRad, resolveMapVisibility,
 } from './hudUtils';
+import { RefereeTerritoryKind } from '@/sim/referee/RuleSet2027';
+import { getZonesForArena, ZoneKind } from '@/sim/referee/arenaGeometry2027';
+import { scoreboardTeam } from './scoreboard/bar/scoreboardState';
+import { resolveOutpostRingState } from './scoreboard/scoreboardHelpers';
 import { useMinimapImageUrl } from './useMinimapImageUrl';
 
 const OFFICIAL_RED = '#E63946';
@@ -105,9 +109,12 @@ function drawRmucTerrainFallback(ctx: CanvasRenderingContext2D, rect: ReturnType
   drawPolygon(ctx, [p(-10.4, -7.6), p(-2.4, -7.6), p(-4.2, -3.4), p(-10.4, -3.4)], '#182230', 'rgba(122,148,176,0.36)');
   drawPolygon(ctx, [p(1, -6.9), p(-3.5, -6.9), p(-4.5, -2.2), p(-4.2, 1.8), p(-1, 6.9), p(3.5, 6.9), p(4.5, 2.2), p(4.2, -1.8)], '#223040', 'rgba(122,148,176,0.40)');
 
-  const redSup = p(11.8, -5.1), blueSup = p(-11.8, 5.1), center = p(0, 0);
-  drawRegularPoly(ctx, redSup.x, redSup.y, 1.8 * rect.scale, 8, Math.PI / 8, 'rgba(230,57,70,0.75)', '#253244');
-  drawRegularPoly(ctx, blueSup.x, blueSup.y, 1.8 * rect.scale, 8, Math.PI / 8, 'rgba(31,164,245,0.75)', '#253244');
+  const supply = getZonesForArena(arenaId).find(zone => zone.kind === ZoneKind.Supply)!;
+  for (const team of ['red', 'blue'] as const) {
+    const sign = team === 'red' ? 1 : -1;
+    drawPolygon(ctx, supply.boundary.map(([x, y]) => p(sign * x, sign * y)), '#253244', teamColor[team]);
+  }
+  const center = p(0, 0);
   drawRegularPoly(ctx, center.x, center.y, 0.92 * rect.scale, 8, Math.PI / 8, 'rgba(255,255,255,0.72)', '#111822');
 
   const rf = p(RMUC_7V7_STRUCTURES.redFortress.x, RMUC_7V7_STRUCTURES.redFortress.y);
@@ -143,7 +150,7 @@ export function MinimapOverlay({
       {rightDockSlot && <div className="pointer-events-auto">{rightDockSlot}</div>}
       {/* Keep the console under the pointer as the competition surface disappears. */}
       {mode !== MinimapVisibilityMode.Off && (controlsOnly ? (
-        <div aria-hidden style={{ height: collapsed ? 28 : (mapProps.canvasHeight ?? OFFICIAL_MINIMAP_HEIGHT) + 2 }} />
+        <div aria-hidden style={{ height: collapsed ? 28 : (mapProps.canvasHeight ?? OFFICIAL_MINIMAP_HEIGHT) }} />
       ) : (
         <InteractiveMinimap {...mapProps} minimapVisibility={mode} canvasWidth={canvasWidth}
           collapsed={collapsed} onCollapsedChange={setCollapsed} />
@@ -181,7 +188,7 @@ function InteractiveMinimap({
   canvasWidth = OFFICIAL_MINIMAP_WIDTH, canvasHeight = OFFICIAL_MINIMAP_HEIGHT,
 }: MinimapOverlayProps & { collapsed: boolean; onCollapsedChange: (next: boolean) => void }) {
   const [localPings, setLocalPings] = useState<MinimapPing[]>([]);
-  const [pingAnimTick, setPingAnimTick] = useState(0);
+  const rect = computeMinimapFieldRect(canvasWidth, canvasHeight, snapshot.arenaId);
   const [imgTick, setImgTick] = useState(0);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const imageCacheRef = useRef<Map<string, HTMLImageElement | null>>(new Map());
@@ -211,29 +218,6 @@ function InteractiveMinimap({
     img.src = imgUrl;
   }, [imgUrl]);
 
-  const pingDeadline = allPings.reduce((end, ping) => Math.max(end, ping.createdAtMs + (ping.ttlMs ?? 3200)), 0);
-  useEffect(() => {
-    if (collapsed || pingDeadline <= Date.now()) return;
-    const timer = window.setInterval(() => {
-      const now = Date.now();
-      if (now >= pingDeadline) window.clearInterval(timer);
-      if (!isControlledPings) {
-        setLocalPings((prev) => prev.filter((p) => now - p.createdAtMs < (p.ttlMs ?? 3200)));
-      }
-      setPingAnimTick((t) => (t + 1) % 10000);
-    }, 100);
-    return () => window.clearInterval(timer);
-  }, [pingDeadline, isControlledPings, collapsed]);
-
-  // Only ownership and fortress highlighting affect the map. The referee rebuilds
-  // territory records every tick, including while the map is completely still.
-  const redOutpostOwner = snapshot.territories.find((t) => t.team === 'red' && t.kind === 0)?.fullOwner ?? 'red';
-  const blueOutpostOwner = snapshot.territories.find((t) => t.team === 'blue' && t.kind === 0)?.fullOwner ?? 'blue';
-  const highlightFortress = (team: 'red' | 'blue') => {
-    const ft = snapshot.territories.find((t) => t.team === team && t.kind === 1);
-    return Boolean(ft && (ft.captureProgressSeconds > 0 || ft.temporaryOwner !== 'none'));
-  };
-  const redHighlight = highlightFortress('red'), blueHighlight = highlightFortress('blue');
   const dpr = typeof window === 'undefined' ? 1 : Math.min(window.devicePixelRatio || 1, 2);
   useEffect(() => {
     if (collapsed) return;
@@ -252,7 +236,7 @@ function InteractiveMinimap({
     ctx.fillStyle = 'rgba(13,19,26,0.84)';
     ctx.fillRect(0, 0, cssW, cssH);
 
-    const rect = computeMinimapFieldRect(cssW, cssH, arenaId, 2);
+    const rect = computeMinimapFieldRect(cssW, cssH, arenaId);
     const bgImg = imgUrl && imageCacheRef.current.get(imgUrl);
 
     if (bgImg && bgImg.complete && bgImg.naturalWidth > 0) {
@@ -271,102 +255,16 @@ function InteractiveMinimap({
       ctx.beginPath(); ctx.moveTo(rect.x, rect.y + rect.height * 0.5); ctx.lineTo(rect.x + rect.width, rect.y + rect.height * 0.5); ctx.stroke();
     }
 
-    if (hasOfficial7v7Props(arenaId)) {
-      const rb = worldToMinimapPixel(RMUC_7V7_STRUCTURES.redBase.x, RMUC_7V7_STRUCTURES.redBase.y, arenaId, rect);
-      const bb = worldToMinimapPixel(RMUC_7V7_STRUCTURES.blueBase.x, RMUC_7V7_STRUCTURES.blueBase.y, arenaId, rect);
-      const ro = worldToMinimapPixel(RMUC_7V7_STRUCTURES.redOutpost.x, RMUC_7V7_STRUCTURES.redOutpost.y, arenaId, rect);
-      const bo = worldToMinimapPixel(RMUC_7V7_STRUCTURES.blueOutpost.x, RMUC_7V7_STRUCTURES.blueOutpost.y, arenaId, rect);
-      const rf = worldToMinimapPixel(RMUC_7V7_STRUCTURES.redFortress.x, RMUC_7V7_STRUCTURES.redFortress.y, arenaId, rect);
-      const bf = worldToMinimapPixel(RMUC_7V7_STRUCTURES.blueFortress.x, RMUC_7V7_STRUCTURES.blueFortress.y, arenaId, rect);
-
-      const drawBase = (team: 'red' | 'blue', px: number, py: number, hp: number, col: string) => {
-        const r = 1.8 * rect.scale;
-        drawPolygon(ctx, baseZonePixels(team, rect), `${col}26`, col, 1.3);
-        ctx.beginPath(); ctx.arc(px, py, r * 0.54, -Math.PI * 0.5, -Math.PI * 0.5 + Math.PI * 2 * Math.max(0, Math.min(1, hp / 10000)));
-        ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.stroke();
-      };
-      drawBase('red', rb.x, rb.y, snapshot.redBaseHp, OFFICIAL_RED);
-      drawBase('blue', bb.x, bb.y, snapshot.blueBaseHp, OFFICIAL_BLUE);
-
-      for (const [highlight, pt] of [[redHighlight, rf], [blueHighlight, bf]] as const) {
-        if (highlight) {
-          drawRegularPoly(ctx, pt.x, pt.y, 1.15 * rect.scale, 6, 0, '#F4C461', 'rgba(244,196,97,0.22)', 1.5);
-        }
-      }
-
-      const drawOutpost = (px: number, py: number, hp: number, col: string) => {
-        const r = Math.max(5.5, 0.7 * rect.scale);
-        const pct = Math.max(0, Math.min(1, hp / 1000));
-        ctx.beginPath(); ctx.arc(px, py, r, 0, Math.PI * 2);
-        ctx.fillStyle = 'rgba(11,16,26,0.68)'; ctx.fill();
-        ctx.strokeStyle = 'rgba(148,163,184,0.34)'; ctx.lineWidth = 1.5; ctx.stroke();
-        if (pct > 0) {
-          ctx.beginPath(); ctx.arc(px, py, r, -Math.PI * 0.5, -Math.PI * 0.5 + Math.PI * 2 * pct);
-          ctx.strokeStyle = col; ctx.lineWidth = 2.2; ctx.stroke();
-        }
-      };
-      drawOutpost(
-        ro.x,
-        ro.y,
-        snapshot.redOutpostHp,
-        redOutpostOwner === 'red' ? OFFICIAL_RED : OFFICIAL_BLUE,
-      );
-      drawOutpost(
-        bo.x,
-        bo.y,
-        snapshot.blueOutpostHp,
-        blueOutpostOwner === 'red' ? OFFICIAL_RED : OFFICIAL_BLUE,
-      );
-    }
-
-    const visibleRobots = filterVisibleRobotsForMinimap(robots, viewerTeam, minimapVisibility);
-    for (const r of visibleRobots) {
-      const pt = worldToMinimapPixel(r.x, r.y, arenaId, rect);
-      const isSelf = Boolean(r.isLocalPlayer);
-      const teamCol = r.team === 'red' ? OFFICIAL_RED : OFFICIAL_BLUE;
-      const angle = worldYawToMinimapAngleRad(r.gimbalYawRad ?? r.yawRad);
-      if (isSelf) {
-        ctx.beginPath(); ctx.moveTo(pt.x, pt.y);
-        ctx.lineTo(pt.x + Math.cos(angle - 0.44) * 24, pt.y + Math.sin(angle - 0.44) * 24);
-        ctx.lineTo(pt.x + Math.cos(angle + 0.44) * 24, pt.y + Math.sin(angle + 0.44) * 24);
-        ctx.closePath(); ctx.fillStyle = 'rgba(168,253,45,0.28)'; ctx.fill();
-      }
-      ctx.beginPath(); ctx.arc(pt.x, pt.y, isSelf ? 5.6 : 4.8, 0, Math.PI * 2);
-      ctx.fillStyle = r.isAlive ? teamCol : 'rgba(100,116,139,0.72)'; ctx.fill();
-      ctx.strokeStyle = isSelf ? '#A8FD2D' : 'rgba(255,255,255,0.88)'; ctx.lineWidth = isSelf ? 1.8 : 1.0; ctx.stroke();
-      const chAng = worldYawToMinimapAngleRad(r.yawRad);
-      ctx.beginPath(); ctx.moveTo(pt.x, pt.y); ctx.lineTo(pt.x + Math.cos(chAng) * 10, pt.y + Math.sin(chAng) * 10);
-      ctx.strokeStyle = '#FFFFFF'; ctx.lineWidth = 1.1; ctx.stroke();
-      ctx.font = '700 8.5px "Consolas", monospace'; ctx.fillStyle = '#FFFFFF'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText(String(getRobotNumber(r.robotId)), pt.x, pt.y + 0.5);
-    }
-
-    const now = Date.now();
-    for (const ping of allPings) {
-      const age = now - ping.createdAtMs, ttl = ping.ttlMs ?? 3200;
-      if (age < 0 || age > ttl) continue;
-      const pt = worldToMinimapPixel(ping.x, ping.y, arenaId, rect);
-      const col = ping.team === 'red' ? OFFICIAL_RED_BRIGHT : ping.team === 'blue' ? OFFICIAL_BLUE_BRIGHT : TACTICAL_COLORS.gold;
-      ctx.globalAlpha = Math.max(0, 1 - age / ttl);
-      ctx.beginPath(); ctx.arc(pt.x, pt.y, 6 + ((age * 0.03) % 15), 0, Math.PI * 2); ctx.strokeStyle = col; ctx.lineWidth = 1.7; ctx.stroke();
-      ctx.beginPath(); ctx.arc(pt.x, pt.y, 3, 0, Math.PI * 2); ctx.fillStyle = col; ctx.fill();
-      ctx.globalAlpha = 1;
-    }
-
     ctx.strokeStyle = 'rgba(130,150,174,0.34)'; ctx.lineWidth = 1; ctx.strokeRect(rect.x, rect.y, rect.width, rect.height);
-  }, [
-    arenaId, canvasHeight, canvasWidth, collapsed, imgTick, imgUrl, minimapVisibility,
-    allPings, pingAnimTick, robots, snapshot.blueBaseHp, snapshot.blueOutpostHp,
-    snapshot.redBaseHp, snapshot.redOutpostHp, redOutpostOwner, blueOutpostOwner,
-    redHighlight, blueHighlight, dpr, viewerTeam,
-  ]);
+  }, [arenaId, canvasHeight, canvasWidth, collapsed, imgTick, imgUrl, dpr]);
 
   const toWorldCoords = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
     if (!canvas) return null;
     const bounds = canvas.getBoundingClientRect();
-    const fieldRect = computeMinimapFieldRect(bounds.width, bounds.height, arenaId, 2);
-    return minimapPixelToWorld(e.clientX - bounds.left, e.clientY - bounds.top, arenaId, fieldRect);
+    const x = (e.clientX - bounds.left) * canvasWidth / (bounds.width || canvasWidth);
+    const y = (e.clientY - bounds.top) * canvasHeight / (bounds.height || canvasHeight);
+    return minimapPixelToWorld(x, y, arenaId, rect);
   };
 
   const handleCanvasClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
@@ -393,15 +291,7 @@ function InteractiveMinimap({
   const handleToggleBigMap = (e: React.MouseEvent<HTMLButtonElement>) => {
     e.stopPropagation();
     e.currentTarget.blur();
-    if (onToggleBigMap) {
-      onToggleBigMap();
-      return;
-    }
-    if (typeof window !== 'undefined') {
-      const init: KeyboardEventInit = { key: 'm', code: 'KeyM', bubbles: true, cancelable: true };
-      window.dispatchEvent(new KeyboardEvent('keydown', init));
-      window.dispatchEvent(new KeyboardEvent('keyup', init));
-    }
+    onToggleBigMap?.();
   };
 
   return collapsed ? (
@@ -417,10 +307,13 @@ function InteractiveMinimap({
       <span className="text-[#7CE6FC]">▴</span>
     </button>
   ) : (
-    <div className="pointer-events-auto group relative overflow-hidden rounded-[2px] border border-[#454950]/75 bg-[#0D131A]/85 shadow-[0_6px_20px_rgba(0,0,0,0.45)]" style={{ width: canvasWidth }} data-official-minimap-frameless>
+    <div className="pointer-events-auto group relative overflow-hidden rounded-[2px] ring-1 ring-[#454950]/75 bg-[#0D131A]/85 shadow-[0_6px_20px_rgba(0,0,0,0.45)]" style={{ width: canvasWidth }} data-official-minimap-frameless>
       <canvas ref={canvasRef} onClick={handleCanvasClick} onContextMenu={handleCanvasContextMenu} style={{ width: canvasWidth, height: canvasHeight }} className="block cursor-crosshair" aria-label="官方小地图" />
+      <svg className="pointer-events-none absolute inset-0 h-full w-full" aria-hidden viewBox={`0 0 ${canvasWidth} ${canvasHeight}`}>
+        <MapMarkers snapshot={snapshot} viewerTeam={viewerTeam} minimapVisibility={minimapVisibility} robots={robots} rect={rect} pings={allPings} />
+      </svg>
       <div className="absolute right-1 top-1 flex items-center gap-1">
-        <button
+        {onToggleBigMap && <button
           type="button"
           onClick={handleToggleBigMap}
           title="展开战术大地图 (M)"
@@ -429,7 +322,7 @@ function InteractiveMinimap({
           className="flex h-[20px] w-[20px] items-center justify-center rounded-[2px] bg-[#0B1018]/65 text-[11px] text-[#B8C6D6] opacity-65 transition hover:bg-[#0B1018]/92 hover:text-[#7CE6FC] group-hover:opacity-100 cursor-pointer"
         >
           ⤢
-        </button>
+        </button>}
         <button
           type="button"
           onClick={() => setCollapsed(true)}
@@ -443,4 +336,131 @@ function InteractiveMinimap({
       </div>
     </div>
   );
+}
+
+const teamColor = { red: OFFICIAL_RED, blue: OFFICIAL_BLUE };
+
+type MapMarkersProps = Pick<MinimapOverlayProps, 'snapshot' | 'robots' | 'viewerTeam' | 'minimapVisibility'> & {
+  rect: MinimapFieldRect;
+  large?: boolean;
+  pings: readonly MinimapPing[];
+};
+
+function Ring({ radius, progress, color, width }: { radius: number; progress: number; color: string; width: number }) {
+  return <g fill="none" strokeWidth={width}>
+    <circle r={radius} stroke="#556170" />
+    {progress > 0 && <circle r={radius} stroke={color} pathLength={1} strokeDasharray={Math.min(1, progress) + ' 1'} transform="rotate(-90)" />}
+  </g>;
+}
+
+function Structures({ snapshot, rect, large, team }: Pick<MapMarkersProps, 'snapshot' | 'rect' | 'large'> & { team: 'red' | 'blue' }) {
+  const color = teamColor[team];
+  const enemy = team === 'red' ? OFFICIAL_BLUE_BRIGHT : OFFICIAL_RED_BRIGHT;
+  const zone = snapshot.territories.find(t => t.team === team && t.kind === RefereeTerritoryKind.Base);
+  const owner = zone && zone.temporaryOwner !== 'none' ? zone.temporaryOwner : zone?.fullOwner ?? team;
+  const zoneActive = zone && (zone.temporaryOwner !== 'none' || zone.captureProgressSeconds > 0 || zone.fullOwner !== team);
+  const { territory, metric, outpostHp, invincible } = scoreboardTeam(snapshot, team, true);
+  const post = resolveOutpostRingState(team, territory);
+  const rebuilds = snapshot[team === 'red' ? 'redOutpostRebuilds' : 'blueOutpostRebuilds'] ?? 0;
+  const fort = fortressStatus(snapshot, team);
+  const line = large ? 2.6 : 1.8;
+  const project = ({ x, y }: { x: number; y: number }) => worldToMinimapPixel(x, y, snapshot.arenaId, rect);
+  const base = project(RMUC_7V7_STRUCTURES[team === 'red' ? 'redBase' : 'blueBase']);
+  const outpost = project(RMUC_7V7_STRUCTURES[team === 'red' ? 'redOutpost' : 'blueOutpost']);
+  const fortress = project(RMUC_7V7_STRUCTURES[team === 'red' ? 'redFortress' : 'blueFortress']);
+  const r = rect.scale;
+  const hex = Array.from({ length: 6 }, (_, i) => {
+    const angle = i * Math.PI / 3;
+    return [Math.cos(angle) * 1.2 * r, Math.sin(angle) * 1.2 * r].join(',');
+  }).join(' ');
+  return <>
+    <g data-bigmap-structure={large ? team + '-base' : undefined}>
+      <polygon points={baseZonePixels(team, rect).map(pt => [pt.x, pt.y].join(',')).join(' ')}
+        fill={teamColor[owner]} fillOpacity={zoneActive ? 0.29 : 0.1} stroke={teamColor[owner]} strokeWidth={zoneActive ? line : 1} />
+      <g transform={`translate(${base.x} ${base.y})`}>
+        <Ring radius={r * 0.94} progress={metric.value / metric.max} color={color} width={line} />
+        {invincible && <circle r={r * 0.94 + line + 1} fill="none" stroke="#FFE195" strokeWidth={line * 0.72} />}
+        {fort.open && <path d="M-3 -3L-6 0 -3 3 M3 -3L6 0 3 3" stroke={enemy} strokeWidth={2} fill="none" transform={large ? 'scale(2)' : undefined} />}
+      </g>
+    </g>
+    <g transform={`translate(${fortress.x} ${fortress.y})`} data-bigmap-structure={large ? team + '-fortress' : undefined}>
+      {(fort.defended || fort.open) && <polygon points={hex} fill="none" stroke={fort.open ? enemy : color} strokeWidth={line} />}
+      {fort.progress > 0 && <Ring radius={0.82 * r} progress={fort.progress} width={line}
+        color={fort.holding && !fort.open ? TACTICAL_COLORS.gold : enemy} />}
+    </g>
+    <g transform={`translate(${outpost.x} ${outpost.y})`} data-bigmap-structure={large ? team + '-outpost' : undefined}
+      data-minimap-structure={large ? undefined : team + '-outpost'}
+      textAnchor="middle" dominantBaseline="central" fontSize={large ? 15 : 10} fontWeight={700}>
+      <circle r={0.7 * r} fill="#0B101AD9" />
+      <Ring radius={0.7 * r} progress={outpostHp / 1000} color={teamColor[territory?.fullOwner ?? team]} width={line} />
+      {post.mode !== 'full' && <Ring radius={0.7 * r + line + 1} progress={post.progress} color={post.activeColor} width={line} />}
+      {post.glyph === '临' && <text fill={post.activeColor}>临</text>}
+      {rebuilds > 0 && <text fill="white" stroke="#101722" paintOrder="stroke" strokeWidth={2}
+        y={post.glyph === '临' ? 1.45 * r : 0}>×{rebuilds}</text>}
+    </g>
+  </>;
+}
+
+function PingMarker({ ping, large, x, y }: { ping: MinimapPing; large?: boolean; x: number; y: number }) {
+  const group = useRef<SVGGElement>(null);
+  const ring = useRef<SVGCircleElement>(null);
+  const { createdAtMs, ttlMs = 3200 } = ping;
+  const [expired, setExpired] = useState(() => Date.now() >= createdAtMs + ttlMs);
+  useEffect(() => {
+    if (expired) return;
+    let frame: number;
+    const draw = () => {
+      const age = Math.max(0, Date.now() - createdAtMs);
+      if (age >= ttlMs) {
+        setExpired(true);
+        return;
+      }
+      if (!group.current || !ring.current) return;
+      group.current.style.opacity = String(1 - age / ttlMs);
+      ring.current.setAttribute('r', String((large ? 9 : 6) + (age * 0.03) % (large ? 20 : 15)));
+      frame = requestAnimationFrame(draw);
+    };
+    draw();
+    return () => cancelAnimationFrame(frame);
+  }, [createdAtMs, ttlMs, large, expired]);
+  if (expired) return null;
+  const color = ping.team === 'red' ? OFFICIAL_RED_BRIGHT : ping.team === 'blue' ? OFFICIAL_BLUE_BRIGHT : TACTICAL_COLORS.gold;
+  return <g ref={group} data-bigmap-ping={large ? ping.id : undefined} data-minimap-ping={large ? undefined : ping.id}>
+    <circle ref={ring} cx={x} cy={y} fill="none" stroke={color} strokeWidth={large ? 2 : 1.7} />
+    <circle cx={x} cy={y} r={large ? 3.8 : 3} fill={color} />
+    {large && ping.label && <text x={x} y={y - 12} textAnchor="middle" fill={color} fontSize={10} fontWeight={700}>{ping.label}</text>}
+  </g>;
+}
+
+export function MapMarkers({ snapshot, robots, viewerTeam, minimapVisibility, rect, large, pings }: MapMarkersProps) {
+  const gradient = useId();
+  const visible = filterVisibleRobotsForMinimap(robots, viewerTeam, minimapVisibility);
+  const degrees = (yaw: number) => worldYawToMinimapAngleRad(yaw) * 180 / Math.PI;
+  return <>
+    {hasOfficial7v7Props(snapshot.arenaId) && (['red', 'blue'] as const).map(team =>
+      <Structures key={team} team={team} snapshot={snapshot} rect={rect} large={large} />)}
+    <defs>
+      <radialGradient id={gradient} gradientUnits="userSpaceOnUse" cx="0" cy="0" r="25">
+        <stop stopColor="#A8FD2D" stopOpacity="0.46" />
+        <stop offset="1" stopColor="#A8FD2D" stopOpacity="0" />
+      </radialGradient>
+    </defs>
+    {visible.map(robot => {
+      const { x, y } = worldToMinimapPixel(robot.x, robot.y, snapshot.arenaId, rect);
+      const { robotId, isAlive, isLocalPlayer, yawRad, team } = robot;
+      const stroke = isLocalPlayer ? '#A8FD2D' : isAlive ? 'white' : '#99A3AE';
+      return <g key={robotId} data-bigmap-robot={large ? robotId : undefined} data-bigmap-team={large ? team : undefined}
+        data-bigmap-local={large && isLocalPlayer ? true : undefined} data-minimap-robot={large ? undefined : robotId}
+        transform={`translate(${x} ${y}) scale(${large ? 1.55 : 1})`}>
+        {isLocalPlayer && isAlive && <path d="M0 0 L22.6 -10.65 A25 25 0 0 1 22.6 10.65 Z" fill={`url(#${gradient})`}
+          transform={`rotate(${degrees(robot.gimbalYawRad ?? yawRad)})`} />}
+        {isAlive && <path d="M7 -3 L12 0 7 3Z" fill={stroke} stroke="#131922" strokeWidth={0.5} transform={`rotate(${degrees(yawRad)})`} />}
+        <circle r={isLocalPlayer ? 6 : 5.4} fill={isAlive ? teamColor[team] : '#303A46'} stroke={stroke} strokeWidth={isLocalPlayer ? 1.6 : 1} />
+        <text textAnchor="middle" dominantBaseline="central" fill={isAlive ? 'white' : '#B7C1CF'} fontFamily="Consolas, monospace"
+          fontSize={isAlive ? 9 : 11} fontWeight={800}>{isAlive ? getRobotNumber(robotId) : '×'}</text>
+      </g>;
+    })}
+    {pings.map(ping => <PingMarker key={[ping.id, ping.createdAtMs, ping.ttlMs].join(':')} ping={ping} large={large}
+      {...worldToMinimapPixel(ping.x, ping.y, snapshot.arenaId, rect)} />)}
+  </>;
 }

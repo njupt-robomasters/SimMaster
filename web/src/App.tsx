@@ -28,6 +28,7 @@ import {
   preloadUnifiedMultiplayerLobby,
   scheduleMenuSubpagePreload,
 } from '@/ui/panels/menuSubpagePreload';
+import { useSiteStatsHeartbeat } from '@/ui/panels/mainMenu/SiteStatsBadge';
 import { shouldDisplaySplash, SplashView } from '@/ui/panels/SplashView';
 import { ArenaViewport } from '@/ui/ArenaViewport';
 import { RayTracingStartupOverlay } from '@/ui/arena/RayTracingStartupOverlay';
@@ -78,6 +79,7 @@ async function loadCoreDictionary(language: SupportedLanguage): Promise<Record<s
 }
 
 function SimMasterShell() {
+  useSiteStatsHeartbeat();
   const screen = useAppStore((s) => s.screen);
   const handheld = useMobileArena();
   React.useLayoutEffect(() => {
@@ -336,11 +338,6 @@ function SimMasterShell() {
       <SplashView
         progress={loadProgress}
         bootDecision={bootDecision}
-        updateReason={
-          bootDecision?.mode === 'full-reload-updated'
-            ? '检测到资源更新，正在同步最新素材'
-            : undefined
-        }
         onCancel={() => simMasterRuntime.cancelActiveAssetLoad()}
         onRetry={() => window.location.reload()}
       />

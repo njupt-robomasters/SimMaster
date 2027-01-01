@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
-  "appVersion": "0.13.0",
+  "appVersion": "0.1.0",
   "generatedAtIso": "2027-01-01T17:40:52.740Z",
   "maxSingleFileBytes": 20992816,
-  "totalBytes": 95708369,
+  "totalBytes": 95703356,
   "arenas": [
     {
       "id": "rmuc2027_7v7",
@@ -48,7 +48,7 @@
       "labelKey": "assetBundle.core",
       "stage": 0,
       "kind": "core",
-      "totalBytes": 289432,
+      "totalBytes": 290927,
       "fileCount": 23,
       "dependencies": []
     },
@@ -104,7 +104,7 @@
       "labelKey": "arena.rmuc2027_7v7.label",
       "stage": 1,
       "kind": "arena",
-      "totalBytes": 54477698,
+      "totalBytes": 54471190,
       "fileCount": 14,
       "dependencies": [
         "core",
@@ -268,8 +268,8 @@
     },
     {
       "path": "arenas/rmuc2027_7v7/minimap.png",
-      "sizeBytes": 183470,
-      "sha256": "41cdfad6bafc781987239945d4a1dc80dc0a1b9a4da14918ff23888435c53f21",
+      "sizeBytes": 176962,
+      "sha256": "1d00383910ed34ce45fb6d0c7f22e460d411d7366b0655935f782532a8dbd0be",
       "contentType": "image/png",
       "bundleId": "arena_rmuc2027_7v7",
       "stage": 1,
@@ -691,8 +691,8 @@
     },
     {
       "path": "i18n/en-US.json",
-      "sizeBytes": 79634,
-      "sha256": "f991250cf57d9bde68dabc53b08444a2793b0924ff66ecbf8fa5517e87b8bc13",
+      "sizeBytes": 80370,
+      "sha256": "313f7d090f314ee014b9af9429b0b47121108488774d7c6003a5a75d5dded7e2",
       "contentType": "application/json",
       "bundleId": "core",
       "stage": 0,
@@ -709,8 +709,8 @@
     },
     {
       "path": "i18n/zh-CN.json",
-      "sizeBytes": 84372,
-      "sha256": "6e39c1f15780faf90300a78c4692fa545758d62142eaba85584166c2e46eef8d",
+      "sizeBytes": 85131,
+      "sha256": "bce84531e92a9425c74b15667997773537a478fc2f982f0b6c77a62e52c9c6f5",
       "contentType": "application/json",
       "bundleId": "core",
       "stage": 0,

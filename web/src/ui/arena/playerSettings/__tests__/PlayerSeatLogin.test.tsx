@@ -47,7 +47,7 @@ describe('P-panel seat changes', () => {
     const member: RoomMemberView = {
       uid: 'occupant', displayName: '蓝方选手', robotId: 103, role: 0, isOnline: true,
       profileId: store().selectedProfileId, isVerifiedIdentity: true, isReady: true, isAdmin: false,
-      joinSeq: 2, connectionPath: 'direct', rttMs: 15, hasLocalEngine: false,
+      joinSeq: 2, connectionPath: 'ipv4', rttMs: 15, hasLocalEngine: false,
     };
     act(() => store().setRoomMembers([member]));
     expect(seat.value).toBe('103');

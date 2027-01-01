@@ -1,5 +1,6 @@
 #pragma once
 #include "asset.hpp"
+#include "floor_print_geometry.hpp"
 #include "dart_stickers.hpp"
 #include <array>
 #include <map>
@@ -21,12 +22,6 @@ void uploadGeometryBuffers(IRenderDevice *device, const std::vector<Vertex> &ver
                            const std::vector<Uint32> &indexData, bool trace,
                            RefCntAutoPtr<IBuffer> &vertices, RefCntAutoPtr<IBuffer> &indices);
 bool deviceSupportsInlineRt(IRenderDevice *device);
-
-struct FloorPrintPatchBounds {
-    float px = 0.f, pz = 0.f, pd = 0.f;
-    float minX = 0.f, maxX = 0.f, minZ = 0.f, maxZ = 0.f;
-    std::vector<std::array<float, 2>> vertices;
-};
 
 struct FloorPrintReplacement {
     bool exactIndexMatch = true;

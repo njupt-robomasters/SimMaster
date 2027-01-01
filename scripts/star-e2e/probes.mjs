@@ -32,10 +32,15 @@ export function configure(urls) {
   // LAN-only test: keep native PCs, ICE, DTLS, SCTP and all four channels; omit external ICE servers.
   window.RTCPeerConnection = new Proxy(window.RTCPeerConnection, {
     construct(Native, [config]) {
-      probe.rtc.push({ policy: config?.iceTransportPolicy, servers: config?.iceServers?.length });
+      const entry = { policy: config?.iceTransportPolicy, servers: config?.iceServers?.length };
+      probe.rtc.push(entry);
       const pc = new Native({ ...config, iceServers: [] });
       const create = pc.createDataChannel.bind(pc);
-      pc.createDataChannel = (...args) => track(create(...args));
+      pc.createDataChannel = (...args) => {
+        if (args[0] !== 'stun-probe') return track(create(...args));
+        probe.rtc = probe.rtc.filter(peer => peer !== entry);
+        return create(...args);
+      };
       pc.addEventListener('datachannel', e => track(e.channel), true);
       return pc;
     },

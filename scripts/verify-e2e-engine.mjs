@@ -60,7 +60,7 @@ export async function runLiveEngineE2E(work) {
           type: 'engine.hello',
           payload: {
             token, protocolVersion: healthJson.protocolVersion,
-            appVersion: '0.13.0',
+            appVersion: healthJson.engineVersion,
             clientId,
             clientKind,
             clientLabel: clientId,

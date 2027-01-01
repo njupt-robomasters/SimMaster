@@ -801,7 +801,7 @@ describe('Wave 6C Sweep A — Hit Direction Azimuth, Outpost 1000 HP Seed, BigMa
       ],
     });
 
-    mountElement(
+    const map = mountElement(
       React.createElement(MinimapOverlay, {
         snapshot: snap3v3,
         viewerTeam: 'red',
@@ -818,9 +818,10 @@ describe('Wave 6C Sweep A — Hit Direction Azimuth, Outpost 1000 HP Seed, BigMa
     expect(fillRectStyles).toEqual(['rgba(13,19,26,0.84)', '#0D131A']);
     // Only the outer map frame strokeRect (NO red/blue/amber zone border strokeRects)
     expect(strokeRectStyles).toEqual(['rgba(130,150,174,0.34)']);
-    // Robot markers and ping circles are still rendered cleanly
-    expect(recorder.ctx.arc).toHaveBeenCalled();
-    expect(recorder.texts.map((t) => t.text)).toEqual(['3', '3']);
+    expect(map.querySelectorAll('[data-minimap-ping] circle')).toHaveLength(2);
+    const markers = Array.from(map.querySelectorAll('[data-minimap-robot]'));
+    expect(markers.map(marker => marker.textContent)).toEqual(['3', '3']);
+    expect(markers.at(-1)?.getAttribute('data-minimap-robot')).toBe('3');
   });
 
   it('draws a single dash (-) for 射击初速度 on HeatReticleCanvas when unfired or reset (muzzleSpeedMps <= 0)', () => {

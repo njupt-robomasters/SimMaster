@@ -85,5 +85,21 @@ Devices queryDevices(const string &host, int port);
 std::unique_ptr<Guest> nativeGuest();
 std::unique_ptr<Guest> wslGuest(const string &distro);
 Json elevated(const Strings &args, const Ready &, bool closing);
+#ifdef __linux__
+int serveSession(Guest &guest, const fs::path &state, const string &user);
+class Session {
+    struct Process;
+    std::unique_ptr<Process> process;
+    fs::path state;
+    std::function<Strings()> launcher;
+    bool blocked = false;
+public:
+    explicit Session(fs::path state, std::function<Strings()> launcher = {});
+    ~Session();
+    void allowRetry();
+    Json request(const Strings &args, const Ready &ready = {}, bool closing = false);
+    void shutdown();
+};
+#endif
 Strings nativeHosts(const string &host);
 } // namespace sm::usbip

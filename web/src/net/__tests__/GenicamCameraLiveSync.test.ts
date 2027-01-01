@@ -58,7 +58,7 @@ class MockEngineSocket implements EngineWebSocketLike {
           protocolVersion: 1,
           engineApiVersion: 2,
           hostMode: 'desktop-embedded' as const,
-          engineVersion: '0.13.0',
+          engineVersion: '0.1.0',
           enginePid: 4242,
           osPlatform: 'windows',
           capabilities: {

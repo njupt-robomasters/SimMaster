@@ -36,7 +36,7 @@ describe('RMUC tables 5-1, 5-2 and RMUL tables 3-7, 3-8', () => {
             shooterId: 3, targets, muzzlePosition: origin, muzzleForward: forward,
             ammoType: ammo, projectileSpeedMps: speed, settings: engine.config, maxFlightSec: 0.01,
           });
-          expect(Boolean(predicted)).toBe(speed > limit);
+          expect(Boolean(predicted)).toBe(kind === 'base-armor' || speed > limit);
         }
       },
     );

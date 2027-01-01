@@ -259,7 +259,7 @@ describe('WT-45: In-Room Room-Settings Transitions Reset Fairness Defaults Atomi
     expect(useAppStore.getState().arenaId).toBe('rmuc2027_7v7');
     expect(useAppStore.getState().lobbyRules).toEqual(getDefaultLobbyRulesForMode('rmuc2027_7v7', false));
 
-    // 2. Flip rules away from defaults again, then toggle 开启联机 ON -> resets to Online 7V7 defaults (minimap = 1)
+    // 2. Flip rules away from defaults again, then toggle 开启联机 ON -> resets to Online 7V7 defaults (minimap = 2)
     for (const sw of Array.from(fairnessSection.querySelectorAll('button[role="switch"]'))) clickEl(sw);
     clickEl(tabByLabel('关闭'));
     const enableMpSwitch = popover.querySelector('[data-enable-multiplayer-row] button[role="switch"]')!;
@@ -329,13 +329,13 @@ describe('WT-45: In-Room Room-Settings Transitions Reset Fairness Defaults Atomi
 
       // Customize ALL fairness rules away from 7V7 online defaults via Host UI
       const customModifiedRules: LobbyRules = {
-        allowDirectControl: true,
-        allowManualSentryControl: true,
-        allowRobotUpright: true,
-        minimapVisibility: 2,
-        allowOverheadHealthBars: true,
-        showEnemyInfo: true,
-        allowExtraCameras: true,
+        allowDirectControl: false,
+        allowManualSentryControl: false,
+        allowRobotUpright: false,
+        minimapVisibility: 0,
+        allowOverheadHealthBars: false,
+        showEnemyInfo: false,
+        allowExtraCameras: false,
         allowDebugMode: false,
       };
       act(() => {
@@ -345,20 +345,20 @@ describe('WT-45: In-Room Room-Settings Transitions Reset Fairness Defaults Atomi
       expect(useAppStore.getState().lobbyRules).toEqual(customModifiedRules);
       expect(guestMgr.getSnapshot().rules).toEqual(customModifiedRules);
 
-      // 1. Host switches 7V7 -> 3V3 -> minimap becomes 关闭(0) & ALL rules reset to 3V3 online defaults on Host AND Guest!
+      // 1. Host switches 7V7 -> 3V3 -> ALL rules reset to 3V3 online defaults on Host AND Guest!
       await act(async () => {
         tabByLabel('3V3').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
         await flushBus();
       });
       const expected3v3 = getDefaultLobbyRulesForMode('rmul2027_3v3', true);
-      expect(expected3v3.minimapVisibility).toBe(0);
+      expect(expected3v3.minimapVisibility).toBe(2);
       expect(useAppStore.getState().arenaId).toBe('rmul2027_3v3');
       expect(useAppStore.getState().lobbyRules).toEqual(expected3v3);
       expect(hostMgr.getSnapshot().rules).toEqual(expected3v3);
       expect(guestMgr.getSnapshot().arenaId).toBe('rmul2027_3v3');
       expect(guestMgr.getSnapshot().rules).toEqual(expected3v3);
 
-      // 2. Modify rules away from defaults on 3V3, then switch 3V3 -> 7V7 -> minimap becomes 仅己方(1) and control rules reset
+      // 2. Modify rules away from defaults on 3V3, then switch 3V3 -> 7V7 -> control rules reset
       act(() => {
         hostMgr.applyLobbyRules({
           allowDirectControl: false,
@@ -379,7 +379,7 @@ describe('WT-45: In-Room Room-Settings Transitions Reset Fairness Defaults Atomi
         await flushBus();
       });
       const expected7v7 = getDefaultLobbyRulesForMode('rmuc2027_7v7', true);
-      expect(expected7v7.minimapVisibility).toBe(1);
+      expect(expected7v7.minimapVisibility).toBe(2);
       expect(useAppStore.getState().arenaId).toBe('rmuc2027_7v7');
       expect(useAppStore.getState().lobbyRules).toEqual(expected7v7);
       expect(hostMgr.getSnapshot().rules).toEqual(expected7v7);

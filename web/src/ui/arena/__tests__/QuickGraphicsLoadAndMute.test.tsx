@@ -186,7 +186,7 @@ describe('Part 2 (App integration): SplashView update notice during silent full-
       skipSplash: false,
       reason: 'app-or-assets-updated',
       fallbackScreen: 'menu',
-      previousVersion: '0.13.0',
+      previousVersion: '0.1.0',
       nextVersion: '0.14.0',
       manifestHash: 'mf-new',
       silent: true,

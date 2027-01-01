@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import {
   createZipArchive, writeSha256Sums,
 } from '../release-archive.mjs';
+import { qemuSourcePlan, sourceArchiveName } from '../build-qemu.mjs';
 import { copyEngine, packageEngine, parseEngineArgs, verifyEngineTree } from '../package-engine.mjs';
 import { coldEnvironment, extractEngineArchive } from '../verify-engine-package.mjs';
 
@@ -58,7 +59,7 @@ test('package all freezes the version across all four products and supports the 
     const lines = run('all', '--dry-run', '--rid', rid, '--version', tag).trim().split(/\r?\n/);
     assert.deepEqual(lines.map(file => path.basename(file)), [
       'SimMaster-Web-' + tag + '.zip', 'SimMaster-Desktop-' + tag + '-' + rid + '.zip',
-      'SimMaster-Engine-' + tag + '-' + rid + '.zip', 'SimMaster-QEMU-Source-' + tag + '-' + rid + '.zip',
+      'SimMaster-Engine-' + tag + '-' + rid + '.zip', sourceArchiveName(qemuSourcePlan(rid).id),
     ]);
   }
 });

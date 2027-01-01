@@ -1,8 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { KeyRound, type LucideIcon } from 'lucide-react';
-import { BACKUP_MARKER, parseIdentityBackup, PEM_PRIVATE_KEY_FOOTER, PEM_PRIVATE_KEY_HEADER } from '@/identity';
-
-export const MASKED_PEM_PREVIEW = [PEM_PRIVATE_KEY_HEADER, '••••••••••••••••••••••••••••••••', PEM_PRIVATE_KEY_FOOTER].join('\n');
+import { BACKUP_MARKER, parseIdentityBackup } from '@/identity';
 
 export function IdentityHeading({ children, icon: Icon = KeyRound }: { children: React.ReactNode; icon?: LucideIcon }) {
   return (

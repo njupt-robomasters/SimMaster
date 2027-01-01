@@ -265,6 +265,7 @@ export interface MatchSnapshot {
   elapsedSeconds: number;
   redGold: number;
   blueGold: number;
+  openBaseMask?: number;
   redBaseHp: number;
   blueBaseHp: number;
   redBaseInvulnerable?: boolean;

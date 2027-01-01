@@ -82,7 +82,7 @@ describe('Room membership, link badges and UID copy', () => {
 
     expect(popover.textContent).not.toContain('拓扑图');
     const link = () => popover.querySelector('[data-member-link-badge="1000-0000-0002"]')?.textContent;
-    expect(link()).toContain('局域网直连');
+    expect(link()).toContain('LAN');
     expect(link()).toContain('12 ms');
     act(() => {
       const [host, pilot, other] = makeMembers();
@@ -313,6 +313,8 @@ describe('Room membership, link badges and UID copy', () => {
 
   it('uses online state for a spectator badge even while the selected path is unknown', () => {
     const [host, guest] = makeMembers();
+    const locale = vi.spyOn(navigator, 'language', 'get').mockReturnValue('zh-CN');
+    onTestFinished(() => locale.mockRestore());
     const spectator: RoomMemberView = { ...guest, role: 1, robotId: 0, connectionPath: 'connecting', rttMs: -1 };
     setParticipant(host.uid, host.displayName);
     enterRoom([host, spectator]);
@@ -320,10 +322,10 @@ describe('Room membership, link badges and UID copy', () => {
     const link = () => document.querySelector('[data-member-group="spectators"] [data-member-link-badge]')?.textContent;
     expect(link()).toContain('连接中');
     expect(link()).not.toContain('重连中');
-    act(() => enterRoom([host, { ...spectator, connectionPath: 'direct', rttMs: 41 }]));
-    expect(link()).toContain('直连');
+    act(() => enterRoom([host, { ...spectator, connectionPath: 'ipv4', rttMs: 41 }]));
+    expect(link()).toContain('IPv4');
     expect(link()).toContain('41 ms');
-    act(() => enterRoom([host, { ...spectator, isOnline: false, connectionPath: 'direct', rttMs: 41 }]));
+    act(() => enterRoom([host, { ...spectator, isOnline: false, connectionPath: 'ipv4', rttMs: 41 }]));
     expect(link()).toBe('重连中');
     expect(document.querySelector('button[title="移交房主"]')).toBeNull();
   });
@@ -426,7 +428,7 @@ describe('Room membership, link badges and UID copy', () => {
     expect(document.body.querySelector('[data-room-popover]')).not.toBeNull();
     expect(writeTextSpy).toHaveBeenCalledWith('1000-0000-0002');
     expect(
-      useAppStore.getState().toastNotifications.some((t) => t.message.includes('已复制玩家 UID：1000-0000-0002')),
+      useAppStore.getState().toastNotifications.some((t) => !t.message.includes('1000-0000-0002') && t.message.includes('已复制')),
     ).toBe(true);
     act(() => {
       uidBar.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: relayRow }));

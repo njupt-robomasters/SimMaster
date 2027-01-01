@@ -123,6 +123,10 @@
             "sig": {
               "type": "string",
               "id": 5
+            },
+            "natType": {
+              "type": "string",
+              "id": 6
             }
           }
         },
@@ -175,6 +179,10 @@
             "lastShot": {
               "type": "uint32",
               "id": 20
+            },
+            "natType": {
+              "type": "string",
+              "id": 21
             }
           }
         },
@@ -469,7 +477,8 @@
                 "RECLAIM_HOST": 12,
                 "LEAVE": 13,
                 "REQUEST_STATE": 14,
-                "HEARTBEAT": 15
+                "HEARTBEAT": 15,
+                "UPDATE_NAT": 16
               },
               "reserved": [
                 [

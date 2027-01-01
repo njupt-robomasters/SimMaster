@@ -107,11 +107,17 @@ test('Actions upload one ZIP per public artifact and identify the same build thr
     step.includes('actions/upload-artifact@') && step.includes('name: SimMaster-'));
   const nativeSteps = uploads(native);
   assert.equal(nativeSteps.length, 3);
-  for (const component of ['Desktop', 'Engine', 'QEMU-Source']) {
+  for (const component of ['Desktop', 'Engine']) {
     const name = 'SimMaster-' + component + '-${{ inputs.version }}-${{ matrix.rid }}';
     const step = nativeSteps.find(s => s.includes('name: ' + name));
     assert.ok(step?.includes('release/dist/' + name + '.zip'), name);
   }
+  const sourceName = 'SimMaster-QEMU-Source-${{ steps.source.outputs.hash8 }}';
+  const source = nativeSteps.find(step => step.includes('name: ' + sourceName));
+  assert.ok(source?.includes('release/dist/' + sourceName + '.zip'));
+  assert.ok(source.includes("matrix.rid == 'linux-x64'"));
+  assert.ok(release.includes('gh release upload qemu-sources'));
+  assert.ok(release.includes('release/sources/'));
   const staticName = 'SimMaster-Web-${{ steps.stamp.outputs.version }}';
   const webSteps = uploads(web);
   assert.equal(webSteps.length, 1);

@@ -10,7 +10,7 @@
   - 蓝方：`101` 重装、`103/104` 步兵、`106` 空中、`107` 哨兵、`108` 飞镖、`109` 雷达、`110` 基地、`111` 前哨、`112` 能量机关
   - 动态道具：矿石 `2001~2099`、兑矿站 `2101~2104`
 
-## 2. 联机协议与通道分工（`APP_VERSION = 0.13.0`）
+## 2. 联机协议与通道分工（`APP_VERSION = APP_BUILD_VERSION`）
 
 ### 2.1 边界与替换点
 
@@ -21,7 +21,7 @@
 | [ILobbyDirectory](../../web/src/net/ILobbyDirectory.ts) | `startDiscovery(onRooms)`、`refreshNow()`、`publishRoom(entry \| null)`、`stop()` | `MqttLobbyDirectory` | `SteamLobbyDirectory` 对接 `ISteamMatchmaking` |
 | [IRoomTransport](../../web/src/net/IRoomTransport.ts) | `selfId`、`send(uid, ch, bytes)`、`disconnectPeer(uid)`、`getPeerLink(uid)`、`announceHost(epoch, ownerUid)`、`queryHost()`、`retryHost()`、`retrySignal()`、`close()` | `WebRtcMqttTransport` | `SteamRoomTransport` 对接 `ISteamNetworkingSockets` SDR |
 
-链路信息只含 `open`、`path` 和 `rttMs`。路径取值为 `lan`、`direct`、`relay`、`steam-sdr`、`connecting`。WebRTC 仅从 `getStats()` 的 `selectedCandidatePairId` 查两端候选与 `currentRoundTripTime × 1000`。统计采样不能刷新收包时间。
+链路信息只含 `open`、`path` 和 `rttMs`。路径取值为 `lan`、`ipv4`、`ipv6`、`relay`、`steam-sdr`、`connecting`。WebRTC 仅从 `getStats()` 的 `selectedCandidatePairId` 查两端候选与 `currentRoundTripTime × 1000`。统计采样不能刷新收包时间。
 
 ### 2.2 三条 MQTT 话题
 
@@ -31,13 +31,13 @@
 | `simmaster/v1/lobby/<version>/<roomCode>` | 仅 `{ roomName, format, hasPassword, memberCount }`，赛制限 `7V7`、`3V3`、`1V1`、`LAB` |
 | `simmaster/v1/room/<version>/<roomCode>` | 下表五种明文 JSON 信令 |
 
-所有已订阅的 MQTT 节点并行发布。仅收到与本次订阅匹配的真实 SUBACK（`0x90` 且无 `0x80`）才就绪。按信令 `id` 去重。房号为六位数字，版本取联机协议版本，与展示用提交哈希无关。先验路径再读负载，异版负载解密、解析均为零字节。
+所有已订阅的 MQTT 节点并行发布。仅收到与本次订阅匹配的真实 SUBACK（`0x90` 且无 `0x80`）才就绪。按信令 `id` 去重。房号为六位数字，版本取构建的 `v*` 标签或短提交哈希，可带 `-dirty`，话题中的 `+` 编码为 `%2B`。先验路径再读负载，异版负载解密、解析均为零字节。
 
 MQTT Keep Alive 为 12 秒。就绪后静默 1.5 秒发一次 `PINGREQ`，满 3 秒按半开连接处理，计入已过静默。若本机轮询长停，恢复时先探活并留出回包时间。节点各自按 0.5、1、2、4 秒退避，封顶 4 秒，就绪、网络恢复或手动重试时清零。
 
 公开房间在收到查询、目录变化时立即发布，并每 3 秒重发。目录按路径合并，收到同版空负载立即撤下对应房间，定期清理超过 `CONNECT_TIMEOUT_MS` 未更新的条目。
 
-大厅仅在主列表展示同版房间及在线人数。异版仅从路径读房号、版本，置于默认收起的「其他版本房间（N）」，无条目则隐藏，禁用加入。房号直连时，房主见异版路径至多每 500 ms 在本版路径回一次 `host`。客机见异版路径立即提示「房间版本 (vX.Y.Z) 与当前客户端 (v0.13.0) 不一致，无法加入」。不设总人数上限，席满仍可观战。
+大厅仅在主列表展示同版房间及在线人数。异版仅从路径读房号、版本，置于默认收起的「其他版本房间（N）」，无条目则隐藏，禁用加入。房号直连时，房主见异版路径至多每 500 ms 在本版路径回一次 `host`。客机见异版路径立即提示「房间版本 (vX.Y.Z) 与当前客户端 (当前版本) 不一致，无法加入」。不设总人数上限，席满仍可观战。
 
 ### 2.3 五种信令与纯星型传输
 
@@ -55,9 +55,11 @@ MQTT Keep Alive 为 12 秒。就绪后静默 1.5 秒发一次 `PINGREQ`，满 3 
 
 两端各自在新建 `RTCPeerConnection` 前取凭证，命中缓存即用，否则复用本机正在进行的预取，最多等 2 秒。将有效 TURN 和 STUN 一起交给原生 ICE，`iceTransportPolicy: 'all'`，优先直连。未启用、超时或失败均静默使用 STUN。等待期间关闭、重置或切换角色须取消旧协商。
 
+进入大厅、建房或入房时自动检测 NAT。切网后重新检测，仅将 `cone`、`symmetric` 或 `unknown` 同步到 `RoomMember.nat_type`。客机经 Ch3 的 `UPDATE_NAT` 更新自身状态，由房主广播名册。映射地址仅在本机设置页显示。
+
 ### 2.4 单往返入房与控制权
 
-四条通道全开后，客机立即在 DTLS 保护的 Ch3 发一次 `JOIN { appVersion, pubKey, name, pwdHash, sig }`。不传 UID。房主由公钥派生 12 位 UID，核对同一连接的 UID、版本、签名与口令摘要。
+四条通道全开后，客机立即在 DTLS 保护的 Ch3 发一次 `JOIN { appVersion, pubKey, name, pwdHash, sig, natType }`。不传 UID。房主由公钥派生 12 位 UID，核对同一连接的 UID、版本、签名与口令摘要。
 
 - `pwdHash = SHA256(roomCode + ":" + password)`，无密码传空串。改密码不换话题、不打断在场成员。
 - `sig = Ed25519.sign(privKey, "join:" + roomCode + ":" + hostSid + ":" + guestSid)`。两个会话盐均绑定，验证无需对时。
@@ -119,6 +121,8 @@ MQTT Keep Alive 为 12 秒。就绪后静默 1.5 秒发一次 `PINGREQ`，满 3 
 - 平台名为 `windows-x64`、`linux-x64`、`macos-arm64`。`tools/<tool>/<platform>/` 与 `build/<module>/<platform>/` 隔离。`build/engine/<platform>/engine/` 直接成包并原样嵌入桌面资源根。挂载与诊断集成于引擎内，运行时不依赖 Python 或随包外置脚本。macOS 同时保留命令行二进制和 `SimMaster Engine.app`。
 - 独立引擎和桌面端各自使用可执行文件同级 `user_data/`。Electron 启动前将用户数据、会话、日志与缓存定位到此目录。macOS 使用 `.app` 外部同级，遇只读目录按发布版本落到 `~/Library/Application Support/SimMaster/<version>/`。`--config-dir` 可覆盖。
 
+- Linux 外设线程按需启动单个 `usbip --daemon`，以匿名管道传递经白名单校验的挂载指令。断管清理会话，认证失败后需手动重新开启外设。
+- 底盘功率沿用 `set_power_limit` 与 `chassis_power_limit_watts`。65535 W 由裁判逐车设定，Web 与 MCU 同步停用超功率熔断，重置恢复等级上限。
 - 本机 MCU 在 `mcu.startHil` 请求 `poseShmVersion: 1`。可用时 `mcu.hilStatus.poseShm` 返回会话名、版本和 `SyncJoints` 顺序。无映射时沿用 `mcu.hilPose`。示波器、功率、击发和自绘事件始终由 WS 驱动。
 - SMP1 小端 832 B。64 B 头在 0/4/8/12 存魔数、版本、槽长、关节数，28 存写入起始低 32 位，32 存发布序号 uint64。按奇偶选择两个 384 B 槽，读前后验序。槽内 0/8 为秒和 MCU 微秒，16/20 为席位和标志，24 起为 15 个 float32（位置、xyzw、线速度、角速度、云台 yaw/pitch），88 起为最多 32 个 float64 关节角。
 

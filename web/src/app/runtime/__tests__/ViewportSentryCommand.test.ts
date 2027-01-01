@@ -54,6 +54,31 @@ async function setup() {
   return { runtime, viewport, state, emit, lease, reset, sentry, ref };
 }
 
+it('flushes VT13 input immediately when leaving the driver camera and discards pending mouse motion', async () => {
+  const { runtime, viewport } = await setup();
+  const adapter = new InputAdapter();
+  const store = useAppStore.getState();
+  store.setCameraMode(1);
+  viewport.bind(adapter);
+  vi.spyOn(runtime.localEngine, 'isConnected').mockReturnValue(true);
+  const send = vi.spyOn(runtime.engineBridge, 'sendVt13Input').mockReturnValue(true);
+  store.patchVt13State({ trigger: true, leftX: 1, pressedKeys: { KeyW: true } });
+  adapter.injectKeyDown('KeyW');
+  viewport.forwardVt13(100, adapter.poll(), true);
+  adapter.injectMouseDelta(20, 30);
+  viewport.forwardVt13(102, adapter.poll(), true);
+  send.mockClear();
+  adapter.setCameraMode(3);
+  store.setCameraMode(3);
+  expect(send).toHaveBeenCalledWith(expect.objectContaining({ trigger: false, leftX: 0, pressedKeys: {} }));
+  adapter.injectMouseButton(1, true);
+  adapter.injectKeyDown('KeyD');
+  viewport.forwardVt13(103, adapter.poll(), false);
+  expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ pressedKeys: {} }), {
+    keysMask: 0, mouseLeft: false, mouseRight: false, mouseMiddle: false, mouseX: 0, mouseY: 0, mouseZ: 0,
+  });
+});
+
 it('applies an actual 0x0120 cumulative order through the local bridge once after loss and retransmission', async () => {
   const { runtime, viewport, emit, sentry, ref } = await setup();
   viewport.bind(new InputAdapter());

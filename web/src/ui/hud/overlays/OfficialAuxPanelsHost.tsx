@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
 import { MatchStage, MinimapVisibilityMode, type ArenaId, type MatchRobotSnapshot, type MatchSnapshot, type TeamSide } from '@/contracts';
 import { useAppStore } from '@/store';
 import type { ControlZoneDisplayItem, MinimapPing, MinimapRobotPose } from '../hudTypes';
@@ -42,6 +42,7 @@ export interface OfficialAuxPanelsHostProps {
   onMinimapPing?: (worldX: number, worldY: number, arenaId: ArenaId) => void;
   onTacticalMove?: (worldX: number, worldY: number, arenaId: ArenaId) => void;
   /** Notifies parent viewport whenever the interactive `M` Big Map opens or closes so pointer lock & driving input suspend cleanly. */
+  toggleBigMapRef?: Ref<() => void>;
   onBigMapOpenChange?: (open: boolean) => void;
 }
 
@@ -91,6 +92,7 @@ export function OfficialAuxPanelsHost({
   onMinimapPing,
   onTacticalMove,
   onBigMapOpenChange,
+  toggleBigMapRef,
 }: OfficialAuxPanelsHostProps) {
   const [activePanel, setActivePanel] = useState<OfficialAuxPanelKind | null>(null);
   const resolvedIsSpectator = isSpectator ?? (viewerTeam ? viewerTeam === 'spectator' : !localRobot);
@@ -180,6 +182,20 @@ export function OfficialAuxPanelsHost({
     activePanel,
   };
 
+  const toggleMap = useCallback(() => {
+    const current = stateRef.current;
+    if (current.disabled || !current.canOpenMap || hasBlockingModalOpen()) return;
+    if (current.activePanel === 'map') {
+      mapOpenedAtRef.current = 0;
+      setActivePanel(null);
+      return;
+    }
+    if (document.pointerLockElement) document.exitPointerLock?.();
+    mapOpenedAtRef.current = Date.now();
+    setActivePanel('map');
+  }, []);
+  useImperativeHandle(toggleBigMapRef, () => toggleMap, [toggleMap]);
+
   useEffect(() => {
     if (typeof window === 'undefined') return;
 
@@ -205,20 +221,7 @@ export function OfficialAuxPanelsHost({
         if (!stateRef.current.canOpenMap || hasBlockingModalOpen()) return;
         e.preventDefault();
         if (e.repeat) return;
-        if (cur === 'map') {
-          mapOpenedAtRef.current = 0;
-          setActivePanel(null);
-        } else {
-          if (typeof document !== 'undefined' && document.pointerLockElement) {
-            try {
-              document.exitPointerLock?.();
-            } catch {
-              // ignore pointer lock release errors
-            }
-          }
-          mapOpenedAtRef.current = Date.now();
-          setActivePanel('map');
-        }
+        toggleMap();
         return;
       }
 

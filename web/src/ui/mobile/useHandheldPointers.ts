@@ -1,11 +1,12 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
+import { landscapePoint, landscapeRect } from '@/app/PhoneViewport';
 import type { InputAdapter } from '@/input/InputAdapter';
 import { HandheldGestures } from './HandheldGestures';
 import type { HandheldPreset, HandheldWidget } from './handheldLayout';
 import { capturePointer, releasePointer, useTouchTermination, type PointerEnd } from './touchPointer';
 
 type ControlEvent = PointerEvent<HTMLButtonElement>;
-const point = (event: ControlEvent) => ({ x: event.clientX, y: event.clientY });
+const point = (event: ControlEvent) => landscapePoint(event.clientX, event.clientY);
 
 export function useHandheldPointers(
   input: InputAdapter,
@@ -60,7 +61,7 @@ export function useHandheldPointers(
         event.preventDefault();
         if (event.button !== 0) return;
         const { currentTarget, pointerId } = event;
-        const bounds = currentTarget.getBoundingClientRect();
+        const bounds = landscapeRect(currentTarget.getBoundingClientRect());
         if (!gestures.start(pointerId, widget.id, point(event), bounds.width ? bounds : widget)) return;
         targets.current.set(pointerId, { currentTarget, widget });
         capturePointer(event);

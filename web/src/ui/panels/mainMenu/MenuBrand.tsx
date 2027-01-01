@@ -9,6 +9,7 @@ import {
   useI18n,
   type SupportedLanguage,
 } from '@/i18n';
+import { SiteStatsBadge } from './SiteStatsBadge';
 import type { MainMenuPanelProps } from '../MainMenuPanel';
 
 function useMenuSplash(
@@ -91,6 +92,24 @@ function useMenuSplash(
   return { splashEnabled, activeSplash, handleCycleSplash };
 }
 
+export function BrandLogos({ assetBaseUrl = './assets', splash = false }) {
+  const { language } = useI18n();
+  return (
+    <div
+      data-splash-cobrand={splash || undefined}
+      className="grid w-full grid-cols-[minmax(0,1.58fr)_auto_minmax(0,1fr)] items-center gap-x-[3%]"
+    >
+      <img src={`${assetBaseUrl}/images/brand/wordmark-white.svg`} alt="SimMaster" width="741" height="108" className="w-full h-auto" />
+      <span aria-hidden="true" className="font-light text-xl leading-none text-[#7D95B2]">×</span>
+      <img
+        src={`${assetBaseUrl}/images/brand/luoma-logo-white.svg`}
+        alt={language === 'en-US' ? 'LuoMa' : '萝马车圈'}
+        width="273" height="72" className="w-full h-auto"
+      />
+    </div>
+  );
+}
+
 export function MenuBrand({ readSplashText }: Pick<MainMenuPanelProps, 'readSplashText'>) {
   const { t, language } = useI18n();
   const isEn = language === 'en-US';
@@ -98,7 +117,7 @@ export function MenuBrand({ readSplashText }: Pick<MainMenuPanelProps, 'readSpla
   const { splashEnabled, activeSplash, handleCycleSplash } = useMenuSplash(language, defaultSplash, readSplashText);
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-2">
       <div className="flex items-stretch gap-3.5">
         {/* Crisp luminous crimson-to-gold vertical brand bar */}
         <div
@@ -109,45 +128,33 @@ export function MenuBrand({ readSplashText }: Pick<MainMenuPanelProps, 'readSpla
             boxShadow: '0 0 14px rgba(230, 57, 70, 0.42)',
           }}
         />
-        <div className="min-w-0">
-          <span
+        <div className="min-w-0 flex-1">
+          <BrandLogos />
+          <h1
             data-brand-tagline
-            className={`block w-fit font-bold leading-snug bg-gradient-to-r from-[#22D3EE] via-[#67E8F9] to-[#BAE6FD] bg-clip-text text-transparent pr-1 ${
-              isEn
-                ? 'text-[12px] sm:text-[13px] tracking-[0.04em]'
-                : 'text-[16px] sm:text-[18px] tracking-[0.18em]'
-            }`}
-            style={{
-              filter: 'drop-shadow(0 0 10px rgba(0, 212, 255, 0.34))',
-            }}
+            className={isEn
+              ? 'mt-2 text-[15px] font-semibold leading-snug tracking-wide text-[#B6E7F4]'
+              : 'mt-2 text-[19px] font-semibold leading-snug tracking-[0.18em] text-[#B6E7F4]'}
           >
             {t('web.brand.tagline')}
-          </span>
-          <h1 className="mt-0.5 flex h-[49px] sm:h-[55px] items-center">
-            <img
-              src="./assets/images/brand/wordmark-white.svg"
-              width="315"
-              height="46"
-              alt="SimMaster"
-              className="w-[280px] max-w-full sm:w-[315px]"
-            />
           </h1>
         </div>
       </div>
 
       {splashEnabled && (
-        <p className="pl-0.5 min-h-[22px]">
+        <p className="pl-[18px] min-h-[22px]">
           <button
             type="button"
             data-main-menu-splash
             onClick={handleCycleSplash}
             title="点击换一句"
-            className="text-left text-[14px] font-medium leading-relaxed tracking-[0.02em] text-[#B4C9E0]/92 hover:text-[#DCEBFA] transition-colors cursor-pointer focus:outline-none focus-visible:ring-1 focus-visible:ring-[#00D4FF]/80 rounded-[2px]"
+            className="text-left text-[13px] font-normal leading-relaxed tracking-[0.02em] text-[#B4C9E0]/92 hover:text-[#DCEBFA] transition-colors cursor-pointer focus:outline-none focus-visible:ring-1 focus-visible:ring-[#00D4FF]/80 rounded-[2px]"
           >
             {activeSplash || (typeof window === 'undefined' ? defaultSplash : '\u00A0')}
           </button>
         </p>
       )}
+      <SiteStatsBadge />
     </div>
   );
 }

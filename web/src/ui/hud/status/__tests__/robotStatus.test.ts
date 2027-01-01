@@ -14,6 +14,17 @@ const localChassisEnergy = {
 };
 
 describe('chassis energy sources', () => {
+  it('shows unlimited power on every seat and restores a limited seat despite late telemetry', () => {
+    const unlimited = { ...robot, chassisPowerLimitWatts: 65535 };
+    const energy = chassisEnergyDisplay(unlimited, { ...snapshot, localChassisEnergy }, {});
+    expect(energy.power).toEqual({ value: 80, limit: 65535, enabled: false, over: false });
+    expect(energy.buffer.ratio).toBe(1);
+    expect(energy.superCap).toBeNull();
+    expect(chassisEnergyDisplay(robot, { ...snapshot, localChassisEnergy: {
+      ...localChassisEnergy, limitEnabled: false, limitW: 65535,
+    } }, {}).power).toMatchObject({ limit: 55, enabled: true });
+  });
+
   it('honors explicit HUD settings including disabled limits and capacitors', () => {
     const energy = chassisEnergyDisplay(robot, { ...snapshot, localChassisEnergy }, {
       bufferEnergyJ: 12, superCapEnabled: false, powerLimitEnabled: false,

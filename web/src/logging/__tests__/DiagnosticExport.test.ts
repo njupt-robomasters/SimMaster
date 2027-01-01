@@ -5,7 +5,7 @@ import { OfflineLogger } from '../OfflineLogger';
 const create = () => new OfflineLogger({
   forceMemory: true, mirrorConsole: false, persistLevel: false,
   buildVersion: 'v0.1.0-alpha.9',
-  environment: { manifestVersion: 'assets-v2', protocolVersion: '0.13.0', cachedBundlesCount: 8, connectionPath: 'connecting' },
+  environment: { manifestVersion: 'assets-v2', protocolVersion: '0.1.0', cachedBundlesCount: 8, connectionPath: 'connecting' },
 });
 
 async function exportZip(logger: OfflineLogger) {
@@ -35,11 +35,11 @@ describe('diagnostic exports', () => {
     expect(empty.cache).toMatchObject({ status: 'ok', totalCachedFiles: 0, sampledAtIso: empty.env.sampledAtIso });
     expect(empty.summary).toContain('0 bundles · 0 files · 0 B');
     expect(empty.env).toMatchObject({
-      buildVersion: 'v0.1.0-alpha.9', manifestVersion: 'assets-v2', protocolVersion: '0.13.0',
+      buildVersion: 'v0.1.0-alpha.9', manifestVersion: 'assets-v2', protocolVersion: '0.1.0',
       connectionPath: 'n/a', bootId: logger.sessionId, cachedBundlesCount: 0,
     });
     expect(empty.summary).toContain(empty.env.gitSha);
-    for (const value of ['v0.1.0-alpha.9', 'assets-v2', '0.13.0', logger.sessionId]) expect(empty.summary).toContain(value);
+    for (const value of ['v0.1.0-alpha.9', 'assets-v2', '0.1.0', logger.sessionId]) expect(empty.summary).toContain(value);
     logger.dispose();
   });
 

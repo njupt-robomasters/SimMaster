@@ -16,7 +16,6 @@ export interface RobotParameters {
   jumpHeightM: number;
   wheelFriction: number;
   superCapEnabled: boolean;
-  chassisUnlimitedPower: boolean;
   projectileMuzzleSpeedMps: number;
   directControlFireRateHz: number;
   /** Full min-to-max width in m/s for a truncated Gaussian (6σ). */
@@ -40,7 +39,6 @@ export const DEFAULT_ROBOT_PARAMETERS: RobotParameters = {
   jumpHeightM: 0.45,
   wheelFriction: 1.0,
   superCapEnabled: true,
-  chassisUnlimitedPower: false,
   projectileMuzzleSpeedMps: 24.0,
   directControlFireRateHz: 10.0,
   projectileSpeedRangeMps: 1.0,

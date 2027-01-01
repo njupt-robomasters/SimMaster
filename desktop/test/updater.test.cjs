@@ -30,8 +30,8 @@ test('DEFAULT_GITHUB_REPO and resolveUpdateRepo respect env and explicit overrid
 });
 
 test('compareSemver handles v-prefix, major.minor.patch, build metadata, and prereleases', () => {
-  assert.equal(compareSemver('0.13.0', '0.14.0'), -1);
-  assert.equal(compareSemver('v0.13.0', 'v0.14.0'), -1);
+  assert.equal(compareSemver('0.1.0', '0.14.0'), -1);
+  assert.equal(compareSemver('v0.1.0', 'v0.14.0'), -1);
   assert.equal(compareSemver('0.9.9', '0.10.0'), -1);
   assert.equal(compareSemver('0.14.0', '0.14.0'), 0);
   assert.equal(compareSemver('v0.14.0', '0.14.0'), 0);
@@ -41,7 +41,7 @@ test('compareSemver handles v-prefix, major.minor.patch, build metadata, and pre
   // Build metadata is ignored for SemVer precedence
   assert.equal(compareSemver('0.14.0+sha.abc123', '0.14.0'), 0);
   assert.equal(compareSemver('v0.14.0+build.1', '0.14.0+build.99'), 0);
-  assert.equal(compareSemver('0.13.0+dirty', '0.14.0+clean'), -1);
+  assert.equal(compareSemver('0.1.0+dirty', '0.14.0+clean'), -1);
 
   // Prerelease precedence
   assert.equal(compareSemver('0.14.0-rc.1', '0.14.0'), -1);
@@ -93,13 +93,13 @@ test('checkForReleaseUpdate queries GitHub Releases, matches platform ZIP + SHA2
 
   // Windows outdated -> always reports update-available
   const winRes = await checkForReleaseUpdate({
-    currentVersion: '0.13.0',
+    currentVersion: '0.1.0',
     platform: 'win32',
     arch: 'x64',
     fetchImpl: okFetch,
   });
   assert.equal(winRes.status, 'update-available');
-  assert.equal(winRes.currentVersion, '0.13.0');
+  assert.equal(winRes.currentVersion, '0.1.0');
   assert.equal(winRes.latestVersion, '0.14.0');
   assert.equal(winRes.tagName, 'v0.14.0');
   assert.equal(winRes.assetName, 'SimMaster-Desktop-v0.14.0-windows-x64.zip');
@@ -143,7 +143,7 @@ test('checkForReleaseUpdate queries GitHub Releases, matches platform ZIP + SHA2
 
   // Offline network failure -> returns { status: 'offline' } without throwing
   const offlineRes = await checkForReleaseUpdate({
-    currentVersion: '0.13.0',
+    currentVersion: '0.1.0',
     fetchImpl: async () => {
       throw new Error('ENOTFOUND api.github.com');
     },
@@ -152,7 +152,7 @@ test('checkForReleaseUpdate queries GitHub Releases, matches platform ZIP + SHA2
 
   // HTTP 503 failure -> returns { status: 'offline' } without throwing
   const rateLimitedRes = await checkForReleaseUpdate({
-    currentVersion: '0.13.0',
+    currentVersion: '0.1.0',
     fetchImpl: async () => ({ ok: false, status: 503 }),
   });
   assert.equal(rateLimitedRes.status, 'offline');

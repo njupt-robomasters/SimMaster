@@ -58,7 +58,8 @@ pnpm --filter @simmaster/web build
 - `--firmware-dir` 依据各车 `local/ecu.json` 选择 ELF，通过 `arm-none-eabi-strip --strip-debug` 去除调试信息。打包器检查入口地址与所有 PT_LOAD 的加载地址、长度、标志、对齐和内容，保留 GDB 符号。只读出厂镜像小于 500 KB，哈希与大小写回包内资产清单。自定义工具路径可设 `ARM_STRIP`。
 - `--extra-firmware-dir` 将原版固件原样放入资源根下的 `firmware/original/<profile>/`，同目录树的 `manifest.json` 记录各镜像 SHA-256。可由板卡面板刷入。还原默认只清除用户固件覆盖。
 - `--require-built` 要求桌面包复用版本匹配的 Web 与预编译的原生组件。Web 预览可传 `--web-only --skip-zip` 只生成解压目录。
-- `release/dist/` 中的桌面和独立引擎 ZIP 与 `SimMaster-QEMU-Source-<版本>-<rid>.zip` 共用 `SHA256SUMS.txt`。源包按成品 `runtime/qemu/NOTICE` 校验构建输入，含 QEMU 源码、构建脚本与原生外设测试。
+- 本地 `package qemu-source` 核对应用内 `runtime/qemu/NOTICE` 并补齐未缓存的 macOS 静态依赖源码。三个平台共用 `SimMaster-QEMU-Source-<sourceHash8>.zip`，包含上游归档、机器实现、构建脚本、板卡配置、原生测试和许可证。本地 `release/dist/` 内所有归档共用一份 `SHA256SUMS.txt`。
+- 主版本 Release 提供 Web、桌面和引擎包。发布前先核对每个平台的完整 `Source SHA-256`，并在 [qemu-sources](https://github.com/njupt-robomasters/SimMaster/releases/tag/qemu-sources) 按指纹归档。每个 Release 单独维护 ZIP 校验和。按版本说明或 `NOTICE` 的直链下载源码，核对 `SOURCES.json` 中的 `id` 后按 `BUILDING.md` 构建。
 
 ## macOS 冷启动与回归
 

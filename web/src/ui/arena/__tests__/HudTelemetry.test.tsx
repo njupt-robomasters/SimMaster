@@ -74,13 +74,18 @@ it('skips unchanged map paints but tracks ownership and retires controlled ping 
   act(() => root.render(<MinimapOverlay {...props} snapshot={copy} />));
   expect(context).toHaveBeenCalledTimes(1);
   const capture = copy.territories.find((t) => t.team === 'red' && t.kind === 0)!;
+  const outpost = document.querySelector('[data-minimap-structure="red-outpost"]');
+  expect(outpost?.querySelector('[stroke="#E63946"]')).not.toBeNull();
   capture.fullOwner = 'blue';
   act(() => root.render(<MinimapOverlay {...props} snapshot={copy} />));
-  expect(context).toHaveBeenCalledTimes(2);
+  expect(outpost?.querySelector('[stroke="#1FA4F5"]')).not.toBeNull();
+  expect(document.querySelector('[data-minimap-ping]')).not.toBeNull();
+  expect(context).toHaveBeenCalledTimes(1);
   act(() => { vi.advanceTimersByTime(500); });
-  expect(context).toHaveBeenCalledTimes(3);
+  expect(document.querySelector('[data-minimap-ping]')).toBeNull();
+  expect(vi.getTimerCount()).toBe(0);
   act(() => { vi.advanceTimersByTime(500); });
-  expect(context).toHaveBeenCalledTimes(3);
+  expect(context).toHaveBeenCalledTimes(1);
 });
 
 it('refreshes the score plates and opens editors with the current values and permissions', () => {

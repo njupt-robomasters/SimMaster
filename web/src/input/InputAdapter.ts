@@ -2,6 +2,7 @@ import {
   NATIVE_KEY_BINDINGS, type CameraMode, type ExtendedDirectControlInput, type InputDeviceKind,
   type LegStance, type NativeKeyBindingsConfig, type PlayerActionKind,
 } from '@/contracts';
+import { isCameraModeAllowed } from '@/contracts/CameraPermissions';
 import { ViewportMouseCapturePolicy, type ViewportPointerButtonState } from './NativeInputModels';
 import { DEFAULT_GAMEPAD_DEADZONE, DEFAULT_GAMEPAD_LOOK_SPEED, GamepadSampler } from './GamepadSampler';
 import {
@@ -29,6 +30,7 @@ export {
 };
 
 type RuneSource = 'keyboard' | 'gamepad' | 'touch';
+
 const CAMERA_MODE_CODES: Readonly<Record<string, CameraMode>> = {
   Digit1: 1, Digit2: 2, Digit3: 3, Digit4: 4, Digit5: 5,
 };
@@ -164,7 +166,7 @@ export class InputAdapter {
     if (ctx.canActivatePowerRune !== undefined) {
       this.canActivatePowerRune = ctx.canActivatePowerRune;
     }
-    if (!this.isLoggedInPlayer || !this.canActivatePowerRune) {
+    if (!this.canDriveRobot() || !this.canActivatePowerRune) {
       if (this.runeSource) this.releaseRune(this.runeSource);
     }
     if (ctx.robotCapabilities !== undefined) this.latch.setRobotCapabilities(ctx.robotCapabilities);
@@ -181,7 +183,7 @@ export class InputAdapter {
 
   /** Returns the official 16-bit VT13 keyboard bitmask (0 when suspended or spectating). */
   public getVt13KeyboardMask(): number {
-    if (this.suspended || !this.isLoggedInPlayer) return 0;
+    if (this.suspended || !this.canDriveRobot()) return 0;
     return this.keyboard.getVt13Mask();
   }
 
@@ -223,20 +225,29 @@ export class InputAdapter {
 
   public setCameraMode(mode: CameraMode): void {
     if (this.cameraMode === mode) return;
+    const switchControls = this.cameraMode >= 3 || mode >= 3;
     this.cameraMode = mode;
+    if (switchControls) this.clearTransientInputs();
     this.pointer.onCameraModeChanged(mode, this.pointerCallbacks());
     this.syncTouchAccess();
   }
   public getCameraMode(): CameraMode { return this.cameraMode; }
+  private cameraAllowed(mode: CameraMode) {
+    return isCameraModeAllowed(mode, {
+      isSpectator: !this.isLoggedInPlayer,
+      hasSpectatorTarget: this.hasSpectatorFollowTarget,
+      allowExtraCameras: this.allowExtraCameras,
+    });
+  }
   public cycleCameraMode(): CameraMode {
-    if (this.isLoggedInPlayer && !this.allowExtraCameras) {
+    if (!this.cameraAllowed(3)) {
       if (this.cameraMode !== 1) {
         this.setCameraMode(1);
         this.callbacks.onCameraModeChange?.(1);
       }
       return 1;
     }
-    if (!this.isLoggedInPlayer && !this.hasSpectatorFollowTarget) {
+    if (!this.cameraAllowed(1)) {
       const next: CameraMode =
         this.cameraMode === 3 ? 4 : this.cameraMode === 4 ? 5 : 3;
       this.setCameraMode(next);
@@ -279,13 +290,13 @@ export class InputAdapter {
     if (drive !== this.touch.getAccess().drive) this.resetTouchState();
     this.touch.setAccess({
       suspended: this.suspended, drive,
-      camera: !this.isLoggedInPlayer || this.allowExtraCameras,
+      camera: this.cameraAllowed(3),
       autoAim: this.autoAimMode !== 'off',
     });
   }
   public setTouchState(patch: Partial<TouchControlState>, edge?: 'press' | 'cancel'): void {
     if (this.suspended) return;
-    if (patch.crouchOrFold !== undefined) this.latch.setWantFold(patch.crouchOrFold);
+    if (patch.crouchOrFold !== undefined && this.canDriveRobot()) this.latch.setWantFold(patch.crouchOrFold);
     if (this.touch.update(patch, edge)) this.setActiveDevice('touch');
   }
   public getTouchState(): TouchControlState { return this.touch.read(); }
@@ -304,6 +315,7 @@ export class InputAdapter {
   }
   public triggerTouchAction(action: PlayerActionKind): void {
     if (this.suspended || !this.isLoggedInPlayer) return;
+    if ((action === 'trigger-power-rune' || action === 'upright-robot') && !this.canDriveRobot()) return;
     if (action === 'trigger-power-rune' && (!this.canActivatePowerRune || this.runeSource)) return;
     if (action === 'upright-robot' && !this.allowRobotUpright) return;
     this.setActiveDevice('touch');
@@ -342,7 +354,7 @@ export class InputAdapter {
       },
       onAction: (a) => {
         if (!this.isLoggedInPlayer) return;
-        if (a === 'upright-robot' && !this.allowRobotUpright) return;
+        if (a === 'upright-robot' && (!this.allowRobotUpright || !this.canDriveRobot())) return;
         this.callbacks.onAction?.(a);
       },
       onOpenSettings: () => this.callbacks.onOpenSettings?.(),
@@ -383,7 +395,7 @@ export class InputAdapter {
     };
   }
   private holdRune(source: RuneSource, nowMs: number): void {
-    if (this.runeSource || this.suspended || !this.isLoggedInPlayer || !this.canActivatePowerRune) return;
+    if (this.runeSource || this.suspended || !this.canDriveRobot() || !this.canActivatePowerRune) return;
     this.runeSource = source;
     this.latch.beginRuneHold(nowMs, this.latchCallbacks());
   }
@@ -449,30 +461,22 @@ export class InputAdapter {
   }
 
   private processKeyDown(code: string, nowMs: number, repeat: boolean, unmodified: boolean): void {
+    if (repeat) return;
     this.keyboard.press(code);
     this.setActiveDevice('keyboard-mouse');
     // Publish VT13 bit 9 before starting the rune hold on the same KeyF press.
     this.emitVt13KeysIfChanged();
     const kb = this.keyboard.bindings;
     if (isMatchingKeyCode(code, kb.powerRuneInteract)) {
-      if (unmodified && !repeat) this.holdRune('keyboard', nowMs);
+      if (unmodified) this.holdRune('keyboard', nowMs);
       return;
     }
-    if (repeat) return;
 
     const camMode = CAMERA_MODE_CODES[code];
     if (camMode !== undefined) {
-      if (this.isLoggedInPlayer && !this.allowExtraCameras && camMode !== 1) {
-        return;
-      }
-      if (!this.isLoggedInPlayer) {
-        if ((camMode === 1 || camMode === 2) && !this.hasSpectatorFollowTarget) {
-          return;
-        }
-        if (camMode === 3 || camMode === 4 || camMode === 5) {
-          this.hasSpectatorFollowTarget = false;
-        }
-      }
+      if (!this.cameraAllowed(camMode)) return;
+      if (!this.isLoggedInPlayer && camMode >= 3) this.hasSpectatorFollowTarget = false;
+      if (camMode === this.cameraMode && (camMode === 3 || camMode === 4)) this.clearTransientInputs();
       this.setCameraMode(camMode);
       this.callbacks.onCameraModeChange?.(camMode);
       return;
@@ -480,7 +484,7 @@ export class InputAdapter {
     if (code === 'Tab') { this.callbacks.onCycleSpectatorTarget?.(); return; }
     if (this.canDriveRobot() && this.latch.applyDrivingKeyDown(code, kb, this.latchCallbacks())) return;
 
-    if (unmodified && this.isLoggedInPlayer && dispatchPlayerShortcut(code, kb, this.callbacks, this.allowRobotUpright)) return;
+    if (unmodified && this.isLoggedInPlayer && dispatchPlayerShortcut(code, kb, this.callbacks, this.allowRobotUpright && this.canDriveRobot())) return;
 
     if (isMatchingKeyCode(code, kb.toggleCursor)) this.togglePointerLock();
     else if (isMatchingKeyCode(code, kb.openVt13)) this.callbacks.onOpenVt13?.();

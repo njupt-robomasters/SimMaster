@@ -60,7 +60,7 @@ async function verifyHandshake(base, health) {
   try {
     await once(socket, 'open', { signal });
     socket.send(JSON.stringify({ id: 'check', type: 'engine.hello', payload: {
-      token, protocolVersion: health.protocolVersion, appVersion: '0.13.0', clientId: 'package-test',
+      token, protocolVersion: health.protocolVersion, appVersion: health.engineVersion, clientId: 'package-test',
       clientKind: 'browser', clientLabel: 'Package test',
     } }));
     for (;;) {

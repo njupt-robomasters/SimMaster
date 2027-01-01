@@ -6,7 +6,6 @@ import { simMasterRuntime } from '@/app/SimMasterRuntime';
 import { useAppStore } from '@/store';
 import { ControlHintStrip } from '@/ui/common';
 import { ArenaHudRoot } from '@/ui/hud';
-import { slowdownLabel } from '@/ui/hud/scoreboard/SlowdownStatus';
 import { RenderProgressOverlay } from './arena/RenderProgressOverlay';
 import { GlobalTopChromeView } from '@/ui/arena/GlobalTopChromeView';
 import { HudConsole } from '@/ui/arena/HudConsole';
@@ -248,7 +247,6 @@ export function ArenaViewport({ blockingSplash = false, assetProgressVisible = f
           {!handheld && !roomDialogOpen && (
             <GlobalTopChromeView
               showRobotPill={!isSpectator && !competitionBlocked}
-              slowdown={competitionBlocked ? undefined : slowdownLabel(perfStats)}
               onOpenPlayerSettings={panels.togglePlayerSettings}
               onRobotAction={handlePlayerAction}
               onDirectParamsChange={updateDirectParams}

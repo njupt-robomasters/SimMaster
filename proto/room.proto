@@ -38,6 +38,7 @@ message Join {
   string name = 3;
   string pwd_hash = 4;
   string sig = 5;
+  string nat_type = 6;
 }
 
 message RoomMember {
@@ -53,6 +54,7 @@ message RoomMember {
   string connection_path = 18;
   uint32 rtt_ms = 19;
   uint32 last_shot = 20;
+  string nat_type = 21;
 }
 
 message Formation {
@@ -149,6 +151,7 @@ message RoomCommand {
     LEAVE = 13;
     REQUEST_STATE = 14;
     HEARTBEAT = 15;
+    UPDATE_NAT = 16;
   }
   Kind kind = 1;
   string target_uid = 2;

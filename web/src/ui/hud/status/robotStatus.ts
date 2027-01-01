@@ -29,11 +29,12 @@ export function chassisEnergyDisplay(
 ) {
   const telemetry = snapshot.localChassisEnergy;
   const localEnergy = telemetry?.robotId === robot.robotId ? telemetry : undefined;
-  const resolvedLimitEnabled = powerLimitEnabled ?? localEnergy?.limitEnabled ?? true;
+  const unlimited = robot.chassisPowerLimitWatts >= 65535;
+  const resolvedLimitEnabled = !unlimited && (powerLimitEnabled ?? true);
   const powerLimit = Math.max(
     1,
     safeFinite(
-      localEnergy && Number.isFinite(localEnergy.limitW) && localEnergy.limitW > 0
+      localEnergy && !unlimited && localEnergy.limitW < 65535 && Number.isFinite(localEnergy.limitW) && localEnergy.limitW > 0
         ? localEnergy.limitW
         : robot.chassisPowerLimitWatts,
       45,
@@ -54,7 +55,7 @@ export function chassisEnergyDisplay(
     bufferEnergyJ,
     safeFinite(localEnergy?.bufferJ, CHASSIS_BUFFER_CAPACITY_J * estimatedBufferRatio),
   );
-  const resolvedBufferJ = clampEnergy(bufferJ, CHASSIS_BUFFER_CAPACITY_J);
+  const resolvedBufferJ = unlimited ? CHASSIS_BUFFER_CAPACITY_J : clampEnergy(bufferJ, CHASSIS_BUFFER_CAPACITY_J);
   const bufferRatio = resolvedBufferJ / CHASSIS_BUFFER_CAPACITY_J;
   // Exact native ChassisEnergyBars.axaml.cs thresholds & colors:
   // <= 0.2 -> #FF5454, <= 0.5 -> #FFDA61, > 0.5 -> #CAFCF8
@@ -66,7 +67,7 @@ export function chassisEnergyDisplay(
     safeFinite(superCapCapacityJ, safeFinite(localEnergy?.capacityJ, DEFAULT_SUPERCAP_CAPACITY_J)),
   );
   const resolvedSuperCapEnabled = superCapEnabled ?? localEnergy?.capacitorEnabled ?? true;
-  const showSuperCap = resolvedSuperCapEnabled && resolvedCapacityJ > 0;
+  const showSuperCap = !unlimited && resolvedSuperCapEnabled && resolvedCapacityJ > 0;
   const resolvedSuperCapJ =
     localEnergy !== undefined && Number.isFinite(localEnergy.capacitorJ)
       ? clampEnergy(localEnergy.capacitorJ, resolvedCapacityJ)
@@ -78,7 +79,7 @@ export function chassisEnergyDisplay(
     0,
     safeFinite(robot.chassisCutSeconds, 0),
     safeFinite(robot.overpowerRemainingSeconds, 0),
-    safeFinite(localEnergy?.cutSeconds, 0),
+    unlimited ? 0 : safeFinite(localEnergy?.cutSeconds, 0),
   );
 
   const yellowCut = robot.chassisCutSeconds > robot.overpowerRemainingSeconds && (robot.yellowWindowSeconds ?? 0) > 0;

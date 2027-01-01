@@ -7,6 +7,11 @@ import type { SimMasterRuntime } from '../../SimMasterRuntime';
 import { computeVt13MouseCounts } from '../LocalEngineBridge';
 import type { McuScopeBuffer } from '../ScopeSamples';
 
+const RELEASED_CONTROLS = {
+  leftX: 0, leftY: 0, rightX: 0, rightY: 0, wheel: 0,
+  fn1: false, fn2: false, pause: false, trigger: false, pressedKeys: {},
+};
+
 /** Route the selected vehicle's HIL pose, world obstacles and VT13 input. */
 export class ViewportMcu {
   private inputAdapter: InputAdapter | null = null;
@@ -41,6 +46,14 @@ export class ViewportMcu {
         this.clearLatestMcuHilPose();
       }
       this.syncMcuInputCapturePolicy();
+      if (this.mcuCaptureOverrideActive && previous.cameraMode <= 2 && state.cameraMode >= 3) {
+        this.pendingVt13MouseX = this.pendingVt13MouseY = this.pendingVt13MouseZ = 0;
+        this.lastVt13DiscreteSignature = '';
+        state.patchVt13State(RELEASED_CONTROLS);
+        if (state.lease.isSelfActiveController && this.runtime.localEngine.isConnected()) {
+          this.runtime.engineBridge.sendVt13Input(useAppStore.getState().vt13State);
+        }
+      }
     });
     this.syncMcuInputCapturePolicy();
     const existingPose = this.runtime.localEngine?.getLatestMcuHilPose?.();
@@ -154,6 +167,8 @@ export class ViewportMcu {
     const st = useAppStore.getState();
     if (!this.runtime.localEngine.isConnected() || !st.lease.isSelfActiveController) return;
     const adapter = this.inputAdapter;
+    const canDrive = isDrivingCam && adapter !== null && adapter.canDriveRobot() && !adapter.isSuspended();
+    if (!canDrive) this.pendingVt13MouseX = this.pendingVt13MouseY = this.pendingVt13MouseZ = 0;
     const effRadPerPx = adapter ? Math.max(1e-6, adapter.getEffectiveMouseSensitivityRadPerPx()) : 0.00377;
     const sensitivitySlider = adapter ? adapter.getOfficialSensitivitySlider() : 36;
     const rawDxPx =
@@ -166,19 +181,19 @@ export class ViewportMcu {
       typeof input.mouseDyPx === 'number' && Number.isFinite(input.mouseDyPx)
         ? input.mouseDyPx
         : -input.gimbalPitchDeltaRad / effRadPerPx;
-    const { mouseX, mouseY, mouseZ } = isDrivingCam
+    const { mouseX, mouseY, mouseZ } = canDrive
       ? computeVt13MouseCounts(rawDxPx, rawDyPx, input.wheelDelta ?? 0, sensitivitySlider)
       : { mouseX: 0, mouseY: 0, mouseZ: 0 };
 
     const buttons = adapter ? adapter.getMouseButtons() : { left: false, middle: false, right: false };
     const leftSuppressed = Boolean(adapter?.getPointerButtonState().isLeftSuppressedUntilRelease);
     const rightSuppressed = Boolean(adapter?.getPointerButtonState().isRightSuppressedUntilRelease);
-    const effectiveLeft = isDrivingCam && buttons.left && !leftSuppressed;
-    const effectiveRight = isDrivingCam && buttons.right && !rightSuppressed;
-    const effectiveMiddle = isDrivingCam && buttons.middle;
-    const keysMask = adapter ? adapter.getVt13KeyboardMask() : 0;
+    const effectiveLeft = canDrive && buttons.left && !leftSuppressed;
+    const effectiveRight = canDrive && buttons.right && !rightSuppressed;
+    const effectiveMiddle = canDrive && buttons.middle;
+    const keysMask = canDrive ? adapter.getVt13KeyboardMask() : 0;
 
-    const vt = st.vt13State;
+    const vt = canDrive ? st.vt13State : { ...st.vt13State, ...RELEASED_CONTROLS };
     const discreteSig = `${vt.modeSwitch}|${vt.pause ? 1 : 0}${vt.fn1 ? 1 : 0}${vt.fn2 ? 1 : 0}${vt.trigger ? 1 : 0}${vt.power ? 1 : 0}|${effectiveLeft ? 1 : 0}${effectiveRight ? 1 : 0}${effectiveMiddle ? 1 : 0}|${keysMask}`;
     const sig = `${discreteSig}|${vt.leftX}|${vt.leftY}|${vt.rightX}|${vt.rightY}|${vt.wheel}`;
     this.pendingVt13MouseX = Math.max(-32768, Math.min(32767, this.pendingVt13MouseX + mouseX));

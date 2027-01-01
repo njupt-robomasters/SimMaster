@@ -71,14 +71,15 @@ test('desktop icons ship a dedicated RGBA design at every Windows and Linux size
   checkPng(fs.readFileSync(path.join(resources, 'icon.png')), 512);
 });
 
-test('Pages deploys the static ZIP unless the web build enables hosted TURN', () => {
+test('Pages keeps stats available with hosted TURN disabled', () => {
   const release = fs.readFileSync(path.join(REPO_ROOT, '.github', 'workflows', 'release.yml'), 'utf8');
   const globals = release.split('\njobs:')[0];
   assert.ok(globals.includes("VITE_ENABLE_CF_TURN: ${{ vars.VITE_ENABLE_CF_TURN == 'true' && 'true' || 'false' }}"));
   const pages = release.split('\n  deploy-cloudflare-pages:')[1];
   const checkouts = pages.split('\n      - ').filter(step => step.includes('actions/checkout@'));
   assert.equal(checkouts.length, 1);
-  assert.ok(checkouts[0].includes("if: env.VITE_ENABLE_CF_TURN == 'true'"));
+  assert.ok(!checkouts[0].includes('if:'));
+  assert.ok(pages.includes('mv functions/api/turn-credentials.ts'));
   assert.ok(pages.includes('wrangler@3 pages deploy build/pages-deploy'));
 });
 

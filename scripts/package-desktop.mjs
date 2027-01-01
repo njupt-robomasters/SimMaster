@@ -13,6 +13,7 @@ import { archiveStem, createZipArchive, pruneOldDistArchives, publishUnpackedArt
   resolveReleaseVersionInfo, writeSha256Sums } from './release-archive.mjs';
 import { verifyEngineArchive } from './verify-engine-package.mjs';
 import { copyEngine, packageEngine, verifyEngineTree, verifyNoRepoScriptsBundled } from './package-engine.mjs';
+import { qemuSourcePlan, sourceArchiveName } from './build-qemu.mjs';
 import { packageQemuSource } from './package-qemu-source.mjs';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '..');
@@ -353,7 +354,7 @@ async function main() {
     if (!opts.webOnly) print('Desktop', opts.rid);
     if (opts.all) {
       print('Engine', opts.rid);
-      if (!opts.skipZip) print('QEMU-Source', opts.rid);
+      if (!opts.skipZip) console.log(path.join(opts.releaseDir, 'dist', sourceArchiveName(qemuSourcePlan(opts.rid).id)));
     }
     return;
   }

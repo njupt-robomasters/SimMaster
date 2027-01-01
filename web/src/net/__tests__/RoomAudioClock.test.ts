@@ -20,7 +20,7 @@ describe('RoomAudioClock', () => {
     expect(clock.current?.positionMs()).toBe(0);
   });
 
-  it('reuses the protocol 0.13.0 epoch and decodes absent epochs as an unsynchronized room', () => {
+  it('reuses the protocol epoch and decodes absent epochs as an unsynchronized room', () => {
     const wire = decodeEnvelope(encodeEnvelope({ roomMeta: { bgmEpochUnixMs: epoch } }));
     const old = decodeEnvelope(encodeEnvelope({ roomMeta: { roomName: 'old' } }));
     const clock = new RoomAudioClock(() => 0);

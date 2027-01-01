@@ -1,12 +1,12 @@
 import { normalizeRoomName, type RoomDirectoryEntry } from '@/contracts';
 import { DumbMqttBus, messageId, readUnique } from './DumbMqttBus';
 import type { ILobbyDirectory } from './ILobbyDirectory';
-import { APP_VERSION } from './ProtoCodec';
+import { APP_VERSION, VERSION_TOPIC } from './ProtoCodec';
 import { CONNECT_TIMEOUT_MS, HOST_LOST_MS } from './netConstants';
 
 const lobby = 'simmaster/v1/lobby';
 const query = lobby + '/query';
-const topic = (roomCode: string) => `${lobby}/${APP_VERSION}/${roomCode}`;
+const topic = (roomCode: string) => `${lobby}/${VERSION_TOPIC}/${roomCode}`;
 
 function entryFor(path: RegExpMatchArray, bytes: Uint8Array): RoomDirectoryEntry | null {
   const [, protocolVersion, roomCode] = path;
@@ -78,8 +78,9 @@ export class MqttLobbyDirectory implements ILobbyDirectory {
       return;
     }
     if (!this.onRooms) return;
-    const path = name.match(/^simmaster\/v1\/lobby\/([\w.-]+)\/(\d{6})$/);
+    const path = name.match(/^simmaster\/v1\/lobby\/((?:[\w.+-]|%2[Bb])+)\/(\d{6})$/);
     if (!path) return;
+    path[1] = decodeURIComponent(path[1]);
     if (path[1] === APP_VERSION && !bytes.length) {
       if (this.rooms.delete(name)) this.notify();
       return;
