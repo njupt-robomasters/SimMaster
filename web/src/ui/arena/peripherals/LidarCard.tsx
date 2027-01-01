@@ -1,3 +1,5 @@
+import { useRef, type FocusEvent } from 'react';
+import type { SensorsBridgeStatus } from '@/contracts';
 import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import {
   AdvancedField, AdvancedPanel, COPY_CHIP_CLASS, PendingBadge, PeripheralCard, type SensorCardProps,
@@ -14,28 +16,66 @@ function isUsableIpv4Host(host: string): boolean {
   return firstOctet < 224;
 }
 
+export type PendingLidarHostsResult =
+  | { valid: false }
+  | { valid: true; patch: Partial<SensorsBridgeStatus> | null };
+
 export function useLidarSettings({ sensorsStatus, onConfigure, showNotice }: SensorEditor) {
   const raw = sensorsStatus.lidarError?.trim();
   const error = raw ? localizeRuntimeError(raw, raw) : '';
   const advanced = useAdvancedSettings(error);
+  const hostPairRef = useRef<HTMLDivElement | null>(null);
   const sourceHost = useSensorDraft(sensorsStatus.mid360SourceHost, (v) => v ?? '');
   const targetHost = useSensorDraft(sensorsStatus.mid360TargetHost, (v) => v ?? '');
   const noise = useSensorDraft(sensorsStatus.lidarNoiseMm, (v) => formatNumberDraft(v ?? 0, 1));
 
-  function commitHosts() {
+  function validateHosts(): { valid: false } | { valid: true; target: string; source: string } {
     const target = targetHost.value.trim();
     const source = sourceHost.value.trim();
     if (target && !isUsableIpv4Host(target)) {
       showNotice('主机 IP 格式无效，请输入有效的 IPv4 单播地址或留空自动探测');
       targetHost.reset();
-      return;
+      return { valid: false };
     }
     if (source && !isUsableIpv4Host(source)) {
       showNotice('雷达 IP 格式无效，请输入有效的 IPv4 单播地址或留空使用默认值');
       sourceHost.reset();
+      return { valid: false };
+    }
+    return { valid: true, target, source };
+  }
+
+  function readPendingHostsPatch(): PendingLidarHostsResult {
+    const checked = validateHosts();
+    if (!checked.valid) return checked;
+    const savedTarget = (sensorsStatus.mid360TargetHost ?? '').trim();
+    const savedSource = (sensorsStatus.mid360SourceHost ?? '').trim();
+    if (checked.target === savedTarget && checked.source === savedSource) {
+      return { valid: true, patch: null };
+    }
+    return {
+      valid: true,
+      patch: { mid360SourceHost: checked.source, mid360TargetHost: checked.target },
+    };
+  }
+
+  function commitHosts(event?: FocusEvent<HTMLInputElement>) {
+    if (event) {
+      const next = event.relatedTarget;
+      // Moving focus between target/source inputs or straight onto the MID-360 toggle switch
+      // must not submit a half-edited IP pair or race a separate blur configure against enable.
+      if (next instanceof Node) {
+        if (hostPairRef.current?.contains(next)) return;
+        if (next instanceof Element && next.closest('[data-sensor-card="lidar"] [role="switch"]')) return;
+      }
+      const pending = readPendingHostsPatch();
+      if (!pending.valid || !pending.patch) return;
+      onConfigure(pending.patch);
       return;
     }
-    onConfigure({ mid360SourceHost: source, mid360TargetHost: target });
+    const checked = validateHosts();
+    if (!checked.valid) return;
+    onConfigure({ mid360SourceHost: checked.source, mid360TargetHost: checked.target });
   }
 
   function resetHosts() {
@@ -54,7 +94,10 @@ export function useLidarSettings({ sensorsStatus, onConfigure, showNotice }: Sen
     noise.reset();
   }
 
-  return { advanced, error, sourceHost, targetHost, noise, commitHosts, resetHosts, commitNoise };
+  return {
+    advanced, error, hostPairRef, sourceHost, targetHost, noise,
+    commitHosts, readPendingHostsPatch, resetHosts, commitNoise,
+  };
 }
 
 interface LidarCardProps extends SensorCardProps {
@@ -62,7 +105,7 @@ interface LidarCardProps extends SensorCardProps {
 }
 
 export function LidarCard({ sensorsStatus, toggle, settings, handleCopy }: LidarCardProps) {
-  const { advanced, error, sourceHost, targetHost, noise, commitHosts, resetHosts, commitNoise } = settings;
+  const { advanced, error, hostPairRef, sourceHost, targetHost, noise, commitHosts, resetHosts, commitNoise } = settings;
   const lidarIp = sensorsStatus.lidarSourceIp?.trim() || sensorsStatus.mid360SourceHost?.trim() || DEFAULT_LIDAR_SOURCE_IP;
   const lidarPointHz = Math.round(
     sensorsStatus.lidarPointHz ??
@@ -80,10 +123,12 @@ export function LidarCard({ sensorsStatus, toggle, settings, handleCopy }: Lidar
         </div>
       )}
       <AdvancedPanel sensor="lidar" state={advanced}>
-        <AdvancedField label="主机 IP" draft={targetHost} commit={commitHosts}
-          placeholder="留空自动（127.0.0.1）" data-lidar-target-host-input />
-        <AdvancedField label="雷达 IP" draft={sourceHost} commit={commitHosts}
-          placeholder="留空自动（127.0.0.101）" data-lidar-source-host-input />
+        <div ref={hostPairRef} className="space-y-1.5" data-lidar-host-pair>
+          <AdvancedField label="主机 IP" draft={targetHost} commit={commitHosts}
+            placeholder="留空自动（127.0.0.1）" data-lidar-target-host-input />
+          <AdvancedField label="雷达 IP" draft={sourceHost} commit={commitHosts}
+            placeholder="留空自动（127.0.0.101）" data-lidar-source-host-input />
+        </div>
         <AdvancedField label="测距噪声 (mm)" draft={noise} commit={commitNoise} inputMode="decimal" />
         <div className="flex justify-end">
           <button type="button" className={COPY_CHIP_CLASS} onClick={resetHosts} data-lidar-reset-btn>重置默认</button>

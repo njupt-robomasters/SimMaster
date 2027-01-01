@@ -159,4 +159,43 @@ describe('Algorithm peripheral settings drafts', () => {
     commit(ip);
     expect(configure).toHaveBeenCalledExactlyOnceWith({ mid360TargetHost: '', mid360SourceHost: '' });
   });
+
+  it('defers blur commit between MID-360 host/source inputs and commits edited IP pair atomically on enable', async () => {
+    await render({ mid360UdpEnabled: false, mid360TargetHost: '127.0.0.1', mid360SourceHost: '' });
+    toggle('lidar');
+    const [targetInput, sourceInput] = fields('lidar');
+    const lidarSwitch = host.querySelector<HTMLButtonElement>('[data-sensor-card="lidar"] [role="switch"]')!;
+
+    // Moving focus from target IP straight to source IP must NOT emit a half-edited IP pair.
+    edit(targetInput, '192.168.10.50');
+    act(() => {
+      targetInput.dispatchEvent(new FocusEvent('blur', { bubbles: true, relatedTarget: sourceInput }));
+    });
+    expect(configure).not.toHaveBeenCalled();
+
+    // Moving focus from source IP onto the MID-360 switch and clicking it sends ONE atomic request.
+    edit(sourceInput, '192.168.10.145');
+    act(() => {
+      sourceInput.dispatchEvent(new FocusEvent('blur', { bubbles: true, relatedTarget: lidarSwitch }));
+    });
+    expect(configure).not.toHaveBeenCalled();
+
+    act(() => {
+      lidarSwitch.click();
+    });
+    expect(configure).toHaveBeenCalledExactlyOnceWith({
+      mid360SourceHost: '192.168.10.145',
+      mid360TargetHost: '192.168.10.50',
+      mid360UdpEnabled: true,
+    });
+
+    // Invalid uncommitted IP blocks enabling MID-360 and shows notice.
+    configure.mockClear();
+    edit(sourceInput, '224.0.0.1');
+    act(() => {
+      lidarSwitch.click();
+    });
+    expect(configure).not.toHaveBeenCalled();
+    expect(host.querySelector('[data-sensor-notice]')?.textContent).toContain('IPv4 单播地址');
+  });
 });

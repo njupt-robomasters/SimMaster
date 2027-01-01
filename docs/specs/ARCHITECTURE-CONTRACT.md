@@ -109,10 +109,15 @@ MQTT Keep Alive 为 12 秒。就绪后静默 1.5 秒发一次 `PINGREQ`，满 3 
 - 默认无 WS 和活跃外设连续 30 秒后退出。测试可用 `--idle-timeout-ms` 缩短期限。`--ephemeral-sensors` 令 USB/IP 和雷达使用回环随机端口并保留本机挂载，显式开启配对也只开第二个回环随机端口。`--loopback-only` 另外关闭自动挂载与 LAN。`--keep-alive` 与内置版常驻。独立目录锁在进程退出时释放。
 - **单一操作权租约**：引擎仅允许一个 `ActiveControllerClientId` 写入控制与配置；其余连入客户端处于只读跟随态，可发送 `control.takeover` 原子接管并立即获发完整现场快照，接管期间 MCU/WSL/联机不断开。
 - `engine.welcome` 含 `hostMode`、`engineApiVersion`、`assetsLocal`、`assetsOverridden` 与连接级 `assetSession`。接管后重新确认资产选择。原生会话经 [Render Protocol v2](../../proto/render-v2.md) 的 `/render` 建立，仅回显 `simmaster-render-v2`。原生进程仅接收场景与相机数据，HUD 由前端绘制。
+- **全局实时时间域解耦契约（MCU 慢放隔离与跨时间域零队列）**：
+  1. **唯一允许慢放域**：仿真中仅受单片机（MCU/QEMU）仿真慢放影响的**己方控制机器人物理引擎**允许慢放（`RTF < 1`）；由该单片机驱动的**虚拟串口（USB CDC）**受此慢放同步影响，输出频率随单片机实时度等比放慢（例如标称 `100 Hz` 在 `0.9×` 实时度下输出 `90 Hz`）。
+  2. **严格真实实时域**：除此之外的任何子系统一律严格按真实实时单调时钟（real-time wall clock）独立推进，尤其是算法仿真中的**雷达（MID-360 10 Hz 点云及其内置 200 Hz IMU）**与**视频流（副相机 / 工业相机 UVC & U3V）**、裁判/联机与渲染，严禁随单片机或物理仿真慢放、拉伸时间尺或改用仿真步长伪造实时时间戳与周期。
+  3. **跨时间域严禁队列与缓冲区**：不同步时间域之间严禁存在任何 FIFO/环形队列或帧缓冲；跨时间域只允许无队列的**最新状态快照或双槽覆写读取**（如最新位姿快照、SMP1 双槽），严禁排队积压、阻塞另一时间域或跨时间域重放旧帧。
+  4. **单点可见副作用边界**：单片机实时度不足所造成的唯一允许现象，只能是己方机器人的物理运动与单片机虚拟串口发送节奏变慢；绝不允许导致雷达、雷达内置 IMU 或视频流的时间基失真、频漂、积压或丢步撕裂。
 - 未启用原生渲染时，Three.js 副相机发送 `SMIC`。32 字节小端头包含 magic `0x534D4943`、codec `1=MJPEG/3=RGBA/4=BayerRG8`、width、height、timestampNs uint64、seq uint32、payloadLen uint32。编码 2 保留。
-- 原生渲染的副相机使用会话专属 SHM，独立节拍读取最新 1 kHz 位姿，不重发旧采样。主副共用场地、道具、阴影、反射、光追与画质。曝光、外参、FOV、泛光和调试层可独立。仅 `cameraLiveSettings.streaming === true` 时采集。
+- 原生渲染的副相机使用会话专属 SHM，按真实实时独立节拍读取最新位姿快照，不重发旧采样。主副共用场地、道具、阴影、反射、光追与画质。曝光、外参、FOV、泛光和调试层可独立。仅 `cameraLiveSettings.streaming === true` 时采集。
 - `cameraLatencyMs` 和 `imuLatencyMs` 以同一单调时钟从采样计至 USB/IP 发送完成，取最近一秒有效样本均值。`imageImuDeltaMs` 为图像均值减串口均值。缺测返回 `null`。
-- MID-360 由 C++ 独立线程使用 MuJoCo 场地与动态位姿采样，10 Hz 点云与 200 Hz IMU 经 UDP 发送，保留外部 `SMLD` 输入。
+- MID-360 由 C++ 独立实时线程按真实单调时钟读取最新 MuJoCo 场地与动态位姿快照采样，10 Hz 点云与 200 Hz 内置 IMU 经 UDP 发送，保留外部 `SMLD` 输入。
 - 平台名为 `windows-x64`、`linux-x64`、`macos-arm64`。`tools/<tool>/<platform>/` 与 `build/<module>/<platform>/` 隔离。`build/engine/<platform>/engine/` 直接成包并原样嵌入桌面资源根。挂载与诊断集成于引擎内，运行时不依赖 Python 或随包外置脚本。macOS 同时保留命令行二进制和 `SimMaster Engine.app`。
 - 独立引擎和桌面端各自使用可执行文件同级 `user_data/`。Electron 启动前将用户数据、会话、日志与缓存定位到此目录。macOS 使用 `.app` 外部同级，遇只读目录按发布版本落到 `~/Library/Application Support/SimMaster/<version>/`。`--config-dir` 可覆盖。
 

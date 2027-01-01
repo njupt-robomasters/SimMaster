@@ -2,8 +2,130 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { pathToFileURL } = require('node:url');
+const { fileURLToPath, pathToFileURL } = require('node:url');
 const { resolveWindowIconPath } = require('./config.cjs');
+
+function isWithinDir(rootDir, targetPath, pathImpl = path) {
+  const rel = pathImpl.relative(rootDir, targetPath);
+  if (!rel || rel === '..' || rel.startsWith(`..${pathImpl.sep}`) || pathImpl.isAbsolute(rel)) {
+    return null;
+  }
+  return rel;
+}
+
+function safeRealpath(targetPath, fsImpl = fs, pathImpl = path) {
+  try {
+    return fsImpl.realpathSync(targetPath);
+  } catch {
+    return pathImpl.resolve(targetPath);
+  }
+}
+
+function isRegularFile(targetPath, fsImpl = fs) {
+  try {
+    return fsImpl.statSync(targetPath).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * In unpackaged dev mode, `build/web/assets/` only holds Vite's compiled JS/CSS
+ * chunks while shared runtime assets (`manifest.json`, `arenas/`, `robots/`,
+ * `i18n/`, etc.) stay in `<repoRoot>/assets/`. Resolve missing `file://` asset
+ * requests under `build/web/assets/` to `<repoRoot>/assets/` without modifying
+ * `build/web/`.
+ */
+function resolveDevAssetFallbackUrl(requestUrl, {
+  buildAssetsDir,
+  repoAssetsDir,
+  fsImpl = fs,
+  pathImpl = path,
+}) {
+  if (typeof requestUrl !== 'string' || !buildAssetsDir || !repoAssetsDir) return null;
+  let parsed;
+  try {
+    parsed = new URL(requestUrl);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'file:') return null;
+  parsed.search = '';
+  parsed.hash = '';
+  let requestedPath;
+  try {
+    requestedPath = pathImpl.resolve(fileURLToPath(parsed));
+  } catch {
+    return null;
+  }
+
+  const resolvedBuildAssets = pathImpl.resolve(buildAssetsDir);
+  const realBuildAssets = safeRealpath(resolvedBuildAssets, fsImpl, pathImpl);
+  const rel = isWithinDir(resolvedBuildAssets, requestedPath, pathImpl) ??
+    (realBuildAssets !== resolvedBuildAssets ? isWithinDir(realBuildAssets, requestedPath, pathImpl) : null);
+  if (!rel) return null;
+  if (isRegularFile(requestedPath, fsImpl)) return null;
+
+  const resolvedRepoAssets = pathImpl.resolve(repoAssetsDir);
+  const realRepoAssets = safeRealpath(resolvedRepoAssets, fsImpl, pathImpl);
+  const candidate = pathImpl.resolve(resolvedRepoAssets, rel);
+  if (!isWithinDir(resolvedRepoAssets, candidate, pathImpl)) return null;
+  if (!isRegularFile(candidate, fsImpl)) return null;
+
+  const realCandidate = safeRealpath(candidate, fsImpl, pathImpl);
+  if (!isWithinDir(realRepoAssets, realCandidate, pathImpl)) return null;
+  return pathToFileURL(realCandidate).href;
+}
+
+function registerDevAssetsFallback({
+  electron,
+  roots,
+  cli,
+  log,
+  fsImpl = fs,
+  pathImpl = path,
+}) {
+  if (electron?.app?.isPackaged || cli?.url) return false;
+  const entryUrl = resolveWebEntryUrl(roots, cli?.url);
+  const buildIndex = pathImpl.join(roots.repoRoot, 'build', 'web', 'index.html');
+  if (entryUrl !== pathToFileURL(buildIndex).href) return false;
+
+  const buildAssetsDir = pathImpl.join(roots.repoRoot, 'build', 'web', 'assets');
+  const repoAssetsDir = pathImpl.join(roots.repoRoot, 'assets');
+  if (isRegularFile(pathImpl.join(buildAssetsDir, 'manifest.json'), fsImpl)) return false;
+  if (!isRegularFile(pathImpl.join(repoAssetsDir, 'manifest.json'), fsImpl)) return false;
+
+  const defaultSession = electron?.session?.defaultSession;
+  const proto = defaultSession?.protocol;
+  const fetchFile = typeof electron?.net?.fetch === 'function'
+    ? electron.net.fetch.bind(electron.net)
+    : typeof defaultSession?.fetch === 'function'
+      ? defaultSession.fetch.bind(defaultSession)
+      : null;
+  if (!proto || typeof proto.handle !== 'function' || !fetchFile) return false;
+  if (typeof proto.isProtocolHandled === 'function' && proto.isProtocolHandled('file')) return false;
+
+  proto.handle('file', (request) => {
+    const fallbackUrl = resolveDevAssetFallbackUrl(request.url, {
+      buildAssetsDir,
+      repoAssetsDir,
+      fsImpl,
+      pathImpl,
+    });
+    if (fallbackUrl) {
+      return fetchFile(fallbackUrl, {
+        method: request.method,
+        headers: request.headers,
+        bypassCustomProtocolHandlers: true,
+      });
+    }
+    return fetchFile(request, { bypassCustomProtocolHandlers: true });
+  });
+  if (typeof log === 'function') {
+    log('INFO', `Enabled dev asset fallback: ${buildAssetsDir} -> ${repoAssetsDir}`);
+  }
+  return true;
+}
 
 function resolveWebEntryUrl({ desktopRoot, repoRoot, resourcesPath }, devUrl) {
   if (devUrl) {
@@ -132,4 +254,10 @@ function loadDesktopWindow(win, { roots, cli, log, onFailure }) {
   }
 }
 
-module.exports = { createDesktopWindow, loadDesktopWindow };
+module.exports = {
+  resolveWebEntryUrl,
+  resolveDevAssetFallbackUrl,
+  registerDevAssetsFallback,
+  createDesktopWindow,
+  loadDesktopWindow,
+};

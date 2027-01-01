@@ -22,23 +22,74 @@ Scanner::Scanner(const World &world, Json bindings)
         if (m->geom_contype[i] == 2 && m->geom_conaffinity[i] == 5) m->geom_rgba[4*i+3] = 0;
         if (m->body_mocapid[m->geom_bodyid[i]]>=0) proxies.push_back(i);
     }
-    for (auto &slot : queue) {
+    for (auto &slot : slots) {
         slot.state.resize(mj_stateSize(m,mask));
         slot.dimensions.resize(proxies.size()*2);
     }
 }
 void Scanner::sample(const World &world, uint64_t tick, uint64_t stamp) {
-    if (tick%5 || !enabled.load(std::memory_order_relaxed)) return;
-    auto write = head.load(std::memory_order_relaxed);
-    if (write-tail.load(std::memory_order_acquire) >= queue.size()) return;
-    auto &slot = queue[write%queue.size()];
-    slot.stamp = stamp;
-    slot.raySlice = tick%10==0;
-    slot.sweep = tick%100==0;
+    if (!enabled.load(std::memory_order_relaxed)) return;
+    auto &slot = slots[writeIdx];
+    slot.simNs = tick * 1'000'000ULL;
+    slot.wallNs = stamp;
     mj_getState(world.model.get(),world.data.get(),slot.state.data(),mask);
-    if (slot.sweep) for (size_t i=0; i<proxies.size(); ++i)
+    for (size_t i=0; i<proxies.size(); ++i)
         std::copy_n(world.model->geom_size+3*proxies[i],2,slot.dimensions.data()+i*2);
-    head.store(write+1,std::memory_order_release);
+    writeIdx = sharedSlot.exchange(writeIdx | kHasNew, std::memory_order_acq_rel) & 3u;
+}
+const Scanner::Snapshot *Scanner::acquireLatest() {
+    if (sharedSlot.load(std::memory_order_relaxed) & kHasNew) {
+        readIdx = sharedSlot.exchange(readIdx, std::memory_order_acq_rel) & 3u;
+        hasSnapshot = true;
+    }
+    return hasSnapshot ? &slots[readIdx] : nullptr;
+}
+double Scanner::estimateRtf(uint64_t wallStampNs, uint64_t simNs, bool &simReset) {
+    simReset = false;
+    bool reset = historyCount == 0;
+    if (!reset) {
+        const auto &latest = history[(historyHead + historyCount - 1) % kHistorySize];
+        if (simNs < lastSimNs || wallStampNs <= latest.wallNs || wallStampNs - latest.wallNs >= 50'000'000ULL)
+            reset = true;
+    }
+    if (reset) {
+        simReset = historyCount > 0;
+        historyCount = 1;
+        historyHead = 0;
+        history[0] = {wallStampNs, simNs};
+        lastSimNs = simNs;
+        lastSimAdvanceWallNs = wallStampNs;
+        rtfEstimate = 1.0;
+        hasRtfSample = false;
+        return rtfEstimate;
+    }
+    if (simNs > lastSimNs) {
+        lastSimNs = simNs;
+        lastSimAdvanceWallNs = wallStampNs;
+    } else if (wallStampNs - lastSimAdvanceWallNs >= 25'000'000ULL) {
+        historyCount = 1;
+        historyHead = 0;
+        history[0] = {wallStampNs, simNs};
+        rtfEstimate = 0.0;
+        hasRtfSample = false;
+        return rtfEstimate;
+    }
+    const auto oldest = history[historyHead];
+    const uint64_t dWall = wallStampNs - oldest.wallNs;
+    const uint64_t dSim = simNs - oldest.simNs;
+    if (historyCount < kHistorySize) {
+        history[(historyHead + historyCount) % kHistorySize] = {wallStampNs, simNs};
+        ++historyCount;
+    } else {
+        history[historyHead] = {wallStampNs, simNs};
+        historyHead = (historyHead + 1) % kHistorySize;
+    }
+    if (dWall > 0) {
+        const double rawRtf = std::clamp(double(dSim) / double(dWall), 0.0, 1.2);
+        rtfEstimate = hasRtfSample ? (0.75 * rtfEstimate + 0.25 * rawRtf) : rawRtf;
+        hasRtfSample = true;
+    }
+    return rtfEstimate;
 }
 void Scanner::rays(const Sensor &sensor, Scan &scan) {
     // Four 96-point packets per 10 ms rolling slice (3,840 pts per 100 ms sweep = 38.4k pts/s).
@@ -70,50 +121,41 @@ void Scanner::rays(const Sensor &sensor, Scan &scan) {
         p.tag = incidence < .2 ? 1 : 0;
     }
 }
-bool Scanner::read(std::vector<Scan> &scans) {
-    auto read = tail.load(std::memory_order_relaxed);
-    auto write = head.load(std::memory_order_acquire);
-    if (read == write) return false;
-    auto &slot = queue[read%queue.size()];
-    bool staleRays = false;
-    if (slot.raySlice && write - read > 1) {
-        for (unsigned next = read + 1; next != write; ++next) {
-            if (queue[next%queue.size()].raySlice) { staleRays = true; break; }
-        }
-    }
+bool Scanner::read(std::vector<Scan> &scans, uint64_t wallStampNs, bool castRays, bool endOfSweep) {
+    const auto *snap = acquireLatest();
+    if (!snap) return false;
     auto m = model.get();
     auto d = data.get();
-    mj_setState(m,d,slot.state.data(),mask);
-    if (slot.sweep) {
-        pendingSweep = true;
-        for (size_t i=0; i<proxies.size(); ++i) {
-            auto g = proxies[i];
-            double radius = slot.dimensions[i*2], height = slot.dimensions[i*2+1];
-            m->geom_size[3*g] = m->geom_aabb[6*g+3] = m->geom_aabb[6*g+4] = radius;
-            m->geom_size[3*g+1] = m->geom_aabb[6*g+5] = height;
-            m->geom_rbound[g] = std::hypot(radius,height);
-        }
-    }
-    const bool castRays = slot.raySlice && !staleRays;
-    const bool endOfSweep = castRays && pendingSweep;
+    mj_setState(m,d,snap->state.data(),mask);
     if (castRays) {
+        for (size_t i=0; i<proxies.size(); ++i) {
+            const auto g = proxies[i];
+            const double radius = snap->dimensions[i*2], height = snap->dimensions[i*2+1];
+            if (m->geom_size[3*g] != radius || m->geom_size[3*g+1] != height) {
+                m->geom_size[3*g] = m->geom_aabb[6*g+3] = m->geom_aabb[6*g+4] = radius;
+                m->geom_size[3*g+1] = m->geom_aabb[6*g+5] = height;
+                m->geom_rbound[g] = std::hypot(radius,height);
+            }
+        }
         ++slice;
-        pendingSweep = false;
     }
     // mj_multiRay reads geom_xpos/geom_xmat/geom_rbound and static mesh BVH; skip full collision/constraint/CRB.
     mj_kinematics(m,d);
     mj_comPos(m,d);
     mj_comVel(m,d);
+    bool simReset = false;
+    const double rtf = estimateRtf(wallStampNs, snap->simNs, simReset);
+    const bool sweepBoundary = castRays && endOfSweep;
     scans.resize(sensors.size());
     for (size_t i=0; i<sensors.size(); ++i) {
         auto &sensor = sensors[i];
         auto &scan = scans[i];
         scan.sensor = unsigned(i);
-        scan.stamp = slot.stamp;
-        scan.endOfSweep = endOfSweep;
+        scan.stamp = wallStampNs;
+        scan.endOfSweep = sweepBoundary;
         scan.points.clear();
         if (castRays) rays(sensor,scan);
-        Vec origin, imuArmWorld, linear, acceleration{};
+        Vec origin, imuArmWorld, omegaReal, linearReal, acceleration{};
         Quat rotation, inverse;
         sensor.mount.pose(d,origin,rotation);
         mju_negQuat(inverse.data(),rotation.data());
@@ -123,20 +165,32 @@ bool Scanner::read(std::vector<Scan> &scans) {
         Vec arm;
         mju_sub3(arm.data(),origin.data(),d->xpos+sensor.mount.body*3);
         mju_addTo3(arm.data(),imuArmWorld.data());
-        mju_cross(linear.data(),velocity,arm.data());
-        mju_addTo3(linear.data(),velocity+3);
-        if (sensor.last && slot.stamp-sensor.last < 50000000)
-            for (int k=0; k<3; ++k) acceleration[k] = (linear[k]-sensor.velocity[k])*200;
+        mju_cross(linearReal.data(),velocity,arm.data());
+        mju_addTo3(linearReal.data(),velocity+3);
+        for (int k=0; k<3; ++k) {
+            omegaReal[k] = velocity[k] * rtf;
+            linearReal[k] *= rtf;
+        }
+        if (!simReset && sensor.lastWallNs && wallStampNs > sensor.lastWallNs &&
+            wallStampNs - sensor.lastWallNs < 50'000'000ULL) {
+            const double invDt = 1e9 / double(wallStampNs - sensor.lastWallNs);
+            for (int k=0; k<3; ++k) acceleration[k] = (linearReal[k] - sensor.velocity[k]) * invDt;
+        }
         acceleration[2] += 9.81;
-        sensor.velocity = linear;
-        sensor.last = slot.stamp;
+        sensor.velocity = linearReal;
+        sensor.lastWallNs = wallStampNs;
         scan.motion.resize(1);
         auto &motion = scan.motion.front();
-        motion.stamp = slot.stamp;
-        mju_rotVecQuat(motion.sample.gyro.data(),velocity,inverse.data());
+        motion.stamp = wallStampNs;
+        mju_rotVecQuat(motion.sample.gyro.data(),omegaReal.data(),inverse.data());
         mju_rotVecQuat(motion.sample.force.data(),acceleration.data(),inverse.data());
     }
-    tail.store(read+1,std::memory_order_release);
     return true;
+}
+bool Scanner::read(std::vector<Scan> &scans) {
+    const auto *snap = acquireLatest();
+    if (!snap) return false;
+    const uint64_t step = ++readCount;
+    return read(scans, snap->wallNs, (step % 2) == 0, (step % 20) == 0);
 }
 } // namespace sm

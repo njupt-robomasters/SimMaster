@@ -178,10 +178,133 @@ int main(int argc, char **argv) {
         checkVec(vectorOf(wheelLeg.robot.at("mounts").at("lidars").at(0).at("imuOffsetM")), kExpectedImuOffset, 1e-9,
                  "wheel_leg.imuOffsetM");
 
+        // 4. Verify zero-queue triple-buffer latest-state overwrite (100 samples -> 1 read yields latest).
+        Scanner latestScanner(sentry);
+        latestScanner.enabled = true;
+        setTunnelSentryNeutralJoints(sentry);
+        for (uint64_t t = 1; t <= 100; ++t) {
+            setRootMotion(sentry, 0.0, {0.0, 0.0, double(t) * 0.1});
+            latestScanner.sample(sentry, t, 4'000'000'000ULL + t * 1'000'000ULL);
+        }
+        std::vector<Scan> latestScans;
+        const uint64_t readWall1 = 4'100'000'000ULL;
+        require(latestScanner.read(latestScans, readWall1, true, true) && !latestScans.empty(),
+                "Expected latest triple-buffer snapshot");
+        require(latestScans[0].stamp == readWall1 && latestScans[0].endOfSweep && latestScans[0].points.size() == 384,
+                "Expected real-time wall timestamp and full ray slice");
+        Vec expectedLatestGyro;
+        const Vec omegaLatest{0.0, 0.0, 10.0};
+        mju_rotVecQuat(expectedLatestGyro.data(), omegaLatest.data(), invQuat(0.0).data());
+        checkVec(latestScans[0].motion[0].sample.gyro, expectedLatestGyro, 1e-5, "tripleBuffer.latestGyro");
+        // Reading again without a new sample re-reads the latest snapshot with the new wall timestamp.
+        const uint64_t readWall2 = 4'105'000'000ULL;
+        require(latestScanner.read(latestScans, readWall2, false, false) && latestScans[0].stamp == readWall2 &&
+                    latestScans[0].points.empty(),
+                "Expected repeated read of latest snapshot on real-time clock");
+
+        // 5. Verify physically exact real-time IMU kinematics under slow-motion RTF = 0.5.
+        Scanner rtfHalfScanner(sentry);
+        rtfHalfScanner.enabled = true;
+        Scanner rtfHalfZero(sentry, zeroMounts);
+        rtfHalfZero.enabled = true;
+        constexpr uint64_t kWallStepNs = 5'000'000ULL;
+        constexpr double kDtWall = 0.005;
+        double integratedYaw = 0.0;
+        double startYaw = 0.0, endYaw = 0.0;
+        Vec sumCentripetalLidar{};
+        int steadySamples = 0;
+        for (int k = 0; k < 60; ++k) {
+            const uint64_t simTick = uint64_t((5 * k) / 2); // 0, 2, 5, 7, 10, ... ms (exact 0.5x RTF)
+            const uint64_t wallNs = 5'000'000'000ULL + uint64_t(k) * kWallStepNs;
+            const double yaw = omegaZ * (double(simTick) * 1e-3);
+            setRootMotion(sentry, yaw, omega);
+            rtfHalfScanner.sample(sentry, simTick, wallNs);
+            rtfHalfZero.sample(sentry, simTick, wallNs);
+            std::vector<Scan> sOff, sZero;
+            require(rtfHalfScanner.read(sOff, wallNs, (k % 2) == 1, (k % 20) == 19), "Expected RTF=0.5 sample");
+            require(rtfHalfZero.read(sZero, wallNs, false, false), "Expected RTF=0.5 zero-offset sample");
+            if (k == 30) startYaw = yaw;
+            if (k >= 30 && k < 50) {
+                // Rotate LiDAR gyro back into world frame to check yaw rate & integrated angle.
+                Quat qYaw{std::cos(yaw * 0.5), 0.0, 0.0, std::sin(yaw * 0.5)};
+                Quat qTotal;
+                mju_mulQuat(qTotal.data(), qYaw.data(), qMount.data());
+                Vec gyroWorld;
+                mju_rotVecQuat(gyroWorld.data(), sOff[0].motion[0].sample.gyro.data(), qTotal.data());
+                checkNear(gyroWorld[2], 0.5 * omegaZ, 0.15, "rtfHalf.gyroWorldZ");
+                integratedYaw += gyroWorld[2] * kDtWall;
+
+                // Lever-arm centripetal diff in LiDAR frame (constant direction in rotating body frame).
+                Vec diff;
+                mju_sub3(diff.data(), sOff[0].motion[0].sample.force.data(), sZero[0].motion[0].sample.force.data());
+                for (int c = 0; c < 3; ++c) sumCentripetalLidar[c] += diff[c];
+                ++steadySamples;
+            }
+            if (k == 50) endYaw = yaw;
+        }
+        checkNear(integratedYaw, endYaw - startYaw, 0.02, "rtfHalf.integratedYaw");
+        // Expected centripetal acceleration in LiDAR frame: R_mount^T * (omega_real x (omega_real x r_mount_at_yaw0)).
+        Vec omegaHalf{0.0, 0.0, 0.5 * omegaZ};
+        Vec vHalf, aCentWorld, aCentLidar, meanCentLidar;
+        Vec r0Half = worldArm(0.0);
+        mju_cross(vHalf.data(), omegaHalf.data(), r0Half.data());
+        mju_cross(aCentWorld.data(), omegaHalf.data(), vHalf.data());
+        mju_rotVecQuat(aCentLidar.data(), aCentWorld.data(), invQuat(0.0).data());
+        for (int c = 0; c < 3; ++c) meanCentLidar[c] = sumCentripetalLidar[c] / double(steadySamples);
+        checkVec(meanCentLidar, aCentLidar, 0.05, "rtfHalf.centripetalDiff");
+
+        // Verify static gravity stays full 9.81 m/s^2 under RTF = 0.5.
+        Scanner rtfHalfStatic(sentry);
+        rtfHalfStatic.enabled = true;
+        setRootMotion(sentry, 0.0, {0, 0, 0});
+        std::vector<Scan> rtfStaticScans;
+        for (int k = 0; k < 30; ++k) {
+            const uint64_t simTick = uint64_t((5 * k) / 2);
+            const uint64_t wallNs = 6'000'000'000ULL + uint64_t(k) * kWallStepNs;
+            rtfHalfStatic.sample(sentry, simTick, wallNs);
+            require(rtfHalfStatic.read(rtfStaticScans, wallNs, false, false), "Expected static RTF=0.5 sample");
+        }
+        checkVec(rtfStaticScans[0].motion[0].sample.force, expectedGravityLidar, 1e-4, "rtfHalf.staticGravity");
+        checkVec(rtfStaticScans[0].motion[0].sample.gyro, {0, 0, 0}, 1e-6, "rtfHalf.staticGyro");
+
+        // 6. Verify real-time pause (RTF = 0.0) zeros gyro/accel while keeping gravity & ray streaming, then resumes cleanly.
+        Scanner pauseScanner(sentry);
+        pauseScanner.enabled = true;
+        std::vector<Scan> pauseScans;
+        uint64_t pauseTick = 0;
+        uint64_t pauseWall = 7'000'000'000ULL;
+        for (int k = 0; k < 10; ++k) {
+            pauseTick = uint64_t(5 * (k + 1));
+            pauseWall += kWallStepNs;
+            setRootMotion(sentry, omegaZ * double(pauseTick) * 1e-3, omega);
+            pauseScanner.sample(sentry, pauseTick, pauseWall);
+            require(pauseScanner.read(pauseScans, pauseWall, false, false), "Expected pre-pause sample");
+        }
+        // Freeze simTick (keeping non-zero qvel in world, like stage 6 pause) while wall clock advances 50 ms.
+        for (int k = 0; k < 10; ++k) {
+            pauseWall += kWallStepNs;
+            require(pauseScanner.read(pauseScans, pauseWall, (k % 2) == 1, k == 9), "Expected paused real-time sample");
+            require(pauseScans[0].stamp == pauseWall, "Expected monotonic real-time stamp during pause");
+        }
+        require(pauseScans[0].points.size() == 384 && pauseScans[0].endOfSweep, "Expected rays during pause");
+        checkVec(pauseScans[0].motion[0].sample.gyro, {0, 0, 0}, 1e-6, "pause.gyroZero");
+        checkVec(pauseScans[0].motion[0].sample.force, expectedGravityLidar, 1e-4, "pause.staticGravity");
+        // Resume at RTF = 1.0 and verify gyro immediately recovers.
+        pauseTick += 5;
+        pauseWall += kWallStepNs;
+        const double resumeYaw = omegaZ * double(pauseTick) * 1e-3;
+        setRootMotion(sentry, resumeYaw, omega);
+        pauseScanner.sample(sentry, pauseTick, pauseWall);
+        require(pauseScanner.read(pauseScans, pauseWall, false, false), "Expected resumed sample");
+        Vec expectedResumeGyro;
+        mju_rotVecQuat(expectedResumeGyro.data(), omega.data(), invQuat(resumeYaw).data());
+        checkVec(pauseScans[0].motion[0].sample.gyro, expectedResumeGyro, 1e-5, "pause.resumedGyro");
+
         std::cout << "OK  lidar_imu_test (gravity=" << staticScan.motion[0].sample.force[0] << ","
                   << staticScan.motion[0].sample.force[1] << "," << staticScan.motion[0].sample.force[2]
                   << " centripetalDiff=" << actualDiff[0] << "," << actualDiff[1] << "," << actualDiff[2]
-                  << " tangentialDiff=" << actualTang[0] << "," << actualTang[1] << "," << actualTang[2] << ")\n";
+                  << " tangentialDiff=" << actualTang[0] << "," << actualTang[1] << "," << actualTang[2]
+                  << " rtf0.5Yaw=" << integratedYaw << "/" << (endYaw - startYaw) << ")\n";
         return 0;
     } catch (const std::exception &e) {
         std::cerr << "FAIL lidar_imu_test: " << e.what() << '\n';

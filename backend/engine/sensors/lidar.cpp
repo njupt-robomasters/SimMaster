@@ -1,8 +1,5 @@
 #include "lidar.hpp"
 #include "precision_timer.hpp"
-#ifdef __linux__
-#include <sys/resource.h>
-#endif
 
 namespace sm {
 namespace {
@@ -103,6 +100,7 @@ Lidar::Lidar(Log &logger, const LidarRoute &route, int port, bool ephemeral, con
     require(port>0 && port<=65535 && mounts.size()<=32,"Invalid LiDAR configuration");
     if (mounts.empty()) devices.emplace_back(std::make_unique<Device>(0,Json::object(),route,port,ephemeral));
     for (auto &mount : mounts) devices.emplace_back(std::make_unique<Device>(unsigned(devices.size()),mount,route,port,ephemeral));
+    latestIncoming.resize(devices.size());
     if (scanner) scanner->enabled = true;
     worker = std::jthread([this](std::stop_token stop){ loop(stop); });
 }
@@ -112,40 +110,63 @@ Lidar::~Lidar() {
     worker.join();
 }
 void Lidar::loop(std::stop_token stop) {
-#ifdef __linux__
-    // Yield CPU scheduling preference to the 1 kHz HIL loop and QEMU workers without requiring privileges.
-    setpriority(PRIO_PROCESS, 0, 5);
-#endif
     try {
         std::vector<Scan> scans;
-        std::deque<Scan> queue;
-        auto window = Clock::now();
+        std::vector<std::optional<Scan>> external(devices.size());
+        auto nextImu = Clock::now();
+        auto window = nextImu;
+        uint64_t rtTick = 0;
+        uint64_t lastStampNs = 0;
         auto publish = [&](Scan &scan){ devices.at(scan.sensor)->publish(scan,noise); };
         while (!stop.stop_requested()) {
-            const auto start = Clock::now();
+            const auto now = Clock::now();
             for (auto &device : devices) device->receive(recent);
-            if (scanner) for (int n = 0; n < 8 && !stop.stop_requested() && scanner->read(scans); ++n)
-                for (auto &s : scans) publish(s);
+            if (scanner && now >= nextImu) {
+                nextImu += 5ms;
+                if (now > nextImu + 50ms) nextImu = now + 5ms;
+                else if (nextImu < now + 2ms) nextImu = now + 2ms;
+                uint64_t wallStampNs = nowNs();
+                if (wallStampNs <= lastStampNs) wallStampNs = lastStampNs + 1;
+                lastStampNs = wallStampNs;
+                const uint64_t nextStep = rtTick + 1;
+                const bool castRays = (nextStep % 2) == 0;
+                const bool endOfSweep = (nextStep % 20) == 0;
+                if (scanner->read(scans, wallStampNs, castRays, endOfSweep)) {
+                    rtTick = nextStep;
+                    for (auto &s : scans) publish(s);
+                }
+            }
             {
                 std::lock_guard lock(gate);
-                queue.swap(incoming);
+                for (size_t i = 0; i < latestIncoming.size(); ++i) {
+                    if (latestIncoming[i]) {
+                        external[i] = std::move(latestIncoming[i]);
+                        latestIncoming[i].reset();
+                    }
+                }
             }
-            for (auto &scan : queue) publish(scan);
-            queue.clear();
-            if (start-window>=1s) {
-                auto elapsed = std::chrono::duration<double>(start-window).count();
+            for (auto &slot : external) {
+                if (slot) {
+                    publish(*slot);
+                    slot.reset();
+                }
+            }
+            const auto after = Clock::now();
+            if (after - window >= 1s) {
+                auto elapsed = std::chrono::duration<double>(after - window).count();
                 for (auto &device : devices) device->report(elapsed);
-                window = start;
+                window = after;
             }
-            waitUntil(start+1ms);
+            auto wakeAt = after + 1ms;
+            if (scanner && nextImu < wakeAt) wakeAt = nextImu;
+            if (wakeAt > after) waitUntil(wakeAt);
         }
     } catch (const std::exception &e) { log.write("MID360",e.what(),true); }
 }
 void Lidar::submit(Scan scan) {
     require(scan.sensor < devices.size(),"Invalid LiDAR mount");
     std::lock_guard guard(gate);
-    if (incoming.size()>=4) incoming.pop_front();
-    incoming.push_back(std::move(scan));
+    latestIncoming[scan.sensor] = std::move(scan);
 }
 void Lidar::status(Json &value) {
     auto &device = *devices.front();

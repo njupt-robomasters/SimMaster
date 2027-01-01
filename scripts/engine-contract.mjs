@@ -248,7 +248,8 @@ async function verifyLinuxSensorIsolation(binary, work) {
       !existsSync('/usr/bin/pkexec')) return;
   const isolatedWork = mkdtempSync(path.join(work, 'linux-sensors-'));
   // Force PR_SET_NO_NEW_PRIVS=1 on this test engine only so /usr/bin/pkexec fails deterministically
-  // with "pkexec must be setuid root" without prompting or mutating host vhci_hcd state.
+  // without prompting or mutating host vhci_hcd state.
+  const helperExitPattern = /USB\/IP (?:授权取消或)?助手已退出/;
   const engine = await startEngine(binary, isolatedWork, ['--ephemeral-sensors'], 180000, {
     command: '/usr/bin/setpriv',
     prefixArgs: ['--no-new-privs', '--'],
@@ -260,7 +261,7 @@ async function verifyLinuxSensorIsolation(binary, work) {
     const camFail = await client.call('sensors.configure', { enabled: true }, 'sensors.status');
     assert.equal(camFail.enabled, false);
     assert.equal(camFail.usbipListening, false);
-    assert.match(camFail.lastError ?? '', /pkexec must be setuid root/);
+    assert.match(camFail.lastError ?? '', helperExitPattern);
 
     const lidarOnly = await client.call('sensors.configure', { mid360UdpEnabled: true }, 'sensors.status');
     assert.equal(lidarOnly.mid360UdpEnabled, true, lidarOnly.lastError);
@@ -273,14 +274,14 @@ async function verifyLinuxSensorIsolation(binary, work) {
     assert.equal(combined.enabled, false);
     assert.equal(combined.usbipListening, false);
     assert.equal(combined.mid360UdpEnabled, true);
-    assert.match(combined.lastError ?? '', /pkexec must be setuid root/);
+    assert.match(combined.lastError ?? '', helperExitPattern);
 
     const beforeLogs = await client.call('logs.bundleRequest', {}, 'logs.bundleResponse');
-    const countBefore = (beforeLogs.engineLogText.match(/pkexec must be setuid root/g) || []).length;
+    const countBefore = (beforeLogs.engineLogText.match(new RegExp(helperExitPattern.source, 'g')) || []).length;
     assert.equal(countBefore, 2);
     await delay(3400);
     const afterLogs = await client.call('logs.bundleRequest', {}, 'logs.bundleResponse');
-    const countAfter = (afterLogs.engineLogText.match(/pkexec must be setuid root/g) || []).length;
+    const countAfter = (afterLogs.engineLogText.match(new RegExp(helperExitPattern.source, 'g')) || []).length;
     assert.equal(countAfter, countBefore, 'Linux interactive pkexec failures must not auto-retry in the background');
     assert.equal((await client.call('sensors.configure', { mid360UdpEnabled: false }, 'sensors.status')).mid360UdpEnabled, false);
     console.log('OK  Linux sensor isolation (USB mount failure never blocks MID-360 or triggers pkexec retry storm)');

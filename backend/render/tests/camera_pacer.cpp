@@ -21,5 +21,19 @@ int main() {
         if (sensor.consume(start+3s,2001)) throw std::runtime_error("Repeated an old pose");
         sensor.configure(0);
         if (sensor.consume(start+4s,4001)) throw std::runtime_error("Captured after stream stop");
+
+        // Real-time sub-camera pacing runs strictly on wall clock even when the physical pose is static/paused.
+        render::CameraPacer realtimeSensor;
+        realtimeSensor.configure(fps);
+        int realtimeImages = 0;
+        for (int i=0; i<1000; ++i) {
+            auto now = start+i*1ms;
+            if (realtimeSensor.consume(now)) ++realtimeImages;
+        }
+        if (realtimeImages!=fps) throw std::runtime_error("Real-time sensor pacer missed target FPS");
+        if (!realtimeSensor.consume(start+2s) || realtimeSensor.consume(start+2s+1ms))
+            throw std::runtime_error("Late real-time exposure caused a burst");
+        realtimeSensor.configure(0);
+        if (realtimeSensor.consume(start+4s)) throw std::runtime_error("Real-time sensor captured after stop");
     }
 }

@@ -1,4 +1,4 @@
-import type { InputHTMLAttributes, ReactNode } from 'react';
+import type { FocusEvent, InputHTMLAttributes, ReactNode } from 'react';
 import type { SensorsBridgeStatus } from '@/contracts';
 import { useI18n } from '@/i18n';
 import { TacticalToggleSwitch } from '../arenaTheme';
@@ -95,7 +95,7 @@ export function AdvancedPanel({ sensor, state, portKey, children }: {
 
 interface DraftInputProps extends Pick<InputHTMLAttributes<HTMLInputElement>, 'inputMode' | 'placeholder' | 'aria-label'> {
   draft: SensorDraft;
-  commit: () => void;
+  commit: (event?: FocusEvent<HTMLInputElement>) => void;
 }
 
 export function DraftInput({ draft, commit, ...props }: DraftInputProps) {
@@ -105,7 +105,7 @@ export function DraftInput({ draft, commit, ...props }: DraftInputProps) {
       {...props}
       value={draft.value}
       onChange={(e) => draft.setValue(e.target.value)}
-      onBlur={commit}
+      onBlur={(e) => commit(e)}
       onKeyDown={(e) => {
         if (e.key === 'Enter') {
           e.preventDefault();

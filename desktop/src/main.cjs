@@ -33,7 +33,11 @@ const { createRoomExitGate } = require('./room-exit.cjs');
 const { createEmbeddedEngine } = require('./embedded-engine.cjs');
 const { createDesktopProtocol } = require('./desktop-protocol.cjs');
 const { createDesktopUpdates } = require('./desktop-updates.cjs');
-const { createDesktopWindow, loadDesktopWindow } = require('./desktop-window.cjs');
+const {
+  createDesktopWindow,
+  loadDesktopWindow,
+  registerDevAssetsFallback,
+} = require('./desktop-window.cjs');
 
 const argv = process.argv.slice(1);
 const cli = parseCliArgs(argv);
@@ -358,6 +362,7 @@ if (hasInstanceLock && !shouldReexecForLinuxGpu) {
       protocol.register();
     }
     registerIpcHandlers();
+    registerDevAssetsFallback({ electron, roots, cli, log: appendLog });
     engine.start();
     void updates.cleanup();
     createMainWindow();

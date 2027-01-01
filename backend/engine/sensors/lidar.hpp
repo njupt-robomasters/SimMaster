@@ -3,24 +3,39 @@
 
 namespace sm {
 // Parallel ray queries own an immutable copy of the model and separate mjData.
-// The HIL thread writes bounded state snapshots only at IMU sampling instants.
+// The HIL thread publishes a lock-free triple-buffer latest-state snapshot on
+// every physics step; the LiDAR thread reads it on a strict real-time wall clock.
 class Scanner {
     static constexpr unsigned mask = mjSTATE_QPOS | mjSTATE_QVEL | mjSTATE_MOCAP_POS | mjSTATE_MOCAP_QUAT;
+    static constexpr unsigned kHasNew = 4u;
+    static constexpr size_t kHistorySize = 20;
     Model model;
     Data data;
-    struct State {
-        uint64_t stamp = 0;
-        bool raySlice = false;
-        bool sweep = false;
+    struct Snapshot {
+        uint64_t simNs = 0;
+        uint64_t wallNs = 0;
         std::vector<double> state, dimensions;
     };
     std::vector<int> proxies;
-    std::array<State,32> queue;
-    std::atomic<unsigned> head{0}, tail{0};
-    struct Sensor { Mount mount; Vec imuOffset{}; Vec velocity{}; uint64_t last = 0; };
+    std::array<Snapshot, 3> slots;
+    unsigned writeIdx = 0;
+    unsigned readIdx = 1;
+    std::atomic<unsigned> sharedSlot{2u};
+    bool hasSnapshot = false;
+    struct Sensor { Mount mount; Vec imuOffset{}; Vec velocity{}; uint64_t lastWallNs = 0; };
     std::vector<Sensor> sensors;
+    struct ClockSample { uint64_t wallNs = 0; uint64_t simNs = 0; };
+    std::array<ClockSample, kHistorySize> history{};
+    size_t historyCount = 0;
+    size_t historyHead = 0;
+    uint64_t lastSimNs = 0;
+    uint64_t lastSimAdvanceWallNs = 0;
+    double rtfEstimate = 1.0;
+    bool hasRtfSample = false;
     uint64_t slice = 0;
-    bool pendingSweep = false;
+    uint64_t readCount = 0;
+    const Snapshot *acquireLatest();
+    double estimateRtf(uint64_t wallStampNs, uint64_t simNs, bool &simReset);
     void rays(const Sensor &sensor, Scan &scan);
 public:
     const Json mounts;
@@ -28,6 +43,7 @@ public:
     explicit Scanner(const World &world);
     Scanner(const World &world, Json bindings);
     void sample(const World &world, uint64_t tick, uint64_t stamp);
+    bool read(std::vector<Scan> &scans, uint64_t wallStampNs, bool castRays, bool endOfSweep);
     bool read(std::vector<Scan> &scans);
 };
 bool usableUnicastV4(const Address &address);
@@ -46,7 +62,7 @@ class Lidar {
     Log &log;
     std::shared_ptr<Scanner> scanner;
     std::mutex gate;
-    std::deque<Scan> incoming;
+    std::vector<std::optional<Scan>> latestIncoming;
     std::atomic<uint64_t> recent{0};
     std::atomic<double> noise{0};
     std::jthread worker;

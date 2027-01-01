@@ -303,6 +303,9 @@ void Hil::loop(std::stop_token stop) {
                 work = loadPct = 0;
                 steps = 0;
                 if (begin >= nextFrozen) {
+                    auto stamp = nowNs();
+                    publishCamera(stamp);
+                    if (scanner) scanner->sample(*world, tick, stamp);
                     publish(tick*1000,true);
                     nextFrozen = begin+std::chrono::microseconds(1000000/publishHz);
                 }

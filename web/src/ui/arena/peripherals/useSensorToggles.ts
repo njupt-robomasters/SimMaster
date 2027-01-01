@@ -8,7 +8,9 @@ import type { AlgorithmPeripheralsSectionProps } from '../AlgorithmPeripheralsSe
 
 type ToggleOptions = Pick<AlgorithmPeripheralsSectionProps,
   'sensorsStatus' | 'pendingTransitions' | 'unlocked' | 'onConfigure' | 'onNotifyToast'
->;
+> & {
+  readLidarEnablePatch?: () => { valid: false } | { valid: true; patch: Partial<SensorsBridgeStatus> | null };
+};
 
 export interface SensorToggle {
   sensor: SensorPeripheralKey;
@@ -28,7 +30,7 @@ function isPromiseLike<T>(value: unknown): value is PromiseLike<T> {
 
 /** Each switch holds its requested state until its own mount or unmount finishes. */
 export function useSensorToggles({
-  sensorsStatus, pendingTransitions, unlocked, onConfigure, onNotifyToast,
+  sensorsStatus, pendingTransitions, unlocked, onConfigure, onNotifyToast, readLidarEnablePatch,
 }: ToggleOptions) {
   const { t } = useI18n();
   const [localPending, setLocalPending] = useState<SensorPendingTransitions>({});
@@ -52,13 +54,15 @@ export function useSensorToggles({
   function toggleFor(
     sensor: SensorPeripheralKey,
     current: boolean,
-    makePatch: (checked: boolean) => Partial<SensorsBridgeStatus>,
+    makePatch: (checked: boolean) => Partial<SensorsBridgeStatus> | null,
   ): SensorToggle {
     const pending = localPending[sensor] ?? pendingTransitions?.[sensor] ?? null;
     const disabled = !unlocked || pending !== null;
 
     function onChange(checked: boolean) {
       if (disabled) return;
+      const patch = makePatch(checked);
+      if (!patch) return;
       function notify(status: SensorsBridgeStatus | null, error: unknown) {
         const toast = buildSensorToggleToast(sensor, checked, status, error, t);
         const emit = onNotifyToast ?? useAppStore.getState().pushToast;
@@ -67,7 +71,7 @@ export function useSensorToggles({
 
       let result: ReturnType<ToggleOptions['onConfigure']>;
       try {
-        result = onConfigure(makePatch(checked));
+        result = onConfigure(patch);
       } catch (err) {
         notify(null, err);
         return;
@@ -101,6 +105,11 @@ export function useSensorToggles({
     serial: toggleFor('serial', Boolean(sensorsStatus.cdcSerialEnabled ?? sensorsStatus.cdcSerialAttached),
       (cdcSerialEnabled) => ({ cdcSerialEnabled })),
     camera: toggleFor('camera', Boolean(sensorsStatus.enabled), (enabled) => ({ enabled })),
-    lidar: toggleFor('mid360', Boolean(sensorsStatus.mid360UdpEnabled), (mid360UdpEnabled) => ({ mid360UdpEnabled })),
+    lidar: toggleFor('mid360', Boolean(sensorsStatus.mid360UdpEnabled), (mid360UdpEnabled) => {
+      if (!mid360UdpEnabled || !readLidarEnablePatch) return { mid360UdpEnabled };
+      const pending = readLidarEnablePatch();
+      if (!pending.valid) return null;
+      return pending.patch ? { ...pending.patch, mid360UdpEnabled } : { mid360UdpEnabled };
+    }),
   };
 }
