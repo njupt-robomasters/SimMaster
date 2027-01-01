@@ -478,7 +478,8 @@ describe('WT-56 #4: Zero Phantom Center Cyan Dot & Triangle FOV Cone on Minimap 
     );
     expect(loggedInHtml).toContain('data-bigmap-robot="3"');
     expect(loggedInHtml).toContain('data-bigmap-local="true"');
-    expect(loggedInHtml).toContain('rgba(168,253,45,0.28)');
+    expect(loggedInHtml).toContain('stop-color="#A8FD2D"');
+    expect(loggedInHtml).toMatch(/<path [^>]*fill="url\(#/);
     expect(loggedInHtml).not.toContain('data-bigmap-observer');
     expect(loggedInHtml.toUpperCase()).not.toContain('#00DBFF');
   });

@@ -123,7 +123,7 @@ test('buildSwapScript, launchDetachedSwapUpdater, parseUpdatedFromArg, and clean
     assert.match(winBuilt.scriptContent, /AddSeconds\(15\)/);
     assert.match(winBuilt.scriptContent, /'\.prev-backup'/);
     assert.match(winBuilt.scriptContent, /'\.update'/);
-    assert.match(winBuilt.scriptContent, /--updated-from=0\.13\.0/);
+    assert.match(winBuilt.scriptContent, /--updated-from=0\.1\.0/);
     assert.match(winBuilt.scriptContent, /SimMaster''s App Dir/); // single quote safely escaped
     // P0-1 & P0-4: $step3Started guard, child-process wait, Move-Item retry backoff, updater log, and non-nesting Step-3 rollback
     assert.match(winBuilt.scriptContent, /\$step3Started = \$false/);
@@ -200,7 +200,7 @@ test('buildSwapScript, launchDetachedSwapUpdater, parseUpdatedFromArg, and clean
     assert.match(linuxLaunch.scriptContent, /^#!\/usr\/bin\/env sh/);
     assert.match(linuxLaunch.scriptContent, /PARENT_PID=7777/);
     assert.match(linuxLaunch.scriptContent, /rollback\(\)/);
-    assert.match(linuxLaunch.scriptContent, /--updated-from=0\.13\.0/);
+    assert.match(linuxLaunch.scriptContent, /--updated-from=0\.1\.0/);
     assert.match(linuxLaunch.scriptContent, /SimMaster'\\''s App Dir/);
     // P0-1 & P0-4: STEP3_STARTED guard, /tmp/simmaster-updater.log, non-nesting copy rollback, and rollback relaunch
     assert.match(linuxLaunch.scriptContent, /STEP3_STARTED=0/);

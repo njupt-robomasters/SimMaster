@@ -64,7 +64,7 @@ test('generated Windows swap script executes end-to-end swap, backup, relaunch, 
     );
     assert.ok(fs.existsSync(markerFile), 'updated executable should have relaunched');
     const relaunchedArgs = (await fsp.readFile(markerFile, 'utf8')).trim();
-    assert.match(relaunchedArgs, /--updated-from=0\.13\.0/);
+    assert.match(relaunchedArgs, /--updated-from=0\.1\.0/);
 
     // Healthy startup cleanup removes .prev-backup
     const cleanup = await cleanupUpdateBackup(installDir);
