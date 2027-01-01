@@ -184,18 +184,18 @@ elseif(APPLE)
     set(RENDER_PLATFORM_SRC platform/macos.cpp platform/posix.cpp video/toolbox.mm)
 endif()
 
-find_package(Python3 REQUIRED COMPONENTS Interpreter)
+find_program(NODE_EXECUTABLE NAMES node nodejs REQUIRED)
 file(GLOB shader_files CONFIGURE_DEPENDS shaders/*.hlsl shaders/*.hlsli)
 add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/shader.hpp"
-    COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/shaders/embed.py" "${CMAKE_CURRENT_BINARY_DIR}/shader.hpp"
-    DEPENDS shaders/embed.py ${shader_files}
+    COMMAND "${NODE_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/embed.mjs" "${CMAKE_CURRENT_BINARY_DIR}/shader.hpp"
+    DEPENDS shaders/embed.mjs ${shader_files}
     VERBATIM)
 
 set(render_schema "${CMAKE_CURRENT_SOURCE_DIR}/cmake/render_settings.json")
-set(schema_embedder "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_render_settings.py")
+set(schema_embedder "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_render_settings.mjs")
 set(schema_header "${CMAKE_CURRENT_BINARY_DIR}/render_settings.hpp")
 add_custom_command(OUTPUT "${schema_header}"
-    COMMAND Python3::Interpreter "${schema_embedder}" "${render_schema}" "${schema_header}"
+    COMMAND "${NODE_EXECUTABLE}" "${schema_embedder}" "${render_schema}" "${schema_header}"
     DEPENDS "${render_schema}" "${schema_embedder}"
     VERBATIM)
 set_property(SOURCE core/options.cpp APPEND PROPERTY OBJECT_DEPENDS "${schema_header}")
@@ -269,9 +269,9 @@ add_executable(render
     ${host_sources})
 set_target_properties(render PROPERTIES OUTPUT_NAME "render")
 
-set(version_generator "${CMAKE_CURRENT_SOURCE_DIR}/../common/build_version.py")
+set(version_generator "${CMAKE_CURRENT_SOURCE_DIR}/../common/build_version.mjs")
 add_custom_target(RenderVersion
-    COMMAND Python3::Interpreter "${version_generator}" "${CMAKE_CURRENT_BINARY_DIR}/app_version.hpp"
+    COMMAND "${NODE_EXECUTABLE}" "${version_generator}" "${CMAKE_CURRENT_BINARY_DIR}/app_version.hpp"
     BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/app_version.hpp"
     VERBATIM)
 add_dependencies(render RenderVersion)

@@ -1,28 +1,17 @@
 import { useEffect } from 'react';
 import { useAppStore } from '@/store';
+import { isTextEntryTarget } from './common/isTextEntryTarget';
 
 const TOP_POPOVER_SELECTOR =
   '[data-quick-graphics-popover], [data-quick-sim-popover]';
 
 const FLOATING_DISMISSIBLE_SELECTOR =
-  `${TOP_POPOVER_SELECTOR}, [data-room-popover], [data-official-aux-panel="map"], [data-hud-modal="supply-ammo"], [data-hud-modal="remote-exchange"], [data-robot-context-menu], [data-value-editor-popup], [data-round-editor-popup]`;
+  `${TOP_POPOVER_SELECTOR}, [data-handheld-drawer], [data-handheld-map], [data-room-popover], [data-official-aux-panel="map"], [data-hud-modal="supply-ammo"], [data-hud-modal="remote-exchange"], [data-robot-context-menu], [data-value-editor-popup], [data-round-editor-popup]`;
 
 const SYSTEM_PAGE_POPOVER_SELECTOR =
   '[data-system-preferences-page] [data-quick-graphics-popover], [data-system-preferences-page] [data-quick-sim-popover]';
 
 const POINTER_LOCK_ESCAPE_COOLDOWN_MS = 250;
-
-function isEditableEventTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  if (target.isContentEditable) return true;
-  const tag = target.tagName;
-  if (tag === 'TEXTAREA') return true;
-  if (tag === 'INPUT') {
-    const inputType = (target as HTMLInputElement).type?.toLowerCase() ?? 'text';
-    return !['range', 'checkbox', 'radio', 'button'].includes(inputType);
-  }
-  return false;
-}
 
 const dismissibleTools = ['positionIndicators', 'oscilloscope', 'vt13'] as const;
 
@@ -51,7 +40,7 @@ export function useEscapeRouting(handleCancelDesktopHandoff: () => void): void {
     };
 
     const onEscapeCapture = (e: KeyboardEvent) => {
-      if ((e.key !== 'Escape' && e.code !== 'Escape') || e.repeat || isEditableEventTarget(e.target)) {
+      if ((e.key !== 'Escape' && e.code !== 'Escape') || e.repeat || isTextEntryTarget(e.target)) {
         return;
       }
       if (document.querySelector('[data-keybind-capturing="true"]')) {
@@ -177,7 +166,7 @@ export function useEscapeRouting(handleCancelDesktopHandoff: () => void): void {
         e.repeat ||
         e.defaultPrevented ||
         e === consumedByFloatingEvent ||
-        isEditableEventTarget(e.target)
+        isTextEntryTarget(e.target)
       ) {
         return;
       }

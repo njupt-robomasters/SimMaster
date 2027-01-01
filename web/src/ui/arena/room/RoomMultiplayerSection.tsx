@@ -236,7 +236,7 @@ function RoomPasswordEditor({ locked, onSave }: { locked: boolean; onSave: (valu
   const toggle = t(visible ? 'playerSettingsPanel.Hide' : 'playerSettingsPanel.Show');
   return (
     <div className="px-2 py-1 rounded-[5px] border border-[#1E3148] bg-[#0F1B2C]/75">
-      <div className="flex items-center gap-1.5 text-[11.5px] text-[#C2D4E8]">
+      <div data-room-password-editor className="flex items-center gap-1.5 text-[11.5px] text-[#C2D4E8]">
         <span className="shrink-0">{t('web.lobby.roomPassword')}</span>
         <div className="relative flex-1 min-w-0">
           <input

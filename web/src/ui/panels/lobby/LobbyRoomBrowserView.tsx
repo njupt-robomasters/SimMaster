@@ -1,6 +1,8 @@
 import { useRef, useState } from 'react';
 import type { RoomDirectoryEntry } from '@/contracts';
 import { useI18n } from '@/i18n';
+import { useMobileArena } from '@/mobileArena';
+import '../handheldMenus.css';
 import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import { useAppStore, type PendingIdentityAction } from '@/store';
 import { GlobalTopChromeView } from '@/ui/arena';
@@ -72,12 +74,13 @@ export function LobbyRoomBrowserView({
   onRequestRoomPassword,
   onRequireIdentity,
 }: LobbyRoomBrowserViewProps) {
+  const handheld = useMobileArena();
   const isEn = useI18n().language === 'en-US';
   const setScreen = useAppStore((s) => s.setScreen);
   const { joiningKey, handleJoinEntry, joinByCode } = useRoomJoin({ onRequireIdentity, onRequestRoomPassword });
 
   return (
-    <div className="relative w-full h-full flex flex-col justify-between bg-transparent text-[#F0F4F8] overflow-hidden">
+    <div data-handheld-menu={handheld ? 'join' : undefined} className="relative w-full h-full flex flex-col justify-between bg-transparent text-[#F0F4F8] overflow-hidden">
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-0"
@@ -97,7 +100,7 @@ export function LobbyRoomBrowserView({
 
       <GlobalTopChromeView showRobotPill={false} />
 
-      <div className="relative z-10 flex-1 min-h-0 flex flex-col px-6 sm:px-9 pt-10 pb-4 max-w-[1200px] w-full mx-auto">
+      <div data-menu-content className="relative z-10 flex-1 min-h-0 flex flex-col px-6 sm:px-9 pt-10 pb-4 max-w-[1200px] w-full mx-auto">
         <PageBreadcrumbBar
           pageTitle={isEn ? 'Join Match' : '加入比赛'}
           backLabel={isEn ? 'Back' : '返回'}
@@ -108,7 +111,7 @@ export function LobbyRoomBrowserView({
           rightSlot={<LobbyIdentityBar copiedKey={copiedKey} onCopyText={onCopyText} />}
         />
 
-        <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[1.52fr_1fr] gap-4 overflow-hidden">
+        <div data-menu-grid className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[1.52fr_1fr] gap-4 overflow-hidden">
           <RoomDirectory joiningKey={joiningKey} onJoin={handleJoinEntry} />
           <DirectJoinCard busy={joiningKey !== null} connecting={joiningKey === CODE_JOIN} onJoin={joinByCode} />
         </div>

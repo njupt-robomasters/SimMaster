@@ -1,5 +1,7 @@
 import { memo } from 'react';
-import { X } from 'lucide-react';
+import { Monitor, X } from 'lucide-react';
+import { useI18n } from '@/i18n';
+import { HandheldFrame } from '@/ui/common/HandheldFrame';
 import type { EngineCapabilities, RenderBackendId, RenderQualityConfig, RenderStats } from '@/contracts';
 import { useAppStore } from '@/store';
 import { ArenaChamferFrame, SM_THEME } from './arenaTheme';
@@ -11,6 +13,7 @@ export { resolveGraphicsLoadTelemetry, type GraphicsLoadTelemetry } from './quic
 
 export interface QuickGraphicsPopoverProps {
   onClose: () => void;
+  handheld?: boolean;
   onToggleAimbotPreview?: () => void;
   /** Optional initial state for the collapsible quality details drawer (used by tests/deep-links). */
   defaultQualityDetailsOpen?: boolean;
@@ -30,7 +33,7 @@ export interface QuickGraphicsPopoverProps {
 }
 
 export const QuickGraphicsPopover = memo(function QuickGraphicsPopover({
-  onClose,
+  onClose, handheld = false,
   defaultQualityDetailsOpen = false,
   defaultImagingDetailsOpen = false,
   renderQualityOverride,
@@ -40,8 +43,22 @@ export const QuickGraphicsPopover = memo(function QuickGraphicsPopover({
   maxHeightPx,
   className = '',
 }: QuickGraphicsPopoverProps) {
+  const { t } = useI18n();
   const renderQuality = useAppStore((s) => renderQualityOverride ?? s.renderQuality);
   const backend = useRenderBackend(activeRenderBackendIdOverride, capabilitiesOverride);
+
+  const stats = <GraphicsReadout stats={renderStatsOverride} maxFps={renderQuality.maxFps} />;
+  const renderer = <BackendSettings handheld={handheld} backend={backend} renderStatsOverride={renderStatsOverride} maxFps={renderQuality.maxFps} />;
+  const quality = <QualitySettings handheld={handheld} backend={backend} renderQuality={renderQuality} defaultOpen={defaultQualityDetailsOpen} />;
+  const imaging = <ImagingSettings renderQuality={renderQuality} defaultOpen={defaultImagingDetailsOpen} />;
+  if (handheld) return (
+    <HandheldFrame panel="graphics" icon={Monitor} title={t('settings.Graphics')} actions={stats} onClose={onClose}>
+      <div data-quick-graphics-popover className="sm-handheld-scroll sm-handheld-columns">
+        <div className="sm-handheld-card">{renderer}</div>
+        <div className="sm-handheld-card">{quality}{imaging}</div>
+      </div>
+    </HandheldFrame>
+  );
 
   return (
     <ArenaChamferFrame
@@ -57,7 +74,7 @@ export const QuickGraphicsPopover = memo(function QuickGraphicsPopover({
       <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-[#253852]">
         <span className="text-[13px] font-bold text-[#F1F6FC]">画质与光追</span>
         <div className="flex items-center gap-2">
-          <GraphicsReadout stats={renderStatsOverride} maxFps={renderQuality.maxFps} />
+          {stats}
           <button
             type="button"
             onClick={onClose}
@@ -71,11 +88,11 @@ export const QuickGraphicsPopover = memo(function QuickGraphicsPopover({
 
       {/* Scrollable Body */}
       <div className="mt-2 flex-1 overflow-y-auto sm-scroll pr-1 space-y-2 text-xs">
-        <BackendSettings backend={backend} renderStatsOverride={renderStatsOverride} maxFps={renderQuality.maxFps} />
+        {renderer}
         <div className="h-px bg-[#253852]/80" />
-        <QualitySettings backend={backend} renderQuality={renderQuality} defaultOpen={defaultQualityDetailsOpen} />
+        {quality}
         <div className="h-px bg-[#253852]/80" />
-        <ImagingSettings renderQuality={renderQuality} defaultOpen={defaultImagingDetailsOpen} />
+        {imaging}
       </div>
     </ArenaChamferFrame>
   );

@@ -15,6 +15,9 @@ import { maps } from './maps.mjs';
 // with `node scripts/star-e2e/run.mjs soloMaps roomMaps trioMaps` on a GPU host.
 const available = {
   ...scenarios,
+  // The host boots with touch emulation before the first navigation. The guest retains desktop input.
+  mobile: { count: 1, phoneHost: true, check: async ctx => (await import('./mobile.mjs')).mobile(ctx) },
+  mobileRoom: { count: 2, phoneHost: true, check: async ctx => (await import('./mobile.mjs')).mobileRoom(ctx) },
   engineUI: { count: 2, check: async ctx => (await import('./engine.mjs')).engineUI(ctx) },
   robotLayers: { count: 2, check: async ctx => (await import('./robot-layers.mjs')).robotLayers(ctx) },
   robotLayerEngine: { count: 2, check: async ctx => (await import('./robot-layers.mjs')).robotLayerEngine(ctx) },
@@ -32,7 +35,7 @@ console.log('[L2] ' + output);
 const results = {};
 const save = () => writeFileSync(join(output, 'report.json'), JSON.stringify(results, null, 2));
 
-async function run(name, { count, check }) {
+async function run(name, { count, check, phoneHost = false }) {
   const dir = join(output, name);
   mkdirSync(dir);
   const start = Date.now();
@@ -76,7 +79,9 @@ async function run(name, { count, check }) {
       brokers.push(b);
     }
     const labels = ['Owner', 'Guest', 'Third'].slice(0, count);
-    for (const label of labels) browsers.push(launch(dir, label, result.errors));
+    for (const label of labels) {
+      browsers.push(launch(dir, label, result.errors, { phone: phoneHost && label === 'Owner' }));
+    }
     console.log(name, 'Chrome PIDs', browsers.map(b => b.pid));
     ctx.players = await Promise.all(browsers.map((b, i) => open(b, ctx, labels[i])));
     await check(ctx);

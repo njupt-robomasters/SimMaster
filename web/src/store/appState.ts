@@ -93,6 +93,7 @@ export interface AppStoreData {
   desktopHandoffState: DesktopHandoffState;
 
   // Render Pipeline
+  handheld: boolean;
   renderQuality: RenderQualityConfig;
   activeRenderBackendId: RenderBackendId;
   renderContextRevision: number;

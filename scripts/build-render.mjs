@@ -19,11 +19,10 @@
 
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { detectHostRid, nativeToolchain, SUPPORTED_RIDS } from './native-toolchain.mjs';
+import { detectHostRid, nativeBuildJobs, nativeToolchain, SUPPORTED_RIDS } from './native-toolchain.mjs';
 import { isSamePath, stageAndVerifyOutputs } from './render-staging.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -227,6 +226,7 @@ function buildCmakeConfigureArgs(opts, toolchain, cachedDepsOverrides) {
     '-G',
     toolchain.generator,
     '-DCMAKE_WARN_DEPRECATED=OFF',
+    `-DNODE_EXECUTABLE:FILEPATH=${toCmakePath(process.execPath)}`,
     `-DBUILD_TESTING=${opts.test ? 'ON' : 'OFF'}`,
     `-DRENDER_CACHE_ROOT=${toCmakePath(opts.cacheRoot)}`,
   ];
@@ -263,9 +263,7 @@ function buildCmakeBuildArgs(opts, toolchain) {
   if (toolchain.isMultiConfig) {
     args.push('--config', opts.configuration);
   }
-  if (toolchain.generator !== 'Ninja') {
-    args.push('--parallel', String(Math.max(1, os.cpus().length)));
-  }
+  args.push('--parallel', String(nativeBuildJobs()));
   return args;
 }
 

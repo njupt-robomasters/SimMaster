@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { MatchStage, type MatchSnapshot } from '@/contracts';
 
 export function useSettlementPlayback(
@@ -11,6 +11,10 @@ export function useSettlementPlayback(
   const [skipped, setSkipped] = useState(false);
   const isSettled = stage === MatchStage.Settlement;
   const visible = (isSettled || stageOverride !== undefined) && !dismissed;
+  const dismiss = useCallback(() => {
+    setDismissed(true);
+    onClose?.();
+  }, [onClose]);
 
   useEffect(() => {
     setDismissed(false);
@@ -38,14 +42,13 @@ export function useSettlementPlayback(
       event.preventDefault();
       event.stopImmediatePropagation();
       event.stopPropagation();
-      setDismissed(true);
-      onClose?.();
+      dismiss();
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [visible, onClose]);
+  }, [visible, dismiss]);
 
   const effectiveTime = stageOverride === 1 ? 1.05 : stageOverride === 2 || skipped ? 3 : elapsedSec;
   const panelFade = Math.max(0, Math.min(1, (effectiveTime - 2.32) / 0.32));
-  return { visible, effectiveTime, panelFade, skipBurst: () => setSkipped(true) };
+  return { visible, effectiveTime, panelFade, dismiss, skipBurst: () => setSkipped(true) };
 }

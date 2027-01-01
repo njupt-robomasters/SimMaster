@@ -163,20 +163,26 @@ async function engineDialog(ctx, page) {
   await page.until(`!!document.querySelector('${dialog}')`);
   await page.click(manual, true);
   const buttons = await controls(page, {
+    launch: action('launch-engine'),
     engine: action('download-engine'), desktop: action('download-desktop'),
     retry: action('retry-wakeup'), stay: action('continue-web'), manual,
   });
   assert.equal(buttons.engine.text, '下载引擎');
+  assert.equal(buttons.launch.text, '启动并连接');
   assert.equal(buttons.desktop.text, '下载客户端');
   assert.equal(buttons.retry.text, '重新检测引擎');
   assert.equal(buttons.stay.text, '继续在网页版使用');
   assert.match(buttons.manual.text, /手动.*引擎/);
   assert.ok(await page.eval(collapsed));
   await page.shot('settings-engine-hover');
+  // Hover only. Never trigger the OS protocol in a test profile.
+  await page.click(action('launch-engine'), true);
+  await page.shot('settings-launch-hover');
   await page.click(manual);
   await page.until(`document.querySelector('${manual}')?.getAttribute('aria-expanded') === 'true' &&
     !!document.querySelector('${code}')?.getClientRects().length`);
   const fields = await controls(page, { address, code });
+  assert.equal(await page.eval(`document.querySelector('${action('launch-engine')}').disabled`), true);
   assert.equal(fields.address.type, 'text');
   assert.equal(fields.code.type, 'password');
   assert.equal(await page.eval(`document.querySelector('${action('connect')}')?.disabled`), true);

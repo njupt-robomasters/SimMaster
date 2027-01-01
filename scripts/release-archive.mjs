@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { writePackageZip } from './package-zip.mjs';
 import fs from 'node:fs/promises';
 import fsSync from 'node:fs';
 import path from 'node:path';
@@ -7,7 +8,6 @@ const REPO_ROOT = path.resolve(import.meta.dirname, '..');
 const exists = fsSync.existsSync;
 const ZIP_LOCAL_FILE_HEADER_MAGIC = [0x50, 0x4b, 0x03, 0x04]; // PK\x03\x04
 const LOCK_ERROR_CODES = new Set(['EBUSY', 'EPERM', 'EACCES', 'ENOTEMPTY']);
-let cachedPythonCmd = null;
 
 function warnYellow(message) {
   console.warn(`\x1b[33m${message}\x1b[0m`);
@@ -15,32 +15,6 @@ function warnYellow(message) {
 
 function isLockError(err) {
   return Boolean(err && typeof err === 'object' && LOCK_ERROR_CODES.has(err.code));
-}
-
-export function resolvePythonCommand() {
-  if (cachedPythonCmd) return cachedPythonCmd;
-  const candidates = process.platform === 'win32'
-    ? [
-        { bin: 'python', prefixArgs: [] },
-        { bin: 'py', prefixArgs: ['-3'] },
-        { bin: 'python3', prefixArgs: [] },
-      ]
-    : [
-        { bin: 'python3', prefixArgs: [] },
-        { bin: 'python', prefixArgs: [] },
-      ];
-
-  for (const cand of candidates) {
-    const res = spawnSync(cand.bin, [...cand.prefixArgs, '-c', 'import sys, zipfile; assert sys.version_info >= (3, 7)'], {
-      stdio: 'ignore',
-      windowsHide: true,
-    });
-    if (res.status === 0) {
-      cachedPythonCmd = cand;
-      return cand;
-    }
-  }
-  throw new Error('Python 3.7+ with zipfile is required to package archives, but no working python/python3 binary was found on PATH.');
 }
 
 // The same stem identifies a ZIP, its unpacked directory and its Actions artifact.
@@ -205,86 +179,10 @@ async function assertTrueZipMagic(zipPath) {
 
 export async function createZipArchive(srcDir, destZip, { posixExec = false } = {}) {
   await fs.mkdir(path.dirname(destZip), { recursive: true });
-  const tmpZip = path.join(path.dirname(destZip), `.${path.basename(destZip)}.tmp-${Date.now()}`);
-  await fs.rm(tmpZip, { force: true });
-
-  const py = resolvePythonCommand();
-  const pyCode = [
-    'import os, shutil, stat, sys, zipfile',
-    'src, out, posix_flag = sys.argv[1], sys.argv[2], sys.argv[3] == "1"',
-    'EXACT_EXEC_NAMES = {',
-    '    "SimMaster", "SimMaster.Engine", "openocd", "render", "qemu-system-arm",',
-    '    "chrome_crashpad_handler", "chrome-sandbox",',
-    '    "dxc", "glslangValidator",',
-    '    "usbip_attach.py",',
-    '}',
-    'BIN_MAGICS = (b"\\x7fELF", b"\\xfe\\xed\\xfa\\xce", b"\\xfe\\xed\\xfa\\xcf", b"\\xce\\xfa\\xed\\xfe", b"\\xcf\\xfa\\xed\\xfe", b"\\xca\\xfe\\xba\\xbe")',
-    'def is_exec_entry(full_path, rel_posix, st):',
-    '    name = os.path.basename(rel_posix)',
-    '    if name in EXACT_EXEC_NAMES or name.endswith(".sh"):',
-    '        return True',
-    '    if "/Contents/MacOS/" in ("/" + rel_posix):',
-    '        return True',
-    '    if os.name != "nt" and (st.st_mode & 0o111) != 0:',
-    '        return True',
-    '    if "." not in name:',
-    '        try:',
-    '            with open(full_path, "rb") as probe:',
-    '                head = probe.read(4)',
-    '            if head[:2] == b"#!" or head in BIN_MAGICS:',
-    '                return True',
-    '        except OSError:',
-    '            pass',
-    '    return False',
-    '',
-    'with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:',
-    '    for root, dirs, files in os.walk(src):',
-    '        if root == src and "user_data" in dirs: dirs.remove("user_data")',
-    '        dirs.sort()',
-    // os.walk lists symlinks to directories in dirs, including Versions/Current
-    // and Framework.resources. Dropping them makes a signed Electron ZIP unusable.
-    '        links = [d for d in dirs if os.path.islink(os.path.join(root, d))] if posix_flag else []',
-    '        for name in sorted(files + links):',
-    '            full = os.path.join(root, name)',
-    '            rel = os.path.relpath(full, src).replace(os.sep, "/")',
-    '            compression = zipfile.ZIP_STORED if "/assets/audio/" in ("/" + rel) else zipfile.ZIP_DEFLATED',
-    '            if os.path.islink(full) and posix_flag:',
-    '                target = os.readlink(full)',
-    '                base = os.path.realpath(src)',
-    '                if os.path.isabs(target) or os.path.commonpath([base, os.path.realpath(full)]) != base:',
-    '                    raise ValueError("Unsafe archive symlink: " + rel)',
-    '                zi = zipfile.ZipInfo(rel)',
-    '                zi.create_system = 3',
-    '                zi.compress_type = zipfile.ZIP_STORED',
-    '                zi.external_attr = (0o120777 << 16)',
-    '                zf.writestr(zi, target.encode("utf-8"))',
-    '                continue',
-    '            readonly = "/firmware/original/" in ("/" + rel) or ("/firmware/" in rel and rel.lower().endswith(".elf"))',
-    '            if posix_flag or readonly:',
-    '                st = os.stat(full)',
-    '                zi = zipfile.ZipInfo.from_file(full, rel)',
-    '                zi.compress_type = compression',
-    '                if hasattr(zi, "compress_level"): zi.compress_level = 6',
-    '                else: zi._compresslevel = 6',
-    '                zi.create_system = 3',
-    '                mode = 0o100755 if is_exec_entry(full, rel, st) else 0o100644',
-    // UNIX mode in the high word, DOS read-only in the low word for Windows extractors.
-    '                zi.external_attr = ((0o100444 << 16) | 1) if readonly else (mode << 16)',
-    '                with open(full, "rb") as src_f, zf.open(zi, "w") as dst_f:',
-    '                    shutil.copyfileobj(src_f, dst_f, 1024 * 1024)',
-    '            else:',
-    '                zf.write(full, rel, compress_type=compression)',
-  ].join('\n');
+  const tmpZip = path.join(path.dirname(destZip), `.${path.basename(destZip)}.tmp-${crypto.randomUUID()}`);
 
   try {
-    const pyRes = spawnSync(py.bin, [...py.prefixArgs, '-c', pyCode, srcDir, tmpZip, posixExec ? '1' : '0'], {
-      stdio: 'inherit', timeout: 240000,
-      windowsHide: true,
-    });
-    if (pyRes.status !== 0 || !exists(tmpZip)) {
-      throw new Error(`Python zipfile failed while creating ${destZip} (exit=${pyRes.status}).`);
-    }
-
+    await writePackageZip(srcDir, tmpZip, posixExec);
     // Hard post-check gate: verify PK\x03\x04 local file header before publishing
     await assertTrueZipMagic(tmpZip);
 

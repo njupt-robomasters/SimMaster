@@ -7,12 +7,14 @@ import type { usePlayerPreferences } from './usePlayerPreferences';
 
 type Preferences = ReturnType<typeof usePlayerPreferences>;
 
-export function PerformanceSettings({ performance, hud, loggedIn }: {
+export function PerformanceSettings({ performance, hud, loggedIn, handheld }: {
+  handheld?: boolean;
   performance: Preferences['performance'];
   hud: Preferences['hud'];
   loggedIn: boolean;
 }) {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
+  const en = handheld && language === 'en-US';
   const {
     chassisPriority, weaponPriority, perfLocked, fixedPerformance, isHeroSeat,
     chassisPower, heatLimit, handleChassisChange, handleWeaponChange,
@@ -22,75 +24,86 @@ export function PerformanceSettings({ performance, hud, loggedIn }: {
     <div className="flex flex-col gap-[14px]">
       <div className="rounded-[4px] border border-[#363D48] bg-[#191C22]/75 p-[18px] space-y-[10px]">
         <div className="flex items-center gap-[6px]">
-          <h3 className="text-[14.5px] font-bold text-[#EFF4F8]">性能设置</h3>
-          {!fixedPerformance && <InfoDot tip="每局比赛需设置机器人性能，准备及自检阶段允许修改性能设置，比赛过程中不允许修改已有性能设置；若比赛前未手动选择，比赛开始后底盘和发射机构类型将被系统设置为指定类型" />}
+          <h3 className="text-[14.5px] font-bold text-[#EFF4F8]">{en ? 'Performance' : '性能设置'}</h3>
+          {!handheld && !fixedPerformance && <InfoDot tip="每局比赛需设置机器人性能，准备及自检阶段允许修改性能设置，比赛过程中不允许修改已有性能设置；若比赛前未手动选择，比赛开始后底盘和发射机构类型将被系统设置为指定类型" />}
         </div>
         <ComboRow<typeof chassisPriority | 'fixed'>
-          label={fixedPerformance ? '底盘功率上限' : '底盘类型'}
+          label={en ? (fixedPerformance ? 'Power limit' : 'Chassis') : (fixedPerformance ? '底盘功率上限' : '底盘类型')}
           value={fixedPerformance ? 'fixed' : chassisPriority}
           disabled={perfLocked}
           valueColor="#E8EEF5"
           options={fixedPerformance ? [['fixed', chassisPower === undefined ? '—' : `${chassisPower} W`]] : [
-            ['health', '血量优先'],
-            ['power', '功率优先'],
+            ['health', en ? 'HP' : '血量优先'],
+            ['power', en ? 'Power' : '功率优先'],
           ]}
           onChange={(value) => { if (value !== 'fixed') handleChassisChange(value); }}
         />
         <ComboRow<typeof weaponPriority | 'fixed'>
-          label={fixedPerformance ? (isHeroSeat ? '42mm 热量上限' : '17mm 热量上限') : '17mm发射机构类型'}
+          label={en ? (fixedPerformance ? 'Heat limit' : 'Launcher')
+            : fixedPerformance ? (isHeroSeat ? '42mm 热量上限' : '17mm 热量上限') : '17mm发射机构类型'}
           value={fixedPerformance ? 'fixed' : weaponPriority}
           disabled={perfLocked}
           valueColor="#E8EEF5"
           options={fixedPerformance ? [['fixed', heatLimit === undefined ? '—' : `${heatLimit}`]] : [
-            ['cooling', '冷却优先'],
-            ['burst', '爆发优先'],
+            ['cooling', en ? 'Cooling' : '冷却优先'],
+            ['burst', en ? 'Burst' : '爆发优先'],
           ]}
           onChange={(value) => { if (value !== 'fixed') handleWeaponChange(value); }}
         />
       </div>
 
       <div className="flex-1 rounded-[4px] border border-[#363D48] bg-[#191C22]/75 p-[18px] space-y-[10px]">
-        <h3 className="text-[14.5px] font-bold text-[#EFF4F8]">图传</h3>
+        <h3 className="text-[14.5px] font-bold text-[#EFF4F8]">{en ? 'View' : '图传'}</h3>
         <ComboRow
-          label="图传方向"
+          label={en ? 'Orientation' : '图传方向'}
           value={uiPrefs.videoOrientation}
           valueColor="#42C4DC"
           options={[
-            ['normal', '正向'],
-            ['reversed', '反向'],
+            ['normal', en ? 'Normal' : '正向'],
+            ['reversed', en ? 'Flipped' : '反向'],
           ]}
           onChange={(v) => updateUiPrefs({ videoOrientation: v })}
         />
-        <ComboRow
-          label={t('playerSettingsPanel.VideoDecoding')}
-          value="auto"
-          disabled
-          valueColor="#C8D0DA"
-          options={[['auto', t('playerSettingsPanel.Auto')]]}
-        />
-        <ComboRow
-          label="信道配置"
-          tip="仿真图传虚拟信道标识（默认自动分配）"
-          value={loggedIn ? 'auto' : 'none'}
-          valueColor="#C8D0DA"
-          disabled
-          dataAttr="data-video-channel-row"
-          options={[
-            ['none', '-'],
-            ['auto', '自动'],
-            ['ch1', '信道 1'],
-            ['ch2', '信道 2'],
-            ['ch3', '信道 3'],
-            ['ch4', '信道 4'],
-          ]}
-        />
+        {handheld ? (
+          <ComboRow
+            label={en ? 'Crosshair' : '准心显示'}
+            value={uiPrefs.showCrosshair ? 'show' : 'hide'}
+            options={[['show', t('playerSettingsPanel.Show')], ['hide', t('playerSettingsPanel.Hide')]]}
+            onChange={v => updateUiPrefs({ showCrosshair: v === 'show' })}
+          />
+        ) : <>
+          <ComboRow
+            label={t('playerSettingsPanel.VideoDecoding')}
+            value="auto"
+            disabled
+            valueColor="#C8D0DA"
+            options={[['auto', t('playerSettingsPanel.Auto')]]}
+          />
+          <ComboRow
+            label="信道配置"
+            tip="仿真图传虚拟信道标识（默认自动分配）"
+            value={loggedIn ? 'auto' : 'none'}
+            valueColor="#C8D0DA"
+            disabled
+            dataAttr="data-video-channel-row"
+            options={[
+              ['none', '-'],
+              ['auto', '自动'],
+              ['ch1', '信道 1'],
+              ['ch2', '信道 2'],
+              ['ch3', '信道 3'],
+              ['ch4', '信道 4'],
+            ]}
+          />
+        </>}
       </div>
     </div>
   );
 }
 
-export function HardwareSettings({ sensitivity }: { sensitivity: Preferences['sensitivity'] }) {
-  const { t } = useI18n();
+export function HardwareSettings({ sensitivity, handheld }: { handheld?: boolean; sensitivity: Preferences['sensitivity'] }) {
+  const { t, language } = useI18n();
+  const en = handheld && language === 'en-US';
   const audioConfig = useAppStore((s) => s.audioConfig);
   const maxFps = useAppStore((s) => s.renderQuality.maxFps);
   const { patchAudioConfig, patchRenderQuality } = useAppStore.getState();
@@ -99,24 +112,24 @@ export function HardwareSettings({ sensitivity }: { sensitivity: Preferences['se
   const bgmPct = Math.round(audioConfig.bgmVolume * 100);
   return (
     <div className="rounded-[4px] border border-[#363D48] bg-[#191C22]/75 p-[18px] flex flex-col gap-[12px]">
-      <h3 className="text-[14.5px] font-bold text-[#EFF4F8]">硬件设置/图形设置</h3>
+      <h3 className="text-[14.5px] font-bold text-[#EFF4F8]">{handheld ? (en ? 'Controls & audio' : '操控与音量') : '硬件设置/图形设置'}</h3>
 
       <OfficialSliderRow
-        label="控制灵敏度"
+        label={en ? 'Sensitivity' : '控制灵敏度'}
         value={sensitivity.value}
         min={1}
         max={100}
         onChange={sensitivity.onChange}
       />
       <OfficialSliderRow
-        label="音量设置"
+        label={en ? t('web.audio.sfxVolume') : '音量设置'}
         value={sfxPct}
         min={0}
         max={100}
         onChange={(v) => patchAudioConfig({ sfxVolume: v / 100 })}
       />
       <OfficialSliderRow
-        label="背景音量设置"
+        label={en ? t('web.audio.bgmVolume') : '背景音量设置'}
         value={bgmPct}
         min={0}
         max={100}
@@ -124,16 +137,16 @@ export function HardwareSettings({ sensitivity }: { sensitivity: Preferences['se
       />
 
       <div className="pt-[2px] space-y-[10px]">
-        <ComboRow
+        {!handheld && <ComboRow
           label={t('globalTopChrome.Vsync')}
           controlWidth={110}
           value="on"
           disabled
           valueColor="#C8D0DA"
           options={[['on', t('playerSettingsPanel.On')]]}
-        />
+        />}
         <ComboRow
-          label="帧率设置"
+          label={en ? 'Frame rate' : '帧率设置'}
           controlWidth={110}
           value={String(normalizedFps)}
           valueColor="#E8EEF5"
@@ -141,7 +154,7 @@ export function HardwareSettings({ sensitivity }: { sensitivity: Preferences['se
             ['30', '30 FPS'],
             ['60', '60 FPS'],
             ['120', '120 FPS'],
-            ['0', '不限'],
+            ['0', en ? 'Unlimited' : '不限'],
           ]}
           onChange={(v) => patchRenderQuality({ maxFps: Number(v) })}
         />

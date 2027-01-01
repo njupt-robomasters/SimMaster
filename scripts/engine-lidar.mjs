@@ -64,6 +64,9 @@ export async function verifyLidar(client, native) {
   try {
     const control = await open(), points = await open(), imu = await open(), state = await open();
     const target = points.address().port;
+    const rejectedHost = await apply({ mid360UdpEnabled: false, mid360TargetHost: '127.1' });
+    assert.match(rejectedHost.lastError, /Invalid LiDAR destination IPv4 address/);
+    assert.notEqual(rejectedHost.mid360TargetHost, '127.1');
     const status = await apply({ mid360UdpEnabled: true, mid360TargetHost: loopback, mid360TargetPort: target });
     assert.ok(status.mid360UdpEnabled, status.lastError);
     assert.equal(status.lidarSourceIp, loopback);

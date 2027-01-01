@@ -16,11 +16,11 @@
 ## 工程边界
 
 - `web/` 用 Vite 6/React 19/TS 5/Zustand 5/Tailwind 4，Three.js WebGPU/WebGL2、Worker `mujoco-js`、2027 裁判、MQTT+WebRTC、IndexedDB、触控，产物 `build/web/`。
-- `desktop/`：Electron（Win/Linux/Apple Silicon），`simmaster://`、禁 EcoQoS、`koffi` SHM；含 `resources/app/icons/`、`resources/engine/runtime/scripts/usbip_attach.py`、`LICENSE` 与 `THIRD-PARTY-LICENSES.md`。
-- `backend/`：`engine/` C++20 `SimMaster.Engine`（仅回环，独立版显式 LAN 调试须配对，禁 mDNS、LAN 静态站和外网取资产，1 kHz HIL+QEMU 9.2.4+OpenOCD）；`backend/render/` 用 v2（WS 视频/SHM），D3D12/Vulkan/Metal。产物入 `build/{engine,render,qemu}/<platform>/`。
+- `desktop/`：Electron（Win/Linux/Apple Silicon）、`simmaster://`、禁 EcoQoS、`koffi` SHM，含 `resources/app/icons/`、`LICENSE`、`THIRD-PARTY-LICENSES.md`。
+- `backend/`：`engine/` C++20 `SimMaster.Engine`（默认回环，独立版显式 LAN 调试须配对，禁 mDNS、LAN 静态站和外网取资产，1 kHz HIL+QEMU 9.2.4+OpenOCD）。`render/` v2（WS 视频/SHM）用 D3D12/Vulkan/Metal。产物入 `build/{engine,render,qemu}/<platform>/`。
 - `proto/`：唯一 Proto3（握手强校验 `0.13.0`，C++/TS 同源）；右手 Z-up，米，2027 ID。
 - `assets/`：Meshopt+WebP（无损 `floor-print.png`，音频不压，单文件 `≤25 MiB`）与 SHA-256 `manifest.json`；生产码禁引 `refs/`/`experiments/`。
-- 根入口 `SimMaster.ps1`/`SimMaster.sh`与 `SimSensors.py`；`scripts/` 禁入包或运行时调用。
+- 根入口 `SimMaster.ps1`/`SimMaster.sh`。外设自检 `SimMaster.Engine doctor`。应用禁带或调用 Python、仓库 `scripts/`。
 - 材质随包，光追限原生。快捷复位仅留扶正。示波器转速 rad/s，3D 仅标名称，面板列位姿。
 
 ## 五条维护门禁

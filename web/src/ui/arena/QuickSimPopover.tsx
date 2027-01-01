@@ -2,6 +2,7 @@ import { memo } from 'react';
 import { Activity, Crosshair, X } from 'lucide-react';
 import type { ControlSource, EngineCapabilities, McuBoardTelemetry } from '@/contracts';
 import { useI18n } from '@/i18n';
+import { useMobileArena } from '@/mobileArena';
 import type { RobotParameters } from '@/sim/types';
 import { useAppStore } from '@/store';
 import type { McuRuntimeTelemetry } from '@/store/types';
@@ -12,6 +13,8 @@ import { ArenaChamferFrame, SM_THEME, TacticalActionBtn } from './arenaTheme';
 import { McuRuntimeBadge } from './McuRuntimeBadge';
 import { McuBoardList } from './quickSim/McuBoardList';
 import { QuickKeyBindings, useKeyCapture } from './quickSim/QuickKeyBindings';
+import { HandheldRobot } from './quickSim/HandheldRobot';
+import { RobotProfilePicker } from './quickSim/RobotProfilePicker';
 import { RobotParameterCards } from './quickSim/RobotParameterCards';
 import { useSensorBridge } from './quickSim/useSensorBridge';
 import { useControlMode, useRobotProfile } from './quickSim/useSimSelection';
@@ -150,7 +153,12 @@ function ControlModeSelector({ mode }: { mode: ReturnType<typeof useControlMode>
 }
 
 /** Robot selection, control mode, and tuning with the current vehicle's capabilities. */
-export const QuickSimPopover = memo(function QuickSimPopover({
+export const QuickSimPopover = memo(function QuickSimPopover(props: QuickSimPopoverProps) {
+  const handheld = useMobileArena();
+  return handheld ? <HandheldRobot {...props} /> : <DesktopRobotPopover {...props} />;
+});
+
+function DesktopRobotPopover({
   onClose,
   onRobotAction,
   onDirectParamsChange,
@@ -167,10 +175,8 @@ export const QuickSimPopover = memo(function QuickSimPopover({
   const pushToast = useAppStore((s) => s.pushToast);
   const mode = useControlMode(controlSourceOverride, capabilitiesOverride, profileIdOverride);
   const { controlSource, capabilities, handleWakeup, handleDownload } = mode;
-  const {
-    robotCatalog, activeRobot, selectedProfileId, selectedRobotId,
-    isLoggedInRobot, isVehicleSwitchLocked, handleProfileChange,
-  } = useRobotProfile(controlSource, profileIdOverride);
+  const profile = useRobotProfile(controlSource, profileIdOverride);
+  const { activeRobot, selectedProfileId, selectedRobotId, isLoggedInRobot } = profile;
   const capture = useKeyCapture();
   const sensors = useSensorBridge(controlSource === 'mcu' && capabilities.canBridgeWslSensors);
 
@@ -202,30 +208,7 @@ export const QuickSimPopover = memo(function QuickSimPopover({
       {/* Scrollable Body */}
       <div className="mt-2 flex-1 overflow-y-auto sm-scroll pr-1 space-y-2.5 text-xs">
         {/* SECTION 1: Active Robot */}
-        <section className="space-y-1">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-1.5">
-              <span className="text-[11px] font-semibold text-[#DCE8F5]">{t('globalTopChrome.CurrentRobot')}</span>
-              {isVehicleSwitchLocked && (
-                <span className="text-[10px] text-[#F4A261]">{t('globalTopChrome.MatchLock')}</span>
-              )}
-            </div>
-          </div>
-          <select
-            data-quick-sim-profile
-            aria-label={t('globalTopChrome.CurrentRobot')}
-            value={selectedProfileId}
-            disabled={isVehicleSwitchLocked}
-            onChange={(e) => handleProfileChange(e.target.value)}
-            className="w-full h-[28px] px-2 rounded-[3px] bg-[#0E1624] border border-[#304663] text-[11.5px] text-[#F1F6FC] focus:outline-none focus:border-[#00D4FF] disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            {robotCatalog.map((r) => (
-              <option key={r.profileId} value={r.profileId}>
-                {r.isCustomImported ? t('robotPackage.CustomImported', r.profileId) : t(r.displayNameKey)}
-              </option>
-            ))}
-          </select>
-        </section>
+        <RobotProfilePicker profile={profile} />
 
         <div className="h-px bg-[#253852]/80" />
 
@@ -276,4 +259,4 @@ export const QuickSimPopover = memo(function QuickSimPopover({
       </div>
     </ArenaChamferFrame>
   );
-});
+}

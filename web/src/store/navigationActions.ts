@@ -42,7 +42,7 @@ export interface NavigationActions {
 
 function overlayPatch(state: AppStoreData, overlay: OverlayId, open: boolean): Partial<AppStoreData> {
   const needsSeat = overlay === 'oscilloscope' || overlay === 'positionIndicators' || overlay === 'vt13';
-  if (open && needsSeat && !(state.selectedTeam !== 'spectator' && state.selectedRobotId > 0)) return {};
+  if (open && needsSeat && (state.handheld || state.selectedTeam === 'spectator' || state.selectedRobotId <= 0)) return {};
   return {
     openOverlays: { ...state.openOverlays, [overlay]: open },
     ...(open && overlay === 'settings'

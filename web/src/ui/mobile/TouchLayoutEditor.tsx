@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
+import { useMobileArena } from '@/mobileArena';
+import { HandheldLayoutEditor } from './HandheldLayoutEditor';
 import {
   ALL_MOBILE_CONTROL_IDS,
   AIM_SENSITIVITY_MAX,
@@ -44,7 +46,13 @@ interface DragState {
   scale: number;
 }
 
-export function TouchLayoutEditor({
+export function TouchLayoutEditor(props: TouchLayoutEditorProps) {
+  const handheld = useMobileArena();
+  if (handheld) return props.open ? <HandheldLayoutEditor onClose={props.onClose} viewportSize={props.viewportSize} /> : null;
+  return <TabletLayoutEditor {...props} />;
+}
+
+function TabletLayoutEditor({
   open,
   onClose,
   layoutStore = mobileTouchLayoutStore,

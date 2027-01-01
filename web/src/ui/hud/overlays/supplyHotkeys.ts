@@ -4,6 +4,7 @@ import type { DerivedSupplyModalsState } from './supplyModalState';
 import { remoteShortcut, type RemoteOrderKind } from './RemoteOrderCards';
 
 const blockingPanels = [
+  '[data-handheld-drawer]', '[data-handheld-map]', '[data-mobile-rotation]',
   '[data-keybind-capturing="true"]', '[data-settings-overlay]', '[data-identity-modal]',
   '[data-settlement-overlay]', '[data-room-popover]', '[data-robot-context-menu]',
   '[data-round-editor-popup]', '[data-value-editor-popup]',

@@ -122,6 +122,30 @@ describe('PhysicsBridge Worker message sequencing', () => {
     expect(bridge.getRobotState(3)!.position).toEqual(state().position);
   });
 
+  it.each(['lab_flat', 'rmuc2027_7v7'] as const)('drops the previous step while loading %s', async (next) => {
+    const { bridge, manifest, worker, step, onUnfoldBlocked } = await readySession();
+    step(0.016);
+    expect(worker.steps).toHaveLength(1);
+    await bridge.loadArena(next, 3, manifest);
+    await bridge.waitForPendingLoad();
+    const spawn = bridge.getRobotState(3)!.position;
+    const pushes = vi.spyOn(bridge.getFallbackWorld(), 'applyObstaclePushes');
+    // The old step was posted before the new load, but its reply was still queued.
+    worker.reply(state({
+      pitchPivotWorld: { x: 2, y: 0.9, z: 0.5 }, overpowerTripped: true, unfoldBlocked: true,
+      pushedObstacles: [{ robotId: 7, normalX: 1, normalY: 0, pushSpeedMps: 0.5, penetrationM: 0.01 }],
+    }));
+    expect(bridge.getLatestPitchPivotWorld()).toBeUndefined();
+    expect(onUnfoldBlocked).not.toHaveBeenCalled();
+    worker.reply({ type: 'scene-loaded', requestId: worker.loads[1].requestId, ok: true });
+    expect(step(0.016).localOverpowerTripped).toBe(false);
+    expect(bridge.getRobotState(3)!.position).toEqual(spawn);
+    expect(pushes).not.toHaveBeenCalled();
+    const pivot = { x: spawn.x, y: spawn.y, z: 0.55 };
+    worker.reply(state({ position: spawn, pitchPivotWorld: pivot }));
+    expect(bridge.getLatestPitchPivotWorld()).toEqual(pivot);
+  });
+
   it('ignores both a superseded asset failure and a late compile error after switching scenes', async () => {
     let finishFirst!: (response: Response) => void;
     const delayed = new Promise<Response>((resolve) => { finishFirst = resolve; });

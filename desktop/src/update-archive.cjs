@@ -276,11 +276,43 @@ async function readEntryBuffer(fh, dataStart, compressedSize, compressionMethod)
   throw new Error(`Unsupported ZIP compression method: ${compressionMethod}`);
 }
 
+async function entryDataStart(fh, entry) {
+  const header = Buffer.alloc(30);
+  const { bytesRead } = await fh.read(header, 0, header.length, entry.localHeaderOffset);
+  if (bytesRead !== header.length || header.readUInt32LE(0) !== ZIP_LFH_SIG ||
+      header.readUInt16LE(8) !== entry.compressionMethod) {
+    throw new Error(`Invalid ZIP local file header for ${entry.rawName}`);
+  }
+  return entry.localHeaderOffset + 30 + header.readUInt16LE(26) + header.readUInt16LE(28);
+}
+
+/** Read one small metadata entry from a ZIP without extracting the application. */
+async function readZipMetadata(zipPath, matches) {
+  const fh = await fsp.open(zipPath, 'r');
+  try {
+    const entries = await readZipEntries(fh, (await fh.stat()).size);
+    const selected = entries.filter(e => matches(e.normalized));
+    const [entry] = selected;
+    if (selected.length !== 1 || entry.isDir || entry.isSymlink ||
+        entry.uncompressedSize > 1048576 || entry.compressedSize > 1048576) {
+      throw new Error('Expected one ZIP metadata file under 1 MiB: ' + zipPath);
+    }
+    const start = await entryDataStart(fh, entry);
+    const data = await readEntryBuffer(fh, start, entry.compressedSize, entry.compressionMethod);
+    if (data.length !== entry.uncompressedSize || updateCrc32(0, data) !== entry.crc32) {
+      throw new Error('ZIP metadata integrity check failed: ' + entry.rawName);
+    }
+    return data;
+  } finally {
+    await fh.close();
+  }
+}
+
 /**
  * Pure-Node streaming ZIP extractor with CRC-32 verification, Zip-Slip protection,
  * POSIX mode restoration, and optional single top-level directory flattening.
  */
-async function extractZipArchive(zipPath, destDir, { flattenSingleRoot = true } = {}) {
+async function extractZipArchive(zipPath, destDir, { flattenSingleRoot = true, validateEntry } = {}) {
   const resolvedDest = path.resolve(destDir);
   await fsp.mkdir(resolvedDest, { recursive: true });
 
@@ -292,7 +324,7 @@ async function extractZipArchive(zipPath, destDir, { flattenSingleRoot = true } 
     const entries = await readZipEntries(fh, stat.size);
     flattenedRoot = flattenSingleRoot ? detectSingleTopLevelDir(entries) : null;
 
-    const lfhHeader = Buffer.alloc(30);
+    if (validateEntry) entries.forEach(validateEntry);
     for (const entry of entries) {
       if (entry.parts.length === 0 || entry.parts[0] === '__MACOSX') continue;
       const effectiveParts =
@@ -309,13 +341,7 @@ async function extractZipArchive(zipPath, destDir, { flattenSingleRoot = true } 
         continue;
       }
 
-      await fh.read(lfhHeader, 0, 30, entry.localHeaderOffset);
-      if (lfhHeader.readUInt32LE(0) !== ZIP_LFH_SIG) {
-        throw new Error(`Invalid ZIP local file header for ${entry.rawName}`);
-      }
-      const localNameLen = lfhHeader.readUInt16LE(26);
-      const localExtraLen = lfhHeader.readUInt16LE(28);
-      const dataStart = entry.localHeaderOffset + 30 + localNameLen + localExtraLen;
+      const dataStart = await entryDataStart(fh, entry);
 
       if (entry.isSymlink && process.platform !== 'win32') {
         const targetBuf = await readEntryBuffer(
@@ -360,4 +386,4 @@ async function extractZipArchive(zipPath, destDir, { flattenSingleRoot = true } 
   return { destDir: resolvedDest, extractedFiles, flattenedRoot };
 }
 
-module.exports = { extractZipArchive };
+module.exports = { extractZipArchive, readZipMetadata };

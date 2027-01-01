@@ -7,11 +7,12 @@ import {
   type RenderQualityConfig,
   type RenderStats,
 } from '@/contracts';
-import { patchUserPreferences } from '@/app/UserPreferencesStore';
+import { displayRenderQuality, patchUserPreferences, readUserPreferences } from '@/app/UserPreferencesStore';
 import { logUserAction } from '@/logging';
-import type { CreateActions } from './appState';
+import type { AppStoreData, CreateActions } from './appState';
 
 export interface RenderActions {
+  setHandheld: (handheld: boolean) => void;
   setRenderQuality: (quality: RenderQualityConfig) => void;
   patchRenderQuality: (patch: Partial<RenderQualityConfig>) => void;
   patchMainImaging: (patch: Partial<CameraImagingPreset>) => void;
@@ -32,14 +33,33 @@ export interface RenderActions {
   setAvailableGpus: (gpus: GpuAdapterInfo[]) => void;
 }
 
+function qualityPatch(state: AppStoreData, renderQuality: RenderQualityConfig) {
+  const rebuild = state.activeRenderBackendId === 'render-shm' &&
+    state.renderQuality.selectedAdapterId !== renderQuality.selectedAdapterId;
+  return { renderQuality, renderContextRevision: state.renderContextRevision + (rebuild ? 1 : 0) };
+}
+
 export const createRenderActions: CreateActions<RenderActions> = (set, get) => ({
+  setHandheld: (handheld) => {
+    const state = get();
+    if (state.handheld === handheld) return;
+    const renderQuality = displayRenderQuality(handheld, readUserPreferences());
+    set({
+      handheld,
+      ...qualityPatch(state, renderQuality),
+      openOverlays: {
+        ...state.openOverlays, touchEditor: false,
+        ...(handheld && { vt13: false, oscilloscope: false, positionIndicators: false }),
+      },
+    });
+    get().commands.applyRenderQuality?.(renderQuality);
+  },
+
   setRenderQuality: (renderQuality) => {
-    const { renderQuality: previous, activeRenderBackendId, renderContextRevision } = get();
-    const prevPreset = previous.preset;
-    const rebuild = activeRenderBackendId === 'render-shm' &&
-      previous.selectedAdapterId !== renderQuality.selectedAdapterId;
-    set({ renderQuality, renderContextRevision: renderContextRevision + (rebuild ? 1 : 0) });
-    patchUserPreferences({ renderQuality });
+    const state = get();
+    const prevPreset = state.renderQuality.preset;
+    set(qualityPatch(state, renderQuality));
+    patchUserPreferences(state.handheld ? { mobileRenderQuality: renderQuality } : { renderQuality });
     get().commands.applyRenderQuality?.(renderQuality);
     if (renderQuality.preset !== prevPreset) {
       logUserAction('render.preset', { from: prevPreset, to: renderQuality.preset });
@@ -70,9 +90,7 @@ export const createRenderActions: CreateActions<RenderActions> = (set, get) => (
       ...current,
       mainImaging: { ...current.mainImaging, ...patch },
     };
-    set({ renderQuality: next });
-    patchUserPreferences({ renderQuality: next });
-    get().commands.applyRenderQuality?.(next);
+    get().setRenderQuality(next);
   },
 
   patchAimbotImaging: (patch) => {
@@ -95,9 +113,7 @@ export const createRenderActions: CreateActions<RenderActions> = (set, get) => (
       aimbotExposureMs: nextMs,
       aimbotImaging: nextAimbot,
     };
-    set({ renderQuality: next });
-    patchUserPreferences({ renderQuality: next });
-    get().commands.applyRenderQuality?.(next);
+    get().setRenderQuality(next);
   },
 
   applyCameraLiveImaging: (patch) => {
@@ -144,9 +160,7 @@ export const createRenderActions: CreateActions<RenderActions> = (set, get) => (
       ...current,
       previewAimbotCamera: !current.previewAimbotCamera,
     };
-    set({ renderQuality: next });
-    patchUserPreferences({ renderQuality: next });
-    get().commands.applyRenderQuality?.(next);
+    get().setRenderQuality(next);
   },
 
   setActiveRenderBackendId: (activeRenderBackendId) => {

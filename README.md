@@ -197,12 +197,14 @@
 #### 方式 3：浏览器配合独立引擎
 
 1. 从 [GitHub Releases][releases] 下载对应平台的 `SimMaster-Engine-<版本>-<平台>.zip`，解压到可写目录。
-2. 打开[网页版][web-demo]，在解压目录运行 `.\SimMaster.Engine.exe`（Windows）或 `./SimMaster.Engine`（Linux / macOS）。
-3. 在网页主菜单点击「连接本地引擎」，连接成功后即可在浏览器中直接启用真单片机、SWD 调试与硬件光追（离线使用与局域网调试详见[单片机与外设指南](docs/mcu-and-sensors-guide.md)）。
+2. 双击 `SimMaster.Engine.exe`（Windows）、`SimMaster.Engine`（Linux）或 `SimMaster Engine.app`（macOS）。首次运行会登记当前路径并打开[网页版][web-demo]。请保留整个解压目录。
+3. 点击「连接本地引擎」。引擎空闲退出后，可在网页点击「启动并连接」。浏览器拦截时，手动启动再点「重新检测引擎」。
+
+终端启动用 `.\SimMaster.Engine.exe serve`（Windows）或 `./SimMaster.Engine serve`（Linux / macOS）。默认仅本机可用。查看[命令行与独立调用示例](docs/engine-cli.md)或[离线资源与局域网配对](docs/mcu-and-sensors-guide.md)。
 
 #### 方式 4：从源码运行与构建
 
-环境要求：**Node.js 22+**、**`pnpm` 9+**（原生引擎与渲染构建按需 **C++20、CMake、Ninja、Python 3**，详见[构建说明](docs/specs/MCU-DESKTOP.md#开发机组装)）。
+网页开发需要 **Node.js 22+** 和 **`pnpm` 9+**。原生引擎和渲染器还需要 **C++20、CMake、Ninja**，从源码编译 QEMU 另需上游工具链。详见[构建说明](docs/specs/MCU-DESKTOP.md#开发机组装)。
 
 ```bash
 git clone https://github.com/njupt-robomasters/SimMaster.git
@@ -212,7 +214,7 @@ cd SimMaster
 ./SimMaster.sh ci web          # 本地运行与云端同源的 CI 校验（打包用 build）
 ```
 
-> 无参直接运行 `.\SimMaster.ps1` / `./SimMaster.sh` 可进入交互式菜单；WSL2 / Linux 外设自检请在开启外设桥接后运行 `python3 SimSensors.py`。
+> 运行 `.\SimMaster.ps1` 或 `./SimMaster.sh` 进入开发菜单。外设自检在引擎目录运行 `.\SimMaster.Engine.exe doctor` 或 `./SimMaster.Engine doctor`，加 `--menu` 可逐项检查。
 
 </details>
 
@@ -223,6 +225,7 @@ cd SimMaster
 | 文档 | 内容概览 |
 | :--- | :--- |
 | **[架构导图与设计契约](docs/ARCHITECTURE-MAP.md)** | 全仓模块思维导图、[系统拓扑与 CI/PR 流程](docs/ARCHITECTURE-DIAGRAMS.md)、[架构硬契约](docs/specs/ARCHITECTURE-CONTRACT.md)与 [RFC](docs/rfcs/) |
+| **[独立引擎命令行与示例](docs/engine-cli.md)** | 启动与注册、端口和网卡设置、HTTP / WebSocket 接入、[无界面仿真与渲染](examples/engine/) |
 | **[单片机仿真与外设桥接指南](docs/mcu-and-sensors-guide.md)** | 独立引擎连接、离线资源、局域网配对、QEMU、OpenOCD 调试、虚拟相机/串口与 MID-360 |
 | **[WebRTC 多人联机部署指南](docs/multiplayer-webrtc-guide.md)** | 无账号 PKCS#8 身份、MQTT 房间发现、星型直连与 Cloudflare Realtime TURN |
 | **[CAD 离线加工管线](cad/README.md)** | 官方 2027 STEP 图纸校验、网格剖分与碰撞体生成管线 |

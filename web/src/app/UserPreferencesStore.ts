@@ -68,7 +68,10 @@ export interface UserPreferencesV1 extends UserPreferencesPatch {
 
 export interface UserPreferencesPatch {
   roomName?: string;
+  engineProtocolRegistered?: boolean;
+  engineLoopbackPort?: number;
   renderQuality?: Partial<RenderQualityConfig>;
+  mobileRenderQuality?: Partial<RenderQualityConfig>;
   activeRenderBackendId?: RenderBackendId;
   keyBindings?: Partial<NativeKeyBindingsConfig>;
   playerPrefs?: PersistedPlayerPrefs;
@@ -106,9 +109,19 @@ export function readUserPreferences(storage?: StorageLike | null): UserPreferenc
   }
 }
 
-/**
- * Deep-merges, validates/clamps, and synchronously persists a partial patch into `localStorage['simmaster.prefs.v1']`.
- */
+function mergeQuality(current?: Partial<RenderQualityConfig>, patch?: Partial<RenderQualityConfig>) {
+  if (!current && !patch) return undefined;
+  const merged = { ...current, ...patch };
+  if (current?.mainImaging || patch?.mainImaging) {
+    merged.mainImaging = { ...DEFAULT_RENDER_QUALITY.mainImaging, ...current?.mainImaging, ...patch?.mainImaging };
+  }
+  if (current?.aimbotImaging || patch?.aimbotImaging) {
+    merged.aimbotImaging = { ...DEFAULT_RENDER_QUALITY.aimbotImaging, ...current?.aimbotImaging, ...patch?.aimbotImaging };
+  }
+  return merged;
+}
+
+/** Deep-merge, validate and persist preferences for the current browser. */
 export function patchUserPreferences(
   patch: UserPreferencesPatch,
   storage?: StorageLike | null,
@@ -117,37 +130,15 @@ export function patchUserPreferences(
   const mergedRaw: UserPreferencesV1 = {
     version: 1,
     roomName: patch.roomName ?? current.roomName,
-    ...(current.renderQuality || patch.renderQuality
-      ? {
-          renderQuality: {
-            ...current.renderQuality,
-            ...patch.renderQuality,
-            ...(current.renderQuality?.mainImaging || patch.renderQuality?.mainImaging
-              ? {
-                  mainImaging: {
-                    ...DEFAULT_RENDER_QUALITY.mainImaging,
-                    ...current.renderQuality?.mainImaging,
-                    ...patch.renderQuality?.mainImaging,
-                  },
-                }
-              : {}),
-            ...(current.renderQuality?.aimbotImaging || patch.renderQuality?.aimbotImaging
-              ? {
-                  aimbotImaging: {
-                    ...DEFAULT_RENDER_QUALITY.aimbotImaging,
-                    ...current.renderQuality?.aimbotImaging,
-                    ...patch.renderQuality?.aimbotImaging,
-                  },
-                }
-              : {}),
-          },
-        }
-      : {}),
+    renderQuality: mergeQuality(current.renderQuality, patch.renderQuality),
+    mobileRenderQuality: mergeQuality(current.mobileRenderQuality, patch.mobileRenderQuality),
     ...(patch.activeRenderBackendId !== undefined
       ? { activeRenderBackendId: patch.activeRenderBackendId }
       : current.activeRenderBackendId !== undefined
         ? { activeRenderBackendId: current.activeRenderBackendId }
         : {}),
+    engineProtocolRegistered: patch.engineProtocolRegistered ?? current.engineProtocolRegistered,
+    engineLoopbackPort: patch.engineLoopbackPort ?? current.engineLoopbackPort,
     ...(current.keyBindings || patch.keyBindings
       ? { keyBindings: { ...current.keyBindings, ...patch.keyBindings } }
       : {}),
@@ -226,6 +217,20 @@ export function clearUserPreferences(storage?: StorageLike | null): void {
   } catch {
     // Ignore storage removal errors
   }
+}
+
+/** Start with small render targets before the first viewport is created. Explicit settings win. */
+export function displayRenderQuality(handheld: boolean, prefs?: UserPreferencesPatch, dpr = globalThis.devicePixelRatio || 1) {
+  if (!handheld) return resolveHydratedRenderQuality(prefs?.renderQuality);
+  return resolveHydratedRenderQuality({
+    preset: 'low',
+    renderScale: dpr > 2 ? 0.5 : dpr > 1.5 ? 0.75 : 1,
+    shadows: false,
+    msaa: false,
+    planarReflections: false,
+    bloom: false,
+    ...prefs?.mobileRenderQuality,
+  });
 }
 
 export function resolveHydratedRenderQuality(

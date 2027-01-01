@@ -83,14 +83,15 @@ void Lan::configure(bool enabled, int port, const Assets::Authorize &check) {
         external.reset();
         return;
     }
-    if (opts.loopbackOnly || opts.embedded) throw Forbidden();
+    if (!opts.canEnableLan()) throw Forbidden();
     // In a test run exercise the same pairing endpoint on a second ephemeral
     // loopback port. There are no other interfaces to bridge in this mode.
-    auto ips = opts.ephemeralSensors ? Strings{"127.0.0.1"} : lanAddresses();
-    require(!ips.empty(), "No active LAN interface");
+    auto ips = opts.ephemeralSensors ? Strings{"127.0.0.1"} : lanAddresses(opts.lanScope);
+    require(!ips.empty(), "No active LAN interface matches the selected address range");
     const auto secret = randomToken();
     auto listener = std::make_unique<Http>(opts, log, session, *this, ips, secret);
-    listener->start(opts.ephemeralSensors ? 0 : port);
+    const int requested = opts.ephemeralSensors ? 0 : port;
+    listener->start(requested, requested);
     if (check) check();
     if (!opts.ephemeralSensors) bridge = std::make_unique<Bridge>(session, ips, log);
     for (auto &ip : ips) addresses.push_back(ip + ":" + to_string(listener->port));

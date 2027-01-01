@@ -1,13 +1,13 @@
 import type { AssetManager } from '@/assets';
 import { audioManager } from '@/audio';
-import { DEFAULT_RENDER_QUALITY, NATIVE_KEY_BINDINGS, type ArenaId, type CameraMode, type VenueId } from '@/contracts';
+import { NATIVE_KEY_BINDINGS, type ArenaId, type CameraMode, type VenueId } from '@/contracts';
 import { detectInitialLanguagePreference, resolveLanguagePreference } from '@/i18n';
 import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import { offlineLogger } from '@/logging';
 import { useAppStore } from '@/store';
 import { DEFAULT_AUDIO_CONFIG, DEFAULT_ROBOTS } from '@/store/catalog';
 import { clearPersistedSession, fromPersistedScreen, type PersistedSessionState } from '../../SessionPersistence';
-import { patchUserPreferences } from '../../UserPreferencesStore';
+import { displayRenderQuality, patchUserPreferences } from '../../UserPreferencesStore';
 import { getArenaDisplayLabel, makeVisualKey, runBlockingColdBootPreload } from '../bundleCatalogResolver';
 import type { LoadProgress } from '../loading/LoadProgress';
 import type { ViewportReadiness } from '../loading/ViewportReadiness';
@@ -38,14 +38,11 @@ async function resetUpdatedSession(assets: AssetManager, preserveVerifiedAssets:
   });
   // Reset in-memory store prefs and re-sync audioManager without re-persisting cleared keys.
   // The native hardware ID remains valid across application upgrades.
-  const { selectedAdapterId } = useAppStore.getState().renderQuality;
-  if (selectedAdapterId) patchUserPreferences({ renderQuality: { selectedAdapterId } });
-  const defaultRenderQuality = {
-    ...DEFAULT_RENDER_QUALITY,
-    selectedAdapterId,
-    mainImaging: { ...DEFAULT_RENDER_QUALITY.mainImaging },
-    aimbotImaging: { ...DEFAULT_RENDER_QUALITY.aimbotImaging },
-  };
+  const { handheld, renderQuality: { selectedAdapterId } } = useAppStore.getState();
+  if (selectedAdapterId) {
+    patchUserPreferences(handheld ? { mobileRenderQuality: { selectedAdapterId } } : { renderQuality: { selectedAdapterId } });
+  }
+  const defaultRenderQuality = { ...displayRenderQuality(handheld), selectedAdapterId };
   const defaultAudioConfig = { ...DEFAULT_AUDIO_CONFIG };
   const defaultKeyBindings = { ...NATIVE_KEY_BINDINGS };
   const defaultLanguage = detectInitialLanguagePreference();

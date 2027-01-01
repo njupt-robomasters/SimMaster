@@ -12,9 +12,22 @@ const connected = 'state().capabilities.localEngineConnected';
 async function inspect(page, engine, controller) {
   // Chromium is allowed to reach this test process only. Its port was assigned
   // by the OS, so normal startup discovery must not contact it accidentally.
-  assert.equal(await page.eval(`probe.connectEngine(${engine.health.port})`), true);
+  if (controller) {
+    const panel = '[data-desktop-handoff-overlay="not-installed-fallback"]';
+    await page.click('[data-desktop-action="wakeup"]');
+    await page.click(panel + ' [data-handoff-action="manual"]');
+    await page.eval(`probe.enginePort = '${engine.health.port}'`);
+    await page.fill(panel + ' [data-engine-address]', '127.0.0.1:' + engine.health.port);
+    await page.until(`!document.querySelector('${panel} [data-engine-pairing-code]') &&
+      !!document.querySelector('${panel} [data-handoff-action="connect"]:enabled')`);
+    await page.shot('local-manual-port');
+    await page.click(panel + ' [data-handoff-action="connect"]');
+  } else {
+    assert.equal(await page.eval(`probe.connectEngine(${engine.health.port})`), true);
+  }
   await page.until(`${connected} && state().lease.isSelfActiveController === ${controller}`);
-  await page.click('[data-desktop-action="wakeup"]');
+  await page.until(`!document.querySelector('[data-desktop-handoff-overlay]') || !!document.querySelector('${dialog}')`);
+  if (!await page.eval(`!!document.querySelector('${dialog}')`)) await page.click('[data-desktop-action="wakeup"]');
   await page.until(`!!document.querySelector('${action('disconnect')}')`);
   if (controller) await page.until(`!!document.querySelector('${dialog} [data-lan-enabled="false"]')`);
   else assert.equal(await page.eval(`!!document.querySelector('${dialog} [data-engine-lan]')`), false);

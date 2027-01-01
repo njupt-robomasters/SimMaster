@@ -1,11 +1,10 @@
 import { initialWebBackend } from '@/app/WebGpuRecovery';
+import { isMobileArena } from '@/app/PhoneViewport';
 import {
   DEFAULT_LOBBY_RULES,
-  DEFAULT_RENDER_QUALITY,
   DEFAULT_WEB_CAPABILITIES,
   NATIVE_KEY_BINDINGS,
   type ControlLeaseState,
-  type RenderQualityConfig,
   type RenderStats,
   type RenderStatus,
   type SimPerformanceStats,
@@ -15,7 +14,7 @@ import { fromPersistedScreen, loadFreshPersistedSession } from '@/app/SessionPer
 import {
   readUserPreferences,
   resolveHydratedKeyBindings,
-  resolveHydratedRenderQuality,
+  displayRenderQuality,
 } from '@/app/UserPreferencesStore';
 import { readPersistedAudioSettings } from '@/audio';
 import { offlineLogger } from '@/logging';
@@ -85,14 +84,6 @@ export const INITIAL_RENDER_STATUS: RenderStatus = {
   activeGpu: '',
 };
 
-function cloneDefaultRenderQuality(): RenderQualityConfig {
-  return {
-    ...DEFAULT_RENDER_QUALITY,
-    mainImaging: { ...DEFAULT_RENDER_QUALITY.mainImaging },
-    aimbotImaging: { ...DEFAULT_RENDER_QUALITY.aimbotImaging },
-  };
-}
-
 export function readHydratedSessionInitials() {
   if (typeof window === 'undefined') return null;
   const persisted = loadFreshPersistedSession();
@@ -126,6 +117,7 @@ function readInitialAudioConfig(): AudioConfig {
 export function createInitialDataState(hydrateFromStorage = false): AppStoreData {
   const hydrated = hydrateFromStorage ? readHydratedSessionInitials() : null;
   const savedPrefs = hydrateFromStorage ? readUserPreferences() : null;
+  const handheld = isMobileArena();
   const activeRenderBackendId = initialWebBackend(savedPrefs?.activeRenderBackendId);
   const initialArenaId = hydrated?.arenaId ?? 'rmuc2027_7v7';
   return {
@@ -147,9 +139,8 @@ export function createInitialDataState(hydrateFromStorage = false): AppStoreData
     isEngineConnecting: false,
     desktopUpdateState: null,
     desktopHandoffState: createInitialDesktopHandoffState(),
-    renderQuality: savedPrefs?.renderQuality
-      ? resolveHydratedRenderQuality(savedPrefs.renderQuality)
-      : cloneDefaultRenderQuality(),
+    handheld,
+    renderQuality: displayRenderQuality(handheld, savedPrefs ?? undefined),
     activeRenderBackendId,
     renderContextRevision: 0,
     renderStarting: false,
@@ -166,7 +157,7 @@ export function createInitialDataState(hydrateFromStorage = false): AppStoreData
     selectedProfileId: hydrated?.selectedProfileId ?? DEFAULT_ROBOTS[0].profileId,
     selectedTeam: hydrated?.selectedTeam ?? 'red',
     selectedRobotId: hydrated?.selectedRobotId ?? 3,
-    controlSource: hydrated?.controlSource ?? 'direct',
+    controlSource: handheld ? 'direct' : hydrated?.controlSource ?? 'direct',
     matchSnapshot: null,
     minimapRobots: [],
     perfStats: { ...INITIAL_PERF_STATS },

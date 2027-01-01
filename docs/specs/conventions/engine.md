@@ -17,7 +17,7 @@
 ## 二、算法外设桥（UVC / 海康 U3V / USB CDC / MID-360）铁律
 
 1. **零内核驱动、零系统权限持久化侵入**
-   - Windows 侧严禁写任何内核驱动；面向 WSL2 与原生 Linux 统一走纯用户态 **USB/IP**（Windows 侧 USB/IP 严格回环防防火墙弹窗；Windows→WSL2 用 `wsl.exe -d <distro> -u root`，原生 Linux 按需 `pkexec`，**严禁自动安装免密 sudoers 或 udev 规则**）+ 原生 UDP（MID-360）。
+   - Windows 侧严禁写任何内核驱动；面向 WSL2 与原生 Linux 统一走纯用户态 **USB/IP**（Windows 侧 USB/IP 严格回环防防火墙弹窗；Windows→WSL2 用 `wsl.exe -d <distro> -u root`，原生 Linux 按需 `pkexec` 或 `sudo`，**严禁自动安装免密 sudoers 或 udev 规则**）+ 原生 UDP（MID-360）。
    - **WSL2 保活、陈旧挂载自愈与秒速卸载（WT-59）**：持续检测 WSL2 链路保活，遇异常断连自动清理陈旧 `vhci_hcd` 挂载并自愈恢复；卸载采用 socket-first 快速停流避免阻塞卡顿。
    - **避开 `3240` 端口冲突**：Windows `usbipd-win` 独占 `TCP 3240`，SimMaster 首选 **`3241`** 起顺延（`3241..3259` → `0`）。
    - **淘汰免特权 PTY**：串口统一走真内核 `/dev/ttyACM*`；WSL 枚举过滤 `docker-desktop*`，解析 `wsl.exe -l -v` 兼容 UTF-16LE 与 `WSL_UTF8=1` 及中英文状态词。
@@ -37,8 +37,9 @@
 ## 三、工具链、严格回环租约与打包边界
 
 - 工具链按 `tools/<工具>/<平台>/` 安装并校验下载摘要，构建隔离在 `build/<模块>/<平台>/`。
-- **严格回环 WS 与单一操作权租约（无 mDNS / 无内嵌局域网服）**：本机 WS 严格仅绑定 **`127.0.0.1:18740`**（遇占顺延），彻底移除 mDNS 与内嵌局域网 Web Server 避免 Windows 防火墙弹窗，同时保留 `SimMaster.Engine.exe` 官方 `icon.ico` + `SimMaster` / `SimMaster Contributors` PE 元数据；同一时刻仅 1 个 `ActiveControllerClientId` 可写，支持 `control.takeover` 原子接管且接管期间 MCU/WSL/联机不断开。
-- **挂载辅助脚本**从 `backend/engine/sensors/usbip_attach.py` 复制一份到桌面包 `resources/engine/runtime/scripts/`（Windows、Linux）或独立引擎 `runtime/scripts/`。Windows 宿主无需安装 Python。根目录单文件纯标准库 `SimSensors.py` 面向用户（先 MVS 后 Aravis，不含 Livox Viewer 2 探测项，执行前打印最简底层命令，零开发纠偏文案）。仓库级 `scripts/` 严禁进入发布 ZIP。
+- **回环和单一操作权租约**。本机 HTTP 和 WS 默认在 `127.0.0.1:18740–18744` 选用空闲端口。[独立引擎](../../engine-cli.md)支持自定义范围。局域网监听须显式开启并使用独立配对口令，禁止 mDNS 和局域网静态站。同一时刻只有主控可写，`control.takeover` 接管时 MCU、WSL 和联机保持连接。
+- **Windows 资源**。保留 `SimMaster.Engine.exe` 官方 `icon.ico` 和 `SimMaster` / `SimMaster Contributors` PE 元数据。
+- **外设入口**。`SimMaster.Engine usbip` 由 C++ 管理挂载、软链、状态和卸载。WSL2 仅使用内置的短 shell 命令和系统工具。`SimMaster.Engine doctor` 与 `check` 共用自检、预览和显式配置入口，海康相机优先 MVS 再选 Aravis。运行时禁用 Python、外置挂载脚本或仓库级 `scripts/`。
 
 ---
 

@@ -156,6 +156,10 @@ async function silence(ctx, long = false) {
   const password = 'handover47';
   const code = await setup(ctx, seats, password);
   const epoch = await b.eval('room().epoch');
+  await a.eval(`probe.presence = [];
+    mp.onParticipantPresence(event => {
+      if (room().isHost) probe.presence.push({ kind: event.kind, robotId: event.robotId });
+    }); true`);
   const cut = async value => {
     await a.eval('probe.cut=' + value);
     for (const broker of ctx.brokers) broker.setOnline(!value, a.name);
@@ -193,6 +197,9 @@ async function silence(ctx, long = false) {
   const reclaimed = await a.until(`probe.notices.find(n=>n.host==='${a.uid}'&&n.epoch===${epoch+2})?.at`);
   ctx.record('ownerReclaimedMs', reclaimed - recovery);
   await checkReclaimed(ctx, epoch);
+  const presence = await a.eval('probe.presence');
+  ctx.record('isolatedHostPresence', presence);
+  assert.deepEqual(presence, [], 'The isolated host must not report its own outage as other pilots disconnecting');
   await drive(ctx, ctx.players, seats, 2400);
   await checkDiagnostics(ctx, code, password);
 }

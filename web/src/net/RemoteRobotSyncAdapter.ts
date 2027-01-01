@@ -17,12 +17,11 @@ import {
   MAX_JOINT_ANGLES_PER_ROBOT,
   MAX_JOINT_INTERVAL_MS,
   MAX_ORES_PER_WORLD_FRAME,
-  MAX_POSE_INTERVAL_MS,
   MAX_REMOTE_EXTRAPOLATION_MS,
   MAX_ROBOTS_PER_WORLD_FRAME,
   MIN_JOINT_INTERVAL_MS,
-  MIN_POSE_INTERVAL_MS,
   POSE_GAP_MS,
+  advanceTrackPose,
   applyWorldYawJoint,
   createTrackState,
   decodeJointArrayWithSpec,
@@ -450,19 +449,10 @@ export class RemoteRobotSyncAdapter {
     }
 
     const streamChanged = peerId !== undefined && existing.peerId !== undefined && existing.peerId !== peerId;
-    const deltaMs = localReceiveMs - existing.poseReceivedMs;
     // Start at the point already visible to the renderer, including bounded prediction
     // after a loss. Restarting from the previous packet would rewind a moving robot.
     const displayed = this.sampleRobot(pose.robotId, localReceiveMs)!;
-    existing.prevPose = { ...existing.currPose, position: displayed.position, orientation: displayed.orientation };
-    existing.currPose = pose;
-    existing.hasPrevPose = true;
-    if (deltaMs > 1) {
-      if (deltaMs > POSE_GAP_MS) existing.recoveryUntilMs = localReceiveMs + clamp(deltaMs, 80, MAX_POSE_INTERVAL_MS);
-      const remaining = (existing.recoveryUntilMs ?? 0) - localReceiveMs;
-      existing.poseIntervalMs = clamp(Math.max(deltaMs, remaining), MIN_POSE_INTERVAL_MS, MAX_POSE_INTERVAL_MS);
-    }
-    existing.poseReceivedMs = localReceiveMs;
+    advanceTrackPose(existing, pose, displayed, localReceiveMs);
     existing.serverTimeUs = serverTimeUs || existing.serverTimeUs;
     if (peerId !== undefined) existing.peerId = peerId;
     if (rawClientFrame) {
@@ -473,6 +463,7 @@ export class RemoteRobotSyncAdapter {
     }
 
     if (angles?.length) this.applyJointUpdate(existing, resolvedProfileId, angles, localReceiveMs, displayed);
+    if (!existing.hasPrevPose) existing.hasPrevJoints = false;
   }
 
   private applyJointUpdate(track: RobotTrackState, profileId: string, angles: readonly number[], localReceiveMs: number,

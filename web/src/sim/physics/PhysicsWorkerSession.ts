@@ -332,7 +332,9 @@ export class PhysicsWorkerSession {
         const msg = ev.data;
         if (msg.type === 'scene-loaded') {
           this.onSceneLoaded(msg);
-        } else if (msg.type === 'state') {
+        } else if (msg.type === 'state' && this.wasmReady) {
+          // One Worker posts synchronous step replies in FIFO order. Until it acknowledges
+          // the current load, any queued state (including the camera pivot) is from the old scene.
           this.frames.receive(msg, this.externalDriveActive, this.arenaCollider);
         }
       };

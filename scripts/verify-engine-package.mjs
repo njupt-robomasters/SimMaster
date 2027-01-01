@@ -5,35 +5,8 @@ import { once } from 'node:events';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { desktopLayout } from './desktop-layout.mjs';
-import { resolvePythonCommand } from './release-archive.mjs';
-
-const extraction = String.raw`
-import os, stat, sys, zipfile
-archive, root = sys.argv[1], os.path.realpath(sys.argv[2])
-with open(archive, "rb") as f:
-    if f.read(4) != b"PK\x03\x04": raise ValueError("Invalid ZIP header")
-with zipfile.ZipFile(archive) as z:
-    links = []
-    for item in z.infolist():
-        name, mode = item.filename, item.external_attr >> 16
-        output = os.path.realpath(os.path.join(root, name))
-        if os.path.commonpath([root, output]) != root:
-            raise ValueError("Invalid path: " + name)
-        if stat.S_ISLNK(mode):
-            links.append((output, z.read(item).decode("utf-8")))
-            continue
-        compression = zipfile.ZIP_STORED if "/assets/audio/" in "/" + name else zipfile.ZIP_DEFLATED
-        if item.compress_type != compression:
-            raise ValueError("Wrong compression: " + name)
-        z.extract(item, root)
-        if os.name != "nt": os.chmod(output, mode & 0o777)
-    for output, target in links:
-        resolved = os.path.realpath(os.path.join(os.path.dirname(output), target))
-        if os.path.isabs(target) or os.path.commonpath([root, resolved]) != root:
-            raise ValueError("Invalid symlink: " + output)
-        os.makedirs(os.path.dirname(output), exist_ok=True)
-        os.symlink(target, output)
-`;
+import { extractZipArchive } from '../desktop/src/update-archive.cjs';
+import { packageMethod } from './package-zip.mjs';
 
 function invoke(file, args, options, expected = 0) {
   const result = spawnSync(file, args, { encoding: 'utf8', windowsHide: true, timeout: 15000,
@@ -45,9 +18,24 @@ function invoke(file, args, options, expected = 0) {
   return output;
 }
 
-export function extractEngineArchive(archive, target) {
-  const python = resolvePythonCommand();
-  invoke(python.bin, [...python.prefixArgs, '-c', extraction, archive, target], { timeout: 120000 });
+export async function extractEngineArchive(archive, target) {
+  const fh = await fs.open(archive, 'r');
+  try {
+    const bytes = Buffer.alloc(4);
+    await fh.read(bytes);
+    assert.equal(bytes.readUInt32LE(0), 0x04034b50, 'Invalid ZIP header');
+  } finally {
+    await fh.close();
+  }
+  await extractZipArchive(archive, target, {
+    flattenSingleRoot: false,
+    validateEntry(entry) {
+      const name = entry.normalized;
+      assert.equal(entry.rawName, name, 'Invalid package path');
+      assert.equal(entry.compressionMethod, packageMethod(name, entry.isSymlink), 'Wrong compression: ' + name);
+      assert.doesNotMatch(name, /(?:^|\/)(?:python(?:[0-9.]+)?(?:\.exe)?|.*\.py[co]?)$/i);
+    },
+  });
 }
 
 export function coldEnvironment(profile, scratch) {
@@ -102,6 +90,11 @@ async function verifyHandshake(base, health) {
 
 async function verifyHost(engine, options) {
   const { launchEngine } = await import('./engine-startup.mjs');
+  assert.match(invoke(engine, ['doctor', '--help'], options), /SimMaster\.Engine doctor/);
+  const preview = JSON.parse(invoke(engine, ['check', '--dry-run', '--json'], options));
+  assert.equal(preview.ok, true);
+  assert.equal(preview.dryRun, true);
+  console.log('[package-engine] Built-in doctor help and offline preview passed.');
   const args = ['--headless=new', '--mute-audio', '--port', '0', '--loopback-only', '--idle-timeout-ms', '1000'];
   const server = launchEngine(engine, [...args, '--exit-on-stdin-eof'], { ...options, timeout: 30000 });
   try {
@@ -139,7 +132,7 @@ export async function verifyEngineArchive(archive, { spec }, desktop = false) {
   const profile = path.join(sandbox, 'profile');
   try {
     for (const dir of [target, scratch, profile]) await fs.mkdir(dir);
-    extractEngineArchive(archive, target);
+    await extractEngineArchive(archive, target);
     const options = { cwd: sandbox, env: coldEnvironment(profile, scratch) };
     const initial = await fs.readdir(target);
     if (desktop) {

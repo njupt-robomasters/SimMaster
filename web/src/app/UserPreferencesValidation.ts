@@ -10,6 +10,7 @@ import {
   type RenderBackendId,
   type RenderQualityConfig,
 } from '@/contracts';
+import { isEnginePort } from '@/net/EngineHttpClient';
 import {
   type AutoAimMode,
   type ChassisPriority,
@@ -353,6 +354,10 @@ export function sanitizePreferencesRecord(raw: unknown): UserPreferencesV1 {
   const out: UserPreferencesV1 = { version: 1 };
   if (!isPlainObject(raw)) return out;
 
+  if (isEnginePort(raw.engineLoopbackPort)) {
+    out.engineLoopbackPort = raw.engineLoopbackPort;
+    if (raw.engineProtocolRegistered === true) out.engineProtocolRegistered = true;
+  }
   if (typeof raw.roomName === 'string') {
     const roomName = normalizeRoomName(raw.roomName);
     if (roomName) out.roomName = roomName;
@@ -360,6 +365,8 @@ export function sanitizePreferencesRecord(raw: unknown): UserPreferencesV1 {
 
   const renderQuality = sanitizeRenderQuality(raw.renderQuality);
   if (renderQuality) out.renderQuality = renderQuality;
+  const mobileRenderQuality = sanitizeRenderQuality(raw.mobileRenderQuality);
+  if (mobileRenderQuality) out.mobileRenderQuality = mobileRenderQuality;
 
   const rawBackendId = raw.activeRenderBackendId;
   if (
