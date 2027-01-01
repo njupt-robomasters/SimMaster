@@ -1,5 +1,7 @@
 import type { SensorsBridgeStatus } from '@/contracts';
 import { getRosterForArena } from '@/sim/referee/RuleSet2027';
+import { listBuiltinRobotManifests } from '@/sim/RobotManifestRegistry';
+import type { RobotManifest } from '@/sim/types';
 import type {
   ArenaCatalogEntry,
   AudioConfig,
@@ -49,32 +51,21 @@ export const DEFAULT_VENUES: VenueCatalogEntry[] = [
   { id: 'none', labelKey: 'venue.none.label' },
 ];
 
-export const DEFAULT_ROBOTS: RobotCatalogEntry[] = [
-  {
-    profileId: 'wheel_leg',
-    displayNameKey: 'robotPackage.WheelLeggedInfantry',
-    chassisSummaryKey: 'roomModels.WheelLeggedDualTypeC',
-    roles: ['Infantry', 'Sentry'],
-    capabilitySlots: ['Chassis', 'Gimbal', 'Launcher17mm', 'Armor', 'Camera'],
-    canStrafe: false,
-    canJump: true,
-    hasFold: false,
-    hasLegs: true,
-    boardCount: 2,
-  },
-  {
-    profileId: 'tunnel_sentry',
-    displayNameKey: 'robotPackage.TunnelSentry',
-    chassisSummaryKey: 'roomModels.TunnelMc02',
-    roles: ['Sentry', 'Infantry'],
-    capabilitySlots: ['Chassis', 'Gimbal', 'Launcher17mm', 'Armor', 'Camera'],
-    canStrafe: true,
-    canJump: false,
-    hasFold: true,
-    hasLegs: false,
-    boardCount: 1,
-  },
-];
+export function robotCatalogEntry(manifest: RobotManifest): RobotCatalogEntry {
+  return {
+    profileId: manifest.profileId,
+    displayNameKey: manifest.displayNameKey,
+    chassisSummaryKey: manifest.chassisSummaryKey ?? manifest.displayNameKey,
+    roles: [...manifest.roles],
+    capabilitySlots: [...manifest.capabilitySlots],
+    canStrafe: manifest.kinematics.canStrafe,
+    canJump: manifest.kinematics.canJump,
+    hasFold: !!manifest.kinematics.fold,
+    hasLegs: Object.keys(manifest.transmissions ?? {}).length > 0,
+  };
+}
+
+export const DEFAULT_ROBOTS = listBuiltinRobotManifests().map(robotCatalogEntry);
 
 export { DEFAULT_RELAY_ENDPOINTS as DEFAULT_RELAYS } from '@/contracts/NetworkTypes';
 

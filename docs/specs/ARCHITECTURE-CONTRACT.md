@@ -63,7 +63,7 @@ MQTT Keep Alive 为 12 秒。就绪后静默 1.5 秒发一次 `PINGREQ`，满 3 
 - `sig = Ed25519.sign(privKey, "join:" + roomCode + ":" + hostSid + ":" + guestSid)`。两个会话盐均绑定，验证无需对时。
 - 房主一次同步校验，成功回 `WELCOME { epoch, roomMeta, matchTick, props }`，失败回 `REJECT { code }` 并关闭该连接。仅通过验证的会话能发送房间指令或接任。
 - 同 UID 验签和验密成功后，旧端收 `END(REPLACED)` 并停重试，新端继承原席位、管理权与加入顺位。刷新只从本页 `sessionStorage` 取房号与摘要，复用同一条 JOIN。
-- `uid === hostUid` 才拥有房主权限。原房主 `ownerUid` 恢复或同页刷新后先接入代理，应用 `WELCOME`、完成进场且正常连通后自动发一次 `RECLAIM_HOST`。代理核验后回 `TRANSFER_HOST(flag=false)`，原房主以 `epoch + 1` 接任。主动移交用 `flag=true`，同时将 `ownerUid` 改为新房主。
+- `uid === hostUid` 才拥有房主权限。原房主 `ownerUid` 恢复或同页刷新后先接入代理，应用 `WELCOME`、完成进场且正常连通后自动发一次 `RECLAIM_HOST`。代理核验后回 `TRANSFER_HOST(flag=false)`，原房主以 `epoch + 1` 接任。只有当前房主同时为 `ownerUid` 才能授权永久移交并设置 `flag=true`。代理只能转交代理权，收发双方都须保留永久归属。
 - 管理员不可踢房主或其他管理员，不得撤销管理员。切图意图由 `UpdateConfig.change_map` 标识，道具指令校验 `arena_epoch`。
 
 ### 2.5 三个超时与交接
@@ -99,17 +99,19 @@ MQTT Keep Alive 为 12 秒。就绪后静默 1.5 秒发一次 `PINGREQ`，满 3 
 
 ## 4. 本地引擎通信协议（`SimMaster.Engine` WS，默认回环 `127.0.0.1:18740`）
 - 协议定义：`web/src/contracts/LocalEngineProtocol.ts` 与 `backend/engine/server/session.cpp` 双端强同步。
-- 独立版默认只绑定 `127.0.0.1:18740`，占用时顺延到 18744。桌面内置版用 `--port 0 --session-token <随机 32 字节十六进制>`，凭证和端口只在主窗口 IPC 传递，禁止扫描独立版。
-- 本机状态页 `GET /` 与探针 `GET /health`。`https://simmaster.app`、`https://preview.simmaster.app`、`https://canary.simmaster.app`、`https://simmaster.pages.dev` 及 `.simmaster.pages.dev` 所有默认 HTTPS 端口子域名、显式私有来源 `--allow-origin` 和本机页面可带 `X-SimMaster-Client: 1` 请求 `POST /v1/session`。仅有效 Origin 回显 CORS/PNA。浏览器 WS 子协议为 `simmaster` 和 `auth.<token>`，握手 `engine.hello.token` 同源校验。打包的 Electron 仅在私有端点允许精确的 `file://` 或 `null` 来源，仍须验证凭证。原生工具可用 Bearer。禁止凭证进 URL、日志、持久化或诊断包。
-- 独立版由本机主控经 `POST /v1/lan` 或操作者经 `--allow-lan` 开启调试。网卡监听使用独立随机口令，只有本机主控能读取口令，本机跟随者仍能紧急关闭。关闭时移除外部监听、断开跨机连接、撤销配对。OpenOCD 与 USB/IP 在已配对来源上转发实际运行的端口。MID-360 定向发送给配对端。无 mDNS 或静态站。跨机明文调试限可信网络。
-- 无 WS 和活跃外设连续 30 秒后退出。测试可用 `--idle-timeout-ms` 缩短期限。`--ephemeral-sensors` 令 USB/IP 和雷达使用回环随机端口并保留本机挂载，显式开启配对也只开第二个回环随机端口。`--loopback-only` 另外关闭自动挂载与 LAN。`--keep-alive` 与内置版常驻。独立目录锁在进程退出时释放。
+- [独立版](../engine-cli.md)默认绑定 `127.0.0.1:18740`，占用时顺延到 18744。`serve --port` 可指定端口、范围或临时端口 0。网页只在本机认证成功后记住自定义端口。桌面内置版用 `--port 0 --session-token <随机 32 字节十六进制>`，凭证和端口只在主窗口 IPC 传递，禁止扫描独立版。
+- 显式 `serve` 和桌面内嵌启动禁止注册协议或打开网页。双击独立版登记当前路径、启动并打开固定网页版。网页仅经用户发起的本机连接请求调用 `simmaster-engine://launch`，拒绝附带参数或其他地址。协议启动不重复注册、开网页或开启局域网。
+- 独立版 `configure` 只持久化端口、空闲时间、网卡范围及自动挂载选项。`--port 0`、`--loopback-only`、`--headless`、内嵌与隔离测试模式忽略持久配置。
+- 本机状态页 `GET /` 与探针 `GET /health`。`https://simmaster.app`、`https://preview.simmaster.app`、`https://canary.simmaster.app`、`https://simmaster.pages.dev` 及 `.simmaster.pages.dev` 所有默认 HTTPS 端口子域名、显式私有来源 `--allow-origin` 和本机页面可带 `X-SimMaster-Client: 1` 请求 `POST /v1/session`。仅本机独立版返回 `token`、`engineApiVersion=2` 和 `protocolRegistered`。仅有效 Origin 回显 CORS/PNA。浏览器 WS 子协议为 `simmaster` 和 `auth.<token>`，握手 `engine.hello.token` 同源校验。打包的 Electron 仅在私有端点允许精确的 `file://` 或 `null` 来源，仍须验证凭证。原生工具可用 Bearer。禁止凭证进 URL、日志、持久化或诊断包。
+- 独立版由本机主控经 `POST /v1/lan` 或操作者经 `--allow-lan` 开启调试。回环入口始终保留。非回环 `--listen` 必须同时指定 `--allow-lan`，IPv4 或 CIDR 选择本机网卡。网卡监听使用独立随机口令，只有本机主控能读取口令，本机跟随者仍能紧急关闭。关闭时移除外部监听、断开跨机连接、撤销配对。OpenOCD 与 USB/IP 在已配对来源上转发实际运行的端口。MID-360 定向发送给配对端。无 mDNS 或静态站。跨机明文调试限可信网络。
+- 默认无 WS 和活跃外设连续 30 秒后退出。测试可用 `--idle-timeout-ms` 缩短期限。`--ephemeral-sensors` 令 USB/IP 和雷达使用回环随机端口并保留本机挂载，显式开启配对也只开第二个回环随机端口。`--loopback-only` 另外关闭自动挂载与 LAN。`--keep-alive` 与内置版常驻。独立目录锁在进程退出时释放。
 - **单一操作权租约**：引擎仅允许一个 `ActiveControllerClientId` 写入控制与配置；其余连入客户端处于只读跟随态，可发送 `control.takeover` 原子接管并立即获发完整现场快照，接管期间 MCU/WSL/联机不断开。
 - `engine.welcome` 含 `hostMode`、`engineApiVersion`、`assetsLocal`、`assetsOverridden` 与连接级 `assetSession`。接管后重新确认资产选择。原生会话经 [Render Protocol v2](../../proto/render-v2.md) 的 `/render` 建立，仅回显 `simmaster-render-v2`。原生进程仅接收场景与相机数据，HUD 由前端绘制。
 - 未启用原生渲染时，Three.js 副相机发送 `SMIC`。32 字节小端头包含 magic `0x534D4943`、codec `1=MJPEG/3=RGBA/4=BayerRG8`、width、height、timestampNs uint64、seq uint32、payloadLen uint32。编码 2 保留。
 - 原生渲染的副相机使用会话专属 SHM，独立节拍读取最新 1 kHz 位姿，不重发旧采样。主副共用场地、道具、阴影、反射、光追与画质。曝光、外参、FOV、泛光和调试层可独立。仅 `cameraLiveSettings.streaming === true` 时采集。
 - `cameraLatencyMs` 和 `imuLatencyMs` 以同一单调时钟从采样计至 USB/IP 发送完成，取最近一秒有效样本均值。`imageImuDeltaMs` 为图像均值减串口均值。缺测返回 `null`。
 - MID-360 由 C++ 独立线程使用 MuJoCo 场地与动态位姿采样，10 Hz 点云与 200 Hz IMU 经 UDP 发送，保留外部 `SMLD` 输入。
-- 平台名为 `windows-x64`、`linux-x64`、`macos-arm64`。`tools/<tool>/<platform>/` 与 `build/<module>/<platform>/` 隔离。`build/engine/<platform>/engine/` 直接成包并原样嵌入桌面资源根。辅助脚本仅位于引擎相对路径 `runtime/scripts/usbip_attach.py`。
+- 平台名为 `windows-x64`、`linux-x64`、`macos-arm64`。`tools/<tool>/<platform>/` 与 `build/<module>/<platform>/` 隔离。`build/engine/<platform>/engine/` 直接成包并原样嵌入桌面资源根。挂载与诊断集成于引擎内，运行时不依赖 Python 或随包外置脚本。macOS 同时保留命令行二进制和 `SimMaster Engine.app`。
 - 独立引擎和桌面端各自使用可执行文件同级 `user_data/`。Electron 启动前将用户数据、会话、日志与缓存定位到此目录。macOS 使用 `.app` 外部同级，遇只读目录按发布版本落到 `~/Library/Application Support/SimMaster/<version>/`。`--config-dir` 可覆盖。
 
 - 本机 MCU 在 `mcu.startHil` 请求 `poseShmVersion: 1`。可用时 `mcu.hilStatus.poseShm` 返回会话名、版本和 `SyncJoints` 顺序。无映射时沿用 `mcu.hilPose`。示波器、功率、击发和自绘事件始终由 WS 驱动。
@@ -117,7 +119,10 @@ MQTT Keep Alive 为 12 秒。就绪后静默 1.5 秒发一次 `PINGREQ`，满 3 
 
 ## 5. 共享资产、`assets/manifest.json` 与三层浏览器存储
 - 引擎有本地 `assets/` 时直读。缺少资源时，由浏览器从已缓存的数据生成文件表。引擎和原生进程不访问外网获取资产。HTTP 请求带 Bearer 及 `X-SimMaster-Client`（当前主控的 `assetSession`）。
-- `POST /v1/assets/plan` 和 `POST /v1/assets/commit` 都接收 `{files:[{path,sha256,size}]}`。计划返回 `{missing,local,ready}`，仅对缺失内容调用 `PUT /v1/assets/blobs/{sha256}` 上传二进制文件。按实际字节和 SHA-256 校验，提交完整视图后才通知物理、传感器与渲染。重启命中缓存仍需发布视图。
+- `POST /v1/assets/plan` 和 `POST /v1/assets/commit` 都接收 `{files:[{path,sha256,size}],localRobotIds?:string[]}`。计划返回 `{missing,local,ready}`，仅对缺失内容调用 `PUT /v1/assets/blobs/{sha256}` 上传二进制文件。按实际字节和 SHA-256 校验，提交完整视图后才通知物理、传感器与渲染。重启命中缓存仍需发布视图。
+- `robots/<profileId>/robot.json` v4、`model/`、`physics/` 构成车体。真实运动关节、发射机构几何、装甲、炮口、相机与雷达挂点均归车体。`robot_<profileId>` 分包的 `kind` 为 `robot`，阶段 1，仅依赖 `core`。车体必须能脱离扩展独立加载。
+- 可选的 `local/` 保存 `ecu.json` v2、`firmware/*.elf`、器件库与算法配置。`robot-local:<profileId>` 的 `kind` 为 `robot-local`，阶段 2，仅依赖同 ID 车体，默认加载计划排除该包。板卡的 `firmwarePath` 从车体根算起。`launcher` 执行器映射引用车体几何，五连杆映射须匹配传动名称、镜像和关节。详见[机器人包契约](../robot-package-guide.md)。
+- `localRobotIds` 缺省或为空时，传入文件与 ZIP 只含车体。只有本机驾驶且启用单片机仿真的车型可加入此列表。直控、观战、预览和其他玩家的车辆无需扩展。房间仅同步车型与运动状态，各端自行安装车体，不经联机协议交换 ZIP、板卡配置或固件。
 - 自定义包按 `imports/<profileId>.zip` 投递。同名覆盖不改原文件，仅大小写不同的 ID 不可并存。本地树提交空计划会撤销覆盖。量化 GLB 中挂在父节点下的无名网格叶子共用父变换。Meshopt 的虚拟缓冲区必须由内嵌数据供给。
 - 所有运行资产由 `scripts/assets/build-assets.mjs` 声明式生成，单文件严格 `≤ 25 MiB`（`26214400` 字节）；`floor-print.png` 永久无损 PNG，`assets/audio/` 原样无损严禁压缩，新增 3D 文件使用 `<= 64` 字符纯 ASCII 短名，严禁打包官方闭源原图；C++ `render` 与 Web 共用同一套压缩 `assets/`。
 - 根 `assets/manifest.json` 同时提供 `arenas`、`venues`、`bundles` 和 `files`。`web/_headers` 与本地预览对该清单使用 `Cache-Control: no-cache`。资源记录包含相对路径、字节数、SHA-256、分包与加载阶段（`0..3`），拉取时附加 `?v=<sha8>`。材质清单 `materials.json` 保留可选 `nir905` 与 `floor-nir905.png` 槽位。

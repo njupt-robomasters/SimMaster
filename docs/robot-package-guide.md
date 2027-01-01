@@ -1,6 +1,6 @@
 # 机器人包制作、校验与导入指南
 
-SimMaster 采用清单驱动的机器人描述体系，能力、关节、挂点、板卡与电机协议均由包内配置文件定义。制作新战车时建议以内置模板 [`assets/robots/wheel_leg/`](../assets/robots/wheel_leg/robot.json)（双板轮腿步兵）或 [`assets/robots/tunnel_sentry/`](../assets/robots/tunnel_sentry/robot.json)（单板过洞哨兵）为起点。
+直控、观战和联机只需车体。制作新战车可从[轮腿步兵](../assets/robots/wheel_leg/robot.json)或[过洞哨兵](../assets/robots/tunnel_sentry/robot.json)开始，保留模型、物理文件和 `robot.json`。需要运行单片机固件时，再为自己的车加入 `local/`。向队友分享车体前请移除整个 `local/` 目录。
 
 ## 坐标系与目录约定
 
@@ -16,32 +16,41 @@ SimMaster 采用清单驱动的机器人描述体系，能力、关节、挂点�
 ├── physics/
 │   ├── mujoco.xml             # 必填，独立 MJCF（含 base_link 与 root_free 自由关节）
 │   └── collision/*.stl        # 必填，mujoco.xml 引用的米制凸包碰撞网格
-├── ecu.json                   # 可选，schemaVersion: 2（真单片机板卡、总线与器件清单）
-├── firmware/<boardId>.elf     # 可选，与 ecu.json 对应的出厂 ELF 固件
-├── motors.json                # 可选，自定义/覆写电机参数库
-└── supercaps.json             # 可选，自定义/覆写超级电容协议描述
+└── local/                     # 可选，本机电控和算法配置
+    ├── ecu.json               # 本机扩展必填，schemaVersion: 2
+    ├── firmware/*.elf         # 每块板声明的出厂固件
+    ├── motors.json            # 可选，自定义电机参数库
+    └── supercaps.json         # 可选，自定义超级电容协议
 ```
 
-`profileId` 须匹配 `^[A-Za-z0-9_-]{1,64}$`，且与目录名一致。包内全部相对路径使用 `/` 分隔，禁止绝对路径、`..` 与软链接。
+`profileId` 须匹配 `^[A-Za-z0-9_-]{1,64}$`，发布目录名与它一致。资源引用必须在移除 `local/` 后仍能解析。板卡、固件、电机库和算法配置只放在 `local/`。
+
+ZIP 文件名和唯一一层外包装目录名可含中文与空格。以 `robot.json` 所在目录为根，内部资源相对路径只用 ASCII 字母、数字、`_`、`-`、`.` 与分隔符 `/`，总长最多 260 个字符，单段最多 128 个字符。各段不得以点开头或结尾，不得使用设备保留名。禁止绝对路径、`..`、软链接和大小写冲突。
+
+可用的文件扩展名为 `.json`、`.xml`、`.glb`、`.webp`、`.png`、`.jpg`、`.hdr`、`.stl`、`.obj`、`.elf`、`.bin`、`.svg`、`.txt`、`.md`。固件专用 `.elf` 只能放在 `local/firmware/`。
 
 ## 两种导入方式
 
 ### 1. 网页与桌面端 `.zip` 拖拽热导入（零重启）
 
-将完整战车目录打包为 `.zip`（支持顶层单目录 `<profileId>/robot.json` 或根级直放 `robot.json`），拖入「单人设置」或「战车与操控」面板。校验通过后，登录目标席位，在「战车与操控」的「当前战车」中选择导入的车型。
+把 `robot.json` 放在 ZIP 根部或唯一的顶层目录中，拖入「单人设置」或「战车与操控」面板。校验通过后，车型加入当前页面的列表，刷新页面后需重新导入。
 
-- 归档安全限制：最多 `256` 个文件，解压总大小上限 `128 MiB`。
-- 校验器自动检查 `robot.json` Schema、MJCF 结构与执行器覆盖、STL 碰撞文件存在性、GLB 节点与材质表一致性以及可选 `ecu.json` 合法性；校验失败会按阶段给出精确报错。
+以观众身份进场，按 `P` 登录目标席位，在开赛前从「战车与操控」的「当前战车」下拉框选车。比赛进行中和暂停时不能切车。若要覆盖正在驾驶的同 ID 车体，请先退出驾驶。纯车体不显示单片机和板卡操作。
+
+- 归档最多 `256` 个条目，单文件不超过 `25 MiB`，解压总大小不超过 `128 MiB`。
+- 先检查车体的清单、MJCF 与碰撞网格、关节、GLB 节点和材质表，再检查可选的 `local/ecu.json` 与固件。扩展不完整时会报错。只需要直控时，可移除整个 `local/` 后再导入。
+- 完整 ZIP 留在本机。预览、直控和观战给引擎的 ZIP 只含车体。启用本机单片机仿真后，才将当前驾驶车型的完整 ZIP 交给所连接的引擎。使用局域网引擎时，请选择信任的设备。
 
 ### 2. 本地资产目录安装与资产管线打包
 
-1. 将完整战车目录复制到 `assets/robots/<profileId>/`，或设置环境变量 `SIMMASTER_ASSETS_DIR`（本地引擎可传入 `--assets-dir <path>`）指向含 `robots/` 的自定义素材目录。
+1. 将要发布的车体复制到 `assets/robots/<profileId>/`。私有固件请保存在自用 ZIP 中。也可设置 `SIMMASTER_ASSETS_DIR` 或向引擎传入 `--assets-dir <path>`，指向含 `robots/` 的自定义目录。
 2. 如需生成面向网页分发的压缩资产与清单，执行：
    ```bash
    pnpm run assets:build
    ```
    管线使用 Meshopt（14-bit 位置量化）与 WebP 压缩大型 GLB，合并可选近红外标定文件，校验单文件 `≤ 25 MiB` 后更新 `assets/manifest.json`。已有 ZIP 包按 `robot.json` 声明的 `physicsPath`、`visualPath`、`materialsPath` 读取。
-3. 联机协议 `0.13.0` 按席位同步车型 `profileId`。战队多人联调自定义战车时，请确保成员本地安装一致的 `profileId` 与同版本包文件；比赛进行中锁定车型，非比赛时段切车保留当前位置与朝向。
+   每个车体独立生成 `robot_<profileId>`。存在 `local/` 时，额外生成 `robot-local:<profileId>`。网页和桌面发行包会包含这两类已登记资源，请勿把私有扩展放进待发布目录。
+3. 联机协议 `0.13.0` 按席位同步 `profileId` 及车体运动状态。各端各自安装同 ID、同版本车体，可使用不同的本机扩展。房间不传输 ZIP、ECU 或固件。比赛期间锁定车型，赛外切车保留位置和朝向。
 
 ## 核心清单规范
 
@@ -50,16 +59,19 @@ SimMaster 采用清单驱动的机器人描述体系，能力、关节、挂点�
 | 字段 | 要求与说明 |
 | --- | --- |
 | `schemaVersion` / `coordinateConvention` | 固定为 `4` 与 `"mujoco_z_up"` |
-| `profileId` / `sortOrder` / `displayNameKey` | 唯一车型 ID；`sortOrder` 越小越靠前（缺省 `100`）；`displayNameKey` 可填 i18n 键或显示名 |
-| `roles` / `capabilitySlots` | 适用兵种列表与能力槽（如 `Chassis`、`Gimbal`、`Launcher17mm`、`Armor`、`Camera`） |
+| `profileId` / `sortOrder` / `displayNameKey` | 唯一车型 ID。内置车按 `sortOrder` 从小到大排列，省略的排在末尾。同序按 `profileId` 排列。`displayNameKey` 可填 i18n 键或显示名 |
+| `roles` / `capabilitySlots` | 两个列表均须非空且各自无重复项。选择默认车时，优先选目标兵种在 `roles` 中排得靠前的内置车，同序按车型顺序。能力槽包括 `Chassis`、`Gimbal`、`Launcher17mm`、`Armor`、`Camera` 等 |
 | `visualPath` / `materialsPath` / `physicsPath` | 指向 GLB、材质表与 MJCF 的包内相对路径 |
 | `standingPose` | `baseHeightM`、`wheelRadiusM`、`collisionRadiusM`、`collisionHeightM`、`bodyHeightM` 及初始 `jointAnglesRad` |
-| `joints` | `gimbalYaw`、`gimbalPitch`（须声明 `minDeg`/`maxDeg`）与驱动轮关节及偏移 `offsetMj` |
+| `joints` | `gimbalYaw` 与 `gimbalPitch` 均须填写三维偏移 `offsetMj`。俯仰关节另填 `minDeg`、`maxDeg` |
 | `directDrive` | 直控最大速度、加减速、小陀螺速率/加速度、跳跃初速、爬坡/越障能力与限功配置 |
-| `syncJoints` | 1–64 个不重名同步关节，按网络传输顺序排列，均须存在于 `mujoco.xml` 且被 `materials.json` 的 `links` 覆盖 |
+| `syncJoints` | 1–64 个不重名同步关节，按网络传输顺序排列，覆盖车轮、云台与传动驱动轴。均须存在于 `mujoco.xml` 且被 `materials.json` 的 `links` 覆盖 |
 | `kinematics` | 至少 2 个 `wheelJoints`；`canStrafe`（全向平移开关）；`canJump`；可选 `selfCollision: false`；轮腿声明 `thighLengthM`/`calfLengthM`/`lowLengthM`/`middleLengthM`/`highLengthM`；折叠机构声明 `fold`（`smallYawJoint`、`pitchJoint`、`followerJoint` 与折展几何参数） |
 | `transmissions` | 双轮五连杆按 `symmetric_five_bar` 声明左右 `wheelJoint`、可选 `tendon` 与 `[hip, knee]` 关节 |
-| `mounts` | `armor`（ID `0..3` 按前/左/后/右挂于 `base_link`，含 `localPosMj` 与非零 `outwardNormalMj`）；`muzzle` 与 `fpv` 同挂 `gimbalPitch.link`；`tpv`、`rearLed`（可选）、`industrialCameras`、`lidars`（按数组顺序分配雷达源地址） |
+| `launcher` | 可选。只含两个正数，`wheelRadiusM` 为摩擦轮半径，`shotsPerRev` 为拨盘每转供弹数。直控和单片机仿真共用 |
+| `mounts` | `armor` 的 ID `0..3` 按前、左、后、右挂于 `base_link`，含 `localPosMj` 与非零 `outwardNormalMj`。`muzzle` 与 `fpv` 同挂 `gimbalPitch.link`。另有 `tpv`、可选 `rearLed`、`industrialCameras`、`lidars` |
+
+工业相机与雷达挂点只填写 `id`、`mountLink`、`localPose` 以及可选的 `fovDeg`、`nearPlaneM`。雷达源地址按数组顺序分配。算法配置保存在本机扩展中。
 
 ### `physics/mujoco.xml`（MJCF）
 
@@ -113,18 +125,22 @@ Web、D3D12、Vulkan 与 Metal 会按清单为每个挂点安装共享装甲模�
 
 运行时由渲染层按 2027 `LI01` 规范自动驱动 `health_bar`（血量对称收缩、回血/复活绿条）与 `aux_led`（阵营色、4 Hz 增益白闪、8 Hz 无敌白闪、判罚/过热/断连黄亮及阵亡熄灭）。
 
-## 可选电控清单（`ecu.json`）与自定义器件库
+## 本机扩展与自定义器件库
 
-仅用于直控的机器人包可省略 `ecu.json`；需要运行真单片机固件时，在包根目录添加 `ecu.json`（`schemaVersion: 2`）并将出厂固件放在 `firmware/<boardId>.elf`：
+参考[双板轮腿](../assets/robots/wheel_leg/local/ecu.json)或[单板哨兵](../assets/robots/tunnel_sentry/local/ecu.json)的 `local/ecu.json`。控制板通过 `mountLink` 绑定车体 MJCF 中的连杆。`boardId` 格式与 `profileId` 相同，忽略大小写后不得重复。
+
+每块板的 `firmwarePath` 均从车体根目录算起，例如 `"local/firmware/up.elf"`。文件名最长 128 个 ASCII 字符，以字母、数字、下划线或连字符开头，后续还可含点，以 `.elf` 结尾。出厂镜像须为可装入对应板卡 Flash 的小端 ARM ELF32。`local/firmware/` 只放声明的镜像。工业相机、雷达的挂点与位姿始终保留在车体，算法专用配置可随本机扩展存放。
 
 - **可选 `firmwareControls`** 声明当前随包固件的操作说明。`vt13` 以遥控器控件为键，值含 `zh-CN` 和 `en-US`。`keyboard` 按显示顺序列出 `key` 与双语 `label`，仅用于单片机模式左下底栏。无声明时不推断车型或板型。
 - **`boards`**：声明 1–32 块控制板。内置 `profile` 支持 `f407`（如 `C_BOARD`，默认 `168` MIPS）与 `h723`（如 `MC02`，默认 `45` MIPS），自研同芯板可自定义 `type` 并用可选 `mips` 覆写指令预算；通过 `imu` 声明挂载外设与零偏，通过 `serialBindings` 映射 `VT13`、`Referee` 及算法串口 `CDC1` / `CDC2`。
 - **`canLinks` / `actuators`**：使用 `boardId.bus` 互联共享总线；执行器声明 `motorType`、`protocol`、`commandId`、`feedbackId`、`reduction`、`powerPort`（`chassis` / `gimbal` / `shooter`）及反馈相位。
-- **`referee` / `superCap` / `launcher` / `transmissions`**：配置串口直连（`uart`）或 CAN 中继（`can_relay`）、超级电容型号、摩擦轮/拨盘几何参数以及五连杆传动映射。示波器从 `launcher` 读取左右摩擦轮和拨盘标识、`wheelRadiusM` 与 `shotsPerRev`。
+- `referee` 与 `superCap` 配置裁判串口直连（`uart`）或 CAN 中继（`can_relay`）及超级电容型号。
+- `launcher` 中的 `left`、`right`、`feeder` 分别引用三个不同的 `actuators[].name`。有此映射时，`robot.json` 必须有 `launcher` 几何参数。
+- `transmissions` 绑定五连杆输入端。每项的名称、`mirror`、`hip`、`knee` 须与车体同名传动和关节顺序一致。执行器的 `transmissionInput` 要覆盖 `A`、`E` 两个输入。
 
 ### 自定义 `motors.json` 与 `supercaps.json`
 
-包根放置 `motors.json` 或 `supercaps.json` 可按型号键覆写或新增器件描述（内置库位于 [`backend/engine/boards/motors.json`](../backend/engine/boards/motors.json) 与 [`supercaps.json`](../backend/engine/boards/supercaps.json)）：
+在 `local/motors.json` 或 `local/supercaps.json` 中按型号键覆写或新增器件描述。内置库见 [`motors.json`](../backend/engine/boards/motors.json) 与 [`supercaps.json`](../backend/engine/boards/supercaps.json)。
 
 - **内置电机型号**：`M3508`、`M2006`、`GM6020`（`DJI_CURRENT`，支持 `voltage` 电压控表）、`DM8009`、`DM4310`（`DM_MIT`）、`RMD-L-7025`（`RMD`）、`VESC`、`EL05`。
 - **内置超电型号**：`birdfly_g474`。自定义超电支持标准/29 位扩展帧（`protocol.extended`）、`big`/`little` 字节序、使能位掩码、功率缩放与多路有符号 16 位反馈信号（`busVoltage`、`terminalVoltage`、`openCircuitVoltage`、`inputCurrent`、`outputCurrent`、`current`、`energy`、`buffer`、`targetPower`）。
@@ -134,4 +150,4 @@ Web、D3D12、Vulkan 与 Metal 会按清单为每个挂点安装共享装甲模�
 1. 在「平地实验室」核对整车质量、重心、运动方向、关节限位与折叠姿态无穿模干涉。
 2. 逐一核对 0–3 号装甲板位置与外法向，确认击打判定与血条/尾灯反馈准确。
 3. 切换第一人称（`1`）确认图传无遮挡、炮口射向与准星一致；切换工业相机预览确认自瞄挂点视角清晰。
-4. 若含 `ecu.json`，核对每块板的 ELF 路径、IMU 朝向、CAN ID、串口绑定及功率端口归属。
+4. 先导入无 `local/` 的 ZIP，确认可直控，能查看相机和雷达挂点。再导入同一车体的完整 ZIP，启用单片机仿真，核对每块板的 ELF 路径、IMU 朝向、CAN ID、串口绑定及功率端口。

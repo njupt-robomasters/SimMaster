@@ -15,15 +15,21 @@ for (const [label, paths, expected] of [
   ['hosted TURN', ['functions/api/turn.ts'], ['web', 'preview']],
   ['engine', ['backend/engine/main.cpp'], ['engine', 'packages']],
   ['engine tests', ['scripts/engine-contract.mjs'], ['web', 'engine']],
+  ['engine startup', ['scripts/engine-startup.mjs'], ['web', 'engine']],
   ['render', ['backend/render/platform/macos.mm'], ['render', 'packages']],
   ['Pages helper', ['scripts/ci/preview-url.mjs'], ['web', 'preview']],
   ['Linux linkage gate', ['scripts/ci/linux-render.mjs'], ['render', 'packages']],
+  ['native toolchain', ['scripts/native-toolchain.mjs'], ['web', 'engine', 'render', 'packages']],
+  ['render staging', ['scripts/render-staging.mjs'], ['render', 'packages']],
   ['render script', ['scripts/build-render.mjs'], ['render', 'packages']],
   ['MCU', ['backend/qemu-mcu/clock.c'], ['mcu', 'packages']],
   ['board', ['backend/engine/boards/mcu.board.json'], ['engine', 'mcu', 'packages']],
   ['MCU tooling', ['scripts/build-qemu.mjs'], ['mcu', 'packages']],
   ['protocol', ['proto/pose.proto'], ['web', 'engine', 'preview']],
   ['desktop', ['desktop/src/main.cjs'], ['web', 'packages']],
+  ['native CLI checks', ['scripts/__tests__/engine-cli.test.mjs'], ['web', 'engine']],
+  ['Windows stamp', ['scripts/stamp-pe.mjs'], ['web', 'packages']],
+  ['shared ZIP', ['scripts/package-zip.mjs'], ['web', 'packages', 'preview']],
   ['Engine ZIP cold start', ['scripts/verify-engine-package.mjs'], ['web', 'packages']],
   ['macOS runtime extraction', ['scripts/portable-dmg.mjs'], ['web', 'engine', 'packages']],
   ['desktop tests', ['desktop/test/cpu.test.cjs'], ['web']],
@@ -31,6 +37,7 @@ for (const [label, paths, expected] of [
   ['Web and docs', ['web/main.ts', 'backend/render/README.md'], ['web', 'preview']],
   ['Web ZIP workflow', ['.github/workflows/_build-web.yml'], ['web', 'packages', 'preview']],
   ['pipeline', ['.github/workflows/ci.yml'], ['web', 'engine', 'render', 'mcu', 'packages']],
+  ['native cache policy', ['scripts/ci/native-cache.mjs'], ['web', 'engine', 'render', 'mcu', 'packages']],
 ]) {
   test('CI paths · ' + label, () => assert.deepEqual(selected(classifyChanges(paths)), expected));
 }
@@ -46,6 +53,7 @@ test('resolve package dependencies separately from the changed scopes', () => {
     ['web', 'engine', 'render', 'packages', 'preview', 'comment']);
   assert.deepEqual(plan('web/main.ts', 'push'), ['web', 'preview']);
   assert.deepEqual(plan('scripts/engine-contract.mjs'), ['web', 'engine']);
+  assert.deepEqual(plan('examples/engine/run.mjs'), ['web']);
   assert.deepEqual(plan('scripts/verify-engine-package.mjs'), ['web', 'engine', 'render', 'packages', 'comment']);
   assert.deepEqual(plan('backend/render/main.cpp'), ['web', 'engine', 'render', 'packages', 'comment']);
   assert.deepEqual(plan('backend/render/main.cpp', 'pull_request', { sameRepo: false }), ['render']);

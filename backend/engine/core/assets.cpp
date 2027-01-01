@@ -1,11 +1,12 @@
 #include "assets.hpp"
+#include "robot_layers.hpp"
 #include "sha256.hpp"
 #include <miniz.h>
 #include <pugixml.hpp>
 
 namespace sm {
 namespace {
-constexpr size_t maxBlob = 25 << 20, maxPlan = 512 << 20;
+constexpr size_t maxBlob = 25 << 20, maxPlan = 512 << 20, maxEntries = 2048;
 string digest(string_view bytes) {
     Sha256 sha;
     sha.update(bytes.data(), bytes.size());
@@ -37,6 +38,12 @@ void checkPath(const string &path, bool member = false) {
                                               ".obj", ".elf", ".bin", ".svg", ".txt", ".md"};
     require(first != "imports" && extensions.contains(lower(pathOf(path).extension().string())), "Unknown asset format");
 }
+void checkRobotFile(const string &path, bool withLocal) {
+    if (path.starts_with("local/")) {
+        require(withLocal, "Robot extension not selected");
+        if (lower(path).ends_with(".elf")) require(isFactoryPath(path), "Invalid factory firmware path");
+    } else require(robot::bodyPath(path), "Controller file outside local/");
+}
 void project(const fs::path &source, const fs::path &target) {
     fs::create_directories(target.parent_path());
     std::error_code ec;
@@ -47,7 +54,7 @@ struct Archive {
     mz_zip_archive zip{};
     ~Archive() { mz_zip_reader_end(&zip); }
 };
-void extractRobot(const fs::path &source, const fs::path &target, size_t &remaining) {
+void extractRobot(const fs::path &source, const fs::path &target, bool withLocal, size_t &remaining) {
     const auto data = readFile(source);
     Archive archive;
     auto zip = &archive.zip;
@@ -77,11 +84,13 @@ void extractRobot(const fs::path &source, const fs::path &target, size_t &remain
         }
     }
     require(prefix.has_value(), "Missing robot.json");
+    require(std::count(prefix->begin(), prefix->end(), '/') <= 1, "Nested ZIP wrapper");
     std::set<string> paths;
     for (auto &[name, i] : members) {
         require(name.starts_with(*prefix), "Invalid ZIP wrapper");
         auto relative = name.substr(prefix->size());
         checkPath(relative, true);
+        checkRobotFile(relative, withLocal);
         require(paths.insert(lower(relative)).second, "Duplicate member");
         mz_zip_archive_file_stat entry;
         require(mz_zip_reader_file_stat(zip, i, &entry), "ZIP entry missing");
@@ -90,7 +99,7 @@ void extractRobot(const fs::path &source, const fs::path &target, size_t &remain
         writeFile(target / relative, content);
     }
 }
-void validateView(const fs::path &root) {
+void validateView(const fs::path &root, const std::set<string> &localRobotIds) {
     require(readJson(root / "manifest.json").at("files").is_array(), "Invalid manifest");
     for (const auto &entry : fs::recursive_directory_iterator(root)) {
         if (lower(utf8(entry.path().extension())) != ".xml") continue;
@@ -108,7 +117,8 @@ void validateView(const fs::path &root) {
         }
     }
     if (fs::is_directory(root / "robots")) {
-        for (const auto &entry : fs::directory_iterator(root / "robots")) if (entry.is_directory()) validateRobot(entry.path());
+        for (const auto &entry : fs::directory_iterator(root / "robots")) if (entry.is_directory())
+            validateRobot(entry.path(), localRobotIds.contains(utf8(entry.path().filename())));
     }
 }
 } // namespace
@@ -132,18 +142,50 @@ Assets::~Assets() {
 }
 fs::path Assets::root() { std::lock_guard lock(mutex); return current; }
 bool Assets::overridden() { std::lock_guard lock(mutex); return overlay; }
-Json Assets::validate(const Json &plan) const {
-    const auto &files = plan.at("files");
-    require(files.is_array() && files.size() <= 2048, "Invalid plan");
+string Assets::Plan::key() const {
+    // An embedded tree with the same imported ZIP can expose different local
+    // controllers. The selected layers are part of the transaction and view.
+    return digest(Json::array({files, localRobotIds}).dump());
+}
+Assets::Plan Assets::validate(const Json &body) const {
+    Plan plan;
+    const auto &files = body.at("files");
+    require(files.is_array() && files.size() <= maxEntries, "Invalid plan");
+    std::map<string, string> profiles;
+    auto profile = [&](const string &id) {
+        require(identifier(id) && profiles.emplace(lower(id), id).first->second == id, "Invalid robot profile ID");
+    };
+    if (body.contains("localRobotIds")) {
+        const auto &ids = body.at("localRobotIds");
+        require(ids.is_array() && ids.size() <= maxEntries, "Invalid localRobotIds");
+        for (const auto &item : ids) {
+            auto id = item.get<string>();
+            profile(id);
+            require(plan.localRobotIds.insert(id).second, "Duplicate local robot ID");
+        }
+    }
     std::map<string, size_t> sizes;
-    std::set<string> paths;
-    Json accepted = Json::array();
+    std::set<string> paths, imports, controllers;
+    auto &accepted = plan.files;
     size_t total = 0;
     bool manifest = false;
     for (const auto &item : files) {
         const auto name = field(item, "path"), hash = field(item, "sha256");
         checkPath(name);
         const bool zip = name.starts_with("imports/");
+        if (zip) {
+            auto id = pathOf(name).stem().string();
+            profile(id);
+            imports.insert(id);
+        } else if (name.starts_with("robots/")) {
+            auto slash = name.find('/', 7);
+            require(slash != name.npos, "Missing robot file");
+            auto id = name.substr(7, slash - 7);
+            profile(id);
+            auto relative = name.substr(slash + 1);
+            checkRobotFile(relative, plan.localRobotIds.contains(id));
+            if (relative == "local/ecu.json") controllers.insert(id);
+        } else require(!lower(name).ends_with(".elf"), "Firmware outside a robot");
         require(paths.insert(lower(name)).second && hash.size() == 64 && hash.find_first_not_of("0123456789abcdef") == hash.npos &&
                 item.at("size").is_number_unsigned(), "Invalid asset declaration");
         const auto size = item.at("size").get<size_t>();
@@ -153,13 +195,19 @@ Json Assets::validate(const Json &plan) const {
         if (!isLocal() || zip) accepted.push_back({{"path", name}, {"sha256", hash}, {"size", size}});
     }
     require(isLocal() || manifest, "Missing manifest");
+    for (const auto &id : plan.localRobotIds) {
+        if (imports.contains(id)) continue;
+        require(isLocal() ? fs::is_regular_file(local / "robots" / id / "local" / "ecu.json") : controllers.contains(id),
+                "Missing local/ecu.json for " + id);
+    }
     std::sort(accepted.begin(), accepted.end(), [](auto &a, auto &b) { return a.at("path") < b.at("path"); });
-    return accepted;
+    return plan;
 }
 Json Assets::plan(const Json &body, const Authorize &check) {
-    const auto files = validate(body);
+    const auto plan = validate(body);
+    const auto &files = plan.files;
     std::lock_guard lock(mutex);
-    const auto key = digest(files.dump());
+    const auto key = plan.key();
     std::map<string, size_t> missing;
     Strings names;
     std::set<string> seen;
@@ -185,7 +233,9 @@ void Assets::upload(const string &hash, string_view data, const Authorize &check
     check();
     atomicWrite(blobs / hash, data);
 }
-fs::path Assets::assemble(const Json &files) {
+fs::path Assets::assemble(const Plan &plan) {
+    const auto &files = plan.files;
+    const auto &selected = plan.localRobotIds;
     auto view = views / randomToken(16);
     try {
         std::map<string, string> overrides;
@@ -204,10 +254,14 @@ fs::path Assets::assemble(const Json &files) {
             require(it->second == id, "Case mismatch in profile ID");
             return true;
         };
-        if (isLocal()) for (auto &item : fs::recursive_directory_iterator(local)) {
-            const auto rel = item.path().lexically_relative(local);
-            if (item.is_regular_file() && !item.is_symlink() && *rel.begin() != "audio" && !replaced(rel.generic_string()))
-                project(item.path(), view / rel);
+        if (isLocal()) for (auto it = fs::recursive_directory_iterator(local); it != fs::recursive_directory_iterator(); ++it) {
+            const auto rel = it->path().lexically_relative(local);
+            if (it->is_symlink()) continue;
+            if (it->is_directory()) {
+                const bool unselected = rel.filename() == "local" && rel.parent_path().parent_path() == "robots" &&
+                                        !selected.contains(utf8(rel.parent_path().filename()));
+                if (rel == "audio" || unselected || replaced(rel.generic_string())) it.disable_recursion_pending();
+            } else if (it->is_regular_file()) project(it->path(), view / rel);
         }
         size_t remaining = maxPlan;
         for (const auto &item : files) {
@@ -218,9 +272,11 @@ fs::path Assets::assemble(const Json &files) {
         }
         for (const auto &item : files) {
             auto name = field(item, "path");
-            if (name.starts_with("imports/")) extractRobot(blobs / field(item, "sha256"), view / "robots" / pathOf(name).stem(), remaining);
+            if (!name.starts_with("imports/")) continue;
+            const auto id = pathOf(name).stem().string();
+            extractRobot(blobs / field(item, "sha256"), view / "robots" / id, selected.contains(id), remaining);
         }
-        validateView(view);
+        validateView(view, selected);
         return view;
     } catch (...) {
         std::error_code ec;
@@ -229,8 +285,9 @@ fs::path Assets::assemble(const Json &files) {
     }
 }
 void Assets::commit(const Json &body, const Authorize &check) {
-    const auto files = validate(body);
-    const auto key = digest(files.dump());
+    const auto plan = validate(body);
+    const auto &files = plan.files;
+    const auto key = plan.key();
     std::lock_guard lock(mutex);
     require(pending == key, "Asset plan changed");
     for (const auto &item : files) {
@@ -238,7 +295,7 @@ void Assets::commit(const Json &body, const Authorize &check) {
         require(verified(blobs / hash, item.at("size"), hash), "Missing or invalid blob");
     }
     check();
-    if (!published.contains(key)) published[key] = files.empty() ? local : assemble(files);
+    if (!published.contains(key)) published[key] = files.empty() ? local : assemble(plan);
     check();
     current = published.at(key);
     active = key;

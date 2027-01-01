@@ -8,6 +8,7 @@ import type {
   PeerConnectionPath,
   PlayerActionKind,
   RenderStats,
+  ScoreboardEditTarget,
   SimPerformanceStats,
   TeamSide,
 } from '@/contracts';
@@ -65,7 +66,11 @@ export interface HitMarkerState {
   relativeAngleRad?: number;
 }
 
-export interface PendingDeliveryState {
+export interface PendingDeliveryState extends PendingDeliveryItem {
+  concurrent?: PendingDeliveryItem;
+}
+
+export interface PendingDeliveryItem {
   kind: 'ammo' | 'hp';
   remainingSeconds: number;
   totalSeconds: number;
@@ -121,18 +126,7 @@ export interface OfficialBuffDisplayItem {
   sustained?: boolean;
 }
 
-export type ScoreboardEditTarget =
-  | 'red-score'
-  | 'blue-score'
-  | 'rounds'
-  | 'red-gold'
-  | 'blue-gold'
-  | 'red-base-hp'
-  | 'blue-base-hp'
-  | 'red-outpost-hp'
-  | 'blue-outpost-hp'
-  | 'red-control'
-  | 'blue-control';
+export type { ScoreboardEditTarget } from '@/contracts';
 
 export interface ControlZoneDisplayItem {
   id: number; // 0=RedHighGround, 1=BlueHighGround, 2=CenterControlZone
@@ -177,6 +171,7 @@ export interface ArenaHudMemberInfo {
   isActingHost?: boolean;
   isHost?: boolean;
   canTransferHost?: boolean;
+  transferHostLabel?: string;
   canKick?: boolean;
   isAdmin?: boolean;
   isSelf?: boolean;
@@ -233,10 +228,6 @@ export interface ArenaHudRootProps {
   pendingDelivery?: PendingDeliveryState | null;
   /** Active O / H / F1 modal */
   activeSupplyModal?: SupplyModalMode;
-  /** Team shared 17mm ammo purchase quota total (default 1000) */
-  teamAmmoQuotaTotal?: number;
-  /** Team shared 17mm ammo purchased so far */
-  teamAmmoQuotaUsed?: number;
   /** Out-of-combat remaining seconds override (seconds) */
   outOfCombatSeconds?: number;
   /** Optional chassis buffer energy override in Joules (0..60 J) */
@@ -282,7 +273,6 @@ export interface ArenaHudRootProps {
   onMinimapPing?: (worldX: number, worldY: number, arenaId: ArenaId) => void;
   onTacticalMove?: (worldX: number, worldY: number, arenaId: ArenaId) => void;
   onSupplyModalChange?: (mode: SupplyModalMode) => void;
-  onQuickKeyAction?: (code: string) => void;
   onRematch?: () => void;
   onReturnToLobby?: () => void;
   onCloseSettlement?: () => void;

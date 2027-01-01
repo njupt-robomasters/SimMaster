@@ -64,6 +64,19 @@ export interface DiagnosticRuntimeState {
   controlSource?: string;
   cameraMode?: number;
   activeRenderBackendId?: string;
+  /** Last reported frame metrics, separate from the requested renderer. */
+  render?: {
+    backendId: string;
+    backendBadge: string;
+    gpuName: string;
+    contextRevision: number;
+    fps: number;
+    frameTimeMs: number;
+    gpuUtilizationPct?: number | null;
+    renderWorkMs?: number | null;
+    adapterFallback?: boolean;
+    rayFallback?: 'off';
+  };
   renderPreset?: string;
   matchStage?: string | number | null;
   matchTimeRemainingSec?: number | null;

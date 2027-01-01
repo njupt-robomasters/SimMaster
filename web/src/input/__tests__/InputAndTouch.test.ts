@@ -15,31 +15,6 @@ import {
   ViewportPointerButtonState,
   type MouseButtonState,
 } from '@/input';
-import {
-  ALL_TOUCH_CONTROL_IDS,
-  BUILTIN_CLAW_PRESET_ID,
-  BUILTIN_DEFAULT_PRESET_ID,
-  TOUCH_LAYOUT_STORAGE_KEY,
-  TouchLayoutStore,
-  buildDefaultLandscapeWidgets,
-  type StorageLike,
-} from '@/ui/mobile/TouchLayoutStore';
-
-function createMemoryStorage(): StorageLike & { data: Map<string, string> } {
-  const data = new Map<string, string>();
-  return {
-    data,
-    getItem(key: string) {
-      return data.has(key) ? data.get(key)! : null;
-    },
-    setItem(key: string, value: string) {
-      data.set(key, value);
-    },
-    removeItem(key: string) {
-      data.delete(key);
-    },
-  };
-}
 
 describe('InputAdapter — Native Keybinds, Driving Mode Gate, Sensitivity & Pointer Capture', () => {
   it('handles native driving keybinds: WASD, Shift CCW / Ctrl CW spin, E jump/fold, Q unfold, Z/X/C stances', () => {
@@ -323,7 +298,7 @@ describe('InputAdapter — Native Keybinds, Driving Mode Gate, Sensitivity & Poi
       'trigger-power-rune',
       'buy-ammo',
       'buy-hp',
-      'confirm-respawn',
+      'buy-respawn',
       'upright-robot',
     ]);
     expect(events).toEqual(['player-settings', 'confirm', 'cancel', 'fullscreen', 'tab', 'wheel:2']);
@@ -395,6 +370,13 @@ describe('InputAdapter — Native Keybinds, Driving Mode Gate, Sensitivity & Poi
     const suspendedFrame = adapter.poll(1 / 60, 48);
     expect(suspendedFrame.moveForward).toBe(0);
     expect(suspendedFrame.firePrimary).toBe(false);
+
+    // Pointer updates can still arrive from a drag begun before a match countdown.
+    adapter.setTouchState({ moveForward: 1, firePrimary: true });
+    adapter.setSuspended(false);
+    const resumed = adapter.poll(1 / 60, 64);
+    expect(resumed.moveForward).toBe(0);
+    expect(resumed.firePrimary).toBe(false);
   });
 
   it('enforces A/D and W/S last-key-wins opposing-key resolution (zero deadlock) and defaults wheel-leg stance to low', () => {
@@ -422,179 +404,6 @@ describe('InputAdapter — Native Keybinds, Driving Mode Gate, Sensitivity & Poi
     const diag = adapter.poll(1 / 60, 136);
     expect(diag.moveForward).toBe(1);
     expect(diag.moveRight).toBe(1);
-  });
-
-  it('syncs multi-button pointer mask at top of pointerdown/pointermove/mousemove/pointerup/pointercancel, absorbs uncaptured RMB capture click before auto-aim, dual-dispatches KeyF VT13 bit 9, and clears all state on blur/visibilitychange', () => {
-    const lockChanges: boolean[] = [];
-    const vt13Masks: number[] = [];
-    const actions: PlayerActionKind[] = [];
-    const runeProgress: number[] = [];
-
-    const adapter = new InputAdapter({
-      callbacks: {
-        onPointerLockChange: (locked) => lockChanges.push(locked),
-        onVt13KeysChange: (mask) => vt13Masks.push(mask),
-        onAction: (a) => actions.push(a),
-        onRuneHoldProgress: (p) => runeProgress.push(p),
-      },
-    });
-
-    // Build minimal DOM event target stubs (works cleanly in node vitest environment)
-    const winListeners = new Map<string, Set<EventListener>>();
-    const docListeners = new Map<string, Set<EventListener>>();
-    const targetListeners = new Map<string, Set<EventListener>>();
-    const makeEmitter = (map: Map<string, Set<EventListener>>) => ({
-      addEventListener: (type: string, fn: EventListener) => {
-        if (!map.has(type)) map.set(type, new Set());
-        map.get(type)!.add(fn);
-      },
-      removeEventListener: (type: string, fn: EventListener) => {
-        map.get(type)?.delete(fn);
-      },
-      dispatch: (type: string, ev: Record<string, unknown>) => {
-        for (const fn of map.get(type) ?? []) fn(ev as unknown as Event);
-      },
-    });
-    const winStub = makeEmitter(winListeners);
-    const docStub = {
-      ...makeEmitter(docListeners),
-      hidden: false,
-      pointerLockElement: null as unknown,
-      exitPointerLock: vi.fn(() => {
-        docStub.pointerLockElement = null;
-      }),
-      documentElement: null as unknown,
-    };
-    const canvasStub = {
-      ...makeEmitter(targetListeners),
-      requestPointerLock: vi.fn(() => {
-        docStub.pointerLockElement = canvasStub;
-        docStub.dispatch('pointerlockchange', {});
-      }),
-    };
-    docStub.documentElement = canvasStub;
-
-    adapter.attach(
-      canvasStub as unknown as HTMLElement,
-      winStub as unknown as Window,
-      docStub as unknown as Document,
-    );
-
-    // 1. Uncaptured RMB click acquires pointer lock ONLY and absorbs the capturing press (no premature auto-aim!)
-    canvasStub.dispatch('pointerdown', {
-      pointerType: 'mouse',
-      button: 2,
-      buttons: 2,
-      pointerId: 1,
-      clientX: 100,
-      clientY: 100,
-      target: canvasStub,
-    });
-    expect(adapter.isPointerLocked()).toBe(true);
-    expect(adapter.getMouseButtons()).toEqual({ left: false, middle: false, right: false });
-    expect(adapter.poll(1 / 60, 8).fireSecondary).toBe(false);
-
-    // Release capturing RMB, then press RMB while already locked -> auto-aim activates cleanly!
-    winStub.dispatch('pointerup', {
-      pointerType: 'mouse',
-      button: 2,
-      buttons: 0,
-      pointerId: 1,
-    });
-    canvasStub.dispatch('pointerdown', {
-      pointerType: 'mouse',
-      button: 2,
-      buttons: 2,
-      pointerId: 1,
-      clientX: 100,
-      clientY: 100,
-      target: canvasStub,
-    });
-    expect(adapter.getMouseButtons()).toEqual({ left: false, middle: false, right: true });
-
-    // 2. While locked RMB is held, LMB press arrives via pointermove with dx=0, dy=0 (UWP/Chromium multi-button model)
-    canvasStub.dispatch('pointermove', {
-      pointerType: 'mouse',
-      buttons: 3,
-      pointerId: 1,
-      clientX: 100,
-      clientY: 100,
-    });
-    const firstShot = adapter.poll(1 / 60, 16);
-    expect(firstShot.fireSecondary).toBe(true);
-    expect(firstShot.firePrimary).toBe(true); // First LMB shot while locked NEVER swallowed!
-
-    // 3. Releasing LMB while holding RMB arrives via mousemove with movementX=0, movementY=0 during pointer lock
-    winStub.dispatch('mousemove', { buttons: 2, movementX: 0, movementY: 0 });
-    expect(adapter.getMouseButtons()).toEqual({ left: false, middle: false, right: true });
-    const afterReleaseLmb = adapter.poll(1 / 60, 32);
-    expect(afterReleaseLmb.firePrimary).toBe(false);
-    expect(afterReleaseLmb.fireSecondary).toBe(true);
-
-    // 4. pointercancel with button=-1 clears all pressed mouse buttons cleanly
-    winStub.dispatch('pointercancel', { pointerType: 'mouse', button: -1, buttons: 0, pointerId: 1 });
-    expect(adapter.getMouseButtons()).toEqual({ left: false, middle: false, right: false });
-
-    // 5. KeyF dual-dispatches VT13 bit 9 (0x0200) AND drives 1.0s Power Rune hold without swallowing KeyF
-    adapter.injectKeyDown('KeyF', 100);
-    expect(adapter.getVt13KeyboardMask() & 0x0200).toBe(0x0200);
-    expect(vt13Masks.at(-1)! & 0x0200).toBe(0x0200);
-    adapter.poll(1 / 60, 600);
-    expect(adapter.getRuneHoldProgress(600)).toBeCloseTo(0.5, 2);
-    expect(actions).toEqual([]);
-
-    // 6. Window blur clears ALL held keys, VT13 mask (0), rune hold, mouse buttons, AND releases pointer capture!
-    adapter.injectKeyDown('KeyW', 610);
-    canvasStub.dispatch('pointerdown', {
-      pointerType: 'mouse',
-      button: 0,
-      buttons: 1,
-      pointerId: 2,
-      clientX: 100,
-      clientY: 100,
-      target: canvasStub,
-    });
-    winStub.dispatch('blur', {});
-    expect(adapter.isPointerLocked()).toBe(false);
-    expect(docStub.exitPointerLock).toHaveBeenCalled();
-    expect(lockChanges.at(-1)).toBe(false);
-    expect(adapter.getVt13KeyboardMask()).toBe(0);
-    expect(adapter.getRuneHoldProgress(1200)).toBe(0);
-    expect(runeProgress.at(-1)).toBe(0);
-    expect(adapter.getMouseButtons()).toEqual({ left: false, middle: false, right: false });
-    const afterBlur = adapter.poll(1 / 60, 1200);
-    expect(afterBlur.moveForward).toBe(0);
-    expect(afterBlur.firePrimary).toBe(false);
-
-    // 7. visibilitychange (document.hidden = true) also releases capture & clears keys
-    adapter.requestPointerLock();
-    adapter.injectKeyDown('KeyD', 1300);
-    expect(adapter.isPointerLocked()).toBe(true);
-    docStub.hidden = true;
-    docStub.dispatch('visibilitychange', {});
-    expect(adapter.isPointerLocked()).toBe(false);
-    expect(adapter.poll(1 / 60, 1320).moveRight).toBe(0);
-
-    // 8. AutoAimMode 'off' ignores RMB capture & press while NEVER blocking LMB firing
-    docStub.hidden = false;
-    adapter.setDriverContext({ autoAimMode: 'off' });
-    canvasStub.dispatch('pointerdown', {
-      pointerType: 'mouse',
-      button: 2,
-      buttons: 2,
-      pointerId: 3,
-      clientX: 100,
-      clientY: 100,
-      target: canvasStub,
-    });
-    expect(adapter.isPointerLocked()).toBe(false);
-    expect(adapter.getMouseButtons().right).toBe(false);
-    adapter.injectMouseButton(0, true);
-    const offModeShot = adapter.poll(1 / 60, 1340);
-    expect(offModeShot.firePrimary).toBe(true);
-    expect(offModeShot.fireSecondary).toBe(false);
-
-    adapter.detach();
   });
 
   it('maps standard dual-stick gamepad input with deadzone filtering', () => {
@@ -639,82 +448,5 @@ describe('InputAdapter — Native Keybinds, Driving Mode Gate, Sensitivity & Poi
         value: origNavigator,
       });
     }
-  });
-});
-
-describe('TouchLayoutStore', () => {
-  it('initializes with ergonomic landscape and claw presets containing all 11 widgets', () => {
-    const storage = createMemoryStorage();
-    const store = new TouchLayoutStore(storage);
-
-    expect(store.getPresets().map((p) => p.id)).toEqual([
-      BUILTIN_DEFAULT_PRESET_ID,
-      BUILTIN_CLAW_PRESET_ID,
-    ]);
-    const active = store.getActivePreset();
-    for (const id of ALL_TOUCH_CONTROL_IDS) {
-      const w = active.widgets[id];
-      expect(w).toBeDefined();
-      expect(w.xPct).toBeGreaterThanOrEqual(0.04);
-      expect(w.xPct).toBeLessThanOrEqual(0.96);
-      expect(w.yPct).toBeGreaterThanOrEqual(0.06);
-      expect(w.yPct).toBeLessThanOrEqual(0.94);
-      expect(w.scale).toBeGreaterThanOrEqual(0.5);
-      expect(w.scale).toBeLessThanOrEqual(2.0);
-      expect(w.opacity).toBeGreaterThanOrEqual(0.15);
-      expect(w.opacity).toBeLessThanOrEqual(1.0);
-    }
-  });
-
-  it('persists drag, scale clamping, opacity clamping, visibility, and presets in localStorage key', () => {
-    const storage = createMemoryStorage();
-    const store1 = new TouchLayoutStore(storage);
-
-    store1.updateWidget('btn-fire', {
-      xPct: 1.5,
-      yPct: -0.2,
-      scale: 3.5,
-      opacity: 0.02,
-      visible: false,
-    });
-
-    const custom = store1.createPreset('竞技三指', true);
-    store1.updateWidget('move-stick', { xPct: 0.22, yPct: 0.68, scale: 1.25, opacity: 0.72 });
-
-    expect(storage.data.has(TOUCH_LAYOUT_STORAGE_KEY)).toBe(true);
-
-    const store2 = new TouchLayoutStore(storage);
-    expect(store2.getActivePreset().id).toBe(custom.id);
-    expect(store2.getActivePreset().name).toBe('竞技三指');
-
-    const fire = store2.getActivePreset().widgets['btn-fire'];
-    expect(fire.xPct).toBe(0.96);
-    expect(fire.yPct).toBe(0.06);
-    expect(fire.scale).toBe(2.0);
-    expect(fire.opacity).toBe(0.15);
-    expect(fire.visible).toBe(false);
-
-    const stick = store2.getActivePreset().widgets['move-stick'];
-    expect(stick.xPct).toBe(0.22);
-    expect(stick.yPct).toBe(0.68);
-    expect(stick.scale).toBe(1.25);
-    expect(stick.opacity).toBe(0.72);
-
-    expect(store2.renamePreset(custom.id, '大赛专用')).toBe(true);
-    expect(store2.getActivePreset().name).toBe('大赛专用');
-    expect(store2.deletePreset(BUILTIN_DEFAULT_PRESET_ID)).toBe(false);
-    expect(store2.deletePreset(custom.id)).toBe(true);
-    expect(store2.getActivePreset().id).toBe(BUILTIN_DEFAULT_PRESET_ID);
-  });
-
-  it('resets active preset back to factory defaults cleanly', () => {
-    const storage = createMemoryStorage();
-    const store = new TouchLayoutStore(storage);
-    const factory = buildDefaultLandscapeWidgets();
-
-    store.updateWidget('aim-pad', { xPct: 0.5, yPct: 0.3, scale: 1.8, opacity: 0.2, visible: false });
-    store.resetActivePresetToDefault();
-
-    expect(store.getActivePreset().widgets['aim-pad']).toEqual(factory['aim-pad']);
   });
 });

@@ -1,7 +1,8 @@
-import type { TerrainSyncState } from '@/net/ProtoCodec';
+import type { RobotMatchStatusMsg, TerrainSyncState } from '@/net/ProtoCodec';
 import { getZonesForArena, RefereeBuffSource, ZoneKind, type ArenaZone2027 } from './RuleSet2027';
-import type { RefereeRuntimeState } from './refereeInternalTypes';
-import { terrainWindowOpen } from './refereeZonesAndRfid';
+import { teamIndex, type RefereeRuntimeState, type RobotInternalState } from './refereeInternalTypes';
+import { terrainWindowOpen } from './refereeTerrainCrossings';
+import { captureZoneGrace, hydrateZones } from './refereeZoneActivations';
 
 // Stable wire IDs. Several distinct terrain and fortress effects share a sourceCode.
 const BUFF_SOURCES: readonly string[] = [
@@ -43,6 +44,10 @@ function resolveCard(zones: readonly ArenaZone2027[], id: number): ArenaZone2027
 }
 
 export function captureTerrain(state: RefereeRuntimeState, robotId: number): TerrainSyncState | undefined {
+  const robot = state.robots.get(robotId);
+  if (!robot) return undefined;
+  const zoneGrace = captureZoneGrace(robot, state.fieldClockSeconds);
+  const fortressOrder = state.fortressQueue.indexOf(robot) + 1;
   let awards = 0;
   if (state.terrainAwards.size) {
     AWARDS.forEach((name, bit) => {
@@ -54,8 +59,10 @@ export function captureTerrain(state: RefereeRuntimeState, robotId: number): Ter
   const elapsed = start ? state.fieldClockSeconds - start.time : 0;
   const active = start && terrainWindowOpen(start.first, elapsed);
   const roadCooldown = (state.roadCooldown.get(robotId) ?? 0) - state.fieldClockSeconds;
-  if (!awards && !last?.card && !active && roadCooldown <= 0) return undefined;
+  if (!zoneGrace && !fortressOrder && !awards && !last?.card && !active && roadCooldown <= 0) return undefined;
   return {
+    ...(zoneGrace ? { zoneGrace } : {}),
+    ...(fortressOrder ? { fortressOrder } : {}),
     ...(awards ? { awards } : {}),
     ...(last?.card ? { lastCard: cardId(last.side, last.card.route, last.card.kind) } : {}),
     ...(active ? {
@@ -69,6 +76,8 @@ export function captureTerrain(state: RefereeRuntimeState, robotId: number): Ter
 
 /** Rebase relative times on the receiver's clock. An empty entry clears previous-round state. */
 export function hydrateTerrain(state: RefereeRuntimeState, robotId: number, terrain?: TerrainSyncState): void {
+  const robot = state.robots.get(robotId);
+  if (robot) hydrateZones(robot, state.fieldClockSeconds, terrain?.zoneGrace);
   const awards = terrain?.awards ?? 0;
   if (awards || state.terrainAwards.size) {
     AWARDS.forEach((name, bit) => {
@@ -100,4 +109,20 @@ export function hydrateTerrain(state: RefereeRuntimeState, robotId: number, terr
   if (Number.isFinite(roadCooldown) && roadCooldown > 0) {
     state.roadCooldown.set(robotId, state.fieldClockSeconds + Math.min(15, roadCooldown));
   }
+}
+
+/** Seat order in a packet may differ from arrival order at a fortress. */
+export function hydrateFortressQueue(state: RefereeRuntimeState, robots: readonly RobotMatchStatusMsg[]): void {
+  const queued: { order: number; robot: RobotInternalState }[] = [];
+  for (const entry of robots) {
+    const order = entry.terrain?.fortressOrder ?? 0;
+    if (order <= 0) continue;
+    const robot = state.robots.get(entry.robotId ?? 0);
+    if (robot && (robot.activeZoneMask & (1 << (4 + teamIndex(robot.team))))) {
+      queued.push({ order, robot });
+    }
+  }
+  queued.sort((a, b) => a.order - b.order);
+  state.fortressQueue.length = 0;
+  for (const entry of queued) state.fortressQueue.push(entry.robot);
 }

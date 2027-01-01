@@ -2,7 +2,6 @@ import { DEFAULT_WEB_CAPABILITIES, LOCAL_ENGINE_PROTOCOL_VERSION, type EngineCap
 import { resolveLanguagePreference } from '@/i18n';
 import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import { offlineLogger } from '@/logging';
-import type { LocalEngineClient } from '@/net';
 import { useAppStore } from '@/store';
 import type { ExtendedDesktopBridge } from './EngineContext';
 import type { EngineContext } from './EngineContext';
@@ -10,6 +9,7 @@ import type { McuHilClient } from './McuHilClient';
 import type { SensorsClient } from './SensorsClient';
 import type { EngineConnection } from './EngineConnection';
 import type { ShellBridge } from './ShellBridge';
+import { onStandaloneWelcome } from './StandaloneEngineDiscovery';
 import type { NativeRenderClient } from './NativeRenderClient';
 import type { EngineDiagnostics } from './EngineDiagnostics';
 
@@ -38,6 +38,9 @@ export class EngineBindings {
     const store = useAppStore.getState();
     store.registerCommands({
       launchLocalEngine: () => this.desktop.launchLocalEngine(),
+      startStandaloneEngine: !this.context.shell.isElectron() && this.context.localEngine.clientKind === 'browser'
+        ? trustedClick => this.desktop.standalone.request('launch', trustedClick)
+        : undefined,
       switchToDesktop: () => this.desktop.switchToDesktop(),
       wakeupLocalEngine: () => this.desktop.wakeupLocalEngine(),
       reclaimFromDesktop: () => this.desktop.reclaimFromDesktop(),
@@ -62,7 +65,7 @@ export class EngineBindings {
         const rawCode = dl.params?.code ?? (dl as unknown as { code?: string | null }).code ?? '';
         const normalizedCode = rawCode.trim().toUpperCase();
         if (dl.action === 'join' && normalizedCode) {
-          useAppStore.getState().requestMultiplayerEntry();
+          useAppStore.getState().enterMultiplayer();
           this.context.onDeepLinkJoinCode?.(normalizedCode);
         }
       });
@@ -140,6 +143,7 @@ export class EngineBindings {
           offlineLogger.updateEnvironment({ sessionMode: 'local-engine' });
           this.diagnostics.syncLogPolicyToEngine();
           if (snap.hostMode === 'standalone') {
+            onStandaloneWelcome(snap.protocolRegistered, snap.connectedPort);
             if (s.desktopHandoffState.status === 'requesting' || s.desktopHandoffState.status === 'not-installed-fallback') this.desktop.reclaimFromDesktop();
           }
           if (!this.wslListFetchedForConnection) {
@@ -227,6 +231,13 @@ export class EngineBindings {
     // 5. Subscribe to store controlSource / robot / profile / arena / connection / referee state
     const unsubStore = useAppStore.subscribe((state, prevState) => {
       if (this.context.disposed) return;
+      const { phase, error } = state.mcuRuntime;
+      const phaseChanged = phase !== prevState.mcuRuntime.phase;
+      if (phaseChanged || error !== prevState.mcuRuntime.error) {
+        const event = { from: prevState.mcuRuntime.phase, phase, reason: error, backend: state.mcuRuntime.backend };
+        if (phase === 'error') offlineLogger.error('MCU', 'HIL failed', event);
+        else offlineLogger.info('MCU', 'HIL state changed', event);
+      }
       const hilInputsChanged =
         state.controlSource !== prevState.controlSource ||
         state.screen !== prevState.screen ||
@@ -249,7 +260,7 @@ export class EngineBindings {
       const sensorsAutoMountInputsChanged =
         hilInputsChanged ||
         state.capabilities.canBridgeWslSensors !== prevState.capabilities.canBridgeWslSensors ||
-        state.mcuRuntime.phase !== prevState.mcuRuntime.phase;
+        phaseChanged;
       if (sensorsAutoMountInputsChanged) {
         this.sensors.reconcileSavedPeripheralsAutoMount();
       }
@@ -330,7 +341,7 @@ export class EngineBindings {
     this.sensors.sensorConfigSeq = { serial: 0, camera: 0, mid360: 0 };
     useAppStore.getState().clearSensorsPending();
     this.connection.clearRetryTimer();
-    this.desktop.clearHandoffTimeoutTimer();
+    this.desktop.standalone.cancel();
     this.hil.clearMcuConfigDebounceTimer();
     for (const cancel of Array.from(this.connection.activeEnsureCancels)) {
       cancel();

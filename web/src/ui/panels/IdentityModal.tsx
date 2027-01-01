@@ -1,25 +1,20 @@
-import React, { useEffect, useRef, useState } from 'react';
-import {
-  Check,
-  Copy,
-  Download,
-  Eye,
-  EyeOff,
-  FileKey2,
-  ShieldAlert,
-  ShieldCheck,
-  Trash2,
-  Upload,
-  X,
-} from 'lucide-react';
-import { getPlatformSystemUsername } from '@/app/PlatformShellAdapter';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Check, Copy, ShieldAlert, ShieldCheck, Trash2, X } from 'lucide-react';
 import type { PlayerIdentityRecord } from '@/contracts';
-import { identityService, parseIdentityBackup } from '@/identity';
-import { downloadPemBackup, IdentityHeading, MASKED_PEM_PREVIEW, useIdentityImport } from '@/ui/common/IdentityBackup';
+import { identityService } from '@/identity';
 import { useI18n } from '@/i18n';
 import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import { useAppStore } from '@/store';
-import { ArenaChamferFrame, NativeSegmentedSelector, SM_THEME, TacticalActionBtn } from '@/ui/arena';
+import { ArenaChamferFrame, NativeSegmentedSelector, SM_THEME, TacticalActionBtn } from '@/ui/arena/arenaTheme';
+import { IdentityHeading, useIdentityImport } from '@/ui/common/IdentityBackup';
+import { IdentityBackupPreview, IdentityDeleteConfirmation } from '@/ui/common/IdentityBackupControls';
+import { IdentityBackupInput } from '@/ui/common/IdentityBackupInput';
+import {
+  createIdentityFromName,
+  downloadIdentityBackup,
+  restoreIdentityFromBackup,
+  useIdentityPlatformUsername,
+} from '@/ui/common/identityActions';
 
 type IdentityTab = 'create' | 'import' | 'profile';
 
@@ -47,38 +42,33 @@ export function IdentityModal({
   const isOpen = controlledOpen ?? storeOpen;
   const storeIdentity = useAppStore((s) => s.identity);
   const identity = identityOverride !== undefined ? identityOverride : storeIdentity;
-  const pendingMultiplayerEntry = useAppStore((s) => s.pendingMultiplayerEntry);
   const pendingIdentityAction = useAppStore((s) => s.pendingIdentityAction);
-  const localEngineConnected = useAppStore((s) => s.capabilities.localEngineConnected);
-  const desktopSystemUsername = useAppStore((s) => s.desktopSystemUsername);
   const setIdentity = useAppStore((s) => s.setIdentity);
   const consumePendingIdentityAction = useAppStore((s) => s.consumePendingIdentityAction);
   const closeOverlayStore = useAppStore((s) => s.closeOverlay);
   const pushToast = useAppStore((s) => s.pushToast);
   const commands = useAppStore((s) => s.commands);
 
-  const platformSystemUsername = getPlatformSystemUsername(
-    localEngineConnected ? desktopSystemUsername : null,
-  );
+  const platformUsername = useIdentityPlatformUsername();
   const hasContinuationAction = Boolean(onIdentityReady || pendingIdentityAction);
 
-  const closeOverlay = (id: 'identityModal') =>
-    controlledClose ? controlledClose() : closeOverlayStore(id);
+  const closeModal = useCallback(() => {
+    if (controlledClose) controlledClose();
+    else closeOverlayStore('identityModal');
+  }, [controlledClose, closeOverlayStore]);
 
   const hasUserEditedNameRef = useRef(false);
   const prevOpenRef = useRef(isOpen);
   const [tab, setTab] = useState<IdentityTab>(() => defaultTab ?? (identity ? 'profile' : 'create'));
   const [displayName, setDisplayName] = useState(
-    () => identity?.displayName ?? platformSystemUsername ?? '',
+    () => identity?.displayName ?? platformUsername ?? '',
   );
   const [revealPem, setRevealPem] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const {
-    importText, setImportText, importName, setImportName, loadedFileName, isDraggingFile,
-    setIsDraggingFile, fileInputRef, handleFileLoad, placeholder,
-  } = useIdentityImport(setError);
+  const draft = useIdentityImport(setError);
+  const { importText, setImportText, importName, setImportName } = draft;
   const [copiedField, setCopiedField] = useState<'id' | 'pem' | null>(null);
 
   useEffect(() => {
@@ -92,7 +82,7 @@ export function IdentityModal({
 
     if (!wasOpen) {
       hasUserEditedNameRef.current = false;
-      const initialName = identity?.displayName ?? platformSystemUsername ?? '';
+      const initialName = identity?.displayName ?? platformUsername ?? '';
       setDisplayName(initialName);
       setImportText('');
       setRevealPem(false);
@@ -102,12 +92,10 @@ export function IdentityModal({
       return;
     }
 
-    if (!identity && platformSystemUsername) {
-      if (!hasUserEditedNameRef.current && !displayName) {
-        setDisplayName(platformSystemUsername);
-      }
+    if (!identity && platformUsername && !hasUserEditedNameRef.current && !displayName) {
+      setDisplayName(platformUsername);
     }
-  }, [isOpen, identity, platformSystemUsername, displayName, defaultTab]);
+  }, [isOpen, identity, platformUsername, displayName, defaultTab]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -117,12 +105,11 @@ export function IdentityModal({
       e.preventDefault();
       e.stopImmediatePropagation();
       e.stopPropagation();
-      if (controlledClose) controlledClose();
-      else closeOverlayStore('identityModal');
+      closeModal();
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [isOpen, busy, controlledClose, closeOverlayStore]);
+  }, [isOpen, busy, closeModal]);
 
   if (!isOpen) return null;
 
@@ -143,7 +130,7 @@ export function IdentityModal({
     }
 
     if (!pendingAction) {
-      closeOverlay('identityModal');
+      closeModal();
     }
 
     try {
@@ -171,24 +158,19 @@ export function IdentityModal({
   };
 
   const handleDownloadPem = () => {
-    if (!identity || !currentPem) return;
     try {
-      downloadPemBackup(currentPem, identity.publicPlayerId);
-      pushToast('success', `已下载私钥备份：simmaster-identity-${identity.publicPlayerId}.pem`);
+      downloadIdentityBackup(identity, pushToast);
     } catch (err) {
       setError(localizeRuntimeError(err));
     }
   };
 
   const handleCreate = async () => {
-    const cleanName = displayName.trim() || `Pilot-${Math.floor(1000 + Math.random() * 9000)}`;
     setBusy(true);
     setError(null);
     setConfirmDelete(false);
     try {
-      const record = commands.createIdentity
-        ? await commands.createIdentity(cleanName)
-        : await identityService.createIdentity(cleanName);
+      const record = await createIdentityFromName(commands, displayName);
       const resumed = await completeIdentityReady(record);
       if (!resumed) {
         setRevealPem(false);
@@ -207,11 +189,7 @@ export function IdentityModal({
     setError(null);
     setConfirmDelete(false);
     try {
-      parseIdentityBackup(importText);
-      const overrideName = importName.trim() || undefined;
-      const record = commands.importIdentity
-        ? await commands.importIdentity(importText, overrideName)
-        : await identityService.importIdentityPem(importText, overrideName);
+      const record = await restoreIdentityFromBackup(commands, importText, importName);
       setImportText('');
       setRevealPem(false);
       const resumed = await completeIdentityReady(
@@ -237,7 +215,7 @@ export function IdentityModal({
       setConfirmDelete(false);
       setRevealPem(false);
       hasUserEditedNameRef.current = false;
-      setDisplayName(platformSystemUsername ?? '');
+      setDisplayName(platformUsername ?? '');
       setImportText('');
       setTab('create');
       pushToast('info', '已从本机删除身份私钥');
@@ -257,7 +235,7 @@ export function IdentityModal({
       aria-modal="true"
       data-identity-modal
       onClick={(e) => {
-        if (e.target === e.currentTarget && !busy) closeOverlay('identityModal');
+        if (e.target === e.currentTarget && !busy) closeModal();
       }}
     >
       <ArenaChamferFrame cutSize={14} accentEdge="top" accentColor={SM_THEME.blue} showBrackets surfaceColor={SM_THEME.surfacePopover} borderColor={SM_THEME.borderBright} className="w-full max-w-[548px] overflow-hidden">
@@ -266,7 +244,7 @@ export function IdentityModal({
           <button
             type="button"
             disabled={busy}
-            onClick={() => closeOverlay('identityModal')}
+            onClick={closeModal}
             data-identity-modal-close
             className="inline-flex items-center justify-center w-7 h-7 rounded-[3px] text-[#95ABC6] hover:bg-[#1B2A3E] hover:text-white transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
             aria-label={t('web.common.close')}
@@ -326,7 +304,7 @@ export function IdentityModal({
                 />
               </div>
               <div className="flex justify-end gap-2">
-                <TacticalActionBtn variant="ghost" onClick={() => closeOverlay('identityModal')}>{t('web.common.cancel')}</TacticalActionBtn>
+                <TacticalActionBtn variant="ghost" onClick={closeModal}>{t('web.common.cancel')}</TacticalActionBtn>
                 <TacticalActionBtn variant="primary" disabled={busy} onClick={() => void handleCreate()} data-identity-create-btn>
                   <ShieldCheck className="w-4 h-4" />
                   <span>{busy ? '生成中…' : hasContinuationAction ? '确认身份并继续' : '生成选手身份'}</span>
@@ -337,45 +315,7 @@ export function IdentityModal({
 
           {activeTab === 'import' && (
             <div className="space-y-3.5">
-              <div
-                onDragOver={(e) => { e.preventDefault(); setIsDraggingFile(true); }}
-                onDragLeave={() => setIsDraggingFile(false)}
-                onDrop={(e) => { e.preventDefault(); setIsDraggingFile(false); void handleFileLoad(e.dataTransfer?.files?.[0]); }}
-                className={`flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-[3px] border border-dashed transition-colors ${isDraggingFile ? 'bg-[#00B4D8]/15 border-[#00B4D8]' : 'bg-[#090F18]/90 border-[#2D425C]'}`}
-                data-pem-dropzone
-              >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <FileKey2 className="w-4 h-4 shrink-0 text-[#7CE6FC]" />
-                  <div className="text-xs text-[#C2D4E8] truncate">
-                    {loadedFileName ? `已载入：${loadedFileName}` : '拖拽或选择 .pem 私钥文件'}
-                  </div>
-                </div>
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept=".pem,application/x-pem-file"
-                  className="hidden"
-                  onChange={(e) => { void handleFileLoad(e.target.files?.[0]); e.target.value = ''; }}
-                />
-                <TacticalActionBtn variant="ghost" className="py-1 px-2.5 text-[11px] shrink-0" onClick={() => fileInputRef.current?.click()}>
-                  <Upload className="w-3 h-3" />
-                  <span>选择 .pem 文件</span>
-                </TacticalActionBtn>
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-[#C2D4E8]">
-                  身份备份文本
-                </label>
-                <textarea
-                  rows={3}
-                  data-identity-import-text
-                  value={importText}
-                  onChange={(e) => setImportText(e.target.value)}
-                  placeholder={placeholder}
-                  className="w-full px-3 py-2 rounded-[2px] bg-[#090F18] border border-[#2D425C] text-xs font-mono text-[#F1F6FC] focus:outline-none focus:border-[#00B4D8]"
-                />
-              </div>
+              <IdentityBackupInput surface="modal" draft={draft} />
 
               <div className="space-y-1.5">
                 <label
@@ -406,7 +346,7 @@ export function IdentityModal({
               </div>
 
               <div className="flex justify-end gap-2">
-                <TacticalActionBtn variant="ghost" onClick={() => closeOverlay('identityModal')}>{t('web.common.cancel')}</TacticalActionBtn>
+                <TacticalActionBtn variant="ghost" onClick={closeModal}>{t('web.common.cancel')}</TacticalActionBtn>
                 <TacticalActionBtn variant="primary" disabled={!canImport} onClick={() => void handleImport()} data-identity-import-btn>
                   {busy ? '导入中…' : t('web.identity.importBtn')}
                 </TacticalActionBtn>
@@ -441,28 +381,15 @@ export function IdentityModal({
                 </div>
 
                 <div className="space-y-1.5">
-                  <div className="flex items-center justify-between text-[11px] text-[#95ABC6]">
-                    <span className="inline-flex items-center gap-1.5">
-                      <span>身份备份文件 (.pem)</span>
-                    </span>
-                    <button type="button" onClick={() => setRevealPem((v) => !v)} className="inline-flex items-center gap-1 text-[#7CE6FC] hover:text-white cursor-pointer">
-                      {revealPem ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
-                      {revealPem ? '隐藏内容' : '查看内容'}
-                    </button>
-                  </div>
-                  <pre className="w-full px-2.5 py-2 rounded-[2px] bg-[#0C1422] border border-[#24364C] text-[11px] leading-snug font-mono text-[#F4C461] whitespace-pre-wrap break-all max-h-28 overflow-y-auto m-0">
-                    {revealPem ? currentPem : MASKED_PEM_PREVIEW}
-                  </pre>
-                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                    <TacticalActionBtn variant="ghost" className="py-1 px-2.5 text-[11px]" onClick={() => void copyText(currentPem, 'pem')} data-copy-pem-btn>
-                      {copiedField === 'pem' ? <Check className="w-3 h-3 text-[#36D97C]" /> : <Copy className="w-3 h-3" />}
-                      <span>复制 PEM 私钥</span>
-                    </TacticalActionBtn>
-                    <TacticalActionBtn variant="primary" className="py-1 px-2.5 text-[11px]" onClick={handleDownloadPem} data-download-pem-btn>
-                      <Download className="w-3 h-3" />
-                      <span>下载 .pem 备份</span>
-                    </TacticalActionBtn>
-                  </div>
+                  <IdentityBackupPreview
+                    surface="modal"
+                    pem={currentPem}
+                    revealed={revealPem}
+                    copied={copiedField === 'pem'}
+                    onToggle={() => setRevealPem((v) => !v)}
+                    onCopy={() => void copyText(currentPem, 'pem')}
+                    onDownload={handleDownloadPem}
+                  />
                 </div>
               </div>
 
@@ -472,26 +399,22 @@ export function IdentityModal({
               </div>
 
               {confirmDelete ? (
-                <div className="p-3 rounded-[3px] bg-[#E63946]/15 border border-[#E63946]/55 space-y-2" data-confirm-delete-identity>
-                  <div className="text-xs text-[#FFB3BA] leading-relaxed">
-                    确定从本机永久删除身份私钥（UID {identity.publicPlayerId}）？若未备份 `.pem` 文件将无法恢复该身份。
-                  </div>
-                  <div className="flex justify-end gap-2">
-                    <TacticalActionBtn variant="ghost" className="py-1 px-2.5 text-[11px]" disabled={busy} onClick={() => setConfirmDelete(false)}>取消</TacticalActionBtn>
-                    <TacticalActionBtn variant="danger" className="py-1 px-2.5 text-[11px]" disabled={busy} onClick={() => void handleConfirmDeleteIdentity()} data-confirm-delete-identity-btn>
-                      <Trash2 className="w-3 h-3" />
-                      <span>{busy ? '删除中…' : '确认永久删除'}</span>
-                    </TacticalActionBtn>
-                  </div>
-                </div>
+                <IdentityDeleteConfirmation
+                  surface="modal"
+                  uid={identity.publicPlayerId}
+                  busy={busy}
+                  deleting={busy}
+                  onCancel={() => setConfirmDelete(false)}
+                  onConfirm={() => void handleConfirmDeleteIdentity()}
+                />
               ) : (
                 <div className="flex items-center justify-between gap-2 pt-1">
                   <TacticalActionBtn variant="danger" className="py-1.5 px-3 text-[11.5px]" onClick={() => setConfirmDelete(true)} data-delete-identity-btn>
                     <Trash2 className="w-3.5 h-3.5" />
                     <span>删除本机身份</span>
                   </TacticalActionBtn>
-                  <TacticalActionBtn variant="primary" onClick={() => closeOverlay('identityModal')}>
-                    {pendingMultiplayerEntry ? t('web.identity.continueToLobby') : t('web.common.close')}
+                  <TacticalActionBtn variant="primary" onClick={closeModal}>
+                    {t('web.common.close')}
                   </TacticalActionBtn>
                 </div>
               )}

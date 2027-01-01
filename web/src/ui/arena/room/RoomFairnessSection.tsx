@@ -1,10 +1,9 @@
-import React, { useCallback } from 'react';
 import { Lock } from 'lucide-react';
 import type { ArenaId, LobbyRules, MinimapVisibilityMode } from '@/contracts';
 import { minimapOptions } from '@/ui/hud/utils/minimapMath';
-import { BUILTIN_FALLBACK_ZH, useI18n } from '@/i18n';
-import { useAppStore } from '@/store';
+import { useI18n } from '@/i18n';
 import { TacticalToggleSwitch } from '../arenaTheme';
+import { CONTROL_RULES, VISION_RULES } from './fairnessRules';
 import { EnclosedSegmentedControl } from './RoomPanelChrome';
 
 export interface RoomFairnessSectionProps {
@@ -14,25 +13,6 @@ export interface RoomFairnessSectionProps {
   onArenaChange: (arenaId: ArenaId) => void;
   onRulePatch: (patch: Partial<LobbyRules>) => void;
 }
-
-const CONTROL_RULE_ROWS: ReadonlyArray<{
-  key: keyof LobbyRules;
-  i18nKey: string;
-}> = [
-  { key: 'allowDirectControl', i18nKey: 'web.room.ruleAllowDirect' },
-  { key: 'allowManualSentryControl', i18nKey: 'web.room.ruleManualSentry' },
-  { key: 'allowRobotUpright', i18nKey: 'web.room.ruleRobotUpright' },
-  { key: 'followHostRobotParams', i18nKey: 'web.room.ruleFollowHostParams' },
-];
-
-const VISIBILITY_RULE_ROWS: ReadonlyArray<{
-  key: keyof LobbyRules;
-  i18nKey: string;
-}> = [
-  { key: 'allowExtraCameras', i18nKey: 'web.room.ruleExtraCameras' },
-  { key: 'showEnemyInfo', i18nKey: 'web.room.ruleEnemyInfo' },
-  { key: 'allowOverheadHealthBars', i18nKey: 'web.room.ruleOverheadHp' },
-];
 
 /**
  * Full 1:1 native-parity Fairness & Arena Rules section for `HudRoomPanel`.
@@ -45,20 +25,7 @@ export function RoomFairnessSection({
   onArenaChange,
   onRulePatch,
 }: RoomFairnessSectionProps) {
-  const { t: i18nT, language, languagePreference, loadedLanguages } = useI18n();
-  const storeLanguage = useAppStore((s) => s.language);
-  // Standalone previews/tests mounted without <I18nProvider> inherit jsdom's en-US navigator
-  // default while the rest of HudRoomPanel defaults to zh-CN; honor explicit en-US or live provider.
-  const useStandaloneZhFallback =
-    language === 'en-US' &&
-    languagePreference === 'auto' &&
-    storeLanguage === 'auto' &&
-    loadedLanguages.length === 0;
-  const t = useCallback(
-    (key: string) => (useStandaloneZhFallback ? (BUILTIN_FALLBACK_ZH[key] ?? i18nT(key)) : i18nT(key)),
-    [i18nT, useStandaloneZhFallback],
-  );
-
+  const { t } = useI18n();
   const arenaOptions: ReadonlyArray<{ value: ArenaId; label: string; disabled: boolean }> = [
     { value: 'rmuc2027_7v7', label: '7V7', disabled: !canManageRoom },
     { value: 'rmul2027_3v3', label: '3V3', disabled: !canManageRoom },
@@ -105,9 +72,9 @@ export function RoomFairnessSection({
           {t('web.room.rulesCardControls')}
         </div>
         <div className="space-y-1">
-          {CONTROL_RULE_ROWS.map((row) => (
+          {CONTROL_RULES.map((row) => (
             <div
-              key={row.key}
+              key={row.key} data-room-rule={row.key}
               className="px-2 py-0.5 rounded-[5px] border border-[#1E3148] bg-[#0F1B2C]/75"
             >
               <TacticalToggleSwitch
@@ -115,7 +82,7 @@ export function RoomFairnessSection({
                 compact
                 showDivider={false}
                 disabled={!canManageRoom}
-                checked={Boolean(rules[row.key])}
+                checked={rules[row.key]}
                 onChange={(checked) => onRulePatch({ [row.key]: checked })}
               />
             </div>
@@ -133,11 +100,11 @@ export function RoomFairnessSection({
           {t('web.room.visibilitySection')}
         </div>
         <div className="space-y-1">
-          <div className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-[5px] border border-[#1E3148] bg-[#0F1B2C]/75">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-2 py-1.5 rounded-[5px] border border-[#1E3148] bg-[#0F1B2C]/75">
             <span className="text-[11.3px] text-[#C2D4E8] shrink-0">
               {t('web.room.ruleMinimap')}
             </span>
-            <div className="w-[228px]">
+            <div className="w-[228px] max-w-full">
               <EnclosedSegmentedControl<MinimapVisibilityMode>
                 height={24}
                 value={rules.minimapVisibility}
@@ -148,9 +115,9 @@ export function RoomFairnessSection({
               />
             </div>
           </div>
-          {VISIBILITY_RULE_ROWS.map((row) => (
+          {VISION_RULES.map((row) => (
             <div
-              key={row.key}
+              key={row.key} data-room-rule={row.key}
               className="px-2 py-0.5 rounded-[5px] border border-[#1E3148] bg-[#0F1B2C]/75"
             >
               <TacticalToggleSwitch
@@ -158,7 +125,7 @@ export function RoomFairnessSection({
                 compact
                 showDivider={false}
                 disabled={!canManageRoom}
-                checked={Boolean(rules[row.key])}
+                checked={rules[row.key]}
                 onChange={(checked) => onRulePatch({ [row.key]: checked })}
               />
             </div>

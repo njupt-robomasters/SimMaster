@@ -1,216 +1,31 @@
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
-import type { ArenaId, DirectControlInput } from '@/contracts';
-import {
-  quatFromAxisAngle,
-  RAD_TO_DEG,
-  RobotManifestRegistry,
-  vec3,
-  WebLocalSession,
-} from '../../index';
+import { quatFromAxisAngle, vec3, WebLocalSession } from '../../index';
 import {
   composeCombinedSceneXml,
   MujocoDirectEngine,
-  type MujocoWorkerInbound,
-  type WorkerLoadSceneRequest,
   type WorkerRobotObstacle,
   type WorkerStepRequest,
 } from '../MujocoDirectCore';
+import { KinematicFallbackWorld } from '../KinematicFallbackWorld';
+import { InProcessRealMujocoWorker } from './PhysicsTestWorker';
 import {
-  getDefaultSpawnPose,
-  KinematicFallbackWorld,
-  sampleArenaFloorZ,
-} from '../KinematicFallbackWorld';
+  loadManifest,
+  loadRealSceneRequest,
+  makeControlInput,
+  makeIdleStep,
+  makeRealAssetsFetch,
+  rollPitchDegFromQuat,
+} from './physicsFixture';
 
-const THIS_DIR = path.dirname(fileURLToPath(import.meta.url));
-const REPO_ROOT = path.resolve(THIS_DIR, '../../../../..');
-const ASSETS_ROOT = path.join(REPO_ROOT, 'assets');
-
-const registry = new RobotManifestRegistry();
-let nextReqId = 100;
-
-function loadRealSceneRequest(
-  arenaId: ArenaId,
-  profileId: 'wheel_leg' | 'tunnel_sentry',
-  robotId: number,
-  spawnOverride?: { x: number; y: number; yawRad: number },
-  remoteObstacles?: readonly WorkerRobotObstacle[],
-): WorkerLoadSceneRequest {
-  const arenaDir = path.join(ASSETS_ROOT, 'arenas', arenaId, 'physics');
-  const arenaXml = fs.readFileSync(path.join(arenaDir, 'mujoco.xml'), 'utf8');
-  const propsPath = path.join(arenaDir, 'props.xml');
-  const propsXml = fs.existsSync(propsPath) ? fs.readFileSync(propsPath, 'utf8') : undefined;
-
-  const robotDir = path.join(ASSETS_ROOT, 'robots', profileId);
-  const manifest = JSON.parse(fs.readFileSync(path.join(robotDir, 'robot.json'), 'utf8'));
-  registry.register(manifest);
-
-  const physicsPath = manifest.physicsPath as string;
-  const robotXml = fs.readFileSync(path.join(robotDir, physicsPath), 'utf8');
-  const physicsDir = path.dirname(path.join(robotDir, physicsPath));
-
-  const meshPaths = new Set<string>();
-  const regex = /<mesh[^>]+file="([^"]+)"/g;
-  let match: RegExpExecArray | null;
-  while ((match = regex.exec(robotXml)) !== null) {
-    meshPaths.add(match[1]);
-  }
-
-  const collisionMeshes: Array<{ relativePath: string; bytes: ArrayBuffer }> = [];
-  for (const rel of meshPaths) {
-    const buf = fs.readFileSync(path.join(physicsDir, rel));
-    const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
-    collisionMeshes.push({ relativePath: rel, bytes: ab });
-  }
-
-  const defaultSpawn = getDefaultSpawnPose(arenaId, robotId);
-  const x = spawnOverride?.x ?? defaultSpawn.position.x;
-  const y = spawnOverride?.y ?? defaultSpawn.position.y;
-  const yawRad = spawnOverride?.yawRad ?? defaultSpawn.yawRad;
-  const floorZ = sampleArenaFloorZ(arenaId, x, y);
-
-  return {
-    type: 'load-scene',
-    requestId: nextReqId++,
-    arenaId,
-    arenaXml,
-    propsXml,
-    robotXml,
-    robotManifest: manifest,
-    spawnPosition: {
-      x,
-      y,
-      z: floorZ + manifest.standingPose.baseHeightM,
-    },
-    spawnYawRad: yawRad,
-    collisionMeshes,
-    remoteObstacles,
-  };
-}
-
-function makeDriveStep(
-  yawRad: number,
-  overrides: Partial<WorkerStepRequest> = {},
-): WorkerStepRequest {
-  return {
-    type: 'step',
-    dtSec: 0.016,
-    moveForward: 0,
-    moveRight: 0,
-    spinTop: false,
-    spinDirection: 0,
-    jump: false,
-    jumpJustPressed: false,
-    legStance: 'low',
-    wantFold: false,
-    gimbalWorldYawRad: yawRad,
-    gimbalPitchRad: 0,
-    driveCutActive: false,
-    jumpHeightM: 0.45,
-    wheelFriction: 1.0,
-    maxSpeedMps: 3.5,
-    ...overrides,
-  };
-}
-
-function makeControlInput(overrides: Partial<DirectControlInput> = {}): DirectControlInput {
-  return {
-    moveForward: 0,
-    moveRight: 0,
-    gimbalYawDeltaRad: 0,
-    gimbalPitchDeltaRad: 0,
-    firePrimary: false,
-    fireSecondary: false,
-    spinTop: false,
-    jump: false,
-    crouchOrFold: false,
-    boostCap: false,
-    cameraMode: 1,
-    freeFlyUp: 0,
-    freeFlyFast: false,
-    ...overrides,
-  };
-}
-
-function rollPitchDegFromQuat(q: { x: number; y: number; z: number; w: number }): {
-  rollDeg: number;
-  pitchDeg: number;
-} {
-  const { x, y, z, w } = q;
-  const rm6 = 2 * (x * z - w * y);
-  const rm7 = 2 * (y * z + w * x);
-  const rm8 = 1 - 2 * (x * x + y * y);
-  return {
-    rollDeg: Math.atan2(rm7, rm8) * RAD_TO_DEG,
-    pitchDeg: Math.asin(Math.max(-1, Math.min(1, rm6))) * RAD_TO_DEG,
-  };
-}
-
-function makeRealAssetsFetch(): typeof fetch {
-  return (async (input: RequestInfo | URL) => {
-    const raw = typeof input === 'string' ? input : input.toString();
-    const cleaned = raw.replace(/^\.?\/*assets\//i, '').replace(/^\/+/, '');
-    const fullPath = path.join(ASSETS_ROOT, ...cleaned.split('/'));
-    if (!fs.existsSync(fullPath)) {
-      return new Response('Not found', { status: 404 });
-    }
-    const bytes = fs.readFileSync(fullPath);
-    return new Response(bytes, { status: 200 });
-  }) as unknown as typeof fetch;
-}
-
-/**
- * In-process synchronous-step bridge wrapping the REAL `MujocoDirectEngine` WASM instance
- * as a Web Worker so `WebLocalSession` + `PhysicsBridge` can be tested end-to-end in Vitest.
- */
-class InProcessRealMujocoWorker {
-  onmessage: ((ev: MessageEvent) => void) | null = null;
-  onerror: ((ev: ErrorEvent) => void) | null = null;
-  onmessageerror: ((ev: MessageEvent) => void) | null = null;
-  readonly engine = new MujocoDirectEngine();
-  readonly postedStepObstacles: Array<readonly WorkerRobotObstacle[] | undefined> = [];
-  private loadPromise: Promise<void> = Promise.resolve();
-
-  postMessage(msg: MujocoWorkerInbound): void {
-    switch (msg.type) {
-      case 'load-scene':
-        this.loadPromise = this.engine.loadScene(msg).then((resp) => {
-          this.onmessage?.({ data: resp } as MessageEvent);
-        });
-        break;
-      case 'step': {
-        this.postedStepObstacles.push(msg.remoteObstacles);
-        const resp = this.engine.step(msg);
-        if (resp) {
-          this.onmessage?.({ data: resp } as MessageEvent);
-        }
-        break;
-      }
-      case 'set-pose':
-        this.engine.setPose(msg);
-        break;
-      case 'dispose':
-        this.engine.dispose();
-        break;
-    }
-  }
-
-  async waitForSceneLoaded(): Promise<void> {
-    await this.loadPromise;
-  }
-
-  terminate(): void {
-    this.engine.dispose();
-  }
+function makeDriveStep(yawRad: number, overrides: Partial<WorkerStepRequest> = {}): WorkerStepRequest {
+  return makeIdleStep(yawRad, { legStance: 'low', maxSpeedMps: 3.5, ...overrides });
 }
 
 describe('Robot-to-Robot Collision Parity (SimMaster 1:1)', () => {
   it('keeps MuJoCo prop transforms live while the local robot is driven exclusively by HIL', async () => {
     const worker = new InProcessRealMujocoWorker();
     const session = new WebLocalSession({
-      enableWasmWorker: true, workerFactory: () => worker as unknown as Worker,
+      enableWasmWorker: true, workerFactory: () => worker,
       fetchImpl: makeRealAssetsFetch(), reportPhysicsErrorsToStore: false,
     });
     try {
@@ -330,8 +145,7 @@ describe('Robot-to-Robot Collision Parity (SimMaster 1:1)', () => {
         'lab_flat',
         'wheel_leg',
         103,
-        { x: -2.0, y: 0, yawRad: 0 },
-        [standingObstacle],
+        { spawnPosOverride: { x: -2.0, y: 0 }, spawnYawOverride: 0, remoteObstacles: [standingObstacle] },
       );
       const loaded = await engine.loadScene(wlReq);
       expect(loaded.ok, loaded.error).toBe(true);
@@ -427,8 +241,7 @@ describe('Robot-to-Robot Collision Parity (SimMaster 1:1)', () => {
         'lab_flat',
         'tunnel_sentry',
         107,
-        { x: -2.0, y: 0, yawRad: 0 },
-        [standingObstacle],
+        { spawnPosOverride: { x: -2.0, y: 0 }, spawnYawOverride: 0, remoteObstacles: [standingObstacle] },
       );
       const tsLoaded = await engine.loadScene(tsReq);
       expect(tsLoaded.ok, tsLoaded.error).toBe(true);
@@ -460,7 +273,7 @@ describe('Robot-to-Robot Collision Parity (SimMaster 1:1)', () => {
       enableWasmWorker: true,
       autoRunLoop: false,
       reportPhysicsErrorsToStore: false,
-      workerFactory: () => worker as unknown as Worker,
+      workerFactory: () => worker,
       fetchImpl: makeRealAssetsFetch(),
     });
 
@@ -568,8 +381,8 @@ describe('Robot-to-Robot Collision Parity (SimMaster 1:1)', () => {
     // 1. Standalone KinematicFallbackWorld direct test (wheel_leg vs tunnel_sentry teammate & enemy)
     const world = new KinematicFallbackWorld();
     world.setArena('lab_flat');
-    const wl = registry.getSync('wheel_leg');
-    const ts = registry.getSync('tunnel_sentry');
+    const wl = loadManifest('wheel_leg');
+    const ts = loadManifest('tunnel_sentry');
 
     world.spawnRobot(103, wl, { position: vec3(-1.5, 0, 0), yawRad: 0 });
     world.spawnRobot(107, ts, { position: vec3(0.0, 0, 0), yawRad: 0 });

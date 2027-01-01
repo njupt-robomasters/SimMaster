@@ -2,8 +2,9 @@ import React, { useLayoutEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowRightLeft, Check, Copy, Crown, Search, ShieldOff, UserMinus, Users } from 'lucide-react';
 import { canReceiveHostTransfer, type RoomMemberView } from '@/contracts';
+import { useI18n } from '@/i18n';
 import { RoomAuthorityBadge } from './RoomAuthorityBadge';
-import { formatSeatBadge, resolveHoverMemberLinkInfo } from './roomMemberLinks';
+import { formatSeatBadge, hostTransferKey, resolveHoverMemberLinkInfo } from './roomMemberLinks';
 import {
   formatMemberDisplayUid,
   partitionAndSortRoomMembers,
@@ -12,6 +13,7 @@ import {
 } from './roomMemberHelpers';
 
 export interface RoomMembersAndAdminsSectionProps {
+  handheld?: boolean;
   members: readonly RoomMemberView[];
   selfUid: string;
   hostUid: string | null;
@@ -33,12 +35,13 @@ export interface RoomMembersAndAdminsSectionProps {
 }
 
 export function RoomMembersAndAdminsSection({
-  members, selfUid, hostUid, ownerUid, isLocalHost, isLocalAdmin, showAuthoritySection = true,
+  handheld = false, members, selfUid, hostUid, ownerUid, isLocalHost, isLocalAdmin, showAuthoritySection = true,
   remarkDraft, onRemarkDraftChange, onSaveRemark,
   onToggleAdmin, onTransferHost, onKickMember,
   onCopyMemberUid, copiedKey,
   onKickRegularMembers, onKickSpectators, onRevokeAllAdmins,
 }: RoomMembersAndAdminsSectionProps) {
+  const { t, language } = useI18n();
   const [searchQuery, setSearchQuery] = useState('');
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const [pos, setPos] = useState({ left: 0, top: 0 });
@@ -106,9 +109,11 @@ export function RoomMembersAndAdminsSection({
     const isActing = host && !!ownerUid && ownerUid !== hostUid;
     const roleLabel = isActing ? '代理房主' : host ? '房主' : m.isAdmin ? '管理员' : null;
     const badge = resolveHoverMemberLinkInfo(m, isSelf);
+    const uid = handheld ? formatMemberDisplayUid(m) : null;
     const canManageTarget = showAuthoritySection && !isSelf && !host && m.isVerifiedIdentity;
     const canToggleAdmin = canManageTarget && isLocalHost;
     const canTransfer = canManageTarget && isLocalHost && canReceiveHostTransfer(m, selfUid);
+    const transferLabel = canTransfer ? t(hostTransferKey(selfUid, ownerUid, m.uid)) : '';
     const canKick = canManageTarget && m.uid !== ownerUid && (isLocalHost || (isLocalAdmin && !m.isAdmin));
 
     return (
@@ -124,7 +129,20 @@ export function RoomMembersAndAdminsSection({
           <span className="px-1 py-[1px] rounded-[3px] text-[9.8px] font-bold text-white shrink-0 whitespace-nowrap" style={{ backgroundColor: `${seat.color}33`, border: `1px solid ${seat.color}88` }}>
             {seat.full}
           </span>
-          <span
+          {handheld ? (
+            <button type="button" className="flex min-w-0 flex-col justify-center px-1 text-left"
+              aria-label={uid ? `${language === 'en-US' ? 'Copy UID' : '复制 UID'} · ${m.displayName} · ${uid}` : undefined}
+              data-member-name={m.uid} data-copy-member-uid={uid ? m.uid : undefined}
+              disabled={!uid || !onCopyMemberUid} onClick={() => uid && onCopyMemberUid?.(m.uid, uid)}>
+              <span className="max-w-full truncate font-semibold text-[#F1F6FC]">{m.displayName}</span>
+              {uid && (
+                <span className="inline-flex max-w-full items-center gap-1 font-mono text-xs text-[#7CE6FC]">
+                  <span className="truncate" data-member-uid-value={m.uid}>{uid}</span>
+                  {copiedKey === `uid:${m.uid}` ? <Check size={14} /> : <Copy size={13} />}
+                </span>
+              )}
+            </button>
+          ) : <span
             tabIndex={0}
             data-member-name={m.uid}
             onMouseEnter={(e) => setAnchor(e.currentTarget)}
@@ -134,7 +152,7 @@ export function RoomMembersAndAdminsSection({
             className="text-[11.5px] font-semibold text-[#F1F6FC] hover:text-[#7CE6FC] transition-colors truncate min-w-0 focus:outline-none"
           >
             {m.displayName}
-          </span>
+          </span>}
           {roleLabel && (
             <RoomAuthorityBadge
               data-member-owner-badge={host && !isActing ? m.uid : undefined}
@@ -182,8 +200,9 @@ export function RoomMembersAndAdminsSection({
               <button
                 type="button"
                 onClick={() => onTransferHost(m.uid)}
-                title="移交房主"
-                aria-label={`移交房主给 ${m.displayName}`}
+                data-member-transfer-btn={m.uid}
+                title={transferLabel}
+                aria-label={`${transferLabel} · ${m.displayName}`}
                 className="p-[3px] rounded-[4px] bg-[#10263B] border border-[#38BDF8]/65 text-[#7CE6FC] hover:brightness-125 cursor-pointer"
               >
                 <ArrowRightLeft className="w-3 h-3" />
@@ -259,7 +278,7 @@ export function RoomMembersAndAdminsSection({
 
   return (
     <div className="flex flex-col gap-2 text-xs" data-room-members-section>
-      <div className="flex items-center gap-1.5 p-2 rounded-md border border-[#2C415C] bg-[#0B1422]/90">
+      <div data-member-editor className="flex items-center gap-1.5 p-2 rounded-md border border-[#2C415C] bg-[#0B1422]/90">
         <span className="text-[11px] font-semibold text-[#B4C6DC] shrink-0">我的昵称</span>
         <input
           type="text"
@@ -279,7 +298,7 @@ export function RoomMembersAndAdminsSection({
         <span className="text-[#7CE6FC] font-mono text-[10.5px]">共 {members.length} 人 · 参赛 {players.length} / 观众 {spectators.length}</span>
       </div>
 
-      <div className="relative">
+      <div data-member-filter className="relative">
         <Search className="w-3.5 h-3.5 text-[#5F7591] absolute left-2.5 top-1/2 -translate-y-1/2" />
         <input
           type="text"
@@ -290,7 +309,7 @@ export function RoomMembersAndAdminsSection({
         />
       </div>
 
-      <div className="max-h-[268px] overflow-y-auto rounded-md bg-[#0B1422]/90 border border-[#2C415C] p-1.5 space-y-2">
+      <div data-room-members-list className="max-h-[268px] overflow-y-auto rounded-md bg-[#0B1422]/90 border border-[#2C415C] p-1.5 space-y-2">
         {totalFiltered === 0 ? (
           <div className="py-4 text-center text-[11px] text-[#7A92AD]">未找到匹配成员</div>
         ) : (

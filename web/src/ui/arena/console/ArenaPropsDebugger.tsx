@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import type { ArenaPropCommand } from '@/sim';
 import { TacticalNumberSlider } from '@/ui/common/TacticalNumberSlider';
 import {

@@ -25,19 +25,95 @@ async function tcl(port, query) {
   } finally { socket.destroy(); }
 }
 
-async function verifyHil(client, debug) {
-  const arena = { arenaId: 'lab_flat', profileId: 'wheel_leg', robotId: 3 };
+function refereeChecksum(bytes, value, polynomial) {
+  for (const byte of bytes) {
+    value ^= byte;
+    for (let bit = 0; bit < 8; ++bit) value = (value >>> 1) ^ ((value & 1) * polynomial);
+  }
+  return value;
+}
+
+function refereeCapture() {
+  const packets = new Map();
+  const hits = [];
+  return {
+    receive(sample) {
+      assert.ok(Array.isArray(sample.refereeFrames));
+      assert.equal(sample.refereeResetSequence, 9);
+      for (const bytes of sample.refereeFrames) {
+        const frame = Buffer.from(bytes);
+        assert.equal(frame[0], 0xa5);
+        assert.equal(frame.readUInt16LE(1) + 9, frame.length);
+        assert.equal(frame[4], refereeChecksum(frame.subarray(0, 4), 0xff, 0x8c));
+        assert.equal(frame.readUInt16LE(frame.length - 2), refereeChecksum(frame.subarray(0, -2), 0xffff, 0x8408));
+        const command = frame.readUInt16LE(5);
+        const data = frame.subarray(7, -2);
+        packets.set(command, data);
+        if (command === 0x0206) hits.push([data[0], data.readUInt16LE(1), data.readInt16LE(3), data.readInt16LE(5)]);
+      }
+    },
+    verify() {
+      for (const cmd of [1, 3, 0x101, 0x104, 0x105, 0x201, 0x202, 0x203, 0x204, 0x208, 0x209])
+        assert.ok(packets.has(cmd), 'Missing 0x' + cmd.toString(16));
+      assert.ok(!packets.has(0x20b) && !packets.has(0x20d), 'Sentry data sent to infantry');
+      assert.ok(Math.abs(Number(packets.get(1).readBigUInt64LE(3)) / 1000 - Date.now()) < 60000);
+      assert.deepEqual([...packets.get(0x104)], [1, 0, 2]);
+      assert.deepEqual([...packets.get(0x105)], [2, 0x26, 1]);
+      assert.equal(packets.get(0x201)[0], 3);
+      assert.equal(packets.get(0x202).readBigUInt64LE(), 0n);
+      assert.equal(packets.get(0x208).readUInt16LE(6), 103);
+      assert.deepEqual(hits, [[1, 1, -22, 33], [3, 2, 72, 44]]);
+      return packets.size;
+    },
+  };
+}
+
+const arena = { arenaId: 'lab_flat', profileId: 'wheel_leg', robotId: 3 };
+const remoteFrame = {
+  robots: [{ robotId: 103, position: { x: 4, y: 0, z: 0.25 }, orientation: { x: 0, y: 0, z: 0, w: 1 } }],
+};
+
+async function verifyArenaReset(client) {
+  // Even with an identical seat, an explicit new match must discard old collision proxies.
+  client.send('sim.remotePoses', remoteFrame);
   await client.call('sim.startArena', arena, 'engine.statePush');
+  const restarted = await client.call('mcu.startHil', {
+    ...arena, backend: 'qemu', gdbEnabled: false,
+  }, 'mcu.hilStatus', 30000);
+  assert.ok(restarted.running, restarted.error);
+  assert.equal(restarted.activeRemoteCount, 0, 'A previous match leaked a collision proxy');
+  assert.equal((await client.call('mcu.stopHil', {}, 'mcu.hilStatus')).running, false);
+  console.log('OK  remote collision proxy retained on MCU attach and removed on new match');
+}
+
+async function verifyHil(client, debug) {
+  const selected = await client.call('sim.startArena', arena, 'engine.statePush');
+  assert.deepEqual(selected.mcuBoards, [], 'Selecting the body must not load its controller');
+  client.send('sim.refereeSync', {
+    ...arena, resetSequence: 9, stage: 0, redFortressAmmo: 103,
+    redWarning: { level: 1, offendingRobotId: 0, count: 2 }, redDartWindowSeconds: 1.01, redDartInfo: 0xff26,
+  });
+  // The host can send the first proxy frame while this seat is still in direct control.
+  client.send('sim.remotePoses', remoteFrame);
   client.send('mcu.scopeSubscribe', { enabled: true });
+  const referee = refereeCapture();
   const status = await client.call('mcu.startHil', {
     ...arena, backend: 'qemu', boardId: 'up', gdbPort: 0, tclPort: 0, gdbEnabled: debug,
     poseShmVersion: 1, publishHz: 60,
   }, 'mcu.hilStatus', 30000);
   assert.ok(status.running, status.error ?? JSON.stringify(status));
   assert.equal(status.backend, 'qemu');
+  assert.equal(status.activeRemoteCount, 1, 'Attaching a controller dropped the initial remote collision proxy');
   assert.equal(status.poseShm?.version, 1);
   assert.ok(status.poseShm.joints.length > 0);
   assert.deepEqual(status.boards.map(b => b.boardId).sort(), ['down', 'up']);
+  for (const board of status.boards) {
+    assert.equal(board.userFirmware, false);
+    assert.equal(path.basename(path.dirname(board.firmwarePath)), 'firmware');
+    assert.equal(path.basename(path.dirname(path.dirname(board.firmwarePath))), 'local');
+  }
+  client.send('mcu.triggerHit', { reason: 0, armorId: 1, hitPosXMm: -22, hitPosYMm: 33 });
+  client.send('mcu.triggerHit', { reason: 0, armorId: 3, hitPosXMm: 72, hitPosYMm: 44 });
   if (debug) {
     assert.ok(status.gdbPort > 0 && status.tclPort > 0 && status.gdbPort !== status.tclPort, JSON.stringify(status.boards));
     assert.equal(await tcl(status.tclPort, 'emberprobe_read_scatter version'), '1');
@@ -56,10 +132,12 @@ async function verifyHil(client, debug) {
       if (previous) assert.equal(sample.mcuTimeUs - previous, 10000);
       assert.ok(sample.mcuTimeUs <= pose.mcuTimeUs);
       assert.ok(Number.isFinite(sample.gimbalYawRad) && sample.motors.length > 0);
+      referee.receive(sample);
       previous = sample.mcuTimeUs;
       ++count;
     }
   }
+  const refereePackets = referee.verify();
   assert.ok(Object.keys(pose.joints).length > 0);
   assert.ok(Object.values(pose.position).every(Number.isFinite));
   assert.ok(pose.motors.some(m => m.feedbackHz > 0));
@@ -91,7 +169,7 @@ async function verifyHil(client, debug) {
   client.send('sim.refereeSync', { ...arena, stage: 0 });
   await client.take(m => m.type === 'mcu.hilPose' && m.payload.mcuTimeUs > frozen, 'resumed pose');
   console.log('OK  dual QEMU, MuJoCo, SMP1, CAN, 100 Hz scope, pause, board reset' + (debug ? ', SWD/FastTcl' : ''), {
-    count, rtf: pose.rtf, position: pose.position, motors: pose.motors.length,
+    count, refereePackets, rtf: pose.rtf, position: pose.position, motors: pose.motors.length,
     online: pose.motors.filter(x => x.online).length, clock: pose.mcuTimeUs,
   });
   return status;
@@ -173,7 +251,10 @@ try {
   if (!process.argv.includes('--usb-only')) {
     await verifyHil(client, !process.argv.includes('--no-debug'));
     if (!process.argv.includes('--hil-only')) await verifyLidar(client, true);
-    assert.equal((await client.call('mcu.stopHil', {}, 'mcu.hilStatus')).running, false);
+    const stopped = await client.call('mcu.stopHil', {}, 'mcu.hilStatus');
+    assert.equal(stopped.running, false);
+    assert.deepEqual(stopped.boards, []);
+    await verifyArenaReset(client);
     if (!process.argv.includes('--hil-only')) await verifyLidar(client, false);
   }
   if (process.platform !== 'darwin' && !process.argv.includes('--hil-only')) await verifyCameras(client);

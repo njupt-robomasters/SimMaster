@@ -13,7 +13,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { WebpWorkerClient, createModelIO, compressGlb, readGlbJson } from './asset-media.mjs';
+import { encodeWebp, createModelIO, compressGlb, readGlbJson } from './asset-media.mjs';
+import { collectRobotBundles, robotBundleId } from './robot-layers.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '../..');
@@ -40,14 +41,14 @@ function toPosix(relPath) {
 
 function classifyFile(relPath, bundles) {
   const [dir, id, subdir] = relPath.split('/');
-  const category = { arenas: 'arena', environments: 'venue', robots: 'robot' }[dir];
+  const category = { arenas: 'arena', environments: 'venue' }[dir];
   let bundleId = 'core';
-  if (dir === 'robots' && subdir === 'firmware' && relPath.endsWith('.elf')) {
-    bundleId = 'desktop_firmware';
+  if (dir === 'robots') {
+    bundleId = robotBundleId(id, subdir === 'local');
   } else if (category) {
     bundleId = category + '_' + id;
     if (!bundles[bundleId]) {
-      const dependencies = category === 'robot' ? ['core'] : ['core', 'shared_arena_textures'];
+      const dependencies = ['core', 'shared_arena_textures'];
       bundles[bundleId] = { kind: category, labelKey: id, stage: 1, dependencies };
     }
   } else if (dir === 'textures') {
@@ -300,65 +301,66 @@ function buildBundleIndex(files, config) {
 }
 
 async function renderAssets(srcDir, stageDir, catalog, config, calibrationOverride) {
+  const items = (await walkFiles(srcDir)).filter((file) => file.relPath !== 'manifest.json');
+  Object.assign(config.bundles, await collectRobotBundles(items));
   const previous = new Map(catalog.files?.map((entry) => [entry.path, entry]));
   const calibration = await loadNir905Calibration(DEFAULT_NIR905_PATH, calibrationOverride);
   const calibrationDir = path.resolve(REPO_ROOT, config.calibrationDir);
   const io = await createModelIO();
-  const worker = new WebpWorkerClient();
   const textures = config.standaloneTextureWebp;
   const converted = new Set();
   const paths = new Set();
   const files = [];
-  const items = (await walkFiles(srcDir)).filter((file) => file.relPath !== 'manifest.json');
   // Resolve generated texture names before patching external image references in GLBs.
   const order = (name) => name.endsWith('.glb') ? 2 : Number(name.endsWith('.webp'));
   items.sort((a, b) => order(a.relPath) - order(b.relPath) || a.relPath.localeCompare(b.relPath));
   let calibrated = false;
-  try {
-    for (const item of items) {
-      const { relPath, fullPath } = item;
-      if (paths.has(relPath) && converted.has(relPath.replace(/[.]webp$/i, '.png'))) continue;
-      const raw = await fs.readFile(fullPath);
-      const ext = path.extname(relPath).toLowerCase();
-      const unchanged = previous.get(relPath)?.sha256 === sha256Buffer(raw);
-      let filePath = relPath;
-      let bytes = raw;
-      let compression = ext === '.webp' ? 'webp' : 'none';
-      if (ext === '.glb') {
-        ({ bytes, compression } = await compressGlb(io, worker, item, raw, config.glbCompression, converted, unchanged));
-        for (const { uri } of readGlbJson(bytes, relPath).images ?? []) {
-          if (!uri || uri.startsWith('data:')) continue;
-          const resolved = path.posix.join(path.posix.dirname(relPath), decodeURIComponent(uri));
-          if (!paths.has(resolved)) throw new Error('Missing texture for ' + relPath + ': ' + uri);
-        }
-      } else if (ext === '.png' && textures.enabled && raw.length >= textures.minBytesToConvert &&
-          textures.includePrefixes.some((prefix) => relPath.startsWith(prefix)) &&
-          !/(floor-print|floor-nir905|armor-matrix)[.]png$/.test(relPath)) {
-        const encoded = await worker.encode(raw, textures.quality, 2048);
-        if (encoded && encoded.length < raw.length) {
-          converted.add(relPath);
-          filePath = relPath.replace(/[.]png$/i, '.webp');
-          compression = 'webp';
-          bytes = encoded;
-        }
-      } else if (relPath.endsWith('/materials.json') && (!unchanged || calibrationOverride || catalog.nir905Calibration)) {
-        bytes = await maybeMergeNir905Calibration(relPath, raw, calibrationDir, calibration);
-        calibrated ||= bytes !== raw;
+  for (const item of items) {
+    const { relPath, fullPath } = item;
+    if (paths.has(relPath) && converted.has(relPath.replace(/[.]webp$/i, '.png'))) continue;
+    const raw = await fs.readFile(fullPath);
+    const ext = path.extname(relPath).toLowerCase();
+    const unchanged = previous.get(relPath)?.sha256 === sha256Buffer(raw);
+    let filePath = relPath;
+    let bytes = raw;
+    let compression = ext === '.webp' ? 'webp' : 'none';
+    if (/^robots\/[^/]+\/local\//.test(relPath)) {
+      // Firmware and algorithm resources are byte-for-byte inputs to the local runtime.
+      compression = 'none';
+    } else if (ext === '.glb') {
+      ({ bytes, compression } = await compressGlb(io, item, raw, config.glbCompression, converted, unchanged));
+      const gltf = readGlbJson(bytes, relPath);
+      for (const { uri } of [...(gltf.images ?? []), ...(gltf.buffers ?? [])]) {
+        if (!uri || uri.startsWith('data:')) continue;
+        const resolved = path.posix.join(path.posix.dirname(relPath), decodeURIComponent(uri));
+        if (/^robots\/[^/]+\/local\//.test(resolved)) throw new Error('GLB requires private asset: ' + resolved);
+        if (!paths.has(resolved)) throw new Error('Missing texture for ' + relPath + ': ' + uri);
       }
-      if (bytes.byteLength > config.maxSingleFileBytes) throw new Error('Asset exceeds 25 MiB: ' + filePath);
-      if (paths.has(filePath)) throw new Error('Duplicate asset path: ' + filePath);
-      paths.add(filePath);
-      const target = path.join(stageDir, filePath);
-      await fs.mkdir(path.dirname(target), { recursive: true });
-      await fs.writeFile(target, bytes);
-      files.push({
-        path: filePath, sizeBytes: bytes.byteLength, sha256: sha256Buffer(bytes),
-        contentType: MIME_MAP[path.extname(filePath).toLowerCase()] ?? 'application/octet-stream',
-        ...classifyFile(filePath, config.bundles), compression,
-      });
+    } else if (ext === '.png' && textures.enabled && raw.length >= textures.minBytesToConvert &&
+        textures.includePrefixes.some((prefix) => relPath.startsWith(prefix)) &&
+        !/(floor-print|floor-nir905|armor-matrix)[.]png$/.test(relPath)) {
+      const encoded = await encodeWebp(raw, textures.quality, 2048);
+      if (encoded && encoded.length < raw.length) {
+        converted.add(relPath);
+        filePath = relPath.replace(/[.]png$/i, '.webp');
+        compression = 'webp';
+        bytes = encoded;
+      }
+    } else if (relPath.endsWith('/materials.json') && (!unchanged || calibrationOverride || catalog.nir905Calibration)) {
+      bytes = await maybeMergeNir905Calibration(relPath, raw, calibrationDir, calibration);
+      calibrated ||= bytes !== raw;
     }
-  } finally {
-    worker.close();
+    if (bytes.byteLength > config.maxSingleFileBytes) throw new Error('Asset exceeds 25 MiB: ' + filePath);
+    if (paths.has(filePath)) throw new Error('Duplicate asset path: ' + filePath);
+    paths.add(filePath);
+    const target = path.join(stageDir, filePath);
+    await fs.mkdir(path.dirname(target), { recursive: true });
+    await fs.writeFile(target, bytes);
+    files.push({
+      path: filePath, sizeBytes: bytes.byteLength, sha256: sha256Buffer(bytes),
+      contentType: MIME_MAP[path.extname(filePath).toLowerCase()] ?? 'application/octet-stream',
+      ...classifyFile(filePath, config.bundles), compression,
+    });
   }
   validateCatalog(catalog, paths);
   files.sort((a, b) => a.path.localeCompare(b.path, 'en'));

@@ -2,8 +2,9 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { detectHostRid } from './build-render.mjs';
+import { detectHostRid } from './native-toolchain.mjs';
 import { existsSync } from 'node:fs';
+import { collectRobotBundles, firmwareFilename, LOCAL_ECU, publishedLocalProfiles } from './assets/robot-layers.mjs';
 
 const json = async file => JSON.parse(await fs.readFile(file, 'utf8'));
 const serialize = value => JSON.stringify(value, null, 2) + '\n';
@@ -70,20 +71,23 @@ async function factoryImage(source, bytes, dest) {
   }
 }
 
-async function* firmwareFiles(assets, firmwareDir, entries) {
+async function* firmwareFiles(assets, firmwareDir, manifest) {
   // Only ECU-declared ELF images may enter the package. Never copy an entire
   // build tree (which may include source mirrors, link maps and object files).
   const profiles = new Set(await fs.readdir(firmwareDir));
   const robots = path.join(assets, 'robots');
-  for (const profileId of await fs.readdir(robots)) {
+  for (const [profileId, files] of publishedLocalProfiles(manifest)) {
     if (!profiles.has(profileId)) continue;
-    const ecu = await json(path.join(robots, profileId, 'ecu.json'));
+    const ecu = await json(path.join(robots, profileId, LOCAL_ECU));
+    const installed = new Set();
     for (const { boardId, firmwarePath } of ecu.boards) {
       const relative = 'robots/' + profileId + '/' + firmwarePath;
-      if (!entries.has(relative) || !/^firmware\/[\w.-]+\.elf$/i.test(firmwarePath)) {
+      if (!files.has(firmwarePath)) {
         throw new Error('Invalid or unlisted board firmware path: ' + relative);
       }
-      const name = path.basename(firmwarePath);
+      const name = firmwareFilename(firmwarePath);
+      if (installed.has(name)) continue;
+      installed.add(name);
       const source = path.join(firmwareDir, profileId, name);
       const bytes = await fs.readFile(source);
       if (bytes.length < 52 || !bytes.subarray(0, 6).equals(Buffer.from([127, 69, 76, 70, 1, 1])) ||
@@ -106,7 +110,7 @@ export async function stageDesktopFirmware(assets, firmwareDir, originalDir = nu
   const entries = new Map(manifest.files.map(file => [file.path, file]));
   const files = [];
   const installed = [];
-  for await (const item of firmwareFiles(assets, firmwareDir, entries)) {
+  for await (const item of firmwareFiles(assets, firmwareDir, manifest)) {
     const { source, relative, profileId, boardId, name } = item;
     const archivePath = profileId + '/' + name;
     const dest = originalDir ? path.join(originalDir, archivePath) : path.join(assets, relative);
@@ -143,26 +147,61 @@ export async function stageDesktopFirmware(assets, firmwareDir, originalDir = nu
 // Apply the same read-only contract to tracked factory files and partial overlays.
 export async function lockFactoryImages(assets) {
   const manifest = await json(path.join(assets, 'manifest.json'));
-  for (const item of manifest.files) {
-    if (!/^robots\/[\w.-]+\/firmware\/[\w.-]+\.elf$/i.test(item.path)) continue;
-    const file = path.join(assets, item.path);
-    const { size } = await fs.stat(file);
-    if (!size || size >= factoryLimit || size !== item.sizeBytes) {
-      throw new Error('Invalid factory ELF size or asset manifest: ' + item.path);
+  const entries = new Map(manifest.files.map(file => [file.path, file]));
+  for (const [profileId, files] of publishedLocalProfiles(manifest)) {
+    const root = 'robots/' + profileId + '/';
+    const ecu = await json(path.join(assets, root, LOCAL_ECU));
+    const images = new Set(ecu.boards.map(board => board.firmwarePath));
+    for (const relative of files) {
+      if (/\.elf$/i.test(relative) && !images.has(relative)) throw new Error('Undeclared firmware: ' + root + relative);
     }
-    await fs.chmod(file, 0o444);
+    for (const relative of images) {
+      firmwareFilename(relative);
+      const item = entries.get(root + relative);
+      if (!item) throw new Error('Unlisted factory ELF: ' + root + relative);
+      const file = path.join(assets, item.path);
+      const { size } = await fs.stat(file);
+      if (!size || size >= factoryLimit || size !== item.sizeBytes) {
+        throw new Error('Invalid factory ELF size or asset manifest: ' + item.path);
+      }
+      if (crypto.createHash('sha256').update(await fs.readFile(file)).digest('hex') !== item.sha256) {
+        throw new Error('Factory ELF digest mismatch: ' + item.path);
+      }
+      await fs.chmod(file, 0o444);
+    }
   }
+}
+
+// A custom body-only distribution may omit boards. An empty or damaged
+// catalog must never be mistaken for that case.
+export async function packagedRobotProfiles(assets, manifest) {
+  const profiles = publishedLocalProfiles(manifest);
+  const items = [];
+  for (const file of manifest.files) {
+    if (!file.path.startsWith('robots/')) continue;
+    const fullPath = path.join(assets, file.path);
+    const meta = await fs.lstat(fullPath);
+    if (!meta.isFile() || !meta.size || meta.size !== file.sizeBytes) {
+      throw new Error('Invalid packaged robot file: ' + file.path);
+    }
+    items.push({ relPath: file.path, fullPath });
+  }
+  if (!items.length) throw new Error('Desktop verification requires at least one robot body.');
+  await collectRobotBundles(items);
+  return profiles;
 }
 
 // Exercise the staged host and real factory firmware through their normal
 // loopback API. No synthetic firmware or pre-existing user storage is needed.
 export async function verifyPackagedQemu(layout, spec) {
+  const assets = path.join(layout.app, 'web', 'assets');
+  const profiles = await packagedRobotProfiles(assets, await json(path.join(assets, 'manifest.json')));
+  if (!profiles.size) {
+    console.log('[package-desktop] Body-only package has no factory boards to start.');
+    return;
+  }
   const { openEngine } = await import('./mcu-debug-client.mjs');
   const { setTimeout: delay } = await import('node:timers/promises');
-  const assets = path.join(layout.app, 'web', 'assets');
-  const manifest = await json(path.join(assets, 'manifest.json'));
-  const profiles = manifest.files.map(f => f.path).filter(p => /^robots\/[\w.-]+\/ecu\.json$/.test(p));
-  if (!profiles.length) throw new Error('QEMU verification requires at least one ECU manifest.');
   const tmp = path.join(import.meta.dirname, '..', 'tmp', 'native');
   await fs.mkdir(tmp, { recursive: true });
   const dir = await fs.mkdtemp(path.join(tmp, 'package-qemu-'));
@@ -172,9 +211,8 @@ export async function verifyPackagedQemu(layout, spec) {
   let server;
   try {
     server = await openEngine({ engine, desk: layout, assets, env }, dir);
-    for (const file of profiles) {
-      const profileId = file.split('/')[1];
-      const { boards } = await json(path.join(assets, file));
+    for (const profileId of profiles.keys()) {
+      const { boards } = await json(path.join(assets, 'robots', profileId, LOCAL_ECU));
       const start = await server.call('mcu.startHil', {
         profileId, arenaId: 'lab_flat', backend: 'qemu', gdbEnabled: false, gdbPort: 0, tclPort: 0,
       }, 'mcu.hilStatus');

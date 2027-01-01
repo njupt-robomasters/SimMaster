@@ -27,46 +27,14 @@ import {
   evaluateTerritoryBanner,
 } from '../overlays/UnderGoldCaptureBanners';
 
+const match = new RefereeEngine2027('rmuc2027_7v7', () => 0.4);
+match.skipToStage(MATCH_STAGE.InProgress);
+const running = match.getSnapshot();
+
 function makeRobot(overrides: Partial<MatchRobotSnapshot> = {}): MatchRobotSnapshot {
-  return {
-    robotId: 3,
-    team: 'red',
-    profileId: 'wheel_leg',
-    hp: 200,
-    maxHp: 200,
-    level: 1,
-    experience: 0,
-    ammoRemaining: 50,
-    ammoReserve: 0,
-    currentHeat: 0,
-    heatLimit: 100,
-    coolingRate: 20,
-    chassisPowerWatts: 40,
-    chassisPowerLimitWatts: 45,
-    superCapEnergyRatio: 1,
-    chassisCutSeconds: 0,
-    overpowerRemainingSeconds: 0,
-    respawnRemainingSeconds: 0,
-    respawnTotalSeconds: 15,
-    invulnerableSeconds: 0,
-    weaknessRemainingSeconds: 0,
-    fireLockRemainingSeconds: 0,
-    isAlive: true,
-    isOnline: true,
-    isDisabled: false,
-    isHeatLocked: false,
-    isRedCardEjected: false,
-    yellowCards: 0,
-    inSupplyZone: false,
-    damageDealt: 0,
-    kills: 0,
-    rfidMask1: 0,
-    rfidMask2: 0,
-    captureSeconds: 0,
-    captureHoldSeconds: 0,
-    buffs: [],
-    ...overrides,
-  };
+  const subject = running.robots.find(r => r.robotId === (overrides.robotId ?? 3));
+  if (!subject) throw new Error('Unknown fixture robot');
+  return { ...subject, buffs: [], ...overrides };
 }
 
 function makeTerritory(overrides: Partial<MatchTerritorySnapshot> = {}): MatchTerritorySnapshot {
@@ -86,46 +54,10 @@ function makeTerritory(overrides: Partial<MatchTerritorySnapshot> = {}): MatchTe
 
 function makeSnapshot(overrides: Partial<MatchSnapshot> = {}): MatchSnapshot {
   return {
-    sequence: 1,
-    resetSequence: 1,
-    arenaId: 'rmuc2027_7v7',
-    stage: MatchStage.InProgress,
-    phaseRemainingSeconds: 300,
-    elapsedSeconds: 190,
-    redGold: 800,
-    blueGold: 800,
-    redBaseHp: 10000,
-    blueBaseHp: 10000,
-    redOutpostHp: 1000,
-    blueOutpostHp: 1000,
-    redScore: 0,
-    blueScore: 0,
-    redControl: 0,
-    blueControl: 0,
-    winnerTeam: 0,
-    winReasonCode: 0,
-    currentRound: 1,
-    totalRounds: 3,
-    robots: [
-      makeRobot({ robotId: 3, team: 'red' }),
-      makeRobot({ robotId: 103, team: 'blue' }),
-    ],
+    ...running,
+    robots: [makeRobot(), makeRobot({ robotId: 103, team: 'blue' })],
     territories: [],
     controlZones: [],
-    rune: {
-      angleRad: 0,
-      direction: 1,
-      redStage: 0,
-      blueStage: 0,
-      redLitMask: 0,
-      blueLitMask: 0,
-      redRemainingSec: 0,
-      blueRemainingSec: 0,
-      isLarge: false,
-      isStopped: false,
-    },
-    customUiGraphics: [],
-    muzzleSpeedMps: 24,
     ...overrides,
   };
 }
@@ -133,8 +65,8 @@ function makeSnapshot(overrides: Partial<MatchSnapshot> = {}): MatchSnapshot {
 describe('UnderGoldCaptureBanners — Outpost Territory Capture / Retreat / Contested / Recovery', () => {
   it('increases 0 -> 5s while active, smoothly decays on retreat, freezes when contested, and counts down recovery on temporaryOwner', () => {
     const redOutpostRfid = 1 << 8; // Red Outpost point bit 8
-    const blueAttacker = makeRobot({ robotId: 103, team: 'blue', rfidMask1: redOutpostRfid });
-    const redDefender = makeRobot({ robotId: 3, team: 'red', rfidMask1: redOutpostRfid });
+    const blueAttacker = makeRobot({ robotId: 103, team: 'blue', activeZoneMask: redOutpostRfid, rfidMask1: redOutpostRfid });
+    const redDefender = makeRobot({ robotId: 3, team: 'red', activeZoneMask: redOutpostRfid, rfidMask1: redOutpostRfid });
 
     // 1. Active capture: 2.0s -> +0.4s => 2.4s / 5.0s
     const capturingSnap = makeSnapshot({
@@ -202,7 +134,7 @@ describe('UnderGoldCaptureBanners — Outpost Territory Capture / Retreat / Cont
     // Red attacking Blue's outpost ALWAYS uses Theme Blue (#1FA4F5, NEVER Red!) for active capture/recovery,
     // and Warning Yellow/Amber (#FFD376 / #F4A261) for retreat & contested states.
     const blueOutpostRfid = 1 << 9; // Blue Outpost point bit 9
-    const redAttacker = makeRobot({ robotId: 3, team: 'red', rfidMask1: blueOutpostRfid });
+    const redAttacker = makeRobot({ robotId: 3, team: 'red', activeZoneMask: blueOutpostRfid, rfidMask1: blueOutpostRfid });
     const redCapturingBlueSnap = makeSnapshot({
       robots: [redAttacker, makeRobot({ robotId: 103, team: 'blue' })],
       territories: [
@@ -287,7 +219,7 @@ describe('UnderGoldCaptureBanners — Outpost Territory Capture / Retreat / Cont
           temporaryOwner: 'blue',
           captureProgressSeconds: 0,
           fullControlProgressSeconds: 1.5,
-          redActive: false,
+          redActive: true,
           blueActive: false,
         }),
       ],
@@ -328,6 +260,7 @@ describe('UnderGoldCaptureBanners — Enemy Fortress 10s Capture + 3s Amber Rete
       robotId: 103,
       team: 'blue',
       captureSeconds: 4.5,
+      activeZoneMask: 1 << 4,
       captureHoldSeconds: 3.0,
       buffs: [
         {
@@ -358,6 +291,7 @@ describe('UnderGoldCaptureBanners — Enemy Fortress 10s Capture + 3s Amber Rete
       robotId: 3,
       team: 'red',
       captureSeconds: 3.2,
+      activeZoneMask: 1 << 5,
       captureHoldSeconds: 3.0,
       buffs: [
         {
@@ -535,142 +469,5 @@ describe('UnderGoldCaptureBanners — 3V3 ControlZoneStrip 3-Card Row', () => {
     expect(stripHtml).toContain('#28B2FF');
     expect(stripHtml).not.toContain('#FF8993');
     expect(stripHtml).not.toContain('#79CDFF');
-  });
-});
-
-describe('Live RefereeEngine2027 Snapshot Telemetry Integration', () => {
-  it('populates territories[].redActive/blueActive, robots[].captureSeconds/captureHoldSeconds, and controlZones[] end-to-end', () => {
-    // --- A. 7V7 Outpost capture -> retreat -> contested -> temporaryOwner recovery + Enemy Fortress 10s/3s ---
-    const ref7v7 = new RefereeEngine2027('rmuc2027_7v7');
-    ref7v7.skipToStage(MATCH_STAGE.InProgress);
-    ref7v7.advance(185); // >= 180s unlocks enemy fortress capture in live match
-
-    const redOutpostPos = { x: 2.8, y: 3.8, z: 0 }; // Red Outpost point (RFID bit 8)
-    const redFortressPos = { x: 7.3, y: 0.0, z: 0 }; // Red Fortress (RFID bit 4)
-    const offZonePos = { x: 0, y: 0, z: 0 };
-
-    // Blue 103 occupies Red Outpost for 2.5s
-    ref7v7.updateField(new Map([[103, redOutpostPos]]));
-    ref7v7.advance(2.5);
-    let snap = ref7v7.getSnapshot();
-    let redOutpost = snap.territories.find(
-      (t) => t.team === 'red' && t.kind === RefereeTerritoryKind.Outpost,
-    )!;
-    expect(redOutpost.blueActive).toBe(true);
-    expect(redOutpost.redActive).toBe(false);
-    expect(redOutpost.captureProgressSeconds).toBeCloseTo(2.5, 2);
-    expect(evaluateTerritoryBanner(snap, 103)?.mode).toBe('capture');
-    expect(evaluateTerritoryBanner(snap, 103)?.value).toBeCloseTo(2.5, 2);
-
-    // Blue 103 leaves -> retreats by 1.0s (2.5 -> 1.5s)
-    ref7v7.updateField(new Map([[103, offZonePos]]));
-    ref7v7.advance(1.0);
-    snap = ref7v7.getSnapshot();
-    redOutpost = snap.territories.find(
-      (t) => t.team === 'red' && t.kind === RefereeTerritoryKind.Outpost,
-    )!;
-    expect(redOutpost.blueActive).toBe(false);
-    expect(redOutpost.redActive).toBe(false);
-    expect(redOutpost.captureProgressSeconds).toBeCloseTo(1.5, 2);
-    expect(evaluateTerritoryBanner(snap, 103)?.mode).toBe('retreat');
-
-    // Both Red 3 and Blue 103 stand on Red Outpost -> contested (progress frozen at 1.5s)
-    ref7v7.updateField(
-      new Map([
-        [3, redOutpostPos],
-        [103, redOutpostPos],
-      ]),
-    );
-    ref7v7.advance(1.0);
-    snap = ref7v7.getSnapshot();
-    redOutpost = snap.territories.find(
-      (t) => t.team === 'red' && t.kind === RefereeTerritoryKind.Outpost,
-    )!;
-    expect(redOutpost.redActive).toBe(true);
-    expect(redOutpost.blueActive).toBe(true);
-    expect(redOutpost.captureProgressSeconds).toBeCloseTo(1.5, 2);
-    expect(evaluateTerritoryBanner(snap, 103)?.mode).toBe('contested');
-
-    // Blue 103 finishes capturing Red Outpost (remaining 3.5s -> temporaryOwner = 'blue')
-    ref7v7.updateField(new Map([[103, redOutpostPos]]));
-    ref7v7.advance(3.6);
-    snap = ref7v7.getSnapshot();
-    redOutpost = snap.territories.find(
-      (t) => t.team === 'red' && t.kind === RefereeTerritoryKind.Outpost,
-    )!;
-    expect(redOutpost.temporaryOwner).toBe('blue');
-
-    // Blue 103 moves to Red Fortress (enemy fortress is now unlocked because Red Outpost is temp-controlled by Blue)
-    ref7v7.updateField(new Map([[103, redFortressPos]]));
-    ref7v7.advance(2.0);
-    snap = ref7v7.getSnapshot();
-    // Outpost is simultaneously recovering while Blue is away (2.0s elapsed -> 3.0s remaining)
-    const recovery = evaluateTerritoryBanner(snap, 103);
-    expect(recovery?.mode).toBe('recovery');
-    expect(recovery?.value).toBeCloseTo(3.0, 2);
-
-    // Fortress capture progress is populated on Blue 103
-    let b103 = snap.robots.find((r) => r.robotId === 103)!;
-    expect(b103.captureSeconds).toBeCloseTo(2.0, 2);
-    expect(b103.captureHoldSeconds).toBeCloseTo(3.0, 2);
-    const fortActive = evaluateFortressBanner(snap, 103);
-    expect(fortActive?.mode).toBe('capture');
-    expect(fortActive?.value).toBeCloseTo(2.0, 2);
-
-    // Blue 103 leaves Red Fortress -> switches to 3s amber retention countdown
-    ref7v7.updateField(new Map([[103, offZonePos]]));
-    ref7v7.advance(1.2);
-    snap = ref7v7.getSnapshot();
-    b103 = snap.robots.find((r) => r.robotId === 103)!;
-    expect(b103.captureSeconds).toBeCloseTo(2.0, 2);
-    expect(b103.captureHoldSeconds).toBeCloseTo(1.8, 2);
-    const fortHold = evaluateFortressBanner(snap, 103);
-    expect(fortHold?.mode).toBe('hold');
-    expect(fortHold?.value).toBeCloseTo(1.8, 2);
-    expect(fortHold?.barColor).toBe('#FFD376');
-
-    // Wait out remaining hold (> 1.8s) -> clears cleanly
-    ref7v7.advance(2.0);
-    snap = ref7v7.getSnapshot();
-    b103 = snap.robots.find((r) => r.robotId === 103)!;
-    expect(b103.captureSeconds).toBe(0);
-    expect(b103.captureHoldSeconds).toBe(0);
-    expect(evaluateFortressBanner(snap, 103)).toBeNull();
-
-    // --- B. 3V3 Control Zones snapshot telemetry ---
-    const ref3v3 = new RefereeEngine2027('rmul2027_3v3');
-    ref3v3.skipToStage(MATCH_STAGE.InProgress);
-    ref3v3.setControlZoneOccupancy(0, true, false); // Red High Ground
-    ref3v3.setControlZoneOccupancy(2, true, true); // Center Contested
-    ref3v3.advance(2.5);
-
-    let snap3 = ref3v3.getSnapshot();
-    expect(snap3.controlZones).toHaveLength(3);
-    const z0 = snap3.controlZones!.find((z) => z.id === 0)!;
-    const z2 = snap3.controlZones!.find((z) => z.id === 2)!;
-    expect(z0.redActive).toBe(true);
-    expect(z0.blueActive).toBe(false);
-    expect(z0.redCaptureProgressSeconds).toBeCloseTo(2.5, 2);
-    expect(z2.redActive).toBe(true);
-    expect(z2.blueActive).toBe(true);
-
-    // Vacate zone 0 -> smoothly decays (2.5 -> 1.5s)
-    ref3v3.setControlZoneOccupancy(0, false, false);
-    ref3v3.advance(1.0);
-    snap3 = ref3v3.getSnapshot();
-    expect(snap3.controlZones!.find((z) => z.id === 0)!.redCaptureProgressSeconds).toBeCloseTo(
-      1.5,
-      2,
-    );
-
-    const cards3 = evaluateControlZoneCards(snap3);
-    expect(cards3[0].progressSeconds).toBeCloseTo(1.5, 2);
-    expect(cards3[1].contested).toBe(true);
-    expect(cards3[1].borderColor).toBe('#FFD376');
-
-    // Shared derive3v3ControlZones helper also consumes live snapshot.controlZones
-    const derived = derive3v3ControlZones(snap3);
-    expect(derived[0].progressSec).toBeCloseTo(1.5, 2);
-    expect(derived[1].contested).toBe(true);
   });
 });

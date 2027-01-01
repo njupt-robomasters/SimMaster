@@ -377,37 +377,6 @@ export function syncPropsConsoleFromSnapshot(
   };
 }
 
-/** Resets only the currently selected prop tab for the active team back to defaults. */
-export function resetActivePropState(prev: PropsConsoleState): PropsConsoleState {
-  const defaults = createInitialPropsConsoleState();
-  const team = prev.team;
-  switch (prev.activeProp) {
-    case 'outpost':
-      return { ...prev, outpost: { ...prev.outpost, [team]: defaults.outpost[team] } };
-    case 'base':
-      return { ...prev, base: { ...prev.base, [team]: defaults.base[team] } };
-    case 'energy':
-      return { ...prev, energy: { ...defaults.energy, team } };
-    case 'core':
-      return {
-        ...prev,
-        core: {
-          ...prev.core,
-          [team]: createDefaultCoreJoints(),
-          [team === 'red' ? 'redMeta' : 'blueMeta']: createDefaultCorePoseMeta(),
-        },
-      };
-    case 'station':
-      return {
-        ...prev,
-        station:
-          team === 'red'
-            ? { ...prev.station, redDoorPct: 0, redMoving: false }
-            : { ...prev.station, blueDoorPct: 0, blueMoving: false },
-      };
-  }
-}
-
 /** Maps `PropsConsoleState` into a partial `RenderPropState` for immediate 3D prop sync. */
 export function buildPropStatePatch(state: PropsConsoleState): Partial<RenderPropState> {
   const { litMask, lockedMask, lockedCount } = runeBladesToMasks(state.energy.blades);

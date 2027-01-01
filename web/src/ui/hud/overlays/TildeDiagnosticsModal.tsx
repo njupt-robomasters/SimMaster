@@ -1,6 +1,6 @@
-import React from 'react';
 import {
   resolveRobotPowerRails,
+  type MatchRobotDamageBreakdownSnapshot,
   type MatchRobotSnapshot,
   type MatchSnapshot,
 } from '@/contracts';
@@ -11,16 +11,12 @@ export const DIAG_ONLINE_COLOR = '#A8FD2D';
 /** Official RoboMaster referee module offline/fault lamp color (strictly red, zero cyan). */
 export const DIAG_OFFLINE_COLOR = '#FF4545';
 
-export interface RobotDamageBreakdown {
-  projectile17mm: number;
-  projectile42mm: number;
-  collision: number;
-  moduleOffline: number;
-  penalty: number;
-}
+export type RobotDamageBreakdown = Pick<MatchRobotDamageBreakdownSnapshot,
+  'projectile17mm' | 'projectile42mm' | 'collision' | 'moduleOffline' | 'penalty' | 'offline'
+>;
 
 export interface DamageBreakdownRow {
-  key: keyof RobotDamageBreakdown;
+  key: Exclude<keyof RobotDamageBreakdown, 'offline'>;
   label: string;
   amount: number;
   percent: number;
@@ -56,10 +52,6 @@ export interface TildeDiagnosticsModalProps {
   hudScale?: number;
 }
 
-type RobotWithOptionalBreakdown = MatchRobotSnapshot & {
-  damageBreakdown?: Partial<RobotDamageBreakdown>;
-};
-
 function sanitizeNonNegativeInt(val: number | undefined): number {
   if (val === undefined || !Number.isFinite(val)) return 0;
   return Math.max(0, Math.round(val));
@@ -70,13 +62,12 @@ export function computeDamageBreakdownRows(
   localRobot: MatchRobotSnapshot | undefined,
   explicit?: Partial<RobotDamageBreakdown>,
 ): DamageBreakdownRow[] {
-  const embedded = (localRobot as RobotWithOptionalBreakdown | undefined)?.damageBreakdown;
-  const src = explicit ?? embedded;
-  const values: RobotDamageBreakdown = {
+  const src = explicit ?? localRobot?.damageBreakdown;
+  const values = {
     projectile17mm: sanitizeNonNegativeInt(src?.projectile17mm),
     projectile42mm: sanitizeNonNegativeInt(src?.projectile42mm),
     collision: sanitizeNonNegativeInt(src?.collision),
-    moduleOffline: sanitizeNonNegativeInt(src?.moduleOffline),
+    moduleOffline: sanitizeNonNegativeInt(src?.moduleOffline) + sanitizeNonNegativeInt(src?.offline),
     penalty: sanitizeNonNegativeInt(src?.penalty),
   };
 
@@ -93,7 +84,7 @@ export function computeDamageBreakdownRows(
     { key: 'projectile17mm', label: '17mm 弹丸', amount: values.projectile17mm, percent: pct(values.projectile17mm) },
     { key: 'projectile42mm', label: '42mm 弹丸', amount: values.projectile42mm, percent: pct(values.projectile42mm) },
     { key: 'collision', label: '撞击', amount: values.collision, percent: pct(values.collision) },
-    { key: 'moduleOffline', label: '模块离线', amount: values.moduleOffline, percent: pct(values.moduleOffline) },
+    { key: 'moduleOffline', label: src?.offline ? '离线' : '模块离线', amount: values.moduleOffline, percent: pct(values.moduleOffline) },
     { key: 'penalty', label: '警告', amount: values.penalty, percent: pct(values.penalty) },
   ];
 }
@@ -128,7 +119,7 @@ export function computeDiagnosticModules(
     { key: 'armor1', label: '装甲1', group: 'core', online: resolve('armor1', baseOnline) },
     { key: 'armor2', label: '装甲2', group: 'core', online: resolve('armor2', baseOnline) },
     { key: 'armor3', label: '装甲3', group: 'core', online: resolve('armor3', baseOnline) },
-    { key: 'speedMonitor', label: '测速模块', group: 'core', online: resolve('speedMonitor', aliveAndOnline) },
+    { key: 'speedMonitor', label: '测速模块', group: 'core', online: resolve('speedMonitor', aliveAndOnline && !localRobot?.shooterOffline) },
     { key: 'vtm', label: '图传', group: 'core', online: resolve('vtm', baseOnline) },
     { key: 'rfid', label: 'RFID', group: 'core', online: resolve('rfid', rfidDetected) },
     { key: 'wifi', label: 'Wi-Fi', group: 'core', online: resolve('wifi', baseOnline) },
@@ -140,7 +131,7 @@ export function computeDiagnosticModules(
   ];
 }
 
-function DamageKindIcon({ kind }: { kind: keyof RobotDamageBreakdown }) {
+function DamageKindIcon({ kind }: { kind: DamageBreakdownRow['key'] }) {
   switch (kind) {
     case 'projectile17mm':
       return (

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { RoomDirectoryEntry } from '@/contracts';
 import { useI18n } from '@/i18n';
 import { useAppStore } from '@/store';

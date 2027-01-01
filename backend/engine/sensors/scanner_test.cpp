@@ -76,8 +76,8 @@ int main(int argc, char **argv) {
         loadMujoco(args.size() >= 3 ? pathOf(args[2]) : executableDir());
 
         // 1. Verify tunnel_sentry manifest alignment and stationary gravity vector under Rz(180)*Rx(-15).
-        const auto sentryEcu = readJson(assets / "robots" / "tunnel_sentry" / "ecu.json");
-        World sentry(assets, cache, "lab_flat", "tunnel_sentry", 7, sentryEcu, Json::object());
+        const Json noBoards{{"boards",Json::array()}};
+        World sentry(assets, cache, "lab_flat", "tunnel_sentry", 7, noBoards, Json::object());
         const auto &sentryLidar = sentry.robot.at("mounts").at("lidars").at(0);
         checkVec(vectorOf(sentryLidar.at("localPose").at("xyz")), {0.0558, -0.1636, 0.1136}, 1e-9, "tunnel_sentry.xyz");
         checkVec(vectorOf(sentryLidar.at("localPose").at("rpyDeg")), {-15.0, 0.0, 180.0}, 1e-9, "tunnel_sentry.rpyDeg");
@@ -96,11 +96,8 @@ int main(int argc, char **argv) {
 
         // 2. Verify rotation lever-arm centripetal & tangential acceleration from imuOffsetM.
         // Compare against a zero-offset clone to isolate the exact contribution of R * imuOffsetM.
-        World sentryZero(assets, cache, "lab_flat", "tunnel_sentry", 7, sentryEcu, Json::object());
-        const_cast<Json &>(sentryZero.robot)["mounts"]["lidars"][0]["imuOffsetM"] = {0.0, 0.0, 0.0};
-        Scanner zeroScanner(sentryZero);
-        zeroScanner.enabled = true;
-        setTunnelSentryNeutralJoints(sentryZero);
+        auto zeroMounts = sentryScanner.mounts;
+        zeroMounts.at(0)["imuOffsetM"] = {0.0, 0.0, 0.0};
 
         const double omegaZ = 10.0;
         const double dt = 0.005;
@@ -130,18 +127,16 @@ int main(int argc, char **argv) {
         // 2a. Constant yaw rate (centripetal term)
         Scanner spinScanner(sentry);
         spinScanner.enabled = true;
-        Scanner spinZero(sentryZero);
+        Scanner spinZero(sentry,zeroMounts);
         spinZero.enabled = true;
         setRootMotion(sentry, 0.0, omega);
-        setRootMotion(sentryZero, 0.0, omega);
         (void)readMotion(spinScanner, sentry, 5, 2'000'000'000ULL);
-        (void)readMotion(spinZero, sentryZero, 5, 2'000'000'000ULL);
+        (void)readMotion(spinZero, sentry, 5, 2'000'000'000ULL);
 
         const double yaw1 = omegaZ * dt;
         setRootMotion(sentry, yaw1, omega);
-        setRootMotion(sentryZero, yaw1, omega);
         auto spinWithOffset = readMotion(spinScanner, sentry, 10, 2'005'000'000ULL);
-        auto spinNoOffset = readMotion(spinZero, sentryZero, 10, 2'005'000'000ULL);
+        auto spinNoOffset = readMotion(spinZero, sentry, 10, 2'005'000'000ULL);
 
         Vec v0, v1, aDiffWorld, aDiffLidar, expectedGyroLidar;
         Vec r0 = worldArm(0.0), r1 = worldArm(yaw1);
@@ -163,17 +158,15 @@ int main(int argc, char **argv) {
         const Vec omegaStep{0.0, 0.0, alphaZ * dt};
         Scanner alphaScanner(sentry);
         alphaScanner.enabled = true;
-        Scanner alphaZero(sentryZero);
+        Scanner alphaZero(sentry,zeroMounts);
         alphaZero.enabled = true;
         setRootMotion(sentry, 0.0, {0, 0, 0});
-        setRootMotion(sentryZero, 0.0, {0, 0, 0});
         (void)readMotion(alphaScanner, sentry, 5, 3'000'000'000ULL);
-        (void)readMotion(alphaZero, sentryZero, 5, 3'000'000'000ULL);
+        (void)readMotion(alphaZero, sentry, 5, 3'000'000'000ULL);
 
         setRootMotion(sentry, 0.0, omegaStep);
-        setRootMotion(sentryZero, 0.0, omegaStep);
         auto alphaWith = readMotion(alphaScanner, sentry, 10, 3'005'000'000ULL);
-        auto alphaWithout = readMotion(alphaZero, sentryZero, 10, 3'005'000'000ULL);
+        auto alphaWithout = readMotion(alphaZero, sentry, 10, 3'005'000'000ULL);
         Vec alphaVec{0.0, 0.0, alphaZ}, tangWorld, tangLidar, actualTang;
         mju_cross(tangWorld.data(), alphaVec.data(), r0.data());
         mju_rotVecQuat(tangLidar.data(), tangWorld.data(), invQuat(0.0).data());
@@ -181,8 +174,7 @@ int main(int argc, char **argv) {
         checkVec(actualTang, tangLidar, 1e-4, "imuOffset.tangentialDiff");
 
         // 3. Verify wheel_leg declares the same factory MID-360 IMU offset.
-        const auto wlEcu = readJson(assets / "robots" / "wheel_leg" / "ecu.json");
-        World wheelLeg(assets, cache, "lab_flat", "wheel_leg", 3, wlEcu, Json::object());
+        World wheelLeg(assets, cache, "lab_flat", "wheel_leg", 3, noBoards, Json::object());
         checkVec(vectorOf(wheelLeg.robot.at("mounts").at("lidars").at(0).at("imuOffsetM")), kExpectedImuOffset, 1e-9,
                  "wheel_leg.imuOffsetM");
 

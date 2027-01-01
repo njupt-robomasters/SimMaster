@@ -15,9 +15,15 @@ function killedInfantry(arenaId: 'rmuc2027_7v7' | 'rmul2027_3v3' = 'rmuc2027_7v7
 describe('2027 respawn protection', () => {
   it.each(['rmuc2027_7v7', 'rmul2027_3v3'] as const)('keeps RFID weakness after the 30 s protection ends in %s', (arena) => {
     const ref = killedInfantry(arena);
-    ref.advance(ref.getRobotSnapshot(3)!.respawnRemainingSeconds + 0.1);
-    expect(ref.beginRespawn(3)).toBe(true);
     const robot = () => ref.getRobotSnapshot(3)!;
+    ref.advance(robot().respawnRemainingSeconds);
+    if (arena === 'rmuc2027_7v7') {
+      expect(robot().isAlive).toBe(false);
+      expect(ref.beginRespawn(3)).toBe(true);
+    } else {
+      // RMUL §3.3: a completed read bar revives the robot without player input.
+      expect(robot()).toMatchObject({ isAlive: true, hp: 70, canConfirmRespawn: false });
+    }
     expect(robot().invulnerableSeconds).toBe(30);
     expect(computeRobotUnitStatus(robot()).text).toBe('虚弱');
     ref.advance(31);
@@ -89,10 +95,12 @@ describe('2027 respawn protection', () => {
     expect(restored.getRobotInternal(3)?.respawnCount).toBe(0);
   });
 
-  it('preserves the RMUL cumulative respawn delay after a read-bar revival', () => {
+  it('preserves the RMUL cumulative respawn delay after automatic revival', () => {
     const host = killedInfantry('rmul2027_3v3');
-    host.advance(host.getRobotSnapshot(3)!.respawnRemainingSeconds + 0.1);
-    expect(host.beginRespawn(3)).toBe(true);
+    host.advance(4.99);
+    expect(host.getRobotSnapshot(3)?.isAlive).toBe(false);
+    host.advance(0.01);
+    expect(host.getRobotSnapshot(3)).toMatchObject({ hp: 70, readBarRespawn: true, invulnerableSeconds: 30 });
     const restored = new RefereeEngine2027('rmul2027_3v3');
     const matchTick = buildMatchTickFromSnapshot(host.getSnapshot(), 100, 1234, { referee: host });
     restored.hydrateFromMatchTick(decodeEnvelope(encodeEnvelope({ matchTick })).matchTick!);

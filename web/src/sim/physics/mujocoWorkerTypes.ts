@@ -73,6 +73,8 @@ export interface WorkerStepRequest {
   powerTripEnabled?: boolean;
   drivePowered?: boolean;
   gimbalPowered?: boolean;
+  /** Distinct from an ordinary power cut. Restores the chassis buffer on death. */
+  refereeDead?: boolean;
   props?: RenderPropState;
   remoteObstacles?: readonly WorkerRobotObstacle[];
 }

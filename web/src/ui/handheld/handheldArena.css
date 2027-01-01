@@ -1,0 +1,266 @@
+/* Live controls use CSS pixels; touch axes reserve these same safe-area bands. */
+.hh-arena {
+  position: fixed;
+  container: arena-toolbar / inline-size;
+  inset: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+  z-index: 30;
+  pointer-events: none;
+  color: #eff7ff;
+  font-variant-numeric: tabular-nums;
+}
+
+.hh-top {
+  margin: 4px 8px 0;
+  display: grid;
+  grid-template-columns: 1fr clamp(146px, 100% - 392px, 278px) 1fr;
+  align-items: center;
+  gap: 6px;
+}
+
+.hh-launcher,
+.hh-score {
+  pointer-events: auto;
+  touch-action: manipulation;
+  height: 44px;
+  border: 1px solid #7198b85c;
+  border-radius: 8px;
+  background: linear-gradient(180deg, #15283cea, #09131fe8);
+  box-shadow: inset 0 1px #b2e9ff12, 0 2px 8px #0004;
+}
+
+.hh-launcher {
+  display: inline-flex;
+  flex: 0 0 44px;
+  width: 44px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.15;
+  white-space: nowrap;
+}
+
+.hh-launcher[data-handheld-open="actions"] {
+  position: absolute;
+  left: 8px;
+  top: 56px;
+  color: #b1efff;
+  border-color: #59d7f886;
+}
+
+.hh-launcher[data-handheld-open="map"] {
+  color: #8deaff;
+}
+
+.hh-launcher:active,
+.hh-score:active {
+  background: #1c455d;
+  border-color: #7ce6fc;
+}
+
+.hh-score {
+  display: grid;
+  grid-template-columns: 1fr 70px 1fr;
+  place-items: center;
+  border-color: #88aac365;
+  border-radius: 5px 5px 13px 13px;
+  background: linear-gradient(90deg, #54222beb, #101b2bf5 36% 64%, #123e60eb);
+}
+
+.hh-team {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  line-height: 1;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.hh-team[data-handheld-team="blue"] {
+  flex-direction: row-reverse;
+}
+
+.hh-team b {
+  order: 1;
+  color: #ff7773;
+  font-size: 20px;
+}
+
+.hh-team[data-handheld-team="blue"] b {
+  color: #6dcaff;
+}
+
+@media (max-width: 720px) {
+  .hh-team {
+    flex-direction: column-reverse;
+    font-size: 10px;
+    gap: 2px;
+  }
+  .hh-team[data-handheld-team="blue"] { flex-direction: column-reverse; }
+  .hh-team b { font-size: 17px; }
+}
+
+.hh-status {
+  position: absolute;
+  bottom: 4px;
+  left: 35%;
+  width: 30%;
+  display: flex;
+  justify-content: center;
+}
+
+/* Leave space for the upper hand controls on both sides, including the three-finger preset. */
+.hh-feed {
+  --safe-width: calc(100vw - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
+  --feed-column: min(100%, var(--safe-width) * .44);
+  left: calc(env(safe-area-inset-left, 0px) + var(--safe-width) / 2);
+  width: min(522px, var(--safe-width) * .62);
+  gap: 4px;
+}
+
+.hh-feed [data-under-gold-capture-banners],
+.hh-feed [data-under-gold-control-zones],
+.hh-feed [data-toast-kind] { max-width: 100%; }
+
+.hh-feed [data-banner-mode],
+.hh-feed [data-remote-delivery-banner],
+.hh-feed [data-under-gold-toast-host] {
+  min-width: 0;
+  max-width: var(--feed-column);
+  overflow-wrap: anywhere;
+}
+
+.hh-feed [data-remote-delivery-banner] {
+  width: var(--feed-column);
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(128px, 100%), 1fr));
+}
+
+.hh-feed [data-banner-mode],
+.hh-feed [data-remote-delivery-banner] > div {
+  min-width: 0;
+  padding: 3px 8px;
+  gap: 2px;
+}
+
+.hh-feed [data-banner-mode] > :first-child { white-space: normal; }
+
+.hh-vitals {
+  width: min(100%, 238px);
+  padding: 4px 9px 5px;
+  border: 1px solid #7599b853;
+  border-radius: 7px;
+  font-size: clamp(11px, 1.6vw, 13px);
+  line-height: 16px;
+  background: #09131fe6;
+}
+
+@container arena-toolbar (max-width: 540px) {
+  .hh-top { grid-template-columns: 1fr clamp(64px, 100% - 292px, 146px) 1fr; }
+  .hh-team span { display: none; }
+  .hh-vitals { padding-inline: 4px; }
+  .hh-vitals svg { width: 11px; }
+}
+
+@container arena-toolbar (max-width: 440px) {
+  .hh-score { grid-template-columns: 1fr; }
+  .hh-team, .hh-vitals [data-handheld-power] { display: none; }
+}
+
+[data-handheld-sheet="referee"] > [data-hud-console] {
+  width: min(100%, 640px);
+  margin: auto;
+  border-radius: 10px;
+  background: #102035;
+}
+
+[data-handheld-sheet="referee"] [data-hud-console] button {
+  white-space: normal;
+  line-height: 1.2;
+}
+
+.hh-surface {
+  width: min(100%, 604px);
+  margin: auto;
+  padding: 12px;
+  background: linear-gradient(130deg, #142638e8, #091420f2);
+  border: 1px solid #354f66;
+  border-radius: 10px;
+}
+
+.hh-primary,
+.hh-secondary {
+  min-width: 44px;
+  min-height: 44px;
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 7px;
+  font-size: 14px;
+  font-weight: 700;
+  touch-action: manipulation;
+}
+
+.hh-primary {
+  background: #7ce6fc;
+  color: #061625;
+}
+
+.hh-secondary {
+  background: #182b40;
+  border: 1px solid #3d5670;
+  color: #def2ff;
+}
+
+.hh-primary:disabled,
+.hh-secondary:disabled {
+  color: #748fa6;
+  background: #14212f;
+  border-color: #263849;
+}
+
+.hh-primary:active:not(:disabled),
+.hh-secondary:active:not(:disabled) { filter: brightness(1.2); }
+
+.hh-map {
+  --map-height: calc(100dvh - 66px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+  padding: env(safe-area-inset-top, 0px) calc(12px + env(safe-area-inset-right, 0px))
+    calc(8px + env(safe-area-inset-bottom, 0px)) calc(12px + env(safe-area-inset-left, 0px));
+  background: #091420f7;
+  touch-action: manipulation;
+  overscroll-behavior: contain;
+}
+
+.hh-respawn,
+[data-handheld-hud] [data-penalty-screen] {
+  padding: calc(54px + env(safe-area-inset-top, 0px)) calc(12px + env(safe-area-inset-right, 0px))
+    calc(8px + env(safe-area-inset-bottom, 0px)) calc(12px + env(safe-area-inset-left, 0px));
+}
+
+[data-handheld-hud] [data-penalty-headline] {
+  margin-bottom: 12px;
+  font-size: clamp(20px, 8dvh, 32px);
+}
+
+.hh-respawn [data-hud-modal="respawn-card"] {
+  max-height: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+}
+
+[data-handheld-settlement] {
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
+    env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+}
+
+[data-handheld-settlement] [data-settlement-stage="2"] {
+  max-height: calc(100% - 12px);
+  padding-block: 10px;
+}
+
+[data-handheld-settlement] [data-settlement-scroll] { touch-action: pan-y; }
+[data-handheld-settlement] button { min-height: 44px; }

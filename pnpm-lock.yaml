@@ -20,6 +20,9 @@ importers:
       meshoptimizer:
         specifier: ^0.22.0
         version: 0.22.0
+      sharp:
+        specifier: 0.35.6
+        version: 0.35.6
       ws:
         specifier: ^8.23.4
         version: 8.23.4

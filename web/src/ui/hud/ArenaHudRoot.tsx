@@ -1,11 +1,16 @@
-import React, { useEffect, useRef, useState } from 'react';
+import { useState, type CSSProperties } from 'react';
 import { MatchStage, MinimapVisibilityMode } from '@/contracts';
-import { derivePenaltyScreenState, playerScreenMask } from '@/app/runtime/PlayerScreen';
+import { isHeavyId } from '@/sim/launcherSettings';
 import { useI18n } from '@/i18n';
 import { useAppStore } from '@/store';
-import type { ArenaHudRootProps, PenaltyScreenState, SupplyModalMode } from './hudTypes';
-import { computeHudScale } from './hudUtils';
-import { playerMaskScale } from './scoreboard/scoreboardHelpers';
+import { HandheldToolbar } from '@/ui/handheld/HandheldToolbar';
+import { HandheldActions, HandheldReferee } from '@/ui/handheld/HandheldPanels';
+import { HandheldScoreSheet } from '@/ui/handheld/HandheldScoreSheet';
+import type { HandheldNavigation } from '@/ui/handheld/useHandheldNavigation';
+import type { ArenaHudRootProps } from './hudTypes';
+import { resolveHudPenalty, resolveHudSeat } from './arena/arenaHudState';
+import { useHudViewport, useMinimapCollapse } from './arena/useHudLayout';
+import { useHudSupply } from './arena/useHudSupply';
 import { TopScoreboardBar } from './TopScoreboardBar';
 import { BottomLeftStatusPanel } from './BottomLeftStatusPanel';
 import { HeatReticleCanvas } from './HeatReticleCanvas';
@@ -17,30 +22,14 @@ import { OfficialHitFeedbackOverlay } from './OfficialHitFeedbackOverlay';
 import { MatchStartOverlay } from './MatchStartOverlay';
 import { PenaltyScreen } from './PenaltyScreen';
 import { OfficialAuxPanelsHost } from './overlays/OfficialAuxPanelsHost';
-import { canBuyRespawn, canRobotUseLocalSupplyZone } from './overlays/supplyModalState';
+import { BigMapOverlay } from './overlays/BigMapOverlay';
 import { UnderGoldCaptureBanners } from './overlays/UnderGoldCaptureBanners';
 import { DeliveryCountdownBanner } from './overlays/DeliveryCountdownBanner';
 import { UnderGoldToastHost } from './overlays/UnderGoldToastHost';
 
-function hudViewport() {
-  if (typeof window === 'undefined') return { hudScale: 1, maskScale: 1 };
-  return {
-    hudScale: computeHudScale(window.innerWidth, window.innerHeight),
-    maskScale: playerMaskScale(window.innerWidth),
-  };
-}
-
-function useHudViewport() {
-  const [viewport, setViewport] = useState(hudViewport);
-  useEffect(() => {
-    const update = () => setViewport(hudViewport());
-    window.addEventListener('resize', update);
-    return () => window.removeEventListener('resize', update);
-  }, []);
-  return viewport;
-}
-
 export type ExtendedArenaHudRootProps = ArenaHudRootProps & {
+  /** Phone controls are laid out in viewport pixels. The renderer and referee data remain shared. */
+  handheld?: HandheldNavigation | null;
   /** Explicitly indicates Spectator mode (hides local robot HP/module bar, enables roster card selection box). */
   isSpectator?: boolean;
   /** Toggle official 0x0301 Custom UI layer visibility from the P-key Settings modal. */
@@ -61,6 +50,7 @@ export type ExtendedArenaHudRootProps = ArenaHudRootProps & {
  * across all HUD clusters so 1280x720 and 1920x1080 match native proportions with zero overlap.
  */
 export function ArenaHudRoot({
+  handheld,
   snapshot,
   viewerTeam,
   localRobotId,
@@ -92,8 +82,6 @@ export function ArenaHudRoot({
   largeRuneDetails,
   pendingDelivery = null,
   activeSupplyModal: controlledSupplyModal,
-  teamAmmoQuotaTotal,
-  teamAmmoQuotaUsed,
   outOfCombatSeconds = 0,
   bufferEnergyJ,
   superCapCapacityJ,
@@ -122,7 +110,6 @@ export function ArenaHudRoot({
   onMinimapPing,
   onTacticalMove,
   onSupplyModalChange,
-  onQuickKeyAction,
   onRematch,
   onReturnToLobby,
   onCloseSettlement,
@@ -138,64 +125,29 @@ export function ArenaHudRoot({
   );
   const [topBarCollapsed, setTopBarCollapsed] = useState(defaultTopBarCollapsed);
   const [rightColumnCollapsed, setRightColumnCollapsed] = useState(false);
-  const [internalSupplyModal, setInternalSupplyModal] = useState<SupplyModalMode>('none');
-  const [localMinimapCollapsed, setLocalMinimapCollapsed] = useState(
-    defaultMinimapCollapsed || !showMinimap,
-  );
-  const prevShowMinimapRef = useRef(showMinimap);
-  useEffect(() => {
-    if (prevShowMinimapRef.current !== showMinimap) {
-      prevShowMinimapRef.current = showMinimap;
-      setLocalMinimapCollapsed(!showMinimap);
-    }
-  }, [showMinimap]);
+  const { isMinimapCollapsed, handleMinimapCollapsedChange } =
+    useMinimapCollapse(showMinimap, defaultMinimapCollapsed, onShowMinimapChange);
 
-  const isMinimapCollapsed = onShowMinimapChange ? !showMinimap : localMinimapCollapsed;
-  const handleMinimapCollapsedChange = (nextCollapsed: boolean) => {
-    if (!onShowMinimapChange) {
-      setLocalMinimapCollapsed(nextCollapsed);
-    }
-    onShowMinimapChange?.(!nextCollapsed);
-  };
-
-  const activeSupplyModal = controlledSupplyModal ?? internalSupplyModal;
-  const setSupplyModal = (next: SupplyModalMode) => {
-    if (controlledSupplyModal === undefined) setInternalSupplyModal(next);
-    onSupplyModalChange?.(next);
-  };
-
-  const resolvedIsSpectator = isSpectator ?? (localRobotId === null || viewerTeam === 'spectator');
-  const mapTeam = resolvedIsSpectator ? 'spectator' : viewerTeam;
-  const possessedRobotId = resolvedIsSpectator ? attachedRobotId : localRobotId;
-  const lookupRobot = (id: number | null) => {
-    if (id === null) return undefined;
-    return resolveRobotSnapshot?.(id) ?? snapshot.robots.find((r) => r.robotId === id);
-  };
-  const possessedRobot = lookupRobot(possessedRobotId);
-  const localRobot = resolvedIsSpectator ? undefined : lookupRobot(localRobotId);
-  const activePlayerRobot = resolvedIsSpectator ? undefined : (localRobot ?? possessedRobot);
-
-  const isFpv = cameraMode === 1;
-  const isPossessedBlue =
-    possessedRobot !== undefined
-      ? possessedRobot.team === 'blue'
-      : viewerTeam === 'blue';
-
-  const resolvedPenalty: PenaltyScreenState | null = resolvedIsSpectator || snapshot.stage === MatchStage.Settlement
-    ? null
-    : penaltyState === undefined ? derivePenaltyScreenState(localRobot) : penaltyState;
-  const mask = playerScreenMask(snapshot.stage, localRobot, resolvedPenalty);
-  const competitionBlocked = mask !== null;
-  const showRightDock = !competitionBlocked || (canManageRoom && Boolean(rightDockSlot));
+  const {
+    resolvedIsSpectator, mapTeam, possessedRobot, localRobot, activePlayerRobot, isPossessedBlue, focusRobotId,
+  } = resolveHudSeat(snapshot, { viewerTeam, isSpectator, localRobotId, attachedRobotId }, resolveRobotSnapshot);
+  const { resolvedPenalty, mask, competitionBlocked } =
+    resolveHudPenalty(snapshot.stage, localRobot, resolvedIsSpectator, penaltyState);
+  const showBothTeams = resolvedIsSpectator || showEnemyInfo || canManageRoom;
+  const showRightDock = !handheld && (!competitionBlocked || (canManageRoom && Boolean(rightDockSlot)));
   const dockLabel = competitionBlocked || (!resolvedIsSpectator && minimapVisibility === MinimapVisibilityMode.Off)
     ? (language === 'en-US' ? 'Toggle side panel' : '展开 / 收起右侧面板')
     : t('hud.ToggleMatchPanelAndMinimap');
 
-  // Do not restore a half-completed exchange after the screen becomes available again.
-  useEffect(() => {
-    if (competitionBlocked && activeSupplyModal !== 'none') setSupplyModal('none');
-  }, [competitionBlocked, activeSupplyModal]);
-
+  const isLocalHeavy = Boolean(activePlayerRobot && isHeavyId(activePlayerRobot.robotId));
+  const { activeSupplyModal, setSupplyModal } = useHudSupply(
+    snapshot,
+    localRobot,
+    isLocalHeavy,
+    competitionBlocked,
+    { activeSupplyModal: controlledSupplyModal, onSupplyModalChange },
+  );
+  const isFpv = cameraMode === 1;
   const showCustomUi = Boolean(
     allowCustomUi &&
       isFpv &&
@@ -208,91 +160,12 @@ export function ArenaHudRoot({
       possessedRobot !== undefined &&
       (showCrosshair || possessedRobot.isHeatLocked),
   );
-
-  // Forward `isSpectator` safely into TopScoreboardBar while guaranteeing logged-in players
-  // NEVER display a spectator selection box (`attachedRobotId = null`, click attach disabled).
-  const scoreboardSpectatorProp = {
-    isSpectator: resolvedIsSpectator,
-  } as Partial<React.ComponentProps<typeof TopScoreboardBar>>;
-
-  const handleQuickKey = (code: string) => {
-    if (code === 'KeyO' || code === 'KeyI') {
-      const st = useAppStore.getState();
-      if (st.openOverlays.playerSettings) {
-        st.closeOverlay('playerSettings');
-        setSupplyModal('ammo');
-      } else {
-        setSupplyModal(activeSupplyModal === 'ammo' ? 'none' : 'ammo');
-      }
-    } else if (code === 'KeyH') {
-      const st = useAppStore.getState();
-      if (st.openOverlays.playerSettings) {
-        st.closeOverlay('playerSettings');
-        setSupplyModal('hp');
-      } else {
-        setSupplyModal(activeSupplyModal === 'hp' ? 'none' : 'hp');
-      }
-    } else if (code === 'F1') {
-      if (!canBuyRespawn(snapshot, localRobot)) return;
-      setSupplyModal(activeSupplyModal === 'respawn' ? 'none' : 'respawn');
-    } else if (code === 'KeyR') {
-      onPlayerAction?.('upright-robot');
-    }
-    onQuickKeyAction?.(code);
-  };
-
-  // Official Heavy (slot #1 重装) I-key opens 42mm supply modal cleanly alongside Infantry O-key,
-  // including direct P/H -> I mutual-exclusion modal switching.
-  const isLocalHeavy = Boolean(
-    !resolvedIsSpectator && (localRobot ?? possessedRobot) && (localRobot ?? possessedRobot)!.robotId % 100 === 1,
-  );
-  useEffect(() => {
-    if (
-      !isLocalHeavy ||
-      competitionBlocked ||
-      snapshot.stage === MatchStage.Settlement ||
-      activeSupplyModal === 'ammo'
-    ) {
-      return;
-    }
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.repeat || e.ctrlKey || e.altKey || e.metaKey || e.code !== 'KeyI') return;
-      const target = e.target as HTMLElement | null;
-      if (target) {
-        if (target.isContentEditable || target.tagName === 'TEXTAREA') return;
-        if (
-          target.tagName === 'INPUT' &&
-          !['range', 'checkbox', 'radio', 'button'].includes((target as HTMLInputElement).type?.toLowerCase() ?? 'text')
-        ) {
-          return;
-        }
-      }
-      const st = useAppStore.getState();
-      if (st.openOverlays.settings || st.openOverlays.identityModal || st.openOverlays.touchEditor) {
-        return;
-      }
-      if (
-        typeof document !== 'undefined' &&
-        document.querySelector('[data-settlement-overlay], [data-identity-modal]')
-      ) {
-        return;
-      }
-      e.preventDefault();
-      if (st.openOverlays.playerSettings) {
-        st.closeOverlay('playerSettings');
-      }
-      setSupplyModal('ammo');
-      onQuickKeyAction?.('KeyI');
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isLocalHeavy, competitionBlocked, snapshot.stage, activeSupplyModal, onQuickKeyAction]);
-
   return (
     <div
-      className="pointer-events-none fixed inset-0 z-20 select-none overflow-hidden text-slate-100"
+      className={`pointer-events-none fixed inset-0 select-none overflow-hidden text-slate-100 ${handheld ? 'z-30' : 'z-20'}`}
       data-arena-hud-root
-      style={competitionBlocked && showRightDock ? { '--player-mask-scale': maskScale } as React.CSSProperties : undefined}
+      data-handheld-hud={Boolean(handheld) || undefined}
+      style={competitionBlocked && showRightDock ? { '--player-mask-scale': maskScale } as CSSProperties : undefined}
       data-competition-mask={mask ?? undefined}
       data-hud-scale={hudScale.toFixed(3)}
     >
@@ -334,9 +207,31 @@ export function ArenaHudRoot({
         </>
       )}
 
+      {handheld?.visible && !handheld.page && (
+        <HandheldToolbar navigation={handheld} snapshot={snapshot} viewerTeam={mapTeam}
+          robot={activePlayerRobot?.team === mapTeam ? activePlayerRobot : undefined} showBothTeams={showBothTeams} />
+      )}
+      {handheld?.page === 'actions' && (
+        <HandheldActions key={handheld.actions.join()} navigation={handheld} onPlayerAction={onPlayerAction}
+          onOpenPlayerSettings={onOpenPlayerSettings} onSupplyModalChange={setSupplyModal} />
+      )}
+      {handheld?.page === 'referee' && canManageRoom && (
+        <HandheldReferee onClose={handheld.close}>{rightDockSlot}</HandheldReferee>
+      )}
+      {handheld?.page === 'score' && !competitionBlocked && (
+        <HandheldScoreSheet snapshot={snapshot} viewerTeam={mapTeam} localRobotId={localRobotId}
+          attachedRobotId={attachedRobotId} membersByRobotId={membersByRobotId} showBothTeams={showBothTeams}
+          notices={notices} onAttachRobot={resolvedIsSpectator ? onAttachRobot : undefined} onClose={handheld.close} />
+      )}
+      {handheld?.page === 'map' && !competitionBlocked && (
+        <BigMapOverlay handheld snapshot={snapshot} viewerTeam={mapTeam} minimapVisibility={minimapVisibility}
+          robots={minimapRobots} observerPose={observerPose} pings={minimapPings} controlZones={controlZones}
+          onMinimapPing={onMinimapPing} onTacticalMove={onTacticalMove} onClose={handheld.close} />
+      )}
+
       {/* Top Official 2027 Scoreboard + Roster Strips + Hover/Context/Value Editors + 3V3 ControlZones */}
-      <TopScoreboardBar
-        {...scoreboardSpectatorProp}
+      {!handheld && <TopScoreboardBar
+        isSpectator={resolvedIsSpectator}
         controlsOnly={competitionBlocked}
         snapshot={snapshot}
         viewerTeam={viewerTeam}
@@ -361,10 +256,10 @@ export function ArenaHudRoot({
         controlZones={controlZones}
         redOutpostRebuilds={redOutpostRebuilds}
         blueOutpostRebuilds={blueOutpostRebuilds}
-      />
+      />}
 
       {/* Bottom-Left SYS/BOT Feeds + Circular Buffs + Portrait/EXP Badge + Connector + Energy + 11-Item LEDs */}
-      {!competitionBlocked && (
+      {!handheld && !competitionBlocked && (
         <BottomLeftStatusPanel
           robot={resolvedIsSpectator ? undefined : possessedRobot}
           snapshot={snapshot}
@@ -380,7 +275,6 @@ export function ArenaHudRoot({
           activeKeys={activeKeys}
           mouseInput={mouseInput}
           moduleLinks={moduleLinks}
-          onQuickKeyAction={handleQuickKey}
           onOpenLoginPanel={onOpenPlayerSettings}
           hudScale={hudScale}
         />
@@ -434,27 +328,28 @@ export function ArenaHudRoot({
       )}
 
       {/* Unified Zero-Overlap Under-Gold Vertical Stack: Capture Banners -> 6s Delivery Countdown -> 4-Color Toasts */}
-      {!competitionBlocked && (
+      {!competitionBlocked && (!handheld || (handheld.visible && !handheld.page)) && (
         <div
-          className="pointer-events-none fixed left-1/2 z-[25] flex flex-col items-center gap-2"
+          className={`pointer-events-none fixed left-1/2 z-[25] flex flex-col items-center gap-2 ${handheld ? 'hh-feed' : 'max-[960px]:mt-12'}`}
           style={{
-            top: Math.round((topBarCollapsed ? 52 : 192) * hudScale),
-            transform: `translateX(-50%) scale(${hudScale})`,
+            top: handheld ? 'calc(env(safe-area-inset-top, 0px) + 54px)' : Math.round((topBarCollapsed ? 52 : 192) * hudScale),
+            transform: `translateX(-50%) scale(${handheld ? 0.8 : hudScale})`,
             transformOrigin: 'top center',
           }}
           data-under-gold-stack="true"
         >
           <UnderGoldCaptureBanners
             snapshot={snapshot}
-            focusRobotId={resolvedIsSpectator ? (attachedRobotId ?? 0) : (localRobotId ?? possessedRobot?.robotId ?? 0)}
+            focusRobotId={focusRobotId}
             hudScale={hudScale}
             topBarCollapsed={topBarCollapsed}
-            showControlZones={topBarCollapsed}
+            showControlZones={Boolean(handheld) || topBarCollapsed}
             embeddedInStack
           />
           {pendingDelivery && pendingDelivery.remainingSeconds > 0 && (
             <DeliveryCountdownBanner
               delivery={pendingDelivery}
+              compactLanguage={handheld ? language : undefined}
               hudScale={hudScale}
               embeddedInStack
             />
@@ -464,39 +359,30 @@ export function ArenaHudRoot({
       )}
 
       {/* Power Rune F-key Hold & 5-Group Large Rune Table + O/H/Respawn Modals */}
-      {mask !== 'yellow' && (() => {
-        const rawSupplyRobot = resolvedIsSpectator ? undefined : (localRobot ?? possessedRobot);
-        const normalizedSupplyRobot =
-          rawSupplyRobot && !rawSupplyRobot.inSupplyZone && canRobotUseLocalSupplyZone(snapshot, rawSupplyRobot)
-            ? { ...rawSupplyRobot, inSupplyZone: true }
-            : rawSupplyRobot;
-        const resolvedQuotaTotal =
-          teamAmmoQuotaTotal ?? (snapshot.arenaId === 'rmuc2027_7v7' ? 1000 : 9990);
-        return (
-          <PowerRuneAndSupplyOverlays
-            snapshot={snapshot}
-            robot={normalizedSupplyRobot}
-            viewerTeam={resolvedIsSpectator ? 'spectator' : viewerTeam}
-            externalHoldProgress={powerRuneHoldProgress}
-            largeRuneDetails={largeRuneDetails}
-            activeModal={competitionBlocked ? 'none' : activeSupplyModal}
-            onModalChange={setSupplyModal}
-            pendingDelivery={pendingDelivery}
-            renderDeliveryBanner={false}
-            teamAmmoQuotaTotal={resolvedQuotaTotal}
-            teamAmmoQuotaUsed={teamAmmoQuotaUsed}
-            outOfCombatSeconds={outOfCombatSeconds}
-            onPlayerAction={onPlayerAction}
-            onSelectPracticeRune={onSelectPracticeRune}
-            hudScale={hudScale}
-          />
-        );
-      })()}
+      {(mask === null || mask === 'respawn') && (
+        <PowerRuneAndSupplyOverlays
+          key={handheld && mask === 'respawn' && (!handheld.visible || handheld.page) ? 'covered' : 'arena'}
+          handheld={Boolean(handheld)}
+          snapshot={snapshot}
+          robot={activePlayerRobot}
+          viewerTeam={mapTeam}
+          externalHoldProgress={powerRuneHoldProgress}
+          largeRuneDetails={largeRuneDetails}
+          activeModal={competitionBlocked ? 'none' : activeSupplyModal}
+          onModalChange={setSupplyModal}
+          pendingDelivery={pendingDelivery}
+          renderDeliveryBanner={false}
+          outOfCombatSeconds={outOfCombatSeconds}
+          onPlayerAction={onPlayerAction}
+          onSelectPracticeRune={onSelectPracticeRune}
+          hudScale={hudScale}
+        />
+      )}
 
       {/* Official Auxiliary Panels Host (Hold Tab / ~ / F12 & Toggle/Hold M Big Map) */}
-      <OfficialAuxPanelsHost
+      {!handheld && <OfficialAuxPanelsHost
         snapshot={snapshot}
-        localRobot={resolvedIsSpectator ? undefined : (localRobot ?? possessedRobot)}
+        localRobot={activePlayerRobot}
         isSpectator={resolvedIsSpectator}
         disabled={competitionBlocked || activeSupplyModal !== 'none'}
         hudScale={hudScale}
@@ -509,10 +395,11 @@ export function ArenaHudRoot({
         onMinimapPing={onMinimapPing}
         onTacticalMove={onTacticalMove}
         onBigMapOpenChange={onBigMapOpenChange}
-      />
+      />}
 
       {/* Official 2-Stage Match Settlement Burst & Stats Breakdown Card */}
       <SettlementOverlay
+        handheld={Boolean(handheld)}
         snapshot={snapshot}
         viewerTeam={viewerTeam}
         stageOverride={settlementStageOverride}

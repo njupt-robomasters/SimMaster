@@ -1,25 +1,30 @@
 import { describe, expect, it } from 'vitest';
+import { serialFrame } from '@/app/runtime/__tests__/scopeFrameFixtures';
 import { collectScopeSamples, McuScopeBuffer } from '@/app/runtime/ScopeSamples';
 import type { McuScopeSample } from '@/contracts';
 import { readEcuManifest } from '@/sim/ecuManifest';
+import { checkedManifest } from '@/sim/robotZip/manifest';
 import { RobotManifestRegistry } from '@/sim/RobotManifestRegistry';
 import { RefereePacketLatch } from '../refereePacketLatch';
 import { deriveLiveRefereeValues, getSignalsForPacket } from '../refereeSignalCatalog';
 
 type Sources = Parameters<typeof collectScopeSamples>[0];
 
+const ecu = {
+  schemaVersion: 2,
+  boards: [{ boardId: 'main', type: 'C_BOARD', mountLink: 'base_link', firmwarePath: 'local/firmware/main.elf' }],
+  actuators: ['flywheel_left', 'flywheel_right', 'feeder'].map(name => ({ name })),
+};
+const motorIds = { left: 'flywheel_left', right: 'flywheel_right', feeder: 'feeder' };
+
 function sources(profileId: string, pending: Sources['pending'] = [null]): Sources {
   const manifestRegistry = new RobotManifestRegistry();
   const manifest = manifestRegistry.getSync(profileId);
-  const launcher = {
-    left: 'flywheel_left', right: 'flywheel_right', feeder: 'feeder',
-    wheelRadiusM: 0.025, shotsPerRev: 5.5,
-  };
   return {
     pending,
     manifestRegistry,
     session: {
-      getRobotManifest: () => ({ ...manifest, ...readEcuManifest({ launcher }) }),
+      getRobotManifest: () => ({ ...manifest, launcher: { wheelRadiusM: 0.025, shotsPerRev: 5.5 } }),
       getPhysicsBridge: () => ({
         getRobotState: () => ({
           linearVelocity: { x: 0, y: 1.2, z: 0 },
@@ -71,21 +76,30 @@ function collectHil(profileId: string, ...scopeSamples: McuScopeSample[]) {
     simTimeSec: last.mcuTimeUs / 1e6, localRobotTimeScale: 1, physicsStepMs: 1,
     scopeSamples, boards: [], cpuLoadPct: 23, joints: {}, isGrounded: true, memoryMb: 0, circuitBreakerTrips: 0,
   });
-  return collectScopeSamples(sources(profileId, queue.drain()));
+  return collectScopeSamples({
+    ...sources(profileId, queue.drain()), local: readEcuManifest({ ...ecu, launcher: motorIds }),
+  });
 }
 
 describe('oscilloscope SI samples', () => {
   it('requires positive geometry and named motors when the ECU declares a launcher', () => {
-    const launcher = { left: 'a', right: 'b', feeder: 'c', wheelRadiusM: 0.04, shotsPerRev: 5.5 };
-    expect(readEcuManifest({ launcher }).launcher).toEqual(launcher);
-    expect(readEcuManifest({}).launcher).toBeUndefined();
-    for (const invalid of [{ left: '' }, { right: null }, { feeder: ' ' }, { wheelRadiusM: 0 }, { shotsPerRev: -2 }]) {
-      expect(() => readEcuManifest({ launcher: { ...launcher, ...invalid } })).toThrow(/launcher/);
+    const manifest = new RobotManifestRegistry().getSync('wheel_leg');
+    const config = { ...ecu, launcher: motorIds };
+    expect(readEcuManifest(config, { manifest }).launcher).toEqual(motorIds);
+    expect(readEcuManifest(ecu).launcher).toBeUndefined();
+    expect(() => readEcuManifest(config, { manifest: { ...manifest, launcher: undefined } })).toThrow(/launcher/);
+    for (const invalid of [{ left: '' }, { right: null }, { feeder: ' ' }, { feeder: 'unmapped' }]) {
+      expect(() => readEcuManifest({ ...ecu, launcher: { ...motorIds, ...invalid } })).toThrow(/launcher/);
+    }
+    for (const invalid of [{ wheelRadiusM: 0 }, { shotsPerRev: -2 }]) {
+      const body = { ...manifest, launcher: { ...manifest.launcher, ...invalid } };
+      expect(() => checkedManifest(body, manifest.profileId)).toThrow(/launcher/);
     }
   });
 
   it('derives direct angular speeds from wheel geometry and the selected launcher', () => {
     const input = sources('wheel_leg');
+    input.events = { shots: 1 };
     const [{ values }] = collectScopeSamples(input);
     expect(values.wheel_left_rad_s).toBeCloseTo(20);
     expect(values.wheel_right_rad_s).toBeCloseTo(20);
@@ -94,10 +108,12 @@ describe('oscilloscope SI samples', () => {
     expect(Object.keys(values).some(field => field.endsWith('_rpm'))).toBe(false);
 
     input.previous!.timestampS = 0.94;
+    input.events = { shots: 1, shotRateHz: 1 / 0.06 };
     const [fractional] = collectScopeSamples(input);
     expect(fractional.values.launching_frequency).toBe(17);
     expect(fractional.values.feeder_rad_s).toBeCloseTo(2 * Math.PI / (5.5 * 0.06));
 
+    input.events = { shots: 0 };
     input.selfMatch.shooterPowerOn = false;
     input.selfMatch.ammoRemaining = 18;
     const [off] = collectScopeSamples(input);
@@ -162,8 +178,15 @@ describe('oscilloscope SI samples', () => {
 
   it('keeps MCU battery drop, bus power, charge and target distinct from referee fields', () => {
     const [sample] = collectHil('wheel_leg',
-      hilTick(10_000, { flywheel_left: 500, right_wheel: 8.15, left_wheel: -5.25 }),
+      {
+        ...hilTick(10_000, { flywheel_left: 500, right_wheel: 8.15, left_wheel: -5.25 }),
+        refereeFrames: [serialFrame(0x0202)],
+      },
     );
+    expect(sample.refereeCaptured).toBe(true);
+    expect(sample.values).not.toHaveProperty('current_HP');
+    expect(sample.values).not.toHaveProperty('SyncTimeStamp');
+    expect(sample.values).not.toHaveProperty('hit_sequence');
     const enriched = deriveLiveRefereeValues({
       matchSnapshot: null, selectedRobotId: 3, perfStats: sources('wheel_leg').effectivePerf,
       mcuBoards: [], controlSource: 'mcu', timeSec: sample.timestampS, rawSample: sample.values,
@@ -181,5 +204,48 @@ describe('oscilloscope SI samples', () => {
     const fields = ['chassis_wheels', 'gimbal_motors', 'launcher_motors'].flatMap(getSignalsForPacket);
     expect(fields.filter(s => s.zhLabel.endsWith('转速')).map(s => s.unit))
       .toEqual(['rad/s', 'rad/s', 'rad/s', 'rad/s']);
+  });
+});
+
+it('transmits 0x0207 on the first launch at zero measured frequency and holds it between shots', () => {
+  const input = sources('wheel_leg');
+  const latch = new RefereePacketLatch();
+  const sample = (shots: number, speed: number, rateHz: number) => {
+    input.events = { shots, shotRateHz: rateHz };
+    input.selfMatch.lastShotSpeedMps = speed;
+    input.snap.elapsedSeconds += 0.04;
+    const [raw] = collectScopeSamples(input);
+    return latch.processSample(raw.timestampS, raw.values).values;
+  };
+  expect(sample(0, 0, 0)).toMatchObject({ initial_speed: 0, launching_frequency: 0 });
+  expect(sample(1, 23.25, 0)).toMatchObject({ initial_speed: 23.25, launching_frequency: 0 });
+  expect(sample(0, 20, 0)).toMatchObject({ initial_speed: 23.25, launching_frequency: 0 });
+  expect(sample(1, 24.5, 12.2)).toMatchObject({ initial_speed: 24.5, launching_frequency: 12 });
+});
+
+it('does not infer hits or launches from penalties, lost HP, power cuts, heat locks or ammo debt', () => {
+  const input = sources('wheel_leg');
+  input.previous!.values = { current_HP: 200, projectile_allowance_17mm: 18 };
+  Object.assign(input.selfMatch, { hp: 120, isHeatLocked: true, chassisCutSeconds: 3, ammoRemaining: -5 });
+  Object.assign(input.snap, { redDartWindowSeconds: 0.2, redDartInfo: 0xff26, stage: 4 });
+  Object.assign(input.session, {
+    getArenaPropUiSnapshot: () => ({ station: [{ moving: true }] }),
+    getLastArmorHits: () => [{ targetId: 3, surfaceKind: 'robot-armor', armorId: 1 }],
+  });
+  const [penalty] = collectScopeSamples(input);
+  expect(penalty.values).not.toHaveProperty('hit_sequence');
+  expect(penalty.values).not.toHaveProperty('HP_deduction_reason');
+  expect(penalty.values).not.toHaveProperty('buffer_energy');
+  expect(penalty.values).toMatchObject({
+    launching_frequency: 0, projectile_allowance_17mm: 0,
+    dart_remaining_time: 1, dart_info: 0x126, last_target: 6, selected_target: 4,
+  });
+  input.events = { shots: 0, hit: { sequence: 2, armorId: 2, xMm: 99, yMm: 23 } };
+  input.previous = penalty;
+  input.snap.elapsedSeconds += 0.1;
+  const [invulnerable] = collectScopeSamples(input);
+  expect(invulnerable.values).toMatchObject({
+    current_HP: 120, HP_deduction_reason: 0, armor_id: 2, hit_sequence: 2,
+    hit_position_x: 99, hit_position_y: 23,
   });
 });

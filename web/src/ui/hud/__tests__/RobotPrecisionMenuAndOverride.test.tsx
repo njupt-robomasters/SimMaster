@@ -97,8 +97,10 @@ describe('RobotPrecisionRefereeMenu & Custom Performance Override HUD Hiding', (
     expect(action).toHaveBeenCalledWith('transfer-host', 3, 'guest');
     expect(close).toHaveBeenCalledOnce();
     act(() => root!.render(render(local.uid, target.uid)));
-    expect(button()).not.toBeNull();
+    expect(button()?.textContent).toBe('归还房主');
     expect(kick()).toBeNull();
+    act(() => root!.render(render(local.uid, 'original-owner')));
+    expect(button()?.textContent).toBe('转交代理房主');
     act(() => root!.render(render(target.uid, local.uid)));
     expect(button()).toBeNull();
     expect(kick()).toBeNull();
@@ -112,6 +114,60 @@ describe('RobotPrecisionRefereeMenu & Custom Performance Override HUD Hiding', (
       act(() => root!.render(render(local.uid, local.uid, { ...target, ...change })));
       expect(button()).toBeNull();
     }
+  });
+
+  it('issues a yellow card on either button and confirms a red card for the selected robot only', () => {
+    const snapshot = new RefereeEngine2027('rmuc2027_7v7').getSnapshot();
+    const action = vi.fn();
+    const bubble = vi.fn();
+    const bar = (canManageRoom: boolean) => (
+      <div onContextMenu={bubble}>
+        <TopScoreboardBar snapshot={snapshot} viewerTeam="red" localRobotId={3} controlsOnly
+          renderStats={TEST_RENDER_STATS} perf={TEST_PERF} collapsed={false}
+          onToggleCollapse={() => {}} canManageRoom={canManageRoom} onRefereeAction={action} />
+      </div>
+    );
+    const host = mount(bar(true));
+    const button = (name: string) => host.querySelector<HTMLButtonElement>(`[data-action="${name}"]`)!;
+    const open = (id: number) => act(() => {
+      host.querySelector<HTMLButtonElement>(`[data-referee-robot="${id}"]`)!.click();
+    });
+    open(107);
+    expect(button('yellow-card').title).toBe('底盘断电 2s');
+    expect(button('yellow-card').textContent).not.toContain('5s');
+    const right = new MouseEvent('contextmenu', { button: 2, bubbles: true, cancelable: true });
+    act(() => { button('yellow-card').dispatchEvent(right); });
+    expect(right.defaultPrevented).toBe(true);
+    expect(bubble).not.toHaveBeenCalled();
+    expect(action).toHaveBeenCalledExactlyOnceWith('yellow-card', 107);
+    action.mockClear();
+    open(3);
+    expect(button('yellow-card').title).toBe('界面遮挡 5s');
+    act(() => button('yellow-card').click());
+    expect(action).toHaveBeenCalledExactlyOnceWith('yellow-card', 3);
+    action.mockClear();
+    act(() => button('red-card').click());
+    act(() => button('cancel-red-card').click());
+    expect(action).not.toHaveBeenCalled();
+    act(() => button('red-card').click());
+    open(4);
+    expect(button('confirm-red-card')).toBeNull();
+    act(() => button('red-card').click());
+    act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); });
+    open(4);
+    expect(button('confirm-red-card')).toBeNull();
+    act(() => button('red-card').click());
+    const confirm = button('confirm-red-card');
+    expect(action).not.toHaveBeenCalled();
+    act(() => confirm.click());
+    act(() => confirm.click());
+    expect(action).toHaveBeenCalledExactlyOnceWith('red-card', 4);
+    expect(host.querySelector('[data-robot-context-menu]')).toBeNull();
+    open(4);
+    act(() => button('red-card').click());
+    act(() => root!.render(bar(false)));
+    expect(host.querySelector('[data-robot-context-menu], [data-referee-robot]')).toBeNull();
+    expect(action).toHaveBeenCalledTimes(1);
   });
 
   it('renders 5 direct numeric inputs with ZERO ± buttons, commits exact values via Enter / apply button without duplicate calls, and syncs live values', () => {

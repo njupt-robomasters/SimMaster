@@ -1,0 +1,394 @@
+{
+  "schemaVersion": 2,
+  "firmwareControls": {
+    "vt13": {
+      "C": {"zh-CN": "失能", "en-US": "Off"},
+      "N": {"zh-CN": "使能", "en-US": "On"},
+      "S": {"zh-CN": "预转", "en-US": "Spin"},
+      "pause": {"zh-CN": "站立/腿高", "en-US": "Stand / Legs"},
+      "fn1": {"zh-CN": "跳跃", "en-US": "Jump"},
+      "fn2": {"zh-CN": "视觉", "en-US": "Aim"},
+      "trigger": {"zh-CN": "推杆供弹", "en-US": "Feed"},
+      "wheel": {"zh-CN": "旋转", "en-US": "Spin"},
+      "leftStick": {"zh-CN": "云台", "en-US": "Aim"},
+      "rightStick": {"zh-CN": "移动", "en-US": "Move"}
+    },
+    "keyboard": [
+      {"key": "V", "label": {"zh-CN": "站立", "en-US": "Stand"}},
+      {"key": "WASD", "label": {"zh-CN": "移动", "en-US": "Move"}},
+      {"key": "Shift/Ctrl", "label": {"zh-CN": "旋转", "en-US": "Spin"}},
+      {"key": "Z/X/C", "label": {"zh-CN": "腿高", "en-US": "Leg height"}},
+      {"key": "E", "label": {"zh-CN": "跳跃", "en-US": "Jump"}},
+      {"key": "R", "label": {"zh-CN": "掉头", "en-US": "Turn"}},
+      {"key": "F", "label": {"zh-CN": "刷新图形", "en-US": "Redraw"}},
+      {"key": {"zh-CN": "左键", "en-US": "LMB"}, "label": {"zh-CN": "发射", "en-US": "Fire"}},
+      {"key": {"zh-CN": "右键", "en-US": "RMB"}, "label": {"zh-CN": "视觉", "en-US": "Aim"}},
+      {"key": {"zh-CN": "滚轮", "en-US": "Wheel"}, "label": {"zh-CN": "射速", "en-US": "Fire rate"}}
+    ]
+  },
+  "boards": [
+    {
+      "boardId": "up",
+      "displayNameKey": "roomModels.UpperBoard",
+      "boardModelKey": "roomModels.TypeC",
+      "type": "C_BOARD",
+      "profile": "f407",
+      "mountLink": "gimbal_pitch_link",
+      "localPose": {
+        "xyz": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rpyDeg": [
+          0.0,
+          0.0,
+          180.0
+        ]
+      },
+      "firmwarePath": "local/firmware/up.elf",
+      "peripheralWhitelist": [
+        "SPI1",
+        "CAN1",
+        "CAN2",
+        "USART6",
+        "CDC1"
+      ],
+      "imu": {
+        "peripheral": "SPI1",
+        "gyroBiasRadS": [
+          0.00157,
+          0.00155,
+          0.00247
+        ],
+        "gravityMps2": 9.65245
+      },
+      "serialBindings": {
+        "USART6": "VT13",
+        "CDC1": "/dev/ttyACM0"
+      }
+    },
+    {
+      "boardId": "down",
+      "displayNameKey": "roomModels.LowerBoard",
+      "boardModelKey": "roomModels.TypeC",
+      "type": "C_BOARD",
+      "profile": "f407",
+      "mountLink": "base_link",
+      "localPose": {
+        "xyz": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rpyDeg": [
+          0.0,
+          0.0,
+          180.0
+        ]
+      },
+      "firmwarePath": "local/firmware/down.elf",
+      "peripheralWhitelist": [
+        "SPI1",
+        "CAN1",
+        "CAN2",
+        "USART1"
+      ],
+      "imu": {
+        "peripheral": "SPI1",
+        "gyroBiasRadS": [
+          -0.00069,
+          -0.00059,
+          0.00114
+        ],
+        "gravityMps2": 9.5909
+      },
+      "serialBindings": {
+        "USART1": "Referee"
+      }
+    }
+  ],
+  "canLinks": [
+    [
+      "up.CAN1",
+      "down.CAN1"
+    ]
+  ],
+  "canMessages": [
+    {
+      "name": "leg_protocol_up_to_down",
+      "bus": "up.CAN1",
+      "direction": "up->down",
+      "canId": 2,
+      "format": "board_link"
+    },
+    {
+      "name": "leg_protocol_down_to_up",
+      "bus": "down.CAN1",
+      "direction": "down->up",
+      "canId": 3,
+      "format": "board_link"
+    }
+  ],
+  "actuators": [
+    {
+      "name": "left_wheel",
+      "joint": "left_wheel_joint",
+      "motorType": "M3508",
+      "protocol": "DJI_CURRENT",
+      "boardId": "down",
+      "canBus": "CAN1",
+      "commandId": 512,
+      "feedbackId": 513,
+      "canId": 1,
+      "invertDir": true,
+      "zeroOffsetRad": 0.0,
+      "reduction": 16.875,
+      "maxTorqueNm": 5.090086882,
+      "rateHz": 1000,
+      "feedbackPeriodUs": 1000,
+      "feedbackPhaseUs": 280,
+      "powerPort": "chassis"
+    },
+    {
+      "name": "right_wheel",
+      "joint": "right_wheel_joint",
+      "motorType": "M3508",
+      "protocol": "DJI_CURRENT",
+      "boardId": "down",
+      "canBus": "CAN1",
+      "commandId": 512,
+      "feedbackId": 514,
+      "canId": 2,
+      "invertDir": false,
+      "zeroOffsetRad": 0.0,
+      "reduction": 16.875,
+      "maxTorqueNm": 5.090086882,
+      "rateHz": 1000,
+      "feedbackPeriodUs": 1000,
+      "feedbackPhaseUs": 760,
+      "powerPort": "chassis"
+    },
+    {
+      "name": "left_front",
+      "motorType": "DM8009",
+      "protocol": "DM_MIT",
+      "boardId": "down",
+      "canBus": "CAN1",
+      "canId": 17,
+      "commandId": 17,
+      "feedbackId": 33,
+      "joint": "left_leg",
+      "transmission": "left_leg",
+      "transmissionInput": "E",
+      "invertDir": false,
+      "zeroOffsetRad": -2.793,
+      "reduction": 1.0,
+      "rateHz": 500,
+      "feedbackPeriodUs": 2000,
+      "feedbackPhaseUs": 100,
+      "powerPort": "gimbal"
+    },
+    {
+      "name": "left_back",
+      "motorType": "DM8009",
+      "protocol": "DM_MIT",
+      "boardId": "down",
+      "canBus": "CAN1",
+      "canId": 18,
+      "commandId": 18,
+      "feedbackId": 34,
+      "joint": "left_leg",
+      "transmission": "left_leg",
+      "transmissionInput": "A",
+      "invertDir": false,
+      "zeroOffsetRad": -0.745,
+      "reduction": 1.0,
+      "rateHz": 500,
+      "feedbackPeriodUs": 2000,
+      "feedbackPhaseUs": 500,
+      "powerPort": "gimbal"
+    },
+    {
+      "name": "right_back",
+      "motorType": "DM8009",
+      "protocol": "DM_MIT",
+      "boardId": "down",
+      "canBus": "CAN1",
+      "canId": 19,
+      "commandId": 19,
+      "feedbackId": 35,
+      "joint": "right_leg",
+      "transmission": "right_leg",
+      "transmissionInput": "E",
+      "invertDir": false,
+      "zeroOffsetRad": -1.1478,
+      "reduction": 1.0,
+      "rateHz": 500,
+      "feedbackPeriodUs": 2000,
+      "feedbackPhaseUs": 1100,
+      "powerPort": "gimbal"
+    },
+    {
+      "name": "right_front",
+      "motorType": "DM8009",
+      "protocol": "DM_MIT",
+      "boardId": "down",
+      "canBus": "CAN1",
+      "canId": 20,
+      "commandId": 20,
+      "feedbackId": 36,
+      "joint": "right_leg",
+      "transmission": "right_leg",
+      "transmissionInput": "A",
+      "invertDir": false,
+      "zeroOffsetRad": 1.225,
+      "reduction": 1.0,
+      "rateHz": 500,
+      "feedbackPeriodUs": 2000,
+      "feedbackPhaseUs": 1500,
+      "powerPort": "gimbal"
+    },
+    {
+      "name": "yaw",
+      "joint": "gimbal_yaw_joint",
+      "motorType": "GM6020",
+      "protocol": "DJI_CURRENT",
+      "boardId": "up",
+      "canBus": "CAN2",
+      "commandId": 510,
+      "feedbackId": 517,
+      "canId": 5,
+      "invertDir": true,
+      "zeroOffsetRad": 5.06981,
+      "reduction": 1.0,
+      "maxTorqueNm": 2.223,
+      "rateHz": 1000,
+      "feedbackPeriodUs": 1000,
+      "feedbackPhaseUs": 200,
+      "powerPort": "gimbal"
+    },
+    {
+      "name": "pitch",
+      "joint": "gimbal_pitch_joint",
+      "motorType": "GM6020",
+      "protocol": "DJI_CURRENT",
+      "boardId": "up",
+      "canBus": "CAN2",
+      "commandId": 510,
+      "feedbackId": 518,
+      "canId": 6,
+      "invertDir": true,
+      "zeroOffsetRad": 0.05522,
+      "reduction": 1.0,
+      "maxTorqueNm": 2.223,
+      "rateHz": 1000,
+      "feedbackPeriodUs": 1000,
+      "feedbackPhaseUs": 650,
+      "powerPort": "gimbal"
+    },
+    {
+      "name": "flywheel_left",
+      "joint": "flywheel_left",
+      "motorType": "VESC",
+      "protocol": "VESC",
+      "boardId": "up",
+      "canBus": "CAN2",
+      "canId": 48,
+      "commandId": 48,
+      "feedbackId": 48,
+      "invertDir": false,
+      "zeroOffsetRad": 0,
+      "reduction": 7,
+      "powerPort": "shooter",
+      "rateHz": 1000,
+      "feedbackPeriodUs": 1000,
+      "feedbackPhaseUs": 0
+    },
+    {
+      "name": "flywheel_right",
+      "joint": "flywheel_right",
+      "motorType": "VESC",
+      "protocol": "VESC",
+      "boardId": "up",
+      "canBus": "CAN2",
+      "canId": 49,
+      "commandId": 49,
+      "feedbackId": 49,
+      "invertDir": false,
+      "zeroOffsetRad": 0,
+      "reduction": 7,
+      "powerPort": "shooter",
+      "rateHz": 1000,
+      "feedbackPeriodUs": 1000,
+      "feedbackPhaseUs": 110
+    },
+    {
+      "name": "feeder",
+      "joint": "feeder",
+      "motorType": "M3508",
+      "protocol": "DJI_CURRENT",
+      "boardId": "up",
+      "canBus": "CAN2",
+      "canId": 1,
+      "commandId": 512,
+      "feedbackId": 513,
+      "invertDir": false,
+      "zeroOffsetRad": 0,
+      "reduction": 19.203208556149733,
+      "powerPort": "shooter",
+      "rateHz": 1000,
+      "feedbackPeriodUs": 1000,
+      "feedbackPhaseUs": 220
+    }
+  ],
+  "referee": {
+    "type": "uart",
+    "boardId": "down",
+    "peripheral": "USART1"
+  },
+  "transmissions": [
+    {
+      "name": "left_leg",
+      "hip": "left_hip_joint",
+      "knee": "left_knee_joint",
+      "mirror": -1,
+      "thigh": [
+        -0.209853,
+        -0.007843
+      ],
+      "calf": [
+        0.209853,
+        -0.132157
+      ],
+      "activeLinkM": 0.21,
+      "passiveLinkM": 0.248
+    },
+    {
+      "name": "right_leg",
+      "hip": "right_hip_joint",
+      "knee": "right_knee_joint",
+      "mirror": 1,
+      "thigh": [
+        -0.209853,
+        -0.007843
+      ],
+      "calf": [
+        0.209853,
+        -0.132157
+      ],
+      "activeLinkM": 0.21,
+      "passiveLinkM": 0.248
+    }
+  ],
+  "superCap": {
+    "model": "birdfly_g474",
+    "boardId": "up",
+    "canBus": "CAN1"
+  },
+  "launcher": {
+    "left": "flywheel_left",
+    "right": "flywheel_right",
+    "feeder": "feeder"
+  }
+}

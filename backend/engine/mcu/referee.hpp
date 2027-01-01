@@ -4,6 +4,12 @@
 namespace sm {
 uint16_t crc16(View data);
 Bytes vt13(const Json &remote);
+struct RefereeReadings {
+    const double *position;
+    double yaw, buffer;
+    const Supply &ports;
+    bool unlimited;
+};
 class Referee {
     struct Stream {
         struct Block { Bytes bytes; size_t offset; uint64_t next; };
@@ -20,21 +26,26 @@ class Referee {
     uint64_t acceptedTail = 0;
     Bytes buffered, warning = Bytes(3);
     std::map<uint32_t, Json> graphics;
-    std::map<int,int> penalties;
+    const std::atomic<bool> &subscribed;
+    std::vector<Bytes> captured;
+    std::vector<uint32_t> sentryCommands;
     std::map<int, Vec> positions;
     Json match, self;
     void send(int command, View data, uint64_t us);
-    Bytes payload(int command, const World &world, const Drive &drive);
+    Bytes payload(int command, const RefereeReadings &readings);
     Bytes events() const;
     void receiveByte(uint8_t byte, uint64_t tail);
     void interaction(View data, uint64_t tail);
     void draw(View data);
 public:
     Supply ports;
-    Referee(const Json &binding, const World &world);
+    Referee(const Json &binding, string arenaId, int robotId, const std::atomic<bool> &capture);
     void sync(const Json &snapshot);
     void remote(const Json &data);
-    void update(uint64_t us, const World &world, const Drive &drive, Uarts &out, Frames &can);
+    void update(uint64_t us, const RefereeReadings &readings, Uarts &out, Frames &can);
+    auto takeScopeFrames() { return std::exchange(captured, {}); }
+    void clearScopeFrames() { captured.clear(); }
+    auto takeSentryCommands() { return std::exchange(sentryCommands, {}); }
     void receive(const Uarts &serial, const Frames &can);
     void hit(const Json &hit, uint64_t us);
     void shot(double speed, double rate, uint64_t us);

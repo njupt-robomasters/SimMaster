@@ -10,13 +10,13 @@ export function classifyChanges(paths) {
   const touches = (...patterns) => files.some(file => patterns.some(pattern => pattern.test(file)));
   const pipeline = touches(
     /^\.github\/workflows\/(?:ci|release|_build-native)\.yml$/,
-    /^scripts\/(?:ci-path-filter\.mjs|ci\/verify-packages\.py|__tests__\/test_ci_packages\.py)$/,
+    /^scripts\/(?:ci-path-filter\.mjs|ci\/native-cache\.mjs|ci\/verify-packages\.py|__tests__\/test_ci_packages\.py)$/,
   );
   const shared = pipeline || touches(/^scripts\/ci-check\.mjs$/);
   const preview = touches(
     /^(?:web|assets|proto|functions)\//,
     /^(?:package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|\.npmrc|LICENSE)$/,
-    /^scripts\/(?:gen-proto|package-desktop|release-archive|ci\/preview-url)\.mjs$/,
+    /^scripts\/(?:gen-proto|package-desktop|package-zip|release-archive|ci\/preview-url)\.mjs$/,
     /^\.github\/workflows\/(?:_build-web|_preview-web)\.yml$/,
   );
   const mcu = pipeline || touches(
@@ -27,19 +27,21 @@ export function classifyChanges(paths) {
   const engine = shared || touches(
     /^backend\/(?!render\/|qemu-mcu\/)/,
     /^proto\//,
-    /^scripts\/(?:build-engine|portable-dmg|engine-(?:deps|contract|hil|lidar|usb))\.mjs$/,
+    /^scripts\/__tests__\/(?:engine-cli|engine-doctor|usbip)\.test\.mjs$/,
+    /^scripts\/(?:build-engine|native-toolchain|portable-dmg|engine-(?:deps|contract|hil|lidar|startup|usb))\.mjs$/,
   );
-  const render = shared || touches(/^backend\/(?:render|common)\//, /^scripts\/(?:build-render|ci\/linux-render)\.mjs$/);
+  const render = shared || touches(/^backend\/(?:render|common)\//, /^scripts\/(?:build-render|render-staging|native-toolchain|ci\/linux-render)\.mjs$/);
   const web = shared || preview || touches(
+    /^examples\/engine\//,
     /^desktop\//, /^SimMaster\.(?:ps1|sh)$/,
-    /^scripts\/(?!(?:build-(?:engine|render|qemu)|ci\/linux-render)\.mjs$)/,
+    /^scripts\/(?!(?:build-(?:engine|render|qemu)|render-staging|ci\/linux-render)\.mjs$)/,
   );
   const packages = pipeline || mcu || touches(
     /^\.github\/workflows\/_build-web\.yml$/,
     /^desktop\/(?!test\/)/,
-    /^scripts\/stamp-pe\.py$/,
+    /^scripts\/stamp-pe\.mjs$/,
     /^backend\//,
-    /^scripts\/(?:build-engine|build-render|ci\/linux-render|package-desktop|package-engine|verify-engine-package|desktop-layout|desktop-firmware|release-archive|engine-deps|macos-bundle|portable-dmg)\.mjs$/,
+    /^scripts\/(?:build-engine|build-render|render-staging|native-toolchain|ci\/linux-render|package-desktop|package-engine|verify-engine-package|desktop-layout|desktop-firmware|package-zip|release-archive|engine-deps|macos-bundle|portable-dmg)\.mjs$/,
   );
   return { web, engine, render, mcu, packages, preview };
 }

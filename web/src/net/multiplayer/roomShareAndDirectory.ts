@@ -5,7 +5,7 @@ import type { RoomConnectionNotice } from '@/contracts/RoomRecovery';
 import type { IdentityService } from '@/identity/IdentityService';
 import { base64UrlToBytes, bytesToBase64Url, bytesToUtf8, utf8ToBytes } from '@/identity/cryptoPrimitives';
 import type { SeatVehicles } from '@/sim/seatVehicles';
-import type { PropPoseStateMsg, RobotParametersStateMsg } from '../ProtoCodec';
+import type { PropPoseStateMsg } from '../ProtoCodec';
 import { isValidRelayWebSocketUrl, type RelayPool } from '../RelayPool';
 import type { LocalEngineClient } from '../LocalEngineClient';
 import type { ILobbyDirectory } from '../ILobbyDirectory';
@@ -43,7 +43,6 @@ export interface MultiplayerSnapshot {
   directory: RoomDirectoryEntry[];
   localConnectionPath: PeerConnectionPath;
   lastError: string | null;
-  robotParameters: RobotParametersStateMsg | null;
   metaRevision: number;
   arenaEpoch: number;
   startingFormations: MatchStartingFormations;
@@ -52,13 +51,12 @@ export interface MultiplayerSnapshot {
 
 export interface HostRoomOptions {
   slotVehicles?: SeatVehicles;
-  roomName: string;
+  roomName?: string;
   arenaId: ArenaId;
   venueId: VenueId;
   password?: string;
   allowJoin?: boolean;
   rules?: Partial<LobbyRules>;
-  robotParameters?: RobotParametersStateMsg;
   startingFormations?: MatchStartingFormations;
   broadcastInLobby?: boolean;
   roomCode?: string;
@@ -129,7 +127,7 @@ export function initialRoom(caps: EngineCapabilities, directory: RoomDirectoryEn
     roomCode: null, roomName: '', shareCode: null, arenaId: 'rmuc2027_7v7', venueId: 'default_studio',
     format: '7V7', hasPassword: false, allowJoin: true, publicVisible: false, rules,
     seatEligibility: evaluateSeatEligibility(rules, caps), members: [], directory,
-    localConnectionPath: 'connecting', lastError: null, robotParameters: null, metaRevision: 0, arenaEpoch: 0,
+    localConnectionPath: 'connecting', lastError: null, metaRevision: 0, arenaEpoch: 0,
     startingFormations: createDefaultMatchFormations(), propStates: [],
   };
 }

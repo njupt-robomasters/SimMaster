@@ -9,7 +9,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { hasMujoco, MUJOCO_VERSION, parseArgs as engineArgs } from './build-engine.mjs';
-import { detectHostRid, nativeToolchain, SUPPORTED_RIDS as RENDER_TARGETS } from './build-render.mjs';
+import { detectHostRid, nativeToolchain, SUPPORTED_RIDS as RENDER_TARGETS } from './native-toolchain.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -64,10 +64,6 @@ export function inspectEnvironment({
   const qemuBin = path.join('build', 'qemu', rid, isWin ? 'qemu-system-arm.exe' : 'qemu-system-arm');
   const qemuOk = fs.existsSync(path.join(repoRoot, qemuBin));
 
-  const pythonVer = isWin
-    ? (runVersion('python', ['--version']) || runVersion('py', ['-3', '--version']))
-    : (runVersion('python3', ['--version']) || runVersion('python', ['--version']));
-
   const cmakeVer = toolchain?.cmake && runVersion(toolchain.cmake);
   const ninjaVer = toolchain?.ninja && runVersion(toolchain.ninja);
   const renderTarget = RENDER_TARGETS[rid];
@@ -76,9 +72,9 @@ export function inspectEnvironment({
   const readyScopes = [];
   if (nodeOk && pnpmOk) readyScopes.push('web');
   if (nodeOk && pnpmOk && electronBinOk) readyScopes.push('desktop');
-  if (mujocoOk && cmakeVer && ninjaVer && pythonVer) readyScopes.push('engine');
+  if (nodeOk && mujocoOk && cmakeVer && ninjaVer) readyScopes.push('engine');
   if (qemuOk) readyScopes.push('qemu');
-  if (renderSupported && cmakeVer && ninjaVer) readyScopes.push('render');
+  if (nodeOk && renderSupported && cmakeVer && ninjaVer) readyScopes.push('render');
 
   return {
     rid,
@@ -94,7 +90,6 @@ export function inspectEnvironment({
         detail: mujocoOk ? `tools/mujoco/${rid}` : 'not installed (setup engine)',
       },
       { name: 'QEMU MCU (optional)', ok: qemuOk, detail: qemuOk ? qemuBin : 'not built (build qemu)' },
-      { name: 'Python 3 (optional)', ok: Boolean(pythonVer), detail: pythonVer || 'not found (required for native builds)' },
       {
         name: 'CMake + Ninja (optional)',
         ok: Boolean(renderSupported && cmakeVer && ninjaVer),

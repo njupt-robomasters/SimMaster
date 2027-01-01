@@ -18,6 +18,7 @@ import {
   readUserPreferences,
   resolveHydratedDirectParams,
 } from '@/app/UserPreferencesStore';
+import { RefereeEngine2027 } from '@/sim/referee/RefereeEngine2027';
 import { DEFAULT_ROBOT_PARAMETERS } from '@/sim/types';
 import { registerRuntimeCommands } from '@/app/runtime/RuntimeCommandRegistrar';
 import { I18nProvider } from '@/i18n';
@@ -737,10 +738,11 @@ describe('Task 2: Novice Mouse-Only UX P0/P1 Sweep', () => {
 
     // SupplyExchangeModals H Remote Exchange ignores backdrop click and dismisses via × / official bottom hint / silent Escape
     const onModalChange = vi.fn();
+    const seated = new RefereeEngine2027('rmuc2027_7v7').getSnapshot();
     const se = mount(
       React.createElement(SupplyExchangeModals, {
-        snapshot: snap,
-        robot: undefined,
+        snapshot: { ...snap, robots: seated.robots },
+        robot: seated.robots.find((r) => r.robotId === 3),
         viewerTeam: 'red',
         activeModal: 'hp',
         onModalChange,

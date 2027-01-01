@@ -153,6 +153,10 @@
     "middleLengthM": 0.22,
     "highLengthM": 0.33
   },
+  "launcher": {
+    "wheelRadiusM": 0.03,
+    "shotsPerRev": 3.9285714285714284
+  },
   "mounts": {
     "armor": [
       {

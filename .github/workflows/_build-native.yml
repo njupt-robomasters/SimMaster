@@ -45,7 +45,16 @@ jobs:
     env:
       RID: ${{ matrix.rid }}
       electron_config_cache: ${{ github.workspace }}/tools/cache/electron
-      SCCACHE_GHA_ENABLED: 'true'
+      BUILD_ENGINE: ${{ inputs.engine }}
+      BUILD_RENDER: ${{ inputs.render }}
+      BUILD_QEMU: ${{ inputs.mcu || inputs.packages }}
+      SIMMASTER_CLEAN_BUILD: ${{ inputs.clean }}
+      SCCACHE_GHA_ENABLED: ${{ !inputs.clean }}
+      SCCACHE_GHA_VERSION: native-v2-${{ matrix.rid }}
+      CCACHE_DIR: ${{ github.workspace }}/tools/cache/ccache
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CCACHE_COMPILERCHECK: content
+      CCACHE_MAXSIZE: 512M
     defaults:
       run:
         shell: bash
@@ -64,7 +73,8 @@ jobs:
         timeout-minutes: 2
         run: |
           echo "os=${ImageOS:-$RUNNER_OS}" >> "$GITHUB_OUTPUT"
-          echo "version=${ImageVersion:-unknown}" >> "$GITHUB_OUTPUT"
+          echo "version=${ImageVersion:-$GITHUB_RUN_ID}" >> "$GITHUB_OUTPUT"
+          if [ "$SIMMASTER_CLEAN_BUILD" = true ]; then echo "CCACHE_DISABLE=1" >> "$GITHUB_ENV"; fi
           if [ "${{ inputs.packages }}" = true ]; then
             test -n "$ARCHIVE_VERSION"
             test "${{ inputs.engine }}" = true
@@ -76,77 +86,140 @@ jobs:
         timeout-minutes: 2
         run: python3 scripts/__tests__/test_ci_packages.py
 
-      - name: Install Linux native build dependencies
-        if: runner.os == 'Linux'
+      # Immutable entries are scoped to exact inputs, RID and runner image. A new
+      # run suffix lets a verified rebuild supersede a missing or partial payload.
+      - name: Compute native cache keys
+        id: keys
+        if: ${{ !inputs.clean }}
+        timeout-minutes: 2
+        run: node scripts/ci/native-cache.mjs --keys
+
+      - name: Restore render for these exact build inputs
+        if: inputs.render && !inputs.clean
+        id: render_cache
+        uses: actions/cache/restore@v4
+        timeout-minutes: 2
+        with:
+          path: build/native-cache/${{ matrix.rid }}/render
+          key: ${{ steps.keys.outputs.render }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ${{ steps.keys.outputs.render }}-
+
+      - name: Restore qemu for these exact build inputs
+        if: (inputs.mcu || inputs.packages) && !inputs.clean
+        id: qemu_cache
+        uses: actions/cache/restore@v4
+        timeout-minutes: 2
+        with:
+          path: build/native-cache/${{ matrix.rid }}/qemu
+          key: ${{ steps.keys.outputs.qemu }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ${{ steps.keys.outputs.qemu }}-
+
+      - name: Restore engine for these exact build inputs
+        if: inputs.engine && !inputs.clean
+        id: engine_cache
+        uses: actions/cache/restore@v4
+        timeout-minutes: 2
+        with:
+          path: build/native-cache/${{ matrix.rid }}/engine
+          key: ${{ steps.keys.outputs.engine }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ${{ steps.keys.outputs.engine }}-
+
+      - name: Verify restored files and plan the remaining work
+        id: plan
+        timeout-minutes: 2
+        run: node scripts/ci/native-cache.mjs --plan
+
+      - name: Install missing Linux build and runtime packages once
+        if: runner.os == 'Linux' && steps.plan.outputs.linux_packages != ''
+        env:
+          NATIVE_PACKAGES: ${{ steps.plan.outputs.linux_packages }}
         timeout-minutes: 4
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang lld ninja-build ccache pkg-config binutils nasm libssl-dev \
-            libvulkan-dev libva-dev libffmpeg-nvenc-dev mesa-vulkan-drivers libxcb1-dev libx11-dev libx11-xcb-dev
+          read -r -a required <<< "$NATIVE_PACKAGES"
+          missing=()
+          for pkg in "${required[@]}"; do
+            if ! dpkg-query -W -f='${Status}\n' "$pkg" 2>/dev/null | grep -qx 'install ok installed'; then
+              missing+=("$pkg")
+            fi
+          done
+          if (( ${#missing[@]} )); then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends "${missing[@]}"
+          fi
 
       - name: Check Apple build prerequisites
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && (steps.plan.outputs.compiler == 'true' || steps.plan.outputs.qemu == 'true')
         timeout-minutes: 3
         run: |
           command -v ninja || brew install ninja
-          command -v nasm || brew install nasm
-
-      # Match all native inputs, including the build recipe and runner image. The
-      # web stamp and release manifest are always generated for this revision.
-      # Native logs identify the build that produced the reused binaries.
-      - name: Cache Windows native binaries and their contract tests
-        id: windows
-        if: runner.os == 'Windows' && inputs.engine && inputs.render && inputs.packages && !inputs.clean
-        uses: actions/cache@v4
-        timeout-minutes: 2
-        with:
-          path: |
-            build/render/windows-x64/render.exe
-            build/render/windows-x64/*.dll
-            build/render/windows-x64/cmake/render_*_tests.exe
-            build/render/windows-x64/cmake/CTestTestfile.cmake
-            build/engine/windows-x64/engine
-          key: native-v1-${{ steps.image.outputs.os }}-${{ steps.image.outputs.version }}-${{ hashFiles('backend/**', 'scripts/build-*.mjs', 'scripts/portable-dmg.mjs', 'scripts/engine-deps.mjs', 'desktop/resources/icon.ico', 'LICENSE', 'THIRD-PARTY-LICENSES.md', '.github/workflows/_build-native.yml') }}
+          if [ "${{ steps.plan.outputs.engine }}" = true ]; then command -v nasm || brew install nasm; fi
 
       - name: Enable Windows C and C++ compiler cache
-        if: runner.os == 'Windows' && !inputs.clean && steps.windows.outputs.cache-hit != 'true'
+        if: runner.os == 'Windows' && steps.plan.outputs.compiler == 'true' && !inputs.clean
         uses: mozilla-actions/sccache-action@v0.0.9
         timeout-minutes: 2
 
-      - name: Cache Engine downloads and static JPEG library
-        if: inputs.engine && !inputs.clean && steps.windows.outputs.cache-hit != 'true'
+      # Never pin ccache to an immutable dependency key. Reuse previous objects
+      # and save this run's additions even when the source revision was retried.
+      - name: Roll Linux compiler objects forward
+        if: runner.os == 'Linux' && steps.plan.outputs.compiler == 'true' && !inputs.clean
         uses: actions/cache@v4
+        timeout-minutes: 3
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ${{ steps.keys.outputs.ccache }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ${{ steps.keys.outputs.ccache }}-
+
+      - name: Cache Engine downloads and MuJoCo
+        if: steps.plan.outputs.engine == 'true' && !inputs.clean
+        uses: actions/cache@v4
+        timeout-minutes: 2
         with:
           path: |
             tools/cache/engine
             tools/mujoco/${{ matrix.rid }}
-            tools/engine/${{ matrix.rid }}/jpeg-Release
-          key: engine-deps-v1-${{ steps.image.outputs.os }}-${{ matrix.rid }}-${{ hashFiles('scripts/engine-deps.mjs', 'scripts/build-engine.mjs', 'scripts/portable-dmg.mjs', 'backend/common/toolchain.cmake') }}
+          key: engine-deps-v2-${{ steps.image.outputs.os }}-${{ matrix.rid }}-${{ hashFiles('scripts/engine-deps.mjs', 'scripts/build-engine.mjs', 'scripts/portable-dmg.mjs') }}
 
-      - name: Cache renderer dependencies and compiled third-party objects
-        if: inputs.render && !inputs.clean && steps.windows.outputs.cache-hit != 'true'
+      - name: Cache libjpeg-turbo static library without a CMake build tree
+        if: steps.plan.outputs.engine == 'true' && !inputs.clean
         uses: actions/cache@v4
+        timeout-minutes: 2
+        with:
+          path: |
+            tools/engine/${{ matrix.rid }}/jpeg-Release/.library-sha256
+            tools/engine/${{ matrix.rid }}/jpeg-Release/*turbojpeg*.a
+            tools/engine/${{ matrix.rid }}/jpeg-Release/*turbojpeg*.lib
+          key: jpeg-v2-${{ steps.image.outputs.os }}-${{ steps.image.outputs.version }}-${{ matrix.rid }}-${{ hashFiles('scripts/engine-deps.mjs', 'scripts/native-toolchain.mjs', 'backend/common/toolchain.cmake') }}
+
+      - name: Cache pinned renderer sources and generated headers
+        if: steps.plan.outputs.render == 'true' && !inputs.clean
+        uses: actions/cache@v4
+        timeout-minutes: 3
         with:
           path: |
             tools/cache/render
             build/render/${{ matrix.rid }}/cmake/_deps/*-src
             build/render/${{ matrix.rid }}/cmake/_deps/render-cmake-sha256.txt
             build/render/${{ matrix.rid }}/cmake/render-headers
-            ~/.cache/ccache
-          key: render-deps-v4-${{ steps.image.outputs.os }}-${{ matrix.rid }}-${{ hashFiles('backend/render/CMakeLists.txt', 'backend/render/cmake/**', 'scripts/build-render.mjs') }}
+          key: render-deps-v5-${{ steps.image.outputs.os }}-${{ matrix.rid }}-${{ hashFiles('backend/render/CMakeLists.txt', 'backend/render/cmake/**') }}
 
       - name: Build render once (${{ matrix.backend }})
-        if: inputs.render && steps.windows.outputs.cache-hit != 'true'
-        env:
-          CCACHE_MAXSIZE: 1G
+        if: steps.plan.outputs.render == 'true'
         timeout-minutes: 12
+        run: node scripts/build-render.mjs --rid "$RID" --configuration Release --test --cache-root tools/cache/render
+
+      - name: Check the renderer and rerun cached tests against current assets
+        if: inputs.render
+        timeout-minutes: 2
         run: |
-          node scripts/build-render.mjs --rid "$RID" --configuration Release --test --cache-root tools/cache/render
           dir="build/render/$RID"
           if [ "$RUNNER_OS" = Windows ]; then
             for file in render.exe dxcompiler.dll dxil.dll; do test -s "$dir/$file"; done
           else
             test -x "$dir/render"
+          fi
+          if [ "${{ steps.plan.outputs.render }}" = false ]; then
+            ctest --test-dir "$dir/cmake" -C Release -R '^render_' --no-tests=error --output-on-failure
           fi
 
       - name: Check Metal binary and adapter enumeration
@@ -162,35 +235,33 @@ jobs:
         timeout-minutes: 2
         run: node scripts/ci/linux-render.mjs "build/render/$RID/render"
 
-      - name: Cache native QEMU and its checksummed source archives
-        id: qemu
-        if: (inputs.mcu || inputs.packages) && !inputs.clean
-        uses: actions/cache/restore@v4
-        with:
-          path: |
-            build/qemu/${{ matrix.rid }}
-            tools/cache/qemu/*.tar.*
-          key: qemu-v1-${{ steps.image.outputs.os }}-${{ matrix.rid }}-${{ hashFiles('backend/qemu-mcu/**', 'scripts/build-qemu.mjs') }}
+      - name: Stage verified render files
+        if: steps.plan.outputs.render == 'true' && !inputs.clean
+        timeout-minutes: 2
+        run: node scripts/ci/native-cache.mjs --stage render
 
-      - name: Set up the native Linux QEMU toolchain
-        if: (inputs.mcu || inputs.packages) && steps.qemu.outputs.cache-hit != 'true' && runner.os == 'Linux'
-        timeout-minutes: 4
-        run: |
-          sudo apt-get install -y build-essential ninja-build pkg-config libglib2.0-dev zlib1g-dev python3-venv python3-distlib flex bison
+      - name: Save verified render
+        if: steps.plan.outputs.render == 'true' && !inputs.clean
+        uses: actions/cache/save@v4
+        timeout-minutes: 2
+        with:
+          path: build/native-cache/${{ matrix.rid }}/render
+          key: ${{ steps.render_cache.outputs.cache-primary-key }}
 
       - name: Set up uv for the isolated macOS QEMU toolchain
-        if: (inputs.mcu || inputs.packages) && steps.qemu.outputs.cache-hit != 'true' && runner.os == 'macOS'
+        if: steps.plan.outputs.qemu == 'true' && runner.os == 'macOS'
         uses: astral-sh/setup-uv@v6
         with:
           enable-cache: false
 
       - name: Set up the MSYS2 UCRT64 QEMU toolchain
         id: msys2
-        if: (inputs.mcu || inputs.packages) && steps.qemu.outputs.cache-hit != 'true' && runner.os == 'Windows'
+        if: steps.plan.outputs.qemu == 'true' && runner.os == 'Windows'
         uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
           update: false
+          cache: ${{ !inputs.clean }}
           install: >-
             make diffutils grep sed flex bison
             mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-binutils
@@ -200,7 +271,7 @@ jobs:
             mingw-w64-ucrt-x86_64-python-pip mingw-w64-ucrt-x86_64-python-distlib
 
       - name: Compile native QEMU STM32 machine
-        if: (inputs.mcu || inputs.packages) && steps.qemu.outputs.cache-hit != 'true'
+        if: steps.plan.outputs.qemu == 'true'
         shell: pwsh
         env:
           MSYS2_LOCATION: ${{ steps.msys2.outputs.msys2-location }}
@@ -213,29 +284,56 @@ jobs:
           }
           node scripts/build-qemu.mjs --rid $env:RID
 
-      - name: Save the verified QEMU build before the Engine and package checks
-        if: (inputs.mcu || inputs.packages) && !inputs.clean && steps.qemu.outputs.cache-hit != 'true'
+      - name: Stage verified qemu files
+        if: steps.plan.outputs.qemu == 'true' && !inputs.clean
+        timeout-minutes: 2
+        run: node scripts/ci/native-cache.mjs --stage qemu
+
+      - name: Save verified qemu
+        if: steps.plan.outputs.qemu == 'true' && !inputs.clean
         uses: actions/cache/save@v4
         timeout-minutes: 2
         with:
-          path: |
-            build/qemu/${{ matrix.rid }}
-            tools/cache/qemu/*.tar.*
-          key: ${{ steps.qemu.outputs.cache-primary-key }}
+          path: build/native-cache/${{ matrix.rid }}/qemu
+          key: ${{ steps.qemu_cache.outputs.cache-primary-key }}
 
       - name: Compile the native Engine and verify HTTP, WebSocket, HIL and sensor contracts
-        if: inputs.engine && steps.windows.outputs.cache-hit != 'true'
+        if: steps.plan.outputs.engine == 'true'
         timeout-minutes: 8
         run: node scripts/build-engine.mjs --rid "$RID" --test
 
-      - name: Verify cached Windows renderer and Engine against the current assets and protocols
-        if: steps.windows.outputs.cache-hit == 'true'
-        timeout-minutes: 2
+      - name: Attach current runtimes and retest the cached Engine
+        if: inputs.engine && steps.plan.outputs.engine == 'false'
+        timeout-minutes: 3
         run: |
-          ctest --test-dir "build/render/$RID/cmake" -C Release -R '^render_' --no-tests=error --output-on-failure
-          engine="build/engine/$RID/engine/SimMaster.Engine.exe"
+          node scripts/ci/native-cache.mjs --attach
+          if [ -f "build/engine/$RID/cmake/CTestTestfile.cmake" ]; then
+            ctest --test-dir "build/engine/$RID/cmake" -C Release -R '^engine_' --no-tests=error --output-on-failure
+          fi
+          engine="build/engine/$RID/engine/SimMaster.Engine"
+          if [ "$RUNNER_OS" = Windows ]; then engine="$engine.exe"; fi
           node scripts/engine-contract.mjs "$engine"
-          node scripts/engine-hil.mjs "$engine"
+          if [ "$BUILD_QEMU" = true ]; then node scripts/engine-hil.mjs "$engine"; fi
+
+      - name: Stage verified engine files
+        if: steps.plan.outputs.engine == 'true' && !inputs.clean
+        timeout-minutes: 2
+        run: node scripts/ci/native-cache.mjs --stage engine
+
+      - name: Save verified engine
+        if: steps.plan.outputs.engine == 'true' && !inputs.clean
+        uses: actions/cache/save@v4
+        timeout-minutes: 2
+        with:
+          path: build/native-cache/${{ matrix.rid }}/engine
+          key: ${{ steps.engine_cache.outputs.cache-primary-key }}
+
+      - name: Report compiler cache hit rates
+        if: steps.plan.outputs.compiler == 'true' && !inputs.clean
+        timeout-minutes: 1
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then sccache --show-stats; fi
+          if [ "$RUNNER_OS" = Linux ]; then ccache --show-stats; fi
 
       - name: Test native boards, peripherals, debug and lockstep
         if: inputs.mcu

@@ -1,11 +1,14 @@
 import type {
   AssetFileEntry, AssetManifest, EngineAssetPlan, EngineAssetTransport,
 } from '@/contracts';
+import { isRobotProfileId } from '@/contracts/RobotAssetPaths';
 import { bytesToHex, sha256 } from '@/identity/cryptoPrimitives';
 import type { AssetManager } from './AssetManager';
-import { resolveDependencies } from './manifestIndex';
+import { resolveDependencies, robotLocalAssets } from './manifestIndex';
 
 export interface EngineAssetSelection {
+  /** The local MCU driver, independent of which other robots occupy the field. */
+  localProfileId?: string;
   /** Null when Engine already has a local asset tree. */
   official: {
     manifest: AssetManifest;
@@ -27,8 +30,12 @@ async function digest(blob: Blob): Promise<string> {
 
 /** Keep the original manifest intact. Only project the selected scene and robot files. */
 async function buildPlan(selection: EngineAssetSelection, signal: AbortSignal) {
-  const { official, archives } = selection;
+  const { official, archives, localProfileId } = selection;
   const plan: EngineAssetPlan = { files: [] };
+  if (localProfileId !== undefined) {
+    if (!isRobotProfileId(localProfileId)) throw new Error('Invalid local robot ID');
+    plan.localRobotIds = [localProfileId];
+  }
   const sources = new Map<string, AssetFileEntry[] | Blob>();
   const addBlob = async (path: string, blob: Blob) => {
     signal.throwIfAborted();
@@ -39,16 +46,22 @@ async function buildPlan(selection: EngineAssetSelection, signal: AbortSignal) {
 
   if (official) {
     const { manifest, bundles, profiles } = official;
-    const included = new Set(resolveDependencies(manifest, bundles));
+    const roots = [...bundles];
+    if (localProfileId && !archives.has(localProfileId)) {
+      const local = robotLocalAssets(manifest, localProfileId);
+      if (!local || !profiles.has(localProfileId)) throw new Error('Missing local robot bundle: ' + localProfileId);
+      roots.push(local.ecu.bundleId);
+    }
+    const included = new Set(resolveDependencies(manifest, roots));
     // Native rendering needs an HDR even with venue geometry turned off.
     const fallbackEnv = manifest.files.some(f => included.has(f.bundleId) && f.path.endsWith('.hdr'))
       ? undefined : manifest.venues?.find(venue => venue.envPath)?.envPath;
     for (const file of manifest.files) {
       const { path, sha256, sizeBytes } = file;
       if (path.startsWith('robots/')) {
-        // The firmware bundle can contain ELF files for several profiles.
-        const profile = path.split('/')[1];
-        if (!profiles.has(profile) || archives.has(profile)) continue;
+        const [, profile, layer] = path.split('/', 3);
+        if (!profiles.has(profile) || archives.has(profile) || !included.has(file.bundleId)) continue;
+        if (layer === 'local' && profile !== localProfileId) continue;
       } else if ((!included.has(file.bundleId) && path !== fallbackEnv) ||
           !/^(arenas|environments|textures)\//.test(path)) continue;
       plan.files.push({ path, sha256, size: sizeBytes });
@@ -59,7 +72,7 @@ async function buildPlan(selection: EngineAssetSelection, signal: AbortSignal) {
     await addBlob('manifest.json', new Blob([JSON.stringify(manifest)], { type: 'application/json' }));
   }
   for (const [profile, archive] of archives) {
-    if (!/^[A-Za-z0-9_-]{1,64}$/.test(profile) || !archive.size || archive.size > 128 * 1024 * 1024) {
+    if (!isRobotProfileId(profile) || !archive.size || archive.size > 128 * 1024 * 1024) {
       throw new Error('Invalid robot ZIP');
     }
     await addBlob('imports/' + profile + '.zip', archive);

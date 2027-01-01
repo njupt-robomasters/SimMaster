@@ -4,6 +4,7 @@ import mounts from './armorMounts.json';
 import type { QuatTuple, Vec3Tuple } from '@/contracts';
 import type { RuneMotionState } from '../types';
 import { runeMotionAngleAt } from '../types';
+import { POWER_RUNE_TARGET_RADIUS_M } from '../referee/RuleSet2027';
 import {
   addVec3,
   clamp,
@@ -82,8 +83,8 @@ export function buildPowerRuneTarget(
       armorId: i,
       localCenterM: scaleVec3(radial, 0.698),
       localNormal: normal,
-      widthM: 0.31,
-      heightM: 0.31,
+      widthM: 2 * POWER_RUNE_TARGET_RADIUS_M,
+      heightM: 2 * POWER_RUNE_TARGET_RADIUS_M,
     });
   }
 

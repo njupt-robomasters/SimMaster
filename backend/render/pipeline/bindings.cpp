@@ -1,13 +1,36 @@
 #include "scene_internal.hpp"
 
-#include <algorithm>
-#include <chrono>
-#include <cmath>
-#include <cstring>
 #include <stdexcept>
 
 using namespace Diligent;
 using namespace render::scene_detail;
+
+namespace {
+void bindSurface(IShaderResourceBinding *binding, IBuffer *constants, const Material &material,
+                 const std::vector<RefCntAutoPtr<ITexture>> &textures) {
+    constexpr const char *maps[] = {"BaseMap", "NormalMap", "MrMap", "EmissionMap"};
+    setResource(binding, "Surface", constants);
+    setResource(binding, "Surface", constants, SHADER_TYPE_VERTEX);
+    for (size_t i = 0; i < material.maps.size(); ++i)
+        setResource(binding, maps[i], srvOf(textures[material.maps[i]]));
+}
+
+void bindRasterSignals(IShaderResourceBinding *binding, ITexture *fallback) {
+    for (const auto *name : {"VisibilityAO", "SpecularLight", "DiffuseLight", "RawVisibilityAO", "RawSpecular", "RawDiffuse", "RayGuide"})
+        setResource(binding, name, srvOf(fallback));
+}
+
+template<class RayBuffers>
+void bindRaySignals(IShaderResourceBinding *binding, const RayBuffers &signal, const RayBuffers &raw, ITexture *guide) {
+    setResource(binding, "VisibilityAO", srvOf(signal.visibility));
+    setResource(binding, "SpecularLight", srvOf(signal.specular));
+    setResource(binding, "DiffuseLight", srvOf(signal.diffuse));
+    setResource(binding, "RawVisibilityAO", srvOf(raw.visibility));
+    setResource(binding, "RawSpecular", srvOf(raw.specular));
+    setResource(binding, "RawDiffuse", srvOf(raw.diffuse));
+    setResource(binding, "RayGuide", srvOf(guide));
+}
+} // namespace
 
 void Scene::Impl::bind(Pass &p) {
     p.resources.Release();
@@ -44,15 +67,12 @@ void Scene::Impl::bindCoreMaterialsFor(const std::vector<Material> &srcMats,
                                        MaterialBindings &dst) {
     dst.materials.clear();
     dst.materials.reserve(srcMats.size());
-    const char *t[] = {"BaseMap", "NormalMap", "MrMap", "EmissionMap"};
     for (size_t i = 0; i < srcMats.size(); ++i) {
         const auto &m = srcMats[i];
         auto &cb = dst.materialBuffers[i];
         auto &pass = m.alphaBlend ? transparent : geometry;
         bind(pass);
-        setResource(pass.resources, "Surface", cb);
-        setResource(pass.resources, "Surface", cb, SHADER_TYPE_VERTEX);
-        for (int j = 0; j < 4; j++) setResource(pass.resources, t[j], srvOf(srcTex[m.maps[j]]));
+        bindSurface(pass.resources, cb, m, srcTex);
         dst.materials.push_back(pass.resources);
     }
 }
@@ -113,38 +133,6 @@ void Scene::Impl::ensureShadowPass() {
     if (shared.robot.robot.loaded) ensureVertexOnlyBindings(shadowPass, robotBindings, robotBindings.shadowMaterials);
 }
 
-void Scene::Impl::ensureDebugPass() {
-    if (!debug.pipeline) debug = make("FullVS", "DebugPS", &colorFormat, 1, false, false);
-    if (!debug.resources && gbuf[0]) {
-        bind(debug);
-        for (int i = 0; i < 5; ++i) setResource(debug.resources, kGbufNames[i], srvOf(gbuf[i]));
-    }
-}
-
-void Scene::Impl::ensureDisplayPass() {
-    if (!displayPass.pipeline) displayPass = make("FullVS", "DisplayPS", &colorFormat, 1, false, false);
-}
-
-void Scene::Impl::upscaleTo(ITexture *sourceTex, ITextureView *target, bool skipSharpen) {
-    if (!easuPass.pipeline) easuPass = make("FullVS", "EasuPS", &colorFormat, 1, false, false);
-    if (!easuPass.resources || easuBoundSource != sourceTex) {
-        bind(easuPass);
-        setResource(easuPass.resources, "DisplayImage", srvOf(sourceTex));
-        easuBoundSource = sourceTex;
-    }
-    if (skipSharpen || !upscaled) {
-        fullscreen(easuPass, target);
-        return;
-    }
-    if (!rcasPass.pipeline) rcasPass = make("FullVS", "RcasPS", &colorFormat, 1, false, false);
-    if (!rcasPass.resources) {
-        bind(rcasPass);
-        setResource(rcasPass.resources, "DisplayImage", srvOf(upscaled));
-    }
-    fullscreen(easuPass, upscaled->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET));
-    fullscreen(rcasPass, target);
-}
-
 void Scene::Impl::ensureStudioFloor() {
     if (!studioFloor.pipeline) {
         const auto fmt = activeSurfaceFormat();
@@ -192,14 +180,11 @@ void Scene::Impl::ensureForwardPassFor(Pass &pass, const std::vector<Material> &
     auto &bindings = mb.cadMaterials;
     if (!bindings.empty() || srcMats.empty()) return;
     bindings.reserve(srcMats.size());
-    const char *t[] = {"BaseMap", "NormalMap", "MrMap", "EmissionMap"};
     for (size_t i = 0; i < srcMats.size(); ++i) {
         const auto &m = srcMats[i];
         auto &cb = mb.materialBuffers[i];
         bind(pass);
-        setResource(pass.resources, "Surface", cb);
-        setResource(pass.resources, "Surface", cb, SHADER_TYPE_VERTEX);
-        for (int map = 0; map < 4; ++map) setResource(pass.resources, t[map], srvOf(srcTex[m.maps[map]]));
+        bindSurface(pass.resources, cb, m, srcTex);
         bindings.push_back(pass.resources);
     }
 }
@@ -214,67 +199,6 @@ void Scene::Impl::ensureForwardPass(Pass &pass) {
     if (shared.robot.robot.loaded) ensureForwardPassFor(pass, shared.robot.materials, shared.robot.textures, robotBindings);
 }
 
-void Scene::Impl::ensurePostPasses() {
-    const auto linear = TEX_FORMAT_RGBA16_FLOAT;
-    bool created = false;
-    if (!meterPass.pipeline) { meterPass = make("FullVS", "MeterPS", &linear, 1, false, false); created = true; }
-    if (!bloomPass.pipeline) { bloomPass = make("FullVS", "BloomPS", &linear, 1, false, false); created = true; }
-    if (!output.pipeline) { output = make("FullVS", "OutputPS", &colorFormat, 1, false, false); created = true; }
-    if ((created || !meterPass.resources || !bloomPass.resources || !output.resources) && width && gbuf[0] && hdr && bloom) {
-        for (auto *p : {&meterPass, &bloomPass, &output}) {
-            bind(*p);
-            for (int i = 0; i < 5; i++) setResource(p->resources, kGbufNames[i], srvOf(gbuf[i]));
-        }
-        setResource(meterPass.resources, "Hdr", srvOf(hdr));
-        setResource(bloomPass.resources, "Meter", srvOf(meter));
-        setResource(output.resources, "Meter", srvOf(meter));
-        setResource(bloomPass.resources, "Hdr", srvOf(hdr));
-        setResource(output.resources, "Hdr", srvOf(hdr));
-        setResource(output.resources, "Bloom", srvOf(bloom));
-    }
-}
-
-void Scene::Impl::drawBloom(bool industrial) {
-    if (industrial) {
-        fullscreen(bloomPass, bloom->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET));
-        return;
-    }
-    // Separate mip targets avoid sampling from an attachment that the backend
-    // is still writing. The smallest mip starts the tent reconstruction.
-    if (!bloomMips.front().highlights) {
-        constexpr auto format = TEX_FORMAT_RGBA16_FLOAT;
-        unsigned w = bloom->GetDesc().Width, h = bloom->GetDesc().Height;
-        for (size_t i = 0; i < bloomMips.size(); ++i) {
-            auto &level = bloomMips[i];
-            level.highlights = texture("Bloom reduction", w, h, format, BIND_RENDER_TARGET | BIND_SHADER_RESOURCE);
-            level.reduce = make("FullVS", i ? "BloomReducePS" : "BloomPS", &format, 1, false, false);
-            bind(level.reduce);
-            setResource(level.reduce.resources, "Hdr", srvOf(i ? bloomMips[i - 1].highlights : hdr));
-            if (!i) setResource(level.reduce.resources, "Meter", srvOf(meter));
-            w = std::max(w / 2, 1u);
-            h = std::max(h / 2, 1u);
-        }
-        ITexture *coarse = bloomMips.back().highlights;
-        for (size_t i = bloomMips.size() - 1; i > 0; --i) {
-            auto &level = bloomMips[i - 1];
-            const auto &desc = level.highlights->GetDesc();
-            level.filtered = i == 1 ? bloom : texture("Bloom tent", desc.Width, desc.Height, format,
-                                                      BIND_RENDER_TARGET | BIND_SHADER_RESOURCE);
-            level.reconstruct = make("FullVS", "BloomTentPS", &format, 1, false, false);
-            bind(level.reconstruct);
-            setResource(level.reconstruct.resources, "Hdr", srvOf(level.highlights));
-            setResource(level.reconstruct.resources, "Bloom", srvOf(coarse));
-            coarse = level.filtered;
-        }
-    }
-    for (auto &level : bloomMips)
-        fullscreen(level.reduce, level.highlights->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET));
-    for (size_t i = bloomMips.size() - 1; i > 0; --i) {
-        auto &level = bloomMips[i - 1];
-        fullscreen(level.reconstruct, level.filtered->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET));
-    }
-}
-
 void Scene::Impl::setViewport(unsigned vw, unsigned vh) {
     Viewport viewport{};
     viewport.Width = static_cast<float>(vw);
@@ -285,97 +209,16 @@ void Scene::Impl::setViewport(unsigned vw, unsigned vh) {
     ctx->SetScissorRects(1, &scissor, 0, 0);
 }
 
-void Scene::Impl::releaseSsaoResources() {
-    ssaoRaw.Release();
-    ssaoBlurTmp.Release();
-    ssaoFiltered.Release();
-    ssaoPass.resources.Release();
-    ssaoBlurH.resources.Release();
-    ssaoBlurV.resources.Release();
-}
-
-void Scene::Impl::ensureSsaoPasses() {
-    if (!width || !height || !gbuf[1] || !gbuf[2]) return;
-    const auto aoFmt = TEX_FORMAT_R8_UNORM;
-    if (!ssaoPass.pipeline) ssaoPass = make("FullVS", "SsaoPS", &aoFmt, 1, false, false);
-    if (!ssaoBlurH.pipeline) ssaoBlurH = make("FullVS", "SsaoBlurHPS", &aoFmt, 1, false, false);
-    if (!ssaoBlurV.pipeline) ssaoBlurV = make("FullVS", "SsaoBlurVPS", &aoFmt, 1, false, false);
-    bool recreated = false;
-    if (!ssaoRaw || ssaoRaw->GetDesc().Width != width || ssaoRaw->GetDesc().Height != height) {
-        ssaoRaw = texture("SSAO raw", width, height, aoFmt, BIND_RENDER_TARGET | BIND_SHADER_RESOURCE);
-        ssaoBlurTmp = texture("SSAO blur H", width, height, aoFmt, BIND_RENDER_TARGET | BIND_SHADER_RESOURCE);
-        ssaoFiltered = texture("SSAO filtered", width, height, aoFmt, BIND_RENDER_TARGET | BIND_SHADER_RESOURCE);
-        recreated = true;
-    }
-    if (recreated || !ssaoPass.resources || !ssaoBlurH.resources || !ssaoBlurV.resources) {
-        bind(ssaoPass);
-        setResource(ssaoPass.resources, "DepthZ", srvOf(gbuf[2]));
-        setResource(ssaoPass.resources, "Normals", srvOf(gbuf[1]));
-
-        bind(ssaoBlurH);
-        setResource(ssaoBlurH.resources, "SsaoInput", srvOf(ssaoRaw));
-        setResource(ssaoBlurH.resources, "DepthZ", srvOf(gbuf[2]));
-        setResource(ssaoBlurH.resources, "Normals", srvOf(gbuf[1]));
-
-        bind(ssaoBlurV);
-        setResource(ssaoBlurV.resources, "SsaoInput", srvOf(ssaoBlurTmp));
-        setResource(ssaoBlurV.resources, "DepthZ", srvOf(gbuf[2]));
-        setResource(ssaoBlurV.resources, "Normals", srvOf(gbuf[1]));
-
-        if (!active->bindings.forwardMaterials.empty()) bindForwardInputs();
-        rasterDeferred.resources.Release();
-    }
-}
-
-void Scene::Impl::releaseSmaaResources() {
-    smaaEdges.Release();
-    smaaBlend.Release();
-    smaaEdgePass.resources.Release();
-    smaaWeightPass.resources.Release();
-    smaaBlendPass.resources.Release();
-    smaaBoundSource = nullptr;
-}
-
-void Scene::Impl::ensureSmaaPasses(ITexture *sourceTex) {
-    if (!sourceTex || !width || !height) return;
-    const auto rgFmt = TEX_FORMAT_RG8_UNORM;
-    const auto rgbaFmt = TEX_FORMAT_RGBA8_UNORM;
-    if (!smaaEdgePass.pipeline) smaaEdgePass = make("FullVS", "SmaaEdgePS", &rgFmt, 1, false, false);
-    if (!smaaWeightPass.pipeline) smaaWeightPass = make("FullVS", "SmaaWeightPS", &rgbaFmt, 1, false, false);
-    if (!smaaBlendPass.pipeline) smaaBlendPass = make("FullVS", "SmaaBlendPS", &colorFormat, 1, false, false);
-    bool texRecreated = false;
-    if (!smaaEdges || smaaEdges->GetDesc().Width != width || smaaEdges->GetDesc().Height != height) {
-        smaaEdges = texture("SMAA edges", width, height, rgFmt, BIND_RENDER_TARGET | BIND_SHADER_RESOURCE);
-        smaaBlend = texture("SMAA blend weights", width, height, rgbaFmt, BIND_RENDER_TARGET | BIND_SHADER_RESOURCE);
-        texRecreated = true;
-    }
-    if (texRecreated || !smaaWeightPass.resources) {
-        bind(smaaWeightPass);
-        setResource(smaaWeightPass.resources, "SmaaEdges", srvOf(smaaEdges));
-    }
-    if (texRecreated || smaaBoundSource != sourceTex || !smaaEdgePass.resources || !smaaBlendPass.resources) {
-        bind(smaaEdgePass);
-        setResource(smaaEdgePass.resources, "Mapped", srvOf(sourceTex));
-        bind(smaaBlendPass);
-        setResource(smaaBlendPass.resources, "Mapped", srvOf(sourceTex));
-        setResource(smaaBlendPass.resources, "SmaaBlend", srvOf(smaaBlend));
-        smaaBoundSource = sourceTex;
-    }
-}
-
 void Scene::Impl::ensureLightPassFor(const std::vector<Material> &srcMats,
                                      const std::vector<RefCntAutoPtr<ITexture>> &srcTex,
                                      MaterialBindings &mb) {
     if (!mb.forwardMaterials.empty() || srcMats.empty()) return;
     mb.forwardMaterials.reserve(srcMats.size());
-    const char *t[] = {"BaseMap", "NormalMap", "MrMap", "EmissionMap"};
     for (size_t i = 0; i < srcMats.size(); ++i) {
         const auto &m = srcMats[i];
         auto &cb = mb.materialBuffers[i];
         bind(light);
-        setResource(light.resources, "Surface", cb);
-        setResource(light.resources, "Surface", cb, SHADER_TYPE_VERTEX);
-        for (int j = 0; j < 4; j++) setResource(light.resources, t[j], srvOf(srcTex[m.maps[j]]));
+        bindSurface(light.resources, cb, m, srcTex);
         mb.forwardMaterials.push_back(light.resources);
     }
     if (gbuf[2]) bindForwardInputsFor(mb);
@@ -401,8 +244,7 @@ void Scene::Impl::bindForwardInputsFor(MaterialBindings &mb) {
         setResource(binding, "Shadow", srvOf(shadow));
         setResource(binding, "CourtReflection", srvOf(courtReflection));
         setResource(binding, "SsaoMap", srvOf(aoTex));
-        for (const auto *name : {"VisibilityAO", "SpecularLight", "DiffuseLight", "RawVisibilityAO", "RawSpecular", "RawDiffuse", "RayGuide"})
-            setResource(binding, name, srvOf(gbuf[1]));
+        bindRasterSignals(binding, gbuf[1]);
     }
 }
 
@@ -427,8 +269,7 @@ void Scene::Impl::prepareDeferred(Pass &lighting) {
 void Scene::Impl::ensureRasterDeferred() {
     if (!rasterDeferred.pipeline || !rasterDeferred.resources) {
         prepareDeferred(rasterDeferred);
-        for (const auto *name : {"VisibilityAO", "SpecularLight", "DiffuseLight", "RawVisibilityAO", "RawSpecular", "RawDiffuse", "RayGuide"})
-            setResource(rasterDeferred.resources, name, srvOf(gbuf[1]));
+        bindRasterSignals(rasterDeferred.resources, gbuf[1]);
     }
 }
 
@@ -445,13 +286,7 @@ void Scene::Impl::bindTraceInputs() {
         const auto &signal = filtered[slot];
         auto &lighting = deferred[slot];
         prepareDeferred(lighting);
-        setResource(lighting.resources, "VisibilityAO", srvOf(signal.visibility));
-        setResource(lighting.resources, "SpecularLight", srvOf(signal.specular));
-        setResource(lighting.resources, "DiffuseLight", srvOf(signal.diffuse));
-        setResource(lighting.resources, "RawVisibilityAO", srvOf(raw.visibility));
-        setResource(lighting.resources, "RawSpecular", srvOf(raw.specular));
-        setResource(lighting.resources, "RawDiffuse", srvOf(raw.diffuse));
-        setResource(lighting.resources, "RayGuide", srvOf(guide[slot]));
+        bindRaySignals(lighting.resources, signal, raw, guide[slot]);
     }
 }
 
@@ -459,7 +294,6 @@ void Scene::Impl::ensureTracedMaterialsFor(const std::vector<Material> &srcMats,
                                            const std::vector<RefCntAutoPtr<ITexture>> &srcTex,
                                            MaterialBindings &mb) {
     if ((!mb.tracedMaterials[0].empty() && !mb.tracedMaterials[1].empty()) || srcMats.empty()) return;
-    const char *maps[] = {"BaseMap", "NormalMap", "MrMap", "EmissionMap"};
     for (unsigned slot = 0; slot < mb.tracedMaterials.size(); ++slot) {
         auto &bindings = mb.tracedMaterials[slot];
         bindings.clear();
@@ -468,22 +302,14 @@ void Scene::Impl::ensureTracedMaterialsFor(const std::vector<Material> &srcMats,
         for (size_t i = 0; i < srcMats.size(); ++i) {
             bind(light);
             auto &b = light.resources;
-            setResource(b, "Surface", mb.materialBuffers[i]);
-            setResource(b, "Surface", mb.materialBuffers[i], SHADER_TYPE_VERTEX);
-            for (unsigned j = 0; j < 4; ++j) setResource(b, maps[j], srvOf(srcTex[srcMats[i].maps[j]]));
+            bindSurface(b, mb.materialBuffers[i], srcMats[i], srcTex);
             setResource(b, "Normals", srvOf(gbuf[1]));
             setResource(b, "DepthZ", srvOf(gbuf[2]));
             setResource(b, "Environment", srvOf(shared.environment));
             setResource(b, "Shadow", srvOf(shadow));
             setResource(b, "CourtReflection", srvOf(courtReflection));
             setResource(b, "SsaoMap", srvOf(ssaoFiltered ? ssaoFiltered.RawPtr() : gbuf[1].RawPtr()));
-            setResource(b, "VisibilityAO", srvOf(signal.visibility));
-            setResource(b, "SpecularLight", srvOf(signal.specular));
-            setResource(b, "DiffuseLight", srvOf(signal.diffuse));
-            setResource(b, "RawVisibilityAO", srvOf(raw.visibility));
-            setResource(b, "RawSpecular", srvOf(raw.specular));
-            setResource(b, "RawDiffuse", srvOf(raw.diffuse));
-            setResource(b, "RayGuide", srvOf(guide[slot]));
+            bindRaySignals(b, signal, raw, guide[slot]);
             bindings.push_back(b);
         }
     }

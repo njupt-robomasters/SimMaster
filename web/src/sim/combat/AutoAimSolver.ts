@@ -27,6 +27,7 @@ import {
 } from './ballisticKinematics';
 import { predictAimFrame, RUNE_AXIS, type PlateWorldFrame } from './combatTargetBuilders';
 import { trySolveBallisticPitch } from './AutoAimPitch';
+import { detectsImpact } from './ArmorDetection';
 
 /** Official 4:3 Auto-Aim horizontal FOV default (45°, Hikrobot MV-CS016-10UC + 6 mm lens). */
 export const DEFAULT_AUTO_AIM_FOV_DEG = 45.0;
@@ -257,7 +258,7 @@ export function computeAutoAimCandidates(request: AutoAimRequest): AutoAimSoluti
         predictedHitPosition: solved.predictedHitPosition,
         missDistanceMm: solved.missDistanceM * 1000,
         screenCenterAngleRad: ranked ? angle : screenAngle(subVec3(solved.predictedHitPosition, fovOrigin)),
-        firePermitted: true,
+        firePermitted: solved.firePermitted,
       });
       if (ranked) break;
     }
@@ -321,6 +322,7 @@ function solvePlateIntercept(
   flightTimeSeconds: number;
   predictedHitPosition: Vec3Tuple;
   missDistanceM: number;
+  firePermitted: boolean;
 } | null {
   const ammoType: ProjectileAmmoType = request.ammoType ?? '17mm';
   let muzzle = request.muzzlePosition;
@@ -417,8 +419,9 @@ function solvePlateIntercept(
     return null;
   }
 
-  const minNormalDot = target.kind === 'power-rune-blade' ? -12 : -1e-3;
-  if (dotVec3(impactVel, frame.normal) >= minNormalDot) return null;
+  const normalSpeed = -dotVec3(impactVel, frame.normal);
+  const firePermitted = detectsImpact(target.kind, ammoType, normalSpeed, settings);
+  if (normalSpeed <= 1e-3 || (target.kind === 'power-rune-blade' && !firePermitted)) return null;
 
   if (request.hasClearLineOfSight) {
     const launchVelocity = scaleVec3(directionFromYawPitch(yaw, pitch), request.projectileSpeedMps);
@@ -445,6 +448,7 @@ function solvePlateIntercept(
     flightTimeSeconds: flightTime,
     predictedHitPosition: frame.center,
     missDistanceM,
+    firePermitted,
   };
 }
 

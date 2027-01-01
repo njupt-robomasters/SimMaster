@@ -89,13 +89,24 @@ describe('ProtoCodec (simmaster.NetEnvelope wire codec)', () => {
     expect(decodeEnvelope(bytes).matchTick?.robots?.[0]).toMatchObject(robot);
   });
 
-  it('shares the 42 mm calibration across clients independently of 17 mm values', () => {
-    const payload = { updateConfig: { robotParameters: { heavyMuzzleSpeedMps: 16.5001, heavySpeedRangeMps: 0.2 } } };
-    const bytes = Uint8Array.from('BA02165A14A901C7BAB88D06803040B1019A9999999999C93F'.match(/../g)!, pair => parseInt(pair, 16));
-    expect(Array.from(encodeEnvelope(payload))).toEqual(Array.from(bytes));
-    const decoded = decodeEnvelope(bytes);
-    expect(decoded).toMatchObject(payload);
-    expect(decoded.updateConfig?.robotParameters?.projectileMuzzleSpeedMps).toBeUndefined();
+  it('preserves map and match identity and strict hit thresholds on the wire', () => {
+    const identity = { mapId: 2, resetSequence: 0x1_0000_0001 };
+    const impactSpeed = 8 + 2 ** -47, flightTimeS = 0.05 - 2 ** -50;
+    const hit = { ...identity, impactSpeed, flightTimeS };
+    expect(decodeEnvelope(encodeEnvelope({ hitReport: hit })).hitReport).toMatchObject(hit);
+    expect(decodeEnvelope(encodeEnvelope({ fireShot: identity })).fireShot).toMatchObject(identity);
+    const order = { ...identity, action: 10, amount: 1 << 24, robotId: 7 };
+    expect(decodeEnvelope(encodeEnvelope({ playerAction: order })).playerAction).toMatchObject(order);
+    const fields = getProtoRoot().lookupType('simmaster.HitReport').fields;
+    expect([fields.impactSpeed.id, fields.flightTimeS.id]).toEqual([14, 15]);
+    expect([fields.impactSpeed.type, fields.flightTimeS.type]).toEqual(['double', 'double']);
+  });
+
+  it('distinguishes outpost stoppage at the opening instant from an outpost still operating', () => {
+    const matchTick = { red: { outpostStoppedAt: 0 }, blue: { control: 1 } };
+    const tick = decodeEnvelope(encodeEnvelope({ matchTick })).matchTick!;
+    expect(tick.red?.outpostStoppedAt).toBe(0);
+    expect(tick.blue?.outpostStoppedAt).toBeUndefined();
   });
 
   it('preserves the ammunition type in a Ch1 floor contact without a Ch2 shot', () => {
@@ -133,7 +144,9 @@ describe('ProtoCodec (simmaster.NetEnvelope wire codec)', () => {
   it('welcomes with one coherent room snapshot without any local paths, passwords or credentials', () => {
     const root = getProtoRoot();
     for (const type of ['RoomMeta', 'RoomMember']) {
-      expect(Object.keys(root.lookupType('simmaster.' + type).fields).join(' ')).not.toMatch(/roomPassword|pwdHash|filePath|firmware|simConfig|secret|token|natType|address/i);
+      const fields = Object.keys(root.lookupType('simmaster.' + type).fields).join(' ');
+      expect(fields).not.toMatch(/roomPassword|pwdHash|filePath|firmware|simConfig|secret|token|natType|address/i);
+      expect(fields).not.toMatch(/localRobotIds|localAssetKey|ecuJson|bodyZip|robotArchive|boardCount/i);
     }
     const welcome = { epoch: 3, roomMeta: { hostUid: 'h', ownerUid: 'o', roomCode: '001122', revision: 5 },
       matchTick: { sequence: 9 }, props: [{ team: 1, device: 2, revision: 3 }] };

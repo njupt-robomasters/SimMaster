@@ -1,4 +1,5 @@
 import type { RobotArmorMountJson } from '@/contracts/Armor';
+import type { RobotBodyPaths } from '@/contracts/RobotAssetPaths';
 import type { QuatTuple, Vec3Tuple } from '@/contracts';
 
 export type { RobotArmorMountJson } from '@/contracts/Armor';
@@ -130,13 +131,20 @@ export interface FirmwareControls {
   }[];
 }
 
-export interface RobotManifest {
-  /** Read-only UI metadata projected from the selected package's ecu.json. */
+/** Available only to this client's MCU controls, never part of the physical scene. */
+export interface RobotLocalMetadata {
+  readonly boardCount: number;
   readonly firmwareControls?: FirmwareControls;
   readonly launcher?: Readonly<{
     left: string;
     right: string;
     feeder: string;
+  }>;
+}
+
+export interface RobotManifest extends RobotBodyPaths {
+  /** The direct-drive scope uses these ratios even without an ECU. */
+  readonly launcher?: Readonly<{
     wheelRadiusM: number;
     shotsPerRev: number;
   }>;
@@ -147,9 +155,6 @@ export interface RobotManifest {
   displayNameKey: string;
   roles: string[];
   capabilitySlots: string[];
-  visualPath: string;
-  materialsPath: string;
-  physicsPath: string;
   coordinateConvention: 'mujoco_z_up';
   standingPose: {
     baseHeightM: number;

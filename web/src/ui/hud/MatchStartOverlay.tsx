@@ -1,4 +1,3 @@
-import React from 'react';
 import type { MatchSnapshot, TeamSide } from '@/contracts';
 import { MatchStage } from '@/contracts';
 

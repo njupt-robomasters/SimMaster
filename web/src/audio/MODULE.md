@@ -1,16 +1,18 @@
 # web/src/audio
 
-比赛音频与 UI 合成音效管理模块，统一控制 BGM 切换、裁判倒计时提示音、WebAudio 合成短音效及静音/音量持久化。
+比赛配乐、阶段提示音和战斗音效共用一个 Web Audio 输出。音频文件按原样读取。
 
-## 关键入口文件
-- `AudioManager.ts`：导出单例 `audioManager` 与 `AUDIO_TRACKS` 曲目表（`prep_3min`、`match_loop`、`robot_heart`、`countdown_5s`、`match_end`）；支持用户手势解锁 `AudioContext`、BGM/SFX 独立音量与静音（`simmaster.audio.v1`）以及无 MP3 文件时的 WebAudio 合成音效回退（`ui-click`、`hitmarker`、`launch-17mm`、`launch-42mm` 等）。
-- `index.ts`：统一导出 `AudioManager` 及其状态/事件类型。
+## 入口与分工
+- `AudioManager.ts` 提供 `audioManager`、设置读写、手势解锁和播放编排。通过 `index.ts` 导出。
+- `audioTracks.ts` 定义曲目 ID、文件路径、通道和默认循环方式。倒计时与结算提示音走音效通道。
+- `AudioOutput.ts` 按需建立音频图，分配增益，合并同曲解码请求并随上下文释放缓存。
+- `BgmPlayer.ts` 管理背景音乐的请求、淡出、暂停和进度。切换目标会使旧请求失效。
+- `CuePlayer.ts` 管理单次阶段提示音的播放位置、结束和取消。结算提示音播完才恢复背景音乐。
+- `SfxPlayer.ts` 播放可重叠的战斗音效，`GameplaySfxController.ts` 根据比赛事件选择音效。
+- `RoomAudioPlayback.ts` 按房间时钟校对播放位置，处理暂停和阶段切换。
 
-## 契约与不变量
-- 音频资源优先经 `AssetManager` 的缓存 ObjectURL 加载，缺失或未下载完成时平滑降级不阻塞主线程。
-- 音量钳制在 `[0, 1]`，无浏览器 `AudioContext`（如 Node/Vitest 无头环境）时安全空操作。
-
-## 依赖边界与测试
-- **上游依赖**：仅可选注入 `@/assets/AssetManager` 读接口。
-- **禁止依赖**：不依赖 `sim/`、`render/`、`net/` 或 `ui/`。
-- **测试**：`__tests__/AudioManager.test.ts`。
+## 契约与测试
+- 同步读取 `simmaster.audio.v1`，音量限制在 `[0, 1]`。静音时不新建或唤醒音频上下文，保留目标曲目。
+- 优先通过 `AssetManager` 读取音频。Web Audio 不可用时可用媒体元素播放原文件，不合成替代音效。
+- 依赖资产读取接口、比赛契约与房间时钟类型，播放器不依赖渲染和 UI。
+- `__tests__/` 覆盖 F5 静音、播放和取消、音频加载、房间时钟与比赛音效。

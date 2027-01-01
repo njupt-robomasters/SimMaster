@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { MeshoptDecoder } from 'meshoptimizer';
 import type { MainModule, MjData, MjModel } from 'mujoco-js';
-import { Box3, DoubleSide, Mesh, MeshBasicMaterial, type Object3D, Vector3 } from 'three';
+import { Box3, DoubleSide, Matrix4, Mesh, MeshBasicMaterial, type Object3D, Vector3 } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { MujocoDirectEngine } from '../MujocoDirectCore';
 import { MJ_OBJ_BODY, type RobotModelBindings } from '../mujocoWorkerTypes';
@@ -19,35 +19,47 @@ export async function loadGeometry(file: string) {
   return scene;
 }
 
+export function disposeGeometry(scene: Object3D) {
+  scene.traverse((mesh) => {
+    if (!(mesh instanceof Mesh)) return;
+    mesh.geometry.dispose();
+    for (const material of [mesh.material].flat()) material.dispose();
+  });
+}
+
 type Physics = { mujoco: MainModule; model: MjModel; data: MjData; bindings: RobotModelBindings };
 export function physics(engine: MujocoDirectEngine) {
   return engine as unknown as Physics;
 }
 
-const movingLinks = ['pitch1_link', 'pitch2_link', 'uwb_link', 'yaw1_link', 'yaw2_link'];
+const visualLinks = [
+  'base_link', 'pitch1_link', 'pitch2_link', 'uwb_link', 'yaw1_link', 'yaw2_link',
+  'wheel_fl', 'wheel_fr', 'wheel_rl', 'wheel_rr',
+];
 let vertexData: Awaited<ReturnType<typeof loadLinkVertices>> | undefined;
 
 /** Decode the actual display mesh. Quantization offsets may live on a child
  * mesh or directly on the link, so subtract the original MuJoCo body origin. */
 async function loadLinkVertices({ mujoco, model }: Physics) {
   const scene = await loadGeometry('robots/tunnel_sentry/model/robot.glb');
-  return movingLinks.map((name) => {
+  const result = visualLinks.map((name) => {
     const node = scene.getObjectByName(name)!;
     const body = mujoco.mj_name2id(model, MJ_OBJ_BODY, name);
     const points: number[] = [];
     const box = new Box3();
-    const origin = model.body_pos;
+    // The free base uses its own world pose, not the spawn transform twice.
+    const origin = name === 'base_link' ? [0, 0, 0] : model.body_pos.slice(3 * body, 3 * body + 3);
     node.traverse((child) => {
       if (!(child instanceof Mesh)) return;
       for (let parent: Object3D | null = child; parent && parent !== node; parent = parent.parent) {
-        if (movingLinks.includes(parent.name)) return;
+        if (visualLinks.includes(parent.name) || parent.name.startsWith('susp_')) return;
       }
       const matrix = node.parent!.matrixWorld.clone().invert().multiply(child.matrixWorld);
       const attribute = child.geometry.getAttribute('position');
       const p = new Vector3();
       for (let i = 0; i < attribute.count; i++) {
         p.fromBufferAttribute(attribute, i).applyMatrix4(matrix);
-        p.set(p.x - origin[3 * body], -p.z - origin[3 * body + 1], p.y - origin[3 * body + 2]);
+        p.set(p.x - origin[0], -p.z - origin[1], p.y - origin[2]);
         box.expandByPoint(p);
         points.push(p.x, p.y, p.z);
       }
@@ -55,30 +67,47 @@ async function loadLinkVertices({ mujoco, model }: Physics) {
     if (!points.length) throw new Error('Missing visual vertices for ' + name);
     return { name, box, points: new Float32Array(points) };
   });
+  disposeGeometry(scene);
+  return result;
 }
 
-export async function makeLintelProbe(engine: MujocoDirectEngine, side: number) {
+export function makeLintelProbe(engine: MujocoDirectEngine, side: number) {
+  return makeVisualProbe(engine, new Box3().setFromCenterAndSize(
+    new Vector3(side * 2.5, -side * 3.46, 0.26), new Vector3(0.35, 0.8, 0.02),
+  ));
+}
+
+/** Test live display vertices inside a solid box, even when the collider itself clears it. */
+export async function makeVisualProbe(engine: MujocoDirectEngine, solid: Box3) {
   const { mujoco, model, data } = physics(engine);
   vertexData ??= await loadLinkVertices(physics(engine));
   const links = vertexData.map((link) => ({
     ...link, id: mujoco.mj_name2id(model, MJ_OBJ_BODY, link.name),
   }));
+  const transform = new Matrix4();
+  const bounds = new Box3();
+  const { min, max } = solid;
   return function firstIntrudingLink() {
     mujoco.mj_kinematics(model, data);
     const pos = data.xpos, rot = data.xmat;
     for (const { name, points, box, id } of links) {
       const r = id * 9;
-      const x = pos[id * 3] - side * 2.5, y = pos[id * 3 + 1] + side * 3.46, z = pos[id * 3 + 2];
-      const high = z + rot[r + 6] * (rot[r + 6] > 0 ? box.max.x : box.min.x)
-        + rot[r + 7] * (rot[r + 7] > 0 ? box.max.y : box.min.y)
-        + rot[r + 8] * (rot[r + 8] > 0 ? box.max.z : box.min.z);
-      if (high < 0.25) continue;
+      const x = pos[id * 3], y = pos[id * 3 + 1], z = pos[id * 3 + 2];
+      transform.set(
+        rot[r], rot[r + 1], rot[r + 2], x,
+        rot[r + 3], rot[r + 4], rot[r + 5], y,
+        rot[r + 6], rot[r + 7], rot[r + 8], z,
+        0, 0, 0, 1,
+      );
+      if (!bounds.copy(box).applyMatrix4(transform).intersectsBox(solid)) continue;
       for (let p = 0; p < points.length; p += 3) {
         const a = points[p], b = points[p + 1], c = points[p + 2];
+        const u = x + rot[r] * a + rot[r + 1] * b + rot[r + 2] * c;
+        if (u <= min.x || u >= max.x) continue;
+        const v = y + rot[r + 3] * a + rot[r + 4] * b + rot[r + 5] * c;
+        if (v <= min.y || v >= max.y) continue;
         const h = z + rot[r + 6] * a + rot[r + 7] * b + rot[r + 8] * c;
-        if (h > 0.25 && h < 0.27 &&
-          Math.abs(x + rot[r] * a + rot[r + 1] * b + rot[r + 2] * c) < 0.175 &&
-          Math.abs(y + rot[r + 3] * a + rot[r + 4] * b + rot[r + 5] * c) < 0.4) return name;
+        if (h > min.z && h < max.z) return name;
       }
     }
     return null;

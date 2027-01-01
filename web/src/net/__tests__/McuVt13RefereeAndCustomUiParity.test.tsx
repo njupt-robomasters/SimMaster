@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import React, { act } from 'react';
+import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -612,6 +612,10 @@ describe('MCU VT13 Mouse-Y, Referee Parity, Heat/Energy & 0x0301 Custom UI', () 
           rfidMask2: 0x0000_0301,
           hasParticipated: true,
           outOfCombatSeconds: 0,
+          sentry: {
+            posture: 3, enhanced: false, runeAvailable: true, remaining: [180, 180, 60],
+            enhancedRemaining: [15, 15, 15], ammoPurchased: 10, remoteAmmoOrders: 1, remoteHealOrders: 0,
+          },
           buffs: [
             { kind: 0, value: 0.25, remainingSeconds: 5, totalSeconds: 5 }, // Defense 25%
             { kind: 1, value: 40.0, remainingSeconds: 5, totalSeconds: 5 }, // Healing 40 HP/s on 400 MaxHp -> 10%

@@ -125,27 +125,16 @@ void linuxLoopbackAliases(const Strings &cidrs, bool add, bool closing) {
 bool usableUnicastV4(const Address &address) {
     return !address.is_unspecified() && !address.is_multicast() && (address.to_uint() >> 28) != 0xfu;
 }
-bool localIpv4(const Address &address) {
-    return address.is_loopback() || queryHostNetwork().localIps.contains(address.to_uint());
-}
 void LidarRoute::open(const string &name, const string &requestedTarget, const string &requestedSource,
                       const std::set<string> &paired, bool loopbackOnly, bool noAutoMount) {
     *this = {};
-    asio::error_code ec;
-    Address parsedTarget = loopback();
-    Address parsedSource = loopback();
-    if (!requestedTarget.empty()) {
-        parsedTarget = asio::ip::make_address_v4(requestedTarget, ec);
-        require(!ec && usableUnicastV4(parsedTarget), "Invalid LiDAR target IP");
-    }
-    if (!requestedSource.empty()) {
-        parsedSource = asio::ip::make_address_v4(requestedSource, ec);
-        require(!ec && usableUnicastV4(parsedSource), "Invalid LiDAR source IP");
-    }
+    const auto parsedTarget = requestedTarget.empty() ? loopback() : parseIpv4(requestedTarget,"Invalid LiDAR target IP");
+    const auto parsedSource = requestedSource.empty() ? loopback() : parseIpv4(requestedSource,"Invalid LiDAR source IP");
     const auto net = queryHostNetwork();
     // Explicit paired LAN peer path never creates loopback aliases.
     if (!requestedTarget.empty() && !parsedTarget.is_loopback() && paired.contains(requestedTarget)) {
         require(!loopbackOnly, "Only loopback LiDAR targets are allowed");
+        requiresPairing = true;
         target = parsedTarget;
         if (!requestedSource.empty()) {
             require(parsedSource.is_loopback() || net.localIps.contains(parsedSource.to_uint()),

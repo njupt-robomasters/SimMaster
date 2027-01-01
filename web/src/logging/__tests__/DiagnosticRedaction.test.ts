@@ -65,7 +65,7 @@ describe('privacy across diagnostic ZIP members', () => {
       const alias = events.at(-1).ctx.displayName;
       expect(JSON.parse(read('state/environment.json')).renderBackend).toContain(alias);
       expect(JSON.parse(read('state/asset-cache.json')).bundles[0].bundleId).toBe('robot/' + alias);
-      expect(read('summary.md')).toContain('1 bundles · 1 files · 7 B');
+      expect(read('SUMMARY.md')).toContain('1 bundles · 1 files · 7 B');
     } finally {
       log.dispose();
     }

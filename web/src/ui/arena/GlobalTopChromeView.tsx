@@ -1,4 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { useMobileArena } from '@/mobileArena';
+import { isTextEntryTarget } from '@/ui/common/isTextEntryTarget';
 import { Gamepad2, Monitor, Volume2, VolumeX } from 'lucide-react';
 import type {
   ControlSource,
@@ -11,6 +14,7 @@ import type {
 import type { RobotParameters } from '@/sim/types';
 import { useI18n } from '@/i18n';
 import { useAppStore } from '@/store';
+import { SlowdownStatus } from '@/ui/hud/scoreboard/SlowdownStatus';
 import type { McuRuntimeTelemetry } from '@/store/types';
 import { getFpsStatusColor, SM_THEME, useHudScale } from './arenaTheme';
 import { QuickGraphicsPopover } from './QuickGraphicsPopover';
@@ -23,6 +27,7 @@ export type TopChromePopoverId = 'none' | 'sim' | 'graphics';
 export interface GlobalTopChromeViewProps {
   /** Show the left-most 「战车与操控 ▾」 segment (true in arena, optional in lobby) */
   showRobotPill?: boolean;
+  slowdown?: string;
   extraActions?: React.ReactNode;
   /** Controlled active popover */
   activePopover?: TopChromePopoverId;
@@ -60,6 +65,7 @@ export function formatBackendShortLabel(
  */
 export const GlobalTopChromeView = React.memo(function GlobalTopChromeView({
   showRobotPill = true,
+  slowdown,
   extraActions,
   activePopover: controlledPopover,
   onActivePopoverChange,
@@ -77,6 +83,7 @@ export const GlobalTopChromeView = React.memo(function GlobalTopChromeView({
   className = '',
 }: GlobalTopChromeViewProps) {
   const { t, language } = useI18n();
+  const handheld = useMobileArena();
   const inArena = useAppStore((s) => s.screen === 'arena');
   const scale = useHudScale();
   const rootRef = useRef<HTMLDivElement>(null);
@@ -95,8 +102,8 @@ export const GlobalTopChromeView = React.memo(function GlobalTopChromeView({
 
   const activePopover = controlledPopover ?? internalPopover;
   const maxPopoverHeightPx = Math.max(
-    420,
-    Math.floor((viewport.height - 86) / Math.max(0.5, scale))
+    120,
+    Math.floor((viewport.height - 50) / scale) - 38 - (slowdown ? 30 : 0),
   );
   const setPopover = useCallback(
     (next: TopChromePopoverId) => {
@@ -158,7 +165,7 @@ export const GlobalTopChromeView = React.memo(function GlobalTopChromeView({
           : target instanceof Node
             ? target.parentElement
             : null;
-      if (targetEl?.closest('[data-desktop-hover-popover]')) {
+      if (targetEl?.closest('[data-desktop-hover-popover], [data-handheld-drawer]')) {
         return;
       }
       const targetNode = target instanceof Node ? target : null;
@@ -168,13 +175,7 @@ export const GlobalTopChromeView = React.memo(function GlobalTopChromeView({
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' || e.code === 'Escape') {
-        const t = e.target;
-        if (
-          t instanceof HTMLTextAreaElement ||
-          (t instanceof HTMLInputElement && !['range', 'checkbox', 'radio', 'button'].includes(t.type))
-        ) {
-          return;
-        }
+        if (isTextEntryTarget(e.target)) return;
         if (typeof document !== 'undefined' && document.querySelector('[data-keybind-capturing="true"]')) {
           return;
         }
@@ -211,7 +212,7 @@ export const GlobalTopChromeView = React.memo(function GlobalTopChromeView({
 
   let mcuRate: string | null = null;
   let mcuRateColor: string = SM_THEME.textSecondary;
-  if (controlSource === 'mcu') {
+  if (!handheld && controlSource === 'mcu') {
     if (mcuRuntimeOverride) {
       if (mcuPhase === 'starting' || mcuPhase === 'idle') {
         mcuRate = t('web.topChrome.mcuStarting');
@@ -263,7 +264,7 @@ export const GlobalTopChromeView = React.memo(function GlobalTopChromeView({
 
   // Below the minimum 0.5 HUD scale, the scoreboard still occupies 597px.
   // Longer control labels and MCU telemetry also need room beside the blue outpost.
-  const compact = inArena && !inline && viewport.width < 960;
+  const compact = handheld || (inArena && !inline && viewport.width < 960);
   const roomForChrome = (viewport.width / scale - 1194) / 2 - 12 / scale;
   const toolbarWidth = (language === 'en-US' ? 400 : 336) + (mcuRate ? 60 : 0);
   const compactRobot = compact || (inArena && !inline && roomForChrome < toolbarWidth);
@@ -272,12 +273,20 @@ export const GlobalTopChromeView = React.memo(function GlobalTopChromeView({
     ? {}
     : {
         position: 'fixed',
-        top: 8,
-        right: 12,
+        top: handheld ? 'calc(8px + env(safe-area-inset-top, 0px))' : 8,
+        right: handheld ? 'calc(12px + env(safe-area-inset-right, 0px))' : 12,
         zIndex: activePopover !== 'none' ? 48 : 35,
-        transform: `scale(${scale})`,
+        transform: handheld ? undefined : `scale(${scale})`,
         transformOrigin: 'top right',
       };
+
+  const popup = activePopover === 'graphics' ? (
+    <QuickGraphicsPopover handheld={handheld} maxHeightPx={maxPopoverHeightPx}
+      onClose={closePopover} onToggleAimbotPreview={onToggleAimbotPreview} />
+  ) : showRobotPill && activePopover === 'sim' ? (
+    <QuickSimPopover maxHeightPx={maxPopoverHeightPx} onClose={closePopover}
+      onOpenPlayerSettings={onOpenPlayerSettings} onRobotAction={onRobotAction} onDirectParamsChange={onDirectParamsChange} />
+  ) : null;
 
   return (
     <div
@@ -285,6 +294,7 @@ export const GlobalTopChromeView = React.memo(function GlobalTopChromeView({
       style={containerStyle}
       className={`pointer-events-none flex flex-col items-end gap-1.5 select-none ${className}`}
       data-global-top-chrome
+      data-handheld-chrome={handheld || undefined}
     >
       {/* Unified Continuous Capsule Toolbar */}
       <div
@@ -394,28 +404,11 @@ export const GlobalTopChromeView = React.memo(function GlobalTopChromeView({
         </button>
       </div>
 
-      {/* Popovers */}
-      {activePopover === 'graphics' && (
-        <div className="pointer-events-auto">
-          <QuickGraphicsPopover
-            maxHeightPx={maxPopoverHeightPx}
-            onClose={closePopover}
-            onToggleAimbotPreview={onToggleAimbotPreview}
-          />
-        </div>
-      )}
+      <SlowdownStatus label={slowdown} />
 
-      {showRobotPill && activePopover === 'sim' && (
-        <div className="pointer-events-auto">
-          <QuickSimPopover
-            maxHeightPx={maxPopoverHeightPx}
-            onClose={closePopover}
-            onOpenPlayerSettings={onOpenPlayerSettings}
-            onRobotAction={onRobotAction}
-            onDirectParamsChange={onDirectParamsChange}
-          />
-        </div>
-      )}
+      {popup && (handheld
+        ? createPortal(popup, rootRef.current?.closest('dialog') ?? document.body)
+        : <div className="pointer-events-auto">{popup}</div>)}
     </div>
   );
 });

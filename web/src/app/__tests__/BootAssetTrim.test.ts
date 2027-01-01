@@ -145,7 +145,7 @@ it('loads only menu music at launch and queues match music for idle time after a
     expect(requests.filter((p) => p.startsWith('robots/') && p.endsWith('.glb'))).toEqual([
       `robots/${profileId}/model/robot.glb`,
     ]);
-    expect(requests.some((p) => p.endsWith('.elf'))).toBe(false);
+    expect(requests.some((p) => p.includes('/local/') || p.endsWith('.elf'))).toBe(false);
     const combat = manifest.files.filter((f) => f.bundleId === 'audio_sfx_combat').map((f) => f.path);
     expect(requests).toEqual(expect.arrayContaining(combat));
     expect(prefetch).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ deferToIdle: true }));

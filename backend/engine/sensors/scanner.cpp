@@ -11,8 +11,10 @@ Vec parseImuOffset(const Json &item) {
 }
 }
 Scanner::Scanner(const World &world)
+    : Scanner(world,field(world.robot.at("mounts"),"lidars",Json::array())) {}
+Scanner::Scanner(const World &world, Json bindings)
     : model(mj_copyModel(nullptr,world.model.get()),mj_deleteModel), data(mj_makeData(model.get()),mj_deleteData),
-      mounts(field(world.robot.at("mounts"),"lidars",Json::array())) {
+      mounts(std::move(bindings)) {
     auto m = model.get();
     for (auto &item : mounts) sensors.push_back({Mount(m,item), parseImuOffset(item)});
     for (int i=0; i<m->ngeom; ++i) {

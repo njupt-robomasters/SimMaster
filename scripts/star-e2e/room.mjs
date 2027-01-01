@@ -57,11 +57,11 @@ export async function submit(page, code, password = '') {
   return start;
 }
 
-export async function join(page, code, password = '') {
+export async function join(page, code, password = '', status = 'connected') {
   await lobby(page);
   const start = await submit(page, code, password);
   await page.until(`state().screen === 'arena' && ${ready} && room().roomCode === '${code}' &&
-    room().status === 'connected' && pilot()?.isOnline && ${clear}`, 30000);
+    room().status === '${status}' && pilot()?.isOnline && ${clear}`, 30000);
   return Date.now() - start;
 }
 

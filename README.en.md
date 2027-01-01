@@ -157,9 +157,14 @@ Ships with two high-fidelity open-source configurations ready for direct play, r
 - **Wheel-Legged Infantry**: Symmetric five-bar legs with 3 height presets, jump, and spin-top; emulated dual STM32F407 Type-C boards, 17mm launcher, gimbal industrial camera, and top LiDAR.
 - **Folding Tunnel Sentry**: Omni chassis with 4-wheel independent suspension and folding dual-gimbal; emulated STM32H723 MC02 mainboard, gimbal industrial camera, and 15° pitched MID-360 LiDAR.
 
+### Import a Custom Robot
+
+Drag a [robot ZIP](docs/robot-package-guide.md) into the solo setup or robot controls panel. Once in the arena, press `P` to take a seat and select the robot before the match starts. Import it again after reloading the page.
+
+Direct control and spectating use the body package, which includes the model, materials, physics, moving joints and sensor mounts. Add `local/` for MCU configuration and firmware. In multiplayer, each participant imports the same body under the same profile ID. The room never sends ZIP files or firmware to other players.
+
 ### Roadmap
 
-- **Custom Team Robot Asset Packages**: Custom team robot package import is **not yet supported**; a standardized workflow for custom mechanical models, physics parameters, sensor mounts, and firmware is planned next.
 - **Additional Official Robot Classes**: Expand built-in templates to Hero, Engineer, and additional MCU board families.
 - **Sim2Real Sensors & Autonomous Decision**: Advance 905 nm LiDAR reflectivity / optical camera calibration and end-to-end RL decision simulation support.
 
@@ -192,12 +197,14 @@ Each release also includes the static site in `SimMaster-Web-<version>.zip` and 
 #### Option 3: Browser + Standalone Local Engine
 
 1. Download `SimMaster-Engine-<version>-<platform>.zip` from [GitHub Releases][releases] and extract it to a writable folder.
-2. Open the [Web edition][web-demo], then run `.\SimMaster.Engine.exe` (Windows) or `./SimMaster.Engine` (Linux / macOS).
-3. Click **Connect local engine** on the Web main menu to enable MCU simulation, SWD debugging, and hardware ray tracing in your browser (see the [MCU & Sensors Guide](docs/mcu-and-sensors-guide.md) for offline assets and LAN pairing).
+2. Double-click `SimMaster.Engine.exe` on Windows, `SimMaster.Engine` on Linux or `SimMaster Engine.app` on macOS. It registers the current location and opens the [Web edition][web-demo]. Keep the extracted folder intact.
+3. Click **Connect local engine**. If the browser blocks the launch request after an idle shutdown, start the engine manually and retry detection.
+
+From a terminal, run `.\SimMaster.Engine.exe serve` on Windows or `./SimMaster.Engine serve` on Linux or macOS. Access defaults to loopback. See the [CLI guide](docs/engine-cli.md) and [MCU & Sensors Guide](docs/mcu-and-sensors-guide.md) for connection settings, offline assets and LAN pairing.
 
 #### Option 4: Run & Build from Source
 
-Prerequisites: **Node.js 22+** and **`pnpm` 9+** (add **C++20, CMake, Ninja, and Python 3** for native engine/renderer builds; see [Build Instructions](docs/specs/MCU-DESKTOP.md#开发机组装)).
+Web development requires **Node.js 22+** and **`pnpm` 9+**. Native engine and renderer builds also require **C++20, CMake, and Ninja**. Building QEMU from source requires its upstream toolchain. See [Build Instructions](docs/specs/MCU-DESKTOP.md#开发机组装).
 
 ```bash
 git clone https://github.com/njupt-robomasters/SimMaster.git
@@ -207,7 +214,7 @@ cd SimMaster
 ./SimMaster.sh ci web          # Run shared local/cloud CI checks (use build to package)
 ```
 
-> Run `.\SimMaster.ps1` / `./SimMaster.sh` without arguments for the interactive menu. For WSL2/Linux virtual sensor checks, run `python3 SimSensors.py`.
+> Run `.\SimMaster.ps1` or `./SimMaster.sh` to open the development menu. For sensor diagnostics, run `.\SimMaster.Engine.exe doctor` or `./SimMaster.Engine doctor` in the extracted folder. Add `--menu` for interactive checks.
 
 </details>
 
@@ -218,6 +225,7 @@ cd SimMaster
 | Guide | Overview |
 | :--- | :--- |
 | **[Architecture Map & Contracts](docs/ARCHITECTURE-MAP.md)** | Full-repo Markmap, [system topology & CI/PR workflows](docs/ARCHITECTURE-DIAGRAMS.md), [hard contracts](docs/specs/ARCHITECTURE-CONTRACT.md) & [RFCs](docs/rfcs/) |
+| **[Standalone engine CLI](docs/engine-cli.md)** | Launch, registration, ports, HTTP and WebSocket access, [headless simulation and rendering examples](examples/engine/) |
 | **[MCU & Algorithm Sensors Guide](docs/mcu-and-sensors-guide.md)** | Standalone engine, offline assets, LAN pairing, 1 kHz QEMU, OpenOCD SWD/GDB, virtual cameras/serial & MID-360 |
 | **[WebRTC Multiplayer Guide](docs/multiplayer-webrtc-guide.md)** | Account-free PKCS#8 identity, MQTT room discovery, direct connections to the host and Cloudflare Realtime TURN |
 | **[CAD Offline Pipeline](cad/README.md)** | Official 2027 STEP checksums, mesh tessellation & collision generation |

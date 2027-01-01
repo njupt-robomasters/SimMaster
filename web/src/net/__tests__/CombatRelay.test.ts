@@ -1,21 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { IdentityService } from '@/identity/IdentityService';
-import { WebLocalSession } from '@/sim/WebLocalSession';
-import { LocalEngineClient } from '../LocalEngineClient';
-import { MultiplayerSessionBridge } from '../MultiplayerSessionBridge';
 import { AmmoType, decodeEnvelope, encodeEnvelope, type RestingShotMsg } from '../ProtoCodec';
-import { UnifiedMultiplayerManager } from '../UnifiedMultiplayerManager';
+import type { UnifiedMultiplayerManager } from '../UnifiedMultiplayerManager';
 import { encodeRestingShotBatches } from '../multiplayer/CombatRelay';
-import { createRoomBus, flushBus, MemoryStorage } from './roomBus';
+import { combatRoom, now } from './combatRoom';
+import { flushBus } from './roomBus';
 
-const now = 1_800_000_000_000;
-const arena = 'rmuc2027_7v7';
-const code = '710253';
-const cleanup: (() => Promise<void>)[] = [];
-afterEach(async () => {
-  vi.restoreAllMocks();
-  await Promise.all(cleanup.splice(0).map(dispose => dispose()));
-});
+afterEach(() => { vi.restoreAllMocks(); });
 
 function watchChannel(mp: UnifiedMultiplayerManager) {
   return vi.spyOn(mp as unknown as {
@@ -24,45 +14,8 @@ function watchChannel(mp: UnifiedMultiplayerManager) {
 }
 
 async function room(viewers = 0) {
-  const bus = createRoomBus();
-  async function play(id: string, robotId: number) {
-    const identity = new IdentityService({ storage: new MemoryStorage() });
-    await identity.createIdentity(id);
-    const mp = new UnifiedMultiplayerManager({
-      identityService: identity, localEngineClient: new LocalEngineClient(),
-      network: bus, nowFn: () => now,
-    });
-    const session = new WebLocalSession({ enableWasmWorker: false });
-    const publish = vi.fn();
-    const bridge = new MultiplayerSessionBridge(mp, session, {
-      enableFallbackTimer: false, nowFn: () => now, onMatchSnapshotUpdated: publish,
-    });
-    cleanup.push(async () => { bridge.stop(); session.dispose(); await mp.dispose(); });
-    await session.startArena(arena, 'default_studio', 'wheel_leg', robotId);
-    bridge.start();
-    if (id === 'host') {
-      await mp.hostRoom({
-        roomCode: code, arenaId: arena, venueId: 'default_studio', roomName: 'Combat',
-        robotId, broadcastInLobby: false,
-      });
-    } else {
-      await mp.joinRoomByCode(code);
-      expect(mp.getSnapshot().members.find(m => m.uid === mp.getSelfPeerId())?.isVerifiedIdentity).toBe(true);
-      expect(mp.selectSeat(robotId, robotId ? 0 : 1, 'wheel_leg').ok).toBe(true);
-      await flushBus();
-      expect(host.mp.getSnapshot().members.find(m => m.uid === mp.getSelfPeerId())?.robotId).toBe(robotId);
-    }
-    return { mp, session, bridge, publish, uid: mp.getSelfPeerId() };
-  }
-  const host = await play('host', 3);
-  const pilot = await play('pilot', 103);
-  const observerUids: string[] = [];
-  for (let i = 0; i < viewers; ++i) observerUids.push((await play('viewer' + i, 0)).uid);
-  host.bridge.pumpNow(now, true);
-  host.publish.mockClear();
-  await flushBus();
-  const inject = (ch: 1 | 2, bytes: Uint8Array) => bus.inject(pilot.uid, host.uid, ch, bytes);
-  return { host, pilot, raw: watchChannel(host.mp), inject, observerUids };
+  const { host, pilot, inject, observers } = await combatRoom(viewers);
+  return { host, pilot, inject, raw: watchChannel(host.mp), observerUids: observers.map(peer => peer.uid) };
 }
 
 const position = { x: 1, y: 3, z: 0.125 };
@@ -166,7 +119,10 @@ describe('Combat publication and forwarding', () => {
   it('keeps both combat channels frozen during an outage and never broadcasts a denied burst', async () => {
     const { host, pilot, raw, inject } = await room(1);
     const freeze = vi.spyOn(host.mp, 'isMutationFrozen').mockReturnValue(true);
-    const fireShot = { shotId: 1, shooterId: 103, muzzlePos: position, muzzleVel: { x: 24, y: 0, z: 0 } };
+    const fireShot = {
+      mapId: 0, resetSequence: host.mp.getArenaEpoch(), shotId: 1, shooterId: 103,
+      muzzlePos: position, muzzleVel: { x: 24, y: 0, z: 0 },
+    };
     host.mp.sendCombatRelay(pilot.uid, { fireShot });
     expect(host.mp.sendRestingBatch({ contacts: [contact(1)] })).toBe(false);
     expect(raw).not.toHaveBeenCalled();
@@ -195,12 +151,16 @@ describe('Combat publication and forwarding', () => {
     const fire = vi.spyOn(session.getRefereeEngine(), 'tryFire');
     const hit = vi.spyOn(session, 'applyRemoteArmorHit');
     const tick = vi.spyOn(host.mp, 'publishAuthoritativeMatchTick');
+    const round = { mapId: 0, resetSequence: host.mp.getArenaEpoch() };
     for (let shotId = 1; shotId <= 6; ++shotId) {
       const muzzle = encodeEnvelope({ fireShot: {
-        shotId, shooterId: 103, muzzlePos: position, muzzleVel: { x: 24, y: 0, z: 0 },
+        ...round, shotId, shooterId: 103, muzzlePos: position, muzzleVel: { x: 24, y: 0, z: 0 },
         ammoType: AmmoType.AMMO_17MM,
       } });
-      const report = encodeEnvelope({ hitReport: { attackerId: 103, shotId, victimId: 3, impactSpeed: 24 } });
+      const report = encodeEnvelope({ hitReport: {
+        ...round, attackerId: 103, shotId, victimId: shotId <= 3 ? 3 : 10, armorId: (shotId - 1) % 3,
+        impactSpeed: 24, hitPosXMm: 55, hitPosYMm: 48,
+      } });
       for (const bytes of [muzzle, muzzle, report, report]) inject(2, bytes);
     }
     expect(fire).toHaveBeenCalledTimes(6);

@@ -37,6 +37,7 @@ interface Callbacks {
 
 interface Surface {
   id: RenderBackendId;
+  generation: number;
   canvas: HTMLCanvasElement;
   initial: boolean;
   cancel: AbortController;
@@ -73,6 +74,7 @@ export class ViewportHandoff {
   private disposed = false;
   private failures = 0;
   private stableFrames = 0;
+  private generation = 0;
   private rememberedView = '';
   private readonly retired = new Map<() => void, () => void>();
 
@@ -95,8 +97,13 @@ export class ViewportHandoff {
     }
     const canvas = initialCanvas ?? this.callbacks.layers?.create(id) ?? document.createElement('canvas');
     const surface: Surface = {
-      id, canvas, initial: !this.started, cancel: new AbortController(), presented: false, percent: 0,
+      id, canvas, generation: ++this.generation, initial: !this.started,
+      cancel: new AbortController(), presented: false, percent: 0,
     };
+    offlineLogger.info('RENDER', 'Backend requested', {
+      from: this.front?.id, to: id, generation: surface.generation,
+      reason: this.failures && !this.front ? 'recovery' : force ? 'rebuild' : surface.initial ? 'startup' : 'switch',
+    });
     this.candidate = surface;
     if (!surface.initial || id === 'render-shm') this.expectFirstFrame(surface);
     this.report(surface, this.failures && !this.front ? 'recover' : 'init', 5);
@@ -206,7 +213,9 @@ export class ViewportHandoff {
     if (surface.id !== 'three-webgl2') store.dismissToastByKey('gpu:recovery');
     offlineLogger.samples.beginBackend(stats.backendBadge);
     offlineLogger.updateEnvironment({ renderBackend: stats.backendBadge, gpuName: stats.gpuName });
-    offlineLogger.info('RENDER', `Presented ${stats.backendBadge} (${stats.gpuName})`);
+    offlineLogger.info('RENDER', `Presented ${stats.backendBadge} (${stats.gpuName})`, {
+      backend: surface.id, generation: surface.generation, gpuName: stats.gpuName,
+    });
   }
 
   draw(frame: RenderFrameState): void {
@@ -313,7 +322,10 @@ export class ViewportHandoff {
     const detail = error instanceof Error ? error.message : String(error);
     const reason = surface.id === 'render-shm' && missingVulkan.test(detail)
       ? BUILTIN_FALLBACK_DICTIONARIES[language]['gpu.vulkanUnavailable'] : '';
-    offlineLogger.warn('RENDER', `${surface.id} failed: ${String(error)}`);
+    offlineLogger.warn('RENDER', `${surface.id} failed: ${String(error)}`, {
+      backend: surface.id, generation: surface.generation, presented: surface.presented,
+      reason: detail, stack: error instanceof Error ? error.stack : undefined,
+    });
     if (surface === this.candidate) this.cancelCandidate();
     else if (surface === this.front) this.invalidate(surface);
     else return;
@@ -321,6 +333,9 @@ export class ViewportHandoff {
     if (this.front?.backend?.isSuperseded?.()) this.invalidate(this.front);
     if (this.front) {
       const working = this.front.id;
+      offlineLogger.info('RENDER', 'Kept previous backend', {
+        from: surface.id, to: working, generation: surface.generation, reason: detail,
+      });
       this.callbacks.progress?.(null);
       const label = en && working === 'render-shm' ? 'Ray tracing' : labels[working];
       const notice = en ? `${reason || 'Switch failed.'} Kept ${label}.` : `${reason || '切换失败'}，已保留 ${label}`;
@@ -334,6 +349,9 @@ export class ViewportHandoff {
     const retrySame = surface.presented && this.failures === 1 && surface.id !== 'render-shm';
     if (retrySame || (surface.id !== 'three-webgl2' && this.failures <= 2)) {
       const next = retrySame ? surface.id : 'three-webgl2';
+      offlineLogger.info('RENDER', retrySame ? 'Backend recovery' : 'Backend fallback', {
+        from: surface.id, to: next, generation: surface.generation, reason: detail,
+      });
       if (next !== surface.id) {
         this.fallbackTarget = next;
         const prefix = reason ? reason + (en ? ' ' : '，') : '';

@@ -3,7 +3,7 @@
 
 namespace sm {
 struct Supply {
-    bool chassis = true, gimbal = true, shooter = true, trip = false, coast = false;
+    bool chassis = true, gimbal = true, shooter = true, trip = false, coast = false, dead = false;
     double limit = 60;
 };
 struct Tuning {
@@ -43,7 +43,7 @@ struct Motor {
 class PowerBus {
     struct Capacitor;
     std::unique_ptr<Capacitor> cap;
-    double excess = 0, uncovered = 0, supply = 0, amps = 0, watts = 0;
+    double excess = 0, supply = 0, amps = 0, watts = 0;
     unsigned intervals = 0;
     bool connected = false;
 public:

@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { buildMatchTickFromSnapshot } from '@/net/MultiplayerSessionBridge';
 import { decodeEnvelope, encodeEnvelope } from '@/net/ProtoCodec';
+import { createIdleAutoAimTelemetry } from '../autoaim/WebSimpleAutoAim';
+import { projectMatchTick } from '../session/matchProjection';
+import { assembleWebMatchSnapshot } from '../sessionFrameAssembler';
 import {
   MATCH_STAGE, RefereeBuffKind, RefereeBuffSource, RefereeEngine2027,
 } from '../referee';
@@ -14,6 +17,32 @@ function project(referee: RefereeEngine2027, path: 'Ch1' | 'Ch3') {
 const supply = new Map([[7, { x: 12, y: 5.5, z: 0 }]]);
 
 describe.each(['Ch1', 'Ch3'] as const)('%s referee handover', (path) => {
+  it('keeps physical departure, active grace and the visible countdown distinct across handover', () => {
+    const host = new RefereeEngine2027('rmuc2027_7v7');
+    host.skipToStage(MATCH_STAGE.InProgress);
+    host.updateField(new Map([[3, { x: 11, y: 0, z: 0.24 }]]));
+    host.updateField(new Map([[3, { x: 5.23, y: 0, z: 0.24 }]]));
+    host.advance(0.05);
+    const wire = project(host, path);
+    expect(wire.robotBuffs?.find(b => b.robotId === 3 &&
+      b.sourceCode === RefereeBuffSource.BaseTerritory)?.sustainedActive).toBe(true);
+    const deputy = new RefereeEngine2027(host.arenaId);
+    deputy.hydrateFromMatchTick(wire);
+    const base = assembleWebMatchSnapshot(deputy.getSnapshot(), createIdleAutoAimTelemetry(), 3, null);
+    const hud = projectMatchTick(base, wire, 3).robots.find(r => r.robotId === 3)!;
+    expect(hud.rfidMask1 & (1 << 2)).toBe(0);
+    expect((hud.activeZoneMask ?? 0) & (1 << 2)).toBe(1 << 2);
+    const defense = hud.buffs.find(b => b.sourceCode === RefereeBuffSource.BaseTerritory);
+    expect(defense?.isSustainedActive).toBe(false);
+    expect(defense?.remainingSeconds).toBeCloseTo(1.95, 8);
+    for (const ref of [host, deputy]) {
+      ref.advance(1.94);
+      expect(ref.applyRobotDamage(103, 3, 20)).toBe(10);
+      ref.advance(0.01);
+      expect(ref.applyRobotDamage(103, 3, 20)).toBe(20);
+    }
+  });
+
   it('credits only unclaimed supply minutes to a returning sentry', () => {
     const host = new RefereeEngine2027('rmuc2027_7v7');
     host.skipToStage(MATCH_STAGE.InProgress);

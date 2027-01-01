@@ -181,6 +181,12 @@ describe('SettlementOverlay native 1:1 close & reset UX parity', () => {
     const resetBtn = overlay!.querySelector<HTMLButtonElement>('[data-settlement-reset-btn]');
     expect(resetBtn).not.toBeNull();
     expect(resetBtn!.textContent).toContain('重置比赛');
+    const scroll = overlay!.querySelector<HTMLElement>('[data-settlement-scroll]')!;
+    expect(scroll.classList.contains('overflow-y-auto')).toBe(true);
+    expect(scroll.querySelector('[data-settlement-metric="damage"]')).not.toBeNull();
+    expect(scroll.contains(resetBtn)).toBe(false);
+    expect(resetBtn!.parentElement!.classList.contains('shrink-0')).toBe(true);
+    expect(scroll.textContent).not.toMatch(/\d+中/);
     expect(overlay!.querySelector('[data-settlement-wait-host]')).toBeNull();
 
     act(() => {
@@ -210,6 +216,7 @@ describe('SettlementOverlay native 1:1 close & reset UX parity', () => {
     const waitHint = overlay!.querySelector<HTMLElement>('[data-settlement-wait-host]');
     expect(waitHint).not.toBeNull();
     expect(waitHint!.textContent).toContain('等待房主重置比赛');
+    expect(waitHint!.closest('[data-settlement-scroll]')).toBeNull();
     expect(overlay!.querySelector('[data-settlement-esc-hint]')?.textContent).toContain('按下 ESC 关闭该面板');
     expect(onRematch).not.toHaveBeenCalled();
   });

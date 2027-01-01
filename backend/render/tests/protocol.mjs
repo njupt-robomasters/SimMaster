@@ -29,7 +29,7 @@ listener.listen(0, '127.0.0.1');
 await once(listener, 'listening');
 const reader = new NativeSharedFramebufferReader();
 const child = spawn(executable, [
-  '--host-port', String(listener.address().port), '--headless', '--mute-audio', '--no-activate',
+  '--host-port', String(listener.address().port), '--headless=new', '--mute-audio', '--no-activate',
   '--assets-dir', assets, '--log-dir', out, '--cache-dir', out, '--config-dir', out,
   ...(process.argv.includes('--software') ? ['--allow-software-adapter'] : []),
 ], { env: { ...process.env, SIMMASTER_RENDER_NONCE: nonce }, windowsHide: true, stdio: ['pipe', 'inherit', 'inherit'] });

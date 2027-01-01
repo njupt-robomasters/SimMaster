@@ -20,7 +20,7 @@ for (const target of targets(settings)) {
   const polledIndex = timers.findIndex(t => t.name === 'tim8');
   assert.ok(polledIndex >= 0);
   const fullRate = 'tim5';
-  const file = path.join(assets, 'robots', scenario.profile, 'ecu.json');
+  const file = path.join(assets, 'robots', scenario.profile, 'local', 'ecu.json');
   const ecu = readJson(file);
   for (const peer of ecu.boards) peer.highFreqTimerWhitelist = [fullRate];
   writeJson(file, ecu);

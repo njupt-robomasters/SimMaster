@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { MatchStage } from '@/contracts';
 import {
   bindMultiplayerStoreSync,
@@ -20,7 +20,7 @@ import {
 } from '@/ui/common/ToastStack';
 
 const RAW_SLUG_RE =
-  /\b(set[_-]|adjust[_-]|edit[_-]|wheel_leg|tunnel_sentry|rmuc2027|rmul2027|outpost|force_login|teleport_spawn|reset_robot|yellow-card|red-card|revive-all|eject-all|both-yellow)\b/i;
+  /\b(set[_-]|adjust[_-]|edit[_-]|wheel_leg|tunnel_sentry|rmuc2027|rmul2027|outpost|force_login|teleport_spawn|reset_robot|yellow-card|red-card|revive-all|eject-all|yellow-both)\b/i;
 
 describe('formatRefereeNotice — Concrete Referee Under-Gold Notices', () => {
   it('formats all robot adjustment commands with exact target robot name and adjusted value (ZH & EN)', () => {
@@ -45,13 +45,13 @@ describe('formatRefereeNotice — Concrete Referee Under-Gold Notices', () => {
       { args: ['set-robot-level', 1, 10], expected: '裁判指令：红 1 重装 等级已调至 Lv.10（血量回满）', kind: 'info', dedupeKey: 'referee:level:1' },
       { args: ['yellow-card', 3, undefined], expected: '裁判指令：红 3 步兵 已判罚黄牌', kind: 'warning', dedupeKey: 'referee:card:3' },
       { args: ['red-card', 3, undefined], expected: '裁判指令：红 3 步兵 已红牌罚下', kind: 'warning', dedupeKey: 'referee:card:3' },
-      { args: ['eject-robot', 104, undefined], expected: '裁判指令：蓝 4 步兵 已红牌罚下', kind: 'warning', dedupeKey: 'referee:card:104' },
+      { args: ['red-card', 104, undefined], expected: '裁判指令：蓝 4 步兵 已红牌罚下', kind: 'warning', dedupeKey: 'referee:card:104' },
       { args: ['revive', 3, undefined], expected: '裁判指令：已复活 红 3 步兵', kind: 'success', dedupeKey: 'referee:revive:3' },
-      { args: ['revive-robot', 103, undefined], expected: '裁判指令：已复活 蓝 3 步兵', kind: 'success', dedupeKey: 'referee:revive:103' },
+      { args: ['revive', 103, undefined], expected: '裁判指令：已复活 蓝 3 步兵', kind: 'success', dedupeKey: 'referee:revive:103' },
       { args: ['reset_robot', 3, undefined], expected: '裁判指令：已重置 红 3 步兵', kind: 'info', dedupeKey: 'referee:reset:3' },
       { args: ['force_login_robot', 3, undefined], expected: '裁判指令：已强制上线 红 3 步兵', kind: 'success', dedupeKey: 'referee:login:3' },
       { args: ['teleport_spawn', 3, undefined], expected: '裁判指令：红 3 步兵 已回出生点', kind: 'info', dedupeKey: 'referee:spawn:3' },
-      { args: ['return-spawn', 103, undefined], expected: '裁判指令：蓝 3 步兵 已回出生点', kind: 'info', dedupeKey: 'referee:spawn:103' },
+      { args: ['teleport-spawn', 103, undefined], expected: '裁判指令：蓝 3 步兵 已回出生点', kind: 'info', dedupeKey: 'referee:spawn:103' },
     ];
 
     for (const c of zhCases) {
@@ -89,29 +89,29 @@ describe('formatRefereeNotice — Concrete Referee Under-Gold Notices', () => {
 
   it('formats all team, field inline edit, and match flow commands without vague copy or raw slugs', () => {
     const cases: Array<[string, number | undefined, number | undefined, string, string]> = [
-      ['edit-red-base-hp', undefined, 5000, '裁判指令：红方基地血量已调至 5000', 'referee:base-hp:red'],
+      ['set-red-base-hp', undefined, 5000, '裁判指令：红方基地血量已调至 5000', 'referee:base-hp:red'],
       ['set-blue-base-hp', undefined, 3200, '裁判指令：蓝方基地血量已调至 3200', 'referee:base-hp:blue'],
-      ['edit-red-outpost-hp', undefined, 750, '裁判指令：红方前哨站血量已调至 750', 'referee:outpost-hp:red'],
+      ['set-red-outpost-hp', undefined, 750, '裁判指令：红方前哨站血量已调至 750', 'referee:outpost-hp:red'],
       ['set-blue-outpost-hp', undefined, 500, '裁判指令：蓝方前哨站血量已调至 500', 'referee:outpost-hp:blue'],
-      ['edit-red-gold', undefined, 600, '裁判指令：红方金币已调至 600', 'referee:gold:red'],
-      ['edit-blue-gold', undefined, 450, '裁判指令：蓝方金币已调至 450', 'referee:gold:blue'],
-      ['edit-match-time', undefined, 180, '裁判指令：比赛剩余时间已调至 3:00', 'referee:match-time'],
+      ['set-red-gold', undefined, 600, '裁判指令：红方金币已调至 600', 'referee:gold:red'],
+      ['set-blue-gold', undefined, 450, '裁判指令：蓝方金币已调至 450', 'referee:gold:blue'],
+      ['set-match-time', undefined, 180, '裁判指令：比赛剩余时间已调至 3:00', 'referee:match-time'],
       ['set-match-time', undefined, 65, '裁判指令：比赛剩余时间已调至 1:05', 'referee:match-time'],
-      ['edit-red-control', undefined, 50, '裁判指令：红方控制度已调至 50', 'referee:control:red'],
-      ['edit-blue-control', undefined, 120, '裁判指令：蓝方控制度已调至 120', 'referee:control:blue'],
+      ['set-red-control', undefined, 50, '裁判指令：红方控制度已调至 50', 'referee:control:red'],
+      ['set-blue-control', undefined, 120, '裁判指令：蓝方控制度已调至 120', 'referee:control:blue'],
       ['set-red-score', undefined, 2, '裁判指令：红方胜场已调至 2', 'referee:score:red'],
       ['set-rounds', 2, 3, '裁判指令：比赛局数已调至 第 2/3 局', 'referee:rounds'],
-      ['start-prep', undefined, undefined, '裁判指令：已进入准备阶段', 'referee:match-stage'],
+      ['start', undefined, undefined, '裁判指令：已进入准备阶段', 'referee:match-stage'],
       ['self-check', undefined, undefined, '裁判指令：已进入 15 秒自检阶段', 'referee:match-stage'],
       ['countdown-5s', undefined, undefined, '裁判指令：已进入 5 秒倒计时', 'referee:match-stage'],
       ['skip-to-match', undefined, undefined, '裁判指令：已直接开始比赛', 'referee:match-stage'],
       ['pause', undefined, undefined, '裁判指令：已暂停比赛', 'referee:match-stage'],
       ['resume', undefined, undefined, '裁判指令：已恢复比赛', 'referee:match-stage'],
       ['reset', undefined, undefined, '裁判指令：已重置比赛', 'referee:match-stage'],
-      ['verdict', undefined, 2, '裁判指令：已判定红方负', 'referee:match-stage'],
-      ['verdict', undefined, 1, '裁判指令：已判定蓝方负', 'referee:match-stage'],
+      ['abort', undefined, 2, '裁判指令：已判定红方负', 'referee:match-stage'],
+      ['abort', undefined, 1, '裁判指令：已判定蓝方负', 'referee:match-stage'],
       ['abort', undefined, 0, '裁判指令：已中止比赛', 'referee:match-stage'],
-      ['both-yellow', undefined, undefined, '裁判指令：已向双方判罚黄牌', 'referee:batch-penalty'],
+      ['yellow-both', undefined, undefined, '裁判指令：已向双方判罚黄牌', 'referee:batch-penalty'],
       ['revive-all', undefined, undefined, '裁判指令：已复活全部战车', 'referee:batch-penalty'],
       ['eject-all', undefined, undefined, '裁判指令：已罚下全部战车', 'referee:batch-penalty'],
       ['set-base-shield', 1, 1, '裁判指令：红方基地护盾已开启', 'referee:base-shield:red'],
@@ -128,9 +128,15 @@ describe('formatRefereeNotice — Concrete Referee Under-Gold Notices', () => {
       expect(res!.message).not.toMatch(RAW_SLUG_RE);
       expect(res!.message).not.toMatch(/[A-Za-z]{4,}/);
     }
+  });
 
-    // Unrecognized command returns null rather than vague fallback or raw slug
-    expect(formatRefereeNotice('unknown-bogus-slug', 3, 10)).toBeNull();
+  it('never announces a referee command that neither the simulator nor the room accepts', () => {
+    for (const action of [
+      'unknown-bogus-slug', 'eject-robot', 'revive-robot', 'both-yellow', 'return-spawn',
+      'start-prep', 'verdict', 'edit-match-time', 'edit-red-base-hp', 'edit-blue-gold',
+    ]) {
+      expect(formatRefereeNotice(action, 3, 10), action).toBeNull();
+    }
   });
 });
 
@@ -148,13 +154,13 @@ describe('Strict 4-level semantic color policy across toasts & notices', () => {
       formatRefereeNotice('set-heat-limit', 3, 300),
       formatRefereeNotice('set-cooling-rate', 3, 60),
       formatRefereeNotice('set-robot-level', 3, 4),
-      formatRefereeNotice('edit-red-base-hp', undefined, 5000),
-      formatRefereeNotice('edit-red-outpost-hp', undefined, 500),
-      formatRefereeNotice('edit-red-gold', undefined, 600),
-      formatRefereeNotice('edit-red-control', undefined, 50),
+      formatRefereeNotice('set-red-base-hp', undefined, 5000),
+      formatRefereeNotice('set-red-outpost-hp', undefined, 500),
+      formatRefereeNotice('set-red-gold', undefined, 600),
+      formatRefereeNotice('set-red-control', undefined, 50),
       formatRefereeNotice('set-red-score', undefined, 1),
       formatRefereeNotice('reset-robot', 3),
-      formatRefereeNotice('return-spawn', 3),
+      formatRefereeNotice('teleport-spawn', 3),
     ];
 
     for (const notice of redTeamNotices) {
@@ -210,11 +216,10 @@ describe('Strict 4-level semantic color policy across toasts & notices', () => {
     const warningNotices = [
       formatRefereeNotice('yellow-card', 3),
       formatRefereeNotice('red-card', 3),
-      formatRefereeNotice('eject-robot', 103),
-      formatRefereeNotice('both-yellow'),
+      formatRefereeNotice('yellow-both'),
       formatRefereeNotice('eject-all'),
       formatRefereeNotice('pause'),
-      formatRefereeNotice('verdict', undefined, 2),
+      formatRefereeNotice('abort', undefined, 2),
       formatRefereeNotice('abort', undefined, 0),
       formatRefereeNotice('destroy-outpost', 1),
       formatRefereeNotice('overpower', 3),
@@ -293,6 +298,7 @@ describe('pushToast dedupeKey coalescing & RuntimeCommandRegistrar referee integ
       initialArenaId: 'rmuc2027_7v7',
       initialRobotId: 3,
     });
+    onTestFinished(() => session.dispose());
     await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3, 1);
 
     let mpSnap = {
@@ -301,7 +307,7 @@ describe('pushToast dedupeKey coalescing & RuntimeCommandRegistrar referee integ
       isHost: false,
       rules: useAppStore.getState().lobbyRules,
     };
-    const sendRefereeCommandIntent = vi.fn();
+    const sendRefereeCommandIntent = vi.fn(() => true);
 
     registerRuntimeCommands({
       session,
@@ -339,7 +345,7 @@ describe('pushToast dedupeKey coalescing & RuntimeCommandRegistrar referee integ
 
     // 3. Scoreboard inline edit emits single exact Blue info toast (zero duplicate, never Red for Red team)
     useAppStore.getState().clearToasts();
-    (cmds.editScoreboardField as unknown as (t: string, v: number) => void)?.('red-gold', 600);
+    cmds.editScoreboardField?.('red-gold', 600);
     toasts = useAppStore.getState().toastNotifications;
     expect(toasts).toHaveLength(1);
     expect(toasts[0].kind).toBe('info');
@@ -361,6 +367,10 @@ describe('pushToast dedupeKey coalescing & RuntimeCommandRegistrar referee integ
     // (`skip-to-match` resets 7V7 starting gold to official 800, so +150 -> 950)
     useAppStore.getState().clearToasts();
     mpSnap = { ...mpSnap, roomCode: '123456', status: 'connected', isHost: false };
+    sendRefereeCommandIntent.mockReturnValueOnce(false);
+    cmds.applyRefereeCommand?.('red-card', 103);
+    expect(sendRefereeCommandIntent).toHaveBeenCalledWith('red-card', 103, undefined);
+    expect(useAppStore.getState().toastNotifications).toHaveLength(0);
     cmds.applyRefereeCommand?.('set_power_limit', 103, 65);
     cmds.applyRefereeCommand?.('add-gold', 1, 150);
     expect(sendRefereeCommandIntent).toHaveBeenCalledWith('set_power_limit', 103, 65);
@@ -380,8 +390,6 @@ describe('pushToast dedupeKey coalescing & RuntimeCommandRegistrar referee integ
       'Referee: Red 3 Infantry HP set to 180',
     );
     expect(useAppStore.getState().toastNotifications[0]?.kind).toBe('info');
-
-    session.dispose();
   });
 
   it('notifies remaining members when an online participant voluntarily leaves, without duplicating offline eviction', () => {

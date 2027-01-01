@@ -1,0 +1,156 @@
+.htc-editor {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: linear-gradient(#08121deb, #0a1d31bc 42%, #061321d1);
+  overscroll-behavior: none;
+}
+
+.htc-editor .htc-stage {
+  background-image:
+    linear-gradient(90deg, #80b8ec11 1px, transparent 1px),
+    linear-gradient(#80b8ec11 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+.htc-toolbar,
+.htc-presets,
+.htc-tuning-title,
+.htc-hint {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.htc-toolbar {
+  height: 52px;
+  margin: 0 8px;
+}
+
+.htc-presets {
+  gap: 1px;
+  margin-right: auto;
+  border-radius: 7px;
+  overflow: hidden;
+}
+
+.htc-toolbar button,
+.htc-tuning button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 clamp(8px, 1.6vw, 16px);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: #ddeefa;
+  border-radius: 7px;
+  background: #142a41;
+  box-shadow: inset 0 0 0 1px #779bbb57;
+}
+
+.htc-toolbar .htc-presets button { border-radius: 0; }
+.htc-toolbar button[data-action=cancel] { padding: 0; }
+.htc-toolbar button[aria-pressed=true],
+.htc-toolbar button:active,
+.htc-tuning button:active {
+  color: #bcf2ff;
+  background: #115976;
+  box-shadow: inset 0 0 0 1px #8ce6ff82;
+}
+
+.htc-toolbar button[data-action=done] {
+  background: #81ddff;
+  color: #081b2a;
+}
+
+.htc-editor .htc-widget { cursor: grab; }
+.htc-editor .htc-widget:active { cursor: grabbing; }
+.htc-editor .htc-widget[data-selected=true] {
+  outline: 2px solid #78e4ff;
+  outline-offset: 2px;
+}
+
+.htc-editor .htc-widget[data-visible=false] {
+  border: 2px dashed #c6e0fa;
+}
+
+.htc-editor .htc-aim {
+  border: 1px dashed #83d6f6a6;
+  color: #bce9ff;
+  background: #43c3ff12;
+}
+
+.htc-editor .htc-fire .htc-caption {
+  position: absolute;
+  top: calc(100% + 3px);
+}
+
+.htc-tuning {
+  position: absolute;
+  z-index: 1;
+  width: min(278px, 47%);
+  top: 56px;
+  max-height: calc(100% - 60px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: #091b2df7;
+  border: 1px solid #719ab590;
+  box-shadow: 0 4px 24px #0006;
+}
+
+.htc-tuning[data-side=left] { left: 8px; }
+.htc-tuning[data-side=right] { right: 8px; }
+.htc-tuning-title {
+  justify-content: space-between;
+  padding-bottom: 6px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid #8abfe629;
+  font-size: 14px;
+}
+
+.htc-adjust {
+  display: grid;
+  grid-template-columns: 58px minmax(0, 1fr) 38px;
+  gap: 8px;
+  align-items: center;
+  min-height: 44px;
+  color: #d2e7f7;
+  font-size: 12px;
+}
+
+.htc-adjust input {
+  width: 100%;
+  height: 44px;
+  accent-color: #6fd8ff;
+  touch-action: none;
+}
+
+.htc-adjust output {
+  color: #8ee5ff;
+  text-align: right;
+}
+
+.htc-hint {
+  position: absolute;
+  bottom: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 6px 12px;
+  background: #081929bb;
+  border-radius: 6px;
+  font-size: 12px;
+  color: #c7e5ff;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+@media (max-width: 540px) {
+  .htc-toolbar button:not([data-action=cancel]) svg { display: none; }
+  .htc-toolbar button { font-size: 12px; padding-inline: 6px; }
+}

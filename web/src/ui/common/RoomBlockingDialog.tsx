@@ -11,6 +11,7 @@ import { ToastStack } from './ToastStack';
 type Reason = RoomConnectionNotice['reason'];
 
 const reasonLabels: Record<Reason, string> = {
+  handover: 'web.recovery.handover',
   signal: 'web.recovery.signal',
   host: 'web.recovery.host',
   replaced: 'web.recovery.replaced',

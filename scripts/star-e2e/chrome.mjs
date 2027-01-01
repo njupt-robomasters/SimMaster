@@ -13,7 +13,7 @@ const executable = [
 ].find(file => file && existsSync(file));
 
 /** Independent Chrome per player. DevTools uses pipes, with a separate target for each tab. */
-export function launch(dir, player, errors) {
+export function launch(dir, player, errors, { phone = false } = {}) {
   if (!executable) throw Error('Chrome not found. Set CHROME_BIN.');
   const profile = mkdtempSync(join(dir, player + '-profile-'));
   const args = [
@@ -114,7 +114,11 @@ export function launch(dir, player, errors) {
       labels.set(sessionId, name);
       const command = (method, params = {}) => send(method, params, sessionId);
       for (const domain of ['Runtime', 'Page', 'Network']) await command(domain + '.enable');
-      await command('Emulation.setDeviceMetricsOverride', { width: 1366, height: 768, deviceScaleFactor: 1, mobile: false });
+      await command('Emulation.setDeviceMetricsOverride', phone ? {
+        width: 844, height: 390, deviceScaleFactor: 2, mobile: true,
+        screenWidth: 844, screenHeight: 390, screenOrientation: { type: 'landscapePrimary', angle: 90 },
+      } : { width: 1366, height: 768, deviceScaleFactor: 1, mobile: false });
+      if (phone) await command('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
       await command('Emulation.setLocaleOverride', { locale: 'zh-CN' });
       await command('Emulation.setFocusEmulationEnabled', { enabled: true });
       const evaluate = async expression => {
@@ -162,8 +166,9 @@ export function launch(dir, player, errors) {
           await until(`document.querySelector(${JSON.stringify(selector)}).value === ${JSON.stringify(text)}`);
         },
         async key(code, pressed) {
-          const key = code === 'ShiftLeft' ? 'Shift' : code === 'Escape' ? code : code.slice(-1).toLowerCase();
-          const windowsVirtualKeyCode = { ShiftLeft: 16, Escape: 27 }[code] ?? code.slice(-1).charCodeAt(0);
+          const key = code === 'ShiftLeft' ? 'Shift' :
+            ['Escape', 'Enter', 'F1', 'Tab'].includes(code) ? code : code.slice(-1).toLowerCase();
+          const windowsVirtualKeyCode = { ShiftLeft: 16, Escape: 27, F1: 112, Enter: 13, Tab: 9 }[code] ?? code.slice(-1).charCodeAt(0);
           for (const down of pressed === undefined ? [true, false] : [pressed]) {
             await command('Input.dispatchKeyEvent', { type: down ? 'rawKeyDown' : 'keyUp', key, code, windowsVirtualKeyCode });
           }

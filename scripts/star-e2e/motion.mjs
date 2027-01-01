@@ -82,15 +82,37 @@ async function duel(ctx) {
   const [owner, guest] = ctx.players;
   // Repeat the single-shot regression fixture in real MuJoCo workers. Only placement and
   // dispersion are initial conditions. Both clients run production aim, ballistics and hit logic.
-  for (const [p,id,x,yaw] of [[owner,3,-6,0],[guest,103,-3.8,Math.PI]]) {
+  // Keep the 2.2 m separation on open ground. The blue highland retaining wall
+  // can lift the shooter onto the ledge before the first aim request.
+  const y = -2.4;
+  const placements = [[owner, 3, -7.8, 0], [guest, 103, -5.6, Math.PI]];
+  for (const [p,id,x,yaw] of placements) {
     await p.eval(`session.setRobotParameters({dispersionDistanceM:0,projectileSpeedRangeMps:0,
       autoAimMode:'enemy',directControlFireRateHz:2});
-      session.getPhysicsBridge().placeRobotAtSpawn(${id},{position:{x:${x},y:-3,z:0},yawRad:${yaw}});
+      session.getPhysicsBridge().placeRobotAtSpawn(${id},{position:{x:${x},y:${y},z:0},yawRad:${yaw}});
       session.getPhysicsBridge().setGimbalAngles(${id},${yaw},0)`);
   }
   await wait(2900); // Let the base defense buff expire.
+  const settled = await Promise.all(ctx.players.map(async p => ({
+    viewer: p.name,
+    poses: await p.eval('robots().filter(r => [3,103].includes(r.robotId)).map(r => ({id:r.robotId, ...r.position}))'),
+  })));
+  ctx.record('duelSpawn', settled);
+  for (const { viewer, poses } of settled) {
+    for (const [,id,x] of placements) {
+      const pose = poses.find(r => r.id === id);
+      assert.ok(pose && Math.hypot(pose.x-x, pose.y-y) < 0.05,
+        `${viewer}: robot ${id} moved off the duel mark before aiming`);
+    }
+    assert.ok(Math.abs(poses[0].z - poses[1].z) < 0.05, viewer + ': duel robots on different levels');
+  }
   await guest.eval('session.setAutoAimToggle(true)');
-  await guest.until('session.getAutoAimTelemetry().lockedTargetId === 3', 4000);
+  // Acquiring a target precedes gimbal alignment and ballistic permission.
+  const onTarget = `(() => {
+    const aim = session.getAutoAimTelemetry();
+    return aim.lockedTargetId === 3 && aim.firePermitted;
+  })()`;
+  await guest.until(onTarget, 4000);
   const hp = await owner.eval('robot(3).hp');
   const sent = await guest.eval('probe.shots');
   const echoes = await guest.eval('probe.fireReports');
@@ -102,7 +124,10 @@ async function duel(ctx) {
   // One press may acquire pointer capture. Only try another when no shot has been emitted.
   await clickFire(guest, 150);
   await wait(120);
-  if (await guest.eval('probe.shots') === sent) await clickFire(guest, 150);
+  if (await guest.eval('probe.shots') === sent) {
+    await guest.until(onTarget, 4000);
+    await clickFire(guest, 150);
+  }
   await guest.eval('session.setAutoAimToggle(false)');
   await guest.until('probe.shots === ' + (sent+1));
   await owner.until('probe.fireReports === ' + (received+1));

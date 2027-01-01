@@ -1,5 +1,6 @@
 import type { QuatTuple, Vec3Tuple } from '@/contracts';
-import { clamp, mulQuat, normalizeQuat, quatFromAxisAngle, wrapAngleRad, yawFromQuat } from '@/sim/math3d';
+import { clamp, distanceSqVec3, mulQuat, normalizeQuat, quatFromAxisAngle, wrapAngleRad, yawFromQuat } from '@/sim/math3d';
+import { MAX_LINEAR_SPEED_MPS } from '@/sim/physics/mujocoWorkerTypes';
 import { HOST_LOST_MS } from './netConstants';
 import { interpolatePosition, type RemoteMotionConstraint } from './sync/RemoteMotion';
 import {
@@ -24,6 +25,9 @@ export const MAX_JOINT_INTERVAL_MS = 180;
 export const DEFAULT_STALE_THRESHOLD_MS = HOST_LOST_MS / 3;
 
 const Z_AXIS: Vec3Tuple = { x: 0, y: 0, z: 1 };
+// Beyond a full interpolation and prediction window at the physics speed limit,
+// blending would sweep a solid collision proxy through unrelated robots.
+const MAX_BLEND_DISTANCE_SQ = (MAX_LINEAR_SPEED_MPS * (MAX_POSE_INTERVAL_MS + MAX_REMOTE_EXTRAPOLATION_MS) / 1000) ** 2;
 
 export interface RobotJointLayoutSpec {
   profileId: string;
@@ -392,6 +396,26 @@ export function formatTrackPose(
     isStale: ageMs > staleThresholdMs,
     peerId: track.peerId,
   };
+}
+
+export function advanceTrackPose(
+  track: RobotTrackState, pose: PackedRobotPose, displayed: NormalizedRemoteRobotPose, receivedMs: number,
+): void {
+  const deltaMs = receivedMs - track.poseReceivedMs;
+  track.hasPrevPose = distanceSqVec3(displayed.position, pose.position) <= MAX_BLEND_DISTANCE_SQ;
+  track.prevPose = track.hasPrevPose
+    ? { ...track.currPose, position: displayed.position, orientation: displayed.orientation }
+    : pose;
+  track.currPose = pose;
+  track.poseReceivedMs = receivedMs;
+  if (!track.hasPrevPose) {
+    track.recoveryUntilMs = undefined;
+    track.poseIntervalMs = DEFAULT_POSE_INTERVAL_MS;
+  } else if (deltaMs > 1) {
+    if (deltaMs > POSE_GAP_MS) track.recoveryUntilMs = receivedMs + clamp(deltaMs, 80, MAX_POSE_INTERVAL_MS);
+    const remaining = (track.recoveryUntilMs ?? 0) - receivedMs;
+    track.poseIntervalMs = clamp(Math.max(deltaMs, remaining), MIN_POSE_INTERVAL_MS, MAX_POSE_INTERVAL_MS);
+  }
 }
 
 export function sampleTrackPose(

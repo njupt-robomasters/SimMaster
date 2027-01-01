@@ -560,13 +560,11 @@ describe('Official Buff formatting, 3V3 Control Zones, Settlement & Roster helpe
     expect(computeImmediateRespawnCost(60, 3)).toBe(140);
     expect(computeImmediateRespawnCost(125, 5)).toBe(340);
 
-    const quota = computeAmmoQuotaStatus(
-      [makeRobot({ ammoRemaining: 100, ammoReserve: 150 }), makeRobot({ ammoRemaining: -20, ammoReserve: 50 })],
-      1000,
-    );
+    const quota = computeAmmoQuotaStatus(300, 1000);
     expect(quota.used).toBe(300);
     expect(quota.remaining).toBe(700);
     expect(quota.ratio).toBeCloseTo(0.7, 4);
+    expect(computeAmmoQuotaStatus(100, 100)).toEqual({ used: 100, remaining: 0, total: 100, ratio: 0 });
   });
 
   it('formats render backend badge labels and RTT floor consistently', () => {

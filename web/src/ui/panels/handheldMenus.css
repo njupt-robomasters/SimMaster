@@ -1,0 +1,88 @@
+/* Keep the desktop menu tree and actions, with space to reach every item on short screens. */
+[data-handheld-menu] {
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
+    env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+  overscroll-behavior: contain;
+}
+[data-handheld-menu] :is(aside, .sm-scroll, [data-menu-content], .sm-direct-join-fields) {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+}
+[data-handheld-menu] :is(button, input, select) { min-height: 44px; touch-action: manipulation; }
+[data-handheld-menu] :is(input, select) { font-size: 16px; }
+[data-handheld-menu] footer { height: 46px; }
+[data-handheld-menu] footer button { padding-inline: 10px; }
+
+/* The brand, navigation and about block scroll together, independently of the preview. */
+[data-handheld-menu=home] aside { padding: 12px 14px 10px 24px; }
+[data-handheld-menu=home] aside > * { flex-shrink: 0; }
+[data-handheld-menu=home] aside h1 { height: 42px; }
+[data-handheld-menu=home] aside h1 img { width: 250px; }
+[data-handheld-menu=home] aside > :first-child > :first-child { margin-bottom: 0; }
+[data-handheld-menu=home] nav { padding-block: 4px; gap: 4px; }
+[data-handheld-menu=home] nav > button { padding-block: 2px; }
+[data-handheld-menu=home] nav > [aria-hidden] { margin-block: 2px; }
+[data-handheld-menu=home] nav > :last-child { padding-top: 4px; }
+[data-handheld-menu=home] [data-menu-title] { font-size: 18px; }
+[data-handheld-menu=home] [data-web-desktop-actions] { flex-wrap: wrap; }
+[data-handheld-menu=home] [data-arena-switcher] { padding: 0 12px 12px 0; }
+[data-handheld-menu=home] [data-segmented-control] { width: min(364px, 38vw); }
+
+/* The setup and join cards retain their normal order. Their contents scroll within the viewport. */
+[data-handheld-menu] [data-menu-content] {
+  padding: 8px 14px;
+  container: match-menu / inline-size;
+}
+[data-handheld-menu] [data-page-breadcrumb-bar] {
+  gap: 6px;
+  padding: 0 104px 6px 0;
+  margin-bottom: 8px;
+}
+[data-handheld-menu] [data-page-breadcrumb-bar] h1 { font-size: 18px; }
+[data-handheld-menu] [data-page-breadcrumb-bar] > * { max-width: 100%; gap: 8px; }
+[data-handheld-menu] [data-menu-grid] {
+  min-height: 174px;
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.2fr);
+  grid-template-rows: minmax(0, 1fr);
+  gap: 10px;
+}
+[data-handheld-menu] [data-menu-grid] > * { min-width: 0; }
+[data-handheld-menu] .sm-match-options { padding: 10px 12px; }
+[data-handheld-menu] .sm-match-options > * { flex-shrink: 0; }
+[data-handheld-menu] [data-fairness-container] { padding: 8px; }
+[data-handheld-menu] [data-start-match-minimap-preview] { max-width: 38%; }
+[data-handheld-menu] [data-segmented-control] button { white-space: normal; padding-inline: 4px; }
+[data-handheld-menu] [data-solo-spectator-hint] { left: 14px; max-width: calc(100% - 195px); }
+[data-handheld-menu=join] [data-menu-grid] { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); }
+[data-handheld-menu=join] [data-menu-grid] > :last-child { align-self: stretch; }
+[data-handheld-menu] [data-lobby-identity-bar] { padding: 2px 6px; max-width: 100%; gap: 6px; }
+[data-handheld-menu] [data-lobby-nickname-input] { width: 132px; }
+[data-handheld-menu] [data-lobby-player-uid-pill] { height: 44px; padding-right: 0; }
+[data-handheld-menu] [data-lobby-player-uid-pill] button { min-width: 44px; }
+[data-handheld-menu] :is(.sm-room-directory, .sm-direct-join-fields) { padding: 10px 12px; gap: 6px; }
+[data-handheld-menu] .sm-direct-join-fields > :not(:last-child) { margin-bottom: 6px; }
+[data-handheld-menu] [data-lobby-empty-state] { padding: 6px; min-height: 96px; }
+
+@container match-menu (max-width: 770px) {
+  [data-handheld-menu=join] [data-page-breadcrumb-bar] { padding-right: 0; }
+  [data-handheld-menu=join] [data-page-breadcrumb-bar] > :first-child { margin-right: 104px; }
+  [data-handheld-menu=join] [data-page-breadcrumb-bar] > :last-child { flex-basis: 100%; }
+  /* The identity bar takes a second row here. Keep both labelled fields and the action visible. */
+  [data-handheld-menu=join] .sm-direct-join-fields { padding-block: 6px; }
+  [data-handheld-menu=join] .sm-direct-join-fields > :first-child { display: none; }
+  [data-handheld-menu=join] .sm-direct-join-fields label { line-height: 16px; margin-bottom: 2px; }
+}
+
+@container match-menu (max-width: 565px) {
+  [data-handheld-menu] [data-menu-grid] {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(150px, 1fr) minmax(250px, 1.4fr);
+    min-height: 410px;
+  }
+}
+
+@media (orientation: portrait) {
+  [data-handheld-menu=home] aside { padding-top: 64px; }
+  [data-handheld-menu] [data-solo-spectator-hint] { white-space: normal; line-height: 1.15; }
+}

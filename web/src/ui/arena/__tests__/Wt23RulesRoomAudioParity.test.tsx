@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-import React, { act } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { click, createUiTestRoot, setRangeValue } from '@/ui/__tests__/uiTestRoot';
 import {
   DEFAULT_LOBBY_RULES,
   getDefaultLobbyRulesForMode,
@@ -10,7 +10,6 @@ import {
   type RoomMemberView,
 } from '@/contracts';
 import { AudioManager } from '@/audio';
-import { I18nProvider } from '@/i18n';
 import { APP_VERSION } from '@/net/ProtoCodec';
 import { DEFAULT_AUDIO_CONFIG, useAppStore } from '@/store';
 import { HudRoomPanel } from '@/ui/arena/HudRoomPanel';
@@ -22,25 +21,7 @@ import { SoloSetupPanel } from '@/ui/panels/SoloSetupPanel';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-let hostEl: HTMLDivElement | null = null;
-let root: Root | null = null;
-
-function mount(node: React.ReactElement, language: 'zh-CN' | 'en-US' = 'zh-CN'): HTMLDivElement {
-  hostEl = document.createElement('div');
-  document.body.appendChild(hostEl);
-  root = createRoot(hostEl);
-  act(() => {
-    root!.render(<I18nProvider language={language}>{node}</I18nProvider>);
-  });
-  return hostEl;
-}
-
-function click(el: Element | null): void {
-  expect(el).not.toBeNull();
-  act(() => {
-    el!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-  });
-}
+const { mount, unmount } = createUiTestRoot();
 
 const SAMPLE_ROOM: RoomDirectoryEntry = {
   protocolVersion: APP_VERSION,
@@ -104,21 +85,14 @@ beforeEach(() => {
   useAppStore.getState().setLanguage('zh-CN');
 });
 
-afterEach(() => {
-  if (root) {
-    act(() => root!.unmount());
-    root = null;
-  }
-  if (hostEl) {
-    hostEl.remove();
-    hostEl = null;
-  }
+afterEach(async () => {
+  await unmount();
   useAppStore.getState().resetStore();
   vi.restoreAllMocks();
 });
 
 describe('WT-23: Audio Defaults & Slider Order (Aligned 1:1 with P-key & Official Client)', () => {
-  it('sets default SFX 75% / BGM 35% in catalog + AudioManager and renders 音量 (top, 75%) above 背景音乐 (bottom, 35%)', () => {
+  it('sets default SFX 75% / BGM 35% in catalog + AudioManager and renders 音量 (top, 75%) above 背景音乐 (bottom, 35%)', async () => {
     expect(DEFAULT_AUDIO_CONFIG).toEqual({
       enabled: true,
       sfxVolume: 0.75,
@@ -129,7 +103,7 @@ describe('WT-23: Audio Defaults & Slider Order (Aligned 1:1 with P-key & Officia
     expect(freshAudio.getState().sfxVolume).toBeCloseTo(0.75, 5);
     expect(freshAudio.getState().bgmVolume).toBeCloseTo(0.35, 5);
 
-    const container = mount(<AudioVolumeControls />);
+    const container = await mount(<AudioVolumeControls />);
     const sliders = Array.from(
       container.querySelectorAll<HTMLInputElement>('[data-tactical-number-slider] input[type="range"]'),
     );
@@ -142,7 +116,7 @@ describe('WT-23: Audio Defaults & Slider Order (Aligned 1:1 with P-key & Officia
   });
 });
 
-describe('WT-23: Offline vs Online Fairness Defaults, 控制规则 Title & Exact 5-Row Order', () => {
+describe('WT-23: Offline vs Online Fairness Defaults, 控制规则 Title & Rule Order', () => {
   const allArenas: ArenaId[] = ['rmuc2027_7v7', 'rmul2027_3v3', 'rmul2027_1v1', 'lab_flat'];
 
   it('enforces exact Offline (Solo) vs Online (Multiplayer) defaults across 7V7 / 3V3 / 1V1 / flat', () => {
@@ -153,7 +127,6 @@ describe('WT-23: Offline vs Online Fairness Defaults, 控制规则 Title & Exact
       expect(solo).toEqual({
         allowDirectControl: true,
         allowManualSentryControl: true,
-        followHostRobotParams: false,
         allowRobotUpright: true,
         minimapVisibility: 2,
         allowOverheadHealthBars: true,
@@ -166,7 +139,6 @@ describe('WT-23: Offline vs Online Fairness Defaults, 控制规则 Title & Exact
       expect(mp).toEqual({
         allowDirectControl: true,
         allowManualSentryControl: true,
-        followHostRobotParams: false,
         allowRobotUpright: false,
         minimapVisibility: arenaId === 'rmuc2027_7v7' ? 1 : 0,
         allowOverheadHealthBars: false,
@@ -177,60 +149,58 @@ describe('WT-23: Offline vs Online Fairness Defaults, 控制规则 Title & Exact
     }
   });
 
-  it('applies defaults cleanly when toggling Solo <-> Multiplayer and switching arenas in SoloSetupPanel', () => {
-    const container = mount(<SoloSetupPanel />);
+  it('applies defaults cleanly when toggling Solo <-> Multiplayer and switching arenas in SoloSetupPanel', async () => {
+    const container = await mount(<SoloSetupPanel />);
 
     // Initial Solo 7V7
     expect(useAppStore.getState().lobbyRules).toEqual(getDefaultLobbyRulesForMode('rmuc2027_7v7', false));
 
-    // Switch to 开放联机 (7V7) -> minimapVisibility = 1, followHost = false, manualSentry = true, upright = false
+    // Switch to 开放联机 (7V7) -> minimapVisibility = 1, manualSentry = true, upright = false
     const openMatchTab = Array.from(container.querySelectorAll('button[role="tab"]')).find(
       (b) => b.textContent?.trim() === '开放联机',
     ) ?? null;
-    click(openMatchTab);
+    await click(openMatchTab);
     expect(useAppStore.getState().lobbyRules).toEqual(getDefaultLobbyRulesForMode('rmuc2027_7v7', true));
     expect(useAppStore.getState().lobbyRules.minimapVisibility).toBe(1);
 
     // Switch arena to 3V3 / 1V1 / 实验平地 in Multiplayer -> minimapVisibility = 0 for all three
     const clickArena = (label: string) => {
       const btn = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.includes(label)) ?? null;
-      click(btn);
+      return click(btn);
     };
-    clickArena('RMUL 2027 3V3 赛场');
+    await clickArena('RMUL 2027 3V3 赛场');
     expect(useAppStore.getState().lobbyRules).toEqual(getDefaultLobbyRulesForMode('rmul2027_3v3', true));
     expect(useAppStore.getState().lobbyRules.minimapVisibility).toBe(0);
 
-    clickArena('RMUL 2027 1V1 赛场');
+    await clickArena('RMUL 2027 1V1 赛场');
     expect(useAppStore.getState().lobbyRules).toEqual(getDefaultLobbyRulesForMode('rmul2027_1v1', true));
     expect(useAppStore.getState().lobbyRules.minimapVisibility).toBe(0);
 
-    clickArena('实验平地');
+    await clickArena('实验平地');
     expect(useAppStore.getState().lobbyRules).toEqual(getDefaultLobbyRulesForMode('lab_flat', true));
     expect(useAppStore.getState().lobbyRules.minimapVisibility).toBe(0);
 
-    // Switch back to 关闭联机 -> Solo defaults restored (minimapVisibility = 2, followHost = false)
+    // Switch back to 关闭联机 -> Solo defaults restored (minimapVisibility = 2)
     const soloTab = Array.from(container.querySelectorAll('button[role="tab"]')).find(
       (b) => b.textContent?.trim() === '关闭联机',
     ) ?? null;
-    click(soloTab);
+    await click(soloTab);
     expect(useAppStore.getState().lobbyRules).toEqual(getDefaultLobbyRulesForMode('lab_flat', false));
     expect(useAppStore.getState().lobbyRules.minimapVisibility).toBe(2);
-    expect(useAppStore.getState().lobbyRules.followHostRobotParams).toBe(false);
   });
 
-  it('renders identical control and visibility rule order in BOTH SoloSetupPanel and RoomFairnessSection', () => {
+  it('renders identical control and visibility rule order in BOTH SoloSetupPanel and RoomFairnessSection', async () => {
     const expectedOrder = [
       '允许游戏直控',
       '哨兵手动控制',
       '允许一键扶正',
-      '机器人参数跟随房主和管理员',
       '允许额外视角',
       '显示敌方信息',
       '头顶血条',
     ];
 
     // 1. SoloSetupPanel
-    const soloEl = mount(<SoloSetupPanel />);
+    const soloEl = await mount(<SoloSetupPanel />);
     const soloBox = soloEl.querySelector('[data-fairness-container]')!;
     expect(soloBox.textContent).toContain('控制规则');
     expect(soloBox.textContent).not.toContain('对战与控制规则');
@@ -241,13 +211,10 @@ describe('WT-23: Offline vs Online Fairness Defaults, 控制规则 Title & Exact
       expect(soloIndices[i]).toBeGreaterThan(soloIndices[i - 1]);
     }
 
-    act(() => root!.unmount());
-    hostEl!.remove();
-    root = null;
-    hostEl = null;
+    await unmount();
 
     // 2. RoomFairnessSection
-    const roomEl = mount(
+    const roomEl = await mount(
       <RoomFairnessSection
         arenaId="rmuc2027_7v7"
         rules={getDefaultLobbyRulesForMode('rmuc2027_7v7', true)}
@@ -268,21 +235,18 @@ describe('WT-23: Offline vs Online Fairness Defaults, 控制规则 Title & Exact
 });
 
 describe('WT-23: Zero 「开房」 Copy, Pinned Top-Left Room Code, Non-Yellow Host Badge & Self/Host Kick Guard', () => {
-  it('uses 创建房间 / 创建房间并加入 and zero 开房 in MainMenuPanel and SoloSetupPanel', () => {
-    const menuEl = mount(<MainMenuPanel />);
+  it('uses 创建房间 / 创建房间并加入 and zero 开房 in MainMenuPanel and SoloSetupPanel', async () => {
+    const menuEl = await mount(<MainMenuPanel readSplashText={async () => '赛场见'} />);
     expect(menuEl.textContent).toContain('选择赛场 · 单机或创建房间');
     expect(menuEl.textContent).not.toContain('开房');
 
-    act(() => root!.unmount());
-    hostEl!.remove();
-    root = null;
-    hostEl = null;
+    await unmount();
 
-    const soloEl = mount(<SoloSetupPanel />);
+    const soloEl = await mount(<SoloSetupPanel />);
     const openMatchTab = Array.from(soloEl.querySelectorAll('button[role="tab"]')).find(
       (b) => b.textContent?.trim() === '开放联机',
     ) ?? null;
-    click(openMatchTab);
+    await click(openMatchTab);
     expect(soloEl.textContent).toContain('创建房间并加入');
     expect(soloEl.textContent).not.toContain('开房');
   });
@@ -310,7 +274,7 @@ describe('WT-23: Zero 「开房」 Copy, Pinned Top-Left Room Code, Non-Yellow H
       setMemberAdmin: setAdminSpy,
     });
 
-    mount(<HudRoomPanel inline defaultExpanded defaultTab="members" onToggleAdmin={toggleAdminPropSpy} />);
+    await mount(<HudRoomPanel inline defaultExpanded defaultTab="members" onToggleAdmin={toggleAdminPropSpy} />);
 
     // 1. Top-left capsule keeps #882027 permanently pinned & copyable even while expanded; no duplicate inside popover
     const capsuleCode = document.body.querySelector<HTMLButtonElement>('[data-capsule-room-code]');
@@ -335,7 +299,7 @@ describe('WT-23: Zero 「开房」 Copy, Pinned Top-Left Room Code, Non-Yellow H
     }
     expect(popover.querySelector('[data-member-nat]')).toBeNull();
     expect(popover.querySelector('[data-mesh-topology-window]')).toBeNull();
-    click(selfRow);
+    await click(selfRow);
     expect(kickSpy).not.toHaveBeenCalled();
     expect(setAdminSpy).not.toHaveBeenCalled();
     expect(toggleAdminPropSpy).not.toHaveBeenCalled();
@@ -348,29 +312,23 @@ describe('WT-23: Zero 「开房」 Copy, Pinned Top-Left Room Code, Non-Yellow H
     expect(guestKickBtn!.disabled).toBe(false);
 
     // 4. Toggling multiplayer OFF in HudRoomPanel restores Solo defaults cleanly
-    click(popover.querySelector('[data-room-tab="settings"]'));
+    await click(popover.querySelector('[data-room-tab="settings"]'));
     act(() => useAppStore.getState().setLobbyRules(getDefaultLobbyRulesForMode('rmuc2027_7v7', true)));
     expect(useAppStore.getState().lobbyRules.minimapVisibility).toBe(1);
     const mpSwitch = popover.querySelector<HTMLButtonElement>('[data-enable-multiplayer-row] button[role="switch"]');
-    click(mpSwitch);
-    await act(async () => {
-      popover.querySelector('[data-confirm-solo-btn]')!.dispatchEvent(
-        new MouseEvent('click', { bubbles: true, cancelable: true }),
-      );
-      await Promise.resolve();
-    });
+    await click(mpSwitch);
+    await click(popover.querySelector('[data-confirm-solo-btn]'));
     expect(useAppStore.getState().currentRoom).toBeNull();
     expect(useAppStore.getState().lobbyRules).toEqual(getDefaultLobbyRulesForMode('rmuc2027_7v7', false));
     expect(useAppStore.getState().lobbyRules.minimapVisibility).toBe(2);
-    expect(useAppStore.getState().lobbyRules.followHostRobotParams).toBe(false);
   });
 
 });
 
 describe('WT-23: Ballistic Spread Label (10 m - 小装甲板) & Unified 弹速极差', () => {
-  it('formats 弹道散布 as 10 m - 小装甲板 (and 无散布 at 0) in BOTH Direct Control and MCU modes', () => {
+  it('formats 弹道散布 as 10 m - 小装甲板 (and 无散布 at 0) in BOTH Direct Control and MCU modes', async () => {
     // Direct Control mode
-    const directEl = mount(<QuickSimPopover onClose={() => {}} controlSourceOverride="direct" />);
+    const directEl = await mount(<QuickSimPopover onClose={() => {}} controlSourceOverride="direct" />);
     const directDispInput = directEl.querySelector<HTMLInputElement>('input[aria-label="弹道散布 数值"]');
     expect(directDispInput).not.toBeNull();
     expect(directDispInput!.value).toBe('10 m - 小装甲板');
@@ -379,26 +337,18 @@ describe('WT-23: Ballistic Spread Label (10 m - 小装甲板) & Unified 弹速�
 
     // Setting dispersion slider to 0 renders 无散布
     const directDispRange = directEl.querySelector<HTMLInputElement>('input[type="range"][aria-label="弹道散布"]')!;
-    act(() => {
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
-      setter?.call(directDispRange, '0');
-      directDispRange.dispatchEvent(new Event('input', { bubbles: true }));
-      directDispRange.dispatchEvent(new Event('change', { bubbles: true }));
-    });
+    setRangeValue(directDispRange, '0');
     expect(directDispInput!.value).toBe('无散布');
 
     // Reset launcher defaults -> restores 10 m - 小装甲板
     const launcherResetBtn = directEl.querySelector('[data-sim-card="launcher"] button');
-    click(launcherResetBtn);
+    await click(launcherResetBtn);
     expect(directDispInput!.value).toBe('10 m - 小装甲板');
 
-    act(() => root!.unmount());
-    hostEl!.remove();
-    root = null;
-    hostEl = null;
+    await unmount();
 
     // MCU simulation mode
-    const mcuEl = mount(
+    const mcuEl = await mount(
       <QuickSimPopover
         onClose={() => {}}
         controlSourceOverride="mcu"

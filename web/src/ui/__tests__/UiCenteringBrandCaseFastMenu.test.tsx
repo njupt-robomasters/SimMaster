@@ -2,9 +2,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import React, { act } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createUiTestRoot } from './uiTestRoot';
 import { I18nProvider, type SupportedLanguage } from '@/i18n';
 import { useAppStore } from '@/store';
 import { PageBreadcrumbBar, resolvePageBreadcrumbEyebrow } from '@/ui/common/PageBreadcrumbBar';
@@ -228,27 +228,26 @@ describe('2. Exact Mixed-Case Brand "SimMaster" Across All Sub-Pages & Static Sc
 });
 
 describe('3. Menu Sub-Page Chunk Preloading (Idle Schedule + Hover/Focus)', () => {
-  let hostEl: HTMLDivElement | null = null;
-  let root: Root | null = null;
+  const { mount, unmount } = createUiTestRoot();
 
   beforeEach(() => {
     useAppStore.getState().resetStore();
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    await unmount();
     vi.restoreAllMocks();
     vi.useRealTimers();
-    if (root) {
-      act(() => {
-        root!.unmount();
-      });
-      root = null;
-    }
-    if (hostEl) {
-      hostEl.remove();
-      hostEl = null;
-    }
   });
+
+  function spyOnMenuPreloads() {
+    return {
+      soloSpy: vi.spyOn(menuSubpagePreloader, 'soloSetup').mockResolvedValue(undefined),
+      lobbySpy: vi.spyOn(menuSubpagePreloader, 'unifiedMultiplayerLobby').mockResolvedValue(undefined),
+      settingsSpy: vi.spyOn(menuSubpagePreloader, 'settingsOverlay').mockResolvedValue(undefined),
+      identitySpy: vi.spyOn(menuSubpagePreloader, 'identityModal').mockResolvedValue(undefined),
+    };
+  }
 
   it('scheduleMenuSubpagePreload uses requestIdleCallback(timeout: 300) when available and cancels cleanly', () => {
     const capturedCbs: Array<() => void> = [];
@@ -289,23 +288,15 @@ describe('3. Menu Sub-Page Chunk Preloading (Idle Schedule + Hover/Focus)', () =
     const originalRic = (window as unknown as Record<string, unknown>).requestIdleCallback;
     (window as unknown as Record<string, unknown>).requestIdleCallback = undefined;
 
-    const soloSpy = vi.spyOn(menuSubpagePreloader, 'soloSetup').mockResolvedValue(undefined);
-    const lobbySpy = vi
-      .spyOn(menuSubpagePreloader, 'unifiedMultiplayerLobby')
-      .mockResolvedValue(undefined);
-    const settingsSpy = vi
-      .spyOn(menuSubpagePreloader, 'settingsOverlay')
-      .mockResolvedValue(undefined);
-    const identitySpy = vi
-      .spyOn(menuSubpagePreloader, 'identityModal')
-      .mockResolvedValue(undefined);
+    const { soloSpy, lobbySpy, settingsSpy, identitySpy } = spyOnMenuPreloads();
 
     try {
       const cancel = scheduleMenuSubpagePreload();
       expect(soloSpy).not.toHaveBeenCalled();
 
-      vi.advanceTimersByTime(80);
-      await Promise.resolve();
+      await vi.advanceTimersByTimeAsync(79);
+      expect(soloSpy).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
 
       expect(soloSpy).toHaveBeenCalledTimes(1);
       expect(lobbySpy).toHaveBeenCalledTimes(1);
@@ -320,30 +311,10 @@ describe('3. Menu Sub-Page Chunk Preloading (Idle Schedule + Hover/Focus)', () =
     }
   });
 
-  it('MainMenuPanel triggers targeted chunk preload immediately on hover/focus of 开始比赛, 加入比赛, and 系统设置', () => {
-    const soloSpy = vi.spyOn(menuSubpagePreloader, 'soloSetup').mockResolvedValue(undefined);
-    const lobbySpy = vi
-      .spyOn(menuSubpagePreloader, 'unifiedMultiplayerLobby')
-      .mockResolvedValue(undefined);
-    const settingsSpy = vi
-      .spyOn(menuSubpagePreloader, 'settingsOverlay')
-      .mockResolvedValue(undefined);
-    const identitySpy = vi
-      .spyOn(menuSubpagePreloader, 'identityModal')
-      .mockResolvedValue(undefined);
+  it('MainMenuPanel triggers targeted chunk preload immediately on hover/focus of 开始比赛, 加入比赛, and 系统设置', async () => {
+    const { soloSpy, lobbySpy, settingsSpy, identitySpy } = spyOnMenuPreloads();
 
-    hostEl = document.createElement('div');
-    document.body.appendChild(hostEl);
-    root = createRoot(hostEl);
-
-    act(() => {
-      root!.render(
-        <I18nProvider language="zh-CN">
-          <MainMenuPanel />
-        </I18nProvider>,
-      );
-    });
-
+    const hostEl = await mount(<MainMenuPanel readSplashText={async () => '赛场见'} />);
     const buttons = Array.from(hostEl.querySelectorAll<HTMLButtonElement>('nav button'));
     const startBtn = buttons.find((b) => b.textContent?.includes('开始比赛'));
     const joinBtn = buttons.find((b) => b.textContent?.includes('加入比赛'));

@@ -11,6 +11,7 @@ import type {
   ModuleStatusState,
   ScoreboardEditTarget,
 } from '../hudTypes';
+import { getRosterForArena as getRefereeRoster } from '@/sim/referee/RuleSet2027';
 import { TACTICAL_COLORS } from './customUiMath';
 
 export interface RosterSlotMeta {
@@ -26,17 +27,11 @@ export interface RosterSlotMeta {
 
 const ROLE_BY_SLOT: Record<number, { label: string; iconKey: string; supportsLevel: boolean }> = {
   1: { label: '重装', iconKey: 'hero', supportsLevel: true },
-  2: { label: '工程', iconKey: 'engineer', supportsLevel: false },
   3: { label: '步兵', iconKey: 'infantry', supportsLevel: true },
   4: { label: '步兵', iconKey: 'infantry', supportsLevel: true },
-  5: { label: '步兵', iconKey: 'infantry', supportsLevel: true },
   6: { label: '空中', iconKey: 'drone', supportsLevel: false },
   7: { label: '哨兵', iconKey: 'sentry', supportsLevel: false },
 };
-
-export function getTeamFromRobotId(robotId: number): 'red' | 'blue' {
-  return robotId < 100 ? 'red' : 'blue';
-}
 
 export function getRobotNumber(robotId: number): number {
   return robotId % 100;
@@ -70,18 +65,10 @@ export function getRobotIconUrl(robotId: number): string {
 }
 
 export function getRosterForArena(arenaId: ArenaId, team: 'red' | 'blue'): RosterSlotMeta[] {
-  const base = team === 'red' ? 0 : 100;
-  // Matches RobotRoster2027.GetRosterForMap: LabFlat & 7v7 display [1,3,4,6,7]
-  const slots =
-    arenaId === 'rmul2027_1v1'
-      ? [3]
-      : arenaId === 'rmul2027_3v3'
-        ? [1, 3, 7]
-        : [1, 3, 4, 6, 7];
-
-  const ordered = team === 'red' ? [...slots].reverse() : slots;
-  return ordered.map((slotNumber) => {
-    const robotId = base + slotNumber;
+  const roster = getRefereeRoster(arenaId).filter((entry) => entry.team === team);
+  if (team === 'red') roster.reverse();
+  return roster.map(({ robotId }) => {
+    const slotNumber = getRobotNumber(robotId);
     return {
       robotId,
       team,
@@ -239,7 +226,7 @@ export function computeModuleStatus11(
 
   const modulesOnline = overrides?.modules ?? robotOnline;
   const modulesDegraded = Boolean(
-    modulesOnline && (overrides?.modulesWarning || overrides?.moduleFault),
+    modulesOnline && (overrides?.modulesWarning || overrides?.moduleFault || robot?.shooterOffline),
   );
   const uwbOnline = overrides?.uwb ?? robotOnline;
   const markerOnline = overrides?.marker ?? false;
@@ -262,7 +249,7 @@ export function computeModuleStatus11(
       robot &&
       robot.isAlive &&
       !robot.isRedCardEjected &&
-      (robot.isHeatLocked || robot.fireLockRemainingSeconds > 0),
+      (robot.isHeatLocked || robot.fireLockRemainingSeconds > 0 || robot.shooterOffline),
   );
 
   const toItem = (
@@ -319,7 +306,7 @@ export function computeRobotUnitStatus(
       color: '#F4C461',
     };
   }
-  if (outOfCombatRemainingSeconds > 0.05) {
+  if (outOfCombatRemainingSeconds > 0) {
     return {
       text: `${Math.ceil(outOfCombatRemainingSeconds)}s 后脱战`,
       color: '#F4C461',

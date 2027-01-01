@@ -1,4 +1,5 @@
 #include "bridge.hpp"
+#include "core/socket.hpp"
 #include <cstdio>
 
 namespace sm {
@@ -91,15 +92,13 @@ void Sensors::syncLidar() {
     auto port = field(settings,"mid360TargetPort",56301);
     std::set<string> currentPeers;
     { std::lock_guard lock(gate); currentPeers = paired; }
-    // Re-check authorization if a paired LAN peer disconnected while streaming.
-    if (lidar && !route.explicitLocal && !requested.empty() && !route.target.is_loopback() &&
-        !currentPeers.contains(requested) && !localIpv4(route.target)) {
+    if (lidar && (target!=requested || sourceHost!=requestedSource || port!=destination)) stopLidar();
+    if (lidar && route.requiresPairing && !currentPeers.contains(target)) {
         stopLidar();
         lidarEnabled = false;
         throw std::runtime_error("MID-360 requires a paired LAN peer");
     }
     if (requested.empty() && requestedSource.empty()) ensureWsl();
-    if (lidar && (target!=requested || sourceHost!=requestedSource || port!=destination)) stopLidar();
     if (!lidar) {
         target = requested;
         sourceHost = requestedSource;
@@ -162,28 +161,20 @@ void Sensors::update(const Json &p) {
     next["lidarNoiseMm"] = std::clamp(field(p,"lidarNoiseMm",field(next,"lidarNoiseMm",0.)),0.,50.);
     next["mid360TargetPort"] = field(p,"mid360TargetPort",field(next,"mid360TargetPort",56301));
     require(next.at("mid360TargetPort")>0 && next.at("mid360TargetPort")<=65535,"Invalid LiDAR destination port");
-    if (auto value = field(next,"mid360TargetHost"); !value.empty()) {
-        asio::error_code ec;
-        auto addr = asio::ip::make_address_v4(value, ec);
-        require(!ec && usableUnicastV4(addr), "Invalid LiDAR target IP");
-    }
-    if (auto value = field(next,"mid360SourceHost"); !value.empty()) {
-        asio::error_code ec;
-        auto addr = asio::ip::make_address_v4(value, ec);
-        require(!ec && usableUnicastV4(addr), "Invalid LiDAR source IP");
-    }
+    if (auto target = field(next,"mid360TargetHost"); !target.empty())
+        require(usableUnicastV4(parseIpv4(target,"Invalid LiDAR destination IPv4 address")), "Invalid LiDAR target IP");
+    if (auto host = field(next,"mid360SourceHost"); !host.empty())
+        require(usableUnicastV4(parseIpv4(host,"Invalid LiDAR source IP")), "Invalid LiDAR source IP");
     int requested = opts.ephemeralSensors ? 0 : field(p,"usbipPort",wantedPort);
     require(unsigned(requested)<=65535,"Invalid USB/IP port");
     auto selected = trim(field(p,"selectedWslDistro",distro.empty() ? field(next,"selectedWslDistro") : distro));
     if (selected.empty() && !distros.empty()) selected = distros.front();
     next["selectedWslDistro"] = selected;
-    if (next != settings && !p.empty()) {
-        auto persisted = next;
-        // Persist mid360UdpEnabled=true only after syncLidar() verifies and binds the route.
-        if (field(next,"mid360UdpEnabled",false) && !lidar)
-            persisted["mid360UdpEnabled"] = field(settings,"mid360UdpEnabled",false);
-        atomicWrite(file,persisted.dump(2));
-    }
+    // Commit the enable flag only after the new route binds successfully.
+    if (field(next,"mid360UdpEnabled",false) && (!lidar || selected != distro ||
+        target != field(next,"mid360TargetHost") || sourceHost != field(next,"mid360SourceHost") ||
+        destination != field(next,"mid360TargetPort",56301)) && !p.empty()) next["mid360UdpEnabled"] = false;
+    if (next != settings && !p.empty()) atomicWrite(file,next.dump(2));
     if (selected != distro || (usb && requested && requested != wantedPort && usb->port()!=requested)) {
         stopLidar(); remove(1); remove(2); usb.reset(); mounts.hold(distro,false);
     }
@@ -414,6 +405,7 @@ void Sensors::loop(std::stop_token stop) {
                     auto message = trim(e.what());
                     if (message.empty()) message = "MID-360 failed";
                     log.write("SENSORS",message,true);
+                    if (lidar) stopLidar();
                     lidarError = message;
                     failure = std::move(message);
                     lidarEnabled = false;

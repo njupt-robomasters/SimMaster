@@ -1,54 +1,36 @@
-import { RobotModelTasks } from './runtime/RobotModelTasks';
-import { ViewportHandoff, type RenderProgress, type ViewportLayers } from './runtime/ViewportHandoff';
-import type { PreparedArena, PrewarmableBackend } from './runtime/prepareViewportBackend';
-import { isRobotSeatAvailableInArena } from '@/net/sync/ArenaMapCodec';
-import {
-  type ArenaId, type CameraMode, type ControlSource, type IRenderBackend,
-  type MatchSnapshot, type RenderBackendId, type RenderCameraPose, type RenderFrameState, type RenderQualityConfig, type RoomDirectoryEntry, type RoomMemberView,
-  type SimPerformanceStats, type TeamSide, type Vec3Tuple, type VenueId,
+import type {
+  ArenaId, CameraMode, ControlSource, IRenderBackend, RenderBackendId, RenderQualityConfig,
+  RoomDirectoryEntry, RoomMemberView, TeamSide, VenueId,
 } from '@/contracts';
-import { GameplaySfxController } from '@/audio';
 import type { InputAdapter, RobotInputCapabilities } from '@/input';
-import { offlineLogger } from '@/logging';
-import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
-import type { McuHilPosePayload, McuHilStatusPayload } from '@/net';
-import {
-  createRenderBackendAsync,
-  type RenderBackendFactoryOptions,
-} from '@/render/RenderBackendRegistry';
-import { packSmicFrameInto } from '@/render/SmicPacker';
-import {
-  computeMenuOrbitPose, RobotManifestRegistry,
-  yawFromQuat as yawFromQuatZUp,
-  type AutoAimMode, type ChassisPriority, type ControlInputSink, type WeaponPriority,
-} from '@/sim';
+import { isRobotSeatAvailableInArena } from '@/net/sync/ArenaMapCodec';
+import { createRenderBackendAsync, type RenderBackendFactoryOptions } from '@/render/RenderBackendRegistry';
+import type { AutoAimMode, ChassisPriority, ControlInputSink, WeaponPriority } from '@/sim';
 import { useAppStore, type AppScreen, type RobotCatalogEntry } from '@/store';
-import { waitOneAnimationFrame } from './runtime/bundleCatalogResolver';
-import { McuScopeBuffer, collectScopeSamples } from './runtime/ScopeSamples';
-import { getDesktopBridge } from './PlatformShellAdapter';
-import { computeVt13MouseCounts } from './runtime/LocalEngineBridge';
 import { simMasterRuntime, type SimMasterRuntime } from './SimMasterRuntime';
+import { waitOneAnimationFrame } from './runtime/bundleCatalogResolver';
+import { McuScopeBuffer } from './runtime/ScopeSamples';
+import type { RenderProgress, ViewportLayers } from './runtime/ViewportHandoff';
+import { GameplayFeedback, type ViewportHitMarker } from './runtime/viewport/GameplayFeedback';
+import { IndustrialCamera, type ViewportIndustrialCameraConfig } from './runtime/viewport/IndustrialCamera';
+import { FpsCapPacer, type ViewportVideoOrientation } from './runtime/viewport/ViewportFrames';
+import { ViewportHud } from './runtime/viewport/ViewportHud';
+import { ViewportMcu } from './runtime/viewport/ViewportMcu';
+import { ViewportScene } from './runtime/viewport/ViewportScene';
 
-interface RenderBackendExtended extends PrewarmableBackend {
-  captureFreezeFrameDataUrl?: (mimeType?: 'image/jpeg' | 'image/png', quality?: number) => string | null;
-  drawLastFrameToCanvas?: (target: HTMLCanvasElement) => boolean;
-}
+export { computeIncomingHitRelativeAngleRad, type ViewportHitMarker } from './runtime/viewport/GameplayFeedback';
+export {
+  normalizeIndustrialCameraConfig, resolveIndustrialCameraConfigFromState, type ViewportIndustrialCameraConfig,
+} from './runtime/viewport/IndustrialCamera';
+export {
+  applyVideoOrientationToFrame, buildMenuOrbitFrame, FpsCapPacer, type ViewportVideoOrientation,
+} from './runtime/viewport/ViewportFrames';
 
 export const CAMERA_MODE_NAMES: Record<CameraMode, string> = {
   1: '第一人称 (FPV)', 2: '第三人称 (TPV)', 3: '导播视角', 4: '俯视视角', 5: '自由视角',
 };
 
 export { derivePenaltyScreenState, type ExtendedPenaltyRobotSnapshot, type ViewportPenaltyScreenState } from './runtime/PlayerScreen';
-
-export interface ViewportHitMarker {
-  timestampMs: number;
-  isKill?: boolean;
-  /** True when locally possessed robot received an incoming hit; false for outgoing shooter hits */
-  incoming?: boolean;
-  /** Incoming hit source kind */
-  hitKind?: '17mm' | '42mm' | 'collision';
-  relativeAngleRad?: number;
-}
 
 export interface ViewportPlayerVehicleApplyConfig {
   team: TeamSide;
@@ -97,218 +79,6 @@ export function deriveCanManageRoom(params: {
     (selfId === params.hostUid || m.isAdmin));
 }
 
-export type ViewportVideoOrientation = 'normal' | 'reversed';
-
-export interface ViewportIndustrialCameraConfig {
-  enabled: boolean;
-  width: number;
-  height: number;
-  targetFps: number;
-  exposureEv: number;
-  cameraMode?: 'uvc-mjpeg' | 'hikvision-u3v';
-}
-
-/**
- * Clamps industrial camera capture dimensions to even `64..1920` and FPS to `10..240`
- * for Three.js offscreen capture parity with GenICam / UVC negotiated settings.
- */
-export function normalizeIndustrialCameraConfig(
-  cfg: ViewportIndustrialCameraConfig,
-): ViewportIndustrialCameraConfig {
-  const rawW = Number.isFinite(cfg.width) && cfg.width > 0 ? Math.round(cfg.width) : 640;
-  const rawH = Number.isFinite(cfg.height) && cfg.height > 0 ? Math.round(cfg.height) : 480;
-  const width = Math.max(64, Math.min(1920, rawW)) & ~1;
-  const height = Math.max(64, Math.min(1920, rawH)) & ~1;
-  const rawFps = Number.isFinite(cfg.targetFps) && cfg.targetFps > 0 ? cfg.targetFps : 30;
-  const targetFps = Math.max(10, Math.min(240, Math.round(rawFps)));
-  const exposureEv = Number.isFinite(cfg.exposureEv) ? cfg.exposureEv : -3.0;
-  return {
-    enabled: Boolean(cfg.enabled),
-    width,
-    height,
-    targetFps,
-    exposureEv,
-    ...(cfg.cameraMode ? { cameraMode: cfg.cameraMode } : {}),
-  };
-}
-
-/**
- * Resolves live industrial camera capture settings from store state, preferring authoritative
- * device-driven `sensorsStatus.cameraLiveSettings` (GenICam/UVC) when present.
- */
-export function resolveIndustrialCameraConfigFromState(
-  st: Pick<
-    ReturnType<typeof useAppStore.getState>,
-    'capabilities' | 'sensorsStatus' | 'renderQuality' | 'lease'
-  >,
-): ViewportIndustrialCameraConfig {
-  const live = st.sensorsStatus.cameraLiveSettings;
-  const width =
-    live && Number.isFinite(live.width) && live.width > 0
-      ? live.width
-      : st.sensorsStatus.cameraWidth || 640;
-  const height =
-    live && Number.isFinite(live.height) && live.height > 0
-      ? live.height
-      : st.sensorsStatus.cameraHeight || 480;
-  const targetFps =
-    live && Number.isFinite(live.frameRate) && live.frameRate > 0
-      ? live.frameRate
-      : st.sensorsStatus.cameraFps || 30;
-  return normalizeIndustrialCameraConfig({
-    enabled: Boolean(st.capabilities.localEngineConnected && st.lease.isSelfActiveController && st.sensorsStatus.enabled && live?.streaming === true),
-    width,
-    height,
-    targetFps,
-    exposureEv: st.renderQuality.aimbotImaging.exposureEv,
-    cameraMode: st.sensorsStatus.cameraMode,
-  });
-}
-
-function invertCameraPoseUp(pose: RenderCameraPose): RenderCameraPose {
-  const ux = Number.isFinite(pose.up?.x) ? pose.up.x : 0;
-  const uy = Number.isFinite(pose.up?.y) ? pose.up.y : 0;
-  const uz = Number.isFinite(pose.up?.z) ? pose.up.z : 1;
-  const lenSq = ux * ux + uy * uy + uz * uz;
-  const up = lenSq > 1e-8 ? { x: -ux, y: -uy, z: -uz } : { x: 0, y: 0, z: -1 };
-  return { ...pose, up };
-}
-
-/**
- * Applies operator VTX `videoOrientation` (`'normal' | 'reversed'`) via a true 180° camera roll
- * (negating camera `up` in Z-up space) when viewing through the robot's onboard FPV (`cameraMode === 1`)
- * or industrial aimbot preview camera, leaving HUD overlays and external spectator cameras upright.
- */
-export function applyVideoOrientationToFrame(
-  frame: RenderFrameState,
-  videoOrientation: ViewportVideoOrientation,
-): RenderFrameState {
-  if (videoOrientation !== 'reversed') return frame;
-  const isFpv = frame.cameraMode === 1;
-  const isAimbotPreview = Boolean(frame.quality?.previewAimbotCamera);
-  if (!isFpv && !isAimbotPreview) return frame;
-
-  return {
-    ...frame,
-    mainCamera: isFpv ? invertCameraPoseUp(frame.mainCamera) : frame.mainCamera,
-    ...(isAimbotPreview && frame.industrialCamera
-      ? { industrialCamera: invertCameraPoseUp(frame.industrialCamera) }
-      : {}),
-  };
-}
-
-/**
- * VSync-aware phase-accumulator FPS pacer.
- * - `maxFps <= 0` (unlimited): renders every rAF tick.
- * - When `maxFps` matches or exceeds the live display refresh cadence (within 6% tolerance),
- *   renders every VSync without double-throttling.
- * - When `maxFps < displayHz` (e.g. 60 FPS on 75/120/144/165 Hz or 30 FPS on 75 Hz),
- *   preserves remainder budget across ticks (`budgetMs -= minIntervalMs`) so average FPS
- *   converges cleanly to `maxFps` instead of dropping a full VSync notch (60→38 / 30→25).
- */
-export class FpsCapPacer {
-  private lastTickMs = 0;
-  private smoothedDisplayIntervalMs = 0;
-  private budgetMs = 0;
-  private lastCap = -1;
-  private hasRendered = false;
-
-  reset(): void {
-    this.lastTickMs = 0;
-    this.smoothedDisplayIntervalMs = 0;
-    this.budgetMs = 0;
-    this.lastCap = -1;
-    this.hasRendered = false;
-  }
-
-  shouldRender(nowMs: number, maxFps: number): boolean {
-    const dtMs = this.lastTickMs > 0 ? Math.max(0, nowMs - this.lastTickMs) : 0;
-    this.lastTickMs = nowMs;
-
-    if (dtMs >= 2.5 && dtMs <= 45) {
-      this.smoothedDisplayIntervalMs =
-        this.smoothedDisplayIntervalMs > 0
-          ? this.smoothedDisplayIntervalMs * 0.85 + dtMs * 0.15
-          : dtMs;
-    }
-
-    if (maxFps <= 0) {
-      this.lastCap = 0;
-      this.hasRendered = true;
-      return true;
-    }
-
-    const minIntervalMs = 1000 / maxFps;
-    if (!this.hasRendered || this.lastCap !== maxFps) {
-      this.lastCap = maxFps;
-      this.budgetMs = 0;
-      this.hasRendered = true;
-      return true;
-    }
-
-    if (this.smoothedDisplayIntervalMs > 0 && minIntervalMs <= this.smoothedDisplayIntervalMs * 1.06) {
-      this.budgetMs = 0;
-      return true;
-    }
-
-    const clampedDt = Math.min(minIntervalMs * 2, dtMs);
-    this.budgetMs = Math.min(minIntervalMs * 2, this.budgetMs + clampedDt);
-    if (this.budgetMs >= minIntervalMs - 0.05) {
-      this.budgetMs -= minIntervalMs;
-      return true;
-    }
-    return false;
-  }
-}
-
-/** Builds native menu-background elliptical `OrbitMenu` frame (`powerRuneLitMask: 0`, zero robots). */
-export function buildMenuOrbitFrame(
-  arenaId: ArenaId, venueId: VenueId, orbitSec: number, nowMs: number, quality: RenderQualityConfig,
-): RenderFrameState {
-  return {
-    timestampMs: Math.round(nowMs), arenaId, venueId, cameraMode: 3, menuOrbit: true,
-    mainCamera: computeMenuOrbitPose(arenaId, orbitSec, { fovDeg: quality.cameraFovDeg }), robots: [], projectiles: [], quality,
-    props: {
-      redBaseOpening: 0, blueBaseOpening: 0, redBaseHp: 10000, blueBaseHp: 10000,
-      redOutpostAngleRad: orbitSec * 0.8 * Math.PI, blueOutpostAngleRad: orbitSec * 0.8 * Math.PI,
-      redOutpostAngularSpeedRadS: 0.8 * Math.PI, blueOutpostAngularSpeedRadS: 0.8 * Math.PI,
-      redOutpostSpinning: true, blueOutpostSpinning: true, powerRuneDirection: 1,
-      redOutpostHp: 1000, blueOutpostHp: 1000, redOutpostOwner: 'red', blueOutpostOwner: 'blue',
-      powerRuneAngleRad: (orbitSec * (Math.PI / 3)) % (Math.PI * 2), powerRuneLitMask: 0, powerRuneLockedMask: 0, powerRuneTeam: 'none',
-      stationDoorOpenRed: 0, stationDoorOpenBlue: 0,
-    },
-  };
-}
-
-/**
- * Computes incoming hit azimuth relative to the local robot's gimbal heading in
- * `OfficialHitFeedbackOverlay` convention (`0 = front/top`, `+pi/2 = right`, `pi = back`, `-pi/2 = left`),
- * using MuJoCo right-handed Z-up world coordinates (`yaw = 0` faces `+X`, CCW toward `+Y`).
- */
-export function computeIncomingHitRelativeAngleRad(params: {
-  selfPosition: Vec3Tuple;
-  selfGimbalWorldYawRad: number;
-  attackerPosition?: Vec3Tuple | null;
-  hitWorldPosition?: Vec3Tuple | null;
-}): number {
-  const { selfPosition, selfGimbalWorldYawRad, attackerPosition, hitWorldPosition } = params;
-  const sourcePos = attackerPosition ?? hitWorldPosition;
-  if (!sourcePos) return 0;
-  let dx = sourcePos.x - selfPosition.x;
-  let dy = sourcePos.y - selfPosition.y;
-  if (Math.hypot(dx, dy) <= 1e-4 && attackerPosition && hitWorldPosition) {
-    dx = hitWorldPosition.x - selfPosition.x;
-    dy = hitWorldPosition.y - selfPosition.y;
-  }
-  if (!Number.isFinite(dx) || !Number.isFinite(dy) || Math.hypot(dx, dy) <= 1e-4) {
-    return 0;
-  }
-  const yaw = Number.isFinite(selfGimbalWorldYawRad) ? selfGimbalWorldYawRad : 0;
-  const forwardDot = dx * Math.cos(yaw) + dy * Math.sin(yaw);
-  const rightDot = dx * Math.sin(yaw) - dy * Math.cos(yaw);
-  return Math.atan2(rightDot, forwardDot);
-}
-
 /**
  * Headless, non-React controller owning Layer 0 `IRenderBackend` lifecycle,
  * 60-120 FPS simulation/render stepping with real `maxFps` pacing,
@@ -316,131 +86,44 @@ export function computeIncomingHitRelativeAngleRad(params: {
  */
 export class ArenaViewportController {
   private readonly runtime: SimMasterRuntime;
-  private readonly models: RobotModelTasks;
-  private readonly backendFactory: RenderBackendFactoryLike;
   private readonly nowFn: () => number;
-  private readonly callbacks: ArenaViewportControllerCallbacks;
-
-  private backend: IRenderBackend | null = null;
-  private mountedCanvas: HTMLCanvasElement | null = null;
+  private readonly scene: ViewportScene;
   private inputAdapter: InputAdapter | null = null;
-  private backendReady = false;
   private disposed = false;
   private mountToken = 0;
-  private arenaLoadEpoch = 0;
-  private arenaSwitchInFlight = false;
-  private pendingVenueId?: VenueId;
-  private loadedArenaKey: string | null = null;
-  private queuedArenaCommit: { arenaId: ArenaId; venueId: VenueId } | null = null;
-  private renderedArena: { arenaId: ArenaId; venueId: VenueId };
-  private pendingVisualNotify: { arenaId: ArenaId; venueId: VenueId; framesRemaining: number } | null = null;
-  private handoff?: ViewportHandoff;
-  private deferredBackend?: { id: RenderBackendId; force: boolean };
-  private unsubBackend?: () => void;
   private orbitElapsedSec = 0;
   private rafId = 0;
   private lastTickMs = 0;
   private readonly fpsPacer = new FpsCapPacer();
   private lastUiSyncMs = 0;
-  private resizeObserver: ResizeObserver | null = null;
-  private unsubIndustrial: (() => void) | null = null;
-  private unsubArenaReady: (() => void) | null = null;
-  private unsubViewportDriver: (() => void) | null = null;
-  private unsubMcuHilPose: (() => void) | null = null;
-  private unsubMcuHilStatus: (() => void) | null = null;
-  private unsubMcuCaptureGuard: (() => void) | null = null;
-  private unsubIndustrialSync: (() => void) | null = null;
   private unsubHandoffPause: (() => void) | null = null;
   private renderLoopFn: ((nowMs: number) => void) | null = null;
-  private unsubShotFiredSfx: (() => void) | null = null;
-  private unsubMatchSnapshotSfx: (() => void) | null = null;
-  private boundArmorHitHandler: NonNullable<SimMasterRuntime['session']['onArmorHit']> | null = null;
-  private lastSfxSnapshotRef: MatchSnapshot | null = null;
-  private readonly gameplaySfx = new GameplaySfxController();
   private onVisibilityChange: (() => void) | null = null;
-  private lastIndustrialCameraCfg: ViewportIndustrialCameraConfig | null = null;
-  private lastAppliedIndustrialBackend: IRenderBackend | null = null;
-  private lastAppliedIndustrialKey = '';
-  private smicPackBuffer: Uint8Array | null = null;
   private videoOrientation: ViewportVideoOrientation = 'normal';
-  private readonly manifestRegistry = new RobotManifestRegistry();
-  private lastVt13SendMs = 0;
-  private lastVt13Signature = '';
-  private lastVt13DiscreteSignature = '';
-  private pendingVt13MouseX = 0;
-  private pendingVt13MouseY = 0;
-  private pendingVt13MouseZ = 0;
-  private mcuCaptureOverrideActive = false;
-  private lastSpectatorFollowTarget: boolean | null = null;
-  private readonly scope = new McuScopeBuffer();
+  private readonly feedback: GameplayFeedback;
+  private readonly camera: IndustrialCamera;
+  private readonly mcu: ViewportMcu;
+  private readonly hud: ViewportHud;
 
   constructor(callbacks: ArenaViewportControllerCallbacks = {}, deps: ArenaViewportControllerDeps = {}) {
-    this.callbacks = callbacks;
     this.runtime = deps.runtime ?? simMasterRuntime;
-    this.models = new RobotModelTasks(this.runtime);
-    this.backendFactory = deps.backendFactory ?? createRenderBackendAsync;
     this.nowFn = deps.now ?? (() => (typeof performance !== 'undefined' ? performance.now() : Date.now()));
-    const { arenaId, venueId } = useAppStore.getState();
-    this.renderedArena = { arenaId, venueId };
+    const scope = new McuScopeBuffer();
+    this.hud = new ViewportHud(this.runtime.session, scope);
+    this.mcu = new ViewportMcu(this.runtime, scope);
+    this.camera = new IndustrialCamera(this.runtime);
+    this.feedback = new GameplayFeedback(this.runtime, this.nowFn, callbacks.onArmorHit);
+    this.scene = new ViewportScene(this.runtime, deps.backendFactory ?? createRenderBackendAsync, callbacks, this.camera);
   }
 
   mount(canvas: HTMLCanvasElement, backendId: RenderBackendId, inputAdapter: InputAdapter): void {
     this.dispose();
     this.disposed = false;
     const token = ++this.mountToken;
-    this.mountedCanvas = canvas;
-    this.deferredBackend = undefined;
     this.inputAdapter = inputAdapter;
-    this.backendReady = false;
-    this.arenaSwitchInFlight = false;
-    this.loadedArenaKey = null;
-    this.lastSpectatorFollowTarget = null;
-    this.queuedArenaCommit = null;
-    this.pendingVisualNotify = null;
-    this.callbacks.onVisualReadyKeyChange?.(null);
-
-    this.unsubViewportDriver = this.runtime.attachViewportBootDriver();
-    this.unsubArenaReady = this.runtime.subscribeArenaAssetsReady(
-      (a, v) => { void this.loadAndCommitArena(a, v); },
-      async profileId => {
-        const backend = this.backend;
-        if (!backend || !this.backendReady) return;
-        // Initial decoding belongs to the entry bar. Only subsequent changes own a robot bar.
-        await backend.ensureRobotModel(profileId).catch(error => {
-          if (this.backend === backend) this.models.reportFailure(profileId, error);
-        });
-      },
-    );
-    this.unsubMcuHilPose = this.runtime.localEngine?.onMcuHilPose?.((pose) => this.handleMcuHilPose(pose)) ?? null;
-    this.unsubMcuHilStatus = this.runtime.localEngine?.onMcuHilStatus?.(status => this.syncPoseSource(status)) ?? null;
-    this.unsubMcuCaptureGuard = useAppStore.subscribe((state, previous) => {
-      if (state.selectedRobotId !== previous.selectedRobotId ||
-          state.selectedProfileId !== previous.selectedProfileId || state.arenaId !== previous.arenaId || (previous.capabilities.localEngineConnected && !state.capabilities.localEngineConnected)) {
-        this.clearLatestMcuHilPose();
-      }
-      this.syncMcuInputCapturePolicy();
-    });
-    this.syncMcuInputCapturePolicy();
-    const existingPose = this.runtime.localEngine?.getLatestMcuHilPose?.();
-    if (existingPose?.running) this.handleMcuHilPose(existingPose, true);
-    this.unsubIndustrialSync = useAppStore.subscribe((state, prevState) => {
-      if (this.disposed) return;
-      const aimbotChanged = state.renderQuality.aimbotImaging !== prevState.renderQuality.aimbotImaging;
-      const sensorsChanged =
-        state.sensorsStatus !== prevState.sensorsStatus ||
-        state.lease.isSelfActiveController !== prevState.lease.isSelfActiveController ||
-        state.capabilities.localEngineConnected !== prevState.capabilities.localEngineConnected;
-      if (aimbotChanged) {
-        this.applyRenderQuality({
-          ...state.renderQuality,
-          showOverheadHealthBars:
-            state.renderQuality.showOverheadHealthBars && state.lobbyRules.allowOverheadHealthBars,
-        });
-      }
-      if (sensorsChanged || aimbotChanged) {
-        this.configureIndustrialCamera(resolveIndustrialCameraConfigFromState(state));
-      }
-    });
+    this.scene.attach(canvas);
+    this.mcu.bind(inputAdapter);
+    this.camera.bind(quality => this.applyRenderQuality(quality));
     this.unsubHandoffPause = useAppStore.subscribe((state, prevState) => {
       const parked = state.desktopHandoffState.status === 'parked-in-desktop';
       const wasParked = prevState.desktopHandoffState.status === 'parked-in-desktop';
@@ -459,7 +142,7 @@ export class ArenaViewportController {
         }
       }
     });
-    this.bindGameplaySfx();
+    this.feedback.bindSounds();
     if (typeof document !== 'undefined') {
       this.onVisibilityChange = () => {
         if (!document.hidden && !this.disposed) {
@@ -469,204 +152,54 @@ export class ArenaViewportController {
       };
       document.addEventListener('visibilitychange', this.onVisibilityChange);
     }
-    if (typeof ResizeObserver !== 'undefined') {
-      this.resizeObserver = new ResizeObserver((entries) => {
-        const entry = entries[0];
-        if (!entry) return;
-        const { width, height } = entry.contentRect;
-        const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
-        this.handoff?.resize(Math.max(1, width), Math.max(1, height), dpr);
-      });
-      this.resizeObserver.observe(canvas.parentElement ?? canvas);
-    }
-    this.handoff = new ViewportHandoff(this.runtime, this.backendFactory, {
-      layers: this.callbacks.layers,
-      progress: this.callbacks.onRenderProgress,
-      activate: (backend, next, arena, initial) => {
-        this.activateBackend(backend, next, arena, initial);
-        this.startFrameLoop(token);
-      },
-      invalidate: () => {
-        this.unsubIndustrial?.();
-        this.unsubIndustrial = null;
-        this.lastAppliedIndustrialBackend = null;
-        this.backendReady = false;
-        this.pendingVenueId = undefined;
-        this.pendingVisualNotify = null;
-        // Let the overlay copy the last presented view before releasing the surface.
-        this.callbacks.onVisualReadyKeyChange?.(null);
-        this.backend = null;
-        this.mountedCanvas = null;
-      },
-      stalled: () => {
-        this.callbacks.onVisualReadyKeyChange?.(null);
-        this.runtime.invalidateArenaVisualReady();
-        this.pendingVisualNotify ??= { ...this.renderedArena, framesRemaining: 1 };
-      },
-      presented: () => this.onFrameSubmitted(),
-      modelFailure: (profile, error) => this.models.reportFailure(profile, error),
-    });
-    this.unsubBackend = useAppStore.subscribe((state, previous) => {
-      if (state.robotCatalog !== previous.robotCatalog) {
-        for (const entry of state.robotCatalog) {
-          if (!entry.isCustomImported || previous.robotCatalog.includes(entry)) continue;
-          const id = entry.profileId;
-          this.models.invalidate(id);
-          this.handoff?.invalidateRobotModel(id);
-          if (id === state.selectedProfileId && this.backend?.invalidateRobotModel) {
-            this.ensureSelectedRobotModel(state.screen, id);
-          }
-        }
-      }
-      const force = state.renderContextRevision !== previous.renderContextRevision;
-      if (!force && state.activeRenderBackendId === previous.activeRenderBackendId) return;
-      const id = state.activeRenderBackendId;
-      if (this.arenaSwitchInFlight || this.pendingVenueId !== undefined) this.deferredBackend = { id, force };
-      else this.handoff?.request(id, force);
-    });
-    this.handoff.request(backendId, false, canvas);
+    this.scene.start(canvas, backendId, () => this.startFrameLoop(token));
   }
 
   dispose(): void {
     this.disposed = true;
-    this.models.dispose();
     this.mountToken += 1;
-    this.backendReady = false;
-    this.arenaSwitchInFlight = false;
-    this.pendingVenueId = undefined;
-    this.queuedArenaCommit = null;
     if (this.rafId && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(this.rafId);
     this.rafId = 0;
-    this.resizeObserver?.disconnect(); this.resizeObserver = null;
-    this.unsubIndustrial?.(); this.unsubIndustrial = null;
-    this.unsubArenaReady?.(); this.unsubArenaReady = null;
-    this.unsubViewportDriver?.(); this.unsubViewportDriver = null;
-    this.unsubMcuHilPose?.(); this.unsubMcuHilPose = null;
-    this.unsubMcuHilStatus?.(); this.unsubMcuHilStatus = null;
-    this.unsubMcuCaptureGuard?.(); this.unsubMcuCaptureGuard = null;
-    this.unsubIndustrialSync?.(); this.unsubIndustrialSync = null;
+    this.camera.dispose();
     this.unsubHandoffPause?.(); this.unsubHandoffPause = null;
-    this.lastAppliedIndustrialBackend = null;
-    this.lastAppliedIndustrialKey = '';
-    this.smicPackBuffer = null;
     this.renderLoopFn = null;
-    this.unsubShotFiredSfx?.(); this.unsubShotFiredSfx = null;
-    this.unsubMatchSnapshotSfx?.(); this.unsubMatchSnapshotSfx = null;
-    if (
-      this.boundArmorHitHandler &&
-      this.runtime.session?.onArmorHit === this.boundArmorHitHandler
-    ) {
-      this.runtime.session.onArmorHit = undefined;
-    }
-    this.boundArmorHitHandler = null;
-    this.lastSfxSnapshotRef = null;
-    this.gameplaySfx.dispose();
-    if (this.mcuCaptureOverrideActive) this.runtime.session.setControlSource('direct');
-    this.lastVt13Signature = '';
-    this.mcuCaptureOverrideActive = false;
+    this.hud.reset();
+    this.feedback.dispose();
+    this.mcu.dispose();
     if (this.onVisibilityChange && typeof document !== 'undefined') {
       document.removeEventListener('visibilitychange', this.onVisibilityChange);
     }
     this.onVisibilityChange = null;
-    this.unsubBackend?.();
-    this.unsubBackend = undefined;
-    this.handoff?.dispose();
-    this.handoff = undefined;
-    this.backend = null;
-    this.mountedCanvas = null;
+    this.scene.dispose();
   }
 
   getLastWorkingBackendId(): RenderBackendId | null {
-    return this.handoff?.active?.id ?? null;
+    return this.scene.getLastWorkingBackendId();
   }
 
-  /**
-   * Copies the last rendered 3D frame into an overlay `<canvas>` so backend/arena transitions
-   * pin the outgoing frame smoothly until 2 new frames render (zero black flash).
-   */
   drawLastFrameToCanvas(target: HTMLCanvasElement): boolean {
-    try {
-      const ext = this.backend as RenderBackendExtended | null;
-      if (ext?.drawLastFrameToCanvas) return ext.drawLastFrameToCanvas(target);
-      const src = this.mountedCanvas;
-      if (!src || src.width <= 0 || src.height <= 0) return false;
-      if (target.width !== src.width || target.height !== src.height) {
-        target.width = src.width;
-        target.height = src.height;
-      }
-      const ctx = target.getContext('2d');
-      if (!ctx) return false;
-      ctx.drawImage(src, 0, 0, target.width, target.height);
-      return true;
-    } catch {
-      return false;
-    }
+    return this.scene.drawLastFrameToCanvas(target);
   }
 
-  /** Captures the last rendered 3D frame as a data URL for freeze-frame transition overlays. */
-  captureFreezeFrameDataUrl(
-    mimeType: 'image/jpeg' | 'image/png' = 'image/jpeg',
-    quality = 0.92,
-  ): string | null {
-    const ext = this.backend as RenderBackendExtended | null;
-    if (ext?.captureFreezeFrameDataUrl) {
-      return ext.captureFreezeFrameDataUrl(mimeType, quality);
-    }
-    const src = this.mountedCanvas;
-    if (!src || src.width <= 0 || src.height <= 0) return null;
-    try {
-      return src.toDataURL(mimeType, quality);
-    } catch {
-      return null;
-    }
+  captureFreezeFrameDataUrl(mimeType: 'image/jpeg' | 'image/png' = 'image/jpeg', quality = 0.92): string | null {
+    return this.scene.captureFreezeFrameDataUrl(mimeType, quality);
   }
 
   requestArenaSwitch(arenaId: ArenaId, venueId: VenueId): void {
-    if (this.backendReady) {
-      void this.runtime.switchArenaPreview(arenaId, venueId);
-    }
+    this.scene.requestArenaSwitch(arenaId, venueId);
   }
 
   ensureSelectedRobotModel(screen: AppScreen, profileId: string): void {
-    if (this.backend && this.backendReady && screen === 'arena') {
-      void this.models.load(this.backend, profileId);
-    }
+    this.scene.ensureSelectedRobotModel(screen, profileId);
   }
 
   applyRenderQuality(quality: RenderQualityConfig): void {
     this.runtime.session.setRenderQuality(quality);
-    this.handoff?.setQuality(quality);
+    this.scene.setQuality(quality);
   }
 
   configureIndustrialCamera(cfg: ViewportIndustrialCameraConfig): void {
-    const normalized = normalizeIndustrialCameraConfig(cfg);
-    this.lastIndustrialCameraCfg = normalized;
-    const backend = this.backend;
-    const src = backend?.getIndustrialCameraSource?.();
-    if (!src || !backend) return;
-    // Hikvision U3V streams native 8-bit BayerRG8 (1 B/px -> 4x smaller GPU readback & WS payload than RGBA8).
-    const codec =
-      normalized.cameraMode === 'hikvision-u3v' &&
-      (normalized.width & 3) === 0 &&
-      (normalized.height & 1) === 0
-        ? 'bayer_rg8'
-        : 'mjpeg';
-    const key = `${normalized.enabled ? 1 : 0}|${normalized.width}x${normalized.height}@${normalized.targetFps}|${normalized.exposureEv}|${codec}`;
-    if (this.lastAppliedIndustrialBackend === backend && this.lastAppliedIndustrialKey === key) {
-      return;
-    }
-    this.lastAppliedIndustrialBackend = backend;
-    this.lastAppliedIndustrialKey = key;
-    src.configure({
-      enabled: normalized.enabled,
-      width: normalized.width,
-      height: normalized.height,
-      targetFps: normalized.targetFps,
-      codec,
-      jpegQuality: 0.78,
-      exposureEv: normalized.exposureEv,
-      reusePayloadBuffer: true,
-    });
+    this.camera.configure(cfg);
   }
 
   setVideoOrientation(orientation: ViewportVideoOrientation): void {
@@ -677,132 +210,13 @@ export class ArenaViewportController {
     return this.videoOrientation;
   }
 
-  private resolveCurrentIndustrialCameraConfig(): ViewportIndustrialCameraConfig {
-    if (this.lastIndustrialCameraCfg) return this.lastIndustrialCameraCfg;
-    return resolveIndustrialCameraConfigFromState(useAppStore.getState());
-  }
-
   syncOrbitMenuMode(isArenaScreen: boolean): void {
     this.runtime.session.setOrbitMenuActive(!isArenaScreen, false);
     if (!isArenaScreen && typeof document !== 'undefined' && document.pointerLockElement) document.exitPointerLock?.();
   }
 
   bindArmorHitFeedback(selectedRobotId: number): () => void {
-    const handler: NonNullable<SimMasterRuntime['session']['onArmorHit']> = (hit) => {
-      const isIncomingRobotArmorHit =
-        hit.targetId === selectedRobotId &&
-        (hit.surfaceKind === undefined || hit.surfaceKind === 'robot-armor');
-
-      if (isIncomingRobotArmorHit) {
-        const physics = this.runtime.session.getPhysicsBridge?.();
-        const frame = this.runtime.session.getLatestRenderFrame?.();
-        const selfPhys = physics?.getRobotState(selectedRobotId);
-        const selfFrame = frame?.robots.find((r) => r.robotId === selectedRobotId);
-        const selfPosition = selfPhys?.position ?? selfFrame?.position;
-        const selfGimbalWorldYawRad =
-          selfPhys?.gimbalWorldYawRad ?? selfFrame?.gimbalYawRad ?? 0;
-
-        const attackerPhys =
-          hit.shooterId > 0 ? physics?.getRobotState(hit.shooterId) : null;
-        const attackerFrame =
-          hit.shooterId > 0
-            ? frame?.robots.find((r) => r.robotId === hit.shooterId)
-            : undefined;
-        const attackerPosition = attackerPhys?.position ?? attackerFrame?.position ?? null;
-
-        const relativeAngleRad = selfPosition
-          ? computeIncomingHitRelativeAngleRad({
-              selfPosition,
-              selfGimbalWorldYawRad,
-              attackerPosition,
-              hitWorldPosition: hit.worldPosition,
-            })
-          : undefined;
-
-        this.callbacks.onArmorHit?.({
-          timestampMs: this.nowFn(),
-          isKill: false,
-          incoming: true,
-          hitKind: hit.ammoType === '42mm' ? '42mm' : '17mm',
-          relativeAngleRad,
-        });
-        this.gameplaySfx.handleArmorHit(hit, selectedRobotId);
-
-        // Forward real armor impacts on our MCU-controlled robot into 0x0206 hurt_data + immediate refereeSync!
-        const st = useAppStore.getState();
-        if (
-          st.controlSource === 'mcu' &&
-          hit.surfaceKind === 'robot-armor' &&
-          this.runtime.engineBridge.isMcuHilActive()
-        ) {
-          this.runtime.engineBridge.sendMcuTriggerHit({
-            armorId: hit.armorId,
-            reason: 0,
-            hitPosXMm: Math.round(hit.hitPosXMm),
-            hitPosYMm: Math.round(hit.hitPosYMm),
-          });
-          this.runtime.engineBridge.syncRefereeSnapshot(
-            this.runtime.session.getLatestMatchSnapshot(),
-            true,
-          );
-        }
-      } else if (hit.shooterId === selectedRobotId) {
-        // Outgoing shooter hit: explicitly flagged incoming=false so OfficialHitFeedbackOverlay NEVER triggers self-hit flash.
-        this.callbacks.onArmorHit?.({
-          timestampMs: this.nowFn(),
-          isKill: false,
-          incoming: false,
-        });
-      }
-    };
-    this.boundArmorHitHandler = handler;
-    this.runtime.session.onArmorHit = handler;
-    return () => {
-      if (this.runtime.session.onArmorHit === handler) {
-        this.runtime.session.onArmorHit = undefined;
-      }
-      if (this.boundArmorHitHandler === handler) {
-        this.boundArmorHitHandler = null;
-      }
-    };
-  }
-
-  private bindGameplaySfx(): void {
-    this.unsubShotFiredSfx?.();
-    this.unsubShotFiredSfx = null;
-    this.unsubMatchSnapshotSfx?.();
-    this.unsubMatchSnapshotSfx = null;
-    this.gameplaySfx.dispose();
-    this.lastSfxSnapshotRef = null;
-
-    const getSfxContext = () => {
-      const st = useAppStore.getState();
-      const localRobotId = st.selectedTeam === 'spectator' ? 0 : st.selectedRobotId;
-      const openBaseBitmask = this.runtime.session?.getRefereeEngine?.()?.openBaseBitmask;
-      return { localRobotId, viewerTeam: st.selectedTeam, openBaseBitmask };
-    };
-
-    const initialSnap =
-      useAppStore.getState().matchSnapshot ?? this.runtime.session?.getLatestMatchSnapshot?.() ?? null;
-    if (initialSnap) {
-      this.lastSfxSnapshotRef = initialSnap;
-      this.gameplaySfx.handleMatchSnapshot(initialSnap, getSfxContext());
-    }
-
-    this.unsubShotFiredSfx =
-      this.runtime.session?.subscribeShotFired?.((shot) => {
-        const st = useAppStore.getState();
-        if (st.screen !== 'arena') return;
-        const localRobotId = st.selectedTeam === 'spectator' ? 0 : st.selectedRobotId;
-        this.gameplaySfx.handleShotFired(shot, localRobotId);
-      }) ?? null;
-
-    this.unsubMatchSnapshotSfx = useAppStore.subscribe((st) => {
-      if (st.screen !== 'arena' || !st.matchSnapshot) return;
-      if (st.matchSnapshot === this.lastSfxSnapshotRef) return;
-      this.lastSfxSnapshotRef = st.matchSnapshot;
-      this.gameplaySfx.handleMatchSnapshot(st.matchSnapshot, getSfxContext());
-    });
+    return this.feedback.bindArmorHitFeedback(selectedRobotId);
   }
 
   applyRobotPerformance(
@@ -820,16 +234,8 @@ export class ArenaViewportController {
     return ok;
   }
 
-  /** Clears any cached MCU HIL pose so stale RTF/pose never leaks across mode/robot switches. */
   clearLatestMcuHilPose(): void {
-    this.scope.clear();
-    this.lastVt13Signature = '';
-    this.lastVt13DiscreteSignature = '';
-    this.lastVt13SendMs = 0;
-    this.pendingVt13MouseX = 0;
-    this.pendingVt13MouseY = 0;
-    this.pendingVt13MouseZ = 0;
-    this.runtime.session.clearMcuHilPose?.();
+    this.mcu.clearLatestMcuHilPose();
   }
 
   async applyPlayerVehicleConfig(config: ViewportPlayerVehicleApplyConfig, inputAdapter: InputAdapter | null): Promise<void> {
@@ -870,8 +276,7 @@ export class ArenaViewportController {
 
     await waitOneAnimationFrame();
     if (this.disposed) return;
-    if (this.backend && this.backendReady) await this.models.load(this.backend, cfg.profileId, login);
-    else await login();
+    await this.scene.loadVehicle(cfg.profileId, login);
     if (this.disposed || useAppStore.getState().selectedRobotId !== cfg.robotId) return;
     this.applyRobotPerformance(cfg.robotId, cfg.chassisPriority, cfg.weaponPriority);
     useAppStore.getState().setMatchSnapshot(this.runtime.session.getLatestMatchSnapshot());
@@ -879,7 +284,7 @@ export class ArenaViewportController {
 
   /** Executes one simulation + render stepping tick (public for headless unit testing). */
   stepFrameTick(nowMs: number): void {
-    if (this.disposed || !this.handoff) return;
+    if (this.disposed || !this.scene.started) return;
 
     const dtSec = Math.min(0.05, Math.max(0.001, (nowMs - this.lastTickMs) / 1000));
     this.lastTickMs = nowMs;
@@ -889,341 +294,36 @@ export class ArenaViewportController {
     const shouldRender = this.fpsPacer.shouldRender(nowMs, st.renderQuality.maxFps);
 
     if (st.screen !== 'arena') {
-      this.models.stopWarmup();
       this.orbitElapsedSec += dtSec;
-      if (shouldRender && !this.arenaSwitchInFlight) {
-        const { arenaId, venueId } = this.renderedArena;
-        this.handoff.draw(buildMenuOrbitFrame(arenaId, venueId, this.orbitElapsedSec, nowMs, st.renderQuality));
-      }
+      this.scene.drawMenu(this.orbitElapsedSec, nowMs, st.renderQuality, shouldRender);
       if (nowMs - this.lastUiSyncMs >= 250) {
         this.lastUiSyncMs = nowMs;
-        if (this.backend) st.setRenderStats(this.backend.getStats());
+        const stats = this.scene.stats;
+        if (stats) st.setRenderStats(stats);
       }
       return;
     }
 
-    const isMcuControl = this.mcuCaptureOverrideActive;
+    const isMcuControl = this.mcu.driving;
 
     const input = this.inputAdapter?.poll(dtSec, nowMs);
     if (input) this.runtime.session.pushInput(input, this.controlInputSink);
     this.runtime.session.stepFrame(dtSec, this.runtime.isTestSlowdownEnabled() ? { measuredStepMs: 55 } : undefined);
     const frame = this.runtime.session.getLatestRenderFrame();
 
-    if (isMcuControl && this.runtime.engineBridge.isMcuHilActive()) {
-      this.runtime.engineBridge.syncPropState(frame.props);
-      const physBridge = this.runtime.session.getPhysicsBridge();
-      const remoteRobots = frame.robots
-        .filter((r) => r.robotId !== st.selectedRobotId && r.isAlive)
-        .map((r) => {
-          const obs = physBridge.buildRobotObstacle(r.robotId);
-          return {
-            robotId: r.robotId,
-            position: obs?.position ?? r.position,
-            orientation: obs?.orientation ?? r.orientation,
-            ...(obs ? { radiusM: obs.radiusM, halfHeightM: obs.halfHeightM } : {}),
-          };
-        });
-      this.runtime.engineBridge.syncRemotePoses(remoteRobots);
-    }
+    if (isMcuControl) this.mcu.syncEnvironment(frame, st.selectedRobotId);
 
-    if (shouldRender && !this.arenaSwitchInFlight) {
-      const frameToRender = applyVideoOrientationToFrame(
-        {
-          ...frame,
-          ...(this.loadedArenaKey
-            ? { arenaId: this.renderedArena.arenaId, venueId: this.renderedArena.venueId }
-            : {}),
-          quality: {
-            ...st.renderQuality,
-            showOverheadHealthBars:
-              st.renderQuality.showOverheadHealthBars && st.lobbyRules.allowOverheadHealthBars,
-          },
-        },
-        this.videoOrientation,
-      );
-      this.handoff.draw(frameToRender);
-      this.models.afterFrame(`${st.currentRoom?.roomCode ?? ''}|${st.arenaId}`, frameToRender.robots);
-    }
+    if (shouldRender) this.scene.drawMatch(frame, st, this.videoOrientation);
 
     if (nowMs - this.lastUiSyncMs >= 40) {
       this.lastUiSyncMs = nowMs;
-      this.syncArenaHudAndScope(nowMs, frame, this.backend);
-    }
-  }
-
-  private syncPoseSource(status?: McuHilStatusPayload | null): void {
-    if (!status || !this.mcuCaptureOverrideActive) return;
-    const st = useAppStore.getState();
-    if (status.robotId !== st.selectedRobotId || status.profileId !== st.selectedProfileId || status.arenaId !== st.arenaId) return;
-    if (!status.running) this.clearLatestMcuHilPose();
-    else this.runtime.session.setMcuPoseSource(getDesktopBridge(), status.poseShm);
-  }
-
-  private syncMcuInputCapturePolicy(): void {
-    const st = useAppStore.getState();
-    if (!this.inputAdapter) return;
-    const isMcuDriver = st.screen === 'arena' && st.controlSource === 'mcu' &&
-      st.selectedTeam !== 'spectator' && st.selectedRobotId > 0;
-    if (this.mcuCaptureOverrideActive !== isMcuDriver) {
-      this.mcuCaptureOverrideActive = isMcuDriver;
-      this.scope.clear();
-      this.runtime.session.setControlSource(isMcuDriver ? 'mcu' : 'direct');
-      if (isMcuDriver) this.syncPoseSource(this.runtime.localEngine?.getSnapshot?.()?.mcuHilStatus);
-      this.lastVt13Signature = '';
-      this.inputAdapter.setDriverContext({
-        allowDirectDrive: isMcuDriver || st.lobbyRules.allowDirectControl,
-        isMcuMode: isMcuDriver,
-      });
+      this.hud.sync(nowMs, frame, this.scene.stats, this.inputAdapter, this.mcu.driving);
     }
   }
 
   private readonly controlInputSink: ControlInputSink = {
-    sendVt13: (input, driving) => this.forwardMcuVt13Frame(this.lastTickMs, input, driving),
+    sendVt13: (input, driving) => this.mcu.forwardVt13(this.lastTickMs, input, driving),
   };
-
-  private handleMcuHilPose(pose: McuHilPosePayload, seed = false): void {
-    if (!this.mcuCaptureOverrideActive) return;
-    const st = useAppStore.getState();
-    if (pose.robotId !== st.selectedRobotId || pose.profileId !== st.selectedProfileId || pose.arenaId !== st.arenaId) return;
-    // A viewer joining mid-session may receive a pose before the first status.
-    if (pose.backend && !st.lease.isSelfActiveController && !st.mcuRuntime.backend && pose.running) {
-      st.setMcuRuntime({ backend: pose.backend });
-    }
-    // Telemetry can resume after a timeout without a new start/status envelope.
-    if (!this.runtime.session.getMcuHilTelemetry()) {
-      const status = this.runtime.localEngine?.getSnapshot?.()?.mcuHilStatus;
-      if (status?.running) this.syncPoseSource(status);
-    }
-    if (st.openOverlays.oscilloscope && !seed) this.scope.push(pose);
-    else this.scope.clear();
-    if (this.runtime.session.ingestMcuHilPose(pose, seed)) {
-      const latestSnap = this.runtime.session.getLatestMatchSnapshot();
-      st.setMatchSnapshot(latestSnap);
-      this.runtime.engineBridge.syncRefereeSnapshot(latestSnap, true);
-    }
-  }
-
-  private forwardMcuVt13Frame(
-    nowMs: number,
-    input: ReturnType<InputAdapter['poll']>,
-    isDrivingCam: boolean,
-  ): void {
-    const st = useAppStore.getState();
-    if (!this.runtime.localEngine.isConnected() || !st.lease.isSelfActiveController) return;
-    const adapter = this.inputAdapter;
-    const effRadPerPx = adapter ? Math.max(1e-6, adapter.getEffectiveMouseSensitivityRadPerPx()) : 0.00377;
-    const sensitivitySlider = adapter ? adapter.getOfficialSensitivitySlider() : 36;
-    const rawDxPx =
-      typeof input.mouseDxPx === 'number' && Number.isFinite(input.mouseDxPx)
-        ? input.mouseDxPx
-        : input.gimbalYawDeltaRad / effRadPerPx;
-    // Note: PointerCaptureController negates dyPx into gimbalPitchDeltaRad (mouse-up -> +pitch),
-    // so fallback conversion back to screen dyPx (+down) negates gimbalPitchDeltaRad once.
-    const rawDyPx =
-      typeof input.mouseDyPx === 'number' && Number.isFinite(input.mouseDyPx)
-        ? input.mouseDyPx
-        : -input.gimbalPitchDeltaRad / effRadPerPx;
-    const { mouseX, mouseY, mouseZ } = isDrivingCam
-      ? computeVt13MouseCounts(rawDxPx, rawDyPx, input.wheelDelta ?? 0, sensitivitySlider)
-      : { mouseX: 0, mouseY: 0, mouseZ: 0 };
-
-    const buttons = adapter ? adapter.getMouseButtons() : { left: false, middle: false, right: false };
-    const leftSuppressed = Boolean(adapter?.getPointerButtonState().isLeftSuppressedUntilRelease);
-    const rightSuppressed = Boolean(adapter?.getPointerButtonState().isRightSuppressedUntilRelease);
-    const effectiveLeft = isDrivingCam && buttons.left && !leftSuppressed;
-    const effectiveRight = isDrivingCam && buttons.right && !rightSuppressed;
-    const effectiveMiddle = isDrivingCam && buttons.middle;
-    const keysMask = adapter ? adapter.getVt13KeyboardMask() : 0;
-
-    const vt = st.vt13State;
-    const discreteSig = `${vt.modeSwitch}|${vt.pause ? 1 : 0}${vt.fn1 ? 1 : 0}${vt.fn2 ? 1 : 0}${vt.trigger ? 1 : 0}${vt.power ? 1 : 0}|${effectiveLeft ? 1 : 0}${effectiveRight ? 1 : 0}${effectiveMiddle ? 1 : 0}|${keysMask}`;
-    const sig = `${discreteSig}|${vt.leftX}|${vt.leftY}|${vt.rightX}|${vt.rightY}|${vt.wheel}`;
-    this.pendingVt13MouseX = Math.max(-32768, Math.min(32767, this.pendingVt13MouseX + mouseX));
-    this.pendingVt13MouseY = Math.max(-32768, Math.min(32767, this.pendingVt13MouseY + mouseY));
-    this.pendingVt13MouseZ = Math.max(-32768, Math.min(32767, this.pendingVt13MouseZ + mouseZ));
-
-    const hasMotion = this.pendingVt13MouseX !== 0 || this.pendingVt13MouseY !== 0 || this.pendingVt13MouseZ !== 0;
-    const discreteChanged = discreteSig !== this.lastVt13DiscreteSignature;
-    const elapsedMs = nowMs - this.lastVt13SendMs;
-    // Align continuous VT13 frames to official 14 ms (~71.4 Hz) link rate and 33 ms (~30 Hz) idle heartbeat;
-    // discrete button/key/switch edges flush immediately so clicks and key taps add zero latency.
-    if (!discreteChanged) {
-      if (hasMotion || sig !== this.lastVt13Signature) {
-        if (elapsedMs < 14) return;
-      } else if (elapsedMs < 33) {
-        return;
-      }
-    }
-    const sendMouseX = this.pendingVt13MouseX;
-    const sendMouseY = this.pendingVt13MouseY;
-    const sendMouseZ = this.pendingVt13MouseZ;
-    this.pendingVt13MouseX = 0;
-    this.pendingVt13MouseY = 0;
-    this.pendingVt13MouseZ = 0;
-    this.lastVt13DiscreteSignature = discreteSig;
-    this.lastVt13Signature = sig;
-    this.lastVt13SendMs = nowMs;
-    this.runtime.engineBridge.sendVt13Input(vt, {
-      mouseX: sendMouseX,
-      mouseY: sendMouseY,
-      mouseZ: sendMouseZ,
-      mouseLeft: effectiveLeft,
-      mouseRight: effectiveRight,
-      mouseMiddle: effectiveMiddle,
-      keysMask,
-    });
-  }
-
-  private syncArenaHudAndScope(nowMs: number, frame: RenderFrameState, backend: IRenderBackend | null): void {
-    const st = useAppStore.getState();
-    const snap = this.runtime.session.getLatestMatchSnapshot();
-    const perf = this.runtime.session.getPerformanceStats();
-    const isMcuDriver = this.mcuCaptureOverrideActive;
-    const activeHilPose = isMcuDriver ? this.runtime.session.getMcuHilTelemetry() : null;
-    let effectivePerf: SimPerformanceStats;
-    let mcuRuntime = st.mcuRuntime;
-    if (isMcuDriver) {
-      if (activeHilPose) {
-        const rtf = Number.isFinite(activeHilPose.localRobotTimeScale)
-          ? Math.max(0, activeHilPose.localRobotTimeScale)
-          : 0;
-        const loadPct = Number.isFinite(activeHilPose.cpuLoadPct)
-          ? activeHilPose.cpuLoadPct
-          : -1;
-        const systemCpuPct = (activeHilPose as { systemCpuPct?: number }).systemCpuPct;
-        effectivePerf = {
-          ...perf,
-          localRobotTimeScale: rtf,
-          physicsStepMs: Number.isFinite(activeHilPose.physicsStepMs)
-            ? activeHilPose.physicsStepMs
-            : perf.physicsStepMs,
-          physicsHz: 1000,
-          isLocalSlowdownActive: rtf > 0 && rtf < 0.95,
-          engineBackend: 'local-native-mujoco',
-        };
-        const cpu = typeof systemCpuPct === 'number' && Number.isFinite(systemCpuPct)
-          ? systemCpuPct : mcuRuntime.systemCpuPct;
-        if (mcuRuntime.phase !== 'running' || mcuRuntime.rtf !== rtf || mcuRuntime.loadPct !== loadPct ||
-            mcuRuntime.systemCpuPct !== cpu || mcuRuntime.error !== null) {
-          mcuRuntime = { ...mcuRuntime, phase: 'running', rtf, loadPct, systemCpuPct: cpu, error: null };
-        }
-      } else {
-        if (st.mcuRuntime.phase === 'running') {
-          mcuRuntime = { ...mcuRuntime, phase: 'starting', rtf: 0, loadPct: -1, systemCpuPct: -1, error: null };
-        }
-        effectivePerf = {
-          ...perf,
-          localRobotTimeScale: 0,
-          isLocalSlowdownActive: false,
-        };
-      }
-    } else {
-      effectivePerf = perf;
-    }
-    const poses = frame.robots.map((r) => ({
-      robotId: r.robotId, team: r.team, x: r.position.x, y: r.position.y,
-      yawRad: yawFromQuatZUp(r.orientation), gimbalYawRad: r.gimbalYawRad, isAlive: r.isAlive, isLocalPlayer: r.isLocalPlayer,
-    }));
-    const minimapRobots = poses.length === st.minimapRobots.length && poses.every((p, i) => {
-      const previous = st.minimapRobots[i];
-      return p.robotId === previous.robotId && p.team === previous.team && p.x === previous.x && p.y === previous.y &&
-        p.yawRad === previous.yawRad && p.gimbalYawRad === previous.gimbalYawRad &&
-        p.isAlive === previous.isAlive && p.isLocalPlayer === previous.isLocalPlayer;
-    }) ? st.minimapRobots : poses;
-    // Publish a coherent display tick. No backend selection or scope subscription changes here.
-    useAppStore.setState({
-      matchSnapshot: snap, perfStats: effectivePerf, renderStats: backend?.getStats() ?? st.renderStats, minimapRobots, mcuRuntime,
-    });
-
-    const isSpectatorNow = st.selectedTeam === 'spectator' || st.selectedRobotId <= 0;
-    if (isSpectatorNow) {
-      const sessionCamMode = this.runtime.session.getCameraStateMachine().currentMode as CameraMode;
-      const sessionObsId = this.runtime.session.getObservedRobotId();
-      if (st.cameraMode !== sessionCamMode) {
-        st.setCameraMode(sessionCamMode);
-        this.inputAdapter?.setCameraMode?.(sessionCamMode);
-      }
-      const hasSpectatorFollowTarget =
-        sessionObsId > 0 && (sessionCamMode === 1 || sessionCamMode === 2);
-      if (this.lastSpectatorFollowTarget !== hasSpectatorFollowTarget) {
-        this.lastSpectatorFollowTarget = hasSpectatorFollowTarget;
-        this.inputAdapter?.setDriverContext?.({ hasSpectatorFollowTarget });
-      }
-    } else {
-      this.lastSpectatorFollowTarget = null;
-    }
-
-    const selfMatch = !isSpectatorNow && st.openOverlays.oscilloscope
-      ? snap.robots.find((r) => r.robotId === st.selectedRobotId)
-      : undefined;
-    if (selfMatch) {
-      const pending = isMcuDriver ? this.scope.drain() : [null];
-      if (pending.length) {
-        const selfPose = minimapRobots.find((p) => p.robotId === st.selectedRobotId);
-        st.pushOscilloscopeSamples(collectScopeSamples({
-          pending, session: this.runtime.session, manifestRegistry: this.manifestRegistry,
-          selfMatch, selfYawRad: selfPose?.yawRad ?? 0, frame, snap, effectivePerf, nowMs,
-          previous: st.oscilloscopeSamples.at(-1),
-        }));
-      }
-    } else {
-      this.scope.clear();
-    }
-  }
-
-  private onFrameSubmitted(): void {
-    offlineLogger.samples.frame();
-    const pending = this.pendingVisualNotify;
-    if (!pending || this.loadedArenaKey !== `${pending.arenaId}|${pending.venueId}`) return;
-    pending.framesRemaining -= 1;
-    if (pending.framesRemaining === 0) {
-      this.commitVisualReady(pending.arenaId, pending.venueId);
-    } else if (this.runtime.getLastLoadProgress?.()?.isBlocking) {
-      this.runtime.reportRestoreProgress({ percent: 98, phaseLabel: '正在呈现 3D 赛场首帧' });
-    }
-  }
-
-  private commitVisualReady(arenaId: ArenaId, venueId: VenueId): void {
-    this.pendingVisualNotify = null;
-    this.callbacks.onVisualReadyKeyChange?.(`${arenaId}|${venueId}`);
-    this.runtime.notifyArenaVisualReady(arenaId, venueId);
-  }
-
-  private activateBackend(
-    backend: IRenderBackend, canvas: HTMLCanvasElement, arena: PreparedArena, initial: boolean,
-  ): void {
-    this.backend = backend;
-    this.mountedCanvas = canvas;
-    this.backendReady = true;
-    this.loadedArenaKey = `${arena.arenaId}|${arena.venueId}`;
-    this.renderedArena = { arenaId: arena.arenaId, venueId: arena.venueId };
-    this.pendingVisualNotify = { ...this.renderedArena, framesRemaining: initial ? 2 : 1 };
-    this.unsubIndustrial?.();
-    this.unsubIndustrial = null;
-    const camSrc = backend.getIndustrialCameraSource();
-    if (camSrc) {
-      this.configureIndustrialCamera(this.resolveCurrentIndustrialCameraConfig());
-      this.unsubIndustrial = camSrc.subscribe((pkt) => {
-        const current = useAppStore.getState();
-        if (this.backend !== backend || !this.runtime.localEngine.isConnected() ||
-          !current.lease.isSelfActiveController || current.sensorsStatus.cameraLiveSettings?.streaming !== true) return;
-        const packed = packSmicFrameInto(pkt, this.smicPackBuffer);
-        this.smicPackBuffer = packed.buffer;
-        this.runtime.localEngine.sendSmicFrame(packed.packet);
-      });
-    }
-    const state = useAppStore.getState();
-    if (state.selectedProfileId !== arena.profileId) {
-      this.ensureSelectedRobotModel(state.screen, state.selectedProfileId);
-    }
-    const queued = this.queuedArenaCommit;
-    this.queuedArenaCommit = null;
-    if (queued && queued.arenaId === state.arenaId && queued.venueId === state.venueId) {
-      void this.loadAndCommitArena(queued.arenaId, queued.venueId);
-    } else if (state.arenaId !== arena.arenaId || state.venueId !== arena.venueId) {
-      void this.loadAndCommitArena(state.arenaId, state.venueId);
-    }
-  }
 
   private startFrameLoop(token: number): void {
     if (this.renderLoopFn) return;
@@ -1243,102 +343,5 @@ export class ArenaViewportController {
     };
     this.renderLoopFn = loop;
     if (runnable() && typeof requestAnimationFrame === 'function') this.rafId = requestAnimationFrame(loop);
-  }
-
-  private async loadAndCommitArena(nextArenaId: ArenaId, nextVenueId: VenueId): Promise<void> {
-    const backend = this.backend;
-    if (this.disposed) return;
-    if (!backend || !this.backendReady) {
-      this.queuedArenaCommit = { arenaId: nextArenaId, venueId: nextVenueId };
-      return;
-    }
-    // A cold venue decode mutates the same scene even if the user switches
-    // back before it finishes. Apply only the latest request before presenting.
-    if (this.pendingVenueId !== undefined && this.renderedArena.arenaId === nextArenaId) {
-      this.pendingVenueId = nextVenueId;
-      return;
-    }
-    const targetKey = `${nextArenaId}|${nextVenueId}`;
-    if (!this.arenaSwitchInFlight && this.loadedArenaKey === targetKey && this.renderedArena.arenaId === nextArenaId && this.renderedArena.venueId === nextVenueId) {
-      if (!this.pendingVisualNotify) this.commitVisualReady(nextArenaId, nextVenueId);
-      return;
-    }
-    const isVenueOnlyToggle = this.renderedArena.arenaId === nextArenaId && this.renderedArena.venueId !== nextVenueId;
-    this.deferredBackend = this.handoff?.deferCandidate() ?? this.deferredBackend;
-    const epoch = ++this.arenaLoadEpoch;
-    this.runtime.invalidateArenaVisualReady();
-    this.arenaSwitchInFlight = !isVenueOnlyToggle;
-    this.pendingVenueId = isVenueOnlyToggle ? nextVenueId : undefined;
-    this.pendingVisualNotify = null;
-    try {
-      if (!isVenueOnlyToggle) {
-        this.runtime.reportArenaSwitchProgress?.(targetKey, {
-          percent: 55,
-          phaseLabel: '正在装配 3D 赛场与材质…',
-          currentFile: nextArenaId === 'lab_flat' ? '' : `arenas/${nextArenaId}/field.glb`,
-        });
-      }
-
-      do {
-        nextVenueId = this.pendingVenueId ?? nextVenueId;
-        await backend.loadArena(nextArenaId, nextVenueId);
-        if (this.disposed || epoch !== this.arenaLoadEpoch || this.backend !== backend) return;
-      } while (this.pendingVenueId !== undefined && this.pendingVenueId !== nextVenueId);
-
-      const backendExt = backend as RenderBackendExtended;
-      if (!isVenueOnlyToggle && typeof backendExt.prewarmSceneAsync === 'function') {
-        this.runtime.reportArenaSwitchProgress?.(targetKey, {
-          percent: 80,
-          phaseLabel: '正在预热渲染管线…',
-          currentFile: nextArenaId === 'lab_flat' ? '' : `arenas/${nextArenaId}/field.glb`,
-        });
-        const st = useAppStore.getState();
-        const sessionFrame =
-          st.screen === 'arena' ? this.runtime.session?.getLatestRenderFrame?.() : undefined;
-        await backendExt.prewarmSceneAsync({
-          cameraPose:
-            sessionFrame && sessionFrame.arenaId === nextArenaId
-              ? sessionFrame.mainCamera
-              : computeMenuOrbitPose(nextArenaId, 0),
-          onStage: (fraction01, stageLabel, currentFile) => {
-            if (this.disposed || epoch !== this.arenaLoadEpoch || this.backend !== backend) return;
-            const percent = Math.round(80 + Math.max(0, Math.min(1, fraction01)) * 16);
-            this.runtime.reportArenaSwitchProgress?.(targetKey, {
-              percent,
-              phaseLabel: fraction01 >= 1 ? '正在预热渲染管线…' : `正在预热渲染管线 · ${stageLabel}`,
-              ...(currentFile ? { currentFile } : {}),
-            });
-          },
-        });
-        if (this.disposed || epoch !== this.arenaLoadEpoch || this.backend !== backend) return;
-      }
-
-      if (!isVenueOnlyToggle && this.runtime.isArenaSwitchSessionPending?.()) {
-        await this.runtime.waitForArenaSwitchSessionReady?.();
-        if (this.disposed || epoch !== this.arenaLoadEpoch || this.backend !== backend) return;
-      }
-
-      this.loadedArenaKey = `${nextArenaId}|${nextVenueId}`;
-      this.renderedArena = { arenaId: nextArenaId, venueId: nextVenueId };
-      this.pendingVisualNotify = {
-        arenaId: nextArenaId,
-        venueId: nextVenueId,
-        framesRemaining: 2,
-      };
-    } catch (err) {
-      offlineLogger.warn('RENDER', `Arena switch mount error (${nextArenaId}): ${err instanceof Error ? err.message : String(err)}`);
-      if (epoch === this.arenaLoadEpoch && !this.disposed) {
-        this.runtime.notifyArenaVisualFailure(nextArenaId, nextVenueId, localizeRuntimeError(err, '赛场渲染失败'));
-      }
-    } finally {
-      if (epoch === this.arenaLoadEpoch) {
-        this.arenaSwitchInFlight = false;
-        this.pendingVenueId = undefined;
-        if (this.deferredBackend) {
-          this.handoff?.request(this.deferredBackend.id, this.deferredBackend.force);
-          this.deferredBackend = undefined;
-        }
-      }
-    }
   }
 }

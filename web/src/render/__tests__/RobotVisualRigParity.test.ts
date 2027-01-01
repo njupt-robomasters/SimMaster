@@ -3,6 +3,7 @@ import path from 'node:path';
 import * as THREE from 'three';
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { describe, expect, it, vi } from 'vitest';
+import { robotBodyPaths, robotBodyXml } from './robotBodyFixture';
 import { RobotLedState, type RenderRobotState } from '@/contracts';
 import { ARMOR_PEAK } from '../ArmorDisplay';
 import { AssetModelLoader } from '../AssetModelLoader';
@@ -167,7 +168,7 @@ async function createMockRobotRig(options: {
     loadJson: vi.fn(async (rel: string) => {
       if (rel.endsWith('robot.json')) {
         return {
-          profileId,
+          profileId, ...robotBodyPaths,
           standingPose: { baseHeightM, bodyHeightM },
           mounts: {
             armor: [{ id: 0, parentLink: 'base_link', localPosMj: [0.25, 0, 0], outwardNormalMj: [1, 0, 0] }],
@@ -194,7 +195,7 @@ async function createMockRobotRig(options: {
     loadGlb: vi.fn(async (rel: string) => ({
       scene: rel === 'textures/armor-module.glb' ? module : root,
     }) as unknown as GLTF),
-    loadText: vi.fn(async () => ''),
+    loadText: vi.fn(async () => robotBodyXml),
     loadTexture: vi.fn(async () => templateAtlasTex),
   } as unknown as AssetModelLoader;
 

@@ -18,12 +18,12 @@ Windows 和 Linux 桌面配置、Electron 会话、缓存、日志、板载存�
 
 ## 浏览器配合独立引擎
 
-将 `SimMaster-Engine-<版本>-<rid>.zip` 完整解压到可写目录。打开网页版，在解压目录运行 `.\SimMaster.Engine.exe`（Windows）或 `./SimMaster.Engine`（Linux / macOS），点击网页主菜单的「连接本地引擎」。引擎默认仅监听本机回环地址，在 18740 至 18744 中选择可用端口。需要跨机调试时，按[局域网配对](../mcu-and-sensors-guide.md#局域网配对)操作。
+将 `SimMaster-Engine-<版本>-<rid>.zip` 完整解压到可写目录。双击 `SimMaster.Engine.exe`（Windows）、`SimMaster.Engine`（Linux）或 `SimMaster Engine.app`（macOS），在自动打开的网页点击「连接本地引擎」。从终端运行时用 `.\SimMaster.Engine.exe serve` 或 `./SimMaster.Engine serve`。注册、端口配置和无界面仿真见[命令行与独立调用示例](../engine-cli.md)。引擎默认仅监听本机回环地址，在 18740 至 18744 中选择可用端口。需要跨机调试时，按[局域网配对](../mcu-and-sensors-guide.md#局域网配对)操作。
 
 终端显示的本机地址仅提供状态和退出按钮。无客户端连接和活跃外设持续 30 秒后自动退出，`--keep-alive` 可保持运行。桌面端自带私有引擎，使用随机回环端口。
 
 - 独立包目录与桌面资源根下的 `engine/` 逐文件一致。根目录有 `SimMaster.Engine`、`openocd_proxy/` 和许可。IDE 选择 `openocd_proxy/bin/openocd`，Windows 可执行文件带 `.exe`。
-- `runtime/` 放置 `qemu/`、`mujoco/`、`render/`、`boards/`、`genicam.xml` 与 `scripts/usbip_attach.py`。
+- `runtime/` 放置 `qemu/`、`mujoco/`、`render/`、`boards/` 和 `genicam.xml`。`doctor` 自检和 `usbip` 挂载由引擎内置。macOS 在根目录额外提供 `SimMaster Engine.app`，与命令行程序 `SimMaster.Engine` 一起保留。
 - 独立包不含网页、赛场和战车资产。引擎优先读取包根含 `manifest.json` 的完整 `assets/`，也可由浏览器[按需同步](../mcu-and-sensors-guide.md#离线使用与资产同步)。设置、日志、缓存与板卡存储默认写入包内 `user_data/`。`--config-dir`、`--log-dir`、`--cache-dir` 可分别指定其他位置。
 
 组装独立包无需 Electron。先按本机平台构建原生组件，Windows 将下列命令的 `./SimMaster.sh` 换为 `.\SimMaster.ps1`。
@@ -36,11 +36,11 @@ Windows 和 Linux 桌面配置、Electron 会话、缓存、日志、板载存�
 ./SimMaster.sh package qemu-source
 ```
 
-打包只读取已构建的文件，核对板卡、挂载脚本、渲染器与 QEMU 源码摘要。脚本使用 ZIP DEFLATE 级别 6，核对 `PK\x03\x04` 后在中文和空格目录解压。冷启验证检查 QEMU 机器列表和调试代理入口，以随机回环端口验证状态页、健康检查、单实例、鉴权握手、运行时发现和空闲退出。通过后写入 `release/dist/` 与 `release/unpacked/`。`--output <目录>` 可改用独立的输出根。
+打包只读取已构建的文件，核对板卡、内置自检预览、渲染器与 QEMU 源码摘要。脚本使用 ZIP DEFLATE 级别 6，核对 `PK\x03\x04` 后在中文和空格目录解压。冷启验证检查 QEMU 机器列表和调试代理入口，以随机回环端口验证状态页、健康检查、单实例、鉴权握手、运行时发现和空闲退出。通过后写入 `release/dist/` 与 `release/unpacked/`。`--output <目录>` 可改用独立的输出根。
 
 ## 开发机组装
 
-按 [固件构建说明](MCU-FIRMWARE.md) 准备 `build/rmpp-2027/<platform>/` 与 `build/rmpp/<platform>/`。开发机需要 Node.js 22+、pnpm 9+、Python 3、C++20 编译器、CMake 3.24+ 和 Ninja、目标平台 Electron 和对应的原生构建工具。先运行仓库的 `doctor` 与 `setup desktop`。以下命令默认使用本机平台，在工作树根目录执行。Windows 需 Visual Studio 2022 Build Tools、Windows SDK 和 MSYS2 UCRT64。Linux 需 OpenSSL、Vulkan、XCB、libva、nv-codec-headers 开发包及 NASM。macOS 需 Xcode 开发工具及 uv。QEMU 构建工具见 [模块说明](../../backend/qemu-mcu/MODULE.md)。
+按 [固件构建说明](MCU-FIRMWARE.md) 准备 `build/rmpp-2027/<platform>/` 与 `build/rmpp/<platform>/`。开发机需要 Node.js 22+、pnpm 9+、C++20 编译器、CMake 3.24+ 和 Ninja、目标平台 Electron 和对应的原生构建工具。先运行仓库的 `doctor` 与 `setup desktop`。以下命令默认使用本机平台，在工作树根目录执行。Windows 需 Visual Studio 2022 Build Tools、Windows SDK 和 MSYS2 UCRT64。Linux 需 OpenSSL、Vulkan、XCB、libva、nv-codec-headers 开发包及 NASM。macOS 需 Xcode 开发工具。从源码构建 QEMU 时另需上游 Python 工具链，macOS 使用 uv 建立隔离环境，详见 [模块说明](../../backend/qemu-mcu/MODULE.md)。
 
 ```sh
 node scripts/build-qemu.mjs
@@ -52,8 +52,10 @@ pnpm --filter @simmaster/web build
 
 - `build all` 从源码构建，`package all` 复用当前构建。两者都使用同一版本生成 `SimMaster-Web-<版本>.zip`、`SimMaster-Desktop-<版本>-<rid>.zip`、独立引擎与对应的 QEMU 源码。Web、桌面与独立引擎同步写入 `release/unpacked/` 下与 ZIP 同名的目录，遇重名保留旧目录并追加 `-2`、`-3`。
 - 单独运行 `package --skip-web` 仅产出桌面包。省略该参数可同时生成独立 Web 包。固件覆盖只写入桌面暂存副本。
-- `build engine --with-qemu --build-render` 在装配前联动构建 QEMU 和 render。桌面包用临时配置和回环随机端口逐车检查出厂固件。
-- `--firmware-dir` 依据各车 `ecu.json` 选择 ELF，通过 `arm-none-eabi-strip --strip-debug` 去除调试信息。打包器检查入口地址与所有 PT_LOAD 的加载地址、长度、标志、对齐和内容，保留 GDB 符号。只读出厂镜像小于 500 KB，哈希与大小写回包内资产清单。自定义工具路径可设 `ARM_STRIP`。
+- `build engine --with-qemu --build-render` 在装配前联动构建 QEMU 和 render。桌面包使用临时配置和随机回环端口，逐车检查带本机扩展的出厂固件，跳过纯车体。
+- 网页和桌面包只复制资产清单内的文件，逐项核对 SHA-256。桌面出厂镜像位于 `app/web/assets/robots/<profileId>/local/firmware/`。打包后核验车体与扩展的单向依赖、固件声明、字节数、摘要和只读权限。
+- 官方桌面包必须包含[全部 MCU 场景](../../scripts/fixtures/mcu-scenarios.json)列出的车型和每块板。纯车体定制包经车体与文件校验后可省略空载的板卡启动，空清单或残缺扩展仍须报错。
+- `--firmware-dir` 依据各车 `local/ecu.json` 选择 ELF，通过 `arm-none-eabi-strip --strip-debug` 去除调试信息。打包器检查入口地址与所有 PT_LOAD 的加载地址、长度、标志、对齐和内容，保留 GDB 符号。只读出厂镜像小于 500 KB，哈希与大小写回包内资产清单。自定义工具路径可设 `ARM_STRIP`。
 - `--extra-firmware-dir` 将原版固件原样放入资源根下的 `firmware/original/<profile>/`，同目录树的 `manifest.json` 记录各镜像 SHA-256。可由板卡面板刷入。还原默认只清除用户固件覆盖。
 - `--require-built` 要求桌面包复用版本匹配的 Web 与预编译的原生组件。Web 预览可传 `--web-only --skip-zip` 只生成解压目录。
 - `release/dist/` 中的桌面和独立引擎 ZIP 与 `SimMaster-QEMU-Source-<版本>-<rid>.zip` 共用 `SHA256SUMS.txt`。源包按成品 `runtime/qemu/NOTICE` 校验构建输入，含 QEMU 源码、构建脚本与原生外设测试。
