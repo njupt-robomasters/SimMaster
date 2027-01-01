@@ -65,7 +65,7 @@ describe.each(['modal', 'settings'])('identity backup in %s', (surface) => {
     Object.defineProperty(fileInput, 'files', { value: [{ name: 'restore.pem', text: async () => backup }] });
     await act(async () => { fileInput.dispatchEvent(new Event('change', { bubbles: true })); });
     await click(view.querySelector(modal ? '[data-identity-import-btn]' : '[data-system-identity-import-btn]'));
-    expect(restore).toHaveBeenCalledWith(backup, restored.displayName);
+    expect(restore).toHaveBeenCalledWith(backup, modal ? restored.displayName : undefined);
     expect(useAppStore.getState().identity).toBe(restored);
     expect(view.textContent).not.toContain('restore.pem');
   });
