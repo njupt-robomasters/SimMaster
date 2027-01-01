@@ -247,9 +247,11 @@ export class PointerCaptureController {
     this.motion.accumulateLookDelta(dxPx, dyPx, sensitivity);
   }
 
-  public addTouchAimDelta(dxPx: number, dyPx: number, suspended: boolean, cb: PointerCaptureCallbacks): void {
-    this.motion.addTouchAimDelta(dxPx, dyPx, suspended, cb);
+  public addTouchAimDelta(dxPx: number, dyPx: number, suspended: boolean, cb: PointerCaptureCallbacks, pan = false): void {
+    this.motion.addTouchAimDelta(dxPx, dyPx, suspended, cb, pan);
   }
+
+  public discardTouchDeltas(): void { this.motion.discardTouchDeltas(); }
 
   public injectMouseDelta(dxPx: number, dyPx: number, suspended: boolean, cb: PointerCaptureCallbacks): void {
     this.motion.injectMouseDelta(dxPx, dyPx, suspended, cb);

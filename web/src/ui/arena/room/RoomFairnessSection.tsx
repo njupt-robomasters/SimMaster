@@ -74,7 +74,7 @@ export function RoomFairnessSection({
         <div className="space-y-1">
           {CONTROL_RULES.map((row) => (
             <div
-              key={row.key}
+              key={row.key} data-room-rule={row.key}
               className="px-2 py-0.5 rounded-[5px] border border-[#1E3148] bg-[#0F1B2C]/75"
             >
               <TacticalToggleSwitch
@@ -117,7 +117,7 @@ export function RoomFairnessSection({
           </div>
           {VISION_RULES.map((row) => (
             <div
-              key={row.key}
+              key={row.key} data-room-rule={row.key}
               className="px-2 py-0.5 rounded-[5px] border border-[#1E3148] bg-[#0F1B2C]/75"
             >
               <TacticalToggleSwitch

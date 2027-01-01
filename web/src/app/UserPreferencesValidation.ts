@@ -360,6 +360,8 @@ export function sanitizePreferencesRecord(raw: unknown): UserPreferencesV1 {
 
   const renderQuality = sanitizeRenderQuality(raw.renderQuality);
   if (renderQuality) out.renderQuality = renderQuality;
+  const mobileRenderQuality = sanitizeRenderQuality(raw.mobileRenderQuality);
+  if (mobileRenderQuality) out.mobileRenderQuality = mobileRenderQuality;
 
   const rawBackendId = raw.activeRenderBackendId;
   if (

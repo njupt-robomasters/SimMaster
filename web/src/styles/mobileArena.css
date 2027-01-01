@@ -1,0 +1,57 @@
+html[data-mobile-arena],
+html[data-mobile-arena] body,
+html[data-mobile-arena] #root {
+  height: 100dvh;
+  overscroll-behavior: none;
+  touch-action: none;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+html[data-mobile-arena] :is(input, textarea, [contenteditable="true"]) {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+html[data-mobile-arena] :is(input[type="text"], input[type="password"], textarea) {
+  /* Avoid iOS focus zoom in the room drawer. */
+  font-size: 16px;
+}
+
+[data-mobile-rotation] {
+  position: fixed;
+  inset: 0;
+  z-index: 160;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 20px;
+  padding: max(24px, env(safe-area-inset-top, 0px)) max(24px, env(safe-area-inset-right, 0px))
+           max(24px, env(safe-area-inset-bottom, 0px)) max(24px, env(safe-area-inset-left, 0px));
+  background: radial-gradient(ellipse at center, #10263a, var(--sm-bg-base) 75%);
+  color: var(--sm-text-primary);
+  text-align: center;
+  font-size: 17px;
+  font-weight: 600;
+  pointer-events: auto;
+}
+
+[data-mobile-rotation] > span {
+  width: 64px;
+  height: 34px;
+  padding: 3px;
+  border: 2px solid var(--sm-accent-cyan);
+  border-radius: 8px;
+  background: linear-gradient(90deg, #38c8e820, #38c8e84d) content-box;
+}
+
+[data-mobile-rotation] button {
+  min-height: 44px;
+  padding-inline: 24px;
+  border-radius: 6px;
+  font-size: 15px;
+  background: var(--sm-accent-cyan);
+  color: var(--sm-bg-base);
+}

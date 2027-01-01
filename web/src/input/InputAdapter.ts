@@ -1,31 +1,20 @@
 import {
-  NATIVE_KEY_BINDINGS,
-  type CameraMode,
-  type ExtendedDirectControlInput,
-  type InputDeviceKind,
-  type LegStance,
-  type NativeKeyBindingsConfig,
-  type PlayerActionKind,
+  NATIVE_KEY_BINDINGS, type CameraMode, type ExtendedDirectControlInput, type InputDeviceKind,
+  type LegStance, type NativeKeyBindingsConfig, type PlayerActionKind,
 } from '@/contracts';
 import { ViewportMouseCapturePolicy, type ViewportPointerButtonState } from './NativeInputModels';
 import { DEFAULT_GAMEPAD_DEADZONE, DEFAULT_GAMEPAD_LOOK_SPEED, GamepadSampler } from './GamepadSampler';
 import {
-  DEFAULT_MOUSE_SENSITIVITY,
-  DEFAULT_TOUCH_SENSITIVITY,
-  PointerCaptureController,
-  isEditableElement,
+  DEFAULT_MOUSE_SENSITIVITY, DEFAULT_TOUCH_SENSITIVITY, PointerCaptureController, isEditableElement,
 } from './PointerCaptureController';
 import {
-  IDLE_TOUCH_STATE,
-  RUNE_HOLD_DURATION_MS,
-  RobotActionLatchState,
-  createIdleDirectControlInput,
-  isTouchEnvironment,
+  RUNE_HOLD_DURATION_MS, RobotActionLatchState, createIdleDirectControlInput, isTouchEnvironment,
   type RobotActionLatchCallbacks,
 } from './RobotActionLatchState';
 import { KeyboardSampler } from './KeyboardSampler';
 import { dispatchPlayerShortcut, isBoundKeyCode, isMatchingKeyCode } from './KeyboardBindings';
 import { ControlFrameSampler } from './ControlFrameSampler';
+import { TouchSampler } from './TouchSampler';
 import type {
   DriverContext, InputAdapterCallbacks, InputAdapterOptions, MouseButtonState,
   PointerCaptureCallbacks, PointerDriverContext, RobotInputCapabilities, TouchControlState,
@@ -34,19 +23,12 @@ import type {
 export { VT13_KEY_BIT_F, VT13_KEY_BITMASK_MAP, computeVt13KeyboardMask } from './KeyboardSampler';
 export type { DriverContext, InputAdapterCallbacks, InputAdapterOptions } from './InputTypes';
 export {
-  DEFAULT_GAMEPAD_DEADZONE,
-  DEFAULT_GAMEPAD_LOOK_SPEED,
-  DEFAULT_MOUSE_SENSITIVITY,
-  DEFAULT_TOUCH_SENSITIVITY,
-  RUNE_HOLD_DURATION_MS,
-  createIdleDirectControlInput,
-  isEditableElement,
-  isTouchEnvironment,
-  type MouseButtonState,
-  type RobotInputCapabilities,
-  type TouchControlState,
+  DEFAULT_GAMEPAD_DEADZONE, DEFAULT_GAMEPAD_LOOK_SPEED, DEFAULT_MOUSE_SENSITIVITY, DEFAULT_TOUCH_SENSITIVITY,
+  RUNE_HOLD_DURATION_MS, createIdleDirectControlInput, isEditableElement, isTouchEnvironment,
+  type MouseButtonState, type RobotInputCapabilities, type TouchControlState,
 };
 
+type RuneSource = 'keyboard' | 'gamepad' | 'touch';
 const CAMERA_MODE_CODES: Readonly<Record<string, CameraMode>> = {
   Digit1: 1, Digit2: 2, Digit3: 3, Digit4: 4, Digit5: 5,
 };
@@ -70,7 +52,7 @@ export class InputAdapter {
   private autoAimMode: 'off' | 'enemy' | 'both';
   private isMcuMode = false;
   private canActivatePowerRune: boolean;
-  private runeSource: 'keyboard' | 'gamepad' | null = null;
+  private runeSource: RuneSource | null = null;
   private activeDevice: InputDeviceKind = 'keyboard-mouse';
   private suspended = false;
 
@@ -79,7 +61,7 @@ export class InputAdapter {
   private readonly pointer: PointerCaptureController;
   private readonly gamepad: GamepadSampler;
   private readonly latch: RobotActionLatchState;
-  private touchState: TouchControlState = { ...IDLE_TOUCH_STATE };
+  private readonly touch = new TouchSampler();
   private lastPollTimeMs: number | null = null;
 
   private hostWindow: Window | null = null;
@@ -122,6 +104,7 @@ export class InputAdapter {
     });
     this.latch = new RobotActionLatchState(options.robotCapabilities, options.runeHoldDurationMs);
     this.frames = new ControlFrameSampler(this.keyboard, this.pointer, this.latch);
+    this.syncTouchAccess();
   }
 
   public attach(pointerTarget: HTMLElement | null = null, win?: Window, doc?: Document): void {
@@ -192,6 +175,7 @@ export class InputAdapter {
         this.pointer.exitPointerLock(this.pointerCallbacks());
       }
     }
+    this.syncTouchAccess();
     this.emitVt13KeysIfChanged();
   }
 
@@ -241,6 +225,7 @@ export class InputAdapter {
     if (this.cameraMode === mode) return;
     this.cameraMode = mode;
     this.pointer.onCameraModeChanged(mode, this.pointerCallbacks());
+    this.syncTouchAccess();
   }
   public getCameraMode(): CameraMode { return this.cameraMode; }
   public cycleCameraMode(): CameraMode {
@@ -270,6 +255,7 @@ export class InputAdapter {
   public setSuspended(suspended: boolean): void {
     this.suspended = suspended;
     if (suspended) { this.exitPointerLock(); this.clearTransientInputs(); }
+    this.syncTouchAccess();
   }
   public isSuspended(): boolean { return this.suspended; }
   public getActiveDevice(): InputDeviceKind { return this.activeDevice; }
@@ -286,21 +272,36 @@ export class InputAdapter {
     return true;
   }
 
-  public setTouchState(patch: Partial<TouchControlState>): void {
-    if (this.suspended) return;
-    this.touchState = { ...this.touchState, ...patch };
-    if (patch.crouchOrFold !== undefined) this.latch.setWantFold(patch.crouchOrFold);
-    if (
-      (patch.moveForward !== undefined && Math.abs(patch.moveForward) > 0.01) ||
-      (patch.moveRight !== undefined && Math.abs(patch.moveRight) > 0.01) ||
-      patch.firePrimary || patch.fireSecondary || patch.spinTop || patch.jump || patch.crouchOrFold || patch.boostCap
-    ) {
-      this.setActiveDevice('touch');
-    }
+  public readonly getTouchAccess = this.touch.getAccess;
+  public readonly subscribeTouchAccess = this.touch.subscribe;
+  private syncTouchAccess(): void {
+    const drive = this.canDriveRobot();
+    if (drive !== this.touch.getAccess().drive) this.resetTouchState();
+    this.touch.setAccess({
+      suspended: this.suspended, drive,
+      camera: !this.isLoggedInPlayer || this.allowExtraCameras,
+      autoAim: this.autoAimMode !== 'off',
+    });
   }
-  public getTouchState(): TouchControlState { return { ...this.touchState }; }
-  public resetTouchState(): void { this.touchState = { ...IDLE_TOUCH_STATE }; }
-  public addTouchAimDelta(dxPx: number, dyPx: number): void { this.pointer.addTouchAimDelta(dxPx, dyPx, this.suspended, this.pointerCallbacks()); }
+  public setTouchState(patch: Partial<TouchControlState>, edge?: 'press' | 'cancel'): void {
+    if (this.suspended) return;
+    if (patch.crouchOrFold !== undefined) this.latch.setWantFold(patch.crouchOrFold);
+    if (this.touch.update(patch, edge)) this.setActiveDevice('touch');
+  }
+  public getTouchState(): TouchControlState { return this.touch.read(); }
+  public resetTouchState(): void {
+    this.touch.reset();
+    this.pointer.discardTouchDeltas();
+    this.releaseRune('touch');
+  }
+  public addTouchAimDelta(dxPx: number, dyPx: number, panOverview = false): void {
+    this.pointer.addTouchAimDelta(dxPx, dyPx, this.suspended, this.pointerCallbacks(), panOverview && this.cameraMode === 4);
+  }
+  public setTouchRuneHeld(held: boolean, nowMs = performance.now()): void {
+    if (!held || !this.canDriveRobot()) return this.releaseRune('touch');
+    this.holdRune('touch', nowMs);
+    if (this.runeSource === 'touch') this.setActiveDevice('touch');
+  }
   public triggerTouchAction(action: PlayerActionKind): void {
     if (this.suspended || !this.isLoggedInPlayer) return;
     if (action === 'trigger-power-rune' && (!this.canActivatePowerRune || this.runeSource)) return;
@@ -349,12 +350,12 @@ export class InputAdapter {
       onActive: () => this.setActiveDevice('gamepad'),
     });
     this.latch.pollRuneHold(nowMs, this.latchCallbacks());
-    return this.frames.compose(this.cameraMode, this.canDriveRobot(), keys, gp, this.touchState);
+    return this.frames.compose(this.cameraMode, this.canDriveRobot(), keys, gp, this.touch.sample());
   }
 
   public clearTransientInputs(): void {
     this.keyboard.clear();
-    this.touchState = { ...IDLE_TOUCH_STATE };
+    this.touch.interrupt();
     this.gamepad.reset();
     this.runeSource = null;
     this.latch.clearTransient(this.latchCallbacks());
@@ -381,13 +382,13 @@ export class InputAdapter {
       onActiveDevice: (d) => this.setActiveDevice(d),
     };
   }
-  private holdRune(source: 'keyboard' | 'gamepad', nowMs: number): void {
+  private holdRune(source: RuneSource, nowMs: number): void {
     if (this.runeSource || this.suspended || !this.isLoggedInPlayer || !this.canActivatePowerRune) return;
     this.runeSource = source;
     this.latch.beginRuneHold(nowMs, this.latchCallbacks());
   }
 
-  private releaseRune(source: 'keyboard' | 'gamepad'): void {
+  private releaseRune(source: RuneSource): void {
     if (source !== this.runeSource) return;
     this.runeSource = null;
     this.latch.endRuneHold(this.latchCallbacks());

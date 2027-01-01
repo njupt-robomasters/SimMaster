@@ -11,6 +11,7 @@ import {
   type VenueId,
 } from '@/contracts';
 import { DEFAULT_DESKTOP_RELEASES_URL } from '@/app/desktopHandoff';
+import { displayRenderQuality } from '@/app/UserPreferencesStore';
 import { useAppStore } from '@/store';
 
 export type RayTracingMode = 'off' | 'planar' | 'hw';
@@ -34,6 +35,11 @@ export const RENDER_SCALE_OPTIONS: Array<{ value: number; label: string }> = [
   { value: 1.0, label: '1.0× (原生)' },
   { value: 1.25, label: '1.25×' },
   { value: 1.5, label: '1.5×' },
+];
+
+export const HANDHELD_SCALE_OPTIONS = [
+  { value: 0.5, label: '0.5×' },
+  ...RENDER_SCALE_OPTIONS.map(option => option.value === 1 ? { value: 1, label: '1.0×' } : option),
 ];
 
 export const QUALITY_PRESET_OPTIONS: Array<{ value: QualityPreset; label: string }> = [
@@ -87,11 +93,11 @@ const IMAGING_PRESETS: Record<IspProfile, ImagingDefaults> = {
   },
 };
 
-export function snapRenderScale(scale: number): number {
+export function snapRenderScale(scale: number, options = RENDER_SCALE_OPTIONS): number {
   const safe = Number.isFinite(scale) ? scale : 1.0;
-  let best = RENDER_SCALE_OPTIONS[1].value;
+  let best = 1;
   let bestDiff = Math.abs(safe - best);
-  for (const opt of RENDER_SCALE_OPTIONS) {
+  for (const opt of options) {
     const diff = Math.abs(safe - opt.value);
     if (diff < bestDiff) {
       best = opt.value;
@@ -192,9 +198,11 @@ export function applyImagingDetailPatch(
 
 export function applyQualityPreset(
   preset: QualityPreset,
-  patchRenderQuality: (patch: Partial<RenderQualityConfig>) => void
+  patchRenderQuality: (patch: Partial<RenderQualityConfig>) => void,
+  handheld = false,
 ): void {
-  patchRenderQuality(QUALITY_PRESET_PATCHES[preset]);
+  const defaults = QUALITY_PRESET_PATCHES[preset];
+  patchRenderQuality(handheld && preset === 'low' ? { ...defaults, renderScale: displayRenderQuality(true).renderScale } : defaults);
 }
 
 export function applyImagingPreset(

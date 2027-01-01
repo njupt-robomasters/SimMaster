@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { isMobileArena } from '@/mobileArena';
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
 import {
   patchUserPreferences,
@@ -16,7 +17,7 @@ const DEFAULT_MCU_BATTERY_RESISTANCE_MOHM = 40;
 
 type PatchParameters = (patch: RobotParameterPatch) => void;
 
-function useMcuEnergy(patchParams: PatchParameters) {
+export function useMcuEnergy(patchParams: PatchParameters) {
   const [mcuSupplyVoltageV, setMcuSupplyVoltageV] = useState(() =>
     readUserPreferences().mcuSupplyVoltageV ??
       simMasterRuntime?.engineBridge?.getMcuSupplyVoltage?.() ??
@@ -87,7 +88,7 @@ export function useRobotParameters({ activeRobot, selectedRobotId, onDirectParam
     setParams(next);
     patchUserPreferences({ directControlParams: next });
     // The registered command owns the MCU write. Standalone panels have no command bus.
-    if (!updateRobotParams) {
+    if (!updateRobotParams && !isMobileArena()) {
       const { electrical } = robotParameterPatch(patch, ammoType);
       if (electrical) simMasterRuntime.engineBridge.setMcuElectricalConfig(electrical);
     }
@@ -131,9 +132,8 @@ export function useRobotParameters({ activeRobot, selectedRobotId, onDirectParam
     });
   };
 
-  const energy = useMcuEnergy(patchParams);
   return {
-    params, launcher, patchParams, energy,
+    params, launcher, patchParams,
     resetDriveParams, resetLauncherParams, resetAimParams, resetMcuSpreadParams,
   };
 }

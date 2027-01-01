@@ -1,0 +1,149 @@
+.htc-stage {
+  position: fixed;
+  inset: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+  color: #edf8ff;
+  font-variant-numeric: tabular-nums;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+  user-select: none;
+  touch-action: none;
+}
+
+.htc-live {
+  z-index: 20;
+  pointer-events: none;
+}
+
+.htc-widget {
+  --htc-edge: #bae7ff88;
+  --htc-fill: #0a192bc4;
+  --htc-active: #11627ccc;
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  box-sizing: border-box;
+  padding: 0;
+  border: 1px solid var(--htc-edge);
+  border-radius: 50%;
+  color: #f2f9ff;
+  background: radial-gradient(circle at 45% 16%, #95d2ff2b, transparent 70%), var(--htc-fill);
+  box-shadow: inset 0 0 0 3px #08111d42, 0 2px 5px #030b1861;
+  text-shadow: 0 1px 2px #000;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.htc-widget > * {
+  flex: none;
+  pointer-events: none;
+}
+
+.htc-widget[data-pressed=true] {
+  background: var(--htc-active);
+  border-color: #d4f6ff;
+  box-shadow: inset 0 0 0 3px #73edff49, 0 0 9px #38d1ff7a;
+}
+
+.htc-caption {
+  font-size: clamp(10px, 1.35vw, 12px);
+  font-weight: 600;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+
+.htc-fire {
+  --htc-fill: #44232cc9;
+  --htc-active: #ba3d3deb;
+  --htc-edge: #ffad92;
+  color: #fff3e8;
+}
+
+.htc-fire::before {
+  content: '';
+  position: absolute;
+  inset: 4px;
+  border-radius: 50%;
+  border: 1.5px solid #ffaf9173;
+}
+
+.htc-fire[data-pressed=true] {
+  border-color: #ffe4cb;
+  box-shadow: inset 0 0 0 3px #ffb29064, 0 0 14px #ff714480;
+}
+
+.htc-widget[data-touch-id=btn-rune] {
+  --htc-edge: #ffcd77cc;
+  color: #ffe5a6;
+}
+
+.htc-rune-progress {
+  position: absolute;
+  inset: -2px;
+  border-radius: 50%;
+  mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #000 0);
+}
+
+.htc-stick {
+  --htc-fill: #06162465;
+  --htc-active: #0b2f4580;
+  --htc-edge: #c6eaff70;
+}
+
+.htc-stick::before {
+  content: '';
+  position: absolute;
+  inset: 15%;
+  border-radius: 50%;
+  border: 1px dashed #b3e2ff5c;
+}
+
+.htc-stick svg {
+  position: absolute;
+  top: 2%;
+  left: 42%;
+  width: 16%;
+  height: 16%;
+  transform-origin: 50% 300%;
+  color: #cbecff;
+}
+
+.htc-knob {
+  position: absolute;
+  left: 30.5%;
+  top: 30.5%;
+  width: 39%;
+  height: 39%;
+  border-radius: 50%;
+  border: 1.5px solid #bde7ffb3;
+  background: linear-gradient(160deg, #779cbd, #173151);
+  box-shadow: inset 0 1px 2px #d6f7ff94, 0 3px 6px #03081075;
+}
+
+.htc-stick[data-pressed=true] .htc-knob {
+  background: linear-gradient(160deg, #9ae8ff, #1589b8);
+}
+
+.htc-aim,
+.htc-live .htc-aim[data-pressed=true] {
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  box-shadow: none;
+}
+
+.htc-live .htc-aim {
+  flex-direction: row;
+  align-items: flex-end;
+  gap: 5px;
+  padding-bottom: 12px;
+  color: #e2f5ffba;
+}
+
+.htc-live .htc-aim .htc-caption {
+  line-height: 21px;
+}
+
+.htc-live .htc-aim[data-pressed=true] > * { visibility: hidden; }

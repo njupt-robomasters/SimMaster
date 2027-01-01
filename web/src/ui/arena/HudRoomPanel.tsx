@@ -3,8 +3,7 @@ import { createPortal } from 'react-dom';
 import { Settings } from 'lucide-react';
 import { formatRefereeRobotLabel, useI18n } from '@/i18n';
 import {
-  DEFAULT_BLUE_3V3_FORMATION,
-  DEFAULT_RED_3V3_FORMATION,
+  DEFAULT_BLUE_3V3_FORMATION, DEFAULT_RED_3V3_FORMATION,
   assign3v3FormationSlotWithSwap,
   assignFormationSlotWithSwap,
   canReceiveHostTransfer,
@@ -12,17 +11,9 @@ import {
   formations3v3Equal,
   getDefaultLobbyRulesForMode,
   resolveTeam3v3Formation,
-  type ArenaId,
-  type CameraMode,
-  type Formation3v3SlotKey,
-  type FormationSlotKey,
-  type FormationTeam,
-  type LobbyRules,
-  type MatchStartingFormations,
-  type PlayerIdentityRecord,
-  type RoomMemberView,
-  type TeamSide,
-  type TeamStartingFormation,
+  type ArenaId, type CameraMode, type Formation3v3SlotKey, type FormationSlotKey, type FormationTeam,
+  type LobbyRules, type MatchStartingFormations, type PlayerIdentityRecord, type RoomMemberView,
+  type TeamSide, type TeamStartingFormation,
 } from '@/contracts';
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
 import { preferredRoomName } from '@/app/roomNamePreferences';
@@ -35,6 +26,7 @@ import { ArenaChamferFrame, SM_THEME, useHudScale } from './arenaTheme';
 import { formatSeatBadge } from './room/roomMemberLinks';
 import { isRoomMemberSpectator, selectRemovableRegularUids, selectRevocableAdminUids } from './room/roomMemberHelpers';
 import { copyRoomText } from './room/roomClipboard';
+import { HandheldRoom } from './room/HandheldRoom';
 import { RoomCapsuleTrigger } from './room/RoomCapsuleTrigger';
 import { RoomFairnessSection } from './room/RoomFairnessSection';
 import { RoomFormationSection, resolveFormationPermissions } from './room/RoomFormationSection';
@@ -55,6 +47,7 @@ export interface HudRoomPanelProps {
   defaultExpanded?: boolean;
   defaultTab?: RoomPanelTabId;
   inline?: boolean;
+  onDrawerClose?: () => void;
   competitionBlocked?: boolean;
   className?: string;
 }
@@ -67,7 +60,7 @@ export function HudRoomPanel({
   onTransferHost,
   defaultExpanded = false,
   defaultTab = 'members',
-  inline = false,
+  inline = false, onDrawerClose,
   competitionBlocked = false,
   className = '',
 }: HudRoomPanelProps) {
@@ -102,7 +95,7 @@ export function HudRoomPanel({
   const [enablingMultiplayer, setEnablingMultiplayer] = useState(false), [confirmLeaveSolo, setConfirmLeaveSolo] = useState(false);
   const [mpAccess, setMpAccess] = useState(() => activeMultiplayer.getSnapshot());
   const anchorPos = useRoomPopoverBehavior({
-    expanded, setExpanded, blockingModalOpen, triggerRef, popoverRef, hudScale: scale,
+    expanded: !onDrawerClose && expanded, setExpanded, blockingModalOpen, triggerRef, popoverRef, hudScale: scale,
   });
 
   useEffect(() => {
@@ -114,7 +107,6 @@ export function HudRoomPanel({
     setMpAccess(activeMultiplayer.getSnapshot());
     return activeMultiplayer.subscribe(setMpAccess);
   }, [activeMultiplayer]);
-
   useEffect(() => {
     if (!currentRoom && confirmLeaveSolo) setConfirmLeaveSolo(false);
   }, [currentRoom, confirmLeaveSolo]);
@@ -399,68 +391,79 @@ export function HudRoomPanel({
     : language === 'en-US' ? `Solo · ${formatRefereeRobotLabel(selectedRobotId, true)}`
     : `单机 · ${seat.full}`;
   const roomCode = currentRoom?.roomCode;
-  const containerStyle: React.CSSProperties = inline
-    ? {}
+  const containerStyle: React.CSSProperties = inline ? {}
     : { position: 'fixed', top: 8, left: 12, zIndex: 35, transform: `scale(${scale})`, transformOrigin: 'top left' };
 
+  const splitSettings = activeTab === 'settings' && (Boolean(onDrawerClose) || (competitionBlocked && anchorPos.splitSettings));
+  const body = expanded || onDrawerClose ? (
+    <>
+      {(!onDrawerClose || !settingsOnly) && <RoomPopoverHeader
+        activeTab={activeTab} onTabChange={setActiveTab}
+        settingsTitle={settingsOnly ? settingsLabel : undefined}
+        onClose={onDrawerClose ? undefined : () => setExpanded(false)}
+      />}
+      {!settingsOnly && isGuestPendingConnection && (
+        <GuestConnectionBanner
+          error={mpAccess.status === 'error'
+            ? formatMultiplayerErrorToast(mpAccess.lastError || '暂时无法连接房主').message : null}
+          onRetry={() => void activeMultiplayer.retryRoomConnection()}
+        />
+      )}
+      <div key={activeTab} data-room-panel-scroll className="flex-1 min-h-0 overflow-auto overscroll-contain pr-0.5 [scrollbar-width:thin]">
+        {activeTab === 'members' ? (
+          <div className="space-y-2">
+            <RoomMembersAndAdminsSection
+              handheld={Boolean(onDrawerClose)} members={effectiveMembers} selfUid={selfUid} hostUid={hostUid} ownerUid={ownerUid}
+              isLocalHost={isLocalHost} isLocalAdmin={isLocalAdmin}
+              showAuthoritySection={Boolean(currentRoom)}
+              remarkDraft={remarkDraft}
+              onRemarkDraftChange={setRemarkDraft} onSaveRemark={handleSaveRemark}
+              onToggleAdmin={handleToggleAdmin} onTransferHost={handleTransferHost} onKickMember={handleKickMember}
+              onCopyMemberUid={(memberUid, uid) => { void copyValue(uid, `uid:${memberUid}`, '玩家 UID', `已复制玩家 UID：${uid}`); }}
+              copiedKey={copiedKey}
+              onKickRegularMembers={() => handleKickBatch(false)} onKickSpectators={() => handleKickBatch(true)} onRevokeAllAdmins={handleRevokeAllAdmins}
+            />
+          </div>
+        ) : activeTab === 'settings' ? (
+          <div data-room-settings-grid className={splitSettings ? 'grid grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)] items-start gap-2.5' : 'space-y-2.5'}>
+            <RoomMultiplayerSection
+              currentRoom={currentRoom} canControlSession={isLocalHost} enablingMultiplayer={enablingMultiplayer}
+              allowJoin={mpAccess.allowJoin} publicVisible={mpAccess.publicVisible} otherOnlineCount={otherOnlineCount}
+              confirmLeaveSolo={confirmLeaveSolo}
+              onToggleMultiplayer={handleToggleMultiplayer} onConfirmLeaveSolo={() => void executeReturnToSolo()}
+              onRenameRoom={(name) => isLocalHost && !activeMultiplayer.isMutationFrozen() && activeMultiplayer.renameRoom(name)}
+              onCancelLeaveSolo={() => setConfirmLeaveSolo(false)} onUpdateRoomAccess={handleUpdateRoomAccess}
+              onSavePassword={async (password) => {
+                if (!isLocalHost || activeMultiplayer.isMutationFrozen()) return false;
+                activeMultiplayer.setRoomAccess({ password });
+                return true;
+              }}
+            />
+            <RoomFairnessSection arenaId={arenaId} rules={lobbyRules} canManageRoom={canManageRoom} onArenaChange={handleArenaChange} onRulePatch={applyRulePatch} />
+          </div>
+        ) : (
+          <RoomFormationSection
+            arenaId={arenaId} formations={formations} canManageRoom={canManageRoom} viewerTeam={viewerTeam}
+            onAssignSlot={handleAssignFormationSlot} onAssign3v3Slot={handleAssign3v3FormationSlot}
+            onResetDefault={handleResetFormations}
+          />
+        )}
+      </div>
+    </>
+  ) : null;
+  if (onDrawerClose) return (
+    <HandheldRoom title={settingsOnly ? settingsLabel : capsuleTitle} roomCode={roomCode} copied={copiedKey === 'capsule'}
+      onCopy={() => { if (roomCode) void copyValue(roomCode, 'capsule', '房间号'); }} onClose={onDrawerClose}>
+      {body}
+    </HandheldRoom>
+  );
+
   const { top, left, maxWidth, maxHeight } = anchorPos;
-  const splitSettings = competitionBlocked && activeTab === 'settings' && anchorPos.splitSettings;
   const popoverContent = expanded ? (
     <div ref={popoverRef} data-room-popover className="fixed z-[45] pointer-events-auto select-none"
       style={{ top, left, width: splitSettings ? 800 : 460, maxWidth, maxHeight }}>
       <ArenaChamferFrame cutSize={10} accentEdge="top" accentColor={SM_THEME.blue} showBrackets className="w-full flex flex-col p-[13px]" style={{ maxHeight }}>
-        <RoomPopoverHeader
-          activeTab={activeTab} onTabChange={setActiveTab}
-          settingsTitle={settingsOnly ? settingsLabel : undefined}
-          onClose={() => setExpanded(false)}
-        />
-        {!settingsOnly && isGuestPendingConnection && (
-          <GuestConnectionBanner
-            error={mpAccess.status === 'error'
-              ? formatMultiplayerErrorToast(mpAccess.lastError || '暂时无法连接房主').message : null}
-            onRetry={() => void activeMultiplayer.retryRoomConnection()}
-          />
-        )}
-        <div key={activeTab} data-room-panel-scroll className="flex-1 min-h-0 overflow-auto overscroll-contain pr-0.5 [scrollbar-width:thin]">
-          {activeTab === 'members' ? (
-            <div className="space-y-2">
-              <RoomMembersAndAdminsSection
-                members={effectiveMembers} selfUid={selfUid} hostUid={hostUid} ownerUid={ownerUid}
-                isLocalHost={isLocalHost} isLocalAdmin={isLocalAdmin}
-                showAuthoritySection={Boolean(currentRoom)}
-                remarkDraft={remarkDraft}
-                onRemarkDraftChange={setRemarkDraft} onSaveRemark={handleSaveRemark}
-                onToggleAdmin={handleToggleAdmin} onTransferHost={handleTransferHost} onKickMember={handleKickMember}
-                onCopyMemberUid={(memberUid, uid) => { void copyValue(uid, `uid:${memberUid}`, '玩家 UID', `已复制玩家 UID：${uid}`); }}
-                copiedKey={copiedKey}
-                onKickRegularMembers={() => handleKickBatch(false)} onKickSpectators={() => handleKickBatch(true)} onRevokeAllAdmins={handleRevokeAllAdmins}
-              />
-            </div>
-          ) : activeTab === 'settings' ? (
-            <div className={splitSettings ? 'grid grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)] items-start gap-2.5' : 'space-y-2.5'}>
-              <RoomMultiplayerSection
-                currentRoom={currentRoom} canControlSession={isLocalHost} enablingMultiplayer={enablingMultiplayer}
-                allowJoin={mpAccess.allowJoin} publicVisible={mpAccess.publicVisible} otherOnlineCount={otherOnlineCount}
-                confirmLeaveSolo={confirmLeaveSolo}
-                onToggleMultiplayer={handleToggleMultiplayer} onConfirmLeaveSolo={() => void executeReturnToSolo()}
-                onRenameRoom={(name) => isLocalHost && !activeMultiplayer.isMutationFrozen() && activeMultiplayer.renameRoom(name)}
-                onCancelLeaveSolo={() => setConfirmLeaveSolo(false)} onUpdateRoomAccess={handleUpdateRoomAccess}
-                onSavePassword={async (password) => {
-                  if (!isLocalHost || activeMultiplayer.isMutationFrozen()) return false;
-                  activeMultiplayer.setRoomAccess({ password });
-                  return true;
-                }}
-              />
-              <RoomFairnessSection arenaId={arenaId} rules={lobbyRules} canManageRoom={canManageRoom} onArenaChange={handleArenaChange} onRulePatch={applyRulePatch} />
-            </div>
-          ) : (
-            <RoomFormationSection
-              arenaId={arenaId} formations={formations} canManageRoom={canManageRoom} viewerTeam={viewerTeam}
-              onAssignSlot={handleAssignFormationSlot} onAssign3v3Slot={handleAssign3v3FormationSlot}
-              onResetDefault={handleResetFormations}
-            />
-          )}
-        </div>
+        {body}
       </ArenaChamferFrame>
     </div>
   ) : null;

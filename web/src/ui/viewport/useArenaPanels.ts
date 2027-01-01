@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { canOpenExchange } from '@/app/runtime/PlayerEligibility';
 import { isHeavyId } from '@/sim/launcherSettings';
 import { supplyShortcutBlocked } from '@/ui/hud/overlays/supplyHotkeys';
@@ -20,18 +20,19 @@ type PanelShortcuts = Pick<InputAdapterCallbacks,
 
 export function useArenaPanels(
   snapshot: MatchSnapshot,
-  { isArenaScreen, isSpectator, selectedRobotId, competitionBlocked, countdownLocked }: PlayerView,
-  roomDialogOpen: boolean,
+  { isArenaScreen, isSpectator, selectedTeam, selectedRobotId, competitionBlocked, countdownLocked }: PlayerView,
+  blockedByDialog: boolean,
+  handheld = false,
 ) {
   const [supplyModal, setSupplyModal] = useState<SupplyModalMode>('none');
   const [bigMapOpen, setBigMapOpen] = useState(false);
   const openOverlays = useAppStore((s) => s.openOverlays);
   const desktopHandoffStatus = useAppStore((s) => s.desktopHandoffState.status);
-  const anyModalOpen =
-    roomDialogOpen || !isArenaScreen || desktopHandoffStatus !== 'idle' ||
+  const overlayOpen =
+    blockedByDialog || !isArenaScreen || desktopHandoffStatus !== 'idle' ||
     openOverlays.settings || openOverlays.playerSettings ||
-    openOverlays.identityModal || openOverlays.touchEditor || supplyModal !== 'none' ||
-    bigMapOpen || competitionBlocked || countdownLocked;
+    openOverlays.identityModal || openOverlays.touchEditor;
+  const anyModalOpen = overlayOpen || supplyModal !== 'none' || bigMapOpen || competitionBlocked || countdownLocked;
 
   const closePanels = useCallback(() => {
     setSupplyModal('none');
@@ -53,9 +54,10 @@ export function useArenaPanels(
     else openPlayerSettings();
   }, [openPlayerSettings]);
 
-  useEffect(() => {
-    if (!isArenaScreen) closePanels();
-  }, [isArenaScreen, closePanels]);
+  // A rotation prompt or system dialog cancels the phone's open quote before input can resume.
+  useLayoutEffect(() => {
+    if (!isArenaScreen || (handheld && overlayOpen)) closePanels();
+  }, [isArenaScreen, handheld, overlayOpen, closePanels]);
 
   useEffect(() => {
     if (isSpectator || snapshot.stage === MatchStage.Settlement || competitionBlocked || countdownLocked) {
@@ -65,7 +67,7 @@ export function useArenaPanels(
     }
   }, [isSpectator, snapshot.stage, competitionBlocked, countdownLocked]);
 
-  useEffect(() => setSupplyModal('none'), [selectedRobotId, snapshot.arenaId, snapshot.resetSequence]);
+  useLayoutEffect(() => setSupplyModal('none'), [handheld, selectedTeam, selectedRobotId, snapshot.arenaId, snapshot.resetSequence]);
 
   // The input adapter persists across screen and seat changes. Evaluate eligibility at keydown.
   const shortcuts = useMemo<PanelShortcuts>(() => {
@@ -119,7 +121,7 @@ export function useArenaPanels(
   }, [openPlayerSettings]);
 
   return {
-    openOverlays, anyModalOpen, supplyModal, setSupplyModal, setBigMapOpen,
+    openOverlays, overlayOpen, anyModalOpen, supplyModal, setSupplyModal, setBigMapOpen,
     closePanels, openPlayerSettings, togglePlayerSettings, shortcuts,
   };
 }

@@ -1,7 +1,9 @@
 import type { PendingDeliveryItem, PendingDeliveryState } from '../hudTypes';
+import type { SupportedLanguage } from '@/i18n';
 
 export interface DeliveryCountdownBannerProps {
   delivery: PendingDeliveryState;
+  compactLanguage?: SupportedLanguage;
   hudScale: number;
   /** When true, renders inline as a normal flex child inside ArenaHudRoot's unified under-gold stack. */
   embeddedInStack?: boolean;
@@ -10,13 +12,14 @@ export interface DeliveryCountdownBannerProps {
 /** Remote exchange 6-second delivery countdown banner. */
 export function DeliveryCountdownBanner({
   delivery,
+  compactLanguage,
   hudScale,
   embeddedInStack = false,
 }: DeliveryCountdownBannerProps) {
   const card = (
     <>
-      <DeliveryOrder delivery={delivery} />
-      {delivery.concurrent && <DeliveryOrder delivery={delivery.concurrent} />}
+      <DeliveryOrder delivery={delivery} compactLanguage={compactLanguage} />
+      {delivery.concurrent && <DeliveryOrder delivery={delivery.concurrent} compactLanguage={compactLanguage} />}
     </>
   );
   const placement = embeddedInStack ? undefined : {
@@ -36,11 +39,12 @@ export function DeliveryCountdownBanner({
   );
 }
 
-function DeliveryOrder({ delivery }: { delivery: PendingDeliveryItem }) {
+function DeliveryOrder({ delivery, compactLanguage }: { delivery: PendingDeliveryItem; compactLanguage?: SupportedLanguage }) {
   const total = Math.max(0.1, delivery.totalSeconds);
   const rem = Math.max(0, delivery.remainingSeconds);
   const pct = Math.max(0, Math.min(100, (rem / total) * 100));
   const isHp = delivery.kind === 'hp';
+  const amount = isHp ? `+${delivery.amount} HP` : `+${delivery.amount} ${compactLanguage === 'en-US' ? 'rds' : '发'}`;
 
   return (
     <div
@@ -56,7 +60,7 @@ function DeliveryOrder({ delivery }: { delivery: PendingDeliveryItem }) {
         <div className="flex items-center gap-2">
           <span className="h-2 w-2 rounded-full bg-[#38B6FF]" />
           <span className="text-[12.8px] font-semibold text-[#EBF5FF]">
-            {isHp
+            {compactLanguage ? amount : isHp
               ? `远程回血 (+${delivery.amount} HP) 生效倒计时`
               : `远程兑换 ${delivery.amount} 发弹丸生效倒计时`}
           </span>

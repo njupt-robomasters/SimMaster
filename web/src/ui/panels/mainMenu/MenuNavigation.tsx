@@ -60,7 +60,7 @@ function MainMenuNavItem({
 
       {/* Label + concise subtitle with smooth rightward shift */}
       <span className="relative z-10 min-w-0 flex-1 pl-4 transition-transform duration-200 group-hover:translate-x-1.5">
-        <span
+        <span data-menu-title
           className={`block text-[23px] font-bold leading-snug tracking-[0.04em] transition-colors truncate ${
             dangerHover
               ? 'text-[#B8C6D8] group-hover:text-[#FF6B77]'
