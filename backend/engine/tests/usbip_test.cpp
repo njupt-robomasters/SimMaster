@@ -60,6 +60,15 @@ void argumentsAndRoutes() {
     check(parseDistros(string(reinterpret_cast<const char *>(wide.data()),wide.size()*2)) == Strings{"Ubuntu 24.04"},
           "localized UTF-16 WSL output");
     check(parseDistros("* Debian Stopped 2\r\n Docker-Desktop Running 2\r\n") == Strings{"Debian"},"UTF-8 WSL output");
+    validateLoopbackCidrs({"198.51.100.50/32","198.51.100.145/32"});
+    for (const auto &bad : Strings{"","198.51.100.50","198.51.100.50/24","198.51.100.50/32 ",
+             "198.51.010.50/32","198.51.100/32","127.0.0.1/32","127.0.0.50/32","0.0.0.0/32",
+             "224.0.0.1/32","240.0.0.1/32","255.255.255.255/32","198.51.100.50/32;id"})
+        rejects([&] { validateLoopbackCidr(bad); },"invalid loopback CIDR accepted: "+bad);
+    rejects([] { validateLoopbackCidrs({}); },"empty loopback CIDR list");
+    rejects([] { validateLoopbackCidrs({"198.51.100.50/32","198.51.100.50/32"}); },"duplicate loopback CIDR");
+    rejects([] { validateLoopbackCidrs({"198.51.100.1/32","198.51.100.2/32","198.51.100.3/32",
+                                        "198.51.100.4/32","198.51.100.5/32"}); },"too many loopback CIDRs");
 }
 
 struct Wire {
@@ -140,10 +149,11 @@ struct Fake : Guest {
     Ports table{{0,{"hs",4,0,"0","0-0"}},{1,{"hs",4,0,"0","0-0"}},{8,{"ss",4,0,"0","0-0"}}};
     Json records = Json::object(), saved = Json::object();
     std::map<string,string> links;
+    std::set<string> loopbackAliases;
     Clock::time_point clock{};
     int writes = 0, detaches = 0, waiting = -1;
     bool stuck = false, missing = false, rejectLink = false, rejectSerial = false;
-    bool socketClosed = false, denyDetach = false;
+    bool socketClosed = false, denyDetach = false, rejectSecondAlias = false;
     std::chrono::milliseconds elapsed{};
     Clock::time_point now() const override { return clock; }
     void pause(std::chrono::milliseconds dt) override {
@@ -194,6 +204,13 @@ struct Fake : Guest {
         if (!links.contains(path) || (!target.empty() && links.at(path)!=target)) return false;
         links.erase(path);
         return true;
+    }
+    void addLoopbackAlias(const string &cidr) override {
+        require(!rejectSecondAlias || loopbackAliases.empty(),"alias add failed");
+        require(loopbackAliases.insert(cidr).second,"alias already exists");
+    }
+    void removeLoopbackAlias(const string &cidr) override {
+        require(loopbackAliases.erase(cidr) == 1,"alias missing");
     }
     Json apply(const Strings &args, Devices devices = {}) {
         auto opts = parse(args);
@@ -284,6 +301,15 @@ void lifecycle() {
                  [](const Json &) { throw std::runtime_error("store unavailable"); },{});
     },"persist failure");
     check(saveFailure.detaches==1,"recording failure must not leave a kernel import");
+    Fake aliasGuest;
+    applyLoopbackAliases(aliasGuest,{"198.51.100.50/32","198.51.100.145/32"},true);
+    check(aliasGuest.loopbackAliases.size()==2,"add loopback alias pair");
+    applyLoopbackAliases(aliasGuest,{"198.51.100.50/32","198.51.100.145/32"},false);
+    check(aliasGuest.loopbackAliases.empty(),"remove loopback alias pair");
+    aliasGuest.rejectSecondAlias = true;
+    rejects([&] { applyLoopbackAliases(aliasGuest,{"198.51.100.50/32","198.51.100.145/32"},true); },
+            "second loopback alias failed");
+    check(aliasGuest.loopbackAliases.empty(),"undo first loopback alias on partial failure");
 }
 
 void multipleSerialBuses() {
@@ -312,7 +338,8 @@ void session() {
     auto dir = fs::absolute("tmp/usbip-test")/randomToken(8)/"USB 测试";
     auto state = dir/"usbip.json";
     auto saved = [&] { return readJson(state).at("ports"); };
-    auto clean = [&] { return saved().empty() && readJson(dir/"links.json").empty(); };
+    auto aliases = [&] { return readJson(dir/"aliases.json"); };
+    auto clean = [&] { return saved().empty() && readJson(dir/"links.json").empty() && aliases().empty(); };
     int starts = 0, callbacks = 0;
     auto launch = [&] {
         ++starts;
@@ -324,31 +351,42 @@ void session() {
     };
     const Strings video{"--host","127.0.0.1","--bus","1-1","--reverse","--symlink","/dev/cam"};
     const Strings serials{"--host","127.0.0.1","--bus","1-2","--bus","1-3","--reverse","--replace"};
+    const Strings lidarPair{"198.51.100.50/32","198.51.100.145/32"};
     {
         Session helper(state,launch);
         rejects([&] { helper.request({"--detach","1"}); },"detach cannot ask for credentials");
+        rejects([&] { helper.loopback(lidarPair,false); },"loopback del cannot ask for credentials");
         check(!starts,"no startup authorization");
         auto result = helper.request(video,ready);
         auto id = field(result.at("attached").at(0),"mountId");
+        helper.loopback(lidarPair,true);
         for (const auto &invalid : std::vector<Strings>{{"--host","127.0.0.1","--bus","1-1","--state-file","other"},
                 {"--user","other"},{"--status"},{"--host","10.1.1.1","--bus","1-1"},{"--detach","8"},
                 {"--detach","8","--mount-id",string(32,'b')},{"--symlink","/dev/../bad"},{"--exec","bad"}})
             rejects([&] { helper.request(invalid); },"session accepted "+invalid.front());
+        rejects([&] { helper.loopback({"127.0.0.1/32"},true); },"session accepted loopback subnet");
+        rejects([&] { helper.loopback({"198.51.100.50/32"},true); },"session accepted duplicate loopback add");
+        rejects([&] { helper.loopback({"198.51.100.99/32"},false); },"session deleted foreign loopback alias");
         check(saved().size()==1,"invalid request modified state");
         helper.request(serials,ready);
+        helper.loopback(lidarPair,false);
+        helper.loopback({"198.51.100.51/32"},true);
         helper.request({"--detach","8","--mount-id",id});
         helper.request(serials,ready);
-        check(starts==1 && callbacks==5 && saved().size()==2,"one helper across batch reattach");
+        check(starts==1 && callbacks==5 && saved().size()==2,"one helper across USB/IP and loopback aliases");
         helper.shutdown();
-        check(clean(),"explicit shutdown left mounts");
+        check(clean(),"explicit shutdown left mounts or loopback aliases");
     }
     {
         Session helper(state,launch);
+        helper.loopback(lidarPair,true);
         helper.request(video,ready);
+        check(starts==2,"loopback-first session reused for USB/IP");
         rejects([&] { helper.request(serials,[](int){ throw std::runtime_error("peer disconnected"); }); },
                 "reverse callback failure");
-        check(clean(),"EOF left mounts or links");
+        check(clean(),"EOF left mounts, links or loopback aliases");
         rejects([&] { helper.request(video,ready); },"retry after pipe failure");
+        rejects([&] { helper.loopback(lidarPair,true); },"loopback retry after pipe failure");
         check(starts==2,"unexpected helper restart");
     }
     int attempts = 0;
@@ -357,14 +395,19 @@ void session() {
             if (++attempts == 1) return Strings{"/bin/false"};
             return launch();
         });
+        const auto queuedBeforeCancel = Clock::now();
         rejects([&] { helper.request(video,ready); },"authentication cancellation");
         rejects([&] { helper.request(serials,ready); },"automatic retry after cancellation");
+        rejects([&] { helper.loopback(lidarPair,true); },"loopback retry after cancellation");
+        helper.allowRetry(queuedBeforeCancel);
+        rejects([&] { helper.request(serials,ready); },"queued request before cancellation must not re-prompt");
         check(attempts==1,"authorization repeated");
         helper.allowRetry();
+        helper.loopback(lidarPair,true);
         helper.request(video,ready);
-        check(attempts==2 && saved().size()==1,"explicit retry after cancellation");
+        check(attempts==2 && saved().size()==1,"explicit retry reused across loopback and USB/IP");
     }
-    check(clean(),"destructor left mounts or links");
+    check(clean(),"destructor left mounts, links or loopback aliases");
     fs::remove_all(dir.parent_path());
 }
 #endif
@@ -439,7 +482,9 @@ int main([[maybe_unused]] int argc, [[maybe_unused]] char **argv) {
         if (argc == 7 && std::string_view(argv[1]) == "--fake") {
             sm::usbip::tests::Fake guest;
             int status = sm::usbip::serveSession(guest,argv[4],argv[6]);
-            sm::writeFile(sm::fs::path(argv[4]).parent_path()/"links.json",sm::Json(guest.links).dump());
+            auto dir = sm::fs::path(argv[4]).parent_path();
+            sm::writeFile(dir/"links.json",sm::Json(guest.links).dump());
+            sm::writeFile(dir/"aliases.json",sm::Json(guest.loopbackAliases).dump());
             return status;
         }
 #endif

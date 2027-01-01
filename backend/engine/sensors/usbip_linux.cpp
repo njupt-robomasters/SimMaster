@@ -171,6 +171,18 @@ public:
         const auto actual = utf8(fs::read_symlink(path));
         return validTarget(actual) && (target.empty() || target == actual) && fs::remove(path);
     }
+    void addLoopbackAlias(const string &cidr) override {
+        validateLoopbackCidr(cidr);
+        auto ip = tool("ip");
+        require(!ip.empty(),"ip command not found");
+        run(ip,{"addr","add",cidr,"dev","lo"},5s);
+    }
+    void removeLoopbackAlias(const string &cidr) override {
+        validateLoopbackCidr(cidr);
+        auto ip = tool("ip");
+        require(!ip.empty(),"ip command not found");
+        run(ip,{"addr","del",cidr,"dev","lo"},5s);
+    }
 };
 }
 #endif
@@ -319,35 +331,56 @@ void Session::shutdown() {
     catch (const std::exception &) { /* Closing stdin also requests cleanup. */ }
     process.reset();
 }
-void Session::allowRetry() {
+void Session::allowRetry(Clock::time_point requestedAt) {
     if (process && process->exited()) process.reset();
-    blocked = false;
+    if (!blocked || requestedAt >= blockedAt) blocked = false;
+}
+void Session::ensureStarted(std::chrono::milliseconds authTimeout) {
+    if (process) return;
+    if (!state.parent_path().empty()) fs::create_directories(state.parent_path());
+    auto command = launcher ? launcher() : elevationCommand();
+    if (command.front() == "/usr/bin/pkexec") command.insert(command.begin()+1,"--disable-internal-agent");
+    command.insert(command.end(),{"--daemon","--state-file",utf8(fs::absolute(state)),"--user",userName()});
+    process = std::make_unique<Process>(std::move(command));
+    // Never queue an operation behind an unanswered authorization prompt.
+    auto hello = process->receive({},Clock::now()+authTimeout);
+    require(field(hello,"started",false),"USB/IP 助手启动失败");
 }
 Json Session::request(const Strings &args, const Ready &ready, bool closing) {
     const auto opts = parse(args);
     const bool attach = opts.action == Action::Attach;
     require(process || (attach && !closing && !blocked),"请重新开启外设以授权 USB/IP 挂载");
-    const auto deadline = Clock::now()+(closing ? 6s : attach ? 25s : 20s);
     Json result;
     try {
-        if (!process) {
-            auto command = launcher ? launcher() : elevationCommand();
-            if (command.front() == "/usr/bin/pkexec") command.insert(command.begin()+1,"--disable-internal-agent");
-            command.insert(command.end(),{"--daemon","--state-file",utf8(fs::absolute(state)),"--user",userName()});
-            process = std::make_unique<Process>(std::move(command));
-            // Never queue a mount behind an unanswered authorization prompt.
-            auto hello = process->receive({},deadline);
-            require(field(hello,"started",false),"USB/IP 助手启动失败");
-        }
+        ensureStarted(25s);
+        const auto deadline = Clock::now()+(closing ? 6s : attach ? 25s : 20s);
         process->send({{"method","usbip"},{"args",args}},deadline);
         result = process->receive(ready,deadline);
     } catch (...) {
         blocked = true;
+        blockedAt = Clock::now();
         process.reset();
         throw;
     }
     require(result.at("ok").get<bool>(),field(result,"error","USB/IP 操作失败"));
     return result;
+}
+void Session::loopback(const Strings &cidrs, bool add, bool closing) {
+    validateLoopbackCidrs(cidrs);
+    require(process || (add && !closing && !blocked),"请重新开启外设以授权 USB/IP 挂载");
+    Json result;
+    try {
+        ensureStarted(25s);
+        const auto deadline = Clock::now()+(closing ? 6s : 15s);
+        process->send({{"method","loopback"},{"action",add ? "add" : "del"},{"cidrs",cidrs}},deadline);
+        result = process->receive({},deadline);
+    } catch (...) {
+        blocked = true;
+        blockedAt = Clock::now();
+        process.reset();
+        throw;
+    }
+    require(result.at("ok").get<bool>(),field(result,"error","回环地址配置失败"));
 }
 
 Json elevated(const Strings &args, const Ready &ready, bool closing) {

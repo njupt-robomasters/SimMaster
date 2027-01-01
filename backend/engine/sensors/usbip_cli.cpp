@@ -111,6 +111,53 @@ Options parse(const Strings &args) {
     return opts;
 }
 
+void validateLoopbackCidr(const string &cidr) {
+    constexpr auto message = "MID-360 回环地址无效";
+    require(cidr.ends_with("/32"),message);
+    const auto address = parseIpv4(cidr.substr(0,cidr.size()-3),message);
+    require(!address.is_unspecified() && !address.is_multicast() &&
+            !address.is_loopback() && (address.to_uint() >> 28) != 0xfu,message);
+}
+
+void validateLoopbackCidrs(const Strings &cidrs) {
+    require(!cidrs.empty() && cidrs.size() <= 4,"MID-360 回环地址数量无效");
+    std::set<string> unique;
+    for (const auto &cidr : cidrs) {
+        validateLoopbackCidr(cidr);
+        require(unique.insert(cidr).second,"重复的 MID-360 回环地址 " + cidr);
+    }
+}
+
+void applyLoopbackAliases(Guest &guest, const Strings &cidrs, bool add) {
+    validateLoopbackCidrs(cidrs);
+    if (add) {
+        Strings added;
+        try {
+            for (const auto &cidr : cidrs) {
+                guest.addLoopbackAlias(cidr);
+                added.push_back(cidr);
+            }
+        } catch (const std::exception &error) {
+            string message = error.what();
+            for (auto it = added.rbegin(); it != added.rend(); ++it) {
+                try { guest.removeLoopbackAlias(*it); }
+                catch (const std::exception &cleanup) { message += " / " + string(cleanup.what()); }
+            }
+            throw std::runtime_error(message);
+        }
+        return;
+    }
+    string errors;
+    for (const auto &cidr : cidrs) {
+        try { guest.removeLoopbackAlias(cidr); }
+        catch (const std::exception &error) {
+            if (!errors.empty()) errors += " / ";
+            errors += error.what();
+        }
+    }
+    require(errors.empty(),errors);
+}
+
 namespace {
 using MountIds = std::map<int,string>;
 Json perform(Options opts, Guest &guest, const Ready &ready, MountIds *owned = nullptr) {
@@ -202,6 +249,7 @@ int serveSession(Guest &guest, const fs::path &state, const string &user) {
     std::signal(SIGTERM,terminateSession);
     require(!::prctl(PR_SET_PDEATHSIG,SIGTERM),"无法绑定 USB/IP 助手生命周期");
     MountIds owned;
+    std::set<string> ownedAliases;
     string pending, line;
     auto send = [](const Json &value) {
         std::cout << value.dump(-1,' ',false,Json::error_handler_t::replace) << std::endl;
@@ -210,8 +258,42 @@ int serveSession(Guest &guest, const fs::path &state, const string &user) {
     while (std::cout && nextLine(pending,line)) {
         try {
             const auto request = Json::parse(line);
+            require(request.is_object(),"USB/IP 请求无效");
             if (request == Json{{"method","shutdown"}}) break;
-            require(request.size() == 2 && field(request,"method") == "usbip","USB/IP 请求无效");
+            const auto method = field(request,"method");
+            if (method == "loopback") {
+                require(request.size() == 3 && request.contains("action") &&
+                        request.contains("cidrs") && request.at("cidrs").is_array(),
+                        "回环地址请求无效");
+                const auto action = field(request,"action");
+                require(action == "add" || action == "del","回环地址操作无效");
+                const auto cidrs = request.at("cidrs").get<Strings>();
+                validateLoopbackCidrs(cidrs);
+                if (action == "add") {
+                    for (const auto &cidr : cidrs)
+                        require(!ownedAliases.contains(cidr),"回环地址已在当前会话中");
+                    require(ownedAliases.size() + cidrs.size() <= 4,"回环地址数量超出上限");
+                    applyLoopbackAliases(guest,cidrs,true);
+                    ownedAliases.insert(cidrs.begin(),cidrs.end());
+                } else {
+                    for (const auto &cidr : cidrs)
+                        require(ownedAliases.contains(cidr),"回环地址不属于当前会话");
+                    string errors;
+                    for (const auto &cidr : cidrs) {
+                        try {
+                            guest.removeLoopbackAlias(cidr);
+                            ownedAliases.erase(cidr);
+                        } catch (const std::exception &error) {
+                            if (!errors.empty()) errors += " / ";
+                            errors += error.what();
+                        }
+                    }
+                    require(errors.empty(),errors);
+                }
+                send({{"ok",true}});
+                continue;
+            }
+            require(request.size() == 2 && method == "usbip","USB/IP 请求无效");
             auto opts = parse(request.at("args").get<Strings>());
             require(opts.state.empty() && opts.user.empty() && opts.distro.empty() && opts.unlink.empty(),
                     "USB/IP 会话参数已固定");
@@ -233,11 +315,17 @@ int serveSession(Guest &guest, const fs::path &state, const string &user) {
         }
     }
     if (!owned.empty()) {
-        Options cleanup;
-        cleanup.action = Action::Detach;
-        cleanup.state = state;
-        cleanup.detachPorts = std::move(owned);
-        perform(std::move(cleanup),guest,{});
+        try {
+            Options cleanup;
+            cleanup.action = Action::Detach;
+            cleanup.state = state;
+            cleanup.detachPorts = std::move(owned);
+            perform(std::move(cleanup),guest,{});
+        } catch (const std::exception &) {}
+    }
+    for (const auto &cidr : ownedAliases) {
+        try { guest.removeLoopbackAlias(cidr); }
+        catch (const std::exception &) {}
     }
     return 0;
 }

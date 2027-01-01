@@ -9,6 +9,7 @@ public:
         string peer, type;
         Json id, payload;
         std::shared_ptr<std::atomic<bool>> valid;
+        Clock::time_point created = Clock::now();
     };
     struct Response { string peer, type; Json id, payload; };
 private:
@@ -51,6 +52,7 @@ private:
     std::set<string> paired;
     bool peersChanged = false;
     LidarRoute route;
+    bool routeOpen = false;
     std::shared_ptr<Lidar> lidar;
     bool lidarEnabled = false;
     string target, sourceHost;
@@ -64,6 +66,7 @@ private:
     void ensureWsl();
     void reconcile(const Channels &next, string &failure);
     void syncLidar();
+    void stopLidarWorker();
     void stopLidar();
     void publish(const Command &cmd);
     void list();

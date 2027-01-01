@@ -284,7 +284,27 @@ async function verifyLinuxSensorIsolation(binary, work) {
     const countAfter = (afterLogs.engineLogText.match(new RegExp(helperExitPattern.source, 'g')) || []).length;
     assert.equal(countAfter, countBefore, 'Linux interactive pkexec failures must not auto-retry in the background');
     assert.equal((await client.call('sensors.configure', { mid360UdpEnabled: false }, 'sensors.status')).mid360UdpEnabled, false);
-    console.log('OK  Linux sensor isolation (USB mount failure never blocks MID-360 or triggers pkexec retry storm)');
+
+    // Virtual MID-360 IP pair shares the same Linux privileged helper and must not trigger a second pkexec.
+    const virtualLidar = await client.call('sensors.configure', {
+      mid360SourceHost: '198.51.100.145', mid360TargetHost: '198.51.100.50', mid360UdpEnabled: true,
+    }, 'sensors.status');
+    assert.equal(virtualLidar.mid360UdpEnabled, false);
+    assert.equal(virtualLidar.savedMid360UdpEnabled, false);
+    assert.match(virtualLidar.lidarError ?? '', helperExitPattern);
+
+    const combinedVirtual = await client.call('sensors.configure', {
+      enabled: true, mid360UdpEnabled: true,
+    }, 'sensors.status');
+    assert.equal(combinedVirtual.enabled, false);
+    assert.equal(combinedVirtual.mid360UdpEnabled, false);
+    assert.match(combinedVirtual.lastError ?? '', helperExitPattern);
+    assert.match(combinedVirtual.lidarError ?? '', /请重新开启外设以授权/);
+
+    const sharedLogs = await client.call('logs.bundleRequest', {}, 'logs.bundleResponse');
+    const countShared = (sharedLogs.engineLogText.match(new RegExp(helperExitPattern.source, 'g')) || []).length;
+    assert.equal(countShared, countAfter + 2, 'Combined camera + virtual MID-360 must attempt pkexec only once');
+    console.log('OK  Linux sensor isolation (shared helper across USB/IP and MID-360 virtual IP pair, no retry storm)');
   } finally { await engine.stop(); }
 }
 

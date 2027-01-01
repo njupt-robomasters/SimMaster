@@ -46,18 +46,24 @@ void Sensors::submit(Scan scan) {
     std::lock_guard guard(gate);
     if (lidar) lidar->submit(std::move(scan));
 }
-void Sensors::stopLidar() {
+void Sensors::stopLidarWorker() {
     std::shared_ptr<Lidar> old;
     { std::lock_guard lock(gate); old.swap(lidar); }
     old.reset();
-    route.close(log);
+}
+void Sensors::stopLidar() {
+    stopLidarWorker();
+    if (routeOpen) {
+        route.close(log,mounts);
+        routeOpen = false;
+    }
 }
 void Sensors::ensureWsl() {
 #ifdef _WIN32
     if (opts.loopbackOnly || opts.noAutoMount) return;
     if (distros.empty()) list();
     require(std::find(distros.begin(),distros.end(),distro) != distros.end(),"请选择已安装的 WSL2 发行版");
-    if (mounts.hold(distro,true) && lidar) stopLidar();
+    if (mounts.hold(distro,true) && (lidar || routeOpen)) stopLidar();
 #endif
 }
 void Sensors::syncLidar() {
@@ -67,8 +73,9 @@ void Sensors::syncLidar() {
     auto port = field(settings,"mid360TargetPort",56301);
     std::set<string> currentPeers;
     { std::lock_guard lock(gate); currentPeers = paired; }
-    if (lidar && (target!=requested || sourceHost!=requestedSource || port!=destination)) stopLidar();
-    if (lidar && route.requiresPairing && !currentPeers.contains(target)) {
+    if (routeOpen && (target!=requested || sourceHost!=requestedSource)) stopLidar();
+    else if (lidar && port!=destination) stopLidarWorker();
+    if (routeOpen && route.requiresPairing && !currentPeers.contains(target)) {
         stopLidar();
         lidarEnabled = false;
         throw std::runtime_error("MID-360 requires a paired LAN peer");
@@ -79,11 +86,17 @@ void Sensors::syncLidar() {
         sourceHost = requestedSource;
         destination = port;
         try {
-            route.open(distro,target,sourceHost,currentPeers,opts.loopbackOnly,opts.noAutoMount);
+            if (!routeOpen) {
+                route.open(distro,target,sourceHost,currentPeers,opts.loopbackOnly,opts.noAutoMount,mounts);
+                routeOpen = true;
+            }
             auto next = std::make_shared<Lidar>(log,route,port,opts.ephemeralSensors,lidarMounts,source);
             std::lock_guard lock(gate);
             lidar = std::move(next);
-        } catch (...) { route.close(log); throw; }
+        } catch (...) {
+            if (!lidar) { route.close(log,mounts); routeOpen = false; }
+            throw;
+        }
         if (!field(settings,"mid360UdpEnabled",false)) {
             settings["mid360UdpEnabled"] = true;
             atomicWrite(file,settings.dump(2));
@@ -355,16 +368,19 @@ void Sensors::loop(std::stop_token stop) {
         try {
             if (!cmd.type.empty()) error.clear();
             if (touchesLidar) lidarError.clear();
-            if (rebound && lidar) stopLidar();
             if (cmd.type == "sensors.wslList") list();
             if (cmd.type == "sensors.configure") {
                 update(cmd.payload);
-                if (field(cmd.payload,"enabled",false) || field(cmd.payload,"cdcSerialEnabled",false)) mounts.allowRetry();
+                const bool lidarRouteInput = cmd.payload.contains("mid360SourceHost") || cmd.payload.contains("mid360TargetHost");
+                if (field(cmd.payload,"enabled",false) || field(cmd.payload,"cdcSerialEnabled",false) ||
+                    field(cmd.payload,"mid360UdpEnabled",false) || (lidarEnabled && lidarRouteInput))
+                    mounts.allowRetry(cmd.created);
             }
-            const bool activeWork = video || !serials.empty() || lidar || enabled || (cdc && !next.empty()) || lidarEnabled;
+            const bool activeWork = video || !serials.empty() || lidar || routeOpen || enabled || (cdc && !next.empty()) || lidarEnabled;
             if (changed || !cmd.type.empty() || (due && activeWork && Clock::now()>=nextRetry)) {
                 string failure;
-                if (!lidarEnabled && lidar) stopLidar();
+                if (rebound && lidar) stopLidarWorker();
+                if (!lidarEnabled && (lidar || routeOpen)) stopLidar();
                 reconcile(next,failure);
                 try {
                     syncLidar();
@@ -372,16 +388,16 @@ void Sensors::loop(std::stop_token stop) {
                     auto message = trim(e.what());
                     if (message.empty()) message = "MID-360 failed";
                     log.write("SENSORS",message,true);
-                    if (lidar) stopLidar();
+                    if (lidar || routeOpen) stopLidar();
                     lidarError = message;
-                    failure = std::move(message);
+                    if (failure.empty()) failure = std::move(message);
                     lidarEnabled = false;
                     if (field(settings,"mid360UdpEnabled",false)) {
                         settings["mid360UdpEnabled"] = false;
                         atomicWrite(file,settings.dump(2));
                     }
                 }
-                if (!usb && !lidar) mounts.hold(distro,false);
+                if (!usb && !lidar && !routeOpen) mounts.hold(distro,false);
                 if (!failure.empty()) {
                     error = std::move(failure);
                     nextRetry = Clock::now()+3s;
@@ -398,6 +414,7 @@ void Sensors::loop(std::stop_token stop) {
         }
         publish(cmd);
     }
+    stopLidar();
     usb.reset();
     mounts.close();
 }

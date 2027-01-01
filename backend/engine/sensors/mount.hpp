@@ -21,7 +21,7 @@ public:
     };
     explicit Mounts(const Options &opts, Log &log) : opts(opts), log(log) {}
     ~Mounts();
-    void allowRetry();
+    void allowRetry(Clock::time_point requestedAt = Clock::now());
     void close();
     bool interactive() const;
     Strings distros();
@@ -30,6 +30,9 @@ public:
     void attachSerial(UsbServer &server, const string &distro, const std::vector<SerialSpec> &specs);
     void detach(int bus, bool closing = false);
     void detachMany(const std::vector<int> &buses, bool closing = false);
+#ifdef __linux__
+    void loopbackAliases(const Strings &cidrs, bool add, bool closing = false);
+#endif
     const Strings &nodes(int bus) const { return mounts.at(size_t(bus)).nodes; }
 };
 } // namespace sm

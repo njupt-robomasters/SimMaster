@@ -47,14 +47,15 @@ public:
     bool read(std::vector<Scan> &scans);
 };
 bool usableUnicastV4(const Address &address);
+class Mounts;
 struct LidarRoute {
     Address local = loopback(), target = loopback();
     bool explicitLocal = false, requiresPairing = false;
     string distro, alias, interfaceName;
     Strings loopbackAliases;
     void open(const string &name, const string &requestedTarget, const string &requestedSource,
-              const std::set<string> &paired, bool loopbackOnly, bool noAutoMount);
-    void close(Log &log);
+              const std::set<string> &paired, bool loopbackOnly, bool noAutoMount, Mounts &mounts);
+    void close(Log &log, Mounts &mounts);
 };
 class Lidar {
     struct Device;

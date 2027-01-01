@@ -140,7 +140,7 @@ macOS arm64 的桌面包支持原生 MuJoCo、虚拟 SWD、GDB 和实时示波�
 ### 4. 挂载机制与 Docker 透传
 
 - **Windows → WSL2** 在「算法外设」选择目标发行版并开启设备。引擎唤醒发行版，按需加载 `vhci-hcd`、`cdc-acm` 和 `uvcvideo`，退出时自动卸载。反向挂载使用发行版中的 `systemd-socket-activate`、`sh`、`timeout`、`od`、`awk` 和按需调用的 `modprobe`。无需将 systemd 配为 PID 1。手动正向挂载另需发行版的 `usbip` 命令。
-- **原生 Linux** 首次自动挂载时通过 `pkexec` 授权，无图形环境使用 `sudo -n`。一次引擎运行只需授权一次，相机与串口重挂、卸载和退出清理共用这次授权。未挂载时不会弹窗。取消授权或助手异常退出后，重新打开外设开关即可再次授权。普通用户读写串口与视频设备时请检查 `dialout` 和 `video` 组。手动挂载、状态查询与卸载参数见 `./SimMaster.Engine usbip --help`。
+- **原生 Linux** 首次自动挂载外设（USB 相机、USB 串口或 MID-360 虚拟回环 IP 对）时通过 `pkexec` 授权，无图形环境使用 `sudo -n`。一次引擎运行只需授权一次，相机、串口与 MID-360 虚拟回环地址的重挂、HIL 启停、卸载和退出清理共用这次授权。未挂载时不会弹窗。取消授权或助手异常退出后，重新打开外设开关即可再次授权。普通用户读写串口与视频设备时请检查 `dialout` 和 `video` 组。手动挂载、状态查询与卸载参数见 `./SimMaster.Engine usbip --help`。
 - **Docker 容器**：WSL2 各发行版与 Docker Desktop 共享同一内核，宿主机/WSL 挂载完成后容器可直接通过 `--device=/dev/ttyACM0`、`--device=/dev/video0`、`--privileged -v /dev:/dev` 或 `--network=host` 访问全部虚拟传感器。
 
 ## 引擎内置外设诊断
