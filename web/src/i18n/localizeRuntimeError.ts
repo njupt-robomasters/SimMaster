@@ -35,6 +35,10 @@ const ERROR_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
   [/request\s+dismissed|authentication\s+dismissed/i, '已取消系统权限授权'],
   [/no\s+authentication\s+agent|not\s+authorized|\bpkexec\b/i, '系统权限授权失败，请确认桌面认证代理可用后重试'],
   [/sudo:.*password\s+is\s+required/i, '需要管理员权限，请在桌面图形会话中通过 pkexec 授权挂载'],
+  [/duplicate\s+serial\s+symlink/i, '多个 USB 串口不能使用相同的 Linux 固定软链'],
+  [/invalid\s+linux\s+symlink/i, '软链路径仅支持 /dev/ 下的字母、数字、点、横线或下划线'],
+  [/invalid\s+usb\s+vid:pid/i, 'VID:PID 格式需为 4 位十六进制，如 0483:5740'],
+  [/invalid\s+usb\s+identity/i, 'USB 设备名称或序列号仅支持 63 位以内可见 ASCII 字符'],
   [/wsl|usbip|usb\/ip|mid-?360|hikvision|u3v|uvc/i, '本地传感器桥接异常，请检查桌面端与环境配置'],
 
   // Network, WebSocket, Fetch, Room & Permissions

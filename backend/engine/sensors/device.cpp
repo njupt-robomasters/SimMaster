@@ -127,8 +127,8 @@ class SerialDevice final : public Device {
         return {packet->data,packet->complete,packet->sampleNs};
     }
 public:
-    SerialDevice(const UsbId &id, const Channels &list) : Device(2,id), channels(list) {
-        require(!channels.empty() && channels.size() <= 7,"Invalid CDC channel count");
+    SerialDevice(uint8_t bus, const UsbId &id, const Channels &list) : Device(bus,id), channels(list) {
+        require(bus >= 2 && bus <= 8 && !channels.empty() && channels.size() <= 7,"Invalid CDC channel count");
         Bytes body;
         for (uint8_t i=0; i<channels.size(); ++i) {
             uint8_t ctrl = 2*i, data = ctrl+1, bulk = ctrl+2;
@@ -144,5 +144,5 @@ public:
     }
 };
 }
-DevicePtr makeSerial(const UsbId &id, const Channels &channels) { return std::make_shared<SerialDevice>(id,channels); }
+DevicePtr makeSerial(const UsbId &id, const Channels &channels, uint8_t bus) { return std::make_shared<SerialDevice>(bus,id,channels); }
 } // namespace sm

@@ -51,7 +51,7 @@ public:
     void detach();
 };
 using DevicePtr = std::shared_ptr<Device>;
-DevicePtr makeSerial(const UsbId &id, const Channels &channels);
+DevicePtr makeSerial(const UsbId &id, const Channels &channels, uint8_t bus = 2);
 DevicePtr makeUvc(const UsbId &id, CameraStream &camera);
 DevicePtr makeU3v(const UsbId &id, CameraStream &camera, const fs::path &xml);
 class UsbServer {
@@ -60,7 +60,7 @@ class UsbServer {
     Timing &timing;
     Listener listener{io()};
     std::mutex mutex;
-    std::array<DevicePtr,3> devices;
+    std::array<DevicePtr,9> devices;
     std::vector<std::unique_ptr<Connection>> connections;
     std::jthread worker;
     void handshake(Connection &connection);

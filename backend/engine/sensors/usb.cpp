@@ -78,7 +78,7 @@ class Import {
                 device.idle(blocked[0x81]);
                 if (!unlinks.empty()) continue;
                 bool waiting = device.bus == 1 ? blocked[0x81] || blocked[0x83] : false;
-                if (device.bus == 2) for (int i=2; i<16; i+=2) waiting |= blocked[i] || blocked[128+i];
+                if (device.bus >= 2) for (int i=2; i<16; i+=2) waiting |= blocked[i] || blocked[128+i];
                 if (waiting) {
                     lock.unlock();
                     waitUntil(Clock::now()+450us);
@@ -180,7 +180,7 @@ void UsbServer::handshake(Connection &connection) {
 void UsbServer::serve(Socket socket) {
     std::lock_guard lock(mutex);
     std::erase_if(connections,[](auto &c){ return c->done.load(); });
-    if (connections.size() >= 12) return;
+    if (connections.size() >= 16) return;
     auto &c = *connections.emplace_back(std::make_unique<Connection>(std::move(socket)));
     c.thread = std::thread([this,&c] {
         try { handshake(c); }
@@ -212,6 +212,7 @@ UsbServer::UsbServer(Log &logger, Timing &meter, int requested) : log(logger), t
     });
 }
 void UsbServer::replace(int bus, DevicePtr next) {
+    require(bus >= 1 && bus < int(devices.size()),"Invalid USB bus");
     std::vector<std::unique_ptr<Connection>> closed;
     std::lock_guard lock(mutex);
     auto &old = devices[bus];

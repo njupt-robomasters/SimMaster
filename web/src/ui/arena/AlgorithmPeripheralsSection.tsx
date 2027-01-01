@@ -1,7 +1,8 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { buildSensorToggleToast } from '@/app/sensorToggleFeedback';
-import type { SensorsBridgeStatus } from '@/contracts';
+import type { SensorSerialNodeInfo, SensorsBridgeStatus } from '@/contracts';
 import { useI18n } from '@/i18n';
+import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import { useAppStore } from '@/store';
 import type {
   SensorPendingAction,
@@ -180,6 +181,23 @@ const CARD_CLASS =
 const ADV_PANEL_CLASS =
   'bg-[#050910]/70 border border-[#24374F] rounded-[3px] p-2 space-y-1.5';
 
+interface SerialPortDraft {
+  vendorProduct: string;
+  deviceName: string;
+  serialNumber: string;
+  symlink: string;
+}
+
+const SERIAL_DRAFT_FIELDS = ['vendorProduct', 'deviceName', 'serialNumber', 'symlink'] as const;
+
+interface ResolvedSerialPortEntry {
+  key: string;
+  boardName: string;
+  peripheralName: string;
+  node?: SensorSerialNodeInfo;
+  serverDraft: SerialPortDraft;
+}
+
 /**
  * 1:1 native SimMaster `SensorPanel` ("算法外设"):
  * - WSL distro row (Windows / when distros are present)
@@ -210,6 +228,7 @@ export function AlgorithmPeripheralsSection({
   const { t } = useI18n();
   const [cameraAdvOpen, setCameraAdvOpen] = useState(false);
   const [serialAdvOpen, setSerialAdvOpen] = useState(false);
+  const [serialAdvOpenMap, setSerialAdvOpenMap] = useState<Record<string, boolean>>({});
   const [lidarAdvOpen, setLidarAdvOpen] = useState(false);
   const [customSizeExplicit, setCustomSizeExplicit] = useState(false);
 
@@ -256,7 +275,7 @@ export function AlgorithmPeripheralsSection({
   const [uvcSerialDraft, setUvcSerialDraft] = useState(sensorsStatus.cameraSerialNumber ?? '');
   const [uvcSymlinkDraft, setUvcSymlinkDraft] = useState(sensorsStatus.cameraSymlink ?? '');
 
-  // Serial advanced identity drafts
+  // Serial advanced identity drafts (legacy fallback + per-CDC port map)
   const [serialVidPidDraft, setSerialVidPidDraft] = useState(
     sensorsStatus.serialVendorProduct ?? '',
   );
@@ -267,6 +286,103 @@ export function AlgorithmPeripheralsSection({
     sensorsStatus.serialSerialNumber ?? '',
   );
   const [serialSymlinkDraft, setSerialSymlinkDraft] = useState(sensorsStatus.serialSymlink ?? '');
+
+  const serialPortEntries = useMemo<ResolvedSerialPortEntry[]>(() => {
+    const nodes = sensorsStatus.serialNodes ?? [];
+    const ports = sensorsStatus.serialPorts ?? [];
+    const configs = sensorsStatus.serialConfigs ?? {};
+    const portByKey = new Map(ports.map((port) => [port.key, port]));
+
+    if (nodes.length > 0) {
+      return nodes.map((node) => {
+        const key = node.key?.trim() || `${node.boardName}:${node.peripheralName}`;
+        const portMeta = portByKey.get(key);
+        const savedCfg = configs[key];
+        return {
+          key,
+          boardName: node.boardName,
+          peripheralName: node.peripheralName,
+          node,
+          serverDraft: {
+            vendorProduct:
+              node.vendorProduct ??
+              portMeta?.vendorProduct ??
+              savedCfg?.vendorProduct ??
+              sensorsStatus.serialVendorProduct ??
+              '',
+            deviceName:
+              node.deviceName ??
+              portMeta?.deviceName ??
+              savedCfg?.deviceName ??
+              sensorsStatus.serialDeviceName ??
+              '',
+            serialNumber:
+              node.serialNumber ??
+              portMeta?.serialNumber ??
+              savedCfg?.serialNumber ??
+              sensorsStatus.serialSerialNumber ??
+              '',
+            symlink:
+              node.symlink ??
+              portMeta?.symlink ??
+              savedCfg?.symlink ??
+              (nodes.length === 1 ? (sensorsStatus.serialSymlink ?? '') : ''),
+          },
+        };
+      });
+    }
+
+    if (ports.length > 0) {
+      return ports.map((port) => {
+        const savedCfg = configs[port.key];
+        return {
+          key: port.key,
+          boardName: port.boardName,
+          peripheralName: port.peripheralName,
+          serverDraft: {
+            vendorProduct:
+              port.vendorProduct ??
+              savedCfg?.vendorProduct ??
+              sensorsStatus.serialVendorProduct ??
+              '',
+            deviceName:
+              port.deviceName ??
+              savedCfg?.deviceName ??
+              sensorsStatus.serialDeviceName ??
+              '',
+            serialNumber:
+              port.serialNumber ??
+              savedCfg?.serialNumber ??
+              sensorsStatus.serialSerialNumber ??
+              '',
+            symlink:
+              port.symlink ??
+              savedCfg?.symlink ??
+              (ports.length === 1 ? (sensorsStatus.serialSymlink ?? '') : ''),
+          },
+        };
+      });
+    }
+
+    return [];
+  }, [
+    sensorsStatus.serialNodes,
+    sensorsStatus.serialPorts,
+    sensorsStatus.serialConfigs,
+    sensorsStatus.serialVendorProduct,
+    sensorsStatus.serialDeviceName,
+    sensorsStatus.serialSerialNumber,
+    sensorsStatus.serialSymlink,
+  ]);
+
+  const [serialPortDrafts, setSerialPortDrafts] = useState<Record<string, SerialPortDraft>>(() => {
+    const initial: Record<string, SerialPortDraft> = {};
+    for (const entry of serialPortEntries) {
+      initial[entry.key] = entry.serverDraft;
+    }
+    return initial;
+  });
+  const prevServerSerialDraftsRef = useRef<Record<string, SerialPortDraft>>({});
 
   // Lidar advanced drafts
   const [lidarTargetHostDraft, setLidarTargetHostDraft] = useState(
@@ -344,6 +460,44 @@ export function AlgorithmPeripheralsSection({
   useEffect(() => {
     setSerialSymlinkDraft(sensorsStatus.serialSymlink ?? '');
   }, [sensorsStatus.serialSymlink]);
+
+  // Sync per-CDC drafts per field only when that exact server field changed, so live TX/RX ticks
+  // and async replies from a previous field blur never clobber in-progress edits in sibling fields.
+  useEffect(() => {
+    const prevServer = prevServerSerialDraftsRef.current;
+    const nextServer: Record<string, SerialPortDraft> = {};
+    for (const entry of serialPortEntries) {
+      nextServer[entry.key] = entry.serverDraft;
+    }
+    prevServerSerialDraftsRef.current = nextServer;
+    setSerialPortDrafts((prev) => {
+      let mutated = false;
+      const next = { ...prev };
+      for (const entry of serialPortEntries) {
+        const oldSrv = prevServer[entry.key];
+        const newSrv = entry.serverDraft;
+        const cur = prev[entry.key];
+        if (!cur || !oldSrv) {
+          next[entry.key] = newSrv;
+          mutated = true;
+          continue;
+        }
+        const updated = { ...cur };
+        let fieldChanged = false;
+        for (const field of SERIAL_DRAFT_FIELDS) {
+          if (oldSrv[field] !== newSrv[field]) {
+            updated[field] = newSrv[field];
+            fieldChanged = true;
+          }
+        }
+        if (fieldChanged) {
+          next[entry.key] = updated;
+          mutated = true;
+        }
+      }
+      return mutated ? next : prev;
+    });
+  }, [serialPortEntries]);
 
   useEffect(() => {
     setLidarTargetHostDraft(sensorsStatus.mid360TargetHost ?? '');
@@ -565,6 +719,84 @@ export function AlgorithmPeripheralsSection({
     });
   };
 
+  const updateSerialPortDraft = (
+    portKey: string,
+    fallback: SerialPortDraft,
+    field: keyof SerialPortDraft,
+    value: string,
+  ) => {
+    setSerialPortDrafts((prev) => ({
+      ...prev,
+      [portKey]: {
+        ...(prev[portKey] ?? fallback),
+        [field]: value,
+      },
+    }));
+  };
+
+  const commitSerialPortAdvanced = (portKey: string, serverFallback: SerialPortDraft) => {
+    const draft = serialPortDrafts[portKey] ?? serverFallback;
+    const patch: Partial<SerialPortDraft> = {};
+
+    const vidPid = draft.vendorProduct.trim();
+    if (vidPid.toLowerCase() !== serverFallback.vendorProduct.trim().toLowerCase()) {
+      if (vidPid && !VID_PID_RE.test(vidPid)) {
+        showNotice('VID:PID 格式需为 4 位十六进制，如 0483:5740');
+        setSerialPortDrafts((prev) => ({
+          ...prev,
+          [portKey]: { ...(prev[portKey] ?? serverFallback), vendorProduct: serverFallback.vendorProduct },
+        }));
+        return;
+      }
+      patch.vendorProduct = vidPid.toLowerCase();
+    }
+
+    const deviceName = draft.deviceName.trim();
+    if (deviceName !== serverFallback.deviceName.trim()) {
+      patch.deviceName = deviceName;
+    }
+
+    const serialNumber = draft.serialNumber.trim();
+    if (serialNumber !== serverFallback.serialNumber.trim()) {
+      patch.serialNumber = serialNumber;
+    }
+
+    const symlink = draft.symlink.trim();
+    if (symlink !== serverFallback.symlink.trim()) {
+      if (symlink && !LINUX_SYMLINK_RE.test(symlink)) {
+        showNotice('软链路径仅支持 /dev/ 下的字母、数字、点、横线或下划线');
+        setSerialPortDrafts((prev) => ({
+          ...prev,
+          [portKey]: { ...(prev[portKey] ?? serverFallback), symlink: serverFallback.symlink },
+        }));
+        return;
+      }
+      if (symlink) {
+        const duplicate = serialPortEntries.some((entry) => {
+          if (entry.key === portKey) return false;
+          const otherLink = (serialPortDrafts[entry.key]?.symlink ?? entry.serverDraft.symlink).trim();
+          return otherLink === symlink;
+        });
+        if (duplicate) {
+          showNotice('多个 USB 串口不能使用相同的 Linux 固定软链');
+          setSerialPortDrafts((prev) => ({
+            ...prev,
+            [portKey]: { ...(prev[portKey] ?? serverFallback), symlink: serverFallback.symlink },
+          }));
+          return;
+        }
+      }
+      patch.symlink = symlink;
+    }
+
+    if (Object.keys(patch).length === 0) return;
+    onConfigure({
+      serialConfigs: {
+        [portKey]: patch,
+      },
+    });
+  };
+
   const commitSerialAdvanced = () => {
     const vidPid = serialVidPidDraft.trim();
     if (vidPid && !VID_PID_RE.test(vidPid)) {
@@ -686,15 +918,30 @@ export function AlgorithmPeripheralsSection({
   const sensorsStatusExt = sensorsStatus as SensorsBridgeStatus & {
     serialError?: string | null;
   };
-  const resolvedSerialError = (
-    serialError ??
-    sensorsStatusExt.serialError ??
-    (!sensorsStatus.cdcSerialAttached ? sensorsStatus.lastError : null) ??
-    ''
-  ).trim();
+  const resolvedSerialError = (() => {
+    const raw = (
+      serialError ??
+      sensorsStatusExt.serialError ??
+      (!sensorsStatus.cdcSerialAttached ? sensorsStatus.lastError : null) ??
+      ''
+    ).trim();
+    return raw ? localizeRuntimeError(raw, raw) : '';
+  })();
+  const serialBusIds = Array.from(
+    new Set(
+      serialNodes
+        .map((n) => n.busId?.trim())
+        .filter((b): b is string => Boolean(b)),
+    ),
+  );
   const resolvedSerialMountCommand =
     serialMountCommand ||
-    `usbip attach --remote=127.0.0.1 --tcp-port=${sensorsStatus.usbipPort || 3240} --busid=1-2`;
+    (serialBusIds.length > 0 ? serialBusIds : ['1-2'])
+      .map(
+        (busId) =>
+          `usbip attach --remote=127.0.0.1 --tcp-port=${sensorsStatus.usbipPort || 3240} --busid=${busId}`,
+      )
+      .join(' && ');
 
   const lidarIp = sensorsStatus.lidarSourceIp?.trim() || DEFAULT_LIDAR_SOURCE_IP;
   const lidarPointHz = Math.round(
@@ -785,41 +1032,187 @@ export function AlgorithmPeripheralsSection({
               <div className="min-h-[22px] flex items-center" data-sensor-pending-row="serial">
                 {renderPendingBadge('serial', 'mounting')}
               </div>
-            ) : serialNodes.length > 0 ? (
-              <div className="space-y-1">
-                {serialNodes.map((node, idx) => (
-                  <div
-                    key={`${node.boardName}-${node.peripheralName}-${node.devicePath}-${idx}`}
-                    className="flex items-center justify-between gap-2 min-h-[22px]"
-                  >
-                    <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
-                      <span
-                        className={`text-[10.5px] text-[#36D97C] whitespace-nowrap ${
-                          node.opened ? 'font-semibold' : ''
-                        }`}
-                      >
-                        {node.opened ? '已打开' : '已挂载'}
-                      </span>
-                      <span className="text-[11px] text-[#B4C6DA] truncate">
-                        {formatSerialBoardLabel(node.boardName, node.peripheralName)}
-                      </span>
-                      {node.devicePath && (
-                        <button
-                          type="button"
-                          title="点击复制地址或设备路径"
-                          onClick={() => void handleCopy(node.devicePath)}
-                          className={COPY_CHIP_CLASS}
-                        >
-                          {node.devicePath}
-                        </button>
-                      )}
-                    </div>
-                    <span className="shrink-0 font-mono text-[10.5px] font-semibold text-[#7CE6FC] tabular-nums whitespace-nowrap">
-                      ↑ {formatBytesPerSec(node.txBytesPerSec ?? 0)} · ↓{' '}
-                      {formatBytesPerSec(node.rxBytesPerSec ?? 0)}
+            ) : serialPortEntries.length > 0 ? (
+              <div className="space-y-1.5">
+                {serialNodes.length === 0 && (
+                  <div className="min-h-[22px] flex items-center">
+                    <span
+                      className="text-[11px]"
+                      style={{ color: sensorsStatus.cdcSerialAttached ? '#36D97C' : '#B4C6DA' }}
+                    >
+                      {sensorsStatus.cdcSerialAttached ? '已挂载' : '等待挂载'}
                     </span>
                   </div>
-                ))}
+                )}
+                {serialPortEntries.map((entry, idx) => {
+                  const isOpen = Boolean(serialAdvOpenMap[entry.key]);
+                  const draft = serialPortDrafts[entry.key] ?? entry.serverDraft;
+                  const node = entry.node;
+                  const isMulti = serialPortEntries.length > 1;
+                  return (
+                    <div
+                      key={`${entry.key}-${node?.devicePath ?? idx}`}
+                      className={
+                        isMulti && idx > 0
+                          ? 'pt-1.5 border-t border-[#1E3148] space-y-1'
+                          : 'space-y-1'
+                      }
+                      data-serial-port-item={entry.key}
+                    >
+                      <div className="flex items-center justify-between gap-2 min-h-[22px]">
+                        <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+                          {node && (
+                            <span
+                              className={`text-[10.5px] text-[#36D97C] whitespace-nowrap ${
+                                node.opened ? 'font-semibold' : ''
+                              }`}
+                            >
+                              {node.opened ? '已打开' : '已挂载'}
+                            </span>
+                          )}
+                          <span className="text-[11px] text-[#B4C6DA] truncate">
+                            {formatSerialBoardLabel(entry.boardName, entry.peripheralName)}
+                          </span>
+                          {node?.devicePath && (
+                            <button
+                              type="button"
+                              title="点击复制地址或设备路径"
+                              onClick={() => void handleCopy(node.devicePath)}
+                              className={COPY_CHIP_CLASS}
+                            >
+                              {node.devicePath}
+                            </button>
+                          )}
+                        </div>
+                        {node && (
+                          <span className="shrink-0 font-mono text-[10.5px] font-semibold text-[#7CE6FC] tabular-nums whitespace-nowrap">
+                            ↑ {formatBytesPerSec(node.txBytesPerSec ?? 0)} · ↓{' '}
+                            {formatBytesPerSec(node.rxBytesPerSec ?? 0)}
+                          </span>
+                        )}
+                      </div>
+
+                      <div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSerialAdvOpenMap((prev) => ({
+                              ...prev,
+                              [entry.key]: !prev[entry.key],
+                            }))
+                          }
+                          className={ADV_TOGGLE_CLASS}
+                          data-serial-advanced-toggle={entry.key}
+                        >
+                          {isOpen ? '高级设置 ▴' : '高级设置 ▾'}
+                        </button>
+
+                        {isOpen && (
+                          <div
+                            className={`mt-1 ${ADV_PANEL_CLASS}`}
+                            data-serial-advanced-panel={entry.key}
+                          >
+                            <div className="grid grid-cols-[96px_1fr] items-center gap-1.5">
+                              <span className="text-[10.5px] text-[#B4C6DA]">VID:PID</span>
+                              <input
+                                type="text"
+                                placeholder={DEFAULT_SERIAL_VID_PID}
+                                value={draft.vendorProduct}
+                                onChange={(e) =>
+                                  updateSerialPortDraft(
+                                    entry.key,
+                                    entry.serverDraft,
+                                    'vendorProduct',
+                                    e.target.value,
+                                  )
+                                }
+                                onBlur={() =>
+                                  commitSerialPortAdvanced(entry.key, entry.serverDraft)
+                                }
+                                onKeyDown={handleCommitOnEnter(() =>
+                                  commitSerialPortAdvanced(entry.key, entry.serverDraft),
+                                )}
+                                className={INPUT_CLASS}
+                                data-serial-vidpid-input={entry.key}
+                              />
+                            </div>
+                            <div className="grid grid-cols-[96px_1fr] items-center gap-1.5">
+                              <span className="text-[10.5px] text-[#B4C6DA]">设备名称</span>
+                              <input
+                                type="text"
+                                placeholder={DEFAULT_SERIAL_DEVICE_NAME}
+                                value={draft.deviceName}
+                                onChange={(e) =>
+                                  updateSerialPortDraft(
+                                    entry.key,
+                                    entry.serverDraft,
+                                    'deviceName',
+                                    e.target.value,
+                                  )
+                                }
+                                onBlur={() =>
+                                  commitSerialPortAdvanced(entry.key, entry.serverDraft)
+                                }
+                                onKeyDown={handleCommitOnEnter(() =>
+                                  commitSerialPortAdvanced(entry.key, entry.serverDraft),
+                                )}
+                                className={INPUT_CLASS}
+                                data-serial-name-input={entry.key}
+                              />
+                            </div>
+                            <div className="grid grid-cols-[96px_1fr] items-center gap-1.5">
+                              <span className="text-[10.5px] text-[#B4C6DA]">序列号</span>
+                              <input
+                                type="text"
+                                value={draft.serialNumber}
+                                onChange={(e) =>
+                                  updateSerialPortDraft(
+                                    entry.key,
+                                    entry.serverDraft,
+                                    'serialNumber',
+                                    e.target.value,
+                                  )
+                                }
+                                onBlur={() =>
+                                  commitSerialPortAdvanced(entry.key, entry.serverDraft)
+                                }
+                                onKeyDown={handleCommitOnEnter(() =>
+                                  commitSerialPortAdvanced(entry.key, entry.serverDraft),
+                                )}
+                                className={INPUT_CLASS}
+                                data-serial-sn-input={entry.key}
+                              />
+                            </div>
+                            <div className="grid grid-cols-[96px_1fr] items-center gap-1.5">
+                              <span className="text-[10.5px] text-[#B4C6DA]">Linux 固定软链</span>
+                              <input
+                                type="text"
+                                placeholder={`/dev/ttyACM${idx}`}
+                                value={draft.symlink}
+                                onChange={(e) =>
+                                  updateSerialPortDraft(
+                                    entry.key,
+                                    entry.serverDraft,
+                                    'symlink',
+                                    e.target.value,
+                                  )
+                                }
+                                onBlur={() =>
+                                  commitSerialPortAdvanced(entry.key, entry.serverDraft)
+                                }
+                                onKeyDown={handleCommitOnEnter(() =>
+                                  commitSerialPortAdvanced(entry.key, entry.serverDraft),
+                                )}
+                                className={INPUT_CLASS}
+                                data-serial-symlink-input={entry.key}
+                              />
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             ) : (
               <div className="min-h-[22px] flex items-center">
@@ -849,69 +1242,71 @@ export function AlgorithmPeripheralsSection({
               </div>
             )}
 
-            {/* Collapsible Serial Advanced Settings */}
-            <div>
-              <button
-                type="button"
-                onClick={() => setSerialAdvOpen((prev) => !prev)}
-                className={ADV_TOGGLE_CLASS}
-                data-serial-advanced-toggle
-              >
-                {serialAdvOpen ? '高级设置 ▴' : '高级设置 ▾'}
-              </button>
+            {/* Fallback Collapsible Serial Advanced Settings when no CDC ports are active yet */}
+            {serialPortEntries.length === 0 && (
+              <div>
+                <button
+                  type="button"
+                  onClick={() => setSerialAdvOpen((prev) => !prev)}
+                  className={ADV_TOGGLE_CLASS}
+                  data-serial-advanced-toggle
+                >
+                  {serialAdvOpen ? '高级设置 ▴' : '高级设置 ▾'}
+                </button>
 
-              {serialAdvOpen && (
-                <div className={`mt-1 ${ADV_PANEL_CLASS}`} data-serial-advanced-panel>
-                  <div className="grid grid-cols-[96px_1fr] items-center gap-1.5">
-                    <span className="text-[10.5px] text-[#B4C6DA]">VID:PID</span>
-                    <input
-                      type="text"
-                      placeholder={DEFAULT_SERIAL_VID_PID}
-                      value={serialVidPidDraft}
-                      onChange={(e) => setSerialVidPidDraft(e.target.value)}
-                      onBlur={commitSerialAdvanced}
-                      onKeyDown={handleCommitOnEnter(commitSerialAdvanced)}
-                      className={INPUT_CLASS}
-                    />
+                {serialAdvOpen && (
+                  <div className={`mt-1 ${ADV_PANEL_CLASS}`} data-serial-advanced-panel>
+                    <div className="grid grid-cols-[96px_1fr] items-center gap-1.5">
+                      <span className="text-[10.5px] text-[#B4C6DA]">VID:PID</span>
+                      <input
+                        type="text"
+                        placeholder={DEFAULT_SERIAL_VID_PID}
+                        value={serialVidPidDraft}
+                        onChange={(e) => setSerialVidPidDraft(e.target.value)}
+                        onBlur={commitSerialAdvanced}
+                        onKeyDown={handleCommitOnEnter(commitSerialAdvanced)}
+                        className={INPUT_CLASS}
+                      />
+                    </div>
+                    <div className="grid grid-cols-[96px_1fr] items-center gap-1.5">
+                      <span className="text-[10.5px] text-[#B4C6DA]">设备名称</span>
+                      <input
+                        type="text"
+                        placeholder={DEFAULT_SERIAL_DEVICE_NAME}
+                        value={serialDeviceNameDraft}
+                        onChange={(e) => setSerialDeviceNameDraft(e.target.value)}
+                        onBlur={commitSerialAdvanced}
+                        onKeyDown={handleCommitOnEnter(commitSerialAdvanced)}
+                        className={INPUT_CLASS}
+                      />
+                    </div>
+                    <div className="grid grid-cols-[96px_1fr] items-center gap-1.5">
+                      <span className="text-[10.5px] text-[#B4C6DA]">序列号</span>
+                      <input
+                        type="text"
+                        value={serialNumberDraft}
+                        onChange={(e) => setSerialNumberDraft(e.target.value)}
+                        onBlur={commitSerialAdvanced}
+                        onKeyDown={handleCommitOnEnter(commitSerialAdvanced)}
+                        className={INPUT_CLASS}
+                      />
+                    </div>
+                    <div className="grid grid-cols-[96px_1fr] items-center gap-1.5">
+                      <span className="text-[10.5px] text-[#B4C6DA]">Linux 固定软链</span>
+                      <input
+                        type="text"
+                        placeholder="/dev/ttyACM0"
+                        value={serialSymlinkDraft}
+                        onChange={(e) => setSerialSymlinkDraft(e.target.value)}
+                        onBlur={commitSerialAdvanced}
+                        onKeyDown={handleCommitOnEnter(commitSerialAdvanced)}
+                        className={INPUT_CLASS}
+                      />
+                    </div>
                   </div>
-                  <div className="grid grid-cols-[96px_1fr] items-center gap-1.5">
-                    <span className="text-[10.5px] text-[#B4C6DA]">设备名称</span>
-                    <input
-                      type="text"
-                      placeholder={DEFAULT_SERIAL_DEVICE_NAME}
-                      value={serialDeviceNameDraft}
-                      onChange={(e) => setSerialDeviceNameDraft(e.target.value)}
-                      onBlur={commitSerialAdvanced}
-                      onKeyDown={handleCommitOnEnter(commitSerialAdvanced)}
-                      className={INPUT_CLASS}
-                    />
-                  </div>
-                  <div className="grid grid-cols-[96px_1fr] items-center gap-1.5">
-                    <span className="text-[10.5px] text-[#B4C6DA]">序列号</span>
-                    <input
-                      type="text"
-                      value={serialNumberDraft}
-                      onChange={(e) => setSerialNumberDraft(e.target.value)}
-                      onBlur={commitSerialAdvanced}
-                      onKeyDown={handleCommitOnEnter(commitSerialAdvanced)}
-                      className={INPUT_CLASS}
-                    />
-                  </div>
-                  <div className="grid grid-cols-[96px_1fr] items-center gap-1.5">
-                    <span className="text-[10.5px] text-[#B4C6DA]">Linux 固定软链</span>
-                    <input
-                      type="text"
-                      placeholder="/dev/ttyACM0"
-                      value={serialSymlinkDraft}
-                      onChange={(e) => setSerialSymlinkDraft(e.target.value)}
-                      onBlur={commitSerialAdvanced}
-                      onKeyDown={handleCommitOnEnter(commitSerialAdvanced)}
-                      className={INPUT_CLASS}
-                    />
-                  </div>
-                </div>
-              )}
-            </div>
+                )}
+              </div>
+            )}
           </div>
         )}
       </div>

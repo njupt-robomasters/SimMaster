@@ -24,7 +24,13 @@ import time
 VERSION = 0x0111
 CAMERA = '1-1'
 SERIAL = '1-2'
+SERIAL_BUSES = tuple(f'1-{i}' for i in range(2, 9))
+ALL_BUSES = (CAMERA, *SERIAL_BUSES)
 VHCI = Path('/sys/devices/platform/vhci_hcd.0')
+
+
+def is_serial_bus(bus: str) -> bool:
+    return bus in SERIAL_BUSES
 USB_SYSFS = Path('/sys/bus/usb/devices')
 STATE_PATHS = (Path('/run/simmaster-usbip.json'), Path('/tmp/simmaster-usbip.json'))
 _STATE_LOCK_DEPTH = 0
@@ -94,7 +100,7 @@ def devices(host: str | None, port: int) -> tuple[str, dict[str, set[int]]]:
                     device = receive(sock, 312)
                     bus = device[256:288].split(b'\0', 1)[0].decode('ascii')
                     interfaces = receive(sock, 4 * device[-1])
-                    if bus in (CAMERA, SERIAL):
+                    if bus in ALL_BUSES:
                         found[bus] = set(interfaces[::4])
                 if found:
                     return address, found
@@ -110,7 +116,7 @@ def _find_sbin_tool(name: str) -> str | None:
 
 def load_modules(found: dict[str, set[int]]) -> None:
     modules = ['vhci-hcd']
-    if SERIAL in found:
+    if any(is_serial_bus(bus) for bus in found):
         modules.append('cdc-acm')
     if 14 in found.get(CAMERA, set()):
         modules.append('uvcvideo')
@@ -256,16 +262,27 @@ def symlink_targets(base_link: str, count: int) -> list[str]:
     return [f'{base_link}{i}' for i in range(count)]
 
 
-def create_symlinks(nodes: list[str], symlink_spec: str, *, is_uvc: bool) -> list[dict[str, str]]:
-    base = validate_symlink_path(symlink_spec)
-    if not base or not nodes:
+def create_symlinks(nodes: list[str], symlink_spec: str | list[str], *, is_uvc: bool) -> list[dict[str, str]]:
+    if not nodes:
         return []
     targets = [nodes[0]] if is_uvc else list(nodes)
-    links = symlink_targets(base, len(targets))
+    if isinstance(symlink_spec, str):
+        base = validate_symlink_path(symlink_spec)
+        if not base:
+            return []
+        links = symlink_targets(base, len(targets))
+    else:
+        links = [validate_symlink_path(item) if item else '' for item in symlink_spec[:len(targets)]]
+        seen: set[str] = set()
+        for link_str in links:
+            if link_str:
+                if link_str in seen:
+                    raise ValueError(f'多个串口不能使用相同的符号链接 {link_str}')
+                seen.add(link_str)
     created: list[dict[str, str]] = []
     for link_str, target in zip(links, targets):
-        if link_str == target:
-            # Already assigned to the requested kernel node; no symlink needed.
+        if not link_str or link_str == target:
+            # No symlink requested, or already assigned to the requested kernel node.
             continue
         link = Path(link_str)
         if link.exists() and not link.is_symlink():
@@ -275,6 +292,31 @@ def create_symlinks(nodes: list[str], symlink_spec: str, *, is_uvc: bool) -> lis
         link.symlink_to(target)
         created.append({'link': link_str, 'target': target})
     return created
+
+
+def parse_symlinks_json(raw: str) -> dict[str, list[str]]:
+    if not raw.strip():
+        return {}
+    parsed = json.loads(raw)
+    if not isinstance(parsed, dict):
+        raise ValueError('--symlinks-json 必须为 JSON 对象')
+    result: dict[str, list[str]] = {}
+    seen: set[str] = set()
+    for bus, entries in parsed.items():
+        if bus not in ALL_BUSES:
+            raise ValueError(f'非法总线编号 {bus!r}')
+        if not isinstance(entries, list) or not all(isinstance(item, str) for item in entries):
+            raise ValueError(f'总线 {bus} 的软链列表格式无效')
+        cleaned: list[str] = []
+        for item in entries:
+            safe = validate_symlink_path(item) if item.strip() else ''
+            if safe:
+                if safe in seen:
+                    raise ValueError(f'多个串口不能使用相同的符号链接 {safe}')
+                seen.add(safe)
+            cleaned.append(safe)
+        result[bus] = cleaned
+    return result
 
 
 def remove_symlinks(paths: list[str]) -> list[str]:
@@ -447,8 +489,9 @@ def discover_nodes(rhport: int, bus: str, interfaces: set[int], timeout: float =
     local_busid = ''
     vid_pid = ''
     nodes: list[str] = []
+    is_serial = is_serial_bus(bus)
     is_uvc = bus == CAMERA and 14 in interfaces
-    protocol = 'serial' if bus == SERIAL else ('uvc' if is_uvc else 'u3v')
+    protocol = 'serial' if is_serial else ('uvc' if is_uvc else 'u3v')
 
     while time.monotonic() < deadline:
         status_file = VHCI / 'status'
@@ -463,7 +506,7 @@ def discover_nodes(rhport: int, bus: str, interfaces: set[int], timeout: float =
                 pid = _read_text_or(dev_dir / 'idProduct')
                 if vid and pid:
                     vid_pid = f'{vid.lower()}:{pid.lower()}'
-                if bus == SERIAL:
+                if is_serial:
                     found = sorted(dev_dir.glob(f'{local_busid}:*/tty/ttyACM*'), key=_interface_sort_key)
                     if found:
                         nodes = [f'/dev/{p.name}' for p in found]
@@ -601,117 +644,177 @@ def detach_port(rhport: int, extra_unlinks: list[str] | None = None, *,
     return removed
 
 
-def detach_bus(bus: str, extra_unlinks: list[str] | None = None, *,
-               wait_disconnect: bool = True) -> tuple[list[int], list[str]]:
-    state = load_state()
-    matching = [int(port) for port, info in state.items()
-                if port.isdecimal() and isinstance(info, dict) and info.get('bus') == bus]
+def detach_ports(rhports: list[int], extra_unlinks: list[str] | None = None, *,
+                 ignore_missing: bool = False,
+                 wait_disconnect: bool = True) -> tuple[list[int], list[str]]:
     detached: list[int] = []
     unlinked: list[str] = []
-    for port in matching:
-        unlinked.extend(detach_port(port, ignore_missing=True, wait_disconnect=wait_disconnect))
+    for port in rhports:
+        unlinked.extend(detach_port(port, ignore_missing=ignore_missing, wait_disconnect=wait_disconnect))
         detached.append(port)
     if extra_unlinks:
         unlinked.extend(remove_symlinks(extra_unlinks))
     return detached, sorted(set(unlinked))
 
 
+def detach_bus(bus: str, extra_unlinks: list[str] | None = None, *,
+               wait_disconnect: bool = True) -> tuple[list[int], list[str]]:
+    state = load_state()
+    if bus == 'serial':
+        matching = [int(port) for port, info in state.items()
+                    if port.isdecimal() and isinstance(info, dict) and is_serial_bus(str(info.get('bus', '')))]
+    else:
+        matching = [int(port) for port, info in state.items()
+                    if port.isdecimal() and isinstance(info, dict) and info.get('bus') == bus]
+    return detach_ports(matching, extra_unlinks, ignore_missing=True, wait_disconnect=wait_disconnect)
+
+
 def attach(host: str, port: int, found: dict[str, set[int]], *,
-           bus_filter: str | None = None,
+           bus_filter: str | list[str] | None = None,
            symlink: str = '',
+           symlink_map: dict[str, list[str]] | None = None,
            replace: bool = False,
            user_hint: str | None = None,
            discover: bool = True) -> list[dict[str, object]]:
     selected = found
     if bus_filter:
-        if bus_filter not in found:
-            raise ConnectionError(f'SimMaster 当前未导出总线 {bus_filter}，请确认对应外设开关已打开')
-        selected = {bus_filter: found[bus_filter]}
+        requested = [bus_filter] if isinstance(bus_filter, str) else list(bus_filter)
+        selected = {}
+        for bus in requested:
+            if bus not in found:
+                raise ConnectionError(f'SimMaster 当前未导出总线 {bus}，请确认对应外设开关已打开')
+            selected[bus] = found[bus]
     load_modules(selected)
     results: list[dict[str, object]] = []
-    for bus, interfaces in selected.items():
-        avoid_ports: set[int] = set()
-        if replace:
-            detached_ports, _ = detach_bus(bus, wait_disconnect=True)
-            avoid_ports.update(detached_ports)
-        rhport = attach_sysfs(host, port, bus, avoid_ports=avoid_ports)
-        discovered = discover_nodes(rhport, bus, interfaces) if discover else {
-            'localBusId': '', 'vidPid': '', 'protocol': 'serial' if bus == SERIAL else ('uvc' if 14 in interfaces else 'u3v'), 'nodes': []
-        }
-        nodes = list(discovered['nodes']) if isinstance(discovered['nodes'], list) else []
-        _relax_node_permissions(nodes)
-        is_uvc = bus == CAMERA and 14 in interfaces
-        created_links = create_symlinks(nodes, symlink, is_uvc=is_uvc) if symlink and (bus == SERIAL or is_uvc) else []
-        dialout_warn, dialout_hint = check_dialout(nodes, user_hint) if bus == SERIAL else (False, '')
-        entry = {
-            'bus': bus,
-            'host': host,
-            'port': port,
-            'localBusId': discovered['localBusId'],
-            'symlinks': [item['link'] for item in created_links],
-        }
-        _modify_state(lambda current, k=str(rhport), v=entry: current.__setitem__(k, v))
-        results.append({
-            'bus': bus,
-            'rhport': rhport,
-            'localBusId': discovered['localBusId'],
-            'vidPid': discovered['vidPid'],
-            'protocol': discovered['protocol'],
-            'nodes': nodes,
-            'symlinks': created_links,
-            'dialoutWarning': dialout_warn,
-            'dialoutHint': dialout_hint,
-        })
+    attached_ports: list[int] = []
+    try:
+        for bus, interfaces in selected.items():
+            avoid_ports: set[int] = set()
+            if replace:
+                detached_ports, _ = detach_bus(bus, wait_disconnect=True)
+                avoid_ports.update(detached_ports)
+            rhport = attach_sysfs(host, port, bus, avoid_ports=avoid_ports)
+            attached_ports.append(rhport)
+            is_serial = is_serial_bus(bus)
+            is_uvc = bus == CAMERA and 14 in interfaces
+            discovered = discover_nodes(rhport, bus, interfaces) if discover else {
+                'localBusId': '', 'vidPid': '', 'protocol': 'serial' if is_serial else ('uvc' if is_uvc else 'u3v'), 'nodes': []
+            }
+            nodes = list(discovered['nodes']) if isinstance(discovered['nodes'], list) else []
+            _relax_node_permissions(nodes)
+            bus_links: str | list[str] = symlink_map[bus] if symlink_map and bus in symlink_map else symlink
+            created_links = create_symlinks(nodes, bus_links, is_uvc=is_uvc) if bus_links and (is_serial or is_uvc) else []
+            dialout_warn, dialout_hint = check_dialout(nodes, user_hint) if is_serial else (False, '')
+            entry = {
+                'bus': bus,
+                'host': host,
+                'port': port,
+                'localBusId': discovered['localBusId'],
+                'symlinks': [item['link'] for item in created_links],
+            }
+            _modify_state(lambda current, k=str(rhport), v=entry: current.__setitem__(k, v))
+            results.append({
+                'bus': bus,
+                'rhport': rhport,
+                'localBusId': discovered['localBusId'],
+                'vidPid': discovered['vidPid'],
+                'protocol': discovered['protocol'],
+                'nodes': nodes,
+                'symlinks': created_links,
+                'dialoutWarning': dialout_warn,
+                'dialoutHint': dialout_hint,
+            })
+    except Exception:
+        for attached_port in reversed(attached_ports):
+            with suppress(Exception):
+                detach_port(attached_port, ignore_missing=True, wait_disconnect=False)
+        raise
     return results
+
+
+def attach_reverse_many(expected_host: str | None, buses: list[str], protocol: str, *,
+                        symlink: str = '',
+                        symlink_map: dict[str, list[str]] | None = None,
+                        replace: bool = False, user_hint: str | None = None,
+                        discover: bool = True) -> tuple[str, list[dict[str, object]]]:
+    bus_interfaces = {
+        bus: ({2, 10} if is_serial_bus(bus) else ({14} if protocol == 'uvc' else {239}))
+        for bus in buses
+    }
+    load_modules(bus_interfaces)
+    results: list[dict[str, object]] = []
+    attached_ports: list[int] = []
+    peer_ip = expected_host or '127.0.0.1'
+    try:
+        for bus in buses:
+            interfaces = bus_interfaces[bus]
+            is_serial = is_serial_bus(bus)
+            is_uvc = bus == CAMERA and 14 in interfaces
+            bus_protocol = 'serial' if is_serial else protocol
+            avoid_ports: set[int] = set()
+            if replace:
+                detached_ports, _ = detach_bus(bus, wait_disconnect=True)
+                avoid_ports.update(detached_ports)
+            peer_ip, rhport = attach_reverse_sysfs(expected_host, bus, avoid_ports=avoid_ports)
+            attached_ports.append(rhport)
+            discovered = discover_nodes(rhport, bus, interfaces) if discover else {
+                'localBusId': '', 'vidPid': '', 'protocol': bus_protocol, 'nodes': []
+            }
+            nodes = list(discovered['nodes']) if isinstance(discovered['nodes'], list) else []
+            _relax_node_permissions(nodes)
+            bus_links: str | list[str] = symlink_map[bus] if symlink_map and bus in symlink_map else symlink
+            created_links = create_symlinks(nodes, bus_links, is_uvc=is_uvc) if bus_links and (is_serial or is_uvc) else []
+            dialout_warn, dialout_hint = check_dialout(nodes, user_hint) if is_serial else (False, '')
+            entry = {
+                'bus': bus,
+                'host': peer_ip,
+                'port': 0,
+                'localBusId': discovered['localBusId'],
+                'symlinks': [item['link'] for item in created_links],
+            }
+            _modify_state(lambda current, k=str(rhport), v=entry: current.__setitem__(k, v))
+            results.append({
+                'bus': bus,
+                'rhport': rhport,
+                'localBusId': discovered['localBusId'],
+                'vidPid': discovered['vidPid'],
+                'protocol': discovered['protocol'],
+                'nodes': nodes,
+                'symlinks': created_links,
+                'dialoutWarning': dialout_warn,
+                'dialoutHint': dialout_hint,
+            })
+    except Exception:
+        for attached_port in reversed(attached_ports):
+            with suppress(Exception):
+                detach_port(attached_port, ignore_missing=True, wait_disconnect=False)
+        raise
+    return peer_ip, results
 
 
 def attach_reverse(expected_host: str | None, bus: str, protocol: str, *,
                    symlink: str = '', replace: bool = False, user_hint: str | None = None,
                    discover: bool = True) -> tuple[str, list[dict[str, object]]]:
-    interfaces = {2, 10} if bus == SERIAL else ({14} if protocol == 'uvc' else {239})
-    load_modules({bus: interfaces})
-    avoid_ports: set[int] = set()
-    if replace:
-        detached_ports, _ = detach_bus(bus, wait_disconnect=True)
-        avoid_ports.update(detached_ports)
-    peer_ip, rhport = attach_reverse_sysfs(expected_host, bus, avoid_ports=avoid_ports)
-    discovered = discover_nodes(rhport, bus, interfaces) if discover else {
-        'localBusId': '', 'vidPid': '', 'protocol': protocol, 'nodes': []
-    }
-    nodes = list(discovered['nodes']) if isinstance(discovered['nodes'], list) else []
-    _relax_node_permissions(nodes)
-    is_uvc = bus == CAMERA and 14 in interfaces
-    created_links = create_symlinks(nodes, symlink, is_uvc=is_uvc) if symlink and (bus == SERIAL or is_uvc) else []
-    dialout_warn, dialout_hint = check_dialout(nodes, user_hint) if bus == SERIAL else (False, '')
-    entry = {
-        'bus': bus,
-        'host': peer_ip,
-        'port': 0,
-        'localBusId': discovered['localBusId'],
-        'symlinks': [item['link'] for item in created_links],
-    }
-    _modify_state(lambda current: current.__setitem__(str(rhport), entry))
-    return peer_ip, [{
-        'bus': bus,
-        'rhport': rhport,
-        'localBusId': discovered['localBusId'],
-        'vidPid': discovered['vidPid'],
-        'protocol': discovered['protocol'],
-        'nodes': nodes,
-        'symlinks': created_links,
-        'dialoutWarning': dialout_warn,
-        'dialoutHint': dialout_hint,
-    }]
+    return attach_reverse_many(
+        expected_host,
+        [bus],
+        protocol,
+        symlink=symlink,
+        replace=replace,
+        user_hint=user_hint,
+        discover=discover,
+    )
 
 
 def parse_args(argv: list[str]):
     parser = argparse.ArgumentParser(description='连接或卸载 SimMaster 虚拟 USB 外设（Linux / WSL2）')
     parser.add_argument('--host', help='宿主机地址，默认探测本机或 WSL 网关')
     parser.add_argument('--port', type=int, default=PREFERRED_PORT, help='SimMaster USB/IP 端口')
-    parser.add_argument('--bus', choices=(CAMERA, SERIAL), help='仅挂载指定总线（1-1 相机 / 1-2 串口）')
+    parser.add_argument('--bus', action='append', choices=ALL_BUSES, help='仅挂载指定总线（1-1 相机 / 1-2..1-8 串口，可重复）')
     parser.add_argument('--reverse', action='store_true', help='反向监听并等待 SimMaster 主动连入')
     parser.add_argument('--protocol', choices=('uvc', 'u3v', 'serial'), default='uvc', help='反向挂载时的设备协议类型')
     parser.add_argument('--symlink', default='', help='可选固定符号链接路径（如 /dev/ttySIM0 或 /dev/video_sim0）')
+    parser.add_argument('--symlinks-json', default='', help='按总线与接口指定的固定符号链接映射 JSON')
     parser.add_argument('--replace', action='store_true', help='挂载前先安全卸载同一总线已挂载的端口')
     parser.add_argument('--user', help='用于检查 dialout 组权限的 Linux 用户名')
     parser.add_argument('--unlink', action='append', default=[], help='卸载时额外清理的 /dev/ 符号链接')
@@ -719,12 +822,23 @@ def parse_args(argv: list[str]):
     parser.add_argument('--state-file', type=Path, help='引擎实例的挂载记录')
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--detach', type=int, metavar='PORT', help='卸载指定的本地 vhci 端口')
-    mode.add_argument('--detach-bus', choices=(CAMERA, SERIAL), help='按总线卸载已记录的本地 vhci 端口并清理软链')
+    mode.add_argument('--detach-ports', default='', help='批量卸载逗号分隔的本地 vhci 端口（如 0,1）')
+    mode.add_argument('--detach-bus', choices=(*ALL_BUSES, 'serial'), help='按总线卸载已记录的本地 vhci 端口并清理软链')
     args = parser.parse_args(argv)
     if not 1 <= args.port <= 65535:
         parser.error('端口范围 1–65535')
     if args.detach is not None and args.detach < 0:
         parser.error('本地端口号必须为非负整数')
+    if args.detach_ports:
+        try:
+            ports = [int(p.strip()) for p in args.detach_ports.split(',') if p.strip()]
+            if not ports or any(p < 0 for p in ports):
+                raise ValueError
+            args.detach_ports = ports
+        except ValueError:
+            parser.error('--detach-ports 必须为逗号分隔的非负整数')
+    else:
+        args.detach_ports = None
     if args.reverse and not args.bus:
         parser.error('--reverse 必须同时指定 --bus')
     if args.symlink:
@@ -732,6 +846,10 @@ def parse_args(argv: list[str]):
             args.symlink = validate_symlink_path(args.symlink)
         except ValueError as error:
             parser.error(str(error))
+    try:
+        args.symlink_map = parse_symlinks_json(args.symlinks_json)
+    except (ValueError, json.JSONDecodeError) as error:
+        parser.error(str(error))
     return args
 
 
@@ -771,6 +889,13 @@ def main(argv: list[str] | None = None) -> None:
             else:
                 print(f'已卸载本地端口 {args.detach}')
             return
+        if args.detach_ports is not None:
+            detached, unlinked = detach_ports(args.detach_ports, args.unlink, ignore_missing=True)
+            if args.json:
+                print(json.dumps({'ok': True, 'detached': detached, 'unlinked': unlinked}, ensure_ascii=False))
+            else:
+                print(f'已卸载本地端口 {detached}')
+            return
         if args.detach_bus is not None:
             detached, unlinked = detach_bus(args.detach_bus, args.unlink)
             if args.json:
@@ -779,11 +904,12 @@ def main(argv: list[str] | None = None) -> None:
                 print(f'已卸载总线 {args.detach_bus}（端口 {detached or "无"}）')
             return
         if args.reverse:
-            peer_ip, attached = attach_reverse(
+            peer_ip, attached = attach_reverse_many(
                 args.host,
                 args.bus,
-                'serial' if args.bus == SERIAL else args.protocol,
+                args.protocol,
                 symlink=args.symlink,
+                symlink_map=args.symlink_map,
                 replace=args.replace,
                 user_hint=args.user,
             )
@@ -799,6 +925,7 @@ def main(argv: list[str] | None = None) -> None:
             found,
             bus_filter=args.bus,
             symlink=args.symlink,
+            symlink_map=args.symlink_map,
             replace=args.replace,
             user_hint=args.user,
         )

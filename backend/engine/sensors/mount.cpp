@@ -107,6 +107,29 @@ Json Mounts::helper(const string &distro, Strings args, UsbServer *server, bool 
     }
     return result;
 }
+void Mounts::applyEntry(const Json &entry, const string &distro) {
+    auto busStr = field(entry,"bus");
+    require(busStr.size() >= 3 && busStr.starts_with("1-"),"Invalid USB/IP bus in helper reply");
+    int bus = std::stoi(busStr.substr(2));
+    require(bus >= 1 && bus < int(mounts.size()),"USB/IP bus out of range");
+    Mount &mount = mounts[size_t(bus)];
+    mount = {distro,entry.at("rhport").get<int>(),{}};
+    std::map<string,string> linked;
+    if (entry.contains("symlinks") && entry.at("symlinks").is_array()) {
+        for (auto &item : entry.at("symlinks")) {
+            auto target = field(item,"target"), link = field(item,"link");
+            if (!target.empty() && !link.empty()) linked[target] = link;
+        }
+    }
+    auto rawNodes = entry.at("nodes").get<Strings>();
+    for (auto &node : rawNodes) {
+        auto it = linked.find(node);
+        mount.nodes.push_back(it != linked.end() ? it->second : node);
+    }
+    if (mount.nodes.empty() && entry.contains("symlinks") && entry.at("symlinks").is_array())
+        for (auto &item : entry.at("symlinks")) mount.nodes.push_back(field(item,"link"));
+    require(!mount.nodes.empty(),"USB/IP device has no kernel nodes");
+}
 void Mounts::attach(UsbServer &server, const string &distro, int bus, const string &protocol, const string &link) {
     if (opts.loopbackOnly || opts.noAutoMount) return;
     Strings args{"--host","127.0.0.1","--port",to_string(server.port()),"--bus","1-"+to_string(bus),"--replace"};
@@ -115,19 +138,55 @@ void Mounts::attach(UsbServer &server, const string &distro, int bus, const stri
 #endif
     if (!link.empty() && protocol != "u3v") args.insert(args.end(),{"--symlink",link});
     auto result = helper(distro,args,&server);
-    auto &entry = result.at("attached").at(0);
-    Mount &mount = mounts[bus];
-    mount = {distro,entry.at("rhport").get<int>(),{}};
-    for (auto &item : entry.at("symlinks")) mount.nodes.push_back(field(item,"link"));
-    if (mount.nodes.empty()) mount.nodes = entry.at("nodes").get<Strings>();
-    require(!mount.nodes.empty(),"USB/IP device has no kernel nodes");
+    applyEntry(result.at("attached").at(0),distro);
 }
-void Mounts::detach(int bus, bool closing) {
-    auto &mount = mounts[bus];
-    if (mount.port < 0) return;
-    try { helper(mount.distro,{"--detach",to_string(mount.port)},nullptr,closing); }
-    catch (const std::exception &error) { log.write("USB",error.what(),true); }
-    mount = {};
+void Mounts::attachSerial(UsbServer &server, const string &distro, const std::vector<SerialSpec> &specs) {
+    if (opts.loopbackOnly || opts.noAutoMount || specs.empty()) return;
+    Strings args{"--host","127.0.0.1","--port",to_string(server.port()),"--replace"};
+    Json symlinkMap = Json::object();
+    bool hasAnySymlink = false;
+    for (auto &spec : specs) {
+        auto busId = "1-"+to_string(spec.bus);
+        args.insert(args.end(),{"--bus",busId});
+        if (std::any_of(spec.symlinks.begin(),spec.symlinks.end(),[](const string &s){ return !s.empty(); })) {
+            symlinkMap[busId] = spec.symlinks;
+            hasAnySymlink = true;
+        }
+    }
+#ifdef _WIN32
+    args.insert(args.end(),{"--reverse","--protocol","serial"});
+#endif
+    if (hasAnySymlink) args.insert(args.end(),{"--symlinks-json",symlinkMap.dump()});
+    auto result = helper(distro,args,&server);
+    auto &attached = result.at("attached");
+    require(attached.is_array() && attached.size() == specs.size(),"Incomplete USB/IP serial mount");
+    for (auto &entry : attached) applyEntry(entry,distro);
 }
-Mounts::~Mounts() { detach(1,true); detach(2,true); }
+void Mounts::detach(int bus, bool closing) { detachMany({bus},closing); }
+void Mounts::detachMany(const std::vector<int> &buses, bool closing) {
+    std::map<string,std::vector<int>> byDistro;
+    for (int bus : buses) {
+        if (bus < 1 || bus >= int(mounts.size())) continue;
+        auto &mount = mounts[size_t(bus)];
+        if (mount.port < 0) continue;
+        byDistro[mount.distro].push_back(mount.port);
+        mount = {};
+    }
+    for (auto &[distro, ports] : byDistro) {
+        if (ports.empty()) continue;
+        try {
+            if (ports.size() == 1) {
+                helper(distro,{"--detach",to_string(ports[0])},nullptr,closing);
+            } else {
+                string list;
+                for (size_t i=0; i<ports.size(); ++i) {
+                    if (i) list += ',';
+                    list += to_string(ports[i]);
+                }
+                helper(distro,{"--detach-ports",list},nullptr,closing);
+            }
+        } catch (const std::exception &error) { log.write("USB",error.what(),true); }
+    }
+}
+Mounts::~Mounts() { detachMany({1,2,3,4,5,6,7,8},true); }
 } // namespace sm

@@ -590,4 +590,162 @@ describe('AlgorithmPeripheralsSection order, defaults, integer target FPS, anti-
     bridge2.dispose();
     client2.disconnect();
   });
+
+  it('5. renders independent expandable advanced settings for each USB CDC port, isolates edits, preserves typing across TX/RX updates, and blocks duplicate symlinks', () => {
+    const onConfigure = vi.fn();
+    const dualStatus = makeStatus({
+      cdcSerialEnabled: true,
+      cdcSerialAttached: true,
+      usbipListening: true,
+      serialNodes: [
+        {
+          key: 'main:CDC1',
+          boardName: 'main',
+          peripheralName: 'CDC1',
+          devicePath: '/dev/ttyACM0',
+          opened: true,
+          txBytesPerSec: 120,
+          rxBytesPerSec: 64,
+          vendorProduct: '0483:5740',
+          deviceName: 'STM32 Virtual ComPort',
+          serialNumber: '00000000001A',
+          symlink: '',
+          busId: '1-2',
+        },
+        {
+          key: 'main:CDC2',
+          boardName: 'main',
+          peripheralName: 'CDC2',
+          devicePath: '/dev/pnav_mcu',
+          opened: false,
+          txBytesPerSec: 0,
+          rxBytesPerSec: 0,
+          vendorProduct: '0483:5740',
+          deviceName: 'STM32 Virtual ComPort',
+          serialNumber: '00000000001A',
+          symlink: '/dev/pnav_mcu',
+          busId: '1-2',
+        },
+      ],
+    });
+
+    const container = mount(
+      <AlgorithmPeripheralsSection
+        sensorsStatus={dualStatus}
+        unlocked
+        onConfigure={onConfigure}
+      />,
+    );
+
+    const items = Array.from(container.querySelectorAll('[data-serial-port-item]'));
+    expect(items.map((el) => el.getAttribute('data-serial-port-item'))).toEqual([
+      'main:CDC1',
+      'main:CDC2',
+    ]);
+    const toggles = Array.from(container.querySelectorAll('[data-serial-advanced-toggle]'));
+    expect(toggles.map((el) => el.getAttribute('data-serial-advanced-toggle'))).toEqual([
+      'main:CDC1',
+      'main:CDC2',
+    ]);
+
+    // Expanding CDC1 opens ONLY CDC1; CDC2 stays collapsed.
+    click(container.querySelector('[data-serial-advanced-toggle="main:CDC1"]'));
+    expect(container.querySelector('[data-serial-advanced-panel="main:CDC1"]')).not.toBeNull();
+    expect(container.querySelector('[data-serial-advanced-panel="main:CDC2"]')).toBeNull();
+
+    // Expanding CDC2 allows BOTH advanced panels to be open simultaneously.
+    click(container.querySelector('[data-serial-advanced-toggle="main:CDC2"]'));
+    expect(container.querySelector('[data-serial-advanced-panel="main:CDC1"]')).not.toBeNull();
+    expect(container.querySelector('[data-serial-advanced-panel="main:CDC2"]')).not.toBeNull();
+
+    const setInput = (input: HTMLInputElement | null, value: string) => {
+      expect(input).not.toBeNull();
+      act(() => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+        setter.call(input, value);
+        input!.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    };
+
+    const cdc2VidPid = container.querySelector<HTMLInputElement>('[data-serial-vidpid-input="main:CDC2"]');
+    const cdc2Name = container.querySelector<HTMLInputElement>('[data-serial-name-input="main:CDC2"]');
+    const cdc2Sn = container.querySelector<HTMLInputElement>('[data-serial-sn-input="main:CDC2"]');
+    const cdc2Link = container.querySelector<HTMLInputElement>('[data-serial-symlink-input="main:CDC2"]');
+    expect(cdc2Link?.value).toBe('/dev/pnav_mcu');
+
+    // Start typing into CDC2, then push both a 250ms TX/RX telemetry update AND an async reply
+    // updating only vendorProduct -> sibling in-progress edits (deviceName, serialNumber) must NOT be clobbered!
+    setInput(cdc2VidPid, '1a86:7523');
+    setInput(cdc2Name, 'Nav MCU');
+    setInput(cdc2Sn, 'NAV02');
+    mount(
+      <AlgorithmPeripheralsSection
+        sensorsStatus={{
+          ...dualStatus,
+          serialNodes: dualStatus.serialNodes!.map((n, i) =>
+            i === 0
+              ? { ...n, txBytesPerSec: 999, rxBytesPerSec: 888 }
+              : { ...n, vendorProduct: '1a86:7523' },
+          ),
+        }}
+        unlocked
+        onConfigure={onConfigure}
+      />,
+    );
+    expect(container.querySelector<HTMLInputElement>('[data-serial-vidpid-input="main:CDC2"]')?.value).toBe('1a86:7523');
+    expect(container.querySelector<HTMLInputElement>('[data-serial-name-input="main:CDC2"]')?.value).toBe('Nav MCU');
+    expect(container.querySelector<HTMLInputElement>('[data-serial-sn-input="main:CDC2"]')?.value).toBe('NAV02');
+
+    // Commit CDC2 -> sends only the dirty fields for main:CDC2 without touching CDC1 or unchanged symlink.
+    act(() => {
+      container
+        .querySelector<HTMLInputElement>('[data-serial-sn-input="main:CDC2"]')!
+        .dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    expect(onConfigure).toHaveBeenCalledWith({
+      serialConfigs: {
+        'main:CDC2': {
+          deviceName: 'Nav MCU',
+          serialNumber: 'NAV02',
+        },
+      },
+    });
+
+    // Duplicate symlink on CDC1 matching CDC2 is rejected client-side.
+    onConfigure.mockClear();
+    const cdc1Link = container.querySelector<HTMLInputElement>('[data-serial-symlink-input="main:CDC1"]');
+    setInput(cdc1Link, '/dev/pnav_mcu');
+    act(() => {
+      cdc1Link!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    expect(onConfigure).not.toHaveBeenCalled();
+    expect(container.querySelector('[data-sensor-notice]')?.textContent).toContain('不能使用相同的 Linux 固定软链');
+  });
+
+  it('6. renders per-CDC advanced toggles from serialPorts even while waiting to mount', () => {
+    const onConfigure = vi.fn();
+    const container = mount(
+      <AlgorithmPeripheralsSection
+        sensorsStatus={makeStatus({
+          cdcSerialEnabled: true,
+          cdcSerialAttached: false,
+          serialNodes: [],
+          serialPorts: [
+            { key: 'main:CDC1', boardName: 'main', peripheralName: 'CDC1', vendorProduct: '0483:5740', symlink: '/dev/aim_mcu' },
+            { key: 'main:CDC2', boardName: 'main', peripheralName: 'CDC2', vendorProduct: '0483:5740', symlink: '/dev/pnav_mcu' },
+          ],
+        })}
+        unlocked
+        onConfigure={onConfigure}
+      />,
+    );
+
+    const toggles = Array.from(container.querySelectorAll('[data-serial-advanced-toggle]'));
+    expect(toggles.map((el) => el.getAttribute('data-serial-advanced-toggle'))).toEqual([
+      'main:CDC1',
+      'main:CDC2',
+    ]);
+    click(container.querySelector('[data-serial-advanced-toggle="main:CDC2"]'));
+    expect(container.querySelector<HTMLInputElement>('[data-serial-symlink-input="main:CDC2"]')?.value).toBe('/dev/pnav_mcu');
+  });
 });

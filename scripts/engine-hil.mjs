@@ -160,6 +160,98 @@ async function verifyCameras(client) {
   }
 }
 
+async function verifyDualCdcSerial(client) {
+  const arena = { arenaId: 'lab_flat', profileId: 'tunnel_sentry', robotId: 7 };
+  await client.call('sim.startArena', arena, 'engine.statePush');
+  const hil = await client.call('mcu.startHil', {
+    ...arena, backend: 'qemu', boardId: 'main', gdbEnabled: false, gdbPort: 0, tclPort: 0,
+  }, 'mcu.hilStatus', 30000);
+  assert.ok(hil.running, hil.error ?? JSON.stringify(hil));
+  try {
+    // 1. Default dual-CDC stays composite on 1-2 with per-port metadata exposed.
+    const base = await client.call('sensors.configure', {
+      enabled: false, cdcSerialEnabled: true, usbipPort: 0, mid360UdpEnabled: false,
+    }, 'sensors.status');
+    assert.equal(base.serialNodes.length, 2, JSON.stringify(base.serialNodes));
+    assert.deepEqual(base.serialNodes.map(n => n.key), ['main:CDC1', 'main:CDC2']);
+    assert.deepEqual(base.serialNodes.map(n => n.busId), ['1-2', '1-2']);
+    assert.equal(base.serialPorts.length, 2);
+
+    // 2. Per-CDC symlink on CDC2 only preserves composite 1-2 while assigning independent symlinks.
+    const linked = await client.call('sensors.configure', {
+      serialConfigs: {
+        'main:CDC2': { symlink: '/dev/pnav_mcu' },
+      },
+    }, 'sensors.status');
+    assert.equal(linked.serialNodes.length, 2);
+    assert.deepEqual(linked.serialNodes.map(n => n.busId), ['1-2', '1-2']);
+    assert.equal(linked.serialNodes[0].symlink, '');
+    assert.equal(linked.serialNodes[1].symlink, '/dev/pnav_mcu');
+
+    // 3. Independent VID:PID, product name, serial number & symlink split onto separate USB/IP buses 1-2 & 1-3.
+    const split = await client.call('sensors.configure', {
+      serialConfigs: {
+        'main:CDC1': {
+          vendorProduct: '0483:5740',
+          deviceName: 'Aim MCU',
+          serialNumber: 'AIM01',
+          symlink: '/dev/aim_mcu',
+        },
+        'main:CDC2': {
+          vendorProduct: '1a86:7523',
+          deviceName: 'Nav MCU',
+          serialNumber: 'NAV02',
+          symlink: '/dev/pnav_mcu',
+        },
+      },
+    }, 'sensors.status');
+    assert.equal(split.serialNodes.length, 2);
+    assert.deepEqual(split.serialNodes.map(n => n.busId), ['1-2', '1-3']);
+    assert.equal(split.serialNodes[0].vendorProduct, '0483:5740');
+    assert.equal(split.serialNodes[0].deviceName, 'Aim MCU');
+    assert.equal(split.serialNodes[0].serialNumber, 'AIM01');
+    assert.equal(split.serialNodes[0].symlink, '/dev/aim_mcu');
+    assert.equal(split.serialNodes[1].vendorProduct, '1a86:7523');
+    assert.equal(split.serialNodes[1].deviceName, 'Nav MCU');
+    assert.equal(split.serialNodes[1].serialNumber, 'NAV02');
+    assert.equal(split.serialNodes[1].symlink, '/dev/pnav_mcu');
+
+    const readStr = async (transfer, index) => {
+      const buf = await transfer(0, 255, undefined, [128, 6, index, 3, 0, 0, 255, 0]);
+      return buf.subarray(2).toString('utf16le');
+    };
+    await usbDevice(split.usbipPort, '1-2', async (transfer, descriptor) => {
+      assert.equal(descriptor.readUInt32BE(300), 0x04835740);
+      assert.equal(await readStr(transfer, 2), 'Aim MCU');
+      assert.equal(await readStr(transfer, 3), 'AIM01');
+    });
+    await usbDevice(split.usbipPort, '1-3', async (transfer, descriptor) => {
+      assert.equal(descriptor.readUInt32BE(300), 0x1a867523);
+      assert.equal(await readStr(transfer, 2), 'Nav MCU');
+      assert.equal(await readStr(transfer, 3), 'NAV02');
+    });
+
+    // 4. Reject duplicate symlink across active CDC ports cleanly without corrupting current state.
+    const dup = await client.call('sensors.configure', {
+      serialConfigs: {
+        'main:CDC1': { symlink: '/dev/pnav_mcu' },
+      },
+    }, 'sensors.status');
+    assert.match(dup.lastError ?? '', /Duplicate serial symlink/);
+    assert.equal(dup.serialNodes[0].symlink, '/dev/aim_mcu');
+
+    // 5. Resetting per-CDC overrides merges cleanly back to composite 1-2.
+    const reset = await client.call('sensors.configure', {
+      serialConfigs: { 'main:CDC1': null, 'main:CDC2': null },
+    }, 'sensors.status');
+    assert.deepEqual(reset.serialNodes.map(n => n.busId), ['1-2', '1-2']);
+    assert.equal((await client.call('sensors.configure', { cdcSerialEnabled: false }, 'sensors.status')).cdcSerialEnabled, false);
+    console.log('OK  dual USB CDC per-port identity, symlink and USB/IP 1-2 / 1-3 descriptors');
+  } finally {
+    await client.call('mcu.stopHil', {}, 'mcu.hilStatus');
+  }
+}
+
 const workRoot = path.join(root, 'tmp', 'native');
 fs.mkdirSync(workRoot, { recursive: true });
 const work = fs.mkdtempSync(path.join(workRoot, 'hil-'));
@@ -175,6 +267,7 @@ try {
     if (!process.argv.includes('--hil-only')) await verifyLidar(client, true);
     assert.equal((await client.call('mcu.stopHil', {}, 'mcu.hilStatus')).running, false);
     if (!process.argv.includes('--hil-only')) await verifyLidar(client, false);
+    if (!process.argv.includes('--hil-only')) await verifyDualCdcSerial(client);
   }
   if (process.platform !== 'darwin' && !process.argv.includes('--hil-only')) await verifyCameras(client);
 } finally { await engine.stop(); }

@@ -59,7 +59,10 @@ export function buildSensorToggleToast(
 
   if (key === 'serial') {
     const nodes = settledStatus?.serialNodes ?? [];
-    const devPath = nodes[0]?.devicePath?.trim() || '';
+    const devPath = nodes
+      .map((n) => n.devicePath?.trim() || '')
+      .filter((p) => p.length > 0)
+      .join(', ');
     if (lastError && !settledStatus?.cdcSerialAttached && nodes.length === 0) {
       return {
         kind: 'error',

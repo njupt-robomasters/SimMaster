@@ -17,11 +17,19 @@ private:
     const fs::path file;
     Timing timing;
     Mounts mounts;
-    DevicePtr video, serial;
+    struct SerialSlot {
+        uint8_t bus = 2;
+        UsbId id;
+        Channels channels;
+        Strings symlinks;
+        DevicePtr device;
+    };
+    DevicePtr video;
+    std::vector<SerialSlot> serials;
     std::unique_ptr<UsbServer> usb;
     Channels channels;
-    UsbId cameraId, serialId;
-    string distro, error, protocol, videoLink, serialLink;
+    UsbId cameraId;
+    string distro, error, protocol, videoLink;
     Strings distros;
     Json settings = Json::object();
     bool enabled = false, cdc = false;
@@ -60,7 +68,11 @@ private:
     void publish(const Command &cmd);
     void list();
     void remove(int bus);
-    UsbId identity(int bus, const Channels &next) const;
+    void removeSerials();
+    UsbId cameraIdentity() const;
+    UsbId serialIdentity(const Cdc *channel, const Json &cfg) const;
+    string serialLinkFor(const Cdc &channel, size_t index, size_t total, const Json &cfg) const;
+    std::vector<SerialSlot> planSerial(const Channels &next, const Json &cfg) const;
     Json describe();
 public:
     CameraStream camera;
