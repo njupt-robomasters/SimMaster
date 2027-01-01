@@ -21,7 +21,7 @@ function isLockError(err) {
 export function archiveStem(component, version, rid) {
   if (typeof version !== 'string' || !/^\w[\w.+-]*$/.test(version)) throw Error('Invalid package version');
   if (component === 'Web' && !rid) return 'SimMaster-Web-' + version;
-  if (!['Desktop', 'Engine', 'QEMU-Source'].includes(component) ||
+  if (!['Desktop', 'Engine'].includes(component) ||
       !['windows-x64', 'linux-x64', 'macos-arm64'].includes(rid)) {
     throw Error('Invalid package component or platform');
   }

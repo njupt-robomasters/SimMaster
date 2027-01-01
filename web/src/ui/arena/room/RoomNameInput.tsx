@@ -1,6 +1,7 @@
 import { ROOM_NAME_MAX_LENGTH, resolveRoomName } from '@/contracts';
 import { useI18n } from '@/i18n';
 import { useAppStore } from '@/store';
+import { useDefaultNickname } from '@/ui/common/identityActions';
 
 interface RoomNameInputProps {
   value: string;
@@ -13,8 +14,9 @@ interface RoomNameInputProps {
 
 /** Room names are limited by code points. Native maxLength would count emoji as two units. */
 export function RoomNameInput({ value, onChange, onBlur, onSubmit, disabled, className }: RoomNameInputProps) {
-  const { t } = useI18n();
-  const nickname = useAppStore((s) => s.identity?.displayName);
+  const { t, language } = useI18n();
+  const defaultNickname = useDefaultNickname();
+  const nickname = useAppStore((s) => s.identity?.displayName.trim()) || defaultNickname;
   return (
     <input
       data-room-name-input
@@ -24,7 +26,7 @@ export function RoomNameInput({ value, onChange, onBlur, onSubmit, disabled, cla
       spellCheck={false}
       disabled={disabled}
       value={value}
-      placeholder={nickname ? resolveRoomName('', nickname) : t('web.room.defaultName')}
+      placeholder={resolveRoomName('', nickname, language)}
       onChange={(event) => onChange(Array.from(event.target.value).slice(0, ROOM_NAME_MAX_LENGTH).join(''))}
       onBlur={() => onBlur?.(value)}
       onKeyDown={(event) => {
@@ -32,7 +34,7 @@ export function RoomNameInput({ value, onChange, onBlur, onSubmit, disabled, cla
         event.preventDefault();
         onSubmit();
       }}
-      className={className}
+      className={className + ' placeholder:text-[#6B829E]'}
     />
   );
 }

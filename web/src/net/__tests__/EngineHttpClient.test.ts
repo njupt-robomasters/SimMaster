@@ -11,7 +11,7 @@ describe('private local engine credentials', () => {
       .mockResolvedValueOnce(Response.json({ token, engineApiVersion: minEngineApiVersion, protocolRegistered: true }))
       .mockResolvedValueOnce(Response.json({ token, engineApiVersion: minEngineApiVersion - 1 }))
       .mockResolvedValueOnce(new Response(null, { status: 404 }))
-      .mockResolvedValueOnce(Response.json({ engineVersion: '0.13.0' }));
+      .mockResolvedValueOnce(Response.json({ engineVersion: '0.1.0' }));
     vi.stubGlobal('fetch', fetch);
     await expect(requestLocalSession(51001, 100)).resolves.toEqual({ token, protocolRegistered: true });
     expect(fetch).toHaveBeenCalledWith('http://127.0.0.1:51001/v1/session', expect.objectContaining({

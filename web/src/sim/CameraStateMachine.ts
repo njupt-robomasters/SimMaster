@@ -90,6 +90,11 @@ export class CameraStateMachine {
   }
 
   setMode(nextMode: CameraMode): void {
+    if (nextMode === 3 || nextMode === 4) {
+      const overview = nextMode === 3 ? this.broadcast : this.topDown;
+      overview.reset();
+      this.lastMainPose = overview.pose(this.mainFovDeg);
+    }
     if (nextMode === this.mode && !this.orbitMenuActive) {
       // Repeating 2 resets the orbit. Repeating 5 brakes without changing the pose.
       if (nextMode === 2) this.thirdPerson.resetOrbit();
@@ -98,8 +103,6 @@ export class CameraStateMachine {
     }
     this.thirdPerson.releaseAnchor();
     this.thirdPerson.snapZoom();
-    this.broadcast.snapZoom();
-    this.topDown.snapZoom();
     this.freeFly.stop();
     if (nextMode >= 3) this.attachedRobotId = null;
     if (nextMode === 5 && !this.orbitMenuActive) this.freeFly.inherit(this.lastMainPose);

@@ -27,7 +27,7 @@ const SCHEMA_KEYS = new Set([
   'isElectronShell', 'mcuPhase', 'sensorsEnabled', 'render', 'contextRevision', 'gpuName', 'fps', 'frameTimeMs',
   'gpuUtilizationPct', 'renderWorkMs', 'adapterFallback', 'rayFallback',
 ]);
-const STATE_VALUE = /^(?:online|offline|connecting|connected|disconnected|ready|failed|running|idle|pending|error|timeout|closed|lost|unavailable|available|active|inactive|enabled|disabled|open|new|checking|complete|completed|clear|rejected|accepted|observer|controller|offerer|answerer|local|paired|host|guest|peer|srflx|prflx|relay|lan|direct|stun|turn|unknown|webgpu|webgl2?|three-webgpu|three-webgl2|render-shm|n\/a)$/i;
+const STATE_VALUE = /^(?:online|offline|connecting|connected|disconnected|ready|failed|running|idle|pending|error|timeout|closed|lost|unavailable|available|active|inactive|enabled|disabled|open|new|checking|complete|completed|clear|rejected|accepted|observer|controller|offerer|answerer|local|paired|host|guest|peer|srflx|prflx|relay|lan|ipv4|ipv6|local-host|steam-sdr|stun|turn|unknown|webgpu|webgl2?|three-webgpu|three-webgl2|render-shm|n\/a)$/i;
 const CODE_KEY = /^(?:code|errorCode|statusCode|errno|generation|epoch|fromEpoch)$/i;
 const STATUS_PREFIX = /(?:^|[^\w])(?:code|errorCode|statusCode|errno|epoch|fromEpoch|generation|status|phase|role|state|candidateType|localCandidateType|remoteCandidateType|pid|count|\w+ms)["']?\s*[:=：]\s*["']?$/i;
 const CODE_VALUE = /^(?:-?\d+|0x[\da-f]+|[A-Z][A-Z0-9_-]*)$/;

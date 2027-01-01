@@ -108,7 +108,7 @@ describe('SoloSetupPanel (开始比赛) Native Parity & Clean Aesthetics', () =>
     };
 
     // Default: RMUC 2027 7V7 (784x448 -> 7/4)
-    assertPreview('rmuc2027_7v7', 'aspect-[7/4]');
+    assertPreview('rmuc2027_7v7', 'aspect-[28/15]');
 
     // Switch through 3V3, 1V1, and Flat Lab -> matching aspect ratios & zero dimension tags
     const clickArenaByLabel = (label: string) => {
@@ -188,7 +188,7 @@ describe('SoloSetupPanel (开始比赛) Native Parity & Clean Aesthetics', () =>
       await clickArena('RMUL 2027 3V3 赛场');
       expect(useAppStore.getState().lobbyRules).toEqual(getDefaultLobbyRulesForMode('rmul2027_3v3', false));
 
-      // Customize again, then toggle 开放联机 -> resets EVERY rule to Online 3V3 defaults (minimap = 0)
+      // Customize again, then toggle 开放联机 -> resets EVERY rule to Online 3V3 defaults (minimap = 2)
       for (const sw of Array.from(fairnessBox.querySelectorAll('button[role="switch"]'))) {
         await click(sw);
       }
@@ -197,16 +197,16 @@ describe('SoloSetupPanel (开始比赛) Native Parity & Clean Aesthetics', () =>
       )!;
       await click(openMatchTab);
       expect(useAppStore.getState().lobbyRules).toEqual(getDefaultLobbyRulesForMode('rmul2027_3v3', true));
-      expect(useAppStore.getState().lobbyRules.minimapVisibility).toBe(0);
+      expect(useAppStore.getState().lobbyRules.minimapVisibility).toBe(2);
 
       // Simulate an idle multiplayer directory refresh -> MUST NOT overwrite SoloSetupPanel's online rules back to Solo defaults!
       await act(async () => idleMp.refreshDiscovery());
       expect(useAppStore.getState().lobbyRules).toEqual(getDefaultLobbyRulesForMode('rmul2027_3v3', true));
 
-      // Switching 3V3 -> 7V7 in 开放联机 resets to Online 7V7 defaults (minimap = 1)
+      // Switching 3V3 -> 7V7 in 开放联机 resets to Online 7V7 defaults (minimap = 2)
       await clickArena('RMUC 2027 7V7 赛场');
       expect(useAppStore.getState().lobbyRules).toEqual(getDefaultLobbyRulesForMode('rmuc2027_7v7', true));
-      expect(useAppStore.getState().lobbyRules.minimapVisibility).toBe(1);
+      expect(useAppStore.getState().lobbyRules.minimapVisibility).toBe(2);
     } finally {
       await act(async () => idleMp.dispose());
     }

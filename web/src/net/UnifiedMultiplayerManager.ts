@@ -12,7 +12,7 @@ import { APP_VERSION, decodeEnvelope, getChannelForEnvelope,
   MembershipEndCode as End, RoomCommandKind as Cmd } from './ProtoCodec';
 import { RoomActions } from './multiplayer/RoomActions';
 import { hostPatch, lobbyEntry, RoomMembership } from './multiplayer/RoomMembership';
-import { passwordHash, signJoin } from './multiplayer/join';
+import { joinRejectionReason, passwordHash, signJoin } from './multiplayer/join';
 import { encodeRoomShareCode, evaluateSeatEligibility, initialRoom, parseRoomShareCode, type HostRoomOptions,
   type JoinRoomOptions, type MultiplayerSnapshot, type UnifiedMultiplayerOptions } from './multiplayer/roomShareAndDirectory';
 export * from './multiplayer/roomShareAndDirectory';
@@ -35,6 +35,7 @@ export class UnifiedMultiplayerManager extends RoomActions {
   constructor(options: UnifiedMultiplayerOptions = {}) {
     super(options);
     this.stops = [
+      this.nat.subscribe(() => this.syncNat()),
       this.identity.subscribe(id => { if (this.wire && id?.publicPlayerId !== this.wire.selfId) void this.leaveRoom(); }),
       this.engine.subscribe(({ capabilities }) => {
         const seatEligibility = evaluateSeatEligibility(this.snapshot.rules, capabilities);
@@ -47,7 +48,7 @@ export class UnifiedMultiplayerManager extends RoomActions {
   }
 
   private directory() { return this.lobby ??= this.network.directory(this.pool.getEnabledUrls()); }
-  async startLobbyDiscovery() { this.network.prefetch(); this.directory().startDiscovery(directory => this.update({ directory })); }
+  async startLobbyDiscovery() { this.nat.ensure(); this.network.prefetch(); this.directory().startDiscovery(directory => this.update({ directory })); }
   async refreshDiscovery() { return this.lobby ? this.lobby.refreshNow() : this.startLobbyDiscovery(); }
   async stopLobbyDiscovery() { if (!this.snapshot.isHost) { this.lobby?.stop(); this.lobby = undefined; } }
   private advertise() { const e = lobbyEntry(this.snapshot); if (e) this.directory().publishRoom(e); else this.lobby?.publishRoom(null); }
@@ -76,6 +77,7 @@ export class UnifiedMultiplayerManager extends RoomActions {
     const { roomCode, rawShareCode: shareCode, customMqttRelays } = parseRoomShareCode(code)!;
     if (this.snapshot.roomCode) this.finish('switch');
     this.network.prefetch();
+    this.nat.ensure();
     const sid = this.sid = bytesToHex(getRandomBytes(12));
     const urls = [...new Set([...this.pool.getEnabledUrls(), ...customMqttRelays])];
     this.pwdHash = hash;
@@ -98,7 +100,7 @@ export class UnifiedMultiplayerManager extends RoomActions {
       },
       onVersion: v => { if (this.joining && this.sid === sid) this.finish('version', versionMismatch(v)); },
       onHost: (...args) => sid === this.sid && this.follow(...args),
-      onOpen: (uid, salt) => { if (this.sid === sid) this.send({ join: signJoin(id, this.pwdHash, roomCode, salt, sid) }, [uid]); },
+      onOpen: (uid, salt) => { if (this.sid === sid) this.send({ join: { ...signJoin(id, this.pwdHash, roomCode, salt, sid), natType: this.nat.snapshot().natType } }, [uid]); },
       onMessage: (uid, salt, ch, bytes, pending) => { if (sid === this.sid) this.receive(uid, salt, ch, bytes, pending); },
       onClose: (uid, salt, graceful) => {
         if (this.sid !== sid || this.peerSid.get(uid) !== salt) return;
@@ -110,7 +112,7 @@ export class UnifiedMultiplayerManager extends RoomActions {
       },
     } });
     this.update({ roomCode, shareCode, lastError: null, hasPassword: !!hash,
-      ...(host ? hostPatch(id, host, this.engine.getCapabilities()) : { status: 'joining' }) });
+      ...(host ? hostPatch(id, host, this.engine.getCapabilities(), this.nat.snapshot().natType) : { status: 'joining' }) });
     offlineLogger.info('NET', 'Room start', { phase: host ? 'host' : 'join', epoch: this.snapshot.epoch });
     if (host) { this.wire.announceHost(1, id.publicPlayerId); this.advertise(); }
     else this.wire.queryHost();
@@ -150,6 +152,7 @@ export class UnifiedMultiplayerManager extends RoomActions {
     this.wire!.announceHost(patch.epoch, patch.ownerUid);
     for (const m of patch.members) if (m.uid !== self) (m.isOnline ? this.rx : this.offlineAt).set(m.uid, now);
     this.commit(patch);
+    this.syncNat();
   }
 
   private receive(uid: string, salt: string, ch: DataChannelIndex, bytes: Uint8Array, pending?: PendingPeer) {
@@ -178,10 +181,7 @@ export class UnifiedMultiplayerManager extends RoomActions {
         const code = e.membershipEnded.code;
         return this.finish(code === End.HOST_CLOSED ? 'closed' : code === End.SESSION_REPLACED ? 'replaced' : 'kicked');
       }
-      if (e.joinRejected) {
-        const reason = ['入房失败', '房间已关闭加入', '房间密码错误', '已被房主移出房间', '身份验证失败', '房间版本不一致'];
-        return this.finish('rejected', reason[e.joinRejected.code ?? 0] ?? reason[0]);
-      }
+      if (e.joinRejected) return this.finish('rejected', joinRejectionReason(e.joinRejected.code));
       if (e.welcome) {
         const { roomMeta, epoch } = e.welcome;
         if (epoch !== s.epoch || roomMeta?.hostUid !== uid || roomMeta.epoch !== epoch || !this.applyMeta(roomMeta, e.welcome)) return;
@@ -192,6 +192,7 @@ export class UnifiedMultiplayerManager extends RoomActions {
         this.connecting = null;
         this.closed = false;
         if (uid === this.getSelfPeerId()) this.promote('replacement');
+        this.syncNat();
         this.joining?.resolve(this.snapshot);
         this.joining = undefined;
         return;
@@ -248,7 +249,10 @@ export class UnifiedMultiplayerManager extends RoomActions {
     const { promote, notice } = evaluateConnection({ now, rank, lastHostRx, closed: this.closed, hostAlive, handover,
       signalLostAt: this.offline, connectingSince: this.connecting });
     if (promote) return this.promote();
-    if (s.connectionNotice?.reason !== notice?.reason || s.connectionNotice?.blocking !== notice?.blocking) this.update({ connectionNotice: notice });
+    if (s.connectionNotice?.reason !== notice?.reason || s.connectionNotice?.blocking !== notice?.blocking) {
+      this.update({ connectionNotice: notice });
+      if (s.connectionNotice?.blocking && !notice?.blocking) this.syncNat();
+    }
     if (notice?.blocking || this.connecting !== null || (handover && this.closed)) return;
     if (!s.isHost && !busy && !this.closed && this.offline === null && hostAlive && silence >= HOST_LOST_MS) {
       this.connecting = this.lastProbe = now; wire.retryHost(); wire.queryHost(); return;
@@ -259,7 +263,6 @@ export class UnifiedMultiplayerManager extends RoomActions {
     }
     this.maintainLinks(wire, now, lastHostRx);
   }
-
   private hostLeft(uid: string, voluntary = false) {
     if (voluntary) this.departedHost = uid;
     if (this.closed) return;
@@ -293,5 +296,5 @@ export class UnifiedMultiplayerManager extends RoomActions {
   }
   async closeRoom() { if (this.snapshot.isHost) { this.send({ membershipEnded: { code: End.HOST_CLOSED } }, this.getConnectedPeerIds()); this.finish('close'); } }
   async leaveRoom() { this.send({ roomCommand: { kind: Cmd.LEAVE } }, this.getConnectedPeerIds()); this.finish('leave'); }
-  async dispose() { this.finish('dispose'); this.lobby?.stop(); this.stops.forEach(stop => stop()); }
+  async dispose() { this.finish('dispose'); this.lobby?.stop(); this.stops.forEach(stop => stop()); this.nat.stop(); }
 }

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Check, Copy, ShieldAlert, ShieldCheck, Trash2, X } from 'lucide-react';
+import { PlayerNameUidPopover } from '@/ui/common/PlayerNameUidPopover';
+import { ShieldAlert, ShieldCheck, Trash2, X } from 'lucide-react';
 import type { PlayerIdentityRecord } from '@/contracts';
 import { identityService } from '@/identity';
 import { useI18n } from '@/i18n';
@@ -7,7 +8,7 @@ import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import { useAppStore } from '@/store';
 import { ArenaChamferFrame, NativeSegmentedSelector, SM_THEME, TacticalActionBtn } from '@/ui/arena/arenaTheme';
 import { IdentityHeading, useIdentityImport } from '@/ui/common/IdentityBackup';
-import { IdentityBackupPreview, IdentityDeleteConfirmation } from '@/ui/common/IdentityBackupControls';
+import { IdentityBackupActions, IdentityDeleteConfirmation } from '@/ui/common/IdentityBackupControls';
 import { IdentityBackupInput } from '@/ui/common/IdentityBackupInput';
 import {
   createIdentityFromName,
@@ -63,13 +64,11 @@ export function IdentityModal({
   const [displayName, setDisplayName] = useState(
     () => identity?.displayName ?? platformUsername ?? '',
   );
-  const [revealPem, setRevealPem] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const draft = useIdentityImport(setError);
   const { importText, setImportText, importName, setImportName } = draft;
-  const [copiedField, setCopiedField] = useState<'id' | 'pem' | null>(null);
 
   useEffect(() => {
     const wasOpen = prevOpenRef.current;
@@ -85,7 +84,6 @@ export function IdentityModal({
       const initialName = identity?.displayName ?? platformUsername ?? '';
       setDisplayName(initialName);
       setImportText('');
-      setRevealPem(false);
       setTab(defaultTab ?? (identity ? 'profile' : 'create'));
       setError(null);
       setConfirmDelete(false);
@@ -146,12 +144,10 @@ export function IdentityModal({
     return true;
   };
 
-  const copyText = async (text: string, field: 'id' | 'pem') => {
+  const copyText = async (text: string) => {
     try {
       await navigator.clipboard.writeText(text);
-      setCopiedField(field);
-      pushToast('success', field === 'pem' ? '已复制 PKCS#8 PEM 私钥' : t('web.common.copied'));
-      window.setTimeout(() => setCopiedField(null), 1600);
+      pushToast('success', '已复制 PKCS#8 PEM 私钥');
     } catch {
       pushToast('error', '无法访问剪贴板');
     }
@@ -173,7 +169,6 @@ export function IdentityModal({
       const record = await createIdentityFromName(commands, displayName);
       const resumed = await completeIdentityReady(record);
       if (!resumed) {
-        setRevealPem(false);
         setTab('profile');
       }
     } catch (err) {
@@ -191,7 +186,6 @@ export function IdentityModal({
     try {
       const record = await restoreIdentityFromBackup(commands, importText, importName);
       setImportText('');
-      setRevealPem(false);
       const resumed = await completeIdentityReady(
         record,
         t('web.identity.importedToast', record.displayName),
@@ -213,7 +207,6 @@ export function IdentityModal({
       await identityService.clearIdentityAsync();
       setIdentity(null);
       setConfirmDelete(false);
-      setRevealPem(false);
       hasUserEditedNameRef.current = false;
       setDisplayName(platformUsername ?? '');
       setImportText('');
@@ -360,34 +353,14 @@ export function IdentityModal({
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 text-sm font-semibold text-[#F1F6FC]">
                     <ShieldCheck className="w-4 h-4 text-[#2ECC71]" />
-                    <span>{identity.displayName}</span>
-                  </div>
-                </div>
-
-                <div className="space-y-1">
-                  <div className="text-[11px] text-[#95ABC6]">公开选手 UID（12 位）</div>
-                  <div className="flex items-center gap-2">
-                    <code
-                      data-identity-modal-uid
-                      className="flex-1 inline-flex items-center h-[30px] px-2.5 rounded-[2px] bg-[#081322] border border-[#00B4D8]/40 text-xs leading-none font-mono font-semibold tracking-wider text-[#7CE6FC] select-all truncate"
-                    >
-                      {identity.publicPlayerId}
-                    </code>
-                    <TacticalActionBtn variant="ghost" className="h-[30px] py-0 px-2.5 text-[11px] leading-none shrink-0" onClick={() => void copyText(identity.publicPlayerId, 'id')}>
-                      {copiedField === 'id' ? <Check className="w-3 h-3 text-[#36D97C]" /> : <Copy className="w-3 h-3" />}
-                      <span>{t('web.common.copy')}</span>
-                    </TacticalActionBtn>
+                    <PlayerNameUidPopover uid={identity.publicPlayerId} className="truncate">{identity.displayName}</PlayerNameUidPopover>
                   </div>
                 </div>
 
                 <div className="space-y-1.5">
-                  <IdentityBackupPreview
+                  <IdentityBackupActions
                     surface="modal"
-                    pem={currentPem}
-                    revealed={revealPem}
-                    copied={copiedField === 'pem'}
-                    onToggle={() => setRevealPem((v) => !v)}
-                    onCopy={() => void copyText(currentPem, 'pem')}
+                    onCopy={() => void copyText(currentPem)}
                     onDownload={handleDownloadPem}
                   />
                 </div>
@@ -401,7 +374,7 @@ export function IdentityModal({
               {confirmDelete ? (
                 <IdentityDeleteConfirmation
                   surface="modal"
-                  uid={identity.publicPlayerId}
+                  name={identity.displayName}
                   busy={busy}
                   deleting={busy}
                   onCancel={() => setConfirmDelete(false)}

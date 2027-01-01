@@ -1,3 +1,4 @@
+import { PlayerNameUidPopover } from '@/ui/common/PlayerNameUidPopover';
 import React, { useCallback, useEffect, useState } from 'react';
 import { HardDrive, Info, KeyRound, Radio, Settings } from 'lucide-react';
 import { useI18n } from '@/i18n';
@@ -99,7 +100,7 @@ export function SystemPreferencesPage({
           const badgeText =
             tab.id === 'identity'
               ? identity
-                ? identity.publicPlayerId
+                ? <PlayerNameUidPopover embedded uid={identity.publicPlayerId} className="max-w-28 truncate">{identity.displayName}</PlayerNameUidPopover>
                 : t('web.system.identityUncreated')
               : tab.id === 'network'
                 ? t('web.system.signalingNodesBadge', enabledRelaysCount)

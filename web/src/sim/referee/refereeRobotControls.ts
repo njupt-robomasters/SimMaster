@@ -5,6 +5,8 @@ import {
   getInfantryAttributes2027,
   getRobotBaseAttributes2027,
   isReservedAerialSeat,
+  isSentryId,
+  SENTRY_CARD_CUT_SECONDS,
 } from './RuleSet2027';
 import {
   applyRobotAttributes,
@@ -30,7 +32,7 @@ import { clearRobotActivations } from './refereeZonesAndRfid';
 export const CUSTOM_MAX_HP_MIN = 1;
 export const CUSTOM_MAX_HP_MAX = 5000;
 export const CUSTOM_POWER_LIMIT_MIN_W = 10;
-export const CUSTOM_POWER_LIMIT_MAX_W = 500;
+export const CUSTOM_POWER_LIMIT_MAX_W = 65535;
 export const CUSTOM_HEAT_LIMIT_MIN = 10;
 export const CUSTOM_HEAT_LIMIT_MAX = 5000;
 export const CUSTOM_COOLING_RATE_MIN = 0;
@@ -131,6 +133,13 @@ export function setRobotPowerLimitState(
   const clampedWatts = Math.round(
     clamp(targetWatts, CUSTOM_POWER_LIMIT_MIN_W, CUSTOM_POWER_LIMIT_MAX_W),
   );
+  if (clampedWatts === CUSTOM_POWER_LIMIT_MAX_W && robot.overpowerRemainingSeconds > 0) {
+    // A sentry yellow card may overlap a power trip. Retain its own cut.
+    robot.chassisCutSeconds = isSentryId(robotId)
+      ? Math.max(0, robot.yellowWindowSeconds - (30 - SENTRY_CARD_CUT_SECONDS))
+      : 0;
+    robot.overpowerRemainingSeconds = 0;
+  }
   robot.powerLimitOverride = clampedWatts;
   robot.chassisPowerWatts = clampedWatts;
   robot.customPerformanceOverride = true;

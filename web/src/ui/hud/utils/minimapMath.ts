@@ -1,5 +1,6 @@
 import { BASE_ZONE_BOUNDARIES } from '@/contracts/RmucField';
-import { MinimapVisibilityMode, type ArenaId, type QuatTuple, type TeamSide } from '@/contracts';
+import { MinimapVisibilityMode, type ArenaId, type MatchSnapshot, type QuatTuple, type TeamSide } from '@/contracts';
+import { RefereeBuffKind, RefereeBuffSource } from '@/sim/referee/RuleSet2027';
 import type { MinimapRobotPose } from '../hudTypes';
 
 export interface ArenaDimensions {
@@ -10,7 +11,7 @@ export interface ArenaDimensions {
 export function getArenaDimensions(arenaId: ArenaId): ArenaDimensions {
   switch (arenaId) {
     case 'rmuc2027_7v7':
-      return { widthM: 28, depthM: 16 };
+      return { widthM: 28, depthM: 15 };
     case 'rmul2027_3v3':
       return { widthM: 12, depthM: 8 };
     case 'rmul2027_1v1':
@@ -53,14 +54,16 @@ export function computeMinimapFieldRect(
   canvasWidth: number,
   canvasHeight: number,
   arenaId: ArenaId,
-  paddingPx = 6,
+  paddingPx = 0,
 ): MinimapFieldRect {
   const { widthM, depthM } = getArenaDimensions(arenaId);
   const availW = Math.max(1, canvasWidth - paddingPx * 2);
   const availH = Math.max(1, canvasHeight - paddingPx * 2);
   const scale = Math.min(availW / widthM, availH / depthM);
-  const width = widthM * scale;
-  const height = depthM * scale;
+  // Both official HUD frames show the entire 7v7 field, including the slightly wider tactical map.
+  const fill = hasOfficial7v7Props(arenaId) && paddingPx === 0;
+  const width = fill ? availW : widthM * scale;
+  const height = fill ? availH : depthM * scale;
   return {
     x: (canvasWidth - width) * 0.5,
     y: (canvasHeight - height) * 0.5,
@@ -85,8 +88,8 @@ export function worldToMinimapPixel(
   const clampedX = Math.max(-widthM * 0.52, Math.min(widthM * 0.52, worldX));
   const clampedY = Math.max(-depthM * 0.52, Math.min(depthM * 0.52, worldY));
   return {
-    x: rect.x + (widthM * 0.5 - clampedX) * rect.scale,
-    y: rect.y + (depthM * 0.5 + clampedY) * rect.scale,
+    x: rect.x + (0.5 - clampedX / widthM) * rect.width,
+    y: rect.y + (0.5 + clampedY / depthM) * rect.height,
   };
 }
 
@@ -98,9 +101,8 @@ export function minimapPixelToWorld(
   rect: MinimapFieldRect,
 ): { x: number; y: number } {
   const { widthM, depthM } = getArenaDimensions(arenaId);
-  const safeScale = rect.scale > 1e-6 ? rect.scale : 1;
-  const rawX = widthM * 0.5 - (pixelX - rect.x) / safeScale;
-  const rawY = (pixelY - rect.y) / safeScale - depthM * 0.5;
+  const rawX = (0.5 - (pixelX - rect.x) / rect.width) * widthM;
+  const rawY = ((pixelY - rect.y) / rect.height - 0.5) * depthM;
   return {
     x: Math.max(-widthM * 0.5, Math.min(widthM * 0.5, rawX)),
     y: Math.max(-depthM * 0.5, Math.min(depthM * 0.5, rawY)),
@@ -145,9 +147,28 @@ export function filterVisibleRobotsForMinimap(
   minimapVisibility: MinimapVisibilityMode,
 ): MinimapRobotPose[] {
   const mode = resolveMapVisibility(viewerTeam, minimapVisibility);
-  if (mode === MinimapVisibilityMode.Both) return robots.slice();
-  if (mode === MinimapVisibilityMode.TeamOnly) return robots.filter((r) => r.team === viewerTeam);
-  return [];
+  if (mode === MinimapVisibilityMode.Off) return [];
+  const visible = mode === MinimapVisibilityMode.Both ? robots.slice() : robots.filter(r => r.team === viewerTeam);
+  const layer = (r: MinimapRobotPose) => r.isLocalPlayer ? 2 : Number(r.isAlive);
+  return visible.sort((a, b) => layer(a) - layer(b));
+}
+
+export function fortressStatus(snapshot: MatchSnapshot, side: 'red' | 'blue') {
+  const bit = side === 'red' ? 1 : 2;
+  const open = Boolean((snapshot.openBaseMask ?? 0) & bit);
+  let defended = false;
+  let seconds = 0;
+  let holding = false;
+  for (const robot of snapshot.robots) {
+    if (robot.team === side) {
+      defended ||= robot.isAlive && robot.buffs.some(buff => buff.sourceCode === RefereeBuffSource.Fortress
+        && buff.kind === RefereeBuffKind.Defense && (buff.isSustainedActive || buff.remainingSeconds > 0));
+    } else if ((robot.captureSeconds ?? 0) > seconds) {
+      seconds = robot.captureSeconds!;
+      holding = !robot.isAlive || ((robot.activeZoneMask ?? 0) & (bit << 4)) === 0;
+    }
+  }
+  return { open, defended, holding, progress: open ? 1 : Math.min(1, seconds / 10) };
 }
 
 export { RMUC_7V7_STRUCTURES } from '@/contracts/RmucField';

@@ -169,7 +169,7 @@ function triangleOverlapsFloorPrintPatches(
   cy: number,
   cz: number,
   patches: readonly PreparedPatchBounds[],
-  planeEps = 0.0025,
+  planeEps = 0.0052,
 ): boolean {
   const mx = (ax + bx + cx) / 3;
   const mz = (az + bz + cz) / 3;
@@ -196,7 +196,7 @@ function triangleOverlapsFloorPrintPatches(
 }
 
 /**
- * Strip legacy `Floor markings *` triangles in `field.glb` that overlap the 23 `floor-print.json`
+ * Strip legacy markings and thin print skins in `field.glb` that overlap the `floor-print.json`
  * patches (including sloped ramps and thin vertical skirt walls of extruded floor decals),
  * matching `floor-print.json`'s `"remove"` set even after Meshopt triangle reordering & 14-bit
  * Int16 quantization, while preserving all elevated non-floor wall/barrier markings.
@@ -244,7 +244,8 @@ export function suppressLegacyFloorMarkingsForPatches(
     if (!(obj instanceof THREE.Mesh)) return;
     const mat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
     const matName = mat?.name ?? '';
-    if (!matName.startsWith('Floor markings ')) return;
+    const ink = matName.startsWith('Floor markings ');
+    if (!ink && !manifest.remove?.[matName]) return;
 
     // 100% of `Floor markings white` faces (3676/3676) are replaced by floor-print.json
     if (matName === 'Floor markings white') {
@@ -255,6 +256,9 @@ export function suppressLegacyFloorMarkingsForPatches(
     const geo = obj.geometry;
     const posAttr = geo.getAttribute('position');
     if (!posAttr) return;
+    const normals = geo.getAttribute('normal');
+    const normalMatrix = new THREE.Matrix3().getNormalMatrix(obj.matrixWorld);
+    const normal = new THREE.Vector3();
 
     const worldMat = obj.matrixWorld;
     const idxAttr = geo.getIndex();
@@ -264,6 +268,11 @@ export function suppressLegacyFloorMarkingsForPatches(
         const a = idxAttr.getX(i);
         const b = idxAttr.getX(i + 1);
         const c = idxAttr.getX(i + 2);
+        // The Web decal is translucent. Keep the upward-facing deck underneath it.
+        if (!ink && normals && normal.fromBufferAttribute(normals, a).applyNormalMatrix(normalMatrix).y >= 0.7) {
+          kept.push(a, b, c);
+          continue;
+        }
         // `fromBufferAttribute` cleanly denormalizes Meshopt 14-bit Int16 attributes before world transform
         vA.fromBufferAttribute(posAttr, a).applyMatrix4(worldMat);
         vB.fromBufferAttribute(posAttr, b).applyMatrix4(worldMat);

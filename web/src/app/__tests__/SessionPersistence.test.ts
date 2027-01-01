@@ -40,7 +40,7 @@ function createMemoryStorage(): StorageLike & { store: Map<string, string> } {
 function makeManifest(overrides: Partial<AssetManifest> = {}): AssetManifest {
   return {
     schemaVersion: 1,
-    appVersion: '0.13.0',
+    appVersion: '0.1.0',
     generatedAtIso: '2026-12-25T18:00:00.000Z',
     maxSingleFileBytes: 15_000_000,
     totalBytes: 42_000_000,
@@ -214,7 +214,7 @@ describe('SessionPersistence & Zero-Splash Boot Restore', () => {
   });
 
   it('Case 2a: returns full-reload-updated with skipSplash=false when appVersion changes', () => {
-    const oldManifest = makeManifest({ appVersion: '0.13.0' });
+    const oldManifest = makeManifest({ appVersion: '0.1.0' });
     const newManifest = makeManifest({ appVersion: '0.14.0' });
     const persisted = makePersistedState(oldManifest);
 
@@ -227,7 +227,7 @@ describe('SessionPersistence & Zero-Splash Boot Restore', () => {
     if (decision.mode === 'full-reload-updated') {
       expect(decision.reason).toBe('app-or-assets-updated');
       expect(decision.fallbackScreen).toBe('menu');
-      expect(decision.previousVersion).toBe('0.13.0');
+      expect(decision.previousVersion).toBe('0.1.0');
       expect(decision.nextVersion).toBe('0.14.0');
     }
   });
@@ -430,7 +430,7 @@ describe('SessionPersistence & Zero-Splash Boot Restore', () => {
         {
           schemaVersion: 1,
           buildVersion: '3da95a0#build1',
-          appVersion: '0.13.0',
+          appVersion: '0.1.0',
           manifestHash: computeManifestHash(manifest),
           savedAtMs: 1_700_000_000_000,
         },

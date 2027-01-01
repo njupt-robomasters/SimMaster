@@ -38,6 +38,17 @@ describe('MobileTouchControls & TouchLayoutEditor — DOM Multi-Touch Isolation 
     vi.useRealTimers();
   });
 
+  it('shows the tablet camera button only when another camera is available', () => {
+    const adapter = new InputAdapter({ isLoggedInPlayer: true, allowExtraCameras: false });
+    act(() => root.render(<MobileTouchControls inputAdapter={adapter} />));
+    const camera = () => container.querySelector('[data-touch-id="btn-camera"]');
+    expect(camera()).toBeNull();
+    act(() => adapter.setDriverContext({ isLoggedInPlayer: false }));
+    expect(camera()).not.toBeNull();
+    act(() => adapter.setDriverContext({ isLoggedInPlayer: true, allowExtraCameras: true }));
+    expect(camera()).not.toBeNull();
+  });
+
   it('strictly isolates multi-touch pointerIds across stick, aim pad, fire, and auto-aim simultaneously', () => {
     const storage = createMemoryStorage();
     const layoutStore = new MobileTouchLayoutStore(storage);

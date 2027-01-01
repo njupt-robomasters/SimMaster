@@ -139,6 +139,6 @@ flowchart TD
   Comment --> Gate
   Gate -->|"PR 验收与审阅通过"| Merge["维护者合入 master"]
   Merge -->|"经批准打 v* 标签"| Release["release.yml 独立洁净构建<br/>_build-web.yml<br/>_build-native.yml"]
-  Release --> Verify["核对 10 份 ZIP<br/>1 份 Web、3 份桌面<br/>3 份引擎、3 份源码<br/>生成 SHA256SUMS.txt"]
+  Release --> Verify["核对 Web 和各平台桌面、引擎<br/>跨平台源码归档至 qemu-sources<br/>分别生成 SHA256SUMS.txt"]
   Verify --> Publish["GitHub Release<br/>从 Web ZIP 部署 Pages"]
 ```

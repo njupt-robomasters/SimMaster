@@ -18,6 +18,7 @@
 
 1. **零内核驱动、零系统权限持久化侵入**
    - Windows 侧严禁写任何内核驱动；面向 WSL2 与原生 Linux 统一走纯用户态 **USB/IP**（Windows 侧 USB/IP 严格回环防防火墙弹窗；Windows→WSL2 用 `wsl.exe -d <distro> -u root`，原生 Linux 按需 `pkexec` 或 `sudo`，**严禁自动安装免密 sudoers 或 udev 规则**）+ 原生 UDP（MID-360）。
+   - **原生 Linux 挂载授权**。首次自动挂载时经 `pkexec`（无图形会话用 `sudo -n`）启动引擎私有助手，一次运行共用一次授权。匿名管道逐行传 JSON，固定用户和状态文件，挂载限本机，卸载校验本会话挂载标识。退出、断管或父进程终止时清理端口和软链。取消授权或助手异常退出后仅在用户重新开启外设时再请求。
    - **WSL2 保活、陈旧挂载自愈与秒速卸载（WT-59）**：持续检测 WSL2 链路保活，遇异常断连自动清理陈旧 `vhci_hcd` 挂载并自愈恢复；卸载采用 socket-first 快速停流避免阻塞卡顿。
    - **避开 `3240` 端口冲突**：Windows `usbipd-win` 独占 `TCP 3240`，SimMaster 首选 **`3241`** 起顺延（`3241..3259` → `0`）。
    - **淘汰免特权 PTY**：串口统一走真内核 `/dev/ttyACM*`；WSL 枚举过滤 `docker-desktop*`，解析 `wsl.exe -l -v` 兼容 UTF-16LE 与 `WSL_UTF8=1` 及中英文状态词。

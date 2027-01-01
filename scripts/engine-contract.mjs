@@ -64,7 +64,7 @@ export async function startEngine(binary, work, args = [], timeout = 180000, lau
         assert.equal(reply.type, response, type + ' returned ' + (reply.payload?.message ?? reply.type));
         return reply.payload;
       };
-      const hello = { token, clientId, clientKind, clientLabel: clientId, protocolVersion: 1, appVersion: '0.13.0' };
+      const hello = { token, clientId, clientKind, clientLabel: clientId, protocolVersion: 1, appVersion: health.engineVersion };
       return { ws, inbox, take, send, call, hello };
     };
     const session = async () => {

@@ -12,23 +12,23 @@ describe('formatGitBuildVersion', () => {
   it('returns exact Git tag when HEAD is tagged and worktree is clean', () => {
     expect(
       formatGitBuildVersion({
-        exactTag: 'v0.13.0',
+        exactTag: 'v0.1.0',
         shortCommit: '8f3c1a2',
         dirty: false,
-        fallbackPackageVersion: '0.13.0',
+        fallbackPackageVersion: '0.1.0',
       }),
-    ).toBe('v0.13.0');
+    ).toBe('v0.1.0');
   });
 
   it('appends -dirty to exact Git tag when worktree has uncommitted changes', () => {
     expect(
       formatGitBuildVersion({
-        exactTag: 'v0.13.0',
+        exactTag: 'v0.1.0',
         shortCommit: '8f3c1a2',
         dirty: true,
-        fallbackPackageVersion: '0.13.0',
+        fallbackPackageVersion: '0.1.0',
       }),
-    ).toBe('v0.13.0-dirty');
+    ).toBe('v0.1.0-dirty');
   });
 
   it('returns short commit hash when HEAD has no exact tag and worktree is clean', () => {
@@ -37,7 +37,7 @@ describe('formatGitBuildVersion', () => {
         exactTag: null,
         shortCommit: '8f3c1a2',
         dirty: false,
-        fallbackPackageVersion: '0.13.0',
+        fallbackPackageVersion: '0.1.0',
       }),
     ).toBe('8f3c1a2');
   });
@@ -48,7 +48,7 @@ describe('formatGitBuildVersion', () => {
         exactTag: '',
         shortCommit: '8f3c1a2',
         dirty: true,
-        fallbackPackageVersion: '0.13.0',
+        fallbackPackageVersion: '0.1.0',
       }),
     ).toBe('8f3c1a2-dirty');
   });
@@ -59,9 +59,9 @@ describe('formatGitBuildVersion', () => {
         exactTag: null,
         shortCommit: null,
         dirty: false,
-        fallbackPackageVersion: '0.13.0',
+        fallbackPackageVersion: '0.1.0',
       }),
-    ).toBe('v0.13.0');
+    ).toBe('v0.1.0');
 
     expect(
       formatGitBuildVersion({

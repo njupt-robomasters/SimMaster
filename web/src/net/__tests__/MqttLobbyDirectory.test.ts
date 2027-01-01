@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RoomDirectoryEntry } from '@/contracts';
-import { APP_VERSION } from '../ProtoCodec';
+import { APP_VERSION, VERSION_TOPIC } from '../ProtoCodec';
 import { MqttLobbyDirectory } from '../MqttLobbyDirectory';
 
 const bus = vi.hoisted(() => ({
@@ -24,7 +24,7 @@ const room = { roomName: '试验', format: 'LAB', hasPassword: true, memberCount
 const entry = { protocolVersion: APP_VERSION, roomCode: '123456', ...room };
 const encode = (value: unknown) => new TextEncoder().encode(JSON.stringify(value));
 const query = 'simmaster/v1/lobby/query';
-const topic = 'simmaster/v1/lobby/' + APP_VERSION + '/123456';
+const topic = 'simmaster/v1/lobby/' + VERSION_TOPIC + '/123456';
 
 describe('public lobby directory', () => {
   let directory: MqttLobbyDirectory;
@@ -56,6 +56,12 @@ describe('public lobby directory', () => {
     vi.advanceTimersByTime(3000);
     bus.receive(query, encode({ id: 'other' }));
     expect(bus.publish).toHaveBeenCalledTimes(4);
+  });
+
+  it('recognizes encoded release metadata without treating + as a wildcard', () => {
+    directory.startDiscovery(rooms);
+    bus.receive('simmaster/v1/lobby/v1.0.0-alpha.1%2Bci.12/123456', encode(room));
+    expect(rooms).toHaveBeenLastCalledWith([expect.objectContaining({ protocolVersion: 'v1.0.0-alpha.1+ci.12' })]);
   });
 
   it('never decodes or parses foreign bytes, keeps only the path and deduplicates beacons', () => {

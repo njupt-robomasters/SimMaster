@@ -1,7 +1,8 @@
-import React, { useLayoutEffect, useMemo, useState } from 'react';
-import { createPortal } from 'react-dom';
-import { ArrowRightLeft, Check, Copy, Crown, Search, ShieldOff, UserMinus, Users } from 'lucide-react';
+import { PlayerNameUidPopover } from '@/ui/common/PlayerNameUidPopover';
+import { useMemo, useState } from 'react';
+import { ArrowRightLeft, Crown, Search, ShieldOff, UserMinus, Users } from 'lucide-react';
 import { canReceiveHostTransfer, type RoomMemberView } from '@/contracts';
+import { NAT_LABELS } from '@/i18n/networkLabels';
 import { useI18n } from '@/i18n';
 import { RoomAuthorityBadge } from './RoomAuthorityBadge';
 import { formatSeatBadge, hostTransferKey, resolveHoverMemberLinkInfo } from './roomMemberLinks';
@@ -41,37 +42,8 @@ export function RoomMembersAndAdminsSection({
   onCopyMemberUid, copiedKey,
   onKickRegularMembers, onKickSpectators, onRevokeAllAdmins,
 }: RoomMembersAndAdminsSectionProps) {
-  const { t, language } = useI18n();
+  const { t } = useI18n();
   const [searchQuery, setSearchQuery] = useState('');
-  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
-  const [pos, setPos] = useState({ left: 0, top: 0 });
-  const activeUidMember = anchor && members.find(m => m.uid === anchor.dataset.memberName);
-  const hideUid = (e: React.MouseEvent | React.FocusEvent) => {
-    const next = e.relatedTarget;
-    if (next instanceof Element && next.closest('[data-member-name], [data-member-uid-popover]')) return;
-    setAnchor(null);
-  };
-
-  useLayoutEffect(() => {
-    if (!anchor) return;
-    if (!anchor.isConnected) {
-      setAnchor(null);
-      return;
-    }
-    const update = () => {
-      const rect = anchor.getBoundingClientRect();
-      const left = Math.max(8, Math.min(Math.round(rect.left), window.innerWidth - 220));
-      setPos({ left, top: Math.ceil(rect.top) });
-    };
-    update();
-    window.addEventListener('resize', update);
-    window.addEventListener('scroll', update, true);
-    return () => {
-      window.removeEventListener('resize', update);
-      window.removeEventListener('scroll', update, true);
-    };
-  }, [anchor, members, searchQuery]);
-
   const { players, spectators } = useMemo(
     () => partitionAndSortRoomMembers(members, { hostUid }),
     [members, hostUid],
@@ -108,8 +80,7 @@ export function RoomMembersAndAdminsSection({
     const host = m.uid === hostUid;
     const isActing = host && !!ownerUid && ownerUid !== hostUid;
     const roleLabel = isActing ? '代理房主' : host ? '房主' : m.isAdmin ? '管理员' : null;
-    const badge = resolveHoverMemberLinkInfo(m, isSelf);
-    const uid = handheld ? formatMemberDisplayUid(m) : null;
+    const badge = resolveHoverMemberLinkInfo(m, isSelf, t);
     const canManageTarget = showAuthoritySection && !isSelf && !host && m.isVerifiedIdentity;
     const canToggleAdmin = canManageTarget && isLocalHost;
     const canTransfer = canManageTarget && isLocalHost && canReceiveHostTransfer(m, selfUid);
@@ -129,30 +100,10 @@ export function RoomMembersAndAdminsSection({
           <span className="px-1 py-[1px] rounded-[3px] text-[9.8px] font-bold text-white shrink-0 whitespace-nowrap" style={{ backgroundColor: `${seat.color}33`, border: `1px solid ${seat.color}88` }}>
             {seat.full}
           </span>
-          {handheld ? (
-            <button type="button" className="flex min-w-0 flex-col justify-center px-1 text-left"
-              aria-label={uid ? `${language === 'en-US' ? 'Copy UID' : '复制 UID'} · ${m.displayName} · ${uid}` : undefined}
-              data-member-name={m.uid} data-copy-member-uid={uid ? m.uid : undefined}
-              disabled={!uid || !onCopyMemberUid} onClick={() => uid && onCopyMemberUid?.(m.uid, uid)}>
-              <span className="max-w-full truncate font-semibold text-[#F1F6FC]">{m.displayName}</span>
-              {uid && (
-                <span className="inline-flex max-w-full items-center gap-1 font-mono text-xs text-[#7CE6FC]">
-                  <span className="truncate" data-member-uid-value={m.uid}>{uid}</span>
-                  {copiedKey === `uid:${m.uid}` ? <Check size={14} /> : <Copy size={13} />}
-                </span>
-              )}
-            </button>
-          ) : <span
-            tabIndex={0}
-            data-member-name={m.uid}
-            onMouseEnter={(e) => setAnchor(e.currentTarget)}
-            onMouseLeave={hideUid}
-            onFocus={(e) => setAnchor(e.currentTarget)}
-            onBlur={hideUid}
-            className="text-[11.5px] font-semibold text-[#F1F6FC] hover:text-[#7CE6FC] transition-colors truncate min-w-0 focus:outline-none"
-          >
+          <PlayerNameUidPopover uid={m.uid} copied={copiedKey === `uid:${m.uid}`} onCopy={onCopyMemberUid}
+            className={handheld ? "truncate px-1 py-2 font-semibold" : "truncate text-[11.5px] font-semibold text-[#F1F6FC] hover:text-[#7CE6FC]"}>
             {m.displayName}
-          </span>}
+          </PlayerNameUidPopover>
           {roleLabel && (
             <RoomAuthorityBadge
               data-member-owner-badge={host && !isActing ? m.uid : undefined}
@@ -162,13 +113,18 @@ export function RoomMembersAndAdminsSection({
               {host && !isActing && <Crown className="w-2.5 h-2.5" />}{roleLabel}
             </RoomAuthorityBadge>
           )}
+          {m.natType && (
+            <span data-member-nat={m.natType} className="shrink-0 text-[10px] text-[#9BB0C9] whitespace-nowrap">
+              {t(NAT_LABELS[m.natType])}
+            </span>
+          )}
           {isSelf && (
             <span
               className="inline-flex items-center rounded-[4px] px-1.5 py-[0.5px] text-[9.6px] font-semibold border border-[#2ECC71]/60 bg-[#2ECC71]/16 text-[#6EE7A8] shrink-0 whitespace-nowrap"
               data-member-local-badge={m.uid}
               data-member-link-badge={m.uid}
             >
-              本机
+              {badge.label}
             </span>
           )}
           {!isSelf && (
@@ -225,56 +181,6 @@ export function RoomMembersAndAdminsSection({
       </div>
     );
   };
-
-  const floatingUidPopover =
-    activeUidMember ? (() => {
-      const formattedUid = formatMemberDisplayUid(activeUidMember);
-      if (!formattedUid) return null;
-      const isUidCopied = copiedKey === `uid:${activeUidMember.uid}`;
-      const pill = (
-        <div
-          data-member-uid-popover={activeUidMember.uid}
-          data-uid-popover-floating="true"
-          style={{
-            position: 'fixed',
-            left: pos.left,
-            top: pos.top,
-            transform: 'translateY(-100%)',
-          }}
-          className="z-[47] pb-1.5 pointer-events-auto select-none"
-          onBlur={hideUid}
-          onMouseLeave={hideUid}
-          onClick={(e) => e.stopPropagation()}
-        >
-          <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-[5px] bg-[#091524]/98 border border-[#00B4D8]/75 shadow-[0_6px_18px_rgba(2,8,18,0.72)] text-[10px] whitespace-nowrap">
-            <div className="flex items-baseline gap-1.5 leading-none">
-              <span className="font-mono text-[10.5px] leading-none font-semibold uppercase tracking-wider text-[#8FB5D4] shrink-0">
-                UID
-              </span>
-              <span
-                data-member-uid-value={activeUidMember.uid}
-                className="font-mono text-[10.5px] leading-none font-semibold text-[#7CE6FC] select-all"
-              >
-                {formattedUid}
-              </span>
-            </div>
-            <button
-              type="button"
-              data-copy-member-uid={activeUidMember.uid}
-              onClick={(e) => {
-                e.stopPropagation();
-                onCopyMemberUid?.(activeUidMember.uid, formattedUid);
-              }}
-              className="inline-flex items-center gap-1 h-[20px] px-1.5 rounded-[3px] border border-[#00B4D8]/70 bg-[#0E253B] text-[9.8px] leading-none font-semibold text-[#7CE6FC] hover:border-[#38C8E8] hover:text-white cursor-pointer whitespace-nowrap shrink-0 transition-colors"
-            >
-              {isUidCopied ? <Check className="w-2.5 h-2.5 text-[#36D97C]" /> : <Copy className="w-2.5 h-2.5" />}
-              <span>{isUidCopied ? '已复制' : '复制 UID'}</span>
-            </button>
-          </div>
-        </div>
-      );
-      return typeof document !== 'undefined' && document.body ? createPortal(pill, document.body) : pill;
-    })() : null;
 
   return (
     <div className="flex flex-col gap-2 text-xs" data-room-members-section>
@@ -395,7 +301,6 @@ export function RoomMembersAndAdminsSection({
           </button>
         </div>
       )}
-      {floatingUidPopover}
     </div>
   );
 }

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { CAMERA_MODE_NAMES } from '@/app/ArenaViewportController';
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
 import type { CameraMode, MatchSnapshot } from '@/contracts';
+import { isCameraModeAllowed } from '@/contracts/CameraPermissions';
 import type { InputAdapter } from '@/input';
 import { useAppStore } from '@/store';
 import { getRobotFullLabel } from '@/ui/hud/hudUtils';
@@ -12,6 +13,7 @@ type Members = ReadonlyMap<number, { isOnline: boolean }>;
 export function useSpectatorCamera(snapshot: MatchSnapshot, isSpectator: boolean, membersByRobotId: Members) {
   const inputRef = useRef<InputAdapter | null>(null);
   const cameraMode = useAppStore((s) => s.cameraMode);
+  const allowExtraCameras = useAppStore((s) => s.lobbyRules.allowExtraCameras);
   const [spectatorObservedRobotId, setSpectatorObservedRobotId] = useState<number>(0);
   const membersByRobotIdRef = useRef(membersByRobotId);
   membersByRobotIdRef.current = membersByRobotId;
@@ -19,23 +21,21 @@ export function useSpectatorCamera(snapshot: MatchSnapshot, isSpectator: boolean
   const handleSelectCameraMode = useCallback((mode: CameraMode, silent = false) => {
     const st = useAppStore.getState();
     const curSpectator = st.selectedTeam === 'spectator' || st.selectedRobotId <= 0;
-    if (curSpectator) {
-      if (mode === 1 || mode === 2) {
-        const obsId = simMasterRuntime.session.getObservedRobotId();
-        const snapNow = st.matchSnapshot ?? simMasterRuntime.session.getLatestMatchSnapshot();
-        if (!isRobotOnlineForSpectator(snapNow, obsId, membersByRobotIdRef.current)) {
-          const safeMode: CameraMode =
-            st.cameraMode === 3 || st.cameraMode === 4 || st.cameraMode === 5 ? st.cameraMode : 3;
-          setSpectatorObservedRobotId(0);
-          inputRef.current?.setDriverContext({ hasSpectatorFollowTarget: false });
-          inputRef.current?.setCameraMode(safeMode);
-          return;
-        }
-      } else {
-        simMasterRuntime.session.setObservedRobotId(0);
-        setSpectatorObservedRobotId(0);
-        inputRef.current?.setDriverContext({ hasSpectatorFollowTarget: false });
-      }
+    const hasSpectatorTarget = curSpectator && mode <= 2 && isRobotOnlineForSpectator(
+      st.matchSnapshot ?? simMasterRuntime.session.getLatestMatchSnapshot(),
+      simMasterRuntime.session.getObservedRobotId(), membersByRobotIdRef.current,
+    );
+    if (!isCameraModeAllowed(mode, {
+      isSpectator: curSpectator, hasSpectatorTarget, allowExtraCameras: st.lobbyRules.allowExtraCameras,
+    })) {
+      if (curSpectator) inputRef.current?.setDriverContext({ hasSpectatorFollowTarget: false });
+      inputRef.current?.setCameraMode(curSpectator ? (st.cameraMode >= 3 ? st.cameraMode : 3) : 1);
+      return;
+    }
+    if (curSpectator && mode >= 3) {
+      simMasterRuntime.session.setObservedRobotId(0);
+      setSpectatorObservedRobotId(0);
+      inputRef.current?.setDriverContext({ hasSpectatorFollowTarget: false });
     }
     inputRef.current?.setCameraMode(mode);
     simMasterRuntime.session.setCameraMode(mode);
@@ -86,6 +86,9 @@ export function useSpectatorCamera(snapshot: MatchSnapshot, isSpectator: boolean
   useEffect(() => {
     if (!isSpectator) {
       if (spectatorObservedRobotId !== 0) setSpectatorObservedRobotId(0);
+      if (!isCameraModeAllowed(cameraMode, { isSpectator, hasSpectatorTarget: false, allowExtraCameras })) {
+        handleSelectCameraMode(1, true);
+      }
       return;
     }
     if (cameraMode === 3 || cameraMode === 4 || cameraMode === 5) {
@@ -105,7 +108,8 @@ export function useSpectatorCamera(snapshot: MatchSnapshot, isSpectator: boolean
     } else if (spectatorObservedRobotId !== effectiveSpectatorObsId) {
       setSpectatorObservedRobotId(effectiveSpectatorObsId);
     }
-  }, [isSpectator, cameraMode, snapshot, membersByRobotId, spectatorObservedRobotId, effectiveSpectatorObsId]);
+  }, [isSpectator, cameraMode, snapshot, membersByRobotId, spectatorObservedRobotId, effectiveSpectatorObsId,
+    allowExtraCameras, handleSelectCameraMode]);
 
   return {
     cameraMode,

@@ -76,7 +76,7 @@ export interface RemoteRobotSyncAdapterOptions {
 }
 
 /**
- * Cross-end `0.13.0` Robot Pose & Full Articulated Joint Synchronization Adapter.
+ * Cross-end Robot Pose & Full Articulated Joint Synchronization Adapter.
  * Derives joint layouts dynamically from `RobotManifestRegistry` (zero hardcoded vehicle layouts)
  * and clamps velocity extrapolation strictly to `<= 150 ms`.
  */

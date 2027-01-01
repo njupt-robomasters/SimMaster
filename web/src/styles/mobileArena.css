@@ -9,6 +9,15 @@ html[data-mobile-arena] #root {
   user-select: none;
 }
 
+html[data-landscape-fallback] #root {
+  --arena-width: 100dvh;
+  --arena-height: 100dvw;
+  width: var(--arena-width);
+  height: var(--arena-height);
+  transform-origin: top left;
+  transform: translateX(100dvw) rotate(90deg);
+}
+
 html[data-mobile-arena] :is(input, textarea, [contenteditable="true"]) {
   -webkit-user-select: text;
   user-select: text;

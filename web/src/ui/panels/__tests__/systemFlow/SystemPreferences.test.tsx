@@ -258,7 +258,9 @@ describe('Preference workflows', () => {
     await setInputValue(container.querySelector<HTMLInputElement>('[data-system-identity-create-name-input]'), 'InfantryZero');
     await click(container.querySelector('[data-system-identity-create-btn]'));
     expect(createIdentitySpy).toHaveBeenCalledWith('InfantryZero');
-    const sysUidEl = container.querySelector<HTMLElement>('[data-system-identity-uid]');
+    expect(container.textContent).not.toContain('4829-1034-7261');
+    await click(container.querySelector('[data-system-identity-nickname-input]'));
+    const sysUidEl = document.querySelector<HTMLElement>('[data-member-uid-value]');
     expect(sysUidEl?.textContent).toBe('4829-1034-7261');
     expect(sysUidEl?.className).toContain('text-[#7CE6FC]');
     expect(sysUidEl?.className).not.toContain('text-[#36D97C]');
@@ -271,7 +273,7 @@ describe('Preference workflows', () => {
     expect(renameIdentitySpy).toHaveBeenCalledWith('CaptainHero');
     expect(useAppStore.getState().identity?.displayName).toBe('CaptainHero');
 
-    // The only room network setting is the MQTT server list.
+    // Signaling and ICE discovery use independent server lists.
     await click(container.querySelector('[data-system-tab="network"]'));
     expect(container.querySelector('[data-system-tab="network"]')?.getAttribute('aria-selected')).toBe('true');
     expect(container.querySelector('[data-system-relays-section]')).not.toBeNull();
@@ -283,6 +285,9 @@ describe('Preference workflows', () => {
     const networkText = container.querySelector('[data-system-tab-panel="network"]')?.textContent ?? '';
     expect(networkText).toContain('信令服务器');
     expect(networkText).toContain('MQTT');
+    expect(networkText).toContain('STUN 服务器');
+    expect(container.querySelector('[data-test-all-stun-btn]')).not.toBeNull();
+    expect(container.querySelectorAll('[data-stun-row]').length).toBeGreaterThan(2);
     expect(networkText).not.toContain('TURN');
     expect(networkText).not.toContain('局域网网页共享');
     expect(networkText).not.toContain('中继服务器列表');

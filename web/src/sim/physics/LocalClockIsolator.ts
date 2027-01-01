@@ -49,7 +49,8 @@ export class LocalClockIsolator {
   private localTimeScale = 1.0;
   private slowdownActive = false;
   private lastStepMs = 0;
-  private smoothedStepMs = 0;
+  private lastWorkerTimeSec?: number;
+  private consecutiveOverruns = 0;
   private smoothedWorldDtSec = 1 / 60;
 
   constructor(config: Partial<ClockIsolatorConfig> = {}) {
@@ -79,11 +80,39 @@ export class LocalClockIsolator {
   reset(): void {
     this.worldClock = 0;
     this.localClock = 0;
+    this.resetLoad();
+    this.smoothedWorldDtSec = 1 / 60;
+  }
+
+  resetLoad(): void {
     this.localTimeScale = 1.0;
     this.slowdownActive = false;
     this.lastStepMs = 0;
-    this.smoothedStepMs = 0;
-    this.smoothedWorldDtSec = 1 / 60;
+    this.lastWorkerTimeSec = undefined;
+    this.consecutiveOverruns = 0;
+  }
+
+  /** One WASM reply can span several render frames. Count only new, completed simulation steps. */
+  recordWorkerStep(stepMs: number, simTimeSec: number | undefined): void {
+    const previous = this.lastWorkerTimeSec;
+    if (simTimeSec === undefined || (previous !== undefined && simTimeSec < previous)) {
+      this.resetLoad();
+    }
+    this.lastWorkerTimeSec = simTimeSec;
+    if (simTimeSec === undefined || previous === undefined || simTimeSec <= previous) return;
+    this.recordDirectStep(stepMs, simTimeSec - previous);
+  }
+
+  recordDirectStep(stepMs: number, simulatedSec: number): void {
+    // Allow a 60 Hz batch on high-refresh displays and ignore isolated scheduling/GC stalls.
+    const budgetSec = Math.max(1 / 60, simulatedSec);
+    this.lastStepMs = stepMs;
+    if (stepMs > budgetSec * 1000) {
+      if (++this.consecutiveOverruns < 3) return;
+    } else {
+      this.consecutiveOverruns = 0;
+    }
+    this.applyBudget(stepMs, budgetSec * 1000);
   }
 
   /**
@@ -127,10 +156,12 @@ export class LocalClockIsolator {
   recordStepDuration(stepDurationMs: number, frameWorldDtSec = this.smoothedWorldDtSec): void {
     const safeMs = Math.max(0, stepDurationMs);
     this.lastStepMs = safeMs;
-    this.smoothedStepMs =
-      this.smoothedStepMs === 0 ? safeMs : this.smoothedStepMs * 0.7 + safeMs * 0.3;
 
     const frameBudgetMs = Math.max(1.0, frameWorldDtSec * 1000 * this.cfg.budgetUtilizationRatio);
+    this.applyBudget(safeMs, frameBudgetMs);
+  }
+
+  private applyBudget(safeMs: number, frameBudgetMs: number): void {
     let targetScale = 1.0;
     if (safeMs > frameBudgetMs) {
       targetScale = clamp(frameBudgetMs / safeMs, this.cfg.minLocalTimeScale, 0.99);

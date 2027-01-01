@@ -3,7 +3,7 @@ import { MAX_ENVELOPE_BYTES, MAX_JOINT_ANGLES, MAX_PACKED_ROBOTS, PACKED_ROBOT_P
  decodeEnvelope, decodePackedRobotPose, decodePackedRobotPoseList, encodeEnvelope, encodePackedRobotPose, encodePackedRobotPoseList } from '../ProtoCodec';
 import { MAX_REMOTE_EXTRAPOLATION_MS, RemoteRobotSyncAdapter } from '../RemoteRobotSyncAdapter';
 
-describe('Adversarial Suite 3: 0.13.0 Protobuf Full Joints, 22B Packed Pose & Fuzz Hardening', () => {
+describe('Adversarial Suite 3: Protobuf Full Joints, 22B Packed Pose & Fuzz Hardening', () => {
   it('3.1: 22B PackedRobotPose precision across all 4 quaternion largest-index quadrants, negative Z-up bounds, and high velocities', () => {
     const testOrientations = [
       // largestIndex = 0 (|x| largest)

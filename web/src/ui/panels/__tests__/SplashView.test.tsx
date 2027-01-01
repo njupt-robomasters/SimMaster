@@ -13,7 +13,7 @@ const UPDATE_DECISION: BootRestoreDecision = {
   skipSplash: false,
   reason: 'app-or-assets-updated',
   fallbackScreen: 'menu',
-  previousVersion: '0.13.0',
+  previousVersion: '0.1.0',
   nextVersion: '0.14.0',
   manifestHash: 'mf2-updated',
 };
@@ -94,9 +94,9 @@ describe('SplashView Desktop vs Web version refresh wording, update indicator & 
       }),
     );
     expect(defaultHtml).toContain('data-splash-update-notice');
-    expect(defaultHtml).toContain('已升级至新版本，正在初始化本地环境');
+    expect(defaultHtml).toContain('已升级至新版本');
     expect(defaultHtml).toContain('正在读取本地资源清单…');
-    expect(defaultHtml).toContain('>10/20<');
+    expect(defaultHtml).not.toContain('data-asset-file-progress');
     expect(defaultHtml).not.toContain('本地就绪');
     expect(defaultHtml).not.toContain('云端资源');
 
@@ -108,12 +108,13 @@ describe('SplashView Desktop vs Web version refresh wording, update indicator & 
         updateReason: '检测到版本或云端资源更新，正在同步最新资源包',
       }),
     );
-    expect(legacyCallerHtml).toContain('已升级至新版本，正在初始化本地环境');
+    expect(legacyCallerHtml).toContain('已升级至新版本');
     expect(legacyCallerHtml).not.toContain('云端资源');
   });
 
   it.each(['zh-CN', 'en-US'] as const)('counts each verified file once without a cache label in %s', language => {
-    const progress = { ...BLOCKING_PROGRESS, downloadedFileCount: 7, updatedFileCount: 3 };
+    const progress = { ...BLOCKING_PROGRESS, downloadedFileCount: 7, updatedFileCount: 3,
+      totalBytes: 1024, downloadedBytes: 512, speedBytesPerSec: 256 };
     const html = renderSplash(<SplashView progress={progress} />, language);
     expect(html).toContain('>17/20<');
     expect(html).not.toMatch(/缓存命中|本地就绪|Cache |Local \d|Updated 3|更新 3/);
@@ -131,9 +132,9 @@ describe('SplashView Desktop vs Web version refresh wording, update indicator & 
       }),
     );
     expect(webHtml).toContain('data-splash-update-notice');
-    expect(webHtml).toContain('检测到资源更新，正在同步最新素材');
+    expect(webHtml).toContain('检测到资源更新');
     expect(webHtml).toContain('校验资源清单 SHA-256 哈希…');
-    expect(webHtml).toContain('>10/20<');
+    expect(webHtml).not.toContain('data-asset-file-progress');
     expect(webHtml).not.toContain('缓存命中');
     expect(webHtml).not.toContain('云端资源');
     // Minimalist cleanup: omits redundant 0.00 MB / 0.00 MB noise when totalBytes === 0
@@ -146,7 +147,7 @@ describe('SplashView Desktop vs Web version refresh wording, update indicator & 
         updateReason: '检测到版本或云端资源更新，正在同步最新资源包',
       }),
     );
-    expect(legacyWebHtml).toContain('检测到资源更新，正在同步最新素材');
+    expect(legacyWebHtml).toContain('检测到资源更新');
     expect(legacyWebHtml).not.toContain('云端资源');
   });
 
@@ -157,11 +158,11 @@ describe('SplashView Desktop vs Web version refresh wording, update indicator & 
       React.createElement(SplashView, {
         bootDecision: silentDecision,
         progress: BLOCKING_PROGRESS,
-        updateReason: '检测到资源更新，正在同步最新素材',
+        updateReason: '检测到资源更新',
       }),
     );
     expect(silentWebHtml).toContain('data-splash-update-notice');
-    expect(silentWebHtml).toContain('检测到资源更新，正在同步最新素材');
+    expect(silentWebHtml).toContain('检测到资源更新');
     expect(silentWebHtml).not.toContain('云端资源');
 
     // Even without an explicit updateReason prop, bootDecision.mode === 'full-reload-updated' still shows it
@@ -172,7 +173,7 @@ describe('SplashView Desktop vs Web version refresh wording, update indicator & 
       }),
     );
     expect(silentDefaultHtml).toContain('data-splash-update-notice');
-    expect(silentDefaultHtml).toContain('检测到资源更新，正在同步最新素材');
+    expect(silentDefaultHtml).toContain('检测到资源更新');
 
     (window as { simmasterDesktop?: unknown }).simmasterDesktop = {
       isElectron: true,
@@ -185,7 +186,7 @@ describe('SplashView Desktop vs Web version refresh wording, update indicator & 
       }),
     );
     expect(silentElectronHtml).toContain('data-splash-update-notice');
-    expect(silentElectronHtml).toContain('已升级至新版本，正在初始化本地环境');
+    expect(silentElectronHtml).toContain('已升级至新版本');
   });
 
   it('renders a single plain assets/... path without clickable link or duplicate filename', () => {
@@ -236,7 +237,7 @@ describe('SplashView Desktop vs Web version refresh wording, update indicator & 
     expect(nonAssetHtml).not.toMatch(/PropsRoot|VenueRoot|RobotsRoot|ArenaRoot/);
   });
 
-  it('renders the white SimMaster emblem and wordmark around the bilingual tagline and subtitle', () => {
+  it('leads with both white wordmarks above the bilingual tagline and subtitle', () => {
     const zhHtml = renderSplash(
       React.createElement(SplashView, {
         progress: BLOCKING_PROGRESS,
@@ -249,11 +250,11 @@ describe('SplashView Desktop vs Web version refresh wording, update indicator & 
     expect(zhHtml).toContain('赛场对战 · 电控 · 算法一体化模拟');
     expect(zhHtml).toContain('SimMaster');
     expect(zhHtml).toContain('data-splash-cobrand');
-    expect(zhHtml).toContain('images/brand/emblem.png');
+    expect(zhHtml).not.toContain('images/brand/emblem.png');
     expect(zhHtml).toContain('images/brand/luoma-logo-white.svg');
     expect(zhHtml).toContain('images/brand/wordmark-white.svg');
     expect(zhHtml).not.toContain('ROBOMASTER');
-    expect(zhHtml.indexOf('机甲全栈模拟器')).toBeLessThan(zhHtml.indexOf('SimMaster'));
+    expect(zhHtml.indexOf('机甲全栈模拟器')).toBeGreaterThan(zhHtml.indexOf('SimMaster'));
     expect(zhHtml.indexOf('SimMaster')).toBeLessThan(zhHtml.indexOf('赛场对战 · 电控 · 算法一体化模拟'));
 
     const enHtml = renderSplash(
@@ -268,11 +269,11 @@ describe('SplashView Desktop vs Web version refresh wording, update indicator & 
     expect(enHtml).toContain('Arena Combat · MCU · Algorithm Simulation');
     expect(enHtml).toContain('SimMaster');
     expect(enHtml).toContain('data-splash-cobrand');
-    expect(enHtml).toContain('images/brand/emblem.png');
+    expect(enHtml).not.toContain('images/brand/emblem.png');
     expect(enHtml).toContain('images/brand/luoma-logo-white.svg');
     expect(enHtml).toContain('images/brand/wordmark-white.svg');
     expect(enHtml).not.toContain('ROBOMASTER');
-    expect(enHtml.indexOf('Full-Stack RoboMaster Simulator')).toBeLessThan(
+    expect(enHtml.indexOf('Full-Stack RoboMaster Simulator')).toBeGreaterThan(
       enHtml.indexOf('SimMaster'),
     );
     expect(enHtml.indexOf('SimMaster')).toBeLessThan(

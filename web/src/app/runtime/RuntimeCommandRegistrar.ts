@@ -63,7 +63,10 @@ function buildEngineAndHardwareCommands(
     toggleMcuGdb: (boardId, enabled) => deps.engineBridge.toggleMcuGdb(boardId, enabled),
     restartMcuBoard: (boardId) => deps.engineBridge.restartMcuBoard(boardId),
     updateSensorsConfig: (patch) => deps.engineBridge.updateSensorsConfig(patch),
-    onVt13Input: (vt) => deps.engineBridge.sendVt13Input(vt),
+    onVt13Input: (vt) => {
+      const { cameraMode, selectedTeam } = useAppStore.getState();
+      if (selectedTeam !== 'spectator' && (cameraMode === 1 || cameraMode === 2)) deps.engineBridge.sendVt13Input(vt);
+    },
   };
 }
 

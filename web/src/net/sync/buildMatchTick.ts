@@ -146,7 +146,7 @@ function runeSide(
 
 /**
  * Projects a local `MatchSnapshot` (+ optional live `RefereeEngine2027`) into a canonical
- * Desktop `0.13.0`-compatible Proto3 `MatchTickMsg` with strictly monotonic `sequence` and `resetSequence`.
+ * Proto3 `MatchTickMsg` with strictly monotonic `sequence` and `resetSequence`.
  */
 export function buildMatchTickFromSnapshot(
   snap: MatchSnapshot,

@@ -65,6 +65,19 @@ describe('Star admission and room authority', () => {
     await expect(mp.joinRoomByCode('123456')).rejects.toThrow('PLAYER_IDENTITY_REQUIRED');
   });
 
+  it('broadcasts late NAT changes through authenticated Ch3 for the sender only', async () => {
+    const { host, guests: [pilot, observer] } = await setup(['pilot', 'observer']);
+    pilot.sendEnvelope({ roomCommand: { kind: RoomCommandKind.UPDATE_NAT, text: 'cone', targetUid: uid(observer) } });
+    await flushBus();
+    for (const client of [host, pilot, observer]) {
+      expect(member(client, uid(pilot))?.natType).toBe('cone');
+      expect(member(client, uid(observer))?.natType).toBe('unknown');
+    }
+    pilot.sendEnvelope({ roomCommand: { kind: RoomCommandKind.UPDATE_NAT, text: 'invalid' } });
+    await flushBus();
+    expect(member(host, uid(pilot))?.natType).toBe('cone');
+  });
+
   it('exchanges only one JOIN and one WELCOME before play, keeps spectators when combat seats fill', async () => {
     const { bus, code, host, guests: [pilot], client } = await setup(['pilot'], 'test');
     const packets = bus.sentWire.map(p => ({ ...p, env: decodeEnvelope(p.bytes) }));
@@ -74,7 +87,7 @@ describe('Star admission and room authority', () => {
     expect(welcomes).toHaveLength(1);
     expect(joins[0]).toMatchObject({ from: uid(pilot), to: uid(host), ch: 3 });
     expect(joins[0].env.join).toMatchObject({ appVersion: APP_VERSION, name: 'pilot', pwdHash: passwordHash(code, 'test') });
-    expect(Object.keys(joins[0].env.join!).sort()).toEqual(['appVersion', 'name', 'pubKey', 'pwdHash', 'sig']);
+    expect(Object.keys(joins[0].env.join!).sort()).toEqual(['appVersion', 'name', 'natType', 'pubKey', 'pwdHash', 'sig']);
     expect(welcomes[0]).toMatchObject({ from: uid(host), to: uid(pilot), ch: 3 });
     expect(welcomes[0].env.welcome!.roomMeta).toMatchObject({ hostUid: uid(host), ownerUid: uid(host) });
     expect(pilot.getResumeInfo()).toEqual({ roomCode: code, pwdHash: passwordHash(code, 'test') });
@@ -206,16 +219,16 @@ describe('Star admission and room authority', () => {
   it('resets room fairness on map changes', async () => {
     const { host, client, code } = await setup([]);
     const pilot = await client('pilot');
-    host.applyLobbyRules({ allowRobotUpright: true });
+    host.applyLobbyRules({ allowRobotUpright: false });
     await pilot.joinRoomByCode(code);
-    expect(pilot.getSnapshot().rules.allowRobotUpright).toBe(true);
+    expect(pilot.getSnapshot().rules.allowRobotUpright).toBe(false);
     host.updateArena('rmul2027_3v3');
     await flushBus();
-    expect(pilot.getSnapshot().rules).toMatchObject({ minimapVisibility: 0, allowRobotUpright: false });
-    host.applyLobbyRules({ minimapVisibility: 2, allowRobotUpright: true });
+    expect(pilot.getSnapshot().rules).toMatchObject({ minimapVisibility: 2, allowRobotUpright: true });
+    host.applyLobbyRules({ minimapVisibility: 0, allowRobotUpright: false });
     host.updateArena('rmuc2027_7v7');
     await flushBus();
-    expect(pilot.getSnapshot().rules).toMatchObject({ minimapVisibility: 1, allowRobotUpright: false });
+    expect(pilot.getSnapshot().rules).toMatchObject({ minimapVisibility: 2, allowRobotUpright: true });
   });
 });
 
@@ -240,7 +253,7 @@ describe('Manager with a local virtual clock', () => {
     const tick = update(room, pilot);
     tick(200);
     room.bus.foreignHost(uid(pilot), '9.9.9');
-    await expect(attempted).rejects.toThrow('房间版本 (v9.9.9) 与当前客户端 (v0.13.0) 不一致，无法加入');
+    await expect(attempted).rejects.toThrow('房间版本 (v9.9.9) 与当前客户端 (' + APP_VERSION + ') 不一致，无法加入');
     const waiting = pilot.joinRoomByCode('000001');
     await flushBus();
     tick(9999);

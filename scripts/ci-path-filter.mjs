@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { execFileSync } from 'node:child_process';
+import { qemuSourcePlan, sourceArchiveName } from './build-qemu.mjs';
 import { archiveStem } from './release-archive.mjs';
 import { appendFileSync, readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
@@ -14,7 +15,7 @@ export function classifyChanges(paths) {
   );
   const shared = pipeline || touches(/^scripts\/ci-check\.mjs$/);
   const preview = touches(
-    /^(?:web|assets|proto|functions)\//,
+    /^(?:web|assets|proto|functions|workers)\//,
     /^(?:package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|\.npmrc|LICENSE)$/,
     /^scripts\/(?:gen-proto|package-desktop|package-zip|release-archive|ci\/preview-url)\.mjs$/,
     /^\.github\/workflows\/(?:_build-web|_preview-web)\.yml$/,
@@ -109,8 +110,9 @@ export async function hasVerifiedPackages(tree, env = process.env, request = fet
       const web = [...available].find(name => /^SimMaster-Web-\w[\w.+-]*$/.test(name));
       if (!web) continue;
       const version = web.slice('SimMaster-Web-'.length);
-      const complete = platforms.every(rid =>
-        ['Desktop', 'Engine', 'QEMU-Source'].every(component => available.has(archiveStem(component, version, rid))));
+      const source = sourceArchiveName(qemuSourcePlan('linux-x64').id).slice(0, -4);
+      const complete = available.has(source) && platforms.every(rid =>
+        ['Desktop', 'Engine'].every(component => available.has(archiveStem(component, version, rid))));
       if (complete) return true;
     }
   }

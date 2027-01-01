@@ -8,7 +8,6 @@ struct RefereeReadings {
     const double *position;
     double yaw, buffer;
     const Supply &ports;
-    bool unlimited;
 };
 class Referee {
     struct Stream {

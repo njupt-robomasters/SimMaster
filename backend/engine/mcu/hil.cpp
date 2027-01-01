@@ -335,7 +335,7 @@ void Hil::loop(std::stop_token stop) {
                     for (auto &receiver : receivers) serial.push_back({receiver,vt13(current)});
             }
             drive->prepare(*world, referee->ports, tick*1000, commands);
-            referee->update(tick*1000, {world->position(), world->yaw, drive->buffer(), drive->ports, drive->tuning.unlimited}, serial, commands);
+            referee->update(tick*1000, {world->position(), world->yaw, drive->buffer(), drive->ports}, serial, commands);
             qemu->begin(tick, world->samples, serial, commands, arrivals);
             drive->apply(*world, arrivals);
             uint64_t endUs = (++tick)*1000;

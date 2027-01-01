@@ -1,13 +1,15 @@
 #!/usr/bin/env node
-/** Match the source bundle against the actual desktop and standalone engine ZIPs for one platform. */
+/** Build one source archive for every platform from a verified pair of native products. */
 import { readZipMetadata } from '../desktop/src/update-archive.cjs';
 import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
-import { qemuPlan, qemuSourcePlan } from './build-qemu.mjs';
-import { archiveStem, createZipArchive, pruneOldDistArchives, writeSha256Sums } from './release-archive.mjs';
+import { fetchArchive, qemuPlan, qemuSourcePlan, sourceArchiveName, sourceLink, sourceText } from './build-qemu.mjs';
+import { createZipArchive, pruneOldDistArchives, writeSha256Sums } from './release-archive.mjs';
+export { sourceArchiveName };
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 
@@ -16,43 +18,33 @@ async function packageNotice(archive) {
   return bytes.toString('utf8');
 }
 
-export function sourceArchiveName(app, rid) {
-  const suffix = '-' + qemuPlan(rid).rid + '.zip';
-  const match = /^SimMaster-(?:Desktop|Engine)-([\w.+-]+)$/.exec(app.slice(0, -suffix.length));
-  if (!match || !app.endsWith(suffix)) {
-    throw new Error('Expected a SimMaster application archive ending in ' + suffix);
-  }
-  return archiveStem('QEMU-Source', match[1], rid) + '.zip';
-}
-
 async function stageSources(dir, plan, notice) {
-  for (const { name, sha256 } of plan.files) {
-    const src = path.join(root, name);
+  // GLib's COPYING is a symlink. Read its actual target without unpacking the dependency.
+  const licenses = { ffi: 'LICENSE', glib: 'LICENSES/LGPL-2.1-or-later.txt', intl: 'COPYING', pcre: 'LICENCE.md', pkgconf: 'COPYING' };
+  await fs.mkdir(path.join(dir, 'LICENSES'));
+  for (const { name, sha256, key } of plan.manifest.files) {
     const dest = path.join(dir, name);
     await fs.mkdir(path.dirname(dest), { recursive: true });
-    await fs.copyFile(src, dest);
+    if (key) await fs.copyFile(fetchArchive(key), dest);
+    else await fs.writeFile(dest, sourceText(name));
     const actual = createHash('sha256').update(await fs.readFile(dest)).digest('hex');
     if (actual !== sha256) throw new Error('Source hash mismatch for ' + name);
-  }
-  const extra = ['backend/engine/boards', 'scripts/__tests__'];
-  for (const folder of extra) {
-    const from = path.join(root, folder);
-    const to = path.join(dir, folder);
-    await fs.mkdir(to, { recursive: true });
-    for (const name of await fs.readdir(from)) {
-      if (/\.board\.json$|^qemu-[\w.-]+\.mjs$/.test(name)) {
-        await fs.copyFile(path.join(from, name), path.join(to, name));
-      }
+    if (licenses[key]) {
+      const tar = process.platform === 'win32' ? path.join(process.env.SystemRoot, 'System32', 'tar.exe') : 'tar';
+      const member = path.basename(name).replace(/\.tar\.\w+$/, '') + '/' + licenses[key];
+      const bytes = execFileSync(tar, ['-xOf', dest, member], { windowsHide: true });
+      if (!bytes.length) throw Error('Missing license in ' + name);
+      await fs.writeFile(path.join(dir, 'LICENSES', key + '.txt'), bytes);
     }
   }
   const runtime = qemuPlan(plan.rid).output;
   const nativeTests = (await fs.readdir(path.join(dir, 'scripts/__tests__')))
     .filter(name => /^qemu-[\w.-]+\.test\.mjs$/.test(name)).sort();
-  for (const name of ['COPYING', 'COPYING.LIB', 'LICENSES']) {
-    await fs.cp(path.join(runtime, name), path.join(dir, name), { recursive: true });
+  for (const name of ['COPYING', 'COPYING.LIB', 'LICENSES/dtc.txt']) {
+    await fs.copyFile(path.join(runtime, name), path.join(dir, name));
   }
-  await fs.writeFile(path.join(dir, 'NOTICE'), notice);
-  await fs.writeFile(path.join(dir, 'SOURCES.json'), JSON.stringify(plan, null, 2) + '\n');
+  await fs.writeFile(path.join(dir, 'NOTICE'), notice.split('Source SHA-256 ')[0] + 'Source SHA-256 ' + plan.id + '\n');
+  await fs.writeFile(path.join(dir, 'SOURCES.json'), JSON.stringify(plan.manifest, null, 2) + '\n');
   await fs.writeFile(path.join(dir, 'BUILDING.md'), [
     '# SimMaster STM32 machine for QEMU ' + plan.version,
     '',
@@ -68,21 +60,20 @@ async function stageSources(dir, plan, notice) {
     'On Linux use a native QEMU development environment with Python, Meson, Ninja, pkg-config, GLib and zlib.',
     'On Windows use MSYS2 UCRT64 build tools and static libraries on PATH. Meson also requires permission to create native file symlinks.',
     '',
-    'Run from the unpacked directory on a ' + plan.rid + ' host.',
+    'Run from the unpacked directory on a native host (' + plan.manifest.platforms.join(', ') + ').',
     '',
-    '    node scripts/build-qemu.mjs --rid ' + plan.rid,
+    '    node scripts/build-qemu.mjs',
     '    node --test --test-concurrency=1 ' + nativeTests.map(name => 'scripts/__tests__/' + name).join(' '),
     '',
-    'The executable and notices are in build/qemu/' + plan.rid + '/. The tests use ephemeral loopback ports.',
+    'The executable and notices are in build/qemu/<rid>/. The tests use ephemeral loopback ports.',
   ].join('\n') + '\n');
 }
 
-export async function publishSourceArchive(staging, dist, app, rid) {
-  const name = sourceArchiveName(app, rid);
+export async function publishSourceArchive(staging, dist, id) {
+  const name = sourceArchiveName(id);
   const archive = path.join(dist, name);
   await createZipArchive(staging, archive);
-  // Keep other platforms intact when local builds reuse the same dist directory.
-  await pruneOldDistArchives(dist, new RegExp('^SimMaster-QEMU-Source-[\\w.+-]+-' + rid + '\\.zip$', 'i'), name);
+  await pruneOldDistArchives(dist, /^SimMaster-QEMU-Source-[\w.+-]+\.zip$/, name);
   await writeSha256Sums(dist);
   return archive;
 }
@@ -92,17 +83,19 @@ export async function packageQemuSource({ rid, output = 'release' } = {}) {
   const dist = path.resolve(root, output, 'dist');
   const archives = (await fs.readdir(dist)).filter(f =>
     /^SimMaster-(?:Desktop|Engine)-/.test(f) && f.endsWith('-' + plan.rid + '.zip'));
-  const names = new Set(archives.map(file => sourceArchiveName(file, plan.rid)));
+  const names = new Set(archives.map(file => file.replace(/^SimMaster-(?:Desktop|Engine)-/, '')));
   if (names.size !== 1) throw new Error('Expected one release version for ' + plan.rid + ' in ' + dist);
   const notices = new Set(await Promise.all(archives.map(file => packageNotice(path.join(dist, file)))));
   const [notice] = notices;
-  if (notices.size !== 1 || !notice.split(/\r?\n/).includes('Source SHA-256 ' + plan.id)) {
+  const lines = notice.split(/\r?\n/);
+  if (notices.size !== 1 || !lines.includes('Source SHA-256 ' + plan.id) ||
+      !lines.includes('Corresponding source: ' + sourceLink(plan.id))) {
     throw new Error('QEMU sources differ from the application archives. Rebuild QEMU and its packages together.');
   }
   const staging = await fs.mkdtemp(path.join(root, 'build', 'qemu', 'source-'));
   try {
     await stageSources(staging, plan, notice);
-    return await publishSourceArchive(staging, dist, archives[0], plan.rid);
+    return await publishSourceArchive(staging, dist, plan.id);
   } finally {
     await fs.rm(staging, { recursive: true, force: true });
   }

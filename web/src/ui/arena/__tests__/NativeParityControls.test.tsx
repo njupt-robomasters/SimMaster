@@ -244,11 +244,13 @@ describe('Native Parity UI & Controls Suite', () => {
     await click(extraCamSwitch);
     expect(useAppStore.getState().lobbyRules.allowExtraCameras).toBe(false);
 
-    // Switch to 开放联机 and submit -> createRoom receives allowExtraCameras: false
+    // The mode change restores defaults. Customize the online room before submitting.
     const openMatchTab = Array.from(container.querySelectorAll('button[role="tab"]')).find(
       (b) => b.textContent?.trim() === '开放联机',
     ) ?? null;
     await click(openMatchTab);
+    expect(useAppStore.getState().lobbyRules.allowExtraCameras).toBe(true);
+    await click(extraCamSwitch);
     const launchBtn = Array.from(container.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('创建房间并加入'),
     ) ?? null;

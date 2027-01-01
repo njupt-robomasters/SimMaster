@@ -105,7 +105,8 @@ export async function members(ctx, page, guest) {
   await page.click('[data-room-tab="members"]');
   await page.until(`/ms/i.test(document.querySelector('${link}')?.textContent ?? '')`);
   const text = await page.eval(`document.querySelector('[data-room-popover]').innerText`);
-  assert.doesNotMatch(text, /拓扑|重连中|NAT|锥形|对称型/);
+  assert.doesNotMatch(text, /拓扑|重连中/);
+  await page.until(`document.querySelectorAll('[data-member-nat]').length >= 2`);
   const route = await page.eval(`room().members.find(m=>m.uid==='${guest.uid}')`);
   assert.equal(route.connectionPath, 'lan');
   assert.ok(Number.isFinite(route.rttMs));

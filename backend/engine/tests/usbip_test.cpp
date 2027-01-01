@@ -1,6 +1,10 @@
 #include "sensors/usbip.hpp"
 #include "sensors/usbip_wsl.hpp"
 #include <sstream>
+#ifdef __linux__
+#include "core/system.hpp"
+#include <csignal>
+#endif
 
 namespace sm::usbip::tests {
 namespace {
@@ -302,6 +306,69 @@ void multipleSerialBuses() {
     check(rollback.links.empty() && rollback.records.empty() && rollback.detaches==2,"undo both bus imports");
 }
 
+#ifdef __linux__
+void session() {
+    std::signal(SIGPIPE,SIG_IGN); // Same disposition as the engine server.
+    auto dir = fs::absolute("tmp/usbip-test")/randomToken(8)/"USB 测试";
+    auto state = dir/"usbip.json";
+    auto saved = [&] { return readJson(state).at("ports"); };
+    auto clean = [&] { return saved().empty() && readJson(dir/"links.json").empty(); };
+    int starts = 0, callbacks = 0;
+    auto launch = [&] {
+        ++starts;
+        return Strings{utf8(executablePath()),"--fake"};
+    };
+    auto ready = [&](int port) {
+        ++callbacks;
+        check(port == 42817,"session reverse ready");
+    };
+    const Strings video{"--host","127.0.0.1","--bus","1-1","--reverse","--symlink","/dev/cam"};
+    const Strings serials{"--host","127.0.0.1","--bus","1-2","--bus","1-3","--reverse","--replace"};
+    {
+        Session helper(state,launch);
+        rejects([&] { helper.request({"--detach","1"}); },"detach cannot ask for credentials");
+        check(!starts,"no startup authorization");
+        auto result = helper.request(video,ready);
+        auto id = field(result.at("attached").at(0),"mountId");
+        for (const auto &invalid : std::vector<Strings>{{"--host","127.0.0.1","--bus","1-1","--state-file","other"},
+                {"--user","other"},{"--status"},{"--host","10.1.1.1","--bus","1-1"},{"--detach","8"},
+                {"--detach","8","--mount-id",string(32,'b')},{"--symlink","/dev/../bad"},{"--exec","bad"}})
+            rejects([&] { helper.request(invalid); },"session accepted "+invalid.front());
+        check(saved().size()==1,"invalid request modified state");
+        helper.request(serials,ready);
+        helper.request({"--detach","8","--mount-id",id});
+        helper.request(serials,ready);
+        check(starts==1 && callbacks==5 && saved().size()==2,"one helper across batch reattach");
+        helper.shutdown();
+        check(clean(),"explicit shutdown left mounts");
+    }
+    {
+        Session helper(state,launch);
+        helper.request(video,ready);
+        rejects([&] { helper.request(serials,[](int){ throw std::runtime_error("peer disconnected"); }); },
+                "reverse callback failure");
+        check(clean(),"EOF left mounts or links");
+        rejects([&] { helper.request(video,ready); },"retry after pipe failure");
+        check(starts==2,"unexpected helper restart");
+    }
+    int attempts = 0;
+    {
+        Session helper(state,[&] {
+            if (++attempts == 1) return Strings{"/bin/false"};
+            return launch();
+        });
+        rejects([&] { helper.request(video,ready); },"authentication cancellation");
+        rejects([&] { helper.request(serials,ready); },"automatic retry after cancellation");
+        check(attempts==1,"authorization repeated");
+        helper.allowRetry();
+        helper.request(video,ready);
+        check(attempts==2 && saved().size()==1,"explicit retry after cancellation");
+    }
+    check(clean(),"destructor left mounts or links");
+    fs::remove_all(dir.parent_path());
+}
+#endif
+
 void wsl() {
     bool announced=false;
     int calls=0;
@@ -358,13 +425,24 @@ void run() {
     kernelParsing();
     lifecycle();
     multipleSerialBuses();
+#ifdef __linux__
+    session();
+#endif
     wsl();
     std::cout << "USB/IP offline checks passed: " << assertions << '\n';
 }
 } // namespace sm::usbip::tests
 
-int main() {
+int main([[maybe_unused]] int argc, [[maybe_unused]] char **argv) {
     try {
+#ifdef __linux__
+        if (argc == 7 && std::string_view(argv[1]) == "--fake") {
+            sm::usbip::tests::Fake guest;
+            int status = sm::usbip::serveSession(guest,argv[4],argv[6]);
+            sm::writeFile(sm::fs::path(argv[4]).parent_path()/"links.json",sm::Json(guest.links).dump());
+            return status;
+        }
+#endif
         sm::usbip::tests::run();
         return 0;
     } catch (const std::exception &error) {

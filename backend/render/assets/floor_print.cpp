@@ -5,7 +5,6 @@
 #include "shader_cache.hpp"
 #include <algorithm>
 #include <cmath>
-#include <limits>
 #include <stdexcept>
 
 namespace render::asset_io {
@@ -29,7 +28,6 @@ Patch readPatch(const json::Value &item, const Material &base, float scale, cons
     if (plane.size() != 3 || offset.size() != 2 || points.empty() || points.size() % 3)
         throw std::runtime_error("Invalid deck patch");
     const float nx = float(plane[0].asDouble()), nz = float(plane[1].asDouble());
-    const float pd = float(plane[2].asDouble());
     const float length = std::hypot(nx, 1.f, nz);
     Patch patch{base, {}, {}};
     // The ground is non-emissive. Store the chart transform in its unused emission constants
@@ -37,49 +35,15 @@ Patch readPatch(const json::Value &item, const Material &base, float scale, cons
     patch.material.animation[2] = -1.f;
     patch.material.emission = {scale / atlas.Width, scale / atlas.Height,
                                float(offset[0].asDouble()) / atlas.Width, float(offset[1].asDouble()) / atlas.Height};
-    patch.bounds.px = nx;
-    patch.bounds.pz = nz;
-    patch.bounds.pd = pd;
-    patch.bounds.minX = std::numeric_limits<float>::max();
-    patch.bounds.maxX = std::numeric_limits<float>::lowest();
-    patch.bounds.minZ = std::numeric_limits<float>::max();
-    patch.bounds.maxZ = std::numeric_limits<float>::lowest();
-    patch.bounds.vertices.reserve(points.size());
-    for (const auto &point : points) {
-        const auto &xz = point.asArray();
-        if (xz.size() != 2) throw std::runtime_error("Invalid deck coordinate");
-        const float x = float(xz[0].asDouble()), z = float(xz[1].asDouble());
+    patch.bounds = floorPatchBounds(plane, points);
+    for (const auto &xz : patch.bounds.vertices) {
+        const float x = xz[0], z = xz[1];
         const float y = float(plane[2].asDouble() - plane[0].asDouble() * x - plane[1].asDouble() * z);
         patch.vertices.push_back({{x, y, z}, {nx / length, 1.f / length, nz / length}, {x * 1.4f, z * 1.4f}});
-        patch.bounds.minX = std::min(patch.bounds.minX, x);
-        patch.bounds.maxX = std::max(patch.bounds.maxX, x);
-        patch.bounds.minZ = std::min(patch.bounds.minZ, z);
-        patch.bounds.maxZ = std::max(patch.bounds.maxZ, z);
-        patch.bounds.vertices.push_back({x, z});
     }
-    patch.bounds.minX -= 0.02f;
-    patch.bounds.maxX += 0.02f;
-    patch.bounds.minZ -= 0.02f;
-    patch.bounds.maxZ += 0.02f;
     return patch;
 }
 
-bool pointInTriangle2D(float px, float pz, float ax, float az, float bx, float bz, float cx, float cz) {
-    const float v0x = cx - ax, v0z = cz - az;
-    const float v1x = bx - ax, v1z = bz - az;
-    const float v2x = px - ax, v2z = pz - az;
-    const float d00 = v0x * v0x + v0z * v0z;
-    const float d01 = v0x * v1x + v0z * v1z;
-    const float d02 = v0x * v2x + v0z * v2z;
-    const float d11 = v1x * v1x + v1z * v1z;
-    const float d12 = v1x * v2x + v1z * v2z;
-    const float denom = d00 * d11 - d01 * d01;
-    if (std::abs(denom) < 1e-12f) return false;
-    const float inv = 1.f / denom;
-    const float u = (d11 * d02 - d01 * d12) * inv;
-    const float v = (d00 * d12 - d01 * d02) * inv;
-    return u >= -0.02f && v >= -0.02f && (u + v) <= 1.02f;
-}
 } // namespace
 
 bool FloorPrintReplacement::shouldRemoveFace(unsigned materialIndex, size_t faceIndex,
@@ -91,28 +55,7 @@ bool FloorPrintReplacement::shouldRemoveFace(unsigned materialIndex, size_t face
     if (!geometricMaterials.count(materialIndex)) return false;
     if (materialIndex == whiteMarkingsMaterial) return true;
 
-    const float mx = (a[0] + b[0] + c[0]) * (1.f / 3.f);
-    const float mz = (a[2] + b[2] + c[2]) * (1.f / 3.f);
-    // Covers 14-bit quantization rounding below the plane (-1.2 mm) and +1.0 mm extruded floor decal skirts above it.
-    constexpr float kPlaneBelow = -0.0012f;
-    constexpr float kPlaneAbove = 0.0025f;
-    for (const auto &patch : patches) {
-        if (mx < patch.minX || mx > patch.maxX || mz < patch.minZ || mz > patch.maxZ) continue;
-        const float da = a[1] - (patch.pd - patch.px * a[0] - patch.pz * a[2]);
-        if (da < kPlaneBelow || da > kPlaneAbove) continue;
-        const float db = b[1] - (patch.pd - patch.px * b[0] - patch.pz * b[2]);
-        if (db < kPlaneBelow || db > kPlaneAbove) continue;
-        const float dc = c[1] - (patch.pd - patch.px * c[0] - patch.pz * c[2]);
-        if (dc < kPlaneBelow || dc > kPlaneAbove) continue;
-        for (size_t k = 0; k + 2 < patch.vertices.size(); k += 3) {
-            if (pointInTriangle2D(mx, mz,
-                                  patch.vertices[k][0], patch.vertices[k][1],
-                                  patch.vertices[k + 1][0], patch.vertices[k + 1][1],
-                                  patch.vertices[k + 2][0], patch.vertices[k + 2][1]))
-                return true;
-        }
-    }
-    return false;
+    return overlapsFloorPrint(patches, a, b, c);
 }
 
 FloorPrintReplacement buildFloorPrint(ArenaAsset &arena, IRenderDevice *device, IDeviceContext *context,

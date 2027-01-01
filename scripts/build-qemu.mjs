@@ -60,22 +60,36 @@ function writeChanged(file, bytes) {
 const digest = file => createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 const machineFiles = () => fs.readdirSync(integration).filter(name => /^[a-z0-9_-]+\.(c|h|inc)$/.test(name)).sort();
 
-// An app's NOTICE binds the exact sources and integration script to its
-// separate source archive, even if the current tree has changed since build.
-export function qemuSourcePlan(rid = hostRid) {
-  const { version, configure } = qemuPlan(rid);
-  const keys = rid === 'macos-arm64' ? Object.keys(downloads) : ['qemu', 'dtc'];
-  const files = ['scripts/build-qemu.mjs', ...machineFiles().map(n => 'backend/qemu-mcu/' + n)]
-    .map(name => ({ name, sha256: digest(path.join(root, name)) }));
-  for (const key of keys) {
-    const [url, sha256, archive] = downloads[key];
-    files.push({ name: 'tools/cache/qemu/' + (archive ?? path.basename(url)), sha256, url });
-  }
-  const id = createHash('sha256').update(JSON.stringify({ rid, version, configure, files })).digest('hex');
-  return { rid, version, files, id };
+export function sourceArchiveName(id) {
+  if (!/^[a-f0-9]{64}$/.test(id)) throw Error('Invalid QEMU source fingerprint');
+  return 'SimMaster-QEMU-Source-' + id.slice(0, 8) + '.zip';
 }
 
-function fetchSource(key, target, marker) {
+export function sourceLink(id) {
+  return 'https://github.com/njupt-robomasters/SimMaster/releases/download/qemu-sources/' + sourceArchiveName(id);
+}
+
+// Git may check the same source tree out with CRLF on Windows.
+export function sourceText(name) {
+  return fs.readFileSync(path.join(root, name), 'utf8').replaceAll('\r\n', '\n');
+}
+
+export function qemuSourcePlan(rid = hostRid) {
+  qemuPlan(rid);
+  const collect = (dir, pattern) => fs.readdirSync(path.join(root, dir)).filter(n => pattern.test(n)).sort().map(n => dir + '/' + n);
+  const local = ['scripts/build-qemu.mjs', ...machineFiles().map(n => 'backend/qemu-mcu/' + n),
+    ...collect('backend/engine/boards', /\.board\.json$/), ...collect('scripts/__tests__', /^qemu-.*\.mjs$/)]
+    .map(name => ({ name, sha256: createHash('sha256').update(sourceText(name)).digest('hex') }));
+  const archives = Object.entries(downloads).map(([key, [url, sha256, archive]]) =>
+    ({ name: 'tools/cache/qemu/' + (archive ?? path.basename(url)), sha256, url, key }));
+  const manifest = { version, platforms: Object.keys(platforms), files: [...local, ...archives] };
+  const id = createHash('sha256').update(JSON.stringify(manifest)).digest('hex');
+  // Each runner only caches the upstream inputs consumed by its own compiler.
+  const files = manifest.files.filter(f => !f.url || rid === 'macos-arm64' || ['qemu', 'dtc'].includes(f.key));
+  return { rid, version, files, id, manifest: { ...manifest, id } };
+}
+
+export function fetchArchive(key) {
   const [url, expected, name] = downloads[key];
   const file = path.join(cache, name ?? path.basename(url));
   if (!fs.existsSync(file)) {
@@ -84,6 +98,12 @@ function fetchSource(key, target, marker) {
     if (digest(tmp) !== expected) throw new Error('SHA-256 mismatch: ' + tmp);
     fs.renameSync(tmp, file);
   } else if (digest(file) !== expected) throw new Error('SHA-256 mismatch: ' + file);
+  return file;
+}
+
+function fetchSource(key, target, marker) {
+  const file = fetchArchive(key);
+  const expected = downloads[key][1];
   const pending = path.join(target, '.simmaster-extracting');
   if (fs.existsSync(pending) || !fs.existsSync(path.join(target, marker))) {
     fs.mkdirSync(target, { recursive: true });
@@ -351,7 +371,7 @@ export function buildQemu(rid, reconfigure = false) {
   for (const fn of ['COPYING', 'COPYING.LIB']) fs.copyFileSync(path.join(source, fn), path.join(plan.output, fn));
   const notices = ['QEMU ' + version + ' with SimMaster STM32 HIL, GPL-2.0-or-later.',
     'Build scripts and machine sources: scripts/build-qemu.mjs and backend/qemu-mcu/.',
-    'Corresponding source: SimMaster-QEMU-Source-<same version>-' + rid + '.zip',
+    'Corresponding source: ' + sourceLink(sourceId),
     'Source SHA-256 ' + sourceId];
   const licenses = path.join(plan.output, 'LICENSES');
   fs.mkdirSync(licenses, { recursive: true });

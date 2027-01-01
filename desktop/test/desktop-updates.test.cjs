@@ -42,7 +42,7 @@ function fixture({ headless = false, request = async () => true, ...overrides } 
     ...overrides,
   };
   const updates = createDesktopUpdates({
-    app: { getVersion: () => '0.13.0' },
+    app: { getVersion: () => '0.1.0' },
     argv: [
       '--updated-from=0.12.0', 'simmaster://join?code=123456', '--config-dir', '中文 配置',
       'simmaster://launch', '--updated-from', '0.11.0',
@@ -75,7 +75,7 @@ test('startup cleanup and the single automatic update check stay disabled in hea
   const { updates, history, calls } = fixture();
   await updates.cleanup();
   await Promise.all([updates.checkAtStartup(), updates.checkAtStartup()]);
-  assert.deepEqual(calls, [['cleanup', 'install'], ['check', '0.13.0']]);
+  assert.deepEqual(calls, [['cleanup', 'install'], ['check', '0.1.0']]);
   assert.deepEqual(history.map(state => state.status), ['checking', 'update-available']);
   assert.equal(updates.state.updatedFromVersion, '0.12.0');
   assert.equal(updates.state.totalBytes, 150);
@@ -100,7 +100,7 @@ test('a staged update waits for room exit, excludes concurrent actions and drops
   const pending = updates.install();
   await requested.promise;
   assert.deepEqual(calls, [
-    ['check', '0.13.0'],
+    ['check', '0.1.0'],
     ['download', release.assetUrl, release.sha256Url],
     ['request', 'update'],
   ]);
@@ -115,7 +115,7 @@ test('a staged update waits for room exit, excludes concurrent actions and drops
     'downloading', 'verifying', 'extracting', 'restarting',
   ]);
   assert.deepEqual(calls.slice(3), [
-    ['swap', 'install', 'staged', '0.13.0', ['--config-dir', '中文 配置']],
+    ['swap', 'install', 'staged', '0.1.0', ['--config-dir', '中文 配置']],
     ['restart'],
   ]);
 });
@@ -152,5 +152,5 @@ test('read-only installations and unverified releases never request a room exit'
   assert.equal(refused.state.stage, 'error');
   assert.equal(refused.sha256Verified, false);
   assert.equal(refused.fallbackManualUrl, release.releaseUrl);
-  assert.deepEqual(calls, [['check', '0.13.0']]);
+  assert.deepEqual(calls, [['check', '0.1.0']]);
 });

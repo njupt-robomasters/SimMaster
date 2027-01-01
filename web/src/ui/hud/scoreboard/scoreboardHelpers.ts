@@ -1,4 +1,5 @@
 import type { ArenaId, MatchSnapshot, MatchTerritorySnapshot } from '@/contracts';
+import { fortressStatus } from '../utils/minimapMath';
 
 export interface AnchorPos {
   left: number;
@@ -166,13 +167,9 @@ export function resolveFortressState(
   snapshot: MatchSnapshot,
   team: 'red' | 'blue',
 ): FortressState {
-  // RefereeTerritoryKind.Base = 1 tracks Base/Fortress sector state (Outpost = 0).
-  const territory = snapshot.territories.find((x) => x.team === team && x.kind === 1);
-  if (!territory) return 'neutral';
-  if (territory.temporaryOwner !== 'none' || territory.captureProgressSeconds > 0.1) {
-    return 'contested';
-  }
-  return territory.fullOwner === team ? 'occupied' : 'neutral';
+  const fortress = fortressStatus(snapshot, team);
+  if (fortress.progress > 0) return 'contested';
+  return fortress.defended ? 'occupied' : 'neutral';
 }
 
 export function computeAnchoredPos(

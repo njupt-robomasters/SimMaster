@@ -113,7 +113,7 @@
 
 /* Leave space for the upper hand controls on both sides, including the three-finger preset. */
 .hh-feed {
-  --safe-width: calc(100vw - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
+  --safe-width: calc(var(--arena-width, 100vw) - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
   --feed-column: min(100%, var(--safe-width) * .44);
   left: calc(env(safe-area-inset-left, 0px) + var(--safe-width) / 2);
   width: min(522px, var(--safe-width) * .62);
@@ -226,7 +226,7 @@
 .hh-secondary:active:not(:disabled) { filter: brightness(1.2); }
 
 .hh-map {
-  --map-height: calc(100dvh - 66px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+  --map-height: calc(var(--arena-height, 100dvh) - 66px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
   padding: env(safe-area-inset-top, 0px) calc(12px + env(safe-area-inset-right, 0px))
     calc(8px + env(safe-area-inset-bottom, 0px)) calc(12px + env(safe-area-inset-left, 0px));
   background: #091420f7;

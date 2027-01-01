@@ -66,7 +66,7 @@ function click(el: Element | null): void {
 const SAMPLE_UPDATE_STATE: DesktopUpdateState = {
   mode: 'desktop-release',
   status: 'update-available',
-  currentVersion: '0.13.0',
+  currentVersion: '0.1.0',
   latestVersion: '0.14.0',
   tagName: 'v0.14.0',
   releaseUrl: 'https://github.com/njupt-robomasters/SimMaster/releases/tag/v0.14.0',
@@ -263,7 +263,7 @@ describe('DesktopMenuUpdateSlot state matrix & command actions', () => {
       useAppStore.getState().setDesktopUpdateState({
         mode: 'desktop-release',
         status: 'checking',
-        currentVersion: '0.13.0',
+        currentVersion: '0.1.0',
         stage: 'idle',
       });
     });
@@ -297,7 +297,7 @@ describe('DesktopMenuUpdateSlot state matrix & command actions', () => {
       ['missing-platform', '暂无此平台安装包'],
     ] as const) {
       act(() => useAppStore.getState().setDesktopUpdateState({
-        mode: 'desktop-release', status, currentVersion: '0.13.0', stage: 'idle',
+        mode: 'desktop-release', status, currentVersion: '0.1.0', stage: 'idle',
       }));
       expect(container.textContent).toContain(label);
     }
@@ -307,7 +307,7 @@ describe('DesktopMenuUpdateSlot state matrix & command actions', () => {
       useAppStore.getState().setDesktopUpdateState({
         mode: 'desktop-release',
         status: 'offline',
-        currentVersion: '0.13.0',
+        currentVersion: '0.1.0',
         stage: 'idle',
       });
     });

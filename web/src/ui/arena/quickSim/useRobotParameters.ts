@@ -58,7 +58,6 @@ export function useMcuEnergy(patchParams: PatchParameters) {
     patchParams({
       wheelFriction: DEFAULT_ROBOT_PARAMETERS.wheelFriction,
       superCapEnabled: DEFAULT_ROBOT_PARAMETERS.superCapEnabled,
-      chassisUnlimitedPower: DEFAULT_ROBOT_PARAMETERS.chassisUnlimitedPower,
     });
   };
 
@@ -104,7 +103,6 @@ export function useRobotParameters({ activeRobot, selectedRobotId, onDirectParam
       jumpHeightM: DEFAULT_ROBOT_PARAMETERS.jumpHeightM,
       wheelFriction: DEFAULT_ROBOT_PARAMETERS.wheelFriction,
       superCapEnabled: DEFAULT_ROBOT_PARAMETERS.superCapEnabled,
-      chassisUnlimitedPower: DEFAULT_ROBOT_PARAMETERS.chassisUnlimitedPower,
     });
   };
 

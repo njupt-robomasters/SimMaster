@@ -22,7 +22,7 @@ function record(name = path, body = payload, updatedAt = 100): CachedAssetRecord
 
 function manifest(): AssetManifest {
   return {
-    schemaVersion: 1, appVersion: '0.13.0', generatedAtIso: new Date().toISOString(),
+    schemaVersion: 1, appVersion: '0.1.0', generatedAtIso: new Date().toISOString(),
     maxSingleFileBytes: 26_214_400, totalBytes: payload.length,
     bundles: { core: { id: 'core', labelKey: 'core', stage: 0, kind: 'core', totalBytes: payload.length,
       fileCount: 1, dependencies: [] } }, files: [entry()],

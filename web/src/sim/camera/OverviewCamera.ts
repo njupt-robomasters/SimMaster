@@ -24,27 +24,29 @@ export class OverviewCamera {
   private yaw = -Math.PI * 0.5;
   private pitch: number;
   private zoom: number;
+  private defaultZoom: number;
   private smoothedZoom: number | null = null;
 
   constructor(private readonly mode: 3 | 4) {
     this.settings = mode === 3 ? BROADCAST : TOP_DOWN;
     this.pitch = this.settings.pitch * DEG_TO_RAD;
     this.target.z = mode === 3 ? 0.35 : 0;
-    this.zoom = mode === 3 ? 20.5 : 23;
+    this.zoom = this.defaultZoom = mode === 3 ? 20.5 : 23;
   }
 
   get zoomM(): number { return this.zoom; }
 
   configureArena(span: number): void {
+    this.defaultZoom = this.mode === 3 ? clamp(span * 0.74, 6, 34) : clamp(span * 0.84, 5, 42);
+    this.reset();
+  }
+
+  reset(): void {
     this.target.x = 0;
     this.target.y = 0;
     this.yaw = -Math.PI * 0.5;
     this.pitch = this.settings.pitch * DEG_TO_RAD;
-    this.zoom = this.mode === 3 ? clamp(span * 0.74, 6, 34) : clamp(span * 0.84, 5, 42);
-    this.snapZoom();
-  }
-
-  snapZoom(): void {
+    this.zoom = this.defaultZoom;
     this.smoothedZoom = this.zoom;
   }
 

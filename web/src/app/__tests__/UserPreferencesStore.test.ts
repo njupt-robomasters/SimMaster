@@ -18,6 +18,7 @@ import {
   readUserPreferences,
   resolveHydratedDirectParams,
 } from '@/app/UserPreferencesStore';
+import { APP_VERSION } from '@/net/ProtoCodec';
 import { RefereeEngine2027 } from '@/sim/referee/RefereeEngine2027';
 import { DEFAULT_ROBOT_PARAMETERS } from '@/sim/types';
 import { registerRuntimeCommands } from '@/app/runtime/RuntimeCommandRegistrar';
@@ -146,7 +147,7 @@ const SAMPLE_IDENTITY: PlayerIdentityRecord = {
 };
 
 const LOCKED_ROOM: RoomDirectoryEntry = {
-  protocolVersion: '0.13.0',
+  protocolVersion: APP_VERSION,
   roomCode: '778899',
   roomName: '密码测试房',
   format: '7V7',
@@ -573,6 +574,7 @@ describe('Task 2: Novice Mouse-Only UX P0/P1 Sweep', () => {
 
       // MinimapOverlay ⤢ button opens BigMapOverlay via OfficialAuxPanelsHost
       const snap = makeSnapshot();
+      const toggleBigMapRef = React.createRef<() => void>();
       const mapHost = mount(
         React.createElement(
           React.Fragment,
@@ -582,9 +584,11 @@ describe('Task 2: Novice Mouse-Only UX P0/P1 Sweep', () => {
             viewerTeam: 'red',
             minimapVisibility: 2,
             robots: [],
+            onToggleBigMap: () => toggleBigMapRef.current?.(),
           }),
           React.createElement(OfficialAuxPanelsHost, {
             snapshot: snap,
+            toggleBigMapRef,
             localRobot: undefined,
             isSpectator: true,
           }),
@@ -595,6 +599,7 @@ describe('Task 2: Novice Mouse-Only UX P0/P1 Sweep', () => {
       act(() => {
         expandMapBtn!.click();
       });
+      expect(capturedCodes).toEqual(['KeyO', 'KeyH', 'KeyM']);
       expect(mapHost.querySelector('[data-official-aux-panel="map"]')).not.toBeNull();
 
       // Mutual exclusion: [data-room-popover] present dismisses BigMapOverlay

@@ -328,14 +328,15 @@ it.each(['host', 'join', 'back', 'cancel', 'failed'])('avoids a separate map pre
     state.setScreen(hosting ? 'solo-setup' : 'lobby');
     const room = {
       ...mp.getSnapshot(), roomCode: '739821',
-      status: 'connected' as const, isHost: hosting, roomName: 'Match', arenaId: three.arenaId, format: '3V3' as const,
+      status: 'connected' as const, isHost: hosting, hostUid: 'host', roomName: 'Match', arenaId: three.arenaId, format: '3V3' as const,
     };
     const sync = subscribe.mock.calls.at(-1)![0];
     const idle = mp.getSnapshot();
     const snapshot = vi.spyOn(mp, 'getSnapshot').mockReturnValue(room);
     const leave = vi.spyOn(mp, 'leaveRoom').mockImplementation(async () => {
       snapshot.mockReturnValue(idle);
-      sync(idle);
+      // Cancellation must clear the projected room even if the idle event arrives late.
+      if (action !== 'cancel') sync(idle);
     });
     const connected = latch();
     const connect = async () => {
@@ -367,10 +368,15 @@ it.each(['host', 'join', 'back', 'cancel', 'failed'])('avoids a separate map pre
     } else {
       expect(leave).toHaveBeenCalledOnce();
       expect(current.currentRoom).toBeNull();
+      expect(current.hostUid).toBeNull();
       expect(current.arenaId).toBe(state.arenaId);
       expect(current.screen).toBe(action === 'back' ? 'menu' : 'solo-setup');
       expect(current.toastNotifications.some(t => t.message.includes('房间已开启'))).toBe(false);
       if (action === 'back') expect(requests.some(p => p.includes(three.arenaId))).toBe(false);
+      if (action === 'cancel') {
+        await current.commands.startSoloSession!(three);
+        expect(useAppStore.getState()).toMatchObject({ screen: 'arena', currentRoom: null, hostUid: null });
+      }
     }
   } finally {
     downloaded.open();

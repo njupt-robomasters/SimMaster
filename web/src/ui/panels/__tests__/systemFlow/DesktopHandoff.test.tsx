@@ -68,6 +68,7 @@ describe('Browser engine and desktop handoff', () => {
       session: {} as never,
       assets: {} as never,
       multiplayer: {
+        getSnapshot: () => ({ roomCode: '888666' }),
         hostRoom: vi.fn().mockResolvedValue({
           roomCode: '888666', roomName: '华南测试房', members: [], rules: useAppStore.getState().lobbyRules,
           format: '7V7', hasPassword: false, arenaId: 'rmuc2027_7v7',
@@ -179,12 +180,12 @@ describe('Browser engine and desktop handoff', () => {
     // Banner state is supplied by the updater independently from engine API versions.
     act(() => useAppStore.getState().setDesktopUpdateState({
       mode: 'desktop-release', status: 'update-available', stage: 'idle', dismissed: false,
-      currentVersion: '0.13.0', latestVersion: 'v0.14.0',
+      currentVersion: '0.1.0', latestVersion: 'v0.14.0',
     }));
     const banner = container.querySelector('[data-desktop-update-banner]');
     expect(banner).not.toBeNull();
     expect(banner!.textContent).toContain('发现新版本 v0.14.0');
-    expect(banner!.textContent).toContain('当前 v0.13.0');
+    expect(banner!.textContent).toContain('当前 v0.1.0');
     await click(container.querySelector('[data-update-action="dismiss"]'));
     expect(container.querySelector('[data-desktop-update-banner]')).toBeNull();
     expect(useAppStore.getState().desktopUpdateState?.dismissed).toBe(true);
@@ -243,7 +244,7 @@ describe('Electron bridge', () => {
       updateStateCb?.({
         mode: 'desktop-release',
         status: 'update-available',
-        currentVersion: '0.13.0',
+        currentVersion: '0.1.0',
         latestVersion: '0.14.0',
         tagName: 'v0.14.0',
         releaseUrl: 'https://github.com/njupt-robomasters/SimMaster/releases/tag/v0.14.0',

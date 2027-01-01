@@ -93,7 +93,7 @@ describe('Authoritative room state', () => {
 
     expect(host.updateArena('rmul2027_3v3')).toBe(true);
     // These edits were made on the previous arena, before the admin heard back.
-    admin.applyLobbyRules({ showEnemyInfo: true });
+    admin.applyLobbyRules({ showEnemyInfo: false });
     await flushBus();
     const fence = host.getAuthorityFence();
     expect(fence.metaRevision).toBeGreaterThan(previous.metaRevision);
@@ -101,7 +101,7 @@ describe('Authoritative room state', () => {
     for (const mp of [host, admin, guest]) {
       const snap = mp.getSnapshot();
       expect(snap.arenaId).toBe('rmul2027_3v3');
-      expect(snap.rules).toMatchObject({ minimapVisibility: 0, showEnemyInfo: false });
+      expect(snap.rules).toMatchObject({ minimapVisibility: 2, showEnemyInfo: true });
       expect(snap.propStates).toEqual([]);
       expect(snap.members.find(m => m.uid === to)).toMatchObject({ role: 1, robotId: 0 });
     }
@@ -188,11 +188,11 @@ describe('Authoritative room state', () => {
     const { host, guest: admin, red, blue, client, code, advance } = await battle();
     expect(host.setMemberAdmin(admin.getSelfPeerId(), true)).toBe(true);
     await flushBus();
-    admin.applyLobbyRules({ showEnemyInfo: true, minimapVisibility: 2 });
-    expect(admin.getSnapshot().rules.showEnemyInfo).toBe(false);
+    admin.applyLobbyRules({ showEnemyInfo: false, minimapVisibility: 0 });
+    expect(admin.getSnapshot().rules.showEnemyInfo).toBe(true);
     await flushBus();
     for (const mp of [host, admin]) {
-      expect(mp.getSnapshot().rules).toMatchObject({ showEnemyInfo: true, minimapVisibility: 2 });
+      expect(mp.getSnapshot().rules).toMatchObject({ showEnemyInfo: false, minimapVisibility: 0 });
     }
     const formations = {
       red: { frontLeft: 3, frontRight: 7, rearLeft: 4, rearRight: 1 },
@@ -266,7 +266,7 @@ describe('Authoritative room state', () => {
     for (const mp of [host, deputy, observer]) {
       expect(mp.getSnapshot()).toMatchObject({
         epoch: 2, hostUid: deputy.getSelfPeerId(), ownerUid: uid, isHost: mp === deputy, arenaId: 'rmul2027_3v3',
-        rules: { showEnemyInfo: false },
+        rules: { showEnemyInfo: true },
       });
     }
     expect(host.updateArena('rmuc2027_7v7')).toBe(false);

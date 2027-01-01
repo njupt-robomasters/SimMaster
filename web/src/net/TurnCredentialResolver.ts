@@ -1,10 +1,7 @@
 import { offlineLogger } from '@/logging';
 import { SIGNAL_OFFLINE_MS } from './netConstants';
 
-const stun: RTCIceServer = { urls: [
-  'stun:stun.miwifi.com:3478', 'stun:stun.hitv.com:3478',
-  'stun:stun.chat.bilibili.com:3478', 'stun:stun.cloudflare.com:3478',
-] };
+import { natDetector } from './NatTypeDetector';
 
 /** Lobby warm-up and connection attempts share one in-memory request. */
 export class TurnCredentialResolver {
@@ -13,7 +10,9 @@ export class TurnCredentialResolver {
   private requesting?: Promise<void>;
 
   iceServers(): RTCIceServer[] {
-    return performance.now() < this.expires ? [stun, ...this.turn] : [stun];
+    const urls = natDetector.urls();
+    const stun = urls.length ? [{ urls }] : [];
+    return performance.now() < this.expires ? [...stun, ...this.turn] : stun;
   }
 
   prefetch(): Promise<void> {

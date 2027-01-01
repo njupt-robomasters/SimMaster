@@ -120,7 +120,7 @@ export class SessionDrive {
   private applyPower(robot: MatchRobotSnapshot | undefined, manifest: RobotManifest) {
     const { arenaId, referee, localRobotId } = this.roster;
     const policy = resolveLocalChassisPowerPolicy(
-      arenaId, referee.currentStage, robot, manifest, this.effective, referee.pausedFromStage,
+      arenaId, referee.currentStage, robot, manifest, referee.pausedFromStage,
     );
     if (robot) {
       this.physics.setChassisPowerLimit(
