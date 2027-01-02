@@ -590,13 +590,14 @@ describe('AlgorithmPeripheralsSection order, defaults, integer target FPS, anti-
     expect(onConfigure).not.toHaveBeenCalled();
     expect(container.querySelector('[data-sensor-notice]')?.textContent).toContain('IPv4 单播地址');
 
-    // Reset button inside advanced settings restores empty auto defaults + port 56301.
+    // Reset button inside advanced settings restores empty auto defaults + port 56301 + 0 mm noise.
     await click(container.querySelector('[data-lidar-advanced-toggle]'));
     await click(container.querySelector('[data-lidar-reset-btn]'));
     expect(onConfigure).toHaveBeenCalledWith({
       mid360SourceHost: '',
       mid360TargetHost: '',
       mid360TargetPort: 56301,
+      lidarNoiseMm: 0,
     });
   });
 

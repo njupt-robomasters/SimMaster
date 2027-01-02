@@ -19,6 +19,18 @@ const DEFAULT_UVC_VID_PID = '0c45:6366';
 const DEFAULT_EXPOSURE_MS = 2.0;
 const DEFAULT_GAIN_DB = 0.0;
 const DEFAULT_TARGET_FPS = 60;
+const STRICT_INT_RE = /^[+-]?\d+$/;
+const STRICT_NUMBER_RE = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
+
+function parseStrictInt(raw: string): number {
+  const trimmed = raw.trim();
+  return STRICT_INT_RE.test(trimmed) ? Number(trimmed) : Number.NaN;
+}
+
+function parseStrictNumber(raw: string): number {
+  const trimmed = raw.trim();
+  return STRICT_NUMBER_RE.test(trimmed) ? Number(trimmed) : Number.NaN;
+}
 
 /**
  * Resolves the clean integer configured target FPS (`10..240`), preferring authoritative
@@ -60,8 +72,8 @@ function useCameraResolution({ sensorsStatus, onConfigure, showNotice }: SensorE
   }
 
   function commit() {
-    const w = Number.parseInt(width.value.trim(), 10);
-    const h = Number.parseInt(height.value.trim(), 10);
+    const w = parseStrictInt(width.value);
+    const h = parseStrictInt(height.value);
     if (Number.isFinite(w) && Number.isFinite(h) &&
         w >= 64 && w <= 1440 && h >= 64 && h <= 1080 && w % 2 === 0 && h % 2 === 0) {
       if (w === sensorsStatus.cameraWidth && h === sensorsStatus.cameraHeight) return;
@@ -84,7 +96,7 @@ function useCameraTuning({ sensorsStatus, onConfigure, showNotice }: SensorEdito
   const rangeNotice = '帧率 10–240，曝光 0.01–1000 ms，增益 0–48 dB';
 
   function commitFps() {
-    const v = Number(fps.value.trim());
+    const v = parseStrictNumber(fps.value);
     if (Number.isFinite(v) && v >= 10 && v <= 240) {
       const rounded = Math.round(v);
       fps.setValue(String(rounded));
@@ -97,7 +109,7 @@ function useCameraTuning({ sensorsStatus, onConfigure, showNotice }: SensorEdito
   }
 
   function commitExposure() {
-    const v = Number(exposure.value.trim());
+    const v = parseStrictNumber(exposure.value);
     if (Number.isFinite(v) && v >= 0.01 && v <= 1000) {
       const saved = sensorsStatus.cameraExposureMs ?? DEFAULT_EXPOSURE_MS;
       if (Math.abs(v - saved) < 1e-6) return;
@@ -109,7 +121,7 @@ function useCameraTuning({ sensorsStatus, onConfigure, showNotice }: SensorEdito
   }
 
   function commitGain() {
-    const v = Number(gain.value.trim());
+    const v = parseStrictNumber(gain.value);
     if (Number.isFinite(v) && v >= 0 && v <= 48) {
       const saved = sensorsStatus.cameraGainDb ?? DEFAULT_GAIN_DB;
       if (Math.abs(v - saved) < 1e-6) return;

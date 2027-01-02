@@ -8,6 +8,7 @@ import { useAppStore } from '@/store';
 import type { SystemPreferencesTabId } from '@/store/types';
 import { GlobalTopChromeView } from '@/ui/arena/GlobalTopChromeView';
 import { ControlHintStrip, PageBreadcrumbBar } from '@/ui/common';
+import { copyTextToClipboard } from '@/ui/common/clipboard';
 import { HandheldSystemActions } from './HandheldSystemActions';
 import { SystemAboutTab } from './SystemAboutTab';
 import { SystemGeneralAndCacheTab } from './SystemGeneralAndCacheTab';
@@ -75,7 +76,7 @@ export function SystemPreferencesPage({
   const handleCopyText = useCallback(
     async (text: string, toastMsg: string) => {
       try {
-        await navigator.clipboard.writeText(text);
+        await copyTextToClipboard(text);
         pushToast('success', toastMsg);
         return true;
       } catch {

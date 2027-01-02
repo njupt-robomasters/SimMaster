@@ -128,8 +128,8 @@ export function AdvancedField({ label, ...props }: FieldProps) {
     <div className="grid grid-cols-[96px_1fr] items-center gap-1.5">
       <span className="text-[10.5px] text-[#B4C6DA]">{label}</span>
       {'readOnlyValue' in props
-        ? <input type="text" readOnly value={props.readOnlyValue} className={READONLY_INPUT_CLASS} />
-        : <DraftInput {...props} />}
+        ? <input type="text" readOnly aria-label={label} value={props.readOnlyValue} className={READONLY_INPUT_CLASS} />
+        : <DraftInput aria-label={label} {...props} />}
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useMobileArena } from '@/mobileArena';
 import { isTextEntryTarget } from '@/ui/common/isTextEntryTarget';
@@ -85,6 +85,7 @@ export const GlobalTopChromeView = React.memo(function GlobalTopChromeView({
   const scale = useHudScale();
   const rootRef = useRef<HTMLDivElement>(null);
   const [internalPopover, setInternalPopover] = useState<TopChromePopoverId>('none');
+  const [handheldPortalTarget, setHandheldPortalTarget] = useState<Element | null>(null);
   const [viewport, setViewport] = useState(() => ({
     height: typeof window !== 'undefined' ? window.innerHeight : 1080,
     width: typeof window !== 'undefined' ? window.innerWidth : 1920,
@@ -150,7 +151,7 @@ export const GlobalTopChromeView = React.memo(function GlobalTopChromeView({
     if (systemPreferencesOpen && !rootRef.current?.closest('[data-system-preferences-page]')) {
       setPopover('none');
     }
-  }, [activePopover, blockingModalOpen, systemPreferencesOpen, showRobotPill]);
+  }, [activePopover, blockingModalOpen, systemPreferencesOpen, showRobotPill, setPopover]);
 
   useEffect(() => {
     if (activePopover === 'none') return;
@@ -188,7 +189,15 @@ export const GlobalTopChromeView = React.memo(function GlobalTopChromeView({
       window.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('keydown', onKeyDown, true);
     };
-  }, [activePopover]);
+  }, [activePopover, setPopover]);
+
+  useLayoutEffect(() => {
+    if (!handheld || activePopover === 'none') {
+      setHandheldPortalTarget(null);
+      return;
+    }
+    setHandheldPortalTarget(rootRef.current?.closest('dialog') ?? document.body);
+  }, [handheld, activePopover]);
 
   const effectiveFps = renderStatsOverride
     ? Number.isFinite(renderStatsOverride.fps) && renderStatsOverride.fps > 0.5
@@ -403,7 +412,9 @@ export const GlobalTopChromeView = React.memo(function GlobalTopChromeView({
 
 
       {popup && (handheld
-        ? createPortal(popup, rootRef.current?.closest('dialog') ?? document.body)
+        ? (handheldPortalTarget ?? (typeof document !== 'undefined' ? document.body : null))
+          ? createPortal(popup, handheldPortalTarget ?? document.body)
+          : null
         : <div className="pointer-events-auto">{popup}</div>)}
     </div>
   );

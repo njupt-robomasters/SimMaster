@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Play } from 'lucide-react';
 import { preferredRoomName, rememberRoomName, savedRoomName } from '@/app/roomNamePreferences';
 import { CONTROL_RULES, VISION_RULES } from '@/ui/arena/room/fairnessRules';
@@ -113,6 +113,7 @@ export function SoloSetupPanel() {
   const [roomName, setRoomName] = useState(() => savedRoomName());
   const [roomPassword, setRoomPassword] = useState('');
   const [launching, setLaunching] = useState(false);
+  const launchingRef = useRef(false);
 
   const activeMeta = ARENA_CARD_LIST.find((m) => m.id === arenaId) ?? ARENA_CARD_LIST[0];
 
@@ -142,6 +143,8 @@ export function SoloSetupPanel() {
   };
 
   const executeCreateMultiplayerRoom = async (ownerName: string) => {
+    if (launchingRef.current) return;
+    launchingRef.current = true;
     setLaunching(true);
     try {
       const customName = rememberRoomName(roomName);
@@ -155,16 +158,19 @@ export function SoloSetupPanel() {
     } catch (err) {
       pushToast('error', localizeRuntimeError(err, '创建房间失败，请稍后重试'));
     } finally {
+      launchingRef.current = false;
       setLaunching(false);
     }
   };
 
   const handleLaunch = async () => {
+    if (launching || launchingRef.current) return;
     if (networkMode === 'multiplayer') {
       requestIdentityThen((identity) => executeCreateMultiplayerRoom(identity.displayName));
       return;
     }
 
+    launchingRef.current = true;
     setLaunching(true);
     try {
       useAppStore.getState().setCurrentRoom(null);
@@ -183,6 +189,7 @@ export function SoloSetupPanel() {
     } catch (err) {
       pushToast('error', localizeRuntimeError(err, '进入赛场失败，请稍后重试'));
     } finally {
+      launchingRef.current = false;
       setLaunching(false);
     }
   };

@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Check, Copy, Eye, EyeOff, Loader2, MonitorCheck, X } from 'lucide-react';
 import type { useEngineNetwork } from '@/app/runtime/useEngineNetwork';
 import { useI18n } from '@/i18n';
+import { copyTextToClipboard } from './clipboard';
 
 type Engine = ReturnType<typeof useEngineNetwork>;
 const button = 'inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs rounded-md transition-colors disabled:opacity-50 disabled:cursor-not-allowed';
@@ -9,17 +10,43 @@ const secondary = `${button} bg-[#142033] hover:bg-[#1C2D45] border border-[#2F4
 const danger = `${button} bg-[#E63946]/15 hover:bg-[#E63946]/25 border border-[#E63946]/60 text-[#FF9DA5]`;
 const iconButton = 'shrink-0 rounded-md p-2 text-[#9BB0C9] hover:bg-[#223651] hover:text-white';
 
+const COPY_FEEDBACK_RESET_MS = 2000;
+
 function PairingCode({ code }: { code: string }) {
   const { t } = useI18n();
   const [revealed, setRevealed] = useState(false);
   const [copy, setCopy] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const resetTimerRef = useRef<number | null>(null);
   const toggleLabel = revealed ? t('web.engine.hideCode') : t('web.engine.showCode');
   const copyLabel = copy === 'copied' ? t('web.common.copied') : t('web.common.copy');
 
+  useEffect(() => {
+    if (resetTimerRef.current !== null) {
+      window.clearTimeout(resetTimerRef.current);
+      resetTimerRef.current = null;
+    }
+    setCopy('idle');
+  }, [code]);
+
+  useEffect(() => () => {
+    if (resetTimerRef.current !== null) {
+      window.clearTimeout(resetTimerRef.current);
+      resetTimerRef.current = null;
+    }
+  }, []);
+
   async function copyCode() {
+    if (resetTimerRef.current !== null) {
+      window.clearTimeout(resetTimerRef.current);
+      resetTimerRef.current = null;
+    }
     try {
-      await navigator.clipboard.writeText(code);
+      await copyTextToClipboard(code);
       setCopy('copied');
+      resetTimerRef.current = window.setTimeout(() => {
+        resetTimerRef.current = null;
+        setCopy((cur) => (cur === 'copied' ? 'idle' : cur));
+      }, COPY_FEEDBACK_RESET_MS);
     } catch {
       setCopy('failed');
     }

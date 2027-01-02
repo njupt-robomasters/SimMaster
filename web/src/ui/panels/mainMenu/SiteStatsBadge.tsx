@@ -68,13 +68,20 @@ export function useSiteStatsHeartbeat() {
       }
     }
 
-    function pause() {
+    function stopPolling() {
       pending?.abort();
+      pending = undefined;
       window.clearInterval(interval);
+      interval = undefined;
+    }
+    function pauseOffline() {
+      stopPolling();
       useStats.setState({ stats: null });
     }
     function resume() {
-      pause();
+      // Preserve the last valid online count across background/foreground tab switches
+      // so returning to the tab never flashes blank before the fresh heartbeat lands.
+      stopPolling();
       if (document.hidden || !navigator.onLine) return;
       interval = window.setInterval(beat, 60_000);
       void beat();
@@ -82,12 +89,12 @@ export function useSiteStatsHeartbeat() {
     resume();
     document.addEventListener('visibilitychange', resume);
     window.addEventListener('online', resume);
-    window.addEventListener('offline', pause);
+    window.addEventListener('offline', pauseOffline);
     return () => {
-      pause();
+      pauseOffline();
       document.removeEventListener('visibilitychange', resume);
       window.removeEventListener('online', resume);
-      window.removeEventListener('offline', pause);
+      window.removeEventListener('offline', pauseOffline);
     };
   }, []);
 }
