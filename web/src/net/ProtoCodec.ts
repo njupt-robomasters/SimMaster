@@ -1,13 +1,11 @@
 import { isNatType } from '@/contracts/NatTypes';
 import protobuf from 'protobufjs';
 import type { DataChannelIndex } from '@/contracts';
-import type { ParticipantNotice } from './multiplayer/ParticipantPresence';
 import protoDescriptor from '@/contracts/proto-descriptor.json';
 import { MAX_ENVELOPE_BYTES, ProtoCodecError, ProtoVersionMismatchError, validateAppVersion } from './wire/protocol';
-import { normalizeDecodedMatchTick } from './wire/matchDefaults';
 import type { MatchTickMsg } from './wire/matchMessages';
 import type {
-  JoinMsg, JoinRejectedMsg, LobbyRulesStateMsg, MembershipEndedMsg, RoomCommandMsg,
+  JoinMsg, JoinRejectedMsg, MembershipEndedMsg, ParticipantNoticeMsg, RoomCommandMsg,
   RoomMetaMsg, SeatRejectedMsg, UpdateConfigMsg, WelcomeMsg,
 } from './wire/roomMessages';
 import type {
@@ -24,7 +22,7 @@ export * from './wire/packedRobotPose';
 export interface NetEnvelopePayload {
   join?: JoinMsg;
   welcome?: WelcomeMsg;
-  presence?: ParticipantNotice;
+  presence?: ParticipantNoticeMsg;
   roomMeta?: RoomMetaMsg;
   matchTick?: MatchTickMsg;
   sightState?: SightStateMsg;
@@ -49,12 +47,50 @@ export interface DecodedNetEnvelope extends NetEnvelopePayload {
   payload?: NetEnvelopePayloadKind;
 }
 
+type ScalarKind =
+  | 'uint32' | 'int32' | 'sint32' | 'int64' | 'uint64'
+  | 'float' | 'double' | 'bool' | 'string' | 'bytes' | 'enum';
+
+interface FieldPlan {
+  name: string;
+  id: number;
+  kind: ScalarKind | 'message';
+  tag: number;
+  packedTag: number;
+  repeated: boolean;
+  packed: boolean;
+  map: boolean;
+  mapKeyKind?: ScalarKind;
+  mapValKind?: ScalarKind;
+  keepZero: boolean;
+  defaultScalar?: 0 | false;
+  subPlan?: TypePlan;
+}
+
+interface TypePlan {
+  fullName: string;
+  fields: FieldPlan[];
+}
+
+// Partial MatchTick fixtures omit arena/round metadata; keep explicit zero on wire and do not backfill on decode.
+const MATCH_TICK_EXPLICIT_PRESENCE = new Set(['format', 'currentRound', 'totalRounds']);
+
+const WIRE_TYPE: Record<ScalarKind | 'message', number> = {
+  uint32: 0, int32: 0, sint32: 0, int64: 0, uint64: 0, bool: 0, enum: 0,
+  double: 1,
+  string: 2, bytes: 2, message: 2,
+  float: 5,
+};
+
 let cachedProtoRoot: protobuf.Root | null = null;
 let cachedNetEnvelopeType: protobuf.Type | null = null;
+let cachedEnvelopePlan: TypePlan | null = null;
+const typePlanCache = new Map<protobuf.Type, TypePlan>();
 
 export function getProtoRoot(): protobuf.Root {
   if (!cachedProtoRoot) {
     cachedProtoRoot = protobuf.Root.fromJSON(protoDescriptor as protobuf.INamespace);
+    cachedProtoRoot.resolveAll();
   }
   return cachedProtoRoot;
 }
@@ -64,6 +100,166 @@ function getNetEnvelopeType(): protobuf.Type {
     cachedNetEnvelopeType = getProtoRoot().lookupType('simmaster.NetEnvelope');
   }
   return cachedNetEnvelopeType;
+}
+
+function resolveScalarKind(typeName: string, resolved: protobuf.ReflectionObject | null): ScalarKind | 'message' {
+  if (resolved instanceof protobuf.Enum) return 'enum';
+  if (resolved instanceof protobuf.Type) return 'message';
+  return typeName as ScalarKind;
+}
+
+function compileTypePlan(type: protobuf.Type): TypePlan {
+  const existing = typePlanCache.get(type);
+  if (existing) return existing;
+
+  const plan: TypePlan = { fullName: type.name, fields: [] };
+  typePlanCache.set(type, plan);
+
+  for (const field of type.fieldsArray) {
+    field.resolve();
+    const isMap = Boolean(field.map);
+    const kind = isMap ? 'message' : resolveScalarKind(field.type, field.resolvedType);
+    const wireType = WIRE_TYPE[kind];
+    const isOptional = Boolean(field.options?.proto3_optional || (field.partOf && !field.options?.proto3_optional));
+    const isMatchTickSpecial = type.name === 'MatchTick' && MATCH_TICK_EXPLICIT_PRESENCE.has(field.name);
+    const keepZero = isOptional || isMatchTickSpecial;
+    const packed = field.repeated && !isMap && kind !== 'message' && kind !== 'string' && kind !== 'bytes';
+
+    let defaultScalar: 0 | false | undefined;
+    if (!field.repeated && !isMap && !keepZero && kind !== 'message' && kind !== 'string' && kind !== 'bytes') {
+      defaultScalar = kind === 'bool' ? false : 0;
+    }
+
+    const entry: FieldPlan = {
+      name: field.name,
+      id: field.id,
+      kind,
+      tag: (field.id << 3) | wireType,
+      packedTag: (field.id << 3) | 2,
+      repeated: field.repeated,
+      packed,
+      map: isMap,
+      keepZero,
+      defaultScalar,
+    };
+
+    if (isMap) {
+      const mapField = field as unknown as protobuf.MapField;
+      entry.mapKeyKind = mapField.keyType as ScalarKind;
+      entry.mapValKind = resolveScalarKind(mapField.type, mapField.resolvedType) as ScalarKind;
+    } else if (kind === 'message' && field.resolvedType instanceof protobuf.Type) {
+      entry.subPlan = compileTypePlan(field.resolvedType);
+    }
+
+    plan.fields.push(entry);
+  }
+  plan.fields.sort((a, b) => a.id - b.id);
+  return plan;
+}
+
+function getEnvelopePlan(): TypePlan {
+  if (!cachedEnvelopePlan) {
+    cachedEnvelopePlan = compileTypePlan(getNetEnvelopeType());
+  }
+  return cachedEnvelopePlan;
+}
+
+function writeScalar(writer: protobuf.Writer, kind: ScalarKind, value: unknown): void {
+  switch (kind) {
+    case 'uint32': writer.uint32(value as number); break;
+    case 'int32':
+    case 'enum': writer.int32(value as number); break;
+    case 'sint32': writer.sint32(value as number); break;
+    case 'int64': writer.int64(value as number); break;
+    case 'uint64': writer.uint64(value as number); break;
+    case 'float': writer.float(value as number); break;
+    case 'double': writer.double(value as number); break;
+    case 'bool': writer.bool(Boolean(value)); break;
+    case 'string': writer.string(value as string); break;
+    case 'bytes': writer.bytes(value as Uint8Array); break;
+  }
+}
+
+function isZeroDefault(kind: ScalarKind, value: unknown): boolean {
+  if (kind === 'bool') return value === false;
+  if (kind === 'string') return value === '';
+  if (kind === 'bytes') return (value as Uint8Array).byteLength === 0;
+  return value === 0;
+}
+
+function writeMessage(plan: TypePlan, obj: Record<string, unknown>, writer: protobuf.Writer): void {
+  const fields = plan.fields;
+  for (let i = 0; i < fields.length; i++) {
+    const f = fields[i];
+    const val = obj[f.name];
+    if (val === undefined || val === null) continue;
+
+    if (f.map) {
+      const rec = val as Record<string, unknown>;
+      const keyKind = f.mapKeyKind!;
+      const valKind = f.mapValKind!;
+      const keyTag = (1 << 3) | WIRE_TYPE[keyKind];
+      const valTag = (2 << 3) | WIRE_TYPE[valKind];
+      const keys = Object.keys(rec);
+      for (let k = 0; k < keys.length; k++) {
+        const rawKey = keys[k];
+        const v = rec[rawKey];
+        if (v === undefined || v === null) continue;
+        writer.uint32(f.tag).fork();
+        const keyVal = keyKind === 'string' ? rawKey : Number(rawKey);
+        if (!isZeroDefault(keyKind, keyVal)) {
+          writer.uint32(keyTag);
+          writeScalar(writer, keyKind, keyVal);
+        }
+        if (!isZeroDefault(valKind, v)) {
+          writer.uint32(valTag);
+          writeScalar(writer, valKind, v);
+        }
+        writer.ldelim();
+      }
+      continue;
+    }
+
+    if (f.repeated) {
+      const arr = val as unknown[];
+      const len = arr.length;
+      if (len === 0) continue;
+      if (f.packed) {
+        writer.uint32(f.packedTag).fork();
+        const kind = f.kind as ScalarKind;
+        for (let j = 0; j < len; j++) writeScalar(writer, kind, arr[j]);
+        writer.ldelim();
+      } else if (f.kind === 'message') {
+        const sub = f.subPlan!;
+        for (let j = 0; j < len; j++) {
+          const item = arr[j];
+          if (item !== undefined && item !== null) {
+            writer.uint32(f.tag).fork();
+            writeMessage(sub, item as Record<string, unknown>, writer);
+            writer.ldelim();
+          }
+        }
+      } else {
+        const kind = f.kind as ScalarKind;
+        for (let j = 0; j < len; j++) {
+          writer.uint32(f.tag);
+          writeScalar(writer, kind, arr[j]);
+        }
+      }
+      continue;
+    }
+
+    if (f.kind === 'message') {
+      writer.uint32(f.tag).fork();
+      writeMessage(f.subPlan!, val as Record<string, unknown>, writer);
+      writer.ldelim();
+      continue;
+    }
+
+    if (!f.keepZero && isZeroDefault(f.kind, val)) continue;
+    writer.uint32(f.tag);
+    writeScalar(writer, f.kind, val);
+  }
 }
 
 const DECODE_TO_OBJECT_OPTIONS: protobuf.IConversionOptions = {
@@ -100,69 +296,18 @@ export function getEnvelopePayloadKind(envelope: NetEnvelopePayload): NetEnvelop
   return undefined;
 }
 
-// MatchTick decoders restore scalar defaults. Preserve optional presence and round/arena metadata.
-const KEEP_TICK_ZERO = new Set([
-  'firstDamage', 'firstShot', 'dartWindowSeconds', 'minimumBaseHp', 'customCoolingRate', 'outpostStoppedAt',
-  'format', 'currentRound', 'totalRounds',
-]);
-
 /**
- * Prepares a payload clone for protobufjs `verify`/`create`:
- * - Strips synthetic `_fieldName` proto3-optional oneof discriminator properties left by `decodeEnvelope`.
- * - Bridges `rfidMask1`/`rfidMask2` onto protobufjs descriptor names `rfidMask_1`/`rfidMask_2`.
- */
-function sanitizePayloadForEncode(value: unknown, inTick = false): unknown {
-  if (value === null || value === undefined || typeof value !== 'object') {
-    return value;
-  }
-  if (value instanceof Uint8Array) {
-    return value;
-  }
-  if (Array.isArray(value)) {
-    return value.map((item) => sanitizePayloadForEncode(item, inTick));
-  }
-
-  const src = value as Record<string, unknown>;
-  const out: Record<string, unknown> = {};
-  for (const [key, val] of Object.entries(src)) {
-    if (val === undefined) continue;
-    // Skip protobufjs oneof wrapper / proto3_optional synthetic fields (`_fieldName` or `payload`)
-    if (key === 'payload' || key.startsWith('_')) continue;
-    if (inTick && (val === 0 || val === false) && !KEEP_TICK_ZERO.has(key)) continue;
-    if (key === 'rfidMask1') {
-      if (src.rfidMask_1 === undefined) {
-        out.rfidMask_1 = val;
-      }
-      continue;
-    }
-    if (key === 'rfidMask2') {
-      if (src.rfidMask_2 === undefined) {
-        out.rfidMask_2 = val;
-      }
-      continue;
-    }
-    out[key] = sanitizePayloadForEncode(val, inTick || key === 'matchTick');
-  }
-  return out;
-}
-
-/**
- * Encodes a strongly-typed `simmaster.NetEnvelope` payload to Proto3 wire bytes.
+ * Encodes a strongly-typed `simmaster.NetEnvelope` payload directly to Proto3 wire bytes
+ * without recursive deep cloning, production schema reflection `verify()`, or redundant `.slice()`.
+ * Non-optional Proto3 zero/false/empty defaults are omitted uniformly across all message types.
  */
 export function encodeEnvelope(payload: NetEnvelopePayload): Uint8Array {
   if (payload.join && !validateAppVersion(payload.join.appVersion)) {
     throw new ProtoVersionMismatchError(payload.join.appVersion);
   }
-  const netEnvelopeType = getNetEnvelopeType();
-  const wirePayload = sanitizePayloadForEncode(payload) as Record<string, unknown>;
-  const verifyErr = netEnvelopeType.verify(wirePayload);
-  if (verifyErr) {
-    throw new ProtoCodecError(`Invalid NetEnvelope payload: ${verifyErr}`);
-  }
-
-  const msg = netEnvelopeType.create(wirePayload);
-  const encoded = netEnvelopeType.encode(msg).finish();
-  return new Uint8Array(encoded.buffer, encoded.byteOffset, encoded.byteLength).slice();
+  const writer = new protobuf.Writer();
+  writeMessage(getEnvelopePlan(), payload as Record<string, unknown>, writer);
+  return writer.finish();
 }
 
 /**
@@ -175,7 +320,7 @@ export function decodeEnvelope(bytes: Uint8Array | ArrayBuffer): DecodedNetEnvel
   }
   if (view.byteLength > MAX_ENVELOPE_BYTES) {
     throw new ProtoCodecError(
-      `NetEnvelope buffer exceeds maximum allowed size (${view.byteLength} > ${MAX_ENVELOPE_BYTES} bytes)`
+      `NetEnvelope buffer exceeds maximum allowed size (${view.byteLength} > ${MAX_ENVELOPE_BYTES} bytes)`,
     );
   }
   try {
@@ -186,99 +331,104 @@ export function decodeEnvelope(bytes: Uint8Array | ArrayBuffer): DecodedNetEnvel
     return obj;
   } catch (err) {
     throw new ProtoCodecError(
-      `Failed to decode NetEnvelope: ${err instanceof Error ? err.message : String(err)}`
+      `Failed to decode NetEnvelope: ${err instanceof Error ? err.message : String(err)}`,
     );
   }
 }
 
-function normalizeDecodedLobbyRules(rules: LobbyRulesStateMsg): void {
-  if (rules.allowExtraCameras === undefined) rules.allowExtraCameras = false;
-  if (rules.allowManualSentryControl === undefined) rules.allowManualSentryControl = false;
-  if (rules.allowDirectControl === undefined) rules.allowDirectControl = false;
-  if (rules.allowRobotUpright === undefined) rules.allowRobotUpright = false;
-  if (rules.allowDebugMode === undefined) rules.allowDebugMode = false;
-  if (rules.minimapVisibility === undefined) rules.minimapVisibility = 0;
-  if (rules.allowOverheadHealthBars === undefined) rules.allowOverheadHealthBars = false;
-  if (rules.showEnemyInfo === undefined) rules.showEnemyInfo = false;
-  if (rules.allowReturnToSpawn === undefined) rules.allowReturnToSpawn = false;
-}
-
-function normalizeDecodedRoomMeta(meta: RoomMetaMsg): void {
-  if (meta.revision === undefined) meta.revision = 0;
-  if (meta.hasPassword === undefined) meta.hasPassword = false;
-  if (meta.acceptsNewConnections === undefined) meta.acceptsNewConnections = false;
-  if (meta.broadcastInLobby === undefined) meta.broadcastInLobby = false;
-  if (meta.bgmEpochUnixMs === undefined) meta.bgmEpochUnixMs = 0;
-  if (meta.rules) {
-    normalizeDecodedLobbyRules(meta.rules);
-  }
-  if (meta.members) {
-    for (const m of meta.members) {
-      if (!isNatType(m.natType)) m.natType = 'unknown';
-      if (m.role === undefined) m.role = 0;
-      if (m.robotId === undefined) m.robotId = 0;
-      if (m.isReady === undefined) m.isReady = false;
-      if (m.joinSeq === undefined) m.joinSeq = 0;
-      if (m.isAdmin === undefined) m.isAdmin = false;
-      if (m.isOnline === undefined) m.isOnline = false;
+/** Descriptor-driven Proto3 scalar default backfill for decoded messages (`defaults: false`). */
+function fillMessageDefaults(plan: TypePlan, obj: Record<string, unknown>): void {
+  const fields = plan.fields;
+  for (let i = 0; i < fields.length; i++) {
+    const f = fields[i];
+    const val = obj[f.name];
+    if (val === undefined) {
+      if (f.defaultScalar !== undefined) obj[f.name] = f.defaultScalar;
+      continue;
     }
-  }
-}
-
-/**
- * Normalizes decoded `bytes` fields to plain `Uint8Array`, backfills Proto3 zero/false defaults
- * stripped on the wire (`defaults: false`), and bridges `rfidMask_1`/`rfidMask_2`
- * to canonical camelCase `rfidMask1`/`rfidMask2` across Node and Browser runtimes.
- */
-function normalizeDecodedEnvelope(env: DecodedNetEnvelope): void {
-  const toPlainU8 = (v: Uint8Array | undefined): Uint8Array | undefined => {
-    if (!v) return v;
-    return v.constructor === Uint8Array
-      ? v
-      : new Uint8Array(v.buffer, v.byteOffset, v.byteLength).slice();
-  };
-
-  if (env.welcome?.roomMeta) normalizeDecodedRoomMeta(env.welcome.roomMeta);
-  if (env.welcome?.matchTick) normalizeDecodedMatchTick(env.welcome.matchTick);
-  if (env.join) env.join.pwdHash ??= '';
-  if (env.joinRejected) {
-    if (env.joinRejected.code === undefined) env.joinRejected.code = 0;
-  }
-  if (env.seatRejected) {
-    if (env.seatRejected.robotId === undefined) env.seatRejected.robotId = 0;
-    if (env.seatRejected.code === undefined) env.seatRejected.code = 0;
-  }
-  if (env.membershipEnded) {
-    if (env.membershipEnded.code === undefined) env.membershipEnded.code = 0;
-  }
-  if (env.roomCommand) {
-    if (env.roomCommand.kind === undefined) env.roomCommand.kind = 0;
-    if (env.roomCommand.value === undefined) env.roomCommand.value = 0;
-    if (env.roomCommand.flag === undefined) env.roomCommand.flag = false;
-  }
-  if (env.roomMeta) {
-    normalizeDecodedRoomMeta(env.roomMeta);
-  }
-  if (env.updateConfig?.rules) {
-    normalizeDecodedLobbyRules(env.updateConfig.rules);
-  }
-  if (env.clientFrame?.packedRobot) {
-    env.clientFrame.packedRobot = toPlainU8(env.clientFrame.packedRobot);
-  }
-  if (env.clientFrame?.packedJoints) {
-    env.clientFrame.packedJoints = toPlainU8(env.clientFrame.packedJoints);
-  }
-  if (env.worldFrame?.packedRobots) {
-    env.worldFrame.packedRobots = toPlainU8(env.worldFrame.packedRobots);
-  }
-  if (env.worldFrame?.joints) {
-    for (const jf of env.worldFrame.joints) {
-      if (jf?.packedAngles) {
-        jf.packedAngles = toPlainU8(jf.packedAngles);
+    if (f.kind === 'message' && f.subPlan && !f.map) {
+      if (f.repeated) {
+        const arr = val as Array<Record<string, unknown>>;
+        for (let j = 0; j < arr.length; j++) {
+          if (arr[j]) fillMessageDefaults(f.subPlan, arr[j]);
+        }
+      } else {
+        fillMessageDefaults(f.subPlan, val as Record<string, unknown>);
       }
     }
   }
-  if (env.matchTick) {
-    normalizeDecodedMatchTick(env.matchTick);
+}
+
+const subPlanByEnvelopeField = new Map<string, TypePlan>();
+function getEnvelopeSubPlan(fieldName: string): TypePlan {
+  let sub = subPlanByEnvelopeField.get(fieldName);
+  if (!sub) {
+    const field = getEnvelopePlan().fields.find((f) => f.name === fieldName);
+    sub = field!.subPlan!;
+    subPlanByEnvelopeField.set(fieldName, sub);
   }
+  return sub;
+}
+
+function normalizeDecodedMatchTick(tick: MatchTickMsg): void {
+  // Preserve explicit legacy `customOverride: true` without explicit mask before filling defaults.
+  if (tick.robots) {
+    for (const robot of tick.robots) {
+      if (robot.customOverride && robot.customOverrideMask === undefined) {
+        robot.customOverrideMask = 0x0f;
+      }
+    }
+  }
+  fillMessageDefaults(getEnvelopeSubPlan('matchTick'), tick as Record<string, unknown>);
+  if (tick.red?.armor && tick.red.armor.hits === undefined) tick.red.armor.hits = [];
+  if (tick.blue?.armor && tick.blue.armor.hits === undefined) tick.blue.armor.hits = [];
+  // A wire-decoded MatchTick carrying `robots` is an authoritative snapshot whose empty
+  // `robotBuffs` must explicitly clear stale Guest buffs.
+  if (tick.robots && tick.robotBuffs === undefined) {
+    tick.robotBuffs = [];
+  }
+}
+
+function normalizeDecodedRoomMeta(meta: RoomMetaMsg): void {
+  fillMessageDefaults(getEnvelopeSubPlan('roomMeta'), meta as Record<string, unknown>);
+  if (meta.members) {
+    for (const m of meta.members) {
+      if (!isNatType(m.natType)) m.natType = 'unknown';
+    }
+  }
+}
+
+function toPlainU8(v: Uint8Array | undefined): Uint8Array | undefined {
+  if (!v) return v;
+  return v.constructor === Uint8Array
+    ? v
+    : new Uint8Array(v.buffer, v.byteOffset, v.byteLength).slice();
+}
+
+function normalizeDecodedEnvelope(env: DecodedNetEnvelope): void {
+  if (env.welcome?.roomMeta) normalizeDecodedRoomMeta(env.welcome.roomMeta);
+  if (env.welcome?.matchTick) normalizeDecodedMatchTick(env.welcome.matchTick);
+  if (env.join) env.join.pwdHash ??= '';
+  if (env.joinRejected) fillMessageDefaults(getEnvelopeSubPlan('joinRejected'), env.joinRejected as Record<string, unknown>);
+  if (env.seatRejected) fillMessageDefaults(getEnvelopeSubPlan('seatRejected'), env.seatRejected as Record<string, unknown>);
+  if (env.membershipEnded) fillMessageDefaults(getEnvelopeSubPlan('membershipEnded'), env.membershipEnded as Record<string, unknown>);
+  if (env.roomCommand) fillMessageDefaults(getEnvelopeSubPlan('roomCommand'), env.roomCommand as Record<string, unknown>);
+  if (env.roomMeta) normalizeDecodedRoomMeta(env.roomMeta);
+  if (env.updateConfig?.rules) {
+    const rulesPlan = compileTypePlan(getProtoRoot().lookupType('simmaster.LobbyRulesState'));
+    fillMessageDefaults(rulesPlan, env.updateConfig.rules as Record<string, unknown>);
+  }
+  if (env.clientFrame) {
+    if (env.clientFrame.packedRobot) env.clientFrame.packedRobot = toPlainU8(env.clientFrame.packedRobot);
+    if (env.clientFrame.packedJoints) env.clientFrame.packedJoints = toPlainU8(env.clientFrame.packedJoints);
+  }
+  if (env.worldFrame) {
+    if (env.worldFrame.packedRobots) env.worldFrame.packedRobots = toPlainU8(env.worldFrame.packedRobots);
+    if (env.worldFrame.joints) {
+      for (const jf of env.worldFrame.joints) {
+        if (jf?.packedAngles) jf.packedAngles = toPlainU8(jf.packedAngles);
+      }
+    }
+  }
+  if (env.matchTick) normalizeDecodedMatchTick(env.matchTick);
 }

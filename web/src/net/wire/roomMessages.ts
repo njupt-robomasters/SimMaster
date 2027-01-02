@@ -87,7 +87,18 @@ export interface LobbyRulesStateMsg {
   minimapVisibility?: number;
   allowOverheadHealthBars?: boolean;
   showEnemyInfo?: boolean;
-  allowReturnToSpawn?: boolean;
+}
+
+export interface ParticipantNoticeMsg {
+  uid: string;
+  displayName: string;
+  robotId: number;
+  profileId: string;
+  joinSeq: number;
+  kind: 'lost' | 'restored';
+  roomCode: string;
+  authorityEpoch: number;
+  serial: number;
 }
 
 export interface RoomMetaMsg {

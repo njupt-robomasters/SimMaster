@@ -76,7 +76,14 @@ export class RoomGameActions {
     if (this.mp.isMutationFrozen() || !isValidRobotSeatForArena(this.session.getArenaId(), robotId)) return;
     const member = snap.members.find(m => m.isOnline && m.role === 0 && m.robotId === robotId);
     if (snap.isHost && member && member.uid !== snap.hostUid) {
-      this.mp.sendEnvelope({ refereeCmd: { action: RefereeWireAction.UprightRobot, targetId: robotId } }, member.uid);
+      this.mp.sendEnvelope({
+        refereeCmd: {
+          action: RefereeWireAction.UprightRobot,
+          targetId: robotId,
+          mapId: arenaIdToWireMapId(snap.arenaId),
+          resetSequence: this.controlSequence(),
+        },
+      }, member.uid);
       return;
     }
     const self = !this.session.isSpectatorMode() && this.session.getLocalRobotId() === robotId;
@@ -89,6 +96,8 @@ export class RoomGameActions {
     const snap = this.mp.getSnapshot();
     const sender = snap.members.find((m) => m.uid === senderPeerId && m.isVerifiedIdentity);
     if (!sender?.isOnline || snap.arenaId !== this.session.getArenaId()) return;
+    if ((cmd.mapId ?? 0) !== arenaIdToWireMapId(snap.arenaId) ||
+        (cmd.resetSequence ?? 0) !== this.controlSequence()) return;
     if (!snap.isHost) {
       if (sender.uid === snap.hostUid && cmd.action === RefereeWireAction.UprightRobot && cmd.targetId) {
         this.uprightRobot(cmd.targetId);
@@ -127,7 +136,13 @@ export class RoomGameActions {
   receivePlayerAction(senderPeerId: string, req: PlayerActionReqMsg): void {
     const snap = this.mp.getSnapshot();
     const sender = snap.members.find((m) => m.uid === senderPeerId && m.isVerifiedIdentity);
-    if (!sender) return;
+    if (!sender?.isOnline || snap.arenaId !== this.session.getArenaId()) return;
+
+    const expectedMapId = arenaIdToWireMapId(snap.arenaId);
+    const expectedResetSeq = this.controlSequence();
+    if (req.action !== PlayerActionType.CHASSIS_OVERPOWER) {
+      if ((req.mapId ?? 0) !== expectedMapId || (req.resetSequence ?? 0) !== expectedResetSeq) return;
+    }
 
     const isPrivileged = Boolean(sender.isAdmin || sender.uid === snap.hostUid);
     const robotId = typeof req.robotId === 'number' && req.robotId > 0 ? req.robotId : sender.robotId;
@@ -142,6 +157,7 @@ export class RoomGameActions {
     let respawned = false;
     switch (req.action) {
       case PlayerActionType.BUY_AMMO:
+        if (req.amount !== undefined && (!Number.isInteger(req.amount) || req.amount <= 0 || req.amount > 10_000)) return;
         ref.buyAmmo(robotId, { amount: req.amount });
         break;
       case PlayerActionType.BUY_HP:
@@ -165,6 +181,7 @@ export class RoomGameActions {
         );
         break;
       case PlayerActionType.REMOTE_AMMO:
+        if (req.amount !== undefined && (!Number.isInteger(req.amount) || req.amount <= 0 || req.amount > 10_000)) return;
         ref.buyAmmo(robotId, { remote: true, amount: req.amount });
         break;
       case PlayerActionType.TRIGGER_POWER_RUNE:
@@ -175,15 +192,13 @@ export class RoomGameActions {
         break;
       case PlayerActionType.CHASSIS_OVERPOWER:
         if (!sender.isOnline || sender.role !== 0 || sender.robotId !== robotId || !req.overpower ||
-            (req.overpower.mapId ?? 0) !== arenaIdToWireMapId(this.session.getArenaId()) ||
-            (req.overpower.resetSequence ?? 0) !== this.controlSequence()) return;
+            (req.overpower.mapId ?? 0) !== expectedMapId ||
+            (req.overpower.resetSequence ?? 0) !== expectedResetSeq) return;
         if (!ref.applyChassisOverpower(robotId)) return;
         break;
       case PlayerActionType.SENTRY_COMMAND:
         if (!snap.isHost || !sender.isOnline || sender.role !== 0 || sender.robotId !== req.robotId ||
-            snap.arenaId !== this.session.getArenaId() || !isSentryCommand(robotId, req.amount ?? 0) ||
-            (req.mapId ?? 0) !== arenaIdToWireMapId(snap.arenaId) ||
-            (req.resetSequence ?? 0) !== this.controlSequence()) return;
+            !isSentryCommand(robotId, req.amount ?? 0)) return;
         this.executeSentry(robotId, req.amount ?? 0);
         return;
       default:

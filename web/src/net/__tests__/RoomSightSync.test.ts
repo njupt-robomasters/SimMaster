@@ -176,10 +176,18 @@ describe('SightState 0x0301', () => {
 
     const late = await peer('late', 0);
     late.session.setObservedRobotId(103);
-    advance(510);
-    pilot.pump();
     await flushBus();
     expect(late.sight()).toEqual([graphic]);
+    // Static UI graphics must NOT be retransmitted on a timer over 5 seconds.
+    const lateFrames: SightStateMsg[] = [];
+    late.mp.onEnvelope((_sender, _channel, env) => { if (env.sightState) lateFrames.push(env.sightState); });
+    for (let i = 0; i < 10; i++) {
+      advance(500);
+      pilot.pump();
+      host.pump();
+    }
+    await flushBus();
+    expect(lateFrames).toEqual([]);
     pilot.session.clearMcuCustomUiGraphics();
     pilot.pump();
     await flushBus();
@@ -195,7 +203,7 @@ describe('SightState 0x0301', () => {
     expect(spectator.sight()).toEqual([]);
   });
 
-  it('checks the sender, channel, room, seat and epoch, assigns joinSeq, and retires stale overlays', async () => {
+  it('checks the sender, channel, room, seat and epoch, assigns joinSeq, keeps static overlays without blind timeout, and clears on departure', async () => {
     const { host, pilot, peer, bus, advance } = await setup(0);
     const viewer = await peer('viewer', 0);
     viewer.session.setObservedRobotId(103);
@@ -223,9 +231,16 @@ describe('SightState 0x0301', () => {
     expect(received).toHaveLength(1);
     expect(received[0].joinSeq).toBe(room.members.find((m) => m.uid === pilot.uid)!.joinSeq);
     expect(received[0].joinSeq).not.toBe(999);
-    advance(2100);
+    // Change-driven overlays persist while the pilot remains online in the seat (no blind 2 s expiry).
+    advance(5000);
     viewer.pump();
     host.pump();
+    expect(viewer.sight()).toEqual([graphic]);
+    expect(host.sight()).toEqual([graphic]);
+    expect(received).toHaveLength(1);
+    // Leaving clears both host and viewer overlays immediately.
+    await pilot.mp.leaveRoom();
+    await flushBus();
     expect(viewer.sight()).toEqual([]);
     expect(host.sight()).toEqual([]);
   });

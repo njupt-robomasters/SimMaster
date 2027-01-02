@@ -109,7 +109,18 @@ describe('P1-16 local armor feedback is independent of authoritative settlement'
           );
           // The occupied spawn point grants 50% base defense on each side.
           expect(ref.getRobotSnapshot(victim)!.hp).toBe(before - 10);
-          expect(bus.sentWire.slice(sentBefore).filter(m => m.ch === 2 && m.from === receiver.uid && m.to === sender.uid)).toEqual([]);
+          // When the host settles a mirrored hit locally, it broadcasts HitReport to all peers
+          // including the shooter (so missed-prediction shooters receive authoritative hit confirmation,
+          // deduplicated idempotently); all other paths must not echo back to sender.
+          const sentBack = bus.sentWire.slice(sentBefore).filter(m => m.ch === 2 && m.from === receiver.uid && m.to === sender.uid);
+          if (role === 'host' && first === 'mirror') {
+            expect(sentBack).toHaveLength(1);
+            expect(decodeEnvelope(sentBack[0].bytes).hitReport).toMatchObject({
+              shotId: hitReport.shotId, attackerId: hitReport.attackerId, victimId: victim,
+            });
+          } else {
+            expect(sentBack).toEqual([]);
+          }
         } finally { monitor.dispose(); }
       },
     );

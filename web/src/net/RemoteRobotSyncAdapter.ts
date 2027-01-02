@@ -9,7 +9,7 @@ import {
 } from './ProtoCodec';
 import {
   DEFAULT_JOINT_INTERVAL_MS, DEFAULT_STALE_THRESHOLD_MS, MAX_JOINT_ANGLES_PER_ROBOT, MAX_JOINT_INTERVAL_MS,
-  MAX_ORES_PER_WORLD_FRAME, MAX_REMOTE_EXTRAPOLATION_MS, MAX_ROBOTS_PER_WORLD_FRAME, MIN_JOINT_INTERVAL_MS,
+  MAX_REMOTE_EXTRAPOLATION_MS, MAX_ROBOTS_PER_WORLD_FRAME, MIN_JOINT_INTERVAL_MS,
   PACKED_JOINT_BYTES, POSE_GAP_MS, advanceTrackPose, applyWorldYawJoints, clearTrackJointVelocities,
   createTrackState, decodeJointArrayWithSpec, decodePackedJointAngles, decodePackedJointsWithSpec,
   encodeJointArrayWithSpec, encodePackedJointAngles, encodePackedJointsWithSpec, formatTrackPose,
@@ -21,7 +21,7 @@ import {
 } from './remotePosePacking';
 
 export {
-  MAX_JOINT_ANGLES_PER_ROBOT, MAX_ORES_PER_WORLD_FRAME, MAX_REMOTE_EXTRAPOLATION_MS, MAX_ROBOTS_PER_WORLD_FRAME,
+  MAX_JOINT_ANGLES_PER_ROBOT, MAX_REMOTE_EXTRAPOLATION_MS, MAX_ROBOTS_PER_WORLD_FRAME,
   PACKED_JOINT_BYTES, PACKED_ROBOT_POSE_BYTES, decodePackedJointAngles, decodePackedRobotPose,
   decodePackedRobotPoseList, encodePackedJointAngles, encodePackedRobotPose, encodePackedRobotPoseList,
 };
@@ -66,7 +66,7 @@ export class RemoteRobotSyncAdapter {
     this.maxExtrapolationMs = clamp(options.maxExtrapolationMs ?? MAX_REMOTE_EXTRAPOLATION_MS, 0, MAX_REMOTE_EXTRAPOLATION_MS);
     this.staleThresholdMs = Math.max(DEFAULT_STALE_THRESHOLD_MS / 4, options.staleThresholdMs ?? DEFAULT_STALE_THRESHOLD_MS);
     this.resolveProfileId = options.resolveProfileId;
-    this.nowFn = options.nowFn ?? (() => Date.now());
+    this.nowFn = options.nowFn ?? (() => performance.now());
 
     const registry = options.manifestRegistry ?? new RobotManifestRegistry();
     const profileIds = registry.listProfileIds();
@@ -99,15 +99,7 @@ export class RemoteRobotSyncAdapter {
   }
 
   getLatestWorldMeta(): WorldFrameMetaState | null {
-    if (!this.latestWorldMeta) return null;
-    return {
-      ...this.latestWorldMeta,
-      ores: this.latestWorldMeta.ores.map((o) => ({
-        ...o,
-        position: o.position ? { ...o.position } : undefined,
-        orientation: o.orientation ? { ...o.orientation } : undefined,
-      })),
-    };
+    return this.latestWorldMeta ? { ...this.latestWorldMeta } : null;
   }
 
   setMotionConstraint(constrain?: RemoteMotionConstraint): void {
@@ -274,7 +266,6 @@ export class RemoteRobotSyncAdapter {
       mapId: options.mapId ?? this.latestWorldMeta?.mapId,
       manualOverrideMask: options.manualOverrideMask ?? this.latestWorldMeta?.manualOverrideMask,
       baseOpenMask: options.baseOpenMask ?? this.latestWorldMeta?.baseOpenMask,
-      ores: this.latestWorldMeta?.ores,
       robots,
       includeJoints: options.includeJoints ?? true,
     });
@@ -323,7 +314,6 @@ export class RemoteRobotSyncAdapter {
       mapId: world.mapId ?? 0,
       manualOverrideMask: world.manualOverrideMask ?? 0,
       baseOpenMask: world.baseOpenMask ?? 0,
-      ores: world.ores ? world.ores.map((o) => ({ ...o })) : [],
       receivedAtMs: localReceiveMs,
       peerId,
     };

@@ -313,10 +313,19 @@ export class EngineState {
 
   private applyMcuHilPose(pose: McuHilPosePayload | null | undefined): void {
     if (!pose || typeof pose !== 'object') return;
-    // Ignore poses delayed across seat or vehicle changes.
+    if (pose.running === false) return;
+    // Reject poses delayed across HIL stop, backend switch startup, or seat/vehicle changes.
     const active = this.snapshot.mcuHilStatus;
-    if (active?.running && (active.arenaId !== pose.arenaId || active.profileId !== pose.profileId ||
-        active.robotId !== pose.robotId || (pose.backend && active.backend !== pose.backend))) return;
+    if (active && (
+      !active.running ||
+      active.phase === 'starting' ||
+      active.arenaId !== pose.arenaId ||
+      active.profileId !== pose.profileId ||
+      active.robotId !== pose.robotId ||
+      (pose.backend && active.backend !== pose.backend)
+    )) {
+      return;
+    }
     this.latestMcuHilPose = pose;
     if (Array.isArray(pose.boards)) {
       this.snapshot = { ...this.snapshot, mcuBoards: pose.boards };

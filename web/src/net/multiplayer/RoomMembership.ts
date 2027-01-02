@@ -47,14 +47,22 @@ export function configurationPatch(s: MultiplayerSnapshot, cfg: UpdateConfigMsg,
   const changed = arenaId !== s.arenaId;
   const allowJoin = (!sender && cfg.acceptsNewConnections !== undefined) ? cfg.acceptsNewConnections : s.allowJoin;
   const publicVisible = allowJoin && (!sender ? cfg.broadcastInLobby ?? s.publicVisible : s.publicVisible);
-  const defaults = changed ? getDefaultLobbyRulesForMode(arenaId, !!s.roomCode) : s.rules;
-  const rules = sanitizeLobbyRules(cfg.rules ?? {}, defaults);
-  const members = s.members.map(m => m.robotId && ((!rules.allowDirectControl && !m.hasLocalEngine) ||
+  const rules = cfg.rules
+    ? sanitizeLobbyRules(cfg.rules, changed ? getDefaultLobbyRulesForMode(arenaId, !!s.roomCode) : s.rules)
+    : changed
+      ? getDefaultLobbyRulesForMode(arenaId, !!s.roomCode)
+      : s.rules;
+  const nextMembers = s.members.map(m => m.robotId && ((!rules.allowDirectControl && !m.hasLocalEngine) ||
     !isRobotSeatAvailableInArena(arenaId, m.robotId, rules)) ? { ...m, robotId: 0, role: 1, isReady: false } : m);
+  const members = nextMembers.some((m, i) => m !== s.members[i]) ? nextMembers : s.members;
+  const venueId = isValidVenueId(cfg.venueId) ? cfg.venueId : s.venueId;
+  const startingFormations = cfg.startingFormations
+    ? sanitizeStartingFormations(cfg.startingFormations, s.startingFormations)
+    : s.startingFormations;
   return {
-    members, rules, arenaId, venueId: isValidVenueId(cfg.venueId) ? cfg.venueId : s.venueId,
+    members, rules, arenaId, venueId,
     format: arenaIdToFormat(arenaId), arenaEpoch: s.arenaEpoch + Number(changed), allowJoin, publicVisible,
-    startingFormations: cfg.startingFormations ?? s.startingFormations, hasPassword,
+    startingFormations, hasPassword,
   };
 }
 
