@@ -3,7 +3,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
+const { spawn } = require('node:child_process');
 const electron = require('electron');
 const { app, BrowserWindow, ipcMain, session, shell } = electron;
 
@@ -66,12 +66,31 @@ app.commandLine.appendSwitch('disk-cache-dir', path.join(cacheDir, 'chromium'));
 
 const desktopLogger = createDesktopLogger({ logDir });
 
+for (const stream of [process.stdout, process.stderr]) {
+  if (stream && typeof stream.on === 'function') {
+    stream.on('error', (err) => {
+      if (err && (err.code === 'EPIPE' || err.code === 'ERR_STREAM_DESTROYED')) return;
+      throw err;
+    });
+  }
+}
+
+function safeStreamWrite(stream, line) {
+  if (!stream || typeof stream.write !== 'function') return;
+  if (stream.destroyed || stream.writable === false) return;
+  try {
+    stream.write(line);
+  } catch (err) {
+    if (!err || (err.code !== 'EPIPE' && err.code !== 'ERR_STREAM_DESTROYED')) throw err;
+  }
+}
+
 function appendLog(level, message) {
   const line = desktopLogger.append(level, message);
   if (String(level || '').trim().toUpperCase() === 'ERROR') {
-    process.stderr.write(line);
+    safeStreamWrite(process.stderr, line);
   } else {
-    process.stdout.write(line);
+    safeStreamWrite(process.stdout, line);
   }
 }
 
@@ -150,11 +169,29 @@ if (!hasInstanceLock) {
   process.env[LINUX_GPU_REEXEC_ENV] = '1';
   appendLog('INFO', 'Re-launching before Chromium GPU Zygote init for Linux GPU env ' + JSON.stringify(gpuEnv));
   if (cli.headless) {
-    const res = spawnSync(process.execPath, argv, {
+    if (typeof app.commandLine.removeSwitch === 'function') {
+      app.commandLine.removeSwitch('remote-debugging-port');
+      app.commandLine.removeSwitch('remote-debugging-pipe');
+      app.commandLine.removeSwitch('remote-debugging-address');
+    }
+    if (typeof app.disableHardwareAcceleration === 'function') {
+      app.disableHardwareAcceleration();
+    }
+    const child = spawn(process.execPath, argv, {
       env: process.env,
       stdio: 'inherit',
     });
-    app.exit(res.status ?? 1);
+    const forward = (sig) => {
+      if (child.exitCode === null && child.signalCode === null) {
+        try { child.kill(sig); } catch { /* Already exited */ }
+      }
+    };
+    process.on('SIGINT', () => forward('SIGINT'));
+    process.on('SIGTERM', () => forward('SIGTERM'));
+    child.on('error', () => app.exit(1));
+    child.on('exit', (code, signal) => {
+      app.exit(code ?? (signal ? 1 : 0));
+    });
   } else {
     relaunchLinuxProcess({
       execPath: process.execPath,
