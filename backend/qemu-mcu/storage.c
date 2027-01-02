@@ -179,10 +179,6 @@ bool sm_storage_load(unsigned action, const uint8_t *elf, size_t size, Error **e
     }
     g_autofree uint8_t *backup = g_memdup2(sm.flash_data, sm.flash_size);
     memcpy(sm.flash_data, dst, sm.flash_size);
-    if (memcmp(sm.flash_data, dst, sm.flash_size)) {
-        error_setg(errp, "Flash readback mismatch");
-        goto rollback;
-    }
     if (program && !install(elf_path, elf, size, errp)) {
         goto rollback;
     }
@@ -199,9 +195,14 @@ bool sm_storage_load(unsigned action, const uint8_t *elf, size_t size, Error **e
         if (!remove_file(nv_path, errp)) {
             goto rollback;
         }
+        sm_nor_close();
         if (!remove_file(spi_path, errp)) {
             if (nv) {
-                install(nv_path, (const uint8_t *)nv, n, &error_fatal);
+                Error *restore_err = NULL;
+                if (!install(nv_path, (const uint8_t *)nv, n, &restore_err)) {
+                    warn_report("SimMaster: %s", error_get_pretty(restore_err));
+                    error_free(restore_err);
+                }
             }
             goto rollback;
         }
@@ -219,9 +220,11 @@ rollback:
     return false;
 }
 
+static void flush_storage(bool durable);
+
 static void commit_writes(void *opaque)
 {
-    sm_storage_flush();
+    flush_storage(false);
 }
 
 /* Collect all writes in a quantum in one event, just ahead of the Wire
@@ -237,16 +240,20 @@ void sm_storage_changed(SmWriteback device)
     pending |= device;
 }
 
-void sm_storage_flush(void)
+static void flush_storage(bool durable)
 {
     unsigned changed_devices = pending;
-    if (!changed_devices) {
+    if (!changed_devices && !durable) {
         return;
     }
-    timer_del(writeback);
+    if (writeback) {
+        timer_del(writeback);
+    }
     pending = 0;
-    if (changed_devices & SM_SERIAL_FLASH) {
-        install(spi_path, sm_nor_bytes(), 8 * MiB, &error_fatal);
+    if ((changed_devices & SM_SERIAL_FLASH) || durable) {
+        if (!sm_nor_flush(durable)) {
+            pending |= SM_SERIAL_FLASH;
+        }
     }
     if (!(changed_devices & SM_INTERNAL_FLASH)) {
         return;
@@ -277,7 +284,17 @@ void sm_storage_flush(void)
             pos += length;
         }
     }
-    install(nv_path, out, pos, &error_fatal);
+    Error *err = NULL;
+    if (!install(nv_path, out, pos, &err)) {
+        warn_report("SimMaster: failed to persist %s: %s", nv_path, error_get_pretty(err));
+        error_free(err);
+        pending |= SM_INTERNAL_FLASH;
+    }
+}
+
+void sm_storage_flush(void)
+{
+    flush_storage(true);
 }
 
 static void flash_irq(SmDevice *d)
@@ -344,34 +361,36 @@ uint32_t sm_storage_read(SmDevice *d, uint32_t offset)
     return d->kind == SM_OCTOSPI ? sm_nor_read(d, offset) : REG(d, offset);
 }
 
-void sm_storage_write(SmDevice *d, uint32_t offset, uint32_t value)
+void sm_storage_write(SmDevice *d, uint32_t offset, uint32_t data, uint32_t mask)
 {
     if (d->kind == SM_OCTOSPI) {
-        sm_nor_write(d, offset, value);
+        sm_nor_write(d, offset, data, mask);
         return;
     }
     bool v2 = d->rev == 2;
     uint32_t ctrl = v2 ? 0x0c : 0x10;
     uint32_t lock = v2 ? 1 : 0x80000000;
+    uint32_t written = data & mask;
     if (offset == 4) {
-        if (unlocked_step && value == 0xcdef89ab) {
+        if (unlocked_step && written == 0xcdef89ab) {
             REG(d, ctrl) &= ~lock;
         }
-        unlocked_step = value == 0x45670123;
+        unlocked_step = written == 0x45670123;
         return;
     }
     if (offset == (v2 ? 0x14 : 0x0c)) {
-        REG(d, v2 ? 0x10 : 0x0c) &= ~value;
+        REG(d, v2 ? 0x10 : 0x0c) &= ~written;
         flash_irq(d);
         return;
     }
+    uint32_t value = sm_rmw(REG(d, offset), data, mask);
     if (offset == ctrl) {
         if (REG(d, ctrl) & lock) {
             return;
         }
         uint32_t start = v2 ? 0x80 : 0x10000;
         if (value & start) {
-            unsigned sector = (value >> (v2 ? 8 : 3)) & 0xf;
+            unsigned sector = (value >> (v2 ? 8 : 3)) & (v2 ? 0x7u : 0xfu);
             if ((value & (v2 ? 4 : 2)) && sector < image.n) {
                 unsigned first = image.boundary[sector];
                 unsigned bytes = image.boundary[sector + 1] - first;

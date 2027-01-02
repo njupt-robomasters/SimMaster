@@ -1,6 +1,5 @@
-#include "cli/entry.hpp"
+#include "cli/cli.hpp"
 #include "cli/launch.hpp"
-#include "cli/registration.hpp"
 #include "server/http.hpp"
 #include <csignal>
 

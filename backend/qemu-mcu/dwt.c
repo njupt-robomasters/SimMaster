@@ -51,12 +51,24 @@ static void restart(SmDevice *d, uint32_t value)
 
 static uint64_t demcr_read(void *opaque, hwaddr offset, unsigned size)
 {
+    MemoryRegion *nvic = &sm.arm->nvic.sysregmem;
+    uint64_t val = 0;
+    if (nvic->ops && nvic->ops->read_with_attrs &&
+        nvic->ops->read_with_attrs(nvic->opaque, 0xdfc + offset, &val, size,
+                                   MEMTXATTRS_UNSPECIFIED) == MEMTX_OK) {
+        return (val & ~TRCENA) | (dwt.demcr & TRCENA);
+    }
     return dwt.demcr;
 }
 
 static void demcr_write(void *opaque, hwaddr offset, uint64_t data, unsigned size)
 {
-    dwt.demcr = data;
+    MemoryRegion *nvic = &sm.arm->nvic.sysregmem;
+    if (nvic->ops && nvic->ops->write_with_attrs) {
+        nvic->ops->write_with_attrs(nvic->opaque, 0xdfc + offset, data, size,
+                                    MEMTXATTRS_UNSPECIFIED);
+    }
+    dwt.demcr = (uint32_t)data;
     restart(opaque, cycles_at(icount_get()));
 }
 

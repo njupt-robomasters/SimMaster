@@ -119,14 +119,15 @@ void aravis(Report &report) {
     auto viewer = aravisTool(report,"arv-viewer");
     if (viewer.empty()) throw std::runtime_error("请先安装 aravis-tools");
     bool gtk = gstPlugins(report);
-    string rank = "GST_PLUGIN_FEATURE_RANK=gtkglsink:NONE,glimagesink:NONE,xvimagesink:NONE";
+    string rank = "GST_PLUGIN_FEATURE_RANK=";
     auto env = [&](const string &key) {
         if (report.request.preview) return string{};
         auto value = report.probe({"printenv",key});
         return value ? trim(value.text) : string{};
     };
     auto previous = env("GST_PLUGIN_FEATURE_RANK");
-    if (!previous.empty()) rank += "," + previous;
+    if (!previous.empty()) rank += previous + ",";
+    rank += "gtkglsink:NONE,glimagesink:NONE,xvimagesink:NONE";
     Strings args{"env",rank};
     if (!gtk && !env("DISPLAY").empty() && env("GDK_BACKEND").empty()) args.push_back("GDK_BACKEND=x11");
     args.push_back(viewer);

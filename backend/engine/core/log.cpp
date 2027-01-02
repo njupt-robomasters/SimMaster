@@ -127,22 +127,43 @@ Log::Log(const fs::path &directory) : dir(directory) {
     write("BOOT", "SimMaster.Engine " ENGINE_VERSION " (PID=" + to_string(processId()) + ")");
 }
 void Log::rotate() {
-    std::vector<fs::directory_entry> files;
-    for (auto &item : fs::directory_iterator(dir)) {
-        auto name = utf8(item.path().filename());
-        if (item.is_regular_file() && !item.is_symlink() && name.starts_with("SimMasterEngine_") && name.ends_with(".log"))
-            files.push_back(item);
+    if (stream.is_open()) stream.close();
+    struct EngineLogFile {
+        fs::path path;
+        fs::file_time_type modified;
+        uintmax_t size;
+    };
+    std::vector<EngineLogFile> files;
+    std::error_code ec;
+    for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        const auto name = utf8(it->path().filename());
+        if (!name.starts_with("SimMasterEngine_") || !name.ends_with(".log")) continue;
+        std::error_code itemEc;
+        const auto status = it->symlink_status(itemEc);
+        if (itemEc || !fs::is_regular_file(status)) continue;
+        const auto modified = it->last_write_time(itemEc);
+        if (itemEc) continue;
+        const auto size = it->file_size(itemEc);
+        if (itemEc) continue;
+        files.push_back({it->path(), modified, size});
     }
-    std::sort(files.begin(), files.end(), [](auto &a, auto &b) { return a.last_write_time() > b.last_write_time(); });
+    std::sort(files.begin(), files.end(), [](const auto &a, const auto &b) {
+        if (a.modified != b.modified) return a.modified > b.modified;
+        return a.path > b.path;
+    });
     uintmax_t total = 0;
-    for (auto &item : files) {
-        total += item.file_size();
-        if ((maxBytes && total > maxBytes) || (retention && fs::file_time_type::clock::now() - item.last_write_time() > std::chrono::days(retention))) {
-            std::error_code ec;
-            fs::remove(item.path(), ec);
+    const auto now = fs::file_time_type::clock::now();
+    for (const auto &item : files) {
+        total += item.size;
+        if ((maxBytes && total > maxBytes) || (retention && now - item.modified > std::chrono::days(retention))) {
+            std::error_code rmEc;
+            fs::remove(item.path, rmEc);
         }
     }
     current = dir / ("SimMasterEngine_" + timestamp("%Y-%m-%d_%H-%M-%S") + ".log");
+    stream.open(current, std::ios::app | std::ios::binary);
+    std::error_code szEc;
+    currentBytes = fs::is_regular_file(current, szEc) ? static_cast<size_t>(fs::file_size(current, szEc)) : 0;
 }
 void Log::write(const string &section, const string &message, bool warning) {
     record(section, message, warning ? Severity::Warn : Severity::Info);
@@ -156,21 +177,32 @@ void Log::record(const string &section, const string &message, Severity severity
     std::lock_guard lock(mutex);
     if (severity != Severity::Error && (level == "Error" || (level == "Warn" && severity == Severity::Info))) return;
     const char *label = severity == Severity::Error ? " ERROR [" : severity == Severity::Warn ? " WARN  [" : " INFO  [";
-    auto line = forwarded ? message + "\n" : timestamp("%Y-%m-%d %H:%M:%S") + label + section + "] " + message + "\n";
-    recent[section == "MCU" ? "mcu" : section == "RENDER" ? "render" : "engine"].append(line);
-    std::error_code ec;
-    if (fs::file_size(current, ec) >= (2 << 20) && !ec) {
-        try { rotate(); }
-        catch (const fs::filesystem_error &) { ++writeErrors; }
+    string clean;
+    string_view body = message;
+    if (!forwarded && message.find_first_of("\r\n") != string::npos) {
+        clean = message;
+        for (char &c : clean) if (c == '\r' || c == '\n') c = ' ';
+        body = clean;
     }
-    std::ofstream file(current, std::ios::app | std::ios::binary);
-    file << line;
-    file.close();
-    if (!file) ++writeErrors;
+    auto line = forwarded ? string(body) + "\n" : timestamp("%Y-%m-%d %H:%M:%S") + label + section + "] " + string(body) + "\n";
+    recent[section == "MCU" ? "mcu" : section == "RENDER" ? "render" : "engine"].append(line);
+    if (currentBytes >= (2 << 20)) rotate();
+    if (!stream.is_open()) stream.open(current, std::ios::app | std::ios::binary);
+    stream.write(line.data(), static_cast<std::streamsize>(line.size()));
+    stream.flush();
+    if (!stream) {
+        ++writeErrors;
+        stream.clear();
+        stream.close();
+    } else {
+        currentBytes += line.size();
+    }
 }
 void Log::policy(const Json &p) {
     std::lock_guard lock(mutex);
-    level = field(p, "level", level);
+    const auto nextLevel = field(p, "level", level);
+    require(nextLevel == "Error" || nextLevel == "Warn" || nextLevel == "Info" || nextLevel == "Debug", "Invalid log level");
+    level = nextLevel;
     int requested = field(p, "maxTotalBytes", int(maxBytes));
     maxBytes = requested <= 0 ? 0 : std::clamp(requested, 1 << 20, 1024 << 20);
     retention = std::clamp(field(p, "retentionDays", retention), 0, 365);

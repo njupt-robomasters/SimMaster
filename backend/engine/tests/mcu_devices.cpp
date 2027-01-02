@@ -114,6 +114,95 @@ void devices(const fs::path &root) {
     capOut.clear();
     powerBus.prepare(ports, 12000, capOut);
     require(capOut.empty(), "Supercap emitted extra frame without another command");
+
+    // Capacitor timeout boundary: at age == timeoutMs, converter must disable cleanly
+    // in both energy exchange and telemetry (no off-by-one discrepancy).
+    {
+        const int capTimeoutMs = Driver(root, ecu.at("superCap")).spec().at("timeoutMs").get<int>();
+        require(capTimeoutMs > 1, "Invalid superCap timeoutMs");
+        PowerBus timeoutBus(root, ecu);
+        Supply p{};
+        Frames f;
+        std::vector<Motor> noMotors;
+        Tuning tuning{};
+        timeoutBus.prepare(p, 0, f);
+        Frame en{"gimbal.can1", 0, 0x61, false, 8, {1, 0x17, 0x70, 0, 0, 0, 0, 0}};
+        timeoutBus.receive(en);
+        Json descBefore = Json::object();
+        timeoutBus.describe(descBefore, tuning, p);
+        require(descBefore.at("capacitor").at("converterEnabled") == true &&
+                descBefore.at("capacitor").at("targetPowerW") == 60.0,
+                "Capacitor should be enabled right after command");
+        for (int ms = 0; ms < capTimeoutMs - 1; ++ms) {
+            f.clear();
+            timeoutBus.prepare(p, uint64_t(ms) * 1000, f);
+            timeoutBus.solve(tuning, p, noMotors);
+        }
+        Json descBeforeTimeout = Json::object();
+        timeoutBus.describe(descBeforeTimeout, tuning, p);
+        require(descBeforeTimeout.at("capacitor").at("converterEnabled") == true,
+                "Capacitor must remain active at age == timeoutMs - 1");
+        timeoutBus.prepare(p, uint64_t(capTimeoutMs - 1) * 1000, f);
+        timeoutBus.solve(tuning, p, noMotors);
+        Json descAtBoundary = Json::object();
+        timeoutBus.describe(descAtBoundary, tuning, p);
+        require(descAtBoundary.at("capacitor").at("converterEnabled") == false &&
+                descAtBoundary.at("capacitor").at("targetPowerW") == 0.0,
+                "Capacitor converter must turn off at age == timeoutMs");
+    }
+
+    // 65535 W real numeric power cap: clamp [1, 65535] W and execute real overpower settlement
+    // (NEVER treat >= 65535 W as unlimited/bypass).
+    {
+        Json noCapEcu = ecu;
+        noCapEcu.erase("superCap");
+        PowerBus capBus(root, noCapEcu);
+        Supply p{};
+        p.limit = 999999.0;
+        p.trip = true;
+        Frames f;
+        capBus.prepare(p, 0, f);
+        require(capBus.limit == Supply::maxPowerLimitW && p.limit == Supply::maxPowerLimitW,
+                "Power limit above 65535 W must clamp to 65535 W");
+        Json desc = Json::object();
+        capBus.describe(desc, Tuning{}, p);
+        require(desc.at("energy").at("limitEnabled") == true &&
+                desc.at("energy").at("limitW") == Supply::maxPowerLimitW,
+                "65535 W must report real numeric limitEnabled=true");
+        // Drive high chassis load exceeding 65535 W over one 100 ms settlement window to verify
+        // real buffer drain and overpower circuit-breaker trip.
+        std::vector<Motor> heavy;
+        Json big = ecu.at("actuators").at(0);
+        big["params"] = {{"id", 1}, {"maxTorqueNm", 5000.0}};
+        heavy.emplace_back(root, big);
+        heavy[0].supply = "chassis";
+        heavy[0].maxCurrent = 5000.0;
+        heavy[0].torqueConstant = 1.0;
+        heavy[0].resistance = 0.01; // I = 4000 A -> I^2 * R = 160 kW > 65.535 kW
+        heavy[0].speed = 0.0;
+        heavy[0].target = 4000.0;
+        heavy[0].powered = true;
+        Tuning tuning{};
+        tuning.resistance = 0.0;
+        double startBuf = capBus.buffer;
+        for (int ms = 0; ms < 100; ++ms) {
+            capBus.prepare(p, uint64_t(ms) * 1000, f);
+            capBus.solve(tuning, p, heavy);
+        }
+        require(capBus.buffer < startBuf && capBus.cut > 0,
+                "Exceeding 65535 W must drain real chassis energy buffer and trip breaker");
+
+        // Verify Referee downlink clamps chassisPowerLimitWatts to [1, 65535] W
+        // and keeps overpower trip armed at 65535 W in match play.
+        const std::atomic<bool> capture{false};
+        Referee ref({}, {{"type","uart"}, {"boardId","test"}, {"peripheral","USART1"}}, "rmuc2027_7v7", 3, capture);
+        ref.sync({{"stage", 4}, {"robots", {{{"robotId", 3}, {"chassisPowerLimitWatts", 65535}}}}});
+        require(ref.ports.limit == 65535.0 && ref.ports.trip, "Referee must preserve 65535 W cap with trip enabled");
+        ref.sync({{"stage", 4}, {"robots", {{{"robotId", 3}, {"chassisPowerLimitWatts", 200000}}}}});
+        require(ref.ports.limit == 65535.0 && ref.ports.trip, "Referee must clamp >65535 W to 65535 W");
+        ref.sync({{"stage", 4}, {"robots", {{{"robotId", 3}, {"chassisPowerLimitWatts", 0.25}}}}});
+        require(ref.ports.limit == 1.0, "Referee must clamp <1 W to 1 W");
+    }
     binding["params"] = {{"id", 42}};
     bool rejected = false;
     try { Driver invalid(root, binding); } catch (const std::invalid_argument &) { rejected = true; }

@@ -39,22 +39,29 @@ void World::syncProps(const Json &values) {
 }
 void World::syncRemote(const Json &values) {
     activeRemote = 0;
-    if (values.contains("robots")) for (auto &robot : values.at("robots")) {
+    if (values.contains("robots") && values.at("robots").is_array()) for (auto &robot : values.at("robots")) {
         if (size_t(activeRemote) >= proxies.size()) break;
-        if (field(robot, "robotId", 0) == robotId) continue;
+        if (!robot.is_object() || field(robot, "robotId", 0) == robotId || !robot.contains("position")) continue;
         auto position = vectorOf(robot.at("position"));
+        if (!std::isfinite(position[0]) || !std::isfinite(position[1]) || !std::isfinite(position[2])) continue;
         Quat q{1,0,0,0};
         if (robot.contains("orientation") && !robot.at("orientation").is_null()) {
             auto &a = robot.at("orientation");
-            if (a.is_array()) q = {a.at(3), a.at(0), a.at(1), a.at(2)};
-            else q = {a.at("w"), a.at("x"), a.at("y"), a.at("z")};
-            mju_normalize4(q.data());
+            Quat parsed = a.is_array() ? Quat{a.at(3), a.at(0), a.at(1), a.at(2)}
+                                       : Quat{a.at("w"), a.at("x"), a.at("y"), a.at("z")};
+            const double norm2 = parsed[0]*parsed[0] + parsed[1]*parsed[1] + parsed[2]*parsed[2] + parsed[3]*parsed[3];
+            if (std::isfinite(norm2) && norm2 > 1e-12) {
+                q = parsed;
+                mju_normalize4(q.data());
+            }
         }
         auto [mocap, g] = proxies.at(activeRemote++);
         mju_copy3(data->mocap_pos + mocap*3, position.data());
         mju_copy4(data->mocap_quat + mocap*4, q.data());
-        double radius = std::clamp(field(robot, "radiusM", .28), .12, .65);
-        double height = std::clamp(field(robot, "halfHeightM", .25), .08, .60);
+        double rawRadius = field(robot, "radiusM", .28);
+        double rawHeight = field(robot, "halfHeightM", .25);
+        double radius = std::clamp(std::isfinite(rawRadius) ? rawRadius : .28, .12, .65);
+        double height = std::clamp(std::isfinite(rawHeight) ? rawHeight : .25, .08, .60);
         model->geom_size[3*g] = radius; model->geom_size[3*g+1] = height;
         model->geom_aabb[6*g+3] = model->geom_aabb[6*g+4] = radius;
         model->geom_aabb[6*g+5] = height;

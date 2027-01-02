@@ -254,22 +254,24 @@ static void push_word(SmDevice *dev, unsigned ep, uint32_t val)
     }
 }
 
-void sm_usb_write(SmDevice *dev, uint32_t offset, uint32_t val)
+void sm_usb_write(SmDevice *dev, uint32_t offset, uint32_t data, uint32_t mask)
 {
     UsbState *s = dev->state;
+    uint32_t written = data & mask;
     if (offset >= FIFO) {
         unsigned ep = offset / FIFO - 1;
         if (ep <= s->last_ep) {
-            push_word(dev, ep, val);
+            push_word(dev, ep, written >> (8 * dev->byte_off));
         }
     } else if (offset == RESET_CTL) {
         return;
     } else if (offset == GINT) {
-        REG(GINT) &= ~val;
+        REG(GINT) &= ~written;
     } else if (offset >= DIEP && offset < 0xd00 && (offset & 31) == EPINT) {
-        set_epint(dev, offset, REG(offset) & ~(val & ~TXFE));
+        set_epint(dev, offset, REG(offset) & ~(written & ~TXFE));
     } else if (offset >= DIEP && offset < 0xd00 && !(offset & 31)) {
         unsigned ep = (offset - DIEP) / STRIDE; /* OUT occupies bits 16..31 */
+        uint32_t val = sm_rmw(REG(offset), data, mask);
         REG(offset) = val;
         if (val & EPDIS) {
             REG(offset) &= ~(EPENA | EPDIS);
@@ -292,6 +294,7 @@ void sm_usb_write(SmDevice *dev, uint32_t offset, uint32_t val)
             }
         }
     } else {
+        uint32_t val = sm_rmw(REG(offset), data, mask);
         REG(offset) = val;
         if (offset == DCTL && (val & 2)) {
             clear_transfers(dev);

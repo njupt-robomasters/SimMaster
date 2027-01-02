@@ -116,8 +116,9 @@ void linuxDesktop(const std::string &binary) {
         if (args.front() == "query") return other ? "other.desktop\n" : "org.simmaster.engine.desktop\r\n";
         return {};
     };
-    xdg::Registration entry(data, config, binary, command, write);
-    xdg::Registration moved(data, config, "/moved/SimMaster.Engine", command, write);
+    auto writer = [](const fs::path &p, std::string_view t) { write(p, t); };
+    xdg::Registration entry(data, config, binary, command, writer);
+    xdg::Registration moved(data, config, "/moved/SimMaster.Engine", command, writer);
     assert(!entry.active() && calls.empty());
     fail = true;
     rejected([&] { entry.install(); });
@@ -232,14 +233,15 @@ test('Engine desktop handlers run against an isolated profile and command stubs'
     env: { ...process.env, HOME: cwd, USERPROFILE: cwd, XDG_CONFIG_HOME: cwd, XDG_DATA_HOME: cwd },
   });
   await t.test('only canonical launch URLs are accepted', () => {
-    const valid = ['simmaster-engine://launch', 'simmaster-engine://launch/'];
+    const valid = ['simmaster-engine://launch', 'simmaster-engine://launch/',
+      'simmaster-engine://LAUNCH', 'SIMMASTER-ENGINE://Launch/'];
     const rejected = ['', 'https://simmaster.app/', 'simmaster://launch', 'simmaster-engine:///launch',
-      'simmaster-engine://LAUNCH', 'simmaster-engine://user@launch', 'simmaster-engine://launch:1',
+      'simmaster-engine://user@launch', 'simmaster-engine://launch:1',
       'simmaster-engine://launch//', 'simmaster-engine://launch?port=0', 'simmaster-engine://launch/#a',
       'simmaster-engine://launch/../', 'simmaster-engine://launch%00', 'simmaster-engine://launch\0x',
       'simmaster-engine://launch --allow-lan', 'simmaster-engine://launch" --protocol "url',
     ];
-    assert.equal(run('uri', [...valid, ...rejected].join('\n')), '11' + '0'.repeat(rejected.length));
+    assert.equal(run('uri', [...valid, ...rejected].join('\n')), '1'.repeat(valid.length) + '0'.repeat(rejected.length));
   });
 
   await t.test('Windows quotes paths and rejects stale or foreign registrations', () => run('windows'));

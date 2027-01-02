@@ -1,6 +1,7 @@
 #include "peripheral.hpp"
 #include "peripheral_signals.hpp"
 #include <cctype>
+#include <cerrno>
 #include <iomanip>
 #include <sstream>
 #ifdef _WIN32
@@ -138,24 +139,33 @@ public:
 
 #if defined(_WIN32) || defined(__linux__)
 struct Input {
-#ifdef _WIN32
     string line;
-#endif
     std::optional<string> next() {
 #ifdef _WIN32
         while (_kbhit()) {
             int c = _getch();
+            if (c == 3 || c == 4) { std::cout << std::endl; return ":q"; }
             if (c == 0 || c == 224) { _getch(); continue; }
             if (c == '\r' || c == '\n') { std::cout << std::endl; return std::exchange(line,{}); }
             if (c == '\b' && !line.empty()) { line.pop_back(); std::cout << "\b \b" << std::flush; }
             if (c >= 32 && c < 127) { line += char(c); std::cout << char(c) << std::flush; }
         }
 #else
-        pollfd event{STDIN_FILENO,POLLIN,0};
-        if (::poll(&event,1,0) > 0) {
-            string line;
-            if (!std::getline(std::cin,line)) return ":q";
-            return line;
+        for (;;) {
+            pollfd event{STDIN_FILENO, POLLIN | POLLHUP | POLLERR, 0};
+            int ready = ::poll(&event, 1, 0);
+            if (ready <= 0) break;
+            if (!(event.revents & POLLIN)) {
+                if (event.revents & (POLLHUP | POLLERR)) return ":q";
+                break;
+            }
+            char ch = 0;
+            ssize_t n = ::read(STDIN_FILENO, &ch, 1);
+            if (n < 0 && errno == EINTR) continue;
+            if (n <= 0) return ":q";
+            if (ch == '\r') continue;
+            if (ch == '\n') return std::exchange(line, {});
+            if (line.size() < 4096) line.push_back(ch);
         }
 #endif
         return {};

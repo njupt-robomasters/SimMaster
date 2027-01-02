@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #include "debug.h"
 
-/* EmberProbe's hot reads execute in the emulator at a stable CPU boundary.
+/* Hot memory reads execute in the emulator at a stable CPU boundary for both
+ * standard OpenOCD Tcl clients and EmberProbe's optional Tcl wrapper.
  * Forward every other command byte-for-byte to the native OpenOCD shell.
  * Never wait there synchronously: the shell can call us back via SWD. */
 struct SmTcl {
@@ -22,8 +23,8 @@ typedef struct {
     uint32_t addr, width, count;
 } Segment;
 
-static const char prefix[] = "set _ep_rc [catch {";
-static const char suffix[] =
+static const char ep_prefix[] = "set _ep_rc [catch {";
+static const char ep_suffix[] =
     "} _ep_msg]; if {$_ep_rc} {set _ep_out \"EP_ERR:${_ep_msg}\"}"
     " else {set _ep_out \"EP_OK:${_ep_msg}\"}; return -code exit $_ep_out";
 static const char hex[] = "0123456789abcdef";
@@ -79,15 +80,15 @@ static bool parse_segment(char **s, Segment *seg, bool scatter)
            (!scatter || seg->addr % seg->width == 0);
 }
 
-static void scatter_read(char *arg, GString *out)
+static bool scatter_read(char *arg, GString *payload, GString *err)
 {
     uint8_t bytes[4096];
     Segment segments[64];
     int n = 0, total = 0;
     whitespace(&arg);
     if (!strcmp(arg, "version")) {
-        g_string_append_c(out, '1');
-        return;
+        g_string_append_c(payload, '1');
+        return true;
     }
     /* Validate the entire command before touching read-sensitive MMIO. */
     while (*arg) {
@@ -109,37 +110,68 @@ static void scatter_read(char *arg, GString *out)
         Segment *seg = &segments[i];
         unsigned size = seg->count * seg->width;
         if (!sm_debug_read(seg->addr, bytes, size)) {
-            g_string_printf(out, "EP_ERR:read failed at 0x%08x", seg->addr);
-            return;
+            g_string_printf(err, "read failed at 0x%08x", seg->addr);
+            return false;
         }
         if (i) {
-            g_string_append_c(out, '\n');
+            g_string_append_c(payload, '\n');
         }
         for (unsigned j = 0; j < size; ++j) {
-            g_string_append_c(out, hex[bytes[j] >> 4]);
-            g_string_append_c(out, hex[bytes[j] & 15]);
+            g_string_append_c(payload, hex[bytes[j] >> 4]);
+            g_string_append_c(payload, hex[bytes[j] & 15]);
         }
     }
-    return;
+    return true;
 
 invalid:
-    g_string_assign(out, "EP_ERR:invalid scatter segment: expected aligned "
+    g_string_assign(err, "invalid scatter segment: expected aligned "
                          "{address 8|16|32 count}, 4096 bytes total");
+    return false;
+}
+
+/* Isolated EmberProbe Tcl envelope adapter. Standard OpenOCD Tcl clients
+ * bypass the envelope and receive plain responses / "Error: ..." on failure. */
+static char *unwrap_emberprobe(const char *cmd, size_t len, bool *wrapped)
+{
+    size_t plen = strlen(ep_prefix), slen = strlen(ep_suffix);
+    if (len >= plen + slen && !memcmp(cmd, ep_prefix, plen) &&
+        !memcmp(cmd + len - slen, ep_suffix, slen)) {
+        *wrapped = true;
+        return g_strstrip(g_strndup(cmd + plen, len - plen - slen));
+    }
+    *wrapped = false;
+    return g_strstrip(g_strndup(cmd, len));
+}
+
+static void format_reply(GString *out, bool wrapped, bool ok,
+                         const GString *payload, const GString *err)
+{
+    if (wrapped) {
+        g_string_printf(out, "%s%s", ok ? "EP_OK:" : "EP_ERR:",
+                        ok ? payload->str : err->str);
+    } else if (ok) {
+        g_string_assign(out, payload->str);
+    } else {
+        g_string_printf(out, "Error: %s", err->str);
+    }
 }
 
 static bool fast_read(const char *cmd, size_t len, GString *out)
 {
-    if (len < strlen(prefix) + strlen(suffix) ||
-        memcmp(cmd, prefix, strlen(prefix)) ||
-        memcmp(cmd + len - strlen(suffix), suffix, strlen(suffix))) {
-        return false;
-    }
-    g_autofree char *inner = g_strndup(cmd + strlen(prefix),
-                                       len - strlen(prefix) - strlen(suffix));
-    char *arg = g_strstrip(inner);
-    g_string_assign(out, "EP_OK:");
+    bool wrapped = false;
+    g_autofree char *inner = unwrap_emberprobe(cmd, len, &wrapped);
+    char *arg = inner;
+    g_autoptr(GString) payload = g_string_new(NULL);
+    g_autoptr(GString) err = g_string_new(NULL);
+
     if (g_str_has_prefix(arg, "emberprobe_read_scatter ")) {
-        scatter_read(arg + strlen("emberprobe_read_scatter "), out);
+        bool ok = scatter_read(arg + strlen("emberprobe_read_scatter "), payload, err);
+        format_reply(out, wrapped, ok, payload, err);
+        return true;
+    }
+    if (g_str_has_prefix(arg, "read_scatter ")) {
+        bool ok = scatter_read(arg + strlen("read_scatter "), payload, err);
+        format_reply(out, wrapped, ok, payload, err);
         return true;
     }
     if (g_str_has_prefix(arg, "ocd_")) {
@@ -155,7 +187,8 @@ static bool fast_read(const char *cmd, size_t len, GString *out)
         return false;
     }
     if (!sm_debug_read(seg.addr, bytes, seg.width * seg.count)) {
-        g_string_printf(out, "EP_ERR:read failed at 0x%08x", seg.addr);
+        g_string_printf(err, "read failed at 0x%08x", seg.addr);
+        format_reply(out, wrapped, false, payload, err);
         return true;
     }
     for (unsigned i = 0; i < seg.count; ++i) {
@@ -163,8 +196,10 @@ static bool fast_read(const char *cmd, size_t len, GString *out)
         for (unsigned b = 0; b < seg.width; ++b) {
             value |= (uint64_t)bytes[i * seg.width + b] << (8 * b);
         }
-        g_string_append_printf(out, "%s0x%" PRIx64, i ? " " : "", value);
+        g_string_append_printf(payload, "%s0x%0*" PRIx64, i ? " " : "",
+                               (int)(seg.width * 2), value);
     }
+    format_reply(out, wrapped, true, payload, err);
     return true;
 }
 

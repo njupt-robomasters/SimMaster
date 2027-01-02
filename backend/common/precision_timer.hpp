@@ -18,21 +18,33 @@ inline void waitUntil(std::chrono::steady_clock::time_point target, std::chrono:
         ~Timer() { if (handle) CloseHandle(handle); }
     };
     thread_local Timer timer;
-    auto slack = wake - steady_clock::now();
-    if (slack > 70us) {
+    for (;;) {
+        const auto slack = wake - steady_clock::now();
+        if (slack <= 70us) break;
         LARGE_INTEGER due;
-        due.QuadPart = -duration_cast<nanoseconds>(slack).count()/100;
-        if (timer.handle && SetWaitableTimer(timer.handle,&due,0,nullptr,nullptr,FALSE)) WaitForSingleObject(timer.handle,5);
-        else std::this_thread::sleep_until(wake);
+        due.QuadPart = -duration_cast<nanoseconds>(slack).count() / 100;
+        if (due.QuadPart >= 0) break;
+        if (timer.handle && SetWaitableTimer(timer.handle, &due, 0, nullptr, nullptr, FALSE)) {
+            // Compute timeout from actual remaining slack so >5 ms deadlines (e.g. 10 Hz LiDAR)
+            // neither wake early nor fall into a 100% CPU busy-wait loop.
+            const auto ms = duration_cast<milliseconds>(slack).count();
+            const DWORD timeout = ms > 60000 ? 60000u : static_cast<DWORD>(ms + 10);
+            WaitForSingleObject(timer.handle, timeout);
+        } else {
+            std::this_thread::sleep_until(wake);
+            break;
+        }
     }
 #else
-    std::this_thread::sleep_until(wake);
+    if (wake > steady_clock::now()) std::this_thread::sleep_until(wake);
 #endif
     if (spin.count()) while (steady_clock::now() < target) {
 #ifdef _WIN32
         YieldProcessor();
 #elif defined(__x86_64__)
         __builtin_ia32_pause();
+#elif defined(__aarch64__)
+        asm volatile("yield" ::: "memory");
 #else
         std::this_thread::yield();
 #endif

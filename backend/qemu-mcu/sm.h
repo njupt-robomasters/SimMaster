@@ -33,7 +33,7 @@ typedef enum {
 typedef struct SmDma SmDma;
 typedef struct SmDevice {
     SmKind kind;
-    unsigned width, rev, base, size, io_index, pin_count;
+    unsigned width, byte_off, rev, base, size, io_index, pin_count;
     const char *name;
     QDict *spec;
     uint8_t irq[32];
@@ -82,15 +82,13 @@ uint32_t sm_peripheral_read(SmDevice *dev, uint32_t offset);
 void sm_peripheral_write(SmDevice *dev, uint32_t offset, uint32_t data,
                          uint32_t mask);
 void sm_imu_select(SmDevice *d, unsigned output);
-typedef void (*SmSpiSink)(SmDevice *dev, const uint8_t *bytes, size_t size);
-void sm_spi_set_sink(SmDevice *d, SmSpiSink sink);
 void sm_spi_reset(SmDevice *d);
 uint32_t sm_spi_read(SmDevice *d, uint32_t offset);
 bool sm_spi_read_is_pure(SmDevice *d, uint32_t offset);
-void sm_spi_write(SmDevice *d, uint32_t offset, uint32_t value);
+void sm_spi_write(SmDevice *d, uint32_t offset, uint32_t data, uint32_t mask);
 void sm_can_reset(SmDevice *dev);
 uint32_t sm_can_read(SmDevice *dev, uint32_t offset);
-void sm_can_write(SmDevice *dev, uint32_t offset, uint32_t value);
+void sm_can_write(SmDevice *dev, uint32_t offset, uint32_t data, uint32_t mask);
 void sm_can_start(void);
 void sm_can_schedule(void);
 void sm_can_publish(void);
@@ -99,26 +97,27 @@ void sm_can_input(uint8_t wire, int64_t ready, uint32_t id, bool ext,
 void sm_can_clear(void);
 void sm_serial_reset(SmDevice *dev);
 uint32_t sm_serial_read(SmDevice *dev, uint32_t offset);
-void sm_serial_write(SmDevice *dev, uint32_t offset, uint32_t value);
+void sm_serial_write(SmDevice *dev, uint32_t offset, uint32_t data, uint32_t mask);
 void sm_serial_receive(SmDevice *dev, const uint8_t *data, unsigned len);
 void sm_serial_output(void);
 void sm_usb_reset(SmDevice *dev);
 uint32_t sm_usb_read(SmDevice *dev, uint32_t offset);
-void sm_usb_write(SmDevice *dev, uint32_t offset, uint32_t value);
+void sm_usb_write(SmDevice *dev, uint32_t offset, uint32_t data, uint32_t mask);
 void sm_usb_input(void);
 void sm_usb_output(void);
 void sm_nor_reset(void);
 void sm_nor_clear(void);
+void sm_nor_close(void);
 void sm_nor_init(const char *path);
+bool sm_nor_flush(bool sync_disk);
 typedef enum { SM_INTERNAL_FLASH = 1, SM_SERIAL_FLASH = 2 } SmWriteback;
 void sm_storage_changed(SmWriteback device);
-uint8_t *sm_nor_bytes(void);
 uint32_t sm_nor_read(SmDevice *d, uint32_t off);
-void sm_nor_write(SmDevice *d, uint32_t off, uint32_t value);
+void sm_nor_write(SmDevice *d, uint32_t off, uint32_t data, uint32_t mask);
 void sm_flash_map(MemoryRegion *mr, const char *name, uint32_t size);
 void sm_storage_reset(SmDevice *dev);
 uint32_t sm_storage_read(SmDevice *dev, uint32_t offset);
-void sm_storage_write(SmDevice *dev, uint32_t offset, uint32_t value);
+void sm_storage_write(SmDevice *dev, uint32_t offset, uint32_t data, uint32_t mask);
 bool sm_storage_load(unsigned action, const uint8_t *elf, size_t size, Error **errp);
 void sm_storage_flush(void);
 void sm_wire_start(void);
@@ -141,6 +140,11 @@ static inline int64_t sm_time_ns(void)
 static inline int sm_number(SmDevice *dev, const char *key, int fallback)
 {
     return qdict_get_try_int(dev->spec, key, fallback);
+}
+
+static inline uint32_t sm_rmw(uint32_t prev, uint32_t data, uint32_t mask)
+{
+    return (prev & ~mask) | (data & mask);
 }
 
 static inline bool sm_offline(void)

@@ -51,6 +51,10 @@ inline string utf8(const fs::path &path) {
     auto u = path.u8string();
     return {reinterpret_cast<const char *>(u.data()), u.size()};
 }
+inline string genericUtf8(const fs::path &path) {
+    auto u = path.generic_u8string();
+    return {reinterpret_cast<const char *>(u.data()), u.size()};
+}
 inline string lower(string s) {
     for (char &c : s) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
     return s;
@@ -92,12 +96,16 @@ template<class T> void store(void *target, T value) {
     std::memcpy(target, &value, sizeof(T));
 }
 inline string readFile(const fs::path &path) {
-    std::ifstream input(path, std::ios::binary | std::ios::ate);
-    const auto length = input.tellg();
-    if (length < 0) throw std::runtime_error("Cannot open " + utf8(path));
+    std::error_code ec;
+    const auto status = fs::status(path, ec);
+    if (ec || !fs::is_regular_file(status)) throw std::runtime_error("Cannot open " + utf8(path));
+    const auto length = fs::file_size(path, ec);
+    if (ec) throw std::runtime_error("Cannot open " + utf8(path));
+    std::ifstream input(path, std::ios::binary);
+    if (!input) throw std::runtime_error("Cannot open " + utf8(path));
     string data(static_cast<size_t>(length), '\0');
-    input.seekg(0);
-    if (!input.read(data.data(), length)) throw std::runtime_error("Cannot read " + utf8(path));
+    if (length && !input.read(data.data(), static_cast<std::streamsize>(length)))
+        throw std::runtime_error("Cannot read " + utf8(path));
     return data;
 }
 inline Json readJson(const fs::path &path) { return Json::parse(readFile(path)); }

@@ -92,7 +92,7 @@ struct Board {
     uint32_t txCount = 0, rxCount = 0;
     double txHz = 0, rxHz = 0;
     bool offline = true, custom = false;
-    Json telemetry(double ratio, bool running, int gdbPort) const;
+    Json telemetry(double ratio, bool running, int gdbPort, bool gdbListening = false, bool gdbAttached = false) const;
     Board(const Options &opts, const fs::path &root, const Json &binding);
 };
 class Wire {
