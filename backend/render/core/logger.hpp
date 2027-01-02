@@ -48,7 +48,6 @@ class RollingLogger {
     std::mutex mutex_;
     std::filesystem::path logDir_;
     std::filesystem::path activeFile_;
-    std::filesystem::path crashFallbackPath_;
     std::ofstream stream_;
     uint64_t currentBytes_ = 0;
     uint64_t maxFileBytes_ = kDefaultMaxFileBytes;
@@ -58,6 +57,12 @@ class RollingLogger {
     std::string sessionStamp_;
     std::string graphics_;
     std::atomic<int> minLevel_{static_cast<int>(LogLevel::Info)};
+    std::atomic<bool> crashPathReady_{false};
+#ifdef _WIN32
+    wchar_t crashPathW_[512]{};
+#else
+    char crashPathUtf8_[512]{};
+#endif
     bool configured_ = false;
 };
 

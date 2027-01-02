@@ -26,7 +26,7 @@ struct AccessUnit {
 struct Encoder {
     virtual ~Encoder() = default;
     virtual const char *name() const = 0;
-    virtual void encode(const uint8_t *bgra, AccessUnit &unit) = 0;
+    virtual void encode(const uint8_t *bgra, AccessUnit &unit, bool forceKey = false) = 0;
 };
 std::unique_ptr<Encoder> open(const Config &config);
 } // namespace render::video

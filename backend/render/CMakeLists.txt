@@ -7,6 +7,8 @@ include(FetchContent)
 
 include(../common/toolchain.cmake)
 
+option(RENDER_ENABLE_STANDALONE_UI "Compile standalone Dear ImGui debug window into render" OFF)
+
 foreach(component IN ITEMS OPENGL DIRECT3D11 WEBGPU ARCHIVER)
     set(DILIGENT_NO_${component} ON CACHE BOOL "Unused by Render")
 endforeach()
@@ -76,10 +78,12 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     endforeach()
 endif()
 
+if(RENDER_ENABLE_STANDALONE_UI AND NOT APPLE)
 FetchContent_Declare(imgui
     URL https://codeload.github.com/ocornut/imgui/tar.gz/v1.91.9b
     URL_HASH SHA256=8e1bbc76c71d74fef2fb85db7e7ca8eba13d6a86623c54992b60162db554ffdb)
 FetchContent_MakeAvailable(imgui)
+endif()
 endif()
 
 # Minimal EXT_meshopt_compression decoder (compiled without warning-as-error).
@@ -175,11 +179,16 @@ endif()
 
 # Native implementations share the framebuffer and lifetime logic in platform/common.cpp.
 if(WIN32)
-    set(RENDER_PLATFORM_SRC platform/win.cpp platform/win_window.cpp
-        platform/win_d3d12.cpp platform/win_monitor.cpp video/foundation.cpp)
+    set(RENDER_PLATFORM_SRC platform/win.cpp platform/win_d3d12.cpp platform/win_monitor.cpp video/foundation.cpp)
+    if(RENDER_ENABLE_STANDALONE_UI)
+        list(APPEND RENDER_PLATFORM_SRC platform/win_window.cpp)
+    endif()
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    set(RENDER_PLATFORM_SRC platform/linux.cpp platform/linux_window.cpp
-        platform/linux_vulkan.cpp platform/posix.cpp video/linux.cpp video/nvenc.cpp video/vaapi.cpp)
+    set(RENDER_PLATFORM_SRC platform/linux.cpp platform/linux_vulkan.cpp platform/posix.cpp
+        video/linux.cpp video/nvenc.cpp video/vaapi.cpp)
+    if(RENDER_ENABLE_STANDALONE_UI)
+        list(APPEND RENDER_PLATFORM_SRC platform/linux_window.cpp)
+    endif()
 elseif(APPLE)
     set(RENDER_PLATFORM_SRC platform/macos.cpp platform/posix.cpp video/toolbox.mm)
 endif()
@@ -191,14 +200,17 @@ add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/shader.hpp"
     DEPENDS shaders/embed.mjs ${shader_files}
     VERBATIM)
 
-set(render_schema "${CMAKE_CURRENT_SOURCE_DIR}/cmake/render_settings.json")
-set(schema_embedder "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_render_settings.mjs")
-set(schema_header "${CMAKE_CURRENT_BINARY_DIR}/render_settings.hpp")
-add_custom_command(OUTPUT "${schema_header}"
-    COMMAND "${NODE_EXECUTABLE}" "${schema_embedder}" "${render_schema}" "${schema_header}"
-    DEPENDS "${render_schema}" "${schema_embedder}"
-    VERBATIM)
-set_property(SOURCE core/options.cpp APPEND PROPERTY OBJECT_DEPENDS "${schema_header}")
+set(schema_header "")
+if(RENDER_ENABLE_STANDALONE_UI AND NOT APPLE)
+    set(render_schema "${CMAKE_CURRENT_SOURCE_DIR}/cmake/render_settings.json")
+    set(schema_embedder "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_render_settings.mjs")
+    set(schema_header "${CMAKE_CURRENT_BINARY_DIR}/render_settings.hpp")
+    add_custom_command(OUTPUT "${schema_header}"
+        COMMAND "${NODE_EXECUTABLE}" "${schema_embedder}" "${render_schema}" "${schema_header}"
+        DEPENDS "${render_schema}" "${schema_embedder}"
+        VERBATIM)
+    set_property(SOURCE core/options.cpp APPEND PROPERTY OBJECT_DEPENDS "${schema_header}")
+endif()
 
 set(host_sources
     core/cli.cpp
@@ -228,41 +240,44 @@ if(APPLE)
         metal/assets.mm
         metal/renderer.mm)
 else()
-set(render_sources
-    main.cpp
-    assets/asset.cpp
-    assets/asset_io.cpp
-    assets/floor_print.cpp
-    assets/gltf_scene.cpp
-    assets/resident.cpp
-    assets/stickers.cpp
-    ipc/hosted_session.cpp
-    ipc/session_common.cpp
-    pipeline/acceleration.cpp
-    pipeline/bindings.cpp
-    pipeline/frame.cpp
-    pipeline/overlay.cpp
-    pipeline/panel.cpp
-    pipeline/panel_options.cpp
-    pipeline/post_processing.cpp
-    pipeline/prop_panel.cpp
-    pipeline/reflection.cpp
-    pipeline/scene.cpp
-    pipeline/camera_view.cpp
-    pipeline/scene_passes.cpp
-    pipeline/scene_robots.cpp
-    pipeline/surface_noise.cpp
-    platform/cache.cpp
-    pipeline/shader_cache.cpp
-    pipeline/targets.cpp
-    pipeline/transforms.cpp
-    ${imgui_SOURCE_DIR}/imgui.cpp
-    ${imgui_SOURCE_DIR}/imgui_draw.cpp
-    ${imgui_SOURCE_DIR}/imgui_widgets.cpp
-    ${imgui_SOURCE_DIR}/imgui_tables.cpp)
+    set(render_sources
+        main.cpp
+        assets/asset.cpp
+        assets/asset_io.cpp
+        assets/floor_print.cpp
+        assets/gltf_scene.cpp
+        assets/resident.cpp
+        assets/stickers.cpp
+        ipc/hosted_session.cpp
+        ipc/session_common.cpp
+        pipeline/acceleration.cpp
+        pipeline/bindings.cpp
+        pipeline/frame.cpp
+        pipeline/post_processing.cpp
+        pipeline/reflection.cpp
+        pipeline/scene.cpp
+        pipeline/camera_view.cpp
+        pipeline/scene_passes.cpp
+        pipeline/scene_robots.cpp
+        pipeline/surface_noise.cpp
+        platform/cache.cpp
+        pipeline/shader_cache.cpp
+        pipeline/targets.cpp
+        pipeline/transforms.cpp)
+    if(RENDER_ENABLE_STANDALONE_UI)
+        list(APPEND render_sources
+            pipeline/overlay.cpp
+            pipeline/panel.cpp
+            pipeline/panel_options.cpp
+            pipeline/prop_panel.cpp
+            ${imgui_SOURCE_DIR}/imgui.cpp
+            ${imgui_SOURCE_DIR}/imgui_draw.cpp
+            ${imgui_SOURCE_DIR}/imgui_widgets.cpp
+            ${imgui_SOURCE_DIR}/imgui_tables.cpp)
+    endif()
 endif()
 add_executable(render
-    "${schema_header}"
+    ${schema_header}
     ${render_sources}
     "${CMAKE_CURRENT_BINARY_DIR}/shader.hpp"
     ${RENDER_PLATFORM_SRC}
@@ -277,13 +292,15 @@ add_custom_target(RenderVersion
 add_dependencies(render RenderVersion)
 set_property(SOURCE core/logger.cpp APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/app_version.hpp")
 target_compile_features(render PRIVATE cxx_std_17)
-target_compile_definitions(render PRIVATE RENDER_OS="${CMAKE_SYSTEM_NAME}")
+target_compile_definitions(render PRIVATE
+    RENDER_OS="${CMAKE_SYSTEM_NAME}"
+    RENDER_STANDALONE_UI=$<BOOL:${RENDER_ENABLE_STANDALONE_UI}>)
 target_link_libraries(render PRIVATE render_meshopt webpdecoder)
 target_include_directories(render PRIVATE
     core ipc assets pipeline ../common
     "${CMAKE_CURRENT_SOURCE_DIR}"
     "${CMAKE_CURRENT_BINARY_DIR}"
-    "$<$<NOT:$<BOOL:${APPLE}>>:${imgui_SOURCE_DIR}>"
+    "$<$<AND:$<NOT:$<BOOL:${APPLE}>>,$<BOOL:${RENDER_ENABLE_STANDALONE_UI}>>:${imgui_SOURCE_DIR}>"
     "${libwebp_SOURCE_DIR}/src"
     "${RENDER_HEADERS}"
     "$<$<NOT:$<BOOL:${APPLE}>>:${diligentcore_SOURCE_DIR}>")
@@ -331,16 +348,18 @@ elseif(WIN32)
     target_compile_definitions(render PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     find_package(Vulkan REQUIRED)
-    find_package(PkgConfig REQUIRED)
-    pkg_check_modules(XCB REQUIRED IMPORTED_TARGET xcb)
     find_path(NVENC_HEADERS ffnvcodec/nvEncodeAPI.h REQUIRED)
-    find_path(VA_HEADERS va/va_drm.h REQUIRED)
-    target_include_directories(render SYSTEM PRIVATE "${NVENC_HEADERS}" "${VA_HEADERS}")
+    target_include_directories(render SYSTEM PRIVATE "${NVENC_HEADERS}")
     target_link_libraries(render PRIVATE ${CMAKE_DL_LIBS})
     target_compile_options(Diligent-GraphicsEngineVk-static PRIVATE -UVK_USE_PLATFORM_XLIB_KHR)
     # Resolve the system Vulkan loader at runtime through Volk. Even without
     # libvulkan.so.1 we can emit a precise diagnostic to the launcher's stderr.
-    target_link_libraries(render PRIVATE Diligent-GraphicsEngineVk-static Vulkan::Headers PkgConfig::XCB rt pthread)
+    target_link_libraries(render PRIVATE Diligent-GraphicsEngineVk-static Vulkan::Headers rt pthread)
+    if(RENDER_ENABLE_STANDALONE_UI)
+        find_package(PkgConfig REQUIRED)
+        pkg_check_modules(XCB REQUIRED IMPORTED_TARGET xcb)
+        target_link_libraries(render PRIVATE PkgConfig::XCB)
+    endif()
     set_target_properties(render PROPERTIES BUILD_WITH_INSTALL_RPATH ON INSTALL_RPATH "$ORIGIN")
     find_program(llvm_linker ld.lld NO_CACHE)
     if(llvm_linker AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
@@ -373,9 +392,46 @@ if(BUILD_TESTING)
     target_compile_features(render_camera_tests PRIVATE cxx_std_17)
     set_property(TARGET render_camera_tests PROPERTY COMPILE_WARNING_AS_ERROR ON)
     add_test(NAME render_camera_pacer COMMAND render_camera_tests)
+
+    add_executable(render_core_tests tests/core_units.cpp core/props.cpp core/prop_rpc.cpp)
+    target_include_directories(render_core_tests PRIVATE . core ipc)
+    target_compile_features(render_core_tests PRIVATE cxx_std_17)
+    set_property(TARGET render_core_tests PROPERTY COMPILE_WARNING_AS_ERROR ON)
+    add_test(NAME render_core_units COMMAND render_core_tests)
+
+    add_executable(render_pixel_tests tests/pixel_simd.cpp)
+    target_include_directories(render_pixel_tests PRIVATE . core ipc)
+    target_compile_features(render_pixel_tests PRIVATE cxx_std_17)
+    set_property(TARGET render_pixel_tests PROPERTY COMPILE_WARNING_AS_ERROR ON)
+    add_test(NAME render_pixel_simd COMMAND render_pixel_tests)
+
+    if(WIN32)
+        set(ipc_test_platform platform/win.cpp)
+    elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        set(ipc_test_platform platform/posix.cpp platform/linux.cpp)
+    elseif(APPLE)
+        set(ipc_test_platform platform/posix.cpp platform/macos.cpp)
+    endif()
+    add_executable(render_ipc_tests tests/ipc_concurrency.cpp
+        ipc/rpc.cpp video/stream.cpp core/logger.cpp platform/common.cpp ${ipc_test_platform})
+    add_dependencies(render_ipc_tests RenderVersion)
+    target_include_directories(render_ipc_tests PRIVATE . core ipc ../common "${CMAKE_CURRENT_BINARY_DIR}")
+    target_compile_features(render_ipc_tests PRIVATE cxx_std_17)
+    target_compile_definitions(render_ipc_tests PRIVATE RENDER_OS="${CMAKE_SYSTEM_NAME}")
+    if(WIN32)
+        target_compile_options(render_ipc_tests PRIVATE /utf-8)
+        target_compile_definitions(render_ipc_tests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
+        target_link_libraries(render_ipc_tests PRIVATE ws2_32 winmm shell32)
+    elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        target_link_libraries(render_ipc_tests PRIVATE rt pthread)
+    endif()
+    set_property(TARGET render_ipc_tests PROPERTY COMPILE_WARNING_AS_ERROR ON)
+    add_test(NAME render_ipc_concurrency COMMAND render_ipc_tests)
+
     add_custom_target(render_tests
         COMMAND "${CMAKE_CTEST_COMMAND}" --output-on-failure --no-tests=error -R "^render_" -C "$<CONFIG>"
         DEPENDS render_prop_tests render_frame_tests render_pending_tests render_camera_tests
+                render_core_tests render_pixel_tests render_ipc_tests
         WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
         VERBATIM USES_TERMINAL)
 endif()

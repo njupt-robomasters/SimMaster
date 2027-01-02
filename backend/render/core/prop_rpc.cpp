@@ -144,10 +144,7 @@ render::json::Value PropState::toJson() const {
 void PropState::applyJson(const render::json::Value &params) {
     if (!params.isObject()) return;
     const auto *source = params.find("authoritative");
-    // Older engines sent both outpost angles and the rune direction in every full frame.
-    // Their separate HIL position updates do not include runeDirection.
-    const bool snapshot = source ? source->asBool() : params.find("runeDirection") &&
-        params.find("redOutpostAngle") && params.find("blueOutpostAngle");
+    const bool snapshot = source && source->asBool();
     if (authoritative && !snapshot) return;
     if (snapshot) {
         authoritative = true;

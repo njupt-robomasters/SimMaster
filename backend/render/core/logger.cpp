@@ -6,10 +6,23 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <cstring>
 #include <ctime>
 #include <iomanip>
 #include <iostream>
 #include <vector>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#else
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 
 namespace render {
 
@@ -39,12 +52,10 @@ bool parseLogLevel(const std::string &text, LogLevel &out) {
     std::string lower = text;
     std::transform(lower.begin(), lower.end(), lower.begin(),
                    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    if (lower == "trace") { out = LogLevel::Debug; return true; }
     if (lower == "debug") { out = LogLevel::Debug; return true; }
     if (lower == "info") { out = LogLevel::Info; return true; }
-    if (lower == "warn" || lower == "warning") { out = LogLevel::Warn; return true; }
+    if (lower == "warn") { out = LogLevel::Warn; return true; }
     if (lower == "error") { out = LogLevel::Error; return true; }
-    if (lower == "fatal") { out = LogLevel::Error; return true; }
     return false;
 }
 
@@ -91,10 +102,24 @@ void RollingLogger::configure(const std::filesystem::path &logDir, LogLevel leve
         std::filesystem::create_directories(logDir_, ec);
         sessionStamp_ = formatTimestamp(true);
         sequence_ = 0;
-        crashFallbackPath_ = logDir_ / ("render_crash_" + sessionStamp_ + ".log");
+        const auto crashPath = logDir_ / ("render_crash_" + sessionStamp_ + ".log");
+        crashPathReady_.store(false, std::memory_order_release);
+#ifdef _WIN32
+        const std::wstring wpath = crashPath.wstring();
+        if (!wpath.empty() && wpath.size() < std::size(crashPathW_)) {
+            std::memcpy(crashPathW_, wpath.c_str(), (wpath.size() + 1) * sizeof(wchar_t));
+            crashPathReady_.store(true, std::memory_order_release);
+        }
+#else
+        const std::string upath = crashPath.u8string();
+        if (!upath.empty() && upath.size() < std::size(crashPathUtf8_)) {
+            std::memcpy(crashPathUtf8_, upath.c_str(), upath.size() + 1);
+            crashPathReady_.store(true, std::memory_order_release);
+        }
+#endif
         pruneLocked();
     } else {
-        crashFallbackPath_.clear();
+        crashPathReady_.store(false, std::memory_order_release);
     }
 }
 
@@ -149,29 +174,50 @@ void RollingLogger::write(LogLevel level, const std::string &message) {
 
 void RollingLogger::writeCrashSync(const char *message) noexcept {
     if (!message) return;
-    try {
-        const std::string line = formatTimestamp(false) + " ERROR [FATAL] [RENDER] version=" + kAppVersion + " " + message + "\n";
-        std::cerr << line;
-        std::cerr.flush();
-        if (mutex_.try_lock()) {
-            std::lock_guard lock(mutex_, std::adopt_lock);
-            if (configured_) {
-                ensureWriterLocked(line.size());
-                if (stream_.is_open()) {
-                    stream_.write(line.data(), static_cast<std::streamsize>(line.size()));
-                    stream_.flush();
-                    currentBytes_ += line.size();
-                }
-            }
-        } else if (!crashFallbackPath_.empty()) {
-            std::ofstream fallback(crashFallbackPath_, std::ios::binary | std::ios::app);
-            if (fallback.is_open()) {
-                fallback.write(line.data(), static_cast<std::streamsize>(line.size()));
-                fallback.flush();
-            }
-        }
-    } catch (...) {
+    // Strictly async-signal-safe: stack buffer + raw OS descriptors only (no heap/mutex/fstream/localtime).
+    char buf[1024];
+    size_t pos = 0;
+    auto append = [&](const char *s) noexcept {
+        if (!s) return;
+        while (*s && pos + 2 < sizeof(buf)) buf[pos++] = *s++;
+    };
+    append("ERROR [FATAL] [RENDER] version=");
+    append(kAppVersion);
+    append(" ");
+    append(message);
+    buf[pos++] = '\n';
+#ifdef _WIN32
+    DWORD written = 0;
+    HANDLE err = GetStdHandle(STD_ERROR_HANDLE);
+    if (err && err != INVALID_HANDLE_VALUE) {
+        WriteFile(err, buf, static_cast<DWORD>(pos), &written, nullptr);
     }
+    if (crashPathReady_.load(std::memory_order_acquire)) {
+        HANDLE file = CreateFileW(crashPathW_, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                                  OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (file && file != INVALID_HANDLE_VALUE) {
+            WriteFile(file, buf, static_cast<DWORD>(pos), &written, nullptr);
+            CloseHandle(file);
+        }
+    }
+#else
+    auto writeAllFd = [](int fd, const char *data, size_t len) noexcept {
+        size_t off = 0;
+        while (off < len) {
+            const ssize_t n = ::write(fd, data + off, len - off);
+            if (n <= 0) break;
+            off += static_cast<size_t>(n);
+        }
+    };
+    writeAllFd(STDERR_FILENO, buf, pos);
+    if (crashPathReady_.load(std::memory_order_acquire)) {
+        const int fd = ::open(crashPathUtf8_, O_WRONLY | O_CREAT | O_APPEND, 0644);
+        if (fd >= 0) {
+            writeAllFd(fd, buf, pos);
+            ::close(fd);
+        }
+    }
+#endif
 }
 
 void RollingLogger::pruneOldFiles() {
@@ -182,6 +228,7 @@ void RollingLogger::pruneOldFiles() {
 void RollingLogger::shutdown() {
     std::lock_guard lock(mutex_);
     closeWriterLocked();
+    crashPathReady_.store(false, std::memory_order_release);
     configured_ = false;
 }
 
@@ -206,13 +253,19 @@ void RollingLogger::ensureWriterLocked(size_t incomingBytes) {
     std::filesystem::create_directories(logDir_, ec);
     pruneLocked();
 
-    do {
+    constexpr int kMaxLogSequence = 10000;
+    bool opened = false;
+    while (sequence_ < kMaxLogSequence) {
         char suffix[20]{};
         if (++sequence_ > 1) std::snprintf(suffix, sizeof(suffix), "_%02d", sequence_);
         activeFile_ = logDir_ / ("render_" + sessionStamp_ + suffix + ".log");
-        if (platform::createExclusiveFile(activeFile_)) break;
+        if (platform::createExclusiveFile(activeFile_)) {
+            opened = true;
+            break;
+        }
         if (!std::filesystem::exists(activeFile_, ec)) return;
-    } while (true);
+    }
+    if (!opened) return;
     stream_.open(activeFile_, std::ios::binary | std::ios::out);
     const std::string prefix = formatTimestamp(false) + " INFO  [RENDER] os=" RENDER_OS " ";
     const std::string header = prefix + "version=" + kAppVersion + (graphics_.empty() ? "" : " " + graphics_) + "\n";

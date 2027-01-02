@@ -33,7 +33,6 @@ struct Body {
 struct Assembly {
     std::string stepSha256;
     std::vector<Body> bodies;
-    float outpostPivotHeight = 0;
     Poses transforms(const PropState &state) const;
 };
 

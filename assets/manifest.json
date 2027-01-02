@@ -250,7 +250,7 @@
     {
       "path": "arenas/rmuc2027_7v7/floor-print.json",
       "sizeBytes": 41276,
-      "sha256": "a5f905a4386135c9e95c2d6011b12ea7f1dc0bc738db45841c183d4a339777e6",
+      "sha256": "a74c994ba5571df93ba1eab05d5b90468a7587536328e1a47d933e1a68ff0d2f",
       "contentType": "application/json",
       "bundleId": "arena_rmuc2027_7v7",
       "stage": 1,

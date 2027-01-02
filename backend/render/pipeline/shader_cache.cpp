@@ -21,7 +21,7 @@ namespace render {
 
 namespace {
 
-constexpr const char *kEngineCacheVersion = "Render-3.4-Diligent-PSO-v3";
+constexpr const char *kEngineCacheVersion = "SimMaster-Diligent-PSO-v4";
 
 using sm::Sha256;
 
@@ -280,15 +280,22 @@ void ShaderPsoCache::commitRenderedFrame() {
     platform::ManifestLock guard(cacheRoot_);
     if (!guard) return;
     // The manifest is the commit record. Until a frame succeeds all new bytecode lives in memory.
-    for (const auto &[file, shader] : pendingShaders_) {
-        if (shader->GetStatus(false) != SHADER_STATUS_READY) continue;
-        const void *bytes = nullptr;
-        Uint64 size = 0;
-        shader->GetBytecode(&bytes, size);
-        if (bytes && size && platform::writeBinaryFileAtomic(shadersDir_ / file, bytes, size))
-            checksums_[file] = sha256Hex(bytes, size);
+    // Keep shaders still compiling on the async pool pending for the next commit.
+    for (auto it = pendingShaders_.begin(); it != pendingShaders_.end();) {
+        const auto status = it->second->GetStatus(false);
+        if (status == SHADER_STATUS_COMPILING) {
+            ++it;
+            continue;
+        }
+        if (status == SHADER_STATUS_READY) {
+            const void *bytes = nullptr;
+            Uint64 size = 0;
+            it->second->GetBytecode(&bytes, size);
+            if (bytes && size && platform::writeBinaryFileAtomic(shadersDir_ / it->first, bytes, size))
+                checksums_[it->first] = sha256Hex(bytes, size);
+        }
+        it = pendingShaders_.erase(it);
     }
-    pendingShaders_.clear();
     if (blob && platform::writeBinaryFileAtomic(psoCachePath_, blob->GetConstDataPtr(), blob->GetSize()))
         checksums_[psoCachePath_.filename().u8string()] = sha256Hex(blob->GetConstDataPtr(), blob->GetSize());
     psoDirty_ = false;

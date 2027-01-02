@@ -1,4 +1,6 @@
 #pragma once
+#include <algorithm>
+#include <climits>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -53,7 +55,12 @@ struct Value {
         if (auto p = std::get_if<bool>(&data)) return *p ? 1.0 : 0.0;
         return fallback;
     }
-    int asInt(int fallback = 0) const { return static_cast<int>(std::llround(asDouble(fallback))); }
+    int asInt(int fallback = 0) const {
+        const double v = asDouble(fallback);
+        if (!std::isfinite(v)) return fallback;
+        const double clamped = std::clamp(v, static_cast<double>(INT_MIN), static_cast<double>(INT_MAX));
+        return static_cast<int>(std::llround(clamped));
+    }
     const std::string &asString() const {
         static const std::string empty;
         if (auto p = std::get_if<std::string>(&data)) return *p;

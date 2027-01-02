@@ -4,6 +4,7 @@
 // Match Diligent's Vulkan dispatch table instead of declaring the pointers as functions.
 #include "ThirdParty/volk/volk.h"
 #include "Graphics/GraphicsEngineVulkan/interface/EngineFactoryVk.h"
+#include "Graphics/GraphicsEngineVulkan/interface/FenceVk.h"
 #include "Graphics/GraphicsEngineVulkan/interface/RenderDeviceVk.h"
 #include "diligent_log.hpp"
 
@@ -135,6 +136,7 @@ void createGraphicsDevice(const AdapterInfo &adapter, bool /*enableDebugLayer*/,
     throw std::runtime_error("Vulkan initialization failed for versions 1.3, 1.2 and 1.1");
 }
 
+#if RENDER_STANDALONE_UI
 void createWindowSwapChain(GraphicsContext &g, const NativeWindow &window) {
     auto *factory = getFactory();
     auto [w, h] = window.size();
@@ -152,6 +154,7 @@ void createWindowSwapChain(GraphicsContext &g, const NativeWindow &window) {
 void presentWindowSwapChain(GraphicsContext &g, bool vsync) {
     if (g.chain) g.chain->Present(vsync ? 1 : 0);
 }
+#endif
 
 std::string driverVersion(IRenderDevice *device) {
     RefCntAutoPtr<IRenderDeviceVk> native{device, IID_RenderDeviceVk};
@@ -163,8 +166,30 @@ std::string driverVersion(IRenderDevice *device) {
 
 const char *graphicsBackendLabel() { return "Vulkan"; }
 
-FenceWaitResult waitForFence(Diligent::IFence *fence, uint64_t value, uint32_t timeoutMs) {
+FenceWaitResult waitForFence(Diligent::IRenderDevice *device, Diligent::IFence *fence, uint64_t value, uint32_t timeoutMs) {
     if (!fence) return FenceWaitResult::Completed;
+    const uint64_t initial = fence->GetCompletedValue();
+    if (initial == UINT64_MAX) return FenceWaitResult::DeviceRemoved;
+    if (initial >= value) return FenceWaitResult::Completed;
+
+    if (device && vkWaitSemaphores) {
+        RefCntAutoPtr<IRenderDeviceVk> devVk{device, IID_RenderDeviceVk};
+        RefCntAutoPtr<IFenceVk> fenceVk{fence, IID_FenceVk};
+        VkDevice vkDev = devVk ? devVk->GetVkDevice() : VK_NULL_HANDLE;
+        VkSemaphore sem = fenceVk ? fenceVk->GetVkSemaphore() : VK_NULL_HANDLE;
+        if (vkDev != VK_NULL_HANDLE && sem != VK_NULL_HANDLE) {
+            VkSemaphoreWaitInfo waitInfo{};
+            waitInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO;
+            waitInfo.semaphoreCount = 1;
+            waitInfo.pSemaphores = &sem;
+            waitInfo.pValues = &value;
+            const VkResult res = vkWaitSemaphores(vkDev, &waitInfo, static_cast<uint64_t>(timeoutMs) * 1000000ull);
+            if (res == VK_SUCCESS) return FenceWaitResult::Completed;
+            if (res == VK_TIMEOUT) return FenceWaitResult::Timeout;
+            if (res == VK_ERROR_DEVICE_LOST) return FenceWaitResult::DeviceRemoved;
+        }
+    }
+
     constexpr auto kPollStep = std::chrono::microseconds(500);
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
     while (true) {
@@ -179,6 +204,8 @@ FenceWaitResult waitForFence(Diligent::IFence *fence, uint64_t value, uint32_t t
     }
 }
 
-std::string describeDeviceRemovedReason(Diligent::IRenderDevice *) { return {}; }
+std::string describeDeviceRemovedReason(Diligent::IRenderDevice *) {
+    return "Vulkan device lost (VK_ERROR_DEVICE_LOST)";
+}
 
 } // namespace render::platform

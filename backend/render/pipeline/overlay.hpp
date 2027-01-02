@@ -42,4 +42,10 @@ class Overlay {
     Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding> binding;
     std::array<Diligent::RefCntAutoPtr<Diligent::IBuffer>, 3> vertexRing, indexRing;
     unsigned bufferRing = 0;
+    struct Vertex {
+        float x, y, u, v;
+        uint32_t c;
+    };
+    std::vector<Vertex> vertices_;
+    std::vector<uint32_t> indices_;
 };
