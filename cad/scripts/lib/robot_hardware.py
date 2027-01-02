@@ -168,6 +168,27 @@ def armor_frames(mounts, link):
             (normal, lateral, np.cross(normal, lateral)))
 
 
+def rear_led_frame(mount):
+    """Return the LI01 centre (mm) and its normal, right and up axes in the parent link."""
+    from scipy.spatial.transform import Rotation
+
+    if 'localPose' in mount:
+        pose = mount['localPose']
+        center = np.asarray(pose['xyz'], dtype=float) * 1000
+        angles = np.deg2rad(pose.get('rpyDeg', [0, 0, 0]))
+    else:
+        center = np.asarray(mount['localPosMm'], dtype=float)
+        angles = np.array([0., -np.arctan(float(mount.get('tilt', 0))), np.pi])
+    clearance = float(mount.get('clearanceM', 0)) * 1000
+    if (center.shape != (3,) or angles.shape != (3,) or not np.isfinite(center).all() or
+            not np.isfinite(angles).all() or not np.isfinite(clearance) or clearance < 0):
+        raise ValueError('Invalid mounts.rearLed pose or clearance')
+    if mount.get('inverted', False):
+        angles[0] += np.pi
+    axes = Rotation.from_euler('xyz', angles).as_matrix()
+    return center + axes[:, 0] * clearance, axes
+
+
 def in_armor_module(part, points, faces, frames):
     # Recognise complete solids in the original module envelope. Keep external
     # supports and backing plates even if a fastening tip enters this volume.
@@ -190,6 +211,7 @@ def identify(parts, meshes, mounts, link, authored, wheel):
     """Recognise hardware in a whole rigid link, including across original material seams."""
     frames = list(armor_frames(mounts, link))
     rear = mounts.get('rearLed')
+    rear_center = rear_led_frame(rear)[0] if rear and rear['mountLink'] == link else None
     launch = mounts.get('muzzle', {}).get('mountLink') == link
     rings, drives, housings = [], [], []
     for part in parts:
@@ -201,8 +223,8 @@ def identify(parts, meshes, mounts, link, authored, wheel):
             part.group, part.reason = hint, 'authored hardware'
             continue
         size = np.sort(part.size)
-        if rear and link == rear['mountLink']:
-            relative = np.abs(part.center - rear['localPosMm']) + part.size * .5
+        if rear_center is not None:
+            relative = np.abs(part.center - rear_center) + part.size * .5
             if np.all(relative < [34, 146, 39]):
                 part.group, part.reason = 'led_housing', 'rear indicator'
                 continue

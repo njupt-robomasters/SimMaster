@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 import React, { act } from 'react';
+import wordmark from '@/assets/images/brand/simmaster-wordmark-white.svg';
+import luomaLogo from '@/assets/images/brand/luoma-logo-white.svg';
 import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -238,6 +240,11 @@ describe('SplashView Desktop vs Web version refresh wording, update indicator & 
   });
 
   it('leads with both white wordmarks above the bilingual tagline and subtitle', () => {
+    const checkLogos = (html: string) => {
+      const doc = new DOMParser().parseFromString(html, 'text/html');
+      const logos = [...doc.querySelectorAll('[data-splash-cobrand] img')];
+      expect(logos.map(img => img.getAttribute('src'))).toEqual([wordmark, luomaLogo]);
+    };
     const zhHtml = renderSplash(
       React.createElement(SplashView, {
         progress: BLOCKING_PROGRESS,
@@ -250,9 +257,7 @@ describe('SplashView Desktop vs Web version refresh wording, update indicator & 
     expect(zhHtml).toContain('赛场对战 · 电控 · 算法一体化模拟');
     expect(zhHtml).toContain('SimMaster');
     expect(zhHtml).toContain('data-splash-cobrand');
-    expect(zhHtml).not.toContain('images/brand/emblem.png');
-    expect(zhHtml).toContain('images/brand/luoma-logo-white.svg');
-    expect(zhHtml).toContain('images/brand/wordmark-white.svg');
+    checkLogos(zhHtml);
     expect(zhHtml).not.toContain('ROBOMASTER');
     expect(zhHtml.indexOf('机甲全栈模拟器')).toBeGreaterThan(zhHtml.indexOf('SimMaster'));
     expect(zhHtml.indexOf('SimMaster')).toBeLessThan(zhHtml.indexOf('赛场对战 · 电控 · 算法一体化模拟'));
@@ -269,9 +274,7 @@ describe('SplashView Desktop vs Web version refresh wording, update indicator & 
     expect(enHtml).toContain('Arena Combat · MCU · Algorithm Simulation');
     expect(enHtml).toContain('SimMaster');
     expect(enHtml).toContain('data-splash-cobrand');
-    expect(enHtml).not.toContain('images/brand/emblem.png');
-    expect(enHtml).toContain('images/brand/luoma-logo-white.svg');
-    expect(enHtml).toContain('images/brand/wordmark-white.svg');
+    checkLogos(enHtml);
     expect(enHtml).not.toContain('ROBOMASTER');
     expect(enHtml.indexOf('Full-Stack RoboMaster Simulator')).toBeGreaterThan(
       enHtml.indexOf('SimMaster'),

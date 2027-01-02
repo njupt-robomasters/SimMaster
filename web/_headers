@@ -20,11 +20,11 @@
   ! Cache-Control
   Cache-Control: public, max-age=31536000, immutable
 
-/assets/manifest.json
+/assets/robots/*.js
   ! Cache-Control
-  Cache-Control: no-cache, must-revalidate
+  Cache-Control: public, max-age=0, must-revalidate
 
-/assets/images/brand/*
+/assets/manifest.json
   ! Cache-Control
   Cache-Control: no-cache, must-revalidate
 

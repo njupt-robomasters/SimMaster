@@ -47,6 +47,7 @@ struct RobotLocalLight {
     std::array<float, 3> position{};
     float area = 0.f;
     float halfWidth = 0.f;
+    std::array<float, 3> lateral{0.f, 0.f, 1.f};
     std::array<float, 3> outward{};
 };
 

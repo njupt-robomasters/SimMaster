@@ -193,7 +193,7 @@ async function createMockRobotRig(options: {
       };
     }),
     loadGlb: vi.fn(async (rel: string) => ({
-      scene: rel === 'textures/armor-module.glb' ? module : root,
+      scene: rel === 'robots/shared/armor-module.glb' ? module : root,
     }) as unknown as GLTF),
     loadText: vi.fn(async () => robotBodyXml),
     loadTexture: vi.fn(async () => templateAtlasTex),

@@ -1,3 +1,4 @@
+import emblem from '@/assets/images/brand/emblem.png';
 import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { RotateCcw } from 'lucide-react';
@@ -57,7 +58,7 @@ export function SettlementOverlay({
   const reason = settlementReason(snapshot);
   const renderEmblem = (side: 'Red' | 'Blue') => !emblemErr ? (
     <img
-      src="./assets/images/brand/emblem.png"
+      src={emblem}
       alt={side}
       onError={() => setEmblemErr(true)}
       className="h-5 w-5 object-contain min-[60rem]:h-10 min-[60rem]:w-10"

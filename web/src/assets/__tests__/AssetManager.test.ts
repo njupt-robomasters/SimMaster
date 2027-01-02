@@ -28,7 +28,7 @@ function dataFor(hello = 'world') {
       contentType: 'application/json',
       body: JSON.stringify({ greeting: 'hello' }),
     },
-    'textures/floor.webp': {
+    'arenas/shared/floor.webp': {
       bundleId: 'shared_arena_textures',
       stage: 1 as const,
       contentType: 'image/webp',
@@ -368,7 +368,7 @@ describe('AssetManager', () => {
       fetchImpl: async (input) => {
         const url = String(input);
         if (url.endsWith('manifest.json')) return Response.json(makeManifest());
-        if (url.includes('textures/floor.webp')) await manager.getArrayBuffer(previewFile);
+        if (url.includes('arenas/shared/floor.webp')) await manager.getArrayBuffer(previewFile);
         if (url.includes(previewFile)) fieldRequests += 1;
         return responseFor(url);
       },

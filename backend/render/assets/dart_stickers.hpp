@@ -22,8 +22,8 @@ inline constexpr DartSticker dartStickers[] = {
     {OutpostFootGroup,        .07390f, 1.41581f, -.00009f,  .46175f},
     {OutpostFootGroup + 1,    .07390f, 1.41581f, -.00009f,  .46175f},
 };
-inline constexpr const char *baseDart = "base_dart_sticker.png";
-inline constexpr const char *outpostDart = "outpost_dart_sticker.png";
+inline constexpr const char *baseDart = "dart-base.png";
+inline constexpr const char *outpostDart = "dart-outpost.png";
 
 inline void appendDartSticker(const DartSticker &s, std::vector<Vertex> &vertices, std::vector<uint32_t> &indices) {
     constexpr float width = .124f, height = .1144f, lift = .0012f;

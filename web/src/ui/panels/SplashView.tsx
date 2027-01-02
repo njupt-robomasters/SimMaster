@@ -184,7 +184,7 @@ export function SplashView({
       <div className="relative z-10 flex-1 flex flex-col items-center justify-center px-6 py-8">
         <div className="w-full max-w-[520px] flex flex-col items-center gap-6">
           <div className="flex w-full max-w-[460px] flex-col items-center text-center">
-            <BrandLogos assetBaseUrl={assetBaseUrl} splash />
+            <BrandLogos splash />
             <h1
               data-brand-tagline
               data-splash-tagline

@@ -38,17 +38,17 @@ test('asset build converts eligible large PNGs but preserves lossless floor art 
   const dir = await scratch(t);
   const output = join(dir, 'built'), source = join(dir, 'source');
   const previous = await buildAssets(join(root, 'assets'), output);
-  await mkdir(join(source, 'textures'), { recursive: true });
+  await mkdir(join(source, 'arenas/shared'), { recursive: true });
   const png = await texture(520, 320);
   for (const file of ['sample.png', 'floor-print.png', 'floor-nir905.png', 'armor-matrix.png']) {
-    await writeFile(join(source, 'textures', file), png);
+    await writeFile(join(source, 'arenas/shared', file), png);
   }
   const current = await buildAssets(source, output);
-  const sample = current.files.find(entry => entry.path === 'textures/sample.webp');
+  const sample = current.files.find(entry => entry.path === 'arenas/shared/sample.webp');
   assert.equal(sample.compression, 'webp');
   assert.ok(sample.sizeBytes < png.length);
   for (const file of ['floor-print.png', 'floor-nir905.png', 'armor-matrix.png']) {
-    assert.deepEqual(await readFile(join(output, 'textures', file)), png);
+    assert.deepEqual(await readFile(join(output, 'arenas/shared', file)), png);
   }
   const sound = m => m.files.filter(f => f.path.startsWith('audio/'));
   assert.ok(sound(previous).length > 0);

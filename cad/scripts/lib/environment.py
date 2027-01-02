@@ -77,7 +77,7 @@ def prepare_textures(assets, archives):
             if kind == "rubber":
                 Image.merge("RGB", (Image.new("L", rough.size, 255), rough,
                                     Image.new("L", rough.size, 255))).save(
-                    assets / "cad-mr.png", optimize=True
+                    assets / "matte-mr.png", optimize=True
                 )
     rng = np.random.default_rng(20261212)
     height = width = 1024
@@ -108,6 +108,8 @@ def prepare_textures(assets, archives):
         pattern = coarse if name == "court" else stone
         pixels = np.clip(mean + pattern * large + fine * grit, 0, 255).astype(np.uint8)
         Image.fromarray(pixels).convert("RGB").save(assets / f"{name}-color.png", optimize=True)
+        if name != "concrete":
+            continue
         dx = np.roll(fine, -1, 1) - np.roll(fine, 1, 1)
         dy = np.roll(fine, -1, 0) - np.roll(fine, 1, 0)
         normal = np.stack((-dx * 0.035, -dy * 0.035, np.ones_like(fine)), axis=-1)
@@ -125,14 +127,14 @@ def prepare_textures(assets, archives):
 
 
 def has_textures(assets_dir):
-    required = {f"{kind}-{channel}" for kind in (*SETS, "court", "deck") for channel in ("color", "normal", "mr")}
-    required.update({"cad-mr", "led-emission", "flat-normal"})
-    available = {p.stem for p in (assets_dir / "textures").glob("*") if p.suffix in (".png", ".webp") and p.is_file()}
+    required = {f"{kind}-{channel}" for kind in SETS for channel in ("color", "normal", "mr")}
+    required.update({"court-color", "deck-color", "matte-mr", "led-emission", "flat-normal"})
+    available = {p.stem for p in (assets_dir / "arenas/shared").glob("*") if p.suffix in (".png", ".webp") and p.is_file()}
     return required <= available
 
 
 def build_textures(assets_dir=DEFAULT_ASSETS_DIR, archives=REPO_ROOT / "cad/patched/ambientcg"):
-    assets = assets_dir / "textures"
+    assets = assets_dir / "arenas/shared"
     assets.mkdir(parents=True, exist_ok=True)
     archives.mkdir(parents=True, exist_ok=True)
     digests = [
@@ -246,7 +248,13 @@ def add_venue(a):
 
 def build_venue(assets_dir=DEFAULT_ASSETS_DIR):
     output = assets_dir / "environments/default_studio"
-    hall = Geometry()
+    output.mkdir(parents=True, exist_ok=True)
+    # The venue ships independently. It owns all textures referenced by stadium.glb.
+    textures = assets_dir / "arenas/shared"
+    for image in textures.iterdir():
+        if image.stem == "led-emission" or image.stem.partition("-")[0] in SETS:
+            shutil.copyfile(image, output / image.name)
+    hall = Geometry(tex_prefix="")
     add_venue(hall)
     hall.save(output / "stadium.glb", node_name="Studio")
     make_stadium_environment(output / "env.hdr")

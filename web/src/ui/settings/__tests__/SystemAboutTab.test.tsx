@@ -5,6 +5,8 @@ import { inflateSync } from 'node:zlib';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import bornOfFire from '@/assets/images/credits/born-of-fire.png';
+import southChinaTigers from '@/assets/images/credits/south-china-tigers.png';
 import { I18nProvider } from '@/i18n';
 import { useAppStore } from '@/store';
 import { MainMenuPanel } from '@/ui/panels/MainMenuPanel';
@@ -16,7 +18,7 @@ const mountedRoots: Array<{ root: Root; el: HTMLDivElement }> = [];
 // jsdom does not decode images. Reverse the PNG row filters for just the alpha
 // bytes of these non-interlaced 8-bit RGBA assets, independent of compression.
 function readLogoAlpha(filename: string): Uint8Array {
-  const png = readFileSync(resolve(__dirname, '../../../../../assets/images/credits', filename));
+  const png = readFileSync(resolve(__dirname, '../../../assets/images/credits', filename));
   expect(png.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a');
   const width = png.readUInt32BE(16);
   const height = png.readUInt32BE(20);
@@ -117,7 +119,7 @@ describe('SystemPreferencesPage About Tab & MainMenuPanel jump link', () => {
     expect(cards[1].textContent).toContain('https://bbs.robomaster.com/article/1938192');
     expect(cards[1].textContent).toContain('CC BY-NC-SA 4.0');
     expect(cards[1].querySelector<HTMLImageElement>('img[data-oss-logo="wheel_leg"]')?.getAttribute('src')).toBe(
-      './assets/images/credits/born-of-fire.png',
+      bornOfFire,
     );
 
     expect(cards[2].textContent).toContain('华南虎战队');
@@ -126,14 +128,14 @@ describe('SystemPreferencesPage About Tab & MainMenuPanel jump link', () => {
     expect(cards[2].textContent).toContain('https://bbs.robomaster.com/article/1969791');
     expect(cards[2].textContent).toContain('CC BY-NC-SA 4.0');
     expect(cards[2].querySelector<HTMLImageElement>('img[data-oss-logo="tunnel_sentry"]')?.getAttribute('src')).toBe(
-      './assets/images/credits/south-china-tigers.png',
+      southChinaTigers,
     );
 
     expect(cards[3].textContent).toContain('机甲之心');
     expect(cards[3].textContent).toContain('华南理工大学 · 华南虎战队 · RoboSouls');
     expect(cards[3].textContent).toContain('已获授权');
     expect(cards[3].querySelector<HTMLImageElement>('img[data-oss-logo="bgm_robot_heart"]')?.getAttribute('src')).toBe(
-      './assets/images/credits/south-china-tigers.png',
+      southChinaTigers,
     );
 
     expect(panel!.textContent).toContain('MIT License');

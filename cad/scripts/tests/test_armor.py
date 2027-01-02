@@ -12,7 +12,7 @@ from cad.scripts.lib.armor import MODULE, SPEC, led_centers
 
 class ArmorAtlasTest(unittest.TestCase):
     def test_published_atlas_has_complete_dots_including_each_corner(self):
-        path = Path(__file__).resolve().parents[3] / 'assets/textures/armor-matrix.png'
+        path = Path(__file__).resolve().parents[3] / 'assets/robots/shared/armor-matrix.png'
         with Image.open(path) as image:
             self.assertEqual(image.format, 'PNG')
             pixels = np.asarray(image.convert('RGB'))

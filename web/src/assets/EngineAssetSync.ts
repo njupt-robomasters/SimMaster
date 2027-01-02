@@ -58,12 +58,15 @@ async function buildPlan(selection: EngineAssetSelection, signal: AbortSignal) {
       ? undefined : manifest.venues?.find(venue => venue.envPath)?.envPath;
     for (const file of manifest.files) {
       const { path, sha256, sizeBytes } = file;
-      if (path.startsWith('robots/')) {
+      if (path.startsWith('robots/shared/')) {
+        if (path.startsWith('robots/shared/controllers/')) continue;
+        if (path.startsWith('robots/shared/drivers/') && !localProfileId) continue;
+      } else if (path.startsWith('robots/')) {
         const [, profile, layer] = path.split('/', 3);
         if (!profiles.has(profile) || archives.has(profile) || !included.has(file.bundleId)) continue;
-        if (layer === 'local' && profile !== localProfileId) continue;
+        if (layer === 'local' && (profile !== localProfileId || path.endsWith('/local/controller.js'))) continue;
       } else if ((!included.has(file.bundleId) && path !== fallbackEnv) ||
-          !/^(arenas|environments|textures)\//.test(path)) continue;
+          !/^(arenas|environments)\//.test(path)) continue;
       plan.files.push({ path, sha256, size: sizeBytes });
       const aliases = sources.get(sha256);
       if (Array.isArray(aliases)) aliases.push(file);

@@ -186,11 +186,13 @@ export interface RobotManifest extends RobotBodyPaths {
     armor: RobotArmorMountJson[];
     rearLed?: {
       mountLink: string;
-      localPosMm: [number, number, number];
+      localPose?: RobotLocalPoseJson;
+      localPosMm?: [number, number, number];
       inverted?: boolean;
       tilt?: number;
       clearanceM?: number;
     };
+    speedMonitor?: { mountLink: string; localPose: RobotLocalPoseJson };
     muzzle: {
       mountLink: string;
       localPose: RobotLocalPoseJson;

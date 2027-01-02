@@ -1,6 +1,8 @@
 import { readFile } from 'node:fs/promises';
 
 export const LOCAL_ECU = 'local/ecu.json';
+const SHARED = /^robots\/shared\/(?:armor-module\.glb|armor-matrix\.png|rear-led\.glb|(?:drivers|controllers)\/[\w-][\w.-]*\.js)$/;
+const LOCAL_CONTROLLER = 'local/controller.js';
 const PROFILE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const ROBOT_FILE = /\.(?:json|xml|glb|webp|png|jpg|hdr|stl|obj|elf|bin|svg|txt|md)$/i;
 const SENSOR_FIELDS = new Set(['id', 'mountLink', 'localPose', 'fovDeg', 'nearPlaneM']);
@@ -28,7 +30,8 @@ export function robotBundleId(profileId, local) {
 function robotFile(relPath) {
   const [, id, ...segments] = relPath.split('/');
   const relative = segments.join('/');
-  if (!PROFILE_ID.test(id) || !assetName(id) || !ROBOT_FILE.test(relative) ||
+  const script = relative === LOCAL_CONTROLLER || /^local\/drivers\/[\w-][\w.-]*\.js$/.test(relative);
+  if (id.toLowerCase() === 'shared' || !PROFILE_ID.test(id) || !assetName(id) || (!ROBOT_FILE.test(relative) && !script) ||
       relPath.length > 260 || !segments.every(assetName)) {
     throw new Error('Invalid robot path: ' + relPath);
   }
@@ -53,6 +56,10 @@ export function publishedLocalProfiles(manifest) {
   const ids = new Set();
   for (const file of manifest.files) {
     if (!file.path.startsWith('robots/')) continue;
+    if (SHARED.test(file.path)) {
+      if (file.bundleId !== 'core') throw new Error('Incorrect shared robot layer: ' + file.path);
+      continue;
+    }
     const { id, relative, local } = robotFile(file.path);
     const bundle = manifest.bundles[file.bundleId];
     ids.add(id);
@@ -67,7 +74,10 @@ export function publishedLocalProfiles(manifest) {
   }
   for (const id of ids) {
     if (!bodies.has(id)) throw new Error('Missing robots/' + id + '/robot.json');
-    if (profiles.has(id) && !profiles.get(id).has(LOCAL_ECU)) throw new Error('Missing robots/' + id + '/' + LOCAL_ECU);
+    const files = profiles.get(id);
+    if (files && !files.has(LOCAL_ECU) && !(files.size === 1 && files.has(LOCAL_CONTROLLER))) {
+      throw new Error('Missing robots/' + id + '/' + LOCAL_ECU);
+    }
   }
   const extensions = new Set([...profiles.keys()].map(id => robotBundleId(id, true)));
   const bodyBundles = new Set([...bodies].map(id => robotBundleId(id, false)));
@@ -77,7 +87,8 @@ export function publishedLocalProfiles(manifest) {
       throw new Error('Missing local robot files for ' + key);
     }
   }
-  return profiles;
+  // A controller-only extension has no board firmware to stage.
+  return new Map([...profiles].filter(([, files]) => files.has(LOCAL_ECU)));
 }
 
 async function document(files, profileId, relative) {
@@ -198,7 +209,7 @@ export async function collectRobotBundles(items) {
   const ids = new Set();
   const paths = new Set();
   for (const { relPath, fullPath } of items) {
-    if (!relPath.startsWith('robots/')) continue;
+    if (!relPath.startsWith('robots/') || SHARED.test(relPath)) continue;
     const { id, relative } = robotFile(relPath);
     if (!profiles.has(id)) {
       if (ids.has(id.toLowerCase())) throw new Error('Duplicate robot profile: ' + id);
@@ -217,9 +228,11 @@ export async function collectRobotBundles(items) {
     checkBody(body, id, files);
     const bodyId = robotBundleId(id, false);
     bundles[bodyId] = { kind: 'robot', labelKey: body.displayNameKey, stage: 1, dependencies: ['core'] };
-    if (![...files.keys()].some(file => file.startsWith('local/'))) continue;
-    const ecu = await document(files, id, LOCAL_ECU);
-    checkLocal(body, ecu, files);
+    const local = [...files.keys()].filter(file => file.startsWith('local/'));
+    if (!local.length) continue;
+    if (local.length !== 1 || local[0] !== LOCAL_CONTROLLER) {
+      checkLocal(body, await document(files, id, LOCAL_ECU), files);
+    }
     bundles[robotBundleId(id, true)] = {
       kind: 'robot-local', labelKey: body.displayNameKey, stage: 2, dependencies: [bodyId],
     };

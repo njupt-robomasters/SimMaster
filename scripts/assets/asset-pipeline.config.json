@@ -18,7 +18,7 @@
     "enabled": true,
     "minBytesToConvert": 262144,
     "quality": 85,
-    "includePrefixes": ["textures/"]
+    "includePrefixes": ["arenas/shared/", "environments/"]
   },
   "bundles": {
     "core": {
@@ -61,7 +61,7 @@
       "labelKey": "venue.default_studio.label",
       "stage": 1,
       "kind": "venue",
-      "dependencies": ["core", "shared_arena_textures"]
+      "dependencies": ["core"]
     },
     "audio_menu": {
       "labelKey": "assetBundle.audioMenu",

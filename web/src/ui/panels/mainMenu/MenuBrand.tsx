@@ -1,3 +1,5 @@
+import wordmark from '@/assets/images/brand/simmaster-wordmark-white.svg';
+import luomaLogo from '@/assets/images/brand/luoma-logo-white.svg';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   getCachedSplashSlogans,
@@ -92,17 +94,17 @@ function useMenuSplash(
   return { splashEnabled, activeSplash, handleCycleSplash };
 }
 
-export function BrandLogos({ assetBaseUrl = './assets', splash = false }) {
+export function BrandLogos({ splash = false }) {
   const { language } = useI18n();
   return (
     <div
       data-splash-cobrand={splash || undefined}
       className="grid w-full grid-cols-[minmax(0,1.58fr)_auto_minmax(0,1fr)] items-center gap-x-[3%]"
     >
-      <img src={`${assetBaseUrl}/images/brand/wordmark-white.svg`} alt="SimMaster" width="741" height="108" className="w-full h-auto" />
+      <img src={wordmark} alt="SimMaster" width="741" height="108" className="w-full h-auto" />
       <span aria-hidden="true" className="font-light text-xl leading-none text-[#7D95B2]">×</span>
       <img
-        src={`${assetBaseUrl}/images/brand/luoma-logo-white.svg`}
+        src={luomaLogo}
         alt={language === 'en-US' ? 'LuoMa' : '萝马车圈'}
         width="273" height="72" className="w-full h-auto"
       />

@@ -3,6 +3,8 @@ import { isRobotBodyPath, isRobotLocalPath, isRobotProfileId, LOCAL_ECU_PATH } f
 import { AssetIntegrityError, validateEntry } from './assetIntegrity';
 import { normalizeAssetPath } from './format';
 
+const SHARED_ROBOT_ASSET = /^robots\/shared\/(?:armor-module\.glb|armor-matrix\.png|rear-led\.glb|(?:drivers|controllers)\/[\w-][\w.-]*\.js)$/;
+
 /** Each optional ECU has a single owner and a one-way dependency on its own body. */
 function checkRobotLayers(
   manifest: AssetManifest,
@@ -16,6 +18,9 @@ function checkRobotLayers(
     const files = filesByBundle.get(bundle.id)!;
     if (bundle.kind !== 'robot-local') {
       if (files.some(file => {
+        if (file.path.startsWith('robots/shared/')) {
+          return bundle.id !== 'core' || !SHARED_ROBOT_ASSET.test(file.path);
+        }
         const path = file.path.match(/^robots\/[^/]+\/(.+)$/)?.[1];
         return path !== undefined && !isRobotBodyPath(path);
       })) {
@@ -26,9 +31,10 @@ function checkRobotLayers(
     const profile = files[0]?.path.split('/', 2)[1];
     const root = 'robots/' + profile + '/';
     const body = filesByPath.get(root + 'robot.json');
+    const controllerOnly = files.length === 1 && files[0].path === root + 'local/controller.js';
     if (!isRobotProfileId(profile) || !body || manifest.bundles[body.bundleId].kind !== 'robot' ||
         bundle.dependencies.length !== 1 || bundle.dependencies[0] !== body.bundleId ||
-        filesByPath.get(root + LOCAL_ECU_PATH)?.bundleId !== bundle.id || bundle.stage !== 2 ||
+        (!controllerOnly && filesByPath.get(root + LOCAL_ECU_PATH)?.bundleId !== bundle.id) || bundle.stage !== 2 ||
         files.some(file => !file.path.startsWith(root) || !isRobotLocalPath(file.path.slice(root.length)) ||
           file.stage !== bundle.stage)) {
       throw new AssetIntegrityError('Invalid local robot bundle: ' + bundle.id);

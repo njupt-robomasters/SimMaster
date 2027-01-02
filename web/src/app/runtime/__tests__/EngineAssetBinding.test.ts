@@ -34,7 +34,8 @@ describe('Engine scene lifecycle', () => {
     await connect();
     await engine.prepareAssets();
     expect(paths(commits[0])).toContain('arenas/lab_flat/field.glb');
-    expect(paths(commits[0]).some(path => path.startsWith('robots/'))).toBe(false);
+    expect(paths(commits[0])).toContain('robots/shared/armor-matrix.png');
+    expect(paths(commits[0]).some(path => /^robots\/(?!shared\/)/.test(path))).toBe(false);
     await engine.prepareAssets();
     expect(commits).toHaveLength(1);
     useAppStore.getState().setScreen('arena');
@@ -173,7 +174,7 @@ describe('Engine scene lifecycle', () => {
     expect(commits).toHaveLength(2);
     expect(paths(commits[0])).toContain('imports/demo.zip');
     expect(paths(commits[1])).not.toContain('imports/demo.zip');
-    expect(commits.flatMap(paths).some(path => path.startsWith('robots/'))).toBe(false);
+    expect(commits.flatMap(paths).some(path => /^robots\/(?!shared\/)/.test(path))).toBe(false);
   });
 
   it('skips a local tree, syncs the original ZIP at import, then clears the overlay exactly once', async () => {

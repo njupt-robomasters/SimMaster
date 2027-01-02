@@ -53,9 +53,9 @@ const FULL_RMUC_MANIFEST_FILES = [
   { path: 'arenas/rmuc2027_7v7/props/energy.glb' },
   { path: 'arenas/rmuc2027_7v7/props/core.glb' },
   { path: 'arenas/rmuc2027_7v7/props/outpost.glb' },
-  { path: 'textures/armor-matrix.png' },
-  { path: 'arenas/rmuc2027_7v7/stickers/base_dart_sticker.png' },
-  { path: 'arenas/rmuc2027_7v7/stickers/outpost_dart_sticker.png' },
+  { path: 'robots/shared/armor-matrix.png' },
+  { path: 'arenas/rmuc2027_7v7/stickers/dart-base.png' },
+  { path: 'arenas/rmuc2027_7v7/stickers/dart-outpost.png' },
   { path: 'environments/default_studio/stadium.glb' },
   { path: 'arenas/rmul2027_1v1/field.glb' },
   { path: 'arenas/rmul2027_1v1/perimeter.glb' },
@@ -178,10 +178,10 @@ describe('ArenaSceneManager Speedup Part 2B: 1-Wave Parallel Load, Off-Thread Fl
     for (const propName of ['base', 'station', 'energy', 'core', 'outpost']) {
       expect(started).toContain(`glb:arenas/rmuc2027_7v7/props/${propName}.glb`);
     }
-    expect(started).toContain('tex:textures/armor-matrix.png');
+    expect(started).toContain('tex:robots/shared/armor-matrix.png');
     for (const sticker of [
-      'base_dart_sticker.png',
-      'outpost_dart_sticker.png',
+      'dart-base.png',
+      'dart-outpost.png',
     ]) {
       expect(started).toContain(`tex:arenas/rmuc2027_7v7/stickers/${sticker}`);
     }

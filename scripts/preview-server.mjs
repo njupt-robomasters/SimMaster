@@ -325,17 +325,17 @@ export function createPreviewServer({
 
     const normalizedPath = filePath.replace(/\\/g, '/').toLowerCase();
     const isImmutable =
-      normalizedPath.includes('/assets/') && IMMUTABLE_CHUNK_REGEX.test(baseName);
+      normalizedPath.includes('/assets/') && !normalizedPath.includes('/assets/robots/') && IMMUTABLE_CHUNK_REGEX.test(baseName);
     const isMustRevalidateDoc =
       baseName === 'index.html' ||
-      normalizedPath.endsWith('/assets/manifest.json') ||
-      normalizedPath.includes('/assets/images/brand/');
+      normalizedPath.endsWith('/assets/manifest.json');
     const isI18nAsset = normalizedPath.includes('/assets/i18n/') && (ext === '.json' || ext === '.txt');
+    const isRobotScript = normalizedPath.includes('/assets/robots/') && ext === '.js';
 
     let cacheControl = 'public, max-age=3600';
     if (isMustRevalidateDoc) {
       cacheControl = 'no-cache, must-revalidate';
-    } else if (isI18nAsset) {
+    } else if (isI18nAsset || isRobotScript) {
       cacheControl = 'public, max-age=0, must-revalidate';
     } else if (isImmutable) {
       cacheControl = 'public, max-age=31536000, immutable';

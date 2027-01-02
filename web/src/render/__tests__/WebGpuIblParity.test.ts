@@ -513,7 +513,7 @@ describe('WebGPU IBL / PMREM Parity & Deferred RenderTarget Lifecycle', () => {
               { path: 'arenas/rmuc2027_7v7/perimeter.glb' },
               { path: 'arenas/rmuc2027_7v7/physics/props.xml' },
               { path: 'arenas/rmuc2027_7v7/props/base.glb' },
-              { path: 'arenas/rmuc2027_7v7/stickers/base_dart_sticker.png' },
+              { path: 'arenas/rmuc2027_7v7/stickers/dart-base.png' },
             ],
           };
         }

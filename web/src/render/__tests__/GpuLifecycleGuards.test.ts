@@ -677,8 +677,8 @@ describe('GPU Lifecycle Guards, Leak Fixes & Video Orientation', () => {
     const scene = new THREE.Scene();
     const rig = new RobotVisualRigManager(sharedLoader, scene, true, 4, () => mockLoader);
     await rig.ensureRobotModel('test_bot');
-    expect(sharedLoader.loadGlb).toHaveBeenCalledWith('textures/armor-module.glb');
-    expect(sharedLoader.loadTexture).toHaveBeenCalledWith('textures/armor-matrix.png', expect.objectContaining({
+    expect(sharedLoader.loadGlb).toHaveBeenCalledWith('robots/shared/armor-module.glb');
+    expect(sharedLoader.loadTexture).toHaveBeenCalledWith('robots/shared/armor-matrix.png', expect.objectContaining({
       srgb: false, flipY: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter,
     }));
     const sharedDisposed = vi.fn();

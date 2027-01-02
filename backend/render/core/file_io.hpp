@@ -17,7 +17,7 @@ inline bool isAssetPath(const std::filesystem::path &root, const std::filesystem
     return !relative.empty() && *relative.begin() != "..";
 }
 
-// GLB textures may reference the shared textures/ folder by relative paths.
+// Arena GLBs reference arenas/shared/ by relative paths.
 // Check the URI and lexical boundary before any file probe (notably UNC paths).
 inline std::filesystem::path assetUri(const std::filesystem::path &root,
                                       const std::filesystem::path &folder, std::string_view uri) {

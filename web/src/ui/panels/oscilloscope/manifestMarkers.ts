@@ -96,13 +96,11 @@ function refereeMarkers(frames: MarkerFrames): RobotMarkerItem[] {
   });
 
   // UWB positioning module (from rearLed / fold followerJoint metadata)
-  const uwbMountLink = manifest.mounts.rearLed?.mountLink ?? 'base_link';
-  const uwbLocal: [number, number, number] = manifest.mounts.rearLed
-    ? add3(resolveLink(uwbMountLink), [
-        manifest.mounts.rearLed.localPosMm[0] / 1000,
-        manifest.mounts.rearLed.localPosMm[1] / 1000,
-        manifest.mounts.rearLed.localPosMm[2] / 1000 + 0.04,
-      ])
+  const rear = manifest.mounts.rearLed;
+  const uwbMountLink = rear?.mountLink ?? 'base_link';
+  const center = rear?.localPose?.xyz ?? rear?.localPosMm?.map(mm => mm / 1000);
+  const uwbLocal: [number, number, number] = center
+    ? add3(resolveLink(uwbMountLink), [center[0], center[1], center[2] + 0.04])
     : [-manifest.standingPose.collisionRadiusM * 0.6, 0, manifest.standingPose.bodyHeightM * 0.35];
   items.push({
     id: 'referee_uwb',
