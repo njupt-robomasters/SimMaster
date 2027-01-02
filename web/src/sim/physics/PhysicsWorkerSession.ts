@@ -1,5 +1,6 @@
 import type { ArenaId, RenderPropState } from '@/contracts';
 import type { RobotManifest } from '../types';
+import type { CollisionDebugFrame, CollisionDebugRequest } from './collisionDebug';
 import type {
   MujocoWorkerOutbound,
   WorkerLoadSceneRequest,
@@ -96,6 +97,8 @@ export class PhysicsWorkerSession {
   private lastError: PhysicsErrorInfo | null = null;
   private pendingUpgradePromise: Promise<void> | null = null;
   private arenaCollider: ArenaBallisticsCollider | null = null;
+  private debugReceiver?: (frame: CollisionDebugFrame) => void;
+  private debugRequest = 0;
 
   constructor(options: PhysicsBridgeOptions, private readonly hooks: SceneHooks) {
     this.assets = new PhysicsSceneAssets(options.assetBaseUrl, options.assetUrlResolver, options.fetchImpl);
@@ -160,6 +163,20 @@ export class PhysicsWorkerSession {
     return this.arenaCollider;
   }
 
+  requestCollisionDebug(sceneId: number | undefined, pose: CollisionDebugRequest['pose'],
+    receive: (frame: CollisionDebugFrame) => void): void {
+    if (!this.wasmReady || !this.worker || this.debugReceiver) return;
+    this.debugReceiver = receive;
+    this.worker.postMessage({
+      type: 'collision-debug', requestId: ++this.debugRequest, sceneId: this.activeLoadRequestId,
+      includeGeometry: sceneId !== this.activeLoadRequestId, pose, props: this.latestProps,
+    } satisfies CollisionDebugRequest);
+  }
+
+  stopCollisionDebug(): void {
+    this.debugReceiver = undefined;
+  }
+
   setArenaCollider(collider: ArenaBallisticsCollider | null): void {
     if (this.activeArenaId && this.arenaCollider && this.arenaCollider !== collider) {
       unregisterArenaBallisticsCollider(this.activeArenaId, this.arenaCollider);
@@ -215,6 +232,7 @@ export class PhysicsWorkerSession {
   ): void {
     this.setArenaCollider(null);
     this.activeArenaId = arenaId;
+    this.stopCollisionDebug();
     this.latestProps = undefined;
     this.externalDriveActive = false;
     this.loadedRobotKey = physicsRobotKey(localManifest, customPhysicsAssets);
@@ -259,6 +277,7 @@ export class PhysicsWorkerSession {
 
   dispose(): void {
     ++this.activeLoadRequestId;
+    this.stopCollisionDebug();
     this.setArenaCollider(null);
     this.activeArenaId = undefined;
     this.latestProps = undefined;
@@ -330,7 +349,12 @@ export class PhysicsWorkerSession {
           });
       worker.onmessage = (ev: MessageEvent<MujocoWorkerOutbound>) => {
         const msg = ev.data;
-        if (msg.type === 'scene-loaded') {
+        if (msg.type === 'collision-debug') {
+          if (msg.sceneId !== this.activeLoadRequestId || msg.requestId !== this.debugRequest) return;
+          const receive = this.debugReceiver;
+          this.debugReceiver = undefined;
+          receive?.(msg);
+        } else if (msg.type === 'scene-loaded') {
           this.onSceneLoaded(msg);
         } else if (msg.type === 'state' && this.wasmReady) {
           // One Worker posts synchronous step replies in FIFO order. Until it acknowledges

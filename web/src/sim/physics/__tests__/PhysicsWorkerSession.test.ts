@@ -2,8 +2,9 @@ import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { ExtendedDirectControlInput } from '@/contracts';
 import type { MujocoWorkerInbound, WorkerStateResponse } from '../mujocoWorkerTypes';
 import { PhysicsBridge } from '../PhysicsBridge';
-import { loadManifest, makeControlInput } from './physicsFixture';
+import { loadManifest, loadRealSceneRequest, makeControlInput } from './physicsFixture';
 import { PhysicsTestWorker } from './PhysicsTestWorker';
+import { MujocoDirectEngine } from '../MujocoDirectCore';
 
 class ManualWorker extends PhysicsTestWorker {
   readonly posted: MujocoWorkerInbound[] = [];
@@ -78,6 +79,57 @@ async function readySession() {
 }
 
 describe('PhysicsBridge Worker message sequencing', () => {
+  it('projects the compiled hulls and articulated ray bodies without moving the running model', async () => {
+    const engine = new MujocoDirectEngine();
+    onTestFinished(() => engine.dispose());
+    const loaded = await engine.loadScene(loadRealSceneRequest('rmuc2027_7v7', 'tunnel_sentry', 7));
+    expect(loaded.ok, loaded.error).toBe(true);
+    const before = engine.getCurrentState()!;
+    const request = { type: 'collision-debug', requestId: 1, sceneId: loaded.requestId, includeGeometry: true } as const;
+    const sample = engine.collisionDebug(request)!;
+    const shapes = sample.shapes!;
+    expect(shapes.length * 13).toBe(sample.transforms.length);
+    expect(shapes.filter(s => s.layer === 'ballistic').length).toBeGreaterThanOrEqual(24);
+    expect(shapes.filter(s => s.layer === 'robot').length).toBeGreaterThan(64);
+    let meshes = 0;
+    for (const shape of shapes) {
+      if (!shape.mesh) continue;
+      const { vertices, faces } = shape.mesh;
+      if (!faces.length || faces.length % 3 || faces.some(i => i < 0 || 3 * i >= vertices.length)) {
+        throw Error('Invalid collision hull index');
+      }
+      meshes++;
+    }
+    expect(meshes).toBeGreaterThan(0);
+    const pose = { ...before, position: { ...before.position, z: before.position.z + 1 } };
+    const moved = engine.collisionDebug({ ...request, pose, includeGeometry: false })!;
+    expect(moved.shapes).toBeUndefined();
+    const z = shapes.findIndex(s => s.layer === 'robot') * 13 + 3;
+    expect(moved.transforms[z]).toBeCloseTo(sample.transforms[z] + 1, 5);
+    expect(engine.getCurrentState()!.position).toEqual(before.position);
+  });
+
+  it('samples debug geometry on demand and discards an in-flight probe when switched off', async () => {
+    const { bridge, worker, step } = await readySession();
+    const receive = vi.fn();
+    step(.016);
+    expect(worker.posted.some(m => m.type === 'collision-debug')).toBe(false);
+    bridge.requestCollisionDebug(undefined, receive);
+    bridge.requestCollisionDebug(undefined, receive);
+    const probes = worker.posted.filter(m => m.type === 'collision-debug');
+    expect(probes).toHaveLength(1);
+    expect(probes[0].includeGeometry).toBe(true);
+    bridge.stopCollisionDebug();
+    worker.reply({ ...probes[0], transforms: new Float32Array() });
+    expect(receive).not.toHaveBeenCalled();
+    bridge.requestCollisionDebug(probes[0].sceneId, receive);
+    const next = worker.posted.at(-1);
+    if (next?.type !== 'collision-debug') throw Error('Expected transform probe');
+    expect(next.includeGeometry).toBe(false);
+    worker.reply({ ...next, transforms: new Float32Array() });
+    expect(receive).toHaveBeenCalledOnce();
+  });
+
   it('coalesces elapsed time and a jump edge while applying each trip, push and unfold warning once', async () => {
     const { worker, bridge, step, onUnfoldBlocked } = await readySession();
     const pushes = vi.spyOn(bridge.getFallbackWorld(), 'applyObstaclePushes');

@@ -80,9 +80,9 @@ function signedDistance(point: Vec3Tuple, { center, normal }: PlateWorldFrame): 
  * 1:1 TypeScript port of native `IdealAutoAimer.WillBallisticShotHit`:
  * Simulates the exact fixed-step (1 ms) gravity + quadratic drag trajectory from the actual
  * muzzle pose and approves firing only when the forward trajectory crosses inside an eligible
- * armor plate's exposed detection area with valid normal speed and clear path.
+ * armor plate's exposed detection area from the front with a clear path.
  * For Power Rune blades, strictly gates firing until impact lies inside the 10-ring (15 mm)
- * with normal speed > 12 m/s before `hitDeadlineSec`.
+ * before `hitDeadlineSec`.
  */
 export function willBallisticShotHit(
   params: WillBallisticShotHitParams,
@@ -238,7 +238,7 @@ export function willBallisticShotHit(
           : tHit === nextTime ? f1 : predictArmorPlateFrame(target, plate, tHit);
 
         const normalSpeed = normalSpeedAtContact(velocity, nextVel, fHit.normal, frac);
-        if (target.kind === 'base-armor' ? normalSpeed <= 1e-3 : !detectsImpact(target.kind, ammoType, normalSpeed, settings)) continue;
+        if (!detectsImpact(target.kind, ammoType, normalSpeed)) continue;
 
         const rel = subVec3(hitPos, fHit.center);
         const localX = dotVec3(rel, fHit.right);

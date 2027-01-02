@@ -2,6 +2,7 @@
 #include "floor_print_geometry.hpp"
 #include <CommonCrypto/CommonDigest.h>
 #include "robot_manifest.hpp"
+#include "heat_strip.hpp"
 #include "robot_rubber.hpp"
 #include "logger.hpp"
 #define CGLTF_IMPLEMENTATION
@@ -346,6 +347,14 @@ struct Loader {
             assets.armorModule->attach(profile, output.bones, 0,
                 [&](const armor::Mount &, size_t bone, cgltf_mesh *mesh, const float *transform, const float *normals) {
                     loadMesh(mesh, unsigned(bone), -1, transform, normals, true);
+                });
+            rig::addHeatStrip(profile, output.bones, 0, vertices, indices,
+                [&](size_t bone, uint32_t, uint32_t first, const rig::Axis &, float) {
+                    auto lamp = surface(nullptr, unsigned(bone), -1);
+                    lamp.first = first;
+                    lamp.count = uint32_t(indices.size()) - first;
+                    lamp.role = rig::HeatRole;
+                    output.draws.push_back(lamp);
                 });
         } else if (outpost || file.filename() == "base.glb") dartStickersForProp();
         output.traceCount = indices.size() / 3;

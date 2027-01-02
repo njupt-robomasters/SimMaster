@@ -73,7 +73,8 @@ export function readHit(hit: HitReportMsg, attackerId: number, localArenaId: Are
   } = hit;
   const ammoType = readAmmo(hit.ammoType);
   const surface = armorSurface(victimId);
-  if (victimId === attackerId || !ammoType || impactSpeed === undefined || !detectsImpact(surface, ammoType, impactSpeed)) return;
+  if (victimId === attackerId || !ammoType || impactSpeed === undefined) return;
+  if (!detectsImpact(surface, ammoType, impactSpeed)) return;
   if (surface === 'robot-armor' ? !isValidRobotSeatForArena(localArenaId, victimId) : localArenaId !== 'rmuc2027_7v7') return;
   if (!isReportedArmorContact(surface, armorId, hitPosXMm, hitPosYMm)) return;
   const expected = surface === 'power-rune-blade' ? HitTargetType.HIT_TARGET_RUNE : HitTargetType.HIT_TARGET_ARMOR;

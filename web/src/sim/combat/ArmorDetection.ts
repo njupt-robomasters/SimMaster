@@ -3,7 +3,7 @@ import { ARMOR_HIT_AREA } from '@/contracts/Armor';
 import { dotVec3 } from '../math3d';
 import { ENTITY_IDS_2027, POWER_RUNE_TARGET_RADIUS_M } from '../referee/RuleSet2027';
 import {
-  DEFAULT_BALLISTICS_SETTINGS, insideArmorArea, type ArmorHitEvent0x0206, type BallisticsSettings,
+  insideArmorArea, type ArmorHitEvent0x0206, type BallisticsSettings,
   type BallisticSurfaceKind, type ProjectileAmmoType,
 } from './ballisticKinematics';
 
@@ -13,14 +13,17 @@ export function normalSpeedAtContact(before: Vec3Tuple, after: Vec3Tuple, normal
   return start + (-dotVec3(after, normal) - start) * fraction;
 }
 
-/** RMUC table 5-1 and RMUL table 3-7 use strict normal-speed thresholds on every plate. */
+/** Reject tangencies and floating-point noise on the normal, independent of caliber. */
+export function isFrontImpact(normalSpeedMps: number): boolean {
+  return Number.isFinite(normalSpeedMps) && normalSpeedMps > 1e-7;
+}
+
 export function detectsImpact(
-  surface: BallisticSurfaceKind, ammo: ProjectileAmmoType, speed: number, settings = DEFAULT_BALLISTICS_SETTINGS,
+  surface: BallisticSurfaceKind, ammo: ProjectileAmmoType, normalSpeedMps: number,
 ): boolean {
-  if (!Number.isFinite(speed)) return false;
-  if (surface === 'power-rune-blade') return ammo === '17mm' && speed > settings.minimumDamageSpeedMps;
-  if (surface !== 'base-armor' && surface !== 'outpost-armor' && surface !== 'robot-armor') return false;
-  return ammo === '42mm' ? speed > 8 : ammo === '17mm' && speed > settings.minimumDamageSpeedMps;
+  if (!isFrontImpact(normalSpeedMps)) return false;
+  if (surface === 'power-rune-blade') return ammo === '17mm';
+  return surface === 'base-armor' || surface === 'outpost-armor' || surface === 'robot-armor';
 }
 
 function insideRuneSensorMm(x: number, y: number): boolean {
@@ -76,7 +79,7 @@ export class ArmorDetection {
   clear(): void { this.history.clear(); }
 
   accept(hit: ArmorHitEvent0x0206, timeSec: number, arenaId?: ArenaId, confirmed = false): boolean {
-    if (!detectsImpact(hit.surfaceKind, hit.ammoType, hit.impactNormalSpeedMps, this.settings)) return false;
+    if (!detectsImpact(hit.surfaceKind, hit.ammoType, hit.impactNormalSpeedMps)) return false;
 
     const key = `${hit.targetId}:${hit.armorId}`;
     const contacts = this.history.get(key) ?? [];

@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import type { RenderRobotState } from '@/contracts';
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
+import { CollisionDebugSwitch } from '@/ui/viewport/CollisionDebugOverlay';
 import type {
   RobotMarkerCategory,
   RobotMarkerItem,
@@ -161,6 +162,7 @@ export function Oscilloscope3dMarkerTab({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <CollisionDebugSwitch />
           {/* Dedicated Robot Center Origin Switch (`base_link` RGB Triad) */}
           <button
             type="button"

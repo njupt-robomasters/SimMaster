@@ -123,7 +123,8 @@ void FrameDecoder::decode(std::string_view payload, uint32_t epoch, FrameState &
     for (auto &robot : s.robots) {
         const int id = r.get<uint16_t>();
         const auto flags = r.get<uint8_t>();
-        if (flags > 15) throw std::invalid_argument("Invalid SRF2 robot flags");
+        if (flags > 31) throw std::invalid_argument("Invalid SRF2 robot flags");
+        robot.isHeatLocked = (flags & 16) != 0;
         robot.team = flags & 1;
         robot.id = (robot.team == 0 ? "r" : "b") + std::to_string(id);
         // A spectator may be looking through someone else's camera.
@@ -139,6 +140,7 @@ void FrameDecoder::decode(std::string_view payload, uint32_t epoch, FrameState &
         robot.maxHp = std::max(1.f, r.number());
         robot.hpRatio = std::clamp(r.number(), 0.f, 1.f);
         robot.respawnProgress = std::clamp(r.number(), 0.f, 1.f);
+        robot.heatRatio = std::clamp(r.number(), 0.f, 1.f);
         robot.lightsOn = (flags & 4) && robot.hp > 0;
         const float yaw = r.number(), pitch = r.number();
         const auto &names = jointsFor(robot.profileId);

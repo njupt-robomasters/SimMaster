@@ -7,6 +7,7 @@ import type {
 } from '@/contracts';
 import type { RobotFoldKinematicsJson, RobotManifest } from '../types';
 import type { SerializedArenaColliderSnapshot } from './ArenaBallisticsCollider';
+import type { CollisionDebugRequest, CollisionDebugFrame } from './collisionDebug';
 
 export interface WorkerRobotObstacle {
   robotId: number;
@@ -93,6 +94,7 @@ export interface WorkerDisposeRequest {
 }
 
 export type MujocoWorkerInbound =
+  | CollisionDebugRequest
   | WorkerLoadSceneRequest
   | WorkerStepRequest
   | WorkerResetPoseRequest
@@ -138,7 +140,7 @@ export interface WorkerStateResponse {
   circuitBreakerTrips: number;
 }
 
-export type MujocoWorkerOutbound = WorkerSceneLoadedResponse | WorkerStateResponse;
+export type MujocoWorkerOutbound = WorkerSceneLoadedResponse | WorkerStateResponse | CollisionDebugFrame;
 
 // MuJoCo 3.x mjtObj enum values (matches mujoco_wasm.d.ts)
 export const MJ_OBJ_BODY = 1;

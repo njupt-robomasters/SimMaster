@@ -10,7 +10,7 @@ const robot = (robotId: number, profileId = 'custom'): RenderRobotState => ({
   robotId, profileId, team: 'red', armorNumber: 3,
   position: { x: 0, y: 0, z: 0.2 }, orientation: { x: 0, y: 0, z: 0, w: 1 },
   joints: {}, gimbalYawRad: 0, gimbalPitchRad: 0,
-  hp: 200, maxHp: 200, hpRatio: 1, respawnProgress: 0, ledState: RobotLedState.Normal,
+  hp: 200, maxHp: 200, hpRatio: 1, heatRatio: 0, isHeatLocked: false, respawnProgress: 0, ledState: RobotLedState.Normal,
   isLocalPlayer: false, isAlive: true,
 });
 

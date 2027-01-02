@@ -101,11 +101,13 @@ export class RenderFrameEncoder {
     for (const r of frame.robots) {
       this.u16(r.robotId);
       const viewed = frame.viewedRobotId === undefined ? r.isLocalPlayer : frame.viewedRobotId === r.robotId;
-      this.u8((r.team === 'blue' ? 1 : 0) | (r.isLocalPlayer ? 2 : 0) | (r.isAlive ? 4 : 0) | (viewed ? 8 : 0));
+      this.u8((r.team === 'blue' ? 1 : 0) | (r.isLocalPlayer ? 2 : 0) | (r.isAlive ? 4 : 0) |
+        (viewed ? 8 : 0) | (r.isHeatLocked ? 16 : 0));
       this.u8(r.armorNumber); this.u8(r.ledState);
       this.string(r.profileId);
       this.xyz(r.position); this.xyz(r.orientation); this.f(r.orientation.w);
       this.f(r.hp); this.f(r.maxHp); this.f(r.hpRatio); this.f(r.respawnProgress);
+      this.f(r.heatRatio);
       this.f(r.gimbalYawRad); this.f(r.gimbalPitchRad);
       const joints = Object.entries(r.joints);
       if (joints.length > 128) throw new RangeError('Render joint capacity exceeded');
