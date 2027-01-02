@@ -138,6 +138,20 @@ export interface PropPoseStateMsg {
   coreTarget?: number;
   corePoseIndex?: number;
   corePoseValue?: number;
+  energyTeam?: number;
+  energyLitMask?: number;
+  energyLockedMask?: number;
+  outpostSpeedRadS?: number;
+  outpostAngleRad?: number;
+  coreTurnDeg?: number;
+  coreShoulderDeg?: number;
+  coreElbowDeg?: number;
+  coreWristDeg?: number;
+  coreYawDeg?: number;
+  coreSpinDeg?: number;
+  coreRollDeg?: number;
+  coreLiftMm?: number;
+  corePitchDeg?: number;
 }
 
 export interface PropOverrideCommandMsg {

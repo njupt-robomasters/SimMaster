@@ -24,7 +24,9 @@ describe('Live MCU seat package installation', () => {
       await session.startArena('lab_flat', 'none', 'wheel_leg', 3);
       session.setControlSource('mcu');
       const physics = session.getPhysicsBridge();
-      const load = vi.spyOn(physics, 'loadArena').mockRejectedValueOnce(new Error('activation failed'));
+      const load = vi.spyOn(physics, 'loadArena').mockImplementationOnce(() => {
+        throw new Error('activation failed');
+      });
       await expect(session.replaceLiveRobotPackage(updated, 1)).rejects.toThrow('activation failed');
       expect(original.dispose).not.toHaveBeenCalled();
       expect(physics.matchesLoadedScene('lab_flat', manifest, imported ? original : undefined)).toBe(true);

@@ -14,12 +14,15 @@ const localChassisEnergy = {
 };
 
 describe('chassis energy sources', () => {
-  it('shows unlimited power on every seat and restores a limited seat despite late telemetry', () => {
-    const unlimited = { ...robot, chassisPowerLimitWatts: 65535 };
-    const energy = chassisEnergyDisplay(unlimited, { ...snapshot, localChassisEnergy }, {});
-    expect(energy.power).toEqual({ value: 80, limit: 65535, enabled: false, over: false });
-    expect(energy.buffer.ratio).toBe(1);
-    expect(energy.superCap).toBeNull();
+  it('treats 65535 W as a real numeric power ceiling (keeps buffer & supercap active) and ignores disabled stale telemetry', () => {
+    const maxCap = { ...robot, chassisPowerLimitWatts: 65535 };
+    const energy = chassisEnergyDisplay(maxCap, {
+      ...snapshot,
+      localChassisEnergy: { ...localChassisEnergy, limitW: 65535 },
+    }, {});
+    expect(energy.power).toEqual({ value: 80, limit: 65535, enabled: true, over: false });
+    expect(energy.buffer.ratio).toBe(0.5);
+    expect(energy.superCap).toEqual({ ratio: 0.5, joules: 1000 });
     expect(chassisEnergyDisplay(robot, { ...snapshot, localChassisEnergy: {
       ...localChassisEnergy, limitEnabled: false, limitW: 65535,
     } }, {}).power).toMatchObject({ limit: 55, enabled: true });

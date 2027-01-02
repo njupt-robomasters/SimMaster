@@ -1,6 +1,6 @@
 import { clamp, finiteOr } from './math.js';
 
-const DEFAULT_JUMP_HEIGHT_M = 0.45;
+const DEFAULT_JUMP_HEIGHT_M = 0.4;
 
 export function createWheelLegState(lowLen = 0.14) {
   return {
@@ -70,7 +70,7 @@ export function stepLegSuspension(wl, stance, state, api, options) {
 
   const previous = clamp(finiteOr(wl.legLength, lowLen), lowLen, highLen);
   const previousRate = finiteOr(wl.legDriveRateMps, 0);
-  const target = stance === 'high' ? highLen : stance === 'low' ? lowLen : midLen;
+  const target = stance === 'high' ? highLen : stance === 'middle' ? midLen : lowLen;
 
   const acceleration = 40;
   const dv = acceleration * dt;

@@ -12,7 +12,9 @@ export interface RefereeCommit {
   refereeValue: number;
 }
 
-export type PropCommandResult = Partial<RefereeCommit>;
+export interface PropCommandResult extends Partial<RefereeCommit> {
+  refereeCommits?: RefereeCommit[];
+}
 
 export interface ArenaPropUiSnapshot {
   manualOverrideMask: number;

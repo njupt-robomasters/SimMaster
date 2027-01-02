@@ -1,4 +1,4 @@
-import { MatchStage, type MatchRobotSnapshot } from '@/contracts';
+import { isFullCustomPerformanceOverride, MatchStage, type MatchRobotSnapshot } from '@/contracts';
 import type { ArenaHudMemberInfo } from '../../hudTypes';
 import type { RosterSlotMeta } from '../../hudUtils';
 
@@ -76,6 +76,7 @@ export function sameRosterDisplay(pu?: MatchRobotSnapshot, nu?: MatchRobotSnapsh
     pu.maxHp === nu.maxHp &&
     pu.level === nu.level &&
     Boolean(pu.hasCustomPerformanceOverride) === Boolean(nu.hasCustomPerformanceOverride) &&
+    pu.customOverrideMask === nu.customOverrideMask &&
     pu.ammoRemaining === nu.ammoRemaining &&
     pu.isOnline === nu.isOnline &&
     pu.hasParticipated === nu.hasParticipated &&
@@ -192,7 +193,7 @@ export function resolveRosterDisplay({
   const ammo = showDetails && unit && meta.slotNumber !== 2
     ? resolveAmmo(unit, matchStage, status === 'dead')
     : null;
-  const level = showDetails && unit && meta.supportsLevel && !unit.hasCustomPerformanceOverride
+  const level = showDetails && unit && meta.supportsLevel && !isFullCustomPerformanceOverride(unit)
     ? Math.max(1, Math.min(10, unit.level))
     : null;
 

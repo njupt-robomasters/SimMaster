@@ -916,6 +916,10 @@
             "rfidMask_2": {
               "type": "uint32",
               "id": 11
+            },
+            "customOverrideMask": {
+              "type": "uint32",
+              "id": 76
             }
           },
           "reserved": [
@@ -1279,6 +1283,23 @@
             "active": {
               "type": "bool",
               "id": 5
+            },
+            "shots": {
+              "type": "uint32",
+              "id": 6
+            },
+            "recentShots": {
+              "type": "uint32",
+              "id": 7
+            },
+            "recentHits": {
+              "type": "uint32",
+              "id": 8
+            },
+            "hits": {
+              "rule": "repeated",
+              "type": "uint32",
+              "id": 9
             }
           }
         },
@@ -2074,6 +2095,76 @@
               "oneof": [
                 "corePoseValue"
               ]
+            },
+            "_energyTeam": {
+              "oneof": [
+                "energyTeam"
+              ]
+            },
+            "_energyLitMask": {
+              "oneof": [
+                "energyLitMask"
+              ]
+            },
+            "_energyLockedMask": {
+              "oneof": [
+                "energyLockedMask"
+              ]
+            },
+            "_outpostSpeedRadS": {
+              "oneof": [
+                "outpostSpeedRadS"
+              ]
+            },
+            "_outpostAngleRad": {
+              "oneof": [
+                "outpostAngleRad"
+              ]
+            },
+            "_coreTurnDeg": {
+              "oneof": [
+                "coreTurnDeg"
+              ]
+            },
+            "_coreShoulderDeg": {
+              "oneof": [
+                "coreShoulderDeg"
+              ]
+            },
+            "_coreElbowDeg": {
+              "oneof": [
+                "coreElbowDeg"
+              ]
+            },
+            "_coreWristDeg": {
+              "oneof": [
+                "coreWristDeg"
+              ]
+            },
+            "_coreYawDeg": {
+              "oneof": [
+                "coreYawDeg"
+              ]
+            },
+            "_coreSpinDeg": {
+              "oneof": [
+                "coreSpinDeg"
+              ]
+            },
+            "_coreRollDeg": {
+              "oneof": [
+                "coreRollDeg"
+              ]
+            },
+            "_coreLiftMm": {
+              "oneof": [
+                "coreLiftMm"
+              ]
+            },
+            "_corePitchDeg": {
+              "oneof": [
+                "corePitchDeg"
+              ]
             }
           },
           "fields": {
@@ -2180,6 +2271,104 @@
             "corePoseValue": {
               "type": "double",
               "id": 17,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "energyTeam": {
+              "type": "int32",
+              "id": 18,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "energyLitMask": {
+              "type": "int32",
+              "id": 19,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "energyLockedMask": {
+              "type": "int32",
+              "id": 20,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "outpostSpeedRadS": {
+              "type": "double",
+              "id": 21,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "outpostAngleRad": {
+              "type": "double",
+              "id": 22,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "coreTurnDeg": {
+              "type": "double",
+              "id": 23,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "coreShoulderDeg": {
+              "type": "double",
+              "id": 24,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "coreElbowDeg": {
+              "type": "double",
+              "id": 25,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "coreWristDeg": {
+              "type": "double",
+              "id": 26,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "coreYawDeg": {
+              "type": "double",
+              "id": 27,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "coreSpinDeg": {
+              "type": "double",
+              "id": 28,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "coreRollDeg": {
+              "type": "double",
+              "id": 29,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "coreLiftMm": {
+              "type": "double",
+              "id": 30,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "corePitchDeg": {
+              "type": "double",
+              "id": 31,
               "options": {
                 "proto3_optional": true
               }

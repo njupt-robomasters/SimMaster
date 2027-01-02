@@ -106,7 +106,7 @@ export function readRobotMaterials(
     errors.push({ stage: 'materialsPath', severity: 'error', message: 'Missing materials dictionary.' });
   } else {
     for (const matName of glbInfo.materials) {
-      if (!(matName in matMap)) {
+      if (!Object.hasOwn(matMap, matName)) {
         errors.push({
           stage: 'materialsPath',
           severity: 'error',

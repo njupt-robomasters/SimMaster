@@ -199,7 +199,7 @@ export class SessionView {
   target() {
     const id = this.viewedId;
     const state = id > 0 ? this.physics.getRobotState(id) : null;
-    return { state, manifest: state ? this.registry.getSync(state.profileId) : null };
+    return { state, manifest: state ? this.registry.getSyncOrFallback(state.profileId) : null };
   }
 
   /** Synchronous render-only reads use the pending input. Physics steps can also supply a live pitch pivot. */

@@ -22,23 +22,30 @@ describe('WebLocalSession transitions', () => {
     await handoff;
   });
 
-  it('discards a delayed geometry load when a spectator handoff supersedes it', async () => {
+  it('discards a delayed manifest load when a spectator handoff supersedes it', async () => {
     const physics = session.getPhysicsBridge();
+    const registry = (session as unknown as { registry: { resolve(id: string): Promise<unknown> } }).registry;
+    const origResolve = registry.resolve.bind(registry);
     let release!: () => void;
     const pending = new Promise<void>(resolve => { release = resolve; });
-    const load = vi.spyOn(physics, 'loadArena').mockReturnValueOnce(pending);
+    vi.spyOn(registry, 'resolve').mockImplementationOnce(async (id: string) => {
+      const manifest = await origResolve(id);
+      await pending;
+      return manifest;
+    });
+    const load = vi.spyOn(physics, 'loadArena');
     const spawn = vi.spyOn(physics, 'spawnRobot');
     const before = session.getLatestRenderFrame();
     const handoff = session.setLocalPlayerSeat(7);
     await Promise.resolve();
-    expect(load).toHaveBeenCalledOnce();
-    expect(session.getObservedRobotId()).toBe(7);
+    expect(load).not.toHaveBeenCalled();
     expect(session.getLatestRenderFrame()).toBe(before);
 
     await session.setLocalPlayerSeat(0);
     const spectator = session.getLatestRenderFrame();
     release();
     await handoff;
+    expect(load).not.toHaveBeenCalled();
     expect(spawn).not.toHaveBeenCalled();
     expect(session.getLocalRobotId()).toBe(0);
     expect(session.getLatestRenderFrame()).toBe(spectator);

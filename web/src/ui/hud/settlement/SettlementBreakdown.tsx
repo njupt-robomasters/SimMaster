@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Crown } from 'lucide-react';
-import type { MatchRobotSnapshot, MatchSnapshot } from '@/contracts';
+import { isFullCustomPerformanceOverride, type MatchRobotSnapshot, type MatchSnapshot } from '@/contracts';
 import { getRobotIconUrl, getRobotNumber, getRobotRoleLabel, getRobotShortCode } from '../hudUtils';
 import { settlementStats, type ComparisonMetric, type ComparisonRow } from './settlementStats';
 
@@ -77,7 +77,7 @@ function RobotSettlementRow({
           )}
         </div>
         {/* Top Level Shield */}
-        {!robot.hasCustomPerformanceOverride && (
+        {!isFullCustomPerformanceOverride(robot) && (
           <div
             className="absolute -top-0.5 left-1/2 flex h-[18px] w-[26px] -translate-x-1/2 items-center justify-center font-mono text-[10.5px] font-black text-[#121821]"
             style={{

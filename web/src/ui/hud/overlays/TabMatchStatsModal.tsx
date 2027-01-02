@@ -1,4 +1,4 @@
-import type { MatchRobotSnapshot, MatchSnapshot } from '@/contracts';
+import { isFullCustomPerformanceOverride, type MatchRobotSnapshot, type MatchSnapshot } from '@/contracts';
 import { isLivingGroundCompetitor } from '@/sim/referee/RuleSet2027';
 import {
   getRobotRoleLabel,
@@ -141,7 +141,7 @@ function TeamRosterTable({
           const hp = Math.max(0, Math.round(r?.hp ?? 0));
           const hpRatio = r && r.maxHp > 0 ? Math.max(0, Math.min(1, hp / maxHp)) : 0;
           const clampedLevel = r ? Math.max(1, Math.min(10, Math.trunc(r.level || 1))) : 0;
-          const isCustomOverride = Boolean(r?.hasCustomPerformanceOverride);
+          const isCustomOverride = isFullCustomPerformanceOverride(r);
           const showLevel = Boolean(r && entry.supportsLevel && clampedLevel > 0 && !isCustomOverride);
           const isUnavailable = !r || !isOnline;
 
@@ -188,7 +188,7 @@ function TeamRosterTable({
                       L{clampedLevel}
                     </span>
                   )}
-                  {!showLevel && isCustomOverride && (
+                  {Boolean(r?.hasCustomPerformanceOverride) && (
                     <span
                       data-tab-custom-override={entry.robotId}
                       className="rounded-[2px] border border-cyan-400/50 bg-cyan-950/60 px-1.5 py-[1px] text-[10px] font-semibold text-cyan-200"

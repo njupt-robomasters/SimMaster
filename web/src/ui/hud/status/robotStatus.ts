@@ -1,4 +1,4 @@
-import type { MatchRobotSnapshot, MatchSnapshot } from '@/contracts';
+import { isFullCustomPerformanceOverride, type MatchRobotSnapshot, type MatchSnapshot } from '@/contracts';
 import { isHeavyId } from '@/sim/launcherSettings';
 import { getInfantryLevelCap2027 } from '@/sim/referee/RuleSet2027';
 import type { WebMatchSnapshot } from '@/sim/sessionFrameAssembler';
@@ -29,15 +29,17 @@ export function chassisEnergyDisplay(
 ) {
   const telemetry = snapshot.localChassisEnergy;
   const localEnergy = telemetry?.robotId === robot.robotId ? telemetry : undefined;
-  const unlimited = robot.chassisPowerLimitWatts >= 65535;
-  const resolvedLimitEnabled = !unlimited && (powerLimitEnabled ?? true);
-  const powerLimit = Math.max(
-    1,
-    safeFinite(
-      localEnergy && !unlimited && localEnergy.limitW < 65535 && Number.isFinite(localEnergy.limitW) && localEnergy.limitW > 0
-        ? localEnergy.limitW
-        : robot.chassisPowerLimitWatts,
-      45,
+  const resolvedLimitEnabled = powerLimitEnabled ?? true;
+  const powerLimit = Math.min(
+    65535,
+    Math.max(
+      1,
+      safeFinite(
+        localEnergy && localEnergy.limitEnabled !== false && Number.isFinite(localEnergy.limitW) && localEnergy.limitW > 0
+          ? localEnergy.limitW
+          : robot.chassisPowerLimitWatts,
+        45,
+      ),
     ),
   );
   const powerVal = Math.max(
@@ -55,7 +57,7 @@ export function chassisEnergyDisplay(
     bufferEnergyJ,
     safeFinite(localEnergy?.bufferJ, CHASSIS_BUFFER_CAPACITY_J * estimatedBufferRatio),
   );
-  const resolvedBufferJ = unlimited ? CHASSIS_BUFFER_CAPACITY_J : clampEnergy(bufferJ, CHASSIS_BUFFER_CAPACITY_J);
+  const resolvedBufferJ = clampEnergy(bufferJ, CHASSIS_BUFFER_CAPACITY_J);
   const bufferRatio = resolvedBufferJ / CHASSIS_BUFFER_CAPACITY_J;
   // Exact native ChassisEnergyBars.axaml.cs thresholds & colors:
   // <= 0.2 -> #FF5454, <= 0.5 -> #FFDA61, > 0.5 -> #CAFCF8
@@ -67,7 +69,7 @@ export function chassisEnergyDisplay(
     safeFinite(superCapCapacityJ, safeFinite(localEnergy?.capacityJ, DEFAULT_SUPERCAP_CAPACITY_J)),
   );
   const resolvedSuperCapEnabled = superCapEnabled ?? localEnergy?.capacitorEnabled ?? true;
-  const showSuperCap = !unlimited && resolvedSuperCapEnabled && resolvedCapacityJ > 0;
+  const showSuperCap = resolvedSuperCapEnabled && resolvedCapacityJ > 0;
   const resolvedSuperCapJ =
     localEnergy !== undefined && Number.isFinite(localEnergy.capacitorJ)
       ? clampEnergy(localEnergy.capacitorJ, resolvedCapacityJ)
@@ -79,7 +81,7 @@ export function chassisEnergyDisplay(
     0,
     safeFinite(robot.chassisCutSeconds, 0),
     safeFinite(robot.overpowerRemainingSeconds, 0),
-    unlimited ? 0 : safeFinite(localEnergy?.cutSeconds, 0),
+    safeFinite(localEnergy?.cutSeconds, 0),
   );
 
   const yellowCut = robot.chassisCutSeconds > robot.overpowerRemainingSeconds && (robot.yellowWindowSeconds ?? 0) > 0;
@@ -109,7 +111,7 @@ export function robotStatusDisplay(robot: MatchRobotSnapshot, snapshot: MatchSna
     !robot.isRedCardEjected &&
     robot.weaknessRemainingSeconds <= 0 &&
     combatTime > 0;
-  const isCustomOverride = Boolean(robot.hasCustomPerformanceOverride);
+  const isCustomOverride = isFullCustomPerformanceOverride(robot);
   const showLevel = arenaId === 'rmuc2027_7v7' && robotSupportsLevel(robot.robotId) && !isCustomOverride;
   const assemblyLevel = (isBlue ? snapshot.blueAssemblyLevel : snapshot.redAssemblyLevel) ?? 0;
   const levelCap = getInfantryLevelCap2027(arenaId, assemblyLevel);

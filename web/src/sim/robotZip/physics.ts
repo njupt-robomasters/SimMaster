@@ -1,4 +1,5 @@
 import { isSafeRelativePath } from '@/contracts/RobotAssetPaths';
+import { getXmlAttr, stripXmlComments } from '../physics/mjcfXmlUtils';
 import type { RobotManifest } from '../types';
 import { decodeUtf8, type RobotZipValidationIssue } from './validation';
 
@@ -23,10 +24,11 @@ function inspectMujocoXml(xml: string): ParsedXmlSummary {
   const bodies = new Set<string>();
   const jointBodies = new Map<string, string>();
   const actuators = new Set<string>();
+  const meshFileSet = new Set<string>();
   const meshFiles: string[] = [];
 
   // Strip XML comments
-  const cleaned = xml.replace(/<!--[\s\S]*?-->/g, '');
+  const cleaned = stripXmlComments(xml);
   const hasMujocoRoot = /<mujoco[\s>]/i.test(cleaned) && /<\/mujoco>/i.test(cleaned);
   const hasInclude = /<include[\s/>]/i.test(cleaned);
 
@@ -42,11 +44,7 @@ function inspectMujocoXml(xml: string): ParsedXmlSummary {
   const tokenRegex = /<\/?([a-zA-Z_][\w:-]*)([^>]*?)(\/?)>/g;
   let match: RegExpExecArray | null;
 
-  const getAttr = (attrs: string, name: string): string | null => {
-    const re = new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`);
-    const m = re.exec(attrs);
-    return m ? (m[1] ?? m[2] ?? '') : null;
-  };
+  const getAttr = getXmlAttr;
 
   while ((match = tokenRegex.exec(cleaned)) !== null) {
     const full = match[0];
@@ -111,7 +109,10 @@ function inspectMujocoXml(xml: string): ParsedXmlSummary {
 
     if (inAsset && tag === 'mesh') {
       const file = getAttr(attrs, 'file');
-      if (file) meshFiles.push(file);
+      if (file && !meshFileSet.has(file)) {
+        meshFileSet.add(file);
+        meshFiles.push(file);
+      }
     }
   }
 

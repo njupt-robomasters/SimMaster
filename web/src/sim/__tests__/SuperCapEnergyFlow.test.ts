@@ -434,16 +434,21 @@ describe('Supercapacitor & Buffer Energy Flow in Real MuJoCo WASM', () => {
       expect(worker.stepRequests[worker.stepRequests.length - 1].superCapEnabled).toBe(false);
 
       // Only a referee ruling for the driven seat can change the worker's power policy.
+      // 65535 W is the real numeric power cap (power limit remains enabled and settled at 65535 W).
       session.applyRefereeCommand('set_power_limit', 103, 65535);
       session.stepFrame(0.016);
       expect(worker.stepRequests.at(-1)?.powerLimitEnabled).toBe(true);
+      expect(worker.stepRequests.at(-1)?.powerLimitW).toBeLessThan(65535);
       session.applyRefereeCommand('set_power_limit', 3, 65535);
       session.stepFrame(0.016);
-      expect(worker.stepRequests.at(-1)?.powerLimitEnabled).toBe(false);
-      expect(session.getLatestMatchSnapshot().localChassisEnergy?.limitEnabled).toBe(false);
+      expect(worker.stepRequests.at(-1)?.powerLimitEnabled).toBe(true);
+      expect(worker.stepRequests.at(-1)?.powerLimitW).toBe(65535);
+      expect(session.getLatestMatchSnapshot().localChassisEnergy?.limitEnabled).toBe(true);
+      expect(session.getLatestMatchSnapshot().localChassisEnergy?.limitW).toBe(65535);
       session.applyRefereeCommand('reset_robot', 3);
       session.stepFrame(0.016);
       expect(worker.stepRequests.at(-1)?.powerLimitEnabled).toBe(true);
+      expect(worker.stepRequests.at(-1)?.powerLimitW).toBeLessThan(65535);
     } finally {
       session.dispose();
     }

@@ -1,4 +1,7 @@
-import { isMatchCountdown, MatchStage, type MatchRobotSnapshot, type MatchSnapshot, type PlayerActionKind } from '@/contracts';
+import {
+  isFullCustomPerformanceOverride, isMatchCountdown, MatchStage,
+  type MatchRobotSnapshot, type MatchSnapshot, type PlayerActionKind,
+} from '@/contracts';
 import { isHeavyId } from '@/sim/launcherSettings';
 import { getImmediateRespawnCost2027 } from '@/sim/referee/RuleSet2027';
 import { playerScreenMask } from './PlayerScreen';
@@ -57,7 +60,7 @@ export function canUseOperatorRune(snapshot: MatchSnapshot, robot: MatchRobotSna
 
 export function canApplyPerformance(snapshot: MatchSnapshot, robot: MatchRobotSnapshot | undefined): boolean {
   return Boolean(robot?.isOnline && robot.isAlive && !playerScreenMask(snapshot.stage, robot) &&
-    canChoosePerformance(snapshot, robot.robotId, robot.hasCustomPerformanceOverride));
+    canChoosePerformance(snapshot, robot.robotId, isFullCustomPerformanceOverride(robot)));
 }
 
 /** Check the current seat again before forwarding an input from a possibly stale panel. */

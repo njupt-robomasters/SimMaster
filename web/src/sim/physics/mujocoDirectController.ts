@@ -208,9 +208,12 @@ export function applyDirectController(
 
   const cfg = manifest.directDrive;
   const manifestPower = cfg.powerLimit;
-  const powerLimitW = Math.max(1, finiteOr(req.powerLimitW, finiteOr(manifestPower?.maxPowerW, 80)));
-  const powerLimitEnabled =
-    powerLimitW < 65535 && (req.powerLimitEnabled ?? manifestPower?.enabled ?? false);
+  const powerLimitW = clamp(
+    finiteOr(req.powerLimitW, finiteOr(manifestPower?.maxPowerW, 80)),
+    1,
+    65535,
+  );
+  const powerLimitEnabled = req.powerLimitEnabled ?? manifestPower?.enabled ?? false;
   const superCapEnabled = req.superCapEnabled ?? true;
   const powerTripEnabled = req.powerTripEnabled ?? false;
   const drivePowered = (req.drivePowered ?? true) && !req.driveCutActive;
@@ -288,6 +291,18 @@ export function applyDirectController(
     effectiveSpeedScale,
   };
 
+  const clampedWheelFriction = clamp(finiteOr(req.wheelFriction, DEFAULT_WHEEL_FRICTION), 0.01, 3.0);
+  if (Math.abs(clampedWheelFriction - guard.lastAppliedWheelFriction) > 1e-6) {
+    guard.lastAppliedWheelFriction = clampedWheelFriction;
+    const geomFriction = ctx.model.geom_friction;
+    if (geomFriction && bindings.wheelContactGeomBaseFriction.length > 0) {
+      const frictionScale = clampedWheelFriction / DEFAULT_WHEEL_FRICTION;
+      for (const entry of bindings.wheelContactGeomBaseFriction) {
+        geomFriction[3 * entry.geomId] = clamp(entry.baseFriction * frictionScale, 0.01, 3.0);
+      }
+    }
+  }
+
   const stepInput: ControllerStepInput = {
     moveForward: finiteOr(req.moveForward, 0),
     moveRight: finiteOr(req.moveRight, 0),
@@ -296,7 +311,7 @@ export function applyDirectController(
     gimbalWorldYawRad: finiteOr(req.gimbalWorldYawRad, 0),
     gimbalPitchRad: finiteOr(req.gimbalPitchRad, 0),
     jumpHeightM: finiteOr(req.jumpHeightM, DEFAULT_ROBOT_PARAMETERS.jumpHeightM),
-    wheelFriction: finiteOr(req.wheelFriction, DEFAULT_WHEEL_FRICTION),
+    wheelFriction: clampedWheelFriction,
     maxSpeedMps: finiteOr(req.maxSpeedMps, finiteOr(cfg.maxSpeedMps, DEFAULT_ROBOT_PARAMETERS.directControlMoveSpeedMps)),
     spinRateRadS: finiteOr(req.spinRateRadS, finiteOr(cfg.spinTopRateRadS, DEFAULT_ROBOT_PARAMETERS.directControlSpinRateRadS)),
     moveAccelMps2: finiteOr(req.moveAccelMps2, finiteOr(cfg.accelMps2, DEFAULT_ROBOT_PARAMETERS.directControlMoveAccelMps2)),
@@ -392,7 +407,7 @@ export function applyDirectController(
       const xfrc = data.xfrc_applied;
       const dOff = bindings.rootDofAdr;
       const { traction } = guard;
-      const mu = clamp(finiteOr(cmd.mu, DEFAULT_WHEEL_FRICTION), 0.1, 3.0);
+      const mu = clamp(finiteOr(cmd.mu, DEFAULT_WHEEL_FRICTION), 0.01, 3.0);
 
       // Passive lateral tire constraint / transverse slip brake
       if (cmd.lateralBrakeEnabled && guard.isGrounded && guard.wallGraceSeconds <= 0) {

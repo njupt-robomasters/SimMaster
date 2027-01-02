@@ -10,8 +10,6 @@ import type { PhysicsRobotState, RobotManifest } from '../types';
 import type { SessionRoster } from './SessionRoster';
 
 interface SceneActivation {
-  /** Reusing the active scene must stay synchronous. Only a real reload yields to the event loop. */
-  readonly pending?: Promise<void>;
   activate(): void;
 }
 
@@ -110,12 +108,12 @@ export class SessionVehicles {
       for (const { robotId } of seats) {
         if (robotId === primary) continue;
         const profile = referee.getRobotInternal(robotId)?.profileId ?? manifest.profileId;
-        additional.push({ robotId, manifest: this.registry.getSync(profile) });
+        additional.push({ robotId, manifest: this.registry.getSyncOrFallback(profile) });
       }
     }
     const assets = this.packages.get(manifest.profileId)?.assets;
+    this.physics.loadArena(arenaId, primary, manifest, additional, assets);
     return {
-      pending: this.physics.loadArena(arenaId, primary, manifest, additional, assets),
       activate: () => {
         this.physics.setExternalLocalPose(null, this.usingMcu());
         if (this.roster.isSpectator) {
@@ -148,11 +146,17 @@ export class SessionVehicles {
     const reload = !this.physics.matchesLoadedScene(arenaId, manifest, assets);
     const peers = reload ? bodies
       .filter(r => r.robotId !== id && r.robotId !== previous && this.roster.referee.getRobotInternal(r.robotId)?.isOnline)
-      .map(state => ({ robotId: state.robotId, manifest: this.registry.getSync(state.profileId), state })) : [];
-    const pending = reload ? this.physics.loadArena(arenaId, id, manifest,
-      peers.map(({ robotId, manifest }) => ({ robotId, manifest })), assets) : undefined;
+      .map(state => ({ robotId: state.robotId, manifest: this.registry.getSyncOrFallback(state.profileId), state })) : [];
+    if (reload) {
+      this.physics.loadArena(
+        arenaId,
+        id,
+        manifest,
+        peers.map(({ robotId, manifest }) => ({ robotId, manifest })),
+        assets,
+      );
+    }
     return {
-      pending,
       activate: () => {
         if (reload) {
           this.physics.spawnRobot(id, manifest, spawn);

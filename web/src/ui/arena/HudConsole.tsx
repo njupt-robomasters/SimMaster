@@ -1,5 +1,6 @@
 import { useCallback, useLayoutEffect, useState } from 'react';
 import { MatchStage, type RenderPropState } from '@/contracts';
+import { publishHostMatchTickNow } from '@/app/runtime/commands/RefereeCommands';
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
 import { arenaPropCommandToProto, type ArenaPropCommand, type WebLocalSession } from '@/sim';
 import { useAppStore } from '@/store';
@@ -151,16 +152,18 @@ export function HudConsole({
         return;
       }
 
+      const refereeMutated =
+        (cmd.type === 'setBaseHp' && cmd.commit) ||
+        (cmd.type === 'setOutpostHp' && cmd.commit) ||
+        cmd.type === 'setEnergySpec' ||
+        cmd.type === 'resetDevice' ||
+        cmd.type === 'resetAll';
+
       const uiSnap = activeSession.applyPropCommand(cmd);
       setPropsState((prev) => {
         const next = syncPropsConsoleFromSnapshot(prev, uiSnap);
-        // Sync updated Referee MatchSnapshot to store when HP was committed
-        if (
-          (cmd.type === 'setBaseHp' && cmd.commit) ||
-          (cmd.type === 'setOutpostHp' && cmd.commit) ||
-          cmd.type === 'resetDevice' ||
-          cmd.type === 'resetAll'
-        ) {
+        // Sync updated Referee MatchSnapshot to store when referee state changed
+        if (refereeMutated) {
           useAppStore.getState().setMatchSnapshot(activeSession.getLatestMatchSnapshot());
         }
         // Only notify external `onPropsPatch` listener when a custom non-runtime callback is injected
@@ -170,8 +173,13 @@ export function HudConsole({
         return next;
       });
 
-      if (inLiveMp && mp && mpSnap?.isHost && protoProp) {
-        mp.publishAuthoritativePropOverride(protoProp);
+      if (inLiveMp && mp && mpSnap?.isHost) {
+        if (protoProp) {
+          mp.publishAuthoritativePropOverride(protoProp);
+        }
+        if (refereeMutated) {
+          publishHostMatchTickNow({ session: activeSession, multiplayer: mp });
+        }
       }
     },
     [activeSession, onPropsPatch, session],

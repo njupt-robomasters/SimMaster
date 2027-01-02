@@ -36,14 +36,21 @@ export function recordArmorShot(state: RefereeRuntimeState, team: 'red' | 'blue'
 }
 
 export function applyArmorArea(
-  state: RefereeRuntimeState, defendingTeam: 'red' | 'blue', raw: number, x?: number, y?: number,
+  state: RefereeRuntimeState,
+  defendingTeam: 'red' | 'blue',
+  raw: number,
+  x?: number,
+  y?: number,
+  attackerTeam?: 'red' | 'blue',
 ): number {
   if (state.rules.arenaId !== 'rmuc2027_7v7' || state.stage !== MATCH_STAGE.InProgress ||
       x === undefined || y === undefined || !Number.isFinite(x) || !Number.isFinite(y) ||
       x < 0 || x > WIDTH_MM || y < 0 || y > HEIGHT_MM) return raw;
-  const attacker = state[oppositeTeam(defendingTeam)].armor;
-  attacker.hits.push((Math.round(y) << 8) | Math.round(x));
-  attacker.recentHits++;
+  if (attackerTeam === undefined || attackerTeam !== defendingTeam) {
+    const attacker = state[oppositeTeam(defendingTeam)].armor;
+    attacker.hits.push((Math.round(y) << 8) | Math.round(x));
+    attacker.recentHits++;
+  }
   const area = state[defendingTeam].armor;
   if (!area.active) return raw;
   return raw * (Math.hypot(x - area.x, y - area.y) <= area.radius ? 0.5 : 1.5);
@@ -74,6 +81,8 @@ export function changeArmorArea(
   own.active = Boolean(center);
   own.used++;
   own.recentHits = own.recentShots = rival.recentHits = rival.recentShots = 0;
+  own.shots = 0;
+  own.hits.length = 0;
   rival.shots = 0;
   rival.hits.length = 0;
   state.sequence++;

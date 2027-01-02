@@ -1,5 +1,49 @@
 import type { RenderCameraPose, RenderFrameState, RenderProjectileState, RenderPropState, Vec3Tuple } from '@/contracts';
 
+const MAX_CONTINUOUS_STEP_MS = 60_000;
+const EPOCH_MS_THRESHOLD = 1e11;
+
+/**
+ * Isolates render animation and shader clocks from non-monotonic or epoch-domain jumps
+ * (e.g., an accidental Unix `Date.now()` value mixed into a zero-based simulation clock).
+ */
+export class MonotonicFrameClock {
+  private lastRawMs: number | null = null;
+  private outputMs = 0;
+
+  reset(): void {
+    this.lastRawMs = null;
+    this.outputMs = 0;
+  }
+
+  normalize(rawMs: number): number {
+    if (!Number.isFinite(rawMs)) return this.outputMs;
+    if (this.lastRawMs === null) {
+      if (rawMs > EPOCH_MS_THRESHOLD) {
+        this.outputMs = 0;
+        return 0;
+      }
+      this.lastRawMs = rawMs;
+      this.outputMs = Math.max(0, rawMs);
+      return this.outputMs;
+    }
+
+    const delta = rawMs - this.lastRawMs;
+    if (delta >= 0 && delta <= MAX_CONTINUOUS_STEP_MS) {
+      this.lastRawMs = rawMs;
+      this.outputMs += delta;
+      return this.outputMs;
+    }
+
+    // Ignore rogue Unix-epoch spikes and backward jumps without corrupting our simulation baseline;
+    // only re-anchor on large non-epoch forward resets without regressing outputMs.
+    if (delta > MAX_CONTINUOUS_STEP_MS && rawMs <= EPOCH_MS_THRESHOLD) {
+      this.lastRawMs = rawMs;
+    }
+    return this.outputMs;
+  }
+}
+
 export const RENDER_FRAME_MAGIC = 0x32465253; // SRF2 little-endian
 export const MAX_RENDER_FRAME_BYTES = 1024 * 1024;
 
@@ -49,11 +93,13 @@ export class RenderFrameEncoder {
   private readonly view = new DataView(this.bytes.buffer);
   private readonly utf8 = new TextEncoder();
   private readonly resting: Array<Pick<RenderProjectileState, 'position' | 'luminous' | 'caliberMm'>> = [];
+  private readonly frameClock = new MonotonicFrameClock();
   private previousProps = '';
   private cursor = 0;
 
   reset(): void {
     this.resting.length = 0;
+    this.frameClock.reset();
     this.previousProps = '';
   }
 
@@ -94,7 +140,7 @@ export class RenderFrameEncoder {
     this.u8(frame.cameraMode);
     this.u8(Number(Boolean(frame.industrialCamera)));
     this.u16(frame.robots.length);
-    this.view.setFloat64(this.cursor, frame.timestampMs, true);
+    this.view.setFloat64(this.cursor, this.frameClock.normalize(frame.timestampMs), true);
     this.cursor += 8;
     this.camera(frame.mainCamera);
     if (frame.industrialCamera) this.camera(frame.industrialCamera);

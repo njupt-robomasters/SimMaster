@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "appVersion": "0.1.0",
-  "generatedAtIso": "2027-01-02T12:11:06.834Z",
+  "generatedAtIso": "2027-01-02T13:54:22.618Z",
   "maxSingleFileBytes": 20992740,
-  "totalBytes": 95930520,
+  "totalBytes": 95930541,
   "arenas": [
     {
       "id": "rmuc2027_7v7",
@@ -48,7 +48,7 @@
       "labelKey": "assetBundle.core",
       "stage": 0,
       "kind": "core",
-      "totalBytes": 1760213,
+      "totalBytes": 1760234,
       "fileCount": 25,
       "dependencies": []
     },
@@ -915,8 +915,8 @@
     },
     {
       "path": "i18n/en-US.json",
-      "sizeBytes": 80394,
-      "sha256": "f9909207370c108e07973243f3c078679eee7610a94dc720530ad06435fbdadc",
+      "sizeBytes": 80396,
+      "sha256": "dc84ee393b22538bfc3169d9e5b15dcd2b5c051c2b596f16391940b0a33fc512",
       "contentType": "application/json",
       "bundleId": "core",
       "stage": 0,
@@ -933,8 +933,8 @@
     },
     {
       "path": "i18n/zh-CN.json",
-      "sizeBytes": 85145,
-      "sha256": "0fff76b7e071da53555b95948d47fa05ee8c469bf2633c38c364dcfb17758764",
+      "sizeBytes": 85161,
+      "sha256": "46939830a88d17adf65436776422e597b4f195dfadb88cb49a314ee297444c1c",
       "contentType": "application/json",
       "bundleId": "core",
       "stage": 0,
@@ -960,8 +960,8 @@
     },
     {
       "path": "robots/shared/controllers/chassis.js",
-      "sizeBytes": 7640,
-      "sha256": "8a768ce2616454d0cab6bc87cc7a096223264fbca404752d95419e80359da2e4",
+      "sizeBytes": 7641,
+      "sha256": "4e3aff44070b0e692cc8215c1170ef4f55eb7745405d54fbf3c30c75145a128f",
       "contentType": "text/javascript",
       "bundleId": "core",
       "stage": 0,
@@ -1005,8 +1005,8 @@
     },
     {
       "path": "robots/shared/controllers/wheel_leg_balance.js",
-      "sizeBytes": 5229,
-      "sha256": "c1e33d87c83006f93c0bfa8416bb5c925e177ff27f677423bf5b287a8a23cbd8",
+      "sizeBytes": 5231,
+      "sha256": "dea1941c6b2257858480cbf3d1df35299060c76d761b12d0669a07d54d9e4d07",
       "contentType": "text/javascript",
       "bundleId": "core",
       "stage": 0,

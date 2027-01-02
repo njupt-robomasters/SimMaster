@@ -154,8 +154,6 @@ export class WebLocalSession implements ISimulationSession {
     this.authority.enterArena(sequence);
     this.runtime.clearError();
     const scene = this.vehicles.prepareArena(manifest);
-    await scene.pending;
-    if (token !== this.vehicles.token) return;
     scene.activate();
     this.roster.syncPositions();
     this.drive.initializePower(manifest);
@@ -185,10 +183,6 @@ export class WebLocalSession implements ISimulationSession {
     this.view.bindSeat(id);
     if (manifest) {
       const scene = this.vehicles.prepareSeat(id, manifest, transfer);
-      if (scene.pending) {
-        await scene.pending;
-        if (this.vehicles.disposed || token !== this.vehicles.token) return;
-      }
       scene.activate();
       this.drive.initializePower(manifest);
     } else {

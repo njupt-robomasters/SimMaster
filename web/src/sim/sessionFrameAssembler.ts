@@ -288,10 +288,11 @@ export function resolveLocalChassisPowerPolicy(
   localManifest: RobotManifest,
   pausedFromStage?: RefereeEngine2027['currentStage'],
 ) {
-  const resolvedPowerLimitW =
+  const rawPowerLimitW =
     localRef && localRef.chassisPowerLimitWatts > 0 && stage !== MATCH_STAGE.Settlement
       ? localRef.chassisPowerLimitWatts
       : (localManifest.directDrive.powerLimit?.maxPowerW ?? 80);
+  const resolvedPowerLimitW = clamp(rawPowerLimitW, 1, 65535);
   const rails = localRef
     ? resolveRobotPowerRails(localRef, { arenaId, stage, pausedFromStage })
     : {
@@ -302,7 +303,7 @@ export function resolveLocalChassisPowerPolicy(
   const drivePowered = rails.chassisPowerOn;
   const gimbalPowered = rails.gimbalPowerOn;
   const shooterPowered = rails.shooterPowerOn;
-  const powerLimitEnabled = resolvedPowerLimitW < 65535;
+  const powerLimitEnabled = true;
   const effectiveStage = stage === MATCH_STAGE.Paused && pausedFromStage !== undefined ? pausedFromStage : stage;
   const powerTripEnabled =
     powerLimitEnabled &&

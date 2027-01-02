@@ -28,6 +28,30 @@ export const MATCH_STAGE = {
 
 export const OUT_OF_COMBAT_DELAY_SECONDS = 6.0;
 
+export const CUSTOM_OVERRIDE_MAX_HP = 1 << 0;
+export const CUSTOM_OVERRIDE_POWER_LIMIT = 1 << 1;
+export const CUSTOM_OVERRIDE_HEAT_LIMIT = 1 << 2;
+export const CUSTOM_OVERRIDE_COOLING_RATE = 1 << 3;
+export const CUSTOM_OVERRIDE_ALL =
+  CUSTOM_OVERRIDE_MAX_HP |
+  CUSTOM_OVERRIDE_POWER_LIMIT |
+  CUSTOM_OVERRIDE_HEAT_LIMIT |
+  CUSTOM_OVERRIDE_COOLING_RATE;
+
+export function getCustomOverrideMask(
+  robot: Pick<
+    RobotInternalState,
+    'maxHpOverride' | 'powerLimitOverride' | 'heatLimitOverride' | 'coolingRateOverride'
+  >,
+): number {
+  return (
+    (robot.maxHpOverride !== null ? CUSTOM_OVERRIDE_MAX_HP : 0) |
+    (robot.powerLimitOverride !== null ? CUSTOM_OVERRIDE_POWER_LIMIT : 0) |
+    (robot.heatLimitOverride !== null ? CUSTOM_OVERRIDE_HEAT_LIMIT : 0) |
+    (robot.coolingRateOverride !== null ? CUSTOM_OVERRIDE_COOLING_RATE : 0)
+  );
+}
+
 export interface RefereeBuffState {
   kind: RefereeBuffKind;
   value: number;

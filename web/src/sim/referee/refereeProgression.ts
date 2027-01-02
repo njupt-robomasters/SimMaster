@@ -78,8 +78,7 @@ function availableExperienceTenths(state: RefereeRuntimeState, robot: RobotInter
     state.rules.arenaId !== 'rmuc2027_7v7' ||
     !robot.participated ||
     robot.ejected ||
-    !isInfantryId(robot.id) ||
-    robot.customPerformanceOverride
+    !isInfantryId(robot.id)
   ) return 0;
   const assembly = getTeamState(state, robot.team).assemblyLevel;
   const cap = getInfantryLevelCap2027(state.rules.arenaId, assembly);

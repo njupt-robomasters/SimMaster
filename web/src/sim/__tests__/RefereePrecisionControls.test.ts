@@ -376,7 +376,8 @@ describe('RefereePrecisionControls — Host/Admin Precision Referee, Spawn & Sco
     expect(hostHtml).not.toContain('重置该车');
     expect(hostHtml).toContain('一键扶正');
     expect(hostHtml).toContain('底盘功率 (W)');
-    expect(hostHtml).toContain('无限');
+    expect(hostHtml).toContain('最高');
+    expect(hostHtml).not.toContain('无限功率');
     expect(hostHtml).toContain('强制上线');
     expect(hostHtml).toContain('黄牌 5s');
     expect(hostHtml).toContain('红牌罚下');
@@ -438,19 +439,26 @@ describe('RefereePrecisionControls — Host/Admin Precision Referee, Spawn & Sco
     expect(guestHtml).toBe('');
   });
 
-  it('activates customPerformanceOverride on maxHp / powerLimit / heatLimit / coolingRate edits, protects specs from referee recalculation, and restores on level selection or reset', () => {
+  it('activates per-field custom overrides on maxHp / powerLimit / heatLimit / coolingRate edits without blocking buffs or XP, and restores on level selection or reset', () => {
     const ref = new RefereeEngine2027('rmuc2027_7v7');
 
-    // Editing current HP within [0, maxHp] detaches referee level tracking
+    // Editing current HP within [0, maxHp] does NOT activate performance spec override
     expect(getSnapRobot(ref, 3).hasCustomPerformanceOverride).toBe(false);
     ref.applyCommand('set_hp', 3, 120);
     expect(getSnapRobot(ref, 3).hp).toBe(120);
-    expect(getSnapRobot(ref, 3).hasCustomPerformanceOverride).toBe(true);
+    expect(getSnapRobot(ref, 3).hasCustomPerformanceOverride).toBe(false);
     ref.applyCommand('set-level', 3, 3);
     expect(getSnapRobot(ref, 3).hasCustomPerformanceOverride).toBe(false);
     expect(getSnapRobot(ref, 3).level).toBe(3);
 
-    // Editing heat limit & cooling rate clamps properly and activates custom override
+    // Single-field override (e.g. power limit = 65535 W) preserves cooling buffs & priority selection
+    ref.applyCommand('set-power-limit', 3, 65535);
+    expect(getSnapRobot(ref, 3).hasCustomPerformanceOverride).toBe(true);
+    expect(getSnapRobot(ref, 3).chassisPowerLimitWatts).toBe(65535);
+    expect(ref.setPerformance(3, 'power', 'burst')).toBe(true);
+    expect(getSnapRobot(ref, 3).chassisPowerLimitWatts).toBe(65535);
+
+    // Editing all 4 specs clamps properly and locks full performance priority selection
     ref.applyCommand('set-heat-limit', 3, 320);
     ref.applyCommand('set-cooling-rate', 3, 65);
     ref.applyCommand('set-max-hp', 3, 750);
@@ -458,6 +466,7 @@ describe('RefereePrecisionControls — Host/Admin Precision Referee, Spawn & Sco
 
     const customR3 = getSnapRobot(ref, 3);
     expect(customR3.hasCustomPerformanceOverride).toBe(true);
+    expect(customR3.customOverrideMask).toBe(0x0f);
     expect(customR3.maxHp).toBe(750);
     expect(customR3.chassisPowerLimitWatts).toBe(180);
     expect(customR3.heatLimit).toBe(320);
@@ -474,8 +483,8 @@ describe('RefereePrecisionControls — Host/Admin Precision Referee, Spawn & Sco
     expect(getSnapRobot(ref, 103).coolingRate).toBe(CUSTOM_COOLING_RATE_MAX);
     expect(getSnapRobot(ref, 103).hasCustomPerformanceOverride).toBe(true);
 
-    // Protected against setPerformance, cooling buffs, stage start & XP level-up
-    expect(ref.setPerformance(3, 'power', 'burst')).toBe(false);
+    // All-4-overridden robot rejects setPerformance, yet cooling buffs STILL stack on top of custom base cooling
+    expect(ref.setPerformance(3, 'health', 'cooling')).toBe(false);
     ref.addBuff(3, {
       kind: RefereeBuffKind.CoolingMultiplier,
       value: 5,
@@ -488,9 +497,10 @@ describe('RefereePrecisionControls — Host/Admin Precision Referee, Spawn & Sco
     expect(getSnapRobot(ref, 3).maxHp).toBe(750);
     expect(getSnapRobot(ref, 3).chassisPowerLimitWatts).toBe(180);
     expect(getSnapRobot(ref, 3).heatLimit).toBe(320);
-    expect(getSnapRobot(ref, 3).coolingRate).toBe(65);
+    expect(getSnapRobot(ref, 3).baseCoolingRate).toBe(65);
+    expect(getSnapRobot(ref, 3).coolingRate).toBe(325);
 
-    // Transition into InProgress (clearWarmupFieldState) preserves custom overrides
+    // Transition into InProgress (clearWarmupFieldState) preserves custom overrides and clears warmup buffs
     ref.startMatch();
     ref.skipToStage(MATCH_STAGE.InProgress);
     const inMatchR3 = getSnapRobot(ref, 3);
@@ -501,12 +511,13 @@ describe('RefereePrecisionControls — Host/Admin Precision Referee, Spawn & Sco
     expect(inMatchR3.heatLimit).toBe(320);
     expect(inMatchR3.coolingRate).toBe(65);
 
-    // Heavy combat XP gain does NOT auto-level up or overwrite overridden specs
+    // Heavy combat XP gain grows XP/level normally while keeping overridden specs intact
     ref.applyCommand('set_max_hp', 104, 4000);
     ref.applyCommand('set_hp', 104, 4000);
     ref.applyRobotDamage(3, 104, 2000);
     const afterXpR3 = getSnapRobot(ref, 3);
     expect(afterXpR3.hasCustomPerformanceOverride).toBe(true);
+    expect(afterXpR3.experience).toBeGreaterThan(0);
     expect(afterXpR3.maxHp).toBe(750);
     expect(afterXpR3.chassisPowerLimitWatts).toBe(180);
     expect(afterXpR3.heatLimit).toBe(320);

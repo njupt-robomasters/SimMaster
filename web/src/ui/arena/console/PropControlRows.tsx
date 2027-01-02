@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useRef, useState } from 'react';
 import { SM_THEME } from '../arenaTheme';
 import type { PropTeamSide, PropsConsoleState } from './propsConsoleState';
 
@@ -19,20 +19,47 @@ export function PropRangeNumberRow({
   onChange: (value: number) => void;
   onCommit?: (value: number) => void;
 }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const skipBlurCommitRef = useRef(false);
+  const rangeDirtyRef = useRef(false);
   const pct = Math.max(0, Math.min(100, ((value - min) / Math.max(1e-9, max - min)) * 100));
+
+  const commitRange = (rawValue: string) => {
+    if (!rangeDirtyRef.current) return;
+    rangeDirtyRef.current = false;
+    const parsed = Number(rawValue);
+    if (!Number.isFinite(parsed)) return;
+    onCommit?.(Math.max(min, Math.min(max, parsed)));
+  };
+
+  const commitDraft = (rawValue: string) => {
+    const trimmed = rawValue.trim();
+    setDraft(null);
+    if (trimmed === '') return;
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed)) return;
+    const clamped = Math.max(min, Math.min(max, parsed));
+    onChange(clamped);
+    onCommit?.(clamped);
+  };
+
   return (
     <div className="grid grid-cols-[62px_1fr_64px] items-center gap-1.5">
       <span className="text-[11px] text-[#B4C6DA]">{label}</span>
       <input
         type="range"
+        aria-label={label}
         min={min}
         max={max}
         step={step}
         value={value}
-        onChange={(e) => onChange(Number(e.target.value))}
-        onPointerUp={(e) => onCommit?.(Number((e.target as HTMLInputElement).value))}
-        onKeyUp={(e) => onCommit?.(Number((e.target as HTMLInputElement).value))}
-        onBlur={(e) => onCommit?.(Number(e.target.value))}
+        onChange={(e) => {
+          rangeDirtyRef.current = true;
+          onChange(Number(e.target.value));
+        }}
+        onPointerUp={(e) => commitRange((e.target as HTMLInputElement).value)}
+        onKeyUp={(e) => commitRange((e.target as HTMLInputElement).value)}
+        onBlur={(e) => commitRange(e.target.value)}
         className="sm-range-slider w-full cursor-pointer accent-[#00B4D8]"
         style={{
           background: `linear-gradient(to right, #00B4D8 0%, #00B4D8 ${pct}%, #253447 ${pct}%, #253447 100%)`,
@@ -40,22 +67,45 @@ export function PropRangeNumberRow({
       />
       <input
         type="number"
+        aria-label={`${label}数值`}
         min={min}
         max={max}
-        value={value}
+        value={draft ?? String(value)}
+        onFocus={() => {
+          skipBlurCommitRef.current = false;
+          setDraft(String(value));
+        }}
         onChange={(e) => {
-          const clamped = Math.max(min, Math.min(max, Number(e.target.value) || 0));
-          onChange(clamped);
+          const raw = e.target.value;
+          setDraft(raw);
+          const trimmed = raw.trim();
+          if (trimmed === '') return;
+          const parsed = Number(trimmed);
+          if (!Number.isFinite(parsed)) return;
+          onChange(Math.max(min, Math.min(max, parsed)));
         }}
         onKeyDown={(e) => {
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            skipBlurCommitRef.current = true;
+            setDraft(null);
+            e.currentTarget.blur();
+            return;
+          }
           if (e.key === 'Enter') {
-            const clamped = Math.max(min, Math.min(max, Number((e.target as HTMLInputElement).value) || 0));
-            onCommit?.(clamped);
+            e.preventDefault();
+            skipBlurCommitRef.current = true;
+            commitDraft(draft ?? e.currentTarget.value);
+            e.currentTarget.blur();
           }
         }}
         onBlur={(e) => {
-          const clamped = Math.max(min, Math.min(max, Number(e.target.value) || 0));
-          onCommit?.(clamped);
+          if (skipBlurCommitRef.current) {
+            skipBlurCommitRef.current = false;
+            setDraft(null);
+            return;
+          }
+          commitDraft(draft ?? e.currentTarget.value);
         }}
         className="h-[22px] px-1.5 rounded-[2px] bg-[#090F18] border border-[#2D425C] text-right font-mono text-[11px] text-[#F1F6FC] [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
       />
@@ -95,6 +145,7 @@ export function PropRangeValueRow({
       <span className="text-[11px] text-[#B4C6DA]">{label}</span>
       <input
         type="range"
+        aria-label={label}
         min={min}
         max={max}
         step={step}

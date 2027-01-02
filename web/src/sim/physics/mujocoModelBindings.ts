@@ -97,6 +97,8 @@ export function bindRobotModelMetadata(
   const actByJoint = new Map<number, number>();
   const allRobotActIds: number[] = [];
   for (let a = 0; a < model.nu; a++) {
+    // Only bind joint transmissions (`mjTRN_JOINT === 0`); skip tendon/site/body actuators.
+    if (model.actuator_trntype && model.actuator_trntype[a] !== 0) continue;
     const jId = model.actuator_trnid[a * 2];
     if (jId >= 0) {
       if (!actByJoint.has(jId)) actByJoint.set(jId, a);
@@ -205,6 +207,18 @@ export function bindRobotModelMetadata(
   for (const bid of ownedBodyIds) {
     if (wheelContactBodyIds.has(bodyParent[bid])) wheelContactBodyIds.add(bid);
   }
+  const wheelContactGeomBaseFriction: Array<{ geomId: number; baseFriction: number }> = [];
+  if (geomBody && model.geom_friction) {
+    const ngeom = model.ngeom | 0;
+    for (let g = 0; g < ngeom; g++) {
+      if (wheelContactBodyIds.has(geomBody[g])) {
+        wheelContactGeomBaseFriction.push({
+          geomId: g,
+          baseFriction: model.geom_friction[3 * g] ?? 0.52,
+        });
+      }
+    }
+  }
 
   return {
     baseBodyId,
@@ -228,6 +242,7 @@ export function bindRobotModelMetadata(
     allRobotActIds,
     wheels,
     wheelContactBodyIds,
+    wheelContactGeomBaseFriction,
     pyramidalCone: mj.mj_isPyramidal(model) !== 0,
     hasRollerContacts: wheelContactBodyIds.size > wheelBodySet.size,
     propJoints,

@@ -92,6 +92,15 @@ function hpCommit(team: ArenaPropTeamSide, device: keyof typeof MAX_HP, hp: numb
   return { refereeAction: `set-${team}-${device}-hp`, refereeValue: hp };
 }
 
+export function resetAllBuildingCommits(): RefereeCommit[] {
+  return [
+    hpCommit('red', 'base', MAX_HP.base),
+    hpCommit('blue', 'base', MAX_HP.base),
+    { refereeAction: 'reset-red-outpost', refereeValue: MAX_HP.outpost },
+    { refereeAction: 'reset-blue-outpost', refereeValue: MAX_HP.outpost },
+  ];
+}
+
 export function resetBuilding(
   props: BuildingProps,
   team: ArenaPropTeamSide,
@@ -102,9 +111,13 @@ export function resetBuilding(
     props.station[s] = createStationSide();
     return {};
   }
-  if (device === 'base') props.base[s] = createBaseSide();
-  else props.outpost[s] = createOutpostSide(s);
-  return hpCommit(team, device, MAX_HP[device]);
+  if (device === 'base') {
+    props.base[s] = createBaseSide();
+    return hpCommit(team, 'base', MAX_HP.base);
+  }
+  props.outpost[s] = createOutpostSide(s);
+  props.syncedOutpost[s] = { hp: null, owner: null, rebuilds: 0 };
+  return { refereeAction: `reset-${team}-outpost`, refereeValue: MAX_HP.outpost };
 }
 
 function clearPreview(target: BuildingHealth): void {

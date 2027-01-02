@@ -6,11 +6,12 @@ import {
   getRobotBaseAttributes2027,
   isReservedAerialSeat,
   isSentryId,
-  SENTRY_CARD_CUT_SECONDS,
 } from './RuleSet2027';
 import {
   applyRobotAttributes,
+  CUSTOM_OVERRIDE_ALL,
   emitRefereeEvent,
+  getCustomOverrideMask,
   isHeavyId,
   isInfantryId,
   isInMatchStage,
@@ -76,7 +77,6 @@ export function setRobotHpState(
 
   const wasAlive = isRobotAlive(robot);
   const clamped = Math.round(clamp(targetHp, 0, robot.maxHp));
-  robot.customPerformanceOverride = true;
   if (clamped === 0) {
     if (wasAlive) {
       onRobotDeathState(state, robot, null);
@@ -134,16 +134,9 @@ export function setRobotPowerLimitState(
   const clampedWatts = Math.round(
     clamp(targetWatts, CUSTOM_POWER_LIMIT_MIN_W, CUSTOM_POWER_LIMIT_MAX_W),
   );
-  if (clampedWatts === CUSTOM_POWER_LIMIT_MAX_W && robot.overpowerRemainingSeconds > 0) {
-    // A sentry yellow card may overlap a power trip. Retain its own cut.
-    robot.chassisCutSeconds = isSentryId(robotId)
-      ? Math.max(0, robot.yellowWindowSeconds - (30 - SENTRY_CARD_CUT_SECONDS))
-      : 0;
-    robot.overpowerRemainingSeconds = 0;
-  }
   robot.powerLimitOverride = clampedWatts;
   robot.chassisPowerWatts = clampedWatts;
-  robot.customPerformanceOverride = true;
+  robot.customPerformanceOverride = getCustomOverrideMask(robot) !== 0;
   state.sequence++;
   return true;
 }
@@ -422,7 +415,8 @@ export function setPerformanceState(
   weaponPriority: WeaponPriority,
 ): boolean {
   const robot = state.robots.get(robotId);
-  if (!robot || !isInfantryId(robotId) || !isPracticeStage(state) || robot.customPerformanceOverride ||
+  if (!robot || !isInfantryId(robotId) || !isPracticeStage(state) ||
+      getCustomOverrideMask(robot) === CUSTOM_OVERRIDE_ALL ||
       state.rules.arenaId === 'rmul2027_1v1' ||
       state.stage === MATCH_STAGE.Countdown5s || state.stage === MATCH_STAGE.Paused) {
     return false;
