@@ -67,6 +67,30 @@ afterEach(() => {
 });
 
 describe('RobotPrecisionRefereeMenu & Custom Performance Override HUD Hiding', () => {
+  it('only exposes practice settings on a regular player’s own seat and dismisses them on start', () => {
+    const ref = new RefereeEngine2027('rmuc2027_7v7');
+    const action = vi.fn();
+    const bar = () => <TopScoreboardBar snapshot={ref.getSnapshot()} viewerTeam="red" localRobotId={3}
+      renderStats={TEST_RENDER_STATS} perf={TEST_PERF} collapsed={false} onToggleCollapse={() => {}}
+      canManageRoom={false} onRefereeAction={action} />;
+    const el = mount(bar());
+    const open = (id: number) => act(() => {
+      el.querySelector(`[data-roster-card="${id}"]`)!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }));
+    });
+    open(103);
+    expect(el.querySelector('[data-robot-context-menu]')).toBeNull();
+    open(3);
+    expect(el.querySelectorAll('[data-param-input]')).toHaveLength(5);
+    expect(el.querySelectorAll('[data-level-btn]')).toHaveLength(10);
+    expect(el.querySelector('[data-member-action], [data-action="yellow-card"], [data-action="teleport_spawn"]')).toBeNull();
+    act(() => el.querySelector<HTMLButtonElement>('[data-action="upright-robot"]')!.click());
+    expect(action).toHaveBeenCalledExactlyOnceWith('upright-robot', 3);
+    ref.startMatch();
+    act(() => root!.render(bar()));
+    open(3);
+    expect(el.querySelector('[data-robot-context-menu]')).toBeNull();
+  });
+
   it('offers a peer-bound transfer only for an online verified player when an owner or temporary host is viewing', () => {
     const meta = getRosterForArena('rmuc2027_7v7', 'red').find((m) => m.robotId === 3)!;
     const ref = new RefereeEngine2027('rmuc2027_7v7');
@@ -170,16 +194,16 @@ describe('RobotPrecisionRefereeMenu & Custom Performance Override HUD Hiding', (
     expect(action).toHaveBeenCalledTimes(1);
   });
 
-  it('selects unlimited power through the wattage input and commits the existing referee command once', () => {
+  it('selects unlimited power next to the wattage input and commits the existing referee command once', () => {
     const meta = getRosterForArena('rmuc2027_7v7', 'red').find(m => m.robotId === 3)!;
     const action = vi.fn();
     const menu = mount(<RobotPrecisionRefereeMenu ctxMenu={{ meta, pos: { left: 0, top: 0 } }}
       onClose={() => {}} onRefereeAction={action} />);
     const field = menu.querySelector<HTMLInputElement>('[data-param-input=ref-power-limit]')!;
-    expect(field.list?.options[0].value).toBe('65535');
-    act(() => field.focus());
-    act(() => setInputValue(field, '65535'));
-    act(() => field.blur());
+    const unlimited = menu.querySelector<HTMLButtonElement>('[data-unlimited-power]')!;
+    expect(unlimited.textContent).toMatch(/^(无限|Unlimited)$/);
+    act(() => unlimited.click());
+    expect(field.value).toBe('65535');
     expect(action).toHaveBeenCalledExactlyOnceWith('set_power_limit', 3, 65535);
   });
 
@@ -244,7 +268,7 @@ describe('RobotPrecisionRefereeMenu & Custom Performance Override HUD Hiding', (
     expect(onRefereeAction).toHaveBeenCalledTimes(1);
     expect(onRefereeAction).toHaveBeenLastCalledWith('set_heat_limit', 3, 360);
 
-    // Re-render menu with updated snapshot -> Lv.X badge hidden, 自定义参数 shown, all 10 level buttons disabled
+    // Re-render menu with updated snapshot -> Lv.X badge hidden, 自定义参数 shown, all 10 level buttons enabled
     act(() => {
       root!.render(renderMenu());
     });
@@ -255,7 +279,7 @@ describe('RobotPrecisionRefereeMenu & Custom Performance Override HUD Hiding', (
       container.querySelectorAll<HTMLButtonElement>('[data-level-btn]'),
     );
     expect(levelBtns).toHaveLength(10);
-    expect(levelBtns.every((b) => b.disabled)).toBe(true);
+    expect(levelBtns.every((b) => !b.disabled)).toBe(true);
 
     // Direct input into 每秒冷却 + clicking apply button (✓) commits ONCE
     const coolApplyBtn = container.querySelector<HTMLButtonElement>('[data-apply-btn="ref-cooling-rate"]')!;
@@ -301,11 +325,8 @@ describe('RobotPrecisionRefereeMenu & Custom Performance Override HUD Hiding', (
     expect(heatInput.value).toBe('360');
     expect(coolInput.value).toBe('75');
 
-    // Click 重置该车 -> restores referee level tracking, Lv.1 badge & re-enables level buttons
-    const resetBtn = container.querySelector<HTMLButtonElement>('[data-action="reset_robot"]')!;
-    act(() => {
-      resetBtn.click();
-    });
+    expect(container.querySelector('[data-action="reset_robot"]')).toBeNull();
+    act(() => levelBtns[0].click());
     act(() => {
       root!.render(renderMenu());
     });

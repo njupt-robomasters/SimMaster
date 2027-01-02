@@ -1118,7 +1118,7 @@
           },
           "fields": {
             "control": {
-              "type": "int32",
+              "type": "int64",
               "id": 1
             },
             "damage": {
@@ -2439,7 +2439,7 @@
               }
             },
             "value": {
-              "type": "int32",
+              "type": "int64",
               "id": 3,
               "options": {
                 "proto3_optional": true

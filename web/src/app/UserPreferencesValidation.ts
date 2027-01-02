@@ -251,8 +251,7 @@ function sanitizeDirectControlParams(raw: unknown): Partial<RobotParameters> | u
   const wheelFriction = clampFinite(raw.wheelFriction, 0.01, 3.0);
   if (wheelFriction !== undefined) out.wheelFriction = wheelFriction;
 
-  const superCap = asBoolean(raw.superCapEnabled);
-  if (superCap !== undefined) out.superCapEnabled = superCap;
+  if (raw.superCapEnabled !== undefined) out.superCapEnabled = true;
 
   const muzzleSpeed = clampFinite(raw.projectileMuzzleSpeedMps, 10, 35);
   if (muzzleSpeed !== undefined) out.projectileMuzzleSpeedMps = muzzleSpeed;

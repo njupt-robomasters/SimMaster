@@ -211,7 +211,7 @@ export function ArenaViewport({ blockingSplash = false, assetProgressVisible = f
             isLocalController={isLocalController}
             onPlayerAction={handlePlayerAction}
             onOpenPlayerSettings={panels.openPlayerSettings}
-            onRefereeAction={canManageRoom ? (action, target, value) => handleRefereeAction(action, target, value) : undefined}
+            onRefereeAction={canManageRoom || (!isSpectator && snapshot.stage === MatchStage.NotStarted) ? handleRefereeAction : undefined}
             onScoreEdit={canManageRoom ? handleScoreEdit : undefined}
             onMemberAction={canManageRoom ? handleMemberAction : undefined}
             onSelectPracticeRune={handleSelectPracticeRune}

@@ -25,7 +25,7 @@ export function publishHostMatchTickNow(deps: HostSession, resetAudio = false): 
 }
 
 export function buildRefereeCommands(
-  deps: Pick<RuntimeCommandRegistrarDeps, 'session' | 'multiplayer' | 'engineBridge'>,
+  deps: Pick<RuntimeCommandRegistrarDeps, 'session' | 'multiplayer' | 'engineBridge' | 'sessionBridge'>,
 ): Partial<AppCommandBus> {
   return {
     applyRefereeCommand: (action, targetId, value) => {
@@ -57,6 +57,10 @@ export function buildRefereeCommands(
         if (notice) {
           stBefore.pushToast(notice.kind, notice.message, notice.durationMs ?? 3000, notice.dedupeKey);
         }
+        return;
+      }
+      if (normalizedAction === 'upright-robot' && targetId) {
+        deps.sessionBridge?.uprightRobot(targetId);
         return;
       }
       deps.session.applyRefereeCommand(normalizedAction, targetId, value);

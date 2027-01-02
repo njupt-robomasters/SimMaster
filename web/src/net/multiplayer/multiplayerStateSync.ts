@@ -11,6 +11,7 @@ import {
   type WorldFrameMsg, type WelcomeMsg,
 } from '../ProtoCodec';
 import { RemoteRobotSyncAdapter, type LocalRobotPoseInput, type NormalizedRemoteRobotPose } from '../RemoteRobotSyncAdapter';
+import { canEditOwnRobot } from '../sync/robotEditAccess';
 import { arenaIdToWireMapId } from '../sync/ArenaMapCodec';
 import { RoomAudioClock } from '../sync/RoomAudioClock';
 import { encodeRestingShotBatches } from './CombatRelay';
@@ -270,7 +271,6 @@ export abstract class MultiplayerStateSync {
   syncAuthoritativePropStates(states: readonly PropPoseStateMsg[]) {
     if (this.snapshot.isHost && !this.isMutationFrozen()) this.update({ propStates: [...states] });
   }
-
   protected gameplay(uid: string, ch: DataChannelIndex, e: DecodedNetEnvelope) {
     if (this.isMutationFrozen()) return;
     const s = this.snapshot;
@@ -294,7 +294,7 @@ export abstract class MultiplayerStateSync {
       if (s.isHost && !sender.isAdmin) return;
       if (!s.isHost) this.mergeProp(e.propOverride.state);
     } else if (s.isHost && !(e.fireShot || e.hitReport || e.restingShots || e.playerAction || e.sightState ||
-        (e.refereeCmd && sender.isAdmin))) return;
+        (e.refereeCmd && (sender.isAdmin || canEditOwnRobot(sender, this.getAcceptedMatchTick()?.stage, e.refereeCmd))))) return;
     this.envelopes.emit(uid, ch, e);
   }
 }

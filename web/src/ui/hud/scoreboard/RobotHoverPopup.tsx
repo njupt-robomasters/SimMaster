@@ -184,10 +184,11 @@ export function RobotHoverPopup({
       ) : null}
 
       {showTelemetrySection && unit && (
-        <dl className={`mt-2 space-y-1 text-[11px] text-slate-400 ${effectiveMember ? 'border-t border-slate-700/60 pt-1.5' : ''}`} data-hover-referee-telemetry="true">
+        <dl className={`mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-[11px] text-slate-400 ${effectiveMember ? 'border-t border-slate-700/60 pt-1.5' : ''}`} data-hover-referee-telemetry="true">
           <div className="flex justify-between"><dt>{en ? 'Max HP' : '血量上限'}</dt><dd>{unit.maxHp}</dd></div>
           <div className="flex justify-between"><dt>{en ? 'Power limit' : '功率上限'}</dt><dd>{unit.chassisPowerLimitWatts} W</dd></div>
-          <div className="flex justify-between"><dt>{en ? 'Cooling rate' : '冷却速率'}</dt><dd>{unit.coolingRate}/s</dd></div>
+          <div className="flex justify-between"><dt>{en ? 'Heat limit' : '热量上限'}</dt><dd>{unit.heatLimit}</dd></div>
+          <div className="flex justify-between"><dt>{en ? 'Cooling rate' : '每秒冷却'}</dt><dd>{unit.coolingRate}/s</dd></div>
         </dl>
       )}
     </div>

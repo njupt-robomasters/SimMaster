@@ -186,14 +186,17 @@ export function RoomMembersAndAdminsSection({
     <div className="flex flex-col gap-2 text-xs" data-room-members-section>
       <div data-member-editor className="flex items-center gap-1.5 p-2 rounded-md border border-[#2C415C] bg-[#0B1422]/90">
         <span className="text-[11px] font-semibold text-[#B4C6DC] shrink-0">我的昵称</span>
-        <input
-          type="text"
-          value={remarkDraft}
-          onChange={(e) => onRemarkDraftChange(e.target.value)}
-          onKeyDown={(e) => { if (e.key === 'Enter') onSaveRemark(); }}
-          placeholder="输入联机显示的昵称"
-          className="flex-1 h-[27px] px-2 rounded-[4px] bg-[#08101C] border border-[#2D425C] text-[11.2px] text-[#F1F6FC] focus:outline-none focus:border-[#38BDF8]"
-        />
+        <PlayerNameUidPopover embedded uid={selfUid} className="flex min-w-0 flex-1"
+          copied={copiedKey === `uid:${selfUid}`} onCopy={onCopyMemberUid}>
+          <input
+            type="text"
+            value={remarkDraft}
+            onChange={(e) => onRemarkDraftChange(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter') onSaveRemark(); }}
+            placeholder="输入联机显示的昵称"
+            className="min-w-0 flex-1 h-[27px] px-2 rounded-[4px] bg-[#08101C] border border-[#2D425C] text-[11.2px] text-[#F1F6FC] focus:outline-none focus:border-[#38BDF8]"
+          />
+        </PlayerNameUidPopover>
         <button type="button" onClick={onSaveRemark} className="h-[27px] px-2.5 rounded-[4px] bg-[#102236] border border-[#355478] text-[10.8px] font-semibold text-[#DCE8F5] hover:border-[#38BDF8] hover:text-white cursor-pointer">
           保存
         </button>

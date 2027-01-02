@@ -3,7 +3,8 @@ import { isSentryId } from '@/sim/referee/refereeInternalTypes';
 import type { WebLocalSession } from '@/sim/WebLocalSession';
 import { PlayerActionType, type PlayerActionReqMsg, type PropPoseStateMsg, type RefereeCommandMsg } from '../ProtoCodec';
 import type { UnifiedMultiplayerManager } from '../UnifiedMultiplayerManager';
-import { arenaIdToWireMapId, decodeRefereeCommandAction, isValidRobotSeatForArena } from './ArenaMapCodec';
+import { arenaIdToWireMapId, decodeRefereeCommandAction, isValidRobotSeatForArena, RefereeWireAction } from './ArenaMapCodec';
+import { canEditOwnRobot } from './robotEditAccess';
 import type { RoomMatchPublisher } from './RoomMatchPublisher';
 
 function isSentryCommand(robotId: number, command: number) {
@@ -18,6 +19,7 @@ export class RoomGameActions {
     private readonly mp: UnifiedMultiplayerManager,
     private readonly session: WebLocalSession,
     private readonly publisher: RoomMatchPublisher,
+    private readonly onLocalUpright?: (robotId: number) => void,
   ) {}
 
   localSentryCommand(robotId: number, command: number): boolean {
@@ -69,12 +71,38 @@ export class RoomGameActions {
     });
   }
 
+  uprightRobot(robotId: number): void {
+    const snap = this.mp.getSnapshot();
+    if (this.mp.isMutationFrozen() || !isValidRobotSeatForArena(this.session.getArenaId(), robotId)) return;
+    const member = snap.members.find(m => m.isOnline && m.role === 0 && m.robotId === robotId);
+    if (snap.isHost && member && member.uid !== snap.hostUid) {
+      this.mp.sendEnvelope({ refereeCmd: { action: RefereeWireAction.UprightRobot, targetId: robotId } }, member.uid);
+      return;
+    }
+    const self = !this.session.isSpectatorMode() && this.session.getLocalRobotId() === robotId;
+    if (snap.roomCode && !snap.isHost && (!self || member?.uid !== this.mp.getSelfPeerId())) return;
+    this.session.getPhysicsBridge().uprightRobot(robotId);
+    if (self) this.onLocalUpright?.(robotId);
+  }
+
   receiveRefereeCommand(senderPeerId: string, cmd: RefereeCommandMsg): void {
     const snap = this.mp.getSnapshot();
     const sender = snap.members.find((m) => m.uid === senderPeerId && m.isVerifiedIdentity);
-    if (!sender || !(sender.uid === snap.hostUid || sender.isAdmin)) return;
+    if (!sender?.isOnline || snap.arenaId !== this.session.getArenaId()) return;
+    if (!snap.isHost) {
+      if (sender.uid === snap.hostUid && cmd.action === RefereeWireAction.UprightRobot && cmd.targetId) {
+        this.uprightRobot(cmd.targetId);
+      }
+      return;
+    }
+    if (!sender.isAdmin && sender.uid !== snap.hostUid &&
+        !canEditOwnRobot(sender, this.session.getLatestMatchSnapshot().stage, cmd)) return;
     const decoded = decodeRefereeCommandAction(cmd);
     if (!decoded) return;
+    if (decoded.action === 'upright-robot') {
+      if (decoded.targetId) this.uprightRobot(decoded.targetId);
+      return;
+    }
 
     if (decoded.action === 'set-red-gold' || decoded.action === 'set-blue-gold') {
       const isBlue = decoded.action === 'set-blue-gold';

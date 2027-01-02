@@ -71,15 +71,21 @@ test('desktop icons ship a dedicated RGBA design at every Windows and Linux size
   checkPng(fs.readFileSync(path.join(resources, 'icon.png')), 512);
 });
 
-test('Pages keeps stats available with hosted TURN disabled', () => {
+test('Pages always deploys both functions and updates the stats Worker only on stable releases', () => {
   const release = fs.readFileSync(path.join(REPO_ROOT, '.github', 'workflows', 'release.yml'), 'utf8');
-  const globals = release.split('\njobs:')[0];
-  assert.ok(globals.includes("VITE_ENABLE_CF_TURN: ${{ vars.VITE_ENABLE_CF_TURN == 'true' && 'true' || 'false' }}"));
+  assert.doesNotMatch(release, /vite_enable_cf_turn/i);
+  assert.ok(!release.includes('mv functions/api/turn-credentials.ts'));
   const pages = release.split('\n  deploy-cloudflare-pages:')[1];
   const checkouts = pages.split('\n      - ').filter(step => step.includes('actions/checkout@'));
   assert.equal(checkouts.length, 1);
   assert.ok(!checkouts[0].includes('if:'));
-  assert.ok(pages.includes('mv functions/api/turn-credentials.ts'));
+  const steps = pages.split('\n      - ');
+  const worker = steps.findIndex(step => step.includes('npx --yes wrangler@4 deploy --config workers/stats/wrangler.toml'));
+  assert.ok(worker > 0 && worker < steps.findIndex(step => step.includes('Deploy web bundle to Cloudflare Pages')));
+  assert.ok(steps[worker].includes("if: ${{ !contains(github.ref_name, '-') }}"));
+  for (const name of ['CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_ACCOUNT_ID']) {
+    assert.ok(steps[worker].includes('secrets.' + name));
+  }
   assert.ok(pages.includes('wrangler@3 pages deploy build/pages-deploy'));
 });
 

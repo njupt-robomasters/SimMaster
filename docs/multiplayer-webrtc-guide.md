@@ -28,8 +28,8 @@
 ### 站点维护者
 
 1. 在 [Cloudflare Realtime](https://developers.cloudflare.com/realtime/turn/generate-credentials/) 创建 TURN Key。将它的 ID 和 secret 分别绑定到 Pages 的 `CF_TURN_KEY_ID` 和 `CF_TURN_API_TOKEN`，预览与生产环境分别配置。只将 secret 存在服务端，禁止写入 Vite 环境、Git、日志或房间数据。默认客户端不提供 Turnstile 令牌。
-2. 在 GitHub Actions 设置仓库变量 `VITE_ENABLE_CF_TURN=true`，手动构建时也使用同名变量。预览、发布和客户端共用这个开关。托管部署需从仓库根目录运行 Wrangler，使其能打包 [Pages 函数](../functions/api/turn-credentials.ts) 和共享常数。仅复制静态 ZIP 不会部署签发函数。
-3. 确认 `POST /api/turn-credentials` 返回 `200`、`Cache-Control: no-store`、可用的 `iceServers`、`expiresAtUnixSec` 和 `ttlSeconds = 3600`。Web 版同源请求，打包桌面版默认请求 `https://simmaster.app/api/turn-credentials`。返回 `503` 时核对两项绑定，`502` 时核对上游服务和 TURN Key。不要将返回的临时口令放入验收报告。
+2. 预览和正式部署均从仓库根目录运行 Wrangler，一起部署 [Pages 签发函数](../functions/api/turn-credentials.ts) 和统计函数。客户端请求带 `?optional=1`，缺少绑定时收到 `204` 并使用 STUN，本地 HTTP 回环直接跳过请求。正式版标签还会在部署 Pages 前更新 `simmaster-stats` Worker。
+3. 确认 `POST /api/turn-credentials` 返回 `200`、`Cache-Control: no-store`、可用的 `iceServers`、`expiresAtUnixSec` 和 `ttlSeconds = 3600`。Web 版同源请求，打包桌面版默认请求 `https://simmaster.app/api/turn-credentials?optional=1`。返回 `503` 时核对两项绑定，`502` 时核对上游服务和 TURN Key。不要将返回的临时口令放入验收报告。
 
 ## 重连与排查
 

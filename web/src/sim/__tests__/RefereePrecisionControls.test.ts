@@ -57,6 +57,17 @@ const TEST_PERF: SimPerformanceStats = {
 };
 
 describe('RefereePrecisionControls — Host/Admin Precision Referee, Spawn & Scoreboard Polish', () => {
+  it.each(['rmuc2027_7v7', 'rmul2027_3v3'] as const)('restores the practice heavy launcher after selecting a level on %s', arena => {
+    const ref = new RefereeEngine2027(arena);
+    const { maxHp, heatLimit, coolingRate } = getSnapRobot(ref, 1);
+    expect(heatLimit).toBeGreaterThan(0);
+    ref.applyCommand('set-heat-limit', 1, 2000);
+    ref.applyCommand('set-level', 1, 3);
+    expect(getSnapRobot(ref, 1)).toMatchObject({
+      maxHp, hp: maxHp, heatLimit, coolingRate, level: 3, hasCustomPerformanceOverride: false,
+    });
+  });
+
   it('clamps HP ±20 steps and manual numeric inputs strictly to 0 .. maxHp', () => {
     const ref = new RefereeEngine2027('rmuc2027_7v7');
     const initial = getSnapRobot(ref, 3);
@@ -336,13 +347,13 @@ describe('RefereePrecisionControls — Host/Admin Precision Referee, Spawn & Sco
     expect(spectatorHtml).toContain('data-spectator-selected="true"');
   });
 
-  it('strictly gates the precision right-click referee menu to Host/Admin (canManageRoom === true)', () => {
+  it('restricts control of other seats to Host/Admin', () => {
     const ref = new RefereeEngine2027('rmuc2027_7v7');
     const snapshot = ref.getSnapshot();
     const blue3Meta = getRosterForArena('rmuc2027_7v7', 'blue').find((m) => m.robotId === 103)!;
     const ctxMenu = { meta: blue3Meta, pos: { left: 200, top: 140 } };
 
-    // Host/Admin sees ordered precision controls: Reset+ForceLogin/Spawn -> Cards -> Level -> 5 direct inputs (NO ± steppers, NO Reset Match)
+    // Host/Admin sees ordered precision controls: Upright+ForceLogin/Spawn -> Cards -> Level -> 5 direct inputs (NO ± steppers, NO Reset Match)
     const hostHtml = renderToStaticMarkup(
       React.createElement(ScoreboardPopovers, {
         snapshot,
@@ -362,7 +373,10 @@ describe('RefereePrecisionControls — Host/Admin Precision Referee, Spawn & Sco
       }),
     );
     expect(hostHtml).toContain('data-robot-context-menu');
-    expect(hostHtml).toContain('重置该车');
+    expect(hostHtml).not.toContain('重置该车');
+    expect(hostHtml).toContain('一键扶正');
+    expect(hostHtml).toContain('底盘功率 (W)');
+    expect(hostHtml).toContain('无限');
     expect(hostHtml).toContain('强制上线');
     expect(hostHtml).toContain('黄牌 5s');
     expect(hostHtml).toContain('红牌罚下');
@@ -384,8 +398,8 @@ describe('RefereePrecisionControls — Host/Admin Precision Referee, Spawn & Sco
     expect(hostHtml).not.toContain('>+5<');
     expect(hostHtml).not.toContain('重置比赛');
     expect(hostHtml).not.toContain('扣血 -50');
-    // Verify top-to-bottom section ordering: Reset -> Cards -> Level -> HP -> MaxHP -> Heat -> Cooling -> Power
-    const idxReset = hostHtml.indexOf('重置该车');
+    // Verify top-to-bottom section ordering: Upright -> Cards -> Level -> HP -> MaxHP -> Heat -> Cooling -> Power
+    const idxUpright = hostHtml.indexOf('一键扶正');
     const idxCard = hostHtml.indexOf('红牌罚下');
     const idxLevel = hostHtml.indexOf('等级 (1–10)');
     const idxMaxHp = hostHtml.indexOf('血量上限');
@@ -393,7 +407,7 @@ describe('RefereePrecisionControls — Host/Admin Precision Referee, Spawn & Sco
     const idxPower = hostHtml.indexOf('底盘功率');
     const idxHeat = hostHtml.indexOf('热量上限');
     const idxCooling = hostHtml.indexOf('每秒冷却');
-    expect(idxReset).toBeLessThan(idxCard);
+    expect(idxUpright).toBeLessThan(idxCard);
     expect(idxCard).toBeLessThan(idxLevel);
     expect(idxLevel).toBeLessThan(idxHp);
     expect(idxHp).toBeLessThan(idxMaxHp);
@@ -401,7 +415,7 @@ describe('RefereePrecisionControls — Host/Admin Precision Referee, Spawn & Sco
     expect(idxHeat).toBeLessThan(idxCooling);
     expect(idxCooling).toBeLessThan(idxPower);
 
-    // Non-Host / Non-Admin renders NO context menu at all
+    // A regular member cannot open a different seat
     const guestHtml = renderToStaticMarkup(
       React.createElement(ScoreboardPopovers, {
         snapshot,
@@ -424,15 +438,16 @@ describe('RefereePrecisionControls — Host/Admin Precision Referee, Spawn & Sco
     expect(guestHtml).toBe('');
   });
 
-  it('activates customPerformanceOverride on maxHp / powerLimit / heatLimit / coolingRate edits, protects specs from referee recalculation, and restores only on reset_robot or reset_match', () => {
+  it('activates customPerformanceOverride on maxHp / powerLimit / heatLimit / coolingRate edits, protects specs from referee recalculation, and restores on level selection or reset', () => {
     const ref = new RefereeEngine2027('rmuc2027_7v7');
 
-    // Editing current HP within [0, maxHp] does NOT detach referee level tracking
+    // Editing current HP within [0, maxHp] detaches referee level tracking
     expect(getSnapRobot(ref, 3).hasCustomPerformanceOverride).toBe(false);
     ref.applyCommand('set_hp', 3, 120);
     expect(getSnapRobot(ref, 3).hp).toBe(120);
-    expect(getSnapRobot(ref, 3).hasCustomPerformanceOverride).toBe(false);
+    expect(getSnapRobot(ref, 3).hasCustomPerformanceOverride).toBe(true);
     ref.applyCommand('set-level', 3, 3);
+    expect(getSnapRobot(ref, 3).hasCustomPerformanceOverride).toBe(false);
     expect(getSnapRobot(ref, 3).level).toBe(3);
 
     // Editing heat limit & cooling rate clamps properly and activates custom override
@@ -459,9 +474,8 @@ describe('RefereePrecisionControls — Host/Admin Precision Referee, Spawn & Sco
     expect(getSnapRobot(ref, 103).coolingRate).toBe(CUSTOM_COOLING_RATE_MAX);
     expect(getSnapRobot(ref, 103).hasCustomPerformanceOverride).toBe(true);
 
-    // Protected against setPerformance, set-level, cooling buffs, stage start & XP level-up
+    // Protected against setPerformance, cooling buffs, stage start & XP level-up
     expect(ref.setPerformance(3, 'power', 'burst')).toBe(false);
-    ref.applyCommand('set-level', 3, 9);
     ref.addBuff(3, {
       kind: RefereeBuffKind.CoolingMultiplier,
       value: 5,

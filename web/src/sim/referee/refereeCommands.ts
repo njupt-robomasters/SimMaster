@@ -427,7 +427,7 @@ export function executeRefereeCommandState(
     case 'set-red-control':
     case 'set-blue-control':
       if (value !== undefined && Number.isFinite(value)) {
-        const maxControl = state.rules.arenaId === 'rmul2027_3v3' ? 600 : 9999;
+        const maxControl = state.rules.arenaId === 'rmul2027_3v3' ? 600 : Infinity;
         const team = action === 'set-red-control' ? state.red : state.blue;
         team.control = Math.round(clamp(value, 0, maxControl));
         if (state.stage === MATCH_STAGE.InProgress) updateHeavyUnlocks(state);

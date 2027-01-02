@@ -3,21 +3,14 @@ interface Env {
     idFromName(name: string): unknown;
     get(id: unknown): { fetch(request: Request): Promise<Response> };
   };
-  STATS_IP_SALT?: string;
 }
 
 const headers = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, X-Stats-Session',
+  'Access-Control-Allow-Headers': 'X-Stats-Client',
   'Cache-Control': 'no-store',
 };
-
-async function hashIp(ip: string, salt: string): Promise<string> {
-  const bytes = new TextEncoder().encode(`${salt}\0${ip}`);
-  const digest = await crypto.subtle.digest('SHA-256', bytes);
-  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
-}
 
 export async function onRequest({ request, env }: { request: Request; env: Env }): Promise<Response> {
   const { method } = request;
@@ -28,20 +21,20 @@ export async function onRequest({ request, env }: { request: Request; env: Env }
 
   const optional = new URL(request.url).searchParams.get('optional') === '1';
   const unavailable = () => new Response(null, { status: optional ? 204 : 503, headers });
-  const salt = env.STATS_IP_SALT?.trim();
   const namespace = env.SITE_STATS;
-  if (!namespace || !salt) return unavailable();
+  if (!namespace) return unavailable();
 
   try {
-    // Never forward client headers or raw addresses to the object.
     const internal = new Request('https://stats.internal/', { method });
     if (method === 'POST') {
       const ip = request.headers.get('CF-Connecting-IP')?.trim();
       if (!ip) return unavailable();
-      const visitor = await hashIp(ip, salt);
-      const session = request.headers.get('X-Stats-Session');
-      internal.headers.set('visitor', visitor);
-      internal.headers.set('session', session && /^[a-f0-9-]{36}$/i.test(session) ? session : visitor);
+      const client = request.headers.get('X-Stats-Client')?.toLowerCase();
+      if (!client || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(client)) {
+        return new Response(null, { status: 400, headers });
+      }
+      internal.headers.set('ip', ip);
+      internal.headers.set('X-Stats-Client', client);
     }
     const object = namespace.get(namespace.idFromName('site'));
     const result = await object.fetch(internal);

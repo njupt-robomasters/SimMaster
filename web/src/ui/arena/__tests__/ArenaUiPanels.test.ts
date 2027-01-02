@@ -229,7 +229,7 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
     const chromeHtml = renderWithI18n(
       React.createElement(GlobalTopChromeView, { activePopover: 'graphics', inline: true })
     );
-    expect(chromeHtml).toContain('战车与操控');
+    expect(chromeHtml).toContain('战车');
     expect(chromeHtml).toContain('画质');
     expect(chromeHtml).toContain('音频');
     expect(chromeHtml).not.toContain('预览自瞄画面（海康视角）');
@@ -614,7 +614,7 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
     expect(mainMenuHtml).toContain('开始比赛');
     expect(mainMenuHtml).toContain('加入比赛');
     expect(mainMenuHtml).toContain('系统设置');
-    expect(mainMenuHtml).not.toContain('战车与操控');
+    expect(mainMenuHtml).not.toContain('战车');
     expect(mainMenuHtml).not.toContain('导入战车');
     expect(mainMenuHtml).not.toContain('语言切换');
     expect(mainMenuHtml).not.toContain('simmaster://');
@@ -642,7 +642,7 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
     expect(soloHtml).not.toContain('SIMMASTER / 开始比赛');
     expect(soloHtml).toContain('data-start-match-minimap-preview');
     expect(soloHtml).not.toContain('场馆环境');
-    expect(soloHtml).not.toContain('初始战车与操控');
+    expect(soloHtml).not.toContain('初始战车');
 
     const lobbyHtml = renderWithI18n(React.createElement(UnifiedMultiplayerLobby));
     expect(lobbyHtml).toContain('data-global-top-chrome');
@@ -1292,7 +1292,7 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
         controlSourceOverride: 'direct',
       }),
     );
-    expect(directChromeHtml).toContain('title="战车与操控"');
+    expect(directChromeHtml).toContain('title="战车"');
     expect(directChromeHtml).not.toContain('算法外设');
     expect(directChromeHtml).toContain('style="color:#8DA5BF" data-top-chrome-fps="true">-- FPS');
     expect(directChromeHtml).not.toContain('60 FPS');

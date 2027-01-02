@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   MatchStage, createDefaultMatchFormations, get3v3FormationSlotPose, getFormationSlotPose,
   type ArenaId, type DataChannelIndex, type MatchStartingFormations, type RoomDirectoryEntry,
@@ -65,6 +65,33 @@ async function battle(formations?: MatchStartingFormations) {
 }
 
 describe('Authoritative room state', () => {
+  it('only accepts seated self edits before a match and sends a righting command to the driving peer', async () => {
+    const { host, guest, red, blue, advance } = await battle();
+    red.bridge.pumpNow(advance(0), true);
+    await flushBus();
+    const upright = vi.spyOn(blue.session.getPhysicsBridge(), 'uprightRobot');
+    expect(guest.sendRefereeCommandIntent('set_hp', 3, 20)).toBe(false);
+    expect(guest.sendRefereeCommandIntent('red-card', 103)).toBe(false);
+    expect(guest.sendRefereeCommandIntent('set_power_limit', 103, 65535)).toBe(true);
+    expect(guest.sendRefereeCommandIntent('upright-robot', 103)).toBe(true);
+    await flushBus();
+    expect(upright).toHaveBeenCalledExactlyOnceWith(103);
+    const robot = (side: typeof red) => side.session.getLatestMatchSnapshot().robots.find(r => r.robotId === 103)!;
+    for (const side of [red, blue]) {
+      expect(robot(side)).toMatchObject({ chassisPowerLimitWatts: 65535, hasCustomPerformanceOverride: true });
+    }
+    expect(guest.sendRefereeCommandIntent('set-level', 103, 1)).toBe(true);
+    await flushBus();
+    expect(robot(red)).toMatchObject({ chassisPowerLimitWatts: 45, hasCustomPerformanceOverride: false });
+    red.session.applyRefereeCommand('start-running');
+    red.bridge.pumpNow(advance(100), true);
+    await flushBus();
+    expect(guest.sendRefereeCommandIntent('set_power_limit', 103, 65535)).toBe(false);
+    expect(guest.sendEnvelope({ refereeCmd: { action: 104, targetId: 103, value: 65535 } }, host.getSelfPeerId())).toBe(true);
+    await flushBus();
+    expect(robot(red).chassisPowerLimitWatts).toBe(45);
+  });
+
   it('fences old frames on every channel during concurrent map changes and requests a newer RoomMeta', async () => {
     const maps = ['rmuc2027_7v7', 'rmul2027_3v3', 'rmul2027_1v1', 'lab_flat'] as const;
     maps.forEach((arena, index) => {
@@ -205,8 +232,9 @@ describe('Authoritative room state', () => {
     expect(admin.sendRefereeCommandIntent('start-running')).toBe(true);
     expect(admin.sendRefereeCommandIntent('set-red-base-hp', undefined, 7777)).toBe(true);
     expect(admin.sendRefereeCommandIntent('set-red-score', undefined, 2)).toBe(true);
+    expect(admin.sendRefereeCommandIntent('set-red-control', undefined, 4_500_000_000)).toBe(true);
     await flushBus();
-    const match = { stage: MatchStage.InProgress, redBaseHp: 7777, redScore: 2 };
+    const match = { stage: MatchStage.InProgress, redBaseHp: 7777, redScore: 2, redControl: 4_500_000_000 };
     for (const { session } of [red, blue]) expect(session.getLatestMatchSnapshot()).toMatchObject(match);
     expect(blue.session.getRefereeEngine().currentStage).toBe(MatchStage.InProgress);
     expect(blue.session.getRefereeEngine().getSnapshot().redBaseHp).toBe(7777);
@@ -237,7 +265,9 @@ describe('Authoritative room state', () => {
     await flushBus();
     expect(admin.getSnapshot()).toMatchObject({ isHost: true, epoch: 2 });
     expect(witness.getSnapshot().hostUid).toBe(admin.getSelfPeerId());
-    expect(witness.getAcceptedMatchTick()).toMatchObject(match);
+    expect(witness.getAcceptedMatchTick()).toMatchObject({
+      stage: match.stage, redBaseHp: match.redBaseHp, redScore: match.redScore, red: { control: match.redControl },
+    });
     expect(blue.session.getLatestMatchSnapshot()).toMatchObject(match);
     expect(blue.session.getLatestMatchSnapshot().phaseRemainingSeconds).toBeCloseTo(remaining, 1);
     expect(blue.session.getArenaPropUiSnapshot().base[0].opening).toBeCloseTo(0.75, 2);

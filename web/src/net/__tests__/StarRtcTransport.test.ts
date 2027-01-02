@@ -90,7 +90,7 @@ const sent = (type: string) => bus.publish.mock.calls.map(([, text]) => JSON.par
 
 const turn = { urls: ['turn:example.org:3478'], username: 'u', credential: 'secret' };
 function delayTurn() {
-  vi.stubEnv('VITE_ENABLE_CF_TURN', 'true');
+  vi.stubGlobal('location', new URL('https://simmaster.app/'));
   const resolver = new TurnCredentialResolver();
   vi.spyOn(turnCredentialResolver, 'prefetch').mockImplementation(() => resolver.prefetch());
   vi.spyOn(turnCredentialResolver, 'iceServers').mockImplementation(() => resolver.iceServers());
@@ -107,7 +107,7 @@ describe('pure star WebRTC signaling', () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['performance', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
     PC.all = [];
-    vi.stubEnv('VITE_ENABLE_CF_TURN', 'false');
+    vi.stubGlobal('location', new URL('http://127.0.0.1/'));
     vi.stubGlobal('RTCPeerConnection', PC);
   });
   afterEach(() => {

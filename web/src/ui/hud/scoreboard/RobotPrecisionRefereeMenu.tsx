@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { Check, Crosshair, RotateCcw, UserPlus, X } from 'lucide-react';
 import type { MatchRobotSnapshot } from '@/contracts';
 import { useI18n } from '@/i18n';
+import { useAppStore } from '@/store';
+import { PlayerNameUidPopover } from '@/ui/common/PlayerNameUidPopover';
 import { isReservedAerialSeat } from '@/sim/referee/RuleSet2027';
 import {
   CUSTOM_COOLING_RATE_MAX,
@@ -25,10 +27,10 @@ export interface RobotContextMenuState {
 }
 
 const LEVEL_BUTTONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] as const;
-const LOCKED_LEVEL_TOOLTIP = '已手动设定参数，点击「重置该车」恢复裁判系统等级';
 
 export interface RobotPrecisionRefereeMenuProps {
   ctxMenu: RobotContextMenuState;
+  canManageRoom?: boolean;
   unit?: MatchRobotSnapshot;
   member?: ArenaHudMemberInfo;
   localRobotId?: number | null;
@@ -37,9 +39,9 @@ export interface RobotPrecisionRefereeMenuProps {
   onMemberAction?: ArenaHudRootProps['onMemberAction'];
 }
 
-/** Host/Admin precision referee context menu for any scoreboard robot card. */
 export function RobotPrecisionRefereeMenu({
   ctxMenu,
+  canManageRoom = true,
   unit,
   member,
   localRobotId = null,
@@ -48,6 +50,11 @@ export function RobotPrecisionRefereeMenu({
   onMemberAction,
 }: RobotPrecisionRefereeMenuProps) {
   const { robotId } = ctxMenu.meta;
+  const { t } = useI18n();
+  const identity = useAppStore(s => s.identity);
+  const local = robotId === localRobotId ? identity : null;
+  const name = member?.displayName || local?.displayName;
+  const uid = member?.uid || local?.publicPlayerId;
   const maxHp = Math.max(1, Math.round(unit?.maxHp ?? 200));
   const currentHp = Math.max(0, Math.min(maxHp, Math.round(unit?.hp ?? maxHp)));
   const powerLimitW = Math.round(unit?.chassisPowerLimitWatts ?? 60);
@@ -60,8 +67,11 @@ export function RobotPrecisionRefereeMenu({
     !unit.isOnline ||
     (!member && robotId !== localRobotId && unit.chassisPowerWatts < 0.5);
 
-  const statusText = member
-    ? `${member.displayName}${member.isActingHost ? ' ★代理房主' : member.isHost ? ' ★房主' : member.isAdmin ? ' ◆管理' : ''}`
+  const statusText = name
+    ? <>
+        <PlayerNameUidPopover uid={uid} className="hover:text-[#7CE6FC]">{name}</PlayerNameUidPopover>
+        {member?.isActingHost ? ' ★代理房主' : member?.isHost ? ' ★房主' : member?.isAdmin ? ' ◆管理' : ''}
+      </>
     : !unit
       ? '未上场'
       : isEjected
@@ -115,6 +125,12 @@ export function RobotPrecisionRefereeMenu({
                 Lv.{displayLevel}
               </span>
             ) : null}
+            {isCustomOverride && !ctxMenu.meta.supportsLevel && (
+              <button type="button" onClick={() => onRefereeAction?.('set-level', robotId, displayLevel)}
+                className="shrink-0 text-[10.5px] text-[#7CE6FC] hover:underline">
+                {t('settings.Defaults')}
+              </button>
+            )}
           </div>
           {!ctxMenu.refereeOnly && <div className="truncate text-[10.5px] text-[#8FA8C6]">{statusText}</div>}
         </div>
@@ -128,19 +144,18 @@ export function RobotPrecisionRefereeMenu({
         </button>
       </div>
 
-      {/* 1. Topmost 2-button row: Reset robot | Force login (offline) or Teleport spawn (online) */}
       <div className="mt-2 border-t border-[#22344D] pt-2">
-        <div className="grid grid-cols-2 gap-1.5">
+        <div className={canManageRoom ? 'grid grid-cols-2 gap-1.5' : 'grid'}>
           <button
             type="button"
-            data-action="reset_robot"
-            onClick={() => onRefereeAction?.('reset_robot', robotId)}
+            data-action="upright-robot"
+            onClick={() => onRefereeAction?.('upright-robot', robotId)}
             className="inline-flex items-center justify-center gap-1 rounded-[3px] border border-slate-500/50 bg-slate-800/80 py-1 text-[10.6px] font-semibold text-slate-100 hover:bg-slate-700/80"
           >
             <RotateCcw className="h-3 w-3" />
-            重置该车
+            一键扶正
           </button>
-          {isOfflineOrUnspawned ? (
+          {canManageRoom && (isOfflineOrUnspawned ? (
             <button
               type="button"
               data-action="force_login_robot"
@@ -161,37 +176,29 @@ export function RobotPrecisionRefereeMenu({
               <Crosshair className="h-3 w-3" />
               回出生点
             </button>
-          )}
+          ))}
         </div>
       </div>
 
-      {/* 2. Penalty (yellow/red cards) and revive controls */}
-      <RobotPenaltyActions
-        key={`${robotId}-${isEjected}`}
-        meta={ctxMenu.meta}
-        ejected={isEjected}
-        yellowCards={unit?.yellowCards ?? 0}
-        onRefereeAction={onRefereeAction}
-        onClose={onClose}
-      />
+      {canManageRoom && (
+        <RobotPenaltyActions
+          key={`${robotId}-${isEjected}`}
+          meta={ctxMenu.meta}
+          ejected={isEjected}
+          yellowCards={unit?.yellowCards ?? 0}
+          onRefereeAction={onRefereeAction}
+          onClose={onClose}
+        />
+      )}
 
-      {/* 3. Level 1-10 quick grid (locked when custom performance override is active) */}
       {ctxMenu.meta.supportsLevel && (
         <div
           className="mt-2 space-y-1 border-t border-[#22344D] pt-2"
           data-level-section
-          title={isCustomOverride ? LOCKED_LEVEL_TOOLTIP : undefined}
         >
           <div className="flex items-center justify-between gap-2">
             <span className="text-[10.2px] text-[#9FB6CF]">等级 (1–10)</span>
-            {isCustomOverride ? (
-              <span
-                data-level-locked-hint="true"
-                className="truncate text-[9.6px] text-cyan-300/85"
-              >
-                点击「重置该车」恢复
-              </span>
-            ) : (
+            {!isCustomOverride && (
               <span
                 data-level-current="true"
                 className="font-mono text-[10.6px] font-bold text-[#F4C461]"
@@ -207,16 +214,12 @@ export function RobotPrecisionRefereeMenu({
                 <button
                   key={lv}
                   type="button"
-                  disabled={isCustomOverride}
                   data-level-btn={lv}
-                  title={isCustomOverride ? LOCKED_LEVEL_TOOLTIP : undefined}
                   onClick={() => onRefereeAction?.('set-level', robotId, lv)}
                   className={`rounded-[2px] border py-0.5 font-mono text-[9.8px] font-bold transition-colors ${
-                    isCustomOverride
-                      ? 'cursor-not-allowed border-[#2A3B52] bg-[#141E2C] text-[#6B7F97] opacity-45'
-                      : isSelectedLevel
-                        ? 'border-amber-300/80 bg-amber-500/20 text-amber-200'
-                        : 'border-[#364D6B] bg-[#1D2A3C] text-[#DCE8F5] hover:border-amber-300/60 hover:text-amber-200'
+                    isSelectedLevel
+                      ? 'border-amber-300/80 bg-amber-500/20 text-amber-200'
+                      : 'border-[#364D6B] bg-[#1D2A3C] text-[#DCE8F5] hover:border-amber-300/60 hover:text-amber-200'
                   }`}
                 >
                   {lv}
@@ -230,7 +233,6 @@ export function RobotPrecisionRefereeMenu({
       <div className="mt-2 grid grid-cols-2 gap-1.5 border-t border-[#22344D] pt-2" data-direct-param-inputs>
         <DirectNumericInputRow
           label="当前血量"
-          unit="HP"
           value={currentHp}
           min={0}
           max={maxHp}
@@ -240,7 +242,6 @@ export function RobotPrecisionRefereeMenu({
         />
         <DirectNumericInputRow
           label="血量上限"
-          unit="HP"
           value={maxHp}
           min={CUSTOM_MAX_HP_MIN}
           max={CUSTOM_MAX_HP_MAX}
@@ -249,7 +250,6 @@ export function RobotPrecisionRefereeMenu({
         />
         <DirectNumericInputRow
           label="热量上限"
-          unit="热"
           value={heatLimit}
           min={CUSTOM_HEAT_LIMIT_MIN}
           max={CUSTOM_HEAT_LIMIT_MAX}
@@ -258,7 +258,6 @@ export function RobotPrecisionRefereeMenu({
         />
         <DirectNumericInputRow
           label="每秒冷却"
-          unit="/s"
           value={coolingRate}
           min={CUSTOM_COOLING_RATE_MIN}
           max={CUSTOM_COOLING_RATE_MAX}
@@ -266,8 +265,7 @@ export function RobotPrecisionRefereeMenu({
           onCommit={(val) => onRefereeAction?.('set_cooling_rate', robotId, val)}
         />
         <DirectNumericInputRow
-          label="底盘功率"
-          unit="W"
+          label="底盘功率 (W)"
           value={powerLimitW}
           min={CUSTOM_POWER_LIMIT_MIN_W}
           max={CUSTOM_POWER_LIMIT_MAX_W}
@@ -278,7 +276,7 @@ export function RobotPrecisionRefereeMenu({
       </div>
 
       {/* Room member management */}
-      {!ctxMenu.refereeOnly && member && onMemberAction && (member.canTransferHost || member.canKick) && (
+      {canManageRoom && !ctxMenu.refereeOnly && member && onMemberAction && (member.canTransferHost || member.canKick) && (
         <div className="mt-2 grid grid-cols-2 gap-1.5 border-t border-[#22344D] pt-2">
           {member.canTransferHost && (
             <button
@@ -327,7 +325,6 @@ export function RobotPrecisionRefereeMenu({
 
 function DirectNumericInputRow({
   label,
-  unit,
   value,
   min,
   max,
@@ -337,7 +334,6 @@ function DirectNumericInputRow({
   onCommit,
 }: {
   label: string;
-  unit: string;
   value: number;
   min: number;
   max: number;
@@ -374,13 +370,12 @@ function DirectNumericInputRow({
   };
 
   return (
-    <div className={unlimitedOption ? "col-span-2 flex items-center gap-1" : "grid grid-cols-[1fr_24px] gap-1"} data-precision-row={dataTestId}>
-      <span className="col-span-2 shrink-0 text-[10.6px] font-semibold text-[#CFE0F2]">{label} ({unit})</span>
+    <div className={`grid min-w-0 gap-1 ${unlimitedOption ? 'grid-cols-[minmax(0,1fr)_24px_auto]' : 'grid-cols-[minmax(0,1fr)_24px]'}`} data-precision-row={dataTestId}>
+      <span className="col-span-full shrink-0 text-[10.6px] font-semibold text-[#CFE0F2]">{label}</span>
       <input
         ref={inputRef}
         type="number"
         inputMode="numeric"
-        list={unlimitedOption ? "ref-power-values" : undefined}
         min={min}
         max={max}
         disabled={disabled}
@@ -391,10 +386,6 @@ function DirectNumericInputRow({
         onChange={(e) => {
           lastCommittedRef.current = null;
           setDraft(e.target.value);
-          if (unlimitedOption && e.target.valueAsNumber === max && value !== max) {
-            lastCommittedRef.current = max;
-            onCommit(max);
-          }
         }}
         onBlur={() => {
           setFocused(false);
@@ -412,13 +403,8 @@ function DirectNumericInputRow({
           }
         }}
         onKeyUp={(e) => e.stopPropagation()}
-        className="h-[24px] min-w-0 flex-1 rounded-[2px] border border-[#354B66] bg-[#0B121E] px-2 text-right font-mono text-[11px] font-bold text-white outline-none focus:border-cyan-400 disabled:opacity-40 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+        className="h-[24px] min-w-0 rounded-[2px] border border-[#354B66] bg-[#0B121E] px-1 text-right font-mono text-[11px] font-bold text-white outline-none focus:border-cyan-400 disabled:opacity-40 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
       />
-      {unlimitedOption && (
-        <datalist id="ref-power-values">
-          <option value={max} label={t('globalTopChrome.UnlimitedPower')} />
-        </datalist>
-      )}
       <button
         type="button"
         disabled={disabled}
@@ -437,6 +423,22 @@ function DirectNumericInputRow({
       >
         <Check className="h-3 w-3" />
       </button>
+      {unlimitedOption && (
+        <button
+          type="button"
+          data-unlimited-power
+          title={t('globalTopChrome.UnlimitedPower')}
+          onMouseDown={event => event.preventDefault()}
+          onClick={() => {
+            lastCommittedRef.current = max;
+            setDraft(String(max));
+            if (value !== max) onCommit(max);
+          }}
+          className="col-start-3 row-start-2 h-6 rounded-[2px] border border-cyan-400/60 bg-cyan-950/75 px-1 text-[10px] font-semibold text-cyan-200 hover:bg-cyan-900/80"
+        >
+          {t('globalTopChrome.Unlimited')}
+        </button>
+      )}
     </div>
   );
 }

@@ -68,7 +68,6 @@ jobs:
       packages: ${{ needs.changes.outputs.packages == 'true' }}
       retention_days: 3
       upload_artifact: ${{ needs.changes.outputs.packages == 'true' || needs.changes.outputs.preview == 'true' }}
-      vite_enable_cf_turn: ${{ vars.VITE_ENABLE_CF_TURN == 'true' && 'true' || 'false' }}
 
   native:
     needs: [changes, web]
@@ -92,7 +91,6 @@ jobs:
     uses: ./.github/workflows/_preview-web.yml
     with:
       version: ${{ needs.web.outputs.version }}
-      vite_enable_cf_turn: ${{ vars.VITE_ENABLE_CF_TURN == 'true' && 'true' || 'false' }}
     secrets:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

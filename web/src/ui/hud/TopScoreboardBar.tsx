@@ -115,7 +115,7 @@ export const TopScoreboardBar = React.memo(function TopScoreboardBar({
   const resolved3v3Zones = is3v3 ? derive3v3ControlZones(snapshot, controlZones) : [];
   const { barRef, ctxMenu, openValueEditorAt, roster, popovers } = useScoreboardPopovers(
     snapshot,
-    { canManageRoom, canInspectTelemetry, controlsOnly, hudScale },
+    { canManageRoom, canInspectTelemetry, controlsOnly, hudScale, localRobotId: resolvedLocalRobotId },
     { onAttachRobot, onRefereeAction: dispatchReferee, onScoreEdit },
   );
 

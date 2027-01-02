@@ -44,20 +44,6 @@ function FrictionSlider({ params, patchParams }: ChassisProps) {
   );
 }
 
-function SuperCapSwitch({ params, patchParams }: ChassisProps) {
-  const { t } = useI18n();
-  return (
-    <div className="pt-0.5 space-y-0.5">
-      <TacticalToggleSwitch
-        title={t('globalTopChrome.SuperCap')}
-        compact
-        checked={params.superCapEnabled}
-        onChange={(superCapEnabled) => patchParams({ superCapEnabled })}
-      />
-    </div>
-  );
-}
-
 function SpreadSliders({ params, patchParams, launcher }: Pick<ParameterEditor, 'params' | 'patchParams' | 'launcher'>) {
   const { t, language } = useI18n();
   return (
@@ -158,7 +144,6 @@ function DirectCards({ editor, hasJumpCap }: { editor: ParameterEditor; hasJumpC
           />
         )}
         <FrictionSlider params={params} patchParams={patchParams} />
-        <SuperCapSwitch params={params} patchParams={patchParams} />
       </div>
 
       {/* Card 2: 发射机构 */}
@@ -279,7 +264,6 @@ function McuCards({ editor }: { editor: ParameterEditor }) {
           value={mcuBatteryResistanceMilliOhm}
           onChange={updateMcuBatteryResistance}
         />
-        <SuperCapSwitch params={params} patchParams={patchParams} />
       </fieldset>
 
       {/* MCU Card 2: 弹道散布 */}

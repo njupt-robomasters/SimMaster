@@ -430,9 +430,17 @@ describe('Room membership, link badges and UID copy', () => {
     expect(
       useAppStore.getState().toastNotifications.some((t) => !t.message.includes('1000-0000-0002') && t.message.includes('已复制')),
     ).toBe(true);
+    vi.useFakeTimers();
+    onTestFinished(() => { vi.useRealTimers(); });
+    const leave = () => uidBar.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: relayRow }));
+    act(() => { leave(); vi.advanceTimersByTime(150); });
+    expect(uidBar.isConnected).toBe(true);
     act(() => {
-      uidBar.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: relayRow }));
+      uidBar.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+      vi.advanceTimersByTime(300);
     });
+    expect(uidBar.isConnected).toBe(true);
+    act(() => { leave(); vi.advanceTimersByTime(250); });
     expect(uidBar.isConnected).toBe(false);
   });
 });

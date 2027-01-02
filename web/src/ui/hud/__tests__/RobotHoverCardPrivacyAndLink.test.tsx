@@ -378,8 +378,9 @@ describe('WT-37: Robot Hover Card — Player/UID/Copy/RTT/Link Visibility & Stri
       expect(text).toContain('Lv.3');
       expect(text).toContain('血量上限200');
       expect(text).toContain('功率上限45 W');
-      expect(text).toContain('冷却速率42/s');
-      expect(text).not.toMatch(/热量|弹量|137|145发|63\//);
+      expect(text).toContain('每秒冷却42/s');
+      expect(text).toContain('热量上限40');
+      expect(text).not.toMatch(/当前热量|弹量|137|145发|63\//);
       expect(text).not.toContain('增益');
 
       act(() => {

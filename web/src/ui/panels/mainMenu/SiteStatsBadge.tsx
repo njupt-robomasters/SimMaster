@@ -1,6 +1,5 @@
 import { useEffect } from 'react';
 import { create } from 'zustand';
-import { isElectronShell } from '@/app/PlatformShellAdapter';
 import { useI18n } from '@/i18n';
 
 interface Stats {
@@ -10,12 +9,26 @@ interface Stats {
 }
 
 const useStats = create<{ stats: Stats | null }>(() => ({ stats: null }));
-const STATS_URL = '/api/stats?optional=1';
+const CLIENT_KEY = 'simmaster.stats.client';
 
-async function requestStats(signal: AbortSignal, session?: string): Promise<Stats | null> {
-  const response = await fetch(STATS_URL, {
-    method: session ? 'POST' : 'GET',
-    headers: session ? { 'X-Stats-Session': session } : {},
+function statsClient() {
+  try {
+    const saved = localStorage.getItem(CLIENT_KEY);
+    if (saved && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(saved)) return saved;
+    const client = crypto.randomUUID();
+    localStorage.setItem(CLIENT_KEY, client);
+    return client;
+  } catch {
+    // Storage can be disabled for embedded views. Keep an ID for this page.
+    return crypto.randomUUID();
+  }
+}
+
+async function requestStats(signal: AbortSignal, client?: string): Promise<Stats | null> {
+  const origin = /^https?:$/.test(location.protocol) ? '' : 'https://simmaster.app';
+  const response = await fetch(origin + '/api/stats?optional=1', {
+    method: client ? 'POST' : 'GET',
+    headers: client ? { 'X-Stats-Client': client } : {},
     credentials: 'omit',
     signal,
   });
@@ -27,9 +40,9 @@ async function requestStats(signal: AbortSignal, session?: string): Promise<Stat
 
 export function useSiteStatsHeartbeat() {
   useEffect(() => {
-    if (import.meta.env.DEV || isElectronShell() || location.protocol !== 'https:' ||
+    if (import.meta.env.DEV || location.protocol === 'http:' ||
       /^(localhost|127\.|\[::1\])/.test(location.hostname)) return;
-    const session = crypto.randomUUID();
+    const client = statsClient();
     let enabled = false;
     let interval: number | undefined;
     let pending: AbortController | undefined;
@@ -48,7 +61,7 @@ export function useSiteStatsHeartbeat() {
           }
           enabled = true;
         }
-        const stats = await requestStats(signal, session);
+        const stats = await requestStats(signal, client);
         if (!signal.aborted) useStats.setState({ stats });
       } catch {
         if (!controller.signal.aborted) useStats.setState({ stats: null });
@@ -63,7 +76,7 @@ export function useSiteStatsHeartbeat() {
     function resume() {
       pause();
       if (document.hidden || !navigator.onLine) return;
-      interval = window.setInterval(beat, 45_000);
+      interval = window.setInterval(beat, 60_000);
       void beat();
     }
     resume();
