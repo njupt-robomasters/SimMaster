@@ -87,7 +87,7 @@ export function PowerRuneHudCluster({
 
   return (
     <div
-      className="pointer-events-none fixed left-0 z-20 flex flex-col items-start gap-[4px]"
+      className="pointer-events-none fixed left-0 z-20 flex flex-col items-start gap-[4px] max-[960px]:mt-12"
       style={{
         left: 0,
         top: Math.round(194 * hudScale),

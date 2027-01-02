@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes } from 'react';
+import { memo, type ButtonHTMLAttributes } from 'react';
 import {
   ArrowDownToLine, ArrowUpFromLine, ArrowUpToLine, Camera, ChevronLeft, ChevronUp, Crosshair,
   FoldVertical, MoveHorizontal, MoveVertical, ScanEye, Shield, Sparkles, Tornado, UnfoldVertical,
@@ -7,9 +7,8 @@ import {
 import {
   resolveRobotActionLabel,
   type RobotActionMobileIcon,
-  type RobotControllerActionSpec,
 } from '@/contracts';
-import type { HandheldGestures } from './HandheldGestures';
+import type { FirePodState } from './HandheldGestures';
 import type { HandheldCoreControlId, HandheldWidget } from './handheldLayout';
 import './handheldTouch.css';
 
@@ -37,8 +36,6 @@ function resolveActionIcon(icon: RobotActionMobileIcon | undefined, active: bool
   }
 }
 
-type Feedback = ReturnType<HandheldGestures['snapshot']>;
-
 export function handheldLabel(
   widget: Pick<HandheldWidget, 'id' | 'action'>,
   en: boolean,
@@ -52,45 +49,40 @@ export function handheldLabel(
   return core ? core[en ? 1 : 0] : widget.id;
 }
 
-interface HandheldWidgetViewProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+export interface HandheldWidgetViewProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   widget: HandheldWidget;
   en: boolean;
-  feedback?: Feedback;
+  live?: boolean;
+  pressed?: boolean;
+  actionActive?: boolean;
+  aimFireState?: FirePodState;
   autoAimAvailable?: boolean;
-  actionState?: Readonly<Record<string, boolean>>;
 }
 
-function resolveActionActive(
-  action: RobotControllerActionSpec | undefined,
-  actionState: Readonly<Record<string, boolean>> | undefined,
-): boolean {
-  return Boolean(action && actionState?.[action.id]);
-}
-
-export function HandheldWidgetView({
+export const HandheldWidgetView = memo(function HandheldWidgetView({
   widget,
   en,
-  feedback,
+  live = false,
+  pressed = false,
+  actionActive = false,
+  aimFireState,
   autoAimAvailable = true,
-  actionState,
   ...events
 }: HandheldWidgetViewProps) {
   const { id, left, top, width, height, visible, opacity, action } = widget;
-  const editor = !feedback;
-  const actionActive = resolveActionActive(action, actionState);
-  const held = (feedback?.held.has(id) ?? false) || actionActive;
+  const editor = !live;
+  const held = pressed || actionActive;
   const label = handheldLabel(widget, en, actionActive);
   const fire = id === 'btn-fire';
   const stick = id === 'move-stick';
   const aim = id === 'aim-pad';
-  const aimFireState = fire ? (feedback?.aimFireState ?? 'idle') : undefined;
+  const resolvedFireState = fire ? (aimFireState ?? 'idle') : undefined;
   const showDualFirePod = fire && (editor || autoAimAvailable);
   const renderedWidth = fire && !showDualFirePod ? height : width;
   const renderedLeft = fire && !showDualFirePod ? left + (width - height) : left;
   const Icon = action
     ? resolveActionIcon(action.mobileIcon, actionActive)
     : CORE_META[id as HandheldCoreControlId][2];
-  const vector = feedback?.stick;
   const kind = stick ? 'stick' : aim ? 'aim' : fire ? (showDualFirePod ? 'fire htc-fire-pod' : 'fire') : 'action';
   const ariaPressed = id === 'btn-spin'
     ? held
@@ -110,9 +102,9 @@ export function HandheldWidgetView({
       data-visible={visible}
       data-aim-active={aim ? held : undefined}
       data-stick-active={stick ? held : undefined}
-      data-stick-vx={stick ? vector?.vx.toFixed(3) : undefined}
-      data-stick-vy={stick ? vector?.vy.toFixed(3) : undefined}
-      data-aim-fire-state={fire ? aimFireState : undefined}
+      data-stick-vx={live && stick ? '0.000' : undefined}
+      data-stick-vy={live && stick ? '0.000' : undefined}
+      data-aim-fire-state={fire && live ? resolvedFireState : undefined}
       data-autoaim-available={fire ? String(showDualFirePod) : undefined}
       style={{
         left: renderedLeft,
@@ -128,16 +120,14 @@ export function HandheldWidgetView({
           {[0, 90, 180, 270].map((rotation) => (
             <ChevronUp key={rotation} aria-hidden style={{ transform: 'rotate(' + rotation + 'deg)' }} />
           ))}
-          <span className="htc-knob" style={vector ? {
-            transform: 'translate(' + vector.x + 'px,' + vector.y + 'px)',
-          } : undefined} />
+          <span className="htc-knob" />
         </>
       ) : showDualFirePod ? (
         <>
           <span
             className="htc-fire-zone htc-fire-zone-fire"
             data-fire-zone="fire"
-            data-zone-active={aimFireState === 'fire' || aimFireState === 'aim-fire'}
+            data-zone-active={resolvedFireState === 'fire' || resolvedFireState === 'aim-fire'}
           >
             <Crosshair aria-hidden size={height < 60 ? 18 : 22} />
             <span className="htc-fire-zone-label">{en ? 'Fire' : '发射'}</span>
@@ -148,7 +138,7 @@ export function HandheldWidgetView({
           <span
             className="htc-fire-zone htc-fire-zone-aim"
             data-fire-zone="aim"
-            data-zone-active={aimFireState === 'aim' || aimFireState === 'aim-fire'}
+            data-zone-active={resolvedFireState === 'aim' || resolvedFireState === 'aim-fire'}
           >
             <ScanEye aria-hidden size={height < 60 ? 18 : 22} />
             <span className="htc-fire-zone-label">{en ? 'Aim' : '自瞄'}</span>
@@ -163,4 +153,4 @@ export function HandheldWidgetView({
       )}
     </button>
   );
-}
+});

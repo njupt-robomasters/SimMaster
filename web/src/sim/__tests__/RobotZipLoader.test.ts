@@ -318,7 +318,6 @@ describe('RobotZipLoader — Drag-and-Drop Robot Zip Validation', () => {
         spinTop: false,
         jump: false,
         crouchOrFold: false,
-        boostCap: false,
         cameraMode: 1,
         freeFlyUp: 0,
         freeFlyFast: false,

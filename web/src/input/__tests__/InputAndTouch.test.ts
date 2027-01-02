@@ -104,14 +104,13 @@ describe('InputAdapter — Dynamic Robot Actions, Universal Keybinds, Driving Mo
     expect(idle.robotActions).toEqual({});
   });
 
-  it('honors per-profile dynamic action key overrides, custom spinTop rebind, and keyboard superCap -> boostCap', () => {
+  it('honors per-profile dynamic action key overrides and custom spinTop rebind', () => {
     expect(DEFAULT_KEY_BINDINGS.jump).toBe('KeyE');
     expect(DEFAULT_KEY_BINDINGS.spinTop).toBe('ShiftLeft');
 
     const adapter = new InputAdapter({
       keyBindings: {
         spinTop: 'KeyQ',
-        superCap: 'KeyV',
       },
     });
     adapter.setRobotActions('wheel_leg', getBuiltinRobotControllerActions('wheel_leg'), {
@@ -132,26 +131,21 @@ describe('InputAdapter — Dynamic Robot Actions, Universal Keybinds, Driving Mo
     expect(spaceJumpFrame.robotActionTriggers).toEqual(['jump']);
     adapter.injectKeyUp('Space');
 
-    // Custom spinTop rebind (KeyQ) drives CCW spinTop
+    // Custom spinTop rebind (KeyQ) drives CCW spinTop when driving, blocked in Mode 3
     adapter.injectKeyDown('KeyQ', 40);
     const spinFrame = adapter.poll(1 / 60, 48);
     expect(spinFrame.spinTop).toBe(true);
     expect(spinFrame.spinDirection).toBe(1);
-    adapter.injectKeyUp('KeyQ');
-
-    // Keyboard superCap rebind (KeyV) drives boostCap when driving, blocked in Mode 3
-    adapter.injectKeyDown('KeyV', 60);
-    const boostFrame = adapter.poll(1 / 60, 64);
-    expect(boostFrame.boostCap).toBe(true);
 
     adapter.injectKeyDown('Digit3', 70);
     const cam3Frame = adapter.poll(1 / 60, 80);
-    expect(cam3Frame.boostCap).toBe(false);
+    expect(cam3Frame.spinTop).toBe(false);
 
     adapter.injectKeyDown('Digit1', 90);
-    adapter.injectKeyUp('KeyV');
+    adapter.injectKeyUp('KeyQ');
     const releasedFrame = adapter.poll(1 / 60, 96);
-    expect(releasedFrame.boostCap).toBe(false);
+    expect(releasedFrame.spinTop).toBe(false);
+    expect('boostCap' in releasedFrame).toBe(false);
   });
 
   it('restores default universal bindings and dynamic robot action key overrides cleanly', () => {
@@ -448,7 +442,7 @@ describe('InputAdapter — Dynamic Robot Actions, Universal Keybinds, Driving Mo
       expect(frame.moveForward).toBeGreaterThan(0.7);
       expect(frame.firePrimary).toBe(true);
       expect(frame.spinTop).toBe(true);
-      expect(frame.boostCap).toBe(true);
+      expect('boostCap' in frame).toBe(false);
       expect(frame.gimbalYawDeltaRad).toBeGreaterThan(0);
       expect(frame.gimbalPitchDeltaRad).toBeCloseTo(0, 6);
       expect(adapter.getActiveDevice()).toBe('gamepad');

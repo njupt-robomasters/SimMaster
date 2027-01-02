@@ -14,7 +14,6 @@ export interface TouchControlState {
   spinTop: boolean;
   jump: boolean;
   crouchOrFold: boolean;
-  boostCap: boolean;
 }
 
 export interface RobotInputCapabilities {

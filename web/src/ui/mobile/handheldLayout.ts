@@ -65,10 +65,16 @@ export function defaultHandheldPreset(id: HandheldPresetId): HandheldPreset {
 }
 
 export const HANDHELD_MIN_HIT = 44;
+/** Short-edge cutoff matching `PhoneViewport.ts` (`phoneShortEdge = 540`). */
+export const TABLET_STAGE_SHORT_EDGE_PX = 540;
 const SIDE = 8;
 const TOP = 56;
 const GAP = 5;
 const clamp = (n: number, min: number, max: number) => Math.max(min, Math.min(max, n));
+
+export function isTabletStage({ width, height }: StageSize): boolean {
+  return Math.min(width, height) > TABLET_STAGE_SHORT_EDGE_PX;
+}
 
 interface AnchorRect {
   x: number;
@@ -77,18 +83,56 @@ interface AnchorRect {
   height: number;
 }
 
-/** Reserved HUD regions (direct P/O(I)/H/F referee strip + bottom vitals/supercap/buffs). */
-export function reservedHudRegions({ width: w, height: h }: StageSize): HandheldBox[] {
+/** Reserved HUD regions: phone uses direct P/O(I)/H/F strip + bottom vitals; tablet clears desktop scoreboard, HP bar & minimap. */
+export function reservedHudRegions(stage: StageSize): HandheldBox[] {
+  const { width: w, height: h } = stage;
+  if (isTabletStage(stage)) {
+    return [
+      { left: Math.floor(w * 0.16), top: 0, width: Math.ceil(w * 0.68), height: Math.round(h * 0.18) },
+      { left: 0, top: Math.round(h * 0.78), width: Math.round(w * 0.28), height: Math.ceil(h * 0.22) },
+      { left: Math.round(w * 0.76), top: Math.round(h * 0.72), width: Math.ceil(w * 0.24), height: Math.ceil(h * 0.28) },
+    ];
+  }
   return [
     { left: 0, top: 0, width: 202, height: 102 },
     { left: Math.floor(w * 0.33), top: h - 60, width: Math.ceil(w * 0.34), height: 60 },
   ];
 }
 
-/** Anchor to the safe edges, leaving room for the toolbar, direct referee strip and vitals. Units are CSS pixels. */
-function coreAnchors({ width: w, height: h }: StageSize, preset: HandheldPresetId): Record<HandheldCoreControlId, AnchorRect> {
-  const unit = clamp(Math.min(w / 795, (h - TOP) / 326), 0.74, 1.12);
+/** Anchor to safe edges for phone or tablet stages. Units are logical CSS pixels. */
+function coreAnchors(stage: StageSize, preset: HandheldPresetId): Record<HandheldCoreControlId, AnchorRect> {
+  const { width: w, height: h } = stage;
   const three = preset === 'three';
+
+  if (isTabletStage(stage)) {
+    const unit = clamp(Math.min(w / 1024, (h - TOP) / 680), 0.85, 1.2);
+    const round = (x: number, y: number, size: number) => ({ x, y, width: size * unit, height: size * unit });
+    const aimStart = Math.max(220, Math.round(w * 0.24));
+    const aimEnd = Math.min(w - 200, Math.round(w * 0.76));
+    const aimTop = Math.round(h * 0.20);
+    const aimBottom = Math.round(h * 0.70);
+    return {
+      'aim-pad': {
+        x: (aimStart + aimEnd) / 2,
+        y: (aimTop + aimBottom) / 2,
+        width: Math.max(HANDHELD_MIN_HIT, aimEnd - aimStart),
+        height: Math.max(HANDHELD_MIN_HIT, aimBottom - aimTop),
+      },
+      'move-stick': round(108 * unit, Math.round(h * 0.58), 140),
+      'btn-spin': three
+        ? round(54 * unit, Math.round(h * 0.28), 56)
+        : round(54 * unit, Math.round(h * 0.40), 56),
+      'btn-camera': round(w - 44 * unit, TOP + 62 * unit, 52),
+      'btn-fire': {
+        x: w - 102 * unit,
+        y: Math.round(h * 0.58),
+        width: 158 * unit,
+        height: 76 * unit,
+      },
+    };
+  }
+
+  const unit = clamp(Math.min(w / 795, (h - TOP) / 326), 0.74, 1.12);
   const round = (x: number, y: number, size: number) => ({ x, y, width: size * unit, height: size * unit });
   const aimStart = Math.max(212, 218 * unit);
   const aimEnd = w - Math.max(126, 168 * unit);
@@ -111,7 +155,32 @@ function coreAnchors({ width: w, height: h }: StageSize, preset: HandheldPresetI
   };
 }
 
-function actionAnchor(index: number, { width: w, height: h }: StageSize, _preset: HandheldPresetId): AnchorRect {
+function actionAnchor(index: number, stage: StageSize, _preset: HandheldPresetId): AnchorRect {
+  const { width: w, height: h } = stage;
+  if (isTabletStage(stage)) {
+    const unit = clamp(Math.min(w / 1024, (h - TOP) / 680), 0.85, 1.2);
+    const size = 54 * unit;
+    const slots: ReadonlyArray<readonly [number, number]> = [
+      [w - 44 * unit, Math.round(h * 0.44)],
+      [w - 112 * unit, Math.round(h * 0.44)],
+      [w - 44 * unit, Math.round(h * 0.34)],
+      [w - 112 * unit, Math.round(h * 0.34)],
+      [Math.round(w * 0.36), Math.round(h * 0.84)],
+      [Math.round(w * 0.45), Math.round(h * 0.84)],
+      [Math.round(w * 0.54), Math.round(h * 0.84)],
+      [Math.round(w * 0.63), Math.round(h * 0.84)],
+    ];
+    const slot = slots[index];
+    if (slot) return { x: slot[0], y: slot[1], width: size, height: size };
+    const extra = index - slots.length;
+    return {
+      x: w - (44 + (extra % 2) * 68) * unit,
+      y: Math.round(h * 0.25) - Math.floor(extra / 2) * 60 * unit,
+      width: size,
+      height: size,
+    };
+  }
+
   const unit = clamp(Math.min(w / 795, (h - TOP) / 326), 0.74, 1.12);
   const size = 50 * unit;
   const slots: ReadonlyArray<readonly [number, number]> = [
@@ -225,19 +294,25 @@ export function resolveHandheldLayout(
   for (const id of [...orderedIds].sort((a, b) => score(a) - score(b))) {
     const anchor = anchorMap.get(id)!;
     const edit = preset.widgets[id];
+    const visible = edit?.visible ?? true;
     const scale = edit?.scale ?? 1;
     const width = clamp(Math.round(anchor.width * scale), HANDHELD_MIN_HIT, w - 2 * SIDE);
     const height = clamp(Math.round(anchor.height * scale), HANDHELD_MIN_HIT, h - TOP - SIDE);
     const cx = edit?.xPct === undefined ? anchor.x : edit.xPct * w;
     const cy = edit?.yPct === undefined ? anchor.y : edit.yPct * h;
     const wanted = { left: Math.round(cx - width / 2), top: Math.round(cy - height / 2), width, height };
-    const box = id === 'aim-pad' ? placeAim(wanted, stage, occupied) : place(wanted, stage, occupied);
-    occupied.push(box);
+    // Hidden widgets must never occupy collision space or shrink `aim-pad`.
+    const box = !visible
+      ? place(wanted, stage, [])
+      : id === 'aim-pad'
+        ? placeAim(wanted, stage, occupied)
+        : place(wanted, stage, occupied);
+    if (visible) occupied.push(box);
     const action = actionMap.get(id);
     result.set(id, {
       id,
       ...box,
-      visible: edit?.visible ?? true,
+      visible,
       opacity: edit?.opacity ?? 0.9,
       ...(action ? { action } : {}),
     });

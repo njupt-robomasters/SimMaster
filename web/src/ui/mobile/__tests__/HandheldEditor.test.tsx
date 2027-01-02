@@ -10,7 +10,6 @@ import { TouchLayoutEditor } from '../TouchLayoutEditor';
 import {
   activeHandheldPreset, handheldLayoutStore, HandheldLayoutStore, HANDHELD_LAYOUT_KEY,
 } from '../handheldLayoutStore';
-import { TOUCH_LAYOUT_STORAGE_KEY } from '../touchLayoutStorage';
 import { dispatchPointer } from './touchFixtures';
 
 const viewport = { width: 844, height: 390 };
@@ -59,7 +58,6 @@ beforeEach(() => {
   });
   handheldLayoutStore.save(new HandheldLayoutStore(null).getState());
   window.localStorage.removeItem(HANDHELD_LAYOUT_KEY);
-  window.localStorage.setItem(TOUCH_LAYOUT_STORAGE_KEY, 'tablet');
 });
 
 afterEach(() => {
@@ -67,7 +65,6 @@ afterEach(() => {
   host.remove();
   useAppStore.getState().resetStore();
   window.localStorage.removeItem(HANDHELD_LAYOUT_KEY);
-  window.localStorage.removeItem(TOUCH_LAYOUT_STORAGE_KEY);
   vi.unstubAllGlobals();
 });
 
@@ -115,7 +112,6 @@ it('saves a three-finger drag and tuning for core and dynamic action widgets onl
   expect(window.localStorage.getItem(HANDHELD_LAYOUT_KEY)).toBeNull();
   click('[data-action=done]');
   expect(onClose).toHaveBeenCalledTimes(1);
-  expect(window.localStorage.getItem(TOUCH_LAYOUT_STORAGE_KEY)).toBe('tablet');
   const restored = new HandheldLayoutStore().getState();
   expect(activeHandheldPreset(restored)).toMatchObject({
     id: 'three', aimSensitivity: 1.55, stickDeadzone: 0.18,
@@ -150,8 +146,10 @@ it('rolls back interrupted drags and a cancelled editing session without writing
     dispatchPointer(stick, 'pointerdown', { pointerId: 7 });
     dispatchPointer(stick, 'pointermove', { pointerId: 7, clientX: 200 });
   });
-  expect(stick.style.left).not.toBe(before);
+  expect(stick.style.transform).toContain('translate3d(');
+  expect(stick.style.left).toBe(before);
   act(() => dispatchPointer(stick, 'pointercancel', { pointerId: 7 }));
+  expect(stick.style.transform).toBe('');
   expect(stick.style.left).toBe(before);
   act(() => {
     dispatchPointer(stick, 'pointerdown', { pointerId: 8 });

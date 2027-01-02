@@ -14,7 +14,6 @@ export const IDLE_TOUCH_STATE: TouchControlState = {
   spinTop: false,
   jump: false,
   crouchOrFold: false,
-  boostCap: false,
 };
 
 export function isTouchEnvironment(): boolean {
@@ -53,7 +52,6 @@ export function createIdleDirectControlInput(
     jumpJustPressed: false,
     crouchOrFold: false,
     wantFold: false,
-    boostCap: false,
     cameraMode,
     freeFlyUp: 0,
     freeFlyFast: false,

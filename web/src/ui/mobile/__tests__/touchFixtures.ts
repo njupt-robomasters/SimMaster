@@ -1,4 +1,4 @@
-import type { StorageLike } from '../TouchLayoutStore';
+import type { StorageLike } from '../touchLayoutStorage';
 
 export function createMemoryStorage(): StorageLike & { data: Map<string, string> } {
   const data = new Map<string, string>();

@@ -82,17 +82,17 @@ describe('InputAdapter event order', () => {
   });
 
   it('accepts either side for a left modifier and preserves explicit right-only bindings', () => {
-    const adapter = new InputAdapter({ keyBindings: { moveForward: 'ShiftLeft', superCap: 'ShiftLeft' } });
+    const adapter = new InputAdapter({ keyBindings: { moveForward: 'ShiftLeft' } });
     adapter.injectKeyDown('ShiftRight');
-    expect(adapter.poll(1 / 60, 10)).toMatchObject({ moveForward: 1, boostCap: true });
+    expect(adapter.poll(1 / 60, 10)).toMatchObject({ moveForward: 1 });
     adapter.injectKeyUp('ShiftRight');
-    adapter.setKeyBindings({ moveForward: 'ShiftRight', superCap: 'ShiftRight' });
+    adapter.setKeyBindings({ moveForward: 'ShiftRight' });
     adapter.injectKeyDown('ShiftLeft');
-    expect(adapter.poll(1 / 60, 20)).toMatchObject({ moveForward: 0, boostCap: false });
+    expect(adapter.poll(1 / 60, 20)).toMatchObject({ moveForward: 0 });
     expect(adapter.getVt13KeyboardMask()).toBe(1 << 4);
   });
 
-  it('samples movement before gamepad callbacks and reads camera, touch and boost after them', () => {
+  it('samples movement before gamepad callbacks and reads camera and touch after them', () => {
     const pad = {
       connected: true,
       axes: [0, 0, 0, 0],
@@ -115,7 +115,7 @@ describe('InputAdapter event order', () => {
     adapter.injectKeyDown('KeyW');
     adapter.injectKeyDown('ShiftLeft');
     expect(adapter.poll(1 / 60, 10)).toMatchObject({
-      cameraMode: 2, moveForward: 1, spinDirection: 1, boostCap: false, firePrimary: false, mouseDxPx: 0, mouseDyPx: 0,
+      cameraMode: 2, moveForward: 1, spinDirection: 1, firePrimary: false, mouseDxPx: 0, mouseDyPx: 0,
     });
     expect(events).toEqual(['keys 1', 'keys 17', 'settings', 'keys 0', 'camera 2']);
   });
