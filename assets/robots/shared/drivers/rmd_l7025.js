@@ -8,7 +8,7 @@ export function create({ id, ...spec }) {
   checkId(id, 0x6ff)
   let opcode = 0xa1, torque = 0
   return {
-    spec,
+    spec: { ...spec, feedbackMode: 'reply' },
     reset() { torque = 0; opcode = 0xa1 },
     onCanRx(frame) {
       const d = frame.data

@@ -80,6 +80,12 @@ void devices(const fs::path &root) {
     Frames out;
     wheel.advance(1000, out);
     require(out.size() == 1 && out[0].id == 0x203, "Wrong DJI feedback ID");
+    out.clear();
+    // Default DJI feedback is 100 Hz (10000 us period), active-only.
+    wheel.advance(10000, out);
+    require(out.empty(), "Default DJI motor should wait 10 ms between periodic frames");
+    wheel.advance(11000, out);
+    require(out.size() == 1 && out[0].id == 0x203, "Default DJI motor must emit at 100 Hz");
     wheel.sample(0, 0, {.chassis = false});
     wheel.receive(frame);
     wheel.resolve();
@@ -94,6 +100,20 @@ void devices(const fs::path &root) {
     auto reply = cap.feedback(wheel.bus, 0, {24, 1, 20, -2});
     require(reply.id == 0x51 && reply.data[0] == 0x5d && reply.data[1] == 0xc0 && reply.data[6] == 0xf8,
             "Capacitor feedback encoding");
+    // Birdfly supercap is strictly request-response (no periodic broadcast without 0x61).
+    PowerBus powerBus(root, ecu);
+    Supply ports{};
+    Frames capOut;
+    powerBus.prepare(ports, 0, capOut);
+    powerBus.prepare(ports, 10000, capOut);
+    require(capOut.empty(), "Request-response supercap emitted unsolicited feedback");
+    Frame capCmd{"gimbal.can1", 10000, 0x61, false, 8, {1, 0x17, 0x70, 0, 0, 0, 0, 0}};
+    powerBus.receive(capCmd);
+    powerBus.prepare(ports, 11000, capOut);
+    require(capOut.size() == 1 && capOut[0].id == 0x51, "Supercap did not reply to 0x61 command");
+    capOut.clear();
+    powerBus.prepare(ports, 12000, capOut);
+    require(capOut.empty(), "Supercap emitted extra frame without another command");
     binding["params"] = {{"id", 42}};
     bool rejected = false;
     try { Driver invalid(root, binding); } catch (const std::invalid_argument &) { rejected = true; }
@@ -106,6 +126,100 @@ void devices(const fs::path &root) {
         linkage.sample(angles, moved);
         angles[i] -= 1e-7;
         for (int j : {0, 3}) require(std::abs((moved[j]-rows[j])*1e7 - rows[j+1+i]) < 1e-5, "Invalid Jacobian");
+    }
+}
+
+void feedbackPolicies(const fs::path &root) {
+    auto ecu = readJson(root / "local/ecu.json");
+    auto findActuator = [&](const string &name) -> Json {
+        for (const auto &a : ecu.at("actuators")) if (field(a, "name") == name) return a;
+        throw std::runtime_error("Missing actuator " + name);
+    };
+
+    // 1. Tunnel sentry chassis M3508 overridden to 500 Hz (2000 us).
+    {
+        Motor m(root, findActuator("wheel_fl"));
+        m.sample(0, 0, {});
+        Frames out;
+        m.advance(10000, out);
+        require(out.size() == 5 && out[0].id == 0x201, "Expected 500 Hz DJI chassis feedback");
+    }
+
+    // 2. DM motor (dm_j4310) is request-response only and rejects feedbackPeriodUs.
+    {
+        Json dmSpec = findActuator("yaw1");
+        Motor dm(root, dmSpec);
+        dm.sample(0, 0, {});
+        Frames out;
+        dm.advance(5000, out);
+        require(out.empty(), "DM motor emitted unsolicited feedback");
+        Frame enable{dm.bus, 5100, 17, false, 8, {0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xfc}};
+        dm.receive(enable);
+        dm.advance(6000, out);
+        require(out.size() == 1 && out[0].id == 16 && (out[0].data[0] >> 4) == 1, "DM motor did not reply to enable");
+        out.clear();
+        dm.advance(7000, out);
+        require(out.empty(), "DM motor emitted extra frame without command");
+        dmSpec["feedbackPeriodUs"] = 1000;
+        bool rejected = false;
+        try { Motor bad(root, dmSpec); } catch (const std::invalid_argument &) { rejected = true; }
+        require(rejected, "Reply-only DM motor accepted feedbackPeriodUs");
+    }
+
+    // 3. RMD-L-7025 (yaw2) is request-response only and replies 1:1 to 0x94 and 0xA1 even in same tick.
+    {
+        Motor rmd(root, findActuator("yaw2"));
+        rmd.sample(0, 0, {});
+        Frames out;
+        rmd.advance(5000, out);
+        require(out.empty(), "RMD motor emitted unsolicited feedback");
+        Frame q94{rmd.bus, 5100, 0x141, false, 8, {0x94, 0, 0, 0, 0, 0, 0, 0}};
+        Frame qa1{rmd.bus, 5200, 0x141, false, 8, {0xa1, 0, 0, 0, 0x64, 0x00, 0, 0}};
+        rmd.receive(q94);
+        rmd.receive(qa1);
+        rmd.advance(6000, out);
+        require(out.size() == 2 && out[0].id == 0x241 && out[0].data[0] == 0x94 &&
+                out[1].id == 0x241 && out[1].data[0] == 0xa1, "RMD motor did not preserve 1:1 opcode replies");
+    }
+
+    // 4. EL05 (feeder) is request-response only.
+    {
+        Motor el(root, findActuator("feeder"));
+        el.sample(0, 0, {});
+        Frames out;
+        el.advance(5000, out);
+        require(out.empty(), "EL05 motor emitted unsolicited feedback");
+        Frame en{el.bus, 5100, (3u << 24) | (34u << 8) | 18u, true, 8, {}};
+        el.receive(en);
+        el.advance(6000, out);
+        require(out.size() == 1 && out[0].extended && ((out[0].id >> 24) & 0x1f) == 2 && ((out[0].id >> 22) & 3) == 2,
+                "EL05 did not reply to enable command");
+    }
+
+    // 5. VESC default asset pack emits 0 frames; sentry override emits Status 1, 4, 5 at 100 Hz.
+    {
+        Json vescDefault = findActuator("flywheel_left");
+        vescDefault["params"] = {{"id", 33}};
+        Motor silentVesc(root, vescDefault);
+        silentVesc.sample(0, 0, {});
+        Frames out;
+        silentVesc.advance(100000, out);
+        require(out.empty(), "Default VESC must not emit feedback frames");
+
+        Motor activeVesc(root, findActuator("flywheel_left"));
+        activeVesc.sample(0.5, 10.0, {});
+        activeVesc.advance(10000, out, 24.5);
+        require(out.size() == 3, "VESC 1/4/5 @ 100 Hz must emit 3 frames per 10 ms");
+        std::set<uint32_t> statuses;
+        for (const auto &f : out) {
+            require(f.extended && (f.id & 0xff) == 33 && f.size == 8, "Invalid VESC status frame");
+            statuses.insert(f.id >> 8);
+            if ((f.id >> 8) == 27) {
+                int16_t v10 = int16_t((f.data[4] << 8) | f.data[5]);
+                require(v10 == 245, "VESC Status 5 voltage_in mismatch");
+            }
+        }
+        require(statuses == (std::set<uint32_t>{9, 16, 27}), "Expected VESC status 1 (9), 4 (16), and 5 (27)");
     }
 }
 
@@ -131,6 +245,7 @@ int main(int argc, char **argv) try {
     fs::path robots = argv[1];
     drawings();
     devices(robots / "wheel_leg");
+    feedbackPolicies(robots / "tunnel_sentry");
     relay(robots / "tunnel_sentry");
     std::cout << "OK  referee 0x0301, QuickJS motor, birdfly, transmission and relay\n";
     return 0;

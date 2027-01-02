@@ -1,14 +1,18 @@
 import { checkId, int16, put16, tau } from './can.js'
 
-export function dji(id, spec, scale, gimbal = false) {
+export function dji(id, spec, scale, gimbal = false, feedbackHz = 100) {
   if (checkId(id, gimbal ? 7 : 8) === 0) throw new RangeError('DJI IDs start at 1')
+  if (!Number.isFinite(feedbackHz) || feedbackHz <= 0 || feedbackHz > 1000) {
+    throw new RangeError('Invalid DJI feedbackHz')
+  }
+  const motorSpec = { ...spec, feedbackMode: 'periodic', feedbackPeriodUs: Math.round(1e6 / feedbackHz) }
   const feedbackId = (gimbal ? 0x204 : 0x200) + id
   const currentId = gimbal ? (id <= 4 ? 0x1fe : 0x2fe) : (id <= 4 ? 0x200 : 0x1ff)
   const voltageId = id <= 4 ? 0x1ff : 0x2ff
   const index = ((id - 1) % 4) * 2
   let torque = 0
   return {
-    spec,
+    spec: motorSpec,
     reset() { torque = 0 },
     onCanRx(frame, speed) {
       const { data } = frame

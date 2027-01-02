@@ -10,7 +10,7 @@ export function mit({ id, feedbackId, ...spec }, speedRange, torqueRange) {
     kp = kd = demand = 0
   }
   return {
-    spec, reset,
+    spec: { ...spec, feedbackMode: 'reply' }, reset,
     onCanRx(frame) {
       const d = frame.data
       if (frame.extended || frame.id !== id || d.length !== 8) return false

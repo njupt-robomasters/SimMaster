@@ -12,7 +12,9 @@ struct PowerBus::Capacitor {
     Driver driver;
     string bus;
     bool enabled = false;
-    int timeoutMs, period, age = 0;
+    bool replyOnCommand = false;
+    int timeoutMs, period = 0, age = 0;
+    unsigned pendingReplies = 0;
     double full, capacitance, resistance, maxAmps, efficiency, charge;
     double input = 0, output = 0, voltage = 0, current = 0, target = 0, buffer = 60;
     Capacitor(const fs::path &root, const Json &binding) : driver(root, binding) {
@@ -20,9 +22,13 @@ struct PowerBus::Capacitor {
         bus = lower(field(binding,"boardId") + "." + field(binding,"canBus"));
         full = spec.at("fullVoltageV"); capacitance = spec.at("capacitanceF"); resistance = spec.at("resistanceOhm");
         maxAmps = spec.at("maxCurrentA"); efficiency = spec.at("efficiency");
-        timeoutMs = spec.at("timeoutMs"); period = spec.at("feedbackPeriodMs");
+        timeoutMs = spec.at("timeoutMs");
+        const string mode = field(spec, "feedbackMode", string("periodic"));
+        require(mode == "periodic" || mode == "reply", "Invalid capacitor feedbackMode");
+        replyOnCommand = mode == "reply";
+        if (!replyOnCommand) period = spec.at("feedbackPeriodMs");
         require(full > 0 && capacitance > 0 && resistance >= 0 && maxAmps > 0 && efficiency > 0 && efficiency <= 1 &&
-                period > 0 && timeoutMs > 0, "Invalid capacitor parameters");
+                (replyOnCommand || period > 0) && timeoutMs > 0, "Invalid capacitor parameters");
         charge = full*capacitance;
     }
     bool converting() const { return enabled && age <= timeoutMs; }
@@ -70,7 +76,7 @@ void PowerBus::reset() {
     buffer = 60;
     cut = excess = 0;
     intervals = 0;
-    if (cap) { cap->charge = cap->full*cap->capacitance; cap->current = 0; cap->buffer = 60; }
+    if (cap) { cap->charge = cap->full*cap->capacitance; cap->current = 0; cap->buffer = 60; cap->pendingReplies = 0; }
 }
 void PowerBus::prepare(Supply &ports, uint64_t timeUs, Frames &out) {
     if (ports.unlimited()) reset();
@@ -85,8 +91,14 @@ void PowerBus::prepare(Supply &ports, uint64_t timeUs, Frames &out) {
     if (!cap) return;
     if (!connected) {
         cap->enabled = false;
+        cap->pendingReplies = 0;
         cap->target = cap->voltage = cap->input = cap->output = cap->current = 0;
         cap->buffer = buffer;
+    } else if (cap->replyOnCommand) {
+        while (cap->pendingReplies > 0) {
+            out.push_back(cap->frame(timeUs));
+            --cap->pendingReplies;
+        }
     } else if ((timeUs/1000) % cap->period == 0) out.push_back(cap->frame(timeUs));
 }
 void PowerBus::receive(const Frame &frame) {
@@ -96,6 +108,7 @@ void PowerBus::receive(const Frame &frame) {
     cap->enabled = result->first;
     cap->target = result->second;
     cap->age = 0;
+    if (cap->replyOnCommand && cap->pendingReplies < 16) ++cap->pendingReplies;
 }
 void PowerBus::solve(const Tuning &settings, const Supply &ports, std::vector<Motor> &motors) {
     supply = settings.voltage;
