@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MatchStage } from '@/contracts';
 import { RefereeEngine2027 } from '@/sim/referee/RefereeEngine2027';
 import { getExperienceThreshold2027, RefereeBuffKind, RefereeBuffSource } from '@/sim/referee/RuleSet2027';
-import { createUiTestRoot } from '@/ui/__tests__/uiTestRoot';
+import { createUiTestRoot } from '@/test';
 import { BottomLeftStatusPanel } from '../../BottomLeftStatusPanel';
 import { computeModuleStatus11, formatOfficialBuffItems } from '../../hudUtils';
 import { computeDiagnosticModules } from '../../overlays/TildeDiagnosticsModal';
@@ -14,7 +14,6 @@ const base = new RefereeEngine2027('rmuc2027_7v7', () => 0.5).getSnapshot();
 const match = { ...base, stage: MatchStage.InProgress };
 const infantry = match.robots.find((r) => r.robotId === 3)!;
 const heavy = match.robots.find((r) => r.robotId === 1)!;
-beforeEach(() => { vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); });
 afterEach(async () => { await unmount(); vi.unstubAllGlobals(); });
 
 describe('RMUC Table 5-13 assembly and progression', () => {

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, createRef } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { MatchStage, NATIVE_KEY_BINDINGS, type MatchRobotSnapshot, type MatchSnapshot } from '@/contracts';
+import { NATIVE_KEY_BINDINGS, type MatchRobotSnapshot, type MatchSnapshot } from '@/contracts';
 import { isEditableElement } from '@/input/PointerDomEvents';
 import { offlineLogger } from '@/logging';
 import { useAppStore } from '@/store';
@@ -33,57 +33,22 @@ import { SystemPreferencesPage } from '@/ui/settings/SystemPreferencesPage';
 import { useEscapeRouting } from '@/ui/useEscapeRouting';
 import { ArenaMouseInputStrip } from '@/ui/viewport/ArenaMouseInputStrip';
 import { createArenaInputDisplayStore } from '@/ui/viewport/arenaInputDisplay';
-import { click, createUiTestRoot } from './uiTestRoot';
+import { click, createUiTestRoot, makeRobot as baseMakeRobot, makeSnapshot as baseMakeSnapshot } from '@/test';
 
 const { mount, unmount } = createUiTestRoot();
 
-function makeRobot(overrides: Partial<MatchRobotSnapshot> = {}): MatchRobotSnapshot {
-  return {
-    robotId: 3,
-    team: 'red',
-    profileId: 'wheel_leg',
-    hp: 200,
-    maxHp: 200,
-    level: 1,
-    experience: 0,
+const makeRobot = (overrides: Partial<MatchRobotSnapshot> = {}): MatchRobotSnapshot =>
+  baseMakeRobot({
     ammoRemaining: 40,
     ammoReserve: 100,
-    currentHeat: 0,
-    heatLimit: 100,
-    coolingRate: 20,
     chassisPowerWatts: 0,
-    chassisPowerLimitWatts: 60,
-    superCapEnergyRatio: 1,
-    chassisCutSeconds: 0,
-    overpowerRemainingSeconds: 0,
-    respawnRemainingSeconds: 0,
     respawnTotalSeconds: 0,
-    invulnerableSeconds: 0,
-    weaknessRemainingSeconds: 0,
-    fireLockRemainingSeconds: 0,
-    isAlive: true,
-    isOnline: true,
-    isDisabled: false,
-    isHeatLocked: false,
-    isRedCardEjected: false,
-    yellowCards: 0,
-    inSupplyZone: true,
-    damageDealt: 0,
-    kills: 0,
-    rfidMask1: 0,
-    rfidMask2: 0,
-    buffs: [],
     ...overrides,
-  };
-}
+  });
 
-function makeSnapshot(overrides: Partial<MatchSnapshot> = {}): MatchSnapshot {
-  return {
-    sequence: 1,
+const makeSnapshot = (overrides: Partial<MatchSnapshot> = {}): MatchSnapshot =>
+  baseMakeSnapshot({
     resetSequence: 0,
-    arenaId: 'rmuc2027_7v7',
-    stage: MatchStage.InProgress,
-    phaseRemainingSeconds: 300,
     elapsedSeconds: 60,
     redGold: 500,
     blueGold: 500,
@@ -91,26 +56,10 @@ function makeSnapshot(overrides: Partial<MatchSnapshot> = {}): MatchSnapshot {
     blueBaseHp: 5000,
     redOutpostHp: 1500,
     blueOutpostHp: 1500,
-    redScore: 0,
-    blueScore: 0,
-    redControl: 0,
-    blueControl: 0,
-    winnerTeam: 0,
-    winReasonCode: 0,
-    currentRound: 1,
-    totalRounds: 3,
     robots: [makeRobot()],
-    territories: [],
-    rune: {
-      angleRad: 0, direction: 1, redStage: 0, blueStage: 0,
-      redLitMask: 0, blueLitMask: 0, redRemainingSec: 0, blueRemainingSec: 0,
-      isLarge: false, isStopped: false,
-    },
-    customUiGraphics: [],
     muzzleSpeedMps: 25,
     ...overrides,
-  };
-}
+  });
 
 function setInput(input: HTMLInputElement, value: string): void {
   const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
@@ -145,7 +94,6 @@ function stubMobileViewport(width = 390, height = 844) {
 }
 
 beforeEach(() => {
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
   resetDiagnosticWindowOrder();
   useAppStore.getState().resetStore();

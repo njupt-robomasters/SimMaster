@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import '@/test/dom';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -21,7 +22,6 @@ import {
 } from '../rtStartupProgress';
 import { RayTracingStartupOverlay } from '../RayTracingStartupOverlay';
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 function makeRenderStatus(overrides: Partial<RenderStatus> = {}): RenderStatus {
   return {

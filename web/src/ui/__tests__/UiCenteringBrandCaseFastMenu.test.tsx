@@ -21,7 +21,6 @@ import {
   scheduleMenuSubpagePreload,
 } from '@/ui/panels/menuSubpagePreload';
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 function renderWithI18n(el: React.ReactElement, language: SupportedLanguage = 'zh-CN'): string {
   return renderToStaticMarkup(<I18nProvider language={language}>{el}</I18nProvider>);

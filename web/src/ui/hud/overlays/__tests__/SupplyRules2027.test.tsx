@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import '@/test/dom';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -14,7 +15,6 @@ import { DeliveryCountdownBanner } from '../DeliveryCountdownBanner';
 import { SupplyExchangeModals } from '../SupplyExchangeModals';
 import { canRobotUseLocalSupplyZone, deriveSupplyModalsState } from '../supplyModalState';
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const base = new RefereeEngine2027('rmuc2027_7v7', () => 0.4).getSnapshot();
 const running: MatchSnapshot = {
   ...base, stage: MatchStage.InProgress, elapsedSeconds: 120, redGold: 800, blueGold: 520,

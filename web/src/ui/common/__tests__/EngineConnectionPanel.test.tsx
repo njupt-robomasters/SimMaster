@@ -78,7 +78,6 @@ async function openManual() {
 }
 
 beforeEach(() => {
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   localStorage.clear();
   useAppStore.getState().resetStore();
 });

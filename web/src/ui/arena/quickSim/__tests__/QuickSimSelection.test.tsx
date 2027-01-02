@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 import { act } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
 import {
@@ -8,38 +7,26 @@ import {
   readUserPreferences,
   resolveHydratedRobotActionKeyBindings,
 } from '@/app/UserPreferencesStore';
-import { I18nProvider } from '@/i18n';
 import { useAppStore } from '@/store';
+import { createUiTestRoot } from '@/test';
 import { ControlHintStrip } from '@/ui/common/ControlHintStrip';
 import { QuickSimPopover, type QuickSimPopoverProps } from '../../QuickSimPopover';
 
-const loadDictionary = async () => ({});
 const store = useAppStore.getState;
+const { mount, unmount } = createUiTestRoot();
 let host: HTMLDivElement;
-let root: Root;
 
 async function render(props: Partial<QuickSimPopoverProps> = {}) {
-  await act(async () => {
-    root.render(
-      <I18nProvider language="zh-CN" loadDictionary={loadDictionary}>
-        <QuickSimPopover onClose={vi.fn()} {...props} />
-      </I18nProvider>,
-    );
-  });
+  host = await mount(<QuickSimPopover onClose={vi.fn()} {...props} />);
 }
 
 beforeEach(() => {
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   clearUserPreferences();
   store().resetStore();
-  host = document.createElement('div');
-  document.body.appendChild(host);
-  root = createRoot(host);
 });
 
-afterEach(() => {
-  act(() => root.unmount());
-  host.remove();
+afterEach(async () => {
+  await unmount();
   clearUserPreferences();
   store().resetStore();
   vi.restoreAllMocks();
@@ -70,7 +57,7 @@ describe('QuickSim selection and capture', () => {
     expect(press('Escape')).toBe(true);
     expect(host.querySelector('[data-keybind-capturing]')).toBeNull();
     click(forward);
-    act(() => root.render(null));
+    await mount(null, null);
     expect(press('KeyF')).toBe(false);
     expect(syncKeyBindings).toHaveBeenCalledTimes(1);
   });
@@ -164,13 +151,7 @@ describe('QuickSim selection and capture', () => {
 
     // ControlHintStrip reflects active robot's dynamic actions + custom key override
     useAppStore.setState({ selectedProfileId: 'wheel_leg' });
-    await act(async () => {
-      root.render(
-        <I18nProvider language="zh-CN" loadDictionary={loadDictionary}>
-          <ControlHintStrip context="arena" cameraMode={1} isSpectator={false} />
-        </I18nProvider>,
-      );
-    });
+    await mount(<ControlHintStrip context="arena" cameraMode={1} isSpectator={false} />);
     const jumpHint = host.querySelector('[data-hint-chip="action-jump"]');
     expect(jumpHint?.textContent).toContain('Space');
     expect(jumpHint?.textContent).toContain('跳跃');

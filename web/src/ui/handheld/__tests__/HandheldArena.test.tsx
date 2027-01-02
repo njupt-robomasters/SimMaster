@@ -84,7 +84,6 @@ function Arena({ manager = false, phone = true, portrait = false }) {
 }
 
 beforeEach(() => {
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('innerWidth', 844);
   vi.stubGlobal('innerHeight', 390);
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);

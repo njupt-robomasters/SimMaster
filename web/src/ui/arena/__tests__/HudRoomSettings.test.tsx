@@ -201,7 +201,7 @@ describe('P0-2 In-Arena Map Switch — Session, Referee & Fairness Matrix Reset'
   });
 });
 
-describe('WT-45: In-Room Room-Settings Transitions Reset Fairness Defaults Atomically', () => {
+describe('In-Room Room-Settings Transitions Reset Fairness Defaults Atomically', () => {
   it('Solo in-room: resets EVERY fairness rule on arena switches (7V7 -> 3V3 -> 7V7) and on enabling multiplayer', async () => {
     const startSoloSpy = vi.fn(startArenaSelection);
     const updateRulesSpy = vi.fn();
@@ -268,9 +268,9 @@ describe('WT-45: In-Room Room-Settings Transitions Reset Fairness Defaults Atomi
   it('Live Multiplayer Host + Guest: switching arena (7V7 <-> 3V3), toggling allowJoin, and returning to Solo reset BOTH Host store & synced Guest snapshot atomically', async () => {
     const network = createRoomBus();
     const hostIdSvc = new IdentityService({ storage: new MemoryStorage() });
-    const hostId = await hostIdSvc.createIdentity('HostWT45');
+    const hostId = await hostIdSvc.createIdentity('HostFairness');
     const guestIdSvc = new IdentityService({ storage: new MemoryStorage() });
-    await guestIdSvc.createIdentity('GuestWT45');
+    await guestIdSvc.createIdentity('GuestFairness');
 
     const hostMgr = new UnifiedMultiplayerManager({
       identityService: hostIdSvc,
@@ -297,7 +297,7 @@ describe('WT-45: In-Room Room-Settings Transitions Reset Fairness Defaults Atomi
       bindMultiplayerStoreSync(hostMgr, undefined, hostSession);
 
       await hostMgr.hostRoom({
-        roomName: 'WT45 Fairness Defaults Room',
+        roomName: 'Fairness Defaults Room',
         arenaId: 'rmuc2027_7v7',
         venueId: 'shenzhen_bay_sports_center_gymnasium',
         roomCode: '454545',

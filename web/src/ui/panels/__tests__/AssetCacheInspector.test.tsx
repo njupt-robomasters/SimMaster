@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import '@/test/dom';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -8,7 +9,6 @@ import { I18nProvider, type SupportedLanguage } from '@/i18n';
 import { useAppStore } from '@/store';
 import { AssetCacheInspector } from '../AssetCacheInspector';
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 let hostEl: HTMLDivElement | null = null;
 let root: Root | null = null;

@@ -39,7 +39,6 @@ vi.mock('@/app/SimMasterRuntime', () => ({
 
 import { App } from '@/App';
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const { mount, unmount } = createUiTestRoot();
 

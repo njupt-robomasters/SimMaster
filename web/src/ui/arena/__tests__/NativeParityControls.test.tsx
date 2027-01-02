@@ -20,7 +20,6 @@ import { APP_VERSION } from '@/net/ProtoCodec';
 import { clearMarkers } from '@/ui/panels/oscilloscope/markerSelectionStore';
 import { updateDirectParams } from '@/ui/viewport/arenaCommands';
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const { mount, unmount } = createUiTestRoot();
 

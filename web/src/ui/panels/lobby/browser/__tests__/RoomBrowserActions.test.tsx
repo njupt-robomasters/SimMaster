@@ -25,7 +25,6 @@ function edit(input: HTMLInputElement, value: string) {
 }
 
 beforeEach(() => {
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   useAppStore.getState().resetStore();
   useAppStore.setState({ rooms: [room], identity: null });
 });

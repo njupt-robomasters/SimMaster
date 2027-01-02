@@ -38,7 +38,7 @@ import { SoloSetupPanel } from '@/ui/panels/SoloSetupPanel';
 import { UnifiedMultiplayerLobby } from '@/ui/panels/UnifiedMultiplayerLobby';
 import { SystemGeneralAndCacheTab } from '@/ui/settings/SystemGeneralAndCacheTab';
 import { SystemNetworkAndToolsTab } from '@/ui/settings/SystemNetworkAndToolsTab';
-import { click, createUiTestRoot } from './uiTestRoot';
+import { click, createUiTestRoot, makeSnapshot as baseMakeSnapshot, makeTestIdentity } from '@/test';
 
 const { mount, unmount } = createUiTestRoot();
 
@@ -52,11 +52,9 @@ function setInput(input: HTMLInputElement | null, value: string) {
   });
 }
 
-function makeSnapshot(overrides: Partial<MatchSnapshot> = {}): MatchSnapshot {
-  return {
-    sequence: 1,
+const makeSnapshot = (overrides: Partial<MatchSnapshot> = {}): MatchSnapshot =>
+  baseMakeSnapshot({
     resetSequence: 0,
-    arenaId: 'rmuc2027_7v7',
     stage: MatchStage.NotStarted,
     phaseRemainingSeconds: 420,
     elapsedSeconds: 0,
@@ -66,40 +64,19 @@ function makeSnapshot(overrides: Partial<MatchSnapshot> = {}): MatchSnapshot {
     blueBaseHp: 5000,
     redOutpostHp: 1500,
     blueOutpostHp: 1500,
-    redScore: 0,
-    blueScore: 0,
-    redControl: 0,
-    blueControl: 0,
-    winnerTeam: 0,
-    winReasonCode: 0,
     currentRound: 2,
-    totalRounds: 3,
-    robots: [],
-    territories: [],
-    rune: {
-      angleRad: 0, direction: 1, redStage: 0, blueStage: 0,
-      redLitMask: 0, blueLitMask: 0, redRemainingSec: 0, blueRemainingSec: 0,
-      isLarge: false, isStopped: false,
-    },
-    customUiGraphics: [],
     muzzleSpeedMps: 25,
     ...overrides,
-  };
-}
+  });
 
-const SAMPLE_IDENTITY: PlayerIdentityRecord = {
-  version: 1,
-  algorithm: 'Ed25519',
+const SAMPLE_IDENTITY: PlayerIdentityRecord = makeTestIdentity({
   publicPlayerId: '1234-5678-9012',
   displayName: 'PilotOne',
-  publicKeyB64: 'pub',
-  privateKeyB64: 'priv',
   identityCode: 'pem',
   createdAtIso: '2027-01-01T00:00:00.000Z',
-};
+});
 
 beforeEach(() => {
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   localStorage.clear();
   sessionStorage.clear();
   clearMarkers();

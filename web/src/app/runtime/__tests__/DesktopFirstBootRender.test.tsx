@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import '@/test/dom';
 import { createHash } from 'node:crypto';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -36,7 +37,6 @@ import {
 import { SimMasterRuntime } from '../../SimMasterRuntime';
 import { LocalEngineBridge } from '../LocalEngineBridge';
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 function makeWelcomePayload(overrides: Partial<EngineWelcomePayload> = {}): EngineWelcomePayload {
   return {

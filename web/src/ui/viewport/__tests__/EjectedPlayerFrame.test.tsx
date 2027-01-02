@@ -1,10 +1,9 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { createUiTestRoot } from '@/ui/__tests__/uiTestRoot';
+import { afterEach, expect, it, vi } from 'vitest';
+import { createUiTestRoot } from '@/test';
 import { EjectedPlayerFrame } from '../EjectedPlayerFrame';
 
 const { mount, unmount } = createUiTestRoot();
-beforeEach(() => { vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); });
 afterEach(async () => { await unmount(); vi.unstubAllGlobals(); });
 
 it('keeps the last eligible image as telemetry advances and the renderer changes', async () => {

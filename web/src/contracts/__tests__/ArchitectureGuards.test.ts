@@ -47,7 +47,7 @@ function walkFiles(
 }
 
 function isTestFilePath(relPath: string): boolean {
-  return /(^|\/)__tests__\//.test(relPath) || /\.(test|spec)\.[cm]?[jt]sx?$/.test(relPath);
+  return /(^|\/)(?:__tests__|test)\//.test(relPath) || /\.(test|spec)\.[cm]?[jt]sx?$/.test(relPath);
 }
 
 function extractModuleSpecifiers(source: string): string[] {

@@ -15,7 +15,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it('WT-86 WebGL2 async double-buffered PBO readback: uses GPU uFlipY, non-blocking clientWaitSync, zero sync readRenderTargetPixels stall, and cleans up PBO/syncs on resize & dispose', () => {
+it('WebGL2 async double-buffered PBO readback: uses GPU uFlipY, non-blocking clientWaitSync, zero sync readRenderTargetPixels stall, and cleans up PBO/syncs on resize & dispose', () => {
   const w = 160;
   const h = 120;
   const streamer = new IndustrialCameraStreamer();
@@ -167,7 +167,7 @@ it('WT-86 WebGL2 async double-buffered PBO readback: uses GPU uFlipY, non-blocki
   expect(syncs.every((s) => s.deleted)).toBe(true);
 });
 
-it('WT-91 WebGPU 2-slot double-buffered overlapping readback + 4x packed BayerRG8 at 1440x1080', async () => {
+it('WebGPU 2-slot double-buffered overlapping readback + 4x packed BayerRG8 at 1440x1080', async () => {
   // 1. Verify CPU packRgbaToBayerRg8 exact RGGB pattern
   const rgba = new Uint8Array([
     // row 0 (even): R0, G1, R2, G3

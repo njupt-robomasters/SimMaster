@@ -6,7 +6,6 @@ import { TacticalActionBtn } from '../../arenaTheme';
 const { mount, unmount } = createUiTestRoot();
 
 beforeEach(() => {
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
 });
 
 afterEach(async () => {

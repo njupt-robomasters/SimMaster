@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { rosterIcons } from '@/assets/images/rosterIcons';
 import { MatchStage, type MatchRobotSnapshot } from '@/contracts';
+import { makeRobot as baseMakeRobot } from '@/test';
 import type { RosterSlotMeta } from '../hudUtils';
 import { OfficialRobotRosterCardItem, sameRosterDisplay } from '../scoreboard/RobotRosterCardItem';
 
@@ -28,45 +29,13 @@ function makeMeta(robotId: number, slotNumber: number, roleLabel: string): Roste
   };
 }
 
-function makeRobot(overrides: Partial<MatchRobotSnapshot> = {}): MatchRobotSnapshot {
-  return {
-    robotId: 3,
-    team: 'red',
-    profileId: 'wheel_leg',
-    hp: 200,
-    maxHp: 200,
-    level: 1,
-    experience: 0,
+const makeRobot = (overrides: Partial<MatchRobotSnapshot> = {}): MatchRobotSnapshot =>
+  baseMakeRobot({
     ammoRemaining: 120,
-    ammoReserve: 0,
-    currentHeat: 0,
-    heatLimit: 100,
-    coolingRate: 20,
     chassisPowerWatts: 40,
     chassisPowerLimitWatts: 45,
-    superCapEnergyRatio: 1,
-    chassisCutSeconds: 0,
-    overpowerRemainingSeconds: 0,
-    respawnRemainingSeconds: 0,
-    respawnTotalSeconds: 15,
-    invulnerableSeconds: 0,
-    weaknessRemainingSeconds: 0,
-    fireLockRemainingSeconds: 0,
-    isAlive: true,
-    isOnline: true,
-    isDisabled: false,
-    isHeatLocked: false,
-    isRedCardEjected: false,
-    yellowCards: 0,
-    inSupplyZone: true,
-    damageDealt: 0,
-    kills: 0,
-    rfidMask1: 0,
-    rfidMask2: 0,
-    buffs: [],
     ...overrides,
-  };
-}
+  });
 
 function renderCardToDom(props: Partial<React.ComponentProps<typeof OfficialRobotRosterCardItem>> & {
   meta: RosterSlotMeta;

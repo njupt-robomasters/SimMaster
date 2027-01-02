@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import '@/test/dom';
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -134,6 +135,7 @@ describe('bilingual dictionary 0-diff & dead-key hygiene', () => {
         !p.includes(`${path.sep}i18n${path.sep}fallback${path.sep}`) &&
         !p.endsWith('I18n.test.ts') &&
         !p.includes(`${path.sep}__tests__${path.sep}`) &&
+        !p.includes(`${path.sep}test${path.sep}`) &&
         !/\.test\.(ts|tsx)$/.test(p),
     );
     const assetNonI18nFiles = collectFiles(path.join(REPO_ROOT, 'assets')).filter(
@@ -196,7 +198,6 @@ describe('I18nProvider runtime loading and switching', () => {
       return React.createElement('span', { 'data-testid': 'out' }, captured.t('app.RoundsCoins', 100, 150));
     }
 
-    (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     const container = document.createElement('div');
     document.body.appendChild(container);
     const root = createRoot(container);
@@ -261,7 +262,6 @@ describe('I18nProvider runtime loading and switching', () => {
       return React.createElement('span', null, captured.language);
     }
 
-    (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     const container = document.createElement('div');
     document.body.appendChild(container);
     const root = createRoot(container);
@@ -300,7 +300,6 @@ describe('I18nProvider runtime loading and switching', () => {
 
   it('fetches only the active language immediately and defers alternate language prefetch', async () => {
     const requested: SupportedLanguage[] = [];
-    (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     const container = document.createElement('div');
     document.body.appendChild(container);
     const root = createRoot(container);

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import '@/test/dom';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,7 +13,6 @@ import { useAppStore } from '@/store';
 import { QuickSimPopover } from '../QuickSimPopover';
 import * as boardControls from '../McuBoardCard';
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 let root: Root;
 const mode = () => document.querySelector<HTMLButtonElement>('[data-quick-sim-mode="mcu"]');

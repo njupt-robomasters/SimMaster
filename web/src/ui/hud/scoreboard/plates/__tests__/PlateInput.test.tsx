@@ -1,22 +1,27 @@
 // @vitest-environment jsdom
 import { act } from 'react';
-import { createRoot } from 'react-dom/client';
-import { expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
+import { createUiTestRoot } from '@/test';
 import {
   OfficialControlProgressBarSvg,
   OfficialEconomyFortressBarSvg,
   OfficialScoreboardPlateSvg,
 } from '../../ScoreboardPlatesSvg';
 
-it('dispatches editable plate regions in local coordinates and preserves the default menu otherwise', () => {
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-  const host = document.createElement('div');
-  const root = createRoot(host);
+const { mount, unmount } = createUiTestRoot();
+
+afterEach(async () => {
+  await unmount();
+  vi.unstubAllGlobals();
+});
+
+it('dispatches editable plate regions in local coordinates and preserves the default menu otherwise', async () => {
   const edit = vi.fn();
   const bounds = new DOMRect(37, 15, 100, 50);
-  const render = (canEdit: boolean, withCallback = true) => {
+  let host!: HTMLDivElement;
+  const render = async (canEdit: boolean, withCallback = true) => {
     const handler = withCallback ? edit : undefined;
-    act(() => root.render(
+    host = await mount(
       <>
         <OfficialScoreboardPlateSvg
           redScore={1} blueScore={0} clockText="1:00" roundText="1/3"
@@ -32,7 +37,8 @@ it('dispatches editable plate regions in local coordinates and preserves the def
           canEdit={canEdit} onRightClickHalf={handler}
         />
       </>,
-    ));
+      null,
+    );
   };
   const click = (index: number, x: number, expected?: string) => {
     const svg = host.querySelectorAll('svg')[index];
@@ -44,22 +50,17 @@ it('dispatches editable plate regions in local coordinates and preserves the def
     if (expected) expect(edit).toHaveBeenCalledWith(expected, bounds);
     else expect(edit).not.toHaveBeenCalled();
   };
-  try {
-    render(true);
-    click(0, 27, 'red-score');
-    click(0, 28, 'rounds');
-    click(0, 72, 'rounds');
-    click(0, 73, 'blue-score');
-    click(1, 49, 'red-control');
-    click(1, 50, 'blue-control');
-    click(2, 49, 'red-gold');
-    click(2, 50, 'blue-gold');
-    render(false);
-    for (const index of [0, 1, 2]) click(index, 25);
-    render(true, false);
-    for (const index of [0, 1, 2]) click(index, 75);
-  } finally {
-    act(() => root.unmount());
-    vi.unstubAllGlobals();
-  }
+  await render(true);
+  click(0, 27, 'red-score');
+  click(0, 28, 'rounds');
+  click(0, 72, 'rounds');
+  click(0, 73, 'blue-score');
+  click(1, 49, 'red-control');
+  click(1, 50, 'blue-control');
+  click(2, 49, 'red-gold');
+  click(2, 50, 'blue-gold');
+  await render(false);
+  for (const index of [0, 1, 2]) click(index, 25);
+  await render(true, false);
+  for (const index of [0, 1, 2]) click(index, 75);
 });

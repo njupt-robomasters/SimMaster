@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import '@/test/dom';
 import { Blob as NodeBlob } from 'node:buffer';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -15,7 +16,6 @@ import { SoloSetupPanel } from '@/ui/panels/SoloSetupPanel';
 import { MinimapOverlay } from '../MinimapOverlay';
 import { BigMapOverlay } from '../overlays/BigMapOverlay';
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const arena = 'rmuc2027_7v7';
 const mapPath = 'arenas/' + arena + '/minimap.png';

@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 import React, { act } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   DEFAULT_WEB_CAPABILITIES,
@@ -16,9 +15,9 @@ import { LocalEngineClient, type EngineWebSocketLike } from '@/net/LocalEngineCl
 import { APP_VERSION } from '@/net/ProtoCodec';
 import { UnifiedMultiplayerManager } from '@/net/UnifiedMultiplayerManager';
 import { useAppStore } from '@/store';
+import { createUiTestRoot } from '@/test';
 import { UnifiedMultiplayerLobby } from '@/ui/panels/UnifiedMultiplayerLobby';
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const SAMPLE_ROOM: RoomDirectoryEntry = {
   protocolVersion: APP_VERSION,
@@ -29,30 +28,15 @@ const SAMPLE_ROOM: RoomDirectoryEntry = {
   hasPassword: false,
 };
 
-let hostEl: HTMLDivElement | null = null;
-let root: Root | null = null;
+const { mount: mountUi, unmount } = createUiTestRoot();
 
 async function mount(node: React.ReactElement): Promise<HTMLDivElement> {
-  hostEl = document.createElement('div');
-  document.body.appendChild(hostEl);
-  root = createRoot(hostEl);
+  const host = await mountUi(<I18nProvider language="zh-CN">{node}</I18nProvider>, null);
   await act(async () => {
-    root!.render(<I18nProvider language="zh-CN">{node}</I18nProvider>);
     await Promise.resolve();
     await Promise.resolve();
   });
-  return hostEl;
-}
-
-function unmountMounted(): void {
-  if (root) {
-    act(() => root!.unmount());
-    root = null;
-  }
-  if (hostEl) {
-    hostEl.remove();
-    hostEl = null;
-  }
+  return host;
 }
 
 beforeEach(() => {
@@ -62,10 +46,10 @@ beforeEach(() => {
   useAppStore.getState().setRooms([]);
 });
 
-afterEach(() => {
+afterEach(async () => {
   vi.useRealTimers();
   vi.restoreAllMocks();
-  unmountMounted();
+  await unmount();
   useAppStore.getState().resetStore();
 });
 
@@ -175,7 +159,7 @@ describe('Join Match Instant Auto-Discovery', () => {
       act(() => { host.setRoomAccess({ allowJoin: false }); });
       expect(row()).toBeNull();
     } finally {
-      unmountMounted();
+      await unmount();
       await dispose();
     }
   });

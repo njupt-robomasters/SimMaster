@@ -17,7 +17,6 @@ const calls: {
 }[] = [];
 
 beforeEach(() => {
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   useAppStore.getState().resetStore();
   useAppStore.setState({ relays: [first, second] });
   calls.length = 0;

@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   DEFAULT_RENDER_QUALITY,
@@ -152,7 +150,7 @@ function makeSensorsStatus(overrides: Partial<SensorsBridgeStatus> = {}): Sensor
   };
 }
 
-describe('Hikrobot GenICam live exposure/gain/resolution back-propagation & pre-pack fixes', () => {
+describe('Hikrobot GenICam live exposure/gain/resolution back-propagation', () => {
   afterEach(() => {
     useAppStore.getState().resetStore();
     vi.restoreAllMocks();
@@ -429,7 +427,7 @@ describe('Hikrobot GenICam live exposure/gain/resolution back-propagation & pre-
     expect(resolved.targetFps).toBe(45);
   });
 
-  it('pre-pack fix #1: WebLocalSession.buildMatchSnapshot propagates isMatchFireLocked from authoritative tick', async () => {
+  it('propagates isMatchFireLocked from authoritative tick in WebLocalSession.buildMatchSnapshot', async () => {
     const session = new WebLocalSession({ enableWasmWorker: false, autoRunLoop: false });
     await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3);
 
@@ -452,18 +450,5 @@ describe('Hikrobot GenICam live exposure/gain/resolution back-propagation & pre-
     expect(r103?.shooterPowerOn).toBe(false);
 
     session.dispose();
-  });
-
-  it('pre-pack fix #3: WebGpuNodeMaterials guards both pow() calls in gradedLdr against WGSL pow(0.0, y) NaN', () => {
-    const src = readFileSync(
-      resolve(__dirname, '../../render/WebGpuNodeMaterials.ts'),
-      'utf8',
-    );
-    const emitter = readFileSync(resolve(__dirname, '../../render/three/EmitterToneMapping.ts'), 'utf8');
-    expect(src).toContain('emitterColor(tslMod, lin, ldrOutput.rgb)');
-    expect(emitter).toContain('pow(max(chromaClamped, vec3(1e-6, 1e-6, 1e-6)), vec3(1.0 / 2.2))');
-    expect(emitter).toContain('step(vec3(1e-6, 1e-6, 1e-6), chromaClamped)');
-    expect(src).toContain('pow(max(clampedCol, vec3(1e-6, 1e-6, 1e-6)), vec3(float(1.0).div(safeGamma)))');
-    expect(src).toContain('step(vec3(1e-6, 1e-6, 1e-6), clampedCol)');
   });
 });

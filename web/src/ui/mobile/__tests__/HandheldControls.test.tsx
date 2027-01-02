@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import '@/test/dom';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
@@ -31,7 +32,6 @@ let root: Root;
 let input: InputAdapter;
 
 beforeEach(() => {
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   input = new InputAdapter();
   input.setRobotActions('wheel_leg', WHEEL_LEG_ACTIONS);
   host = document.createElement('div');
