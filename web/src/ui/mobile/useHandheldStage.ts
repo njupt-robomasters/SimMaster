@@ -1,9 +1,16 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { RobotControllerActionSpec } from '@/contracts';
 import { resolveHandheldLayout, type HandheldPreset, type StageSize } from './handheldLayout';
 import { useTouchViewport } from './touchViewport';
 
+const EMPTY_ACTIONS: readonly RobotControllerActionSpec[] = [];
+
 /** The element is inset using env(safe-area-inset-*). Its own size excludes the cutout and home indicator. */
-export function useHandheldStage(preset: HandheldPreset, override?: StageSize) {
+export function useHandheldStage(
+  preset: HandheldPreset,
+  override?: StageSize,
+  actions: readonly RobotControllerActionSpec[] = EMPTY_ACTIONS,
+) {
   const ref = useRef<HTMLDivElement>(null);
   const viewport = useTouchViewport(override);
   const [measured, setMeasured] = useState<StageSize>();
@@ -22,6 +29,9 @@ export function useHandheldStage(preset: HandheldPreset, override?: StageSize) {
   }, [override, viewport.width, viewport.height]);
   const size = override ?? measured ?? viewport;
   const { width, height } = size;
-  const widgets = useMemo(() => resolveHandheldLayout(preset, { width, height }), [preset, width, height]);
+  const widgets = useMemo(
+    () => resolveHandheldLayout(preset, { width, height }, actions),
+    [preset, width, height, actions],
+  );
   return { ref, size, widgets };
 }

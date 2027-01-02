@@ -1,12 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
+import { isLandscapeFallback, subscribePhoneViewport } from '@/app/PhoneViewport';
 import { computeHudScale } from '../hudUtils';
 import { playerMaskScale } from '../scoreboard/scoreboardHelpers';
 
 function hudViewport() {
   if (typeof window === 'undefined') return { hudScale: 1, maskScale: 1 };
+  const fallback = isLandscapeFallback();
+  const width = fallback ? window.innerHeight : window.innerWidth;
+  const height = fallback ? window.innerWidth : window.innerHeight;
   return {
-    hudScale: computeHudScale(window.innerWidth, window.innerHeight),
-    maskScale: playerMaskScale(window.innerWidth),
+    hudScale: computeHudScale(width, height),
+    maskScale: playerMaskScale(width),
   };
 }
 
@@ -15,7 +19,11 @@ export function useHudViewport() {
   useEffect(() => {
     const update = () => setViewport(hudViewport());
     window.addEventListener('resize', update);
-    return () => window.removeEventListener('resize', update);
+    const unsubPhone = subscribePhoneViewport(update);
+    return () => {
+      window.removeEventListener('resize', update);
+      unsubPhone();
+    };
   }, []);
   return viewport;
 }

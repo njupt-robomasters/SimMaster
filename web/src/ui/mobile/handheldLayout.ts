@@ -1,12 +1,32 @@
+import type { RobotControllerActionSpec } from '@/contracts';
 import { AIM_SENSITIVITY_DEFAULT, STICK_DEADZONE_DEFAULT } from './touchGeometry';
 
 export const HANDHELD_CONTROLS = [
-  'aim-pad', 'move-stick', 'btn-fire', 'btn-fire-left', 'btn-spin', 'btn-cap',
-  'btn-jump', 'btn-fold', 'btn-stance', 'btn-camera', 'btn-autoaim', 'btn-rune',
+  'aim-pad', 'move-stick', 'btn-fire', 'btn-spin', 'btn-camera',
 ] as const;
 
-export type HandheldControlId = typeof HANDHELD_CONTROLS[number];
+export type HandheldCoreControlId = typeof HANDHELD_CONTROLS[number];
+export type HandheldActionControlId = `action:${string}`;
+export type HandheldControlId = HandheldCoreControlId | HandheldActionControlId;
 export type HandheldPresetId = 'two' | 'three';
+
+export const ACTION_CONTROL_PREFIX = 'action:';
+const CORE_CONTROL_SET = new Set<string>(HANDHELD_CONTROLS);
+const ACTION_CONTROL_ID_RE = /^action:[A-Za-z][A-Za-z0-9_-]{0,47}$/;
+
+export function toHandheldActionId(actionId: string): HandheldActionControlId {
+  return `${ACTION_CONTROL_PREFIX}${actionId}`;
+}
+
+export function parseHandheldActionId(id: string): string | null {
+  return id.startsWith(ACTION_CONTROL_PREFIX) && id.length > ACTION_CONTROL_PREFIX.length
+    ? id.slice(ACTION_CONTROL_PREFIX.length)
+    : null;
+}
+
+export function isValidHandheldControlId(id: string): id is HandheldControlId {
+  return CORE_CONTROL_SET.has(id) || ACTION_CONTROL_ID_RE.test(id);
+}
 
 export interface HandheldAdjustment {
   xPct?: number;
@@ -37,6 +57,7 @@ export interface HandheldWidget extends HandheldBox {
   id: HandheldControlId;
   opacity: number;
   visible: boolean;
+  action?: RobotControllerActionSpec;
 }
 
 export function defaultHandheldPreset(id: HandheldPresetId): HandheldPreset {
@@ -49,27 +70,68 @@ const TOP = 56;
 const GAP = 5;
 const clamp = (n: number, min: number, max: number) => Math.max(min, Math.min(max, n));
 
-/** Anchor to the safe edges, leaving room for the toolbar, actions and vitals. Units are CSS pixels. */
-function anchors({ width: w, height: h }: StageSize, preset: HandheldPresetId) {
+interface AnchorRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** Reserved HUD regions (direct P/O(I)/H/F referee strip + bottom vitals/supercap/buffs). */
+export function reservedHudRegions({ width: w, height: h }: StageSize): HandheldBox[] {
+  return [
+    { left: 0, top: 0, width: 202, height: 102 },
+    { left: Math.floor(w * 0.33), top: h - 60, width: Math.ceil(w * 0.34), height: 60 },
+  ];
+}
+
+/** Anchor to the safe edges, leaving room for the toolbar, direct referee strip and vitals. Units are CSS pixels. */
+function coreAnchors({ width: w, height: h }: StageSize, preset: HandheldPresetId): Record<HandheldCoreControlId, AnchorRect> {
   const unit = clamp(Math.min(w / 795, (h - TOP) / 326), 0.74, 1.12);
   const three = preset === 'three';
   const round = (x: number, y: number, size: number) => ({ x, y, width: size * unit, height: size * unit });
-  const aimStart = w * (three ? 0.40 : 0.43);
-  const aimEnd = w - (three ? 192 : 211) * unit;
-  const aimBottom = h - 50;
+  const aimStart = Math.max(212, 218 * unit);
+  const aimEnd = w - Math.max(126, 168 * unit);
+  const aimBottom = h - 66;
   return {
-    'aim-pad': { x: (aimStart + aimEnd) / 2, y: (64 + aimBottom) / 2, width: aimEnd - aimStart, height: aimBottom - 64 },
-    'move-stick': round(97 * unit, h - 92 * unit, 140),
-    'btn-fire-left': three ? round(123 * unit, TOP + 46 * unit, 82) : round(53 * unit, h - 218 * unit, 66),
-    'btn-spin': round((three ? 67 : 139) * unit, h - 215 * unit, 57),
-    'btn-cap': round(209 * unit, h - 71 * unit, 56),
-    'btn-stance': round(211 * unit, h - 149 * unit, 54),
-    'btn-rune': round(219 * unit, TOP + 39 * unit, 56),
-    'btn-camera': round(w - 43 * unit, TOP + 36 * unit, 51),
-    'btn-jump': round(w - 46 * unit, h - 175 * unit, 59),
-    'btn-fold': round(w - 119 * unit, h - 175 * unit, 56),
-    'btn-autoaim': round(w - (three ? 151 : 173) * unit, h - 60 * unit, 56),
-    'btn-fire': three ? round(w - 66 * unit, h - 80 * unit, 80) : round(w - 84 * unit, h - 86 * unit, 86),
+    'aim-pad': {
+      x: (aimStart + aimEnd) / 2,
+      y: (62 + aimBottom) / 2,
+      width: Math.max(HANDHELD_MIN_HIT, aimEnd - aimStart),
+      height: Math.max(HANDHELD_MIN_HIT, aimBottom - 62),
+    },
+    'move-stick': round(84 * unit, h - 80 * unit, 132),
+    'btn-spin': three
+      ? round(42 * unit, TOP + 74 * unit, 52)
+      : round(42 * unit, h - 186 * unit, 52),
+    'btn-camera': round(w - 36 * unit, TOP + 30 * unit, 48),
+    'btn-fire': three
+      ? { x: w - 82 * unit, y: h - 52 * unit, width: 144 * unit, height: 70 * unit }
+      : { x: w - 84 * unit, y: h - 48 * unit, width: 148 * unit, height: 72 * unit },
+  };
+}
+
+function actionAnchor(index: number, { width: w, height: h }: StageSize, _preset: HandheldPresetId): AnchorRect {
+  const unit = clamp(Math.min(w / 795, (h - TOP) / 326), 0.74, 1.12);
+  const size = 50 * unit;
+  const slots: ReadonlyArray<readonly [number, number]> = [
+    [w - 36 * unit, h - 134 * unit],
+    [w - 98 * unit, h - 134 * unit],
+    [w - 36 * unit, h - 194 * unit],
+    [w - 98 * unit, h - 194 * unit],
+    [176 * unit, h - 56 * unit],
+    [176 * unit, h - 118 * unit],
+    [106 * unit, h - 186 * unit],
+    [w - 98 * unit, TOP + 30 * unit],
+  ];
+  const slot = slots[index];
+  if (slot) return { x: slot[0], y: slot[1], width: size, height: size };
+  const extra = index - slots.length;
+  return {
+    x: w - (36 + (extra % 2) * 62) * unit,
+    y: h - (248 + Math.floor(extra / 2) * 56) * unit,
+    width: size,
+    height: size,
   };
 }
 
@@ -132,21 +194,36 @@ function placeAim(wanted: HandheldBox, stage: StageSize, occupied: HandheldBox[]
   return { width, height, left: cx - width / 2, top: cy - height / 2 };
 }
 
-export function resolveHandheldLayout(preset: HandheldPreset, stage: StageSize): HandheldWidget[] {
+export function resolveHandheldLayout(
+  preset: HandheldPreset,
+  stage: StageSize,
+  robotActions: readonly RobotControllerActionSpec[] = [],
+): HandheldWidget[] {
   const { width: w, height: h } = stage;
-  const defaults = anchors(stage, preset.id);
-  const occupied: HandheldBox[] = [
-    { left: 0, top: 0, width: 58, height: 102 },
-    { left: Math.floor(w * 0.35), top: h - 42, width: Math.ceil(w * 0.30), height: 42 },
-  ];
+  const defaults = coreAnchors(stage, preset.id);
+  const anchorMap = new Map<HandheldControlId, AnchorRect>(
+    HANDHELD_CONTROLS.map((id) => [id, defaults[id]]),
+  );
+  const actionMap = new Map<HandheldControlId, RobotControllerActionSpec>();
+  const orderedIds: HandheldControlId[] = [...HANDHELD_CONTROLS];
+  for (let i = 0; i < robotActions.length; i++) {
+    const action = robotActions[i];
+    const id = toHandheldActionId(action.id);
+    if (anchorMap.has(id)) continue;
+    anchorMap.set(id, actionAnchor(i, stage, preset.id));
+    actionMap.set(id, action);
+    orderedIds.push(id);
+  }
+
+  const occupied: HandheldBox[] = reservedHudRegions(stage);
   const score = (id: HandheldControlId) => {
     const adjustment = preset.widgets[id];
     if (id === 'aim-pad') return 2;
     return adjustment?.xPct !== undefined || adjustment?.yPct !== undefined || adjustment?.scale !== undefined ? 1 : 0;
   };
   const result = new Map<HandheldControlId, HandheldWidget>();
-  for (const id of [...HANDHELD_CONTROLS].sort((a, b) => score(a) - score(b))) {
-    const anchor = defaults[id];
+  for (const id of [...orderedIds].sort((a, b) => score(a) - score(b))) {
+    const anchor = anchorMap.get(id)!;
     const edit = preset.widgets[id];
     const scale = edit?.scale ?? 1;
     const width = clamp(Math.round(anchor.width * scale), HANDHELD_MIN_HIT, w - 2 * SIDE);
@@ -156,8 +233,15 @@ export function resolveHandheldLayout(preset: HandheldPreset, stage: StageSize):
     const wanted = { left: Math.round(cx - width / 2), top: Math.round(cy - height / 2), width, height };
     const box = id === 'aim-pad' ? placeAim(wanted, stage, occupied) : place(wanted, stage, occupied);
     occupied.push(box);
-    result.set(id, { id, ...box, visible: edit?.visible ?? true, opacity: edit?.opacity ?? 0.9 });
+    const action = actionMap.get(id);
+    result.set(id, {
+      id,
+      ...box,
+      visible: edit?.visible ?? true,
+      opacity: edit?.opacity ?? 0.9,
+      ...(action ? { action } : {}),
+    });
   }
   // Paint the aiming surface first. The editor and live controls share identical hit boxes.
-  return HANDHELD_CONTROLS.map((id) => result.get(id)!);
+  return orderedIds.map((id) => result.get(id)!);
 }

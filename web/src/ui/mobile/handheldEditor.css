@@ -84,9 +84,13 @@
   background: #43c3ff12;
 }
 
-.htc-editor .htc-fire .htc-caption {
+.htc-editor .htc-fire:not(.htc-fire-pod) .htc-caption {
   position: absolute;
   top: calc(100% + 3px);
+}
+
+.htc-editor .htc-fire-pod > [data-fire-zone] {
+  pointer-events: none;
 }
 
 .htc-tuning {

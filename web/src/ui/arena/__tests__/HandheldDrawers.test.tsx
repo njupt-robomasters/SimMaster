@@ -256,30 +256,47 @@ describe('phone drawer interaction', () => {
     expect(updateLobbyRules).toHaveBeenCalledOnce();
   });
 
-  it('opens the touch editor only after handing back the arena and supports audio and tab changes', async () => {
-    const before = store().audioConfig.enabled;
-    const onClose = vi.fn(() => expect(store().openOverlays.touchEditor).toBe(false));
-    await mount(drawer('system', { onClose }), 'en-US');
-    expect(find('[data-handheld-drawer="system"]')).toBeTruthy();
-    expect(find('[data-handheld-fullscreen]')).toBeNull();
+  it('opens the touch editor and supports safe self-right inside the Robot drawer', async () => {
+    const sendAction = vi.fn();
+    const match = new RefereeEngine2027(store().arenaId).getSnapshot();
+    useAppStore.setState({
+      selectedTeam: 'red',
+      selectedRobotId: 3,
+      lobbyRules: { ...store().lobbyRules, allowRobotUpright: true },
+      matchSnapshot: {
+        ...match,
+        stage: MatchStage.InProgress,
+        robots: match.robots.map((r) => ({ ...r, isOnline: true, isAlive: true, hasParticipated: true })),
+      },
+    });
+    const onClose = vi.fn();
+    await mount(drawer('robot', { onClose, onRobotAction: sendAction }), 'en-US');
+    expect(find('[data-handheld-drawer="robot"]')).toBeTruthy();
     expect(find('[data-handheld-touch-editor]')?.getAttribute('aria-label')).toBe('Touch layout');
-    await click(find('[data-top-chrome-audio-btn]'));
-    expect(store().audioConfig.enabled).toBe(!before);
-    await click(find('[data-system-tab="identity"]'));
-    expect(store().systemPreferencesTab).toBe('identity');
+
+    // Upright requires confirmation and disables immediately when rule is revoked
+    await click(find('[data-handheld-upright]'));
+    expect(sendAction).not.toHaveBeenCalled();
+    act(() => store().patchLobbyRules({ allowRobotUpright: false }));
+    expect(find('[data-handheld-confirm="R"]')).toBeNull();
+    expect(find('[data-handheld-upright]')?.hasAttribute('disabled')).toBe(true);
+    act(() => store().patchLobbyRules({ allowRobotUpright: true }));
+    await click(find('[data-handheld-upright]'));
+    await click(find('[data-handheld-confirm="R"]'));
+    expect(sendAction).toHaveBeenCalledExactlyOnceWith('upright-robot');
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    // Touch editor closes drawer before opening overlay
+    const closeForEditor = vi.fn(() => expect(store().openOverlays.touchEditor).toBe(false));
+    await mount(drawer('robot', { onClose: closeForEditor }), 'en-US');
     await click(find('[data-handheld-touch-editor]'));
-    expect(onClose).toHaveBeenCalledOnce();
+    expect(closeForEditor).toHaveBeenCalledOnce();
     expect(store().openOverlays.touchEditor).toBe(true);
   });
 
   it('retains host handover and last-member room closure confirmations when returning to the menu', async () => {
     const confirm = vi.fn();
     const cancel = vi.fn();
-    await mount(drawer('system'));
-    await click(find('[data-handheld-exit]'));
-    expect(close).toHaveBeenCalledOnce();
-    expect(store().openOverlays.settings).toBe(true);
-    expect(store().settingsOverlayMode).toBe('esc-confirm');
     await mount(<ArenaEscConfirmModal isHost onConfirm={confirm} onCancel={cancel} />);
     expect(find('[data-arena-esc-message]')?.textContent).toContain('移交');
     await click(find('[data-arena-esc-cancel]'));
@@ -304,11 +321,11 @@ describe('phone drawer interaction', () => {
 });
 
 describe('phone entry points', () => {
-  it('routes fullscreen through the platform adapter and follows the browser state', async () => {
+  it('routes fullscreen through the platform adapter when system preferences runs in arena drawer mode', async () => {
     const toggle = vi.spyOn(platform, 'togglePlatformFullscreen').mockImplementation(() => {});
     Object.defineProperty(document, 'fullscreenEnabled', { value: true, configurable: true });
     try {
-      await mount(drawer('system'));
+      await mount(<SystemPreferencesPage arenaDrawer onClose={close} />);
       const button = find('[data-handheld-fullscreen]');
       expect(button?.getAttribute('aria-label')).toBe('进入全屏');
       await click(button);
@@ -338,7 +355,7 @@ describe('phone entry points', () => {
     expect(store().screen).toBe('solo-setup');
     await mount(<SoloSetupPanel />);
     const setup = find('[data-handheld-menu="start"]')!;
-    expect(setup.querySelector('[data-solo-spectator-hint]')?.textContent).toContain('操作');
+    expect(setup.querySelector('[data-solo-spectator-hint]')?.textContent).toContain('点 P');
     const arenas = Array.from(setup.querySelectorAll('[data-menu-grid] > :first-child button'));
     expect(arenas).toHaveLength(4);
     await click(arenas.find(card => card.textContent?.includes('3V3')) ?? null);

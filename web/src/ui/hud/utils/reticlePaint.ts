@@ -1,3 +1,4 @@
+import { isLandscapeFallback } from '@/app/PhoneViewport';
 import { computeVirtualViewportTransform, HUD_VIRTUAL_HEIGHT, HUD_VIRTUAL_WIDTH } from '../hudUtils';
 
 export interface ReticlePaintState {
@@ -24,8 +25,9 @@ export function beginReticlePaint(
 ) {
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   const cached = previous?.canvas === canvas && previous.dpr === dpr ? previous : null;
-  const cssW = cached?.cssW ?? (canvas.clientWidth || window.innerWidth);
-  const cssH = cached?.cssH ?? (canvas.clientHeight || window.innerHeight);
+  const fallback = isLandscapeFallback();
+  const cssW = cached?.cssW ?? (canvas.clientWidth || (fallback ? window.innerHeight : window.innerWidth));
+  const cssH = cached?.cssH ?? (canvas.clientHeight || (fallback ? window.innerWidth : window.innerHeight));
   const targetW = Math.max(1, Math.round(cssW * dpr));
   const targetH = Math.max(1, Math.round(cssH * dpr));
   const resized = canvas.width !== targetW || canvas.height !== targetH;

@@ -4,9 +4,10 @@ import { isHeavyId } from '@/sim/launcherSettings';
 import { useI18n } from '@/i18n';
 import { useAppStore } from '@/store';
 import { HandheldToolbar } from '@/ui/handheld/HandheldToolbar';
-import { HandheldActions, HandheldReferee } from '@/ui/handheld/HandheldPanels';
+import { HandheldExitConfirm, HandheldReferee } from '@/ui/handheld/HandheldPanels';
 import { HandheldScoreSheet } from '@/ui/handheld/HandheldScoreSheet';
 import type { HandheldNavigation } from '@/ui/handheld/useHandheldNavigation';
+import { useLiveAutoAimFovPreview } from './reticle/useLiveAutoAimFovPreview';
 import type { ArenaHudRootProps } from './hudTypes';
 import { resolveHudPenalty, resolveHudSeat } from './arena/arenaHudState';
 import { useHudViewport, useMinimapCollapse } from './arena/useHudLayout';
@@ -120,6 +121,7 @@ export function ArenaHudRoot({
 }: ExtendedArenaHudRootProps) {
   const { t, language } = useI18n();
   const { hudScale, maskScale } = useHudViewport();
+  const liveFovPreview = useLiveAutoAimFovPreview();
   const hideInlineArenaToasts = useAppStore(
     (s) => s.openOverlays.settings || s.openOverlays.identityModal,
   );
@@ -163,7 +165,9 @@ export function ArenaHudRoot({
   );
   return (
     <div
-      className={`pointer-events-none fixed inset-0 select-none overflow-hidden text-slate-100 ${handheld ? 'z-30' : 'z-20'}`}
+      className={`pointer-events-none fixed inset-0 select-none overflow-hidden text-slate-100 ${
+        handheld && liveFovPreview !== null ? 'z-[75]' : handheld ? 'z-30' : 'z-20'
+      }`}
       data-arena-hud-root
       data-handheld-hud={Boolean(handheld) || undefined}
       style={competitionBlocked && showRightDock ? { '--player-mask-scale': maskScale } as CSSProperties : undefined}
@@ -209,12 +213,18 @@ export function ArenaHudRoot({
       )}
 
       {handheld?.visible && !handheld.page && (
-        <HandheldToolbar navigation={handheld} snapshot={snapshot} viewerTeam={mapTeam}
-          robot={activePlayerRobot?.team === mapTeam ? activePlayerRobot : undefined} showBothTeams={showBothTeams} />
+        <HandheldToolbar
+          navigation={handheld}
+          snapshot={snapshot}
+          viewerTeam={mapTeam}
+          robot={activePlayerRobot?.team === mapTeam ? activePlayerRobot : undefined}
+          showBothTeams={showBothTeams}
+          onOpenPlayerSettings={onOpenPlayerSettings}
+          onSupplyModalChange={setSupplyModal}
+        />
       )}
-      {handheld?.page === 'actions' && (
-        <HandheldActions key={handheld.actions.join()} navigation={handheld} onPlayerAction={onPlayerAction}
-          onOpenPlayerSettings={onOpenPlayerSettings} onSupplyModalChange={setSupplyModal} />
+      {handheld?.page === 'exit' && (
+        <HandheldExitConfirm onClose={handheld.close} onReturnToLobby={onReturnToLobby} />
       )}
       {handheld?.page === 'referee' && canManageRoom && (
         <HandheldReferee onClose={handheld.close}>{rightDockSlot}</HandheldReferee>
@@ -365,6 +375,8 @@ export function ArenaHudRoot({
         <PowerRuneAndSupplyOverlays
           key={handheld && mask === 'respawn' && (!handheld.visible || handheld.page) ? 'covered' : 'arena'}
           handheld={Boolean(handheld)}
+          runePanelOpen={handheld?.page === 'rune'}
+          onCloseRunePanel={handheld?.close}
           snapshot={snapshot}
           robot={activePlayerRobot}
           viewerTeam={mapTeam}

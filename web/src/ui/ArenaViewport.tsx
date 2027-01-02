@@ -241,8 +241,8 @@ export function ArenaViewport({ blockingSplash = false, assetProgressVisible = f
           {phone && isDrawer(phone.page) && (
             <Suspense fallback={null}>
               <HandheldDrawer panel={phone.page} onClose={phone.close} competitionBlocked={competitionBlocked}
-                onOpenPlayerSettings={panels.openPlayerSettings} onDirectParamsChange={updateDirectParams}
-                onToggleAimbotPreview={handleToggleAimbotPreview} />
+                onOpenPlayerSettings={panels.openPlayerSettings} onRobotAction={handlePlayerAction}
+                onDirectParamsChange={updateDirectParams} onToggleAimbotPreview={handleToggleAimbotPreview} />
             </Suspense>
           )}
 

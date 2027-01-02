@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { isLandscapeFallback, subscribePhoneViewport } from '@/app/PhoneViewport';
 import type { TouchLayoutPreset } from '@/contracts';
 import {
   ALL_MOBILE_CONTROL_IDS,
@@ -29,9 +30,12 @@ interface ViewportSize {
 
 function readViewport(): ViewportSize {
   if (typeof window === 'undefined') return { width: 844, height: 390 };
+  const fallback = isLandscapeFallback();
+  const rawW = fallback ? window.innerHeight : window.innerWidth;
+  const rawH = fallback ? window.innerWidth : window.innerHeight;
   return {
-    width: Math.max(320, window.innerWidth || 844),
-    height: Math.max(240, window.innerHeight || 390),
+    width: Math.max(320, rawW || 844),
+    height: Math.max(240, rawH || 390),
   };
 }
 
@@ -46,7 +50,11 @@ export function useTouchViewport(override?: ViewportSize): ViewportSize {
     const onResize = () => setSize(readViewport());
     onResize();
     window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
+    const unsubPhone = subscribePhoneViewport(onResize);
+    return () => {
+      window.removeEventListener('resize', onResize);
+      unsubPhone();
+    };
   }, [override?.width, override?.height]);
   return override ?? size;
 }

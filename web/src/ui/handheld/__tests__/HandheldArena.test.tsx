@@ -5,7 +5,7 @@ import {
   MatchStage, MinimapVisibilityMode as Mode, type MatchRobotSnapshot, type MatchSnapshot,
 } from '@/contracts';
 import { RefereeEngine2027 } from '@/sim/referee/RefereeEngine2027';
-import { REMOTE_AMMO_AMOUNT } from '@/sim/referee/RuleSet2027';
+import { RefereeBuffKind, REMOTE_AMMO_AMOUNT } from '@/sim/referee/RuleSet2027';
 import { useAppStore } from '@/store';
 import { click, createUiTestRoot } from '@/ui/__tests__/uiTestRoot';
 import { HudConsole } from '@/ui/arena/HudConsole';
@@ -21,8 +21,11 @@ const send = vi.fn();
 const referee = vi.fn();
 const follow = vi.fn();
 const ping = vi.fn();
+const selectPracticeRune = vi.fn();
+const returnToLobby = vi.fn();
 const find = (selector: string) => document.querySelector<HTMLElement>(selector);
 const open = (page: string) => click(find(`[data-handheld-open="${page}"]`));
+const refBtn = (key: string) => find(`[data-handheld-ref-btn="${key}"]`) as HTMLButtonElement | null;
 const action = (key: string) => click(find(`[data-handheld-action="${key}"]`));
 const confirm = (key: string) => click(find(`[data-handheld-confirm="${key}"]`));
 const close = () => click(find('[data-handheld-close]'));
@@ -46,24 +49,33 @@ function Arena({ manager = false, phone = true, portrait = false }) {
   const snapshot = useAppStore(s => s.matchSnapshot)!;
   const id = useAppStore(s => s.selectedRobotId);
   const team = useAppStore(s => s.selectedTeam);
-  const rules = useAppStore(s => s.lobbyRules);
+  const lobbyRules = useAppStore(s => s.lobbyRules);
   const player = derivePlayerView(snapshot, true, team, id);
   const panels = useArenaPanels(snapshot, player, portrait, phone);
   const navigation = useHandheldNavigation(
-    phone, panels.overlayOpen || panels.supplyModal !== 'none', snapshot, player, rules, manager,
+    phone, panels.overlayOpen || panels.supplyModal !== 'none', snapshot, player, lobbyRules, manager,
   );
   return (
     <ArenaHudRoot
       handheld={navigation} snapshot={snapshot} viewerTeam={team} localRobotId={player.isSpectator ? null : id}
       cameraMode={1} isSpectator={player.isSpectator} isMultiplayer canManageRoom={manager}
       renderStats={state().renderStats} perf={state().perfStats}
-      showEnemyInfo={rules.showEnemyInfo} minimapVisibility={rules.minimapVisibility}
+      showEnemyInfo={lobbyRules.showEnemyInfo} minimapVisibility={lobbyRules.minimapVisibility}
       minimapRobots={[
         { robotId: 3, team: 'red', x: 4, y: 1, yawRad: 0, isAlive: true },
         { robotId: 103, team: 'blue', x: -4, y: -1, yawRad: 1, isAlive: true },
       ]}
+      largeRuneDetails={{
+        rings: [8, 9, 0, 0, 0, 0, 0, 0, 0, 0],
+        groups: 1,
+        minimumRing: 1,
+        opportunities: 1,
+        activatedCount: 0,
+        blanking: false,
+      }}
       pendingDelivery={pendingDeliveryFor(player.localMatchRobot)}
       onMinimapPing={ping} onAttachRobot={follow} onPlayerAction={send}
+      onSelectPracticeRune={selectPracticeRune} onReturnToLobby={returnToLobby}
       activeSupplyModal={panels.supplyModal} onSupplyModalChange={panels.setSupplyModal}
       onOpenPlayerSettings={panels.openPlayerSettings}
       rightDockSlot={manager ? <HudConsole onRefereeCommand={referee} refereeOnly={player.competitionBlocked} /> : null}
@@ -81,7 +93,12 @@ beforeEach(() => {
     screen: 'arena', selectedTeam: 'red', selectedRobotId: 3, arenaId: initial.arenaId,
     lobbyRules: { ...state().lobbyRules, allowRobotUpright: true, showEnemyInfo: false, minimapVisibility: Mode.TeamOnly },
     matchSnapshot: {
-      ...initial, stage: MatchStage.InProgress, redGold: 800, blueGold: 520, elapsedSeconds: 120,
+      ...initial,
+      stage: MatchStage.InProgress,
+      redGold: 800,
+      blueGold: 520,
+      elapsedSeconds: 120,
+      rune: { ...initial.rune, redOpportunities: 1, blueOpportunities: 1 },
       robots: initial.robots.map(robot => ({
         ...robot, isOnline: true, hasParticipated: true, inSupplyZone: true, outOfCombatSeconds: 0,
       })),
@@ -97,27 +114,83 @@ afterEach(async () => {
   state().resetStore();
 });
 
-describe('Handheld match controls', () => {
-  it('mounts the phone HUD instead of desktop docks and discards rotation and paused-overlay pages', async () => {
+describe('Handheld top bar, vitals and match controls', () => {
+  it('mounts direct P/O/H/F referee buttons, top-left Menu confirm and top-right Mute without System or Actions drawers', async () => {
     await mount(<Arena />);
     expect(find('[data-handheld-vitals]')).not.toBeNull();
     expect(find('[data-official-minimap-dock], [data-right-edge-collapse-tab], [data-official-scoreboard]')).toBeNull();
-    await open('actions');
-    expect(actions()).toEqual(['O', 'H', 'P', 'R']);
+    expect(find('[data-handheld-open="system"]')).toBeNull();
+    expect(find('[data-handheld-open="actions"]')).toBeNull();
+
+    // Direct referee strip shows P, O, H, F all enabled for 7V7 Infantry
+    expect(actions()).toEqual(['P', 'O', 'H', 'F']);
+    for (const key of ['P', 'O', 'H', 'F']) {
+      expect(refBtn(key)?.disabled, key).toBe(false);
+    }
+
+    // Top-right Mute toggle works directly with neutral cool-grey icon state
+    const muteBefore = state().audioConfig.enabled;
+    await click(find('[data-handheld-mute]'));
+    expect(state().audioConfig.enabled).toBe(!muteBefore);
+    expect(find('[data-handheld-mute]')?.getAttribute('aria-pressed')).toBe(String(muteBefore));
+
+    // Top-left Return to Main Menu requires anti-misclick confirmation
+    await click(find('[data-handheld-exit]'));
+    expect(find('[data-arena-esc-modal]')).not.toBeNull();
+    expect(returnToLobby).not.toHaveBeenCalled();
+    await click(find('[data-arena-esc-cancel]'));
+    expect(find('[data-arena-esc-modal]')).toBeNull();
+    expect(returnToLobby).not.toHaveBeenCalled();
+
+    await click(find('[data-handheld-exit]'));
+    await click(find('[data-arena-esc-confirm]'));
+    expect(returnToLobby).toHaveBeenCalledOnce();
+
+    // Portrait rotation discards open arena chrome
     await mount(<Arena portrait />);
     expect(find('[data-handheld-arena], [data-handheld-sheet]')).toBeNull();
     await mount(<Arena />);
     expect(find('[data-handheld-arena]')).not.toBeNull();
-    await open('actions');
+
+    // Direct P opens PlayerSettings overlay
     await action('P');
     expect(state().openOverlays.playerSettings).toBe(true);
-    expect(find('[data-handheld-arena], [data-handheld-sheet]')).toBeNull();
+    expect(find('[data-handheld-arena]')).toBeNull();
     act(() => state().closeOverlay('playerSettings'));
     expect(find('[data-handheld-arena]')).not.toBeNull();
+
     await mount(<Arena phone={false} />);
     expect(find('[data-official-scoreboard]')).not.toBeNull();
     expect(find('[data-official-minimap-dock]')).not.toBeNull();
     expect(find('[data-handheld-arena]')).toBeNull();
+  });
+
+  it('renders red/blue team-colored HP bar, supercapacitor bar, and active buff strip in RobotVitals', async () => {
+    snap({}, {
+      hp: 150,
+      maxHp: 200,
+      superCapEnergyRatio: 0.65,
+      chassisPowerLimitWatts: 80,
+      buffs: [
+        { kind: RefereeBuffKind.Defense, value: 0.25, remainingSeconds: 12, totalSeconds: 20 },
+        { kind: RefereeBuffKind.Attack, value: 1.5, remainingSeconds: 10, totalSeconds: 15 },
+      ],
+    });
+    await mount(<Arena />);
+    const hpBar = find('[data-handheld-hp-bar]')!;
+    expect(hpBar.style.background).toBe('rgb(230, 74, 80)');
+    expect(parseFloat(find('[data-handheld-supercap-fill]')!.style.width)).toBeCloseTo(65, 1);
+    expect(find('[data-handheld-buff-strip]')).not.toBeNull();
+    expect(find('[data-handheld-buff="defense"]')).not.toBeNull();
+    expect(find('[data-handheld-buff="attack"]')).not.toBeNull();
+
+    // Unlimited power hides supercapacitor bar
+    snap({}, { chassisPowerLimitWatts: 65535 });
+    expect(find('[data-handheld-supercap-bar]')).toBeNull();
+
+    // Blue team uses blue faction HP color
+    act(() => useAppStore.setState({ selectedTeam: 'blue', selectedRobotId: 103 }));
+    expect(find('[data-handheld-hp-bar]')?.style.background).toBe('rgb(58, 167, 255)');
   });
 
   it.each([[844, 390, 3], [915, 412, 2.625], [667, 375, 2]])(
@@ -154,7 +227,7 @@ describe('Handheld match controls', () => {
     },
   );
 
-  it('separates scoreboard privacy from map access and lets only a spectator follow a valid target', async () => {
+  it('separates scoreboard privacy from map access, grays ineligible buttons for spectators, and lets spectators follow', async () => {
     await mount(<Arena />);
     expect(find('[data-handheld-team="blue"]')?.textContent).toContain('—');
     await open('score');
@@ -164,9 +237,10 @@ describe('Handheld match controls', () => {
     rules({ minimapVisibility: Mode.Off });
     act(() => useAppStore.setState({ selectedTeam: 'spectator', selectedRobotId: 0 }));
     expect(find('[data-handheld-vitals], [data-handheld-open="robot"]')).toBeNull();
-    await open('actions');
-    expect(actions()).toEqual(['P']);
-    await close();
+    expect(refBtn('P')?.disabled).toBe(false);
+    expect(refBtn('O')?.disabled).toBe(true);
+    expect(refBtn('H')?.disabled).toBe(true);
+    expect(refBtn('F')?.disabled).toBe(true);
     await open('map');
     expect(find('[data-bigmap-robot="103"]')).not.toBeNull();
     await close();
@@ -191,51 +265,88 @@ describe('Handheld match controls', () => {
     expect(find('[data-hud-console]')).toBeNull();
   });
 
-  it.each(['yellow', 'red'])('blocks telemetry on a %s card while keeping the room and admin reachable', async mask => {
+  it.each(['yellow', 'red'])('blocks telemetry on a %s card while keeping menu, room and admin reachable', async mask => {
     await mount(<Arena manager />);
     await open('map');
     snap({}, mask === 'red' ? { isRedCardEjected: true, isAlive: false, hp: 0 }
       : { screenBlockSeconds: 5, yellowCards: 1, penaltyOffenderId: 3 });
     expect(find(`[data-penalty-screen="${mask}"]`)).not.toBeNull();
+    expect(find('[data-handheld-exit]')).not.toBeNull();
     expect(find('[data-handheld-open="room"]')).not.toBeNull();
     expect(find('[data-handheld-open="referee"]')).not.toBeNull();
-    expect(find('[data-handheld-map], [data-handheld-vitals], [data-handheld-open="score"], [data-handheld-open="actions"]')).toBeNull();
+    expect(find('[data-handheld-map], [data-handheld-vitals], [data-handheld-open="score"], [data-handheld-referee-strip]')).toBeNull();
     expect(find('[data-handheld-open="map"], [data-handheld-open="robot"], [data-respawn-screen]')).toBeNull();
   });
 });
 
-describe('Guarded player actions', () => {
-  it('requires a second tap before righting a robot and invalidates it when permission changes', async () => {
+describe('Direct referee buttons, supply quotes, and mobile Power Rune (F) panel', () => {
+  it.each([[3, 'O', 20, 70, false], [1, 'I', 2, 7, true]] as const)(
+    'uses the real local quote, ammo label and F eligibility for seat %d',
+    async (id, key, step, amount, fDisabled) => {
+      useAppStore.setState({ selectedRobotId: id });
+      await mount(<Arena />);
+      expect(actions()).toEqual(['P', key, 'H', 'F']);
+      expect(refBtn(key)?.disabled).toBe(false);
+      expect(refBtn('F')?.disabled).toBe(fDisabled);
+      await action(key);
+      await click(find(`[data-ammo-step="${step}"]`));
+      await click(find('[data-handheld-quote]'));
+      expect(send).not.toHaveBeenCalled();
+      await confirm('supply');
+      expect(send).toHaveBeenCalledExactlyOnceWith('buy-ammo', amount);
+      expect(find('[data-handheld-drawer]')).toBeNull();
+    },
+  );
+
+  it('opens mobile fullscreen Power Rune (F) panel with practice switcher, 1s hold trigger, and large rune score table', async () => {
+    let now = 0;
+    let nextId = 0;
+    const frames = new Map<number, FrameRequestCallback>();
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      frames.set(++nextId, cb);
+      return nextId;
+    });
+    vi.spyOn(window, 'cancelAnimationFrame').mockImplementation((id) => { frames.delete(id); });
+    const advance = (to: number) => {
+      now = to;
+      const list = Array.from(frames.values());
+      frames.clear();
+      act(() => { list.forEach((cb) => cb(now)); });
+    };
+
+    snap({
+      stage: MatchStage.NotStarted,
+      rune: { ...state().matchSnapshot!.rune, isLarge: true, redLarge: true, redStage: 0, redOpportunities: 1 },
+    });
     await mount(<Arena />);
-    await open('actions');
-    await action('R');
+    expect(refBtn('F')?.disabled).toBe(false);
+    await action('F');
+    expect(find('[data-handheld-drawer="rune"]')).not.toBeNull();
+    expect(find('[data-large-rune-table]')).not.toBeNull();
+
+    // Practice small/large toggle works inside mobile F panel
+    const toggleButtons = document.querySelectorAll<HTMLButtonElement>('[data-rune-practice-toggle] button');
+    expect(toggleButtons).toHaveLength(2);
+    await click(toggleButtons[0]);
+    expect(selectPracticeRune).toHaveBeenCalledWith(false);
+    await click(toggleButtons[1]);
+    expect(selectPracticeRune).toHaveBeenCalledWith(true);
+
+    // 1.0s press-and-hold triggers Power Rune and closes panel back to arena
+    const holdBtn = find('[data-handheld-rune-hold]') as HTMLButtonElement;
+    expect(holdBtn.disabled).toBe(false);
+    act(() => { holdBtn.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0 })); });
+    advance(500);
+    expect(find('[data-rune-hold-ring]')).not.toBeNull();
     expect(send).not.toHaveBeenCalled();
-    rules({ allowRobotUpright: false });
-    expect(find('[data-handheld-confirm="R"], [data-handheld-action="R"]')).toBeNull();
-    rules({ allowRobotUpright: true });
-    await action('R');
-    await confirm('R');
-    expect(send).toHaveBeenCalledExactlyOnceWith('upright-robot');
-    expect(find('[data-handheld-sheet]')).toBeNull();
+    advance(1050);
+    expect(send).toHaveBeenCalledExactlyOnceWith('trigger-power-rune');
+    expect(find('[data-handheld-drawer="rune"]')).toBeNull();
   });
 
-  it.each([[3, 'O', 20, 70], [1, 'I', 2, 7]] as const)('uses the real local quote and ammo type for seat %d', async (id, key, step, amount) => {
-    useAppStore.setState({ selectedRobotId: id });
+  it('rechecks available gold and seat before a confirmed order can be sent and disables O/H/F for sentry', async () => {
     await mount(<Arena />);
-    await open('actions');
-    expect(actions()).toEqual([key, 'H', 'P', 'R']);
-    await action(key);
-    await click(find(`[data-ammo-step="${step}"]`));
-    await click(find('[data-handheld-quote]'));
-    expect(send).not.toHaveBeenCalled();
-    await confirm('supply');
-    expect(send).toHaveBeenCalledExactlyOnceWith('buy-ammo', amount);
-    expect(find('[data-handheld-drawer]')).toBeNull();
-  });
-
-  it('rechecks available gold and seat before a confirmed order can be sent', async () => {
-    await mount(<Arena />);
-    await open('actions');
     await action('O');
     await click(find('[data-handheld-quote]'));
     snap({ redGold: 0 });
@@ -243,15 +354,16 @@ describe('Guarded player actions', () => {
     expect(find('[data-handheld-quote]')?.hasAttribute('disabled')).toBe(true);
     act(() => useAppStore.setState({ selectedRobotId: 7 }));
     expect(find('[data-handheld-drawer]')).toBeNull();
-    await open('actions');
-    expect(actions()).toEqual(['P', 'R']);
+    expect(refBtn('P')?.disabled).toBe(false);
+    expect(refBtn('O')?.disabled).toBe(true);
+    expect(refBtn('H')?.disabled).toBe(true);
+    expect(refBtn('F')?.disabled).toBe(true);
     expect(send).not.toHaveBeenCalled();
   });
 
   it('rejects remote orders in combat, then sends the live healing quote after confirmation', async () => {
     snap({}, { outOfCombatSeconds: 3 });
     await mount(<Arena />, 'en-US');
-    await open('actions');
     await action('H');
     expect(find('[data-remote-card="hp"]')?.textContent).toContain('In combat');
     expect(find('[data-remote-card="hp"]')?.hasAttribute('disabled')).toBe(true);
@@ -268,7 +380,6 @@ describe('Guarded player actions', () => {
     const transit = find('[data-remote-delivery-banner]');
     expect(transit?.textContent).toContain('+120 HP');
     expect(transit?.textContent).toContain(`+${REMOTE_AMMO_AMOUNT} rds`);
-    await open('actions');
     await action('H');
     expect(find('[data-remote-delivery-banner]')).toBeNull();
     expect(find('[data-remote-card="hp"]')?.hasAttribute('disabled')).toBe(true);
@@ -282,16 +393,16 @@ describe('Guarded player actions', () => {
     expect(send).toHaveBeenCalledExactlyOnceWith('remote-ammo', REMOTE_AMMO_AMOUNT);
   });
 
-  it('cancels the action page during countdown, even when paused, and a quote on leaving phone mode', async () => {
+  it('disables direct referee buttons during countdown, even when paused, and drops a quote on leaving phone mode', async () => {
     await mount(<Arena />);
-    await open('actions');
-    await action('R');
+    await action('F');
+    expect(find('[data-handheld-drawer="rune"]')).not.toBeNull();
     snap({ stage: MatchStage.Countdown5s });
-    expect(find('[data-handheld-confirm], [data-handheld-open="actions"], [data-handheld-open="robot"]')).toBeNull();
+    expect(find('[data-handheld-drawer="rune"], [data-handheld-open="robot"]')).toBeNull();
+    for (const key of ['P', 'O', 'H', 'F']) expect(refBtn(key)?.disabled, key).toBe(true);
     snap({ stage: MatchStage.Paused, pausedFromStage: MatchStage.Countdown5s });
-    expect(find('[data-handheld-open="actions"], [data-handheld-open="robot"]')).toBeNull();
+    for (const key of ['P', 'O', 'H', 'F']) expect(refBtn(key)?.disabled, key).toBe(true);
     snap({ stage: MatchStage.InProgress });
-    await open('actions');
     await action('O');
     await click(find('[data-handheld-quote]'));
     await mount(<Arena phone={false} />);
@@ -302,7 +413,6 @@ describe('Guarded player actions', () => {
 
   it('drops a pending purchase or buyback when another screen takes over', async () => {
     await mount(<Arena />);
-    await open('actions');
     await action('O');
     await click(find('[data-handheld-quote]'));
     expect(find('[data-handheld-confirm="supply"]')).not.toBeNull();
@@ -327,7 +437,7 @@ describe('Guarded player actions', () => {
     snap({}, { hp: 0, isAlive: false, respawnRemainingSeconds: 8, respawnTotalSeconds: 10,
       canBuyRespawn: true, canConfirmRespawn: false, buyRespawnCost: 120 });
     await mount(<Arena />);
-    expect(find('[data-handheld-open="actions"]')).toBeNull();
+    expect(find('[data-handheld-referee-strip]')).toBeNull();
     await action('F1');
     expect(send).not.toHaveBeenCalled();
     snap({}, { buyRespawnCost: 130 });

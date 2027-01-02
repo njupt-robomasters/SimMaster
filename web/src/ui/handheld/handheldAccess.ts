@@ -1,15 +1,21 @@
 import { MinimapVisibilityMode, type LobbyRules, type MatchSnapshot } from '@/contracts';
-import { canOpenExchange, canSendPlayerAction } from '@/app/runtime/PlayerEligibility';
+import { canOpenExchange, canUseOperatorRune } from '@/app/runtime/PlayerEligibility';
 import { isHeavyId } from '@/sim/launcherSettings';
 import type { HandheldPanel } from '@/ui/arena/HandheldDrawers';
 import { resolveMapVisibility } from '@/ui/hud/utils/minimapMath';
 import type { PlayerView } from '@/ui/viewport/playerView';
 
-export type HandheldPage = HandheldPanel | 'score' | 'map' | 'referee' | 'actions';
-export type HandheldAction = 'O' | 'I' | 'H' | 'P' | 'R';
+export type HandheldPage = HandheldPanel | 'score' | 'map' | 'referee' | 'rune' | 'exit';
+
+export interface HandheldRefereeButtons {
+  P: boolean;
+  ammo: { enabled: boolean; label: 'O' | 'I' };
+  H: boolean;
+  F: boolean;
+}
 
 export function isDrawer(page: HandheldPage | null): page is HandheldPanel {
-  return page === 'room' || page === 'graphics' || page === 'system' || page === 'robot';
+  return page === 'room' || page === 'graphics' || page === 'robot';
 }
 
 type ArenaRules = Pick<LobbyRules, 'minimapVisibility' | 'allowRobotUpright'>;
@@ -22,22 +28,24 @@ export function handheldAccess(
   const robot = localMatchRobot?.team === selectedTeam ? localMatchRobot : undefined;
   const mapTeam = isSpectator ? 'spectator' : selectedTeam;
   const interactive = !competitionBlocked && !countdownLocked;
-  const actions: HandheldAction[] = [];
-  if (interactive) {
-    if (robot && canOpenExchange(snapshot, robot, 'ammo')) {
-      actions.push(isHeavyId(robot.robotId) ? 'I' : 'O');
-    }
-    if (canOpenExchange(snapshot, robot, 'hp')) actions.push('H');
-    actions.push('P');
-    if (rules.allowRobotUpright && canSendPlayerAction(snapshot, robot, 'upright-robot')) actions.push('R');
-  }
+  const refereeButtons: HandheldRefereeButtons = {
+    P: interactive,
+    ammo: {
+      label: robot && isHeavyId(robot.robotId) ? 'I' : 'O',
+      enabled: interactive && Boolean(robot && canOpenExchange(snapshot, robot, 'ammo')),
+    },
+    H: interactive && canOpenExchange(snapshot, robot, 'hp'),
+    F: interactive && Boolean(robot && canUseOperatorRune(snapshot, robot)),
+  };
   const pages: Record<HandheldPage, boolean> = {
-    room: true, graphics: true, system: true,
+    exit: true,
+    room: true,
+    graphics: true,
     referee: canManageRoom,
     robot: interactive && !isSpectator,
     score: !competitionBlocked,
     map: !competitionBlocked && resolveMapVisibility(mapTeam, rules.minimapVisibility) !== MinimapVisibilityMode.Off,
-    actions: actions.length > 0,
+    rune: refereeButtons.F,
   };
-  return { pages, actions };
+  return { pages, refereeButtons };
 }

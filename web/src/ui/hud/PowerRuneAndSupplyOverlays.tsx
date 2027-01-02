@@ -5,6 +5,7 @@ import type {
   PlayerActionKind,
   TeamSide,
 } from '@/contracts';
+import { HandheldPowerRune } from '@/ui/handheld/HandheldPowerRune';
 import type {
   LargeRuneScoreState,
   PendingDeliveryState,
@@ -16,6 +17,9 @@ import { SupplyExchangeModals } from './overlays/SupplyExchangeModals';
 
 export interface PowerRuneAndSupplyOverlaysProps {
   handheld?: boolean;
+  /** Opens the fullscreen mobile Power Rune (`F`) panel when `handheld` is true. */
+  runePanelOpen?: boolean;
+  onCloseRunePanel?: () => void;
   snapshot: MatchSnapshot;
   robot: MatchRobotSnapshot | undefined;
   viewerTeam: TeamSide;
@@ -39,6 +43,8 @@ export interface PowerRuneAndSupplyOverlaysProps {
 
 export function PowerRuneAndSupplyOverlays({
   handheld = false,
+  runePanelOpen = false,
+  onCloseRunePanel,
   snapshot,
   robot,
   viewerTeam,
@@ -56,17 +62,31 @@ export function PowerRuneAndSupplyOverlays({
   const blocked = viewerTeam !== 'spectator' && playerScreenMask(snapshot.stage, robot) !== null;
   return (
     <>
-      {!handheld && !blocked && <PowerRuneHudCluster
-        snapshot={snapshot}
-        robot={robot}
-        viewerTeam={viewerTeam}
-        externalHoldProgress={externalHoldProgress}
-        inputBlocked={activeModal !== 'none'}
-        largeRuneDetails={largeRuneDetails}
-        onTrigger={() => onPlayerAction?.('trigger-power-rune')}
-        onSelectPracticeRune={onSelectPracticeRune}
-        hudScale={hudScale}
-      />}
+      {!blocked && (!handheld ? (
+        <PowerRuneHudCluster
+          snapshot={snapshot}
+          robot={robot}
+          viewerTeam={viewerTeam}
+          externalHoldProgress={externalHoldProgress}
+          inputBlocked={activeModal !== 'none'}
+          largeRuneDetails={largeRuneDetails}
+          onTrigger={() => onPlayerAction?.('trigger-power-rune')}
+          onSelectPracticeRune={onSelectPracticeRune}
+          hudScale={hudScale}
+        />
+      ) : runePanelOpen ? (
+        <HandheldPowerRune
+          snapshot={snapshot}
+          robot={robot}
+          viewerTeam={viewerTeam}
+          externalHoldProgress={externalHoldProgress}
+          inputBlocked={activeModal !== 'none'}
+          largeRuneDetails={largeRuneDetails}
+          onTrigger={() => onPlayerAction?.('trigger-power-rune')}
+          onSelectPracticeRune={onSelectPracticeRune}
+          onClose={() => onCloseRunePanel?.()}
+        />
+      ) : null)}
 
       {!blocked && robot?.team === viewerTeam && renderDeliveryBanner && pendingDelivery && pendingDelivery.remainingSeconds > 0 && (
         <DeliveryCountdownBanner delivery={pendingDelivery} hudScale={hudScale} />
