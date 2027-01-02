@@ -65,7 +65,7 @@ export function connectionSummary(peer: {
 }
 
 function isLanAddress(address: string): boolean {
-  return /^(?:10\.|172\.(?:1[6-9]|2\d|3[01])\.|192\.168\.|169\.254\.|fe[89ab][\da-f]:|f[cd][\da-f]{2}:)|\.local\.?$/i.test(address);
+  return /^(?:127\.|::1$|10\.|172\.(?:1[6-9]|2\d|3[01])\.|192\.168\.|169\.254\.|fe[89ab][\da-f]:|f[cd][\da-f]{2}:)|\.local\.?$/i.test(address);
 }
 
 export function candidatePath(local?: CandidateStats, remote?: CandidateStats): PeerLink['path'] {

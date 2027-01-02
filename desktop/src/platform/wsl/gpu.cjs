@@ -222,8 +222,15 @@ function detectWslGpu({
   let wslAdapter;
   let wslIgnoredAdapter;
   if (userChoice) {
-    if (adapters.some(a => a.description.toLowerCase().includes(userChoice.toLowerCase()))) {
-      wslAdapter = userChoice;
+    const matches = adapters.filter(a =>
+      a.description.toLowerCase().includes(userChoice.toLowerCase()),
+    );
+    if (matches.length > 0) {
+      // Normalize substring overrides to the matched adapter's canonical description.
+      const bestMatch = matches.reduce((prev, curr) =>
+        ((Number(curr.dedicatedMemoryBytes) || 0) > (Number(prev.dedicatedMemoryBytes) || 0) ? curr : prev),
+      );
+      wslAdapter = bestMatch.description.trim();
     } else {
       wslIgnoredAdapter = userChoice;
     }
@@ -231,7 +238,7 @@ function detectWslGpu({
   if (!wslAdapter) {
     const discrete = adapters.filter(a => a.integrated === false);
     const integrated = adapters.filter(a => a.integrated === true);
-    if (discrete.length > 0 && integrated.length > 0) {
+    if (discrete.length > 0 && (integrated.length > 0 || discrete.length > 1)) {
       const best = discrete.reduce((prev, curr) =>
         ((Number(curr.dedicatedMemoryBytes) || 0) > (Number(prev.dedicatedMemoryBytes) || 0) ? curr : prev),
       );

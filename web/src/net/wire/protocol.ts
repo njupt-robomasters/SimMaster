@@ -11,8 +11,6 @@ export const MAX_ENVELOPE_BYTES = 2 * 1024 * 1024;
 export const MAX_PACKED_ROBOTS = 64;
 /** Upper bound on articulated joint floats per robot frame. */
 export const MAX_JOINT_ANGLES = 128;
-/** Upper bound on ore entries in a single `WorldFrame` / `ClientFrame`. */
-export const MAX_ORES_PER_FRAME = 256;
 
 export class ProtoCodecError extends Error {
   constructor(message: string) {

@@ -43,8 +43,8 @@ describe('Ch2 launch admission and match boundaries', () => {
     const relays = bus.sentWire.slice(first).filter(m => m.ch === 2 && m.from === host.uid);
     expect(relays.map(m => m.to)).toEqual([observers[0].uid, observers[0].uid]);
     expect(relays.every(m => m.to !== pilot.uid && m.bytes.length <= 1100)).toBe(true);
-    expect(decodeEnvelope(relays[0].bytes).fireShot).toMatchObject(fireShot);
-    expect(decodeEnvelope(relays[1].bytes).hitReport).toMatchObject(hitReport);
+    expect({ mapId: 0, resetSequence: 0, ammoType: AmmoType.AMMO_17MM, ...decodeEnvelope(relays[0].bytes).fireShot }).toMatchObject(fireShot);
+    expect({ mapId: 0, resetSequence: 0, ammoType: AmmoType.AMMO_17MM, ...decodeEnvelope(relays[1].bytes).hitReport }).toMatchObject(hitReport);
   });
 
   it('never settles a queued report if its launch is denied or its caliber is inconsistent', async () => {

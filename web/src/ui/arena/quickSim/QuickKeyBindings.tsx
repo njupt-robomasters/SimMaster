@@ -37,7 +37,6 @@ const KEYBIND_ACTION_KEYS: Record<keyof NativeKeyBindingsConfig, string> = {
   legLow: 'keyBindings.LegLow',
   legMiddle: 'keyBindings.LegMiddle',
   legHigh: 'keyBindings.LegHigh',
-  superCap: 'globalTopChrome.SuperCap',
   powerRuneInteract: 'keyBindings.PowerRune',
   quickBuyAmmo: 'keyBindings.QuickBuyAmmo',
   quickBuyHp: 'keyBindings.QuickBuyHp',

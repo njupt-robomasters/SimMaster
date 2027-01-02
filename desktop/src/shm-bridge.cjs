@@ -5,7 +5,6 @@ const {
   SHM_MAGIC,
   SHM_VERSION,
   SHM_FORMAT_BGRA8,
-  SHM_FORMAT_RGBA8,
   SHM_HEADER_BYTES,
   MAX_SLOT_BYTES,
   HEADER_OFFSETS,
@@ -14,11 +13,16 @@ const {
   writeSharedFrameHeader,
   validateSharedFrameHeader,
   convertBgraToRgba,
-  readLatestFrameFromMemory,
   packRows,
   slotStillValid,
   selectFrameSeq,
 } = require('./shm-frame.cjs');
+const {
+  memoryBarrierAcquire,
+  loadKoffiSafe,
+  getWin32ShmBindings,
+  getPosixShmBindings,
+} = require('./shm-ffi.cjs');
 
 const FILE_MAP_READ = 0x0004;
 const POSIX_O_RDONLY = 0;
@@ -35,14 +39,6 @@ function normalizePosixShmName(name) {
   return `/${leaf}`;
 }
 
-function loadKoffiSafe() {
-  try {
-    return require('koffi');
-  } catch {
-    return null;
-  }
-}
-
 /**
  * Cross-platform native shared memory framebuffer reader for render.
  * Uses `koffi` FFI to map Windows named file mappings (`OpenFileMappingW` / `MapViewOfFile`)
@@ -50,10 +46,14 @@ function loadKoffiSafe() {
  */
 class NativeSharedFramebufferReader {
   constructor(deps = {}) {
+    this._customKoffi = deps.koffi || null;
     this._koffi = deps.koffi || null;
     this._win32 = deps.win32 || null;
     this._posix = deps.posix || null;
     this._fstatSync = typeof deps.fstatSync === 'function' ? deps.fstatSync : fs.fstatSync;
+    this._memoryBarrier = typeof deps.memoryBarrier === 'function'
+      ? deps.memoryBarrier
+      : memoryBarrierAcquire;
 
     this._handle = null;
     this._ptr = null;
@@ -93,42 +93,22 @@ class NativeSharedFramebufferReader {
 
     if (this.platform === 'win32') {
       if (!this._win32) {
-        const kernel32 = this._koffi.load('kernel32.dll');
-        this._win32 = {
-          OpenFileMappingW: kernel32.func(
-            'void* __stdcall OpenFileMappingW(uint32_t dwDesiredAccess, int bInheritHandle, str16 lpName)',
-          ),
-          MapViewOfFile: kernel32.func(
-            'void* __stdcall MapViewOfFile(void* hFileMappingObject, uint32_t dwDesiredAccess, uint32_t dwFileOffsetHigh, uint32_t dwFileOffsetLow, size_t dwNumberOfBytesToMap)',
-          ),
-          UnmapViewOfFile: kernel32.func('int __stdcall UnmapViewOfFile(void* lpBaseAddress)'),
-          CloseHandle: kernel32.func('int __stdcall CloseHandle(void* hObject)'),
-          RtlMoveMemory: kernel32.func(
-            'void* __stdcall RtlMoveMemory(void* dst, uintptr_t src, size_t len)',
-          ),
-        };
+        this._win32 = getWin32ShmBindings(this._customKoffi);
+        if (!this._win32) {
+          this.lastError = 'Win32 shared memory FFI bindings unavailable.';
+          return false;
+        }
       }
       return true;
     }
 
     if (this.platform === 'linux' || this.platform === 'darwin') {
       if (!this._posix) {
-        const libc = this._koffi.load(this.platform === 'darwin' ? '/usr/lib/libSystem.B.dylib' : 'libc.so.6');
-        let rt;
-        try {
-          rt = this.platform === 'darwin' ? libc : this._koffi.load('librt.so.1');
-        } catch {
-          rt = libc;
+        this._posix = getPosixShmBindings(this.platform, this._customKoffi);
+        if (!this._posix) {
+          this.lastError = 'POSIX shared memory FFI bindings unavailable.';
+          return false;
         }
-        this._posix = {
-          shm_open: rt.func('int shm_open(const char* name, int oflag, uint32_t mode)'),
-          mmap: libc.func(
-            'void* mmap(void* addr, size_t length, int prot, int flags, int fd, int64_t offset)',
-          ),
-          munmap: libc.func('int munmap(void* addr, size_t length)'),
-          close: libc.func('int close(int fd)'),
-          memcpy: libc.func('void* memcpy(void* dst, uintptr_t src, size_t len)'),
-        };
       }
       return true;
     }
@@ -263,8 +243,9 @@ class NativeSharedFramebufferReader {
     const pixels = this._slotBufs[this._slotBufIdx];
 
     for (let attempt = 0; attempt < 3; attempt++) {
-      // Check sequence before reading pixels
+      // Check sequence before reading pixels, followed by an explicit Acquire barrier for ARM64.
       this._copyFromMapped(this._hdrBytes, 0, SHM_HEADER_BYTES);
+      this._memoryBarrier();
       const seqBefore = this._hdrDv.getBigUint64(HEADER_OFFSETS.frameSeq, true);
       if (seqBefore === 0n || seqBefore === this.lastFrameSeq) {
         return null;
@@ -284,7 +265,8 @@ class NativeSharedFramebufferReader {
       // Copy pixels out of shared memory into pre-allocated V8-managed ping-pong buffer
       this._copyFromMapped(this._unpackSource ?? pixels, slotOffset, neededBytes);
 
-      // Validate the copied slot and leave a concurrent publication for the next poll.
+      // Ensure all pixel loads complete before validating header sequence on weak-ordered CPUs.
+      this._memoryBarrier();
       this._copyFromMapped(this._hdrBytes, 0, SHM_HEADER_BYTES);
       const seqAfter = this._hdrDv.getBigUint64(HEADER_OFFSETS.frameSeq, true);
       if (slotStillValid(copiedSeq, seqAfter, this._hdrDv)) {
@@ -374,7 +356,6 @@ module.exports = {
   SHM_MAGIC,
   SHM_VERSION,
   SHM_FORMAT_BGRA8,
-  SHM_FORMAT_RGBA8,
   SHM_HEADER_BYTES,
   MAX_SLOT_BYTES,
   HEADER_OFFSETS,
@@ -384,6 +365,5 @@ module.exports = {
   writeSharedFrameHeader,
   validateSharedFrameHeader,
   convertBgraToRgba,
-  readLatestFrameFromMemory,
   NativeSharedFramebufferReader,
 };

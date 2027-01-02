@@ -48,11 +48,18 @@ export function SettlementOverlay({
 }: SettlementOverlayProps) {
   const [emblemErr, setEmblemErr] = useState(false);
   const en = useI18n().language === 'en-US';
-  const { visible, panelFade, effectiveTime, skipBurst, dismiss } = useSettlementPlayback(
-    snapshot,
-    stageOverride,
-    onClose,
-  );
+  const {
+    visible,
+    showBurst,
+    showPanel,
+    initialPanelFade,
+    staticBurstTime,
+    readElapsedSec,
+    burstWrapRef,
+    panelRef,
+    skipBurst,
+    dismiss,
+  } = useSettlementPlayback(snapshot, stageOverride, onClose);
   if (!visible) return null;
 
   const reason = settlementReason(snapshot);
@@ -85,10 +92,11 @@ export function SettlementOverlay({
       data-settlement-overlay
       data-handheld-settlement={handheld || undefined}
     >
-      {panelFade < 1 && (
+      {showBurst && (
         <div
+          ref={burstWrapRef}
           className="absolute inset-0 cursor-pointer"
-          style={{ opacity: 1 - panelFade }}
+          style={{ opacity: 1 - initialPanelFade }}
           onClick={skipBurst}
           title="点击查看详细战绩"
         >
@@ -96,17 +104,19 @@ export function SettlementOverlay({
             winnerTeam={snapshot.winnerTeam}
             viewerTeam={viewerTeam}
             reason={reason}
-            elapsedSec={effectiveTime}
+            elapsedSec={staticBurstTime}
+            readElapsedSec={readElapsedSec}
           />
         </div>
       )}
 
-      {panelFade > 0 && (
+      {showPanel && (
         <div
+          ref={panelRef}
           className="relative flex max-h-[calc(100dvh-24px)] w-[calc(100%-24px)] max-w-[1160px] flex-col overflow-hidden px-2 py-3 text-[#F7FBFF] shadow-2xl sm:px-6 [@media(min-height:820px)]:py-5"
           style={{
-            opacity: panelFade,
-            transform: `translateY(${((1 - panelFade) * 24).toFixed(1)}px)`,
+            opacity: initialPanelFade,
+            transform: `translateY(${((1 - initialPanelFade) * 24).toFixed(1)}px)`,
             background:
               'linear-gradient(180deg, rgba(30,40,52,0.94) 0%, rgba(13,19,28,0.94) 38%, rgba(3,7,10,0.94) 100%)',
             clipPath:

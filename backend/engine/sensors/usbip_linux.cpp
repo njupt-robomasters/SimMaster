@@ -1,6 +1,10 @@
-#include "usbip_protocol.hpp"
+#include "usbip.hpp"
 #include "core/process.hpp"
 #include "core/system.hpp"
+#ifdef __linux__
+#include "platform/wsl/elevation.hpp"
+#include <cstdlib>
+#endif
 
 #ifndef _WIN32
 #include <cerrno>
@@ -142,7 +146,7 @@ public:
             string groupName = group->gr_name;
             bool member = false;
             for (auto p = group->gr_mem; p && *p; ++p) member |= user == *p;
-            auto *owner = ::getpwnam(user.c_str());
+            auto *owner = user.empty() ? nullptr : ::getpwnam(user.c_str());
             if (!member && (!owner || owner->pw_gid != info.st_gid))
                 hint = "请将当前用户加入 " + groupName + " 组并重新登录";
         }
@@ -168,13 +172,13 @@ public:
     void addLoopbackAlias(const string &cidr) override {
         validateLoopbackCidr(cidr);
         auto ip = tool("ip");
-        require(!ip.empty(),"ip command not found");
+        require(!ip.empty(),"缺少 ip 命令，请安装 iproute2");
         run(ip,{"addr","add",cidr,"dev","lo"},5s);
     }
     void removeLoopbackAlias(const string &cidr) override {
         validateLoopbackCidr(cidr);
         auto ip = tool("ip");
-        require(!ip.empty(),"ip command not found");
+        require(!ip.empty(),"缺少 ip 命令，请安装 iproute2");
         run(ip,{"addr","del",cidr,"dev","lo"},5s);
     }
 };
@@ -207,4 +211,90 @@ std::unique_ptr<Guest> nativeGuest() {
     throw std::runtime_error("USB/IP 挂载需要 Linux 或 WSL2");
 #endif
 }
+
+#ifdef __linux__
+namespace {
+bool hasVhciModule() {
+    if (fs::exists(vhci) || fs::exists("/sys/module/vhci_hcd")) return true;
+    struct utsname info{};
+    if (!::uname(&info)) {
+        const fs::path base = fs::path("/lib/modules") / info.release;
+        for (const char *file : {"modules.builtin", "modules.dep"}) {
+            std::ifstream in(base / file);
+            string line;
+            while (std::getline(in, line)) {
+                if (line.find("vhci-hcd.ko") != string::npos || line.find("vhci_hcd.ko") != string::npos)
+                    return true;
+            }
+        }
+    }
+    auto probe = tool("modprobe");
+    if (probe.empty()) return false;
+    Child child(probe, {"-n", "vhci-hcd"});
+    child.closeInput();
+    return child.wait(1s) && child.exitCode() == 0;
+}
+
+bool hasNoNewPrivs() {
+    std::ifstream in("/proc/self/status");
+    string line;
+    while (std::getline(in, line)) {
+        if (line.starts_with("NoNewPrivs:")) return decimal(trim(string_view(line).substr(11)), 0) != 0;
+    }
+    return false;
+}
+
+bool isPolkitAgentName(string_view raw) {
+    const auto low = lower(string(raw));
+    if (low.empty() || low == "polkitd") return false;
+    return (low.find("polkit") != string::npos && low.find("/polkitd") == string::npos) ||
+           low.find("policykit") != string::npos ||
+           low.find("gnome-shell") != string::npos ||
+           low.find("cinnamon") != string::npos ||
+           low.find("soteria") != string::npos;
+}
+
+bool hasUserPolkitAgent(uid_t uid) {
+    std::error_code ec;
+    for (fs::directory_iterator it("/proc", ec), end; !ec && it != end; it.increment(ec)) {
+        const auto name = utf8(it->path().filename());
+        if (decimal(name, -1) <= 0) continue;
+        struct stat st{};
+        if (::stat(it->path().c_str(), &st) != 0 || st.st_uid != uid) continue;
+        if (isPolkitAgentName(text(it->path() / "comm"))) return true;
+        std::ifstream cmd(it->path() / "cmdline", std::ios::binary);
+        string arg0;
+        if (std::getline(cmd, arg0, '\0') && isPolkitAgentName(arg0)) return true;
+    }
+    return false;
+}
+} // namespace
+
+LinuxReadiness probeLinuxReadiness(const fs::path &executable) {
+    LinuxReadiness r;
+    r.vhciAvailable = hasVhciModule();
+    r.isRoot = ::geteuid() == 0;
+    r.wslInterop = sm::platform::wsl::tryElevationPlan(executable).has_value();
+    r.noNewPrivs = hasNoNewPrivs();
+    const auto hasEnv = [](const char *key) {
+        const char *v = std::getenv(key);
+        return v && *v;
+    };
+    r.graphicalSession = hasEnv("DISPLAY") || hasEnv("WAYLAND_DISPLAY");
+    struct stat pkSt{};
+    r.pkexecAvailable = ::stat("/usr/bin/pkexec", &pkSt) == 0 &&
+                        (pkSt.st_mode & S_ISUID) != 0 &&
+                        ::access("/usr/bin/pkexec", X_OK) == 0;
+    if (!r.isRoot && !r.wslInterop && !r.noNewPrivs) {
+        if (::access("/usr/bin/sudo", X_OK) == 0) {
+            Child probe("/usr/bin/sudo", {"-n", "true"});
+            probe.closeInput();
+            r.passwordlessSudo = probe.wait(1s) && probe.exitCode() == 0;
+        }
+        if (!r.passwordlessSudo && r.pkexecAvailable && r.graphicalSession)
+            r.polkitAgentRunning = hasUserPolkitAgent(::geteuid());
+    }
+    return r;
+}
+#endif
 } // namespace sm::usbip

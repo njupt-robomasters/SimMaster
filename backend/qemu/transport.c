@@ -145,7 +145,7 @@ int64_t sm_i64(SmInput *in)
     return le64_to_cpu(n);
 }
 
-/* BinaryWriter prefixes UTF-8 strings with a 7-bit unsigned length. */
+/* Wire protocol prefixes UTF-8 strings with a 7-bit unsigned length. */
 char *sm_string(SmInput *in)
 {
     unsigned n = 0;

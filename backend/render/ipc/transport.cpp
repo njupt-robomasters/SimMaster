@@ -1,9 +1,7 @@
 #include "transport.hpp"
+#include "bayer.hpp"
 #include "camera_link.hpp"
 #include "video/stream.hpp"
-#if defined(_M_X64) || defined(__x86_64__)
-#include <tmmintrin.h>
-#endif
 #include <array>
 #include <algorithm>
 #include <cstring>
@@ -28,6 +26,7 @@ class ViewportTransport final : public IFrameTransport {
         IFrameTransport::invalidate();
         first_ = true;
         video_.clear();
+        if (output_) output_->invalidate();
     }
     void setDelay(int ms) override {
         if (ms == delayMs_) return;
@@ -63,7 +62,7 @@ class ShmTransport final : public IFrameTransport {
         if (!shm_.create(name, width, height)) throw std::runtime_error("Cannot allocate SMFB");
     }
     void publish(const uint8_t *bgra, unsigned stride, uint64_t stamp) override {
-        shm_.publishFrame(bgra, stride, false, stamp);
+        shm_.publishFrame(bgra, stride, stamp);
     }
     json::Value descriptor() const override {
         return json::Object{{"kind", "shm"}, {"name", shm_.name()}, {"width", shm_.width()}, {"height", shm_.height()},
@@ -77,6 +76,10 @@ class StreamTransport final : public IFrameTransport {
     std::vector<uint8_t> scratch_;
   public:
     StreamTransport(RpcChannel &rpc, unsigned w, unsigned h) : rpc_(rpc), width_(w), height_(h) {}
+    void invalidate() override {
+        IFrameTransport::invalidate();
+        rpc_.dropPendingFrames();
+    }
     void publish(const uint8_t *bgra, unsigned stride, uint64_t stamp) override {
         const unsigned row = width_ * 4, length = row * height_;
         const uint8_t *pixels = bgra;
@@ -93,7 +96,7 @@ class StreamTransport final : public IFrameTransport {
             0x534d4642u, 2u, width_, height_,
             uint32_t(stamp), uint32_t(stamp >> 32), ++sequence_, length
         };
-        if (!rpc_.sendBinary(header, sizeof(header), pixels, length))
+        if (!rpc_.sendBinaryLatest(header, sizeof(header), pixels, length))
             throw RenderPeerClosed{};
     }
     json::Value descriptor() const override {
@@ -101,22 +104,6 @@ class StreamTransport final : public IFrameTransport {
     }
 };
 
-#if defined(__GNUC__) && defined(__x86_64__)
-__attribute__((target("ssse3")))
-#endif
-void bayerRow(const uint8_t *source, uint8_t *dest, unsigned width, unsigned odd) {
-    unsigned x = 0;
-#if defined(_M_X64) || defined(__x86_64__)
-    const auto mask = odd ? _mm_setr_epi8(1,4,9,12,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1)
-                          : _mm_setr_epi8(2,5,10,13,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1);
-    for (; x+4<=width; x+=4) {
-        auto pixels = _mm_loadu_si128(reinterpret_cast<const __m128i *>(source+4*x));
-        auto value = _mm_cvtsi128_si32(_mm_shuffle_epi8(pixels,mask));
-        std::memcpy(dest+x,&value,4);
-    }
-#endif
-    for (; x<width; ++x) dest[x] = source[4*x+2-odd-(x&1)];
-}
 class CameraTransport final : public IFrameTransport {
     std::shared_ptr<sm::CameraMapping> mapping;
     const unsigned width, height;

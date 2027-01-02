@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { patchUserPreferences, readUserPreferences } from '@/app/UserPreferencesStore';
 import type { ResolvedScopeChannel, SelectedScopeChannel } from './oscilloscopeTypes';
 import {
@@ -50,17 +50,27 @@ export function useScopePreferences() {
     buildInitialSelectedChannels,
   );
 
-  const updateSelectedChannels = (updater: (prev: SelectedScopeChannel[]) => SelectedScopeChannel[]) => {
-    setSelectedChannels((prev) => {
-      const next = updater(prev);
-      if (next !== prev) {
-        patchUserPreferences({ oscilloscope: { selectedChannels: next } });
-      }
-      return next;
-    });
-  };
+  // Keep refs so persistence side effects run outside React 19 state updaters.
+  const selectedRef = useRef(selectedChannels);
+  selectedRef.current = selectedChannels;
+  const autoScaleRef = useRef(autoScale);
+  autoScaleRef.current = autoScale;
+  const normalizeRef = useRef(normalize);
+  normalizeRef.current = normalize;
 
-  const handleAddChannel = (signalId: string) => {
+  const updateSelectedChannels = useCallback(
+    (updater: (prev: SelectedScopeChannel[]) => SelectedScopeChannel[]) => {
+      const prev = selectedRef.current;
+      const next = updater(prev);
+      if (next === prev) return;
+      selectedRef.current = next;
+      setSelectedChannels(next);
+      patchUserPreferences({ oscilloscope: { selectedChannels: next } });
+    },
+    [],
+  );
+
+  const handleAddChannel = useCallback((signalId: string) => {
     const sig = getRefereeSignalById(signalId);
     if (!sig) return;
     updateSelectedChannels((prev) => {
@@ -72,50 +82,48 @@ export function useScopePreferences() {
       const color = allocateChannelColor(prev.map((c) => c.color));
       return [...prev, { signalId: sig.id, visible: true, color }];
     });
-  };
+  }, [updateSelectedChannels]);
 
-  const handleToggleChannel = (signalId: string, visible: boolean) => {
+  const handleToggleChannel = useCallback((signalId: string, visible: boolean) => {
     updateSelectedChannels((prev) =>
       prev.map((c) => (c.signalId === signalId ? { ...c, visible } : c)),
     );
-  };
+  }, [updateSelectedChannels]);
 
-  const handleCycleChannelColor = (signalId: string) => {
+  const handleCycleChannelColor = useCallback((signalId: string) => {
     updateSelectedChannels((prev) =>
       prev.map((c) =>
         c.signalId === signalId ? { ...c, color: nextPaletteColor(c.color) } : c,
       ),
     );
-  };
+  }, [updateSelectedChannels]);
 
-  const handleRemoveChannel = (signalId: string) => {
+  const handleRemoveChannel = useCallback((signalId: string) => {
     updateSelectedChannels((prev) => prev.filter((c) => c.signalId !== signalId));
-  };
+  }, [updateSelectedChannels]);
 
-  const handleClearChannels = () => {
-    updateSelectedChannels(() => []);
-  };
+  const handleClearChannels = useCallback(() => {
+    updateSelectedChannels((prev) => (prev.length === 0 ? prev : []));
+  }, [updateSelectedChannels]);
 
-  const handleTimebaseChange = (nextSec: number) => {
+  const handleTimebaseChange = useCallback((nextSec: number) => {
     setTimebaseSec(nextSec);
     patchUserPreferences({ oscilloscope: { timebaseSec: nextSec } });
-  };
+  }, []);
 
-  const handleToggleAutoScale = () => {
-    setAutoScale((prev) => {
-      const next = !prev;
-      patchUserPreferences({ oscilloscope: { autoScale: next } });
-      return next;
-    });
-  };
+  const handleToggleAutoScale = useCallback(() => {
+    const next = !autoScaleRef.current;
+    autoScaleRef.current = next;
+    setAutoScale(next);
+    patchUserPreferences({ oscilloscope: { autoScale: next } });
+  }, []);
 
-  const handleToggleNormalize = () => {
-    setNormalize((prev) => {
-      const next = !prev;
-      patchUserPreferences({ oscilloscope: { normalize: next } });
-      return next;
-    });
-  };
+  const handleToggleNormalize = useCallback(() => {
+    const next = !normalizeRef.current;
+    normalizeRef.current = next;
+    setNormalize(next);
+    patchUserPreferences({ oscilloscope: { normalize: next } });
+  }, []);
 
   const resolvedChannels = useMemo<ResolvedScopeChannel[]>(() => {
     const out: ResolvedScopeChannel[] = [];

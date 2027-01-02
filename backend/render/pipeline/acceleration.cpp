@@ -8,10 +8,10 @@ using namespace Diligent;
 namespace {
 constexpr auto transition = RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
 
-// Upper 3 bits select a robot in Frame, lower 21 address blocks of 32 triangles.
-// Keep the full 2^26-surface range and stable TLAS IDs when health or LEDs change.
-constexpr unsigned SurfaceBits = 21;
-constexpr size_t SurfaceBlockSize = 32;
+// Upper 6 bits select a robot in Frame (up to 64), lower 18 address blocks of 64 triangles (16M max).
+// Keep stable TLAS IDs when health or LEDs change.
+constexpr unsigned SurfaceBits = 18;
+constexpr size_t SurfaceBlockSize = 64;
 static_assert(MaxDynamicRobots <= (1u << (24 - SurfaceBits)));
 Uint32 surfaceBlock(std::vector<HitSurface> &hits) {
     const auto next = (hits.size() + SurfaceBlockSize - 1) / SurfaceBlockSize;
@@ -156,9 +156,12 @@ Acceleration::Acceleration(IRenderDevice *d, IDeviceContext *ctx, const ArenaAss
     std::vector<RefCntAutoPtr<IBuffer>> inputs, buildScratch;
     std::vector<std::array<float, 12>> palette = packPalette(arena.materials);
 
+    robotBottom = sharedAccel.robotBottom;
     robotNodeToBlas = sharedAccel.robotNodeToBlas;
+    robotBlasLocalSurfaceOffset = sharedAccel.robotBlasLocalSurfaceOffset;
     robotBlasCount = static_cast<unsigned>(sharedAccel.robotBottom.size());
-    const size_t maxTotalInstances = PropTransformCount + 2 + MaxDynamicRobots * robotBlasCount;
+    const size_t maxRobotSlots = robotBlasCount > 0 ? size_t(MaxDynamicRobots) * MaxRobotBonesPerRobot : 0;
+    const size_t maxTotalInstances = PropTransformCount + 2 + maxRobotSlots;
     instanceNames.reserve(maxTotalInstances);
     instances.reserve(maxTotalInstances);
 
@@ -195,27 +198,18 @@ Acceleration::Acceleration(IRenderDevice *d, IDeviceContext *ctx, const ArenaAss
     }
     propInstanceCount = static_cast<unsigned>(instances.size());
 
-    // Reuse resident robot bone BLASes across MaxDynamicRobots slots!
+    // Upload shared robot hit surfaces once; dynamic robot instances are packed per active robot in refit().
     if (robotBlasCount > 0) {
         const unsigned robotMatOffset = static_cast<unsigned>(palette.size());
         palette.insert(palette.end(), sharedAccel.robotPalette.begin(), sharedAccel.robotPalette.end());
-        const Uint32 robotHitsBase = surfaceBlock(hits);
+        robotHitsBase = surfaceBlock(hits);
         if (hits.size() + sharedAccel.robotHits.size() > (1u << SurfaceBits) * SurfaceBlockSize)
             throw std::runtime_error("Robot ray surface table overflow");
         hits.reserve(hits.size() + sharedAccel.robotHits.size());
         for (const auto &h : sharedAccel.robotHits) hits.push_back({h.normal, h.material + robotMatOffset});
-
-        for (unsigned r = 0; r < MaxDynamicRobots; ++r) {
-            for (unsigned bi = 0; bi < robotBlasCount; ++bi) {
-                instanceNames.emplace_back("robot_" + std::to_string(r) + "_b" + std::to_string(bi));
-                TLASBuildInstanceData inst{};
-                inst.InstanceName = instanceNames.back().c_str();
-                inst.pBLAS = sharedAccel.robotBottom[bi];
-                inst.CustomId = (robotHitsBase + sharedAccel.robotBlasLocalSurfaceOffset[bi]) | (r << SurfaceBits);
-                inst.Mask = 0;
-                instances.push_back(inst);
-            }
-        }
+        // Pre-allocate stable name strings so TLASBuildInstanceData::InstanceName pointers never invalidate.
+        for (size_t s = 0; s < maxRobotSlots; ++s)
+            instanceNames.emplace_back("robot_slot_" + std::to_string(s));
     }
 
     if (!inputs.empty()) ctx->WaitForIdle();
@@ -225,9 +219,10 @@ Acceleration::Acceleration(IRenderDevice *d, IDeviceContext *ctx, const ArenaAss
     if (palette.empty()) palette.push_back({});
     materials = buffer(d, "Hit material palette", palette.size() * 48, BIND_SHADER_RESOURCE, palette.data(), 48);
 
+    maxInstanceCount = std::max<Uint32>(1u, static_cast<Uint32>(propInstanceCount + maxRobotSlots));
     TopLevelASDesc desc{};
     desc.Name = "Venue instances";
-    desc.MaxInstanceCount = std::max<Uint32>(1u, static_cast<Uint32>(instances.size()));
+    desc.MaxInstanceCount = maxInstanceCount;
     desc.Flags = RAYTRACING_BUILD_AS_ALLOW_UPDATE | RAYTRACING_BUILD_AS_PREFER_FAST_TRACE;
     d->CreateTLAS(desc, &top);
     if (!top)
@@ -235,30 +230,30 @@ Acceleration::Acceleration(IRenderDevice *d, IDeviceContext *ctx, const ArenaAss
     auto sizes = top->GetScratchBufferSizes();
     scratch = buffer(d, "TLAS scratch", std::max(sizes.Build, sizes.Update), BIND_RAY_TRACING);
     instanceBuffer = buffer(d, "Instance transforms",
-                            std::max<size_t>(1, instances.size()) * TLAS_INSTANCE_DATA_SIZE, BIND_RAY_TRACING);
+                            size_t(maxInstanceCount) * TLAS_INSTANCE_DATA_SIZE, BIND_RAY_TRACING);
     render::logMsg(render::LogLevel::Info, "arena_accel=", arena.arenaId,
                       " ray_blas_props=", propInstanceCount,
                       " ray_blas_robot=", robotBlasCount,
-                      " tlas_slots=", instances.size(),
+                      " tlas_capacity=", maxInstanceCount,
                       " opaque_triangles=", hits.size(), " shader_model=cs_6_5");
 }
 
 void Acceleration::refit(IDeviceContext *ctx,
                          const std::array<InstanceMatrix, PropTransformCount> &transforms, bool stadium,
                          const std::vector<RobotBlasInstance> &robotInstances) {
-    if (instances.empty()) return;
+    if (propInstanceCount == 0 && robotInstances.empty()) return;
     auto visibility = [&](unsigned group) -> Uint8 {
         if (group == VenueGroup && !stadium) return 0;
-        return 0xff;
+        return 0x01;
     };
     bool unchanged = built;
-    bool maskChanged = !built;
+    bool topologyChanged = !built;
 
     for (unsigned i = 0; i < propInstanceCount; ++i) {
         const unsigned group = groups[i];
         const Uint8 mask = visibility(group);
         if (instances[i].Mask != mask) {
-            maskChanged = true;
+            topologyChanged = true;
             unchanged = false;
             instances[i].Mask = mask;
         }
@@ -268,40 +263,50 @@ void Acceleration::refit(IDeviceContext *ctx,
         }
     }
 
-    const size_t bonesPerRobot = robotBlasCount;
-    if (bonesPerRobot > 0) {
-        const size_t robotSlotCount = MaxDynamicRobots * bonesPerRobot;
-        std::vector<Uint8> nextMask(robotSlotCount, 0);
-        std::vector<InstanceMatrix> nextTransform(robotSlotCount);
-        for (size_t s = 0; s < robotSlotCount; ++s) {
-            nextTransform[s].data[0][0] = nextTransform[s].data[1][1] = nextTransform[s].data[2][2] = 1.f;
-        }
-
+    size_t writeIdx = propInstanceCount;
+    if (robotBlasCount > 0) {
         for (const auto &ri : robotInstances) {
-            if (ri.nodeIndex >= robotNodeToBlas.size()) continue;
+            if (ri.nodeIndex >= robotNodeToBlas.size() || ri.robotIndex >= MaxDynamicRobots) continue;
             const unsigned blasIdx = robotNodeToBlas[ri.nodeIndex];
-            if (blasIdx == ~0u || blasIdx >= bonesPerRobot) continue;
-            if (ri.robotIndex >= MaxDynamicRobots) continue;
-            const size_t s = size_t(ri.robotIndex) * bonesPerRobot + blasIdx;
-            nextMask[s] = ri.visible ? 0xff : 0;
-            nextTransform[s] = ri.transform;
-        }
-
-        for (size_t s = 0; s < robotSlotCount; ++s) {
-            auto &inst = instances[propInstanceCount + s];
-            if (inst.Mask != nextMask[s]) {
-                maskChanged = true;
+            if (blasIdx == ~0u || blasIdx >= robotBlasCount) continue;
+            if (writeIdx >= maxInstanceCount) break;
+            IBottomLevelAS *blas = robotBottom[blasIdx];
+            const Uint32 customId = (robotHitsBase + robotBlasLocalSurfaceOffset[blasIdx]) | (ri.robotIndex << SurfaceBits);
+            const Uint8 mask = ri.mask;
+            if (writeIdx >= instances.size()) {
+                topologyChanged = true;
                 unchanged = false;
-                inst.Mask = nextMask[s];
+                TLASBuildInstanceData inst{};
+                inst.InstanceName = instanceNames[writeIdx].c_str();
+                inst.pBLAS = blas;
+                inst.CustomId = customId;
+                inst.Mask = mask;
+                inst.Transform = ri.transform;
+                instances.push_back(inst);
+            } else {
+                auto &inst = instances[writeIdx];
+                if (inst.pBLAS != blas || inst.CustomId != customId || inst.Mask != mask) {
+                    topologyChanged = true;
+                    unchanged = false;
+                    inst.pBLAS = blas;
+                    inst.CustomId = customId;
+                    inst.Mask = mask;
+                }
+                if (std::memcmp(inst.Transform.data, ri.transform.data, sizeof(ri.transform.data)) != 0) {
+                    unchanged = false;
+                    inst.Transform = ri.transform;
+                }
             }
-            if (std::memcmp(inst.Transform.data, nextTransform[s].data, sizeof(inst.Transform.data)) != 0) {
-                unchanged = false;
-                inst.Transform = nextTransform[s];
-            }
+            ++writeIdx;
         }
     }
+    if (instances.size() != writeIdx) {
+        instances.resize(writeIdx);
+        topologyChanged = true;
+        unchanged = false;
+    }
 
-    if (unchanged) return;
+    if (unchanged || instances.empty()) return;
     BuildTLASAttribs build{};
     build.pTLAS = top;
     build.pInstances = instances.data();
@@ -309,7 +314,7 @@ void Acceleration::refit(IDeviceContext *ctx,
     build.BindingMode = HIT_GROUP_BINDING_MODE_PER_TLAS;
     build.pInstanceBuffer = instanceBuffer;
     build.pScratchBuffer = scratch;
-    build.Update = built && !maskChanged;
+    build.Update = built && !topologyChanged;
     build.TLASTransitionMode = build.BLASTransitionMode = build.ScratchBufferTransitionMode =
         build.InstanceBufferTransitionMode = transition;
     ctx->BuildTLAS(build);

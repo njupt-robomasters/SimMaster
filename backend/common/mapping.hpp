@@ -6,6 +6,7 @@
 #ifdef _WIN32
 #include <windows.h>
 #else
+#include <cstdlib>
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -13,6 +14,16 @@
 #endif
 
 namespace sm {
+#ifndef _WIN32
+// Match Node os.tmpdir() on POSIX (TMPDIR fallback /tmp) so Electron's
+// pose-shm-bridge.cjs and Engine always agree even when TMP/TEMP are set.
+inline std::filesystem::path posixTempDir() {
+    const char *env = std::getenv("TMPDIR");
+    std::string dir = (env && *env) ? env : "/tmp";
+    while (dir.size() > 1 && dir.back() == '/') dir.pop_back();
+    return std::filesystem::path(dir);
+}
+#endif
 // Windows names belong to the logon session. On Unix both processes use the
 // same owner-only file so the Electron SMP1 reader can open it without FFI glue.
 class Mapping {
@@ -36,7 +47,7 @@ public:
             ptr = MapViewOfFile(handle, FILE_MAP_ALL_ACCESS, 0, 0, bytes);
         if (!ptr && handle) CloseHandle(handle);
 #else
-        path = std::filesystem::temp_directory_path() / this->name;
+        path = posixTempDir() / this->name;
         int fd = open(path.c_str(), O_RDWR|O_CLOEXEC|O_NOFOLLOW|(create ? O_CREAT|O_EXCL : 0), 0600);
         if (fd >= 0) {
             owner = create;

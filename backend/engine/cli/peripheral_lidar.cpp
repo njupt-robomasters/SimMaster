@@ -172,18 +172,37 @@ void sample(Report &report, const Device &device, const Route &original, const I
     auto host = original.points.destination.address().to_v4();
 #ifdef _WIN32
     std::set<uint16_t> reserved{original.points.destination.port(),original.imu.destination.port()};
+    auto waitUdpBound = [&](Address ip, uint16_t port) -> bool {
+        const auto octets = ip.to_bytes();
+        constexpr auto script = R"sh(hex=$(printf '%02X%02X%02X%02X:%04X' "$4" "$3" "$2" "$1" "$5")
+any=$(printf '00000000:%04X' "$5")
+i=0
+while [ "$i" -lt 75 ]; do
+  awk -v h="$hex" -v a="$any" '$2==h || $2==a {ok=1} END {exit !ok}' /proc/net/udp && exit 0
+  i=$((i+1))
+  sleep 0.02
+done
+exit 1)sh";
+        return bool(report.probe({"/bin/sh", "-c", script, "doctor",
+            to_string(octets[0]), to_string(octets[1]), to_string(octets[2]), to_string(octets[3]), to_string(port)}));
+    };
 #endif
     auto open = [&](const Stream &stream) {
         auto bind = stream.destination;
         if (r.redirect) {
 #ifdef _WIN32
-            // WSL socat binds the chosen high port. A failed bind is surfaced by the pipe.
-            std::uniform_int_distribution<int> port(49152,65535);
+            // Verify WSL socat has actually bound the ephemeral UDP port before redirecting MID-360.
+            std::uniform_int_distribution<int> dist(49152,65535);
             std::random_device random;
-            uint16_t candidate = uint16_t(port(random));
-            while (!reserved.insert(candidate).second)
-                candidate = candidate == 65535 ? 49152 : uint16_t(candidate+1);
-            bind.port(candidate);
+            for (int attempt = 0; attempt < 5; ++attempt) {
+                uint16_t candidate = uint16_t(dist(random));
+                while (!reserved.insert(candidate).second)
+                    candidate = candidate == 65535 ? 49152 : uint16_t(candidate+1);
+                bind.port(candidate);
+                Datagram link(r,Channel::stream,bind,{device.control.address(),stream.source});
+                if (waitUdpBound(bind.address().to_v4(), candidate)) return link;
+            }
+            throw std::runtime_error("无法在 WSL2 内绑定临时 MID-360 接收端口");
 #else
             bind.port(0);
 #endif

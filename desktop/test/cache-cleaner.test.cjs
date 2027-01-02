@@ -55,7 +55,7 @@ test('clearDesktopCaches deletes Cache/shaders/* and MuJoCo physics cache while 
     const desktopLogPath = path.join(logsDir, 'desktop.log');
     const chromiumDataPath = path.join(chromiumCacheDataDir, 'data_0');
     fs.writeFileSync(settingsPath, JSON.stringify({ language: 'zh-CN', audio: { muted: false } }), 'utf8');
-    fs.writeFileSync(desktopCfgPath, JSON.stringify({ version: 1, gpuPreference: 'high-performance' }), 'utf8');
+    fs.writeFileSync(desktopCfgPath, JSON.stringify({ version: 1, webGpuRecovery: null }), 'utf8');
     fs.writeFileSync(desktopLogPath, '2026-12-26 INFO [DESKTOP] keep\n', 'utf8');
     fs.writeFileSync(chromiumDataPath, Buffer.alloc(128, 0xaa));
 
@@ -223,4 +223,45 @@ test('resolveDesktopCachePaths deduplicates case-variants on win32 and retains b
   const linuxNames = linuxPaths.candidates.map((c) => path.basename(c.dir));
   assert.ok(linuxNames.includes('cache'));
   assert.ok(linuxNames.includes('Cache'));
+
+  // macOS .app installDir scans sibling parent/cache, NEVER inside SimMaster.app!
+  const macBase = path.join(os.tmpdir(), 'sm-mac-install');
+  const macPaths = resolveDesktopCachePaths({
+    configDir: path.join(macBase, 'user_data'),
+    installDir: path.join(macBase, 'SimMaster.app'),
+    platform: 'darwin',
+  });
+  assert.ok(
+    macPaths.candidates.every((c) => !c.dir.includes('SimMaster.app')),
+    'macOS cache cleanup must never target paths inside SimMaster.app',
+  );
+  assert.ok(macPaths.candidates.some((c) => c.dir === path.join(macBase, 'cache')));
+});
+
+test('clearDesktopCaches propagates Engine failure, lockedFilesCount, and restartRequired accurately', async () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'simmaster-desktop-engine-fail-'));
+  try {
+    const configDir = path.join(tmpRoot, 'cfg');
+    fs.mkdirSync(configDir, { recursive: true });
+    const result = await clearDesktopCaches({
+      configDir,
+      requestEngineCacheClear: async () => ({
+        ok: false,
+        clearedBytes: 0,
+        deletedFiles: 0,
+        renderShaderCacheCleared: false,
+        lockedFilesCount: 2,
+        restartRequired: true,
+        error: 'Shader cache busy',
+      }),
+      clearSessionCaches: async () => {},
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.lockedFilesCount, 2);
+    assert.equal(result.restartRequired, true);
+    assert.equal(result.shaderCacheCleared, false);
+    assert.match(result.error, /Shader cache busy/);
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
 });

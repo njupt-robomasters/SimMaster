@@ -91,6 +91,7 @@ export class ArenaViewportController {
   private inputAdapter: InputAdapter | null = null;
   private disposed = false;
   private mountToken = 0;
+  private vehicleConfigSeq = 0;
   private orbitElapsedSec = 0;
   private rafId = 0;
   private lastTickMs = 0;
@@ -158,8 +159,10 @@ export class ArenaViewportController {
   dispose(): void {
     this.disposed = true;
     this.mountToken += 1;
+    this.vehicleConfigSeq += 1;
     if (this.rafId && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(this.rafId);
     this.rafId = 0;
+    this.inputAdapter = null;
     this.camera.dispose();
     this.unsubHandoffPause?.(); this.unsubHandoffPause = null;
     this.renderLoopFn = null;
@@ -239,6 +242,8 @@ export class ArenaViewportController {
   }
 
   async applyPlayerVehicleConfig(config: ViewportPlayerVehicleApplyConfig, inputAdapter: InputAdapter | null): Promise<void> {
+    const reqSeq = ++this.vehicleConfigSeq;
+    const isStale = () => this.disposed || reqSeq !== this.vehicleConfigSeq;
     const st = useAppStore.getState();
     const session = this.runtime.session;
     const isSpec = config.team === 'spectator' || config.robotId <= 0;
@@ -248,17 +253,21 @@ export class ArenaViewportController {
     const profileId = this.runtime.multiplayer?.getSeatProfile(robotId) ?? session.getSeatProfile(robotId);
     const cfg = { ...config, robotId, profileId };
     const login = async () => {
-      if (st.commands.selectSeat) {
-        await st.commands.selectSeat(robotId, isSpec ? 1 : 0);
+      if (isStale()) return;
+      const latest = useAppStore.getState();
+      if (latest.commands.selectSeat) {
+        await latest.commands.selectSeat(robotId, isSpec ? 1 : 0);
         return;
       }
       const result = this.runtime.multiplayer?.selectSeat(robotId, isSpec ? 1 : 0, profileId);
       if (result && !result.ok) return;
       const camera = isSpec ? 3 : 1;
       await session.setLocalPlayerSeat(robotId, profileId, camera);
-      st.setPlayerSelection(cfg);
-      st.setCameraMode(camera);
-      st.setMatchSnapshot(session.getLatestMatchSnapshot());
+      if (isStale()) return;
+      const afterSeat = useAppStore.getState();
+      afterSeat.setPlayerSelection(cfg);
+      afterSeat.setCameraMode(camera);
+      afterSeat.setMatchSnapshot(session.getLatestMatchSnapshot());
     };
     if (isSpec) {
       this.clearLatestMcuHilPose();
@@ -275,9 +284,9 @@ export class ArenaViewportController {
     }
 
     await waitOneAnimationFrame();
-    if (this.disposed) return;
+    if (isStale()) return;
     await this.scene.loadVehicle(cfg.profileId, login);
-    if (this.disposed || useAppStore.getState().selectedRobotId !== cfg.robotId) return;
+    if (isStale() || useAppStore.getState().selectedRobotId !== cfg.robotId) return;
     this.applyRobotPerformance(cfg.robotId, cfg.chassisPriority, cfg.weaponPriority);
     useAppStore.getState().setMatchSnapshot(this.runtime.session.getLatestMatchSnapshot());
   }

@@ -9,6 +9,7 @@ import {
 } from '@/contracts';
 import { displayRenderQuality, patchUserPreferences, readUserPreferences } from '@/app/UserPreferencesStore';
 import { logUserAction } from '@/logging';
+import { normalizeAutoAimFovDeg } from '@/sim/autoaim/AutoAimProjection';
 import type { AppStoreData, CreateActions } from './appState';
 
 export interface RenderActions {
@@ -31,6 +32,7 @@ export interface RenderActions {
   setRenderStarting: (starting: boolean) => void;
   setRenderStats: (stats: RenderStats) => void;
   setAvailableGpus: (gpus: GpuAdapterInfo[]) => void;
+  setAutoAimFovPreviewDeg: (deg: number | null) => void;
 }
 
 function qualityPatch(state: AppStoreData, renderQuality: RenderQualityConfig) {
@@ -185,4 +187,8 @@ export const createRenderActions: CreateActions<RenderActions> = (set, get) => (
 
   setRenderStats: (renderStats) => set({ renderStats }),
   setAvailableGpus: (availableGpus) => set({ availableGpus }),
+  setAutoAimFovPreviewDeg: (deg) => {
+    const normalized = deg !== null && Number.isFinite(deg) ? normalizeAutoAimFovDeg(deg) : null;
+    set((s) => (s.autoAimFovPreviewDeg === normalized ? s : { autoAimFovPreviewDeg: normalized }));
+  },
 });

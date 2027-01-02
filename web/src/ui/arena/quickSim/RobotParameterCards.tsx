@@ -2,6 +2,7 @@ import { Sliders } from 'lucide-react';
 import type { ControlSource } from '@/contracts';
 import { useI18n } from '@/i18n';
 import type { AutoAimMode } from '@/sim/types';
+import { useAppStore } from '@/store';
 import { TacticalNumberSlider } from '@/ui/common/TacticalNumberSlider';
 import { NativeSegmentedSelector, TacticalToggleSwitch } from '../arenaTheme';
 import { useMcuEnergy, useRobotParameters, type RobotParameterOptions } from './useRobotParameters';
@@ -77,6 +78,7 @@ function SpreadSliders({ params, patchParams, launcher }: Pick<ParameterEditor, 
 
 function DirectCards({ editor, hasJumpCap }: { editor: ParameterEditor; hasJumpCap: boolean }) {
   const { t } = useI18n();
+  const setAutoAimFovPreviewDeg = useAppStore((s) => s.setAutoAimFovPreviewDeg);
   const { params, patchParams, launcher, resetDriveParams, resetLauncherParams, resetAimParams } = editor;
   return (
     <fieldset data-direct-parameter-cards className="min-w-0 space-y-2">
@@ -219,6 +221,7 @@ function DirectCards({ editor, hasJumpCap }: { editor: ParameterEditor; hasJumpC
             unit="°"
             value={params.autoAimFovDeg}
             onChange={(autoAimFovDeg) => patchParams({ autoAimFovDeg })}
+            onPreviewChange={setAutoAimFovPreviewDeg}
           />
         )}
       </div>

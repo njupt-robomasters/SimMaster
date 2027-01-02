@@ -10,28 +10,71 @@ size_t Hil::boardIndex(const string &id) const {
 std::set<int> Hil::debugPorts() const {
     return {};
 }
-bool Hil::debuggerAttached() const {
-    if (swdPort <= 0 || selected < 0 || !qemu) return false;
-    return debugConnected({swdPort}, {qemu->at(selected).pid()});
+bool Hil::debuggerAttached() {
+    std::set<int> ports;
+    std::vector<int> pids;
+    {
+        std::lock_guard slock(stateGate);
+        if (!snap.gdbListening) return false;
+        ports = snap.debugPorts;
+        pids = snap.debugPids;
+    }
+    const bool attached = !ports.empty() && debugConnected(ports, pids);
+    {
+        std::lock_guard slock(stateGate);
+        if (snap.gdbListening) snap.gdbAttached = attached;
+    }
+    return attached;
+}
+void Hil::stopDebugLocked() {
+    if (selected < 0 && swdPort == 0) return;
+    std::error_code ec;
+    fs::remove(opts.data / "swd", ec);
+    const int prevSelected = std::exchange(selected, -1);
+    swdPort = 0;
+    {
+        std::lock_guard slock(stateGate);
+        snap.gdbListening = false;
+        snap.gdbAttached = false;
+        snap.debugPorts.clear();
+        snap.debugPids.clear();
+    }
+    if (prevSelected >= 0 && running && qemu) {
+        try { qemu->at(prevSelected).select(255); }
+        catch (const std::exception &e) { if (running) log.write("MCU", e.what(), true); }
+    }
 }
 void Hil::stopDebug() {
-    if (selected < 0) return;
-    std::error_code ec;
-    fs::remove(opts.data / "swd",ec);
-    try { if (running) qemu->at(selected).select(255); }
-    catch (const std::exception &e) { if (running) log.write("MCU",e.what(),true); }
-    selected = -1;
-    swdPort = 0;
+    std::lock_guard dlock(debugGate);
+    stopDebugLocked();
 }
-void Hil::startDebug() {
-    auto index = boardIndex(debugBoard);
-    int swd = qemu->at(index).select(0);
-    require(swd > 0 && swd <= 65535,"SWD unavailable");
+void Hil::startDebugLocked() {
+    const auto index = boardIndex(debugBoard);
+    const int swd = qemu->at(index).select(0);
+    require(swd > 0 && swd <= 65535, "SWD unavailable");
     selected = int(index);
     swdPort = swd;
     try {
+        const int qemuPid = qemu->at(index).pid();
         atomicWrite(opts.data / "swd", to_string(swd));
-    } catch (...) { stopDebug(); throw; }
+        {
+            std::lock_guard slock(stateGate);
+            snap.debugBoard = debugBoard;
+            snap.gdbPort = 0;
+            snap.tclPort = 0;
+            snap.gdbListening = true;
+            snap.gdbAttached = false;
+            snap.debugPorts = {swd};
+            snap.debugPids = {qemuPid};
+        }
+    } catch (...) {
+        stopDebugLocked();
+        throw;
+    }
+}
+void Hil::startDebug() {
+    std::lock_guard dlock(debugGate);
+    startDebugLocked();
 }
 // Reset and debug can also be requested before the first HIL start.
 void Hil::ensureBoards() {
@@ -42,15 +85,28 @@ void Hil::ensureBoards() {
 }
 void Hil::toggle(const Json &p) {
     if (field(p, "enabled", false)) ensureBoards();
-    GateGuard lock(*this);
-    string target = field(p,"enabled",false) ? boards.at(boardIndex(field(p,"boardId"))).id : "";
-    stopDebug();
+    // Subprocess start/stop runs under debugGate OUTSIDE Hil::gate so toggling OpenOCD
+    // never stalls the 1 kHz HIL simulation loop for up to 5 seconds.
+    std::lock_guard dlock(debugGate);
+    const string target = field(p, "enabled", false) ? boards.at(boardIndex(field(p, "boardId"))).id : "";
+    stopDebugLocked();
     debugBoard = target;
     fault.clear();
-    if (running && !target.empty()) {
-        try { startDebug(); }
-        catch (const std::exception &e) { fault = e.what(); log.write("MCU",fault,true); }
+    {
+        std::lock_guard slock(stateGate);
+        snap.debugBoard = debugBoard;
+        snap.gdbPort = 0;
+        snap.tclPort = 0;
+        snap.fault.clear();
     }
+    if (running && !target.empty()) {
+        try { startDebugLocked(); }
+        catch (const std::exception &e) {
+            fault = e.what();
+            log.write("MCU", fault, true);
+        }
+    }
+    publishSnapshot();
 }
 void Hil::resetBoard(const Json &p) {
     ensureBoards();
@@ -76,18 +132,23 @@ void Hil::resetBoard(const Json &p) {
         }
     }
     b.custom = fs::is_regular_file(b.storage / "firmware.elf");
-    std::lock_guard poseLock(poseGate);
-    if (!lastPose.is_null()) {
-        lastPose["boards"] = telemetry();
-        lastPose["customUiGraphics"] = Json::array();
-        lastPose.erase("sentryCommands");
-        lastPose.erase("sentryResetSequence");
+    {
+        std::lock_guard poseLock(poseGate);
+        if (!lastPose.is_null()) {
+            lastPose["boards"] = telemetry();
+            lastPose["customUiGraphics"] = Json::array();
+            lastPose.erase("sentryCommands");
+            lastPose.erase("sentryResetSequence");
+        }
     }
+    publishSnapshot();
 }
 void Hil::program(const fs::path &assets, const Json &p, bool restart) {
     auto profileId = field(p,"profileId",profile);
     auto boardId = field(p,"boardId");
     require(!assets.empty() && identifier(profileId) && identifier(boardId), "Invalid board selection");
+    const int requestedMips = field(p, "mips", 0);
+    if (requestedMips != 0) validateMips(requestedMips);
     auto root = assets / "robots" / profileId;
     const auto ecu = validateRobot(root, true);
     auto &list = ecu.at("boards");
@@ -98,16 +159,19 @@ void Hil::program(const fs::path &assets, const Json &p, bool restart) {
     require(fs::is_regular_file(path) && fs::file_size(path) <= 16*1024*1024, "Invalid firmware path or size");
     auto elf = readFile(path);
     Flash(target.manifest).segments(elf);
-    restart &= running;
-    if (profile != profileId || boards.empty() || boundRoot != assets) bind(assets,arena,profileId,robot,ecu);
-    else stop();
+    const bool sameProfile = (profile == profileId && boundRoot == assets);
+    restart &= running && sameProfile;
+    if (sameProfile) stop();
     {
         FileLock lease(target.storage / ".lock");
         atomicWrite(target.storage / "firmware.elf",elf);
     }
-    auto &b = boards.at(boardIndex(boardId));
-    b.custom = true;
-    if (field(p,"mips",0) > 0) b.budget = p.at("mips");
+    if (sameProfile && !boards.empty()) {
+        auto &b = boards.at(boardIndex(boardId));
+        b.custom = true;
+        if (requestedMips > 0) b.budget = requestedMips;
+        publishSnapshot();
+    }
     if (restart) {
         auto params = startParams;
         params["profileId"] = profile;

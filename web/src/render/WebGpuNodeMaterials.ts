@@ -22,6 +22,7 @@ export interface WebGpuPostSharpPipelineHandle {
   exposureUniform: { value: number };
   sharpnessUniform: { value: number };
   bloomEnabled?: boolean;
+  rcasEnabled?: boolean;
   msaaEnabled: boolean;
   smaaEnabled: boolean;
 }
@@ -43,6 +44,7 @@ export async function createWebGpuPostSharpPipeline(
   options: PostPipelineOptions,
 ): Promise<WebGpuPostSharpPipelineHandle> {
   const bloomEnabled = options.bloomEnabled !== false;
+  const rcasEnabled = options.rcasEnabled !== false && options.sharpness > 1e-4;
   const smaaEnabled = Boolean(options.smaaEnabled && options.msaaEnabled);
   const [webgpuMod, tslMod, bloomMod, smaaMod] = await Promise.all([
     import('three/webgpu'),
@@ -104,6 +106,14 @@ export async function createWebGpuPostSharpPipeline(
     : null;
   const bloomStrengthUniform = bloomNode ? bloomNode.strength : uniform(0.0);
   const bloomRadiusUniform = bloomNode ? bloomNode.radius : uniform(options.bloomRadius);
+  if (bloomNode) {
+    // Skip all 5-level blur & composite passes when bloomStrength is effectively zero.
+    const rawUpdateBefore = bloomNode.updateBefore.bind(bloomNode);
+    bloomNode.updateBefore = (frame) => {
+      if (bloomStrengthUniform.value <= 1e-4) return;
+      rawUpdateBefore(frame);
+    };
+  }
   const temperatureUniform = uniform(0.0);
   const tintUniform = uniform(0.0);
   const exposureUniform = uniform(1.0);
@@ -118,7 +128,8 @@ export async function createWebGpuPostSharpPipeline(
     float(1.0).sub(tintUniform),
     float(1.0).sub(temperatureUniform),
   );
-  const hdrCombined = bloomNode ? scenePassColor.add(bloomNode) : scenePassColor;
+  const bloomActive = step(float(1e-4), bloomStrengthUniform);
+  const hdrCombined = bloomNode ? scenePassColor.add(bloomNode.mul(bloomActive)) : scenePassColor;
   const hdrBalanced = vec4(
     max(hdrCombined.rgb, vec3(0.0, 0.0, 0.0)).mul(wbGain),
     hdrCombined.a,
@@ -165,60 +176,63 @@ export async function createWebGpuPostSharpPipeline(
   const rcasSourceTexNode = smaaNode ? smaaNode.getTextureNode() : gradedTexNode;
 
   // 5-tap AMD FSR 1.0 RCAS (port of backend/render/shaders/post.hlsl:146-166)
-  // Applies high-contrast edge damping + tight local neighbor clamping so bright LEDs & crisp stickers never ring.
-  const rcasPass = Fn(() => {
-    const uvCoord = uv();
-    const dx = vec2(invSizeUniform.x, float(0.0));
-    const dy = vec2(float(0.0), invSizeUniform.y);
+  // Skipped completely when rcasEnabled is false (e.g. Hikvision industrial camera preview).
+  if (rcasEnabled) {
+    const rcasPass = Fn(() => {
+      const uvCoord = uv();
+      const dx = vec2(invSizeUniform.x, float(0.0));
+      const dy = vec2(float(0.0), invSizeUniform.y);
 
-    const eSample = rcasSourceTexNode.sample(uvCoord);
-    const e = eSample.rgb;
-    const b = rcasSourceTexNode.sample(clamp(uvCoord.sub(dy), vec2(0.0, 0.0), vec2(1.0, 1.0))).rgb;
-    const d = rcasSourceTexNode.sample(clamp(uvCoord.sub(dx), vec2(0.0, 0.0), vec2(1.0, 1.0))).rgb;
-    const f = rcasSourceTexNode.sample(clamp(uvCoord.add(dx), vec2(0.0, 0.0), vec2(1.0, 1.0))).rgb;
-    const h = rcasSourceTexNode.sample(clamp(uvCoord.add(dy), vec2(0.0, 0.0), vec2(1.0, 1.0))).rgb;
+      const eSample = rcasSourceTexNode.sample(uvCoord);
+      const e = eSample.rgb;
+      const b = rcasSourceTexNode.sample(clamp(uvCoord.sub(dy), vec2(0.0, 0.0), vec2(1.0, 1.0))).rgb;
+      const d = rcasSourceTexNode.sample(clamp(uvCoord.sub(dx), vec2(0.0, 0.0), vec2(1.0, 1.0))).rgb;
+      const f = rcasSourceTexNode.sample(clamp(uvCoord.add(dx), vec2(0.0, 0.0), vec2(1.0, 1.0))).rgb;
+      const h = rcasSourceTexNode.sample(clamp(uvCoord.add(dy), vec2(0.0, 0.0), vec2(1.0, 1.0))).rgb;
 
-    const lumaW = vec3(0.25, 0.5, 0.25);
-    const bL = dot(b, lumaW);
-    const dL = dot(d, lumaW);
-    const eL = dot(e, lumaW);
-    const fL = dot(f, lumaW);
-    const hL = dot(h, lumaW);
+      const lumaW = vec3(0.25, 0.5, 0.25);
+      const bL = dot(b, lumaW);
+      const dL = dot(d, lumaW);
+      const eL = dot(e, lumaW);
+      const fL = dot(f, lumaW);
+      const hL = dot(h, lumaW);
 
-    const nzRaw = bL.add(dL).add(fL).add(hL).mul(0.25).sub(eL);
-    const maxL = max(max(max(bL, dL), max(fL, hL)), eL);
-    const minL = min(min(min(bL, dL), min(fL, hL)), eL);
-    const rangeL = max(maxL.sub(minL), float(1e-4));
-    const nz = float(1.0).sub(clamp(abs(nzRaw).div(rangeL), float(0.0), float(1.0)).mul(0.5));
-    const highContrastDamp = mix(
-      float(1.0),
-      float(0.42),
-      smoothstep(float(0.55), float(0.85), rangeL),
-    );
+      const nzRaw = bL.add(dL).add(fL).add(hL).mul(0.25).sub(eL);
+      const maxL = max(max(max(bL, dL), max(fL, hL)), eL);
+      const minL = min(min(min(bL, dL), min(fL, hL)), eL);
+      const rangeL = max(maxL.sub(minL), float(1e-4));
+      const nz = float(1.0).sub(clamp(abs(nzRaw).div(rangeL), float(0.0), float(1.0)).mul(0.5));
+      const highContrastDamp = mix(
+        float(1.0),
+        float(0.42),
+        smoothstep(float(0.55), float(0.85), rangeL),
+      );
 
-    const mn4 = min(min(b, d), min(f, h));
-    const mx4 = max(max(b, d), max(f, h));
-    const hitMin = min(mn4, e).div(max(mx4.mul(4.0), vec3(1e-5, 1e-5, 1e-5)));
-    const hitMax = vec3(1.0, 1.0, 1.0)
-      .sub(max(mx4, e))
-      .div(min(mn4.mul(4.0).sub(4.0), vec3(-1e-5, -1e-5, -1e-5)));
-    const lobe3 = max(hitMin.negate(), hitMax);
-    const lobePeak = max(lobe3.r, max(lobe3.g, lobe3.b));
-    const lobe = clamp(lobePeak, float(-0.1875), float(0.0))
-      .mul(sharpnessUniform)
-      .mul(nz)
-      .mul(highContrastDamp);
+      const mn4 = min(min(b, d), min(f, h));
+      const mx4 = max(max(b, d), max(f, h));
+      const hitMin = min(mn4, e).div(max(mx4.mul(4.0), vec3(1e-5, 1e-5, 1e-5)));
+      const hitMax = vec3(1.0, 1.0, 1.0)
+        .sub(max(mx4, e))
+        .div(min(mn4.mul(4.0).sub(4.0), vec3(-1e-5, -1e-5, -1e-5)));
+      const lobe3 = max(hitMin.negate(), hitMax);
+      const lobePeak = max(lobe3.r, max(lobe3.g, lobe3.b));
+      const lobe = clamp(lobePeak, float(-0.1875), float(0.0))
+        .mul(sharpnessUniform)
+        .mul(nz)
+        .mul(highContrastDamp);
 
-    const rawOut = b.add(d).add(f).add(h).mul(lobe).add(e).div(lobe.mul(4.0).add(1.0));
-    const outRgb = clamp(
-      clamp(rawOut, min(mn4, e).sub(0.015), max(mx4, e).add(0.015)),
-      float(0.0),
-      float(1.0),
-    );
-    return vec4(outRgb, eSample.a);
-  })();
-
-  postProcessing.outputNode = rcasPass;
+      const rawOut = b.add(d).add(f).add(h).mul(lobe).add(e).div(lobe.mul(4.0).add(1.0));
+      const outRgb = clamp(
+        clamp(rawOut, min(mn4, e).sub(0.015), max(mx4, e).add(0.015)),
+        float(0.0),
+        float(1.0),
+      );
+      return vec4(outRgb, eSample.a);
+    })();
+    postProcessing.outputNode = rcasPass;
+  } else {
+    postProcessing.outputNode = rcasSourceTexNode;
+  }
   postProcessing.needsUpdate = true;
 
   return {
@@ -265,6 +279,7 @@ export async function createWebGpuPostSharpPipeline(
     exposureUniform,
     sharpnessUniform,
     bloomEnabled,
+    rcasEnabled,
     msaaEnabled: options.msaaEnabled,
     smaaEnabled,
   };

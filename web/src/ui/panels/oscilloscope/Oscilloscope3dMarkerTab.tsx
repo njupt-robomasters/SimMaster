@@ -148,7 +148,7 @@ export function Oscilloscope3dMarkerTab({
   };
 
   return (
-    <div className="flex flex-col h-[472px] max-h-[72vh] gap-2" data-scope-3d-marker-tab>
+    <div className="flex flex-col h-full min-h-0 gap-2" data-scope-3d-marker-tab>
       {/* Top Toolbar: Summary + Dedicated Robot Origin Toggle + Select/Clear */}
       <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-[5px] bg-[#091625] border border-[#243C54]">
         <div className="flex items-center gap-2 min-w-0">

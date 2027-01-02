@@ -208,8 +208,10 @@ static void transmit(SmDevice *d, uint32_t request)
     }
 }
 
-void sm_mcan_write(SmDevice *d, unsigned off, uint32_t value)
+void sm_mcan_write(SmDevice *d, unsigned off, uint32_t data, uint32_t mask)
 {
+    uint32_t written = data & mask;
+    uint32_t value = sm_rmw(R(off), data, mask);
     switch (off) {
     case 0x18:
         R(off) = (value & ~8u) | ((value & 0x10) >> 1);
@@ -218,18 +220,18 @@ void sm_mcan_write(SmDevice *d, unsigned off, uint32_t value)
         }
         break;
     case 0x50:
-        R(off) &= ~value;
-        if (value & (1u << 15)) {
+        R(off) &= ~written;
+        if (written & (1u << 15)) {
             R(0xf4) &= ~(1u << 25);
         }
         for (unsigned i = 0; i < 2; ++i) {
-            if (value & (8u << (4 * i))) {
+            if (written & (8u << (4 * i))) {
                 R(0xa4 + i * 16) &= ~(1u << 25);
             }
         }
         break;
     case 0x98: case 0x9c:
-        R(off) &= ~value;
+        R(off) &= ~written;
         break;
     case 0xa8: case 0xb8: case 0xf8: {
         unsigned max = off == 0xf8 ? 32 : 64;
@@ -253,7 +255,7 @@ void sm_mcan_write(SmDevice *d, unsigned off, uint32_t value)
         break;
     }
     case 0xd0:
-        transmit(d, value);
+        transmit(d, written);
         break;
     default:
         R(off) = value;

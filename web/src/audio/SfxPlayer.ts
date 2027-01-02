@@ -1,14 +1,43 @@
 import type { AudioOutput } from './AudioOutput';
 import { AUDIO_TRACKS, type SfxTrackId } from './audioTracks';
 
-/** Short, overlapping gameplay clips. HTML fallback elements must also stop on mute. */
+export const MAX_CONCURRENT_SFX_VOICES = 16;
+
+/** Short, overlapping gameplay clips. Caps concurrent voices and disconnects finished nodes. */
 export class SfxPlayer {
+  private readonly activeBufferSources = new Set<AudioBufferSourceNode>();
   private readonly fallbackElements = new Set<HTMLAudioElement>();
   private generation = 0;
 
   constructor(private readonly output: AudioOutput) {}
 
+  private releaseBufferSource(source: AudioBufferSourceNode, stop = false): void {
+    this.activeBufferSources.delete(source);
+    try {
+      source.onended = null;
+    } catch {
+      // Ignore read-only mock properties.
+    }
+    if (stop) {
+      try {
+        source.stop();
+      } catch {
+        // Ignore already-stopped source errors.
+      }
+    }
+    try {
+      source.disconnect?.();
+    } catch {
+      // Ignore disconnect errors.
+    }
+  }
+
   private trackElement(el: HTMLAudioElement): void {
+    while (this.fallbackElements.size >= MAX_CONCURRENT_SFX_VOICES) {
+      const oldest = this.fallbackElements.values().next().value;
+      if (!oldest) break;
+      this.stopElement(oldest);
+    }
     this.fallbackElements.add(el);
     const cleanup = () => {
       this.fallbackElements.delete(el);
@@ -40,6 +69,11 @@ export class SfxPlayer {
 
   stopFallbacks(): void {
     this.generation += 1;
+    if (this.activeBufferSources.size > 0) {
+      for (const source of Array.from(this.activeBufferSources)) {
+        this.releaseBufferSource(source, true);
+      }
+    }
     if (this.fallbackElements.size === 0) return;
     for (const el of Array.from(this.fallbackElements)) {
       this.stopElement(el);
@@ -72,9 +106,22 @@ export class SfxPlayer {
           return false;
         }
         try {
+          while (this.activeBufferSources.size >= MAX_CONCURRENT_SFX_VOICES) {
+            const oldest = this.activeBufferSources.values().next().value;
+            if (!oldest) break;
+            this.releaseBufferSource(oldest, true);
+          }
           const source = ctx.createBufferSource();
           source.buffer = buffer;
           source.connect(sfx);
+          this.activeBufferSources.add(source);
+          try {
+            source.onended = () => {
+              this.releaseBufferSource(source, false);
+            };
+          } catch {
+            // Ignore read-only mock properties.
+          }
           source.start(0);
           return true;
         } catch {

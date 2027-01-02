@@ -1,6 +1,7 @@
 import React from 'react';
 import { useI18n } from '@/i18n';
-import type { MatchRobotSnapshot, MatchSnapshot } from '@/contracts';
+import { isFullCustomPerformanceOverride, type MatchRobotSnapshot, type MatchSnapshot } from '@/contracts';
+import type { WebMatchSnapshot } from '@/sim/sessionFrameAssembler';
 import type { HudNoticeEntry, HudTelemetryLinks, MouseInputDisplayState } from './hudTypes';
 import {
   computeModuleStatus11, computeSlantedPolygon, formatOfficialBuffItems, getRobotNumber, getRobotRoleLabel,
@@ -26,6 +27,109 @@ export interface BottomLeftStatusPanelProps extends ChassisEnergyOverrides {
   moduleLinks?: Partial<HudTelemetryLinks>;
   onOpenLoginPanel?: () => void;
   hudScale?: number;
+}
+
+function areBuffsEqual(a: MatchRobotSnapshot['buffs'], b: MatchRobotSnapshot['buffs']): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (
+      a[i].kind !== b[i].kind ||
+      Math.round(a[i].value * 100) !== Math.round(b[i].value * 100) ||
+      Math.ceil(a[i].remainingSeconds) !== Math.ceil(b[i].remainingSeconds)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function areBottomLeftPropsEqual(
+  prev: BottomLeftStatusPanelProps,
+  next: BottomLeftStatusPanelProps,
+): boolean {
+  if (
+    prev.isSpectator !== next.isSpectator ||
+    prev.hudScale !== next.hudScale ||
+    prev.notices !== next.notices ||
+    prev.robotNotices !== next.robotNotices ||
+    prev.bufferEnergyJ !== next.bufferEnergyJ ||
+    prev.superCapCapacityJ !== next.superCapCapacityJ ||
+    prev.superCapEnabled !== next.superCapEnabled ||
+    prev.powerLimitEnabled !== next.powerLimitEnabled ||
+    prev.moduleLinks !== next.moduleLinks ||
+    Math.floor(prev.outOfCombatSeconds ?? 0) !== Math.floor(next.outOfCombatSeconds ?? 0)
+  ) {
+    return false;
+  }
+  const ra = prev.robot;
+  const rb = next.robot;
+  if (prev.isSpectator || (!ra && !rb)) return true;
+  if (!ra || !rb) return false;
+
+  if (
+    ra.robotId !== rb.robotId ||
+    ra.team !== rb.team ||
+    Math.round(ra.hp) !== Math.round(rb.hp) ||
+    ra.maxHp !== rb.maxHp ||
+    ra.level !== rb.level ||
+    Math.round(ra.experience) !== Math.round(rb.experience) ||
+    ra.isAlive !== rb.isAlive ||
+    ra.isOnline !== rb.isOnline ||
+    ra.isRedCardEjected !== rb.isRedCardEjected ||
+    ra.yellowCards !== rb.yellowCards ||
+    Math.ceil(ra.weaknessRemainingSeconds) !== Math.ceil(rb.weaknessRemainingSeconds) ||
+    Math.floor(ra.outOfCombatSeconds ?? 0) !== Math.floor(rb.outOfCombatSeconds ?? 0) ||
+    ra.heavyInstalled !== rb.heavyInstalled ||
+    ra.heavyUnlocked !== rb.heavyUnlocked ||
+    isFullCustomPerformanceOverride(ra) !== isFullCustomPerformanceOverride(rb) ||
+    ra.chassisPowerLimitWatts !== rb.chassisPowerLimitWatts ||
+    Math.round((ra.chassisPowerWatts ?? 0) * 10) !== Math.round((rb.chassisPowerWatts ?? 0) * 10) ||
+    Math.round((ra.superCapEnergyRatio ?? 0) * 500) !== Math.round((rb.superCapEnergyRatio ?? 0) * 500) ||
+    Math.round((ra.chassisCutSeconds ?? 0) * 10) !== Math.round((rb.chassisCutSeconds ?? 0) * 10) ||
+    Math.round((ra.overpowerRemainingSeconds ?? 0) * 10) !== Math.round((rb.overpowerRemainingSeconds ?? 0) * 10) ||
+    Math.round((ra.yellowWindowSeconds ?? 0) * 10) !== Math.round((rb.yellowWindowSeconds ?? 0) * 10) ||
+    ra.chassisPowerOn !== rb.chassisPowerOn ||
+    ra.gimbalPowerOn !== rb.gimbalPowerOn ||
+    ra.shooterPowerOn !== rb.shooterPowerOn ||
+    ra.isHeatLocked !== rb.isHeatLocked ||
+    ra.rfidMask1 !== rb.rfidMask1 ||
+    ra.rfidMask2 !== rb.rfidMask2 ||
+    !areBuffsEqual(ra.buffs, rb.buffs)
+  ) {
+    return false;
+  }
+
+  const sa = prev.snapshot as WebMatchSnapshot;
+  const sb = next.snapshot as WebMatchSnapshot;
+  if (
+    sa.arenaId !== sb.arenaId ||
+    sa.stage !== sb.stage ||
+    sa.redAssemblyLevel !== sb.redAssemblyLevel ||
+    sa.blueAssemblyLevel !== sb.blueAssemblyLevel
+  ) {
+    return false;
+  }
+
+  const ea = sa.localChassisEnergy?.robotId === ra.robotId ? sa.localChassisEnergy : undefined;
+  const eb = sb.localChassisEnergy?.robotId === rb.robotId ? sb.localChassisEnergy : undefined;
+  if (Boolean(ea) !== Boolean(eb)) return false;
+  if (ea && eb) {
+    if (
+      Math.round(ea.powerW * 10) !== Math.round(eb.powerW * 10) ||
+      Math.round(ea.bufferJ * 2) !== Math.round(eb.bufferJ * 2) ||
+      Math.round(ea.capacitorJ) !== Math.round(eb.capacitorJ) ||
+      ea.capacityJ !== eb.capacityJ ||
+      ea.limitW !== eb.limitW ||
+      ea.limitEnabled !== eb.limitEnabled ||
+      ea.capacitorEnabled !== eb.capacitorEnabled ||
+      Math.round((ea.cutSeconds ?? 0) * 10) !== Math.round((eb.cutSeconds ?? 0) * 10)
+    ) {
+      return false;
+    }
+  }
+
+  return true;
 }
 
 export const BottomLeftStatusPanel = React.memo(function BottomLeftStatusPanel({
@@ -130,4 +234,4 @@ export const BottomLeftStatusPanel = React.memo(function BottomLeftStatusPanel({
       </div>
     </>
   );
-});
+}, areBottomLeftPropsEqual);

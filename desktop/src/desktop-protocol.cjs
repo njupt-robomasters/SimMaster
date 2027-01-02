@@ -20,7 +20,7 @@ function protocolRegistrationError() {
   return 'Linux declined the scheme handler for ' + desktop + '. Check xdg-settings and session permissions.';
 }
 
-function createDesktopProtocol({ app, initialLinks, deliver, focus, log }) {
+function createDesktopProtocol({ app, initialLinks, deliver, log }) {
   const isMac = process.platform === 'darwin';
   const pendingDeepLinks = [];
   let protocolStatus = {
@@ -86,9 +86,7 @@ function createDesktopProtocol({ app, initialLinks, deliver, focus, log }) {
   function receive(raw) {
     const parsed = parseDeepLinkUrl(raw);
     if (!parsed) return false;
-    if (parsed.action === 'launch') {
-      focus();
-    } else if (!deliver(parsed)) {
+    if (parsed.action !== 'launch' && !deliver(parsed)) {
       pendingDeepLinks.push(parsed);
     }
     return true;

@@ -4,8 +4,11 @@ import { Download, FileText, Globe, Trash2 } from 'lucide-react';
 import type { LogLevel } from '@/contracts';
 import { assetManager } from '@/assets';
 import { useI18n, type LanguagePreference } from '@/i18n';
-import { formatClearCacheFeedback } from '@/identity';
 import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
+import {
+  resolveClearCacheOutcome,
+  schedulePostClearCacheReload,
+} from './cacheClearFeedback';
 import {
   clampLogMaxMb,
   clampLogRetentionDays,
@@ -52,7 +55,8 @@ export interface SystemGeneralAndCacheTabProps {
  * and recursive indented resource cache inspector with single-button 2-step cache clear.
  */
 export function SystemGeneralAndCacheTab({ onCopyText }: SystemGeneralAndCacheTabProps) {
-  const { t } = useI18n();
+  const { t, language: activeLanguage } = useI18n();
+  const isEn = activeLanguage === 'en-US';
   const language = useAppStore((s) => s.language);
   const setLanguage = useAppStore((s) => s.setLanguage);
   const logLevel = useAppStore((s) => s.logLevel);
@@ -67,16 +71,6 @@ export function SystemGeneralAndCacheTab({ onCopyText }: SystemGeneralAndCacheTa
   const [exportingLogs, setExportingLogs] = useState(false);
   const [clearingLogs, setClearingLogs] = useState(false);
   const [clearingAllCaches, setClearingAllCaches] = useState(false);
-  const reloadTimerRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    return () => {
-      if (reloadTimerRef.current !== null) {
-        window.clearTimeout(reloadTimerRef.current);
-        reloadTimerRef.current = null;
-      }
-    };
-  }, []);
 
   const usedBytes = logStats?.estimatedBytes ?? 0;
   const activeMaxBytes = logStats?.maxBytes ?? offlineLogger.getMaxBytes();
@@ -162,7 +156,8 @@ export function SystemGeneralAndCacheTab({ onCopyText }: SystemGeneralAndCacheTa
     }
     const clamped = clampLogRetentionDays(parsed);
     setRetentionDraft(String(clamped));
-    if (clamped === lastCommittedRetentionRef.current) return;
+    const prevCommitted = lastCommittedRetentionRef.current;
+    if (clamped === prevCommitted) return;
     lastCommittedRetentionRef.current = clamped;
     try {
       await offlineLogger.setRetentionDays(clamped);
@@ -170,6 +165,9 @@ export function SystemGeneralAndCacheTab({ onCopyText }: SystemGeneralAndCacheTa
       logUserAction('logs.policy', { retentionDays: clamped });
       setLogStats(await offlineLogger.getStats());
     } catch (err) {
+      if (lastCommittedRetentionRef.current === clamped) {
+        lastCommittedRetentionRef.current = prevCommitted;
+      }
       pushToast('error', localizeRuntimeError(err, '保存日志保留天数失败'));
     }
   };
@@ -187,7 +185,8 @@ export function SystemGeneralAndCacheTab({ onCopyText }: SystemGeneralAndCacheTa
     }
     const clampedMb = clampLogMaxMb(parsed);
     setMaxMbDraft(String(clampedMb));
-    if (clampedMb === lastCommittedMaxMbRef.current) return;
+    const prevCommittedMb = lastCommittedMaxMbRef.current;
+    if (clampedMb === prevCommittedMb) return;
     lastCommittedMaxMbRef.current = clampedMb;
     const maxBytes = clampedMb * BYTES_PER_MB;
     try {
@@ -196,6 +195,9 @@ export function SystemGeneralAndCacheTab({ onCopyText }: SystemGeneralAndCacheTa
       logUserAction('logs.policy', { maxMb: clampedMb });
       setLogStats(await offlineLogger.getStats());
     } catch (err) {
+      if (lastCommittedMaxMbRef.current === clampedMb) {
+        lastCommittedMaxMbRef.current = prevCommittedMb;
+      }
       pushToast('error', localizeRuntimeError(err, '保存日志容量上限失败'));
     }
   };
@@ -210,19 +212,11 @@ export function SystemGeneralAndCacheTab({ onCopyText }: SystemGeneralAndCacheTa
       });
       const refreshedSummary = await assetManager.getCacheSummary().catch(() => null);
       useAppStore.getState().setAssetCacheSummary(refreshedSummary);
-      const feedback = formatClearCacheFeedback(result, t);
-      pushToast(feedback.kind, feedback.message, 3200, 'asset:cache');
-      if (reloadTimerRef.current !== null) {
-        window.clearTimeout(reloadTimerRef.current);
+      const outcome = resolveClearCacheOutcome(result, t, isEn);
+      pushToast(outcome.kind, outcome.message, outcome.shouldReload ? 3200 : 4800, 'asset:cache');
+      if (outcome.shouldReload) {
+        schedulePostClearCacheReload();
       }
-      reloadTimerRef.current = window.setTimeout(() => {
-        reloadTimerRef.current = null;
-        try {
-          window.location.reload();
-        } catch {
-          // Ignore reload error in non-browser environments
-        }
-      }, 650);
     } catch (err) {
       pushToast('error', localizeRuntimeError(err, '清理缓存失败，请稍后重试'));
     } finally {

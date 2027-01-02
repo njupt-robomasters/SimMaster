@@ -39,7 +39,6 @@ export interface DirectControlInput {
   spinTop: boolean;
   jump: boolean;
   crouchOrFold: boolean;
-  boostCap: boolean;
   cameraMode: CameraMode;
   freeFlyUp: number;
   freeFlyFast: boolean;

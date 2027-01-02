@@ -133,8 +133,7 @@ export class RenderShmBackend implements IRenderBackend {
   };
 
   render(frame: RenderFrameState): void {
-    if (this.lifetime.signal.aborted || !this.protocol) return;
-    if (this.failure) throw this.failure;
+    if (this.lifetime.signal.aborted || !this.protocol || this.failure) return;
     if (this.waitingFor && (frame.arenaId !== this.waitingFor.arenaId || frame.venueId !== this.waitingFor.venueId)) return;
     const upload = this.blitter ? this.blitter.beginUpload(this.replay) : { replayIfNoNew: false };
     if (!upload) return;

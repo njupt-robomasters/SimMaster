@@ -25,25 +25,34 @@ Json adapters(const Json &render) {
         int id = field(gpu, "vendorId", 0);
         string vendor = id == 0x10de ? "NVIDIA" : id == 0x8086 ? "Intel" : id == 0x106b ? "Apple" :
                         id == 0x1002 || id == 0x1022 ? "AMD" : "Unknown";
-        gpus.push_back({{"id", gpu.at("id")}, {"name", gpu.at("name")}, {"vendor", vendor}, {"type", gpu.at("type")},
+        auto rawKind = lower(field(gpu, "type", "unknown"));
+        if (rawKind != "discrete" && rawKind != "integrated" && rawKind != "software") rawKind = "unknown";
+        gpus.push_back({{"id", gpu.at("id")}, {"name", gpu.at("name")}, {"vendor", vendor}, {"kind", rawKind},
                         {"hwRtCapable", field(gpu, "hwRtCapable", false)}});
     }
     return gpus;
 }
-}
-void Peer::send(string_view type, const Json &payload, const Json &request) const {
+string serializeEnvelope(string_view type, const Json &payload, bool local, const Json &request = {}) {
     Json message = {{"type", type}, {"payload", payload}};
     if (!request.is_null()) message["id"] = request;
     if (!local) filterRemote(message["payload"]);
-    write(1, message.dump(-1, ' ', false, Json::error_handler_t::replace));
+    return message.dump(-1, ' ', false, Json::error_handler_t::replace);
 }
-Session::Session(const Options &opts, Log &log) : opts(opts), log(log), renderer(opts, log), assets(opts) {
+}
+void Peer::send(string_view type, const Json &payload, const Json &request) const {
+    write(1, serializeEnvelope(type, payload, local, request));
+}
+Session::Session(const Options &opts, Log &log) : opts(opts), log(log), assets(opts), renderer(opts, log) {
     hil = std::make_unique<Hil>(opts, log);
     sensors = std::make_unique<Sensors>(opts,log);
     refreshAssets();
     resetMatch();
 }
-Session::~Session() = default;
+Session::~Session() {
+    sensors.reset();
+    hil.reset();
+    renderer.stop();
+}
 void Session::assetsCommitted() {
     std::lock_guard lock(gate);
     refreshAssets();
@@ -127,20 +136,43 @@ Json Session::lease(const Peer &client) const {
             {"activeControllerLabel", owner ? Json(owner->label) : Json(nullptr)},
             {"isSelfActiveController", &client == owner}, {"connectedClientsCount", clients.size()}, {"leaseEpoch", epoch}};
 }
+void Session::rejectControl(Peer &peer, string_view type, const Json &id) const {
+    auto rejected = lease(peer);
+    rejected["requestType"] = type;
+    rejected["reason"] = "Controller required";
+    peer.send("control.rejected", rejected, id);
+}
 Json Session::snapshot() {
     refreshAssets();
     return {{"match", match}, {"render", renderer.status()}, {"sensors", sensors->status()}, {"mcuBoards", hil->boardStatus()}};
 }
 void Session::changeOwner(Peer *peer) {
     if (authorization) *authorization = false;
-    renderer.stop();
+    const bool stoppedRender = renderer.stop();
     owner = peer;
     ++epoch;
     log.write("SESSION", string(peer ? "Controller assigned" : "Controller released") + " epoch=" + to_string(epoch));
     authorization = std::make_shared<std::atomic<bool>>(true);
+    if (stoppedRender) {
+        renderer.clearDirty();
+        broadcast("render.status", renderer.status());
+    }
+}
+void Session::broadcastFiltered(string_view type, const Json &data, const std::function<bool(const Peer &)> &predicate) {
+    std::optional<string> localSerialized, remoteSerialized;
+    for (auto peer : clients) {
+        if (!predicate(*peer)) continue;
+        if (peer->local) {
+            if (!localSerialized) localSerialized = serializeEnvelope(type, data, true);
+            peer->sendSerialized(*localSerialized);
+        } else {
+            if (!remoteSerialized) remoteSerialized = serializeEnvelope(type, data, false);
+            peer->sendSerialized(*remoteSerialized);
+        }
+    }
 }
 void Session::broadcast(string_view type, const Json &data, Peer *except) {
-    for (auto peer : clients) if (peer != except) peer->send(type, data);
+    broadcastFiltered(type, data, [except](const Peer &peer) { return &peer != except; });
 }
 void Session::notifyLease() {
     std::set<string> addresses;
@@ -186,7 +218,7 @@ void Session::hello(Peer &peer, const Json &p, const Json &id, string_view secre
     Json capabilities = {{"localEngineConnected", true}, {"isElectronShell", peer.kind == "electron"},
         {"availableMcuBackends", qemu ? Strings{"qemu"} : Strings{}},
         {"canUseOpenOcd", qemu},
-        {"canBridgeWslSensors", string_view(osName) != "macos"}, {"canUseNativeRender", native},
+        {"canBridgeWslSensors", Sensors::canBridgeSensors(opts)}, {"canUseNativeRender", native},
         {"availableRenderBackends", renderers}, {"allowDirectControlInRoom", true}, {"hasWebGpu", true}, {"isSecureContext", true}};
     auto state = snapshot();
     Json welcome = {{"hostMode", opts.embedded ? "desktop-embedded" : "standalone"}, {"engineVersion", ENGINE_VERSION},
@@ -220,16 +252,16 @@ void Session::receive(Peer &peer, int opcode, string_view payload, string_view s
         if (opcode == 2) {
             auto magic = payload.size()>=4 ? load<uint32_t>(payload.data()) : 0;
             type = magic == 0x534d4943 ? "binary.smic" : magic == 0x534d4c44 ? "binary.smld" : "binary.frame";
-            if (&peer != owner) peer.send("control.rejected", {{"requestType", type}, {"reason", "Controller required"}, {"leaseEpoch", epoch}});
+            if (&peer != owner) rejectControl(peer, type);
             else if (type == "binary.smld") {
                 try { sensors->submit(Scan::parse(View(reinterpret_cast<const uint8_t *>(payload.data()),payload.size()))); }
                 catch (const std::exception &e) {
-                    peer.send("engine.error",{{"code","SMLD_FRAME_ERROR"},{"message",e.what()},{"requestType",type}});
+                    peer.send("engine.error",{{"code","SMLD_FRAME_ERROR"},{"message",peer.local ? e.what() : "请在引擎主机查看日志"},{"requestType",type}});
                 }
             } else {
                 try { sensors->camera.ingest(payload); }
                 catch (const std::exception &e) {
-                    peer.send("engine.error",{{"code","SMIC_FRAME_ERROR"},{"message",e.what()},{"requestType","binary.smic"}});
+                    peer.send("engine.error",{{"code","SMIC_FRAME_ERROR"},{"message",peer.local ? e.what() : "请在引擎主机查看日志"},{"requestType","binary.smic"}});
                 }
             }
             return;
@@ -247,7 +279,7 @@ void Session::receive(Peer &peer, int opcode, string_view payload, string_view s
             lock.lock();
             if (!peer.revoked) peer.send("logs.bundleResponse", bundle, id);
         } else if (type == "engine.hello") hello(peer, p, id, secret);
-        else dispatch(peer, type, p, id);
+        else dispatch(lock, peer, type, p, id);
     } catch (const Forbidden &) {
         peer.send("engine.error", {{"code", "FORBIDDEN"}, {"message", "Access denied"}, {"requestType", type}}, id);
     } catch (const std::exception &error) {
@@ -258,7 +290,7 @@ void Session::receive(Peer &peer, int opcode, string_view payload, string_view s
                                   {"message", peer.local ? message : "请在引擎主机查看日志"}}, id);
     }
 }
-void Session::dispatch(Peer &peer, const string &type, const Json &p, const Json &id) {
+void Session::dispatch(std::unique_lock<std::mutex> &lock, Peer &peer, const string &type, const Json &p, const Json &id) {
     if (type == "engine.ping") {
         using namespace std::chrono;
         static auto start = Clock::now();
@@ -269,25 +301,31 @@ void Session::dispatch(Peer &peer, const string &type, const Json &p, const Json
     if (!peer.local && type.starts_with("logs.")) throw Forbidden();
     if (peer.id.empty() || (&peer != owner && type != "control.takeover" &&
                             type != "mcu.scopeSubscribe" && type != "sensors.wslList")) {
-        auto rejected = lease(peer);
-        rejected["requestType"] = type;
-        rejected["reason"] = "Controller required";
-        peer.send("control.rejected", rejected, id);
+        rejectControl(peer, type, id);
         return;
     }
     if (type == "control.takeover") {
-        changeOwner(&peer);
-        notifyLease();
+        // Self-takeover is idempotent and must not kill the active controller's renderer or asset lease.
+        if (&peer != owner) {
+            changeOwner(&peer);
+            notifyLease();
+        }
         peer.send("engine.statePush", snapshot(), id);
         if (hil->active()) peer.send("mcu.hilStatus", hil->status());
     } else if (type == "logs.setPolicy") log.policy(p);
     else if (type == "sim.startArena") {
         const auto root = assets.root();
+        const bool hadHil = wasRunning;
         hil->bind(root, field(p, "arenaId", arena), field(p, "profileId", profile), field(p, "robotId", robot));
         publishedRoot = root;
         arena = field(p, "arenaId", arena);
         profile = field(p, "profileId", profile);
         robot = field(p, "robotId", robot);
+        if (hadHil) {
+            wasRunning = false;
+            log.write("MCU", "HIL stopped reason=arena_change");
+            broadcast("mcu.hilStatus", hil->status());
+        }
         bindSensors();
         resetMatch();
         log.write("ARENA", "Arena started robot=" + to_string(robot));
@@ -295,6 +333,7 @@ void Session::dispatch(Peer &peer, const string &type, const Json &p, const Json
         peer.send("engine.statePush", next, id);
         broadcast("engine.statePush", next, &peer);
     } else if (type == "sim.refereeSync") {
+        require(p.is_object(), "Expected match snapshot object");
         hil->input(type,p);
         match = p;
         broadcast("engine.statePush", {{"match", match}}, &peer);
@@ -314,7 +353,10 @@ void Session::dispatch(Peer &peer, const string &type, const Json &p, const Json
         require(p.is_object(),"Expected sensor settings");
         sensors->request({peer.grant,type,id,p,type == "sensors.configure" ? authorization : nullptr});
     } else if (type == "render.configure") {
-        auto status = renderer.configure(assets.root(), p);
+        auto auth = authorization;
+        auto root = assets.root();
+        auto status = renderer.configure(lock, auth, root, p);
+        if (peer.revoked || owner != &peer) return;
         peer.send("render.status", status, id);
         status.erase("ticket");
         broadcast("render.status", status, &peer);
@@ -333,8 +375,11 @@ Assets::Authorize Session::controller(string_view grant, bool local) {
 Json Session::clearCache(string_view grant) {
     std::lock_guard lock(gate);
     if (!opts.embedded && owner && (!owner->local || !equalSecret(owner->grant, grant))) throw Forbidden();
-    bool stopped = renderer.status().at("running");
-    renderer.stop();
+    const bool stopped = renderer.stop();
+    if (stopped) {
+        renderer.clearDirty();
+        broadcast("render.status", renderer.status());
+    }
     uintmax_t bytes = 0;
     int deleted = 0, locked = 0;
     for (const auto &dir : {opts.cache / "shaders", opts.cache / "physics"}) {
@@ -357,6 +402,30 @@ std::set<string> Session::paired() {
     std::set<string> result;
     for (auto peer : clients) if (!peer->local) result.insert(peer->address);
     return result;
+}
+std::optional<string> Session::remoteController() {
+    std::lock_guard lock(gate);
+    if (owner && !owner->local) return owner->address;
+    return {};
+}
+void Session::revokeRemote() {
+    std::lock_guard lock(gate);
+    bool revokedAny = false;
+    Peer *fallbackLocal = nullptr;
+    for (auto peer : clients) {
+        if (!peer->local) {
+            peer->revoked = true;
+            revokedAny = true;
+        } else if (!fallbackLocal) {
+            fallbackLocal = peer;
+        }
+    }
+    if (owner && !owner->local) {
+        changeOwner(fallbackLocal);
+        notifyLease();
+    } else if (revokedAny) {
+        sensors->peers({});
+    }
 }
 void Session::subscribe() {
     hil->subscribe(std::any_of(clients.begin(), clients.end(), [](auto c){ return c->subscribed; }));
@@ -385,8 +454,10 @@ void Session::dispatchHil(Peer &peer, const string &type, const Json &p, const J
             hil->program(root,p,false);
         }
         hil->start(root,p,match);
-        publishedRoot = root;
-        arena = field(p,"arenaId",arena); robot = field(p,"robotId",robot); profile = field(p,"profileId",profile);
+        if (hil->active()) {
+            publishedRoot = root;
+            arena = field(p,"arenaId",arena); robot = field(p,"robotId",robot); profile = field(p,"profileId",profile);
+        }
     } else if (stop) {
         hil->shutdown();
         refreshAssets();
@@ -433,9 +504,9 @@ bool Session::tick() {
                 broadcast("mcu.telemetry",{{"boards",pose.at("boards")}});
                 nextTelemetry = Clock::now()+250ms;
             }
-            for (auto c : clients) if (c->subscribed) c->send("mcu.hilPose",pose);
+            broadcastFiltered("mcu.hilPose", pose, [](const Peer &c) { return c.subscribed; });
             pose.erase("scopeSamples");
-            for (auto c : clients) if (!c->subscribed) c->send("mcu.hilPose",pose);
+            broadcastFiltered("mcu.hilPose", pose, [](const Peer &c) { return !c.subscribed; });
         }
         if (clients.empty() && Clock::now() >= nextIdleCheck) {
             debugActive = hil->debuggerAttached();

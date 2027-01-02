@@ -20,7 +20,6 @@
 const SHM_MAGIC = 0x534d4642;
 const SHM_VERSION = 2;
 const SHM_FORMAT_BGRA8 = 1;
-const SHM_FORMAT_RGBA8 = 2;
 const SHM_HEADER_BYTES = 64;
 const MAX_SLOT_BYTES = 0x7fffffc0;
 
@@ -187,76 +186,10 @@ function selectFrameSeq(header, published, lastSeq, preferNext) {
   return published;
 }
 
-function readLatestFrameFromMemory(memBytes, lastSeq, destBytes, options = {}) {
-  if (!(memBytes instanceof Uint8Array)) {
-    throw new TypeError('memBytes must be a Uint8Array.');
-  }
-  if (memBytes.byteLength < SHM_HEADER_BYTES) return null;
-
-  const dv = new DataView(memBytes.buffer, memBytes.byteOffset, memBytes.byteLength);
-  const hdr = parseSharedFrameHeader(dv);
-  const width = options.width ?? hdr.width;
-  const height = options.height ?? hdr.height;
-  const stride = options.stride ?? hdr.stride;
-  const slotBytes = options.slotBytes ?? hdr.slotBytes;
-  const convertToRgba = options.convertToRgba !== false;
-  const maxAttempts = options.maxAttempts ?? 3;
-  const seqReader = options.readSeqOverride || null;
-  const checkSlotParity = options.checkSlotParity !== false;
-
-  const neededBytes = stride * height;
-  if (neededBytes <= 0 || destBytes.byteLength < width * height * 4) {
-    return null;
-  }
-
-  for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    const seqBefore = seqReader
-      ? BigInt(seqReader(attempt, 'before'))
-      : dv.getBigUint64(HEADER_OFFSETS.frameSeq, true);
-    if (seqBefore === 0n || seqBefore === BigInt(lastSeq)) {
-      return null;
-    }
-
-    // Read active slot index and matching simulation timestamp
-    const activeSlot = dv.getUint32(HEADER_OFFSETS.activeSlot, true) & 1;
-    if (checkSlotParity && Number(seqBefore & 1n) !== activeSlot) continue;
-    const copiedSeq = selectFrameSeq(dv, seqBefore, BigInt(lastSeq), options.preferNext && attempt === 0);
-    const slot = copiedSeq === seqBefore ? activeSlot : 1 - activeSlot;
-    const slotOffset = SHM_HEADER_BYTES + slot * slotBytes;
-    if (slotOffset + neededBytes > memBytes.byteLength) {
-      return null;
-    }
-    const tsOffset = slot === 0 ? HEADER_OFFSETS.timestamp0 : HEADER_OFFSETS.timestamp1;
-    const timestampNs = dv.getBigUint64(tsOffset, true);
-
-    packRows(memBytes, slotOffset, destBytes, width, height, stride, convertToRgba);
-
-    const seqAfter = seqReader
-      ? BigInt(seqReader(attempt, 'after'))
-      : dv.getBigUint64(HEADER_OFFSETS.frameSeq, true);
-
-    if (slotStillValid(copiedSeq, seqAfter, dv)) {
-      return {
-        seq: copiedSeq,
-        slot,
-        width,
-        height,
-        stride: width * 4,
-        format: convertToRgba ? 'rgba8' : 'bgra8',
-        timestampNs,
-        droppedTearRetries: attempt,
-      };
-    }
-  }
-
-  return null;
-}
-
 module.exports = {
   SHM_MAGIC,
   SHM_VERSION,
   SHM_FORMAT_BGRA8,
-  SHM_FORMAT_RGBA8,
   SHM_HEADER_BYTES,
   MAX_SLOT_BYTES,
   HEADER_OFFSETS,
@@ -265,7 +198,6 @@ module.exports = {
   writeSharedFrameHeader,
   validateSharedFrameHeader,
   convertBgraToRgba,
-  readLatestFrameFromMemory,
   packRows,
   slotStillValid,
   selectFrameSeq,

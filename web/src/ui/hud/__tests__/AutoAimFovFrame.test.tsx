@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { patchUserPreferences } from '@/app/UserPreferencesStore';
 import { SimMasterRuntime } from '@/app/SimMasterRuntime';
 import { computeAutoAimProjection, DEG_TO_RAD } from '@/sim';
+import { useAppStore } from '@/store';
+import { TacticalNumberSlider } from '@/ui/common/TacticalNumberSlider';
 import { HeatReticleCanvas } from '../HeatReticleCanvas';
 import {
   AUTO_AIM_FOV_FRAME_STYLE,
@@ -206,6 +208,7 @@ describe('Native Auto-Aim FOV Reference Frame (AutoAimProjection.cs + MainWindow
     function Harness() {
       const [fov, setFov] = useState(45);
       const [showPopover, setShowPopover] = useState(true);
+      const setAutoAimFovPreviewDeg = useAppStore((s) => s.setAutoAimFovPreviewDeg);
       return (
         <div>
           <HeatReticleCanvas
@@ -216,22 +219,16 @@ describe('Native Auto-Aim FOV Reference Frame (AutoAimProjection.cs + MainWindow
           />
           {showPopover && (
             <div data-sim-card="aim">
-              <input
-                type="range"
-                aria-label="自瞄视场"
+              <TacticalNumberSlider
+                label="自瞄视场"
                 min={10}
                 max={120}
+                step={1}
+                precision={0}
+                unit="°"
                 value={fov}
-                onChange={(e) => setFov(Number(e.target.value))}
-              />
-              <input
-                type="text"
-                aria-label="自瞄视场 数值"
-                value={String(fov)}
-                onChange={(e) => {
-                  const n = Number(e.target.value);
-                  if (Number.isFinite(n)) setFov(n);
-                }}
+                onChange={setFov}
+                onPreviewChange={setAutoAimFovPreviewDeg}
               />
               <button type="button" onClick={() => setShowPopover(false)}>
                 close
@@ -290,11 +287,11 @@ describe('Native Auto-Aim FOV Reference Frame (AutoAimProjection.cs + MainWindow
     });
     expect(host.querySelector('canvas')).toBeNull();
 
-    // 5. Keyboard arrow on slider -> shows on keydown, hides on keyup
+    // 5. Keyboard arrow on slider -> shows on keydown (Escape above cancelled draft back to 72), hides on keyup
     act(() => {
       slider.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
     });
-    expect(host.querySelector('canvas')?.getAttribute('data-autoaim-fov-preview')).toBe('30');
+    expect(host.querySelector('canvas')?.getAttribute('data-autoaim-fov-preview')).toBe('72');
     act(() => {
       slider.dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowRight', bubbles: true }));
     });

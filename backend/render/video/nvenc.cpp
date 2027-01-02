@@ -56,7 +56,7 @@ class NvEncoder final : public Encoder {
         cfg.gopLength = config.fps;
         cfg.rcParams.rateControlMode = NV_ENC_PARAMS_RC_CBR;
         cfg.rcParams.averageBitRate = config.bitrate();
-        cfg.rcParams.vbvBufferSize = config.bitrate() / config.fps;
+        cfg.rcParams.vbvBufferSize = (config.bitrate() / std::max(1u, config.fps)) * 3u;
         cfg.rcParams.vbvInitialDelay = cfg.rcParams.vbvBufferSize;
         cfg.rcParams.enableLookahead = 0;
         cfg.rcParams.zeroReorderDelay = 1;
@@ -92,6 +92,15 @@ public:
     explicit NvEncoder(const Config &cfg) : config(cfg) {}
     void start() {
         selectDevice();
+        if (auto maxVersionFn = driver.load<decltype(NvEncodeAPIGetMaxSupportedVersion)>("NvEncodeAPIGetMaxSupportedVersion")) {
+            uint32_t maxVer = 0;
+            if (maxVersionFn(&maxVer) == NV_ENC_SUCCESS && maxVer < NVENCAPI_VERSION) {
+                throw std::runtime_error("NVENC driver API too old (driver=" + std::to_string(maxVer >> 4) + "." +
+                                         std::to_string(maxVer & 0xFu) + ", required=" +
+                                         std::to_string(NVENCAPI_MAJOR_VERSION) + "." +
+                                         std::to_string(NVENCAPI_MINOR_VERSION) + ")");
+            }
+        }
         api.version = NV_ENCODE_API_FUNCTION_LIST_VER;
         auto create = driver.load<decltype(NvEncodeAPICreateInstance)>("NvEncodeAPICreateInstance");
         check(create(&api), "driver API");
@@ -121,7 +130,7 @@ public:
         if (context) destroy(context);
     }
     const char *name() const override { return "NVENC"; }
-    void encode(const uint8_t *bgra, AccessUnit &unit) override {
+    void encode(const uint8_t *bgra, AccessUnit &unit, bool forceKey) override {
         NV_ENC_LOCK_INPUT_BUFFER map{};
         map.version = NV_ENC_LOCK_INPUT_BUFFER_VER;
         map.inputBuffer = input;
@@ -135,6 +144,8 @@ public:
         picture.inputWidth = config.width;
         picture.inputHeight = config.height;
         picture.inputPitch = map.pitch;
+        if (forceKey || frame == 0)
+            picture.encodePicFlags = NV_ENC_PIC_FLAG_FORCEIDR | NV_ENC_PIC_FLAG_OUTPUT_SPSPPS;
         picture.inputTimeStamp = frame++;
         picture.outputBitstream = output;
         picture.bufferFmt = NV_ENC_BUFFER_FORMAT_NV12;

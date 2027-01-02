@@ -5,15 +5,15 @@ import { UNIFIED_GREEN_LED } from '../props/arenaPropTextures';
 
 /**
  * Double-buffered 128x4 RGBA `DataTexture` strip for each robot's LI01 rear `health_bar`.
- * Ping-ponging two pre-allocated `DataTexture` slots on bucket change triggers synchronous GPU
- * upload + bind-group refresh across Three.js r175 WebGPU and WebGL2 with zero CanvasTexture
- * driver lag and zero cross-robot bind-group aliasing in multiplayer.
+ * Ping-pongs two pre-allocated `Uint8Array` pixel buffers under a single `DataTexture`
+ * (`texture.image.data = nextBuffer; texture.needsUpdate = true`) so HP/healing updates
+ * never reassign `mat.emissiveMap` or flip `mat.needsUpdate = true` (zero WebGPU pipeline rebuilds).
  */
 interface RobotHealthStrip {
   width: number;
   height: number;
   buffers: [Uint8Array, Uint8Array];
-  textures: [THREE.DataTexture, THREE.DataTexture];
+  texture: THREE.DataTexture;
   activeSlot: 0 | 1;
   lastKey: string;
 }
@@ -87,13 +87,12 @@ function createRobotHealthStrip(): RobotHealthStrip {
   const buf1 = new Uint8Array(byteLen);
   buf0.fill(255);
   buf1.fill(255);
-  const tex0 = makeLinearHealthStripTexture(buf0, HEALTH_STRIP_WIDTH, HEALTH_STRIP_HEIGHT);
-  const tex1 = makeLinearHealthStripTexture(buf1, HEALTH_STRIP_WIDTH, HEALTH_STRIP_HEIGHT);
+  const texture = makeLinearHealthStripTexture(buf0, HEALTH_STRIP_WIDTH, HEALTH_STRIP_HEIGHT);
   return {
     width: HEALTH_STRIP_WIDTH,
     height: HEALTH_STRIP_HEIGHT,
     buffers: [buf0, buf1],
-    textures: [tex0, tex1],
+    texture,
     activeSlot: 0,
     lastKey: '',
   };
@@ -228,7 +227,7 @@ export class RobotLights {
       mat.map = mat.roughnessMap = mat.metalnessMap = null;
       if (isWebGpu) tagRobotDynamicCacheKey(mat, `robot-hp-strip:${robotId}`);
       this.strip ??= createRobotHealthStrip();
-      mat.emissiveMap = this.strip.textures[this.strip.activeSlot];
+      mat.emissiveMap = this.strip.texture;
       mat.needsUpdate = true;
       this.healthBarMats.push(mat);
     } else {
@@ -388,17 +387,14 @@ export class RobotLights {
       }
     }
 
-    const nextTex = strip.textures[nextSlot];
-    nextTex.needsUpdate = true;
-    for (const mat of this.healthBarMats) {
-      mat.emissiveMap = nextTex;
-      mat.needsUpdate = true;
-    }
+    // Swap pixel buffer in-place on the single bound DataTexture without invalidating material pipelines.
+    strip.texture.image.data = data;
+    strip.texture.needsUpdate = true;
   }
 
   dispose(): void {
     if (!this.strip) return;
-    for (const texture of this.strip.textures) texture.dispose();
+    this.strip.texture.dispose();
     this.strip = null;
   }
 }

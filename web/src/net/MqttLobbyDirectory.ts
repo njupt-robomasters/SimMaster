@@ -81,14 +81,15 @@ export class MqttLobbyDirectory implements ILobbyDirectory {
     const path = name.match(/^simmaster\/v1\/lobby\/((?:[\w.+-]|%2[Bb])+)\/(\d{6})$/);
     if (!path) return;
     path[1] = decodeURIComponent(path[1]);
-    if (path[1] === APP_VERSION && !bytes.length) {
-      if (this.rooms.delete(name)) this.notify();
+    const key = `${path[1]}/${path[2]}`;
+    if (!bytes.length) {
+      if (this.rooms.delete(key)) this.notify();
       return;
     }
     const entry = entryFor(path, bytes);
     if (!entry) return;
-    const previous = this.rooms.get(name)?.entry;
-    this.rooms.set(name, { entry, seen: performance.now() });
+    const previous = this.rooms.get(key)?.entry;
+    this.rooms.set(key, { entry, seen: performance.now() });
     if (!previous || previous.roomName !== entry.roomName || previous.memberCount !== entry.memberCount ||
       previous.format !== entry.format || previous.hasPassword !== entry.hasPassword) this.notify();
   };

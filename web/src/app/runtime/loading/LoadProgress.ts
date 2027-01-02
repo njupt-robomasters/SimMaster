@@ -108,9 +108,11 @@ export class LoadProgress {
   }
 
   dispose(): void {
+    this.stopTasks();
     this.stalledSplash = null;
     this.unsubscribeAssetProgress?.();
     this.unsubscribeAssetProgress = null;
+    this.progressListeners.clear();
   }
 
   stopTasks(): void {

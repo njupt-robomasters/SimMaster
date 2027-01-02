@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import React, { useMemo } from 'react';
 import { Trash2, X } from 'lucide-react';
 import type { OscilloscopeSample } from '@/contracts';
 import type { ResolvedScopeChannel } from './oscilloscopeTypes';
@@ -19,7 +19,7 @@ export interface OscilloscopeAddedSignalsPanelProps {
  * Dedicated full-height `已添加信号` manager with show/hide checkboxes,
  * clickable color bars, live numeric readouts, per-channel removal, and `清空`.
  */
-export function OscilloscopeAddedSignalsPanel({
+export const OscilloscopeAddedSignalsPanel = React.memo(function OscilloscopeAddedSignalsPanel({
   channels,
   cursorSample,
   livePreviewSample,
@@ -148,4 +148,4 @@ export function OscilloscopeAddedSignalsPanel({
       </div>
     </aside>
   );
-}
+});

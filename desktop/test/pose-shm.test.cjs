@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
-const { McuPoseReader } = require('../src/pose-shm-bridge.cjs');
+const { McuPoseReader, resolvePosixTempDir } = require('../src/pose-shm-bridge.cjs');
 
 function fixture() {
   const desc = { name: 'simmaster-pose-' + randomUUID().replaceAll('-', ''), version: 1, joints: ['yaw', 'pitch'] };
@@ -28,19 +28,29 @@ function fixture() {
   return { desc, bytes, publish };
 }
 
-test('SMP1 retries concurrent writes, checks full sequence across low-word wrap and closes once', () => {
+test('SMP1 emits Acquire barriers, retries concurrent writes, checks full sequence across low-word wrap and closes once', () => {
   const { bytes, desc, publish } = fixture();
   let closes = 0, change;
-  const reader = new McuPoseReader(() => ({
-    read(dst, off) {
-      Buffer.from(dst.buffer, dst.byteOffset, dst.byteLength).set(bytes.subarray(off, off + dst.byteLength));
-      if (off) change?.();
-    },
-    close() { closes++; },
-  }));
+  const trace = [];
+  const reader = new McuPoseReader(
+    () => ({
+      read(dst, off) {
+        trace.push(off === 0 ? 'hdr' : 'slot');
+        Buffer.from(dst.buffer, dst.byteOffset, dst.byteLength).set(bytes.subarray(off, off + dst.byteLength));
+        if (off) change?.();
+      },
+      close() { closes++; },
+    }),
+    { memoryBarrier: () => trace.push('barrier') },
+  );
   assert.equal(reader.open(desc), true);
   assert.equal(reader.poll(), null);
   publish(0xffffffffn);
+  trace.length = 0;
+  assert.deepEqual([...reader.poll()], [2.25, 4294967295000, 103, 1,
+    ...Array.from({ length: 15 }, (_, i) => i - 7.5), Math.PI, -1]);
+  assert.deepEqual(trace, ['hdr', 'barrier', 'slot', 'barrier', 'hdr']);
+
   change = () => { publish(0x100000000n); change = null; };
   assert.deepEqual([...reader.poll()], [2.25, 4294967296000, 103, 1,
     ...Array.from({ length: 15 }, (_, i) => i - 7.5), Math.PI, -1]);
@@ -55,6 +65,13 @@ test('SMP1 retries concurrent writes, checks full sequence across low-word wrap 
   assert.equal(reader.poll(), null);
   assert.equal(reader.open({ ...desc, name: '../' + desc.name }), false);
   assert.equal(reader.open({ ...desc, joints: Array(33).fill('x') }), false);
+});
+
+test('resolvePosixTempDir matches C++ mapping.hpp (TMPDIR fallback /tmp, ignoring TMP/TEMP)', () => {
+  assert.equal(resolvePosixTempDir({}), '/tmp');
+  assert.equal(resolvePosixTempDir({ TMP: '/var/tmp', TEMP: '/other' }), '/tmp');
+  assert.equal(resolvePosixTempDir({ TMPDIR: '/run/user/1000///', TMP: '/ignored' }), '/run/user/1000');
+  assert.equal(resolvePosixTempDir({ TMPDIR: '/' }), '/');
 });
 
 test('SMP1 rejects invalid layout or joint count before reading either slot', t => {
@@ -82,7 +99,7 @@ test('Unix real file mapping rejects truncation, follows both slots and survives
   { skip: process.platform === 'win32' }, t => {
     const warn = t.mock.method(console, 'warn', () => {});
     const { bytes, desc, publish } = fixture();
-    const file = path.join(os.tmpdir(), desc.name);
+    const file = path.join(resolvePosixTempDir(process.env), desc.name);
     const reader = new McuPoseReader();
     const fd = fs.openSync(file, 'wx', 0o600);
     try {

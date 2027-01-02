@@ -3,13 +3,15 @@
 #include "sensors/lidar.hpp"
 #include "core/assets.hpp"
 #ifdef _WIN32
-#include <timeapi.h>
 #include <processthreadsapi.h>
 #endif
 
 namespace sm {
 namespace {
 constexpr const char *buttons[]{"pause","trigger","fn1","fn2","mouseLeft","mouseRight","mouseMiddle"};
+}
+void Hil::validateMips(int mips) {
+    require(mips > 0 && mips <= 10000, "Invalid instruction budget");
 }
 Hil::GateGuard::GateGuard(Hil &hil) : hil(hil) {
     hil.gateWaiters.fetch_add(1, std::memory_order_acq_rel);
@@ -36,13 +38,19 @@ void Hil::bind(const fs::path &assets, const string &arenaId, const string &prof
     fault.clear();
     // Attaching boards to the current body is not a new arena. Keep the host's
     // queued prop and collision frames until start() builds their physics world.
-    if (!ecu.is_null() && boundRoot == assets && arena == arenaId && profile == profileId && robot == robotId) return;
+    if (!ecu.is_null() && boundRoot == assets && arena == arenaId && profile == profileId && robot == robotId) {
+        publishSnapshot();
+        return;
+    }
     boundRoot = assets;
     arena = arenaId; profile = profileId; robot = robotId;
     props = remote = Json::object();
-    std::lock_guard inLock(inputGate);
-    pending.props = pending.remote = Json::object();
-    pending.hasProps = pending.hasRemote = false;
+    {
+        std::lock_guard inLock(inputGate);
+        pending.props = pending.remote = Json::object();
+        pending.hasProps = pending.hasRemote = false;
+    }
+    publishSnapshot();
 }
 void Hil::start(const fs::path &assets, const Json &request, const Json &snapshot) {
     auto id = field(request,"profileId",profile), map = field(request,"arenaId",arena);
@@ -74,7 +82,7 @@ void Hil::start(const fs::path &assets, const Json &request, const Json &snapsho
     publishHz = std::clamp(field(request,"publishHz",60),60,120);
     if (field(request,"mips",0) > 0) {
         auto mips = request.at("mips").get<int>();
-        require(mips <= 10000, "Invalid instruction budget");
+        validateMips(mips);
         boards.at(boardIndex(field(request,"boardId"))).budget = mips;
     }
     if (request.contains("gdbEnabled") && !request.at("gdbEnabled").is_null()) {
@@ -106,22 +114,28 @@ void Hil::start(const fs::path &assets, const Json &request, const Json &snapsho
         processes.clear();
         for (size_t i = 0; i < boards.size(); ++i) processes.push_back(qemu->at(i).pid());
         metrics.sample(processes);
-        if (!debugBoard.empty()) startDebug();
         running = true;
+        if (!debugBoard.empty()) startDebug();
+        publishSnapshot();
         thread = std::jthread([this](std::stop_token token) { loop(token); });
         log.write("MCU", "HIL started " + arena + "/" + profile);
     } catch (const std::exception &error) {
         stop();
         fault = error.what();
         log.write("MCU",fault,true);
+        publishSnapshot();
     }
 }
 void Hil::stop() {
     running = false;
     if (thread.joinable()) {
-        thread.request_stop();
+        // Hold gate while signalling stop to avoid a lost wakeup on gateCv.
+        {
+            std::lock_guard lock(gate);
+            thread.request_stop();
+        }
         gateCv.notify_all();
-        qemu->cancel();
+        if (qemu) qemu->cancel();
         thread.join();
     }
     stopDebug();
@@ -143,13 +157,15 @@ void Hil::stop() {
         std::lock_guard poseLock(poseGate);
         lastPose = nullptr;
     }
-    pendingShots = scope = Json::array();
+    pendingShots = Json::array();
+    scope.clear();
     for (auto &b : boards) {
         for (auto &c : b.cdc) c->connect(false);
         b.custom = fs::is_regular_file(b.storage / "firmware.elf");
     }
+    publishSnapshot();
 }
-void Hil::shutdown() { stop(); boards.clear(); fault.clear(); debugBoard.clear(); }
+void Hil::shutdown() { stop(); boards.clear(); fault.clear(); debugBoard.clear(); publishSnapshot(); }
 void Hil::applyAction(const Json &p) {
     if (!world || !drive) return;
     auto action = lower(field(p,"action"));
@@ -295,7 +311,6 @@ void Hil::publishCamera(uint64_t stamp) {
 }
 void Hil::loop(std::stop_token stop) {
 #ifdef _WIN32
-    timeBeginPeriod(1);
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
 #endif
     try {
@@ -308,7 +323,8 @@ void Hil::loop(std::stop_token stop) {
             waitUntil(next,100us);
             auto begin = Clock::now();
             next += 1ms;
-            if (begin > next + 100ms) next = begin + 1ms;
+            // Absorb at most 2 ms of OS jitter so a stall never triggers a multi-quantum RTF >> 1 burst.
+            if (begin > next + 2ms) next = begin + 1ms;
             std::unique_lock lock(gate);
             if (stop.stop_requested()) break;
             drainInputs();
@@ -320,6 +336,7 @@ void Hil::loop(std::stop_token stop) {
                     publishCamera(stamp);
                     if (scanner) scanner->sample(*world, tick, stamp);
                     publish(tick*1000,true);
+                    publishSnapshot();
                     nextFrozen = begin+std::chrono::microseconds(1000000/publishHz);
                 }
                 lock.unlock();
@@ -330,10 +347,7 @@ void Hil::loop(std::stop_token stop) {
                 next = window = Clock::now();
                 continue;
             }
-            auto stamp = nowNs();
             world->sample();
-            publishCamera(stamp);
-            if (scanner) scanner->sample(*world,tick,stamp);
             serial.clear(); commands.clear();
             if (tick%14 == 0) {
                 Json current;
@@ -356,7 +370,11 @@ void Hil::loop(std::stop_token stop) {
             drive->apply(*world, arrivals);
             uint64_t endUs = (++tick)*1000;
             world->step(endUs);
-            qemu->end(endUs, received, stamp);
+            // Sample wall-clock pose AFTER world->step so camera, MID-360, SMP1 and CDC share the exact same phase.
+            const auto postStamp = nowNs();
+            publishCamera(postStamp);
+            if (scanner) scanner->sample(*world, tick, postStamp);
+            qemu->end(endUs, received, postStamp);
             if (publisher) publisher->publish(*world,endUs);
             referee->receive(received,arrivals);
             auto before = pendingShots.size();
@@ -370,6 +388,7 @@ void Hil::loop(std::stop_token stop) {
                 loadPct = work*400;
                 rtf = std::min(1., .25/time);
                 work = 0; steps = 0; window = now;
+                publishSnapshot();
             }
             lock.unlock();
             if (gateWaiters.load(std::memory_order_acquire) > 0) {
@@ -382,37 +401,98 @@ void Hil::loop(std::stop_token stop) {
             std::lock_guard lock(gate);
             fault = error.what();
             log.write("MCU",fault,true);
+            for (auto &b : boards) for (auto &c : b.cdc) c->connect(false);
         }
     }
     running = false;
-#ifdef _WIN32
-    timeEndPeriod(1);
-#endif
+    publishSnapshot();
 }
-Json Hil::telemetry() {
+Json Hil::telemetry() const {
+    string curDebugBoard, curFault;
+    int curGdbPort = 0;
+    bool curListening = false, curAttached = false;
+    {
+        std::lock_guard slock(stateGate);
+        curDebugBoard = snap.debugBoard;
+        curFault = snap.fault;
+        curGdbPort = snap.gdbPort;
+        curListening = snap.gdbListening;
+        curAttached = snap.gdbAttached;
+    }
     Json out = Json::array();
     for (auto &board : boards) {
-        auto row = board.telemetry(rtf,running,0);
-        if (board.id == debugBoard) {
-            row["gdbEnabled"] = true; row["gdbConnected"] = swdPort > 0;
-        }
-        if (!fault.empty()) row["faultText"] = fault;
+        const bool selectedBoard = !curDebugBoard.empty() && board.id == curDebugBoard;
+        auto row = board.telemetry(rtf, running, 0, selectedBoard && curListening, selectedBoard && curAttached);
+        if (selectedBoard) row["gdbEnabled"] = true;
+        if (!curFault.empty()) row["faultText"] = curFault;
         out.push_back(std::move(row));
     }
     return out;
 }
-Json Hil::boardStatus() { GateGuard lock(*this); return telemetry(); }
+void Hil::publishSnapshot() {
+    Json boardRows = Json::array();
+    string curDebugBoard = debugBoard;
+    string curFault = fault;
+    bool curListening = false, curAttached = false;
+    {
+        std::lock_guard slock(stateGate);
+        curListening = snap.gdbListening;
+        curAttached = snap.gdbAttached;
+        if (curListening) curDebugBoard = snap.debugBoard;
+    }
+    for (const auto &board : boards) {
+        const bool selectedBoard = !curDebugBoard.empty() && board.id == curDebugBoard;
+        auto row = board.telemetry(rtf, running, 0, selectedBoard && curListening, selectedBoard && curAttached);
+        if (selectedBoard) row["gdbEnabled"] = true;
+        if (!curFault.empty()) row["faultText"] = curFault;
+        boardRows.push_back(std::move(row));
+    }
+    Channels activeCdc;
+    if (running) {
+        for (const auto &b : boards) activeCdc.insert(activeCdc.end(), b.cdc.begin(), b.cdc.end());
+    }
+    Json shmDesc = (publisher && running && world) ? publisher->descriptor(*world) : Json(nullptr);
+    const int propCount = world ? world->propCount() : 0;
+    const int remoteCount = world ? world->activeRemote : 0;
+    std::lock_guard slock(stateGate);
+    snap.running = running.load(std::memory_order_acquire);
+    snap.arena = arena;
+    snap.profile = profile;
+    snap.robot = robot;
+    snap.publishHz = publishHz;
+    snap.rtf = rtf;
+    snap.loadPct = loadPct;
+    snap.propJointCount = propCount;
+    snap.activeRemoteCount = remoteCount;
+    snap.fault = curFault;
+    if (!snap.gdbListening) {
+        snap.debugBoard = debugBoard;
+        snap.gdbPort = 0;
+        snap.tclPort = 0;
+    }
+    snap.boards = std::move(boardRows);
+    snap.poseShm = std::move(shmDesc);
+    snap.cdcChannels = std::move(activeCdc);
+}
+Json Hil::boardStatus() {
+    std::lock_guard slock(stateGate);
+    return snap.boards;
+}
 Json Hil::status() {
-    GateGuard lock(*this);
-    Json result = {{"running", bool(running)}, {"phase", running ? "running" : fault.empty() ? "idle" : "error"},
-        {"backend", "qemu"}, {"arenaId",arena}, {"profileId",profile}, {"robotId",robot}, {"publishHz",publishHz},
-        {"localRobotTimeScale",rtf}, {"rtf",rtf}, {"cpuLoadPct",loadPct}, {"loadPct",loadPct},
-        {"propJointCount",world ? world->propCount() : 0}, {"activeRemoteCount",world ? world->activeRemote : 0},
-        {"gdbEnabled",!debugBoard.empty()}, {"gdbBoardId",debugBoard}, {"gdbPort",0},
-        {"tclPort",0}, {"boards",telemetry()}};
-    if (publisher && running) result["poseShm"] = publisher->descriptor(*world);
-    if (running) metrics.append(result);
-    if (!fault.empty()) result["error"] = fault;
+    Snapshot copy;
+    {
+        std::lock_guard slock(stateGate);
+        copy = snap;
+    }
+    Json result = {{"running", copy.running}, {"phase", copy.running ? "running" : copy.fault.empty() ? "idle" : "error"},
+        {"backend", "qemu"}, {"arenaId", copy.arena}, {"profileId", copy.profile}, {"robotId", copy.robot},
+        {"publishHz", copy.publishHz}, {"localRobotTimeScale", copy.rtf}, {"cpuLoadPct", copy.loadPct},
+        {"propJointCount", copy.propJointCount}, {"activeRemoteCount", copy.activeRemoteCount},
+        {"gdbEnabled", !copy.debugBoard.empty()}, {"gdbBoardId", copy.debugBoard},
+        {"gdbPort", 0}, {"tclPort", 0}, {"boards", copy.boards}};
+    if (!copy.poseShm.is_null() && copy.running) result["poseShm"] = copy.poseShm;
+    if (copy.running) metrics.append(result);
+    if (!copy.fault.empty()) result["error"] = copy.fault;
     return result;
 }
 void Hil::publish(uint64_t endUs, bool frozen) {
@@ -424,7 +504,7 @@ void Hil::publish(uint64_t endUs, bool frozen) {
     pose["mcuTimeUs"] = endUs;
     drive->telemetry(pose);
     if (sample) {
-        if (scope.size() == 50) scope.erase(scope.begin());
+        if (scope.size() == 50) scope.pop_front();
         scope.push_back(pose);
         scope.back()["refereeFrames"] = referee->takeScopeFrames();
         scope.back()["refereeResetSequence"] = field(match,"resetSequence",0);
@@ -433,11 +513,18 @@ void Hil::publish(uint64_t endUs, bool frozen) {
         referee->clearScopeFrames();
     }
     if (!frame) return;
+    string curDebugBoard;
+    int curGdbPort = 0;
+    {
+        std::lock_guard slock(stateGate);
+        curDebugBoard = snap.debugBoard;
+        curGdbPort = snap.gdbPort;
+    }
     pose.update({{"running",true}, {"phase","running"}, {"backend","qemu"}, {"arenaId",arena}, {"profileId",profile},
-                 {"robotId",robot}, {"localRobotTimeScale",rtf}, {"rtf",rtf}, {"simTimeSec",endUs*1e-6}, {"boards", telemetry()},
-                 {"gdbEnabled",!debugBoard.empty()}, {"gdbBoardId", debugBoard}, {"gdbPort",0},
+                 {"robotId",robot}, {"localRobotTimeScale",rtf}, {"simTimeSec",endUs*1e-6}, {"boards", telemetry()},
+                 {"gdbEnabled",!curDebugBoard.empty()}, {"gdbBoardId", curDebugBoard}, {"gdbPort", 0},
                  {"physicsStepMs",world->stepMs}, {"isGrounded",world->grounded}, {"circuitBreakerTrips",world->trips},
-                 {"cpuLoadPct",loadPct}, {"loadPct",loadPct}, {"customUiGraphics",referee->customUi()}});
+                 {"cpuLoadPct",loadPct}, {"customUiGraphics",referee->customUi()}});
     // Carry undelivered events forward, never attach a sample newer than this pose.
     std::lock_guard poseLock(poseGate);
     if (robot%100 == 7) {
@@ -452,16 +539,21 @@ void Hil::publish(uint64_t endUs, bool frozen) {
             pose["sentryResetSequence"] = round;
         }
     }
-    for (auto key : {"shots", "scopeSamples"}) {
-        const bool shots = string_view(key) == "shots";
-        if (!shots && !capture) continue;
-        auto &pendingList = shots ? pendingShots : scope;
-        if (lastPose.contains(key)) pose[key] = std::move(lastPose.at(key));
-        if (!pendingList.empty()) {
-            auto &list = pose[key];
+    if (lastPose.contains("shots")) pose["shots"] = std::move(lastPose.at("shots"));
+    if (!pendingShots.empty()) {
+        auto &list = pose["shots"];
+        if (list.is_null()) list = Json::array();
+        for (auto &item : pendingShots) list.push_back(std::move(item));
+        pendingShots.clear();
+        if (list.size() > 50) list.erase(list.begin(), list.end()-50);
+    }
+    if (capture) {
+        if (lastPose.contains("scopeSamples")) pose["scopeSamples"] = std::move(lastPose.at("scopeSamples"));
+        if (!scope.empty()) {
+            auto &list = pose["scopeSamples"];
             if (list.is_null()) list = Json::array();
-            for (auto &item : pendingList) list.push_back(std::move(item));
-            pendingList.clear();
+            for (auto &item : scope) list.push_back(std::move(item));
+            scope.clear();
             if (list.size() > 50) list.erase(list.begin(), list.end()-50);
         }
     }
@@ -479,8 +571,7 @@ Json Hil::pose() {
     return out;
 }
 Channels Hil::channels() {
-    Channels result;
-    if (running) for (auto &b : boards) result.insert(result.end(), b.cdc.begin(), b.cdc.end());
-    return result;
+    std::lock_guard slock(stateGate);
+    return snap.cdcChannels;
 }
 } // namespace sm

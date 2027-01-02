@@ -10,6 +10,14 @@ import {
 interface Position { x: number; y: number }
 export type FirePodZone = 'fire' | 'aim';
 export type FirePodState = 'idle' | 'fire' | 'aim' | 'aim-fire';
+export type GestureMoveResult = 'none' | 'stick' | 'state';
+
+export interface StickVector {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+}
 
 interface Finger extends Position {
   id: HandheldControlId;
@@ -20,7 +28,7 @@ interface Finger extends Position {
   fireOriginZone?: FirePodZone;
 }
 
-const IDLE_STICK = { x: 0, y: 0, vx: 0, vy: 0 };
+export const IDLE_STICK: Readonly<StickVector> = Object.freeze({ x: 0, y: 0, vx: 0, vy: 0 });
 
 /**
  * Each pointer owns one touch widget until released.
@@ -28,7 +36,7 @@ const IDLE_STICK = { x: 0, y: 0, vx: 0, vy: 0 };
  */
 export class HandheldGestures {
   private readonly fingers = new Map<number, Finger>();
-  private stick = IDLE_STICK;
+  private stick: Readonly<StickVector> = IDLE_STICK;
   private origin = { x: 0, y: 0, radius: 0, dx: 0, dy: 0 };
 
   constructor(
@@ -40,6 +48,10 @@ export class HandheldGestures {
   private owns(id: HandheldControlId): boolean {
     for (const key of this.fingers.values()) if (key.id === id) return true;
     return false;
+  }
+
+  public getStick(): Readonly<StickVector> {
+    return this.stick;
   }
 
   public snapshot() {
@@ -109,13 +121,13 @@ export class HandheldGestures {
     this.input.setTouchState({ moveRight: vx, moveForward: vy });
   }
 
-  public move(pointer: number, point: Position): boolean {
+  public move(pointer: number, point: Position): GestureMoveResult {
     const finger = this.fingers.get(pointer);
-    if (!finger || this.input.isSuspended()) return false;
+    if (!finger || this.input.isSuspended()) return 'none';
 
     if (finger.id === 'move-stick') {
       this.moveStick(point);
-      return true;
+      return 'stick';
     }
 
     if (finger.id === 'btn-fire') {
@@ -136,7 +148,7 @@ export class HandheldGestures {
         }
         finger.x = point.x;
         finger.y = point.y;
-        return changed;
+        return changed ? 'state' : 'none';
       }
       // Independent fire thumb can drag to aim when no separate aim-pad finger is active.
       if (!this.owns('aim-pad')) {
@@ -145,7 +157,7 @@ export class HandheldGestures {
       }
       finger.x = point.x;
       finger.y = point.y;
-      return false;
+      return 'none';
     }
 
     if (finger.id === 'aim-pad') {
@@ -154,7 +166,7 @@ export class HandheldGestures {
     }
     finger.x = point.x;
     finger.y = point.y;
-    return false;
+    return 'none';
   }
 
   public finish(pointer: number, cancelled: boolean): boolean {

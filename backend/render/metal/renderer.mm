@@ -73,9 +73,10 @@ struct Targets {
             if (!command) return;
             if (wait) [command waitUntilCompleted];
             if (command.status < MTLCommandBufferStatusCompleted) return;
-            validate(command);
-            pending.complete(static_cast<const uint8_t *>(buffer.contents), row);
+            id<MTLCommandBuffer> completed = command;
             command = nil;
+            validate(completed);
+            pending.complete(static_cast<const uint8_t *>(buffer.contents), row);
         }
     };
     std::array<Slot, 2> slots;
@@ -83,17 +84,37 @@ struct Targets {
 
     void drain(bool wait) {
         slots[current].drain(row, wait);
-        if (!slots[current].command) slots[1-current].drain(row, wait);
+        if (!slots[current].command) slots[1 - current].drain(row, wait);
+    }
+
+    bool hasInFlight() const {
+        return slots[0].command != nil || slots[1].command != nil;
+    }
+
+    void releaseAll() {
+        drain(true);
+        color = nil;
+        resolved = nil;
+        depth = nil;
+        bgra = nil;
+        for (auto &slot : slots) {
+            slot.command = nil;
+            slot.buffer = nil;
+            slot.pending = {};
+        }
+        row = 0;
+        samples = 1;
+        current = 0;
     }
 
     void ensure(id<MTLDevice> device, unsigned width, unsigned height, unsigned msaa) {
-        if (bgra.width == width && bgra.height == height && samples == msaa) return;
+        if (bgra && bgra.width == width && bgra.height == height && samples == msaa) return;
         drain(true);
         samples = msaa;
-        bgra = texture(device,output,width,height);
-        resolved = texture(device,hdr,width,height);
-        color = samples == 1 ? resolved : texture(device,hdr,width,height,samples);
-        depth = texture(device,MTLPixelFormatDepth32Float,width,height,samples);
+        bgra = texture(device, output, width, height);
+        resolved = texture(device, hdr, width, height);
+        color = samples == 1 ? resolved : texture(device, hdr, width, height, samples);
+        depth = texture(device, MTLPixelFormatDepth32Float, width, height, samples);
         row = (width * 4u + 255u) & ~255u;
         for (auto &slot : slots) {
             slot.buffer = [device newBufferWithLength:row * height options:MTLResourceStorageModeShared];
@@ -101,17 +122,23 @@ struct Targets {
         }
     }
 
-    void readback(id<MTLCommandBuffer> command, const Surface &surface, uint64_t stamp) {
-        auto &slot = slots[current];
+    unsigned encodeReadback(id<MTLCommandBuffer> command, const Surface &surface) {
+        const unsigned idx = current;
+        auto &slot = slots[idx];
         slot.drain(row, true);
         auto copy = [command blitCommandEncoder];
-        [copy copyFromTexture:bgra sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0,0,0)
-                   sourceSize:MTLSizeMake(surface.width,surface.height,1) toBuffer:slot.buffer
+        [copy copyFromTexture:bgra sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0)
+                   sourceSize:MTLSizeMake(surface.width, surface.height, 1) toBuffer:slot.buffer
             destinationOffset:0 destinationBytesPerRow:row destinationBytesPerImage:row * surface.height];
         [copy endEncoding];
+        return idx;
+    }
+
+    void commitReadback(unsigned idx, id<MTLCommandBuffer> command, const Surface &surface, uint64_t stamp) {
+        auto &slot = slots[idx];
         slot.command = command;
         slot.pending = {surface.sink, stamp};
-        current = 1 - current;
+        current = 1 - idx;
     }
 };
 
@@ -132,6 +159,7 @@ class MetalRenderer final : public IHostedRenderer {
     id<MTLTexture> shadowMap;
     std::map<unsigned, Pipelines> pipelines;
     Targets primary, sensor;
+    SceneScratch scratch;
     bool canTrace = false;
 
     void fallback(const std::string &reason) {
@@ -195,16 +223,17 @@ class MetalRenderer final : public IHostedRenderer {
         auto encoder = [command renderCommandEncoderWithDescriptor:desc];
         [encoder setRenderPipelineState:shadow];
         [encoder setDepthStencilState:depthState];
-        if (settings.primary.quality.shadow) encodeScene(encoder,assets,frame,settings.primary,true,"");
+        if (settings.primary.quality.shadow) encodeScene(encoder, assets, frame, scratch, settings.primary, true, "");
         [encoder endEncoding];
     }
 
-    void renderView(id<MTLCommandBuffer> command, const FrameState &frame, const Surface &out, bool aux, Projectiles &shots) {
+    unsigned renderView(id<MTLCommandBuffer> command, const FrameState &frame, const Surface &out, bool aux, Projectiles &shots) {
         auto &targets = aux ? sensor : primary;
         const bool industrial = aux || (settings.preview && frame.sensor);
         const auto &cfg = aux ? settings.sensor : settings.primary;
-        const auto &camera = industrial ? *frame.sensor : frame.main;
-        const auto constants = cameraConstants(camera,cfg,out,industrial);
+        const auto &usbCam = frame.usbSensor ? frame.usbSensor : frame.sensor;
+        const auto &camera = aux ? *usbCam : (industrial ? *frame.sensor : frame.main);
+        const auto constants = cameraConstants(camera, cfg, out, industrial);
         unsigned samples = cfg.quality.samples;
         if (![assets.device supportsTextureSampleCount:samples]) samples = 1;
         targets.ensure(assets.device, out.width, out.height, samples);
@@ -215,7 +244,7 @@ class MetalRenderer final : public IHostedRenderer {
         attachment.loadAction = MTLLoadActionClear;
         attachment.storeAction = samples == 1 ? MTLStoreActionStore : MTLStoreActionMultisampleResolve;
         if (samples > 1) attachment.resolveTexture = targets.resolved;
-        attachment.clearColor = MTLClearColorMake(.002,.003,.005,1);
+        attachment.clearColor = MTLClearColorMake(.002, .003, .005, 1);
         d.depthAttachment.texture = targets.depth;
         d.depthAttachment.loadAction = MTLLoadActionClear;
         d.depthAttachment.clearDepth = 0;
@@ -228,10 +257,10 @@ class MetalRenderer final : public IHostedRenderer {
         [e setFragmentBytes:&constants length:sizeof(constants) atIndex:1];
         [e setFragmentTexture:shadowMap atIndex:2];
         if (rays) [e setFragmentAccelerationStructure:bvh atBufferIndex:3];
-        encodeScene(e,assets,frame,cfg,false,camera.view.owner,passes.glass,translucent);
+        encodeScene(e, assets, frame, scratch, cfg, false, camera.view.owner, passes.glass, translucent);
         [e setDepthStencilState:depthState];
         [e setRenderPipelineState:passes.shot];
-        shots.draw(e,frame,translucent);
+        shots.draw(e, frame, translucent);
         [e endEncoding];
 
         auto post = [MTLRenderPassDescriptor renderPassDescriptor];
@@ -244,7 +273,7 @@ class MetalRenderer final : public IHostedRenderer {
         [grade setFragmentBytes:&constants length:sizeof(constants) atIndex:1];
         [grade drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
         [grade endEncoding];
-        targets.readback(command,out,aux ? frame.sensorSampleNs : frame.stamp());
+        return targets.encodeReadback(command, out);
     }
 
   public:
@@ -252,47 +281,54 @@ class MetalRenderer final : public IHostedRenderer {
     const char *backend() const override { return "Metal"; }
 
     std::vector<Adapter> adapters() const override {
-        std::vector<Adapter> result;
-        for (id<MTLDevice> dev in devices) {
-            const bool hardwareRt = dev.supportsRaytracing && dev.supportsRaytracingFromRender &&
-                                    [dev supportsFamily:MTLGPUFamilyApple9];
-            result.push_back({"metal:" + std::to_string(dev.registryID), dev.name.UTF8String,
-                dev.hasUnifiedMemory ? "integrated" : "discrete", 0x106b, 0,
-                dev.recommendedMaxWorkingSetSize >> 20, hardwareRt, bool(dev.hasUnifiedMemory)});
+        @autoreleasepool {
+            std::vector<Adapter> result;
+            for (id<MTLDevice> dev in devices) {
+                const bool hardwareRt = dev.supportsRaytracing && dev.supportsRaytracingFromRender &&
+                                        [dev supportsFamily:MTLGPUFamilyApple9];
+                result.push_back({"metal:" + std::to_string(dev.registryID), dev.name.UTF8String,
+                    dev.hasUnifiedMemory ? "integrated" : "discrete", 0x106b, 0,
+                    dev.recommendedMaxWorkingSetSize >> 20, hardwareRt, bool(dev.hasUnifiedMemory)});
+            }
+            return result;
         }
-        return result;
     }
 
     void start(size_t index, const Notice &n) override {
-        notify = n;
-        assets.device = devices[index];
-        assets.queue = [assets.device newCommandQueue];
-        if (!assets.queue) throw std::runtime_error("No Metal command queue available");
-        canTrace = adapters()[index].hardwareRt;
-        const auto os = NSProcessInfo.processInfo.operatingSystemVersionString;
-        logger().setGraphicsInfo(assets.device.name.UTF8String, std::string("Metal / macOS ") + os.UTF8String);
-        notify("load.progress",json::Object{{"stage","shaders"},{"progress",.02},{"current",0},{"total",2}});
-        rasterLib = library(assets.device,false);
-        auto ds = [MTLDepthStencilDescriptor new];
-        ds.depthCompareFunction = MTLCompareFunctionGreater;
-        ds.depthWriteEnabled = YES;
-        depthState = [assets.device newDepthStencilStateWithDescriptor:ds];
-        ds.depthWriteEnabled = NO;
-        translucent = [assets.device newDepthStencilStateWithDescriptor:ds];
-        shadow = pipeline(assets.device,rasterLib,@"shadow",nil,MTLPixelFormatInvalid,1,true);
-        notify("load.progress",json::Object{{"stage","shaders"},{"progress",.04},{"current",1},{"total",2}});
-        grading = pipeline(assets.device,rasterLib,@"fullscreen",@"grade",Targets::output,1,false);
-        notify("load.progress",json::Object{{"stage","shaders"},{"progress",.06},{"current",2},{"total",2}});
+        @autoreleasepool {
+            notify = n;
+            assets.device = devices[index];
+            assets.queue = [assets.device newCommandQueue];
+            if (!assets.queue) throw std::runtime_error("No Metal command queue available");
+            canTrace = adapters()[index].hardwareRt;
+            const auto os = NSProcessInfo.processInfo.operatingSystemVersionString;
+            logger().setGraphicsInfo(assets.device.name.UTF8String, std::string("Metal / macOS ") + os.UTF8String);
+            notify("load.progress", json::Object{{"stage", "shaders"}, {"progress", .02}, {"current", 0}, {"total", 2}});
+            rasterLib = library(assets.device, false);
+            auto ds = [MTLDepthStencilDescriptor new];
+            ds.depthCompareFunction = MTLCompareFunctionGreater;
+            ds.depthWriteEnabled = YES;
+            depthState = [assets.device newDepthStencilStateWithDescriptor:ds];
+            ds.depthWriteEnabled = NO;
+            translucent = [assets.device newDepthStencilStateWithDescriptor:ds];
+            shadow = pipeline(assets.device, rasterLib, @"shadow", nil, MTLPixelFormatInvalid, 1, true);
+            notify("load.progress", json::Object{{"stage", "shaders"}, {"progress", .04}, {"current", 1}, {"total", 2}});
+            grading = pipeline(assets.device, rasterLib, @"fullscreen", @"grade", Targets::output, 1, false);
+            notify("load.progress", json::Object{{"stage", "shaders"}, {"progress", .06}, {"current", 2}, {"total", 2}});
+        }
     }
 
     void configure(const SessionSettings &s) override {
-        settings = s;
-        const unsigned resolution = settings.primary.quality.shadow == 2 ? 2048 : settings.primary.quality.shadow ? 1024 : 1;
-        if (shadowMap.width != resolution)
-            shadowMap = texture(assets.device,MTLPixelFormatDepth32Float,resolution,resolution);
-        const auto samples = s.primary.quality.samples;
-        getPasses([assets.device supportsTextureSampleCount:samples] ? samples : 1);
-        buildBvh();
+        @autoreleasepool {
+            settings = s;
+            const unsigned resolution = settings.primary.quality.shadow == 2 ? 2048 : settings.primary.quality.shadow ? 1024 : 1;
+            if (!shadowMap || shadowMap.width != resolution)
+                shadowMap = texture(assets.device, MTLPixelFormatDepth32Float, resolution, resolution);
+            const auto samples = s.primary.quality.samples;
+            getPasses([assets.device supportsTextureSampleCount:samples] ? samples : 1);
+            if (!settings.sensorFps && sensor.bgra) sensor.releaseAll();
+            buildBvh();
+        }
     }
 
     void load(const std::filesystem::path &arena) override {
@@ -307,26 +343,45 @@ class MetalRenderer final : public IHostedRenderer {
         @autoreleasepool { return assets.robot(profile) != nullptr; }
     }
     bool viewportInFlight() const override { return primary.slots[1 - primary.current].command != nil; }
+    bool hasInFlight() const override { return primary.hasInFlight() || sensor.hasInFlight(); }
+    platform::SystemLoad loadSample() override {
+        platform::SystemLoad load{};
+        if (assets.device) {
+            load.vramUsedMb = std::round((double([assets.device currentAllocatedSize]) / (1024.0 * 1024.0)) * 10.0) / 10.0;
+        }
+        return load;
+    }
     void draw(const FrameState &frame, const Surface &main, const Surface &aux) override {
         @autoreleasepool {
+            const bool wantAux = aux.sink && (frame.usbSensor || frame.sensor);
+            if (!main.sink && !wantAux) return;
             auto &target = main.sink ? primary : sensor;
-            target.slots[target.current].drain(target.row,true);
-            auto &shots = projectiles[(main.sink ? 0 : 2)+target.current];
-            shots.prepare(assets.device,frame);
+            target.slots[target.current].drain(target.row, true);
+            auto &shots = projectiles[(main.sink ? 0 : 2) + target.current];
+            shots.prepare(assets.device, frame);
+            prepareSceneScratch(assets, frame, scratch);
             auto command = [assets.queue commandBuffer];
-            shadows(command,frame);
-            if (main.sink) renderView(command,frame,main,false,shots);
-            if (aux.sink && frame.sensor) renderView(command,frame,aux,true,shots);
+            shadows(command, frame);
+            unsigned mainSlot = 0, auxSlot = 0;
+            if (main.sink) mainSlot = renderView(command, frame, main, false, shots);
+            if (wantAux) auxSlot = renderView(command, frame, aux, true, shots);
             [command commit];
+            // Attach command buffers to slots only after commit so a throw during encoding never deadlocks drain().
+            if (main.sink) primary.commitReadback(mainSlot, command, main, frame.stamp());
+            if (wantAux) sensor.commitReadback(auxSlot, command, aux, frame.sensorSampleNs);
         }
     }
     void poll() override {
-        primary.drain(false);
-        sensor.drain(false);
+        @autoreleasepool {
+            primary.drain(false);
+            sensor.drain(false);
+        }
     }
     void finish() override {
-        primary.drain(true);
-        sensor.drain(true);
+        @autoreleasepool {
+            primary.drain(true);
+            sensor.drain(true);
+        }
     }
 };
 } // namespace

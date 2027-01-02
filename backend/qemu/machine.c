@@ -79,6 +79,7 @@ static uint64_t reg_read(void *opaque, hwaddr address, unsigned size)
 {
     SmDevice *dev = opaque;
     dev->width = size;
+    dev->byte_off = address & 3;
     uint32_t offset = address & ~3u;
     int64_t start = sm_stamp();
     uint32_t value = sm_peripheral_read(dev, offset);
@@ -97,15 +98,16 @@ static void reg_write(void *opaque, hwaddr address, uint64_t data, unsigned size
 {
     SmDevice *dev = opaque;
     dev->width = size;
+    dev->byte_off = address & 3;
     uint32_t offset = address & ~3u;
-    unsigned shift = 8 * (address & 3);
+    unsigned shift = 8 * dev->byte_off;
     uint32_t mask = MAKE_64BIT_MASK(shift, 8 * size);
     if (unlikely(sm.tracing)) {
         fprintf(stderr, "%08x W %s+%03x %08x\n", sm.arm->cpu->env.regs[15],
                 dev->name, offset, (uint32_t)data);
     }
     int64_t start = sm_stamp();
-    sm_peripheral_write(dev, offset, data << shift, mask);
+    sm_peripheral_write(dev, offset, (uint32_t)data << shift, mask);
     if (unlikely(sm_profiling)) {
         ++dev->writes;
         sm_elapsed(SM_MMIO, start);

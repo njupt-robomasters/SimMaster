@@ -1,7 +1,13 @@
-#include "config.hpp"
+#include "cli.hpp"
 #include "core/socket.hpp"
 #include "server/origin.hpp"
 #include <asio/ip/network_v4.hpp>
+#ifdef _WIN32
+#include <io.h>
+#else
+#include <cerrno>
+#include <unistd.h>
+#endif
 
 namespace sm {
 namespace {
@@ -14,7 +20,9 @@ int number(string_view text, int min, int max, const char *message) {
 }
 
 void setPorts(ServerSettings &settings, string_view value, bool allowRandom) {
-    constexpr auto message = "端口应为 1..65535 或升序范围，如 18740-18744";
+    const auto message = allowRandom
+        ? "端口应为 0（随机）、1..65535 或升序范围，如 18740-18744"
+        : "端口应为 1..65535 或升序范围，如 18740-18744";
     const auto sep = value.find('-');
     settings.port = number(value.substr(0, sep), allowRandom && sep == value.npos ? 0 : 1, 65535, message);
     settings.lastPort = sep == value.npos ? settings.port : number(value.substr(sep + 1), settings.port, 65535, message);
@@ -48,6 +56,38 @@ fs::path absolutePath(const string &value) {
     return fs::absolute(pathOf(value));
 }
 
+string readTokenLine(std::istream &input) {
+    string line;
+    if (&input != &std::cin) {
+        require(bool(std::getline(input, line)), "无法从标准输入读取会话令牌");
+    } else {
+        // Read raw bytes up to '\n' so stdio buffering never interferes with
+        // subsequent `--exit-on-stdin-eof` checks on the still-open pipe.
+        char ch = 0;
+        bool gotAny = false;
+        while (line.size() < 256) {
+#ifdef _WIN32
+            int n = _read(_fileno(stdin), &ch, 1);
+#else
+            ssize_t n = ::read(STDIN_FILENO, &ch, 1);
+            if (n < 0 && errno == EINTR) continue;
+#endif
+            if (n <= 0) break;
+            gotAny = true;
+            if (ch == '\n') break;
+            line.push_back(ch);
+        }
+        require(gotAny, "无法从标准输入读取会话令牌");
+    }
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    return line;
+}
+
+void validateToken(const string &value) {
+    require(value.size() == 64 && value.find_first_not_of("0123456789abcdefABCDEF") == value.npos,
+            "会话令牌应为 64 位十六进制字符串");
+}
+
 ServerSettings readSettings(const fs::path &path) {
     ServerSettings settings;
     if (!fs::exists(path)) return settings;
@@ -77,12 +117,13 @@ string optionValue(const Strings &args, size_t &index, size_t sep) {
 }
 } // namespace
 
-Options::Options(const Strings &args) {
+Options::Options(const Strings &args, std::istream &input) {
     data = root / "user_data";
     assets = root / "assets";
     qemu = root / "runtime";
     render = root / "runtime" / exe("render");
     std::set<string> supplied;
+    bool tokenFromStdin = false;
     for (size_t i = 0; i < args.size(); ++i) {
         auto sep = args[i].find('=');
         auto key = args[i].substr(0, sep);
@@ -100,20 +141,20 @@ Options::Options(const Strings &args) {
         else if (key == "--no-auto-mount") noAutoMount = true;
         else if (key == "--dry-run") dryRun = true;
         else if (key == "--no-activate" || key == "--mute-audio") isolated = true;
+        else if (key == "--session-token-stdin") tokenFromStdin = embedded = true;
         else {
             auto value = [&] { return optionValue(args, i, sep); };
             if (key == "--port") setPorts(*this, value(), true);
             else if (key == "--listen") lanScope = lanScopeFor(value(), true);
             else if (key == "--session-token") {
                 token = value();
-                require(token.size() == 64 && token.find_first_not_of("0123456789abcdefABCDEF") == token.npos,
-                        "Expected a 32-byte hex session token");
+                validateToken(token);
                 embedded = true;
             } else if (key == "--idle-timeout-ms") idle = timeout(value());
             else if (key == "--allow-origin") {
                 auto origin = value();
                 if (origin.ends_with('/')) origin.pop_back();
-                require(trustedOrigin(origin, *this, true), "Expected a trusted HTTP(S) origin");
+                require(trustedOrigin(origin, *this, true), "来源应为有效的 HTTP(S) Origin，如 https://example.org");
                 origins.insert(lower(origin));
             } else if (key == "--config-dir") data = absolutePath(value());
             else if (key == "--cache-dir") cache = absolutePath(value());
@@ -127,9 +168,17 @@ Options::Options(const Strings &args) {
         require(sep == string::npos, "开关参数不接受值");
     }
 
+    require(!(tokenFromStdin && supplied.contains("--session-token")),
+            "不能同时指定 --session-token 与 --session-token-stdin");
+    require(!embedded || !supplied.contains("--port") || (port == 0 && lastPort == 0),
+            "内嵌模式仅支持随机端口（--port 0）");
     require(!allowLan || canEnableLan(), "局域网调试需要独立引擎且不能限制为仅回环");
     require(!supplied.contains("--listen") || lanScope.loopback() || allowLan,
             "监听其他网卡需要 --allow-lan 和配对");
+    if (tokenFromStdin) {
+        token = readTokenLine(input);
+        validateToken(token);
+    }
     isolated = isolated || embedded || exitOnEof || ephemeralSensors || port == 0;
     if (!isolated) {
         const auto settings = readSettings(data / "engine.json");

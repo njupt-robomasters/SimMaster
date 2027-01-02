@@ -2,6 +2,9 @@ import type { AudioOutput } from './AudioOutput';
 import type { CueCursor } from './RoomAudioPlayback';
 import { AUDIO_TRACKS, type CueTrackId } from './audioTracks';
 
+/** Bounded safety timeout when HTMLAudioElement reports NaN/unknown duration so cues never hang forever. */
+const UNKNOWN_ELEMENT_DURATION_FALLBACK_MS = 15_000;
+
 /** A single cancellable stage cue. Its completion gates the next BGM in a sequence. */
 export class CuePlayer {
   private requestToken = 0;
@@ -70,7 +73,7 @@ export class CuePlayer {
       }
 
       if (buffer) {
-        const offset = cursor?.(buffer.duration) ?? 0;
+        const offset = Math.max(0, cursor?.(buffer.duration) ?? 0);
         if (offset >= buffer.duration || this.output.settings.sfxVolume <= 0) {
           clearActive();
           return true;
@@ -187,11 +190,41 @@ export class CuePlayer {
       const onEnded = () => finish(true);
       const onError = () => finish(false);
 
+      const onFallbackTimeout = () => {
+        try {
+          el.pause();
+          el.src = '';
+        } catch {
+          // Ignore.
+        }
+        finish(true);
+      };
+
+      const scheduleFallback = (delayMs: number) => {
+        if (fallbackTimer !== null) {
+          clearTimeout(fallbackTimer);
+        }
+        fallbackTimer = setTimeout(onFallbackTimeout, delayMs);
+      };
+
+      const onDurationReady = () => {
+        if (settled) return;
+        const durSec =
+          typeof el.duration === 'number' && Number.isFinite(el.duration) && el.duration > 0
+            ? el.duration
+            : 0;
+        if (durSec > 0) {
+          const cur = Number.isFinite(el.currentTime) ? Math.max(0, el.currentTime) : 0;
+          scheduleFallback(Math.max(100, Math.ceil((durSec - cur) * 1000) + 250));
+        }
+      };
+
       const detach = () => {
         if (typeof el.removeEventListener === 'function') {
           el.removeEventListener('ended', onEnded);
           el.removeEventListener('error', onError);
           el.removeEventListener('loadedmetadata', play);
+          el.removeEventListener('loadedmetadata', onDurationReady);
         }
         try {
           el.onended = null;
@@ -233,8 +266,13 @@ export class CuePlayer {
 
       const play = () => {
         if (settled) return;
-        const offset = cursor?.(el.duration) ?? 0;
-        if (offset >= el.duration || this.output.settings.sfxVolume <= 0) {
+        const rawOffset = cursor?.(el.duration) ?? 0;
+        const offset = Number.isFinite(rawOffset) ? Math.max(0, rawOffset) : 0;
+        if (Number.isFinite(el.duration) && el.duration > 0 && offset >= el.duration) {
+          finish(true);
+          return;
+        }
+        if (this.output.settings.sfxVolume <= 0) {
           finish(true);
           return;
         }
@@ -249,25 +287,21 @@ export class CuePlayer {
             typeof el.duration === 'number' && Number.isFinite(el.duration) && el.duration > 0
               ? el.duration
               : 0;
-          const onFallbackTimeout = () => {
-            try {
-              el.pause();
-              el.src = '';
-            } catch {
-              // Ignore.
-            }
-            finish(true);
-          };
           if (durSec > 0) {
-            fallbackTimer = setTimeout(onFallbackTimeout, Math.ceil((durSec - offset) * 1000) + 250);
+            scheduleFallback(Math.max(100, Math.ceil((durSec - offset) * 1000) + 250));
           } else if (typeof el.addEventListener !== 'function') {
-            fallbackTimer = setTimeout(onFallbackTimeout, 120);
+            scheduleFallback(120);
+          } else {
+            // Unknown duration in real browser: arm a bounded safety cap and tighten once metadata loads.
+            scheduleFallback(UNKNOWN_ELEMENT_DURATION_FALLBACK_MS);
+            el.addEventListener('loadedmetadata', onDurationReady, { once: true });
           }
         }).catch(() => {
           finish(false);
         });
       };
       if (cursor && !Number.isFinite(el.duration) && typeof el.addEventListener === 'function') {
+        scheduleFallback(UNKNOWN_ELEMENT_DURATION_FALLBACK_MS);
         el.addEventListener('loadedmetadata', play, { once: true });
       } else {
         play();

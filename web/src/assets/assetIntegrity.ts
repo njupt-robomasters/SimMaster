@@ -63,11 +63,32 @@ export async function verifyBytes(entry: IntegrityEntry, bytes: ArrayBuffer, con
   if (bytesToHex(digest) !== entry.sha256) throw new AssetIntegrityError('SHA-256 mismatch for ' + entry.path);
 }
 
-/** Validate a persisted blob before counting its metadata as a cache hit or exposing the bytes. */
-export async function validStoredAsset(record: CachedAssetRecord): Promise<boolean> {
+/**
+ * Fast metadata-only validation for schema v3 persisted records.
+ * Every v3 write is SHA-256 verified before entering IndexedDB; startup scans and reads
+ * check metadata + blob size/MIME without rehashing hundreds of MiB of Blobs.
+ * Decode failures still trigger single-entry self-heal (`decodeWithSelfHeal`).
+ */
+export function validStoredAssetMeta(record: CachedAssetRecord | null | undefined): boolean {
+  if (!record || typeof record !== 'object' || typeof record.path !== 'string' || !record.path) {
+    return false;
+  }
   try {
     validateEntry(record);
-    if (record.blob.size !== record.sizeBytes) return false;
+    const blob = record.blob as Partial<Blob> | null | undefined;
+    if (!blob || typeof blob !== 'object' || blob.size !== record.sizeBytes) {
+      return false;
+    }
+    return matchesMime(record.contentType, blob.type);
+  } catch {
+    return false;
+  }
+}
+
+/** Deep content verification (re-hashes the full Blob). Reserved for explicit verification paths. */
+export async function validStoredAsset(record: CachedAssetRecord): Promise<boolean> {
+  try {
+    if (!validStoredAssetMeta(record)) return false;
     await verifyBytes(record, await record.blob.arrayBuffer(), record.blob.type);
     return true;
   } catch {

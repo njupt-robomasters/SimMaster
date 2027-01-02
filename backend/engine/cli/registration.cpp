@@ -1,4 +1,4 @@
-#include "registration.hpp"
+#include "cli.hpp"
 #include "launch.hpp"
 #include "core/process.hpp"
 #include "core/system.hpp"
@@ -170,9 +170,12 @@ static xdg::Registration desktopHandler() {
         [](const Strings &args) { return run("/usr/bin/xdg-mime", args, 5s); },
         [](const fs::path &path, string_view data) {
             // Keep existing user preferences private when replacing a MIME list.
-            const auto before = fs::symlink_status(path);
-            atomicWrite(path, data);
-            if (fs::is_regular_file(before)) fs::permissions(path, before.permissions());
+            std::error_code ec;
+            const auto before = fs::symlink_status(path, ec);
+            const auto perms = !ec && fs::is_regular_file(before)
+                ? std::optional<fs::perms>(before.permissions())
+                : std::nullopt;
+            atomicWrite(path, data, perms);
         },
     };
 }

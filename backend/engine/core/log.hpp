@@ -12,6 +12,8 @@ class Log {
         string text() const;
     };
     fs::path dir, current;
+    std::ofstream stream;
+    size_t currentBytes = 0;
     std::mutex mutex;
     size_t maxBytes = 10 << 20;
     size_t writeErrors = 0;

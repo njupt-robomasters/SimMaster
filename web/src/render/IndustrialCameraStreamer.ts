@@ -58,9 +58,14 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
   private readonly gl = new WebGlCamera(this.encoder);
   private readonly gpu = new WebGpuCamera(this.encoder);
   private targets: CameraTargets | null = null;
-  private lastCaptureTimeMs = 0;
+  private nextCaptureTimeMs = 0;
+  private canAcceptFrame: (() => boolean) | null = null;
   private readonly bandwidthWindow: BandwidthSample[] = [];
   private disposed = false;
+
+  setBackpressureGate(predicate: (() => boolean) | null): void {
+    this.canAcceptFrame = predicate;
+  }
 
   configure(config: IndustrialCameraConfig): void {
     const clampedW = Math.max(64, Math.min(1920, Math.round(config.width || 640))) & ~1;
@@ -83,6 +88,7 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
     this.gpu.retryOffscreen();
 
     if (sizeChanged || !config.enabled) {
+      this.nextCaptureTimeMs = 0;
       this.disposeCaptureBuffers();
       this.encoder.closeH264Encoder();
     }
@@ -125,21 +131,21 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
     projectiles?: ProjectileTrailRenderer,
     prepareView?: (camera: THREE.PerspectiveCamera) => void,
     samples = 0,
-  ): void {
-    if (this.disposed || !this.config.enabled || this.listeners.size === 0) return;
+  ): boolean {
+    if (this.disposed || !this.config.enabled || this.listeners.size === 0) return false;
 
     // Drain prior WebGL transfers on every draw, even when the next exposure isn't due.
     if (sharedWebGlRenderer && this.targets instanceof WebGlCameraTargets) {
       this.gl.poll(sharedWebGlRenderer, this.targets);
     }
-    if (this.encoder.busy || this.gpu.busy) return;
+    if (this.encoder.busy || this.gpu.busy) return false;
+    if (this.canAcceptFrame && !this.canAcceptFrame()) return false;
 
     const minIntervalMs = 1000 / this.config.targetFps;
     const jitterToleranceMs = Math.min(2.0, minIntervalMs * 0.08);
-    if (this.lastCaptureTimeMs > 0 && nowMs - this.lastCaptureTimeMs < minIntervalMs - jitterToleranceMs) {
-      return;
+    if (this.nextCaptureTimeMs > 0 && nowMs < this.nextCaptureTimeMs - jitterToleranceMs) {
+      return false;
     }
-    this.lastCaptureTimeMs = nowMs;
 
     const w = this.config.width;
     const h = this.config.height;
@@ -150,27 +156,45 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
       this.camera.updateProjectionMatrix();
     }
 
-    projectiles?.exposeTrails(this.camera.position, aimbotImaging, this.camera);
-    prepareView?.(this.camera);
     if (!this.targets?.matches(w, h, samples) ||
       (this.targets instanceof WebGlCameraTargets) !== Boolean(sharedWebGlRenderer)) {
       this.disposeCaptureBuffers();
       this.targets = sharedWebGlRenderer
         ? new WebGlCameraTargets(w, h, samples)
         : new CameraTargets(THREE.RenderTarget, w, h, samples);
-      this.encoder.createCanvas(w, h);
     }
+
+    const hasCaptureDevice = Boolean((sharedWebGlRenderer && this.targets instanceof WebGlCameraTargets) || webGpuCapture);
+    if (!hasCaptureDevice) return false;
+
+    const reexposedTrails = Boolean(
+      projectiles && (projectiles.activeStreakCount > 0 || projectiles.activeHeavyStreakCount > 0),
+    );
+    if (reexposedTrails) {
+      projectiles!.exposeTrails(this.camera.position, aimbotImaging, this.camera);
+    }
+    prepareView?.(this.camera);
 
     const frame = {
       scene, camera: this.camera, localRobotId, nowMs,
       grading: resolveIndustrialGradingParams(aimbotImaging, this.config.exposureEv),
       timestampNs: BigInt(Math.round(nowMs * 1_000_000)),
     };
+    let captured = false;
     if (sharedWebGlRenderer && this.targets instanceof WebGlCameraTargets) {
-      this.gl.capture(frame, sharedWebGlRenderer, this.targets);
+      captured = this.gl.capture(frame, sharedWebGlRenderer, this.targets);
     } else if (webGpuCapture) {
-      this.gpu.capture(frame, webGpuCapture, this.targets);
+      captured = this.gpu.capture(frame, webGpuCapture, this.targets);
     }
+    if (captured) {
+      // Phase-accumulator cadence: preserve sub-ms VSync residual instead of drifting to nowMs.
+      if (this.nextCaptureTimeMs <= 0 || nowMs - this.nextCaptureTimeMs > minIntervalMs * 2) {
+        this.nextCaptureTimeMs = nowMs + minIntervalMs;
+      } else {
+        this.nextCaptureTimeMs += minIntervalMs;
+      }
+    }
+    return reexposedTrails;
   }
 
   private emitPacket(packet: IndustrialFramePacket): void {

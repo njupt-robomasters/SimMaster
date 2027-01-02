@@ -42,7 +42,7 @@ void Probe::exchange(uint8_t opcode, View data) {
     receive(socket,&status,1);
     if (status != 0) throw std::runtime_error(readText());
 }
-Probe::Probe(int port) : socket(connectTo(port, 0ms)) {
+Probe::Probe(int port, [[maybe_unused]] const fs::path &boardsDir) : socket(connectTo(port, 0ms)) {
     timeouts(socket,10000);
     exchange(14);
     profile = Json::parse(readText());
@@ -57,6 +57,15 @@ bool Probe::halted() {
     uint8_t rest[13];
     receive(socket,rest,sizeof(rest));
     return rest[0] != 0;
+}
+bool Probe::tryCheckAlive() {
+    std::unique_lock lock(mutex, std::try_to_lock);
+    if (!lock.owns_lock()) return true;
+    exchange(3);
+    readText();
+    uint8_t rest[13];
+    receive(socket, rest, sizeof(rest));
+    return true;
 }
 void Probe::command(uint8_t opcode) { std::lock_guard lock(mutex); exchange(opcode); }
 void Probe::reset(bool run) { std::lock_guard lock(mutex); exchange(7,Bytes{uint8_t(run)}); }

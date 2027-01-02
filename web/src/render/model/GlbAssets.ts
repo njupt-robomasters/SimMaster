@@ -297,12 +297,12 @@ export class GlbAssets {
       const directBuffer = await this.source.tryReadDirectArrayBuffer(key);
       if (directBuffer) {
         loadedMainFromCache = true;
-        const result = await this.parseGlbBuffer(request, directBuffer, false);
+        const result = await this.parseGlbBuffer(request, directBuffer, false, true);
         return this.finalizeGlb(result.gltf);
       }
       resolvedUrl = await this.source.resolveUrl(key);
       loadedMainFromCache = isBlobUrl(resolvedUrl);
-      const result = await this.fetchAndParseGlb(request, resolvedUrl, false);
+      const result = await this.fetchAndParseGlb(request, resolvedUrl, false, loadedMainFromCache);
       return this.finalizeGlb(result.gltf);
     } catch (err) {
       // The parser may still finish other images after the first rejection.
@@ -328,18 +328,18 @@ export class GlbAssets {
   }
 
   private async fetchAndParseGlb(
-    request: GlbRequest, targetUrl: string, forceOriginExternal: boolean,
+    request: GlbRequest, targetUrl: string, forceOriginExternal: boolean, loadedMainFromCache = false,
   ): Promise<ParsedGlb> {
     const resp = await fetch(targetUrl, forceOriginExternal ? { cache: 'no-store' } : undefined);
     if (!resp.ok) {
       throw new Error(`Failed to fetch GLB '${request.key}' (${resp.status} ${resp.statusText})`);
     }
     const buffer = await resp.arrayBuffer();
-    return this.parseGlbBuffer(request, buffer, forceOriginExternal);
+    return this.parseGlbBuffer(request, buffer, forceOriginExternal, loadedMainFromCache);
   }
 
   private async parseGlbBuffer(
-    request: GlbRequest, buffer: ArrayBuffer, forceOriginExternal: boolean,
+    request: GlbRequest, buffer: ArrayBuffer, forceOriginExternal: boolean, loadedMainFromCache = false,
   ): Promise<ParsedGlb> {
     const { key, glbDir, trackedBlobExternals, onDecode } = request;
     onDecode?.();
@@ -352,7 +352,9 @@ export class GlbAssets {
     const externalTargets = new Map<string, { effectiveKey: string; url: string }>();
     const canDirectBlobDecode = canUseImageBitmapDecode() && this.source.hasDirectBlob;
 
-    const ctx: GlbParseTextureContext = { glbDir, forceOriginExternal, externalTargets, trackedBlobExternals };
+    const ctx: GlbParseTextureContext = {
+      glbDir, forceOriginExternal, loadedMainFromCache, externalTargets, trackedBlobExternals,
+    };
     if (externalUris.length > 0) {
       await Promise.all(externalUris.map(uri => this.resolveExternal(uri, ctx, urlMap, canDirectBlobDecode)));
     }

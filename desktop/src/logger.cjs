@@ -1,6 +1,7 @@
 'use strict';
 
 const fs = require('node:fs');
+const fsp = require('node:fs/promises');
 const path = require('node:path');
 
 const DEFAULT_MAX_FILE_BYTES = 2 * 1024 * 1024;
@@ -107,7 +108,7 @@ function createDesktopLogger({
       const candidate = path.join(logDir, `desktop_${stamp}${suffix}.log`);
       if (!fs.existsSync(candidate)) return candidate;
     }
-    return path.join(logDir, `desktop_${stamp}_${Date.now()}.log`);
+    return path.join(logDir, `desktop_${stamp}_${Math.trunc(nowMs)}.log`);
   }
 
   function rollActiveFileUnlocked(nowMs) {
@@ -177,6 +178,9 @@ function createDesktopLogger({
     return deleted;
   }
 
+  let dirEnsured = false;
+  let currentSize = 0;
+
   // Startup housekeeping: expire stale logs, roll an oversized leftover active file, and enforce size cap.
   try {
     prune(0, { pruneExpiredActive: true });
@@ -185,37 +189,154 @@ function createDesktopLogger({
       if (stat.size >= effectiveMaxFileBytes) {
         rollActiveFileUnlocked(getNowMs());
         prune(0);
+        currentSize = 0;
+      } else {
+        currentSize = stat.size;
       }
+      dirEnsured = true;
     }
   } catch {
     // Ignore read-only directory errors on startup.
   }
 
+  const pendingQueue = [];
+  let flushScheduled = false;
+  let flushingAsync = false;
+  let flushWaiters = [];
+
+  function resolveWaiters() {
+    if (flushingAsync || flushScheduled || pendingQueue.length > 0) return;
+    const waiters = flushWaiters;
+    flushWaiters = [];
+    for (const resolve of waiters) resolve();
+  }
+
+  function nextBatch() {
+    if (pendingQueue.length === 0) return null;
+    const first = pendingQueue[0];
+    if (currentSize > 0 && currentSize + first.bytes > effectiveMaxFileBytes) {
+      return { rotateNowMs: first.nowMs, reserveBytes: first.bytes, chunk: '', bytes: 0, lastNowMs: first.nowMs };
+    }
+    let chunk = '';
+    let bytes = 0;
+    let lastNowMs = first.nowMs;
+    while (pendingQueue.length > 0) {
+      const item = pendingQueue[0];
+      if (bytes > 0 && currentSize + bytes + item.bytes > effectiveMaxFileBytes) break;
+      pendingQueue.shift();
+      chunk += item.line;
+      bytes += item.bytes;
+      lastNowMs = item.nowMs;
+      if (currentSize + bytes >= effectiveMaxFileBytes) break;
+    }
+    return { rotateNowMs: null, reserveBytes: 0, chunk, bytes, lastNowMs };
+  }
+
+  async function drainAsync() {
+    if (flushingAsync) return;
+    flushingAsync = true;
+    try {
+      while (pendingQueue.length > 0) {
+        try {
+          if (!dirEnsured) {
+            await fsp.mkdir(logDir, { recursive: true });
+            dirEnsured = true;
+          }
+          const batch = nextBatch();
+          if (!batch) break;
+          if (batch.rotateNowMs !== null) {
+            rollActiveFileUnlocked(batch.rotateNowMs);
+            prune(batch.reserveBytes);
+            currentSize = 0;
+            continue;
+          }
+          await fsp.appendFile(activeFilePath, batch.chunk, 'utf8');
+          currentSize += batch.bytes;
+          if (hasCustomClock) {
+            const ts = new Date(batch.lastNowMs);
+            await fsp.utimes(activeFilePath, ts, ts).catch(() => {});
+          }
+        } catch {
+          // Drop failed batch in read-only locations without crashing or looping forever.
+          dirEnsured = false;
+          pendingQueue.length = 0;
+          break;
+        }
+      }
+    } finally {
+      flushingAsync = false;
+      if (pendingQueue.length > 0) {
+        scheduleFlush();
+      } else {
+        resolveWaiters();
+      }
+    }
+  }
+
+  function scheduleFlush() {
+    if (flushScheduled || flushingAsync) return;
+    flushScheduled = true;
+    setImmediate(() => {
+      flushScheduled = false;
+      void drainAsync();
+    });
+  }
+
+  function flushSync() {
+    while (pendingQueue.length > 0) {
+      try {
+        if (!dirEnsured) {
+          fs.mkdirSync(logDir, { recursive: true });
+          dirEnsured = true;
+        }
+        const batch = nextBatch();
+        if (!batch) break;
+        if (batch.rotateNowMs !== null) {
+          rollActiveFileUnlocked(batch.rotateNowMs);
+          prune(batch.reserveBytes);
+          currentSize = 0;
+          continue;
+        }
+        fs.appendFileSync(activeFilePath, batch.chunk, 'utf8');
+        currentSize += batch.bytes;
+        if (hasCustomClock) {
+          try {
+            const ts = new Date(batch.lastNowMs);
+            fs.utimesSync(activeFilePath, ts, ts);
+          } catch {
+            // Ignore utimes errors.
+          }
+        }
+      } catch {
+        dirEnsured = false;
+        pendingQueue.length = 0;
+        break;
+      }
+    }
+    resolveWaiters();
+  }
+
+  function flush() {
+    if (!flushingAsync && !flushScheduled && pendingQueue.length === 0) {
+      return Promise.resolve();
+    }
+    if (!flushingAsync && !flushScheduled) {
+      scheduleFlush();
+    }
+    return new Promise((resolve) => {
+      flushWaiters.push(resolve);
+    });
+  }
+
   function append(level, message) {
     const nowMs = getNowMs();
     const line = formatDesktopLogLine(level, message, nowMs);
-    try {
-      fs.mkdirSync(logDir, { recursive: true });
-      const incomingBytes = Buffer.byteLength(line, 'utf8');
-      if (fs.existsSync(activeFilePath)) {
-        const currentSize = fs.statSync(activeFilePath).size;
-        if (currentSize > 0 && currentSize + incomingBytes > effectiveMaxFileBytes) {
-          rollActiveFileUnlocked(nowMs);
-          prune(incomingBytes);
-        }
-      }
-      fs.appendFileSync(activeFilePath, line, 'utf8');
-      if (hasCustomClock) {
-        try {
-          const ts = new Date(nowMs);
-          fs.utimesSync(activeFilePath, ts, ts);
-        } catch {
-          // Ignore utimes errors.
-        }
-      }
-    } catch {
-      // Ignore file logging failures in read-only locations.
-    }
+    pendingQueue.push({
+      line,
+      bytes: Buffer.byteLength(line, 'utf8'),
+      nowMs,
+    });
+    scheduleFlush();
     return line;
   }
 
@@ -227,6 +348,8 @@ function createDesktopLogger({
     retentionDays: resolvedRetentionDays,
     formatLine: (level, message) => formatDesktopLogLine(level, message, getNowMs()),
     append,
+    flush,
+    flushSync,
     prune,
   };
 }

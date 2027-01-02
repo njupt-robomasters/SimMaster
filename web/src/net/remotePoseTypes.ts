@@ -1,5 +1,5 @@
 import type { QuatTuple, Vec3Tuple } from '@/contracts';
-import type { OrePoseStateProto, PackedRobotPose } from './ProtoCodec';
+import type { PackedRobotPose } from './ProtoCodec';
 
 export interface WorldStabilizedJointSpec {
   name: string;
@@ -63,7 +63,6 @@ export interface WorldFrameRobotInput {
 export interface LocalRobotPoseInput extends WorldFrameRobotInput {
   clientTick: number;
   includeJoints?: boolean;
-  ores?: OrePoseStateProto[];
 }
 
 export interface BuildWorldFrameInput {
@@ -71,7 +70,6 @@ export interface BuildWorldFrameInput {
   mapId?: number;
   manualOverrideMask?: number;
   baseOpenMask?: number;
-  ores?: OrePoseStateProto[];
   robots: readonly WorldFrameRobotInput[];
   includeJoints?: boolean;
 }
@@ -81,7 +79,6 @@ export interface WorldFrameMetaState {
   mapId: number;
   manualOverrideMask: number;
   baseOpenMask: number;
-  ores: OrePoseStateProto[];
   receivedAtMs: number;
   peerId?: string;
 }

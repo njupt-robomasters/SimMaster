@@ -1,5 +1,4 @@
 #include "sensors/usbip.hpp"
-#include "sensors/usbip_wsl.hpp"
 #include <sstream>
 #ifdef __linux__
 #include "core/system.hpp"
@@ -98,7 +97,19 @@ void protocol() {
     check(devices == Devices{{camera,"uvc"},{serial,"serial"}},"list identifies CDC and UVC");
     check(list.cursor == list.reply.size() && list.sent == Bytes{1,17,128,5,0,0,0,0},"DEVLIST wire bytes");
     check(modulesFor(devices) == Strings{"vhci-hcd","cdc-acm","uvcvideo"},"only necessary modules");
+    check(modulesFor({{"1-3","serial"}}) == Strings{"vhci-hcd","cdc-acm"},"multi-CDC 1-3 loads cdc-acm");
+    check(modulesFor({{"1-8","serial"}}) == Strings{"vhci-hcd","cdc-acm"},"multi-CDC 1-8 loads cdc-acm");
+    check(modulesFor({{camera,"uvc"},{"1-5","serial"}}) == Strings{"vhci-hcd","cdc-acm","uvcvideo"},"UVC + 1-5 loads both");
     check(modulesFor({{camera,"u3v"}}) == Strings{"vhci-hcd"},"USB3 Vision does not need uvcvideo");
+    check(!evaluateLinuxReadiness({false,true,true,false,true,true,true,true}),"missing vhci_hcd blocks bridging");
+    check(evaluateLinuxReadiness({true,false,false,false,false,false,false,false},false),"noAutoMount only requires vhci_hcd");
+    check(evaluateLinuxReadiness({true,true,false,false,false,false,false,false}),"root ready");
+    check(evaluateLinuxReadiness({true,false,true,false,false,false,false,false}),"WSL interop ready");
+    check(!evaluateLinuxReadiness({true,false,false,true,true,true,true,true}),"NoNewPrivs blocks elevation");
+    check(evaluateLinuxReadiness({true,false,false,false,true,false,false,false}),"passwordless sudo ready");
+    check(evaluateLinuxReadiness({true,false,false,false,false,true,true,true}),"pkexec with polkit agent ready");
+    check(!evaluateLinuxReadiness({true,false,false,false,false,true,true,false}),"pkexec without polkit agent not ready");
+    check(!evaluateLinuxReadiness({true,false,false,false,false,true,false,true}),"pkexec without display not ready");
     list.cursor=0; list.reply[11]=65;
     rejects([&] { listDevices(list.read,list.write); },"unbounded device list");
     Wire hik;
@@ -479,9 +490,9 @@ void run() {
 int main([[maybe_unused]] int argc, [[maybe_unused]] char **argv) {
     try {
 #ifdef __linux__
-        if (argc == 7 && std::string_view(argv[1]) == "--fake") {
+        if ((argc == 5 || argc == 7) && std::string_view(argv[1]) == "--fake") {
             sm::usbip::tests::Fake guest;
-            int status = sm::usbip::serveSession(guest,argv[4],argv[6]);
+            int status = sm::usbip::serveSession(guest,argv[4],argc == 7 ? argv[6] : "");
             auto dir = sm::fs::path(argv[4]).parent_path();
             sm::writeFile(dir/"links.json",sm::Json(guest.links).dump());
             sm::writeFile(dir/"aliases.json",sm::Json(guest.loopbackAliases).dump());

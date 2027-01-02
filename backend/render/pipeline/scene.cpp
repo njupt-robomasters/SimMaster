@@ -27,7 +27,7 @@ constexpr float kCameraPresets[][7] = {
     {4.78f, .51f, 2.27f, 6.f, .19f, 2.20f, 1.75f}};
 
 bool isHeavyArenaId(const std::string &id) {
-    return id == "rmuc2027_7v7" || id == "rmuc2027";
+    return id == "rmuc2027_7v7";
 }
 
 } // namespace
@@ -115,8 +115,11 @@ Scene::Impl::Impl(IRenderDevice *d, IDeviceContext *c, TEXTURE_FORMAT fmt, const
       startupProgress(onProgress),
       resident(std::make_unique<SharedRenderAssets>(d, c, initialArenaPath, robotRoot, makeArenaProgressAdapter(8, 14))),
       shared(*resident),
-      keepHeavyArenaCached(dedicatedVramBytes == 0 || dedicatedVramBytes >= 4096ull * 1024ull * 1024ull),
-      quality(q), shadowSize(desiredShadowSize(q.shadow)) {
+      keepHeavyArenaCached(dedicatedVramBytes >= 4096ull * 1024ull * 1024ull &&
+                           d->GetAdapterInfo().Type != ADAPTER_TYPE_INTEGRATED),
+      quality(q), shadowSize(desiredShadowSize(q.shadow)),
+      restingCpu(MaxRestingSlots), frameBoneSlots(MaxBoneSlots),
+      priorBoneTransforms(MaxBoneSlots, identityMatrix()) {
     const auto shaderStart = std::chrono::steady_clock::now();
     std::vector<std::pair<SHADER_TYPE, const char *>> coreShaders{
         {SHADER_TYPE_PIXEL, "GeometryPS"}, {SHADER_TYPE_VERTEX, "GeometryVS"},
@@ -276,6 +279,9 @@ double Scene::Impl::switchArena(const fs::path &arenaPath) {
 
     fixedShadow.Release();
     shadowReady = false;
+    lightCellsDirty = true;
+    hasLastLightState = false;
+    clockOriginSec = -1.0;
     rasterDeferred.resources.Release();
     deferred[0].resources.Release();
     deferred[1].resources.Release();
@@ -362,18 +368,47 @@ void Scene::setFullResRt(bool enabled) {
 
 void Scene::setRobots(std::vector<RobotRenderState> robots) {
     impl->robots = std::move(robots);
+    ++impl->robotGen;
 }
 
-void Scene::setRenderClock(float seconds) { impl->renderClockSec = seconds; }
-void Scene::resetResting() { impl->restingCount = 0; }
+void Scene::setSensorOwner(std::string owner) {
+    impl->activeSensorOwner = std::move(owner);
+}
+
+void Scene::setRenderClock(double seconds) {
+    if (!std::isfinite(seconds)) seconds = 0.0;
+    if (impl->clockOriginSec < 0.0 ||
+        (impl->restingCount == 0 && std::abs(seconds - impl->clockOriginSec) > 3600.0)) {
+        // Align origin to a multiple of 11 s so fmod/phase animations remain continuous.
+        impl->clockOriginSec = std::floor(seconds / 11.0) * 11.0;
+    }
+    impl->renderClockSec = seconds;
+}
+
+void Scene::resetResting() {
+    impl->restingCount = 0;
+    impl->restingDirtyMin = MaxRestingSlots;
+    impl->restingDirtyMax = 0;
+    impl->clockOriginSec = -1.0;
+}
 
 void Scene::setProjectiles(std::vector<ProjectileRenderState> projectiles) {
     impl->projectiles = std::move(projectiles);
 }
 
 void Scene::warmup(unsigned width, unsigned height, bool trace) {
-    if (trace && impl->rt >= 2) rays(impl->rt);
     if (impl->outWidth != width || impl->outHeight != height) impl->resize(width, height);
+    if (trace && impl->rt >= 2 && !impl->rayFailed) {
+        impl->initializeRays([&] {
+            if (!impl->trace.pipeline) {
+                for (const auto *entry : Impl::rayShaders) impl->shader(SHADER_TYPE_COMPUTE, entry);
+            }
+            impl->ensureEntryAcceleration(*impl->active);
+            impl->accel = impl->active->acceleration.get();
+            if (!impl->gbuf[0]) impl->allocateGeometry(impl->width, impl->height);
+            if (!impl->raw.visibility) impl->rayTargets();
+        });
+    }
 }
 
 void Scene::onRayFailure(std::function<void(const std::string &)> callback) {
@@ -447,13 +482,20 @@ void Scene::resetHistory() {
 
 void Scene::draw(ITextureView *target, ITextureView *depth, unsigned w, unsigned h, const Camera &cam,
                  int view, const CameraProfile &p, const PropState &props, const IndustrialView *sensor, bool secondary) {
+    impl->flushRestingBuffer();
     if (!secondary) return impl->draw(target, depth, w, h, cam, view, p, props, sensor);
     if (!cameraView || cameraView->rt != impl->rt) cameraView = std::make_unique<Impl>(*impl);
-    cameraView->robots = impl->robots;
-    cameraView->projectiles = impl->projectiles;
     cameraView->restingCount = impl->restingCount;
     cameraView->renderClockSec = impl->renderClockSec;
-    cameraView->draw(target, depth, w, h, cam, view, p, props, sensor);
+    cameraView->clockOriginSec = impl->clockOriginSec;
+    cameraView->activeSensorOwner = impl->activeSensorOwner;
+    cameraView->draw(target, depth, w, h, cam, view, p, props, sensor, &impl->robots, &impl->projectiles);
+    if (!impl->trace.pipeline && cameraView->trace.pipeline) {
+        impl->trace.pipeline = cameraView->trace.pipeline;
+        impl->compactLights.pipeline = cameraView->compactLights.pipeline;
+        impl->filters[0].pipeline = cameraView->filters[0].pipeline;
+        impl->filters[1].pipeline = cameraView->filters[1].pipeline;
+    }
     if (cameraView->rayFailed && !impl->rayFailed) impl->disableRays("Camera ray pipeline failed");
 }
 

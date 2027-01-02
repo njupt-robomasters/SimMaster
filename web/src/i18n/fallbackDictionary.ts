@@ -120,7 +120,6 @@ const fallbackLabels = {
   'globalTopChrome.SpinAccel': ['旋转加速度', 'Spin accel.'],
   'globalTopChrome.SpinRate': ['小陀螺转速', 'Spin rate'],
   'globalTopChrome.Starting': ['启动中', 'Starting'],
-  'globalTopChrome.SuperCap': ['超级电容', 'Supercapacitor'],
   'globalTopChrome.Unlimited': ['最高', 'Max'],
   'globalTopChrome.UnlimitedPower': ['最高功率上限 (65535 W)', 'Max power cap (65535 W)'],
   'globalTopChrome.WheelFriction': ['车轮摩擦', 'Friction'],

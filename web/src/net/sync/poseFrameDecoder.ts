@@ -3,7 +3,7 @@ import {
   type ClientFrameMsg, type JointFrameMsg, type PackedRobotPose, type WorldFrameMsg,
 } from '../ProtoCodec';
 import {
-  MAX_ROBOTS_PER_WORLD_FRAME, areOresValid, isFiniteNum, validatePackedJointBytes, validateWorldFrameHeader,
+  MAX_ROBOTS_PER_WORLD_FRAME, isFiniteNum, validatePackedJointBytes, validateWorldFrameHeader,
 } from '../remotePosePacking';
 
 interface WorldFrameData {
@@ -53,7 +53,7 @@ export function decodeClientPose(client: ClientFrameMsg, localReceiveMs: number)
   if (!client || typeof client !== 'object' || !isFiniteNum(localReceiveMs)) return null;
   if (!client.packedRobot || client.packedRobot.byteLength !== PACKED_ROBOT_POSE_BYTES) return null;
   if (client.clientTick !== undefined && (!Number.isSafeInteger(client.clientTick) || client.clientTick < 0)) return null;
-  if (validatePackedJointBytes(client.packedJoints) === 'invalid' || !areOresValid(client.ores)) return null;
+  if (validatePackedJointBytes(client.packedJoints) === 'invalid') return null;
 
   let pose: PackedRobotPose;
   try {

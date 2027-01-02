@@ -79,10 +79,14 @@ struct RobotAsset {
     size_t rayTriangleCount = 0;
 };
 
-inline constexpr unsigned MaxDynamicRobots = 8;
+inline constexpr unsigned MaxDynamicRobots = 64;
 inline constexpr unsigned MaxRobotBonesPerRobot = 28;
 inline constexpr unsigned MaxBoneSlots = 1 + MaxDynamicRobots * MaxRobotBonesPerRobot;
 inline constexpr unsigned MaxDynamicLights = 7 * MaxDynamicRobots;
+inline constexpr unsigned LightGridW = 40;
+inline constexpr unsigned LightGridH = 24;
+inline constexpr float LightGridOriginX = -20.f;
+inline constexpr float LightGridOriginZ = -12.f;
 
 
 using LoadProgressCallback = std::function<void(const std::string &stage, const std::string &label, int percent)>;

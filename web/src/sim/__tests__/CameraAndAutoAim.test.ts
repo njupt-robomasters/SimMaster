@@ -51,7 +51,6 @@ function idleInput(
     crouchOrFold: false,
     wantFold: false,
     legStance: 'middle',
-    boostCap: false,
     cameraMode,
     freeFlyUp: 0,
     freeFlyFast: false,

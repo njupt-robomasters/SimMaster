@@ -317,9 +317,12 @@ it('keeps the cached 7v7 court and studio when 3v3 and lab compilation overlap',
   };
   const finishAway = await suspend(away);
   const finishLab = await suspend('lab_flat');
-  const finishHome = await suspend(home);
+  // Returning to the already-compiled home arena hits prewarmCache without re-running compileAsync.
+  const compilesBeforeReturn = vi.mocked(mockRenderer.compileAsync).mock.calls.length;
+  await backend.loadArena(home, 'default_studio');
+  await backend.prewarmSceneAsync();
+  expect(vi.mocked(mockRenderer.compileAsync).mock.calls.length).toBe(compilesBeforeReturn);
   await finishAway();
-  await finishHome();
   draw(home);
   await finishLab();
   draw(home);

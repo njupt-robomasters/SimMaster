@@ -510,7 +510,7 @@ describe('RobotVisualRig parity with native render & real RMUC robot photos', ()
         isLocalPlayer: false,
       });
 
-      // TPV with overhead bars enabled: local self hidden, enemy visible at roof (0.368) + 0.12 = 0.488 m
+      // TPV with overhead bars enabled: both local self and enemy visible at roof (0.368) + 0.12 = 0.488 m
       wheelFixture.rig.syncRobots([localSelf, enemy], 1000, true, 2, false);
       const selfBar = wheelFixture.scene
         .getObjectByName('Robot_3')!
@@ -519,9 +519,15 @@ describe('RobotVisualRig parity with native render & real RMUC robot photos', ()
         .getObjectByName('Robot_103')!
         .getObjectByName('RobotOverheadHealthBar') as THREE.Sprite;
 
-      expect(selfBar.visible).toBe(false);
+      expect(selfBar.visible).toBe(true);
       expect(enemyBar.visible).toBe(true);
       expect(enemyBar.userData.excludeFromIndustrialCamera).toBe(true);
+
+      // FPV (`cameraMode = 1`): viewed robot's own bar is hidden while enemy remains visible
+      wheelFixture.rig.syncRobots([localSelf, enemy], 1050, true, 1, false);
+      expect(selfBar.visible).toBe(false);
+      expect(enemyBar.visible).toBe(true);
+      wheelFixture.rig.syncRobots([localSelf, enemy], 1060, true, 2, false);
       expect(enemyBar.scale.x).toBeCloseTo(OVERHEAD_BAR_WIDTH_M, 4);
       expect(enemyBar.scale.y).toBeCloseTo(OVERHEAD_BAR_HEIGHT_M, 4);
       expect((enemyBar.material as THREE.SpriteMaterial).depthTest).toBe(true);

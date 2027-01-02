@@ -13,7 +13,6 @@ class Scanner {
     Data data;
     struct Snapshot {
         uint64_t simNs = 0;
-        uint64_t wallNs = 0;
         std::vector<double> state, dimensions;
     };
     std::vector<int> proxies;
@@ -22,7 +21,7 @@ class Scanner {
     unsigned readIdx = 1;
     std::atomic<unsigned> sharedSlot{2u};
     bool hasSnapshot = false;
-    struct Sensor { Mount mount; Vec imuOffset{}; Vec velocity{}; uint64_t lastWallNs = 0; };
+    struct Sensor { Mount mount; Vec imuOffset{}; Vec simVelocity{}; uint64_t lastWallNs = 0; };
     std::vector<Sensor> sensors;
     struct ClockSample { uint64_t wallNs = 0; uint64_t simNs = 0; };
     std::array<ClockSample, kHistorySize> history{};
@@ -32,8 +31,8 @@ class Scanner {
     uint64_t lastSimAdvanceWallNs = 0;
     double rtfEstimate = 1.0;
     bool hasRtfSample = false;
+    bool paused = false;
     uint64_t slice = 0;
-    uint64_t readCount = 0;
     const Snapshot *acquireLatest();
     double estimateRtf(uint64_t wallStampNs, uint64_t simNs, bool &simReset);
     void rays(const Sensor &sensor, Scan &scan);
@@ -42,11 +41,10 @@ public:
     std::atomic<bool> enabled{false};
     explicit Scanner(const World &world);
     Scanner(const World &world, Json bindings);
-    void sample(const World &world, uint64_t tick, uint64_t stamp);
+    void sample(const World &world, uint64_t tick, uint64_t stamp = 0);
     bool readImu(std::vector<Scan> &scans, uint64_t wallStampNs);
     void castRays(std::vector<Scan> &scans, bool endOfSweep);
     bool read(std::vector<Scan> &scans, uint64_t wallStampNs, bool withRays, bool endOfSweep);
-    bool read(std::vector<Scan> &scans);
 };
 bool usableUnicastV4(const Address &address);
 class Mounts;

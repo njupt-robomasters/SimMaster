@@ -30,7 +30,7 @@ export const EMPTY_DIRECT_INPUT: ExtendedDirectControlInput = {
   moveForward: 0, moveRight: 0, gimbalYawDeltaRad: 0, gimbalPitchDeltaRad: 0,
   firePrimary: false, fireSecondary: false, spinTop: false, spinDirection: 0,
   jump: false, jumpJustPressed: false, crouchOrFold: false, wantFold: false,
-  legStance: 'low', boostCap: false, cameraMode: 1,
+  legStance: 'low', cameraMode: 1,
   freeFlyUp: 0, freeFlyFast: false, wheelDelta: 0,
 };
 

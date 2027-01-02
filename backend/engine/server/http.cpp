@@ -44,26 +44,89 @@ Json jsonBody(mg_connection *conn) {
 }
 struct Channel {
     std::unique_ptr<Peer> peer;
-    const Clock::time_point handshake = Clock::now()+5s;
+    const Clock::time_point handshake = Clock::now() + 5s;
     std::shared_ptr<RenderTunnel> render;
     string fragments;
     int opcode = 0;
     struct Output {
-        std::mutex mutex;
+        static constexpr size_t maxQueuedBytes = 16 << 20;
+        std::mutex writeMutex;
         mg_connection *conn = nullptr;
+        std::mutex queueMutex;
+        std::condition_variable queueCv;
+        std::deque<std::pair<int, string>> queue;
+        size_t queuedBytes = 0;
+        bool closing = false;
+        std::thread flusher;
+
+        bool writeDirect(int op, string_view bytes) {
+            std::lock_guard lock(writeMutex);
+            if (!conn) return false;
+            const int n = mg_websocket_write(conn, op, bytes.data(), bytes.size());
+            return n > 0 && (bytes.empty() || size_t(n) == bytes.size());
+        }
+        bool enqueue(int op, string_view bytes) {
+            std::lock_guard lock(queueMutex);
+            if (closing) return false;
+            if (queuedBytes + bytes.size() > maxQueuedBytes) {
+                // Shed a stalled observer rather than accumulating unbounded memory or blocking Session::gate.
+                closing = true;
+                queue.clear();
+                queuedBytes = 0;
+                queueCv.notify_all();
+                return false;
+            }
+            queuedBytes += bytes.size();
+            queue.emplace_back(op, string(bytes));
+            queueCv.notify_one();
+            return true;
+        }
+        void startFlusher() {
+            flusher = std::thread([this] {
+                for (;;) {
+                    std::pair<int, string> item;
+                    {
+                        std::unique_lock lock(queueMutex);
+                        queueCv.wait(lock, [&] { return closing || !queue.empty(); });
+                        if (queue.empty()) break;
+                        item = std::move(queue.front());
+                        queue.pop_front();
+                        queuedBytes -= item.second.size();
+                    }
+                    const bool ok = writeDirect(item.first, item.second);
+                    if (!ok || item.first == 8) {
+                        std::lock_guard lock(queueMutex);
+                        closing = true;
+                        queue.clear();
+                        queuedBytes = 0;
+                        break;
+                    }
+                }
+            });
+        }
+        void stop() {
+            {
+                std::lock_guard lock(queueMutex);
+                closing = true;
+            }
+            queueCv.notify_all();
+            if (flusher.joinable()) flusher.join();
+            std::lock_guard wlock(writeMutex);
+            conn = nullptr;
+        }
     };
     std::shared_ptr<Output> output = std::make_shared<Output>();
-    Peer::Writer writer() {
-        return [out = output](int opcode, string_view bytes) {
-            std::lock_guard lock(out->mutex);
-            if (!out->conn) return false;
-            const int n = mg_websocket_write(out->conn, opcode, bytes.data(), bytes.size());
-            return n > 0 && (bytes.empty() || size_t(n) == bytes.size());
-        };
+    Peer::Writer queuedWriter() {
+        return [out = output](int op, string_view bytes) { return out->enqueue(op, bytes); };
+    }
+    Peer::Writer directWriter() {
+        return [out = output](int op, string_view bytes) { return out->writeDirect(op, bytes); };
+    }
+    void sendClose(string_view payload = {}) {
+        output->writeDirect(8, payload.substr(0, std::min<size_t>(payload.size(), 125)));
     }
     void close() {
-        std::lock_guard lock(output->mutex);
-        output->conn = nullptr;
+        output->stop();
         if (render) render->stop();
     }
 };
@@ -119,7 +182,8 @@ int Http::begin(mg_connection *conn) {
                  key == "sec-websocket-protocol") && !unique.insert(key).second) throw Forbidden();
         }
         const auto host = split(lower(header(conn, "Host")), ':');
-        if (host.size() > 2 || (host.size() == 2 && !validPort(host.back())) ||
+        if (host.size() > 2 ||
+            (host.size() == 2 && (!validPort(host.back()) || host.back() != to_string(server.port))) ||
             (!(server.local && host.front() == "localhost") &&
              std::find(server.addresses.begin(), server.addresses.end(), host.front()) == server.addresses.end())) throw Forbidden();
         const auto origin = header(conn, "Origin");
@@ -220,7 +284,7 @@ int Http::upgrade(const mg_connection *conn, void *data) {
             if (!bearer && (protocol != "simmaster" || !std::any_of(entries.begin(), entries.end(), [&](auto &part) {
                 return equalSecret(trim(part), "auth." + server.secret);
             }))) throw Forbidden();
-            ch->peer = std::make_unique<Peer>(info->remote_addr, server.local, bearer, ch->writer());
+            ch->peer = std::make_unique<Peer>(info->remote_addr, server.local, bearer, ch->queuedWriter());
         }
         mg_set_user_connection_data(conn, ch.release());
         return 0;
@@ -231,21 +295,27 @@ int Http::upgrade(const mg_connection *conn, void *data) {
 }
 void Http::opened(mg_connection *conn, void *) {
     auto ch = channel(conn);
-    ch->output->conn = conn;
-    if (ch->render) ch->render->start(ch->writer());
+    {
+        std::lock_guard lock(ch->output->writeMutex);
+        ch->output->conn = conn;
+    }
+    if (ch->render) ch->render->start(ch->directWriter());
+    else ch->output->startFlusher();
 }
 int Http::frame(mg_connection *conn, int bits, char *data, size_t length, void *server) {
     auto &http = *static_cast<Http *>(server);
     auto &ch = *channel(conn);
     const int opcode = bits & 15;
-    if (opcode == 8) { mg_websocket_write(conn, 8, data, length); return 0; }
+    if (opcode == 8) { ch.sendClose(string_view(data, length)); return 0; }
+    if (opcode == 9) { ch.output->writeDirect(10, string_view(data, std::min<size_t>(length, 125))); return 1; }
+    if (opcode == 10) return 1;
     if (opcode > 2 || (opcode == 0) != (ch.opcode != 0)) return 0;
     const bool unregistered = ch.peer && ch.peer->id.empty();
     if (unregistered && Clock::now() >= ch.handshake) return 0;
     const size_t limit = unregistered ? 128 * 1024 : (ch.render ? 1 : 32) * 1024 * 1024;
     if (ch.fragments.size() + length > limit) {
         const char tooLarge[] = {3, char(0xf1)};
-        mg_websocket_write(conn, 8, tooLarge, sizeof(tooLarge));
+        ch.sendClose(string_view(tooLarge, sizeof(tooLarge)));
         return 0;
     }
     try {

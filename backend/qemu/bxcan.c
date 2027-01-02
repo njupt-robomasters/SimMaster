@@ -122,15 +122,17 @@ uint32_t sm_can_read(SmDevice *d, uint32_t off)
     return R(d, off);
 }
 
-void sm_can_write(SmDevice *d, uint32_t off, uint32_t value)
+void sm_can_write(SmDevice *d, uint32_t off, uint32_t data, uint32_t mask)
 {
     if (d->kind == SM_FDCAN) {
-        sm_mcan_write(d, off, value);
+        sm_mcan_write(d, off, data, mask);
         return;
     }
     BxCan *b = d->state;
+    uint32_t written = data & mask;
+    uint32_t value = sm_rmw(R(d, off), data, mask);
     if (off == 0) {
-        if (value & 0x8000) {
+        if (written & 0x8000) {
             memset(d->reg, 0, d->size);
             sm_can_reset(d);
         } else {
@@ -138,32 +140,37 @@ void sm_can_write(SmDevice *d, uint32_t off, uint32_t value)
             R(d, 4) = (R(d, 4) & ~3u) | (R(d, 0) & 3);
         }
     } else if (off == 4) {
-        R(d, 4) &= ~(value & 0x1c);
+        R(d, 4) &= ~(written & 0x1c);
     } else if (off == 8) {
         for (unsigned i = 0; i < 24; i += 8) {
-            if (value & (1u << i)) {
+            if (written & (1u << i)) {
                 R(d, 8) &= ~(0xfu << i);
             }
         }
     } else if (off == 0xc || off == 0x10) {
         RxFifo *rx = &b->fifo[(off - 0xc) / 4];
-        if ((value & 0x20) && rx->count) {
+        if ((written & 0x20) && rx->count) {
             --rx->count;
             rx->next = (rx->next + 1) % 3;
         }
-        R(d, off) = (R(d, off) & ~value & 0x18) | rx->count;
-    } else if (off >= 0x180 && off < 0x1b0 && !(off & 15) && (value & 1)) {
-        SmFrame tx = { .extended = !!(value & 4), .size = MIN(R(d, off + 4) & 15, 8) };
-        tx.id = value >> (tx.extended ? 3 : 21);
-        stl_le_p(tx.data, R(d, off + 8));
-        stl_le_p(tx.data + 4, R(d, off + 12));
-        if (R(d, 0x1c) & (1u << 30)) {
-            sm_bx_receive(d, &tx);
+        R(d, off) = (R(d, off) & ~written & 0x18) | rx->count;
+    } else if (off >= 0x180 && off < 0x1b0 && !(off & 15) && (written & 1)) {
+        if (R(d, 0) & 3) {
+            /* Reject TXRQ while bxCAN is in Initialization or Sleep mode. */
+            R(d, off) = value & ~1u;
         } else {
-            sm_can_send(d, &tx);
+            SmFrame tx = { .extended = !!(value & 4), .size = MIN(R(d, off + 4) & 15, 8) };
+            tx.id = value >> (tx.extended ? 3 : 21);
+            stl_le_p(tx.data, R(d, off + 8));
+            stl_le_p(tx.data + 4, R(d, off + 12));
+            if (R(d, 0x1c) & (1u << 30)) {
+                sm_bx_receive(d, &tx);
+            } else {
+                sm_can_send(d, &tx);
+            }
+            R(d, off) = value & ~1u;
+            R(d, 8) |= 3u << ((off - 0x180) / 2);
         }
-        R(d, off) = value & ~1u;
-        R(d, 8) |= 3u << ((off - 0x180) / 2);
     } else {
         R(d, off) = value;
     }

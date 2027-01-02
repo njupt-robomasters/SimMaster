@@ -16,32 +16,105 @@ export function stageTrack(stage: MatchStage): BgmTrackId | null {
   }
 }
 
+export interface AlignBgmOptions {
+  webAudioFade?: { ctx: AudioContext; gain: GainNode };
+  getTargetVolume?: () => number;
+}
+
 const seeks = new WeakMap<HTMLAudioElement, () => void>();
 
-// Keep the original gain and cancel stale seeks when the source, mute or phase changes.
-function seekQuietly(element: HTMLAudioElement, target: number): void {
-  const volume = element.volume;
-  if (element.paused || element.muted || !volume) {
+// Keep the live target gain and cancel stale seeks when the source, mute or phase changes.
+function seekQuietly(element: HTMLAudioElement, target: number, options?: AlignBgmOptions): void {
+  const resolveVolume = () => {
+    const live = options?.getTargetVolume?.();
+    return typeof live === 'number' && Number.isFinite(live) ? live : element.volume;
+  };
+  const initialVolume = resolveVolume();
+  if (element.paused || element.muted || !initialVolume) {
     element.currentTime = target;
     return;
   }
   if (seeks.has(element)) return;
+
+  // WebAudio gain-node ramp path: smooth click-free seek without setInterval or touching el.volume.
+  const webAudio = options?.webAudioFade;
+  if (webAudio && typeof webAudio.gain.gain.linearRampToValueAtTime === 'function') {
+    const { ctx, gain } = webAudio;
+    let t1: ReturnType<typeof setTimeout> | null = null;
+    let t2: ReturnType<typeof setTimeout> | null = null;
+    const finish = () => {
+      if (t1 !== null) {
+        clearTimeout(t1);
+        t1 = null;
+      }
+      if (t2 !== null) {
+        clearTimeout(t2);
+        t2 = null;
+      }
+      seeks.delete(element);
+      try {
+        const now = ctx.currentTime;
+        gain.gain.cancelScheduledValues?.(now);
+        gain.gain.setValueAtTime?.(1, now);
+        gain.gain.value = 1;
+      } catch {
+        gain.gain.value = 1;
+      }
+    };
+    try {
+      const now = ctx.currentTime;
+      gain.gain.cancelScheduledValues?.(now);
+      gain.gain.setValueAtTime?.(Number.isFinite(gain.gain.value) ? gain.gain.value : 1, now);
+      gain.gain.linearRampToValueAtTime(0, now + 0.05);
+    } catch {
+      gain.gain.value = 0;
+    }
+    t1 = setTimeout(() => {
+      t1 = null;
+      if (Number.isFinite(element.duration) && element.duration > 0) {
+        element.currentTime = (target + 0.05) % element.duration;
+      } else {
+        element.currentTime = target;
+      }
+      try {
+        const now = ctx.currentTime;
+        gain.gain.cancelScheduledValues?.(now);
+        gain.gain.setValueAtTime?.(0, now);
+        gain.gain.linearRampToValueAtTime(1, now + 0.05);
+      } catch {
+        gain.gain.value = 1;
+      }
+      t2 = setTimeout(() => {
+        t2 = null;
+        finish();
+      }, 50);
+    }, 50);
+    seeks.set(element, finish);
+    return;
+  }
+
   let step = 0;
   const finish = () => {
     clearInterval(timer);
     seeks.delete(element);
-    element.volume = volume;
+    // Restore live volume rather than stale pre-seek snapshot if caller provided getTargetVolume.
+    element.volume = options?.getTargetVolume ? resolveVolume() : initialVolume;
   };
   const timer = setInterval(() => {
     ++step;
-    element.volume = volume * Math.abs(step - 5) / 5;
+    const baseVolume = options?.getTargetVolume ? resolveVolume() : initialVolume;
+    element.volume = baseVolume * Math.abs(step - 5) / 5;
     if (step === 5) element.currentTime = (target + 0.05) % element.duration;
     if (step === 10) finish();
   }, 10);
   seeks.set(element, finish);
 }
 
-export function alignBgmElement(element: HTMLAudioElement, positionMs: number | null): void {
+export function alignBgmElement(
+  element: HTMLAudioElement,
+  positionMs: number | null,
+  options?: AlignBgmOptions,
+): void {
   const duration = element.duration * 1000;
   if (positionMs === null) seeks.get(element)?.();
   let rate = 1;
@@ -51,7 +124,7 @@ export function alignBgmElement(element: HTMLAudioElement, positionMs: number | 
     if (error > duration / 2) error -= duration;
     if (error < -duration / 2) error += duration;
     if (Math.abs(error) > 800) {
-      if (!element.seeking) seekQuietly(element, target / 1000);
+      if (!element.seeking) seekQuietly(element, target / 1000, options);
     } else if (Math.abs(error) >= 40) {
       const targetRate = 1 + Math.max(-0.03, Math.min(0.03, error / 5000));
       rate = Math.max(0.97, Math.min(1.03, element.playbackRate + (targetRate - element.playbackRate) * 0.5));
@@ -139,10 +212,10 @@ export class RoomAudioPlayback {
   private startCue(id: CueTrackId, anchor: RoomAudioAnchor): void {
     this.cueStarted = true;
     const cursor: CueCursor = (durationSec) => {
-      const elapsed = anchor.positionMs();
-      if (id === 'countdown_5s') return elapsed >= 5000 ? durationSec : elapsed / 1000;
+      const elapsed = Math.max(0, anchor.positionMs());
+      if (id === 'countdown_5s') return elapsed >= 5000 ? durationSec : Math.max(0, elapsed / 1000);
       this.cueDurationMs = durationSec * 1000;
-      return elapsed / 1000;
+      return Math.max(0, elapsed / 1000);
     };
     void this.audio.playCue(id, cursor).then((completed) => {
       if (anchor !== this.anchor || this.audio.getState().muted) return;

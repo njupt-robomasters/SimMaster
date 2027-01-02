@@ -86,11 +86,11 @@ void cameras() {
     Report arv{hik,[](const Strings &args,bool) -> Output {
         if (args.front() == "gst-inspect-1.0") return {1,{}};
         if (args.back() == "DISPLAY") return {0,":0"};
-        if (args.back() == "GST_PLUGIN_FEATURE_RANK") return {0,"existing:42"};
+        if (args.back() == "GST_PLUGIN_FEATURE_RANK") return {0,"existing:42,"};
         return {0,{}};
     }};
     camera(arv);
-    check(arv.commands.at(0) == Strings{"env","GST_PLUGIN_FEATURE_RANK=gtkglsink:NONE,glimagesink:NONE,xvimagesink:NONE,existing:42",
+    check(arv.commands.at(0) == Strings{"env","GST_PLUGIN_FEATURE_RANK=existing:42,gtkglsink:NONE,glimagesink:NONE,xvimagesink:NONE",
           "GDK_BACKEND=x11","arv-viewer-0.8"},"Aravis software rendering in WSLg");
     string path = "/tmp/海康 相机/it's $(value).ini";
     auto cfg = parseRequest({"hik","fix-mvs","--config",path});
@@ -176,6 +176,43 @@ void wslSelection() {
     };
     check(planned("dpkg-query") && planned("id") && planned("uname") && planned("/bin/sh"),
           "summary inspects both user environment and kernel support");
+
+#ifdef __linux__
+    // Verify doctor wsl accurately detects missing vhci_hcd, mismatched usbip, and missing elevation.
+    {
+        auto req = parseRequest({"wsl","--json"});
+        Report okWsl{req,[](const Strings &args,bool) -> Output {
+            if (args[0] == "uname") return {0,"6.6.87.2-microsoft-standard-WSL2\n"};
+            if (args[0] == "/bin/sh" && args.size() > 4) return {0,""}; // tools/modules/usbip ok
+            if (args[0] == "/bin/sh") return {0,"wsl-interop\n"};
+            return {0,""};
+        }};
+        checkEnvironment(req,okWsl);
+        check(okWsl.details.at("elevation").at("ready").get<bool>() &&
+              okWsl.details.at("elevation").at("method") == "wsl-interop","doctor wsl accepts wsl-interop");
+        check(okWsl.details.at("usbipCliReady").get<bool>(),"doctor wsl records usbip CLI readiness");
+    }
+    {
+        auto req = parseRequest({"wsl","--json"});
+        Report badUsbip{req,[](const Strings &args,bool) -> Output {
+            if (args[0] == "uname") return {0,"6.6.87.2-microsoft-standard-WSL2\n"};
+            if (args[0] == "/bin/sh" && args.size() > 4) return {0,"usbip\n"};
+            return {0,"sudo-nopasswd\n"};
+        }};
+        rejects([&] { checkEnvironment(req,badUsbip); },"doctor wsl rejects kernel-mismatched usbip");
+        check(!badUsbip.details.at("usbipCliReady").get<bool>(),"doctor wsl marks usbipCliReady false");
+    }
+    {
+        auto req = parseRequest({"wsl","--json"});
+        Report noAgent{req,[](const Strings &args,bool) -> Output {
+            if (args[0] == "uname") return {0,"6.6.87.2-microsoft-standard-WSL2\n"};
+            if (args[0] == "/bin/sh" && args.size() > 4) return {0,""};
+            return {0,"missing:polkit-agent\n"};
+        }};
+        rejects([&] { checkEnvironment(req,noAgent); },"doctor wsl rejects missing polkit agent / sudo -n");
+        check(!noAgent.details.at("elevation").at("ready").get<bool>(),"doctor wsl marks elevation unready");
+    }
+#endif
 }
 
 void dependenciesAndAccess() {
@@ -299,8 +336,27 @@ void streams() {
     auto queryPacket = query(9);
     commands.add(queryPacket);
     check(std::ranges::equal(commands.next(),queryPacket),"WSL command framing");
+    Bytes noisy{0x11, 0x22, 0x33};
+    noisy.insert(noisy.end(), queryPacket.begin(), queryPacket.end());
+    commands.add(noisy);
+    check(std::ranges::equal(commands.next(),queryPacket),"WSL command SOF resync past noise");
     commands.add(Bytes{0,0,0,0});
     rejects([&] { commands.next(); },"invalid WSL length");
+
+    // Stream Framer guards: reject bad version byte, bad data type / length alignment, and buffer overflow.
+    Framer badStream(true);
+    Bytes wrongVer = one;
+    wrongVer[0] = 1;
+    badStream.add(wrongVer);
+    rejects([&] { badStream.next(); },"stream framer rejects invalid protocol version");
+    Framer badAlign(true);
+    Bytes misaligned(36 + 10, 0);
+    store<uint16_t>(&misaligned[1], uint16_t(misaligned.size()));
+    misaligned[10] = 1; // type 1 requires (size-36)%14 == 0
+    badAlign.add(misaligned);
+    rejects([&] { badAlign.next(); },"stream framer rejects misaligned type-1 length");
+    Framer overflow(true);
+    rejects([&] { overflow.add(Bytes(300 * 1024, 0)); },"framer rejects unbounded buffer growth");
 }
 } // namespace
 } // namespace sm::cli::peripheral::tests

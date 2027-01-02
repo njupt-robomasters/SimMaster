@@ -125,7 +125,11 @@ export class IdentityService {
     const existing = this.getIdentity();
     if (existing) return existing;
     const record = readStoredIdentity(await loadIdentityFromVault({ indexedDB: this.vaultIndexedDB }));
-    if (record) this.persistIdentity(record);
+    if (record) {
+      this.storage.setItem(IDENTITY_STORAGE_KEY, JSON.stringify(record));
+      this.cachedIdentity = record;
+      this.emitChange(record);
+    }
     return record;
   }
 
@@ -156,7 +160,11 @@ export class IdentityService {
     return this.saveKey(material, name, computedUid);
   }
 
-  private saveKey(material: IdentityKeyMaterial, displayName: string, publicPlayerId: string): LocalIdentityRecord {
+  private async saveKey(
+    material: IdentityKeyMaterial,
+    displayName: string,
+    publicPlayerId: string,
+  ): Promise<LocalIdentityRecord> {
     const publicKeyB64 = bytesToBase64Url(material.publicKeyBytes);
     const privateKeyB64 = bytesToBase64Url(material.privateKeyBytes);
     const existing = this.getIdentity();
@@ -168,7 +176,7 @@ export class IdentityService {
       identityCode: encodeIdentityBackup({ publicPlayerId, displayName, privateKeyB64 }),
       createdAtIso: existing?.publicKeyB64 === publicKeyB64 ? existing.createdAtIso : new Date().toISOString(),
     };
-    this.persistIdentity(record);
+    await this.persistIdentityAsync(record);
     return record;
   }
 
@@ -177,7 +185,7 @@ export class IdentityService {
     if (!current) return null;
     const updated = { ...current, displayName: normalizeDisplayName(displayName) };
     updated.identityCode = encodeIdentityBackup(updated);
-    this.persistIdentity(updated);
+    this.persistIdentitySync(updated);
     return updated;
   }
 
@@ -195,7 +203,14 @@ export class IdentityService {
     this.emitChange(null);
   }
 
-  private persistIdentity(record: LocalIdentityRecord): void {
+  private async persistIdentityAsync(record: LocalIdentityRecord): Promise<void> {
+    this.storage.setItem(IDENTITY_STORAGE_KEY, JSON.stringify(record));
+    this.cachedIdentity = record;
+    await saveIdentityToVault(record, { indexedDB: this.vaultIndexedDB });
+    this.emitChange(record);
+  }
+
+  private persistIdentitySync(record: LocalIdentityRecord): void {
     this.storage.setItem(IDENTITY_STORAGE_KEY, JSON.stringify(record));
     this.cachedIdentity = record;
     void saveIdentityToVault(record, { indexedDB: this.vaultIndexedDB });

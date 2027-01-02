@@ -6,7 +6,7 @@ import { WebLocalSession } from '../../WebLocalSession';
 
 const driving: ExtendedDirectControlInput = {
   ...EMPTY_DIRECT_INPUT, moveForward: 1, moveRight: 1, spinTop: true, spinDirection: 1, jump: true,
-  jumpJustPressed: true, boostCap: true, wantFold: true, legStance: 'high', gimbalYawDeltaRad: 0.15,
+  jumpJustPressed: true, wantFold: true, legStance: 'high', gimbalYawDeltaRad: 0.15,
   gimbalPitchDeltaRad: 0.1, firePrimary: true, fireSecondary: true,
 };
 

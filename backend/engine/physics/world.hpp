@@ -30,6 +30,7 @@ struct BoardSensor {
     bool first = true;
     std::mt19937 random{88};
     BoardSensor(const mjModel *model, const Json &binding);
+    void reset() { velocity = {}; filtered = {}; first = true; }
     Imu sample(const mjModel *model, const mjData *data);
 };
 class World {
@@ -48,6 +49,7 @@ class World {
     bool owned(int geom) const;
     void separate();
     void checkStep();
+    void updateSight();
 public:
     const string arena;
     const int robotId;

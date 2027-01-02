@@ -25,6 +25,8 @@ export const OFFICIAL_MINIMAP_HEIGHT = 214;
 export const OFFICIAL_MINIMAP_RIGHT_PX = 18;
 export const OFFICIAL_MINIMAP_BOTTOM_PX = 94;
 const NO_PINGS: readonly MinimapPing[] = [];
+/** Persist decoded minimap background bitmaps across collapse/expand and remounts. */
+const MINIMAP_IMAGE_CACHE = new Map<string, HTMLImageElement | null>();
 
 export interface MinimapOverlayProps {
   snapshot: MatchSnapshot;
@@ -188,10 +190,12 @@ function InteractiveMinimap({
   canvasWidth = OFFICIAL_MINIMAP_WIDTH, canvasHeight = OFFICIAL_MINIMAP_HEIGHT,
 }: MinimapOverlayProps & { collapsed: boolean; onCollapsedChange: (next: boolean) => void }) {
   const [localPings, setLocalPings] = useState<MinimapPing[]>([]);
-  const rect = computeMinimapFieldRect(canvasWidth, canvasHeight, snapshot.arenaId);
+  const rect = useMemo(
+    () => computeMinimapFieldRect(canvasWidth, canvasHeight, snapshot.arenaId),
+    [canvasWidth, canvasHeight, snapshot.arenaId],
+  );
   const [imgTick, setImgTick] = useState(0);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const imageCacheRef = useRef<Map<string, HTMLImageElement | null>>(new Map());
   const pingSeqRef = useRef(1);
 
   const arenaId = snapshot.arenaId;
@@ -210,11 +214,14 @@ function InteractiveMinimap({
   }, [arenaId]);
 
   useEffect(() => {
-    if (!imgUrl || typeof Image === 'undefined' || imageCacheRef.current.has(imgUrl)) return;
-    imageCacheRef.current.set(imgUrl, null);
+    if (!imgUrl || typeof Image === 'undefined') return;
+    const cached = MINIMAP_IMAGE_CACHE.get(imgUrl);
+    if (cached && cached.complete && cached.naturalWidth > 0) return;
+    if (MINIMAP_IMAGE_CACHE.has(imgUrl)) return;
+    MINIMAP_IMAGE_CACHE.set(imgUrl, null);
     const img = new Image();
-    img.onload = () => { imageCacheRef.current.set(imgUrl, img); setImgTick((t) => t + 1); };
-    img.onerror = () => { imageCacheRef.current.set(imgUrl, null); };
+    img.onload = () => { MINIMAP_IMAGE_CACHE.set(imgUrl, img); setImgTick((t) => t + 1); };
+    img.onerror = () => { MINIMAP_IMAGE_CACHE.delete(imgUrl); };
     img.src = imgUrl;
   }, [imgUrl]);
 
@@ -236,26 +243,26 @@ function InteractiveMinimap({
     ctx.fillStyle = 'rgba(13,19,26,0.84)';
     ctx.fillRect(0, 0, cssW, cssH);
 
-    const rect = computeMinimapFieldRect(cssW, cssH, arenaId);
-    const bgImg = imgUrl && imageCacheRef.current.get(imgUrl);
+    const drawRect = computeMinimapFieldRect(cssW, cssH, arenaId);
+    const bgImg = imgUrl && MINIMAP_IMAGE_CACHE.get(imgUrl);
 
     if (bgImg && bgImg.complete && bgImg.naturalWidth > 0) {
-      ctx.drawImage(bgImg, rect.x, rect.y, rect.width, rect.height);
+      ctx.drawImage(bgImg, drawRect.x, drawRect.y, drawRect.width, drawRect.height);
     } else if (hasOfficial7v7Props(arenaId)) {
-      drawRmucTerrainFallback(ctx, rect, arenaId);
+      drawRmucTerrainFallback(ctx, drawRect, arenaId);
     } else {
       ctx.fillStyle = '#0D131A';
-      ctx.fillRect(rect.x, rect.y, rect.width, rect.height);
+      ctx.fillRect(drawRect.x, drawRect.y, drawRect.width, drawRect.height);
       ctx.strokeStyle = 'rgba(143,163,184,0.16)';
       ctx.lineWidth = 0.8;
       for (let i = 1; i < 4; i++) {
-        const gx = rect.x + (rect.width * i) / 4;
-        ctx.beginPath(); ctx.moveTo(gx, rect.y); ctx.lineTo(gx, rect.y + rect.height); ctx.stroke();
+        const gx = drawRect.x + (drawRect.width * i) / 4;
+        ctx.beginPath(); ctx.moveTo(gx, drawRect.y); ctx.lineTo(gx, drawRect.y + drawRect.height); ctx.stroke();
       }
-      ctx.beginPath(); ctx.moveTo(rect.x, rect.y + rect.height * 0.5); ctx.lineTo(rect.x + rect.width, rect.y + rect.height * 0.5); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(drawRect.x, drawRect.y + drawRect.height * 0.5); ctx.lineTo(drawRect.x + drawRect.width, drawRect.y + drawRect.height * 0.5); ctx.stroke();
     }
 
-    ctx.strokeStyle = 'rgba(130,150,174,0.34)'; ctx.lineWidth = 1; ctx.strokeRect(rect.x, rect.y, rect.width, rect.height);
+    ctx.strokeStyle = 'rgba(130,150,174,0.34)'; ctx.lineWidth = 1; ctx.strokeRect(drawRect.x, drawRect.y, drawRect.width, drawRect.height);
   }, [arenaId, canvasHeight, canvasWidth, collapsed, imgTick, imgUrl, dpr]);
 
   const toWorldCoords = (e: React.MouseEvent<HTMLCanvasElement>) => {
@@ -364,18 +371,23 @@ function Structures({ snapshot, rect, large, team }: Pick<MapMarkersProps, 'snap
   const rebuilds = snapshot[team === 'red' ? 'redOutpostRebuilds' : 'blueOutpostRebuilds'] ?? 0;
   const fort = fortressStatus(snapshot, team);
   const line = large ? 2.6 : 1.8;
-  const project = ({ x, y }: { x: number; y: number }) => worldToMinimapPixel(x, y, snapshot.arenaId, rect);
-  const base = project(RMUC_7V7_STRUCTURES[team === 'red' ? 'redBase' : 'blueBase']);
-  const outpost = project(RMUC_7V7_STRUCTURES[team === 'red' ? 'redOutpost' : 'blueOutpost']);
-  const fortress = project(RMUC_7V7_STRUCTURES[team === 'red' ? 'redFortress' : 'blueFortress']);
   const r = rect.scale;
-  const hex = Array.from({ length: 6 }, (_, i) => {
-    const angle = i * Math.PI / 3;
-    return [Math.cos(angle) * 1.2 * r, Math.sin(angle) * 1.2 * r].join(',');
-  }).join(' ');
+  const staticGeom = useMemo(() => {
+    const project = ({ x, y }: { x: number; y: number }) => worldToMinimapPixel(x, y, snapshot.arenaId, rect);
+    const base = project(RMUC_7V7_STRUCTURES[team === 'red' ? 'redBase' : 'blueBase']);
+    const outpost = project(RMUC_7V7_STRUCTURES[team === 'red' ? 'redOutpost' : 'blueOutpost']);
+    const fortress = project(RMUC_7V7_STRUCTURES[team === 'red' ? 'redFortress' : 'blueFortress']);
+    const hex = Array.from({ length: 6 }, (_, i) => {
+      const angle = i * Math.PI / 3;
+      return [Math.cos(angle) * 1.2 * rect.scale, Math.sin(angle) * 1.2 * rect.scale].join(',');
+    }).join(' ');
+    const basePolyPoints = baseZonePixels(team, rect).map(pt => [pt.x, pt.y].join(',')).join(' ');
+    return { base, outpost, fortress, hex, basePolyPoints };
+  }, [snapshot.arenaId, team, rect.x, rect.y, rect.width, rect.height, rect.scale]);
+  const { base, outpost, fortress, hex, basePolyPoints } = staticGeom;
   return <>
     <g data-bigmap-structure={large ? team + '-base' : undefined}>
-      <polygon points={baseZonePixels(team, rect).map(pt => [pt.x, pt.y].join(',')).join(' ')}
+      <polygon points={basePolyPoints}
         fill={teamColor[owner]} fillOpacity={zoneActive ? 0.29 : 0.1} stroke={teamColor[owner]} strokeWidth={zoneActive ? line : 1} />
       <g transform={`translate(${base.x} ${base.y})`}>
         <Ring radius={r * 0.94} progress={metric.value / metric.max} color={color} width={line} />

@@ -7,7 +7,7 @@ import { SceneDisposals } from './SceneResources';
 
 afterEach(() => vi.restoreAllMocks());
 
-it('moves the lab sky continuously and snaps the ground, shadow and frustum together', async () => {
+it('moves the lab sky continuously and snaps the lit PBR ground and frustum together', async () => {
   const group = new THREE.Group();
   const surfaces = new ArenaSurfaces(8, new SceneDisposals(false));
   const moveFrustum = vi.fn();
@@ -15,15 +15,18 @@ it('moves the lab sky continuously and snaps the ground, shadow and frustum toge
   try {
     await floor.build(group, surfaces, false, 8, () => true);
     const sky = group.getObjectByName('LabSkyDome');
-    const ground = group.children.find(node =>
-      node instanceof THREE.Mesh && node.geometry instanceof THREE.PlaneGeometry && !node.receiveShadow);
-    const shadow = group.children.find(node => node.receiveShadow);
+    const planes = group.children.filter(node =>
+      node instanceof THREE.Mesh && node.geometry instanceof THREE.PlaneGeometry) as THREE.Mesh[];
+    expect(planes).toHaveLength(1);
+    const ground = planes[0];
+    expect(ground.receiveShadow).toBe(true);
+    expect(ground.material).toBeInstanceOf(THREE.MeshStandardMaterial);
+    expect(ground.material).toMatchObject({ roughness: 0.72, metalness: 0.04, fog: true });
     const camera = new THREE.Vector3(17, 3, -1);
     floor.update(camera, 80);
     expect(sky?.position.toArray()).toEqual(camera.toArray());
     expect(sky?.scale.x).toBeCloseTo(0.425);
-    expect(ground?.position.toArray()).toEqual([10, 0, -10]);
-    expect(shadow?.position.toArray()).toEqual([10, 0.002, -10]);
+    expect(ground.position.toArray()).toEqual([10, 0, -10]);
     expect(moveFrustum).toHaveBeenCalledExactlyOnceWith(10, -10);
 
     camera.x = 19;

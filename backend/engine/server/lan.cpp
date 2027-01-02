@@ -28,9 +28,24 @@ class Lan::Bridge {
             stop();
         }
         Link(Socket peer, int port) : remote(std::move(peer)), local(connectTo(port, 0ms)),
-            address(remote.remote_endpoint().address().to_string()), port(port),
-            inbound([this] { copy(remote, local); }), outbound([this] { copy(local, remote); }) {}
-        ~Link() { stop(); inbound.join(); outbound.join(); }
+            address(remote.remote_endpoint().address().to_string()), port(port) {
+            asio::error_code ec;
+            remote.set_option(Tcp::no_delay(true), ec);
+            try {
+                inbound = std::thread([this] { copy(remote, local); });
+                outbound = std::thread([this] { copy(local, remote); });
+            } catch (...) {
+                stop();
+                if (inbound.joinable()) inbound.join();
+                if (outbound.joinable()) outbound.join();
+                throw;
+            }
+        }
+        ~Link() {
+            stop();
+            if (inbound.joinable()) inbound.join();
+            if (outbound.joinable()) outbound.join();
+        }
     };
     std::map<Endpoint, Listener> listeners;
     std::vector<std::unique_ptr<Link>> links;
@@ -38,9 +53,21 @@ class Lan::Bridge {
 public:
     Bridge(Session &session, Strings addresses, Log &log) : worker([this, &session, &log, addresses](std::stop_token stop) {
         while (!stop.stop_requested()) {
-            auto paired = session.paired();
-            auto ports = session.ports();
-            std::erase_if(links, [&](auto &p) { return p->done || !paired.contains(p->address) || !ports.contains(p->port); });
+            // Single-controller lease boundary: ONLY the active remote controller IP may forward
+            // OpenOCD and USB/IP ports; read-only LAN observers never get hardware debug access.
+            const auto controllerIp = session.remoteController();
+            const auto ports = session.ports();
+            std::vector<std::unique_ptr<Link>> expired;
+            for (auto it = links.begin(); it != links.end();) {
+                auto &link = *it;
+                if (link->done || !controllerIp || *controllerIp != link->address || !ports.contains(link->port)) {
+                    link->stop();
+                    expired.push_back(std::move(link));
+                    it = links.erase(it);
+                } else {
+                    ++it;
+                }
+            }
             std::erase_if(listeners, [&](auto &p) { return !ports.contains(p.first.second); });
             for (auto &address : addresses) for (auto port : ports) {
                 try {
@@ -50,14 +77,22 @@ public:
                         listen(listener, uint16_t(port), asio::ip::make_address_v4(address));
                         listeners.emplace(key, std::move(listener));
                     }
-                    Socket socket(io());
-                    asio::error_code ec;
-                    listeners.at(key).accept(socket, ec);
-                    if (!ec && links.size() < 24 && paired.contains(socket.remote_endpoint().address().to_string()))
-                        links.push_back(std::make_unique<Link>(std::move(socket), port));
+                    // Drain multiple pending connections per tick so an unpaired host cannot starve the controller.
+                    for (int accepts = 0; accepts < 16; ++accepts) {
+                        Socket socket(io());
+                        asio::error_code ec;
+                        listeners.at(key).accept(socket, ec);
+                        if (ec) break;
+                        asio::error_code epEc;
+                        const auto ep = socket.remote_endpoint(epEc);
+                        if (!epEc && controllerIp && links.size() < 24 && ep.address().to_string() == *controllerIp) {
+                            links.push_back(std::make_unique<Link>(std::move(socket), port));
+                        }
+                    }
                 } catch (const std::exception &error) { log.write("LAN", error.what(), true); }
             }
-            std::this_thread::sleep_for(100ms);
+            expired.clear();
+            std::this_thread::sleep_for(50ms);
         }
     }) {}
 };
@@ -77,6 +112,9 @@ void Lan::configure(bool enabled, int port, const Assets::Authorize &check) {
     if (check) check();
     if (bool(external) == enabled) return;
     if (!enabled) {
+        // Revoke any remote controller authorization BEFORE tearing down the external listener
+        // so in-flight HTTP requests (e.g. /v1/assets/commit) cannot commit during shutdown.
+        session.revokeRemote();
         pairing.clear();
         addresses.clear();
         bridge.reset();

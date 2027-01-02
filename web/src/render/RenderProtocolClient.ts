@@ -45,6 +45,7 @@ export class RenderProtocolClient {
   private lastProgress = 0;
   private sessionReady = false;
   private presented = 0;
+  private negotiatingWsFallback = false;
   private stopped = false;
   private error?: Error;
   private status: RenderStatus;
@@ -236,7 +237,23 @@ export class RenderProtocolClient {
       this.host.warn('shm', String(error));
       this.transport.close();
       this.transport = new StreamFrameTransport();
-      this.selectSurface(this.size);
+      if (typeof VideoDecoder !== 'undefined' && typeof EncodedVideoChunk !== 'undefined') {
+        this.negotiatingWsFallback = true;
+        const targetSize = this.size;
+        void supportedVideoCodecs(targetSize).then(codecs => {
+          this.negotiatingWsFallback = false;
+          if (this.stopped || this.error || this.transport.kind !== 'ws') return;
+          this.codecs = codecs;
+          this.selectSurface(this.surfaceSize(this.size));
+        }, () => {
+          this.negotiatingWsFallback = false;
+          if (this.stopped || this.error || this.transport.kind !== 'ws') return;
+          this.codecs = [];
+          this.selectSurface(this.size);
+        });
+      } else {
+        this.selectSurface(this.size);
+      }
       return;
     }
     this.publish({ ...this.size, shmName: surface.kind === 'shm' ? surface.name : '' });
@@ -293,7 +310,7 @@ export class RenderProtocolClient {
     }
     // The promised first SRF2 must be acknowledged before a newer pose may replace it.
     if (!this.presented && this.acknowledged < this.cameraSeq) return null;
-    if (this.cameraSeq && (size.width !== this.size.width || size.height !== this.size.height)) {
+    if (this.cameraSeq && !this.negotiatingWsFallback && (size.width !== this.size.width || size.height !== this.size.height)) {
       this.selectSurface(size);
       image = null;
     }

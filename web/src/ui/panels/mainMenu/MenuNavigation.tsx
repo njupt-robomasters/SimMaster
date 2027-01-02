@@ -31,7 +31,7 @@ function MainMenuNavItem({
       onPointerEnter={onPreload}
       onFocus={onPreload}
       onClick={onClick}
-      className={`group relative w-full flex items-center justify-between text-left py-2.5 pr-4 cursor-pointer select-none focus:outline-none transition-all duration-200 ${
+      className={`group relative w-full flex items-center justify-between text-left py-2.5 [@media(max-height:680px)]:py-1.5 pr-4 cursor-pointer select-none focus:outline-none transition-all duration-200 ${
         dangerHover
           ? 'focus-visible:ring-1 focus-visible:ring-[#FF5A67]/80'
           : 'focus-visible:ring-1 focus-visible:ring-[#00D4FF]/80'
@@ -51,7 +51,7 @@ function MainMenuNavItem({
       {/* Left vertical accent bar */}
       <span
         aria-hidden="true"
-        className={`pointer-events-none absolute left-0 top-1/2 -translate-y-1/2 w-[2.5px] h-[34px] rounded-[1px] group-hover:w-[3.5px] group-hover:h-[44px] transition-all duration-200 ${
+        className={`pointer-events-none absolute left-0 top-1/2 -translate-y-1/2 w-[2.5px] h-[34px] [@media(max-height:680px)]:h-[26px] rounded-[1px] group-hover:w-[3.5px] group-hover:h-[44px] [@media(max-height:680px)]:group-hover:h-[34px] transition-all duration-200 ${
           dangerHover
             ? 'bg-[#5A4249]/80 group-hover:bg-[#FF4D5A] group-hover:shadow-[0_0_12px_rgba(255,77,90,0.72)]'
             : 'bg-[#466280]/80 group-hover:bg-[#00D4FF] group-hover:shadow-[0_0_12px_rgba(0,212,255,0.72)]'
@@ -61,7 +61,7 @@ function MainMenuNavItem({
       {/* Label + concise subtitle with smooth rightward shift */}
       <span className="relative z-10 min-w-0 flex-1 pl-4 transition-transform duration-200 group-hover:translate-x-1.5">
         <span data-menu-title
-          className={`block text-[23px] font-bold leading-snug tracking-[0.04em] transition-colors truncate ${
+          className={`block text-[23px] [@media(max-height:680px)]:text-[18px] font-bold leading-snug [@media(max-height:680px)]:leading-tight tracking-[0.04em] transition-colors truncate ${
             dangerHover
               ? 'text-[#B8C6D8] group-hover:text-[#FF6B77]'
               : 'text-[#E6EFF8] group-hover:text-white'
@@ -70,7 +70,7 @@ function MainMenuNavItem({
           {title}
         </span>
         <span
-          className={`block text-[11.5px] tracking-[0.02em] transition-colors mt-0.5 truncate ${
+          className={`block text-[11.5px] [@media(max-height:680px)]:text-[11px] tracking-[0.02em] transition-colors mt-0.5 [@media(max-height:680px)]:mt-0 truncate ${
             dangerHover
               ? 'text-[#7389A4] group-hover:text-[#FFB3BA]'
               : 'text-[#7D95B2] group-hover:text-[#B4CCE4]'
@@ -173,7 +173,7 @@ export function MenuNavigation({ isDesktopApp, onOpenSettings }: MenuNavigationP
   const setSettingsTab = useAppStore((s) => s.setSettingsTab);
 
   return (
-    <nav aria-label="Main Menu" className="my-auto py-4 flex flex-col gap-2">
+    <nav aria-label="Main Menu" className="my-auto py-4 flex flex-col gap-2 [@media(max-height:680px)]:py-1.5 [@media(max-height:680px)]:gap-0.5">
       <MainMenuNavItem
         title={isEn ? 'Start Match' : '开始比赛'}
         subtitle={isEn ? 'Pick arena · Solo or create room' : '选择赛场 · 单机或创建房间'}
@@ -195,7 +195,7 @@ export function MenuNavigation({ isDesktopApp, onOpenSettings }: MenuNavigationP
 
       <div
         aria-hidden="true"
-        className="h-px my-2 mr-14"
+        className="h-px my-2 [@media(max-height:680px)]:my-1 mr-14"
         style={{
           background:
             'linear-gradient(90deg, rgba(64, 96, 132, 0.65) 0%, rgba(40, 61, 88, 0.35) 60%, rgba(40, 61, 88, 0) 100%)',
@@ -220,7 +220,7 @@ export function MenuNavigation({ isDesktopApp, onOpenSettings }: MenuNavigationP
 
       <CacheMenuAction isDesktopApp={isDesktopApp} />
 
-      <div className="pt-4 pl-0.5">
+      <div className="pt-4 [@media(max-height:680px)]:pt-1.5 pl-0.5">
         {isDesktopApp ? <DesktopMenuUpdateSlot /> : <DesktopClientActions size="sm" />}
       </div>
     </nav>

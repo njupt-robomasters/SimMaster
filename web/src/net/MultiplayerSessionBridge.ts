@@ -18,6 +18,8 @@ export interface MultiplayerSessionBridgeOptions {
   /** Enable fallback interval timer when stepFrame is not ticking (default: true). */
   enableFallbackTimer?: boolean;
   nowFn?: () => number;
+  /** Optional wall-clock override (defaults to `Date.now()` in production; derived from `nowFn` in virtual-clock tests). */
+  wallNowFn?: () => number;
   onLocalUpright?: (robotId: number) => void;
   onMatchSnapshotUpdated?: (snap: WebMatchSnapshot) => void;
 }
@@ -37,6 +39,7 @@ export class MultiplayerSessionBridge {
   private readonly sight: RoomSightSync;
   private readonly enableFallbackTimer: boolean;
   private readonly nowFn: () => number;
+  private readonly hasCustomNowFn: boolean;
   private readonly publisher: RoomMatchPublisher;
   private readonly robots: RoomRobotSync;
   private readonly combat: RoomCombatSync;
@@ -46,8 +49,8 @@ export class MultiplayerSessionBridge {
   private started = false;
   private activeRoomCode: string | null = null;
   private activeIsHost = false;
-  private lastPoseSendMs = 0;
-  private lastRestingSendMs = 0;
+  private lastPoseSendMs = -Infinity;
+  private lastRestingSendMs = -Infinity;
 
   private unsubMpState: (() => void) | null = null;
   private unsubFrame: (() => void) | null = null;
@@ -64,8 +67,10 @@ export class MultiplayerSessionBridge {
     this.session = session;
     this.sight = new RoomSightSync(multiplayer, session);
     this.enableFallbackTimer = options.enableFallbackTimer ?? true;
-    this.nowFn = options.nowFn ?? (() => Date.now());
-    this.publisher = new RoomMatchPublisher(multiplayer, session, this.nowFn, options.onMatchSnapshotUpdated);
+    this.hasCustomNowFn = options.nowFn !== undefined;
+    this.nowFn = options.nowFn ?? (() => performance.now());
+    const wallNowFn = options.wallNowFn ?? (options.nowFn ? () => Math.round(options.nowFn!()) : () => Date.now());
+    this.publisher = new RoomMatchPublisher(multiplayer, session, this.nowFn, options.onMatchSnapshotUpdated, wallNowFn);
     this.robots = new RoomRobotSync(multiplayer, session, this.publisher, this.nowFn, () =>
       this.activeRoomCode ? (this.activeIsHost ? 'host' : 'guest') : null,
     );
@@ -77,6 +82,21 @@ export class MultiplayerSessionBridge {
     this.match = new RoomMatchSync(
       multiplayer, session, this.robots, this.combat, this.publisher, this.nowFn,
     );
+  }
+
+  private readonly advance = (): void => {
+    this.mp.tickSelfHealing();
+    this.pumpNow();
+  };
+
+  private normalizeMonotonicMs(rawMs?: number): number {
+    if (rawMs === undefined) return this.nowFn();
+    // External callers may still pass `Date.now()` while the bridge runs on monotonic `performance.now()`.
+    if (!this.hasCustomNowFn && rawMs > 1e11) {
+      const mono = this.nowFn();
+      if (mono < 1e11) return mono;
+    }
+    return rawMs;
   }
 
   isBound(): boolean {
@@ -96,20 +116,13 @@ export class MultiplayerSessionBridge {
     this.started = true;
     this.session.setAuthorityGuard(() => this.mp.isMutationFrozen());
     this.unsubMpState = this.mp.subscribe((snap) => this.reconcileRoomLifecycle(snap));
-    const advance = () => {
-      this.mp.tickSelfHealing();
-      this.pumpNow();
-    };
-    this.unsubFrame = this.session.subscribeStepFrame(advance);
-    if (this.enableFallbackTimer) {
-      this.stopFallback = startRoomFrameFallback(advance, () => this.nowFn() - this.lastPoseSendMs);
-    }
+    this.unsubFrame = this.session.subscribeStepFrame(this.advance);
     if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
       const onVis = () => {
         if (this.activeRoomCode) {
           offlineLogger.info('NET', 'Page visibility', { hidden: document.hidden, isHost: this.activeIsHost });
+          if (!document.hidden) this.advance();
         }
-        if (!document.hidden) advance();
       };
       document.addEventListener('visibilitychange', onVis);
       this.unsubVisibility = () => document.removeEventListener('visibilitychange', onVis);
@@ -137,24 +150,25 @@ export class MultiplayerSessionBridge {
    * according to their configured cadences. Automatically driven on every `session.stepFrame()`
    * and callable directly in deterministic headless tests.
    */
-  pumpNow(nowMs = this.nowFn(), force = false): void {
+  pumpNow(rawNowMs?: number, force = false): void {
     if (!this.activeRoomCode || this.mp.isMutationFrozen()) return;
     const snap = this.mp.getSnapshot();
     if (!snap.roomCode || snap.status === 'idle' || snap.arenaId !== this.session.getArenaId()) return;
+    const nowMs = this.normalizeMonotonicMs(rawNowMs);
 
     // Keep a fractional 30 Hz phase so integer millisecond clocks never alternate
     // 17 and 50 ms pose intervals on a steady 60 FPS client. Skip missed frames.
     const period = 1000 / 30;
     const elapsed = nowMs - this.lastPoseSendMs;
-    if (force || Math.round(elapsed) >= Math.floor(period)) {
-      this.lastPoseSendMs = force || elapsed >= 2 * period ? nowMs : this.lastPoseSendMs + period;
+    if (force || elapsed < 0 || Math.round(elapsed) >= Math.floor(period)) {
+      this.lastPoseSendMs = force || elapsed < 0 || elapsed >= 2 * period ? nowMs : this.lastPoseSendMs + period;
       this.robots.reconcile(snap);
       this.robots.publishPose(snap);
       this.sight.publish(snap, nowMs);
     }
 
     this.publisher.pump(snap, nowMs, force);
-    if (force || frameDue(this.lastRestingSendMs, nowMs, 5)) {
+    if (force || nowMs < this.lastRestingSendMs || frameDue(this.lastRestingSendMs, nowMs, 5)) {
       this.lastRestingSendMs = nowMs;
       this.combat.publishResting(nowMs);
     }
@@ -186,9 +200,13 @@ export class MultiplayerSessionBridge {
     this.session.setAdjudicationSuspended(this.mp.isMutationFrozen());
     this.activeIsHost = snap.isHost;
     this.publisher.beginRoom();
-    this.lastPoseSendMs = 0;
-    this.lastRestingSendMs = 0;
+    this.lastPoseSendMs = -Infinity;
+    this.lastRestingSendMs = -Infinity;
     this.match.clearRoom();
+
+    if (this.enableFallbackTimer && !this.stopFallback) {
+      this.stopFallback = startRoomFrameFallback(this.advance, () => this.nowFn() - this.lastPoseSendMs);
+    }
 
     this.match.restoreRoomMatch(snap);
 
@@ -227,6 +245,8 @@ export class MultiplayerSessionBridge {
   }
 
   private unbindRoom(): void {
+    this.stopFallback?.();
+    this.stopFallback = null;
     for (const unsub of this.roomUnsubs) unsub();
     this.roomUnsubs = [];
 
@@ -247,7 +267,7 @@ export class MultiplayerSessionBridge {
     this.activeIsHost = snap.isHost;
     if (snap.isHost) {
       this.match.restoreRoomMatch(snap);
-      if (snap.propStates?.length) this.session.hydrateFromPropStates(snap.propStates);
+      if (Array.isArray(snap.propStates)) this.session.hydrateFromPropStates(snap.propStates);
       if (snap.startingFormations) this.session.setStartingFormations(snap.startingFormations);
       this.publisher.observeSequence(this.session.getLatestMatchSnapshot().sequence);
       this.pumpNow(this.nowFn(), true);

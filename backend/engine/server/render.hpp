@@ -11,6 +11,7 @@ class RenderTunnel {
     Log &log;
     std::unique_ptr<Child> child;
     Socket socket{io()};
+    std::mutex writeMutex;
     std::atomic<bool> ended{false};
     std::atomic<bool> sendingFrames{false};
     std::thread reader;
@@ -33,8 +34,10 @@ class Renderer {
     Log &log;
     std::mutex lock;
     std::vector<std::shared_ptr<RenderTunnel>> sessions;
+    size_t starting = 0;
     Json adapters = Json::array();
     std::atomic<bool> discovered{false};
+    std::atomic<bool> dirty{false};
     std::thread probe;
     Json describe() const;
 public:
@@ -43,10 +46,12 @@ public:
     bool available() const { return fs::is_regular_file(opts.render); }
     void discover();
     bool poll();
+    void clearDirty() { dirty.store(false, std::memory_order_relaxed); }
     Json status();
     std::shared_ptr<CameraMapping> activeCamera();
-    Json configure(const fs::path &assets, const Json &p);
+    Json configure(std::unique_lock<std::mutex> &sessionLock, const std::shared_ptr<std::atomic<bool>> &auth,
+                   const fs::path &assets, const Json &p);
     std::shared_ptr<RenderTunnel> claim(string_view credential);
-    void stop();
+    bool stop();
 };
 } // namespace sm

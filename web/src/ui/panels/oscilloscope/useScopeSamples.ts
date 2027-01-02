@@ -1,10 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from 'react';
+import type { OscilloscopeSample } from '@/contracts';
 import { useAppStore } from '@/store';
 import { FALLBACK_INTERVAL_MS, matchChanged, previewSample, ScopeSampler } from './ScopeSampler';
 import { sampleAtCursor, samplesInWindow } from './scopeSeries';
 
+const EMPTY_SAMPLES: readonly OscilloscopeSample[] = [];
+
 export function useScopeSamples(isOpen: boolean, timebaseSec: number) {
-  const samples = useAppStore((s) => s.oscilloscopeSamples);
+  const sampleRevision = useAppStore((s) => s.oscilloscopeRevision);
   const mcuBoards = useAppStore((s) => s.mcuBoards);
   const arenaId = useAppStore((s) => s.arenaId);
   const matchSnapshot = useAppStore((s) => s.matchSnapshot);
@@ -16,7 +19,8 @@ export function useScopeSamples(isOpen: boolean, timebaseSec: number) {
   const clearSamples = useAppStore((s) => s.clearOscilloscopeSamples);
 
   const [sampler] = useState(() => new ScopeSampler());
-  const [paused, setPaused] = useState(false);
+  const [paused, setPausedState] = useState(false);
+  const [frozenSamples, setFrozenSamples] = useState<readonly OscilloscopeSample[]>(EMPTY_SAMPLES);
   const [cursorRatio, setCursorRatio] = useState<number | null>(null);
   const telemetry = useMemo(
     () => ({ matchSnapshot, selectedRobotId, perfStats, mcuBoards, controlSource }),
@@ -25,16 +29,30 @@ export function useScopeSamples(isOpen: boolean, timebaseSec: number) {
   const latestTelemetry = useRef(telemetry);
   latestTelemetry.current = telemetry;
 
-  const enrichedSamples = useMemo(
-    () => sampler.enrich(samples, { arenaId, resetSequence }, telemetry, Date.now()),
-    [sampler, samples, arenaId, resetSequence, telemetry],
-  );
-  const [frozenSamples, setFrozenSamples] = useState(enrichedSamples);
+  const enrichedSamples = useMemo(() => {
+    if (!isOpen) return EMPTY_SAMPLES;
+    const rawSamples = useAppStore.getState().oscilloscopeSamples;
+    return sampler.enrich(rawSamples, { arenaId, resetSequence }, telemetry, Date.now());
+  }, [isOpen, sampler, sampleRevision, arenaId, resetSequence, telemetry]);
+
+  const enrichedRef = useRef(enrichedSamples);
+  enrichedRef.current = enrichedSamples;
   const previousMatch = useRef({ arenaId, resetSequence });
+
+  // Capture frozen snapshot strictly when user pauses (eliminates per-sample double-render effect).
+  const setPaused = useCallback((action: SetStateAction<boolean>) => {
+    setPausedState((prev) => {
+      const next = typeof action === 'function' ? action(prev) : action;
+      if (next && !prev) {
+        setFrozenSamples(enrichedRef.current.slice());
+      }
+      return next;
+    });
+  }, []);
 
   const handleClearSamples = useCallback(() => {
     sampler.reset();
-    setFrozenSamples([]);
+    setFrozenSamples(EMPTY_SAMPLES);
     setCursorRatio(null);
     clearSamples();
   }, [sampler, clearSamples]);
@@ -44,13 +62,9 @@ export function useScopeSamples(isOpen: boolean, timebaseSec: number) {
     const changed = matchChanged(previousMatch.current, nextMatch);
     previousMatch.current = nextMatch;
     if (!changed) return;
-    setPaused(false);
+    setPausedState(false);
     handleClearSamples();
   }, [arenaId, resetSequence, handleClearSamples]);
-
-  useEffect(() => {
-    if (!paused) setFrozenSamples(enrichedSamples);
-  }, [paused, enrichedSamples]);
 
   useEffect(() => {
     if (!isOpen || paused || controlSource === 'mcu') return;

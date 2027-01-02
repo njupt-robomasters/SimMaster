@@ -1,17 +1,12 @@
 import { SIGNAL_OFFLINE_MS } from '../netConstants';
 import type { RoomMemberView } from '@/contracts';
+import type { ParticipantNoticeMsg } from '../wire/roomMessages';
 import type { MultiplayerSnapshot } from './roomShareAndDirectory';
 
 type Seat = Pick<RoomMemberView, 'uid' | 'displayName' | 'robotId' | 'profileId' | 'joinSeq'>;
 type HostRoster = Pick<MultiplayerSnapshot, 'roomCode' | 'epoch' | 'hostUid' | 'members' | 'connectionNotice'>;
 
-export interface ParticipantNotice extends Seat {
-  type: 'participant_presence';
-  kind: 'lost' | 'restored';
-  roomCode: string;
-  authorityEpoch: number;
-  serial: number;
-}
+export type ParticipantNotice = ParticipantNoticeMsg;
 
 interface Interruption {
   seat: Seat;
@@ -77,7 +72,7 @@ export class ParticipantPresence {
       if (pending.restored) this.cancel(uid);
       else pending.reported = true;
       emit({
-        ...pending.seat, type: 'participant_presence', roomCode: room.roomCode, authorityEpoch: room.epoch,
+        ...pending.seat, roomCode: room.roomCode, authorityEpoch: room.epoch,
         kind: pending.restored ? 'restored' : 'lost', serial: ++this.serial,
       });
     }

@@ -3,15 +3,16 @@ import type { WebLocalSession, WebMatchSnapshot } from '@/sim/WebLocalSession';
 import type { MultiplayerSnapshot, UnifiedMultiplayerManager } from '../UnifiedMultiplayerManager';
 import { buildMatchTickFromSnapshot } from './buildMatchTick';
 
-// Wall-time buckets avoid drift at 60 FPS and skip missed samples after a long frame.
+// Monotonic-time buckets avoid drift at 60 FPS and skip missed samples after a long frame.
 export function frameDue(last: number, now: number, hz: number): boolean {
+  if (!Number.isFinite(last) || now < last) return true;
   return Math.floor(now * hz / 1000) > Math.floor(last * hz / 1000);
 }
 
 /** Keeps Ch1 monotonic across authority changes and coalesces combat notifications between frames. */
 export class RoomMatchPublisher {
   private sequence = 0;
-  private lastSentMs = 0;
+  private lastSentMs = -Infinity;
   private pendingCombat = false;
 
   constructor(
@@ -19,11 +20,12 @@ export class RoomMatchPublisher {
     private readonly session: WebLocalSession,
     private readonly nowFn: () => number,
     private readonly onMatchSnapshotUpdated?: (snap: WebMatchSnapshot) => void,
+    private readonly wallNowFn: () => number = () => Date.now(),
   ) {}
 
   beginRoom(): void {
     this.sequence = Math.max(1, this.session.getLatestMatchSnapshot().sequence);
-    this.lastSentMs = 0;
+    this.lastSentMs = -Infinity;
   }
 
   observeSequence(sequence: number): void {
@@ -76,7 +78,8 @@ export class RoomMatchPublisher {
       this.mp.syncArenaEpoch(effectiveArenaEpoch);
     }
     this.sequence = Math.max(this.sequence + 1, matchSnap.sequence + 1);
-    const tick = buildMatchTickFromSnapshot(matchSnap, this.sequence, nowMs, {
+    // Only `MatchTick.serverUnixMs` reads wall-clock Unix time; all pacing uses monotonic `nowMs`.
+    const tick = buildMatchTickFromSnapshot(matchSnap, this.sequence, Math.round(this.wallNowFn()), {
       metaRevision: fence.metaRevision,
       arenaEpoch: effectiveArenaEpoch,
       referee: this.session.getRefereeEngine(),

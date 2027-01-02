@@ -35,11 +35,18 @@ void install(Keys &keys, const std::wstring &binary) {
         keys.write(L"shell", L"", L"open");
         keys.write(commandKey, L"", invoke);
     } catch (...) {
-        if (!previous && keys.exists()) keys.erase();
-        else if (previous && *previous != binary) {
-            keys.write(L"", owner, *previous);
-            keys.write(L"DefaultIcon", L"", L"\"" + *previous + L"\",0");
-        }
+        try {
+            if (!previous) {
+                if (keys.exists()) keys.erase();
+            } else {
+                keys.write(L"", owner, *previous);
+                keys.write(L"", L"", description);
+                keys.write(L"", L"URL Protocol", L"");
+                keys.write(L"DefaultIcon", L"", L"\"" + *previous + L"\",0");
+                keys.write(L"shell", L"", L"open");
+                keys.write(commandKey, L"", command(*previous));
+            }
+        } catch (...) {}
         throw;
     }
     keys.notify();

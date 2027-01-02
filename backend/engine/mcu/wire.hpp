@@ -69,6 +69,7 @@ struct Cdc {
     bool connected = false;
     uint64_t accepted = 0, delivered = 0;
     explicit Cdc(string id, uint8_t index) : board(std::move(id)), endpoint(index) {}
+    void setWakeup(std::function<void()> callback);
     void connect(bool active);
     void request(Packet &packet);
     void reply(Cursor &input, uint64_t tick, std::span<const uint64_t> stamps);
@@ -78,6 +79,7 @@ private:
     size_t generation = 0, sent = 0, inFlight = 0, queued = 0;
     std::deque<uint8_t> toBoard;
     std::deque<Chunk> fromBoard;
+    std::function<void()> wakeup;
 };
 using Channels = std::vector<std::shared_ptr<Cdc>>;
 struct Board {
@@ -92,7 +94,7 @@ struct Board {
     uint32_t txCount = 0, rxCount = 0;
     double txHz = 0, rxHz = 0;
     bool offline = true, custom = false;
-    Json telemetry(double ratio, bool running, int gdbPort) const;
+    Json telemetry(double ratio, bool running, int gdbPort, bool gdbListening = false, bool gdbAttached = false) const;
     Board(const Options &opts, const fs::path &root, const Json &binding);
 };
 class Wire {

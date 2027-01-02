@@ -32,7 +32,6 @@ export function isBoundKeyCode(code: string, kb: NativeKeyBindingsConfig): boole
     kb.moveRight,
     resolveSpinCcwCode(kb),
     kb.spinTopCw ?? NATIVE_KEY_BINDINGS.spinTopCw,
-    kb.superCap,
     kb.powerRuneInteract,
     kb.quickBuyAmmo,
     kb.quickBuyHp,

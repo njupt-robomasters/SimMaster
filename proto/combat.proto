@@ -2,8 +2,6 @@ syntax = "proto3";
 
 package simmaster;
 
-option csharp_namespace = "SimMaster.Proto";
-
 import "common.proto";
 
 // ----------------------------------------------------------------------------
@@ -43,8 +41,7 @@ message FireShot {
 message ClientFrame {
   uint32 client_tick = 1;
   bytes packed_robot = 2;
-  reserved 3, 5, 6;
-  repeated OrePoseState ores = 4;
+  reserved 3, 4, 5, 6;
   // Little-endian int16 array: world sight yaw/pitch (rad), then robot.json syncJoints
   // in declared order (hinge radians, slide metres). Sent on every 30 Hz pose frame.
   bytes packed_joints = 7;
@@ -56,13 +53,11 @@ message JointFrame { uint32 robot_id = 1; reserved 2, 3; bytes packed_angles = 4
 message WorldFrame {
   uint64 server_time_us = 1;
   bytes packed_robots = 2;
-  reserved 3;
+  reserved 3, 4, 5;
   repeated JointFrame joints = 6;
   uint32 map_id = 7;
-  repeated OrePoseState ores = 4;
   uint32 manual_override_mask = 8;
   uint32 base_open_mask = 9;
-  reserved 5;
 }
 
 enum HitTargetType {
@@ -225,4 +220,6 @@ message RefereeCommand {
   uint32 action = 1;
   optional uint32 target_id = 2;
   optional int64 value = 3;
+  uint32 map_id = 4;
+  int64 reset_sequence = 5;
 }

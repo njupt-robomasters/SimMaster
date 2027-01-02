@@ -47,6 +47,18 @@ void checkRobotFile(const string &path, bool withLocal) {
         if (lower(path).ends_with(".elf")) require(isFactoryPath(path), "Invalid factory firmware path");
     } else require(robot::bodyPath(path), "Controller file outside local/");
 }
+void removeTree(const fs::path &target) {
+    std::error_code ec;
+    fs::remove_all(target, ec);
+    if (!ec) return;
+    // Clear read-only flags if needed before retrying cleanup.
+    for (fs::recursive_directory_iterator it(target, ec), end; !ec && it != end; it.increment(ec)) {
+        std::error_code permEc;
+        fs::permissions(it->path(), fs::perms::owner_write, fs::perm_options::add, permEc);
+    }
+    ec.clear();
+    fs::remove_all(target, ec);
+}
 void project(const fs::path &source, const fs::path &target) {
     fs::create_directories(target.parent_path());
     std::error_code ec;
@@ -138,10 +150,30 @@ void validateRelative(string_view path) {
 }
 Assets::Assets(const Options &options)
     : local(fs::is_regular_file(options.assets / "manifest.json") ? options.assets : fs::path{}),
-      blobs(options.cache / "blobs"), views(options.cache / "asset-views" / randomToken(16)), current(local) {}
+      blobs(options.cache / "blobs"), views(options.cache / "asset-views" / randomToken(16)), current(local) {
+    // Standalone instances hold the directory lock, so stale view trees from prior crashes are safe to reap.
+    if (!options.embedded) {
+        const auto root = views.parent_path();
+        std::error_code ec;
+        if (fs::is_directory(root, ec) && !fs::is_symlink(root, ec)) {
+            for (fs::directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
+                if (it->path() != views) removeTree(it->path());
+            }
+        }
+    }
+}
 Assets::~Assets() {
+    removeTree(views);
+}
+void Assets::pruneUnusedViewsLocked() {
+    std::set<fs::path> keep;
+    if (!current.empty()) keep.insert(current);
+    for (const auto &[k, p] : published) if (!p.empty()) keep.insert(p);
     std::error_code ec;
-    fs::remove_all(views, ec);
+    if (!fs::is_directory(views, ec)) return;
+    for (fs::directory_iterator it(views, ec), end; !ec && it != end; it.increment(ec)) {
+        if (!keep.contains(it->path())) removeTree(it->path());
+    }
 }
 fs::path Assets::root() { std::lock_guard lock(mutex); return current; }
 bool Assets::overridden() { std::lock_guard lock(mutex); return overlay; }
@@ -230,7 +262,10 @@ Json Assets::plan(const Json &body, const Authorize &check) {
     check();
     pending = key;
     expected = std::move(missing);
-    if (!expected.empty()) published.clear();
+    if (!expected.empty()) {
+        published.clear();
+        pruneUnusedViewsLocked();
+    }
     const bool ready = (isLocal() && files.empty() && !overlay) || (active == key && published.contains(key));
     return {{"missing", names}, {"local", isLocal()}, {"ready", names.empty() && ready}};
 }
@@ -239,7 +274,8 @@ void Assets::upload(const string &hash, string_view data, const Authorize &check
     std::lock_guard lock(mutex);
     require(expected.contains(hash) && expected.at(hash) == data.size(), "Unexpected blob");
     check();
-    atomicWrite(blobs / hash, data);
+    // Mark content-addressed blobs read-only on POSIX so hardlinked views cannot mutate cache entries.
+    atomicWrite(blobs / hash, data, fs::perms::owner_read | fs::perms::group_read | fs::perms::others_read);
 }
 fs::path Assets::assemble(const Plan &plan) {
     const auto &files = plan.files;
@@ -268,7 +304,7 @@ fs::path Assets::assemble(const Plan &plan) {
             if (it->is_directory()) {
                 const bool unselected = rel.filename() == "local" && rel.parent_path().parent_path() == "robots" &&
                                         !selected.contains(utf8(rel.parent_path().filename()));
-                if (rel == "audio" || unselected || replaced(rel.generic_string())) it.disable_recursion_pending();
+                if (rel == "audio" || unselected || replaced(genericUtf8(rel))) it.disable_recursion_pending();
             } else if (it->is_regular_file()) project(it->path(), view / rel);
         }
         size_t remaining = maxPlan;
@@ -308,5 +344,6 @@ void Assets::commit(const Json &body, const Authorize &check) {
     current = published.at(key);
     active = key;
     overlay = std::any_of(files.begin(), files.end(), [](auto &item) { return field(item, "path").starts_with("imports/"); });
+    pruneUnusedViewsLocked();
 }
 } // namespace sm

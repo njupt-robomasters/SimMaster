@@ -17,13 +17,23 @@ interface WebGpuReadbackSlot {
   size: number;
   device: WebGpuDeviceLike | null;
   inFlight: boolean;
+  rgba: Uint8ClampedArray<ArrayBuffer> | null;
+  bayer: Uint8Array<ArrayBuffer> | null;
 }
 
-/** WebGPU staging buffers must be large enough for the 256-byte pitch of every row. */
+export interface WebGpuReadbackResult {
+  packed: boolean;
+  bayer?: Uint8Array<ArrayBuffer>;
+  rgba?: Uint8ClampedArray<ArrayBuffer>;
+}
+
+/** WebGPU staging buffers must be large enough for the 256-byte pitch of every row.
+ * Each slot owns its own lazy CPU output buffer so overlapping mapAsync completions
+ * cannot race or overwrite another in-flight frame. */
 export class WebGpuReadback {
   private readonly slots: [WebGpuReadbackSlot, WebGpuReadbackSlot] = [
-    { buffer: null, size: 0, device: null, inFlight: false },
-    { buffer: null, size: 0, device: null, inFlight: false },
+    { buffer: null, size: 0, device: null, inFlight: false, rgba: null, bayer: null },
+    { buffer: null, size: 0, device: null, inFlight: false, rgba: null, bayer: null },
   ];
   private writeIndex = 0;
 
@@ -95,12 +105,29 @@ export class WebGpuReadback {
     return { buffer, slotIndex };
   }
 
+  private slotRgba(slotIndex: number, targets: CameraTargets): Uint8ClampedArray<ArrayBuffer> {
+    if (slotIndex < 0) return targets.rgba;
+    const slot = this.slots[slotIndex];
+    const len = targets.width * targets.height * 4;
+    if (!slot.rgba || slot.rgba.byteLength !== len) slot.rgba = new Uint8ClampedArray(len);
+    return slot.rgba;
+  }
+
+  private slotBayer(slotIndex: number, targets: CameraTargets): Uint8Array<ArrayBuffer> {
+    if (slotIndex < 0) return targets.bayer;
+    const slot = this.slots[slotIndex];
+    const len = targets.width * targets.height;
+    if (!slot.bayer || slot.bayer.byteLength !== len) slot.bayer = new Uint8Array(len);
+    return slot.bayer;
+  }
+
   readAligned(
     backend: WebGpuBackendLike,
     targets: CameraTargets,
     readTarget: THREE.RenderTarget,
     grading: IndustrialGradingParams,
-  ): Promise<boolean> | null {
+    shouldUnpack: () => boolean = () => !targets.disposed,
+  ): Promise<WebGpuReadbackResult | null> | null {
     const { width: fullWidth, height: h } = targets;
     const readWidth = readTarget.width;
     const device = backend.device;
@@ -141,26 +168,36 @@ export class WebGpuReadback {
       return Promise.reject(err);
     }
 
-    return (async () => {
+    const isPacked = targets.isPackedTarget(readTarget);
+    return (async (): Promise<WebGpuReadbackResult | null> => {
       let mapped = false;
       try {
         await readBuf.mapAsync(GPU_MAP_MODE_READ);
         mapped = true;
-        if (targets.disposed) return false;
+        // Reject superseded/disposed completions BEFORE unpacking into any output buffer.
+        if (targets.disposed || !shouldUnpack()) return null;
         const mappedRange = readBuf.getMappedRange(0, layout.bufferSize);
         if (readTarget !== targets.hdr && fmt.kind === 'u8') {
-          const dst = readTarget === targets.packed ? targets.bayer : targets.rgba;
+          if (isPacked) {
+            const bayer = this.slotBayer(slotIndex, targets);
+            unpackAlignedWebGpuRows(
+              new Uint8Array(mappedRange), bayer, readWidth, h, fmt.bytesPerTexel, layout.bytesPerRow, fmt.isBgra,
+            );
+            return { packed: true, bayer };
+          }
+          const rgba = this.slotRgba(slotIndex, targets);
           unpackAlignedWebGpuRows(
-            new Uint8Array(mappedRange), dst, readWidth, h, fmt.bytesPerTexel, layout.bytesPerRow, fmt.isBgra,
+            new Uint8Array(mappedRange), rgba, readWidth, h, fmt.bytesPerTexel, layout.bytesPerRow, fmt.isBgra,
           );
-        } else {
-          const src = fmt.kind === 'f32' ? new Float32Array(mappedRange)
-            : fmt.kind === 'u16' ? new Uint16Array(mappedRange) : new Uint8Array(mappedRange);
-          toneMapLinearHdrToSrgbRgba(
-            src, targets.rgba, fullWidth, h, false, grading, layout.bytesPerRow / src.BYTES_PER_ELEMENT,
-          );
+          return { packed: false, rgba };
         }
-        return true;
+        const rgba = this.slotRgba(slotIndex, targets);
+        const src = fmt.kind === 'f32' ? new Float32Array(mappedRange)
+          : fmt.kind === 'u16' ? new Uint16Array(mappedRange) : new Uint8Array(mappedRange);
+        toneMapLinearHdrToSrgbRgba(
+          src, rgba, fullWidth, h, false, grading, layout.bytesPerRow / src.BYTES_PER_ELEMENT,
+        );
+        return { packed: false, rgba };
       } finally {
         if (mapped) {
           try {
@@ -189,6 +226,8 @@ export class WebGpuReadback {
         slot.device = null;
         slot.inFlight = false;
       }
+      slot.rgba = null;
+      slot.bayer = null;
     }
   }
 }
@@ -212,7 +251,7 @@ export function copyWebGpuRows(
   }
   const bytes = new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
   const layout = computeWebGpuCopyLayout(readTarget.width, h, 4);
-  if (readTarget === targets.packed) {
+  if (targets.isPackedTarget(readTarget)) {
     unpackAlignedWebGpuRows(bytes, targets.bayer, readTarget.width, h, 4, layout.bytesPerRow);
   } else if (layout.bytesPerRow > layout.unpaddedBytesPerRow &&
     bytes.byteLength >= layout.bytesPerRow * (h - 1) + layout.unpaddedBytesPerRow) {

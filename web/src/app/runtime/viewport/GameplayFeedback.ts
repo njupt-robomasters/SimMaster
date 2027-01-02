@@ -46,7 +46,7 @@ export function computeIncomingHitRelativeAngleRad(params: {
 export class GameplayFeedback {
   private unsubShotFiredSfx: (() => void) | null = null;
   private unsubMatchSnapshotSfx: (() => void) | null = null;
-  private boundArmorHitHandler: NonNullable<SimMasterRuntime['session']['onArmorHit']> | null = null;
+  private unsubArmorHit: (() => void) | null = null;
   private lastSfxSnapshotRef: MatchSnapshot | null = null;
   private readonly gameplaySfx = new GameplaySfxController();
 
@@ -58,16 +58,13 @@ export class GameplayFeedback {
 
   dispose(): void {
     this.unbindSounds();
-    if (
-      this.boundArmorHitHandler &&
-      this.runtime.session?.onArmorHit === this.boundArmorHitHandler
-    ) {
-      this.runtime.session.onArmorHit = undefined;
-    }
-    this.boundArmorHitHandler = null;
+    this.unsubArmorHit?.();
+    this.unsubArmorHit = null;
   }
 
   bindArmorHitFeedback(selectedRobotId: number): () => void {
+    this.unsubArmorHit?.();
+    this.unsubArmorHit = null;
     const handler: NonNullable<SimMasterRuntime['session']['onArmorHit']> = (hit) => {
       const isIncomingRobotArmorHit =
         hit.targetId === selectedRobotId &&
@@ -135,16 +132,26 @@ export class GameplayFeedback {
         });
       }
     };
-    this.boundArmorHitHandler = handler;
-    this.runtime.session.onArmorHit = handler;
-    return () => {
-      if (this.runtime.session.onArmorHit === handler) {
-        this.runtime.session.onArmorHit = undefined;
-      }
-      if (this.boundArmorHitHandler === handler) {
-        this.boundArmorHitHandler = null;
+    let unbind: () => void;
+    if (typeof this.runtime.session?.subscribeArmorHit === 'function') {
+      unbind = this.runtime.session.subscribeArmorHit(handler);
+    } else {
+      // Minimal test double fallback when a unit test supplies a mock session without `subscribeArmorHit`.
+      this.runtime.session.onArmorHit = handler;
+      unbind = () => {
+        if (this.runtime.session.onArmorHit === handler) {
+          this.runtime.session.onArmorHit = undefined;
+        }
+      };
+    }
+    const cleanup = () => {
+      unbind();
+      if (this.unsubArmorHit === cleanup) {
+        this.unsubArmorHit = null;
       }
     };
+    this.unsubArmorHit = cleanup;
+    return cleanup;
   }
 
   private unbindSounds(): void {

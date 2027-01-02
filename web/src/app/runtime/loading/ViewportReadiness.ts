@@ -80,10 +80,14 @@ export class ViewportReadiness {
 
   dispose(): void {
     this.resolveBootAssetsReady();
+    this.restoreSession.resolve();
+    this.switchSession.resolve();
     for (const waiter of this.visualReadyWaiters.splice(0)) {
       clearTimeout(waiter.timer);
       waiter.resolve(false);
     }
+    this.arenaAssetsReadyListeners.clear();
+    this.entryModelLoaders.clear();
   }
 
   subscribeArenaAssetsReady(listener: ArenaAssetsReadyListener, prepareModel?: (profileId: string) => Promise<void>): () => void {

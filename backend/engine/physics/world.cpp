@@ -162,6 +162,18 @@ void World::reset(const Json &spawn, bool upright) {
     }
     separate();
     mj_forward(model.get(), data.get());
+    // Clear IMU numerical differentiators and derived caches so resets never inject ±6G spikes
+    // or serve stale gimbal/grounded values while paused.
+    for (auto &sensor : sensors) sensor.reset();
+    std::fill(torque.begin(), torque.end(), 0.);
+    grounded = false;
+    updateSight();
+}
+void World::updateSight() {
+    Vec forward;
+    mju_mulMatVec3(forward.data(), data->xmat + muzzle.body*9, sight.data());
+    yaw = std::atan2(forward[1], forward[0]);
+    pitch = std::asin(std::clamp(forward[2], -1., 1.));
 }
 bool World::owned(int geom) const { return geom >= 0 && model->body_rootid[model->geom_bodyid[geom]] == rootBody; }
 void World::separate() {
@@ -207,10 +219,7 @@ void World::step(uint64_t endUs) {
     mj_kinematics(model.get(), data.get());
     mj_comPos(model.get(), data.get());
     mj_comVel(model.get(), data.get());
-    Vec forward;
-    mju_mulMatVec3(forward.data(), data->xmat + muzzle.body*9, sight.data());
-    yaw = std::atan2(forward[1], forward[0]);
-    pitch = std::asin(std::clamp(forward[2], -1., 1.));
+    updateSight();
     stepMs = std::chrono::duration<double, std::milli>(Clock::now()-start).count();
 }
 void World::checkStep() {

@@ -108,7 +108,9 @@ describe('Combat publication and forwarding', () => {
       expect(data.length).toBeLessThanOrEqual(1100);
       expect(packets.filter(([, b]) => b === data).map(([, , id]) => id).sort()).toEqual([...observerUids].sort());
     }
-    expect([...sharedBytes].flatMap(b => decodeEnvelope(b).restingShots!.contacts)).toEqual(contacts);
+    expect([...sharedBytes].flatMap(b => decodeEnvelope(b).restingShots!.contacts!.map(c => ({
+      ammoType: AmmoType.AMMO_17MM, ...c,
+    })))).toEqual(contacts);
     const engine = host.session.getBallisticsEngine();
     expect(engine.activeProjectiles.filter(p => p.isResting && p.ammoType === '42mm')).toHaveLength(32);
     const frame = host.session.getLatestRenderFrame();

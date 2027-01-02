@@ -13,7 +13,6 @@ export interface GamepadSampleFrame {
   spinTop: boolean;
   jump: boolean;
   crouchOrFold: boolean;
-  boostCap: boolean;
 }
 
 export interface GamepadActionCallbacks {
@@ -41,7 +40,6 @@ const IDLE_GAMEPAD_FRAME: GamepadSampleFrame = {
   spinTop: false,
   jump: false,
   crouchOrFold: false,
-  boostCap: false,
 };
 
 export function applyRadialDeadzone(
@@ -138,7 +136,6 @@ export class GamepadSampler {
     const jump = btn(0);
     const crouchOrFold = btn(1);
     const spinTop = btn(2);
-    const boostCap = btn(4) || btn(5);
 
     const rune = btn(3);
     this.updateRuneButton(rune ? pad.index : null, callbacks);
@@ -164,7 +161,7 @@ export class GamepadSampler {
       jump ||
       crouchOrFold ||
       spinTop ||
-      boostCap || rune;
+      rune;
     if (anyActive) callbacks.onActive?.();
 
     return {
@@ -177,7 +174,6 @@ export class GamepadSampler {
       spinTop,
       jump,
       crouchOrFold,
-      boostCap,
     };
   }
 }

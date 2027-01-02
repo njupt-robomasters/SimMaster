@@ -15,6 +15,7 @@ public:
     bool running();
     bool wait(std::chrono::milliseconds timeout);
     void closeInput();
+    void terminate();
     string tail();
     int pid() const { return id; }
     int exitCode() const { return code; }

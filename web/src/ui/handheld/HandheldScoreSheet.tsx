@@ -86,8 +86,8 @@ export function HandheldScoreSheet({
           {renderTeam('red')}
           {renderTeam('blue')}
         </div>
-        {!!notices?.length && !onAttachRobot && (
-          <ul className="mx-auto mt-3 max-w-[984px] space-y-1 rounded-lg bg-black/20 p-3 text-[13px]">
+        {!!notices?.length && (
+          <ul data-handheld-score-notices className="mx-auto mt-3 max-w-[984px] space-y-1 rounded-lg bg-black/20 p-3 text-[13px]">
             {notices.map(entry => (
               <li key={entry.id}><time className="mr-2 font-mono text-slate-400">{entry.timestamp24h}</time>{entry.message}</li>
             ))}

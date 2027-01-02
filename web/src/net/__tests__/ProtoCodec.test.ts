@@ -24,7 +24,7 @@ describe('ProtoCodec (simmaster.NetEnvelope wire codec)', () => {
     const roomCode = '001122';
     expect(decodeEnvelope(encodeEnvelope({ sightState: { roomCode } })).sightState?.roomCode).toBe(roomCode);
     const notice = decodeEnvelope(encodeEnvelope({ presence: {
-      type: 'participant_presence', kind: 'lost', roomCode, authorityEpoch: 3, serial: 1,
+      kind: 'lost', roomCode, authorityEpoch: 3, serial: 1,
       uid: 'pilot', displayName: 'Pilot', robotId: 3, profileId: 'wheel_leg', joinSeq: 2,
     } })).presence!;
     const presence = new ParticipantPresence();
@@ -232,7 +232,7 @@ describe('ProtoCodec (simmaster.NetEnvelope wire codec)', () => {
     expect(decoded.matchTick?.rune?.red?.lit).toBe(0b10101);
   });
 
-  it('round-trips WorldFrame and ClientFrame with packed robot bytes, packed int16 joints, and Z-up ores', () => {
+  it('round-trips WorldFrame and ClientFrame with packed robot bytes and packed int16 joints', () => {
     const packed = new Uint8Array([1, 2, 3, 4, 22, 99, 255, 0, 128, 64]);
     const packedAngles = encodePackedJointAngles([0.45, -0.12, 1.5]);
     const wire = encodeEnvelope({
@@ -248,15 +248,6 @@ describe('ProtoCodec (simmaster.NetEnvelope wire codec)', () => {
             packedAngles,
           },
         ],
-        ores: [
-          {
-            oreId: 2001,
-            oreLevel: 2,
-            position: { x: 14.0, y: 7.5, z: 0.25 },
-            orientation: { x: 0, y: 0, z: 0.7071, w: 0.7071 },
-            holderRobotId: 0,
-          },
-        ],
       },
     });
 
@@ -268,8 +259,6 @@ describe('ProtoCodec (simmaster.NetEnvelope wire codec)', () => {
     expect(decoded.worldFrame?.joints?.[0]).not.toHaveProperty('profileId');
     expect(decoded.worldFrame?.joints?.[0].packedAngles?.constructor).toBe(Uint8Array);
     expect(decodePackedJointAngles(decoded.worldFrame?.joints?.[0].packedAngles)[0]).toBeCloseTo(0.45, 4);
-    expect(decoded.worldFrame?.ores?.[0].oreId).toBe(2001);
-    expect(decoded.worldFrame?.ores?.[0].position?.z).toBeCloseTo(0.25, 5);
 
     const clientWire = encodeEnvelope({
       clientFrame: { clientTick: 7, packedRobot: packed, packedJoints: packedAngles },

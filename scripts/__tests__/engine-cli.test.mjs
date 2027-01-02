@@ -42,10 +42,15 @@ function cliTest(name, check) {
 cliTest('engine CLI gives local discovery guidance and previews settings without creating user data', ({ run, show, data }) => {
   const help = run(['--help']);
   for (const entry of ['serve', 'configure', 'register', 'unregister', 'doctor', 'check', 'usbip',
-    '--allow-lan', '--listen', '--idle-timeout-ms', '--dry-run', '127.0.0.1', '18740', '18744']) {
+    '--allow-lan', '--listen', '--idle-timeout-ms', '--dry-run', '--session-token-stdin', '127.0.0.1', '18740', '18744']) {
     assert.ok(help.includes(entry), entry);
   }
   assert.equal(run(['serve', '-h']), help);
+  // Non-TTY piped invocation with no arguments prints help instead of triggering desktop launch.
+  assert.equal(run([]), help);
+  assert.match(run(['register', '--help']), /register/);
+  assert.match(run(['unregister', '-h']), /unregister/);
+  assert.match(run(['configure', '--help']), /configure/);
   assert.ok(run(['--version']).trim());
   assert.deepEqual(show(), {
     port: '18740-18744', idleTimeoutMs: 30000, lanInterface: null, autoMount: true,
@@ -76,7 +81,7 @@ cliTest('engine CLI persists only settings, validates before publication and hon
   assert.deepEqual(readdirSync(data), ['engine.json']);
 });
 
-cliTest('engine CLI ignores saved settings in isolated modes and never discloses the embedded session', ({ run, show, reject, configure, settings }) => {
+cliTest('engine CLI ignores saved settings in isolated modes and never discloses the embedded session', ({ run, show, reject, configure, data, settings }) => {
   configure('\n\n\n\n');
   writeFileSync(settings, '{"allowLan":true,"sessionToken":"' + token + '"}');
   reject();
@@ -86,10 +91,23 @@ cliTest('engine CLI ignores saved settings in isolated modes and never discloses
   }
   assert.equal(show('--port', '0').port, '0');
   assert.equal(show('--loopback-only').autoMount, false);
-  const embedded = show('--session-token', token, '--port', '12345');
+  reject('--session-token', token, '--port', '12345');
+  const embedded = show('--session-token', token, '--port', '0');
   assert.equal(embedded.hostMode, 'desktop-embedded');
   assert.equal(embedded.port, '0');
   assert.equal(embedded.keepAlive, true);
+  const embeddedStdin = JSON.parse(run(['serve', '--dry-run', '--config-dir', data, '--session-token-stdin'], {
+    input: token + '\r\n',
+  }));
+  assert.equal(embeddedStdin.hostMode, 'desktop-embedded');
+  assert.equal(embeddedStdin.port, '0');
+  assert.equal(embeddedStdin.keepAlive, true);
+  run(['serve', '--dry-run', '--config-dir', data, '--session-token', token, '--session-token-stdin'], {
+    input: token + '\n', status: 1,
+  });
+  run(['serve', '--dry-run', '--config-dir', data, '--session-token-stdin', '--port', '12345'], {
+    input: token + '\n', status: 1,
+  });
   assert.equal(JSON.parse(run(['--headless=new', '--dry-run', '--port=0', '--mute-audio'])).port, '0');
   configure('22222\n2000\n\nn\n');
   assert.equal(show().port, '22222');

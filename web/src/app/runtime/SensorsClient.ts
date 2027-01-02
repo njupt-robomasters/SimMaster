@@ -23,6 +23,23 @@ export class SensorsClient {
     camera: 0,
     mid360: 0,
   };
+  resetOnDisconnect(): void {
+    this.wslListResolvedForConnection = false;
+    this.autoMountedVisionLidarKey = null;
+    this.autoMountedSerialKey = null;
+    this.lastAppliedCameraLiveRevision = 0;
+    this.lastAppliedCameraLiveSignature = '';
+    // Bump sequence numbers so any in-flight `sensors.configure` from the dropped connection
+    // cannot emit stale toasts or clobber pending state on a subsequent connection.
+    this.sensorConfigSeq.serial += 1;
+    this.sensorConfigSeq.camera += 1;
+    this.sensorConfigSeq.mid360 += 1;
+  }
+
+  dispose(): void {
+    this.resetOnDisconnect();
+  }
+
   /** Fetches available WSL2 distros from local engine and populates `sensorsStatus`. */
 
   async refreshWslDistros(): Promise<SensorsWslListResponse | null> {
@@ -255,16 +272,20 @@ export class SensorsClient {
       );
       throw err;
     } finally {
+      const freshItems: Array<{ key: SensorPeripheralKey; target: boolean; seq: number }> = [];
       for (const item of tracked) {
         if (this.sensorConfigSeq[item.key] === item.seq) {
           useAppStore.getState().setSensorPending(item.key, null);
+          if (!this.context.disposed) {
+            freshItems.push(item);
+          }
         }
       }
-      if (options?.emitToasts && tracked.length > 0) {
+      if (options?.emitToasts && freshItems.length > 0 && !this.context.disposed) {
         const st = useAppStore.getState();
         const t = createLanguageTranslator(st.language);
         const latestStatus = settledStatus ?? st.sensorsStatus;
-        for (const item of tracked) {
+        for (const item of freshItems) {
           const toast = buildSensorToggleToast(item.key, item.target, latestStatus, failure, t);
           st.pushToast(toast.kind, toast.message, toast.durationMs, toast.dedupeKey);
         }
