@@ -85,7 +85,7 @@ export async function prepareViewportBackend(
   if (yieldForBudget) await yieldForBudget();
   const init = backend.init(canvas, quality).then(() => {
     signal.throwIfAborted();
-    const { width, height } = measureLogicalViewportSize(canvas);
+    const { width, height } = measureLogicalViewportSize(canvas) ?? { width: 1, height: 1 };
     backend.resize(Math.max(1, width), Math.max(1, height), globalThis.devicePixelRatio || 1);
     const stats = backend.getStats();
     report('init', 30, `GPU 渲染后端就绪 · ${stats.backendBadge}`, stats.gpuName);
