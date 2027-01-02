@@ -1,5 +1,6 @@
 import type * as THREE from 'three';
 import type { RenderBackendId, RenderStats } from '@/contracts';
+import { resolveWebGlPlatformProfile } from '@/platform';
 import type { ThreeDevice, UnifiedRenderer } from './ThreeDevice';
 
 interface WebGlDisjointTimerQueryExt {
@@ -27,8 +28,12 @@ export class FrameTelemetry {
     this.webglRenderer = glRenderer;
     try {
       const gl = glRenderer.getContext() as WebGL2RenderingContext | null;
+      if (!gl || !resolveWebGlPlatformProfile(gl).supportsTimerQueries) {
+        this.webglTimerExt = null;
+        return;
+      }
       const ext =
-        gl && typeof gl.createQuery === 'function'
+        typeof gl.createQuery === 'function'
           ? (gl.getExtension('EXT_disjoint_timer_query_webgl2') as WebGlDisjointTimerQueryExt | null)
           : null;
       this.webglTimerExt = ext && typeof ext.TIME_ELAPSED_EXT === 'number' ? ext : null;
