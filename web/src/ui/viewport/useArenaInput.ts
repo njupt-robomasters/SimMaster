@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { resolveRobotInputCapabilities } from '@/app/ArenaViewportController';
 import { togglePlatformFullscreen } from '@/app/PlatformShellAdapter';
-import { isMatchCountdown } from '@/contracts';
+import { isVt13RemoteEligible, RELEASED_VT13_REMOTE_CONTROLS } from '@/app/runtime/EngineInput';
+import { isMatchCountdown, MatchStage } from '@/contracts';
 import {
   readUserPreferences,
   resolveCurrentAutoAimMode,
@@ -66,7 +67,7 @@ function useInputAdapter({ inputRef, handleSelectCameraMode, cycleSpectatorTarge
         },
         onOpenVt13: () => {
           const st = useAppStore.getState();
-          if (st.screen !== 'arena' || st.controlSource !== 'mcu' || st.selectedTeam === 'spectator' || st.selectedRobotId <= 0) {
+          if (!isVt13RemoteEligible(st)) {
             if (st.openOverlays.vt13) st.closeOverlay('vt13');
             return;
           }
@@ -109,21 +110,26 @@ function useInputAdapter({ inputRef, handleSelectCameraMode, cycleSpectatorTarge
 
 function useMcuDriver(player: PlayerView, isMcuMode: boolean, selectedProfileId: string) {
   const arenaId = useAppStore((s) => s.arenaId);
+  const matchStage = useAppStore((s) => s.matchSnapshot?.stage);
   const { competitionBlocked, countdownLocked, isArenaScreen, isSpectator, selectedRobotId } = player;
+  const isSettlement = matchStage === MatchStage.Settlement;
   useLayoutEffect(() => {
-    if (!competitionBlocked && !countdownLocked) return;
+    if (!competitionBlocked && !countdownLocked && !isSettlement) return;
     const st = useAppStore.getState();
-    if (st.openOverlays.playerSettings) st.closeOverlay('playerSettings');
-    if (st.openOverlays.touchEditor) st.closeOverlay('touchEditor');
+    if (!isSettlement) {
+      if (st.openOverlays.playerSettings) st.closeOverlay('playerSettings');
+      if (st.openOverlays.touchEditor) st.closeOverlay('touchEditor');
+    }
     // A joystick drag or held trigger may have begun before the mask unmounted VT13.
     if (st.controlSource === 'mcu') {
-      st.patchVt13State({ leftX: 0, leftY: 0, rightX: 0, rightY: 0, wheel: 0, trigger: false,
-        fn1: false, fn2: false, pause: false, pressedKeys: {} });
+      st.patchVt13State({ ...RELEASED_VT13_REMOTE_CONTROLS, pressedKeys: {} });
     }
-  }, [competitionBlocked, countdownLocked, isMcuMode]);
+  }, [competitionBlocked, countdownLocked, isSettlement, isMcuMode]);
 
   const mcuRemoteTargetRef = useRef<string>('');
-  const isMcuDriver = isArenaScreen && isMcuMode && !isSpectator && selectedRobotId > 0 && !countdownLocked && !competitionBlocked;
+  const isMcuDriver =
+    isArenaScreen && isMcuMode && !isSpectator && selectedRobotId > 0 &&
+    !countdownLocked && !competitionBlocked && !isSettlement;
   useEffect(() => {
     const st = useAppStore.getState();
     if (!isMcuDriver) {
@@ -169,8 +175,9 @@ function useActiveKeys(isArenaScreen: boolean, anyModalOpen: boolean, keepCanvas
   useEffect(() => {
     if (!isArenaScreen || anyModalOpen || !keepCanvasOpaque) { setActiveKeys({}); return; }
     const onDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.isComposing) return;
       if (e.target instanceof HTMLElement) {
-        if (e.target.isContentEditable || e.target.tagName === 'TEXTAREA') return;
+        if (e.target.isContentEditable || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') return;
         if (
           e.target.tagName === 'INPUT' &&
           !['range', 'checkbox', 'radio', 'button'].includes((e.target as HTMLInputElement).type?.toLowerCase() ?? 'text')
@@ -186,11 +193,19 @@ function useActiveKeys(isArenaScreen: boolean, anyModalOpen: boolean, keepCanvas
       delete next[e.code];
       return next;
     });
+    const clearKeys = () => setActiveKeys((prev) => (Object.keys(prev).length === 0 ? prev : {}));
+    const onVisibilityChange = () => {
+      if (document.hidden) clearKeys();
+    };
     window.addEventListener('keydown', onDown);
     window.addEventListener('keyup', onUp);
+    window.addEventListener('blur', clearKeys);
+    document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
       window.removeEventListener('keydown', onDown);
       window.removeEventListener('keyup', onUp);
+      window.removeEventListener('blur', clearKeys);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, [isArenaScreen, anyModalOpen, keepCanvasOpaque]);
 

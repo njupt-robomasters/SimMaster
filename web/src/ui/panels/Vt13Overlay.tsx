@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { GripHorizontal } from 'lucide-react';
+import { isVt13RemoteEligible } from '@/app/runtime/EngineInput';
 import { useI18n } from '@/i18n';
 import { useActiveFirmwareControls } from '@/ui/common/ControlHintStrip';
 import { useAppStore } from '@/store';
@@ -25,18 +26,11 @@ export function Vt13Overlay({
   onClose: controlledClose,
 }: Vt13OverlayProps) {
   const storeOpen = useAppStore((s) => s.openOverlays.vt13);
-  const screen = useAppStore((s) => s.screen);
   const arenaId = useAppStore((s) => s.arenaId);
-  const controlSource = useAppStore((s) => s.controlSource);
-  const selectedTeam = useAppStore((s) => s.selectedTeam);
   const selectedRobotId = useAppStore((s) => s.selectedRobotId);
   const selectedProfileId = useAppStore((s) => s.selectedProfileId);
+  const isMcuDockEligible = useAppStore((s) => isVt13RemoteEligible(s));
   const isOpen = controlledOpen ?? storeOpen;
-  const isMcuDockEligible =
-    screen === 'arena' &&
-    controlSource === 'mcu' &&
-    selectedTeam !== 'spectator' &&
-    selectedRobotId > 0;
 
   const { language } = useI18n();
   const labels = useActiveFirmwareControls(isMcuDockEligible)?.vt13;
@@ -167,6 +161,8 @@ export function Vt13Overlay({
           data-vt13-collapsed-tab
           aria-label="展开 VT13 遥控器"
           onPointerDown={(e) => e.stopPropagation()}
+          onWheel={(e) => e.stopPropagation()}
+          onContextMenu={(e) => e.preventDefault()}
           onClick={() => useAppStore.getState().openOverlay('vt13')}
           className="fixed z-40 left-1/2 -translate-x-1/2 bottom-[44px] select-none px-5 py-1.5 rounded-[4px] bg-[#181D25]/90 hover:bg-[#222B37] border border-[#4B5B70] text-[12px] font-semibold text-[#DAE2EC] shadow-lg cursor-pointer transition-colors"
         >
@@ -188,6 +184,8 @@ export function Vt13Overlay({
       style={dockStyle}
       data-vt13-dock
       onPointerDown={(e) => e.stopPropagation()}
+      onWheel={(e) => e.stopPropagation()}
+      onContextMenu={(e) => e.preventDefault()}
       onPointerLeave={releaseMomentaryButtons}
     >
       <div className="w-[392px] max-w-[92vw] rounded-[18px] bg-[#0A111D]/86 backdrop-blur-md border border-[#344C68]/80 shadow-[0_18px_42px_rgba(0,0,0,0.68)] px-2.5 pt-1.5 pb-2">
@@ -198,6 +196,7 @@ export function Vt13Overlay({
             data-vt13-drag-handle
             onPointerDown={(e) => {
               e.stopPropagation();
+              if (e.button !== 0) return;
               const rect = dockRef.current?.getBoundingClientRect();
               panelDragRef.current = {
                 startX: e.clientX,

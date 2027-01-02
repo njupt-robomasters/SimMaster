@@ -63,6 +63,11 @@ void Hil::start(const fs::path &assets, const Json &request, const Json &snapsho
         if (pending.hasRemote) { remote = pending.remote; pending.hasRemote = false; }
         if (pending.hasTuning) { tuning.update(pending.tuning); pending.tuning = Json::object(); pending.hasTuning = false; }
         pending.hasMatch = pending.clearUi = false;
+        pending.paused = field(match, "stage", 0) == 6;
+        pending.latched = Json::object();
+        if (pending.radio.is_object()) {
+            for (auto key : {"mouseX","mouseY","mouseZ"}) pending.radio[key] = 0;
+        }
         pending.hits.clear(); pending.actions.clear();
     }
     tuning.update(request);
@@ -129,7 +134,8 @@ void Hil::stop() {
     std::shared_ptr<CameraMapping> cam;
     {
         std::lock_guard inLock(inputGate);
-        pending.hasMatch = pending.clearUi = false;
+        pending.hasMatch = pending.clearUi = pending.paused = false;
+        pending.radio = pending.latched = Json::object();
         pending.hits.clear(); pending.actions.clear();
         cam = camera;
     }
@@ -203,8 +209,10 @@ void Hil::input(const string &type, const Json &p) {
         std::lock_guard inLock(inputGate);
         if (type == "mcu.vt13") {
             auto next = p;
-            if (field(p,"disconnected",false)) pending.latched = Json::object();
-            else {
+            if (field(p,"disconnected",false) || pending.paused) {
+                pending.latched = Json::object();
+                for (auto key : {"mouseX","mouseY","mouseZ"}) next[key] = 0;
+            } else {
                 for (auto key : {"mouseX","mouseY","mouseZ"}) next[key] = signed16(field(pending.radio,key,0.) + field(p,key,0.));
                 for (auto key : buttons) if (field(p,key,false) && !field(pending.radio,key,false)) pending.latched[key] = true;
                 pending.latched["keys"] = field(pending.latched,"keys",0) | (field(p,"keys",0) & ~field(pending.radio,"keys",0));
@@ -237,6 +245,13 @@ void Hil::input(const string &type, const Json &p) {
             pending.match = p;
             pending.hasMatch = true;
             syncPause = field(p,"stage",0) == 6;
+            pending.paused = syncPause;
+            if (syncPause) {
+                pending.latched = Json::object();
+                if (pending.radio.is_object()) {
+                    for (auto key : {"mouseX","mouseY","mouseZ"}) pending.radio[key] = 0;
+                }
+            }
         } else if (type == "sim.playerAction" || type == "sim.refereeCommand") {
             if (pending.actions.size() < 16) pending.actions.push_back(p);
         }

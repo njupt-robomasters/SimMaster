@@ -363,6 +363,21 @@ describe('pushToast dedupeKey coalescing & RuntimeCommandRegistrar referee integ
     expect(toasts.map((t) => t.kind)).toEqual(['success', 'info']);
     expect(session.getLatestMatchSnapshot().stage).toBe(MatchStage.InProgress);
 
+    // Pause during Settlement is a no-op and must not emit a misleading "Match paused" toast.
+    expect(
+      formatRefereeNotice('pause', undefined, undefined, {
+        snapshot: { ...session.getLatestMatchSnapshot(), stage: MatchStage.Settlement },
+        language: 'zh-CN',
+      }),
+    ).toBeNull();
+    expect(
+      formatRefereeNotice('resume', undefined, undefined, {
+        snapshot: { ...session.getLatestMatchSnapshot(), stage: MatchStage.InProgress },
+        preSnapshot: { ...session.getLatestMatchSnapshot(), stage: MatchStage.InProgress },
+        language: 'zh-CN',
+      }),
+    ).toBeNull();
+
     // 5. Multiplayer Guest Admin routes command intent & displays exact predicted notice
     // (`skip-to-match` resets 7V7 starting gold to official 800, so +150 -> 950)
     useAppStore.getState().clearToasts();

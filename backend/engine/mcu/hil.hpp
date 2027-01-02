@@ -16,7 +16,7 @@ class Hil {
     Json startParams, match, props, remote, lastPose, pendingShots, scope;
     struct PendingInput {
         Json radio, latched, props, remote, match, tuning;
-        bool hasProps = false, hasRemote = false, hasMatch = false, hasTuning = false, clearUi = false;
+        bool hasProps = false, hasRemote = false, hasMatch = false, hasTuning = false, clearUi = false, paused = false;
         std::vector<Json> hits, actions;
     } pending;
     Clock::time_point nextFrozen{};

@@ -1,5 +1,6 @@
 import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import type { AssetLoadProgress } from '@/contracts';
+import { isVt13RemoteEligible } from '@/app/runtime/EngineInput';
 import { playerScreenMask } from '@/app/runtime/PlayerScreen';
 import { I18nProvider, useI18n, loadLanguageDictionary, type SupportedLanguage } from '@/i18n';
 import { AssetLoadingOverlay, assetManager } from '@/assets';
@@ -90,13 +91,7 @@ function SimMasterShell() {
     const snap = s.matchSnapshot;
     return !snap || !playerScreenMask(snap.stage, snap.robots.find(r => r.robotId === s.selectedRobotId));
   });
-  const isMcuVt13DockEligible = useAppStore(
-    (s) =>
-      s.screen === 'arena' &&
-      s.controlSource === 'mcu' &&
-      s.selectedTeam !== 'spectator' &&
-      s.selectedRobotId > 0,
-  );
+  const isMcuVt13DockEligible = useAppStore((s) => isVt13RemoteEligible(s));
   const openOverlays = useAppStore((s) => s.openOverlays);
   const settingsOverlayMode = useAppStore((s) => s.settingsOverlayMode);
   const bootDecision = useAppStore((s) => s.bootDecision);

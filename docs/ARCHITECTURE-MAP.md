@@ -119,4 +119,4 @@ markmap:
   - [弹丸物理](./rfcs/projectile-sync-and-tire-slip-rfc.md)
   - **Sim2Real 视觉与雷达**：[mid360-905nm-calibration.md](./rfcs/mid360-905nm-calibration.md) · [mid360-reflectivity-calibration.md](./rfcs/mid360-reflectivity-calibration.md) · [photoreal-ruler-and-isp-pipeline.md](./rfcs/photoreal-ruler-and-isp-pipeline.md) · [synthetic-cv-dataset-pipeline.md](./rfcs/synthetic-cv-dataset-pipeline.md)
   - **自主决策与强化学习**：[rl-autonomous-decision-rfc.md](./rfcs/rl-autonomous-decision-rfc.md)（多时间尺度决策、在线故障脱困、FCP 人机协作、全 GPU Warp 并行训练与 30 Hz `.onnx` 三端部署）
-  - **赛事转播与多端生态**：[broadcast-ceremony.md](./rfcs/broadcast-ceremony.md)（自动导播/高光/颁奖） · [mobile-pwa-and-app-packaging.md](./rfcs/mobile-pwa-and-app-packaging.md)
+  - **赛事转播与多端生态**：[broadcast-ceremony.md](./rfcs/broadcast-ceremony.md)（自动导播/高光/颁奖） · [mobile-pwa-and-app-packaging.md](./rfcs/mobile-pwa-and-app-packaging.md) · [plugin-marketplace-rfc.md](./rfcs/plugin-marketplace-rfc.md)（零服务端 PR 审核社区插件市场）

@@ -139,16 +139,19 @@ export function useTouchButtons(adapter: InputAdapter, visible: boolean, profile
     const setToggled = isSpin ? setSpinToggled : setFoldToggled;
     return {
       active: isSpin ? spinToggled : foldToggled,
-      handlers: tapHandlers(() => setToggled((prev) => {
-        const next = !prev;
-        adapter.setTouchState({ [key]: next });
-        if (key === 'crouchOrFold') {
-          const actionId = next ? 'fold' : 'unfold';
-          adapter.setTouchActionPressed(actionId, true, 'press');
-          adapter.setTouchActionPressed(actionId, false);
-        }
-        return next;
-      })),
+      handlers: tapHandlers(() => {
+        if (!adapter.canDriveRobot() || adapter.isSuspended()) return;
+        setToggled((prev) => {
+          const next = !prev;
+          adapter.setTouchState({ [key]: next });
+          if (key === 'crouchOrFold') {
+            const actionId = next ? 'fold' : 'unfold';
+            adapter.setTouchActionPressed(actionId, true, 'press');
+            adapter.setTouchActionPressed(actionId, false);
+          }
+          return next;
+        });
+      }),
     };
   }
 
@@ -182,6 +185,7 @@ export function useTouchButtons(adapter: InputAdapter, visible: boolean, profile
   }
 
   function selectLegStance(value: LegStance) {
+    if (!adapter.canDriveRobot() || adapter.isSuspended()) return;
     setLegStance(value);
     const actionId = value === 'high' ? 'leg_high' : value === 'middle' ? 'leg_mid' : 'leg_low';
     adapter.setTouchActionPressed(actionId, true, 'press');

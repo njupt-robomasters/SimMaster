@@ -1,6 +1,59 @@
-import { type McuVt13Payload, type RenderPropState, type SimPropSyncPayload } from '@/contracts';
+import {
+  isMatchCountdown,
+  MatchStage,
+  type ControlLeaseState,
+  type ControlSource,
+  type MatchSnapshot,
+  type McuVt13Payload,
+  type RenderPropState,
+  type SimPropSyncPayload,
+  type TeamSide,
+} from '@/contracts';
 import { VT13_KEY_BITMASK_MAP } from '@/input';
 import type { Vt13ControlState } from '@/store/types';
+import { playerScreenMask } from './PlayerScreen';
+
+export const RELEASED_VT13_REMOTE_CONTROLS = {
+  leftX: 0,
+  leftY: 0,
+  rightX: 0,
+  rightY: 0,
+  wheel: 0,
+  fn1: false,
+  fn2: false,
+  pause: false,
+  trigger: false,
+  pressedKeys: {},
+} as const;
+
+export interface Vt13EligibilityState {
+  screen: string;
+  controlSource: ControlSource;
+  selectedTeam: TeamSide;
+  selectedRobotId: number;
+  matchSnapshot: MatchSnapshot | null;
+}
+
+/** True when the seated MCU player may open or operate the virtual VT13 remote (all camera modes 1–5). */
+export function isVt13RemoteEligible(state: Vt13EligibilityState): boolean {
+  if (state.screen !== 'arena' || state.controlSource !== 'mcu') return false;
+  if (state.selectedTeam === 'spectator' || state.selectedRobotId <= 0) return false;
+  const snap = state.matchSnapshot;
+  if (snap) {
+    if (isMatchCountdown(snap) || snap.stage === MatchStage.Settlement) return false;
+    const localRobot = snap.robots.find((r) => r.robotId === state.selectedRobotId);
+    if (playerScreenMask(snap.stage, localRobot) !== null) return false;
+    if (localRobot && (!localRobot.isAlive || localRobot.isRedCardEjected)) return false;
+  }
+  return true;
+}
+
+/** True when this client owns the engine controller lease and may transmit VT13 remote commands. */
+export function canSendVt13Remote(
+  state: Vt13EligibilityState & { lease: Pick<ControlLeaseState, 'isSelfActiveController'> },
+): boolean {
+  return state.lease.isSelfActiveController && isVt13RemoteEligible(state);
+}
 
 const VT13_SHORT_KEY_ALIASES: Readonly<Record<string, number>> = {
   W: 1 << 0,

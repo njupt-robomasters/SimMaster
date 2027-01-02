@@ -350,8 +350,10 @@ export class PointerCaptureController {
     }
 
     if (!this.pointerLocked && !driving) {
-      const mode = ctx.cameraMode === 4 && e.button === 0 ? 'pan' : 'look';
-      this.beginDrag(e.pointerId, mode, e.clientX, e.clientY);
+      if (e.button === 0 || e.button === 1 || e.button === 2) {
+        const mode = ctx.cameraMode === 4 && e.button === 0 ? 'pan' : 'look';
+        this.beginDrag(e.pointerId, mode, e.clientX, e.clientY);
+      }
     } else if (!this.pointerLocked && driving && !this.canUsePointerLock(driving) && this.capturePolicy.isMouseCaptured) {
       this.beginDrag(e.pointerId, 'look', e.clientX, e.clientY);
     }
@@ -393,7 +395,7 @@ export class PointerCaptureController {
       if (driving && !captured) {
         this.buttons.clearSuppression(e.button);
         if (typeof e.buttons === 'number') this.buttons.syncUnlockedDrivingMask(e.buttons, cb);
-      } else {
+      } else if (captured || this.dragPointerId !== null || this.buttons.held) {
         const update = e.button === 0 ? 'left-released' : e.button === 2 ? 'right-released' : 'none';
         if (typeof e.buttons === 'number') {
           this.buttons.syncMask(e.buttons, update, ctx, cb);

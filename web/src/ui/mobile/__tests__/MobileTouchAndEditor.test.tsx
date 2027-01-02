@@ -494,4 +494,39 @@ describe('MobileTouchControls & TouchLayoutEditor — DOM Multi-Touch Isolation 
       }
     }
   });
+
+  it('blocks tablet stance and driving toggle taps while observing in camera modes 3, 4, and 5', () => {
+    const adapter = new InputAdapter({ initialCameraMode: 1, isLoggedInPlayer: true, robotActiveOnline: true });
+    adapter.setRobotActions('wheel_leg', [
+      { id: 'leg_low', label: '低腿', kind: 'trigger', defaultKey: 'KeyZ', group: 'stance' },
+      { id: 'leg_mid', label: '中腿', kind: 'trigger', defaultKey: 'KeyX', group: 'stance', initialActive: true },
+      { id: 'leg_high', label: '高腿', kind: 'trigger', defaultKey: 'KeyC', group: 'stance' },
+    ]);
+    act(() => {
+      root.render(
+        <MobileTouchControls
+          inputAdapter={adapter}
+          robotCapabilities={{ canJump: true, hasFold: true, hasLegs: true }}
+        />,
+      );
+    });
+    const highBtn = Array.from(container.querySelectorAll('[data-touch-id="btn-stance"] button'))
+      .find((b) => b.textContent?.includes('高'))!;
+    const spinBtn = container.querySelector('[data-touch-id="btn-spin"]')!;
+    expect(highBtn).toBeTruthy();
+
+    for (const mode of [3, 4, 5] as const) {
+      act(() => adapter.setCameraMode(mode));
+      act(() => {
+        dispatchPointer(highBtn, 'pointerdown', { pointerId: 30 + mode });
+        dispatchPointer(spinBtn, 'pointerdown', { pointerId: 40 + mode });
+      });
+      expect(adapter.getRobotActionState()).toMatchObject({ leg_mid: true, leg_high: false });
+      expect(adapter.poll(1 / 60, 200 + mode * 16).spinTop).toBe(false);
+    }
+
+    act(() => adapter.setCameraMode(1));
+    act(() => dispatchPointer(highBtn, 'pointerdown', { pointerId: 50 }));
+    expect(adapter.poll(1 / 60, 300).robotActions).toMatchObject({ leg_high: true, leg_mid: false });
+  });
 });

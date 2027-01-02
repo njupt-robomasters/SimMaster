@@ -273,6 +273,25 @@ describe('Camera Modes 3/4/5 Drag Continuity (#38)', () => {
       adapter.setDriverContext({ isLoggedInPlayer: false });
       expect(adapter.isPointerLocked()).toBe(false);
       expect(adapter.getMouseButtons().left).toBe(false);
+
+      // In observation cameras (3/4/5), overlay pointerup bubbling to window must NOT pollute viewport buttons,
+      // and aux buttons (3/4) must NOT initiate viewport drag.
+      adapter.setDriverContext({ isLoggedInPlayer: true, robotActiveOnline: true, allowDirectDrive: true });
+      for (const mode of [3, 4, 5] as const) {
+        adapter.setCameraMode(mode);
+        winStub.dispatch('pointerup', { pointerType: 'mouse', button: 0, buttons: 2, pointerId: 90 });
+        expect(adapter.getMouseButtons()).toEqual({ left: false, middle: false, right: false });
+        canvasStub.dispatch('pointerdown', {
+          pointerType: 'mouse', button: 3, buttons: 8, pointerId: 91,
+          clientX: 100, clientY: 100, target: canvasStub,
+        });
+        canvasStub.dispatch('pointermove', {
+          pointerType: 'mouse', buttons: 8, pointerId: 91, clientX: 160, clientY: 130,
+        });
+        expect(adapter.poll(1 / 60, 120 + mode * 10)).toMatchObject({
+          mouseDxPx: 0, mouseDyPx: 0, firePrimary: false, fireSecondary: false,
+        });
+      }
     } finally {
       adapter.detach();
     }

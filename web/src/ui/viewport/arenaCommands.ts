@@ -1,5 +1,6 @@
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
 import { patchUserPreferences } from '@/app/UserPreferencesStore';
+import { isVt13RemoteEligible } from '@/app/runtime/EngineInput';
 import type { PlayerActionKind } from '@/contracts';
 import { formatRefereeNotice } from '@/i18n/formatRefereeNotice';
 import type { RobotParameters } from '@/sim/types';
@@ -17,8 +18,10 @@ export function updateDirectParams(patch: Partial<RobotParameters>) {
 
 export function toggleArenaVt13() {
   const st = useAppStore.getState();
-  if (st.controlSource === 'mcu' && st.selectedTeam !== 'spectator' && st.selectedRobotId > 0) {
+  if (isVt13RemoteEligible(st)) {
     st.toggleOverlay('vt13');
+  } else if (st.openOverlays.vt13) {
+    st.closeOverlay('vt13');
   }
 }
 
