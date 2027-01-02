@@ -1,6 +1,6 @@
 # 机器人包制作、校验与导入指南
 
-直控、观战和联机只需车体。制作新战车可从[轮腿步兵](../assets/robots/wheel_leg/robot.json)或[过洞哨兵](../assets/robots/tunnel_sentry/robot.json)开始，保留模型、物理文件和 `robot.json`。需要运行单片机固件时，再为自己的车加入 `local/`。向队友分享车体前请移除整个 `local/` 目录。
+直控、观战和联机只需车体。制作新战车可从[轮腿步兵](../assets/robots/wheel_leg/robot.json)或[过洞哨兵](../assets/robots/tunnel_sentry/robot.json)开始，保留模型、物理文件和 `robot.json`。需要定制游戏直控或运行单片机固件时，再为自己的车加入 `local/`。向队友分享车体前请移除整个 `local/` 目录。
 
 ## 坐标系与目录约定
 
@@ -16,29 +16,30 @@
 ├── physics/
 │   ├── mujoco.xml             # 必填，独立 MJCF（含 base_link 与 root_free 自由关节）
 │   └── collision/*.stl        # 必填，mujoco.xml 引用的米制凸包碰撞网格
-└── local/                     # 可选，本机电控和算法配置
-    ├── ecu.json               # 本机扩展必填，schemaVersion: 2
+└── local/                     # 可选，本机直控脚本、电控和算法配置（严禁联机传输）
+    ├── controller.js          # 可选，游戏直控脚本（缺失时回退 shared/controllers/default_body.js）
+    ├── ecu.json               # 单片机扩展必填，schemaVersion: 2
     ├── firmware/*.elf         # 每块板声明的出厂固件
     └── drivers/*.js           # 可选，本机电机、超电、裁判中继及传动驱动
 ```
 
-`profileId` 须匹配 `^[A-Za-z0-9_-]{1,64}$`，发布目录名与它一致。资源引用必须在移除 `local/` 后仍能解析。板卡、固件、电机库和算法配置只放在 `local/`。
+`profileId` 须匹配 `^[A-Za-z0-9_-]{1,64}$`，发布目录名与它一致。资源引用必须在移除 `local/` 后仍能解析。直控脚本、板卡、固件、电机库和算法配置只放在 `local/`。
 
 ZIP 文件名和唯一一层外包装目录名可含中文与空格。以 `robot.json` 所在目录为根，内部资源相对路径只用 ASCII 字母、数字、`_`、`-`、`.` 与分隔符 `/`，总长最多 260 个字符，单段最多 128 个字符。各段不得以点开头或结尾，不得使用设备保留名。禁止绝对路径、`..`、软链接和大小写冲突。
 
-可用的文件扩展名为 `.json`、`.xml`、`.glb`、`.webp`、`.png`、`.jpg`、`.hdr`、`.stl`、`.obj`、`.elf`、`.bin`、`.svg`、`.txt`、`.md`。固件专用 `.elf` 只能放在 `local/firmware/`。设备驱动 `.js` 只放在 `local/drivers/`。
+可用的文件扩展名为 `.json`、`.xml`、`.glb`、`.webp`、`.png`、`.jpg`、`.hdr`、`.stl`、`.obj`、`.elf`、`.bin`、`.js`、`.svg`、`.txt`、`.md`。固件专用 `.elf` 只能放在 `local/firmware/`；直控脚本仅允许为 `local/controller.js`，设备驱动 `.js` 只放在 `local/drivers/`。
 
 ## 两种导入方式
 
 ### 1. 网页与桌面端 `.zip` 拖拽热导入（零重启）
 
-把 `robot.json` 放在 ZIP 根部或唯一的顶层目录中，拖入「单人设置」或「战车与操控」面板。校验通过后，车型加入当前页面的列表，刷新页面后需重新导入。
+把 `robot.json` 放在 ZIP 根部或唯一的顶层目录中，拖入「单人设置」或「战车」面板。校验通过后，车型加入当前页面的列表，刷新页面后需重新导入。
 
-以观众身份进场，按 `P` 登录目标席位，在开赛前从「战车与操控」的「当前战车」下拉框选车。比赛进行中和暂停时不能切车。若要覆盖正在驾驶的同 ID 车体，请先退出驾驶。纯车体不显示单片机和板卡操作。
+以观众身份进场，按 `P` 登录目标席位，在开赛前从「战车」的「当前战车」下拉框选车。比赛进行中和暂停时不能切车。若要覆盖正在驾驶的同 ID 车体，请先退出驾驶。纯车体不显示单片机和板卡操作。
 
 - 归档最多 `256` 个条目，单文件不超过 `25 MiB`，解压总大小不超过 `128 MiB`。
-- 先检查车体的清单、MJCF 与碰撞网格、关节、GLB 节点和材质表，再检查可选的 `local/ecu.json` 与固件。扩展不完整时会报错。只需要直控时，可移除整个 `local/` 后再导入。
-- 完整 ZIP 留在本机。预览、直控和观战给引擎的 ZIP 只含车体。启用本机单片机仿真后，才将当前驾驶车型的完整 ZIP 交给所连接的引擎。使用局域网引擎时，请选择信任的设备。
+- 先检查车体的清单、MJCF 与碰撞网格、关节、GLB 节点和材质表，再检查可选的 `local/controller.js` 及 `local/ecu.json` 与固件（两者可独立存在）。扩展不完整时会报错。仅需默认直控时，可移除整个 `local/` 后再导入。
+- 完整 ZIP 留在本机。预览、直控和观战传给引擎的 ZIP 只含车体；启用本机单片机仿真后，仅将当前驾驶车型的车体与电控扩展交给所连接的引擎（始终排除 `local/controller.js`）。使用局域网引擎时，请选择信任的设备。
 
 ### 2. 本地资产目录安装与资产管线打包
 
@@ -49,7 +50,7 @@ ZIP 文件名和唯一一层外包装目录名可含中文与空格。以 `robot
    ```
    管线使用 Meshopt（14-bit 位置量化）与 WebP 压缩大型 GLB，合并可选近红外标定文件，校验单文件 `≤ 25 MiB` 后更新 `assets/manifest.json`。已有 ZIP 包按 `robot.json` 声明的 `physicsPath`、`visualPath`、`materialsPath` 读取。
    每个车体独立生成 `robot_<profileId>`。存在 `local/` 时，额外生成 `robot-local:<profileId>`。网页和桌面发行包会包含这两类已登记资源，请勿把私有扩展放进待发布目录。
-3. 联机协议按席位同步 `profileId` 及车体运动状态。各端各自安装同 ID、同版本车体，可使用不同的本机扩展。房间不传输 ZIP、ECU 或固件。比赛期间锁定车型，赛外切车保留位置和朝向。
+3. 联机协议按席位同步 `profileId` 及车体运动状态。各端各自安装同 ID、同版本车体，可使用不同的本机扩展。房间不传输 ZIP、直控脚本、ECU 或固件。比赛期间锁定车型，赛外切车保留位置和朝向。
 
 ## 核心清单规范
 
@@ -65,6 +66,7 @@ ZIP 文件名和唯一一层外包装目录名可含中文与空格。以 `robot
 | `joints` | `gimbalYaw` 与 `gimbalPitch` 均须填写三维偏移 `offsetMj`。俯仰关节另填 `minDeg`、`maxDeg` |
 | `directDrive` | 直控最大速度、加减速、小陀螺速率/加速度、跳跃初速、爬坡/越障能力与限功配置 |
 | `syncJoints` | 1–64 个不重名同步关节，按网络传输顺序排列，覆盖车轮、云台与传动驱动轴。均须存在于 `mujoco.xml` 且被 `materials.json` 的 `links` 覆盖 |
+| `worldStabilizedJoints` | 可选。世界朝向稳定关节声明数组（支持 0 个、1 个或多个多级关节，如双 Yaw 哨兵、多云台），项内关节须存在于 `syncJoints`。联机同步按「世界朝向插值 − 实时预测父级朝向」逐级反算，缺省时兼容 `joints.gimbalYaw` |
 | `kinematics` | 至少 2 个 `wheelJoints`；`canStrafe`（全向平移开关）；`canJump`；可选 `selfCollision: false`；轮腿声明 `thighLengthM`/`calfLengthM`/`lowLengthM`/`middleLengthM`/`highLengthM`；折叠机构声明 `fold`（`smallYawJoint`、`pitchJoint`、`followerJoint` 与折展几何参数） |
 | `transmissions` | 双轮五连杆按 `symmetric_five_bar` 声明左右 `wheelJoint`、可选 `tendon` 与 `[hip, knee]` 关节 |
 | `launcher` | 可选。只含两个正数，`wheelRadiusM` 为摩擦轮半径，`shotsPerRev` 为拨盘每转供弹数。直控和单片机仿真共用 |
@@ -139,6 +141,16 @@ Web、D3D12、Vulkan 与 Metal 会按清单为每个挂点安装共享装甲模�
 - `launcher` 中的 `left`、`right`、`feeder` 分别引用三个不同的 `actuators[].name`。有此映射时，`robot.json` 必须有 `launcher` 几何参数。
 - `transmissions` 的 `name`、`mirror` 与有序 `joints` 对应车体。`inputs` 逐个匹配执行器的 `transmissionInput`。轮腿使用 `shared/drivers/five_bar.js` 输出轴角与雅可比，C++ 计算广义力。
 
+### 游戏直控脚本（`local/controller.js`）
+
+`local/controller.js` 封装本车在游戏直控模式下的运动学与动作逻辑，可独立于 `local/ecu.json` 存在，严格留在本机前端物理 Worker 运行，严禁经联机传输或上传至 C++ Engine。
+
+- **导出接口**：
+  - `export const actions`（可选）：声明动态扩展动作元数据数组（`id`、`label`、`kind: 'momentary' | 'trigger' | 'toggle'`、`defaultKey`，可选 `mobileIcon`、`activeLabel`、`group`、`initialActive`）。输入适配、桌面改键与手机触控按当前车型自动渲染，用户改键按 `(profileId, actionId)` 持久化，与单片机 `VT13` 解耦。
+  - `export function create(ctx)`：接收车型参数与物理核心暴露的构型无关受控原语（`setCtrl`、受限功底盘驱动辅助、带碰撞保护的关节投影、接地起跳脉冲等），返回每物理子步调用的控制实例。裁判能源 `ChassisEnergy2027` 与接触约束由核心强制执行、不可绕过。
+- **共享模块与纯车体回退**：可通过 `shared/controllers/*.js`（位于 `assets/robots/shared/controllers/`）复用全向/差速底盘、世界云台跟踪、轮腿平衡/腿高/跳跃、双 Yaw 折叠等标准模块；纯车体包省略 `local/controller.js` 时自动回退至 `shared/controllers/default_body.js`。
+- **方案 C 沙箱隔离**：在物理 Worker 原生 V8 受限沙箱中全速运行，加载前遮蔽 `fetch`、`WebSocket`、`IndexedDB`、`importScripts` 等全局宿主能力，纯标准 ES 数值接口不依赖浏览器 API（预留无缝切换 QuickJS-WASM 的单一加载器边界）；主线程配备单帧超时看门狗防死循环并支持安全重建 Worker。
+
 ### 设备驱动
 
 QuickJS-NG 按绑定创建独立实例。脚本导出 `create(params, mirror)`，可选导出 `parameters` 指定可覆写值。每个设备接收所属总线的完整报文，按自身协议判断 ID 和帧类型。电机实现 `onCanRx`、`effort` 和 `feedback`，报告 `spec` 中的电流、力矩和电气特性。C++ 统一解算母线电压、电容储能与内阻、限功及供电状态。参见[共享驱动](../assets/robots/shared/drivers/)和[本机中继](../assets/robots/tunnel_sentry/local/drivers/referee_can_relay.js)。
@@ -148,4 +160,4 @@ QuickJS-NG 按绑定创建独立实例。脚本导出 `create(params, mirror)`�
 1. 在「平地实验室」核对整车质量、重心、运动方向、关节限位与折叠姿态无穿模干涉。
 2. 逐一核对 0–3 号装甲板位置与外法向，确认击打判定与血条/尾灯反馈准确。
 3. 切换第一人称（`1`）确认图传无遮挡、炮口射向与准星一致；切换工业相机预览确认自瞄挂点视角清晰。
-4. 先导入无 `local/` 的 ZIP，确认可直控，能查看相机和雷达挂点。再导入同一车体的完整 ZIP，启用单片机仿真，核对每块板的 ELF 路径、IMU 朝向、CAN ID、串口绑定及功率端口。
+4. 先导入无 `local/` 的 ZIP，确认可回退默认直控并查看相机和雷达挂点。再导入含 `local/controller.js` 或单片机扩展的完整 ZIP，核对自定义直控动作、改键以及每块板的 ELF 路径、IMU 朝向、CAN ID、串口绑定及功率端口。

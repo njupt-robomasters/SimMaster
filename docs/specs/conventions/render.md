@@ -40,6 +40,8 @@
 1. **硬件 4× MSAA + 高分屏清晰度（拒绝发糊）**
    - WebGPU/WebGL2 后处理必须启用硬件 4× MSAA 并适配 `devicePixelRatio`，禁用破坏清晰度的粗糙模糊/低分辨率后处理；**主菜单遮罩严禁对 3D 赛场加 `backdrop-blur`**。
    - **严禁使用非整数 SSAA（`1.25×/1.5×`）与抖动重投影 TAA（`TemporalPS`）**，收口为无抖动硬件 **MSAA + SMAA**；严禁 `LowQuality` 非整数拉伸（`1080p → 2K` 拍频锯齿），超 1080p 走无抖动高质量空间升采样（FSR EASU+RCAS）。
+   - **低画质后处理直出旁路**：当 `bloom: false`（移动端低画质默认）且无需其他后处理特效时，主渲染直接输出至目标缓冲，完全旁路 `EffectComposer`、`UnrealBloomPass` 与 `RCAS`，禁止空跑冗余全屏 Pass。
+   - **竖屏强制横屏画布量测**：`html[data-landscape-fallback]` 90° CSS 旋转态下，`ViewportSettings` 与 `ResizeObserver` 统一采用未旋转 CSS 逻辑宽高，禁止混用 `getBoundingClientRect()` 旋转尺寸导致画布错配或反复重建帧缓冲。
 2. **严禁暴力通用减面 + 高光/纹理/轮廓去噪**
    - 严禁对已有 `.glb` / `.stl` 做 Blender Decimate / 全局 QEM 减面（毁装甲板数字与圆弧轮廓）；只允许在 STEP 参数曲面源头白名单保护基地全部内件与装甲内槽后曲率重剖分 + 解析法线。
    - 做好高光抗锯齿（Specular AA）与程序纹理严格奈奎斯特截断（`fwidth ≤ 0.5`）；素模（Basic）干净无高频噪点；MSAA + 光追轮廓深度失配**严禁回退全亮天空（`shadow=1, ao=1, spec=env(R)`）**导致黑车/黑通风口白边；地面印刷线用 Reversed-Z + 分层防共面且排除出阴影投射与光追 BVH；`lab_flat` 无限地面用 `fwidth` 解析网格滤波防摩尔纹。
@@ -65,8 +67,8 @@
 
 **V1.1.0 点阵装甲**
 
-- 以 `scripts/assets/armor-2027.json` 为图样真源。`textures/armor-matrix.png` 为线性无损遮罩，3 列 × 2 行，每格 512 × 512，依次为 1、3、4、7、基地、前哨站。以左上为 UV 原点，启用 mipmap，阵营色仅作用于灯珠的自发光。黑色哑光屏面 115 × 100 mm，中心有效区 111 × 96 mm。主视口使用峰值通道泛光，工业相机 `−4 EV` 对应 `1 ms / 0 dB`，关闭泛光。
-- 战车按 `mounts.armor[]` 挂载 `textures/armor-module.glb`。`role 21` 亮存活席位的阵营色。`Off / CriticalOffline / Respawning` 及阵亡时全灭。`role 22` 为基地每方六块，`role 23` 为前哨转子三块，按当前归属着色。建筑生命值归零时整屏熄灭。原生面积光按各屏外法线与遮罩亮度积分计算。
+- 以 `scripts/assets/armor-2027.json` 为图样真源。`robots/shared/armor-matrix.png` 为线性无损遮罩，3 列 × 2 行，每格 512 × 512，依次为 1、3、4、7、基地、前哨站。以左上为 UV 原点，启用 mipmap，阵营色仅作用于灯珠的自发光。黑色哑光屏面 115 × 100 mm，中心有效区 111 × 96 mm。主视口使用峰值通道泛光，工业相机 `−4 EV` 对应 `1 ms / 0 dB`，关闭泛光。
+- 战车按 `mounts.armor[]` 挂载 `robots/shared/armor-module.glb`。`role 21` 亮存活席位的阵营色。`Off / CriticalOffline / Respawning` 及阵亡时全灭。`role 22` 为基地每方六块，`role 23` 为前哨转子三块，按当前归属着色。建筑生命值归零时整屏熄灭。原生面积光按各屏外法线与遮罩亮度积分计算。
 - 飞镖检测模块使用基地、前哨各自的专属贴纸，阵营灯 `role 15/4`、绿色引导灯 `role 5/6` 与塔身血量灯 `role 2/3/16` 独立更新。
 
 1. **机器人尾部 `LI01` 官方灯条（285 mm）**

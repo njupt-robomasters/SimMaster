@@ -24,13 +24,14 @@ markmap:
 - **渲染抽象与双端引擎 (`src/render/`)**
   - 唯一渲染契约：`IRenderBackend` 接收纯数据 `RenderFrameState`（右手 Z-up → 边界转 Y-up）
   - `ViewportHandoff` 在同一个显示循环内预备候选画布。预热必须在异步等待前还原渲染目标。只有当前场地、尺寸与画布的首帧确认才能解除冻结。输入宿主与模拟状态在切换期间保留。
-  - [Three.js 后端](../web/src/render/MODULE.md) 的 `three/` 管理设备、预热和后处理，`industrial/` 管理低曝光自瞄相机与 `SMIC` 推流。WebGPU 优先，失败后回退 WebGL2。
+  - [Three.js 后端](../web/src/render/MODULE.md) 的 `three/` 管理设备、预热和后处理（`bloom: false` 且无后处理特效时旁路后处理直出主渲染，竖屏强制横屏 `data-landscape-fallback` 下按未旋转 CSS 尺寸量测画布），`industrial/` 管理低曝光自瞄相机与 `SMIC` 推流。WebGPU 优先，失败后回退 WebGL2。
   - `model/` 负责文件与贴图解码，`scene/` 组装场地、场馆和道具，`rig/` 按挂点组装共享装甲、后灯与测速热量条。碰撞体透视从物理快照和装甲命中面生成。
   - `RenderShmBackend`：`RenderProtocolClient` 通过 [Render Protocol v2](../proto/render-v2.md) 控制本机原生渲染。Electron 直读 `SMFB` 共享内存，浏览器优先用 WebCodecs 解码 WS 上传来的 H.264/HEVC，无硬件支持时接收 BGRA8。两种传输共用首帧相机序号和切换代次
   - 预留槽位：`wgpu-native`
 - **物理与 2027 裁判 (`src/sim/`)**
   - [本机会话](../web/src/sim/MODULE.md) 由 `WebLocalSession` 编排。`session/` 维护机器人与弹道生命周期、比赛投影和物理步进，`camera/` 负责视角切换与镜头采样。
-  - [物理桥](../web/src/sim/physics/MODULE.md) 管理 Worker 和场景代次，分开处理资产收集、输入积压和回包。Worker 依据 `robot.json` 与 `mujoco.xml` 驱动 `mujoco-js`。
+  - [物理桥](../web/src/sim/physics/MODULE.md) 管理 Worker 和场景代次，分开处理资产收集、输入积压和回包。Worker 依据 `robot.json` 与 `mujoco.xml` 驱动 `mujoco-js`，`tunnel_sentry` 完整保留 64 颗独立全向轮滚子。
+  - 直控在物理 Worker 内以原生 V8 受限沙箱（方案 C）运行 `local/controller.js` 与 `assets/robots/shared/controllers/`，主线程配超时看门狗；核心物理仅保留通用受控原语与不可绕过的 `ChassisEnergy2027`。
   - [裁判内核](../web/src/sim/referee/MODULE.md) 拆分赛制参数、伤害与补给、占领、复活和结算。[场地道具](../web/src/sim/props/MODULE.md) 按设备接收操作，向裁判与渲染提供同步快照。
   - `frame/` 组装弹道碰撞与瞄准目标，`coreArm/` 提供机械臂几何与间隙检测。[传感器](../web/src/sim/sensors/MODULE.md) 的反射率仿真和标定共用 `mid360/optics.ts`。
   - [2027 正赛核查](./specs/2027-RULES-AUDIT.md) 列出各赛制依据、真实输入和模拟边界。`RefereeSnapshotForSync` 将同一裁判结果投影到 HIL 与示波器。
@@ -43,12 +44,12 @@ markmap:
   - `StarRtcTransport.ts` 实现星型连接，客机只连房主。`TurnCredentialResolver` 与大厅共享官方 TURN 预取，冷启动建连最多等 2 秒。原生 ICE 优先直连
   - `SimpleRoomCore` 按代次和已验顺位交接。管理器排除本机卡顿与入场加载，原房主恢复同步并进场后自动收回。断流、全信令丢失、建连三个超时统一在 [netConstants.ts](../web/src/net/netConstants.ts)
   - [网络层](../web/src/net/MODULE.md) 用 `wire/` 编解码协议，`engine/` 维护本机 WS 请求与流，`sync/` 处理比赛、战斗和运动快照。
-  - `MultiplayerSessionBridge` 同步四通道。Ch0 位姿 30 Hz、关节 10 Hz，Ch1 裁判 2/10 Hz，Ch2 开火命中去重，Ch3 单往返入房、房管与电控自绘
+  - `MultiplayerSessionBridge` 同步四通道。Ch0 位姿与 `int16` 量化关节每帧 30 Hz 同步（支持 `worldStabilizedJoints[]` 多级世界稳定解算与 ≤150 ms 全关节连续外推），Ch1 裁判 2/10 Hz，Ch2 开火命中去重，Ch3 单往返入房、房管与电控自绘
   - 房主负责比赛和 BGM 时钟，客机平滑校正能量机关相位。本机慢只影响本车。本地战车调参留在本机，房主只广播共同规则。
   - `ownerUid` 标识永久房主，`hostUid` 标识当前执权者。代理只可移交执权，房主身份随已核验的永久移交更新。
 - **HUD 与交互 (`src/ui/`, `src/input/`, `src/audio/`)**
   - [前端界面](../web/src/ui/MODULE.md) 的 `ArenaViewport` 组合视口、操作和裁判 HUD。`viewport/` 处理生命周期与输入，`hud/markers/` 和 `hud/settlement/` 负责标记投影和结算。键鼠、触控和 VT13 各有独立适配层。
-    - 手机由 [PhoneViewport](../web/src/app/PhoneViewport.ts) 订阅视口和指针能力，[mobileArena](../web/src/mobileArena.ts) 管理转屏与全屏。赛场用 `ui/handheld/` 展示抽屉和地图，`ui/mobile/` 管理触控区、双指与三指布局。
+    - 手机由 [PhoneViewport](../web/src/app/PhoneViewport.ts) 订阅视口和指针能力，[mobileArena](../web/src/mobileArena.ts) 管理转屏与全屏。`ui/handheld/` 承载左上返回主菜单、右上静音、红蓝阵营血条/超电条/增益条、直出 `P/O(I)/H/F` 裁判入口、战车面板与地图；`ui/mobile/` 提供右手自瞄+开火一体化键、动态脚本导出 `actions` 触控键与自定义布局。
   - 战车控制与外设分别在 `arena/quickSim/`、`arena/peripherals/`，资产缓存与示波器分属 `panels/assetsCache/` 和 `panels/oscilloscope/`。
   - [输入适配](../web/src/input/MODULE.md) 将浏览器事件、按键绑定与逐帧采样分离，键鼠、手柄与触控共用输入契约。[音频管理](../web/src/audio/MODULE.md) 分开调度联机背景音乐、阶段提示与并发音效，共享解码缓存。
 
