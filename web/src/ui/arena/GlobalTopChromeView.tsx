@@ -4,17 +4,9 @@ import { useMobileArena } from '@/mobileArena';
 import { isTextEntryTarget } from '@/ui/common/isTextEntryTarget';
 import { Z_INDEX } from '@/ui/common/zIndex';
 import { Gamepad2, Monitor, Volume2, VolumeX } from 'lucide-react';
-import type {
-  ControlSource,
-  McuBoardTelemetry,
-  RenderQualityConfig,
-  RenderStats,
-  SimPerformanceStats,
-} from '@/contracts';
 import type { RobotParameters } from '@/sim/types';
 import { useI18n } from '@/i18n';
 import { useAppStore } from '@/store';
-import type { McuRuntimeTelemetry } from '@/store/types';
 import { getFpsStatusColor, SM_THEME, useHudScale } from './arenaTheme';
 import { QuickGraphicsPopover } from './QuickGraphicsPopover';
 import { getMcuRtfColor, QuickSimPopover } from './QuickSimPopover';
@@ -33,12 +25,6 @@ export interface GlobalTopChromeViewProps {
   onOpenPlayerSettings?: () => void;
   onRobotAction?: (action: 'upright-robot') => void;
   onDirectParamsChange?: (patch: Partial<RobotParameters>) => void;
-  controlSourceOverride?: ControlSource;
-  mcuRuntimeOverride?: McuRuntimeTelemetry;
-  mcuBoardsOverride?: McuBoardTelemetry[];
-  perfStatsOverride?: SimPerformanceStats;
-  renderStatsOverride?: RenderStats;
-  renderQualityOverride?: RenderQualityConfig;
   /** Disable fixed top-right anchor when embedded inside a custom container */
   inline?: boolean;
   className?: string;
@@ -56,12 +42,6 @@ export const GlobalTopChromeView = React.memo(function GlobalTopChromeView({
   onOpenPlayerSettings,
   onRobotAction,
   onDirectParamsChange,
-  controlSourceOverride,
-  mcuRuntimeOverride,
-  mcuBoardsOverride,
-  perfStatsOverride,
-  renderStatsOverride,
-  renderQualityOverride,
   inline = false,
   className = '',
 }: GlobalTopChromeViewProps) {
@@ -100,21 +80,28 @@ export const GlobalTopChromeView = React.memo(function GlobalTopChromeView({
 
   // Narrow primitive store selectors prevent 25 Hz renderStats/mcuRuntime/audio object churn
   // from re-rendering the toolbar and any open Quick* popover.
-  const storeRoundedFps = useAppStore((s) =>
+  const effectiveFps = useAppStore((s) =>
     Number.isFinite(s.renderStats.fps) && s.renderStats.fps > 0.5
       ? Math.round(s.renderStats.fps)
       : 0,
   );
-  const storeMaxFps = useAppStore((s) => s.renderQuality.maxFps);
-  const storeIsHikvisionMode = useAppStore(
+  const maxFps = useAppStore((s) => s.renderQuality.maxFps);
+  const isHikvisionMode = useAppStore(
     (s) =>
       s.renderQuality.previewAimbotCamera ||
       s.renderQuality.mainImaging.ispProfile === 'hikvision-low-exp',
   );
-  const storeControlSource = useAppStore((s) => s.controlSource);
-  const controlSource = controlSourceOverride ?? storeControlSource;
-  const storeMcuPhase = useAppStore((s) => s.mcuRuntime.phase);
-  const storeMcuRtfCentis = useAppStore((s) => Math.round(s.mcuRuntime.rtf * 100));
+  const controlSource = useAppStore((s) => s.controlSource);
+  const mcuPhase = useAppStore((s) => s.mcuRuntime.phase);
+  const mcuRateCentis = useAppStore((s) => {
+    if (s.mcuRuntime.phase === 'running') return Math.round(s.mcuRuntime.rtf * 100);
+    if (s.mcuRuntime.phase !== 'idle') return -1;
+    if (s.perfStats.engineBackend === 'local-native-mujoco') {
+      return Math.round(s.perfStats.localRobotTimeScale * 100);
+    }
+    const activeBoard = s.mcuBoards.find((b) => b.running);
+    return activeBoard ? Math.round(activeBoard.simSpeedRatio * 100) : -1;
+  });
   const audioEnabled = useAppStore((s) => s.audioConfig.enabled);
   const audioSfxPct = useAppStore((s) => Math.round(s.audioConfig.sfxVolume * 100));
   const audioBgmPct = useAppStore((s) => Math.round(s.audioConfig.bgmVolume * 100));
@@ -185,65 +172,23 @@ export const GlobalTopChromeView = React.memo(function GlobalTopChromeView({
     setHandheldPortalTarget(rootRef.current?.closest('dialog') ?? document.body);
   }, [handheld, activePopover]);
 
-  const effectiveFps = renderStatsOverride
-    ? Number.isFinite(renderStatsOverride.fps) && renderStatsOverride.fps > 0.5
-      ? renderStatsOverride.fps
-      : 0
-    : storeRoundedFps;
-  const maxFps = renderQualityOverride ? renderQualityOverride.maxFps : storeMaxFps;
   const hasMeasuredFps = effectiveFps > 0.5;
   const fpsLabel = hasMeasuredFps ? `${Math.round(effectiveFps)} FPS` : '-- FPS';
   const fpsColor = hasMeasuredFps ? getFpsStatusColor(effectiveFps, maxFps) : '#8DA5BF';
-  const isHikvisionMode = renderQualityOverride
-    ? renderQualityOverride.previewAimbotCamera ||
-      renderQualityOverride.mainImaging.ispProfile === 'hikvision-low-exp'
-    : storeIsHikvisionMode;
-
-  const mcuPhase = mcuRuntimeOverride ? mcuRuntimeOverride.phase : storeMcuPhase;
-  const mcuRtf = mcuRuntimeOverride ? mcuRuntimeOverride.rtf : storeMcuRtfCentis / 100;
 
   let mcuRate: string | null = null;
   let mcuRateColor: string = SM_THEME.textSecondary;
   if (!handheld && controlSource === 'mcu') {
-    if (mcuRuntimeOverride) {
-      if (mcuPhase === 'starting' || mcuPhase === 'idle') {
-        mcuRate = t('web.topChrome.mcuStarting');
-        mcuRateColor = SM_THEME.gold;
-      } else if (mcuPhase === 'running') {
-        mcuRate = `${mcuRtf.toFixed(2)}×`;
-        mcuRateColor = getMcuRtfColor(mcuRtf);
-      } else if (mcuPhase === 'error') {
-        mcuRate = t('web.topChrome.mcuError');
-        mcuRateColor = SM_THEME.red;
-      } else {
-        mcuRate = t('web.topChrome.mcuStarting');
-        mcuRateColor = SM_THEME.gold;
-      }
-    } else if (
-      perfStatsOverride !== undefined &&
-      perfStatsOverride.engineBackend === 'local-native-mujoco'
-    ) {
-      const rtf = perfStatsOverride.localRobotTimeScale;
-      mcuRate = `${rtf.toFixed(2)}×`;
-      mcuRateColor = getMcuRtfColor(rtf);
-    } else if (mcuPhase === 'starting') {
-      mcuRate = t('web.topChrome.mcuStarting');
-      mcuRateColor = SM_THEME.gold;
-    } else if (mcuPhase === 'running') {
-      mcuRate = `${mcuRtf.toFixed(2)}×`;
-      mcuRateColor = getMcuRtfColor(mcuRtf);
-    } else if (mcuPhase === 'error') {
+    if (mcuPhase === 'error') {
       mcuRate = t('web.topChrome.mcuError');
       mcuRateColor = SM_THEME.red;
+    } else if (mcuRateCentis >= 0) {
+      const rtf = mcuRateCentis / 100;
+      mcuRate = `${rtf.toFixed(2)}×`;
+      mcuRateColor = getMcuRtfColor(rtf);
     } else {
-      const runningBoardOverride = mcuBoardsOverride?.find((b) => b.running);
-      if (runningBoardOverride) {
-        mcuRate = `${runningBoardOverride.simSpeedRatio.toFixed(2)}×`;
-        mcuRateColor = getMcuRtfColor(runningBoardOverride.simSpeedRatio);
-      } else {
-        mcuRate = t('web.topChrome.mcuStarting');
-        mcuRateColor = SM_THEME.gold;
-      }
+      mcuRate = t('web.topChrome.mcuStarting');
+      mcuRateColor = SM_THEME.gold;
     }
   }
 

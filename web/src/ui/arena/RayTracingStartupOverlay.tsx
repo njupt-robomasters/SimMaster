@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, Loader2, Sparkles } from 'lucide-react';
-import type { RenderBackendId, RenderStatus } from '@/contracts';
 import { useI18n } from '@/i18n';
 import { useAppStore } from '@/store';
 import {
@@ -15,10 +14,6 @@ import {
 } from './rtStartupProgress';
 
 export interface RayTracingStartupOverlayProps {
-  /** Optional store overrides for isolated preview & deterministic unit tests. */
-  renderStartingOverride?: boolean;
-  renderStatusOverride?: RenderStatus;
-  activeRenderBackendIdOverride?: RenderBackendId;
   className?: string;
 }
 
@@ -28,19 +23,12 @@ export interface RayTracingStartupOverlayProps {
  * caps strictly at 99% while pending, and smoothly accelerates to 100% before fading out on ready.
  */
 export function RayTracingStartupOverlay({
-  renderStartingOverride,
-  renderStatusOverride,
-  activeRenderBackendIdOverride,
   className = '',
 }: RayTracingStartupOverlayProps) {
   const { t } = useI18n();
-  const storeStarting = useAppStore((s) => s.renderStarting);
-  const storeStatus = useAppStore((s) => s.renderStatus);
-  const storeBackendId = useAppStore((s) => s.activeRenderBackendId);
-
-  const renderStarting = renderStartingOverride ?? storeStarting;
-  const renderStatus = renderStatusOverride ?? storeStatus;
-  const activeRenderBackendId = activeRenderBackendIdOverride ?? storeBackendId;
+  const renderStarting = useAppStore((s) => s.renderStarting);
+  const renderStatus = useAppStore((s) => s.renderStatus);
+  const activeRenderBackendId = useAppStore((s) => s.activeRenderBackendId);
 
   const startingNow = isRayTracingStarting({
     renderStarting,

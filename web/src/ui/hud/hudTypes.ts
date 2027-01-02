@@ -244,8 +244,6 @@ export interface ArenaHudRootProps {
   /** Optional outpost rebuild counts */
   redOutpostRebuilds?: number;
   blueOutpostRebuilds?: number;
-  /** Force settlement stage for preview/testing */
-  settlementStageOverride?: 1 | 2;
   /** Callbacks */
   onPlayerAction?: (action: PlayerActionKind, amount?: number) => void;
   onRefereeAction?: (action: string, targetRobotId?: number, value?: number) => void;

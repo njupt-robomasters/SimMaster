@@ -33,31 +33,36 @@ afterEach(async () => {
 
 describe('Oscilloscope and 3D Position Indicators diagnostic overlay lifecycles', () => {
   it('resets OscilloscopeOverlay paused state and samples on arenaId or resetSequence change', async () => {
-    const store = useAppStore.getState();
-    store.setArenaId('rmuc2027_7v7');
-    store.setMatchSnapshot(makeSnapshot({ arenaId: 'rmuc2027_7v7', resetSequence: 1 }));
-    store.pushOscilloscopeSample({ timestampS: 15.0, values: { current_HP: 180 } });
+    vi.useFakeTimers();
+    try {
+      const store = useAppStore.getState();
+      store.setArenaId('rmuc2027_7v7');
+      store.setMatchSnapshot(makeSnapshot({ arenaId: 'rmuc2027_7v7', resetSequence: 1 }));
+      store.pushOscilloscopeSample({ timestampS: 15.0, values: { current_HP: 180 } });
 
-    const container = await mount(<OscilloscopeOverlay isOpen />);
-    await click(container.querySelector('[data-scope-toggle-pause]'));
-    expect(container.querySelector('[data-scope-status="paused"]')).not.toBeNull();
-    expect(useAppStore.getState().oscilloscopeSamples).toHaveLength(1);
+      const container = await mount(<OscilloscopeOverlay isOpen />);
+      await click(container.querySelector('[data-scope-toggle-pause]'));
+      expect(container.querySelector('[data-scope-status="paused"]')).not.toBeNull();
+      expect(useAppStore.getState().oscilloscopeSamples).toHaveLength(1);
 
-    act(() => {
-      useAppStore.getState().setMatchSnapshot(makeSnapshot({ arenaId: 'rmuc2027_7v7', resetSequence: 2 }));
-    });
-    expect(useAppStore.getState().oscilloscopeSamples).toHaveLength(0);
-    expect(container.querySelector('[data-scope-status="sampling"]')).not.toBeNull();
+      act(() => {
+        useAppStore.getState().setMatchSnapshot(makeSnapshot({ arenaId: 'rmuc2027_7v7', resetSequence: 2 }));
+      });
+      expect(useAppStore.getState().oscilloscopeSamples).toHaveLength(0);
+      expect(container.querySelector('[data-scope-status="sampling"]')).not.toBeNull();
 
-    act(() => {
-      useAppStore.getState().pushOscilloscopeSample({ timestampS: 4.0, values: { current_HP: 190 } });
-    });
-    expect(useAppStore.getState().oscilloscopeSamples).toHaveLength(1);
+      act(() => {
+        useAppStore.getState().pushOscilloscopeSample({ timestampS: 4.0, values: { current_HP: 190 } });
+      });
+      expect(useAppStore.getState().oscilloscopeSamples).toHaveLength(1);
 
-    act(() => {
-      useAppStore.getState().setArenaId('rmul2027_3v3');
-    });
-    expect(useAppStore.getState().oscilloscopeSamples).toHaveLength(0);
+      act(() => {
+        useAppStore.getState().setArenaId('rmul2027_3v3');
+      });
+      expect(useAppStore.getState().oscilloscopeSamples).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('gates oscilloscope, positionIndicators, and vt13 to logged-in robots and auto-closes on logout', async () => {

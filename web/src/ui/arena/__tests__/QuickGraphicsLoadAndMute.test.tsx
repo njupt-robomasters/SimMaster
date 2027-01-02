@@ -1,11 +1,9 @@
 // @vitest-environment jsdom
 import React, { act } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createUiTestRoot } from '@/ui/__tests__/uiTestRoot';
 import type { AssetLoadProgress, RenderStats } from '@/contracts';
 import { assetManager } from '@/assets';
-import { I18nProvider } from '@/i18n';
 import { useAppStore } from '@/store';
 import { GlobalTopChromeView } from '../GlobalTopChromeView';
 import {
@@ -88,7 +86,7 @@ describe('Part 1: QuickGraphicsPopover strict 3-tier GPU utilization / estimated
     expect(container.textContent).not.toContain('负载');
   });
 
-  it('Tier 2: displays 负载 XX% from real renderWorkMs / frameIntervalMs (and falls back to 1000/fps when frameTimeMs is 0)', () => {
+  it('Tier 2: displays 负载 XX% from real renderWorkMs / frameIntervalMs (and falls back to 1000/fps when frameTimeMs is 0)', async () => {
     const statsWithInterval = makeStats({
       fps: 60,
       frameTimeMs: 16.67,
@@ -124,19 +122,12 @@ describe('Part 1: QuickGraphicsPopover strict 3-tier GPU utilization / estimated
       percent: 100,
     });
 
-    const html = renderToStaticMarkup(
-      React.createElement(I18nProvider, {
-        language: 'zh-CN',
-        children: React.createElement(QuickGraphicsPopover, {
-          onClose: () => {},
-          renderStatsOverride: statsWithInterval,
-        }),
-      }),
-    );
-    expect(html).toContain('60 FPS');
-    expect(html).toContain('负载 30%');
-    expect(html).not.toContain('16.7 ms');
-    expect(html).not.toContain('GPU 30%');
+    useAppStore.getState().setRenderStats(statsWithInterval);
+    const container = await mount(<QuickGraphicsPopover onClose={() => {}} />);
+    expect(container.textContent).toContain('60 FPS');
+    expect(container.textContent).toContain('负载 30%');
+    expect(container.textContent).not.toContain('16.7 ms');
+    expect(container.textContent).not.toContain('GPU 30%');
   });
 
   it('Tier 3: hides load & ms completely when neither native GPU % nor real renderWorkMs is available (shows ONLY XX FPS)', async () => {
@@ -304,11 +295,9 @@ describe('GPU controls in the quick graphics panel', () => {
 
   it.each(['three-webgl2', 'three-webgpu'] as const)('shows the read-only %s device between the backend and FPS rows', async (id) => {
     useAppStore.getState().setActiveRenderBackendId(id);
+    useAppStore.getState().setRenderStats(makeStats({ backendId: id, gpuName: 'Apple M4' }));
     const source = id === 'three-webgl2' ? 'WEBGL_debug_renderer_info' : 'GPUDevice.adapterInfo';
-    const container = await mount(<QuickGraphicsPopover
-      onClose={() => {}} defaultQualityDetailsOpen
-      renderStatsOverride={makeStats({ backendId: id, gpuName: 'Apple M4' })}
-    />, 'en-US');
+    const container = await mount(<QuickGraphicsPopover onClose={() => {}} defaultQualityDetailsOpen />, 'en-US');
     const web = container.querySelector('[data-web-gpu-section]')!;
     expect(web.querySelector('select')).toBeNull();
     expect(web.textContent).toContain('Current GPUApple M4');

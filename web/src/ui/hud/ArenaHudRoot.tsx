@@ -99,7 +99,6 @@ export function ArenaHudRoot({
   defaultTopBarCollapsed = false,
   penaltyState,
   controlZones,
-  settlementStageOverride,
   onPlayerAction,
   onRefereeAction,
   onScoreEdit,
@@ -411,7 +410,6 @@ export function ArenaHudRoot({
         handheld={Boolean(handheld)}
         snapshot={snapshot}
         viewerTeam={viewerTeam}
-        stageOverride={settlementStageOverride}
         canManageRoom={canManageRoom}
         isMultiplayer={isMultiplayer}
         onRematch={canManageRoom ? onRematch : undefined}

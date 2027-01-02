@@ -566,7 +566,7 @@ describe('Issue #96 — Probes, CSV Revoke, Micro-UX, Clipboard & Accessibility'
     // 1. 3D markers Select All / Clear All never alter top Robot Origin toggle
     toggleRobotOrigin();
     expect(getShowRobotOrigin()).toBe(true);
-    const host = await mount(<Oscilloscope3dMarkerTab profileId="wheel_leg" robotId={3} liveRobotOverride={null} />);
+    const host = await mount(<Oscilloscope3dMarkerTab profileId="wheel_leg" robotId={3} />);
     await click(host.querySelector('[data-marker-action="select-all"]'));
     expect(getShowRobotOrigin()).toBe(true);
     expect(getSelectedMarkerIds().size).toBeGreaterThan(1);

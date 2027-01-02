@@ -120,10 +120,10 @@ it('releases keyboard capture before restoring defaults', async () => {
 });
 
 it('resets local MCU energy settings with a remote host', async () => {
-  useAppStore.setState({ hostUid: 'other-player' });
+  useAppStore.setState({ hostUid: 'other-player', controlSource: 'mcu' });
   const electrical = vi.fn();
   useAppStore.getState().registerCommands({ setMcuElectricalConfig: electrical });
-  await render(<QuickSimPopover onClose={vi.fn()} controlSourceOverride="mcu" />);
+  await render(<QuickSimPopover onClose={vi.fn()} />);
   const energy = host.querySelector<HTMLFieldSetElement>('fieldset[data-sim-card="mcu-energy"]')!;
   const button = energy.querySelector('button')!;
   expect(host.querySelector('[data-hint-chip="firmware"]')).toBeNull();

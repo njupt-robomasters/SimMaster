@@ -31,8 +31,6 @@ import {
 export interface Oscilloscope3dMarkerTabProps {
   profileId: string;
   robotId: number;
-  /** Optional live robot pose override for deterministic testing. */
-  liveRobotOverride?: RenderRobotState | null;
 }
 
 const MARKER_GROUP_SECTIONS: ReadonlyArray<{
@@ -93,7 +91,6 @@ function readLiveRobotState(robotId: number, profileId: string): RenderRobotStat
 export function Oscilloscope3dMarkerTab({
   profileId,
   robotId,
-  liveRobotOverride,
 }: Oscilloscope3dMarkerTabProps) {
   const { t } = useI18n();
   const selectedIds = useSelected3dMarkers();
@@ -108,37 +105,32 @@ export function Oscilloscope3dMarkerTab({
 
   // Sample live robot pose at ~15 Hz ONLY while at least one component is checked
   const [liveRobot, setLiveRobot] = useState<RenderRobotState | null>(() =>
-    liveRobotOverride !== undefined ? liveRobotOverride : readLiveRobotState(robotId, profileId),
+    readLiveRobotState(robotId, profileId),
   );
 
   useEffect(() => {
-    if (liveRobotOverride !== undefined) {
-      setLiveRobot(liveRobotOverride);
-      return;
-    }
     if (selectedCount === 0) return;
     setLiveRobot(readLiveRobotState(robotId, profileId));
     const timer = window.setInterval(() => {
       setLiveRobot(readLiveRobotState(robotId, profileId));
     }, 66);
     return () => window.clearInterval(timer);
-  }, [liveRobotOverride, selectedCount, robotId, profileId]);
+  }, [selectedCount, robotId, profileId]);
 
   const computePose = (item: RobotMarkerItem): RobotMarkerPose6Dof => {
-    const activeRobot = liveRobotOverride !== undefined ? liveRobotOverride : liveRobot;
-    if (!activeRobot) {
+    if (!liveRobot) {
       return resolveMarkerWorldPose(item, manifest, {
         position: [0, 0, 0],
         yawRad: 0,
       }).pose6Dof;
     }
     return resolveMarkerWorldPose(item, manifest, {
-      position: activeRobot.position,
-      yawRad: yawFromQuat(activeRobot.orientation),
-      orientation: activeRobot.orientation,
-      gimbalYawRad: activeRobot.gimbalYawRad,
-      gimbalPitchRad: activeRobot.gimbalPitchRad,
-      joints: activeRobot.joints,
+      position: liveRobot.position,
+      yawRad: yawFromQuat(liveRobot.orientation),
+      orientation: liveRobot.orientation,
+      gimbalYawRad: liveRobot.gimbalYawRad,
+      gimbalPitchRad: liveRobot.gimbalPitchRad,
+      joints: liveRobot.joints,
     }).pose6Dof;
   };
 

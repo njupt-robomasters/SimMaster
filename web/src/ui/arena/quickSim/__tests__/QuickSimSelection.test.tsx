@@ -90,7 +90,8 @@ describe('QuickSim selection and capture', () => {
       canTxRateHz: 0, canRxRateHz: 0, uartTxBytes: 0, uartRxBytes: 0, faultText: null,
     }]);
     const [current, next] = store().robotCatalog;
-    await render({ controlSourceOverride: 'mcu', profileIdOverride: current.profileId });
+    useAppStore.setState({ controlSource: 'mcu', selectedProfileId: current.profileId });
+    await render();
     const picker = host.querySelector<HTMLInputElement>('input[type=file]')!;
     vi.spyOn(picker, 'click').mockImplementation(() => {});
     const path = '/tmp/test build/control.elf';
@@ -101,7 +102,7 @@ describe('QuickSim selection and capture', () => {
       Object.defineProperty(picker, 'files', { value: [file] });
       click('[data-mcu-flash-btn]');
       click('[data-mcu-pick-elf-btn]');
-      await render({ controlSourceOverride: 'mcu', profileIdOverride: next.profileId });
+      act(() => useAppStore.setState({ selectedProfileId: next.profileId }));
       expect(host.querySelector('[data-mcu-flash-panel]')).toBeNull();
       click('[data-mcu-flash-btn]');
       const finishPick = async () => act(async () => {
@@ -118,7 +119,8 @@ describe('QuickSim selection and capture', () => {
   });
 
   it('dynamically renders per-robot controllerActions in QuickKeyBindings & ControlHintStrip and persists per-(profileId, actionId) rebinds', async () => {
-    await render({ profileIdOverride: 'wheel_leg' });
+    useAppStore.setState({ selectedProfileId: 'wheel_leg' });
+    await render();
     // wheel_leg renders jump, leg_low, leg_mid, leg_high from local/controller.js
     expect(host.querySelector('[data-robot-action-keybinds="wheel_leg"]')).not.toBeNull();
     expect(host.querySelector('[data-robot-action-keybind="jump"]')?.textContent).toBe('E');
@@ -150,7 +152,7 @@ describe('QuickSim selection and capture', () => {
     });
 
     // Switching to tunnel_sentry renders fold/unfold dynamically without touching wheel_leg overrides
-    await render({ profileIdOverride: 'tunnel_sentry' });
+    act(() => useAppStore.setState({ selectedProfileId: 'tunnel_sentry' }));
     expect(host.querySelector('[data-robot-action-keybinds="tunnel_sentry"]')).not.toBeNull();
     expect(host.querySelector('[data-robot-action-keybind="fold"]')?.textContent).toBe('E');
     expect(host.querySelector('[data-robot-action-keybind="unfold"]')?.textContent).toBe('Q');
@@ -170,7 +172,8 @@ describe('QuickSim selection and capture', () => {
       profileId: 'bare_body',
       controllerActions: [],
     });
-    await render({ profileIdOverride: 'bare_body' });
+    useAppStore.setState({ selectedProfileId: 'bare_body' });
+    await render();
     expect(host.querySelector('[data-robot-action-keybinds]')).toBeNull();
   });
 });

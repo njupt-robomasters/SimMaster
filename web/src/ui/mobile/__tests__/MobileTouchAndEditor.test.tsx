@@ -304,7 +304,7 @@ describe('Issue #97 — Unified Tablet/Phone Touch Controls, Hot-Path Perf & Res
 
     // 2. Oscilloscope3dMarkerTab uses adaptive h-full instead of fixed h-[472px]
     act(() => {
-      root.render(<Oscilloscope3dMarkerTab profileId="wheel_leg" robotId={3} liveRobotOverride={null} />);
+      root.render(<Oscilloscope3dMarkerTab profileId="wheel_leg" robotId={3} />);
     });
     const markerTab = container.querySelector('[data-scope-3d-marker-tab]')!;
     expect(markerTab.className).toContain('h-full');

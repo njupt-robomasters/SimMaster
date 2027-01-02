@@ -80,9 +80,9 @@ describe('Quick graphics controls', () => {
   it('requests the native backend only when hardware ray tracing needs a switch', async () => {
     const switchRenderBackend = vi.fn();
     store().registerCommands({ switchRenderBackend });
-    const capabilitiesOverride = { canUseNativeRender: true, isElectronShell: true, localEngineConnected: true };
-    const host = await mount(<QuickGraphicsPopover onClose={vi.fn()} capabilitiesOverride={capabilitiesOverride}
-      activeRenderBackendIdOverride="three-webgl2" />);
+    store().patchCapabilities({ canUseNativeRender: true, isElectronShell: true, localEngineConnected: true });
+    store().setActiveRenderBackendId('three-webgl2');
+    const host = await mount(<QuickGraphicsPopover onClose={vi.fn()} />);
     await click(button(host, '平面反射'));
     expect(switchRenderBackend).not.toHaveBeenCalled();
     await click(button(host, '硬件光追'));

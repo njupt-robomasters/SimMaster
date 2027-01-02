@@ -337,8 +337,9 @@ describe('Issue #98 — Full Bilingual (en-US / zh-CN) Convergence Regression Au
     const leaseHtml = renderEnMarkup(<ControlLeaseBanner />);
     assertZeroCjk(stripHtmlTags(leaseHtml), 'ControlLeaseBanner');
 
-    const idHtml = renderEnMarkup(<IdentityModal isOpen onClose={() => {}} defaultTab="create" identityOverride={null} />);
-    assertZeroCjk(stripHtmlTags(idHtml), 'IdentityModal');
+    useAppStore.setState({ identity: null });
+    const idHost = mountEn(<IdentityModal isOpen onClose={() => {}} defaultTab="create" />);
+    assertZeroCjk(idHost.textContent ?? '', 'IdentityModal');
 
     const roomHtml = renderEnMarkup(<HudRoomPanel inline />);
     assertZeroCjk(stripHtmlTags(roomHtml), 'HudRoomPanel');

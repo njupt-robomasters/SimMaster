@@ -662,7 +662,6 @@ describe('ArenaHudRoot & New Overlays SSR smoke tests', () => {
         },
         pendingDelivery: { kind: 'hp', remainingSeconds: 4.2, totalSeconds: 6, amount: 120 },
         activeSupplyModal: 'ammo',
-        settlementStageOverride: 2,
       }),
     );
 
@@ -686,7 +685,6 @@ describe('ArenaHudRoot & New Overlays SSR smoke tests', () => {
     expect(html).toContain('data-base-invincible="true"');
     expect(html).not.toContain('>无敌<');
     expect(html).toContain('远程回血');
-    expect(html).toContain('按下 ESC 关闭该面板');
     expect(html).not.toContain('再来一局');
     expect(html).not.toContain('返回赛场');
     expect(html).not.toContain('返回大厅');

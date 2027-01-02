@@ -192,20 +192,19 @@ describe('RayTracingStartupOverlay component', () => {
   });
 
   it('renders objective ZH copy and live real i/N shader compilation progress', async () => {
+    useAppStore.getState().setActiveRenderBackendId('three-webgpu');
+    useAppStore.getState().setRenderStarting(true);
+    useAppStore.getState().setRenderStatus(makeRenderStatus({
+      startupStage: 'shaders',
+      startupProgress: 0.44,
+      startupCurrent: 4,
+      startupTotal: 9,
+      startupColdCompile: true,
+    }));
     await act(async () => {
       root!.render(
         <I18nProvider language="zh-CN" loadDictionary={emptyDictLoader}>
-          <RayTracingStartupOverlay
-            renderStartingOverride={true}
-            activeRenderBackendIdOverride="three-webgpu"
-            renderStatusOverride={makeRenderStatus({
-              startupStage: 'shaders',
-              startupProgress: 0.44,
-              startupCurrent: 4,
-              startupTotal: 9,
-              startupColdCompile: true,
-            })}
-          />
+          <RayTracingStartupOverlay />
         </I18nProvider>,
       );
     });
@@ -225,13 +224,12 @@ describe('RayTracingStartupOverlay component', () => {
   it('renders EN copy and switches across arenas and accel stages accurately', async () => {
     const renderWith = async (status: RenderStatus) => {
       await act(async () => {
+        useAppStore.getState().setActiveRenderBackendId('three-webgpu');
+        useAppStore.getState().setRenderStarting(true);
+        useAppStore.getState().setRenderStatus(status);
         root!.render(
           <I18nProvider language="en-US" loadDictionary={emptyDictLoader}>
-            <RayTracingStartupOverlay
-              renderStartingOverride={true}
-              activeRenderBackendIdOverride="three-webgpu"
-              renderStatusOverride={status}
-            />
+            <RayTracingStartupOverlay />
           </I18nProvider>,
         );
       });
@@ -274,19 +272,18 @@ describe('RayTracingStartupOverlay component', () => {
   it('caps at 99% past 30s, accelerates to 100% on completion, and fades out cleanly', async () => {
     vi.useFakeTimers();
 
+    useAppStore.getState().setActiveRenderBackendId('three-webgpu');
+    useAppStore.getState().setRenderStarting(true);
+    useAppStore.getState().setRenderStatus(makeRenderStatus({
+      startupStage: 'shaders',
+      startupProgress: 0.5,
+      startupCurrent: 5,
+      startupTotal: 9,
+    }));
     await act(async () => {
       root!.render(
         <I18nProvider language="zh-CN" loadDictionary={emptyDictLoader}>
-          <RayTracingStartupOverlay
-            renderStartingOverride={true}
-            activeRenderBackendIdOverride="three-webgpu"
-            renderStatusOverride={makeRenderStatus({
-              startupStage: 'shaders',
-              startupProgress: 0.5,
-              startupCurrent: 5,
-              startupTotal: 9,
-            })}
-          />
+          <RayTracingStartupOverlay />
         </I18nProvider>,
       );
     });
@@ -299,18 +296,12 @@ describe('RayTracingStartupOverlay component', () => {
 
     // Finish startup (backend switches to render-shm, renderStarting becomes false)
     await act(async () => {
-      root!.render(
-        <I18nProvider language="zh-CN" loadDictionary={emptyDictLoader}>
-          <RayTracingStartupOverlay
-            renderStartingOverride={false}
-            activeRenderBackendIdOverride="render-shm"
-            renderStatusOverride={makeRenderStatus({
-              startupStage: 'ready',
-              startupProgress: 1,
-            })}
-          />
-        </I18nProvider>,
-      );
+      useAppStore.getState().setRenderStarting(false);
+      useAppStore.getState().setActiveRenderBackendId('render-shm');
+      useAppStore.getState().setRenderStatus(makeRenderStatus({
+        startupStage: 'ready',
+        startupProgress: 1,
+      }));
     });
 
     // After 320ms completion acceleration, reaches 100%
@@ -329,18 +320,17 @@ describe('RayTracingStartupOverlay component', () => {
   it('accelerates smoothly to 100% and fades out when warm-cache startup finishes early at 4s', async () => {
     vi.useFakeTimers();
 
+    useAppStore.getState().setActiveRenderBackendId('three-webgpu');
+    useAppStore.getState().setRenderStarting(true);
+    useAppStore.getState().setRenderStatus(makeRenderStatus({
+      startupStage: 'arenas',
+      startupProgress: 0.1,
+      startupColdCompile: false,
+    }));
     await act(async () => {
       root!.render(
         <I18nProvider language="zh-CN" loadDictionary={emptyDictLoader}>
-          <RayTracingStartupOverlay
-            renderStartingOverride={true}
-            activeRenderBackendIdOverride="three-webgpu"
-            renderStatusOverride={makeRenderStatus({
-              startupStage: 'arenas',
-              startupProgress: 0.1,
-              startupColdCompile: false,
-            })}
-          />
+          <RayTracingStartupOverlay />
         </I18nProvider>,
       );
     });
@@ -357,19 +347,13 @@ describe('RayTracingStartupOverlay component', () => {
 
     // Finish early at 4s
     await act(async () => {
-      root!.render(
-        <I18nProvider language="zh-CN" loadDictionary={emptyDictLoader}>
-          <RayTracingStartupOverlay
-            renderStartingOverride={false}
-            activeRenderBackendIdOverride="render-shm"
-            renderStatusOverride={makeRenderStatus({
-              startupStage: 'ready',
-              startupProgress: 1,
-              startupColdCompile: false,
-            })}
-          />
-        </I18nProvider>,
-      );
+      useAppStore.getState().setRenderStarting(false);
+      useAppStore.getState().setActiveRenderBackendId('render-shm');
+      useAppStore.getState().setRenderStatus(makeRenderStatus({
+        startupStage: 'ready',
+        startupProgress: 1,
+        startupColdCompile: false,
+      }));
     });
 
     // Mid-acceleration (~150ms): visibly accelerating past 4s value toward 100%
@@ -396,18 +380,17 @@ describe('RayTracingStartupOverlay component', () => {
   });
 
   it('dismisses immediately without faking 100% when startup is canceled or fails', async () => {
+    useAppStore.getState().setActiveRenderBackendId('three-webgpu');
+    useAppStore.getState().setRenderStarting(true);
+    useAppStore.getState().setRenderStatus(makeRenderStatus({
+      running: false,
+      startupStage: 'arenas',
+      startupProgress: 0.15,
+    }));
     await act(async () => {
       root!.render(
         <I18nProvider language="zh-CN" loadDictionary={emptyDictLoader}>
-          <RayTracingStartupOverlay
-            renderStartingOverride={true}
-            activeRenderBackendIdOverride="three-webgpu"
-            renderStatusOverride={makeRenderStatus({
-              running: false,
-              startupStage: 'arenas',
-              startupProgress: 0.15,
-            })}
-          />
+          <RayTracingStartupOverlay />
         </I18nProvider>,
       );
     });
@@ -415,15 +398,9 @@ describe('RayTracingStartupOverlay component', () => {
 
     // Startup fails/cancels: renderStarting flips false while still on three-webgpu
     await act(async () => {
-      root!.render(
-        <I18nProvider language="zh-CN" loadDictionary={emptyDictLoader}>
-          <RayTracingStartupOverlay
-            renderStartingOverride={false}
-            activeRenderBackendIdOverride="three-webgpu"
-            renderStatusOverride={makeRenderStatus({ running: false, startupStage: null })}
-          />
-        </I18nProvider>,
-      );
+      useAppStore.getState().setRenderStarting(false);
+      useAppStore.getState().setActiveRenderBackendId('three-webgpu');
+      useAppStore.getState().setRenderStatus(makeRenderStatus({ running: false, startupStage: null }));
     });
 
     expect(hostEl!.querySelector('[data-rt-startup-overlay]')).toBeNull();

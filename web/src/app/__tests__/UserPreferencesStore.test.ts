@@ -395,8 +395,9 @@ describe('Task 1: Tier-2 UserPreferencesStore F5 Round-Trip & Safety', () => {
       mcuSupplyVoltageV: 22.8,
       mcuBatteryResistanceMOhm: 72,
     });
+    useAppStore.setState({ controlSource: 'direct' });
     const simDirectEl = mount(
-      React.createElement(QuickSimPopover, { onClose: () => {}, controlSourceOverride: 'direct' }),
+      React.createElement(QuickSimPopover, { onClose: () => {} }),
     );
     const directInputVals = Array.from(
       simDirectEl.querySelectorAll<HTMLInputElement>('input[type="text"]'),
@@ -405,8 +406,9 @@ describe('Task 1: Tier-2 UserPreferencesStore F5 Round-Trip & Safety', () => {
     expect(directInputVals).toContain('29.0');
     unmount();
 
+    useAppStore.setState({ controlSource: 'mcu' });
     const simMcuEl = mount(
-      React.createElement(QuickSimPopover, { onClose: () => {}, controlSourceOverride: 'mcu' }),
+      React.createElement(QuickSimPopover, { onClose: () => {} }),
     );
     const mcuInputVals = Array.from(
       simMcuEl.querySelectorAll<HTMLInputElement>('input[type="text"]'),
@@ -450,8 +452,9 @@ describe('Task 1: Tier-2 UserPreferencesStore F5 Round-Trip & Safety', () => {
     expect(hydrated.directControlSpinAccelRadS2).toBe(100.0);
 
     // Fresh load in QuickSimPopover displays default values
+    useAppStore.setState({ controlSource: 'direct' });
     const freshEl = mount(
-      React.createElement(QuickSimPopover, { onClose: () => {}, controlSourceOverride: 'direct' }),
+      React.createElement(QuickSimPopover, { onClose: () => {} }),
     );
     const freshDriveCard = freshEl.querySelector('[data-sim-card="drive"]')!;
     const freshVals = Array.from(
@@ -473,7 +476,6 @@ describe('Task 1: Tier-2 UserPreferencesStore F5 Round-Trip & Safety', () => {
     const customEl = mount(
       React.createElement(QuickSimPopover, {
         onClose: () => {},
-        controlSourceOverride: 'direct',
         onDirectParamsChange,
       }),
     );
