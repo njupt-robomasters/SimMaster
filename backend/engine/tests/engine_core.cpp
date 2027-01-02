@@ -1,3 +1,4 @@
+#include "arena_coordinate_frame.hpp"
 #include "camera_link.hpp"
 #include "cli/cli.hpp"
 #include "cli/launch.hpp"
@@ -35,6 +36,33 @@ struct TempDir {
         fs::remove_all(path, ec);
     }
 };
+
+void testArenaCoordinateFrame() {
+    const auto f7 = sm::coords::getArenaCoordinateFrame("rmuc2027_7v7");
+    require(f7.originMode == sm::coords::ArenaOriginMode::RedBottomLeft &&
+            f7.bounds.minX == 0.f && f7.bounds.maxX == 28.f && f7.bounds.minY == 0.f && f7.bounds.maxY == 15.f,
+            "7V7 ArenaCoordinateFrame mismatch");
+    const auto f3 = sm::coords::getArenaCoordinateFrame("rmul2027_3v3");
+    require(f3.originMode == sm::coords::ArenaOriginMode::RedBottomLeft &&
+            f3.bounds.maxX == 12.f && f3.bounds.maxY == 8.f,
+            "3V3 ArenaCoordinateFrame mismatch");
+    const auto f1 = sm::coords::getArenaCoordinateFrame("rmul2027_1v1");
+    require(f1.originMode == sm::coords::ArenaOriginMode::RedBottomLeft &&
+            f1.bounds.maxX == 5.f && f1.bounds.maxY == 5.f,
+            "1V1 ArenaCoordinateFrame mismatch");
+    const auto lab = sm::coords::getArenaCoordinateFrame("lab_flat");
+    require(lab.originMode == sm::coords::ArenaOriginMode::Center &&
+            lab.bounds.minX == -16.f && lab.bounds.maxX == 16.f,
+            "lab_flat ArenaCoordinateFrame mismatch");
+    require(std::abs(sm::coords::worldYawRadToRefereeHeadingDeg(sm::coords::kPi * 0.5) - 0.0) < 1e-6 &&
+            std::abs(sm::coords::worldYawRadToRefereeHeadingDeg(0.0) - 90.0) < 1e-6 &&
+            std::abs(sm::coords::worldYawRadToRefereeHeadingDeg(-sm::coords::kPi * 0.5) - 180.0) < 1e-6 &&
+            std::abs(sm::coords::worldYawRadToRefereeHeadingDeg(sm::coords::kPi) - 270.0) < 1e-6,
+            "0x0203 unified heading mismatch");
+    const auto pos = sm::coords::worldPosToReferee0x0203(2.389, 7.5);
+    require(std::abs(pos[0] - 2.389f) < 1e-5f && std::abs(pos[1] - 7.5f) < 1e-5f,
+            "0x0203 world passthrough mismatch");
+}
 
 void testPrecisionTimer() {
     auto t0 = std::chrono::steady_clock::now();
@@ -518,6 +546,7 @@ int main(int argc, char **argv) try {
     }
 #endif
     TempDir cache("mujoco-cache");
+    testArenaCoordinateFrame();
     testPrecisionTimer();
     testCameraSnapshotBoundedRetry();
     testSha1AndReadFile();

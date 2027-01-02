@@ -166,25 +166,25 @@ describe('CameraStateMachine — Native 1-5 Numbering, OrbitMenu & SpectatorCame
     cam.update(0.016, idleInput(2, { wheelDelta: -2 }), robot, manifest);
     expect(cam.currentTpvDistanceM!).toBeGreaterThan(distBefore);
 
-    // Mode 3 = Broadcast (elevated view from +Y looking -Y => Red +X LEFT, Blue -X RIGHT)
+    // Mode 3 = Broadcast (elevated view from -Y looking +Y => Red 0 LEFT, Blue W RIGHT)
     const m3 = cam.update(0.016, idleInput(3), robot, manifest);
     expect(cam.currentMode).toBe(3);
-    expect(m3.mainCamera.position.y).toBeGreaterThan(5.0);
+    expect(m3.mainCamera.position.y).toBeLessThan(2.5);
     expect(m3.mainCamera.position.z).toBeGreaterThan(5.0);
     const m3Fwd = normalizeVec3(subVec3(m3.mainCamera.target, m3.mainCamera.position));
     const m3Right = normalizeVec3(crossVec3(m3Fwd, m3.mainCamera.up));
-    // Screen RIGHT points along -X (Blue side) => Red (+X) is on screen LEFT!
-    expect(m3Right.x).toBeLessThan(-0.95);
+    // Screen RIGHT points along +X (Blue side) => Red (0) is on screen LEFT!
+    expect(m3Right.x).toBeGreaterThan(0.95);
 
-    // Mode 4 = TopDown (overhead tactical => Red +X LEFT, Blue -X RIGHT, -Y TOP)
+    // Mode 4 = TopDown (overhead tactical => Red 0 LEFT, Blue W RIGHT, +Y North TOP)
     const m4 = cam.update(0.016, idleInput(4), robot, manifest);
     expect(cam.currentMode).toBe(4);
     expect(m4.mainCamera.position.z).toBeGreaterThan(15.0);
     const m4Fwd = normalizeVec3(subVec3(m4.mainCamera.target, m4.mainCamera.position));
     const m4Right = normalizeVec3(crossVec3(m4Fwd, m4.mainCamera.up));
     const m4ScreenUp = normalizeVec3(crossVec3(m4Right, m4Fwd));
-    expect(m4Right.x).toBeLessThan(-0.95); // Blue (-X) right, Red (+X) left!
-    expect(m4ScreenUp.y).toBeLessThan(-0.95); // -Y_mj at screen top!
+    expect(m4Right.x).toBeGreaterThan(0.95); // Blue (+X) right, Red (0) left!
+    expect(m4ScreenUp.y).toBeGreaterThan(0.95); // +Y North at screen top!
 
     // TopDown WASD pan & wheel zoom
     const hBefore = cam.currentTopDownHeightM;
@@ -195,8 +195,8 @@ describe('CameraStateMachine — Native 1-5 Numbering, OrbitMenu & SpectatorCame
       manifest,
     );
     expect(cam.currentTopDownHeightM).toBeLessThan(hBefore);
-    expect(m4Pan.mainCamera.target.y).toBeLessThan(0); // W pans toward screen top (-Y)
-    expect(m4Pan.mainCamera.target.x).toBeLessThan(0); // D pans toward screen right (-X)
+    expect(m4Pan.mainCamera.target.y).toBeGreaterThan(7.5); // W pans toward screen top (+Y)
+    expect(m4Pan.mainCamera.target.x).toBeGreaterThan(14.0); // D pans toward screen right (+X)
 
     // Mode 5 = FreeFly (inherits exact previous camera pose & orientation; repeating 5 MUST NOT reset!)
     const m5Start = cam.update(0.016, idleInput(5), robot, manifest);
@@ -254,7 +254,7 @@ describe('CameraStateMachine — Native 1-5 Numbering, OrbitMenu & SpectatorCame
     const p0 = computeMenuOrbitPose('rmuc2027_7v7', 0);
     const p1 = computeMenuOrbitPose('rmuc2027_7v7', 10);
     expect(p0.position.z).toBeGreaterThan(4.0);
-    expect(p0.target.x).toBeCloseTo(0.5, 4);
+    expect(p0.target.x).toBeCloseTo(13.5, 4);
     expect(distanceVec3(p0.position, p1.position)).toBeGreaterThan(3.0);
 
     const manifest = registry.getSync('tunnel_sentry');
@@ -493,11 +493,11 @@ describe('WebSimpleAutoAim & WebLocalSession Driving Mode Gate', () => {
       expect(session.getLatestMatchSnapshot().autoAimTelemetry?.active).toBe(false);
     }
 
-    // Force Blue 103 online (unpiloted robots default offline) and place straight in front of Red 3
+    // Force Blue 103 online (unpiloted robots default offline) and place straight in front of Red 3 inside 1V1 [0, 5]x[0, 5]
     session.applyRefereeCommand('force_login_robot', 103);
-    fb.setRobotPoseDirect(3, vec3(2, 0, 0.28), quatFromAxisAngle(vec3(0, 0, 1), Math.PI));
+    fb.setRobotPoseDirect(3, vec3(4.5, 2.5, 0.28), quatFromAxisAngle(vec3(0, 0, 1), Math.PI));
     fb.setGimbalAngles(3, Math.PI, 0);
-    fb.setRobotPoseDirect(103, vec3(-2, 0.15, 0.28), quatFromAxisAngle(vec3(0, 0, 1), 0));
+    fb.setRobotPoseDirect(103, vec3(0.5, 2.65, 0.28), quatFromAxisAngle(vec3(0, 0, 1), 0));
 
     // Mode 1 (FPV) + RMB held -> locks onto Blue 103 & exposes autoAimTelemetry on MatchSnapshot!
     for (let i = 0; i < 8; i++) {
@@ -638,7 +638,7 @@ describe('WebSimpleAutoAim & WebLocalSession Driving Mode Gate', () => {
   it('enforces Power Rune 10-ring (15mm) fire-control gate and preserves rune lock across 150ms blanking windows', () => {
     const runeMotion = { angle: 0.2, direction: 1 as const, time: 0, amplitude: 0, frequency: 0 };
     const litRune = buildPowerRuneTarget('red', runeMotion, 1 << 0, 2.5);
-    const shooterOrigin = vec3(3.5, -3.5, 2.25);
+    const shooterOrigin = vec3(10.5, 11.0, 2.25);
     const camFwd = normalizeVec3(subVec3(litRune.position, shooterOrigin));
 
     const runeSol = computeAutoAimSolution({
@@ -695,7 +695,7 @@ describe('WebSimpleAutoAim & WebLocalSession Driving Mode Gate', () => {
 
     // WebSimpleAutoAim preserves lock on rune 12 during 150ms blanking (litMask = 0) instead of switching to enemy robot
     const aim = new WebSimpleAutoAim();
-    const nearbyEnemy = makeEnemyRobot(103, vec3(0.2, -0.2, 2.2));
+    const nearbyEnemy = makeEnemyRobot(103, vec3(13.8, 7.7, 2.2));
     const lockRes = aim.update({
       dtSec: 0.02,
       active: true,
@@ -785,7 +785,7 @@ describe('WebSimpleAutoAim & WebLocalSession Driving Mode Gate', () => {
 
     // Rebuilt Outpost owned by Blue on Red half MUST be targetable by Red Auto-Aim and ignored by Blue Auto-Aim
     const rebuiltRedOutpost = buildOutpostTarget('red', 0, 0, true, 'blue');
-    const shooterNearOutpost = vec3(5.5, 3.86, 1.45);
+    const shooterNearOutpost = vec3(8.5, 3.64, 1.45);
     const toOutpost = normalizeVec3(subVec3(rebuiltRedOutpost.position, shooterNearOutpost));
     const redOnRebuilt = computeAutoAimSolution({
       shooterId: 3,
@@ -914,11 +914,11 @@ describe('WebSimpleAutoAim & WebLocalSession Driving Mode Gate', () => {
     session.applyRefereeCommand('force_login_robot', 103);
     const fb = session.getPhysicsBridge().getFallbackWorld();
 
-    // Place Red 3 at (2, 0, 0.28) facing -X (yaw = PI); Blue 103 at 5m forward & 15° off-axis!
-    const offY = 5.0 * Math.tan(15 * DEG_TO_RAD);
-    fb.setRobotPoseDirect(3, vec3(2, 0, 0.28), quatFromAxisAngle(vec3(0, 0, 1), Math.PI));
+    // Place Red 3 at (4.2, 2.5, 0.28) facing -X (yaw = PI); Blue 103 at 3.6m forward & 15° off-axis!
+    const offY = 3.6 * Math.tan(15 * DEG_TO_RAD);
+    fb.setRobotPoseDirect(3, vec3(4.2, 2.5, 0.28), quatFromAxisAngle(vec3(0, 0, 1), Math.PI));
     fb.setGimbalAngles(3, Math.PI, 0);
-    fb.setRobotPoseDirect(103, vec3(-3, offY, 0.28), quatFromAxisAngle(vec3(0, 0, 1), 0));
+    fb.setRobotPoseDirect(103, vec3(0.6, 2.5 + offY, 0.28), quatFromAxisAngle(vec3(0, 0, 1), 0));
 
     session.setRobotParameters({ autoAimFovDeg: 10 });
     expect(session.getAutoAimTelemetry().fovDeg).toBe(10);
@@ -941,7 +941,7 @@ describe('WebSimpleAutoAim & WebLocalSession Driving Mode Gate', () => {
     await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3);
     session.applyRefereeCommand('skip-to-match');
     const referee = session.getRefereeEngine();
-    referee.updateField(new Map([[3, { x: 12, y: 5.5, z: 0 }]]));
+    referee.updateField(new Map([[3, { x: 2, y: 2.0, z: 0 }]]));
     expect(referee.buyAmmo(3, { amount: 100 })).toBe(true);
     session.applyRefereeCommand('set-heat-limit', 3, 1000);
     const fb = session.getPhysicsBridge().getFallbackWorld();
@@ -951,9 +951,9 @@ describe('WebSimpleAutoAim & WebLocalSession Driving Mode Gate', () => {
       shotsFired += 1;
     });
 
-    // Place Red 3 looking into empty space (-X) with NO online enemies in sight
-    fb.setRobotPoseDirect(3, vec3(0, -6.0, 0.28), quatFromAxisAngle(vec3(0, 0, 1), -Math.PI * 0.5));
-    fb.setGimbalAngles(3, -Math.PI * 0.5, 0);
+    // Place Red 3 looking into empty space (+Y) with NO online enemies in sight
+    fb.setRobotPoseDirect(3, vec3(14, 13.5, 0.28), quatFromAxisAngle(vec3(0, 0, 1), Math.PI * 0.5));
+    fb.setGimbalAngles(3, Math.PI * 0.5, 0);
     session.setRobotParameters({
       autoAimMode: 'enemy', autoAimFovDeg: 45, directControlFireRateHz: 20,
       projectileSpeedRangeMps: 0, dispersionDistanceM: 0,
@@ -993,14 +993,14 @@ describe('WebSimpleAutoAim & WebLocalSession Driving Mode Gate', () => {
     session.applyRefereeCommand('set-max-hp', 103, 1000);
     session.applyRefereeCommand('full-hp', 103);
     // A centre-line sight points directly at Blue Base 110. Keep this lane aimed at robot 103.
-    const laneY = 4.5;
-    fb.setRobotPoseDirect(3, vec3(2.0, laneY, 0.28), quatFromAxisAngle(vec3(0, 0, 1), Math.PI));
-    fb.setGimbalAngles(3, Math.PI, 0);
+    const laneY = 3.0;
+    fb.setRobotPoseDirect(3, vec3(12.0, laneY, 0.28), quatFromAxisAngle(vec3(0, 0, 1), 0));
+    fb.setGimbalAngles(3, 0, 0);
     // Blue 103 at 5.5m ahead and ~14° off-axis (inside 60° FOV, well outside initial bore)
     fb.setRobotPoseDirect(
       103,
-      vec3(-3.5, laneY + 5.5 * Math.tan(14 * DEG_TO_RAD), 0.28),
-      quatFromAxisAngle(vec3(0, 0, 1), -14 * DEG_TO_RAD),
+      vec3(17.5, laneY + 5.5 * Math.tan(14 * DEG_TO_RAD), 0.28),
+      quatFromAxisAngle(vec3(0, 0, 1), Math.PI - 14 * DEG_TO_RAD),
     );
     // Step cooldown clear
     for (let i = 0; i < 5; i++) {
@@ -1034,13 +1034,13 @@ describe('WebSimpleAutoAim & WebLocalSession Driving Mode Gate', () => {
     const beforeMovingShots = shotsFired;
     let sawPermittedMoving = false;
     let enemyY = -1.2;
-    fb.setGimbalAngles(3, Math.PI, 0);
+    fb.setGimbalAngles(3, 0, 0);
     for (let i = 0; i < 30; i++) {
       enemyY += 2.0 * 0.02;
       fb.setRobotPoseDirect(
         103,
-        vec3(-3.5, laneY + enemyY, 0.28),
-        quatFromAxisAngle(vec3(0, 0, 1), 0),
+        vec3(17.5, laneY + enemyY, 0.28),
+        quatFromAxisAngle(vec3(0, 0, 1), Math.PI),
         undefined,
         vec3(0, 2.0, 0),
         vec3(0, 0, 0),
@@ -1056,12 +1056,12 @@ describe('WebSimpleAutoAim & WebLocalSession Driving Mode Gate', () => {
     const beforeSpinShots = shotsFired;
     let sawPermittedSpin = false;
     let spinYaw = 0;
-    fb.setGimbalAngles(3, Math.PI, 0);
+    fb.setGimbalAngles(3, 0, 0);
     for (let i = 0; i < 35; i++) {
       spinYaw += 6.0 * 0.02;
       fb.setRobotPoseDirect(
         103,
-        vec3(-3.0, laneY, 0.28),
+        vec3(17.0, laneY, 0.28),
         quatFromAxisAngle(vec3(0, 0, 1), spinYaw),
         undefined,
         vec3(0, 0, 0),
@@ -1074,11 +1074,11 @@ describe('WebSimpleAutoAim & WebLocalSession Driving Mode Gate', () => {
     expect(sawPermittedSpin).toBe(true);
     expect(shotsFired).toBeGreaterThan(beforeSpinShots);
 
-    // Case 7: Rotating Blue Outpost armor (`targetId = 111`, at (-3.10, -3.86, 0.35)) -> reliably permits fire & shoots!
+    // Case 7: Rotating Blue Outpost armor (`targetId = 111`, at (17.10, 11.36, 0.35)) -> reliably permits fire & shoots!
     // Move Blue 103 far away so Red 3 locks strictly onto Blue Outpost 111
-    fb.setRobotPoseDirect(103, vec3(12.0, 6.0, 0.28), quatFromAxisAngle(vec3(0, 0, 1), 0));
-    fb.setRobotPoseDirect(3, vec3(-7.0, -3.86, 0.28), quatFromAxisAngle(vec3(0, 0, 1), 0));
-    fb.setGimbalAngles(3, 0, 0.15);
+    fb.setRobotPoseDirect(103, vec3(2.0, 1.5, 0.28), quatFromAxisAngle(vec3(0, 0, 1), 0));
+    fb.setRobotPoseDirect(3, vec3(21.0, 11.36, 0.28), quatFromAxisAngle(vec3(0, 0, 1), Math.PI));
+    fb.setGimbalAngles(3, Math.PI, 0.15);
     const beforeOutpostShots = shotsFired;
     let sawPermittedOutpost = false;
     let lockedOutpost = false;

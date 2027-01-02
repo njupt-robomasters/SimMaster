@@ -1,4 +1,5 @@
 #pragma once
+#include "arena_coordinate_frame.hpp"
 #include "frame_state.hpp"
 #include "robot_manifest.hpp"
 #include <array>
@@ -42,7 +43,7 @@ inline Point vector3(const json::Value &item, const char *key) {
     return {float(v[0].asDouble()), float(v[1].asDouble()), float(v[2].asDouble())};
 }
 
-inline Point toGltf(const Point &v) { return {v[0], v[2], -v[1]}; }
+inline Point toGltf(const Point &v) { return sm::coords::zUpToYUp(v); }
 
 // Local glTF basis. With the screen viewed head-on +X is right, +Y up, +Z out.
 inline Mount mount(const json::Value &item) {

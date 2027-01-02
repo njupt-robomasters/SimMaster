@@ -136,6 +136,8 @@ struct ArenaAsset {
     bool assembled = false;
     float arenaHalfW = 14.f;
     float arenaHalfD = 7.5f;
+    float arenaCenterX = 14.f;
+    float arenaCenterZ = -7.5f;
     float floorBaseY = -0.265f;
     std::vector<ArmorEmitter> propLights;
     std::array<RayMesh, PropTransformCount> rayMeshes;

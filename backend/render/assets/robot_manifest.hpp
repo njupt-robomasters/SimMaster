@@ -1,4 +1,5 @@
 #pragma once
+#include "arena_coordinate_frame.hpp"
 #include "file_io.hpp"
 #include "json.hpp"
 #include "robot_layers.hpp"
@@ -63,8 +64,7 @@ inline std::map<std::string, std::array<float, 3>> readRobotXmlPivots(const fs::
         std::istringstream ps(pm[1].str());
         float x = 0.f, y = 0.f, z = 0.f;
         if (ps >> x >> y >> z) {
-            // MuJoCo Z-up -> glTF Y-up: (x, y, z) -> (x, z, -y)
-            pivots[nm[1].str()] = {x, z, -y};
+            pivots[nm[1].str()] = sm::coords::zUpToYUp(std::array<float, 3>{x, y, z});
         }
     }
     return pivots;

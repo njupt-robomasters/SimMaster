@@ -115,7 +115,7 @@ export class ArenaProps {
     if (base) {
       for (const team of [0, 1]) {
         const lamp = new THREE.PointLight(team === 0 ? TEAM_RED : TEAM_BLUE, 0, 0.30, 2);
-        lamp.position.set(team === 0 ? 11.611 : -11.611, 0.8591, 0);
+        lamp.position.set(team === 0 ? 2.389 : 25.611, 0.8591, -7.5);
         this.crystalLamps.push(lamp);
         this.propsGroup.add(lamp);
         this.surfaces.own(lamp);

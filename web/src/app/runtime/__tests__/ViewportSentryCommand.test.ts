@@ -32,7 +32,7 @@ async function setup() {
   runtime.session.applyRefereeCommand('skip-to-match');
   runtime.session.applyRefereeCommand('add-gold', 1, 500);
   const ref = runtime.session.getRefereeEngine();
-  ref.updateField(new Map([[robotId, { x: 12, y: 5.5, z: 0 }]]));
+  ref.updateField(new Map([[robotId, { x: 2, y: 2.0, z: 0 }]]));
   const reset = runtime.session.getLatestMatchSnapshot().resetSequence;
   const sentry = () => ref.getSnapshot().robots.find(r => r.robotId === robotId)!;
   const lease = (active: boolean) => ({ ...useAppStore.getState().lease, isSelfActiveController: active });
@@ -43,7 +43,7 @@ async function setup() {
   const emit = (time: number, commands: number[], override?: Partial<McuHilPosePayload>) => {
     const payload: McuHilPosePayload = {
       arenaId, profileId, robotId, running: true, simTimeSec: time / 1e6, mcuTimeUs: time, localRobotTimeScale: 1,
-      position: { x: 12, y: 5.5, z: 0.2 }, orientation: { x: 0, y: 0, z: 0, w: 1 },
+      position: { x: 2, y: 2.0, z: 0.2 }, orientation: { x: 0, y: 0, z: 0, w: 1 },
       linearVelocity: { x: 0, y: 0, z: 0 }, angularVelocity: { x: 0, y: 0, z: 0 },
       gimbalYawRad: 0, gimbalPitchRad: 0, joints: {}, isGrounded: true,
       physicsStepMs: 1, cpuLoadPct: 22, memoryMb: 100, circuitBreakerTrips: 0, boards: [],

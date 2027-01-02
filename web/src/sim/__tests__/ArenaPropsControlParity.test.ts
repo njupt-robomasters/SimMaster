@@ -84,13 +84,13 @@ describe('Arena Props 1:1 Native Parity — Locate Camera & All 5 Interactive Pr
     });
     await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 0, 3);
 
-    // Expected prop world focus points in MuJoCo Z-up meters (converted from native render kCameraPresets)
+    // Expected prop world focus points in MuJoCo Z-up meters (Red-bottom-left [0, 28] x [0, 15])
     const expectedTargetsZUp: Record<ArenaPropLocateTarget, { red: ReturnType<typeof vec3>; blue: ReturnType<typeof vec3> }> = {
-      base: { red: vec3(11.55, 0, 0.57), blue: vec3(-11.55, 0, 0.57) },
-      station: { red: vec3(12.6, -6.7, 1.1), blue: vec3(-12.6, 6.7, 1.1) },
-      energy: { red: vec3(0.05, 0, 2.18), blue: vec3(-0.05, 0, 2.18) },
-      outpost: { red: vec3(3.08, 3.86, 1.02), blue: vec3(-3.08, -3.86, 1.02) },
-      core: { red: vec3(0.35, -0.1, 0.7), blue: vec3(-0.35, 0.1, 0.7) },
+      base: { red: vec3(2.45, 7.5, 0.57), blue: vec3(25.55, 7.5, 0.57) },
+      station: { red: vec3(1.4, 14.2, 1.1), blue: vec3(26.6, 0.8, 1.1) },
+      energy: { red: vec3(13.95, 7.5, 2.18), blue: vec3(14.05, 7.5, 2.18) },
+      outpost: { red: vec3(10.92, 3.64, 1.02), blue: vec3(17.08, 11.36, 1.02) },
+      core: { red: vec3(13.65, 7.6, 0.7), blue: vec3(14.35, 7.4, 0.7) },
     };
 
     const props: ArenaPropLocateTarget[] = ['outpost', 'base', 'energy', 'core', 'station'];
@@ -134,12 +134,12 @@ describe('Arena Props 1:1 Native Parity — Locate Camera & All 5 Interactive Pr
       }
     }
 
-    // Verify Red vs Blue presets are exact 180-degree Z-axis mirror pairs (x -> -x, y -> -y, z unchanged)
+    // Verify Red vs Blue presets are exact 180-degree Z-axis mirror pairs around arena center (14, 7.5)
     for (const prop of props) {
       const redP = computePropLocateCameraPose('rmuc2027_7v7', prop, 'red');
       const blueP = computePropLocateCameraPose('rmuc2027_7v7', prop, 'blue');
-      expect(blueP.eye.x).toBeCloseTo(-redP.eye.x, 4);
-      expect(blueP.eye.y).toBeCloseTo(-redP.eye.y, 4);
+      expect(blueP.eye.x).toBeCloseTo(28 - redP.eye.x, 4);
+      expect(blueP.eye.y).toBeCloseTo(15 - redP.eye.y, 4);
       expect(blueP.eye.z).toBeCloseTo(redP.eye.z, 4);
     }
 
@@ -148,7 +148,7 @@ describe('Arena Props 1:1 Native Parity — Locate Camera & All 5 Interactive Pr
     const pose3v3 = session.locatePropCamera('outpost', 'red');
     expect(session.getLatestRenderFrame().cameraMode).toBe(5);
     const fwd3v3 = normalizeVec3(subVec3(pose3v3.target, pose3v3.position));
-    const toCenter3v3 = normalizeVec3(subVec3(vec3(0, 0, 0.35), pose3v3.position));
+    const toCenter3v3 = normalizeVec3(subVec3(vec3(6, 4, 0.35), pose3v3.position));
     expect(dotVec3(fwd3v3, toCenter3v3)).toBeGreaterThan(0.999);
 
     session.dispose();
@@ -291,7 +291,7 @@ describe('Arena Props 1:1 Native Parity — Locate Camera & All 5 Interactive Pr
     expect(session.getLatestRenderFrame().props.redOutpostHp).toBe(0);
     expect(session.getLatestRenderFrame().props.redOutpostOwner).toBe('red');
     session.setRemotePlayerOnline(103, true, 'wheel_leg');
-    session.getPhysicsBridge().placeRobotAtSpawn(103, { position: { x: 3.1, y: 3.86, z: 0.35 }, yawRad: 0 });
+    session.getPhysicsBridge().placeRobotAtSpawn(103, { position: { x: 10.9, y: 3.64, z: 0.35 }, yawRad: 0 });
     for (let i = 0; i < 52; i++) session.stepFrame(0.1);
     expect(session.getLatestRenderFrame().props.redOutpostOwner).toBe('blue');
     expect(session.getLatestRenderFrame().props.redOutpostHp).toBe(500);
@@ -321,10 +321,10 @@ describe('Arena Props 1:1 Native Parity — Locate Camera & All 5 Interactive Pr
     expect(propsRed.redBaseHp).toBe(4200);
     expect(session.getLatestMatchSnapshot().redBaseHp).toBe(4200);
 
-    // Verify PropAssembly physically slides Red crown (group_22) +0.16m
+    // Verify PropAssembly physically slides Red crown (group_22) -0.16m in Z_three (+Y_mj)
     const mats = assembly.evaluateTransforms(propsRed);
     const crownPos = new THREE.Vector3().setFromMatrixPosition(mats[PROP_GROUP_CROWN_RED]);
-    expect(crownPos.z).toBeCloseTo(0.16, 4);
+    expect(crownPos.z).toBeCloseTo(-0.16, 4);
 
     // 2. Smooth open/close animation (~2.0s full travel at 0.5/s)
     session.applyPropCommand({ type: 'setBaseOpenSmooth', team: 'blue', open: true });

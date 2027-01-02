@@ -35,10 +35,10 @@ describe('frame-end direct discharge', () => {
       await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', seat);
       const engine = session.getBallisticsEngine();
       const remote = session.spawnRemoteProjectile({
-        shooterId: 103, position: vec3(-5, 3, 2), velocity: vec3(12, 0, 0), ammoType: '17mm',
+        shooterId: 103, position: vec3(9, 10.5, 2), velocity: vec3(12, 0, 0), ammoType: '17mm',
       });
-      const hil = session.applyMcuDischargedShot(seat, vec3(-5, 4, 2), vec3(12, 0, 0))!;
-      const floor = session.addRemoteRestingShot({ shooterId: 103, position: vec3(-3, 3, 0), ammoType: '17mm' });
+      const hil = session.applyMcuDischargedShot(seat, vec3(9, 11.5, 2), vec3(12, 0, 0))!;
+      const floor = session.addRemoteRestingShot({ shooterId: 103, position: vec3(11, 10.5, 0), ammoType: '17mm' });
       const launches: Array<{ id: number; position: typeof remote.position }> = [];
       session.subscribeShotFired(shot => launches.push({ id: shot.id, position: { ...shot.position } }));
       session.pushInput(fire);
@@ -84,8 +84,8 @@ describe('frame-end direct discharge', () => {
       await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3);
       session.setRobotParameters({ autoAimFovDeg: 70, projectileSpeedRangeMps: 0, dispersionDistanceM: 0 });
       const bridge = session.getPhysicsBridge();
-      const yawRad = Math.atan2(6.5, -9.4);
-      bridge.placeRobotAtSpawn(3, { position: vec3(9.4, -6.5, 0), yawRad });
+      const yawRad = Math.atan2(-6.5, 9.4);
+      bridge.placeRobotAtSpawn(3, { position: vec3(4.6, 14.0, 0), yawRad });
       bridge.setGimbalAngles(3, yawRad, 0.19);
       const ref = session.getRefereeEngine();
       expect(ref.selectPracticeRune(3, true)).toBe(true);

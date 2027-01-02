@@ -6,9 +6,9 @@ import {
 
 const uc = 'rmuc2027_7v7';
 const ul = 'rmul2027_3v3';
-const supply = { x: 12, y: 5.5, z: 0 };
-const leagueSupply = { x: 4.75, y: -2.5, z: 0 };
-const outside = { x: 0, y: 5, z: 0 };
+const supply = { x: 2, y: 2.0, z: 0 };
+const leagueSupply = { x: 1.25, y: 6.5, z: 0 };
+const outside = { x: 6, y: 1, z: 0 };
 
 function running(arena: typeof uc | typeof ul = uc) {
   const ref = new RefereeEngine2027(arena);

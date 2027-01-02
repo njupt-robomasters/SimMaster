@@ -6,8 +6,8 @@ import {
 } from '..';
 
 const arena = 'rmuc2027_7v7';
-const supply = { x: 12, y: 5.5, z: 0 };
-const worksite = { x: 1, y: -0.5, z: 0 };
+const supply = { x: 2, y: 2.0, z: 0 };
+const worksite = { x: 13, y: 8.0, z: 0 };
 
 function running() {
   const ref = new RefereeEngine2027(arena);
@@ -74,7 +74,7 @@ describe('RMUC §5.4.3 core awards from adjudicated field events', () => {
 
   it('prevents overlap with a fourth task and times its 45 seconds from arrival', () => {
     const ref = running();
-    ref.updateField(new Map([[1, worksite], [101, { x: -1, y: 0.5, z: 0 }]]));
+    ref.updateField(new Map([[1, worksite], [101, { x: 15, y: 7.0, z: 0 }]]));
     ref.advance(180);
     for (let level = 1; level <= 3; level++) complete(ref, level);
     ref.applyCommand('assembly-start', 101, 1);
@@ -350,7 +350,7 @@ describe.each(['proto', 'object'] as const)('equipment and penalty checkpoint (%
   it('retains a reinforced area and resets the historical sample window on authority change', () => {
     const ref = running();
     ref.advance(120);
-    ref.updateField(new Map([[3, supply], [103, { x: -12, y: -5.5, z: 0 }]]));
+    ref.updateField(new Map([[3, supply], [103, { x: 26, y: 13.0, z: 0 }]]));
     ref.buyAmmo(3, { amount: 20 });
     ref.buyAmmo(103, { amount: 20 });
     const center = { x: 50, y: 50 };

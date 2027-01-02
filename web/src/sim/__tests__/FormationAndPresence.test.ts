@@ -91,32 +91,32 @@ describe('StartingFormation — Official 7V7 2x2, 3V3 1x3 Row, 1V1 Empty & LAB G
   });
 
   it('maps 7V7 & lab_flat 2x2 slots deterministically with official Start/Base Zone containment, plinth clearance & inter-robot spacing', () => {
-    // 7V7 exact native IdealRobotController.cs coordinates inside Red/Blue Base Zone
+    // 7V7 exact World Z-up Red-bottom-left coordinates inside Red/Blue Base Zone
     expect(getFormationSlotPose('rmuc2027_7v7', 'red', 'frontLeft')).toMatchObject({
-      position: { x: 10.34, y: -0.52, z: 0 },
-      yawRad: Math.PI,
+      position: { x: 3.66, y: 8.02, z: 0 },
+      yawRad: 0,
     });
     expect(getFormationSlotPose('rmuc2027_7v7', 'red', 'frontRight')).toMatchObject({
-      position: { x: 10.34, y: 0.52, z: 0 },
-      yawRad: Math.PI,
+      position: { x: 3.66, y: 6.98, z: 0 },
+      yawRad: 0,
     });
     expect(getFormationSlotPose('rmuc2027_7v7', 'red', 'rearLeft')).toMatchObject({
-      position: { x: 11.92, y: -1.31, z: 0 },
-      yawRad: Math.PI,
+      position: { x: 2.08, y: 8.81, z: 0 },
+      yawRad: 0,
     });
     expect(getFormationSlotPose('rmuc2027_7v7', 'red', 'rearRight')).toMatchObject({
-      position: { x: 11.92, y: 1.31, z: 0 },
-      yawRad: Math.PI,
+      position: { x: 2.08, y: 6.19, z: 0 },
+      yawRad: 0,
     });
 
     const ref7v7 = new RefereeEngine2027('rmuc2027_7v7');
     const redPoses = FORMATION_SLOT_KEYS.map((slot) => getFormationSlotPose('rmuc2027_7v7', 'red', slot));
     const bluePoses = FORMATION_SLOT_KEYS.map((slot) => getFormationSlotPose('rmuc2027_7v7', 'blue', slot));
 
-    // Verify pairwise spacing >= 0.78m (> max robot diameter 0.646m) and outside Base plinth [10.73..12.35] x [-0.95..0.95]
+    // Verify pairwise spacing >= 0.78m (> max robot diameter 0.646m) and outside Base plinth [1.65..3.27] x [6.55..8.45]
     for (let i = 0; i < redPoses.length; i++) {
       const p = redPoses[i].position;
-      const inPlinth = p.x >= 10.73 - 0.33 && p.x <= 12.35 + 0.33 && Math.abs(p.y) <= 0.95 + 0.33;
+      const inPlinth = p.x >= 1.65 - 0.33 && p.x <= 3.27 + 0.33 && Math.abs(p.y - 7.5) <= 0.95 + 0.33;
       expect(inPlinth).toBe(false);
       for (let j = i + 1; j < redPoses.length; j++) {
         const q = redPoses[j].position;
@@ -145,63 +145,65 @@ describe('StartingFormation — Official 7V7 2x2, 3V3 1x3 Row, 1V1 Empty & LAB G
 
     const arenas2x2: ArenaId[] = ['rmuc2027_7v7', 'lab_flat'];
     for (const arenaId of arenas2x2) {
-      // Red stands on +X facing -X (yaw = PI): front has smaller X, left has smaller Y (-Y)
+      // Red stands on the left facing +X (yaw = 0): front has larger X, left has larger Y (+Y)
       const rFL = getFormationSlotPose(arenaId, 'red', 'frontLeft');
       const rFR = getFormationSlotPose(arenaId, 'red', 'frontRight');
       const rRL = getFormationSlotPose(arenaId, 'red', 'rearLeft');
       const rRR = getFormationSlotPose(arenaId, 'red', 'rearRight');
 
-      expect(rFL.yawRad).toBeCloseTo(Math.PI, 6);
-      expect(rFL.position.x).toBeLessThan(rRL.position.x);
-      expect(rFR.position.x).toBeLessThan(rRR.position.x);
-      expect(rFL.position.y).toBeLessThan(rFR.position.y);
-      expect(rRL.position.y).toBeLessThan(rRR.position.y);
+      expect(rFL.yawRad).toBe(0);
+      expect(rFL.position.x).toBeGreaterThan(rRL.position.x);
+      expect(rFR.position.x).toBeGreaterThan(rRR.position.x);
+      expect(rFL.position.y).toBeGreaterThan(rFR.position.y);
+      expect(rRL.position.y).toBeGreaterThan(rRR.position.y);
 
-      // Blue stands on -X facing +X (yaw = 0): exact 180-deg rotational symmetry (-x, -y)
+      // Blue stands on the right facing -X (yaw = PI): exact 180-deg rotational symmetry around arena center
+      const cx = arenaId === 'rmuc2027_7v7' ? 14 : 0;
+      const cy = arenaId === 'rmuc2027_7v7' ? 7.5 : 0;
       const bFL = getFormationSlotPose(arenaId, 'blue', 'frontLeft');
       const bFR = getFormationSlotPose(arenaId, 'blue', 'frontRight');
       const bRL = getFormationSlotPose(arenaId, 'blue', 'rearLeft');
       const bRR = getFormationSlotPose(arenaId, 'blue', 'rearRight');
 
-      expect(bFL.yawRad).toBe(0);
-      expect(bFL.position.x).toBeCloseTo(-rFL.position.x, 6);
-      expect(bFL.position.y).toBeCloseTo(-rFL.position.y, 6);
-      expect(bFL.position.x).toBeGreaterThan(bRL.position.x);
-      expect(bFR.position.x).toBeGreaterThan(bRR.position.x);
-      expect(bFL.position.y).toBeGreaterThan(bFR.position.y);
-      expect(bRL.position.y).toBeGreaterThan(bRR.position.y);
+      expect(bFL.yawRad).toBeCloseTo(Math.PI, 6);
+      expect(bFL.position.x).toBeCloseTo(2 * cx - rFL.position.x, 6);
+      expect(bFL.position.y).toBeCloseTo(2 * cy - rFL.position.y, 6);
+      expect(bFL.position.x).toBeLessThan(bRL.position.x);
+      expect(bFR.position.x).toBeLessThan(bRR.position.x);
+      expect(bFL.position.y).toBeLessThan(bFR.position.y);
+      expect(bRL.position.y).toBeLessThan(bRR.position.y);
     }
   });
 
-  it('maps 3V3 1x3 slots along the start-zone long edge (Y=∓1.50m) facing the arena short edge (+Y Red / -Y Blue) strictly inside official Start Zone', () => {
+  it('maps 3V3 1x3 slots along the start-zone long edge (Y=5.50/2.50m) facing the arena center (-Y Red / +Y Blue) strictly inside official Start Zone', () => {
     const rLeft = get3v3FormationSlotPose('red', 'left');
     const rCenter = get3v3FormationSlotPose('red', 'center');
     const rRight = get3v3FormationSlotPose('red', 'right');
 
-    // Red faces +Y (yaw = +PI/2): right-handed Z-up Right = forward × up = +X, Left = -X
-    expect(rLeft).toMatchObject({ position: { x: 3.97, y: -1.5, z: 0 }, yawRad: Math.PI / 2 });
-    expect(rCenter).toMatchObject({ position: { x: 4.75, y: -1.5, z: 0 }, yawRad: Math.PI / 2 });
-    expect(rRight).toMatchObject({ position: { x: 5.53, y: -1.5, z: 0 }, yawRad: Math.PI / 2 });
-    expect(rLeft.position.x).toBeLessThan(rCenter.position.x);
-    expect(rCenter.position.x).toBeLessThan(rRight.position.x);
+    // Red faces -Y (yaw = -PI/2): right-handed Z-up Left = +X, Right = -X
+    expect(rLeft).toMatchObject({ position: { x: 2.03, y: 5.5, z: 0 }, yawRad: -Math.PI / 2 });
+    expect(rCenter).toMatchObject({ position: { x: 1.25, y: 5.5, z: 0 }, yawRad: -Math.PI / 2 });
+    expect(rRight).toMatchObject({ position: { x: 0.47, y: 5.5, z: 0 }, yawRad: -Math.PI / 2 });
+    expect(rLeft.position.x).toBeGreaterThan(rCenter.position.x);
+    expect(rCenter.position.x).toBeGreaterThan(rRight.position.x);
 
-    // Safe clearance from highland edge (X=3.50) and east wall (X=5.96) + >=0.78m inter-robot spacing
-    expect(rLeft.position.x - 3.5).toBeGreaterThanOrEqual(0.429);
-    expect(5.96 - rRight.position.x).toBeGreaterThanOrEqual(0.429);
-    expect(rCenter.position.x - rLeft.position.x).toBeCloseTo(0.78, 4);
-    expect(rRight.position.x - rCenter.position.x).toBeCloseTo(0.78, 4);
+    // Safe clearance from highland edge (X=2.50) and west wall (X=0.04) + >=0.78m inter-robot spacing
+    expect(2.5 - rLeft.position.x).toBeGreaterThanOrEqual(0.429);
+    expect(rRight.position.x - 0.04).toBeGreaterThanOrEqual(0.429);
+    expect(rLeft.position.x - rCenter.position.x).toBeCloseTo(0.78, 4);
+    expect(rCenter.position.x - rRight.position.x).toBeCloseTo(0.78, 4);
 
-    // Blue faces -Y (yaw = -PI/2): exact 180-deg rotational symmetry (-x, -y); Right = -X, Left = +X
+    // Blue faces +Y (yaw = +PI/2): exact 180-deg rotational symmetry around (6, 4); Left = -X, Right = +X
     const bLeft = get3v3FormationSlotPose('blue', 'left');
     const bCenter = get3v3FormationSlotPose('blue', 'center');
     const bRight = get3v3FormationSlotPose('blue', 'right');
-    expect(bLeft.yawRad).toBeCloseTo(-Math.PI / 2, 6);
-    expect(bCenter.yawRad).toBeCloseTo(-Math.PI / 2, 6);
-    expect(bRight.yawRad).toBeCloseTo(-Math.PI / 2, 6);
-    expect(bLeft.position.x).toBeCloseTo(-rLeft.position.x, 6);
-    expect(bLeft.position.y).toBeCloseTo(-rLeft.position.y, 6);
-    expect(bLeft.position.x).toBeGreaterThan(bCenter.position.x);
-    expect(bCenter.position.x).toBeGreaterThan(bRight.position.x);
+    expect(bLeft.yawRad).toBeCloseTo(Math.PI / 2, 6);
+    expect(bCenter.yawRad).toBeCloseTo(Math.PI / 2, 6);
+    expect(bRight.yawRad).toBeCloseTo(Math.PI / 2, 6);
+    expect(bLeft.position.x).toBeCloseTo(12 - rLeft.position.x, 6);
+    expect(bLeft.position.y).toBeCloseTo(8 - rLeft.position.y, 6);
+    expect(bLeft.position.x).toBeLessThan(bCenter.position.x);
+    expect(bCenter.position.x).toBeLessThan(bRight.position.x);
 
     // Default robot assignments: 左=7号哨兵, 中=3号步兵, 右=1号重装 (Blue: 107/103/101)
     const defaults = createDefaultMatchFormations();
@@ -241,8 +243,8 @@ describe('StartingFormation — Official 7V7 2x2, 3V3 1x3 Row, 1V1 Empty & LAB G
 
     const red1v1 = get1v1SpawnPose('red');
     const blue1v1 = get1v1SpawnPose('blue');
-    expect(red1v1).toEqual({ position: { x: 1.55, y: -1.55, z: 0 }, yawRad: Math.PI });
-    expect(blue1v1).toEqual({ position: { x: -1.55, y: 1.55, z: 0 }, yawRad: 0 });
+    expect(red1v1).toEqual({ position: { x: 0.95, y: 4.05, z: 0 }, yawRad: 0 });
+    expect(blue1v1).toEqual({ position: { x: 4.05, y: 0.95, z: 0 }, yawRad: Math.PI });
 
     const ref1v1 = new RefereeEngine2027('rmul2027_1v1');
     ref1v1.updateField(
@@ -343,7 +345,7 @@ describe('Default Offline Presence, Force Login, Reset & Formation Spawn in WebL
     const renderedIds = session.getLatestRenderFrame().robots.map((r) => r.robotId);
     expect(renderedIds).toEqual([3]);
 
-    // Verify Red 3 landed at its exact default frontRight formation slot (10.34, +0.52)
+    // Verify Red 3 landed at its exact default frontRight formation slot (3.66, 6.98)
     const expectedPose = resolveRobotFormationPose(
       'rmuc2027_7v7',
       3,
@@ -353,7 +355,7 @@ describe('Default Offline Presence, Force Login, Reset & Formation Spawn in WebL
     expect(renderR3.position.x).toBeCloseTo(expectedPose.position.x, 3);
     expect(renderR3.position.y).toBeCloseTo(expectedPose.position.y, 3);
     expect(expectedPose.slot).toBe('frontRight');
-    expect(expectedPose.position).toEqual({ x: 10.34, y: 0.52, z: 0 });
+    expect(expectedPose.position).toEqual({ x: 3.66, y: 6.98, z: 0 });
 
     session.dispose();
   });
@@ -444,7 +446,7 @@ describe('Default Offline Presence, Force Login, Reset & Formation Spawn in WebL
     // Move Red 3 far away from its formation slot
     const fb = session.getPhysicsBridge().getFallbackWorld();
     const curR3 = fb.getRobotState(3)!;
-    fb.setRobotPoseDirect(3, vec3(0, 0, curR3.position.z), curR3.orientation, undefined, vec3(2, 1, 0));
+    fb.setRobotPoseDirect(3, vec3(14, 7.5, curR3.position.z), curR3.orientation, undefined, vec3(2, 1, 0));
 
     expect(session.getLatestRenderFrame().robots.map((r) => r.robotId)).toEqual([3, 104]);
 
@@ -504,9 +506,9 @@ describe('Default Offline Presence, Force Login, Reset & Formation Spawn in WebL
     session.applyRefereeCommand('set_max_hp', 7, 777);
 
     const fb = session.getPhysicsBridge().getFallbackWorld();
-    fb.setRobotPoseDirect(3, vec3(1.0, 2.0, fb.getRobotState(3)!.position.z), fb.getRobotState(3)!.orientation, undefined, vec3(3, -1, 0), vec3(0, 0, 4));
+    fb.setRobotPoseDirect(3, vec3(13.0, 5.5, fb.getRobotState(3)!.position.z), fb.getRobotState(3)!.orientation, undefined, vec3(3, -1, 0), vec3(0, 0, 4));
     fb.setGimbalAngles(3, 0.7, 0.25);
-    fb.setRobotPoseDirect(103, vec3(-1.0, -2.0, fb.getRobotState(103)!.position.z), fb.getRobotState(103)!.orientation, undefined, vec3(-2, 2, 0), vec3(0, 0, -3));
+    fb.setRobotPoseDirect(103, vec3(15.0, 9.5, fb.getRobotState(103)!.position.z), fb.getRobotState(103)!.orientation, undefined, vec3(-2, 2, 0), vec3(0, 0, -3));
     fb.setGimbalAngles(103, -1.2, -0.2);
 
     expect(session.getLatestRenderFrame().robots.map((r) => r.robotId)).toEqual([3, 7, 101, 103]);
@@ -549,21 +551,21 @@ describe('Default Offline Presence, Force Login, Reset & Formation Spawn in WebL
     const physB103 = session.getPhysicsBridge().getRobotState(103)!;
     expect(physR3.position.x).toBeCloseTo(expectedRed3.position.x, 3);
     expect(physR3.position.y).toBeCloseTo(expectedRed3.position.y, 3);
-    expect(Math.abs(yawFromQuat(physR3.orientation))).toBeCloseTo(Math.PI, 4);
+    expect(yawFromQuat(physR3.orientation)).toBeCloseTo(0, 4);
     expect(physR3.linearVelocity).toEqual({ x: 0, y: 0, z: 0 });
     expect(physR3.angularVelocity).toEqual({ x: 0, y: 0, z: 0 });
     expect(physR3.gimbalPitchRad).toBeCloseTo(0, 4);
 
     expect(physB103.position.x).toBeCloseTo(expectedBlue103.position.x, 3);
     expect(physB103.position.y).toBeCloseTo(expectedBlue103.position.y, 3);
-    expect(yawFromQuat(physB103.orientation)).toBeCloseTo(0, 4);
+    expect(Math.abs(yawFromQuat(physB103.orientation))).toBeCloseTo(Math.PI, 4);
     expect(physB103.linearVelocity).toEqual({ x: 0, y: 0, z: 0 });
     expect(physB103.gimbalPitchRad).toBeCloseTo(0, 4);
 
     session.dispose();
   });
 
-  it('3V3 formation swapping immediately moves Standby robots & reset_match snaps all 3V3 robots to customized slots facing +Y/-Y', async () => {
+  it('3V3 formation swapping immediately moves Standby robots & reset_match snaps all 3V3 robots to customized slots facing -Y/+Y', async () => {
     const session = new WebLocalSession({ enableWasmWorker: false, autoRunLoop: false });
     await session.startArena('rmul2027_3v3', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3);
     session.setRemotePlayerOnline(7, true, 'tunnel_sentry');
@@ -571,44 +573,44 @@ describe('Default Offline Presence, Force Login, Reset & Formation Spawn in WebL
     session.setRemotePlayerOnline(103, true, 'wheel_leg');
     session.setRemotePlayerOnline(107, true, 'tunnel_sentry');
 
-    // Verify default 3V3 placements: Red 7=left(3.97,-1.5), 3=center(4.75,-1.5), 1=right(5.53,-1.5), yaw=+PI/2
-    expect(session.getPhysicsBridge().getRobotState(7)!.position.x).toBeCloseTo(3.97, 3);
-    expect(session.getPhysicsBridge().getRobotState(7)!.position.y).toBeCloseTo(-1.5, 3);
-    expect(yawFromQuat(session.getPhysicsBridge().getRobotState(7)!.orientation)).toBeCloseTo(Math.PI / 2, 4);
-    expect(session.getPhysicsBridge().getRobotState(3)!.position.x).toBeCloseTo(4.75, 3);
-    expect(session.getPhysicsBridge().getRobotState(1)!.position.x).toBeCloseTo(5.53, 3);
+    // Verify default 3V3 placements: Red 7=left(2.03,5.5), 3=center(1.25,5.5), 1=right(0.47,5.5), yaw=-PI/2
+    expect(session.getPhysicsBridge().getRobotState(7)!.position.x).toBeCloseTo(2.03, 3);
+    expect(session.getPhysicsBridge().getRobotState(7)!.position.y).toBeCloseTo(5.5, 3);
+    expect(yawFromQuat(session.getPhysicsBridge().getRobotState(7)!.orientation)).toBeCloseTo(-Math.PI / 2, 4);
+    expect(session.getPhysicsBridge().getRobotState(3)!.position.x).toBeCloseTo(1.25, 3);
+    expect(session.getPhysicsBridge().getRobotState(1)!.position.x).toBeCloseTo(0.47, 3);
 
     // Swap Red 1 into left -> Red 7 automatically moves to right; Standby robots move immediately!
     const nextRed3v3 = session.set3v3FormationSlot('red', 'left', 1);
     expect(nextRed3v3).toEqual({ left: 1, center: 3, right: 7 });
-    expect(session.getPhysicsBridge().getRobotState(1)!.position.x).toBeCloseTo(3.97, 3);
-    expect(session.getPhysicsBridge().getRobotState(7)!.position.x).toBeCloseTo(5.53, 3);
+    expect(session.getPhysicsBridge().getRobotState(1)!.position.x).toBeCloseTo(2.03, 3);
+    expect(session.getPhysicsBridge().getRobotState(7)!.position.x).toBeCloseTo(0.47, 3);
 
     // Swap Blue 103 into left -> Blue 107 moves to center
     const nextBlue3v3 = session.set3v3FormationSlot('blue', 'left', 103);
     expect(nextBlue3v3).toEqual({ left: 103, center: 107, right: 101 });
-    expect(session.getPhysicsBridge().getRobotState(103)!.position.x).toBeCloseTo(-3.97, 3);
-    expect(session.getPhysicsBridge().getRobotState(103)!.position.y).toBeCloseTo(1.5, 3);
-    expect(yawFromQuat(session.getPhysicsBridge().getRobotState(103)!.orientation)).toBeCloseTo(-Math.PI / 2, 4);
+    expect(session.getPhysicsBridge().getRobotState(103)!.position.x).toBeCloseTo(9.97, 3);
+    expect(session.getPhysicsBridge().getRobotState(103)!.position.y).toBeCloseTo(2.5, 3);
+    expect(yawFromQuat(session.getPhysicsBridge().getRobotState(103)!.orientation)).toBeCloseTo(Math.PI / 2, 4);
 
     // Drive all robots to midfield, then call reset_match
     const fb = session.getPhysicsBridge().getFallbackWorld();
     for (const rid of [1, 3, 7, 103, 107]) {
       const s = fb.getRobotState(rid)!;
-      fb.setRobotPoseDirect(rid, vec3(0, 0, s.position.z), s.orientation, undefined, vec3(2, -2, 0));
+      fb.setRobotPoseDirect(rid, vec3(6, 4, s.position.z), s.orientation, undefined, vec3(2, -2, 0));
     }
     session.applyRefereeCommand('reset_match');
 
     // Customized 3V3 formation preserved AND all robots snapped back to exact customized slots & facing
     expect(session.getTeam3v3Formation('red')).toEqual({ left: 1, center: 3, right: 7 });
     expect(session.getTeam3v3Formation('blue')).toEqual({ left: 103, center: 107, right: 101 });
-    expect(session.getPhysicsBridge().getRobotState(1)!.position.x).toBeCloseTo(3.97, 3);
-    expect(session.getPhysicsBridge().getRobotState(3)!.position.x).toBeCloseTo(4.75, 3);
-    expect(session.getPhysicsBridge().getRobotState(7)!.position.x).toBeCloseTo(5.53, 3);
-    expect(session.getPhysicsBridge().getRobotState(103)!.position.x).toBeCloseTo(-3.97, 3);
-    expect(session.getPhysicsBridge().getRobotState(107)!.position.x).toBeCloseTo(-4.75, 3);
-    expect(yawFromQuat(session.getPhysicsBridge().getRobotState(3)!.orientation)).toBeCloseTo(Math.PI / 2, 4);
-    expect(yawFromQuat(session.getPhysicsBridge().getRobotState(103)!.orientation)).toBeCloseTo(-Math.PI / 2, 4);
+    expect(session.getPhysicsBridge().getRobotState(1)!.position.x).toBeCloseTo(2.03, 3);
+    expect(session.getPhysicsBridge().getRobotState(3)!.position.x).toBeCloseTo(1.25, 3);
+    expect(session.getPhysicsBridge().getRobotState(7)!.position.x).toBeCloseTo(0.47, 3);
+    expect(session.getPhysicsBridge().getRobotState(103)!.position.x).toBeCloseTo(9.97, 3);
+    expect(session.getPhysicsBridge().getRobotState(107)!.position.x).toBeCloseTo(10.75, 3);
+    expect(yawFromQuat(session.getPhysicsBridge().getRobotState(3)!.orientation)).toBeCloseTo(-Math.PI / 2, 4);
+    expect(yawFromQuat(session.getPhysicsBridge().getRobotState(103)!.orientation)).toBeCloseTo(Math.PI / 2, 4);
 
     session.dispose();
   });
@@ -631,7 +633,7 @@ describe('Default Offline Presence, Force Login, Reset & Formation Spawn in WebL
     const expectedRearRight = getFormationSlotPose('rmuc2027_7v7', 'red', 'rearRight');
     const fb = session.getPhysicsBridge().getFallbackWorld();
 
-    fb.setRobotPoseDirect(3, vec3(-2, 1, 0.25), fb.getRobotState(3)!.orientation);
+    fb.setRobotPoseDirect(3, vec3(16, 6.5, 0.25), fb.getRobotState(3)!.orientation);
     const postedBeforeTeleport = worker.posted.length;
     session.applyRefereeCommand('teleport_spawn', 3);
     const teleportMsgs = worker.posted.slice(postedBeforeTeleport) as WorkerResetPoseRequest[];
@@ -639,7 +641,7 @@ describe('Default Offline Presence, Force Login, Reset & Formation Spawn in WebL
     expect(teleportMsgs[0].type).toBe('set-pose');
     expect(teleportMsgs[0].position.x).toBeCloseTo(expectedRearRight.position.x, 3);
     expect(teleportMsgs[0].position.y).toBeCloseTo(expectedRearRight.position.y, 3);
-    expect(teleportMsgs[0].yawRad).toBeCloseTo(Math.PI, 6);
+    expect(teleportMsgs[0].yawRad).toBeCloseTo(0, 6);
     expect(fb.getRobotState(3)!.position.x).toBeCloseTo(expectedRearRight.position.x, 3);
     expect(fb.getRobotState(3)!.position.y).toBeCloseTo(expectedRearRight.position.y, 3);
 

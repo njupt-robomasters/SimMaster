@@ -112,17 +112,17 @@ describe('PropAssembly MJCF parser & interactive prop shaders', () => {
 
     const pos = new THREE.Vector3();
 
-    // Red Outpost (group_27): MJCF (3.100, 3.864, 0.351) -> Three.js (3.100, 0.351, -3.864)
+    // Red Outpost (group_27): MJCF (10.900, 3.636, 0.351) -> Three.js (10.900, 0.351, -3.636)
     pos.setFromMatrixPosition(rest[PROP_GROUP_OUTPOST_RED_FOOT]);
-    expect(pos.x).toBeCloseTo(3.10003, 3);
+    expect(pos.x).toBeCloseTo(10.89997, 3);
     expect(pos.y).toBeCloseTo(0.350588, 5);
-    expect(pos.z).toBeCloseTo(-3.864149, 5);
+    expect(pos.z).toBeCloseTo(-3.635851, 5);
 
-    // Blue Outpost (group_28): MJCF (-3.100, -3.864, 0.351) -> Three.js (-3.100, 0.351, +3.864)
+    // Blue Outpost (group_28): MJCF (17.100, 11.364, 0.351) -> Three.js (17.100, 0.351, -11.364)
     pos.setFromMatrixPosition(rest[PROP_GROUP_OUTPOST_BLUE_FOOT]);
-    expect(pos.x).toBeCloseTo(-3.10002, 3);
+    expect(pos.x).toBeCloseTo(17.10002, 3);
     expect(pos.y).toBeCloseTo(0.350588, 5);
-    expect(pos.z).toBeCloseTo(3.864461, 5);
+    expect(pos.z).toBeCloseTo(-11.364461, 5);
 
     // Energy rotor (group_1) sits at rest identity around its pivot (NOT offset into sky)
     pos.setFromMatrixPosition(rest[1]);
@@ -158,9 +158,9 @@ describe('PropAssembly MJCF parser & interactive prop shaders', () => {
     expect(pos.y).toBeCloseTo(0, 4);
     pos.setFromMatrixPosition(rotated[21]);
     expect(pos.y).toBeCloseTo(0, 4);
-    // Red crown slides +0.12m along +Z_three (-Y_mj)
+    // Red crown slides -0.12m along Z_three (+Y_mj)
     pos.setFromMatrixPosition(rotated[PROP_GROUP_CROWN_RED]);
-    expect(pos.z).toBeCloseTo(0.12, 4);
+    expect(pos.z).toBeCloseTo(-0.12, 4);
   });
 
   it('drives all interactive lightRoles accurately without painting outpost dart guide red/blue', () => {

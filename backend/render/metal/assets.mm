@@ -1,4 +1,5 @@
 #include "assets.hpp"
+#include "arena_coordinate_frame.hpp"
 #include "floor_print_geometry.hpp"
 #include <CommonCrypto/CommonDigest.h>
 #include "robot_manifest.hpp"
@@ -404,6 +405,11 @@ void Assets::load(const fs::path &path) {
     const auto dir = path.parent_path();
     root = dir.parent_path().parent_path();
     arenaId = dir.filename().string();
+    const auto frame = sm::coords::getArenaCoordinateFrame(arenaId);
+    arenaCenterX = frame.centerYUp[0];
+    arenaCenterZ = frame.centerYUp[2];
+    arenaHalfW = frame.halfWidthX;
+    arenaHalfD = frame.halfDepthY;
     if (!white) {
         const uint8_t rgba[] = {255, 255, 255, 255};
         white = upload(*this, rgba, 1, 1, MTLPixelFormatRGBA8Unorm_sRGB);

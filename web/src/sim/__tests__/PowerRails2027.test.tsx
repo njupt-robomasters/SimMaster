@@ -25,10 +25,10 @@ const DEFAULT_PERF = {
   engineBackend: 'fallback-kinematic' as const,
 };
 
-const RED_SUPPLY_POS = { x: 12.5, y: 6.0, z: 0 };
+const RED_SUPPLY_POS = { x: 1.5, y: 1.5, z: 0 };
 
 function grantAmmoViaSupply(ref: RefereeEngine2027, robotId: number, amount: number): void {
-  const pos = robotId < 100 ? RED_SUPPLY_POS : { x: -12.5, y: -6.0, z: 0 };
+  const pos = robotId < 100 ? RED_SUPPLY_POS : { x: 26.5, y: 13.5, z: 0 };
   ref.updateField(new Map([[robotId, pos]]));
   expect(ref.buyAmmo(robotId, { atSupplyOrBuffPoint: true, amount })).toBe(true);
 }

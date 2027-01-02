@@ -1,4 +1,4 @@
-import type { AssetFileEntry, AssetManifest } from '@/contracts';
+import { registerArenaFramesFromManifest, type AssetFileEntry, type AssetManifest } from '@/contracts';
 import type { AssetStorage } from './assetDb';
 import { createAbortError, isAbortError, type AssetLoggerSink, type AssetManagerOptions } from './assetLoad';
 import { normalizeAssetPath } from './format';
@@ -105,6 +105,7 @@ export class AssetCatalog {
     signal?.throwIfAborted();
     if (request !== this.manifestRequest) throw createAbortError('Manifest refresh superseded');
     const next = indexManifest(parsed);
+    registerArenaFramesFromManifest(parsed.arenas);
     invalidateUrls(next.filesByPath);
     this.current = parsed;
     this.index = next;

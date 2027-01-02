@@ -7,7 +7,7 @@ afterEach(() => { vi.restoreAllMocks(); });
 
 const heavy = AmmoType.AMMO_42MM;
 const infantry = AmmoType.AMMO_17MM;
-const neutral = { x: -6, y: -3, z: 0 };
+const neutral = { x: 20, y: 10.5, z: 0 };
 
 function clearDefense(session: WebLocalSession) {
   session.applyRefereeCommand('set-max-hp', 3, 600);
@@ -128,7 +128,7 @@ describe('host impact speed, timing and raw damage', () => {
     session.applyRefereeCommand('skip-to-match');
     session.applyRefereeCommand('set-match-time', undefined, 120);
     referee.setShooterTelemetry(101, true);
-    referee.updateField(new Map([[101, { x: -12, y: -5.5, z: 0 }]]));
+    referee.updateField(new Map([[101, { x: 26, y: 13.0, z: 0 }]]));
     expect(referee.buyAmmo(101, { amount: 5 })).toBe(true);
     clearDefense(session);
     const hp = () => referee.getRobotSnapshot(3)!.hp;

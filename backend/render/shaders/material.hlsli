@@ -41,7 +41,7 @@ float3 materialEmission(float3 local, uint boneSlot) {
     uint robotIndex = boneSlot > 0u ? uint(BoneTransforms[boneSlot].meta.x) : 0u;
     float face = .75;
     if (animation.y == 3.) {
-        float3 radial = float3(local.x - (animation.z == 0. ? 11.611 : -11.611), 0., local.z);
+        float3 radial = float3(local.x - (arenaCenter.x + (animation.z == 0. ? -11.611 : 11.611)), 0., local.z - arenaCenter.y);
         face = saturate(dot(safeUnit(radial, float3(1,0,0)), safeUnit(now.eye.xyz-local,float3(0,1,0))));
     }
     return surfaceEmission(emission, animation, local, robotIndex, fwidth(local), face);
@@ -52,7 +52,7 @@ float4 shadowClip(float3 p) {
         return float4((p.x - shCenter.x) / 22.0, (p.z - shCenter.y) / 22.0, (20. - p.y) / 40., 1);
     }
     float2 sh = max(arenaBounds.xy + float2(1.2, 1.2), float2(4., 4.));
-    return float4(p.x/sh.x, p.z/sh.y, (20.-p.y)/40., 1);
+    return float4((p.x - arenaCenter.x)/sh.x, (p.z - arenaCenter.y)/sh.y, (20.-p.y)/40., 1);
 }
 Texture2D BaseMap, NormalMap, MrMap, EmissionMap;
 SamplerState BaseMap_sampler,NormalMap_sampler,MrMap_sampler,EmissionMap_sampler;

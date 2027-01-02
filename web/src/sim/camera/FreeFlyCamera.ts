@@ -1,9 +1,8 @@
-import type { ArenaId, DirectControlInput, RenderCameraPose, Vec3Tuple } from '@/contracts';
+import { getArenaCoordinateFrame, type ArenaId, type DirectControlInput, type RenderCameraPose, type Vec3Tuple } from '@/contracts';
 import {
   addVec3, clamp, crossVec3, directionFromYawPitch, lerpVec3, normalizeVec3,
   scaleVec3, subVec3, vec3, wrapAngleRad,
 } from '../math3d';
-import { getArenaDimensions } from '../referee/RuleSet2027';
 import { horizontalMotion } from './motion';
 
 export const FREE_FLY_MIN_SPEED_MPS = 1;
@@ -47,10 +46,24 @@ export class FreeFlyCamera {
     this.velocity = vec3();
   }
 
-  configureArena(widthX: number, depthY: number): void {
-    this.position = vec3(widthX * 0.42, depthY * 0.68, Math.max(5.2, widthX * 0.24));
+  configureArena(arenaIdOrWidth: ArenaId | number, depthYArg?: number): void {
+    let widthX: number;
+    let depthY: number;
+    let cx = 0;
+    let cy = 0;
+    if (typeof arenaIdOrWidth === 'string') {
+      const frame = getArenaCoordinateFrame(arenaIdOrWidth);
+      widthX = frame.widthX;
+      depthY = frame.depthY;
+      cx = frame.centerZUp.x;
+      cy = frame.centerZUp.y;
+    } else {
+      widthX = arenaIdOrWidth;
+      depthY = depthYArg ?? arenaIdOrWidth;
+    }
+    this.position = vec3(cx - widthX * 0.42, cy - depthY * 0.68, Math.max(5.2, widthX * 0.24));
     this.stop();
-    const toCenter = normalizeVec3(subVec3(vec3(0, 0, 0.55), this.position));
+    const toCenter = normalizeVec3(subVec3(vec3(cx, cy, 0.55), this.position));
     this.yaw = Math.atan2(toCenter.y, toCenter.x);
     this.pitch = clamp(Math.asin(clamp(toCenter.z, -0.99, 0.99)), -1.52, 1.52);
   }
@@ -89,12 +102,13 @@ export class FreeFlyCamera {
       ? lerpVec3(this.velocity, target, 1 - Math.exp(-VELOCITY_DAMPING_RATE * dt))
       : target;
 
-    const { widthX, depthY } = getArenaDimensions(arenaId);
+    const frame = getArenaCoordinateFrame(arenaId);
+    const { widthX, depthY, centerZUp } = frame;
     // Include the upper stands and the space behind the end screens even on the smallest court.
     const limitX = arenaId === 'lab_flat' ? 120 : Math.max(46, widthX * 1.35);
     const limitY = arenaId === 'lab_flat' ? 120 : Math.max(38, depthY * 1.65);
-    this.integrate('x', dt, target.x, -limitX, limitX);
-    this.integrate('y', dt, target.y, -limitY, limitY);
+    this.integrate('x', dt, target.x, centerZUp.x - limitX, centerZUp.x + limitX);
+    this.integrate('y', dt, target.y, centerZUp.y - limitY, centerZUp.y + limitY);
     this.integrate('z', dt, target.z, 0.35, 30);
     return this.pose(fovDeg);
   }

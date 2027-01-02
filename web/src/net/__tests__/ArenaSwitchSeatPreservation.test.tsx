@@ -183,9 +183,9 @@ describe('Solo Arena Switch — Seat Preservation & Fallback', () => {
       expect(session.isSpectatorMode()).toBe(false);
       expect(session.getLocalRobotId()).toBe(3);
       const pose3v3 = session.getPhysicsBridge().getRobotState(3)!;
-      expect(pose3v3.position.x).toBeCloseTo(4.75, 2);
-      expect(pose3v3.position.y).toBeCloseTo(-1.5, 2);
-      expect(yawFromQuat(pose3v3.orientation)).toBeCloseTo(Math.PI * 0.5, 2);
+      expect(pose3v3.position.x).toBeCloseTo(1.25, 2);
+      expect(pose3v3.position.y).toBeCloseTo(5.5, 2);
+      expect(yawFromQuat(pose3v3.orientation)).toBeCloseTo(-Math.PI * 0.5, 2);
 
       // 3V3 -> 1V1
       await clickArenaTab('1V1');
@@ -196,9 +196,9 @@ describe('Solo Arena Switch — Seat Preservation & Fallback', () => {
       expect(session.isSpectatorMode()).toBe(false);
       expect(session.getLocalRobotId()).toBe(3);
       const pose1v1 = session.getPhysicsBridge().getRobotState(3)!;
-      expect(pose1v1.position.x).toBeCloseTo(1.55, 2);
-      expect(pose1v1.position.y).toBeCloseTo(-1.55, 2);
-      expect(Math.abs(yawFromQuat(pose1v1.orientation))).toBeCloseTo(Math.PI, 2);
+      expect(pose1v1.position.x).toBeCloseTo(0.95, 2);
+      expect(pose1v1.position.y).toBeCloseTo(4.05, 2);
+      expect(Math.abs(yawFromQuat(pose1v1.orientation))).toBeCloseTo(0, 2);
 
       // 1V1 -> lab_flat
       await clickArenaTab(flatLabel);
@@ -212,8 +212,8 @@ describe('Solo Arena Switch — Seat Preservation & Fallback', () => {
       const poseLab = session.getPhysicsBridge().getRobotState(3)!;
       expect(poseLab.position.x).toBeCloseTo(expectedLabSpawn.position.x, 2);
       expect(poseLab.position.y).toBeCloseTo(expectedLabSpawn.position.y, 2);
-      expect(poseLab.position.x).toBeCloseTo(2.0, 2);
-      expect(poseLab.position.y).toBeCloseTo(0.9, 2);
+      expect(poseLab.position.x).toBeCloseTo(-2.0, 2);
+      expect(poseLab.position.y).toBeCloseTo(-0.9, 2);
     } finally {
       unmountPanel();
       session.dispose();
@@ -237,7 +237,7 @@ describe('Solo Arena Switch — Seat Preservation & Fallback', () => {
 
       mountElement(<HudRoomPanel inline defaultExpanded defaultTab="settings" session={session} multiplayer={mp} />);
 
-      // 7V7 -> 3V3: Red 1 exists in 3V3 -> preserved at right slot (5.53, -1.5)!
+      // 7V7 -> 3V3: Red 1 exists in 3V3 -> preserved at right slot (0.47, 5.5)!
       await clickArenaTab('3V3');
       expect(useAppStore.getState().selectedTeam).toBe('red');
       expect(useAppStore.getState().selectedRobotId).toBe(1);
@@ -245,8 +245,8 @@ describe('Solo Arena Switch — Seat Preservation & Fallback', () => {
       expect(session.isSpectatorMode()).toBe(false);
       expect(session.getLocalRobotId()).toBe(1);
       const pose3v3 = session.getPhysicsBridge().getRobotState(1)!;
-      expect(pose3v3.position.x).toBeCloseTo(5.53, 2);
-      expect(pose3v3.position.y).toBeCloseTo(-1.5, 2);
+      expect(pose3v3.position.x).toBeCloseTo(0.47, 2);
+      expect(pose3v3.position.y).toBeCloseTo(5.5, 2);
 
       // 3V3 -> 1V1: Red 1 does NOT exist in 1V1 -> cleanly falls back to spectator!
       await clickArenaTab('1V1');
@@ -430,7 +430,7 @@ describe('Multiplayer Arena Switch — Host + Guests Seat Preservation & Sentry 
         expect(snap.members.find((m) => m.uid === guest3Id.publicPlayerId)).toMatchObject({ role: 1, robotId: 0 });
       }
 
-      // Host store & live session kept Red 3 at 3V3 official center spawn (4.75, -1.5) AND spawned Guest1 Blue 3 at (-4.75, +1.5)!
+      // Host store & live session kept Red 3 at 3V3 official center spawn (1.25, 5.5) AND spawned Guest1 Blue 3 at (10.75, 2.5)!
       expect(useAppStore.getState().arenaId).toBe('rmul2027_3v3');
       expect(useAppStore.getState().selectedTeam).toBe('red');
       expect(useAppStore.getState().selectedRobotId).toBe(3);
@@ -439,21 +439,21 @@ describe('Multiplayer Arena Switch — Host + Guests Seat Preservation & Sentry 
       expect(hostSession.isSpectatorMode()).toBe(false);
       expect(hostSession.getLocalRobotId()).toBe(3);
       const hostRed3Pose = hostSession.getPhysicsBridge().getRobotState(3)!;
-      expect(hostRed3Pose.position.x).toBeCloseTo(4.75, 2);
-      expect(hostRed3Pose.position.y).toBeCloseTo(-1.5, 2);
+      expect(hostRed3Pose.position.x).toBeCloseTo(1.25, 2);
+      expect(hostRed3Pose.position.y).toBeCloseTo(5.5, 2);
       const hostRemoteBlue3Pose = hostSession.getPhysicsBridge().getRobotState(103)!;
-      expect(hostRemoteBlue3Pose.position.x).toBeCloseTo(-4.75, 2);
-      expect(hostRemoteBlue3Pose.position.y).toBeCloseTo(1.5, 2);
+      expect(hostRemoteBlue3Pose.position.x).toBeCloseTo(10.75, 2);
+      expect(hostRemoteBlue3Pose.position.y).toBeCloseTo(2.5, 2);
 
-      // Guest1 kept Blue 3 (camera mode 2 preserved) at 3V3 Blue official center spawn (-4.75, 1.5)!
+      // Guest1 kept Blue 3 (camera mode 2 preserved) at 3V3 Blue official center spawn (10.75, 2.5)!
       expect(guest1State.robotId).toBe(103);
       expect(guest1State.camMode).toBe(2);
       expect(guest1Session.getArenaId()).toBe('rmul2027_3v3');
       expect(guest1Session.isSpectatorMode()).toBe(false);
       expect(guest1Session.getLocalRobotId()).toBe(103);
       const guest1Pose = guest1Session.getPhysicsBridge().getRobotState(103)!;
-      expect(guest1Pose.position.x).toBeCloseTo(-4.75, 2);
-      expect(guest1Pose.position.y).toBeCloseTo(1.5, 2);
+      expect(guest1Pose.position.x).toBeCloseTo(10.75, 2);
+      expect(guest1Pose.position.y).toBeCloseTo(2.5, 2);
 
       // Guest2 cleanly reverted to Spectator!
       expect(guest2State.robotId).toBe(0);
@@ -467,17 +467,17 @@ describe('Multiplayer Arena Switch — Host + Guests Seat Preservation & Sentry 
       await settleAsync();
       expect(useAppStore.getState().selectedRobotId).toBe(3);
       expect(hostSession.getLocalRobotId()).toBe(3);
-      expect(hostSession.getPhysicsBridge().getRobotState(3)!.position.x).toBeCloseTo(1.55, 2);
+      expect(hostSession.getPhysicsBridge().getRobotState(3)!.position.x).toBeCloseTo(0.95, 2);
       expect(guest1Session.getLocalRobotId()).toBe(103);
-      expect(guest1Session.getPhysicsBridge().getRobotState(103)!.position.x).toBeCloseTo(-1.55, 2);
+      expect(guest1Session.getPhysicsBridge().getRobotState(103)!.position.x).toBeCloseTo(4.05, 2);
 
       expect(hostMgr.updateArena('lab_flat', undefined, getDefaultLobbyRulesForMode('lab_flat', true))).toBe(true);
       await settleAsync();
       expect(useAppStore.getState().selectedRobotId).toBe(3);
       expect(hostSession.getLocalRobotId()).toBe(3);
-      expect(hostSession.getPhysicsBridge().getRobotState(3)!.position.x).toBeCloseTo(2.0, 2);
+      expect(hostSession.getPhysicsBridge().getRobotState(3)!.position.x).toBeCloseTo(-2.0, 2);
       expect(guest1Session.getLocalRobotId()).toBe(103);
-      expect(guest1Session.getPhysicsBridge().getRobotState(103)!.position.x).toBeCloseTo(-2.0, 2);
+      expect(guest1Session.getPhysicsBridge().getRobotState(103)!.position.x).toBeCloseTo(2.0, 2);
     } finally {
       hostBridge.stop();
       guest1Bridge.stop();

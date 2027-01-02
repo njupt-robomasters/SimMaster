@@ -1,12 +1,13 @@
 import * as THREE from 'three';
 import { assetManager } from '@/assets';
 import { DEFAULT_VENUE_ID, venueForArena } from '@/contracts/ISimulationSession';
-import type {
-  ArenaDecodeProgress,
-  CameraImagingPreset,
-  RenderProjectileState,
-  RenderPropState,
-  RenderQualityConfig,
+import {
+  getArenaCoordinateFrame,
+  type ArenaDecodeProgress,
+  type CameraImagingPreset,
+  type RenderProjectileState,
+  type RenderPropState,
+  type RenderQualityConfig,
 } from '@/contracts';
 import { ArenaEnvironmentAndLighting, type PmremGeneratorLike } from './ArenaEnvironmentAndLighting';
 import { createEnergyRunePatterns, type EnergyRunePatterns } from './ArenaPropMaterials';
@@ -14,7 +15,7 @@ import type { AssetModelLoader } from './AssetModelLoader';
 import { installColumnOptics } from './props/towerOptics';
 import { ProjectileTrailRenderer } from './ProjectileTrailRenderer';
 import { ArenaAssets, type ArenaAssetSource, type AssetManifestLite } from './scene/ArenaAssets';
-import { ArenaContents, computeFieldHalfExtents } from './scene/ArenaContents';
+import { ArenaContents, computeFieldHalfExtents, type ArenaFieldBounds } from './scene/ArenaContents';
 import { ArenaSurfaces } from './scene/ArenaSurfaces';
 import { disposeOwnedTexture } from './scene/FloorPrints';
 import { LabFloor } from './scene/LabFloor';
@@ -33,7 +34,7 @@ export {
 } from './scene/FloorPrintGeometry';
 export { FLOOR_PRINT_BITMAP_OPTIONS } from './scene/FloorPrints';
 
-const DEFAULT_FIELD_BOUNDS = { halfW: 14, halfD: 7.5 };
+const DEFAULT_FIELD_BOUNDS: ArenaFieldBounds = { halfW: 14, halfD: 7.5, centerX: 14, centerZ: -7.5 };
 
 /** Coordinates scene switches, environment binding and per-frame animation. */
 export class ArenaSceneManager {
@@ -111,6 +112,10 @@ export class ArenaSceneManager {
     return this.activeArenaId;
   }
 
+  getArenaCenterXZ(): { x: number; z: number } {
+    return { x: this.bounds.centerX, z: this.bounds.centerZ };
+  }
+
   wasLastVenueReused(): boolean {
     return this.lastVenueReused;
   }
@@ -151,10 +156,12 @@ export class ArenaSceneManager {
       this.activeArenaId === 'lab_flat',
       this.bounds.halfW,
       this.bounds.halfD,
+      this.bounds.centerX,
+      this.bounds.centerZ,
     );
   }
 
-  private updateShadowFrustum(centerX = 0, centerZ = 0): void {
+  private updateShadowFrustum(centerX = this.bounds.centerX, centerZ = this.bounds.centerZ): void {
     this.envAndLighting.updateShadowFrustum(
       this.activeArenaId === 'lab_flat',
       this.bounds.halfW,
@@ -178,8 +185,15 @@ export class ArenaSceneManager {
     this.loadedVenueId = '';
   }
 
+  private updateVenuePlacement(): void {
+    this.venueGroup.position.set(this.bounds.centerX, 0, this.bounds.centerZ);
+    this.venueGroup.updateMatrix();
+    this.venueGroup.updateMatrixWorld(true);
+  }
+
   private mountVenue(venueId: string, template: THREE.Object3D): void {
     this.venueGroup.add(this.venueSurfaces.clone(template, 'venue'));
+    this.updateVenuePlacement();
     this.loadedVenueId = venueId;
     this.venueGeneration += 1;
   }
@@ -203,6 +217,7 @@ export class ArenaSceneManager {
   private activate(contents: ArenaContents): void {
     this.current = contents;
     this.bounds = contents.bounds;
+    this.updateVenuePlacement();
   }
 
   private detachCurrent(): void {
@@ -303,7 +318,7 @@ export class ArenaSceneManager {
 
     const surfaces = new ArenaSurfaces(this.maxAnisotropy, this.disposals, this.isWebGpu);
     if (lab) {
-      this.activate(new ArenaContents(arenaId, '', surfaces, { halfW: 16, halfD: 16 }));
+      this.activate(new ArenaContents(arenaId, '', surfaces, { halfW: 16, halfD: 16, centerX: 0, centerZ: 0 }));
       this.envAndLighting.configureLightingMode(true);
       await this.buildLabFloor(surfaces, isCurrent);
       if (!isCurrent()) return;
@@ -331,7 +346,18 @@ export class ArenaSceneManager {
       ? surfaces.clone(fieldGltf.scene, 'field', this.envAndLighting.planarReflectionsEnabled)
       : null;
     if (fieldClone) this.arenaGroup.add(fieldClone);
-    const bounds = fieldClone ? computeFieldHalfExtents(fieldClone) ?? DEFAULT_FIELD_BOUNDS : this.bounds;
+    const frame = getArenaCoordinateFrame(arenaId);
+    const measured = fieldClone ? computeFieldHalfExtents(fieldClone) : null;
+    const bounds: ArenaFieldBounds = measured
+      ? {
+          halfW: measured.halfW,
+          halfD: measured.halfD,
+          centerX: frame.arenaId === arenaId ? frame.centerYUp.x : measured.centerX,
+          centerZ: frame.arenaId === arenaId ? frame.centerYUp.z : measured.centerZ,
+        }
+      : frame.arenaId === arenaId
+        ? { halfW: frame.halfWidthX, halfD: frame.halfDepthY, centerX: frame.centerYUp.x, centerZ: frame.centerYUp.z }
+        : this.bounds;
     const contents = new ArenaContents(arenaId, arenaDir, surfaces, bounds);
     this.activate(contents);
     if (!fieldClone) {

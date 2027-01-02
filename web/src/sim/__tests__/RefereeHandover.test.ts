@@ -14,14 +14,14 @@ function project(referee: RefereeEngine2027, path: 'Ch1' | 'Ch3') {
     JSON.parse(JSON.stringify(tick)) as typeof tick;
 }
 
-const supply = new Map([[7, { x: 12, y: 5.5, z: 0 }]]);
+const supply = new Map([[7, { x: 2, y: 2.0, z: 0 }]]);
 
 describe.each(['Ch1', 'Ch3'] as const)('%s referee handover', (path) => {
   it('keeps physical departure, active grace and the visible countdown distinct across handover', () => {
     const host = new RefereeEngine2027('rmuc2027_7v7');
     host.skipToStage(MATCH_STAGE.InProgress);
-    host.updateField(new Map([[3, { x: 11, y: 0, z: 0.24 }]]));
-    host.updateField(new Map([[3, { x: 5.23, y: 0, z: 0.24 }]]));
+    host.updateField(new Map([[3, { x: 3, y: 7.5, z: 0.24 }]]));
+    host.updateField(new Map([[3, { x: 8.77, y: 7.5, z: 0.24 }]]));
     host.advance(0.05);
     const wire = project(host, path);
     expect(wire.robotBuffs?.find(b => b.robotId === 3 &&

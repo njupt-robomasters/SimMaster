@@ -178,24 +178,28 @@ int main(int argc, char **argv) try {
     check(render::hiddenVenueLayers(0,7.49f,0,0) == 0 &&
           render::hiddenVenueLayers(0,7.5f,0,0) == render::venueLayer("Venue_Overhead_Scoreboard"),
           "Wrong ceiling clearance");
-    check((render::hiddenVenueLayers(18,9,-17,0) & 0xffu) ==
+    // Stadium is rotated 180 deg around Y and mounted at arenaCenterXZ.
+    check((render::hiddenVenueLayers(-18,9,17,0) & 0xffu) ==
           (render::venueLayer("Venue_Bowl_7") | render::venueLayer("Venue_Bowl_6")), "Wrong near stands hidden");
-    const auto endView = render::hiddenVenueLayers(35,9,0,-1);
+    const auto endView = render::hiddenVenueLayers(-35,9,0,1);
     check((endView & render::venueLayer("Venue_Sideline_0")) &&
           !(endView & render::venueLayer("Venue_Sideline_4")), "Wrong booth hidden");
-    const auto sideView = render::hiddenVenueLayers(0,9,-35,0);
+    const auto sideView = render::hiddenVenueLayers(0,9,35,0);
     check((sideView & render::venueLayer("Venue_Sideline_6")) &&
           !(sideView & render::venueLayer("Venue_Sideline_2")), "Bridge blocks lens");
+    // Verify arena-center offset mounting (7v7 centered at (14, -7.5)).
+    check((render::hiddenVenueLayers(14.f - 18.f, 9.f, -7.5f + 17.f, 0.f, 0u, 14.f, -7.5f) & 0xffu) ==
+          (render::venueLayer("Venue_Bowl_7") | render::venueLayer("Venue_Bowl_6")), "Wrong 7v7 centered stands hidden");
     for (float side : {-1.f, 1.f}) {
         const auto radar = render::venueLayer(side > 0 ? "Venue_Radar_0" : "Venue_Radar_4");
-        check(radar && render::hiddenVenueLayers(side * 14.41f, 3.5f, 0, -side) == radar,
+        check(radar && render::hiddenVenueLayers(-side * 14.41f, 3.5f, 0, side) == radar,
               "Near radar platform must be independent from the booth");
-        check(!render::hiddenVenueLayers(side * 14.4f, 3.f, 0, -side) &&
-              !render::hiddenVenueLayers(side * 14.5f, 4.3f, 0, -side), "Radar platform hidden above sightline");
-        check(!render::hiddenVenueLayers(side * 15.f, 1.f, 0, -.35f * side) &&
-              !render::hiddenVenueLayers(side * 15.f, 1.f, 0, side), "Radar platform missing in inspection view");
-        check((render::hiddenVenueLayers(side * 18.2f, 23.52f, 0, 0) & radar) &&
-              (render::hiddenVenueLayers(side * 15.6f, 5.36f, -27.f, -.1f * side) & radar),
+        check(!render::hiddenVenueLayers(-side * 14.4f, 3.f, 0, side) &&
+              !render::hiddenVenueLayers(-side * 14.5f, 4.3f, 0, side), "Radar platform hidden above sightline");
+        check(!render::hiddenVenueLayers(-side * 15.f, 1.f, 0, .35f * side) &&
+              !render::hiddenVenueLayers(-side * 15.f, 1.f, 0, -side), "Radar platform missing in inspection view");
+        check((render::hiddenVenueLayers(-side * 18.2f, 23.52f, 0, 0) & radar) &&
+              (render::hiddenVenueLayers(-side * 15.6f, 5.36f, 27.f, .1f * side) & radar),
               "Panned top-down or distant camera blocked by radar platform");
     }
     change["venueId"] = "../outside";

@@ -94,7 +94,7 @@ float4 shadeSurface(Vertex v,GBuffer surface) {
     bool court=surface.emissive.w==2. && N.y>.96 && renderClockSec.z>.5;
     float coat=surface.emissive.w==2. ? 0. : max(0.,surface.emissive.w);
     float3 keyDir=float3(0,1,0);
-    float key=(arenaBounds.z < -0.5) ? 1.0 : (1-smoothstep(0,5,length(max(abs(v.p.xz)-arenaBounds.xy,0))));
+    float key=(arenaBounds.z < -0.5) ? 1.0 : (1-smoothstep(0,5,length(max(abs(v.p.xz-arenaCenter.xy)-arenaBounds.xy,0))));
     float shadow=1, ao=1;
     float3 envSpec=env(R,probeLod(rough));
     float3 spec=envSpec, indirect=0, rawOrDenoisedSpec=spec;
@@ -300,11 +300,12 @@ float4 shadeSurface(Vertex v,GBuffer surface) {
     }
     if (integratedGpu) {
         // Approximate the broad bank by a diffuse fill, retaining the specular key and rim lights.
-        float3 fill=normalize(float3(-v.p.x*.32,8.83-v.p.y,-v.p.z*.52));
-        float flux=1.38-.52*saturate(dot(v.p.xz*v.p.xz,float2(.0045,.010)));
+        float2 rel=v.p.xz-arenaCenter.xy;
+        float3 fill=normalize(float3(-rel.x*.32,8.83-v.p.y,-rel.y*.52));
+        float flux=1.38-.52*saturate(dot(rel*rel,float2(.0045,.010)));
         c+=base*(1-metal)*.3056*flux*saturate(dot(N,fill))*lerp(lerp(.16,.36,ao),1.,shadow);
     } else {
-        float2 lampOrigin = (arenaBounds.z < -0.5) ? floor(now.eye.xz / 6.0) * 6.0 : float2(0.0, 0.0);
+        float2 lampOrigin = (arenaBounds.z < -0.5) ? floor(now.eye.xz / 6.0) * 6.0 : arenaCenter.xy;
         float lampShadowFloor=lerp(.16,.36,ao);
         [unroll] for(int x=-2;x<=2;x++) [unroll] for(int j=-1;j<=1;j++) {
             float3 delta=float3(lampOrigin.x+6*x,8.83,lampOrigin.y+6*j)-v.p;
@@ -314,12 +315,12 @@ float4 shadeSurface(Vertex v,GBuffer surface) {
     }
     c+=coat*direct(N,V,keyDir,.04,0,.18,shadow*1.2);
     if (arenaBounds.z > 0.5) {
-        uint side=v.p.x<0 ? 1u : 0u;
+        uint side=v.p.x<arenaCenter.x ? 0u : 1u;
         float4 tower=towerState[side];
-        c+=columnSpill(v.p,N,base,side,tower.x,tower.z);
+        c+=columnSpill(v.p,N,base,side,tower.x,tower.z,arenaCenter.xy);
         float chamberDoor=deviceLights[side].w;
         if (chamberDoor > 1e-4) {
-            float3 chamber=abs(float3(abs(v.p.x)-13.08,v.p.y-.719,abs(v.p.z)-6.71));
+            float3 chamber=abs(float3(abs(v.p.x-arenaCenter.x)-13.08,v.p.y-.719,abs(v.p.z-arenaCenter.y)-6.71));
             float lampWeight=saturate(1.-max(max(chamber.x*1.55,chamber.y*1.45),chamber.z*3.3));
             c+=base*float3(2.8,2.67,2.5)*lampWeight*chamberDoor;
         }

@@ -30,7 +30,7 @@ describe.each(['Ch1', 'Ch3'] as const)('%s terrain handover', path => {
     const host = start();
     const side = id === 3 ? 1 : -1;
     const visit = (ref: RefereeEngine2027) => {
-      read(ref, side * 12.55, side * -4.62, id);
+      read(ref, 14 - side * 12.55, 7.5 + side * 4.62, id);
       const robot = ref.getRobotInternal(id)!;
       expect(robot.experience).toBe(300);
       expect(robot.buffs.map(b => b.source)).toEqual(['terrain.SniperPoint']);
@@ -46,23 +46,23 @@ describe.each(['Ch1', 'Ch3'] as const)('%s terrain handover', path => {
 
   it.each([0, 0.0001])('preserves the road window across pause at 3s + %fs', extra => {
     const host = start();
-    read(host, 5.78, 5.04);
+    read(host, 8.22, 2.46);
     host.advance(0.7);
     host.pause();
     const deputy = transfer(host);
     deputy.advance(9);
     deputy.resume();
-    read(deputy, 5.78, 5.04); // Still on the first card, without restarting its timer.
+    read(deputy, 8.22, 2.46); // Still on the first card, without restarting its timer.
     deputy.advance(2.3 + extra);
-    read(deputy, 5.78, 5.9);
+    read(deputy, 8.22, 1.6);
     expect(deputy.getRobotInternal(3)!.experience).toBe(extra ? 0 : 300);
     expect(effect(deputy, 'terrain.RoadCrossing')?.remainingSeconds).toBe(extra ? undefined : 5);
   });
 
   it('rebases road cooldown without re-awarding first-crossing XP', () => {
     const cross = (ref: RefereeEngine2027) => {
-      read(ref, 5.78, 5.04);
-      read(ref, 5.78, 5.9);
+      read(ref, 8.22, 2.46);
+      read(ref, 8.22, 1.6);
     };
     const host = start();
     cross(host);
@@ -81,10 +81,10 @@ describe.each(['Ch1', 'Ch3'] as const)('%s terrain handover', path => {
 
   it('preserves independent grace deadlines and local purchase rights across a paused handover', () => {
     const host = start();
-    read(host, 12, 6);
-    read(host, 9.2, 0);
+    read(host, 2, 1.5);
+    read(host, 4.8, 7.5);
     host.advance(0.85);
-    read(host, 0, 0);
+    read(host, 14, 7.5);
     host.advance(0.34);
     host.pause();
     const deputy = transfer(host);
@@ -107,8 +107,8 @@ describe.each(['Ch1', 'Ch3'] as const)('%s terrain handover', path => {
 
   it('keeps the defender queue in arrival order and transfers the unspent team reserve once', () => {
     const host = start();
-    const fort = { x: 7.45, y: 0, z: 0.16 };
-    const positions = new Map([[103, { x: 3.1, y: 3.86, z: 0.35 }], [4, fort]]);
+    const fort = { x: 6.55, y: 7.5, z: 0.16 };
+    const positions = new Map([[103, { x: 10.9, y: 3.64, z: 0.35 }], [4, fort]]);
     host.updateField(positions);
     positions.set(7, fort);
     host.updateField(positions);
@@ -138,8 +138,8 @@ describe.each(['Ch1', 'Ch3'] as const)('%s terrain handover', path => {
     const host = start();
     host.advance(180);
     host.updateField(new Map([
-      [3, { x: -7.45, y: 0, z: 0.16 }],
-      [4, { x: -3.1, y: -3.86, z: 0.35 }],
+      [3, { x: 21.45, y: 7.5, z: 0.16 }],
+      [4, { x: 17.1, y: 11.36, z: 0.35 }],
     ]));
     host.advance(7);
     host.updateField(new Map());
@@ -158,9 +158,9 @@ describe.each(['Ch1', 'Ch3'] as const)('%s terrain handover', path => {
 
   it('counts a neutral 3v3 zone to the grace deadline, then keeps its partial progress', () => {
     const host = start('rmul2027_3v3');
-    read(host, 0, 0);
+    read(host, 6, 4);
     host.advance(0.73);
-    read(host, 0, 3);
+    read(host, 6, 1);
     host.advance(0.46);
     const deputy = transfer(host);
     deputy.advance(4.28);
@@ -172,8 +172,8 @@ describe.each(['Ch1', 'Ch3'] as const)('%s terrain handover', path => {
 
   it.each(['road', 'tunnel'])('ignores the 120s cooling duration with %s first', first => {
     const road = (ref: RefereeEngine2027) => {
-      read(ref, 5.78, 5.04);
-      read(ref, 5.78, 5.9);
+      read(ref, 8.22, 2.46);
+      read(ref, 8.22, 1.6);
     };
     const tunnel = (ref: RefereeEngine2027) => {
       const gate = SEVEN_TUNNEL_GATES[0];
@@ -189,31 +189,33 @@ describe.each(['Ch1', 'Ch3'] as const)('%s terrain handover', path => {
 
   it('uses the original 30s highland reward even when only 1s remains', () => {
     const host = start();
-    read(host, 5.23, 0);
-    read(host, 3.2, 0);
+    read(host, 8.77, 7.5);
+    read(host, 10.8, 7.5);
     host.advance(29);
     const deputy = transfer(host);
-    read(deputy, 5.78, 5.04);
-    read(deputy, 5.78, 5.9);
+    read(deputy, 8.22, 2.46);
+    read(deputy, 8.22, 1.6);
     expect(effect(deputy, 'terrain.DoubleCrossing')).toMatchObject({ value: 0.5, remainingSeconds: 30 });
   });
 
   it.each([0, 0.0001])('keeps the separate 5s high-ground window + %fs', extra => {
     const host = start();
-    read(host, 5.23, 0);
+    read(host, 8.77, 7.5);
     host.advance(4.5);
     const deputy = transfer(host);
     deputy.advance(0.5 + extra);
-    read(deputy, 3.2, 0);
+    read(deputy, 10.8, 7.5);
     expect(Boolean(effect(deputy, 'terrain.HighGroundCrossing'))).toBe(!extra);
     expect(deputy.getRobotInternal(3)!.experience).toBe(extra ? 0 : 300);
   });
 
   const tunnels = SEVEN_TUNNEL_GATES.flatMap(gate => [1, -1].map(side => ({ gate, side })));
   it.each(tunnels)('shares XP both ways on tunnel $gate.route, half $side', ({ gate, side }) => {
-    const card = (ref: RefereeEngine2027, index: number) => read(ref,
-      side * (gate.centerX + index * 0.59 * gate.axisX),
-      side * (gate.centerY + index * 0.59 * gate.axisY), 3, 0);
+    const card = (ref: RefereeEngine2027, index: number) => {
+      const rx = gate.centerX + index * 0.59 * gate.axisX;
+      const ry = gate.centerY + index * 0.59 * gate.axisY;
+      read(ref, side === 1 ? rx : 28 - rx, side === 1 ? ry : 15 - ry, 3, 0);
+    };
     const host = start();
     card(host, -1);
     card(host, 0);
@@ -232,9 +234,9 @@ describe.each(['Ch1', 'Ch3'] as const)('%s terrain handover', path => {
   it('restores 3v3 two-card passage and expires its cooling multiplier once', () => {
     const host = start('rmul2027_3v3');
     const initial = host.getRobotSnapshot(3)!.coolingRate;
-    read(host, 4.75, -3);
+    read(host, 1.25, 7);
     const deputy = transfer(host);
-    read(deputy, 1.91, -3.48);
+    read(deputy, 4.09, 7.48);
     expect(effect(deputy, 'terrain.TunnelPassage')).toMatchObject({ value: 1.5, remainingSeconds: 60 });
     transfer(deputy, host);
     expect(host.getRobotInternal(3)!.experience).toBe(0);

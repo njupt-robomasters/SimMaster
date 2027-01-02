@@ -71,8 +71,8 @@ describe('Camera motion across discontinuities', () => {
     expect(view.target.x).toBe(0);
     expect(view.target.y).toBe(0);
     expect(distanceVec3(view.position, view.target)).toBeCloseTo(broadcast.zoomM);
-    expect(top.target.x).toBeCloseTo(50 * map.zoomM * 0.0018);
-    expect(top.target.y).toBeCloseTo(-10 * map.zoomM * 0.0018);
+    expect(top.target.x).toBeCloseTo(-50 * map.zoomM * 0.0018);
+    expect(top.target.y).toBeCloseTo(10 * map.zoomM * 0.0018);
     expect(top.position.z).toBeCloseTo(map.zoomM);
   });
 });

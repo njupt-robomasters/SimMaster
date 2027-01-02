@@ -13,6 +13,7 @@ cbuffer Frame {
     float4 renderClockSec; // x = rebased clock sec, y = imaging preset, z = reflectCourt, w = reserved
     float4 rayCount, rayMix, colorGrade, cameraFx, deviceLights[2], bladeState[2];
     float4 arenaBounds;      // halfW, halfD, hasProps, floorBaseY
+    float4 arenaCenter;      // centerX, centerZ, 0, 0
     float4 dynamicLightMeta; // x = activeDynamicRobotLights, y = rayInstanceMask, zw = reserved
     float4 dynamicLightPos[448]; // world xyz, emitting area (7 * 64)
     float4 dynamicLightDir[448]; // outward xyz, robot index * 7 + local channel
@@ -169,7 +170,7 @@ float3 coreLight(uint team, uint role, uint slot) {
 }
 float rotorLight(uint team, float arm, float3 p, float3 localFp = 0.) {
     float4 state=energyState[team];
-    float2 delta=float2((p.x-p.z)*.70710678,p.y-2.597);
+    float2 delta=float2(((p.z-arenaCenter.y)-(p.x-arenaCenter.x))*.70710678,p.y-2.597);
     uint armIndex=min(uint(arm),5u);
     uint bit=1u<<armIndex;
     uint stage=state.x==5 ? 4 : state.x==2 || state.x==3 ? 3 :
@@ -255,7 +256,7 @@ float3 propEmission(float4 source, float4 binding, float3 p, float3 localFp = 0.
     float4 tower=towerState[team];
     bool useAA = any(localFp > 0.);
     if(role==14) {
-        float2 offset=float2((p.x-p.z)*.70710678,p.y-2.597)-.698*float2(sin(binding.w*1.256637),cos(binding.w*1.256637));
+        float2 offset=float2(((p.z-arenaCenter.y)-(p.x-arenaCenter.x))*.70710678,p.y-2.597)-.698*float2(sin(binding.w*1.256637),cos(binding.w*1.256637));
         float dist=length(offset);
         float mask = 1.;
         if(useAA) {
@@ -280,7 +281,7 @@ float3 propEmission(float4 source, float4 binding, float3 p, float3 localFp = 0.
     if (role == 23) return tower.y > 0. ? armorRadiance(uint(propClock[team+1] + .5)) : 0.;
     bool post=role==4 || role==6 || role==16;
     uint owner=post ? uint(propClock[team+1] + .5) : team;
-    return towerRadiance(role, owner, p, post ? tower.y : tower.x, tower.z, face, localFp.y);
+    return towerRadiance(role, owner, p, post ? tower.y : tower.x, tower.z, face, localFp.y, arenaCenter.xy);
 }
 
 float3 surfaceEmission(float4 source, float4 binding, float3 local, uint robotIndex, float3 localFp = 0., float face = .75) {

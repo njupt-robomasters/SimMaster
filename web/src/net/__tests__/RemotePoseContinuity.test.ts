@@ -129,7 +129,7 @@ describe('Remote pose continuity', () => {
     adapter.ingestClientFrame(adapter.encodeLocalClientFrame(frame(2, 2, 0)), 1300);
     expect(adapter.sampleRobot(3, 1300)!.position).toEqual(blocked.position);
     expect(adapter.sampleRobot(3, 1420)!.position.x).toBeCloseTo(2, 5);
-    expect(slideRemotePrediction('rmul2027_1v1', null, 0.25, vec3(2, 0), vec3(3, 1)).x).toBeCloseTo(2.21, 4);
+    expect(slideRemotePrediction('rmul2027_1v1', null, 0.25, vec3(4.5, 2.5), vec3(5.5, 3.5)).x).toBeCloseTo(4.71, 4);
     expect(slideRemotePrediction('lab_flat', null, 0.25, vec3(32, 0), vec3(33, 1)).x).toBe(33);
   });
 

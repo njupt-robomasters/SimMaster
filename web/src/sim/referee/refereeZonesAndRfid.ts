@@ -128,9 +128,8 @@ export function updateFieldState(
   for (const r of state.robots.values()) {
     const pos = r.isOnline ? positions.get(r.id) : undefined;
     const isRed = r.team === 'red';
-    const sign = isRed ? 1 : -1;
     const reading = pos
-      ? readFieldCards2027(state.rules.arenaId, pos.x * sign, pos.y * sign, isRed, pos.z)
+      ? readFieldCards2027(state.rules.arenaId, pos.x, pos.y, isRed, pos.z)
       : null;
     r.rfidMask = reading?.mask ?? 0n;
     observeZones(r, state.fieldClockSeconds, getActiveZoneMask(state, r));

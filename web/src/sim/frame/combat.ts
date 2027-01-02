@@ -1,4 +1,4 @@
-import type { ArenaId, MatchRobotSnapshot, MatchSnapshot, RenderCameraPose } from '@/contracts';
+import { getArenaCoordinateFrame, type ArenaId, type MatchRobotSnapshot, type MatchSnapshot, type RenderCameraPose } from '@/contracts';
 import { ARMOR_HIT_AREA } from '@/contracts/Armor';
 import type { ArenaPropController } from '../ArenaPropController';
 import {
@@ -17,7 +17,7 @@ import { sampleArenaFloorZ } from '../physics/KinematicFallbackWorld';
 import type { RefereeEngine2027 } from '../referee/RefereeEngine2027';
 import type { RuneSideState } from '../referee/refereeInternalTypes';
 import { runeSecondWindow } from '../referee/refereePowerRune';
-import { getArenaDimensions, HERO_42MM_RAW_DAMAGE, INFANTRY_17MM_RAW_DAMAGE, RuneStage } from '../referee/RuleSet2027';
+import { HERO_42MM_RAW_DAMAGE, INFANTRY_17MM_RAW_DAMAGE, RuneStage } from '../referee/RuleSet2027';
 import type { RobotManifestRegistry } from '../RobotManifestRegistry';
 import type { PhysicsRobotState, RobotManifest, RobotParameters } from '../types';
 
@@ -176,11 +176,15 @@ export function buildAutoAimUpdateParams(
 }
 
 export function computeBallisticsWorldBounds(arenaId: ArenaId) {
-  const dims = getArenaDimensions(arenaId);
+  const frame = getArenaCoordinateFrame(arenaId);
   return {
     arenaId,
-    halfWidthX: arenaId === 'lab_flat' ? 200 : dims.widthX * 0.5,
-    halfDepthY: arenaId === 'lab_flat' ? 200 : dims.depthY * 0.5,
+    halfWidthX: frame.infinite ? 200 : frame.halfWidthX,
+    halfDepthY: frame.infinite ? 200 : frame.halfDepthY,
+    minX: frame.infinite ? -200 : frame.bounds.minX,
+    maxX: frame.infinite ? 200 : frame.bounds.maxX,
+    minY: frame.infinite ? -200 : frame.bounds.minY,
+    maxY: frame.infinite ? 200 : frame.bounds.maxY,
     floorZAt: (x: number, y: number) => sampleArenaFloorZ(arenaId, x, y),
     collider: getRegisteredArenaBallisticsCollider(arenaId),
   };

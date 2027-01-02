@@ -4,6 +4,7 @@ import {
   get3v3FormationSlotPose,
   getFormationSlotPose,
   resolveRobotFormationPose,
+  worldOffsetFromArenaCenter,
   type ArenaId,
   type Vec3Tuple,
 } from '@/contracts';
@@ -19,25 +20,27 @@ export interface RobotSpawnPose {
 const DEFAULT_FALLBACK_FORMATIONS = createDefaultMatchFormations();
 
 /**
- * Pure data-driven default spawn poses in MuJoCo right-handed Z-up meters derived from
+ * Pure data-driven default spawn poses in World Z-up meters derived from
  * `StartingFormation` as the single source of truth:
- * - `rmuc2027_7v7`: Red 2x2 around Base (`10.34, ±0.52` / `11.92, ±1.31`, yaw `PI`) / Blue `(-x, -y)` yaw `0`
- * - `rmul2027_3v3`: Red 1x3 row along long edge (`3.97/4.75/5.53, -1.50`, yaw `+PI/2`) / Blue `(-x, -y)` yaw `-PI/2`
- * - `rmul2027_1v1`: Red `(1.55, -1.55)` yaw `PI` / Blue `(-1.55, +1.55)` yaw `0`
- * - `lab_flat`:     Red 2x2 (`2.0/3.4, ±0.9`, yaw `PI`) / Blue `(-x, -y)` yaw `0`
+ * - `rmuc2027_7v7`: Red 2x2 around Red Base (`3.66, 7.5±0.52` / `2.08, 7.5±1.31`, yaw `0`) / Blue rotated 180° around `(14, 7.5)` yaw `PI`
+ * - `rmul2027_3v3`: Red 1x3 row (`2.03/1.25/0.47, 5.5`, yaw `-PI/2`) / Blue rotated 180° around `(6, 4)` yaw `+PI/2`
+ * - `rmul2027_1v1`: Red `(0.95, 4.05)` yaw `0` / Blue `(4.05, 0.95)` yaw `PI`
+ * - `lab_flat`:     Red 2x2 (`-2.0/-3.4, ±0.9`, yaw `0`) / Blue (`+2.0/+3.4, ∓0.9`, yaw `PI`)
  */
 export function getDefaultSpawnPose(arenaId: ArenaId, robotId: number): RobotSpawnPose {
   const team = robotId < 100 ? 'red' : 'blue';
   const num = robotId % 100;
-  const sign = team === 'red' ? 1 : -1;
-  const yawRad = team === 'red' ? Math.PI : 0;
+  const yawRad = team === 'red' ? 0 : Math.PI;
 
   if (arenaId === 'rmul2027_1v1') {
     const pose = get1v1SpawnPose(team);
     return { position: vec3(pose.position.x, pose.position.y, 0), yawRad: pose.yawRad };
   }
   if (arenaId === 'rmuc2027_7v7' && num === 6) {
-    return { position: vec3(sign * 12.68, sign * -0.76, 0), yawRad };
+    return {
+      position: team === 'red' ? vec3(1.32, 8.26, 0) : vec3(26.68, 6.74, 0),
+      yawRad,
+    };
   }
   const slotPose = resolveRobotFormationPose(arenaId, robotId, DEFAULT_FALLBACK_FORMATIONS);
   if (slotPose) {
@@ -62,9 +65,10 @@ export function getDefaultSpawnPose(arenaId: ArenaId, robotId: number): RobotSpa
  * and 3V3 raised center zones for smooth kinematic fallback traversal.
  */
 export function sampleArenaFloorZ(arenaId: ArenaId, x: number, y: number): number {
+  const { dx, dy } = worldOffsetFromArenaCenter(x, y, arenaId);
   if (arenaId === 'rmuc2027_7v7') {
-    const ax = Math.abs(x);
-    const ay = Math.abs(y);
+    const ax = Math.abs(dx);
+    const ay = Math.abs(dy);
     if (ax >= 1.38 && ax <= 3.67 && ay <= 2.91) {
       if (ax > 2.6) {
         return clamp(((3.67 - ax) / (3.67 - 2.6)) * 0.35, 0, 0.35);
@@ -77,7 +81,7 @@ export function sampleArenaFloorZ(arenaId: ArenaId, x: number, y: number): numbe
     return 0;
   }
   if (arenaId === 'rmul2027_3v3') {
-    const d = Math.max(Math.abs(x), Math.abs(y));
+    const d = Math.max(Math.abs(dx), Math.abs(dy));
     if (d <= 1.5) return 0.12;
     if (d <= 2.0) return ((2.0 - d) / 0.5) * 0.12;
     return 0;

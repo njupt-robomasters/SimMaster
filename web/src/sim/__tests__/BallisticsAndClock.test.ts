@@ -528,14 +528,14 @@ describe('LocalClockIsolator & WebLocalSession — Slow-Host Local-Only Slowdown
     const initialLocal = fallback.getRobotState(3)!;
     fallback.setRobotPoseDirect(
       103,
-      vec3(0, 0, initialRemote.position.z),
+      vec3(2.5, 1.0, initialRemote.position.z),
       initialRemote.orientation,
       undefined,
       vec3(0, 2.0, 0),
     );
     fallback.setRobotPoseDirect(
       3,
-      vec3(-1.5, 0, initialLocal.position.z),
+      vec3(1.0, 2.5, initialLocal.position.z),
       initialLocal.orientation,
     );
 
@@ -577,12 +577,12 @@ describe('LocalClockIsolator & WebLocalSession — Slow-Host Local-Only Slowdown
     expect(initialPhaseRemaining - snap.phaseRemainingSeconds).toBeCloseTo(1.0, 4);
 
     // Remote robot 103 moved full 2.0 m/s * 1.0 s = 2.0 m at 1.0x real time!
-    expect(afterRemote.position.y).toBeCloseTo(2.0, 2);
+    expect(afterRemote.position.y - 1.0).toBeCloseTo(2.0, 2);
 
     // Local robot 3 was throttled by ~0.3x (moved much less than 3.4 m/s * 1.0s)
     const localTravel = Math.hypot(
-      afterLocal.position.x - -1.5,
-      afterLocal.position.y - 0,
+      afterLocal.position.x - 1.0,
+      afterLocal.position.y - 2.5,
     );
     expect(localTravel).toBeGreaterThan(0.1);
     expect(localTravel).toBeLessThan(1.5);
@@ -820,7 +820,7 @@ describe('LocalClockIsolator & WebLocalSession — Slow-Host Local-Only Slowdown
 
     // 6. Firing in official match with spread across 25.0 m/s limit triggers real overspeed penalty, and reset_match clears all
     session.applyRefereeCommand('add-gold', 1, 500);
-    session.getRefereeEngine().updateField(new Map([[3, { x: 12, y: 5.5, z: 0 }]]));
+    session.getRefereeEngine().updateField(new Map([[3, { x: 2, y: 2.0, z: 0 }]]));
     expect(session.getRefereeEngine().buyAmmo(3, { amount: 100 })).toBe(true);
     session.setRobotParameters({ projectileMuzzleSpeedMps: 25.0, projectileSpeedRangeMps: 2.0, dispersionDistanceM: 0 });
     let hitOverspeed = false;

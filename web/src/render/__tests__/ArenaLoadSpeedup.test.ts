@@ -753,7 +753,7 @@ describe('Task 2 Forensic Bottlenecks: Meshopt Workers, Zero-Scan Bounds + LRU-2
 
     const extents = computeFieldHalfExtents(quantizedParent);
     expect(computeSpy).not.toHaveBeenCalled();
-    expect(extents).toEqual({ halfW: 14, halfD: 7.5 });
+    expect(extents).toEqual({ halfW: 14, halfD: 7.5, centerX: 0, centerZ: 0 });
 
     // Large mesh WITHOUT boundingBox or boundingSphere must NOT trigger a main-thread vertex scan
     const geoMissingMeta = new THREE.BufferGeometry();

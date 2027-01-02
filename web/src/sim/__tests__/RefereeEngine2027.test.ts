@@ -102,7 +102,7 @@ describe('RefereeEngine2027 — Official 2027 Rules', () => {
     expect(r3.ammoRemaining).toBe(-3);
 
     // Move to Red Supply Zone and buy 10 rounds -> debt (-3) deducted => +7 net
-    ref.updateField(new Map([[3, { x: 12, y: 5.5, z: 0 }]]));
+    ref.updateField(new Map([[3, { x: 2, y: 2.0, z: 0 }]]));
     expect(ref.buyAmmo(3, { amount: 10 })).toBe(true);
     r3 = ref.getSnapshot().robots.find((r) => r.robotId === 3)!;
     expect(r3.ammoRemaining).toBe(7);
@@ -202,7 +202,7 @@ describe('RefereeEngine2027 — Official 2027 Rules', () => {
 
     // Verify 1000-round RMUC team quota
     ref.executeRefereeCommand('add-gold', 1, 5000);
-    ref.updateField(new Map([[3, { x: 12, y: 5.5, z: 0 }]]));
+    ref.updateField(new Map([[3, { x: 2, y: 2.0, z: 0 }]]));
     expect(ref.buyAmmo(3, { amount: RMUC_AMMO_QUOTA - 100 })).toBe(true);
     // Any additional purchase exceeds 1000 quota
     expect(ref.buyAmmo(3, { amount: 10 })).toBe(false);
@@ -238,7 +238,7 @@ describe('RefereeEngine2027 — Official 2027 Rules', () => {
     ref.applyOutpostDamage('red', 1000, 103);
     expect(ref.isBaseInvulnerable('red')).toBe(false);
     expect(ref.getSnapshot().redOutpostHp).toBe(0);
-    ref.updateField(new Map([[103, { x: 3.1, y: 3.86, z: 0.35 }], [3, { x: 7.45, y: 0, z: 0.16 }]]));
+    ref.updateField(new Map([[103, { x: 10.9, y: 3.64, z: 0.35 }], [3, { x: 6.55, y: 7.5, z: 0.16 }]]));
     ref.advance(5.0);
     expect(ref.getSnapshot().redOutpostHp).toBe(500);
     expect(ref.getOutpostOwner('red')).toBe('blue');
@@ -358,54 +358,54 @@ describe('RefereeEngine2027 — Official 2027 Rules', () => {
   });
 
   it('matches all official 2027 RFID buff zone polygons, bitmasks, and arena playable bounds 1:1 with native SimMaster', () => {
-    // 1. Playable bounds: lab_flat is infinite; bounded arenas match native MujocoArenaPhysicsWorld.cs
+    // 1. Playable bounds: lab_flat is infinite; bounded arenas use Red-bottom-left [0, W] x [0, D]
     expect(getArenaPlayableBounds('lab_flat').isInfinite).toBe(true);
     const b7 = getArenaPlayableBounds('rmuc2027_7v7');
     expect(b7.isInfinite).toBe(false);
-    expect(b7.maxX).toBeCloseTo(13.94, 4);
-    expect(b7.maxY).toBeCloseTo(7.44, 4);
-    expect(getArenaPlayableBounds('rmul2027_3v3').maxX).toBeCloseTo(5.96, 4);
-    expect(getArenaPlayableBounds('rmul2027_1v1').maxX).toBeCloseTo(2.46, 4);
+    expect(b7.minX).toBeCloseTo(0.06, 4);
+    expect(b7.maxX).toBeCloseTo(27.94, 4);
+    expect(b7.minY).toBeCloseTo(0.06, 4);
+    expect(b7.maxY).toBeCloseTo(14.94, 4);
+    expect(getArenaPlayableBounds('rmul2027_3v3').maxX).toBeCloseTo(11.96, 4);
+    expect(getArenaPlayableBounds('rmul2027_1v1').maxX).toBeCloseTo(4.96, 4);
 
-    // 2. 7V7 Red RFID zones (local coords = world coords for Red)
+    // 2. 7V7 Red RFID zones (World Z-up Red-bottom-left [0, 28] x [0, 15])
     const hasBit = (mask: bigint, bit: number) => (mask & (1n << BigInt(bit))) !== 0n;
-    expect(hasBit(readRfidCards2027('rmuc2027_7v7', 9.08, 0.0, true, 0), 47)).toBe(true); // Own Start
-    expect(hasBit(readRfidCards2027('rmuc2027_7v7', 12.0, 5.5, true, 0), 0)).toBe(true); // Own Supply
-    expect(hasBit(readRfidCards2027('rmuc2027_7v7', 11.6, 0.0, true, 0), 2)).toBe(true); // Red Base (bit 2)
-    expect(hasBit(readRfidCards2027('rmuc2027_7v7', 7.3, 0.0, true, 0), 4)).toBe(true); // Red Fortress (bit 4)
-    expect(hasBit(readRfidCards2027('rmuc2027_7v7', 12.55, -4.62, true, 0), 10)).toBe(true); // Own Peak / Sniper
-    expect(hasBit(readRfidCards2027('rmuc2027_7v7', 2.8, 3.8, true, 0), 8)).toBe(true); // Red Outpost (bit 8)
-    const hgMask = readRfidCards2027('rmuc2027_7v7', 3.2, 0.0, true, 0.4);
+    expect(hasBit(readRfidCards2027('rmuc2027_7v7', 4.92, 7.5, true, 0), 47)).toBe(true); // Own Start
+    expect(hasBit(readRfidCards2027('rmuc2027_7v7', 2.0, 2.0, true, 0), 0)).toBe(true); // Own Supply
+    expect(hasBit(readRfidCards2027('rmuc2027_7v7', 2.4, 7.5, true, 0), 2)).toBe(true); // Red Base (bit 2)
+    expect(hasBit(readRfidCards2027('rmuc2027_7v7', 6.7, 7.5, true, 0), 4)).toBe(true); // Red Fortress (bit 4)
+    expect(hasBit(readRfidCards2027('rmuc2027_7v7', 1.45, 12.12, true, 0), 10)).toBe(true); // Own Peak / Sniper
+    expect(hasBit(readRfidCards2027('rmuc2027_7v7', 11.2, 3.7, true, 0), 8)).toBe(true); // Red Outpost (bit 8)
+    const hgMask = readRfidCards2027('rmuc2027_7v7', 10.8, 7.5, true, 0.4);
     expect(hasBit(hgMask, 6) && hasBit(hgMask, 15)).toBe(true); // Central HighGround (bit 6 + terrain bit 15)
-    expect(hasBit(readRfidCards2027('rmuc2027_7v7', 5.23, 0.0, true, 0), 14)).toBe(true); // Own HighlandLow
-    expect(hasBit(readRfidCards2027('rmuc2027_7v7', 5.78, 5.04, true, 0), 18)).toBe(true); // Own RoadLow
-    expect(hasBit(readRfidCards2027('rmuc2027_7v7', 5.78, 5.9, true, 0), 19)).toBe(true); // Own RoadHigh
-    // Tunnels route 3 (4.68645, 5.24178), route 4 (0.02375, 6.93588), route 10 (-0.92625, 5.96098)
-    expect(hasBit(readRfidCards2027('rmuc2027_7v7', 4.68645, 5.24178, true, 0), 23)).toBe(true); // Route 3 middle
-    expect(hasBit(readRfidCards2027('rmuc2027_7v7', 0.02375, 6.93588, true, 0), 26)).toBe(true); // Route 4 middle
-    expect(hasBit(readRfidCards2027('rmuc2027_7v7', -0.92625, 5.96098, true, 0), 29)).toBe(true); // Route 10 middle
+    expect(hasBit(readRfidCards2027('rmuc2027_7v7', 8.77, 7.5, true, 0), 14)).toBe(true); // Own HighlandLow
+    expect(hasBit(readRfidCards2027('rmuc2027_7v7', 8.22, 2.46, true, 0), 18)).toBe(true); // Own RoadLow
+    expect(hasBit(readRfidCards2027('rmuc2027_7v7', 8.22, 1.6, true, 0), 19)).toBe(true); // Own RoadHigh
+    // Tunnels route 3 (9.31355, 2.25822), route 4 (13.97625, 0.56412), route 10 (14.92625, 1.53902)
+    expect(hasBit(readRfidCards2027('rmuc2027_7v7', 9.31355, 2.25822, true, 0), 23)).toBe(true); // Route 3 middle
+    expect(hasBit(readRfidCards2027('rmuc2027_7v7', 13.97625, 0.56412, true, 0), 26)).toBe(true); // Route 4 middle
+    expect(hasBit(readRfidCards2027('rmuc2027_7v7', 14.92625, 1.53902, true, 0), 29)).toBe(true); // Route 10 middle
 
-    // 3. 7V7 Blue symmetric RFID zones (Blue local = -world, team bit = 1)
-    expect(hasBit(readRfidCards2027('rmuc2027_7v7', 12.0, 5.5, false, 0), 0)).toBe(true); // Blue Own Supply
-    expect(hasBit(readRfidCards2027('rmuc2027_7v7', 11.6, 0.0, false, 0), 3)).toBe(true); // Blue Base (bit 3)
-    expect(hasBit(readRfidCards2027('rmuc2027_7v7', 7.3, 0.0, false, 0), 5)).toBe(true); // Blue Fortress (bit 5)
-    expect(hasBit(readRfidCards2027('rmuc2027_7v7', 2.8, 3.8, false, 0), 9)).toBe(true); // Blue Outpost (bit 9)
+    // 3. 7V7 Blue symmetric RFID zones (World Z-up coords directly, team bit = 1)
+    expect(hasBit(readRfidCards2027('rmuc2027_7v7', 26.0, 13.0, false, 0), 0)).toBe(true); // Blue Own Supply
+    expect(hasBit(readRfidCards2027('rmuc2027_7v7', 25.6, 7.5, false, 0), 3)).toBe(true); // Blue Base (bit 3)
+    expect(hasBit(readRfidCards2027('rmuc2027_7v7', 21.3, 7.5, false, 0), 5)).toBe(true); // Blue Fortress (bit 5)
+    expect(hasBit(readRfidCards2027('rmuc2027_7v7', 16.8, 11.3, false, 0), 9)).toBe(true); // Blue Outpost (bit 9)
     const split = splitRfidMask((1n << 47n) | 1n);
     expect(split.rfidMask1).toBe(1);
     expect(split.rfidMask2).toBe(1 << (47 - 32));
 
     // 4. 3V3 Center 3x3m (bit 13), Control (bit 11/12), Supply (bit 0) & 1V1 Start (bit 47)
-    expect(hasBit(readRfidCards2027('rmul2027_3v3', 0.0, 0.0, true, 0), 13)).toBe(true);
-    expect(hasBit(readRfidCards2027('rmul2027_3v3', 2.5, -0.8, true, 0), 11)).toBe(true);
-    expect(hasBit(readRfidCards2027('rmul2027_3v3', 4.75, -2.5, true, 0), 0)).toBe(true);
-    expect(hasBit(readRfidCards2027('rmul2027_1v1', 1.55, -1.55, true, 0), 47)).toBe(true);
+    expect(hasBit(readRfidCards2027('rmul2027_3v3', 6.0, 4.0, true, 0), 13)).toBe(true);
+    expect(hasBit(readRfidCards2027('rmul2027_3v3', 3.5, 4.8, true, 0), 11)).toBe(true);
+    expect(hasBit(readRfidCards2027('rmul2027_3v3', 1.25, 6.5, true, 0), 0)).toBe(true);
+    expect(hasBit(readRfidCards2027('rmul2027_1v1', 0.95, 4.05, true, 0), 47)).toBe(true);
   });
 
   it.each([true, false])('uses the STEP keyhole bounds for both own and opposing base cards (red=%s)', isRed => {
-    const baseMask = (x: number, y: number) => {
-      const sign = isRed ? 1 : -1;
-      return readRfidCards2027('rmuc2027_7v7', sign * x, sign * y, isRed, 0.16) & 0xcn;
-    };
+    const baseMask = (legacyX: number, legacyY: number) =>
+      readRfidCards2027('rmuc2027_7v7', 14 - legacyX, 7.5 - legacyY, isRed, 0.16) & 0xcn;
     // Red and blue have different front lengths and bevel slopes in the V1.1 drawing.
     expect(baseMask(8.606, 0)).toBe(0n);
     expect(baseMask(8.608, 0)).toBe(4n);
@@ -424,14 +424,14 @@ describe('RefereeEngine2027 — Official 2027 Rules', () => {
 
     const referee = startRunningMatch('rmuc2027_7v7');
     const id = isRed ? 3 : 103;
-    const x = isRed ? 9.10 : -9.10;
-    referee.updateField(new Map([[id, { x, y: 0, z: 0.16 }]]));
+    const x = isRed ? 4.90 : 23.10;
+    referee.updateField(new Map([[id, { x, y: 7.5, z: 0.16 }]]));
     const robot = referee.getRobotInternal(id)!;
     expect(robot.canBuyHere).toBe(true);
     expect(robot.buffs).toContainEqual(expect.objectContaining({
       sourceCode: RefereeBuffSource.BaseTerritory, value: 0.5, isSustainedActive: true,
     }));
-    referee.updateField(new Map([[id, { x: -x, y: 0, z: 0.16 }]]));
+    referee.updateField(new Map([[id, { x: 28 - x, y: 7.5, z: 0.16 }]]));
     // The reader switches sides immediately, while the old point releases after 2s.
     expect(robot.rfidMask & 0xcn).toBe(isRed ? 8n : 4n);
     referee.advance(1.99);
@@ -450,7 +450,7 @@ describe('RefereeEngine2027 — Official 2027 Rules', () => {
 
     // Move Heavy (#1) into Red Supply Zone and buy 3 rounds of 42mm (step=1, 10 gold/rd, independent 42 mm quota)
     const startGold = ref.getSnapshot().redGold;
-    ref.updateField(new Map([[1, { x: 12, y: 5.5, z: 0 }]]));
+    ref.updateField(new Map([[1, { x: 2, y: 2.0, z: 0 }]]));
     expect(ref.buyAmmo(1, { amount: 3 })).toBe(true);
     expect(ref.getSnapshot().redGold).toBe(startGold - 30);
     expect(ref.getSnapshot().robots.find((r) => r.robotId === 1)!.ammoRemaining).toBe(3);
@@ -485,7 +485,7 @@ describe('RefereeEngine2027 — Official 2027 Rules', () => {
 
     // Outpost rebuild count projection after the attacker actually occupies it.
     ref.applyOutpostDamage('red', 1000, 103);
-    ref.updateField(new Map([[103, { x: 3.1, y: 3.86, z: 0.35 }]]));
+    ref.updateField(new Map([[103, { x: 10.9, y: 3.64, z: 0.35 }]]));
     ref.advance(5.0);
     expect(ref.getSnapshot().redOutpostRebuilds).toBe(1);
 
@@ -505,10 +505,10 @@ describe('RefereeEngine2027 — Official 2027 Rules', () => {
       if (dt > 0) ref3.advance(dt);
     };
 
-    // Red 3 leaps over own tunnel lintel (z=0.40 at x=2.5) from TunnelA (4.0, -3.48) -> TunnelB (1.91, -3.48) in 1s
-    step3(3, 4.0, -3.48, 0.0, 0.5);
-    step3(3, 2.5, -3.48, 0.4, 0.5);
-    step3(3, 1.91, -3.48, 0.0, 0);
+    // Red 3 leaps over own tunnel lintel (z=0.40 at x=3.5) from TunnelA (2.0, 7.48) -> TunnelB (4.09, 7.48) in 1s
+    step3(3, 2.0, 7.48, 0.0, 0.5);
+    step3(3, 3.5, 7.48, 0.4, 0.5);
+    step3(3, 4.09, 7.48, 0.0, 0);
 
     const r3 = ref3.getSnapshot().robots.find((r) => r.robotId === 3)!;
     const coolingBuffs3 = r3.buffs.filter(
@@ -523,27 +523,27 @@ describe('RefereeEngine2027 — Official 2027 Rules', () => {
     expect(defenseLeapBuffs3).toHaveLength(0);
     expect(r3.experience).toBe(0);
 
-    // 3V3 opponent tunnel (-TunnelA -> -TunnelB) MUST NOT trigger any buff
-    step3(1, -4.0, 3.48, 0.0, 0.5);
-    step3(1, -1.91, 3.48, 0.0, 0);
+    // 3V3 opponent tunnel (Blue TunnelA -> Blue TunnelB) MUST NOT trigger any buff
+    step3(1, 10.0, 0.52, 0.0, 0.5);
+    step3(1, 7.91, 0.52, 0.0, 0);
     const r1Opp = ref3.getSnapshot().robots.find((r) => r.robotId === 1)!;
     expect(r1Opp.buffs.filter((b) => b.sourceCode === RefereeBuffSource.TerrainLeap)).toHaveLength(0);
 
     // 3V3 > 3s elapsed MUST NOT trigger
-    step3(7, 4.0, -3.48, 0.0, 3.5);
-    step3(7, 1.91, -3.48, 0.0, 0);
+    step3(7, 2.0, 7.48, 0.0, 3.5);
+    step3(7, 4.09, 7.48, 0.0, 0);
     const r7Slow = ref3.getSnapshot().robots.find((r) => r.robotId === 7)!;
     expect(r7Slow.buffs.filter((b) => b.sourceCode === RefereeBuffSource.TerrainLeap)).toHaveLength(0);
 
-    // 3V3 touching another RFID card (Central Control Zone at 0,0) in between MUST cancel crossing
-    step3(107, -4.0, 3.48, 0.0, 0.4);
-    step3(107, 0.0, 0.0, 0.0, 0.4);
-    step3(107, -1.91, 3.48, 0.0, 0);
+    // 3V3 touching another RFID card (Central Control Zone at 6,4) in between MUST cancel crossing
+    step3(107, 10.0, 0.52, 0.0, 0.4);
+    step3(107, 6.0, 4.0, 0.0, 0.4);
+    step3(107, 7.91, 0.52, 0.0, 0);
     const r107Interrupted = ref3.getSnapshot().robots.find((r) => r.robotId === 107)!;
     expect(r107Interrupted.buffs.filter((b) => b.sourceCode === RefereeBuffSource.TerrainLeap)).toHaveLength(0);
 
     // 2. RMUC 2027 7V7 §5.6.4.5 Table 5-27:
-    //    Route 3 tunnel center=(4.68645, 5.24178), axis=(0, 1): TunnelA y=4.65178, TunnelMiddle y=5.24178, TunnelB y=5.83178.
+    //    Route 3 tunnel center=(9.31355, 2.25822), axis=(0, -1): TunnelA y=2.85, TunnelMiddle y=2.25822, TunnelB y=1.67.
     //    Leaping OVER (z=0.50 skips TunnelMiddle) -> 25% Defense (30s) + 300 XP;
     //    Crawling UNDER (z=0.0 hits TunnelMiddle) -> 1.5x CoolingMultiplier (120s) + 300 XP.
     const ref7 = startRunningMatch('rmuc2027_7v7');
@@ -553,9 +553,9 @@ describe('RefereeEngine2027 — Official 2027 Rules', () => {
     };
 
     // Red 3 leaps OVER route 3 tunnel (z=0.50 > ceiling -> skips TunnelMiddle)
-    step7(3, 4.68645, 4.65, 0.0, 0.5);
-    step7(3, 4.68645, 5.24178, 0.5, 0.5);
-    step7(3, 4.68645, 5.83, 0.0, 0);
+    step7(3, 9.31355, 2.85, 0.0, 0.5);
+    step7(3, 9.31355, 2.25822, 0.5, 0.5);
+    step7(3, 9.31355, 1.67, 0.0, 0);
     const r3Leap7 = ref7.getSnapshot().robots.find((r) => r.robotId === 3)!;
     expect(
       r3Leap7.buffs.some(
@@ -569,9 +569,9 @@ describe('RefereeEngine2027 — Official 2027 Rules', () => {
     expect(r3Leap7.experience).toBe(300);
 
     // Red 4 crawls UNDER route 3 tunnel (z=0.0 hits TunnelMiddle)
-    step7(4, 4.68645, 4.65, 0.0, 0.5);
-    step7(4, 4.68645, 5.24178, 0.0, 0.5);
-    step7(4, 4.68645, 5.83, 0.0, 0);
+    step7(4, 9.31355, 2.85, 0.0, 0.5);
+    step7(4, 9.31355, 2.25822, 0.0, 0.5);
+    step7(4, 9.31355, 1.67, 0.0, 0);
     const r4Crawl7 = ref7.getSnapshot().robots.find((r) => r.robotId === 4)!;
     expect(
       r4Crawl7.buffs.some(

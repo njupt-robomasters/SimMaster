@@ -1,4 +1,5 @@
 #include "props_mjcf.hpp"
+#include "arena_coordinate_frame.hpp"
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -39,8 +40,7 @@ template <size_t N> std::array<float, N> numbers(Text values) {
 }
 
 Point gltf(Text value) {
-    const auto v = numbers<3>(value);
-    return {v[0], v[2], -v[1]};
+    return sm::coords::zUpToYUp(numbers<3>(value));
 }
 
 Pose compose(const Pose &a, const Pose &b) {
@@ -64,9 +64,9 @@ Pose rotate(float w, float x, float y, float z) {
 }
 
 Pose restPose(Text tag) {
-    const auto q = numbers<4>(attr(tag, "quat", "1 0 0 0"));
+    const auto q = sm::coords::quatZUpWxyzToYUpWxyz(numbers<4>(attr(tag, "quat", "1 0 0 0")));
     const auto p = gltf(attr(tag, "pos", "0 0 0"));
-    auto pose = rotate(q[0], q[1], q[3], -q[2]);
+    auto pose = rotate(q[0], q[1], q[2], q[3]);
     for (int r = 0; r < 3; ++r) pose.data[r][3] = p[r];
     return pose;
 }

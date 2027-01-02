@@ -1,4 +1,5 @@
 #define CGLTF_IMPLEMENTATION
+#include "arena_coordinate_frame.hpp"
 #include "gltf_scene.hpp"
 #include "armor.hpp"
 #include "logger.hpp"
@@ -47,7 +48,8 @@ struct Metadata {
 using LightClusters = std::map<std::tuple<int, int, int, unsigned>, ArmorEmitter>;
 
 void collectPropLights(LightClusters &propLightClusters, const Material &material, const std::string &matName,
-                       const Primitive &draw, const std::vector<Vertex> &vertexData, const std::vector<Uint32> &indexData) {
+                       const Primitive &draw, const std::vector<Vertex> &vertexData, const std::vector<Uint32> &indexData,
+                       float arenaCenterX) {
     for (unsigned j = draw.first; j < indexData.size(); j += 3) {
         const auto &a = vertexData[indexData[j]].position;
         const auto &b = vertexData[indexData[j + 1]].position;
@@ -64,10 +66,10 @@ void collectPropLights(LightClusters &propLightClusters, const Material &materia
         auto &light = propLightClusters[key];
         light.animation = material.animation;
         if (material.animation[1] == 1 || (material.animation[1] >= 7 && material.animation[1] <= 10)) {
-            float sign = material.animation[2] == 0 ? 1.f : -1.f;
+            float sign = material.animation[2] == 0 ? -1.f : 1.f;
             light.outward = {sign * .70710678f, 0, sign * .70710678f};
         } else if (matName.rfind("Prop LEDs white R", 0) == 0) {
-            light.outward = {x > 0 ? -1.f : 1.f, 0, 0};
+            light.outward = {x > arenaCenterX ? -1.f : 1.f, 0, 0};
         }
         light.area += area;
         light.position[0] += area * x;
@@ -86,8 +88,8 @@ void uploadLightGrid(ArenaAsset &arena, IRenderDevice *device) {
         for (unsigned x = 0; x < LightGridW; ++x) {
             auto &cell = cells[z * LightGridW + x];
             cell[0] = static_cast<Uint32>(lights.size());
-            const float cx = LightGridOriginX + static_cast<float>(x) + 0.5f;
-            const float cz = LightGridOriginZ + static_cast<float>(z) + 0.5f;
+            const float cx = arena.arenaCenterX + LightGridOriginX + static_cast<float>(x) + 0.5f;
+            const float cz = arena.arenaCenterZ + LightGridOriginZ + static_cast<float>(z) + 0.5f;
             for (const auto &source : arena.propLights) {
                 auto location = source.position;
                 const auto group = unsigned(source.animation[0]);
@@ -180,6 +182,8 @@ void buildLabFloor(ArenaAsset &arena, IRenderDevice *device, bool trace,
 
     arena.arenaHalfW = 16.f;
     arena.arenaHalfD = 16.f;
+    arena.arenaCenterX = 0.f;
+    arena.arenaCenterZ = 0.f;
     arena.floorBaseY = 0.f;
 }
 
@@ -196,7 +200,7 @@ void findCourtPlanes(ArenaAsset &arena, const std::vector<Vertex> &vertexData, c
             const auto &b = vertexData[indexData[i + 1]].position;
             const auto &c = vertexData[indexData[i + 2]].position;
             const float area = std::abs((b[0] - a[0]) * (c[2] - a[2]) - (c[0] - a[0]) * (b[2] - a[2]));
-            const unsigned side = a[2] + b[2] + c[2] > 0.f ? 1 : 0;
+            const unsigned side = a[2] + b[2] + c[2] > 3.f * arena.arenaCenterZ ? 1 : 0;
             if (area <= largest[side]) continue;
             largest[side] = area;
             const auto &n = face.normal;
@@ -399,7 +403,7 @@ ArenaAsset::ArenaAsset(IRenderDevice *device, IDeviceContext *context, const fs:
                         else shadowDraws.push_back(draw);
                     }
                     if (!screen && (matName.rfind("Prop LEDs ", 0) == 0 || matName.rfind("Tech core LED ", 0) == 0))
-                        collectPropLights(propLightClusters, surfaceMaterial, matName, draw, vertexData, indexData);
+                        collectPropLights(propLightClusters, surfaceMaterial, matName, draw, vertexData, indexData, arenaCenterX);
                     if (trace && opaque && castShadowAndRay) {
                         for (unsigned j = draw.first; j < indexData.size(); j += 3)
                             appendRayTriangle(rayMeshes[static_cast<unsigned>(animation)], draw.material,
@@ -423,13 +427,18 @@ ArenaAsset::ArenaAsset(IRenderDevice *device, IDeviceContext *context, const fs:
         }
     }
 
-    if (assembled) {
-        arenaHalfW = 14.f;
-        arenaHalfD = 7.5f;
-        floorBaseY = -0.265f;
-    } else if (arenaId != "lab_flat" && fieldMaxX > fieldMinX && fieldMaxZ > fieldMinZ) {
-        arenaHalfW = std::max(2.5f, std::max(std::abs(fieldMinX), std::abs(fieldMaxX)));
-        arenaHalfD = std::max(2.5f, std::max(std::abs(fieldMinZ), std::abs(fieldMaxZ)));
+    if (sm::coords::isKnownArenaId(arenaId)) {
+        const auto frame = sm::coords::getArenaCoordinateFrame(arenaId);
+        arenaHalfW = frame.halfWidthX;
+        arenaHalfD = frame.halfDepthY;
+        arenaCenterX = frame.centerYUp[0];
+        arenaCenterZ = frame.centerYUp[2];
+        floorBaseY = assembled ? -0.265f : (arenaId == "lab_flat" ? 0.f : (std::isfinite(fieldMinY) ? (fieldMinY - 0.04f) : -0.05f));
+    } else if (fieldMaxX > fieldMinX && fieldMaxZ > fieldMinZ) {
+        arenaHalfW = std::max(2.5f, (fieldMaxX - fieldMinX) * 0.5f);
+        arenaHalfD = std::max(2.5f, (fieldMaxZ - fieldMinZ) * 0.5f);
+        arenaCenterX = (fieldMinX + fieldMaxX) * 0.5f;
+        arenaCenterZ = (fieldMinZ + fieldMaxZ) * 0.5f;
         floorBaseY = std::isfinite(fieldMinY) ? (fieldMinY - 0.04f) : -0.05f;
     }
 

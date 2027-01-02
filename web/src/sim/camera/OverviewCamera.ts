@@ -1,9 +1,8 @@
-import type { ArenaId, ExtendedDirectControlInput, RenderCameraPose } from '@/contracts';
+import { getArenaCoordinateFrame, type ArenaId, type ExtendedDirectControlInput, type RenderCameraPose } from '@/contracts';
 import {
   clamp, crossVec3, DEG_TO_RAD, directionFromYawPitch, normalizeVec3, scaleVec3,
   subVec3, vec3, wrapAngleRad,
 } from '../math3d';
-import { getArenaDimensions } from '../referee/RuleSet2027';
 import { horizontalMotion, smoothZoom } from './motion';
 
 const BROADCAST = {
@@ -21,7 +20,9 @@ const TOP_DOWN = {
 export class OverviewCamera {
   private readonly settings: typeof BROADCAST;
   private readonly target = vec3();
-  private yaw = -Math.PI * 0.5;
+  private centerX = 0;
+  private centerY = 0;
+  private yaw = Math.PI * 0.5;
   private pitch: number;
   private zoom: number;
   private defaultZoom: number;
@@ -36,15 +37,26 @@ export class OverviewCamera {
 
   get zoomM(): number { return this.zoom; }
 
-  configureArena(span: number): void {
+  configureArena(arenaIdOrSpan: ArenaId | number): void {
+    let span: number;
+    if (typeof arenaIdOrSpan === 'string') {
+      const frame = getArenaCoordinateFrame(arenaIdOrSpan);
+      span = Math.max(frame.widthX, frame.depthY);
+      this.centerX = frame.centerZUp.x;
+      this.centerY = frame.centerZUp.y;
+    } else {
+      span = arenaIdOrSpan;
+      this.centerX = 0;
+      this.centerY = 0;
+    }
     this.defaultZoom = this.mode === 3 ? clamp(span * 0.74, 6, 34) : clamp(span * 0.84, 5, 42);
     this.reset();
   }
 
   reset(): void {
-    this.target.x = 0;
-    this.target.y = 0;
-    this.yaw = -Math.PI * 0.5;
+    this.target.x = this.centerX;
+    this.target.y = this.centerY;
+    this.yaw = Math.PI * 0.5;
     this.pitch = this.settings.pitch * DEG_TO_RAD;
     this.zoom = this.defaultZoom;
     this.smoothedZoom = this.zoom;
@@ -63,7 +75,7 @@ export class OverviewCamera {
         s.minPitch * DEG_TO_RAD, s.maxPitch * DEG_TO_RAD);
     }
     const forward = this.horizontalForward();
-    const right = normalizeVec3(crossVec3(forward, vec3(0, 0, 1)), vec3(-1, 0, 0));
+    const right = normalizeVec3(crossVec3(forward, vec3(0, 0, 1)), vec3(1, 0, 0));
     const move = horizontalMotion(forward, right, input);
     this.target.x += move.x * s.panSpeed * dt;
     this.target.y += move.y * s.panSpeed * dt;
@@ -76,14 +88,14 @@ export class OverviewCamera {
       this.target.x += (-right.x * drag.x + forward.x * drag.y) * scale;
       this.target.y += (-right.y * drag.x + forward.y * drag.y) * scale;
     }
-    const { widthX, depthY } = getArenaDimensions(arenaId);
-    this.target.x = clamp(this.target.x, -widthX * s.panLimit, widthX * s.panLimit);
-    this.target.y = clamp(this.target.y, -depthY * s.panLimit, depthY * s.panLimit);
+    const { widthX, depthY, centerZUp } = getArenaCoordinateFrame(arenaId);
+    this.target.x = clamp(this.target.x, centerZUp.x - widthX * s.panLimit, centerZUp.x + widthX * s.panLimit);
+    this.target.y = clamp(this.target.y, centerZUp.y - depthY * s.panLimit, centerZUp.y + depthY * s.panLimit);
     return this.pose(fovDeg);
   }
 
   private horizontalForward() {
-    return normalizeVec3(vec3(Math.cos(this.yaw), Math.sin(this.yaw), 0), vec3(0, -1, 0));
+    return normalizeVec3(vec3(Math.cos(this.yaw), Math.sin(this.yaw), 0), vec3(0, 1, 0));
   }
 
   pose(fovDeg?: number): RenderCameraPose {

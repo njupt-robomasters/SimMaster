@@ -556,7 +556,12 @@ describe('Lossless floor-print asset integrity & legacy marking suppression', ()
     const rimLights = dirLights.filter((l) => !l.castShadow);
     expect(keyLight).toBeDefined();
     expect(rimLights).toHaveLength(2);
-    const horizOffset = Math.hypot(keyLight.position.x, keyLight.position.z);
+    expect(keyLight.target.position.x).toBeCloseTo(14, 2);
+    expect(keyLight.target.position.z).toBeCloseTo(-7.5, 2);
+    const horizOffset = Math.hypot(
+      keyLight.position.x - keyLight.target.position.x,
+      keyLight.position.z - keyLight.target.position.z,
+    );
     const tiltDeg = (Math.atan2(horizOffset, keyLight.position.y) * 180) / Math.PI;
     expect(tiltDeg).toBeLessThan(2.0);
     expect(3.4 * (horizOffset / keyLight.position.y)).toBeLessThan(0.1);

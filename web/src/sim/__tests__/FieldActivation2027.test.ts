@@ -4,12 +4,12 @@ import {
   readRfidCards2027, RefereeBuffKind, RefereeBuffSource, RefereeTerritoryKind,
 } from '../referee/RuleSet2027';
 
-const redPost = { x: 3.1, y: 3.86, z: 0.35 };
-const redHill = { x: 3.2, y: 0, z: 0.35 };
-const redBase = { x: 9.2, y: 0, z: 0.16 };
-const redFortress = { x: 7.45, y: 0, z: 0.16 };
-const redSupply = { x: 12, y: 6, z: 0 };
-const neutral = { x: 0, y: 0, z: 0 };
+const redPost = { x: 10.9, y: 3.64, z: 0.35 };
+const redHill = { x: 10.8, y: 7.5, z: 0.35 };
+const redBase = { x: 4.8, y: 7.5, z: 0.16 };
+const redFortress = { x: 6.55, y: 7.5, z: 0.16 };
+const redSupply = { x: 2, y: 1.5, z: 0 };
+const neutral = { x: 14, y: 7.5, z: 0 };
 
 function start(arena: 'rmuc2027_7v7' | 'rmul2027_3v3' = 'rmuc2027_7v7') {
   const ref = new RefereeEngine2027(arena);
@@ -64,7 +64,7 @@ describe('RMUC V1.1.0 territorial control, Tables 5-21 and 5-22', () => {
     const ref = start();
     ref.updateField(new Map([[103, redHill]]));
     ref.advance(1.37);
-    ref.updateField(new Map([[103, redHill], [3, redHill], [4, { ...redHill, x: -redHill.x }]]));
+    ref.updateField(new Map([[103, redHill], [3, redHill], [4, { ...redHill, x: 28 - redHill.x }]]));
     ref.advance(4);
     for (const id of [3, 4, 103]) expect(hasHillDefense(ref, id)).toBe(true);
     expect(territory(ref)).toMatchObject({ redActive: true, blueActive: true, highGroundHolder: 'none' });
@@ -180,7 +180,7 @@ describe('RMUC V1.1.0 reader and activation lifetimes', () => {
     const ref = start();
     const hill = () => ref.getRobotSnapshot(3)!.buffs.find(b => b.sourceCode === RefereeBuffSource.Highland);
     ref.updateField(new Map([[3, redHill]]));
-    ref.updateField(new Map([[3, { ...redHill, x: -redHill.x }]]));
+    ref.updateField(new Map([[3, { ...redHill, x: 28 - redHill.x }]]));
     ref.advance(0.75);
     expect(hill()?.isSustainedActive).toBe(true);
     ref.updateField(new Map());
@@ -195,10 +195,10 @@ describe('RMUC V1.1.0 reader and activation lifetimes', () => {
   });
 
   it('interrupts a physical crossing on another card but ignores the internal spawn marker', () => {
-    const marker = { x: 8.7, y: 1.8, z: 0.16 };
+    const marker = { x: 5.3, y: 5.7, z: 0.16 };
     expect(readRfidCards2027('rmuc2027_7v7', marker.x, marker.y, true, marker.z)).toBe(1n << 47n);
     const ref = start();
-    const low = { x: 5.23, y: 0, z: 0.2 };
+    const low = { x: 8.77, y: 7.5, z: 0.2 };
     ref.updateField(new Map([[3, low], [4, low], [6, low]]));
     ref.updateField(new Map([[3, marker], [4, redBase], [6, marker]]));
     ref.updateField(new Map([[3, redHill], [4, redHill], [6, redHill]]));
@@ -240,7 +240,7 @@ describe('RMUC V1.1.0 reader and activation lifetimes', () => {
   it('reports only actual first-capture experience to the correct team', () => {
     const ref = start();
     ref.applyCommand('set-level', 4, 5);
-    const peak = { x: 12.55, y: -4.62, z: 0.2 };
+    const peak = { x: 1.45, y: 12.12, z: 0.2 };
     const occupants = new Map([1, 3, 4, 7].map(id => [id, peak] as const));
     ref.drainEvents();
     ref.updateField(occupants);
@@ -256,7 +256,7 @@ describe('RMUC V1.1.0 reader and activation lifetimes', () => {
   it.each([1, -1])('uses the team-local assembly platform and heavy-only activation, sign %i', sign => {
     const ref = start();
     const id = sign === 1 ? 1 : 101;
-    const p = { x: 1.1 * sign, y: -0.6 * sign, z: 0.399 };
+    const p = { x: 14 - 1.1 * sign, y: 7.5 + 0.6 * sign, z: 0.399 };
     ref.updateField(new Map([[id, p], [id + 2, p]]));
     const heavy = ref.getRobotSnapshot(id)!;
     const infantry = ref.getRobotSnapshot(id + 2)!;
@@ -264,7 +264,8 @@ describe('RMUC V1.1.0 reader and activation lifetimes', () => {
     expect(heavy.activeZoneMask! & 2).toBe(2);
     expect(infantry.rfidMask1 & 2).toBe(2);
     expect(infantry.activeZoneMask! & 2).toBe(0);
-    const bit = (x: number, y: number) => readRfidCards2027('rmuc2027_7v7', x, y, sign === 1, 0.399) & 2n;
+    const bit = (x: number, y: number) =>
+      readRfidCards2027('rmuc2027_7v7', 14 - sign * x, 7.5 - sign * y, sign === 1, 0.399) & 2n;
     expect(bit(-1.1, 0.6)).toBe(0n);
     expect(bit(1.91, -0.31)).toBe(2n);
     expect(bit(1.911, -0.31)).toBe(0n);
@@ -306,11 +307,11 @@ describe('RMUC V1.1.0 reader and activation lifetimes', () => {
 });
 
 describe('RMUL V1.1.0 §3.3.4.1', () => {
-  const hill = { x: 2.5, y: -0.8, z: 0 };
+  const hill = { x: 3.5, y: 4.8, z: 0 };
   it('re-reads a supply card immediately on automatic respawn without another pose update', () => {
     const ref = start('rmul2027_3v3');
     ref.applyRobotDamage(103, 3, 1000);
-    ref.updateField(new Map([[3, { x: 4.75, y: -2.5, z: 0 }]]));
+    ref.updateField(new Map([[3, { x: 1.25, y: 6.5, z: 0 }]]));
     expect(ref.getRobotSnapshot(3)!.activeZoneMask).toBe(0);
     ref.advance(5);
     expect(ref.getRobotInternal(3)).toMatchObject({

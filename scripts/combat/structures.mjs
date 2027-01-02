@@ -9,10 +9,10 @@ const pitchLimit = 34 * Math.PI / 180;
 const spin = 0.8 * Math.PI;
 
 export const structures = {
-  base: { origin: [-5, 0, 0.78], opening: 1 },
-  baseClosed: { origin: [-7, -1, 0.78], opening: 0 },
-  outpost: { origin: [5, -7, 0.8], speed: spin },
-  outpostNear: { origin: [0, -5, 0.78], speed: spin },
+  base: { origin: [19, 7.5, 0.78], opening: 1 },
+  baseClosed: { origin: [21, 8.5, 0.78], opening: 0 },
+  outpost: { origin: [9, 14.5, 0.8], speed: spin },
+  outpostNear: { origin: [14, 12.5, 0.78], speed: spin },
 };
 
 // Both calibers may fire on first front contact with the exposed armor.

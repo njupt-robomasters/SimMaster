@@ -83,7 +83,7 @@ describe.each([-1, 1] as const)('RMUC V1.1.0 outpost direction %i', dir => {
     const props = new ArenaPropController();
     ref.advance(7.1);
     ref.applyOutpostDamage('red', 1000, 103);
-    ref.updateField(new Map([[103, { x: 3.1, y: 3.86, z: 0.35 }]]));
+    ref.updateField(new Map([[103, { x: 10.9, y: 3.64, z: 0.35 }]]));
     ref.advance(0.25);
     props.step(arena, 0.25, ref);
     const pose = props.getOutpostKinematicState('red');

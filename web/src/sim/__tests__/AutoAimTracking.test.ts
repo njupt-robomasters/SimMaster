@@ -9,7 +9,7 @@ import {
 } from '../combat/BallisticsEngine';
 import { DEG_TO_RAD, directionFromYawPitch, distanceVec3, normalizeVec3, subVec3, vec3 } from '../math3d';
 
-const origin = vec3(7, -7, 1);
+const origin = vec3(7, 14.5, 1);
 const base = buildBaseTarget('blue', 1, true);
 const outpost = buildOutpostTarget('blue', 0, 1.5, true);
 const rune = (time = 0, litMask = 1) => buildPowerRuneTarget('red', {
@@ -21,7 +21,7 @@ function frame(targets: CombatTarget[]): WebAutoAimUpdateParams {
     active: true,
     dtSec: 1 / 60,
     shooterId: 3,
-    currentYawRad: (3 * Math.PI) / 4,
+    currentYawRad: -Math.PI / 4,
     currentPitchRad: 0.2,
     projectileSpeedMps: 25,
     gimbalPivot: origin,

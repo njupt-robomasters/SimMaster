@@ -1,4 +1,5 @@
 #include "session_common.hpp"
+#include "arena_coordinate_frame.hpp"
 #include "png_writer.hpp"
 #include <cmath>
 #include <stdexcept>
@@ -175,19 +176,21 @@ uint64_t adapterVramBytes(const platform::AdapterInfo &a) {
 
 void applyArenaOverviewCamera(Camera &camera, const std::string &arenaId, float fovDeg) {
     camera.setFovDeg(fovDeg);
+    const auto frame = sm::coords::getArenaCoordinateFrame(arenaId);
+    const float cx = frame.centerYUp[0], cz = frame.centerYUp[2];
     if (arenaId == "rmul2027_3v3") {
-        camera.pos = {9.4f, 5.4f, -8.2f};
-        const float dx = 0.f - camera.pos[0], dz = 0.f - camera.pos[2];
+        camera.pos = {cx - 9.4f, 5.4f, cz + 8.2f};
+        const float dx = cx - camera.pos[0], dz = cz - camera.pos[2];
         camera.yaw = std::atan2(dx, dz);
         camera.pitch = std::atan2(0.35f - camera.pos[1], std::hypot(dx, dz));
     } else if (arenaId == "rmul2027_1v1") {
-        camera.pos = {4.8f, 3.6f, -4.6f};
-        const float dx = 0.f - camera.pos[0], dz = 0.f - camera.pos[2];
+        camera.pos = {cx - 4.8f, 3.6f, cz + 4.6f};
+        const float dx = cx - camera.pos[0], dz = cz - camera.pos[2];
         camera.yaw = std::atan2(dx, dz);
         camera.pitch = std::atan2(0.25f - camera.pos[1], std::hypot(dx, dz));
     } else if (arenaId == "lab_flat") {
-        camera.pos = {7.5f, 4.2f, -7.5f};
-        const float dx = 0.f - camera.pos[0], dz = 0.f - camera.pos[2];
+        camera.pos = {cx - 7.5f, 4.2f, cz + 7.5f};
+        const float dx = cx - camera.pos[0], dz = cz - camera.pos[2];
         camera.yaw = std::atan2(dx, dz);
         camera.pitch = std::atan2(0.30f - camera.pos[1], std::hypot(dx, dz));
     } else {

@@ -97,7 +97,7 @@ it('clips only the near stands and hanging rig for each camera, preserving autho
       expect(screen.material).toMatchObject({ emissive: material.emissive, emissiveIntensity: 1 });
     }
     positionCamera({
-      position: { x: 0, y: 34.93, z: 9.06 }, target: { x: 0, y: 0, z: 0 }, up: { x: 0, y: 0, z: 1 },
+      position: { x: 0, y: -34.93, z: 9.06 }, target: { x: 0, y: 0, z: 0 }, up: { x: 0, y: 0, z: 1 },
       fovDeg: 60, nearM: 0.04, farM: 120,
     }, high);
     low.position.set(0, 1, 0);
@@ -107,10 +107,10 @@ it('clips only the near stands and hanging rig for each camera, preserving autho
     high.position.set(0, 48, 0);
     selectVenueLayers(high);
     expect(visible(high)).toEqual([...sectors, ...sides, 'Venue_Sideline']);
-    high.position.set(24.5, 7.5, 10);
+    high.position.set(-24.5, 7.5, -10);
     selectVenueLayers(high);
     expect(visible(high)).toEqual([...sectors.slice(2), ...sides.slice(1), 'Venue_Sideline']);
-    high.position.set(-20.16, 9.52, 0);
+    high.position.set(20.16, 9.52, 0);
     selectVenueLayers(high);
     expect(visible(high)).toEqual([...sectors, ...sides, 'Venue_Sideline']);
     expect(visible(low)).toEqual(layers);
@@ -155,8 +155,9 @@ it.each([1, -1])('cuts only the near radar platform behind the camera sightline,
     return child;
   });
   assignVenueLayers(venue);
-  const near = side > 0 ? platforms[0] : platforms[1];
-  const far = side > 0 ? platforms[1] : platforms[0];
+  // Rotated stadium.glb places Venue_Radar_0 (Red) at -X and Venue_Radar_4 (Blue) at +X.
+  const near = side < 0 ? platforms[0] : platforms[1];
+  const far = side < 0 ? platforms[1] : platforms[0];
   const broadcast = new THREE.PerspectiveCamera();
   const industrial = new THREE.PerspectiveCamera();
   function nearVisible(x: number, height: number, targetX: number, targetZ = 0, z = 0) {

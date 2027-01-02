@@ -177,7 +177,7 @@ describe('RMUC 2027 Tables 5-23 and 5-24', () => {
     const ref = match(180);
     activateLarge(ref, [10, 10, 10, 10, 10]);
     ref.applyOutpostDamage('blue', 1000, 3);
-    ref.updateField(new Map([[3, { x: -3.1, y: -3.86, z: 0.35 }]]));
+    ref.updateField(new Map([[3, { x: 17.1, y: 11.36, z: 0.35 }]]));
     ref.advance(5);
     expect(ref.getOutpostOwner('blue')).toBe('red');
     expect(ref.getSnapshot().blueOutpostHp).toBe(500);

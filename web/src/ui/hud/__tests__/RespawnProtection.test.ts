@@ -48,7 +48,7 @@ describe('2027 respawn protection', () => {
     expect(ref.getRobotSnapshot(3)?.hp).toBe(revived.hp);
     ref.advance(30);
     expect(ref.applyRobotDamage(103, 3, 20)).toBe(15);
-    ref.updateField(new Map([[3, { x: 12, y: 5.5, z: 0 }]]));
+    ref.updateField(new Map([[3, { x: 2, y: 2.0, z: 0 }]]));
     expect(ref.getRobotSnapshot(3)?.weaknessRemainingSeconds).toBe(0);
   });
 

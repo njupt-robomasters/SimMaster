@@ -68,8 +68,14 @@ inline constexpr unsigned venueLayer(std::string_view node) {
     return 0;
 }
 
-inline constexpr unsigned hiddenVenueLayers(float x, float y, float z, float forwardX, unsigned cameraMode = 0) {
+inline constexpr unsigned hiddenVenueLayers(float camX, float y, float camZ, float camForwardX,
+                                            unsigned cameraMode = 0, float centerX = 0.f, float centerZ = 0.f) {
     if (cameraMode == 5) return 0;
+    // stadium.glb is rotated 180 deg around Y and mounted at (centerX, 0, centerZ);
+    // map the camera into the unrotated venue-local coordinate frame.
+    const float x = -(camX - centerX);
+    const float z = -(camZ - centerZ);
+    const float forwardX = -camForwardX;
     const std::array<float, 8> distance{x, x+z, z, z-x, -x, -x-z, -z, x-z};
     const std::array<float, 4> rim{24.5f, 34.5f, 16.5f, 34.5f};
     unsigned mask = y >= 7.5f ? OverheadLayer : 0;

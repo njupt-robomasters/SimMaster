@@ -5,7 +5,7 @@ import { MujocoDirectEngine } from '../MujocoDirectCore';
 import { loadRealSceneRequest, makeStep } from './physicsFixture';
 
 const grade = Math.tan(Math.PI / 120);
-const deckZ = (y: number) => 0.198956 - grade * Math.abs(y);
+const deckZ = (y: number) => 0.198956 - grade * Math.abs(y - 7.5);
 
 it('keeps the V1.1 fan steps solid and the six 7V7 tunnel soffits at their surveyed elevations', async () => {
   const engine = new MujocoDirectEngine();
@@ -25,9 +25,11 @@ it('keeps the V1.1 fan steps solid and the six 7V7 tunnel soffits at their surve
       ] as const) {
         for (const y of ys) {
           for (let i = 0; i <= 50; i++) {
-            const x = left + (right - left) * i / 50;
-            const z = rayZ(side * x, side * y, 0.4, -1);
-            expect(Math.abs(z - deckZ(y)), 'deck at ' + [side * x, side * y]).toBeLessThan(0.001);
+            const lx = left + (right - left) * i / 50;
+            const wx = 14 - side * lx;
+            const wy = 7.5 - side * y;
+            const z = rayZ(wx, wy, 0.4, -1);
+            expect(Math.abs(z - deckZ(wy)), 'deck at ' + [wx, wy]).toBeLessThan(0.001);
           }
         }
       }
@@ -35,8 +37,10 @@ it('keeps the V1.1 fan steps solid and the six 7V7 tunnel soffits at their surve
         // Route 3 rises through the opening and has its minimum clearance at the uphill lip.
         for (const across of [-0.30, 0, 0.30]) {
           for (const along of [-0.17, 0, 0.17]) {
-            const x = side * (gate.centerX + gate.axisX * along - gate.axisY * across);
-            const y = side * (gate.centerY + gate.axisY * along + gate.axisX * across);
+            const rx = gate.centerX + gate.axisX * along - gate.axisY * across;
+            const ry = gate.centerY + gate.axisY * along + gate.axisX * across;
+            const x = side === 1 ? rx : 28 - rx;
+            const y = side === 1 ? ry : 15 - ry;
             const ceiling = tunnelCeilingZ(gate, y);
             const top = rayZ(x, y, ceiling - 0.1, 1);
             const bottom = rayZ(x, y, ceiling - 0.1, -1);
@@ -67,8 +71,10 @@ it('drives both fan decks and all six 7V7 openings with the shipped sentry and a
         ['highway', -1.07625, 6.93588, 0, 1.8, 2.4, true],
         ['lower', -2.07625, 5.96098, 0, 1.7, 1.8, true],
       ] as const) {
-        const angle = side === 1 ? yaw : yaw + Math.PI;
-        engine.setPose({ type: 'set-pose', position: vec3(side * x, side * y, -0.3), yawRad: angle });
+        const startX = 14 - side * x;
+        const startY = 7.5 - side * y;
+        const angle = side === 1 ? yaw + Math.PI : yaw;
+        engine.setPose({ type: 'set-pose', position: vec3(startX, startY, -0.3), yawRad: angle });
         const command = makeStep(angle, { legStance: 'low', wantFold: folded, dtSec: 0.01, maxSpeedMps: speed });
         for (let i = 0; i < 65; i++) engine.step(command);
         command.moveForward = 1;
@@ -76,7 +82,7 @@ it('drives both fan decks and all six 7V7 openings with the shipped sentry and a
         let unloadedSteps = 0;
         for (let i = 0; i < 180 && travel < distance; i++) {
           const state = engine.step(command)!;
-          const dx = state.position.x - side * x, dy = state.position.y - side * y;
+          const dx = state.position.x - startX, dy = state.position.y - startY;
           travel = dx * Math.cos(angle) + dy * Math.sin(angle);
           expect(state.circuitBreakerTrips).toBe(0);
           if (!folded) {

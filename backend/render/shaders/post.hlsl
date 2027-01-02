@@ -287,7 +287,7 @@ float4 StudioFloorPS(Screen s):SV_Target {
     }
     float t=(arenaBounds.w-now.eye.y)/min(-.0001,ray.y);
     float2 p=now.eye.xz+ray.xz*t;
-    float distanceToEdge=length(max(abs(p)-arenaBounds.xy,0));
+    float distanceToEdge=length(max(abs(p-arenaCenter.xy)-arenaBounds.xy,0));
     float floorMask=smoothstep(0.,.14,-ray.y)*step(0.,t);
     float contact=1.-.52*exp(-distanceToEdge*3.6)-.22*exp(-distanceToEdge*.7);
     float3 c=float3(13.8,14.2,14.8)*lerp(.57,contact,(1.-smoothstep(3.,48.,distanceToEdge))*floorMask);

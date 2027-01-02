@@ -1,6 +1,13 @@
-import type {
-  MatchRobotSnapshot, McuHilPosePayload, McuScopeSample, OscilloscopeSample,
-  RenderFrameState, SimPerformanceStats, Vec3Tuple,
+import {
+  worldPosToReferee0x0203,
+  worldYawRadToRefereeHeadingDeg,
+  type MatchRobotSnapshot,
+  type McuHilPosePayload,
+  type McuScopeSample,
+  type OscilloscopeSample,
+  type RenderFrameState,
+  type SimPerformanceStats,
+  type Vec3Tuple,
 } from '@/contracts';
 import type { RobotManifestRegistry } from '@/sim';
 import type { RobotLocalMetadata, RobotManifest } from '@/sim/types';
@@ -181,29 +188,11 @@ export function collectScopeSamples(sources: ScopeSources): OscilloscopeSample[]
       selfFrame?.gimbalPitchRad ??
       selfPhys?.gimbalPitchRad ??
       0;
-    // Exact native RefereeLink.Downlink.cs 0x0203 / 0x020B coordinate & heading mapping:
-    // glTF XZ = (posMj.x, -posMj.y); refX = width/2 - posMj.x; refY = depth/2 - posMj.y;
-    // angle = (270 - gimbalYawDeg) mod 360.
-    const refArenaWidth =
-      snap.arenaId === 'rmuc2027_7v7'
-        ? 28
-        : snap.arenaId === 'rmul2027_3v3'
-          ? 12
-          : snap.arenaId === 'rmul2027_1v1'
-            ? 5
-            : 32;
-    const refArenaDepth =
-      snap.arenaId === 'rmuc2027_7v7'
-        ? 15
-        : snap.arenaId === 'rmul2027_3v3'
-          ? 8
-          : snap.arenaId === 'rmul2027_1v1'
-            ? 5
-            : 32;
+    // Unified 2027 RoboMaster 0x0203 / 0x020B world coordinates & muzzle heading (0° = North/+Y, CW).
     const toRefPos = (p: Vec3Tuple | undefined) =>
-      p ? { x: refArenaWidth * 0.5 - p.x, y: refArenaDepth * 0.5 - p.y } : { x: 0, y: 0 };
+      p ? worldPosToReferee0x0203(p.x, p.y) : { x: 0, y: 0 };
     const selfRefPos = toRefPos(pos);
-    const headingDeg = ((((270 - (gimbalYawRad * 180) / Math.PI) % 360) + 360) % 360);
+    const headingDeg = worldYawRadToRefereeHeadingDeg(gimbalYawRad);
 
     const chassisPowerW = localEnergy?.powerW ?? selfMatch.chassisPowerWatts;
     const capCapacityJ = localEnergy?.capacityJ ?? 2000;

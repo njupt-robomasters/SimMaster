@@ -21,6 +21,11 @@ MOUNTS = json.loads((REPO_ROOT / "web/src/sim/combat/armorMounts.json").read_tex
 BODY = (0.018, 0.021, 0.026)
 BLACK_PC = (0.003, 0.0035, 0.004)
 UPRIGHT_MM = np.array([[1, 0, 0], [0, 0, -1], [0, 1, 0]], dtype=np.float64)
+# Rigid glTF Y-up transform from legacy center-origin (Red +X) to Red bottom-left ([0,28] x [-15,0]).
+T_GL_7V7 = np.array(
+    [[-1.0, 0.0, 0.0, 14.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, -1.0, -7.5], [0.0, 0.0, 0.0, 1.0]],
+    dtype=np.float64,
+)
 
 
 def led_centers(symbol):
@@ -102,7 +107,8 @@ def add_screen(geometry, face, transform, name, slot, team=0, joint=None):
     mounts = MOUNTS[name] if outpost else MOUNTS[name][tag]
     pos = face.points @ transform[:3, :3].T + transform[:3, 3]
     norms = face.normals @ transform[:3, :3].T
-    uv = screen_uv(pos @ UPRIGHT_MM.T * 1000, mounts[slot])
+    pos_for_uv = pos if outpost else (pos @ T_GL_7V7[:3, :3].T + T_GL_7V7[:3, 3])
+    uv = screen_uv(pos_for_uv @ UPRIGHT_MM.T * 1000, mounts[slot])
     if outpost:
         pos -= joint
     finish = geometry.material(f"Armor screen {tag} {slot}", "robot", BLACK_PC, .88, 0, 6)

@@ -296,10 +296,12 @@ export class ArenaEnvironmentAndLighting {
     isLabFlat: boolean,
     arenaHalfW: number,
     arenaHalfD: number,
+    centerX = 0,
+    centerZ = 0,
   ): void {
     const prevPlanar = this.lastPlanarReflections;
     this.lastPlanarReflections = quality.planarReflections;
-    this.lights.applyQuality(quality, isLabFlat, arenaHalfW, arenaHalfD);
+    this.lights.applyQuality(quality, isLabFlat, arenaHalfW, arenaHalfD, centerX, centerZ);
     this.scene.environmentIntensity = DEFAULT_SCENE_ENV_INTENSITY;
     bindArenaSurfaces(
       this.getMaterialBuckets(), this.getEnvironmentTexture(), this.isWebGpu,

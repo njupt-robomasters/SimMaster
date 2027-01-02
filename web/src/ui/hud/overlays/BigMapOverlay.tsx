@@ -15,7 +15,7 @@ const OFFICIAL_RED = '#E63946';
 const OFFICIAL_BLUE = '#1FA4F5';
 
 export const BIG_MAP_WIDTH = 756;
-export const BIG_MAP_HEIGHT = 392;
+export const BIG_MAP_HEIGHT = 405;
 
 const CHAMFER_CLIP =
   'polygon(14px 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%, 0 14px)';

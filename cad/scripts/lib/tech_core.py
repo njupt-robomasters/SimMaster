@@ -69,7 +69,11 @@ def _axes(bodies, matrix, team, axes):
         axis, _ = axis_for(bodies[ref][rank], radius, matrix, positive)
         if joint == "pitch":
             axis[:3] = (axis[:3] + side * CORE_CLEARANCE).tolist()
-        axes[joint + str(team)] = axis
+        # Rigid transform to Red bottom-left glTF Y-up: (-x + 14, y, -z - 7.5), dir (-dx, dy, -dz).
+        axes[joint + str(team)] = [
+            -axis[0] + 14.0, axis[1], -axis[2] - 7.5,
+            -axis[3], axis[4], -axis[5],
+        ]
     axes["roll" + str(team)] = axes["spin" + str(team)]
 
 
@@ -158,6 +162,7 @@ def export_core(scene, glb_path, digest, axes):
             child = groups.index(group) + 1
             geometry.nodes[parent].setdefault("children", []).append(child)
             parent = child
+    geometry.transform_to_red_bottom_left(28.0, 15.0)
     geometry.save(glb_path, digest)
     return dict(sizeMb=round(glb_path.stat().st_size / 1048576, 2),
                 tris=geometry.triangle_counts["official STEP"]["output"])

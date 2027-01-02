@@ -3,14 +3,14 @@
   <compiler angle="radian" autolimits="true" />
   <option timestep="0.002" gravity="0 0 -9.81" integrator="implicitfast" />
   <worldbody>
-    <geom name="floor" type="box" pos="0 0 -0.10" size="3.0 3.0 0.10" contype="1" conaffinity="2" friction="1.0 0.01 0.002" solref="0.004 1" solimp="0.97 0.995 0.001" />
-    <geom name="wall_pos_x" type="box" pos="2.65 0 1.20" size="0.15 2.80 1.20" contype="1" conaffinity="2" friction="0.4 0.01 0.002" solref="0.004 1" solimp="0.97 0.995 0.001" />
-    <geom name="wall_neg_x" type="box" pos="-2.65 0 1.20" size="0.15 2.80 1.20" contype="1" conaffinity="2" friction="0.4 0.01 0.002" solref="0.004 1" solimp="0.97 0.995 0.001" />
-    <geom name="wall_pos_y" type="box" pos="0 2.65 1.20" size="2.80 0.15 1.20" contype="1" conaffinity="2" friction="0.4 0.01 0.002" solref="0.004 1" solimp="0.97 0.995 0.001" />
-    <geom name="wall_neg_y" type="box" pos="0 -2.65 1.20" size="2.80 0.15 1.20" contype="1" conaffinity="2" friction="0.4 0.01 0.002" solref="0.004 1" solimp="0.97 0.995 0.001" />
-    <geom name="red_corner_mat" type="box" pos="2 -2 -0.00900" size="0.5 0.5 0.01" contype="1" conaffinity="2" friction="1.0 0.01 0.002" solref="0.004 1" solimp="0.97 0.995 0.001" />
-    <geom name="blue_corner_mat" type="box" pos="-2 2 -0.00900" size="0.5 0.5 0.01" contype="1" conaffinity="2" friction="1.0 0.01 0.002" solref="0.004 1" solimp="0.97 0.995 0.001" />
-    <geom name="barrier_0" type="box" pos="-0.8935 0.0611 0.2100" size="0.6013 0.1379 0.2100" euler="0 0 0.65108" contype="1" conaffinity="2" friction="0.45 0.01 0.002" solref="0.004 1" solimp="0.97 0.995 0.001" />
-    <geom name="barrier_1" type="box" pos="0.8935 -0.0611 0.2100" size="0.6013 0.1379 0.2100" euler="0 0 -2.49052" contype="1" conaffinity="2" friction="0.45 0.01 0.002" solref="0.004 1" solimp="0.97 0.995 0.001" />
+    <geom name="floor" type="box" pos="2.5 2.5 -0.10" size="3.0 3.0 0.10" contype="1" conaffinity="2" friction="1.0 0.01 0.002" solref="0.004 1" solimp="0.97 0.995 0.001" />
+    <geom name="wall_pos_x" type="box" pos="5.15 2.5 1.20" size="0.15 2.80 1.20" contype="1" conaffinity="2" friction="0.4 0.01 0.002" solref="0.004 1" solimp="0.97 0.995 0.001" />
+    <geom name="wall_neg_x" type="box" pos="-0.15 2.5 1.20" size="0.15 2.80 1.20" contype="1" conaffinity="2" friction="0.4 0.01 0.002" solref="0.004 1" solimp="0.97 0.995 0.001" />
+    <geom name="wall_pos_y" type="box" pos="2.5 5.15 1.20" size="2.80 0.15 1.20" contype="1" conaffinity="2" friction="0.4 0.01 0.002" solref="0.004 1" solimp="0.97 0.995 0.001" />
+    <geom name="wall_neg_y" type="box" pos="2.5 -0.15 1.20" size="2.80 0.15 1.20" contype="1" conaffinity="2" friction="0.4 0.01 0.002" solref="0.004 1" solimp="0.97 0.995 0.001" />
+    <geom name="red_corner_mat" type="box" pos="0.5 4.5 -0.00900" size="0.5 0.5 0.01" contype="1" conaffinity="2" friction="1.0 0.01 0.002" solref="0.004 1" solimp="0.97 0.995 0.001" />
+    <geom name="blue_corner_mat" type="box" pos="4.5 0.5 -0.00900" size="0.5 0.5 0.01" contype="1" conaffinity="2" friction="1.0 0.01 0.002" solref="0.004 1" solimp="0.97 0.995 0.001" />
+    <geom name="barrier_0" type="box" pos="3.3935 2.4389 0.2100" size="0.6013 0.1379 0.2100" euler="0 0 -2.49052" contype="1" conaffinity="2" friction="0.45 0.01 0.002" solref="0.004 1" solimp="0.97 0.995 0.001" />
+    <geom name="barrier_1" type="box" pos="1.6065 2.5611 0.2100" size="0.6013 0.1379 0.2100" euler="0 0 0.65108" contype="1" conaffinity="2" friction="0.45 0.01 0.002" solref="0.004 1" solimp="0.97 0.995 0.001" />
   </worldbody>
 </mujoco>
