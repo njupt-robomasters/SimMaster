@@ -3,68 +3,38 @@ import { clamp } from '@/sim/math3d';
 import type { RemoteMotionConstraint } from './sync/RemoteMotion';
 import { decodeClientPose, decodeWorldFrame } from './sync/poseFrameDecoder';
 import {
-  PACKED_ROBOT_POSE_BYTES,
-  decodePackedRobotPose,
-  decodePackedRobotPoseList,
-  encodePackedRobotPose,
-  encodePackedRobotPoseList,
-  type ClientFrameMsg,
-  type PackedRobotPose,
-  type WorldFrameMsg,
+  PACKED_ROBOT_POSE_BYTES, decodePackedRobotPose, decodePackedRobotPoseList,
+  encodePackedRobotPose, encodePackedRobotPoseList,
+  type ClientFrameMsg, type PackedRobotPose, type WorldFrameMsg,
 } from './ProtoCodec';
 import {
-  DEFAULT_STALE_THRESHOLD_MS,
-  MAX_JOINT_ANGLES_PER_ROBOT,
-  MAX_JOINT_INTERVAL_MS,
-  MAX_ORES_PER_WORLD_FRAME,
-  MAX_REMOTE_EXTRAPOLATION_MS,
-  MAX_ROBOTS_PER_WORLD_FRAME,
-  MIN_JOINT_INTERVAL_MS,
-  POSE_GAP_MS,
-  advanceTrackPose,
-  applyWorldYawJoint,
-  createTrackState,
-  decodeJointArrayWithSpec,
-  encodeJointArrayWithSpec,
-  formatTrackPose,
-  jointToWorldYaw,
-  layoutFromManifest,
-  packLocalClientFrame,
-  packWorldFrame,
-  sampleTrackPose,
-  type BuildWorldFrameInput,
-  type DecodedJointPayload,
-  type LocalRobotPoseInput,
-  type NormalizedRemoteRobotPose,
-  type NormalizedRobotMotionTarget,
-  type RobotJointLayoutSpec,
-  type RobotTrackState,
-  type WorldFrameIngestResult,
-  type WorldFrameMetaState,
-  type WorldFrameRobotInput,
+  DEFAULT_JOINT_INTERVAL_MS, DEFAULT_STALE_THRESHOLD_MS, MAX_JOINT_ANGLES_PER_ROBOT, MAX_JOINT_INTERVAL_MS,
+  MAX_ORES_PER_WORLD_FRAME, MAX_REMOTE_EXTRAPOLATION_MS, MAX_ROBOTS_PER_WORLD_FRAME, MIN_JOINT_INTERVAL_MS,
+  PACKED_JOINT_BYTES, POSE_GAP_MS, advanceTrackPose, applyWorldYawJoints, clearTrackJointVelocities,
+  createTrackState, decodeJointArrayWithSpec, decodePackedJointAngles, decodePackedJointsWithSpec,
+  encodeJointArrayWithSpec, encodePackedJointAngles, encodePackedJointsWithSpec, formatTrackPose,
+  jointsToWorldYaws, layoutFromManifest, packLocalClientFrame, packWorldFrame, sampleTrackPose,
+  topoSortWorldStabilizedJoints, updateTrackJointState,
+  type BuildWorldFrameInput, type DecodedJointPayload, type LocalRobotPoseInput, type NormalizedRemoteRobotPose,
+  type NormalizedRobotMotionTarget, type RobotJointLayoutSpec, type RobotTrackState, type WorldFrameIngestResult,
+  type WorldFrameMetaState, type WorldFrameRobotInput, type WorldStabilizedJointSpec,
 } from './remotePosePacking';
 
 export {
-  MAX_JOINT_ANGLES_PER_ROBOT,
-  MAX_ORES_PER_WORLD_FRAME,
-  MAX_REMOTE_EXTRAPOLATION_MS,
-  MAX_ROBOTS_PER_WORLD_FRAME,
-  PACKED_ROBOT_POSE_BYTES,
-  decodePackedRobotPose,
-  decodePackedRobotPoseList,
-  encodePackedRobotPose,
-  encodePackedRobotPoseList,
+  MAX_JOINT_ANGLES_PER_ROBOT, MAX_ORES_PER_WORLD_FRAME, MAX_REMOTE_EXTRAPOLATION_MS, MAX_ROBOTS_PER_WORLD_FRAME,
+  PACKED_JOINT_BYTES, PACKED_ROBOT_POSE_BYTES, decodePackedJointAngles, decodePackedRobotPose,
+  decodePackedRobotPoseList, encodePackedJointAngles, encodePackedRobotPose, encodePackedRobotPoseList,
 };
 export type {
-  BuildWorldFrameInput,
-  DecodedJointPayload,
-  LocalRobotPoseInput,
-  NormalizedRemoteRobotPose,
-  NormalizedRobotMotionTarget,
-  RobotJointLayoutSpec,
-  WorldFrameIngestResult,
-  WorldFrameMetaState,
-  WorldFrameRobotInput,
+  BuildWorldFrameInput, DecodedJointPayload, LocalRobotPoseInput, NormalizedRemoteRobotPose,
+  NormalizedRobotMotionTarget, RobotJointLayoutSpec, WorldFrameIngestResult, WorldFrameMetaState,
+  WorldFrameRobotInput, WorldStabilizedJointSpec,
+};
+
+const JOINT_INTERVAL_BOUNDS = {
+  defaultMs: DEFAULT_JOINT_INTERVAL_MS,
+  minMs: MIN_JOINT_INTERVAL_MS,
+  maxMs: MAX_JOINT_INTERVAL_MS,
 };
 
 export interface RemoteRobotSyncAdapterOptions {
@@ -108,7 +78,7 @@ export class RemoteRobotSyncAdapter {
     this.profiles.set(spec.profileId, {
       profileId: spec.profileId,
       syncJoints: [...spec.syncJoints],
-      ...(spec.gimbalYawJoint ? { gimbalYawJoint: { ...spec.gimbalYawJoint } } : {}),
+      worldStabilizedJoints: topoSortWorldStabilizedJoints(spec.worldStabilizedJoints),
       ...(spec.foldFollower ? { foldFollower: { ...spec.foldFollower } } : {}),
       ...(spec.slideJoints ? { slideJoints: [...spec.slideJoints] } : {}),
     });
@@ -117,6 +87,7 @@ export class RemoteRobotSyncAdapter {
   registerManifest(manifest: {
     profileId: string;
     syncJoints: readonly string[];
+    worldStabilizedJoints?: readonly { joint: string; parentJoint?: string; sign?: 1 | -1 }[];
     joints?: { gimbalYaw?: { joint?: string; axisMj?: readonly [number, number, number] } };
     kinematics?: { fold?: { pitchJoint: string; followerJoint: string } };
   }): void {
@@ -177,8 +148,8 @@ export class RemoteRobotSyncAdapter {
 
   /**
    * Snaps an existing remote robot track directly to an authoritative spawn/reset pose
-   * with zero linear/angular velocity while preserving `lastClientTick` so stale out-of-order
-   * pre-reset `ClientFrame` packets continue to be dropped.
+   * with zero linear/angular/joint velocity while preserving `lastClientTick` so stale
+   * out-of-order pre-reset `ClientFrame` packets continue to be dropped.
    */
   resetTrackToPose(
     robotId: number,
@@ -194,13 +165,12 @@ export class RemoteRobotSyncAdapter {
   ): void {
     const existing = this.tracks.get(robotId);
     if (!existing) return;
-    const zero = { x: 0, y: 0, z: 0 };
     const nextPacked: PackedRobotPose = {
       robotId,
       flags: existing.currPose.flags,
       position: { ...pose.position },
       orientation: { ...pose.orientation },
-      linearVelocity: zero,
+      linearVelocity: { x: 0, y: 0, z: 0 },
       angularVelocityZ: 0,
     };
     existing.prevPose = nextPacked;
@@ -217,21 +187,25 @@ export class RemoteRobotSyncAdapter {
     existing.currGimbalPitchRad = pitch;
     if (pose.profileId) existing.profileId = pose.profileId;
     existing.hasPrevJoints = false;
+    clearTrackJointVelocities(existing);
     if (pose.joints) {
       existing.prevJoints = { ...pose.joints };
       existing.currJoints = { ...pose.joints };
-      const worldYaw = jointToWorldYaw(this.profiles.get(existing.profileId), pose.orientation, pose.joints);
-      existing.prevYawJointWorldRad = worldYaw;
-      existing.currYawJointWorldRad = worldYaw;
+      const worldYaws = jointsToWorldYaws(this.profiles.get(existing.profileId), pose.orientation, pose.joints);
+      existing.prevWorldYaws = { ...worldYaws };
+      existing.currWorldYaws = { ...worldYaws };
+    } else {
+      existing.prevWorldYaws = { ...existing.currWorldYaws };
     }
     existing.jointReceivedMs = nowMs;
+    existing.jointIntervalMs = DEFAULT_JOINT_INTERVAL_MS;
   }
 
   decodeJointArray(
     profileId: string,
     angles: readonly number[] | undefined,
     fallbackYawRad = 0,
-    fallbackPitchRad = 0
+    fallbackPitchRad = 0,
   ): DecodedJointPayload {
     return decodeJointArrayWithSpec(profileId, this.profiles.get(profileId), angles, fallbackYawRad, fallbackPitchRad);
   }
@@ -240,17 +214,35 @@ export class RemoteRobotSyncAdapter {
     profileId: string,
     gimbalWorldYawRad: number,
     gimbalPitchRad: number,
-    joints: Readonly<Record<string, number>> = {}
+    joints: Readonly<Record<string, number>> = {},
   ): number[] {
     return encodeJointArrayWithSpec(this.profiles.get(profileId), gimbalWorldYawRad, gimbalPitchRad, joints);
   }
 
+  encodePackedJoints(
+    profileId: string,
+    gimbalWorldYawRad: number,
+    gimbalPitchRad: number,
+    joints: Readonly<Record<string, number>> = {},
+  ): Uint8Array {
+    return encodePackedJointsWithSpec(this.profiles.get(profileId), gimbalWorldYawRad, gimbalPitchRad, joints);
+  }
+
+  decodePackedJoints(
+    profileId: string,
+    packedBytes: Uint8Array | undefined,
+    fallbackYawRad = 0,
+    fallbackPitchRad = 0,
+  ): DecodedJointPayload {
+    return decodePackedJointsWithSpec(profileId, this.profiles.get(profileId), packedBytes, fallbackYawRad, fallbackPitchRad);
+  }
+
   encodeLocalClientFrame(input: LocalRobotPoseInput): ClientFrameMsg {
-    return packLocalClientFrame(input, (id, y, p, j) => this.encodeJointArray(id, y, p, j));
+    return packLocalClientFrame(input, (id, y, p, j) => this.encodePackedJoints(id, y, p, j));
   }
 
   buildWorldFrame(input: BuildWorldFrameInput): WorldFrameMsg {
-    return packWorldFrame(input, this.nowFn(), (id, y, p, j) => this.encodeJointArray(id, y, p, j));
+    return packWorldFrame(input, this.nowFn(), (id, y, p, j) => this.encodePackedJoints(id, y, p, j));
   }
 
   buildWorldFrameFromTracks(options: {
@@ -268,7 +260,7 @@ export class RemoteRobotSyncAdapter {
       if (track.lastBroadcastMs === track.poseReceivedMs && nowMs - track.poseReceivedMs > POSE_GAP_MS) continue;
       track.lastBroadcastMs = track.poseReceivedMs;
       const joints = { ...track.currJoints };
-      applyWorldYawJoint(this.profiles.get(track.profileId), track.currPose.orientation, joints, track.currYawJointWorldRad);
+      applyWorldYawJoints(this.profiles.get(track.profileId), track.currPose.orientation, joints, track.currWorldYaws);
       robots.push({
         ...track.currPose,
         profileId: track.profileId,
@@ -291,7 +283,7 @@ export class RemoteRobotSyncAdapter {
   ingestWorldFrameChecked(
     world: WorldFrameMsg,
     localReceiveMs = this.nowFn(),
-    peerId?: string
+    peerId?: string,
   ): WorldFrameIngestResult {
     const frame = decodeWorldFrame(world, localReceiveMs, this.lastWorldServerTimeUsByPeer.get(peerId));
     if ('reason' in frame) return { accepted: false, robots: [], reason: frame.reason };
@@ -300,11 +292,11 @@ export class RemoteRobotSyncAdapter {
     const updatedIds = new Set<number>();
     for (const pose of decodedPoses) {
       if (pose.robotId < 1 || pose.robotId > 255 || poisoned.has(pose.robotId)) continue;
-      this.upsertTrack(pose, jointByRobotId.get(pose.robotId)?.angles, serverTimeUs, localReceiveMs, peerId);
+      this.upsertTrack(pose, jointByRobotId.get(pose.robotId)?.packedAngles, serverTimeUs, localReceiveMs, peerId);
       updatedIds.add(pose.robotId);
     }
     for (const [robotId, jf] of jointByRobotId.entries()) {
-      if (updatedIds.has(robotId) || poisoned.has(robotId) || !jf.angles?.length) continue;
+      if (updatedIds.has(robotId) || poisoned.has(robotId) || !jf.packedAngles?.byteLength) continue;
       const existing = this.tracks.get(robotId);
       if (existing) {
         const nextProfileId = this.resolveProfileId?.(robotId) || existing.profileId;
@@ -312,9 +304,12 @@ export class RemoteRobotSyncAdapter {
           existing.profileId = nextProfileId;
           existing.prevJoints = {};
           existing.currJoints = {};
+          existing.prevWorldYaws = {};
+          existing.currWorldYaws = {};
+          clearTrackJointVelocities(existing);
           existing.hasPrevJoints = false;
         }
-        this.applyJointUpdate(existing, nextProfileId, jf.angles, localReceiveMs);
+        this.applyJointUpdate(existing, nextProfileId, jf.packedAngles, localReceiveMs);
         updatedIds.add(robotId);
       }
     }
@@ -344,7 +339,7 @@ export class RemoteRobotSyncAdapter {
   ingestWorldFrame(
     world: WorldFrameMsg,
     localReceiveMs = this.nowFn(),
-    peerId?: string
+    peerId?: string,
   ): NormalizedRemoteRobotPose[] {
     return this.ingestWorldFrameChecked(world, localReceiveMs, peerId).robots;
   }
@@ -352,7 +347,7 @@ export class RemoteRobotSyncAdapter {
   ingestClientFrame(
     client: ClientFrameMsg,
     localReceiveMs = this.nowFn(),
-    peerId?: string
+    peerId?: string,
   ): NormalizedRemoteRobotPose | null {
     const pose = decodeClientPose(client, localReceiveMs);
     if (!pose) return null;
@@ -365,7 +360,7 @@ export class RemoteRobotSyncAdapter {
       return null;
     }
 
-    this.upsertTrack(pose, client.joints, Math.round(localReceiveMs * 1000), localReceiveMs, peerId, client);
+    this.upsertTrack(pose, client.packedJoints, Math.round(localReceiveMs * 1000), localReceiveMs, peerId, client);
     return this.getLatestRobotPose(pose.robotId, localReceiveMs);
   }
 
@@ -373,7 +368,7 @@ export class RemoteRobotSyncAdapter {
     const t = this.tracks.get(robotId);
     if (!t) return null;
     const joints = { ...t.currJoints };
-    applyWorldYawJoint(this.profiles.get(t.profileId), t.currPose.orientation, joints, t.currYawJointWorldRad);
+    applyWorldYawJoints(this.profiles.get(t.profileId), t.currPose.orientation, joints, t.currWorldYaws);
     return formatTrackPose(
       t,
       { ...t.currPose.position },
@@ -383,7 +378,7 @@ export class RemoteRobotSyncAdapter {
       joints,
       Math.max(0, nowMs - t.poseReceivedMs),
       0,
-      this.staleThresholdMs
+      this.staleThresholdMs,
     );
   }
 
@@ -425,11 +420,11 @@ export class RemoteRobotSyncAdapter {
 
   private upsertTrack(
     pose: PackedRobotPose,
-    angles: readonly number[] | undefined,
+    packedJoints: Uint8Array | undefined,
     serverTimeUs: number,
     localReceiveMs: number,
     peerId?: string,
-    rawClientFrame?: ClientFrameMsg
+    rawClientFrame?: ClientFrameMsg,
   ): void {
     const existing = this.tracks.get(pose.robotId);
     const resolvedProfileId = this.resolveProfileId?.(pose.robotId) || existing?.profileId || this.defaultProfileId;
@@ -437,13 +432,13 @@ export class RemoteRobotSyncAdapter {
     // A former observer starts receiving the same pilot directly after becoming host.
     const newPilot = rawClientFrame && existing?.lastClientTick && existing.peerId && peerId && existing.peerId !== peerId;
     if (!existing || newPilot || existing.profileId !== resolvedProfileId) {
-      const decoded = this.decodeJointArray(resolvedProfileId, angles);
+      const decoded = this.decodePackedJoints(resolvedProfileId, packedJoints);
       const tick = typeof rawClientFrame?.clientTick === 'number' && rawClientFrame.clientTick > 0 ? rawClientFrame.clientTick : 0;
-      const worldYaw = jointToWorldYaw(this.profiles.get(resolvedProfileId), pose.orientation, decoded.joints);
+      const worldYaws = jointsToWorldYaws(this.profiles.get(resolvedProfileId), pose.orientation, decoded.joints);
       this.tracks.set(
         pose.robotId,
         createTrackState(pose, resolvedProfileId, peerId, serverTimeUs, localReceiveMs, tick,
-          decoded.gimbalWorldYawRad, decoded.gimbalPitchRad, decoded.joints, worldYaw)
+          decoded.gimbalWorldYawRad, decoded.gimbalPitchRad, decoded.joints, worldYaws),
       );
       return;
     }
@@ -462,28 +457,28 @@ export class RemoteRobotSyncAdapter {
       existing.lastClientTick = 0;
     }
 
-    if (angles?.length) this.applyJointUpdate(existing, resolvedProfileId, angles, localReceiveMs, displayed);
-    if (!existing.hasPrevPose) existing.hasPrevJoints = false;
+    const teleported = !existing.hasPrevPose;
+    if (packedJoints?.byteLength) {
+      this.applyJointUpdate(existing, resolvedProfileId, packedJoints, localReceiveMs, displayed, teleported);
+    } else if (teleported) {
+      existing.hasPrevJoints = false;
+      clearTrackJointVelocities(existing);
+    }
   }
 
-  private applyJointUpdate(track: RobotTrackState, profileId: string, angles: readonly number[], localReceiveMs: number,
-    displayed = this.sampleRobot(track.robotId, localReceiveMs)!): void {
-    const decoded = this.decodeJointArray(profileId, angles, track.currGimbalYawRad, track.currGimbalPitchRad);
-    const hasExisting = Object.keys(track.currJoints).length > 0;
-    const jDeltaMs = localReceiveMs - track.jointReceivedMs;
-    track.prevGimbalYawRad = hasExisting ? displayed.gimbalWorldYawRad : decoded.gimbalWorldYawRad;
-    track.currGimbalYawRad = decoded.gimbalWorldYawRad;
-    track.prevGimbalPitchRad = hasExisting ? displayed.gimbalPitchRad : decoded.gimbalPitchRad;
-    track.currGimbalPitchRad = decoded.gimbalPitchRad;
+  private applyJointUpdate(
+    track: RobotTrackState,
+    profileId: string,
+    packedJoints: Uint8Array,
+    localReceiveMs: number,
+    displayed = this.sampleRobot(track.robotId, localReceiveMs)!,
+    teleported = false,
+  ): void {
     const spec = this.profiles.get(profileId);
-    const prevWorld = jointToWorldYaw(spec, displayed.orientation, displayed.joints);
-    const currWorld = jointToWorldYaw(spec, track.currPose.orientation, decoded.joints);
-    track.prevJoints = hasExisting ? displayed.joints : { ...decoded.joints };
-    track.currJoints = { ...decoded.joints };
-    track.prevYawJointWorldRad = hasExisting && prevWorld !== undefined ? prevWorld : currWorld;
-    track.currYawJointWorldRad = currWorld;
-    track.hasPrevJoints = hasExisting;
-    if (hasExisting && jDeltaMs > 1) track.jointIntervalMs = clamp(jDeltaMs, MIN_JOINT_INTERVAL_MS, MAX_JOINT_INTERVAL_MS);
-    track.jointReceivedMs = localReceiveMs;
+    const decoded = this.decodePackedJoints(profileId, packedJoints, track.currGimbalYawRad, track.currGimbalPitchRad);
+    updateTrackJointState(track, spec, decoded, displayed, localReceiveMs, teleported, {
+      ...JOINT_INTERVAL_BOUNDS,
+      maxExtrapMs: this.maxExtrapolationMs,
+    });
   }
 }

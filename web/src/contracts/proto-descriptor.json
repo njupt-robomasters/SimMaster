@@ -1824,25 +1824,28 @@
               "type": "bytes",
               "id": 2
             },
-            "joints": {
-              "rule": "repeated",
-              "type": "float",
-              "id": 5
-            },
             "ores": {
               "rule": "repeated",
               "type": "OrePoseState",
               "id": 4
+            },
+            "packedJoints": {
+              "type": "bytes",
+              "id": 7
             }
           },
           "reserved": [
             [
-              6,
-              6
-            ],
-            [
               3,
               3
+            ],
+            [
+              5,
+              5
+            ],
+            [
+              6,
+              6
             ]
           ]
         },
@@ -1852,13 +1855,16 @@
               "type": "uint32",
               "id": 1
             },
-            "angles": {
-              "rule": "repeated",
-              "type": "float",
-              "id": 2
+            "packedAngles": {
+              "type": "bytes",
+              "id": 4
             }
           },
           "reserved": [
+            [
+              2,
+              2
+            ],
             [
               3,
               3

@@ -93,6 +93,33 @@ function validTransmissions(value: unknown, sync: Set<string>) {
     uniqueNames(drive.joints) && drive.joints.length === 2 && drive.joints.every(name => sync.has(name))));
 }
 
+const WORLD_STABILIZED_FIELDS = new Set(['joint', 'parentJoint', 'sign']);
+
+function validWorldStabilizedJoints(value: unknown, sync: Set<string>): boolean {
+  if (value === undefined) return true;
+  if (!Array.isArray(value)) return false;
+  const parentOf = new Map<string, string | undefined>();
+  for (const entry of value) {
+    if (!isRecord(entry) || Object.keys(entry).some(key => !WORLD_STABILIZED_FIELDS.has(key)) ||
+        !isNonEmptyString(entry.joint) || !sync.has(entry.joint) || parentOf.has(entry.joint) ||
+        (entry.parentJoint !== undefined && (!isNonEmptyString(entry.parentJoint) || !sync.has(entry.parentJoint))) ||
+        (entry.sign !== undefined && entry.sign !== 1 && entry.sign !== -1)) {
+      return false;
+    }
+    parentOf.set(entry.joint, entry.parentJoint as string | undefined);
+  }
+  for (const joint of parentOf.keys()) {
+    const visited = new Set([joint]);
+    let cur = parentOf.get(joint);
+    while (cur !== undefined) {
+      if (visited.has(cur)) return false;
+      visited.add(cur);
+      cur = parentOf.get(cur);
+    }
+  }
+  return true;
+}
+
 function validateManifestSchema(raw: unknown, errors: RobotZipValidationIssue[]): raw is RobotManifest {
   const req = (cond: boolean, message: string) => {
     if (!cond) errors.push({ stage: 'robot.json', severity: 'error', message });
@@ -132,6 +159,7 @@ function validateManifestSchema(raw: unknown, errors: RobotZipValidationIssue[])
   req(validDirectDrive(raw.directDrive), 'invalid directDrive limits');
   req(validKinematics(raw.kinematics, sync), 'invalid kinematics definition');
   req(validTransmissions(raw.transmissions, sync), 'invalid transmissions definition');
+  req(validWorldStabilizedJoints(raw.worldStabilizedJoints, sync), 'invalid worldStabilizedJoints definition');
 
   const mounts = isRecord(raw.mounts) ? raw.mounts : {};
   const { armor, muzzle, fpv, tpv, rearLed } = mounts;

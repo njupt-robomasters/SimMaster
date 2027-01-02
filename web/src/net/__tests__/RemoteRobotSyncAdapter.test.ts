@@ -119,9 +119,9 @@ describe('RemoteRobotSyncAdapter & Cross-End Joint/Pose Interop', () => {
       ],
     });
 
-    // Verify canonical wire joint array lengths: syncJoints.length + 2
-    expect(rawWorld.joints?.[0].angles).toHaveLength(8 + 2);
-    expect(rawWorld.joints?.[1].angles).toHaveLength(12 + 2);
+    // Verify canonical wire packed int16 joint byte lengths: (syncJoints.length + 2) * 2
+    expect(rawWorld.joints?.[0].packedAngles?.byteLength).toBe((8 + 2) * 2);
+    expect(rawWorld.joints?.[1].packedAngles?.byteLength).toBe((12 + 2) * 2);
     for (const joint of rawWorld.joints!) expect(joint).not.toHaveProperty('profileId');
 
     // Round-trip through full Proto3 NetEnvelope wire serialization!
@@ -140,28 +140,28 @@ describe('RemoteRobotSyncAdapter & Cross-End Joint/Pose Interop', () => {
     expect(adapter.getLatestWorldMeta()?.peerId).toBe('peer-host');
     expect(red3?.position.x).toBeCloseTo(4.25, 3);
     expect(red3?.position.y).toBeCloseTo(-1.5, 3);
-    expect(red3?.gimbalWorldYawRad).toBeCloseTo(0.92, 5);
-    expect(red3?.gimbalPitchRad).toBeCloseTo(-0.14, 5);
-    expect(red3?.joints.left_hip_joint).toBeCloseTo(0.42, 5);
-    expect(red3?.joints.left_knee_joint).toBeCloseTo(-0.78, 5);
-    expect(red3?.joints.right_wheel_joint).toBeCloseTo(1.61, 5);
-    expect(red3?.joints.gimbal_yaw_joint).toBeCloseTo(-0.35, 5);
-    expect(red3?.joints.gimbal_pitch_joint).toBeCloseTo(0.18, 5);
+    expect(red3?.gimbalWorldYawRad).toBeCloseTo(0.92, 4);
+    expect(red3?.gimbalPitchRad).toBeCloseTo(-0.14, 4);
+    expect(red3?.joints.left_hip_joint).toBeCloseTo(0.42, 4);
+    expect(red3?.joints.left_knee_joint).toBeCloseTo(-0.78, 4);
+    expect(red3?.joints.right_wheel_joint).toBeCloseTo(1.61, 4);
+    expect(red3?.joints.gimbal_yaw_joint).toBeCloseTo(-0.35, 4);
+    expect(red3?.joints.gimbal_pitch_joint).toBeCloseTo(0.18, 4);
 
     const blue107 = adapter.getLatestRobotPose(107, 1000);
     expect(blue107).not.toBeNull();
     expect(blue107?.profileId).toBe('tunnel_sentry');
     expect(blue107?.position.x).toBeCloseTo(-5.8, 3);
-    expect(blue107?.gimbalWorldYawRad).toBeCloseTo(-1.85, 5);
-    expect(blue107?.gimbalPitchRad).toBeCloseTo(0.22, 5);
-    expect(blue107?.joints.yaw1_joint).toBeCloseTo(0.65, 5);
-    expect(blue107?.joints.pitch1_joint).toBeCloseTo(1.145, 5);
+    expect(blue107?.gimbalWorldYawRad).toBeCloseTo(-1.85, 4);
+    expect(blue107?.gimbalPitchRad).toBeCloseTo(0.22, 4);
+    expect(blue107?.joints.yaw1_joint).toBeCloseTo(0.65, 4);
+    expect(blue107?.joints.pitch1_joint).toBeCloseTo(1.145, 4);
     expect(blue107?.joints.yaw2_joint).toBeCloseTo(1.5708, 4);
-    expect(blue107?.joints.pitch2_joint).toBeCloseTo(-1.145, 5);
-    expect(blue107?.joints.wheel_fl_joint).toBeCloseTo(2.1, 5);
-    expect(blue107?.joints.susp_fr_joint).toBeCloseTo(0.014, 5);
+    expect(blue107?.joints.pitch2_joint).toBeCloseTo(-1.145, 4);
+    expect(blue107?.joints.wheel_fl_joint).toBeCloseTo(2.1, 4);
+    expect(blue107?.joints.susp_fr_joint).toBeCloseTo(0.014, 4);
     // Derived kinematic fold follower joint from manifest (`uwb_joint = -pitch1_joint`)!
-    expect(blue107?.joints.uwb_joint).toBeCloseTo(-1.145, 5);
+    expect(blue107?.joints.uwb_joint).toBeCloseTo(-1.145, 4);
 
     // Also verify ClientFrame encoding/decoding round-trip through Proto3 wire
     const clientFrame = adapter.encodeLocalClientFrame({
@@ -185,8 +185,8 @@ describe('RemoteRobotSyncAdapter & Cross-End Joint/Pose Interop', () => {
       'peer-4'
     );
     expect(ingestedClient?.robotId).toBe(4);
-    expect(ingestedClient?.joints.left_hip_joint).toBeCloseTo(0.42, 5);
-    expect(ingestedClient?.gimbalWorldYawRad).toBeCloseTo(0.5, 5);
+    expect(ingestedClient?.joints.left_hip_joint).toBeCloseTo(0.42, 4);
+    expect(ingestedClient?.gimbalWorldYawRad).toBeCloseTo(0.5, 4);
   });
 
   it('uses the latest seat layout for client and joint-only frames without transmitting profile IDs', () => {

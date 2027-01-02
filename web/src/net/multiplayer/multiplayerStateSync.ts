@@ -177,13 +177,13 @@ export abstract class MultiplayerStateSync {
   sendLocalRobotPose(input: LocalRobotPoseInput): boolean {
     if (this.isMutationFrozen()) return false;
     const self = this.member();
-    if (!self?.isOnline || self.role !== 0 || self.robotId !== input.robotId) return this.broadcastWorldFrame(input.includeJoints);
+    if (!self?.isOnline || self.role !== 0 || self.robotId !== input.robotId) return this.broadcastWorldFrame(input.includeJoints ?? true);
     const clientFrame = this.remoteSync.encodeLocalClientFrame(input);
     this.remoteSync.ingestClientFrame(clientFrame, this.now(), self.uid);
-    return this.snapshot.isHost ? this.broadcastWorldFrame(input.includeJoints) : this.sendEnvelope({ clientFrame });
+    return this.snapshot.isHost ? this.broadcastWorldFrame(input.includeJoints ?? true) : this.sendEnvelope({ clientFrame });
   }
 
-  broadcastWorldFrame(includeJoints = false): boolean {
+  broadcastWorldFrame(includeJoints = true): boolean {
     if (!this.snapshot.isHost || this.isMutationFrozen()) return false;
     this.prune(this.snapshot.members);
     return this.sendEnvelope({ worldFrame: this.remoteSync.buildWorldFrameFromTracks({

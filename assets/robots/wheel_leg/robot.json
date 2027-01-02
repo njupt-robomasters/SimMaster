@@ -140,6 +140,12 @@
     "gimbal_yaw_joint",
     "gimbal_pitch_joint"
   ],
+  "worldStabilizedJoints": [
+    {
+      "joint": "gimbal_yaw_joint",
+      "sign": 1
+    }
+  ],
   "kinematics": {
     "canStrafe": false,
     "canJump": true,

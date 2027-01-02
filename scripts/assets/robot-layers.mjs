@@ -6,6 +6,7 @@ const LOCAL_CONTROLLER = 'local/controller.js';
 const PROFILE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const ROBOT_FILE = /\.(?:json|xml|glb|webp|png|jpg|hdr|stl|obj|elf|bin|svg|txt|md)$/i;
 const SENSOR_FIELDS = new Set(['id', 'mountLink', 'localPose', 'fovDeg', 'nearPlaneM']);
+const WORLD_STABILIZED_FIELDS = new Set(['joint', 'parentJoint', 'sign']);
 const LOCAL_FIELDS = [
   'ecu', 'local', 'firmware', 'firmwareControls', 'boards', 'canLinks', 'canMessages',
   'actuators', 'referee', 'superCap', 'motors', 'supercaps',
@@ -143,6 +144,31 @@ function checkBody(body, id, files) {
   for (const tx of Object.values(body.transmissions ?? {})) required.push(tx.wheelJoint, ...tx.joints);
   if (synced.size > 64 || required.some(name => !synced.has(name))) {
     throw new Error('Expected unique body syncJoints covering all driven joints in ' + id);
+  }
+  if (body.worldStabilizedJoints !== undefined) {
+    if (!Array.isArray(body.worldStabilizedJoints)) {
+      throw new Error('Invalid worldStabilizedJoints in ' + id + '/robot.json');
+    }
+    const parentOf = new Map();
+    for (const entry of body.worldStabilizedJoints) {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry) ||
+          Object.keys(entry).some(key => !WORLD_STABILIZED_FIELDS.has(key)) ||
+          typeof entry.joint !== 'string' || !synced.has(entry.joint) || parentOf.has(entry.joint) ||
+          (entry.parentJoint !== undefined && (typeof entry.parentJoint !== 'string' || !synced.has(entry.parentJoint))) ||
+          (entry.sign !== undefined && entry.sign !== 1 && entry.sign !== -1)) {
+        throw new Error('Invalid worldStabilizedJoints in ' + id + '/robot.json');
+      }
+      parentOf.set(entry.joint, entry.parentJoint);
+    }
+    for (const joint of parentOf.keys()) {
+      const visited = new Set([joint]);
+      let cur = parentOf.get(joint);
+      while (cur !== undefined) {
+        if (visited.has(cur)) throw new Error('Cyclic worldStabilizedJoints in ' + id + '/robot.json');
+        visited.add(cur);
+        cur = parentOf.get(cur);
+      }
+    }
   }
   const launcher = body.launcher;
   if (launcher !== undefined) {

@@ -167,6 +167,33 @@ test('mixed layout, incomplete electronics and conflicting IDs are rejected', as
   await assert.rejects(collectRobotBundles(all), /syncJoints/);
 });
 
+test('worldStabilizedJoints accepts 0/1/multi-level acyclic chains and rejects invalid or cyclic definitions', async t => {
+  const { body, base, save } = await fixture(t);
+  for (const valid of [
+    [],
+    [{ joint: 'yaw', sign: 1 }],
+    [{ joint: 'yaw', sign: -1 }, { joint: 'pitch', parentJoint: 'yaw', sign: 1 }],
+    [{ joint: 'pitch', parentJoint: 'yaw' }, { joint: 'yaw' }],
+  ]) {
+    await save('robot.json', { ...body, worldStabilizedJoints: valid });
+    assert.ok(await collectRobotBundles(base));
+  }
+  for (const [invalid, reason] of [
+    ['yaw', /worldStabilizedJoints/],
+    [[{ joint: 'missing' }], /worldStabilizedJoints/],
+    [[{ joint: 'yaw' }, { joint: 'yaw' }], /worldStabilizedJoints/],
+    [[{ joint: 'yaw', parentJoint: 'missing' }], /worldStabilizedJoints/],
+    [[{ joint: 'yaw', sign: 0 }], /worldStabilizedJoints/],
+    [[{ joint: 'yaw', sign: 2 }], /worldStabilizedJoints/],
+    [[{ joint: 'yaw', extra: true }], /worldStabilizedJoints/],
+    [[{ joint: 'yaw', parentJoint: 'yaw' }], /Cyclic worldStabilizedJoints/],
+    [[{ joint: 'yaw', parentJoint: 'pitch' }, { joint: 'pitch', parentJoint: 'yaw' }], /Cyclic worldStabilizedJoints/],
+  ]) {
+    await save('robot.json', { ...body, worldStabilizedJoints: invalid });
+    await assert.rejects(collectRobotBundles(base), reason);
+  }
+});
+
 test('ECU mapping relies on body launcher geometry, joint order and unique boards', async t => {
   const { all, ecu, body, save } = await fixture(t);
   for (const [fields, reason] of [
