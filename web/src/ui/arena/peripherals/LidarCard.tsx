@@ -7,6 +7,7 @@ import {
 import { formatNumberDraft, useAdvancedSettings, useSensorDraft, type SensorEditor } from './useSensorDraft';
 
 const DEFAULT_LIDAR_SOURCE_IP = '127.0.0.101';
+const STRICT_NUMBER_RE = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
 const IPV4_RE =
   /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)$/;
 
@@ -81,11 +82,18 @@ export function useLidarSettings({ sensorsStatus, onConfigure, showNotice }: Sen
   function resetHosts() {
     sourceHost.setValue('');
     targetHost.setValue('');
-    onConfigure({ mid360SourceHost: '', mid360TargetHost: '', mid360TargetPort: 56301 });
+    noise.setValue(formatNumberDraft(0, 1));
+    onConfigure({
+      mid360SourceHost: '',
+      mid360TargetHost: '',
+      mid360TargetPort: 56301,
+      lidarNoiseMm: 0,
+    });
   }
 
   function commitNoise() {
-    const v = Number(noise.value.trim());
+    const trimmed = noise.value.trim();
+    const v = STRICT_NUMBER_RE.test(trimmed) ? Number(trimmed) : Number.NaN;
     if (Number.isFinite(v) && v >= 0 && v <= 50) {
       const saved = sensorsStatus.lidarNoiseMm ?? 0;
       if (Math.abs(v - saved) < 1e-6) return;

@@ -128,11 +128,11 @@ export function CameraCard({
           </label>
           <label className="space-y-1 min-w-0">
             <span className="block text-[10.5px] text-[#B4C6DA] truncate">曝光 (ms)</span>
-            <DraftInput inputMode="decimal" draft={tuning.exposure} commit={tuning.commitExposure} />
+            <DraftInput inputMode="decimal" aria-label="曝光 (ms)" draft={tuning.exposure} commit={tuning.commitExposure} />
           </label>
           <label className="space-y-1 min-w-0">
             <span className="block text-[10.5px] text-[#B4C6DA] truncate">增益 (dB)</span>
-            <DraftInput inputMode="decimal" draft={tuning.gain} commit={tuning.commitGain} />
+            <DraftInput inputMode="decimal" aria-label="增益 (dB)" draft={tuning.gain} commit={tuning.commitGain} />
           </label>
         </div>
 

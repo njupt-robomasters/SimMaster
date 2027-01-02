@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { SensorsBridgeStatus } from '@/contracts';
 import type { SensorPendingTransitions, ToastKind } from '@/store/types';
 import { DesktopClientHoverTip } from '@/ui/common/DesktopClientHoverTip';
+import { copyTextToClipboard } from '@/ui/common/clipboard';
 import { CameraCard } from './peripherals/CameraCard';
 import { LidarCard, useLidarSettings } from './peripherals/LidarCard';
 import { SELECT_CLASS } from './peripherals/PeripheralCard';
@@ -78,7 +79,7 @@ function useSensorNotices(onCopyNotice: AlgorithmPeripheralsSectionProps['onCopy
       const trimmed = value.trim();
       if (!trimmed) return;
       try {
-        await navigator.clipboard.writeText(trimmed);
+        await copyTextToClipboard(trimmed);
         onCopyNotice?.(trimmed);
       } catch {
         showNotice('复制失败，请重试');

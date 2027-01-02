@@ -49,6 +49,7 @@ export function ValueEditorPopup({
         <button
           type="button"
           onClick={onClose}
+          aria-label="关闭"
           className="rounded p-0.5 text-[#95ABC6] hover:text-white"
         >
           <X className="h-3.5 w-3.5" />
@@ -58,6 +59,7 @@ export function ValueEditorPopup({
         {bounds.step > 0 && (
           <button
             type="button"
+            aria-label={`减少 ${bounds.step}`}
             onClick={() => onCommit(false, current - bounds.step)}
             className="rounded-[3px] border border-[#E63946]/50 bg-[#E63946]/15 px-2 py-1 text-[10.5px] font-bold text-[#FF9BA4]"
           >
@@ -66,6 +68,7 @@ export function ValueEditorPopup({
         )}
         <input
           type="text"
+          aria-label={bounds.title}
           value={valEditor.draft}
           onChange={(e) => onDraftChange(e.target.value)}
           onKeyDown={(e) => {
@@ -77,6 +80,7 @@ export function ValueEditorPopup({
         {bounds.step > 0 && (
           <button
             type="button"
+            aria-label={`增加 ${bounds.step}`}
             onClick={() => onCommit(false, current + bounds.step)}
             className="rounded-[3px] border border-[#36D97C]/50 bg-[#36D97C]/15 px-2 py-1 text-[10.5px] font-bold text-[#7CF0B0]"
           >
@@ -114,8 +118,9 @@ export function RoundEditorPopup({
   const stepDraft = (field: 'curDraft' | 'totDraft', fallback: number, delta: number) => {
     onChange((prev) => {
       if (!prev) return null;
-      const parsed = Number.parseInt(prev[field], 10) || fallback;
-      const next = Math.max(1, Math.min(99, parsed + delta));
+      const parsed = Number.parseInt(prev[field].trim(), 10);
+      const base = Number.isFinite(parsed) ? parsed : fallback;
+      const next = Math.max(1, Math.min(99, base + delta));
       return { ...prev, [field]: String(next) };
     });
   };
@@ -136,6 +141,7 @@ export function RoundEditorPopup({
         <button
           type="button"
           onClick={onClose}
+          aria-label="关闭"
           className="rounded p-0.5 text-[#95ABC6] hover:text-white"
         >
           <X className="h-3.5 w-3.5" />
@@ -186,6 +192,7 @@ function RoundStepperRow({
       <span className="text-[11px] text-[#B4C6DA]">{label}</span>
       <button
         type="button"
+        aria-label={`减少${label}`}
         onClick={() => onStep(-1)}
         className="h-6 w-6 rounded-[3px] border border-[#3B5270] bg-[#223146] text-xs font-bold text-[#E4EEF8]"
       >
@@ -193,6 +200,7 @@ function RoundStepperRow({
       </button>
       <input
         type="text"
+        aria-label={label}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={(e) => e.key === 'Enter' && onCommit()}
@@ -200,6 +208,7 @@ function RoundStepperRow({
       />
       <button
         type="button"
+        aria-label={`增加${label}`}
         onClick={() => onStep(1)}
         className="h-6 w-6 rounded-[3px] border border-[#3B5270] bg-[#223146] text-xs font-bold text-[#E4EEF8]"
       >

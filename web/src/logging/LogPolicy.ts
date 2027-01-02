@@ -93,8 +93,9 @@ export class LogPolicy {
       : null;
     this.level = options.initialLevel ?? persisted ?? 'Info';
     this.maxBytes = options.maxBytes ?? persistedMaxBytes ?? DEFAULT_LOG_MAX_BYTES;
-    this.retentionDays =
-      options.retentionDays ?? persistedRetentionDays ?? DEFAULT_LOG_RETENTION_DAYS;
+    this.retentionDays = clampLogRetentionDays(
+      options.retentionDays ?? persistedRetentionDays ?? DEFAULT_LOG_RETENTION_DAYS,
+    );
   }
 
   setLevel(level: LogLevel): void {
@@ -112,7 +113,7 @@ export class LogPolicy {
 
   setRetention(maxBytes: number, retentionDays: number): void {
     this.maxBytes = Math.max(0, maxBytes);
-    this.retentionDays = Math.max(0, retentionDays);
+    this.retentionDays = clampLogRetentionDays(retentionDays);
     if (this.persistLevel) {
       try {
         if (typeof globalThis.localStorage !== 'undefined') {

@@ -27,6 +27,9 @@ export function EngineConnectionPanel({
   const [manual, setManual] = useState(false);
   const { address, code, setAddress, setCode, phase, connect, clear, canConnect, local } = useEnginePairing();
   const busy = phase === 'connecting';
+  const engineDownloadUrl = !downloadUrl || downloadUrl.includes('#')
+    ? downloadUrl
+    : `${downloadUrl}#:~:text=SimMaster-Engine-`;
 
   return (
     <div className="p-5 sm:p-6 space-y-4">
@@ -46,7 +49,7 @@ export function EngineConnectionPanel({
         </div>
       )}
       <div className="grid gap-2.5 min-[400px]:grid-cols-2">
-        <a href={downloadUrl + '#:~:text=SimMaster-Engine-'} target="_blank" rel="noopener noreferrer"
+        <a href={engineDownloadUrl} target="_blank" rel="noopener noreferrer"
           data-handoff-action="download-engine"
           className={`${download} border-[#00B4D8]/60 bg-[#00B4D8]/10 hover:bg-[#00B4D8]/20`}>
           <Download className="size-4 text-[#8CE7FB]" />
