@@ -100,10 +100,10 @@ export function IdentityModal({
     if (!isOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' && e.code !== 'Escape') return;
-      if (busy) return;
       e.preventDefault();
       e.stopImmediatePropagation();
       e.stopPropagation();
+      if (busy) return;
       closeModal();
     };
     window.addEventListener('keydown', onKeyDown, true);
@@ -231,10 +231,11 @@ export function IdentityModal({
 
   return (
     <div
-      className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-[#070B12]/80 backdrop-blur-sm"
+      className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-[#070B12]/80 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
       data-identity-modal
+      data-modal-busy={busy ? 'true' : undefined}
       onClick={(e) => {
         if (e.target === e.currentTarget && !busy) closeModal();
       }}
@@ -247,6 +248,7 @@ export function IdentityModal({
             disabled={busy}
             onClick={closeModal}
             data-identity-modal-close
+            data-modal-close
             className="inline-flex items-center justify-center w-7 h-7 rounded-[3px] text-[#95ABC6] hover:bg-[#1B2A3E] hover:text-white transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
             aria-label={t('web.common.close')}
           >

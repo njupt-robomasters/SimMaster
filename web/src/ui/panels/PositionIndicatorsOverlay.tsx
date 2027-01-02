@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Crosshair, GripHorizontal, X } from 'lucide-react';
 import { useAppStore } from '@/store';
+import { useDiagnosticWindowZIndex } from './diagnosticFocusOrder';
 import { Oscilloscope3dMarkerTab } from './oscilloscope/Oscilloscope3dMarkerTab';
 
 const POS_MIN_WIDTH = 680;
@@ -72,6 +73,13 @@ export function PositionIndicatorsOverlay({
 
   const closeOverlay = () =>
     controlledClose ? controlledClose() : closeOverlayStore('positionIndicators');
+  const { zIndex, bringToFront } = useDiagnosticWindowZIndex('positionIndicators', isOpen);
+
+  useEffect(() => {
+    if (isOpen && useAppStore.getState().openOverlays.settings) {
+      useAppStore.getState().closeOverlay('settings');
+    }
+  }, [isOpen]);
 
   const dragRef = useRef<{
     startX: number;
@@ -155,16 +163,19 @@ export function PositionIndicatorsOverlay({
 
   return (
     <div
-      className="fixed z-40 select-none"
+      className="fixed select-none"
       style={{
         left: panelPos.x,
         top: panelPos.y,
         width: panelSize.width,
         height: panelSize.height,
+        zIndex,
         maxWidth: 'calc(100vw - 16px)',
         maxHeight: `calc(100vh - ${POS_BOTTOM_CLEARANCE + POS_VIEWPORT_MARGIN}px)`,
       }}
       data-position-indicators-view
+      data-diagnostic-window="positionIndicators"
+      onPointerDownCapture={bringToFront}
     >
       <div className="relative h-full w-full flex flex-col p-3 rounded-[8px] bg-[#0B1522]/96 border border-[#2A445E] shadow-[0_18px_46px_rgba(2,8,18,0.72),inset_0_1px_0_rgba(124,230,252,0.16)] overflow-hidden">
         <div

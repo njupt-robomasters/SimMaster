@@ -3,6 +3,7 @@ import type { RoomDirectoryEntry } from '@/contracts';
 import { useI18n } from '@/i18n';
 import { useAppStore } from '@/store';
 import { copyTextToClipboard } from '@/ui/common/clipboard';
+import { isTextEntryTarget } from '@/ui/common/isTextEntryTarget';
 import { JoinPasswordModal } from './lobby/CreateRoomModal';
 import { LobbyRoomBrowserView } from './lobby/LobbyRoomBrowserView';
 
@@ -32,14 +33,17 @@ export function UnifiedMultiplayerLobby() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' && e.code !== 'Escape') return;
-      const overlays = useAppStore.getState().openOverlays;
-      if (overlays.settings || overlays.identityModal || overlays.playerSettings) return;
-      if (e.target instanceof HTMLElement && ['INPUT', 'TEXTAREA'].includes(e.target.tagName)) {
+      if ((e.key !== 'Escape' && e.code !== 'Escape') || e.defaultPrevented) return;
+      const st = useAppStore.getState();
+      const overlays = st.openOverlays;
+      if (overlays.settings || overlays.identityModal || overlays.playerSettings || st.desktopHandoffState.status !== 'idle') return;
+      if (isTextEntryTarget(e.target)) {
         return;
       }
       if (passwordTargetRoom) {
-        setPasswordTargetRoom(null);
+        if (!document.querySelector('[data-join-password-modal]')) {
+          setPasswordTargetRoom(null);
+        }
       } else if (screen !== 'room') {
         setScreen('menu');
       }

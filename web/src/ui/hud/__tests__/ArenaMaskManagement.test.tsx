@@ -68,7 +68,7 @@ describe('Room management while the competition feed is blocked', () => {
     clickEl(host.querySelector('[data-room-capsule-trigger]'));
     const popover = find('[data-room-popover]')!;
     expect(popover.parentElement).toBe(document.body);
-    expect(popover.classList.contains('z-[45]')).toBe(true);
+    expect(popover.classList.contains('z-[48]')).toBe(true);
     const scroll = find('[data-room-panel-scroll]')!;
     expect(scroll.contains(find('[data-room-header-row]'))).toBe(false);
     expect(scroll.classList.contains('overflow-auto')).toBe(true);

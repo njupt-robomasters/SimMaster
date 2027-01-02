@@ -119,14 +119,14 @@ describe('Room panel, roles and formations', () => {
     expect(document.querySelector('[data-member-batch-toolbar]')).not.toBeNull();
   });
 
-  it('portals dropdown to document.body at z-[45] above HUD and below blocking modals, removing legacy solo toy / LAN split copy', () => {
+  it('portals dropdown to document.body at z-[48] matching QuickSim/QuickGraphics above HUD and below blocking modals, removing legacy solo toy / LAN split copy', () => {
     const host = mountElement(<HudRoomPanel inline />);
     clickEl(host.querySelector('[data-room-capsule-trigger]'));
 
     const popover = document.body.querySelector('[data-room-popover]') as HTMLElement | null;
     expect(popover).not.toBeNull();
     expect(popover!.parentElement).toBe(document.body);
-    expect(popover!.className).toContain('z-[45]');
+    expect(popover!.className).toContain('z-[48]');
     expect(popover!.style.maxHeight).toBe('calc(100dvh - 64px)');
 
     const text = popover!.textContent ?? '';

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { isMatchingKeyCode } from '@/input/KeyboardBindings';
 import { POWER_RUNE_HOLD_TRIGGER_SECONDS } from '@/sim/referee/RuleSet2027';
 import { useAppStore } from '@/store';
+import { isTextEntryTarget } from '@/ui/common/isTextEntryTarget';
 import { keyCaption, supplyShortcutBlocked } from './supplyHotkeys';
 
 type HoldSource = 'keyboard' | 'pointer';
@@ -55,8 +56,7 @@ export function useRuneHold(
     const onKeyDown = (e: KeyboardEvent) => {
       if (keyboardExternal || e.repeat || e.isComposing || e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey ||
           !isMatchingKeyCode(e.code, binding)) return;
-      const target = e.target as HTMLElement | null;
-      if (target?.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target?.tagName ?? '')) return;
+      if (isTextEntryTarget(e.target)) return;
       if (document.querySelector('[role="dialog"], [aria-modal="true"]')) return;
       begin('keyboard');
     };

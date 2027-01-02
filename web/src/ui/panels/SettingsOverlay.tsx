@@ -3,6 +3,7 @@ import type { RoomDirectoryEntry } from '@/contracts';
 import type { AppScreen } from '@/contracts/SessionPersistenceTypes';
 import { useAppStore } from '@/store';
 import type { SettingsOverlayMode } from '@/store/types';
+import { isTextEntryTarget } from '@/ui/common/isTextEntryTarget';
 import { ArenaEscConfirmModal } from '@/ui/settings/ArenaEscConfirmModal';
 import { SystemPreferencesPage } from '@/ui/settings/SystemPreferencesPage';
 
@@ -45,6 +46,7 @@ export function SettingsOverlay({
   const storeOpen = useAppStore((s) => s.openOverlays.settings);
   const storeMode = useAppStore((s) => s.settingsOverlayMode);
   const identityModalOpen = useAppStore((s) => s.openOverlays.identityModal);
+  const desktopHandoffOpen = useAppStore((s) => s.desktopHandoffState.status !== 'idle');
   const storeScreen = useAppStore((s) => s.screen);
   const screen = screenOverride ?? storeScreen;
   const currentRoom = useAppStore((s) => s.currentRoom);
@@ -70,7 +72,8 @@ export function SettingsOverlay({
   useEffect(() => {
     if (!isOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.key !== 'Escape' && e.code !== 'Escape') || e.repeat || identityModalOpen) return;
+      if ((e.key !== 'Escape' && e.code !== 'Escape') || e.repeat || identityModalOpen || desktopHandoffOpen) return;
+      if (isTextEntryTarget(e.target)) return;
       if (
         resolvedMode === 'system-preferences' &&
         typeof document !== 'undefined' &&
@@ -86,7 +89,7 @@ export function SettingsOverlay({
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [isOpen, identityModalOpen, resolvedMode, controlledClose, closeOverlay]);
+  }, [isOpen, identityModalOpen, desktopHandoffOpen, resolvedMode, controlledClose, closeOverlay]);
 
   if (!isOpen) return null;
 

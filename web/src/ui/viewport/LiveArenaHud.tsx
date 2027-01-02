@@ -222,7 +222,7 @@ export const LiveArenaHud = React.memo(function LiveArenaHud({
     <>
       <div
         data-arena-hud-ready={snapshot.arenaId === arenaId ? 'true' : 'false'}
-        className="relative z-10 opacity-100"
+        className="pointer-events-none absolute inset-0"
       >
         <ArenaHudRoot
           handheld={phone}

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
 import { MatchStage, type ArenaId, type MatchRobotSnapshot, type MatchSnapshot, type TeamSide } from '@/contracts';
 import { useAppStore } from '@/store';
+import { isTextEntryTarget } from '@/ui/common/isTextEntryTarget';
 import type { ControlZoneDisplayItem, MinimapPing, MinimapRobotPose } from '../hudTypes';
 import { TabMatchStatsModal } from './TabMatchStatsModal';
 import {
@@ -16,8 +17,22 @@ export type OfficialAuxPanelKind = 'tab' | 'tilde' | 'f12' | 'map';
 /** Holding M longer than this threshold turns KeyM into hold-to-peek; quick taps toggle open/closed. */
 const MAP_HOLD_THRESHOLD_MS = 320;
 
-const BLOCKING_MODAL_SELECTOR =
-  '[data-keybind-capturing="true"], [data-identity-modal], [data-settings-overlay], [data-player-settings-panel], [data-settlement-overlay], [data-quick-graphics-popover], [data-quick-sim-popover], [data-room-popover]';
+const BLOCKING_MODAL_SELECTOR = [
+  '[data-keybind-capturing="true"]',
+  '[data-identity-modal]',
+  '[data-desktop-handoff-overlay]',
+  '[data-settings-overlay]',
+  '[data-player-settings-panel]',
+  '[data-settlement-overlay]',
+  '[data-quick-graphics-popover]',
+  '[data-quick-sim-popover]',
+  '[data-room-popover]',
+  '[data-robot-context-menu]',
+  '[data-value-editor-popup]',
+  '[data-round-editor-popup]',
+  '[data-handheld-drawer]',
+  '[data-room-dialog]',
+].join(', ');
 
 export interface OfficialAuxPanelsHostProps {
   snapshot: MatchSnapshot;
@@ -43,20 +58,6 @@ export interface OfficialAuxPanelsHostProps {
   /** Notifies parent viewport whenever the interactive `M` Big Map opens or closes so pointer lock & driving input suspend cleanly. */
   toggleBigMapRef?: Ref<() => void>;
   onBigMapOpenChange?: (open: boolean) => void;
-}
-
-function isEditableTarget(target: EventTarget | null): boolean {
-  if (!target || typeof target !== 'object') return false;
-  const el = target as HTMLElement;
-  if (el.isContentEditable) return true;
-  const tag = el.tagName?.toUpperCase();
-  if (tag === 'TEXTAREA') return true;
-  if (tag === 'INPUT') {
-    const inputType = (el as HTMLInputElement).type?.toLowerCase() ?? 'text';
-    return !['range', 'checkbox', 'radio', 'button'].includes(inputType);
-  }
-  if (typeof el.getAttribute === 'function' && el.getAttribute('role') === 'textbox') return true;
-  return false;
 }
 
 function hasBlockingModalOpen(): boolean {
@@ -180,7 +181,7 @@ export function OfficialAuxPanelsHost({
     activePanel,
   };
 
-  const toggleMap = useCallback(() => {
+  const toggleMap = useCallback((source: 'keyboard' | 'imperative' = 'imperative') => {
     const current = stateRef.current;
     if (current.disabled || !current.canOpenMap || hasBlockingModalOpen()) return;
     if (current.activePanel === 'map') {
@@ -189,10 +190,11 @@ export function OfficialAuxPanelsHost({
       return;
     }
     if (document.pointerLockElement) document.exitPointerLock?.();
-    mapOpenedAtRef.current = Date.now();
+    // Only keyboard KeyM starts a hold-to-peek timer; clicking the minimap ⤢ button stays toggled open.
+    mapOpenedAtRef.current = source === 'keyboard' ? Date.now() : 0;
     setActivePanel('map');
   }, []);
-  useImperativeHandle(toggleBigMapRef, () => toggleMap, [toggleMap]);
+  useImperativeHandle(toggleBigMapRef, () => () => toggleMap('imperative'), [toggleMap]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -201,7 +203,7 @@ export function OfficialAuxPanelsHost({
     const onEscapeCapture = (e: KeyboardEvent) => {
       if (e.code !== 'Escape' && e.key !== 'Escape') return;
       if (stateRef.current.activePanel !== 'map') return;
-      if (hasBlockingModalOpen()) return;
+      if (hasBlockingModalOpen() || isTextEntryTarget(e.target)) return;
       e.preventDefault();
       e.stopImmediatePropagation();
       e.stopPropagation();
@@ -212,14 +214,15 @@ export function OfficialAuxPanelsHost({
     const onKeyDown = (e: KeyboardEvent) => {
       const { disabled: isDisabled, isSpectator: spectator, activePanel: cur } = stateRef.current;
       if (isDisabled) return;
-      if (isEditableTarget(e.target)) return;
+      if (isTextEntryTarget(e.target)) return;
 
       // KeyM: non-repeat toggle + hold-to-peek Tactical Big Map (blocked while modals are open).
-      if (e.code === 'KeyM' && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey) {
+      // While open, allow both M and Shift+M to reliably close Big Map.
+      if (e.code === 'KeyM' && !e.ctrlKey && !e.altKey && !e.metaKey && (!e.shiftKey || cur === 'map')) {
         if (!stateRef.current.canOpenMap || hasBlockingModalOpen()) return;
         e.preventDefault();
         if (e.repeat) return;
-        toggleMap();
+        toggleMap('keyboard');
         return;
       }
 
@@ -230,16 +233,17 @@ export function OfficialAuxPanelsHost({
         return;
       }
 
-      // Tab: strictly logged-in players only; NEVER preventDefault or intercept for spectators.
+      // Tab: strictly logged-in players only; NEVER preventDefault or intercept for spectators or open modals.
       if (e.code === 'Tab' && !e.ctrlKey && !e.altKey && !e.metaKey) {
-        if (spectator) return;
+        if (spectator || hasBlockingModalOpen()) return;
         e.preventDefault();
         setActivePanel((prev) => (prev === 'tab' ? prev : 'tab'));
         return;
       }
 
-      // Backquote (~): available when not disabled & not typing in an editable control.
+      // Backquote (~): available when not disabled, not behind a blocking modal, and not typing in a form control.
       if (e.code === 'Backquote' && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        if (hasBlockingModalOpen()) return;
         e.preventDefault();
         setActivePanel((prev) => (prev === 'tilde' ? prev : 'tilde'));
         return;
@@ -247,6 +251,7 @@ export function OfficialAuxPanelsHost({
 
       // Bare F12 only: preserves Ctrl+Shift+I / Ctrl+Shift+J / modified DevTools shortcuts.
       if (e.code === 'F12' && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey) {
+        if (hasBlockingModalOpen()) return;
         e.preventDefault();
         setActivePanel((prev) => (prev === 'f12' ? prev : 'f12'));
       }

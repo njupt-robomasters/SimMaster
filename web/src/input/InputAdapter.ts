@@ -3,6 +3,7 @@ import {
   type LegStance, type NativeKeyBindingsConfig, type PlayerActionKind, type RobotControllerActionSpec,
 } from '@/contracts';
 import { isCameraModeAllowed } from '@/contracts/CameraPermissions';
+import { isTextEntryTarget } from '@/ui/common/isTextEntryTarget';
 import { ViewportMouseCapturePolicy, type ViewportPointerButtonState } from './NativeInputModels';
 import { DEFAULT_GAMEPAD_DEADZONE, DEFAULT_GAMEPAD_LOOK_SPEED, GamepadSampler } from './GamepadSampler';
 import {
@@ -73,8 +74,7 @@ export class InputAdapter {
   private attached = false;
 
   private readonly handleKeyDownBound = (event: KeyboardEvent) => {
-    if (event.defaultPrevented || event.isComposing || isEditableElement(event.target) ||
-        (typeof HTMLSelectElement !== 'undefined' && event.target instanceof HTMLSelectElement)) return;
+    if (event.defaultPrevented || event.isComposing || isTextEntryTarget(event.target)) return;
     this.routeKeyDown(event.code, event.repeat, event);
   };
   private readonly handleKeyUpBound = (e: KeyboardEvent) => this.processKeyUp(e.code);

@@ -1,5 +1,6 @@
 import type { PointerCaptureController } from './PointerCaptureController';
 import type { PointerCaptureCallbacks, PointerDomBridge } from './InputTypes';
+import { isTextEntryTarget } from '@/ui/common/isTextEntryTarget';
 
 type PointerEventHandlers = Pick<PointerCaptureController,
   | 'handleMouseMove'
@@ -13,16 +14,7 @@ type PointerEventHandlers = Pick<PointerCaptureController,
 >;
 
 export function isEditableElement(target: EventTarget | null): boolean {
-  if (!target || typeof HTMLElement === 'undefined') return false;
-  if (!(target instanceof HTMLElement)) return false;
-  if (target.isContentEditable) return true;
-  const tag = target.tagName;
-  if (tag === 'TEXTAREA') return true;
-  if (tag === 'INPUT') {
-    const inputType = (target as HTMLInputElement).type?.toLowerCase() ?? 'text';
-    return !['range', 'checkbox', 'radio', 'button'].includes(inputType);
-  }
-  return false;
+  return isTextEntryTarget(target, { includeSelect: false });
 }
 
 /** Browser listeners and native lock requests. A fulfilled request alone never implies capture. */

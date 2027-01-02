@@ -1,7 +1,6 @@
 import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import type { AssetLoadProgress } from '@/contracts';
 import { isVt13RemoteEligible } from '@/app/runtime/EngineInput';
-import { playerScreenMask } from '@/app/runtime/PlayerScreen';
 import { I18nProvider, useI18n, loadLanguageDictionary, type SupportedLanguage } from '@/i18n';
 import { AssetLoadingOverlay, assetManager } from '@/assets';
 import { DEFAULT_DESKTOP_RELEASES_URL } from '@/app/desktopHandoff';
@@ -33,6 +32,7 @@ import { useSiteStatsHeartbeat } from '@/ui/panels/mainMenu/SiteStatsBadge';
 import { shouldDisplaySplash, SplashView } from '@/ui/panels/SplashView';
 import { ArenaViewport } from '@/ui/ArenaViewport';
 import { RayTracingStartupOverlay } from '@/ui/arena/RayTracingStartupOverlay';
+import { canShowRobotTools } from '@/ui/panels/diagnosticFocusOrder';
 
 export {
   preloadIdentityModal,
@@ -86,11 +86,7 @@ function SimMasterShell() {
   React.useLayoutEffect(() => {
     useAppStore.getState().setHandheld(handheld);
   }, [handheld]);
-  const showRobotTools = useAppStore((s) => {
-    if (handheld || s.selectedTeam === 'spectator' || s.selectedRobotId <= 0) return false;
-    const snap = s.matchSnapshot;
-    return !snap || !playerScreenMask(snap.stage, snap.robots.find(r => r.robotId === s.selectedRobotId));
-  });
+  const showRobotTools = useAppStore((s) => canShowRobotTools({ ...s, handheld }));
   const isMcuVt13DockEligible = useAppStore((s) => isVt13RemoteEligible(s));
   const openOverlays = useAppStore((s) => s.openOverlays);
   const settingsOverlayMode = useAppStore((s) => s.settingsOverlayMode);

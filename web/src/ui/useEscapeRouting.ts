@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { useAppStore } from '@/store';
 import { isTextEntryTarget } from './common/isTextEntryTarget';
+import { canShowRobotTools, getDiagnosticWindowOrder } from './panels/diagnosticFocusOrder';
 
 const TOP_POPOVER_SELECTOR =
   '[data-quick-graphics-popover], [data-quick-sim-popover]';
@@ -11,9 +12,38 @@ const FLOATING_DISMISSIBLE_SELECTOR =
 const SYSTEM_PAGE_POPOVER_SELECTOR =
   '[data-system-preferences-page] [data-quick-graphics-popover], [data-system-preferences-page] [data-quick-sim-popover]';
 
+const HANDLED_GLOBAL_MODAL_SELECTOR =
+  '[data-room-dialog], [data-desktop-handoff-overlay], [data-settlement-overlay], [data-identity-modal], [data-settings-overlay], [data-player-settings-panel], [data-handheld-drawer], [data-testid="touch-layout-editor"]';
+
 const POINTER_LOCK_ESCAPE_COOLDOWN_MS = 250;
 
 const dismissibleTools = ['positionIndicators', 'oscilloscope', 'vt13'] as const;
+
+function isIdentityModalBusy(): boolean {
+  return Boolean(document.querySelector('[data-identity-modal][data-modal-busy="true"]'));
+}
+
+/** Finds the LIFO topmost non-global sub-modal (or standalone `[data-modal-close]` trigger). */
+function findTopmostSubModal(): { container: HTMLElement; closeBtn: HTMLButtonElement | null } | null {
+  const dialogs = Array.from(
+    document.querySelectorAll<HTMLElement>('[role="dialog"][aria-modal="true"]'),
+  ).filter((el) => !el.matches(HANDLED_GLOBAL_MODAL_SELECTOR));
+  if (dialogs.length > 0) {
+    const container = dialogs[dialogs.length - 1];
+    return {
+      container,
+      closeBtn: container.querySelector<HTMLButtonElement>('[data-modal-close]'),
+    };
+  }
+  const closeButtons = Array.from(
+    document.querySelectorAll<HTMLButtonElement>('[data-modal-close]'),
+  ).filter((btn) => !btn.closest(HANDLED_GLOBAL_MODAL_SELECTOR));
+  if (closeButtons.length > 0) {
+    const closeBtn = closeButtons[closeButtons.length - 1];
+    return { container: closeBtn, closeBtn };
+  }
+  return null;
+}
 
 function pointerCaptured(): boolean {
   return Boolean(document.pointerLockElement || document.querySelector('[data-pointer-captured="true"]'));
@@ -59,8 +89,9 @@ export function useEscapeRouting(handleCancelDesktopHandoff: () => void): void {
         consumeEscape(e);
         const cancel = roomDialog.querySelector<HTMLButtonElement>('[data-room-exit-cancel]');
         if (cancel) cancel.click();
-        else if (st.openOverlays.identityModal) st.closeOverlay('identityModal');
-        else if (st.openOverlays.settings) st.closeOverlay('settings');
+        else if (st.openOverlays.identityModal) {
+          if (!isIdentityModalBusy()) st.closeOverlay('identityModal');
+        } else if (st.openOverlays.settings) st.closeOverlay('settings');
         return;
       }
 
@@ -79,10 +110,12 @@ export function useEscapeRouting(handleCancelDesktopHandoff: () => void): void {
         return;
       }
 
-      // Priority 1: z-[60] IdentityModal
+      // Priority 1: z-[70] IdentityModal (never force-close while busy)
       if (st.openOverlays.identityModal) {
         consumeEscape(e);
-        st.closeOverlay('identityModal');
+        if (!isIdentityModalBusy()) {
+          st.closeOverlay('identityModal');
+        }
         return;
       }
 
@@ -116,12 +149,22 @@ export function useEscapeRouting(handleCancelDesktopHandoff: () => void): void {
         return;
       }
 
-      // Priority 4: z-40 non-blocking diagnostic windows
-      const tool = dismissibleTools.find(key => st.openOverlays[key]);
-      if (tool) {
-        consumeEscape(e);
-        st.closeOverlay(tool);
-        return;
+      // Priority 4: z-[37..39] non-blocking diagnostic windows (only when visible; LIFO topmost first)
+      if (canShowRobotTools(st)) {
+        const order = getDiagnosticWindowOrder();
+        let topmostTool: (typeof dismissibleTools)[number] | undefined;
+        for (let i = order.length - 1; i >= 0; i -= 1) {
+          const candidate = order[i];
+          if (st.openOverlays[candidate]) {
+            topmostTool = candidate;
+            break;
+          }
+        }
+        if (topmostTool) {
+          consumeEscape(e);
+          st.closeOverlay(topmostTool);
+          return;
+        }
       }
 
       // Yield to Stage-1 pointer capture release before opening ArenaEscConfirmModal
@@ -142,12 +185,11 @@ export function useEscapeRouting(handleCancelDesktopHandoff: () => void): void {
       }
 
       if (st.screen === 'lobby' || st.screen === 'room') {
-        const subModal = document.querySelector<HTMLElement>('.fixed.inset-0.z-50');
+        const subModal = findTopmostSubModal();
         if (subModal) {
-          const closeBtn = subModal.querySelector<HTMLButtonElement>('button[aria-label]');
-          if (closeBtn) {
-            consumeEscape(e);
-            closeBtn.click();
+          consumeEscape(e);
+          if (subModal.closeBtn && !subModal.closeBtn.disabled) {
+            subModal.closeBtn.click();
           }
           return;
         }
@@ -187,7 +229,7 @@ export function useEscapeRouting(handleCancelDesktopHandoff: () => void): void {
       if (
         st.openOverlays.settings ||
         st.openOverlays.playerSettings ||
-        dismissibleTools.some(key => st.openOverlays[key]) ||
+        (canShowRobotTools(st) && dismissibleTools.some(key => st.openOverlays[key])) ||
         st.openOverlays.identityModal ||
         st.openOverlays.touchEditor
       ) {

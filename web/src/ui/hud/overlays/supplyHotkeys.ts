@@ -1,12 +1,16 @@
 import { NATIVE_KEY_BINDINGS, type NativeKeyBindingsConfig } from '@/contracts';
 import { isMatchingKeyCode } from '@/input/KeyboardBindings';
+import { isTextEntryTarget } from '@/ui/common/isTextEntryTarget';
 import type { DerivedSupplyModalsState } from './supplyModalState';
 import { remoteShortcut, type RemoteOrderKind } from './RemoteOrderCards';
 
 const blockingPanels = [
   '[data-handheld-drawer]', '[data-handheld-map]', '[data-mobile-rotation]',
   '[data-keybind-capturing="true"]', '[data-settings-overlay]', '[data-identity-modal]',
-  '[data-settlement-overlay]', '[data-room-popover]', '[data-robot-context-menu]',
+  '[data-desktop-handoff-overlay]', '[data-player-settings-panel]',
+  '[data-quick-graphics-popover]', '[data-quick-sim-popover]',
+  '[data-official-aux-panel="map"]', '[data-settlement-overlay]',
+  '[data-room-popover]', '[data-robot-context-menu]',
   '[data-round-editor-popup]', '[data-value-editor-popup]',
 ].join(',');
 
@@ -38,8 +42,7 @@ export function supplyHotkey(
 ): SupplyHotkey | undefined {
   const { code, ctrlKey, altKey, metaKey } = event;
   if (event.isComposing || event.defaultPrevented || altKey || metaKey) return;
-  const target = event.target as HTMLElement | null;
-  if (target?.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target?.tagName ?? '')) return;
+  if (isTextEntryTarget(event.target)) return;
   if (ctrlKey) {
     if (state.supplyModal === 'hp' && !confirming) return remoteShortcut(code);
     return;
@@ -51,7 +54,7 @@ export function supplyHotkey(
   }
   if (state.supplyModal === 'none') return;
   const closeCode = state.supplyModal === 'hp' ? bindings.remote : state.isHero ? 'KeyI' : bindings.ammo;
-  if (code === 'Escape' || isMatchingKeyCode(code, closeCode)) return 'close';
+  if (event.key === 'Escape' || code === 'Escape' || isMatchingKeyCode(code, closeCode)) return 'close';
   if (confirming) {
     if (isMatchingKeyCode(code, bindings.confirm) || code === 'Enter') return 'confirm';
     if (isMatchingKeyCode(code, bindings.cancel)) return 'back';

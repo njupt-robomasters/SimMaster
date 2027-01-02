@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { canOpenExchange } from '@/app/runtime/PlayerEligibility';
 import type { MatchRobotSnapshot, MatchSnapshot } from '@/contracts';
-import { isEditableElement } from '@/input/PointerDomEvents';
+import { isTextEntryTarget } from '@/ui/common/isTextEntryTarget';
 import { useAppStore } from '@/store';
 import type { ArenaHudRootProps, SupplyModalMode } from '../hudTypes';
 import { supplyShortcutBlocked } from '../overlays/supplyHotkeys';
@@ -36,7 +36,7 @@ export function useHudSupply(
     if (!isLocalHeavy || !canOpenAmmo || competitionBlocked || activeSupplyModal === 'ammo') return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.isComposing || e.repeat || e.ctrlKey || e.altKey || e.metaKey || e.code !== 'KeyI') return;
-      if (isEditableElement(e.target) || e.target instanceof HTMLSelectElement || supplyShortcutBlocked()) return;
+      if (isTextEntryTarget(e.target) || supplyShortcutBlocked()) return;
       const st = useAppStore.getState();
       if (st.openOverlays.settings || st.openOverlays.identityModal || st.openOverlays.touchEditor) return;
       e.preventDefault();

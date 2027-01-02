@@ -487,7 +487,7 @@ export function HudRoomPanel({
 
   const { top, left, maxWidth, maxHeight } = anchorPos;
   const popoverContent = expanded ? (
-    <div ref={popoverRef} data-room-popover className="fixed z-[45] pointer-events-auto select-none"
+    <div ref={popoverRef} data-room-popover className="fixed z-[48] pointer-events-auto select-none"
       style={{ top, left, width: splitSettings ? 800 : 460, maxWidth, maxHeight }}>
       <ArenaChamferFrame cutSize={10} accentEdge="top" accentColor={SM_THEME.blue} showBrackets className="w-full flex flex-col p-[13px]" style={{ maxHeight }}>
         {body}
