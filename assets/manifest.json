@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "appVersion": "0.1.0",
-  "generatedAtIso": "2027-01-02T03:41:30.777Z",
+  "generatedAtIso": "2027-01-02T05:09:36.392Z",
   "maxSingleFileBytes": 20992740,
-  "totalBytes": 95788230,
+  "totalBytes": 95821442,
   "arenas": [
     {
       "id": "rmuc2027_7v7",
@@ -48,8 +48,8 @@
       "labelKey": "assetBundle.core",
       "stage": 0,
       "kind": "core",
-      "totalBytes": 1733174,
-      "fileCount": 19,
+      "totalBytes": 1758204,
+      "fileCount": 25,
       "dependencies": []
     },
     "shared_arena_textures": {
@@ -161,7 +161,7 @@
       "labelKey": "robotPackage.TunnelSentry",
       "stage": 1,
       "kind": "robot",
-      "totalBytes": 7961478,
+      "totalBytes": 7961569,
       "fileCount": 10,
       "dependencies": [
         "core"
@@ -172,8 +172,8 @@
       "labelKey": "robotPackage.TunnelSentry",
       "stage": 2,
       "kind": "robot-local",
-      "totalBytes": 236119,
-      "fileCount": 3,
+      "totalBytes": 238986,
+      "fileCount": 4,
       "dependencies": [
         "robot_tunnel_sentry"
       ]
@@ -183,7 +183,7 @@
       "labelKey": "robotPackage.WheelLeggedInfantry",
       "stage": 1,
       "kind": "robot",
-      "totalBytes": 10835293,
+      "totalBytes": 10835390,
       "fileCount": 11,
       "dependencies": [
         "core"
@@ -194,8 +194,8 @@
       "labelKey": "robotPackage.WheelLeggedInfantry",
       "stage": 2,
       "kind": "robot-local",
-      "totalBytes": 223918,
-      "fileCount": 3,
+      "totalBytes": 229045,
+      "fileCount": 4,
       "dependencies": [
         "robot_wheel_leg"
       ]
@@ -959,6 +959,60 @@
       "compression": "meshopt"
     },
     {
+      "path": "robots/shared/controllers/chassis.js",
+      "sizeBytes": 7640,
+      "sha256": "8a768ce2616454d0cab6bc87cc7a096223264fbca404752d95419e80359da2e4",
+      "contentType": "text/javascript",
+      "bundleId": "core",
+      "stage": 0,
+      "compression": "none"
+    },
+    {
+      "path": "robots/shared/controllers/default_body.js",
+      "sizeBytes": 3330,
+      "sha256": "7285837898b741fea5a049197f67585a7b714629a164ffcdff801043cfbcac36",
+      "contentType": "text/javascript",
+      "bundleId": "core",
+      "stage": 0,
+      "compression": "none"
+    },
+    {
+      "path": "robots/shared/controllers/dual_yaw_fold.js",
+      "sizeBytes": 4922,
+      "sha256": "ed4fbfab231f184fc5714573a40fd6e36c91e72007330962754c278e8ac75560",
+      "contentType": "text/javascript",
+      "bundleId": "core",
+      "stage": 0,
+      "compression": "none"
+    },
+    {
+      "path": "robots/shared/controllers/gimbal.js",
+      "sizeBytes": 2676,
+      "sha256": "60e898d37698c46b361922a73ee7a2aa8e5be505bd73688e3f4c3bf2e8f69079",
+      "contentType": "text/javascript",
+      "bundleId": "core",
+      "stage": 0,
+      "compression": "none"
+    },
+    {
+      "path": "robots/shared/controllers/math.js",
+      "sizeBytes": 1233,
+      "sha256": "72e67229b131b66fe711445bdd8117af615395a1bf66a8458fc29247f7cd3cf2",
+      "contentType": "text/javascript",
+      "bundleId": "core",
+      "stage": 0,
+      "compression": "none"
+    },
+    {
+      "path": "robots/shared/controllers/wheel_leg_balance.js",
+      "sizeBytes": 5229,
+      "sha256": "c1e33d87c83006f93c0bfa8416bb5c925e177ff27f677423bf5b287a8a23cbd8",
+      "contentType": "text/javascript",
+      "bundleId": "core",
+      "stage": 0,
+      "compression": "none"
+    },
+    {
       "path": "robots/shared/drivers/birdfly_supercap.js",
       "sizeBytes": 830,
       "sha256": "be9c3634599c71745e169d27d5eac256427f19941c2a2f130dec4db65453bbad",
@@ -1085,6 +1139,15 @@
       "compression": "meshopt"
     },
     {
+      "path": "robots/tunnel_sentry/local/controller.js",
+      "sizeBytes": 2867,
+      "sha256": "79e008a8e8ff6dc6bc76faa3157b475a582861894f2484fd45ed526357101031",
+      "contentType": "text/javascript",
+      "bundleId": "robot-local:tunnel_sentry",
+      "stage": 2,
+      "compression": "none"
+    },
+    {
       "path": "robots/tunnel_sentry/local/drivers/referee_can_relay.js",
       "sizeBytes": 358,
       "sha256": "c992a61827e01a6b857bb1371f44b78324b9dde79166456afc33fac46caa85ec",
@@ -1194,11 +1257,20 @@
     },
     {
       "path": "robots/tunnel_sentry/robot.json",
-      "sizeBytes": 5518,
-      "sha256": "b4cc90b24dc4fbac37a8e8c31f0c566ea6a7ed57079791bb3ee55d591671bca7",
+      "sizeBytes": 5609,
+      "sha256": "5e205a1168f13d95b3464ce1f4eb1099c164c9c28abbf1f27b36330fdb38e262",
       "contentType": "application/json",
       "bundleId": "robot_tunnel_sentry",
       "stage": 1,
+      "compression": "none"
+    },
+    {
+      "path": "robots/wheel_leg/local/controller.js",
+      "sizeBytes": 5127,
+      "sha256": "33cdecc3712f885c72d68605cb6a71b4a629c9e13ff848e7969deefb6795aab3",
+      "contentType": "text/javascript",
+      "bundleId": "robot-local:wheel_leg",
+      "stage": 2,
       "compression": "none"
     },
     {
@@ -1320,8 +1392,8 @@
     },
     {
       "path": "robots/wheel_leg/robot.json",
-      "sizeBytes": 5981,
-      "sha256": "a93985d32c23e2e6a67c5314529a8d5dc55ae16a46f21ee7a3d7d7032c5de9a8",
+      "sizeBytes": 6078,
+      "sha256": "a43e518d00f63a2bfdc5d99dc36eceb5e00bf12e370c9710b6bf0fa09a42b103",
       "contentType": "application/json",
       "bundleId": "robot_wheel_leg",
       "stage": 1,
