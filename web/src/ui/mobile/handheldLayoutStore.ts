@@ -4,7 +4,7 @@ import {
 } from './touchGeometry';
 import { getDefaultStorage, isRecord, layoutVersion, readLayout, writeLayout, type StorageLike } from './touchLayoutStorage';
 import {
-  HANDHELD_CONTROLS, defaultHandheldPreset,
+  defaultHandheldPreset, isValidHandheldControlId,
   type HandheldAdjustment, type HandheldPreset, type HandheldPresetId,
 } from './handheldLayout';
 
@@ -37,9 +37,9 @@ function readPreset(id: HandheldPresetId, presets: unknown[]): HandheldPreset {
   if (typeof data.stickDeadzone === 'number') preset.stickDeadzone = clampStickDeadzone(data.stickDeadzone);
   if (!isRecord(data.widgets)) return preset;
 
-  for (const key of HANDHELD_CONTROLS) {
-    const item = data.widgets[key];
-    if (!isRecord(item)) continue;
+  // Keep valid core controls and dynamic `action:<id>` overrides; silently drop stale legacy keys.
+  for (const [key, item] of Object.entries(data.widgets)) {
+    if (!isValidHandheldControlId(key) || !isRecord(item)) continue;
     const adjustment: HandheldAdjustment = {
       xPct: numberInRange(item.xPct, 0, 1),
       yPct: numberInRange(item.yPct, 0, 1),

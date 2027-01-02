@@ -68,10 +68,9 @@ describe('body registry and local-only configuration', () => {
   it('exports a stable body ZIP independent of wrapper, ECU, firmware and sensor configuration', async () => {
     const a = buildValidPackageFiles();
     a['local/sensors/radar.json'] = encode({ calibration: 'local-A' });
-    a['local/motors.json'] = encode({ settings: [] });
-    a['local/supercaps.json'] = encode({ settings: [] });
+    a['local/drivers/motor.js'] = utf8('export const parameters = { id: 3 };');
     const b = buildValidPackageFiles();
-    b['local/firmware/main.elf'] = new Uint8Array(readFileSync(resolve(root, 'wheel_leg/local/firmware/down.elf')));
+    b['local/firmware/main.elf'] = new Uint8Array(readFileSync(resolve(root, 'wheel_leg/local/firmware/chassis.elf')));
     b['local/sensors/radar.json'] = encode({ calibration: 'local-B' });
     const wrapped = Object.fromEntries(Object.entries(b).reverse().map(([name, bytes]) => ['战车 B/' + name, bytes]));
     const first = await loadRobotZipPackage(zipSync(a));
@@ -110,6 +109,12 @@ describe('body registry and local-only configuration', () => {
     const manifest = listBuiltinRobotManifests().find(body => body.transmissions)!;
     const ecu = JSON.parse(readFileSync(resolve(root, manifest.profileId, 'local/ecu.json'), 'utf8'));
     expect(readEcuManifest(ecu, { manifest }).boardCount).toBe(ecu.boards.length);
+    const invalid = structuredClone(ecu);
+    invalid.boards[0].clockMHz = 0;
+    expect(() => readEcuManifest(invalid, { manifest })).toThrow(/clockMHz/);
+    invalid.boards[0].clockMHz = 168;
+    invalid.actuators[0].driver = 'local/drivers/../motor.js';
+    expect(() => readEcuManifest(invalid, { manifest })).toThrow(/drivers/);
     const unbound = structuredClone(ecu);
     unbound.actuators = unbound.actuators.filter((a: { transmissionInput: string }) => a.transmissionInput !== 'A');
     expect(() => readEcuManifest(unbound, { manifest })).toThrow(/inputs for transmission/);
@@ -119,7 +124,7 @@ describe('body registry and local-only configuration', () => {
     const stale = structuredClone(ecu);
     stale.transmissions = [];
     expect(() => readEcuManifest(stale, { manifest })).toThrow(/Unknown transmission/);
-    for (const patch of [{ name: 'unknown' }, { hip: 'not_a_joint' }, { knee: 'not_a_joint' }, { mirror: 0 }]) {
+    for (const patch of [{ name: 'unknown' }, { joints: ['not_a_joint'] }, { inputs: ['A', 'A'] }, { mirror: 0 }]) {
       const altered = structuredClone(ecu);
       Object.assign(altered.transmissions[0], patch);
       expect(() => readEcuManifest(altered, { manifest })).toThrow(/transmission/i);

@@ -1,4 +1,5 @@
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
+import { patchUserPreferences } from '@/app/UserPreferencesStore';
 import { isVt13RemoteEligible } from '@/app/runtime/EngineInput';
 import type { PlayerActionKind } from '@/contracts';
 import { formatRefereeNotice } from '@/i18n/formatRefereeNotice';
@@ -7,6 +8,9 @@ import { useAppStore } from '@/store';
 import type { HudMemberAction, ScoreboardEditTarget } from '@/ui/hud/hudTypes';
 
 export function updateDirectParams(patch: Partial<RobotParameters>) {
+  if (patch.autoAimMode !== undefined) {
+    patchUserPreferences({ directControlParams: { autoAimMode: patch.autoAimMode } });
+  }
   const { updateRobotParams } = useAppStore.getState().commands;
   if (updateRobotParams) void updateRobotParams(patch);
   else simMasterRuntime.session.setRobotParameters(patch);

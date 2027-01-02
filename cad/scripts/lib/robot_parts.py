@@ -282,11 +282,47 @@ def machining(triangles, tolerance=QUANTIZATION_MM):
     return 'plate', 'two-face stock'
 
 
+def module_envelopes(mounts, link):
+    """Oriented bounds in mm, ordered by depth, right, up in each mounting frame."""
+    from .robot_hardware import armor_frames, rear_led_frame
+
+    for origin, axes in armor_frames(mounts, link):
+        # The deeper bosses of an intact casing are recognised by in_armor_module.
+        # Stop short of separate support plates at -19.5 mm on fused CAD links.
+        yield origin, axes, [-19.4, -71, -68], [2.8, 71, 68]
+    rear = mounts.get('rearLed')
+    if rear and rear['mountLink'] == link:
+        origin, axes = rear_led_frame(rear)
+        yield origin, axes, [-30.2, -143, -25], [1.4, 143, 31.5]
+
+
+def strip_at_mounts(meshes, groups, mounts, link):
+    # Test all three corners. Crossing triangles remain part of the original
+    # bracket or frame, even when its tip enters the module's bounding box.
+    boxes = list(module_envelopes(mounts, link))
+    if not boxes:
+        return
+    for (_, points, faces), sections in zip(meshes, groups, strict=True):
+        remove = np.zeros(len(faces), dtype=bool)
+        for origin, axes, lo, hi in boxes:
+            local = (points - origin) @ axes
+            inside = np.all((lo <= local) & (local <= hi), axis=1)
+            remove |= np.all(inside[faces], axis=1)
+        for key in list(sections):
+            indices = sections[key]
+            remaining = indices[~remove[indices]]
+            if remaining.size:
+                sections[key] = remaining
+            else:
+                del sections[key]
+
+
 def classify_link(meshes, profile, link, *, authored=False, wheel=False, report=None, omit_modules=False):
     """Return material -> triangle indices for each input primitive, all in link-local mm."""
     from collections import defaultdict
     from .robot_hardware import Part, WINDOWS, identify
 
+    omit_modules = omit_modules and profile.get('stripOriginalAtMounts', True)
     result = [defaultdict(list) for _ in meshes]
     parts = []
     for index, (hint, points, faces) in enumerate(meshes):
@@ -311,4 +347,7 @@ def classify_link(meshes, profile, link, *, authored=False, wheel=False, report=
             report.append(dict(link=link, section=part.primitive, source=hint, group=part.group, reason=part.reason,
                                center=part.center.round(3).tolist(), size=part.size.round(3).tolist(),
                                triangles=len(part.faces), first=int(part.faces[0])))
-    return [{group: np.sort(np.concatenate(ids)) for group, ids in groups.items()} for groups in result]
+    selected = [{group: np.sort(np.concatenate(ids)) for group, ids in groups.items()} for groups in result]
+    if omit_modules:
+        strip_at_mounts(meshes, selected, profile['mounts'], link)
+    return selected

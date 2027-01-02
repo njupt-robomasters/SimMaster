@@ -157,7 +157,8 @@ bool Scene::Impl::prepareRobotsForFrame(Frame &f, const IndustrialView *sensor) 
             fraction = std::clamp(fraction, 0.f, 1.f);
             f.robotLeds[ri] = {float(r.team), r.lightsOn ? 1.f : 0.f, fraction, float(r.ledState)};
             const int tile = render::armor::robotTile(r);
-            if (tile) f.robotArmor[ri] = {float(tile), shared.armorCoverage[tile - 1], 0.f, 0.f};
+            if (tile) f.robotArmor[ri] = {float(tile), shared.armorCoverage[tile - 1],
+                                         r.heatRatio, r.isHeatLocked ? 1.f : 0.f};
             const auto model = robot.profiles.find(r.profileId);
             if (model == robot.profiles.end()) continue;
             const auto &rig = model->second;
@@ -210,9 +211,9 @@ bool Scene::Impl::prepareRobotsForFrame(Frame &f, const IndustrialView *sensor) 
                     const auto &bm = nodeWorld[ll.nodeIndex];
                     Vec wp{0, 0, 0, q == 4 ? ll.area * fraction : ll.area};
                     auto center = ll.position;
-                    // The LI01 main strip is anchored at local -Z and grows/shrinks along +Z, so its centroid shifts.
                     if (q == 4 && fraction < 1.f)
-                        center[2] -= ll.halfWidth * (1.f - fraction);
+                        for (int axis = 0; axis < 3; ++axis)
+                            center[axis] -= ll.lateral[axis] * ll.halfWidth * (1.f - fraction);
                     Vec wd{0, 0, 0, float(ri * rig.localLights.size() + q)};
                     for (int row = 0; row < 3; ++row) {
                         wp[row] = bm.data[row][3];

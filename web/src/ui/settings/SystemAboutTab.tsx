@@ -1,3 +1,5 @@
+import bornOfFire from '@/assets/images/credits/born-of-fire.png';
+import southChinaTigers from '@/assets/images/credits/south-china-tigers.png';
 import { ExternalLink, Info, Scale } from 'lucide-react';
 import { useI18n } from '@/i18n';
 import { useAppStore } from '@/store';
@@ -71,7 +73,7 @@ export const OPEN_SOURCE_ASSET_ATTRIBUTIONS: readonly AssetAttributionEntry[] = 
     licenseEn: 'CC BY-NC-SA 4.0',
     licenseTone: 'cc',
     url: 'https://bbs.robomaster.com/article/1938192',
-    logoPath: './assets/images/credits/born-of-fire.png',
+    logoPath: bornOfFire,
     logoAltZh: '南京航空航天大学金城学院 Born of Fire 战队队徽',
     logoAltEn: 'NUAA Jincheng College Born of Fire Team Logo',
   },
@@ -91,7 +93,7 @@ export const OPEN_SOURCE_ASSET_ATTRIBUTIONS: readonly AssetAttributionEntry[] = 
     licenseEn: 'CC BY-NC-SA 4.0',
     licenseTone: 'cc',
     url: 'https://bbs.robomaster.com/article/1969791',
-    logoPath: './assets/images/credits/south-china-tigers.png',
+    logoPath: southChinaTigers,
     logoAltZh: '华南理工大学 华南虎战队队徽',
     logoAltEn: 'South China University of Technology South China Tigers Team Logo',
   },
@@ -111,7 +113,7 @@ export const OPEN_SOURCE_ASSET_ATTRIBUTIONS: readonly AssetAttributionEntry[] = 
     licenseZh: '已获授权',
     licenseEn: 'Authorized',
     licenseTone: 'authorized',
-    logoPath: './assets/images/credits/south-china-tigers.png',
+    logoPath: southChinaTigers,
     logoAltZh: '华南理工大学 华南虎战队队徽',
     logoAltEn: 'South China University of Technology South China Tigers Team Logo',
   },

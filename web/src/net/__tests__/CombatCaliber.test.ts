@@ -56,8 +56,8 @@ describe('host impact speed, timing and raw damage', () => {
     expect(hit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ hitPosXMm: 0, hitPosYMm: 5 }));
   });
 
-  for (const [ammo, speed, raw] of [[infantry, 12, 20], [heavy, 8, 200]] as const) {
-    it.each([3, 10, 11])(`applies exactly ${raw} HP to target %i above ${speed} m/s`, async victim => {
+  for (const [ammo, raw] of [[infantry, 20], [heavy, 200]] as const) {
+    it.each([3, 10, 11])(`applies exactly ${raw} HP to target %i on first front contact`, async victim => {
       const { session, referee, hit, fire, report } = await range(ammo);
       if (victim === 10) session.applyRefereeCommand('set-red-outpost-hp', undefined, 0);
       clearDefense(session);
@@ -66,14 +66,14 @@ describe('host impact speed, timing and raw damage', () => {
       const before = hp();
       expect(before).toBeGreaterThan(raw);
       fire(1);
-      report(1, victim, 4);
-      report(1, victim, speed);
+      report(1, victim, -4);
+      report(1, victim, 0);
       expect(hit).not.toHaveBeenCalled();
       expect(hp()).toBe(before);
-      report(1, victim, speed + 2 ** -49);
-      report(1, victim, speed + 1);
+      report(1, victim, 4);
+      report(1, victim, 13);
       expect(hit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-        impactNormalSpeedMps: speed + 2 ** -49, hitPosXMm: 57, hitPosYMm: 46, targetId: victim,
+        impactNormalSpeedMps: 4, hitPosXMm: 57, hitPosYMm: 46, targetId: victim,
       }));
       expect(hp()).toBe(before - raw);
     });

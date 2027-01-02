@@ -1,7 +1,7 @@
 import { NATIVE_KEY_BINDINGS, type NativeKeyBindingsConfig } from '@/contracts';
 import type { InputAdapterCallbacks } from './InputTypes';
 import {
-  isMatchingKeyCode, normalizeKeyBindings, resolveJumpCode, resolveSpinCcwCode, rightModifierFor,
+  isMatchingKeyCode, normalizeKeyBindings, resolveSpinCcwCode, rightModifierFor,
 } from './KeyboardBindings';
 
 export const VT13_KEY_BIT_F = 0x0200; // Official RoboMaster VT13 / 0x0304 bit 9 (KeyF)
@@ -46,7 +46,6 @@ export interface KeyboardSampleFrame {
   moveRight: number;
   spinCcw: boolean;
   spinCw: boolean;
-  jump: boolean;
   superCapCode: string;
 }
 
@@ -76,14 +75,13 @@ export class KeyboardSampler {
     callbacks.onVt13KeysChange?.(mask, new Set(this.pressedCodes));
   }
 
-  public sample(jumpBlocked: boolean): KeyboardSampleFrame {
+  public sample(): KeyboardSampleFrame {
     const kb = this.keyBindings;
     return {
       moveForward: this.resolveOpposingAxis(kb.moveForward, kb.moveBackward),
       moveRight: this.resolveOpposingAxis(kb.moveRight, kb.moveLeft),
       spinCcw: this.isCodePressed(resolveSpinCcwCode(kb)),
       spinCw: this.isCodePressed(kb.spinTopCw ?? NATIVE_KEY_BINDINGS.spinTopCw),
-      jump: !jumpBlocked && this.isCodePressed(resolveJumpCode(kb)),
       // Gamepad callbacks can clear held keys before the boost state is read.
       superCapCode: kb.superCap,
     };

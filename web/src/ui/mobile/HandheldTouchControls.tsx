@@ -19,28 +19,24 @@ export interface HandheldControlsProps {
 
 type Access = ReturnType<InputAdapter['getTouchAccess']>;
 
-function available(id: HandheldControlId, access: Access, caps: RobotInputCapabilities, rune: boolean) {
+function available(id: HandheldControlId, access: Access) {
   if (id === 'aim-pad') return true;
   if (id === 'btn-camera') return access.camera;
-  if (!access.drive) return false;
-  if (id === 'btn-autoaim') return access.autoAim;
-  if (id === 'btn-jump') return caps.canJump;
-  if (id === 'btn-fold') return caps.hasFold;
-  if (id === 'btn-stance') return caps.hasLegs;
-  if (id === 'btn-rune') return rune;
-  return true;
+  return access.drive;
 }
 
 function ActiveControls({
-  inputAdapter, access, viewportSize, robotCapabilities = {}, stickMode = 'fixed', canActivatePowerRune = false, runeHoldProgress,
+  inputAdapter, access, viewportSize, stickMode = 'fixed',
 }: HandheldControlsProps & { access: Access }) {
   const en = useI18n().language === 'en-US';
   const layout = useSyncExternalStore(handheldLayoutStore.subscribe, handheldLayoutStore.getState);
+  const robotActions = useSyncExternalStore(inputAdapter.subscribeRobotActions, inputAdapter.getRobotActions);
+  const actionState = useSyncExternalStore(inputAdapter.subscribeRobotActionState, inputAdapter.getRobotActionState);
   const preset = activeHandheldPreset(layout);
-  const { ref, size, widgets } = useHandheldStage(preset, viewportSize);
+  const { ref, size, widgets } = useHandheldStage(preset, viewportSize, robotActions);
   const visible = useMemo(
-    () => widgets.filter((widget) => widget.visible && available(widget.id, access, robotCapabilities, canActivatePowerRune)),
-    [widgets, access, robotCapabilities, canActivatePowerRune],
+    () => widgets.filter((widget) => widget.visible && available(widget.id, access)),
+    [widgets, access],
   );
   const { feedback, handlers } = useHandheldPointers(inputAdapter, preset, stickMode, visible);
 
@@ -60,7 +56,8 @@ function ActiveControls({
           widget={widget}
           en={en}
           feedback={feedback}
-          runeProgress={runeHoldProgress}
+          autoAimAvailable={access.autoAim}
+          actionState={actionState}
           {...handlers(widget)}
         />
       ))}

@@ -12,6 +12,7 @@ export function useRuneHold(
   robotId: number | undefined,
   externalProgress: number | undefined,
   onTrigger: (() => void) | undefined,
+  allowInHandheldDrawer = false,
 ) {
   const binding = useAppStore((st) => st.keyBindings.powerRuneInteract);
   const trigger = useRef(onTrigger);
@@ -27,11 +28,12 @@ export function useRuneHold(
   }, []);
 
   const begin = useCallback((source: HoldSource) => {
-    if (!available || holding.current || supplyShortcutBlocked()) return;
+    const blocked = !(allowInHandheldDrawer && source === 'pointer') && supplyShortcutBlocked();
+    if (!available || holding.current || blocked) return;
     holding.current = source;
     const start = performance.now();
     const tick = () => {
-      if (supplyShortcutBlocked()) {
+      if (!(allowInHandheldDrawer && source === 'pointer') && supplyShortcutBlocked()) {
         stop();
         return;
       }
@@ -45,7 +47,7 @@ export function useRuneHold(
       }
     };
     frame.current = window.requestAnimationFrame(tick);
-  }, [available, stop]);
+  }, [allowInHandheldDrawer, available, stop]);
 
   const keyboardExternal = externalProgress !== undefined;
   useEffect(() => {

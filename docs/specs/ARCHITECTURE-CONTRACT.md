@@ -51,7 +51,7 @@ MQTT Keep Alive 为 12 秒。就绪后静默 1.5 秒发一次 `PINGREQ`，满 3 
 | `answer` | `to, epoch, sdp` | 仅房主应答客机，收到重复 `offer` 时重发原应答 |
 | `ice` | `to, epoch, candidates` | 两端边收集边发。收集完成或重发 `offer`、`answer` 时补发已收集的全部候选，空批跳过 |
 
-每台客机只连房主。大厅后台预取官方 `POST /api/turn-credentials`，Web 同源，桌面默认源 `https://simmaster.app`。仅 [Pages 函数](../../functions/api/turn-credentials.ts) 持有 `CF_TURN_KEY_ID` 和 `CF_TURN_API_TOKEN`，通过 Cloudflare Realtime 签发一小时凭证。客户端仅内存缓存，到 TTL 的 80% 后按需刷新。
+每台客机只连房主。大厅后台预取官方 `POST /api/turn-credentials?optional=1`，HTTP 回环跳过，绑定缺失返回 204，Web 同源，桌面默认源 `https://simmaster.app`。仅 [Pages 函数](../../functions/api/turn-credentials.ts) 持有 `CF_TURN_KEY_ID` 和 `CF_TURN_API_TOKEN`，通过 Cloudflare Realtime 签发一小时凭证。客户端仅内存缓存，到 TTL 的 80% 后按需刷新。
 
 两端各自在新建 `RTCPeerConnection` 前取凭证，命中缓存即用，否则复用本机正在进行的预取，最多等 2 秒。将有效 TURN 和 STUN 一起交给原生 ICE，`iceTransportPolicy: 'all'`，优先直连。未启用、超时或失败均静默使用 STUN。等待期间关闭、重置或切换角色须取消旧协商。
 
@@ -66,6 +66,7 @@ MQTT Keep Alive 为 12 秒。就绪后静默 1.5 秒发一次 `PINGREQ`，满 3 
 - 房主一次同步校验，成功回 `WELCOME { epoch, roomMeta, matchTick, props }`，失败回 `REJECT { code }` 并关闭该连接。仅通过验证的会话能发送房间指令或接任。
 - 同 UID 验签和验密成功后，旧端收 `END(REPLACED)` 并停重试，新端继承原席位、管理权与加入顺位。刷新只从本页 `sessionStorage` 取房号与摘要，复用同一条 JOIN。
 - `uid === hostUid` 才拥有房主权限。原房主 `ownerUid` 恢复或同页刷新后先接入代理，应用 `WELCOME`、完成进场且正常连通后自动发一次 `RECLAIM_HOST`。代理核验后回 `TRANSFER_HOST(flag=false)`，原房主以 `epoch + 1` 接任。只有当前房主同时为 `ownerUid` 才能授权永久移交并设置 `flag=true`。代理只能转交代理权，收发双方都须保留永久归属。
+- `NotStarted` 时已验证的在线驾驶员可以修改自己所坐席位的五项数值、等级和扶正。房主按当前席位和阶段复核，扶正命令发回驾驶端执行。7V7 控制度仅限非负值，3V3 为 0–600，Ch3 指令数值与 Ch1 队伍控制度均使用 int64。
 - 管理员不可踢房主或其他管理员，不得撤销管理员。切图意图由 `UpdateConfig.change_map` 标识，道具指令校验 `arena_epoch`。
 
 ### 2.5 三个超时与交接
@@ -86,7 +87,7 @@ MQTT Keep Alive 为 12 秒。就绪后静默 1.5 秒发一次 `PINGREQ`，满 3 
 
 | 通道 | 语义 | 数据 |
 | --- | --- | --- |
-| Ch0 | 不可靠无序 | 30 Hz 位姿，每第三帧带关节，高频帧不重复传车型字符串 |
+| Ch0 | 不可靠无序 | 30 Hz 位姿，每帧随位姿包带 `int16` 量化关节角，支持多级 `worldStabilizedJoints[]` 与 ≤150 ms 全关节连续外推，高频帧不重复传车型字符串 |
 | Ch1 | 不可靠无序 | `MatchTick` 仅含在线或本局参战过的车辆，空闲 2 Hz、开赛或战斗 10 Hz。落地弹丸按包长分批 |
 | Ch2 | 可靠无序 | `FireShot`、`HitReport`。房主单点验弹量和热量，按 `(attackerId, shotId)` 去重，转发排除原发射者 |
 | Ch3 | 可靠有序 | 入房、房管、静态元数据、事件和电控自绘。已连接双方空闲 500 ms 时发 `HEARTBEAT`，接收时仅刷新活性。禁止将密码、本机路径写入 `RoomMeta`，禁重复大检查点与应用层分片 |
@@ -95,7 +96,7 @@ MQTT Keep Alive 为 12 秒。就绪后静默 1.5 秒发一次 `PINGREQ`，满 3 
 
 ## 3. 渲染抽象层（`IRenderBackend`）
 - 定义位置：`web/src/contracts/IRenderBackend.ts`。
-- 业务层仅提交纯数据 `RenderFrameState`（赛场/场馆 ID、主/副相机姿态、机器人位姿+关节+`LI01` 10 态灯条+血量/复活比例+点阵车号 `armorNumber`、场地道具权威状态、弹丸列表、画质/曝光配置、预览自瞄开关）。
+- 业务层仅提交纯数据 `RenderFrameState`（赛场/场馆 ID、主/副相机姿态、机器人位姿+关节+`LI01` 10 态灯条+血量/复活比例+测速条 `heatRatio` / `isHeatLocked`+点阵车号 `armorNumber`、场地道具权威状态、弹丸列表、画质/曝光配置、预览自瞄开关）。
 - 注册后端槽位：`three-webgpu`（自动回退 `three-webgl2`）、`render-shm`（浏览器和桌面均可热切原生光追渲染器，Web 经本地 WS 接收 SMVC H.264/HEVC 并用 WebCodecs 直绘，硬件能力不足时回退 BGRA8，Electron 通过 preload 读 SMFB，两端以 rAF 展示）、`wgpu-native`（预留）。
 - 主画面与自瞄工业相机共用基础场景与画质底座，各自维护独立曝光与成像预设（工业相机跳过艺术泛光与 3D 调试指示器）。
 
@@ -129,13 +130,13 @@ MQTT Keep Alive 为 12 秒。就绪后静默 1.5 秒发一次 `PINGREQ`，满 3 
 ## 5. 共享资产、`assets/manifest.json` 与三层浏览器存储
 - 引擎有本地 `assets/` 时直读。缺少资源时，由浏览器从已缓存的数据生成文件表。引擎和原生进程不访问外网获取资产。HTTP 请求带 Bearer 及 `X-SimMaster-Client`（当前主控的 `assetSession`）。
 - `POST /v1/assets/plan` 和 `POST /v1/assets/commit` 都接收 `{files:[{path,sha256,size}],localRobotIds?:string[]}`。计划返回 `{missing,local,ready}`，仅对缺失内容调用 `PUT /v1/assets/blobs/{sha256}` 上传二进制文件。按实际字节和 SHA-256 校验，提交完整视图后才通知物理、传感器与渲染。重启命中缓存仍需发布视图。
-- `robots/<profileId>/robot.json` v4、`model/`、`physics/` 构成车体。真实运动关节、发射机构几何、装甲、炮口、相机与雷达挂点均归车体。`robot_<profileId>` 分包的 `kind` 为 `robot`，阶段 1，仅依赖 `core`。车体必须能脱离扩展独立加载。
-- 可选的 `local/` 保存 `ecu.json` v2、`firmware/*.elf`、器件库与算法配置。`robot-local:<profileId>` 的 `kind` 为 `robot-local`，阶段 2，仅依赖同 ID 车体，默认加载计划排除该包。板卡的 `firmwarePath` 从车体根算起。`launcher` 执行器映射引用车体几何，五连杆映射须匹配传动名称、镜像和关节。详见[机器人包契约](../robot-package-guide.md)。
-- `localRobotIds` 缺省或为空时，传入文件与 ZIP 只含车体。只有本机驾驶且启用单片机仿真的车型可加入此列表。直控、观战、预览和其他玩家的车辆无需扩展。房间仅同步车型与运动状态，各端自行安装车体，不经联机协议交换 ZIP、板卡配置或固件。
+- `robots/<profileId>/robot.json` v4、`model/`、`physics/` 构成车体。真实运动关节、可选多级世界稳定关节 `worldStabilizedJoints[]`、发射机构几何、装甲、炮口、相机与雷达挂点均归车体。`robot_<profileId>` 分包的 `kind` 为 `robot`，阶段 1，仅依赖 `core`。车体必须能脱离扩展独立加载。
+- 可选的 `local/` 保存游戏直控脚本 `controller.js`、单片机配置 `ecu.json` v2、`firmware/*.elf`、`drivers/*.js` 与算法配置。`robot-local:<profileId>` 的 `kind` 为 `robot-local`，阶段 2，仅依赖同 ID 车体，默认加载计划排除该包。`controller.js` 严格留在本机前端物理 Worker 执行，严禁经联机同步或随资产计划上传至 C++ Engine；纯车体 ZIP 缺失 `local/controller.js` 时回退至 `shared/controllers/default_body.js`。板卡的 `firmwarePath` 从车体根算起。`launcher` 执行器映射引用车体几何，五连杆映射须匹配传动名称、镜像和关节。详见[机器人包契约](../robot-package-guide.md)。
+- `localRobotIds` 缺省或为空时，传入文件与 ZIP 只含车体。只有本机驾驶且启用单片机仿真的车型可加入此列表（始终排除 `local/controller.js`）。直控、观战、预览和其他玩家的车辆无需向 C++ Engine 传扩展。房间仅同步车型与运动状态，各端自行安装车体，不经联机协议交换 ZIP、直控脚本、板卡配置或固件。
 - 自定义包按 `imports/<profileId>.zip` 投递。同名覆盖不改原文件，仅大小写不同的 ID 不可并存。本地树提交空计划会撤销覆盖。量化 GLB 中挂在父节点下的无名网格叶子共用父变换。Meshopt 的虚拟缓冲区必须由内嵌数据供给。
 - 所有运行资产由 `scripts/assets/build-assets.mjs` 声明式生成，单文件严格 `≤ 25 MiB`（`26214400` 字节）；`floor-print.png` 永久无损 PNG，`assets/audio/` 原样无损严禁压缩，新增 3D 文件使用 `<= 64` 字符纯 ASCII 短名，严禁打包官方闭源原图；C++ `render` 与 Web 共用同一套压缩 `assets/`。
 - 根 `assets/manifest.json` 同时提供 `arenas`、`venues`、`bundles` 和 `files`。`web/_headers` 与本地预览对该清单使用 `Cache-Control: no-cache`。资源记录包含相对路径、字节数、SHA-256、分包与加载阶段（`0..3`），拉取时附加 `?v=<sha8>`。材质清单 `materials.json` 保留可选 `nir905` 与 `floor-nir905.png` 槽位。
-- 七目录为 `arenas/`、`robots/`、`environments/`、`textures/`、`audio/`、`images/`、`i18n/`。场地与机器人主模型为 `physics/mujoco.xml`，7V7 引入 `props.xml`，自定义车按 `robot.json` 中声明的相对路径加载。场馆和各赛场共用 `textures/`。飞镖检测贴纸随场地分包。`textures/armor-module.glb` 与线性无损 `textures/armor-matrix.png` 由 Web、D3D12/Vulkan、Metal 共享。挂点 `mounts.armor` 声明光窗中心和外法向。点阵图集左上原点，按行排列 1、3、4、7、基地、前哨站，光窗角色依次为机器人 21、基地 22、前哨站 23。
+- 资源目录为 `arenas/`、`robots/`、`environments/`、`audio/`、`i18n/`，界面图片由 Vite 打包。场地与机器人主模型为 `physics/mujoco.xml`，7V7 引入 `props.xml`。赛场公共贴图在 `arenas/shared/`，场馆包独立包含其贴图。飞镖检测贴纸随场地分包。`robots/shared/` 中的 `armor-module.glb`、`armor-matrix.png` 和 `rear-led.glb` 由 Web、D3D12/Vulkan、Metal 共享。挂点 `mounts.armor` 声明光窗中心和外法向。点阵图集左上原点，按行排列 1、3、4、7、基地、前哨站，光窗角色依次为机器人 21、基地 22、前哨站 23。
 - **三层浏览器持久化架构**（全端统一单路径 `IndexedDB` + 轻量 `localStorage`，无 `CacheStorage` 双轨）：
   1. **永久身份层**（`simmaster-identity`：Ed25519 私钥 + 12 位 UID）：一键清缓存与版本升级硬豁免；
   2. **同步用户偏好层**（`simmaster.prefs.v1`：静音/音量、画质、语言、键位/灵敏度、3D 指示记忆）：同版 F5 须在音频与渲染初始化前 `t=0ms` 同步生效；

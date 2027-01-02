@@ -50,6 +50,7 @@ describe('Engine asset publication', () => {
   it('projects a direct-drive scene without ECU or ELF files and keeps the original catalog', async () => {
     const { assets, selection, origin } = await scene();
     const { blobs, transport } = engine();
+    selection.official.bundles.push('venue_default_studio');
     const original = JSON.stringify(selection.official.manifest);
     const sync = () => syncEngineAssets(assets, transport, selection, signal);
     expect(await sync()).toBe(true);
@@ -58,11 +59,13 @@ describe('Engine asset publication', () => {
     const paths = files.map(file => file.path);
     expect(paths).toEqual(expect.arrayContaining([
       'manifest.json', 'arenas/lab_flat/field.glb', 'arenas/lab_flat/physics/mujoco.xml',
-      'textures/concrete-mr.webp', 'textures/armor-matrix.png', 'textures/armor-module.glb', 'robots/wheel_leg/robot.json',
+      'arenas/shared/concrete-mr.webp', 'robots/shared/armor-matrix.png', 'robots/shared/armor-module.glb',
+      'robots/shared/rear-led.glb', 'robots/wheel_leg/robot.json',
       'robots/wheel_leg/model/materials.json', 'robots/wheel_leg/model/robot.glb',
       'robots/wheel_leg/physics/mujoco.xml',
     ]));
     expect(paths.some(path => path.includes('/local/'))).toBe(false);
+    expect(paths.some(path => path.endsWith('.js'))).toBe(false);
     expect(transport.planAssets.mock.calls[0][0].localRobotIds).toBeUndefined();
     expect(origin.mock.calls.some(([url]) => String(url).includes('/local/'))).toBe(false);
     expect(paths.some(path => /^(audio|i18n|images\/ui|arenas\/rmuc2027_7v7|robots\/tunnel_sentry)\//.test(path))).toBe(false);
@@ -95,9 +98,11 @@ describe('Engine asset publication', () => {
     expect(plan.localRobotIds).toEqual(['wheel_leg']);
     expect(plan.files.map(file => file.path)).toEqual(expect.arrayContaining([
       'robots/tunnel_sentry/robot.json', 'robots/wheel_leg/local/ecu.json',
-      'robots/wheel_leg/local/firmware/up.elf', 'robots/wheel_leg/local/firmware/down.elf',
+      'robots/wheel_leg/local/firmware/gimbal.elf', 'robots/wheel_leg/local/firmware/chassis.elf',
+      'robots/shared/drivers/birdfly_supercap.js', 'robots/shared/drivers/five_bar.js',
     ]));
     expect(plan.files.some(file => file.path.startsWith('robots/tunnel_sentry/local/'))).toBe(false);
+    expect(plan.files.some(file => file.path.includes('/controllers/') || file.path.endsWith('/controller.js'))).toBe(false);
     expect(origin.mock.calls.some(([url]) => String(url).includes('/tunnel_sentry/local/'))).toBe(false);
     await expect(syncEngineAssets(assets, transport, { ...selection, localProfileId: 'missing' }, signal))
       .rejects.toThrow('Missing local robot bundle');
@@ -134,10 +139,11 @@ describe('Engine asset publication', () => {
 
   it('uses verified cached aliases offline and only reads the missing digest', async () => {
     const { assets, selection, origin } = await scene();
-    await assets.getBlob('textures/deck-mr.webp');
+    selection.official.bundles.push('venue_default_studio');
+    await assets.getBlob('environments/default_studio/concrete-mr.webp');
     origin.mockClear().mockRejectedValue(new Error('offline'));
     const { transport } = engine();
-    const digest = selection.official.manifest.files.find(f => f.path === 'textures/deck-mr.webp')!.sha256;
+    const digest = selection.official.manifest.files.find(f => f.path === 'environments/default_studio/concrete-mr.webp')!.sha256;
     transport.planAssets.mockResolvedValue({ local: false, ready: false, missing: [digest, digest] });
     transport.commitAssets.mockResolvedValue(undefined);
     const read = vi.spyOn(assets, 'getEngineBlob');

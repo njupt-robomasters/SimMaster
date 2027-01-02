@@ -12,8 +12,8 @@ type Sources = Parameters<typeof collectScopeSamples>[0];
 
 const ecu = {
   schemaVersion: 2,
-  boards: [{ boardId: 'main', type: 'C_BOARD', mountLink: 'base_link', firmwarePath: 'local/firmware/main.elf' }],
-  actuators: ['flywheel_left', 'flywheel_right', 'feeder'].map(name => ({ name })),
+  boards: [{ boardId: 'main', type: 'C_BOARD', clockMHz: 168, mountLink: 'base_link', firmwarePath: 'local/firmware/main.elf' }],
+  actuators: ['flywheel_left', 'flywheel_right', 'feeder'].map(name => ({ name, driver: 'shared/drivers/dji_m3508.js' })),
 };
 const motorIds = { left: 'flywheel_left', right: 'flywheel_right', feeder: 'feeder' };
 

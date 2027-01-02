@@ -658,6 +658,38 @@ def vector(values):
     return " ".join(f"{value:.12g}" for value in values)
 
 
+def add_ballistic_solids(world, bodies, tag, team, sign, bx, contacts):
+    """Inset ray surfaces use the same moving bodies as the driving hulls."""
+    def ray(node, name, kind, pos, size, **attrs):
+        ET.SubElement(node, "geom", name=f"prop_{name}_ray", type=kind, group="4",
+                      pos=vector(pos), size=vector(size), contype="0", conaffinity="0", **attrs)
+
+    base = f"base_{tag}"
+    ray(world, f"{base}_upper", "cylinder", (bx, 0, 1.183), (.060, .143))
+    ray(bodies[22 + team], f"{base}_crown", "box", (bx, 0, 1.2495), (.098, .116, .0765))
+    for leaf in range(3):
+        angle = math.radians(leaf * 120)
+        radial = sign * np.array([math.cos(angle), -math.sin(angle), 0.])
+        # The three shield ribs sit between adjacent armor windows. Keep the
+        # open sectors clear even for grazing shots at the bottom row.
+        ray(bodies[2 + team * 3 + leaf], f"{base}_petal_{leaf}", "box",
+            [bx, 0, .745] + .315 * radial, (.063, .163, .244),
+            euler=vector((0, 0, math.atan2(radial[1], radial[0]))))
+
+    post = f"outpost_{tag}"
+    foot = bodies[27 + team]
+    ray(foot, f"{post}_hub", "cylinder", (0, 0, 1.157), (.155, .107))
+    ray(foot, f"{post}_top", "cylinder", (0, 0, 1.3665), (.095, .1025))
+    for blade, (center, half_extents, yaw) in enumerate(contacts):
+        # End the arm behind the tilted armor, including its lower edge.
+        distance = math.hypot(center[0], center[1]) - half_extents[0]
+        reach = (distance - .150) / 2 + .028
+        radius = .150 + reach
+        ray(bodies[8 + team], f"{post}_arm_{blade}", "box",
+            (radius * math.cos(yaw), radius * math.sin(yaw), center[2]),
+            (reach, half_extents[1], half_extents[2]), euler=vector((0, 0, yaw)))
+
+
 def export_prop_mjcf(arena, axes, outpost_pivot, instances, contacts):
     """Bind the GLB rest-space meshes to the native Z-up articulated hierarchy."""
     mj = ET.Element("mujoco", model="rmuc2027_props")
@@ -731,6 +763,7 @@ def export_prop_mjcf(arena, axes, outpost_pivot, instances, contacts):
         for blade, (center, half_extents, yaw) in enumerate(contacts):
             geom(rotor, f"prop_{post}_arm_{blade}", "box", center, half_extents,
                  group="5", euler=vector((0, 0, yaw)))
+        add_ballistic_solids(world, bodies, tag, team, sign, bx, contacts)
 
         # CAD exports the door in its raised pose. Travel is the rail length, not vertical height.
         door = body(20 + team)

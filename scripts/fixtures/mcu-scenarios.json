@@ -4,8 +4,8 @@
     "robotId": 3,
     "visionPort": "CDC1",
     "rmppApps": {
-      "up": "leg/leg_up",
-      "down": "leg/leg_down"
+      "gimbal": "leg/leg_up",
+      "chassis": "leg/leg_down"
     },
     "expected": {
       "cdcPorts": 1,

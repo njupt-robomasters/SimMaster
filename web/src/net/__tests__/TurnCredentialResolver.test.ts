@@ -10,7 +10,6 @@ const server = { urls: ['turn:turn.cloudflare.com:3478?transport=udp'], username
 describe('official TURN credentials', () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['performance', 'setTimeout', 'clearTimeout'] });
-    vi.stubEnv('VITE_ENABLE_CF_TURN', 'true');
     vi.stubGlobal('location', { protocol: 'https:' });
   });
   afterEach(() => {
@@ -33,7 +32,7 @@ describe('official TURN credentials', () => {
     await vi.advanceTimersByTimeAsync(1);
     await expect(prefetch).resolves.toBeUndefined();
     expect(aborted).toHaveBeenCalledTimes(1);
-    expect(offlineLogger.warn).toHaveBeenCalledExactlyOnceWith('NET', 'TURN unavailable, using STUN', { timeout: true });
+    expect(offlineLogger.info).toHaveBeenCalledExactlyOnceWith('NET', 'TURN unavailable, using STUN', { timeout: true });
     expect(resolver.iceServers()).toHaveLength(1);
     expect(vi.getTimerCount()).toBe(0);
   });
@@ -46,7 +45,7 @@ describe('official TURN credentials', () => {
     const first = resolver.prefetch();
     expect(resolver.prefetch()).toBe(first);
     await first;
-    expect(fetch).toHaveBeenCalledWith('/api/turn-credentials', expect.objectContaining({ method: 'POST' }));
+    expect(fetch).toHaveBeenCalledWith('/api/turn-credentials?optional=1', expect.objectContaining({ method: 'POST' }));
     await vi.advanceTimersByTimeAsync(2879999);
     await resolver.prefetch();
     expect(resolver.iceServers().slice(1)).toEqual([server]);
@@ -85,7 +84,7 @@ describe('official TURN credentials', () => {
     vi.stubGlobal('fetch', fetch);
     const resolver = new TurnCredentialResolver();
     await resolver.prefetch();
-    expect(fetch).toHaveBeenCalledWith('https://simmaster.app/api/turn-credentials', expect.anything());
+    expect(fetch).toHaveBeenCalledWith('https://simmaster.app/api/turn-credentials?optional=1', expect.anything());
     expect(resolver.iceServers().slice(1)).toEqual([server, { ...server, urls: ['turn:example:3488', 'turns:example:3488'] }]);
     expect(offlineLogger.info).toHaveBeenCalledExactlyOnceWith('NET', 'TURN ready', { addresses: 3 });
   });
@@ -106,16 +105,25 @@ describe('official TURN credentials', () => {
       await expect(resolver.prefetch()).resolves.toBeUndefined();
       expect(resolver.iceServers()).toHaveLength(1);
     }
-    expect(offlineLogger.warn).toHaveBeenCalledTimes(7);
-    expect(JSON.stringify(vi.mocked(offlineLogger.warn).mock.calls)).not.toContain('example');
+    expect(offlineLogger.info).toHaveBeenCalledTimes(7);
+    expect(JSON.stringify(vi.mocked(offlineLogger.info).mock.calls)).not.toContain('example');
     await resolver.prefetch();
     expect(resolver.iceServers()).toHaveLength(2);
     await vi.advanceTimersByTimeAsync(60000);
     expect(resolver.iceServers()).toHaveLength(1);
   });
 
-  it('performs no request when the official service is disabled', async () => {
-    vi.stubEnv('VITE_ENABLE_CF_TURN', 'false');
+  it('uses STUN silently when the optional binding is absent', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 204 })));
+    const resolver = new TurnCredentialResolver();
+    await resolver.prefetch();
+    expect(resolver.iceServers()).toHaveLength(1);
+    expect(offlineLogger.warn).not.toHaveBeenCalled();
+    expect(offlineLogger.info).not.toHaveBeenCalled();
+  });
+
+  it.each(['localhost', '127.0.0.1', '127.2.3.4', '[::1]'])('skips local HTTP on %s', async hostname => {
+    vi.stubGlobal('location', { protocol: 'http:', hostname });
     const fetch = vi.fn();
     vi.stubGlobal('fetch', fetch);
     const resolver = new TurnCredentialResolver();

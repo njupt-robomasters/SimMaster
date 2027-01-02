@@ -4,151 +4,116 @@ import { MAX_LINEAR_SPEED_MPS } from '@/sim/physics/mujocoWorkerTypes';
 import { HOST_LOST_MS } from './netConstants';
 import { interpolatePosition, type RemoteMotionConstraint } from './sync/RemoteMotion';
 import {
-  MAX_JOINT_ANGLES, MAX_ORES_PER_FRAME, MAX_PACKED_ROBOTS, PACKED_ROBOT_POSE_BYTES,
+  applyFoldFollower, applyWorldYawJoints, clearTrackJointVelocities, isSlideJoint, isSlideJointName,
+  jointsToWorldYaws, sampleTrackJoints, topoSortWorldStabilizedJoints, updateTrackJointState,
+  MAX_ANGULAR_JOINT_VEL_RAD_S, MAX_GIMBAL_VEL_RAD_S, MAX_JOINT_VEL_GAP_MS, MAX_SLIDE_JOINT_VEL_MPS,
+} from './sync/jointStabilization';
+import {
+  MAX_JOINT_ANGLES, MAX_ORES_PER_FRAME, MAX_PACKED_ROBOTS, PACKED_ROBOT_POSE_BYTES, ProtoCodecError,
   encodePackedRobotPose, encodePackedRobotPoseList,
   type ClientFrameMsg, type JointFrameMsg, type OrePoseStateProto, type PackedRobotPose, type WorldFrameMsg,
 } from './ProtoCodec';
+import type {
+  BuildWorldFrameInput, DecodedJointPayload, LocalRobotPoseInput, NormalizedRemoteRobotPose,
+  NormalizedRobotMotionTarget, RobotJointLayoutSpec, RobotTrackState, WorldFrameIngestResult,
+  WorldFrameMetaState, WorldFrameRobotInput, WorldStabilizedJointSpec,
+} from './remotePoseTypes';
+
+export {
+  applyFoldFollower, applyWorldYawJoints, clearTrackJointVelocities, isSlideJoint,
+  jointsToWorldYaws, topoSortWorldStabilizedJoints, updateTrackJointState,
+  MAX_ANGULAR_JOINT_VEL_RAD_S, MAX_GIMBAL_VEL_RAD_S, MAX_JOINT_VEL_GAP_MS, MAX_SLIDE_JOINT_VEL_MPS,
+};
+export type {
+  BuildWorldFrameInput, DecodedJointPayload, LocalRobotPoseInput, NormalizedRemoteRobotPose,
+  NormalizedRobotMotionTarget, RobotJointLayoutSpec, RobotTrackState, WorldFrameIngestResult,
+  WorldFrameMetaState, WorldFrameRobotInput, WorldStabilizedJointSpec,
+};
 
 /** Maximum velocity/angular-velocity extrapolation window in milliseconds (strictly <= 150 ms). */
 export const MAX_REMOTE_EXTRAPOLATION_MS = 150;
 export const MAX_JOINT_ANGLES_PER_ROBOT = MAX_JOINT_ANGLES;
 export const MAX_ROBOTS_PER_WORLD_FRAME = MAX_PACKED_ROBOTS;
 export const MAX_ORES_PER_WORLD_FRAME = MAX_ORES_PER_FRAME;
+export const PACKED_JOINT_BYTES = 2;
 
 export const DEFAULT_POSE_INTERVAL_MS = 1000 / 30;
 export const POSE_GAP_MS = 50;
-export const DEFAULT_JOINT_INTERVAL_MS = 100;
+export const DEFAULT_JOINT_INTERVAL_MS = DEFAULT_POSE_INTERVAL_MS;
 export const MIN_POSE_INTERVAL_MS = 16;
 export const MAX_POSE_INTERVAL_MS = 120;
-export const MIN_JOINT_INTERVAL_MS = 30;
+export const MIN_JOINT_INTERVAL_MS = MIN_POSE_INTERVAL_MS;
 export const MAX_JOINT_INTERVAL_MS = 180;
 export const DEFAULT_STALE_THRESHOLD_MS = HOST_LOST_MS / 3;
 
+const JOINT_ANGLE_SCALE = 32767 / Math.PI;
+const JOINT_ANGLE_INV_SCALE = Math.PI / 32767;
+const JOINT_SLIDE_SCALE = 10000;
+const JOINT_SLIDE_INV_SCALE = 1 / 10000;
 const Z_AXIS: Vec3Tuple = { x: 0, y: 0, z: 1 };
 // Beyond a full interpolation and prediction window at the physics speed limit,
 // blending would sweep a solid collision proxy through unrelated robots.
 const MAX_BLEND_DISTANCE_SQ = (MAX_LINEAR_SPEED_MPS * (MAX_POSE_INTERVAL_MS + MAX_REMOTE_EXTRAPOLATION_MS) / 1000) ** 2;
 
-export interface RobotJointLayoutSpec {
-  profileId: string;
-  syncJoints: readonly string[];
-  gimbalYawJoint?: { name: string; sign: 1 | -1 };
-  foldFollower?: { pitchJoint: string; followerJoint: string; scale?: number };
-  slideJoints?: readonly string[];
-}
-
-export interface DecodedJointPayload {
-  profileId: string;
-  gimbalWorldYawRad: number;
-  gimbalPitchRad: number;
-  joints: Record<string, number>;
-}
-
-export interface NormalizedRobotMotionTarget {
-  robotId: number;
-  profileId?: string;
-  position: Vec3Tuple;
-  orientation: QuatTuple;
-  linearVelocity: Vec3Tuple;
-  angularVelocity: Vec3Tuple;
-  gimbalWorldYawRad: number;
-  gimbalPitchRad: number;
-  joints: Record<string, number>;
-}
-
-export interface NormalizedRemoteRobotPose extends NormalizedRobotMotionTarget {
-  profileId: string;
-  flags: number;
-  angularVelocityZ: number;
-  receivedAtMs: number;
-  serverTimeUs: number;
-  ageMs: number;
-  extrapolationMs: number;
-  isStale: boolean;
-  peerId?: string;
-}
-
-export interface WorldFrameRobotInput {
-  robotId: number;
-  profileId: string;
-  position: Vec3Tuple;
-  orientation: QuatTuple;
-  linearVelocity?: Vec3Tuple;
-  angularVelocityZ?: number;
-  gimbalWorldYawRad?: number;
-  gimbalPitchRad?: number;
-  joints?: Readonly<Record<string, number>>;
-  flags?: number;
-}
-
-export interface LocalRobotPoseInput extends WorldFrameRobotInput {
-  clientTick: number;
-  includeJoints?: boolean;
-  ores?: OrePoseStateProto[];
-}
-
-export interface BuildWorldFrameInput {
-  serverTimeUs?: number;
-  mapId?: number;
-  manualOverrideMask?: number;
-  baseOpenMask?: number;
-  ores?: OrePoseStateProto[];
-  robots: readonly WorldFrameRobotInput[];
-  includeJoints?: boolean;
-}
-
-export interface WorldFrameMetaState {
-  serverTimeUs: number;
-  mapId: number;
-  manualOverrideMask: number;
-  baseOpenMask: number;
-  ores: OrePoseStateProto[];
-  receivedAtMs: number;
-  peerId?: string;
-}
-
-export interface WorldFrameIngestResult {
-  accepted: boolean;
-  robots: NormalizedRemoteRobotPose[];
-  reason?: string;
-}
-
-export interface RobotTrackState {
-  robotId: number;
-  profileId: string;
-  peerId?: string;
-  prevPose: PackedRobotPose;
-  currPose: PackedRobotPose;
-  hasPrevPose: boolean;
-  poseReceivedMs: number;
-  lastBroadcastMs?: number;
-  poseIntervalMs: number;
-  recoveryUntilMs?: number;
-  serverTimeUs: number;
-  lastClientTick: number;
-  prevGimbalYawRad: number;
-  currGimbalYawRad: number;
-  prevGimbalPitchRad: number;
-  currGimbalPitchRad: number;
-  prevJoints: Record<string, number>;
-  currJoints: Record<string, number>;
-  prevYawJointWorldRad?: number;
-  currYawJointWorldRad?: number;
-  hasPrevJoints: boolean;
-  jointReceivedMs: number;
-  jointIntervalMs: number;
-}
-
 export const isFiniteNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 const isOptFinite = (v: unknown): boolean => v === undefined || isFiniteNum(v);
 const lerp = (a: number, b: number, t: number): number => a + (b - a) * t;
-const lerpAngle = (a: number, b: number, t: number): number => a + wrapAngleRad(b - a) * t;
-const isSlideJointName = (name: string): boolean => name.startsWith('susp_') || name.includes('_slide');
 
-export function validateJointAnglesArray(angles: readonly number[] | undefined): 'empty' | 'valid' | 'invalid' {
-  if (!angles || angles.length === 0) return 'empty';
-  if (angles.length > MAX_JOINT_ANGLES_PER_ROBOT) return 'invalid';
-  for (let i = 0; i < angles.length; i++) if (!isFiniteNum(angles[i])) return 'invalid';
+export function slideFlagsForSpec(spec: RobotJointLayoutSpec | undefined, entryCount?: number): boolean[] | undefined {
+  if (!spec) return undefined;
+  const jointFlags = spec.syncJoints.map((name) => isSlideJoint(spec, name));
+  if (!jointFlags.some(Boolean)) return undefined;
+  if (entryCount !== undefined && entryCount === spec.syncJoints.length) return jointFlags;
+  return [false, false, ...jointFlags];
+}
+
+/** Encodes joint values as little-endian int16 (angular wrapped to [-pi, pi] @ 32767/pi; slide @ 10000 ticks/m). */
+export function encodePackedJointAngles(
+  angles: readonly number[],
+  slideFlags?: readonly boolean[],
+): Uint8Array {
+  const out = new Uint8Array(angles.length * PACKED_JOINT_BYTES);
+  const view = new DataView(out.buffer);
+  for (let i = 0; i < angles.length; i++) {
+    const raw = angles[i];
+    if (!isFiniteNum(raw)) {
+      view.setInt16(i * 2, 0, true);
+      continue;
+    }
+    const scaled = slideFlags?.[i] ? raw * JOINT_SLIDE_SCALE : wrapAngleRad(raw) * JOINT_ANGLE_SCALE;
+    view.setInt16(i * 2, clamp(Math.round(scaled), -32767, 32767), true);
+  }
+  return out;
+}
+
+/** Decodes little-endian int16 packed joint values back to radians / metres. */
+export function decodePackedJointAngles(
+  bytes: Uint8Array | undefined,
+  slideFlags?: readonly boolean[],
+): number[] {
+  if (!bytes || bytes.byteLength === 0) return [];
+  if (bytes.byteLength % PACKED_JOINT_BYTES !== 0 || bytes.byteLength > MAX_JOINT_ANGLES_PER_ROBOT * PACKED_JOINT_BYTES) {
+    throw new ProtoCodecError(
+      `Malformed packed joint bytes (${bytes.byteLength} bytes; must be even and <= ${MAX_JOINT_ANGLES_PER_ROBOT * PACKED_JOINT_BYTES})`,
+    );
+  }
+  const count = bytes.byteLength / PACKED_JOINT_BYTES;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const out = new Array<number>(count);
+  for (let i = 0; i < count; i++) {
+    const q = clamp(view.getInt16(i * 2, true), -32767, 32767);
+    out[i] = slideFlags?.[i] ? q * JOINT_SLIDE_INV_SCALE : q * JOINT_ANGLE_INV_SCALE;
+  }
+  return out;
+}
+
+export function validatePackedJointBytes(bytes: Uint8Array | undefined): 'empty' | 'valid' | 'invalid' {
+  if (bytes === undefined || bytes === null) return 'empty';
+  if (!(bytes instanceof Uint8Array)) return 'invalid';
+  if (bytes.byteLength === 0) return 'empty';
+  if (bytes.byteLength % PACKED_JOINT_BYTES !== 0 || bytes.byteLength > MAX_JOINT_ANGLES_PER_ROBOT * PACKED_JOINT_BYTES) {
+    return 'invalid';
+  }
   return 'valid';
 }
 
@@ -159,7 +124,7 @@ export function areOresValid(ores: readonly OrePoseStateProto[] | undefined): bo
     (o) =>
       o && typeof o === 'object' &&
       (!o.position || (isOptFinite(o.position.x) && isOptFinite(o.position.y) && isOptFinite(o.position.z))) &&
-      (!o.orientation || (isOptFinite(o.orientation.x) && isOptFinite(o.orientation.y) && isOptFinite(o.orientation.z) && isOptFinite(o.orientation.w)))
+      (!o.orientation || (isOptFinite(o.orientation.x) && isOptFinite(o.orientation.y) && isOptFinite(o.orientation.z) && isOptFinite(o.orientation.w))),
   );
 }
 
@@ -205,51 +170,35 @@ const toPackedPose = (r: WorldFrameRobotInput): PackedRobotPose => ({
 export function layoutFromManifest(manifest: {
   profileId: string;
   syncJoints: readonly string[];
+  worldStabilizedJoints?: readonly { joint: string; parentJoint?: string; sign?: 1 | -1 }[];
   joints?: { gimbalYaw?: { joint?: string; axisMj?: readonly [number, number, number] } };
   kinematics?: { fold?: { pitchJoint: string; followerJoint: string } };
 }): RobotJointLayoutSpec {
   const slideJoints = manifest.syncJoints.filter(isSlideJointName);
   const fold = manifest.kinematics?.fold;
-  const yaw = manifest.joints?.gimbalYaw;
-  const axisZ = yaw?.axisMj?.[2] ?? 1;
-  const gimbalYawJoint = yaw?.joint && Math.abs(axisZ) > 0.5
-    ? { name: yaw.joint, sign: (axisZ < 0 ? -1 : 1) as 1 | -1 }
-    : undefined;
+  let worldStabilizedJoints: WorldStabilizedJointSpec[];
+  if (manifest.worldStabilizedJoints !== undefined) {
+    worldStabilizedJoints = topoSortWorldStabilizedJoints(
+      manifest.worldStabilizedJoints.map((entry) => ({
+        name: entry.joint,
+        ...(entry.parentJoint ? { parentJoint: entry.parentJoint } : {}),
+        sign: entry.sign ?? 1,
+      })),
+    );
+  } else {
+    const yaw = manifest.joints?.gimbalYaw;
+    const axisZ = yaw?.axisMj?.[2] ?? 1;
+    worldStabilizedJoints = yaw?.joint && Math.abs(axisZ) > 0.5
+      ? [{ name: yaw.joint, sign: (axisZ < 0 ? -1 : 1) as 1 | -1 }]
+      : [];
+  }
   return {
     profileId: manifest.profileId,
     syncJoints: [...manifest.syncJoints],
-    ...(gimbalYawJoint ? { gimbalYawJoint } : {}),
+    worldStabilizedJoints,
     ...(fold ? { foldFollower: { pitchJoint: fold.pitchJoint, followerJoint: fold.followerJoint, scale: -1 } } : {}),
     ...(slideJoints.length > 0 ? { slideJoints } : {}),
   };
-}
-
-export function jointToWorldYaw(
-  spec: RobotJointLayoutSpec | undefined,
-  orientation: QuatTuple,
-  joints: Readonly<Record<string, number>>,
-): number | undefined {
-  const g = spec?.gimbalYawJoint;
-  if (!g) return undefined;
-  const rel = joints[g.name];
-  return isFiniteNum(rel) ? wrapAngleRad(yawFromQuat(orientation) + g.sign * rel) : undefined;
-}
-
-export function applyWorldYawJoint(
-  spec: RobotJointLayoutSpec | undefined,
-  orientation: QuatTuple,
-  joints: Record<string, number>,
-  worldYawRad: number | undefined,
-): void {
-  const g = spec?.gimbalYawJoint;
-  if (!g || !isFiniteNum(worldYawRad)) return;
-  joints[g.name] = wrapAngleRad(g.sign * (worldYawRad - yawFromQuat(orientation)));
-}
-
-export function applyFoldFollower(spec: RobotJointLayoutSpec | undefined, joints: Record<string, number>): void {
-  if (!spec?.foldFollower) return;
-  const pitchVal = joints[spec.foldFollower.pitchJoint];
-  if (isFiniteNum(pitchVal)) joints[spec.foldFollower.followerJoint] = (spec.foldFollower.scale ?? -1) * pitchVal;
 }
 
 export function decodeJointArrayWithSpec(
@@ -257,7 +206,7 @@ export function decodeJointArrayWithSpec(
   spec: RobotJointLayoutSpec | undefined,
   angles: readonly number[] | undefined,
   fallbackYawRad = 0,
-  fallbackPitchRad = 0
+  fallbackPitchRad = 0,
 ): DecodedJointPayload {
   let gimbalWorldYawRad = isFiniteNum(fallbackYawRad) ? fallbackYawRad : 0;
   let gimbalPitchRad = isFiniteNum(fallbackPitchRad) ? fallbackPitchRad : 0;
@@ -265,7 +214,6 @@ export function decodeJointArrayWithSpec(
   if (!angles || angles.length === 0 || angles.length > MAX_JOINT_ANGLES_PER_ROBOT) {
     return { profileId, gimbalWorldYawRad, gimbalPitchRad, joints };
   }
-
   if (spec) {
     const hasSightHeader = angles.length !== spec.syncJoints.length && angles.length >= 2;
     const offset = hasSightHeader ? 2 : 0;
@@ -290,7 +238,7 @@ export function encodeJointArrayWithSpec(
   spec: RobotJointLayoutSpec | undefined,
   gimbalWorldYawRad: number,
   gimbalPitchRad: number,
-  joints: Readonly<Record<string, number>> = {}
+  joints: Readonly<Record<string, number>> = {},
 ): number[] {
   const yaw = Number.isFinite(gimbalWorldYawRad) ? gimbalWorldYawRad : 0;
   const pitch = Number.isFinite(gimbalPitchRad) ? gimbalPitchRad : 0;
@@ -298,25 +246,52 @@ export function encodeJointArrayWithSpec(
   return [yaw, pitch, ...keys.map((k) => (isFiniteNum(joints[k]) ? joints[k] : 0))];
 }
 
-type JointEncoder = (profileId: string, yaw: number, pitch: number, joints?: Readonly<Record<string, number>>) => number[];
+export function encodePackedJointsWithSpec(
+  spec: RobotJointLayoutSpec | undefined,
+  gimbalWorldYawRad: number,
+  gimbalPitchRad: number,
+  joints: Readonly<Record<string, number>> = {},
+): Uint8Array {
+  const angles = encodeJointArrayWithSpec(spec, gimbalWorldYawRad, gimbalPitchRad, joints);
+  return encodePackedJointAngles(angles, slideFlagsForSpec(spec, angles.length));
+}
 
-export function packLocalClientFrame(input: LocalRobotPoseInput, encodeJoints: JointEncoder): ClientFrameMsg {
-  const joints = (input.includeJoints ?? true)
+export function decodePackedJointsWithSpec(
+  profileId: string,
+  spec: RobotJointLayoutSpec | undefined,
+  packedBytes: Uint8Array | undefined,
+  fallbackYawRad = 0,
+  fallbackPitchRad = 0,
+): DecodedJointPayload {
+  if (validatePackedJointBytes(packedBytes) !== 'valid') {
+    return decodeJointArrayWithSpec(profileId, spec, undefined, fallbackYawRad, fallbackPitchRad);
+  }
+  const entryCount = packedBytes!.byteLength / PACKED_JOINT_BYTES;
+  const angles = decodePackedJointAngles(packedBytes, slideFlagsForSpec(spec, entryCount));
+  return decodeJointArrayWithSpec(profileId, spec, angles, fallbackYawRad, fallbackPitchRad);
+}
+
+type PackedJointEncoder = (
+  profileId: string, yaw: number, pitch: number, joints?: Readonly<Record<string, number>>,
+) => Uint8Array;
+
+export function packLocalClientFrame(input: LocalRobotPoseInput, encodeJoints: PackedJointEncoder): ClientFrameMsg {
+  const packedJoints = (input.includeJoints ?? true)
     ? encodeJoints(input.profileId, input.gimbalWorldYawRad ?? 0, input.gimbalPitchRad ?? 0, input.joints)
     : undefined;
   return {
     clientTick: input.clientTick >>> 0,
     packedRobot: encodePackedRobotPose(toPackedPose(input)),
-    ...(joints ? { joints } : {}),
+    ...(packedJoints?.byteLength ? { packedJoints } : {}),
     ...(input.ores?.length ? { ores: input.ores } : {}),
   };
 }
 
-export function packWorldFrame(input: BuildWorldFrameInput, nowMs: number, encodeJoints: JointEncoder): WorldFrameMsg {
+export function packWorldFrame(input: BuildWorldFrameInput, nowMs: number, encodeJoints: PackedJointEncoder): WorldFrameMsg {
   const joints: JointFrameMsg[] = (input.includeJoints ?? true)
     ? input.robots.map((r) => ({
         robotId: r.robotId,
-        angles: encodeJoints(r.profileId, r.gimbalWorldYawRad ?? 0, r.gimbalPitchRad ?? 0, r.joints),
+        packedAngles: encodeJoints(r.profileId, r.gimbalWorldYawRad ?? 0, r.gimbalPitchRad ?? 0, r.joints),
       }))
     : [];
   return {
@@ -340,7 +315,7 @@ export function createTrackState(
   gimbalYaw: number,
   gimbalPitch: number,
   joints: Record<string, number>,
-  yawJointWorldRad?: number,
+  worldYaws: Record<string, number> = {},
 ): RobotTrackState {
   return {
     robotId: pose.robotId,
@@ -355,11 +330,16 @@ export function createTrackState(
     lastClientTick,
     prevGimbalYawRad: gimbalYaw,
     currGimbalYawRad: gimbalYaw,
+    gimbalYawVelRadS: 0,
     prevGimbalPitchRad: gimbalPitch,
     currGimbalPitchRad: gimbalPitch,
+    gimbalPitchVelRadS: 0,
     prevJoints: { ...joints },
     currJoints: { ...joints },
-    ...(yawJointWorldRad !== undefined ? { prevYawJointWorldRad: yawJointWorldRad, currYawJointWorldRad: yawJointWorldRad } : {}),
+    jointVelocities: {},
+    prevWorldYaws: { ...worldYaws },
+    currWorldYaws: { ...worldYaws },
+    worldYawVels: {},
     hasPrevJoints: false,
     jointReceivedMs: receivedMs,
     jointIntervalMs: DEFAULT_JOINT_INTERVAL_MS,
@@ -375,7 +355,7 @@ export function formatTrackPose(
   joints: Record<string, number>,
   ageMs: number,
   extrapolationMs: number,
-  staleThresholdMs: number
+  staleThresholdMs: number,
 ): NormalizedRemoteRobotPose {
   return {
     robotId: track.robotId,
@@ -470,29 +450,9 @@ export function sampleTrackPose(
       Math.abs(deltaYaw) > 1e-6 ? normalizeQuat(mulQuat(quatFromAxisAngle(Z_AXIS, deltaYaw), baseRot)) : baseRot;
   }
 
-  let gimbalYaw = track.currGimbalYawRad;
-  let gimbalPitch = track.currGimbalPitchRad;
-  const joints: Record<string, number> = {};
-
-  if (track.hasPrevJoints) {
-    const jDtMs = clamp(track.jointIntervalMs, MIN_JOINT_INTERVAL_MS, MAX_JOINT_INTERVAL_MS);
-    const jt = clamp(Math.max(0, safeNowMs - track.jointReceivedMs) / jDtMs, 0, 1);
-    gimbalYaw = lerpAngle(track.prevGimbalYawRad, track.currGimbalYawRad, jt);
-    gimbalPitch = lerp(track.prevGimbalPitchRad, track.currGimbalPitchRad, jt);
-    for (const [name, targetVal] of Object.entries(track.currJoints)) {
-      const prevVal = track.prevJoints[name];
-      const linear = spec?.slideJoints?.includes(name) || isSlideJointName(name);
-      joints[name] = isFiniteNum(prevVal) ? (linear ? lerp(prevVal, targetVal, jt) : lerpAngle(prevVal, targetVal, jt)) : targetVal;
-    }
-    if (isFiniteNum(track.currYawJointWorldRad)) {
-      const prevWorld = isFiniteNum(track.prevYawJointWorldRad) ? track.prevYawJointWorldRad : track.currYawJointWorldRad;
-      applyWorldYawJoint(spec, orientation, joints, lerpAngle(prevWorld, track.currYawJointWorldRad, jt));
-    }
-    applyFoldFollower(spec, joints);
-  } else {
-    Object.assign(joints, track.currJoints);
-    applyWorldYawJoint(spec, orientation, joints, track.currYawJointWorldRad);
-  }
-
+  const { gimbalYaw, gimbalPitch, joints } = sampleTrackJoints(
+    track, spec, orientation, safeNowMs, maxExtrapolationMs,
+    { minMs: MIN_JOINT_INTERVAL_MS, maxMs: MAX_JOINT_INTERVAL_MS },
+  );
   return formatTrackPose(track, position, orientation, gimbalYaw, gimbalPitch, joints, ageMs, extrapolationMs, staleThresholdMs);
 }

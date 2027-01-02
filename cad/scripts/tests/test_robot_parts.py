@@ -146,6 +146,24 @@ class MachiningTest(unittest.TestCase):
         other, = classify_link([source], profile, 'turret')
         self.assertNotIn('armor_body', other)
 
+    def test_strip_fused_legacy_parts_only_within_oriented_mounts(self):
+        # One mesh and one source finish, with a triangle spanning the window and bracket.
+        triangles = np.array([[[-2., -10, 2], [-2, 10, 2], [-2, 0, 12]],
+                        [[-2., -10, 2], [-2, 10, 2], [-2, 160, 2]]])
+        center = np.array([150., 30, 50])
+        angles = [16., -25., 78.]
+        rot = Rotation.from_euler('xyz', angles, degrees=True).as_matrix()
+        rear = dict(mountLink='turret', localPose=dict(xyz=center * .001, rpyDeg=angles))
+        profile = {'mounts': {'rearLed': rear}}
+        source = mesh('aux_led', triangles @ rot.T + center)
+        cleaned, = classify_link([source], profile, 'turret', omit_modules=True)
+        np.testing.assert_array_equal(cleaned['aux_led'], [1])
+        other, = classify_link([source], profile, 'base', omit_modules=True)
+        np.testing.assert_array_equal(other['aux_led'], [0, 1])
+        profile['stripOriginalAtMounts'] = False
+        kept, = classify_link([source], profile, 'turret', omit_modules=True)
+        np.testing.assert_array_equal(kept['aux_led'], [0, 1])
+
     def test_controller_sockets_belong_to_their_device_only(self):
         socket = box([7.5, 7.3, 1.6])
         source = mesh('plate', box([60, 41, 16]), socket + [25, 14, 4], socket + [50, 14, 4])

@@ -1,33 +1,43 @@
 import type { MjData, MjModel } from 'mujoco-js';
 import type { ArenaId } from '@/contracts';
 import { needsLowProfileTunnel } from '../referee/RuleSet2027';
+import type { GuardedJointTarget } from './controllerRuntime';
 import type { DirectControllerContext } from './mujocoDirectController';
-import type { FoldBinding, GimbalFoldState, RobotModelBindings } from './mujocoWorkerTypes';
+import type { RobotModelBindings } from './mujocoWorkerTypes';
 
-// A completely folded 240 mm turret has 10 mm clearance. Begin soft contacts
-// 6 mm early and leave 1 mm for solver compression and the simplified hull.
+// Begin soft contacts 6 mm early and leave 1 mm for solver compression and display hull pad.
 const CONTACT_MARGIN_M = 0.006;
-// The display mesh extends ~0.5 mm beyond the simplified collision hull near
-// the yaw bearing. Account for that gap even for a *positive* MuJoCo distance.
 export const FOLD_VISUAL_PAD_M = 0.001;
 const MAX_TRAVEL_M = CONTACT_MARGIN_M - FOLD_VISUAL_PAD_M;
+const TUNNEL_APPROACH_MARGIN_M = 0.56;
 
-/** Limit travel per step at low openings. A 6 m/s approach otherwise covers
- * 15 mm before MuJoCo can react to a 20 mm lintel, even with the turret still. */
-export function foldSubsteps(
-  arena: ArenaId, bindings: RobotModelBindings, data: MjData, seconds: number, normal: number,
+/**
+ * Limit travel per step at low openings when articulated guarded links are present.
+ * Capped at 80 substeps to prevent runaway catch-up while preserving 5 mm step resolution
+ * up to 6 m/s across 50 ms.
+ */
+export function guardedSubsteps(
+  arena: ArenaId,
+  bindings: RobotModelBindings,
+  data: MjData,
+  seconds: number,
+  normal: number,
 ): number {
-  if (!bindings.foldBinding) return normal;
+  if (bindings.guardedMovingBodies.size === 0) return normal;
   const { rootDofAdr: dof, rootQposAdr: root } = bindings;
   const { qvel, qpos } = data;
   const distance = Math.hypot(qvel[dof], qvel[dof + 1], qvel[dof + 2]) * seconds;
-  if (!(distance > normal * MAX_TRAVEL_M) ||
-      !needsLowProfileTunnel(arena, qpos[root], qpos[root + 1], qpos[root + 2], 0.56 + distance)) return normal;
-  return Math.min(160, Math.ceil(distance / MAX_TRAVEL_M));
+  if (
+    !(distance > normal * MAX_TRAVEL_M) ||
+    !needsLowProfileTunnel(arena, qpos[root], qpos[root + 1], qpos[root + 2], TUNNEL_APPROACH_MARGIN_M + distance)
+  ) {
+    return normal;
+  }
+  return Math.min(80, Math.ceil(distance / MAX_TRAVEL_M));
 }
 
-/** Only links moved by the folding mechanism and its compensating gimbal drives. */
-export function configureFoldContacts(model: MjModel, dofs: number[]): Set<number> {
+/** Configure soft contact margins on links moved by the declared guarded DOFs and their descendants. */
+export function configureGuardedJointContacts(model: MjModel, dofs: readonly number[]): Set<number> {
   const affected = new Set(dofs.map((dof) => model.dof_bodyid[dof] as number));
   // MuJoCo orders parents before their children.
   for (let id = 1; id < model.nbody; id++) {
@@ -41,26 +51,34 @@ export function configureFoldContacts(model: MjModel, dofs: number[]): Set<numbe
   return affected;
 }
 
-/** Compare overlap with the soft contact margin per pair. Waiting for physical
- * penetration lets a held fold command keep pushing against the lip and jack
- * the wheels off the floor. Always allow separating motion. */
-function penetrations(model: MjModel, data: MjData, fb: FoldBinding) {
+/** Compare overlap with the soft contact margin per pair while minimizing Embind crossings. */
+function penetrations(
+  model: MjModel,
+  data: MjData,
+  movingBodies: ReadonlySet<number>,
+): Map<number, number> | undefined {
+  const ncon = data.ncon | 0;
+  if (ncon <= 0) return undefined;
   let depths: Map<number, number> | undefined;
-  if (!data.ncon) return depths;
   const body = model.geom_bodyid;
+  const ngeom = model.ngeom;
   const contacts = data.contact;
+  if (!contacts) return undefined;
   try {
-    for (let i = 0; i < data.ncon; i++) {
+    for (let i = 0; i < ncon; i++) {
       const contact = contacts.get(i);
       if (!contact) continue;
       try {
-        if (contact.dist >= CONTACT_MARGIN_M) continue;
+        const dist = contact.dist;
+        if (dist >= CONTACT_MARGIN_M) continue;
         const a = contact.geom1;
         const b = contact.geom2;
-        if (!fb.movingBodies.has(body[a]) && !fb.movingBodies.has(body[b])) continue;
-        const key = Math.min(a, b) * model.ngeom + Math.max(a, b);
+        if (!movingBodies.has(body[a]) && !movingBodies.has(body[b])) continue;
+        const key = a < b ? a * ngeom + b : b * ngeom + a;
         depths ??= new Map<number, number>();
-        depths.set(key, Math.max(depths.get(key) ?? 0, CONTACT_MARGIN_M - contact.dist));
+        const depth = CONTACT_MARGIN_M - dist;
+        const prev = depths.get(key);
+        if (prev === undefined || depth > prev) depths.set(key, depth);
       } finally {
         contact.delete();
       }
@@ -71,71 +89,127 @@ function penetrations(model: MjModel, data: MjData, fb: FoldBinding) {
   return depths;
 }
 
-/** Project a kinematic fold command onto a reachable pose. The chassis and wheel
- * joints remain under solver control, so a rejected command cannot trap the driver. */
-export function applyGuardedFold(
+/**
+ * Generic collision-guarded kinematic joint projection with lazy fast-path:
+ * 1. When articulated joints are NOT actively folding/unfolding AND the robot is far from
+ *    low-clearance tunnels, writes target qpos directly with ZERO `mj_fwdPosition` probes.
+ * 2. When active or near a low-clearance tunnel, probes the target endpoint FIRST (1 probe)
+ *    and only falls back to multi-step arc sweep + bisection if a new penetration occurs.
+ */
+export function projectGuardedJoints(
   ctx: DirectControllerContext,
-  fb: FoldBinding,
-  next: GimbalFoldState,
-  yawTarget: number,
-  pitchTarget: number,
+  targets: readonly GuardedJointTarget[],
+  options?: { active?: boolean },
 ): boolean {
-  const { mj, model, data, bindings, state } = ctx;
-  const indices = [fb.smallYawQpos, fb.foldPitchQpos, fb.followerQpos,
-    bindings.gimbalYawQposAdr, bindings.gimbalPitchQposAdr];
-  const before = indices.map((i) => data.qpos[i]);
-  const target = [next.yawRad, next.pitchRad, -next.pitchRad, yawTarget, pitchTarget];
+  const { mj, model, data, arenaId, bindings } = ctx;
+  const count = targets.length;
+  if (count === 0) return true;
+
+  const indices: number[] = [];
+  const before: number[] = [];
+  const goal: number[] = [];
+  const initQpos = data.qpos;
+  let maxDelta = 0;
+
+  for (let k = 0; k < count; k++) {
+    const t = targets[k];
+    if (!Number.isFinite(t.value)) continue;
+    const mapping = bindings.jointByName.get(t.joint);
+    if (!mapping || mapping.qposAdr < 0) continue;
+    const cur = initQpos[mapping.qposAdr];
+    indices.push(mapping.qposAdr);
+    before.push(cur);
+    goal.push(t.value);
+    const delta = Math.abs(t.value - cur);
+    if (delta > maxDelta) maxDelta = delta;
+  }
+
+  if (indices.length === 0) return true;
+  if (maxDelta < 1e-9) return true;
+
   const write = (alpha: number) => {
     const qpos = data.qpos;
     for (let k = 0; k < indices.length; k++) {
-      if (indices[k] >= 0) qpos[indices[k]] = before[k] + alpha * (target[k] - before[k]);
+      qpos[indices[k]] = before[k] + alpha * (goal[k] - before[k]);
     }
   };
+
+  // Lazy fast-path: skip collision sweeps when stationary at standing pose and away from tunnels.
+  const root = bindings.rootQposAdr;
+  const active = Boolean(options?.active);
+  const nearTunnel = needsLowProfileTunnel(
+    arenaId,
+    initQpos[root],
+    initQpos[root + 1],
+    initQpos[root + 2],
+    TUNNEL_APPROACH_MARGIN_M,
+  );
+  const movingBodies = bindings.guardedMovingBodies;
+  if (movingBodies.size === 0 || (!active && !nearTunnel)) {
+    write(1);
+    return true;
+  }
+
   const sample = (alpha: number) => {
     write(alpha);
     mj.mj_fwdPosition(model, data);
-    return penetrations(model, data, fb);
+    return penetrations(model, data, movingBodies);
   };
 
-  // A mouse snap can turn the compensating gimbal considerably farther than
-  // one fold increment. Sweep those arcs rather than testing only the endpoint.
-  let steps = 0;
-  for (let k = 0; k < indices.length; k++) {
-    if (indices[k] >= 0) steps = Math.max(steps, Math.ceil(Math.abs(target[k] - before[k]) / 0.04));
+  const isDeepened = (
+    candidate: Map<number, number> | undefined,
+    baseline: Map<number, number> | undefined,
+  ): boolean => {
+    if (!candidate) return false;
+    for (const [pair, depth] of candidate) {
+      if (depth > (baseline?.get(pair) ?? 0) + 1e-8) return true;
+    }
+    return false;
+  };
+
+  // Fast endpoint probe first: avoids up to 80 sweeps when the full target arc is unobstructed.
+  const steps = Math.min(80, Math.max(1, Math.ceil(maxDelta / 0.04)));
+  const endpointPen = sample(1);
+  if (!endpointPen) {
+    return true;
   }
-  steps = Math.min(steps, 80); // at most half a turn using the shortest yaw path
+
+  if (steps === 1) {
+    const baseline = sample(0);
+    if (!isDeepened(endpointPen, baseline)) {
+      write(1);
+      return true;
+    }
+    let lo = 0;
+    let hi = 1;
+    for (let i = 0; i < 9; i++) {
+      const mid = (lo + hi) * 0.5;
+      if (isDeepened(sample(mid), baseline)) hi = mid;
+      else lo = mid;
+    }
+    write(lo);
+    return false;
+  }
+
+  // Multi-step arc sweep + bisection when endpoint encountered a soft-margin contact.
   for (let step = 1; step <= steps; step++) {
     let lo = (step - 1) / steps;
     let hi = step / steps;
-    const candidate = sample(hi);
+    const candidate = step === steps ? endpointPen : sample(hi);
+    if (step === steps) write(1);
     if (!candidate) continue;
     const baseline = sample(lo);
-    const blocked = (depths: Map<number, number> | undefined) => {
-      if (!depths) return false;
-      for (const [pair, depth] of depths) {
-        if (depth > (baseline?.get(pair) ?? 0) + 1e-8) return true;
-      }
-      return false;
-    };
-    if (!blocked(candidate)) {
+    if (!isDeepened(candidate, baseline)) {
       write(hi);
       continue;
     }
     for (let i = 0; i < 9; i++) {
-      const mid = (lo + hi) / 2;
-      if (blocked(sample(mid))) hi = mid;
+      const mid = (lo + hi) * 0.5;
+      if (isDeepened(sample(mid), baseline)) hi = mid;
       else lo = mid;
     }
     write(lo);
-    const yawRad = data.qpos[fb.smallYawQpos];
-    const pitchRad = data.qpos[fb.foldPitchQpos];
-    state.foldState = {
-      yawRad, pitchRad,
-      folded: Math.abs(yawRad - fb.geometry.yawSafeRad) < .001 &&
-        Math.abs(pitchRad - fb.geometry.pitchFoldRad) < .001,
-    };
     return false;
   }
-  state.foldState = next;
   return true;
 }

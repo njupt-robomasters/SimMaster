@@ -1,9 +1,12 @@
 import { readFile } from 'node:fs/promises';
 
 export const LOCAL_ECU = 'local/ecu.json';
+const SHARED = /^robots\/shared\/(?:armor-module\.glb|armor-matrix\.png|rear-led\.glb|(?:drivers|controllers)\/[\w-][\w.-]*\.js)$/;
+const LOCAL_CONTROLLER = 'local/controller.js';
 const PROFILE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const ROBOT_FILE = /\.(?:json|xml|glb|webp|png|jpg|hdr|stl|obj|elf|bin|svg|txt|md)$/i;
 const SENSOR_FIELDS = new Set(['id', 'mountLink', 'localPose', 'fovDeg', 'nearPlaneM']);
+const WORLD_STABILIZED_FIELDS = new Set(['joint', 'parentJoint', 'sign']);
 const LOCAL_FIELDS = [
   'ecu', 'local', 'firmware', 'firmwareControls', 'boards', 'canLinks', 'canMessages',
   'actuators', 'referee', 'superCap', 'motors', 'supercaps',
@@ -28,7 +31,8 @@ export function robotBundleId(profileId, local) {
 function robotFile(relPath) {
   const [, id, ...segments] = relPath.split('/');
   const relative = segments.join('/');
-  if (!PROFILE_ID.test(id) || !assetName(id) || !ROBOT_FILE.test(relative) ||
+  const script = relative === LOCAL_CONTROLLER || /^local\/drivers\/[\w-][\w.-]*\.js$/.test(relative);
+  if (id.toLowerCase() === 'shared' || !PROFILE_ID.test(id) || !assetName(id) || (!ROBOT_FILE.test(relative) && !script) ||
       relPath.length > 260 || !segments.every(assetName)) {
     throw new Error('Invalid robot path: ' + relPath);
   }
@@ -53,6 +57,10 @@ export function publishedLocalProfiles(manifest) {
   const ids = new Set();
   for (const file of manifest.files) {
     if (!file.path.startsWith('robots/')) continue;
+    if (SHARED.test(file.path)) {
+      if (file.bundleId !== 'core') throw new Error('Incorrect shared robot layer: ' + file.path);
+      continue;
+    }
     const { id, relative, local } = robotFile(file.path);
     const bundle = manifest.bundles[file.bundleId];
     ids.add(id);
@@ -67,7 +75,10 @@ export function publishedLocalProfiles(manifest) {
   }
   for (const id of ids) {
     if (!bodies.has(id)) throw new Error('Missing robots/' + id + '/robot.json');
-    if (profiles.has(id) && !profiles.get(id).has(LOCAL_ECU)) throw new Error('Missing robots/' + id + '/' + LOCAL_ECU);
+    const files = profiles.get(id);
+    if (files && !files.has(LOCAL_ECU) && !(files.size === 1 && files.has(LOCAL_CONTROLLER))) {
+      throw new Error('Missing robots/' + id + '/' + LOCAL_ECU);
+    }
   }
   const extensions = new Set([...profiles.keys()].map(id => robotBundleId(id, true)));
   const bodyBundles = new Set([...bodies].map(id => robotBundleId(id, false)));
@@ -77,7 +88,8 @@ export function publishedLocalProfiles(manifest) {
       throw new Error('Missing local robot files for ' + key);
     }
   }
-  return profiles;
+  // A controller-only extension has no board firmware to stage.
+  return new Map([...profiles].filter(([, files]) => files.has(LOCAL_ECU)));
 }
 
 async function document(files, profileId, relative) {
@@ -133,6 +145,31 @@ function checkBody(body, id, files) {
   if (synced.size > 64 || required.some(name => !synced.has(name))) {
     throw new Error('Expected unique body syncJoints covering all driven joints in ' + id);
   }
+  if (body.worldStabilizedJoints !== undefined) {
+    if (!Array.isArray(body.worldStabilizedJoints)) {
+      throw new Error('Invalid worldStabilizedJoints in ' + id + '/robot.json');
+    }
+    const parentOf = new Map();
+    for (const entry of body.worldStabilizedJoints) {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry) ||
+          Object.keys(entry).some(key => !WORLD_STABILIZED_FIELDS.has(key)) ||
+          typeof entry.joint !== 'string' || !synced.has(entry.joint) || parentOf.has(entry.joint) ||
+          (entry.parentJoint !== undefined && (typeof entry.parentJoint !== 'string' || !synced.has(entry.parentJoint))) ||
+          (entry.sign !== undefined && entry.sign !== 1 && entry.sign !== -1)) {
+        throw new Error('Invalid worldStabilizedJoints in ' + id + '/robot.json');
+      }
+      parentOf.set(entry.joint, entry.parentJoint);
+    }
+    for (const joint of parentOf.keys()) {
+      const visited = new Set([joint]);
+      let cur = parentOf.get(joint);
+      while (cur !== undefined) {
+        if (visited.has(cur)) throw new Error('Cyclic worldStabilizedJoints in ' + id + '/robot.json');
+        visited.add(cur);
+        cur = parentOf.get(cur);
+      }
+    }
+  }
   const launcher = body.launcher;
   if (launcher !== undefined) {
     const positive = value => Number.isFinite(value) && value > 0;
@@ -142,19 +179,22 @@ function checkBody(body, id, files) {
   }
 }
 
-function checkLocal(body, ecu, files) {
+function checkLocal(body, ecu, files, sharedDrivers) {
   const label = body.profileId + '/' + LOCAL_ECU;
   if (ecu.schemaVersion !== 2 || !Array.isArray(ecu.boards) || !ecu.boards.length || ecu.boards.length > 32) {
     throw new Error('Expected ECU v2 with 1..32 boards in ' + label);
   }
   const declared = new Set();
   const boardIds = new Set();
-  for (const { boardId, firmwarePath, type, mountLink } of ecu.boards) {
+  for (const { boardId, firmwarePath, type, mountLink, clockMHz } of ecu.boards) {
     if (typeof boardId !== 'string' || !PROFILE_ID.test(boardId) || boardIds.has(boardId.toLowerCase())) {
       throw new Error('Invalid or duplicate board ID in ' + label + ': ' + boardId);
     }
     if (typeof type !== 'string' || !type.trim() || typeof mountLink !== 'string' || !mountLink.trim()) {
       throw new Error('Missing board type or mount link in ' + label + ': ' + boardId);
+    }
+    if (!Number.isInteger(clockMHz) || clockMHz < 1 || clockMHz > 1000) {
+      throw new Error('Invalid clockMHz in ' + label + ': ' + boardId);
     }
     boardIds.add(boardId.toLowerCase());
     firmwareFilename(firmwarePath);
@@ -170,14 +210,34 @@ function checkLocal(body, ecu, files) {
   if (!Array.isArray(actuators) || !Array.isArray(ecu.transmissions ?? [])) {
     throw new Error('Expected actuator and transmission arrays in ' + label);
   }
+  const devices = [...actuators, ...(ecu.transmissions ?? [])];
+  if (ecu.superCap) devices.push(ecu.superCap);
+  if (ecu.referee?.type === 'can_relay') devices.push(ecu.referee);
+  for (const { driver } of devices) {
+    const local = files.has(driver) && driver.startsWith('local/drivers/') && driver.endsWith('.js');
+    if (!local && !sharedDrivers.has(driver)) throw new Error('Missing device driver in ' + label + ': ' + driver);
+  }
+  const bindings = new Map();
+  for (const { transmission, transmissionInput } of actuators) {
+    if (transmission === undefined && transmissionInput === undefined) continue;
+    const inputs = bindings.get(transmission) ?? new Set();
+    if (!transmission || !transmissionInput || inputs.has(transmissionInput)) {
+      throw new Error('Invalid transmission input in ' + label);
+    }
+    inputs.add(transmissionInput);
+    bindings.set(transmission, inputs);
+  }
   for (const tx of ecu.transmissions ?? []) {
     const link = body.transmissions?.[tx.name];
-    const inputs = new Set(actuators.filter(a => a.transmission === tx.name).map(a => a.transmissionInput));
-    if (!link || link.mirror !== tx.mirror || link.joints?.[0] !== tx.hip || link.joints?.[1] !== tx.knee ||
-        !inputs.has('A') || !inputs.has('E')) {
+    const inputs = bindings.get(tx.name);
+    if (!link || link.mirror !== tx.mirror || !Array.isArray(tx.joints) || link.joints.length !== tx.joints.length ||
+        tx.joints.some((joint, i) => joint !== link.joints[i]) || !inputs || !Array.isArray(tx.inputs) ||
+        tx.inputs.length !== inputs.size || new Set(tx.inputs).size !== inputs.size || !tx.inputs.every(id => inputs.has(id))) {
       throw new Error('Transmission does not match body in ' + label + ': ' + tx.name);
     }
+    bindings.delete(tx.name);
   }
+  if (bindings.size) throw new Error('Unknown transmission in ' + label);
   const launcher = ecu.launcher;
   if (launcher !== undefined) {
     const names = new Set(actuators.map(a => a.name));
@@ -197,8 +257,12 @@ export async function collectRobotBundles(items) {
   const profiles = new Map();
   const ids = new Set();
   const paths = new Set();
+  const sharedDrivers = new Set();
   for (const { relPath, fullPath } of items) {
-    if (!relPath.startsWith('robots/')) continue;
+    if (relPath.startsWith('robots/shared/drivers/') && SHARED.test(relPath)) {
+      sharedDrivers.add(relPath.slice('robots/'.length));
+    }
+    if (!relPath.startsWith('robots/') || SHARED.test(relPath)) continue;
     const { id, relative } = robotFile(relPath);
     if (!profiles.has(id)) {
       if (ids.has(id.toLowerCase())) throw new Error('Duplicate robot profile: ' + id);
@@ -217,9 +281,11 @@ export async function collectRobotBundles(items) {
     checkBody(body, id, files);
     const bodyId = robotBundleId(id, false);
     bundles[bodyId] = { kind: 'robot', labelKey: body.displayNameKey, stage: 1, dependencies: ['core'] };
-    if (![...files.keys()].some(file => file.startsWith('local/'))) continue;
-    const ecu = await document(files, id, LOCAL_ECU);
-    checkLocal(body, ecu, files);
+    const local = [...files.keys()].filter(file => file.startsWith('local/'));
+    if (!local.length) continue;
+    if (local.length !== 1 || local[0] !== LOCAL_CONTROLLER) {
+      checkLocal(body, await document(files, id, LOCAL_ECU), files, sharedDrivers);
+    }
     bundles[robotBundleId(id, true)] = {
       kind: 'robot-local', labelKey: body.displayNameKey, stage: 2, dependencies: [bodyId],
     };

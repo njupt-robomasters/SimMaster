@@ -479,11 +479,13 @@ describe('5-Group Large Power Rune table, Supply Stepper & Remote Exchange math'
 
   it('formats scoreboard edit bounds accurately per arena mode', () => {
     const s7 = makeSnapshot({ arenaId: 'rmuc2027_7v7', redBaseHp: 9000, redGold: 800 });
-    expect(computeScoreboardEditBounds('red-base-hp', s7)).toMatchObject({ max: 10000, step: 100, current: 9000 });
+    expect(computeScoreboardEditBounds('red-base-hp', s7)).toMatchObject({ max: 10000, step: 200, current: 9000 });
     expect(computeScoreboardEditBounds('red-gold', s7)).toMatchObject({ max: 99999, step: 100, current: 800 });
 
+    expect(computeScoreboardEditBounds('blue-outpost-hp', s7).step).toBe(200);
+    expect(computeScoreboardEditBounds('blue-control', s7)).toMatchObject({ max: Infinity, step: 0 });
     const s3 = makeSnapshot({ arenaId: 'rmul2027_3v3', redControl: 450 });
-    expect(computeScoreboardEditBounds('red-base-hp', s3)).toMatchObject({ max: 600, step: 50, current: 450 });
+    expect(computeScoreboardEditBounds('red-base-hp', s3)).toMatchObject({ max: 600, step: 0, current: 450 });
 
     const s1 = makeSnapshot({ arenaId: 'rmul2027_1v1', robots: [makeRobot({ robotId: 3, hp: 160, maxHp: 200 })] });
     expect(computeScoreboardEditBounds('red-base-hp', s1)).toMatchObject({ max: 200, step: 20, current: 160 });

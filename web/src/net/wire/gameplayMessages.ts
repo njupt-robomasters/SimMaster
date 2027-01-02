@@ -86,12 +86,12 @@ export interface ClientFrameMsg {
   clientTick?: number;
   packedRobot?: Uint8Array;
   ores?: OrePoseStateProto[];
-  joints?: number[];
+  packedJoints?: Uint8Array;
 }
 
 export interface JointFrameMsg {
   robotId?: number;
-  angles?: number[];
+  packedAngles?: Uint8Array;
 }
 
 export interface WorldFrameMsg {

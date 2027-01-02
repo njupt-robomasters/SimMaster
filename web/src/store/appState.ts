@@ -21,6 +21,7 @@ import type {
   RenderQualityConfig,
   RenderStats,
   RenderStatus,
+  RobotActionKeyBindingsMap,
   RoomDirectoryEntry,
   RoomMemberView,
   SensorsBridgeStatus,
@@ -136,6 +137,7 @@ export interface AppStoreData {
 
   // Controls, Audio & Diagnostics
   keyBindings: NativeKeyBindingsConfig;
+  robotActionKeyBindings: RobotActionKeyBindingsMap;
   audioConfig: AudioConfig;
   logLevel: LogLevel;
   logStats: LogStorageStats | null;

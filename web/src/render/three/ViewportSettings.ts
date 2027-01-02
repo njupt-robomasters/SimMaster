@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { measureLogicalViewportSize } from '@/app/PhoneViewport';
 import type { RenderCameraPose, RenderQualityConfig } from '@/contracts';
 import { mujocoCameraToThree } from '../CoordinateTransform';
 import type { WebGlPost } from '../WebGlPostPipeline';
@@ -54,9 +55,9 @@ export class ViewportSize {
   get dpr(): number { return this.viewportDpr; }
 
   measure(canvas: HTMLCanvasElement): void {
-    const rect = typeof canvas.getBoundingClientRect === 'function' ? canvas.getBoundingClientRect() : null;
-    this.viewportWidth = Math.max(1, Math.round(rect?.width || canvas.width || 1280));
-    this.viewportHeight = Math.max(1, Math.round(rect?.height || canvas.height || 720));
+    const measured = measureLogicalViewportSize(canvas);
+    this.viewportWidth = measured?.width ?? Math.max(1, Math.round(canvas.width || 1280));
+    this.viewportHeight = measured?.height ?? Math.max(1, Math.round(canvas.height || 720));
     this.viewportDpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
   }
 

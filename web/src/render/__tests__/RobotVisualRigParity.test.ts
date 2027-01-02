@@ -44,6 +44,8 @@ function makeRobotState(overrides: Partial<RenderRobotState> = {}): RenderRobotS
     hp: 200,
     maxHp: 200,
     hpRatio: 1,
+    heatRatio: 0,
+    isHeatLocked: false,
     respawnProgress: 0,
     ledState: RobotLedState.Normal,
     isLocalPlayer: false,
@@ -193,7 +195,7 @@ async function createMockRobotRig(options: {
       };
     }),
     loadGlb: vi.fn(async (rel: string) => ({
-      scene: rel === 'textures/armor-module.glb' ? module : root,
+      scene: rel === 'robots/shared/armor-module.glb' ? module : root,
     }) as unknown as GLTF),
     loadText: vi.fn(async () => robotBodyXml),
     loadTexture: vi.fn(async () => templateAtlasTex),

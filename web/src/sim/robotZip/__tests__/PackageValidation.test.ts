@@ -39,8 +39,8 @@ describe('robot package validation stages', () => {
     files['local/ecu.json'] = encode(JSON.stringify({
       schemaVersion: 2,
       boards: [
-        { boardId: 'X', type: 'A', mountLink: 'base_link', firmwarePath: 'local/firmware/main.elf' },
-        { boardId: 'x', type: 'B', mountLink: 'missing', firmwarePath: 'local/firmware/absent.elf' },
+        { boardId: 'X', type: 'A', clockMHz: 168, mountLink: 'base_link', firmwarePath: 'local/firmware/main.elf' },
+        { boardId: 'x', type: 'B', clockMHz: 168, mountLink: 'missing', firmwarePath: 'local/firmware/absent.elf' },
       ],
     }));
     const { valid, errors, warnings } = loadRobotZipPackageSync(zipSync(files));

@@ -24,7 +24,7 @@ export { getFpsStatusColor };
 export type TopChromePopoverId = 'none' | 'sim' | 'graphics';
 
 export interface GlobalTopChromeViewProps {
-  /** Show the left-most 「战车与操控 ▾」 segment (true in arena, optional in lobby) */
+  /** Show the left-most 「战车 ▾」 segment (true in arena, optional in lobby) */
   showRobotPill?: boolean;
   extraActions?: React.ReactNode;
   /** Controlled active popover */
@@ -58,7 +58,7 @@ export function formatBackendShortLabel(
 }
 
 /**
- * Top-right unified continuous tactical capsule toolbar (`战车与操控 | 画质 · 60 FPS | 音频`)
+ * Top-right unified continuous tactical capsule toolbar (`战车 | 画质 · 60 FPS | 音频`)
  * opening `QuickSimPopover` (420px) and `QuickGraphicsPopover` (468px).
  */
 export const GlobalTopChromeView = React.memo(function GlobalTopChromeView({

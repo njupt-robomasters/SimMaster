@@ -28,7 +28,6 @@ function getBoardSortRank(board: Pick<McuBoardTelemetry, 'boardId' | 'boardName'
   const id = (board.boardId || '').trim().toLowerCase();
   const name = (board.boardName || '').trim().toLowerCase();
   if (
-    id === 'up' ||
     id === 'upper' ||
     id === 'gimbal' ||
     id === 'turret' ||
@@ -43,7 +42,6 @@ function getBoardSortRank(board: Pick<McuBoardTelemetry, 'boardId' | 'boardName'
     return 0;
   }
   if (
-    id === 'down' ||
     id === 'lower' ||
     id === 'chassis' ||
     id === 'base' ||
@@ -61,8 +59,8 @@ function getBoardSortRank(board: Pick<McuBoardTelemetry, 'boardId' | 'boardName'
 }
 
 /**
- * Sorts MCU boards so Upper Board (上板: up/upper/gimbal/turret) ALWAYS appears before
- * Lower Board (下板: down/lower/chassis/base), preserving relative order for other boards.
+ * Sorts MCU boards so Upper Board (上板: upper/gimbal/turret) ALWAYS appears before
+ * Lower Board (下板: lower/chassis/base), preserving relative order for other boards.
  */
 export function sortMcuBoardsUpperFirst(
   boards: readonly McuBoardTelemetry[],
@@ -82,11 +80,9 @@ export function formatMcuBoardName(
   const name = (board.boardName || '').trim();
   const lowerName = name.toLowerCase();
   if (
-    id === 'up' ||
     id === 'upper' ||
     id === 'gimbal' ||
     id === 'turret' ||
-    lowerName === 'up' ||
     lowerName === 'upper' ||
     lowerName === 'upper board' ||
     lowerName === 'gimbal' ||
@@ -97,11 +93,9 @@ export function formatMcuBoardName(
     return t('roomModels.UpperBoard');
   }
   if (
-    id === 'down' ||
     id === 'lower' ||
     id === 'chassis' ||
     id === 'base' ||
-    lowerName === 'down' ||
     lowerName === 'lower' ||
     lowerName === 'lower board' ||
     lowerName === 'chassis' ||

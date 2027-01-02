@@ -2,6 +2,7 @@
 #include "floor_print_geometry.hpp"
 #include <CommonCrypto/CommonDigest.h>
 #include "robot_manifest.hpp"
+#include "heat_strip.hpp"
 #include "robot_rubber.hpp"
 #include "logger.hpp"
 #define CGLTF_IMPLEMENTATION
@@ -188,7 +189,8 @@ struct Loader {
             if (module) {
                 d.group = p.material && p.material->name ? p.material->name : "";
                 if (d.group == "armor_screen") d.role = armor::Robot;
-                else if (d.group != "armor_body") throw std::runtime_error("Invalid armor module material");
+                else if (d.group != "armor_body" && d.group != "health_bar" && d.group != "aux_led" && d.group != "led_housing")
+                    throw std::runtime_error("Invalid shared robot material");
             }
             if (d.role == armor::Robot || d.role == armor::Base || d.role == armor::Outpost) {
                 if (!uv) throw std::runtime_error("Missing armor UVs");
@@ -208,7 +210,12 @@ struct Loader {
                     throw std::runtime_error("Invalid GLB attributes");
                 transformVertexAffine(v.position, v.normal, transform, normals);
             }
-            if (d.group == "health_bar" && pos->count) {
+            if (d.group == "health_bar" && module) {
+                const auto &led = field(field(profile, "mounts"), "rearLed");
+                if (field(led, "inverted").asBool()) {
+                    for (size_t j = base; j < vertices.size(); ++j) vertices[j].uv[0] = 1.f - vertices[j].uv[0];
+                }
+            } else if (d.group == "health_bar" && pos->count) {
                 // The physical light strip follows the link-local lateral axis.
                 // Compute its span once, independent of chassis and texture size.
                 auto begin = vertices.begin() + base;
@@ -346,6 +353,14 @@ struct Loader {
             assets.armorModule->attach(profile, output.bones, 0,
                 [&](const armor::Mount &, size_t bone, cgltf_mesh *mesh, const float *transform, const float *normals) {
                     loadMesh(mesh, unsigned(bone), -1, transform, normals, true);
+                });
+            rig::addHeatStrip(profile, output.bones, 0, vertices, indices,
+                [&](size_t bone, uint32_t, uint32_t first, const rig::Axis &, float) {
+                    auto lamp = surface(nullptr, unsigned(bone), -1);
+                    lamp.first = first;
+                    lamp.count = uint32_t(indices.size()) - first;
+                    lamp.role = rig::HeatRole;
+                    output.draws.push_back(lamp);
                 });
         } else if (outpost || file.filename() == "base.glb") dartStickersForProp();
         output.traceCount = indices.size() / 3;

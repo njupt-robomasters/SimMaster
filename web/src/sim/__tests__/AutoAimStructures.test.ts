@@ -82,8 +82,6 @@ describe('FPV tracking of the opened base', () => {
         const engine = new ballistics.BallisticsEngine();
         engine.configureArena(arena);
         const track = (armorId: number) => {
-          // At these launch heights only the longer 42 mm arc reaches the inclined face above threshold.
-          const scores = ammo === '42mm' && x === sign * 3.2;
           let shot: ballistics.ProjectileInstance | undefined;
           for (let n = 1; n <= 12; n++) {
             const state = world.getRobotState(shooter)!;
@@ -109,7 +107,7 @@ describe('FPV tracking of the opened base', () => {
             hits.push(...engine.step(0.2, [target], { halfWidthX: 14, halfDepthY: 8, collider }));
           }
           expect(shot?.hasHitTarget).toBe(true);
-          expect(hits, `x=${x}, pitch=${initialPitch}`).toMatchObject(scores ? [{ targetId: target.targetId, armorId, ammoType: ammo }] : []);
+          expect(hits, `x=${x}, pitch=${initialPitch}`).toMatchObject([{ targetId: target.targetId, armorId, ammoType: ammo }]);
         };
         track(3);
         world.setGimbalAngles(shooter, yawRad, 12 * DEG_TO_RAD);
@@ -299,8 +297,7 @@ describe('7V7 base and outpost fire control', () => {
       if (i % 15 === 4) {
         const hit = verifyShot(frame);
         expect(result.telemetry.firePermitted).toBe(Boolean(hit));
-        const grazing = heavy ? i === 109 : i === 19 || i === 124;
-        expect(hit?.armorId).toBe(grazing ? undefined : plate);
+        expect(hit?.armorId).toBe(plate);
       }
     }
     expect(locks).toEqual([2, 0, 1, 2]);

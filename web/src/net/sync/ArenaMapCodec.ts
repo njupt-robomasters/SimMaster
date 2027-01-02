@@ -155,6 +155,7 @@ export const RefereeWireAction = {
   AddGold: 120,
   SetRobotHeatLimit: 121,
   SetRobotCoolingRate: 122,
+  UprightRobot: 123,
 } as const;
 
 export function encodeRefereeCommandAction(
@@ -267,6 +268,8 @@ export function encodeRefereeCommandAction(
     case 'full-hp':
     case 'full_hp':
       return { action: RefereeWireAction.FullRobotHp, targetId };
+    case 'upright-robot':
+      return { action: RefereeWireAction.UprightRobot, targetId };
     case 'reset-robot':
     case 'reset_robot':
       return { action: RefereeWireAction.ResetRobot, targetId };
@@ -379,6 +382,8 @@ export function decodeRefereeCommandAction(cmd: {
       return { action: 'adjust-power-limit', targetId: cmd.targetId, value: cmd.value };
     case RefereeWireAction.FullRobotHp:
       return { action: 'full-hp', targetId: cmd.targetId };
+    case RefereeWireAction.UprightRobot:
+      return { action: 'upright-robot', targetId: cmd.targetId };
     case RefereeWireAction.ResetRobot:
       return { action: 'reset-robot', targetId: cmd.targetId };
     case RefereeWireAction.TeleportSpawn:

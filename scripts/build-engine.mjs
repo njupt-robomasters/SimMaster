@@ -90,32 +90,55 @@ export function prepareMujoco(options) {
   } finally { fs.rmSync(tmp,{ recursive: true, force: true }); }
 }
 
+export const probeScripts = JSON.parse(fs.readFileSync(path.join(source, 'openocd/runtime.json'), 'utf8'));
+
+function collectNotices(files, sharedGpl = '') {
+  const sections = new Map();
+  const key = text => text.trim().replace(/\s+/g, ' ');
+  for (const [name, file] of Object.entries(files)) {
+    const text = fs.readFileSync(file, 'utf8').trim();
+    if (!text) throw Error('Empty license for ' + name);
+    const digest = key(text);
+    if (digest === sharedGpl) continue;
+    if (!sections.has(digest)) sections.set(digest, { text, names: [] });
+    sections.get(digest).names.push(name);
+  }
+  return Array.from(sections.values(), ({ names, text }) => '==== ' + names.join(', ') + ' ====\n\n' + text + '\n').join('\n');
+}
+
 export function assembleRuntime(options) {
   const { rid, platInfo, publishDir } = options;
   const runtime = path.join(publishDir, 'runtime');
   const scripts = path.join(source, 'openocd', 'scripts');
   const licenses = path.join(publishDir, 'licenses');
+  const probe = path.join(publishDir, 'openocd_proxy', 'scripts');
+  // CMake installs incrementally. Replace only generated trees, never user_data.
+  for (const dir of [licenses, probe, path.join(runtime, 'scripts')]) fs.rmSync(dir, { recursive: true, force: true });
+  for (const file of ['boards/motors.json', 'boards/supercaps.json', 'mujoco/LICENSE', 'mujoco/THIRD_PARTY_NOTICES']) {
+    fs.rmSync(path.join(runtime, file), { force: true });
+  }
   fs.mkdirSync(licenses, { recursive: true });
   for (const name of ['LICENSE', 'THIRD-PARTY-LICENSES.md']) {
     fs.copyFileSync(path.join(root, name), path.join(publishDir, name));
   }
+  const dependency = name => path.join(root, 'tools', 'engine', rid, name);
+  const supplemental = path.join(sdkDirectory(rid), 'THIRD_PARTY_NOTICES');
   const notices = {
-    'asio.txt': 'asio/asio/LICENSE_1_0.txt', 'civetweb.md': 'civetweb/LICENSE.md',
-    'nlohmann-json.txt': 'json.LICENSE', 'pugixml.md': 'pugixml/LICENSE.md',
-    'miniz.txt': 'miniz/LICENSE', 'libjpeg-turbo.md': 'jpeg/LICENSE.md', 'README.ijg': 'jpeg/README.ijg',
+    Asio: dependency('asio/asio/LICENSE_1_0.txt'), CivetWeb: dependency('civetweb/LICENSE.md'),
+    'nlohmann/json': dependency('json.LICENSE'), pugixml: dependency('pugixml/LICENSE.md'),
+    miniz: dependency('miniz/LICENSE'), 'QuickJS-NG': dependency('quickjs/LICENSE'),
+    'libjpeg-turbo': dependency('jpeg/LICENSE.md'), 'README.ijg': dependency('jpeg/README.ijg'),
+    MuJoCo: path.join(sdkDirectory(rid), 'LICENSE'),
+    ...(fs.existsSync(supplemental) ? { 'MuJoCo notices': supplemental } : {}),
+    'OpenOCD scripts (GPL-2.0)': path.join(scripts, 'COPYING'),
   };
-  for (const [file, src] of Object.entries(notices)) {
-    fs.copyFileSync(path.join(root, 'tools', 'engine', rid, src), path.join(licenses, file));
-  }
-  // Incremental installs keep files absent from the new CMake install list.
-  // Remove only the retired helper directory, preserving the user's profile.
-  fs.rmSync(path.join(runtime, 'scripts'), { recursive: true, force: true });
+  fs.writeFileSync(path.join(licenses, 'engine.txt'), collectNotices(notices));
   if (platInfo.platform === 'darwin') {
     const launcher = path.join(publishDir, 'SimMaster Engine.app');
     runNative('codesign', ['--force', '--sign', '-', '--timestamp=none', launcher]);
     runNative('codesign', ['--verify', '--strict', launcher]);
   }
-  fs.cpSync(scripts, path.join(publishDir,'openocd_proxy','scripts'), { recursive: true });
+  for (const file of probeScripts) fs.cpSync(path.join(scripts, file), path.join(probe, file));
   attachNativeRuntimes(options);
 }
 
@@ -125,7 +148,17 @@ export function attachNativeRuntimes({ rid, platInfo, publishDir }, buildRoot = 
   const qemu = path.join(buildRoot, 'qemu', rid);
   if (selected.qemu ?? fs.existsSync(qemu)) {
     if (!fs.statSync(path.join(qemu, platInfo.qemuBin)).size) throw Error('Missing QEMU binary for ' + rid);
-    fs.cpSync(qemu, path.join(runtime, 'qemu'), { recursive: true, verbatimSymlinks: true });
+    const out = path.join(runtime, 'qemu');
+    const notices = { QEMU: path.join(qemu, 'COPYING'), 'QEMU library': path.join(qemu, 'COPYING.LIB') };
+    for (const name of fs.readdirSync(path.join(qemu, 'LICENSES')).sort()) {
+      notices[path.parse(name).name] = path.join(qemu, 'LICENSES', name);
+    }
+    const gpl = fs.readFileSync(path.join(source, 'openocd/scripts/COPYING'), 'utf8').trim().replace(/\s+/g, ' ');
+    const text = 'QEMU and dtc share GPL-2.0 with OpenOCD scripts in engine.txt.\n\n' + collectNotices(notices, gpl);
+    fs.mkdirSync(path.join(publishDir, 'licenses'), { recursive: true });
+    fs.writeFileSync(path.join(publishDir, 'licenses/qemu.txt'), text);
+    fs.rmSync(out, { recursive: true, force: true });
+    for (const file of [platInfo.qemuBin, 'NOTICE']) fs.cpSync(path.join(qemu, file), path.join(out, file));
   }
   const render = path.join(buildRoot, 'render', rid);
   if (selected.render ?? fs.existsSync(path.join(render, platInfo.binaryName))) {

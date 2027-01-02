@@ -154,7 +154,7 @@ message TerrainSyncState {
 }
 
 message TeamStats {
-  int32 control = 1;
+  int64 control = 1;
   int64 damage = 2;
   int64 shots = 3;
   int32 hp = 4;

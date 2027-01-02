@@ -3,6 +3,19 @@ import { RenderFrameEncoder, RENDER_FRAME_MAGIC } from '../RenderFrameEncoder';
 import { createSampleFrame } from './renderFrameFixture';
 
 describe('SRF2 scene data', () => {
+  it('keeps the heat lock bit independent of the cooling ratio', () => {
+    const frame = createSampleFrame();
+    const robot = frame.robots[0];
+    robot.isHeatLocked = true;
+    robot.heatRatio = .375;
+    const bytes = new RenderFrameEncoder().encode(frame, 1, 1);
+    const start = 24 + 48;
+    const view = new DataView(bytes.buffer, bytes.byteOffset);
+    expect(view.getUint8(start + 2) & 16).toBe(16);
+    const ratio = start + 7 + view.getUint16(start + 5, true) + 11 * 4;
+    expect(view.getFloat32(ratio, true)).toBe(.375);
+  });
+
   it('preserves velocity and limits the exposure to simulated flight in the projectile flags', () => {
     const encoder = new RenderFrameEncoder();
     const frame = createSampleFrame();

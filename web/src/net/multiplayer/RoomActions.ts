@@ -11,7 +11,8 @@ import { HOST_LOST_MS } from '../netConstants';
 import { grantsOwnership } from '../SimpleRoomCore';
 import { encodeEnvelope, JoinRejectCode as Reject, type JoinMsg, MembershipEndCode, RoomCommandKind as Cmd, SeatRejectCode,
   type PlayerActionReqMsg, type PropPoseStateMsg, type RoomCommandMsg, type UpdateConfigMsg } from '../ProtoCodec';
-import { arenaIdToWireMapId, encodeRefereeCommandAction, isRobotSeatAvailableInArena } from '../sync/ArenaMapCodec';
+import { arenaIdToWireMapId, isRobotSeatAvailableInArena } from '../sync/ArenaMapCodec';
+import { robotCommandIntent } from '../sync/robotEditAccess';
 import { MultiplayerStateSync } from './multiplayerStateSync';
 import { configurationPatch, participant, mergeFormations } from './RoomMembership';
 import { passwordHash, validateJoin } from './join';
@@ -99,9 +100,7 @@ export abstract class RoomActions extends MultiplayerStateSync {
     this.wire?.disconnectPeer(uid);
   }
   getConnectedPeerIds() { return [...this.peerSid.keys()].filter(uid => this.wire?.getPeerLink(uid).open); }
-
   private isAdmin() { return this.snapshot.isHost || !!this.member()?.isAdmin; }
-
   private configure(patch: UpdateConfigMsg) {
     if (this.isMutationFrozen()) return false;
     const s = this.snapshot;
@@ -158,8 +157,9 @@ export abstract class RoomActions extends MultiplayerStateSync {
   }
 
   sendRefereeCommandIntent(action: string, target?: number, value?: number) {
-    const refereeCmd = encodeRefereeCommandAction(action, target, value);
-    return !!refereeCmd && this.isAdmin() && !this.snapshot.isHost && this.sendEnvelope({ refereeCmd });
+    if (this.snapshot.isHost) return false;
+    const refereeCmd = robotCommandIntent(this.member(), this.getAcceptedMatchTick()?.stage, action, target, value);
+    return !!refereeCmd && this.sendEnvelope({ refereeCmd });
   }
   sendPlayerActionIntent(playerAction: PlayerActionReqMsg) {
     return !this.snapshot.isHost && this.sendEnvelope({ playerAction });

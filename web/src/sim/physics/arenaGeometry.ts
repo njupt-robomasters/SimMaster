@@ -52,7 +52,7 @@ export interface SerializedArenaColliderSnapshot {
 
 /**
  * Native `MujocoArenaPhysicsWorld.Scene.cs:126-133` projectile group mask:
- * Groups 0, 1, 3, 4 are ballistic solids (group 4 holds narrow Base/Outpost shafts);
+ * Groups 0, 1, 3, 4 are ballistic solids (group 4 holds the inset Base/Outpost surfaces);
  * Groups 2 and 5 are wide driving hulls and MUST be excluded so shots reach armor plates.
  */
 export function isBallisticGeomGroup(group: number): boolean {

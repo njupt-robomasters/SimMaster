@@ -18,6 +18,7 @@ export interface MultiplayerSessionBridgeOptions {
   /** Enable fallback interval timer when stepFrame is not ticking (default: true). */
   enableFallbackTimer?: boolean;
   nowFn?: () => number;
+  onLocalUpright?: (robotId: number) => void;
   onMatchSnapshotUpdated?: (snap: WebMatchSnapshot) => void;
 }
 
@@ -69,7 +70,10 @@ export class MultiplayerSessionBridge {
       this.activeRoomCode ? (this.activeIsHost ? 'host' : 'guest') : null,
     );
     this.combat = new RoomCombatSync(multiplayer, session, this.publisher, this.nowFn, () => this.activeIsHost);
-    this.actions = new RoomGameActions(multiplayer, session, this.publisher);
+    this.actions = new RoomGameActions(multiplayer, session, this.publisher, id => {
+      options.onLocalUpright?.(id);
+      this.pumpNow(this.nowFn(), true);
+    });
     this.match = new RoomMatchSync(
       multiplayer, session, this.robots, this.combat, this.publisher, this.nowFn,
     );
@@ -77,6 +81,10 @@ export class MultiplayerSessionBridge {
 
   isBound(): boolean {
     return this.activeRoomCode !== null;
+  }
+
+  uprightRobot(robotId: number): void {
+    this.actions.uprightRobot(robotId);
   }
 
   sendSentryCommand(robotId: number, command: number): boolean {
@@ -277,7 +285,7 @@ export class MultiplayerSessionBridge {
       this.combat.receiveHit(senderPeerId, envelope.hitReport);
     } else if (envelope.restingShots) {
       this.combat.receiveResting(senderPeerId, envelope.restingShots);
-    } else if (envelope.refereeCmd && this.activeIsHost) {
+    } else if (envelope.refereeCmd && channel === 3) {
       this.actions.receiveRefereeCommand(senderPeerId, envelope.refereeCmd);
     } else if (envelope.playerAction && this.activeIsHost) {
       this.actions.receivePlayerAction(senderPeerId, envelope.playerAction);

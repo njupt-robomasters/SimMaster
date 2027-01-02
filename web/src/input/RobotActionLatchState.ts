@@ -1,14 +1,7 @@
-import {
-  NATIVE_KEY_BINDINGS,
-  type CameraMode,
-  type ExtendedDirectControlInput,
-  type LegStance,
-  type NativeKeyBindingsConfig,
-} from '@/contracts';
-import { isMatchingKeyCode, resolveJumpCode } from './KeyboardBindings';
-import type { RobotInputCapabilities, TouchControlState } from './InputTypes';
+import type { CameraMode, ExtendedDirectControlInput } from '@/contracts';
+import type { TouchControlState } from './InputTypes';
 
-export { isBoundKeyCode, isMatchingKeyCode, resolveJumpCode, resolveSpinCcwCode } from './KeyboardBindings';
+export { isBoundKeyCode, isMatchingKeyCode, resolveSpinCcwCode } from './KeyboardBindings';
 export type { RobotInputCapabilities, TouchControlState } from './InputTypes';
 
 export const RUNE_HOLD_DURATION_MS = 1000;
@@ -40,8 +33,6 @@ export function isTouchEnvironment(): boolean {
 }
 
 export interface RobotActionLatchCallbacks {
-  onLegStanceChange?: (stance: LegStance) => void;
-  onFoldChange?: (wantFold: boolean) => void;
   onRuneHoldProgress?: (progress: number) => void;
   onTriggerPowerRune?: () => void;
 }
@@ -62,144 +53,29 @@ export function createIdleDirectControlInput(
     jumpJustPressed: false,
     crouchOrFold: false,
     wantFold: false,
-    legStance: 'low',
     boostCap: false,
     cameraMode,
     freeFlyUp: 0,
     freeFlyFast: false,
     wheelDelta: 0,
     isDragLook: false,
+    robotActions: {},
+    robotActionTriggers: [],
   };
 }
 
 /**
- * Tracks capability-gated latched robot posture/action state:
- * - Wheel-leg three-level stance (`low` / `middle` / `high`)
- * - Folding robot latch (`wantFold`) and non-folding jump edge (`pendingJumpEdge`)
- * - 1-second Power Rune hold-to-activate progress timer
+ * Tracks referee-level 1-second Power Rune hold-to-activate progress timer.
+ * Vehicle-specific actions live exclusively in dynamic `RobotActionState`.
  */
 export class RobotActionLatchState {
-  private robotCapabilities: RobotInputCapabilities;
   private readonly runeHoldDurationMs: number;
-  private legStance: LegStance = 'low';
-  private wantFold = false;
-  private pendingJumpEdge = false;
-
   private runeKeyDownAtMs: number | null = null;
   private runeTriggeredForHold = false;
   private lastReportedRuneProgress = 0;
 
-  constructor(
-    capabilities: RobotInputCapabilities = {},
-    runeHoldDurationMs: number = RUNE_HOLD_DURATION_MS,
-  ) {
-    this.robotCapabilities = { ...capabilities };
+  constructor(runeHoldDurationMs: number = RUNE_HOLD_DURATION_MS) {
     this.runeHoldDurationMs = Math.max(100, runeHoldDurationMs);
-  }
-
-  public setRobotCapabilities(caps: RobotInputCapabilities): void {
-    const prevHasFold = this.robotCapabilities.hasFold;
-    this.robotCapabilities = { ...caps };
-    if (caps.hasFold === false) {
-      this.wantFold = false;
-    } else if (caps.hasFold === true) {
-      this.pendingJumpEdge = false;
-      if (prevHasFold !== true) this.wantFold = false;
-    }
-  }
-
-  public getRobotCapabilities(): RobotInputCapabilities {
-    return { ...this.robotCapabilities };
-  }
-
-  public isJumpBlockedByFold(): boolean {
-    return this.robotCapabilities.hasFold === true;
-  }
-
-  public allowsJumpFallbackEdge(): boolean {
-    return !this.robotCapabilities.hasFold;
-  }
-
-  public resetMotionState(): void {
-    this.wantFold = false;
-    this.legStance = 'low';
-    this.pendingJumpEdge = false;
-  }
-
-  public getLegStance(): LegStance {
-    return this.legStance;
-  }
-
-  public setLegStance(stance: LegStance): void {
-    this.legStance = stance;
-  }
-
-  public getWantFold(): boolean {
-    return this.wantFold;
-  }
-
-  public setWantFold(wantFold: boolean): void {
-    this.wantFold = wantFold;
-  }
-
-  public consumeJumpEdge(): boolean {
-    const value = this.pendingJumpEdge;
-    this.pendingJumpEdge = false;
-    return value;
-  }
-
-  public clearJumpEdge(): void {
-    this.pendingJumpEdge = false;
-  }
-
-  /**
-   * Processes driving-only edge key actions (Jump, Fold/Unfold, Leg Stance).
-   * Returns `true` when a terminal stance key was handled.
-   */
-  public applyDrivingKeyDown(
-    code: string,
-    kb: NativeKeyBindingsConfig,
-    callbacks: RobotActionLatchCallbacks,
-  ): boolean {
-    if (this.robotCapabilities.hasFold !== true && isMatchingKeyCode(code, resolveJumpCode(kb))) {
-      this.pendingJumpEdge = true;
-    }
-    if (
-      this.robotCapabilities.hasFold !== false &&
-      isMatchingKeyCode(code, kb.fold ?? NATIVE_KEY_BINDINGS.fold)
-    ) {
-      if (!this.wantFold) {
-        this.wantFold = true;
-        callbacks.onFoldChange?.(true);
-      }
-    }
-    if (
-      this.robotCapabilities.hasFold !== false &&
-      isMatchingKeyCode(code, kb.unfold ?? NATIVE_KEY_BINDINGS.unfold)
-    ) {
-      if (this.wantFold) {
-        this.wantFold = false;
-        callbacks.onFoldChange?.(false);
-      }
-    }
-    if (this.robotCapabilities.hasFold !== true) {
-      if (isMatchingKeyCode(code, kb.legLow ?? NATIVE_KEY_BINDINGS.legLow)) {
-        this.legStance = 'low';
-        callbacks.onLegStanceChange?.('low');
-        return true;
-      }
-      if (isMatchingKeyCode(code, kb.legMiddle ?? NATIVE_KEY_BINDINGS.legMiddle)) {
-        this.legStance = 'middle';
-        callbacks.onLegStanceChange?.('middle');
-        return true;
-      }
-      if (isMatchingKeyCode(code, kb.legHigh ?? NATIVE_KEY_BINDINGS.legHigh)) {
-        this.legStance = 'high';
-        callbacks.onLegStanceChange?.('high');
-        return true;
-      }
-    }
-    return false;
   }
 
   public beginRuneHold(nowMs: number, callbacks: RobotActionLatchCallbacks): void {
@@ -237,7 +113,6 @@ export class RobotActionLatchState {
   }
 
   public clearTransient(callbacks: RobotActionLatchCallbacks): void {
-    this.pendingJumpEdge = false;
     this.endRuneHold(callbacks);
   }
 }

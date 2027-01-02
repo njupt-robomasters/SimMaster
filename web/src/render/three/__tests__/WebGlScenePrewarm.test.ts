@@ -82,3 +82,45 @@ it.each([false, true])('releases the WebGL target before shader linking, retired
     map.dispose();
   }
 });
+
+it('prewarms directly against the default framebuffer and skips post-render when WebGL post pipeline is bypassed', async () => {
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera();
+  const map = new THREE.Texture();
+  const field = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial({ map }));
+  scene.add(field);
+  const setRenderTarget = vi.fn();
+  const initTexture = vi.fn();
+  const compileAsync = vi.fn(async () => {});
+  const stages: string[] = [];
+
+  try {
+    await prewarmScene({
+      scene, mainCamera: camera, arena: null, robots: null, isWebGpu: false,
+      quality: () => ({ ...DEFAULT_RENDER_QUALITY, preset: 'low', msaa: false, bloom: false }),
+      size: new ViewportSize(),
+      cache: new ScenePrewarmCache(), stale: () => false,
+      renderer: {
+        domElement: createMockCanvas(),
+        toneMapping: THREE.ACESFilmicToneMapping,
+        toneMappingExposure: 1,
+        outputColorSpace: THREE.SRGBColorSpace,
+        shadowMap: { enabled: true, type: THREE.PCFSoftShadowMap },
+        setPixelRatio: vi.fn(), setSize: vi.fn(), render: vi.fn(), dispose: vi.fn(),
+        getRenderTarget: () => null, setRenderTarget,
+        initTexture, compileAsync,
+      },
+      post: { pending: null, gpu: null, gl: null },
+    }, { yieldForBudget: async () => {}, onStage: (_f, label) => stages.push(label) });
+
+    expect(compileAsync).toHaveBeenCalledTimes(1);
+    expect(setRenderTarget).not.toHaveBeenCalled();
+    expect(initTexture).toHaveBeenCalledWith(map);
+    expect(stages).not.toContain('预热后处理管线');
+    expect(stages.at(-1)).toBe('渲染管线预热完成');
+  } finally {
+    field.geometry.dispose();
+    field.material.dispose();
+    map.dispose();
+  }
+});

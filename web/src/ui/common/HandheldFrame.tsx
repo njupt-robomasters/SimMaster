@@ -1,14 +1,15 @@
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { X, type LucideIcon } from 'lucide-react';
 import { useI18n } from '@/i18n';
+import { useLiveAutoAimFovPreview } from '@/ui/hud/reticle/useLiveAutoAimFovPreview';
 import { ToastStack } from './ToastStack';
 import { isTextEntryTarget } from './isTextEntryTarget';
 import './handheldPanels.css';
 
-export type HandheldPanel = 'room' | 'graphics' | 'system' | 'robot';
+export type HandheldPanel = 'room' | 'graphics' | 'robot';
 
 interface HandheldFrameProps {
-  panel: HandheldPanel | 'player' | 'referee' | 'score' | 'actions' | 'supply' | 'exchange';
+  panel: HandheldPanel | 'system' | 'player' | 'referee' | 'score' | 'supply' | 'exchange' | 'rune';
   icon: LucideIcon;
   title: string;
   actions?: ReactNode;
@@ -21,6 +22,8 @@ export function HandheldFrame({ panel, icon: Icon, title, actions, children, onC
   const { t } = useI18n();
   const root = useRef<HTMLDivElement>(null);
   const player = panel === 'player';
+  const liveAutoAimFovPreview = useLiveAutoAimFovPreview();
+  const fovPreviewActive = panel === 'robot' && liveAutoAimFovPreview !== null;
 
   useLayoutEffect(() => {
     const previous = document.activeElement;
@@ -65,6 +68,7 @@ export function HandheldFrame({ panel, icon: Icon, title, actions, children, onC
       tabIndex={-1}
       data-handheld-drawer={panel}
       data-player-settings-panel={player || undefined}
+      data-fov-preview-active={fovPreviewActive ? 'true' : undefined}
       className="sm-handheld-panel fixed inset-0 z-[65] flex flex-col pointer-events-auto select-none outline-none"
       onPointerDown={event => event.stopPropagation()}
       onPointerUp={event => event.stopPropagation()}

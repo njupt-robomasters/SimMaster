@@ -142,17 +142,17 @@ def export_3v3_field(scene, assets_dir: Path):
     tex = SHARED_TEXTURES
     mats = [
         dict(name="Matte PVC court", baseColor=[0.162, 0.168, 0.182, 1.0], roughness=0.98, metallic=0.0, normalScale=0.04,
-             baseTex=tex + "court-color.png", normalTex=tex + "court-normal.png", mrTex=tex + "court-mr.png"),
+             baseTex=tex + "court-color.png", normalTex=tex + "concrete-normal.png", mrTex=tex + "concrete-mr.png"),
         dict(name="Printed platform deck", baseColor=[0.62, 0.66, 0.72, 1.0], roughness=0.98, metallic=0.0, normalScale=0.04,
-             baseTex=tex + "deck-color.png", normalTex=tex + "deck-normal.png", mrTex=tex + "deck-mr.png"),
+             baseTex=tex + "deck-color.png", normalTex=tex + "concrete-normal.png", mrTex=tex + "concrete-mr.png"),
         dict(name="Industrial field concrete", baseColor=[0.286, 0.293, 0.304, 1.0], roughness=0.98, metallic=0.0, normalScale=0.18,
              baseTex=tex + "concrete-color.png", normalTex=tex + "concrete-normal.png", mrTex=tex + "concrete-mr.png"),
         dict(name="Perimeter guard wall", baseColor=[0.045, 0.050, 0.060, 1.0], roughness=0.82, metallic=0.18, normalScale=0.09,
              baseTex=tex + "metal-color.png", normalTex=tex + "metal-normal.png", mrTex=tex + "metal-mr.png"),
         dict(name="Central buff deck", baseColor=[0.46, 0.50, 0.56, 1.0], roughness=0.96, metallic=0.0, normalScale=0.05,
-             baseTex=tex + "deck-color.png", normalTex=tex + "deck-normal.png", mrTex=tex + "deck-mr.png"),
+             baseTex=tex + "deck-color.png", normalTex=tex + "concrete-normal.png", mrTex=tex + "concrete-mr.png"),
         dict(name="Highland capture pad", baseColor=[0.15, 0.17, 0.20, 1.0], roughness=0.96, metallic=0.0, normalScale=0.04,
-             baseTex=tex + "court-color.png", normalTex=tex + "court-normal.png", mrTex=tex + "court-mr.png"),
+             baseTex=tex + "court-color.png", normalTex=tex + "concrete-normal.png", mrTex=tex + "concrete-mr.png"),
         dict(name="Floor markings red", baseColor=[0.95, 0.04, 0.03, 1.0], roughness=0.88, metallic=0.0, normalScale=0.06,
              baseTex=tex + "rubber-color.png", normalTex=tex + "rubber-normal.png", mrTex=tex + "rubber-mr.png"),
         dict(name="Floor markings blue", baseColor=[0.02, 0.18, 0.96, 1.0], roughness=0.88, metallic=0.0, normalScale=0.06,
@@ -221,9 +221,9 @@ def export_1v1_field(scene, assets_dir: Path):
     tex = SHARED_TEXTURES
     mats = [
         dict(name="Matte PVC court", baseColor=[0.162, 0.168, 0.182, 1.0], roughness=0.98, metallic=0.0, normalScale=0.04,
-             baseTex=tex + "court-color.png", normalTex=tex + "court-normal.png", mrTex=tex + "court-mr.png"),
+             baseTex=tex + "court-color.png", normalTex=tex + "concrete-normal.png", mrTex=tex + "concrete-mr.png"),
         dict(name="Printed platform deck", baseColor=[0.62, 0.66, 0.72, 1.0], roughness=0.98, metallic=0.0, normalScale=0.04,
-             baseTex=tex + "deck-color.png", normalTex=tex + "deck-normal.png", mrTex=tex + "deck-mr.png"),
+             baseTex=tex + "deck-color.png", normalTex=tex + "concrete-normal.png", mrTex=tex + "concrete-mr.png"),
         dict(name="Industrial field concrete", baseColor=[0.286, 0.293, 0.304, 1.0], roughness=0.98, metallic=0.0, normalScale=0.18,
              baseTex=tex + "concrete-color.png", normalTex=tex + "concrete-normal.png", mrTex=tex + "concrete-mr.png"),
         dict(name="Perimeter guard wall", baseColor=[0.045, 0.050, 0.060, 1.0], roughness=0.82, metallic=0.18, normalScale=0.09,
@@ -317,7 +317,7 @@ def export_lab_flat_field(assets_dir: Path):
     tex = SHARED_TEXTURES
     mats = [
         dict(name="Lab calibration grid", baseColor=[0.78, 0.80, 0.84, 1.0], roughness=0.92, metallic=0.0, normalScale=0.0,
-             baseTex="grid-color.png", normalTex=tex + "flat-normal.png", mrTex=tex + "cad-mr.png"),
+             baseTex="grid-color.png", normalTex=tex + "flat-normal.png", mrTex=tex + "matte-mr.png"),
         dict(name="Perimeter guard wall", baseColor=[0.055, 0.062, 0.074, 1.0], roughness=0.80, metallic=0.16, normalScale=0.08,
              baseTex=tex + "metal-color.png", normalTex=tex + "metal-normal.png", mrTex=tex + "metal-mr.png"),
         dict(name="Floor markings red", baseColor=[0.95, 0.06, 0.04, 1.0], roughness=0.88, metallic=0.0, normalScale=0.0,
@@ -374,7 +374,7 @@ def build_wire_texture(textures):
 
 def build_perimeters(assets_dir=DEFAULT_ASSETS_DIR, arenas=COURTS):
     root = assets_dir / "arenas"
-    build_wire_texture(assets_dir / "textures")
+    build_wire_texture(assets_dir / "arenas/shared")
     for key, (folder, width, depth) in COURTS.items():
         if key not in arenas:
             continue

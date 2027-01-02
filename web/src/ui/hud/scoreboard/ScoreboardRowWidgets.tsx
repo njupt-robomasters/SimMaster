@@ -1,4 +1,6 @@
 import React from 'react';
+import emblem from '@/assets/images/brand/emblem.png';
+import { MatchStage } from '@/contracts';
 import { getRttColor } from '@/ui/arena/room/roomMemberLinks';
 import { ChevronDown, ChevronUp, Cpu } from 'lucide-react';
 import type {
@@ -334,7 +336,7 @@ export const TeamEmblem = React.memo(function TeamEmblem({
       >
         {!imgError ? (
           <img
-            src="./assets/images/brand/emblem.png"
+            src={emblem}
             alt={isRed ? 'Red Emblem' : 'Blue Emblem'}
             onError={onImgError}
             className="h-[32px] w-[32px] object-contain"
@@ -400,7 +402,8 @@ export const RosterStrip = React.memo(function RosterStrip({
             onClick={() => onClick(meta.robotId)}
             onHoverStart={(rect) => onHoverStart(meta, rect)}
             onHoverEnd={() => onHoverEnd(meta.robotId)}
-            onRightClick={canManageRoom ? (rect) => onRightClick(meta, rect) : undefined}
+            onRightClick={canManageRoom || (isLocalSlot && snapshot.stage === MatchStage.NotStarted)
+              ? (rect) => onRightClick(meta, rect) : undefined}
           />
         );
       })}

@@ -140,6 +140,12 @@
     "gimbal_yaw_joint",
     "gimbal_pitch_joint"
   ],
+  "worldStabilizedJoints": [
+    {
+      "joint": "gimbal_yaw_joint",
+      "sign": 1
+    }
+  ],
   "kinematics": {
     "canStrafe": false,
     "canJump": true,
@@ -226,6 +232,12 @@
       "inverted": true,
       "tilt": 1,
       "clearanceM": 0
+    },
+    "speedMonitor": {
+      "mountLink": "gimbal_pitch_link",
+      "localPose": {
+        "xyz": [0.145, 0, 0]
+      }
     },
     "muzzle": {
       "mountLink": "gimbal_pitch_link",

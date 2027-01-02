@@ -4,7 +4,7 @@
 
 ## 主线程与时钟
 - `PhysicsWorkerSession.ts` 管理 Worker、场景请求编号、错误和碰撞器注册。新场景发起后忽略旧资源请求及旧编译回包。生产加载失败必须显式上报。
-- `PhysicsSceneAssets.ts` 并行读取车体 MJCF 和网格，按 [车体路径契约](../../contracts/RobotAssetPaths.ts) 排除本机扩展。场景复用比较赛场、车体清单、自定义 MJCF 和碰撞网格摘要，传输网格时保留原始字节。只换固件不会触发物理场景重编译。
+- `PhysicsSceneAssets.ts` 并行读取车体 MJCF、网格与可选本机 `local/controller.js`，按 [车体路径契约](../../contracts/RobotAssetPaths.ts) 排除其余本机扩展。场景复用比较赛场、车体清单、自定义 MJCF、控制器与碰撞网格摘要。只换固件不会触发物理场景重编译。
 - `PhysicsWorkerFrames.ts` 同时只允许一个步进请求在途。忙时保留跳跃边沿，累计本车时间最多 50 ms。推力和过功率事件各消费一次。
 - `physicsPlacement.ts` 计算出生位姿，编译中调整的席位和出生点须在就绪时生效。扶正保留待处理输入，重新出生清空输入。
 - Worker 同步步进回包按序到达。新场景确认前，旧场景的迟到帧不得写入云台支点、能量、推力或碰撞几何。
@@ -15,7 +15,7 @@
 ## Worker 与碰撞
 - `MujocoDirectCore.ts` 串行装载和释放模型。`mujocoSceneComposer.ts` 组合 XML 并管理 MEMFS，`mujocoModelBindings.ts` 从清单和模型绑定关节及执行器。求解和出帧探测各用独立 MjData，单份工作区 16 MiB。切图同步释放，临时 Embind 对象用后显式释放。
 - `mujocoMeshCache.ts` 按相对路径和碰撞网格内容复用目录。单个 WASM 实例累计 8 组或 2 MiB 源网格，下一组超限时先清理旧场景再换实例。单组大文件允许单独使用和复用。
-- `mujocoDirectStep.ts` 编排控制、积分、道具恢复和接触检查。`mujocoDirectController.ts` 驱动底盘，`mujocoAimController.ts` 处理云台及折叠，`mujocoContactGuard.ts` 与 `mujocoCircuitBreaker.ts` 分管接触约束和异常恢复。
+- `mujocoDirectStep.ts` 编排控制、积分、道具恢复和接触检查。`controllerRuntime.ts` 沙箱执行 `local/controller.js` 与 `shared/controllers/*.js`（附看门狗），`mujocoDirectController.ts` 提供通用力学/关节原语，`mujocoAimController.ts` 处理跟随转向，`mujocoContactGuard.ts` 与 `mujocoCircuitBreaker.ts` 分管接触约束与异常恢复。
 - `mujocoFoldGuard.ts` 沿关节运动路径检查折叠余量。`mujocoContactProjection.ts` 在发布帧前复查静态墙面和顶板，低通道内每子步复查。保留切向速度和角速度，地面支撑、坡道与悬挂受力交给求解器。
 - `mujocoRobotProxies.ts` 同步远车代理，`mujocoPropJoints.ts` 驱动道具，`mujocoRobotState.ts` 写入位姿并发布帧状态。动态几何每项 13 个数，依次为几何 ID、位置和 3×3 旋转矩阵。
 - `ArenaColliderXmlParser.ts` 与 `arenaConvexHull.ts` 生成首帧碰撞数据，编译后使用 `mujocoArenaSnapshot.ts` 的几何快照。HIL 期间由 `PropColliderKinematics.ts` 在查询时更新道具。

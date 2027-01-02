@@ -142,15 +142,21 @@ describe('MobileTouchControls & TouchLayoutEditor — DOM Multi-Touch Isolation 
     expect(stickEl.querySelector('[data-stick-direction-ring="active"]')).toBeNull();
   });
 
-  it('supports capability-adaptive jump/fold, high/mid/low leg stance, spin, cap, supply O, remote H, and 1s rune hold F', () => {
+  it('supports capability-adaptive jump/fold, high/mid/low leg stance, spin, supply O, remote H, and 1s rune hold F (without supercap toggle)', () => {
     vi.useFakeTimers();
     const actions: PlayerActionKind[] = [];
     const adapter = new InputAdapter({
       callbacks: { onAction: (a) => actions.push(a) },
     });
+    adapter.setRobotActions('wheel_leg', [
+      { id: 'jump', label: '跳跃', kind: 'trigger', defaultKey: 'KeyE' },
+      { id: 'leg_low', label: '低腿', kind: 'trigger', defaultKey: 'KeyZ', group: 'stance', initialActive: true },
+      { id: 'leg_mid', label: '中腿', kind: 'trigger', defaultKey: 'KeyX', group: 'stance' },
+      { id: 'leg_high', label: '高腿', kind: 'trigger', defaultKey: 'KeyC', group: 'stance' },
+    ]);
     const layoutStore = new MobileTouchLayoutStore(createMemoryStorage());
 
-    // 1. Wheel-legged capability: Jump + Leg Stance visible, Fold hidden
+    // 1. Wheel-legged capability: Jump + Leg Stance visible, Fold & SuperCap hidden
     act(() => {
       root.render(
         <MobileTouchControls
@@ -165,22 +171,23 @@ describe('MobileTouchControls & TouchLayoutEditor — DOM Multi-Touch Isolation 
     const jumpBtn = container.querySelector('[data-touch-id="btn-jump"]')!;
     expect(jumpBtn.getAttribute('aria-label')).toBe('跳跃');
     expect(container.querySelector('[data-touch-id="btn-fold"]')).toBeNull();
+    expect(container.querySelector('[data-touch-id="btn-cap"]')).toBeNull();
     expect(container.querySelector('[data-touch-id="btn-stance"]')).toBeTruthy();
 
-    // Test High / Mid / Low leg stance buttons
+    // Test High / Mid / Low leg stance buttons bridged to dynamic robotActions
     act(() => {
       dispatchPointer(container.querySelector('[data-stance="high"]')!, 'pointerdown', {
         pointerId: 10,
       });
     });
-    expect(adapter.poll(1 / 60, 16).legStance).toBe('high');
+    expect(adapter.poll(1 / 60, 16).robotActions).toMatchObject({ leg_high: true, leg_low: false });
 
     act(() => {
       dispatchPointer(container.querySelector('[data-stance="low"]')!, 'pointerdown', {
         pointerId: 11,
       });
     });
-    expect(adapter.poll(1 / 60, 32).legStance).toBe('low');
+    expect(adapter.poll(1 / 60, 32).robotActions).toMatchObject({ leg_low: true, leg_high: false });
 
     // Test Spin Top toggle, Supply O, Remote H, Camera cycle
     act(() => {
@@ -473,7 +480,8 @@ describe('MobileTouchControls & TouchLayoutEditor — DOM Multi-Touch Isolation 
       });
 
       const rendered = container.querySelectorAll('[data-touch-id]');
-      expect(rendered.length).toBe(ALL_MOBILE_CONTROL_IDS.length);
+      expect(container.querySelector('[data-touch-id="btn-cap"]')).toBeNull();
+      expect(rendered.length).toBe(ALL_MOBILE_CONTROL_IDS.filter((id) => id !== 'btn-cap').length);
       for (const el of Array.from(rendered)) {
         const left = Number(el.getAttribute('data-rect-left'));
         const top = Number(el.getAttribute('data-rect-top'));
@@ -489,7 +497,11 @@ describe('MobileTouchControls & TouchLayoutEditor — DOM Multi-Touch Isolation 
 
   it('blocks tablet stance and driving toggle taps while observing in camera modes 3, 4, and 5', () => {
     const adapter = new InputAdapter({ initialCameraMode: 1, isLoggedInPlayer: true, robotActiveOnline: true });
-    adapter.setLegStance('middle');
+    adapter.setRobotActions('wheel_leg', [
+      { id: 'leg_low', label: '低腿', kind: 'trigger', defaultKey: 'KeyZ', group: 'stance' },
+      { id: 'leg_mid', label: '中腿', kind: 'trigger', defaultKey: 'KeyX', group: 'stance', initialActive: true },
+      { id: 'leg_high', label: '高腿', kind: 'trigger', defaultKey: 'KeyC', group: 'stance' },
+    ]);
     act(() => {
       root.render(
         <MobileTouchControls
@@ -509,12 +521,12 @@ describe('MobileTouchControls & TouchLayoutEditor — DOM Multi-Touch Isolation 
         dispatchPointer(highBtn, 'pointerdown', { pointerId: 30 + mode });
         dispatchPointer(spinBtn, 'pointerdown', { pointerId: 40 + mode });
       });
-      expect(adapter.getLegStance()).toBe('middle');
+      expect(adapter.getRobotActionState()).toMatchObject({ leg_mid: true, leg_high: false });
       expect(adapter.poll(1 / 60, 200 + mode * 16).spinTop).toBe(false);
     }
 
     act(() => adapter.setCameraMode(1));
     act(() => dispatchPointer(highBtn, 'pointerdown', { pointerId: 50 }));
-    expect(adapter.getLegStance()).toBe('high');
+    expect(adapter.poll(1 / 60, 300).robotActions).toMatchObject({ leg_high: true, leg_mid: false });
   });
 });

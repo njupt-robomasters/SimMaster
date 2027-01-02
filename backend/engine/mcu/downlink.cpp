@@ -10,12 +10,9 @@ uint8_t percent(double value) { return uint8_t(std::clamp(std::round(value*100),
 void Referee::sync(const Json &snapshot) {
     if (field(snapshot,"resetSequence",0) != field(match,"resetSequence",0)) {
         hits = 0;
-        sentryCommands.clear();
+        resetInput();
         captured.clear();
-        buffered.clear();
-        incoming = {};
         outgoing = {};
-        acceptedTail = 0;
         finished = false;
     }
     match = snapshot;

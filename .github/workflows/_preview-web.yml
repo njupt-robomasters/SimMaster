@@ -6,9 +6,6 @@ on:
       version:
         type: string
         required: true
-      vite_enable_cf_turn:
-        type: string
-        required: true
     secrets:
       CLOUDFLARE_API_TOKEN:
         required: false
@@ -34,7 +31,6 @@ jobs:
       VERSION: ${{ inputs.version }}
       CF_PROJECT: ${{ vars.CF_PAGES_PROJECT || 'simmaster' }}
       CF_BRANCH: ${{ github.event_name == 'pull_request' && 'pr-preview' || 'canary' }}
-      VITE_ENABLE_CF_TURN: ${{ inputs.vite_enable_cf_turn }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -55,9 +51,6 @@ jobs:
         run: |
           node scripts/package-desktop.mjs --require-built --version "$VERSION" --web-only --skip-zip
           test -s "release/unpacked/SimMaster-Web-$VERSION/index.html"
-          if [ "$VITE_ENABLE_CF_TURN" != true ]; then
-            mv functions/api/turn-credentials.ts "$RUNNER_TEMP/turn-credentials.ts"
-          fi
 
       - name: Deploy Web preview
         env:

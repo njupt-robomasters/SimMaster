@@ -102,10 +102,10 @@ function createFakeLocalEngineWs(assetInfo: Pick<EngineWelcomePayload, 'assetsLo
           },
           mcuBoards: [
             {
-              boardId: 'up',
+              boardId: 'gimbal',
               boardName: 'Gimbal Board',
               role: 'stm32f407',
-              firmwarePath: '/robots/wheel_leg/up.elf',
+              firmwarePath: '/robots/wheel_leg/gimbal.elf',
               running: false,
               simSpeedRatio: 0,
               mips: 45,
@@ -148,10 +148,10 @@ function createFakeLocalEngineWs(assetInfo: Pick<EngineWelcomePayload, 'assetsLo
               activeRemoteCount: 0,
               boards: [
                 {
-                  boardId: 'up',
+                  boardId: 'gimbal',
                   boardName: 'Gimbal Board',
                   role: 'stm32f407',
-                  firmwarePath: '/robots/wheel_leg/up.elf',
+                  firmwarePath: '/robots/wheel_leg/gimbal.elf',
                   running: true,
                   simSpeedRatio: 1.0,
                   mips: 45,

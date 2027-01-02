@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from 'react';
+import { subscribePhoneViewport } from '@/app/PhoneViewport';
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
 import { exposureEvToMs } from '@/contracts';
 import { useI18n } from '@/i18n';
@@ -91,9 +92,15 @@ export const HeatReticleCanvas = React.memo(function HeatReticleCanvas({
       redraw.current?.();
     };
     window.addEventListener('resize', onResize);
+    const unsubPhone = subscribePhoneViewport(onResize);
+    const canvas = canvasRef.current;
+    const observer = canvas && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(onResize) : null;
+    if (canvas && observer) observer.observe(canvas);
     return () => {
       lastPaint.current = null;
       window.removeEventListener('resize', onResize);
+      unsubPhone();
+      observer?.disconnect();
     };
   }, [mounted]);
 
@@ -221,7 +228,7 @@ export const HeatReticleCanvas = React.memo(function HeatReticleCanvas({
       ref={canvasRef}
       data-heat-reticle-canvas="true"
       data-autoaim-fov-preview={activeFovPreviewDeg !== null ? String(activeFovPreviewDeg) : undefined}
-      className="pointer-events-none fixed inset-0 z-10 h-full w-full"
+      className={`pointer-events-none fixed inset-0 h-full w-full ${showFovPreview ? 'z-[75]' : 'z-10'}`}
       style={{ fontVariantNumeric: 'tabular-nums' }}
       aria-hidden="true"
     />

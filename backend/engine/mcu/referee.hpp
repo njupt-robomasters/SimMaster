@@ -19,7 +19,7 @@ class Referee {
     string endpoint, team, other, arena;
     int robot, phase = 0;
     bool heavy, finished = false, warningChanged = false;
-    int receiveId, transmitId;
+    std::optional<Driver> relay;
     uint8_t seq = 0;
     uint16_t hits = 0;
     uint64_t acceptedTail = 0;
@@ -38,7 +38,7 @@ class Referee {
     void draw(View data);
 public:
     Supply ports;
-    Referee(const Json &binding, string arenaId, int robotId, const std::atomic<bool> &capture);
+    Referee(const fs::path &root, const Json &binding, string arenaId, int robotId, const std::atomic<bool> &capture);
     void sync(const Json &snapshot);
     void remote(const Json &data);
     void update(uint64_t us, const RefereeReadings &readings, Uarts &out, Frames &can);
@@ -49,6 +49,7 @@ public:
     void hit(const Json &hit, uint64_t us);
     void shot(double speed, double rate, uint64_t us);
     void clear() { graphics.clear(); }
+    void resetInput();
     Json customUi() const;
 };
 } // namespace sm

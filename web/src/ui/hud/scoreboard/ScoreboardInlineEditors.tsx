@@ -30,6 +30,8 @@ export function ValueEditorPopup({
   onCommit: (closeAfter: boolean, overrideVal?: number) => void;
 }) {
   const bounds = computeScoreboardEditBounds(valEditor.target, snapshot);
+  const draft = Number.parseInt(valEditor.draft, 10);
+  const current = Number.isFinite(draft) ? draft : bounds.current;
 
   return (
     <div
@@ -53,16 +55,15 @@ export function ValueEditorPopup({
         </button>
       </div>
       <div className="mt-2 flex items-center gap-1.5">
-        <button
-          type="button"
-          onClick={() => {
-            const cur = Number.parseInt(valEditor.draft, 10) || bounds.current;
-            onCommit(false, cur - bounds.step);
-          }}
-          className="rounded-[3px] border border-[#E63946]/50 bg-[#E63946]/15 px-2 py-1 text-[10.5px] font-bold text-[#FF9BA4]"
-        >
-          -{bounds.step}
-        </button>
+        {bounds.step > 0 && (
+          <button
+            type="button"
+            onClick={() => onCommit(false, current - bounds.step)}
+            className="rounded-[3px] border border-[#E63946]/50 bg-[#E63946]/15 px-2 py-1 text-[10.5px] font-bold text-[#FF9BA4]"
+          >
+            -{bounds.step}
+          </button>
+        )}
         <input
           type="text"
           value={valEditor.draft}
@@ -73,20 +74,19 @@ export function ValueEditorPopup({
           }}
           className="h-[28px] min-w-0 flex-1 rounded-[3px] border border-slate-600 bg-slate-950 px-2 text-center font-mono text-[11.5px] text-white outline-none focus:border-amber-400"
         />
-        <button
-          type="button"
-          onClick={() => {
-            const cur = Number.parseInt(valEditor.draft, 10) || bounds.current;
-            onCommit(false, cur + bounds.step);
-          }}
-          className="rounded-[3px] border border-[#36D97C]/50 bg-[#36D97C]/15 px-2 py-1 text-[10.5px] font-bold text-[#7CF0B0]"
-        >
-          +{bounds.step}
-        </button>
+        {bounds.step > 0 && (
+          <button
+            type="button"
+            onClick={() => onCommit(false, current + bounds.step)}
+            className="rounded-[3px] border border-[#36D97C]/50 bg-[#36D97C]/15 px-2 py-1 text-[10.5px] font-bold text-[#7CF0B0]"
+          >
+            +{bounds.step}
+          </button>
+        )}
       </div>
       <div className="mt-2 flex items-center justify-between">
         <span className="text-[9.8px] text-[#8FA8C6]">
-          范围 {bounds.min} – {bounds.max} · 回车确认
+          {Number.isFinite(bounds.max) ? `范围 ${bounds.min} – ${bounds.max}` : '非负整数'} · 回车确认
         </span>
         <button
           type="button"

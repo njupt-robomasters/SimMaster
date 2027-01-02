@@ -211,7 +211,7 @@ async function exercise(scenario, backend, board, record, alternate) {
     record.liveMemory = true;
 
     try {
-      record.scope = await sampleScope(tcl, hit.tickAddress, hex(dwtCounter), chip.frequency,
+      record.scope = await sampleScope(tcl, hit.tickAddress, hex(dwtCounter), board.clockMHz * 1e6,
         samples => writeJson(path.join(dir, 'scope.json'), samples));
     } finally {
       if (restoreCounter) {

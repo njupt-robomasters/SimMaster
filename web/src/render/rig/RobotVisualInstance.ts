@@ -197,6 +197,7 @@ export class RobotVisualInstance {
       if (node.name) namedNodes.set(node.name, node);
     });
     this.bindLinks(profile, namedNodes);
+    this.lights.mountHeatStrip(profile.manifest.mounts, namedNodes, robot.robotId);
 
     const mounts = profile.manifest.mounts?.armor;
     if (profile.armorModule && mounts?.length) {
@@ -274,6 +275,7 @@ export class RobotVisualInstance {
         node.position.sub(xmlPivot);
         pivotGroup.add(node);
         pivotNode = pivotGroup;
+        namedNodes.set(linkName, pivotGroup);
       }
 
       this.links.push({

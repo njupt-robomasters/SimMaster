@@ -21,6 +21,7 @@ export interface WebGpuPostSharpPipelineHandle {
   tintUniform: { value: number };
   exposureUniform: { value: number };
   sharpnessUniform: { value: number };
+  bloomEnabled?: boolean;
   msaaEnabled: boolean;
   smaaEnabled: boolean;
 }
@@ -41,11 +42,12 @@ export async function createWebGpuPostSharpPipeline(
   camera: THREE.Camera,
   options: PostPipelineOptions,
 ): Promise<WebGpuPostSharpPipelineHandle> {
+  const bloomEnabled = options.bloomEnabled !== false;
   const smaaEnabled = Boolean(options.smaaEnabled && options.msaaEnabled);
   const [webgpuMod, tslMod, bloomMod, smaaMod] = await Promise.all([
     import('three/webgpu'),
     import('three/tsl'),
-    import('three/examples/jsm/tsl/display/BloomNode.js'),
+    bloomEnabled ? import('three/examples/jsm/tsl/display/BloomNode.js') : Promise.resolve(null),
     smaaEnabled ? import('three/examples/jsm/tsl/display/SMAANode.js') : Promise.resolve(null),
   ]);
 
@@ -83,24 +85,25 @@ export async function createWebGpuPostSharpPipeline(
   // Avoids Rec.709 luminance() attenuation that killed pure Red/Blue LED bloom, while keeping
   // diffuse white paint (~1.02) and concrete decks (~0.55) strictly below knee start (1.3875).
   const bloomThresholdUniform = uniform(options.bloomThreshold);
-  const peakBloomInput = Fn(() => {
-    const texel = scenePassColor;
-    const c = max(texel.rgb, vec3(0.0, 0.0, 0.0));
-    const peak = max(c.r, max(c.g, c.b));
-    const knee = max(float(0.001), bloomThresholdUniform.mul(0.25));
-    const soft = clamp(peak.sub(bloomThresholdUniform).add(knee), float(0.0), knee.mul(2.0));
-    const energy = max(soft.mul(soft).div(knee.mul(4.0)), peak.sub(bloomThresholdUniform));
-    const scale = min(energy, float(16.0)).div(max(float(0.001), peak));
-    return vec4(c.mul(scale), texel.a);
-  })();
-
-  // Passing threshold=-1.0 bypasses BloomNode's internal Rec.709 luminance gate so peakBloomInput flows cleanly
-  const bloomNode = bloomMod.bloom(
-    peakBloomInput,
-    options.bloomStrength,
-    options.bloomRadius,
-    -1.0,
-  );
+  const bloomNode = bloomEnabled && bloomMod
+    ? bloomMod.bloom(
+        Fn(() => {
+          const texel = scenePassColor;
+          const c = max(texel.rgb, vec3(0.0, 0.0, 0.0));
+          const peak = max(c.r, max(c.g, c.b));
+          const knee = max(float(0.001), bloomThresholdUniform.mul(0.25));
+          const soft = clamp(peak.sub(bloomThresholdUniform).add(knee), float(0.0), knee.mul(2.0));
+          const energy = max(soft.mul(soft).div(knee.mul(4.0)), peak.sub(bloomThresholdUniform));
+          const scale = min(energy, float(16.0)).div(max(float(0.001), peak));
+          return vec4(c.mul(scale), texel.a);
+        })(),
+        options.bloomStrength,
+        options.bloomRadius,
+        -1.0,
+      )
+    : null;
+  const bloomStrengthUniform = bloomNode ? bloomNode.strength : uniform(0.0);
+  const bloomRadiusUniform = bloomNode ? bloomNode.radius : uniform(options.bloomRadius);
   const temperatureUniform = uniform(0.0);
   const tintUniform = uniform(0.0);
   const exposureUniform = uniform(1.0);
@@ -115,7 +118,7 @@ export async function createWebGpuPostSharpPipeline(
     float(1.0).sub(tintUniform),
     float(1.0).sub(temperatureUniform),
   );
-  const hdrCombined = scenePassColor.add(bloomNode);
+  const hdrCombined = bloomNode ? scenePassColor.add(bloomNode) : scenePassColor;
   const hdrBalanced = vec4(
     max(hdrCombined.rgb, vec3(0.0, 0.0, 0.0)).mul(wbGain),
     hdrCombined.a,
@@ -247,13 +250,13 @@ export async function createWebGpuPostSharpPipeline(
     disposeResources() {
       grade.dispose();
       smaaNode?.dispose?.();
-      bloomNode.dispose?.();
+      bloomNode?.dispose?.();
       scenePass.dispose?.();
       postProcessing.dispose?.();
     },
-    bloomStrengthUniform: bloomNode.strength,
+    bloomStrengthUniform,
     bloomThresholdUniform,
-    bloomRadiusUniform: bloomNode.radius,
+    bloomRadiusUniform,
     contrastUniform,
     saturationUniform,
     gammaUniform,
@@ -261,6 +264,7 @@ export async function createWebGpuPostSharpPipeline(
     tintUniform,
     exposureUniform,
     sharpnessUniform,
+    bloomEnabled,
     msaaEnabled: options.msaaEnabled,
     smaaEnabled,
   };

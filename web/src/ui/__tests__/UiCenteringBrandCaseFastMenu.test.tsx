@@ -2,6 +2,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import React, { act } from 'react';
+import wordmark from '@/assets/images/brand/simmaster-wordmark-white.svg';
+import luomaLogo from '@/assets/images/brand/luoma-logo-white.svg';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createUiTestRoot } from './uiTestRoot';
@@ -205,7 +207,7 @@ describe('2. Exact Mixed-Case Brand "SimMaster" Across All Sub-Pages & Static Sc
     const indexHtmlPath = path.resolve(__dirname, '../../../index.html');
     const indexHtml = fs.readFileSync(indexHtmlPath, 'utf8');
     expect(indexHtml).toContain('<title>SimMaster 机甲全栈模拟器</title>');
-    expect(indexHtml).toContain('href="./assets/images/brand/app-icon.png"');
+    expect(indexHtml).toContain('href="./src/assets/images/brand/app-icon.png"');
 
     for (const [language, tagline, subtitle] of [
       ['zh-CN', '机甲全栈模拟器', '赛场对战 · 电控 · 算法一体化模拟'],
@@ -216,8 +218,8 @@ describe('2. Exact Mixed-Case Brand "SimMaster" Across All Sub-Pages & Static Sc
       const label = menu.querySelector('[data-brand-tagline]');
       expect(label?.textContent).toBe(tagline);
       expect(label?.previousElementSibling?.querySelector('img[alt="SimMaster"]')?.getAttribute('src'))
-        .toBe('./assets/images/brand/wordmark-white.svg');
-      expect(label?.previousElementSibling?.querySelector('img[src$="luoma-logo-white.svg"]')).not.toBeNull();
+        .toBe(wordmark);
+      expect(label?.previousElementSibling?.querySelectorAll('img')[1]?.getAttribute('src')).toBe(luomaLogo);
       expect(label?.parentElement?.children).toHaveLength(2);
       expect(menu.querySelector('[data-brand-subtitle]')).toBeNull();
       expect(menu.textContent).not.toContain(subtitle);

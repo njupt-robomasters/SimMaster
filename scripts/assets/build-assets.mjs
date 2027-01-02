@@ -3,7 +3,7 @@
  * Declarative, reproducible SimMaster asset compression & manifest builder.
  * - Compresses GLB models with Meshopt (14-bit position quantization -> zero armor/arc distortion) + WebP textures.
  * - Converts heavy standalone PBR PNGs to WebP (configurable in asset-pipeline.config.json).
- * - Preserves all physics MJCF/STL, ELF firmware, i18n JSON, UI icons, stickers, SVG, audio, HDR.
+ * - Preserves all physics MJCF/STL, ELF firmware, i18n JSON, stickers, SVG, audio, HDR.
  * - Merges optional `nir905` calibration overlays from `scripts/assets/calibration/` into `materials.json`
  *   and detects optional `floor-nir905.png` arena maps for future Livox MID-360 calibration.
  * - Enforces the 25 MiB per-file limit and writes `assets/manifest.json` (SHA-256).
@@ -27,6 +27,7 @@ const MIME_MAP = {
   '.webp': 'image/webp',
   '.svg': 'image/svg+xml',
   '.json': 'application/json',
+  '.js': 'text/javascript',
   '.xml': 'application/xml',
   '.stl': 'model/stl',
   '.mp3': 'audio/mpeg',
@@ -43,16 +44,16 @@ function classifyFile(relPath, bundles) {
   const [dir, id, subdir] = relPath.split('/');
   const category = { arenas: 'arena', environments: 'venue' }[dir];
   let bundleId = 'core';
-  if (dir === 'robots') {
+  if (dir === 'arenas' && id === 'shared') {
+    bundleId = 'shared_arena_textures';
+  } else if (dir === 'robots' && id !== 'shared') {
     bundleId = robotBundleId(id, subdir === 'local');
   } else if (category) {
     bundleId = category + '_' + id;
     if (!bundles[bundleId]) {
-      const dependencies = ['core', 'shared_arena_textures'];
+      const dependencies = category === 'arena' ? ['core', 'shared_arena_textures'] : ['core'];
       bundles[bundleId] = { kind: category, labelKey: id, stage: 1, dependencies };
     }
-  } else if (dir === 'textures') {
-    bundleId = 'shared_arena_textures';
   } else if (dir === 'audio' && id === 'bgm') {
     if (subdir === 'robot_heart.mp3') bundleId = 'audio_menu';
     else if (['countdown_5s.mp3', 'match_end.mp3'].includes(subdir)) bundleId = 'audio_sfx_combat';
@@ -333,6 +334,9 @@ async function renderAssets(srcDir, stageDir, catalog, config, calibrationOverri
       for (const { uri } of [...(gltf.images ?? []), ...(gltf.buffers ?? [])]) {
         if (!uri || uri.startsWith('data:')) continue;
         const resolved = path.posix.join(path.posix.dirname(relPath), decodeURIComponent(uri));
+        if (relPath.startsWith('environments/') && !resolved.startsWith(relPath.split('/').slice(0, 2).join('/') + '/')) {
+          throw new Error('Venue texture outside its directory: ' + relPath + ': ' + uri);
+        }
         if (/^robots\/[^/]+\/local\//.test(resolved)) throw new Error('GLB requires private asset: ' + resolved);
         if (!paths.has(resolved)) throw new Error('Missing texture for ' + relPath + ': ' + uri);
       }

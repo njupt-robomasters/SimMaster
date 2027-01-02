@@ -438,7 +438,7 @@ export function SoloSetupPanel() {
           className="pointer-events-none absolute inset-y-0 left-6 sm:left-9 flex items-center text-[11.5px] text-[#7F97B4] select-none max-w-[calc(100%-220px)] truncate"
         >
           {handheld
-            ? (isEn ? 'Join as spectator · Select a seat in Actions' : '默认观战，点「操作」选择席位')
+            ? (isEn ? 'Join as spectator · Tap P to select a seat' : '默认观战，点 P 选择席位')
             : (isEn ? 'Spectator entry by default · Press P in arena to log into a robot' : '默认观众入场，按 P 登录战车')}
         </div>
       </div>

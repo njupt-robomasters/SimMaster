@@ -36,5 +36,7 @@ const Json &boardProfile(const Json &binding);
 Json validateRobot(const fs::path &root, bool withLocal);
 bool isFactoryPath(string_view relative);
 fs::path factoryFirmware(const fs::path &root, const Json &binding);
+bool driverPath(string_view name);
+fs::path driverFile(const fs::path &root, const string &name);
 void validateRelative(string_view path);
 } // namespace sm

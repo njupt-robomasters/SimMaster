@@ -11,6 +11,19 @@ find_package(Threads REQUIRED)
 find_program(NODE_EXECUTABLE NAMES node nodejs REQUIRED)
 
 # Sources and licenses are staged and verified once by scripts/engine-deps.mjs.
+set(qjs_dir "${ENGINE_DEPS}/quickjs")
+# Embed only the VM. Drivers have no native modules, filesystem or process APIs.
+add_library(quickjs STATIC "${qjs_dir}/quickjs.c" "${qjs_dir}/dtoa.c"
+                           "${qjs_dir}/libunicode.c" "${qjs_dir}/libregexp.c")
+target_compile_features(quickjs PRIVATE c_std_11)
+target_include_directories(quickjs PUBLIC "${qjs_dir}")
+target_compile_definitions(quickjs PRIVATE _GNU_SOURCE)
+if(MSVC)
+    target_compile_options(quickjs PRIVATE /experimental:c11atomics /utf-8 /wd4244 /wd4267 /wd4996)
+    target_compile_definitions(quickjs PRIVATE WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00)
+else()
+    target_link_libraries(quickjs PUBLIC m Threads::Threads ${CMAKE_DL_LIBS})
+endif()
 add_library(http STATIC "${ENGINE_DEPS}/civetweb/src/civetweb.c")
 target_include_directories(http PUBLIC "${ENGINE_DEPS}/civetweb/include")
 target_compile_definitions(http PRIVATE NO_SSL NO_CGI NO_FILES NO_CACHING USE_WEBSOCKET SOCKET_TIMEOUT_QUANTUM=100)
@@ -59,11 +72,19 @@ add_library(peripherals OBJECT cli/doctor.cpp cli/peripheral.cpp cli/peripheral_
 target_link_libraries(peripherals PUBLIC platform miniz)
 target_precompile_headers(peripherals PRIVATE core/base.hpp)
 
-add_executable(SimMaster.Engine main.cpp core/assets.cpp core/robot.cpp core/log.cpp core/metrics.cpp
+add_library(robot_assets STATIC core/assets.cpp core/robot.cpp)
+target_link_libraries(robot_assets PUBLIC platform xml miniz)
+target_precompile_headers(robot_assets PRIVATE core/base.hpp)
+
+add_library(mcu_devices STATIC mcu/driver.cpp mcu/motor.cpp mcu/power.cpp mcu/referee.cpp mcu/downlink.cpp)
+target_include_directories(mcu_devices PUBLIC "${MUJOCO_SDK}/include")
+target_link_libraries(mcu_devices PUBLIC robot_assets PRIVATE quickjs)
+target_precompile_headers(mcu_devices PRIVATE core/base.hpp core/socket.hpp)
+
+add_executable(SimMaster.Engine main.cpp core/log.cpp core/metrics.cpp
     cli/entry.cpp cli/config.cpp cli/registration.cpp cli/launch.cpp
     mcu/wire.cpp mcu/qemu.cpp physics/model.cpp physics/world.cpp physics/scene.cpp
-    mcu/motor.cpp mcu/power.cpp mcu/drive.cpp
-    mcu/referee.cpp mcu/downlink.cpp mcu/hil.cpp mcu/debug.cpp
+    mcu/drive.cpp mcu/hil.cpp mcu/debug.cpp
     sensors/camera.cpp sensors/device.cpp sensors/usb.cpp sensors/uvc.cpp
     sensors/u3v.cpp sensors/genicam.cpp sensors/mount.cpp sensors/bridge.cpp sensors/bridge_settings.cpp
     sensors/livox.cpp sensors/scanner.cpp sensors/scan_input.cpp sensors/lidar.cpp sensors/lidar_route.cpp
@@ -74,8 +95,8 @@ add_custom_target(EngineVersion
     BYPRODUCTS "${version_header}" VERBATIM)
 add_dependencies(SimMaster.Engine EngineVersion)
 target_include_directories(SimMaster.Engine PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
-target_include_directories(SimMaster.Engine PRIVATE "${MUJOCO_SDK}/include" "${ENGINE_DEPS}/jpeg/src")
-target_link_libraries(SimMaster.Engine PRIVATE platform peripherals usbip http xml miniz "${TURBOJPEG}" "${MUJOCO}")
+target_include_directories(SimMaster.Engine PRIVATE "${ENGINE_DEPS}/jpeg/src")
+target_link_libraries(SimMaster.Engine PRIVATE platform peripherals usbip http mcu_devices "${TURBOJPEG}" "${MUJOCO}")
 target_precompile_headers(SimMaster.Engine PRIVATE core/base.hpp core/socket.hpp)
 if(WIN32)
     target_sources(SimMaster.Engine PRIVATE engine.rc)
@@ -104,8 +125,7 @@ target_precompile_headers(openocd PRIVATE core/base.hpp core/socket.hpp)
 install(TARGETS openocd RUNTIME DESTINATION openocd_proxy/bin)
 install(DIRECTORY boards DESTINATION runtime)
 install(FILES sensors/genicam.xml DESTINATION runtime)
-install(FILES "${MUJOCO_SDK}/VERSION" "${MUJOCO_SDK}/LICENSE" DESTINATION runtime/mujoco)
-install(FILES "${MUJOCO_SDK}/THIRD_PARTY_NOTICES" DESTINATION runtime/mujoco OPTIONAL)
+install(FILES "${MUJOCO_SDK}/VERSION" DESTINATION runtime/mujoco)
 if(WIN32)
     install(FILES "${MUJOCO_SDK}/mujoco.dll" DESTINATION runtime/mujoco)
 elseif(APPLE)
@@ -118,9 +138,9 @@ endif()
 if(BUILD_TESTING)
     enable_testing()
     add_executable(lidar_imu_test sensors/scanner_test.cpp sensors/scanner.cpp
-        core/assets.cpp core/robot.cpp physics/model.cpp physics/world.cpp physics/scene.cpp)
+        physics/model.cpp physics/world.cpp physics/scene.cpp)
     target_include_directories(lidar_imu_test PRIVATE "${MUJOCO_SDK}/include")
-    target_link_libraries(lidar_imu_test PRIVATE platform xml miniz "${MUJOCO}")
+    target_link_libraries(lidar_imu_test PRIVATE robot_assets "${MUJOCO}")
     target_precompile_headers(lidar_imu_test PRIVATE core/base.hpp core/socket.hpp)
     if(WIN32)
         target_link_libraries(lidar_imu_test PRIVATE delayimp)
@@ -134,9 +154,12 @@ if(BUILD_TESTING)
     add_executable(doctor_test tests/doctor.cpp)
     target_link_libraries(doctor_test PRIVATE peripherals)
     add_test(NAME engine_doctor COMMAND doctor_test)
+    add_executable(mcu_devices_test tests/mcu_devices.cpp)
+    target_link_libraries(mcu_devices_test PRIVATE mcu_devices)
+    add_test(NAME engine_mcu_devices COMMAND mcu_devices_test "${CMAKE_CURRENT_SOURCE_DIR}/../../assets/robots")
     add_custom_target(engine_tests ALL
         COMMAND "${CMAKE_CTEST_COMMAND}" --output-on-failure --no-tests=error -R "^engine_" -C "$<CONFIG>"
-        DEPENDS usbip_test doctor_test
+        DEPENDS usbip_test doctor_test mcu_devices_test
         WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
         VERBATIM USES_TERMINAL)
 endif()

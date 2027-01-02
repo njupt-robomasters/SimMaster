@@ -100,6 +100,12 @@
     "susp_rl_joint",
     "susp_rr_joint"
   ],
+  "worldStabilizedJoints": [
+    {
+      "joint": "yaw1_joint",
+      "sign": 1
+    }
+  ],
   "kinematics": {
     "canStrafe": true,
     "canJump": false,
@@ -197,6 +203,13 @@
       "inverted": false,
       "tilt": -1,
       "clearanceM": 0
+    },
+    "speedMonitor": {
+      "mountLink": "pitch2_link",
+      "widthM": 0.151,
+      "localPose": {
+        "xyz": [0.007, -0.166, 0]
+      }
     },
     "muzzle": {
       "mountLink": "pitch2_link",

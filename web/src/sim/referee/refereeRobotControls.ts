@@ -20,8 +20,8 @@ import {
   type RefereeRuntimeState,
   type RobotInternalState,
 } from './refereeInternalTypes';
-import { refreshHeavyAttributes } from './refereeHeavyLauncher';
-import { initializeSentry } from './refereeSentry';
+import { currentHeavyAttributes, refreshHeavyAttributes } from './refereeHeavyLauncher';
+import { currentSentryAttributes, initializeSentry } from './refereeSentry';
 import { resetRobotDamageBreakdown } from './refereeDamageAccounting';
 import { refreshFieldRewards } from './refereeProgression';
 import { clearRespawnProtection, onRobotDeathState } from './refereeRespawn';
@@ -76,6 +76,7 @@ export function setRobotHpState(
 
   const wasAlive = isRobotAlive(robot);
   const clamped = Math.round(clamp(targetHp, 0, robot.maxHp));
+  robot.customPerformanceOverride = true;
   if (clamped === 0) {
     if (wasAlive) {
       onRobotDeathState(state, robot, null);
@@ -199,18 +200,19 @@ export function setRobotLevelState(
 ): boolean {
   if (!Number.isFinite(targetLevel)) return false;
   const robot = state.robots.get(robotId);
-  if (!robot || robot.customPerformanceOverride) return false;
+  if (!robot) return false;
+  robot.customPerformanceOverride = false;
+  robot.maxHpOverride = null;
+  robot.heatLimitOverride = null;
+  robot.coolingRateOverride = null;
+  robot.powerLimitOverride = null;
 
   const nextLevel = Math.round(clamp(targetLevel, 1, 10));
   robot.level = nextLevel;
   robot.experience = getExperienceThreshold2027(state.rules.arenaId, nextLevel);
-  const attrs = getRobotBaseAttributes2027(
-    state.rules.arenaId,
-    robot.id,
-    nextLevel,
-    robot.chassisPriority,
-    robot.weaponPriority,
-  );
+  const attrs = isHeavyId(robot.id) ? currentHeavyAttributes(state, robot)
+    : isSentryId(robot.id) ? currentSentryAttributes(state, robot)
+    : getRobotBaseAttributes2027(state.rules.arenaId, robotId, nextLevel, robot.chassisPriority, robot.weaponPriority);
   applyRobotAttributes(robot, attrs, false);
   // Referee set-level revives dead/ejected robots and refills HP to 100% of the new level's maxHp.
   if (!isRobotAlive(robot)) clearRefereePenalties(robot);

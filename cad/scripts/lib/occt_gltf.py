@@ -27,7 +27,7 @@ from OCP.TopoDS import TopoDS
 REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_STEP_DIR = REPO_ROOT / "cad" / "raw"
 DEFAULT_ASSETS_DIR = REPO_ROOT / "assets"
-SHARED_TEXTURES = "../../textures/"
+SHARED_TEXTURES = "../shared/"
 
 
 def external_image(glb: Path, uri: str) -> dict:
@@ -234,6 +234,8 @@ class Geometry:
             return len(accessors) - 1
 
         def tex(name):
+            if name in ("court-mr", "deck-mr", "court-normal", "deck-normal"):
+                name = "concrete-" + name.split("-")[1]
             uri = self.tex_prefix + name + ".png"
             item = external_image(out, uri)
             if item not in images:
@@ -306,7 +308,7 @@ class Geometry:
                     metallicRoughnessTexture=tex(
                         "led-emission"
                         if flat
-                        else "cad-mr"
+                        else "matte-mr"
                         if name.startswith("CAD ")
                         else texture_family + "-mr"
                     ),

@@ -1,5 +1,6 @@
 import type { ArenaId, RenderPropState } from '@/contracts';
 import type { RobotManifest } from '../types';
+import type { CollisionDebugFrame, CollisionDebugRequest } from './collisionDebug';
 import type {
   MujocoWorkerOutbound,
   WorkerLoadSceneRequest,
@@ -67,6 +68,10 @@ export interface PhysicsBridgeOptions {
   workerFactory?: () => Worker;
   /** Optional fetch implementation override for deterministic unit testing. */
   fetchImpl?: typeof fetch;
+  /** Maximum milliseconds a single Worker `step` may stay in-flight before watchdog termination (default 1500 ms). */
+  stepWatchdogMs?: number;
+  /** Maximum milliseconds a Worker `load-scene` (WASM compile + controller init) may run before watchdog termination (default max(stepWatchdogMs, 15000) ms). */
+  loadWatchdogMs?: number;
   /** Invoked whenever MuJoCo WASM initialization, asset fetch, scene compilation, or execution fails. */
   onPhysicsError?: (error: PhysicsErrorInfo) => void;
   onUnfoldBlocked?: () => void;
@@ -82,10 +87,13 @@ export class PhysicsWorkerSession {
   private readonly assets: PhysicsSceneAssets;
   private readonly frames: PhysicsWorkerFrames;
   private readonly workerFactory?: () => Worker;
+  private readonly stepWatchdogMs: number;
+  private readonly loadWatchdogMs: number;
   private readonly onPhysicsError?: (error: PhysicsErrorInfo) => void;
   readonly enabled: boolean;
 
   private worker: Worker | null = null;
+  private stepWatchdogTimer: ReturnType<typeof setTimeout> | null = null;
   private wasmReady = false;
   private wasmLoading = false;
   private externalDriveActive = false;
@@ -96,12 +104,24 @@ export class PhysicsWorkerSession {
   private lastError: PhysicsErrorInfo | null = null;
   private pendingUpgradePromise: Promise<void> | null = null;
   private arenaCollider: ArenaBallisticsCollider | null = null;
+  private debugReceiver?: (frame: CollisionDebugFrame) => void;
+  private debugRequest = 0;
 
   constructor(options: PhysicsBridgeOptions, private readonly hooks: SceneHooks) {
     this.assets = new PhysicsSceneAssets(options.assetBaseUrl, options.assetUrlResolver, options.fetchImpl);
     this.frames = new PhysicsWorkerFrames((message) => this.dispatchWorkerStep(message), options.onUnfoldBlocked);
     this.enabled = options.enableWasmWorker ?? true;
     this.workerFactory = options.workerFactory;
+    this.stepWatchdogMs =
+      typeof options.stepWatchdogMs === 'number' && Number.isFinite(options.stepWatchdogMs)
+        ? Math.max(0, options.stepWatchdogMs)
+        : 1500;
+    this.loadWatchdogMs =
+      typeof options.loadWatchdogMs === 'number' && Number.isFinite(options.loadWatchdogMs)
+        ? Math.max(0, options.loadWatchdogMs)
+        : this.stepWatchdogMs > 0
+          ? Math.max(this.stepWatchdogMs, 15000)
+          : 0;
     this.onPhysicsError = options.onPhysicsError;
   }
 
@@ -160,6 +180,20 @@ export class PhysicsWorkerSession {
     return this.arenaCollider;
   }
 
+  requestCollisionDebug(sceneId: number | undefined, pose: CollisionDebugRequest['pose'],
+    receive: (frame: CollisionDebugFrame) => void): void {
+    if (!this.wasmReady || !this.worker || this.debugReceiver) return;
+    this.debugReceiver = receive;
+    this.worker.postMessage({
+      type: 'collision-debug', requestId: ++this.debugRequest, sceneId: this.activeLoadRequestId,
+      includeGeometry: sceneId !== this.activeLoadRequestId, pose, props: this.latestProps,
+    } satisfies CollisionDebugRequest);
+  }
+
+  stopCollisionDebug(): void {
+    this.debugReceiver = undefined;
+  }
+
   setArenaCollider(collider: ArenaBallisticsCollider | null): void {
     if (this.activeArenaId && this.arenaCollider && this.arenaCollider !== collider) {
       unregisterArenaBallisticsCollider(this.activeArenaId, this.arenaCollider);
@@ -197,11 +231,64 @@ export class PhysicsWorkerSession {
     return this.frames.step(frame, this.latestProps);
   }
 
+  private clearStepWatchdog(): void {
+    if (this.stepWatchdogTimer !== null) {
+      clearTimeout(this.stepWatchdogTimer);
+      this.stepWatchdogTimer = null;
+    }
+  }
+
+  private startWatchdog(timeoutMs: number, message: string): void {
+    this.clearStepWatchdog();
+    if (timeoutMs <= 0) return;
+    const expectedWorker = this.worker;
+    const expectedEpoch = this.activeLoadRequestId;
+    this.stepWatchdogTimer = setTimeout(() => {
+      this.stepWatchdogTimer = null;
+      if (!expectedWorker || this.worker !== expectedWorker || this.activeLoadRequestId !== expectedEpoch) {
+        return;
+      }
+      this.terminateWorker();
+      this.reportPhysicsError('WORKER_RUNTIME_ERROR', message, this.activeArenaId);
+    }, timeoutMs);
+  }
+
+  private startStepWatchdog(): void {
+    this.startWatchdog(
+      this.stepWatchdogMs,
+      `直控脚本单帧执行超时 (${this.stepWatchdogMs} ms)，看门狗已终止并回收物理 Worker`,
+    );
+  }
+
+  private startLoadWatchdog(): void {
+    this.startWatchdog(
+      this.loadWatchdogMs,
+      `直控脚本加载或初始化超时 (${this.loadWatchdogMs} ms)，看门狗已终止并回收物理 Worker`,
+    );
+  }
+
+  private terminateWorker(): void {
+    this.clearStepWatchdog();
+    const worker = this.worker;
+    this.worker = null;
+    if (!worker) return;
+    try {
+      worker.onmessage = null;
+      worker.onerror = null;
+      worker.onmessageerror = null;
+      worker.terminate();
+    } catch {
+      // ignore termination error
+    }
+  }
+
   private dispatchWorkerStep(message: WorkerStepRequest): void {
     if (!this.worker) return;
     try {
+      this.startStepWatchdog();
       this.worker.postMessage(message);
     } catch (err) {
+      this.clearStepWatchdog();
       this.reportPhysicsError('WORKER_RUNTIME_ERROR', err instanceof Error ? err.message : String(err), this.activeArenaId);
     }
   }
@@ -215,11 +302,13 @@ export class PhysicsWorkerSession {
   ): void {
     this.setArenaCollider(null);
     this.activeArenaId = arenaId;
+    this.stopCollisionDebug();
     this.latestProps = undefined;
     this.externalDriveActive = false;
     this.loadedRobotKey = physicsRobotKey(localManifest, customPhysicsAssets);
     this.wasmReady = false;
     this.wasmLoading = false;
+    this.clearStepWatchdog();
     this.frames.resetScene();
     this.lastError = null;
     this.pendingUpgradePromise = null;
@@ -259,6 +348,7 @@ export class PhysicsWorkerSession {
 
   dispose(): void {
     ++this.activeLoadRequestId;
+    this.stopCollisionDebug();
     this.setArenaCollider(null);
     this.activeArenaId = undefined;
     this.latestProps = undefined;
@@ -266,20 +356,21 @@ export class PhysicsWorkerSession {
     this.loadedRobotKey = null;
     this.wasmReady = false;
     this.wasmLoading = false;
+    this.clearStepWatchdog();
     this.frames.resetScene();
     this.pendingUpgradePromise = null;
     if (this.worker) {
       try {
         this.worker.postMessage({ type: 'dispose' });
-        this.worker.terminate();
       } catch {
-        // ignore termination error
+        // ignore dispose post error
       }
-      this.worker = null;
+      this.terminateWorker();
     }
   }
 
   private reportPhysicsError(code: PhysicsErrorCode, reason: string, arenaId?: ArenaId): void {
+    this.clearStepWatchdog();
     this.wasmReady = false;
     this.wasmLoading = false;
     this.frames.fail();
@@ -330,9 +421,16 @@ export class PhysicsWorkerSession {
           });
       worker.onmessage = (ev: MessageEvent<MujocoWorkerOutbound>) => {
         const msg = ev.data;
-        if (msg.type === 'scene-loaded') {
+        if (msg.type === 'collision-debug') {
+          if (msg.sceneId !== this.activeLoadRequestId || msg.requestId !== this.debugRequest) return;
+          const receive = this.debugReceiver;
+          this.debugReceiver = undefined;
+          receive?.(msg);
+        } else if (msg.type === 'scene-loaded') {
+          this.clearStepWatchdog();
           this.onSceneLoaded(msg);
         } else if (msg.type === 'state' && this.wasmReady) {
+          this.clearStepWatchdog();
           // One Worker posts synchronous step replies in FIFO order. Until it acknowledges
           // the current load, any queued state (including the camera pivot) is from the old scene.
           this.frames.receive(msg, this.externalDriveActive, this.arenaCollider);
@@ -385,7 +483,7 @@ export class PhysicsWorkerSession {
       }
 
       const { files, transferables } = result;
-      const { arenaXml, propsXml, robotXml, collisionMeshes } = files;
+      const { arenaXml, propsXml, robotXml, collisionMeshes, controllerSource, sharedControllers } = files;
       // Use the current seat and pose, including changes made while assets were in flight.
       const { spawnPosition, spawnYawRad, remoteObstacles } = this.hooks.placement(arenaId, localRobotId, manifest);
       const loadReq: WorkerLoadSceneRequest = {
@@ -396,13 +494,16 @@ export class PhysicsWorkerSession {
         propsXml,
         robotXml,
         robotManifest: manifest,
+        ...(controllerSource !== undefined ? { controllerSource } : {}),
+        ...(sharedControllers !== undefined ? { sharedControllers } : {}),
         spawnPosition,
         spawnYawRad,
         collisionMeshes,
         remoteObstacles,
       };
       // Dispatch `load-scene` BEFORE any uncached XML collider parse so WASM compilation
-      // starts immediately on the worker thread in parallel.
+      // starts immediately on the worker thread in parallel, guarded by the load watchdog.
+      this.startLoadWatchdog();
       worker.postMessage(loadReq, transferables);
 
       // Build immediate exact XML arena collider only on the very first uncached load of an

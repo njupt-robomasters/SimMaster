@@ -12,9 +12,6 @@ on:
       retention_days:
         type: number
         default: 1
-      vite_enable_cf_turn:
-        type: string
-        default: 'false'
     outputs:
       version:
         value: ${{ jobs.build.outputs.version }}
@@ -27,8 +24,6 @@ jobs:
     name: Web
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    env:
-      VITE_ENABLE_CF_TURN: ${{ inputs.vite_enable_cf_turn }}
     outputs:
       version: ${{ steps.stamp.outputs.version }}
     steps:

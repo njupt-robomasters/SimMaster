@@ -229,3 +229,25 @@
 }
 [data-handheld-toast] button { width: 44px; min-height: 44px; margin-block: -10px; }
 [data-handheld-toast] button svg { margin-inline: auto; }
+
+/* Reveal live 3D arena + 4:3 cyan Auto-Aim FOV preview box while adjusting FOV slider on mobile. */
+.sm-handheld-panel[data-fov-preview-active="true"] {
+  background: transparent !important;
+}
+
+.sm-handheld-panel[data-fov-preview-active="true"] .sm-handheld-header,
+.sm-handheld-panel[data-fov-preview-active="true"] [data-quick-sim-popover] > :not([data-direct-parameter-cards]),
+.sm-handheld-panel[data-fov-preview-active="true"] [data-direct-parameter-cards] > :not([data-sim-card="aim"]),
+.sm-handheld-panel[data-fov-preview-active="true"] [data-sim-card="aim"] > :not([data-tactical-number-slider]) {
+  opacity: 0.1;
+  transition: opacity 90ms ease;
+}
+
+.sm-handheld-panel[data-fov-preview-active="true"] [data-sim-card="aim"] {
+  background: rgba(7, 12, 21, 0.42) !important;
+  border-color: rgba(124, 230, 252, 0.35) !important;
+}
+
+.sm-handheld-panel[data-fov-preview-active="true"] [data-sim-card="aim"] [data-tactical-number-slider] {
+  opacity: 1;
+}

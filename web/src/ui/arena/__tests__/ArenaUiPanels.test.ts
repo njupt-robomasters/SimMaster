@@ -229,7 +229,7 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
     const chromeHtml = renderWithI18n(
       React.createElement(GlobalTopChromeView, { activePopover: 'graphics', inline: true })
     );
-    expect(chromeHtml).toContain('战车与操控');
+    expect(chromeHtml).toContain('战车');
     expect(chromeHtml).toContain('画质');
     expect(chromeHtml).toContain('音频');
     expect(chromeHtml).not.toContain('预览自瞄画面（海康视角）');
@@ -614,7 +614,7 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
     expect(mainMenuHtml).toContain('开始比赛');
     expect(mainMenuHtml).toContain('加入比赛');
     expect(mainMenuHtml).toContain('系统设置');
-    expect(mainMenuHtml).not.toContain('战车与操控');
+    expect(mainMenuHtml).not.toContain('战车');
     expect(mainMenuHtml).not.toContain('导入战车');
     expect(mainMenuHtml).not.toContain('语言切换');
     expect(mainMenuHtml).not.toContain('simmaster://');
@@ -642,7 +642,7 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
     expect(soloHtml).not.toContain('SIMMASTER / 开始比赛');
     expect(soloHtml).toContain('data-start-match-minimap-preview');
     expect(soloHtml).not.toContain('场馆环境');
-    expect(soloHtml).not.toContain('初始战车与操控');
+    expect(soloHtml).not.toContain('初始战车');
 
     const lobbyHtml = renderWithI18n(React.createElement(UnifiedMultiplayerLobby));
     expect(lobbyHtml).toContain('data-global-top-chrome');
@@ -817,42 +817,40 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
     expect(settlementHtml).toContain('data-settlement-overlay');
   });
 
-  it('wires robot capabilities to InputAdapter (no fold leak on wheel_leg, clean fold/unfold on tunnel_sentry) and derives Yellow/Red penalty states', () => {
+  it('wires dynamic script-exported robot actions to InputAdapter (no fold leak on wheel_leg, clean fold/unfold on tunnel_sentry) and derives Yellow/Red penalty states', () => {
     const catalog = useAppStore.getState().robotCatalog;
+    const wheelEntry = catalog.find((r) => r.profileId === 'wheel_leg')!;
+    const tunnelEntry = catalog.find((r) => r.profileId === 'tunnel_sentry')!;
     const wheelCaps = resolveRobotInputCapabilities(catalog, 'wheel_leg');
     const tunnelCaps = resolveRobotInputCapabilities(catalog, 'tunnel_sentry');
     expect(wheelCaps).toEqual({ canJump: true, hasFold: false, hasLegs: true });
     expect(tunnelCaps).toEqual({ canJump: false, hasFold: true, hasLegs: false });
+    expect(wheelEntry.controllerActions?.map((a) => a.id)).toEqual(['jump', 'leg_low', 'leg_mid', 'leg_high']);
+    expect(tunnelEntry.controllerActions?.map((a) => a.id)).toEqual(['fold', 'unfold']);
 
-    const foldEvents: boolean[] = [];
     const adapter = new InputAdapter({
       initialCameraMode: 1,
       isLoggedInPlayer: true,
       robotActiveOnline: true,
       allowDirectDrive: true,
-      robotCapabilities: wheelCaps,
-      callbacks: { onFoldChange: (v) => foldEvents.push(v) },
     });
+    adapter.setRobotActions(wheelEntry.profileId, wheelEntry.controllerActions ?? []);
 
-    // On wheel_leg, KeyE triggers jump and MUST NOT latch wantFold or fire onFoldChange
+    // On wheel_leg, KeyE triggers jump and MUST NOT expose fold
     adapter.injectKeyDown('KeyE');
     const wheelPoll = adapter.poll(1 / 60);
-    expect(wheelPoll.jump).toBe(true);
-    expect(wheelPoll.wantFold).toBe(false);
-    expect(adapter.getWantFold()).toBe(false);
-    expect(foldEvents).toEqual([]);
+    expect(wheelPoll.robotActions?.jump).toBe(true);
+    expect(wheelPoll.robotActions?.fold).toBeUndefined();
     adapter.injectKeyUp('KeyE');
 
-    // Switch to tunnel_sentry + reset latched state -> KeyE folds, KeyQ unfolds cleanly
-    adapter.setRobotCapabilities(tunnelCaps);
-    adapter.setWantFold(false);
+    // Switch to tunnel_sentry -> old wheel_leg actions cleared; KeyE folds, KeyQ unfolds cleanly
+    adapter.setRobotActions(tunnelEntry.profileId, tunnelEntry.controllerActions ?? []);
+    expect(adapter.getRobotActionState()).toEqual({ fold: false, unfold: true });
     adapter.injectKeyDown('KeyE');
-    expect(adapter.getWantFold()).toBe(true);
-    expect(foldEvents).toEqual([true]);
+    expect(adapter.getRobotActionState()).toEqual({ fold: true, unfold: false });
     adapter.injectKeyUp('KeyE');
     adapter.injectKeyDown('KeyQ');
-    expect(adapter.getWantFold()).toBe(false);
-    expect(foldEvents).toEqual([true, false]);
+    expect(adapter.getRobotActionState()).toEqual({ fold: false, unfold: true });
 
     // Yellow Card 5s block and Red Card ejection derivation
     const baseRobot: MatchRobotSnapshot = {
@@ -1006,10 +1004,10 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
     expect(tunnelPopoverHtml).toContain('逆时针小陀螺');
     expect(tunnelPopoverHtml).toContain('顺时针小陀螺');
     expect(tunnelPopoverHtml).toContain('data-keybind-cap="spinTopCw"');
-    expect(tunnelPopoverHtml).toContain('data-keybind-cap="fold"');
-    expect(tunnelPopoverHtml).toContain('data-keybind-cap="unfold"');
+    expect(tunnelPopoverHtml).toContain('data-robot-action-keybind="fold"');
+    expect(tunnelPopoverHtml).toContain('data-robot-action-keybind="unfold"');
     expect(tunnelPopoverHtml).not.toContain('>跳跃<');
-    expect(tunnelPopoverHtml).not.toContain('低腿姿');
+    expect(tunnelPopoverHtml).not.toContain('>低腿<');
 
     const wheelPopoverHtml = renderWithI18n(
       React.createElement(QuickSimPopover, {
@@ -1018,13 +1016,14 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
       }),
     );
     expect(wheelPopoverHtml).toContain('>跳跃<');
-    expect(wheelPopoverHtml).toContain('低腿姿');
-    expect(wheelPopoverHtml).toContain('中腿姿');
-    expect(wheelPopoverHtml).toContain('高腿姿');
-    expect(wheelPopoverHtml).toContain('data-keybind-cap="legLow"');
-    expect(wheelPopoverHtml).toContain('data-keybind-cap="legMiddle"');
-    expect(wheelPopoverHtml).toContain('data-keybind-cap="legHigh"');
-    expect(wheelPopoverHtml).not.toContain('data-keybind-cap="fold"');
+    expect(wheelPopoverHtml).toContain('>低腿<');
+    expect(wheelPopoverHtml).toContain('>中腿<');
+    expect(wheelPopoverHtml).toContain('>高腿<');
+    expect(wheelPopoverHtml).toContain('data-robot-action-keybind="jump"');
+    expect(wheelPopoverHtml).toContain('data-robot-action-keybind="leg_low"');
+    expect(wheelPopoverHtml).toContain('data-robot-action-keybind="leg_mid"');
+    expect(wheelPopoverHtml).toContain('data-robot-action-keybind="leg_high"');
+    expect(wheelPopoverHtml).not.toContain('data-robot-action-keybind="fold"');
 
     // PlayerSettingsPanelView matches native 1:1 (no misplaced vehicle-type cards) and NO fake 24.0 Mbps when idle
     const pPanelIdleHtml = renderWithI18n(
@@ -1115,13 +1114,13 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
         context: 'arena',
         cameraMode: 1,
         isSpectator: false,
-        canJump: true,
-        hasFold: false,
-        hasLegs: true,
+        profileId: 'wheel_leg',
       }),
     );
     expect(wheelStripHtml).toContain('跳跃');
-    expect(wheelStripHtml).toContain('腿高');
+    expect(wheelStripHtml).toContain('低腿');
+    expect(wheelStripHtml).toContain('中腿');
+    expect(wheelStripHtml).toContain('高腿');
     expect(wheelStripHtml).not.toContain('折叠');
     expect(wheelStripHtml).not.toContain('展开');
 
@@ -1130,15 +1129,13 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
         context: 'arena',
         cameraMode: 1,
         isSpectator: false,
-        canJump: false,
-        hasFold: true,
-        hasLegs: false,
+        profileId: 'tunnel_sentry',
       }),
     );
     expect(tunnelStripHtml).toContain('折叠');
     expect(tunnelStripHtml).toContain('展开');
     expect(tunnelStripHtml).not.toContain('跳跃');
-    expect(tunnelStripHtml).not.toContain('腿高');
+    expect(tunnelStripHtml).not.toContain('低腿');
   });
 
   it('renders native 1:1 MCU QuickSimPopover (telemetry pill, McuBoardCard, 3-card AlgorithmPeripheralsSection) and GlobalTopChromeView phases/FPS accurately', () => {
@@ -1156,10 +1153,10 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
     };
     const boards = [
       {
-        boardId: 'up',
+        boardId: 'gimbal',
         boardName: '云台 C 板',
         role: 'stm32f407',
-        firmwarePath: 'C:\\robots\\wheel_leg\\up.elf',
+        firmwarePath: 'C:\\robots\\wheel_leg\\gimbal.elf',
         running: true,
         simSpeedRatio: 0.78, // gold (0.60..0.95)
         mips: 45,
@@ -1175,10 +1172,10 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
         faultText: null,
       },
       {
-        boardId: 'down',
+        boardId: 'chassis',
         boardName: '底盘 C 板',
         role: 'stm32f407',
-        firmwarePath: 'C:\\robots\\wheel_leg\\down.elf',
+        firmwarePath: 'C:\\robots\\wheel_leg\\chassis.elf',
         running: false,
         simSpeedRatio: 0.42, // red (< 0.60)
         mips: 45,
@@ -1245,20 +1242,20 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
 
     // McuBoardCard: SWD · OpenOCD switch, NO raw .elf filename / CAN Hz / GDB:3333 clutter
     expect(mcuPopoverHtml).toContain('SWD · OpenOCD');
-    expect(mcuPopoverHtml).not.toContain('up.elf');
-    expect(mcuPopoverHtml).not.toContain('down.elf');
+    expect(mcuPopoverHtml).not.toContain('gimbal.elf');
+    expect(mcuPopoverHtml).not.toContain('chassis.elf');
     expect(mcuPopoverHtml).not.toContain('CAN 500/500Hz');
     expect(mcuPopoverHtml).not.toContain('GDB:0');
     expect(mcuPopoverHtml).not.toContain('GDB:3333');
-    expect(mcuPopoverHtml).toContain('data-mcu-reset-btn="up"');
-    expect(mcuPopoverHtml).toContain('data-mcu-flash-btn="up"');
-    expect(mcuPopoverHtml).toContain('data-mcu-restore-btn="up"');
-    expect(mcuPopoverHtml).toContain('data-mcu-clear-storage-btn="up"');
-    expect(mcuPopoverHtml).toContain('data-mcu-board-fault="down"');
+    expect(mcuPopoverHtml).toContain('data-mcu-reset-btn="gimbal"');
+    expect(mcuPopoverHtml).toContain('data-mcu-flash-btn="gimbal"');
+    expect(mcuPopoverHtml).toContain('data-mcu-restore-btn="gimbal"');
+    expect(mcuPopoverHtml).toContain('data-mcu-clear-storage-btn="gimbal"');
+    expect(mcuPopoverHtml).toContain('data-mcu-board-fault="chassis"');
     expect(mcuPopoverHtml).toContain('Invalid ELF32 header');
     // McuBoardCard status semantics: running = green (#36D97C), stopped = neutral slate (#95ABC6)
-    expect(mcuPopoverHtml).toContain('style="color:#36D97C" data-mcu-board-status="up">运行中');
-    expect(mcuPopoverHtml).toContain('style="color:#95ABC6" data-mcu-board-status="down">已停核');
+    expect(mcuPopoverHtml).toContain('style="color:#36D97C" data-mcu-board-status="gimbal">运行中');
+    expect(mcuPopoverHtml).toContain('style="color:#95ABC6" data-mcu-board-status="chassis">已停核');
 
     // 3-card collapsible 算法外设 strictly ordered: USB 串口 -> 工业相机 -> MID-360 雷达
     expect(mcuPopoverHtml).toContain('算法外设');
@@ -1292,7 +1289,7 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
         controlSourceOverride: 'direct',
       }),
     );
-    expect(directChromeHtml).toContain('title="战车与操控"');
+    expect(directChromeHtml).toContain('title="战车"');
     expect(directChromeHtml).not.toContain('算法外设');
     expect(directChromeHtml).toContain('style="color:#8DA5BF" data-top-chrome-fps="true">-- FPS');
     expect(directChromeHtml).not.toContain('60 FPS');

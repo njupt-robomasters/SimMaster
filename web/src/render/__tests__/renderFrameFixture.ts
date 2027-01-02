@@ -28,6 +28,7 @@ export function createSampleFrame(arenaId = 'rmuc2027_7v7'): RenderFrameState {
         hp: 180,
         maxHp: 200,
         hpRatio: 0.9,
+        heatRatio: 0, isHeatLocked: false,
         respawnProgress: 0,
         ledState: RobotLedState.Normal,
         isLocalPlayer: true,

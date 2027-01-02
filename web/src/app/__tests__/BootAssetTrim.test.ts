@@ -86,7 +86,7 @@ it('publishes the selected vehicle before entering the unchanged native home sce
   try {
     await runtime.bootstrap();
     const { arenaId, venueId, selectedProfileId: profileId } = useAppStore.getState();
-    expect(requests.some(p => p.startsWith('robots/'))).toBe(false);
+    expect(requests.some(p => p.startsWith('robots/') && !p.startsWith('robots/shared/'))).toBe(false);
     const engine = runtime.localEngine;
     vi.spyOn(engine, 'isConnected').mockReturnValue(true);
     vi.spyOn(engine, 'getControlLease').mockReturnValue({ ...engine.getControlLease(), isSelfActiveController: true });
@@ -125,7 +125,9 @@ it('loads only menu music at launch and queues match music for idle time after a
     await vi.waitFor(() => expect(requests).toContain(AUDIO_TRACKS.robot_heart.path));
     expect(startedWithManifest).toEqual([true]);
     expect(prefetch).not.toHaveBeenCalled();
-    expect(requests.filter((p) => /^(audio|robots)\//.test(p))).toEqual([AUDIO_TRACKS.robot_heart.path]);
+    expect(
+      requests.filter((p) => /^(audio|robots)\//.test(p) && !p.startsWith('robots/shared/')),
+    ).toEqual([AUDIO_TRACKS.robot_heart.path]);
     const { arenaId, venueId, selectedProfileId: profileId } = useAppStore.getState();
     const progress: Array<AssetLoadProgress | null> = [];
     const unsubscribe = runtime.subscribeLoadProgress(p => progress.push(p));
@@ -142,10 +144,20 @@ it('loads only menu music at launch and queues match music for idle time after a
     expect(active.every(p => p && /准备比赛资源|Preparing match assets/.test(p.phaseLabel))).toBe(true);
     expect(active.at(-1)?.canCancel).toBe(false);
     expect(useAppStore.getState().screen).toBe('arena');
-    expect(requests.filter((p) => p.startsWith('robots/') && p.endsWith('.glb'))).toEqual([
+    expect(
+      requests.filter((p) => p.startsWith('robots/') && !p.startsWith('robots/shared/') && p.endsWith('.glb')),
+    ).toEqual([
       `robots/${profileId}/model/robot.glb`,
     ]);
-    expect(requests.some((p) => p.includes('/local/') || p.endsWith('.elf'))).toBe(false);
+    expect(
+      requests.some(
+        (p) =>
+          p.endsWith('.elf') ||
+          p.includes('/local/ecu.json') ||
+          p.includes('/local/drivers/') ||
+          (p.includes('/local/') && p !== `robots/${profileId}/local/controller.js`),
+      ),
+    ).toBe(false);
     const combat = manifest.files.filter((f) => f.bundleId === 'audio_sfx_combat').map((f) => f.path);
     expect(requests).toEqual(expect.arrayContaining(combat));
     expect(prefetch).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ deferToIdle: true }));
@@ -175,7 +187,7 @@ const three = {
 it('keeps progress continuous when the host changes the map during robot download', async () => {
   const downloading = latch(), downloaded = latch();
   const { assets, requests } = makeAssets(async path => {
-    if (path.startsWith('robots/') && path.endsWith('.glb')) { downloading.open(); await downloaded.promise; }
+    if (path.startsWith('robots/') && !path.startsWith('robots/shared/') && path.endsWith('.glb')) { downloading.open(); await downloaded.promise; }
   });
   const runtime = new SimMasterRuntime({ assetManager: assets, enableWasmWorker: false, registerGlobalDiag: false });
   const mp = runtime.multiplayer;
@@ -198,7 +210,9 @@ it('keeps progress continuous when the host changes the map during robot downloa
     await entry;
     unsubscribe();
     expect(useAppStore.getState().arenaId).toBe(three.arenaId);
-    expect(requests.filter(p => p.startsWith('robots/') && p.endsWith('.glb'))).toHaveLength(1);
+    expect(
+      requests.filter(p => p.startsWith('robots/') && !p.startsWith('robots/shared/') && p.endsWith('.glb')),
+    ).toHaveLength(1);
     const active = progress.slice(1, -1);
     expect(active).not.toContain(undefined);
     expect(active).toEqual([...active].sort((a, b) => a! - b!));

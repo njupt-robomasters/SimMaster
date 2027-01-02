@@ -38,7 +38,8 @@ import { SessionSignal } from './session/SessionSignal';
 import { SessionVehicles } from './session/SessionVehicles';
 import { SessionView } from './session/SessionView';
 import {
-  assembleRenderFrameState, assembleWebMatchSnapshot, EMPTY_DIRECT_INPUT, type LocalChassisEnergyTelemetry, type WebMatchSnapshot,
+  assembleCombatTargets, assembleRenderFrameState, assembleWebMatchSnapshot, EMPTY_DIRECT_INPUT,
+  type LocalChassisEnergyTelemetry, type WebMatchSnapshot,
 } from './sessionFrameAssembler';
 import type { RobotParameters } from './types';
 
@@ -473,6 +474,10 @@ export class WebLocalSession implements ISimulationSession {
   }
 
   getLatestRenderFrame(): RenderFrameState { return this.frames.latestRender; }
+  getCollisionTargets() {
+    return assembleCombatTargets(this.roster.arenaId, this.frames.latestMatch, this.physics.getAllRobotStates(),
+      this.registry, this.props.controller, this.roster.referee);
+  }
   getLatestMatchSnapshot(): WebMatchSnapshot { return this.frames.latestMatch; }
 
   stopArena(): void {

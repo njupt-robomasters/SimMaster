@@ -2,7 +2,9 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { RobotControllerActionSpec } from '@/contracts';
 import { InputAdapter, DEFAULT_TOUCH_SENSITIVITY } from '@/input';
+import { useAppStore } from '@/store';
 import { MobileTouchControls } from '../MobileTouchControls';
 import { TouchLayoutEditor } from '../TouchLayoutEditor';
 import {
@@ -12,6 +14,10 @@ import { TOUCH_LAYOUT_STORAGE_KEY } from '../touchLayoutStorage';
 import { dispatchPointer } from './touchFixtures';
 
 const viewport = { width: 844, height: 390 };
+const SAMPLE_ACTIONS: readonly RobotControllerActionSpec[] = [
+  { id: 'jump', label: { 'zh-CN': '跳跃', 'en-US': 'Jump' }, kind: 'momentary', defaultKey: 'Space', mobileIcon: 'jump' },
+  { id: 'flip_arm', label: { 'zh-CN': '翻臂', 'en-US': 'Flip' }, kind: 'toggle', defaultKey: 'KeyG' },
+];
 let host: HTMLDivElement;
 let root: Root;
 
@@ -24,10 +30,10 @@ function get(selector: string): HTMLButtonElement {
 function edit(id: string) { return get('[data-editor-widget-id="' + id + '"]'); }
 function click(selector: string) { act(() => get(selector).click()); }
 function slider(name: string, next: number) {
-  const slider = host.querySelector<HTMLInputElement>('[data-tune="' + name + '"]')!;
+  const inputEl = host.querySelector<HTMLInputElement>('[data-tune="' + name + '"]')!;
   act(() => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(slider, String(next));
-    slider.dispatchEvent(new Event('input', { bubbles: true }));
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(inputEl, String(next));
+    inputEl.dispatchEvent(new Event('input', { bubbles: true }));
   });
 }
 
@@ -45,6 +51,12 @@ beforeEach(() => {
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
+  useAppStore.getState().resetStore();
+  const catalog = useAppStore.getState().robotCatalog;
+  useAppStore.setState({
+    selectedProfileId: catalog[0].profileId,
+    robotCatalog: catalog.map((entry, idx) => idx === 0 ? { ...entry, controllerActions: SAMPLE_ACTIONS } : entry),
+  });
   handheldLayoutStore.save(new HandheldLayoutStore(null).getState());
   window.localStorage.removeItem(HANDHELD_LAYOUT_KEY);
   window.localStorage.setItem(TOUCH_LAYOUT_STORAGE_KEY, 'tablet');
@@ -53,14 +65,20 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  useAppStore.getState().resetStore();
   window.localStorage.removeItem(HANDHELD_LAYOUT_KEY);
   window.localStorage.removeItem(TOUCH_LAYOUT_STORAGE_KEY);
   vi.unstubAllGlobals();
 });
 
-it('saves a three-finger drag and tuning only on Done, with identical gameplay geometry and sensitivity', () => {
+it('saves a three-finger drag and tuning for core and dynamic action widgets only on Done', () => {
   const onClose = open();
   expect(get('[data-testid=touch-layout-editor]').dataset.handheldPreset).toBe('two');
+  expect(edit('action:jump')).toBeTruthy();
+  expect(edit('action:flip_arm')).toBeTruthy();
+  expect(host.querySelector('[data-editor-widget-id="btn-fire-left"]')).toBeNull();
+  expect(host.querySelector('[data-editor-widget-id="btn-cap"]')).toBeNull();
+
   click('[data-preset-id=three]');
   const fire = edit('btn-fire');
   const before = parseFloat(fire.style.left);
@@ -70,14 +88,18 @@ it('saves a three-finger drag and tuning only on Done, with identical gameplay g
   });
   expect(parseFloat(fire.style.left)).toBe(before);
   act(() => {
-    dispatchPointer(fire, 'pointermove', { pointerId: 2, clientX: 730, clientY: 277 });
+    dispatchPointer(fire, 'pointermove', { pointerId: 2, clientX: 700, clientY: 277 });
     dispatchPointer(fire, 'pointerup', { pointerId: 2 });
   });
-  expect(parseFloat(fire.style.left)).toBe(Math.min(before + 20, viewport.width - parseFloat(fire.style.width) - 8));
+  expect(parseFloat(fire.style.left)).toBe(before - 10);
   const position = [fire.style.left, fire.style.top];
   click('[data-action=tune]');
   slider('opacity', 62);
   expect(fire.style.opacity).toBe('0.62');
+  click('[data-editor-widget-id="action:jump"]');
+  slider('scale', 115);
+  slider('opacity', 70);
+  expect(host.querySelector('.htc-tuning-title strong')?.textContent).toMatch(/跳跃|Jump/);
   click('[data-editor-widget-id=btn-spin]');
   slider('scale', 113);
   click('[data-action=toggle-visible]');
@@ -97,13 +119,19 @@ it('saves a three-finger drag and tuning only on Done, with identical gameplay g
   const restored = new HandheldLayoutStore().getState();
   expect(activeHandheldPreset(restored)).toMatchObject({
     id: 'three', aimSensitivity: 1.55, stickDeadzone: 0.18,
-    widgets: { 'btn-spin': { scale: 1.13, visible: false }, 'btn-fire': { opacity: 0.62 } },
+    widgets: {
+      'btn-spin': { scale: 1.13, visible: false },
+      'btn-fire': { opacity: 0.62 },
+      'action:jump': { scale: 1.15, opacity: 0.7 },
+    },
   });
   const input = new InputAdapter();
+  input.setRobotActions(useAppStore.getState().selectedProfileId, SAMPLE_ACTIONS);
   act(() => root.render(<MobileTouchControls handheld inputAdapter={input} viewportSize={viewport} />));
   const liveFire = get('[data-touch-id=btn-fire]');
   expect([liveFire.style.left, liveFire.style.top]).toEqual(position);
   expect(liveFire.style.opacity).toBe('0.62');
+  expect(get('[data-touch-id="action:jump"]').style.opacity).toBe('0.7');
   expect(host.querySelector('[data-touch-id=btn-spin]')).toBeNull();
   expect(get('[data-testid=mobile-touch-controls]').dataset.handheldPreset).toBe('three');
   const aim = get('[data-touch-id=aim-pad]');
@@ -171,8 +199,8 @@ it('retains completed but unsaved edits through portrait and back', () => {
   const fire = edit('btn-fire');
   const before = fire.style.left;
   act(() => {
-    dispatchPointer(fire, 'pointerdown', { pointerId: 12 });
-    dispatchPointer(fire, 'pointermove', { pointerId: 12, clientX: 16, clientY: -8 });
+    dispatchPointer(fire, 'pointerdown', { pointerId: 12, clientX: 700, clientY: 320 });
+    dispatchPointer(fire, 'pointermove', { pointerId: 12, clientX: 684, clientY: 312 });
     dispatchPointer(fire, 'pointerup', { pointerId: 12 });
   });
   const moved = [fire.style.left, fire.style.top];

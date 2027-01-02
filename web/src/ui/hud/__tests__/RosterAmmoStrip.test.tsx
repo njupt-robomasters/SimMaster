@@ -2,6 +2,7 @@
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import { rosterIcons } from '@/assets/images/rosterIcons';
 import { MatchStage, type MatchRobotSnapshot } from '@/contracts';
 import type { RosterSlotMeta } from '../hudUtils';
 import { OfficialRobotRosterCardItem, sameRosterDisplay } from '../scoreboard/RobotRosterCardItem';
@@ -18,7 +19,7 @@ function makeMeta(robotId: number, slotNumber: number, roleLabel: string): Roste
     roleLabel,
     fullLabel: `${sideZh} ${slotNumber} ${roleLabel}`,
     supportsLevel: slotNumber === 1 || slotNumber === 3 || slotNumber === 4 || slotNumber === 5,
-    iconUrl: `./assets/images/ui/icons/${team}_infantry.png`,
+    iconUrl: rosterIcons[team].infantry,
   };
 }
 

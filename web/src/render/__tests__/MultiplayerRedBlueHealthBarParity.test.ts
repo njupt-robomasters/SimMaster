@@ -31,6 +31,8 @@ function makeRobotState(overrides: Partial<RenderRobotState> = {}): RenderRobotS
     hp: 200,
     maxHp: 200,
     hpRatio: 1,
+    heatRatio: 0,
+    isHeatLocked: false,
     respawnProgress: 0,
     ledState: RobotLedState.Normal,
     isLocalPlayer: false,
@@ -444,7 +446,7 @@ describe('Multiplayer Red vs Blue Health Bar Full-Strip Coverage & WebGPU Isolat
   it('verifies all shipped robot packages declare valid rearLed manifests', () => {
     const robotDirs = fs
       .readdirSync(path.join(ASSETS_ROOT, 'robots'), { withFileTypes: true })
-      .filter((d) => d.isDirectory() && d.name !== 'common')
+      .filter((d) => d.isDirectory() && fs.existsSync(path.join(ASSETS_ROOT, 'robots', d.name, 'robot.json')))
       .map((d) => d.name);
     expect(robotDirs.length).toBeGreaterThanOrEqual(2);
     for (const dir of robotDirs) {

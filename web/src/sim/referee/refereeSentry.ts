@@ -10,6 +10,12 @@ import { triggerPowerRuneState } from './refereePowerRune';
 const NORMAL_SECONDS = 180;
 const ENHANCED_SECONDS = 15;
 
+export function currentSentryAttributes(state: RefereeRuntimeState, robot: RobotInternalState) {
+  return robot.sentry?.semiAutomatic
+    ? { maxHp: 200, chassisPowerWatts: 60, heatLimit: 100, coolingPerSecond: 10 }
+    : getRobotBaseAttributes2027(state.rules.arenaId, robot.id);
+}
+
 export function initializeSentry(
   state: RefereeRuntimeState, robot: RobotInternalState, semiAutomatic: boolean,
 ): void {
@@ -18,10 +24,7 @@ export function initializeSentry(
     semiAutomatic, posture: 3, enhanced: false, used: [0, 0, 0], enhancedUsed: [0, 0, 0],
     switchCooldown: 0, ammoPurchased: 0, remoteAmmoOrders: 0, remoteHealOrders: 0,
   };
-  const base = semiAutomatic
-    ? { maxHp: 200, chassisPowerWatts: 60, heatLimit: 100, coolingPerSecond: 10 }
-    : getRobotBaseAttributes2027(state.rules.arenaId, robot.id);
-  applyRobotAttributes(robot, base, false);
+  applyRobotAttributes(robot, currentSentryAttributes(state, robot), false);
 }
 
 export function configureSentryState(state: RefereeRuntimeState, robotId: number, semiAutomatic: boolean): void {

@@ -1,9 +1,21 @@
 import * as THREE from 'three';
+import type { SpeedMonitorMount } from './RobotLights';
 import type { RobotArmorMountJson } from '@/contracts/Armor';
 import { isRobotBodyPath, isRobotProfileId, type RobotBodyPaths } from '@/contracts/RobotAssetPaths';
 import { loadArmorModule, type ArmorModule } from '../ArmorDisplay';
 import type { AssetModelLoader } from '../AssetModelLoader';
-import { mujocoPosToThree } from '../CoordinateTransform';
+import { MUJOCO_TO_THREE_BASIS, mujocoPosToThree } from '../CoordinateTransform';
+
+type Triple = [number, number, number];
+
+interface RearLedMount {
+  mountLink: string;
+  localPose?: { xyz: Triple; rpyDeg?: Triple };
+  localPosMm?: Triple;
+  inverted?: boolean;
+  tilt?: number;
+  clearanceM?: number;
+}
 
 interface RobotManifestJson extends RobotBodyPaths {
   profileId: string;
@@ -21,11 +33,9 @@ interface RobotManifestJson extends RobotBodyPaths {
   mounts?: {
     armor?: RobotArmorMountJson[];
     fpv?: { mountLink?: string };
-    rearLed?: {
-      mountLink?: string;
-      inverted?: boolean;
-      tilt?: number;
-    };
+    rearLed?: RearLedMount;
+    muzzle?: SpeedMonitorMount;
+    speedMonitor?: SpeedMonitorMount;
   };
 }
 
@@ -63,6 +73,7 @@ export interface LoadedRobotProfile {
 }
 
 export function robotMaterialGroup(config: RobotMaterialsJson, name: string): string {
+  if (name === 'health_bar' || name === 'aux_led' || name === 'led_housing') return name;
   const assigned = config.materials?.[name]?.materialGroup;
   if (assigned !== undefined && assigned !== null) return assigned;
   const dot = name.lastIndexOf('.');
@@ -191,8 +202,38 @@ function parseRobotXmlBodyPivots(xml: string): Map<string, THREE.Vector3> {
   return pivots;
 }
 
-// Only the armor module comes from the shared loader. The profile loader
-// and its signal belong to a single package revision.
+// The shared GLB axes are screen right, up and out. Pose axes are MJCF X forward,
+// Y lateral, Z up. The origin is the main diffuser centre, before clearance.
+function mountRearLed(parent: THREE.Object3D, template: THREE.Object3D, mount: RearLedMount, pivot?: THREE.Vector3) {
+  const frame = new THREE.Group();
+  frame.name = 'RearLed';
+  const pose = mount.localPose;
+  const center = new THREE.Vector3();
+  if (pose) center.fromArray(pose.xyz);
+  else if (mount.localPosMm) center.fromArray(mount.localPosMm).multiplyScalar(.001);
+  else throw new Error('Missing rear LED position');
+  const [roll, pitch, yaw] = pose
+    ? (pose.rpyDeg ?? [0, 0, 0]).map(THREE.MathUtils.degToRad)
+    : [0, -Math.atan(mount.tilt ?? 0), Math.PI];
+  const rotation = new THREE.Euler(roll + (mount.inverted ? Math.PI : 0), pitch, yaw, 'ZYX');
+  const axis = (x: number, y: number, z: number) =>
+    new THREE.Vector3(x, y, z).applyEuler(rotation).applyMatrix3(MUJOCO_TO_THREE_BASIS);
+  const normal = axis(1, 0, 0);
+  center.applyMatrix3(MUJOCO_TO_THREE_BASIS).addScaledVector(normal, mount.clearanceM ?? 0);
+  frame.matrixAutoUpdate = false;
+  frame.matrix.makeBasis(axis(0, 1, 0), axis(0, 0, 1), normal).setPosition(center);
+  // A named quantized mesh node can combine a joint pivot with its decode transform.
+  if (!parent.scale.equals(new THREE.Vector3(1, 1, 1))) {
+    parent.updateMatrix();
+    const decode = parent.matrix.clone();
+    if (pivot) decode.setPosition(parent.position.clone().sub(pivot));
+    frame.matrix.premultiply(decode.invert());
+  }
+  frame.add(template.clone(true));
+  parent.add(frame);
+}
+
+// Both shared modules remain owned by the shared loader across package revisions.
 export async function readRobotProfile(
   shared: AssetModelLoader, maxAnisotropy: number, profileId: string,
   loader: AssetModelLoader, signal: AbortSignal, onDecode: () => void,
@@ -206,23 +247,24 @@ export async function readRobotProfile(
     throw new Error(`Invalid robot.json body paths for '${profileId}'.`);
   }
 
-  const [materialsCfg, gltf, xmlText, armorModule] = await Promise.all([
+  const rear = manifest.mounts?.rearLed;
+  const [materialsCfg, gltf, xmlText, armorModule, rearModule] = await Promise.all([
     loader.loadJson<RobotMaterialsJson>(`${baseDir}/${manifest.materialsPath}`),
     loader.loadGlb(`${baseDir}/${manifest.visualPath}`, onDecode),
     loader.loadText(`${baseDir}/${manifest.physicsPath}`),
     manifest.mounts?.armor?.length ? loadArmorModule(shared, maxAnisotropy) : undefined,
+    rear?.localPose || rear?.localPosMm ? shared.loadGlb('robots/shared/rear-led.glb') : undefined,
   ]);
   if (signal.aborted) return null;
 
   if (!xmlText.trim()) throw new Error(`Empty robot XML for '${profileId}'.`);
   const xmlPivotsThree = parseRobotXmlBodyPivots(xmlText);
-  const templateRoot = gltf.scene;
+  const templateRoot = gltf.scene.clone(true);
   for (const mount of manifest.mounts?.armor ?? []) {
     if (!templateRoot.getObjectByName(mount.parentLink)) {
       throw new Error('Missing armor parent link: ' + mount.parentLink);
     }
   }
-  templateRoot.updateMatrixWorld(true);
   const ownedGeometries: THREE.BufferGeometry[] = [];
   const rearLedInverted = Boolean(manifest.mounts?.rearLed?.inverted);
   let detectedHealthUvReversed: boolean | null = null;
@@ -244,6 +286,14 @@ export async function readRobotProfile(
       }
     }
   });
+
+  if (rear && rearModule) {
+    const parent = templateRoot.getObjectByName(rear.mountLink);
+    if (!parent) throw new Error('Missing rear LED parent link: ' + rear.mountLink);
+    mountRearLed(parent, rearModule.scene, rear, xmlPivotsThree.get(rear.mountLink));
+    detectedHealthUvReversed = rearLedInverted;
+  }
+  templateRoot.updateMatrixWorld(true);
 
   const bodyHeightM = manifest.standingPose?.bodyHeightM ?? 0.56;
   const baseHeightM =

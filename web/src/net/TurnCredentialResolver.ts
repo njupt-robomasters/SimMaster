@@ -16,7 +16,9 @@ export class TurnCredentialResolver {
   }
 
   prefetch(): Promise<void> {
-    if (import.meta.env.VITE_ENABLE_CF_TURN !== 'true' || performance.now() < this.expires) return Promise.resolve();
+    const loc = globalThis.location;
+    if (loc?.protocol === 'http:' && /^(localhost$|127\.|\[::1\]$)/.test(loc.hostname)) return Promise.resolve();
+    if (performance.now() < this.expires) return Promise.resolve();
     return this.requesting ??= this.request().finally(() => { this.requesting = undefined; });
   }
 
@@ -31,9 +33,9 @@ export class TurnCredentialResolver {
     let err: string | undefined;
     try {
       const web = /^https?:$/.test(globalThis.location?.protocol ?? 'https:');
-      const endpoint = (web ? '' : 'https://simmaster.app') + '/api/turn-credentials';
+      const endpoint = (web ? '' : 'https://simmaster.app') + '/api/turn-credentials?optional=1';
       const response = fetch(endpoint, { method: 'POST', signal: controller.signal });
-      const data = await Promise.race([response.then(r => { status = r.status; return r.ok ? r.json() : null; }), timeout]);
+      const data = await Promise.race([response.then(r => { status = r.status; return r.ok && r.status !== 204 ? r.json() : null; }), timeout]);
       if (!Array.isArray(data?.iceServers)) return;
       const ttl = Math.min(data.ttlSeconds ?? 3600, 3600);
       if (!(ttl > 0)) return;
@@ -50,7 +52,9 @@ export class TurnCredentialResolver {
       clearTimeout(timer);
       if (performance.now() < this.expires) {
         offlineLogger.info('NET', 'TURN ready', { addresses: this.turn.flatMap(server => server.urls).length });
-      } else offlineLogger.warn('NET', 'TURN unavailable, using STUN', { timeout: controller.signal.aborted, status, err });
+      } else if (status !== 204) {
+        offlineLogger.info('NET', 'TURN unavailable, using STUN', { timeout: controller.signal.aborted, status, err });
+      }
     }
   }
 }

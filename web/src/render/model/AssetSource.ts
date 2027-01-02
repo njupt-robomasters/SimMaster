@@ -41,11 +41,11 @@ export interface AssetModelLoaderOptions {
 }
 
 const KNOWN_WEBP_CONVERTED_TEXTURE_RE =
-  /(?:^|\/)(?:concrete|court|deck|metal|rubber)-(?:color|mr|normal)\.png$|\/cad-mr\.png$/i;
+  /(?:^|\/)(?:concrete|court|deck|metal|rubber)-(?:color|mr|normal)\.png$|\/matte-mr\.png$/i;
 
 const LOSSLESS_DATA_TEXTURE_RE = /(?:^|\/)(?:floor-print|floor-nir905)\.png$/i;
 
-// Only the arena surface textures have WebP variants. Linear masks stay lossless.
+// Arena and venue surface textures have WebP variants. Linear masks stay lossless.
 export function preferredTexturePath(key: string): string {
   return !LOSSLESS_DATA_TEXTURE_RE.test(key) && KNOWN_WEBP_CONVERTED_TEXTURE_RE.test(key)
     ? key.replace(/\.png$/i, '.webp')

@@ -246,7 +246,7 @@ export class RoomRobotSync {
       (!selfMember || (selfMember.isOnline && selfMember.role === 0 && selfMember.robotId === localRobotId));
 
     if ((!localState || !ownsLocalRobot) && !snap.isHost) return;
-    const includeJoints = this.clientTickSeq++ % 3 === 0;
+    this.clientTickSeq++;
     if (localState && ownsLocalRobot) {
       this.mp.sendLocalRobotPose({
         robotId: localRobotId,
@@ -259,11 +259,11 @@ export class RoomRobotSync {
         gimbalWorldYawRad: localState.gimbalWorldYawRad,
         gimbalPitchRad: localState.gimbalPitchRad,
         joints: localState.joints,
-        includeJoints,
+        includeJoints: true,
       });
     } else if (snap.isHost) {
       // Host in spectator mode (or mid-seat-transition) still broadcasts WorldFrame for all online players!
-      this.mp.broadcastWorldFrame(includeJoints);
+      this.mp.broadcastWorldFrame(true);
     }
   }
 

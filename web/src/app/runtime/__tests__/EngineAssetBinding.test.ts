@@ -34,7 +34,8 @@ describe('Engine scene lifecycle', () => {
     await connect();
     await engine.prepareAssets();
     expect(paths(commits[0])).toContain('arenas/lab_flat/field.glb');
-    expect(paths(commits[0]).some(path => path.startsWith('robots/'))).toBe(false);
+    expect(paths(commits[0])).toContain('robots/shared/armor-matrix.png');
+    expect(paths(commits[0]).some(path => /^robots\/(?!shared\/)/.test(path))).toBe(false);
     await engine.prepareAssets();
     expect(commits).toHaveLength(1);
     useAppStore.getState().setScreen('arena');
@@ -173,7 +174,7 @@ describe('Engine scene lifecycle', () => {
     expect(commits).toHaveLength(2);
     expect(paths(commits[0])).toContain('imports/demo.zip');
     expect(paths(commits[1])).not.toContain('imports/demo.zip');
-    expect(commits.flatMap(paths).some(path => path.startsWith('robots/'))).toBe(false);
+    expect(commits.flatMap(paths).some(path => /^robots\/(?!shared\/)/.test(path))).toBe(false);
   });
 
   it('skips a local tree, syncs the original ZIP at import, then clears the overlay exactly once', async () => {
@@ -213,7 +214,7 @@ describe('Engine scene lifecycle', () => {
     expect(install).toHaveBeenCalledTimes(2);
     expect(updateMcuPackage).not.toHaveBeenCalled();
     expect(commits).toHaveLength(2);
-    const changed = new Map(files).set('local/firmware/up.elf', 'replacement');
+    const changed = new Map(files).set('local/firmware/gimbal.elf', 'replacement');
     await binding.registerArchive('wheel_leg', new Blob(['new']), changed, install, body);
     expect(updateMcuPackage).toHaveBeenCalledOnce();
     expect(commits).toHaveLength(3);

@@ -513,7 +513,7 @@ describe('WebGPU IBL / PMREM Parity & Deferred RenderTarget Lifecycle', () => {
               { path: 'arenas/rmuc2027_7v7/perimeter.glb' },
               { path: 'arenas/rmuc2027_7v7/physics/props.xml' },
               { path: 'arenas/rmuc2027_7v7/props/base.glb' },
-              { path: 'arenas/rmuc2027_7v7/stickers/base_dart_sticker.png' },
+              { path: 'arenas/rmuc2027_7v7/stickers/dart-base.png' },
             ],
           };
         }
@@ -575,6 +575,8 @@ describe('WebGPU IBL / PMREM Parity & Deferred RenderTarget Lifecycle', () => {
       hp: 200,
       maxHp: 200,
       hpRatio: 1,
+      heatRatio: 0,
+      isHeatLocked: false,
       respawnProgress: 0,
       ledState: RobotLedState.Normal,
       isLocalPlayer: false,

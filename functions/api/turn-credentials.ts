@@ -84,7 +84,12 @@ async function fetchCloudflareRealtimeTurn(
 export async function onRequestPost({ request, env }: { request: Request; env: Env }): Promise<Response> {
   const keyId = env.CF_TURN_KEY_ID?.trim();
   const apiToken = env.CF_TURN_API_TOKEN?.trim();
-  if (!keyId || !apiToken) return jsonResponse({ error: 'TURN_NOT_CONFIGURED' }, 503);
+  if (!keyId || !apiToken) {
+    if (new URL(request.url).searchParams.get('optional') === '1') {
+      return new Response(null, { status: 204, headers: BASE_CORS_HEADERS });
+    }
+    return jsonResponse({ error: 'TURN_NOT_CONFIGURED' }, 503);
+  }
 
   const signal = AbortSignal.timeout(SIGNAL_OFFLINE_MS / 3);
   const body = await request.json().catch(() => null) as { playerId?: unknown; turnstileToken?: unknown } | null;

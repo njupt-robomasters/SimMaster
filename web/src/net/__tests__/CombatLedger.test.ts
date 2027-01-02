@@ -118,17 +118,17 @@ describe('Ch2 event validation', () => {
     ]) expect(readShot({ ...shot, ...invalid })).toBeUndefined();
   });
 
-  it('keeps malformed, low-speed, out-of-map and out-of-bounds reports out of the ledger', () => {
+  it('keeps malformed, non-front, out-of-map and out-of-bounds reports out of the ledger', () => {
     for (const invalid of [
-      { impactSpeed: undefined }, { impactSpeed: NaN }, { impactSpeed: 12 }, { hitPosXMm: NaN }, { hitPosYMm: -1 },
+      { impactSpeed: undefined }, { impactSpeed: NaN }, { impactSpeed: 0 }, { hitPosXMm: NaN }, { hitPosYMm: -1 },
       { hitPosXMm: 112 }, { hitPosYMm: 97 }, { hitPosYMm: 0.5 }, { hitWorldPos: { x: NaN } },
       { armorId: -1 }, { armorId: 4 }, { armorId: 0.2 }, { victimId: 0 }, { victimId: 103 }, { victimId: 210 },
       { targetType: 2 }, { ammoType: -1 }, { flightTimeS: -1 }, { flightTimeS: 12 }, { flightTimeS: NaN },
-      { victimId: 10, impactSpeed: 4 }, { victimId: 11, armorId: 3 }, { targetType: 1 }, { victimId: 12 },
+      { victimId: 10, impactSpeed: -4 }, { victimId: 11, armorId: 3 }, { targetType: 1 }, { victimId: 12 },
     ]) expect(readHit({ ...hit, ...invalid }, 103, arena)).toBeUndefined();
     expect(readHit({ ...hit, victimId: 10 }, 103, 'rmul2027_3v3')).toBeUndefined();
-    expect(readHit({ ...hit, victimId: 11, impactSpeed: 8, ammoType: 1 }, 103, arena)).toBeUndefined();
-    expect(readHit({ ...hit, victimId: 11, impactSpeed: 8.01, ammoType: 1 }, 103, arena)?.ammoType).toBe('42mm');
+    expect(readHit({ ...hit, victimId: 11, impactSpeed: 1e-10, ammoType: 1 }, 103, arena)).toBeUndefined();
+    expect(readHit({ ...hit, victimId: 11, impactSpeed: 0.01, ammoType: 1 }, 103, arena)?.ammoType).toBe('42mm');
     expect(readHit({ ...hit, victimId: 110, armorId: 5 }, 103, arena)?.victimId).toBe(110);
     expect(readHit({ ...hit, impactSpeed: 12.01 }, 103, 'rmul2027_1v1')?.armorId).toBe(2);
   });

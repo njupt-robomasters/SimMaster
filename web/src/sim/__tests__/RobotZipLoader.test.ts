@@ -17,7 +17,7 @@ describe('RobotZipLoader — Drag-and-Drop Robot Zip Validation', () => {
     const body = JSON.parse(new TextDecoder().decode(files['robot.json']));
     const launcher = { left: 'flyLeft', right: 'flyRight', feeder: 'feed' };
     const geometry = { wheelRadiusM: 0.03, shotsPerRev: 3.9 };
-    const actuators = Object.values(launcher).map(name => ({ name }));
+    const actuators = Object.values(launcher).map(name => ({ name, driver: 'shared/drivers/m3508.js' }));
     const load = (metrics: unknown, mapping: unknown) => {
       files['robot.json'] = utf8(JSON.stringify({ ...body, launcher: metrics }));
       files['local/ecu.json'] = utf8(JSON.stringify({ ...ecu, actuators, launcher: mapping }));

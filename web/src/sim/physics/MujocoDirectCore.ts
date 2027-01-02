@@ -1,6 +1,7 @@
 import loadMujoco, { type MainModule, type MjData, type MjModel } from 'mujoco-js';
 import type { ArenaId, Vec3Tuple } from '@/contracts';
 import { extractPropKinematics } from './PropColliderKinematics';
+import { sampleCollisionDebug, type CollisionDebugRequest } from './collisionDebug';
 import type { RobotManifest } from '../types';
 import { clamp } from '../math3d';
 import { getArenaPlayableBounds, type ArenaPlayableBounds } from '../referee/RuleSet2027';
@@ -9,6 +10,7 @@ import {
   MAX_ANGULAR_SPEED_RAD_S,
   MAX_DEPENETRATION_SPEED_MPS,
   MAX_LINEAR_SPEED_MPS,
+  MUJOCO_MAX_FRAME_DT_SEC,
   MUJOCO_SUBSTEP_SEC,
   createEmptyModelBindings,
   createInitialContactGuardState,
@@ -34,7 +36,11 @@ import { restorePropJoints, updatePropTargets } from './mujocoPropJoints';
 import { sameObstacle, syncRemoteRobotProxies } from './mujocoRobotProxies';
 import { queryGroundZ, resolveOverlapsSmoothly } from './mujocoContactGuard';
 import { captureSafeSnapshot } from './mujocoCircuitBreaker';
-import { stepDualYawFoldDriver, type DirectControllerContext } from './mujocoDirectController';
+import {
+  buildControllerCreateContext,
+  type DirectControllerContext,
+} from './mujocoDirectController';
+import { DirectControllerRuntime } from './controllerRuntime';
 import { stepDirectFrame } from './mujocoDirectStep';
 import { applyPoseAndSeedJoints, MujocoStatePublisher } from './mujocoRobotState';
 import { castProjectileRay, extractBoundArenaCollider } from './mujocoArenaSnapshot';
@@ -46,7 +52,6 @@ export {
   MAX_LINEAR_SPEED_MPS,
   MUJOCO_SUBSTEP_SEC,
   composeCombinedSceneXml,
-  stepDualYawFoldDriver,
   type MujocoWorkerInbound,
   type MujocoWorkerOutbound,
   type WorkerDisposeRequest,
@@ -77,6 +82,7 @@ export class MujocoDirectEngine {
   private bindings: RobotModelBindings = createEmptyModelBindings();
   private guard: ContactGuardState = createInitialContactGuardState();
   private controller: DirectControllerState = createInitialDirectControllerState();
+  private readonly controllerRuntime = new DirectControllerRuntime();
   private energy: ChassisEnergy2027 = new ChassisEnergy2027();
   private readonly publisher = new MujocoStatePublisher();
   private activeRemoteObstacleCount = 0;
@@ -115,6 +121,7 @@ export class MujocoDirectEngine {
       obstacles,
     );
     this.mujoco.mj_fwdPosition(this.model, this.data);
+    this.guard.hasValidContacts = false;
     // Also support in-process callers reusing and mutating request objects.
     this.lastObstacles = obstacles.map(o => ({ ...o, position: { ...o.position }, orientation: { ...o.orientation } }));
     return this.activeRemoteObstacleCount;
@@ -156,6 +163,7 @@ export class MujocoDirectEngine {
   }
 
   dispose(): void {
+    this.controllerRuntime.dispose();
     for (const handle of [this.projectionData, this.data, this.model]) {
       try {
         handle?.delete();
@@ -178,6 +186,7 @@ export class MujocoDirectEngine {
     this.energy.reset();
     this.guard.safeQposSnapshot = [];
     this.guard.hasSafeSnapshot = false;
+    this.guard.hasValidContacts = false;
   }
 
   private loadQueue: Promise<void> = Promise.resolve();
@@ -224,6 +233,11 @@ export class MujocoDirectEngine {
       this.energy = new ChassisEnergy2027();
       this.bindings = bindRobotModelMetadata(mj, loadedModel, req.robotManifest);
 
+      // Compile & instantiate the sandboxed direct-control script before initial pose seeding
+      // so declared guarded joints, passive tendons, and housing contacts are configured up front.
+      const createCtx = buildControllerCreateContext(mj, loadedModel, req.robotManifest, this.bindings);
+      this.controllerRuntime.load(req.controllerSource, req.sharedControllers, createCtx);
+
       restorePropJoints(this.bindings.propJoints, loadedData.qpos, loadedData.qvel);
       mj.mj_forward(loadedModel, loadedData);
 
@@ -264,6 +278,7 @@ export class MujocoDirectEngine {
         );
       }
       mj.mj_forward(loadedModel, loadedData);
+      this.guard.hasValidContacts = false;
       captureSafeSnapshot(loadedData.qpos, this.bindings, this.guard);
 
       const extracted = extractBoundArenaCollider(mj, loadedModel, loadedData, this.activeArenaId, this.bindings);
@@ -348,6 +363,7 @@ export class MujocoDirectEngine {
       );
     }
     this.mujoco.mj_forward(this.model, this.data);
+    this.guard.hasValidContacts = false;
     captureSafeSnapshot(this.data.qpos, this.bindings, this.guard);
     // The local collider may have been driven by HIL while this worker was asleep.
     this.publisher.invalidateTransforms();
@@ -371,6 +387,7 @@ export class MujocoDirectEngine {
       guard: this.guard,
       state: this.controller,
       energy: this.energy,
+      runtime: this.controllerRuntime,
     };
   }
 
@@ -378,12 +395,12 @@ export class MujocoDirectEngine {
     if (!this.mujoco || !this.model || !this.data || !this.activeManifest) return null;
     const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const rawDt = Number.isFinite(req.dtSec) ? req.dtSec : 0;
-    const clampedDt = clamp(rawDt, 0, 0.1);
+    const clampedDt = clamp(rawDt, 0, MUJOCO_MAX_FRAME_DT_SEC);
     const ctx = this.controllerContext(this.mujoco, this.model, this.data, this.activeManifest);
     if (clampedDt <= 0) return this.publisher.buildStateResponse(ctx, 0);
 
-    if (req.props) {
-      updatePropTargets(this.bindings.propJoints, req.props);
+    if (req.props && updatePropTargets(this.bindings.propJoints, req.props)) {
+      this.publisher.markPropsDirty();
     }
     const previous = this.lastObstacles;
     const obstacles = req.remoteObstacles;
@@ -404,6 +421,11 @@ export class MujocoDirectEngine {
     if (!this.mujoco || !this.model || !this.data || !this.activeManifest) return null;
     const ctx = this.controllerContext(this.mujoco, this.model, this.data, this.activeManifest);
     return this.publisher.buildStateResponse(ctx, 0);
+  }
+
+  collisionDebug(request: CollisionDebugRequest) {
+    if (!this.mujoco || !this.model || !this.data || !this.projectionData) return;
+    return sampleCollisionDebug(this.mujoco, this.model, this.data, this.projectionData, this.bindings, request);
   }
 
   /**

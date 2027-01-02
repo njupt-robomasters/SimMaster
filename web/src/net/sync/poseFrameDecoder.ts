@@ -3,7 +3,7 @@ import {
   type ClientFrameMsg, type JointFrameMsg, type PackedRobotPose, type WorldFrameMsg,
 } from '../ProtoCodec';
 import {
-  MAX_ROBOTS_PER_WORLD_FRAME, areOresValid, isFiniteNum, validateJointAnglesArray, validateWorldFrameHeader,
+  MAX_ROBOTS_PER_WORLD_FRAME, areOresValid, isFiniteNum, validatePackedJointBytes, validateWorldFrameHeader,
 } from '../remotePosePacking';
 
 interface WorldFrameData {
@@ -13,7 +13,7 @@ interface WorldFrameData {
   decodedPoses: PackedRobotPose[];
 }
 
-/** Reject stale frames before unpacking poses. One malformed joint array invalidates only its robot. */
+/** Reject stale frames before unpacking poses. One malformed joint payload invalidates only its robot. */
 export function decodeWorldFrame(
   world: WorldFrameMsg,
   localReceiveMs: number,
@@ -32,7 +32,7 @@ export function decodeWorldFrame(
   for (const jf of world.joints ?? []) {
     const rid = jf?.robotId;
     if (typeof rid !== 'number' || !Number.isInteger(rid) || rid < 1 || rid > 255) continue;
-    if (validateJointAnglesArray(jf.angles) === 'invalid') {
+    if (validatePackedJointBytes(jf.packedAngles) === 'invalid') {
       poisoned.add(rid);
       jointByRobotId.delete(rid);
     } else {
@@ -53,7 +53,7 @@ export function decodeClientPose(client: ClientFrameMsg, localReceiveMs: number)
   if (!client || typeof client !== 'object' || !isFiniteNum(localReceiveMs)) return null;
   if (!client.packedRobot || client.packedRobot.byteLength !== PACKED_ROBOT_POSE_BYTES) return null;
   if (client.clientTick !== undefined && (!Number.isSafeInteger(client.clientTick) || client.clientTick < 0)) return null;
-  if (validateJointAnglesArray(client.joints) === 'invalid' || !areOresValid(client.ores)) return null;
+  if (validatePackedJointBytes(client.packedJoints) === 'invalid' || !areOresValid(client.ores)) return null;
 
   let pose: PackedRobotPose;
   try {

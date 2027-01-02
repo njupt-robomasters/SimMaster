@@ -49,9 +49,7 @@ export function isTurnBlocked(
   const ncon = data.ncon | 0;
   if (ncon <= 0) return false;
   const geomBody = model.geom_bodyid;
-  // Fetch `data.contact` ONCE and `.delete()` the Embind MjContactVec handle to prevent
-  // massive WASM linear-memory leaks (which otherwise trigger `WebAssembly.Memory.grow()`
-  // and detach live TypedArray views).
+  // Fetch `data.contact` ONCE and `.delete()` every Embind handle to guarantee zero WASM heap leaks.
   const contacts = data.contact;
   if (!contacts) return false;
   try {
@@ -80,15 +78,41 @@ export function isTurnBlocked(
   }
 }
 
-export function analyzeContactsAndClampDepenetration(
-  model: MjModel,
-  data: MjData,
+/**
+ * Advance cached contact timers/traction ramp without re-crossing WASM when
+ * `data.contact` has already been analyzed for the current pose.
+ */
+export function advanceContactGuardTimers(
   bindings: RobotModelBindings,
   guard: ContactGuardState,
   dtDecay: number,
 ): void {
   if (dtDecay > 0) {
     guard.wallGraceSeconds = Math.max(0, guard.wallGraceSeconds - dtDecay);
+  }
+  const support = guard.wheelLoadN / (bindings.totalMassKg * 9.81);
+  guard.traction = guard.isGrounded
+    ? Math.min(1, support, guard.traction + dtDecay / TIRE_LOAD_RAMP_SEC)
+    : 0;
+  if (guard.isGrounded) {
+    guard.timeSinceGrounded = 0;
+  } else if (dtDecay > 0) {
+    guard.timeSinceGrounded = Math.min(10, guard.timeSinceGrounded + dtDecay);
+  }
+}
+
+export function analyzeContactsAndClampDepenetration(
+  model: MjModel,
+  data: MjData,
+  bindings: RobotModelBindings,
+  guard: ContactGuardState,
+  dtDecay: number,
+  clearRemoteContacts = dtDecay > 0,
+): void {
+  if (dtDecay > 0) {
+    guard.wallGraceSeconds = Math.max(0, guard.wallGraceSeconds - dtDecay);
+  }
+  if (clearRemoteContacts) {
     guard.remoteObstacleContacts.clear();
   }
   guard.supportLoadN = 0;
@@ -106,27 +130,47 @@ export function analyzeContactsAndClampDepenetration(
           typeof contacts.size === 'function' ? Math.min(ncon, contacts.size() | 0) : ncon;
         const geomBody = model.geom_bodyid;
         const forces = data.efc_force;
+        const owned = bindings.ownedBodyIds;
+        const wheelBodies = bindings.wheelContactBodyIds;
+        const remoteBodies = bindings.remoteProxyBodyIds;
+        const propBodies = bindings.propBodyIds;
+        const checkSupport = guard.jumpLockoutTimer <= 0;
+
         for (let c = 0; c < count; c++) {
           const contact = contacts.get(c);
           if (!contact) continue;
-          let address = -1;
-          let dimension = 0;
-          let dist = 0;
           let g1 = -1;
           let g2 = -1;
+          let b1 = 0;
+          let b2 = 0;
+          let own1 = false;
+          let own2 = false;
+          let dist = 0;
           let f0 = 0;
           let f1 = 0;
           let f2 = 0;
+          let address = -1;
+          let dimension = 0;
           try {
-            address = contact.efc_address;
-            dimension = contact.dim;
-            dist = contact.dist;
             g1 = contact.geom1;
             g2 = contact.geom2;
+            b1 = g1 >= 0 ? geomBody[g1] : 0;
+            b2 = g2 >= 0 ? geomBody[g2] : 0;
+            own1 = owned.has(b1);
+            own2 = owned.has(b2);
+            if (own1 === own2) continue;
+            dist = contact.dist;
             const frame = contact.frame;
             f0 = frame[0] ?? 0;
             f1 = frame[1] ?? 0;
             f2 = frame[2] ?? 0;
+            if (checkSupport) {
+              const nzPreview = own2 ? f2 : -f2;
+              if (nzPreview > 0.52) {
+                address = contact.efc_address;
+                dimension = contact.dim;
+              }
+            }
           } finally {
             contact.delete?.();
           }
@@ -135,28 +179,19 @@ export function analyzeContactsAndClampDepenetration(
             continue;
           }
 
-          const b1 = g1 >= 0 ? geomBody[g1] : 0;
-          const b2 = g2 >= 0 ? geomBody[g2] : 0;
-          const own1 = bindings.ownedBodyIds.has(b1);
-          const own2 = bindings.ownedBodyIds.has(b2);
-          if (own1 === own2) continue;
-
           // Normal points geom1 -> geom2; orient outward onto robot body
           const sign = own2 ? 1 : -1;
           const nx = f0 * sign;
           const ny = f1 * sign;
           const nz = f2 * sign;
 
-          // The constraint solver gives the actual support load, including roller contacts.
-          // Pyramidal cones distribute their normal force across both edges per friction axis.
-          if (nz > 0.52 && guard.jumpLockoutTimer <= 0 && address >= 0 &&
-              !bindings.remoteProxyBodyIds.has(own1 ? b2 : b1)) {
+          if (nz > 0.52 && checkSupport && address >= 0 && !remoteBodies.has(own1 ? b2 : b1)) {
             const rows = bindings.pyramidalCone && dimension > 1 ? 2 * (dimension - 1) : 1;
             let normal = 0;
             for (let row = 0; row < rows; row++) normal += forces[address + row];
             if (Number.isFinite(normal) && normal > 0) {
               guard.supportLoadN += normal * nz;
-              if (bindings.wheelContactBodyIds.has(own1 ? b1 : b2)) guard.wheelLoadN += normal * nz;
+              if (wheelBodies.has(own1 ? b1 : b2)) guard.wheelLoadN += normal * nz;
             }
           } else if (Math.abs(nz) < 0.35) {
             const horizLen = Math.hypot(nx, ny);
@@ -173,7 +208,6 @@ export function analyzeContactsAndClampDepenetration(
                 if (!prev || pen >= prev.maxPen) {
                   guard.remoteObstacleContacts.set(remoteProxy.activeRobotId, {
                     robotId: remoteProxy.activeRobotId,
-                    // Outward normal from local robot toward remote obstacle is (-wnx, -wny)
                     nx: -wnx,
                     ny: -wny,
                     maxPen: prev ? Math.max(prev.maxPen, pen) : pen,
@@ -182,9 +216,7 @@ export function analyzeContactsAndClampDepenetration(
                 }
               }
               if (
-                (otherBody === 0 ||
-                  bindings.propBodyIds.has(otherBody) ||
-                  bindings.remoteProxyBodyIds.has(otherBody)) &&
+                (otherBody === 0 || propBodies.has(otherBody) || remoteBodies.has(otherBody)) &&
                 dist < -0.006
               ) {
                 const pen = -dist;
@@ -214,9 +246,13 @@ export function analyzeContactsAndClampDepenetration(
   }
 
   guard.isGrounded = guard.wheelLoadN > 1e-6;
-  // Never extrapolate support into free flight. Fade in after touchdown over 30 ms.
   const support = guard.wheelLoadN / (bindings.totalMassKg * 9.81);
   guard.traction = guard.isGrounded ? Math.min(1, support, guard.traction + dtDecay / TIRE_LOAD_RAMP_SEC) : 0;
+  if (guard.isGrounded) {
+    guard.timeSinceGrounded = 0;
+  } else if (dtDecay > 0) {
+    guard.timeSinceGrounded = Math.min(10, guard.timeSinceGrounded + dtDecay);
+  }
 
   if (dtDecay === 0) {
     const sepLen = Math.hypot(guard.separation.x, guard.separation.y);
@@ -290,6 +326,7 @@ export function resolveOverlapsSmoothly(
             let f2 = 0;
             try {
               dist = contact.dist;
+              if (!Number.isFinite(dist) || dist >= -0.003) continue;
               g1 = contact.geom1;
               g2 = contact.geom2;
               const frame = contact.frame;
@@ -299,7 +336,6 @@ export function resolveOverlapsSmoothly(
             } finally {
               contact.delete?.();
             }
-            if (!Number.isFinite(dist) || dist >= -0.003) continue;
             const b1 = g1 >= 0 ? geomBody[g1] : 0;
             const b2 = g2 >= 0 ? geomBody[g2] : 0;
             const own1 = bindings.ownedBodyIds.has(b1);

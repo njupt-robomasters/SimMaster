@@ -1,11 +1,16 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { resolveRobotInputCapabilities } from '@/app/ArenaViewportController';
 import { togglePlatformFullscreen } from '@/app/PlatformShellAdapter';
 import { isVt13RemoteEligible, RELEASED_VT13_REMOTE_CONTROLS } from '@/app/runtime/EngineInput';
 import { isMatchCountdown, MatchStage } from '@/contracts';
-import { readUserPreferences } from '@/app/UserPreferencesStore';
+import {
+  readUserPreferences,
+  resolveCurrentAutoAimMode,
+  subscribeUserPreferences,
+} from '@/app/UserPreferencesStore';
 import { InputAdapter, isTouchEnvironment, type MouseButtonState } from '@/input';
 import { computeNextFreeFlySpeedMps, FREE_FLY_DEFAULT_SPEED_MPS } from '@/sim/CameraStateMachine';
+import { DEFAULT_ROBOT_PARAMETERS } from '@/sim/types';
 import { DEFAULT_VT13_STATE, useAppStore } from '@/store';
 import type { OfficialHudUiPrefs } from '@/ui/arena/PlayerSettingsPanelView';
 import { handlePlayerAction } from './arenaCommands';
@@ -48,6 +53,7 @@ function useInputAdapter({ inputRef, handleSelectCameraMode, cycleSpectatorTarge
       robotActiveOnline: !isSpectator,
       allowDirectDrive: true,
       hasSpectatorFollowTarget: false,
+      autoAimMode: resolveCurrentAutoAimMode(),
       robotCapabilities: resolveRobotInputCapabilities(init.robotCatalog, init.selectedProfileId),
       callbacks: {
         ...shortcuts,
@@ -220,17 +226,32 @@ export function useArenaInput({
   const { inputAdapter } = input;
   const robotCatalog = useAppStore((s) => s.robotCatalog);
   const selectedProfileId = useAppStore((s) => s.selectedProfileId);
+  const robotActionKeyBindings = useAppStore((s) => s.robotActionKeyBindings);
   const controlSource = useAppStore((s) => s.controlSource);
   const lobbyRules = useAppStore((s) => s.lobbyRules);
   const keyBindings = useAppStore((s) => s.keyBindings);
+  const autoAimMode = useSyncExternalStore(
+    subscribeUserPreferences,
+    () => resolveCurrentAutoAimMode(),
+    () => DEFAULT_ROBOT_PARAMETERS.autoAimMode,
+  );
   const isMcuMode = controlSource === 'mcu';
   const activeRobotCapabilities = useMemo(
     () => resolveRobotInputCapabilities(robotCatalog, selectedProfileId),
     [robotCatalog, selectedProfileId],
   );
+  const activeRobotActions = useMemo(
+    () => robotCatalog.find((entry) => entry.profileId === selectedProfileId)?.controllerActions ?? [],
+    [robotCatalog, selectedProfileId],
+  );
 
   useLayoutEffect(() => {
     inputAdapter.setKeyBindings(keyBindings);
+    inputAdapter.setRobotActions(
+      selectedProfileId,
+      activeRobotActions,
+      robotActionKeyBindings[selectedProfileId],
+    );
     inputAdapter.setCameraMode(cameraMode);
     inputAdapter.setSuspended(anyModalOpen || !keepCanvasOpaque);
     inputAdapter.setDriverContext({
@@ -241,13 +262,15 @@ export function useArenaInput({
       allowExtraCameras: lobbyRules.allowExtraCameras,
       allowRobotUpright: lobbyRules.allowRobotUpright,
       hasSpectatorFollowTarget: hasValidSpectatorTarget,
+      autoAimMode,
       canActivatePowerRune,
       robotCapabilities: activeRobotCapabilities,
     });
   }, [
-    inputAdapter, keyBindings, cameraMode, anyModalOpen, keepCanvasOpaque, isArenaScreen, isSpectator,
+    inputAdapter, keyBindings, selectedProfileId, activeRobotActions, robotActionKeyBindings,
+    cameraMode, anyModalOpen, keepCanvasOpaque, isArenaScreen, isSpectator,
     selectedRobotId, countdownLocked, competitionBlocked, robotActiveOnline, isMcuMode, lobbyRules.allowDirectControl, lobbyRules.allowExtraCameras,
-    lobbyRules.allowRobotUpright, hasValidSpectatorTarget, keyboardControlSource,
+    lobbyRules.allowRobotUpright, hasValidSpectatorTarget, autoAimMode, keyboardControlSource,
     canActivatePowerRune, activeRobotCapabilities,
   ]);
 
@@ -264,8 +287,7 @@ export function useArenaInput({
 
   useEffect(() => {
     inputAdapter.setRobotCapabilities(activeRobotCapabilities);
-    inputAdapter.setWantFold(false);
-    inputAdapter.setLegStance('middle');
+    inputAdapter.resetRobotMotionState();
     inputAdapter.clearTransientInputs();
   }, [inputAdapter, selectedProfileId, selectedRobotId, activeRobotCapabilities]);
 

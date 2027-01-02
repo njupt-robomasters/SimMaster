@@ -1,4 +1,4 @@
-import { isLocalFirmwarePath } from '@/contracts/RobotAssetPaths';
+import { isLocalFirmwarePath, isRobotLocalPath } from '@/contracts/RobotAssetPaths';
 import { isArmFirmware } from './robotZip/firmware';
 import { isFiniteNumber, isNonEmptyString, isRecord } from './robotZip/validation';
 import type { FirmwareControlLabel, FirmwareControls, FirmwareRemoteControl, RobotLocalMetadata, RobotManifest } from './types';
@@ -62,6 +62,9 @@ function validateBoards(raw: unknown, context: LocalContext | undefined, issues:
       seenIds.add(boardId.toLowerCase());
     }
     if (!isNonEmptyString(type)) issues.push('Missing board type in ecu.json.');
+    if (!isFiniteNumber(board.clockMHz, 1, 1000) || !Number.isInteger(board.clockMHz)) {
+      issues.push('Invalid board clockMHz in ecu.json.');
+    }
     if (board.mips !== undefined && (!isFiniteNumber(board.mips) || board.mips <= 0)) {
       issues.push('Invalid board mips in ecu.json.');
     }
@@ -89,8 +92,21 @@ function isLauncher(value: unknown, motors: ReadonlySet<string>): value is NonNu
   return new Set(names).size === 3 && names.every(id => isNonEmptyString(id) && motors.has(id));
 }
 
-/** ECU actuator names identify local motors. Only transmission outputs refer to physical body joints. */
-function validateBindings(ecu: Record<string, unknown>, manifest: RobotManifest | undefined, issues: string[]) {
+function validateDriver(binding: unknown, context: LocalContext | undefined, issues: string[]) {
+  const driver = isRecord(binding) && binding.driver;
+  if (!isNonEmptyString(driver) || !/^(local|shared)\/drivers\/[\w-][\w.-]*\.js$/.test(driver) ||
+      !isRobotLocalPath(driver.replace(/^shared\//, 'local/'))) {
+    issues.push('Expected local/drivers/*.js or shared/drivers/*.js in ecu.json.');
+  } else if (driver.startsWith('local/') && context?.files && !context.files.has(driver)) {
+    issues.push(`Missing driver '${driver}' in local package.`);
+  }
+}
+
+/** Match declared inputs to actuators, and ordered outputs to the body. */
+function validateBindings(ecu: Record<string, unknown>, context: LocalContext | undefined, issues: string[]) {
+  const manifest = context?.manifest;
+  if (ecu.superCap != null) validateDriver(ecu.superCap, context, issues);
+  if (isRecord(ecu.referee) && ecu.referee.type === 'can_relay') validateDriver(ecu.referee, context, issues);
   const motors = new Set<string>();
   const inputs = new Map<string, Set<string>>();
   if (ecu.actuators !== undefined && !Array.isArray(ecu.actuators)) issues.push('Invalid ecu.json actuators.');
@@ -100,9 +116,10 @@ function validateBindings(ecu: Record<string, unknown>, manifest: RobotManifest 
       continue;
     }
     motors.add(actuator.name);
+    validateDriver(actuator, context, issues);
     const { transmission, transmissionInput } = actuator;
     if (transmission === undefined && transmissionInput === undefined) continue;
-    if (!isNonEmptyString(transmission) || (transmissionInput !== 'A' && transmissionInput !== 'E')) {
+    if (!isNonEmptyString(transmission) || !isNonEmptyString(transmissionInput)) {
       issues.push('Invalid transmission input in ecu.json.');
       continue;
     }
@@ -118,12 +135,18 @@ function validateBindings(ecu: Record<string, unknown>, manifest: RobotManifest 
       issues.push('Missing ecu.json transmission name.');
       continue;
     }
-    if (inputs.get(drive.name)?.size !== 2) issues.push(`Missing inputs for transmission '${drive.name}'.`);
+    validateDriver(drive, context, issues);
+    const bound = inputs.get(drive.name);
+    if (!bound || !Array.isArray(drive.inputs) || drive.inputs.length !== bound.size ||
+        new Set(drive.inputs).size !== bound.size || !drive.inputs.every(name => bound.has(name))) {
+      issues.push(`Missing inputs for transmission '${drive.name}'.`);
+    }
     inputs.delete(drive.name);
     if (manifest) {
       const transmissions = manifest.transmissions;
       const body = transmissions && Object.hasOwn(transmissions, drive.name) ? transmissions[drive.name] : undefined;
-      if (!body || body.mirror !== drive.mirror || body.joints[0] !== drive.hip || body.joints[1] !== drive.knee) {
+      if (!body || body.mirror !== drive.mirror || !Array.isArray(drive.joints) ||
+          body.joints.length !== drive.joints.length || drive.joints.some((joint, i) => joint !== body.joints[i])) {
         issues.push(`Transmission '${drive.name}' does not match robot.json.`);
       }
     }
@@ -138,7 +161,7 @@ export function readEcuManifest(ecu: unknown, context?: LocalContext): RobotLoca
   const issues: string[] = [];
   if (ecu.schemaVersion !== 2) issues.push('Expected ecu.json schemaVersion 2.');
   const boardCount = validateBoards(ecu.boards, context, issues);
-  const motors = validateBindings(ecu, context?.manifest, issues);
+  const motors = validateBindings(ecu, context, issues);
   const firmwareControls = isFirmwareControls(ecu.firmwareControls) ? ecu.firmwareControls : undefined;
   if (ecu.firmwareControls !== undefined && !firmwareControls) {
     issues.push('Invalid ecu.json firmwareControls. Expected VT13 labels and unique keyboard bindings in zh-CN and en-US.');

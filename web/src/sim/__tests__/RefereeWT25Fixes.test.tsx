@@ -362,8 +362,8 @@ describe('WT-25: 4. Robot Hover Info Card Privacy Gate & Zero Buffs Display', ()
     const hostPopup = hostContainer.querySelector('[data-robot-hover-popup]');
     expect(hostPopup).not.toBeNull();
     expect(hostPopup!.textContent).toMatch(/功率上限|Power limit/);
-    expect(hostPopup!.textContent).toMatch(/冷却速率|Cooling rate/);
-    expect(hostPopup!.textContent).not.toMatch(/热量|Heat/);
+    expect(hostPopup!.textContent).toMatch(/每秒冷却|Cooling rate/);
+    expect(hostPopup!.textContent).toMatch(/热量上限|Heat limit/);
     expect(hostPopup!.textContent).not.toContain('增益');
     act(() => root!.unmount());
     root = null;

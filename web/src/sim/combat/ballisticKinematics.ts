@@ -87,7 +87,6 @@ export interface BallisticsSettings {
   collisionRadius17mmM: number;
   /** Official 42.5 ± 0.5 mm diameter -> `0.02125 m` radius. */
   collisionRadius42mmM: number;
-  minimumDamageSpeedMps: number;
   minimumArmorIntervalSec: number;
   restSpeedMps: number;
   maximumBounces: number;
@@ -117,7 +116,6 @@ export const DEFAULT_BALLISTICS_SETTINGS: BallisticsSettings = {
   aerodynamicCd42mm: PROJECTILE_42MM_CD_DIMPLED,
   collisionRadius17mmM: 0.0084,
   collisionRadius42mmM: PROJECTILE_42MM_RADIUS_M,
-  minimumDamageSpeedMps: 12.0,
   minimumArmorIntervalSec: 0.05,
   restSpeedMps: 0.18,
   maximumBounces: 8,

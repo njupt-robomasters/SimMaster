@@ -27,7 +27,7 @@ import {
 } from './ballisticKinematics';
 import { predictAimFrame, RUNE_AXIS, type PlateWorldFrame } from './combatTargetBuilders';
 import { trySolveBallisticPitch } from './AutoAimPitch';
-import { detectsImpact } from './ArmorDetection';
+import { detectsImpact, isFrontImpact } from './ArmorDetection';
 
 /** Official 4:3 Auto-Aim horizontal FOV default (45°, Hikrobot MV-CS016-10UC + 6 mm lens). */
 export const DEFAULT_AUTO_AIM_FOV_DEG = 45.0;
@@ -258,7 +258,7 @@ export function computeAutoAimCandidates(request: AutoAimRequest): AutoAimSoluti
         predictedHitPosition: solved.predictedHitPosition,
         missDistanceMm: solved.missDistanceM * 1000,
         screenCenterAngleRad: ranked ? angle : screenAngle(subVec3(solved.predictedHitPosition, fovOrigin)),
-        firePermitted: solved.firePermitted,
+        firePermitted: true,
       });
       if (ranked) break;
     }
@@ -292,7 +292,7 @@ function baseContactFrame(
   frame: PlateWorldFrame, plate: CombatTarget['armorPlates'][number], velocity: Vec3Tuple, radius: number,
 ): PlateWorldFrame | null {
   const approach = -dotVec3(velocity, frame.normal);
-  if (approach <= 1e-3) return null;
+  if (!isFrontImpact(approach)) return null;
   const dx = dotVec3(velocity, frame.right) * radius / approach;
   const dy = dotVec3(velocity, frame.up) * radius / approach;
   const covered = plate.coveredHeightM ?? 0;
@@ -322,7 +322,6 @@ function solvePlateIntercept(
   flightTimeSeconds: number;
   predictedHitPosition: Vec3Tuple;
   missDistanceM: number;
-  firePermitted: boolean;
 } | null {
   const ammoType: ProjectileAmmoType = request.ammoType ?? '17mm';
   let muzzle = request.muzzlePosition;
@@ -420,8 +419,7 @@ function solvePlateIntercept(
   }
 
   const normalSpeed = -dotVec3(impactVel, frame.normal);
-  const firePermitted = target.kind === 'base-armor' || detectsImpact(target.kind, ammoType, normalSpeed, settings);
-  if (normalSpeed <= 1e-3 || (target.kind === 'power-rune-blade' && !firePermitted)) return null;
+  if (!detectsImpact(target.kind, ammoType, normalSpeed)) return null;
 
   if (request.hasClearLineOfSight) {
     const launchVelocity = scaleVec3(directionFromYawPitch(yaw, pitch), request.projectileSpeedMps);
@@ -448,7 +446,6 @@ function solvePlateIntercept(
     flightTimeSeconds: flightTime,
     predictedHitPosition: frame.center,
     missDistanceM,
-    firePermitted,
   };
 }
 

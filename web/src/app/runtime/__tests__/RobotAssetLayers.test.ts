@@ -84,7 +84,7 @@ describe('driver-local robot packages', () => {
     state().setControlSource('mcu');
     await engine.prepareAssets();
     expect(commits[1].localRobotIds).toEqual(['wheel_leg']);
-    expect(paths(commits[1])).toContain('robots/wheel_leg/local/firmware/up.elf');
+    expect(paths(commits[1])).toContain('robots/wheel_leg/local/firmware/gimbal.elf');
     expect(paths(commits[1]).some(path => path.startsWith('robots/tunnel_sentry/local/'))).toBe(false);
     expect(selected().local?.firmwareControls?.vt13.fn1?.['zh-CN']).toBe('跳跃');
     expect(selected().local?.boardCount).toBe(2);

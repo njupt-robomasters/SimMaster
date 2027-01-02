@@ -43,16 +43,15 @@ message FireShot {
 message ClientFrame {
   uint32 client_tick = 1;
   bytes packed_robot = 2;
-  // World sight yaw and pitch (rad), then robot.json syncJoints in declared order
-  // (hinge radians, slide metres). Sent every third tick for this seat's vehicle.
-  repeated float joints = 5;
-  reserved 6;
-  reserved 3;
+  reserved 3, 5, 6;
   repeated OrePoseState ores = 4;
+  // Little-endian int16 array: world sight yaw/pitch (rad), then robot.json syncJoints
+  // in declared order (hinge radians, slide metres). Sent on every 30 Hz pose frame.
+  bytes packed_joints = 7;
 }
 
-// Same layout as ClientFrame.joints, keyed by robot ID.
-message JointFrame { uint32 robot_id = 1; repeated float angles = 2; reserved 3; }
+// Same little-endian int16 layout as ClientFrame.packed_joints, keyed by robot ID.
+message JointFrame { uint32 robot_id = 1; reserved 2, 3; bytes packed_angles = 4; }
 
 message WorldFrame {
   uint64 server_time_us = 1;
@@ -211,5 +210,5 @@ message PlayerActionReq {
 message RefereeCommand {
   uint32 action = 1;
   optional uint32 target_id = 2;
-  optional int32 value = 3;
+  optional int64 value = 3;
 }

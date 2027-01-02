@@ -64,6 +64,8 @@ struct RobotRenderState {
     float hp = 200.f;
     float maxHp = 200.f;
     float hpRatio = 1.f;
+    float heatRatio = 0.f;
+    bool isHeatLocked = false;
     float respawnProgress = 0.f;
     RobotLedState ledState = RobotLedState::Normal;
     std::array<float, 3> chassisPos{0.f, 0.20f, 0.f};

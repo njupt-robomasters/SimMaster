@@ -497,7 +497,7 @@ describe('WT-43 Legacy P0 & P1 Regressions Suite', () => {
       expect(vehicleSelect?.disabled).toBe(true);
 
       // Drag supply voltage (18..26), battery resistance (0..100), wheel friction (0.01..3.0),
-      // toggle 超级电容, and drag dispersion sliders -> all hit sendMcuUpdateConfig, ZERO mcuStartHil!
+      // and drag dispersion sliders -> all hit sendMcuUpdateConfig, ZERO mcuStartHil!
       const energyCard = container.querySelector('[data-sim-card="mcu-energy"]')!;
       const voltageSlider = energyCard.querySelector<HTMLInputElement>('input[type="range"][min="18"][max="26"]');
       const resistanceSlider = energyCard.querySelector<HTMLInputElement>('input[type="range"][min="0"][max="100"]');
@@ -515,7 +515,7 @@ describe('WT-43 Legacy P0 & P1 Regressions Suite', () => {
           b.parentElement?.textContent?.includes('超级电容'),
         ) ?? null;
       expect(unlimitedBtn).toBeNull();
-      await click(superCapBtn);
+      expect(superCapBtn).toBeNull();
 
       const spreadCard = container.querySelector('[data-sim-card="mcu-spread"]')!;
       const speedRangeSlider = spreadCard.querySelector<HTMLInputElement>('input[type="range"][min="0"][max="5"]');
@@ -530,7 +530,7 @@ describe('WT-43 Legacy P0 & P1 Regressions Suite', () => {
         supplyVoltage: 23.4,
         batteryResistanceMilliOhm: 55,
         wheelFriction: 1.35,
-        superCapEnabled: false,
+        superCapEnabled: true,
         muzzleSpeedRangeMps: 1.5,
         ballisticDispersionDistM: 14,
       });

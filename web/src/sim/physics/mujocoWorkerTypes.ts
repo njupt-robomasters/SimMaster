@@ -1,12 +1,12 @@
 import type {
-  LegStance,
   QuatTuple,
   RenderPropState,
   SpinDirection,
   Vec3Tuple,
 } from '@/contracts';
-import type { RobotFoldKinematicsJson, RobotManifest } from '../types';
+import type { RobotManifest } from '../types';
 import type { SerializedArenaColliderSnapshot } from './ArenaBallisticsCollider';
+import type { CollisionDebugRequest, CollisionDebugFrame } from './collisionDebug';
 
 export interface WorkerRobotObstacle {
   robotId: number;
@@ -41,6 +41,10 @@ export interface WorkerLoadSceneRequest {
   propsXml?: string;
   robotXml: string;
   robotManifest: RobotManifest;
+  /** Optional robot-local direct controller ES module (`local/controller.js`); falls back to `default_body.js`. */
+  controllerSource?: string;
+  /** Optional shared controller modules (`shared/controllers/*.js`); falls back to built-in modules. */
+  sharedControllers?: Readonly<Record<string, string>>;
   spawnPosition: Vec3Tuple;
   spawnYawRad: number;
   collisionMeshes: Array<{ relativePath: string; bytes: ArrayBuffer }>;
@@ -54,10 +58,10 @@ export interface WorkerStepRequest {
   moveRight: number;
   spinTop: boolean;
   spinDirection?: SpinDirection;
-  jump: boolean;
-  jumpJustPressed?: boolean;
-  legStance?: LegStance;
-  wantFold?: boolean;
+  /** Dynamic script-defined action active/latched map from `RobotActionState`. */
+  robotActions?: Readonly<Record<string, boolean>>;
+  /** Rising-edge action IDs triggered since the previous worker step. */
+  robotActionTriggers?: readonly string[];
   gimbalWorldYawRad: number;
   gimbalPitchRad: number;
   driveCutActive: boolean;
@@ -93,6 +97,7 @@ export interface WorkerDisposeRequest {
 }
 
 export type MujocoWorkerInbound =
+  | CollisionDebugRequest
   | WorkerLoadSceneRequest
   | WorkerStepRequest
   | WorkerResetPoseRequest
@@ -138,7 +143,7 @@ export interface WorkerStateResponse {
   circuitBreakerTrips: number;
 }
 
-export type MujocoWorkerOutbound = WorkerSceneLoadedResponse | WorkerStateResponse;
+export type MujocoWorkerOutbound = WorkerSceneLoadedResponse | WorkerStateResponse | CollisionDebugFrame;
 
 // MuJoCo 3.x mjtObj enum values (matches mujoco_wasm.d.ts)
 export const MJ_OBJ_BODY = 1;
@@ -150,6 +155,8 @@ export const MJ_OBJ_ACTUATOR = 19;
 // Native SimMaster physics constants
 export const MAX_REMOTE_ROBOT_PROXIES = 13;
 export const MUJOCO_SUBSTEP_SEC = 0.0025; // 400 Hz
+export const MUJOCO_MAX_FRAME_DT_SEC = 0.05; // Cap frame catch-up to prevent substep avalanche
+export const MUJOCO_MAX_NORMAL_SUBSTEPS = 20; // 20 * 2.5ms = 50ms max per frame
 export const MAX_DEPENETRATION_SPEED_MPS = 1.8;
 export const MAX_LINEAR_SPEED_MPS = 12.0;
 export const MAX_ANGULAR_SPEED_RAD_S = 30.0;
@@ -164,16 +171,6 @@ export interface JointMapping {
   actuatorId: number;
 }
 
-export interface LegBinding {
-  hipQposAdr: number;
-  hipDofAdr: number;
-  hipActId: number;
-  kneeQposAdr: number;
-  kneeDofAdr: number;
-  kneeActId: number;
-  tendonId: number;
-}
-
 export interface WheelBinding {
   actId: number;
   dofAdr: number;
@@ -181,21 +178,6 @@ export interface WheelBinding {
   x: number;
   y: number;
   rotation: number;
-}
-
-export interface FoldBinding {
-  geometry: RobotFoldKinematicsJson;
-  smallYawQpos: number;
-  foldPitchQpos: number;
-  followerQpos: number;
-  foldDofs: number[];
-  movingBodies: Set<number>;
-}
-
-export interface GimbalFoldState {
-  yawRad: number;
-  pitchRad: number;
-  folded: boolean;
 }
 
 export type PropChannel =
@@ -271,13 +253,17 @@ export interface RobotModelBindings {
   robotQposIndices: number[];
   robotDofIndices: number[];
   jointMappings: JointMapping[];
+  /** All robot MJCF joints indexed by name for generic script primitives. */
+  jointByName: Map<string, JointMapping>;
+  /** Extra non-sync joints declared by the active controller via `ctx.publishJoint(name)`. */
+  extraPublishedJoints: JointMapping[];
+  /** Bodies affected by articulated joints registered via `ctx.registerGuardedJoints(names)`. */
+  guardedMovingBodies: Set<number>;
   allRobotActIds: number[];
-  legs: LegBinding[];
   wheels: WheelBinding[];
   wheelContactBodyIds: Set<number>;
   pyramidalCone: boolean;
   hasRollerContacts: boolean;
-  isBalanceWheelLeg: boolean;
   propJoints: PropJointBinding[];
   gimbalYawQposAdr: number;
   gimbalYawDofAdr: number;
@@ -285,7 +271,6 @@ export interface RobotModelBindings {
   gimbalPitchQposAdr: number;
   gimbalPitchDofAdr: number;
   gimbalPitchActId: number;
-  foldBinding: FoldBinding | null;
 }
 
 export interface ContactGuardState {
@@ -295,6 +280,8 @@ export interface ContactGuardState {
   wheelLoadN: number;
   traction: number;
   jumpLockoutTimer: number;
+  /** Elapsed time (s) since the chassis last had valid wheel ground support; bounds script jump impulses. */
+  timeSinceGrounded: number;
   wallGraceSeconds: number;
   wallNormals: Array<{ x: number; y: number }>;
   separation: { x: number; y: number };
@@ -302,24 +289,20 @@ export interface ContactGuardState {
   safeQposSnapshot: number[];
   hasSafeSnapshot: boolean;
   circuitBreakerTrips: number;
+  /** True when `guard` reflects the live `data.qpos` without needing a redundant `mj_forward`. */
+  hasValidContacts: boolean;
+  /** Root pose recorded after the last step to detect external `data.qpos` mutations. */
+  lastRootQpos: Float64Array;
+  /** Cached `model.opt.timestep` to avoid per-frame Embind `model.opt` allocations. */
+  lastTimestep: number;
 }
 
 export interface DirectControllerState {
-  foldState: GimbalFoldState;
+  isFolded: boolean;
   unfoldBlocked: boolean;
   foldActive: boolean;
-  wantFold: boolean;
-  legLength: number;
-  legDriveRateMps: number;
-  isSpinning: boolean;
-  spinDirection: SpinDirection;
-  followYawRateRadS: number;
-  airborneSec: number;
-  /** Loaded spin time still required to end the touchdown transition. */
-  spinBrakeSec: number;
-  coyoteTimer: number;
-  jumpBufferTimer: number;
-  prevJumpHeld: boolean;
+  legHeightM: number;
+  jumpBuffered: boolean;
 }
 
 export function createEmptyModelBindings(): RobotModelBindings {
@@ -339,13 +322,14 @@ export function createEmptyModelBindings(): RobotModelBindings {
     robotQposIndices: [],
     robotDofIndices: [],
     jointMappings: [],
+    jointByName: new Map<string, JointMapping>(),
+    extraPublishedJoints: [],
+    guardedMovingBodies: new Set<number>(),
     allRobotActIds: [],
-    legs: [],
     wheels: [],
     wheelContactBodyIds: new Set<number>(),
     pyramidalCone: true,
     hasRollerContacts: false,
-    isBalanceWheelLeg: false,
     propJoints: [],
     gimbalYawQposAdr: -1,
     gimbalYawDofAdr: -1,
@@ -353,7 +337,6 @@ export function createEmptyModelBindings(): RobotModelBindings {
     gimbalPitchQposAdr: -1,
     gimbalPitchDofAdr: -1,
     gimbalPitchActId: -1,
-    foldBinding: null,
   };
 }
 
@@ -364,6 +347,7 @@ export function createInitialContactGuardState(): ContactGuardState {
     wheelLoadN: 0,
     traction: 0,
     jumpLockoutTimer: 0,
+    timeSinceGrounded: 1,
     wallGraceSeconds: 0,
     wallNormals: [],
     separation: { x: 0, y: 0 },
@@ -371,24 +355,18 @@ export function createInitialContactGuardState(): ContactGuardState {
     safeQposSnapshot: [],
     hasSafeSnapshot: false,
     circuitBreakerTrips: 0,
+    hasValidContacts: false,
+    lastRootQpos: new Float64Array(7),
+    lastTimestep: -1,
   };
 }
 
 export function createInitialDirectControllerState(): DirectControllerState {
   return {
-    foldState: { yawRad: 0, pitchRad: 0, folded: false },
-    wantFold: false,
+    isFolded: false,
     unfoldBlocked: false,
     foldActive: false,
-    legLength: 0.14,
-    legDriveRateMps: 0,
-    isSpinning: false,
-    spinDirection: 0,
-    followYawRateRadS: 0,
-    airborneSec: 0,
-    spinBrakeSec: 0,
-    coyoteTimer: 0,
-    jumpBufferTimer: 0,
-    prevJumpHeld: false,
+    legHeightM: 0.14,
+    jumpBuffered: false,
   };
 }

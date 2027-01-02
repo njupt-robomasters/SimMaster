@@ -92,7 +92,7 @@ describe('robot model loading', () => {
       rig.syncRobots([{
         profileId: 'missing', robotId: 1, position: { x: 0, y: 0, z: 0 }, orientation: { x: 0, y: 0, z: 0, w: 1 },
         gimbalYawRad: 0, gimbalPitchRad: 0, team: 'red', armorNumber: 1, joints: {},
-        hp: 100, maxHp: 100, hpRatio: 1, respawnProgress: 0, ledState: RobotLedState.Off,
+        hp: 100, maxHp: 100, hpRatio: 1, heatRatio: 0, isHeatLocked: false, respawnProgress: 0, ledState: RobotLedState.Off,
         isLocalPlayer: false, isAlive: true,
       }], i, false, 1, false);
     }

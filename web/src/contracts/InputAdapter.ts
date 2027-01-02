@@ -29,6 +29,10 @@ export interface ExtendedDirectControlInput extends DirectControlInput {
   topDownPanDeltaPx?: { x: number; y: number };
   /** Whether camera look is coming from active pointer drag (non-captured modes) */
   isDragLook?: boolean;
+  /** Active/latched state for dynamic robot controller actions exported by `local/controller.js` */
+  robotActions?: Record<string, boolean>;
+  /** Rising-edge action IDs triggered on this input poll */
+  robotActionTriggers?: string[];
 }
 
 export type TouchControlId =

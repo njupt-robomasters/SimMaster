@@ -46,6 +46,8 @@ function loadRealSceneRequest(
   const physicsPath = manifest.physicsPath as string;
   const robotXml = fs.readFileSync(path.join(robotDir, physicsPath), 'utf8');
   const physicsDir = path.dirname(path.join(robotDir, physicsPath));
+  const controllerPath = path.join(robotDir, 'local', 'controller.js');
+  const controllerSource = fs.existsSync(controllerPath) ? fs.readFileSync(controllerPath, 'utf8') : undefined;
 
   const meshPaths = new Set<string>();
   const regex = /<mesh[^>]+file="([^"]+)"/g;
@@ -71,6 +73,7 @@ function loadRealSceneRequest(
     propsXml,
     robotXml,
     robotManifest: manifest,
+    ...(controllerSource !== undefined ? { controllerSource } : {}),
     spawnPosition: {
       x: spawn.position.x,
       y: spawn.position.y,
@@ -92,10 +95,7 @@ function makeStepReq(
     moveRight: 0,
     spinTop: false,
     spinDirection: 0,
-    jump: false,
-    jumpJustPressed: false,
-    legStance: 'middle',
-    wantFold: false,
+    robotActions: { leg_mid: true },
     gimbalWorldYawRad: yawRad,
     gimbalPitchRad: 0,
     driveCutActive: false,

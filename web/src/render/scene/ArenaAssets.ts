@@ -189,8 +189,8 @@ export class ArenaAssets {
 
     const [armorAtlas, baseDart, outpostDart] = await Promise.all([
       loadArmorAtlas(this.loader, this.maxAnisotropy),
-      tryTex('base_dart_sticker.png'),
-      tryTex('outpost_dart_sticker.png'),
+      tryTex('dart-base.png'),
+      tryTex('dart-outpost.png'),
     ]);
     return { armorAtlas, baseDart, outpostDart };
   }

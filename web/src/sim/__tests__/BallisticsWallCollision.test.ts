@@ -122,6 +122,41 @@ describe('Ballistics Wall Collision — 1:1 Native MuJoCo Parity & Zero Penetrat
     unregisterArenaBallisticsCollider('lab_flat');
   });
 
+  it.each(['red', 'blue'] as const)('blocks horizontal and descending shots above the %s armor without covering any sensor', team => {
+    const { arenaXml, propsXml } = readArenaXmls('rmuc2027_7v7');
+    const collider = buildArenaColliderFromXml('rmuc2027_7v7', arenaXml, propsXml);
+    const engine = new BallisticsEngine();
+    const base = buildBaseTarget(team, 1, true);
+    const post = buildOutpostTarget(team, 0, 0, true);
+    const sign = team === 'red' ? 1 : -1;
+    for (const target of [base, post]) {
+      const center = target.position;
+      const z = target === base ? 1.26 : center.z + 1.40;
+      const starts = [vec3(center.x - sign, center.y, z), vec3(center.x, center.y, z + 1)];
+      const dirs = [vec3(sign, 0, 0), vec3(0, 0, -1)];
+      for (const [i, origin] of starts.entries()) {
+        const hit = collider.raycast(origin, dirs[i], 1.1);
+        expect(hit?.geomName).toMatch(target === base ? /_(crown|upper)_ray$/ : /_top_ray$/);
+        for (const ammo of ['17mm', '42mm'] as const) {
+          const { hits, shot } = fireAndTrace(engine, collider, origin, dirs[i], ammo === '17mm' ? 24 : 16, ammo, 85, [target]);
+          expect(shot.bounceCount).toBeGreaterThan(0);
+          expect(dotVec3(shot.velocity, dirs[i])).toBeLessThan(0);
+          expect(hits).toHaveLength(0);
+        }
+      }
+      for (const plate of target.armorPlates) {
+        const { center: p, normal: n } = predictArmorPlateFrame(target, plate, 0);
+        const origin = vec3(p.x + n.x * .45, p.y + n.y * .45, p.z + n.z * .45);
+        const { hits } = fireAndTrace(engine, collider, origin, vec3(-n.x, -n.y, -n.z), 24, '17mm', 35, [target]);
+        expect(hits, target.kind + ' ' + plate.armorId).toMatchObject([{ targetId: target.targetId, armorId: plate.armorId }]);
+      }
+    }
+    const p = predictArmorPlateFrame(base, base.armorPlates[0], 0).center;
+    const result = fireAndTrace(engine, collider, vec3(p.x - sign, p.y, p.z + .01), vec3(sign, 0, 0), 24, '17mm', 80, [base]);
+    expect(result.hits).toMatchObject([{ targetId: base.targetId, armorId: 0 }]);
+    expect(result.hits[0].impactNormalSpeedMps).toBeLessThan(12);
+  });
+
   it('matches live MuJoCo WASM mj_ray within < 2 mm across rmuc2027_7v7, rmul2027_3v3, rmul2027_1v1, and lab_flat (both WASM-extracted & XML-parsed colliders)', async () => {
     const cases: Array<{
       arenaId: ArenaId;
@@ -569,7 +604,6 @@ describe('Ballistics Wall Collision — 1:1 Native MuJoCo Parity & Zero Penetrat
         moveForward: 0,
         moveRight: 0,
         spinTop: false,
-        jump: false,
         gimbalWorldYawRad: Math.PI,
         gimbalPitchRad: 0,
         driveCutActive: true,

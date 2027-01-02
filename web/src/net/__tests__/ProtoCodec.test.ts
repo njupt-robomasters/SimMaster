@@ -14,6 +14,7 @@ import {
 
   type NetEnvelopePayload,
 } from '../ProtoCodec';
+import { decodePackedJointAngles, encodePackedJointAngles } from '../remotePosePacking';
 
 describe('ProtoCodec (simmaster.NetEnvelope wire codec)', () => {
   it('scopes participant notices and sight updates to the six-digit room code', () => {
@@ -231,8 +232,9 @@ describe('ProtoCodec (simmaster.NetEnvelope wire codec)', () => {
     expect(decoded.matchTick?.rune?.red?.lit).toBe(0b10101);
   });
 
-  it('round-trips WorldFrame with packed robot bytes, joint arrays, and Z-up ores', () => {
+  it('round-trips WorldFrame and ClientFrame with packed robot bytes, packed int16 joints, and Z-up ores', () => {
     const packed = new Uint8Array([1, 2, 3, 4, 22, 99, 255, 0, 128, 64]);
+    const packedAngles = encodePackedJointAngles([0.45, -0.12, 1.5]);
     const wire = encodeEnvelope({
       worldFrame: {
         serverTimeUs: 9876543210,
@@ -243,7 +245,7 @@ describe('ProtoCodec (simmaster.NetEnvelope wire codec)', () => {
         joints: [
           {
             robotId: 3,
-            angles: [0.45, -0.12, 1.5],
+            packedAngles,
           },
         ],
         ores: [
@@ -264,9 +266,17 @@ describe('ProtoCodec (simmaster.NetEnvelope wire codec)', () => {
     expect(decoded.worldFrame?.packedRobots).toBeInstanceOf(Uint8Array);
     expect(Array.from(decoded.worldFrame?.packedRobots ?? [])).toEqual(Array.from(packed));
     expect(decoded.worldFrame?.joints?.[0]).not.toHaveProperty('profileId');
-    expect(decoded.worldFrame?.joints?.[0].angles?.[0]).toBeCloseTo(0.45, 5);
+    expect(decoded.worldFrame?.joints?.[0].packedAngles?.constructor).toBe(Uint8Array);
+    expect(decodePackedJointAngles(decoded.worldFrame?.joints?.[0].packedAngles)[0]).toBeCloseTo(0.45, 4);
     expect(decoded.worldFrame?.ores?.[0].oreId).toBe(2001);
     expect(decoded.worldFrame?.ores?.[0].position?.z).toBeCloseTo(0.25, 5);
+
+    const clientWire = encodeEnvelope({
+      clientFrame: { clientTick: 7, packedRobot: packed, packedJoints: packedAngles },
+    });
+    const decodedClient = decodeEnvelope(clientWire);
+    expect(decodedClient.clientFrame?.packedJoints?.constructor).toBe(Uint8Array);
+    expect(decodePackedJointAngles(decodedClient.clientFrame?.packedJoints)[2]).toBeCloseTo(1.5, 4);
   });
 
   it('round-trips FireShot with Z-up muzzle kinematics and measured speed', () => {

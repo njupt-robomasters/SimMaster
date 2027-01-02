@@ -137,17 +137,11 @@ describe('Cloudflare Pages web/_headers CDN anti-stale cache contract', () => {
     expect(existsSync(LEGACY_FUNCTIONS_HEADERS_PATH)).toBe(false);
   });
 
-  it('forces no-cache + must-revalidate (never immutable) on /, /index.html, the root manifest, and /assets/images/brand/*', () => {
+  it('forces no-cache + must-revalidate (never immutable) on /, /index.html, and the root manifest', () => {
     const mustRevalidatePaths = [
       '/',
       '/index.html',
       '/assets/manifest.json',
-      '/assets/images/brand/emblem.png',
-      '/assets/images/brand/app-icon.png',
-      '/assets/images/brand/wordmark.svg',
-      '/assets/images/brand/wordmark-white.svg',
-      '/assets/images/brand/luoma-logo.svg',
-      '/assets/images/brand/luoma-logo-white.svg',
     ];
 
     for (const pathname of mustRevalidatePaths) {
@@ -188,8 +182,10 @@ describe('Cloudflare Pages web/_headers CDN anti-stale cache contract', () => {
 
     const genericAssetPaths = [
       '/assets/arenas/rmuc2027_7v7/field.glb',
-      '/assets/textures/floor.webp',
+      '/assets/arenas/shared/floor.webp',
       '/assets/robots/wheel_leg/visual.glb',
+      '/assets/robots/wheel_leg/local/controller.js',
+      '/assets/robots/shared/drivers/dji_m3508.js',
       '/assets/audio/hit.wav',
     ];
 
@@ -288,6 +284,10 @@ describe('Cloudflare Pages Realtime TURN credentials', () => {
     const fetch = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('unexpected request'));
     for (const bindings of [{}, { ...env, CF_TURN_KEY_ID: ' ' }, { ...env, CF_TURN_API_TOKEN: '' }]) {
       check(await onRequestPost({ request: request(), env: bindings }), 503);
+      const optional = new Request(request().url + '?optional=1', { method: 'POST' });
+      const result = await onRequestPost({ request: optional, env: bindings });
+      check(result, 204);
+      expect(await result.text()).toBe('');
     }
     expect(fetch).not.toHaveBeenCalled();
   });

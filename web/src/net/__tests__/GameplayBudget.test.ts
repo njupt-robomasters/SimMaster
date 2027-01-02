@@ -85,7 +85,7 @@ describe('4-channel gameplay budget', () => {
     expect(decodeEnvelope(encodeEnvelope({ welcome })).welcome?.matchTick).toMatchObject(matchTick);
   });
 
-  it('emits Ch0 at 30 Hz with joints every third frame, Ch1 at 2/10 Hz, and one fallback pump', async () => {
+  it('emits Ch0 at 30 Hz with packed int16 joints on every frame, Ch1 at 2/10 Hz, and one fallback pump', async () => {
     const session = new WebLocalSession({ enableWasmWorker: false });
     const remoteSync = new RemoteRobotSyncAdapter();
     const poses: boolean[] = [];
@@ -106,7 +106,7 @@ describe('4-channel gameplay budget', () => {
         const clientFrame = remoteSync.encodeLocalClientFrame(input);
         expect(clientFrame).not.toHaveProperty('profileId');
         const wire = decodeEnvelope(encodeEnvelope({ clientFrame })).clientFrame!;
-        poses.push(Boolean(wire.joints?.length));
+        poses.push(Boolean(wire.packedJoints?.byteLength));
         poseTimes.push(Date.now());
         expect(wire).not.toHaveProperty('profileId');
       },
@@ -126,7 +126,7 @@ describe('4-channel gameplay budget', () => {
           vi.advanceTimersByTime(start + Math.round(frame * 1000 / 60) - Date.now());
           session.stepFrame(1 / 60);
         }
-        expect(poses).toEqual(Array.from({ length: 30 }, (_, i) => i % 3 === 0));
+        expect(poses).toEqual(Array.from({ length: 30 }, () => true));
         const gaps = poseTimes.slice(1).map((time, i) => time - poseTimes[i]);
         expect(Math.min(...gaps)).toBeGreaterThanOrEqual(33);
         expect(Math.max(...gaps)).toBeLessThanOrEqual(34);

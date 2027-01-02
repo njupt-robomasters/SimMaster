@@ -9,6 +9,7 @@ import {
   type QualityPreset,
   type RenderBackendId,
   type RenderQualityConfig,
+  type RobotActionKeyBindingsMap,
 } from '@/contracts';
 import { isEnginePort } from '@/net/EngineHttpClient';
 import {
@@ -191,6 +192,23 @@ function sanitizeKeyBindings(raw: unknown): Partial<NativeKeyBindingsConfig> | u
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
+function sanitizeRobotActionKeyBindings(raw: unknown): RobotActionKeyBindingsMap | undefined {
+  if (!isPlainObject(raw)) return undefined;
+  const out: RobotActionKeyBindingsMap = {};
+  for (const [profileId, entry] of Object.entries(raw)) {
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(profileId) || !isPlainObject(entry)) continue;
+    const actions: Record<string, string> = {};
+    for (const [actionId, code] of Object.entries(entry)) {
+      if (!/^[A-Za-z][A-Za-z0-9_-]{0,47}$/.test(actionId)) continue;
+      if (typeof code === 'string' && /^[A-Za-z0-9]{1,32}$/.test(code.trim())) {
+        actions[actionId] = code.trim();
+      }
+    }
+    if (Object.keys(actions).length > 0) out[profileId] = actions;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
 function sanitizePlayerUiPrefs(raw: unknown): PersistedPlayerUiPrefs | undefined {
   if (!isPlainObject(raw)) return undefined;
   const out: PersistedPlayerUiPrefs = {};
@@ -251,8 +269,7 @@ function sanitizeDirectControlParams(raw: unknown): Partial<RobotParameters> | u
   const wheelFriction = clampFinite(raw.wheelFriction, 0.01, 3.0);
   if (wheelFriction !== undefined) out.wheelFriction = wheelFriction;
 
-  const superCap = asBoolean(raw.superCapEnabled);
-  if (superCap !== undefined) out.superCapEnabled = superCap;
+  if (raw.superCapEnabled !== undefined) out.superCapEnabled = true;
 
   const muzzleSpeed = clampFinite(raw.projectileMuzzleSpeedMps, 10, 35);
   if (muzzleSpeed !== undefined) out.projectileMuzzleSpeedMps = muzzleSpeed;
@@ -376,6 +393,9 @@ export function sanitizePreferencesRecord(raw: unknown): UserPreferencesV1 {
 
   const keyBindings = sanitizeKeyBindings(raw.keyBindings);
   if (keyBindings) out.keyBindings = keyBindings;
+
+  const robotActionKeyBindings = sanitizeRobotActionKeyBindings(raw.robotActionKeyBindings);
+  if (robotActionKeyBindings) out.robotActionKeyBindings = robotActionKeyBindings;
 
   const playerPrefs = sanitizePlayerPrefs(raw.playerPrefs);
   if (playerPrefs) out.playerPrefs = playerPrefs;

@@ -1,6 +1,7 @@
 import type { ArenaId, IRenderBackend, RenderFrameState, RenderQualityConfig, VenueId } from '@/contracts';
 import { computeMenuOrbitPose } from '@/sim';
 import { useAppStore } from '@/store';
+import { measureLogicalViewportSize } from '../PhoneViewport';
 import type { SimMasterRuntime } from '../SimMasterRuntime';
 import {
   BOOT_PREWARM_END, COLD_BOOT_DECODE_END, COLD_BOOT_DOWNLOAD_END, getArenaDisplayLabel,
@@ -84,7 +85,7 @@ export async function prepareViewportBackend(
   if (yieldForBudget) await yieldForBudget();
   const init = backend.init(canvas, quality).then(() => {
     signal.throwIfAborted();
-    const { width, height } = canvas.getBoundingClientRect();
+    const { width, height } = measureLogicalViewportSize(canvas) ?? { width: 1, height: 1 };
     backend.resize(Math.max(1, width), Math.max(1, height), globalThis.devicePixelRatio || 1);
     const stats = backend.getStats();
     report('init', 30, `GPU 渲染后端就绪 · ${stats.backendBadge}`, stats.gpuName);

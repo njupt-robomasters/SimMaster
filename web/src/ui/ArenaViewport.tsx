@@ -19,6 +19,7 @@ import {
   toggleArenaVt13, updateDirectParams,
 } from './viewport/arenaCommands';
 import { ArenaMarkers } from './viewport/ArenaMarkers';
+import { CollisionDebugOverlay } from './viewport/CollisionDebugOverlay';
 import { EjectedPlayerFrame } from './viewport/EjectedPlayerFrame';
 import { derivePlayerView, deriveRuneView, pendingDeliveryFor } from './viewport/playerView';
 import { useArenaMinimap, useHudMembers } from './viewport/useArenaHud';
@@ -163,6 +164,7 @@ export function ArenaViewport({ blockingSplash = false, assetProgressVisible = f
           ejected={competitionBlocked && penaltyState?.kind === 'red'}
         />
       )}
+      {isArenaScreen && !competitionBlocked && (!isMultiplayer || lobbyRules.allowDebugMode) && <CollisionDebugOverlay />}
       {isArenaScreen && !handheld && !competitionBlocked && !isSpectator && selectedRobotId > 0 && openOverlays.positionIndicators && (
         <ArenaMarkers
           selectedRobotId={selectedRobotId}
@@ -219,7 +221,7 @@ export function ArenaViewport({ blockingSplash = false, assetProgressVisible = f
             isLocalController={isLocalController}
             onPlayerAction={handlePlayerAction}
             onOpenPlayerSettings={panels.openPlayerSettings}
-            onRefereeAction={canManageRoom ? (action, target, value) => handleRefereeAction(action, target, value) : undefined}
+            onRefereeAction={canManageRoom || (!isSpectator && snapshot.stage === MatchStage.NotStarted) ? handleRefereeAction : undefined}
             onScoreEdit={canManageRoom ? handleScoreEdit : undefined}
             onMemberAction={canManageRoom ? handleMemberAction : undefined}
             onSelectPracticeRune={handleSelectPracticeRune}
@@ -249,8 +251,8 @@ export function ArenaViewport({ blockingSplash = false, assetProgressVisible = f
           {phone && isDrawer(phone.page) && (
             <Suspense fallback={null}>
               <HandheldDrawer panel={phone.page} onClose={phone.close} competitionBlocked={competitionBlocked}
-                onOpenPlayerSettings={panels.openPlayerSettings} onDirectParamsChange={updateDirectParams}
-                onToggleAimbotPreview={handleToggleAimbotPreview} />
+                onOpenPlayerSettings={panels.openPlayerSettings} onRobotAction={handlePlayerAction}
+                onDirectParamsChange={updateDirectParams} onToggleAimbotPreview={handleToggleAimbotPreview} />
             </Suspense>
           )}
 

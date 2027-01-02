@@ -1,5 +1,10 @@
 import React from 'react';
-import type { CameraMode } from '@/contracts';
+import {
+  resolveRobotActionKeyCode,
+  resolveRobotActionLabel,
+  type CameraMode,
+  type RobotControllerActionSpec,
+} from '@/contracts';
 import { isCameraModeAllowed } from '@/contracts/CameraPermissions';
 import { togglePlatformFullscreen } from '@/app/PlatformShellAdapter';
 import { useI18n } from '@/i18n';
@@ -41,9 +46,13 @@ export interface ControlHintStripProps {
   isSpectator?: boolean;
   /** True only when a spectator has clicked/attached to an ONLINE robot (unlocks 1 FPV / 2 TPV) */
   hasSpectatorTarget?: boolean;
-  /** Data-driven active robot input capabilities (never hardcoded by vehicle ID) */
+  /** Optional profile ID override (defaults to `useAppStore.selectedProfileId`) */
+  profileId?: string;
+  /** @deprecated Kept for callers migrating off legacy capability booleans; dynamic `controllerActions` is authoritative. */
   canJump?: boolean;
+  /** @deprecated Kept for callers migrating off legacy capability booleans; dynamic `controllerActions` is authoritative. */
   hasFold?: boolean;
+  /** @deprecated Kept for callers migrating off legacy capability booleans; dynamic `controllerActions` is authoritative. */
   hasLegs?: boolean;
   /** Show clickable 1..5 camera pills on the right side (auto-true in 'arena') */
   showCameraPills?: boolean;
@@ -71,9 +80,29 @@ export function useActiveFirmwareControls(enabled: boolean) {
 function formatKeyCapLabel(code: string | undefined, fallback: string): string {
   if (!code) return fallback;
   if (code === 'Escape') return 'ESC';
+  if (code === 'ShiftLeft' || code === 'ShiftRight') return 'Shift';
+  if (code === 'ControlLeft' || code === 'ControlRight') return 'Ctrl';
+  if (code === 'AltLeft' || code === 'AltRight') return 'Alt';
   if (code.startsWith('Key') && code.length === 4) return code.slice(3);
   if (code.startsWith('Digit') && code.length === 6) return code.slice(5);
   return code;
+}
+
+function buildDynamicActionHints(
+  actions: readonly RobotControllerActionSpec[],
+  overrides: Readonly<Record<string, string>> | undefined,
+  language: string,
+): ControlHintItem[] {
+  const hints: ControlHintItem[] = [];
+  for (const action of actions) {
+    const code = resolveRobotActionKeyCode(action, overrides);
+    hints.push({
+      keyCap: formatKeyCapLabel(code, code),
+      label: resolveRobotActionLabel(action.label, language),
+      dataAttr: `action-${action.id}`,
+    });
+  }
+  return hints;
 }
 
 function dispatchSyntheticKeyTap(code: string, key: string): void {
@@ -159,9 +188,7 @@ export const ControlHintStrip = React.memo(function ControlHintStrip({
   cameraMode,
   isSpectator = false,
   hasSpectatorTarget = false,
-  canJump = false,
-  hasFold = false,
-  hasLegs = false,
+  profileId,
   showCameraPills,
   allowExtraCameras = true,
   allowBigMap = true,
@@ -178,6 +205,11 @@ export const ControlHintStrip = React.memo(function ControlHintStrip({
   const handheld = useMobileArena();
   const isMcuMode = !handheld && requestedMcuMode;
   const firmware = useActiveFirmwareControls(context === 'arena' && isMcuMode && !isSpectator);
+  const activeRobot = useAppStore((s) => {
+    const targetId = profileId ?? s.selectedProfileId;
+    return s.robotCatalog.find((entry) => entry.profileId === targetId);
+  });
+  const robotActionKeyBindings = useAppStore((s) => s.robotActionKeyBindings);
   const toggleOverlay = useAppStore((s) => s.toggleOverlay);
   const setScreen = useAppStore((s) => s.setScreen);
   const keyBindings = useAppStore((s) => s.keyBindings);
@@ -262,19 +294,12 @@ export const ControlHintStrip = React.memo(function ControlHintStrip({
       const hints: ControlHintItem[] = [
         { keyCap: 'WASD', label: isEn ? 'Move' : '移动' },
         { keyCap: 'Shift/Ctrl', label: isEn ? 'Spin Top' : '小陀螺' },
+        ...buildDynamicActionHints(
+          activeRobot?.controllerActions ?? [],
+          activeRobot ? robotActionKeyBindings[activeRobot.profileId] : undefined,
+          language,
+        ),
       ];
-      if (canJump && hasFold) {
-        hints.push({ keyCap: 'E', label: isEn ? 'Jump/Fold' : '跳跃/折叠' });
-        hints.push({ keyCap: 'Q', label: isEn ? 'Unfold' : '展开' });
-      } else if (canJump) {
-        hints.push({ keyCap: 'E', label: isEn ? 'Jump' : '跳跃' });
-      } else if (hasFold) {
-        hints.push({ keyCap: 'E', label: isEn ? 'Fold' : '折叠' });
-        hints.push({ keyCap: 'Q', label: isEn ? 'Unfold' : '展开' });
-      }
-      if (hasLegs) {
-        hints.push({ keyCap: 'Z/X/C', label: isEn ? 'Leg Height' : '腿高' });
-      }
       hints.push(
         { keyCap: isEn ? 'LMB' : '左键', label: isEn ? 'Fire' : '射击', startGroup: true },
         { keyCap: isEn ? 'RMB' : '右键', label: isEn ? 'Auto-Aim' : '自瞄' },
@@ -330,9 +355,8 @@ export const ControlHintStrip = React.memo(function ControlHintStrip({
     isEn,
     isSpectator,
     cameraMode,
-    canJump,
-    hasFold,
-    hasLegs,
+    activeRobot,
+    robotActionKeyBindings,
     supplyKeyCap,
     exchangeKeyCap,
     playerSettingsKeyCap,

@@ -183,6 +183,9 @@ export interface RenderRobotState {
   hp: number;
   maxHp: number;
   hpRatio: number;
+  /** Speed monitor output. Both values are cleared when the module is unpowered. */
+  heatRatio: number;
+  isHeatLocked: boolean;
   respawnProgress: number; // 0..1
   ledState: RobotLedState;
   isLocalPlayer: boolean;

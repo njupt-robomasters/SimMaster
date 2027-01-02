@@ -202,7 +202,7 @@ describe('P0 i18n English Translation Parity across Owned Arena Components', () 
     const chromeEn = renderEn(
       React.createElement(GlobalTopChromeView, { showRobotPill: true, inline: true }),
     );
-    expect(chromeEn).toContain('Robot &amp; Control');
+    expect(chromeEn).toContain('Robot');
     expect(chromeEn).toContain('Graphics');
     expect(chromeEn).toContain('Audio');
     expect(chromeEn).not.toContain('战车与操控');

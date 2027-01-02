@@ -196,7 +196,7 @@ function TabletLayoutEditor({
           </div>
         </div>
 
-        {ALL_MOBILE_CONTROL_IDS.map((id) => {
+        {ALL_MOBILE_CONTROL_IDS.filter((id) => id !== 'btn-cap').map((id) => {
           const widget = widgets[id];
           const spec = MOBILE_WIDGET_SPECS[id];
           const isSelected = id === selectedId;

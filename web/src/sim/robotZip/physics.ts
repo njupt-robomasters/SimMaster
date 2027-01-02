@@ -209,6 +209,7 @@ export function readRobotPhysics(
     ...(manifest.mounts.lidars ?? []).map((s) => s.mountLink),
   ];
   if (manifest.mounts.rearLed) mountLinks.push(manifest.mounts.rearLed.mountLink);
+  if (manifest.mounts.speedMonitor) mountLinks.push(manifest.mounts.speedMonitor.mountLink);
   for (const link of mountLinks) {
     if (!xmlInfo.bodies.has(link)) {
       errors.push({

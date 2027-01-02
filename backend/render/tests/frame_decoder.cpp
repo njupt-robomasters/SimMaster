@@ -39,7 +39,7 @@ struct Packet {
     }
     void robot() {
         add<uint16_t>(107);
-        add<uint8_t>(13); // Blue, alive, viewed by a spectator, not locally controlled.
+        add<uint8_t>(13 | 16); // Blue, alive, viewed by a spectator, heat locked.
         add<uint8_t>(7);
         add<uint8_t>(2);
         text("wheel_leg");
@@ -47,6 +47,7 @@ struct Packet {
         vector(0, 0, .70710678f);
         add(.70710678f);
         add(150.f); add(200.f); add(.75f); add(0.f);
+        add(.375f);
         add(.12f); add(.25f);
         add<uint8_t>(3);
         text("gimbal_pitch_joint"); add(.43f);
@@ -91,6 +92,18 @@ int main(int argc, char **argv) try {
     closeTo(plate.normal[2], -.8f, "Armor normal facing inward");
     closeTo(plate.right[0], -1.f, "Mirrored armor digits");
     closeTo(plate.up[1], .8f, "Inverted armor digits");
+    const auto legacy = render::armor::rearLedMount(render::json::parse(R"({
+        "mountLink":"rear", "localPosMm":[-200,0,70], "tilt":1, "inverted":true, "clearanceM":0.002
+    })"));
+    const auto rear = render::armor::rearLedMount(render::json::parse(R"({
+        "mountLink":"rear", "localPose":{"xyz":[-0.2,0,0.07], "rpyDeg":[180,-45,180]}, "clearanceM":0.002
+    })"));
+    for (int i = 0; i < 3; ++i) {
+        closeTo(legacy.center[i], rear.center[i], "Rear LED origin drift");
+        closeTo(legacy.normal[i], rear.normal[i], "Rear LED normal drift");
+        closeTo(legacy.right[i], rear.right[i], "Rear LED lateral drift");
+        closeTo(legacy.up[i], rear.up[i], "Rear LED inversion drift");
+    }
     RobotRenderState led;
     const int units[] = {1, 3, 4, 7};
     for (int i = 0; i < 4; ++i) {
@@ -111,8 +124,8 @@ int main(int argc, char **argv) try {
     led.hp = 1;
     led.lightsOn = false;
     check(render::armor::robotTile(led) == 0, "Dead SRF2 robot emitted light");
-    check(render::assetUri(root,arena,"../../textures/led-emission.png") ==
-          root / "textures" / "led-emission.png", "Shared texture lookup");
+    check(render::assetUri(root,arena,"../shared/led-emission.png") ==
+          root / "arenas" / "shared" / "led-emission.png", "Shared texture lookup");
     for (const char *uri : {"../../../outside", "/absolute", "file:asset", "https://invalid/texture", "\\network\\path"}) {
         try { (void)render::assetUri(root,arena,uri); }
         catch (const std::runtime_error &) { continue; }
@@ -200,6 +213,7 @@ int main(int argc, char **argv) try {
     const auto &r = frame.robots.at(0);
     check(r.team == 1 && r.id == "b107" && r.unitNumber == 7 && r.lightsOn && r.hidePitchInFpv &&
           r.ledState == RobotLedState::Invulnerable, "Wrong robot lights or FPV mask");
+    check(r.isHeatLocked && r.heatRatio == .375f, "Wrong heat lock or cooling ratio");
     check(r.chassisPos == std::array<float,3>{1,3,-2}, "Wrong Z-up position");
     closeTo(r.chassisYaw, 1.57079633f, "Wrong quaternion conversion");
     check(r.jointPositions.at(0) == -.25f && r.jointPositions.at(4) == .11f &&

@@ -109,7 +109,7 @@ export async function captureOverlays(cdp, recordCapture) {
   await capture('07-esc-pause', '[data-arena-esc-modal]', 'Escape', () => cdp.pressKey('Escape'), true);
   await capture('09-player-settings', '[data-player-settings-panel]', 'KeyP', () => cdp.pressKey('KeyP'));
   await capture('11-popover-robot', '[data-quick-sim-popover]', 'topChrome.robot',
-    () => pointAt(cdp, '[data-top-chrome-capsule] button', { labels: ['战车与操控', 'Robot & Control'] }));
+    () => pointAt(cdp, '[data-top-chrome-capsule] button', { labels: ['战车', 'Robot'] }));
   await capture('12-popover-graphics', graphicsPanel, 'topChrome.graphics', () => pointAt(cdp, graphicsButton));
   await capture('13-console-props', '[data-hud-console] [data-prop-locate-btn]', 'console.props',
     () => consoleButton(cdp, '场地道具'));

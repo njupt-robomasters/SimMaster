@@ -47,7 +47,17 @@ const COL_REAR_YELLOW = new THREE.Color(1.0, 0.69, 0.001);
 export const COL_REAR_GREEN = UNIFIED_GREEN_LED.clone();
 const COL_WHITE = new THREE.Color(1.0, 1.0, 1.0);
 const COL_OFF = new THREE.Color(0.0, 0.0, 0.0);
+const COL_HEAT_LOCK = new THREE.Color(0xb040ff);
 const COL_DIFFUSER_UNLIT = new THREE.Color(0.014, 0.016, 0.021);
+
+export interface SpeedMonitorMount {
+  mountLink: string;
+  widthM?: number;
+  localPose: { xyz: [number, number, number]; rpyDeg?: [number, number, number] };
+}
+
+const HEAT_LENGTH_M = 0.056;
+const HEAT_WIDTH_M = 0.046;
 
 const HEALTH_STRIP_WIDTH = 128;
 const HEALTH_STRIP_HEIGHT = 4;
@@ -149,8 +159,47 @@ export class RobotLights {
   private readonly healthBarMats: THREE.MeshStandardMaterial[] = [];
   private readonly auxLedMats: THREE.MeshStandardMaterial[] = [];
   private strip: RobotHealthStrip | null = null;
+  private monitor?: { lamps: THREE.Mesh[]; geometry: THREE.PlaneGeometry; material: THREE.MeshStandardMaterial };
+
+  mountHeatStrip(
+    mounts: { speedMonitor?: SpeedMonitorMount; muzzle?: SpeedMonitorMount } | undefined,
+    nodes: ReadonlyMap<string, THREE.Object3D>, robotId: number,
+  ): void {
+    const mount = mounts?.speedMonitor ?? mounts?.muzzle;
+    if (!mount) return;
+    const parent = nodes.get(mount.mountLink);
+    if (!parent) return;
+    const [x, y, z] = mount.localPose.xyz;
+    const bore = mounts?.muzzle?.localPose.xyz ?? mount.localPose.xyz;
+    const pose = new THREE.Group();
+    pose.name = 'speed-monitor';
+    pose.position.set(x, z, -y);
+    const angles = mount.localPose.rpyDeg;
+    if (angles) {
+      const [roll, pitch, yaw] = angles.map(THREE.MathUtils.degToRad);
+      pose.rotation.set(roll, yaw, -pitch, 'YZX');
+    } else {
+      pose.rotation.y = Math.atan2(bore[1], bore[0]);
+    }
+    // A dedicated mount locates the module center. A bare muzzle is the forward end.
+    if (!mounts?.speedMonitor) pose.translateX(-HEAT_LENGTH_M / 2);
+    const geometry = new THREE.PlaneGeometry(HEAT_LENGTH_M, .007);
+    const material = new THREE.MeshStandardMaterial({ color: COL_DIFFUSER_UNLIT, roughness: .3 });
+    tagRobotDynamicCacheKey(material, 'speed-monitor:' + robotId);
+    const lamps = [-1, 1].map(side => {
+      const lamp = new THREE.Mesh(geometry, material);
+      lamp.position.z = side * (mount.widthM ?? HEAT_WIDTH_M) / 2;
+      lamp.rotation.y = side < 0 ? Math.PI : 0;
+      pose.add(lamp);
+      return lamp;
+    });
+    parent.add(pose);
+    this.monitor = { lamps, geometry, material };
+  }
 
   resetBindings(): void {
+    this.monitor?.geometry.dispose();
+    this.monitor = undefined;
     this.healthBarMats.length = 0;
     this.auxLedMats.length = 0;
     if (this.strip) this.strip.lastKey = '';
@@ -204,6 +253,18 @@ export class RobotLights {
       state !== RobotLedState.Respawning;
 
     if (armor) updateRobotArmor(armor, robot.armorNumber, robot.team, armorOn);
+    if (this.monitor) {
+      const locked = robot.isHeatLocked || robot.heatRatio >= 1;
+      const fraction = locked ? 1 : THREE.MathUtils.clamp(robot.heatRatio, 0, 1);
+      const { lamps, material } = this.monitor;
+      material.emissive.copy(locked ? COL_HEAT_LOCK : teamCol);
+      material.emissiveIntensity = armorOn ? baseBar : 0;
+      for (const lamp of lamps) {
+        lamp.visible = armorOn && fraction > 0;
+        lamp.scale.x = fraction;
+        lamp.position.x = (fraction - 1) * HEAT_LENGTH_M / 2;
+      }
+    }
 
     // The armor and LI01 strip have independent offline and respawn rules.
     const teamRailOn = robot.isAlive && state !== RobotLedState.Off;
