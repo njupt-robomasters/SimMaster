@@ -188,13 +188,21 @@ function createDesktopWindow({ electron, cli, roots, desktopConfig }) {
     win.webContents.setFrameRate(Number.isInteger(hz) && hz > 0 && hz <= 240 ? hz : getTargetRefreshRate(screen));
   }
 
-  // Route target="_blank" external https:// links (e.g. open-source attribution URLs) to the system browser
+  // Route target="_blank" external https:// links (e.g. open-source attribution URLs) to the system browser.
   // Keep privileged preload and the embedded engine credential on the initial document.
   win.webContents.on('will-navigate', (event) => event.preventDefault());
   win.webContents.on('will-redirect', (event) => event.preventDefault());
+  win.webContents.on('will-frame-navigate', (event) => event.preventDefault());
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (typeof url === 'string' && /^https?:\/\//i.test(url.trim())) {
-      void shell.openExternal(url.trim()).catch(() => {});
+    if (typeof url === 'string') {
+      try {
+        const parsed = new URL(url.trim());
+        if (parsed.protocol === 'https:') {
+          void shell.openExternal(parsed.href).catch(() => {});
+        }
+      } catch {
+        // Ignore malformed external URLs
+      }
     }
     return { action: 'deny' };
   });
@@ -207,26 +215,18 @@ function createDesktopWindow({ electron, cli, roots, desktopConfig }) {
     if (input.key === 'F11') {
       event.preventDefault();
       win.setFullScreen(!win.isFullScreen());
-      win.webContents.send('simmaster:key-intercept', { key: 'F11', fullscreen: win.isFullScreen() });
       return;
     }
 
     // Ctrl+W / Cmd+W prevented to avoid accidental tab/window close during matches
     if ((input.control || input.meta) && String(input.key).toLowerCase() === 'w') {
       event.preventDefault();
-      win.webContents.send('simmaster:key-intercept', { key: 'Ctrl+W', blocked: true });
       return;
     }
 
     // Prevent accidental reload in packaged mode
     if (app.isPackaged && (input.key === 'F5' || ((input.control || input.meta) && String(input.key).toLowerCase() === 'r'))) {
       event.preventDefault();
-      return;
-    }
-
-    // Escape forwarded cleanly to game settings / cursor release
-    if (input.key === 'Escape') {
-      win.webContents.send('simmaster:key-intercept', { key: 'Escape' });
     }
   });
 

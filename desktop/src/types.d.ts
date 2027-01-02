@@ -1,92 +1,17 @@
-export interface DesktopShmFramePayload {
-  seq: string;
-  width: number;
-  height: number;
-  stride: number;
-  format: 'rgba8' | 'bgra8';
-  timestampNs: string;
-  pixels: Uint8Array;
-}
-
-export interface DesktopDeepLinkPayload {
-  url: string;
-  raw: string;
-  action: string;
-  code: string | null;
-  arena: string | null;
-  host: string | null;
-  params: Record<string, string>;
-}
-
-export interface DesktopProtocolStatus {
-  scheme: string;
-  registered: boolean;
-  platform: string;
-  supported: boolean;
-  error: string | null;
-}
-
-export interface DesktopEngineEndpoint {
-  token?: string;
-  host: string;
-  port: number;
-  wsUrl: string;
-  healthUrl: string;
-  pid: number | null;
-  running: boolean;
-  ready: boolean;
-  executable: string | null;
-}
-
-export interface DesktopClearCacheResult {
-  ok: boolean;
-  clearedBytes: number;
-  deletedFiles: number;
-  shaderCacheCleared: boolean;
-  shaderCachePath: string | null;
-  physicsCacheCleared?: boolean;
-  browserCacheCleared?: boolean;
-  renderStopped?: boolean;
-  lockedFilesCount: number;
-  restartRequired?: boolean;
-  error?: string | null;
-}
-
-export interface SimMasterDesktopBridge {
-  readonly isElectron: true;
-  readonly platform: string;
-  readonly systemUsername: string;
-  getSystemUsername(): Promise<string>;
-  readonly webGpuRecovery: 'gpu-crash' | 'renderer-crash' | 'interrupted' | null;
-  webGpuAttempt(event: 'begin' | 'ready' | 'dispose' | 'retry', id: number): boolean;
-  readonly hasDirectRenderShm: true;
-  openDirectRenderShm(
-    name: string, width: number, height: number, slotBytes: number,
-  ): { ok: boolean; error?: string | null };
-  closeDirectRenderShm(name: string): void;
-  pollRenderFrame(
-    name: string,
-    options: {
-      switchEpoch: number; minCameraSeq: number; maxCameraSeq: number;
-      replayIfNoNew?: boolean; textureWidth?: number; textureHeight?: number;
-    },
-    canvas?: HTMLCanvasElement,
-  ): DesktopShmFramePayload | (Pick<DesktopShmFramePayload, 'width' | 'height' | 'format' | 'timestampNs'> & { textureUploaded: true }) | null;
-  toggleFullscreen(): Promise<{ fullscreen: boolean }>;
-  registerProtocolStatus(): Promise<DesktopProtocolStatus>;
-  onDeepLink(cb: (payload: DesktopDeepLinkPayload) => void): () => void;
-  onKeyIntercept(cb: (payload: { key: string; fullscreen?: boolean; blocked?: boolean }) => void): () => void;
-  setRoomActive(active: boolean): void;
-  onRoomExitRequest(cb: (request: { id: number; reason: 'close' | 'quit' | 'restart' | 'update' }) => void): () => void;
-  replyRoomExit(id: number, stage: 'cancel' | 'leaving' | 'left' | 'failed'): void;
-  getEngineEndpoint(): Promise<DesktopEngineEndpoint>;
-  clearCache(): Promise<DesktopClearCacheResult>;
-  onEngineEndpoint(cb: (endpoint: DesktopEngineEndpoint) => void): () => void;
-  notifyRendererReady(): void;
-}
-
-declare global {
-  interface Window {
-    simmasterDesktop?: SimMasterDesktopBridge;
-  }
-}
+export type {
+  DesktopBridgeUpdateState,
+  DesktopClearCacheResult,
+  DesktopDeepLinkPayload,
+  DesktopEngineEndpoint,
+  DesktopManualDownloadResult,
+  DesktopProtocolStatus,
+  DesktopRoomExitBridge,
+  DesktopRoomExitRequest,
+  DesktopUpdateInstallResult,
+  DesktopUpdateStage,
+  DesktopUpdateStatus,
+  RenderShmFrame,
+  RenderShmPollOptions,
+  SimMasterDesktopBridge,
+  WebGpuRecoveryReason,
+} from '../../web/src/contracts/DesktopBridge';

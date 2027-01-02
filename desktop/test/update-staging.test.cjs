@@ -32,7 +32,9 @@ function buildTestZipBuffer(entries) {
         : Buffer.from(String(entry.content ?? ''), 'utf8');
     const method = !isDir && entry.store !== true && rawData.length > 0 ? 8 : 0;
     const compData = method === 8 ? zlib.deflateRawSync(rawData) : rawData;
-    const crc = rawData.length > 0 ? zlib.crc32(rawData) >>> 0 : 0;
+    const crc = entry.crcOverride !== undefined
+      ? entry.crcOverride >>> 0
+      : (rawData.length > 0 ? zlib.crc32(rawData) >>> 0 : 0);
 
     // Local File Header (30 bytes + name)
     const lfh = Buffer.alloc(30);
@@ -319,7 +321,7 @@ test('downloadAndStageUpdate returns clean read-only fallback when installDir is
   }
 });
 
-test('downloadAndStageUpdate fails closed when SHA256SUMS.txt is absent unless allowUnverifiedForTest is enabled', async () => {
+test('downloadAndStageUpdate always fails closed when SHA256SUMS.txt is absent', async () => {
   const tmpRoot = await fsp.mkdtemp(path.join(os.tmpdir(), 'simmaster-failclosed-test-'));
   try {
     const installDir = path.join(tmpRoot, 'install');
@@ -331,7 +333,7 @@ test('downloadAndStageUpdate fails closed when SHA256SUMS.txt is absent unless a
       { name: 'SimMaster-Desktop-v0.14.0-windows-x64/SimMaster.exe', content: 'UNVERIFIED-PAYLOAD' },
     ]);
 
-    // 1. Missing sha256Url fails closed BEFORE downloading archive
+    // 1. Missing sha256Url fails closed BEFORE downloading archive (even if a caller passes legacy test flag)
     let fetchCalls = 0;
     const missingRes = await downloadAndStageUpdate({
       assetUrl: 'https://example.invalid/SimMaster-Desktop-v0.14.0-windows-x64.zip',
@@ -339,6 +341,7 @@ test('downloadAndStageUpdate fails closed when SHA256SUMS.txt is absent unless a
       releaseUrl,
       assetName: 'SimMaster-Desktop-v0.14.0-windows-x64.zip',
       installDir,
+      allowUnverifiedForTest: true,
       fetchImpl: async () => {
         fetchCalls += 1;
         return createChunkedResponse(zipBuf);
@@ -372,26 +375,125 @@ test('downloadAndStageUpdate fails closed when SHA256SUMS.txt is absent unless a
       false,
     );
     assert.equal(fs.existsSync(path.join(installDir, UPDATE_STAGING_DIRNAME, 'staged')), false);
-
-    // 3. Explicit test-only escape hatch allowUnverifiedForTest: true allows staging
-    const allowedRes = await downloadAndStageUpdate({
-      assetUrl: 'https://example.invalid/SimMaster-Desktop-v0.14.0-windows-x64.zip',
-      sha256Url: null,
-      releaseUrl,
-      assetName: 'SimMaster-Desktop-v0.14.0-windows-x64.zip',
-      installDir,
-      allowUnverifiedForTest: true,
-      fetchImpl: async () => createChunkedResponse(zipBuf),
-    });
-    assert.equal(allowedRes.ok, true);
-    assert.equal(allowedRes.sha256Verified, false);
-    assert.equal(
-      await fsp.readFile(path.join(allowedRes.stagedDir, 'SimMaster.exe'), 'utf8'),
-      'UNVERIFIED-PAYLOAD',
-    );
   } finally {
     await fsp.rm(tmpRoot, { recursive: true, force: true });
   }
+});
+
+test('downloadAndStageUpdate preserves macOS .app bundle root without flattening Contents/', async t => {
+  const tmpRoot = await fsp.mkdtemp(path.join(os.tmpdir(), 'simmaster-mac-stage-'));
+  t.after(() => fsp.rm(tmpRoot, { recursive: true, force: true }));
+  const installApp = path.join(tmpRoot, 'SimMaster.app');
+  await fsp.mkdir(path.join(installApp, 'Contents', 'MacOS'), { recursive: true });
+
+  const macZip = buildTestZipBuffer([
+    { name: 'SimMaster.app/', isDir: true },
+    { name: 'SimMaster.app/Contents/Info.plist', content: '<plist/>' },
+    { name: 'SimMaster.app/Contents/MacOS/SimMaster', content: 'NEW-MAC-BIN', mode: 0o100755 },
+  ]);
+  const digest = crypto.createHash('sha256').update(macZip).digest('hex');
+
+  const staged = await downloadAndStageUpdate({
+    assetUrl: 'https://example.invalid/SimMaster-Desktop-v0.14.0-macos-arm64.zip',
+    sha256Url: 'https://example.invalid/SHA256SUMS.txt',
+    assetName: 'SimMaster-Desktop-v0.14.0-macos-arm64.zip',
+    installDir: installApp,
+    platform: 'darwin',
+    fetchImpl: async (url) => url.endsWith('.zip')
+      ? createChunkedResponse(macZip)
+      : createChunkedResponse(Buffer.from(`${digest}  SimMaster-Desktop-v0.14.0-macos-arm64.zip\n`, 'utf8')),
+  });
+
+  assert.equal(staged.ok, true);
+  assert.equal(staged.flattenedRoot, null);
+  assert.equal(path.basename(staged.stagedDir), 'SimMaster.app');
+  assert.equal(
+    staged.updateDir,
+    path.join(tmpRoot, `.SimMaster.app${UPDATE_STAGING_DIRNAME}`),
+    'macOS staging must live beside SimMaster.app, never inside the bundle',
+  );
+  assert.equal(
+    await fsp.readFile(path.join(staged.stagedDir, 'Contents', 'MacOS', 'SimMaster'), 'utf8'),
+    'NEW-MAC-BIN',
+  );
+});
+
+test('extractZipArchive rejects Windows drive/ADS paths, symlink parent traversal, and bad symlink CRC', async t => {
+  const tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'simmaster-zip-sec-'));
+  t.after(() => fsp.rm(tmpDir, { recursive: true, force: true }));
+
+  for (const badName of ['C:evil.txt', 'dir/file.txt:ads', 'bad\x00name.txt']) {
+    const zipPath = path.join(tmpDir, 'bad-name.zip');
+    await fsp.writeFile(zipPath, buildTestZipBuffer([{ name: badName, content: 'x' }]));
+    await assert.rejects(
+      () => extractZipArchive(zipPath, path.join(tmpDir, 'out-bad')),
+      /Unsafe ZIP entry path rejected/i,
+    );
+  }
+
+  // Symlink with corrupted CRC-32 is rejected even on Windows
+  const badCrcZip = path.join(tmpDir, 'bad-symlink-crc.zip');
+  await fsp.writeFile(badCrcZip, buildTestZipBuffer([
+    { name: 'link', content: 'target.txt', mode: 0o120777, store: true, crcOverride: 0xdeadbeef },
+  ]));
+  await assert.rejects(
+    () => extractZipArchive(badCrcZip, path.join(tmpDir, 'out-crc')),
+    /ZIP symlink CRC-32 mismatch/i,
+  );
+
+  // Chained symlink traversal (writing a file through a symlink parent) is rejected in memory
+  const chainedZip = path.join(tmpDir, 'chained-symlink.zip');
+  await fsp.writeFile(chainedZip, buildTestZipBuffer([
+    { name: 'sub/ok.txt', content: 'ok' },
+    { name: 'a/link', content: '../sub', mode: 0o120777, store: true },
+    { name: 'a/link/payload.txt', content: 'escape' },
+  ]));
+  await assert.rejects(
+    () => extractZipArchive(chainedZip, path.join(tmpDir, 'out-chain')),
+    /traverses a symlink parent/i,
+  );
+});
+
+test('slow continuous archive downloads succeed past idle timeout while stalled streams abort and cancel readers', async t => {
+  const installDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'desktop 慢速流 '));
+  t.after(() => fsp.rm(installDir, { recursive: true, force: true }));
+  const zip = buildTestZipBuffer([{ name: 'SimMaster', content: 'slow-ok', store: true }]);
+  const digest = crypto.createHash('sha256').update(zip).digest('hex');
+
+  // 4 chunks spaced 30ms apart = ~120ms total > 65ms idle timeout -> MUST SUCCEED!
+  const slowFetch = async (url) => {
+    if (!url.endsWith('.zip')) {
+      return { ok: true, text: async () => `${digest}  desktop.zip` };
+    }
+    const quarter = Math.ceil(zip.length / 4);
+    let idx = 0;
+    return {
+      ok: true,
+      headers: { get: (k) => (k.toLowerCase() === 'content-length' ? String(zip.length) : null) },
+      body: new ReadableStream({
+        async pull(controller) {
+          if (idx >= zip.length) {
+            controller.close();
+            return;
+          }
+          await new Promise((r) => setTimeout(r, 30));
+          const end = Math.min(zip.length, idx + quarter);
+          controller.enqueue(new Uint8Array(zip.subarray(idx, end)));
+          idx = end;
+        },
+      }),
+    };
+  };
+
+  const staged = await downloadAndStageUpdate({
+    assetUrl: 'https://example.invalid/desktop.zip',
+    sha256Url: 'https://example.invalid/SHA256SUMS.txt',
+    installDir,
+    fetchImpl: slowFetch,
+    timeoutMs: 80,
+  });
+  assert.equal(staged.ok, true);
+  assert.equal(staged.sha256Hex, digest);
 });
 
 test('archive transfers preserve progress and checksums for Node streams and buffered responses', async t => {

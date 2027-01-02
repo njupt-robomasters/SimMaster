@@ -6,6 +6,7 @@ const { spawnSync } = require('node:child_process');
 
 const desktopRoot = path.resolve(__dirname, '..');
 const srcDir = path.join(desktopRoot, 'src');
+const testDir = path.join(desktopRoot, 'test');
 
 function collectCjsFiles(dir) {
   const results = [];
@@ -28,11 +29,22 @@ for (const full of files) {
   }
 }
 
-const smokeTests = ['config', 'desktop-wiring', 'shm-bridge']
-  .map(name => path.join(desktopRoot, 'test', name + '.test.cjs'));
-const smoke = spawnSync(process.execPath, ['--test', ...smokeTests], { stdio: 'inherit' });
-if (smoke.status !== 0) {
-  process.exit(smoke.status || 1);
+const testFiles = fs
+  .readdirSync(testDir, { withFileTypes: true })
+  .filter((entry) => entry.isFile() && entry.name.endsWith('.test.cjs'))
+  .map((entry) => path.join(testDir, entry.name))
+  .sort();
+
+if (testFiles.length === 0) {
+  console.error('[desktop:build] No desktop test files found in desktop/test/.');
+  process.exit(1);
 }
 
-console.log(`[desktop:build] Verified ${files.length} desktop source modules and tests.`);
+const testRun = spawnSync(process.execPath, ['--test', ...testFiles], { stdio: 'inherit' });
+if (testRun.status !== 0) {
+  process.exit(testRun.status || 1);
+}
+
+console.log(
+  `[desktop:build] Verified ${files.length} desktop source modules and ${testFiles.length} test suites.`,
+);

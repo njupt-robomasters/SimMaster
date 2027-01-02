@@ -4,10 +4,35 @@ const fs = require('node:fs');
 const { randomBytes } = require('node:crypto');
 const http = require('node:http');
 const path = require('node:path');
+const { StringDecoder } = require('node:string_decoder');
 const { spawn, spawnSync } = require('node:child_process');
 const { engineEnvironment, parseEngineListeningPort } = require('./config.cjs');
 
 const ENGINE_GRACEFUL_SHUTDOWN_TIMEOUT_MS = 4000;
+const MAX_OUTPUT_BUFFER_BYTES = 64 * 1024;
+
+function isChildRunning(proc) {
+  return Boolean(proc && proc.exitCode === null && proc.signalCode == null);
+}
+
+function isChildAlive(proc) {
+  return Boolean(proc && proc.pid && proc.exitCode === null && proc.signalCode == null);
+}
+
+function signalPosixProcess(pid, signal) {
+  try {
+    // Signal the entire process group (Linux & macOS) so child render/qemu/openocd_proxy exit too.
+    process.kill(-pid, signal);
+    return true;
+  } catch {
+    try {
+      process.kill(pid, signal);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+}
 
 function makeEngineEndpoint(port, overrides = {}) {
   return {
@@ -121,7 +146,8 @@ function createEmbeddedEngine({
     const { resourcesPath } = roots;
     const token = randomBytes(32).toString('hex');
     const childArgs = [
-      '--port', '0', '--session-token', token,
+      '--port', '0',
+      '--session-token-stdin',
       '--exit-on-stdin-eof',
       '--config-dir', configDir,
       '--log-dir', logDir,
@@ -137,7 +163,7 @@ function createEmbeddedEngine({
         cwd: spec.cwd,
         env: engineEnvironment(process.env),
         stdio: ['pipe', 'pipe', 'pipe'],
-        detached: process.platform === 'linux',
+        detached: process.platform !== 'win32',
         windowsHide: true,
       });
       engineProcess = child;
@@ -148,36 +174,95 @@ function createEmbeddedEngine({
         executable: spec.command,
       });
 
-      let stdoutBuffer = '';
-      child.stdout?.on('data', (chunk) => {
-        const text = String(chunk);
-        stdoutBuffer += text;
-        const lines = stdoutBuffer.split(/\r?\n/);
-        stdoutBuffer = lines.pop() || '';
-        for (const line of lines) {
-          if (!line.trim()) continue;
-          log('INFO', `[Engine] ${line}`);
-          const boundPort = parseEngineListeningPort(line);
-          if (boundPort !== null && engineProcess === child) {
-            engineEndpoint = makeEngineEndpoint(boundPort, {
-              token,
-              pid: child.pid || null,
-              running: true,
-              ready: true,
-              executable: spec.command,
-            });
-            notify(engineEndpoint);
+      if (child.stdin) {
+        if (typeof child.stdin.on === 'function') {
+          child.stdin.on('error', () => {
+            // Ignore EPIPE when child exits before reading the stdin token.
+          });
+        }
+        if (typeof child.stdin.write === 'function') {
+          try {
+            // Keep stdin open after writing the token line so `--exit-on-stdin-eof` stays armed.
+            child.stdin.write(`${token}\n`, 'utf8');
+          } catch {
+            // Ignore synchronous write error; exit/error listeners handle cleanup.
           }
         }
+      }
+
+      const stdoutDecoder = new StringDecoder('utf8');
+      const stderrDecoder = new StringDecoder('utf8');
+      let stdoutBuffer = '';
+      let stderrBuffer = '';
+
+      const processStdoutLine = (line) => {
+        if (!line.trim()) return;
+        log('INFO', `[Engine] ${line}`);
+        const boundPort = parseEngineListeningPort(line);
+        if (boundPort !== null && engineProcess === child) {
+          engineEndpoint = makeEngineEndpoint(boundPort, {
+            token,
+            pid: child.pid || null,
+            running: true,
+            ready: true,
+            executable: spec.command,
+          });
+          notify(engineEndpoint);
+        }
+      };
+
+      const processStderrLine = (line) => {
+        if (!line.trim()) return;
+        log('WARN', `[Engine] ${line}`);
+      };
+
+      const appendChunk = (current, text, onLine) => {
+        let next = current + text;
+        if (next.length > MAX_OUTPUT_BUFFER_BYTES) {
+          // Bound memory on pathological unterminated output while preserving recent text.
+          const lines = next.split(/\r?\n/);
+          const tail = lines.pop() || '';
+          for (const line of lines) onLine(line);
+          if (tail.length > MAX_OUTPUT_BUFFER_BYTES) {
+            onLine(tail.slice(0, MAX_OUTPUT_BUFFER_BYTES));
+            return '';
+          }
+          return tail;
+        }
+        const lines = next.split(/\r?\n/);
+        next = lines.pop() || '';
+        for (const line of lines) onLine(line);
+        return next;
+      };
+
+      const flushOutputBuffers = () => {
+        const outTail = stdoutBuffer + stdoutDecoder.end();
+        stdoutBuffer = '';
+        if (outTail) {
+          for (const line of outTail.split(/\r?\n/)) processStdoutLine(line);
+        }
+        const errTail = stderrBuffer + stderrDecoder.end();
+        stderrBuffer = '';
+        if (errTail) {
+          for (const line of errTail.split(/\r?\n/)) processStderrLine(line);
+        }
+      };
+
+      child.stdout?.on('data', (chunk) => {
+        const text = Buffer.isBuffer(chunk) ? stdoutDecoder.write(chunk) : String(chunk);
+        stdoutBuffer = appendChunk(stdoutBuffer, text, processStdoutLine);
       });
       child.stderr?.on('data', (chunk) => {
-        log('WARN', `[Engine] ${String(chunk).trimEnd()}`);
+        const text = Buffer.isBuffer(chunk) ? stderrDecoder.write(chunk) : String(chunk);
+        stderrBuffer = appendChunk(stderrBuffer, text, processStderrLine);
       });
       child.on('exit', (code, signal) => {
+        flushOutputBuffers();
         log('INFO', `SimMaster.Engine exited (code=${code}, signal=${signal})`);
         resetChild(child);
       });
       child.on('error', (err) => {
+        flushOutputBuffers();
         log('ERROR', `SimMaster.Engine spawn error: ${err.message}`);
         resetChild(child);
       });
@@ -194,7 +279,7 @@ function createEmbeddedEngine({
     } catch {
       // Ignore closed pipe
     }
-    if (!pid || proc.exitCode !== null) return;
+    if (!isChildAlive(proc)) return;
     try {
       if (process.platform === 'win32') {
         spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], {
@@ -202,23 +287,7 @@ function createEmbeddedEngine({
           timeout: 3000,
         });
       } else {
-        if (process.platform === 'linux' && force) {
-          try {
-            process.kill(-pid, 'SIGKILL');
-          } catch {
-            try {
-              process.kill(pid, 'SIGKILL');
-            } catch {
-              // Already exited
-            }
-          }
-        } else {
-          try {
-            process.kill(pid, force ? 'SIGKILL' : 'SIGTERM');
-          } catch {
-            // Already exited
-          }
-        }
+        signalPosixProcess(pid, force ? 'SIGKILL' : 'SIGTERM');
       }
     } catch (err) {
       log('WARN', `Engine cleanup error: ${err instanceof Error ? err.message : String(err)}`);
@@ -238,7 +307,7 @@ function createEmbeddedEngine({
     if (!proc) return;
     engineProcess = null;
 
-    if (proc.exitCode === null) {
+    if (isChildRunning(proc)) {
       await new Promise((resolve) => {
         let done = false;
         const finish = () => {
@@ -257,10 +326,8 @@ function createEmbeddedEngine({
         } catch {
           // Ignore closed pipe
         }
-        if (process.platform !== 'win32' && proc.pid) {
-          try {
-            process.kill(proc.pid, 'SIGTERM');
-          } catch {
+        if (!done && process.platform !== 'win32' && isChildAlive(proc)) {
+          if (!signalPosixProcess(proc.pid, 'SIGTERM')) {
             finish();
           }
         }

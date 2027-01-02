@@ -9,10 +9,7 @@ import {
 
 export function isRunningInsideDesktopApp(isElectronShell?: boolean): boolean {
   if (isElectronShell) return true;
-  return (
-    typeof window !== 'undefined' &&
-    Boolean((window as Window & { simmasterDesktop?: unknown }).simmasterDesktop)
-  );
+  return typeof window !== 'undefined' && Boolean(window.simmasterDesktop);
 }
 
 export interface DesktopClientActionsProps {

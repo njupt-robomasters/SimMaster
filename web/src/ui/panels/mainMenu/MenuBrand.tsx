@@ -119,7 +119,7 @@ export function MenuBrand({ readSplashText }: Pick<MainMenuPanelProps, 'readSpla
   const { splashEnabled, activeSplash, handleCycleSplash } = useMenuSplash(language, defaultSplash, readSplashText);
 
   return (
-    <div className="space-y-2">
+    <div className="shrink-0 space-y-2 [@media(max-height:680px)]:space-y-1">
       <div className="flex items-stretch gap-3.5">
         {/* Crisp luminous crimson-to-gold vertical brand bar */}
         <div
@@ -130,13 +130,13 @@ export function MenuBrand({ readSplashText }: Pick<MainMenuPanelProps, 'readSpla
             boxShadow: '0 0 14px rgba(230, 57, 70, 0.42)',
           }}
         />
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1 [@media(max-height:680px)]:max-w-[270px]">
           <BrandLogos />
           <h1
             data-brand-tagline
             className={isEn
-              ? 'mt-2 text-[15px] font-semibold leading-snug tracking-wide text-[#B6E7F4]'
-              : 'mt-2 text-[19px] font-semibold leading-snug tracking-[0.18em] text-[#B6E7F4]'}
+              ? 'mt-2 [@media(max-height:680px)]:mt-1 text-[15px] [@media(max-height:680px)]:text-[13px] font-semibold leading-snug tracking-wide text-[#B6E7F4]'
+              : 'mt-2 [@media(max-height:680px)]:mt-1 text-[19px] [@media(max-height:680px)]:text-[15px] font-semibold leading-snug tracking-[0.18em] text-[#B6E7F4]'}
           >
             {t('web.brand.tagline')}
           </h1>
@@ -144,13 +144,13 @@ export function MenuBrand({ readSplashText }: Pick<MainMenuPanelProps, 'readSpla
       </div>
 
       {splashEnabled && (
-        <p className="pl-[18px] min-h-[22px]">
+        <p className="pl-[18px] min-h-[22px] [@media(max-height:680px)]:min-h-0">
           <button
             type="button"
             data-main-menu-splash
             onClick={handleCycleSplash}
             title="点击换一句"
-            className="text-left text-[13px] font-normal leading-relaxed tracking-[0.02em] text-[#B4C9E0]/92 hover:text-[#DCEBFA] transition-colors cursor-pointer focus:outline-none focus-visible:ring-1 focus-visible:ring-[#00D4FF]/80 rounded-[2px]"
+            className="text-left text-[13px] [@media(max-height:680px)]:text-[12px] font-normal leading-relaxed [@media(max-height:680px)]:leading-snug tracking-[0.02em] text-[#B4C9E0]/92 hover:text-[#DCEBFA] transition-colors cursor-pointer focus:outline-none focus-visible:ring-1 focus-visible:ring-[#00D4FF]/80 rounded-[2px]"
           >
             {activeSplash || (typeof window === 'undefined' ? defaultSplash : '\u00A0')}
           </button>

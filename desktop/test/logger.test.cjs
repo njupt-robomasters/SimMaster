@@ -45,7 +45,7 @@ test('desktop logger exposes aligned 2MB/10MB/7d defaults and YYYY-MM-DD HH:mm:s
   assert.equal(isDesktopLogFilename('render_2026-12-26.log'), false);
 });
 
-test('desktop logger rolls active desktop.log and enforces total size cap without touching engine/render logs', () => {
+test('desktop logger rolls active desktop.log asynchronously and enforces total size cap without touching engine/render logs', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'simmaster-desktop-log-'));
   try {
     // Unrelated logs must never be pruned by desktop logger
@@ -65,6 +65,9 @@ test('desktop logger rolls active desktop.log and enforces total size cap withou
     for (let i = 1; i <= 25; i += 1) {
       logger.append('INFO', `line-${String(i).padStart(2, '0')}-${'x'.repeat(80)}`);
     }
+    // Buffered asynchronously before flushing
+    assert.equal(fs.existsSync(path.join(tmpDir, 'desktop.log')), false);
+    await logger.flush();
 
     const desktopFiles = fs
       .readdirSync(tmpDir)
@@ -132,6 +135,7 @@ test('desktop logger prunes desktop*.log files older than 7 days on startup whil
     assert.equal(fs.existsSync(unrelatedOld), true, 'non-desktop logs should never be deleted');
 
     logger.append('INFO', 'fresh startup line');
+    logger.flushSync();
     const activeText = fs.readFileSync(path.join(tmpDir, 'desktop.log'), 'utf8');
     assert.match(activeText, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3} INFO  \[DESKTOP\] fresh startup line$/m);
   } finally {
