@@ -95,6 +95,80 @@ function extractGlbExternalImageUris(buffer: ArrayBuffer): string[] {
   }
 }
 
+type QuantizedIntArray = Int16Array | Uint16Array | Int8Array | Uint8Array;
+
+function allocatePaddedVec4Array(src: QuantizedIntArray, count: number, normalized: boolean): QuantizedIntArray {
+  let dst: QuantizedIntArray;
+  let wPad: number;
+  if (src instanceof Int16Array) {
+    dst = new Int16Array(count * 4);
+    wPad = normalized ? 32767 : 1;
+  } else if (src instanceof Uint16Array) {
+    dst = new Uint16Array(count * 4);
+    wPad = normalized ? 65535 : 1;
+  } else if (src instanceof Int8Array) {
+    dst = new Int8Array(count * 4);
+    wPad = normalized ? 127 : 1;
+  } else {
+    dst = new Uint8Array(count * 4);
+    wPad = normalized ? 255 : 1;
+  }
+  for (let i = 0; i < count; i++) {
+    const si = i * 3;
+    const di = i * 4;
+    dst[di] = src[si];
+    dst[di + 1] = src[si + 1];
+    dst[di + 2] = src[si + 2];
+    dst[di + 3] = wPad;
+  }
+  return dst;
+}
+
+/**
+ * Pad tightly-packed 3-component 8/16-bit integer vertex attributes (`stride = 3` or `6` bytes)
+ * into 4-lane aligned interleaved buffers (`stride = 4` or `8` bytes) while keeping `itemSize = 3`,
+ * matching WebGPU's `*x4` integer vertex alignment for direct WebGL2 4-lane hardware vertex fetch.
+ * Already-padded glTF quantized meshes (`InterleavedBufferAttribute` with `offset + 4 <= stride`)
+ * are left untouched at zero allocation cost.
+ */
+export function padPackedQuantizedVec3Attributes(gltf: GLTF | null | undefined): void {
+  if (!gltf) return;
+  const geometries = new Set<THREE.BufferGeometry>();
+  const roots: THREE.Object3D[] = [];
+  if (gltf.scene) roots.push(gltf.scene);
+  if (Array.isArray(gltf.scenes)) {
+    for (const s of gltf.scenes) {
+      if (s && !roots.includes(s)) roots.push(s);
+    }
+  }
+  for (const root of roots) {
+    root.traverse((obj) => {
+      const geo = (obj as THREE.Mesh).geometry;
+      if (geo && geo.attributes) geometries.add(geo);
+    });
+  }
+  for (const geo of geometries) {
+    for (const [name, attr] of Object.entries(geo.attributes)) {
+      if (!attr || attr.itemSize !== 3) continue;
+      if ((attr as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute) continue;
+      const arr = attr.array;
+      if (
+        !(arr instanceof Int16Array) &&
+        !(arr instanceof Uint16Array) &&
+        !(arr instanceof Int8Array) &&
+        !(arr instanceof Uint8Array)
+      ) {
+        continue;
+      }
+      const padded = allocatePaddedVec4Array(arr, attr.count, attr.normalized);
+      geo.setAttribute(
+        name,
+        new THREE.InterleavedBufferAttribute(new THREE.InterleavedBuffer(padded, 4), 3, 0, attr.normalized),
+      );
+    }
+  }
+}
+
 /**
  * Traverse all scenes in a decoded GLTF asset and dispose every unique BufferGeometry,
  * Material, and embedded Texture once.
@@ -297,6 +371,7 @@ export class GlbAssets {
     });
     this.plugins.register(loader, ctx);
     const gltf = await loader.parseAsync(buffer, '__simmaster_virtual__/');
+    padPackedQuantizedVec3Attributes(gltf);
     return { gltf, buffer };
   }
 

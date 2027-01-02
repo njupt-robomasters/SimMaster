@@ -166,7 +166,7 @@ export function PositionIndicatorsOverlay({
       }}
       data-position-indicators-view
     >
-      <div className="relative h-full w-full flex flex-col p-3 rounded-[8px] bg-[#0B1522]/96 border border-[#2A445E] shadow-[0_18px_46px_rgba(2,8,18,0.72),inset_0_1px_0_rgba(124,230,252,0.16)] backdrop-blur-md overflow-hidden">
+      <div className="relative h-full w-full flex flex-col p-3 rounded-[8px] bg-[#0B1522]/96 border border-[#2A445E] shadow-[0_18px_46px_rgba(2,8,18,0.72),inset_0_1px_0_rgba(124,230,252,0.16)] overflow-hidden">
         <div
           aria-hidden
           className="pointer-events-none absolute top-0 left-0 right-0 h-[2px] bg-gradient-to-r from-[#00D4FF]/90 via-[#38BDF8]/55 to-transparent"
