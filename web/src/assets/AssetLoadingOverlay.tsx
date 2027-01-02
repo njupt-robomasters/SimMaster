@@ -61,24 +61,40 @@ function isDownloading(progress: AssetLoadProgress) {
   return !progress.error && progress.speedBytesPerSec > 0 && progress.downloadedBytes < progress.totalBytes;
 }
 
+function isDuplicateStatusLine(phaseLabel: string | undefined, detail: string): boolean {
+  const top = (phaseLabel ?? '').replace(/[….\s]+$/g, '').trim();
+  const bottom = detail.replace(/[….\s]+$/g, '').trim();
+  if (!top || !bottom) return false;
+  return top === bottom || top.includes(bottom);
+}
+
 export function AssetTransferDetails({ progress, assetBaseUrl, fallback = '' }: {
   progress?: AssetLoadProgress | null;
   assetBaseUrl?: string;
   fallback?: string;
 }) {
   const path = resolveSplashAssetPath(progress?.currentFile, assetBaseUrl);
-  const label = path || progress?.currentFile || fallback;
+  const rawLabel = path || progress?.currentFile?.trim() || fallback;
+  const label = rawLabel && !isDuplicateStatusLine(progress?.phaseLabel, rawLabel) ? rawLabel : '';
+  const showTransfer = Boolean(progress && isDownloading(progress));
   const fileProgress = formatFileProgress(progress);
+  if (!showTransfer && !label) return null;
   return (
     <div className="space-y-1.5 text-[11px] font-mono text-[#9CB3CC]">
-      {progress && isDownloading(progress) && (
-        <div className="flex items-center justify-between gap-1 whitespace-nowrap tabular-nums max-[380px]:text-[10px]">
-          <span className="text-[#7CE6FC]">{formatSpeed(progress.speedBytesPerSec)}</span>
-          <span className="text-[#CBD9EA]">{formatBytes(progress.downloadedBytes)} / {formatBytes(progress.totalBytes)}</span>
-          {fileProgress && <span data-asset-file-progress>{fileProgress}</span>}
+      {showTransfer && progress && (
+        <div className="flex items-center justify-between gap-2 whitespace-nowrap tabular-nums max-[380px]:text-[10px]">
+          <span className="min-w-0 truncate text-[#CBD9EA]" data-asset-transfer-metrics>
+            {formatBytes(progress.downloadedBytes)} / {formatBytes(progress.totalBytes)}
+            <span className="text-[#7CE6FC]"> ({formatSpeed(progress.speedBytesPerSec)})</span>
+          </span>
+          {fileProgress && <span className="shrink-0" data-asset-file-progress>{fileProgress}</span>}
         </div>
       )}
-      <span data-splash-asset-path={path ? true : undefined} className="block min-h-4 truncate" title={label}>{label}</span>
+      {label && (
+        <span data-splash-asset-path={path ? true : undefined} className="block min-h-4 truncate" title={label}>
+          {label}
+        </span>
+      )}
     </div>
   );
 }

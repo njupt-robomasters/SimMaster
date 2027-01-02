@@ -77,8 +77,8 @@ export class AssetBundleLoader {
     const progress = new BundleProgress(
       request, result, this.speedWindowMs, foreground ? this.publish : request.onProgress,
     );
-    const complete = () => {
-      progress.update('', true);
+    const complete = (lastFile = '') => {
+      progress.update(request.clearOnComplete === false ? lastFile : '', true, null, true);
       if (foreground && request.clearOnComplete !== false) this.publish(null);
     };
     const label = `Bundle [${bundleIds.join(', ')}]`;
@@ -211,7 +211,7 @@ export class AssetBundleLoader {
       'AssetManager',
       `${label} loaded: ${result.downloadedFileCount} fetched, ${result.updatedFileCount} updated, ${result.cachedFileCount} cached (${result.downloadedBytes} B)`,
     );
-    complete();
+    complete(currentFile);
     return result;
   }
 }

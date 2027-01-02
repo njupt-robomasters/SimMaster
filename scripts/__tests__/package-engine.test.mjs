@@ -7,7 +7,7 @@ import {
   createZipArchive, writeSha256Sums,
 } from '../release-archive.mjs';
 import { qemuSourcePlan, sourceArchiveName } from '../build-qemu.mjs';
-import { copyEngine, packageEngine, parseEngineArgs, verifyEngineTree } from '../package-engine.mjs';
+import { copyEngine, packageEngine, parseEngineArgs, verifyEngineTree, verifyNoRepoScriptsBundled } from '../package-engine.mjs';
 import { coldEnvironment, extractEngineArchive } from '../verify-engine-package.mjs';
 
 const root = path.resolve(import.meta.dirname, '../..');
@@ -25,8 +25,9 @@ for (const rid of ['macos-arm64', 'windows-x64', 'linux-x64']) {
     const ext = rid === 'windows-x64' ? '.exe' : '';
     assert.equal(parsed.spec.engineBin, 'SimMaster.Engine' + ext);
     assert.equal(parsed.spec.openOcdBin, 'openocd' + ext);
-    assert.equal(parsed.spec.qemuBin, 'qemu-system-arm' + ext);
-    assert.equal(parsed.publishDir, path.join(root, 'build', 'engine', rid, 'engine'));
+    assert.equal(parsed.spec.qemuBin, 'qemu' + ext);
+    assert.equal(parsed.publishDir, path.join(root, 'build', rid, 'engine', 'engine'));
+    assert.equal(parsed.proxyDir, path.join(root, 'build', rid, 'openocd_proxy'));
     assert.equal(parsed.releaseDir, path.resolve('中文 临时目录'));
     assert.equal(parsed.versionOverride, 'v1.0.1');
   });
@@ -116,4 +117,14 @@ test('DEFLATE archives preserve POSIX apphosts and coexist with desktop ZIPs in 
   assert.equal(env.SIMMASTER_CONFIG_DIR, undefined);
   assert.equal(env.USERPROFILE, target);
   assert.equal(env.CFFIXED_USER_HOME, target);
+});
+
+test('verifyNoRepoScriptsBundled permits root scripts/ only for standalone openocd_proxy trees', async t => {
+  const dir = await workspace(t);
+  await fs.mkdir(path.join(dir, 'scripts', 'interface'), { recursive: true });
+  await fs.writeFile(path.join(dir, 'scripts', 'interface', 'simmaster.cfg'), '# cfg\n');
+  await assert.rejects(verifyNoRepoScriptsBundled(dir), /Build script leakage.*scripts/);
+  await verifyNoRepoScriptsBundled(dir, { allowRootScripts: true });
+  await fs.writeFile(path.join(dir, 'scripts', 'leak.mjs'), 'export {};\n');
+  await assert.rejects(verifyNoRepoScriptsBundled(dir, { allowRootScripts: true }), /Build script leakage.*leak\.mjs/);
 });

@@ -24,7 +24,7 @@ export type PendingLidarHostsResult =
 export function useLidarSettings({ sensorsStatus, onConfigure, showNotice }: SensorEditor) {
   const raw = sensorsStatus.lidarError?.trim();
   const error = raw ? localizeRuntimeError(raw, raw) : '';
-  const advanced = useAdvancedSettings(error);
+  const advanced = useAdvancedSettings();
   const hostPairRef = useRef<HTMLDivElement | null>(null);
   const sourceHost = useSensorDraft(sensorsStatus.mid360SourceHost, (v) => v ?? '');
   const targetHost = useSensorDraft(sensorsStatus.mid360TargetHost, (v) => v ?? '');
@@ -125,55 +125,56 @@ export function LidarCard({ sensorsStatus, toggle, settings, handleCopy }: Lidar
   );
   const lidarImuHz = Math.round(sensorsStatus.lidarImuHz ?? 0);
 
-  const controls = (
-    <fieldset disabled={toggle.disabled} className="min-w-0 space-y-1">
-      {!toggle.pending && error && (
-        <div className="text-[10.5px] text-[#F4C461] leading-snug break-words" data-lidar-error-row>
-          {error}
-        </div>
-      )}
-      <AdvancedPanel sensor="lidar" state={advanced}>
+  return (
+    <PeripheralCard title="MID-360 雷达" toggle={toggle}>
+      <div className="space-y-2" data-sensor-lidar-body>
+        {/* Status Row (visible only while enabled or mounting) */}
+        {(toggle.checked || toggle.pending === 'mounting') && (
+          <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 min-h-[22px]">
+            {toggle.pending === 'mounting' ? (
+              <PendingBadge toggle={toggle} />
+            ) : (
+              <span className="text-[11px] text-[#36D97C] whitespace-nowrap">已开启</span>
+            )}
+            <div className="min-w-0 flex items-center">
+              {toggle.pending !== 'mounting' && (
+                <button
+                  type="button"
+                  title="点击复制地址或设备路径"
+                  onClick={() => void handleCopy(lidarIp)}
+                  className={COPY_CHIP_CLASS}
+                  data-lidar-ip-chip
+                >
+                  {lidarIp}
+                </button>
+              )}
+            </div>
+            <span className="shrink-0 font-mono text-[10.5px] font-semibold text-[#7CE6FC] tabular-nums whitespace-nowrap">
+              点云 {lidarPointHz} Hz · 惯导 {lidarImuHz} Hz
+            </span>
+          </div>
+        )}
+
+        {/* Common IP configuration directly visible without expanding */}
         <div ref={hostPairRef} className="space-y-1.5" data-lidar-host-pair>
           <AdvancedField label="主机 IP" draft={targetHost} commit={commitHosts}
             placeholder="留空自动（127.0.0.1）" data-lidar-target-host-input />
           <AdvancedField label="雷达 IP" draft={sourceHost} commit={commitHosts}
             placeholder="留空自动（127.0.0.101）" data-lidar-source-host-input />
         </div>
-        <AdvancedField label="测距噪声 (mm)" draft={noise} commit={commitNoise} inputMode="decimal" />
-        <div className="flex justify-end">
-          <button type="button" className={COPY_CHIP_CLASS} onClick={resetHosts} data-lidar-reset-btn>重置默认</button>
-        </div>
-      </AdvancedPanel>
-    </fieldset>
-  );
 
-  return (
-    <PeripheralCard title="MID-360 雷达" toggle={toggle} footer={controls}>
-      <div className="space-y-2" data-sensor-lidar-body>
-        {/* Status Row */}
-        <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 min-h-[22px]">
-          {toggle.pending === 'mounting' ? (
-            <PendingBadge toggle={toggle} />
-          ) : (
-            <span className="text-[11px] text-[#36D97C] whitespace-nowrap">已开启</span>
-          )}
-          <div className="min-w-0 flex items-center">
-            {toggle.pending !== 'mounting' && (
-              <button
-                type="button"
-                title="点击复制地址或设备路径"
-                onClick={() => void handleCopy(lidarIp)}
-                className={COPY_CHIP_CLASS}
-                data-lidar-ip-chip
-              >
-                {lidarIp}
-              </button>
-            )}
+        {!toggle.pending && error && (
+          <div className="text-[10.5px] text-[#F4C461] leading-snug break-words" data-lidar-error-row>
+            {error}
           </div>
-          <span className="shrink-0 font-mono text-[10.5px] font-semibold text-[#7CE6FC] tabular-nums whitespace-nowrap">
-            点云 {lidarPointHz} Hz · 惯导 {lidarImuHz} Hz
-          </span>
-        </div>
+        )}
+
+        <AdvancedPanel sensor="lidar" state={advanced}>
+          <AdvancedField label="测距噪声 (mm)" draft={noise} commit={commitNoise} inputMode="decimal" />
+          <div className="flex justify-end">
+            <button type="button" className={COPY_CHIP_CLASS} onClick={resetHosts} data-lidar-reset-btn>重置默认</button>
+          </div>
+        </AdvancedPanel>
       </div>
     </PeripheralCard>
   );

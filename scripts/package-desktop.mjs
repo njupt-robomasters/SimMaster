@@ -12,14 +12,13 @@ import { configureMacBundle, includeMacLocale, macLocaleDirs, signMacBundle } fr
 import { archiveStem, createZipArchive, pruneOldDistArchives, publishUnpackedArtifact, resolveEffectiveAppVersion,
   resolveReleaseVersionInfo, writeSha256Sums } from './release-archive.mjs';
 import { verifyEngineArchive } from './verify-engine-package.mjs';
-import { copyEngine, packageEngine, verifyEngineTree, verifyNoRepoScriptsBundled } from './package-engine.mjs';
+import { copyEngine, copyProxy, packageEngine, verifyEngineTree, verifyNoRepoScriptsBundled } from './package-engine.mjs';
 import { qemuSourcePlan, sourceArchiveName } from './build-qemu.mjs';
 import { packageQemuSource } from './package-qemu-source.mjs';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '..');
 const DESKTOP_ROOT = path.join(REPO_ROOT, 'desktop');
 const BUILD_ROOT = path.join(REPO_ROOT, 'build');
-const DESKTOP_BUILD_ROOT = path.join(BUILD_ROOT, 'desktop');
 const ALLOWED_ELECTRON_LOCALES = new Set(['en-US.pak', 'zh-CN.pak', 'zh-TW.pak']);
 const CF_PAGES_MAX_FILE_BYTES = 25 * 1024 * 1024; // Cloudflare Pages hard single-file limit (25 MiB)
 
@@ -32,11 +31,11 @@ export function parseArgs(argv) {
     'all': { type: 'boolean' }, 'skip-web': { type: 'boolean' }, 'dry-run': { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
   } });
   if (values['web-only'] && values['skip-web']) throw Error('Incompatible Web options');
-  const { rid, platInfo, publishDir } = engineArgs(['--rid', values.rid]);
+  const { rid, platInfo, publishDir, proxyDir } = engineArgs(['--rid', values.rid]);
   const spec = { ...platInfo, koffiAbi: platInfo.platform + '_' + rid.split('-')[1],
     exeName: platInfo.isPosix ? 'SimMaster' : 'SimMaster.exe',
     electronBin: platInfo.platform === 'darwin' ? 'Electron.app' : platInfo.isPosix ? 'electron' : 'electron.exe' };
-  return { rid, spec, publishDir, releaseDir: path.resolve(values.output), versionOverride: values.version,
+  return { rid, spec, publishDir, proxyDir, releaseDir: path.resolve(values.output), versionOverride: values.version,
     firmwareDir: values['firmware-dir'] && path.resolve(values['firmware-dir']),
     extraFirmwareDir: values['extra-firmware-dir'] && path.resolve(values['extra-firmware-dir']),
     requireBuilt: values['require-built'], skipZip: values['skip-zip'], webOnly: values['web-only'],
@@ -164,7 +163,7 @@ export async function packageWebRelease(sources, opts, releaseVer) {
   const webBaseName = archiveStem('Web', releaseVer);
   const zipName = `${webBaseName}.zip`;
   const destZip = path.join(distDir, zipName);
-  const staging = path.join(DESKTOP_BUILD_ROOT, 'web');
+  const staging = path.join(BUILD_ROOT, 'web-stage');
 
   await fs.mkdir(staging, { recursive: true });
   const stageDir = await fs.mkdtemp(path.join(staging, 'stage-'));
@@ -228,7 +227,7 @@ export async function packageWebRelease(sources, opts, releaseVer) {
 
 async function runDeterministicAssembler(opts, sources, appVersion, releaseVer) {
   const { rid, spec } = opts;
-  const staging = path.join(DESKTOP_BUILD_ROOT, rid);
+  const staging = path.join(BUILD_ROOT, rid, 'desktop');
 
   if (!exists(sources.electronDist)) {
     throw new Error(`Electron runtime not found at ${sources.electronDist}. Run pnpm install first.`);
@@ -298,6 +297,7 @@ async function runDeterministicAssembler(opts, sources, appVersion, releaseVer) 
 
     await lockFactoryImages(assets);
     await copyEngine(opts.publishDir, layout.engine);
+    await copyProxy(opts.proxyDir, stageDir);
     await writeComplianceNotices(layout.legal, sources);
     await fs.writeFile(path.join(layout.resources, 'package-manifest.json'), JSON.stringify({
       version: appVersion, releaseVersion: releaseVer, rid, kind: 'desktop',

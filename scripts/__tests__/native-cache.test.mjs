@@ -106,19 +106,23 @@ test('cache keys isolate source changes, shared inputs, QEMU fingerprint and run
 function installed(t, rid = 'linux-x64') {
   const { root, file, put, drop } = fixture(t);
   const { platInfo } = engineOptions(['--rid', rid]);
-  const engine = `build/engine/${rid}/engine`;
-  const render = `build/render/${rid}`;
-  const qemu = `build/qemu/${rid}`;
-  const cache = `build/native-cache/${rid}`;
+  const engine = `build/${rid}/engine/engine`;
+  const proxy = `build/${rid}/openocd_proxy`;
+  const render = `build/${rid}/render`;
+  const qemu = `build/${rid}/qemu`;
+  const cache = `build/${rid}/native-cache`;
   const archive = 'tools/cache/qemu/qemu.tar.xz';
   const source = { rid, id: sha256(rid), files: [{ name: archive, sha256: sha256(archive), url: 'fixture' }] };
   const keys = { engine: 'engine-key', render: 'render-key', qemu: 'qemu-key' };
   const stage = target => stageTarget(root, target, keys, source);
   const warnings = [];
   const restore = target => restoreTarget(root, target, keys, source, message => warnings.push(message));
-  for (const name of ['LICENSE', 'THIRD-PARTY-LICENSES.md', 'licenses/engine.txt', 'licenses/qemu.txt', 'runtime/mujoco/VERSION', 'runtime/genicam.xml',
-    platInfo.engineBin, 'openocd_proxy/bin/' + platInfo.openOcdBin, 'runtime/render/old', 'runtime/qemu/old']) put(engine + '/' + name);
-  for (const file of platInfo.requiredFiles) put(render + '/' + file);
+  for (const name of ['LICENSE', 'THIRD-PARTY-LICENSES.md', 'licenses/engine.txt', 'licenses/qemu.txt', 'licenses/render.txt',
+    'runtime/manifests/camera-hikvision-u3v.xml', platInfo.engineBin, 'runtime/' + platInfo.qemuBin,
+    ...platInfo.requiredFiles.map(n => 'runtime/' + n)]) put(engine + '/' + name);
+  put(proxy + '/bin/' + platInfo.openOcdBin);
+  put(proxy + '/scripts/interface/simmaster.cfg');
+  for (const file of [...platInfo.requiredFiles, 'render-licenses.txt']) put(render + '/' + file);
   put(render + '/cmake/CTestTestfile.cmake');
   put(render + '/cmake/render_camera_tests' + (platInfo.isPosix ? '' : '.exe'));
   put(render + '/cmake/CMakeCache.txt');
@@ -126,36 +130,39 @@ function installed(t, rid = 'linux-x64') {
   for (const file of ['COPYING', 'COPYING.LIB', 'LICENSES/dtc.txt', platInfo.qemuBin]) put(qemu + '/' + file);
   put(qemu + '/NOTICE', 'Source SHA-256 ' + source.id + '\n');
   put(archive);
-  return { root, file, put, drop, platInfo, rid, engine, render, qemu, cache, archive, stage, restore, keys, warnings };
+  return { root, file, put, drop, platInfo, rid, engine, proxy, render, qemu, cache, archive, stage, restore, keys, warnings };
 }
 
 for (const rid of Object.keys(SUPPORTED_RIDS)) {
   test(`${rid} restores only verified outputs and attaches the current QEMU and render files`, t => {
-    const { root, file, drop, engine, render, qemu, cache, archive, stage, restore, platInfo, warnings } = installed(t, rid);
+    const { root, file, drop, engine, proxy, render, qemu, cache, archive, stage, restore, platInfo, warnings } = installed(t, rid);
     for (const target of targets) stage(target);
-    for (const name of [engine, render, qemu, archive]) drop(name);
+    for (const name of [engine, proxy, render, qemu, archive]) drop(name);
     for (const target of targets) assert.equal(restore(target), true);
     assert.deepEqual(warnings, []);
-    for (const name of ['runtime/qemu', 'runtime/render', 'licenses/qemu.txt']) assert.equal(fs.existsSync(file(engine + '/' + name)), false);
+    for (const name of ['runtime/' + platInfo.qemuBin, 'runtime/' + platInfo.renderBin, 'licenses/qemu.txt', 'licenses/render.txt']) {
+      assert.equal(fs.existsSync(file(engine + '/' + name)), false);
+    }
+    assert.ok(fs.existsSync(file(proxy + '/bin/' + platInfo.openOcdBin)));
     for (const name of ['cmake/CMakeCache.txt', 'cmake/_deps']) assert.equal(fs.existsSync(file(render + '/' + name)), false);
     assert.ok(fs.existsSync(file(render + '/cmake/CTestTestfile.cmake')));
     assert.equal(fs.readFileSync(file(archive), 'utf8'), archive);
     const options = { rid, platInfo, publishDir: file(engine) };
     attachNativeRuntimes(options, path.join(root, 'build'), all);
     for (const name of platInfo.requiredFiles) {
-      assert.equal(fs.readFileSync(file(engine + '/runtime/render/' + name), 'utf8'), render + '/' + name);
+      assert.equal(fs.readFileSync(file(engine + '/runtime/' + name), 'utf8'), render + '/' + name);
     }
-    assert.equal(fs.readFileSync(file(engine + '/runtime/qemu/' + platInfo.qemuBin), 'utf8'), qemu + '/' + platInfo.qemuBin);
-    assert.ok(fs.readFileSync(file(engine + '/licenses/qemu.txt'), 'utf8').includes(qemu + '/COPYING.LIB'));
-    assert.deepEqual(fs.readdirSync(file(engine + '/runtime/qemu')).sort(), ['NOTICE', platInfo.qemuBin]);
-    assert.equal(fs.existsSync(file(cache + '/engine/files/engine/runtime/qemu')), false);
-    assert.equal(fs.existsSync(file(engine + '/runtime/render/old')), false);
-    assert.equal(fs.existsSync(file(engine + '/runtime/qemu/old')), false);
+    assert.equal(fs.readFileSync(file(engine + '/runtime/' + platInfo.qemuBin), 'utf8'), qemu + '/' + platInfo.qemuBin);
+    const qemuText = fs.readFileSync(file(engine + '/licenses/qemu.txt'), 'utf8');
+    assert.ok(qemuText.includes('Source SHA-256 ' + sha256(rid)));
+    assert.ok(qemuText.includes(qemu + '/COPYING.LIB'));
+    assert.equal(fs.readFileSync(file(engine + '/licenses/render.txt'), 'utf8'), render + '/render-licenses.txt');
+    assert.equal(fs.existsSync(file(cache + '/engine/files/engine/runtime/' + platInfo.qemuBin)), false);
   });
 }
 
 if (process.platform !== 'win32') test('cache preserves hidden files and internal relative links and checks mode bits', t => {
-  const { file, put, drop, engine, cache, stage, restore } = installed(t);
+  const { file, put, drop, engine, proxy, cache, stage, restore } = installed(t);
   put(engine + '/.notice', 'internal');
   fs.symlinkSync(file(engine + '/.notice'), file(engine + '/absolute'));
   assert.throws(() => stage('engine'), /escapes/);
@@ -163,21 +170,24 @@ if (process.platform !== 'win32') test('cache preserves hidden files and interna
   fs.symlinkSync('.notice', file(engine + '/reference'));
   stage('engine');
   drop(engine);
+  drop(proxy);
   assert.ok(restore('engine'));
   assert.equal(fs.readlinkSync(file(engine + '/reference')), '.notice');
   assert.equal(fs.readFileSync(file(engine + '/reference'), 'utf8'), 'internal');
   drop(engine);
+  drop(proxy);
   fs.chmodSync(file(cache + '/engine/files/engine/SimMaster.Engine'), 0o644);
   assert.equal(restore('engine'), false);
 });
 
 test('an Engine CTest suite, when built, survives cache restore outside the packaged runtime', t => {
-  const { file, put, drop, rid, stage, restore } = installed(t, 'windows-x64');
-  const dir = 'build/engine/' + rid;
+  const { file, put, drop, rid, proxy, stage, restore } = installed(t, 'windows-x64');
+  const dir = `build/${rid}/engine`;
   const cmake = dir + '/cmake/';
   for (const name of ['CTestTestfile.cmake', 'usbip_test.exe', 'doctor_test.exe', 'CMakeCache.txt']) put(cmake + name);
   stage('engine');
   drop(dir);
+  drop(proxy);
   assert.ok(restore('engine'));
   for (const name of ['CTestTestfile.cmake', 'usbip_test.exe', 'doctor_test.exe']) assert.ok(fs.existsSync(file(cmake + name)));
   assert.equal(fs.existsSync(file(cmake + 'CMakeCache.txt')), false);
@@ -185,34 +195,35 @@ test('an Engine CTest suite, when built, survives cache restore outside the pack
 });
 
 test('mixed hits attach a newly compiled sibling and fail if the requested runtime is absent', t => {
-  const { file, put, drop, rid, engine, render, qemu, stage, restore, platInfo } = installed(t);
+  const { file, put, drop, rid, engine, proxy, render, qemu, stage, restore, platInfo } = installed(t);
   stage('engine');
   assert.throws(() => restore('engine'), /overlay/);
   drop(engine);
+  drop(proxy);
   assert.ok(restore('engine'));
   drop(qemu);
   const options = { rid, platInfo, publishDir: file(engine) };
   assert.throws(() => attachNativeRuntimes(options, file('build'), all), /ENOENT/);
   put(render + '/render', 'fresh');
   attachNativeRuntimes(options, file('build'), { render: true, qemu: false });
-  assert.equal(fs.readFileSync(file(engine + '/runtime/render/render'), 'utf8'), 'fresh');
-  assert.equal(fs.existsSync(file(engine + '/runtime/qemu')), false);
+  assert.equal(fs.readFileSync(file(engine + '/runtime/render'), 'utf8'), 'fresh');
+  assert.equal(fs.existsSync(file(engine + '/runtime/' + platInfo.qemuBin)), false);
 });
 
 test('wrong keys, incomplete files and unexpected nested runtimes never reach live output paths', t => {
-  const { file, put, drop, cache, keys, engine, render, qemu, stage, restore, warnings } = installed(t, 'windows-x64');
+  const { file, put, drop, cache, keys, engine, proxy, render, qemu, stage, restore, warnings } = installed(t, 'windows-x64');
   for (const target of targets) stage(target);
-  for (const name of [engine, render, qemu]) drop(name);
+  for (const name of [engine, proxy, render, qemu]) drop(name);
   drop(cache + '/render/files/dxil.dll');
   assert.equal(restore('render'), false);
   keys.engine = 'stale';
   assert.equal(restore('engine'), false);
   keys.engine = 'engine-key';
-  put(cache + '/engine/files/engine/runtime/render/fake.exe');
+  put(cache + '/engine/files/engine/runtime/render.exe');
   assert.equal(restore('engine'), false);
-  put(cache + '/qemu/files/qemu-system-arm.exe', 'corrupt but nonempty');
+  put(cache + '/qemu/files/qemu.exe', 'corrupt but nonempty');
   assert.equal(restore('qemu'), false);
-  for (const name of [engine, render, qemu]) assert.equal(fs.existsSync(file(name)), false);
+  for (const name of [engine, proxy, render, qemu]) assert.equal(fs.existsSync(file(name)), false);
   assert.equal(warnings.length, 4);
 });
 

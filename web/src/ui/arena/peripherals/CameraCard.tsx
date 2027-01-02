@@ -42,39 +42,41 @@ export function CameraCard({
   return (
     <PeripheralCard title="工业相机" toggle={toggle}>
       <div className="space-y-2" data-sensor-camera-body>
-        {/* Status Row */}
-        <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 min-h-[22px]">
-          {toggle.pending === 'mounting' ? (
-            <PendingBadge toggle={toggle} />
-          ) : (
+        {/* Status Row (visible only while mounted or mounting) */}
+        {(toggle.checked || toggle.pending === 'mounting') && (
+          <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 min-h-[22px]">
+            {toggle.pending === 'mounting' ? (
+              <PendingBadge toggle={toggle} />
+            ) : (
+              <span
+                className="text-[11px] font-medium whitespace-nowrap"
+                style={{ color: cameraStateColor }}
+              >
+                {cameraStateText}
+              </span>
+            )}
+            <div className="flex flex-wrap items-center gap-1 min-w-0">
+              {toggle.pending !== 'mounting' &&
+                cameraNodeChips.map((chip) => (
+                  <button
+                    key={chip}
+                    type="button"
+                    title="点击复制地址或设备路径"
+                    onClick={() => void handleCopy(chip)}
+                    className={COPY_CHIP_CLASS}
+                  >
+                    {chip}
+                  </button>
+                ))}
+            </div>
             <span
-              className="text-[11px] font-medium whitespace-nowrap"
-              style={{ color: cameraStateColor }}
+              className="shrink-0 font-mono text-[11px] font-semibold text-[#7CE6FC] tabular-nums whitespace-nowrap"
+              data-camera-measured-fps
             >
-              {cameraStateText}
+              {measuredFps.toFixed(1)} FPS
             </span>
-          )}
-          <div className="flex flex-wrap items-center gap-1 min-w-0">
-            {toggle.pending !== 'mounting' &&
-              cameraNodeChips.map((chip) => (
-                <button
-                  key={chip}
-                  type="button"
-                  title="点击复制地址或设备路径"
-                  onClick={() => void handleCopy(chip)}
-                  className={COPY_CHIP_CLASS}
-                >
-                  {chip}
-                </button>
-              ))}
           </div>
-          <span
-            className="shrink-0 font-mono text-[11px] font-semibold text-[#7CE6FC] tabular-nums whitespace-nowrap"
-            data-camera-measured-fps
-          >
-            {measuredFps.toFixed(1)} FPS
-          </span>
-        </div>
+        )}
 
         {/* Protocol & Resolution Row */}
         <div className="grid grid-cols-[1.25fr_1fr] gap-1.5">
@@ -136,7 +138,17 @@ export function CameraCard({
           </label>
         </div>
 
-        {toggle.pending === null && sensorsStatus.lastError && (
+        {!isHikMode && (
+          <AdvancedField
+            label="Linux 固定软链"
+            draft={uvc.symlink}
+            commit={uvc.commit}
+            placeholder="/dev/video0"
+            data-camera-symlink-input
+          />
+        )}
+
+        {toggle.checked && toggle.pending === null && sensorsStatus.lastError && (
           <MountError
             sensor="camera"
             message={sensorsStatus.lastError}
@@ -157,7 +169,6 @@ export function CameraCard({
               <AdvancedField label="设备名称" draft={uvc.name} commit={uvc.commit} />
               <AdvancedField label="VID:PID" draft={uvc.vidPid} commit={uvc.commit} />
               <AdvancedField label="序列号" draft={uvc.serial} commit={uvc.commit} />
-              <AdvancedField label="Linux 固定软链" draft={uvc.symlink} commit={uvc.commit} placeholder="/dev/video0" />
             </>
           )}
         </AdvancedPanel>

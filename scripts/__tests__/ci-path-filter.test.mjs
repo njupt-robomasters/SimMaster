@@ -28,8 +28,8 @@ for (const [label, paths, expected] of [
   ['native toolchain', ['scripts/native-toolchain.mjs'], ['web', 'engine', 'render', 'packages']],
   ['render staging', ['scripts/render-staging.mjs'], ['render', 'packages']],
   ['render script', ['scripts/build-render.mjs'], ['render', 'packages']],
-  ['MCU', ['backend/qemu-mcu/clock.c'], ['mcu', 'packages']],
-  ['board', ['backend/engine/boards/mcu.board.json'], ['engine', 'mcu', 'packages']],
+  ['MCU', ['backend/qemu/clock.c'], ['mcu', 'packages']],
+  ['board', ['backend/engine/manifests/board-mcu.json'], ['engine', 'mcu', 'packages']],
   ['MCU tooling', ['scripts/build-qemu.mjs'], ['mcu', 'packages']],
   ['source archive', ['scripts/package-qemu-source.mjs'], ['web', 'mcu', 'packages']],
   ['protocol', ['proto/pose.proto'], ['web', 'engine', 'preview']],
@@ -60,18 +60,18 @@ test('resolve package dependencies separately from the changed scopes', () => {
     ['web', 'engine', 'render', 'packages', 'preview', 'comment']);
   assert.deepEqual(plan('web/main.ts', 'push'), ['web', 'preview']);
   assert.deepEqual(plan('scripts/engine-contract.mjs'), ['web', 'engine']);
-  assert.deepEqual(plan('examples/engine/run.mjs'), ['web']);
+  assert.deepEqual(plan('scripts/engine-examples/run.mjs'), ['web']);
   assert.deepEqual(plan('scripts/verify-engine-package.mjs'), ['web', 'engine', 'render', 'packages', 'comment']);
   assert.deepEqual(plan('backend/render/main.cpp'), ['web', 'engine', 'render', 'packages', 'comment']);
   assert.deepEqual(plan('backend/render/main.cpp', 'pull_request', { sameRepo: false }), ['render']);
-  assert.deepEqual(plan('backend/qemu-mcu/can.c', 'pull_request', { sameRepo: false }), all);
-  assert.deepEqual(plan('backend/qemu-mcu/can.c'), [...all, 'comment']);
+  assert.deepEqual(plan('backend/qemu/can.c', 'pull_request', { sameRepo: false }), all);
+  assert.deepEqual(plan('backend/qemu/can.c'), [...all, 'comment']);
   assert.deepEqual(plan('web/main.ts', 'pull_request', { packageLabel: true }),
     ['web', 'engine', 'render', 'packages', 'preview', 'comment']);
   assert.deepEqual(plan('web/main.ts', 'pull_request', { packageLabel: true, sameRepo: false }), ['web']);
   assert.deepEqual(plan('backend/render/main.cpp', 'push', { verifiedTree: true }), ['render']);
   assert.deepEqual(plan('backend/render/main.cpp', 'push'), ['web', 'engine', 'render', 'packages']);
-  assert.deepEqual(plan('backend/qemu-mcu/irq.c', 'push', { verifiedTree: true }), ['engine', 'mcu']);
+  assert.deepEqual(plan('backend/qemu/irq.c', 'push', { verifiedTree: true }), ['engine', 'mcu']);
   assert.deepEqual(plan('README.md', 'workflow_dispatch'), all);
 });
 
@@ -148,8 +148,8 @@ test('real git diff and CLI handle moved, deleted, multiline and non-ASCII paths
   rmSync(join(cwd, 'backend/delete.cpp'));
   const head = commit();
   git('switch', '-q', 'master');
-  mkdirSync(join(cwd, 'backend/qemu-mcu'));
-  writeFileSync(join(cwd, 'backend/qemu-mcu/can.c'), 'base only');
+  mkdirSync(join(cwd, 'backend/qemu'));
+  writeFileSync(join(cwd, 'backend/qemu/can.c'), 'base only');
   const base = commit();
   const payload = { pull_request: { base: { sha: base }, head: { sha: head, repo: { full_name: 'org/ci' } }, labels: [] } };
   const paths = [beforeName, afterName, 'backend/delete.cpp'].sort();

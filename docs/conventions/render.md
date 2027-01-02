@@ -1,6 +1,6 @@
 # 渲染与 3D 资产域 · 用户约定与防再犯清单
 
-> 汇总原 `SimMaster` 与当前重构全部渲染、光照、材质与 3D 资产约定。**视觉校准以原仓 `refs/图片/` 真实场馆照片为最终标尺，但 `web/` / `backend/` / `tests/` 严禁直接引用 `refs/`；发现一个道具/材质缺陷须横扫同类项一并排查，若某路线连攻 2 次不达标立刻停手提出替代方案。** 跨模块硬契约见 [ARCHITECTURE-CONTRACT.md](../ARCHITECTURE-CONTRACT.md)，全站缺陷样本库见 [LIVE-BUG-DOSSIER.md](../LIVE-BUG-DOSSIER.md)。
+> 汇总原 `SimMaster` 与当前重构全部渲染、光照、材质与 3D 资产约定。**视觉校准以原仓 `refs/图片/` 真实场馆照片为最终标尺，但 `web/` / `backend/` / `tests/` 严禁直接引用 `refs/`；发现一个道具/材质缺陷须横扫同类项一并排查，若某路线连攻 2 次不达标立刻停手提出替代方案。** 跨模块硬契约见 [ARCHITECTURE-CONTRACT.md](../specs/ARCHITECTURE-CONTRACT.md)，全站缺陷样本库见 [LIVE-BUG-DOSSIER.md](../specs/LIVE-BUG-DOSSIER.md)。
 
 ---
 
@@ -51,7 +51,7 @@
    - 首页与赛场同步场馆选择。Web 与共享帧后端均排除超过 250 ms 的挂起间隔，恢复时保留帧时均值。画质预热分步执行，连续操作只提交最新请求。
    - 切换实时阴影 / MSAA / 渲染引擎禁止无提示黑屏闪烁或假死：能热更则热更，需重建管线时保留冻结帧或轻量「正在应用画质设置...」遮罩平滑过渡至新首帧就绪；修复浏览器切 WebGL2 报错。
 4. **可插拔渲染后端抽象、命名规范与本地 `render` 光追铁律**
-   - 保持 `IRenderBackend` 抽象（预留 `wgpu` 插槽）；Three.js WebGPU（自动回退 WebGL2）为主力；本地光追渲染器目录、可执行文件与后端 ID **统一默认全小写 `render` / `render.exe` / `render-shm`**（源码 `backend/render/`、构建 `build/render/<rid>/`、`scripts/build-render.mjs`），仅在按语言规范需首字母大写处用 PascalCase **`Render`**（如 `RenderProcessManager`、`RenderShmBackend`），面向用户 UI 统一称「光追渲染器」。
+   - 保持 `IRenderBackend` 抽象（预留 `wgpu` 插槽）；Three.js WebGPU（自动回退 WebGL2）为主力；本地光追渲染器目录、可执行文件与后端 ID **统一默认全小写 `render` / `render.exe` / `render-shm`**（源码 `backend/render/`、构建 `build/<rid>/render/`、`scripts/build-render.mjs`），仅在按语言规范需首字母大写处用 PascalCase **`Render`**（如 `RenderProcessManager`、`RenderShmBackend`），面向用户 UI 统一称「光追渲染器」。
    - **共享压缩资产直读**：C++17 `render` 支持 `EXT_meshopt_compression`、`KHR_mesh_quantization` 与 `EXT_texture_webp`。Windows D3D12、Linux Vulkan 与 macOS Apple Silicon Metal 共享协议、场景状态与资产。D3D12 真三缓冲 `BufferCount=3 > MaxFrameLatency=2`，有边框窗禁 `ALLOW_TEARING`，光追 PSO 失败回报后降级光栅，仅首帧完成后落盘缓存。
    - **60 FPS 输出与可取消热切**：Electron 通过 1080p 预算、`preload.cjs` 与 `rAF` 直读 `SMFB`，浏览器通过本地 WebSocket 接收二进制帧。两端必须校验首帧 `switchEpoch` 与 `cameraSeq`，切图和切表面丢弃旧回读与延迟队列。启动时保留旧画面与进度提示，可随时取消。按硬件 ID 选卡并显示真实光追能力。
    - **WebGPU 材质/着色器/预热隔离铁律**：
@@ -63,7 +63,7 @@
 
 ## 四、战车灯条、17mm 荧光弹丸、3D 血条与工业相机红线
 
-战车分组按零件加工方向判定。仅正反两面有特征的零件含沉孔在内归板材，另有侧面或斜面特征归 CNC。检查镜像件、同型件和不同连杆内的重复件。底盘胶轮固定黑色橡胶，发射摩擦轮固定白色橡胶，电机、裁判系统与成品传感器壳体统一黑色阳极氧化。灯窗与点阵屏单独绑定。板材和 CNC 在 Web 和原生端均使用包内材质绑定，运行时不提供外观覆盖。参见[机器人包材质表](../../robot-package-guide.md)。
+战车分组按零件加工方向判定。仅正反两面有特征的零件含沉孔在内归板材，另有侧面或斜面特征归 CNC。检查镜像件、同型件和不同连杆内的重复件。底盘胶轮固定黑色橡胶，发射摩擦轮固定白色橡胶，电机、裁判系统与成品传感器壳体统一黑色阳极氧化。灯窗与点阵屏单独绑定。板材和 CNC 在 Web 和原生端均使用包内材质绑定，运行时不提供外观覆盖。参见[机器人包材质表](../robot-package-guide.md)。
 
 **V1.1.0 点阵装甲**
 

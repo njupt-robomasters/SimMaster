@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "appVersion": "0.1.0",
-  "generatedAtIso": "2027-01-02T13:54:22.618Z",
+  "generatedAtIso": "2027-01-02T15:09:19.433Z",
   "maxSingleFileBytes": 20992740,
-  "totalBytes": 95930541,
+  "totalBytes": 95930557,
   "arenas": [
     {
       "id": "rmuc2027_7v7",
@@ -172,7 +172,7 @@
       "labelKey": "robotPackage.TunnelSentry",
       "stage": 2,
       "kind": "robot-local",
-      "totalBytes": 244025,
+      "totalBytes": 244041,
       "fileCount": 4,
       "dependencies": [
         "robot_tunnel_sentry"
@@ -1167,8 +1167,8 @@
     },
     {
       "path": "robots/tunnel_sentry/local/firmware/main.elf",
-      "sizeBytes": 234036,
-      "sha256": "6fbd30426f088fd432af0051d93ce7937918ff65e7da9a1d4d8f976da003a7fe",
+      "sizeBytes": 234052,
+      "sha256": "e17bf3dcd35807d379d08bb9e1327138ad3fc3b369c4f4f1e9f81673d5512bda",
       "contentType": "application/octet-stream",
       "bundleId": "robot-local:tunnel_sentry",
       "stage": 2,

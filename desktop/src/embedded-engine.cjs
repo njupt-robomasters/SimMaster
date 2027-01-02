@@ -62,7 +62,7 @@ function resolveEngineLaunchSpec({ enginePath, isPackaged, roots }) {
 
   const command = enginePath || (isPackaged
     ? path.join(resourcesPath, 'engine', exeName)
-    : path.join(repoRoot, 'build', 'engine', hostRid, 'engine', exeName));
+    : path.join(repoRoot, 'build', hostRid, 'engine', 'engine', exeName));
   return fs.existsSync(command) ? { command, cwd: path.dirname(command) } : null;
 }
 

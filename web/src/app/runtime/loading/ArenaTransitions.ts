@@ -502,11 +502,11 @@ export class ArenaTransitions {
     });
   }
 
-  private reportFirstFrame(seq: number, arenaId: ArenaId, arenaLabel: string): void {
+  private reportFirstFrame(seq: number, _arenaId: ArenaId, arenaLabel: string): void {
     this.progress.advanceSwitchProgress(seq, {
       percent: 100,
       phaseLabel: `3D 赛场首帧就绪 · ${arenaLabel}`,
-      currentFile: arenaId === 'lab_flat' ? '' : `arenas/${arenaId}/field.glb`,
+      currentFile: '',
       canCancel: false,
     });
   }

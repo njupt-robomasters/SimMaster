@@ -8,8 +8,7 @@ size_t Hil::boardIndex(const string &id) const {
     throw std::invalid_argument("Unknown MCU board: " + id);
 }
 std::set<int> Hil::debugPorts() const {
-    std::lock_guard slock(stateGate);
-    return snap.debugPorts;
+    return {};
 }
 bool Hil::debuggerAttached() {
     std::set<int> ports;
@@ -20,7 +19,7 @@ bool Hil::debuggerAttached() {
         ports = snap.debugPorts;
         pids = snap.debugPids;
     }
-    const bool attached = debugConnected(ports, pids);
+    const bool attached = !ports.empty() && debugConnected(ports, pids);
     {
         std::lock_guard slock(stateGate);
         if (snap.gdbListening) snap.gdbAttached = attached;
@@ -28,21 +27,17 @@ bool Hil::debuggerAttached() {
     return attached;
 }
 void Hil::stopDebugLocked() {
-    if (selected < 0 && !proxy) return;
+    if (selected < 0 && swdPort == 0) return;
     std::error_code ec;
     fs::remove(opts.data / "swd", ec);
     const int prevSelected = std::exchange(selected, -1);
-    auto oldProxy = std::move(proxy);
+    swdPort = 0;
     {
         std::lock_guard slock(stateGate);
         snap.gdbListening = false;
         snap.gdbAttached = false;
         snap.debugPorts.clear();
         snap.debugPids.clear();
-    }
-    if (oldProxy) {
-        oldProxy->closeInput();
-        oldProxy->wait(300ms);
     }
     if (prevSelected >= 0 && running && qemu) {
         try { qemu->at(prevSelected).select(255); }
@@ -54,49 +49,24 @@ void Hil::stopDebug() {
     stopDebugLocked();
 }
 void Hil::startDebugLocked() {
-    require(gdbPort >= 0 && gdbPort <= 65535 && tclPort >= 0 && tclPort <= 65535, "Invalid debug port");
     const auto index = boardIndex(debugBoard);
     const int swd = qemu->at(index).select(0);
     require(swd > 0 && swd <= 65535, "SWD unavailable");
     selected = int(index);
+    swdPort = swd;
     try {
-        const auto dir = opts.root / "openocd_proxy";
-        Strings args{"-s", utf8(dir / "scripts"), "-f", "interface/simmaster.cfg",
-                     "-c", "gdb_port " + to_string(gdbPort), "-c", "tcl_port " + to_string(tclPort)};
-        Child::Env env{{"SIMMASTER_MEM_PORT", to_string(swd)}, {"SIMMASTER_CONFIG_DIR", utf8(opts.data)}};
-        auto spawned = std::make_unique<Child>(dir / "bin" / exe("openocd"), args, env,
-            [this](const string &s) { log.write("MCU", s); });
-        const auto end = Clock::now() + 5s;
-        while (spawned->running() && Clock::now() < end) {
-            int tcl = 0, gdb = 0;
-            for (auto &line : split(spawned->tail(), '\n')) {
-                constexpr string_view start = "Info : Listening on port ";
-                if (!line.starts_with(start)) continue;
-                if (line.find("for tcl connections") != line.npos) tcl = std::stoi(line.substr(start.size()));
-                if (line.find("for gdb connections") != line.npos) gdb = std::stoi(line.substr(start.size()));
-            }
-            if (tcl && gdb) {
-                tclPort = tcl;
-                gdbPort = gdb;
-                const int proxyPid = spawned->pid();
-                const int qemuPid = qemu->at(index).pid();
-                proxy = std::move(spawned);
-                atomicWrite(opts.data / "swd", to_string(swd));
-                {
-                    std::lock_guard slock(stateGate);
-                    snap.debugBoard = debugBoard;
-                    snap.gdbPort = gdbPort;
-                    snap.tclPort = tclPort;
-                    snap.gdbListening = true;
-                    snap.gdbAttached = false;
-                    snap.debugPorts = {gdbPort, tclPort};
-                    snap.debugPids = {proxyPid, qemuPid};
-                }
-                return;
-            }
-            std::this_thread::sleep_for(10ms);
+        const int qemuPid = qemu->at(index).pid();
+        atomicWrite(opts.data / "swd", to_string(swd));
+        {
+            std::lock_guard slock(stateGate);
+            snap.debugBoard = debugBoard;
+            snap.gdbPort = 0;
+            snap.tclPort = 0;
+            snap.gdbListening = true;
+            snap.gdbAttached = false;
+            snap.debugPorts = {swd};
+            snap.debugPids = {qemuPid};
         }
-        throw std::runtime_error("OpenOCD startup failed: " + spawned->tail());
     } catch (...) {
         stopDebugLocked();
         throw;
@@ -121,14 +91,12 @@ void Hil::toggle(const Json &p) {
     const string target = field(p, "enabled", false) ? boards.at(boardIndex(field(p, "boardId"))).id : "";
     stopDebugLocked();
     debugBoard = target;
-    gdbPort = field(p, "gdbPort", 3333);
-    tclPort = field(p, "tclPort", 6666);
     fault.clear();
     {
         std::lock_guard slock(stateGate);
         snap.debugBoard = debugBoard;
-        snap.gdbPort = gdbPort;
-        snap.tclPort = tclPort;
+        snap.gdbPort = 0;
+        snap.tclPort = 0;
         snap.fault.clear();
     }
     if (running && !target.empty()) {

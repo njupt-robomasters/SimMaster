@@ -12,8 +12,8 @@ for (const rid of ['macos-arm64', 'linux-x64', 'windows-x64']) {
     checkQemuBuildPath(base + '/单片机', rid);
     assert.throws(() => checkQemuBuildPath(base + '/source build', rid), /spaces or colons/);
     assert.throws(() => checkQemuBuildPath(base + '/source:build', rid), /spaces or colons/);
-    assert.equal(plan.exe, rid === 'windows-x64' ? 'qemu-system-arm.exe' : 'qemu-system-arm');
-    assert.ok(plan.output.endsWith(path.join('build', 'qemu', rid)));
+    assert.equal(plan.exe, rid === 'windows-x64' ? 'qemu.exe' : 'qemu');
+    assert.ok(plan.output.endsWith(path.join('build', rid, 'qemu')));
     assert.deepEqual(plan.configure.filter(k => k.startsWith('--target-list=')), ['--target-list=arm-softmmu']);
     for (const flag of ['--enable-tcg', '--without-default-devices', '--disable-plugins']) {
       assert.ok(plan.configure.includes(flag));

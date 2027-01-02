@@ -44,12 +44,12 @@ void Sensors::request(Command cmd) {
     commands.push_back(std::move(cmd));
     wake.notify_one();
 }
-
-void Sensors::bind(Channels next, std::shared_ptr<Scanner> scanner, Json bindings) {
+void Sensors::bind(Channels next, Channels declared, std::shared_ptr<Scanner> scanner, Json bindings) {
     std::lock_guard guard(gate);
     requestedSource = std::move(scanner);
     requestedMounts = std::move(bindings);
     desired = std::move(next);
+    desiredDeclared = std::move(declared);
     wake.notify_one();
 }
 
@@ -89,7 +89,7 @@ void Sensors::update(const Json &p) {
         usbBridge.port(), usbBridge.listening(), opts.ephemeralSensors,
         usbBridge.cameraEnabled(), usbBridge.cdcEnabled(), lidarCtrl.isEnabled(),
         lidarCtrl.active(), lidarCtrl.activeTarget(), lidarCtrl.activeSourceIp(),
-        lidarCtrl.activePort(), usbBridge.channels(),
+        lidarCtrl.activePort(), usbBridge.channels().empty() ? declaredChannels : usbBridge.channels(),
     };
     auto applied = settings.applyPatch(p, ctx);
     if (applied.shouldPersist) atomicWrite(file, applied.next.data.dump(2));
@@ -113,7 +113,7 @@ Json Sensors::describe() {
         {"availableWslDistros", distros},
         {"lastError", error.empty() ? Json(nullptr) : Json(error)},
     };
-    usbBridge.writeStatus(value, settings, live, camRevision);
+    usbBridge.writeStatus(value, settings, live, camRevision, declaredChannels);
     lidarCtrl.writeStatus(value, settings);
     return value;
 }
@@ -137,7 +137,7 @@ void Sensors::loop(std::stop_token stop) {
     auto wslGuard = [this] { ensureWsl(); };
     while (!stop.stop_requested()) {
         Command cmd;
-        Channels nextChannels;
+        Channels nextChannels, nextDeclared;
         std::shared_ptr<Scanner> desiredSource;
         Json desiredMounts;
         std::set<string> currentPeers;
@@ -151,6 +151,7 @@ void Sensors::loop(std::stop_token stop) {
                 commands.pop_front();
             }
             nextChannels = desired;
+            nextDeclared = desiredDeclared;
             desiredSource = requestedSource;
             desiredMounts = requestedMounts;
             currentPeers = paired;
@@ -168,11 +169,14 @@ void Sensors::loop(std::stop_token stop) {
 
         uint64_t currentUrgent = 0;
         camera.settings(nullptr, &currentUrgent);
+        const bool declaredChanged = !std::equal(
+            declaredChannels.begin(), declaredChannels.end(), nextDeclared.begin(), nextDeclared.end(),
+            [](const auto &a, const auto &b) { return a->board == b->board && a->endpoint == b->endpoint; });
+        if (declaredChanged) declaredChannels = std::move(nextDeclared);
         const bool rebound = lidarCtrl.needsRebind(desiredSource, desiredMounts);
-        const bool changed = rebound || usbBridge.channelsDiffer(nextChannels);
+        const bool changed = rebound || usbBridge.channelsDiffer(nextChannels) || declaredChanged;
         const bool due = Clock::now() >= nextStatus;
         if (cmd.type.empty() && !changed && !due && camUrgentRevision == currentUrgent) continue;
-
         const bool configuring = cmd.type == "sensors.configure" && cmd.payload.is_object() && !cmd.payload.empty();
         const bool touchesLidar = configuring &&
             (cmd.payload.contains("mid360SourceHost") || cmd.payload.contains("mid360TargetHost") ||

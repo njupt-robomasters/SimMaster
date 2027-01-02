@@ -82,4 +82,7 @@ export async function configureMacBundle(layout, sources, version, rid) {
 export function signMacBundle(layout) {
   execFileSync('codesign', ['--force', '--deep', '--sign', '-', '--timestamp=none', layout.bundle], { stdio: 'inherit' });
   execFileSync('codesign', ['--verify', '--deep', '--strict', layout.bundle], { stdio: 'inherit' });
+  const proxyBin = path.join(layout.proxy, 'bin', 'openocd');
+  execFileSync('codesign', ['--force', '--sign', '-', '--timestamp=none', proxyBin], { stdio: 'inherit' });
+  execFileSync('codesign', ['--verify', '--strict', proxyBin], { stdio: 'inherit' });
 }

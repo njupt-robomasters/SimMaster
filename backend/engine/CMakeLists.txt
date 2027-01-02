@@ -108,7 +108,7 @@ if(WIN32)
     target_link_options(SimMaster.Engine PRIVATE /DELAYLOAD:mujoco.dll)
 elseif(APPLE)
     target_link_libraries(SimMaster.Engine PRIVATE "-framework CoreServices" "-framework CoreFoundation")
-    set_target_properties(SimMaster.Engine PROPERTIES BUILD_WITH_INSTALL_RPATH YES INSTALL_RPATH "@executable_path/runtime/mujoco")
+    set_target_properties(SimMaster.Engine PROPERTIES BUILD_WITH_INSTALL_RPATH YES INSTALL_RPATH "@executable_path/runtime")
     # Launch Services needs a registered .app for URL events. Keep the native
     # command-line executable beside it for headless and embedded launches.
     enable_language(OBJCXX)
@@ -120,23 +120,22 @@ elseif(APPLE)
     target_link_libraries(SimMasterEngineLauncher PRIVATE "-framework AppKit" "-framework Foundation")
     install(TARGETS SimMasterEngineLauncher BUNDLE DESTINATION .)
 else()
-    set_target_properties(SimMaster.Engine PROPERTIES BUILD_WITH_INSTALL_RPATH YES INSTALL_RPATH "$ORIGIN/runtime/mujoco")
+    set_target_properties(SimMaster.Engine PROPERTIES BUILD_WITH_INSTALL_RPATH YES INSTALL_RPATH "$ORIGIN/runtime")
 endif()
 install(TARGETS SimMaster.Engine RUNTIME DESTINATION .)
+set(OPENOCD_PROXY_DIR "${CMAKE_INSTALL_PREFIX}/../../openocd_proxy" CACHE PATH "Independent openocd_proxy staging directory")
 add_executable(openocd openocd/main.cpp openocd/probe.cpp openocd/commands.cpp openocd/emberprobe.cpp openocd/gdb.cpp)
 target_link_libraries(openocd PRIVATE platform)
 target_precompile_headers(openocd PRIVATE core/base.hpp core/socket.hpp)
-install(TARGETS openocd RUNTIME DESTINATION openocd_proxy/bin)
-install(DIRECTORY boards DESTINATION runtime)
-install(FILES sensors/genicam.xml DESTINATION runtime)
-install(FILES "${MUJOCO_SDK}/VERSION" DESTINATION runtime/mujoco)
+install(TARGETS openocd RUNTIME DESTINATION "${OPENOCD_PROXY_DIR}/bin")
+install(DIRECTORY manifests DESTINATION runtime)
 if(WIN32)
-    install(FILES "${MUJOCO_SDK}/mujoco.dll" DESTINATION runtime/mujoco)
+    install(FILES "${MUJOCO_SDK}/mujoco.dll" DESTINATION runtime)
 elseif(APPLE)
-    install(FILES "${MUJOCO_SDK}/libmujoco.dylib" DESTINATION runtime/mujoco)
+    install(FILES "${MUJOCO_SDK}/libmujoco.dylib" DESTINATION runtime)
 else()
     file(STRINGS "${MUJOCO_SDK}/VERSION" sdk_version LIMIT_COUNT 1)
-    install(FILES "${MUJOCO_SDK}/libmujoco.so" DESTINATION runtime/mujoco RENAME "libmujoco.so.${sdk_version}")
+    install(FILES "${MUJOCO_SDK}/libmujoco.so" DESTINATION runtime RENAME "libmujoco.so.${sdk_version}")
 endif()
 
 if(BUILD_TESTING)
@@ -159,14 +158,14 @@ if(BUILD_TESTING)
                 "${MUJOCO_SDK}/libmujoco.dylib"
                 "$<TARGET_FILE_DIR:lidar_imu_test>/libmujoco.dylib")
         set_target_properties(lidar_imu_test PROPERTIES BUILD_WITH_INSTALL_RPATH YES
-            INSTALL_RPATH "@loader_path;@loader_path/../engine/runtime/mujoco;${CMAKE_INSTALL_PREFIX}/runtime/mujoco;${MUJOCO_SDK}")
+            INSTALL_RPATH "@loader_path;@loader_path/../engine/runtime;${CMAKE_INSTALL_PREFIX}/runtime;${MUJOCO_SDK}")
     else()
         add_custom_command(TARGET lidar_imu_test POST_BUILD
             COMMAND "${CMAKE_COMMAND}" -E copy_if_different
                 "${MUJOCO_SDK}/libmujoco.so"
                 "$<TARGET_FILE_DIR:lidar_imu_test>/libmujoco.so.${sdk_version}")
         set_target_properties(lidar_imu_test PROPERTIES BUILD_WITH_INSTALL_RPATH YES
-            INSTALL_RPATH "$ORIGIN;$ORIGIN/../engine/runtime/mujoco;${CMAKE_INSTALL_PREFIX}/runtime/mujoco;${MUJOCO_SDK}")
+            INSTALL_RPATH "$ORIGIN;$ORIGIN/../engine/runtime;${CMAKE_INSTALL_PREFIX}/runtime;${MUJOCO_SDK}")
     endif()
     add_test(NAME engine_lidar_imu COMMAND lidar_imu_test
         "${CMAKE_CURRENT_SOURCE_DIR}/../../assets"
@@ -181,7 +180,7 @@ if(BUILD_TESTING)
     target_link_libraries(sensors_unit_test PRIVATE platform usbip http robot_assets xml miniz "${TURBOJPEG}")
     target_precompile_headers(sensors_unit_test PRIVATE core/base.hpp core/socket.hpp)
     add_test(NAME engine_sensors_unit COMMAND sensors_unit_test
-        "${CMAKE_CURRENT_SOURCE_DIR}/sensors/genicam.xml")
+        "${CMAKE_CURRENT_SOURCE_DIR}/manifests/camera-hikvision-u3v.xml")
     add_executable(usbip_test tests/usbip_test.cpp)
     target_link_libraries(usbip_test PRIVATE usbip)
     add_test(NAME engine_usbip COMMAND usbip_test)
@@ -213,7 +212,7 @@ if(BUILD_TESTING)
                 "${MUJOCO_SDK}/libmujoco.dylib"
                 "$<TARGET_FILE_DIR:engine_core_test>/libmujoco.dylib")
         set_target_properties(engine_core_test PROPERTIES BUILD_WITH_INSTALL_RPATH YES
-            INSTALL_RPATH "@loader_path;${CMAKE_INSTALL_PREFIX}/runtime/mujoco;${MUJOCO_SDK}")
+            INSTALL_RPATH "@loader_path;${CMAKE_INSTALL_PREFIX}/runtime;${MUJOCO_SDK}")
     else()
         # Copy (not symlink) libmujoco.so.<version> beside engine_core_test so both cold
         # builds and cache-hit CI runs (without tools/mujoco/) resolve SONAME cleanly.
@@ -222,11 +221,11 @@ if(BUILD_TESTING)
                 "${MUJOCO_SDK}/libmujoco.so"
                 "$<TARGET_FILE_DIR:engine_core_test>/libmujoco.so.${sdk_version}")
         set_target_properties(engine_core_test PROPERTIES BUILD_WITH_INSTALL_RPATH YES
-            INSTALL_RPATH "$ORIGIN;${CMAKE_INSTALL_PREFIX}/runtime/mujoco;${MUJOCO_SDK}")
+            INSTALL_RPATH "$ORIGIN;${CMAKE_INSTALL_PREFIX}/runtime;${MUJOCO_SDK}")
     endif()
     add_test(NAME engine_core COMMAND engine_core_test
         "${CMAKE_CURRENT_SOURCE_DIR}/../../assets"
-        "${CMAKE_CURRENT_SOURCE_DIR}/boards"
+        "${CMAKE_CURRENT_SOURCE_DIR}/manifests"
         "${MUJOCO_SDK}")
     add_custom_target(engine_tests ALL
         COMMAND "${CMAKE_CTEST_COMMAND}" --output-on-failure --no-tests=error -R "^engine_" -C "$<CONFIG>"

@@ -169,7 +169,7 @@ bool UsbBridge::reconcile(const Channels &next, const SensorSettings &settings, 
         config.bayer = mode == "u3v";
         camera.configure(config, /*urgent=*/true);
         video = mode == "u3v"
-            ? makeU3v(cameraId, camera, opts.root / "runtime" / "genicam.xml")
+            ? makeU3v(cameraId, camera, opts.root / "runtime" / "manifests" / "camera-hikvision-u3v.xml")
             : makeUvc(cameraId, camera);
         usb->replace(1, video);
         try {
@@ -216,10 +216,12 @@ bool UsbBridge::reconcile(const Channels &next, const SensorSettings &settings, 
     return attempted;
 }
 
-void UsbBridge::writeStatus(Json &value, const SensorSettings &settings, const CameraSettings &live, uint64_t camRevision) {
+void UsbBridge::writeStatus(Json &value, const SensorSettings &settings, const CameraSettings &live, uint64_t camRevision,
+                            const Channels &declaredChannels) {
     const auto videoId = settings.cameraIdentity();
-    const auto primarySerialId = settings.serialIdentity(appliedChannels.empty() ? nullptr : appliedChannels.front().get());
-    const auto primarySerialLink = appliedChannels.empty() ? string{} : settings.serialLinkFor(*appliedChannels.front());
+    const auto &portList = appliedChannels.empty() ? declaredChannels : appliedChannels;
+    const auto primarySerialId = settings.serialIdentity(portList.empty() ? nullptr : portList.front().get());
+    const auto primarySerialLink = portList.empty() ? string{} : settings.serialLinkFor(*portList.front());
 
     Json nodes = Json::array();
     Json ports = Json::array();
@@ -252,8 +254,8 @@ void UsbBridge::writeStatus(Json &value, const SensorSettings &settings, const C
             ++globalIndex;
         }
     }
-    for (size_t i = 0; i < appliedChannels.size(); ++i) {
-        auto &c = *appliedChannels[i];
+    for (size_t i = 0; i < portList.size(); ++i) {
+        auto &c = *portList[i];
         auto id = settings.serialIdentity(&c);
         auto link = settings.serialLinkFor(c);
         ports.push_back({{"key", SensorSettings::channelKey(c)}, {"boardName", c.board},

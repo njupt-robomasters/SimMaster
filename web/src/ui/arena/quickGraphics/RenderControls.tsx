@@ -10,7 +10,7 @@ import {
 } from '@/ui/settings/graphicsPresetUtils';
 import { NativeGpuControls, WebGpuControls } from '../GraphicsGpuControls';
 import { NativeSegmentedSelector, SM_THEME, TacticalToggleSwitch } from '../arenaTheme';
-import { CapabilitySegmentedBar, PresetSelector } from './GraphicsSelectors';
+import { CapabilitySegmentedBar, GRAPHICS_SECTION_TITLE_CLASS, PresetSelector } from './GraphicsSelectors';
 
 export function useRenderBackend(
   activeRenderBackendIdOverride?: RenderBackendId,
@@ -65,15 +65,15 @@ export function BackendSettings({ backend, renderStatsOverride, maxFps, handheld
   const backends = getRenderBackendOptions(capabilities, renderStarting, t('mcu.Connect'))
     .filter(option => !handheld || !option.requiresDesktopClient);
   return (
-    <section className="space-y-1.5">
+    <section className="space-y-2">
       <div className="space-y-1">
-        <div className="text-[11px] text-[#B4C6DA]">体育馆</div>
+        <div className={GRAPHICS_SECTION_TITLE_CLASS}>体育馆</div>
         <NativeSegmentedSelector<VenueId> height={25} value={venueId} options={VENUE_OPTIONS} onChange={setVenueId} />
       </div>
 
       <div className="space-y-1">
         <div className="flex items-center justify-between gap-2">
-          <span className="text-[11px] text-[#B4C6DA]">渲染后端</span>
+          <span className={GRAPHICS_SECTION_TITLE_CLASS}>渲染后端</span>
           {capabilities.isElectronShell && !capabilities.localEngineConnected && (
             <span className="text-[10px] text-[#7CE6FC]" data-electron-engine-connecting>
               {t('mcu.Connect')}
@@ -97,7 +97,7 @@ export function BackendSettings({ backend, renderStatsOverride, maxFps, handheld
       {isNativeRenderActive ? <NativeGpuControls /> : <WebGpuControls stats={renderStatsOverride} />}
 
       <div className="space-y-1">
-        <div className="text-[11px] text-[#B4C6DA]">帧率上限</div>
+        <div className={GRAPHICS_SECTION_TITLE_CLASS}>帧率上限</div>
         <NativeSegmentedSelector<number>
           height={24}
           accentColor={SM_THEME.blueCyan}
@@ -135,41 +135,39 @@ export function QualitySettings({ backend, renderQuality, defaultOpen, handheld 
   }
 
   return (
-    <section className="space-y-1.5">
-      <div className="space-y-1">
-        <PresetSelector<QualityPreset>
-          kind="quality"
-          defaultOpen={defaultOpen}
-          accentColor={SM_THEME.greenBright}
-          value={renderQuality.preset}
-          options={QUALITY_PRESET_OPTIONS}
-          onChange={(preset) => applyQualityPreset(preset, patchRenderQuality, handheld)}
+    <section className="space-y-2">
+      <PresetSelector<QualityPreset>
+        kind="quality"
+        defaultOpen={defaultOpen}
+        accentColor={SM_THEME.greenBright}
+        value={renderQuality.preset}
+        options={QUALITY_PRESET_OPTIONS}
+        onChange={(preset) => applyQualityPreset(preset, patchRenderQuality, handheld)}
+      >
+        <div
+          className="p-2 rounded-[4px] bg-[#070C15]/85 border border-[#283C54] space-y-1.5"
+          data-quality-details-panel
         >
-          <div
-            className="p-2 rounded-[4px] bg-[#070C15]/85 border border-[#283C54] space-y-1.5"
-            data-quality-details-panel
-          >
-            {!isNativeRenderActive && (
-              <div className="space-y-1">
-                <div className="text-[11px] text-[#B4C6DA]">渲染分辨率倍率</div>
-                <NativeSegmentedSelector<number>
-                  height={24}
-                  value={snapRenderScale(renderQuality.renderScale, scaleOptions)}
-                  options={scaleOptions}
-                  onChange={(renderScale) => patchRenderQuality({ renderScale })}
-                />
-              </div>
-            )}
-            {nativeLighting?.pbr !== false && (
-              <TacticalToggleSwitch title="实时阴影" compact checked={renderQuality.shadows} onChange={(shadows) => patchRenderQuality({ shadows })} />
-            )}
-            <TacticalToggleSwitch title="多重采样 MSAA" compact checked={renderQuality.msaa} onChange={(msaa) => patchRenderQuality({ msaa })} />
-          </div>
-        </PresetSelector>
-      </div>
+          {!isNativeRenderActive && (
+            <div className="space-y-1">
+              <div className="text-[11px] text-[#B4C6DA]">渲染分辨率倍率</div>
+              <NativeSegmentedSelector<number>
+                height={24}
+                value={snapRenderScale(renderQuality.renderScale, scaleOptions)}
+                options={scaleOptions}
+                onChange={(renderScale) => patchRenderQuality({ renderScale })}
+              />
+            </div>
+          )}
+          {nativeLighting?.pbr !== false && (
+            <TacticalToggleSwitch title="实时阴影" compact checked={renderQuality.shadows} onChange={(shadows) => patchRenderQuality({ shadows })} />
+          )}
+          <TacticalToggleSwitch title="多重采样 MSAA" compact checked={renderQuality.msaa} onChange={(msaa) => patchRenderQuality({ msaa })} />
+        </div>
+      </PresetSelector>
 
       <div className="space-y-1">
-        <div className="text-[11px] font-semibold text-[#EEF4FC]">光线追踪</div>
+        <div className={GRAPHICS_SECTION_TITLE_CLASS}>光线追踪</div>
         <CapabilitySegmentedBar<RayTracingMode>
           height={25}
           accentColor={SM_THEME.amber}

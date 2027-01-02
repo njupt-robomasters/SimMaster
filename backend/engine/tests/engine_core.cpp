@@ -98,17 +98,18 @@ void testPoseShmAcquireRelease(const fs::path &assetsRoot, const fs::path &cache
     int qp = world.model->jnt_qposadr[freeJoint];
     PosePublisher stressPub(world);
     std::atomic<bool> stop{false};
+    std::atomic<unsigned> reads{0};
     std::jthread writer([&] {
-        for (uint64_t tick = 1; tick <= 2000 && !stop.load(std::memory_order_relaxed); ++tick) {
+        for (uint64_t tick = 1; tick <= 200000 && (!stop.load(std::memory_order_relaxed) || tick <= 2000); ++tick) {
             world.data->qpos[qp + 0] = double(tick);
             world.data->qpos[qp + 1] = double(tick) * 2.0;
             world.data->qpos[qp + 2] = double(tick) * 3.0;
             stressPub.publish(world, tick * 1000);
+            if (tick >= 2000 && reads.load(std::memory_order_relaxed) >= 50) break;
         }
         stop.store(true, std::memory_order_release);
     });
-    unsigned reads = 0;
-    while (!stop.load(std::memory_order_acquire) || reads < 50) {
+    for (;;) {
         PosePublisher::Slot s{};
         uint64_t sSeq = 0;
         if (PosePublisher::readLatest(stressPub.raw(), s, sSeq)) {
@@ -116,12 +117,23 @@ void testPoseShmAcquireRelease(const fs::path &assetsRoot, const fs::path &cache
             float expected = float(s.us / 1000);
             require(s.position[0] == expected && s.position[1] == expected * 2.f && s.position[2] == expected * 3.f,
                     "PoseSample position torn across sequence");
-            ++reads;
+            reads.fetch_add(1, std::memory_order_relaxed);
         }
-        if (stop.load(std::memory_order_acquire)) break;
+        if (stop.load(std::memory_order_acquire)) {
+            if (reads.load(std::memory_order_relaxed) > 0) break;
+            PosePublisher::Slot finalSlot{};
+            uint64_t finalSeq = 0;
+            require(PosePublisher::readLatest(stressPub.raw(), finalSlot, finalSeq),
+                    "PosePublisher final readLatest failed");
+            float expected = float(finalSlot.us / 1000);
+            require(finalSlot.position[0] == expected && finalSlot.position[1] == expected * 2.f && finalSlot.position[2] == expected * 3.f,
+                    "PoseSample final position torn");
+            reads.fetch_add(1, std::memory_order_relaxed);
+            break;
+        }
     }
     writer.join();
-    require(reads > 0, "PosePublisher stress test performed no reads");
+    require(reads.load() > 0, "PosePublisher stress test performed no reads");
 }
 
 void testWorldResetAndSyncRemoteAndFeeder(const fs::path &assetsRoot, const fs::path &cacheRoot) {
@@ -333,7 +345,9 @@ void testOpenocdIsolationSandboxAndDualGdb(const fs::path &boardsDir) {
                 if (ec || n != 1) break;
                 Packet reply;
                 reply.put<uint8_t>(0);
-                if (op == 3) {
+                if (op == 14) {
+                    reply.text(readFile(boardsDir / "board-stm32f407.json"));
+                } else if (op == 3) {
                     reply.text("f407");
                     reply.put<uint8_t>(1); // halted
                     reply.put<uint64_t>(0);
@@ -487,7 +501,7 @@ int main(int argc, char **argv) try {
     const auto exeDir = executableDir();
     const std::array<fs::path, 3> candidates{
         exeDir / "mujoco.dll",
-        exeDir.parent_path() / "engine" / "runtime" / "mujoco" / "mujoco.dll",
+        exeDir.parent_path() / "engine" / "runtime" / "mujoco.dll",
         mujocoSdk / "mujoco.dll",
     };
     bool loaded = false;

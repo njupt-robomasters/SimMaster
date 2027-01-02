@@ -73,7 +73,7 @@ export class BundleProgress {
     return bytes * 1000 / Math.max(100, now - this.samples[0].time);
   }
 
-  update(currentFile: string, force: boolean, error: string | null = null): void {
+  update(currentFile: string, force: boolean, error: string | null = null, isComplete = false): void {
     if (!this.notify) return;
     const now = performance.now();
     if (!force && now - this.lastEmitMs < PROGRESS_THROTTLE_MS) return;
@@ -83,7 +83,7 @@ export class BundleProgress {
     const totalBytes = Math.max(this.result.totalBytes - this.result.cachedBytes, downloadedBytes);
     const ratio = totalBytes > 0 ? downloadedBytes / totalBytes
       : totalFileCount > 0 ? (cachedFileCount + downloadedFileCount) / totalFileCount : 1;
-    const complete = currentFile === '';
+    const complete = isComplete || currentFile === '';
     const percent = complete ? this.maxPercent
       : Math.min(this.maxPercent, Math.round(ratio * 100 * (this.maxPercent / 100) * 10) / 10);
     this.notify({
@@ -93,7 +93,7 @@ export class BundleProgress {
       downloadedBytes,
       totalBytes,
       percent,
-      speedBytesPerSec: this.speed(now),
+      speedBytesPerSec: complete ? 0 : this.speed(now),
       cachedFileCount,
       downloadedFileCount,
       totalFileCount,

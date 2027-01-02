@@ -97,9 +97,9 @@ function useSensorNotices(onCopyNotice: AlgorithmPeripheralsSectionProps['onCopy
  * - Card 1: USB 串口 (CDC-ACM)
  * - Card 2: 工业相机 (UVC / 海康 USB3 Vision)
  * - Card 3: MID-360 雷达
- * Each card collapses cleanly when OFF, holds per-card pending transition state (`挂载中…` / `卸载中…`)
- * to eliminate switch flicker during async WSL2 operations, and pure-web sessions gate the entire
- * section behind `DesktopClientHoverTip` with all switches disabled.
+ * Toggle switches control mount/enable only; when unlocked, parameters stay visible and editable even
+ * while OFF, with common settings exposed directly and low-frequency identity/noise options tucked
+ * under "高级设置 ▾". Pure-web sessions gate the section behind `DesktopClientHoverTip`.
  */
 export function AlgorithmPeripheralsSection({
   sensorsStatus,

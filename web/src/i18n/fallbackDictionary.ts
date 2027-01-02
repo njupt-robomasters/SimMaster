@@ -165,6 +165,7 @@ const fallbackLabels = {
   'mcu.ElfPath': ['固件 ELF 路径', 'ELF firmware path'],
   'mcu.ElfPathHint': ['输入或选择本地 .elf 固件路径', 'Enter or select a local .elf file'],
   'mcu.EnableSwd': ['开启 SWD 调试接口', 'Enable SWD debugging'],
+  'mcu.SwdReady': ['SWD 调试已就绪（外部 OpenOCD 连接）', 'SWD debug ready (external OpenOCD)'],
   'mcu.EngineUnavailable': ['本地引擎尚未就绪，请稍候重试', 'The local engine is starting. Try again in a moment.'],
   'mcu.Erase': ['清存储', 'Clear storage'],
   'mcu.Factory': ['出厂固件', 'Factory firmware'],

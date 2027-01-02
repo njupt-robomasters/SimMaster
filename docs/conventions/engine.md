@@ -1,6 +1,6 @@
 # 本地引擎、电控与算法外设
 
-[硬契约](../ARCHITECTURE-CONTRACT.md) · [引擎模块](../../../backend/engine/MODULE.md) · [QEMU 机器](../../../backend/qemu-mcu/MODULE.md)
+[硬契约](../specs/ARCHITECTURE-CONTRACT.md) · [引擎模块](../../backend/engine/MODULE.md) · [QEMU 机器](../../backend/qemu/MODULE.md)
 
 ## 一、1 kHz HIL
 
@@ -12,7 +12,7 @@
 - 每板一个 QEMU 进程和 ELF。只读出厂固件低于 500 KB。用户存储按车型、板 ID 隔离。恢复固件保留板载存储，清空存储保留用户固件。退出时收回 QEMU、调试器与 render，避免在 1 kHz 内记录逐步日志。
 - 电气参数、限功、超电和弹速散布可热更新。`0x0301` 图元按合法帧尾限频并透传。VT13 使用反射多项式 `0x8408`、初值 `0xFFFF` 的 CRC-16/MCRF4XX。
 - DMA 每次 EN 上升沿重装缓冲。USART 测 IDLEIE 和不同字宽。bxCAN 验证 HAL 的 INRQ/SLEEP。DWC2 上电 FIFO 与 OUT 完成时序、EP0 设备和字符串描述符均用真实固件核对。CPU 暂停时继续推进其他板，恢复时丢弃过期输入。ELF 加载使用物理地址。
-- SWD/GDB/FastTcl 位于 `openocd_proxy/bin/`，脚本路径相对可执行文件为 `../scripts/`。`--config-dir` 覆盖时外部调试器使用同一 `SIMMASTER_CONFIG_DIR`。
+- SWD/GDB/FastTcl 代理位于包根 `openocd_proxy/bin/`，脚本路径相对可执行文件为 `../scripts/`，完全解耦于 `SimMaster.Engine`（仅由外部 IDE / EmberProbe 拉起，通过 `user_data/swd` 与 QEMU SWD `opcode 14` 通信）。`--config-dir` 覆盖时外部调试器使用同一 `SIMMASTER_CONFIG_DIR`。
 - **供电、电池与五连杆执行器**：电池（$V_{oc}\in[18,26]\text{ V}$ 默认 `25.2 V`，$R_{int}\in[0,100]\text{ m}\Omega$ 默认 `40 mΩ`）与超电共用同一母线电压解析解；轮腿仅左右驱动轮计入 `chassis` 限功，4 颗 DM8009 归 `gimbal` 并计入整车总负荷；五连杆经 $J^T$ 映射后须解除 MuJoCo 执行器 `ctrllimited` 上限防起跳后仰甩头；`mj_step` 后刷新姿态防 IMU 错拍；上行 `0x0301` 严格按合法帧尾计时 `30 Hz` 限频丢帧。
 
 ## 二、全局实时时间域解耦铁律（MCU 慢放隔离与跨时间域零队列）
@@ -53,8 +53,8 @@
 
 ## 四、工具链、严格回环租约与打包边界
 
-- 工具链按 `tools/<工具>/<平台>/` 安装并校验下载摘要，构建隔离在 `build/<模块>/<平台>/`。
-- **回环和单一操作权租约**。本机 HTTP 和 WS 默认在 `127.0.0.1:18740–18744` 选用空闲端口。[独立引擎](../../engine-cli.md)支持自定义范围。局域网监听须显式开启并使用独立配对口令，禁止 mDNS 和局域网静态站。同一时刻只有主控可写，`control.takeover` 接管时 MCU、WSL 和联机保持连接。
+- 工具链按 `tools/<工具>/<平台>/` 安装并校验下载摘要，原生构建按平台隔离在 `build/<平台>/<模块>/`（Web 位于 `build/web/`）。
+- **回环和单一操作权租约**。本机 HTTP 和 WS 默认在 `127.0.0.1:18740–18744` 选用空闲端口。[独立引擎](../engine-cli.md)支持自定义范围。局域网监听须显式开启并使用独立配对口令，禁止 mDNS 和局域网静态站。同一时刻只有主控可写，`control.takeover` 接管时 MCU、WSL 和联机保持连接。
 - **Windows 资源**。保留 `SimMaster.Engine.exe` 官方 `icon.ico` 和 `SimMaster` / `SimMaster Contributors` PE 元数据。
 - **外设入口**。`SimMaster.Engine usbip` 由 C++ 管理挂载、软链、状态和卸载。WSL2 仅使用内置的短 shell 命令和系统工具。`SimMaster.Engine doctor` 与 `check` 共用自检、预览和显式配置入口，海康相机优先 MVS 再选 Aravis。运行时禁用 Python、外置挂载脚本或仓库级 `scripts/`。
 
