@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 
 const SCOPE_MIN_WIDTH = 760;
 const SCOPE_MIN_HEIGHT = 380;
@@ -70,8 +70,16 @@ export function useScopeWindow() {
   });
   const panelBoundsRef = useRef({ pos: panelPos, size: panelSize });
   panelBoundsRef.current = { pos: panelPos, size: panelSize };
+  const interactionCleanupRef = useRef<(() => void) | null>(null);
 
-  useEffect(() => {
+  const stopInteractionListeners = useCallback(() => {
+    interactionCleanupRef.current?.();
+    interactionCleanupRef.current = null;
+  }, []);
+
+  // Attach global pointermove/up/cancel/blur listeners strictly while dragging or resizing.
+  const ensureInteractionListeners = useCallback(() => {
+    if (typeof window === 'undefined' || interactionCleanupRef.current) return;
     const onMove = (e: PointerEvent) => {
       const drag = dragRef.current;
       if (drag) {
@@ -102,7 +110,21 @@ export function useScopeWindow() {
     const onUp = () => {
       dragRef.current = null;
       resizeRef.current = null;
+      stopInteractionListeners();
     };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+    window.addEventListener('blur', onUp);
+    interactionCleanupRef.current = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      window.removeEventListener('blur', onUp);
+    };
+  }, [stopInteractionListeners]);
+
+  useEffect(() => {
     const onViewportResize = () => {
       const { pos, size } = panelBoundsRef.current;
       const prelimSize = clampScopeSizeToViewport(size.width, size.height, SCOPE_VIEWPORT_MARGIN, SCOPE_VIEWPORT_MARGIN);
@@ -111,40 +133,37 @@ export function useScopeWindow() {
       setPanelPos(clampedPos);
       setPanelSize(clampedSize);
     };
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-    window.addEventListener('pointercancel', onUp);
-    window.addEventListener('blur', onUp);
     window.addEventListener('resize', onViewportResize);
     return () => {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-      window.removeEventListener('pointercancel', onUp);
-      window.removeEventListener('blur', onUp);
       window.removeEventListener('resize', onViewportResize);
+      stopInteractionListeners();
     };
-  }, []);
+  }, [stopInteractionListeners]);
 
-  const startDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
+  const startDrag = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
+    const curPos = panelBoundsRef.current.pos;
     dragRef.current = {
       startX: event.clientX,
       startY: event.clientY,
-      originX: panelPos.x,
-      originY: panelPos.y,
+      originX: curPos.x,
+      originY: curPos.y,
     };
-  };
+    ensureInteractionListeners();
+  }, [ensureInteractionListeners]);
 
-  const startResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+  const startResize = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     event.stopPropagation();
     event.preventDefault();
+    const curSize = panelBoundsRef.current.size;
     resizeRef.current = {
       startX: event.clientX,
       startY: event.clientY,
-      originW: panelSize.width,
-      originH: panelSize.height,
+      originW: curSize.width,
+      originH: curSize.height,
     };
-  };
+    ensureInteractionListeners();
+  }, [ensureInteractionListeners]);
 
   return { panelPos, panelSize, startDrag, startResize };
 }

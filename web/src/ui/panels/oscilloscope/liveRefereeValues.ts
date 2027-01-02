@@ -70,11 +70,35 @@ export function deriveLiveRefereeValues(params: LiveTelemetry & {
   rawSample?: Record<string, number>;
 }): Record<string, number> {
   const { matchSnapshot, selectedRobotId, rawSample } = params;
-  const robot: MatchRobotSnapshot | undefined =
-    matchSnapshot?.robots.find((r) => r.robotId === selectedRobotId);
-
+  const robots = matchSnapshot?.robots;
+  let robot: MatchRobotSnapshot | undefined;
+  let ally1: MatchRobotSnapshot | undefined;
+  let ally3: MatchRobotSnapshot | undefined;
+  let ally4: MatchRobotSnapshot | undefined;
+  let ally7: MatchRobotSnapshot | undefined;
+  const defaultTeam: 'red' | 'blue' = selectedRobotId >= 100 ? 'blue' : 'red';
+  if (robots) {
+    for (let i = 0; i < robots.length; i += 1) {
+      const r = robots[i];
+      if (r.robotId === selectedRobotId) {
+        robot = r;
+        break;
+      }
+    }
+  }
   const effectiveId = robot?.robotId ?? selectedRobotId;
-  const allyTeam: 'red' | 'blue' = robot?.team ?? (effectiveId >= 100 ? 'blue' : 'red');
+  const allyTeam: 'red' | 'blue' = robot?.team ?? defaultTeam;
+  if (robots) {
+    for (let i = 0; i < robots.length; i += 1) {
+      const r = robots[i];
+      if (r.team !== allyTeam) continue;
+      const slot = r.robotId % 100;
+      if (slot === 1) ally1 = r;
+      else if (slot === 3) ally3 = r;
+      else if (slot === 4) ally4 = r;
+      else if (slot === 7) ally7 = r;
+    }
+  }
   const launcher = robot ?? { robotId: effectiveId };
   const isHeavy = hasHeavyLauncher(launcher);
   const speedLimit = launcherSpeedLimitMps(launcher);
@@ -127,12 +151,8 @@ export function deriveLiveRefereeValues(params: LiveTelemetry & {
         ? 5
         : 1;
 
-  const allyRobotBySlot = (slot: number) =>
-    matchSnapshot?.robots.find((r) => r.team === allyTeam && r.robotId % 100 === slot);
-  const allySlotHp = (slot: number) => {
-    const r = allyRobotBySlot(slot);
-    return r && r.isAlive && !r.isRedCardEjected && (r.isOnline || r.hasParticipated) ? r.hp : 0;
-  };
+  const activeAllyHp = (r: MatchRobotSnapshot | undefined) =>
+    r && r.isAlive && !r.isRedCardEjected && (r.isOnline || r.hasParticipated) ? r.hp : 0;
 
   const enemyTeam = allyTeam === 'red' ? 'blue' : 'red';
   const allyDamage = matchSnapshot?.[`${allyTeam}DamageDealt`] ?? 0;
@@ -176,10 +196,10 @@ export function deriveLiveRefereeValues(params: LiveTelemetry & {
     winner: matchSnapshot?.winnerTeam ?? 0,
 
     // 0x0003 game_robot_HP
-    ally_1_robot_HP: allySlotHp(1),
-    ally_3_robot_HP: allySlotHp(3),
-    ally_4_robot_HP: allySlotHp(4),
-    ally_7_robot_HP: allySlotHp(7),
+    ally_1_robot_HP: activeAllyHp(ally1),
+    ally_3_robot_HP: activeAllyHp(ally3),
+    ally_4_robot_HP: activeAllyHp(ally4),
+    ally_7_robot_HP: activeAllyHp(ally7),
     damage_difference: Math.round(allyDamage - enemyDamage),
     outpost_R_HP: matchSnapshot?.redOutpostHp ?? 0,
     outpost_B_HP: matchSnapshot?.blueOutpostHp ?? 0,

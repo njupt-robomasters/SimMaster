@@ -20,6 +20,21 @@ export function useAssetCache(assetCacheSummary: AssetCacheSummary | null, isDes
   );
   const aliveRef = useRef(true);
   const downloadAbortRef = useRef<AbortController | null>(null);
+  const skipSummaryScanRef = useRef(false);
+  const lastProgressKeyRef = useRef<string>('');
+
+  const applyProgress = useCallback((progress: AssetLoadProgress | null) => {
+    if (!aliveRef.current) return;
+    if (!progress) {
+      lastProgressKeyRef.current = '';
+      setDownloadProgress(null);
+      return;
+    }
+    const key = `${progress.percent}|${progress.downloadedBytes}|${progress.totalBytes}|${progress.currentFile}|${progress.phaseLabel}|${progress.cachedFileCount}`;
+    if (key === lastProgressKeyRef.current) return;
+    lastProgressKeyRef.current = key;
+    setDownloadProgress(progress);
+  }, []);
 
   useEffect(() => {
     aliveRef.current = true;
@@ -34,15 +49,19 @@ export function useAssetCache(assetCacheSummary: AssetCacheSummary | null, isDes
       if (!aliveRef.current) return;
       if (progress) {
         setDownloadingAll(true);
-        setDownloadProgress(progress);
+        applyProgress(progress);
       } else if (!downloadAbortRef.current) {
         setDownloadingAll(false);
-        setDownloadProgress(null);
+        applyProgress(null);
       }
     });
-  }, [isDesktopApp]);
+  }, [isDesktopApp, applyProgress]);
 
   useEffect(() => {
+    if (skipSummaryScanRef.current) {
+      skipSummaryScanRef.current = false;
+      return;
+    }
     let alive = true;
     void assetManager
       .getAssetDirectorySnapshot()
@@ -60,11 +79,15 @@ export function useAssetCache(assetCacheSummary: AssetCacheSummary | null, isDes
       assetManager.getCacheSummary(),
       assetManager.getAssetDirectorySnapshot(),
     ]);
-    if (summaryRes.status === 'fulfilled') {
-      useAppStore.getState().setAssetCacheSummary(summaryRes.value);
-    }
     if (snapRes.status === 'fulfilled' && aliveRef.current) {
       setRawFiles(snapRes.value.folders.flatMap((f) => f.files));
+    }
+    if (summaryRes.status === 'fulfilled') {
+      // Directory snapshot was just refreshed above; skip the redundant effect scan triggered by summary update.
+      if (snapRes.status === 'fulfilled') {
+        skipSummaryScanRef.current = true;
+      }
+      useAppStore.getState().setAssetCacheSummary(summaryRes.value);
     }
   }, []);
 
@@ -94,13 +117,10 @@ export function useAssetCache(assetCacheSummary: AssetCacheSummary | null, isDes
     });
 
     try {
+      // Deduplicate progress updates across shared `onDownloadAllProgress` and per-call `onProgress`.
       const result = await assetManager.downloadAllBundles({
         signal: controller.signal,
-        onProgress: (progress) => {
-          if (aliveRef.current) {
-            setDownloadProgress(progress);
-          }
-        },
+        onProgress: applyProgress,
       });
       await refreshCacheView();
       if (result.cancelled) {

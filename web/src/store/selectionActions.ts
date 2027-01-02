@@ -64,6 +64,7 @@ export function playerSelectionPatch(s: AppStoreData, input: PlayerSelection): P
   if (resetMcu) {
     const starting = controlSource === 'mcu' && !spectator;
     patch.oscilloscopeSamples = [];
+    patch.oscilloscopeRevision = s.oscilloscopeRevision + 1;
     patch.mcuRuntime = { ...DEFAULT_MCU_RUNTIME, phase: starting ? 'starting' : 'idle' };
     patch.perfStats = {
       ...s.perfStats,

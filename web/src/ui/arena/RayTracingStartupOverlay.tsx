@@ -57,15 +57,16 @@ export function RayTracingStartupOverlay({
   const statusRef = useRef(renderStatus);
   statusRef.current = renderStatus;
   const prevStartingRef = useRef(startingNow);
+  const liveProgressRef = useRef<RtStartupProgressState>(progressState);
 
   useEffect(() => {
     const wasStarting = prevStartingRef.current;
     prevStartingRef.current = startingNow;
 
     if (startingNow && !wasStarting) {
-      setProgressState(
-        createRtStartupProgressState('running', computeRealProgressPercent(statusRef.current)),
-      );
+      const next = createRtStartupProgressState('running', computeRealProgressPercent(statusRef.current));
+      liveProgressRef.current = next;
+      setProgressState(next);
       return;
     }
 
@@ -75,10 +76,13 @@ export function RayTracingStartupOverlay({
         activeRenderBackendId,
       });
       setProgressState((prev) => {
-        if (prev.phase === 'idle' || prev.phase === 'done') return prev;
-        return succeeded
-          ? beginRtStartupCompletion(prev)
+        const base = liveProgressRef.current.phase !== 'idle' ? liveProgressRef.current : prev;
+        if (base.phase === 'idle' || base.phase === 'done') return base;
+        const next = succeeded
+          ? beginRtStartupCompletion(base)
           : createRtStartupProgressState('idle');
+        liveProgressRef.current = next;
+        return next;
       });
     }
   }, [startingNow, activeRenderBackendId]);
@@ -95,6 +99,8 @@ export function RayTracingStartupOverlay({
     let rafId = 0;
     const readNow = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
     let lastTs = readNow();
+    let lastCommitTs = lastTs;
+    let lastCommitted = liveProgressRef.current;
 
     const tick = () => {
       if (cancelled) return;
@@ -102,8 +108,26 @@ export function RayTracingStartupOverlay({
       const dtMs = Math.min(250, Math.max(0, currentTs - lastTs));
       lastTs = currentTs;
 
-      setProgressState((prev) => stepRtStartupProgress(prev, dtMs, { status: statusRef.current }));
-      rafId = requestAnimationFrame(tick);
+      // Always advance live ref state on every rAF so elapsedMs never stalls,
+      // while throttling React state commits to ~20 Hz (or immediate phase/percent transitions).
+      const next = stepRtStartupProgress(liveProgressRef.current, dtMs, { status: statusRef.current });
+      liveProgressRef.current = next;
+
+      const phaseChanged = next.phase !== lastCommitted.phase;
+      const integerPercentChanged =
+        Math.floor(next.displayPercent) !== Math.floor(lastCommitted.displayPercent);
+      const visibleChanged =
+        integerPercentChanged ||
+        Math.round(next.displayPercent * 10) !== Math.round(lastCommitted.displayPercent * 10) ||
+        Math.round(next.opacity * 100) !== Math.round(lastCommitted.opacity * 100);
+      if (phaseChanged || integerPercentChanged || (visibleChanged && currentTs - lastCommitTs >= 50)) {
+        lastCommitTs = currentTs;
+        lastCommitted = next;
+        setProgressState(next);
+      }
+      if (next.phase !== 'idle' && next.phase !== 'done') {
+        rafId = requestAnimationFrame(tick);
+      }
     };
 
     rafId = requestAnimationFrame(tick);

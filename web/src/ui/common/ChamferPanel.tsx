@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useRef, useState } from 'react';
+import React, { useMemo } from 'react';
 
 export type ChamferAccent = 'sky' | 'cyan' | 'red' | 'blue' | 'amber' | 'gold' | 'emerald' | 'slate';
 export type ChamferAccentEdge = 'left' | 'top' | 'bottom' | 'none';
@@ -125,8 +125,9 @@ export function buildChamferSvgPoints(
 
 /**
  * 1:1 Web port of native `SimMaster.DesignSystem.Controls.ChamferFrame`:
- * 45-degree TOP-RIGHT & BOTTOM-LEFT chamfered tactical surface with crisp 1px SVG
- * bevel border, subtle top glass sheen, optional glowing accent edge, and L-brackets.
+ * Pure-CSS 45-degree chamfered tactical surface with crisp bevel border hairlines,
+ * top glass sheen, optional luminous accent edge bar, and corner L-brackets.
+ * Zero per-instance `ResizeObserver`, zero `offsetWidth`/`offsetHeight` reflows.
  */
 export function ChamferPanel({
   accent = 'slate',
@@ -150,150 +151,157 @@ export function ChamferPanel({
   children,
   ...rest
 }: ChamferPanelProps) {
-  const containerRef = useRef<HTMLDivElement | null>(null);
-  const sheenId = useId();
-  const [size, setSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
-
-  const resolvedCut = chamferSize ?? cutSize ?? 12;
+  const resolvedCut = Math.max(0, chamferSize ?? cutSize ?? 12);
   const resolvedAccent = accentColor ?? ACCENT_HEX[accent];
   const resolvedBorder = borderColor ?? BORDER_HEX[accent];
-  const clipPath = buildChamferClipPath(
-    resolvedCut,
-    cutTopLeft,
-    cutTopRight,
-    cutBottomRight,
-    cutBottomLeft,
+  const clipPath = useMemo(
+    () => buildChamferClipPath(resolvedCut, cutTopLeft, cutTopRight, cutBottomRight, cutBottomLeft),
+    [resolvedCut, cutTopLeft, cutTopRight, cutBottomRight, cutBottomLeft],
   );
 
-  useEffect(() => {
-    const el = containerRef.current;
-    if (!el) return;
-    const measure = () => {
-      const w = el.offsetWidth;
-      const h = el.offsetHeight;
-      setSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
-    };
-    measure();
-    if (typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(measure);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-
-  const { w, h } = size;
-  const clampedCut = w > 4 && h > 4 ? Math.max(0, Math.min(resolvedCut, Math.min(w, h) * 0.45)) : 0;
-  const bracketLen = 10;
+  // Build pure-CSS 1px diagonal bevel lines for each active chamfered corner.
+  const bevelSize = resolvedCut > 0 ? `${resolvedCut}px` : '0px';
+  const diagStop = Math.max(0, resolvedCut * Math.SQRT1_2 - 0.8).toFixed(2);
+  const diagEnd = (resolvedCut * Math.SQRT1_2 + 0.6).toFixed(2);
 
   return (
     <div
-      ref={containerRef}
       className={`relative backdrop-blur-md text-[#F0F4F8] ${className}`}
       style={{
         clipPath,
         backgroundColor: surfaceColor,
+        boxShadow: `inset 0 0 0 1px ${resolvedBorder}`,
         ...style,
       }}
       {...rest}
     >
-      {/* Crisp pixel-accurate SVG chamfer border, glass sheen, accent bar & L-brackets */}
-      {w > 4 && h > 4 && (
-        <svg
+      {/* Pure-CSS 1px 45-degree chamfer bevel lines */}
+      {resolvedCut > 0 && cutTopRight && (
+        <span
           aria-hidden="true"
-          width={w}
-          height={h}
-          viewBox={`0 0 ${w} ${h}`}
-          className="pointer-events-none absolute inset-0 w-full h-full z-20 overflow-visible"
-        >
-          {sheen && (
-            <defs>
-              <linearGradient id={sheenId} x1="0%" y1="0%" x2="100%" y2="0%">
-                <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0" />
-                <stop offset="28%" stopColor="#FFFFFF" stopOpacity="0.14" />
-                <stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.04" />
-              </linearGradient>
-            </defs>
-          )}
+          className="pointer-events-none absolute top-0 right-0 z-20"
+          style={{
+            width: bevelSize,
+            height: bevelSize,
+            background: `linear-gradient(225deg, transparent ${diagStop}px, ${resolvedBorder} ${diagStop}px, ${resolvedBorder} ${diagEnd}px, transparent ${diagEnd}px)`,
+          }}
+        />
+      )}
+      {resolvedCut > 0 && cutBottomLeft && (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute bottom-0 left-0 z-20"
+          style={{
+            width: bevelSize,
+            height: bevelSize,
+            background: `linear-gradient(45deg, transparent ${diagStop}px, ${resolvedBorder} ${diagStop}px, ${resolvedBorder} ${diagEnd}px, transparent ${diagEnd}px)`,
+          }}
+        />
+      )}
+      {resolvedCut > 0 && cutTopLeft && (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute top-0 left-0 z-20"
+          style={{
+            width: bevelSize,
+            height: bevelSize,
+            background: `linear-gradient(135deg, transparent ${diagStop}px, ${resolvedBorder} ${diagStop}px, ${resolvedBorder} ${diagEnd}px, transparent ${diagEnd}px)`,
+          }}
+        />
+      )}
+      {resolvedCut > 0 && cutBottomRight && (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute bottom-0 right-0 z-20"
+          style={{
+            width: bevelSize,
+            height: bevelSize,
+            background: `linear-gradient(315deg, transparent ${diagStop}px, ${resolvedBorder} ${diagStop}px, ${resolvedBorder} ${diagEnd}px, transparent ${diagEnd}px)`,
+          }}
+        />
+      )}
 
-          {/* Subtle top glass sheen hairline */}
-          {sheen && (
-            <line
-              x1={cutTopLeft ? clampedCut : 2}
-              y1={1.25}
-              x2={Math.max(2, w - (cutTopRight ? clampedCut : 2))}
-              y2={1.25}
-              stroke={`url(#${sheenId})`}
-              strokeWidth={1}
-            />
-          )}
+      {/* Subtle top glass sheen hairline */}
+      {sheen && (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute top-[1px] h-[1px] z-20"
+          style={{
+            left: cutTopLeft ? resolvedCut : 2,
+            right: cutTopRight ? resolvedCut : 2,
+            background:
+              'linear-gradient(90deg, rgba(255,255,255,0) 0%, rgba(255,255,255,0.14) 28%, rgba(255,255,255,0.04) 100%)',
+          }}
+        />
+      )}
 
-          {/* Exact 1px chamfer border following TR+BL 45 deg bevels */}
-          <polygon
-            points={buildChamferSvgPoints(
-              w,
-              h,
-              clampedCut,
-              cutTopLeft,
-              cutTopRight,
-              cutBottomRight,
-              cutBottomLeft,
-              0.6,
-            )}
-            fill="none"
-            stroke={resolvedBorder}
-            strokeWidth={1}
+      {/* Luminous accent edge bar */}
+      {accentEdge === 'left' && (
+        <>
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute left-0 w-[3px] z-20"
+            style={{
+              top: cutTopLeft ? resolvedCut : 0,
+              bottom: cutBottomLeft ? resolvedCut : 0,
+              backgroundColor: resolvedAccent,
+            }}
           />
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute left-[3px] w-[6px] z-20"
+            style={{
+              top: cutTopLeft ? resolvedCut : 0,
+              bottom: cutBottomLeft ? resolvedCut : 0,
+              backgroundColor: resolvedAccent,
+              opacity: 0.12,
+            }}
+          />
+        </>
+      )}
+      {accentEdge === 'top' && (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute top-0 h-[2.5px] z-20"
+          style={{
+            left: cutTopLeft ? resolvedCut : 0,
+            right: cutTopRight ? resolvedCut : 0,
+            backgroundColor: resolvedAccent,
+          }}
+        />
+      )}
+      {accentEdge === 'bottom' && (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute bottom-0 h-[2.5px] z-20"
+          style={{
+            left: cutBottomLeft ? resolvedCut : 0,
+            right: cutBottomRight ? resolvedCut : 0,
+            backgroundColor: resolvedAccent,
+          }}
+        />
+      )}
 
-          {/* Luminous accent edge bar */}
-          {accentEdge === 'left' && (
-            <>
-              <rect
-                x={0}
-                y={cutTopLeft ? clampedCut : 0}
-                width={3}
-                height={Math.max(0, h - (cutTopLeft ? clampedCut : 0) - (cutBottomLeft ? clampedCut : 0))}
-                fill={resolvedAccent}
-              />
-              <rect
-                x={3}
-                y={cutTopLeft ? clampedCut : 0}
-                width={6}
-                height={Math.max(0, h - (cutTopLeft ? clampedCut : 0) - (cutBottomLeft ? clampedCut : 0))}
-                fill={resolvedAccent}
-                opacity={0.12}
-              />
-            </>
-          )}
-          {accentEdge === 'top' && (
-            <rect
-              x={cutTopLeft ? clampedCut : 0}
-              y={0}
-              width={Math.max(0, w - (cutTopLeft ? clampedCut : 0) - (cutTopRight ? clampedCut : 0))}
-              height={2.5}
-              fill={resolvedAccent}
-            />
-          )}
-          {accentEdge === 'bottom' && (
-            <rect
-              x={cutBottomLeft ? clampedCut : 0}
-              y={Math.max(0, h - 2.5)}
-              width={Math.max(0, w - (cutBottomLeft ? clampedCut : 0) - (cutBottomRight ? clampedCut : 0))}
-              height={2.5}
-              fill={resolvedAccent}
-            />
-          )}
-
-          {/* Optional tactical L-brackets on uncut corners */}
-          {showBrackets && (
-            <g stroke={resolvedAccent} strokeWidth={1.6} fill="none" strokeLinecap="square">
-              {!cutTopLeft && <polyline points={`0.8,${bracketLen} 0.8,0.8 ${bracketLen},0.8`} />}
-              {!cutBottomRight && (
-                <polyline
-                  points={`${(w - bracketLen).toFixed(1)},${(h - 0.8).toFixed(1)} ${(w - 0.8).toFixed(1)},${(h - 0.8).toFixed(1)} ${(w - 0.8).toFixed(1)},${(h - bracketLen).toFixed(1)}`}
-                />
-              )}
-            </g>
-          )}
-        </svg>
+      {/* Optional tactical L-brackets on uncut corners */}
+      {showBrackets && !cutTopLeft && (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute top-0 left-0 w-[10px] h-[10px] z-20"
+          style={{
+            borderTop: `1.6px solid ${resolvedAccent}`,
+            borderLeft: `1.6px solid ${resolvedAccent}`,
+          }}
+        />
+      )}
+      {showBrackets && !cutBottomRight && (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute bottom-0 right-0 w-[10px] h-[10px] z-20"
+          style={{
+            borderBottom: `1.6px solid ${resolvedAccent}`,
+            borderRight: `1.6px solid ${resolvedAccent}`,
+          }}
+        />
       )}
 
       {(header || headerRight) && (

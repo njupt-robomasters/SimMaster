@@ -40,6 +40,7 @@ export class ViewportSurfaces implements ViewportLayers {
   remember(canvas: HTMLCanvasElement): void {
     // Keep one small, GPU-independent recovery image. Capture only on a view change,
     // while the drawing buffer is valid, never on every simulation tick.
+    if (canvas.width <= 0 || canvas.height <= 0) return;
     const backup = document.createElement('canvas');
     backup.width = Math.min(640, canvas.width);
     backup.height = Math.max(1, Math.round(backup.width * canvas.height / canvas.width));

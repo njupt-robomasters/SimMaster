@@ -1,46 +1,10 @@
 import type { AssetStorageBackend, AssetStorageOptions, CachedAssetRecord } from './assetDb';
+import { openVersionedIdb, resolveIndexedDb } from './openVersionedIdb';
 
 export const ASSET_CACHE_DB_NAME = 'simmaster-assets';
-export const ASSET_CACHE_SCHEMA_VERSION = 2;
+export const ASSET_CACHE_SCHEMA_VERSION = 3;
 
 const STORE_ASSETS = 'assets';
-
-function resolveIndexedDb(override?: IDBFactory | null): IDBFactory | null {
-  if (override !== undefined) return override;
-  try {
-    if (typeof globalThis !== 'undefined' && typeof globalThis.indexedDB !== 'undefined') {
-      return globalThis.indexedDB;
-    }
-  } catch {
-    // Restricted storage environment.
-  }
-  return null;
-}
-
-function deleteDatabaseSafe(idb: IDBFactory, dbName: string, timeoutMs = 400): Promise<void> {
-  return new Promise<void>((resolve) => {
-    if (typeof idb.deleteDatabase !== 'function') {
-      resolve();
-      return;
-    }
-    let settled = false;
-    const finish = () => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      resolve();
-    };
-    const timer = setTimeout(finish, timeoutMs);
-    try {
-      const req = idb.deleteDatabase(dbName);
-      req.onsuccess = () => finish();
-      req.onerror = () => finish();
-      req.onblocked = () => setTimeout(finish, Math.min(100, timeoutMs));
-    } catch {
-      finish();
-    }
-  });
-}
 
 /** The IndexedDB connection and its transactions. The caller owns metadata and write ordering. */
 export class IndexedAssetStore {
@@ -104,104 +68,48 @@ export class IndexedAssetStore {
       return;
     }
 
-    try {
-      const db = await this.openDbOnce(idb);
-      if (this.disposed) return db.close();
-      if (!db.objectStoreNames.contains(STORE_ASSETS)) {
-        try {
-          db.close();
-        } catch {
-          // Ignore close error.
-        }
-        throw new Error(`IndexedDB "${this.dbName}" missing required object store "${STORE_ASSETS}"`);
-      }
-      this.db = db;
-      this.backend = 'indexeddb';
-      return;
-    } catch {
-      // Schema version mismatch (e.g. VersionError) or corrupted DB open:
-      // silently delete and rebuild `simmaster-assets` once.
-      if (this.disposed) return;
-      await deleteDatabaseSafe(idb, this.dbName);
-      if (this.disposed) return;
-      try {
-        const rebuilt = await this.openDbOnce(idb);
-        if (this.disposed) return rebuilt.close();
-        if (rebuilt.objectStoreNames.contains(STORE_ASSETS)) {
-          this.db = rebuilt;
-          this.backend = 'indexeddb';
-          return;
-        }
-        try {
-          rebuilt.close();
-        } catch {
-          // Ignore close error.
-        }
-      } catch {
-        // Fall through to in-memory fallback.
-      }
-    }
-
-    this.db = null;
-    this.backend = 'memory';
-  }
-
-  private openDbOnce(idb: IDBFactory): Promise<IDBDatabase> {
-    return new Promise<IDBDatabase>((resolve, reject) => {
-      let request: IDBOpenDBRequest;
-      try {
-        request = idb.open(this.dbName, ASSET_CACHE_SCHEMA_VERSION);
-      } catch (err) {
-        reject(err);
-        return;
-      }
-
-      request.onupgradeneeded = (event) => {
-        const db = request.result;
-        const oldVersion =
-          typeof (event as IDBVersionChangeEvent | undefined)?.oldVersion === 'number'
-            ? (event as IDBVersionChangeEvent).oldVersion
-            : 0;
-        const existingNames = Array.from(db.objectStoreNames ?? []);
+    const db = await openVersionedIdb({
+      idb,
+      dbName: this.dbName,
+      schemaVersion: ASSET_CACHE_SCHEMA_VERSION,
+      requiredStore: STORE_ASSETS,
+      isDisposed: () => this.disposed,
+      onUpgrade: (upgradeDb, oldVersion) => {
+        const existingNames = Array.from(upgradeDb.objectStoreNames ?? []);
         const shouldResetStores =
           (oldVersion > 0 && oldVersion !== ASSET_CACHE_SCHEMA_VERSION) ||
           existingNames.some((name) => name !== STORE_ASSETS);
-
         if (shouldResetStores) {
           for (const storeName of existingNames) {
-            if (typeof db.deleteObjectStore === 'function') {
-              db.deleteObjectStore(storeName);
+            if (typeof upgradeDb.deleteObjectStore === 'function') {
+              upgradeDb.deleteObjectStore(storeName);
             }
           }
         }
-
-        if (!db.objectStoreNames.contains(STORE_ASSETS)) {
-          const store = db.createObjectStore(STORE_ASSETS, { keyPath: 'path' });
+        if (!upgradeDb.objectStoreNames.contains(STORE_ASSETS)) {
+          const store = upgradeDb.createObjectStore(STORE_ASSETS, { keyPath: 'path' });
           if (typeof store.createIndex === 'function') {
             store.createIndex('bundleId', 'bundleId', { unique: false });
           }
         }
-      };
-
-      request.onsuccess = () => {
-        const db = request.result;
-        db.onversionchange = () => {
-          try {
-            db.close();
-          } catch {
-            // Ignore close error.
-          }
-          if (this.db === db) {
-            this.db = null;
-            this.initPromise = null;
-            this.onVersionChange();
-          }
-        };
-        resolve(db);
-      };
-      request.onerror = () => reject(request.error ?? new Error('Failed to open IndexedDB'));
-      request.onblocked = () => reject(new Error('IndexedDB open blocked'));
+      },
+      onVersionChange: (changedDb) => {
+        if (this.db === changedDb) {
+          this.db = null;
+          this.initPromise = null;
+          this.onVersionChange();
+        }
+      },
     });
+
+    if (db) {
+      this.db = db;
+      this.backend = 'indexeddb';
+      return;
+    }
+
+    this.db = null;
+    this.backend = 'memory';
   }
 
   readAllRecords(waitForCommit = false): Promise<CachedAssetRecord[]> {

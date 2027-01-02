@@ -98,13 +98,28 @@ export const createTelemetryActions: CreateActions<TelemetryActions> = (set, get
   pushOscilloscopeSamples: (samples) =>
     set((s) => {
       if (samples.length === 0) return s;
-      const reset = samples[0].timestampS < (s.oscilloscopeSamples.at(-1)?.timestampS ?? 0);
-      const next = reset ? [...samples] : [...s.oscilloscopeSamples, ...samples];
+      const lastTs = s.oscilloscopeSamples.length > 0
+        ? s.oscilloscopeSamples[s.oscilloscopeSamples.length - 1].timestampS
+        : 0;
+      const reset = samples[0].timestampS < lastTs;
+      const next = reset ? [...samples] : s.oscilloscopeSamples;
+      if (!reset) {
+        for (let i = 0; i < samples.length; i += 1) {
+          next.push(samples[i]);
+        }
+      }
       if (next.length > MAX_OSCILLOSCOPE_SAMPLES) {
         next.splice(0, next.length - MAX_OSCILLOSCOPE_SAMPLES);
       }
-      return { oscilloscopeSamples: next };
+      return {
+        oscilloscopeSamples: next,
+        oscilloscopeRevision: s.oscilloscopeRevision + 1,
+      };
     }),
 
-  clearOscilloscopeSamples: () => set({ oscilloscopeSamples: [] }),
+  clearOscilloscopeSamples: () =>
+    set((s) => ({
+      oscilloscopeSamples: [],
+      oscilloscopeRevision: s.oscilloscopeRevision + 1,
+    })),
 });

@@ -77,10 +77,24 @@ export function useSerialSettings(editor: SensorEditor) {
   function commit() {
     const usb = readUsbIdentity(vidPid, symlink, DEFAULT_SERIAL_VID_PID, showNotice);
     if (!usb) return;
+    const nextName = name.value.trim();
+    const nextSerial = number.value.trim();
+    const savedVidPid = (sensorsStatus.serialVendorProduct ?? '').trim().toLowerCase();
+    const savedName = (sensorsStatus.serialDeviceName ?? '').trim();
+    const savedSerial = (sensorsStatus.serialSerialNumber ?? '').trim();
+    const savedSymlink = (sensorsStatus.serialSymlink ?? '').trim();
+    if (
+      usb.vidPid.toLowerCase() === savedVidPid &&
+      nextName === savedName &&
+      nextSerial === savedSerial &&
+      usb.symlink === savedSymlink
+    ) {
+      return;
+    }
     onConfigure({
       serialVendorProduct: usb.vidPid,
-      serialDeviceName: name.value.trim(),
-      serialSerialNumber: number.value.trim(),
+      serialDeviceName: nextName,
+      serialSerialNumber: nextSerial,
       serialSymlink: usb.symlink,
     });
   }
