@@ -60,14 +60,6 @@ export interface QuatProto {
   w?: number;
 }
 
-export interface OrePoseStateProto {
-  oreId?: number;
-  oreLevel?: number;
-  position?: Vec3Proto;
-  orientation?: QuatProto;
-  holderRobotId?: number;
-}
-
 export interface FireShotMsg {
   shotId?: number;
   shooterId?: number;
@@ -85,7 +77,6 @@ export interface FireShotMsg {
 export interface ClientFrameMsg {
   clientTick?: number;
   packedRobot?: Uint8Array;
-  ores?: OrePoseStateProto[];
   packedJoints?: Uint8Array;
 }
 
@@ -97,7 +88,6 @@ export interface JointFrameMsg {
 export interface WorldFrameMsg {
   serverTimeUs?: number;
   packedRobots?: Uint8Array;
-  ores?: OrePoseStateProto[];
   joints?: JointFrameMsg[];
   mapId?: number;
   manualOverrideMask?: number;
@@ -221,4 +211,6 @@ export interface RefereeCommandMsg {
   action?: number;
   targetId?: number;
   value?: number;
+  mapId?: number;
+  resetSequence?: number;
 }

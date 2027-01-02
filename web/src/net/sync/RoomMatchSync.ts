@@ -1,11 +1,32 @@
-import { MatchStage } from '@/contracts';
+import { MatchStage, type MatchStartingFormations } from '@/contracts';
 import type { WebLocalSession } from '@/sim/WebLocalSession';
-import type { MatchTickMsg } from '../ProtoCodec';
+import type { MatchTickMsg, PropPoseStateMsg } from '../ProtoCodec';
 import type { MultiplayerSnapshot, UnifiedMultiplayerManager } from '../UnifiedMultiplayerManager';
 import { wireFormatToArenaId } from './ArenaMapCodec';
 import type { RoomCombatSync } from './RoomCombatSync';
 import type { RoomMatchPublisher } from './RoomMatchPublisher';
 import type { RoomRobotSync } from './RoomRobotSync';
+
+function sameFormations(a: MatchStartingFormations | null, b: MatchStartingFormations): boolean {
+  if (a === b) return true;
+  if (!a) return false;
+  return (
+    a.red.frontLeft === b.red.frontLeft &&
+    a.red.frontRight === b.red.frontRight &&
+    a.red.rearLeft === b.red.rearLeft &&
+    a.red.rearRight === b.red.rearRight &&
+    a.blue.frontLeft === b.blue.frontLeft &&
+    a.blue.frontRight === b.blue.frontRight &&
+    a.blue.rearLeft === b.blue.rearLeft &&
+    a.blue.rearRight === b.blue.rearRight &&
+    a.red3v3?.left === b.red3v3?.left &&
+    a.red3v3?.center === b.red3v3?.center &&
+    a.red3v3?.right === b.red3v3?.right &&
+    a.blue3v3?.left === b.blue3v3?.left &&
+    a.blue3v3?.center === b.blue3v3?.center &&
+    a.blue3v3?.right === b.blue3v3?.right
+  );
+}
 
 /** Reconciles WELCOME, Ch1, and Ch3 metadata against the same authority and arena epochs. */
 export class RoomMatchSync {
@@ -14,8 +35,9 @@ export class RoomMatchSync {
   private lastSyncedArenaId: string | null = null;
   private lastSyncedArenaEpoch = -1;
   private lastGuestTick: { authority: number; reset: number; sequence: number } | null = null;
-  private lastAppliedFormationsJson = '';
-  private lastAppliedPropStatesJson = '';
+  private lastAppliedFormations: MatchStartingFormations | null = null;
+  private lastAppliedPropStates: readonly PropPoseStateMsg[] | null = null;
+  private hasHydratedProps = false;
 
   constructor(
     private readonly mp: UnifiedMultiplayerManager,
@@ -34,8 +56,9 @@ export class RoomMatchSync {
     this.lastSyncedArenaId = null;
     this.lastSyncedArenaEpoch = -1;
     this.lastGuestTick = null;
-    this.lastAppliedFormationsJson = '';
-    this.lastAppliedPropStatesJson = '';
+    this.lastAppliedFormations = null;
+    this.lastAppliedPropStates = null;
+    this.hasHydratedProps = false;
   }
 
   private hydrateHostMatchTick(snap: MultiplayerSnapshot, tick: MatchTickMsg): void {
@@ -144,18 +167,15 @@ export class RoomMatchSync {
       this.lastSyncedArenaEpoch = snap.arenaEpoch;
     }
 
-    // 3. Synchronize authoritative startingFormations onto session BEFORE any reset snap.
-    if (snap.startingFormations) {
-      const formJson = JSON.stringify(snap.startingFormations);
-      if (formJson !== this.lastAppliedFormationsJson) {
-        this.lastAppliedFormationsJson = formJson;
-        this.session.setStartingFormations(snap.startingFormations);
-        if (this.session.getRefereeEngine().currentStage === MatchStage.NotStarted) {
-          if (snap.isHost) {
-            this.robots.resetTracksToSessionPoses(this.nowFn());
-          }
-          this.robots.publishPose(snap);
+    // 3. Synchronize authoritative startingFormations onto session BEFORE any reset snap (O(1) ref/field check, no JSON.stringify).
+    if (snap.startingFormations && !sameFormations(this.lastAppliedFormations, snap.startingFormations)) {
+      this.lastAppliedFormations = snap.startingFormations;
+      this.session.setStartingFormations(snap.startingFormations);
+      if (this.session.getRefereeEngine().currentStage === MatchStage.NotStarted) {
+        if (snap.isHost) {
+          this.robots.resetTracksToSessionPoses(this.nowFn());
         }
+        this.robots.publishPose(snap);
       }
     }
 
@@ -171,14 +191,12 @@ export class RoomMatchSync {
       this.applyGuestMatchReset(snap.arenaEpoch);
     }
 
-    // 5. Hydrate authoritative props onto Guest session.
-    if (!snap.isHost && Array.isArray(snap.propStates)) {
-      const propJson = JSON.stringify(snap.propStates);
-      if (propJson !== this.lastAppliedPropStatesJson) {
-        this.lastAppliedPropStatesJson = propJson;
-        if (snap.propStates.length > 0) {
-          this.session.hydrateFromPropStates(snap.propStates);
-        }
+    // 5. Hydrate authoritative props onto Guest session (including WELCOME { props: [] } resets).
+    if (!snap.isHost && Array.isArray(snap.propStates) && snap.propStates !== this.lastAppliedPropStates) {
+      if (snap.propStates.length > 0 || this.hasHydratedProps || snap.metaRevision > 0) {
+        this.lastAppliedPropStates = snap.propStates;
+        this.hasHydratedProps = true;
+        this.session.hydrateFromPropStates(snap.propStates);
       }
     }
   }

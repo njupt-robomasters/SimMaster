@@ -2,8 +2,6 @@ syntax = "proto3";
 
 package simmaster;
 
-option csharp_namespace = "SimMaster.Proto";
-
 import "room.proto";
 import "match.proto";
 import "combat.proto";

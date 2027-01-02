@@ -17,23 +17,51 @@ function connectedChannel() {
 }
 
 describe('Local engine WebSocket channel', () => {
-  it('applies separate queue limits to periodic updates and camera frames', () => {
+  it('enforces single-slot latest-snapshot overwrite on SMIC and SMLD under backpressure (zero queue)', () => {
+    vi.useFakeTimers();
     const { channel, socket, sent } = connectedChannel();
-    const camera = encodeSmicFrame(SMIC_CODEC.Rgba8, 1, 1, 10n, 1, new Uint8Array(4));
-    const lidar = encodeSmldFrame(0, 10n, 1, [{ x: 0, y: 1, z: 2 }]);
-    socket.bufferedAmount = 64 * 1024;
-    expect(channel.isBackpressured()).toBe(false);
-    socket.bufferedAmount++;
-    expect(channel.isBackpressured()).toBe(true);
-    socket.bufferedAmount = 16 * 1024 * 1024;
-    expect(channel.sendSensorFrame('SMIC', camera)).toBe(true);
-    socket.bufferedAmount++;
-    expect(channel.sendSensorFrame('SMIC', camera)).toBe(false);
-    expect(channel.sendSensorFrame('SMLD', lidar)).toBe(true);
-    expect(() => channel.sendSensorFrame('SMIC', lidar)).toThrow('Invalid SMIC');
-    expect(sent).toEqual([camera, lidar]);
-    channel.close();
-    expect(channel.sendSensorFrame('SMIC', camera)).toBe(false);
+    try {
+      const camera1 = encodeSmicFrame(SMIC_CODEC.Rgba8, 1, 1, 10n, 1, new Uint8Array([1, 2, 3, 4]));
+      const camera2 = encodeSmicFrame(SMIC_CODEC.Rgba8, 1, 1, 20n, 2, new Uint8Array([5, 6, 7, 8]));
+      const lidar1 = encodeSmldFrame(0, 10n, 1, [{ x: 0, y: 1, z: 2 }]);
+      const lidar2 = encodeSmldFrame(0, 20n, 2, [{ x: 3, y: 4, z: 5 }]);
+
+      socket.bufferedAmount = 64 * 1024;
+      expect(channel.isBackpressured()).toBe(false);
+      socket.bufferedAmount++;
+      expect(channel.isBackpressured()).toBe(true);
+
+      // Immediate send when buffer is clear.
+      socket.bufferedAmount = 0;
+      expect(channel.sendSensorFrame('SMIC', camera1)).toBe(true);
+      expect(channel.sendSensorFrame('SMLD', lidar1)).toBe(true);
+      expect(sent).toEqual([camera1, lidar1]);
+
+      // Under any non-zero bufferedAmount, frames overwrite a single latest slot instead of queueing.
+      socket.bufferedAmount = 1024;
+      expect(channel.sendSensorFrame('SMIC', camera1)).toBe(true);
+      expect(channel.sendSensorFrame('SMIC', camera2)).toBe(true);
+      expect(channel.sendSensorFrame('SMLD', lidar1)).toBe(true);
+      expect(channel.sendSensorFrame('SMLD', lidar2)).toBe(true);
+      expect(sent).toEqual([camera1, lidar1]);
+      expect(channel.getPendingSensorFrame('SMIC')).toBe(camera2);
+      expect(channel.getPendingSensorFrame('SMLD')).toBe(lidar2);
+
+      // Once socket buffer drains, only the latest snapshot per sensor is flushed.
+      socket.bufferedAmount = 0;
+      vi.advanceTimersByTime(20);
+      expect(sent).toEqual([camera1, lidar1, camera2, lidar2]);
+      expect(channel.getPendingSensorFrame('SMIC')).toBeNull();
+      expect(channel.getPendingSensorFrame('SMLD')).toBeNull();
+
+      expect(() => channel.sendSensorFrame('SMIC', lidar1)).toThrow('Invalid SMIC');
+      channel.close();
+      expect(channel.sendSensorFrame('SMIC', camera1)).toBe(false);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      channel.close();
+      vi.useRealTimers();
+    }
   });
 
   it('routes out-of-order replies once and rejects pending requests when disconnected', async () => {

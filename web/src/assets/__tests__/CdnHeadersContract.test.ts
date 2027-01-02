@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  isAllowedTurnOrigin,
   onRequest,
   onRequestOptions,
   onRequestPost,
@@ -259,100 +260,109 @@ describe('Cloudflare Pages web/_headers CDN anti-stale cache contract', () => {
 
 describe('Cloudflare Pages Realtime TURN credentials', () => {
   const env = { CF_TURN_KEY_ID: 'key/123', CF_TURN_API_TOKEN: 'test-key-secret' };
-  const protectedEnv = { ...env, TURNSTILE_SECRET_KEY: 'test-captcha-secret' };
-  const request = (body?: unknown) => new Request('https://simmaster.example/api/turn-credentials', {
-    method: 'POST', body: JSON.stringify(body),
-  });
-  const check = (response: Response, status: number) => {
+  const trustedOrigin = 'https://simmaster.app';
+  const request = (origin: string | null = trustedOrigin, suffix = '') => {
+    const headers = new Headers();
+    if (origin !== null) headers.set('Origin', origin);
+    return new Request(`https://simmaster.app/api/turn-credentials${suffix}`, { method: 'POST', headers });
+  };
+  const check = (response: Response, status: number, expectedOrigin: string | null = trustedOrigin) => {
     expect(response.status).toBe(status);
     expect(response.headers.get('Cache-Control')).toBe('no-store');
-    expect(response.headers.get('Access-Control-Allow-Origin')).toBe('*');
+    expect(response.headers.get('Access-Control-Allow-Origin')).toBe(expectedOrigin);
+    if (expectedOrigin) expect(response.headers.get('Vary')).toBe('Origin');
   };
 
   afterEach(() => { vi.restoreAllMocks(); });
 
   it('supports POST and OPTIONS only and never caches dynamic responses', async () => {
-    const preflight = await onRequestOptions();
+    const preflight = await onRequestOptions({ request: new Request('https://simmaster.app/api/turn-credentials', { method: 'OPTIONS', headers: { Origin: trustedOrigin } }) });
     check(preflight, 204);
     expect(preflight.headers.get('Access-Control-Allow-Methods')).toBe('POST, OPTIONS');
-    const unsupported = await onRequest();
+    const unsupported = await onRequest({ request: new Request('https://simmaster.app/api/turn-credentials', { method: 'GET', headers: { Origin: trustedOrigin } }) });
     check(unsupported, 405);
     expect(unsupported.headers.get('Allow')).toBe('POST, OPTIONS');
   });
 
+  it('enforces zero-cost Origin allowlist (simmaster.app, *.simmaster.pages.dev, loopback, desktop) and blocks third-party sites without upstream calls', async () => {
+    for (const allowed of [
+      null,
+      'https://simmaster.app',
+      'https://beta.simmaster.app',
+      'https://simmaster.pages.dev',
+      'https://pr-123.simmaster.pages.dev',
+      'http://localhost:8080',
+      'http://127.0.0.1:8080',
+      'http://[::1]:8080',
+      'simmaster://app',
+      'file://',
+      'null',
+    ]) {
+      expect(isAllowedTurnOrigin(allowed), String(allowed)).toBe(true);
+    }
+    for (const blocked of [
+      'https://evil.example',
+      'https://simmaster.app.evil.com',
+      'https://other.pages.dev',
+      'http://simmaster.app',
+      'https://evil-simmaster.pages.dev',
+    ]) {
+      expect(isAllowedTurnOrigin(blocked), blocked).toBe(false);
+    }
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('unexpected request'));
+    const rejectedPost = await onRequestPost({ request: request('https://evil.example'), env });
+    check(rejectedPost, 403, null);
+    expect(await rejectedPost.json()).toEqual({ error: 'ORIGIN_NOT_ALLOWED' });
+
+    const rejectedOptions = await onRequestOptions({
+      request: new Request('https://simmaster.app/api/turn-credentials', {
+        method: 'OPTIONS',
+        headers: { Origin: 'https://evil.example' },
+      }),
+    });
+    expect(rejectedOptions.status).toBe(403);
+    expect(rejectedOptions.headers.get('Access-Control-Allow-Origin')).toBeNull();
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
   it('requires both bindings, without contacting the upstream when missing', async () => {
-    const fetch = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('unexpected request'));
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('unexpected request'));
     for (const bindings of [{}, { ...env, CF_TURN_KEY_ID: ' ' }, { ...env, CF_TURN_API_TOKEN: '' }]) {
       check(await onRequestPost({ request: request(), env: bindings }), 503);
-      const optional = new Request(request().url + '?optional=1', { method: 'POST' });
-      const result = await onRequestPost({ request: optional, env: bindings });
+      const result = await onRequestPost({ request: request(trustedOrigin, '?optional=1'), env: bindings });
       check(result, 204);
       expect(await result.text()).toBe('');
     }
-    expect(fetch).not.toHaveBeenCalled();
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 
-  it('requires a valid token if Turnstile is enabled and fails closed on verification errors', async () => {
-    const fetch = vi.spyOn(globalThis, 'fetch')
-      .mockResolvedValueOnce(Response.json({ success: false }))
-      .mockResolvedValueOnce(new Response(null, { status: 500 }))
-      .mockRejectedValue(new Error('offline'));
-    const post = (turnstileToken?: string) => onRequestPost({
-      request: request({ turnstileToken }), env: protectedEnv,
-    });
-    check(await post(), 403);
-    expect(fetch).not.toHaveBeenCalled();
-    check(await post('invalid'), 403);
-    check(await post('token'), 502);
-    check(await post('token'), 502);
-    expect(fetch.mock.calls.every(([url]) => String(url).startsWith('https://challenges.cloudflare.com/'))).toBe(true);
-  });
-
-  it('shares one two-second request budget with optional Turnstile verification', async () => {
-    const timeout = vi.spyOn(AbortSignal, 'timeout');
-    const fetch = vi.spyOn(globalThis, 'fetch')
-      .mockResolvedValueOnce(Response.json({ success: true }))
-      .mockResolvedValueOnce(Response.json({
-        iceServers: [{ urls: 'turn:turn.cloudflare.com:3478', username: 'guest', credential: 'opaque' }],
-      }));
-    const req = request({ turnstileToken: 'test-token' });
-    req.headers.set('CF-Connecting-IP', '127.0.0.1');
-    check(await onRequestPost({ request: req, env: protectedEnv }), 200);
-    expect(timeout).toHaveBeenCalledExactlyOnceWith(2000);
-    const [[verifyUrl, verify], [, issue]] = fetch.mock.calls;
-    expect(verifyUrl).toBe('https://challenges.cloudflare.com/turnstile/v0/siteverify');
-    expect(Object.fromEntries(verify?.body as URLSearchParams)).toEqual({
-      secret: protectedEnv.TURNSTILE_SECRET_KEY, response: 'test-token', remoteip: '127.0.0.1',
-    });
-    expect(verify?.signal).toBeInstanceOf(AbortSignal);
-    expect(issue?.signal).toBe(verify?.signal);
-  });
-
-  it.each([
-    { input: undefined, customIdentifier: 'guest' },
-    { input: { playerId: 'pilot _01!' }, customIdentifier: 'pilot_01' },
-  ])('exchanges the key for one hour of opaque TURN credentials ($customIdentifier)', async ({ input, customIdentifier }) => {
+  it('exchanges the key for one hour of opaque TURN credentials on allowed origins and desktop without Origin', async () => {
     const relay = {
       username: 'cf-opaque-user',
       credential: 'cf-opaque-cred',
       urls: ['turn:turn.cloudflare.com:3478?transport=udp', 'turns:turn.cloudflare.com:443?transport=tcp'],
     };
-    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json({
+    const timeout = vi.spyOn(AbortSignal, 'timeout');
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({
       iceServers: [
         { urls: ['stun:stun.cloudflare.com:3478'] },
         { ...relay, urls: [...relay.urls, 'stun:stun.cloudflare.com:3478', relay.urls[0]], extra: 'private' },
         { ...relay, username: '' },
       ],
     }, { status: 201 }));
+
     const start = Math.floor(Date.now() / 1000);
-    const result = await onRequestPost({ request: request(input), env });
-    check(result, 200);
-    expect(fetch).toHaveBeenCalledWith(
+    const previewOrigin = 'https://fix-108.simmaster.pages.dev';
+    const result = await onRequestPost({ request: request(previewOrigin), env });
+    check(result, 200, previewOrigin);
+    expect(timeout).toHaveBeenCalledWith(2000);
+    expect(fetchSpy).toHaveBeenCalledWith(
       'https://rtc.live.cloudflare.com/v1/turn/keys/key%2F123/credentials/generate-ice-servers',
       expect.objectContaining({
         method: 'POST',
         headers: { Authorization: 'Bearer test-key-secret', 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ttl: 3600, customIdentifier }),
+        body: JSON.stringify({ ttl: 3600, customIdentifier: 'guest' }),
         signal: expect.any(AbortSignal),
       }),
     );
@@ -360,6 +370,10 @@ describe('Cloudflare Pages Realtime TURN credentials', () => {
     expect(body).toEqual({ iceServers: [relay], ttlSeconds: 3600, expiresAtUnixSec: expect.any(Number) });
     expect(body.expiresAtUnixSec).toBeGreaterThanOrEqual(start + 3600);
     expect(body.expiresAtUnixSec).toBeLessThanOrEqual(Math.floor(Date.now() / 1000) + 3600);
+
+    // Desktop / non-browser client omitting Origin succeeds without echoing Access-Control-Allow-Origin.
+    const noOrigin = await onRequestPost({ request: request(null), env });
+    check(noOrigin, 200, null);
   });
 
   it('returns no credentials or upstream details on failed or unusable responses', async () => {

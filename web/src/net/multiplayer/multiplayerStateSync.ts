@@ -7,34 +7,42 @@ import { localEngineClient } from '../LocalEngineClient';
 import {
   decodePackedRobotPose, encodeEnvelope, FieldOperation, getChannelForEnvelope, getEnvelopePayloadKind,
   PACKED_ROBOT_POSE_BYTES, RoomCommandKind, type DecodedNetEnvelope, type FireShotMsg, type HitReportMsg,
-  type MatchTickMsg, type NetEnvelopePayload, type PropPoseStateMsg, type RestingShotsMsg, type RoomMetaMsg,
-  type WorldFrameMsg, type WelcomeMsg,
+  type MatchTickMsg, type NetEnvelopePayload, type ParticipantNoticeMsg, type PropPoseStateMsg,
+  type RestingShotsMsg, type RoomMetaMsg, type WelcomeMsg, type WorldFrameMsg,
 } from '../ProtoCodec';
 import { RemoteRobotSyncAdapter, type LocalRobotPoseInput, type NormalizedRemoteRobotPose } from '../RemoteRobotSyncAdapter';
 import { canEditOwnRobot } from '../sync/robotEditAccess';
 import { arenaIdToWireMapId } from '../sync/ArenaMapCodec';
 import { RoomAudioClock } from '../sync/RoomAudioClock';
 import { encodeRestingShotBatches } from './CombatRelay';
-import { ParticipantPresence, type ParticipantNotice } from './ParticipantPresence';
+import { ParticipantPresence } from './ParticipantPresence';
 import { RoomMembership } from './RoomMembership';
 import { evaluateSeatEligibility, initialRoom, type MultiplayerSnapshot, type UnifiedMultiplayerOptions } from './roomShareAndDirectory';
 import type { IRoomTransport } from '../IRoomTransport';
 import { CONNECT_TIMEOUT_MS } from '../netConstants';
 import { isPeerOnline } from '../SimpleRoomCore';
 
-/** Gameplay traffic after admission. The room manager owns the transport and authority decisions. */
-export abstract class MultiplayerStateSync {
-  protected readonly identity;
-  protected readonly engine;
-  protected readonly now;
-  protected readonly audio;
-  protected readonly presence = new ParticipantPresence();
-  protected readonly peerSid = new Map<string, string>();
-  protected readonly rx = new Map<string, number>();
-  protected readonly offlineAt = new Map<string, number>();
-  protected roster = new RoomMembership();
-  protected snapshot: MultiplayerSnapshot;
-  protected tick: MatchTickMsg | null = null;
+export interface StateSyncTransportHooks {
+  sendRawChannelBytes(ch: DataChannelIndex, bytes: Uint8Array, uid: string): boolean;
+  dropPeer(uid: string): void;
+  getConnectedPeerIds(): string[];
+  commit(patch?: Partial<MultiplayerSnapshot>, except?: string, advertiseNow?: boolean): void;
+  onSnapshotUpdated(snapshot: MultiplayerSnapshot): void;
+}
+
+/** Composed gameplay traffic & roster state handler after admission. Uses ONE monotonic clock. */
+export class MultiplayerStateSync {
+  readonly identity;
+  readonly engine;
+  readonly now: () => number;
+  readonly audio;
+  readonly presence = new ParticipantPresence();
+  readonly peerSid = new Map<string, string>();
+  readonly rx = new Map<string, number>();
+  readonly offlineAt = new Map<string, number>();
+  roster = new RoomMembership();
+  snapshot: MultiplayerSnapshot;
+  tick: MatchTickMsg | null = null;
   private trackMeta: RoomMetaMsg | null = null;
   readonly remoteSync: RemoteRobotSyncAdapter;
   private readonly changes = events<[MultiplayerSnapshot]>();
@@ -42,7 +50,7 @@ export abstract class MultiplayerStateSync {
   private readonly worlds = events<[WorldFrameMsg, NormalizedRemoteRobotPose[], string]>();
   private readonly ticks = events<[MatchTickMsg, string]>();
   private readonly welcomes = events<[MatchTickMsg?]>();
-  protected readonly notices = events<[ParticipantNotice]>();
+  readonly notices = events<[ParticipantNoticeMsg]>();
   readonly subscribe = this.changes.subscribe;
   readonly onEnvelope = this.envelopes.subscribe;
   readonly onWorldFrame = this.worlds.subscribe;
@@ -50,27 +58,29 @@ export abstract class MultiplayerStateSync {
   readonly onWelcome = this.welcomes.subscribe;
   readonly onParticipantPresence = this.notices.subscribe;
 
-  constructor(protected readonly options: UnifiedMultiplayerOptions) {
+  constructor(
+    private readonly options: UnifiedMultiplayerOptions,
+    private readonly hooks: StateSyncTransportHooks,
+    clock: () => number,
+  ) {
     this.identity = options.identityService ?? identityService;
     this.engine = options.localEngineClient ?? localEngineClient;
-    this.now = options.nowFn ?? Date.now;
+    this.now = clock;
     this.audio = new RoomAudioClock(this.now);
     this.snapshot = initialRoom(this.engine.getCapabilities());
     this.remoteSync = new RemoteRobotSyncAdapter({ nowFn: this.now, resolveProfileId: id => this.getSeatProfile(id) });
   }
-  protected abstract sendRawChannelBytes(ch: DataChannelIndex, bytes: Uint8Array, uid: string): boolean;
-  protected abstract dropPeer(uid: string): void;
-  abstract getConnectedPeerIds(): string[];
-  protected abstract commit(patch?: Partial<MultiplayerSnapshot>, except?: string): void;
 
   getAuthorityFence() {
     const { epoch: authorityEpoch, metaRevision, arenaEpoch } = this.snapshot;
     return { authorityEpoch, metaRevision, arenaEpoch };
   }
-  protected welcome(uid: string) {
+
+  welcome(uid: string) {
     this.send({ welcome: { epoch: this.snapshot.epoch, roomMeta: this.meta(),
       matchTick: this.tick ?? undefined, props: this.snapshot.propStates } }, [uid]);
   }
+
   getSnapshot() { return this.snapshot; }
   getActiveIdentity() { return this.identity.getIdentity(); }
   getSelfPeerId() { return this.getActiveIdentity()?.publicPlayerId ?? ''; }
@@ -81,28 +91,38 @@ export abstract class MultiplayerStateSync {
   getAcceptedMatchTick() { return (this.tick?.resetSequence ?? 0) < this.getArenaEpoch() ? null : this.tick; }
   lastShotSequence(join: number) { return this.roster.lastShot(join); }
   recordRoomShot(join: number | undefined, id: number) { this.roster.recordShot(join, id); }
+
   getSeatProfile(id: number) {
     if (!id || !this.snapshot.roomCode) return;
     return this.snapshot.members.find(m => m.robotId === id)?.profileId || this.roster.vehicles[id] || defaultSeatProfile(id);
   }
-  protected member(uid = this.getSelfPeerId()) { return this.snapshot.members.find(m => m.uid === uid); }
-  protected meta() { return this.roster.meta(this.snapshot, this.audio.epochFor(this.tick)); }
-  protected update(patch: Partial<MultiplayerSnapshot>) {
+
+  member(uid = this.getSelfPeerId()) { return this.snapshot.members.find(m => m.uid === uid); }
+  meta() { return this.roster.meta(this.snapshot, this.audio.epochFor(this.tick)); }
+
+  update(patch: Partial<MultiplayerSnapshot>, beforeEmit?: () => void) {
     const prev = this.snapshot;
     const next = { ...prev, ...patch };
     if (prev.connectionNotice?.reason !== next.connectionNotice?.reason || prev.connectionNotice?.blocking !== next.connectionNotice?.blocking) {
       offlineLogger.info('NET', 'connectionNotice', next.connectionNotice ?? 'clear');
     }
     if (next.epoch !== prev.epoch || next.hostUid !== prev.hostUid) this.remoteSync.resetWorldClock();
-    if (patch.rules) next.seatEligibility = evaluateSeatEligibility(patch.rules, this.engine.getCapabilities());
+    if (patch.rules && patch.rules !== prev.rules) {
+      next.seatEligibility = evaluateSeatEligibility(patch.rules, this.engine.getCapabilities());
+    }
     if (next.arenaId !== prev.arenaId || next.roomCode !== prev.roomCode) {
       this.remoteSync.clear(); this.tick = this.trackMeta = null;
       if (!patch.propStates) next.propStates = [];
-    } else if (patch.members) this.prune(patch.members);
-    this.snapshot = next; this.changes.emit(next);
+    } else if (patch.members && patch.members !== prev.members) {
+      this.prune(patch.members);
+    }
+    this.snapshot = next;
+    this.hooks.onSnapshotUpdated(next);
+    beforeEmit?.();
+    this.changes.emit(next);
   }
 
-  protected refreshLinks(wire: IRoomTransport, now: number, lastHostRx: number | null) {
+  refreshLinks(wire: IRoomTransport, now: number, lastHostRx: number | null) {
     const s = this.snapshot;
     let changed = false, publish = false;
     const expired = new Set<string>();
@@ -129,9 +149,10 @@ export abstract class MultiplayerStateSync {
     });
     const members = expired.size ? mapped.filter(m => !expired.has(m.uid)) : mapped;
     if (s.isHost) {
-      for (const uid of expired) { this.presence.cancel(uid); this.dropPeer(uid); }
+      for (const uid of expired) { this.presence.cancel(uid); this.hooks.dropPeer(uid); }
       if (expired.size) offlineLogger.info('NET', 'Evict offline', { epoch: s.epoch, count: expired.size, remaining: members.length });
-      if (publish || expired.size) this.commit({ members }); else if (changed) this.update({ members });
+      if (publish || expired.size) this.hooks.commit({ members });
+      else if (changed) this.update({ members });
       this.presence.flush(now, this.snapshot, presence => { this.notices.emit(presence); this.sendEnvelope({ presence }); });
     } else {
       const localConnectionPath = wire.getPeerLink(s.hostUid!).path;
@@ -139,37 +160,46 @@ export abstract class MultiplayerStateSync {
     }
   }
 
-  private prune(members: RoomMemberView[]) { this.remoteSync.pruneRobotsNotIn(new Set(members.filter(m => m.isOnline && m.role === 0).map(m => m.robotId))); }
-  syncArenaEpoch(epoch: number) { if (!this.isMutationFrozen() && epoch > this.snapshot.arenaEpoch) this.update({ arenaEpoch: epoch }); return this.getArenaEpoch(); }
+  private prune(members: RoomMemberView[]) {
+    this.remoteSync.pruneRobotsNotIn(new Set(members.filter(m => m.isOnline && m.role === 0).map(m => m.robotId)));
+  }
+
+  syncArenaEpoch(epoch: number) {
+    if (!this.isMutationFrozen() && epoch > this.snapshot.arenaEpoch) this.update({ arenaEpoch: epoch });
+    return this.getArenaEpoch();
+  }
+
   bumpArenaEpoch(minEpoch = 0) { return this.syncArenaEpoch(Math.max(this.getArenaEpoch() + 1, minEpoch)); }
   requestStateSync() { return !this.snapshot.isHost && this.sendEnvelope({ roomCommand: { kind: RoomCommandKind.REQUEST_STATE } }); }
 
-  protected send(payload: NetEnvelopePayload, recipients: string[]): boolean {
+  send(payload: NetEnvelopePayload, recipients: string[]): boolean {
     if (!recipients.length) return false;
     const bytes = encodeEnvelope(payload);
     const ch = getChannelForEnvelope(getEnvelopePayloadKind(payload));
     let sent = false;
-    for (const uid of recipients) sent = this.sendRawChannelBytes(ch, bytes, uid) || sent;
+    for (const uid of recipients) sent = this.hooks.sendRawChannelBytes(ch, bytes, uid) || sent;
     return sent;
   }
 
   sendEnvelope(payload: NetEnvelopePayload, target?: string): boolean {
     if (this.isMutationFrozen()) return false;
     if (payload.restingShots) return this.sendRestingBatch(payload.restingShots, target ? { only: target } : undefined);
-    return this.send(payload, target ? [target] : this.getConnectedPeerIds());
+    return this.send(payload, target ? [target] : this.hooks.getConnectedPeerIds());
   }
 
   sendCombatRelay(sender: string, payload: { fireShot: FireShotMsg } | { hitReport: HitReportMsg }) {
-    if (this.snapshot.isHost && !this.isMutationFrozen()) this.send(payload, this.getConnectedPeerIds().filter(id => id !== sender));
+    if (this.snapshot.isHost && !this.isMutationFrozen()) {
+      this.send(payload, this.hooks.getConnectedPeerIds().filter(id => id !== sender));
+    }
   }
 
   sendRestingBatch(batch: RestingShotsMsg, route?: { only: string } | { except: string }): boolean {
     if (this.isMutationFrozen() || (route && 'except' in route && !this.snapshot.isHost)) return false;
-    const peers = this.getConnectedPeerIds().filter(id => !route || ('only' in route ? id === route.only : id !== route.except));
+    const peers = this.hooks.getConnectedPeerIds().filter(id => !route || ('only' in route ? id === route.only : id !== route.except));
     if (!peers.length) return false;
     let sent = true;
     for (const bytes of encodeRestingShotBatches(batch)) {
-      for (const uid of peers) sent = this.sendRawChannelBytes(1, bytes, uid) && sent;
+      for (const uid of peers) sent = this.hooks.sendRawChannelBytes(1, bytes, uid) && sent;
     }
     return sent;
   }
@@ -202,12 +232,12 @@ export abstract class MultiplayerStateSync {
     this.tick = tick;
     if (this.audio.publish(tick, this.snapshot.epoch, this.options.audioCursorMs, resetAudio)) {
       tick.metaRevision++;
-      this.commit({ arenaEpoch: resetSequence });
+      this.hooks.commit({ arenaEpoch: resetSequence });
     } else this.syncArenaEpoch(resetSequence);
     return this.sendEnvelope({ matchTick: tick });
   }
 
-  protected applyMeta(meta: RoomMetaMsg, welcome?: WelcomeMsg): boolean {
+  applyMeta(meta: RoomMetaMsg, welcome?: WelcomeMsg): boolean {
     const patch = this.roster.apply(this.snapshot, meta, this.getSelfPeerId());
     if (!patch) return false;
     if (welcome) {
@@ -235,7 +265,6 @@ export abstract class MultiplayerStateSync {
       return false;
     }
     if (this.tick && tick.resetSequence === this.tick.resetSequence && tick.sequence! <= (this.tick.sequence ?? 0)) return false;
-    // Other guests have no direct link. Carry host measurements on Ch1 in the matching roster order.
     const rtt = tick.memberRttMs;
     if (rtt?.length === s.members.length && tick.metaRevision === s.metaRevision) {
       const self = this.getSelfPeerId();
@@ -291,7 +320,8 @@ export abstract class MultiplayerStateSync {
   syncAuthoritativePropStates(states: readonly PropPoseStateMsg[]) {
     if (this.snapshot.isHost && !this.isMutationFrozen()) this.update({ propStates: [...states] });
   }
-  protected gameplay(uid: string, ch: DataChannelIndex, e: DecodedNetEnvelope) {
+
+  gameplay(uid: string, ch: DataChannelIndex, e: DecodedNetEnvelope) {
     if (this.isMutationFrozen()) return;
     const s = this.snapshot;
     const sender = this.member(uid);

@@ -2,8 +2,6 @@ syntax = "proto3";
 
 package simmaster;
 
-option csharp_namespace = "SimMaster.Proto";
-
 // ----------------------------------------------------------------------------
 // 0. 握手鉴权与单线房主管理（Channel 3: Reliable Ordered）
 // ----------------------------------------------------------------------------
@@ -87,9 +85,8 @@ message LobbyRulesState {
   uint32 minimap_visibility = 6;
   bool allow_overhead_health_bars = 7;
   bool show_enemy_info = 8;
-  reserved 9, 10;
-  reserved "unlock_all_controls";
-  bool allow_return_to_spawn = 11;
+  reserved 9, 10, 11;
+  reserved "unlock_all_controls", "allow_return_to_spawn";
   reserved 12 to 21;
   reserved "allow_auto_aim", "allow_all_strafe", "allow_all_jump", "allow_all_tunnel",
            "enforce_shooting_params", "forced_speed_range_mps", "forced_dispersion_meters",

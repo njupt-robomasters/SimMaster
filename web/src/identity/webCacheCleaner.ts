@@ -6,12 +6,10 @@ import {
   isIdentityStorageKey,
 } from './identityVault';
 
-/** Known non-identity IndexedDB databases (current & legacy) created by SimMaster. */
+/** Known non-identity IndexedDB databases created by the current version of SimMaster. */
 export const KNOWN_CACHE_INDEXED_DB_NAMES: readonly string[] = [
   ASSET_CACHE_DB_NAME,
   'simmaster-logs',
-  'simmaster-assets-v1',
-  'simmaster-logs-v1',
 ];
 
 export interface EnumerableStorageLike {
@@ -152,11 +150,9 @@ function deleteIndexedDbSafe(
 }
 
 /**
- * Thoroughly clears ALL web caches (residual browser CacheStorage, non-identity IndexedDB
- * databases including `simmaster-assets`, `simmaster-logs`, legacy `simmaster-assets-v1` /
- * `simmaster-logs-v1`, temporary localStorage/sessionStorage entries, and Service Workers)
- * while HARD-EXEMPTING the user's local identity private key (`simmaster-identity`, legacy
- * `simmaster-identity-vault`, `simmaster.identity`, and legacy `simmaster.identity.v1`).
+ * Clears all web caches (residual CacheStorage, non-identity IndexedDB databases,
+ * localStorage/sessionStorage entries, and Service Workers) while exempting ONLY
+ * the active Ed25519 identity database (`simmaster-identity`) and storage key (`simmaster.identity`).
  */
 export async function clearAllWebCachesPreservingIdentity(
   options: ClearWebCachesOptions = {}
@@ -236,7 +232,7 @@ export async function clearAllWebCachesPreservingIdentity(
     }
   }
 
-  // 2. Delete ALL non-identity IndexedDB databases (HARD-EXEMPTING simmaster-identity & legacy vault!)
+  // 2. Delete all non-identity IndexedDB databases (exempting only `simmaster-identity`)
   const deletedIndexedDbNames: string[] = [];
   const preservedIndexedDbNames: string[] = [];
   if (idb && typeof idb.deleteDatabase === 'function') {
@@ -270,7 +266,7 @@ export async function clearAllWebCachesPreservingIdentity(
     }
   }
 
-  // 3. Clear ALL non-protected localStorage entries (HARD-EXEMPTING identity private key!)
+  // 3. Clear all non-protected localStorage entries (exempting only `simmaster.identity`)
   const removedLocalStorageKeys: string[] = [];
   const preservedLocalStorageKeys: string[] = [];
   if (localStore) {
@@ -283,15 +279,6 @@ export async function clearAllWebCachesPreservingIdentity(
         }
         localStore.removeItem(key);
         removedLocalStorageKeys.push(key);
-      }
-      // Verify snapshot integrity (belt-and-suspenders restoration if anything cleared it)
-      for (const [protectedKey, rawValue] of identitySnapshot) {
-        if (localStore.getItem(protectedKey) !== rawValue) {
-          localStore.setItem(protectedKey, rawValue);
-          if (!preservedLocalStorageKeys.includes(protectedKey)) {
-            preservedLocalStorageKeys.push(protectedKey);
-          }
-        }
       }
     } catch {
       // Ignore storage write errors

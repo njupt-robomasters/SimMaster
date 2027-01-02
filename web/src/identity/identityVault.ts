@@ -8,13 +8,13 @@ const IDENTITY_VAULT_DB_VERSION = 1;
 const IDENTITY_VAULT_STORE_NAME = 'identities';
 const IDENTITY_VAULT_RECORD_KEY = 'primary';
 
-// Cache clearing excludes the entire private identity namespace. Vault reads only use the active key.
+// Cache clearing exempts ONLY the current active Ed25519 identity DB and storage key.
 export function isIdentityDatabase(name: string): boolean {
-  return name === IDENTITY_VAULT_DB_NAME || name.startsWith(IDENTITY_VAULT_DB_NAME + '-');
+  return name === IDENTITY_VAULT_DB_NAME;
 }
 
 export function isIdentityStorageKey(key: string): boolean {
-  return key === IDENTITY_STORAGE_KEY || key.startsWith(IDENTITY_STORAGE_KEY + '.');
+  return key === IDENTITY_STORAGE_KEY;
 }
 
 export interface StoredVaultEntry {

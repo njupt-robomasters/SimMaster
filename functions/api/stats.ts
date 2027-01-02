@@ -5,6 +5,14 @@ interface Env {
   };
 }
 
+interface EdgeCacheLike {
+  match(request: Request): Promise<Response | undefined>;
+  put(request: Request, response: Response): Promise<void>;
+}
+
+const STATS_EDGE_CACHE_TTL_SECONDS = 10;
+const STATS_EDGE_CACHE_KEY_URL = 'https://stats.cache.internal/api/stats';
+
 const headers = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
@@ -12,7 +20,19 @@ const headers = {
   'Cache-Control': 'no-store',
 };
 
-export async function onRequest({ request, env }: { request: Request; env: Env }): Promise<Response> {
+function getEdgeCache(): EdgeCacheLike | undefined {
+  return (globalThis as { caches?: { default?: EdgeCacheLike } }).caches?.default;
+}
+
+export async function onRequest({
+  request,
+  env,
+  waitUntil,
+}: {
+  request: Request;
+  env: Env;
+  waitUntil?: (promise: Promise<unknown>) => void;
+}): Promise<Response> {
   const { method } = request;
   if (method === 'OPTIONS') return new Response(null, { status: 204, headers });
   if (method !== 'GET' && method !== 'POST') {
@@ -23,6 +43,19 @@ export async function onRequest({ request, env }: { request: Request; env: Env }
   const unavailable = () => new Response(null, { status: optional ? 204 : 503, headers });
   const namespace = env.SITE_STATS;
   if (!namespace) return unavailable();
+
+  const edgeCache = method === 'GET' ? getEdgeCache() : undefined;
+  const cacheKey = edgeCache ? new Request(STATS_EDGE_CACHE_KEY_URL, { method: 'GET' }) : undefined;
+  if (edgeCache && cacheKey) {
+    try {
+      const cached = await edgeCache.match(cacheKey);
+      if (cached) {
+        return new Response(cached.body, { status: cached.status, headers: cached.headers });
+      }
+    } catch {
+      // Fall through to Durable Object on edge cache error.
+    }
+  }
 
   try {
     const internal = new Request('https://stats.internal/', { method });
@@ -39,11 +72,20 @@ export async function onRequest({ request, env }: { request: Request; env: Env }
     const object = namespace.get(namespace.idFromName('site'));
     const result = await object.fetch(internal);
     if (!result.ok) return unavailable();
-    return new Response(result.body, { headers: {
-      ...headers,
-      'Content-Type': 'application/json; charset=utf-8',
-      'Cache-Control': method === 'GET' ? 'public, max-age=10' : 'no-store',
-    } });
+
+    const response = new Response(result.body, {
+      headers: {
+        ...headers,
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': method === 'GET' ? `public, max-age=${STATS_EDGE_CACHE_TTL_SECONDS}` : 'no-store',
+      },
+    });
+    if (edgeCache && cacheKey) {
+      const putPromise = edgeCache.put(cacheKey, response.clone()).catch(() => {});
+      if (typeof waitUntil === 'function') waitUntil(putPromise);
+      else await putPromise;
+    }
+    return response;
   } catch {
     return unavailable();
   }

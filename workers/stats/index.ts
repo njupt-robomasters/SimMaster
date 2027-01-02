@@ -50,7 +50,14 @@ export class SiteStats {
       sql.exec('DROP TABLE IF EXISTS sessions');
     }
     sql.exec('CREATE INDEX IF NOT EXISTS visitor_hash ON visitors(hash)');
-    this.total = sql.exec('SELECT COUNT(DISTINCT hash) AS total FROM visitors').one().total;
+    sql.exec('CREATE TABLE IF NOT EXISTS counters (id INTEGER PRIMARY KEY CHECK (id = 1), total_unique INTEGER NOT NULL)');
+    const savedCounter = sql.exec('SELECT total_unique FROM counters WHERE id = 1').toArray()[0] as unknown as { total_unique?: number } | undefined;
+    if (savedCounter !== undefined) {
+      this.total = Number(savedCounter.total_unique) || 0;
+    } else {
+      this.total = sql.exec('SELECT COUNT(DISTINCT hash) AS total FROM visitors').one().total;
+      sql.exec('INSERT OR REPLACE INTO counters (id, total_unique) VALUES (1, ?)', this.total);
+    }
   }
 
   private loadDay(day: number) {
@@ -80,7 +87,10 @@ export class SiteStats {
       if (count >= IP_LIMIT) return;
       const known = this.sql.exec('SELECT 1 FROM visitors WHERE hash = ? LIMIT 1', client).toArray().length > 0;
       this.sql.exec('INSERT INTO visitors (day, hash, ip) VALUES (?, ?, ?)', this.day, client, ip);
-      if (!known) this.total++;
+      if (!known) {
+        this.total++;
+        this.sql.exec('UPDATE counters SET total_unique = ? WHERE id = 1', this.total);
+      }
       this.seenToday.add(client);
       this.todayByIp.set(ip, count + 1);
     }
@@ -106,7 +116,7 @@ export class SiteStats {
       const time = Date.now();
       this.expire(time);
       this.scheduleExpiry(time);
-    }, oldest.seen + ONLINE_WINDOW_MS - now);
+    }, Math.max(1, oldest.seen + ONLINE_WINDOW_MS - now));
   }
 
   async fetch(request: Request): Promise<Response> {

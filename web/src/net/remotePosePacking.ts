@@ -9,9 +9,9 @@ import {
   MAX_ANGULAR_JOINT_VEL_RAD_S, MAX_GIMBAL_VEL_RAD_S, MAX_JOINT_VEL_GAP_MS, MAX_SLIDE_JOINT_VEL_MPS,
 } from './sync/jointStabilization';
 import {
-  MAX_JOINT_ANGLES, MAX_ORES_PER_FRAME, MAX_PACKED_ROBOTS, PACKED_ROBOT_POSE_BYTES, ProtoCodecError,
+  MAX_JOINT_ANGLES, MAX_PACKED_ROBOTS, PACKED_ROBOT_POSE_BYTES, ProtoCodecError,
   encodePackedRobotPose, encodePackedRobotPoseList,
-  type ClientFrameMsg, type JointFrameMsg, type OrePoseStateProto, type PackedRobotPose, type WorldFrameMsg,
+  type ClientFrameMsg, type JointFrameMsg, type PackedRobotPose, type WorldFrameMsg,
 } from './ProtoCodec';
 import type {
   BuildWorldFrameInput, DecodedJointPayload, LocalRobotPoseInput, NormalizedRemoteRobotPose,
@@ -34,7 +34,6 @@ export type {
 export const MAX_REMOTE_EXTRAPOLATION_MS = 150;
 export const MAX_JOINT_ANGLES_PER_ROBOT = MAX_JOINT_ANGLES;
 export const MAX_ROBOTS_PER_WORLD_FRAME = MAX_PACKED_ROBOTS;
-export const MAX_ORES_PER_WORLD_FRAME = MAX_ORES_PER_FRAME;
 export const PACKED_JOINT_BYTES = 2;
 
 export const DEFAULT_POSE_INTERVAL_MS = 1000 / 30;
@@ -56,7 +55,6 @@ const Z_AXIS: Vec3Tuple = { x: 0, y: 0, z: 1 };
 const MAX_BLEND_DISTANCE_SQ = (MAX_LINEAR_SPEED_MPS * (MAX_POSE_INTERVAL_MS + MAX_REMOTE_EXTRAPOLATION_MS) / 1000) ** 2;
 
 export const isFiniteNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
-const isOptFinite = (v: unknown): boolean => v === undefined || isFiniteNum(v);
 const lerp = (a: number, b: number, t: number): number => a + (b - a) * t;
 
 export function slideFlagsForSpec(spec: RobotJointLayoutSpec | undefined, entryCount?: number): boolean[] | undefined {
@@ -117,17 +115,6 @@ export function validatePackedJointBytes(bytes: Uint8Array | undefined): 'empty'
   return 'valid';
 }
 
-export function areOresValid(ores: readonly OrePoseStateProto[] | undefined): boolean {
-  if (!ores) return true;
-  if (ores.length > MAX_ORES_PER_WORLD_FRAME) return false;
-  return ores.every(
-    (o) =>
-      o && typeof o === 'object' &&
-      (!o.position || (isOptFinite(o.position.x) && isOptFinite(o.position.y) && isOptFinite(o.position.z))) &&
-      (!o.orientation || (isOptFinite(o.orientation.x) && isOptFinite(o.orientation.y) && isOptFinite(o.orientation.z) && isOptFinite(o.orientation.w))),
-  );
-}
-
 export function validateWorldFrameHeader(world: WorldFrameMsg, localReceiveMs: number): string | null {
   if (!world || typeof world !== 'object') return 'INVALID_WORLD_FRAME';
   if (!isFiniteNum(localReceiveMs)) return 'INVALID_RECEIVE_TIME';
@@ -137,7 +124,7 @@ export function validateWorldFrameHeader(world: WorldFrameMsg, localReceiveMs: n
     if (world.packedRobots.byteLength > 0 && world.packedRobots.byteLength % PACKED_ROBOT_POSE_BYTES !== 0) return 'MISALIGNED_PACKED_ROBOTS';
   }
   if (world.joints && world.joints.length > MAX_ROBOTS_PER_WORLD_FRAME) return 'OVERSIZED_JOINT_FRAMES';
-  return areOresValid(world.ores) ? null : 'INVALID_ORES';
+  return null;
 }
 
 export function slerpQuat(aRaw: QuatTuple, bRaw: QuatTuple, t: number): QuatTuple {
@@ -283,7 +270,6 @@ export function packLocalClientFrame(input: LocalRobotPoseInput, encodeJoints: P
     clientTick: input.clientTick >>> 0,
     packedRobot: encodePackedRobotPose(toPackedPose(input)),
     ...(packedJoints?.byteLength ? { packedJoints } : {}),
-    ...(input.ores?.length ? { ores: input.ores } : {}),
   };
 }
 
@@ -301,7 +287,6 @@ export function packWorldFrame(input: BuildWorldFrameInput, nowMs: number, encod
     ...(input.mapId !== undefined ? { mapId: input.mapId } : {}),
     ...(input.manualOverrideMask !== undefined ? { manualOverrideMask: input.manualOverrideMask } : {}),
     ...(input.baseOpenMask !== undefined ? { baseOpenMask: input.baseOpenMask } : {}),
-    ...(input.ores?.length ? { ores: input.ores } : {}),
   };
 }
 
