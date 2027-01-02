@@ -64,7 +64,7 @@ private:
     void loop(std::stop_token stop);
     void update(const Json &p);
     void ensureWsl();
-    void reconcile(const Channels &next, string &failure);
+    bool reconcile(const Channels &next, string &failure);
     void syncLidar();
     void stopLidarWorker();
     void stopLidar();
