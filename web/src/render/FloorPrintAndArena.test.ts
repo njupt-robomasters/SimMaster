@@ -452,12 +452,14 @@ describe('Lossless floor-print asset integrity & legacy marking suppression', ()
       roughness: 1.0,
     });
     const balconyMat = new THREE.MeshStandardMaterial({
-      name: 'Venue balcony edge',
+      name: 'Venue LED balcony',
+      emissiveIntensity: 1.42,
       color: new THREE.Color(0.2, 0.4, 0.8),
       emissive: new THREE.Color(0.055, 0.17, 0.42),
     });
     const aisleMat = new THREE.MeshStandardMaterial({
-      name: 'Stadium aisle trim',
+      name: 'Venue stair nosing',
+      emissiveIntensity: 0.45,
       color: new THREE.Color(0.2, 0.126, 0.073),
       emissive: new THREE.Color(0.2, 0.126, 0.073),
     });
@@ -581,7 +583,7 @@ describe('Lossless floor-print asset integrity & legacy marking suppression', ()
     expect(foundMats.get('Perimeter rails')!.roughness).toBeCloseTo(0.58, 2);
     expect(foundMats.get('Perimeter filtered net')!.depthWrite).toBe(false);
 
-    // 3. Venue grandstands darkened to pitch-dark broadcast range
+    // 3. Venue seating cuts reflected spill while retaining authored LED levels
     const venueRoot = scene.getObjectByName('VenueRoot')!;
     venueRoot.traverse((obj) => {
       if (!(obj instanceof THREE.Mesh)) return;
@@ -590,10 +592,10 @@ describe('Lossless floor-print asset integrity & legacy marking suppression', ()
         expect(mat.color.r).toBeCloseTo(0.1 * 0.0085, 5);
         expect(mat.metalness).toBeGreaterThanOrEqual(0.9);
         expect(mat.envMap).toBe(fakeEnvTex);
-      } else if (mat.name === 'Venue balcony edge') {
-        expect(mat.emissiveIntensity).toBeCloseTo(0.72, 2);
-      } else if (mat.name === 'Stadium aisle trim') {
-        expect(mat.emissiveIntensity).toBeCloseTo(0.16, 2);
+      } else if (mat.name === 'Venue LED balcony') {
+        expect(mat.emissiveIntensity).toBe(balconyMat.emissiveIntensity);
+      } else if (mat.name === 'Venue stair nosing') {
+        expect(mat.emissiveIntensity).toBe(aisleMat.emissiveIntensity);
       }
     });
 

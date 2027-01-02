@@ -16,7 +16,7 @@ export interface PostPipelineOptions {
 export const LIVE_BLOOM_THRESHOLD = 2.55;
 export const LIVE_BLOOM_STRENGTH = 0.082;
 export const LIVE_BLOOM_RADIUS = 0.10;
-export const LIVE_BLOOM_REF_STRENGTH = 0.085;
+const LIVE_BLOOM_REF_STRENGTH = DEFAULT_RENDER_QUALITY.mainImaging.bloomStrength;
 export const LIVE_EXPOSURE_EV_REF = 0.065;
 export const DEFAULT_RCAS_SHARPNESS = 0.26;
 
@@ -61,13 +61,14 @@ function matchesGrading(imaging: CameraImagingPreset, ref: PostGradingTuple): bo
   );
 }
 
-export function displayBloom(
+export function displayBloomStrength(
   quality: RenderQualityConfig,
   imaging = quality.mainImaging,
   previewAimbot = Boolean(quality.previewAimbotCamera),
-): boolean {
-  return Boolean(quality.bloom && !previewAimbot && imaging?.ispProfile !== 'hikvision-low-exp' &&
-    (!Number.isFinite(imaging?.bloomStrength) || imaging.bloomStrength > 1e-4));
+): number {
+  if (!quality.bloom || previewAimbot || imaging?.ispProfile === 'hikvision-low-exp') return 0;
+  const strength = Number.isFinite(imaging?.bloomStrength) ? imaging.bloomStrength : LIVE_BLOOM_REF_STRENGTH;
+  return strength > 1e-4 ? LIVE_BLOOM_STRENGTH * Math.min(6, strength / LIVE_BLOOM_REF_STRENGTH) : 0;
 }
 
 /**
@@ -82,7 +83,7 @@ export function shouldUsePostPipeline(
   previewAimbot = Boolean(quality.previewAimbotCamera),
 ): boolean {
   const activeImaging = imaging ?? (previewAimbot ? quality.aimbotImaging : quality.mainImaging);
-  if (displayBloom(quality, activeImaging, previewAimbot)) return true;
+  if (displayBloomStrength(quality, activeImaging, previewAimbot) > 0) return true;
   if (Boolean(quality.msaa && quality.preset === 'ultra')) return true;
   if (!activeImaging) return false;
   if (matchesGrading(activeImaging, NEUTRAL_POST_GRADING)) return false;
@@ -96,10 +97,7 @@ export function postOptions(quality: RenderQualityConfig): PostPipelineOptions {
   const previewAimbot = Boolean(quality.previewAimbotCamera);
   const activeImaging = previewAimbot ? quality.aimbotImaging : quality.mainImaging;
   const isHikvision = previewAimbot || activeImaging?.ispProfile === 'hikvision-low-exp';
-  const rawBloomStrength = Number.isFinite(activeImaging?.bloomStrength)
-    ? activeImaging.bloomStrength
-    : LIVE_BLOOM_REF_STRENGTH;
-  const bloomEnabled = displayBloom(quality, activeImaging, previewAimbot);
+  const bloomStrength = displayBloomStrength(quality, activeImaging, previewAimbot);
   const bloomThreshold = Number.isFinite(activeImaging?.bloomThreshold)
     ? Math.max(0.1, Math.min(4.0, activeImaging.bloomThreshold!))
     : LIVE_BLOOM_THRESHOLD;
@@ -107,9 +105,9 @@ export function postOptions(quality: RenderQualityConfig): PostPipelineOptions {
   return {
     msaaEnabled: Boolean(quality.msaa),
     smaaEnabled: Boolean(quality.msaa && quality.preset === 'ultra'),
-    bloomEnabled,
+    bloomEnabled: bloomStrength > 0,
     rcasEnabled: sharpness > 1e-4,
-    bloomStrength: bloomEnabled ? LIVE_BLOOM_STRENGTH * Math.min(6, rawBloomStrength / LIVE_BLOOM_REF_STRENGTH) : 0,
+    bloomStrength,
     bloomRadius: LIVE_BLOOM_RADIUS,
     bloomThreshold,
     sharpness,

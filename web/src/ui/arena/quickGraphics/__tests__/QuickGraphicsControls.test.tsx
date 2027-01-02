@@ -33,16 +33,14 @@ describe('Quick graphics controls', () => {
     const panel = <QuickGraphicsPopover onClose={vi.fn()} />;
     const host = await mount(panel);
     expect(button(host, '春茧体育馆').getAttribute('aria-selected')).toBe('true');
-    await click(button(host, '简易演播厅'));
-    expect(store().venueId).toBe('basic_studio');
-    await mount(panel, 'en-US');
-    expect(button(host, 'Basic Studio').getAttribute('aria-selected')).toBe('true');
-    await click(button(host, 'No Venue'));
+    await click(button(host, '无体育馆'));
     expect(store().venueId).toBe('none');
+    await mount(panel, 'en-US');
+    expect(button(host, 'No Venue').getAttribute('aria-selected')).toBe('true');
     await click(button(host, 'Spring Cocoon Gymnasium'));
     expect(store().venueId).toBe('shenzhen_bay_sports_center_gymnasium');
-    act(() => store().setVenueCatalog(store().venueCatalog.filter(venue => venue.id !== 'basic_studio')));
-    expect(button(host, 'Basic Studio')).toBeUndefined();
+    act(() => store().setVenueCatalog(store().venueCatalog.filter(venue => venue.id !== 'none')));
+    expect(button(host, 'No Venue')).toBeUndefined();
   });
 
   it('updates live load without rebuilding backend options or closing preset details', async () => {

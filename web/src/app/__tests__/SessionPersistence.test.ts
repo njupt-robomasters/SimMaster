@@ -171,8 +171,10 @@ function makePersistedState(
 }
 
 describe('SessionPersistence & Zero-Splash Boot Restore', () => {
-  it.each([['default_studio', VENUE_IDS[0]], ['classic_studio', 'basic_studio']])(
-    'migrates %s before resolving cached bundles and only saves the current id', (alias, expected) => {
+  it.each(['default_studio', 'classic_studio', 'basic_studio'])(
+    'migrates %s before resolving cached bundles and only saves the current id', alias => {
+      const expected = VENUE_IDS[0];
+      expect(isValidVenueId(alias)).toBe(false);
       const session = createMemoryStorage();
       const original = makePersistedState(makeManifest());
       session.setItem(SESSION_STORAGE_KEY, JSON.stringify({ ...original, venueId: alias }));

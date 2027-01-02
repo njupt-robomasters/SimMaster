@@ -369,7 +369,7 @@ void VenueGpuAsset::load(IRenderDevice *device, IDeviceContext *context, const f
         auto m = readPbrFactors(src, src.normal_texture.texture ? src.normal_texture.scale : 0.f);
         maps.bind(m, src, defaultWhiteTex, defaultFlatNormalTex, defaultNeutralMrTex);
         // Carry the hall exposure through both MSAA and the single-sample G-buffer.
-        m.factors[3] = -render::venueAlbedoScale(src.name ? src.name : "", m.emission[3]);
+        m.factors[3] = -render::venueAlbedoScale(src.name ? src.name : "");
         if (!src.emissive_texture.texture) m.maps[3] = defaultWhiteTex;
         materials.push_back(m);
     }
@@ -386,7 +386,6 @@ void VenueGpuAsset::load(IRenderDevice *device, IDeviceContext *context, const f
             throw std::runtime_error("Degenerate venue node transform");
         for (size_t i = 0; i < mesh->primitives_count; ++i) {
             auto &pr = mesh->primitives[i];
-            if (pr.material && pr.material->name && render::hiddenVenueMaterial(pr.material->name)) continue;
             const TriangleAttributes attributes{pr};
             if (!attributes.complete(true))
                 throw std::runtime_error("Incomplete venue triangle attributes");
@@ -406,7 +405,7 @@ void VenueGpuAsset::load(IRenderDevice *device, IDeviceContext *context, const f
                 if (local >= count) throw std::runtime_error("Invalid venue index");
                 indexData.push_back(base + static_cast<Uint32>(local));
             }
-            draw.venueLayers = render::venueMaterialLayers(layers, pr.material->name ? pr.material->name : "");
+            draw.venueLayers = layers;
             (materials[draw.material].alphaBlend ? transparentDraws : draws).push_back(draw);
             venueTriangles += draw.count / 3;
         }

@@ -2,8 +2,8 @@ import * as THREE from 'three';
 import type { CameraImagingPreset, RenderQualityConfig } from '@/contracts';
 import type { ArenaSceneManager } from '../ArenaSceneManager';
 import {
-  DEFAULT_RCAS_SHARPNESS, LIVE_BLOOM_RADIUS, LIVE_BLOOM_REF_STRENGTH, LIVE_BLOOM_STRENGTH,
-  LIVE_BLOOM_THRESHOLD, displayBloom, postOptions, shouldUsePostPipeline,
+  DEFAULT_RCAS_SHARPNESS, LIVE_BLOOM_RADIUS, LIVE_BLOOM_THRESHOLD,
+  displayBloomStrength, postOptions, shouldUsePostPipeline,
 } from '../PostProcessingSettings';
 import { createWebGlPost, type WebGlPost } from '../WebGlPostPipeline';
 import { createWebGpuPostSharpPipeline, type WebGpuPostSharpPipelineHandle } from '../WebGpuNodeMaterials';
@@ -40,14 +40,9 @@ export function computePeakBloomExcess(
 }
 
 function postImaging(
-  activeImaging: CameraImagingPreset, exposure: number, bloom: boolean, previewAimbot: boolean,
+  activeImaging: CameraImagingPreset, exposure: number, bloomStrength: number, previewAimbot: boolean,
 ) {
   const isHikvision = activeImaging.ispProfile === 'hikvision-low-exp' || previewAimbot;
-  const rawBloomStrength = Number.isFinite(activeImaging.bloomStrength)
-    ? activeImaging.bloomStrength
-    : LIVE_BLOOM_REF_STRENGTH;
-  const bloomScale = THREE.MathUtils.clamp(rawBloomStrength / LIVE_BLOOM_REF_STRENGTH, 0, 6.0);
-  const bloomStrength = bloom ? LIVE_BLOOM_STRENGTH * bloomScale : 0;
   const bloomThreshold = THREE.MathUtils.clamp(
     Number.isFinite(activeImaging.bloomThreshold)
       ? activeImaging.bloomThreshold!
@@ -218,8 +213,8 @@ export class ThreePostPipeline {
       return;
     }
 
-    const wantBloom = displayBloom(q, imaging, previewAimbot);
-    const params = postImaging(imaging, exposure, wantBloom, previewAimbot);
+    const params = postImaging(imaging, exposure, displayBloomStrength(q, imaging, previewAimbot), previewAimbot);
+    const wantBloom = params.bloomStrength > 0;
     const wantMsaa = Boolean(q.msaa);
     const wantSmaa = Boolean(q.msaa && q.preset === 'ultra');
     const wantRcas = params.rcasSharpness > 1e-4;

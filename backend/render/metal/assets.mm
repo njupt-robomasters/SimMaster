@@ -123,9 +123,7 @@ struct Loader {
         if (p.base_color_texture.texture) d.albedo = texture(p.base_color_texture.texture);
         const std::string name = mat->name ? mat->name : "";
         if (isVenue) {
-            float strength = d.emission.w;
-            d.venueExposure = venueAlbedoScale(name, strength);
-            d.emission.w = strength;
+            d.venueExposure = venueAlbedoScale(name);
             d.emissionMap = texture(mat->emissive_texture.texture);
             d.transparent = mat->alpha_mode == cgltf_alpha_mode_blend;
             return d;
@@ -194,14 +192,13 @@ struct Loader {
             const std::string material = p.material && p.material->name ? p.material->name : "";
             if (isVenue && (!p.material || !p.material->has_pbr_metallic_roughness))
                 throw std::runtime_error("Missing venue PBR material");
-            if (isVenue && hiddenVenueMaterial(material)) continue;
             if (p.type != cgltf_primitive_type_triangles || !p.indices) throw std::runtime_error("Expected indexed triangles");
             auto pos = cgltf_find_accessor(&p, cgltf_attribute_type_position, 0);
             auto normal = cgltf_find_accessor(&p, cgltf_attribute_type_normal, 0);
             auto uv = cgltf_find_accessor(&p, cgltf_attribute_type_texcoord, 0);
             if (!pos || !normal) throw std::runtime_error("Missing positions or normals");
             Draw d = surface(p.material, bone, rotor);
-            if (isVenue) d.venueLayers = venueMaterialLayers(layers, material);
+            d.venueLayers = layers;
             if (module) {
                 d.group = p.material && p.material->name ? p.material->name : "";
                 if (d.group == "armor_screen") d.role = armor::Robot;

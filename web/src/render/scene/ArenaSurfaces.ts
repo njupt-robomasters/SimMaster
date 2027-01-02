@@ -8,7 +8,6 @@ import { bakeLocalMatrices } from '../RigidTransforms';
 import type { SceneDisposals, SceneResource } from './SceneResources';
 import { assignVenueLayers } from './VenueLayers';
 
-const HIDDEN_VENUE_MATERIALS = new Set(['Venue lamp housings', 'Broadcast ceiling panels']);
 const VENUE_DETAIL_MATERIALS = new Set(['Venue glass', 'Venue steel', 'Venue booth', 'Venue banner']);
 
 function buildStructuralPropMaterialKey(src: THREE.Material): string {
@@ -84,16 +83,8 @@ function applyMaxAnisotropy(mat: THREE.MeshStandardMaterial, maxAnisotropy: numb
 }
 
 function calibrateVenue(m: THREE.MeshStandardMaterial): void {
-  if (m.name === 'Venue balcony edge' || m.name === 'Stadium aisle trim') {
-    const balcony = m.name === 'Venue balcony edge';
-    m.emissiveIntensity = balcony ? 0.72 : 0.16;
-    m.color.multiplyScalar(balcony ? 0.10 : 0.04);
-    m.roughness = 0.92;
-    m.metalness = 0.0;
-    m.envMapIntensity = 0.005;
-  } else if (m.name === 'Grandstand tiers' || m.name === 'Stadium seats') {
-    // Pitch-dark broadcast stands reproducing native render's outside-court spill rolloff (p95 <= 5 sRGB);
-    // high metalness with near-zero albedo suppresses dielectric F0=0.04 directional specular stripes.
+  if (m.name === 'Grandstand tiers' || m.name === 'Stadium seats') {
+    // Preserve the baked seat lighting while suppressing specular stripes from the field lights.
     m.color.multiplyScalar(0.0085);
     m.roughness = 1.0;
     m.metalness = 0.94;
@@ -265,13 +256,11 @@ export class ArenaSurfaces {
     root.traverse((obj) => {
       if (!(obj instanceof THREE.Mesh)) return;
       let isTransparent = false;
-      let hideMesh = false;
 
       const processMat = (src: THREE.Material): THREE.Material => {
         const cached = clonedMatCache.get(src);
         if (cached) {
           if (cached.transparent) isTransparent = true;
-          if (isVenue && HIDDEN_VENUE_MATERIALS.has(cached.name)) hideMesh = true;
           return cached;
         }
         const m = src.clone();
@@ -280,7 +269,6 @@ export class ArenaSurfaces {
         if (m instanceof THREE.MeshStandardMaterial) {
           applyMaxAnisotropy(m, this.maxAnisotropy);
           if (isVenue) {
-            if (HIDDEN_VENUE_MATERIALS.has(m.name)) hideMesh = true;
             calibrateVenue(m);
             const color = m.emissive.clone();
             // Preserve screen contrast. Reserve the highest background level
@@ -309,9 +297,6 @@ export class ArenaSurfaces {
         obj.material = processMat(obj.material);
       }
 
-      if (hideMesh) {
-        obj.visible = false;
-      }
       obj.receiveShadow = kind === 'field' && !isTransparent;
       obj.castShadow = obj.receiveShadow && !obj.name.toLowerCase().includes('floor');
     });

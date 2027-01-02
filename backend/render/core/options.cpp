@@ -127,7 +127,6 @@ RenderOptionsSchema RenderOptionsSchema::loadOrDefault(const fs::path &assetsDir
     };
     out.venues = {
         {DefaultVenue, "春茧体育馆", "Spring Cocoon Gymnasium"},
-        {BasicStudio, "简易演播厅", "Basic Studio"},
         {NoVenue, "无体育馆", "No Venue"},
     };
     out.props.tabs = {{"Base", "Base"}, {"Dart Station", "Dart Station"}, {"Power Rune", "Power Rune"}, {"Outpost", "Outpost"}, {"Tech Core", "Tech Core"}};

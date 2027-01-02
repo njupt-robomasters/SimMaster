@@ -41,7 +41,7 @@ def main():
     p.add_argument("--brand-dir", type=Path, help="Directory containing RoboMaster gray_1, gray_2 and gray_4 PNGs")
     p.add_argument("--bake-lettering", type=Path, metavar="FONT", help="Bake event lettering using a bold Chinese font and --brand-dir")
     venue = p.add_mutually_exclusive_group()
-    venue.add_argument("--venues", action="store_true", help="Build both halls without importing STEP files")
+    venue.add_argument("--venues", action="store_true", help="Build the competition venue without importing STEP files")
     venue.add_argument("--flags", action="store_true", help="Update both banks of flags only")
     venue.add_argument("--screens", type=Path, metavar="JSON", help="Change screen feeds on an existing stadium.glb")
     p.add_argument("--robot", help="Profile directory under assets/robots")

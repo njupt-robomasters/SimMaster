@@ -219,7 +219,6 @@ try {
       return capture(name, [0, 11.6, 3.6], [0, 0, 4.5], 91);
     };
     const original = await panorama('venue-default', 'shenzhen_bay_sports_center_gymnasium');
-    const classic = await panorama('venue-classic', 'basic_studio');
     const empty = await panorama('venue-none', 'none');
     const restored = await panorama('venue-restored', 'shenzhen_bay_sports_center_gymnasium');
     // The upper half contains the stands and rig. Ignore single-pixel ray noise.
@@ -231,7 +230,7 @@ try {
       }
       return count;
     };
-    const changes = [changed(original, classic), changed(classic, empty), changed(empty, restored)];
+    const changes = [changed(original, empty), changed(empty, restored)];
     assert.ok(changes.every(n => n > width * height * .01), 'Venue switch did not replace the stands: ' + changes);
     assert.ok(changed(original, restored) < Math.min(...changes) / 4, 'Stale venue after hot switch');
     // The same elevated sightline must see the rig only in free flight, even after changing modes.

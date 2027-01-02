@@ -189,15 +189,6 @@ class Geometry:
             material,
         )
 
-    def repeated_boxes(self, centers, size, material, exposed=None):
-        template = trimesh.creation.box(extents=size)
-        faces = np.ones(len(template.faces), dtype=bool) if exposed is None else exposed(template.face_normals)
-        corners = template.triangles[faces].reshape(-1, 3)
-        instances = np.asarray(centers)[:, None, :] + corners
-        normals = np.tile(np.repeat(template.face_normals[faces], 3, axis=0), (len(centers), 1))
-        self.triangles(instances.reshape(-1, 3), normals,
-                       np.arange(instances.size // 3).reshape(-1, 3), material)
-
     def save(self, out: Path, source_hash: str = "", node_name: str = "RMUC 2027 Field"):
         binary = bytearray()
         views = []

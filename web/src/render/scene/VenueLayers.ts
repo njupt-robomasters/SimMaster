@@ -4,11 +4,9 @@ import type { CameraMode } from '@/contracts';
 // The lowest rigging sits above 8.4 m. Match the native camera's clearance margin.
 const OVERHEAD_LAYER = 1;
 const OVERHEAD_CUTOFF_M = 7.5;
-const STUDIO_LAYER = 2;
-const SHELL_LAYER = 3;
 const LAYER_START = { Bowl: 4, Sideline: 12, Radar: 20 };
 // Own only the assigned channels. Leave the field and other camera filters intact.
-const VENUE_MASK = (1 << OVERHEAD_LAYER) | (1 << STUDIO_LAYER) | (1 << SHELL_LAYER) |
+const VENUE_MASK = (1 << OVERHEAD_LAYER) |
   (0xff << LAYER_START.Bowl) | (0x55 << LAYER_START.Sideline) | (0x11 << LAYER_START.Radar);
 const forward = new THREE.Vector3();
 // Counterclockwise in X/Z, starting at the +X end. Each plane follows the inner edge.
@@ -28,16 +26,6 @@ export function assignVenueLayers(root: THREE.Object3D): void {
     if (sector) {
       const layer = LAYER_START[sector[1] as keyof typeof LAYER_START] + Number(sector[2]);
       node.traverse(child => child.layers.set(layer));
-      return;
-    }
-    // The original studio batches both stands into one mesh, and both walls with the roof.
-    if (node.name === 'Studio') {
-      node.traverse(child => {
-        const material = (child as THREE.Mesh).material;
-        const name = Array.isArray(material) ? undefined : material?.name;
-        const shell = name === 'Venue interior black' || name === 'Venue roof structure';
-        child.layers.set(shell ? SHELL_LAYER : STUDIO_LAYER);
-      });
     }
   });
 }
@@ -56,10 +44,6 @@ export function selectVenueLayers(camera: THREE.Camera, mode?: CameraMode): void
   }
   const { x, y, z } = camera.position;
   setVisible(layers, OVERHEAD_LAYER, y < OVERHEAD_CUTOFF_M);
-  // Sightline from the kickboard bottom (7.8, -0.25) past the back row and balcony rail.
-  const behindStands = Math.abs(z) >= 10.15 && y + 0.25 < 0.52 * (Math.abs(z) - 7.8);
-  setVisible(layers, STUDIO_LAYER, !behindStands);
-  setVisible(layers, SHELL_LAYER, !behindStands && Math.abs(x) <= 25 && Math.abs(z) <= 22 && y <= 25);
   for (let i = 0; i < BOWL_PLANES.length; i++) {
     const [nx, nz, distance] = BOWL_PLANES[i];
     setVisible(layers, LAYER_START.Bowl + i, nx * x + nz * z < distance);

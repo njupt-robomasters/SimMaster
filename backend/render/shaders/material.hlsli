@@ -259,7 +259,7 @@ GBuffer sampleMaterialRt(Vertex v) {
     GBuffer o = (GBuffer)0;
     if (uint(animation.y) == 18u) {
         float gridRough = 0.60;
-        (void)infiniteLabGridAlbedo(v.p.xz, now.eye.xyz, gridRough);
+        infiniteLabGridAlbedo(v.p.xz, now.eye.xyz, gridRough);
         o.base = float4(0, 0, 0, 0.06);
         o.normal = float4(0, 1, 0, gridRough);
         o.viewZ = v.viewZ;

@@ -244,9 +244,9 @@ export class ArenaSceneManager {
     const epoch = ++this.loadEpoch;
     this.pendingLoad = this.assembleArena(arenaId, targetVenue, epoch, onDecode)
       .catch(error => {
-        // Never leave activeArenaId/activeVenueId locked to a failed load so retries can proceed.
         if (epoch !== this.loadEpoch) return;
-        this.activeArenaId = '';
+        // A failed venue toggle leaves the already mounted court ready for a retry.
+        if (!this.arenaGroup.visible || !this.current) this.activeArenaId = '';
         this.activeVenueId = '';
         throw error;
       })

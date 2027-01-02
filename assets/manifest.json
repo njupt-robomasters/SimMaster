@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "appVersion": "0.1.0",
-  "generatedAtIso": "2027-01-02T18:06:51.551Z",
+  "generatedAtIso": "2027-01-02T18:11:05.939Z",
   "maxSingleFileBytes": 20992740,
-  "totalBytes": 101684226,
+  "totalBytes": 98357391,
   "arenas": [
     {
       "id": "rmuc2027_7v7",
@@ -38,12 +38,6 @@
       "envPath": "environments/shenzhen_bay_sports_center_gymnasium/env.hdr"
     },
     {
-      "id": "basic_studio",
-      "labelKey": "venue.basic_studio.label",
-      "assetPath": "environments/basic_studio/stadium.glb",
-      "envPath": "environments/basic_studio/env.hdr"
-    },
-    {
       "id": "none",
       "labelKey": "venue.none.label",
       "envPath": "environments/shenzhen_bay_sports_center_gymnasium/env.hdr"
@@ -55,7 +49,7 @@
       "labelKey": "assetBundle.core",
       "stage": 0,
       "kind": "core",
-      "totalBytes": 1760401,
+      "totalBytes": 1760306,
       "fileCount": 25,
       "dependencies": []
     },
@@ -128,17 +122,6 @@
       "dependencies": [
         "core",
         "venue_none"
-      ]
-    },
-    "venue_basic_studio": {
-      "id": "venue_basic_studio",
-      "labelKey": "venue.basic_studio.label",
-      "stage": 1,
-      "kind": "venue",
-      "totalBytes": 3326740,
-      "fileCount": 12,
-      "dependencies": [
-        "core"
       ]
     },
     "venue_none": {
@@ -835,114 +818,6 @@
       "compression": "none"
     },
     {
-      "path": "environments/basic_studio/concrete-color.webp",
-      "sizeBytes": 297602,
-      "sha256": "e9fe61d0b0cab16539fd38a2a22008244e73738877555d2e14e8aec47644b17a",
-      "contentType": "image/webp",
-      "bundleId": "venue_basic_studio",
-      "stage": 1,
-      "compression": "webp"
-    },
-    {
-      "path": "environments/basic_studio/concrete-mr.webp",
-      "sizeBytes": 4338,
-      "sha256": "0787f5affad40de6b394d4e1da790756508e2a6ef9ecaa52e1ca4e7d98b7d637",
-      "contentType": "image/webp",
-      "bundleId": "venue_basic_studio",
-      "stage": 1,
-      "compression": "webp"
-    },
-    {
-      "path": "environments/basic_studio/concrete-normal.webp",
-      "sizeBytes": 134870,
-      "sha256": "dd976e938eeb456e963065efdbdf7a736eb590cb667b67209e9d102add9ee2e1",
-      "contentType": "image/webp",
-      "bundleId": "venue_basic_studio",
-      "stage": 1,
-      "compression": "webp"
-    },
-    {
-      "path": "environments/basic_studio/env.hdr",
-      "sizeBytes": 2115634,
-      "sha256": "fbe4aca23a5d2736279d5c8a9c11a0e45157b9e99de37ef57c183fa71401ab8f",
-      "contentType": "image/vnd.radiance",
-      "bundleId": "venue_basic_studio",
-      "stage": 1,
-      "compression": "none"
-    },
-    {
-      "path": "environments/basic_studio/led-emission.png",
-      "sizeBytes": 76,
-      "sha256": "7d001f8fab18d1119fc5976ea2f716929d139013e9b4fcec48c9531b7ca4212c",
-      "contentType": "image/png",
-      "bundleId": "venue_basic_studio",
-      "stage": 1,
-      "compression": "none"
-    },
-    {
-      "path": "environments/basic_studio/metal-color.webp",
-      "sizeBytes": 33914,
-      "sha256": "5ad28766ceb942044a1c4ad9a48c15b0667b588b1a3968e1238ceda72f97b06f",
-      "contentType": "image/webp",
-      "bundleId": "venue_basic_studio",
-      "stage": 1,
-      "compression": "webp"
-    },
-    {
-      "path": "environments/basic_studio/metal-mr.webp",
-      "sizeBytes": 47550,
-      "sha256": "a7c5ef2d05116e6c0b637bf4153a3496764665999942f6f493fbb3f1b9633639",
-      "contentType": "image/webp",
-      "bundleId": "venue_basic_studio",
-      "stage": 1,
-      "compression": "webp"
-    },
-    {
-      "path": "environments/basic_studio/metal-normal.webp",
-      "sizeBytes": 17250,
-      "sha256": "8906df84ddee8ab7d104ba113151e8bfd4e6e488adc103db3f87e3d2a2fc8f9e",
-      "contentType": "image/webp",
-      "bundleId": "venue_basic_studio",
-      "stage": 1,
-      "compression": "webp"
-    },
-    {
-      "path": "environments/basic_studio/rubber-color.webp",
-      "sizeBytes": 5248,
-      "sha256": "ae23a6f28475e78013d9640938cb0c180f40df53014e9247c71199ff344391dc",
-      "contentType": "image/webp",
-      "bundleId": "venue_basic_studio",
-      "stage": 1,
-      "compression": "webp"
-    },
-    {
-      "path": "environments/basic_studio/rubber-mr.webp",
-      "sizeBytes": 4306,
-      "sha256": "c5a81933a89714c7f202bb07b0e37e81b99b6c227af916dabee6ceb7e9d0113c",
-      "contentType": "image/webp",
-      "bundleId": "venue_basic_studio",
-      "stage": 1,
-      "compression": "webp"
-    },
-    {
-      "path": "environments/basic_studio/rubber-normal.webp",
-      "sizeBytes": 333384,
-      "sha256": "cc9cf8147c4de27e87d1d96d8ff2aaafb745d89728bd26e3b42617e02ff48d8d",
-      "contentType": "image/webp",
-      "bundleId": "venue_basic_studio",
-      "stage": 1,
-      "compression": "webp"
-    },
-    {
-      "path": "environments/basic_studio/stadium.glb",
-      "sizeBytes": 332568,
-      "sha256": "59afefd57e28ff745afceab04a7d56f60002e0f593a560c55eeeffe9bf33eaa6",
-      "contentType": "model/gltf-binary",
-      "bundleId": "venue_basic_studio",
-      "stage": 1,
-      "compression": "meshopt+webp"
-    },
-    {
       "path": "environments/shenzhen_bay_sports_center_gymnasium/banners.webp",
       "sizeBytes": 1221826,
       "sha256": "3504dcb6064330871820892f6d0c6f2fa474bcebcfd33764c5dac0e918cbf727",
@@ -1043,8 +918,8 @@
     },
     {
       "path": "i18n/en-US.json",
-      "sizeBytes": 80492,
-      "sha256": "448b614d1c90e2c1ff6a3fd31b3b2d27d3fafd2e0c5753c677d2b773cf70489e",
+      "sizeBytes": 80446,
+      "sha256": "7288e19c0abfc4cf05640cb82e5e280f41026827c7d6937b0cb6679a1a2a64d6",
       "contentType": "application/json",
       "bundleId": "core",
       "stage": 0,
@@ -1061,8 +936,8 @@
     },
     {
       "path": "i18n/zh-CN.json",
-      "sizeBytes": 85232,
-      "sha256": "abcd60e569dc636882d58a50ea7f915d33a70809c395229cf4cdab3bc7a63b3d",
+      "sizeBytes": 85183,
+      "sha256": "2c3d40d756ad5d78f65d4569421b4f8d5fdec2be68abc8f06d3be5a2fa354a6c",
       "contentType": "application/json",
       "bundleId": "core",
       "stage": 0,

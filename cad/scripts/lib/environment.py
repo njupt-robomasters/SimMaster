@@ -1,4 +1,4 @@
-"""Shared court maps, studio lighting probe and standalone competition venues."""
+"""Shared court maps, lighting probe and competition venue."""
 
 import io
 import shutil
@@ -8,7 +8,7 @@ import zipfile
 import numpy as np
 from PIL import Image
 
-from .occt_gltf import DEFAULT_ASSETS_DIR, REPO_ROOT, Geometry, sha256_file
+from .occt_gltf import DEFAULT_ASSETS_DIR, REPO_ROOT, sha256_file
 
 SETS = {"concrete": "Concrete034", "metal": "Metal002", "rubber": "Rubber001"}
 
@@ -204,67 +204,11 @@ def make_stadium_environment(path):
                     output.write(bytes((len(literal),)) + literal)
 
 
-def add_basic_studio(a):
-    stage = a.material("Venue stage surround", "metal", (.018, .021, .032), .83, .18)
-    ribbon = a.material("Venue balcony edge", "rubber", (.055, .17, .42), .8, 0, .48)
-    wall = a.material("Venue interior black", "metal", (0.008, 0.010, 0.016), 0.94, 0.08)
-    beams = a.material("Venue roof structure", "metal", (0.018, 0.022, 0.032), 0.88, 0.42)
-    tier = a.material("Grandstand tiers", "concrete", (0.095, 0.105, 0.115))
-    chair = a.material("Stadium seats", "rubber", (0.045, 0.059, 0.078))
-    aisle = a.material("Stadium aisle trim", "rubber", (.20, .126, .073), .82, 0, .32)
-    a.box((0, -0.4, 0), (55, 0.1, 46), wall)
-    for side in (-1, 1):
-        a.box((0, 14, side * 23), (52, 30, 0.3), wall)
-        a.box((side * 26, 14, 0), (0.3, 30, 46), wall)
-        for bay in range(-2, 3):
-            x = bay * 7.8
-            a.box((x, 5.28, side * 19.1), (7.75, .46, .28), beams)
-            a.box((x, 5.46, side * 18.95), (7.65, .045, .024), ribbon)
-        pans, backs, nosings = [], [], []
-        for row in range(9):
-            top = 0.26 + row * 0.48
-            z = side * (10.6 + row * 0.90)
-            a.box((0, (top - .35) / 2, z), (39, top + .35, .90), tier)
-            for bay in range(-2, 3):
-                for seat in range(12):
-                    x = bay * 7.8 + (seat - 5.5) * .55
-                    pans.append([x, top + .35, z])
-                    backs.append([x, top + .59, z + side * .19])
-                if bay != 2:
-                    nosings.append([(bay + .5) * 7.8, top + .012, z - side * .42])
-        # Thin stamped seats: keep top and front lip of the pan, both back faces and top rim.
-        # The glTF material is double-sided. The stepped stands obscure the undersides.
-        a.repeated_boxes(pans, (.46, .08, .41), chair, lambda n: (n[:,1] > 0) | (n[:,2]*side < 0))
-        a.repeated_boxes(backs, (.44, .43, .07), chair, lambda n: (n[:,1] > 0) | (n[:,2] != 0))
-        a.repeated_boxes(nosings, (1.10, .022, .055), aisle)
-    a.box((19.4, .22, 0), (4.2, 1.12, 14), stage)
-    a.box((0, 29, 0), (53, 0.2, 47), wall)
-    for x in (-12, -6, 0, 6, 12):
-        for h in (26.2, 26.75):
-            a.box((x, h, 0), (0.11, 0.12, 35), beams)
-        for z in range(-16, 17, 2):
-            a.box((x, 26.48, z), (0.09, 0.55, 0.09), beams)
-
-
-def build_basic_studio(assets_dir):
-    output = assets_dir / "environments/basic_studio"
-    output.mkdir(parents=True, exist_ok=True)
-    # The venue ships independently. It owns all textures referenced by stadium.glb.
-    textures = (assets_dir if has_textures(assets_dir) else DEFAULT_ASSETS_DIR) / "arenas/shared"
-    for image in textures.iterdir():
-        if image.stem == "led-emission" or image.stem.partition("-")[0] in SETS:
-            shutil.copyfile(image, output / image.name)
-    hall = Geometry(tex_prefix="")
-    add_basic_studio(hall)
-    hall.save(output / "stadium.glb", node_name="Studio")
-    make_stadium_environment(output / "env.hdr")
-
-
 def build_venues(assets_dir=DEFAULT_ASSETS_DIR, brand_dir=None):
     from .spring_cocoon import build_spring_cocoon
+    from .venue_layout import VENUE_ID
 
-    build_basic_studio(assets_dir)
-    output = assets_dir / "environments/shenzhen_bay_sports_center_gymnasium"
+    output = assets_dir / "environments" / VENUE_ID
     output.mkdir(parents=True, exist_ok=True)
     build_spring_cocoon(output, brand_dir)
     make_stadium_environment(output / "env.hdr")

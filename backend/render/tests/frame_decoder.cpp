@@ -150,15 +150,15 @@ int main(int argc, char **argv) try {
     check(main.imaging.bloom && main.imaging.gainDb == 12, "Imaging settings must apply independently");
     check(!Imaging::preset(2).bloom, "Industrial preset must disable bloom");
     check(main.venueId == render::DefaultVenue && settings.sensor.venueId == main.venueId,
-          "Both views should default to the studio");
+          "Both views should default to the competition venue");
     auto change = cfg;
-    for (auto alias : {"classic_studio", "default_studio", "stadium"}) {
+    for (auto alias : {"basic_studio", "classic_studio", "default_studio", "stadium"}) {
         change["venueId"] = alias;
         settings.apply(change, {true, false});
-        const auto expected = std::string_view(alias) == "classic_studio" ? render::BasicStudio : render::DefaultVenue;
-        check(main.venueId == expected && settings.sensor.venueId == expected, "Legacy venue not migrated");
+        check(main.venueId == render::DefaultVenue && settings.sensor.venueId == main.venueId,
+              "Legacy venue not migrated");
     }
-    for (auto id : {"basic_studio", "none", "shenzhen_bay_sports_center_gymnasium"}) {
+    for (auto id : {"none", "shenzhen_bay_sports_center_gymnasium"}) {
         change["venueId"] = id;
         settings.apply(change, {true, false});
         check(main.venueId == id && settings.sensor.venueId == id, "Venue lost on settings.apply");
@@ -168,13 +168,12 @@ int main(int argc, char **argv) try {
         check(main.venueId == "none" ? paths.geometry.empty() : paths.geometry == folder / "stadium.glb",
               "Wrong venue geometry");
     }
-    check(render::effectiveVenue("lab_flat", "basic_studio") == "none", "Lab loaded a venue");
+    check(render::effectiveVenue("lab_flat", render::DefaultVenue) == "none", "Lab loaded a venue");
     check(render::hiddenVenueLayers(0,7.49f,0,0) == 0 &&
           render::hiddenVenueLayers(0,7.5f,0,0) == render::venueLayer("Venue_Overhead_Scoreboard"),
           "Wrong ceiling clearance");
     check((render::hiddenVenueLayers(18,9,-17,0) & 0xffu) ==
           (render::venueLayer("Venue_Bowl_7") | render::venueLayer("Venue_Bowl_6")), "Wrong near stands hidden");
-    check((render::hiddenVenueLayers(0,5,-20,0) & render::venueLayer("Studio")) != 0, "Old stands block lens");
     const auto endView = render::hiddenVenueLayers(35,9,0,-1);
     check((endView & render::venueLayer("Venue_Sideline_0")) &&
           !(endView & render::venueLayer("Venue_Sideline_4")), "Wrong booth hidden");

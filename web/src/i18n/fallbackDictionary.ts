@@ -22,7 +22,6 @@ const fallbackLabels = {
   'arena.rmul2027_3v3.label': ['RMUL 2027 3V3', 'RMUL 2027 3V3'],
   'arena.rmuc2027_7v7.label': ['RMUC 2027 7V7', 'RMUC 2027 7V7'],
   'venue.shenzhen_bay_sports_center_gymnasium.label': ['春茧体育馆', 'Spring Cocoon Gymnasium'],
-  'venue.basic_studio.label': ['简易演播厅', 'Basic Studio'],
   'venue.none.label': ['无体育馆', 'No Venue'],
   'globalTopChrome.Stadium': ['体育馆', 'Stadium'],
   'robotPackage.WheelLeggedInfantry': ['轮腿机器人', 'Wheel-Legged Robot'],

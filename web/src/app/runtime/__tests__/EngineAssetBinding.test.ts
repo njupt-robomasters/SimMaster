@@ -10,7 +10,7 @@ describe('Engine scene lifecycle', () => {
     const { connect, engine, commits, assets } = await createContext();
     await connect();
     const store = useAppStore.getState();
-    for (const venueId of ['shenzhen_bay_sports_center_gymnasium', 'basic_studio', 'none', 'shenzhen_bay_sports_center_gymnasium'] as const) {
+    for (const venueId of ['shenzhen_bay_sports_center_gymnasium', 'none', 'shenzhen_bay_sports_center_gymnasium'] as const) {
       store.setVenueId(venueId);
       await engine.prepareAssets();
       const published = paths(commits.at(-1)!).filter(path => path.startsWith('environments/'));
@@ -19,8 +19,8 @@ describe('Engine scene lifecycle', () => {
           .map(file => file.path);
       expect(published).toEqual(expected);
     }
-    expect(commits).toHaveLength(4);
-    useAppStore.setState({ arenaId: 'lab_flat', venueId: 'basic_studio' });
+    expect(commits).toHaveLength(3);
+    useAppStore.setState({ arenaId: 'lab_flat' });
     await engine.prepareAssets();
     expect(paths(commits.at(-1)!).filter(path => path.startsWith('environments/')))
       .toEqual(['environments/shenzhen_bay_sports_center_gymnasium/env.hdr']);

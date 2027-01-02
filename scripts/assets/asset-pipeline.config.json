@@ -28,12 +28,6 @@
       "envPath": "environments/shenzhen_bay_sports_center_gymnasium/env.hdr"
     },
     {
-      "id": "basic_studio",
-      "labelKey": "venue.basic_studio.label",
-      "assetPath": "environments/basic_studio/stadium.glb",
-      "envPath": "environments/basic_studio/env.hdr"
-    },
-    {
       "id": "none",
       "labelKey": "venue.none.label",
       "envPath": "environments/shenzhen_bay_sports_center_gymnasium/env.hdr"
@@ -81,12 +75,6 @@
       "stage": 1,
       "kind": "venue",
       "dependencies": ["core", "venue_none"]
-    },
-    "venue_basic_studio": {
-      "labelKey": "venue.basic_studio.label",
-      "stage": 1,
-      "kind": "venue",
-      "dependencies": ["core"]
     },
     "venue_none": {
       "labelKey": "venue.none.label",
