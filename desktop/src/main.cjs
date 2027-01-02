@@ -24,10 +24,10 @@ const {
 const { createDesktopLogger } = require('./logger.cjs');
 const {
   LINUX_GPU_REEXEC_ENV,
-  detectLinuxGpu,
   needsLinuxGpuReexec,
   relaunchLinuxProcess,
 } = require('./linux-gpu.cjs');
+const { resolvePlatformGpu } = require('./platform/index.cjs');
 const { createGpuHealth } = require('./gpu-health.cjs');
 const { createRoomExitGate } = require('./room-exit.cjs');
 const { createEmbeddedEngine } = require('./embedded-engine.cjs');
@@ -102,14 +102,19 @@ const graphicsFlags = {
   gl: app.commandLine.getSwitchValue('use-gl'),
   angle: app.commandLine.getSwitchValue('use-angle'),
 };
-const linuxGpu = process.platform === 'linux'
-  ? detectLinuxGpu(graphicsFlags) : undefined;
-const desiredGpuEnv = buildGpuEnv(process.platform, linuxGpu);
+const gpuPlatform = resolvePlatformGpu({ platform: process.platform, graphicsFlags });
+const desiredGpuEnv = buildGpuEnv(process.platform, gpuPlatform);
 const shouldReexecForLinuxGpu = process.platform === 'linux' &&
   !app.commandLine.hasSwitch('no-zygote') &&
   needsLinuxGpuReexec(process.env, desiredGpuEnv, MANAGED_GPU_ENV_KEYS);
 delete process.env[LINUX_GPU_REEXEC_ENV];
-const gpuEnv = applyGpuEnv(process.env, process.platform, linuxGpu);
+const gpuEnv = applyGpuEnv(process.env, process.platform, gpuPlatform);
+const gpuSwitches = Array.isArray(gpuPlatform?.switches) ? gpuPlatform.switches : [];
+if (!shouldReexecForLinuxGpu) {
+  for (const [flag, value] of gpuSwitches) {
+    app.commandLine.appendSwitch(flag, value);
+  }
+}
 app.commandLine.appendSwitch('force_high_performance_gpu');
 // Disable Windows 11 EcoQoS & background tab/window throttling so desktop 3D simulation,
 // WebRTC networking, and local engine telemetry stay responsive when switching to an IDE.
@@ -164,49 +169,54 @@ function sendToWindow(channel, data) {
 const hasInstanceLock = app.requestSingleInstanceLock();
 if (!hasInstanceLock) {
   app.quit();
-} else if (shouldReexecForLinuxGpu) {
-  app.releaseSingleInstanceLock();
-  process.env[LINUX_GPU_REEXEC_ENV] = '1';
-  appendLog('INFO', 'Re-launching before Chromium GPU Zygote init for Linux GPU env ' + JSON.stringify(gpuEnv));
-  if (cli.headless) {
-    if (typeof app.commandLine.removeSwitch === 'function') {
-      app.commandLine.removeSwitch('remote-debugging-port');
-      app.commandLine.removeSwitch('remote-debugging-pipe');
-      app.commandLine.removeSwitch('remote-debugging-address');
-    }
-    if (typeof app.disableHardwareAcceleration === 'function') {
-      app.disableHardwareAcceleration();
-    }
-    const child = spawn(process.execPath, argv, {
-      env: process.env,
-      stdio: 'inherit',
-    });
-    const forward = (sig) => {
-      if (child.exitCode === null && child.signalCode === null) {
-        try { child.kill(sig); } catch { /* Already exited */ }
-      }
-    };
-    process.on('SIGINT', () => forward('SIGINT'));
-    process.on('SIGTERM', () => forward('SIGTERM'));
-    child.on('error', () => app.exit(1));
-    child.on('exit', (code, signal) => {
-      app.exit(code ?? (signal ? 1 : 0));
-    });
-  } else {
-    relaunchLinuxProcess({
-      execPath: process.execPath,
-      args: argv,
-      env: process.env,
-    });
-    app.exit(0);
-  }
 } else {
-  app.on('second-instance', (_event, commandLine) => {
-    const args = parseCliArgs(commandLine);
-    for (const raw of args.deepLinks) protocol.receive(raw);
-    engine.start();
-    focusMainWindow();
-  });
+  for (const warning of gpuPlatform?.warnings || []) {
+    appendLog('WARN', warning);
+  }
+  if (shouldReexecForLinuxGpu) {
+    app.releaseSingleInstanceLock();
+    process.env[LINUX_GPU_REEXEC_ENV] = '1';
+    appendLog('INFO', 'Re-launching before Chromium GPU Zygote init for Linux GPU env ' + JSON.stringify(gpuEnv));
+    if (cli.headless) {
+      if (typeof app.commandLine.removeSwitch === 'function') {
+        app.commandLine.removeSwitch('remote-debugging-port');
+        app.commandLine.removeSwitch('remote-debugging-pipe');
+        app.commandLine.removeSwitch('remote-debugging-address');
+      }
+      if (typeof app.disableHardwareAcceleration === 'function') {
+        app.disableHardwareAcceleration();
+      }
+      const child = spawn(process.execPath, argv, {
+        env: process.env,
+        stdio: 'inherit',
+      });
+      const forward = (sig) => {
+        if (child.exitCode === null && child.signalCode === null) {
+          try { child.kill(sig); } catch { /* Already exited */ }
+        }
+      };
+      process.on('SIGINT', () => forward('SIGINT'));
+      process.on('SIGTERM', () => forward('SIGTERM'));
+      child.on('error', () => app.exit(1));
+      child.on('exit', (code, signal) => {
+        app.exit(code ?? (signal ? 1 : 0));
+      });
+    } else {
+      relaunchLinuxProcess({
+        execPath: process.execPath,
+        args: argv,
+        env: process.env,
+      });
+      app.exit(0);
+    }
+  } else {
+    app.on('second-instance', (_event, commandLine) => {
+      const args = parseCliArgs(commandLine);
+      for (const raw of args.deepLinks) protocol.receive(raw);
+      engine.start();
+      focusMainWindow();
+    });
+  }
 }
 
 // macOS reserved URL handler
@@ -391,8 +401,13 @@ if (hasInstanceLock && !shouldReexecForLinuxGpu) {
   app.on('gpu-info-update', () => { void gpuHealth.snapshot('gpu-info-update'); });
   app.whenReady().then(() => {
     appendLog('INFO', 'GPU startup ' + JSON.stringify({
-      graphicsFlags, gpuEnv, linuxGpu, recovery: gpuHealth.recovery(),
-      platform: process.platform, session: process.env.XDG_SESSION_TYPE,
+      graphicsFlags,
+      gpuEnv,
+      gpuSwitches,
+      gpuPlatform: gpuPlatform?.probe,
+      recovery: gpuHealth.recovery(),
+      platform: process.platform,
+      session: process.env.XDG_SESSION_TYPE,
     }));
     void gpuHealth.snapshot('ready');
     if (!cli.headless) {

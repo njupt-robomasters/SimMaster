@@ -27,7 +27,8 @@ test('desktop entry points keep graphics, shutdown and IPC contracts', () => {
   assert.match(mainSrc, /require\('\.\/logger\.cjs'\)/);
   assert.match(mainSrc, /createDesktopLogger\(\{\s*logDir\s*\}\)/);
   assert.match(engineSrc, /const ENGINE_GRACEFUL_SHUTDOWN_TIMEOUT_MS = 4000;/);
-  assert.match(mainSrc, /applyGpuEnv\(process\.env, process\.platform, linuxGpu\)/);
+  assert.match(mainSrc, /resolvePlatformGpu\(\{\s*platform:\s*process\.platform,\s*graphicsFlags\s*\}\)/);
+  assert.match(mainSrc, /applyGpuEnv\(process\.env, process\.platform, gpuPlatform\)/);
   assert.match(mainSrc, /needsLinuxGpuReexec\(process\.env, desiredGpuEnv, MANAGED_GPU_ENV_KEYS\)/);
   assert.match(engineSrc, /env: engineEnvironment\(process\.env\)/);
   assert.doesNotMatch(mainSrc, /if\s*\(\s*process\.env\[key\]\s*===\s*undefined\s*\)/);
@@ -203,7 +204,10 @@ test('main and preload replay links and the private endpoint from a portable pac
       __dirname: srcDir, process: host, setTimeout, clearTimeout, setImmediate,
       require(id) {
         if (id === 'electron') return electron;
-        if (id === './linux-gpu.cjs') return { ...load(id), detectLinuxGpu: () => ({}) };
+        if (id === './platform/index.cjs') return {
+          ...load(id),
+          resolvePlatformGpu: () => ({ platform: host.platform, env: {}, switches: [], warnings: [], probe: undefined }),
+        };
         if (id === './embedded-engine.cjs') return {
           createEmbeddedEngine: opts => load(id).createEmbeddedEngine({
             ...opts,

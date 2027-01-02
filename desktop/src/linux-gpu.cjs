@@ -12,6 +12,7 @@ const LINUX_GPU_REEXEC_ENV = 'SIMMASTER_LINUX_GPU_REEXEC';
 
 /** Use PCI addresses, never the order of cardN or a previous Chromium enumeration. */
 function readDrmCards(drmRoot, devRoot) {
+  if (!fs.existsSync(drmRoot)) return [];
   const cards = [];
   for (const entry of fs.readdirSync(drmRoot)) {
     if (!/^card\d+$/.test(entry)) continue;
@@ -88,7 +89,8 @@ function detectLinuxGpu({
     const primary = cards.find(c => c.primary);
     const target = cards.find(c => !c.primary);
     const info = { cards, session, ozoneBackend, useGlx };
-    if (session === 'unknown' || cards.length !== 2 || !primary || !target || primary.pci === target.pci ||
+    if (session === 'unknown') return info;
+    if (cards.length !== 2 || !primary || !target || primary.pci === target.pci ||
         primary.vendor === '10de' || MESA_DRIVERS.get(primary.driver) !== primary.vendor) return info;
     if (target.vendor === '10de' && target.driver === 'nvidia') {
       return { ...info, nvidiaOffload: true };
