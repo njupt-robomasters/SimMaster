@@ -301,6 +301,46 @@ describe('Multiplayer Red vs Blue Health Bar Full-Strip Coverage & WebGPU Isolat
     }
   });
 
+  it('shares default program cache keys across Red and Blue robots/props in WebGL2 while keeping textures independent', async () => {
+    const fixture = await createHealthBarRigFixture({
+      profileId: 'wheel_leg',
+      rearLedInverted: true,
+      isWebGpu: false,
+      attachDummyMaps: true,
+    });
+    const disposables: Array<{ dispose(): void }> = [];
+    const geo = new THREE.BoxGeometry(0.1, 0.6, 0.1);
+    geo.translate(0, 0.74, 0);
+    const redPropMat = new THREE.MeshStandardMaterial({ name: 'outpost_hp_red_gl' });
+    const bluePropMat = new THREE.MeshStandardMaterial({ name: 'outpost_hp_blue_gl' });
+    try {
+      const red = makeRobotState({ robotId: 3, team: 'red', hp: 200, maxHp: 200, hpRatio: 1 });
+      const blue = makeRobotState({ robotId: 103, team: 'blue', hp: 100, maxHp: 200, hpRatio: 0.5 });
+      fixture.rig.syncRobots([red, blue], 100, true, 2, false);
+
+      const redMat = getHealthBarMatAndMesh(fixture.scene, 3).mat;
+      const blueMat = getHealthBarMatAndMesh(fixture.scene, 103).mat;
+      expect(redMat.customProgramCacheKey()).toBe(blueMat.customProgramCacheKey());
+      expect(redMat.emissiveMap).not.toBe(blueMat.emissiveMap);
+
+      const redBar = (fixture.scene.getObjectByName('Robot_3')!.getObjectByName('RobotOverheadHealthBar') as THREE.Sprite).material;
+      const blueBar = (fixture.scene.getObjectByName('Robot_103')!.getObjectByName('RobotOverheadHealthBar') as THREE.Sprite).material;
+      expect(redBar.customProgramCacheKey()).toBe(blueBar.customProgramCacheKey());
+      expect(redBar.map).not.toBe(blueBar.map);
+
+      prepareInteractivePropLightTarget(new THREE.Mesh(geo), redPropMat, 16, 0, 0, 0, disposables, undefined, false);
+      prepareInteractivePropLightTarget(new THREE.Mesh(geo), bluePropMat, 16, 1, 0, 0, disposables, undefined, false);
+      expect(redPropMat.customProgramCacheKey()).toBe(bluePropMat.customProgramCacheKey());
+      expect(redPropMat.emissiveMap).not.toBe(bluePropMat.emissiveMap);
+    } finally {
+      geo.dispose();
+      redPropMat.dispose();
+      bluePropMat.dispose();
+      for (const d of disposables) d.dispose();
+      fixture.cleanup();
+    }
+  });
+
   it('synthesizes canonical full-span [0, 1] Z-axis UVs when a robot health_bar mesh has cropped, V-only, or missing UVs', async () => {
     for (const mode of ['cropped', 'v-only', 'missing'] as const) {
       const fixture = await createHealthBarRigFixture({

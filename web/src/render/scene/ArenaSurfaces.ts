@@ -217,7 +217,11 @@ export class ArenaSurfaces {
   private readonly standard: EnvMapBindableMaterial[] = [];
   private readonly lightTargets: ArenaPropLightTarget[] = [];
 
-  constructor(private readonly maxAnisotropy: number, private readonly disposals: SceneDisposals) {}
+  constructor(
+    private readonly maxAnisotropy: number,
+    private readonly disposals: SceneDisposals,
+    private readonly isWebGpu = false,
+  ) {}
 
   get courtMaterials(): readonly EnvMapBindableMaterial[] {
     return this.courts;
@@ -375,6 +379,7 @@ export class ArenaSurfaces {
             Number(extras.joint ?? 0),
             this.owned,
             armorAtlas,
+            this.isWebGpu,
           );
           if (lightRole === 10 || cloned.transparent) {
             meshIsTranslucent = true;

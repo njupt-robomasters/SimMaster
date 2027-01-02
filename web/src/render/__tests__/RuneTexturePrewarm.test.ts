@@ -29,7 +29,7 @@ async function energyModel() {
   return gltf;
 }
 
-it('prewarms the permanent textures of all 20 arms and bullseyes even while dark', async () => {
+it.each([true, false])('prewarms the permanent textures of all 20 arms and bullseyes even while dark (isWebGpu = %s)', async isWebGpu => {
   const backend = new ThreeJsRenderBackend();
   const scene = new THREE.Scene();
   const loader = new AssetModelLoader();
@@ -39,7 +39,7 @@ it('prewarms the permanent textures of all 20 arms and bullseyes even while dark
   vi.spyOn(loader, 'loadGlb').mockImplementation(async path => path.endsWith('energy.glb') ? energy : field);
   vi.spyOn(loader, 'loadText').mockResolvedValue('<mujoco model="props"><worldbody/></mujoco>');
   vi.spyOn(loader, 'loadTexture').mockResolvedValue(atlas);
-  const arenaManager = new ArenaSceneManager(scene, loader, false, 16, {
+  const arenaManager = new ArenaSceneManager(scene, loader, isWebGpu, 16, {
     getManifest: () => ({
       arenas: [], venues: [],
       files: [
@@ -62,7 +62,7 @@ it('prewarms the permanent textures of all 20 arms and bullseyes even while dark
       }
     });
     expect(materials).toHaveLength(20);
-    expect(new Set(materials.map(material => material.customProgramCacheKey())).size).toBe(20);
+    expect(new Set(materials.map(material => material.customProgramCacheKey())).size).toBe(isWebGpu ? 20 : 1);
 
     await backend.prewarmSceneAsync();
     const uploaded = initTexture.mock.calls.map(([texture]) => texture);

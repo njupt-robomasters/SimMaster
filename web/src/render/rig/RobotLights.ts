@@ -163,7 +163,7 @@ export class RobotLights {
 
   mountHeatStrip(
     mounts: { speedMonitor?: SpeedMonitorMount; muzzle?: SpeedMonitorMount } | undefined,
-    nodes: ReadonlyMap<string, THREE.Object3D>, robotId: number,
+    nodes: ReadonlyMap<string, THREE.Object3D>, robotId: number, isWebGpu = true,
   ): void {
     const mount = mounts?.speedMonitor ?? mounts?.muzzle;
     if (!mount) return;
@@ -185,7 +185,7 @@ export class RobotLights {
     if (!mounts?.speedMonitor) pose.translateX(-HEAT_LENGTH_M / 2);
     const geometry = new THREE.PlaneGeometry(HEAT_LENGTH_M, .007);
     const material = new THREE.MeshStandardMaterial({ color: COL_DIFFUSER_UNLIT, roughness: .3 });
-    tagRobotDynamicCacheKey(material, 'speed-monitor:' + robotId);
+    if (isWebGpu) tagRobotDynamicCacheKey(material, 'speed-monitor:' + robotId);
     const lamps = [-1, 1].map(side => {
       const lamp = new THREE.Mesh(geometry, material);
       lamp.position.z = side * (mount.widthM ?? HEAT_WIDTH_M) / 2;
@@ -205,7 +205,9 @@ export class RobotLights {
     if (this.strip) this.strip.lastKey = '';
   }
 
-  bindMaterial(mat: THREE.MeshStandardMaterial, group: 'health_bar' | 'aux_led', robotId: number): void {
+  bindMaterial(
+    mat: THREE.MeshStandardMaterial, group: 'health_bar' | 'aux_led', robotId: number, isWebGpu = true,
+  ): void {
     const isHealth = group === 'health_bar';
     mat.color.copy(COL_DIFFUSER_UNLIT);
     mat.metalness = 0;
@@ -224,7 +226,7 @@ export class RobotLights {
       // Never let WebGPU alias a GLB placeholder to the emissive map. Install
       // the robot key before the environment hook adds its texture id.
       mat.map = mat.roughnessMap = mat.metalnessMap = null;
-      tagRobotDynamicCacheKey(mat, `robot-hp-strip:${robotId}`);
+      if (isWebGpu) tagRobotDynamicCacheKey(mat, `robot-hp-strip:${robotId}`);
       this.strip ??= createRobotHealthStrip();
       mat.emissiveMap = this.strip.textures[this.strip.activeSlot];
       mat.needsUpdate = true;
