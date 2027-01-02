@@ -4,6 +4,12 @@
 
 ---
 
+## 2027-01-02 WSLg 显卡渲染、量化顶点与外设诊断
+
+- **WSLg 平台隔离与显卡防死锁（`desktop/src/platform/wsl/`）。** 所有 WSL 专属适配严格收口在 `platform/wsl/`，主代码（`main.cjs`、`config.cjs`、`linux-gpu.cjs`）仅消费通用平台接口、零 WSL 特判。WSLg 下 `/sys/class/drm` 无 PCI 节点，须在 `platform/wsl/gpu.cjs` 经 `/dev/dxg` + `/usr/lib/wsl/lib/libdxcore.so` 枚举硬件适配器，双卡在 Chromium Zygote 启动前单次重启动注入 `MESA_D3D12_DEFAULT_ADAPTER_NAME` 选中高显存独显（失效覆盖输出通用 `warnings` 并回退），含硬件适配器时注入 `GALLIUM_THREAD=0`（消除 `gdrv0` `futex_do_wait` 死锁）并在 WSLg X11 默认附加 `--use-gl=angle --use-angle=gl-egl`（规避 XWayland GLX 30 s 看门狗 `exit_code=512`），引擎子进程零继承；无头重启动前剥离 `remote-debugging-*` 并禁用父进程硬件加速，主进程日志流捕获 `EPIPE`/`ERR_STREAM_DESTROYED`。
+- **WebGL2 预热批编译、缓存键、量化 `VEC3` 4 通道对齐与 `web/src/platform/wsl/` 计时查询隔离。** `ScenePrewarm` 在 WebGL2 冷启动和切图也须走分批 HDR 目标编译，4 处动态贴图 `customProgramCacheKey()` 仅对 WebGPU 开启，避免 7V7 首帧同步重编译 70+ 重复着色器。`KHR_mesh_quantization` 8/16 位 `VEC3` 顶点在缺乏 3 通道硬件格式的驱动上退回每 draw CPU 转译，WebGL2 在 `offset + 4 * elemBytes <= stride` 时提升为 `size = 4`（紧排自定义 GLB 补齐至 4 元交错步长）；96% 不透明浮层（示波器、3D 位置指示）禁叠不可见 `backdrop-blur-md`。WSLg Mesa Gallium D3D12（渲染器含 `D3D12 (`）的 `EXT_disjoint_timer_query_webgl2` 在 LRU 切图重载时死锁 GPU 主线程导致 20–30 s `exit_code=512`，收口在 `web/src/platform/wsl/webgl.ts` 返回 `supportsTimerQueries: false`，`FrameTelemetry` 仅查询通用平台能力并回退 CPU 计时。
+- **JSON `.403]` 错误误判与 `backend/engine/platform/wsl/` 零弹窗互操作提权。** `localizeRuntimeError` 须优先识别 `nlohmann::json` 异常并限制 HTTP 状态码词边界，防止 `[json.exception.out_of_range.403]` 被误报为 HTTP 403。Linux USB/IP 助手捕获 `STDERR_FILENO`（兼容 UTF-16LE）暴露真实失败原因，原生 Linux 仅在 `pkexec` 缺少图形授权代理/显示时单次安全回退 `sudo -n`（`NoNewPrivs` 或取消不回退），`Sensors::loop` 定期健康轮询不得清空尚未解决的挂载 `lastError`；WSL 平台提权隔离在 `backend/engine/platform/wsl/elevation.cpp`，检测到活跃 `WSL_INTEROP` 与 `wsl.exe` 时复用 `wsl.exe -d <distro> -u root --exec <SimMaster.Engine> usbip` 免弹窗、免改 `sudoers`/`udev` 完成受限私有助手提权，禁用 interop 时自动回退原生 Linux 路径。
+
 ## 2027-01-02 联机、驾驶与设备回归
 
 - 仅比较同一 ICE 连接、同一 IPv4 出口的端口。切网期间复验迟到结果和成员类型同步。新房默认全开，收到显式关闭或无效地图权限时按关闭处理。
