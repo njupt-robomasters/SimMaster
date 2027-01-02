@@ -9,7 +9,7 @@ export function create({ id, feedbackId, ...spec }) {
   checkId(feedbackId, 255)
   let enabled = false, torque = 0
   return {
-    spec,
+    spec: { ...spec, feedbackMode: 'reply' },
     reset() { enabled = false; torque = 0 },
     onCanRx(frame) {
       if (!frame.extended || (frame.id & 255) !== id || frame.data.length !== 8) return false

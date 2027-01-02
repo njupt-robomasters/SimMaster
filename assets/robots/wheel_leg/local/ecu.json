@@ -139,14 +139,14 @@
       "driver": "shared/drivers/dji_m3508.js",
       "params": {
         "id": 1,
-        "maxTorqueNm": 5.090086882
+        "maxTorqueNm": 5.090086882,
+        "feedbackHz": 1000
       },
       "boardId": "chassis",
       "canBus": "CAN1",
       "invertDir": true,
       "zeroOffsetRad": 0,
       "reduction": 16.875,
-      "feedbackPeriodUs": 1000,
       "feedbackPhaseUs": 280,
       "powerPort": "chassis"
     },
@@ -156,14 +156,14 @@
       "driver": "shared/drivers/dji_m3508.js",
       "params": {
         "id": 2,
-        "maxTorqueNm": 5.090086882
+        "maxTorqueNm": 5.090086882,
+        "feedbackHz": 1000
       },
       "boardId": "chassis",
       "canBus": "CAN1",
       "invertDir": false,
       "zeroOffsetRad": 0,
       "reduction": 16.875,
-      "feedbackPeriodUs": 1000,
       "feedbackPhaseUs": 760,
       "powerPort": "chassis"
     },
@@ -182,8 +182,6 @@
       "invertDir": false,
       "zeroOffsetRad": -2.793,
       "reduction": 1,
-      "feedbackPeriodUs": 2000,
-      "feedbackPhaseUs": 100,
       "powerPort": "gimbal"
     },
     {
@@ -201,8 +199,6 @@
       "invertDir": false,
       "zeroOffsetRad": -0.745,
       "reduction": 1,
-      "feedbackPeriodUs": 2000,
-      "feedbackPhaseUs": 500,
       "powerPort": "gimbal"
     },
     {
@@ -220,8 +216,6 @@
       "invertDir": false,
       "zeroOffsetRad": -1.1478,
       "reduction": 1,
-      "feedbackPeriodUs": 2000,
-      "feedbackPhaseUs": 1100,
       "powerPort": "gimbal"
     },
     {
@@ -239,8 +233,6 @@
       "invertDir": false,
       "zeroOffsetRad": 1.225,
       "reduction": 1,
-      "feedbackPeriodUs": 2000,
-      "feedbackPhaseUs": 1500,
       "powerPort": "gimbal"
     },
     {
@@ -248,14 +240,14 @@
       "joint": "gimbal_yaw_joint",
       "driver": "shared/drivers/dji_gm6020.js",
       "params": {
-        "id": 1
+        "id": 1,
+        "feedbackHz": 1000
       },
       "boardId": "gimbal",
       "canBus": "CAN2",
       "invertDir": true,
       "zeroOffsetRad": 5.06981,
       "reduction": 1,
-      "feedbackPeriodUs": 1000,
       "feedbackPhaseUs": 200,
       "powerPort": "gimbal"
     },
@@ -264,14 +256,14 @@
       "joint": "gimbal_pitch_joint",
       "driver": "shared/drivers/dji_gm6020.js",
       "params": {
-        "id": 2
+        "id": 2,
+        "feedbackHz": 1000
       },
       "boardId": "gimbal",
       "canBus": "CAN2",
       "invertDir": true,
       "zeroOffsetRad": 0.05522,
       "reduction": 1,
-      "feedbackPeriodUs": 1000,
       "feedbackPhaseUs": 650,
       "powerPort": "gimbal"
     },
@@ -280,7 +272,10 @@
       "joint": "flywheel_left",
       "driver": "shared/drivers/vesc.js",
       "params": {
-        "id": 48
+        "id": 48,
+        "status1Hz": 100,
+        "status4Hz": 100,
+        "status5Hz": 100
       },
       "boardId": "gimbal",
       "canBus": "CAN2",
@@ -288,7 +283,6 @@
       "zeroOffsetRad": 0,
       "reduction": 7,
       "powerPort": "shooter",
-      "feedbackPeriodUs": 1000,
       "feedbackPhaseUs": 0
     },
     {
@@ -296,7 +290,10 @@
       "joint": "flywheel_right",
       "driver": "shared/drivers/vesc.js",
       "params": {
-        "id": 49
+        "id": 49,
+        "status1Hz": 100,
+        "status4Hz": 100,
+        "status5Hz": 100
       },
       "boardId": "gimbal",
       "canBus": "CAN2",
@@ -304,15 +301,15 @@
       "zeroOffsetRad": 0,
       "reduction": 7,
       "powerPort": "shooter",
-      "feedbackPeriodUs": 1000,
-      "feedbackPhaseUs": 110
+      "feedbackPhaseUs": 5000
     },
     {
       "name": "feeder",
       "joint": "feeder",
       "driver": "shared/drivers/dji_m3508.js",
       "params": {
-        "id": 1
+        "id": 1,
+        "feedbackHz": 1000
       },
       "boardId": "gimbal",
       "canBus": "CAN2",
@@ -320,7 +317,6 @@
       "zeroOffsetRad": 0,
       "reduction": 19.203208556149733,
       "powerPort": "shooter",
-      "feedbackPeriodUs": 1000,
       "feedbackPhaseUs": 220
     }
   ],

@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "appVersion": "0.1.0",
-  "generatedAtIso": "2027-01-02T07:16:46.512Z",
+  "generatedAtIso": "2027-01-02T12:11:06.834Z",
   "maxSingleFileBytes": 20992740,
-  "totalBytes": 95928925,
+  "totalBytes": 95930520,
   "arenas": [
     {
       "id": "rmuc2027_7v7",
@@ -48,7 +48,7 @@
       "labelKey": "assetBundle.core",
       "stage": 0,
       "kind": "core",
-      "totalBytes": 1758204,
+      "totalBytes": 1760213,
       "fileCount": 25,
       "dependencies": []
     },
@@ -172,7 +172,7 @@
       "labelKey": "robotPackage.TunnelSentry",
       "stage": 2,
       "kind": "robot-local",
-      "totalBytes": 244262,
+      "totalBytes": 244025,
       "fileCount": 4,
       "dependencies": [
         "robot_tunnel_sentry"
@@ -194,7 +194,7 @@
       "labelKey": "robotPackage.WheelLeggedInfantry",
       "stage": 2,
       "kind": "robot-local",
-      "totalBytes": 331252,
+      "totalBytes": 331075,
       "fileCount": 4,
       "dependencies": [
         "robot_wheel_leg"
@@ -1014,8 +1014,8 @@
     },
     {
       "path": "robots/shared/drivers/birdfly_supercap.js",
-      "sizeBytes": 830,
-      "sha256": "be9c3634599c71745e169d27d5eac256427f19941c2a2f130dec4db65453bbad",
+      "sizeBytes": 832,
+      "sha256": "2e6de6d9fc6de1b227982db22765aa8143e2e97f86f2e570fcc48cca5fa17abd",
       "contentType": "text/javascript",
       "bundleId": "core",
       "stage": 0,
@@ -1023,8 +1023,8 @@
     },
     {
       "path": "robots/shared/drivers/can.js",
-      "sizeBytes": 714,
-      "sha256": "b1ed3b8fa5ce1d83eb35075e40f02d1c41013b0f02e39f486cb5b1f953bb8f43",
+      "sizeBytes": 991,
+      "sha256": "12437d6545d9a41afc9f606ce392df30340dd7241ff24e7222de98cd2bb3b0f2",
       "contentType": "text/javascript",
       "bundleId": "core",
       "stage": 0,
@@ -1032,8 +1032,8 @@
     },
     {
       "path": "robots/shared/drivers/dji_gm6020.js",
-      "sizeBytes": 194,
-      "sha256": "e577d5a45adad90f8eab6fb9c067c67d809c242a84f7d4d0961de77cce1e7e17",
+      "sizeBytes": 235,
+      "sha256": "d32268aed2a27134e248be9aa355dbc88220495d1422148b797f3d131809b21a",
       "contentType": "text/javascript",
       "bundleId": "core",
       "stage": 0,
@@ -1041,8 +1041,8 @@
     },
     {
       "path": "robots/shared/drivers/dji_m2006.js",
-      "sizeBytes": 188,
-      "sha256": "131952029c0c300e352703ade382930b11d187136690ef272126cab7477af373",
+      "sizeBytes": 236,
+      "sha256": "c57e6e222b85ec59939235a4007353e4ffc5a15d26c9c603bba9fc247be5296e",
       "contentType": "text/javascript",
       "bundleId": "core",
       "stage": 0,
@@ -1050,8 +1050,8 @@
     },
     {
       "path": "robots/shared/drivers/dji_m3508.js",
-      "sizeBytes": 296,
-      "sha256": "fa99a05bdb783bf0f3b1ab7ba5678fec62a17287c444d642e64ff95bc508a1ea",
+      "sizeBytes": 344,
+      "sha256": "02cec731717e1628ba92228f60059be35a4fc1f00639cda3c16e4fa7d509b601",
       "contentType": "text/javascript",
       "bundleId": "core",
       "stage": 0,
@@ -1059,8 +1059,8 @@
     },
     {
       "path": "robots/shared/drivers/dji.js",
-      "sizeBytes": 1243,
-      "sha256": "59d269ae99cbeab20cbc7619563e12aaa9a2c25cecc6348eb001a65d2e29a16f",
+      "sizeBytes": 1511,
+      "sha256": "49e106d275870294a07831b8c5be878035ec5c8ba0ee15c4e52d9c9aa3c067a1",
       "contentType": "text/javascript",
       "bundleId": "core",
       "stage": 0,
@@ -1086,8 +1086,8 @@
     },
     {
       "path": "robots/shared/drivers/dm_mit.js",
-      "sizeBytes": 1503,
-      "sha256": "eae6e32ea1ea16dae9622b06e41bf9d5a2b8f392646bf5e052ad4909038b201d",
+      "sizeBytes": 1539,
+      "sha256": "6f9963548a407da741bafc4e84323db05bacd50ba81278c45854d0b791426187",
       "contentType": "text/javascript",
       "bundleId": "core",
       "stage": 0,
@@ -1095,8 +1095,8 @@
     },
     {
       "path": "robots/shared/drivers/el05.js",
-      "sizeBytes": 1204,
-      "sha256": "fc22457dca2ceb0c8f6ebd68a30345a209b95dfac418b0451d9f4cf1dbfba6f1",
+      "sizeBytes": 1240,
+      "sha256": "af4dac3259ff52d37ec2d5f7db24302697f7f39ea0196fdf2f46735a4603316a",
       "contentType": "text/javascript",
       "bundleId": "core",
       "stage": 0,
@@ -1113,8 +1113,8 @@
     },
     {
       "path": "robots/shared/drivers/rmd_l7025.js",
-      "sizeBytes": 1254,
-      "sha256": "1969334f6d2cadb796afe83fae0496ae2d51387c563d3e6bf1411db80c4e7ea0",
+      "sizeBytes": 1290,
+      "sha256": "fdd03f26ad35aae3bac9217bb085e2218c5103d6472fb37f6afed51d4074591c",
       "contentType": "text/javascript",
       "bundleId": "core",
       "stage": 0,
@@ -1122,8 +1122,8 @@
     },
     {
       "path": "robots/shared/drivers/vesc.js",
-      "sizeBytes": 1361,
-      "sha256": "057cf2814f5f4c805afa6c5047c8b5f46cb9ba730c0fa132b5cf4422304fde81",
+      "sizeBytes": 2578,
+      "sha256": "5cc0ad97cdb971902007ed797057131f18fc05a4d4a594fde1b5a8023bd4ed6e",
       "contentType": "text/javascript",
       "bundleId": "core",
       "stage": 0,
@@ -1158,8 +1158,8 @@
     },
     {
       "path": "robots/tunnel_sentry/local/ecu.json",
-      "sizeBytes": 7001,
-      "sha256": "bfe17c2578108c885cba519fa7a7d815cd2dd6d598a8d36bf91b7e6d6e99baa0",
+      "sizeBytes": 6764,
+      "sha256": "bcd707fde75c35cdbb751c466a8780695b1fdc8e84377b6f31da7388380e98eb",
       "contentType": "application/json",
       "bundleId": "robot-local:tunnel_sentry",
       "stage": 2,
@@ -1275,8 +1275,8 @@
     },
     {
       "path": "robots/wheel_leg/local/ecu.json",
-      "sizeBytes": 9486,
-      "sha256": "3220f17b0a1ba71d35735745eb3f1c31ca06d0354a7efdec6295bbc574bd37a5",
+      "sizeBytes": 9309,
+      "sha256": "428d95f6dd974317400d408de5f16c3ffd9d93db071eb1c9f904f884c631e8fc",
       "contentType": "application/json",
       "bundleId": "robot-local:wheel_leg",
       "stage": 2,

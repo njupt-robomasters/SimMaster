@@ -57,12 +57,12 @@ void Drive::prepare(World &world, Supply supply, uint64_t timeUs, Frames &comman
     for (auto [motor, joint] : direct) motors[motor].sample(world.angle[joint], world.speed[joint], ports);
     for (auto &drive : transmissions) drive.sample(world, motors, ports);
     for (auto i : rotors) motors[i].sample(motors[i].angle, motors[i].speed, ports);
-    for (auto &motor : motors) motor.advance(timeUs+1000, commands);
+    for (auto &motor : motors) motor.advance(timeUs+1000, commands, power.voltage);
 }
 void Drive::apply(World &world, const Frames &arrivals) {
     for (auto &packet : arrivals) {
         power.receive(packet);
-        for (auto &motor : motors) motor.receive(packet);
+        for (auto &motor : motors) motor.receive(packet, power.voltage);
     }
     for (auto &motor : motors) motor.resolve();
     power.solve(tuning, ports, motors);

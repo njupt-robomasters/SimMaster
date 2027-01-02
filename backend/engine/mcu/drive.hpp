@@ -14,10 +14,17 @@ struct Tuning {
 };
 int16_t signed16(double raw);
 struct Motor {
+    struct FeedbackChannel {
+        int periodUs;
+        uint64_t nextUs;
+        int tag;
+    };
     Driver driver;
     string name, board, canBus, bus, supply;
-    int direction, feedbackPeriod;
-    uint64_t nextFeedback;
+    int direction;
+    bool replyOnCommand = false;
+    std::vector<FeedbackChannel> channels;
+    Frames pendingReplies;
     double offset, reduction, ratio, maxTorque, maxCurrent, resistance, torqueConstant;
     double inertia, viscosity, backEmf;
     double angle = 0, speed = 0, torque = 0, target = 0, commandHz = 0, feedbackHz = 0;
@@ -27,11 +34,11 @@ struct Motor {
     double encoderAngle() const { return offset + angle*ratio; }
     double encoderSpeed() const { return speed*ratio; }
     void sample(double position, double velocity, const Supply &ports);
-    void receive(const Frame &frame);
+    void receive(const Frame &frame, double voltage = 25.2);
     void resolve();
     double power(double voltage, bool commit, bool &atTarget);
     void advanceRotor(double voltage);
-    void advance(uint64_t us, Frames &out);
+    void advance(uint64_t us, Frames &out, double voltage = 25.2);
     Json telemetry() const;
 };
 class PowerBus {
