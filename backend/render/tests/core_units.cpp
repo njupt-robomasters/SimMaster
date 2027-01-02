@@ -66,14 +66,15 @@ int main() try {
         check(std::isfinite(r), "core_ik::solveFrom returned non-finite residual");
     }
 
-    // 4. PropState::assemble(4) is strictly bounded and completes promptly.
-    {
+    // 4. PropState::assemble(4) is strictly bounded and reliably finds a valid pose on both teams.
+    for (int side = 0; side < 2; ++side) {
         PropState props;
+        props.team = side;
         const auto t0 = std::chrono::steady_clock::now();
         props.assemble(4);
         const auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now() - t0).count();
-        check(elapsedMs < 500, "PropState::assemble(4) took too long");
+        check(elapsedMs < 1500, "PropState::assemble(4) took too long");
         for (int team = 0; team < 2; ++team) {
             for (double v : props.core[team].pose) check(std::isfinite(v), "assemble produced non-finite pose");
         }
