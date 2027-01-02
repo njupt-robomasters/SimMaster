@@ -113,14 +113,14 @@ describe('Adversarial Suite 3: Protobuf Full Joints, 22B Packed Pose & Fuzz Hard
 
     const wl1 = adapter.getLatestRobotPose(3, 2000)!;
     expect(Object.keys(wl1.joints)).toHaveLength(8);
-    expect(wl1.joints.left_hip_joint).toBeCloseTo(0.52, 5);
-    expect(wl1.joints.right_knee_joint).toBeCloseTo(-0.98, 5);
-    expect(wl1.joints.gimbal_yaw_joint).toBeCloseTo(-0.45, 5);
+    expect(wl1.joints.left_hip_joint).toBeCloseTo(0.52, 4);
+    expect(wl1.joints.right_knee_joint).toBeCloseTo(-0.98, 4);
+    expect(wl1.joints.gimbal_yaw_joint).toBeCloseTo(-0.45, 4);
 
     const ts1 = adapter.getLatestRobotPose(107, 2000)!;
-    expect(ts1.joints.pitch1_joint).toBeCloseTo(1.145, 5);
+    expect(ts1.joints.pitch1_joint).toBeCloseTo(1.145, 4);
     expect(ts1.joints.yaw2_joint).toBeCloseTo(1.5708, 4);
-    expect(ts1.joints.uwb_joint).toBeCloseTo(-1.145, 5); // Derived follower
+    expect(ts1.joints.uwb_joint).toBeCloseTo(-1.145, 4); // Derived follower
 
     // Frame 2 (40ms later): tunnel_sentry folds down for tunnel transit!
     const wf2 = adapter.buildWorldFrame({
@@ -205,14 +205,13 @@ describe('Adversarial Suite 3: Protobuf Full Joints, 22B Packed Pose & Fuzz Hard
     });
     expect(adapter.ingestWorldFrameChecked(validWorld, 1000, 'host-1').accepted).toBe(true);
 
-    // --- FUZZ A: NaN & ±Infinity in ClientFrame joints, tick, ores, receive time ---
-    const badJointArrays = [
-      [Number.NaN, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9],
-      [0.1, Number.POSITIVE_INFINITY, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9],
-      [0.1, 0.2, Number.NEGATIVE_INFINITY, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9],
-      new Array<number>(MAX_JOINT_ANGLES + 500).fill(0.1), // Oversized array!
+    // --- FUZZ A: Malformed odd-length & oversized packedJoints in ClientFrame, ores, receive time ---
+    const badPackedJoints = [
+      new Uint8Array(1),
+      new Uint8Array(3),
+      new Uint8Array(MAX_JOINT_ANGLES * 2 + 2), // Oversized buffer!
     ];
-    for (const badJoints of badJointArrays) {
+    for (const packedJoints of badPackedJoints) {
       const poisonedClientWire = encodeEnvelope({
         clientFrame: {
           clientTick: 11,
@@ -224,7 +223,7 @@ describe('Adversarial Suite 3: Protobuf Full Joints, 22B Packed Pose & Fuzz Hard
             linearVelocity: { x: 0, y: 0, z: 0 },
             angularVelocityZ: 0,
           }),
-          joints: badJoints,
+          packedJoints,
         },
       });
       const decodedPoison = decodeEnvelope(poisonedClientWire);
@@ -283,10 +282,10 @@ describe('Adversarial Suite 3: Protobuf Full Joints, 22B Packed Pose & Fuzz Hard
     const r3AfterFuzz = adapter.getLatestRobotPose(3, 1050)!;
     expect(r3AfterFuzz.position.x).toBeCloseTo(2.5, 3);
     expect(r3AfterFuzz.position.y).toBeCloseTo(-1.25, 3);
-    expect(r3AfterFuzz.joints.left_hip_joint).toBeCloseTo(0.42, 5);
-    expect(r3AfterFuzz.joints.left_knee_joint).toBeCloseTo(-0.84, 5);
+    expect(r3AfterFuzz.joints.left_hip_joint).toBeCloseTo(0.42, 4);
+    expect(r3AfterFuzz.joints.left_knee_joint).toBeCloseTo(-0.84, 4);
 
-    // --- FUZZ C: Poisoned WorldFrame (NaN/Infinity joints, oversized packedRobots, misaligned bytes, stale/duplicate serverTimeUs) ---
+    // --- FUZZ C: Poisoned WorldFrame (odd/oversized packedAngles, oversized packedRobots, misaligned bytes, stale/duplicate serverTimeUs) ---
     const poisonedWorldWire = encodeEnvelope({
       worldFrame: {
         serverTimeUs: 5_040_000,
@@ -298,7 +297,7 @@ describe('Adversarial Suite 3: Protobuf Full Joints, 22B Packed Pose & Fuzz Hard
           linearVelocity: { x: 0, y: 0, z: 0 },
           angularVelocityZ: 0,
         }),
-        joints: [{ robotId: 107, angles: [0, 0, Number.NaN, Number.POSITIVE_INFINITY] }],
+        joints: [{ robotId: 107, packedAngles: new Uint8Array(5) }],
       },
     });
     const resPoisonWorld = adapter.ingestWorldFrameChecked(
@@ -334,8 +333,8 @@ describe('Adversarial Suite 3: Protobuf Full Joints, 22B Packed Pose & Fuzz Hard
     const r107AfterFuzz = adapter.getLatestRobotPose(107, 1060)!;
     expect(r107AfterFuzz.position.x).toBeCloseTo(-3.2, 3);
     expect(r107AfterFuzz.position.y).toBeCloseTo(1.8, 3);
-    expect(r107AfterFuzz.joints.pitch1_joint).toBeCloseTo(1.145, 5);
-    expect(r107AfterFuzz.joints.uwb_joint).toBeCloseTo(-1.145, 5);
+    expect(r107AfterFuzz.joints.pitch1_joint).toBeCloseTo(1.145, 4);
+    expect(r107AfterFuzz.joints.uwb_joint).toBeCloseTo(-1.145, 4);
 
     // sampleRobot(NaN) must never produce NaN!
     const sampledNaNTime = adapter.sampleRobot(107, Number.NaN)!;

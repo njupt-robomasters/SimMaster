@@ -56,7 +56,7 @@ describe('Remote pose continuity', () => {
     const adapter = new RemoteRobotSyncAdapter();
     const robots = [frame(1, 2, 0), { ...frame(1, 5, 0), robotId: 103 }];
     const world = adapter.buildWorldFrame({ robots, serverTimeUs: 1000 });
-    const bad = { robotId: 3, angles: [Number.NaN] };
+    const bad = { robotId: 3, packedAngles: new Uint8Array(3) };
     const mixed = { ...world, joints: [bad, ...world.joints!] };
     const partial = adapter.ingestWorldFrameChecked(mixed, 1000, 'host');
     expect(partial.accepted).toBe(true);

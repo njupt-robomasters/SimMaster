@@ -265,8 +265,18 @@ function normalizeDecodedEnvelope(env: DecodedNetEnvelope): void {
   if (env.clientFrame?.packedRobot) {
     env.clientFrame.packedRobot = toPlainU8(env.clientFrame.packedRobot);
   }
+  if (env.clientFrame?.packedJoints) {
+    env.clientFrame.packedJoints = toPlainU8(env.clientFrame.packedJoints);
+  }
   if (env.worldFrame?.packedRobots) {
     env.worldFrame.packedRobots = toPlainU8(env.worldFrame.packedRobots);
+  }
+  if (env.worldFrame?.joints) {
+    for (const jf of env.worldFrame.joints) {
+      if (jf?.packedAngles) {
+        jf.packedAngles = toPlainU8(jf.packedAngles);
+      }
+    }
   }
   if (env.matchTick) {
     normalizeDecodedMatchTick(env.matchTick);

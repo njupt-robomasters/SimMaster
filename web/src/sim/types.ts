@@ -97,6 +97,12 @@ export interface RobotJointDescriptorJson {
   radiusM?: number;
 }
 
+export interface WorldStabilizedJointJson {
+  joint: string;
+  parentJoint?: string;
+  sign?: 1 | -1;
+}
+
 export interface RobotDirectDriveJson {
   maxSpeedMps: number;
   accelMps2: number;
@@ -170,6 +176,7 @@ export interface RobotManifest extends RobotBodyPaths {
   directDrive: RobotDirectDriveJson;
   transmissions?: Record<string, RobotTransmissionJson>;
   syncJoints: string[];
+  worldStabilizedJoints?: WorldStabilizedJointJson[];
   kinematics: {
     canStrafe: boolean;
     canJump: boolean;
