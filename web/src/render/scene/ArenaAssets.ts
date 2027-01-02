@@ -1,12 +1,14 @@
+import { DEFAULT_VENUE_ID } from '@/contracts/ISimulationSession';
 import type * as THREE from 'three';
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { ArenaDecodeProgress, AssetManifest } from '@/contracts';
 import { createLanguageTranslator } from '@/i18n';
 import { loadArmorAtlas } from '../ArmorDisplay';
+import { DEFAULT_VENUE_HDR } from '../ArenaEnvironmentAndLighting';
 import type { AssetModelLoader } from '../AssetModelLoader';
 import { PropAssembly } from '../PropAssembly';
 import type { FloorPrintManifestJson } from './FloorPrintGeometry';
-import { FloorPrints } from './FloorPrints';
+import { disposeOwnedTexture, FloorPrints } from './FloorPrints';
 import type { SceneDisposals } from './SceneResources';
 
 export interface AssetManifestLite extends Pick<AssetManifest, 'arenas' | 'venues'> {
@@ -67,8 +69,17 @@ export class ArenaAssets {
     return this.assets.getManifest?.() ?? this.manifestCache;
   }
 
-  loadVenue(venueId: string): Promise<GLTF | null> {
-    return this.loader.loadGlb(this.venueModelPath(venueId)).catch(() => null);
+  loadVenue(venueId: string): Promise<GLTF> {
+    return this.loader.loadGlb(this.venueModelPath(venueId));
+  }
+
+  venueEnvironment(venueId: string, manifest = this.manifest) {
+    const venues = manifest?.venues;
+    const path = venues?.find(v => v.id === venueId)?.envPath
+      ?? venues?.find(v => v.id === DEFAULT_VENUE_ID)?.envPath
+      ?? DEFAULT_VENUE_HDR;
+    const key = manifest?.files?.find(file => file.path === path)?.sha256 ?? path;
+    return { path, key };
   }
 
   private hasAssetFile(relPath: string): boolean {
@@ -77,7 +88,7 @@ export class ArenaAssets {
   }
 
   private venueModelPath(venueId: string): string {
-    return this.manifestCache?.venues?.find((v) => v.id === venueId)?.assetPath
+    return this.manifest?.venues?.find(v => v.id === venueId)?.assetPath
       ?? `environments/${venueId}/stadium.glb`;
   }
 
@@ -123,6 +134,7 @@ export class ArenaAssets {
       });
     };
 
+    let venueError: unknown;
     const [
       fieldGltf,
       perimeterGltf,
@@ -142,13 +154,21 @@ export class ArenaAssets {
       this.hasAssetFile(floorPrintJsonPath)
         ? track(this.loader.loadJson<FloorPrintManifestJson>(floorPrintJsonPath).catch(() => null), floorPrintJsonPath)
         : Promise.resolve(null),
-      venuePath ? track(this.loader.loadGlb(venuePath).catch(() => null), venuePath) : Promise.resolve(null),
+      venuePath ? track(this.loader.loadGlb(venuePath).catch(error => {
+        // Drain the parallel atlas decode so a failed hall cannot strand its bitmap.
+        venueError = error;
+        return null;
+      }), venuePath) : Promise.resolve(null),
       canPreloadFloorPrintTex
         ? track(this.floorPrints.loadTexture(arenaDir), this.hasAssetFile(floorPrintPngPath) ? floorPrintPngPath : floorPrintWebpPath)
         : Promise.resolve(null),
       canPreloadProps ? track(this.loadPropGlbs(arenaDir), createLanguageTranslator()('web.renderProgress.propModels')) : Promise.resolve(null),
       canPreloadProps ? track(this.loadPropTextures(arenaDir), createLanguageTranslator()('web.renderProgress.propTextures')) : Promise.resolve(null),
     ]);
+    if (venuePath && !venueGltf && isCurrent()) {
+      disposeOwnedTexture(preloadedFloorTex);
+      throw venueError ?? new Error('Missing venue model: ' + venuePath);
+    }
     return {
       arenaDir, fieldRelPath, fieldGltf, perimeterGltf, venueGltf, floorPrintJson,
       preloadedFloorTex, propsXml, preloadedPropGlbs, preloadedTextures,

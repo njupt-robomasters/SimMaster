@@ -350,7 +350,7 @@ describe('PropAssembly MJCF parser & interactive prop shaders', () => {
       menuOrbit: true,
       timestampMs: 1000,
       arenaId: 'rmuc2027_7v7',
-      venueId: 'default_studio',
+      venueId: 'shenzhen_bay_sports_center_gymnasium',
       cameraMode: 3,
       mainCamera: {
         position: { x: 10, y: 10, z: 8 },
@@ -651,7 +651,7 @@ describe('PropAssembly MJCF parser & interactive prop shaders', () => {
     expect(coreRingMat.color.r).toBeGreaterThan(0.13);
     expect(runeDiscMat.emissiveIntensity).toBe(0);
     expect(runeDiscMat.color.r).toBeLessThan(0.01);
-    expect(sleeveMat.emissiveIntensity).toBeLessThan(DEFAULT_BLOOM_THRESHOLD);
+    expect(sleeveMat.emissiveIntensity * sleeveMat.opacity).toBeLessThan(DEFAULT_BLOOM_THRESHOLD);
     expect(dartRMat.emissiveIntensity).toBeCloseTo(6.8, 2);
 
     for (const d of disposables) d.dispose();
@@ -767,7 +767,7 @@ describe('PropAssembly MJCF parser & interactive prop shaders', () => {
     expect(coreMat.emissiveIntensity).toBe(0);
     expect(sleeveMat.emissiveIntensity).toBe(0);
 
-    // Open Base: LEDs stay bright & crisp yet tightly restrained to eliminate lower armor bleed
+    // Verify the sleeve's alpha-weighted peak and the diffusers' centre and rim separately.
     updateArenaPropEmissiveMaterials(
       targets,
       { ...REST_PROPS, redBaseOpening: 1.0, redBaseHp: 5000 },
@@ -775,18 +775,25 @@ describe('PropAssembly MJCF parser & interactive prop shaders', () => {
       { baseMaxHp: 5000, outpostMaxHp: 1000 },
       null,
     );
-    expect(coreMat.emissiveIntensity).toBeGreaterThanOrEqual(3.2);
-    expect(coreMat.emissiveIntensity).toBeLessThanOrEqual(4.5);
-    expect(sleeveMat.emissiveIntensity).toBeGreaterThan(0.4);
-    expect(sleeveMat.emissiveIntensity).toBeLessThanOrEqual(0.85);
-    expect(sleeveMat.opacity).toBeLessThanOrEqual(0.34);
-    expect(petalMat.emissiveIntensity).toBeGreaterThanOrEqual(3.2);
-    expect(petalMat.emissiveIntensity).toBeLessThanOrEqual(4.5);
-    expect(dartLensMat.emissiveIntensity).toBeGreaterThanOrEqual(2.8);
-    expect(dartLensMat.emissiveIntensity).toBeLessThanOrEqual(3.6);
-    // Outpost green dart indicator (role 6) stays untouched at 6.4 while Base dart crown (role 5) is tightened
-    expect(baseDartMat.emissiveIntensity).toBeCloseTo(4.2, 2);
-    expect(outpostDartMat.emissiveIntensity).toBeCloseTo(6.4, 2);
+    expect(coreMat.emissiveIntensity).toBeCloseTo(6.8);
+    expect(sleeveMat.emissiveIntensity).toBeCloseTo(3.4);
+    expect(sleeveMat.emissiveIntensity * sleeveMat.opacity).toBeLessThan(DEFAULT_BLOOM_THRESHOLD);
+    expect(petalMat.emissiveIntensity).toBeCloseTo(5.4);
+    expect(dartLensMat.emissiveIntensity).toBeCloseTo(3.6);
+    const strip = petalTarget.hpDataStrip!;
+    const row = strip.buffers[strip.activeSlot];
+    expect(row[0]).toBe(255);
+    expect(row[1]).toBeLessThan(35);
+    expect(row[strip.width * 2 + 1]).toBe(255);
+    for (const guide of [baseDartMat, outpostDartMat]) {
+      expect(guide.emissiveIntensity).toBeCloseTo(5.6);
+      const { data, width } = guide.emissiveMap!.image as { data: Uint8Array; width: number };
+      const center = (width * width + width) * 2;
+      expect(data[center]).toBeGreaterThan(120);
+      expect(data[0]).toBeLessThan(10);
+      expect(data[center + 1]).toBe(255);
+      expect(data[1]).toBe(255);
+    }
 
     for (const d of disposables) d.dispose();
     dummyFlatNormal.dispose();
@@ -994,7 +1001,7 @@ describe('PropAssembly MJCF parser & interactive prop shaders', () => {
     }
 
     const rowVal = (strip: NonNullable<typeof outpostBarTarget.hpDataStrip>, row: number) =>
-      strip.buffers[strip.activeSlot][row * strip.width * 4];
+      strip.buffers[strip.activeSlot][(row * strip.width + strip.width / 2) * 4];
 
     const targets = [
       staticArmorTarget,

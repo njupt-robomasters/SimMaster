@@ -84,7 +84,7 @@ describe('Browser engine and desktop handoff', () => {
     await useAppStore.getState().commands.createRoom?.({
       roomName: '华南测试房',
       arenaId: 'rmuc2027_7v7',
-      venueId: 'default_studio',
+      venueId: 'shenzhen_bay_sports_center_gymnasium',
       rules: useAppStore.getState().lobbyRules,
     });
 

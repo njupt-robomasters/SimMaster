@@ -53,7 +53,7 @@ class Scene {
     void setRestingSlot(unsigned slot, const ProjectileRenderState &shot);
     void setRestingRange(unsigned first, const ProjectileRenderState *shots, unsigned count);
     void setProjectiles(std::vector<ProjectileRenderState> projectiles);
-    void warmup(unsigned width, unsigned height, bool trace);
+    void warmup(unsigned width, unsigned height, bool trace, const std::string &venueId);
     void resetHistory();
     void releaseCamera();
     bool hasOfficialProps() const;
@@ -66,6 +66,7 @@ class Scene {
     void flushShaderCache();
 
   private:
+    void selectVenue(const std::string &venueId);
     struct Impl;
     std::unique_ptr<Impl> impl;
     std::unique_ptr<Impl> cameraView;

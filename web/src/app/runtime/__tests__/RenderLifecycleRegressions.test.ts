@@ -64,7 +64,7 @@ describe('ViewportHandoff fallback preference isolation (#91)', () => {
     useAppStore.setState({
       activeRenderBackendId: 'three-webgpu',
       arenaId: 'rmuc2027_7v7',
-      venueId: 'default_studio',
+      venueId: 'shenzhen_bay_sports_center_gymnasium',
       renderQuality: high,
     });
 
@@ -203,7 +203,7 @@ describe('ArenaTransitions superseded arena switch (#91)', () => {
 
     const first = transitions.handleStartSolo({
       arenaId: 'rmuc2027_7v7',
-      venueId: 'default_studio',
+      venueId: 'shenzhen_bay_sports_center_gymnasium',
       team: 'red',
       profileId: 'wheel_leg',
       robotId: 3,
@@ -216,14 +216,14 @@ describe('ArenaTransitions superseded arena switch (#91)', () => {
     // Supersede with a rapid switch to lab_flat before first completes.
     const second = transitions.handleStartSolo({
       arenaId: 'lab_flat',
-      venueId: 'default_studio',
+      venueId: 'shenzhen_bay_sports_center_gymnasium',
       team: 'red',
       profileId: 'wheel_leg',
       robotId: 3,
       controlSource: 'direct',
       initialCameraMode: 2,
     });
-    viewport.notifyArenaVisualReady('lab_flat', 'default_studio');
+    viewport.notifyArenaVisualReady('lab_flat', 'shenzhen_bay_sports_center_gymnasium');
     rejectFirstStart(new Error('session interrupted after supersede'));
     await vi.advanceTimersByTimeAsync(50);
     await Promise.all([first, second]);

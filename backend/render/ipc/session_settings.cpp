@@ -74,7 +74,10 @@ void SessionSettings::apply(const json::Value &settings, RenderCapabilities caps
     base.planarReflections = base.quality.pbr && caps.planarReflections && flag(q, "planarReflections");
     base.requestedRt = flag(q, "rayTracing") ? (preset == "ultra" ? 3 : 2) : 0;
     base.apply(caps);
-    base.stadium = field(settings, "venueId").asString() != "none";
+    if (const auto *venue = settings.find("venueId")) {
+        if (!validAssetId(venue->asString())) throw std::invalid_argument("Invalid venue ID");
+        base.venueId = canonicalVenue(venue->asString());
+    }
 
     preview = flag(settings, "previewAimbotCamera");
     primary = sensor = base;

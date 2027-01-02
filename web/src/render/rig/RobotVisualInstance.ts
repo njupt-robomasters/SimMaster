@@ -150,7 +150,7 @@ export class RobotVisualInstance {
       this.placeholder.wireMat.color.set(robot.team === 'red' ? 0xff4540 : 0x3088ff);
     } else if (profile) {
       this.updateLinks(profile, robot, hideFpvMount);
-      this.lights.update(robot, view.timeSec, view.previewAimbotCamera, this.armor, profile.healthBarUvReversed);
+      this.lights.update(robot, view.timeSec, this.armor, profile.healthBarUvReversed);
     }
 
     // Spectators always see overhead bars; seated robots follow room rules while never blocking FPV.

@@ -299,7 +299,7 @@ describe('pushToast dedupeKey coalescing & RuntimeCommandRegistrar referee integ
       initialRobotId: 3,
     });
     onTestFinished(() => session.dispose());
-    await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3, 1);
+    await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3, 1);
 
     let mpSnap = {
       roomCode: null as string | null,
@@ -426,7 +426,7 @@ describe('pushToast dedupeKey coalescing & RuntimeCommandRegistrar referee integ
     });
     const makeSnap = (members: ReturnType<typeof baseMember>[]) => ({
       roomCode: '123456', shareCode: '123456', roomName: 'Test', status: 'hosting',
-      arenaId: 'rmuc2027_7v7', venueId: 'default_studio', format: '7v7',
+      arenaId: 'rmuc2027_7v7', venueId: 'shenzhen_bay_sports_center_gymnasium', format: '7v7',
       isHost: true, hostUid: 'self', ownerUid: 'self', epoch: 1, metaRevision: 1, arenaEpoch: 1,
       hasPassword: false, allowJoin: true, publicVisible: true,
       rules: useAppStore.getState().lobbyRules, directory: [], members,

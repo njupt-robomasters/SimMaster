@@ -78,14 +78,14 @@ describe('Error & device-loss contracts (#91)', () => {
     const loader = {
       loadJson: vi.fn(async () => ({
         arenas: [{ id: 'rmuc2027_7v7', assetPath: 'arenas/rmuc2027_7v7/field.glb' }],
-        venues: [{ id: 'default_studio', assetPath: 'venues/default_studio/venue.glb' }],
+        venues: [{ id: 'shenzhen_bay_sports_center_gymnasium', assetPath: 'environments/shenzhen_bay_sports_center_gymnasium/stadium.glb' }],
         files: [
           { path: 'arenas/rmuc2027_7v7/field.glb' },
-          { path: 'venues/default_studio/venue.glb' },
+          { path: 'environments/shenzhen_bay_sports_center_gymnasium/stadium.glb' },
         ],
       })),
       loadGlb: vi.fn(async (relPath: string) => {
-        if (relPath.includes('venue.glb')) {
+        if (relPath.endsWith('stadium.glb')) {
           venueCalls += 1;
           if (venueCalls === 1) throw new Error('transient venue failure');
           return { scene: venueGroup.clone() };

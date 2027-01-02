@@ -6,7 +6,7 @@ import { useAppStore } from '@/store';
 import {
   applyQualityPreset, applyRayTracingMode, getFpsLimitOptions, getQualityPresetOptions,
   getRayTracingMode, getRayTracingOptions, getRenderBackendOptions, getRenderScaleOptions,
-  getVenueOptions, HANDHELD_SCALE_OPTIONS, invokeLocalClientWakeup, notifyDesktopClientDownload,
+  HANDHELD_SCALE_OPTIONS, invokeLocalClientWakeup, notifyDesktopClientDownload,
   snapRenderScale, type RayTracingMode,
 } from '@/ui/settings/graphicsPresetUtils';
 import { NativeGpuControls, WebGpuControls } from '../GraphicsGpuControls';
@@ -60,6 +60,7 @@ export function BackendSettings({ backend, renderStatsOverride, maxFps, handheld
   const { activeRenderBackendId, capabilities, isNativeRenderActive, selectBackend, desktopActions } = backend;
   const renderStarting = useAppStore((s) => s.renderStarting);
   const venueId = useAppStore((s) => s.venueId);
+  const venues = useAppStore((s) => s.venueCatalog);
   const setVenueId = useAppStore((s) => s.setVenueId);
   const patchRenderQuality = useAppStore((s) => s.patchRenderQuality);
   const recoveryKey = webGpuRecoveryMessageKey();
@@ -68,8 +69,12 @@ export function BackendSettings({ backend, renderStatsOverride, maxFps, handheld
   return (
     <section className="space-y-2">
       <div className="space-y-1">
-        <div className={GRAPHICS_SECTION_TITLE_CLASS}>{t('web.graphics.venue')}</div>
-        <NativeSegmentedSelector<VenueId> height={25} value={venueId} options={getVenueOptions(t)} onChange={setVenueId} />
+        <div className={GRAPHICS_SECTION_TITLE_CLASS}>{t('globalTopChrome.Stadium')}</div>
+        <NativeSegmentedSelector<VenueId>
+          className="[&>button]:basis-auto [&>button]:px-1"
+          height={25} value={venueId} onChange={setVenueId}
+          options={venues.map(({ id, labelKey }) => ({ value: id, label: t(labelKey) }))}
+        />
       </div>
 
       <div className="space-y-1">

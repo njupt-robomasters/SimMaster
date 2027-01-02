@@ -225,8 +225,8 @@ describe('RMUC 2027 7V7 Enemy Fortress Capture After Outpost Destroyed (Rulebook
     });
 
     try {
-      await host.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3);
-      await guest.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 103);
+      await host.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3);
+      await guest.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 103);
 
       // Enter Match stage & fast-forward past 3:00 (remaining = 240s => elapsed = 180s)
       host.applyRefereeCommand('start-running');

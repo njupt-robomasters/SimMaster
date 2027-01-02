@@ -7,6 +7,11 @@
 #include <vector>
 
 namespace render {
+inline bool validAssetId(std::string_view id) {
+    return !id.empty() && id.size() <= 128 &&
+        id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") == std::string_view::npos;
+}
+
 inline std::filesystem::path pathFromUtf8(std::string_view text) {
     return std::filesystem::u8path(text.begin(), text.end());
 }

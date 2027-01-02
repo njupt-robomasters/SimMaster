@@ -2,8 +2,8 @@ import * as THREE from 'three';
 import type { CameraImagingPreset, RenderQualityConfig } from '@/contracts';
 import type { ArenaSceneManager } from '../ArenaSceneManager';
 import {
-  DEFAULT_RCAS_SHARPNESS, LIVE_BLOOM_RADIUS, LIVE_BLOOM_STRENGTH,
-  LIVE_BLOOM_THRESHOLD, postOptions, shouldUsePostPipeline,
+  DEFAULT_RCAS_SHARPNESS, LIVE_BLOOM_RADIUS, LIVE_BLOOM_THRESHOLD,
+  displayBloomStrength, postOptions, shouldUsePostPipeline,
 } from '../PostProcessingSettings';
 import { createWebGlPost, type WebGlPost } from '../WebGlPostPipeline';
 import { createWebGpuPostSharpPipeline, type WebGpuPostSharpPipelineHandle } from '../WebGpuNodeMaterials';
@@ -40,13 +40,9 @@ export function computePeakBloomExcess(
 }
 
 function postImaging(
-  activeImaging: CameraImagingPreset, exposure: number, bloom: boolean, previewAimbot: boolean,
+  activeImaging: CameraImagingPreset, exposure: number, bloomStrength: number, previewAimbot: boolean,
 ) {
-  const wantBloom = bloom && !previewAimbot;
-  const rawBloomStrength = Number.isFinite(activeImaging.bloomStrength)
-    ? activeImaging.bloomStrength
-    : LIVE_BLOOM_STRENGTH;
-  const bloomStrength = wantBloom ? THREE.MathUtils.clamp(rawBloomStrength, 0, 1.0) : 0;
+  const isHikvision = activeImaging.ispProfile === 'hikvision-low-exp' || previewAimbot;
   const bloomThreshold = THREE.MathUtils.clamp(
     Number.isFinite(activeImaging.bloomThreshold)
       ? activeImaging.bloomThreshold!
@@ -54,7 +50,6 @@ function postImaging(
     0.1,
     4.0,
   );
-  const isHikvision = activeImaging.ispProfile === 'hikvision-low-exp' || previewAimbot;
   return {
     ...cameraGrading(activeImaging, exposure),
     bloomStrength,
@@ -218,10 +213,10 @@ export class ThreePostPipeline {
       return;
     }
 
-    const params = postImaging(imaging, exposure, q.bloom, previewAimbot);
+    const params = postImaging(imaging, exposure, displayBloomStrength(q, imaging, previewAimbot), previewAimbot);
+    const wantBloom = params.bloomStrength > 0;
     const wantMsaa = Boolean(q.msaa);
     const wantSmaa = Boolean(q.msaa && q.preset === 'ultra');
-    const wantBloom = Boolean(q.bloom && !previewAimbot && params.bloomStrength > 1e-4);
     const wantRcas = params.rcasSharpness > 1e-4;
     const layoutKey = postLayoutKey(wantMsaa, wantSmaa, wantBloom, wantRcas);
 

@@ -118,7 +118,7 @@ async function setupHostAndGuest7v7(options?: {
   const guest = await createPeerRig('GuestBravo', network, nowRef);
 
   const arenaId: ArenaId = 'rmuc2027_7v7';
-  const venueId: VenueId = 'default_studio';
+  const venueId: VenueId = 'shenzhen_bay_sports_center_gymnasium';
   const hostProfileId = options?.hostProfileId ?? 'wheel_leg';
   const guestProfileId = options?.guestProfileId ?? 'wheel_leg';
   const hostRobotId = options?.hostRobotId ?? 3;

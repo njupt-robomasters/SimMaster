@@ -179,7 +179,7 @@ describe('MCU VT13 Mouse-Y, Referee Parity, Heat/Energy & 0x0301 Custom UI', () 
     useAppStore.setState({
       screen: 'arena',
       arenaId: 'rmuc2027_7v7',
-      venueId: 'default_studio',
+      venueId: 'shenzhen_bay_sports_center_gymnasium',
       selectedTeam: 'red',
       selectedRobotId: 3,
       selectedProfileId: 'wheel_leg',
@@ -239,7 +239,7 @@ describe('MCU VT13 Mouse-Y, Referee Parity, Heat/Energy & 0x0301 Custom UI', () 
       registerGlobalDiag: false,
     });
     runtime.engineBridge.bind();
-    await runtime.session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3, 1);
+    await runtime.session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3, 1);
     await client.connectToPort(18740);
     await new Promise((r) => setTimeout(r, 20));
 
@@ -310,7 +310,7 @@ describe('MCU VT13 Mouse-Y, Referee Parity, Heat/Energy & 0x0301 Custom UI', () 
       registerGlobalDiag: false,
     });
     runtime.engineBridge.bind();
-    await runtime.session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3, 1);
+    await runtime.session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3, 1);
     await client.connectToPort(18740);
     await new Promise((r) => setTimeout(r, 20));
 
@@ -407,7 +407,7 @@ describe('MCU VT13 Mouse-Y, Referee Parity, Heat/Energy & 0x0301 Custom UI', () 
       registerGlobalDiag: false,
     });
     runtime.engineBridge.bind();
-    await runtime.session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3, 1);
+    await runtime.session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3, 1);
     await client.connectToPort(18740);
     await new Promise((r) => setTimeout(r, 20));
 

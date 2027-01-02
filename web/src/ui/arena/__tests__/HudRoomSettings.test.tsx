@@ -145,7 +145,7 @@ describe('P0-2 In-Arena Map Switch — Session, Referee & Fairness Matrix Reset'
   it('switches RoomFormationSection dynamically between 7V7 2x2, 3V3 1x3 row (with live slot swap + immediate repositioning), and 1V1 empty state', async () => {
     const session = new WebLocalSession({ enableWasmWorker: false, autoRunLoop: false });
     try {
-      await session.startArena('rmul2027_3v3', 'default_studio', 'wheel_leg', 3);
+      await session.startArena('rmul2027_3v3', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3);
       session.setRemotePlayerOnline(7, true, 'tunnel_sentry');
       session.setRemotePlayerOnline(1, true, 'wheel_leg');
 
@@ -299,7 +299,7 @@ describe('WT-45: In-Room Room-Settings Transitions Reset Fairness Defaults Atomi
       await hostMgr.hostRoom({
         roomName: 'WT45 Fairness Defaults Room',
         arenaId: 'rmuc2027_7v7',
-        venueId: 'default_studio',
+        venueId: 'shenzhen_bay_sports_center_gymnasium',
         roomCode: '454545',
         broadcastInLobby: false,
       });

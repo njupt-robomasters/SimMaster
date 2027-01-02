@@ -730,7 +730,7 @@ describe('Wave 6C Sweep A — Hit Direction Azimuth, Outpost 1000 HP Seed, BigMa
   });
 
   it('seeds menu-orbit outpost HP to 1000 matching 2027 rules', () => {
-    const orbitFrame = buildMenuOrbitFrame('rmuc2027_7v7', 'default_studio', 1.5, 1000, DEFAULT_RENDER_QUALITY);
+    const orbitFrame = buildMenuOrbitFrame('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 1.5, 1000, DEFAULT_RENDER_QUALITY);
     expect(orbitFrame.props.redOutpostHp).toBe(1000);
     expect(orbitFrame.props.blueOutpostHp).toBe(1000);
   });

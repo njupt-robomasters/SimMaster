@@ -547,7 +547,7 @@ describe('WT-43 Legacy P0 & P1 Regressions Suite', () => {
         initialArenaId: 'rmuc2027_7v7',
         initialRobotId: 3,
       });
-      await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3, 1);
+      await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3, 1);
 
       const fb = session.getPhysicsBridge().getFallbackWorld();
       const targetPos = { x: 4.2, y: -1.8, z: 0.92 };

@@ -143,9 +143,12 @@ struct Scene::Impl {
             depthPreMaterials.clear();
             depthPreCutoutMaterials.clear();
             cadMaterials.clear();
+            releaseLighting();
+        }
+
+        void releaseLighting() {
             forwardMaterials.clear();
-            tracedMaterials[0].clear();
-            tracedMaterials[1].clear();
+            for (auto &slot : tracedMaterials) slot.clear();
         }
     };
 
@@ -225,9 +228,10 @@ struct Scene::Impl {
     unsigned shadowSize = 2048;
     bool fullResRt = false;
     Diligent::TEXTURE_FORMAT forwardFormat = Diligent::TEX_FORMAT_RGBA16_FLOAT;
-    bool shadowReady = false, history = false, stadium = true;
+    bool shadowReady = false, history = false;
     uint64_t robotGen = 0, shadowRobotGen = 0;
     std::array<Diligent::InstanceMatrix, PropTransformCount> lastShadowTransforms{};
+    unsigned hiddenVenueLayers = 0;
     Pose prior{};
     std::array<Diligent::InstanceMatrix, PropTransformCount> priorPropTransforms{};
     Diligent::RefCntAutoPtr<Diligent::IBuffer> frame;
@@ -251,7 +255,7 @@ struct Scene::Impl {
     std::vector<RobotDrawItem> frameRobotOpaqueDraws;
     std::vector<RobotDrawItem> frameRobotTransparentDraws;
     std::vector<RobotBlasInstance> frameRobotBlas;
-    Pass geometry, geometryRt, depthOnly, depthPrePass, depthPreCutout, shadowPass, light, lightCutout, transparent, meterPass, bloomPass, output;
+    Pass geometry, geometryRt, depthOnly, depthPrePass, depthPreCutout, shadowPass, light, lightCutout, transparent, meterPass, output;
     Pass forward, forwardCutout, debug, displayPass, resolvePass, studioFloor;
     Pass projectilePass, restingPass;
     struct BloomMip {
@@ -288,6 +292,8 @@ struct Scene::Impl {
          const ProgressFn &onProgress, uint64_t dedicatedVramBytes, const std::filesystem::path &cacheDir);
 
     explicit Impl(Impl &source);
+    void switchVenue(std::string_view id);
+    void releaseLightingBindings();
     ArenaAsset &activeArena() const { return *active->asset; }
     Diligent::TEXTURE_FORMAT activeSurfaceFormat() const;
     unsigned desiredShadowSize(int shadowQuality) const;

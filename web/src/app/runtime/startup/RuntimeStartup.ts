@@ -1,6 +1,6 @@
 import type { AssetManager } from '@/assets';
 import { audioManager } from '@/audio';
-import { NATIVE_KEY_BINDINGS, type ArenaId, type CameraMode, type VenueId } from '@/contracts';
+import { DEFAULT_VENUE_ID, NATIVE_KEY_BINDINGS, type ArenaId, type CameraMode, type VenueId } from '@/contracts';
 import {
   createLanguageTranslator,
   detectInitialLanguagePreference,
@@ -30,7 +30,7 @@ interface StartupOptions {
   onReady: (room?: PersistedSessionState) => void;
 }
 
-async function resetUpdatedSession(assets: AssetManager, preserveVerifiedAssets: boolean): Promise<void> {
+async function resetUpdatedSession(assets: AssetManager, preserveVerifiedAssets: boolean, venueId: VenueId): Promise<void> {
   // The validated manifest already reconciled asset paths. Drop obsolete files and
   // reset the previous build's session and preferences before opening the menu.
   clearPersistedSession();
@@ -73,7 +73,7 @@ async function resetUpdatedSession(assets: AssetManager, preserveVerifiedAssets:
   st.setRoomMembers([]);
   st.setScreen('menu');
   st.setArenaId('rmuc2027_7v7');
-  st.setVenueId('default_studio');
+  st.setVenueId(venueId);
   st.setSelectedProfileId(DEFAULT_ROBOTS[0].profileId);
   st.setSelectedTeam('red');
   st.setSelectedRobotId(3);
@@ -174,7 +174,7 @@ export async function runStartup(options: StartupOptions): Promise<void> {
       viewport.restoreSession.resolve();
       progress.stopRestoreVisualProgress(false);
       if (decision?.mode === 'full-reload-updated') {
-        await resetUpdatedSession(assets, plan.preserveVerifiedAssets);
+        await resetUpdatedSession(assets, plan.preserveVerifiedAssets, plan.savedVenueId ?? DEFAULT_VENUE_ID);
         shouldNotifyVersionUpdated = plan.wasNonMenuScreen;
       } else if (useAppStore.getState().screen !== 'menu') {
         useAppStore.getState().setScreen('menu');

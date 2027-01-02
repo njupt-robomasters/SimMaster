@@ -5,7 +5,7 @@ import { LoadProgress } from '../loading/LoadProgress';
 import { ViewportReadiness } from '../loading/ViewportReadiness';
 
 const arena = 'rmul2027_3v3';
-const venue = 'default_studio';
+const venue = 'shenzhen_bay_sports_center_gymnasium';
 const key = makeVisualKey(arena, venue);
 
 afterEach(() => {

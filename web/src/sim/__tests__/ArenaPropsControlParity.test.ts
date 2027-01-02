@@ -82,7 +82,7 @@ describe('Arena Props 1:1 Native Parity — Locate Camera & All 5 Interactive Pr
       initialRobotId: 0,
       initialCameraMode: 3,
     });
-    await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 0, 3);
+    await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 0, 3);
 
     // Expected prop world focus points in MuJoCo Z-up meters (converted from native render kCameraPresets)
     const expectedTargetsZUp: Record<ArenaPropLocateTarget, { red: ReturnType<typeof vec3>; blue: ReturnType<typeof vec3> }> = {
@@ -144,7 +144,7 @@ describe('Arena Props 1:1 Native Parity — Locate Camera & All 5 Interactive Pr
     }
 
     // Non-7V7 arena locate falls back cleanly to arena center overview
-    await session.startArena('rmul2027_3v3', 'default_studio', 'wheel_leg', 0, 3);
+    await session.startArena('rmul2027_3v3', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 0, 3);
     const pose3v3 = session.locatePropCamera('outpost', 'red');
     expect(session.getLatestRenderFrame().cameraMode).toBe(5);
     const fwd3v3 = normalizeVec3(subVec3(pose3v3.target, pose3v3.position));
@@ -164,7 +164,7 @@ describe('Arena Props 1:1 Native Parity — Locate Camera & All 5 Interactive Pr
       initialRobotId: 0,
       initialCameraMode: 3,
     });
-    await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 0, 3);
+    await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 0, 3);
 
     const assets = new AssetManager({ forceMemory: true });
 
@@ -213,7 +213,7 @@ describe('Arena Props 1:1 Native Parity — Locate Camera & All 5 Interactive Pr
       initialArenaId: 'rmuc2027_7v7',
       initialRobotId: 0,
     });
-    await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 0, 3);
+    await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 0, 3);
 
     // 1. Manual stop brakes IMMEDIATELY (zero drift on next stepFrame)
     session.stepFrame(0.2);
@@ -308,7 +308,7 @@ describe('Arena Props 1:1 Native Parity — Locate Camera & All 5 Interactive Pr
       initialArenaId: 'rmuc2027_7v7',
       initialRobotId: 0,
     });
-    await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 0, 3);
+    await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 0, 3);
 
     // 1. Manual opening slider updates immediately and survives stepFrame (never reset to 0 by referee!)
     session.applyPropCommand({ type: 'setBaseOpening', team: 'red', opening: 0.65 });
@@ -357,7 +357,7 @@ describe('Arena Props 1:1 Native Parity — Locate Camera & All 5 Interactive Pr
       initialRobotId: 0,
       rng: createMulberry32(42),
     });
-    await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 0, 3);
+    await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 0, 3);
 
     // 1. Standby dark on boot
     const initProps = session.getLatestRenderFrame().props;
@@ -439,7 +439,7 @@ describe('Arena Props 1:1 Native Parity — Locate Camera & All 5 Interactive Pr
       initialRobotId: 0,
       rng: createMulberry32(2027),
     });
-    await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 0, 3);
+    await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 0, 3);
 
     // 1. Rest state has zero joints (outer 36-slot ring dark)
     expect(session.getLatestRenderFrame().props.redCoreTurnDeg).toBe(0);
@@ -527,7 +527,7 @@ describe('Arena Props 1:1 Native Parity — Locate Camera & All 5 Interactive Pr
       initialRobotId: 0,
       rng: createMulberry32(3),
     });
-    await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 0, 3);
+    await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 0, 3);
 
     // Rest state exports stage 0, level 0, default targetDeg 45
     const restProps = session.getLatestRenderFrame().props;
@@ -674,7 +674,7 @@ describe('Arena Props 1:1 Native Parity — Locate Camera & All 5 Interactive Pr
       rng: () => 0.5,
     });
     try {
-      await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 0, 3);
+      await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 0, 3);
       session.applyPropCommand({ type: 'coreAuto', team, difficulty: 3 });
       for (const arm of session.getArenaPropUiSnapshot().core) {
         expect(arm.level).toBe(4);
@@ -695,7 +695,7 @@ describe('Arena Props 1:1 Native Parity — Locate Camera & All 5 Interactive Pr
       initialArenaId: 'rmuc2027_7v7',
       initialRobotId: 0,
     });
-    await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 0, 3);
+    await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 0, 3);
 
     // 1. Default 0% closed on boot
     expect(session.getLatestRenderFrame().props.stationDoorOpenRed).toBe(0);
@@ -746,7 +746,7 @@ describe('Arena Props 1:1 Native Parity — Locate Camera & All 5 Interactive Pr
   it('keeps the complete rendered prop snapshot stable when the three rotors have stopped', async () => {
     const session = new WebLocalSession({ enableWasmWorker: false, allowKinematicFallback: true, autoRunLoop: false });
     try {
-      await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 0, 3);
+      await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 0, 3);
       session.stepFrame(0.1);
       session.applyPropCommand({ type: 'setOutpostSpin', team: 'red', spinDir: 'stop' });
       session.applyPropCommand({ type: 'setOutpostSpin', team: 'blue', spinDir: 'stop' });
@@ -775,9 +775,9 @@ describe('Arena Props 1:1 Native Parity — Locate Camera & All 5 Interactive Pr
     };
 
     // 1. Homepage 7V7 orbit frame rotates Power Rune at pi/3 rad/s (10 RPM) & Outpost at 0.8*pi rad/s
-    const orbit0 = buildMenuOrbitFrame('rmuc2027_7v7', 'default_studio', 0, 1000, DEFAULT_RENDER_QUALITY);
-    const orbit1 = buildMenuOrbitFrame('rmuc2027_7v7', 'default_studio', 1.5, 2500, DEFAULT_RENDER_QUALITY);
-    const orbit2 = buildMenuOrbitFrame('rmuc2027_7v7', 'default_studio', 3.0, 4000, DEFAULT_RENDER_QUALITY);
+    const orbit0 = buildMenuOrbitFrame('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 0, 1000, DEFAULT_RENDER_QUALITY);
+    const orbit1 = buildMenuOrbitFrame('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 1.5, 2500, DEFAULT_RENDER_QUALITY);
+    const orbit2 = buildMenuOrbitFrame('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 3.0, 4000, DEFAULT_RENDER_QUALITY);
 
     expect(orbit0.props.powerRuneTeam).toBe('none');
     expect(orbit0.props.powerRuneLitMask).toBe(0);
@@ -809,7 +809,7 @@ describe('Arena Props 1:1 Native Parity — Locate Camera & All 5 Interactive Pr
       initialRobotId: 3,
       rng: createMulberry32(42),
     });
-    await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3, 1);
+    await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3, 1);
 
     // Standby (NotStarted): spins at pi/3 rad/s
     expect(session.getLatestMatchSnapshot().stage).toBe(MatchStage.NotStarted);

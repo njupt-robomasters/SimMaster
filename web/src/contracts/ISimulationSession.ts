@@ -2,7 +2,26 @@ import type { CameraMode, RenderFrameState } from './IRenderBackend';
 import type { EngineCapabilities, ControlLeaseState, SessionMode } from './EngineCapabilities';
 
 export type ArenaId = 'lab_flat' | 'rmul2027_1v1' | 'rmul2027_3v3' | 'rmuc2027_7v7';
-export type VenueId = 'default_studio' | 'none';
+export const DEFAULT_VENUE_ID = 'shenzhen_bay_sports_center_gymnasium';
+export const VENUE_IDS = [DEFAULT_VENUE_ID, 'none'] as const;
+export type VenueId = (typeof VENUE_IDS)[number];
+const VALID_VENUES = new Set<string>(VENUE_IDS);
+
+export function isValidVenueId(value: unknown): value is VenueId {
+  return typeof value === 'string' && VALID_VENUES.has(value);
+}
+
+/** Migrate historical selections before resolving a path, bundle or session key. */
+export function parseVenueId(value: unknown): VenueId | undefined {
+  if (value === 'default_studio' || value === 'classic_studio' || value === 'basic_studio') return DEFAULT_VENUE_ID;
+  return isValidVenueId(value) ? value : undefined;
+}
+
+/** The laboratory has its own sky and floor. Keep the user's hall selection for the next field. */
+export function venueForArena<T extends string>(arenaId: string, venueId: T): T | 'none' {
+  return arenaId === 'lab_flat' ? 'none' : venueId;
+}
+
 export type TeamSide = 'red' | 'blue' | 'spectator';
 export type ControlSource = 'direct' | 'mcu';
 

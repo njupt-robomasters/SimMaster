@@ -211,8 +211,8 @@ export class ArenaTransitions {
     const revertStoreToPrevVisual = () => {
       if (!prevVisual) return;
       const st = useAppStore.getState();
-      if (st.screen !== 'arena' && st.arenaId === arenaId && st.venueId === venueId) {
-        st.setArenaId(prevVisual.arenaId);
+      if ((isVenueOnlyToggle || st.screen !== 'arena') && st.arenaId === arenaId && st.venueId === venueId) {
+        if (!isVenueOnlyToggle) st.setArenaId(prevVisual.arenaId);
         st.setVenueId(prevVisual.venueId);
       }
     };
@@ -267,6 +267,7 @@ export class ArenaTransitions {
         this.viewport.emitArenaAssetsReady(arenaId, venueId);
         const visualReady = await this.viewport.waitForArenaVisualReady(arenaId, venueId, this.viewport.timeoutMs);
         if (seq !== this.activeSwitchSeq) return;
+        if (!visualReady && isVenueOnlyToggle && this.viewport.failure?.key === targetKey) revertStoreToPrevVisual();
 
         if (!isVenueOnlyToggle && visualReady && !this.progress.entering) {
           this.reportFirstFrame(seq, arenaId, arenaLabel);
@@ -278,6 +279,7 @@ export class ArenaTransitions {
             revertStoreToPrevVisual();
           }
         } else if (seq === this.activeSwitchSeq && !abortCtrl.signal.aborted && !cancelFlag.cancelled) {
+          if (isVenueOnlyToggle) revertStoreToPrevVisual();
           offlineLogger.warn('ASSETS', `Arena switch failed (${arenaId}): ${err instanceof Error ? err.message : String(err)}`);
         }
       } finally {

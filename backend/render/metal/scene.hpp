@@ -18,10 +18,10 @@ struct SceneScratch {
     std::vector<std::vector<simd_float4x4>> robotBones;
 };
 
-Constants cameraConstants(const CameraState &camera, const ViewSettings &settings, const Surface &output, bool sensor);
+Constants cameraConstants(const CameraState &camera, const ViewSettings &settings, const Surface &output, bool sensor, bool hasVenue);
 void prepareSceneScratch(Assets &assets, const FrameState &frame, SceneScratch &scratch);
 void encodeScene(id<MTLRenderCommandEncoder> encoder, Assets &assets, const FrameState &frame,
-                 const SceneScratch &scratch, const ViewSettings &settings, bool shadowMap, const std::string &hidden,
+                 const SceneScratch &scratch, const IndustrialView *view,
                  id<MTLRenderPipelineState> glass = nil, id<MTLDepthStencilState> translucent = nil);
 // A slot is reused only once its command buffer has completed. Both cameras
 // read the same instance data, with independent shutter and projection.

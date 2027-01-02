@@ -56,7 +56,7 @@ const FULL_RMUC_MANIFEST_FILES = [
   { path: 'robots/shared/armor-matrix.png' },
   { path: 'arenas/rmuc2027_7v7/stickers/dart-base.png' },
   { path: 'arenas/rmuc2027_7v7/stickers/dart-outpost.png' },
-  { path: 'environments/default_studio/stadium.glb' },
+  { path: 'environments/shenzhen_bay_sports_center_gymnasium/stadium.glb' },
   { path: 'arenas/rmul2027_1v1/field.glb' },
   { path: 'arenas/rmul2027_1v1/perimeter.glb' },
 ];
@@ -115,7 +115,7 @@ describe('ArenaSceneManager Speedup Part 2B: 1-Wave Parallel Load, Off-Thread Fl
       getManifest: vi.fn(() => ({
         files: FULL_RMUC_MANIFEST_FILES,
         arenas: [{ id: 'rmuc2027_7v7', labelKey: 'arena.rmuc2027_7v7.label', enabled: true, assetPath: 'arenas/rmuc2027_7v7/field.glb' }],
-        venues: [{ id: 'default_studio', labelKey: 'venue.default_studio.label', assetPath: 'environments/default_studio/stadium.glb' }],
+        venues: [{ id: 'shenzhen_bay_sports_center_gymnasium', labelKey: 'venue.shenzhen_bay_sports_center_gymnasium.label', assetPath: 'environments/shenzhen_bay_sports_center_gymnasium/stadium.glb' }],
       })),
       getBlob: vi.fn(async (relPath: string) => {
         started.push(`blob:${relPath}`);
@@ -157,7 +157,7 @@ describe('ArenaSceneManager Speedup Part 2B: 1-Wave Parallel Load, Off-Thread Fl
     const scene = new THREE.Scene();
     const mgr = new ArenaSceneManager(scene, mockLoader, false, 16, mockAssets);
     const progress: Array<{ fraction: number; file: string }> = [];
-    const loadTask = mgr.loadArena('rmuc2027_7v7', 'default_studio', (fraction, file) => {
+    const loadTask = mgr.loadArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', (fraction, file) => {
       progress.push({ fraction, file });
     });
 
@@ -170,7 +170,7 @@ describe('ArenaSceneManager Speedup Part 2B: 1-Wave Parallel Load, Off-Thread Fl
     // 2. ALL Stages 2/3/4 assets MUST have started concurrently BEFORE field.glb resolves!
     expect(started).toContain('glb:arenas/rmuc2027_7v7/field.glb');
     expect(started).toContain('glb:arenas/rmuc2027_7v7/perimeter.glb');
-    expect(started).toContain('glb:environments/default_studio/stadium.glb');
+    expect(started).toContain('glb:environments/shenzhen_bay_sports_center_gymnasium/stadium.glb');
     expect(started).toContain('text:arenas/rmuc2027_7v7/physics/props.xml');
     expect(started).toContain('json:arenas/rmuc2027_7v7/floor-print.json');
     expect(started).toContain('blob:arenas/rmuc2027_7v7/floor-print.png');
@@ -602,7 +602,7 @@ describe('ArenaSceneManager Speedup Part 2B: 1-Wave Parallel Load, Off-Thread Fl
           { path: 'arenas/rmuc2027_7v7/floor-print.png' },
           { path: 'arenas/rmul2027_3v3/field.glb' },
           { path: 'arenas/rmul2027_1v1/field.glb' },
-          { path: 'environments/default_studio/stadium.glb' },
+          { path: 'environments/shenzhen_bay_sports_center_gymnasium/stadium.glb' },
         ],
       }),
       getBlob: vi.fn(async (relPath: string) =>
@@ -637,8 +637,8 @@ describe('ArenaSceneManager Speedup Part 2B: 1-Wave Parallel Load, Off-Thread Fl
       const mgr = new ArenaSceneManager(scene, mockLoader, true, 16, mockAssets);
       mgr.initEnvironment(pmremGen);
 
-      // 1. Initial load: 7V7 + default_studio
-      await mgr.loadArena('rmuc2027_7v7', 'default_studio');
+      // 1. Initial load: 7V7 + shenzhen_bay_sports_center_gymnasium
+      await mgr.loadArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium');
       const venueRoot = scene.getObjectByName('VenueRoot')!;
       expect(venueRoot.visible).toBe(true);
       expect(venueRoot.children.length).toBe(1);
@@ -650,9 +650,9 @@ describe('ArenaSceneManager Speedup Part 2B: 1-Wave Parallel Load, Off-Thread Fl
       expect(glbCalls.filter((p) => p.endsWith('stadium.glb'))).toHaveLength(1);
       expect(mgr.wasLastVenueReused()).toBe(false);
 
-      // 2. Switch 7V7 -> 3V3 with IDENTICAL venueId ('default_studio'):
+      // 2. Switch 7V7 -> 3V3 with IDENTICAL venueId ('shenzhen_bay_sports_center_gymnasium'):
       //    MUST reuse exact VenueRoot child & material (0 stadium.glb loads, 0 PMREM re-bakes, 0 envMap version bumps!)
-      await mgr.loadArena('rmul2027_3v3', 'default_studio');
+      await mgr.loadArena('rmul2027_3v3', 'shenzhen_bay_sports_center_gymnasium');
       expect(mgr.wasLastVenueReused()).toBe(true);
       expect(mgr.getVenueGeneration()).toBe(venueGen1);
       expect(venueRoot.visible).toBe(true);
@@ -672,13 +672,13 @@ describe('ArenaSceneManager Speedup Part 2B: 1-Wave Parallel Load, Off-Thread Fl
       flushOneRaf(); // rAF 2
       expect(mockBitmap.close).toHaveBeenCalledTimes(0);
 
-      // 3. Switch 3V3 -> lab_flat (hides VenueRoot without destroying it) -> 1V1 (default_studio):
+      // 3. Switch 3V3 -> lab_flat (hides VenueRoot without destroying it) -> 1V1 (shenzhen_bay_sports_center_gymnasium):
       //    STILL reuses exact VenueRoot child with ZERO redundant stadium.glb loads!
       await mgr.loadArena('lab_flat', 'none');
       expect(venueRoot.visible).toBe(false);
       expect(venueRoot.children[0]).toBe(initialVenueChild);
 
-      await mgr.loadArena('rmul2027_1v1', 'default_studio');
+      await mgr.loadArena('rmul2027_1v1', 'shenzhen_bay_sports_center_gymnasium');
       expect(mgr.wasLastVenueReused()).toBe(true);
       expect(venueRoot.visible).toBe(true);
       expect(venueRoot.children[0]).toBe(initialVenueChild);
@@ -1097,6 +1097,11 @@ describe('Task 2 Forensic Bottlenecks: Meshopt Workers, Zero-Scan Bounds + LRU-2
     expect(await env3.waitForInitialHdrReady(100)).toBe(false);
     expect(pmremFail.fromScene).toHaveBeenCalledTimes(1);
     expect(scene3.environment).toBe(procTex);
+    // Another venue can supply the same probe after a transient failure.
+    vi.mocked(failingLoader.loadHdr).mockResolvedValueOnce(hdrData);
+    env3.initEnvironment(pmremFail);
+    expect(await env3.waitForInitialHdrReady(100)).toBe(true);
+    expect(scene3.environment).toBe(hdrTex);
     env3.dispose();
 
     hdrData.dispose();

@@ -126,8 +126,8 @@ RenderOptionsSchema RenderOptionsSchema::loadOrDefault(const fs::path &assetsDir
         {"lab_flat", "Flat Arena", "Flat Arena", 0, 0, 0, false, true},
     };
     out.venues = {
-        {"default_studio", "Stadium", "Stadium", 0, 0, 0, false, true},
-        {"none", "Field only", "Field only", 0, 0, 0, false, true},
+        {DefaultVenue, "春茧体育馆", "Spring Cocoon Gymnasium"},
+        {NoVenue, "无体育馆", "No Venue"},
     };
     out.props.tabs = {{"Base", "Base"}, {"Dart Station", "Dart Station"}, {"Power Rune", "Power Rune"}, {"Outpost", "Outpost"}, {"Tech Core", "Tech Core"}};
     out.props.energySpecsCn = {"Small", "Large"};
@@ -239,7 +239,6 @@ void PanelState::applyJson(const json::Value &obj, bool hwRtSupported) {
         targetFps = (raw == 30 || raw == 60 || raw == 120) ? raw : 60;
     }
     if (auto *v = obj.find("vsync")) vsync = v->asBool(vsync);
-    if (auto *v = obj.find("venue")) venue = (v->asString() == "none") ? 1 : 0;
     if (auto *v = obj.find("view")) view = std::clamp(v->asInt(view), 1, 7);
 
     // Quality preset first, then fine overrides.
@@ -318,6 +317,7 @@ void PanelState::applyJson(const json::Value &obj, bool hwRtSupported) {
     if (auto *v = obj.find("temperature")) imaging.temperature = finiteClamp(v, imaging.temperature, -.3f, .3f);
     if (auto *v = obj.find("tint")) imaging.tint = finiteClamp(v, imaging.tint, -.2f, .2f);
     if (auto *v = obj.find("bloom")) imaging.bloom = v->asBool(imaging.bloom);
+    if (preset == 2) imaging.bloom = false;
     if (auto *v = obj.find("bloomStrength")) imaging.strength = finiteClamp(v, imaging.strength, 0.f, .45f);
     if (auto *v = obj.find("bloomThreshold")) imaging.threshold = finiteClamp(v, imaging.threshold, .1f, 4.f);
     if (auto *v = obj.find("whiteCore")) imaging.white = v->asBool(imaging.white);

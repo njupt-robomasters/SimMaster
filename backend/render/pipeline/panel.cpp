@@ -94,7 +94,11 @@ void Overlay::frame(unsigned w, unsigned h, float dt, const std::string &gpu, bo
 
     if (section(tr("renderer.FieldAndVenue"))) {
         options.comboChoices("arena", tr("renderer.Arena"), s.arena, schema_.arenas);
-        options.comboChoices("venue", tr("globalTopChrome.Stadium"), s.venue, schema_.venues);
+        const auto &venues = schema_.venues;
+        const auto venue = std::find_if(venues.begin(), venues.end(), [&](const auto &v) { return v.value == s.venueId; });
+        int index = static_cast<int>(venue - venues.begin());
+        if (options.comboChoices("venue", tr("globalTopChrome.Stadium"), index, venues))
+            s.venueId = venues[index].value;
     }
 
     if (hasProps) {

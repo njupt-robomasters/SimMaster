@@ -21,7 +21,7 @@ beforeEach(async () => {
   useAppStore.getState().resetStore();
   useAppStore.getState().setArenaId('rmuc2027_7v7');
   session = new WebLocalSession({ enableWasmWorker: false });
-  await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3);
+  await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3);
   useAppStore.getState().setMatchSnapshot(session.getLatestMatchSnapshot());
   root = createRoot(document.body.appendChild(document.createElement('div')));
 });

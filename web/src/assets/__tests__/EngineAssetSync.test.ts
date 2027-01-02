@@ -2,16 +2,17 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import type { EngineAssetPlan, EngineAssetTransport } from '@/contracts';
+import type { AssetManifest, EngineAssetPlan, EngineAssetTransport } from '@/contracts';
 import { AssetManager } from '../AssetManager';
 import { syncEngineAssets, type EngineAssetSelection } from '../EngineAssetSync';
 
 const root = resolve(__dirname, '../../../../assets');
 const signal = new AbortController().signal;
 
-async function scene() {
+async function scene(catalog?: AssetManifest) {
   const origin = vi.fn(async (url: RequestInfo | URL) => {
     const path = String(url).split('?')[0].replace('./assets/', '');
+    if (catalog && path === 'manifest.json') return Response.json(catalog);
     return new Response(new Uint8Array(readFileSync(resolve(root, path))));
   });
   const assets = new AssetManager({ forceMemory: true, fetchImpl: origin });
@@ -50,7 +51,7 @@ describe('Engine asset publication', () => {
   it('projects a direct-drive scene without ECU or ELF files and keeps the original catalog', async () => {
     const { assets, selection, origin } = await scene();
     const { blobs, transport } = engine();
-    selection.official.bundles.push('venue_default_studio');
+    selection.official.bundles.push('venue_none');
     const original = JSON.stringify(selection.official.manifest);
     const sync = () => syncEngineAssets(assets, transport, selection, signal);
     expect(await sync()).toBe(true);
@@ -71,7 +72,9 @@ describe('Engine asset publication', () => {
     expect(paths.some(path => /^(audio|i18n|images\/ui|arenas\/rmuc2027_7v7|robots\/tunnel_sentry)\//.test(path))).toBe(false);
     expect(await blobs.get(files.find(f => f.path === 'manifest.json')!.sha256)!.text()).toBe(original);
     expect(transport.putAsset).toHaveBeenCalledTimes(new Set(files.map(file => file.sha256)).size);
-    expect(blobs.size).toBeLessThan(files.length); // shared material maps
+    expect(paths.filter(path => path.startsWith('environments/'))).toEqual([
+      'environments/shenzhen_bay_sports_center_gymnasium/env.hdr',
+    ]);
     origin.mockClear();
     transport.putAsset.mockClear();
     expect(await sync()).toBe(false);
@@ -110,7 +113,7 @@ describe('Engine asset publication', () => {
     assets.dispose();
   });
 
-  it.each(['lab_flat', 'rmul2027_1v1', 'rmul2027_3v3'])(
+  it.each(['lab_flat', 'rmul2027_1v1', 'rmul2027_3v3', 'rmuc2027_7v7'])(
     'retains the native HDR without venue geometry on %s', async arena => {
       const { assets, selection } = await scene();
       selection.official.bundles[0] = 'arena_' + arena;
@@ -118,8 +121,8 @@ describe('Engine asset publication', () => {
       transport.planAssets.mockResolvedValue({ local: false, ready: true, missing: [] });
       await syncEngineAssets(assets, transport, selection, signal);
       const paths = transport.planAssets.mock.calls[0][0].files.map(f => f.path);
-      expect(paths.filter(path => path.endsWith('.hdr'))).toEqual(['environments/default_studio/env.hdr']);
-      expect(paths).not.toContain('environments/default_studio/stadium.glb');
+      expect(paths.filter(path => path.endsWith('.hdr'))).toEqual(['environments/shenzhen_bay_sports_center_gymnasium/env.hdr']);
+      expect(paths).not.toContain('environments/shenzhen_bay_sports_center_gymnasium/stadium.glb');
       assets.dispose();
     },
   );
@@ -138,18 +141,25 @@ describe('Engine asset publication', () => {
   });
 
   it('uses verified cached aliases offline and only reads the missing digest', async () => {
-    const { assets, selection, origin } = await scene();
-    selection.official.bundles.push('venue_default_studio');
-    await assets.getBlob('environments/default_studio/concrete-mr.webp');
+    const catalog = JSON.parse(readFileSync(resolve(root, 'manifest.json'), 'utf8')) as AssetManifest;
+    const original = catalog.files.find(f => f.path === 'arenas/shared/concrete-mr.webp')!;
+    const alias = { ...original, path: 'arenas/shared/alias.webp' };
+    catalog.files.unshift(alias);
+    catalog.bundles[alias.bundleId].fileCount++;
+    catalog.bundles[alias.bundleId].totalBytes += alias.sizeBytes;
+    catalog.totalBytes += alias.sizeBytes;
+    const { assets, selection, origin } = await scene(catalog);
+    await assets.getBlob(original.path);
     origin.mockClear().mockRejectedValue(new Error('offline'));
     const { transport } = engine();
-    const digest = selection.official.manifest.files.find(f => f.path === 'environments/default_studio/concrete-mr.webp')!.sha256;
+    const digest = original.sha256;
     transport.planAssets.mockResolvedValue({ local: false, ready: false, missing: [digest, digest] });
     transport.commitAssets.mockResolvedValue(undefined);
     const read = vi.spyOn(assets, 'getEngineBlob');
     await syncEngineAssets(assets, transport, selection, signal);
     expect(transport.putAsset).toHaveBeenCalledOnce();
     expect(read).toHaveBeenCalledOnce();
+    expect(read.mock.calls[0][0]).toEqual([alias, original]);
     expect(origin).not.toHaveBeenCalled();
     assets.dispose();
   });

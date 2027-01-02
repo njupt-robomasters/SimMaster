@@ -64,7 +64,7 @@ describe('Issue #104 Regressions', () => {
   it('keeps RenderFrameState.timestampMs strictly on monotonic worldMs (zero 57-year Date.now() jumps) and guards render clocks', async () => {
     const session = new WebLocalSession({ enableWasmWorker: false, autoRunLoop: false });
     try {
-      await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3);
+      await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3);
       expect(session.getLatestRenderFrame().timestampMs).toBe(0);
       session.stepFrame(0.05);
       const tAfterStep = session.getLatestRenderFrame().timestampMs;
@@ -160,7 +160,7 @@ describe('Issue #104 Regressions', () => {
   it('resets referee base/outpost HP, outpost ownership/spin, and runes on resetAll & resetDevice(outpost) locally and over wire', async () => {
     const session = new WebLocalSession({ enableWasmWorker: false, autoRunLoop: false });
     try {
-      await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 0, 3);
+      await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 0, 3);
       session.applyRefereeCommand('skip-to-match');
 
       // Destroy red outpost & let Blue 103 capture/rebuild it so owner flips to 'blue' and spin stops

@@ -245,11 +245,11 @@ describe('DesktopHandoffOverlay & DesktopUpdateBanner UI rendering', () => {
       enableWasmWorker: false,
       autoRunLoop: false,
       initialArenaId: 'rmuc2027_7v7',
-      initialVenueId: 'default_studio',
+      initialVenueId: 'shenzhen_bay_sports_center_gymnasium',
       initialProfileId: 'wheel_leg',
       initialRobotId: 3,
     });
-    await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3, 1);
+    await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3, 1);
     expect(session.getLocalRobotId()).toBe(3);
     expect(session.getPhysicsBridge().getAllRobotStates().length).toBeGreaterThan(0);
 

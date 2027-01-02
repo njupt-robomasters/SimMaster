@@ -174,7 +174,7 @@ describe('room name preferences', () => {
       useAppStore.getState().setIdentity(identity);
       bindMultiplayerStoreSync(host);
       await host.hostRoom({
-        roomName: '初始房间', arenaId: 'rmuc2027_7v7', venueId: 'default_studio',
+        roomName: '初始房间', arenaId: 'rmuc2027_7v7', venueId: 'shenzhen_bay_sports_center_gymnasium',
         roomCode: '123456', broadcastInLobby: false,
       });
       await guest.joinRoomByCode('123456');

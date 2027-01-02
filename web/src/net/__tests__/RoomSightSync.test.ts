@@ -30,10 +30,10 @@ async function setup(hostId = 3) {
     const session = new WebLocalSession({ enableWasmWorker: false });
     const bridge = new MultiplayerSessionBridge(mp, session, { nowFn: () => now, enableFallbackTimer: false });
     cleanup.push(async () => { bridge.stop(); session.dispose(); await mp.dispose(); });
-    await session.startArena(arena, 'default_studio', 'wheel_leg', robotId);
+    await session.startArena(arena, 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', robotId);
     bridge.start();
     if (name === 'host') {
-      await mp.hostRoom({ roomCode, arenaId: arena, venueId: 'default_studio', roomName: 'Sight', robotId, broadcastInLobby: false });
+      await mp.hostRoom({ roomCode, arenaId: arena, venueId: 'shenzhen_bay_sports_center_gymnasium', roomName: 'Sight', robotId, broadcastInLobby: false });
     } else {
       await mp.joinRoomByCode(roomCode);
       expect(mp.getSnapshot().members.find(m => m.uid === mp.getSelfPeerId())?.isVerifiedIdentity).toBe(true);

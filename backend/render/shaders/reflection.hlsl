@@ -57,7 +57,9 @@ MirrorVertex MirrorVS(MirrorInput v) {
 float4 MirrorPS(MirrorVertex v):SV_Target {
     clip(v.distances.y);
     float3 albedo=v.base.rgb;
-    float3 light=surfaceEmission(v.emitter,v.binding,v.local,v.robotIndex,fwidth(v.local));
+    float3 reflectedEye=now.eye.xyz-2.*dot(plane,float4(now.eye.xyz,1.))*plane.xyz;
+    float face=saturate(dot(v.normal,safeUnit(reflectedEye-v.local,float3(0,1,0))));
+    float3 light=surfaceEmission(v.emitter,v.binding,v.local,v.robotIndex,fwidth(v.local),face);
     if (armorScreen(v.binding.y)) {
         float2 uv = armorUv(v.uv, screenTile(v.binding.y, v.robotIndex));
         light *= EmissionMap.Sample(EmissionMap_sampler, uv).r;

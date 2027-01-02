@@ -5,6 +5,27 @@ import { EngineAssetSyncError } from '../EngineAssetBinding';
 import { createContext, paths } from './engineAssetFixture';
 
 describe('Engine scene lifecycle', () => {
+  it('publishes only the selected venue and its probe while switching on 7V7', async () => {
+    useAppStore.setState({ screen: 'arena', arenaId: 'rmuc2027_7v7', venueId: 'shenzhen_bay_sports_center_gymnasium' });
+    const { connect, engine, commits, assets } = await createContext();
+    await connect();
+    const store = useAppStore.getState();
+    for (const venueId of ['shenzhen_bay_sports_center_gymnasium', 'none', 'shenzhen_bay_sports_center_gymnasium'] as const) {
+      store.setVenueId(venueId);
+      await engine.prepareAssets();
+      const published = paths(commits.at(-1)!).filter(path => path.startsWith('environments/'));
+      const expected = venueId === 'none' ? ['environments/shenzhen_bay_sports_center_gymnasium/env.hdr']
+        : assets.getManifest()!.files.filter(file => file.path.startsWith('environments/' + venueId + '/'))
+          .map(file => file.path);
+      expect(published).toEqual(expected);
+    }
+    expect(commits).toHaveLength(3);
+    useAppStore.setState({ arenaId: 'lab_flat' });
+    await engine.prepareAssets();
+    expect(paths(commits.at(-1)!).filter(path => path.startsWith('environments/')))
+      .toEqual(['environments/shenzhen_bay_sports_center_gymnasium/env.hdr']);
+  });
+
   it('keeps an idle controller from preloading the selected robot or room before entry', async () => {
     const { connect, engine, plans, commits, changeLease } = await createContext();
     const prepare = vi.spyOn(engine, 'prepareAssets');
@@ -109,9 +130,9 @@ describe('Engine scene lifecycle', () => {
     expect(paths(commits[2])).toContain('robots/tunnel_sentry/physics/mujoco.xml');
     expect(paths(commits[2]).some(path => path.includes('/local/'))).toBe(false);
     expect(paths(commits[2])).not.toContain('robots/wheel_leg/robot.json');
-    store.setVenueId('default_studio');
+    store.setVenueId('shenzhen_bay_sports_center_gymnasium');
     await vi.waitFor(() => expect(commits).toHaveLength(4));
-    expect(paths(commits[3])).toContain('environments/default_studio/env.hdr');
+    expect(paths(commits[3])).toContain('environments/shenzhen_bay_sports_center_gymnasium/env.hdr');
     const seated = {
       robotId: 3, role: 0, isOnline: true, isVerifiedIdentity: true, profileId: 'wheel_leg',
     } as RoomMemberView;

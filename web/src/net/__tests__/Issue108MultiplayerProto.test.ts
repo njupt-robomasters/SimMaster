@@ -182,7 +182,7 @@ describe('Issue #108 — Solo Zero-Worker Lifecycle, Monotonic Clock & RoomMatch
     });
     disposables.push(async () => { bridge.stop(); session.dispose(); await mp.dispose(); });
 
-    await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3);
+    await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3);
     const intervalsBeforeStart = setIntervalSpy.mock.calls.length;
     bridge.start();
 
@@ -194,7 +194,7 @@ describe('Issue #108 — Solo Zero-Worker Lifecycle, Monotonic Clock & RoomMatch
 
     // Entering a room binds the fallback timer; leaving tears it down cleanly.
     await mp.hostRoom({
-      roomCode: '654321', arenaId: 'rmuc2027_7v7', venueId: 'default_studio',
+      roomCode: '654321', arenaId: 'rmuc2027_7v7', venueId: 'shenzhen_bay_sports_center_gymnasium',
       roomName: 'SoloToRoom', robotId: 3, broadcastInLobby: false,
     });
     expect(bridge.isBound()).toBe(true);
@@ -221,10 +221,10 @@ describe('Issue #108 — Solo Zero-Worker Lifecycle, Monotonic Clock & RoomMatch
     });
     disposables.push(async () => { bridge.stop(); session.dispose(); await mp.dispose(); });
 
-    await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3);
+    await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3);
     bridge.start();
     await mp.hostRoom({
-      roomCode: '112233', arenaId: 'rmuc2027_7v7', venueId: 'default_studio',
+      roomCode: '112233', arenaId: 'rmuc2027_7v7', venueId: 'shenzhen_bay_sports_center_gymnasium',
       roomName: 'MonoClock', robotId: 3, broadcastInLobby: false,
     });
 
@@ -258,7 +258,7 @@ describe('Issue #108 — Solo Zero-Worker Lifecycle, Monotonic Clock & RoomMatch
       const session = new WebLocalSession({ enableWasmWorker: false });
       const bridge = new MultiplayerSessionBridge(mp, session, { nowFn: () => mono, enableFallbackTimer: false });
       disposables.push(async () => { bridge.stop(); session.dispose(); await mp.dispose(); });
-      await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', name === 'host' ? 3 : 103);
+      await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', name === 'host' ? 3 : 103);
       bridge.start();
       return { mp, session, bridge };
     };
@@ -266,7 +266,7 @@ describe('Issue #108 — Solo Zero-Worker Lifecycle, Monotonic Clock & RoomMatch
     const host = await makePeer('host');
     const guest = await makePeer('guest');
     await host.mp.hostRoom({
-      roomCode: '445566', arenaId: 'rmuc2027_7v7', venueId: 'default_studio',
+      roomCode: '445566', arenaId: 'rmuc2027_7v7', venueId: 'shenzhen_bay_sports_center_gymnasium',
       roomName: 'PropsSync', robotId: 3, broadcastInLobby: false,
     });
     await guest.mp.joinRoomByCode('445566');
@@ -335,7 +335,7 @@ describe('Issue #108 — RoomActions Throttle & Arena/Round Fencing', () => {
     disposables.push(async () => { await mp.dispose(); });
 
     await mp.hostRoom({
-      roomCode: '778899', arenaId: 'rmuc2027_7v7', venueId: 'default_studio',
+      roomCode: '778899', arenaId: 'rmuc2027_7v7', venueId: 'shenzhen_bay_sports_center_gymnasium',
       roomName: 'ToggleTest', robotId: 3, broadcastInLobby: false,
     });
     published.length = 0;
@@ -394,7 +394,7 @@ describe('Issue #108 — RoomActions Throttle & Arena/Round Fencing', () => {
       const session = new WebLocalSession({ enableWasmWorker: false });
       const bridge = new MultiplayerSessionBridge(mp, session, { nowFn: () => mono, enableFallbackTimer: false });
       disposables.push(async () => { bridge.stop(); session.dispose(); await mp.dispose(); });
-      await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', robotId);
+      await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', robotId);
       bridge.start();
       return { mp, session, bridge, uid: mp.getSelfPeerId() };
     };
@@ -402,7 +402,7 @@ describe('Issue #108 — RoomActions Throttle & Arena/Round Fencing', () => {
     const host = await makePeer('host', 3);
     const guest = await makePeer('guest', 103);
     await host.mp.hostRoom({
-      roomCode: '334455', arenaId: 'rmuc2027_7v7', venueId: 'default_studio',
+      roomCode: '334455', arenaId: 'rmuc2027_7v7', venueId: 'shenzhen_bay_sports_center_gymnasium',
       roomName: 'FenceTest', robotId: 3, broadcastInLobby: false,
       rules: { ...DEFAULT_LOBBY_RULES, allowManualSentryControl: true },
     });

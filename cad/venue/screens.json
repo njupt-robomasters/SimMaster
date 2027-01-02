@@ -1,0 +1,21 @@
+{
+  "sources": {
+    "finals": { "design": "finals", "image": null, "size": [1536, 800], "fit": "contain" },
+    "red-monitor": { "design": "red-monitor", "image": null, "size": [1152, 576], "fit": "cover" },
+    "blue-monitor": { "design": "blue-monitor", "image": null, "size": [1152, 576], "fit": "cover" },
+    "ring": { "design": "ring", "image": null, "size": [1024, 134], "fit": "contain" },
+    "seal": { "design": "seal", "image": null, "size": [1024, 1024], "fit": "contain" },
+    "concourse": { "design": "concourse", "image": null, "size": [1024, 128], "fit": "cover" }
+  },
+  "screens": {
+    "main-front": { "source": "finals", "brightness": 2.45 },
+    "main-left": { "source": "finals", "brightness": 2.45 },
+    "main-back": { "source": "finals", "brightness": 2.45 },
+    "main-right": { "source": "finals", "brightness": 2.45 },
+    "end-left": { "source": "red-monitor", "brightness": 2.25 },
+    "end-right": { "source": "blue-monitor", "brightness": 2.25 },
+    "upper-ring": { "source": "ring", "brightness": 1.54 },
+    "underside": { "source": "seal", "brightness": 1.18 },
+    "balcony": { "source": "concourse", "brightness": 1.42 }
+  }
+}

@@ -17,7 +17,10 @@ struct Draw {
     simd_float4 color{}, emission{}, paint{};
     float roughness = 1.f, metallic = 0.f;
     std::string group;
-    id<MTLTexture> albedo;
+    unsigned venueLayers = 0;
+    float venueExposure = 0.f;
+    bool transparent = false;
+    id<MTLTexture> albedo, emissionMap;
 };
 struct Bone {
     std::string name;
@@ -42,8 +45,10 @@ struct Assets {
     std::vector<Model> props;
     std::map<std::string, Model> robots;
     std::filesystem::path root;
+    std::string arenaId, venueId;
     mjcf::Assembly assembly;
     void load(const std::filesystem::path &path);
+    void selectVenue(const std::string &requested);
     const Model *robot(const std::string &profile);
 };
 } // namespace render::metal

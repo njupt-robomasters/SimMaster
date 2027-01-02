@@ -66,9 +66,7 @@ struct ArmorEmitter {
     float3 position; float area; float3 radiance; float coverage;
     float3 outward; float padding; float4 animation;
 };
-float3 teamColor(uint team) {
-    return team==0 ? float3(1,.006,.002) : float3(.008,.055,1);
-}
+float3 teamColor(uint team) { return towerTeam(team); }
 bool printedDeck(float4 binding) { return binding.y == 0. && binding.z < 0.; }
 float3 applyFieldPaint(float3 base, float3 mask) {
     float coverage = saturate(mask.r + mask.g + mask.b);
@@ -143,7 +141,7 @@ float3 robotIrradiance(float4 direction, float3 L, float distanceSq, float area)
     if (channel < 4u)
         return armorRadiance(uint(robot.x)) * robotArmor[id / 7u].y * cosine * nearField;
     float3 color = channel == 4u ? healthBarColor(robot, 0., true) : auxiliaryColor(robot);
-    return 26. * cosine * nearField * color;
+    return lampOutput(channel == 4u ? 3.4 : 3.6) * cosine * nearField * color;
 }
 static const float3 propGreen = float3(.01558, 1., .34096);
 float3 coreLight(uint team, uint role, uint slot) {
@@ -154,7 +152,8 @@ float3 coreLight(uint team, uint role, uint slot) {
     uint mode=overrideValue%8, hue=overrideValue/8;
     float3 color=hue==0 ? teamColor(team) : hue==1 ? teamColor(0) : hue==2 ? teamColor(1) : hue==3 ? propGreen : 1.;
     if(stage!=0) return coreLights(stage, role, slot, uint(state.y), uint(state.z), temporal.w, color);
-    if(hue==0 || mode==2) return 0;
+    if(hue==0) return role==7 ? 0. : color;
+    if(mode==2) return 0;
     if(role==7 && mode==6) {
         uint target=uint(state.y);
         bool goal=target==18 ? slot==17 || slot==19 : slot==target;
@@ -250,7 +249,7 @@ float rotorLight(uint team, float arm, float3 p, float3 localFp = 0.) {
     float diskVal = lerp(.015, 1.4, m);
     return lerp(bladeVal, diskVal, inDisk);
 }
-float3 propEmission(float4 source, float4 binding, float3 p, float3 localFp = 0.) {
+float3 propEmission(float4 source, float4 binding, float3 p, float3 localFp = 0., float face = .75) {
     uint role=uint(binding.y), team=min(uint(binding.z),1u);
     if(role==0) return source.rgb*source.a;
     float4 tower=towerState[team];
@@ -267,47 +266,24 @@ float3 propEmission(float4 source, float4 binding, float3 p, float3 localFp = 0.
         } else if(dist>.151) {
             return 0;
         }
-        return source.rgb*source.a*rotorLight(team,binding.w,p,localFp)*mask;
+        return teamColor(team)*lampOutput(6.4)*rotorLight(team,binding.w,p,localFp)*mask;
     }
-    if(role==11) return source.rgb*source.a;
-    if(role==12) return 0;
-    if(role==13) return source.rgb*source.a;
-    if(role==10) return 0;
-    if(role==5 || role==6) return (role==5 ? tower.x : tower.y)>0 ? propGreen*source.a : 0.;
-    if(role>=7 && role<=9) return 18.*coreLight(team,role,uint(binding.w));
-    if(role==1) return source.rgb*source.a*rotorLight(team,binding.w,p,localFp);
+    if(role==11 || role==13) return source.rgb * lampOutput(role==11 ? 6.8 : 3.8);
+    if(role==12 || role==10) return 0;
+    if(role>=7 && role<=9) {
+        float3 color=coreLight(team,role,uint(binding.w));
+        float gain=coreState[team].x==0 ? 5.8 : role==7 && all(color==color.rrr) ? 6.8 : 7.2;
+        return lampOutput(gain)*color;
+    }
+    if(role==1) return teamColor(team)*lampOutput(binding.w==5 ? 5.8 : 5.6)*rotorLight(team,binding.w,p,localFp);
     if (role == 22) return tower.x > 0. ? armorRadiance(team) : 0.;
     if (role == 23) return tower.y > 0. ? armorRadiance(uint(propClock[team+1] + .5)) : 0.;
-    // 4 and 15 are the constant team lights on the dart detectors.
-    bool post=role==4 || role==16;
-    float fraction=post ? tower.y : tower.x;
-    float2 span=role==16 ? float2(.441,1.022) : role==3 ? float2(.7096,1.0086) : float2(.614,1.03);
-    float height=saturate((p.y-span.x)/(span.y-span.x));
-    float heightFp=useAA ? localFp.y/max(span.y-span.x,1e-4) : 0.;
-    if(role==3) {
-        if(fraction<=0) return 0;
-        float halfLo=max(.018,heightFp*.75);
-        float halfHi=max(.012,heightFp*.75);
-        float lit=1.-smoothstep(fraction-halfLo,fraction+halfHi,height);
-        float bleed=exp2(-28.*max(0.,height-fraction))*.24;
-        float3 baseCol=teamColor(team);
-        float3 hotCore=team==0 ? float3(.15,.08,.05) : float3(.05,.12,.15);
-        return (baseCol*(lit+bleed)+hotCore*lit)*source.a*smoothstep(0.,.10,tower.z);
-    }
-    if(fraction<=0) return 0;
-    float stripCov=1.;
-    if(role!=4 && role!=15) {
-        if(useAA) {
-            stripCov=aaLess(height, fraction, heightFp);
-            if(stripCov<=.001) return 0;
-        } else if(height>fraction) {
-            return 0;
-        }
-    }
-    return teamColor(post ? uint(propClock[team+1] + 0.5) : team)*source.a*stripCov;
+    bool post=role==4 || role==6 || role==16;
+    uint owner=post ? uint(propClock[team+1] + .5) : team;
+    return towerRadiance(role, owner, p, post ? tower.y : tower.x, tower.z, face, localFp.y);
 }
 
-float3 surfaceEmission(float4 source, float4 binding, float3 local, uint robotIndex, float3 localFp = 0.) {
+float3 surfaceEmission(float4 source, float4 binding, float3 local, uint robotIndex, float3 localFp = 0., float face = .75) {
     if (printedDeck(binding)) return 0;
     uint role = uint(binding.y);
     float3 light = 0;
@@ -315,17 +291,19 @@ float3 surfaceEmission(float4 source, float4 binding, float3 local, uint robotIn
     if (role == 24u) {
         float4 heat = robotArmor[robotIndex];
         if (heat.x == 0.) return 0.;
-        if (heat.w > 0. || heat.z >= 1.) return source.a * float3(.43415,.05127,1.);
+        if (heat.w > 0. || heat.z >= 1.) return lampOutput(3.4) * float3(.43415,.05127,1.);
         float position = (dot(local,source.xyz) - binding.z) * binding.w;
-        return position < heat.z ? source.a * teamColor(uint(robotLeds[robotIndex].x)) : 0.;
+        return position < heat.z ? lampOutput(3.4) * teamColor(uint(robotLeds[robotIndex].x)) : 0.;
     }
     if (role == 19u || role == 20u) {
         float4 robot = robotLeds[robotIndex];
         float lateral = (dot(local, source.xyz) - binding.z) * binding.w;
         float lateralFp = dot(localFp, abs(source.xyz)) * abs(binding.w);
-        light = source.a * (role == 19u ? healthBarColor(robot, lateral, false, lateralFp) : auxiliaryColor(robot));
+        bool flashing = robot.w==1. || robot.w==2.;
+        float peak = role==19u ? (robot.w==6. && robot.z<1. ? 3.6 : 3.4) : (flashing ? 3.1 : 3.6);
+        light = lampOutput(peak) * (role == 19u ? healthBarColor(robot, lateral, false, lateralFp) : auxiliaryColor(robot));
     } else {
-        light = propEmission(source, binding, local, localFp);
+        light = propEmission(source, binding, local, localFp, face);
     }
     return light;
 }

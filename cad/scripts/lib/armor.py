@@ -10,7 +10,8 @@ from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
 from OCP.gp import gp_Trsf
 from scipy.spatial.transform import Rotation
 
-from .occt_gltf import REPO_ROOT, write_simple_glb
+from .gltf_mesh import write_simple_glb
+from .occt_gltf import REPO_ROOT
 
 
 SPEC = json.loads((REPO_ROOT / "scripts/assets/armor-2027.json").read_text(encoding="utf-8"))

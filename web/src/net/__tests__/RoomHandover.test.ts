@@ -27,7 +27,7 @@ describe('Named rooms', () => {
     const { host, code, client, bus } = await setup([]);
     const browser = await client('browser');
     await browser.startLobbyDiscovery();
-    const options = { roomCode: code, arenaId: 'rmuc2027_7v7', venueId: 'default_studio' } as const;
+    const options = { roomCode: code, arenaId: 'rmuc2027_7v7', venueId: 'shenzhen_bay_sports_center_gymnasium' } as const;
     await host.hostRoom(options);
     expect(browser.getSnapshot().directory[0].roomName).toBe('host的房间');
     await host.hostRoom({ ...options, roomName: '  交流\n\t赛  ' });

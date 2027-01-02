@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { registerEmitterMapping, registerWebGlEmitterMapping } from './EmitterToneMapping';
 import { beginWebGpuAttempt, type WebGpuAttempt } from '../WebGpuRecovery';
 import type { RenderQualityConfig } from '@/contracts';
 import type { PmremGeneratorLike } from '../ArenaEnvironmentAndLighting';
@@ -57,6 +58,7 @@ interface GpuAdapterInfoLike {
 }
 
 interface WebGpuRendererLike extends UnifiedRenderer {
+  library: import('three/webgpu').WebGPURenderer['library'];
   init(): Promise<unknown>;
   onDeviceLost?: (info: { message?: string }) => void;
   _getFallback?: unknown;
@@ -228,12 +230,9 @@ export class ThreeDevice {
         warmPostImports.push(import('three/examples/jsm/tsl/display/SMAANode.js'));
       }
       void Promise.allSettled(warmPostImports);
-      const [webgpuMod, tslMod] = await Promise.all([
-        webgpuModPromise,
-        tslModPromise.catch(() => null),
-      ]);
+      const [webgpuMod, tslMod] = await Promise.all([webgpuModPromise, tslModPromise]);
       if (this.disposed) return null;
-      if (tslMod) this.webGpuTslModules = { webgpu: webgpuMod, tsl: tslMod };
+      this.webGpuTslModules = { webgpu: webgpuMod, tsl: tslMod };
 
       webgpuRenderer = new webgpuMod.WebGPURenderer({
         canvas,
@@ -243,6 +242,7 @@ export class ThreeDevice {
 
       // Three r175 otherwise tries WebGL on the very same canvas when Dawn
       // fails after getContext('webgpu'). Only the viewport owns fallback.
+      registerEmitterMapping(webgpuRenderer.library, tslMod);
       webgpuRenderer._getFallback = null;
       webgpuRenderer.onDeviceLost = info => this.deviceLost(info.message || 'WebGPU device lost');
       await webgpuRenderer.init();
@@ -303,6 +303,7 @@ export class ThreeDevice {
       preserveDrawingBuffer: false,
     });
 
+    registerWebGlEmitterMapping();
     cancelWebGlRelease(canvas);
     patchWebGl2PackedVec3VertexFormat(glRenderer.getContext?.() as WebGL2RenderingContext | undefined);
     // Three.js WebGLRenderer.compileAsync polls materials with an uncancellable setTimeout(10ms)

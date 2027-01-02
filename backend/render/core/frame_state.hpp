@@ -1,6 +1,7 @@
 #pragma once
 #include "platform/host.hpp"
 #include "quality.hpp"
+#include "venue.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -21,12 +22,13 @@ struct Camera {
 struct IndustrialView {
     std::array<float, 3> eye{}, right{}, up{}, forward{};
     std::string owner;
+    unsigned cameraMode = 0; // SRF2 main view 1..5. Sensor views have their own sightlines.
 };
 
 struct CameraProfile {
     int preset = 0;
     float exposureMs = 2.f;
-    bool stadium = true;
+    std::string venueId = render::DefaultVenue;
     RaySettings rays;
     Imaging imaging;
     bool planarReflections = true;

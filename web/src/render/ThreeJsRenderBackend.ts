@@ -18,6 +18,7 @@ import { IndustrialCameraStreamer, type WebGpuOffscreenCaptureHandle } from './I
 import { MonotonicFrameClock, normalizeRenderPropState } from './RenderFrameEncoder';
 import type { RenderBackendFactoryOptions } from './RenderBackendRegistry';
 import { RobotVisualRigManager } from './RobotVisualRig';
+import { selectVenueLayers } from './scene/VenueLayers';
 import { computeImagingExposure } from './three/CameraImaging';
 import { FrameTelemetry } from './three/FrameTelemetry';
 import { prewarmScene, type ScenePrewarmOptions } from './three/ScenePrewarm';
@@ -52,6 +53,7 @@ export class ThreeJsRenderBackend implements IRenderBackend {
   private readonly loader: AssetModelLoader;
   private readonly createRobotLoader: (profileId: string) => AssetModelLoader;
   private readonly bootAssetsReady?: Promise<void>;
+  private readonly bootVenue?: () => string;
   private readonly device = new ThreeDevice(message => this.deviceLost(message));
   private readonly telemetry = new FrameTelemetry();
   private readonly presentation = new FramePresentation();
@@ -80,6 +82,7 @@ export class ThreeJsRenderBackend implements IRenderBackend {
 
   constructor(options: ThreeJsRenderBackendOptions = {}) {
     this.bootAssetsReady = options.bootAssetsReady;
+    this.bootVenue = options.bootVenue;
     this.preferredBackend = options.preferredBackend ?? 'three-webgpu';
     this.loader = new AssetModelLoader(options);
     this.createRobotLoader = id => new AssetModelLoader({
@@ -170,7 +173,7 @@ export class ThreeJsRenderBackend implements IRenderBackend {
     this.resize(this.size.width, this.size.height, this.size.dpr);
     // GPU initialization overlaps downloads. Bake the HDR once the boot bundle is complete.
     if (this.bootAssetsReady) await this.bootAssetsReady;
-    if (!this.disposed) this.arenaManager.initEnvironment(this.device.pmrem);
+    if (!this.disposed) this.arenaManager.initEnvironment(this.device.pmrem, this.bootVenue?.());
   }
 
   async loadArena(arenaId: string, venueId: string, onDecode?: ArenaDecodeProgress): Promise<void> {
@@ -237,14 +240,15 @@ export class ThreeJsRenderBackend implements IRenderBackend {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     const q = this.quality;
-    this.applyExposure(q.previewAimbotCamera ? q.aimbotImaging : q.mainImaging);
+    this.applyExposure(q, q.previewAimbotCamera ? q.aimbotImaging : q.mainImaging, Boolean(q.previewAimbotCamera));
     this.applyArenaQuality();
   }
 
-  private applyExposure(imaging: CameraImagingPreset): number {
+  private applyExposure(q: RenderQualityConfig, imaging: CameraImagingPreset, preview: boolean): number {
     const exposure = computeImagingExposure(imaging);
     if (this.renderer) {
-      this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      this.renderer.toneMapping = shouldUsePostPipeline(q, imaging, preview)
+        ? THREE.ACESFilmicToneMapping : THREE.CustomToneMapping;
       this.renderer.toneMappingExposure = exposure;
     }
     if (this.canvas?.style && this.canvas.style.filter !== 'none') this.canvas.style.filter = 'none';
@@ -294,12 +298,13 @@ export class ThreeJsRenderBackend implements IRenderBackend {
     }
     const previewAimbot = Boolean(q.previewAimbotCamera && frame.industrialCamera);
     const activeImaging = previewAimbot ? q.aimbotImaging : q.mainImaging;
-    const exposure = this.applyExposure(activeImaging);
+    const industrialView = previewAimbot || activeImaging.ispProfile === 'hikvision-low-exp';
+    const exposure = this.applyExposure(q, activeImaging, previewAimbot);
     this.lastMainImaging = activeImaging;
     this.industrialOverwroteTrails = false;
 
     const activeCamPose = previewAimbot && frame.industrialCamera ? frame.industrialCamera : frame.mainCamera;
-    positionCamera(activeCamPose, this.mainCamera);
+    positionCamera(activeCamPose, this.mainCamera, previewAimbot ? undefined : frame.cameraMode);
 
     this.telemetry.beginWork();
     try {
@@ -323,6 +328,7 @@ export class ThreeJsRenderBackend implements IRenderBackend {
         previewAimbot,
         frame.viewedRobotId,
       );
+      this.arenaManager?.setIndustrialView(industrialView);
       this.post.draw(q, activeImaging, exposure, previewAimbot);
     } finally {
       this.telemetry.endWork();
@@ -360,18 +366,25 @@ export class ThreeJsRenderBackend implements IRenderBackend {
             }
           : null;
 
-      this.industrialOverwroteTrails = this.industrialStreamer.captureIfDue(
-        this.scene,
-        frame.industrialCamera,
-        effectiveAimbotImaging,
-        this.webglRenderer,
-        perfStart,
-        webGpuHandle,
-        cameraRobotId,
-        this.arenaManager?.getProjectileRenderer(),
-        undefined,
-        q.msaa ? 4 : 0,
-      );
+      try {
+        this.industrialOverwroteTrails = this.industrialStreamer.captureIfDue(
+          this.scene,
+          frame.industrialCamera,
+          effectiveAimbotImaging,
+          this.webglRenderer,
+          perfStart,
+          webGpuHandle,
+          cameraRobotId,
+          this.arenaManager?.getProjectileRenderer(),
+          camera => {
+            selectVenueLayers(camera);
+            this.arenaManager?.setIndustrialView(true);
+          },
+          q.msaa ? 4 : 0,
+        );
+      } finally {
+        this.arenaManager?.setIndustrialView(industrialView);
+      }
     }
   }
 

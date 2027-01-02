@@ -8,7 +8,6 @@ import {
   type QualityPreset,
   type RenderBackendId,
   type RenderQualityConfig,
-  type VenueId,
 } from '@/contracts';
 import { DEFAULT_DESKTOP_RELEASES_URL } from '@/app/desktopHandoff';
 import { displayRenderQuality } from '@/app/UserPreferencesStore';
@@ -18,13 +17,6 @@ import { useAppStore } from '@/store';
 export type RayTracingMode = 'off' | 'planar' | 'hw';
 
 export const DESKTOP_CLIENT_DOWNLOAD_TOAST = '已打开 SimMaster 桌面端下载页';
-
-export function getVenueOptions(t: I18nContextValue['t'] = createLanguageTranslator()): Array<{ value: VenueId; label: string }> {
-  return [
-    { value: 'default_studio', label: t('web.graphics.venueDefault') },
-    { value: 'none', label: t('web.graphics.venueNone') },
-  ];
-}
 
 export function getFpsLimitOptions(t: I18nContextValue['t'] = createLanguageTranslator()): Array<{ value: number; label: string }> {
   return [
@@ -60,11 +52,6 @@ export function getIspProfileOptionsCompact(t: I18nContextValue['t'] = createLan
     { value: 'hikvision-low-exp', label: t('web.graphics.ispHikvision') },
   ];
 }
-
-export const VENUE_OPTIONS: Array<{ value: VenueId; label: string }> = [
-  { value: 'default_studio', label: '默认体育馆' },
-  { value: 'none', label: '无体育馆' },
-];
 
 export const FPS_LIMIT_OPTIONS: Array<{ value: number; label: string }> = [
   { value: 30, label: '30' },
@@ -132,7 +119,7 @@ const IMAGING_PRESETS: Record<IspProfile, ImagingDefaults> = {
   'hikvision-low-exp': {
     mainImaging: DEFAULT_RENDER_QUALITY.aimbotImaging,
     cameraFovDeg: 56,
-    bloom: true,
+    bloom: false,
   },
 };
 

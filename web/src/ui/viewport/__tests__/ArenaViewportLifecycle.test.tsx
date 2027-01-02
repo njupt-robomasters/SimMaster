@@ -59,7 +59,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   useAppStore.getState().resetStore();
   useAppStore.setState({
-    screen: 'arena', arenaId: 'rmuc2027_7v7', venueId: 'default_studio',
+    screen: 'arena', arenaId: 'rmuc2027_7v7', venueId: 'shenzhen_bay_sports_center_gymnasium',
     selectedTeam: 'red', selectedRobotId: 3,
   });
   host = document.createElement('div');
@@ -92,19 +92,19 @@ describe('ArenaViewport renderer lifecycle', () => {
     expect(canvas.dataset.arenaVisualReady).toBe('false');
     expect(renderer.requestArenaSwitch).toHaveBeenCalledTimes(1);
 
-    reportReady('rmuc2027_7v7|default_studio');
+    reportReady('rmuc2027_7v7|shenzhen_bay_sports_center_gymnasium');
     expect(viewport.classList.contains('opacity-100')).toBe(true);
     expect(canvas.dataset.arenaVisualReady).toBe('true');
     act(() => useAppStore.setState({ arenaId: 'lab_flat' }));
     expect(renderer.drawLastFrameToCanvas).toHaveBeenCalledWith(freeze);
-    expect(renderer.requestArenaSwitch).toHaveBeenLastCalledWith('lab_flat', 'default_studio');
+    expect(renderer.requestArenaSwitch).toHaveBeenLastCalledWith('lab_flat', 'shenzhen_bay_sports_center_gymnasium');
     expect(canvas.dataset.arenaVisualReady).toBe('false');
     expect(freeze.classList.contains('opacity-100')).toBe(true);
 
     reportReady('lab_flat|none');
     expect(canvas.dataset.arenaVisualReady).toBe('false');
     expect(freeze.classList.contains('opacity-100')).toBe(true);
-    reportReady('lab_flat|default_studio');
+    reportReady('lab_flat|shenzhen_bay_sports_center_gymnasium');
     expect(canvas.dataset.arenaVisualReady).toBe('true');
     expect(freeze.classList.contains('opacity-0')).toBe(true);
 

@@ -31,6 +31,8 @@ Material readPbrFactors(const cgltf_material &src, float normalScale) {
 }
 
 int SceneTextures::load(const cgltf_texture_view &view, bool srgb, int fallback) const {
+    // Venue maps are optional, but a declared image must be available in the selected bundle.
+    if (view.texture && !robotPackage) fallback = -1;
     const auto *img = resolveTextureImage(view.texture);
     if (!img) {
         if (fallback >= 0) return fallback;

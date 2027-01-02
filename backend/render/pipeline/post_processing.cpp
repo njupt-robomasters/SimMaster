@@ -41,17 +41,10 @@ void Scene::Impl::ensurePostPasses() {
     const auto linear = TEX_FORMAT_RGBA16_FLOAT;
     bool created = false;
     if (!meterPass.pipeline) { meterPass = make("FullVS", "MeterPS", &linear, 1, false, false); created = true; }
-    if (bloom && !bloomPass.pipeline) { bloomPass = make("FullVS", "BloomPS", &linear, 1, false, false); created = true; }
     if (!output.pipeline) { output = make("FullVS", "OutputPS", &colorFormat, 1, false, false); created = true; }
-    const bool needBloomBind = bloom && !bloomPass.resources;
-    if ((created || !meterPass.resources || needBloomBind || !output.resources) && width && hdr) {
+    if ((created || !meterPass.resources || !output.resources) && width && hdr) {
         bind(meterPass);
         setResource(meterPass.resources, "Hdr", srvOf(hdr));
-        if (bloom) {
-            bind(bloomPass);
-            setResource(bloomPass.resources, "Meter", srvOf(meter));
-            setResource(bloomPass.resources, "Hdr", srvOf(hdr));
-        }
         bind(output);
         setResource(output.resources, "Meter", srvOf(meter));
         setResource(output.resources, "Hdr", srvOf(hdr));

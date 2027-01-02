@@ -207,8 +207,8 @@ describe('Lossless floor-print asset integrity & legacy marking suppression', ()
         if (relPath === 'manifest.json') {
           return {
             arenas: [{ id: 'rmul2027_1v1', assetPath: 'arenas/rmul2027_1v1/field.glb' }],
-            venues: [{ id: 'default_studio', assetPath: 'environments/default_studio/stadium.glb' }],
-            files: [{ path: 'arenas/rmul2027_1v1/field.glb' }, { path: 'environments/default_studio/stadium.glb' }],
+            venues: [{ id: 'shenzhen_bay_sports_center_gymnasium', assetPath: 'environments/shenzhen_bay_sports_center_gymnasium/stadium.glb' }],
+            files: [{ path: 'arenas/rmul2027_1v1/field.glb' }, { path: 'environments/shenzhen_bay_sports_center_gymnasium/stadium.glb' }],
           };
         }
         throw new Error('Unexpected JSON request: ' + relPath);
@@ -226,7 +226,7 @@ describe('Lossless floor-print asset integrity & legacy marking suppression', ()
 
     const scene = new THREE.Scene();
     const mgr = new ArenaSceneManager(scene, mockLoader, false, 4);
-    const loadTask = mgr.loadArena('rmul2027_1v1', 'default_studio');
+    const loadTask = mgr.loadArena('rmul2027_1v1', 'shenzhen_bay_sports_center_gymnasium');
 
     // Wait a tick for parallel fetches to start — venue is pending, so all 3 root groups MUST stay hidden!
     await new Promise((r) => setTimeout(r, 15));
@@ -452,12 +452,14 @@ describe('Lossless floor-print asset integrity & legacy marking suppression', ()
       roughness: 1.0,
     });
     const balconyMat = new THREE.MeshStandardMaterial({
-      name: 'Venue balcony edge',
+      name: 'Venue LED balcony',
+      emissiveIntensity: 1.42,
       color: new THREE.Color(0.2, 0.4, 0.8),
       emissive: new THREE.Color(0.055, 0.17, 0.42),
     });
     const aisleMat = new THREE.MeshStandardMaterial({
-      name: 'Stadium aisle trim',
+      name: 'Venue stair nosing',
+      emissiveIntensity: 0.45,
       color: new THREE.Color(0.2, 0.126, 0.073),
       emissive: new THREE.Color(0.2, 0.126, 0.073),
     });
@@ -511,9 +513,9 @@ describe('Lossless floor-print asset integrity & legacy marking suppression', ()
       loadJson: vi.fn(async () => {
         return {
           arenas: [{ id: 'rmuc2027_7v7', assetPath: 'arenas/rmuc2027_7v7/field.glb' }],
-          venues: [{ id: 'default_studio', assetPath: 'environments/default_studio/stadium.glb' }],
+          venues: [{ id: 'shenzhen_bay_sports_center_gymnasium', assetPath: 'environments/shenzhen_bay_sports_center_gymnasium/stadium.glb' }],
           files: [
-            { path: 'environments/default_studio/stadium.glb' },
+            { path: 'environments/shenzhen_bay_sports_center_gymnasium/stadium.glb' },
             { path: 'arenas/rmuc2027_7v7/field.glb' },
             { path: 'arenas/rmuc2027_7v7/perimeter.glb' },
             { path: 'arenas/rmuc2027_7v7/physics/props.xml' },
@@ -545,7 +547,7 @@ describe('Lossless floor-print asset integrity & legacy marking suppression', ()
     const scene = new THREE.Scene();
     const mgr = new ArenaSceneManager(scene, mockLoader, false, 16);
     mgr.initEnvironment(fakePmrem);
-    await mgr.loadArena('rmuc2027_7v7', 'default_studio');
+    await mgr.loadArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium');
 
     // 1. Overhead keyLight near-vertical (< 2 deg tilt -> < 9cm shadow offset at 3.4m Rune height) + dual opposing non-shadow rims
     const dirLights = scene.children.filter((c): c is THREE.DirectionalLight => c instanceof THREE.DirectionalLight);
@@ -581,19 +583,19 @@ describe('Lossless floor-print asset integrity & legacy marking suppression', ()
     expect(foundMats.get('Perimeter rails')!.roughness).toBeCloseTo(0.58, 2);
     expect(foundMats.get('Perimeter filtered net')!.depthWrite).toBe(false);
 
-    // 3. Venue grandstands darkened to pitch-dark broadcast range
+    // 3. Venue seating cuts reflected spill while retaining authored LED levels
     const venueRoot = scene.getObjectByName('VenueRoot')!;
     venueRoot.traverse((obj) => {
       if (!(obj instanceof THREE.Mesh)) return;
       const mat = obj.material as THREE.MeshStandardMaterial;
       if (mat.name === 'Grandstand tiers') {
-        expect(mat.color.r).toBeCloseTo(0.1 * 0.01, 5);
+        expect(mat.color.r).toBeCloseTo(0.1 * 0.0085, 5);
         expect(mat.metalness).toBeGreaterThanOrEqual(0.9);
         expect(mat.envMap).toBe(fakeEnvTex);
-      } else if (mat.name === 'Venue balcony edge') {
-        expect(mat.emissiveIntensity).toBeCloseTo(0.72, 2);
-      } else if (mat.name === 'Stadium aisle trim') {
-        expect(mat.emissiveIntensity).toBeCloseTo(0.16, 2);
+      } else if (mat.name === 'Venue LED balcony') {
+        expect(mat.emissiveIntensity).toBe(balconyMat.emissiveIntensity);
+      } else if (mat.name === 'Venue stair nosing') {
+        expect(mat.emissiveIntensity).toBe(aisleMat.emissiveIntensity);
       }
     });
 

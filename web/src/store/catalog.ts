@@ -1,4 +1,4 @@
-import type { SensorsBridgeStatus } from '@/contracts';
+import { VENUE_IDS, type SensorsBridgeStatus } from '@/contracts';
 import { getBuiltinRobotControllerActions } from '@/sim/physics/controllerRuntime';
 import { getRosterForArena } from '@/sim/referee/RuleSet2027';
 import { listBuiltinRobotManifests } from '@/sim/RobotManifestRegistry';
@@ -47,10 +47,7 @@ export const DEFAULT_ARENAS: ArenaCatalogEntry[] = [
   }),
 ];
 
-export const DEFAULT_VENUES: VenueCatalogEntry[] = [
-  { id: 'default_studio', labelKey: 'venue.default_studio.label' },
-  { id: 'none', labelKey: 'venue.none.label' },
-];
+export const DEFAULT_VENUES: VenueCatalogEntry[] = VENUE_IDS.map(id => ({ id, labelKey: `venue.${id}.label` }));
 
 export function robotCatalogEntry(manifest: RobotManifest): RobotCatalogEntry {
   return {

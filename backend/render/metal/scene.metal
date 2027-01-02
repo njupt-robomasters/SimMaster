@@ -137,9 +137,13 @@ fragment half4 shade(Varying v [[stage_in]],
     // Filter the link-local normal before the two-sided flip to avoid white CAD edges.
     rough = clamp(filteredRoughness(rough,dfdx(n),dfdy(n)),.07f,1.f);
     if (dot(n,eye) < 0) n = -n;
-    float visibility = c.dimensions.z > 0 && s.pbr.w < .5f ? shadowFactor(v.world + n * .002f,shadows) : 1.f;
+    if (s.pbr.w > 0.f) {
+        float3 emission = s.emission.rgb * s.emission.w * float3(paint.sample(tex,v.uv).rgb);
+        return half4(half3(venueRadiance(n,eye,albedo.rgb,rough,metalness,venueEmission(emission,c.lighting.x > 0.f),s.pbr.w)),1.h);
+    }
+    float visibility = c.dimensions.z > 0 ? shadowFactor(v.world + n * .002f,shadows) : 1.f;
 #if RENDER_METAL_RAY
-    if (s.pbr.w < .5f && n.y > -.1f) {
+    if (n.y > -.1f) {
         ray test;
         test.origin = v.world + n * .002f;
         test.direction = normalize(float3(.015f,1.f,.021f));
@@ -168,15 +172,13 @@ fragment half4 shade(Varying v [[stage_in]],
         float wrap = saturate(.5f+.5f*dot(n,normalize(float3(-.6f,.36f,.7f))));
         light += albedo.rgb*(1.f-metalness)*float3(.24f,.27f,.31f)*wrap;
     }
-    if (s.pbr.w > .5f) light *= .035f;
     float3 emission = s.emission.rgb * s.emission.w;
     uint role = uint(s.tower.x);
-    if (role == 2u || role == 3u || role == 16u) {
-        float2 range = role == 16u ? float2(.441f,1.022f) : role == 3u ? float2(.7096f,1.0086f) : float2(.614f,1.03f);
-        float h = saturate((v.local.y - range.x) / (range.y - range.x));
-        float aa = max(.001f, .75f*fwidth(h));
-        emission *= 1.f - smoothstep(s.tower.y-aa, s.tower.y+aa, h);
-        if (role == 3u) emission *= smoothstep(0.f, .1f, s.tower.z);
+    if (role == 2u || role == 3u || role == 4u || role == 5u || role == 6u || role == 15u || role == 16u) {
+        emission = towerRadiance(role,uint(s.tower.w),v.local,s.tower.y,s.tower.z,
+                                 saturate(dot(n,eye)),fwidth(v.local.y));
+    } else if (role == 0u && s.tower.y > 0.f) {
+        light += columnSpill(v.world,n,albedo.rgb,uint(s.tower.w),s.tower.y,s.tower.z);
     }
     if (role >= 7u && role <= 9u && s.tower.z > 0.f) {
         uint stage = uint(s.tower.z);
@@ -185,6 +187,8 @@ fragment half4 shade(Varying v [[stage_in]],
         bool whiteScale = role == 7u && stage != 8u && all(color == color.rrr);
         emission = color * (whiteScale ? 6.8f : s.emission.w);
     }
+    if (role == 0u || role == 1u || (role >= 7u && role <= 14u))
+        emission *= lampOutput(1.f);
     if (s.robot.z != 0.f) light *= .12f;
     if (s.robot.z > 0.f) {
         float mask = float(paint.sample(tex, armorUv(v.uv, s.robot.z)).r);
@@ -204,19 +208,26 @@ fragment half4 shade(Varying v [[stage_in]],
 
 // The inner light column writes depth. Composite the transparent wall last so
 // it transmits both that column and the moving links visible through it.
-fragment half4 crystal(Varying v [[stage_in]], constant Camera &c [[buffer(1)]], constant Surface &s [[buffer(2)]]) {
+fragment half4 crystal(Varying v [[stage_in]], constant Camera &c [[buffer(1)]], constant Surface &s [[buffer(2)]],
+                       texture2d<half> baseMap [[texture(0)]], texture2d<half> emissionMap [[texture(1)]]) {
+    if (s.pbr.w > 0.f) {
+        constexpr sampler tex(coord::normalized,address::repeat,filter::linear,mip_filter::linear);
+        float4 glass = s.color * float4(baseMap.sample(tex,v.uv));
+        float3 emission = s.emission.rgb * s.emission.w * float3(emissionMap.sample(tex,v.uv).rgb);
+        return half4(half3(venueFill(glass.rgb,s.pbr.w) + venueEmission(emission,c.lighting.x > 0.f)),half(glass.a));
+    }
     float3 n = normalize(v.normal), eye = normalize(c.eye.xyz-v.world);
     float facing = dot(n,eye);
     if (facing <= 0.f) discard_fragment();
-    float level = s.tower.y;
-    float height = saturate((v.local.y-.7096f)/.299f);
-    float lit = level > 0.f ? 1.f - smoothstep(level-.015f,level+.025f,height) : 0.f;
-    float fringe = level > 0.f ? exp2(-28.f*max(0.f,height-level)) : 0.f;
-    float3 team = s.emission.rgb * smoothstep(0.f,.14f,s.tower.z);
+    float4 wall = crystalWall(uint(s.tower.w),v.local.y,s.tower.y,s.tower.z,saturate(facing));
     float fresnel = .04f + .96f*powr(1.f-saturate(facing),4.f);
-    float3 tint = float3(.055f,.075f,.095f) * (.35f + .85f*fresnel);
-    float3 light = team * (.28f + 3.2f*fresnel) * (lit + .55f*fringe);
-    return half4(half3(tint + light), half(.12f + .30f*fresnel + .11f*lit));
+    float3 tint = float3(.055f,.075f,.095f) * (.25f + .75f*fresnel);
+    float3 reflected = reflect(-eye,n);
+    float spec = .55f*powr(saturate(reflected.y),20.f)
+               + .85f*powr(saturate(dot(reflected,normalize(float3(.44f,.38f,.81f)))),42.f)
+               + .55f*powr(saturate(dot(reflected,normalize(float3(-.76f,.46f,-.45f)))),32.f);
+    tint += float3(.82f,.90f,1.f)*(spec*(.30f+.85f*fresnel));
+    return half4(half3(tint + wall.rgb), half(wall.a));
 }
 
 struct Shot { float4 center, velocity, state; };

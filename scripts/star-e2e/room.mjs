@@ -43,7 +43,7 @@ export async function lobby(page) {
 }
 
 export async function host(page, password = '', arenaId = full) {
-  const params = { roomName: '星型联机测试', arenaId, venueId: arenaId === full ? 'default_studio' : 'none',
+  const params = { roomName: '星型联机测试', arenaId, venueId: arenaId === full ? 'shenzhen_bay_sports_center_gymnasium' : 'none',
     password, rules: { allowDirectControl: true } };
   await page.eval(`cmd.createRoom(${JSON.stringify(params)})`);
   return page.until(`state().screen === 'arena' && ${ready} && room().isHost && room().roomCode`, 30000);
