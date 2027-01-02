@@ -91,7 +91,7 @@ export function PerformanceSettings({ performance, hud, loggedIn, handheld }: {
             dataAttr="data-video-channel-row"
             options={[
               ['none', '-'],
-              ['auto', t('playerSettingsPanel.Auto')],
+              ['auto', t('web.playerSettings.autoShort')],
               ['ch1', t('web.playerSettings.channelN', 1)],
               ['ch2', t('web.playerSettings.channelN', 2)],
               ['ch3', t('web.playerSettings.channelN', 3)],

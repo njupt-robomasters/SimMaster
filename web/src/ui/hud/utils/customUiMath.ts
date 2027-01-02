@@ -1,5 +1,5 @@
-import type { LanguagePreference, RenderBackendId, SightGraphicPrimitive } from '@/contracts';
-import { createLanguageTranslator } from '@/i18n';
+import type { RenderBackendId, SightGraphicPrimitive } from '@/contracts';
+import { createLanguageTranslator, type LanguagePreference } from '@/i18n';
 
 export const HUD_VIRTUAL_WIDTH = 1920;
 export const HUD_VIRTUAL_HEIGHT = 1080;

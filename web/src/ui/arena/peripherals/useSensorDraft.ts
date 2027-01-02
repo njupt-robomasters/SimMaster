@@ -1,8 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { SensorsBridgeStatus } from '@/contracts';
-import type { I18nContextValue } from '@/i18n';
-import { createLanguageTranslator } from '@/i18n';
-import type { LanguagePreference } from '@/contracts';
+import { createLanguageTranslator, type I18nContextValue, type LanguagePreference } from '@/i18n';
 
 export type ConfigureSensors = (
   patch: Partial<SensorsBridgeStatus>,

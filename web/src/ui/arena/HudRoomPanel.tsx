@@ -67,7 +67,7 @@ export function HudRoomPanel({
 }: HudRoomPanelProps) {
   const { language, t } = useI18n();
   const defaultNickname = useDefaultNickname();
-  const settingsLabel = language === 'en-US' ? 'Room settings' : '房间设置';
+  const settingsLabel = t('web.roomPanel.roomSettings');
   const activeSession = sessionProp ?? simMasterRuntime.session;
   const activeMultiplayer = multiplayerProp ?? simMasterRuntime.multiplayer;
   const scale = useHudScale();
@@ -160,16 +160,16 @@ export function HudRoomPanel({
       ? (mpAccess.status === 'error' ? 'error' : 'connecting')
       : 'connected';
   const roleBadgeText = !currentRoom
-    ? '单机'
+    ? t('web.roomPanel.roleSolo')
     : isGuestPendingConnection
-      ? (mpAccess.status === 'error' ? '未连接' : '连接中…')
+      ? (mpAccess.status === 'error' ? t('web.roomPanel.roleDisconnected') : t('web.roomPanel.roleConnecting'))
       : isLocalActingHost
-        ? '代理房主'
+        ? t('web.roomPanel.roleActingHost')
         : isLocalHost
-          ? '房主'
+          ? t('web.roomPanel.roleHost')
           : isLocalAdmin
-            ? '管理员'
-            : '成员';
+            ? t('web.roomPanel.roleAdmin')
+            : t('web.roomPanel.roleMember');
   const viewerTeam: TeamSide = currentRoom
     ? (selfMember && selfMember.role === 0 && selfMember.robotId > 0
       ? (selfMember.robotId >= 100 ? 'blue' : 'red')
@@ -181,9 +181,9 @@ export function HudRoomPanel({
     try {
       await copyRoomText(val);
       setCopiedKey(key);
-      pushToast('success', toastMessage ?? `已复制${label}`, undefined, `room:copy:${key}`);
+      pushToast('success', toastMessage ?? t('web.common.copiedNamed', label), undefined, `room:copy:${key}`);
     } catch {
-      pushToast('info', `${label}：${val}`, undefined, `room:copy:${key}`);
+      pushToast('info', t('web.common.namedValue', label, val), undefined, `room:copy:${key}`);
     }
   };
 
@@ -198,10 +198,7 @@ export function HudRoomPanel({
     if (!currentRoom && patch.allowManualSentryControl === false && !commands.updateLobbyRules) {
       const st = useAppStore.getState();
       if (st.selectedTeam !== 'spectator' && st.selectedRobotId > 0 && st.selectedRobotId % 100 === 7) {
-        const msg = st.language === 'en-US'
-          ? 'Manual sentry control was disabled; returned to spectator'
-          : '房间已关闭哨兵手动控制，已退出至观战席';
-        st.pushToast('warning', msg, 3200, 'room:sentry-manual-disabled');
+        st.pushToast('warning', t('web.roomPanel.sentryManualDisabled'), 3200, 'room:sentry-manual-disabled');
         if (st.commands.selectSeat) void st.commands.selectSeat(0, 1);
         else {
           st.setPlayerSelection({ team: 'spectator', robotId: 0 });
@@ -317,7 +314,7 @@ export function HudRoomPanel({
         if (!targetTeam || targetTeam === 'red') onFormationChange?.('red', nextAll.red);
         if (!targetTeam || targetTeam === 'blue') onFormationChange?.('blue', nextAll.blue);
       }
-      pushToast('info', '已恢复默认出生排布', undefined, 'room:formation');
+      pushToast('info', t('web.roomPanel.formationResetToast'), undefined, 'room:formation');
       return;
     }
     const nextAll = activeSession.resetTeamFormation(targetTeam, arenaId);
@@ -325,7 +322,7 @@ export function HudRoomPanel({
       if (!targetTeam || targetTeam === 'red') onFormationChange?.('red', nextAll.red);
       if (!targetTeam || targetTeam === 'blue') onFormationChange?.('blue', nextAll.blue);
     }
-    pushToast('info', '已恢复默认出生排布', undefined, 'room:formation');
+    pushToast('info', t('web.roomPanel.formationResetToast'), undefined, 'room:formation');
   };
 
   const handleToggleAdmin = (uid: string, nextAdmin: boolean) => {
@@ -392,7 +389,7 @@ export function HudRoomPanel({
     setCurrentRoom(null);
     st.setLobbyRules(soloRules);
     void commands.updateLobbyRules?.(soloRules);
-    pushToast('info', '已关闭联机，切回单机模式');
+    pushToast('info', t('web.roomPanel.returnedToSoloToast'));
   };
 
   const handleToggleMultiplayer = (nextEnabled: boolean, roomName?: string) => {
@@ -412,11 +409,10 @@ export function HudRoomPanel({
     activeMultiplayer.setRoomAccess(patch);
   };
 
-  const seat = formatSeatBadge(selectedRobotId, selectedTeam === 'spectator' ? 1 : 0);
+  const seat = formatSeatBadge(selectedRobotId, selectedTeam === 'spectator' ? 1 : 0, t);
   const capsuleTitle = currentRoom ? currentRoom.roomName
     : seat.team === 'spectator' ? t('hud.SoloSpectator')
-    : language === 'en-US' ? `Solo · ${formatRefereeRobotLabel(selectedRobotId, true)}`
-    : `单机 · ${seat.full}`;
+    : t('web.roomPanel.soloSeatTitle', language === 'en-US' ? formatRefereeRobotLabel(selectedRobotId, true) : seat.full);
   const roomCode = currentRoom?.roomCode;
   const containerStyle: React.CSSProperties = inline ? {}
     : { position: 'fixed', top: 8, left: 12, zIndex: 35, transform: `scale(${scale})`, transformOrigin: 'top left' };
@@ -432,7 +428,7 @@ export function HudRoomPanel({
       {!settingsOnly && isGuestPendingConnection && (
         <GuestConnectionBanner
           error={mpAccess.status === 'error'
-            ? formatMultiplayerErrorToast(mpAccess.lastError || '暂时无法连接房主').message : null}
+            ? formatMultiplayerErrorToast(mpAccess.lastError || t('web.roomPanel.hostConnectFallback'), language).message : null}
           onRetry={() => void activeMultiplayer.retryRoomConnection()}
         />
       )}
@@ -446,7 +442,7 @@ export function HudRoomPanel({
               remarkDraft={remarkDraft}
               onRemarkDraftChange={setRemarkDraft} onSaveRemark={handleSaveRemark}
               onToggleAdmin={handleToggleAdmin} onTransferHost={handleTransferHost} onKickMember={handleKickMember}
-              onCopyMemberUid={(memberUid, uid) => { void copyValue(uid, `uid:${memberUid}`, '玩家 UID', '已复制玩家 UID'); }}
+              onCopyMemberUid={(memberUid, uid) => { void copyValue(uid, `uid:${memberUid}`, t('web.roomPanel.playerUid'), t('web.roomPanel.playerUidCopied')); }}
               copiedKey={copiedKey}
               onKickRegularMembers={() => handleKickBatch(false)} onKickSpectators={() => handleKickBatch(true)} onRevokeAllAdmins={handleRevokeAllAdmins}
             />
@@ -480,7 +476,7 @@ export function HudRoomPanel({
   ) : null;
   if (onDrawerClose) return (
     <HandheldRoom title={settingsOnly ? settingsLabel : capsuleTitle} roomCode={roomCode} copied={copiedKey === 'capsule'}
-      onCopy={() => { if (roomCode) void copyValue(roomCode, 'capsule', '房间号'); }} onClose={onDrawerClose}>
+      onCopy={() => { if (roomCode) void copyValue(roomCode, 'capsule', t('web.roomPanel.roomCodeLabel')); }} onClose={onDrawerClose}>
       {body}
     </HandheldRoom>
   );
@@ -514,7 +510,7 @@ export function HudRoomPanel({
           connectionStatus={capsuleConnectionStatus}
           capsuleTitle={capsuleTitle} roomCode={roomCode} copiedKey={copiedKey}
           playerCount={playerCount} specCount={specCount} roleBadgeText={roleBadgeText}
-          onToggle={() => setExpanded((v) => !v)} onCopyCode={() => { if (roomCode) void copyValue(roomCode, 'capsule', '房间号'); }}
+          onToggle={() => setExpanded((v) => !v)} onCopyCode={() => { if (roomCode) void copyValue(roomCode, 'capsule', t('web.roomPanel.roomCodeLabel')); }}
         />
       )}
       {popoverContent && (typeof document !== 'undefined' && document.body ? createPortal(popoverContent, document.body) : popoverContent)}

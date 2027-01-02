@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from 'react';
-import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { RoomMemberView } from '@/contracts';
 import { createLanguageTranslator } from '@/i18n';
 import { useAppStore } from '@/store';
@@ -12,6 +12,11 @@ import {
   selectRemovableRegularUids, selectRevocableAdminUids,
 } from '../room/roomMemberHelpers';
 import { clickEl, enterRoom, makeMembers, mountElement, SAMPLE_ROOM, setParticipant } from './hudRoomFixture';
+
+beforeEach(() => {
+  const language = vi.spyOn(navigator, 'language', 'get').mockReturnValue('zh-CN');
+  return () => language.mockRestore();
+});
 
 describe('Room membership, link badges and UID copy', () => {
   it('uses the same localized acting-host actions in the roster and the scoreboard', () => {

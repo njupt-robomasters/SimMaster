@@ -31,6 +31,11 @@ import {
 import { SimMasterRuntime } from '../SimMasterRuntime';
 import { joinRoomByCodeAndSync } from '../runtime/RuntimeCommandRegistrar';
 
+beforeEach(() => {
+  const language = vi.spyOn(navigator, 'language', 'get').mockReturnValue('zh-CN');
+  return () => language.mockRestore();
+});
+
 function makeTestManifest(): AssetManifest {
   const entries = [
     {

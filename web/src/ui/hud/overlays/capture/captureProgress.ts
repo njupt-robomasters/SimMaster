@@ -1,11 +1,10 @@
 import {
   MatchStage,
-  type LanguagePreference,
   type MatchRobotSnapshot,
   type MatchSnapshot,
   type MatchTerritorySnapshot,
 } from '@/contracts';
-import { createLanguageTranslator } from '@/i18n';
+import { createLanguageTranslator, type LanguagePreference } from '@/i18n';
 import { RefereeBuffKind, RefereeBuffSource, RefereeTerritoryKind } from '@/sim/referee/RuleSet2027';
 import { territoryProgressRate } from '@/sim/referee/fieldProgress';
 

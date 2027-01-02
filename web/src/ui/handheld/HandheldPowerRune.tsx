@@ -30,7 +30,8 @@ export function HandheldPowerRune({
   onSelectPracticeRune,
   onClose,
 }: HandheldPowerRuneProps) {
-  const en = useI18n().language === 'en-US';
+  const { language } = useI18n();
+  const en = language === 'en-US';
   const isBlue = robot ? robot.team === 'blue' : viewerTeam === 'blue';
   const stage = isBlue ? snapshot.rune.blueStage : snapshot.rune.redStage;
   const remainingSec = isBlue ? snapshot.rune.blueRemainingSec : snapshot.rune.redRemainingSec;
@@ -93,6 +94,7 @@ export function HandheldPowerRune({
       largeRuneDetails?.groups ?? 0,
       largeRuneDetails?.minimumRing ?? 1,
       largeRuneDetails?.blanking ?? false,
+      language,
     )
     : null;
 

@@ -33,6 +33,11 @@ import { derive3v3ControlZones, formatOfficialBuffItems, getRosterForArena } fro
 import { computeModuleStatus11 } from '../utils/robotRosterMeta';
 import { formatOfficialRefereeEvent } from '../utils/officialBattleMessageFormatter';
 
+beforeEach(() => {
+  const language = vi.spyOn(navigator, 'language', 'get').mockReturnValue('zh-CN');
+  return () => language.mockRestore();
+});
+
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const { mount, unmount } = createUiTestRoot();

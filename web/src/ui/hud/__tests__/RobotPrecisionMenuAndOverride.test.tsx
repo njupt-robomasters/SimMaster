@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RenderStats, RoomMemberView, SimPerformanceStats } from '@/contracts';
 import { buildHudMembersByRobotId } from '@/ui/arena/room/roomMemberLinks';
 import { RefereeEngine2027 } from '@/sim';
@@ -11,6 +11,11 @@ import { TopScoreboardBar } from '../TopScoreboardBar';
 import { RobotPrecisionRefereeMenu } from '../scoreboard/RobotPrecisionRefereeMenu';
 import { ScoreboardPopovers } from '../scoreboard/ScoreboardPopovers';
 import { getRosterForArena } from '../hudUtils';
+
+beforeEach(() => {
+  const language = vi.spyOn(navigator, 'language', 'get').mockReturnValue('zh-CN');
+  return () => language.mockRestore();
+});
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

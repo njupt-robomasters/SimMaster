@@ -1,5 +1,5 @@
-import type { ArenaId, LanguagePreference, MatchSnapshot, MatchTerritorySnapshot } from '@/contracts';
-import { createLanguageTranslator, resolveLanguagePreference } from '@/i18n';
+import type { ArenaId, MatchSnapshot, MatchTerritorySnapshot } from '@/contracts';
+import { createLanguageTranslator, resolveLanguagePreference, type LanguagePreference } from '@/i18n';
 import { fortressStatus } from '../utils/minimapMath';
 
 export interface AnchorPos {

@@ -8,6 +8,11 @@ import { MinimapOverlay } from '@/ui/hud/MinimapOverlay';
 import { TopScoreboardBar } from '@/ui/hud/TopScoreboardBar';
 import { HudConsole } from '../HudConsole';
 
+beforeEach(() => {
+  const language = vi.spyOn(navigator, 'language', 'get').mockReturnValue('zh-CN');
+  return () => language.mockRestore();
+});
+
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 let root: Root;

@@ -1,5 +1,5 @@
-import type { LanguagePreference, RenderStats } from '@/contracts';
-import { createLanguageTranslator, useI18n } from '@/i18n';
+import type { RenderStats } from '@/contracts';
+import { createLanguageTranslator, useI18n, type LanguagePreference } from '@/i18n';
 import { useAppStore } from '@/store';
 import { getFpsStatusColor } from '../arenaTheme';
 

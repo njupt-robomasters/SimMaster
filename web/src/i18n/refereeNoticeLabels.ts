@@ -59,7 +59,7 @@ export function formatRefereeRobotLabel(robotId: number, en = false): string {
   const isBlue = safeId >= 100;
   const slot = safeId % 100;
   const t = createLanguageTranslator(en ? 'en-US' : 'zh-CN');
-  const side = t(isBlue ? 'web.team.blueShort' : 'web.team.redShort');
+  const side = en ? t(isBlue ? 'web.team.blue' : 'web.team.red') : t(isBlue ? 'web.team.blueShort' : 'web.team.redShort');
   const roleKey = ROLE_KEY[slot];
   const role = roleKey ? t(roleKey) : t('web.robotRole.unit', slot);
   return `${side} ${slot} ${role}`;

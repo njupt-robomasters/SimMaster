@@ -2,10 +2,9 @@ import {
   isFullCustomPerformanceOverride,
   MatchStage,
   type ArenaId,
-  type LanguagePreference,
   type MatchRobotSnapshot,
 } from '@/contracts';
-import { createLanguageTranslator } from '@/i18n';
+import { createLanguageTranslator, type LanguagePreference } from '@/i18n';
 import { getRuleSet2027 } from '@/sim/referee/RuleSet2027';
 import type { ArenaHudMemberInfo } from '../../hudTypes';
 import type { RosterSlotMeta } from '../../hudUtils';

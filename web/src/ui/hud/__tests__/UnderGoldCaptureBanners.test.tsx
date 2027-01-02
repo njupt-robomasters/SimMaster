@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   MatchStage,
   type MatchControlZoneSnapshot,
@@ -26,6 +26,11 @@ import {
   evaluateFortressBanner,
   evaluateTerritoryBanner,
 } from '../overlays/UnderGoldCaptureBanners';
+
+beforeEach(() => {
+  const language = vi.spyOn(navigator, 'language', 'get').mockReturnValue('zh-CN');
+  return () => language.mockRestore();
+});
 
 const match = new RefereeEngine2027('rmuc2027_7v7', () => 0.4);
 match.skipToStage(MATCH_STAGE.InProgress);

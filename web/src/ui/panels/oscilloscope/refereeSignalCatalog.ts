@@ -1,5 +1,5 @@
-import type { LanguagePreference, OscilloscopeSample } from '@/contracts';
-import { createLanguageTranslator, resolveLanguagePreference, type I18nContextValue } from '@/i18n';
+import type { OscilloscopeSample } from '@/contracts';
+import { createLanguageTranslator, resolveLanguagePreference, type I18nContextValue, type LanguagePreference } from '@/i18n';
 import type {
   RefereeSignalDef,
   ScopeCategoryDef,

@@ -81,9 +81,16 @@ describe('bilingual dictionary 0-diff & dead-key hygiene', () => {
       (k) => extractPlaceholderIndices(zhAsset[k]) !== extractPlaceholderIndices(enAsset[k]),
     );
     expect(placeholderMismatches).toEqual([]);
+
+    const enWithCjk = enKeys.filter(
+      (k) => k !== 'common.Chinese' && /[\u4e00-\u9fff]/.test(enAsset[k]),
+    );
+    expect(enWithCjk).toEqual([]);
   });
 
-  it('keeps BUILTIN_FALLBACK_ZH and BUILTIN_FALLBACK_EN at exact 0 key diff, zero empty values, and matching placeholders', () => {
+  it('keeps BUILTIN_FALLBACK_* strictly synchronized as an exact subset of assets/i18n/{zh-CN,en-US}.json with zero CJK in EN', () => {
+    const zhAsset = readAssetDict('zh-CN');
+    const enAsset = readAssetDict('en-US');
     const zhKeys = Object.keys(BUILTIN_FALLBACK_ZH).sort();
     const enKeys = Object.keys(BUILTIN_FALLBACK_EN).sort();
     expect(zhKeys).toEqual(enKeys);
@@ -99,15 +106,32 @@ describe('bilingual dictionary 0-diff & dead-key hygiene', () => {
         extractPlaceholderIndices(BUILTIN_FALLBACK_EN[k]),
     );
     expect(placeholderMismatches).toEqual([]);
+
+    const missingInZhAsset = zhKeys.filter((k) => !Object.prototype.hasOwnProperty.call(zhAsset, k));
+    const missingInEnAsset = enKeys.filter((k) => !Object.prototype.hasOwnProperty.call(enAsset, k));
+    expect(missingInZhAsset).toEqual([]);
+    expect(missingInEnAsset).toEqual([]);
+
+    const valueMismatches = zhKeys.filter(
+      (k) => zhAsset[k] !== BUILTIN_FALLBACK_ZH[k] || enAsset[k] !== BUILTIN_FALLBACK_EN[k],
+    );
+    expect(valueMismatches).toEqual([]);
+
+    const fallbackEnWithCjk = enKeys.filter(
+      (k) => k !== 'common.Chinese' && /[\u4e00-\u9fff]/.test(BUILTIN_FALLBACK_EN[k]),
+    );
+    expect(fallbackEnWithCjk).toEqual([]);
   });
 
   it('has zero unused dead keys in BUILTIN_FALLBACK_* and resolves every literal t() call across web/src', () => {
     const zhAsset = readAssetDict('zh-CN');
+    const enAsset = readAssetDict('en-US');
     const fallbackKeys = Object.keys(BUILTIN_FALLBACK_ZH);
 
     const prodWebFiles = collectFiles(WEB_SRC_ROOT).filter(
       (p) =>
         !p.endsWith('fallbackDictionary.ts') &&
+        !p.includes(`${path.sep}i18n${path.sep}fallback${path.sep}`) &&
         !p.endsWith('I18n.test.ts') &&
         !p.includes(`${path.sep}__tests__${path.sep}`) &&
         !/\.test\.(ts|tsx)$/.test(p),
@@ -133,8 +157,8 @@ describe('bilingual dictionary 0-diff & dead-key hygiene', () => {
     }
     const missingLiteralKeys = Array.from(literalTKeys).filter(
       (k) =>
-        !Object.prototype.hasOwnProperty.call(zhAsset, k) &&
-        !Object.prototype.hasOwnProperty.call(BUILTIN_FALLBACK_ZH, k),
+        !Object.prototype.hasOwnProperty.call(zhAsset, k) ||
+        !Object.prototype.hasOwnProperty.call(enAsset, k),
     );
     expect(missingLiteralKeys).toEqual([]);
   });

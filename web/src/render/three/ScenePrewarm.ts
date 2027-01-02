@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { RenderFrameState, RenderQualityConfig } from '@/contracts';
+import { createLanguageTranslator } from '@/i18n';
 import { waitForSceneInitialHdrReady } from '../ArenaEnvironmentAndLighting';
 import type { ArenaSceneManager } from '../ArenaSceneManager';
 import type { RobotVisualRigManager } from '../RobotVisualRig';
@@ -32,15 +33,16 @@ interface ScenePreparation extends ThreeScene {
 }
 
 function finish({ post, stale }: ScenePreparation, { onStage }: ScenePrewarmOptions): void {
+  const t = createLanguageTranslator();
   // compileAsync omits fullscreen passes. Touch the active post pipeline once.
   if (post?.gpu) {
-    onStage?.(0.96, '预热后处理管线', 'WebGPU');
+    onStage?.(0.96, t('web.renderProgress.prewarmPost'), 'WebGPU');
     if (!stale()) post.gpu.postProcessing.render();
   } else if (post?.gl) {
-    onStage?.(0.96, '预热后处理管线', 'WebGL2');
+    onStage?.(0.96, t('web.renderProgress.prewarmPost'), 'WebGL2');
     if (!stale()) post.gl.render();
   }
-  if (!stale()) onStage?.(1, '渲染管线预热完成', '渲染管线已就绪');
+  if (!stale()) onStage?.(1, t('web.renderProgress.prewarmDone'), t('web.renderProgress.pipelineReady'));
 }
 
 /**

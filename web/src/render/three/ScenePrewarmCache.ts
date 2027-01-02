@@ -1,4 +1,5 @@
 import type * as THREE from 'three';
+import { createLanguageTranslator } from '@/i18n';
 import type { ArenaSceneManager } from '../ArenaSceneManager';
 
 /** Maximum non-light child wrappers compiled per `PropsRoot` `compileAsync` sub-batch (coalesces 7V7 props into ~3–4 responsive batches). */
@@ -32,19 +33,20 @@ function objectContainsLight(root: THREE.Object3D): boolean {
 }
 
 function describePrewarmRoot(rootName: string): { label: string; detail: string } {
+  const t = createLanguageTranslator();
   switch (rootName) {
     case 'ArenaRoot':
-      return { label: '编译场地着色器', detail: '编译赛场几何与贴图' };
+      return { label: t('web.renderProgress.compileFieldShaders'), detail: t('web.renderProgress.compileFieldGeoTex') };
     case 'VenueRoot':
-      return { label: '编译体育馆着色器', detail: '编译体育馆光照管线' };
+      return { label: t('web.renderProgress.compileVenueShaders'), detail: t('web.renderProgress.compileVenueLighting') };
     case 'PropsRoot':
-      return { label: '编译赛场道具着色器', detail: '编译赛场道具材质' };
+      return { label: t('web.renderProgress.compilePropShaders'), detail: t('web.renderProgress.compilePropMaterials') };
     case 'RobotsRoot':
-      return { label: '编译战车着色器管线', detail: '编译战车材质管线' };
+      return { label: t('web.renderProgress.compileRobotShaders'), detail: t('web.renderProgress.compileRobotMaterials') };
     case 'ProjectilesRoot':
-      return { label: '编译弹丸特效管线', detail: '编译弹丸轨迹着色器' };
+      return { label: t('web.renderProgress.compileProjectileFx'), detail: t('web.renderProgress.compileProjectileShaders') };
     default:
-      return { label: '预热 3D 场景着色器', detail: '编译场景材质管线' };
+      return { label: t('web.renderProgress.prewarmSceneShaders'), detail: t('web.renderProgress.compileSceneMaterials') };
   }
 }
 
@@ -62,13 +64,22 @@ function addChunks(batches: PrewarmBatch[], name: string, nodes: THREE.Object3D[
 }
 
 function addArenaParts(batches: PrewarmBatch[], nodes: THREE.Object3D[]): void {
+  const t = createLanguageTranslator();
   nodes.forEach((node, index) => {
     const first = index === 0;
     const last = index === nodes.length - 1;
     batches.push({
       nodes: [node],
-      label: first ? '编译场地着色器' : last ? '上传地贴与贴花纹理' : '编译围栏与结构管线',
-      file: first ? '编译赛场几何与贴图' : last ? '上传赛场地贴与贴花' : '编译围栏与结构材质',
+      label: first
+        ? t('web.renderProgress.compileFieldShaders')
+        : last
+          ? t('web.renderProgress.uploadFloorDecals')
+          : t('web.renderProgress.compilePerimeterPipeline'),
+      file: first
+        ? t('web.renderProgress.compileFieldGeoTex')
+        : last
+          ? t('web.renderProgress.uploadFloorDecalsDetail')
+          : t('web.renderProgress.compilePerimeterMaterials'),
     });
   });
 }

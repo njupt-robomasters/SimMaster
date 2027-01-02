@@ -44,6 +44,11 @@ import { JoinPasswordModal } from '@/ui/panels/lobby/CreateRoomModal';
 import { LobbyRoomBrowserView } from '@/ui/panels/lobby/LobbyRoomBrowserView';
 import { SystemIdentityTab } from '@/ui/settings/SystemIdentityTab';
 
+beforeEach(() => {
+  const language = vi.spyOn(navigator, 'language', 'get').mockReturnValue('zh-CN');
+  return () => language.mockRestore();
+});
+
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 let hostEl: HTMLDivElement | null = null;

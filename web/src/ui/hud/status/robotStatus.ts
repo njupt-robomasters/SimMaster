@@ -1,4 +1,5 @@
-import { isFullCustomPerformanceOverride, type LanguagePreference, type MatchRobotSnapshot, type MatchSnapshot } from '@/contracts';
+import { isFullCustomPerformanceOverride, type MatchRobotSnapshot, type MatchSnapshot } from '@/contracts';
+import type { LanguagePreference } from '@/i18n';
 import { isHeavyId } from '@/sim/launcherSettings';
 import { getInfantryLevelCap2027 } from '@/sim/referee/RuleSet2027';
 import type { WebMatchSnapshot } from '@/sim/sessionFrameAssembler';

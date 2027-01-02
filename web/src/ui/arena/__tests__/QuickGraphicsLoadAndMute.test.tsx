@@ -13,6 +13,11 @@ import {
   resolveGraphicsLoadTelemetry,
 } from '../QuickGraphicsPopover';
 
+beforeEach(() => {
+  const language = vi.spyOn(navigator, 'language', 'get').mockReturnValue('zh-CN');
+  return () => language.mockRestore();
+});
+
 vi.mock('@/ui/ArenaViewport', () => ({
   ArenaViewport: () => React.createElement('div', { 'data-mock-arena-viewport': 'true' }),
 }));
@@ -312,7 +317,7 @@ describe('GPU controls in the quick graphics panel', () => {
     expect(container.textContent).not.toContain('GPU power preference');
     expect(container.querySelector('[data-gpu-rebuild]')).toBeNull();
     expect(container.querySelector('[data-rt-details-panel]')).toBeNull();
-    expect(container.textContent).toMatch(/渲染后端.*Current GPU.*帧率上限/);
+    expect(container.textContent).toMatch(/Render Backend.*Current GPU.*Frame Rate Limit/);
   });
 
   it('starts in WebGL2 after a GPU crash and refuses a WebGPU retry until the shell acknowledges it', async () => {

@@ -1,6 +1,6 @@
 import { AlertTriangle, CheckCircle2, Download, Loader2, RefreshCw, X } from 'lucide-react';
 import type { AssetLoadProgress } from '@/contracts';
-import { useI18n } from '@/i18n';
+import { localizeRuntimeError, useI18n } from '@/i18n';
 import { formatBytes, formatFileProgress, formatSpeed } from './format';
 
 export interface AssetLoadingOverlayProps {
@@ -106,7 +106,7 @@ export function AssetLoadingOverlay({
   onRetry,
   className = '',
 }: AssetLoadingOverlayProps) {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
   if (!progress) return null;
 
   const percent = Math.max(0, Math.min(100, progress.percent));
@@ -166,7 +166,7 @@ export function AssetLoadingOverlay({
 
       {hasError && (
         <div className="mt-2 flex items-center justify-between gap-2 text-[11px] text-red-300 bg-red-950/50 border border-red-500/35 rounded px-2 py-1">
-          <span className="truncate">{progress.error}</span>
+          <span className="truncate">{localizeRuntimeError(progress.error, t('web.loading.assetLoadFailed'), language)}</span>
           {onRetry && (
             <button
               type="button"

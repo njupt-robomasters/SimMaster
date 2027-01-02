@@ -1,5 +1,5 @@
-import type { LanguagePreference, MatchRobotSnapshot, MatchSnapshot } from '@/contracts';
-import { createLanguageTranslator } from '@/i18n';
+import type { MatchRobotSnapshot, MatchSnapshot } from '@/contracts';
+import { createLanguageTranslator, type LanguagePreference } from '@/i18n';
 import {
   getExperienceThreshold2027,
   RefereeBuffKind,

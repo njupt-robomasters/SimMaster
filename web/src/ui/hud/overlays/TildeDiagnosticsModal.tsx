@@ -1,11 +1,10 @@
 import {
   resolveRobotPowerRails,
-  type LanguagePreference,
   type MatchRobotDamageBreakdownSnapshot,
   type MatchRobotSnapshot,
   type MatchSnapshot,
 } from '@/contracts';
-import { createLanguageTranslator, useI18n } from '@/i18n';
+import { createLanguageTranslator, useI18n, type LanguagePreference } from '@/i18n';
 import { getRobotRoleLabel, getRobotShortCode } from '../hudUtils';
 
 /** Official RoboMaster referee module online lamp color (strictly green, zero cyan). */

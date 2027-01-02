@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import type { LanguagePreference, MatchSnapshot } from '@/contracts';
-import { useI18n } from '@/i18n';
+import type { MatchSnapshot } from '@/contracts';
+import { useI18n, type LanguagePreference } from '@/i18n';
 import { buildSnapshotKey, evaluateFortressBanner, evaluateTerritoryBanner } from './captureProgress';
 import { evaluateControlZoneCards } from './controlZones';
 

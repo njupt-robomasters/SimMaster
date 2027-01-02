@@ -1,6 +1,7 @@
 import type * as THREE from 'three';
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { ArenaDecodeProgress, AssetManifest } from '@/contracts';
+import { createLanguageTranslator } from '@/i18n';
 import { loadArmorAtlas } from '../ArmorDisplay';
 import type { AssetModelLoader } from '../AssetModelLoader';
 import { PropAssembly } from '../PropAssembly';
@@ -145,8 +146,8 @@ export class ArenaAssets {
       canPreloadFloorPrintTex
         ? track(this.floorPrints.loadTexture(arenaDir), this.hasAssetFile(floorPrintPngPath) ? floorPrintPngPath : floorPrintWebpPath)
         : Promise.resolve(null),
-      canPreloadProps ? track(this.loadPropGlbs(arenaDir), '赛场道具模型') : Promise.resolve(null),
-      canPreloadProps ? track(this.loadPropTextures(arenaDir), '赛场道具贴图') : Promise.resolve(null),
+      canPreloadProps ? track(this.loadPropGlbs(arenaDir), createLanguageTranslator()('web.renderProgress.propModels')) : Promise.resolve(null),
+      canPreloadProps ? track(this.loadPropTextures(arenaDir), createLanguageTranslator()('web.renderProgress.propTextures')) : Promise.resolve(null),
     ]);
     return {
       arenaDir, fieldRelPath, fieldGltf, perimeterGltf, venueGltf, floorPrintJson,

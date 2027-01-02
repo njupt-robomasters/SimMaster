@@ -36,7 +36,9 @@ export function resolveClearCacheOutcome(
         ? desktop.error.trim()
         : null;
       const detail = rawError
-        ? localizeRuntimeError(rawError, rawError, isEn ? 'en-US' : 'zh-CN')
+        ? (isEn && !/[\u4e00-\u9fff]/.test(rawError)
+            ? rawError
+            : localizeRuntimeError(rawError, rawError, isEn ? 'en-US' : 'zh-CN'))
         : null;
       return {
         kind: 'error',

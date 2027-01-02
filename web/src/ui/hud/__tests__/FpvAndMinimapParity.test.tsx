@@ -3,7 +3,7 @@ import React, { act } from 'react';
 import { BottomLeftStatusPanel } from '../BottomLeftStatusPanel';
 import { createRoot, type Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   DEFAULT_RENDER_QUALITY,
   MatchStage,
@@ -50,6 +50,11 @@ import { OfficialMouseInputStrip } from '@/ui/arena/OfficialMouseInputStrip';
 import { BigMapOverlay } from '../overlays/BigMapOverlay';
 import { PowerRuneHudCluster } from '../overlays/PowerRuneHudCluster';
 import { SupplyExchangeModals } from '../overlays/SupplyExchangeModals';
+
+beforeEach(() => {
+  const language = vi.spyOn(navigator, 'language', 'get').mockReturnValue('zh-CN');
+  return () => language.mockRestore();
+});
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

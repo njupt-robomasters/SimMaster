@@ -3,11 +3,10 @@ import {
   MatchStage,
   resolveRobotPowerRails,
   type ArenaId,
-  type LanguagePreference,
   type MatchRobotSnapshot,
   type MatchSnapshot,
 } from '@/contracts';
-import { createLanguageTranslator } from '@/i18n';
+import { createLanguageTranslator, type LanguagePreference } from '@/i18n';
 import type {
   HudTelemetryLinks,
   ModuleStatusItem11,

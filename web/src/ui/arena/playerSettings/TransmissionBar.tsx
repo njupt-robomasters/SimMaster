@@ -37,7 +37,7 @@ export function TransmissionBar({ loggedIn, sensorsStatusOverride }: {
       <div className="flex items-center gap-[20px]">
         <span className="inline-flex items-center gap-[6px]">
           <span className="text-[#8F99A6]">{t('web.playerSettings.vtmChannelMode')}</span>
-          <span className="text-[#DCE4EE]">{loggedIn ? t('playerSettingsPanel.Auto') : '-'}</span>
+          <span className="text-[#DCE4EE]">{loggedIn ? t('web.playerSettings.autoShort') : '-'}</span>
         </span>
         <span className="inline-flex items-center gap-[6px]">
           <span className="text-[#8F99A6]">{t('web.playerSettings.vtmRate')}</span>
@@ -58,7 +58,7 @@ export function TransmissionBar({ loggedIn, sensorsStatusOverride }: {
         </span>
         <span className="inline-flex items-center gap-[6px]">
           <span className="text-[#8F99A6]">{t('web.playerSettings.vtmChannel')}</span>
-          <span className="text-[#DCE4EE]">{loggedIn ? t('playerSettingsPanel.Auto') : '-'}</span>
+          <span className="text-[#DCE4EE]">{loggedIn ? t('web.playerSettings.autoShort') : '-'}</span>
         </span>
       </div>
     </div>

@@ -1,5 +1,5 @@
-import { isFullCustomPerformanceOverride, type LanguagePreference, type MatchRobotSnapshot, type MatchSnapshot, type TeamSide } from '@/contracts';
-import { useI18n } from '@/i18n';
+import { isFullCustomPerformanceOverride, type MatchRobotSnapshot, type MatchSnapshot, type TeamSide } from '@/contracts';
+import { useI18n, type LanguagePreference } from '@/i18n';
 import { isLivingGroundCompetitor } from '@/sim/referee/RuleSet2027';
 import {
   getRobotRoleLabel,

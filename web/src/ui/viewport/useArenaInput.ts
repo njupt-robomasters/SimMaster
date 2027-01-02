@@ -8,6 +8,7 @@ import {
   resolveCurrentAutoAimMode,
   subscribeUserPreferences,
 } from '@/app/UserPreferencesStore';
+import { createLanguageTranslator } from '@/i18n';
 import { InputAdapter, isTouchEnvironment } from '@/input';
 import { computeNextFreeFlySpeedMps, FREE_FLY_DEFAULT_SPEED_MPS } from '@/sim/CameraStateMachine';
 import { DEFAULT_ROBOT_PARAMETERS } from '@/sim/types';
@@ -84,7 +85,7 @@ function useInputAdapter({ inputRef, handleSelectCameraMode, cycleSpectatorTarge
           if (st.screen !== 'arena' || inputRef.current?.getCameraMode() !== 5) return;
           const nextSpeed = computeNextFreeFlySpeedMps(freeFlySpeedRef.current, deltaNotches);
           freeFlySpeedRef.current = nextSpeed;
-          st.pushToast('info', `自由视角速度：${nextSpeed} m/s`, 1600, 'camera:freefly-speed');
+          st.pushToast('info', createLanguageTranslator(st.language)('web.camera.freeFlySpeed', nextSpeed), 1600, 'camera:freefly-speed');
         },
         // InputAdapter emits the action once after a full second of local input.
         // A parallel simulation timer would fire early at accelerated match speeds.
@@ -221,9 +222,7 @@ export function useArenaInput({
   useEffect(() => {
     if (!isArenaScreen || !sentryControlBlocked) return;
     const st = useAppStore.getState();
-    const msg = st.language === 'en-US'
-      ? 'Manual sentry control was disabled; returned to spectator'
-      : '房间已关闭哨兵手动控制，已退出至观战席';
+    const msg = createLanguageTranslator(st.language)('web.roomPanel.sentryManualDisabled');
     st.pushToast('warning', msg, 3200, 'room:sentry-manual-disabled');
     if (st.commands.selectSeat) {
       void st.commands.selectSeat(0, 1);

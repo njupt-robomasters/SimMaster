@@ -1,5 +1,5 @@
-import { MatchStage, type LanguagePreference, type MatchControlZoneSnapshot, type MatchSnapshot } from '@/contracts';
-import { createLanguageTranslator } from '@/i18n';
+import { MatchStage, type MatchControlZoneSnapshot, type MatchSnapshot } from '@/contracts';
+import { createLanguageTranslator, type LanguagePreference } from '@/i18n';
 import { advanceZoneProgress } from '@/sim/referee/fieldProgress';
 import { BANNER_INTERPOLATION_LIMIT_SECONDS, CAPTURE_BANNER_COLORS, clamp } from './captureProgress';
 

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Crosshair, GripHorizontal, X } from 'lucide-react';
+import { useI18n } from '@/i18n';
 import { useAppStore } from '@/store';
 import { useDiagnosticWindowZIndex } from './diagnosticFocusOrder';
 import { Oscilloscope3dMarkerTab } from './oscilloscope/Oscilloscope3dMarkerTab';
@@ -65,6 +66,7 @@ export function PositionIndicatorsOverlay({
   isOpen: controlledOpen,
   onClose: controlledClose,
 }: PositionIndicatorsOverlayProps) {
+  const { t } = useI18n();
   const storeOpen = useAppStore((s) => s.openOverlays.positionIndicators);
   const isOpen = controlledOpen ?? storeOpen;
   const selectedProfileId = useAppStore((s) => s.selectedProfileId);
@@ -199,14 +201,14 @@ export function PositionIndicatorsOverlay({
           >
             <GripHorizontal className="w-4 h-4 text-[#7A94B0]" />
             <Crosshair className="w-4 h-4 text-[#00D4FF]" />
-            <span className="text-[13px] font-semibold text-[#F1F6FC]">3D 位置指示</span>
+            <span className="text-[13px] font-semibold text-[#F1F6FC]">{t('web.posIndicators.title')}</span>
           </div>
 
           <button
             type="button"
             onClick={closeOverlay}
             className="w-6 h-6 rounded-[5px] flex items-center justify-center text-[#ABC0D3] hover:bg-[#3E2635]/60 hover:text-[#FF9DAD] cursor-pointer transition-colors"
-            aria-label="关闭 3D 位置指示"
+            aria-label={t('globalTopChrome.CloseIndicators')}
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -220,8 +222,8 @@ export function PositionIndicatorsOverlay({
         {/* Bottom-right resize grip */}
         <div
           role="separator"
-          aria-label="调整 3D 位置指示窗口尺寸"
-          title="拖动调整尺寸"
+          aria-label={t('web.posIndicators.resizeAria')}
+          title={t('web.common.dragToResize')}
           data-position-indicators-resize-grip
           onPointerDown={(e) => {
             e.stopPropagation();

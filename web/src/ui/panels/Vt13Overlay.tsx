@@ -53,7 +53,7 @@ function Vt13DockExpanded({
   setCustomPos,
   controlledClose,
 }: Vt13DockExpandedProps) {
-  const { language } = useI18n();
+  const { t, language } = useI18n();
   const labels = useActiveFirmwareControls(isMcuDockEligible)?.vt13;
   const {
     remote, releaseAllMomentaryInputs, releaseMomentaryButtons,
@@ -202,7 +202,7 @@ function Vt13DockExpanded({
           >
             <GripHorizontal className="w-3.5 h-3.5 text-[#6E89A6]" />
             <span className="text-[11px] font-semibold tracking-[0.12em] uppercase">
-              VT13 遥控器
+              {t('web.vt13.title')}
             </span>
           </div>
 
@@ -212,10 +212,10 @@ function Vt13DockExpanded({
               onClick={closeOverlay}
               data-vt13-collapse-btn
               className="px-2 py-0.5 rounded text-[11px] font-medium text-[#A5B8CD] hover:text-white hover:bg-[#19283D]/80 transition-colors cursor-pointer"
-              title="收起"
-              aria-label="收起 VT13 遥控器"
+              title={t('web.vt13.collapse')}
+              aria-label={t('web.vt13.collapseAria')}
             >
-              收起 ▾
+              {t('web.vt13.collapseBtn')}
             </button>
           </div>
         </div>
@@ -235,6 +235,7 @@ export function Vt13Overlay({
   isOpen: controlledOpen,
   onClose: controlledClose,
 }: Vt13OverlayProps) {
+  const { t } = useI18n();
   const storeOpen = useAppStore((s) => s.openOverlays.vt13);
   const arenaId = useAppStore((s) => s.arenaId);
   const selectedRobotId = useAppStore((s) => s.selectedRobotId);
@@ -270,7 +271,7 @@ export function Vt13Overlay({
         <button
           type="button"
           data-vt13-collapsed-tab
-          aria-label="展开 VT13 遥控器"
+          aria-label={t('web.vt13.expandAria')}
           onPointerDown={(e) => e.stopPropagation()}
           onWheel={(e) => e.stopPropagation()}
           onContextMenu={(e) => e.preventDefault()}

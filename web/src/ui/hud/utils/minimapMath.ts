@@ -1,6 +1,6 @@
 import { BASE_ZONE_BOUNDARIES } from '@/contracts/RmucField';
-import type { ArenaId, LanguagePreference, MatchSnapshot, QuatTuple, TeamSide } from '@/contracts';
-import { createLanguageTranslator } from '@/i18n';
+import type { ArenaId, MatchSnapshot, QuatTuple, TeamSide } from '@/contracts';
+import { createLanguageTranslator, type LanguagePreference } from '@/i18n';
 import { RefereeBuffKind, RefereeBuffSource } from '@/sim/referee/RuleSet2027';
 import type { MinimapRobotPose } from '../hudTypes';
 
