@@ -158,8 +158,8 @@ test('audit cleanup stops its process tree once and releases listeners on succes
     queueMicrotask(() => {
       if (file === 'missing') {
         child.pid = undefined;
+        // Real Node spawn ENOENT emits only 'error' and NEVER emits 'close'.
         child.emit('error', Error('missing executable'));
-        child.emit('close', -1);
       } else child.emit('spawn');
     });
     return child;

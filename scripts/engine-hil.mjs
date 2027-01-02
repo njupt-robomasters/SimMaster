@@ -1,8 +1,6 @@
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
 import fs from 'node:fs';
 import { inflateRawSync } from 'node:zlib';
-import net from 'node:net';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { startEngine } from './engine-contract.mjs';
@@ -10,22 +8,10 @@ import { usbDevice } from './engine-usb.mjs';
 import { verifyLidar } from './engine-lidar.mjs';
 import { launchOpenOcd } from './mcu-debug-client.mjs';
 import { parseArgs as engineArgs } from './build-engine.mjs';
+import { queryOpenOcdTcl } from './lib/openocd-tcl.mjs';
 import { root } from './mcu-lab.mjs';
 
-async function tcl(port, query) {
-  const socket = net.connect(port, '127.0.0.1');
-  socket.setTimeout(5000, () => socket.destroy(new Error('Tcl timed out')));
-  try {
-    await once(socket, 'connect');
-    socket.write(query + '\x1a');
-    let result = '';
-    for await (const chunk of socket) {
-      result += chunk;
-      if (result.includes('\x1a')) return result.split('\x1a')[0].trim();
-    }
-    throw Error('Tcl closed before reply');
-  } finally { socket.destroy(); }
-}
+const tcl = (port, query) => queryOpenOcdTcl(port, query, 5000);
 
 function refereeChecksum(bytes, value, polynomial) {
   for (const byte of bytes) {
@@ -360,11 +346,15 @@ async function verifyDualCdcSerial(client) {
   }
 }
 
+const engineBin = process.argv[2];
+if (!engineBin || engineBin.startsWith('-')) {
+  throw new Error('Usage: node scripts/engine-hil.mjs <path-to-SimMaster.Engine> [qemu-dir] [--hil-only|--usb-only|--no-debug|--shm]');
+}
 const workRoot = path.join(root, 'tmp', 'native');
 fs.mkdirSync(workRoot, { recursive: true });
 const work = fs.mkdtempSync(path.join(workRoot, 'hil-'));
 console.log(work);
-const engine = await startEngine(process.argv[2], work, ['--assets-dir', path.join(root, 'assets'),
+const engine = await startEngine(engineBin, work, ['--assets-dir', path.join(root, 'assets'),
   ...(process.argv[3] && !process.argv[3].startsWith('--') ? ['--qemu-dir', path.resolve(process.argv[3])] : [])]);
 try {
   const client = await engine.connect(await engine.session(), 'hil');

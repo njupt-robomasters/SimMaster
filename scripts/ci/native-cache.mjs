@@ -45,15 +45,15 @@ export function cacheKeys(rid, source, {
   if (source.rid !== rid) throw Error('Mismatched QEMU source platform');
   const image = [imageOS, imageVersion, rid].join('-');
   const recipe = ['.github/workflows/_build-native.yml', 'scripts/ci/native-cache.mjs'];
-  const common = [...recipe, 'scripts/native-toolchain.mjs', 'backend/common'];
+  const common = [...recipe, 'scripts/native-toolchain.mjs', 'scripts/lib/build-version.mjs', 'backend/common'];
   // CTest's generated test definitions refer to the absolute workspace path.
   const render = treeDigest(workspace, [...common, 'backend/render', 'scripts/build-render.mjs', 'scripts/render-staging.mjs']);
   const engine = treeDigest(workspace, [...common, 'backend/engine', 'proto', 'desktop/resources/icon.ico',
-    'scripts/build-engine.mjs', 'scripts/engine-deps.mjs', 'scripts/portable-dmg.mjs', 'LICENSE', 'THIRD-PARTY-LICENSES.md']);
+    'scripts/build-engine.mjs', 'scripts/engine-deps.mjs', 'scripts/lib/download.mjs', 'scripts/portable-dmg.mjs', 'LICENSE', 'THIRD-PARTY-LICENSES.md']);
   return {
     render: `render-v2-${image}-${hash(workspace + render)}`,
     engine: `engine-v2-${image}-${hash(workspace + engine)}`,
-    qemu: `qemu-v2-${image}-${source.id}-${treeDigest(workspace, recipe)}`,
+    qemu: `qemu-v2-${image}-${source.id}-${treeDigest(workspace, [...recipe, 'scripts/lib/download.mjs'])}`,
     // ccache checks compiler content and flags itself. A previous revision can seed a new build.
     ccache: `ccache-v2-${imageOS}-${rid}`,
   };

@@ -36,6 +36,8 @@ test('VS_VERSION_INFO preserves original numeric, locale and UTF-16 fields', () 
   assert.equal(version.readUInt32LE(48), 0x30002);
   assert.equal(version.readUInt32LE(52), 0x10004);
   assert.ok(version.includes(Buffer.from('v3.2.1-rc.4+联调\0', 'utf16le')));
+  assert.throws(() => versionInfo('20270102-0030-abcdef0'), /16-bit PE VERSIONINFO limit/);
+  assert.throws(() => versionInfo('65536.0.0'), /16-bit PE VERSIONINFO limit/);
 });
 
 test('Win32 updates and reads back each resource on an isolated PE copy',

@@ -3,6 +3,7 @@
 仓库级工程编排、声明式资产管线、协议生成、发布打包与自动化验证脚本目录。**严禁打入发布归档或被运行时代码调用。**
 
 ## 关键入口文件
+- `launcher.mjs` 与 `lib/`：薄壳 `SimMaster.ps1`/`SimMaster.sh` 统一入口及共享模块（单源版本、校验下载、FastTcl、CDP、Engine 会话）。
 - `ci-check.mjs`：本地与 GitHub Actions 共用的 CI 门禁编排器，支持 `web`/`engine`/`render`/`all` 档位、`--fast`、`--with-render` 与 `--only`。Web 已通过 tsc 时复用结果直接运行 Vite。
 - `doctor.mjs` 供根启动器 `doctor` 检查 Node/pnpm/C++20/QEMU/MuJoCo/CMake 与可开发范围。外设自检用 `SimMaster.Engine doctor`。
 - `gen-proto.mjs`：由 `proto/*.proto` 生成前端运行时描述符 `web/src/contracts/proto-descriptor.json`（`pnpm run proto:gen`）。
@@ -19,14 +20,13 @@
 - `package-engine.mjs --rid <rid> --version <ver>` 复用完整 Engine、render、QEMU 产物，生成 `SimMaster-Engine-<ver>-<rid>.zip`。`verify-engine-package.mjs` 解压到含中文和空格的临时路径冷启动验收。
 - 桌面包 `SimMaster-Desktop-<ver>-<rid>.zip`、网页包 `SimMaster-Web-<ver>.zip` 和引擎包共用 `release/unpacked/` 与 `release/dist/`，按文件摘要比对同源引擎。ZIP 用 DEFLATE 6，`assets/audio/` 原样存储。
 - `star-e2e/run.mjs` 在回环服驱动独立浏览器，切图与引擎场景显式传参。见[实测矩阵](../docs/specs/E2E-VERIFICATION-MATRIX.md)和[双口径弹道、开火许可及六席同步检查](combat/README.md)。
-- `verify-e2e.mjs` 与 `verify-e2e-engine.mjs` 用本地成品验证主控交接、相机、LAN 隔离和日志，逐张核查 `tmp/verify/run-*`。
 - `visual-parity-audit.mjs --mode full --strict --no-stitch` 用静音无头 Chrome 核验 `build/web`。`parity/` 管理回环站点、MQTT、输入与断言。省略 `--no-stitch` 时，`stitch-parity-sheets.py` 调用 `parity/sheet_*.py` 配对截图、统计亮度并拼图。
 - `__tests__/launcher-naming.test.mjs`、`package-slim.test.mjs` 检查命名和打包。`robot-layers.test.mjs`、`desktop-runtime.test.mjs` 核对独立车体、扩展、固件覆盖与只读镜像。
 
 ## CI 与发布
 - `ci-path-filter.mjs` 用 Git 差异分域，再计算构建依赖。PR 对比合并基点到分支头，master 对比推送前后。文档跳过构建，单改 Web 仅跑 Web 门禁，合入及同仓 PR 复用产物更新 Pages。
 - `ci.yml` 响应面向 master 和 refactor/** 基线的 PR、master 推送及手动验证，汇总门禁为 `CI Gate`。同仓 PR 按路径或本次修订已有的 `package-preview` 标签打包，评论原地更新。master 与成功 PR 已验收的 Git 树相同时跳过重复打包。
-- `_build-web.yml` 共享版本戳与 Web 产物。`_build-native.yml` 每个 RID 在同一 runner 分别校验 render、QEMU 和 Engine 缓存，再组装、复测和打包。用 `node scripts/ci/native-cache.mjs --dry-run --hits render,qemu` 演练增量计划，`--clean` 模拟全量发布。
+- `_build-web.yml` 共享版本戳与 Web 产物（PR 跑 `--core`，`master`/发版跑全量 Vitest）。`_build-native.yml` 与 Web 并行构建/复测 native 缓存，`_package-native.yml` 汇总打包校验。用 `node scripts/ci/native-cache.mjs --dry-run --hits render,qemu` 演练增量计划，`--clean` 模拟全量发布。
 - `ci/linux-render.mjs` 用 readelf、ldd、Mesa 软件 ICD 校验 Linux 产物与 Vulkan 失败提示。`ci/verify-packages.py` 核对 ZIP 结构、权限、版本与已测试文件。
 - `release.yml` 只接收 `v*` 标签，核对 Web、各目标平台桌面和引擎包。跨平台 QEMU 源码按指纹归档到 `qemu-sources`，两处分别生成 `SHA256SUMS.txt`。
 
