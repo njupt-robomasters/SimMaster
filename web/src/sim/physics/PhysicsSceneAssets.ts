@@ -3,22 +3,32 @@ import { isRobotBodyPath } from '@/contracts/RobotAssetPaths';
 import { assetManager } from '@/assets';
 import { bytesToHex, sha256Sync } from '@/identity/cryptoPrimitives';
 import type { RobotManifest } from '../types';
+import { getSharedControllerModules } from './controllerRuntime';
 import type { WorkerLoadSceneRequest } from './mujocoWorkerTypes';
 
 export type PhysicsAssetUrlResolver = (relPath: string) => Promise<string>;
 export interface CustomPhysicsAssets {
   robotXml: string;
   collisionMeshes: Array<{ relativePath: string; bytes: Uint8Array }>;
+  /** Optional custom `local/controller.js` source from an imported robot ZIP. */
+  controllerSource?: string;
 }
 
-// A same-ID import can replace collision geometry or motor bindings without changing MJCF text.
+// A same-ID import can replace collision geometry, controller script, or bindings without changing MJCF text.
 // Keep a content snapshot rather than retaining a second copy of all the collision buffers.
 export function physicsRobotKey(manifest: RobotManifest, custom?: CustomPhysicsAssets): string {
-  const meshes = custom?.collisionMeshes.map(mesh => [mesh.relativePath, bytesToHex(sha256Sync(mesh.bytes))]);
-  return JSON.stringify([manifest, custom?.robotXml, meshes]);
+  const meshes = custom?.collisionMeshes.map((mesh) => [mesh.relativePath, bytesToHex(sha256Sync(mesh.bytes))]);
+  const controllerHash =
+    custom?.controllerSource !== undefined
+      ? bytesToHex(sha256Sync(new TextEncoder().encode(custom.controllerSource)))
+      : undefined;
+  return JSON.stringify([manifest, custom?.robotXml, meshes, controllerHash]);
 }
 
-type SceneFiles = Pick<WorkerLoadSceneRequest, 'arenaXml' | 'propsXml' | 'robotXml' | 'collisionMeshes'>;
+type SceneFiles = Pick<
+  WorkerLoadSceneRequest,
+  'arenaXml' | 'propsXml' | 'robotXml' | 'collisionMeshes' | 'controllerSource' | 'sharedControllers'
+>;
 
 type AssetResult =
   | { ok: true; files: SceneFiles; transferables: Transferable[] }
@@ -99,8 +109,9 @@ export class PhysicsSceneAssets {
       : `robots/${encodeURIComponent(manifest.profileId)}`;
     if (!isRobotBodyPath(manifest.physicsPath)) return { ok: false, reason: '战车物理文件路径无效' };
     const robotRelPath = customPhysicsAssets ? null : `${robotRelBase}/${manifest.physicsPath}`;
+    const controllerRelPath = customPhysicsAssets ? null : `${robotRelBase}/local/controller.js`;
 
-    // Fetch the arena and robot MJCF files alongside the optional props include.
+    // Fetch the arena and robot MJCF files first so invalid body paths reject before touching local/.
     const [arenaXmlResp, propsResp, robotXmlResp] = await Promise.all([
       this.fetchPhysicsAsset(arenaRelPath, fetchImpl),
       propsRelPath ? this.fetchPhysicsAsset(propsRelPath, fetchImpl) : Promise.resolve(null),
@@ -131,6 +142,9 @@ export class PhysicsSceneAssets {
     ]);
     if (isStale()) return;
 
+    let fetchedController: string | undefined = customPhysicsAssets?.controllerSource;
+    const sharedControllers = getSharedControllerModules();
+
     const collisionMeshes: Array<{ relativePath: string; bytes: ArrayBuffer }> = [];
     const transferables: Transferable[] = [];
 
@@ -155,18 +169,23 @@ export class PhysicsSceneAssets {
       if (!meshPaths.every(isRobotBodyPath)) return { ok: false, reason: '战车碰撞网格路径无效' };
       const physicsDir = manifest.physicsPath.slice(0, manifest.physicsPath.lastIndexOf('/') + 1);
 
-      // Fetch and decode all collision .stl meshes concurrently.
-      const meshResults = await Promise.all(
-        meshPaths.map(async (rel) => {
-          const meshRelPath = `${robotRelBase}/${physicsDir}${rel}`;
-          const meshResp = await this.fetchPhysicsAsset(meshRelPath, fetchImpl);
-          if (!meshResp.ok) {
-            return { ok: false as const, rel, status: meshResp.status };
-          }
-          const buf = await meshResp.arrayBuffer();
-          return { ok: true as const, rel, buf };
-        }),
-      );
+      // Fetch collision .stl meshes concurrently alongside the optional direct-control script.
+      const [meshResults, controllerResp] = await Promise.all([
+        Promise.all(
+          meshPaths.map(async (rel) => {
+            const meshRelPath = `${robotRelBase}/${physicsDir}${rel}`;
+            const meshResp = await this.fetchPhysicsAsset(meshRelPath, fetchImpl);
+            if (!meshResp.ok) {
+              return { ok: false as const, rel, status: meshResp.status };
+            }
+            const buf = await meshResp.arrayBuffer();
+            return { ok: true as const, rel, buf };
+          }),
+        ),
+        controllerRelPath
+          ? this.fetchPhysicsAsset(controllerRelPath, fetchImpl).catch(() => null)
+          : Promise.resolve(null),
+      ]);
 
       for (const res of meshResults) {
         if (isStale()) return;
@@ -176,7 +195,26 @@ export class PhysicsSceneAssets {
         collisionMeshes.push({ relativePath: res.rel, bytes: res.buf });
         transferables.push(res.buf);
       }
+
+      if (controllerResp && controllerResp.ok) {
+        fetchedController = await controllerResp.text();
+        if (isStale()) return;
+      }
     }
-    return { ok: true, files: { arenaXml, propsXml, robotXml, collisionMeshes }, transferables };
+
+    const controllerSource =
+      fetchedController && fetchedController.trim().length > 0 ? fetchedController : undefined;
+    return {
+      ok: true,
+      files: {
+        arenaXml,
+        propsXml,
+        robotXml,
+        collisionMeshes,
+        controllerSource,
+        sharedControllers,
+      },
+      transferables,
+    };
   }
 }

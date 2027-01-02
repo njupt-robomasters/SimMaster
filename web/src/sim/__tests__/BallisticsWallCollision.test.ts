@@ -604,7 +604,6 @@ describe('Ballistics Wall Collision — 1:1 Native MuJoCo Parity & Zero Penetrat
         moveForward: 0,
         moveRight: 0,
         spinTop: false,
-        jump: false,
         gimbalWorldYawRad: Math.PI,
         gimbalPitchRad: 0,
         driveCutActive: true,

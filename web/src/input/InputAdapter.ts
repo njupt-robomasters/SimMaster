@@ -40,8 +40,8 @@ const PREVENT_DEFAULT_CODES = new Set<string>([
 ]);
 
 /**
- * Facade orchestrating keyboard bindings, touch injection, pointer capture,
- * gamepad sampling, and latched robot posture state into a unified control frame.
+ * Facade orchestrating universal keyboard bindings, dynamic script-exported robot actions,
+ * touch injection, pointer capture, gamepad sampling, and the 1s Power Rune hold timer.
  */
 export class InputAdapter {
   private callbacks: InputAdapterCallbacks;
@@ -106,8 +106,8 @@ export class InputAdapter {
       invertYaw: options.invertYaw,
       invertPitch: options.invertPitch,
     });
-    this.latch = new RobotActionLatchState(options.robotCapabilities, options.runeHoldDurationMs);
-    this.frames = new ControlFrameSampler(this.keyboard, this.pointer, this.latch, this.robotActions);
+    this.latch = new RobotActionLatchState(options.runeHoldDurationMs);
+    this.frames = new ControlFrameSampler(this.keyboard, this.pointer, this.robotActions);
     this.syncTouchAccess();
   }
 
@@ -171,7 +171,6 @@ export class InputAdapter {
     if (!this.canDriveRobot() || !this.canActivatePowerRune) {
       if (this.runeSource) this.releaseRune(this.runeSource);
     }
-    if (ctx.robotCapabilities !== undefined) this.latch.setRobotCapabilities(ctx.robotCapabilities);
     if (!this.canDriveRobot()) {
       if (wasCanDrive) {
         this.pointer.onDriverRevoked(this.pointerCallbacks());
@@ -189,11 +188,11 @@ export class InputAdapter {
     return this.keyboard.getVt13Mask();
   }
 
-  public setRobotCapabilities(caps: RobotInputCapabilities): void { this.latch.setRobotCapabilities(caps); }
   public resetRobotMotionState(): void {
-    this.latch.resetMotionState();
     this.robotActions.resetMotionState();
   }
+
+  /** Replaces the active robot's dynamic action schema and per-profile key overrides. */
   public setRobotActions(
     profileId: string,
     actions: readonly RobotControllerActionSpec[],
@@ -213,10 +212,18 @@ export class InputAdapter {
       this.setActiveDevice('touch');
     }
   }
-  public getLegStance(): LegStance { return this.latch.getLegStance(); }
-  public setLegStance(stance: LegStance): void { this.latch.setLegStance(stance); }
-  public getWantFold(): boolean { return this.latch.getWantFold(); }
-  public setWantFold(wantFold: boolean): void { this.latch.setWantFold(wantFold); }
+
+  /** @deprecated Vehicle-specific actions are configured via `setRobotActions`. */
+  public setRobotCapabilities(_caps: RobotInputCapabilities): void {}
+  /** @deprecated Vehicle-specific posture state is owned by `local/controller.js`. */
+  public getLegStance(): LegStance { return 'low'; }
+  /** @deprecated Vehicle-specific posture state is owned by `local/controller.js`. */
+  public setLegStance(_stance: LegStance): void {}
+  /** @deprecated Vehicle-specific posture state is owned by `local/controller.js`. */
+  public getWantFold(): boolean { return false; }
+  /** @deprecated Vehicle-specific posture state is owned by `local/controller.js`. */
+  public setWantFold(_wantFold: boolean): void {}
+
   public getPointerButtonState(): ViewportPointerButtonState { return this.pointer.getPointerButtonState(); }
   public getCapturePolicy(): ViewportMouseCapturePolicy { return this.pointer.getCapturePolicy(); }
 
@@ -320,7 +327,6 @@ export class InputAdapter {
   }
   public setTouchState(patch: Partial<TouchControlState>, edge?: 'press' | 'cancel'): void {
     if (this.suspended) return;
-    if (patch.crouchOrFold !== undefined && this.canDriveRobot()) this.latch.setWantFold(patch.crouchOrFold);
     if (this.touch.update(patch, edge)) this.setActiveDevice('touch');
   }
   public getTouchState(): TouchControlState { return this.touch.read(); }
@@ -366,12 +372,11 @@ export class InputAdapter {
 
     if (this.suspended) {
       this.pointer.discardDeltas();
-      this.latch.clearJumpEdge();
       return createIdleDirectControlInput(this.cameraMode);
     }
 
     this.pointer.syncNativePointerLockIfLost(this.pointerCallbacks());
-    const keys = this.keyboard.sample(this.latch.isJumpBlockedByFold());
+    const keys = this.keyboard.sample();
     const gp = this.gamepad.sample(resolvedDt, {
       onRuneButtonChange: (pressed) => {
         if (pressed) this.holdRune('gamepad', nowMs);
@@ -434,8 +439,6 @@ export class InputAdapter {
 
   private latchCallbacks(): RobotActionLatchCallbacks {
     return {
-      onLegStanceChange: (s) => this.callbacks.onLegStanceChange?.(s),
-      onFoldChange: (f) => this.callbacks.onFoldChange?.(f),
       onRuneHoldProgress: (p) => this.callbacks.onRuneHoldProgress?.(p),
       onTriggerPowerRune: () => this.callbacks.onAction?.('trigger-power-rune'),
     };
@@ -508,11 +511,7 @@ export class InputAdapter {
       return;
     }
     if (code === 'Tab') { this.callbacks.onCycleSpectatorTarget?.(); return; }
-    if (this.canDriveRobot()) {
-      const handledDynamic = this.robotActions.handleKeyDown(code);
-      if (this.latch.applyDrivingKeyDown(code, kb, this.latchCallbacks())) return;
-      if (handledDynamic) return;
-    }
+    if (this.canDriveRobot() && this.robotActions.handleKeyDown(code)) return;
 
     if (unmodified && this.isLoggedInPlayer && dispatchPlayerShortcut(code, kb, this.callbacks, this.allowRobotUpright && this.canDriveRobot())) return;
 

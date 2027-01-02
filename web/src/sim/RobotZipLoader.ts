@@ -1,8 +1,9 @@
+import type { RobotControllerActionSpec } from '@/contracts';
 import { bytesToHex, sha256 } from '@/identity/cryptoPrimitives';
 import type { CustomPhysicsAssets } from './physics/PhysicsSceneAssets';
 import type { RobotLocalMetadata, RobotManifest } from './types';
 import { packRobotBody, readRobotArchive } from './robotZip/archive';
-import { readRobotEcu } from './robotZip/local';
+import { readRobotLocalExtension } from './robotZip/local';
 import { readRobotManifest } from './robotZip/manifest';
 import { readRobotPhysics } from './robotZip/physics';
 import type { RobotZipValidationIssue } from './robotZip/validation';
@@ -15,6 +16,7 @@ interface LoadedRobotBody extends CustomPhysicsAssets {
   manifest: RobotManifest;
   materialsJson: Record<string, unknown>;
   visualBytes: Uint8Array;
+  controllerActions?: readonly RobotControllerActionSpec[];
   manifestBlobUrl?: string;
   visualBlobUrl: string;
   materialsBlobUrl: string;
@@ -24,11 +26,11 @@ interface LoadedRobotBody extends CustomPhysicsAssets {
   dispose(): void;
 }
 
-/** A package with controller data always has a separate archive for direct control and rendering. */
-export type LoadedRobotZipPackage = LoadedRobotBody & (
-  | { readonly local: RobotLocalMetadata; readonly bodyZip: Blob }
-  | { readonly local?: never; readonly bodyZip?: never }
-);
+/** Any package with `local/` entries (ECU or `local/controller.js`) always packs a stripped `bodyZip`. */
+export type LoadedRobotZipPackage = LoadedRobotBody & {
+  readonly local?: RobotLocalMetadata;
+  readonly bodyZip?: Blob;
+};
 
 export interface RobotZipValidationResult {
   valid: boolean;
@@ -129,11 +131,17 @@ function inspectPackage(zipBytes: Uint8Array): RobotZipValidationResult & { file
 
   const { robotXml, bodies, collisionMeshes } = readRobotPhysics(physicsBytes, manifest, bodyFiles, errors);
   const materialsJson = readRobotMaterials(visualBytes, materialsBytes, manifest, bodies, errors);
-  const local = readRobotEcu(localFiles, manifest, bodies, errors);
+  const { local, controllerSource, controllerActions } = readRobotLocalExtension(localFiles, manifest, bodies, errors);
   if (errors.length > 0 || !materialsJson) {
     return { valid: false, errors, warnings };
   }
-  const extension = local ? { local, bodyZip: packRobotBody(bodyFiles) } : {};
+  const hasAnyLocal = localFiles.size > 0;
+  const extension = {
+    ...(local ? { local } : {}),
+    ...(hasAnyLocal ? { bodyZip: packRobotBody(bodyFiles) } : {}),
+    ...(controllerSource !== undefined ? { controllerSource } : {}),
+    controllerActions,
+  };
 
   const revokeList: string[] = [];
   const manifestBlobUrl = createSafeBlobUrl(manifestBytes, 'application/json', revokeList);

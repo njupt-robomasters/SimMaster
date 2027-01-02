@@ -1,4 +1,5 @@
 import type { SensorsBridgeStatus } from '@/contracts';
+import { getBuiltinRobotControllerActions } from '@/sim/physics/controllerRuntime';
 import { getRosterForArena } from '@/sim/referee/RuleSet2027';
 import { listBuiltinRobotManifests } from '@/sim/RobotManifestRegistry';
 import type { RobotManifest } from '@/sim/types';
@@ -62,6 +63,7 @@ export function robotCatalogEntry(manifest: RobotManifest): RobotCatalogEntry {
     canJump: manifest.kinematics.canJump,
     hasFold: !!manifest.kinematics.fold,
     hasLegs: Object.keys(manifest.transmissions ?? {}).length > 0,
+    controllerActions: getBuiltinRobotControllerActions(manifest.profileId),
   };
 }
 

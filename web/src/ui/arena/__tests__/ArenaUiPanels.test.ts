@@ -817,42 +817,40 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
     expect(settlementHtml).toContain('data-settlement-overlay');
   });
 
-  it('wires robot capabilities to InputAdapter (no fold leak on wheel_leg, clean fold/unfold on tunnel_sentry) and derives Yellow/Red penalty states', () => {
+  it('wires dynamic script-exported robot actions to InputAdapter (no fold leak on wheel_leg, clean fold/unfold on tunnel_sentry) and derives Yellow/Red penalty states', () => {
     const catalog = useAppStore.getState().robotCatalog;
+    const wheelEntry = catalog.find((r) => r.profileId === 'wheel_leg')!;
+    const tunnelEntry = catalog.find((r) => r.profileId === 'tunnel_sentry')!;
     const wheelCaps = resolveRobotInputCapabilities(catalog, 'wheel_leg');
     const tunnelCaps = resolveRobotInputCapabilities(catalog, 'tunnel_sentry');
     expect(wheelCaps).toEqual({ canJump: true, hasFold: false, hasLegs: true });
     expect(tunnelCaps).toEqual({ canJump: false, hasFold: true, hasLegs: false });
+    expect(wheelEntry.controllerActions?.map((a) => a.id)).toEqual(['jump', 'leg_low', 'leg_mid', 'leg_high']);
+    expect(tunnelEntry.controllerActions?.map((a) => a.id)).toEqual(['fold', 'unfold']);
 
-    const foldEvents: boolean[] = [];
     const adapter = new InputAdapter({
       initialCameraMode: 1,
       isLoggedInPlayer: true,
       robotActiveOnline: true,
       allowDirectDrive: true,
-      robotCapabilities: wheelCaps,
-      callbacks: { onFoldChange: (v) => foldEvents.push(v) },
     });
+    adapter.setRobotActions(wheelEntry.profileId, wheelEntry.controllerActions ?? []);
 
-    // On wheel_leg, KeyE triggers jump and MUST NOT latch wantFold or fire onFoldChange
+    // On wheel_leg, KeyE triggers jump and MUST NOT expose fold
     adapter.injectKeyDown('KeyE');
     const wheelPoll = adapter.poll(1 / 60);
-    expect(wheelPoll.jump).toBe(true);
-    expect(wheelPoll.wantFold).toBe(false);
-    expect(adapter.getWantFold()).toBe(false);
-    expect(foldEvents).toEqual([]);
+    expect(wheelPoll.robotActions?.jump).toBe(true);
+    expect(wheelPoll.robotActions?.fold).toBeUndefined();
     adapter.injectKeyUp('KeyE');
 
-    // Switch to tunnel_sentry + reset latched state -> KeyE folds, KeyQ unfolds cleanly
-    adapter.setRobotCapabilities(tunnelCaps);
-    adapter.setWantFold(false);
+    // Switch to tunnel_sentry -> old wheel_leg actions cleared; KeyE folds, KeyQ unfolds cleanly
+    adapter.setRobotActions(tunnelEntry.profileId, tunnelEntry.controllerActions ?? []);
+    expect(adapter.getRobotActionState()).toEqual({ fold: false, unfold: true });
     adapter.injectKeyDown('KeyE');
-    expect(adapter.getWantFold()).toBe(true);
-    expect(foldEvents).toEqual([true]);
+    expect(adapter.getRobotActionState()).toEqual({ fold: true, unfold: false });
     adapter.injectKeyUp('KeyE');
     adapter.injectKeyDown('KeyQ');
-    expect(adapter.getWantFold()).toBe(false);
-    expect(foldEvents).toEqual([true, false]);
+    expect(adapter.getRobotActionState()).toEqual({ fold: false, unfold: true });
 
     // Yellow Card 5s block and Red Card ejection derivation
     const baseRobot: MatchRobotSnapshot = {
@@ -1006,10 +1004,10 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
     expect(tunnelPopoverHtml).toContain('逆时针小陀螺');
     expect(tunnelPopoverHtml).toContain('顺时针小陀螺');
     expect(tunnelPopoverHtml).toContain('data-keybind-cap="spinTopCw"');
-    expect(tunnelPopoverHtml).toContain('data-keybind-cap="fold"');
-    expect(tunnelPopoverHtml).toContain('data-keybind-cap="unfold"');
+    expect(tunnelPopoverHtml).toContain('data-robot-action-keybind="fold"');
+    expect(tunnelPopoverHtml).toContain('data-robot-action-keybind="unfold"');
     expect(tunnelPopoverHtml).not.toContain('>跳跃<');
-    expect(tunnelPopoverHtml).not.toContain('低腿姿');
+    expect(tunnelPopoverHtml).not.toContain('>低腿<');
 
     const wheelPopoverHtml = renderWithI18n(
       React.createElement(QuickSimPopover, {
@@ -1018,13 +1016,14 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
       }),
     );
     expect(wheelPopoverHtml).toContain('>跳跃<');
-    expect(wheelPopoverHtml).toContain('低腿姿');
-    expect(wheelPopoverHtml).toContain('中腿姿');
-    expect(wheelPopoverHtml).toContain('高腿姿');
-    expect(wheelPopoverHtml).toContain('data-keybind-cap="legLow"');
-    expect(wheelPopoverHtml).toContain('data-keybind-cap="legMiddle"');
-    expect(wheelPopoverHtml).toContain('data-keybind-cap="legHigh"');
-    expect(wheelPopoverHtml).not.toContain('data-keybind-cap="fold"');
+    expect(wheelPopoverHtml).toContain('>低腿<');
+    expect(wheelPopoverHtml).toContain('>中腿<');
+    expect(wheelPopoverHtml).toContain('>高腿<');
+    expect(wheelPopoverHtml).toContain('data-robot-action-keybind="jump"');
+    expect(wheelPopoverHtml).toContain('data-robot-action-keybind="leg_low"');
+    expect(wheelPopoverHtml).toContain('data-robot-action-keybind="leg_mid"');
+    expect(wheelPopoverHtml).toContain('data-robot-action-keybind="leg_high"');
+    expect(wheelPopoverHtml).not.toContain('data-robot-action-keybind="fold"');
 
     // PlayerSettingsPanelView matches native 1:1 (no misplaced vehicle-type cards) and NO fake 24.0 Mbps when idle
     const pPanelIdleHtml = renderWithI18n(
@@ -1115,13 +1114,13 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
         context: 'arena',
         cameraMode: 1,
         isSpectator: false,
-        canJump: true,
-        hasFold: false,
-        hasLegs: true,
+        profileId: 'wheel_leg',
       }),
     );
     expect(wheelStripHtml).toContain('跳跃');
-    expect(wheelStripHtml).toContain('腿高');
+    expect(wheelStripHtml).toContain('低腿');
+    expect(wheelStripHtml).toContain('中腿');
+    expect(wheelStripHtml).toContain('高腿');
     expect(wheelStripHtml).not.toContain('折叠');
     expect(wheelStripHtml).not.toContain('展开');
 
@@ -1130,15 +1129,13 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
         context: 'arena',
         cameraMode: 1,
         isSpectator: false,
-        canJump: false,
-        hasFold: true,
-        hasLegs: false,
+        profileId: 'tunnel_sentry',
       }),
     );
     expect(tunnelStripHtml).toContain('折叠');
     expect(tunnelStripHtml).toContain('展开');
     expect(tunnelStripHtml).not.toContain('跳跃');
-    expect(tunnelStripHtml).not.toContain('腿高');
+    expect(tunnelStripHtml).not.toContain('低腿');
   });
 
   it('renders native 1:1 MCU QuickSimPopover (telemetry pill, McuBoardCard, 3-card AlgorithmPeripheralsSection) and GlobalTopChromeView phases/FPS accurately', () => {

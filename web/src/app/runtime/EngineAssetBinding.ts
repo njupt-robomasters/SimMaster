@@ -135,9 +135,12 @@ export class EngineAssetBinding {
     if ([...known].some(id => id !== profile && id.toLowerCase() === profile.toLowerCase())) {
       throw EngineAssetSyncError.notify('战车 ID 与已有战车仅大小写不同', 'Robot ID differs only in capitalization.');
     }
-    const hasLocal = [...archive.files.keys()].some(isRobotLocalPath);
+    const localEntries = [...archive.files.keys()].filter(isRobotLocalPath);
+    const hasLocal = localEntries.length > 0;
+    const hasEcu = archive.files.has(LOCAL_ECU_PATH);
+    const controllerOnly = hasLocal && !hasEcu && localEntries.every((p) => p === 'local/controller.js');
     if (hasLocal !== !!archive.bodyZip ||
-        (hasLocal && (!archive.files.has(LOCAL_ECU_PATH) || archive.bodyZip === archive.blob))) {
+        (hasLocal && ((!hasEcu && !controllerOnly) || archive.bodyZip === archive.blob))) {
       throw new Error('Missing separate robot body ZIP');
     }
 
@@ -154,7 +157,7 @@ export class EngineAssetBinding {
       const needsMcu = current.currentRoom && !current.lobbyRules.allowDirectControl;
       if (current.screen === 'arena' && current.selectedProfileId === profile &&
           current.selectedRobotId > 0 && current.selectedTeam !== 'spectator' &&
-          ((bodyChanged && current.controlSource === 'direct') || (!hasLocal && needsMcu))) {
+          ((bodyChanged && current.controlSource === 'direct') || (!hasEcu && needsMcu))) {
         throw EngineAssetSyncError.notify(
           '请先退出驾驶，再替换当前战车', 'Leave the driver’s seat before replacing this robot.',
         );
@@ -236,8 +239,8 @@ export class EngineAssetBinding {
     const profiles = preview ? [] : seatedProfiles(state);
     const driver = preview ? undefined : localDriver(state);
     const driverZip = driver ? this.archives.get(driver) : undefined;
-    // A pending import can remove the current ECU before the old catalog entry is replaced.
-    const localProfileId = driverZip && !driverZip.bodyZip ? undefined : driver;
+    // A pending import can remove the current ECU (or be controller-only) before the old catalog entry is replaced.
+    const localProfileId = driverZip && !driverZip.files.has(LOCAL_ECU_PATH) ? undefined : driver;
     const archives = new Map<string, Blob>();
     for (const profile of [...profiles, state.selectedProfileId, this.previewImport?.profile]) {
       if (!profile) continue;

@@ -1,7 +1,7 @@
 import type { MjData } from 'mujoco-js';
 import type { Vec3Tuple } from '@/contracts';
 import { clamp, DEG_TO_RAD, mujocoQuatToTuple, wrapAngleRad } from '../math3d';
-import type { DirectControllerContext } from './mujocoDirectController';
+import { buildControllerResetApi, type DirectControllerContext } from './mujocoDirectController';
 import { MJ_OBJ_JOINT, type WorkerObstaclePush, type WorkerStateResponse } from './mujocoWorkerTypes';
 import { packDynamicPropTransforms } from './mujocoArenaSnapshot';
 
@@ -12,7 +12,7 @@ export function applyPoseAndSeedJoints(
   pitchRad: number,
   gimbalWorldYawRad?: number,
 ): void {
-  const { mj, model, data, manifest, bindings: b, guard, state } = ctx;
+  const { mj, model, data, manifest, bindings: b, guard, state, runtime } = ctx;
   const { qpos, qvel, ctrl, xfrc_applied: xfrc } = data;
 
   for (const idx of b.robotQposIndices) qpos[idx] = 0;
@@ -40,19 +40,11 @@ export function applyPoseAndSeedJoints(
     }
   }
 
-  state.legLength = manifest.kinematics.lowLengthM ?? 0.14;
-  state.legDriveRateMps = 0;
-  state.wantFold = false;
+  state.isFolded = false;
   state.unfoldBlocked = false;
   state.foldActive = false;
-  state.isSpinning = false;
-  state.spinDirection = 0;
-  state.followYawRateRadS = 0;
-  state.airborneSec = 0;
-  state.spinBrakeSec = 0;
-  state.coyoteTimer = 0;
-  state.jumpBufferTimer = 0;
-  state.prevJumpHeld = false;
+  state.legHeightM = manifest.standingPose.baseHeightM;
+  state.jumpBuffered = false;
 
   guard.isGrounded = false;
   guard.supportLoadN = 0;
@@ -60,32 +52,22 @@ export function applyPoseAndSeedJoints(
   guard.traction = 0;
   guard.jumpLockoutTimer = 0;
   guard.wallGraceSeconds = 0;
+  guard.hasValidContacts = false;
 
   const minPitch = (manifest.joints.gimbalPitch.minDeg ?? -30) * DEG_TO_RAD;
   const maxPitch = (manifest.joints.gimbalPitch.maxDeg ?? 30) * DEG_TO_RAD;
   const clampedPitch = clamp(pitchRad, minPitch, maxPitch);
 
-  if (b.foldBinding) {
-    const g = b.foldBinding.geometry;
-    state.foldState = {
-      yawRad: g.yawStandingRad,
-      pitchRad: g.pitchStandingRad,
-      folded: false,
-    };
-    qpos[b.foldBinding.smallYawQpos] = g.yawStandingRad;
-    qpos[b.foldBinding.foldPitchQpos] = g.pitchStandingRad;
-    if (b.foldBinding.followerQpos >= 0) qpos[b.foldBinding.followerQpos] = -g.pitchStandingRad;
-    if (b.gimbalPitchQposAdr >= 0) {
-      qpos[b.gimbalPitchQposAdr] = -clampedPitch - g.pitchStandingRad;
-    }
-  } else {
-    state.foldState = { yawRad: 0, pitchRad: 0, folded: false };
-    if (b.gimbalPitchQposAdr >= 0) qpos[b.gimbalPitchQposAdr] = -clampedPitch;
-  }
-
+  if (b.gimbalPitchQposAdr >= 0) qpos[b.gimbalPitchQposAdr] = -clampedPitch;
   if (b.gimbalYawQposAdr >= 0 && gimbalWorldYawRad !== undefined) {
     qpos[b.gimbalYawQposAdr] = wrapAngleRad(gimbalWorldYawRad - cleanYaw);
   }
+
+  // Let the robot's controller reset internal state and seed any articulated joints.
+  runtime.reset(
+    { yawRad: cleanYaw, pitchRad: clampedPitch, gimbalWorldYawRad },
+    buildControllerResetApi(ctx),
+  );
 
   mj.mj_forward(model, data);
 }
@@ -94,23 +76,33 @@ export function applyPoseAndSeedJoints(
 export class MujocoStatePublisher {
   private dynamicPropGeomIds: readonly number[] = [];
   private lastDynamicPropTransforms: Float32Array | null = null;
+  private propsDirty = false;
 
   initialize(data: MjData, geomIds: readonly number[]): void {
     this.dynamicPropGeomIds = geomIds;
     this.lastDynamicPropTransforms = geomIds.length ? packDynamicPropTransforms(data, geomIds) : null;
+    this.propsDirty = false;
   }
 
   clear(): void {
     this.dynamicPropGeomIds = [];
     this.lastDynamicPropTransforms = null;
+    this.propsDirty = false;
   }
 
   invalidateTransforms(): void {
     this.lastDynamicPropTransforms = null;
+    this.propsDirty = true;
+  }
+
+  markPropsDirty(): void {
+    this.propsDirty = true;
   }
 
   private changedPropTransforms(data: MjData): Float32Array | undefined {
     if (!this.dynamicPropGeomIds.length) return;
+    if (!this.propsDirty && this.lastDynamicPropTransforms !== null) return;
+    this.propsDirty = false;
     const current = packDynamicPropTransforms(data, this.dynamicPropGeomIds);
     const previous = this.lastDynamicPropTransforms;
     if (previous && previous.length === current.length &&
@@ -135,8 +127,8 @@ export class MujocoStatePublisher {
     for (const jm of b.jointMappings) {
       joints[jm.name] = qpos[jm.qposAdr] ?? 0;
     }
-    if (b.foldBinding && b.foldBinding.followerQpos >= 0) {
-      joints[b.foldBinding.geometry.followerJoint] = qpos[b.foldBinding.followerQpos] ?? 0;
+    for (const jm of b.extraPublishedJoints) {
+      joints[jm.name] = qpos[jm.qposAdr] ?? 0;
     }
 
     let pitchPivotWorld: Vec3Tuple | undefined;
@@ -169,9 +161,9 @@ export class MujocoStatePublisher {
       },
       joints,
       isGrounded: guard.isGrounded,
-      isFolded: state.foldState.folded,
+      isFolded: state.isFolded,
       unfoldBlocked: state.unfoldBlocked,
-      legHeightM: state.legLength,
+      legHeightM: state.legHeightM,
       pitchPivotWorld,
       dynamicPropTransforms: this.changedPropTransforms(data),
       ...(pushedObstacles && pushedObstacles.length > 0 ? { pushedObstacles } : {}),

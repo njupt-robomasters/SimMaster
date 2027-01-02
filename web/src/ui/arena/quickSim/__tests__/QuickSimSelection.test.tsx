@@ -3,9 +3,14 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
-import { clearUserPreferences } from '@/app/UserPreferencesStore';
+import {
+  clearUserPreferences,
+  readUserPreferences,
+  resolveHydratedRobotActionKeyBindings,
+} from '@/app/UserPreferencesStore';
 import { I18nProvider } from '@/i18n';
 import { useAppStore } from '@/store';
+import { ControlHintStrip } from '@/ui/common/ControlHintStrip';
 import { QuickSimPopover, type QuickSimPopoverProps } from '../../QuickSimPopover';
 
 const loadDictionary = async () => ({});
@@ -116,5 +121,68 @@ describe('QuickSim selection and capture', () => {
     click('[data-mcu-pick-elf-btn]');
     await finishPick();
     expect(loadFirmware).toHaveBeenCalledExactlyOnceWith(next.profileId, 'controller', path);
+  });
+
+  it('dynamically renders per-robot controllerActions in QuickKeyBindings & ControlHintStrip and persists per-(profileId, actionId) rebinds', async () => {
+    await render({ profileIdOverride: 'wheel_leg' });
+    // wheel_leg renders jump, leg_low, leg_mid, leg_high from local/controller.js
+    expect(host.querySelector('[data-robot-action-keybinds="wheel_leg"]')).not.toBeNull();
+    expect(host.querySelector('[data-robot-action-keybind="jump"]')?.textContent).toBe('E');
+    expect(host.querySelector('[data-robot-action-keybind="leg_low"]')?.textContent).toBe('Z');
+    expect(host.querySelector('[data-robot-action-keybind="leg_mid"]')?.textContent).toBe('X');
+    expect(host.querySelector('[data-robot-action-keybind="leg_high"]')?.textContent).toBe('C');
+    expect(host.querySelector('[data-robot-action-keybind="fold"]')).toBeNull();
+
+    // Click jump action cap and rebind to Space -> persisted in UserPreferencesStore
+    click('[data-robot-action-keybind="jump"]');
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Space', cancelable: true }));
+    });
+    expect(host.querySelector('[data-robot-action-keybind="jump"]')?.textContent).toBe('Space');
+    expect(store().robotActionKeyBindings.wheel_leg?.jump).toBe('Space');
+    expect(resolveHydratedRobotActionKeyBindings(readUserPreferences().robotActionKeyBindings)).toEqual({
+      wheel_leg: { jump: 'Space' },
+    });
+
+    // Swapping two actions within the same robot swaps cleanly without duplicate keys
+    click('[data-robot-action-keybind="leg_low"]');
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyC', cancelable: true }));
+    });
+    expect(store().robotActionKeyBindings.wheel_leg).toMatchObject({
+      jump: 'Space',
+      leg_low: 'KeyC',
+      leg_high: 'KeyZ',
+    });
+
+    // Switching to tunnel_sentry renders fold/unfold dynamically without touching wheel_leg overrides
+    await render({ profileIdOverride: 'tunnel_sentry' });
+    expect(host.querySelector('[data-robot-action-keybinds="tunnel_sentry"]')).not.toBeNull();
+    expect(host.querySelector('[data-robot-action-keybind="fold"]')?.textContent).toBe('E');
+    expect(host.querySelector('[data-robot-action-keybind="unfold"]')?.textContent).toBe('Q');
+    expect(host.querySelector('[data-robot-action-keybind="jump"]')).toBeNull();
+
+    // ControlHintStrip reflects active robot's dynamic actions + custom key override
+    useAppStore.setState({ selectedProfileId: 'wheel_leg' });
+    await act(async () => {
+      root.render(
+        <I18nProvider language="zh-CN" loadDictionary={loadDictionary}>
+          <ControlHintStrip context="arena" cameraMode={1} isSpectator={false} />
+        </I18nProvider>,
+      );
+    });
+    const jumpHint = host.querySelector('[data-hint-chip="action-jump"]');
+    expect(jumpHint?.textContent).toContain('Space');
+    expect(jumpHint?.textContent).toContain('跳跃');
+    expect(host.querySelector('[data-hint-chip="action-fold"]')).toBeNull();
+
+    // Body-only robot with actions = [] hides action keybinds & action hints
+    store().registerCustomRobot({
+      ...store().robotCatalog[0],
+      profileId: 'bare_body',
+      controllerActions: [],
+    });
+    await render({ profileIdOverride: 'bare_body' });
+    expect(host.querySelector('[data-robot-action-keybinds]')).toBeNull();
   });
 });

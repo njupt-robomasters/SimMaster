@@ -2,7 +2,7 @@ import type { MainModule, MjData, MjModel } from 'mujoco-js';
 import { describe, expect, it } from 'vitest';
 import { MujocoDirectEngine } from '../MujocoDirectCore';
 import type { ContactGuardState, RobotModelBindings } from '../mujocoWorkerTypes';
-import { loadRealSceneRequest, makeStep } from './physicsFixture';
+import { loadRealSceneRequest, makeStep, withTestStep } from './physicsFixture';
 
 interface PhysicsProbe {
   mujoco: MainModule;
@@ -38,14 +38,14 @@ describe('wheel-leg ground balance', () => {
         spawnPosOverride: { x: 2, y: 0.9, z: 0.2 }, spawnYawOverride: Math.PI,
       });
       expect((await engine.loadScene(scene)).ok).toBe(true);
-      const base = { ...drive, legStance: stance };
+      const base = withTestStep(drive, { legStance: stance });
       for (let i = 0; i < 30; i++) engine.step(base);
       const { guard } = engine as unknown as PhysicsProbe;
       let peak = 0, jumps = 0, tilt = 0;
       for (const [count, moveForward, jump = false, spinDirection = 0] of [...steps, [120, 0] as const]) {
         for (let i = 0; i < count; i++) {
           const previousLockout = guard.jumpLockoutTimer;
-          const state = engine.step({ ...base, moveForward, spinDirection, jump, jumpJustPressed: jump })!;
+          const state = engine.step(withTestStep(base, { moveForward, spinDirection, jump, jumpJustPressed: jump }))!;
           tilt = tiltDegrees(state.orientation);
           peak = Math.max(tilt, peak);
           if (guard.jumpLockoutTimer > previousLockout) jumps++;
@@ -76,7 +76,7 @@ describe('wheel-leg ground balance', () => {
       try {
         const scene = loadRealSceneRequest(arena, 'wheel_leg', 3, { spawnYawOverride: yaw });
         expect((await engine.loadScene(scene)).ok).toBe(true);
-        const base = { ...drive, legStance, gimbalWorldYawRad: yaw, powerLimitW: arena === 'rmul2027_3v3' ? 75 : 45 };
+        const base = withTestStep(drive, { legStance, gimbalWorldYawRad: yaw, powerLimitW: arena === 'rmul2027_3v3' ? 75 : 45 });
         for (let i = 0; i < 30; i++) engine.step(base);
         const { guard } = engine as unknown as PhysicsProbe;
         let peak = 0, height = 0, tilt = 0, launches = 0;
@@ -85,7 +85,7 @@ describe('wheel-leg ground balance', () => {
           const jump = i >= lead && i < lead + jumpFrames;
           const previousLockout = guard.jumpLockoutTimer;
           const state = engine.step(i < movingFrames
-            ? { ...base, moveForward, moveRight, jump, jumpJustPressed: jump }
+            ? withTestStep(base, { moveForward, moveRight, jump, jumpJustPressed: jump })
             : base)!;
           tilt = tiltDegrees(state.orientation);
           peak = Math.max(peak, tilt);
@@ -118,7 +118,7 @@ describe('wheel-leg ground balance', () => {
       const input = { ...drive, dtSec: 0.0025, moveForward: 1, spinDirection: 1 as const };
       let touches = 0;
       for (let i = 0; i < 150; i++) {
-        const state = engine.step({ ...input, jump: i === 120 })!;
+        const state = engine.step(withTestStep(input, { jump: i === 120, jumpJustPressed: i === 120 }))!;
         if (data.ncon > 0) touches++;
         expect(state.position.z).toBeGreaterThan(0.55);
         if (i >= 120) expect(state.linearVelocity.z).toBeLessThan(1);

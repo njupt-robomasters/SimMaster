@@ -30,6 +30,7 @@ export function buildRobotCommands(
           ...robotCatalogEntry(pkg.manifest),
           isCustomImported: true,
           local: pkg.local,
+          controllerActions: pkg.controllerActions ?? [],
         };
         try {
           await deps.registerCustomPackage(pkg, file, result.fileHashes, entry);

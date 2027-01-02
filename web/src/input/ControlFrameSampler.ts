@@ -2,7 +2,6 @@ import type { CameraMode, ExtendedDirectControlInput, SpinDirection } from '@/co
 import type { GamepadSampleFrame } from './GamepadSampler';
 import type { KeyboardSampleFrame, KeyboardSampler } from './KeyboardSampler';
 import type { PointerCaptureController } from './PointerCaptureController';
-import type { RobotActionLatchState } from './RobotActionLatchState';
 import type { RobotActionState } from './RobotActionState';
 import type { TouchControlState } from './InputTypes';
 
@@ -15,7 +14,6 @@ export class ControlFrameSampler {
   constructor(
     private readonly keyboard: KeyboardSampler,
     private readonly pointer: PointerCaptureController,
-    private readonly latch: RobotActionLatchState,
     private readonly dynamicActions: RobotActionState,
   ) {}
 
@@ -27,7 +25,6 @@ export class ControlFrameSampler {
     touch: TouchControlState,
   ): ExtendedDirectControlInput {
     const deltas = this.pointer.consumeDeltas();
-    const jumpJustPressed = this.latch.consumeJumpEdge();
     const actionFrame = this.dynamicActions.consumeFrame();
 
     const moveForward = clampAxis(kb.moveForward + gp.moveForward + touch.moveForward);
@@ -46,11 +43,11 @@ export class ControlFrameSampler {
         moveForward, moveRight, gimbalYawDeltaRad, gimbalPitchDeltaRad,
         firePrimary: false, fireSecondary: false, spinTop: false, spinDirection: 0,
         jump: false, jumpJustPressed: false, crouchOrFold: false,
-        wantFold: this.latch.getWantFold(), legStance: this.latch.getLegStance(),
+        wantFold: false,
         boostCap: false, cameraMode, freeFlyUp, freeFlyFast,
         wheelDelta: deltas.wheelDelta, mouseDxPx: deltas.mouseDxPx, mouseDyPx: deltas.mouseDyPx,
         topDownPanDeltaPx: deltas.topDownPanDeltaPx, isDragLook: deltas.isDragLook,
-        robotActions: actionFrame.active,
+        robotActions: {},
         robotActionTriggers: [],
       };
     }
@@ -60,16 +57,16 @@ export class ControlFrameSampler {
     else if (gp.spinTop || touch.spinTop) spinDirection = 1;
 
     const btnState = this.pointer.getPointerButtonState();
-    const jump = kb.jump || gp.jump || touch.jump;
-    const crouchOrFold = this.latch.getWantFold() || gp.crouchOrFold || touch.crouchOrFold;
+    const jump = gp.jump || touch.jump;
+    const crouchOrFold = gp.crouchOrFold || touch.crouchOrFold;
 
     return {
       moveForward, moveRight, gimbalYawDeltaRad, gimbalPitchDeltaRad,
       firePrimary: btnState.consumeLeftFireInput() || gp.firePrimary || touch.firePrimary,
       fireSecondary: btnState.isRightPressed || gp.fireSecondary || touch.fireSecondary,
       spinTop: spinDirection !== 0, spinDirection, jump,
-      jumpJustPressed: jumpJustPressed || (jump && this.latch.allowsJumpFallbackEdge()),
-      crouchOrFold, wantFold: crouchOrFold, legStance: this.latch.getLegStance(),
+      jumpJustPressed: jump,
+      crouchOrFold, wantFold: crouchOrFold,
       boostCap: this.keyboard.isCodePressed(kb.superCapCode) || gp.boostCap || touch.boostCap, cameraMode,
       freeFlyUp: 0, freeFlyFast: false,
       wheelDelta: deltas.wheelDelta, mouseDxPx: deltas.mouseDxPx, mouseDyPx: deltas.mouseDyPx,

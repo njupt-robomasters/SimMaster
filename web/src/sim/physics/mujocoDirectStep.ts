@@ -1,8 +1,16 @@
 import { clamp } from '../math3d';
-import { MUJOCO_SUBSTEP_SEC, type WorkerObstaclePush, type WorkerStepRequest } from './mujocoWorkerTypes';
-import { analyzeContactsAndClampDepenetration } from './mujocoContactGuard';
+import {
+  MUJOCO_MAX_NORMAL_SUBSTEPS,
+  MUJOCO_SUBSTEP_SEC,
+  type WorkerObstaclePush,
+  type WorkerStepRequest,
+} from './mujocoWorkerTypes';
+import {
+  advanceContactGuardTimers,
+  analyzeContactsAndClampDepenetration,
+} from './mujocoContactGuard';
 import { captureSafeSnapshot, enforceCircuitBreaker } from './mujocoCircuitBreaker';
-import { foldSubsteps } from './mujocoFoldGuard';
+import { guardedSubsteps } from './mujocoFoldGuard';
 import { projectObstacleContacts } from './mujocoContactProjection';
 import { applyDirectController, type DirectControllerContext } from './mujocoDirectController';
 import { restorePropJoints } from './mujocoPropJoints';
@@ -13,18 +21,21 @@ export function stepDirectFrame(
   req: WorkerStepRequest,
   clampedDt: number,
 ): { trippedInStep: boolean; pushedObstacles?: WorkerObstaclePush[] } {
-  const { arenaId, bindings, data, energy, guard, manifest, model, state } = ctx;
-  const normalSteps = Math.max(1, Math.min(40, Math.round(clampedDt / MUJOCO_SUBSTEP_SEC)));
-  const substeps = foldSubsteps(arenaId, bindings, data, clampedDt, normalSteps);
+  const { arenaId, bindings, data, energy, guard, manifest, model } = ctx;
+  const normalSteps = Math.max(
+    1,
+    Math.min(MUJOCO_MAX_NORMAL_SUBSTEPS, Math.round(clampedDt / MUJOCO_SUBSTEP_SEC)),
+  );
+  const substeps = guardedSubsteps(arenaId, bindings, data, clampedDt, normalSteps);
   const stepDt = clampedDt / substeps;
-  const opt = model.opt;
-  if (opt) {
-    opt.timestep = stepDt;
-    opt.delete?.();
+  if (Math.abs(stepDt - guard.lastTimestep) > 1e-12) {
+    const opt = model.opt;
+    if (opt) {
+      opt.timestep = stepDt;
+      opt.delete?.();
+    }
+    guard.lastTimestep = stepDt;
   }
-
-  const jumpEdge = Boolean(req.jumpJustPressed) || (req.jump && !state.prevJumpHeld);
-  state.prevJumpHeld = req.jump;
 
   // Precompute local desired horizontal velocity for smooth pushing of standing unpiloted robots
   const moveFwd = req.driveCutActive ? 0 : clamp(Number.isFinite(req.moveForward) ? req.moveForward : 0, -1, 1);
@@ -52,7 +63,7 @@ export function stepDirectFrame(
     const preQvel = data.qvel;
     const preVx = preQvel[bindings.rootDofAdr + 0] ?? 0;
     const preVy = preQvel[bindings.rootDofAdr + 1] ?? 0;
-    stepSingleSubstep(ctx, stepDt, req, s === 0 && jumpEdge, s === substeps - 1);
+    stepSingleSubstep(ctx, stepDt, req, s === 0, s === substeps - 1);
     if (energy.snapshot.trippedNow) trippedInStep = true;
 
     if (guard.remoteObstacleContacts.size > 0) {
@@ -80,30 +91,54 @@ export function stepDirectFrame(
   return { trippedInStep, pushedObstacles };
 }
 
+function rootPoseChanged(qpos: Float64Array, root: number, cached: Float64Array): boolean {
+  for (let i = 0; i < 7; i++) {
+    if (qpos[root + i] !== cached[i]) return true;
+  }
+  return false;
+}
+
+function recordRootPose(qpos: Float64Array, root: number, cached: Float64Array): void {
+  for (let i = 0; i < 7; i++) {
+    cached[i] = qpos[root + i];
+  }
+}
+
 function stepSingleSubstep(
   ctx: DirectControllerContext,
   dt: number,
   req: WorkerStepRequest,
-  jumpJustPressed: boolean,
+  isFirstSubstep: boolean,
   lastSubstep: boolean,
 ): void {
   const { mj, model, data, manifest, playableBounds, bindings, guard, state, energy } = ctx;
   const prevSimTimeSec = Number.isFinite(data.time) ? data.time : 0;
+  const root = bindings.rootQposAdr;
 
   captureSafeSnapshot(data.qpos, bindings, guard);
-  // mj_step leaves contacts at its *pre*-integration pose. Re-evaluate all supports
-  // at the new pose so the first step over a ledge cannot borrow the previous load.
-  // A buffered jump must use the first actual touchdown, before landing impulse.
-  if (guard.supportLoadN > 0 || jumpJustPressed || state.jumpBufferTimer > 0) {
+
+  // Run pre-step `mj_forward` when contacts are uninitialized, `data.qpos` was externally altered,
+  // a jump action/buffer needs immediate touchdown detection, OR for non-roller robots (such as
+  // dynamically balanced 2-wheel leg robots) whose balance PD loop relies on post-integration
+  // support loads and CoM. High-contact roller robots (`hasRollerContacts`, e.g. 64-roller omni
+  // wheels) reuse the post-step contact analysis to avoid doubling the constraint solve cost.
+  const hasActionTriggers = isFirstSubstep && Boolean(req.robotActionTriggers?.length);
+  const externallyMutated =
+    !guard.hasValidContacts || rootPoseChanged(data.qpos, root, guard.lastRootQpos);
+  const needsFreshSupport = !bindings.hasRollerContacts && guard.supportLoadN > 0;
+  if (externallyMutated || needsFreshSupport || state.jumpBuffered || hasActionTriggers) {
     mj.mj_forward(model, data);
+    analyzeContactsAndClampDepenetration(model, data, bindings, guard, dt, true);
+  } else {
+    advanceContactGuardTimers(bindings, guard, dt);
   }
-  analyzeContactsAndClampDepenetration(model, data, bindings, guard, dt);
-  applyDirectController(ctx, dt, req, jumpJustPressed);
+
+  applyDirectController(ctx, dt, req, isFirstSubstep);
   mj.mj_step(model, data);
   restorePropJoints(bindings.propJoints, data.qpos, data.qvel);
-  analyzeContactsAndClampDepenetration(model, data, bindings, guard, 0);
-  projectObstacleContacts(ctx, lastSubstep);
-  enforceCircuitBreaker(
+  analyzeContactsAndClampDepenetration(model, data, bindings, guard, 0, true);
+  const projected = projectObstacleContacts(ctx, lastSubstep);
+  const tripped = enforceCircuitBreaker(
     mj,
     model,
     data,
@@ -115,6 +150,9 @@ function stepSingleSubstep(
       prevSimTimeSec,
       controller: state,
       energy,
+      refreshKinematics: lastSubstep,
     },
   );
+  recordRootPose(data.qpos, root, guard.lastRootQpos);
+  guard.hasValidContacts = !tripped && !projected;
 }

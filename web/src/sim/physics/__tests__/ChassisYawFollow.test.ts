@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DEG_TO_RAD, wrapAngleRad, yawFromQuat } from '../../math3d';
 import { MujocoDirectEngine } from '../MujocoDirectCore';
-import { loadRealSceneRequest, makeStep } from './physicsFixture';
+import { loadRealSceneRequest, makeStep, withTestStep } from './physicsFixture';
 
 describe('direct chassis follow with loaded tires', () => {
   // A steady gimbal and a keyboard strafe on an ideal plane miss the varying
@@ -93,7 +93,7 @@ describe('direct chassis follow with loaded tires', () => {
       // No spin command survives the two-second power cut. Inertia can.
       for (let i = 0; i < 120; i++) engine.step({ ...drive, driveCutActive: true, drivePowered: false });
       const follow = { ...drive, dtSec: 1 / 420 };
-      let state = engine.step({ ...follow, jump: true })!;
+      let state = engine.step(withTestStep(follow, { jump: true, jumpJustPressed: true }))!;
       expect(state.isGrounded).toBe(false);
       expect(Math.abs(state.angularVelocity.z)).toBeGreaterThan(1);
       for (let i = 0; !state.isGrounded && i < 400; i++) state = engine.step(follow)!;
@@ -125,7 +125,7 @@ describe('direct chassis follow with loaded tires', () => {
         // Release on takeoff or hold spin through the first contacts.
         const follow = { ...spin, spinDirection: 0 as const, dtSec: 1 / 420, gimbalWorldYawRad: target };
         const coast = releaseAfter ? { ...follow, spinDirection: initialSpin } : follow;
-        let state = engine.step({ ...coast, jump: true })!;
+        let state = engine.step(withTestStep(coast, { jump: true, jumpJustPressed: true }))!;
         expect(state.isGrounded).toBe(false);
         for (let i = 0; !state.isGrounded && i < 400; i++) state = engine.step(coast)!;
         expect(state.isGrounded).toBe(true);
