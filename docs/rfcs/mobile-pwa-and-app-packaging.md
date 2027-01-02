@@ -1,7 +1,10 @@
 # 未来蓝图：移动端 PWA、Capacitor APP 打包与低内存画质档
 
-> **定位**：远期移动端产品化演进方案（待桌面/Web 1:1 对齐稳定后按需立项）。  
-> **定位边界**：手机端不搭载QEMU / OpenOCD / WSL 外设桥，专注**随时随地直控对战、观战与跨端 WebRTC 联机**，直接复用统一 `web/` 前端代码（100% 零重写）。
+> **状态**：活跃未进提案（Active / Unshipped；注：移动端触控交互、手势布局与独立低画质配置已合入主线，阶段 A `/manifest.webmanifest` PWA 与阶段 B `mobile/` Capacitor 打包尚未实施）  
+> **原型目录**：无  
+> **关联 Issue**：待立项  
+> **前置依赖**：iOS Safari / Android Chrome 真机实测全屏与内存上限后推进阶段 A/B。  
+> **定位边界**：手机端不搭载 QEMU / OpenOCD / WSL 外设桥，专注**随时随地直控对战、观战与跨端 WebRTC 联机**，直接复用统一 `web/` 前端代码（100% 零重写）。
 
 ---
 

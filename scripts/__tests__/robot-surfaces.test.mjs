@@ -4,7 +4,11 @@ import { test } from 'node:test';
 import { NodeIO } from '@gltf-transform/core';
 import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
 import { MeshoptDecoder } from 'meshoptimizer';
-import { loadNir905Calibration } from '../assets/build-assets.mjs';
+
+const PRODUCTION_MATERIAL_GROUPS = new Set([
+  'plate', 'cnc', 'armor_body', 'led_housing', 'sensor_body',
+  'rubber', 'friction_rubber', 'motor', 'armor_screen', 'health_bar', 'aux_led',
+]);
 
 // Measure indexed geometry: several finishes can share the same POSITION buffer.
 // Meshopt stores dimensions as normalized coordinates with a per-node scale.
@@ -47,9 +51,11 @@ for (const { id, wheels, diameter, thickness, gap } of samples) {
     const io = new NodeIO().registerExtensions(ALL_EXTENSIONS)
       .registerDependencies({ 'meshopt.decoder': MeshoptDecoder });
     const model = new URL(`../../assets/robots/${id}/model/`, import.meta.url);
-    const { materials } = JSON.parse(await readFile(new URL('materials.json', model), 'utf8'));
+    const materialsDoc = JSON.parse(await readFile(new URL('materials.json', model), 'utf8'));
+    const { materials } = materialsDoc;
+    assert.equal(materialsDoc.nir905CalibrationApplied, undefined, `${id} production materials.json must not inject nir905 metadata`);
+    assert.equal(materialsDoc.nir905Calibration, undefined, `${id} production materials.json must not inject nir905 metadata`);
     const root = (await io.readBinary(await readFile(new URL('robot.glb', model)))).getRoot();
-    const { materialGroupDefaults, presets } = await loadNir905Calibration();
     const tires = new Map();
     const rollers = [];
     const seen = new Set();
@@ -60,9 +66,10 @@ for (const { id, wheels, diameter, thickness, gap } of samples) {
         const surface = primitive.getMaterial();
         const name = surface.getName();
         seen.add(name);
-        const { partId, materialGroup: group } = materials[name];
+        const { partId, materialGroup: group, nir905 } = materials[name];
         assert.equal(partId, mesh.getName(), name);
-        assert.ok(presets[materialGroupDefaults[group]], `Missing 905 nm preset for ${name}`);
+        assert.ok(PRODUCTION_MATERIAL_GROUPS.has(group), `Unknown production materialGroup "${group}" for ${name}`);
+        assert.equal(nir905, undefined, `Production materials.json entry "${name}" must not carry unshipped nir905 block`);
         if (group !== 'rubber' && group !== 'friction_rubber') continue;
         const rgb = surface.getBaseColorFactor().slice(0, 3);
         assert.equal(surface.getMetallicFactor(), 0, name);

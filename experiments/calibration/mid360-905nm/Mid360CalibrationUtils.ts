@@ -14,7 +14,7 @@ import {
   type Nir905MaterialParams,
 } from './mid360/optics';
 
-/** Calibration JSON override document format (compatible with `scripts/assets/nir905-materials.json`). */
+/** Calibration JSON override document format (compatible with `experiments/calibration/mid360-905nm/nir905-materials.json`). */
 export interface Nir905CalibrationOverrideDoc {
   schemaVersion?: number;
   venueProfile?: string;

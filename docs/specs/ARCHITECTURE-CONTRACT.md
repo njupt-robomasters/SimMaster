@@ -1,8 +1,9 @@
 # SimMaster 跨模块硬契约 · v1.1
 
 ## 1. 坐标系、单位与 2027 官方 ID
-- **世界坐标系（唯一逻辑真源）**：右手坐标系 **Z-up**，SI 国际单位（`m / rad / s / N·m`）。
-  - 原点 `(0, 0, 0)`：小地图左下角（红方左下角）地面；`+X` 红→蓝（RMUC 7V7 为 `0~28 m`），`+Y` 正北（`0~15 m`），`+Z` 向上。
+- **目标唯一世界坐标系**：右手坐标系 **Z-up**，SI 国际单位（`m / rad / s / N·m`）。
+  - 有限赛场（`7V7` / `3V3` / `1V1`）：原点 `(0, 0, 0)` 位于红方左下角地面；`+X` 红→蓝（RMUC 7V7 为 `0~28 m`），`+Y` 正北（`0~15 m`），`+Z` 向上（与 2027 官方裁判协议 100% 同系）。无限平地 `lab_flat` 原点位于出生区中心 `(0, 0, 0)`。
+  - > [!WARNING] **迁移前现状提示（`#112` 全栈坐标迁移落地前）**：当前仓内未迁移的场地资产（`field.glb` / `mujoco.xml`）与 Web/C++ 物理/裁判逻辑仍采用**场心原点且红方在 `+X`**（7V7 为 `X ∈ [-13.94, +13.94] m`、`Y ∈ [-7.44, +7.44] m`）。在 `#112` 专项跨 CAD + 资产重导出 + Web + C++ 一次性迁移完成前，切勿在局部模块擅自翻转符号或假设坐标已为 `0..28 m`。
   - 协议与逻辑层四元数一律 **`(x, y, z, w)`**。
   - **渲染边界唯一变换**：Three.js 内部使用右手 Y-up，仅在 `ThreeJsRenderBackend` 入口边界做 Z-up → Y-up 变换 `(x, y, z)_mj -> (x, z, -y)_three` 及对应四元数/旋转矩阵映射，严禁将 Y-up 坐标泄漏回物理、裁判或网络层。
 - **2027 官方实体 ID**：
@@ -33,7 +34,7 @@
 
 所有已订阅的 MQTT 节点并行发布。仅收到与本次订阅匹配的真实 SUBACK（`0x90` 且无 `0x80`）才就绪。按信令 `id` 去重。房号为六位数字，版本取构建的 `v*` 标签或短提交哈希，可带 `-dirty`，话题中的 `+` 编码为 `%2B`。先验路径再读负载，异版负载解密、解析均为零字节。
 
-MQTT Keep Alive 为 12 秒。就绪后静默 1.5 秒发一次 `PINGREQ`，满 3 秒按半开连接处理，计入已过静默。若本机轮询长停，恢复时先探活并留出回包时间。节点各自按 0.5、1、2、4 秒退避，封顶 4 秒，就绪、网络恢复或手动重试时清零。
+MQTT Keep Alive 为 12 秒。就绪后静默 1.5 秒发一次 `PINGREQ`，满 4.5 秒（4500 ms）按半开连接处理，计入已过静默。若本机轮询长停，恢复时先探活并留出回包时间。节点各自按 0.5、1、2、4 秒退避，封顶 4 秒，就绪、网络恢复或手动重试时清零。
 
 公开房间在收到查询、目录变化时立即发布，并每 3 秒重发。目录按路径合并，收到同版空负载立即撤下对应房间，定期清理超过 `CONNECT_TIMEOUT_MS` 未更新的条目。
 
@@ -135,9 +136,9 @@ MQTT Keep Alive 为 12 秒。就绪后静默 1.5 秒发一次 `PINGREQ`，满 3 
 - `localRobotIds` 缺省或为空时，传入文件与 ZIP 只含车体。只有本机驾驶且启用单片机仿真的车型可加入此列表（始终排除 `local/controller.js`）。直控、观战、预览和其他玩家的车辆无需向 C++ Engine 传扩展。房间仅同步车型与运动状态，各端自行安装车体，不经联机协议交换 ZIP、直控脚本、板卡配置或固件。
 - 自定义包按 `imports/<profileId>.zip` 投递。同名覆盖不改原文件，仅大小写不同的 ID 不可并存。本地树提交空计划会撤销覆盖。量化 GLB 中挂在父节点下的无名网格叶子共用父变换。Meshopt 的虚拟缓冲区必须由内嵌数据供给。
 - 所有运行资产由 `scripts/assets/build-assets.mjs` 声明式生成，单文件严格 `≤ 25 MiB`（`26214400` 字节）；`floor-print.png` 永久无损 PNG，`assets/audio/` 原样无损严禁压缩，新增 3D 文件使用 `<= 64` 字符纯 ASCII 短名，严禁打包官方闭源原图；C++ `render` 与 Web 共用同一套压缩 `assets/`。
-- 根 `assets/manifest.json` 同时提供 `arenas`、`venues`、`bundles` 和 `files`。`web/_headers` 与本地预览对该清单使用 `Cache-Control: no-cache`。资源记录包含相对路径、字节数、SHA-256、分包与加载阶段（`0..3`），拉取时附加 `?v=<sha8>`。材质清单 `materials.json` 保留可选 `nir905` 与 `floor-nir905.png` 槽位。
+- 根 `assets/manifest.json` 同时提供 `arenas`、`venues`、`bundles` 和 `files`。`web/_headers` 与本地预览对该清单使用 `Cache-Control: no-cache`。资源记录包含相对路径、字节数、SHA-256、分包与加载阶段（`0..3`），拉取时附加 `?v=<sha8>`。默认生产构建不向 `manifest.json` 与 `materials.json` 注入未并入主链的 905 nm 标定字段（显式 `--nir-calibration` 才启用，见 [mid360-905nm-calibration.md](../rfcs/mid360-905nm-calibration.md)）。
 - 资源目录为 `arenas/`、`robots/`、`environments/`、`audio/`、`i18n/`，界面图片由 Vite 打包。场地与机器人主模型为 `physics/mujoco.xml`，7V7 引入 `props.xml`。赛场公共贴图在 `arenas/shared/`，场馆包独立包含其贴图。飞镖检测贴纸随场地分包。`robots/shared/` 中的 `armor-module.glb`、`armor-matrix.png` 和 `rear-led.glb` 由 Web、D3D12/Vulkan、Metal 共享。挂点 `mounts.armor` 声明光窗中心和外法向。点阵图集左上原点，按行排列 1、3、4、7、基地、前哨站，光窗角色依次为机器人 21、基地 22、前哨站 23。
 - **三层浏览器持久化架构**（全端统一单路径 `IndexedDB` + 轻量 `localStorage`，无 `CacheStorage` 双轨）：
   1. **永久身份层**（`simmaster-identity`：Ed25519 私钥 + 12 位 UID）：一键清缓存与版本升级硬豁免；
   2. **同步用户偏好层**（`simmaster.prefs.v1`：静音/音量、画质、语言、键位/灵敏度、3D 指示记忆）：同版 F5 须在音频与渲染初始化前 `t=0ms` 同步生效；
-  3. **会话与重连恢复层**使用本页 `sessionStorage`。同页刷新时仅凭 `roomCode` 和 `pwdHash` 重新入房，由房主按 UID 恢复席位。关闭重开、复制标签、未知导航和历史返回均回首页。更新后清理不兼容旧态，保留身份、偏好和版本戳。密钥与房间口令不写入快照。
+  3. **会话与重连恢复层**使用本页 `sessionStorage`。同页刷新时仅凭 `roomCode` 和 `pwdHash` 重新入房，由房主按 UID 恢复席位。关闭重开、复制标签、未知导航和历史返回均回首页。全线零向后兼容：版本更新时清空除当前版本唯一认识的 Ed25519 身份库（`simmaster-identity`）外的一切本地数据（含偏好、会话、资产缓存、崩溃日志及历史旧身份库名），仅保护同版本多标签页并发（`onblocked`）不误删活跃共享库。密钥与房间口令不写入快照。

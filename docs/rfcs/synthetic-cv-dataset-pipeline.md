@@ -1,6 +1,10 @@
 # 合成视觉数据集自动采集管线 (`synthetic-cv-dataset-pipeline.md`)
 
-> **定位**：外部独立数据集工作区的协作接口规划（面向 RoboMaster 自瞄/能量机关/视觉检测神经网络训练）。**摆车策略、域随机化、数据增强与标注格式转换均由外部独立项目负责**；SimMaster 仅在 `render` 本地 RPC（`protocolVersion = 1`）中保留干净、稳定的场景驱动与按需只读真值原语，严禁在 SimMaster 主仓耦合数据集生成逻辑或污染实时对战热路径。
+> **状态**：活跃未进提案（Active / Unshipped；`scripts/engine-examples/render.mjs` 已具备单帧无头取图原语，标注导出与域随机化归外部独立项目）  
+> **原型目录**：无  
+> **关联 Issue**：待立项  
+> **前置依赖**：[Render Protocol v2](../../proto/render-v2.md) 与 [photoreal-ruler-and-isp-pipeline.md](photoreal-ruler-and-isp-pipeline.md) 标定闭环。  
+> **定位**：外部独立数据集工作区的协作接口规划（面向 RoboMaster 自瞄/能量机关/视觉检测神经网络训练）。**摆车策略、域随机化、数据增强与标注格式转换均由外部独立项目负责**；SimMaster 仅在 `render` 本地 RPC（[Render Protocol v2](../../proto/render-v2.md)）中保留干净、稳定的场景驱动与按需只读真值原语，严禁在 SimMaster 主仓耦合数据集生成逻辑或污染实时对战热路径。
 
 ---
 
