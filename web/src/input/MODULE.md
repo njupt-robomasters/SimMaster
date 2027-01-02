@@ -6,7 +6,7 @@
 - `index.ts` 导出 `InputAdapter` 和原生输入模型。`InputTypes.ts` 声明设备事件、驾驶上下文与配置。
 - `InputAdapter.ts` 管理视口连接、挂起、玩家权限、视角、热键分发、触控注入和 `poll()` 顺序。
 - `KeyboardBindings.ts` 统一键位归一化、左右修饰键与玩家快捷键。`KeyboardSampler.ts` 跟踪按键顺序和 VT13 位图。
-- `GamepadSampler.ts` 采样双摇杆和按键边沿。`RobotActionLatchState.ts` 管理腿高、折叠、跳跃和能量机关长按。
+- `GamepadSampler.ts` 采样双摇杆和按键边沿。`RobotActionState.ts` 维护脚本导出的动态按键与触控动作，`RobotActionLatchState.ts` 管理能量机关长按。
 - `TouchSampler.ts` 分离触控按住态与帧间短按，发布驾驶、视角及挂起权限。撤销时同时清触控位移，保留鼠标增量。
 - `ControlFrameSampler.ts` 合并多设备采样，区分驾驶与相机控制，消费当帧位移和按键边沿。
 - `PointerCaptureController.ts` 管理原生锁定、逻辑捕获、拖拽归属与两段式 Esc。`PointerDomEvents.ts` 负责浏览器订阅和原始鼠标请求回退。

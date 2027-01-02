@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "appVersion": "0.1.0",
-  "generatedAtIso": "2027-01-02T05:09:36.392Z",
+  "generatedAtIso": "2027-01-02T05:22:59.974Z",
   "maxSingleFileBytes": 20992740,
-  "totalBytes": 95821442,
+  "totalBytes": 95821329,
   "arenas": [
     {
       "id": "rmuc2027_7v7",
@@ -194,7 +194,7 @@
       "labelKey": "robotPackage.WheelLeggedInfantry",
       "stage": 2,
       "kind": "robot-local",
-      "totalBytes": 229045,
+      "totalBytes": 228932,
       "fileCount": 4,
       "dependencies": [
         "robot_wheel_leg"
@@ -1266,8 +1266,8 @@
     },
     {
       "path": "robots/wheel_leg/local/controller.js",
-      "sizeBytes": 5127,
-      "sha256": "33cdecc3712f885c72d68605cb6a71b4a629c9e13ff848e7969deefb6795aab3",
+      "sizeBytes": 5014,
+      "sha256": "bad3f503937fc46350949a42c3cf03280cdcd04a899947ab7cabac6b579ae8c9",
       "contentType": "text/javascript",
       "bundleId": "robot-local:wheel_leg",
       "stage": 2,

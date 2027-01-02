@@ -68,13 +68,11 @@ export function create(ctx) {
 
   const chassis = createChassisState();
   const wl = createWheelLegState(lowLengthM);
-  let prevJumpHeld = false;
 
   return {
     reset(_init, api) {
       resetChassisState(chassis);
       resetWheelLegState(wl, lowLengthM);
-      prevJumpHeld = false;
       api.setMeta({
         isFolded: false,
         unfoldBlocked: false,
@@ -96,7 +94,6 @@ export function create(ctx) {
       const jumpHeld = Boolean(acts.jump);
       const jumpTriggered = triggers.includes('jump');
       const jumpEdge = state.isFirstSubstep && (jumpTriggered || jumpHeld);
-      if (state.isFirstSubstep) prevJumpHeld = jumpHeld;
 
       const jumpRes = stepBufferedJump(wl, state, input, api, {
         canJump: Boolean(kin.canJump),

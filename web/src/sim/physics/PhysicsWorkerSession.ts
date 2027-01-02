@@ -70,6 +70,8 @@ export interface PhysicsBridgeOptions {
   fetchImpl?: typeof fetch;
   /** Maximum milliseconds a single Worker `step` may stay in-flight before watchdog termination (default 1500 ms). */
   stepWatchdogMs?: number;
+  /** Maximum milliseconds a Worker `load-scene` (WASM compile + controller init) may run before watchdog termination (default max(stepWatchdogMs, 15000) ms). */
+  loadWatchdogMs?: number;
   /** Invoked whenever MuJoCo WASM initialization, asset fetch, scene compilation, or execution fails. */
   onPhysicsError?: (error: PhysicsErrorInfo) => void;
   onUnfoldBlocked?: () => void;
@@ -86,6 +88,7 @@ export class PhysicsWorkerSession {
   private readonly frames: PhysicsWorkerFrames;
   private readonly workerFactory?: () => Worker;
   private readonly stepWatchdogMs: number;
+  private readonly loadWatchdogMs: number;
   private readonly onPhysicsError?: (error: PhysicsErrorInfo) => void;
   readonly enabled: boolean;
 
@@ -113,6 +116,12 @@ export class PhysicsWorkerSession {
       typeof options.stepWatchdogMs === 'number' && Number.isFinite(options.stepWatchdogMs)
         ? Math.max(0, options.stepWatchdogMs)
         : 1500;
+    this.loadWatchdogMs =
+      typeof options.loadWatchdogMs === 'number' && Number.isFinite(options.loadWatchdogMs)
+        ? Math.max(0, options.loadWatchdogMs)
+        : this.stepWatchdogMs > 0
+          ? Math.max(this.stepWatchdogMs, 15000)
+          : 0;
     this.onPhysicsError = options.onPhysicsError;
   }
 
@@ -229,9 +238,9 @@ export class PhysicsWorkerSession {
     }
   }
 
-  private startStepWatchdog(): void {
+  private startWatchdog(timeoutMs: number, message: string): void {
     this.clearStepWatchdog();
-    if (this.stepWatchdogMs <= 0) return;
+    if (timeoutMs <= 0) return;
     const expectedWorker = this.worker;
     const expectedEpoch = this.activeLoadRequestId;
     this.stepWatchdogTimer = setTimeout(() => {
@@ -240,12 +249,22 @@ export class PhysicsWorkerSession {
         return;
       }
       this.terminateWorker();
-      this.reportPhysicsError(
-        'WORKER_RUNTIME_ERROR',
-        `直控脚本单帧执行超时 (${this.stepWatchdogMs} ms)，看门狗已终止并回收物理 Worker`,
-        this.activeArenaId,
-      );
-    }, this.stepWatchdogMs);
+      this.reportPhysicsError('WORKER_RUNTIME_ERROR', message, this.activeArenaId);
+    }, timeoutMs);
+  }
+
+  private startStepWatchdog(): void {
+    this.startWatchdog(
+      this.stepWatchdogMs,
+      `直控脚本单帧执行超时 (${this.stepWatchdogMs} ms)，看门狗已终止并回收物理 Worker`,
+    );
+  }
+
+  private startLoadWatchdog(): void {
+    this.startWatchdog(
+      this.loadWatchdogMs,
+      `直控脚本加载或初始化超时 (${this.loadWatchdogMs} ms)，看门狗已终止并回收物理 Worker`,
+    );
   }
 
   private terminateWorker(): void {
@@ -483,7 +502,8 @@ export class PhysicsWorkerSession {
         remoteObstacles,
       };
       // Dispatch `load-scene` BEFORE any uncached XML collider parse so WASM compilation
-      // starts immediately on the worker thread in parallel.
+      // starts immediately on the worker thread in parallel, guarded by the load watchdog.
+      this.startLoadWatchdog();
       worker.postMessage(loadReq, transferables);
 
       // Build immediate exact XML arena collider only on the very first uncached load of an

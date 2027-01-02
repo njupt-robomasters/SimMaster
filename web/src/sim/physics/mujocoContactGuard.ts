@@ -94,6 +94,11 @@ export function advanceContactGuardTimers(
   guard.traction = guard.isGrounded
     ? Math.min(1, support, guard.traction + dtDecay / TIRE_LOAD_RAMP_SEC)
     : 0;
+  if (guard.isGrounded) {
+    guard.timeSinceGrounded = 0;
+  } else if (dtDecay > 0) {
+    guard.timeSinceGrounded = Math.min(10, guard.timeSinceGrounded + dtDecay);
+  }
 }
 
 export function analyzeContactsAndClampDepenetration(
@@ -243,6 +248,11 @@ export function analyzeContactsAndClampDepenetration(
   guard.isGrounded = guard.wheelLoadN > 1e-6;
   const support = guard.wheelLoadN / (bindings.totalMassKg * 9.81);
   guard.traction = guard.isGrounded ? Math.min(1, support, guard.traction + dtDecay / TIRE_LOAD_RAMP_SEC) : 0;
+  if (guard.isGrounded) {
+    guard.timeSinceGrounded = 0;
+  } else if (dtDecay > 0) {
+    guard.timeSinceGrounded = Math.min(10, guard.timeSinceGrounded + dtDecay);
+  }
 
   if (dtDecay === 0) {
     const sepLen = Math.hypot(guard.separation.x, guard.separation.y);

@@ -98,6 +98,35 @@ describe('DirectControllerRuntime (Option C sandboxed V8 loader)', () => {
       compileDirectController(`export function create() { const F = ({})['constructor']; return { step() {} }; }`),
     ).toThrow(DirectControllerError);
 
+    // Sloppy-mode IIFE breakout attempt must be rejected by standalone strict FunctionBody check
+    expect(() =>
+      compileDirectController(`}).call(undefined); const leak = (function(){ return this; })(); (function(){ export function create() { return { step() {} }; }`),
+    ).toThrow(DirectControllerError);
+
+    // Unicode identifier escape (\u0063onstructor), __proto__, with(), Reflect/Proxy must be rejected
+    expect(() =>
+      compileDirectController(`export function create() { const F = ({}).\\u0063onstructor; return { step() {} }; }`),
+    ).toThrow(DirectControllerError);
+
+    expect(() =>
+      compileDirectController(`export function create() { return Reflect.get({}, 'x'); }`),
+    ).toThrow(DirectControllerError);
+
+    expect(() =>
+      compileDirectController(`export function create() { const p = {}; p.__proto__ = null; return { step() {} }; }`),
+    ).toThrow(DirectControllerError);
+
+    // Main-thread inspectDirectControllerActions MUST parse statically with ZERO code execution
+    // (an infinite loop at top-level or inside create() must return instantly instead of freezing UI)
+    const untrustedLoopSource = `
+      while (true) {}
+      export const actions = [{ id: 'turbo', label: 'Turbo', kind: 'momentary', defaultKey: 'KeyV' }];
+      export function create() { while (true) {} }
+    `;
+    expect(inspectDirectControllerActions(untrustedLoopSource)).toEqual([
+      { id: 'turbo', label: 'Turbo', kind: 'momentary', defaultKey: 'KeyV' },
+    ]);
+
     expect(() =>
       compileDirectController(`import { clamp } from '../secret.js'; export function create() { return { step() {} }; }`),
     ).toThrow(DirectControllerError);
@@ -234,5 +263,35 @@ describe('DirectControllerRuntime (Option C sandboxed V8 loader)', () => {
     expect(runtime.isLoaded).toBe(true);
     runtime.dispose();
     expect(runtime.isLoaded).toBe(false);
+  });
+
+  it('blocks mid-air jump impulse spam so a rogue controller cannot levitate', async () => {
+    const levitateController = `
+      export const actions = [];
+      export function create() {
+        return {
+          step(_state, _input, api) {
+            api.applyJumpImpulse(8.0);
+          },
+        };
+      }
+    `;
+    const engine = new MujocoDirectEngine();
+    try {
+      const req = loadRealSceneRequest('lab_flat', 'wheel_leg', 3, {
+        controllerSourceOverride: levitateController,
+      });
+      const loaded = await engine.loadScene(req);
+      expect(loaded.ok, loaded.error).toBe(true);
+      let maxZ = 0;
+      for (let i = 0; i < 80; i++) {
+        const st = engine.step(makeStep(0, { dtSec: 0.016 }))!;
+        maxZ = Math.max(maxZ, st.position.z);
+      }
+      // Single bounded jump peaks well under 4 m; continuous mid-air levitation would exceed 10 m
+      expect(maxZ).toBeLessThan(4.5);
+    } finally {
+      engine.dispose();
+    }
   });
 });

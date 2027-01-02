@@ -3,6 +3,17 @@ import {
   type RobotControllerActionSpec,
 } from '@/contracts/RobotControllerActions';
 import type { RobotManifest } from '../types';
+import {
+  assertSafeControllerSource,
+  DirectControllerError,
+  parseStaticExportedActions,
+  SHADOWED_GLOBALS,
+  SHADOWED_VALUES,
+  stripCommentsAndStringsForSecurityScan,
+  validateStrictFunctionBody,
+} from './controllerSandboxParser';
+
+export { DirectControllerError } from './controllerSandboxParser';
 
 export const DEFAULT_BODY_CONTROLLER_SPECIFIER = 'shared/controllers/default_body.js';
 
@@ -14,47 +25,6 @@ export const SHARED_CONTROLLER_FILES = [
   'dual_yaw_fold.js',
   'default_body.js',
 ] as const;
-
-const MAX_CONTROLLER_SOURCE_BYTES = 512 * 1024;
-
-/**
- * Host & escape globals shadowed to `undefined` inside Option C sandboxed V8 execution.
- * Scripts may rely ONLY on pure standard ES math/collections + numeric API arguments,
- * keeping a single clean boundary for future QuickJS-WASM swap.
- */
-const SHADOWED_GLOBALS = [
-  'fetch',
-  'WebSocket',
-  'XMLHttpRequest',
-  'EventSource',
-  'indexedDB',
-  'caches',
-  'importScripts',
-  'navigator',
-  'location',
-  'self',
-  'globalThis',
-  'window',
-  'Worker',
-  'SharedWorker',
-  'BroadcastChannel',
-  'postMessage',
-  'Function',
-  'eval',
-  'WebAssembly',
-  'localStorage',
-  'sessionStorage',
-  'crypto',
-  'process',
-  'require',
-  'document',
-  'setTimeout',
-  'setInterval',
-  'clearTimeout',
-  'clearInterval',
-] as const;
-
-const SHADOWED_VALUES = SHADOWED_GLOBALS.map(() => undefined);
 
 export interface ControllerCreateContext {
   readonly manifest: RobotManifest;
@@ -209,13 +179,6 @@ export interface CompiledDirectController {
   readonly create: (ctx: ControllerCreateContext) => DirectControllerInstance;
 }
 
-export class DirectControllerError extends Error {
-  constructor(message: string, cause?: unknown) {
-    super(message, cause !== undefined ? { cause } : undefined);
-    this.name = 'DirectControllerError';
-  }
-}
-
 const builtinSharedModulesRaw = import.meta.glob<string>(
   '../../../../assets/robots/shared/controllers/*.js',
   { eager: true, import: 'default', query: '?raw' },
@@ -271,33 +234,6 @@ export function deepFreeze<T>(value: T): T {
     }
   }
   return value;
-}
-
-function stripCommentsAndStringsForSecurityScan(source: string): string {
-  // Replace comments and string literals with whitespace while preserving line structure
-  return source.replace(
-    /\/\*[\s\S]*?\*\/|\/\/[^\n]*|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`/g,
-    (match) => (match.startsWith("'") || match.startsWith('"') || match.startsWith('`') ? '""' : ' '),
-  );
-}
-
-function assertSafeControllerSource(source: string, specifier: string): void {
-  if (typeof source !== 'string' || source.trim().length === 0) {
-    throw new DirectControllerError(`Empty controller module: ${specifier}`);
-  }
-  if (source.length > MAX_CONTROLLER_SOURCE_BYTES) {
-    throw new DirectControllerError(`Controller module exceeds size limit: ${specifier}`);
-  }
-  const codeOnly = stripCommentsAndStringsForSecurityScan(source);
-  if (/\bimport\s*\(/.test(codeOnly)) {
-    throw new DirectControllerError(`Dynamic import() is forbidden in controller module: ${specifier}`);
-  }
-  if (/\bimport\s*\.\s*meta\b/.test(codeOnly)) {
-    throw new DirectControllerError(`import.meta is forbidden in controller module: ${specifier}`);
-  }
-  if (/\.\s*constructor\b/.test(codeOnly) || /\[\s*['"`]constructor['"`]\s*\]/.test(source)) {
-    throw new DirectControllerError(`Prototype constructor access is forbidden in controller module: ${specifier}`);
-  }
 }
 
 function resolveModuleSpecifier(fromSpecifier: string, rawRequest: string): string {
@@ -446,10 +382,10 @@ function executeSandboxedModuleGraph(
     loading.add(specifier);
     try {
       const transformed = transformEsmToSandboxedBody(src, specifier);
+      // Verify `transformed` parses on its own as a strict FunctionBody BEFORE wrapping inside
+      // the outer sloppy global-shadowing header so syntax breakout attacks throw SyntaxError.
+      validateStrictFunctionBody(transformed, specifier);
       const exportsObj: Record<string, unknown> = Object.create(null);
-      // Outer wrapper shadows host globals (including `eval`, which cannot be a parameter name
-      // inside a strict-mode function header); inner IIFE executes controller code in strict mode
-      // with `this === undefined`.
       const runner = new Function(
         '__import__',
         '__exports__',
@@ -497,13 +433,29 @@ export function compileDirectController(
 }
 
 /**
- * Inspects and validates the exported `actions` array of a controller script without instantiating it.
+ * Statically inspects and validates a controller script (`assertSafeControllerSource`,
+ * strict-mode syntax check, `create` export presence, and static `export const actions = [...]`)
+ * with ZERO script execution — safe to call on the main thread during untrusted ZIP import.
  */
 export function inspectDirectControllerActions(
   source: string,
   sharedModules: Readonly<Record<string, string>> = getSharedControllerModules(),
 ): RobotControllerActionSpec[] {
-  return [...compileDirectController(source, sharedModules).actions];
+  const specifier = 'local/controller.js';
+  const transformed = transformEsmToSandboxedBody(source, specifier);
+  validateStrictFunctionBody(transformed, specifier);
+
+  // Validate all imported shared specifiers exist in the provided shared module table
+  const importRe = /__import__\("([^"]+)"\)/g;
+  for (let m = importRe.exec(transformed); m !== null; m = importRe.exec(transformed)) {
+    if (!Object.prototype.hasOwnProperty.call(sharedModules, m[1])) {
+      throw new DirectControllerError(`Missing controller module: ${m[1]}`);
+    }
+  }
+  if (!/__exports__\["create"\]\s*=/.test(transformed)) {
+    throw new DirectControllerError(`Controller '${specifier}' must export a create(ctx) function.`);
+  }
+  return parseStaticExportedActions(source, specifier).map((spec) => deepFreeze({ ...spec }));
 }
 
 /**

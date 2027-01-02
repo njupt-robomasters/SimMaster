@@ -29,7 +29,7 @@ export function ArenaEscConfirmModal({
   const showHostHandoverWarning = isHost && hasOtherMembers;
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#05080E]/74 backdrop-blur-sm select-none"
+      className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#05080E]/74 backdrop-blur-sm select-none"
       role="dialog"
       aria-modal="true"
       aria-label={title}

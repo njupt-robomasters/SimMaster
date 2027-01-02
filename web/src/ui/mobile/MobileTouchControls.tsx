@@ -153,7 +153,6 @@ function TabletTouchControls({
             onSelect={buttons.selectLegStance}
           />
         )}
-        <TouchButton widget={widgets['btn-cap']} hold="cyan" binding={buttons.cap} />
         <RuneButton widget={widgets['btn-rune']} binding={buttons.rune} />
         <TouchButton widget={widgets['btn-supply']} tap="amber" binding={buttons.supply} />
         <TouchButton widget={widgets['btn-remote']} tap="emerald" binding={buttons.remote} />

@@ -3,7 +3,7 @@ import type { LegStance } from '@/contracts';
 import { RUNE_HOLD_DURATION_MS, type InputAdapter } from '@/input/InputAdapter';
 import { capturePointer, releasePointer } from './touchPointer';
 
-type Held = 'firePrimary' | 'fireSecondary' | 'jump' | 'boostCap';
+type Held = 'firePrimary' | 'fireSecondary' | 'jump';
 type Toggle = 'spinTop' | 'crouchOrFold';
 type Feedback = 'btn-supply' | 'btn-remote' | 'btn-camera' | 'btn-rune';
 type ButtonEvent = PointerEvent<HTMLButtonElement>;
@@ -124,6 +124,9 @@ export function useTouchButtons(adapter: InputAdapter, visible: boolean, profile
     function update(value: boolean) {
       setHeld((prev) => ({ ...prev, [key]: value }));
       adapter.setTouchState({ [key]: value });
+      if (key === 'jump') {
+        adapter.setTouchActionPressed('jump', value, value ? 'press' : undefined);
+      }
     }
     return {
       active: Boolean(held[key]),
@@ -137,8 +140,14 @@ export function useTouchButtons(adapter: InputAdapter, visible: boolean, profile
     return {
       active: isSpin ? spinToggled : foldToggled,
       handlers: tapHandlers(() => setToggled((prev) => {
-        adapter.setTouchState({ [key]: !prev });
-        return !prev;
+        const next = !prev;
+        adapter.setTouchState({ [key]: next });
+        if (key === 'crouchOrFold') {
+          const actionId = next ? 'fold' : 'unfold';
+          adapter.setTouchActionPressed(actionId, true, 'press');
+          adapter.setTouchActionPressed(actionId, false);
+        }
+        return next;
       })),
     };
   }
@@ -174,7 +183,9 @@ export function useTouchButtons(adapter: InputAdapter, visible: boolean, profile
 
   function selectLegStance(value: LegStance) {
     setLegStance(value);
-    adapter.setLegStance(value);
+    const actionId = value === 'high' ? 'leg_high' : value === 'middle' ? 'leg_mid' : 'leg_low';
+    adapter.setTouchActionPressed(actionId, true, 'press');
+    adapter.setTouchActionPressed(actionId, false);
   }
 
   const rune: RuneBinding = {
@@ -187,7 +198,6 @@ export function useTouchButtons(adapter: InputAdapter, visible: boolean, profile
     fire: hold('firePrimary'),
     autoAim: hold('fireSecondary'),
     jump: hold('jump'),
-    cap: hold('boostCap'),
     spin: toggle('spinTop'),
     fold: toggle('crouchOrFold'),
     supply: action('btn-supply', () => adapter.triggerTouchAction('buy-ammo')),

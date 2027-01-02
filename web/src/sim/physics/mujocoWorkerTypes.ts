@@ -280,6 +280,8 @@ export interface ContactGuardState {
   wheelLoadN: number;
   traction: number;
   jumpLockoutTimer: number;
+  /** Elapsed time (s) since the chassis last had valid wheel ground support; bounds script jump impulses. */
+  timeSinceGrounded: number;
   wallGraceSeconds: number;
   wallNormals: Array<{ x: number; y: number }>;
   separation: { x: number; y: number };
@@ -345,6 +347,7 @@ export function createInitialContactGuardState(): ContactGuardState {
     wheelLoadN: 0,
     traction: 0,
     jumpLockoutTimer: 0,
+    timeSinceGrounded: 1,
     wallGraceSeconds: 0,
     wallNormals: [],
     separation: { x: 0, y: 0 },

@@ -31,8 +31,11 @@ export function stepDirectFrame(
   if (Math.abs(stepDt - guard.lastTimestep) > 1e-12) {
     const opt = model.opt;
     if (opt) {
-      opt.timestep = stepDt;
-      opt.delete?.();
+      try {
+        opt.timestep = stepDt;
+      } finally {
+        opt.delete?.();
+      }
     }
     guard.lastTimestep = stepDt;
   }

@@ -291,4 +291,55 @@ describe('PhysicsBridge Worker message sequencing', () => {
     expect(workers[1].terminated).toBe(false);
     expect(bridge.isWasmReady()).toBe(true);
   });
+
+  it('triggers the load-scene watchdog on a hung controller create(ctx)/top-level loop and recovers cleanly', async () => {
+    vi.useFakeTimers();
+    const workers: Array<ManualWorker & { terminated: boolean }> = [];
+    const errors: Array<{ code: string; reason: string }> = [];
+    const bridge = new PhysicsBridge({
+      stepWatchdogMs: 80,
+      loadWatchdogMs: 120,
+      workerFactory: () => {
+        const w = new ManualWorker() as ManualWorker & { terminated: boolean };
+        w.terminated = false;
+        const origTerminate = w.terminate.bind(w);
+        w.terminate = () => {
+          w.terminated = true;
+          origTerminate();
+        };
+        workers.push(w);
+        return w;
+      },
+      fetchImpl: async () => xml(),
+      onPhysicsError: (e) => errors.push({ code: e.code, reason: e.reason }),
+    });
+    onTestFinished(() => {
+      bridge.dispose();
+      vi.useRealTimers();
+    });
+
+    const manifest = loadManifest('wheel_leg');
+    await bridge.loadArena('lab_flat', 3, manifest);
+    await bridge.waitForPendingLoad();
+    expect(workers).toHaveLength(1);
+    expect(workers[0].loads).toHaveLength(1);
+
+    vi.advanceTimersByTime(119);
+    expect(workers[0].terminated).toBe(false);
+    expect(errors).toHaveLength(0);
+
+    vi.advanceTimersByTime(1);
+    expect(workers[0].terminated).toBe(true);
+    expect(errors).toHaveLength(1);
+    expect(errors[0].code).toBe('WORKER_RUNTIME_ERROR');
+
+    // Clean recovery on next loadArena
+    await bridge.loadArena('lab_flat', 3, manifest);
+    await bridge.waitForPendingLoad();
+    expect(workers).toHaveLength(2);
+    workers[1].reply({ type: 'scene-loaded', requestId: workers[1].loads[0].requestId, ok: true });
+    vi.advanceTimersByTime(300);
+    expect(workers[1].terminated).toBe(false);
+    expect(bridge.isWasmReady()).toBe(true);
+  });
 });

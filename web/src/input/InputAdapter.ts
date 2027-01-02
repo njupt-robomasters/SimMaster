@@ -511,7 +511,7 @@ export class InputAdapter {
       return;
     }
     if (code === 'Tab') { this.callbacks.onCycleSpectatorTarget?.(); return; }
-    if (this.canDriveRobot() && this.robotActions.handleKeyDown(code)) return;
+    if (unmodified && this.canDriveRobot() && this.robotActions.handleKeyDown(code)) return;
 
     if (unmodified && this.isLoggedInPlayer && dispatchPlayerShortcut(code, kb, this.callbacks, this.allowRobotUpright && this.canDriveRobot())) return;
 

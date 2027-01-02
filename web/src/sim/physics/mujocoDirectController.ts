@@ -344,10 +344,12 @@ export function applyDirectController(
 
     applyJumpImpulse(jumpSpeedMps: number): boolean {
       if (!driveActive || !Number.isFinite(jumpSpeedMps) || jumpSpeedMps <= 0) return false;
+      if (guard.jumpLockoutTimer > 0 || guard.timeSinceGrounded > 0.12) return false;
       const speed = clamp(jumpSpeedMps, 0, MAX_JUMP_IMPULSE_MPS);
       const vz = bindings.rootDofAdr + 2;
       cachedQvel[vz] = Math.max(finiteOr(cachedQvel[vz], 0), speed);
       guard.isGrounded = false;
+      guard.timeSinceGrounded = 1;
       guard.supportLoadN = 0;
       guard.wheelLoadN = 0;
       guard.traction = 0;

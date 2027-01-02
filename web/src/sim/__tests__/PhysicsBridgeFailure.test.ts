@@ -409,6 +409,9 @@ describe('PhysicsBridge & WebLocalSession — Strict MuJoCo WASM Failure Reporti
         if (url.endsWith('.stl')) {
           return new Response(new Uint8Array([9, 8, 7, 6]), { status: 200 });
         }
+        if (url.endsWith('.js')) {
+          return new Response('export const actions = []; export function create() { return { step() {} }; }', { status: 200 });
+        }
         return new Response('Not Found', { status: 404 });
       }) as unknown as typeof fetch,
     });
@@ -423,6 +426,7 @@ describe('PhysicsBridge & WebLocalSession — Strict MuJoCo WASM Failure Reporti
       'robots/wheel_leg/physics/mujoco.xml',
       'robots/wheel_leg/physics/collision/base_link_col.stl',
       'robots/wheel_leg/physics/collision/wheel_col.stl',
+      'robots/wheel_leg/local/controller.js',
     ]);
     expect(fetchedUrls).toEqual([
       'blob:indexeddb/arenas/rmuc2027_7v7/physics/mujoco.xml',
@@ -430,10 +434,12 @@ describe('PhysicsBridge & WebLocalSession — Strict MuJoCo WASM Failure Reporti
       'blob:indexeddb/robots/wheel_leg/physics/mujoco.xml',
       'blob:indexeddb/robots/wheel_leg/physics/collision/base_link_col.stl',
       './assets/robots/wheel_leg/physics/collision/wheel_col.stl',
+      'blob:indexeddb/robots/wheel_leg/local/controller.js',
     ]);
 
     expect(mockWorker.posted.length).toBe(1);
     const loadReq = mockWorker.posted[0] as WorkerLoadSceneRequest;
+    expect(loadReq.controllerSource).toContain('export function create()');
     expect(loadReq.collisionMeshes.map((m) => m.relativePath)).toEqual([
       'collision/base_link_col.stl',
       'collision/wheel_col.stl',
