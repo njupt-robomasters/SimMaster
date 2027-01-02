@@ -21,6 +21,7 @@ export function classifyChanges(paths) {
     /^\.github\/workflows\/(?:_build-web|_preview-web)\.yml$/,
   );
   const mcu = pipeline || touches(
+    /^assets\/robots\/(?:shared\/drivers\/|[^/]+\/local\/(?:ecu\.json$|drivers\/|firmware\/))/,
     /^backend\/(?:qemu-mcu|engine\/(?:mcu|openocd|boards))\//,
     /^scripts\/(?:__tests__\/)?[^/]*(?:qemu|mcu)[^/]*\.mjs$/,
     /^scripts\/fixtures\/mcu-/,

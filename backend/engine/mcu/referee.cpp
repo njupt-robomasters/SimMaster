@@ -35,15 +35,12 @@ Bytes vt13(const Json &p) {
     store(data.data()+19, crc16(View(data).first(19)));
     return data;
 }
-Referee::Referee(const Json &binding, string arenaId, int robotId, const std::atomic<bool> &capture)
+Referee::Referee(const fs::path &root, const Json &binding, string arenaId, int robotId, const std::atomic<bool> &capture)
     : endpoint(lower(field(binding,"boardId") + "." + field(binding,"peripheral"))),
       team(robotId < 100 ? "red" : "blue"), other(robotId < 100 ? "blue" : "red"),
       arena(std::move(arenaId)), robot(robotId), heavy(robot % 100 == 1), subscribed(capture) {
-    const auto relay = field(binding,"type") == "can_relay";
-    require(relay || field(binding,"type") == "uart", "Invalid referee binding");
-    receiveId = relay ? field(binding,"rxId",0) : -1;
-    transmitId = relay ? field(binding,"txId",1) : -1;
-    require(!relay || (receiveId >= 0 && transmitId >= 0 && receiveId <= 2047 && transmitId <= 2047), "Invalid referee CAN ID");
+    if (field(binding, "type") == "can_relay") relay.emplace(root, binding);
+    else require(field(binding, "type") == "uart", "Invalid referee binding");
 }
 void Referee::Stream::enqueue(View data, uint64_t time) {
     if (data.empty()) return;
@@ -103,13 +100,11 @@ void Referee::update(uint64_t us, const RefereeReadings &readings, Uarts &out, F
         auto remain = block.bytes.size() - block.offset;
         auto ready = std::min<size_t>(remain, 1+(now-block.next)/byteTicks);
         auto start = block.bytes.begin()+block.offset;
-        if (receiveId >= 0) {
-            if (ready < std::min<size_t>(8, remain)) break;
-            ready = std::min<size_t>(8, remain);
+        if (relay) {
+            // Preserve serial timing. The relay owns CAN fragmentation and identifiers.
+            if (ready < remain) break;
             uint64_t tail = block.next + (ready-1)*byteTicks;
-            Frame frame{endpoint, (tail+usTicks-1)/usTicks, uint32_t(receiveId), false, uint8_t(ready)};
-            std::copy_n(start,ready,frame.data.begin());
-            can.push_back(frame);
+            relay->onRefereeTx(block.bytes, endpoint, (tail+usTicks-1)/usTicks, can);
         } else out.push_back({endpoint, Bytes(start,start+ready)});
         block.next += ready*byteTicks;
         block.offset += ready;
@@ -121,10 +116,17 @@ void Referee::update(uint64_t us, const RefereeReadings &readings, Uarts &out, F
     }
 }
 void Referee::receive(const Uarts &serial, const Frames &can) {
-    if (transmitId < 0) {
+    if (!relay) {
         for (auto &s : serial) if (s.endpoint == endpoint) incoming.enqueue(s.bytes, s.timeNs*9);
-    } else for (auto &f : can) if (f.bus == endpoint && !f.extended && f.id == uint32_t(transmitId))
-        incoming.enqueue(View(f.data.data(),f.size), f.timeUs*usTicks);
+    } else for (auto &f : can) if (f.bus == endpoint)
+        incoming.enqueue(relay->onCanRx(f), f.timeUs*usTicks);
+}
+void Referee::resetInput() {
+    graphics.clear();
+    sentryCommands.clear();
+    buffered.clear();
+    incoming = {};
+    acceptedTail = 0;
 }
 void Referee::receiveByte(uint8_t byte, uint64_t tail) {
     if (buffered.empty() && byte != 0xa5) return;
@@ -156,8 +158,8 @@ void Referee::interaction(View data, uint64_t tail) {
         // State-dependent operations, including invalid postures, execute low bits first on the host.
         if (load<uint32_t>(data.data()) >> 25) return;
     } else if (command >= 0x200 && command <= 0x2ff) {
-        static const std::set<int> recipients{1,3,4,6,7,9};
-        if (receiver/100 != robot/100 || !recipients.contains(receiver%100)) return;
+        // Inter-robot payloads have no local consumer and never use the drawing quota.
+        return;
     } else {
         if (receiver != robot+0x100) return;
         if (command == 0x100) {
@@ -168,13 +170,16 @@ void Referee::interaction(View data, uint64_t tail) {
             for (size_t i = 0; i < data.size(); i += 15) {
                 auto bits = load<uint32_t>(data.data()+i+3), op = bits & 7;
                 if (op > 3) return;
+                if ((op == 1 || op == 2) && (bits >> 3 & 7) == 4 &&
+                    ((bits >> 14 & 511) > 360 || (bits >> 23) > 360)) return;
                 if ((op == 1 || op == 2) && ((bits >> 6 & 15) > 9 || (bits >> 10 & 15) > 8 ||
                     ((bits >> 3 & 7) == 7) != drawText || (drawText && bits >> 23 > 30))) return;
                 if (drawText) break;
             }
         }
     }
-    if (acceptedTail && tail-acceptedTail < usTicks*1000000/30) return;
+    // RTOS delays have millisecond resolution. A 33 ms producer is nominally 30 Hz.
+    if (acceptedTail && tail-acceptedTail < usTicks*33000) return;
     acceptedTail = tail;
     if (command == 0x120) sentryCommands.push_back(load<uint32_t>(data.data()));
     else if (command == 0x100) {
@@ -197,8 +202,8 @@ void Referee::draw(View d) {
         text = decimal.str();
     } else if (type == 6) text = to_string(int32_t(end));
     else if (type == 7) {
-        text.assign(reinterpret_cast<const char *>(d.data()+15), b);
-        while (!text.empty() && !text.back()) text.pop_back();
+        const auto *start = reinterpret_cast<const char *>(d.data()+15);
+        text.assign(start, strnlen(start, b));
     }
     graphics[name] = {{"name", name}, {"type", type}, {"layer", bits>>6 & 15}, {"color", bits>>10 & 15},
         {"width", start & 1023}, {"x", start>>10 & 2047}, {"y", start>>21}, {"endX", end>>10 & 2047}, {"endY", end>>21},

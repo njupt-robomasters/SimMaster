@@ -16,11 +16,11 @@ Qemu::Qemu(std::vector<Board> &boards, const Json &ecu, const Options &opts, Log
     }
     for (auto &board : boards) {
         auto &w = wires.emplace_back(std::make_unique<Wire>(board, opts, log));
-        for (uint8_t i = 0; i < board.serial.size(); ++i) uart[lower(board.id + "." + board.serial[i])] = {w.get(), i};
+        for (uint8_t i = 0; i < board.serial.size(); ++i) uart[lower(board.id + "." + board.serial[i])] = {w.get(), i, {}};
     }
     for (auto &[name, location] : ports) {
         auto [board, index] = location;
-        routes[name] = {{wires[board].get(), index}};
+        routes[name] = {{wires[board].get(), index, name}};
     }
     for (auto &link : ecu.at("canLinks")) for (auto &source : link) for (auto &target : link) {
         if (source == target) continue;
@@ -42,6 +42,17 @@ void Qemu::begin(uint64_t tick, const std::vector<Imu> &samples, const Uarts &se
         auto start = arrivals.size();
         wire->receiveCan(arrivals);
         wire->recordTx(arrivals.size() - start);
+    }
+    // Every attached driver observes the entire bus, including feedback and linked boards.
+    arrivals.insert(arrivals.end(), commands.begin(), commands.end());
+    const size_t originals = arrivals.size();
+    for (size_t i = 0; i < originals; ++i) {
+        const auto &linked = routes.at(arrivals[i].bus);
+        for (size_t j = 1; j < linked.size(); ++j) {
+            auto copy = arrivals[i];
+            copy.bus = linked[j].endpoint;
+            arrivals.push_back(std::move(copy));
+        }
     }
     std::stable_sort(arrivals.begin(), arrivals.end(), [](auto &a, auto &b) {
         return std::tie(a.timeUs, a.id, a.bus) < std::tie(b.timeUs, b.id, b.bus);

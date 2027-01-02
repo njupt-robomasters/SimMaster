@@ -2,10 +2,6 @@
 
 namespace sm {
 Json vectorJson(const double *v) { return {{"x", v[0]}, {"y", v[1]}, {"z", v[2]}}; }
-Vec vectorOf(const Json &v) {
-    if (v.is_array()) return v.get<Vec>();
-    return {v.at("x"), v.at("y"), v.at("z")};
-}
 Mount::Mount(const mjModel *model, const Json &binding) {
     auto link = "r0_" + field(binding, "mountLink");
     body = mj_name2id(model, mjOBJ_BODY, link.c_str());
@@ -92,9 +88,9 @@ World::World(const fs::path &assets, const fs::path &cache, const string &arena,
         for (int i = 0; i < m->nu; ++i) if (m->actuator_trnid[2*i] == j) { actuator = i; break; }
         joints.push_back({m->jnt_qposadr[j], m->jnt_dofadr[j], actuator});
     }
-    if (ecu.contains("transmissions")) for (auto &leg : ecu.at("transmissions")) for (auto key : {"hip", "knee"}) {
-        int a = joints.at(jointIndex(field(leg, key))).actuator;
-        require(a >= 0, "Leg actuator missing");
+    if (ecu.contains("transmissions")) for (auto &drive : ecu.at("transmissions")) for (auto &joint : drive.at("joints")) {
+        int a = joints.at(jointIndex(joint.get<string>())).actuator;
+        require(a >= 0, "Transmission actuator missing");
         m->actuator_ctrllimited[a] = 0;
     }
     std::set<int> wheels;

@@ -71,6 +71,7 @@ Board::Board(const Options &opts, const fs::path &root, const Json &binding) {
     storage = opts.data / "robots" / root.filename() / "boards" / id;
     factory = factoryFirmware(root, binding);
     manifest = boardProfile(binding);
+    manifest["frequency"] = binding.at("clockMHz").get<int>() * 1000000;
     budget = field(binding, "mips", manifest.at("defaultMips").get<int>());
     require(budget > 0 && budget <= 10000, "Invalid MCU instruction budget");
     std::map<string, bool> overrides;

@@ -64,6 +64,32 @@ async function run(scenario, set, attempt) {
     }, 'mcu.hilStatus', 30000);
     assert.ok(status.running, status.error);
     const startupMs = performance.now() - started;
+    // Firmware publishes its USB descriptors during startup. Wait before attaching
+    // so that selecting the final device identity cannot disconnect our reader.
+    const trace = [], shots = [], final = [];
+    let pose, graphics = 0, index = 0, first;
+    const nextSample = async () => {
+      const frame = await client.take(m => m.type === 'mcu.hilPose' || m.type === 'engine.error', 'pose');
+      assert.equal(frame.type, 'mcu.hilPose', frame.payload.message);
+      pose = frame.payload;
+      const ms = pose.mcuTimeUs / 1000;
+      first ??= { ms, time: performance.now() };
+      while (inputs[index]?.[0] <= ms) client.send('mcu.vt13', inputs[index++][1]);
+      for (const sample of pose.scopeSamples ?? []) {
+        assert.equal(sample.mcuTimeUs, (trace.length + 1) * 10000, 'Missing scope data');
+        trace.push({ ms: sample.mcuTimeUs / 1000, z: sample.position.z,
+          yawGimbal: sample.gimbalYawRad, pitchGimbal: sample.gimbalPitchRad });
+      }
+      if (pose.shots) for (const shot of pose.shots) shots.push(shot.mcuTimeUs / 1000 || ms);
+      graphics = Math.max(graphics, pose.customUiGraphics?.length ?? 0);
+      if (ms > steps - 1000) {
+        const { x, y } = pose.orientation;
+        final.push({ grounded: pose.isGrounded, tilt: Math.acos(Math.max(-1, 1 - 2 * (x*x + y*y))) });
+      }
+      assert.equal(pose.circuitBreakerTrips, 0);
+      return ms;
+    };
+    while (trace.length * 10 < Math.min(1000, steps)) await nextSample();
     const sensors = await client.call('sensors.configure', { cdcSerialEnabled: true, usbipPort: 0 }, 'sensors.status');
     const nodes = sensors.serialNodes;
     assert.equal(nodes.length, expected.cdcPorts);
@@ -74,15 +100,8 @@ async function run(scenario, set, attempt) {
       const vision = nodes.findIndex(node => node.peripheralName === scenario.visionPort);
       assert.ok(vision >= 0, 'Missing simulated vision serial port');
       let nextVision = 7400, nextRead = 2200;
-      const trace = [], shots = [], final = [];
-      let pose, graphics = 0, index = 0, first;
       while (trace.length * 10 < steps) {
-        const frame = await client.take(m => m.type === 'mcu.hilPose' || m.type === 'engine.error', 'pose');
-        assert.equal(frame.type, 'mcu.hilPose', frame.payload.message);
-        pose = frame.payload;
-        const ms = pose.mcuTimeUs / 1000;
-        first ??= { ms, time: performance.now() };
-        while (inputs[index]?.[0] <= ms) client.send('mcu.vt13', inputs[index++][1]);
+        const ms = await nextSample();
         if (ms >= nextRead && nextRead < 7200) {
           for (const i of nodes.keys()) {
             const received = await transfer(2 * (i + 1), 512);
@@ -94,18 +113,6 @@ async function run(scenario, set, attempt) {
           await transfer(2 * (vision + 1), 0, packet);
           nextVision += 20;
         }
-        for (const sample of pose.scopeSamples ?? []) {
-          assert.equal(sample.mcuTimeUs, (trace.length + 1) * 10000, 'Missing scope data');
-          trace.push({ ms: sample.mcuTimeUs / 1000, z: sample.position.z,
-            yawGimbal: sample.gimbalYawRad, pitchGimbal: sample.gimbalPitchRad });
-        }
-        if (pose.shots) for (const shot of pose.shots) shots.push(shot.mcuTimeUs / 1000 || ms);
-        graphics = Math.max(graphics, pose.customUiGraphics?.length ?? 0);
-        if (ms > steps - 1000) {
-          const { x, y } = pose.orientation;
-          final.push({ grounded: pose.isGrounded, tilt: Math.acos(Math.max(-1, 1 - 2 * (x*x + y*y))) });
-        }
-        assert.equal(pose.circuitBreakerTrips, 0);
       }
       const elapsed = performance.now() - first.time;
       result = { profile, firmwareSet: set.name, attempt, steps, startupMs,

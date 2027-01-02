@@ -1,0 +1,10 @@
+[
+  "interface/simmaster.cfg",
+  "interface/stlink.cfg",
+  "interface/jlink.cfg",
+  "interface/cmsis-dap.cfg",
+  "target/stm32f4x.cfg",
+  "target/stm32h7x.cfg",
+  "target/swj-dp.tcl",
+  "mem_helper.tcl"
+]

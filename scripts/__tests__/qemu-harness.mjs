@@ -19,8 +19,11 @@ export const native = {
   skip: executable && fs.existsSync(executable) ? false : 'Build the native QEMU machine first',
   timeout: 30000,
 };
-export const boards = fs.readdirSync(manifests).filter(name => name.endsWith('.board.json'))
-  .map(name => JSON.parse(fs.readFileSync(path.join(manifests, name), 'utf8')));
+// The bare QEMU source archive contains no robot ECU. Feed a synthetic host clock.
+export const boards = fs.readdirSync(manifests).filter(name => name.endsWith('.board.json')).map(name => {
+  const chip = JSON.parse(fs.readFileSync(path.join(manifests, name), 'utf8'));
+  return { ...chip, frequency: 180_000_000 };
+});
 
 const host = '127.0.0.1';
 const byte = n => Buffer.from([n]);

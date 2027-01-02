@@ -50,7 +50,9 @@ export function targets(settings) {
     if (settings.values.board && board.boardId !== settings.values.board) continue;
     const chip = profiles.find(c => c.platform === board.profile || c.model === board.type);
     assert.ok(chip, 'Missing board definition for ' + board.boardId);
-    if (!selected.has(chip.platform)) selected.set(chip.platform, { scenario, board, chip });
+    if (!selected.has(chip.platform)) {
+      selected.set(chip.platform, { scenario, board, chip: { ...chip, frequency: board.clockMHz * 1e6 } });
+    }
   }
   assert.ok(selected.size, 'No matching Cortex-M targets');
   return [...selected.values()];

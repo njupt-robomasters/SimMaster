@@ -66,7 +66,8 @@
         "USART1": "VT13",
         "CDC1": "/dev/ttyACM0",
         "CDC2": "/dev/ttyACM1"
-      }
+      },
+      "clockMHz": 520
     }
   ],
   "canLinks": [],
@@ -74,216 +75,197 @@
     {
       "name": "wheel_fl",
       "joint": "wheel_fl_joint",
-      "motorType": "M3508",
-      "protocol": "DJI_CURRENT",
+      "driver": "shared/drivers/dji_m3508.js",
+      "params": {
+        "id": 1,
+        "maxTorqueNm": 4.925647
+      },
       "boardId": "main",
       "canBus": "FDCAN1",
-      "canId": 1,
-      "commandId": 512,
-      "feedbackId": 513,
       "invertDir": true,
       "zeroOffsetRad": 0,
       "reduction": 15.764706,
       "powerPort": "chassis",
-      "rateHz": 1000,
       "feedbackPeriodUs": 1000,
-      "feedbackPhaseUs": 0,
-      "maxTorqueNm": 4.925647
+      "feedbackPhaseUs": 0
     },
     {
       "name": "wheel_rl",
       "joint": "wheel_rl_joint",
-      "motorType": "M3508",
-      "protocol": "DJI_CURRENT",
+      "driver": "shared/drivers/dji_m3508.js",
+      "params": {
+        "id": 2,
+        "maxTorqueNm": 4.925647
+      },
       "boardId": "main",
       "canBus": "FDCAN1",
-      "canId": 2,
-      "commandId": 512,
-      "feedbackId": 514,
       "invertDir": true,
       "zeroOffsetRad": 0,
       "reduction": 15.764706,
       "powerPort": "chassis",
-      "rateHz": 1000,
       "feedbackPeriodUs": 1000,
-      "feedbackPhaseUs": 110,
-      "maxTorqueNm": 4.925647
+      "feedbackPhaseUs": 110
     },
     {
       "name": "wheel_rr",
       "joint": "wheel_rr_joint",
-      "motorType": "M3508",
-      "protocol": "DJI_CURRENT",
+      "driver": "shared/drivers/dji_m3508.js",
+      "params": {
+        "id": 3,
+        "maxTorqueNm": 4.925647
+      },
       "boardId": "main",
       "canBus": "FDCAN1",
-      "canId": 3,
-      "commandId": 512,
-      "feedbackId": 515,
       "invertDir": true,
       "zeroOffsetRad": 0,
       "reduction": 15.764706,
       "powerPort": "chassis",
-      "rateHz": 1000,
       "feedbackPeriodUs": 1000,
-      "feedbackPhaseUs": 220,
-      "maxTorqueNm": 4.925647
+      "feedbackPhaseUs": 220
     },
     {
       "name": "wheel_fr",
       "joint": "wheel_fr_joint",
-      "motorType": "M3508",
-      "protocol": "DJI_CURRENT",
+      "driver": "shared/drivers/dji_m3508.js",
+      "params": {
+        "id": 4,
+        "maxTorqueNm": 4.925647
+      },
       "boardId": "main",
       "canBus": "FDCAN1",
-      "canId": 4,
-      "commandId": 512,
-      "feedbackId": 516,
       "invertDir": true,
       "zeroOffsetRad": 0,
       "reduction": 15.764706,
       "powerPort": "chassis",
-      "rateHz": 1000,
       "feedbackPeriodUs": 1000,
-      "feedbackPhaseUs": 330,
-      "maxTorqueNm": 4.925647
+      "feedbackPhaseUs": 330
     },
     {
       "name": "yaw1",
       "joint": "yaw1_joint",
-      "motorType": "DM4310",
-      "protocol": "DM_MIT",
+      "driver": "shared/drivers/dm_j4310.js",
+      "params": {
+        "id": 17,
+        "feedbackId": 16
+      },
       "boardId": "main",
       "canBus": "FDCAN1",
-      "canId": 17,
-      "commandId": 17,
-      "feedbackId": 16,
       "invertDir": true,
       "zeroOffsetRad": 0,
       "reduction": 1,
       "powerPort": "gimbal",
-      "rateHz": 1000,
       "feedbackPeriodUs": 1000,
       "feedbackPhaseUs": 440
     },
     {
       "name": "yaw2",
       "joint": "yaw2_joint",
-      "motorType": "RMD-L-7025",
-      "protocol": "RMD",
+      "driver": "shared/drivers/rmd_l7025.js",
+      "params": {
+        "id": 321
+      },
       "boardId": "main",
       "canBus": "FDCAN2",
-      "canId": 321,
-      "commandId": 321,
-      "feedbackId": 577,
       "invertDir": false,
       "zeroOffsetRad": 1.62920367,
       "reduction": 1,
       "powerPort": "gimbal",
-      "rateHz": 1000,
       "feedbackPeriodUs": 1000,
       "feedbackPhaseUs": 550
     },
     {
       "name": "pitch1",
       "joint": "pitch1_joint",
-      "motorType": "DM4310",
-      "protocol": "DM_MIT",
+      "driver": "shared/drivers/dm_j4310.js",
+      "params": {
+        "id": 10,
+        "feedbackId": 2
+      },
       "boardId": "main",
       "canBus": "FDCAN2",
-      "canId": 10,
-      "commandId": 10,
-      "feedbackId": 2,
       "invertDir": false,
       "zeroOffsetRad": -3.826,
       "reduction": 1,
       "powerPort": "gimbal",
-      "rateHz": 1000,
       "feedbackPeriodUs": 1000,
       "feedbackPhaseUs": 660
     },
     {
       "name": "pitch2",
       "joint": "pitch2_joint",
-      "motorType": "DM4310",
-      "protocol": "DM_MIT",
+      "driver": "shared/drivers/dm_j4310.js",
+      "params": {
+        "id": 11,
+        "feedbackId": 3
+      },
       "boardId": "main",
       "canBus": "FDCAN2",
-      "canId": 11,
-      "commandId": 11,
-      "feedbackId": 3,
       "invertDir": false,
       "zeroOffsetRad": 0.07511317,
       "reduction": 1,
       "powerPort": "gimbal",
-      "rateHz": 1000,
       "feedbackPeriodUs": 1000,
       "feedbackPhaseUs": 770
     },
     {
       "name": "flywheel_left",
       "joint": "flywheel_left",
-      "motorType": "VESC",
-      "protocol": "VESC",
+      "driver": "shared/drivers/vesc.js",
+      "params": {
+        "id": 33
+      },
       "boardId": "main",
       "canBus": "FDCAN2",
-      "canId": 33,
-      "commandId": 33,
-      "feedbackId": 33,
       "invertDir": true,
       "zeroOffsetRad": 0,
       "reduction": 7,
       "powerPort": "shooter",
-      "rateHz": 1000,
       "feedbackPeriodUs": 1000,
       "feedbackPhaseUs": 0
     },
     {
       "name": "flywheel_right",
       "joint": "flywheel_right",
-      "motorType": "VESC",
-      "protocol": "VESC",
+      "driver": "shared/drivers/vesc.js",
+      "params": {
+        "id": 34
+      },
       "boardId": "main",
       "canBus": "FDCAN2",
-      "canId": 34,
-      "commandId": 34,
-      "feedbackId": 34,
       "invertDir": false,
       "zeroOffsetRad": 0,
       "reduction": 7,
       "powerPort": "shooter",
-      "rateHz": 1000,
       "feedbackPeriodUs": 1000,
       "feedbackPhaseUs": 110
     },
     {
       "name": "feeder",
       "joint": "feeder",
-      "motorType": "EL05",
-      "protocol": "EL05",
+      "driver": "shared/drivers/el05.js",
+      "params": {
+        "id": 18,
+        "feedbackId": 34,
+        "maxCurrentA": 6.382978723404256
+      },
       "boardId": "main",
       "canBus": "FDCAN2",
-      "canId": 18,
-      "commandId": 18,
-      "feedbackId": 34,
       "invertDir": true,
       "zeroOffsetRad": 0,
       "reduction": 1,
       "powerPort": "shooter",
-      "rateHz": 1000,
       "feedbackPeriodUs": 1000,
-      "feedbackPhaseUs": 220,
-      "maxCurrentA": 6.382978723404256
+      "feedbackPhaseUs": 220
     }
   ],
   "referee": {
     "type": "can_relay",
     "boardId": "main",
     "peripheral": "FDCAN1",
-    "rxId": 0,
-    "txId": 1
+    "driver": "local/drivers/referee_can_relay.js"
   },
   "superCap": {
-    "model": "birdfly_g474",
+    "driver": "shared/drivers/birdfly_supercap.js",
     "boardId": "main",
     "canBus": "FDCAN1"
   },

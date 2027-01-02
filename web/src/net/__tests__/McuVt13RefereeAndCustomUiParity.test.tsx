@@ -195,6 +195,7 @@ describe('MCU VT13 Mouse-Y, Referee Parity, Heat/Energy & 0x0301 Custom UI', () 
     }
     hostEl?.remove();
     hostEl = null;
+    vi.unstubAllGlobals();
   });
 
   it('matches native RenderViewportControl.Input.cs VT13 mouse X/Y/Z signs and integer-Y sensitivity formula 1:1', () => {
@@ -513,6 +514,14 @@ describe('MCU VT13 Mouse-Y, Referee Parity, Heat/Energy & 0x0301 Custom UI', () 
       .spyOn(HTMLCanvasElement.prototype, 'getContext')
       .mockImplementation((() => fakeCtx) as unknown as typeof HTMLCanvasElement.prototype.getContext);
 
+    let resized!: () => void;
+    const disconnected = vi.fn();
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(draw: () => void) { resized = draw; }
+      observe() {}
+      disconnect = disconnected;
+    });
+
     hostEl = document.createElement('div');
     document.body.appendChild(hostEl);
     root = createRoot(hostEl);
@@ -530,11 +539,29 @@ describe('MCU VT13 Mouse-Y, Referee Parity, Heat/Energy & 0x0301 Custom UI', () 
     expect(drawLog).toContain('text:12.345@300,400:alphabetic');
     expect(drawLog[drawLog.length - 1]).toBe('text:CAP 98%@800,208:alphabetic');
 
+    drawLog.length = 0;
+    const arc = graphics.find(g => g.type === 4)!;
+    const hidden = graphics.filter(g => g.type >= 5).map(g => ({ ...g, width: 0 }));
+    act(() => {
+      root!.render(<CustomUiCanvas graphics={[
+        ...hidden, { ...arc, startAngle: 360, endAngle: 0 }, { ...arc, startAngle: 0, endAngle: 360 },
+      ]} visible isBlueTeam />);
+    });
+    expect(drawLog).toHaveLength(2);
+    expect(drawLog[0]).toMatch(/^ellipse:/);
+    expect(drawLog[1]).toMatch(/^stroke:/);
+    const canvas = hostEl.querySelector('canvas')!;
+    Object.defineProperty(canvas, 'clientWidth', { value: 640 });
+    resized();
+    expect(canvas.width).toBe(640 * Math.min(window.devicePixelRatio, 2));
+    expect(drawLog).toHaveLength(4);
+
     // visible=false (showCustomUi off) unmounts canvas cleanly
     act(() => {
       root!.render(<CustomUiCanvas graphics={snapWithUi.customUiGraphics} visible={false} isBlueTeam />);
     });
     expect(hostEl.querySelector('[data-custom-ui-canvas]')).toBeNull();
+    expect(disconnected).toHaveBeenCalledTimes(2);
 
     // Clear Custom UI clears local graphics AND emits mcu.clearCustomUi over WS
     runtime.session.clearMcuCustomUiGraphics();

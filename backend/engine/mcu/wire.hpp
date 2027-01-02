@@ -123,7 +123,7 @@ public:
     void cancel() { interrupt(socket); }
 };
 class Qemu {
-    struct Port { Wire *wire; uint8_t index; };
+    struct Port { Wire *wire; uint8_t index; string endpoint; };
     std::vector<std::unique_ptr<Wire>> wires;
     std::map<string, Port> uart;
     std::map<string, std::vector<Port>> routes;

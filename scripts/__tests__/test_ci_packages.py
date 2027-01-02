@@ -205,7 +205,12 @@ class ProductTest(unittest.TestCase):
             expected[0]['rmppApps']['another'] = 'demo/extra'
         self.put('scripts/fixtures/mcu-scenarios.json', json.dumps(expected).encode())
         self.put('backend/engine/boards/demo.board.json')
-        self.put('backend/engine/openocd/scripts/interface/simmaster.cfg')
+        scripts = ['interface/simmaster.cfg', 'target/stm32f4x.cfg', 'target/stm32h7x.cfg']
+        self.put('backend/engine/openocd/runtime.json', json.dumps(scripts).encode())
+        for name in scripts:
+            self.put('backend/engine/openocd/scripts/' + name)
+        self.put('LICENSE')
+        self.put('THIRD-PARTY-LICENSES.md')
         self.put(f'build/engine/{rid}/engine/SimMaster.Engine{exe}')
         if mac:
             self.put(f'build/engine/{rid}/engine/SimMaster Engine.app/Contents/MacOS/SimMaster Engine')
@@ -232,12 +237,14 @@ class ProductTest(unittest.TestCase):
                 for name in ['LICENSE', 'THIRD-PARTY-LICENSES.md']:
                     add(engine + name)
                     if not standalone:
-                        add(legal + name)
+                        add(legal + name, b'outdated' if fault == 'license' else b'content')
                 if not standalone:
                     add(resources + 'package-manifest.json', json.dumps(manifest))
                 for name in ['scripts/interface/simmaster.cfg', 'scripts/target/stm32f4x.cfg',
                              'scripts/target/stm32h7x.cfg', 'bin/openocd' + exe]:
                     add(proxy + name)
+                if fault == 'openocd':
+                    add(proxy + 'scripts/target/unrelated.cfg')
                 add(engine + 'SimMaster.Engine' + exe)
                 if mac and fault != 'missing-launcher':
                     prefix = engine + 'SimMaster Engine.app/Contents/'
@@ -254,11 +261,11 @@ class ProductTest(unittest.TestCase):
                     add(runtime + 'sensors/attach.py')
                 add(runtime + 'genicam.xml')
                 add(runtime + 'boards/demo.board.json')
-                add(runtime + 'mujoco/LICENSE')
+                add(engine + 'licenses/engine.txt')
+                add(engine + 'licenses/qemu.txt')
                 if standalone or fault != 'trimmed':
-                    add(engine + 'licenses/README.ijg', b'changed' if not standalone and fault == 'altered' else b'content')
-                for name in ['qemu-system-arm' + exe, 'COPYING', 'COPYING.LIB', 'LICENSES/dtc.txt']:
-                    add(runtime + 'qemu/' + name)
+                    add(runtime + 'optional.data', b'changed' if not standalone and fault == 'altered' else b'content')
+                add(runtime + 'qemu/qemu-system-arm' + exe)
                 add(runtime + 'qemu/NOTICE', b'wrong' if standalone and fault == 'notice' else notice)
                 add(runtime + 'mujoco/' + mujoco)
                 add(runtime + 'mujoco/VERSION')
@@ -335,6 +342,7 @@ class ProductTest(unittest.TestCase):
         for fault, message in [
             ('external-helper', 'forbidden runtime script'), ('python', 'forbidden runtime script'),
             ('trimmed', 'Embedded engine differs'), ('altered', 'Embedded engine differs'),
+            ('openocd', 'unexpected OpenOCD files'), ('license', 'stale license'),
             ('permission', 'lacks executable permission'),
             ('audio', 'incorrect compression'), ('web', 'Web bundle differs'),
             ('notice', 'Embedded engine differs'), ('source', 'QEMU source checksum mismatch'),

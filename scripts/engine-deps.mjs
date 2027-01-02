@@ -11,6 +11,7 @@ const cache = path.join(root, 'tools', 'cache', 'engine');
 const github = 'https://codeload.github.com/';
 const json = 'https://raw.githubusercontent.com/nlohmann/json/v3.12.0/';
 const archives = {
+  'quickjs.tar.gz': [github + 'quickjs-ng/quickjs/tar.gz/refs/tags/v0.19.0', '99e20b45dc75293abad3a795957de1a5302e16bdbc707c93550aaf20c9891baf'],
   'civetweb.tar.gz': [github + 'civetweb/civetweb/tar.gz/refs/tags/v1.16', 'f0e471c1bf4e7804a6cfb41ea9d13e7d623b2bcc7bc1e2a4dd54951a24d60285'],
   'asio.tar.gz': [github + 'chriskohlhoff/asio/tar.gz/refs/tags/asio-1-36-0', '0310a76b27e1854f09f696b30de57dc490b5e1b17faed1eb8c9a2891f956e52b'],
   'pugixml.tar.gz': [github + 'zeux/pugixml/tar.gz/refs/tags/v1.16', '357bcab8877dc9943f355d3a72daba1b053238ba955f50fa81586afb65090219'],

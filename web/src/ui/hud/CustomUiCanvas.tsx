@@ -64,8 +64,7 @@ export function CustomUiCanvas({ graphics, visible, isBlueTeam }: CustomUiCanvas
 
       const sorted = sortCustomUiGraphics(graphics);
       for (const g of sorted) {
-        // Firmware hides geometric primitives (0..4) by setting stroke width to zero
-        if (g.type >= 0 && g.type <= 4 && g.width <= 0) continue;
+        if (g.width <= 0) continue;
 
         const color = getCustomUiColor(g.color, isBlueTeam);
         const start = customUiToCanvasPoint(g.x, g.y);
@@ -115,14 +114,13 @@ export function CustomUiCanvas({ graphics, visible, isBlueTeam }: CustomUiCanvas
           case 4: {
             // Arc (0 deg = 12 o'clock clockwise, endX = rx, endY = ry)
             if (g.endX <= 0 || g.endY <= 0) break;
-            let sweep = (g.endAngle - g.startAngle) % 360;
+            let sweep = g.endAngle - g.startAngle;
             if (sweep < 0) sweep += 360;
-            if (sweep === 0) {
-              if (g.endAngle !== g.startAngle) {
-                ctx.beginPath();
-                ctx.ellipse(start.x, start.y, g.endX, g.endY, 0, 0, Math.PI * 2);
-                ctx.stroke();
-              }
+            if (sweep === 0) break;
+            if (sweep === 360) {
+              ctx.beginPath();
+              ctx.ellipse(start.x, start.y, g.endX, g.endY, 0, 0, Math.PI * 2);
+              ctx.stroke();
               break;
             }
             const steps = Math.max(12, Math.ceil(sweep / 3));
@@ -159,8 +157,13 @@ export function CustomUiCanvas({ graphics, visible, isBlueTeam }: CustomUiCanvas
     };
 
     draw();
+    const observer = new ResizeObserver(draw);
+    observer.observe(canvas);
     window.addEventListener('resize', draw);
-    return () => window.removeEventListener('resize', draw);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', draw);
+    };
   }, [graphics, visible, isBlueTeam]);
 
   if (!visible || graphics.length === 0) return null;

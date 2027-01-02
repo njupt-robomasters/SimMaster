@@ -22,6 +22,8 @@ export function robotAssetFixtures(assetDir) {
   };
   const body = [blob('manifest.json', manifest)];
   const extension = [];
+  const drivers = files.filter(file => file.path.startsWith('robots/shared/drivers/'))
+    .map(file => blob(file.path, readFileSync(join(assetDir, file.path))));
   const archive = [], privateEntries = [];
   const imported = 'native_import';
   for (const file of files.filter(file => file.path.startsWith(prefix))) {
@@ -39,13 +41,13 @@ export function robotAssetFixtures(assetDir) {
   }
   const zip = entries => blob('imports/' + imported + '.zip', buildZipBuffer(entries));
   return {
-    profile, imported, boardIds, sources, body, extension,
+    profile, imported, boardIds, sources, body, extension, drivers,
     bodyZip: zip(archive), fullZip: zip([...archive, ...privateEntries]),
   };
 }
 
 export async function verifyRobotAssetPlans(engine, client, token, welcome, fixture) {
-  const { profile, imported, boardIds, sources, body, extension, bodyZip, fullZip } = fixture;
+  const { profile, imported, boardIds, sources, body, extension, drivers, bodyZip, fullZip } = fixture;
   const local = welcome.assetsLocal;
   const headers = { Authorization: 'Bearer ' + token, 'X-SimMaster-Client': welcome.assetSession };
   const post = (action, plan) => engine.request('/v1/assets/' + action, {
@@ -75,7 +77,7 @@ export async function verifyRobotAssetPlans(engine, client, token, welcome, fixt
   };
   if (!local) {
     const direct = { files: body };
-    const mcu = { files: [...body, ...extension], localRobotIds: [profile] };
+    const mcu = { files: [...body, ...extension, ...drivers], localRobotIds: [profile] };
     for (const localRobotIds of [undefined, [], [profile, profile], [imported], ['../invalid']]) {
       assert.equal((await post('plan', { ...mcu, localRobotIds })).status, 400);
     }
@@ -84,7 +86,7 @@ export async function verifyRobotAssetPlans(engine, client, token, welcome, fixt
     await select(profile, false);
     assert.equal((await prepare({ ...direct, localRobotIds: [] })).ready, true);
     const delta = await prepare(mcu);
-    assert.deepEqual(delta.missing.sort(), [...new Set(extension.map(file => file.sha256))].sort());
+    assert.deepEqual(delta.missing.sort(), [...new Set([...extension, ...drivers].map(file => file.sha256))].sort());
     await commit(direct, 400);
     await commit(mcu);
     await select(profile, true);
@@ -116,7 +118,7 @@ export async function verifyRobotAssetPlans(engine, client, token, welcome, fixt
     const unselected = { files: [...manifest, fullZip] };
     await prepare(unselected);
     await commit(unselected, 400);
-    const selected = { ...unselected, localRobotIds: [imported] };
+    const selected = { files: [...manifest, fullZip, ...drivers], localRobotIds: [imported] };
     await prepare(selected);
     await commit(selected);
     await select(imported, true);

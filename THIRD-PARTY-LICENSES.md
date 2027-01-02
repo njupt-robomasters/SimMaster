@@ -3,7 +3,7 @@
 > **许可范围**
 > - 除另有标注外，**SimMaster 源代码、构建与打包脚本、通信协议与原创文档**采用 [MIT License](./LICENSE)。`backend/qemu-mcu/` 中标有 `SPDX-License-Identifier: GPL-2.0-or-later` 的源码按 **GPL-2.0-or-later** 分发。
 > - **源自 DJI / RoboMaster 官方图纸与高校战队开源机械结构的 3D 赛场、道具与战车衍生资产**（`assets/arenas/`、`assets/robots/`）沿用 **CC BY-NC-SA 4.0**（署名-非商业-相同方式共享），**严禁商用**。
-> - **桌面发行包**在 `licenses/` 提供 Chromium、Electron和 Koffi 许可。引擎许可位于引擎根目录与 `runtime/mujoco/`。QEMU 与 OpenOCD 脚本的许可位置见[第 3 节](#3-单片机协同仿真与虚拟调试组件)。下表仅列随仓库或发行包分发的组件与资产。
+> - **桌面发行包**在 `licenses/` 提供 Chromium、Electron 和 Koffi 许可。独立及桌面内置引擎的许可统一收录在各自的 `licenses/engine.txt` 与 `licenses/qemu.txt`。详见[第 3 节](#3-单片机协同仿真与虚拟调试组件)。
 
 ---
 
@@ -42,8 +42,9 @@
 | nlohmann/json | 3.12.0 | MIT | https://github.com/nlohmann/json |
 | pugixml | 1.16 | MIT | https://github.com/zeux/pugixml |
 | miniz | 3.1.2 | MIT | https://github.com/richgel999/miniz |
+| QuickJS-NG | 0.19.0 | MIT | Copyright Fabrice Bellard, Charlie Gordon, Ben Noordhuis and Saúl Ibarra Corretgé · https://github.com/quickjs-ng/quickjs |
 | libjpeg-turbo | 3.2.2 | IJG / BSD-3-Clause | https://github.com/libjpeg-turbo/libjpeg-turbo |
-| MuJoCo (`mujoco.dll` / `libmujoco.so` / `libmujoco.dylib`) | 3.17.0 | Apache-2.0 (`runtime/mujoco/LICENSE`) | Copyright (c) DeepMind Technologies Limited · https://github.com/google-deepmind/mujoco |
+| MuJoCo (`mujoco.dll` / `libmujoco.so` / `libmujoco.dylib`) | 3.17.0 | Apache-2.0 (`licenses/engine.txt`) | Copyright (c) DeepMind Technologies Limited · https://github.com/google-deepmind/mujoco |
 
 ---
 
@@ -59,7 +60,7 @@
 | stb_image | f056911 | MIT / Public Domain | Copyright (c) 2017 Sean Barrett · https://github.com/nothings/stb |
 | DirectX Shader Compiler (`dxcompiler.dll`, `dxil.dll`, Windows) | Windows SDK 10.0.26100 | NCSA / MIT-style | Copyright (c) Microsoft Corporation · https://github.com/microsoft/DirectXShaderCompiler |
 
-> **Apache-2.0 Notice**：`render` 与本地物理引擎分别集成基于 Apache License 2.0 发布的 DiligentCore 与 MuJoCo，完整协议文本见随附 `runtime/mujoco/LICENSE` 或 https://www.apache.org/licenses/LICENSE-2.0 。
+> **Apache-2.0 Notice**：`render` 与本地物理引擎分别集成基于 Apache License 2.0 发布的 DiligentCore 与 MuJoCo，完整协议文本见随附 `licenses/engine.txt` 或 https://www.apache.org/licenses/LICENSE-2.0 。
 
 ---
 
@@ -67,12 +68,12 @@
 
 This software is based in part on the work of the Independent JPEG Group.
 
-独立包根目录和桌面包的 `resources/engine/` 采用同一布局。macOS 对应 `SimMaster.app/Contents/Resources/engine/`。第 1.3 节各库的授权文本随引擎附在 `licenses/` 与 `runtime/mujoco/`。
+独立包根目录和桌面包的 `resources/engine/` 采用同一布局。macOS 对应 `SimMaster.app/Contents/Resources/engine/`。第 1.3 节各库的授权文本与通用 GPL-2.0 全文收录在 `licenses/engine.txt`。
 
 - **rmpp 出厂固件** 由 [南京邮电大学 Potential 战队](https://github.com/njupt-robomasters/rmpp) 提供。2027 版适配裁判通信协议，打包时移除 DWARF 调试信息并保留 ELF 符号表。选装的原始 ELF 与哈希清单位于 桌面包的 `resources/firmware/original/`。固件权利归对应作者所有。
-- **[QEMU](https://www.qemu.org/) 9.2.4** 包含 SimMaster STM32 机器和 TCG，主程序采用 GPL-2.0-or-later。随包提供 `runtime/qemu/{COPYING,COPYING.LIB,NOTICE,LICENSES/}`。按 NOTICE 的完整 Source SHA-256 查找[源码归档](https://github.com/njupt-robomasters/SimMaster/releases/tag/qemu-sources)，跨平台 `SimMaster-QEMU-Source-<sourceHash8>.zip` 附对应源码、构建脚本、依赖及校验记录。
-- **QEMU 依赖** 包括 dtc `b6910bec`。Apple Silicon 包还静态链接 GLib 2.82.5、proxy-libintl 0.4、PCRE2 10.45 与 libffi 3.4.8。各组件的来源与哈希见 `runtime/qemu/NOTICE`，相应许可见 `runtime/qemu/LICENSES/`。
-- **OpenOCD 配置脚本** 与本项目的虚拟调试桥 `openocd_proxy/bin/openocd` 配套使用。`openocd_proxy/scripts/` 脚本取自 [Sysprogs OpenOCD 0.12.0](https://github.com/sysprogs/openocd)（2025-12-11），随附 GPL-2.0-or-later 许可 `COPYING`（其中 NanoXplore 两份配置适用 `BSD-3-Clause.txt`，7 份脚本已标注依赖路径修订，`interface/simmaster.cfg` 为本项目原创）。
+- **[QEMU](https://www.qemu.org/) 9.2.4** 包含 SimMaster STM32 机器和 TCG，主程序采用 GPL-2.0-or-later。按 `runtime/qemu/NOTICE` 的完整 Source SHA-256 查找[源码归档](https://github.com/njupt-robomasters/SimMaster/releases/tag/qemu-sources)，跨平台 `SimMaster-QEMU-Source-<sourceHash8>.zip` 附对应源码、构建脚本、依赖及校验记录。
+- **QEMU 依赖** 包括 dtc `b6910bec`。Apple Silicon 包还静态链接 GLib 2.82.5、proxy-libintl 0.4、PCRE2 10.45 与 libffi 3.4.8。各组件的来源与哈希见 `runtime/qemu/NOTICE`。QEMU 与 dtc 同用 `licenses/engine.txt` 的 GPL-2.0，库及其他依赖许可见 `licenses/qemu.txt`。
+- **OpenOCD 配置脚本** 与本项目的虚拟调试桥 `openocd_proxy/bin/openocd` 配套使用。发行包选用 [Sysprogs OpenOCD 0.12.0](https://github.com/sysprogs/openocd)（2025-12-11）的 STM32F4/H7、接口与 Tcl 依赖，适用 GPL-2.0-or-later。仓库内 NanoXplore 两份配置适用 `BSD-3-Clause.txt`。`interface/simmaster.cfg` 为本项目原创。
 
 ---
 
@@ -87,7 +88,7 @@ This software is based in part on the work of the Independent JPEG Group.
 | **过洞哨兵**<br>(`assets/robots/tunnel_sentry/`) | `【RM2026-元胤哨兵机器人机械结构开源】`<br>华南理工大学 · 华南虎战队 | [论坛 #1969791](https://bbs.robomaster.com/article/1969791) | 二次修改与仿真适配：**调整电机型号、减速比、局部机械结构及控制板/传感器配置**（非原战队 1:1 实车参数，以 `robot.json` / `ecu.json` / `physics/mujoco.xml` 为准）；重建分件材质、装甲挂点、折叠关节与碰撞体。 |
 
 - **授权背景音乐**：《机甲之心》（`assets/audio/bgm/robot_heart.mp3`）由 **华南理工大学 · 华南虎战队 · RoboSouls** 创作，已取得华南理工大学华南虎战队授权用于 SimMaster 非商业展示与仿真体验，著作权归原作者及华南虎战队所有。
-- **战队队徽**：`assets/images/credits/south-china-tigers.png`（华南理工大学 · 华南虎战队）与 `assets/images/credits/born-of-fire.png`（南京航空航天大学金城学院 · Born of Fire 战队）仅用于开源署名与授权致谢展示，标识权利归对应高校战队所有。
+- **战队队徽**：`web/src/assets/images/credits/south-china-tigers.png`（华南理工大学 · 华南虎战队）与 `web/src/assets/images/credits/born-of-fire.png`（南京航空航天大学金城学院 · Born of Fire 战队）仅用于开源署名与授权致谢展示，标识权利归对应高校战队所有。
 - **原创辅助资产**：机器人装甲板数字贴纸图集由脚本程序化绘制；独立体育馆外景（`assets/environments/default_studio/`）由 SimMaster 原创构建。
 
 ---

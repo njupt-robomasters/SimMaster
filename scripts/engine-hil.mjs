@@ -98,7 +98,7 @@ async function verifyHil(client, debug) {
   client.send('mcu.scopeSubscribe', { enabled: true });
   const referee = refereeCapture();
   const status = await client.call('mcu.startHil', {
-    ...arena, backend: 'qemu', boardId: 'up', gdbPort: 0, tclPort: 0, gdbEnabled: debug,
+    ...arena, backend: 'qemu', boardId: 'gimbal', gdbPort: 0, tclPort: 0, gdbEnabled: debug,
     poseShmVersion: 1, publishHz: 60,
   }, 'mcu.hilStatus', 30000);
   assert.ok(status.running, status.error ?? JSON.stringify(status));
@@ -106,7 +106,7 @@ async function verifyHil(client, debug) {
   assert.equal(status.activeRemoteCount, 1, 'Attaching a controller dropped the initial remote collision proxy');
   assert.equal(status.poseShm?.version, 1);
   assert.ok(status.poseShm.joints.length > 0);
-  assert.deepEqual(status.boards.map(b => b.boardId).sort(), ['down', 'up']);
+  assert.deepEqual(status.boards.map(b => b.boardId).sort(), ['chassis', 'gimbal']);
   for (const board of status.boards) {
     assert.equal(board.userFirmware, false);
     assert.equal(path.basename(path.dirname(board.firmwarePath)), 'firmware');
@@ -158,14 +158,19 @@ async function verifyHil(client, debug) {
       assert.ok(next.every(Number.isFinite));
     } finally { reader.close(); }
   }
-  client.send('sim.refereeSync', { ...arena, stage: 6, pausedFromStage: 4 });
+  client.send('sim.refereeSync', { ...arena, resetSequence: 9, stage: 6, pausedFromStage: 4 });
   await client.call('engine.ping', {}, 'engine.pong');
   client.inbox.length = 0;
   const nextPose = async () => (await client.take(m => m.type === 'mcu.hilPose', 'paused pose')).payload;
-  const frozen = (await nextPose()).mcuTimeUs;
-  const reset = await client.call('mcu.resetBoard', { boardId: 'up', action: 'Restart' }, 'mcu.telemetry');
-  assert.equal(reset.boards.find(b => b.boardId === 'up').uptimeUs, 0);
-  assert.equal((await nextPose()).mcuTimeUs, frozen);
+  const paused = await nextPose();
+  const frozen = paused.mcuTimeUs;
+  assert.ok(paused.customUiGraphics.length > 0, 'Missing factory UI before board reset');
+  const reset = await client.call('mcu.resetBoard', { boardId: 'gimbal', action: 'Restart' }, 'mcu.telemetry');
+  assert.equal(reset.boards.find(b => b.boardId === 'gimbal').uptimeUs, 0);
+  client.inbox.length = 0;
+  const restarted = await nextPose();
+  assert.equal(restarted.mcuTimeUs, frozen);
+  assert.deepEqual(restarted.customUiGraphics, [], 'Board reset must clear even a frozen UI');
   client.send('sim.refereeSync', { ...arena, stage: 0 });
   await client.take(m => m.type === 'mcu.hilPose' && m.payload.mcuTimeUs > frozen, 'resumed pose');
   console.log('OK  dual QEMU, MuJoCo, SMP1, CAN, 100 Hz scope, pause, board reset' + (debug ? ', SWD/FastTcl' : ''), {
@@ -246,6 +251,12 @@ async function verifyDualCdcSerial(client) {
   }, 'mcu.hilStatus', 30000);
   assert.ok(hil.running, hil.error ?? JSON.stringify(hil));
   try {
+    const { payload } = await client.take(m => m.type === 'mcu.hilPose' && m.payload.profileId === arena.profileId
+      && m.payload.mcuTimeUs >= 1500000, 'sentry CAN startup', 20000);
+    assert.ok(payload.motors.length > 0 && payload.motors.every(m => m.online && m.feedbackHz > 0));
+    assert.ok(payload.capacitor.connected && payload.capacitor.capacityJ > 0);
+    assert.equal(payload.circuitBreakerTrips, 0);
+    console.log('OK  sentry HIL and CAN feedback', { motors: payload.motors.length, rtf: payload.rtf });
     // 1. Default dual-CDC stays composite on 1-2 with per-port metadata exposed.
     const base = await client.call('sensors.configure', {
       enabled: false, cdcSerialEnabled: true, usbipPort: 0, mid360UdpEnabled: false,
