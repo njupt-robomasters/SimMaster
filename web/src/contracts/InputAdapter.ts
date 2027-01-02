@@ -35,38 +35,6 @@ export interface ExtendedDirectControlInput extends DirectControlInput {
   robotActionTriggers?: string[];
 }
 
-export type TouchControlId =
-  | 'move-stick'
-  | 'aim-pad'
-  | 'btn-fire'
-  | 'btn-autoaim'
-  | 'btn-spin'
-  | 'btn-jump'
-  | 'btn-fold'
-  | 'btn-cap'
-  | 'btn-supply'
-  | 'btn-rune'
-  | 'btn-camera';
-
-export interface TouchWidgetLayout {
-  id: TouchControlId;
-  label: string;
-  /** Normalized screen position (0..1) relative to safe viewport */
-  xPct: number;
-  yPct: number;
-  /** Scale multiplier (0.5..2.0) */
-  scale: number;
-  /** Opacity (0.15..1.0) */
-  opacity: number;
-  visible: boolean;
-}
-
-export interface TouchLayoutPreset {
-  id: string;
-  name: string;
-  widgets: Record<TouchControlId, TouchWidgetLayout>;
-}
-
 export interface KeyBindingsConfig {
   moveForward: string;
   moveBackward: string;
@@ -75,7 +43,6 @@ export interface KeyBindingsConfig {
   spinTop: string;
   jump: string;
   crouchFold: string;
-  superCap: string;
   powerRuneInteract: string;
   quickBuyAmmo: string;
   quickBuyHp: string;
@@ -109,7 +76,6 @@ export const DEFAULT_KEY_BINDINGS: KeyBindingsConfig = {
   spinTop: 'ShiftLeft',
   jump: 'KeyE',
   crouchFold: 'ControlLeft',
-  superCap: 'ShiftLeft',
   powerRuneInteract: 'KeyF',
   quickBuyAmmo: 'KeyO',
   quickBuyHp: 'KeyH',
@@ -145,7 +111,6 @@ export const NATIVE_KEY_BINDINGS: Required<Omit<NativeKeyBindingsConfig, 'openOs
   legLow: 'KeyZ',
   legMiddle: 'KeyX',
   legHigh: 'KeyC',
-  superCap: 'ShiftLeft',
   powerRuneInteract: 'KeyF',
   quickBuyAmmo: 'KeyO',
   quickBuyHp: 'KeyH',

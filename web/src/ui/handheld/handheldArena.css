@@ -1,8 +1,11 @@
 /* Live controls use CSS pixels; touch axes reserve these same safe-area bands. */
 .hh-arena {
   position: fixed;
-  container: arena-toolbar / inline-size;
-  inset: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+  container: arena-toolbar / size;
+  inset: var(--sm-safe-top, env(safe-area-inset-top, 0px))
+         var(--sm-safe-right, env(safe-area-inset-right, 0px))
+         var(--sm-safe-bottom, env(safe-area-inset-bottom, 0px))
+         var(--sm-safe-left, env(safe-area-inset-left, 0px));
   z-index: 30;
   pointer-events: none;
   color: #eff7ff;
@@ -147,7 +150,7 @@
   color: #6dcaff;
 }
 
-@media (max-width: 720px) {
+@container arena-toolbar (max-width: 720px) {
   .hh-team {
     flex-direction: column-reverse;
     font-size: 10px;
@@ -210,11 +213,15 @@
 
 /* Leave space for the upper hand controls on both sides, including the three-finger preset. */
 .hh-feed {
-  --safe-width: calc(var(--arena-width, 100vw) - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
+  --safe-width: calc(var(--arena-width, 100vw) - var(--sm-safe-left, env(safe-area-inset-left, 0px)) - var(--sm-safe-right, env(safe-area-inset-right, 0px)));
   --feed-column: min(100%, var(--safe-width) * .44);
-  left: calc(env(safe-area-inset-left, 0px) + var(--safe-width) / 2);
+  left: calc(var(--sm-safe-left, env(safe-area-inset-left, 0px)) + var(--safe-width) / 2);
   width: min(522px, var(--safe-width) * .62);
   gap: 4px;
+}
+
+html[data-landscape-fallback] .hh-feed {
+  top: calc(var(--sm-safe-top, 0px) + 54px) !important;
 }
 
 .hh-feed [data-under-gold-capture-banners],
@@ -249,7 +256,7 @@
   padding: 4px 9px 5px;
   border: 1px solid #7599b853;
   border-radius: 7px;
-  font-size: clamp(11px, 1.6vw, 13px);
+  font-size: clamp(11px, 1.6cqi, 13px);
   line-height: 16px;
   background: #09131fe6;
 }
@@ -327,9 +334,11 @@
 .hh-secondary:active:not(:disabled) { filter: brightness(1.2); }
 
 .hh-map {
-  --map-height: calc(var(--arena-height, 100dvh) - 66px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
-  padding: env(safe-area-inset-top, 0px) calc(12px + env(safe-area-inset-right, 0px))
-    calc(8px + env(safe-area-inset-bottom, 0px)) calc(12px + env(safe-area-inset-left, 0px));
+  --map-height: calc(var(--arena-height, 100dvh) - 66px - var(--sm-safe-top, env(safe-area-inset-top, 0px)) - var(--sm-safe-bottom, env(safe-area-inset-bottom, 0px)));
+  padding: var(--sm-safe-top, env(safe-area-inset-top, 0px))
+    calc(12px + var(--sm-safe-right, env(safe-area-inset-right, 0px)))
+    calc(8px + var(--sm-safe-bottom, env(safe-area-inset-bottom, 0px)))
+    calc(12px + var(--sm-safe-left, env(safe-area-inset-left, 0px)));
   background: #091420f7;
   touch-action: manipulation;
   overscroll-behavior: contain;
@@ -337,13 +346,15 @@
 
 .hh-respawn,
 [data-handheld-hud] [data-penalty-screen] {
-  padding: calc(54px + env(safe-area-inset-top, 0px)) calc(12px + env(safe-area-inset-right, 0px))
-    calc(8px + env(safe-area-inset-bottom, 0px)) calc(12px + env(safe-area-inset-left, 0px));
+  padding: calc(54px + var(--sm-safe-top, env(safe-area-inset-top, 0px)))
+    calc(12px + var(--sm-safe-right, env(safe-area-inset-right, 0px)))
+    calc(8px + var(--sm-safe-bottom, env(safe-area-inset-bottom, 0px)))
+    calc(12px + var(--sm-safe-left, env(safe-area-inset-left, 0px)));
 }
 
 [data-handheld-hud] [data-penalty-headline] {
   margin-bottom: 12px;
-  font-size: clamp(20px, 8dvh, 32px);
+  font-size: clamp(20px, calc(var(--arena-height, 100dvh) * 0.08), 32px);
 }
 
 .hh-respawn [data-hud-modal="respawn-card"] {
@@ -354,8 +365,10 @@
 }
 
 [data-handheld-settlement] {
-  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
-    env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+  padding: var(--sm-safe-top, env(safe-area-inset-top, 0px))
+    var(--sm-safe-right, env(safe-area-inset-right, 0px))
+    var(--sm-safe-bottom, env(safe-area-inset-bottom, 0px))
+    var(--sm-safe-left, env(safe-area-inset-left, 0px));
 }
 
 [data-handheld-settlement] [data-settlement-stage="2"] {

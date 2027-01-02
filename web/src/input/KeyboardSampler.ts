@@ -46,7 +46,6 @@ export interface KeyboardSampleFrame {
   moveRight: number;
   spinCcw: boolean;
   spinCw: boolean;
-  superCapCode: string;
 }
 
 /** Key order decides opposing axes. VT13 uses physical codes independently of player bindings. */
@@ -82,8 +81,6 @@ export class KeyboardSampler {
       moveRight: this.resolveOpposingAxis(kb.moveRight, kb.moveLeft),
       spinCcw: this.isCodePressed(resolveSpinCcwCode(kb)),
       spinCw: this.isCodePressed(kb.spinTopCw ?? NATIVE_KEY_BINDINGS.spinTopCw),
-      // Gamepad callbacks can clear held keys before the boost state is read.
-      superCapCode: kb.superCap,
     };
   }
 

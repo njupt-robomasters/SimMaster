@@ -208,9 +208,16 @@ export function SoloSetupPanel() {
           className="mb-2.5 shrink-0"
         />
 
-        <div data-menu-grid className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[0.95fr_1.2fr] gap-5 overflow-hidden">
+        <div
+          data-menu-grid
+          className={`flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[0.95fr_1.2fr] gap-5 ${
+            handheld
+              ? 'overflow-hidden'
+              : 'overflow-y-auto lg:overflow-hidden sm-scroll content-start lg:content-stretch pr-0.5 lg:pr-0'
+          }`}
+        >
           {/* LEFT COLUMN: Clean 4-Arena Selector (1:1 Native Layout) */}
-          <div className="min-h-0 overflow-y-auto sm-scroll pr-1.5 space-y-2.5">
+          <div className={`${handheld ? 'min-h-0 overflow-y-auto' : 'lg:min-h-0 lg:overflow-y-auto'} sm-scroll pr-1.5 space-y-2.5`}>
             <div className="pb-0.5">
               <span className="sm-eyebrow">{isEn ? 'SELECT ARENA' : '选择赛场'}</span>
             </div>
@@ -253,8 +260,8 @@ export function SoloSetupPanel() {
             showBrackets
             surfaceColor="rgba(15, 22, 34, 0.86)"
             borderColor="#334964"
-            className="min-h-0 flex flex-col"
-            bodyClassName="sm-match-options flex-1 min-h-0 flex flex-col px-5 py-3.5 overflow-y-auto sm-scroll space-y-2.5"
+            className={`${handheld ? 'min-h-0' : 'lg:min-h-0'} flex flex-col`}
+            bodyClassName={`sm-match-options flex-1 ${handheld ? 'min-h-0 overflow-y-auto' : 'lg:min-h-0 lg:overflow-y-auto'} flex flex-col px-5 py-3.5 sm-scroll space-y-2.5`}
           >
             {/* Arena Title + Aspect-Exact Minimap Preview (Zero Letterboxing) */}
             <div className="flex items-center justify-between gap-4">

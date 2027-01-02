@@ -37,7 +37,7 @@ function readPreset(id: HandheldPresetId, presets: unknown[]): HandheldPreset {
   if (typeof data.stickDeadzone === 'number') preset.stickDeadzone = clampStickDeadzone(data.stickDeadzone);
   if (!isRecord(data.widgets)) return preset;
 
-  // Keep valid core controls and dynamic `action:<id>` overrides; silently drop stale legacy keys.
+  // Keep valid core controls and dynamic `action:<id>` overrides; ignore unknown keys.
   for (const [key, item] of Object.entries(data.widgets)) {
     if (!isValidHandheldControlId(key) || !isRecord(item)) continue;
     const adjustment: HandheldAdjustment = {
@@ -53,7 +53,7 @@ function readPreset(id: HandheldPresetId, presets: unknown[]): HandheldPreset {
 }
 
 function loadHandheldLayout(storage: StorageLike | null): HandheldLayout {
-  const saved = storage && readLayout(storage, HANDHELD_LAYOUT_KEY)?.layout;
+  const saved = storage ? readLayout(storage, HANDHELD_LAYOUT_KEY) : null;
   const layout = saved && layoutVersion(saved) === 1 ? saved : undefined;
   const presets = layout?.presets ?? [];
   return {
@@ -63,12 +63,12 @@ function loadHandheldLayout(storage: StorageLike | null): HandheldLayout {
   };
 }
 
-/** Phone presets use safe-area coordinates and never replace a tablet's independent layout. */
+/** Unified single-version touch layout store shared by phone and tablet surfaces. */
 export class HandheldLayoutStore {
   private state: HandheldLayout;
   private readonly listeners = new Set<() => void>();
 
-  constructor(private readonly storage = getDefaultStorage()) {
+  constructor(private readonly storage: StorageLike | null = getDefaultStorage()) {
     this.state = loadHandheldLayout(storage);
   }
 

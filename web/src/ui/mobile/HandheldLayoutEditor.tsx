@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState, type PointerEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent } from 'react';
 import { Check, Eye, EyeOff, Move, RotateCcw, Settings2, X } from 'lucide-react';
 import { landscapePoint } from '@/app/PhoneViewport';
 import type { RobotControllerActionSpec } from '@/contracts';
@@ -13,7 +13,7 @@ import {
   type HandheldPreset, type HandheldWidget, type StageSize,
 } from './handheldLayout';
 import {
-  activeHandheldPreset, handheldLayoutStore, replaceHandheldPreset, type HandheldLayout,
+  activeHandheldPreset, handheldLayoutStore, replaceHandheldPreset,
 } from './handheldLayoutStore';
 import { useHandheldStage } from './useHandheldStage';
 import { HandheldWidgetView, handheldLabel } from './HandheldWidgetView';
@@ -95,7 +95,9 @@ interface Drag {
   startX: number;
   startY: number;
   widget: HandheldWidget;
-  before: HandheldLayout;
+  moved: boolean;
+  dx: number;
+  dy: number;
 }
 
 interface EditorProps {
@@ -104,6 +106,9 @@ interface EditorProps {
   actions?: readonly RobotControllerActionSpec[];
 }
 
+const SIDE_MARGIN = 8;
+const TOP_MARGIN = 56;
+const clamp = (n: number, min: number, max: number) => Math.max(min, Math.min(max, n));
 const fraction = (px: number, total: number) => Math.max(0, Math.min(1, px / total));
 
 export function HandheldLayoutEditor({ onClose, viewportSize, actions: actionsOverride }: EditorProps) {
@@ -120,54 +125,92 @@ export function HandheldLayoutEditor({ onClose, viewportSize, actions: actionsOv
   const preset = activeHandheldPreset(draft);
   const drag = useRef<Drag | null>(null);
   const { ref, size, widgets } = useHandheldStage(preset, viewportSize, robotActions);
+  const sizeRef = useRef(size);
+  sizeRef.current = size;
+  const widgetsById = useRef(new Map<HandheldControlId, HandheldWidget>());
+  widgetsById.current.clear();
+  for (const widget of widgets) widgetsById.current.set(widget.id, widget);
   const selected = widgets.find(({ id }) => id === selectedId) ?? widgets[0];
 
-  const finish = useCallback((event?: PointerEnd) => {
-    const owner = drag.current;
-    if (!owner || (event && owner.pointerId !== event.pointerId)) return;
-    drag.current = null;
-    releasePointer(owner);
-    if (event?.type !== 'pointerup') setDraft(owner.before);
+  const updatePreset = useCallback((next: HandheldPreset) => {
+    setDraft((prev) => replaceHandheldPreset(prev, next));
   }, []);
 
-  useTouchTermination(finish);
-
-  function updatePreset(next: HandheldPreset) {
-    setDraft((prev) => replaceHandheldPreset(prev, next));
-  }
-
-  function updateWidget(id: HandheldControlId, patch: HandheldAdjustment) {
+  const updateWidget = useCallback((id: HandheldControlId, patch: HandheldAdjustment) => {
     setDraft((prev) => {
       const current = activeHandheldPreset(prev);
       const nextWidgets = { ...current.widgets, [id]: { ...current.widgets[id], ...patch } };
       return replaceHandheldPreset(prev, { ...current, widgets: nextWidgets });
     });
-  }
+  }, []);
 
-  function start(event: PointerEvent<HTMLButtonElement>, widget: HandheldWidget) {
+  const finish = useCallback((event?: PointerEnd) => {
+    const owner = drag.current;
+    if (!owner || (event && owner.pointerId !== event.pointerId)) return;
+    drag.current = null;
+    owner.currentTarget.style.transform = '';
+    releasePointer(owner);
+    if (event?.type === 'pointerup' && owner.moved) {
+      const { id, left, top, width, height } = owner.widget;
+      const stage = sizeRef.current;
+      updateWidget(id, {
+        xPct: fraction(left + width / 2 + owner.dx, stage.width),
+        yPct: fraction(top + height / 2 + owner.dy, stage.height),
+      });
+    }
+  }, [updateWidget]);
+
+  useTouchTermination(finish);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
+
+  const start = useCallback((event: PointerEvent<HTMLButtonElement>) => {
     event.preventDefault();
     if (drag.current || event.button !== 0) return;
     const { pointerId, currentTarget } = event;
+    const id = currentTarget.dataset.editorWidgetId as HandheldControlId | undefined;
+    const widget = id ? widgetsById.current.get(id) : undefined;
+    if (!widget) return;
     const { x: startX, y: startY } = landscapePoint(event.clientX, event.clientY);
-    drag.current = { pointerId, currentTarget, startX, startY, widget, before: draft };
+    drag.current = { pointerId, currentTarget, startX, startY, widget, moved: false, dx: 0, dy: 0 };
     select(widget.id);
     capturePointer(event);
-  }
+  }, []);
 
-  function move(event: PointerEvent<HTMLButtonElement>) {
+  const move = useCallback((event: PointerEvent<HTMLButtonElement>) => {
     const owner = drag.current;
     if (owner?.pointerId !== event.pointerId) return;
     const { x, y } = landscapePoint(event.clientX, event.clientY);
-    const dx = x - owner.startX;
-    const dy = y - owner.startY;
-    if (Math.abs(dx) + Math.abs(dy) < 3) return;
-    const { id, left, top, width, height } = owner.widget;
-    setTuning(false);
-    updateWidget(id, {
-      xPct: fraction(left + width / 2 + dx, size.width),
-      yPct: fraction(top + height / 2 + dy, size.height),
-    });
-  }
+    const rawDx = x - owner.startX;
+    const rawDy = y - owner.startY;
+    if (!owner.moved && Math.abs(rawDx) + Math.abs(rawDy) < 3) return;
+    if (!owner.moved) {
+      owner.moved = true;
+      setTuning(false);
+    }
+    const { left, top, width, height } = owner.widget;
+    const stage = sizeRef.current;
+    const clampedLeft = clamp(Math.round(left + rawDx), SIDE_MARGIN, Math.max(SIDE_MARGIN, stage.width - width - SIDE_MARGIN));
+    const clampedTop = clamp(Math.round(top + rawDy), TOP_MARGIN, Math.max(TOP_MARGIN, stage.height - height - SIDE_MARGIN));
+    owner.dx = clampedLeft - left;
+    owner.dy = clampedTop - top;
+    // Preview drag purely via GPU transform (zero React re-renders, zero collision search, zero storage writes per pixel).
+    owner.currentTarget.style.transform = `translate3d(${owner.dx}px, ${owner.dy}px, 0)`;
+  }, []);
+
+  const handleWidgetClick = useCallback((event: MouseEvent<HTMLButtonElement>) => {
+    const id = event.currentTarget.dataset.editorWidgetId as HandheldControlId | undefined;
+    if (id) select(id);
+  }, []);
 
   function save() {
     handheldLayoutStore.save(draft);
@@ -209,9 +252,9 @@ export function HandheldLayoutEditor({ onClose, viewportSize, actions: actionsOv
           <HandheldWidgetView
             key={widget.id} widget={widget} en={en} data-selected={selected.id === widget.id}
             aria-pressed={selected.id === widget.id}
-            onPointerDown={(event) => start(event, widget)} onPointerMove={move}
+            onPointerDown={start} onPointerMove={move}
             onPointerUp={finish} onPointerCancel={finish} onLostPointerCapture={finish}
-            onClick={() => select(widget.id)}
+            onClick={handleWidgetClick}
           />
         ))}
         {tuning && selected && (
