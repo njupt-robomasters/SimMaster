@@ -44,19 +44,6 @@ export function handlePlayerAction(action: PlayerActionKind, amount?: number) {
   }
 }
 
-export function handleToggleAimbotPreview() {
-  const st = useAppStore.getState();
-  const t = createLanguageTranslator(st.language);
-  const cur = st.renderQuality.previewAimbotCamera;
-  st.patchRenderQuality({ previewAimbotCamera: !cur });
-  st.pushToast(
-    'info',
-    !cur ? t('web.arenaCmd.aimbotPreviewOn') : t('web.arenaCmd.aimbotPreviewOff'),
-    2400,
-    'camera:aimbot-preview',
-  );
-}
-
 export function handleScoreEdit(target: ScoreboardEditTarget, value: number, extra?: number) {
   const st = useAppStore.getState();
   if (st.commands.editScoreboardField) {

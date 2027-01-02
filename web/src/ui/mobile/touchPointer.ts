@@ -6,9 +6,7 @@ const ADDRESS_BAR_RESIZE_MAX_PX = 120;
 export function capturePointer({ currentTarget, pointerId }: ReactPointerEvent): void {
   try {
     currentTarget.setPointerCapture?.(pointerId);
-  } catch {
-    // Synthetic events may not have a live pointer to capture.
-  }
+  } catch { /* intentionally ignored: synthetic events may not have a live pointer to capture */ }
 }
 
 export function releasePointer({ currentTarget, pointerId }: Pick<ReactPointerEvent, 'currentTarget' | 'pointerId'>): void {
@@ -16,9 +14,7 @@ export function releasePointer({ currentTarget, pointerId }: Pick<ReactPointerEv
     if (currentTarget.hasPointerCapture?.(pointerId)) {
       currentTarget.releasePointerCapture?.(pointerId);
     }
-  } catch {
-    // The browser can release capture before the cancellation event arrives.
-  }
+  } catch { /* intentionally ignored: the browser can release capture before the cancellation event arrives */ }
 }
 
 export type PointerEnd = Pick<PointerEvent, 'pointerId' | 'type'>;

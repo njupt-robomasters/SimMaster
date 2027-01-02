@@ -19,9 +19,7 @@ function closeBitmapOnce(state: SharedBitmapState): void {
   state.closed = true;
   try {
     state.bitmap.close();
-  } catch {
-    // ignore already-closed ImageBitmap
-  }
+  } catch { /* intentionally ignored: already-closed ImageBitmap */ }
 }
 
 export const isSharedBitmap = (image: object): boolean => sharedBitmaps.has(image);

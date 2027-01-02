@@ -459,7 +459,7 @@ describe('Issue #92 — Single-source isTextEntryTarget & capture-phase Escape +
     setInput(hpInput, '120');
     dispatchKey('keydown', { key: 'Enter', code: 'Enter' }, hpInput);
     expect(onRefereeAction).toHaveBeenCalledTimes(1);
-    expect(onRefereeAction).toHaveBeenCalledWith('set_hp', 3, 120);
+    expect(onRefereeAction).toHaveBeenCalledWith('set-hp', 3, 120);
 
     // 2. ValueEditorPopup input receives Escape directly (not swallowed by capture listener) and closes without committing
     onRefereeAction.mockClear();

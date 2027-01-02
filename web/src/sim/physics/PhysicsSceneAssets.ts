@@ -1,7 +1,7 @@
 import type { ArenaId } from '@/contracts';
 import { isRobotBodyPath, isSafeRelativePath } from '@/contracts/RobotAssetPaths';
 import { assetManager } from '@/assets';
-import { bytesToHex, sha256Sync } from '@/identity/cryptoPrimitives';
+import { bytesToHex, sha256Sync } from '@/contracts/cryptoPrimitives';
 import type { RobotManifest } from '../types';
 import { getSharedControllerModules } from './controllerRuntime';
 import { extractUniqueMeshFiles } from './mjcfXmlUtils';
@@ -88,9 +88,7 @@ export class PhysicsSceneAssets {
         if (cachedBlob) {
           return new Response(cachedBlob, { status: 200 });
         }
-      } catch {
-        // Gracefully fall back to direct fetchImpl below
-      }
+      } catch { /* intentionally ignored: gracefully fall back to direct fetchImpl below */ }
     }
 
     return fetchImpl(fallbackUrl);

@@ -1,5 +1,3 @@
-export type ScopeTabId = 'waveform' | 'indicators';
-
 export type ScopeCategoryId = 'referee' | 'motor' | 'battery' | 'capacitor';
 
 export type ScopeWireType =
@@ -68,10 +66,6 @@ export interface RefereeSignalDef {
   maxValue?: number;
   unit: string;
   precision: number;
-  /** Optional aliases accepted when reading legacy OscilloscopeSample.values keys */
-  legacySampleKeys?: readonly string[];
-  /** Optional multiplier applied when reading a legacy key (e.g. supercap % -> buffer J) */
-  legacyScale?: number;
 }
 
 export interface SelectedScopeChannel {

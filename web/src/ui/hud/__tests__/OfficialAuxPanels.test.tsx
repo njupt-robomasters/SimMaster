@@ -698,7 +698,6 @@ describe('BigMapOverlay & OfficialAuxPanelsHost KeyM — 2027 Tactical Big Map',
         viewerTeam: 'spectator',
         assistInfoEnhanced: false,
         robots: sampleRobots.map((r) => ({ ...r, isLocalPlayer: false })),
-        observerPose: { x: 0, y: 0, yawRad: 0 },
       }),
     );
     expect(html3v3).toContain('RMUL 2027 3V3');
@@ -707,10 +706,9 @@ describe('BigMapOverlay & OfficialAuxPanelsHost KeyM — 2027 Tactical Big Map',
     expect(html3v3).not.toContain('#00DBFF');
   });
 
-  it('triggers onMinimapPing on left-click, onTacticalMove on right-click, and onClose on button click', () => {
+  it('triggers onMinimapPing on left-click and onClose on button click', () => {
     const snap = makeFull7v7Snapshot();
     const onMinimapPing = vi.fn();
-    const onTacticalMove = vi.fn();
     const onClose = vi.fn();
     const container = mount(
       React.createElement(BigMapOverlay, {
@@ -719,7 +717,6 @@ describe('BigMapOverlay & OfficialAuxPanelsHost KeyM — 2027 Tactical Big Map',
         assistInfoEnhanced: true,
         robots: sampleRobots,
         onMinimapPing,
-        onTacticalMove,
         onClose,
       }),
     );
@@ -730,11 +727,6 @@ describe('BigMapOverlay & OfficialAuxPanelsHost KeyM — 2027 Tactical Big Map',
     });
     expect(onMinimapPing).toHaveBeenCalledTimes(1);
     expect(onMinimapPing.mock.calls[0][2]).toBe('rmuc2027_7v7');
-
-    act(() => {
-      svg.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 378, clientY: 196 }));
-    });
-    expect(onTacticalMove).toHaveBeenCalledTimes(1);
 
     const closeBtn = container.querySelector<HTMLButtonElement>('[data-bigmap-close]')!;
     act(() => {

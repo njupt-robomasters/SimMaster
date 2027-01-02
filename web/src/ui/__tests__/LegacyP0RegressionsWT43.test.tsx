@@ -480,6 +480,10 @@ describe('WT-43 Legacy P0 & P1 Regressions Suite', () => {
       vi.spyOn(simMasterRuntime.localEngine, 'isConnected').mockReturnValue(true);
       vi.spyOn(simMasterRuntime.localEngine, 'mcuStartHil').mockImplementation(startHilSpy);
       vi.spyOn(simMasterRuntime.localEngine, 'sendMcuUpdateConfig').mockImplementation(updateConfigSpy);
+      useAppStore.getState().registerCommands({
+        setMcuSupplyVoltage: (v) => simMasterRuntime.engineBridge.setMcuSupplyVoltage(v),
+        setMcuElectricalConfig: (p) => simMasterRuntime.engineBridge.setMcuElectricalConfig(p),
+      });
 
       const container = await mount(
         <QuickSimPopover

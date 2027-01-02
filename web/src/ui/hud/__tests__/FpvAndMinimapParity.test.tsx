@@ -750,17 +750,6 @@ describe('Wave 6C Sweep A — Hit Direction Azimuth, Outpost 1000 HP Seed, BigMa
     expect(htmlNoTactical).not.toContain('data-bigmap-zone');
     expect(htmlNoTactical).toContain('左键标点');
     expect(htmlNoTactical).not.toContain('战术路径');
-
-    const htmlWithTactical = renderToStaticMarkup(
-      React.createElement(BigMapOverlay, {
-        snapshot: snap3v3,
-        viewerTeam: 'red',
-        assistInfoEnhanced: true,
-        robots: [],
-        onTacticalMove: () => {},
-      }),
-    );
-    expect(htmlWithTactical).toContain('右键 / Shift+左键 战术路径');
   });
 
   it('renders SupplyExchangeModals confirm button with rounded-[4px] and no chamfer clipPath', () => {

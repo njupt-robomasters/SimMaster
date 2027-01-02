@@ -292,9 +292,7 @@ export class ThreePostPipeline {
         if (!this.scheduledRetiredWebGpu.delete(pipeline)) continue;
         try {
           pipeline.disposeResources();
-        } catch {
-          // The device may already have been released.
-        }
+        } catch { /* intentionally ignored: the device may already have been released */ }
       }
     };
 

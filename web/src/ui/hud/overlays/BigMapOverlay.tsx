@@ -26,11 +26,9 @@ export interface BigMapOverlayProps {
   viewerTeam: TeamSide;
   assistInfoEnhanced?: boolean;
   robots: readonly MinimapRobotPose[];
-  observerPose?: { x: number; y: number; yawRad: number };
   pings?: readonly MinimapPing[];
   controlZones?: readonly ControlZoneDisplayItem[];
   onMinimapPing?: (worldX: number, worldY: number, arenaId: ArenaId) => void;
-  onTacticalMove?: (worldX: number, worldY: number, arenaId: ArenaId) => void;
   onClose?: () => void;
   hudScale?: number;
 }
@@ -56,8 +54,8 @@ export function BigMapOverlay(props: BigMapOverlayProps) {
 }
 
 function InteractiveBigMap({
-  snapshot, viewerTeam, assistInfoEnhanced = true, robots, observerPose: _observerPose,
-  pings = [], onMinimapPing, onTacticalMove, onClose, hudScale = 1, handheld = false,
+  snapshot, viewerTeam, assistInfoEnhanced = true, robots,
+  pings = [], onMinimapPing, onClose, hudScale = 1, handheld = false,
 }: BigMapOverlayProps) {
   const svgRef = useRef<SVGSVGElement | null>(null);
   const pingSeqRef = useRef(1);
@@ -110,16 +108,6 @@ function InteractiveBigMap({
     } else {
       pushPing(w.x, w.y);
     }
-    if (e.shiftKey) onTacticalMove?.(w.x, w.y, arenaId);
-  };
-
-  const handleContextMenu = (e: React.MouseEvent<SVGSVGElement>) => {
-    if (!onTacticalMove) return;
-    e.preventDefault();
-    const w = toWorld(e);
-    if (!w) return;
-    if (!onMinimapPing) pushPing(w.x, w.y);
-    onTacticalMove(w.x, w.y, arenaId);
   };
 
   const show7v7 = hasOfficial7v7Props(arenaId);
@@ -217,7 +205,7 @@ function InteractiveBigMap({
 
               <svg ref={svgRef} preserveAspectRatio="none" viewBox={`0 0 ${BIG_MAP_WIDTH} ${BIG_MAP_HEIGHT}`}
                 className="absolute inset-0 h-full w-full cursor-crosshair select-none" onClick={handleClick}
-                onContextMenu={handleContextMenu} aria-label={t('web.bigMap.interactiveAria', arenaLabel)}
+                aria-label={t('web.bigMap.interactiveAria', arenaLabel)}
                 data-bigmap-surface>
                 {(!imgUrl || imgFailed) && (
                   <g>
@@ -242,7 +230,7 @@ function InteractiveBigMap({
               <span className="inline-flex items-center gap-1"><span className="inline-block h-2 w-2 rounded-full" style={{ background: OFFICIAL_RED }} />{t('web.team.red')}</span>
               <span className="inline-flex items-center gap-1"><span className="inline-block h-2 w-2 rounded-full" style={{ background: OFFICIAL_BLUE }} />{t('web.team.blue')}</span>
               <span className="text-[#4E647C]">|</span>
-              <span>{onTacticalMove ? t('web.bigMap.hintPingPath') : t('web.bigMap.hintPingOnly')}</span>
+              <span>{t('web.bigMap.hintPingOnly')}</span>
             </div>
             <span className="font-mono text-[#B7C8DB]">{t('web.bigMap.shortcutHint')}</span>
           </div>}

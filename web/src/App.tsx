@@ -32,6 +32,7 @@ import { useSiteStatsHeartbeat } from '@/ui/panels/mainMenu/SiteStatsBadge';
 import { shouldDisplaySplash, SplashView } from '@/ui/panels/SplashView';
 import { ArenaViewport } from '@/ui/ArenaViewport';
 import { RayTracingStartupOverlay } from '@/ui/arena/RayTracingStartupOverlay';
+import { GlobalTopChromeView } from '@/ui/arena/GlobalTopChromeView';
 import { canShowRobotTools } from '@/ui/panels/diagnosticFocusOrder';
 
 export {
@@ -358,7 +359,12 @@ function SimMasterShell() {
       {desktopExit ? (
         <RoomBlockingDialog blocker={{ exit: desktopExit }} />
       ) : blockingReason ? (
-        <RoomBlockingDialog blocker={{ reason: blockingReason }}>
+        <RoomBlockingDialog
+          blocker={{ reason: blockingReason }}
+          renderTopChrome={(extraActions) => (
+            <GlobalTopChromeView showRobotPill={false} extraActions={extraActions} />
+          )}
+        >
           {sharedOverlayOpen && sharedOverlays}
         </RoomBlockingDialog>
       ) : (

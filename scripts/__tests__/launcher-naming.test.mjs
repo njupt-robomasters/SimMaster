@@ -695,7 +695,7 @@ test('build-render isX64DeveloperPrompt rejects 32-bit x86 VS prompts and accept
 test('ci-check selects web, native contract and render profiles', () => {
   assert.deepEqual(
     CI_CHECK_STEPS.map((s) => s.id),
-    ['proto-check', 'web-tsc', 'web-test', 'web-build', 'desktop-build-test', 'scripts-test', 'engine-contract', 'render-build'],
+    ['proto-check', 'web-dag', 'web-tsc', 'web-test', 'web-build', 'desktop-build-test', 'scripts-test', 'engine-contract', 'render-build'],
   );
   assert.equal(detectCiHostRid('win32', 'x64'), 'windows-x64');
   assert.equal(detectCiHostRid('linux', 'x64'), 'linux-x64');
@@ -703,19 +703,19 @@ test('ci-check selects web, native contract and render profiles', () => {
   // Full default skips opt-in render-build
   assert.deepEqual(
     selectCiSteps(parseCiCheckArgs([])).map((s) => s.id),
-    ['proto-check', 'web-tsc', 'web-test', 'web-build', 'desktop-build-test', 'scripts-test', 'engine-contract'],
+    ['proto-check', 'web-dag', 'web-tsc', 'web-test', 'web-build', 'desktop-build-test', 'scripts-test', 'engine-contract'],
   );
 
   // --fast skips web-build
   assert.deepEqual(
     selectCiSteps(parseCiCheckArgs(['--fast'])).map((s) => s.id),
-    ['proto-check', 'web-tsc', 'web-test', 'desktop-build-test', 'scripts-test', 'engine-contract'],
+    ['proto-check', 'web-dag', 'web-tsc', 'web-test', 'desktop-build-test', 'scripts-test', 'engine-contract'],
   );
 
   // --with-render appends render-build
   assert.deepEqual(
     selectCiSteps(parseCiCheckArgs(['--fast', '--with-render'])).map((s) => s.id),
-    ['proto-check', 'web-tsc', 'web-test', 'desktop-build-test', 'scripts-test', 'engine-contract', 'render-build'],
+    ['proto-check', 'web-dag', 'web-tsc', 'web-test', 'desktop-build-test', 'scripts-test', 'engine-contract', 'render-build'],
   );
 
   // --only respects requested order and rejects unknown step names
@@ -730,11 +730,11 @@ test('ci-check selects web, native contract and render profiles', () => {
   assert.deepEqual(Object.keys(CI_CHECK_PROFILES), ['web', 'engine', 'render', 'all']);
   assert.deepEqual(
     selectCiSteps(parseCiCheckArgs(['web'])).map((s) => s.id),
-    ['proto-check', 'web-tsc', 'web-test', 'web-build', 'desktop-build-test', 'scripts-test'],
+    ['proto-check', 'web-dag', 'web-tsc', 'web-test', 'web-build', 'desktop-build-test', 'scripts-test'],
   );
   assert.deepEqual(
     selectCiSteps(parseCiCheckArgs(['--profile', 'web', '--fast'])).map((s) => s.id),
-    ['proto-check', 'web-tsc', 'web-test', 'desktop-build-test', 'scripts-test'],
+    ['proto-check', 'web-dag', 'web-tsc', 'web-test', 'desktop-build-test', 'scripts-test'],
   );
   assert.deepEqual(
     selectCiSteps(parseCiCheckArgs(['--profile=engine'])).map((s) => s.id),

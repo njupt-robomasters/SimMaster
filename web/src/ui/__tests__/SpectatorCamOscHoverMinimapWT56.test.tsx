@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { mockHudCanvas } from './hudCanvas';
 import { createUiTestRoot } from './uiTestRoot';
 import {
-  DEFAULT_KEY_BINDINGS,
   NATIVE_KEY_BINDINGS,
   type ArenaId,
   type CameraMode,
@@ -263,9 +262,7 @@ describe('WT-56 #1: Spectator Camera Gate (1 FPV / 2 TPV requires clicking an ON
 
 describe('WT-56 #2: Remove F9 Oscilloscope Hotkey & Gate Oscilloscope to Logged-In Robot via Control Panel ONLY', () => {
   it('removes F9 from keybindings, InputAdapter, ControlHintStrip, and F12ShortcutsHelpModal', () => {
-    expect('openOscilloscope' in DEFAULT_KEY_BINDINGS).toBe(false);
     expect('openOscilloscope' in NATIVE_KEY_BINDINGS).toBe(false);
-    expect(Object.values(DEFAULT_KEY_BINDINGS)).not.toContain('F9');
     expect(Object.values(NATIVE_KEY_BINDINGS)).not.toContain('F9');
 
     const f12Html = renderToStaticMarkup(React.createElement(F12ShortcutsHelpModal, { arenaId: 'rmuc2027_7v7' }));
@@ -432,7 +429,6 @@ describe('WT-56 #4: Zero Phantom Center Cyan Dot & Triangle FOV Cone on Minimap 
           viewerTeam: 'spectator',
           assistInfoEnhanced: false,
           robots: [],
-          observerPose: { x: 0, y: 0, yawRad: 0 },
         }),
       );
 
@@ -453,7 +449,6 @@ describe('WT-56 #4: Zero Phantom Center Cyan Dot & Triangle FOV Cone on Minimap 
           viewerTeam: 'spectator',
           assistInfoEnhanced: false,
           robots: [],
-          observerPose: { x: 0, y: 0, yawRad: 0 },
         }),
       );
       expect(specHtml, arenaId).not.toContain('data-bigmap-observer');
@@ -479,7 +474,6 @@ describe('WT-56 #4: Zero Phantom Center Cyan Dot & Triangle FOV Cone on Minimap 
             isLocalPlayer: true,
           },
         ],
-        observerPose: { x: 0, y: 0, yawRad: 0 },
       }),
     );
     expect(loggedInHtml).toContain('data-bigmap-robot="3"');

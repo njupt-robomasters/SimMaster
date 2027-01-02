@@ -1,5 +1,7 @@
+import type { RobotParameterPatch } from '@/contracts';
 import { LAUNCHER_FIELDS, selectedLauncherPatch } from './launcherSettings';
-import type { RobotParameters } from './types';
+
+export type { RobotParameterPatch };
 
 const NUMERIC_SETTINGS = [
   'projectileMuzzleSpeedMps', 'projectileSpeedRangeMps', 'heavyMuzzleSpeedMps', 'heavySpeedRangeMps',
@@ -8,10 +10,6 @@ const NUMERIC_SETTINGS = [
   'dispersionDistanceM', 'autoAimFovDeg',
 ] as const;
 const SWITCH_SETTINGS = ['superCapEnabled', 'directControlHeatProtectionEnabled'] as const;
-
-/** Editable local settings are explicit. Adding telemetry to RobotParameters never grants write access. */
-type EditableSetting = typeof NUMERIC_SETTINGS[number] | typeof SWITCH_SETTINGS[number] | 'autoAimMode';
-export type RobotParameterPatch = Partial<Pick<RobotParameters, EditableSetting>>;
 
 /** A local edit updates both the simulation and the live MCU configuration for the selected launcher. */
 export function robotParameterPatch(input: RobotParameterPatch, ammoType: keyof typeof LAUNCHER_FIELDS) {

@@ -5,25 +5,46 @@ import { useAppStore } from '@/store';
 import type { SensorPendingAction, SensorPeripheralKey } from '@/store/types';
 import { patchUserPreferences, readUserPreferences, type PersistedAlgorithmPeripheralsPrefs } from '../UserPreferencesStore';
 import { buildSensorToggleToast } from '../sensorToggleFeedback';
-import type { EngineContext } from './EngineContext';
+import type { EngineContext, EngineServiceLifecycle, EngineWelcomeContext } from './EngineContext';
 import { normalizeCameraLiveSettings } from './CameraSettings';
 
-export class SensorsClient {
+export class SensorsClient implements EngineServiceLifecycle {
   constructor(
     private readonly context: EngineContext,
   ) {}
 
-  wslListResolvedForConnection = false;
-  autoMountedVisionLidarKey: string | null = null;
-  autoMountedSerialKey: string | null = null;
-  lastAppliedCameraLiveRevision = 0;
-  lastAppliedCameraLiveSignature = '';
-  sensorConfigSeq: Record<SensorPeripheralKey, number> = {
+  private wslListFetchedForConnection = false;
+  private wslListResolvedForConnection = false;
+  private autoMountedVisionLidarKey: string | null = null;
+  private autoMountedSerialKey: string | null = null;
+  private lastAppliedCameraLiveRevision = 0;
+  private lastAppliedCameraLiveSignature = '';
+  private readonly sensorConfigSeq: Record<SensorPeripheralKey, number> = {
     serial: 0,
     camera: 0,
     mid360: 0,
   };
+
+  onConnected(welcome: EngineWelcomeContext): void {
+    this.wslListResolvedForConnection = false;
+    this.autoMountedVisionLidarKey = null;
+    this.autoMountedSerialKey = null;
+    if (welcome.sensors) {
+      this.syncCameraLiveSettingsFromEngine(welcome.sensors);
+    }
+    if (!this.wslListFetchedForConnection) {
+      this.wslListFetchedForConnection = true;
+      void this.refreshWslDistros();
+    }
+    this.reconcileSavedPeripheralsAutoMount();
+  }
+
+  onDisconnected(): void {
+    this.resetOnDisconnect();
+  }
+
   resetOnDisconnect(): void {
+    this.wslListFetchedForConnection = false;
     this.wslListResolvedForConnection = false;
     this.autoMountedVisionLidarKey = null;
     this.autoMountedSerialKey = null;
@@ -38,6 +59,7 @@ export class SensorsClient {
 
   dispose(): void {
     this.resetOnDisconnect();
+    useAppStore.getState().clearSensorsPending();
   }
 
   /** Fetches available WSL2 distros from local engine and populates `sensorsStatus`. */

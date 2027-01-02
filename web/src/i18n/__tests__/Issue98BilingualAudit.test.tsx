@@ -22,7 +22,7 @@ import {
 import { RefereeEngine2027 } from '@/sim/referee/RefereeEngine2027';
 import { useAppStore } from '@/store';
 import { ControlLeaseBanner } from '@/ui/common/ControlLeaseBanner';
-import { formatBackendShortLabel, GlobalTopChromeView } from '@/ui/arena/GlobalTopChromeView';
+import { GlobalTopChromeView } from '@/ui/arena/GlobalTopChromeView';
 import { HudRoomPanel } from '@/ui/arena/HudRoomPanel';
 import { PlayerSettingsPanelView } from '@/ui/arena/PlayerSettingsPanelView';
 import { formatSerialBoardLabel } from '@/ui/arena/peripherals/SerialCard';
@@ -247,8 +247,6 @@ describe('Issue #98 — Full Bilingual (en-US / zh-CN) Convergence Regression Au
     expect(text).toContain('Robot');
     expect(text).toContain('Graphics');
     expect(text).toContain('Audio');
-    expect(formatBackendShortLabel('render-shm', undefined, 'en-US')).toBe('Ray Tracing Renderer');
-    expect(formatBackendShortLabel('render-shm', undefined, 'zh-CN')).toBe('光追渲染器');
 
     const navHtml = renderEnMarkup(<MenuNavigation isDesktopApp={false} onOpenSettings={() => {}} />);
     assertZeroCjk(stripHtmlTags(navHtml), 'MenuNavigation');

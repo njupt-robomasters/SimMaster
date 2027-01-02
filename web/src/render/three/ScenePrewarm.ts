@@ -171,17 +171,13 @@ export async function prewarmScene(view: ScenePreparation, options: ScenePrewarm
             ? compileWebGpuScene(view, gpuPass)
             : compileAsync.call(renderer, scene, mainCamera));
         }
-      } catch {
-        // A driver that cannot precompile a batch can still compile on its first draw.
-      }
+      } catch { /* intentionally ignored: a driver that cannot precompile a batch can still compile on its first draw */ }
       if (stale()) return;
       options.onStage?.((index + 1) / (plan.batches.length + 2), batch.label, batch.file);
       await nextBatch();
     }
     if (!stale()) plan.commit();
-  } catch {
-    // A viewport switch may cancel its budget callback between batches.
-  } finally {
+  } catch { /* intentionally ignored: a viewport switch may cancel its budget callback between batches */ } finally {
     if (gpuPass?.owned) gpuPass.target.dispose();
   }
   if (!stale()) finish(view, options);

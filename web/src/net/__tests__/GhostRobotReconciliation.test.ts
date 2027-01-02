@@ -43,7 +43,6 @@ async function createTwoPlayerRig(roomCode: string, hostRobotId = 3, guestRobotI
   const hostSession = new WebLocalSession({
     enableWasmWorker: false,
     allowKinematicFallback: true,
-    reportPhysicsErrorsToStore: false,
     initialArenaId: 'rmuc2027_7v7',
     initialRobotId: hostRobotId,
     initialCameraMode: 1,
@@ -51,7 +50,6 @@ async function createTwoPlayerRig(roomCode: string, hostRobotId = 3, guestRobotI
   const guestSession = new WebLocalSession({
     enableWasmWorker: false,
     allowKinematicFallback: true,
-    reportPhysicsErrorsToStore: false,
     initialArenaId: 'rmuc2027_7v7',
     initialRobotId: guestRobotId,
     initialCameraMode: 1,

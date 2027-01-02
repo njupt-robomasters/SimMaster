@@ -15,7 +15,7 @@ import { useDiagnosticWindowZIndex } from './diagnosticFocusOrder';
 import { OscilloscopeAddedSignalsPanel } from './oscilloscope/OscilloscopeAddedSignalsPanel';
 import { OscilloscopeCanvas } from './oscilloscope/OscilloscopeCanvas';
 import { OscilloscopeChannelSidebar } from './oscilloscope/OscilloscopeChannelSidebar';
-import { formatScopeCsv } from './oscilloscope/scopeSeries';
+import { formatScopeCsv } from '@/sim/diagnostics/scopeSeries';
 import { useScopePreferences } from './oscilloscope/useScopePreferences';
 import { useScopeSamples } from './oscilloscope/useScopeSamples';
 import { useScopeWindow } from './oscilloscope/useScopeWindow';

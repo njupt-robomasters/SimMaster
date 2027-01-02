@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { ResolvedScopeChannel } from '../oscilloscopeTypes';
-import { getRefereeSignalById } from '../refereeSignalCatalog';
-import { formatScopeCsv, sampleAtCursor, samplesInWindow } from '../scopeSeries';
+import type { ResolvedScopeChannel } from '@/sim/diagnostics/oscilloscopeTypes';
+import { getRefereeSignalById } from '@/sim/diagnostics/refereeSignalCatalog';
+import { formatScopeCsv, sampleAtCursor, samplesInWindow } from '@/sim/diagnostics/scopeSeries';
 
 function channel(signalId: string): ResolvedScopeChannel {
   return { signalId, signal: getRefereeSignalById(signalId)!, visible: true, color: '#ffffff' };
@@ -18,9 +18,9 @@ describe('scope time window and export', () => {
     expect(sampleAtCursor([], 5, 0)).toBeNull();
   });
 
-  it('exports selected fields in display order with blank missing values, legacy keys and signed speeds', () => {
+  it('exports selected fields in display order with blank missing values and signed speeds', () => {
     const csv = formatScopeCsv([
-      { timestampS: 1.23456, values: { 'referee.hp': 120, wheel_left_rad_s: -12.5 } },
+      { timestampS: 1.23456, values: { current_HP: 120, wheel_left_rad_s: -12.5 } },
       { timestampS: 2, values: { current_HP: 0 } },
     ], [channel('motor.wheel_left_rad_s'), channel('ref.0x0201.current_HP')]);
     expect(csv).toBe('timestamp_s,wheel_left_rad_s,current_HP\n1.2346,-12.5,120\n2.0000,,0');

@@ -286,8 +286,6 @@ interface SignalExtraOptions {
   quantizeRounding?: ScopeQuantizeRounding;
   bitMask?: number;
   maxValue?: number;
-  legacySampleKeys?: readonly string[];
-  legacyScale?: number;
 }
 
 function sig(
@@ -315,8 +313,6 @@ function sig(
     quantizeRounding: extra?.quantizeRounding,
     bitMask: extra?.bitMask,
     maxValue: extra?.maxValue,
-    legacySampleKeys: extra?.legacySampleKeys,
-    legacyScale: extra?.legacyScale,
   };
 }
 
@@ -329,9 +325,8 @@ function telemetry(
   zhLabel: string,
   unit: string,
   precision: number,
-  extra?: Pick<SignalExtraOptions, 'legacySampleKeys' | 'legacyScale'>,
 ): RefereeSignalDef {
-  return { id, categoryId, packetId, fieldName, zhLabel, unit, precision, ...extra };
+  return { id, categoryId, packetId, fieldName, zhLabel, unit, precision };
 }
 
 export const REFEREE_SIGNAL_CATALOG: readonly RefereeSignalDef[] = [
@@ -352,8 +347,8 @@ export const REFEREE_SIGNAL_CATALOG: readonly RefereeSignalDef[] = [
   sig('ref.0x0003.damage_difference', 'referee', '0x0003', 'damage_difference', '双方伤害差值', '0x0003', 'int16', 'HP', 0),
   sig('ref.0x0003.outpost_R_HP', 'referee', '0x0003', 'outpost_R_HP', '红方前哨站血量', '0x0003', 'uint16', 'HP', 0),
   sig('ref.0x0003.outpost_B_HP', 'referee', '0x0003', 'outpost_B_HP', '蓝方前哨站血量', '0x0003', 'uint16', 'HP', 0),
-  sig('ref.0x0003.ally_base_HP', 'referee', '0x0003', 'ally_base_HP', '己方基地血量', '0x0003', 'uint16', 'HP', 0, { legacySampleKeys: ['red_base_HP'] }),
-  sig('ref.0x0003.enemy_base_HP', 'referee', '0x0003', 'enemy_base_HP', '敌方基地血量', '0x0003', 'uint16', 'HP', 0, { legacySampleKeys: ['blue_base_HP'] }),
+  sig('ref.0x0003.ally_base_HP', 'referee', '0x0003', 'ally_base_HP', '己方基地血量', '0x0003', 'uint16', 'HP', 0),
+  sig('ref.0x0003.enemy_base_HP', 'referee', '0x0003', 'enemy_base_HP', '敌方基地血量', '0x0003', 'uint16', 'HP', 0),
   sig('ref.0x0003.ally_control_degree', 'referee', '0x0003', 'ally_control_degree', '己方控制度', '0x0003', 'uint16', '', 0),
   sig('ref.0x0003.enemy_control_degree', 'referee', '0x0003', 'enemy_control_degree', '敌方控制度', '0x0003', 'uint16', '', 0),
 
@@ -376,7 +371,7 @@ export const REFEREE_SIGNAL_CATALOG: readonly RefereeSignalDef[] = [
   // 0x0201 robot_status (10 Hz)
   sig('ref.0x0201.robot_id', 'referee', '0x0201', 'robot_id', '本机器人 ID', '0x0201', 'uint8', '', 0),
   sig('ref.0x0201.robot_level', 'referee', '0x0201', 'robot_level', '机器人等级', '0x0201', 'uint8', 'Lv', 0),
-  sig('ref.0x0201.current_HP', 'referee', '0x0201', 'current_HP', '当前血量', '0x0201', 'uint16', 'HP', 0, { legacySampleKeys: ['referee.hp'] }),
+  sig('ref.0x0201.current_HP', 'referee', '0x0201', 'current_HP', '当前血量', '0x0201', 'uint16', 'HP', 0),
   sig('ref.0x0201.maximum_HP', 'referee', '0x0201', 'maximum_HP', '血量上限', '0x0201', 'uint16', 'HP', 0),
   sig('ref.0x0201.shooter_barrel_cooling_value', 'referee', '0x0201', 'shooter_barrel_cooling_value', '枪口每秒冷却值', '0x0201', 'uint16', '/s', 0),
   sig('ref.0x0201.shooter_barrel_heat_limit', 'referee', '0x0201', 'shooter_barrel_heat_limit', '枪口热量上限', '0x0201', 'uint16', '', 0),
@@ -388,18 +383,7 @@ export const REFEREE_SIGNAL_CATALOG: readonly RefereeSignalDef[] = [
 
   // 0x0202 power_heat_data (10 Hz)
   sig('ref.0x0202.buffer_energy', 'referee', '0x0202', 'buffer_energy', '缓冲能量', '0x0202', 'uint16', 'J', 0),
-  sig(
-    'ref.0x0202.shooter_17mm_barrel_heat',
-    'referee',
-    '0x0202',
-    'shooter_17mm_barrel_heat',
-    '17mm 枪口热量',
-    '0x0202',
-    'uint16',
-    '',
-    0,
-    { legacySampleKeys: ['shooter_17mm_1_barrel_heat', 'referee.heat'] },
-  ),
+  sig('ref.0x0202.shooter_17mm_barrel_heat', 'referee', '0x0202', 'shooter_17mm_barrel_heat', '17mm 枪口热量', '0x0202', 'uint16', '', 0),
   sig('ref.0x0202.shooter_42mm_barrel_heat', 'referee', '0x0202', 'shooter_42mm_barrel_heat', '42mm 枪口热量', '0x0202', 'uint16', '', 0),
 
   // 0x0203 robot_pos (1 Hz)
@@ -471,13 +455,13 @@ export const REFEREE_SIGNAL_CATALOG: readonly RefereeSignalDef[] = [
   sig('ref.0x0301.user_data_length', 'referee', '0x0301', 'user_data_length', '自定义数据长度', '0x0301', 'uint16', 'B', 0),
 
   // Motors
-  telemetry('motor.chassis_power', 'motor', 'chassis_wheels', 'chassis_power', '底盘实时功率', 'W', 1, { legacySampleKeys: ['power.chassis_w'] }),
-  telemetry('motor.chassis_speed_mps', 'motor', 'chassis_wheels', 'chassis_speed_mps', '底盘线速度', 'm/s', 2, { legacySampleKeys: ['chassis.speed_mps'] }),
+  telemetry('motor.chassis_power', 'motor', 'chassis_wheels', 'chassis_power', '底盘实时功率', 'W', 1),
+  telemetry('motor.chassis_speed_mps', 'motor', 'chassis_wheels', 'chassis_speed_mps', '底盘线速度', 'm/s', 2),
   telemetry('motor.wheel_left_rad_s', 'motor', 'chassis_wheels', 'wheel_left_rad_s', '左轮转速', 'rad/s', 1),
   telemetry('motor.wheel_right_rad_s', 'motor', 'chassis_wheels', 'wheel_right_rad_s', '右轮转速', 'rad/s', 1),
   telemetry('motor.wheel_left_torque_nm', 'motor', 'chassis_wheels', 'wheel_left_torque_nm', '左轮输出扭矩', 'N·m', 2),
   telemetry('motor.wheel_right_torque_nm', 'motor', 'chassis_wheels', 'wheel_right_torque_nm', '右轮输出扭矩', 'N·m', 2),
-  telemetry('motor.gimbal_yaw_rad', 'motor', 'gimbal_motors', 'gimbal_yaw_rad', '云台偏航角', 'rad', 3, { legacySampleKeys: ['motor.gimbal_yaw'], legacyScale: Math.PI / 180 }),
+  telemetry('motor.gimbal_yaw_rad', 'motor', 'gimbal_motors', 'gimbal_yaw_rad', '云台偏航角', 'rad', 3),
   telemetry('motor.gimbal_pitch_rad', 'motor', 'gimbal_motors', 'gimbal_pitch_rad', '云台俯仰角', 'rad', 3),
   telemetry('motor.feeder_rad_s', 'motor', 'launcher_motors', 'feeder_rad_s', '拨弹电机转速', 'rad/s', 1),
   telemetry('motor.friction_wheel_rad_s', 'motor', 'launcher_motors', 'friction_wheel_rad_s', '摩擦轮转速', 'rad/s', 1),
@@ -485,11 +469,11 @@ export const REFEREE_SIGNAL_CATALOG: readonly RefereeSignalDef[] = [
   // Battery
   telemetry('battery.bus_voltage_v', 'battery', 'battery_bus', 'battery_bus_voltage_v', '母线电压', 'V', 2),
   telemetry('battery.bus_current_a', 'battery', 'battery_bus', 'battery_bus_current_a', '母线电流', 'A', 2),
-  telemetry('battery.bus_power_w', 'battery', 'battery_bus', 'battery_bus_power_w', '母线功率', 'W', 1, { legacySampleKeys: ['power.chassis_w'] }),
+  telemetry('battery.bus_power_w', 'battery', 'battery_bus', 'battery_bus_power_w', '母线功率', 'W', 1),
   telemetry('battery.voltage_drop_v', 'battery', 'battery_bus', 'battery_voltage_drop_v', '内阻压降', 'V', 2),
 
   // Supercapacitor
-  telemetry('cap.energy_pct', 'capacitor', 'supercap_module', 'cap_energy_pct', '电容电量', '%', 1, { legacySampleKeys: ['power.supercap_pct'] }),
+  telemetry('cap.energy_pct', 'capacitor', 'supercap_module', 'cap_energy_pct', '电容电量', '%', 1),
   telemetry('cap.energy_j', 'capacitor', 'supercap_module', 'cap_energy_j', '电容能量', 'J', 1),
   telemetry('cap.terminal_v', 'capacitor', 'supercap_module', 'cap_terminal_v', '电容电压', 'V', 2),
   telemetry('cap.target_power_w', 'capacitor', 'supercap_module', 'cap_target_power_w', '目标功率', 'W', 1),
@@ -521,23 +505,14 @@ export function getSignalsForPacket(packetId: string): RefereeSignalDef[] {
   return REFEREE_SIGNAL_CATALOG.filter((item) => item.packetId === packetId);
 }
 
-/** Resolves a channel value from an OscilloscopeSample supporting official field names & legacy keys. */
+/** Resolves a channel value from an OscilloscopeSample by official field name or signal ID. */
 export function resolveSampleSignalValue(
   sample: OscilloscopeSample | null | undefined,
   signal: RefereeSignalDef,
 ): number | undefined {
   if (!sample) return undefined;
   const direct = sample.values[signal.fieldName] ?? sample.values[signal.id];
-  if (typeof direct === 'number' && Number.isFinite(direct)) return direct;
-  if (signal.legacySampleKeys) {
-    for (const alias of signal.legacySampleKeys) {
-      const v = sample.values[alias];
-      if (typeof v === 'number' && Number.isFinite(v)) {
-        return signal.legacyScale !== undefined ? v * signal.legacyScale : v;
-      }
-    }
-  }
-  return undefined;
+  return typeof direct === 'number' && Number.isFinite(direct) ? direct : undefined;
 }
 
 function roundAwayFromZero(value: number): number {

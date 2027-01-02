@@ -1,5 +1,4 @@
-import type { ArenaId, MatchSnapshot, RenderPropState } from '@/contracts';
-import type { PropPoseStateMsg } from '@/net/ProtoCodec';
+import type { ArenaId, MatchSnapshot, PropPoseStateMsg, RenderPropState } from '@/contracts';
 import type { RefereeEngine2027 } from './referee/RefereeEngine2027';
 import {
   advanceBuildings,

@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useRef } from 'react';
 import type { OscilloscopeSample } from '@/contracts';
 import { useI18n } from '@/i18n';
-import type { ResolvedScopeChannel } from './oscilloscopeTypes';
-import { formatScopeSignalLabel, formatSignalValue, resolveSampleSignalValue } from './refereeSignalCatalog';
+import type { ResolvedScopeChannel } from '@/sim/diagnostics/oscilloscopeTypes';
+import { formatScopeSignalLabel, formatSignalValue, resolveSampleSignalValue } from '@/sim/diagnostics/refereeSignalCatalog';
 
 export interface OscilloscopeCanvasProps {
   visibleSamples: readonly OscilloscopeSample[];

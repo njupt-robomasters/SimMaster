@@ -1,4 +1,3 @@
-import type { RenderPropState } from '@/contracts';
 import { createLanguageTranslator, type I18nContextValue } from '@/i18n';
 import type { ArenaPropUiSnapshot } from '@/sim';
 
@@ -76,8 +75,6 @@ export interface PropsConsoleState {
     blueDoorPct: number;
     redMoving?: boolean;
     blueMoving?: boolean;
-    dartTarget: 'outpost' | 'base-fixed' | 'base-random';
-    launchCount: number;
   };
 }
 
@@ -264,8 +261,6 @@ export function createInitialPropsConsoleState(): PropsConsoleState {
       blueDoorPct: 0,
       redMoving: false,
       blueMoving: false,
-      dartTarget: 'outpost',
-      launchCount: 0,
     },
   };
 }
@@ -429,59 +424,5 @@ export function syncPropsConsoleFromSnapshot(
       redMoving: snap.station[0].moving,
       blueMoving: snap.station[1].moving,
     },
-  };
-}
-
-/** Maps `PropsConsoleState` into a partial `RenderPropState` for immediate 3D prop sync. */
-export function buildPropStatePatch(state: PropsConsoleState): Partial<RenderPropState> {
-  const { litMask, lockedMask, lockedCount } = runeBladesToMasks(state.energy.blades);
-  const hasLitRune = (litMask | lockedMask) !== 0;
-
-  return {
-    redOutpostHp: state.outpost.red.hp,
-    blueOutpostHp: state.outpost.blue.hp,
-    redOutpostOwner: state.outpost.red.owner,
-    blueOutpostOwner: state.outpost.blue.owner,
-    redBaseHp: state.base.red.hp,
-    blueBaseHp: state.base.blue.hp,
-    redBaseOpening: state.base.red.openingPct / 100,
-    blueBaseOpening: state.base.blue.openingPct / 100,
-    redBaseCrownOffsetMm: state.base.red.crownOffsetMm,
-    blueBaseCrownOffsetMm: state.base.blue.crownOffsetMm,
-    powerRuneTeam: hasLitRune ? state.energy.team : 'none',
-    powerRuneLargeMode: state.energy.isLarge,
-    powerRuneLitMask: litMask,
-    powerRuneLockedMask: lockedMask,
-    powerRuneProgress: lockedCount,
-    stationDoorOpenRed: state.station.redDoorPct / 100,
-    stationDoorOpenBlue: state.station.blueDoorPct / 100,
-    redCoreTurnDeg: state.core.red.turnDeg,
-    blueCoreTurnDeg: state.core.blue.turnDeg,
-    redCoreJoints: {
-      shoulder: state.core.red.shoulderDeg,
-      elbow: state.core.red.elbowDeg,
-      wrist: state.core.red.wristDeg,
-      yaw: state.core.red.yawDeg,
-      spin: state.core.red.spinDeg,
-      roll: state.core.red.rollDeg,
-      lift: state.core.red.liftMm,
-      pitch: state.core.red.pitchDeg,
-    },
-    blueCoreJoints: {
-      shoulder: state.core.blue.shoulderDeg,
-      elbow: state.core.blue.elbowDeg,
-      wrist: state.core.blue.wristDeg,
-      yaw: state.core.blue.yawDeg,
-      spin: state.core.blue.spinDeg,
-      roll: state.core.blue.rollDeg,
-      lift: state.core.blue.liftMm,
-      pitch: state.core.blue.pitchDeg,
-    },
-    redCoreStage: state.core.redMeta.stage,
-    blueCoreStage: state.core.blueMeta.stage,
-    redCoreLevel: state.core.redMeta.level,
-    blueCoreLevel: state.core.blueMeta.level,
-    redCoreTargetDeg: state.core.redMeta.targetDeg,
-    blueCoreTargetDeg: state.core.blueMeta.targetDeg,
   };
 }

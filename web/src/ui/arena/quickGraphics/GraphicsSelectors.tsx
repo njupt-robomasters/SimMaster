@@ -1,7 +1,7 @@
-import { Fragment, useState, type ReactNode } from 'react';
-import { Loader2 } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
 import { useI18n } from '@/i18n';
 import { DesktopClientHoverTip } from '@/ui/common/DesktopClientHoverTip';
+import { SegmentedControl } from '@/ui/common/SegmentedControl';
 import type { SegmentedCapabilityOption } from '@/ui/settings/graphicsPresetUtils';
 import { NativeSegmentedSelector, SM_THEME, type NativeSegmentedSelectorProps } from '../arenaTheme';
 
@@ -22,101 +22,33 @@ export function CapabilitySegmentedBar<T extends string>({
   onWakeup: () => void;
   onDownload: () => void;
 }) {
-  const activeIdx = options.findIndex((o) => o.value === value && !o.disabled);
-  const innerHeight = Math.max(20, height - 4);
+  const byValue = new Map(options.map((opt) => [opt.value, opt]));
   return (
-    <div
-      role="tablist"
-      className="flex w-full items-center p-[2px] rounded-[4px] border border-[#2B3E57] bg-[#080D16]/85"
-      style={{ minHeight: height }}
-    >
-      {options.map((opt, idx) => {
-        const active = opt.value === value && !opt.disabled;
-        const loading = Boolean(opt.loading && !opt.disabled);
-        const showDivider = idx > 0 && idx !== activeIdx && idx - 1 !== activeIdx;
-        const btn = (
-          <button
-            type="button"
-            role="tab"
-            aria-selected={active}
-            aria-busy={loading ? true : undefined}
-            data-backend-starting={loading ? 'true' : undefined}
-            aria-disabled={opt.disabled ? true : undefined}
-            disabled={opt.disabled && !opt.requiresDesktopClient}
-            title={opt.title}
-            onClick={() => {
-              if (!opt.disabled) onChange(opt.value);
-            }}
-            className={`relative w-full min-w-0 inline-flex items-center justify-center px-2 text-[11.5px] rounded-[3px] border font-semibold transition-colors whitespace-nowrap ${
-              opt.disabled
-                ? 'border-transparent opacity-45 cursor-not-allowed text-[#5E738E]'
-                : active
-                  ? 'cursor-pointer text-white'
-                  : loading
-                    ? 'cursor-wait text-[#9EEBFF] animate-pulse'
-                    : 'cursor-pointer border-transparent text-[#8AA0BA] hover:text-[#DCE8F5] hover:bg-[#283952]/75'
-            }`}
-            style={{
-              height: innerHeight,
-              ...(active
-                ? {
-                    backgroundColor: `${accentColor}3D`,
-                    borderColor: accentColor,
-                    boxShadow: `inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 0 8px ${accentColor}26`,
-                  }
-                : loading
-                  ? {
-                      backgroundColor: `${accentColor}24`,
-                      borderColor: `${accentColor}B3`,
-                    }
-                  : undefined),
-            }}
+    <SegmentedControl<T>
+      value={value}
+      options={options.map((opt) => ({
+        ...opt,
+        allowDisabledHover: Boolean(opt.requiresDesktopClient),
+      }))}
+      onChange={onChange}
+      accentColor={accentColor}
+      height={height}
+      fullWidth
+      wrapOption={(opt, button) => {
+        const cap = byValue.get(opt.value);
+        return cap?.requiresDesktopClient && cap.disabled ? (
+          <DesktopClientHoverTip
+            disabled
+            placement="left"
+            onWakeup={onWakeup}
+            onDownload={onDownload}
+            className="w-full flex"
           >
-            {loading && (
-              <Loader2 className="w-3 h-3 mr-1 shrink-0 animate-spin text-[#7CE6FC]" aria-hidden="true" />
-            )}
-            <span className="truncate">{opt.label}</span>
-            {active && (
-              <span
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-x-1.5 bottom-0 h-[2px] rounded-full"
-                style={{ backgroundColor: accentColor }}
-              />
-            )}
-          </button>
-        );
-        const item = (
-          <div className="flex-1 min-w-0 flex">
-            {opt.requiresDesktopClient && opt.disabled ? (
-              <DesktopClientHoverTip
-                disabled
-                placement="left"
-                onWakeup={onWakeup}
-                onDownload={onDownload}
-                className="w-full flex"
-              >
-                {btn}
-              </DesktopClientHoverTip>
-            ) : (
-              btn
-            )}
-          </div>
-        );
-        return (
-          <Fragment key={opt.value}>
-            {idx > 0 && (
-              <span
-                aria-hidden="true"
-                className={`w-[1px] h-[14px] shrink-0 transition-opacity ${
-                  showDivider ? 'bg-[#22344B] opacity-100' : 'opacity-0'
-                }`}
-              />
-            )}
-            {item}
-          </Fragment>
-        );
-      })}
-    </div>
+            {button}
+          </DesktopClientHoverTip>
+        ) : button;
+      }}
+    />
   );
 }
 

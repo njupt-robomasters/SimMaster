@@ -69,7 +69,6 @@ export function ArenaHudRoot({
   rttMs,
   assistInfoEnhanced = true,
   minimapRobots = [],
-  observerPose,
   minimapPings = [],
   showCrosshair = true,
   previewAimbotCamera = false,
@@ -108,7 +107,6 @@ export function ArenaHudRoot({
   onSelectPracticeRune,
   onAttachRobot,
   onMinimapPing,
-  onTacticalMove,
   onSupplyModalChange,
   onRematch,
   onReturnToLobby,
@@ -241,8 +239,8 @@ export function ArenaHudRoot({
       )}
       {handheld?.page === 'map' && !competitionBlocked && (
         <BigMapOverlay handheld snapshot={snapshot} viewerTeam={mapTeam} assistInfoEnhanced={assistInfoEnhanced}
-          robots={minimapRobots} observerPose={observerPose} pings={minimapPings} controlZones={controlZones}
-          onMinimapPing={onMinimapPing} onTacticalMove={onTacticalMove} onClose={handheld.close} />
+          robots={minimapRobots} pings={minimapPings} controlZones={controlZones}
+          onMinimapPing={onMinimapPing} onClose={handheld.close} />
       )}
 
       {/* Top Official 2027 Scoreboard + Roster Strips + Hover/Context/Value Editors + 3V3 ControlZones */}
@@ -321,14 +319,12 @@ export function ArenaHudRoot({
           controlsOnly={competitionBlocked}
           dockHidden={rightColumnCollapsed}
           robots={minimapRobots}
-          observerPose={observerPose}
           pings={minimapPings}
           collapsed={isMinimapCollapsed}
           defaultCollapsed={defaultMinimapCollapsed}
           onCollapsedChange={handleMinimapCollapsedChange}
           onPing={onMinimapPing}
           onToggleBigMap={handleToggleBigMap}
-          onTacticalMove={onTacticalMove}
           controlZones={controlZones}
           rightDockSlot={rightDockSlot}
           bottomDockSlot={rightDockBottomSlot}
@@ -403,11 +399,9 @@ export function ArenaHudRoot({
         viewerTeam={mapTeam}
         assistInfoEnhanced={assistInfoEnhanced}
         minimapRobots={minimapRobots}
-        observerPose={observerPose}
         minimapPings={minimapPings}
         controlZones={controlZones}
         onMinimapPing={onMinimapPing}
-        onTacticalMove={onTacticalMove}
         onBigMapOpenChange={onBigMapOpenChange}
         toggleBigMapRef={resolvedToggleBigMapRef}
       />}
@@ -422,7 +416,6 @@ export function ArenaHudRoot({
         isMultiplayer={isMultiplayer}
         onRematch={canManageRoom ? onRematch : undefined}
         onClose={onCloseSettlement}
-        onReturnToLobby={onReturnToLobby}
       />
     </div>
   );

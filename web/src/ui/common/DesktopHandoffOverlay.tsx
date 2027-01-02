@@ -14,7 +14,7 @@ import { useI18n } from '@/i18n';
 import { useAppStore } from '@/store';
 import { ConnectedEnginePanel } from './ConnectedEnginePanel';
 import { EngineConnectionPanel } from './EngineConnectionPanel';
-import { DESKTOP_CLIENT_DOWNLOAD_TOAST } from '@/ui/settings/graphicsPresetUtils';
+import { DESKTOP_CLIENT_DOWNLOAD_TOAST } from './desktopClientHelpers';
 
 export interface DesktopHandoffOverlayProps {
   status: DesktopHandoffStatus;

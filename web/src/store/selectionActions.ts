@@ -1,5 +1,4 @@
-import { isRobotSeatAvailableInArena } from '@/net/sync/ArenaMapCodec';
-import type { ArenaId, ControlSource, TeamSide, VenueId } from '@/contracts';
+import { isRobotSeatAvailableInArena, type ArenaId, type ControlSource, type TeamSide, type VenueId } from '@/contracts';
 import {
   DEFAULT_MCU_RUNTIME,
   supportsRobotMcu,

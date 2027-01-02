@@ -54,7 +54,6 @@ export interface TopScoreboardBarProps {
   onToggleCollapse: () => void;
   onAttachRobot?: (robotId: number) => void;
   onRefereeAction?: (action: string, targetRobotId?: number, value?: number) => void;
-  onRefereeCommand?: (action: string, targetRobotId?: number, value?: number) => void;
   onScoreEdit?: (target: ScoreboardEditTarget, value: number, extraValue?: number) => void;
   onMemberAction?: ArenaHudRootProps['onMemberAction'];
   canManageRoom?: boolean;
@@ -189,7 +188,6 @@ function areTopScoreboardPropsEqual(prev: TopScoreboardBarProps, next: TopScoreb
     prev.onToggleCollapse !== next.onToggleCollapse ||
     prev.onAttachRobot !== next.onAttachRobot ||
     prev.onRefereeAction !== next.onRefereeAction ||
-    prev.onRefereeCommand !== next.onRefereeCommand ||
     prev.onScoreEdit !== next.onScoreEdit ||
     prev.onMemberAction !== next.onMemberAction ||
     prev.canManageRoom !== next.canManageRoom ||
@@ -225,7 +223,6 @@ export const TopScoreboardBar = React.memo(function TopScoreboardBar({
   onToggleCollapse,
   onAttachRobot,
   onRefereeAction,
-  onRefereeCommand,
   onScoreEdit,
   onMemberAction,
   canManageRoom = true,
@@ -252,7 +249,7 @@ export const TopScoreboardBar = React.memo(function TopScoreboardBar({
     viewerTeam,
     localRobotId,
   });
-  const dispatchReferee = onRefereeAction ?? onRefereeCommand;
+  const dispatchReferee = onRefereeAction;
 
   const canSeeBoth = resolvedIsSpectator || assistInfoEnhanced;
   const canSeeRed = canSeeBoth || viewerTeam === 'red';

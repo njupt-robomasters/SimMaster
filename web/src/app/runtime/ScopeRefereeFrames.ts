@@ -1,4 +1,4 @@
-import { dartFields } from './ScopeRefereeFields';
+import { dartFields } from '@/sim/diagnostics/ScopeRefereeFields';
 
 const lengths = new Map([
   [0x0001, 11], [0x0002, 1], [0x0003, 24], [0x0101, 8], [0x0104, 3], [0x0105, 3],

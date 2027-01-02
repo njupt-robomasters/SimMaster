@@ -1,5 +1,4 @@
-import type { RenderPropState } from '@/contracts';
-import type { PropPoseStateMsg } from '@/net/ProtoCodec';
+import type { PropPoseStateMsg, RenderPropState } from '@/contracts';
 import { ArenaPropController, type ArenaPropCommand, type ArenaPropUiSnapshot } from '../ArenaPropController';
 import { decodePropCommands } from '../props/propProtocol';
 import type { SessionFrames } from './SessionFrames';
@@ -124,25 +123,5 @@ export class SessionProps {
     const effect = this.controller.applyCommand(cmd);
     const runeChanged = this.applyRuneSideEffects(cmd);
     return this.respond(this.commit([effect]) || runeChanged);
-  }
-
-  launchDart(team: 'red' | 'blue', target: 'outpost' | 'base-fixed' | 'base-random'): void {
-    const opponent = team === 'red' ? 'blue' : 'red';
-    const { referee } = this.roster;
-    this.controller.applyCommand({ type: 'setStationDoorSmooth', team, open: true });
-    if (target === 'outpost') referee.applyOutpostDamage(opponent, 250);
-    else referee.applyBaseDamage(opponent, 250);
-    const snap = referee.getSnapshot();
-    if (target === 'outpost' && this.controller.hasManualOverride(opponent, 'outpost')) {
-      this.controller.applyCommand({
-        type: 'setOutpostHp', team: opponent, hp: opponent === 'red' ? snap.redOutpostHp : snap.blueOutpostHp,
-      });
-    } else if (target !== 'outpost' && this.controller.hasManualOverride(opponent, 'base')) {
-      this.controller.applyCommand({
-        type: 'setBaseHp', team: opponent, hp: opponent === 'red' ? snap.redBaseHp : snap.blueBaseHp,
-      });
-    }
-    this.frames.publish();
-    this.notify();
   }
 }

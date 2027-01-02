@@ -175,7 +175,7 @@ describe('Lossless floor-print asset integrity & legacy marking suppression', ()
     mgr.dispose();
   });
 
-  it('never rewrites lossless floor-print.png or floor-nir905.png to .webp and loads venue atomically in parallel', async () => {
+  it('never rewrites lossless floor-print.png to .webp and loads venue atomically in parallel', async () => {
     const requested: string[] = [];
     const loader = new AssetModelLoader({
       assetBaseUrl: './assets',
@@ -186,14 +186,11 @@ describe('Lossless floor-print asset integrity & legacy marking suppression', ()
     });
 
     const fpUrl = await loader.resolveTextureUrl('arenas/rmuc2027_7v7/floor-print.png');
-    const nirUrl = await loader.resolveTextureUrl('arenas/rmuc2027_7v7/floor-nir905.png');
-    const courtUrl = await loader.resolveTextureUrl('arenas/shared/court-color.png');
+    const courtUrl = await loader.resolveTextureUrl('arenas/shared/court-color.webp');
 
     expect(fpUrl).toBe('blob://arenas/rmuc2027_7v7/floor-print.png');
-    expect(nirUrl).toBe('blob://arenas/rmuc2027_7v7/floor-nir905.png');
     expect(courtUrl).toBe('blob://arenas/shared/court-color.webp');
     expect(requested).not.toContain('arenas/rmuc2027_7v7/floor-print.webp');
-    expect(requested).not.toContain('arenas/rmuc2027_7v7/floor-nir905.webp');
     loader.dispose();
 
     // Verify atomic reveal: ArenaRoot/PropsRoot/VenueRoot stay hidden while stadium.glb is still pending,

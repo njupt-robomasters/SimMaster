@@ -1,7 +1,6 @@
 import type { LogLevel } from '@/contracts';
 
 export const LOG_LEVEL_STORAGE_KEY = 'simmaster.log.level';
-export const LEGACY_LOG_LEVEL_STORAGE_KEY = 'simmaster.log.level.v1';
 export const LOG_RETENTION_DAYS_STORAGE_KEY = 'simmaster.log.retentionDays';
 export const LOG_MAX_BYTES_STORAGE_KEY = 'simmaster.log.maxBytes';
 
@@ -32,20 +31,7 @@ function readPersistedLevel(key: string): LogLevel | null {
   try {
     if (typeof globalThis.localStorage === 'undefined') return null;
     const raw = globalThis.localStorage.getItem(key);
-    if (isValidLogLevel(raw)) return raw;
-    if (key === LOG_LEVEL_STORAGE_KEY) {
-      const legacy = globalThis.localStorage.getItem(LEGACY_LOG_LEVEL_STORAGE_KEY);
-      if (isValidLogLevel(legacy)) {
-        try {
-          globalThis.localStorage.setItem(LOG_LEVEL_STORAGE_KEY, legacy);
-          globalThis.localStorage.removeItem(LEGACY_LOG_LEVEL_STORAGE_KEY);
-        } catch {
-          // Ignore storage write failure during silent migration.
-        }
-        return legacy;
-      }
-    }
-    return null;
+    return isValidLogLevel(raw) ? raw : null;
   } catch {
     return null;
   }
@@ -105,9 +91,7 @@ export class LogPolicy {
         if (typeof globalThis.localStorage !== 'undefined') {
           globalThis.localStorage.setItem(this.levelStorageKey, level);
         }
-      } catch {
-        // Ignore storage quota/privacy failures.
-      }
+      } catch { /* intentionally ignored: storage quota/privacy failures */ }
     }
   }
 
@@ -123,9 +107,7 @@ export class LogPolicy {
             String(this.retentionDays),
           );
         }
-      } catch {
-        // Ignore storage quota/privacy failures.
-      }
+      } catch { /* intentionally ignored: storage quota/privacy failures */ }
     }
   }
 }

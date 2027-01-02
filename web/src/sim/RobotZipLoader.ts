@@ -1,5 +1,5 @@
 import type { RobotControllerActionSpec } from '@/contracts';
-import { bytesToHex, sha256 } from '@/identity/cryptoPrimitives';
+import { bytesToHex, sha256 } from '@/contracts/cryptoPrimitives';
 import type { CustomPhysicsAssets } from './physics/PhysicsSceneAssets';
 import type { RobotLocalMetadata, RobotManifest } from './types';
 import { packRobotBody, readRobotArchive } from './robotZip/archive';

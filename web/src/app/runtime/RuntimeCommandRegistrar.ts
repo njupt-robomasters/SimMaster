@@ -19,7 +19,7 @@ import { buildSessionCommands } from './commands/SessionCommands';
 export { joinRoomByCodeAndSync } from './commands/RoomCommands';
 export { formatMultiplayerErrorToast } from './commands/RoomView';
 
-export interface StartSoloCommandParams {
+export interface EnterArenaParams {
   arenaId: ArenaId;
   venueId: VenueId;
   profileId: string;
@@ -44,7 +44,7 @@ export interface RuntimeCommandRegistrarDeps {
     pkg: LoadedRobotZipPackage, archive: File, fileHashes: ReadonlyMap<string, string>, entry: RobotCatalogEntry,
   ) => void | Promise<void>;
   switchArenaPreview: (arenaId: ArenaId, venueId: VenueId) => Promise<void>;
-  startSoloSession: (params: StartSoloCommandParams) => Promise<void>;
+  startSoloSession: (params: EnterArenaParams) => Promise<void>;
   joinRoomByCode: (roomCode: string, password?: string) => Promise<void>;
 }
 
@@ -63,6 +63,13 @@ function buildEngineAndHardwareCommands(
     applyRenderQuality: (quality) => deps.session.setRenderQuality(quality),
     toggleMcuGdb: (boardId, enabled) => deps.engineBridge.toggleMcuGdb(boardId, enabled),
     restartMcuBoard: (boardId) => deps.engineBridge.restartMcuBoard(boardId),
+    loadMcuFirmware: (profileId, boardId, elfPath) => deps.engineBridge.loadMcuFirmware(profileId, boardId, elfPath),
+    restoreDefaultMcuFirmware: (boardId) => deps.engineBridge.restoreDefaultMcuFirmware(boardId),
+    clearMcuBoardStorage: (boardId) => deps.engineBridge.clearMcuBoardStorage(boardId),
+    setMcuSupplyVoltage: (voltageV) => deps.engineBridge.setMcuSupplyVoltage(voltageV),
+    setMcuElectricalConfig: (patch) => deps.engineBridge.setMcuElectricalConfig(patch),
+    refreshWslDistros: () => deps.engineBridge.refreshWslDistros(),
+    ensureElectronEngineConnected: (timeoutMs) => deps.engineBridge.ensureElectronEngineConnected(timeoutMs),
     updateSensorsConfig: (patch) => deps.engineBridge.updateSensorsConfig(patch),
     onVt13Input: (vt) => {
       const st = useAppStore.getState();

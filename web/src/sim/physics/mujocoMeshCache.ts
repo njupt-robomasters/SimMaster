@@ -1,4 +1,4 @@
-import { bytesToHex, sha256Sync, utf8ToBytes } from '@/identity/cryptoPrimitives';
+import { bytesToHex, sha256Sync, utf8ToBytes } from '@/contracts/cryptoPrimitives';
 import type { WorkerLoadSceneRequest } from './mujocoWorkerTypes';
 
 // MuJoCo keeps compiled meshes by path even after MEMFS unlink. Its WASM binding

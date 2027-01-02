@@ -3,7 +3,6 @@ export const HUD_FALLBACK_LABELS = {
   'web.bigMap.close': ['关闭战术大地图', 'Close map'],
   'web.bigMap.closeTitle': ['关闭战术大地图 (M / ESC)', 'Close map (M / ESC)'],
   'web.bigMap.hintPingOnly': ['左键标点', 'Left-click to ping'],
-  'web.bigMap.hintPingPath': ['左键标点 · 右键 / Shift+左键 战术路径', 'Left-click ping · Right / Shift+click tactical route'],
   'web.bigMap.interactiveAria': ['{0} 交互战术地图', '{0} interactive map'],
   'web.bigMap.labFlat': ['实验平地', 'Flat Arena'],
   'web.bigMap.redBase': ['红基地', 'Red Base'],

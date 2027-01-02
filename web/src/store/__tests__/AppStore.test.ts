@@ -238,7 +238,6 @@ describe('useAppStore capability gating & state transitions', () => {
     const swapMove = useAppStore.getState().setKeyBinding('spinTopCcw', 'KeyW');
     expect(swapMove.swappedWith).toBe('moveForward');
     expect(useAppStore.getState().keyBindings.spinTopCcw).toBe('KeyW');
-    expect(useAppStore.getState().keyBindings.spinTop).toBe('KeyW');
     expect(useAppStore.getState().keyBindings.moveForward).toBe('ShiftLeft');
 
     // Reset and verify spinTopCcw -> ControlLeft swaps cleanly with spinTopCw (zero duplicate binding)
@@ -246,14 +245,12 @@ describe('useAppStore capability gating & state transitions', () => {
     const swapSpin = useAppStore.getState().setKeyBinding('spinTopCcw', 'ControlLeft');
     expect(swapSpin.swappedWith).toBe('spinTopCw');
     expect(useAppStore.getState().keyBindings.spinTopCcw).toBe('ControlLeft');
-    expect(useAppStore.getState().keyBindings.spinTop).toBe('ControlLeft');
     expect(useAppStore.getState().keyBindings.spinTopCw).toBe('ShiftLeft');
 
-    // Rebinding fold -> KeyQ swaps cleanly with unfold and keeps crouchFold synced
+    // Rebinding fold -> KeyQ swaps cleanly with unfold
     const swapFold = useAppStore.getState().setKeyBinding('fold', 'KeyQ');
     expect(swapFold.swappedWith).toBe('unfold');
     expect(useAppStore.getState().keyBindings.fold).toBe('KeyQ');
-    expect(useAppStore.getState().keyBindings.crouchFold).toBe('KeyQ');
     expect(useAppStore.getState().keyBindings.unfold).toBe('KeyE');
 
     // Customize remaining extended bindings (legLow/legMiddle/legHigh)
@@ -273,10 +270,8 @@ describe('useAppStore capability gating & state transitions', () => {
     // 3. resetKeyBindings() restores all 7 extended bindings in BOTH useAppStore AND InputAdapter
     useAppStore.getState().resetKeyBindings();
     const expectedExtended = {
-      spinTop: 'ShiftLeft',
       spinTopCcw: 'ShiftLeft',
       spinTopCw: 'ControlLeft',
-      crouchFold: 'KeyE',
       fold: 'KeyE',
       unfold: 'KeyQ',
       legLow: 'KeyZ',

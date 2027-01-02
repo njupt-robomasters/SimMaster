@@ -3,7 +3,6 @@ import { useAppStore } from '@/store';
 
 type DesktopBridgeWithSystemUsername = SimMasterDesktopBridge & {
   readonly systemUsername?: string;
-  readonly systemUserName?: string;
 };
 
 function normalizeSystemUsername(raw: unknown): string | null {
@@ -36,9 +35,7 @@ export function getPlatformSystemUsername(
   engineSystemUserName?: string | null,
 ): string | null {
   const bridge = getDesktopBridge() as DesktopBridgeWithSystemUsername | undefined;
-  const electronUsername = normalizeSystemUsername(
-    bridge?.systemUsername ?? bridge?.systemUserName,
-  );
+  const electronUsername = normalizeSystemUsername(bridge?.systemUsername);
   if (electronUsername) {
     return electronUsername;
   }
@@ -107,9 +104,7 @@ export class PlatformShellAdapter {
 
   getPlatformSystemUsername(engineSystemUserName?: string | null): string | null {
     const bridge = this.bridgeResolver() as DesktopBridgeWithSystemUsername | undefined;
-    const electronUsername = normalizeSystemUsername(
-      bridge?.systemUsername ?? bridge?.systemUserName,
-    );
+    const electronUsername = normalizeSystemUsername(bridge?.systemUsername);
     if (electronUsername) {
       return electronUsername;
     }

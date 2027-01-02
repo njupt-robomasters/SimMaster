@@ -81,24 +81,16 @@ function disposeWebGpuRendererCleanly(renderer: WebGpuRendererLike | null): void
   if (!renderer) return;
   try {
     renderer.onDeviceLost = () => {};
-  } catch {
-    // ignore readonly callback
-  }
+  } catch { /* intentionally ignored: readonly callback */ }
   try {
     renderer.dispose();
-  } catch {
-    // ignore partial WebGPU dispose errors
-  }
+  } catch { /* intentionally ignored: partial WebGPU dispose errors */ }
   try {
     renderer.backend?.context?.unconfigure?.();
-  } catch {
-    // ignore canvas context unconfigure errors
-  }
+  } catch { /* intentionally ignored: canvas context unconfigure errors */ }
   try {
     renderer.backend?.device?.destroy?.();
-  } catch {
-    // ignore GPUDevice destroy errors
-  }
+  } catch { /* intentionally ignored: gPUDevice destroy errors */ }
 }
 
 function formatGpuAdapterInfo(info?: GpuAdapterInfoLike | null): string | null {
@@ -169,9 +161,7 @@ function detectWebGlGpuName(renderer: THREE.WebGLRenderer): string {
     if (typeof fallback === 'string' && fallback.trim().length > 0) {
       return fallback.trim();
     }
-  } catch {
-    // ignore WebGL parameter query failures
-  }
+  } catch { /* intentionally ignored: webGL parameter query failures */ }
   return 'WebGL2 GPU';
 }
 
@@ -346,15 +336,11 @@ export class ThreeDevice {
     this.pendingDisposeWebgl = null;
     try {
       glRenderer.dispose();
-    } catch {
-      // ignore partial WebGL dispose errors
-    }
+    } catch { /* intentionally ignored: partial WebGL dispose errors */ }
     releaseWebGlContext(glRenderer.domElement, () => {
       try {
         if (!glRenderer.getContext().isContextLost?.()) glRenderer.forceContextLoss?.();
-      } catch {
-        // ignore environments without WEBGL_lose_context
-      }
+      } catch { /* intentionally ignored: environments without WEBGL_lose_context */ }
     });
   }
 

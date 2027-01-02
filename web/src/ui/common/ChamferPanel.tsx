@@ -1,7 +1,16 @@
 import React, { useMemo } from 'react';
+import { SM_THEME } from './themePalette';
 
 export type ChamferAccent = 'sky' | 'cyan' | 'red' | 'blue' | 'amber' | 'gold' | 'emerald' | 'slate';
 export type ChamferAccentEdge = 'left' | 'top' | 'bottom' | 'none';
+
+/**
+ * Exact native `ChamferFrame.cs` Top-Right + Bottom-Left 45° chamfer clip-path.
+ */
+export function trBlChamferClipPath(cutPx = 10): string {
+  const c = Math.max(0, Math.round(cutPx));
+  return `polygon(0 0, calc(100% - ${c}px) 0, 100% ${c}px, 100% 100%, ${c}px 100%, 0 calc(100% - ${c}px))`;
+}
 
 export interface ChamferPanelProps extends React.HTMLAttributes<HTMLDivElement> {
   accent?: ChamferAccent;
@@ -28,6 +37,8 @@ export interface ChamferPanelProps extends React.HTMLAttributes<HTMLDivElement> 
   header?: React.ReactNode;
   headerRight?: React.ReactNode;
   bodyClassName?: string;
+  /** Render children directly inside the chamfered container (no extra inner wrapper div). */
+  unwrapBody?: boolean;
 }
 
 const ACCENT_HEX: Record<ChamferAccent, string> = {
@@ -146,6 +157,7 @@ export function ChamferPanel({
   header,
   headerRight,
   bodyClassName = 'p-4',
+  unwrapBody = false,
   className = '',
   style,
   children,
@@ -312,7 +324,47 @@ export function ChamferPanel({
           {headerRight && <div className="flex items-center gap-2 shrink-0">{headerRight}</div>}
         </div>
       )}
-      <div className={`relative z-10 ${bodyClassName}`}>{children}</div>
+      {unwrapBody && !header && !headerRight ? children : (
+        <div className={`relative z-10 ${bodyClassName}`}>{children}</div>
+      )}
     </div>
+  );
+}
+
+export interface ArenaChamferFrameProps extends React.HTMLAttributes<HTMLDivElement> {
+  cutSize?: number;
+  accentColor?: string;
+  accentEdge?: 'none' | 'top' | 'left' | 'bottom';
+  showBrackets?: boolean;
+  surfaceColor?: string;
+  borderColor?: string;
+}
+
+/**
+ * 1:1 web counterpart of native `ChamferFrame.cs`:
+ * TR + BL 45° chamfers, subtle glass sheen, luminous accent edge, optional TL+BR L-brackets.
+ */
+export function ArenaChamferFrame({
+  cutSize = 10,
+  accentColor = SM_THEME.blue,
+  accentEdge = 'top',
+  showBrackets = false,
+  surfaceColor = SM_THEME.surfacePopover,
+  borderColor = SM_THEME.borderBright,
+  className = '',
+  ...rest
+}: ArenaChamferFrameProps) {
+  return (
+    <ChamferPanel
+      cutSize={cutSize}
+      accentColor={accentColor}
+      accentEdge={accentEdge}
+      showBrackets={showBrackets}
+      surfaceColor={surfaceColor}
+      borderColor={borderColor}
+      unwrapBody
+      className={`shadow-[0_12px_36px_rgba(2,6,14,0.72)] ${className}`}
+      {...rest}
+    />
   );
 }

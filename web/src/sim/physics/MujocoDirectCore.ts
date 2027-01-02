@@ -167,9 +167,7 @@ export class MujocoDirectEngine {
     for (const handle of [this.projectionData, this.data, this.model]) {
       try {
         handle?.delete();
-      } catch {
-        // A failed load may leave a partially initialized Embind handle.
-      }
+      } catch { /* intentionally ignored: a failed load may leave a partially initialized Embind handle */ }
     }
     if (this.mujoco && this.activeSceneDir) {
       removeDirRecursive(this.mujoco.FS, this.activeSceneDir);

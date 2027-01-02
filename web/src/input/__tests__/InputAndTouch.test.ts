@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
-  DEFAULT_KEY_BINDINGS,
   NATIVE_KEY_BINDINGS,
   type CameraMode,
   type PlayerActionKind,
@@ -104,13 +103,13 @@ describe('InputAdapter — Dynamic Robot Actions, Universal Keybinds, Driving Mo
     expect(idle.robotActions).toEqual({});
   });
 
-  it('honors per-profile dynamic action key overrides and custom spinTop rebind', () => {
-    expect(DEFAULT_KEY_BINDINGS.jump).toBe('KeyE');
-    expect(DEFAULT_KEY_BINDINGS.spinTop).toBe('ShiftLeft');
+  it('honors per-profile dynamic action key overrides and custom spinTopCcw rebind', () => {
+    expect(NATIVE_KEY_BINDINGS.jump).toBe('KeyE');
+    expect(NATIVE_KEY_BINDINGS.spinTopCcw).toBe('ShiftLeft');
 
     const adapter = new InputAdapter({
       keyBindings: {
-        spinTop: 'KeyQ',
+        spinTopCcw: 'KeyQ',
       },
     });
     adapter.setRobotActions('wheel_leg', getBuiltinRobotControllerActions('wheel_leg'), {
@@ -163,7 +162,7 @@ describe('InputAdapter — Dynamic Robot Actions, Universal Keybinds, Driving Mo
     adapter.injectKeyUp('KeyG');
 
     // Restoring default universal bindings + clearing dynamic overrides restores defaults
-    adapter.setKeyBindings({ ...DEFAULT_KEY_BINDINGS });
+    adapter.setKeyBindings({ ...NATIVE_KEY_BINDINGS });
     adapter.setRobotActions('tunnel_sentry', sentryActions, {});
     expect(adapter.getKeyBindings()).toMatchObject({
       spinTopCcw: NATIVE_KEY_BINDINGS.spinTopCcw,

@@ -51,7 +51,5 @@ export function writeLayout(
   if (!storage) return;
   try {
     storage.setItem(key, JSON.stringify(layout));
-  } catch {
-    // A restricted or full storage leaves the in-memory layout usable.
-  }
+  } catch { /* intentionally ignored: a restricted or full storage leaves the in-memory layout usable */ }
 }

@@ -23,7 +23,6 @@ export interface SettlementOverlayProps {
   isMultiplayer?: boolean;
   onRematch?: () => void;
   onClose?: () => void;
-  onReturnToLobby?: () => void;
 }
 
 function WinnerLabel({ red }: { red: boolean }) {

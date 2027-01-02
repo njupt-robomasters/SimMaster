@@ -134,9 +134,14 @@ describe('Native Parity UI & Controls Suite', () => {
     useAppStore.setState({ selectedRobotId: 101, selectedTeam: 'blue' });
     if (session) {
       onTestFinished(() => session.dispose());
-      useAppStore.getState().registerCommands(buildRobotCommands({
-        session, engineBridge, registerCustomPackage: vi.fn(),
-      }));
+      useAppStore.getState().registerCommands({
+        ...buildRobotCommands({ session, engineBridge, registerCustomPackage: vi.fn() }),
+        setMcuElectricalConfig: (p) => engineBridge.setMcuElectricalConfig(p),
+      });
+    } else {
+      useAppStore.getState().registerCommands({
+        setMcuElectricalConfig: (p) => engineBridge.setMcuElectricalConfig(p),
+      });
     }
     const container = await mount(
       <QuickSimPopover onClose={vi.fn()} controlSourceOverride="mcu"
@@ -355,6 +360,10 @@ describe('Native Parity UI & Controls Suite', () => {
     vi.spyOn(simMasterRuntime.localEngine, 'isConnected').mockReturnValue(true);
     vi.spyOn(simMasterRuntime.localEngine, 'mcuStartHil').mockImplementation(startHilSpy);
     vi.spyOn(simMasterRuntime.localEngine, 'sendMcuUpdateConfig').mockImplementation(updateConfigSpy);
+    useAppStore.getState().registerCommands({
+      setMcuSupplyVoltage: (v) => simMasterRuntime.engineBridge.setMcuSupplyVoltage(v),
+      setMcuElectricalConfig: (p) => simMasterRuntime.engineBridge.setMcuElectricalConfig(p),
+    });
     useAppStore.getState().setLease({
       activeControllerClientId: 'self',
       activeControllerKind: 'browser',

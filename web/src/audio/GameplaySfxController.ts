@@ -1,5 +1,11 @@
-import { MatchStage, type MatchRobotSnapshot, type MatchSnapshot, type TeamSide } from '@/contracts';
-import type { ArmorHitEvent0x0206, ProjectileInstance } from '@/sim/combat/BallisticsEngine';
+import {
+  MatchStage,
+  type ArmorHitEvent0x0206,
+  type MatchRobotSnapshot,
+  type MatchSnapshot,
+  type ProjectileInstance,
+  type TeamSide,
+} from '@/contracts';
 import { audioManager, type AudioManager, type SfxTrackId } from './AudioManager';
 
 export const BASE_ALARM_COOLDOWN_MS = 30_000;

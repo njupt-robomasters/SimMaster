@@ -21,7 +21,7 @@ import { useAppStore } from '@/store';
 import {
   bindMultiplayerStoreSync,
   registerRuntimeCommands,
-  type StartSoloCommandParams,
+  type EnterArenaParams,
 } from '@/app/runtime/RuntimeCommandRegistrar';
 import { HudRoomPanel, getDefaultLobbyRulesForMode } from '@/ui/arena/HudRoomPanel';
 
@@ -137,7 +137,7 @@ describe('Solo Arena Switch — Seat Preservation & Fallback', () => {
       engineBridge: {} as never,
       registerCustomPackage: () => {},
       switchArenaPreview: async () => {},
-      startSoloSession: async (params: StartSoloCommandParams) => {
+      startSoloSession: async (params: EnterArenaParams) => {
         const st = useAppStore.getState();
         st.setArenaId(params.arenaId);
         st.setVenueId(params.venueId);

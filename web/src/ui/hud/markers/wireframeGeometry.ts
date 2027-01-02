@@ -9,7 +9,7 @@ import {
   scaleVec3 as scale,
   subVec3 as sub,
 } from '@/sim/math3d';
-import type { RobotMarkerItem } from '@/ui/panels/oscilloscope/oscilloscopeTypes';
+import type { RobotMarkerItem } from '@/sim/diagnostics/oscilloscopeTypes';
 import {
   normalize,
   projectPoint,

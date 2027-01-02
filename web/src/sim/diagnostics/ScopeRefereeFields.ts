@@ -1,5 +1,5 @@
 import type { MatchRobotSnapshot, MatchSnapshot } from '@/contracts';
-import { RMUC_AMMO_QUOTA } from '@/sim/referee/RuleSet2027';
+import { RMUC_AMMO_QUOTA } from '../referee/RuleSet2027';
 
 type Team = MatchRobotSnapshot['team'];
 

@@ -1,6 +1,6 @@
 import type { DesktopClearCacheResult } from '@/contracts/DesktopBridge';
 export type { DesktopClearCacheResult } from '@/contracts/DesktopBridge';
-import { ASSET_CACHE_DB_NAME } from '@/assets/assetDb';
+import { ASSET_CACHE_DB_NAME, formatByteCount } from '@/contracts';
 import {
   isIdentityDatabase,
   isIdentityStorageKey,
@@ -70,11 +70,7 @@ export interface ClearWebCachesResult {
 }
 
 export function formatFreedCacheBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
-  if (bytes < 1024) return `${Math.round(bytes)} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  const mb = bytes / (1024 * 1024);
-  return `${mb >= 100 ? mb.toFixed(0) : mb.toFixed(mb >= 10 ? 1 : 2)} MB`;
+  return formatByteCount(bytes, { adaptiveMbDecimals: true });
 }
 
 export function formatClearCacheFeedback(
@@ -203,9 +199,7 @@ export async function clearAllWebCachesPreservingIdentity(
         if (val !== null) {
           identitySnapshot.set(protectedKey, val);
         }
-      } catch {
-        // ignore storage read error
-      }
+      } catch { /* intentionally ignored: storage read error */ }
     }
   }
 
@@ -213,9 +207,7 @@ export async function clearAllWebCachesPreservingIdentity(
   if (options.beforeClear) {
     try {
       await options.beforeClear();
-    } catch {
-      // Continue clearing remaining caches even if hook fails
-    }
+    } catch { /* intentionally ignored: continue clearing remaining caches even if hook fails */ }
   }
 
   // 1. Clear ALL CacheStorage buckets
@@ -227,9 +219,7 @@ export async function clearAllWebCachesPreservingIdentity(
         const deleted = await cacheApi.delete(name).catch(() => false);
         if (deleted) clearedCacheNames.push(name);
       }
-    } catch {
-      // Ignore CacheStorage restriction errors
-    }
+    } catch { /* intentionally ignored: cacheStorage restriction errors */ }
   }
 
   // 2. Delete all non-identity IndexedDB databases (exempting only `simmaster-identity`)
@@ -249,9 +239,7 @@ export async function clearAllWebCachesPreservingIdentity(
             candidateNames.add(info.name);
           }
         }
-      } catch {
-        // Fallback to known DB list when indexedDB.databases() is unsupported
-      }
+      } catch { /* intentionally ignored: fallback to known DB list when indexedDB.databases() is unsupported */ }
     }
 
     for (const dbName of candidateNames) {
@@ -280,9 +268,7 @@ export async function clearAllWebCachesPreservingIdentity(
         localStore.removeItem(key);
         removedLocalStorageKeys.push(key);
       }
-    } catch {
-      // Ignore storage write errors
-    }
+    } catch { /* intentionally ignored: storage write errors */ }
   }
 
   // 4. Clear temporary sessionStorage entries (still respecting protected key whitelist)
@@ -295,9 +281,7 @@ export async function clearAllWebCachesPreservingIdentity(
         sessionStore.removeItem(key);
         removedSessionStorageKeys.push(key);
       }
-    } catch {
-      // Ignore sessionStorage errors
-    }
+    } catch { /* intentionally ignored: sessionStorage errors */ }
   }
 
   // 5. Unregister any Service Workers
@@ -309,9 +293,7 @@ export async function clearAllWebCachesPreservingIdentity(
         const ok = await reg.unregister().catch(() => false);
         if (ok) unregisteredServiceWorkers += 1;
       }
-    } catch {
-      // Ignore ServiceWorker errors
-    }
+    } catch { /* intentionally ignored: serviceWorker errors */ }
   }
 
   // 5b. Clear Desktop shell & native render/physics disk caches via Electron IPC when running on Desktop
@@ -384,9 +366,7 @@ export async function clearAllWebCachesPreservingIdentity(
           }
         }
       }
-    } catch {
-      // Ignore storage write errors
-    }
+    } catch { /* intentionally ignored: storage write errors */ }
   }
   let identityPreserved = true;
   for (const [protectedKey, rawValue] of identitySnapshot) {

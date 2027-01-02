@@ -2,8 +2,8 @@ import React, { useMemo } from 'react';
 import { Trash2, X } from 'lucide-react';
 import type { OscilloscopeSample } from '@/contracts';
 import { useI18n } from '@/i18n';
-import type { ResolvedScopeChannel } from './oscilloscopeTypes';
-import { formatScopeSignalLabel, formatSignalValue, resolveSampleSignalValue } from './refereeSignalCatalog';
+import type { ResolvedScopeChannel } from '@/sim/diagnostics/oscilloscopeTypes';
+import { formatScopeSignalLabel, formatSignalValue, resolveSampleSignalValue } from '@/sim/diagnostics/refereeSignalCatalog';
 
 export interface OscilloscopeAddedSignalsPanelProps {
   channels: readonly ResolvedScopeChannel[];

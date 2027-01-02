@@ -85,9 +85,7 @@ export function detectInitialLanguagePreference(): LanguagePreference {
     try {
       const saved = window.localStorage.getItem(LANGUAGE_STORAGE_KEY);
       if (saved === 'auto' || saved === 'zh-CN' || saved === 'en-US') return saved;
-    } catch {
-      // Ignore storage access errors in restricted iframes/privacy contexts
-    }
+    } catch { /* intentionally ignored: storage access errors in restricted iframes/privacy contexts */ }
   }
   return 'auto';
 }
@@ -166,9 +164,7 @@ export function I18nProvider({
           },
         }));
         setLoadedLanguages((prev) => (prev.includes(target) ? prev : [...prev, target]));
-      } catch {
-        // Keep built-in fallback dictionary active when remote asset is unreachable
-      } finally {
+      } catch { /* intentionally ignored: keep built-in fallback dictionary active when remote asset is unreachable */ } finally {
         loadingRef.current.delete(target);
         setIsLoading(loadingRef.current.size > 0);
       }
@@ -228,9 +224,7 @@ export function I18nProvider({
     if (typeof window !== 'undefined') {
       try {
         window.localStorage.setItem(LANGUAGE_STORAGE_KEY, languagePreference);
-      } catch {
-        // Ignore storage errors
-      }
+      } catch { /* intentionally ignored: storage errors */ }
     }
     return () => {
       if (activeRuntimeLanguage === language) {
@@ -249,9 +243,7 @@ export function I18nProvider({
       if (typeof window !== 'undefined') {
         try {
           window.localStorage.setItem(LANGUAGE_STORAGE_KEY, next);
-        } catch {
-          // Ignore storage errors
-        }
+        } catch { /* intentionally ignored: storage errors */ }
       }
       if (typeof document !== 'undefined') {
         document.documentElement.lang = resolved;

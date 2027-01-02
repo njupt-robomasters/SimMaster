@@ -93,7 +93,7 @@ it('publishes the selected vehicle before entering the unchanged native home sce
     const prepare = vi.spyOn(engine, 'prepareAssets').mockReturnValue(published);
     const start = vi.spyOn(runtime.session, 'startArena');
     useAppStore.setState({ activeRenderBackendId: 'render-shm' });
-    const entering = runtime.handleStartSolo({ arenaId, venueId, profileId, robotId: 3, team: 'red', controlSource: 'direct' });
+    const entering = runtime.enterArenaSession({ arenaId, venueId, profileId, robotId: 3, team: 'red', controlSource: 'direct' });
     await vi.waitFor(() => expect(prepare).toHaveBeenCalledOnce());
     expect(start).not.toHaveBeenCalled();
     expect(useAppStore.getState().screen).not.toBe('arena');
@@ -133,7 +133,7 @@ it('loads only menu music at launch and queues match music for idle time after a
     const unsubscribe = runtime.subscribeLoadProgress(p => progress.push(p));
     await useAppStore.getState().commands.getMinimapUrl!(arenaId);
     const firstEntryRequest = requests.length;
-    await runtime.handleStartSolo({ arenaId, venueId, profileId, robotId: 3, team: 'red', controlSource: 'direct' });
+    await runtime.enterArenaSession({ arenaId, venueId, profileId, robotId: 3, team: 'red', controlSource: 'direct' });
     unsubscribe();
     expect(requests.filter(p => p === `arenas/${arenaId}/minimap.png`)).toHaveLength(1);
     expect(requests.slice(firstEntryRequest).filter(p => p.startsWith('arenas/') || p.startsWith('environments/'))).toEqual([]);
@@ -203,7 +203,7 @@ it('keeps progress continuous when the host changes the map during robot downloa
     const snapshot = vi.spyOn(mp, 'getSnapshot').mockReturnValue(room);
     const progress: Array<number | undefined> = [];
     const unsubscribe = runtime.subscribeLoadProgress(p => progress.push(p?.percent));
-    const entry = runtime.handleStartSolo({ ...three, arenaId: room.arenaId, joiningRoomCode: room.roomCode });
+    const entry = runtime.enterArenaSession({ ...three, arenaId: room.arenaId, joiningRoomCode: room.roomCode });
     await downloading.promise;
     snapshot.mockReturnValue({ ...room, arenaId: three.arenaId, format: '3V3' });
     downloaded.open();
@@ -250,7 +250,7 @@ it('joins an in-flight menu preview, keeping one bar until robot decoding and th
     const preview = state.commands.previewArena!(three.arenaId, three.venueId);
     await downloading.promise;
     state.setScreen('solo-setup');
-    const entry = runtime.handleStartSolo(three);
+    const entry = runtime.enterArenaSession(three);
     downloaded.open();
     await decoding.promise;
     expect(useAppStore.getState().screen).toBe('solo-setup');
@@ -297,7 +297,7 @@ it.each(['back', 'cancel', 'reselect'])('discards obsolete downloads on %s and l
     else state.setScreen('solo-setup');
     const first = action === 'reselect'
       ? runtime.switchArenaPreview(three.arenaId, three.venueId)
-      : runtime.handleStartSolo(three);
+      : runtime.enterArenaSession(three);
     await downloading.promise;
     if (action === 'reselect') {
       state.setArenaId(state.arenaId);
@@ -310,7 +310,7 @@ it.each(['back', 'cancel', 'reselect'])('discards obsolete downloads on %s and l
     expect(useAppStore.getState().arenaId).toBe(state.arenaId);
     expect(runtime.getLastLoadProgress()).toBeNull();
     expect(runtime.getActiveVisualReadyKey()).toBe(`${state.arenaId}|${state.venueId}`);
-    await runtime.handleStartSolo(three);
+    await runtime.enterArenaSession(three);
     expect(useAppStore.getState().screen).toBe('arena');
     expect(useAppStore.getState().arenaId).toBe(three.arenaId);
   } finally {

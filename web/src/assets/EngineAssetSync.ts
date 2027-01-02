@@ -3,7 +3,7 @@ import type {
   AssetFileEntry, AssetManifest, EngineAssetPlan, EngineAssetTransport,
 } from '@/contracts';
 import { isRobotProfileId } from '@/contracts/RobotAssetPaths';
-import { bytesToHex, sha256 } from '@/identity/cryptoPrimitives';
+import { bytesToHex, sha256 } from '@/contracts/cryptoPrimitives';
 import type { AssetManager } from './AssetManager';
 import { resolveDependencies, robotLocalAssets } from './manifestIndex';
 

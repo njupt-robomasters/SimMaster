@@ -29,7 +29,7 @@ import type {
   TeamSide,
   VenueId,
 } from '@/contracts';
-import type { BootRestoreDecision } from '@/app/SessionPersistence';
+import type { BootRestoreDecision } from '@/contracts/SessionPersistenceTypes';
 import type { LanguagePreference } from '@/i18n';
 import type {
   AppCommandBus,
@@ -80,6 +80,7 @@ export interface AppStoreData {
   settingsOverlayMode: SettingsOverlayMode;
   pendingIdentityAction: PendingIdentityAction | null;
   desktopSystemUsername: string | null;
+  engineOsPlatform: 'windows' | 'linux' | 'macos' | null;
   cameraMode: CameraMode;
   bootDecision: BootRestoreDecision | null;
 

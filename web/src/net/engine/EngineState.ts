@@ -4,6 +4,7 @@ import {
   type EngineWelcomePayload, type GpuAdapterInfo, type McuBoardTelemetry, type McuHilPosePayload,
   type McuHilStatusPayload, type RenderProcessStatus, type SensorsBridgeStatus, type SensorsWslListResponse,
 } from '@/contracts';
+import { offlineLogger } from '@/logging';
 
 export type LocalEngineConnectionStatus =
   | 'disconnected'
@@ -59,8 +60,10 @@ function notify<T>(listeners: Set<(value: T) => void>, value: T): void {
   for (const listener of listeners) {
     try {
       listener(value);
-    } catch {
-      // Isolate subscriber errors.
+    } catch (err) {
+      offlineLogger.warn('net.engine', 'EngineState subscriber threw', {
+        error: err instanceof Error ? err.message : String(err),
+      });
     }
   }
 }

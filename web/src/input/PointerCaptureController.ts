@@ -214,9 +214,7 @@ export class PointerCaptureController {
     if (target && typeof target.setPointerCapture === 'function') {
       try {
         target.setPointerCapture(pointerId);
-      } catch {
-        /* ignore synthetic or uncapturable pointers */
-      }
+      } catch { /* intentionally ignored: synthetic or uncapturable pointers */ }
     }
   }
 
@@ -231,9 +229,7 @@ export class PointerCaptureController {
         if (typeof target.hasPointerCapture !== 'function' || target.hasPointerCapture(id)) {
           target.releasePointerCapture(id);
         }
-      } catch {
-        /* ignore already-released pointers */
-      }
+      } catch { /* intentionally ignored: already-released pointers */ }
     }
   }
 
