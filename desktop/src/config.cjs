@@ -13,21 +13,34 @@ const DEFAULT_DESKTOP_CONFIG = {
 
 const MANAGED_GPU_ENV_KEYS = PLATFORM_GPU_ENV_KEYS;
 
-function portableUserData({ executable, platform, appData, version, override }) {
+function isMacAppBundleExecutable(executable, platform = process.platform) {
+  if (platform !== 'darwin' || typeof executable !== 'string' || !executable) return false;
+  const base = path.dirname(executable);
+  return path.basename(base) === 'MacOS' && path.basename(path.dirname(base)) === 'Contents';
+}
+
+function resolveInstallRoot({ executable, platform = process.platform, isPackaged = false, desktopRoot }) {
+  if (!isPackaged) return path.resolve(desktopRoot);
+  if (isMacAppBundleExecutable(executable, platform)) {
+    return path.resolve(path.dirname(executable), '../..');
+  }
+  return path.dirname(path.resolve(executable));
+}
+
+function portableUserData({ executable, platform = process.platform, appData, version = 'default', override }) {
   if (override) return path.resolve(override);
   const base = path.dirname(executable);
-  const isBundle = platform === 'darwin' && path.basename(base) === 'MacOS' &&
-    path.basename(path.dirname(base)) === 'Contents';
+  const isBundle = isMacAppBundleExecutable(executable, platform);
   const dir = path.resolve(base, isBundle ? '../../..' : '.', 'user_data');
-  if (platform !== 'darwin') return dir;
+  if (!appData) return dir;
   try {
     fs.mkdirSync(dir, { recursive: true });
-    // A read-only volume can pass access(W_OK). Test a real create in the directory.
+    // A read-only volume or NTFS ACL can pass access(W_OK). Test a real create in the directory.
     fs.rmdirSync(fs.mkdtempSync(path.join(dir, '.write-')));
     return dir;
   } catch (error) {
     if (!['EROFS', 'EACCES', 'EPERM', 'ENOTDIR', 'EEXIST'].includes(error.code)) throw error;
-    return path.join(appData, 'SimMaster', version);
+    return path.join(appData, 'SimMaster', String(version || 'default'));
   }
 }
 
@@ -123,8 +136,9 @@ function parseDeepLinkUrl(rawUrl) {
   const action = (parsed.hostname || parsed.pathname.replace(/^\/+/, '')).toLowerCase();
 
   if (action === 'join') {
-    const params = {};
+    const params = Object.create(null);
     for (const [k, v] of parsed.searchParams.entries()) {
+      if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
       params[k] = v;
     }
     const code = typeof params.code === 'string' ? params.code.trim().toUpperCase() : '';
@@ -135,7 +149,7 @@ function parseDeepLinkUrl(rawUrl) {
       code: code || null,
       arena: params.arena || null,
       host: params.host || null,
-      params,
+      params: { ...params },
     };
   }
 
@@ -232,12 +246,19 @@ function loadDesktopConfig(configDir) {
   }
 }
 
+let saveTmpSeq = 0;
+
 function saveDesktopConfig(configDir, config) {
   fs.mkdirSync(configDir, { recursive: true });
   const filePath = getConfigFilePath(configDir);
-  const tmpPath = `${filePath}.tmp`;
-  fs.writeFileSync(tmpPath, JSON.stringify(config, null, 2), 'utf8');
-  fs.renameSync(tmpPath, filePath);
+  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.${++saveTmpSeq}.tmp`;
+  try {
+    fs.writeFileSync(tmpPath, JSON.stringify(config, null, 2), 'utf8');
+    fs.renameSync(tmpPath, filePath);
+  } catch (err) {
+    try { fs.unlinkSync(tmpPath); } catch { /* ignore cleanup failure */ }
+    throw err;
+  }
 }
 
 /**
@@ -278,6 +299,8 @@ function resolveWindowIconPath({
 module.exports = {
   DEFAULT_DESKTOP_CONFIG,
   MANAGED_GPU_ENV_KEYS,
+  isMacAppBundleExecutable,
+  resolveInstallRoot,
   parseCliArgs,
   portableUserData,
   parseDeepLinkUrl,

@@ -46,7 +46,7 @@ function parseSemver(raw) {
     }
   }
   const coreParts = s.split('.');
-  if (coreParts.length < 1 || coreParts.length > 4) return null;
+  if (coreParts.length < 2 || coreParts.length > 4) return null;
   const nums = [];
   for (const p of coreParts) {
     if (!/^\d+$/.test(p)) return null;

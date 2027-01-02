@@ -7,6 +7,7 @@ const path = require('node:path');
 const { test } = require('node:test');
 const {
   MANAGED_GPU_ENV_KEYS,
+  resolveInstallRoot,
   parseCliArgs,
   portableUserData,
   parseDeepLinkUrl,
@@ -64,17 +65,16 @@ test('parseEngineListeningPort and buildRelaunchArgs handle fallback ports and s
       'C:\\tmp\\cfg',
       'simmaster://join?code=XYZ123',
       'simmaster://launch',
-      '--engine-port=18741',
+      '--no-engine',
     ]),
-    ['--config-dir', 'C:\\tmp\\cfg', '--engine-port=18741'],
+    ['--config-dir', 'C:\\tmp\\cfg', '--no-engine'],
   );
 });
 
 test('headless desktop sessions stay hidden and only smoke checks exit on load', () => {
-  const session = parseCliArgs(['--headless=new', '--mute-audio', '--engine-port=0']);
+  const session = parseCliArgs(['--headless=new', '--mute-audio']);
   assert.equal(session.headless, true);
   assert.equal(session.headlessCheck, false);
-  assert.equal('enginePort' in session, false);
   assert.equal(parseCliArgs(['--headless-check']).headless, true);
   assert.equal(parseCliArgs([]).headless, false);
 });
@@ -115,7 +115,7 @@ test('applyGpuEnv clears stale driver overrides before applying the platform pol
   assert.deepEqual(linuxEnv, { KEEP_UNRELATED: 'preserved' });
 });
 
-test('portable profile sits beside the executable or outside the signed application bundle', () => {
+test('portable profile sits beside the executable, falls back on read-only install dirs across platforms, and resolveInstallRoot returns .app root on macOS', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'desktop profile '));
   try {
     const appData = path.join(root, 'Library', 'Application Support');
@@ -123,12 +123,28 @@ test('portable profile sits beside the executable or outside the signed applicat
     for (const platform of ['win32', 'linux']) {
       assert.equal(portableUserData({ executable: path.join(root, 'SimMaster'), platform }), data);
     }
-    const options = { platform: 'darwin', appData, version: 'v1.2.3',
-      executable: path.join(root, 'SimMaster.app', 'Contents', 'MacOS', 'SimMaster') };
+    const macExe = path.join(root, 'SimMaster.app', 'Contents', 'MacOS', 'SimMaster');
+    assert.equal(
+      resolveInstallRoot({ executable: macExe, platform: 'darwin', isPackaged: true, desktopRoot: root }),
+      path.join(root, 'SimMaster.app'),
+    );
+    assert.equal(
+      resolveInstallRoot({ executable: path.join(root, 'SimMaster.exe'), platform: 'win32', isPackaged: true, desktopRoot: root }),
+      root,
+    );
+
+    const options = { platform: 'darwin', appData, version: 'v1.2.3', executable: macExe };
     assert.equal(portableUserData(options), data);
     fs.rmdirSync(data);
     fs.writeFileSync(data, 'occupied');
     assert.equal(portableUserData(options), path.join(appData, 'SimMaster', 'v1.2.3'));
+    // Windows and Linux also fall back to appData instead of crashing when portable user_data is unwritable.
+    for (const platform of ['win32', 'linux']) {
+      assert.equal(
+        portableUserData({ executable: path.join(root, 'SimMaster'), platform, appData, version: 'v1.2.3' }),
+        path.join(appData, 'SimMaster', 'v1.2.3'),
+      );
+    }
     assert.equal(portableUserData({ ...options, override: root }), root);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });

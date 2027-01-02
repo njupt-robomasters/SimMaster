@@ -17,8 +17,10 @@ const {
 } = require('./update-release.cjs');
 const {
   DEFAULT_REQUEST_TIMEOUT_MS,
+  DEFAULT_IDLE_TIMEOUT_MS,
   DEFAULT_USER_AGENT,
   fetchWithTimeout,
+  fetchWithIdleTimeout,
   parseSha256Sums,
   computeFileSha256,
   verifyFileSha256,
@@ -28,6 +30,9 @@ const {
 const {
   UPDATE_STAGING_DIRNAME,
   UPDATE_BACKUP_DIRNAME,
+  isMacAppBundleDir,
+  resolveUpdateWorkPaths,
+  resolvePowerShellExecutable,
   quoteWindowsArg,
   buildSwapScript,
   launchDetachedSwapUpdater,
@@ -85,13 +90,12 @@ async function checkInstallDirWritable(installDir, { accessImpl = null } = {}) {
 }
 
 /**
- * Downloads the portable ZIP asset into `<installDir>/.update/<assetName>`,
- * strictly verifies SHA-256 against `SHA256SUMS.txt` (failing closed when
- * `SHA256SUMS.txt` is absent unless `allowUnverifiedForTest: true` is passed),
- * and extracts into `<installDir>/.update/staged/` (flattening single root dir if present).
+ * Downloads the portable ZIP asset into the update staging directory, strictly
+ * verifies SHA-256 against `SHA256SUMS.txt` (always failing closed when absent),
+ * and extracts into `staged/` (preserving macOS `.app` bundle roots).
  *
  * Returns `{ ok: false, writable: false, fallbackManualPath }` without throwing
- * when `installDir` is read-only, and `{ ok: false, sha256Verified: false, fallbackManualUrl, error }`
+ * when the installation target is read-only, and `{ ok: false, sha256Verified: false, fallbackManualUrl, error }`
  * when `SHA256SUMS.txt` is absent.
  */
 async function downloadAndStageUpdate({
@@ -99,13 +103,13 @@ async function downloadAndStageUpdate({
   sha256Url = null,
   assetName,
   installDir,
+  platform = process.platform,
   releaseUrl = null,
   fallbackDir = null,
   onProgress = null,
   fetchImpl = globalThis.fetch,
   accessImpl = null,
-  timeoutMs = 120000,
-  allowUnverifiedForTest = false,
+  timeoutMs = DEFAULT_IDLE_TIMEOUT_MS,
 } = {}) {
   if (!assetUrl || typeof assetUrl !== 'string') {
     throw new Error('downloadAndStageUpdate requires a valid assetUrl');
@@ -117,13 +121,14 @@ async function downloadAndStageUpdate({
     throw new Error('downloadAndStageUpdate requires a fetch implementation');
   }
 
-  const resolvedInstallDir = path.resolve(installDir);
+  const workPaths = resolveUpdateWorkPaths(installDir, platform);
+  const resolvedInstallDir = workPaths.installDir;
   const safeAssetName = path.basename(
     String(assetName || new URL(assetUrl).pathname.split('/').pop() || 'SimMaster-update.zip'),
   );
 
   const manualDownloadUrl = releaseUrl || assetUrl;
-  const writeCheck = await checkInstallDirWritable(resolvedInstallDir, { accessImpl });
+  const writeCheck = await checkInstallDirWritable(workPaths.writableCheckDir, { accessImpl });
   if (!writeCheck.writable) {
     return {
       ok: false,
@@ -149,11 +154,11 @@ async function downloadAndStageUpdate({
     };
   }
   const hasSha256Url = typeof sha256Url === 'string' && sha256Url.trim().length > 0;
-  if (!hasSha256Url && allowUnverifiedForTest !== true) {
+  if (!hasSha256Url) {
     return missingChecksums('Release is missing SHA256SUMS.txt');
   }
 
-  const updateDir = path.join(resolvedInstallDir, UPDATE_STAGING_DIRNAME);
+  const updateDir = workPaths.updateDir;
   const zipPath = path.join(updateDir, safeAssetName);
   const partPath = `${zipPath}.part`;
   const stagedDir = path.join(updateDir, STAGED_SUBDIR_NAME);
@@ -164,11 +169,14 @@ async function downloadAndStageUpdate({
     await fsp.rm(stagedDir, { recursive: true, force: true }).catch(() => {});
   }
 
-  function getAsset(url, timeout, consume) {
+  const effectiveIdleTimeoutMs =
+    Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : DEFAULT_IDLE_TIMEOUT_MS;
+
+  function getMetadata(url, consume) {
     return fetchWithTimeout(fetchImpl, url, {
       method: 'GET',
       headers: { 'User-Agent': DEFAULT_USER_AGENT },
-    }, timeout, consume);
+    }, DEFAULT_REQUEST_TIMEOUT_MS, consume);
   }
 
   await fsp.mkdir(updateDir, { recursive: true });
@@ -176,12 +184,18 @@ async function downloadAndStageUpdate({
   await fsp.rm(partPath, { force: true }).catch(() => {});
 
   try {
-    const dlStats = await getAsset(assetUrl, timeoutMs, res => {
-      if (!res?.ok) {
-        throw new Error(`Failed to download update archive (HTTP ${res?.status ?? 'unknown'})`);
-      }
-      return streamResponseToFile(res, partPath, onProgress);
-    });
+    const dlStats = await fetchWithIdleTimeout(
+      fetchImpl,
+      assetUrl,
+      { method: 'GET', headers: { 'User-Agent': DEFAULT_USER_AGENT } },
+      { connectTimeoutMs: effectiveIdleTimeoutMs, idleTimeoutMs: effectiveIdleTimeoutMs },
+      (res, resetIdle) => {
+        if (!res?.ok) {
+          throw new Error(`Failed to download update archive (HTTP ${res?.status ?? 'unknown'})`);
+        }
+        return streamResponseToFile(res, partPath, onProgress, { onActivity: resetIdle });
+      },
+    );
     await fsp.rm(zipPath, { force: true }).catch(() => {});
     await fsp.rename(partPath, zipPath);
 
@@ -191,25 +205,39 @@ async function downloadAndStageUpdate({
       }
     }
 
-    let sha256Hex = null;
-    if (hasSha256Url) {
-      reportStage('verifying');
-      const sums = await getAsset(sha256Url.trim(), DEFAULT_REQUEST_TIMEOUT_MS, res => {
-        if (res?.ok) return res.text();
-        if (res?.status === 404) return null;
-        throw new Error(`Failed to download SHA256SUMS.txt (HTTP ${res?.status ?? 'unknown'})`);
-      });
-      if (sums === null) {
-        await discardDownload();
-        return missingChecksums('SHA256SUMS.txt not found on release (HTTP 404)');
-      }
-      sha256Hex = await verifyReleaseArchive(zipPath, safeAssetName, sums);
+    reportStage('verifying');
+    const sums = await getMetadata(sha256Url.trim(), res => {
+      if (res?.ok) return res.text();
+      if (res?.status === 404) return null;
+      throw new Error(`Failed to download SHA256SUMS.txt (HTTP ${res?.status ?? 'unknown'})`);
+    });
+    if (sums === null) {
+      await discardDownload();
+      return missingChecksums('SHA256SUMS.txt not found on release (HTTP 404)');
     }
+    const sha256Hex = await verifyReleaseArchive(zipPath, safeAssetName, sums);
 
     reportStage('extracting');
     const extractStats = await extractZipArchive(zipPath, stagedDir, { flattenSingleRoot: true });
     if (extractStats.extractedFiles <= 0) {
       throw new Error(`Update archive ${safeAssetName} extracted zero files`);
+    }
+
+    let finalStagedDir = stagedDir;
+    if (workPaths.isAppBundle) {
+      const expectedBundle = path.join(stagedDir, workPaths.bundleName);
+      let candidateBundle = fs.existsSync(expectedBundle) ? expectedBundle : null;
+      if (!candidateBundle) {
+        const entries = await fsp.readdir(stagedDir, { withFileTypes: true });
+        const appBundles = entries.filter(e => e.isDirectory() && e.name.toLowerCase().endsWith('.app'));
+        if (appBundles.length === 1) {
+          candidateBundle = path.join(stagedDir, appBundles[0].name);
+        }
+      }
+      if (!candidateBundle || !fs.existsSync(path.join(candidateBundle, 'Contents', 'MacOS'))) {
+        throw new Error(`macOS update archive ${safeAssetName} does not contain a valid .app bundle`);
+      }
+      finalStagedDir = candidateBundle;
     }
 
     return {
@@ -218,9 +246,9 @@ async function downloadAndStageUpdate({
       installDir: resolvedInstallDir,
       updateDir,
       zipPath,
-      stagedDir,
+      stagedDir: finalStagedDir,
       downloadedBytes: dlStats.downloadedBytes,
-      sha256Verified: sha256Hex !== null,
+      sha256Verified: true,
       sha256Hex,
       extractedFiles: extractStats.extractedFiles,
       flattenedRoot: extractStats.flattenedRoot,
@@ -236,7 +264,7 @@ async function downloadAndStageUpdate({
  * Called on healthy Desktop startup to clean up `.prev-backup` and stale `.update`.
  * Never throws on missing or temporarily locked files.
  */
-async function cleanupUpdateBackup(installDir) {
+async function cleanupUpdateBackup(installDir, { platform = process.platform } = {}) {
   const result = {
     cleanedBackup: false,
     cleanedStaging: false,
@@ -246,9 +274,7 @@ async function cleanupUpdateBackup(installDir) {
     return result;
   }
 
-  const resolvedInstall = path.resolve(installDir);
-  const backupDir = path.join(resolvedInstall, UPDATE_BACKUP_DIRNAME);
-  const stagingDir = path.join(resolvedInstall, UPDATE_STAGING_DIRNAME);
+  const { backupDir, updateDir: stagingDir } = resolveUpdateWorkPaths(installDir, platform);
 
   if (fs.existsSync(backupDir)) {
     try {
@@ -274,9 +300,13 @@ async function cleanupUpdateBackup(installDir) {
 module.exports = {
   DEFAULT_GITHUB_REPO,
   DEFAULT_REQUEST_TIMEOUT_MS,
+  DEFAULT_IDLE_TIMEOUT_MS,
   DEFAULT_USER_AGENT,
   UPDATE_STAGING_DIRNAME,
   UPDATE_BACKUP_DIRNAME,
+  isMacAppBundleDir,
+  resolveUpdateWorkPaths,
+  resolvePowerShellExecutable,
   resolveUpdateRepo,
   parseSemver,
   compareSemver,

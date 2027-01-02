@@ -8,7 +8,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
 const {
-  UPDATE_STAGING_DIRNAME, UPDATE_BACKUP_DIRNAME, launchDetachedSwapUpdater, cleanupUpdateBackup,
+  UPDATE_STAGING_DIRNAME, UPDATE_BACKUP_DIRNAME, resolvePowerShellExecutable,
+  launchDetachedSwapUpdater, cleanupUpdateBackup,
 } = require('../src/updater.cjs');
 
 test('generated Windows swap script executes end-to-end swap, backup, relaunch, and cleanup cleanly', { skip: process.platform !== 'win32' }, async () => {
@@ -33,7 +34,7 @@ test('generated Windows swap script executes end-to-end swap, backup, relaunch, 
       'utf8',
     );
 
-    const launch = launchDetachedSwapUpdater({
+    const launch = await launchDetachedSwapUpdater({
       installDir,
       stagedDir,
       exePath,
@@ -45,7 +46,7 @@ test('generated Windows swap script executes end-to-end swap, backup, relaunch, 
     });
 
     execFileSync(
-      'powershell.exe',
+      resolvePowerShellExecutable(),
       ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', launch.scriptPath],
       { stdio: 'pipe', windowsHide: true },
     );
@@ -116,7 +117,7 @@ test('generated Windows swap script mid-Step-2 rollback preserves unbacked-up in
       });
     });
 
-    const launch = launchDetachedSwapUpdater({
+    const launch = await launchDetachedSwapUpdater({
       installDir,
       stagedDir,
       exePath,
@@ -131,7 +132,7 @@ test('generated Windows swap script mid-Step-2 rollback preserves unbacked-up in
     let scriptFailed = false;
     try {
       execFileSync(
-        'powershell.exe',
+        resolvePowerShellExecutable(),
         ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', launch.scriptPath],
         { stdio: 'pipe', windowsHide: true },
       );
@@ -173,7 +174,7 @@ test('generated Windows swap script mid-Step-2 rollback preserves unbacked-up in
     const staleBackup = path.join(installDir, UPDATE_BACKUP_DIRNAME);
     await fsp.mkdir(staleBackup, { recursive: true });
     await fsp.writeFile(path.join(staleBackup, 'a_first.txt'), 'STALE-BACKUP-DO-NOT-RESTORE', 'utf8');
-    const missingStageLaunch = launchDetachedSwapUpdater({
+    const missingStageLaunch = await launchDetachedSwapUpdater({
       installDir,
       stagedDir: path.join(installDir, UPDATE_STAGING_DIRNAME, 'does-not-exist'),
       exePath,
@@ -186,7 +187,7 @@ test('generated Windows swap script mid-Step-2 rollback preserves unbacked-up in
     let missingStageFailed = false;
     try {
       execFileSync(
-        'powershell.exe',
+        resolvePowerShellExecutable(),
         ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', missingStageLaunch.scriptPath],
         { stdio: 'pipe', windowsHide: true },
       );
@@ -225,7 +226,7 @@ test('generated Windows swap script Step-3 rollback merges into surviving direct
     await fsp.writeFile(path.join(installDir, 'resources', 'app', 'version.txt'), 'OLD-0.1.0', 'utf8');
     await fsp.writeFile(
       exePath,
-      `@echo off\r\necho ROLLBACK_OK > "${rollbackMarker}"\r\nexit /b 0\r\n`,
+      `@echo off\r\necho ROLLBACK_OK %* > "${rollbackMarker}"\r\nexit /b 0\r\n`,
       'utf8',
     );
 
@@ -237,12 +238,7 @@ test('generated Windows swap script Step-3 rollback merges into surviving direct
     await fsp.writeFile(path.join(stagedResources, 'version.txt'), 'NEW-0.14.0', 'utf8');
     await fsp.writeFile(path.join(stagedLocked, 'payload.txt'), 'STAGED-LOCKED', 'utf8');
 
-    // Lock z_locked_stage so Step 3 moves resources/ into installDir, then fails on z_locked_stage;
-    // simultaneously create a surviving dir in installDir by holding a lock on stagedResources? Wait:
-    // we can inject a hook or pre-test surviving target dir by locking a directory inside staged/resources AFTER move?
-    // Even cleaner: lock stagedLocked so Step 3 fails after moving resources/, AND verify Restore-DirectoryContents directly
-    // when installDir\resources survives (e.g. hold cwd lock on staged\resources\surviving -> moves? No, cwd blocks Move-Item).
-    // Instead, create a file inside installDir\resources via a tiny ReadOnly/surviving directory scenario or lock z_locked_stage:
+    // Hold a live cwd lock on z_locked_stage so Step 3 fails after moving resources/.
     locker = spawn(
       process.execPath,
       ['-e', 'process.stdout.write("LOCKED\\n"); setInterval(() => {}, 1000);'],
@@ -262,20 +258,20 @@ test('generated Windows swap script Step-3 rollback merges into surviving direct
       });
     });
 
-    const launch = launchDetachedSwapUpdater({
+    const launch = await launchDetachedSwapUpdater({
       installDir,
       stagedDir,
       exePath,
       parentPid: 0,
       platform: 'win32',
       currentVersion: '0.1.0',
+      relaunchArgs: ['--config-dir', 'C:\\Users\\Test\\cfg'],
       moveRetrySeconds: 1,
       tempDir: tmpDir,
       dryRun: true,
     });
 
-    // Inject a pre-existing surviving directory at $InstallDir\resources right before backup restore
-    // by simulating Remove-Item failing to remove resources\ (still present on disk) during Step-3 rollback.
+    // Simulate Remove-Item failing to remove resources\ so Step-3 rollback exercises non-nesting merge.
     const patchedScript = launch.scriptContent.replace(
       '$rollbackOk = $true',
       'New-Item -ItemType Directory -Path (Join-Path $InstallDir \'resources\\app\') -Force | Out-Null\r\n  $rollbackOk = $true',
@@ -285,7 +281,7 @@ test('generated Windows swap script Step-3 rollback merges into surviving direct
     let scriptFailed = false;
     try {
       execFileSync(
-        'powershell.exe',
+        resolvePowerShellExecutable(),
         ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', launch.scriptPath],
         { stdio: 'pipe', windowsHide: true },
       );
@@ -310,11 +306,14 @@ test('generated Windows swap script Step-3 rollback merges into surviving direct
       'Step-3 rollback must NEVER nest backup into resources/resources',
     );
     assert.equal(fs.existsSync(path.join(installDir, UPDATE_BACKUP_DIRNAME)), false);
-    // 2. Previous executable was relaunched after clean rollback
+    // 2. Previous executable was relaunched after clean rollback with preserved relaunchArgs
     assert.ok(fs.existsSync(rollbackMarker), 'previous executable should be relaunched after rollback');
-    assert.match(await fsp.readFile(rollbackMarker, 'utf8'), /ROLLBACK_OK/);
-    // 3. Updater log written to %TEMP%\simmaster-updater.log
-    assert.equal(fs.existsSync(path.join(os.tmpdir(), 'simmaster-updater.log')), true);
+    const rollbackLine = await fsp.readFile(rollbackMarker, 'utf8');
+    assert.match(rollbackLine, /ROLLBACK_OK/);
+    assert.match(rollbackLine, /--config-dir/);
+    assert.doesNotMatch(rollbackLine, /--updated-from=/);
+    // 3. Isolated updater log written inside launch.workDir
+    assert.equal(fs.existsSync(launch.logPath), true);
   } finally {
     if (locker && locker.exitCode === null) {
       locker.kill();

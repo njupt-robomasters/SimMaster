@@ -21,7 +21,7 @@ function AboutButton({ isDesktopApp }: { isDesktopApp: boolean }) {
   const openSystemPreferences = useAppStore((s) => s.openSystemPreferences);
   const preload = () => { void preloadSettingsOverlay(); };
   return (
-    <div className="@container min-w-0 max-w-full pl-0.5">
+    <div className="@container shrink-0 min-w-0 max-w-full pl-0.5 [@media(max-height:680px)]:pt-1">
       <button
         type="button"
         onPointerEnter={preload}
@@ -86,7 +86,7 @@ function ArenaSwitcher() {
         <SegmentedControl<ArenaId>
           value={arenaId}
           size="sm"
-          className="w-[364px]"
+          className="w-[min(364px,42vw)]"
           fullWidth
           options={[
             { value: 'rmuc2027_7v7', label: '7V7' },
@@ -138,7 +138,7 @@ export function MainMenuPanel({ onOpenSettings, readSplashText }: MainMenuPanelP
       {/* Main Content Grid (Hero Rail Left + Live Arena Switcher Bottom-Right) */}
       <div className="relative z-10 flex-1 min-h-0 flex items-stretch justify-between">
         {/* LEFT FLOATING HERO NAVIGATION RAIL */}
-        <aside className="pointer-events-auto min-w-0 w-full max-w-[448px] flex flex-col justify-between pl-8 sm:pl-[52px] pr-6 pt-8 sm:pt-[42px] pb-5">
+        <aside className="pointer-events-auto min-w-0 min-h-0 overflow-y-auto sm-scroll w-full max-w-[min(448px,55vw)] flex flex-col justify-between pl-8 sm:pl-[52px] pr-6 pt-8 sm:pt-[42px] pb-5 [@media(max-height:680px)]:pt-4 [@media(max-height:680px)]:pb-3 [@media(max-height:680px)]:pl-8">
           <MenuBrand readSplashText={readSplashText} />
           <MenuNavigation isDesktopApp={isDesktopApp} onOpenSettings={onOpenSettings} />
           <AboutButton isDesktopApp={isDesktopApp} />

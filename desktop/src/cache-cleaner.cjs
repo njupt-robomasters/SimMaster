@@ -78,7 +78,13 @@ function resolveDesktopCachePaths({
   }
 
   if (typeof installDir === 'string' && installDir.trim()) {
-    addCandidate(path.join(path.resolve(installDir.trim()), 'cache'), true);
+    const resolvedInstall = path.resolve(installDir.trim());
+    // Never scan inside a signed macOS .app bundle; portable data sits beside the .app directory.
+    const portableRoot =
+      platform === 'darwin' && path.basename(resolvedInstall).toLowerCase().endsWith('.app')
+        ? path.dirname(resolvedInstall)
+        : resolvedInstall;
+    addCandidate(path.join(portableRoot, 'cache'), true);
   }
 
   return {
@@ -284,11 +290,10 @@ function clearDerivedCacheDirectory(
 
 /**
  * Orchestrates full Desktop cache clearing:
- * 1. Closes native SHM reader (if open)
- * 2. Requests SimMaster.Engine to stop native render & clear its derived cache
- * 3. Clears Electron browser HTTP/code/GPU shader/CacheStorage/ServiceWorker caches
+ * 1. Requests SimMaster.Engine to stop native render & clear its derived cache
+ * 2. Clears Electron browser HTTP/code/GPU shader/CacheStorage/ServiceWorker caches
  *    (strictly preserving localStorage & IndexedDB so Ed25519 identity is never touched)
- * 4. Sweeps all resolved desktop derived cache directories directly on disk
+ * 3. Sweeps all resolved desktop derived cache directories directly on disk
  *    (guaranteeing shaders/ & physics/ are cleared even when Engine is offline)
  */
 async function clearDesktopCaches(options = {}) {
@@ -312,6 +317,9 @@ async function clearDesktopCaches(options = {}) {
   let renderStopped = false;
   let browserCacheCleared = false;
   let errorMessage = null;
+  let engineLockedFiles = 0;
+  let engineReportedFailure = false;
+  let engineRestartRequired = false;
 
   if (typeof requestEngineCacheClear === 'function') {
     try {
@@ -320,6 +328,20 @@ async function clearDesktopCaches(options = {}) {
         clearedBytes += Number(engineResult.clearedBytes) || 0;
         deletedFiles += Number(engineResult.deletedFiles) || 0;
         renderStopped = Boolean(engineResult.renderStopped);
+        const reportedLocked = Number(engineResult.lockedFilesCount);
+        if (Number.isFinite(reportedLocked) && reportedLocked > 0) {
+          engineLockedFiles = Math.trunc(reportedLocked);
+        }
+        if (engineResult.restartRequired === true) {
+          engineRestartRequired = true;
+        }
+        if (engineResult.ok === false) {
+          engineReportedFailure = true;
+          const engineErr = typeof engineResult.error === 'string' && engineResult.error.trim()
+            ? engineResult.error.trim()
+            : 'Engine cache clear failed';
+          errorMessage = errorMessage ? `${errorMessage}; ${engineErr}` : engineErr;
+        }
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -372,11 +394,18 @@ async function clearDesktopCaches(options = {}) {
     (engineResult && typeof engineResult.shaderCachePath === 'string' && engineResult.shaderCachePath.trim()) ||
     resolved.shaderCachePath;
 
-  const lockedFilesCount = sweepLockedFiles;
-  const shaderCacheCleared = allShadersCleared;
-  const physicsCacheCleared = allPhysicsCleared;
-  const restartRequired = lockedFilesCount > 0;
-  const ok = !errorMessage && lockedFilesCount === 0;
+  // Avoid double-counting files locked in a directory swept by both Engine and Desktop,
+  // while never discarding locked files or failures reported solely by Engine.
+  const lockedFilesCount = Math.max(sweepLockedFiles, engineLockedFiles);
+  const shaderCacheCleared =
+    allShadersCleared &&
+    !(engineReportedFailure && engineResult && engineResult.renderShaderCacheCleared === false) &&
+    !(engineReportedFailure && engineResult && engineResult.shaderCacheCleared === false);
+  const physicsCacheCleared =
+    allPhysicsCleared &&
+    !(engineReportedFailure && engineResult && engineResult.physicsCacheCleared === false);
+  const restartRequired = lockedFilesCount > 0 || engineRestartRequired;
+  const ok = !errorMessage && !engineReportedFailure && lockedFilesCount === 0;
 
   log(
     'INFO',

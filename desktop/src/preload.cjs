@@ -1,6 +1,7 @@
 'use strict';
 
-const { contextBridge, ipcRenderer } = require('electron');
+const os = require('node:os');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 const { McuPoseReader } = require('./pose-shm-bridge.cjs');
 const poseReader = new McuPoseReader();
@@ -43,7 +44,7 @@ function openDirectRenderShm(name, width, height, slotBytes) {
 
 function readRenderFrame(name, options) {
   const surface = surfaces.get(name);
-  if (!surface) return null;
+  if (!surface || !options || typeof options !== 'object') return null;
   const frame = surface.reader.tryReadLatestFrame(!options.replayIfNoNew) ??
     (options.replayIfNoNew ? surface.last : null);
   if (!frame) return null;
@@ -79,6 +80,16 @@ function pollRenderFrame(name, options, canvas) {
   return { width, height, format, timestampNs: frame.timestampNs, textureUploaded: true };
 }
 
+function getPathForFile(file) {
+  if (!file || typeof webUtils?.getPathForFile !== 'function') return '';
+  try {
+    const resolved = webUtils.getPathForFile(file);
+    return typeof resolved === 'string' ? resolved : '';
+  } catch {
+    return '';
+  }
+}
+
 function subscribe(channel, callback) {
   if (typeof callback !== 'function') {
     return () => {};
@@ -91,6 +102,23 @@ function subscribe(channel, callback) {
 }
 
 function resolvePreloadSystemUsername() {
+  // Match main.cjs priority: OS account username (via main IPC / os.userInfo) before env vars.
+  try {
+    const fromIpc = ipcRenderer.sendSync('simmaster:getSystemUsernameSync');
+    if (typeof fromIpc === 'string' && fromIpc.trim()) {
+      return fromIpc.trim();
+    }
+  } catch {
+    // Ignore IPC fallback errors in isolated tests
+  }
+  try {
+    const fromOs = os.userInfo().username;
+    if (typeof fromOs === 'string' && fromOs.trim()) {
+      return fromOs.trim();
+    }
+  } catch {
+    // Ignore restricted userInfo errors
+  }
   try {
     const fromEnv = (process.env && (process.env.USERNAME || process.env.USER || process.env.LOGNAME)) || '';
     if (typeof fromEnv === 'string' && fromEnv.trim()) {
@@ -99,19 +127,33 @@ function resolvePreloadSystemUsername() {
   } catch {
     // Ignore restricted env access
   }
-  try {
-    const fromIpc = ipcRenderer.sendSync('simmaster:getSystemUsernameSync');
-    if (typeof fromIpc === 'string' && fromIpc.trim()) {
-      return fromIpc.trim();
-    }
-  } catch {
-    // Ignore IPC fallback errors
-  }
   return '';
 }
 
+function queryWebGpuRecovery() {
+  try {
+    return ipcRenderer.sendSync('simmaster:webgpu-state')?.recovery ?? null;
+  } catch {
+    return null;
+  }
+}
+
 // The first device may be created before the asynchronous preference query resolves.
-const browserGpu = ipcRenderer.sendSync('simmaster:webgpu-state');
+let currentWebGpuRecovery = queryWebGpuRecovery();
+
+function webGpuAttempt(action, id) {
+  const ok = Boolean(ipcRenderer.sendSync('simmaster:webgpu-attempt', action, id));
+  if (action === 'retry' && id === 0 && ok) {
+    currentWebGpuRecovery = null;
+  }
+  return ok;
+}
+
+function getWebGpuRecovery() {
+  currentWebGpuRecovery = queryWebGpuRecovery();
+  return currentWebGpuRecovery;
+}
+
 contextBridge.exposeInMainWorld('simmasterDesktop', {
   isElectron: true,
   openMcuPoseShm: descriptor => poseReader.open(descriptor),
@@ -122,8 +164,13 @@ contextBridge.exposeInMainWorld('simmasterDesktop', {
 
   getSystemUsername: () => ipcRenderer.invoke('simmaster:getSystemUsername'),
 
-  webGpuRecovery: browserGpu?.recovery ?? null,
-  webGpuAttempt: (action, id) => ipcRenderer.sendSync('simmaster:webgpu-attempt', action, id),
+  getPathForFile,
+
+  get webGpuRecovery() {
+    return currentWebGpuRecovery;
+  },
+  getWebGpuRecovery,
+  webGpuAttempt,
 
   hasDirectRenderShm: true,
   openDirectRenderShm,
@@ -135,8 +182,6 @@ contextBridge.exposeInMainWorld('simmasterDesktop', {
   registerProtocolStatus: () => ipcRenderer.invoke('simmaster:protocol-status'),
 
   onDeepLink: (cb) => subscribe('simmaster:deep-link', cb),
-
-  onKeyIntercept: (cb) => subscribe('simmaster:key-intercept', cb),
 
   setRoomActive: (active) => ipcRenderer.send('simmaster:room-active', active),
 

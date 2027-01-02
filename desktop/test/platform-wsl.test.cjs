@@ -141,6 +141,16 @@ test('WSLg DXCore selects highest-VRAM discrete adapter on hybrid hosts and sets
     { MESA_D3D12_DEFAULT_ADAPTER_NAME: 'AMD Radeon RX 7900 XTX', GALLIUM_THREAD: '0' },
   );
 
+  // Dual-dGPU workstation without an iGPU also selects highest-VRAM discrete adapter.
+  const dualDiscreteNoIgpu = () => [
+    { description: 'NVIDIA GeForce RTX 3060', hardware: true, integrated: false, dedicatedMemoryBytes: 12e9 },
+    { description: 'NVIDIA GeForce RTX 4090', hardware: true, integrated: false, dedicatedMemoryBytes: 24e9 },
+  ];
+  assert.deepEqual(
+    f.resolve({ readWslAdapters: dualDiscreteNoIgpu }).env,
+    { MESA_D3D12_DEFAULT_ADAPTER_NAME: 'NVIDIA GeForce RTX 4090', GALLIUM_THREAD: '0' },
+  );
+
   for (const options of [
     { readWslAdapters: WSL_IGPU },
     { readWslAdapters: WSL_SINGLE },
@@ -169,13 +179,15 @@ test('WSLg validates MESA_D3D12_DEFAULT_ADAPTER_NAME overrides and produces warn
   f.enableDxg();
   const expectedHybrid = { MESA_D3D12_DEFAULT_ADAPTER_NAME: 'NVIDIA GeForce RTX 4060 Ti', GALLIUM_THREAD: '0' };
 
+  // Valid substring normalizes to canonical adapter description (preferring highest VRAM on multi-match).
   const userEnv = { DISPLAY: ':0', MESA_D3D12_DEFAULT_ADAPTER_NAME: 'nvidia', GALLIUM_THREAD: '1' };
   const userResolved = f.resolve({ env: userEnv, readWslAdapters: WSL_HYBRID });
   assert.equal(userResolved.probe.wslIgnoredAdapter, undefined);
   assert.deepEqual(userResolved.warnings, []);
   const userDesired = buildGpuEnv('linux', userResolved);
-  assert.deepEqual(userDesired, { MESA_D3D12_DEFAULT_ADAPTER_NAME: 'nvidia', GALLIUM_THREAD: '1' });
-  assert.equal(needsLinuxGpuReexec(userEnv, userDesired, MANAGED_GPU_ENV_KEYS), false);
+  assert.deepEqual(userDesired, { MESA_D3D12_DEFAULT_ADAPTER_NAME: 'NVIDIA GeForce RTX 4060 Ti', GALLIUM_THREAD: '1' });
+  assert.equal(needsLinuxGpuReexec(userEnv, userDesired, MANAGED_GPU_ENV_KEYS), true);
+  assert.equal(needsLinuxGpuReexec({ ...userEnv, MESA_D3D12_DEFAULT_ADAPTER_NAME: 'NVIDIA GeForce RTX 4060 Ti' }, userDesired, MANAGED_GPU_ENV_KEYS), false);
 
   const staleEnv = { DISPLAY: ':0', MESA_D3D12_DEFAULT_ADAPTER_NAME: 'NonExistentGPU' };
   const staleHybrid = f.resolve({ env: staleEnv, readWslAdapters: WSL_HYBRID });

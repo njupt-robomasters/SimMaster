@@ -123,3 +123,37 @@ test('navigation or renderer loss cancels the pending request and stale replies'
   reply(2, 'failed');
   assert.equal(await next, true);
 });
+
+test('renderer failure before confirmation, send error, and unresponsive state escape room-exit cleanly', async () => {
+  const { gate, active, reply, logs } = setup();
+  active(true);
+  const earlyFail = gate.request('close');
+  reply(1, 'failed');
+  assert.equal(await earlyFail, true);
+  assert.equal(logs.at(-1)[0], 'WARN');
+
+  gate.reset();
+  active(true);
+  const hung = gate.request('quit');
+  gate.onUnresponsive();
+  assert.equal(await hung, true);
+
+  // Delivery throw escapes immediately instead of hanging forever.
+  const ipcMain = new EventEmitter();
+  const brokenGate = createRoomExitGate({
+    getWindow: () => ({
+      isDestroyed: () => false,
+      webContents: {
+        mainFrame: {},
+        isCrashed: () => false,
+        send() { throw new Error('webContents detached'); },
+      },
+    }),
+    ipcMain,
+    log: () => {},
+  });
+  ipcMain.emit('simmaster:room-active', {
+    sender: null, senderFrame: null,
+  }, true);
+  assert.equal(await brokenGate.request('close'), true);
+});
