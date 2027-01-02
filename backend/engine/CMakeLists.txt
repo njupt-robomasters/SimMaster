@@ -172,18 +172,26 @@ if(BUILD_TESTING)
     if(WIN32)
         target_link_libraries(engine_core_test PRIVATE delayimp)
         target_link_options(engine_core_test PRIVATE /DELAYLOAD:mujoco.dll)
-    elseif(APPLE)
-        set_target_properties(engine_core_test PROPERTIES BUILD_WITH_INSTALL_RPATH YES
-            INSTALL_RPATH "${MUJOCO_SDK};${CMAKE_INSTALL_PREFIX}/runtime/mujoco")
-    else()
-        # Linux libmujoco.so carries SONAME libmujoco.so.<version>, which install() only stages
-        # after CTest runs. Place a versioned symlink beside engine_core_test for CTest.
         add_custom_command(TARGET engine_core_test POST_BUILD
-            COMMAND "${CMAKE_COMMAND}" -E create_symlink
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                "${MUJOCO_SDK}/mujoco.dll"
+                "$<TARGET_FILE_DIR:engine_core_test>/mujoco.dll")
+    elseif(APPLE)
+        add_custom_command(TARGET engine_core_test POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                "${MUJOCO_SDK}/libmujoco.dylib"
+                "$<TARGET_FILE_DIR:engine_core_test>/libmujoco.dylib")
+        set_target_properties(engine_core_test PROPERTIES BUILD_WITH_INSTALL_RPATH YES
+            INSTALL_RPATH "@loader_path;${CMAKE_INSTALL_PREFIX}/runtime/mujoco;${MUJOCO_SDK}")
+    else()
+        # Copy (not symlink) libmujoco.so.<version> beside engine_core_test so both cold
+        # builds and cache-hit CI runs (without tools/mujoco/) resolve SONAME cleanly.
+        add_custom_command(TARGET engine_core_test POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different
                 "${MUJOCO_SDK}/libmujoco.so"
                 "$<TARGET_FILE_DIR:engine_core_test>/libmujoco.so.${sdk_version}")
         set_target_properties(engine_core_test PROPERTIES BUILD_WITH_INSTALL_RPATH YES
-            INSTALL_RPATH "$ORIGIN;${MUJOCO_SDK};${CMAKE_INSTALL_PREFIX}/runtime/mujoco")
+            INSTALL_RPATH "$ORIGIN;${CMAKE_INSTALL_PREFIX}/runtime/mujoco;${MUJOCO_SDK}")
     endif()
     add_test(NAME engine_core COMMAND engine_core_test
         "${CMAKE_CURRENT_SOURCE_DIR}/../../assets"

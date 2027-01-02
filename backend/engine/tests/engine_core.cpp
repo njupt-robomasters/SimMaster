@@ -484,9 +484,23 @@ int main(int argc, char **argv) try {
     fs::path boardsDir = argv[2];
     fs::path mujocoSdk = argv[3];
 #ifdef _WIN32
-    auto dll = mujocoSdk / "mujoco.dll";
-    if (!LoadLibraryExW(dll.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32)) {
-        throw std::runtime_error("Failed to load MuJoCo DLL: " + utf8(dll));
+    const auto exeDir = executableDir();
+    const std::array<fs::path, 3> candidates{
+        exeDir / "mujoco.dll",
+        exeDir.parent_path() / "engine" / "runtime" / "mujoco" / "mujoco.dll",
+        mujocoSdk / "mujoco.dll",
+    };
+    bool loaded = false;
+    for (const auto &dll : candidates) {
+        std::error_code ec;
+        if (!fs::is_regular_file(dll, ec)) continue;
+        if (LoadLibraryExW(dll.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32)) {
+            loaded = true;
+            break;
+        }
+    }
+    if (!loaded) {
+        throw std::runtime_error("Failed to load MuJoCo DLL from exeDir, staged engine runtime, or " + utf8(mujocoSdk));
     }
 #endif
     TempDir cache("mujoco-cache");
