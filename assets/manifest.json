@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "appVersion": "0.1.0",
-  "generatedAtIso": "2027-01-02T05:22:59.974Z",
+  "generatedAtIso": "2027-01-02T07:16:46.512Z",
   "maxSingleFileBytes": 20992740,
-  "totalBytes": 95821329,
+  "totalBytes": 95928925,
   "arenas": [
     {
       "id": "rmuc2027_7v7",
@@ -172,7 +172,7 @@
       "labelKey": "robotPackage.TunnelSentry",
       "stage": 2,
       "kind": "robot-local",
-      "totalBytes": 238986,
+      "totalBytes": 244262,
       "fileCount": 4,
       "dependencies": [
         "robot_tunnel_sentry"
@@ -194,7 +194,7 @@
       "labelKey": "robotPackage.WheelLeggedInfantry",
       "stage": 2,
       "kind": "robot-local",
-      "totalBytes": 228932,
+      "totalBytes": 331252,
       "fileCount": 4,
       "dependencies": [
         "robot_wheel_leg"
@@ -1167,8 +1167,8 @@
     },
     {
       "path": "robots/tunnel_sentry/local/firmware/main.elf",
-      "sizeBytes": 228760,
-      "sha256": "a292a47d5d8218b052d8321dd49cbbc29e2bfc9a80d2187bd107addf95185f24",
+      "sizeBytes": 234036,
+      "sha256": "6fbd30426f088fd432af0051d93ce7937918ff65e7da9a1d4d8f976da003a7fe",
       "contentType": "application/octet-stream",
       "bundleId": "robot-local:tunnel_sentry",
       "stage": 2,
@@ -1284,8 +1284,8 @@
     },
     {
       "path": "robots/wheel_leg/local/firmware/chassis.elf",
-      "sizeBytes": 98988,
-      "sha256": "2f26ebe74d60084f589b677a211c353d60e131ad980dc5f49fa3cb8f4995a34c",
+      "sizeBytes": 147224,
+      "sha256": "5f846b1f7795ae4f6d41f2a570352e3b848c5a9c44cc93de980fd7cf873616ad",
       "contentType": "application/octet-stream",
       "bundleId": "robot-local:wheel_leg",
       "stage": 2,
@@ -1293,8 +1293,8 @@
     },
     {
       "path": "robots/wheel_leg/local/firmware/gimbal.elf",
-      "sizeBytes": 115444,
-      "sha256": "844a4e3a60725cdf78fbe691f337b85ec27bdbccf159f828bdc7625623cd7933",
+      "sizeBytes": 169528,
+      "sha256": "fe12aa689b0d10129eb6ff67b0d7bf6da8924dd54a54796a7f57e80a0962de85",
       "contentType": "application/octet-stream",
       "bundleId": "robot-local:wheel_leg",
       "stage": 2,
