@@ -1,5 +1,7 @@
 #include "options.hpp"
+#if RENDER_STANDALONE_UI
 #include "render_settings.hpp"
+#endif
 #include <algorithm>
 #include <cmath>
 #include <fstream>
@@ -19,6 +21,7 @@ std::string readFileUtf8(const fs::path &p) {
     return ss.str();
 }
 
+#if RENDER_STANDALONE_UI
 using I18nMap = std::map<std::string, std::string>;
 
 I18nMap loadI18nDict(const fs::path &path) {
@@ -87,9 +90,11 @@ OptionMeta parseOption(const json::Value &v, const I18nMap &zh, const I18nMap &e
     }
     return m;
 }
+#endif
 
 } // namespace
 
+#if RENDER_STANDALONE_UI
 const OptionMeta *RenderOptionsSchema::findOption(const std::string &key) const {
     if (auto it = topLevel.find(key); it != topLevel.end()) return &it->second;
     for (const auto &[_, sec] : detailSections) {
@@ -225,69 +230,13 @@ RenderOptionsSchema RenderOptionsSchema::loadOrDefault(const fs::path &assetsDir
     return out;
 }
 
-json::Value PanelState::toJson(bool hwRtSupported) const {
-    static constexpr const char *kQual[] = {"basic", "medium", "high", "custom"};
-    static constexpr const char *kImg[] = {"broadcast", "fpv", "hikvision", "custom"};
-
-    json::Object o;
-    o["language"] = useChinese ? "zh-CN" : "en-US";
-    o["device"] = device;
-    o["targetFps"] = (targetFps == 0 || (targetFps >= 24 && targetFps <= 360)) ? targetFps : 60;
-    o["vsync"] = vsync;
-    o["venue"] = venue == 0 ? "default_studio" : "none";
-    o["qualityPreset"] = kQual[std::clamp(tier - 1, 0, 3)];
-    o["material"] = quality.pbr ? "pbr" : "basic";
-    o["msaa"] = quality.samples == 8 ? "8"
-              : quality.samples == 4 ? "4"
-              : quality.samples == 2 ? "2"
-                                     : "off";
-    o["msaaSampleMask"] = static_cast<int>(limits.hdr & 15u);
-    o["msaaBasicMask"] = static_cast<int>(limits.basic & 15u);
-    o["edgeSmoothing"] = quality.edge;
-    o["shadowQuality"] = quality.shadow == 0 ? "off" : quality.shadow == 1 ? "standard" : "fine";
-    o["anisotropy"] = std::to_string(quality.filter);
-    o["ambientOcclusion"] = quality.ao;
-    o["rayTracing"] = rayCustom ? "custom" : rt == 3 ? "full" : rt == 2 ? "balanced" : "off";
-    o["hwRtSupported"] = hwRtSupported;
-    o["hwRtActive"] = rt >= 2;
-    o["rtShadowSamples"] = rays.shadow;
-    o["rtAoSamples"] = rays.ao;
-    o["rtReflectionRays"] = rays.reflections;
-    o["rtRoughnessCutoff"] = rays.cutoff;
-    o["rtDiffuseGi"] = rays.gi;
-    o["rtBounceScale"] = rays.bounce;
-    o["rtLightSpill"] = rays.spill;
-    o["rtDenoise"] = rays.denoise;
-    o["rtHistoryBlend"] = rays.history;
-    o["imagingPreset"] = kImg[std::clamp(preset, 0, 3)];
-    o["autoExposure"] = imaging.automatic;
-    o["exposureEv"] = imaging.ev;
-    o["exposureMs"] = exposureMs;
-    o["delayMs"] = delayMs;
-    o["gainDb"] = imaging.gainDb;
-    o["gamma"] = imaging.gamma;
-    o["contrast"] = imaging.contrast;
-    o["saturation"] = imaging.saturation;
-    o["temperature"] = imaging.temperature;
-    o["tint"] = imaging.tint;
-    o["bloom"] = imaging.bloom;
-    o["bloomStrength"] = imaging.strength;
-    o["bloomThreshold"] = imaging.threshold;
-    o["whiteCore"] = imaging.white;
-    o["whiteCoreStrength"] = imaging.core;
-    o["fovDeg"] = fovDeg;
-    o["view"] = view;
-    return json::Value(std::move(o));
-}
-
 void PanelState::applyJson(const json::Value &obj, bool hwRtSupported) {
     if (!obj.isObject()) return;
     if (auto *v = obj.find("language")) useChinese = v->asString() == "zh-CN";
     if (auto *v = obj.find("device")) device = std::max(0, v->asInt(device));
     if (auto *v = obj.find("targetFps")) {
         const int raw = v->isString() ? std::atoi(v->asString().c_str()) : v->asInt(targetFps);
-        // Render-3.4 / UI-1.7: Official 3-tier FPS (30 / 60 / 120) with smooth legacy migration.
-        targetFps = (raw <= 0) ? 60 : (raw <= 45) ? 30 : (raw <= 90) ? 60 : 120;
+        targetFps = (raw == 30 || raw == 60 || raw == 120) ? raw : 60;
     }
     if (auto *v = obj.find("vsync")) vsync = v->asBool(vsync);
     if (auto *v = obj.find("venue")) venue = (v->asString() == "none") ? 1 : 0;
@@ -304,10 +253,10 @@ void PanelState::applyJson(const json::Value &obj, bool hwRtSupported) {
     if (auto *v = obj.find("material")) quality.pbr = (v->asString() != "basic");
     if (auto *v = obj.find("msaa")) {
         const auto s = v->asString();
-        if (s == "8" || s == "msaa8") quality.samples = 8u;
-        else if (s == "4" || s == "msaa4" || s == "ssaa150" || s == "1.5x") quality.samples = 4u;
-        else if (s == "2" || s == "msaa2" || s == "ssaa125" || s == "1.25x") quality.samples = 2u;
-        else if (s == "off" || s == "1" || s == "none") quality.samples = 1u;
+        if (s == "8") quality.samples = 8u;
+        else if (s == "4") quality.samples = 4u;
+        else if (s == "2") quality.samples = 2u;
+        else if (s == "off") quality.samples = 1u;
         else quality.samples = 2u;
     }
     if (auto *v = obj.find("edgeSmoothing")) quality.edge = v->asBool(quality.edge);
@@ -376,6 +325,7 @@ void PanelState::applyJson(const json::Value &obj, bool hwRtSupported) {
 
     apply(hwRtSupported);
 }
+#endif
 
 ReadOnlyHostSettings readHostSettingsReadOnly(const fs::path &configDir, const fs::path &exeDir) {
     ReadOnlyHostSettings res;
@@ -398,34 +348,24 @@ ReadOnlyHostSettings readHostSettingsReadOnly(const fs::path &configDir, const f
         try {
             const auto root = json::parse(readFileUtf8(p));
             res.found = true;
-            if (auto *lvl = root.find("LogLevel"); lvl && lvl->isString())
+            if (auto *lvl = root.find("logLevel"); lvl && lvl->isString())
                 parseLogLevel(lvl->asString(), res.logLevel);
-            else if (auto *lvl2 = root.find("logLevel"); lvl2 && lvl2->isString())
-                parseLogLevel(lvl2->asString(), res.logLevel);
 
             auto parseCap = [](int v) { return v <= 0 ? 0 : std::clamp(v, 1, 65536); };
             bool sizeLimitEnabled = true;
-            if (auto *se = root.find("LogSizeLimitEnabled")) sizeLimitEnabled = se->asBool(true);
-            else if (auto *se2 = root.find("logSizeLimitEnabled")) sizeLimitEnabled = se2->asBool(true);
-
-            if (auto *mb = root.find("LogMaxTotalMb")) res.logMaxTotalMb = parseCap(mb->asInt(10));
-            else if (auto *mb2 = root.find("logMaxTotalMb")) res.logMaxTotalMb = parseCap(mb2->asInt(10));
+            if (auto *se = root.find("logSizeLimitEnabled")) sizeLimitEnabled = se->asBool(true);
+            if (auto *mb = root.find("logMaxTotalMb")) res.logMaxTotalMb = parseCap(mb->asInt(10));
             if (!sizeLimitEnabled) res.logMaxTotalMb = 0;
 
             bool retentionEnabled = true;
-            if (auto *re = root.find("LogRetentionLimitEnabled")) retentionEnabled = re->asBool(true);
-            else if (auto *re2 = root.find("logRetentionLimitEnabled")) retentionEnabled = re2->asBool(true);
+            if (auto *re = root.find("logRetentionLimitEnabled")) retentionEnabled = re->asBool(true);
             int days = 7;
-            if (auto *rd = root.find("LogRetentionDays")) days = std::clamp(rd->asInt(7), 1, 3650);
-            else if (auto *rd2 = root.find("logRetentionDays")) days = std::clamp(rd2->asInt(7), 1, 3650);
+            if (auto *rd = root.find("logRetentionDays")) days = std::clamp(rd->asInt(7), 1, 3650);
             res.logRetentionDays = retentionEnabled ? days : 0;
 
-            if (auto *rs = root.find("Render"); rs && rs->isObject()) {
+            if (auto *rs = root.find("render"); rs && rs->isObject()) {
                 res.hasRenderSettings = true;
                 res.renderSettings = *rs;
-            } else if (auto *rs2 = root.find("render"); rs2 && rs2->isObject()) {
-                res.hasRenderSettings = true;
-                res.renderSettings = *rs2;
             }
             return res;
         } catch (...) {
@@ -442,12 +382,8 @@ fs::path findAssetsRoot(const fs::path &exeDir) {
                fs::is_regular_file(candidate / "manifest.json", ec);
     };
     const auto cwd = fs::current_path(ec);
-    if (!cwd.empty()) {
-        if (isValidAssets(cwd / "assets-native")) return cwd / "assets-native";
-        if (isValidAssets(cwd / "assets")) return cwd / "assets";
-    }
+    if (!cwd.empty() && isValidAssets(cwd / "assets")) return cwd / "assets";
     for (auto dir = exeDir; !dir.empty(); dir = dir.parent_path()) {
-        if (isValidAssets(dir / "assets-native")) return dir / "assets-native";
         if (isValidAssets(dir / "assets")) return dir / "assets";
         if (dir == dir.root_path()) break;
     }

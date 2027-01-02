@@ -92,11 +92,31 @@ InstanceMatrix compose(const InstanceMatrix &parent, const InstanceMatrix &local
     return result;
 }
 
-InstanceMatrix chassisPoseMatrix(const std::array<float, 3> &pos, float yaw, float pitch, float roll) {
-    InstanceMatrix m = translation(pos[0], pos[1], pos[2]);
-    m = compose(m, rotationYOrigin(yaw));
-    if (std::abs(pitch) > 1e-6f) m = compose(m, rotationZOrigin(pitch));
-    if (std::abs(roll) > 1e-6f) m = compose(m, rotationXOrigin(roll));
+InstanceMatrix chassisPoseMatrix(const std::array<float, 3> &pos, const std::array<float, 4> &quat) {
+    float x = quat[0], y = quat[1], z = quat[2], w = quat[3];
+    const float lenSq = x * x + y * y + z * z + w * w;
+    if (lenSq > 1e-12f && std::isfinite(lenSq)) {
+        const float inv = 1.f / std::sqrt(lenSq);
+        x *= inv; y *= inv; z *= inv; w *= inv;
+    } else {
+        x = y = z = 0.f; w = 1.f;
+    }
+    const float xx = x * x, yy = y * y, zz = z * z;
+    const float xy = x * y, xz = x * z, yz = y * z;
+    const float wx = w * x, wy = w * y, wz = w * z;
+    InstanceMatrix m{};
+    m.data[0][0] = 1.f - 2.f * (yy + zz);
+    m.data[0][1] = 2.f * (xy - wz);
+    m.data[0][2] = 2.f * (xz + wy);
+    m.data[0][3] = pos[0];
+    m.data[1][0] = 2.f * (xy + wz);
+    m.data[1][1] = 1.f - 2.f * (xx + zz);
+    m.data[1][2] = 2.f * (yz - wx);
+    m.data[1][3] = pos[1];
+    m.data[2][0] = 2.f * (xz - wy);
+    m.data[2][1] = 2.f * (yz + wx);
+    m.data[2][2] = 1.f - 2.f * (xx + yy);
+    m.data[2][3] = pos[2];
     return m;
 }
 

@@ -422,6 +422,9 @@ void VenueGpuAsset::load(IRenderDevice *device, IDeviceContext *context, const f
     };
     for (size_t index = 0; index < scene->nodes_count; ++index) visit(scene->nodes[index]);
 
+    std::sort(draws.begin(), draws.end(), [](const Primitive &a, const Primitive &b) {
+        return a.material != b.material ? a.material < b.material : a.first < b.first;
+    });
     vertexCount = static_cast<unsigned>(vertexData.size());
     uploadGeometryBuffers(device, vertexData, indexData, trace, vertices, indices);
     loaded = vertexCount > 0;

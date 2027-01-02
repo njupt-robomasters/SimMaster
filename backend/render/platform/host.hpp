@@ -57,7 +57,6 @@ class SharedFramebuffer {
 
     bool create(const std::string &name, uint32_t width, uint32_t height);
     void destroy();
-    void swap(SharedFramebuffer &other) noexcept;
     bool isValid() const { return header_ != nullptr; }
 
     const std::string &name() const { return name_; }
@@ -67,7 +66,7 @@ class SharedFramebuffer {
     uint32_t slotBytes() const { return slotBytes_; }
 
     // Writes BGRA8 rows into the inactive slot, then atomically flips activeSlot and increments frameSeq.
-    void publishFrame(const uint8_t *srcData, uint32_t srcRowStride, bool srcIsRgba = false, uint64_t timestampNs = 0);
+    void publishFrame(const uint8_t *srcData, uint32_t srcRowStride, uint64_t timestampNs = 0);
 
   private:
     std::string name_;
@@ -80,6 +79,11 @@ class SharedFramebuffer {
     void unmap();
 };
 
+struct IoSlice {
+    const void *data = nullptr;
+    size_t size = 0;
+};
+
 // Loopback TCP client for Channel 1 (127.0.0.1:<port>, TCP_NODELAY).
 class TcpClient {
   public:
@@ -89,6 +93,7 @@ class TcpClient {
     TcpClient &operator=(const TcpClient &) = delete;
 
     bool connectLoopback(uint16_t port, int timeoutMs = 5000);
+    void shutdown();
     void close();
     bool isConnected() const;
 
@@ -97,9 +102,10 @@ class TcpClient {
     int pollReadable(int timeoutMs);
     bool readExact(void *dst, size_t bytes, int timeoutMs = 5000);
     bool writeAll(const void *src, size_t bytes);
+    bool writeAllV(const IoSlice *slices, size_t count);
 
   private:
-    intptr_t sock_ = -1;
+    std::atomic<intptr_t> sock_{-1};
 };
 
 // Background stdin EOF watcher for zombie-free child termination.
@@ -111,19 +117,21 @@ class StdinEofWatcher {
     StdinEofWatcher &operator=(const StdinEofWatcher &) = delete;
 
     void start();
+    void beginShutdown();
     bool eofReached() const { return eof_->load(std::memory_order_acquire); }
 
   private:
     std::shared_ptr<std::atomic<bool>> eof_ = std::make_shared<std::atomic<bool>>(false);
     std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>>(true);
+    std::shared_ptr<std::atomic<bool>> shuttingDown_ = std::make_shared<std::atomic<bool>>(false);
     bool started_ = false;
     static void waitForEof();
 };
 
-// Background CPU/GPU monitor for standalone ImGui stats.
+// Background CPU/GPU monitor. Pass processOnly=true in hosted mode to avoid global CPU/GPU polling.
 class SystemMonitor {
   public:
-    explicit SystemMonitor(uint64_t adapterLuid, uint32_t intervalMs = 500);
+    explicit SystemMonitor(uint64_t adapterLuid, uint32_t intervalMs = 500, bool processOnly = false);
     ~SystemMonitor();
     SystemMonitor(const SystemMonitor &) = delete;
     SystemMonitor &operator=(const SystemMonitor &) = delete;

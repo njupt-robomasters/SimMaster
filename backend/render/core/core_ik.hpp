@@ -69,17 +69,33 @@ inline double solveFrom(const Frame &goal,Pose &angles,int team,int iterations) 
         if(error<minimum) {minimum=error; best=angles;}
         if(error<1e-15) break;
         for(int row=0;row<6;++row) system[row][row]+=.000025;
+        bool singular=false;
         for(int column=0;column<6;++column) {
-            double divisor=system[column][column];
-            if(std::abs(divisor)<1e-18) break;
-            for(double &entry:system[column]) entry/=divisor;
+            int pivotRow=column;
+            double maxVal=std::abs(system[column][column]);
+            for(int row=column+1;row<6;++row) {
+                const double candidate=std::abs(system[row][column]);
+                if(candidate>maxVal) { maxVal=candidate; pivotRow=row; }
+            }
+            if(maxVal<1e-18 || !std::isfinite(maxVal)) { singular=true; break; }
+            if(pivotRow!=column) {
+                for(int idx=column;idx<7;++idx) std::swap(system[column][idx],system[pivotRow][idx]);
+            }
+            const double divisor=system[column][column];
+            for(int idx=column;idx<7;++idx) system[column][idx]/=divisor;
             for(int row=0;row<6;++row) if(row!=column) {
-                double multiplier=system[row][column];
-                for(int index=column;index<7;++index) system[row][index]-=multiplier*system[column][index];
+                const double multiplier=system[row][column];
+                for(int idx=column;idx<7;++idx) system[row][idx]-=multiplier*system[column][idx];
             }
         }
+        if(singular) break;
         double scale=1;
-        for(auto &row:system) scale=std::max(scale,std::abs(row[6])/.24);
+        bool validStep=true;
+        for(auto &row:system) {
+            if(!std::isfinite(row[6])) { validStep=false; break; }
+            scale=std::max(scale,std::abs(row[6])/.24);
+        }
+        if(!validStep) break;
         for(int joint=0;joint<6;++joint) angles[joint]+=system[joint][6]/scale;
     }
     angles=best;

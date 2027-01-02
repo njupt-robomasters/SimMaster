@@ -1,6 +1,7 @@
 #include "props.hpp"
 #include "core_clearance.hpp"
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <random>
 #include <sstream>
@@ -198,8 +199,10 @@ void PropState::assemble(int level) {
     };
     Core own(team), other(1 - team);
     own.level = own.preset = level;
-    const int maxAttempts = level == 4 ? 8192 : 4096;
+    const int maxAttempts = level == 4 ? 2048 : 2048;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
     for (int attempt = 0; attempt < maxAttempts; ++attempt) {
+        if ((attempt & 7) == 7 && std::chrono::steady_clock::now() >= deadline) break;
         own.goal = {sample(-100, 0), sample(100, 300), sample(500, 700), 0, 90, 0};
         if (level >= 2) sampleCone(own.goal[3], own.goal[4], own.goal[5], -90, 90, 0, 90);
         if (level >= 3) own.target = int(sample(-6, 18)) * 5;
@@ -213,7 +216,8 @@ void PropState::assemble(int level) {
         }
         if (!clearance::trajectorySingle(own)) continue;
         bool found = false;
-        for (int sub = 0; sub < 256; ++sub) {
+        for (int sub = 0; sub < 128; ++sub) {
+            if ((sub & 7) == 7 && std::chrono::steady_clock::now() >= deadline) break;
             other = own;
             other.team = 1 - team;
             other.partner = true;

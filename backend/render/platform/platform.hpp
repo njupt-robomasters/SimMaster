@@ -1,4 +1,7 @@
 #pragma once
+#ifndef RENDER_STANDALONE_UI
+#define RENDER_STANDALONE_UI 0
+#endif
 #include "Common/interface/RefCntAutoPtr.hpp"
 #include "Graphics/GraphicsEngine/interface/DeviceContext.h"
 #include "Graphics/GraphicsEngine/interface/Fence.h"
@@ -42,6 +45,7 @@ struct GraphicsContext {
     }
 };
 
+#if RENDER_STANDALONE_UI
 struct UiRect {
     int left = 0, top = 0, right = 0, bottom = 0;
 };
@@ -71,15 +75,18 @@ class NativeWindow {
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };
+#endif
 
 // Graphics backend factory (D3D12 on Windows, Vulkan on Linux).
 std::vector<AdapterInfo> enumerateAdapters(bool enableDebugLayer, bool allowSoftware);
 void createGraphicsDevice(const AdapterInfo &adapter, bool enableDebugLayer, GraphicsContext &out);
+#if RENDER_STANDALONE_UI
 void createWindowSwapChain(GraphicsContext &g, const NativeWindow &window);
 void presentWindowSwapChain(GraphicsContext &g, bool vsync);
+#endif
 const char *graphicsBackendLabel();
 std::string driverVersion(Diligent::IRenderDevice *device);
-FenceWaitResult waitForFence(Diligent::IFence *fence, uint64_t value, uint32_t timeoutMs = 2000);
+FenceWaitResult waitForFence(Diligent::IRenderDevice *device, Diligent::IFence *fence, uint64_t value, uint32_t timeoutMs = 2000);
 std::string describeDeviceRemovedReason(Diligent::IRenderDevice *device);
 
 } // namespace render::platform

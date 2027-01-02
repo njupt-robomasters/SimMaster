@@ -117,7 +117,7 @@ void OffscreenTargets::ensure(platform::GraphicsContext &g, unsigned w, unsigned
 void OffscreenTargets::drain(platform::GraphicsContext &g, int slot, bool wait) {
     if (!pending[slot].sink) return;
     if (!wait && fence[slot]->GetCompletedValue() < fenceValue[slot]) return;
-    const auto status = platform::waitForFence(fence[slot], fenceValue[slot], 5000);
+    const auto status = platform::waitForFence(g.device, fence[slot], fenceValue[slot], 5000);
     if (status != platform::FenceWaitResult::Completed)
         throw std::runtime_error(status == platform::FenceWaitResult::DeviceRemoved ?
             platform::describeDeviceRemovedReason(g.device) : "GPU fence timeout");
@@ -151,15 +151,16 @@ void OffscreenTargets::submit(platform::GraphicsContext &g, std::shared_ptr<IFra
 }
 
 fs::path resolveArenaAssetPath(const fs::path &assetsRoot, const std::string &arenaId, const fs::path &overridePath) {
-    if (!overridePath.empty() && fs::is_regular_file(overridePath)) return overridePath;
-    std::string clean = arenaId.empty() ? "rmuc2027_7v7" : arenaId;
-    if (clean == "7v7" || clean == "rmuc2027" || clean == "rmuc2027_7v7") clean = "rmuc2027_7v7";
-    else if (clean == "3v3" || clean == "rmul_3v3") clean = "rmul2027_3v3";
-    else if (clean == "1v1" || clean == "rmul_1v1") clean = "rmul2027_1v1";
-    else if (clean == "flat" || clean == "flat_lab") clean = "lab_flat";
-    const fs::path candidate = assetsRoot / "arenas" / clean / "field.glb";
-    if (fs::is_regular_file(candidate)) return candidate;
-    return assetsRoot / "arenas" / "rmuc2027_7v7" / "field.glb";
+    if (!overridePath.empty()) {
+        if (fs::is_regular_file(overridePath)) return overridePath;
+        throw std::runtime_error("Arena asset override not found: " + overridePath.u8string());
+    }
+    const std::string id = arenaId.empty() ? "rmuc2027_7v7" : arenaId;
+    if (!validAssetId(id)) throw std::invalid_argument("Invalid arena ID: " + id);
+    const fs::path candidate = assetsRoot / "arenas" / id / "field.glb";
+    if (!fs::is_regular_file(candidate))
+        throw std::runtime_error("Arena asset not found: " + candidate.u8string());
+    return candidate;
 }
 
 fs::path resolveRobotRoot(const fs::path &assetsRoot) {

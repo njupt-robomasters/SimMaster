@@ -37,6 +37,8 @@ class DiligentRenderer final : public IHostedRenderer {
             scene->resetResting();
             resting.clear();
         }
+        unsigned firstDirty = static_cast<unsigned>(shots.size());
+        unsigned lastDirty = 0;
         for (unsigned i = 0; i < shots.size(); ++i) {
             const auto &shot = shots[i];
             if (i < resting.size()) {
@@ -44,9 +46,14 @@ class DiligentRenderer final : public IHostedRenderer {
                 if (prev.position == shot.position && prev.radius == shot.radius && prev.luminous == shot.luminous &&
                     prev.spawnClockSec == shot.spawnClockSec) continue;
                 prev = shot;
-            } else resting.push_back(shot);
-            scene->setRestingSlot(i, shot);
+            } else {
+                resting.push_back(shot);
+            }
+            firstDirty = std::min(firstDirty, i);
+            lastDirty = std::max(lastDirty, i + 1);
         }
+        if (firstDirty < lastDirty)
+            scene->setRestingRange(firstDirty, shots.data() + firstDirty, lastDirty - firstDirty);
     }
 
     void submit(OffscreenTargets &targets, const Surface &surface, uint64_t stamp, const CameraState &pose,
@@ -83,7 +90,7 @@ class DiligentRenderer final : public IHostedRenderer {
         logger().setGraphicsInfo(g.device->GetAdapterInfo().Description, platform::driverVersion(g.device));
         vram = adapterVramBytes(device);
         rays = g.supportsInlineRays();
-        monitor = std::make_unique<platform::SystemMonitor>(device.luid);
+        monitor = std::make_unique<platform::SystemMonitor>(device.luid, 500, true);
     }
 
     void configure(const SessionSettings &config) override {
@@ -101,6 +108,7 @@ class DiligentRenderer final : public IHostedRenderer {
 
     void load(const std::filesystem::path &arena) override {
         resting.clear();
+        restingRevision = 0;
         if (scene) {
             scene->switchArena(arena);
             scene->resetHistory();
@@ -126,19 +134,29 @@ class DiligentRenderer final : public IHostedRenderer {
 
     bool ensureRobot(const std::string &profile) override { return scene && scene->hasRobot(profile); }
     bool viewportInFlight() const override { return main.pending[1 - main.writeSlot].sink != nullptr; }
+    bool hasInFlight() const override {
+        return main.pending[0].sink != nullptr || main.pending[1].sink != nullptr ||
+               sensor.pending[0].sink != nullptr || sensor.pending[1].sink != nullptr;
+    }
 
     void draw(const FrameState &frame, const Surface &out, const Surface &aux) override {
-        scene->setRenderClock(float(frame.simulationNs * 1.e-9));
+        scene->setRenderClock(double(frame.simulationNs) * 1.e-9);
         scene->setRobots(frame.robots);
         scene->setProjectiles(frame.flying);
+        if (frame.usbSensor) scene->setSensorOwner(frame.usbSensor->view.owner);
+        else if (frame.sensor) scene->setSensorOwner(frame.sensor->view.owner);
+        else scene->setSensorOwner({});
         if (restingRevision != frame.restingRevision) {
             updateResting(frame.resting);
             restingRevision = frame.restingRevision;
         }
         const bool preview = settings.preview && frame.sensor;
-        if (aux.sink && frame.sensor)
-            submit(sensor, aux, frame.sensorSampleNs, *frame.sensor, settings.sensor, frame.props, true);
-        if (out.sink) submit(main, out, frame.stamp(), preview ? *frame.sensor : frame.main, settings.primary, frame.props, preview);
+        // Submit primary view first so the sub-camera reuses the shared shadow map and RT light cells.
+        if (out.sink)
+            submit(main, out, frame.stamp(), preview ? *frame.sensor : frame.main, settings.primary, frame.props, preview);
+        const auto &usbCam = frame.usbSensor ? frame.usbSensor : frame.sensor;
+        if (aux.sink && usbCam)
+            submit(sensor, aux, frame.sensorSampleNs, *usbCam, settings.sensor, frame.props, true);
         g.context->FinishFrame();
         g.device->ReleaseStaleResources();
         if (!warmed) {

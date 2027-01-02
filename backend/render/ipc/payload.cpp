@@ -9,15 +9,6 @@ namespace render {
 namespace {
 
 using Vec = std::array<float, 3>;
-Vec norm(Vec v) {
-    const auto length = std::hypot(v[0], v[1], v[2]);
-    if (!(length > 1.e-8f)) throw std::invalid_argument("Degenerate render camera");
-    for (auto &n : v) n /= length;
-    return v;
-}
-Vec cross(Vec a, Vec b) {
-    return {a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]};
-}
 
 // All target architectures are little-endian. memcpy permits unaligned variable-length fields.
 struct Reader {
@@ -29,12 +20,15 @@ struct Reader {
         bytes.remove_prefix(sizeof(T));
         return v;
     }
-    std::string text() {
-        auto size = get<uint16_t>();
+    std::string_view textView() {
+        const auto size = get<uint16_t>();
         if (size > bytes.size()) throw std::invalid_argument("Truncated SRF2 string");
-        std::string s(bytes.substr(0, size));
+        const auto view = bytes.substr(0, size);
         bytes.remove_prefix(size);
-        return s;
+        return view;
+    }
+    std::string text() {
+        return std::string(textView());
     }
     float number() {
         const auto v = get<float>();
@@ -43,32 +37,28 @@ struct Reader {
     }
     Vec vec() {
         const float x = number(), y = number(), z = number();
-        return {x, z, -y}; // sole Z-up -> Y-up conversion
+        return zUpToYUp({x, y, z});
     }
     CameraState camera() {
         CameraState c;
-        auto &v = c.view;
-        v.eye = vec();
-        auto target = vec();
-        auto up = vec();
-        for (int i = 0; i < 3; ++i) target[i] -= v.eye[i];
-        v.forward = norm(target);
-        v.right = norm(cross(v.forward, up));
-        v.up = norm(cross(v.right, v.forward));
+        const Vec eye = vec();
+        Vec target = vec();
+        const Vec up = vec();
+        for (int i = 0; i < 3; ++i) target[i] -= eye[i];
+        if (!makeCameraBasis(eye, target, up, c.view))
+            throw std::invalid_argument("Degenerate render camera");
         c.fov = std::clamp(number(), 10.f, 155.f);
         c.nearM = std::clamp(number(), .001f, 1.f);
         c.farM = std::clamp(number(), 2.f, 10000.f);
         return c;
     }
     void rotation(RobotRenderState &r) {
-        auto [x, y, z] = vec();
+        const auto [x, y, z] = vec();
         const float w = number();
-        const float length = x*x + y*y + z*z + w*w;
-        if (!(length > 1.e-10f)) throw std::invalid_argument("Invalid SRF2 quaternion");
-        const float k = 2.f / length;
-        r.chassisYaw = std::atan2(k * (y*w - x*z), 1.f - k*(y*y + z*z));
-        r.chassisPitch = std::asin(std::clamp(k * (x*y + z*w), -1.f, 1.f));
-        r.chassisRoll = std::atan2(k * (x*w - y*z), 1.f - k*(x*x + z*z));
+        const float lenSq = x * x + y * y + z * z + w * w;
+        if (!(lenSq > 1.e-10f) || !std::isfinite(lenSq)) throw std::invalid_argument("Invalid SRF2 quaternion");
+        const float inv = 1.f / std::sqrt(lenSq);
+        r.chassisQuat = {x * inv, y * inv, z * inv, w * inv};
     }
 };
 } // namespace
@@ -89,19 +79,24 @@ const json::Value &field(const json::Value &obj, const char *key) {
     return v ? *v : empty;
 }
 
-const std::vector<std::string> &FrameDecoder::jointsFor(const std::string &profile) {
+const FrameDecoder::ProfileJoints &FrameDecoder::jointsFor(const std::string &profile) {
     auto it = joints_.find(profile);
     if (it != joints_.end()) return it->second;
+    ProfileJoints info;
     const auto path = root_ / "robots" / profile / "robot.json";
-    if (!std::filesystem::is_regular_file(path)) {
-        static const std::vector<std::string> none;
-        return none;
+    if (std::filesystem::is_regular_file(path)) {
+        const auto data = readBinary(path);
+        const auto robot = json::parse(std::string(data.begin(), data.end()));
+        for (const auto &j : field(robot, "syncJoints").asArray()) {
+            const std::string name = j.asString();
+            const size_t idx = info.names.size();
+            info.index.emplace(name, idx);
+            if (name.find("yaw") != std::string::npos) info.yawIndices.push_back(idx);
+            else if (name.find("pitch") != std::string::npos) info.pitchIndices.push_back(idx);
+            info.names.push_back(name);
+        }
     }
-    const auto data = readBinary(path);
-    const auto robot = json::parse(std::string(data.begin(), data.end()));
-    auto &names = joints_[profile];
-    for (auto &j : field(robot, "syncJoints").asArray()) names.push_back(j.asString());
-    return names;
+    return joints_.emplace(profile, std::move(info)).first->second;
 }
 
 void FrameDecoder::decode(std::string_view payload, uint32_t epoch, FrameState &s) {
@@ -117,10 +112,12 @@ void FrameDecoder::decode(std::string_view payload, uint32_t epoch, FrameState &
     const auto count = r.get<uint16_t>();
     const auto ms = r.get<double>();
     if (sensor > 1 || count > 64 || !(ms >= 0 && ms < 1.84e13)) throw std::invalid_argument("Invalid SRF2 header");
-    s.main = r.camera();
-    s.sensor = sensor ? std::optional<CameraState>(r.camera()) : std::nullopt;
-    s.robots.resize(count);
-    for (auto &robot : s.robots) {
+
+    // Stage all decoded data before committing so malformed packets never leave partial state.
+    CameraState nextMain = r.camera();
+    std::optional<CameraState> nextSensor = sensor ? std::optional<CameraState>(r.camera()) : std::nullopt;
+    std::vector<RobotRenderState> nextRobots(count);
+    for (auto &robot : nextRobots) {
         const int id = r.get<uint16_t>();
         const auto flags = r.get<uint8_t>();
         if (flags > 31) throw std::invalid_argument("Invalid SRF2 robot flags");
@@ -129,7 +126,7 @@ void FrameDecoder::decode(std::string_view payload, uint32_t epoch, FrameState &
         robot.id = (robot.team == 0 ? "r" : "b") + std::to_string(id);
         // A spectator may be looking through someone else's camera.
         robot.hidePitchInFpv = fpv && (flags & 8);
-        if ((flags & 8) && sensor) s.sensor->view.owner = robot.id;
+        if ((flags & 8) && sensor) nextSensor->view.owner = robot.id;
         robot.unitNumber = std::min(9, int(r.get<uint8_t>()));
         robot.ledState = static_cast<RobotLedState>(std::min(8, int(r.get<uint8_t>())));
         robot.profileId = r.text();
@@ -143,26 +140,26 @@ void FrameDecoder::decode(std::string_view payload, uint32_t epoch, FrameState &
         robot.heatRatio = std::clamp(r.number(), 0.f, 1.f);
         robot.lightsOn = (flags & 4) && robot.hp > 0;
         const float yaw = r.number(), pitch = r.number();
-        const auto &names = jointsFor(robot.profileId);
-        robot.jointPositions.resize(names.size());
-        for (size_t i = 0; i < names.size(); ++i)
-            robot.jointPositions[i] = names[i].find("yaw") != std::string::npos ? yaw :
-                names[i].find("pitch") != std::string::npos ? pitch : 0.f;
+        const auto &profile = jointsFor(robot.profileId);
+        robot.jointPositions.assign(profile.names.size(), 0.f);
+        for (size_t idx : profile.yawIndices) robot.jointPositions[idx] = yaw;
+        for (size_t idx : profile.pitchIndices) robot.jointPositions[idx] = pitch;
         const auto jointCount = r.get<uint8_t>();
         if (jointCount > 128) throw std::invalid_argument("Too many joints");
         for (unsigned j = 0; j < jointCount; ++j) {
-            const auto name = r.text();
+            const auto name = r.textView();
             const float angle = r.number();
-            const auto it = std::find(names.begin(), names.end(), name);
-            if (it != names.end()) robot.jointPositions[it - names.begin()] = angle;
+            const auto it = profile.index.find(name);
+            if (it != profile.index.end()) robot.jointPositions[it->second] = angle;
         }
     }
     const auto resting = r.get<uint16_t>(), changes = r.get<uint16_t>();
     if (resting > MaxRestingSlots || changes > MaxProjectileUpdates) throw std::invalid_argument("Too many projectiles");
-    s.flying.clear();
+    std::vector<ProjectileRenderState> nextFlying;
+    std::vector<std::pair<uint16_t, ProjectileRenderState>> restingUpdates;
+    nextFlying.reserve(changes);
     const auto previous = s.resting.size();
     std::bitset<MaxRestingSlots> assigned;
-    s.resting.resize(resting);
     for (unsigned i = 0; i < changes; ++i) {
         const auto slot = r.get<uint16_t>();
         const auto caliber = r.get<uint8_t>();
@@ -181,18 +178,28 @@ void FrameDecoder::decode(std::string_view payload, uint32_t epoch, FrameState &
         if (p.sleeping) {
             if (assigned[slot]) throw std::invalid_argument("Repeated SRF2 resting slot");
             assigned.set(slot);
-            p.spawnClockSec = static_cast<float>(ms * .001) - p.ageSeconds;
-            s.resting[slot] = p;
+            p.spawnClockSec = ms * .001 - p.ageSeconds;
+            restingUpdates.emplace_back(slot, p);
         } else {
             p.velocity = r.vec();
-            s.flying.push_back(p);
+            nextFlying.push_back(p);
         }
     }
     for (size_t i = previous; i < resting; ++i)
         if (!assigned[i]) throw std::invalid_argument("Missing SRF2 resting slot");
-    const auto props = r.text();
+    const auto propsView = r.textView();
     if (!r.bytes.empty()) throw std::invalid_argument("Trailing bytes in SRF2");
-    if (!props.empty()) s.props.applyJson(json::parse(props));
+    std::optional<json::Value> parsedProps;
+    if (!propsView.empty()) parsedProps = json::parse(std::string(propsView));
+
+    // Commit validated packet atomically.
+    s.main = std::move(nextMain);
+    s.sensor = std::move(nextSensor);
+    s.robots = std::move(nextRobots);
+    s.flying = std::move(nextFlying);
+    s.resting.resize(resting);
+    for (const auto &[slot, shot] : restingUpdates) s.resting[slot] = shot;
+    if (parsedProps) s.props.applyJson(*parsedProps);
     if (previous != resting || assigned.any()) s.restingRevision = seq;
     // The hosted renderer receives snapshots and never advances prop physics.
     // Its tick sweep and blink phase follow the same clock as the robot LEDs.

@@ -149,7 +149,7 @@ void Overlay::propPanel(render::PanelState &s, PropState &props) {
             o.setSpin(spin);
         }
     } else {
-        // UI-1.1: Tech Core simplified to ONLY Target Angle + 6-DOF Pose, editable LIVE mid-demo!
+        // Tech Core target angle and 6-DOF pose stay editable during demos.
         ImGui::EndDisabled();
         ImGui::SeparatorText(tr("renderer.Target6DofPose"));
         fieldRow(tr("hud.TargetAngle"));

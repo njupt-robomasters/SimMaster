@@ -22,6 +22,8 @@ public:
         if (rate != fps) deadline = {};
         rate = fps;
     }
+    bool active() const { return rate > 0; }
+    Clock::time_point nextDeadline() const { return deadline; }
     bool consume(Clock::time_point now) { return advance(now); }
     bool consume(Clock::time_point now, uint64_t sequence) {
         if (!sequence || sequence == previous || !advance(now)) return false;
