@@ -1,61 +1,108 @@
 import type { ButtonHTMLAttributes } from 'react';
 import {
-  ArrowUpFromLine, Camera, ChevronUp, Crosshair, FoldVertical, MoveHorizontal, MoveVertical,
-  Orbit, ScanEye, Tornado, UnfoldVertical, Zap, type LucideIcon,
+  ArrowDownToLine, ArrowUpFromLine, ArrowUpToLine, Camera, ChevronLeft, ChevronUp, Crosshair,
+  FoldVertical, MoveHorizontal, MoveVertical, ScanEye, Shield, Sparkles, Tornado, UnfoldVertical,
+  Zap, type LucideIcon,
 } from 'lucide-react';
+import {
+  resolveRobotActionLabel,
+  type RobotActionMobileIcon,
+  type RobotControllerActionSpec,
+} from '@/contracts';
 import type { HandheldGestures } from './HandheldGestures';
-import type { HandheldControlId, HandheldWidget } from './handheldLayout';
+import type { HandheldCoreControlId, HandheldWidget } from './handheldLayout';
 import './handheldTouch.css';
 
-const ACTIONS = {
+const CORE_META = {
   'move-stick': ['移动摇杆', 'Move', MoveVertical],
   'aim-pad': ['滑动瞄准', 'Swipe to aim', MoveHorizontal],
-  'btn-fire': ['开火', 'Fire', Crosshair],
-  'btn-fire-left': ['辅助开火', 'Left fire', Crosshair],
+  'btn-fire': ['自瞄/发射', 'Aim & Fire', Crosshair],
   'btn-spin': ['小陀螺', 'Spin', Tornado],
-  'btn-cap': ['超电', 'Boost', Zap],
-  'btn-jump': ['跳跃', 'Jump', ArrowUpFromLine],
-  'btn-fold': ['折叠', 'Fold', FoldVertical],
-  'btn-stance': ['腿姿', 'Stance', MoveVertical],
   'btn-camera': ['视角', 'View', Camera],
-  'btn-autoaim': ['自瞄', 'Auto aim', ScanEye],
-  'btn-rune': ['长按激活', 'Hold', Orbit],
-} as const satisfies Record<HandheldControlId, readonly [string, string, LucideIcon]>;
-const STANCE = { low: ['低', 'Low'], middle: ['中', 'Mid'], high: ['高', 'High'] };
+} as const satisfies Record<HandheldCoreControlId, readonly [string, string, LucideIcon]>;
+
+function resolveActionIcon(icon: RobotActionMobileIcon | undefined, active: boolean): LucideIcon {
+  if (icon === 'fold' && active) return UnfoldVertical;
+  switch (icon) {
+    case 'jump': return ArrowUpFromLine;
+    case 'fold': return FoldVertical;
+    case 'unfold': return UnfoldVertical;
+    case 'leg-low': return ArrowDownToLine;
+    case 'leg-mid': return MoveVertical;
+    case 'leg-high': return ArrowUpToLine;
+    case 'stance': return MoveVertical;
+    case 'boost': return Zap;
+    case 'shield': return Shield;
+    default: return Sparkles;
+  }
+}
 
 type Feedback = ReturnType<HandheldGestures['snapshot']>;
-export function handheldLabel(id: HandheldControlId, en: boolean, feedback?: Feedback) {
-  if (id === 'btn-fold' && feedback?.folded) return en ? 'Unfold' : '展开';
-  if (id === 'btn-stance' && feedback) {
-    return en ? STANCE[feedback.stance][1] : '腿姿' + STANCE[feedback.stance][0];
+
+export function handheldLabel(
+  widget: Pick<HandheldWidget, 'id' | 'action'>,
+  en: boolean,
+  active = false,
+): string {
+  if (widget.action) {
+    const label = active && widget.action.activeLabel ? widget.action.activeLabel : widget.action.label;
+    return resolveRobotActionLabel(label, en ? 'en-US' : 'zh-CN');
   }
-  return ACTIONS[id][en ? 1 : 0];
+  const core = CORE_META[widget.id as HandheldCoreControlId];
+  return core ? core[en ? 1 : 0] : widget.id;
 }
 
 interface HandheldWidgetViewProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   widget: HandheldWidget;
   en: boolean;
   feedback?: Feedback;
-  runeProgress?: number;
+  autoAimAvailable?: boolean;
+  actionState?: Readonly<Record<string, boolean>>;
 }
 
-export function HandheldWidgetView({ widget, en, feedback, runeProgress = 0, ...events }: HandheldWidgetViewProps) {
-  const { id, left, top, width, height, visible, opacity } = widget;
-  const held = feedback?.held.has(id) ?? false;
+function resolveActionActive(
+  action: RobotControllerActionSpec | undefined,
+  actionState: Readonly<Record<string, boolean>> | undefined,
+): boolean {
+  return Boolean(action && actionState?.[action.id]);
+}
+
+export function HandheldWidgetView({
+  widget,
+  en,
+  feedback,
+  autoAimAvailable = true,
+  actionState,
+  ...events
+}: HandheldWidgetViewProps) {
+  const { id, left, top, width, height, visible, opacity, action } = widget;
   const editor = !feedback;
-  const label = handheldLabel(id, en, feedback);
-  const caption = id === 'btn-autoaim' && en ? 'Auto' : id === 'btn-rune' && !en && width < 52 ? '长按' : label;
-  const fire = id === 'btn-fire' || id === 'btn-fire-left';
+  const actionActive = resolveActionActive(action, actionState);
+  const held = (feedback?.held.has(id) ?? false) || actionActive;
+  const label = handheldLabel(widget, en, actionActive);
+  const fire = id === 'btn-fire';
   const stick = id === 'move-stick';
   const aim = id === 'aim-pad';
-  const Icon = id === 'btn-fold' && feedback?.folded ? UnfoldVertical : ACTIONS[id][2];
+  const aimFireState = fire ? (feedback?.aimFireState ?? 'idle') : undefined;
+  const showDualFirePod = fire && (editor || autoAimAvailable);
+  const renderedWidth = fire && !showDualFirePod ? height : width;
+  const renderedLeft = fire && !showDualFirePod ? left + (width - height) : left;
+  const Icon = action
+    ? resolveActionIcon(action.mobileIcon, actionActive)
+    : CORE_META[id as HandheldCoreControlId][2];
   const vector = feedback?.stick;
-  const kind = stick ? 'stick' : aim ? 'aim' : fire ? 'fire' : 'action';
+  const kind = stick ? 'stick' : aim ? 'aim' : fire ? (showDualFirePod ? 'fire htc-fire-pod' : 'fire') : 'action';
+  const ariaPressed = id === 'btn-spin'
+    ? held
+    : action && (action.kind === 'toggle' || Boolean(action.group))
+      ? actionActive
+      : undefined;
+
   return (
     <button
       type="button"
-      aria-label={label}
-      aria-pressed={id === 'btn-fold' || id === 'btn-spin' ? held : undefined}
+      aria-label={fire && !showDualFirePod ? (en ? 'Fire' : '发射') : label}
+      aria-pressed={ariaPressed}
       className={'htc-widget htc-' + kind}
       data-editor-widget-id={editor ? id : undefined}
       data-touch-id={editor ? undefined : id}
@@ -65,7 +112,15 @@ export function HandheldWidgetView({ widget, en, feedback, runeProgress = 0, ...
       data-stick-active={stick ? held : undefined}
       data-stick-vx={stick ? vector?.vx.toFixed(3) : undefined}
       data-stick-vy={stick ? vector?.vy.toFixed(3) : undefined}
-      style={{ left, top, width, height, opacity: !visible ? 0.4 : held ? 1 : opacity }}
+      data-aim-fire-state={fire ? aimFireState : undefined}
+      data-autoaim-available={fire ? String(showDualFirePod) : undefined}
+      style={{
+        left: renderedLeft,
+        top,
+        width: renderedWidth,
+        height,
+        opacity: !visible ? 0.4 : held ? 1 : opacity,
+      }}
       {...events}
     >
       {stick ? (
@@ -77,13 +132,33 @@ export function HandheldWidgetView({ widget, en, feedback, runeProgress = 0, ...
             transform: 'translate(' + vector.x + 'px,' + vector.y + 'px)',
           } : undefined} />
         </>
+      ) : showDualFirePod ? (
+        <>
+          <span
+            className="htc-fire-zone htc-fire-zone-fire"
+            data-fire-zone="fire"
+            data-zone-active={aimFireState === 'fire' || aimFireState === 'aim-fire'}
+          >
+            <Crosshair aria-hidden size={height < 60 ? 18 : 22} />
+            <span className="htc-fire-zone-label">{en ? 'Fire' : '发射'}</span>
+          </span>
+          <span className="htc-fire-rail" aria-hidden="true">
+            <ChevronLeft size={14} />
+          </span>
+          <span
+            className="htc-fire-zone htc-fire-zone-aim"
+            data-fire-zone="aim"
+            data-zone-active={aimFireState === 'aim' || aimFireState === 'aim-fire'}
+          >
+            <ScanEye aria-hidden size={height < 60 ? 18 : 22} />
+            <span className="htc-fire-zone-label">{en ? 'Aim' : '自瞄'}</span>
+            <span className="htc-fire-slide-hint">{en ? '← Fire' : '← 发射'}</span>
+          </span>
+        </>
       ) : (
         <>
-          {id === 'btn-rune' && held && (
-            <span className="htc-rune-progress" style={{ background: 'conic-gradient(#ffcf74 ' + runeProgress + 'turn, transparent 0)' }} />
-          )}
-          <Icon aria-hidden size={fire ? Math.round(width * 0.43) : width < 50 ? 17 : 21} />
-          {(!fire || editor) && <span className="htc-caption">{caption}</span>}
+          <Icon aria-hidden size={fire ? Math.round(renderedWidth * 0.42) : width < 50 ? 17 : 20} />
+          {(!fire || editor) && <span className="htc-caption">{label}</span>}
         </>
       )}
     </button>

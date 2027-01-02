@@ -1,16 +1,31 @@
-import type { LegStance } from '@/contracts';
 import type { InputAdapter } from '@/input/InputAdapter';
 import { computeStickOutput } from './touchGeometry';
-import type { HandheldBox, HandheldControlId, HandheldPreset } from './handheldLayout';
+import {
+  parseHandheldActionId,
+  type HandheldBox,
+  type HandheldControlId,
+  type HandheldPreset,
+} from './handheldLayout';
 
 interface Position { x: number; y: number }
-interface Finger extends Position { id: HandheldControlId }
+export type FirePodZone = 'fire' | 'aim';
+export type FirePodState = 'idle' | 'fire' | 'aim' | 'aim-fire';
 
-const NEXT_STANCE: Record<LegStance, LegStance> = { low: 'middle', middle: 'high', high: 'low' };
+interface Finger extends Position {
+  id: HandheldControlId;
+  startX: number;
+  startY: number;
+  rect: HandheldBox;
+  fireMode?: Exclude<FirePodState, 'idle'>;
+  fireOriginZone?: FirePodZone;
+}
+
 const IDLE_STICK = { x: 0, y: 0, vx: 0, vy: 0 };
-const primary = (key: HandheldControlId) => key === 'btn-fire' || key === 'btn-fire-left';
 
-/** Each pointer owns one action until released. Both triggers feed the same primary fire input. */
+/**
+ * Each pointer owns one touch widget until released.
+ * Right-hand `btn-fire` combines independent Fire (left half) and hold-to-Aim + slide-left-to-Fire (right half).
+ */
 export class HandheldGestures {
   private readonly fingers = new Map<number, Finger>();
   private stick = IDLE_STICK;
@@ -29,44 +44,60 @@ export class HandheldGestures {
 
   public snapshot() {
     const held = new Set<HandheldControlId>();
-    for (const finger of this.fingers.values()) held.add(finger.id);
+    let aimFireState: FirePodState = 'idle';
+    for (const finger of this.fingers.values()) {
+      held.add(finger.id);
+      if (finger.id === 'btn-fire' && finger.fireMode) {
+        aimFireState = finger.fireMode;
+      }
+    }
     if (this.input.getTouchState().spinTop) held.add('btn-spin');
-    const folded = this.input.getWantFold();
-    if (folded) held.add('btn-fold');
-    return { held, stick: this.stick, stance: this.input.getLegStance(), folded };
+    return { held, stick: this.stick, aimFireState };
   }
 
-  public start(pointer: number, id: HandheldControlId, point: Position, rect: HandheldBox): boolean {
+  public start(
+    pointer: number,
+    id: HandheldControlId,
+    point: Position,
+    rect: HandheldBox,
+    fireZoneHint?: FirePodZone,
+  ): boolean {
     if (this.input.isSuspended() || this.fingers.has(pointer) || this.owns(id)) return false;
     if (id !== 'aim-pad' && id !== 'btn-camera' && !this.input.canDriveRobot()) return false;
-    this.fingers.set(pointer, { id, ...point });
-    switch (id) {
-      case 'move-stick': {
-        const cx = rect.left + rect.width / 2;
-        const cy = rect.top + rect.height / 2;
-        const limit = this.mode === 'floating' ? rect.width * 0.2 : 0;
-        const dx = Math.min(limit, Math.max(-limit, point.x - cx));
-        const dy = Math.min(limit, Math.max(-limit, point.y - cy));
-        this.origin = { x: cx + dx, y: cy + dy, radius: rect.width * 0.34, dx, dy };
-        this.moveStick(point);
-        break;
+
+    const finger: Finger = { id, x: point.x, y: point.y, startX: point.x, startY: point.y, rect };
+    this.fingers.set(pointer, finger);
+
+    if (id === 'move-stick') {
+      const cx = rect.left + rect.width / 2;
+      const cy = rect.top + rect.height / 2;
+      const limit = this.mode === 'floating' ? rect.width * 0.2 : 0;
+      const dx = Math.min(limit, Math.max(-limit, point.x - cx));
+      const dy = Math.min(limit, Math.max(-limit, point.y - cy));
+      this.origin = { x: cx + dx, y: cy + dy, radius: rect.width * 0.34, dx, dy };
+      this.moveStick(point);
+      return true;
+    }
+
+    if (id === 'btn-fire') {
+      const autoAimEnabled = this.input.getTouchAccess().autoAim;
+      const zone: FirePodZone = !autoAimEnabled
+        ? 'fire'
+        : fireZoneHint ?? (point.x >= rect.left + rect.width * 0.5 ? 'aim' : 'fire');
+      finger.fireOriginZone = zone;
+      if (zone === 'aim') {
+        finger.fireMode = 'aim';
+        this.input.setTouchState({ fireSecondary: true, firePrimary: false });
+      } else {
+        finger.fireMode = 'fire';
+        this.input.setTouchState({ firePrimary: true, fireSecondary: false }, 'press');
       }
-      case 'btn-fire':
-      case 'btn-fire-left':
-        this.input.setTouchState({ firePrimary: true }, 'press');
-        break;
-      case 'btn-autoaim':
-        this.input.setTouchState({ fireSecondary: true });
-        break;
-      case 'btn-jump':
-        this.input.setTouchState({ jump: true }, 'press');
-        break;
-      case 'btn-cap':
-        this.input.setTouchState({ boostCap: true });
-        break;
-      case 'btn-rune':
-        this.input.setTouchRuneHeld(true);
-        break;
+      return true;
+    }
+
+    const actionId = parseHandheldActionId(id);
+    if (actionId) {
+      this.input.setTouchActionPressed(actionId, true, 'press');
     }
     return true;
   }
@@ -81,12 +112,43 @@ export class HandheldGestures {
   public move(pointer: number, point: Position): boolean {
     const finger = this.fingers.get(pointer);
     if (!finger || this.input.isSuspended()) return false;
+
     if (finger.id === 'move-stick') {
       this.moveStick(point);
       return true;
     }
-    // A thumb can aim while firing. A separate aiming finger takes priority over trigger drift.
-    if (finger.id === 'aim-pad' || (finger.id === 'btn-fire' && !this.owns('aim-pad'))) {
+
+    if (finger.id === 'btn-fire') {
+      if (finger.fireOriginZone === 'aim') {
+        const dx = point.x - finger.startX;
+        const threshold = Math.max(22, finger.rect.width * 0.24);
+        const enterFire = dx <= -threshold || point.x <= finger.rect.left + finger.rect.width * 0.45;
+        const exitFire = dx > -threshold * 0.55 && point.x > finger.rect.left + finger.rect.width * 0.52;
+        let changed = false;
+        if (finger.fireMode !== 'aim-fire' && enterFire) {
+          finger.fireMode = 'aim-fire';
+          this.input.setTouchState({ fireSecondary: true, firePrimary: true }, 'press');
+          changed = true;
+        } else if (finger.fireMode === 'aim-fire' && exitFire) {
+          finger.fireMode = 'aim';
+          this.input.setTouchState({ fireSecondary: true, firePrimary: false });
+          changed = true;
+        }
+        finger.x = point.x;
+        finger.y = point.y;
+        return changed;
+      }
+      // Independent fire thumb can drag to aim when no separate aim-pad finger is active.
+      if (!this.owns('aim-pad')) {
+        const k = this.preset.aimSensitivity;
+        this.input.addTouchAimDelta((point.x - finger.x) * k, (point.y - finger.y) * k, true);
+      }
+      finger.x = point.x;
+      finger.y = point.y;
+      return false;
+    }
+
+    if (finger.id === 'aim-pad') {
       const k = this.preset.aimSensitivity;
       this.input.addTouchAimDelta((point.x - finger.x) * k, (point.y - finger.y) * k, true);
     }
@@ -101,18 +163,31 @@ export class HandheldGestures {
     this.fingers.delete(pointer);
     const { id } = finger;
     const edge = cancelled ? 'cancel' : undefined;
-    if (primary(id)) {
-      if (!this.owns('btn-fire') && !this.owns('btn-fire-left')) {
+
+    if (id === 'btn-fire') {
+      if (finger.fireMode === 'aim-fire') {
+        this.input.setTouchState({ firePrimary: false, fireSecondary: false }, edge);
+      } else if (finger.fireMode === 'aim') {
+        this.input.setTouchState({ fireSecondary: false }, edge);
+      } else {
         this.input.setTouchState({ firePrimary: false }, edge);
       }
-    } else if (id === 'move-stick') {
+      return true;
+    }
+
+    if (id === 'move-stick') {
       this.stick = IDLE_STICK;
       this.input.setTouchState({ moveForward: 0, moveRight: 0 });
-    } else if (id === 'btn-jump') this.input.setTouchState({ jump: false }, edge);
-    else if (id === 'btn-autoaim') this.input.setTouchState({ fireSecondary: false });
-    else if (id === 'btn-cap') this.input.setTouchState({ boostCap: false });
-    else if (id === 'btn-rune') this.input.setTouchRuneHeld(false);
-    else if (!cancelled && !this.input.isSuspended()) this.tap(id);
+      return true;
+    }
+
+    const actionId = parseHandheldActionId(id);
+    if (actionId) {
+      this.input.setTouchActionPressed(actionId, false, edge);
+      return true;
+    }
+
+    if (!cancelled && !this.input.isSuspended()) this.tap(id);
     return true;
   }
 
@@ -120,8 +195,6 @@ export class HandheldGestures {
     if (id === 'btn-camera') this.input.cycleCameraMode();
     if (!this.input.canDriveRobot()) return;
     if (id === 'btn-spin') this.input.setTouchState({ spinTop: !this.input.getTouchState().spinTop });
-    if (id === 'btn-fold') this.input.setWantFold(!this.input.getWantFold());
-    if (id === 'btn-stance') this.input.setLegStance(NEXT_STANCE[this.input.getLegStance()]);
   }
 
   public reset(): void {

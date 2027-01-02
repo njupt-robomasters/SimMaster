@@ -1,7 +1,9 @@
-import { useCallback, useRef, useState, type PointerEvent } from 'react';
+import { useCallback, useMemo, useRef, useState, type PointerEvent } from 'react';
 import { Check, Eye, EyeOff, Move, RotateCcw, Settings2, X } from 'lucide-react';
 import { landscapePoint } from '@/app/PhoneViewport';
+import type { RobotControllerActionSpec } from '@/contracts';
 import { useI18n } from '@/i18n';
+import { useAppStore } from '@/store';
 import {
   AIM_SENSITIVITY_MAX, AIM_SENSITIVITY_MIN, STICK_DEADZONE_MAX, STICK_DEADZONE_MIN,
   WIDGET_OPACITY_MAX, WIDGET_OPACITY_MIN, WIDGET_SCALE_MAX, WIDGET_SCALE_MIN,
@@ -58,7 +60,7 @@ function TuningPanel({ en, preset, widget, alignRight, updateWidget, updatePrese
   return (
     <div className="htc-tuning" data-side={alignRight ? 'right' : 'left'}>
       <div className="htc-tuning-title">
-        <strong>{handheldLabel(id, en)}</strong>
+        <strong>{handheldLabel(widget, en)}</strong>
         <button type="button" data-action="toggle-visible" onClick={() => updateWidget({ visible: !visible })}>
           <Visibility aria-hidden size={16} />{visibility}
         </button>
@@ -99,19 +101,26 @@ interface Drag {
 interface EditorProps {
   onClose(): void;
   viewportSize?: StageSize;
+  actions?: readonly RobotControllerActionSpec[];
 }
 
 const fraction = (px: number, total: number) => Math.max(0, Math.min(1, px / total));
 
-export function HandheldLayoutEditor({ onClose, viewportSize }: EditorProps) {
+export function HandheldLayoutEditor({ onClose, viewportSize, actions: actionsOverride }: EditorProps) {
   const en = useI18n().language === 'en-US';
+  const selectedProfileId = useAppStore((s) => s.selectedProfileId);
+  const robotCatalog = useAppStore((s) => s.robotCatalog);
+  const robotActions = useMemo(
+    () => actionsOverride ?? robotCatalog.find((r) => r.profileId === selectedProfileId)?.controllerActions ?? [],
+    [actionsOverride, robotCatalog, selectedProfileId],
+  );
   const [draft, setDraft] = useState(handheldLayoutStore.getState);
   const [selectedId, select] = useState<HandheldControlId>('btn-fire');
   const [tuning, setTuning] = useState(false);
   const preset = activeHandheldPreset(draft);
   const drag = useRef<Drag | null>(null);
-  const { ref, size, widgets } = useHandheldStage(preset, viewportSize);
-  const selected = widgets.find(({ id }) => id === selectedId)!;
+  const { ref, size, widgets } = useHandheldStage(preset, viewportSize, robotActions);
+  const selected = widgets.find(({ id }) => id === selectedId) ?? widgets[0];
 
   const finish = useCallback((event?: PointerEnd) => {
     const owner = drag.current;
@@ -130,8 +139,8 @@ export function HandheldLayoutEditor({ onClose, viewportSize }: EditorProps) {
   function updateWidget(id: HandheldControlId, patch: HandheldAdjustment) {
     setDraft((prev) => {
       const current = activeHandheldPreset(prev);
-      const widgets = { ...current.widgets, [id]: { ...current.widgets[id], ...patch } };
-      return replaceHandheldPreset(prev, { ...current, widgets });
+      const nextWidgets = { ...current.widgets, [id]: { ...current.widgets[id], ...patch } };
+      return replaceHandheldPreset(prev, { ...current, widgets: nextWidgets });
     });
   }
 
@@ -198,14 +207,14 @@ export function HandheldLayoutEditor({ onClose, viewportSize }: EditorProps) {
         </div>
         {widgets.map((widget) => (
           <HandheldWidgetView
-            key={widget.id} widget={widget} en={en} data-selected={selectedId === widget.id}
-            aria-pressed={selectedId === widget.id}
+            key={widget.id} widget={widget} en={en} data-selected={selected.id === widget.id}
+            aria-pressed={selected.id === widget.id}
             onPointerDown={(event) => start(event, widget)} onPointerMove={move}
             onPointerUp={finish} onPointerCancel={finish} onLostPointerCapture={finish}
             onClick={() => select(widget.id)}
           />
         ))}
-        {tuning && (
+        {tuning && selected && (
           <TuningPanel
             en={en} preset={preset} widget={selected} alignRight={selected.left + selected.width / 2 < size.width / 2}
             updateWidget={(patch) => updateWidget(selected.id, patch)} updatePreset={updatePreset}

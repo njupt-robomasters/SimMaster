@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { isLandscapeFallback, subscribePhoneViewport } from '@/app/PhoneViewport';
 import type { SightGraphicPrimitive } from '@/contracts';
 import {
   computeVirtualViewportTransform,
@@ -37,8 +38,9 @@ export function CustomUiCanvas({ graphics, visible, isBlueTeam }: CustomUiCanvas
 
     const draw = () => {
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const cssW = canvas.clientWidth || window.innerWidth;
-      const cssH = canvas.clientHeight || window.innerHeight;
+      const fallback = isLandscapeFallback();
+      const cssW = canvas.clientWidth || (fallback ? window.innerHeight : window.innerWidth);
+      const cssH = canvas.clientHeight || (fallback ? window.innerWidth : window.innerHeight);
       const targetW = Math.max(1, Math.round(cssW * dpr));
       const targetH = Math.max(1, Math.round(cssH * dpr));
       if (canvas.width !== targetW || canvas.height !== targetH) {
@@ -157,12 +159,14 @@ export function CustomUiCanvas({ graphics, visible, isBlueTeam }: CustomUiCanvas
     };
 
     draw();
-    const observer = new ResizeObserver(draw);
-    observer.observe(canvas);
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(draw) : null;
+    observer?.observe(canvas);
     window.addEventListener('resize', draw);
+    const unsubPhone = subscribePhoneViewport(draw);
     return () => {
-      observer.disconnect();
+      observer?.disconnect();
       window.removeEventListener('resize', draw);
+      unsubPhone();
     };
   }, [graphics, visible, isBlueTeam]);
 

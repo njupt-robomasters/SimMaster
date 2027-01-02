@@ -26,7 +26,7 @@ export function useHandheldNavigation(
   useLayoutEffect(close, [close, snapshot.arenaId, snapshot.resetSequence, player.selectedTeam, player.selectedRobotId, settled]);
 
   useEffect(() => {
-    if (page !== 'map') return;
+    if (page !== 'map' && page !== 'exit') return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || (event.key !== 'Escape' && event.code !== 'Escape')) return;
       event.preventDefault();

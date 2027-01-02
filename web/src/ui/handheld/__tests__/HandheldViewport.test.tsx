@@ -1,13 +1,15 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { MatchStage, MinimapVisibilityMode } from '@/contracts';
+import { clearUserPreferences } from '@/app/UserPreferencesStore';
+import { requestPhoneLandscape } from '@/app/PhoneViewport';
+import { MatchStage, MinimapVisibilityMode, type RobotControllerActionSpec } from '@/contracts';
 import type { InputAdapter } from '@/input';
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
 import { useAppStore } from '@/store';
 import { ArenaViewport } from '@/ui/ArenaViewport';
 import { click, createUiTestRoot } from '@/ui/__tests__/uiTestRoot';
-import { dispatchPointer } from '@/ui/mobile/__tests__/touchFixtures';
+import { dispatchPointer, mockElementRect } from '@/ui/mobile/__tests__/touchFixtures';
 import { useEscapeRouting } from '@/ui/useEscapeRouting';
 
 let input: InputAdapter;
@@ -56,7 +58,8 @@ const noHandoff = () => {};
 function holdFire() {
   const fire = get('[data-touch-id="btn-fire"]');
   expect(fire).not.toBeNull();
-  act(() => dispatchPointer(fire!, 'pointerdown', { pointerId: 9, clientX: 754, clientY: 304 }));
+  mockElementRect(fire!, { left: 680, top: 300, width: 152, height: 74 });
+  act(() => dispatchPointer(fire!, 'pointerdown', { pointerId: 9, clientX: 705, clientY: 336 }));
   expect(input.getTouchState().firePrimary).toBe(true);
 }
 
@@ -64,15 +67,17 @@ beforeEach(async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(pointer: coarse)' }));
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+  clearUserPreferences();
   resize(844, 390);
   state().resetStore();
   const snapshot = simMasterRuntime.session.getLatestMatchSnapshot();
   useAppStore.setState({
     screen: 'arena', selectedTeam: 'red', selectedRobotId: 3, arenaId: snapshot.arenaId,
     venueId: 'default_studio', cameraMode: 1, controlSource: 'direct',
-    lobbyRules: { ...state().lobbyRules, allowDirectControl: true, minimapVisibility: MinimapVisibilityMode.Both },
+    lobbyRules: { ...state().lobbyRules, allowDirectControl: true, allowRobotUpright: true, minimapVisibility: MinimapVisibilityMode.Both },
     matchSnapshot: {
       ...snapshot, stage: MatchStage.InProgress, redGold: 500,
+      rune: { ...snapshot.rune, redOpportunities: 1, blueOpportunities: 1 },
       robots: snapshot.robots.map(robot => ({ ...robot, isOnline: true, isAlive: true, hasParticipated: true, inSupplyZone: true })),
     },
   });
@@ -85,6 +90,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await unmount();
+  clearUserPreferences();
   state().resetStore();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -108,8 +114,7 @@ describe('Phone arena and input ownership', () => {
     expect(state().openOverlays.settings).toBe(false);
     expect(input.isSuspended()).toBe(false);
     expect(input.getTouchState().firePrimary).toBe(false);
-    await open('actions');
-    await click(get('[data-handheld-action="O"]'));
+    await click(get('[data-handheld-ref-btn="O"]'));
     await click(get('[data-handheld-quote]'));
     expect(get('[data-handheld-confirm="supply"]')).not.toBeNull();
     resize(390, 844);
@@ -123,9 +128,9 @@ describe('Phone arena and input ownership', () => {
     expect(input).toBe(original);
   });
 
-  it('keeps one active drawer, including robot to seat and system to layout editor handoffs', async () => {
+  it('keeps one active drawer, opens touch editor and seat settings from Robot drawer, and updates autoAimMode and FOV preview live', async () => {
     await mount(<Arena />);
-    for (const panel of ['room', 'graphics', 'system', 'robot', 'score', 'referee']) {
+    for (const panel of ['room', 'graphics', 'robot', 'score', 'referee']) {
       await open(panel);
       expect(get(`[data-handheld-drawer="${panel}"]`)).not.toBeNull();
       expect(document.querySelectorAll('[data-handheld-drawer]')).toHaveLength(1);
@@ -136,19 +141,45 @@ describe('Phone arena and input ownership', () => {
       expect(controls()).not.toBeNull();
       expect(input.isSuspended()).toBe(false);
     }
+
+    // Robot drawer -> Seat settings handoff
     await open('robot');
     await click(get('[data-handheld-player]'));
     expect(get('[data-handheld-drawer="player"]')).not.toBeNull();
     expect(get('[data-handheld-drawer="robot"]')).toBeNull();
     expect(controls()).toBeNull();
     await click(get('[data-handheld-close]'));
-    await open('system');
+
+    // Robot drawer -> FOV slider preview transparently reveals arena + raises FOV overlay above drawer
+    await open('robot');
+    const fovSlider = document.querySelector<HTMLInputElement>('[data-sim-card="aim"] input[type="range"]')!;
+    expect(fovSlider).not.toBeNull();
+    act(() => {
+      fovSlider.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    });
+    expect(get('[data-handheld-drawer="robot"]')?.getAttribute('data-fov-preview-active')).toBe('true');
+    expect(get('[data-heat-reticle-canvas]')?.getAttribute('data-autoaim-fov-preview')).not.toBeNull();
+    expect(get('[data-arena-hud-root]')?.className).toContain('z-[75]');
+    act(() => {
+      window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+    });
+    expect(get('[data-handheld-drawer="robot"]')?.getAttribute('data-fov-preview-active')).toBeNull();
+
+    // Switching autoAimMode to 'off' in Robot drawer immediately propagates to InputAdapter.getTouchAccess().autoAim
+    expect(input.getTouchAccess().autoAim).toBe(true);
+    const offBtn = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-sim-card="aim"] button'))
+      .find((b) => b.textContent?.includes('关闭') || b.textContent?.includes('Off'))!;
+    await click(offBtn);
+    expect(input.getTouchAccess().autoAim).toBe(false);
+
+    // Robot drawer -> Touch layout editor handoff
     await click(get('[data-handheld-touch-editor]'));
     expect(state().openOverlays.touchEditor).toBe(true);
     expect(get('[data-handheld-drawer]')).toBeNull();
     expect(controls()).toBeNull();
     act(() => state().closeOverlay('touchEditor'));
     expect(controls()).not.toBeNull();
+    expect(get('[data-touch-id="btn-fire"]')?.getAttribute('data-autoaim-available')).toBe('false');
   });
 
   it('releases a held trigger when room permissions change and keeps the spectator camera accessible', async () => {
@@ -162,8 +193,8 @@ describe('Phone arena and input ownership', () => {
     expect(input.getTouchState().firePrimary).toBe(false);
     expect(get('[data-touch-id="move-stick"], [data-touch-id="btn-fire"], [data-touch-id="btn-camera"]')).toBeNull();
     expect(get('[data-handheld-open="map"]')).toBeNull();
-    await open('actions');
-    expect(get('[data-handheld-action="R"]')).toBeNull();
+    await open('robot');
+    expect(get('[data-handheld-upright]')?.hasAttribute('disabled')).toBe(true);
     act(() => useAppStore.setState({ selectedTeam: 'spectator', selectedRobotId: 0, cameraMode: 3 }));
     expect(get('[data-handheld-drawer]')).toBeNull();
     expect(get('[data-touch-id="aim-pad"]')).not.toBeNull();
@@ -190,5 +221,34 @@ describe('Phone arena and input ownership', () => {
     expect(get('[data-handheld-map], [data-official-minimap-dock]')).toBeNull();
     expect(controls()).not.toBeNull();
     expect(input).toBe(original);
+  });
+
+  it('syncs robotCatalog controllerActions into InputAdapter and keeps landscape layout under data-landscape-fallback', async () => {
+    const customActions: readonly RobotControllerActionSpec[] = [
+      { id: 'jump', label: { 'zh-CN': '跳跃', 'en-US': 'Jump' }, kind: 'momentary', defaultKey: 'Space', mobileIcon: 'jump' },
+      { id: 'flip_arm', label: { 'zh-CN': '翻臂', 'en-US': 'Flip' }, kind: 'toggle', defaultKey: 'KeyG' },
+    ];
+    const catalog = state().robotCatalog;
+    act(() => useAppStore.setState({
+      selectedProfileId: catalog[0].profileId,
+      robotCatalog: catalog.map((entry, idx) => idx === 0 ? { ...entry, controllerActions: customActions } : entry),
+    }));
+
+    await mount(<Arena />);
+    expect(input.getRobotActions().map((a) => a.id)).toEqual(['jump', 'flip_arm']);
+    expect(get('[data-touch-id="action:jump"]')).not.toBeNull();
+    expect(get('[data-touch-id="action:flip_arm"]')).not.toBeNull();
+
+    // Portrait emulation + manual "Enter landscape" (`data-landscape-fallback`): stage & HUD measure 844x390 landscape!
+    resize(390, 844);
+    act(() => requestPhoneLandscape(true));
+    try {
+      expect(document.documentElement.hasAttribute('data-landscape-fallback')).toBe(true);
+      const stage = get('[data-handheld-preset]')!;
+      expect(stage.dataset.viewportWidth).toBe('844');
+      expect(stage.dataset.viewportHeight).toBe('390');
+    } finally {
+      act(() => requestPhoneLandscape(false));
+    }
   });
 });

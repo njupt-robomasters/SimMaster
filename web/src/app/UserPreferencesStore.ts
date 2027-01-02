@@ -94,6 +94,28 @@ function resolveDefaultStorage(override?: StorageLike | null): StorageLike | nul
   }
 }
 
+const preferenceListeners = new Set<() => void>();
+
+export function subscribeUserPreferences(listener: () => void): () => void {
+  preferenceListeners.add(listener);
+  return () => {
+    preferenceListeners.delete(listener);
+  };
+}
+
+function notifyUserPreferencesChanged(): void {
+  for (const listener of preferenceListeners) listener();
+}
+
+export function resolveCurrentAutoAimMode(storage?: StorageLike | null): AutoAimMode {
+  const prefs = readUserPreferences(storage);
+  return (
+    prefs.directControlParams?.autoAimMode ??
+    prefs.playerPrefs?.autoAimMode ??
+    DEFAULT_ROBOT_PARAMETERS.autoAimMode
+  );
+}
+
 /**
  * Synchronously reads and sanitizes unified Tier-2 user preferences from `localStorage['simmaster.prefs.v1']`.
  * Corrupt or partial JSON safely degrades to `{ version: 1 }` and never throws during boot.
@@ -213,6 +235,7 @@ export function patchUserPreferences(
       // Ignore storage quota or private-mode security errors
     }
   }
+  if (storage === undefined) notifyUserPreferencesChanged();
   return sanitized;
 }
 
@@ -227,6 +250,7 @@ export function clearUserPreferences(storage?: StorageLike | null): void {
   } catch {
     // Ignore storage removal errors
   }
+  if (storage === undefined) notifyUserPreferencesChanged();
 }
 
 /** Start with small render targets before the first viewport is created. Explicit settings win. */
