@@ -290,10 +290,11 @@ export function buyRemoteHealthState(
   robot.pendingHealCost = actualCost;
   robot.pendingHealAmount = computeRemoteHealing(state, robot);
   robot.pendingHealDelay = REMOTE_DELAY_SECONDS;
+  const healPct = Math.round(60 * getLogisticsLambdaForTeam(state, robot.team));
   emitRefereeEvent(
     state,
     'remote_heal_start',
-    `${robot.id % 100}号机器人远程兑换 60% 血量，消耗${actualCost}金币`,
+    `${robot.id % 100}号机器人远程兑换 ${healPct}% 血量，消耗${actualCost}金币`,
     'info',
     robot.team === 'red' ? 1 : 2,
   );
@@ -302,10 +303,11 @@ export function buyRemoteHealthState(
 }
 
 function reportInvalidHealing(state: RefereeRuntimeState, robot: RobotInternalState): void {
+  const healPct = Math.round(60 * getLogisticsLambdaForTeam(state, robot.team));
   emitRefereeEvent(
     state,
     'remote_heal_invalid',
-    `${robot.id % 100}号机器人远程兑换 60% 血量无效`,
+    `${robot.id % 100}号机器人远程兑换 ${healPct}% 血量无效`,
     'error',
     robot.team === 'red' ? 1 : 2,
   );
@@ -360,10 +362,11 @@ export function advanceDeliveries(state: RefereeRuntimeState, robot: RobotIntern
       robot.pendingHealCost = 0;
       const targetTeam: 1 | 2 = robot.team === 'red' ? 1 : 2;
       if (valid) {
+        const healPct = Math.round(60 * getLogisticsLambdaForTeam(state, robot.team));
         emitRefereeEvent(
           state,
           'remote_heal_effective',
-          `${robot.id % 100}号机器人远程兑换 60% 血量已生效`,
+          `${robot.id % 100}号机器人远程兑换 ${healPct}% 血量已生效`,
           'success',
           targetTeam,
         );

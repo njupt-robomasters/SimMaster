@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { landscapePoint, landscapeRect } from '@/app/PhoneViewport';
 import { X } from 'lucide-react';
-import { MinimapVisibilityMode, type ArenaId, type MatchSnapshot, type TeamSide } from '@/contracts';
+import type { ArenaId, MatchSnapshot, TeamSide } from '@/contracts';
 import { useI18n } from '@/i18n';
 import type { ControlZoneDisplayItem, MinimapPing, MinimapRobotPose } from '../hudTypes';
 import {
@@ -24,7 +24,7 @@ export interface BigMapOverlayProps {
   handheld?: boolean;
   snapshot: MatchSnapshot;
   viewerTeam: TeamSide;
-  minimapVisibility: MinimapVisibilityMode;
+  assistInfoEnhanced?: boolean;
   robots: readonly MinimapRobotPose[];
   observerPose?: { x: number; y: number; yawRad: number };
   pings?: readonly MinimapPing[];
@@ -45,13 +45,11 @@ export function getBigMapArenaLabel(arenaId: ArenaId): string {
  * Reuses our crisp self-rendered 2027 arena minimap asset & pure projection/fairness helpers.
  */
 export function BigMapOverlay(props: BigMapOverlayProps) {
-  const mode = resolveMapVisibility(props.viewerTeam, props.minimapVisibility);
-  if (mode === MinimapVisibilityMode.Off) return null;
-  return <InteractiveBigMap {...props} minimapVisibility={mode} />;
+  return <InteractiveBigMap {...props} />;
 }
 
 function InteractiveBigMap({
-  snapshot, viewerTeam, minimapVisibility, robots, observerPose: _observerPose,
+  snapshot, viewerTeam, assistInfoEnhanced = true, robots, observerPose: _observerPose,
   pings = [], onMinimapPing, onTacticalMove, onClose, hudScale = 1, handheld = false,
 }: BigMapOverlayProps) {
   const svgRef = useRef<SVGSVGElement | null>(null);
@@ -64,16 +62,17 @@ function InteractiveBigMap({
   const en = handheld && language === 'en-US';
   const arenaLabel = en && arenaId === 'lab_flat' ? 'Flat arena' : getBigMapArenaLabel(arenaId);
   const title = en ? 'Tactical map' : '战术大地图';
-  const visibilityLabel = t(MINIMAP_LABELS[minimapVisibility]);
+  const mode = resolveMapVisibility(viewerTeam, assistInfoEnhanced);
+  const visibilityLabel = t(MINIMAP_LABELS[mode]);
   const imgUrl = useMinimapImageUrl(arenaId);
   const rect = computeMinimapFieldRect(BIG_MAP_WIDTH, BIG_MAP_HEIGHT, arenaId);
   const isControlledPings = Boolean(onMinimapPing);
   const allPings = useMemo(
     () => {
       const marks = isControlledPings || !localPings.length ? pings : [...pings, ...localPings];
-      return minimapVisibility === MinimapVisibilityMode.TeamOnly ? marks.filter(p => p.team === viewerTeam) : marks;
+      return mode === 'team' ? marks.filter(p => p.team === viewerTeam) : marks;
     },
-    [isControlledPings, pings, localPings, minimapVisibility, viewerTeam],
+    [isControlledPings, pings, localPings, mode, viewerTeam],
   );
 
   useEffect(() => { setImgFailed(false); }, [imgUrl]);
@@ -146,7 +145,7 @@ function InteractiveBigMap({
           {handheld ? (
             <header className="flex h-[52px] shrink-0 items-center gap-3 border-b border-[#314960]">
               <h2 className="text-base font-semibold">{title}</h2>
-              <span data-bigmap-visibility={minimapVisibility} className="text-xs text-[#7ce6fc]">{visibilityLabel}</span>
+              <span data-bigmap-visibility={mode} className="text-xs text-[#7ce6fc]">{visibilityLabel}</span>
               <span className="ml-auto text-xs text-slate-300">{en ? 'Tap to mark' : '轻触标点'}</span>
               <button type="button" data-handheld-close data-bigmap-close onClick={onClose}
                 aria-label={en ? 'Close map' : '关闭战术大地图'}
@@ -167,7 +166,7 @@ function InteractiveBigMap({
                   <span className="rounded-[3px] border border-[#3C536D] bg-[#152131] px-2 py-0.5 font-mono text-[11px] font-semibold text-[#D6E4F2]" data-bigmap-arena={arenaId}>
                     {arenaLabel}
                   </span>
-                  <span className="rounded-[3px] border border-[#2F455C] bg-[#101A28] px-1.5 py-0.5 text-[11px] font-medium text-[#9BB2CA]" data-bigmap-visibility={minimapVisibility}>
+                  <span className="rounded-[3px] border border-[#2F455C] bg-[#101A28] px-1.5 py-0.5 text-[11px] font-medium text-[#9BB2CA]" data-bigmap-visibility={mode}>
                     {visibilityLabel}
                   </span>
                 </div>
@@ -227,7 +226,7 @@ function InteractiveBigMap({
                 <rect x={rect.x} y={rect.y} width={rect.width} height={rect.height} fill="none" stroke="rgba(146,170,196,0.42)" strokeWidth={1} />
 
                 <MapMarkers large snapshot={snapshot} rect={rect} robots={robots} viewerTeam={viewerTeam}
-                  minimapVisibility={minimapVisibility} pings={allPings} />
+                  assistInfoEnhanced={assistInfoEnhanced} pings={allPings} />
               </svg>
             </div>
           </div>

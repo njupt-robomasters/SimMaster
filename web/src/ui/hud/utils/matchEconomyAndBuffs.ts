@@ -142,7 +142,8 @@ export function formatOfficialBuffItems(
   const items: OfficialBuffDisplayItem[] = [];
 
   if (robot.invulnerableSeconds > 0) {
-    const total = Math.max(3, robot.invulnerableSeconds);
+    // Full free-respawn invincibility lasts 10s (and 3s for bought respawn); denominator >= 10s prevents stalling at 100% for the first 7s.
+    const total = Math.max(10, robot.invulnerableSeconds);
     items.push({
       id: 'invincible',
       icon: 'invincible',
@@ -238,60 +239,25 @@ export function derive3v3ControlZones(
     { id: 1, title: '蓝方高地' },
   ];
 
-  if (snapshot.controlZones && snapshot.controlZones.length > 0) {
-    return defs.map((def) => {
-      const zone = snapshot.controlZones!.find((z) => z.id === def.id);
-      const redP = zone ? Math.max(0, Math.min(5, zone.redCaptureProgressSeconds)) : 0;
-      const blueP = zone ? Math.max(0, Math.min(5, zone.blueCaptureProgressSeconds)) : 0;
-      const redActive = Boolean(zone?.redActive);
-      const blueActive = Boolean(zone?.blueActive);
-      const contested = redActive && blueActive;
-      const owner: 'red' | 'blue' | null =
-        zone && (zone.owner === 'red' || zone.owner === 'blue') ? zone.owner : null;
-      const team: 'red' | 'blue' | null =
-        owner ?? (redP > 0 ? 'red' : blueP > 0 ? 'blue' : null);
-      const teamLabel = team === 'red' ? '红方' : '蓝方';
-      const statusText = owner
-        ? `${teamLabel}已占领`
-        : contested
-          ? '争夺中'
-          : team
-            ? `${teamLabel}占领中`
-            : '中立';
-
-      return {
-        id: def.id,
-        title: def.title,
-        owner,
-        redProgressSec: redP,
-        blueProgressSec: blueP,
-        redActive,
-        blueActive,
-        contested,
-        statusText,
-        progressSec: Math.max(redP, blueP),
-        maxProgressSec: 5,
-      };
-    });
-  }
-
   return defs.map((def) => {
-    const matched = snapshot.territories.find((t) => t.kind === def.id);
+    const zone = snapshot.controlZones?.find((z) => z.id === def.id);
+    const redP = zone ? Math.max(0, Math.min(5, zone.redCaptureProgressSeconds)) : 0;
+    const blueP = zone ? Math.max(0, Math.min(5, zone.blueCaptureProgressSeconds)) : 0;
+    const redActive = Boolean(zone?.redActive);
+    const blueActive = Boolean(zone?.blueActive);
+    const contested = redActive && blueActive;
     const owner: 'red' | 'blue' | null =
-      matched && matched.temporaryOwner !== 'none'
-        ? matched.temporaryOwner
-        : matched && matched.captureProgressSeconds >= 4.99
-          ? matched.fullOwner
-          : null;
-    const progress = matched ? Math.max(0, Math.min(5, matched.captureProgressSeconds)) : 0;
-    const redP = owner === 'red' || matched?.fullOwner === 'red' ? progress : 0;
-    const blueP = owner === 'blue' || matched?.fullOwner === 'blue' ? progress : 0;
-    const teamLabel = owner === 'red' ? '红方' : owner === 'blue' ? '蓝方' : '';
+      zone && (zone.owner === 'red' || zone.owner === 'blue') ? zone.owner : null;
+    const team: 'red' | 'blue' | null =
+      owner ?? (redP > 0 ? 'red' : blueP > 0 ? 'blue' : null);
+    const teamLabel = team === 'red' ? '红方' : '蓝方';
     const statusText = owner
       ? `${teamLabel}已占领`
-      : progress > 0.05
-        ? `${matched?.fullOwner === 'blue' ? '蓝方' : '红方'}占领中`
-        : '中立';
+      : contested
+        ? '争夺中'
+        : team
+          ? `${teamLabel}占领中`
+          : '中立';
 
     return {
       id: def.id,
@@ -299,9 +265,9 @@ export function derive3v3ControlZones(
       owner,
       redProgressSec: redP,
       blueProgressSec: blueP,
-      redActive: owner === 'red',
-      blueActive: owner === 'blue',
-      contested: false,
+      redActive,
+      blueActive,
+      contested,
       statusText,
       progressSec: Math.max(redP, blueP),
       maxProgressSec: 5,

@@ -158,7 +158,7 @@ describe('Arena HUD', () => {
     drawnTexts.length = 0;
     fakeCtx.strokeRect.mockClear();
     await rerender(<HeatReticleCanvas {...camera} aimbotExposureEv={-3.0} />);
-    expect(fakeCtx.strokeRect).toHaveBeenCalled();
+    expect(fakeCtx.strokeRect).not.toHaveBeenCalled();
     expect(drawnTexts.some((t) => t.includes('海康低曝光'))).toBe(false);
     expect(drawnTexts.some((t) => t.includes('EV'))).toBe(false);
   });

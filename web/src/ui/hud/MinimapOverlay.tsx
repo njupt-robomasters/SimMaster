@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useId, useRef, useState } from 'react';
-import { MinimapVisibilityMode, type ArenaId, type MatchSnapshot, type TeamSide } from '@/contracts';
+import type { ArenaId, MatchSnapshot, TeamSide } from '@/contracts';
 import type { ControlZoneDisplayItem, MinimapPing, MinimapRobotPose, MouseInputDisplayState } from './hudTypes';
 import {
   fortressStatus, type MinimapFieldRect, baseZonePixels, computeHudScale, computeMinimapFieldRect, filterVisibleRobotsForMinimap,
@@ -9,6 +9,7 @@ import {
 } from './hudUtils';
 import { RefereeTerritoryKind } from '@/sim/referee/RuleSet2027';
 import { getZonesForArena, ZoneKind } from '@/sim/referee/arenaGeometry2027';
+import { MOUSE_STRIP_HEIGHT, OfficialMouseInputStrip } from '@/ui/arena/OfficialMouseInputStrip';
 import { scoreboardTeam } from './scoreboard/bar/scoreboardState';
 import { resolveOutpostRingState } from './scoreboard/scoreboardHelpers';
 import { useMinimapImageUrl } from './useMinimapImageUrl';
@@ -17,7 +18,6 @@ const OFFICIAL_RED = '#E63946';
 const OFFICIAL_RED_BRIGHT = '#FF4655';
 const OFFICIAL_BLUE = '#1FA4F5';
 const OFFICIAL_BLUE_BRIGHT = '#28B2FF';
-import { MOUSE_STRIP_HEIGHT, OfficialMouseInputStrip } from '@/ui/arena/OfficialMouseInputStrip';
 
 /** Official RoboMaster 2026 Student Client minimap dimensions (`28:15` aspect = `1.869:1`). */
 export const OFFICIAL_MINIMAP_WIDTH = 400;
@@ -31,8 +31,10 @@ const MINIMAP_IMAGE_CACHE = new Map<string, HTMLImageElement | null>();
 export interface MinimapOverlayProps {
   snapshot: MatchSnapshot;
   viewerTeam: TeamSide;
-  minimapVisibility: MinimapVisibilityMode;
+  assistInfoEnhanced?: boolean;
   controlsOnly?: boolean;
+  /** Hides the entire right dock via CSS without unmounting so decoded bitmaps and console state persist. */
+  dockHidden?: boolean;
   robots: readonly MinimapRobotPose[];
   observerPose?: { x: number; y: number; yawRad: number };
   pings?: readonly MinimapPing[];
@@ -132,11 +134,11 @@ function drawRmucTerrainFallback(ctx: CanvasRenderingContext2D, rect: ReturnType
  */
 export function MinimapOverlay({
   rightDockSlot, bottomDockSlot, mouseInput, showMouseStrip = true, hudScale, embedded = false, controlsOnly = false,
+  dockHidden = false,
   collapsed: controlledCollapsed, defaultCollapsed = false, onCollapsedChange,
-  canvasWidth = OFFICIAL_MINIMAP_WIDTH, ...mapProps
+  canvasWidth = OFFICIAL_MINIMAP_WIDTH, assistInfoEnhanced = true, ...mapProps
 }: MinimapOverlayProps) {
   const scale = useLocalHudScale(hudScale);
-  const mode = resolveMapVisibility(mapProps.viewerTeam, mapProps.minimapVisibility);
   const [internalCollapsed, setInternalCollapsed] = useState(defaultCollapsed);
   const isControlledCollapsed = controlledCollapsed !== undefined;
   const collapsed = isControlledCollapsed ? controlledCollapsed : internalCollapsed;
@@ -151,12 +153,12 @@ export function MinimapOverlay({
     <div className="flex flex-col items-end gap-[6px]">
       {rightDockSlot && <div className="pointer-events-auto">{rightDockSlot}</div>}
       {/* Keep the console under the pointer as the competition surface disappears. */}
-      {mode !== MinimapVisibilityMode.Off && (controlsOnly ? (
+      {controlsOnly ? (
         <div aria-hidden style={{ height: collapsed ? 28 : (mapProps.canvasHeight ?? OFFICIAL_MINIMAP_HEIGHT) }} />
       ) : (
-        <InteractiveMinimap {...mapProps} minimapVisibility={mode} canvasWidth={canvasWidth}
-          collapsed={collapsed} onCollapsedChange={setCollapsed} />
-      ))}
+        <InteractiveMinimap {...mapProps} assistInfoEnhanced={assistInfoEnhanced} canvasWidth={canvasWidth}
+          dockHidden={dockHidden} collapsed={collapsed} onCollapsedChange={setCollapsed} />
+      )}
       {controlsOnly ? (
         hasBottomStrip && <div aria-hidden style={{ height: MOUSE_STRIP_HEIGHT }} />
       ) : bottomDockSlot ? (
@@ -178,14 +180,27 @@ export function MinimapOverlay({
   if (embedded) return minimapBody;
   const bottomOffset = hasBottomStrip ? Math.max(42, Math.round((OFFICIAL_MINIMAP_BOTTOM_PX - MOUSE_STRIP_HEIGHT) * scale)) : Math.max(42, Math.round(OFFICIAL_MINIMAP_BOTTOM_PX * scale));
   return (
-    <div className="pointer-events-none fixed z-20" style={{ right: Math.round(OFFICIAL_MINIMAP_RIGHT_PX * scale), bottom: bottomOffset, transform: `scale(${scale})`, transformOrigin: 'bottom right' }} data-official-minimap-dock>
+    <div
+      className={`pointer-events-none fixed z-20 ${dockHidden ? 'hidden' : ''}`}
+      style={{
+        right: Math.round(OFFICIAL_MINIMAP_RIGHT_PX * scale),
+        bottom: bottomOffset,
+        transform: `scale(${scale})`,
+        transformOrigin: 'bottom right',
+        ...(dockHidden ? { display: 'none' } : undefined),
+      }}
+      hidden={dockHidden}
+      data-official-minimap-dock
+      data-minimap-dock-hidden={dockHidden ? 'true' : undefined}
+      aria-hidden={dockHidden || undefined}
+    >
       {minimapBody}
     </div>
   );
 }
 
 function InteractiveMinimap({
-  snapshot, viewerTeam, minimapVisibility, robots, pings = NO_PINGS,
+  snapshot, viewerTeam, assistInfoEnhanced = true, dockHidden = false, robots, pings = NO_PINGS,
   collapsed, onCollapsedChange: setCollapsed, onPing, onTacticalMove, onToggleBigMap,
   canvasWidth = OFFICIAL_MINIMAP_WIDTH, canvasHeight = OFFICIAL_MINIMAP_HEIGHT,
 }: MinimapOverlayProps & { collapsed: boolean; onCollapsedChange: (next: boolean) => void }) {
@@ -200,13 +215,14 @@ function InteractiveMinimap({
 
   const arenaId = snapshot.arenaId;
   const imgUrl = useMinimapImageUrl(arenaId);
+  const mode = resolveMapVisibility(viewerTeam, assistInfoEnhanced);
   const isControlledPings = Boolean(onPing);
   const allPings = useMemo(
     () => {
       const marks = isControlledPings || !localPings.length ? pings : [...pings, ...localPings];
-      return minimapVisibility === MinimapVisibilityMode.TeamOnly ? marks.filter(p => p.team === viewerTeam) : marks;
+      return mode === 'team' ? marks.filter(p => p.team === viewerTeam) : marks;
     },
-    [isControlledPings, pings, localPings, minimapVisibility, viewerTeam],
+    [isControlledPings, pings, localPings, mode, viewerTeam],
   );
 
   useEffect(() => {
@@ -223,11 +239,11 @@ function InteractiveMinimap({
     img.onload = () => { MINIMAP_IMAGE_CACHE.set(imgUrl, img); setImgTick((t) => t + 1); };
     img.onerror = () => { MINIMAP_IMAGE_CACHE.delete(imgUrl); };
     img.src = imgUrl;
-  }, [imgUrl]);
+  }, [imgUrl, collapsed, dockHidden]);
 
   const dpr = typeof window === 'undefined' ? 1 : Math.min(window.devicePixelRatio || 1, 2);
   useEffect(() => {
-    if (collapsed) return;
+    if (collapsed || dockHidden) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     const cssW = canvas.clientWidth || canvasWidth;
@@ -263,7 +279,7 @@ function InteractiveMinimap({
     }
 
     ctx.strokeStyle = 'rgba(130,150,174,0.34)'; ctx.lineWidth = 1; ctx.strokeRect(drawRect.x, drawRect.y, drawRect.width, drawRect.height);
-  }, [arenaId, canvasHeight, canvasWidth, collapsed, imgTick, imgUrl, dpr]);
+  }, [arenaId, canvasHeight, canvasWidth, collapsed, dockHidden, imgTick, imgUrl, dpr]);
 
   const toWorldCoords = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
@@ -317,7 +333,7 @@ function InteractiveMinimap({
     <div className="pointer-events-auto group relative overflow-hidden rounded-[2px] ring-1 ring-[#454950]/75 bg-[#0D131A]/85 shadow-[0_6px_20px_rgba(0,0,0,0.45)]" style={{ width: canvasWidth }} data-official-minimap-frameless>
       <canvas ref={canvasRef} onClick={handleCanvasClick} onContextMenu={handleCanvasContextMenu} style={{ width: canvasWidth, height: canvasHeight }} className="block cursor-crosshair" aria-label="官方小地图" />
       <svg className="pointer-events-none absolute inset-0 h-full w-full" aria-hidden viewBox={`0 0 ${canvasWidth} ${canvasHeight}`}>
-        <MapMarkers snapshot={snapshot} viewerTeam={viewerTeam} minimapVisibility={minimapVisibility} robots={robots} rect={rect} pings={allPings} />
+        <MapMarkers snapshot={snapshot} viewerTeam={viewerTeam} assistInfoEnhanced={assistInfoEnhanced} robots={robots} rect={rect} pings={allPings} />
       </svg>
       <div className="absolute right-1 top-1 flex items-center gap-1">
         {onToggleBigMap && <button
@@ -347,7 +363,8 @@ function InteractiveMinimap({
 
 const teamColor = { red: OFFICIAL_RED, blue: OFFICIAL_BLUE };
 
-type MapMarkersProps = Pick<MinimapOverlayProps, 'snapshot' | 'robots' | 'viewerTeam' | 'minimapVisibility'> & {
+type MapMarkersProps = Pick<MinimapOverlayProps, 'snapshot' | 'robots' | 'viewerTeam'> & {
+  assistInfoEnhanced: boolean;
   rect: MinimapFieldRect;
   large?: boolean;
   pings: readonly MinimapPing[];
@@ -444,9 +461,9 @@ function PingMarker({ ping, large, x, y }: { ping: MinimapPing; large?: boolean;
   </g>;
 }
 
-export function MapMarkers({ snapshot, robots, viewerTeam, minimapVisibility, rect, large, pings }: MapMarkersProps) {
+export function MapMarkers({ snapshot, robots, viewerTeam, assistInfoEnhanced, rect, large, pings }: MapMarkersProps) {
   const gradient = useId();
-  const visible = filterVisibleRobotsForMinimap(robots, viewerTeam, minimapVisibility);
+  const visible = filterVisibleRobotsForMinimap(robots, viewerTeam, assistInfoEnhanced);
   const degrees = (yaw: number) => worldYawToMinimapAngleRad(yaw) * 180 / Math.PI;
   return <>
     {hasOfficial7v7Props(snapshot.arenaId) && (['red', 'blue'] as const).map(team =>

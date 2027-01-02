@@ -144,7 +144,7 @@ export function buildSessionCommands(
         hasSpectatorTarget = obsId > 0 && snap.robots.some(r => r.robotId === obsId && r.isOnline) &&
           !st.roomMembers.some(m => m.robotId === obsId && !m.isOnline);
       }
-      if (!isCameraModeAllowed(mode, { isSpectator, hasSpectatorTarget, allowExtraCameras: st.lobbyRules.allowExtraCameras })) return;
+      if (!isCameraModeAllowed(mode, { isSpectator, hasSpectatorTarget, allowExtraCameras: st.lobbyRules.assistInfoEnhanced })) return;
       const prevMode = deps.session.getCameraStateMachine().currentMode;
       deps.session.setCameraMode(mode);
       const nextMode = deps.session.getCameraStateMachine().currentMode;

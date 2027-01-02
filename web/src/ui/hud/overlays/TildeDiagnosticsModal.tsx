@@ -108,7 +108,10 @@ export function computeDiagnosticModules(
   );
   const rails = resolveRobotPowerRails(localRobot, snapshot);
   const superCapHealthy = Boolean(
-    aliveAndOnline && localRobot && localRobot.superCapEnergyRatio >= 0,
+    aliveAndOnline &&
+      localRobot &&
+      Number.isFinite(localRobot.superCapEnergyRatio) &&
+      localRobot.superCapEnergyRatio > 0,
   );
 
   const resolve = (key: DiagnosticModuleKey, fallback: boolean): boolean =>

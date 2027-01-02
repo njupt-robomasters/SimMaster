@@ -48,7 +48,6 @@ export function usePlayerPreferences(
   { onSensitivityChange, onPerformanceChange, uiPrefs: controlledUiPrefs, onUiPrefsChange }: PreferenceCallbacks,
 ) {
   const { loggedIn, selectedRobotId } = roster;
-  const { patchAudioConfig, patchRenderQuality, pushToast } = useAppStore.getState();
   const matchSnapshot = useAppStore((s) => s.matchSnapshot);
   const [initialPrefs] = useState(readHydratedPlayerPanelPrefs);
   const [sensitivity, setSensitivity] = useState(initialPrefs.sensitivity);
@@ -154,6 +153,7 @@ export function usePlayerPreferences(
     onSensitivityChange?.(defaults.sensitivity);
     if (!controlledUiPrefs) setLocalUiPrefs(nextUi);
     onUiPrefsChange?.({ ...nextUi });
+    const { patchAudioConfig, patchRenderQuality, pushToast } = useAppStore.getState();
     patchAudioConfig({ sfxVolume: 0.5, bgmVolume: 0.5 });
     patchRenderQuality({ maxFps: DEFAULT_FPS_CAP });
     clearConflict();

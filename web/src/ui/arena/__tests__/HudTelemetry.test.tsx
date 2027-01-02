@@ -91,8 +91,9 @@ it('skips unchanged map paints but tracks ownership and retires controlled ping 
 it('refreshes the score plates and opens editors with the current values and permissions', () => {
   const state = useAppStore.getState();
   const snapshot = session.getLatestMatchSnapshot();
-  const show = (next: typeof snapshot, canManageRoom = true) => act(() => {
+  const show = (next: typeof snapshot, canManageRoom = true, assistInfoEnhanced = true) => act(() => {
     root.render(<TopScoreboardBar snapshot={next} viewerTeam="red" localRobotId={3} collapsed={false}
+      assistInfoEnhanced={assistInfoEnhanced}
       renderStats={state.renderStats} perf={state.perfStats} onToggleCollapse={vi.fn()} canManageRoom={canManageRoom} />);
   });
   const open = (selector: string) => {
@@ -113,7 +114,7 @@ it('refreshes the score plates and opens editors with the current values and per
   expect(open('[data-base-metric-bar="red"]')).toBe('1234');
   expect(open('[data-outpost-bar="red"] [title]')).toBe('420');
   expect(open('[data-economy-fortress-bar]')).toBe('871');
-  show(next, false);
+  show(next, false, false);
   expect(open('[data-economy-fortress-bar]')).toBeUndefined();
   expect(document.querySelector('[data-hidden-gold-eye="blue"]')).not.toBeNull();
 });

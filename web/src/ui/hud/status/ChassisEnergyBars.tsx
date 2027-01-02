@@ -43,7 +43,7 @@ export function ChassisEnergyBars({ energy, expLabel }: ChassisEnergyBarsProps) 
       <div className="flex h-[25px] items-center gap-[14px]">
         {expLabel !== undefined && <span className="text-[14px] font-bold leading-none whitespace-nowrap text-[#FFDB87]" style={{ textShadow: '1px 1.1px 2px rgba(5,8,15,0.90)' }}>{expLabel}</span>}
         <span className="text-[14px] font-semibold leading-none whitespace-nowrap text-[#C2E6FA]" style={{ textShadow: '1px 1.1px 2px rgba(5,8,15,0.90)' }}>
-          {power.enabled ? `底盘功率上限 ${Math.round(power.limit)} W` : '底盘功率上限 ∞'}
+          {`底盘功率上限 ${Math.round(power.limit)} W`}
         </span>
       </div>
     </div>

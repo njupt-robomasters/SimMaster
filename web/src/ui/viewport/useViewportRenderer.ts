@@ -4,6 +4,7 @@ import {
 } from '@/app/ArenaViewportController';
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
 import type { RenderProgress } from '@/app/runtime/ViewportHandoff';
+import { shouldShowOverheadHealthBars } from '@/contracts/CameraPermissions';
 import type { InputAdapter } from '@/input';
 import { useAppStore } from '@/store';
 import { ViewportSurfaces } from '@/ui/arena/ViewportSurfaces';
@@ -43,8 +44,10 @@ export function useViewportRenderer(
   const screen = useAppStore((s) => s.screen);
   const selectedProfileId = useAppStore((s) => s.selectedProfileId);
   const selectedRobotId = useAppStore((s) => s.selectedRobotId);
+  const selectedTeam = useAppStore((s) => s.selectedTeam);
   const renderQuality = useAppStore((s) => s.renderQuality);
-  const allowOverheadHealthBars = useAppStore((s) => s.lobbyRules.allowOverheadHealthBars);
+  const assistInfoEnhanced = useAppStore((s) => s.lobbyRules.assistInfoEnhanced);
+  const isSpectator = selectedTeam === 'spectator' || selectedRobotId <= 0;
   const capabilities = useAppStore((s) => s.capabilities);
   const lease = useAppStore((s) => s.lease);
   const sensorsStatus = useAppStore((s) => s.sensorsStatus);
@@ -118,9 +121,13 @@ export function useViewportRenderer(
   useEffect(() => {
     controllerRef.current?.applyRenderQuality({
       ...renderQuality,
-      showOverheadHealthBars: renderQuality.showOverheadHealthBars && allowOverheadHealthBars,
+      showOverheadHealthBars: shouldShowOverheadHealthBars({
+        isSpectator,
+        renderQualityEnabled: renderQuality.showOverheadHealthBars,
+        assistInfoEnhanced,
+      }),
     });
-  }, [renderQuality, allowOverheadHealthBars]);
+  }, [renderQuality, assistInfoEnhanced, isSpectator]);
   useEffect(() => {
     controllerRef.current?.configureIndustrialCamera(
       resolveIndustrialCameraConfigFromState({ capabilities, lease, sensorsStatus, renderQuality }),

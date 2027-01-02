@@ -398,6 +398,7 @@ export const RosterStrip = React.memo(function RosterStrip({
             isLocalPlayer={isLocalSlot}
             canSeeTeamInfo={canSeeTeamInfo}
             matchStage={snapshot.stage}
+            arenaId={snapshot.arenaId}
             hasRosterMembership={hasRosterMembership}
             onClick={() => onClick(meta.robotId)}
             onHoverStart={(rect) => onHoverStart(meta, rect)}
@@ -411,6 +412,7 @@ export const RosterStrip = React.memo(function RosterStrip({
   );
 }, (prev, next) => {
   if (prev.roster !== next.roster || prev.snapshot.stage !== next.snapshot.stage ||
+      prev.snapshot.arenaId !== next.snapshot.arenaId ||
       prev.membersByRobotId !== next.membersByRobotId || prev.mirrorRight !== next.mirrorRight ||
       prev.localRobotId !== next.localRobotId || prev.attachedRobotId !== next.attachedRobotId ||
       prev.isSpectator !== next.isSpectator || prev.canSeeTeamInfo !== next.canSeeTeamInfo ||

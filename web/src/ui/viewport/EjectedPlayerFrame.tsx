@@ -27,6 +27,6 @@ export function EjectedPlayerFrame({ source, ejected, ready }: {
   if (!ejected) return null;
   return (
     <canvas ref={frame} aria-hidden="true"
-      className="pointer-events-none fixed inset-0 z-[2] block h-full w-full bg-[#3E4348] grayscale" />
+      className="pointer-events-none fixed inset-0 z-[2] block h-full w-full bg-[#3E4348]" />
   );
 }

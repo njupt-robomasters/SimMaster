@@ -168,8 +168,10 @@ export function useArenaInput({
   const robotActionKeyBindings = useAppStore((s) => s.robotActionKeyBindings);
   const controlSource = useAppStore((s) => s.controlSource);
   const allowDirectControl = useAppStore((s) => s.lobbyRules.allowDirectControl);
-  const allowExtraCameras = useAppStore((s) => s.lobbyRules.allowExtraCameras);
+  const allowManualSentryControl = useAppStore((s) => s.lobbyRules.allowManualSentryControl);
+  const assistInfoEnhanced = useAppStore((s) => s.lobbyRules.assistInfoEnhanced);
   const allowRobotUpright = useAppStore((s) => s.lobbyRules.allowRobotUpright);
+  const sentryControlBlocked = !isSpectator && selectedRobotId % 100 === 7 && !allowManualSentryControl;
   const keyBindings = useAppStore((s) => s.keyBindings);
   const autoAimMode = useSyncExternalStore(
     subscribeUserPreferences,
@@ -197,10 +199,10 @@ export function useArenaInput({
     inputAdapter.setSuspended(anyModalOpen || !keepCanvasOpaque);
     inputAdapter.setDriverContext({
       isLoggedInPlayer: isArenaScreen && !isSpectator,
-      robotActiveOnline,
-      allowDirectDrive: (isMcuMode || allowDirectControl) && keyboardControlSource === 'official',
-      isMcuMode: isArenaScreen && isMcuMode && !isSpectator && selectedRobotId > 0 && !countdownLocked && !competitionBlocked,
-      allowExtraCameras,
+      robotActiveOnline: robotActiveOnline && !sentryControlBlocked,
+      allowDirectDrive: !sentryControlBlocked && (isMcuMode || allowDirectControl) && keyboardControlSource === 'official',
+      isMcuMode: !sentryControlBlocked && isArenaScreen && isMcuMode && !isSpectator && selectedRobotId > 0 && !countdownLocked && !competitionBlocked,
+      allowExtraCameras: assistInfoEnhanced,
       allowRobotUpright,
       hasSpectatorFollowTarget: hasValidSpectatorTarget,
       autoAimMode,
@@ -210,10 +212,26 @@ export function useArenaInput({
   }, [
     inputAdapter, keyBindings, selectedProfileId, activeRobotActions, robotActionKeyBindings,
     cameraMode, anyModalOpen, keepCanvasOpaque, isArenaScreen, isSpectator,
-    selectedRobotId, countdownLocked, competitionBlocked, robotActiveOnline, isMcuMode,
-    allowDirectControl, allowExtraCameras, allowRobotUpright, hasValidSpectatorTarget,
+    selectedRobotId, countdownLocked, competitionBlocked, robotActiveOnline, sentryControlBlocked, isMcuMode,
+    allowDirectControl, assistInfoEnhanced, allowRobotUpright, hasValidSpectatorTarget,
     autoAimMode, keyboardControlSource, canActivatePowerRune, activeRobotCapabilities,
   ]);
+
+  // If the room disables manual sentry control while seated on a sentry, cleanly eject back to spectator with notice.
+  useEffect(() => {
+    if (!isArenaScreen || !sentryControlBlocked) return;
+    const st = useAppStore.getState();
+    const msg = st.language === 'en-US'
+      ? 'Manual sentry control was disabled; returned to spectator'
+      : '房间已关闭哨兵手动控制，已退出至观战席';
+    st.pushToast('warning', msg, 3200, 'room:sentry-manual-disabled');
+    if (st.commands.selectSeat) {
+      void st.commands.selectSeat(0, 1);
+    } else {
+      st.setPlayerSelection({ team: 'spectator', robotId: 0 });
+      st.setCameraMode(3);
+    }
+  }, [isArenaScreen, sentryControlBlocked]);
 
   // Diagnostics use the same seat command for spectators and players.
   useEffect(() => {

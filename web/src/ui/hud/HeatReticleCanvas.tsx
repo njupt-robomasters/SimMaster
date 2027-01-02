@@ -16,6 +16,7 @@ import { useLiveAutoAimFovPreview } from './reticle/useLiveAutoAimFovPreview';
 import { drawAutoAimFovFrame } from './utils/autoAimFovFrame';
 import { beginReticlePaint, type ReticlePaintState } from './utils/reticlePaint';
 
+export { computeFireLockProgress } from './reticle/drawReticle';
 export * from './reticle/reticleGeometry';
 export {
   computeHeatRingState,
@@ -58,8 +59,6 @@ export const HeatReticleCanvas = React.memo(function HeatReticleCanvas({
   visible,
   showOuterArcs = true,
   previewAimbotCamera = false,
-  aimbotExposureEv = -3.0,
-  aimbotExposureMs,
   isMatchFinished = false,
   language: languageProp,
   autoAimFovPreviewDeg: autoAimFovPreviewDegProp,
@@ -82,6 +81,7 @@ export const HeatReticleCanvas = React.memo(function HeatReticleCanvas({
   const rafRef = useRef<number | null>(null);
   const lastPaint = useRef<ReticlePaintState | null>(null);
   const redraw = useRef<(() => void) | null>(null);
+  const fireLockPeakRef = useRef<{ robotId: number; peakSec: number }>({ robotId: -1, peakSec: 0 });
   const mounted = visible || previewAimbotCamera || showFovPreview;
   useEffect(() => {
     if (!mounted) return;
@@ -111,18 +111,25 @@ export const HeatReticleCanvas = React.memo(function HeatReticleCanvas({
     Math.max(1, robot?.heatLimit ?? 100),
     isMatchFinished,
   );
-  const lock = computeReticleFireLock(robot, isMatchFinished);
+  const rawLock = computeReticleFireLock(robot, isMatchFinished);
+  const robotId = robot?.robotId ?? -1;
+  if (!rawLock.locked || fireLockPeakRef.current.robotId !== robotId) {
+    fireLockPeakRef.current = { robotId, peakSec: rawLock.locked ? rawLock.tenths / 10 : 0 };
+  } else {
+    const remSec = rawLock.tenths / 10;
+    if (remSec > fireLockPeakRef.current.peakSec) {
+      fireLockPeakRef.current.peakSec = remSec;
+    }
+  }
+  const lock = computeReticleFireLock(robot, isMatchFinished, fireLockPeakRef.current.peakSec);
   const telemetry = formatReticleTelemetry(robot, muzzleSpeedMps, isMatchFinished);
-  // Raw ammo still invalidates the frame when the readout changes; exposure invalidates only in aimbot preview.
   const ammoRemaining = Math.trunc(robot?.ammoRemaining ?? 0);
-  const ammoReserve = Math.max(0, Math.trunc(robot?.ammoReserve ?? 0));
-  const previewExposureKey = previewAimbotCamera ? `${aimbotExposureMs ?? ''}|${aimbotExposureEv}` : '';
 
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const telemetryKey = previewAimbotCamera || showFovPreview ? null :
-      [telemetry.speedText, telemetry.overspeed, telemetry.ammoText, telemetry.reserveText].join('|');
+      [telemetry.speedText, telemetry.overspeed, telemetry.ammoText].join('|');
 
     const renderFrame = () => {
       const ctx = canvas.getContext('2d');
@@ -193,7 +200,6 @@ export const HeatReticleCanvas = React.memo(function HeatReticleCanvas({
     activeFovPreviewDeg,
     cameraVerticalFovDegProp,
     storeCameraFovDeg,
-    previewExposureKey,
     isMatchFinished,
     isEn,
     hasRobot,
@@ -204,15 +210,14 @@ export const HeatReticleCanvas = React.memo(function HeatReticleCanvas({
     lock.locked,
     lock.tenths,
     lock.seconds,
+    lock.durationSeconds,
     ammoRemaining,
-    ammoReserve,
     telemetry.speedLabel,
     telemetry.speedText,
     telemetry.overspeed,
     telemetry.ammoLabel,
     telemetry.ammoText,
     telemetry.ammoAlert,
-    telemetry.reserveText,
   ]);
 
   if (!mounted) return null;

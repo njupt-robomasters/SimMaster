@@ -2,7 +2,7 @@ import type { LobbyRules } from '@/contracts';
 
 /** Room creation and the live room expose the same switches in the same order. */
 type RuleToggle = {
-  key: Exclude<keyof LobbyRules, 'minimapVisibility' | 'allowDebugMode'>;
+  key: Exclude<keyof LobbyRules, 'allowDebugMode'>;
   i18nKey: string;
 };
 
@@ -13,7 +13,5 @@ export const CONTROL_RULES: readonly RuleToggle[] = [
 ];
 
 export const VISION_RULES: readonly RuleToggle[] = [
-  { key: 'allowExtraCameras', i18nKey: 'web.room.ruleExtraCameras' },
-  { key: 'showEnemyInfo', i18nKey: 'web.room.ruleEnemyInfo' },
-  { key: 'allowOverheadHealthBars', i18nKey: 'web.room.ruleOverheadHp' },
+  { key: 'assistInfoEnhanced', i18nKey: 'web.room.ruleAssistInfoEnhanced' },
 ];

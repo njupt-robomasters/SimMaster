@@ -269,7 +269,7 @@ describe('3. Stale HUD/Overlay State Across Arena Switch & Rematch', () => {
       <BigMapOverlay
         snapshot={snap7}
         viewerTeam="red"
-        minimapVisibility={2}
+        assistInfoEnhanced
         robots={[]}
         pings={parentPings}
         onMinimapPing={onMinimapPing}
@@ -285,7 +285,7 @@ describe('3. Stale HUD/Overlay State Across Arena Switch & Rematch', () => {
       <BigMapOverlay
         snapshot={snap7}
         viewerTeam="red"
-        minimapVisibility={2}
+        assistInfoEnhanced
         robots={[]}
         pings={parentPings}
         onMinimapPing={onMinimapPing}
@@ -298,7 +298,7 @@ describe('3. Stale HUD/Overlay State Across Arena Switch & Rematch', () => {
       <BigMapOverlay
         snapshot={snap7}
         viewerTeam="red"
-        minimapVisibility={2}
+        assistInfoEnhanced
         robots={[]}
       />,
     );
@@ -311,7 +311,7 @@ describe('3. Stale HUD/Overlay State Across Arena Switch & Rematch', () => {
       <BigMapOverlay
         snapshot={snap3}
         viewerTeam="red"
-        minimapVisibility={2}
+        assistInfoEnhanced
         robots={[]}
       />,
     );
@@ -329,7 +329,7 @@ describe('3. Stale HUD/Overlay State Across Arena Switch & Rematch', () => {
       <MinimapOverlay
         snapshot={snap3}
         viewerTeam="red"
-        minimapVisibility={2}
+        assistInfoEnhanced
         robots={[]}
         pings={controlledPings}
         onPing={onPing}
@@ -346,7 +346,7 @@ describe('3. Stale HUD/Overlay State Across Arena Switch & Rematch', () => {
       <MinimapOverlay
         snapshot={snap3}
         viewerTeam="red"
-        minimapVisibility={2}
+        assistInfoEnhanced
         robots={[]}
         pings={controlledPings}
         onPing={onPing}

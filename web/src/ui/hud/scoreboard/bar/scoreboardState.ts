@@ -14,26 +14,22 @@ export function resolveSpectator(
 }
 
 /**
- * Strict private combat telemetry gate for the robot hover card:
- * Hover cards themselves are visible to ALL users (showing player nickname, copyable UID, RTT,
- * and connection relation). This gate controls ONLY whether private referee combat telemetry
- * (HP / Heat / Cooling / Chassis Power / Ammo / Level) is included in the hover card:
- * - Solo mode (`canManageRoom === true`): allowed
- * - Multiplayer Host / Acting Host / Admin (`canManageRoom === true`): allowed
- * - Spectator (`isSpectator === true` / `viewerTeam === 'spectator'` / `localRobotId <= 0`): allowed
- * - Regular seated player in multiplayer (`canManageRoom === false` && seated on a robot): DENIED
+ * Strict combat telemetry gate for the robot hover card:
+ * Hover cards themselves show room membership info (nickname, copyable UID, RTT, connection path).
+ * Extra combat telemetry (Max HP / Power / Heat / Cooling / Level / Dead status) obeys the
+ * Role Vision Iron Law:
+ * - Spectators (`isSpectator === true` / `viewerTeam === 'spectator'` / `localRobotId <= 0`): ALWAYS allowed
+ * - Seated players (INCLUDING seated host/admin!): strictly obey `assistInfoEnhanced` (ZERO hidden host wallhack)
  */
 export function deriveCanInspectRobotTelemetry(params: {
-  canManageRoom: boolean;
+  assistInfoEnhanced?: boolean;
   isSpectator?: boolean;
   viewerTeam?: TeamSide;
   localRobotId?: number | null;
 }): boolean {
-  return params.canManageRoom || resolveSpectator(params.isSpectator, params.localRobotId, params.viewerTeam);
+  if (resolveSpectator(params.isSpectator, params.localRobotId, params.viewerTeam)) return true;
+  return Boolean(params.assistInfoEnhanced);
 }
-
-/** Alias for `deriveCanInspectRobotTelemetry` preserved for callers/tests. */
-export const deriveCanInspectRobotHover = deriveCanInspectRobotTelemetry;
 
 export function scoreboardMatch(snapshot: MatchSnapshot) {
   const is7v7 = hasOfficial7v7Props(snapshot.arenaId);

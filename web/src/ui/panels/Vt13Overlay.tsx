@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { GripHorizontal } from 'lucide-react';
 import { isVt13RemoteEligible } from '@/app/runtime/EngineInput';
 import { useI18n } from '@/i18n';
-import { useActiveFirmwareControls } from '@/ui/common/ControlHintStrip';
+import { useActiveFirmwareControls } from '@/ui/common/useActiveFirmwareControls';
 import { useAppStore } from '@/store';
 import { clamp } from './vt13/remoteGeometry';
 import { UNLATCHED_VT13_LATCHES, useVt13Input, type Vt13Latches } from './vt13/useVt13Input';

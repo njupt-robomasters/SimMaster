@@ -3,15 +3,19 @@ import {
   resolveRobotActionKeyCode,
   resolveRobotActionLabel,
   type CameraMode,
+  type NativeKeyBindingsConfig,
   type RobotControllerActionSpec,
 } from '@/contracts';
 import { isCameraModeAllowed } from '@/contracts/CameraPermissions';
+import { canOpenExchange } from '@/app/runtime/PlayerEligibility';
 import { togglePlatformFullscreen } from '@/app/PlatformShellAdapter';
+import { hasHeavyLauncher } from '@/sim/launcherSettings';
 import { useI18n } from '@/i18n';
 import { useMobileArena } from '@/mobileArena';
 import { useAppStore } from '@/store';
 import { KeyCapBadge } from './KeyCapBadge';
 import { useViewportHudScale } from './ScaledAnchorBox';
+import { useActiveFirmwareControls } from './useActiveFirmwareControls';
 
 export interface ControlHintItem {
   keyCap: string;
@@ -64,22 +68,20 @@ export interface ControlHintStripProps {
   /** Open state for the VT13 remote controller toggle chip */
   vt13Open?: boolean;
   onSelectCameraMode?: (mode: CameraMode) => void;
+  onOpenSupply?: () => void;
+  onOpenExchange?: () => void;
+  onToggleBigMap?: () => void;
+  onNextSpectatorTarget?: () => void;
   onOpenVt13?: () => void;
   onToggleFullscreen?: () => void;
   onOpenMenu?: () => void;
   className?: string;
 }
 
-export function useActiveFirmwareControls(enabled: boolean) {
-  // A same-ID ZIP replacement changes the catalog entry, even when the selected ID stays the same.
-  return useAppStore((s) => enabled
-    ? s.robotCatalog.find((entry) => entry.profileId === s.selectedProfileId)?.local?.firmwareControls
-    : undefined);
-}
-
 function formatKeyCapLabel(code: string | undefined, fallback: string): string {
   if (!code) return fallback;
   if (code === 'Escape') return 'ESC';
+  if (code === 'Space') return 'Space';
   if (code === 'ShiftLeft' || code === 'ShiftRight') return 'Shift';
   if (code === 'ControlLeft' || code === 'ControlRight') return 'Ctrl';
   if (code === 'AltLeft' || code === 'AltRight') return 'Alt';
@@ -88,14 +90,48 @@ function formatKeyCapLabel(code: string | undefined, fallback: string): string {
   return code;
 }
 
+function formatMoveKeyCap(bindings: NativeKeyBindingsConfig): string {
+  const fwd = formatKeyCapLabel(bindings.moveForward, 'W');
+  const left = formatKeyCapLabel(bindings.moveLeft, 'A');
+  const back = formatKeyCapLabel(bindings.moveBackward, 'S');
+  const right = formatKeyCapLabel(bindings.moveRight, 'D');
+  const singleChars = [fwd, left, back, right].every((k) => k.length === 1);
+  return singleChars ? `${fwd}${left}${back}${right}` : `${fwd}/${left}/${back}/${right}`;
+}
+
+function formatSpinKeyCap(bindings: NativeKeyBindingsConfig): string {
+  const ccw = formatKeyCapLabel(bindings.spinTopCcw ?? bindings.spinTop, 'Shift');
+  const cw = formatKeyCapLabel(bindings.spinTopCw, 'Ctrl');
+  return ccw === cw ? ccw : `${ccw}/${cw}`;
+}
+
+function resolveActionKeyFallback(actionId: string, bindings: NativeKeyBindingsConfig): string | undefined {
+  switch (actionId) {
+    case 'jump': return bindings.jump;
+    case 'fold': return bindings.fold ?? bindings.crouchFold;
+    case 'unfold': return bindings.unfold;
+    case 'leg_low':
+    case 'legLow': return bindings.legLow;
+    case 'leg_mid':
+    case 'legMiddle': return bindings.legMiddle;
+    case 'leg_high':
+    case 'legHigh': return bindings.legHigh;
+    default: return undefined;
+  }
+}
+
 function buildDynamicActionHints(
   actions: readonly RobotControllerActionSpec[],
   overrides: Readonly<Record<string, string>> | undefined,
+  bindings: NativeKeyBindingsConfig,
   language: string,
 ): ControlHintItem[] {
   const hints: ControlHintItem[] = [];
   for (const action of actions) {
-    const code = resolveRobotActionKeyCode(action, overrides);
+    const rawOverride = overrides?.[action.id];
+    const code = rawOverride
+      ? resolveRobotActionKeyCode(action, overrides)
+      : resolveActionKeyFallback(action.id, bindings) ?? resolveRobotActionKeyCode(action, overrides);
     hints.push({
       keyCap: formatKeyCapLabel(code, code),
       label: resolveRobotActionLabel(action.label, language),
@@ -105,11 +141,39 @@ function buildDynamicActionHints(
   return hints;
 }
 
-function dispatchSyntheticKeyTap(code: string, key: string): void {
-  if (typeof window === 'undefined') return;
-  const init: KeyboardEventInit = { key, code, bubbles: true, cancelable: true };
-  window.dispatchEvent(new KeyboardEvent('keydown', init));
-  window.dispatchEvent(new KeyboardEvent('keyup', init));
+function buildLegacyCapabilityHints(
+  bindings: NativeKeyBindingsConfig,
+  { canJump, hasFold, hasLegs }: { canJump?: boolean; hasFold?: boolean; hasLegs?: boolean },
+  isEn: boolean,
+): ControlHintItem[] {
+  const hints: ControlHintItem[] = [];
+  if (canJump) {
+    hints.push({
+      keyCap: formatKeyCapLabel(bindings.jump, 'E'),
+      label: isEn ? 'Jump' : '跳跃',
+      dataAttr: 'action-jump',
+    });
+  }
+  if (hasFold) {
+    const foldKey = formatKeyCapLabel(bindings.fold ?? bindings.crouchFold, 'E');
+    const unfoldKey = formatKeyCapLabel(bindings.unfold, 'Q');
+    hints.push({
+      keyCap: foldKey === unfoldKey ? foldKey : `${foldKey}/${unfoldKey}`,
+      label: isEn ? 'Fold' : '折叠',
+      dataAttr: 'action-fold',
+    });
+  }
+  if (hasLegs) {
+    const low = formatKeyCapLabel(bindings.legLow, 'Z');
+    const mid = formatKeyCapLabel(bindings.legMiddle, 'X');
+    const high = formatKeyCapLabel(bindings.legHigh, 'C');
+    hints.push({
+      keyCap: `${low}/${mid}/${high}`,
+      label: isEn ? 'Leg Height' : '腿高',
+      dataAttr: 'action-legs',
+    });
+  }
+  return hints;
 }
 
 function HintChip({ item }: { item: ControlHintItem }) {
@@ -189,12 +253,19 @@ export const ControlHintStrip = React.memo(function ControlHintStrip({
   isSpectator = false,
   hasSpectatorTarget = false,
   profileId,
+  canJump,
+  hasFold,
+  hasLegs,
   showCameraPills,
   allowExtraCameras = true,
   allowBigMap = true,
   isMcuMode: requestedMcuMode = false,
   vt13Open = false,
   onSelectCameraMode,
+  onOpenSupply,
+  onOpenExchange,
+  onToggleBigMap,
+  onNextSpectatorTarget,
   onOpenVt13,
   onToggleFullscreen,
   onOpenMenu,
@@ -213,6 +284,25 @@ export const ControlHintStrip = React.memo(function ControlHintStrip({
   const toggleOverlay = useAppStore((s) => s.toggleOverlay);
   const setScreen = useAppStore((s) => s.setScreen);
   const keyBindings = useAppStore((s) => s.keyBindings);
+  // Narrow primitive selectors: 0 re-renders on steady-state 25 Hz snapshots.
+  const canShowSupply = useAppStore((s) => {
+    if (isSpectator || context !== 'arena') return false;
+    if (!s.matchSnapshot) return true;
+    const local = s.matchSnapshot.robots.find((r) => r.robotId === s.selectedRobotId);
+    return canOpenExchange(s.matchSnapshot, local, 'ammo');
+  });
+  const canShowExchange = useAppStore((s) => {
+    if (isSpectator || context !== 'arena') return false;
+    if (!s.matchSnapshot) return true;
+    const local = s.matchSnapshot.robots.find((r) => r.robotId === s.selectedRobotId);
+    return canOpenExchange(s.matchSnapshot, local, 'hp');
+  });
+  const isHeavySeat = useAppStore((s) => {
+    if (isSpectator || context !== 'arena') return false;
+    const local = s.matchSnapshot?.robots.find((r) => r.robotId === s.selectedRobotId);
+    if (local) return hasHeavyLauncher(local);
+    return s.selectedRobotId > 0 && hasHeavyLauncher({ robotId: s.selectedRobotId });
+  });
   const hudScale = useViewportHudScale(1920, 1080, 0.666, 1.15);
 
   const handleFullscreen = onToggleFullscreen ?? togglePlatformFullscreen;
@@ -225,21 +315,23 @@ export const ControlHintStrip = React.memo(function ControlHintStrip({
   const handleVt13 = onOpenVt13 ?? defaultHandleVt13;
   const handleOpenPlayerSettings = React.useCallback(() => toggleOverlay('playerSettings'), [toggleOverlay]);
   const handleOpenSupply = React.useCallback(() => {
-    const code = keyBindings.quickBuyAmmo || 'KeyO';
-    const key = formatKeyCapLabel(code, 'O').toLowerCase();
-    dispatchSyntheticKeyTap(code, key);
-  }, [keyBindings.quickBuyAmmo]);
+    onOpenSupply?.();
+  }, [onOpenSupply]);
   const handleOpenExchange = React.useCallback(() => {
-    const code = keyBindings.quickBuyHp || 'KeyH';
-    const key = formatKeyCapLabel(code, 'H').toLowerCase();
-    dispatchSyntheticKeyTap(code, key);
-  }, [keyBindings.quickBuyHp]);
-  const handleToggleBigMap = React.useCallback(() => dispatchSyntheticKeyTap('KeyM', 'm'), []);
-  const handleNextSpectatorTarget = React.useCallback(() => dispatchSyntheticKeyTap('Tab', 'Tab'), []);
+    onOpenExchange?.();
+  }, [onOpenExchange]);
+  const handleToggleBigMap = React.useCallback(() => {
+    onToggleBigMap?.();
+  }, [onToggleBigMap]);
+  const handleNextSpectatorTarget = React.useCallback(() => {
+    onNextSpectatorTarget?.();
+  }, [onNextSpectatorTarget]);
 
-  const supplyKeyCap = formatKeyCapLabel(keyBindings.quickBuyAmmo, 'O');
+  const supplyKeyCap = isHeavySeat ? 'I' : formatKeyCapLabel(keyBindings.quickBuyAmmo, 'O');
   const exchangeKeyCap = formatKeyCapLabel(keyBindings.quickBuyHp, 'H');
   const playerSettingsKeyCap = formatKeyCapLabel(keyBindings.playerSettings, 'P');
+  const moveKeyCap = formatMoveKeyCap(keyBindings);
+  const spinKeyCap = formatSpinKeyCap(keyBindings);
 
   const resolvedLeftHints: ControlHintItem[] = React.useMemo(() => {
     if (leftHints) return leftHints;
@@ -267,21 +359,25 @@ export const ControlHintStrip = React.memo(function ControlHintStrip({
       dataAttr: 'player-settings',
     };
     if (!isSpectator && (cameraMode === 1 || cameraMode === 2)) {
-      const refereeHints: ControlHintItem[] = [
-        {
+      const refereeHints: ControlHintItem[] = [];
+      if (canShowSupply) {
+        refereeHints.push({
           keyCap: supplyKeyCap,
-          label: isEn ? 'Supply' : '补给',
+          label: isHeavySeat ? (isEn ? '42mm Supply' : '42mm补给') : (isEn ? 'Supply' : '补给'),
           startGroup: !isMcuMode,
           onClick: handleOpenSupply,
           dataAttr: 'supply',
-        },
-        {
+        });
+      }
+      if (canShowExchange) {
+        refereeHints.push({
           keyCap: exchangeKeyCap,
           label: isEn ? 'Exchange' : '兑换',
+          startGroup: !isMcuMode && refereeHints.length === 0,
           onClick: handleOpenExchange,
           dataAttr: 'exchange',
-        },
-      ];
+        });
+      }
       if (isMcuMode) {
         const bindings = firmware?.keyboard.map(({ key, label }, index) => ({
           keyCap: typeof key === 'string' ? key : key[language],
@@ -291,14 +387,19 @@ export const ControlHintStrip = React.memo(function ControlHintStrip({
         })) ?? [];
         return [settingsHint, ...refereeHints, ...mapHint, ...bindings];
       }
+      const dynamicActions = activeRobot?.controllerActions ?? [];
+      const actionHints = dynamicActions.length > 0
+        ? buildDynamicActionHints(
+            dynamicActions,
+            activeRobot ? robotActionKeyBindings[activeRobot.profileId] : undefined,
+            keyBindings,
+            language,
+          )
+        : buildLegacyCapabilityHints(keyBindings, { canJump, hasFold, hasLegs }, isEn);
       const hints: ControlHintItem[] = [
-        { keyCap: 'WASD', label: isEn ? 'Move' : '移动' },
-        { keyCap: 'Shift/Ctrl', label: isEn ? 'Spin Top' : '小陀螺' },
-        ...buildDynamicActionHints(
-          activeRobot?.controllerActions ?? [],
-          activeRobot ? robotActionKeyBindings[activeRobot.profileId] : undefined,
-          language,
-        ),
+        { keyCap: moveKeyCap, label: isEn ? 'Move' : '移动' },
+        { keyCap: spinKeyCap, label: isEn ? 'Spin Top' : '小陀螺' },
+        ...actionHints,
       ];
       hints.push(
         { keyCap: isEn ? 'LMB' : '左键', label: isEn ? 'Fire' : '射击', startGroup: true },
@@ -314,7 +415,7 @@ export const ControlHintStrip = React.memo(function ControlHintStrip({
       return [
         settingsHint,
         ...mapHint,
-        { keyCap: 'WASD', label: isEn ? 'Pan' : '平移', startGroup: true },
+        { keyCap: moveKeyCap, label: isEn ? 'Pan' : '平移', startGroup: true },
         { keyCap: isEn ? 'Drag' : '鼠标拖拽', label: isEn ? 'Orbit' : '环绕' },
         {
           keyCap: isEn ? 'Wheel' : '滚轮',
@@ -330,8 +431,8 @@ export const ControlHintStrip = React.memo(function ControlHintStrip({
         onClick: handleNextSpectatorTarget,
         dataAttr: 'next-target',
       },
-      { keyCap: 'WASD', label: isEn ? 'Move Camera' : '移动视角', startGroup: true },
-      { keyCap: 'Shift/Ctrl', label: isEn ? 'Up / Down' : '升降' },
+      { keyCap: moveKeyCap, label: isEn ? 'Move Camera' : '移动视角', startGroup: true },
+      { keyCap: spinKeyCap, label: isEn ? 'Up / Down' : '升降' },
       {
         keyCap: isEn ? 'Wheel' : '滚轮',
         label: cameraMode === 5 ? (isEn ? 'Speed' : '调速') : isEn ? 'Zoom' : '缩放',
@@ -357,6 +458,15 @@ export const ControlHintStrip = React.memo(function ControlHintStrip({
     cameraMode,
     activeRobot,
     robotActionKeyBindings,
+    keyBindings,
+    canJump,
+    hasFold,
+    hasLegs,
+    canShowSupply,
+    canShowExchange,
+    isHeavySeat,
+    moveKeyCap,
+    spinKeyCap,
     supplyKeyCap,
     exchangeKeyCap,
     playerSettingsKeyCap,

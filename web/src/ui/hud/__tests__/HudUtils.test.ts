@@ -260,26 +260,21 @@ describe('Minimap fairness visibility filtering', () => {
     { robotId: 103, team: 'blue', x: -2, y: -1, yawRad: Math.PI, isAlive: true },
   ];
 
-  it('mode 0 never reveals a player marker, including the local robot', () => {
-    expect(filterVisibleRobotsForMinimap(sampleRobots, 'red', 0)).toEqual([]);
-    expect(filterVisibleRobotsForMinimap(sampleRobots, 'blue', 0)).toEqual([]);
+  it('hides enemy markers when assistInfoEnhanced is false (1:1 official client)', () => {
+    expect(filterVisibleRobotsForMinimap(sampleRobots, 'red', false).map((r) => r.robotId)).toEqual([3, 1]);
+    expect(filterVisibleRobotsForMinimap(sampleRobots, 'blue', false).map((r) => r.robotId)).toEqual([101, 103]);
   });
 
   it('stacks destroyed robots below living robots and the local player above all', () => {
     const poses = sampleRobots.map(r => ({ ...r, isAlive: r.robotId !== 103 }));
-    expect(filterVisibleRobotsForMinimap(poses, 'red', 2).map(r => r.robotId)).toEqual([103, 3, 101, 1]);
+    expect(filterVisibleRobotsForMinimap(poses, 'red', true).map(r => r.robotId)).toEqual([103, 3, 101, 1]);
     expect(poses[0].robotId).toBe(1);
   });
 
-  it('mode 1 only shows allies', () => {
-    const blueView = filterVisibleRobotsForMinimap(sampleRobots, 'blue', 1);
-    expect(blueView.map((r) => r.robotId)).toEqual([101, 103]);
-  });
-
-  it('mode 2 (all) and spectator mode always show both teams', () => {
-    expect(filterVisibleRobotsForMinimap(sampleRobots, 'red', 2)).toHaveLength(4);
-    expect(filterVisibleRobotsForMinimap(sampleRobots, 'spectator', 0)).toHaveLength(4);
-    expect(filterVisibleRobotsForMinimap(sampleRobots, 'spectator', 1)).toHaveLength(4);
+  it('assistInfoEnhanced=true and spectator mode always show both teams', () => {
+    expect(filterVisibleRobotsForMinimap(sampleRobots, 'red', true)).toHaveLength(4);
+    expect(filterVisibleRobotsForMinimap(sampleRobots, 'spectator', false)).toHaveLength(4);
+    expect(filterVisibleRobotsForMinimap(sampleRobots, 'spectator', true)).toHaveLength(4);
   });
 });
 
@@ -711,7 +706,7 @@ describe('ArenaHudRoot & New Overlays SSR smoke tests', () => {
           engineBackend: 'mujoco-wasm',
         },
         rttMs: 18,
-        minimapVisibility: 0,
+        assistInfoEnhanced: true,
         notices: [{ id: 1, timestamp24h: '12:00:05', message: '比赛开始', tone: 'success' }],
         largeRuneDetails: {
           rings: [10, 9, 8, -1, 0, 0, 0, 0, 0, 0],
@@ -787,21 +782,21 @@ describe('ArenaHudRoot & New Overlays SSR smoke tests', () => {
           isLocalSlowdownActive: false,
           engineBackend: 'mujoco-wasm',
         },
-        minimapVisibility: 0,
+        assistInfoEnhanced: true,
       }),
     );
     expect(labHtml).toContain('>10000<');
     expect(labHtml).toContain('蓝方金币 9999');
 
     // Standby pre-match clock shows official format duration (07:00 / 05:00 / 02:00 / FREE),
-    // dims idle unoccupied roster slots, and O-key supply shows 0 / 1000 even when Sentry carries 300 free rounds
+    // dims idle unoccupied roster slots (isOnline=false, hasParticipated=false), and O-key supply shows 0 / 1000
     const standbyRobots = [
-      makeRobot({ robotId: 1, team: 'red', ammoRemaining: 0, chassisPowerWatts: 0 }),
-      makeRobot({ robotId: 3, team: 'red', ammoRemaining: 0, chassisPowerWatts: 0 }),
-      makeRobot({ robotId: 4, team: 'red', ammoRemaining: 0, chassisPowerWatts: 0 }),
-      makeRobot({ robotId: 6, team: 'red', ammoRemaining: 0, chassisPowerWatts: 0 }),
-      makeRobot({ robotId: 7, team: 'red', ammoRemaining: 300, chassisPowerWatts: 0 }),
-      makeRobot({ robotId: 103, team: 'blue', ammoRemaining: 0, chassisPowerWatts: 0 }),
+      makeRobot({ robotId: 1, team: 'red', ammoRemaining: 0, isOnline: false, hasParticipated: false }),
+      makeRobot({ robotId: 3, team: 'red', ammoRemaining: 0, isOnline: true, hasParticipated: true, chassisPowerWatts: 0 }),
+      makeRobot({ robotId: 4, team: 'red', ammoRemaining: 0, isOnline: false, hasParticipated: false }),
+      makeRobot({ robotId: 6, team: 'red', ammoRemaining: 0, isOnline: false, hasParticipated: false }),
+      makeRobot({ robotId: 7, team: 'red', ammoRemaining: 300, isOnline: false, hasParticipated: false }),
+      makeRobot({ robotId: 103, team: 'blue', ammoRemaining: 0, isOnline: false, hasParticipated: false }),
     ];
     const standby7v7Html = renderToStaticMarkup(
       React.createElement(ArenaHudRoot, {
@@ -834,7 +829,7 @@ describe('ArenaHudRoot & New Overlays SSR smoke tests', () => {
           isLocalSlowdownActive: false,
           engineBackend: 'mujoco-wasm',
         },
-        minimapVisibility: 0,
+        assistInfoEnhanced: false,
         activeSupplyModal: 'ammo',
       }),
     );
@@ -876,7 +871,7 @@ describe('ArenaHudRoot & New Overlays SSR smoke tests', () => {
           isLocalSlowdownActive: false,
           engineBackend: 'mujoco-wasm',
         },
-        minimapVisibility: 0,
+        assistInfoEnhanced: false,
       }),
     );
     const card3Match = loggedInStandbyHtml.match(/data-roster-card="3"[\s\S]*?<\/button>/);
@@ -915,7 +910,7 @@ describe('ArenaHudRoot & New Overlays SSR smoke tests', () => {
           isLocalSlowdownActive: false,
           engineBackend: 'mujoco-wasm',
         },
-        minimapVisibility: 0,
+        assistInfoEnhanced: false,
       }),
     );
     expect(standby3v3Html).toContain('>5:00<');
@@ -950,7 +945,7 @@ describe('ArenaHudRoot & New Overlays SSR smoke tests', () => {
           isLocalSlowdownActive: false,
           engineBackend: 'mujoco-wasm',
         },
-        minimapVisibility: 0,
+        assistInfoEnhanced: false,
       }),
     );
     expect(standby1v1Html).toContain('>2:00<');
@@ -1081,18 +1076,17 @@ describe('ArenaHudRoot & New Overlays SSR smoke tests', () => {
     expect(hiddenEyeHtml).toContain('data-hidden-gold-eye="blue"');
     expect(hiddenEyeHtml).not.toContain('>—<');
 
-    // 3. FPV Reticle telemetry: '-' default speed when unfired/reset, always 允许发弹量 (never 欠弹量), green +N reserve
+    // 3. FPV Reticle telemetry: '-' default speed when unfired/reset, always 允许发弹量 (never 欠弹量), zero duplicate +N reserve
     const idleReticle = formatReticleTelemetry(makeRobot({ ammoRemaining: -12, ammoReserve: 1000 }), 0);
     expect(idleReticle.speedText).toBe('-');
     expect(idleReticle.ammoLabel).toBe('允许发弹量');
     expect(idleReticle.ammoText).toBe('-12');
     expect(idleReticle.ammoAlert).toBe(true);
-    expect(idleReticle.reserveText).toBe('+1000');
+    expect('reserveText' in idleReticle).toBe(false);
 
     const normalReticle = formatReticleTelemetry(makeRobot({ ammoRemaining: 120, ammoReserve: 0 }), 24.3);
     expect(normalReticle.speedText).toBe('24.3');
     expect(normalReticle.ammoAlert).toBe(false);
-    expect(normalReticle.reserveText).toBeNull();
 
     // 4. PowerRuneHudCluster: strict Infantry alive/online gating, flush-left borderless fade, D4 standby toggle
     const heavyRuneHtml = renderToStaticMarkup(

@@ -80,9 +80,9 @@ describe('SightState 0x0301', () => {
     expect(host.mp.setMemberAdmin(pilot.uid, true)).toBe(true);
     await flushBus();
     pilot.session.setRobotParameters({ projectileMuzzleSpeedMps: 23.5 });
-    pilot.mp.applyLobbyRules({ showEnemyInfo: true });
+    pilot.mp.applyLobbyRules({ assistInfoEnhanced: true });
     await flushBus();
-    expect(hero.mp.getSnapshot().rules.showEnemyInfo).toBe(true);
+    expect(hero.mp.getSnapshot().rules.assistInfoEnhanced).toBe(true);
     expect(hero.session.getRobotParameters()).toMatchObject(personal);
     expect(host.session.getRobotParameters().projectileMuzzleSpeedMps).toBe(23.1);
     expect(pilot.session.getRobotParameters().projectileMuzzleSpeedMps).toBe(23.5);

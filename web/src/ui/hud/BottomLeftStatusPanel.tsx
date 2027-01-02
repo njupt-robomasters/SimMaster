@@ -1,5 +1,4 @@
 import React from 'react';
-import { useI18n } from '@/i18n';
 import { isFullCustomPerformanceOverride, type MatchRobotSnapshot, type MatchSnapshot } from '@/contracts';
 import type { WebMatchSnapshot } from '@/sim/sessionFrameAssembler';
 import type { HudNoticeEntry, HudTelemetryLinks, MouseInputDisplayState } from './hudTypes';
@@ -137,15 +136,13 @@ export const BottomLeftStatusPanel = React.memo(function BottomLeftStatusPanel({
   outOfCombatSeconds = 0, bufferEnergyJ, superCapCapacityJ, superCapEnabled, powerLimitEnabled,
   moduleLinks, hudScale = 1,
 }: BottomLeftStatusPanelProps) {
-  const { t } = useI18n();
   if (isSpectator || !robot) return null;
   const {
     factionHex, factionGlow, hpMax, hpVal, hpRatio, statusMeta, isInCombat, isCustomOverride,
-    showLevel, showExperience, expInfo, assemblyLevel, heavy, launcherStatus,
+    showLevel, showExperience, expInfo, heavy,
   } = robotStatusDisplay(robot, snapshot, outOfCombatSeconds);
-  const levelLabel = heavy
-    ? `${t('hud.assemblyLevel', assemblyLevel)} · ${t(launcherStatus)}`
-    : expInfo.label;
+  // Hide unadapted heavy ore assembly level & launcher installation status text.
+  const levelLabel = showLevel && !heavy ? expInfo.label : undefined;
   const energy = chassisEnergyDisplay(robot, snapshot, {
     bufferEnergyJ, superCapCapacityJ, superCapEnabled, powerLimitEnabled,
   });
@@ -227,7 +224,7 @@ export const BottomLeftStatusPanel = React.memo(function BottomLeftStatusPanel({
             )}
 
             {/* Keep the power stack in flow so a cut warning clears the module lamps. */}
-            <ChassisEnergyBars energy={energy} expLabel={showLevel ? levelLabel : undefined} />
+            <ChassisEnergyBars energy={energy} expLabel={levelLabel} />
           </div>
           <OfficialModuleStatusStripView items={moduleItems} />
         </div>

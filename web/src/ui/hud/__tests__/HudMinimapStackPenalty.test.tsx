@@ -225,7 +225,7 @@ describe('1. P-Key showMinimap <-> Minimap Collapse Bidirectional Sync (Never Hi
             viewerTeam="red"
             localRobotId={3}
             cameraMode={2}
-            minimapVisibility={2}
+            assistInfoEnhanced
             renderStats={BASE_RENDER_STATS}
             perf={BASE_PERF}
             showMinimap={uiPrefs.showMinimap}
@@ -473,7 +473,7 @@ describe('2. Outpost/Fortress Capture Color Policy (Blue Active / Amber Negative
           viewerTeam="red"
           localRobotId={3}
           cameraMode={1}
-          minimapVisibility={2}
+          assistInfoEnhanced
           renderStats={BASE_RENDER_STATS}
           perf={BASE_PERF}
           pendingDelivery={{ kind: 'ammo', remainingSeconds: 4.2, totalSeconds: 6, amount: 100 }}
@@ -625,7 +625,7 @@ describe('3. Official Yellow Card (YellowWarningMask) & Red Card Grayscale (Serv
           viewerTeam="red"
           localRobotId={3}
           cameraMode={1}
-          minimapVisibility={2}
+          assistInfoEnhanced
           canManageRoom
           renderStats={BASE_RENDER_STATS}
           perf={BASE_PERF}
@@ -681,7 +681,7 @@ describe('3. Official Yellow Card (YellowWarningMask) & Red Card Grayscale (Serv
           viewerTeam="red"
           localRobotId={3}
           cameraMode={1}
-          minimapVisibility={2}
+          assistInfoEnhanced
           renderStats={BASE_RENDER_STATS}
           perf={BASE_PERF}
           rightDockSlot={<HudConsole defaultCollapsed={false} />}

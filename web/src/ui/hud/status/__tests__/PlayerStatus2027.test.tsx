@@ -44,15 +44,17 @@ describe('RMUC Table 5-13 assembly and progression', () => {
     expect(robotStatusDisplay(infantry, { ...match, arenaId: 'rmul2027_3v3' }, 0).showLevel).toBe(false);
   });
 
-  it('shows the actual 42 mm equipment state in the existing experience slot', async () => {
-    for (const [assembly, installed, caption] of [
-      [2, false, '42mm 未解锁'], [3, false, '42mm 已解锁'], [3, true, '42mm 已安装'],
+  it('hides unadapted heavy ore assembly level and launcher status UI while omitting experience bar for Heavy', async () => {
+    for (const [assembly, installed] of [
+      [2, false], [3, false], [3, true],
     ] as const) {
       const current = { ...match, redAssemblyLevel: assembly };
       const robot = { ...heavy, heavyUnlocked: assembly >= 3, heavyInstalled: installed };
       const host = await mount(<BottomLeftStatusPanel robot={robot} snapshot={current} />);
-      expect(host.textContent).toContain(`装配 ${assembly} 级`);
-      expect(host.textContent).toContain(caption);
+      expect(host.textContent).not.toContain(`装配 ${assembly} 级`);
+      expect(host.textContent).not.toContain('42mm 未解锁');
+      expect(host.textContent).not.toContain('42mm 已解锁');
+      expect(host.textContent).not.toContain('42mm 已安装');
       expect(host.textContent).not.toContain('经验');
       expect(robotStatusDisplay(robot, current, 0).showExperience).toBe(false);
     }

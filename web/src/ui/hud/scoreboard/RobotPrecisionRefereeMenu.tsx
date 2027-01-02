@@ -65,7 +65,7 @@ export function RobotPrecisionRefereeMenu({
   const isOfflineOrUnspawned =
     !unit ||
     !unit.isOnline ||
-    (!member && robotId !== localRobotId && unit.chassisPowerWatts < 0.5);
+    (!member && robotId !== localRobotId && unit.hasParticipated === false);
 
   const statusText = name
     ? <>
@@ -82,9 +82,9 @@ export function RobotPrecisionRefereeMenu({
             : '离线'
           : !unit.isAlive
             ? '阵亡'
-            : unit.chassisPowerWatts >= 0.5 || robotId === localRobotId
-              ? '在线战车'
-              : '未上线（待命）';
+            : unit.hasParticipated === false && robotId !== localRobotId
+              ? '未上线（待命）'
+              : '在线战车';
 
   const displayLevel = Math.max(1, Math.min(10, Math.round(unit?.level ?? 1)));
   const allowTransfer = member?.canTransferHost && member.isOnline && member.uid && unit?.isOnline;

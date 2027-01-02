@@ -4,7 +4,6 @@ import type {
   MatchRobotSnapshot,
   MatchSnapshot,
   MinimapRobotPose,
-  MinimapVisibilityMode,
   PeerConnectionPath,
   PlayerActionKind,
   RenderStats,
@@ -95,7 +94,7 @@ export interface HudTelemetryLinks {
   marker?: boolean;
 }
 
-export type ModuleStatusState = 'online' | 'active' | 'offline' | 'fault';
+export type ModuleStatusState = 'online' | 'warning' | 'offline' | 'fault';
 
 export interface ModuleStatusItem11 {
   key: string;
@@ -189,9 +188,8 @@ export interface ArenaHudRootProps {
   perf: SimPerformanceStats;
   /** Average/local network round-trip latency in ms */
   rttMs?: number;
-  minimapVisibility: MinimapVisibilityMode;
-  /** Independent room rule for opposing team details on the scoreboard. */
-  showEnemyInfo?: boolean;
+  /** Single room switch (`辅助信息增强`): ON enables enhanced both-team map, enemy info, hover telemetry, TPV/free cameras & 3D HP bars. */
+  assistInfoEnhanced?: boolean;
   /** Live Z-up robot poses for minimap rendering */
   minimapRobots?: readonly MinimapRobotPose[];
   /** Self camera/observer Z-up position & yaw for minimap frustum cone */

@@ -20,7 +20,7 @@ import { getRosterForArena } from '@/ui/hud/hudUtils';
 import { SupplyExchangeModals } from '@/ui/hud/overlays/SupplyExchangeModals';
 import { RobotPrecisionRefereeMenu } from '@/ui/hud/scoreboard/RobotPrecisionRefereeMenu';
 import { ScoreboardPopovers } from '@/ui/hud/scoreboard/ScoreboardPopovers';
-import { deriveCanInspectRobotHover, TopScoreboardBar } from '@/ui/hud/TopScoreboardBar';
+import { deriveCanInspectRobotTelemetry, TopScoreboardBar } from '@/ui/hud/TopScoreboardBar';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -334,17 +334,18 @@ describe('WT-25: 4. Robot Hover Info Card Privacy Gate & Zero Buffs Display', ()
     const snapshot = ref.getSnapshot();
     const red3Meta = getRosterForArena('rmuc2027_7v7', 'red').find((m) => m.robotId === 3)!;
 
-    // Permission helper truth table
-    expect(deriveCanInspectRobotHover({ canManageRoom: true, isSpectator: false, viewerTeam: 'red', localRobotId: 3 })).toBe(true); // Solo / Host / Admin
-    expect(deriveCanInspectRobotHover({ canManageRoom: false, isSpectator: true, viewerTeam: 'spectator', localRobotId: null })).toBe(true); // MP Spectator
-    expect(deriveCanInspectRobotHover({ canManageRoom: false, isSpectator: false, viewerTeam: 'red', localRobotId: 3 })).toBe(false); // Regular MP player!
-    expect(deriveCanInspectRobotHover({ canManageRoom: false, isSpectator: false, viewerTeam: 'blue', localRobotId: 103 })).toBe(false); // Regular MP player!
+    // Permission helper truth table (Role Vision Iron Law: seated players obey assistInfoEnhanced; spectators ALWAYS full vision)
+    expect(deriveCanInspectRobotTelemetry({ assistInfoEnhanced: true, isSpectator: false, viewerTeam: 'red', localRobotId: 3 })).toBe(true);
+    expect(deriveCanInspectRobotTelemetry({ assistInfoEnhanced: false, isSpectator: true, viewerTeam: 'spectator', localRobotId: null })).toBe(true); // MP Spectator ignores switch
+    expect(deriveCanInspectRobotTelemetry({ assistInfoEnhanced: false, isSpectator: false, viewerTeam: 'red', localRobotId: 3 })).toBe(false); // Seated player (including host/admin) strictly obeys switch!
+    expect(deriveCanInspectRobotTelemetry({ assistInfoEnhanced: false, isSpectator: false, viewerTeam: 'blue', localRobotId: 103 })).toBe(false);
 
-    // 1. Host / Admin / Solo sees hover popup with Power & Heat, and ZERO "增益" display
+    // 1. Enhanced vision / spectator sees hover popup with Power & Heat, and ZERO "增益" display
     const hostContainer = mount(
       React.createElement(ScoreboardPopovers, {
         snapshot,
         canManageRoom: true,
+        canInspectTelemetry: true,
         localRobotId: 3,
         hoverInfo: { meta: red3Meta, pos: { left: 120, top: 100 } },
         ctxMenu: null,
@@ -396,7 +397,7 @@ describe('WT-25: 4. Robot Hover Info Card Privacy Gate & Zero Buffs Display', ()
     hostEl!.remove();
     hostEl = null;
 
-    // 3. Regular logged-in MP player (`canManageRoom: false`, `isSpectator: false`, `localRobotId: 3`)
+    // 3. Seated player (even host/admin!) with assistInfoEnhanced=false
     // DOES see hover card (for player identity/UID/RTT/link), while STRICTLY hiding ALL private combat telemetry & buffs!
     const playerContainer = mount(
       React.createElement(TopScoreboardBar, {
@@ -405,7 +406,7 @@ describe('WT-25: 4. Robot Hover Info Card Privacy Gate & Zero Buffs Display', ()
         localRobotId: 3,
         isSpectator: false,
         canManageRoom: false,
-        showEnemyInfo: true,
+        assistInfoEnhanced: false,
         renderStats: TEST_RENDER_STATS,
         perf: TEST_PERF,
         collapsed: false,

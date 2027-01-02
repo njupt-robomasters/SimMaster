@@ -84,6 +84,7 @@ export interface LiveArenaHudProps {
   supplyModal: SupplyModalMode;
   onSupplyModalChange: (mode: SupplyModalMode) => void;
   onBigMapOpenChange: (open: boolean) => void;
+  toggleBigMapRef?: React.Ref<() => void>;
   onOpenPlayerSettings: () => void;
   onAttachRobot?: (robotId: number) => void;
   roomPanel: React.ReactNode;
@@ -127,6 +128,7 @@ export const LiveArenaHud = React.memo(function LiveArenaHud({
   supplyModal,
   onSupplyModalChange,
   onBigMapOpenChange,
+  toggleBigMapRef,
   onOpenPlayerSettings,
   onAttachRobot,
   roomPanel,
@@ -143,10 +145,16 @@ export const LiveArenaHud = React.memo(function LiveArenaHud({
 }: LiveArenaHudProps) {
   const matchSnapshot = useAppStore((s) => s.matchSnapshot);
   const lobbyRules = useAppStore((s) => s.lobbyRules);
+  const vt13RadioOnline = useAppStore((s) => s.controlSource !== 'mcu' || s.vt13State.power);
   const snapshot = matchSnapshot ?? simMasterRuntime.session.getLatestMatchSnapshot();
   const player = derivePlayerView(snapshot, true, selectedTeam, selectedRobotId);
   const { localMatchRobot, competitionBlocked, penaltyState } = player;
   const pendingDelivery = useMemo(() => pendingDeliveryFor(localMatchRobot), [localMatchRobot]);
+  const localOnline = Boolean(localMatchRobot?.isOnline);
+  const moduleLinks = useMemo(
+    () => ({ radio: localOnline && vt13RadioOnline }),
+    [localOnline, vt13RadioOnline],
+  );
 
   const { notices, pushNotice, clearNotices } = useBattleNotices(snapshot, player);
   const { minimapRobots, observerPose, minimapPings, handleMinimapPing, clearPings } = useArenaMinimap(player);
@@ -226,8 +234,7 @@ export const LiveArenaHud = React.memo(function LiveArenaHud({
           cameraMode={cameraMode}
           renderStats={IDLE_RENDER_STATS}
           perf={IDLE_PERF_STATS}
-          minimapVisibility={lobbyRules.minimapVisibility}
-          showEnemyInfo={lobbyRules.showEnemyInfo}
+          assistInfoEnhanced={lobbyRules.assistInfoEnhanced}
           minimapRobots={minimapRobots}
           observerPose={observerPose}
           minimapPings={minimapPings}
@@ -248,6 +255,7 @@ export const LiveArenaHud = React.memo(function LiveArenaHud({
           largeRuneDetails={largeRuneDetails}
           pendingDelivery={pendingDelivery}
           outOfCombatSeconds={localMatchRobot?.outOfCombatSeconds ?? 0}
+          moduleLinks={moduleLinks}
           activeSupplyModal={supplyModal}
           penaltyState={penaltyState}
           canManageRoom={canManageRoom}
@@ -263,6 +271,7 @@ export const LiveArenaHud = React.memo(function LiveArenaHud({
           onMinimapPing={handleMinimapPing}
           onSupplyModalChange={onSupplyModalChange}
           onBigMapOpenChange={onBigMapOpenChange}
+          toggleBigMapRef={toggleBigMapRef}
           onToggleAimbotPreview={handleToggleAimbotPreview}
           onRematch={handleRematchCb}
           onReturnToLobby={handleReturnToLobby}

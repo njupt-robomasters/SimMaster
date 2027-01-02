@@ -38,9 +38,9 @@ describe('reticle redraw boundaries', () => {
     expect(areHeatReticlePropsEqual(lock(1.04), lock(1.06))).toBe(false);
   });
 
-  it('only responds to camera exposure while the preview is enabled', () => {
+  it('ignores dead camera exposure props so slider changes do not trigger idle reticle repaints', () => {
     const preview = { ...props, previewAimbotCamera: true };
     expect(areHeatReticlePropsEqual(props, { ...props, aimbotExposureMs: 3 })).toBe(true);
-    expect(areHeatReticlePropsEqual(preview, { ...preview, aimbotExposureMs: 3 })).toBe(false);
+    expect(areHeatReticlePropsEqual(preview, { ...preview, aimbotExposureMs: 3 })).toBe(true);
   });
 });

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { MatchStage, type MatchSnapshot } from '@/contracts';
+import { isTextEntryTarget } from '@/ui/common/isTextEntryTarget';
 import type { ArenaHudRootProps, ScoreboardEditTarget } from '../../hudTypes';
 import { computeScoreboardEditBounds, getRosterForArena, type RosterSlotMeta } from '../../hudUtils';
 import { HOVER_POPUP_WIDTH } from '../RobotHoverPopup';
@@ -94,6 +95,10 @@ export function useScoreboardPopovers(
     if (!ctxMenu && !valEditor && !roundEditor) return;
     const onKeyCapture = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' && e.code !== 'Escape') return;
+      const targetEl = e.target instanceof Element ? e.target : null;
+      if (isTextEntryTarget(e.target) && targetEl?.closest('[data-robot-context-menu]')) {
+        return;
+      }
       e.preventDefault();
       e.stopImmediatePropagation();
       e.stopPropagation();

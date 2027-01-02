@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useId } from 'react';
 import { CONTROL_TRACK as track, controlTrackGeometry } from '../scoreboardGeometry';
 import { controlRegion, plateMenuHandler } from './plateInput';
 
@@ -27,7 +27,7 @@ function ControlReadout({ x, value, leading }: { x: number; value: number; leadi
   );
 }
 
-function ControlFill({ side, x, width }: { side: 'red' | 'blue'; x: number; width: number }) {
+function ControlFill({ side, x, width, fillId }: { side: 'red' | 'blue'; x: number; width: number; fillId: string }) {
   if (width <= 0) return null;
   return (
     <rect
@@ -35,7 +35,7 @@ function ControlFill({ side, x, width }: { side: 'red' | 'blue'; x: number; widt
       y={track.y}
       width={width}
       height={track.height}
-      fill={side === 'red' ? 'url(#ctrl-red-fill)' : 'url(#ctrl-blue-fill)'}
+      fill={`url(#${fillId})`}
       data-control-fill={side}
     />
   );
@@ -48,6 +48,11 @@ export const OfficialControlProgressBarSvg = React.memo(function OfficialControl
   canEdit,
   onRightClickHalf,
 }: OfficialControlProgressBarSvgProps) {
+  const uid = useId();
+  const plateGradId = `${uid}-ctrl-plate-grad`;
+  const redFillId = `${uid}-ctrl-red-fill`;
+  const blueFillId = `${uid}-ctrl-blue-fill`;
+  const trackClipId = `${uid}-ctrl-track-clip`;
   const { red, blue, total, redW, blueW, splitX, leader } =
     controlTrackGeometry(redControl, blueControl);
   const pillStroke =
@@ -72,21 +77,21 @@ export const OfficialControlProgressBarSvg = React.memo(function OfficialControl
       aria-label={`红方控制度 ${red} · 蓝方控制度 ${blue}`}
     >
       <defs>
-        <linearGradient id="ctrl-plate-grad" x1="0" y1="0.5" x2="1" y2="0.5">
+        <linearGradient id={plateGradId} x1="0" y1="0.5" x2="1" y2="0.5">
           <stop offset="0%" stopColor="#531A22" stopOpacity="0.90" />
           <stop offset="28%" stopColor="#181F29" stopOpacity="0.94" />
           <stop offset="72%" stopColor="#181F29" stopOpacity="0.94" />
           <stop offset="100%" stopColor="#103B5B" stopOpacity="0.90" />
         </linearGradient>
-        <linearGradient id="ctrl-red-fill" x1="0" y1="0" x2="1" y2="0">
+        <linearGradient id={redFillId} x1="0" y1="0" x2="1" y2="0">
           <stop offset="0%" stopColor="#D6303C" />
           <stop offset="100%" stopColor="#FF616C" />
         </linearGradient>
-        <linearGradient id="ctrl-blue-fill" x1="0" y1="0" x2="1" y2="0">
+        <linearGradient id={blueFillId} x1="0" y1="0" x2="1" y2="0">
           <stop offset="0%" stopColor="#4ED3FF" />
           <stop offset="100%" stopColor="#1294D8" />
         </linearGradient>
-        <clipPath id="ctrl-track-clip">
+        <clipPath id={trackClipId}>
           <rect {...track} />
         </clipPath>
       </defs>
@@ -94,7 +99,7 @@ export const OfficialControlProgressBarSvg = React.memo(function OfficialControl
       {/* Outer chamfered dark-metal housing */}
       <polygon
         points="11,1 329,1 339,17 329,33 11,33 1,17"
-        fill="url(#ctrl-plate-grad)"
+        fill={`url(#${plateGradId})`}
         stroke="rgba(154, 178, 200, 0.56)"
         strokeWidth="1.1"
       />
@@ -132,7 +137,7 @@ export const OfficialControlProgressBarSvg = React.memo(function OfficialControl
         stroke="rgba(124, 144, 166, 0.34)"
         strokeWidth="0.7"
       />
-      <g clipPath="url(#ctrl-track-clip)">
+      <g clipPath={`url(#${trackClipId})`}>
         {total === 0 ? (
           <>
             <rect x={track.x} y={track.y} width="18" height={track.height} fill="#E64A4A" fillOpacity="0.42" />
@@ -147,8 +152,8 @@ export const OfficialControlProgressBarSvg = React.memo(function OfficialControl
           </>
         ) : (
           <>
-            <ControlFill side="red" x={track.x} width={redW} />
-            <ControlFill side="blue" x={splitX} width={blueW} />
+            <ControlFill side="red" x={track.x} width={redW} fillId={redFillId} />
+            <ControlFill side="blue" x={splitX} width={blueW} fillId={blueFillId} />
           </>
         )}
       </g>

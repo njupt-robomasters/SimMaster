@@ -24,12 +24,42 @@ const data = {
 };
 
 describe('roster card visibility', () => {
-  it('distinguishes an idle placeholder from a selected pre-match robot', () => {
-    const idle = { ...data, hasRosterMembership: false, matchStage: MatchStage.NotStarted };
-    expect(resolveRosterDisplay(idle)).toMatchObject({ status: 'standby', ammo: null, level: null });
-    expect(resolveRosterDisplay({ ...idle, isSelected: true })).toMatchObject({
-      status: 'active', hpRatio: 1, level: 4, ammo: { value: 35 },
+  it('uses explicit online/participated fields instead of chassisPowerWatts < 0.5 heuristic', () => {
+    // Unjoined slot (isOnline=false, hasParticipated=false) -> standby
+    const unjoined = {
+      ...data,
+      hasRosterMembership: false,
+      matchStage: MatchStage.NotStarted,
+      unit: { ...unit, isOnline: false, hasParticipated: false },
+    };
+    expect(resolveRosterDisplay(unjoined)).toMatchObject({ status: 'standby', ammo: null, level: null });
+
+    // Stationary force-logged-in robot (isOnline=true, hasParticipated=true, chassisPowerWatts=0) -> active!
+    const stationaryOnline = {
+      ...data,
+      hasRosterMembership: false,
+      matchStage: MatchStage.NotStarted,
+      unit: { ...unit, isOnline: true, hasParticipated: true, chassisPowerWatts: 0 },
+    };
+    expect(resolveRosterDisplay(stationaryOnline)).toMatchObject({
+      status: 'active', hpRatio: 1, level: 4, ammo: { value: 35, showNoFire: false },
     });
+  });
+
+  it('does not mark 0 ammo as no-fire during pre-match, preparation, or lab_flat free-fire', () => {
+    const zeroAmmoUnit = { ...unit, ammoRemaining: 0 };
+    expect(
+      resolveRosterDisplay({ ...data, unit: zeroAmmoUnit, matchStage: MatchStage.NotStarted, arenaId: 'rmuc2027_7v7' }),
+    ).toMatchObject({ ammo: { value: 0, showNoFire: false } });
+    expect(
+      resolveRosterDisplay({ ...data, unit: zeroAmmoUnit, matchStage: MatchStage.Preparation, arenaId: 'rmuc2027_7v7' }),
+    ).toMatchObject({ ammo: { value: 0, showNoFire: false } });
+    expect(
+      resolveRosterDisplay({ ...data, unit: zeroAmmoUnit, matchStage: MatchStage.InProgress, arenaId: 'lab_flat' }),
+    ).toMatchObject({ ammo: { value: 0, showNoFire: false } });
+    expect(
+      resolveRosterDisplay({ ...data, unit: zeroAmmoUnit, matchStage: MatchStage.InProgress, arenaId: 'rmuc2027_7v7' }),
+    ).toMatchObject({ ammo: { value: 0, showNoFire: true } });
   });
 
   it('retains the respawn countdown and no-fire strip when a disconnected robot dies', () => {

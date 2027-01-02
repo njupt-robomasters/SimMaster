@@ -215,7 +215,7 @@ describe('Native Parity UI & Controls Suite', () => {
     expect(switchPlayerRobot).not.toHaveBeenCalled();
   });
 
-  it('1. SoloSetupPanel exposes 允许额外视角 (allowExtraCameras) and wires it into store & multiplayer createRoom', async () => {
+  it('1. SoloSetupPanel exposes 辅助信息增强 (assistInfoEnhanced) and wires it into store & multiplayer createRoom', async () => {
     let finish!: () => void;
     const pending = new Promise<void>((resolve) => { finish = resolve; });
     const createRoomSpy = vi.fn(() => pending);
@@ -233,31 +233,31 @@ describe('Native Parity UI & Controls Suite', () => {
 
     const container = await mount(<SoloSetupPanel />);
     const fairnessBox = container.querySelector('[data-fairness-container]');
-    expect(fairnessBox?.textContent).toContain('允许额外视角');
+    expect(fairnessBox?.textContent).toContain('辅助信息增强');
 
-    const extraCamSwitch = Array.from(container.querySelectorAll('button[role="switch"]')).find(
-      (btn) => btn.textContent?.includes('允许额外视角'),
+    const assistSwitch = Array.from(container.querySelectorAll('button[role="switch"]')).find(
+      (btn) => btn.textContent?.includes('辅助信息增强'),
     ) ?? null;
-    expect(extraCamSwitch).not.toBeNull();
-    expect(useAppStore.getState().lobbyRules.allowExtraCameras).toBe(true);
+    expect(assistSwitch).not.toBeNull();
+    expect(useAppStore.getState().lobbyRules.assistInfoEnhanced).toBe(true);
 
-    await click(extraCamSwitch);
-    expect(useAppStore.getState().lobbyRules.allowExtraCameras).toBe(false);
+    await click(assistSwitch);
+    expect(useAppStore.getState().lobbyRules.assistInfoEnhanced).toBe(false);
 
     // The mode change restores defaults. Customize the online room before submitting.
     const openMatchTab = Array.from(container.querySelectorAll('button[role="tab"]')).find(
       (b) => b.textContent?.trim() === '开放联机',
     ) ?? null;
     await click(openMatchTab);
-    expect(useAppStore.getState().lobbyRules.allowExtraCameras).toBe(true);
-    await click(extraCamSwitch);
+    expect(useAppStore.getState().lobbyRules.assistInfoEnhanced).toBe(true);
+    await click(assistSwitch);
     const launchBtn = Array.from(container.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('创建房间并加入'),
     ) ?? null;
     await click(launchBtn);
     expect(createRoomSpy).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
-        rules: expect.objectContaining({ allowExtraCameras: false }),
+        rules: expect.objectContaining({ assistInfoEnhanced: false }),
       }),
     );
     expect(launchBtn!.disabled).toBe(true);

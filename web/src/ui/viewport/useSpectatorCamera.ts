@@ -13,7 +13,7 @@ type Members = ReadonlyMap<number, { isOnline: boolean }>;
 export function useSpectatorCamera(isSpectator: boolean, membersByRobotId: Members) {
   const inputRef = useRef<InputAdapter | null>(null);
   const cameraMode = useAppStore((s) => s.cameraMode);
-  const allowExtraCameras = useAppStore((s) => s.lobbyRules.allowExtraCameras);
+  const assistInfoEnhanced = useAppStore((s) => s.lobbyRules.assistInfoEnhanced);
   const [spectatorObservedRobotId, setSpectatorObservedRobotId] = useState<number>(0);
   const membersByRobotIdRef = useRef(membersByRobotId);
   membersByRobotIdRef.current = membersByRobotId;
@@ -26,7 +26,7 @@ export function useSpectatorCamera(isSpectator: boolean, membersByRobotId: Membe
       simMasterRuntime.session.getObservedRobotId(), membersByRobotIdRef.current,
     );
     if (!isCameraModeAllowed(mode, {
-      isSpectator: curSpectator, hasSpectatorTarget, allowExtraCameras: st.lobbyRules.allowExtraCameras,
+      isSpectator: curSpectator, hasSpectatorTarget, allowExtraCameras: st.lobbyRules.assistInfoEnhanced,
     })) {
       if (curSpectator) inputRef.current?.setDriverContext({ hasSpectatorFollowTarget: false });
       inputRef.current?.setCameraMode(curSpectator ? (st.cameraMode >= 3 ? st.cameraMode : 3) : 1);
@@ -91,7 +91,7 @@ export function useSpectatorCamera(isSpectator: boolean, membersByRobotId: Membe
   useEffect(() => {
     if (!isSpectator) {
       if (spectatorObservedRobotId !== 0) setSpectatorObservedRobotId(0);
-      if (!isCameraModeAllowed(cameraMode, { isSpectator, hasSpectatorTarget: false, allowExtraCameras })) {
+      if (!isCameraModeAllowed(cameraMode, { isSpectator, hasSpectatorTarget: false, allowExtraCameras: assistInfoEnhanced })) {
         handleSelectCameraMode(1, true);
       }
       return;
@@ -115,7 +115,7 @@ export function useSpectatorCamera(isSpectator: boolean, membersByRobotId: Membe
     }
   }, [
     isSpectator, cameraMode, observedRobotOnline, spectatorObservedRobotId,
-    effectiveSpectatorObsId, allowExtraCameras, handleSelectCameraMode,
+    effectiveSpectatorObsId, assistInfoEnhanced, handleSelectCameraMode,
   ]);
 
   return {

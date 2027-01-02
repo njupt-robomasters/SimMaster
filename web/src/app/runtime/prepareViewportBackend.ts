@@ -1,4 +1,5 @@
 import type { ArenaId, IRenderBackend, RenderFrameState, RenderQualityConfig, VenueId } from '@/contracts';
+import { shouldShowOverheadHealthBars } from '@/contracts/CameraPermissions';
 import { computeMenuOrbitPose } from '@/sim';
 import { useAppStore } from '@/store';
 import { measureLogicalViewportSize } from '../PhoneViewport';
@@ -26,9 +27,15 @@ export interface PrewarmableBackend extends IRenderBackend {
 }
 
 export function effectiveQuality(): RenderQualityConfig {
-  const { renderQuality, lobbyRules } = useAppStore.getState();
-  if (!renderQuality.showOverheadHealthBars || lobbyRules.allowOverheadHealthBars) return renderQuality;
-  return { ...renderQuality, showOverheadHealthBars: false };
+  const { renderQuality, lobbyRules, selectedTeam, selectedRobotId } = useAppStore.getState();
+  const isSpectator = selectedTeam === 'spectator' || selectedRobotId <= 0;
+  const showOverheadHealthBars = shouldShowOverheadHealthBars({
+    isSpectator,
+    renderQualityEnabled: renderQuality.showOverheadHealthBars,
+    assistInfoEnhanced: lobbyRules.assistInfoEnhanced,
+  });
+  if (renderQuality.showOverheadHealthBars === showOverheadHealthBars) return renderQuality;
+  return { ...renderQuality, showOverheadHealthBars };
 }
 
 // Give the live canvas its frame first, then take one preparation batch.

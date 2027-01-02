@@ -118,11 +118,9 @@ export function robotStatusDisplay(robot: MatchRobotSnapshot, snapshot: MatchSna
   const heavy = isHeavyId(robot.robotId);
   const showExperience = showLevel && !heavy && robot.level < levelCap;
   const expInfo = computeExpProgress(robot.level, robot.experience, levelCap);
-  const launcherStatus = robot.heavyInstalled ? 'hud.launcherInstalled' :
-    robot.heavyUnlocked ? 'hud.launcherReady' : 'hud.launcherLocked';
 
   return {
     factionHex, factionGlow, hpMax, hpVal, hpRatio, statusMeta, isInCombat, isCustomOverride,
-    showLevel, showExperience, expInfo, assemblyLevel, heavy, launcherStatus,
+    showLevel, showExperience, expInfo, heavy,
   };
 }

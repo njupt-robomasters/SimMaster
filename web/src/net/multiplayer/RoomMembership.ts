@@ -13,9 +13,7 @@ export function sanitizeLobbyRules(raw: Partial<LobbyRules>, fallback = getDefau
   const result = { ...fallback };
   for (const key of Object.keys(result) as (keyof LobbyRules)[]) {
     const value = raw[key];
-    if (key === 'minimapVisibility') {
-      if (value === 0 || value === 1 || value === 2) result[key] = value;
-    } else if (typeof value === 'boolean') result[key] = value;
+    if (typeof value === 'boolean') result[key] = value;
   }
   return result;
 }
@@ -23,8 +21,7 @@ export function sanitizeLobbyRules(raw: Partial<LobbyRules>, fallback = getDefau
 export function extractLobbyRulesFromMeta(raw: NonNullable<RoomMetaMsg['rules']>) {
   return sanitizeLobbyRules(raw, {
     allowDirectControl: false, allowManualSentryControl: false, allowRobotUpright: false,
-    allowExtraCameras: false, showEnemyInfo: false, allowOverheadHealthBars: false,
-    allowDebugMode: false, minimapVisibility: 0,
+    allowDebugMode: false, assistInfoEnhanced: false,
   });
 }
 

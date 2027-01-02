@@ -211,7 +211,10 @@ describe('SettlementOverlay native 1:1 close & reset UX parity', () => {
     const overlay = document.body.querySelector<HTMLElement>('[data-settlement-overlay]');
     expect(overlay).not.toBeNull();
     expect(overlay!.querySelector('[data-settlement-reset-btn]')).toBeNull();
-    expect(overlay!.querySelectorAll('button')).toHaveLength(0);
+    // Desktop provides a top-right × close button while withholding the host reset button
+    const buttons = Array.from(overlay!.querySelectorAll('button'));
+    expect(buttons).toHaveLength(1);
+    expect(buttons[0].hasAttribute('data-settlement-close-btn')).toBe(true);
 
     const waitHint = overlay!.querySelector<HTMLElement>('[data-settlement-wait-host]');
     expect(waitHint).not.toBeNull();

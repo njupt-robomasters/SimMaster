@@ -128,10 +128,7 @@ describe('WT-23: Offline vs Online Fairness Defaults, 控制规则 Title & Rule 
         allowDirectControl: true,
         allowManualSentryControl: true,
         allowRobotUpright: true,
-        minimapVisibility: 2,
-        allowOverheadHealthBars: true,
-        showEnemyInfo: true,
-        allowExtraCameras: true,
+        assistInfoEnhanced: true,
         allowDebugMode: false,
       });
 
@@ -152,7 +149,7 @@ describe('WT-23: Offline vs Online Fairness Defaults, 控制规则 Title & Rule 
     ) ?? null;
     await click(openMatchTab);
     expect(useAppStore.getState().lobbyRules).toEqual(getDefaultLobbyRulesForMode('rmuc2027_7v7', true));
-    expect(useAppStore.getState().lobbyRules.minimapVisibility).toBe(2);
+    expect(useAppStore.getState().lobbyRules.assistInfoEnhanced).toBe(true);
 
     // Switch arena to 3V3 / 1V1 / 实验平地 in Multiplayer
     const clickArena = (label: string) => {
@@ -161,23 +158,23 @@ describe('WT-23: Offline vs Online Fairness Defaults, 控制规则 Title & Rule 
     };
     await clickArena('RMUL 2027 3V3 赛场');
     expect(useAppStore.getState().lobbyRules).toEqual(getDefaultLobbyRulesForMode('rmul2027_3v3', true));
-    expect(useAppStore.getState().lobbyRules.minimapVisibility).toBe(2);
+    expect(useAppStore.getState().lobbyRules.assistInfoEnhanced).toBe(true);
 
     await clickArena('RMUL 2027 1V1 赛场');
     expect(useAppStore.getState().lobbyRules).toEqual(getDefaultLobbyRulesForMode('rmul2027_1v1', true));
-    expect(useAppStore.getState().lobbyRules.minimapVisibility).toBe(2);
+    expect(useAppStore.getState().lobbyRules.assistInfoEnhanced).toBe(true);
 
     await clickArena('实验平地');
     expect(useAppStore.getState().lobbyRules).toEqual(getDefaultLobbyRulesForMode('lab_flat', true));
-    expect(useAppStore.getState().lobbyRules.minimapVisibility).toBe(2);
+    expect(useAppStore.getState().lobbyRules.assistInfoEnhanced).toBe(true);
 
-    // Switch back to 关闭联机 -> Solo defaults restored (minimapVisibility = 2)
+    // Switch back to 关闭联机 -> Solo defaults restored (assistInfoEnhanced = true)
     const soloTab = Array.from(container.querySelectorAll('button[role="tab"]')).find(
       (b) => b.textContent?.trim() === '关闭联机',
     ) ?? null;
     await click(soloTab);
     expect(useAppStore.getState().lobbyRules).toEqual(getDefaultLobbyRulesForMode('lab_flat', false));
-    expect(useAppStore.getState().lobbyRules.minimapVisibility).toBe(2);
+    expect(useAppStore.getState().lobbyRules.assistInfoEnhanced).toBe(true);
   });
 
   it('renders identical control and visibility rule order in BOTH SoloSetupPanel and RoomFairnessSection', async () => {
@@ -185,9 +182,7 @@ describe('WT-23: Offline vs Online Fairness Defaults, 控制规则 Title & Rule 
       '允许游戏直控',
       '哨兵手动控制',
       '允许一键扶正',
-      '允许额外视角',
-      '显示敌方信息',
-      '头顶血条',
+      '辅助信息增强',
     ];
 
     // 1. SoloSetupPanel
@@ -305,13 +300,13 @@ describe('WT-23: Zero 「开房」 Copy, Pinned Top-Left Room Code, Non-Yellow H
     // 4. Toggling multiplayer OFF in HudRoomPanel restores Solo defaults cleanly
     await click(popover.querySelector('[data-room-tab="settings"]'));
     act(() => useAppStore.getState().setLobbyRules(getDefaultLobbyRulesForMode('rmuc2027_7v7', true)));
-    expect(useAppStore.getState().lobbyRules.minimapVisibility).toBe(2);
+    expect(useAppStore.getState().lobbyRules.assistInfoEnhanced).toBe(true);
     const mpSwitch = popover.querySelector<HTMLButtonElement>('[data-enable-multiplayer-row] button[role="switch"]');
     await click(mpSwitch);
     await click(popover.querySelector('[data-confirm-solo-btn]'));
     expect(useAppStore.getState().currentRoom).toBeNull();
     expect(useAppStore.getState().lobbyRules).toEqual(getDefaultLobbyRulesForMode('rmuc2027_7v7', false));
-    expect(useAppStore.getState().lobbyRules.minimapVisibility).toBe(2);
+    expect(useAppStore.getState().lobbyRules.assistInfoEnhanced).toBe(true);
   });
 
 });
