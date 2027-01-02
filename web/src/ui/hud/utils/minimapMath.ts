@@ -1,5 +1,5 @@
 import { BASE_ZONE_BOUNDARIES } from '@/contracts/RmucField';
-import { MinimapVisibilityMode, type ArenaId, type MatchSnapshot, type QuatTuple, type TeamSide } from '@/contracts';
+import type { ArenaId, MatchSnapshot, QuatTuple, TeamSide } from '@/contracts';
 import { RefereeBuffKind, RefereeBuffSource } from '@/sim/referee/RuleSet2027';
 import type { MinimapRobotPose } from '../hudTypes';
 
@@ -124,31 +124,26 @@ export function worldYawToMinimapAngleRad(yawRad: number): number {
   return Math.atan2(Math.sin(yawRad), -Math.cos(yawRad));
 }
 
-export const MINIMAP_LABELS = {
-  [MinimapVisibilityMode.Off]: 'web.room.minimapOff',
-  [MinimapVisibilityMode.TeamOnly]: 'web.room.minimapTeam',
-  [MinimapVisibilityMode.Both]: 'web.room.minimapAll',
-} as const;
+export type ResolvedMinimapMode = 'team' | 'both';
 
-export function minimapOptions(t: (key: string) => string, disabled = false) {
-  return [MinimapVisibilityMode.Off, MinimapVisibilityMode.TeamOnly, MinimapVisibilityMode.Both]
-    .map(value => ({ value, label: t(MINIMAP_LABELS[value]), disabled }));
-}
+export const MINIMAP_LABELS: Readonly<Record<ResolvedMinimapMode, string>> = {
+  team: 'web.room.minimapTeam',
+  both: 'web.room.minimapAll',
+};
 
-/** Host and administrator privileges do not confer spectator map access. */
-export function resolveMapVisibility(viewerTeam: TeamSide, mode: MinimapVisibilityMode): MinimapVisibilityMode {
-  if (viewerTeam === 'spectator' || mode === MinimapVisibilityMode.Both) return MinimapVisibilityMode.Both;
-  return mode === MinimapVisibilityMode.TeamOnly ? mode : MinimapVisibilityMode.Off;
+/** Spectators always see both teams; seated players (including host/admin) strictly obey `assistInfoEnhanced`. */
+export function resolveMapVisibility(viewerTeam: TeamSide, assistInfoEnhanced: boolean): ResolvedMinimapMode {
+  if (viewerTeam === 'spectator' || assistInfoEnhanced) return 'both';
+  return 'team';
 }
 
 export function filterVisibleRobotsForMinimap(
   robots: readonly MinimapRobotPose[],
   viewerTeam: TeamSide,
-  minimapVisibility: MinimapVisibilityMode,
+  assistInfoEnhanced: boolean,
 ): MinimapRobotPose[] {
-  const mode = resolveMapVisibility(viewerTeam, minimapVisibility);
-  if (mode === MinimapVisibilityMode.Off) return [];
-  const visible = mode === MinimapVisibilityMode.Both ? robots.slice() : robots.filter(r => r.team === viewerTeam);
+  const mode = resolveMapVisibility(viewerTeam, assistInfoEnhanced);
+  const visible = mode === 'both' ? robots.slice() : robots.filter(r => r.team === viewerTeam);
   const layer = (r: MinimapRobotPose) => r.isLocalPlayer ? 2 : Number(r.isAlive);
   return visible.sort((a, b) => layer(a) - layer(b));
 }

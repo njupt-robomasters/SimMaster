@@ -28,7 +28,7 @@ import { formatSeatBadge } from './room/roomMemberLinks';
 import { isRoomMemberSpectator, selectRemovableRegularUids, selectRevocableAdminUids } from './room/roomMemberHelpers';
 import { copyRoomText } from './room/roomClipboard';
 import { HandheldRoom } from './room/HandheldRoom';
-import { RoomCapsuleTrigger } from './room/RoomCapsuleTrigger';
+import { RoomCapsuleTrigger, type RoomCapsuleConnectionStatus } from './room/RoomCapsuleTrigger';
 import { RoomFairnessSection } from './room/RoomFairnessSection';
 import { RoomFormationSection, resolveFormationPermissions } from './room/RoomFormationSection';
 import { RoomMembersAndAdminsSection } from './room/RoomMembersAndAdminsSection';
@@ -93,22 +93,31 @@ export function HudRoomPanel({
     if (competitionBlocked) setActiveTab('settings');
   }, [competitionBlocked]);
   const [remarkDraft, setRemarkDraft] = useState(() => identity?.displayName ?? '');
-  const [formations, setFormations] = useState<MatchStartingFormations>(() => activeSession.getStartingFormations());
   const [enablingMultiplayer, setEnablingMultiplayer] = useState(false), [confirmLeaveSolo, setConfirmLeaveSolo] = useState(false);
+
+  const selfUid = identity?.publicPlayerId ?? 'local-self';
+  const selfMember = roomMembers.find(m => m.uid === selfUid && m.isVerifiedIdentity && m.isOnline);
+  const isGuestPendingConnection = Boolean(currentRoom && !selfMember);
+  const isPanelOpen = expanded || Boolean(onDrawerClose);
+
+  const [formations, setFormations] = useState<MatchStartingFormations>(() => activeSession.getStartingFormations());
   const [mpAccess, setMpAccess] = useState(() => activeMultiplayer.getSnapshot());
   const anchorPos = useRoomPopoverBehavior({
     expanded: !onDrawerClose && expanded, setExpanded, blockingModalOpen, triggerRef, popoverRef, hudScale: scale,
   });
 
+  // Subscribe to formation & multiplayer snapshots ONLY when expanded/drawer-open (or guest connecting).
   useEffect(() => {
+    if (!isPanelOpen) return;
     setFormations(activeSession.getStartingFormations());
     return activeSession.subscribeFormations(setFormations);
-  }, [activeSession]);
+  }, [activeSession, isPanelOpen]);
 
   useEffect(() => {
+    if (!isPanelOpen && !isGuestPendingConnection) return;
     setMpAccess(activeMultiplayer.getSnapshot());
     return activeMultiplayer.subscribe(setMpAccess);
-  }, [activeMultiplayer]);
+  }, [activeMultiplayer, isPanelOpen, isGuestPendingConnection]);
   useEffect(() => {
     if (!currentRoom && confirmLeaveSolo) setConfirmLeaveSolo(false);
   }, [currentRoom, confirmLeaveSolo]);
@@ -117,9 +126,6 @@ export function HudRoomPanel({
     if (identity?.displayName) setRemarkDraft(identity.displayName);
   }, [identity?.displayName]);
 
-  const selfUid = identity?.publicPlayerId ?? 'local-self';
-  const selfMember = roomMembers.find(m => m.uid === selfUid && m.isVerifiedIdentity && m.isOnline);
-  const isGuestPendingConnection = Boolean(currentRoom && !selfMember);
   const isLocalHost = !currentRoom || Boolean(selfMember && selfUid === hostUid);
   const isLocalActingHost = isLocalHost && !!ownerUid && ownerUid !== hostUid;
   const isLocalAdmin = Boolean(selfMember?.isAdmin);
@@ -148,6 +154,11 @@ export function HudRoomPanel({
   ]);
   const specCount = effectiveMembers.filter(isRoomMemberSpectator).length;
   const playerCount = effectiveMembers.length - specCount;
+  const capsuleConnectionStatus: RoomCapsuleConnectionStatus = !currentRoom
+    ? 'solo'
+    : isGuestPendingConnection
+      ? (mpAccess.status === 'error' ? 'error' : 'connecting')
+      : 'connected';
   const roleBadgeText = !currentRoom
     ? '单机'
     : isGuestPendingConnection
@@ -184,6 +195,20 @@ export function HudRoomPanel({
       return;
     }
     if (!currentRoom) patchLobbyRules(patch);
+    if (!currentRoom && patch.allowManualSentryControl === false && !commands.updateLobbyRules) {
+      const st = useAppStore.getState();
+      if (st.selectedTeam !== 'spectator' && st.selectedRobotId > 0 && st.selectedRobotId % 100 === 7) {
+        const msg = st.language === 'en-US'
+          ? 'Manual sentry control was disabled; returned to spectator'
+          : '房间已关闭哨兵手动控制，已退出至观战席';
+        st.pushToast('warning', msg, 3200, 'room:sentry-manual-disabled');
+        if (st.commands.selectSeat) void st.commands.selectSeat(0, 1);
+        else {
+          st.setPlayerSelection({ team: 'spectator', robotId: 0 });
+          st.setCameraMode(3);
+        }
+      }
+    }
     void commands.updateLobbyRules?.({ ...lobbyRules, ...patch });
   };
 
@@ -335,7 +360,7 @@ export function HudRoomPanel({
   };
 
   const handleSaveRemark = () => {
-    const name = remarkDraft.trim();
+    const name = remarkDraft.trim().slice(0, 32);
     if (name) void commands.renameIdentity?.(name);
   };
 
@@ -486,6 +511,7 @@ export function HudRoomPanel({
       ) : (
         <RoomCapsuleTrigger
           expanded={expanded} canManageRoom={canManageRoom} hasRoom={Boolean(currentRoom)}
+          connectionStatus={capsuleConnectionStatus}
           capsuleTitle={capsuleTitle} roomCode={roomCode} copiedKey={copiedKey}
           playerCount={playerCount} specCount={specCount} roleBadgeText={roleBadgeText}
           onToggle={() => setExpanded((v) => !v)} onCopyCode={() => { if (roomCode) void copyValue(roomCode, 'capsule', '房间号'); }}

@@ -119,10 +119,19 @@ function strokeRing(ctx: CanvasRenderingContext2D, radius: number, color: string
   ctx.stroke();
 }
 
+export function computeFireLockProgress(remainingSec: number, totalDurationSec?: number): number {
+  if (!Number.isFinite(remainingSec) || remainingSec <= 0) return 0;
+  // Permanent match-duration locks (> 20s) hold a solid full red ring.
+  if (remainingSec > 20) return 1;
+  const fallbackTotal = remainingSec > 2 ? 15 : 2;
+  const total = Math.max(totalDurationSec && Number.isFinite(totalDurationSec) ? totalDurationSec : 0, fallbackTotal, remainingSec);
+  return Math.max(0, Math.min(1, remainingSec / total));
+}
+
 function drawFireLock(ctx: CanvasRenderingContext2D, lock: ReticleFireLock) {
   const fireLockRem = lock.tenths / 10;
   const lockRadius = innerR + 14;
-  const progress = Math.max(0, Math.min(1, 1 - fireLockRem / Math.max(2, fireLockRem)));
+  const progress = computeFireLockProgress(fireLockRem, lock.durationSeconds);
   strokeRing(ctx, lockRadius, 'rgba(18, 26, 36, 0.45)', 7.5);
   ctx.strokeStyle = RETICLE_HEAT_HOT_COLOR;
   ctx.lineWidth = 8;
@@ -167,6 +176,9 @@ export function drawHeatRing(
     drawArc(ctx, innerR, innerR, -90, endDeg);
   }
 
+  // Permanent / timed fire-lock ring & red label MUST render independently of overheat banner.
+  if (lock.locked) drawFireLock(ctx, lock);
+
   if (heat.isHeatExceeded) {
     ctx.font = '700 15px "Microsoft YaHei UI", sans-serif';
     ctx.fillStyle = '#FF5258';
@@ -174,7 +186,6 @@ export function drawHeatRing(
     ctx.textBaseline = 'middle';
     ctx.fillText('热量超限', cx, cy);
   } else {
-    if (lock.locked) drawFireLock(ctx, lock);
     drawCrosshair(ctx, lock.locked);
   }
 }

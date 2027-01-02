@@ -16,6 +16,7 @@ export const OUTPOST_MAX_HP_REF = 1000;
 
 const RED_CORE_STYLE: TechCoreLightStyle = {
   teamColor: PROP_RED,
+  opposingTeamColor: PROP_BLUE,
   unlitColor: PROP_CORE_UNLIT,
   diffuserDark: PROP_DIFFUSER_DARK,
   litColorScale: 0.18,
@@ -24,7 +25,11 @@ const RED_CORE_STYLE: TechCoreLightStyle = {
   whiteActiveIntensity: 9.5,
 };
 
-const BLUE_CORE_STYLE: TechCoreLightStyle = { ...RED_CORE_STYLE, teamColor: PROP_BLUE };
+const BLUE_CORE_STYLE: TechCoreLightStyle = {
+  ...RED_CORE_STYLE,
+  teamColor: PROP_BLUE,
+  opposingTeamColor: PROP_RED,
+};
 
 function setEmitter(material: THREE.MeshStandardMaterial, color: THREE.Color, intensity: number): void {
   material.emissive.copy(intensity ? color : OFF);
@@ -140,6 +145,7 @@ export function updatePropEmissiveMaterials(
         team === 0 ? redCoreRollDeg : blueCoreRollDeg,
         timeSec,
         team === 0 ? RED_CORE_STYLE : BLUE_CORE_STYLE,
+        team === 0 ? props.redCoreColor : props.blueCoreColor,
       );
       continue;
     }

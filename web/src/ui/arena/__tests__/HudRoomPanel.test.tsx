@@ -158,7 +158,7 @@ describe('Room panel, roles and formations', () => {
     expect(document.querySelector('[data-room-tab="members"], [data-room-tab="formation"], [data-member-row]')).toBeNull();
     const trigger = host.querySelector('[data-room-capsule-trigger]')!;
     expect(trigger.textContent).not.toMatch(/参赛|观赛|Playing|Watching/);
-    expect(document.querySelector('[data-room-popover]')!.textContent).toContain('小地图可见性');
+    expect(document.querySelector('[data-room-popover]')!.textContent).toContain('辅助信息增强');
     clickEl(trigger);
     expect(document.querySelector('[data-room-popover]')).toBeNull();
     clickEl(trigger);
@@ -178,30 +178,26 @@ describe('Room panel, roles and formations', () => {
 
     for (const label of [
       '控制规则', '允许游戏直控', '哨兵手动控制', '允许一键扶正',
-      '小地图可见性', '关闭', '仅己方',
-      '全部可见', '头顶血条', '显示敌方信息', '允许额外视角',
+      '辅助信息增强',
     ]) {
       expect(text).toContain(label);
     }
     expect(text).not.toContain('允许调试模式');
+    expect(text).not.toContain('小地图可见性');
+    expect(text).not.toContain('头顶血条');
+    expect(text).not.toContain('显示敌方信息');
+    expect(text).not.toContain('允许额外视角');
     expect(text).not.toContain('关闭后仅连接本地单片机引擎可参战');
     expect(text).not.toContain('同步底盘功率、弹速与散热参数');
 
     const fairnessSection = popover.querySelector('[data-room-fairness-section]')!;
     const switches = Array.from(fairnessSection.querySelectorAll('button[role="switch"]'));
-    expect(switches).toHaveLength(6);
-    const enemyInfoSwitch = switches[4];
-    const prevEnemyInfo = useAppStore.getState().lobbyRules.showEnemyInfo;
-    clickEl(enemyInfoSwitch);
-    expect(useAppStore.getState().lobbyRules.showEnemyInfo).toBe(!prevEnemyInfo);
-    expect(ruleSpy).toHaveBeenCalledWith(expect.objectContaining({ showEnemyInfo: !prevEnemyInfo }));
-
-    const allMapTab = Array.from(popover.querySelectorAll('button[role="tab"]')).find(
-      (b) => b.textContent?.trim() === '全部可见'
-    )!;
-    clickEl(allMapTab);
-    expect(useAppStore.getState().lobbyRules.minimapVisibility).toBe(2);
-    expect(ruleSpy).toHaveBeenLastCalledWith(expect.objectContaining({ minimapVisibility: 2 }));
+    expect(switches).toHaveLength(4);
+    const assistSwitch = switches[3];
+    const prevAssist = useAppStore.getState().lobbyRules.assistInfoEnhanced;
+    clickEl(assistSwitch);
+    expect(useAppStore.getState().lobbyRules.assistInfoEnhanced).toBe(!prevAssist);
+    expect(ruleSpy).toHaveBeenCalledWith(expect.objectContaining({ assistInfoEnhanced: !prevAssist }));
 
     // Switch store into multiplayer as non-host regular peer -> read-only banner + disabled switches
     ruleSpy.mockClear();
@@ -249,9 +245,9 @@ describe('Room panel, roles and formations', () => {
 
       // Segmented controls in 房间设置 use full-enclosed bordered pills (全包裹, zero thin bottom underline hairlines)
       const enclosedGroups = Array.from(popover.querySelectorAll('[data-enclosed-segmented="true"]'));
-      expect(enclosedGroups).toHaveLength(2);
+      expect(enclosedGroups).toHaveLength(1);
       const activePills = Array.from(popover.querySelectorAll('[data-segmented-active="true"]'));
-      expect(activePills).toHaveLength(2);
+      expect(activePills).toHaveLength(1);
       for (const pill of activePills) {
         expect(pill.className).toContain('border-[#38BDF8]');
         expect(pill.querySelector('.h-\\[2px\\]')).toBeNull();

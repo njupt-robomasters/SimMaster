@@ -107,8 +107,9 @@ export class RobotVisualInstance {
     this.root.name = `Robot_${robot.robotId}`;
     this.root.userData.robotId = robot.robotId;
     this.root.userData.isLocalPlayer = Boolean(robot.isLocalPlayer);
+    this.visualContainer.userData.industrialCameraSkipSubtree = true;
     this.root.add(this.visualContainer);
-    this.overlays = new RobotOverlays(this.root, robot.robotId, resources.shadows);
+    this.overlays = new RobotOverlays(this.root, robot.robotId, resources.shadows, resources.isWebGpu);
     this.installBody(robot, profile);
     parent.add(this.root);
   }
@@ -152,7 +153,8 @@ export class RobotVisualInstance {
       this.lights.update(robot, view.timeSec, this.armor, profile.healthBarUvReversed);
     }
 
-    const showBar = view.showBars && !hideFpvMount && !robot.isLocalPlayer;
+    // Spectators always see overhead bars; seated robots follow room rules while never blocking FPV.
+    const showBar = view.showBars && !hideFpvMount;
     this.overlays.update(robot, hideEntireSelf, showBar);
   }
 
@@ -197,12 +199,12 @@ export class RobotVisualInstance {
       if (node.name) namedNodes.set(node.name, node);
     });
     this.bindLinks(profile, namedNodes);
-    this.lights.mountHeatStrip(profile.manifest.mounts, namedNodes, robot.robotId);
+    this.lights.mountHeatStrip(profile.manifest.mounts, namedNodes, robot.robotId, this.resources.isWebGpu);
 
     const mounts = profile.manifest.mounts?.armor;
     if (profile.armorModule && mounts?.length) {
       const armor = mountRobotArmor(profile.armorModule, mounts, namedNodes);
-      tagRobotDynamicCacheKey(armor.screen, 'armor-screen:' + robot.robotId);
+      if (this.resources.isWebGpu) tagRobotDynamicCacheKey(armor.screen, 'armor-screen:' + robot.robotId);
       this.bindEnvironment(armor.screen);
       this.bindEnvironment(armor.body);
       this.armor = armor;
@@ -225,7 +227,7 @@ export class RobotVisualInstance {
       if (copy instanceof THREE.MeshStandardMaterial) {
         const group = robotMaterialGroup(profile.materialsCfg, copy.name);
         if (group === 'aux_led' || group === 'health_bar') {
-          this.lights.bindMaterial(copy, group, robotId);
+          this.lights.bindMaterial(copy, group, robotId, this.resources.isWebGpu);
         } else {
           tuneRobotMaterial(copy, group);
         }

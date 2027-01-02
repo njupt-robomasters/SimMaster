@@ -1461,6 +1461,9 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
       lastError: null,
     });
     expect(switchPreviewMock).toHaveBeenCalledWith('rmul2027_3v3', 'shenzhen_bay_sports_center_gymnasium');
+    // Remote arena sync awaits preview/asset preload before invoking session.startArena.
+    await Promise.resolve();
+    await Promise.resolve();
     expect(startArenaMock).toHaveBeenCalledWith(
       'rmul2027_3v3',
       'shenzhen_bay_sports_center_gymnasium',

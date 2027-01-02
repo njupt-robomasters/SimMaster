@@ -76,9 +76,9 @@ export interface RobotMatchStatusMsg {
   level?: number;
   rfidMask1?: number;
   rfidMask2?: number;
-  /** ProtobufJS wire alias for `rfid_mask_1`; automatically synchronized with `rfidMask1`. */
+  /** @deprecated Type-only compatibility alias for callers outside `net/`; wire uses `rfidMask1`/`rfidMask2`. */
   rfidMask_1?: number;
-  /** ProtobufJS wire alias for `rfid_mask_2`; automatically synchronized with `rfidMask2`. */
+  /** @deprecated Type-only compatibility alias for callers outside `net/`; wire uses `rfidMask1`/`rfidMask2`. */
   rfidMask_2?: number;
   currentHeat?: number;
   cooling?: number;
@@ -133,6 +133,7 @@ export interface RobotMatchStatusMsg {
   captureHoldSeconds?: number;
   overpowerRemainingSeconds?: number;
   customOverride?: boolean;
+  customOverrideMask?: number;
   chassisPowerLimitWatts?: number;
   customCoolingRate?: number;
 }
@@ -168,7 +169,17 @@ export interface TeamStatsMsg {
     timeLeft?: number;
     escape?: number;
   };
-  armor?: { used?: number; x?: number; y?: number; radius?: number; active?: boolean };
+  armor?: {
+    used?: number;
+    x?: number;
+    y?: number;
+    radius?: number;
+    active?: boolean;
+    shots?: number;
+    recentShots?: number;
+    recentHits?: number;
+    hits?: number[];
+  };
 }
 
 export interface ZoneStateMsg {
@@ -271,7 +282,6 @@ export interface MatchTickMsg {
   heatAccumulator?: number;
   currentRound?: number;
   totalRounds?: number;
-  lastEventSeverity?: number;
   resetSequence?: number;
   redFortressSeconds?: number;
   blueFortressSeconds?: number;

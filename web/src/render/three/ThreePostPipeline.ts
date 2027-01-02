@@ -63,15 +63,18 @@ function postImaging(
   };
 }
 
-function postLayoutKey(msaa: boolean, smaa: boolean, bloom: boolean): string {
-  return `${msaa ? 1 : 0}|${smaa ? 1 : 0}|${bloom ? 1 : 0}`;
+function postLayoutKey(msaa: boolean, smaa: boolean, bloom: boolean, rcas: boolean): string {
+  return `${msaa ? 1 : 0}|${smaa ? 1 : 0}|${bloom ? 1 : 0}|${rcas ? 1 : 0}`;
 }
 
 /** Owns the active and staged post passes for one scene. Commit and the first live draw share a turn. */
 export class ThreePostPipeline {
   private webglPost: WebGlPost | null = null;
   private webGpuBloom: WebGpuPostSharpPipelineHandle | null = null;
-  private retiredWebGpuBloom: WebGpuPostSharpPipelineHandle | null = null;
+  private readonly pendingRetiredWebGpu = new Set<WebGpuPostSharpPipelineHandle>();
+  private readonly scheduledRetiredWebGpu = new Set<WebGpuPostSharpPipelineHandle>();
+  private readonly retirementFrames = new Set<{ id: number }>();
+  private readonly retirementTimers = new Set<ReturnType<typeof setTimeout>>();
   private webGpuBloomInitPromise: Promise<void> | null = null;
   private webGpuBloomSwapSeq = 0;
   private postInitFailedKey = '';
@@ -103,8 +106,8 @@ export class ThreePostPipeline {
       this.retirePostPipelines();
       return;
     }
-    if (this.device.isWebGpu) void this.tryInitWebGpuBloom();
-    else if (!this.webglPost || this.webglPost.msaaEnabled !== Boolean(quality.msaa)) this.initWebGl2Bloom();
+    if (this.device.isWebGpu) void this.tryInitWebGpuBloom(postOptions(quality));
+    else if (!this.webglPost || this.webglPost.msaaEnabled !== Boolean(quality.msaa)) this.initWebGl2Bloom(quality);
   }
 
   commit(): boolean {
@@ -167,7 +170,8 @@ export class ThreePostPipeline {
         !this.webGpuBloom ||
         this.webGpuBloom.msaaEnabled !== params.msaaEnabled ||
         this.webGpuBloom.smaaEnabled !== params.smaaEnabled ||
-        (this.webGpuBloom.bloomEnabled ?? true) !== Boolean(params.bloomEnabled)
+        (this.webGpuBloom.bloomEnabled ?? true) !== Boolean(params.bloomEnabled) ||
+        (this.webGpuBloom.rcasEnabled ?? true) !== Boolean(params.rcasEnabled)
       );
       const rebuildGl = Boolean(this.device.webgl) && (
         !this.webglPost || this.webglPost.msaaEnabled !== params.msaaEnabled
@@ -218,32 +222,31 @@ export class ThreePostPipeline {
     const params = postImaging(imaging, exposure, wantBloom, previewAimbot);
     const wantMsaa = Boolean(q.msaa);
     const wantSmaa = Boolean(q.msaa && q.preset === 'ultra');
-    const layoutKey = postLayoutKey(wantMsaa, wantSmaa, wantBloom);
-    const current = this.currentQuality();
+    const wantRcas = params.rcasSharpness > 1e-4;
+    const layoutKey = postLayoutKey(wantMsaa, wantSmaa, wantBloom, wantRcas);
 
     if (this.device.isWebGpu) {
       const needsGpuRebuild =
         !this.webGpuBloom ||
         this.webGpuBloom.msaaEnabled !== wantMsaa ||
         this.webGpuBloom.smaaEnabled !== wantSmaa ||
-        (this.webGpuBloom.bloomEnabled ?? true) !== wantBloom;
+        (this.webGpuBloom.bloomEnabled ?? true) !== wantBloom ||
+        (this.webGpuBloom.rcasEnabled ?? true) !== wantRcas;
       if (needsGpuRebuild && !this.webGpuBloomInitPromise && this.postInitFailedKey !== layoutKey) {
-        current.msaa = wantMsaa;
-        current.preset = q.preset;
-        current.bloom = q.bloom;
         void this.tryInitWebGpuBloom({
           ...postOptions(q),
           msaaEnabled: wantMsaa,
           smaaEnabled: wantSmaa,
           bloomEnabled: wantBloom,
+          rcasEnabled: wantRcas,
+          bloomStrength: params.bloomStrength,
+          bloomThreshold: params.bloomThreshold,
+          sharpness: params.rcasSharpness,
         });
       }
     } else if (this.device.webgl) {
       if ((!this.webglPost || this.webglPost.msaaEnabled !== wantMsaa) && this.postInitFailedKey !== layoutKey) {
-        current.msaa = wantMsaa;
-        current.preset = q.preset;
-        current.bloom = q.bloom;
-        this.initWebGl2Bloom();
+        this.initWebGl2Bloom(q);
       }
     }
 
@@ -282,17 +285,41 @@ export class ThreePostPipeline {
     this.view.renderer.render(this.view.scene, this.view.mainCamera);
   }
 
+  /** Retire old WebGPU post pipelines strictly 2 animation frames after the replacement draws. */
   private flushRetiredWebGpuPost(): void {
-    if (!this.retiredWebGpuBloom) return;
-    queueMicrotask(() => {
-      const retired = this.retiredWebGpuBloom;
-      if (!retired) return;
-      this.retiredWebGpuBloom = null;
-      try {
-        retired.disposeResources();
-      } catch {
-        // The device may already have been released.
+    if (!this.pendingRetiredWebGpu.size) return;
+    const batch = Array.from(this.pendingRetiredWebGpu);
+    this.pendingRetiredWebGpu.clear();
+    for (const pipeline of batch) this.scheduledRetiredWebGpu.add(pipeline);
+
+    const release = () => {
+      for (const pipeline of batch) {
+        if (!this.scheduledRetiredWebGpu.delete(pipeline)) continue;
+        try {
+          pipeline.disposeResources();
+        } catch {
+          // The device may already have been released.
+        }
       }
+    };
+
+    if (typeof requestAnimationFrame !== 'function') {
+      const timer = setTimeout(() => {
+        this.retirementTimers.delete(timer);
+        release();
+      }, 34);
+      this.retirementTimers.add(timer);
+      return;
+    }
+
+    const frame = { id: 0 };
+    this.retirementFrames.add(frame);
+    frame.id = requestAnimationFrame(() => {
+      if (this.disposed) return;
+      frame.id = requestAnimationFrame(() => {
+        this.retirementFrames.delete(frame);
+        release();
+      });
     });
   }
 
@@ -305,16 +332,13 @@ export class ThreePostPipeline {
       this.webglPost = null;
     }
     if (this.webGpuBloom) {
-      this.retiredWebGpuBloom?.disposeResources();
-      this.retiredWebGpuBloom = this.webGpuBloom;
+      this.pendingRetiredWebGpu.add(this.webGpuBloom);
       this.webGpuBloom = null;
-      this.flushRetiredWebGpuPost();
     }
   }
 
   private activateWebGpuPost(pipeline: WebGpuPostSharpPipelineHandle): void {
-    this.retiredWebGpuBloom?.disposeResources();
-    this.retiredWebGpuBloom = this.webGpuBloom;
+    if (this.webGpuBloom) this.pendingRetiredWebGpu.add(this.webGpuBloom);
     this.webGpuBloom = pipeline;
     this.postInitFailedKey = '';
   }
@@ -323,11 +347,13 @@ export class ThreePostPipeline {
     if (this.disposed || !this.device.isWebGpu) return;
     const { msaaEnabled, smaaEnabled } = params;
     const bloomEnabled = Boolean(params.bloomEnabled);
+    const rcasEnabled = params.rcasEnabled !== false && params.sharpness > 1e-4;
     if (
       this.webGpuBloom &&
       this.webGpuBloom.msaaEnabled === msaaEnabled &&
       this.webGpuBloom.smaaEnabled === smaaEnabled &&
       (this.webGpuBloom.bloomEnabled ?? true) === bloomEnabled &&
+      (this.webGpuBloom.rcasEnabled ?? true) === rcasEnabled &&
       !this.webGpuBloomInitPromise
     ) {
       return;
@@ -335,7 +361,7 @@ export class ThreePostPipeline {
 
     // Keep presenting the previous pipeline until the replacement can draw a graded frame.
     const swapSeq = ++this.webGpuBloomSwapSeq;
-    const layoutKey = postLayoutKey(msaaEnabled, Boolean(smaaEnabled), bloomEnabled);
+    const layoutKey = postLayoutKey(msaaEnabled, Boolean(smaaEnabled), bloomEnabled, rcasEnabled);
     let initTask: Promise<void> | null = null;
     initTask = (async () => {
       try {
@@ -372,10 +398,12 @@ export class ThreePostPipeline {
     );
   }
 
-  private initWebGl2Bloom(): void {
+  private initWebGl2Bloom(q = this.currentQuality()): void {
     if (this.disposed || !this.device.webgl) return;
-    const q = this.currentQuality();
-    const layoutKey = postLayoutKey(Boolean(q.msaa), Boolean(q.msaa && q.preset === 'ultra'), displayBloom(q));
+    const opts = postOptions(q);
+    const layoutKey = postLayoutKey(
+      Boolean(opts.msaaEnabled), Boolean(opts.smaaEnabled), Boolean(opts.bloomEnabled), Boolean(opts.rcasEnabled),
+    );
     try {
       const post = this.createWebGlPost(q);
       this.webglPost?.dispose();
@@ -390,12 +418,20 @@ export class ThreePostPipeline {
   dispose(): void {
     this.disposed = true;
     this.staged?.cancel();
+    if (typeof cancelAnimationFrame === 'function') {
+      for (const frame of this.retirementFrames) cancelAnimationFrame(frame.id);
+    }
+    this.retirementFrames.clear();
+    for (const timer of this.retirementTimers) clearTimeout(timer);
+    this.retirementTimers.clear();
     this.webglPost?.dispose();
     this.webGpuBloom?.disposeResources();
-    this.retiredWebGpuBloom?.disposeResources();
+    for (const retired of this.pendingRetiredWebGpu) retired.disposeResources();
+    for (const retired of this.scheduledRetiredWebGpu) retired.disposeResources();
+    this.pendingRetiredWebGpu.clear();
+    this.scheduledRetiredWebGpu.clear();
     this.webglPost = null;
     this.webGpuBloom = null;
-    this.retiredWebGpuBloom = null;
     this.webGpuBloomInitPromise = null;
     this.postInitFailedKey = '';
     this.lastDrawUsedPost = false;

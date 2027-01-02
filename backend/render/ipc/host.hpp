@@ -36,6 +36,7 @@ class IHostedRenderer {
     virtual void load(const std::filesystem::path &arena) = 0;
     virtual bool ensureRobot(const std::string &profile) = 0;
     virtual bool viewportInFlight() const = 0;
+    virtual bool hasInFlight() const { return viewportInFlight(); }
     virtual void draw(const FrameState &frame, const Surface &main, const Surface &sensor) = 0;
     virtual platform::SystemLoad loadSample() { return {}; }
     virtual void poll() = 0;

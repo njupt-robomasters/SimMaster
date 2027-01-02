@@ -37,6 +37,7 @@ export class ArenaTransitions {
   private activeSwitchSeq = 0;
   private entryAssets?: AbortSignal;
   private activeAbortController: AbortController | null = null;
+  private activePreviewCancelFlag: { cancelled: boolean } | null = null;
 
   constructor(
     private readonly deps: ArenaDependencies,
@@ -58,10 +59,115 @@ export class ArenaTransitions {
   }
 
   cancelActiveAssetLoad(): void {
+    if (this.activePreviewCancelFlag) {
+      this.activePreviewCancelFlag.cancelled = true;
+    }
+    this.activeSwitchSeq += 1;
     this.progress.stopTasks();
     this.abortInFlightSwitch();
     this.deps.assets.cancelActiveLoad();
     this.progress.emit(null);
+  }
+
+  /**
+   * Single generational queue for live multiplayer arena switches: downloads the target
+   * arena/venue bundles BEFORE invoking `session.startArena`, discarding superseded switches.
+   */
+  async syncMultiplayerArena(params: {
+    arenaId: ArenaId;
+    venueId: VenueId;
+    profileId: string;
+    robotId: number;
+    cameraMode: CameraMode;
+    minResetSequence: number;
+  }): Promise<void> {
+    if (this.deps.lifetime.aborted) return;
+    this.progress.stopRestoreVisualProgress(false);
+    this.abortInFlightSwitch();
+
+    const seq = ++this.activeSwitchSeq;
+    const abortCtrl = new AbortController();
+    this.activeAbortController = abortCtrl;
+    const targetKey = makeVisualKey(params.arenaId, params.venueId);
+    const arenaLabel = getArenaDisplayLabel(params.arenaId);
+    const isSameVisual = this.viewport.activeKey === targetKey;
+
+    try {
+      const { roots, arenaBundle } = resolveArenaSwitchBundleRoots(
+        this.deps.assets.getManifest(),
+        params.arenaId,
+        params.venueId,
+      );
+
+      if (!isSameVisual) {
+        this.progress.beginSwitchProgress(seq, targetKey, arenaBundle, `正在切换赛场 · ${arenaLabel}`);
+        await waitOneAnimationFrame();
+        if (seq !== this.activeSwitchSeq || abortCtrl.signal.aborted || this.deps.lifetime.aborted) return;
+        this.reportCacheCheck(seq);
+      }
+
+      const loadResult = await this.loadNonBlockingBundles(
+        roots,
+        arenaBundle,
+        this.getArenaAssetLoadLabel(arenaLabel),
+        abortCtrl.signal,
+      );
+      if (
+        seq !== this.activeSwitchSeq ||
+        loadResult?.cancelled ||
+        abortCtrl.signal.aborted ||
+        this.deps.lifetime.aborted
+      ) {
+        return;
+      }
+
+      if (!isSameVisual) {
+        this.reportAssembly(seq, params.arenaId, loadResult);
+      }
+
+      await this.prepareNativeScene();
+      if (seq !== this.activeSwitchSeq || abortCtrl.signal.aborted || this.deps.lifetime.aborted) return;
+
+      if (!isSameVisual) {
+        this.viewport.emitArenaAssetsReady(params.arenaId, params.venueId);
+      }
+
+      const stNow = useAppStore.getState();
+      if (stNow.screen !== 'arena') return;
+      await this.deps.session.startArena(
+        params.arenaId,
+        params.venueId,
+        stNow.selectedProfileId || params.profileId,
+        params.robotId,
+        params.cameraMode,
+        { minResetSequence: params.minResetSequence },
+      );
+      if (seq !== this.activeSwitchSeq || abortCtrl.signal.aborted || this.deps.lifetime.aborted) return;
+
+      const latestStore = useAppStore.getState();
+      if (latestStore.screen === 'arena') {
+        latestStore.setMatchSnapshot(this.deps.session.getLatestMatchSnapshot());
+      }
+      if (!isSameVisual) {
+        const ready = await this.viewport.waitForArenaVisualReady(params.arenaId, params.venueId, this.viewport.timeoutMs);
+        if (seq === this.activeSwitchSeq && ready) {
+          this.reportFirstFrame(seq, params.arenaId, arenaLabel);
+        }
+      }
+      void this.syncCacheSummary();
+    } catch (err) {
+      if (!isAbortError(err) && seq === this.activeSwitchSeq && !abortCtrl.signal.aborted && !this.deps.lifetime.aborted) {
+        offlineLogger.warn(
+          'ARENA',
+          `Remote arena sync failed (${params.arenaId}): ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    } finally {
+      if (this.activeAbortController === abortCtrl) this.activeAbortController = null;
+      if (seq === this.activeSwitchSeq) {
+        this.progress.clearSwitchProgress(seq);
+      }
+    }
   }
 
   /** A cache hit still needs the active Engine root before sending scene commands. */
@@ -97,7 +203,9 @@ export class ArenaTransitions {
     const isVenueOnlyToggle = Boolean(prevVisual && prevVisual.arenaId === arenaId && prevVisual.venueId !== venueId);
     const arenaLabel = getArenaDisplayLabel(arenaId);
     const abortCtrl = new AbortController();
+    const cancelFlag = { cancelled: false };
     this.activeAbortController = abortCtrl;
+    this.activePreviewCancelFlag = cancelFlag;
 
     const revertStoreToPrevVisual = () => {
       if (!prevVisual) return;
@@ -116,6 +224,11 @@ export class ArenaTransitions {
           // Let the first overlay frame paint before touching the cache.
           this.progress.beginSwitchProgress(seq, targetKey, arenaBundle, `正在切换赛场 · ${arenaLabel}`);
           await waitOneAnimationFrame();
+          if (cancelFlag.cancelled) {
+            revertStoreToPrevVisual();
+            this.progress.clearSwitchProgress(seq);
+            return;
+          }
           if (seq !== this.activeSwitchSeq) return;
           if (abortCtrl.signal.aborted) {
             revertStoreToPrevVisual();
@@ -131,6 +244,11 @@ export class ArenaTransitions {
           this.getArenaAssetLoadLabel(arenaLabel),
           abortCtrl.signal,
         );
+        if (cancelFlag.cancelled) {
+          revertStoreToPrevVisual();
+          this.progress.clearSwitchProgress(seq);
+          return;
+        }
         if (seq !== this.activeSwitchSeq) return;
         if (loadResult?.cancelled || abortCtrl.signal.aborted) {
           revertStoreToPrevVisual();
@@ -155,13 +273,16 @@ export class ArenaTransitions {
         void this.syncCacheSummary();
       } catch (err) {
         if (isAbortError(err)) {
-          if (seq === this.activeSwitchSeq && abortCtrl.signal.aborted) revertStoreToPrevVisual();
-        } else {
-          if (seq === this.activeSwitchSeq && isVenueOnlyToggle) revertStoreToPrevVisual();
+          if (cancelFlag.cancelled || (seq === this.activeSwitchSeq && abortCtrl.signal.aborted)) {
+            revertStoreToPrevVisual();
+          }
+        } else if (seq === this.activeSwitchSeq && !abortCtrl.signal.aborted && !cancelFlag.cancelled) {
+          if (isVenueOnlyToggle) revertStoreToPrevVisual();
           offlineLogger.warn('ASSETS', `Arena switch failed (${arenaId}): ${err instanceof Error ? err.message : String(err)}`);
         }
       } finally {
         if (this.activeAbortController === abortCtrl) this.activeAbortController = null;
+        if (this.activePreviewCancelFlag === cancelFlag) this.activePreviewCancelFlag = null;
         if (seq === this.activeSwitchSeq) {
           this.activeSwitchKey = null;
           this.activeSwitchPromise = null;
@@ -298,7 +419,7 @@ export class ArenaTransitions {
       const rawNextCamMode: CameraMode = params.initialCameraMode ?? (effectiveRobotId > 0 ? 1 : 3);
       const isSpectator = effectiveRobotId <= 0;
       const nextCamMode = isCameraModeAllowed(rawNextCamMode, {
-        isSpectator, hasSpectatorTarget: false, allowExtraCameras: useAppStore.getState().lobbyRules.allowExtraCameras,
+        isSpectator, hasSpectatorTarget: false, allowExtraCameras: useAppStore.getState().lobbyRules.assistInfoEnhanced,
       }) ? rawNextCamMode : isSpectator ? 3 : 1;
       const options = params.joiningRoomCode ? { minResetSequence: this.deps.multiplayer.getArenaEpoch() }
         : params.slotVehicles ? { slotVehicles: params.slotVehicles } : undefined;
@@ -311,7 +432,8 @@ export class ArenaTransitions {
 
       if (needsVisualWait) {
         const ready = await this.viewport.waitForArenaVisualReady(params.arenaId, params.venueId, this.viewport.timeoutMs);
-        if (!ready && isCurrent()) throw new Error(this.viewport.failure?.message ?? '赛场首帧加载失败');
+        if (seq !== this.activeSwitchSeq || abortCtrl.signal.aborted || !isCurrent()) return;
+        if (!ready) throw new Error(this.viewport.failure?.message ?? '赛场首帧加载失败');
       }
       if (seq !== this.activeSwitchSeq || abortCtrl.signal.aborted || !isCurrent()) return;
 
@@ -344,7 +466,8 @@ export class ArenaTransitions {
       void this.deps.assets.prefetchStage3Audio({ deferToIdle: true, signal: this.deps.lifetime });
       this.deps.onEntered();
     } catch (err) {
-      if (!isAbortError(err)) {
+      const superseded = seq !== this.activeSwitchSeq || abortCtrl.signal.aborted || !isCurrent();
+      if (!isAbortError(err) && !superseded) {
         const msg = err instanceof Error ? err.message : String(err);
         offlineLogger.error('ARENA', `Failed to enter arena: ${msg}`);
         useAppStore
@@ -381,11 +504,11 @@ export class ArenaTransitions {
     });
   }
 
-  private reportFirstFrame(seq: number, arenaId: ArenaId, arenaLabel: string): void {
+  private reportFirstFrame(seq: number, _arenaId: ArenaId, arenaLabel: string): void {
     this.progress.advanceSwitchProgress(seq, {
       percent: 100,
       phaseLabel: `3D 赛场首帧就绪 · ${arenaLabel}`,
-      currentFile: arenaId === 'lab_flat' ? '' : `arenas/${arenaId}/field.glb`,
+      currentFile: '',
       canCancel: false,
     });
   }
@@ -399,6 +522,7 @@ export class ArenaTransitions {
   private abortInFlightSwitch(): void {
     this.activeAbortController?.abort();
     this.activeAbortController = null;
+    this.activePreviewCancelFlag = null;
     this.activeSwitchKey = null;
     this.activeSwitchPromise = null;
   }

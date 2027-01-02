@@ -29,7 +29,7 @@ function findStrip(root: THREE.Object3D) {
   return { geometry: mesh.geometry, material: mesh.material };
 }
 
-it('retains the overlays and both LI01 texture slots through a placeholder round trip', () => {
+it('retains overlays and single double-buffered LI01 DataTexture through a placeholder round trip', () => {
   const parent = new THREE.Group();
   const shadows = new RobotShadows();
   const robot = { ...createSampleFrame().robots[0], isLocalPlayer: false };
@@ -44,23 +44,28 @@ it('retains the overlays and both LI01 texture slots through a placeholder round
   const shadow = parent.getObjectByName('RobotContactShadow');
   const first = findStrip(parent);
   const freeFirst = vi.spyOn(first.material, 'dispose');
-  const slotA = first.material.emissiveMap!;
+  const stripTex = first.material.emissiveMap as THREE.DataTexture;
+  const bufBefore = stripTex.image.data;
+  const matVersionBefore = first.material.version;
+  const texVersionBefore = stripTex.version;
   instance.sync(robot, profile, view);
-  const slotB = first.material.emissiveMap!;
-  const freeA = vi.spyOn(slotA, 'dispose');
-  const freeB = vi.spyOn(slotB, 'dispose');
+  const freeTex = vi.spyOn(stripTex, 'dispose');
   try {
-    expect(slotA).not.toBe(slotB);
+    // Single reusable DataTexture updated in place via ping-pong backing buffer; zero material.needsUpdate
+    expect(first.material.emissiveMap).toBe(stripTex);
+    expect(stripTex.image.data).not.toBe(bufBefore);
+    expect(stripTex.version).toBeGreaterThan(texVersionBefore);
+    expect(first.material.version).toBe(matVersionBefore);
+
     instance.sync({ ...robot, isPlaceholder: true }, undefined, view);
     expect(freeFirst).toHaveBeenCalledOnce();
     expect(parent.getObjectByName('strip')).toBeUndefined();
-    expect(freeA).not.toHaveBeenCalled();
-    expect(freeB).not.toHaveBeenCalled();
+    expect(freeTex).not.toHaveBeenCalled();
 
     instance.sync(robot, profile, view);
     const second = findStrip(parent);
     expect(second.material).not.toBe(first.material);
-    expect(second.material.emissiveMap).toBe(slotA);
+    expect(second.material.emissiveMap).toBe(stripTex);
     expect(parent.getObjectByName('RobotOverheadHealthBar')).toBe(bar);
     expect(parent.getObjectByName('RobotContactShadow')).toBe(shadow);
     expect(second.geometry).toBe(template.geometry);
@@ -69,8 +74,7 @@ it('retains the overlays and both LI01 texture slots through a placeholder round
     shadows.dispose();
   }
   expect(parent.children).toHaveLength(0);
-  expect(freeA).toHaveBeenCalledOnce();
-  expect(freeB).toHaveBeenCalledOnce();
+  expect(freeTex).toHaveBeenCalledOnce();
   expect(freeTemplate).not.toHaveBeenCalled();
   expect(freeTemplateMaterial).not.toHaveBeenCalled();
   template.geometry.dispose();

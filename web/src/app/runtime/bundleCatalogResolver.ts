@@ -192,7 +192,16 @@ export function parseVisualKey(
     : null;
 }
 
-const manifestBlobUrlCache = new WeakMap<AssetManifest, string>();
+let activeManifestBlob: { manifest: AssetManifest; url: string } | null = null;
+
+export function revokeCachedManifestBlobUrl(manifest?: AssetManifest | null): void {
+  if (!activeManifestBlob) return;
+  if (manifest && activeManifestBlob.manifest !== manifest) return;
+  if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+    URL.revokeObjectURL(activeManifestBlob.url);
+  }
+  activeManifestBlob = null;
+}
 
 export function waitMs(durationMs: number): Promise<void> {
   if (durationMs <= 0) return Promise.resolve();
@@ -212,13 +221,13 @@ function getCachedManifestBlobUrl(manifest: AssetManifest): string | null {
   if (typeof Blob === 'undefined' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
     return null;
   }
-  const existing = manifestBlobUrlCache.get(manifest);
-  if (existing) return existing;
+  if (activeManifestBlob?.manifest === manifest) return activeManifestBlob.url;
   try {
+    revokeCachedManifestBlobUrl();
     const url = URL.createObjectURL(
       new Blob([JSON.stringify(manifest)], { type: 'application/json' }),
     );
-    manifestBlobUrlCache.set(manifest, url);
+    activeManifestBlob = { manifest, url };
     return url;
   } catch {
     return null;
@@ -406,7 +415,7 @@ export function createRestoreProgressTracker(params: {
       advance({
         percent: 100,
         phaseLabel: `3D 赛场首帧就绪 · ${arenaLabel}`,
-        currentFile: `arenas/${arenaId}/field.glb`,
+        currentFile: '',
       });
       if (completeHoldMs > 0) {
         await waitMs(completeHoldMs);
@@ -428,7 +437,7 @@ export async function presentReadySplash(
   progress: AssetLoadProgress,
   emitProgress: (progress: AssetLoadProgress) => void,
 ): Promise<void> {
-  emitProgress({ ...progress, percent: 100, phaseLabel: '3D 赛场首帧就绪', error: null });
+  emitProgress({ ...progress, percent: 100, phaseLabel: '3D 赛场首帧就绪', currentFile: '', error: null });
   // Paint the opaque canvas and 100% before releasing the blocking layer.
   await waitOneAnimationFrame();
   await waitOneAnimationFrame();

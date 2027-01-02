@@ -160,7 +160,7 @@ export const MUJOCO_MAX_NORMAL_SUBSTEPS = 20; // 20 * 2.5ms = 50ms max per frame
 export const MAX_DEPENETRATION_SPEED_MPS = 1.8;
 export const MAX_LINEAR_SPEED_MPS = 12.0;
 export const MAX_ANGULAR_SPEED_RAD_S = 30.0;
-export const DEFAULT_WHEEL_FRICTION = 1.0;
+export const DEFAULT_WHEEL_FRICTION = 0.9;
 export const TIRE_LOAD_RAMP_SEC = 0.03;
 
 export interface JointMapping {
@@ -262,6 +262,8 @@ export interface RobotModelBindings {
   allRobotActIds: number[];
   wheels: WheelBinding[];
   wheelContactBodyIds: Set<number>;
+  /** Authored sliding friction (`geom_friction[3 * g]`) per wheel/roller contact geom. */
+  wheelContactGeomBaseFriction: Array<{ geomId: number; baseFriction: number }>;
   pyramidalCone: boolean;
   hasRollerContacts: boolean;
   propJoints: PropJointBinding[];
@@ -295,6 +297,8 @@ export interface ContactGuardState {
   lastRootQpos: Float64Array;
   /** Cached `model.opt.timestep` to avoid per-frame Embind `model.opt` allocations. */
   lastTimestep: number;
+  /** Cached wheel sliding friction coefficient synced into `model.geom_friction`. */
+  lastAppliedWheelFriction: number;
 }
 
 export interface DirectControllerState {
@@ -328,6 +332,7 @@ export function createEmptyModelBindings(): RobotModelBindings {
     allRobotActIds: [],
     wheels: [],
     wheelContactBodyIds: new Set<number>(),
+    wheelContactGeomBaseFriction: [],
     pyramidalCone: true,
     hasRollerContacts: false,
     propJoints: [],
@@ -358,6 +363,7 @@ export function createInitialContactGuardState(): ContactGuardState {
     hasValidContacts: false,
     lastRootQpos: new Float64Array(7),
     lastTimestep: -1,
+    lastAppliedWheelFriction: -1,
   };
 }
 

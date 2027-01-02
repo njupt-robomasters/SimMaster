@@ -26,20 +26,24 @@ float random(inout uint state) { state=hash(state+0x9e3779b9u); return (state>>8
 RayDesc ray(float3 p,float3 direction,float distance) {
     RayDesc r; r.Origin=p; r.Direction=direction; r.TMin=.0006; r.TMax=distance; return r;
 }
+uint rayInstanceMask() {
+    uint m = uint(dynamicLightMeta.y);
+    return m != 0u ? m : 255u;
+}
 float blockedDistance(RayDesc r) {
     RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_FORCE_OPAQUE> q;
-    q.TraceRayInline(World,0,255,r); while(q.Proceed()) {}
+    q.TraceRayInline(World,0,rayInstanceMask(),r); while(q.Proceed()) {}
     return q.CommittedStatus()==COMMITTED_TRIANGLE_HIT ? q.CommittedRayT() : r.TMax;
 }
 
 float3 ledIrradiance(float3 p,float3 n,bool localBounce,bool twoSamples,inout uint seed);
 float3 incident(RayDesc r,float rough,bool diffuseBounce,inout uint seed) {
-    RayQuery<RAY_FLAG_FORCE_OPAQUE> q; q.TraceRayInline(World,0,255,r); while(q.Proceed()) {}
+    RayQuery<RAY_FLAG_FORCE_OPAQUE> q; q.TraceRayInline(World,0,rayInstanceMask(),r); while(q.Proceed()) {}
     float3 probe = studio(r.Direction,rough);
     if(q.CommittedStatus()!=COMMITTED_TRIANGLE_HIT) return probe;
     uint rawId=q.CommittedInstanceID();
-    uint surfBase=(rawId & 0x1FFFFFu) << 5u;
-    uint robotIndex=rawId >> 21u;
+    uint surfBase=(rawId & 0x3FFFFu) << 6u;
+    uint robotIndex=rawId >> 18u;
     SurfaceHit hit=Surfaces[surfBase+q.CommittedPrimitiveIndex()];
     Material m=Palette[hit.material]; float3 p=r.Origin+r.Direction*q.CommittedRayT();
     float3x4 o2w=q.CommittedObjectToWorld3x4();
@@ -115,11 +119,25 @@ float evalLedVisibility(ArmorEmitter e, float3 p, float3 n, bool localBounce) {
     float coupled=1.-smoothstep(.003,.023,housingDepth);
     return max(visible,coupled*(localBounce ? .60 : .30));
 }
+float evalDynLightVisibility(float3 lp, float3 p, float3 n) {
+    float3 d=lp-p;
+    float d2=dot(d,d);
+    float dist=sqrt(max(d2,1e-8));
+    float3 L=d/dist;
+    float limit=max(.001,dist-.002);
+    float occult=blockedDistance(ray(p,L,limit));
+    float vis=smoothstep(limit-.008,limit,occult);
+    // Tight mechanical gaps must occlude even for upward-facing panels.
+    // Restore the broad penumbra only on distant horizontal receivers.
+    float broad=1.-.85*smoothstep(.02,.10,limit-occult);
+    float floorWeight=smoothstep(.84,.98,n.y)*smoothstep(0.,.18,L.y)*smoothstep(.17,.41,dist);
+    return lerp(vis,broad,floorWeight);
+}
 float3 ledIrradiance(float3 p,float3 n,bool localBounce,bool twoSamples,inout uint seed) {
-    int2 cell=int2(floor(p.xz+32.));
+    int2 cell=int2(floor(p.xz-float2(-20.,-12.)));
     float3 totalLight=0;
-    if(!any(cell<0) && !any(cell>=64)) {
-        uint2 region=LightCells[cell.y*64+cell.x];
+    if(!any(cell<0) && cell.x<40 && cell.y<24) {
+        uint2 region=LightCells[cell.y*40+cell.x];
         if(region.y>0) {
             uint activeCount=0;
             uint detIdx0=0, detIdx1=0;
@@ -162,28 +180,47 @@ float3 ledIrradiance(float3 p,float3 n,bool localBounce,bool twoSamples,inout ui
             }
         }
     }
-    // Moving armor plates and rear strips use the same emitter model as raster lighting.
-    uint dynCount=min(uint(dynamicLightMeta.x),56u);
-    [loop] for(uint k=0;k<dynCount;++k) {
-        float4 lp=dynamicLightPos[k];
-        float4 ld=dynamicLightDir[k];
-        float3 d=lp.xyz-p; float d2=dot(d,d);
-        if(d2>2.25 || d2<.0001) continue;
-        float dist=sqrt(d2); float3 L=d/dist;
-        float cosine=saturate(dot(n,L));
-        if(cosine<=0) continue;
-        float atten=(lp.w*cosine/(3.14159*d2+lp.w))*(1.-smoothstep(1.,2.25,d2));
-        float3 radiance=robotIrradiance(ld,L,d2,lp.w);
-        if(!any(radiance>0)) continue;
-        float limit=max(.001,dist-.002);
-        float occult=blockedDistance(ray(p,L,limit));
-        float vis=smoothstep(limit-.008,limit,occult);
-        // Tight mechanical gaps must occlude even for upward-facing panels.
-        // Restore the broad penumbra only on distant horizontal receivers.
-        float broad=1.-.85*smoothstep(.02,.10,limit-occult);
-        float floorWeight=smoothstep(.84,.98,n.y)*smoothstep(0.,.18,L.y)*smoothstep(.17,.41,dist);
-        vis=lerp(vis,broad,floorWeight);
-        totalLight+=vis*radiance*atten;
+    // Moving armor plates and rear strips use RIS reservoir resampling (capped at 1-2 shadow rays/pixel).
+    uint dynCount=min(uint(dynamicLightMeta.x),448u);
+    if(dynCount>0u) {
+        uint dynActive=0;
+        uint dDet0=0, dDet1=0;
+        float3 dDetC0=0, dDetC1=0;
+        uint dr0=0, dr1=0;
+        float3 dr0C=0, dr1C=0;
+        float dr0W=0, dr1W=0, dWSum=0;
+        [loop] for(uint k=0;k<dynCount;++k) {
+            float4 lp=dynamicLightPos[k];
+            float3 d=lp.xyz-p; float d2=dot(d,d);
+            if(d2>2.25 || d2<.0001) continue;
+            float invDist=rsqrt(d2); float3 L=d*invDist;
+            float cosine=saturate(dot(n,L));
+            if(cosine<=0) continue;
+            float atten=(lp.w*cosine/(3.14159*d2+lp.w))*(1.-smoothstep(1.,2.25,d2));
+            float3 radiance=robotIrradiance(dynamicLightDir[k],L,d2,lp.w);
+            float w=max(radiance.r,max(radiance.g,radiance.b))*atten;
+            if(w<5e-5) continue;
+            float3 contrib=radiance*atten;
+            ++dynActive;
+            if(dynActive==1) { dDet0=k; dDetC0=contrib; }
+            else if(dynActive==2) { dDet1=k; dDetC1=contrib; }
+            dWSum+=w;
+            if(random(seed)*dWSum<w) { dr0=k; dr0C=contrib; dr0W=w; }
+            if(twoSamples && random(seed)*dWSum<w) { dr1=k; dr1C=contrib; dr1W=w; }
+        }
+        if(dynActive==1) {
+            totalLight+=evalDynLightVisibility(dynamicLightPos[dDet0].xyz,p,n)*dDetC0;
+        } else if(dynActive==2) {
+            totalLight+=evalDynLightVisibility(dynamicLightPos[dDet0].xyz,p,n)*dDetC0
+                      + evalDynLightVisibility(dynamicLightPos[dDet1].xyz,p,n)*dDetC1;
+        } else if(dynActive>2) {
+            float3 est0=dr0W>0 ? evalDynLightVisibility(dynamicLightPos[dr0].xyz,p,n)*dr0C*(dWSum/dr0W) : 0;
+            if(!twoSamples) totalLight+=est0;
+            else {
+                float3 est1=dr1W>0 ? evalDynLightVisibility(dynamicLightPos[dr1].xyz,p,n)*dr1C*(dWSum/dr1W) : 0;
+                totalLight+=.5*(est0+est1);
+            }
+        }
     }
     return totalLight;
 }

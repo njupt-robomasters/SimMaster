@@ -109,7 +109,6 @@ export function useSeatLogin(
 ) {
   const selectedProfileId = useAppStore((s) => s.selectedProfileId);
   const controlSource = useAppStore((s) => s.controlSource);
-  const { commands, pushToast } = useAppStore.getState();
   const [conflictMsg, setConflictMsg] = useState<string | null>(null);
   const [loginBusy, setLoginBusy] = useState(false);
   const clearConflict = () => setConflictMsg(null);
@@ -121,6 +120,7 @@ export function useSeatLogin(
 
   function submit() {
     const robotId = selected.current ? 0 : selected.id;
+    const { commands } = useAppStore.getState();
     if (!onApply) return commands.selectSeat ? commands.selectSeat(robotId, selected.current ? 1 : 0) : Promise.resolve(false);
 
     const team: TeamSide = selected.current ? 'spectator' : robotId >= 100 ? 'blue' : 'red';
@@ -139,6 +139,7 @@ export function useSeatLogin(
     clearConflict();
 
     function success() {
+      const { pushToast } = useAppStore.getState();
       if (selected.current) pushToast('info', '已登出战车 · 返回观战席');
       else pushToast('success', `已登录成功：${formatSeatFull(selected.id)}`);
       onClose();
@@ -148,7 +149,7 @@ export function useSeatLogin(
       const fallback = selected.current ? '登出战车失败，请稍后重试' : '登录席位失败，请稍后重试';
       const message = localizeRuntimeError(error, fallback);
       setConflictMsg(message);
-      pushToast('error', message);
+      useAppStore.getState().pushToast('error', message);
     }
 
     try {

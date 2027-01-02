@@ -1,5 +1,5 @@
 import robotPortrait from '@/assets/images/ui/my_robot_portrait.png';
-import React, { useState } from 'react';
+import React, { useId, useState } from 'react';
 import type { ModuleStatusItem11, OfficialBuffDisplayItem, OfficialBuffIconKind } from '../hudTypes';
 import { computeExpArcPath } from '../hudUtils';
 
@@ -78,20 +78,23 @@ export function OfficialBuffStripSvg({ items }: { items: readonly OfficialBuffDi
 }
 
 export const OfficialRobotBarConnectorSvg = React.memo(function OfficialRobotBarConnectorSvg() {
+  const uid = useId();
+  const upperId = `${uid}-conn-upper-silver`;
+  const lowerId = `${uid}-conn-lower-steel`;
   return (
     <svg width="140" height="116" viewBox="0 0 140 116" className="pointer-events-none block" aria-hidden="true">
       <defs>
-        <linearGradient id="conn-upper-silver" x1="0.2" y1="0" x2="0.8" y2="1">
+        <linearGradient id={upperId} x1="0.2" y1="0" x2="0.8" y2="1">
           <stop offset="0%" stopColor="#E6EBF0" /><stop offset="45%" stopColor="#B8C0CA" /><stop offset="100%" stopColor="#7B8490" />
         </linearGradient>
-        <linearGradient id="conn-lower-steel" x1="0" y1="0" x2="0.4" y2="1">
+        <linearGradient id={lowerId} x1="0" y1="0" x2="0.4" y2="1">
           <stop offset="0%" stopColor="#5F6772" /><stop offset="58%" stopColor="#3E454F" /><stop offset="100%" stopColor="#2B3038" />
         </linearGradient>
       </defs>
-      <polygon points="82,46 118.5,46 104.5,80 74,80" fill="url(#conn-upper-silver)" />
+      <polygon points="82,46 118.5,46 104.5,80 74,80" fill={`url(#${upperId})`} />
       <line x1="92" y1="46.5" x2="118" y2="46.5" stroke="rgba(255,255,255,0.69)" strokeWidth="1" />
       <line x1="118.1" y1="46" x2="104.1" y2="80" stroke="rgba(24,28,34,0.67)" strokeWidth="1.3" />
-      <polygon points="64,80 104.5,80 98.5,94.5 58,94.5" fill="url(#conn-lower-steel)" />
+      <polygon points="64,80 104.5,80 98.5,94.5 58,94.5" fill={`url(#${lowerId})`} />
       <line x1="104.2" y1="80" x2="98.2" y2="94.5" stroke="rgba(24,28,34,0.67)" strokeWidth="1.3" />
     </svg>
   );
@@ -102,6 +105,11 @@ export const OfficialMyRobotBadgeSvg = React.memo(function OfficialMyRobotBadgeS
 }: {
   unitNumber: string; roleLabel: string; factionColor: string; expRatio: number; level: number; showLevel: boolean; showExperience: boolean; hideLevelBadge?: boolean;
 }) {
+  const uid = useId();
+  const shadowId = `${uid}-badge-shadow`;
+  const bgId = `${uid}-badge-bg`;
+  const vignetteId = `${uid}-badge-vignette`;
+  const clipId = `${uid}-badge-clip`;
   const [portraitErr, setPortraitErr] = useState(false);
   const cx = 57.5, cy = 55.5, r = 47;
   const expTrack = computeExpArcPath(cx, cy, r + 4.4, 1.0, 128, 112);
@@ -112,26 +120,26 @@ export const OfficialMyRobotBadgeSvg = React.memo(function OfficialMyRobotBadgeS
   return (
     <svg width="116" height="116" viewBox="0 0 116 116" className="pointer-events-none block overflow-visible" data-official-my-robot-badge>
       <defs>
-        <radialGradient id="badge-shadow"><stop offset="0%" stopColor="#04070C" stopOpacity="0.69" /><stop offset="76%" stopColor="#05080E" stopOpacity="0.41" /><stop offset="100%" stopColor="#05080E" stopOpacity="0" /></radialGradient>
-        <radialGradient id="badge-bg"><stop offset="0%" stopColor="#2B303A" stopOpacity="0.96" /><stop offset="76%" stopColor="#141820" stopOpacity="0.98" /><stop offset="100%" stopColor="#090C11" stopOpacity="1" /></radialGradient>
-        <linearGradient id="badge-bot-vignette" x1="0" y1="0.58" x2="0" y2="1"><stop offset="0%" stopColor="#090C12" stopOpacity="0" /><stop offset="72%" stopColor="#080B10" stopOpacity="0.77" /><stop offset="100%" stopColor="#06080D" stopOpacity="0.93" /></linearGradient>
-        <clipPath id="badge-portrait-clip"><circle cx={cx} cy={cy} r={r - 1.5} /></clipPath>
+        <radialGradient id={shadowId}><stop offset="0%" stopColor="#04070C" stopOpacity="0.69" /><stop offset="76%" stopColor="#05080E" stopOpacity="0.41" /><stop offset="100%" stopColor="#05080E" stopOpacity="0" /></radialGradient>
+        <radialGradient id={bgId}><stop offset="0%" stopColor="#2B303A" stopOpacity="0.96" /><stop offset="76%" stopColor="#141820" stopOpacity="0.98" /><stop offset="100%" stopColor="#090C11" stopOpacity="1" /></radialGradient>
+        <linearGradient id={vignetteId} x1="0" y1="0.58" x2="0" y2="1"><stop offset="0%" stopColor="#090C12" stopOpacity="0" /><stop offset="72%" stopColor="#080B10" stopOpacity="0.77" /><stop offset="100%" stopColor="#06080D" stopOpacity="0.93" /></linearGradient>
+        <clipPath id={clipId}><circle cx={cx} cy={cy} r={r - 1.5} /></clipPath>
       </defs>
-      <circle cx={cx} cy={cy} r={r + 9} fill="url(#badge-shadow)" />
+      <circle cx={cx} cy={cy} r={r + 9} fill={`url(#${shadowId})`} />
       {showExperience && (
         <g>
           <path d={expTrack} fill="none" stroke="rgba(94,106,120,0.34)" strokeWidth="4.2" strokeLinecap="round" />
           {expFill && (<><path d={expFill} fill="none" stroke="rgba(246,210,46,0.28)" strokeWidth="7.2" strokeLinecap="round" /><path d={expFill} fill="none" stroke="#F7D430" strokeWidth="4.4" strokeLinecap="round" /></>)}
         </g>
       )}
-      <circle cx={cx} cy={cy} r={r} fill="url(#badge-bg)" stroke={factionColor} strokeOpacity="0.57" strokeWidth="1.65" />
-      <g clipPath="url(#badge-portrait-clip)">
+      <circle cx={cx} cy={cy} r={r} fill={`url(#${bgId})`} stroke={factionColor} strokeOpacity="0.57" strokeWidth="1.65" />
+      <g clipPath={`url(#${clipId})`}>
         {!portraitErr ? (
           <image href={robotPortrait} x={cx - r * 0.96} y={cy - r * 0.96 - 1} width={r * 1.92} height={r * 1.92} preserveAspectRatio="xMidYMid slice" onError={() => setPortraitErr(true)} />
         ) : (
           <text x={cx} y={cy} textAnchor="middle" dominantBaseline="central" fill="#DCE8F5" fontSize="14" fontWeight="700">{roleLabel}</text>
         )}
-        <rect x={cx - r} y={cy + r * 0.16} width={r * 2} height={r * 0.88} fill="url(#badge-bot-vignette)" />
+        <rect x={cx - r} y={cy + r * 0.16} width={r * 2} height={r * 0.88} fill={`url(#${vignetteId})`} />
       </g>
       {!hideLevelBadge && (
         <g data-portrait-level-badge>
@@ -218,8 +226,7 @@ export const OfficialCombatStateBadge = React.memo(function OfficialCombatStateB
  */
 export const OfficialModuleStatusStripView = React.memo(function OfficialModuleStatusStripView({ items }: { items: readonly ModuleStatusItem11[] }) {
   const renderItem = (item: ModuleStatusItem11) => {
-    const state: string = item.state;
-    const isWarning = state === 'warning';
+    const isWarning = item.state === 'warning';
     const isOffline = !isWarning && (!item.online || item.state === 'fault');
     const slashBg = isWarning
       ? 'linear-gradient(180deg, #FFF68A 0%, #FFEE45 100%)'

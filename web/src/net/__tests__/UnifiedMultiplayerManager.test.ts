@@ -224,11 +224,11 @@ describe('Star admission and room authority', () => {
     expect(pilot.getSnapshot().rules.allowRobotUpright).toBe(false);
     host.updateArena('rmul2027_3v3');
     await flushBus();
-    expect(pilot.getSnapshot().rules).toMatchObject({ minimapVisibility: 2, allowRobotUpright: true });
-    host.applyLobbyRules({ minimapVisibility: 0, allowRobotUpright: false });
+    expect(pilot.getSnapshot().rules).toMatchObject({ assistInfoEnhanced: true, allowRobotUpright: true });
+    host.applyLobbyRules({ assistInfoEnhanced: false, allowRobotUpright: false });
     host.updateArena('rmuc2027_7v7');
     await flushBus();
-    expect(pilot.getSnapshot().rules).toMatchObject({ minimapVisibility: 2, allowRobotUpright: true });
+    expect(pilot.getSnapshot().rules).toMatchObject({ assistInfoEnhanced: true, allowRobotUpright: true });
   });
 });
 

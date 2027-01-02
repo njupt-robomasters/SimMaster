@@ -600,14 +600,24 @@ describe('LocalEngineClient & SMIC framing', () => {
     expect(client.getLatestMcuHilPose()).toBeNull();
 
     // 5c. Re-seed pose, then push `mcu.hilStatus` with `running: false` -> auto-clears cached pose
+    // and rejects late `mcu.hilPose` frames arriving after HIL stop or during backend/seat startup.
     activeSocket!.emitServer('mcu.hilPose', posePayload);
     expect(client.getLatestMcuHilPose()?.position.x).toBeCloseTo(1.2, 5);
     activeSocket!.emitServer('mcu.hilStatus', { ...statusPayload, running: false });
     expect(client.getLatestMcuHilPose()).toBeNull();
 
+    // Late pose after stop is rejected.
     activeSocket!.emitServer('mcu.hilPose', posePayload);
-    activeSocket!.emitServer('mcu.hilStatus', { ...statusPayload, robotId: 4, running: false, phase: 'starting' });
     expect(client.getLatestMcuHilPose()).toBeNull();
+
+    // Poses during `phase: 'starting'` are also rejected.
+    activeSocket!.emitServer('mcu.hilStatus', { ...statusPayload, robotId: 4, running: false, phase: 'starting' });
+    activeSocket!.emitServer('mcu.hilPose', posePayload);
+    activeSocket!.emitServer('mcu.hilPose', { ...posePayload, robotId: 4 });
+    expect(client.getLatestMcuHilPose()).toBeNull();
+
+    // Once robot 4 is running, its poses are accepted and a late stop for old robot 3 does not wipe it.
+    activeSocket!.emitServer('mcu.hilStatus', { ...statusPayload, robotId: 4, running: true, phase: 'running' });
     activeSocket!.emitServer('mcu.hilPose', { ...posePayload, robotId: 4 });
     activeSocket!.emitServer('mcu.hilStatus', { ...statusPayload, running: false, phase: 'idle' });
     expect(client.getLatestMcuHilPose()?.robotId).toBe(4);

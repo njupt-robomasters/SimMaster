@@ -46,10 +46,12 @@ class Scene {
     void rays(int mode, const ProgressFn &onProgress = {});
     void setFullResRt(bool enabled);
     void setRobots(std::vector<RobotRenderState> robots);
+    void setSensorOwner(std::string owner);
     bool hasRobot(const std::string &id) const;
-    void setRenderClock(float seconds);
+    void setRenderClock(double seconds);
     void resetResting();
     void setRestingSlot(unsigned slot, const ProjectileRenderState &shot);
+    void setRestingRange(unsigned first, const ProjectileRenderState *shots, unsigned count);
     void setProjectiles(std::vector<ProjectileRenderState> projectiles);
     void warmup(unsigned width, unsigned height, bool trace, const std::string &venueId);
     void resetHistory();

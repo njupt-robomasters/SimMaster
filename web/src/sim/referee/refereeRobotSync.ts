@@ -1,7 +1,18 @@
 import type { MatchTickMsg, RobotMatchStatusMsg } from '@/net/ProtoCodec';
 import { clamp } from '../math3d';
-import { RefereeBuffKind, RefereeBuffSource, REMOTE_AMMO_AMOUNT } from './RuleSet2027';
 import {
+  RefereeBuffKind,
+  RefereeBuffSource,
+  REMOTE_42MM_AMMO_AMOUNT,
+  REMOTE_AMMO_AMOUNT,
+} from './RuleSet2027';
+import {
+  CUSTOM_OVERRIDE_ALL,
+  CUSTOM_OVERRIDE_COOLING_RATE,
+  CUSTOM_OVERRIDE_HEAT_LIMIT,
+  CUSTOM_OVERRIDE_MAX_HP,
+  CUSTOM_OVERRIDE_POWER_LIMIT,
+  isHeavyId,
   MATCH_STAGE,
   OUT_OF_COMBAT_DELAY_SECONDS,
   teamIndex,
@@ -58,12 +69,17 @@ function hydratePerformance(r: RobotInternalState, tr: RobotMatchStatusMsg): voi
   if (finiteField(basePower) && basePower > 0) {
     r.chassisPowerWatts = Math.round(basePower);
   }
-  const isCustomOverride = Boolean(tr.customOverride);
-  r.customPerformanceOverride = isCustomOverride;
-  r.maxHpOverride = isCustomOverride ? r.maxHp : null;
-  r.powerLimitOverride = isCustomOverride ? r.chassisPowerWatts : null;
-  r.heatLimitOverride = isCustomOverride ? r.heatLimit : null;
-  r.coolingRateOverride = isCustomOverride ? r.coolingPerSecond : null;
+  const overrideMask =
+    typeof tr.customOverrideMask === 'number' && Number.isSafeInteger(tr.customOverrideMask)
+      ? tr.customOverrideMask & CUSTOM_OVERRIDE_ALL
+      : tr.customOverride
+        ? CUSTOM_OVERRIDE_ALL
+        : 0;
+  r.customPerformanceOverride = overrideMask !== 0;
+  r.maxHpOverride = (overrideMask & CUSTOM_OVERRIDE_MAX_HP) !== 0 ? r.maxHp : null;
+  r.powerLimitOverride = (overrideMask & CUSTOM_OVERRIDE_POWER_LIMIT) !== 0 ? r.chassisPowerWatts : null;
+  r.heatLimitOverride = (overrideMask & CUSTOM_OVERRIDE_HEAT_LIMIT) !== 0 ? r.heatLimit : null;
+  r.coolingRateOverride = (overrideMask & CUSTOM_OVERRIDE_COOLING_RATE) !== 0 ? r.coolingPerSecond : null;
   if (finiteField(tr.chassisPowerWatts)) {
     r.measuredPowerWatts = Math.max(0, tr.chassisPowerWatts);
   }
@@ -153,7 +169,9 @@ function hydrateRespawn(r: RobotInternalState, tr: RobotMatchStatusMsg): void {
 function hydrateDeliveries(s: RefereeRuntimeState, r: RobotInternalState, tr: RobotMatchStatusMsg): void {
   if (finiteField(tr.pendingAmmoDelay)) r.pendingAmmoDelay = Math.max(0, tr.pendingAmmoDelay);
   if (finiteField(tr.pendingAmmo)) r.pendingAmmo = Math.max(0, Math.round(tr.pendingAmmo));
-  if (r.pendingAmmoDelay > 0 && r.pendingAmmo === 0) r.pendingAmmo = REMOTE_AMMO_AMOUNT;
+  if (r.pendingAmmoDelay > 0 && r.pendingAmmo === 0) {
+    r.pendingAmmo = isHeavyId(r.id) ? REMOTE_42MM_AMMO_AMOUNT : REMOTE_AMMO_AMOUNT;
+  }
   if (finiteField(tr.pendingHealDelay)) r.pendingHealDelay = Math.max(0, tr.pendingHealDelay);
   if (finiteField(tr.pendingHealAmount)) r.pendingHealAmount = Math.max(0, Math.round(tr.pendingHealAmount));
   if (r.pendingHealDelay > 0 && r.pendingHealAmount === 0) r.pendingHealAmount = computeRemoteHealing(s, r);

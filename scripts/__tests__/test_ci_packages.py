@@ -17,8 +17,8 @@ VERIFIER = ROOT / 'scripts/ci/verify-packages.py'
 def source_fixture(directory, fault=None):
     directory.mkdir(parents=True, exist_ok=True)
     files = [{'name': name, 'sha256': sha256(b'code').hexdigest()} for name in (
-        'backend/qemu-mcu/machine.c', 'scripts/build-qemu.mjs', 'scripts/__tests__/qemu-harness.mjs',
-        'scripts/__tests__/qemu-machine.test.mjs', 'backend/engine/boards/demo.board.json')]
+        'backend/qemu/machine.c', 'scripts/build-qemu.mjs', 'scripts/__tests__/qemu-harness.mjs',
+        'scripts/__tests__/qemu-machine.test.mjs', 'backend/engine/manifests/board-demo.json')]
     files.extend(dict(name='upstream/' + key, key=key, sha256=sha256(b'code').hexdigest())
                  for key in ('qemu', 'dtc', 'pcre', 'ffi', 'glib', 'intl', 'pkgconf'))
     plan = dict(version='9.2.4', platforms=['macos-arm64', 'linux-x64', 'windows-x64'], files=files)
@@ -62,7 +62,7 @@ class ReleaseTest(unittest.TestCase):
             with ZipFile(self.dist / name, 'w', ZIP_DEFLATED, compresslevel=6) as package:
                 package.writestr('fixture', name)
                 if not name.startswith('SimMaster-Web-'):
-                    package.writestr('runtime/qemu/NOTICE', self.notice)
+                    package.writestr('licenses/qemu.txt', self.notice)
 
     def verify(self, *extra):
         env = {**os.environ, 'GITHUB_OUTPUT': str(self.base / 'outputs')}
@@ -82,7 +82,7 @@ class ReleaseTest(unittest.TestCase):
     def test_release_rejects_platform_with_same_prefix_and_another_full_fingerprint(self):
         altered = self.notice[:-3] + (b'ff\n' if self.notice[-3:] != b'ff\n' else b'00\n')
         with ZipFile(self.dist / self.names[-1], 'w', ZIP_DEFLATED) as package:
-            package.writestr('runtime/qemu/NOTICE', altered)
+            package.writestr('licenses/qemu.txt', altered)
         self.assertIn('different QEMU source fingerprints', self.verify().stderr)
 
     def test_checksums_can_exclude_optional_platform(self):
@@ -134,7 +134,7 @@ class ReleaseTest(unittest.TestCase):
                 with ZipFile(self.dist / name, 'w', ZIP_DEFLATED) as package:
                     package.writestr('fixture', name)
                     if name != self.names[0]:
-                        package.writestr('runtime/qemu/NOTICE', self.notice)
+                        package.writestr('licenses/qemu.txt', self.notice)
 
 
 class ProductTest(unittest.TestCase):
@@ -204,17 +204,17 @@ class ProductTest(unittest.TestCase):
         if fault == 'missing-board':
             expected[0]['rmppApps']['another'] = 'demo/extra'
         self.put('scripts/fixtures/mcu-scenarios.json', json.dumps(expected).encode())
-        self.put('backend/engine/boards/demo.board.json')
+        self.put('backend/engine/manifests/board-demo.json')
         scripts = ['interface/simmaster.cfg', 'target/stm32f4x.cfg', 'target/stm32h7x.cfg']
         self.put('backend/engine/openocd/runtime.json', json.dumps(scripts).encode())
         for name in scripts:
             self.put('backend/engine/openocd/scripts/' + name)
         self.put('LICENSE')
         self.put('THIRD-PARTY-LICENSES.md')
-        self.put(f'build/engine/{rid}/engine/SimMaster.Engine{exe}')
+        self.put(f'build/{rid}/engine/engine/SimMaster.Engine{exe}')
         if mac:
-            self.put(f'build/engine/{rid}/engine/SimMaster Engine.app/Contents/MacOS/SimMaster Engine')
-        self.put(f'build/render/{rid}/render{exe}')
+            self.put(f'build/{rid}/engine/engine/SimMaster Engine.app/Contents/MacOS/SimMaster Engine')
+        self.put(f'build/{rid}/render/render{exe}')
         notice = source_fixture(self.dist, fault)
         for standalone in [False, True]:
             product = 'Engine-' if standalone else 'Desktop-'
@@ -222,14 +222,13 @@ class ProductTest(unittest.TestCase):
             resources = 'SimMaster.app/Contents/Resources/' if mac else 'resources/'
             engine = '' if standalone else resources + 'engine/'
             runtime = engine + 'runtime/'
-            proxy = engine + 'openocd_proxy/'
+            proxy = 'openocd_proxy/'
             legal = resources if mac else ''
-            renderer = runtime + 'render/'
             manifest = dict(rid=rid, version='2.4.6', releaseVersion=self.tag, kind='standalone' if standalone else 'desktop')
             with ZipFile(self.dist / (stem + '.zip'), 'w', ZIP_DEFLATED, compresslevel=6) as archive:
                 def add(name, data=b'content', compression=ZIP_DEFLATED):
                     item = ZipInfo(name)
-                    no_exec = (fault == 'permission' and name == renderer + 'render' or
+                    no_exec = (fault == 'permission' and name == runtime + 'render' or
                                fault == 'launcher-permission' and name.endswith('/MacOS/SimMaster Engine'))
                     item.external_attr = (0o100644 if no_exec else 0o100755) << 16
                     archive.writestr(item, data, compress_type=compression, compresslevel=6)
@@ -259,21 +258,20 @@ class ProductTest(unittest.TestCase):
                     add(runtime + 'scripts/attach')
                 if fault == 'python':
                     add(runtime + 'sensors/attach.py')
-                add(runtime + 'genicam.xml')
-                add(runtime + 'boards/demo.board.json')
+                add(runtime + 'manifests/camera-hikvision-u3v.xml')
+                add(runtime + 'manifests/board-demo.json')
                 add(engine + 'licenses/engine.txt')
-                add(engine + 'licenses/qemu.txt')
+                add(engine + 'licenses/qemu.txt', b'wrong' if standalone and fault == 'notice' else notice)
+                add(engine + 'licenses/render.txt')
                 if standalone or fault != 'trimmed':
                     add(runtime + 'optional.data', b'changed' if not standalone and fault == 'altered' else b'content')
-                add(runtime + 'qemu/qemu-system-arm' + exe)
-                add(runtime + 'qemu/NOTICE', b'wrong' if standalone and fault == 'notice' else notice)
-                add(runtime + 'mujoco/' + mujoco)
-                add(runtime + 'mujoco/VERSION')
-                add(renderer + 'render' + exe)
-                self.put('release/unpacked/' + stem + '/' + renderer + 'render' + exe)
+                add(runtime + 'qemu' + exe)
+                add(runtime + mujoco)
+                add(runtime + 'render' + exe)
+                self.put('release/unpacked/' + stem + '/' + runtime + 'render' + exe)
                 if exe:
-                    add(renderer + 'dxcompiler.dll')
-                    add(renderer + 'dxil.dll')
+                    add(runtime + 'dxcompiler.dll')
+                    add(runtime + 'dxil.dll')
                 if not standalone:
                     add('SimMaster.app/Contents/MacOS/SimMaster' if mac else 'SimMaster' + exe)
                     add(legal + 'licenses/chromium.html')
@@ -296,11 +294,13 @@ class ProductTest(unittest.TestCase):
         source = (ROOT / 'backend/engine/engine.rc').read_text(encoding='utf-8')
         for field in ('FILEVERSION', 'PRODUCTVERSION'):
             self.assertIn(field + ' ENGINE_VERSION_NUMERIC', source)
+        pkg_ver = json.loads((ROOT / 'package.json').read_text(encoding='utf-8'))['version']
+        pkg_numeric = ','.join(pkg_ver.split('.')[:3]) + ',0'
         target = self.base / 'engine_version.hpp'
         for version, numeric in [
             ('v1.2.3-rc.1', '1,2,3,0'),
-            ('abcdef0-20261231-0809-dirty', '2026,12,31,809'),
-            ('20260102-0030-abcdef0', '2026,1,2,30'),
+            ('abcdef0-dirty', pkg_numeric),
+            ('abcdef0', pkg_numeric),
             ('unknown', '0,0,0,0'),
         ]:
             with self.subTest(version=version):
@@ -324,7 +324,7 @@ class ProductTest(unittest.TestCase):
         self.assertEqual(self.fixture(rid).returncode, 0)
         original = self.base / 'release/unpacked' / f'SimMaster-Engine-{self.tag}-{rid}'
         current = original.with_name(original.name + '-2')
-        renderer = 'runtime/render/render'
+        renderer = 'runtime/render'
         original.rename(current)
         self.put(original / renderer, b'old')
         os.utime(original, (100, 100))

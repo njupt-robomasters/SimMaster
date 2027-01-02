@@ -186,7 +186,6 @@ Assembly load(const std::filesystem::path &file) {
         } else if (element == "joint") {
             if (stack.empty()) throw std::runtime_error("Unbound prop joint");
             const auto joint = readJoint(tag);
-            if (joint.channel == Channel::Outpost) model.outpostPivotHeight = joint.pivot[1];
             model.bodies[stack.back()].joints.push_back(joint);
         }
     }

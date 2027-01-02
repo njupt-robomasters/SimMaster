@@ -92,12 +92,13 @@ export class RoomCombatSync {
     if (!pending.length) return;
     const actingHost = this.isHost() ? undefined : this.mp.getSnapshot().hostUid;
     if (!this.isHost() && !actingHost) return;
+    const firedAtMs = Math.max(0, Math.round(nowMs));
     const sent = this.mp.sendRestingBatch({
       contacts: pending.map(({ shot, wireId }) => ({
         shooterId: shot.shooterId,
         shotId: wireId,
         position: { ...shot.position },
-        firedAtMs: nowMs,
+        firedAtMs,
         ammoType: shot.ammoType === '42mm' ? AmmoType.AMMO_42MM : AmmoType.AMMO_17MM,
       })),
       ...this.round(),
@@ -126,7 +127,7 @@ export class RoomCombatSync {
     this.projectiles.track(shot, shotId, true);
     const key = `${shot.shooterId}:${shotId}`;
     this.ledger.admit(key, self, shot.ammoType);
-    this.send({ fireShot: { ...fireMessage(shot, shotId, policy, this.nowFn()), ...this.round() } });
+    this.send({ fireShot: { ...fireMessage(shot, shotId, policy, Math.max(0, Math.round(this.nowFn()))), ...this.round() } });
   }
 
   publishHit(hit: ArmorHitEvent0x0206): void {
@@ -138,8 +139,8 @@ export class RoomCombatSync {
     const owner = this.ledger.recordLocal(key, hit.targetId, predicted);
     if (!owner || predicted) return;
     const payload = { hitReport: { ...hitMessage(hit, tracked.wireId), ...this.round() } };
-    if (tracked.local) this.send(payload);
-    else this.mp.sendCombatRelay(owner, payload);
+    // Broadcast authoritative host hits to ALL peers (including shooter); CombatLedger.receive deduplicates idempotently.
+    this.send(payload);
   }
 
   receiveShot(senderPeerId: string, shot: FireShotMsg): void {

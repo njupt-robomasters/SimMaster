@@ -49,6 +49,9 @@ const ERROR_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
   [/ip command not found|cannot query.*network/i, '无法查询或配置本机网络接口，请确认系统已安装 iproute2 工具'],
   [/wsl|usbip|usb\/ip|mid-?360|hikvision|u3v|uvc/i, '本地传感器桥接异常，请检查桌面端与环境配置'],
 
+  // Native Engine JSON / Protocol Schema
+  [/\bjson\.exception(?:\.[a-z_]+)?(?:\.\d+)?\b/i, '引擎配置或协议版本不匹配，请重新构建或升级本地引擎'],
+
   // Network, WebSocket, Fetch, Room & Permissions
   [/econnrefused|connection\s+refused/i, '无法连接到目标服务，请确认服务已启动'],
   [/econnreset|connection\s+reset/i, '网络连接被重置，请稍后重试'],
@@ -57,12 +60,12 @@ const ERROR_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
   [/disconnected|websocket|socket.*closed|connection\s+closed|not\s+connected/i, '连接已断开，请重新连接后重试'],
   [/direct_control_disabled/i, '该房间已关闭游戏直控'],
   [/invalid\s+room\s+code|room\s+not\s+found/i, '房间不存在或房间号无效'],
-  [/wrong\s+password|invalid\s+password|unauthorized|\b401\b|\b403\b/i, '校验失败或访问权限不足'],
+  [/wrong\s+password|invalid\s+password|unauthorized|(?<![.\w])(?:401|403)(?![.\w])/i, '校验失败或访问权限不足'],
   [/seat.*occupied|already\s+taken/i, '目标席位已被占用'],
   [/notallowederror|permission\s+denied|clipboard/i, '当前环境未授予操作权限，请检查浏览器或系统权限'],
-  [/not\s+found|enoent|\b404\b/i, '未找到请求的资源或文件'],
-  [/too\s+many\s+requests|rate\s+limit|\b429\b/i, '操作过于频繁，请稍后重试'],
-  [/internal\s+server\s+error|bad\s+gateway|service\s+unavailable|\b50[0234]\b/i, '服务端暂时不可用，请稍后重试'],
+  [/not\s+found|enoent|(?<![.\w])404(?![.\w])/i, '未找到请求的资源或文件'],
+  [/too\s+many\s+requests|rate\s+limit|(?<![.\w])429(?![.\w])/i, '操作过于频繁，请稍后重试'],
+  [/internal\s+server\s+error|bad\s+gateway|service\s+unavailable|(?<![.\w])50[0234](?![.\w])/i, '服务端暂时不可用，请稍后重试'],
 ];
 
 const KEYBIND_ACTION_LABELS_ZH: Readonly<Record<string, string>> = {
@@ -80,7 +83,6 @@ const KEYBIND_ACTION_LABELS_ZH: Readonly<Record<string, string>> = {
   legLow: '低腿姿',
   legMiddle: '中腿姿',
   legHigh: '高腿姿',
-  superCap: '超级电容加速',
   powerRuneInteract: '开启能量机关',
   quickBuyAmmo: '弹丸补给',
   quickBuyHp: '远程兑换',

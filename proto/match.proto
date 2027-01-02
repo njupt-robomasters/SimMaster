@@ -2,8 +2,6 @@ syntax = "proto3";
 
 package simmaster;
 
-option csharp_namespace = "SimMaster.Proto";
-
 enum MatchWinReasonCode {
   MATCH_WIN_REASON_NONE = 0;
   MATCH_WIN_REASON_BASE_DESTROYED = 1;
@@ -101,8 +99,10 @@ message RobotMatchStatus {
   DamageBreakdown damage_breakdown = 73;
   uint32 offline_modules = 74;
   double module_timer = 75;
-  uint32 rfid_mask_1 = 10;
-  uint32 rfid_mask_2 = 11;
+  uint32 rfid_mask1 = 10;
+  uint32 rfid_mask2 = 11;
+  // Bitmask of explicitly overridden specs: bit0=maxHp, bit1=powerLimit, bit2=heatLimit, bit3=coolingRate.
+  uint32 custom_override_mask = 76;
 }
 
 message LauncherStatus {
@@ -189,13 +189,17 @@ message AssemblyTask {
   double escape = 6;
 }
 
-// Live area and spent attempts transfer. Sampling restarts when authority changes.
+// Live area, spent attempts, and sampling window transfer across ticks and host handovers.
 message ArmorArea {
   uint32 used = 1;
   uint32 x = 2;
   uint32 y = 3;
   double radius = 4;
   bool active = 5;
+  uint32 shots = 6;
+  uint32 recent_shots = 7;
+  uint32 recent_hits = 8;
+  repeated uint32 hits = 9;
 }
 
 message RefereeWarning {
@@ -254,7 +258,8 @@ message MatchTick {
   int64 event_sequence = 39;
   int32 current_round = 40;
   int32 total_rounds = 41;
-  uint32 last_event_severity = 42;
+  reserved 42;
+  reserved "last_event_severity";
   int64 reset_sequence = 43;
   // Seconds accumulated by attackers on each defending half.
   double red_fortress_seconds = 45;

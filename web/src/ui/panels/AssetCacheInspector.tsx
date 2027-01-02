@@ -137,11 +137,14 @@ export function AssetCacheInspector({
               {downloadTotalBytes > 0 && (
                 <span className="font-mono text-[10.5px] text-[#95ABC6] shrink-0 tabular-nums">
                   {formatBytes(downloadLoadedBytes)} / {formatBytes(downloadTotalBytes)}
+                  {downloadSpeedBps > 0 && (
+                    <span className="text-[#7CE6FC]"> ({formatSpeed(downloadSpeedBps)})</span>
+                  )}
                 </span>
               )}
-              {downloadSpeedBps > 0 && (
+              {downloadTotalBytes <= 0 && downloadSpeedBps > 0 && (
                 <span className="font-mono text-[10.5px] text-[#7CE6FC] shrink-0 tabular-nums">
-                  · {formatSpeed(downloadSpeedBps)}
+                  ({formatSpeed(downloadSpeedBps)})
                 </span>
               )}
             </div>

@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import React, { useMemo } from 'react';
 import { Trash2, X } from 'lucide-react';
 import type { OscilloscopeSample } from '@/contracts';
 import type { ResolvedScopeChannel } from './oscilloscopeTypes';
@@ -19,7 +19,7 @@ export interface OscilloscopeAddedSignalsPanelProps {
  * Dedicated full-height `已添加信号` manager with show/hide checkboxes,
  * clickable color bars, live numeric readouts, per-channel removal, and `清空`.
  */
-export function OscilloscopeAddedSignalsPanel({
+export const OscilloscopeAddedSignalsPanel = React.memo(function OscilloscopeAddedSignalsPanel({
   channels,
   cursorSample,
   livePreviewSample,
@@ -81,66 +81,83 @@ export function OscilloscopeAddedSignalsPanel({
                 data-scope-channel={ch.signal.fieldName}
                 data-channel-enabled={ch.visible ? 'true' : 'false'}
                 data-channel-color={ch.color}
-                className={`flex items-center gap-1.5 px-1.5 py-1 rounded-[5px] border transition-colors ${
+                className={`px-1.5 py-1 rounded-[5px] border transition-colors ${
                   ch.visible
                     ? 'bg-[#0E2135] border-[#274461]'
                     : 'bg-[#0A1624]/70 border-[#182B3F] opacity-65'
                 }`}
               >
-                <input
-                  type="checkbox"
-                  checked={ch.visible}
-                  onChange={(e) => onToggleChannel(ch.signalId, e.target.checked)}
-                  data-channel-checkbox={ch.signal.fieldName}
-                  aria-label={`显示波形 ${ch.signal.zhLabel}`}
-                  title={ch.visible ? '取消勾选以隐藏波形' : '勾选以显示波形'}
-                  className="accent-[#00D4FF] shrink-0 cursor-pointer"
-                />
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="checkbox"
+                    checked={ch.visible}
+                    onChange={(e) => onToggleChannel(ch.signalId, e.target.checked)}
+                    data-channel-checkbox={ch.signal.fieldName}
+                    aria-label={`显示波形 ${ch.signal.zhLabel}`}
+                    title={ch.visible ? '取消勾选以隐藏波形' : '勾选以显示波形'}
+                    className="accent-[#00D4FF] shrink-0 cursor-pointer"
+                  />
 
-                <button
-                  type="button"
-                  onClick={() => onCycleChannelColor(ch.signalId)}
-                  data-channel-color-swatch={ch.signal.fieldName}
-                  aria-label={`切换 ${ch.signal.zhLabel} 波形颜色`}
-                  title="点击切换波形颜色"
-                  className="w-[7px] h-[18px] rounded-[2px] shrink-0 cursor-pointer ring-1 ring-white/20 hover:scale-110 transition-transform"
-                  style={{ backgroundColor: ch.color }}
-                />
+                  <button
+                    type="button"
+                    onClick={() => onCycleChannelColor(ch.signalId)}
+                    data-channel-color-swatch={ch.signal.fieldName}
+                    aria-label={`切换 ${ch.signal.zhLabel} 波形颜色`}
+                    title="点击切换波形颜色"
+                    className="w-[7px] h-[16px] rounded-[2px] shrink-0 cursor-pointer ring-1 ring-white/20 hover:scale-110 transition-transform"
+                    style={{ backgroundColor: ch.color }}
+                  />
 
-                <div
-                  className="min-w-0 flex-1 leading-tight cursor-pointer"
-                  onClick={() => onToggleChannel(ch.signalId, !ch.visible)}
-                  title={ch.signal.packetCode
-                    ? `${ch.signal.zhLabel} (${ch.signal.packetCode} · ${ch.signal.fieldName})`
-                    : ch.signal.zhLabel}
-                >
-                  <div className="text-[11px] font-medium text-[#EEF6FF] truncate">
-                    {ch.signal.zhLabel}
-                  </div>
-                  {ch.signal.packetCode && (
-                    <div className="font-mono text-[9.3px] text-[#7F9DBA] truncate">
-                      {ch.signal.packetCode} · {ch.signal.fieldName}
+                  <div
+                    className="min-w-0 flex-1 leading-tight cursor-pointer"
+                    onClick={() => onToggleChannel(ch.signalId, !ch.visible)}
+                    title={ch.signal.packetCode
+                      ? `${ch.signal.zhLabel} (${ch.signal.packetCode} · ${ch.signal.fieldName})`
+                      : ch.signal.zhLabel}
+                  >
+                    <div className="text-[11px] font-medium text-[#EEF6FF] truncate">
+                      {ch.signal.zhLabel}
                     </div>
+                  </div>
+
+                  {!ch.signal.packetCode && (
+                    <span
+                      className="font-mono text-[10.8px] font-semibold sm-tabular text-right shrink-0"
+                      style={{ color: ch.visible ? ch.color : '#8AA6C2' }}
+                      data-channel-value={ch.signal.fieldName}
+                    >
+                      {formatSignalValue(val, ch.signal)}
+                    </span>
                   )}
+
+                  <button
+                    type="button"
+                    onClick={() => onRemoveChannel(ch.signalId)}
+                    data-scope-remove={ch.signal.fieldName}
+                    aria-label={`移除通道 ${ch.signal.zhLabel}`}
+                    className="w-4 h-4 rounded-[3px] flex items-center justify-center text-[#7B96B2] hover:bg-[#3A2230] hover:text-[#FF9DAD] cursor-pointer shrink-0 transition-colors"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
                 </div>
 
-                <span
-                  className="font-mono text-[10.8px] font-semibold sm-tabular text-right shrink-0"
-                  style={{ color: ch.visible ? ch.color : '#8AA6C2' }}
-                  data-channel-value={ch.signal.fieldName}
-                >
-                  {formatSignalValue(val, ch.signal)}
-                </span>
-
-                <button
-                  type="button"
-                  onClick={() => onRemoveChannel(ch.signalId)}
-                  data-scope-remove={ch.signal.fieldName}
-                  aria-label={`移除通道 ${ch.signal.zhLabel}`}
-                  className="w-4 h-4 rounded-[3px] flex items-center justify-center text-[#7B96B2] hover:bg-[#3A2230] hover:text-[#FF9DAD] cursor-pointer shrink-0 transition-colors"
-                >
-                  <X className="w-3 h-3" />
-                </button>
+                {ch.signal.packetCode && (
+                  <div
+                    className="mt-0.5 pl-[27px] flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 leading-tight cursor-pointer"
+                    onClick={() => onToggleChannel(ch.signalId, !ch.visible)}
+                  >
+                    <span className="font-mono text-[9.3px] text-[#7F9DBA]">
+                      {ch.signal.packetCode} · {ch.signal.fieldName}
+                    </span>
+                    <span
+                      className="font-mono text-[10.5px] font-semibold sm-tabular text-right ml-auto shrink-0"
+                      style={{ color: ch.visible ? ch.color : '#8AA6C2' }}
+                      data-channel-value={ch.signal.fieldName}
+                    >
+                      {formatSignalValue(val, ch.signal)}
+                    </span>
+                  </div>
+                )}
               </div>
             );
           })
@@ -148,4 +165,4 @@ export function OscilloscopeAddedSignalsPanel({
       </div>
     </aside>
   );
-}
+});

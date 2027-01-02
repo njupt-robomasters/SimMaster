@@ -8,6 +8,7 @@ import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import { useAppStore } from '@/store';
 import { ArenaChamferFrame, NativeSegmentedSelector, SM_THEME, TacticalActionBtn } from '@/ui/arena/arenaTheme';
 import { IdentityHeading, useIdentityImport } from '@/ui/common/IdentityBackup';
+import { copyTextToClipboard } from '@/ui/common/clipboard';
 import { IdentityBackupActions, IdentityDeleteConfirmation } from '@/ui/common/IdentityBackupControls';
 import { IdentityBackupInput } from '@/ui/common/IdentityBackupInput';
 import {
@@ -146,7 +147,7 @@ export function IdentityModal({
 
   const copyText = async (text: string) => {
     try {
-      await navigator.clipboard.writeText(text);
+      await copyTextToClipboard(text);
       pushToast('success', '已复制 PKCS#8 PEM 私钥');
     } catch {
       pushToast('error', '无法访问剪贴板');
@@ -161,12 +162,19 @@ export function IdentityModal({
     }
   };
 
+  const isWhitespaceOnlyName = displayName.length > 0 && !displayName.trim();
+
   const handleCreate = async () => {
+    if (busy) return;
+    if (isWhitespaceOnlyName) {
+      setError('昵称不能为空白字符');
+      return;
+    }
     setBusy(true);
     setError(null);
     setConfirmDelete(false);
     try {
-      const record = await createIdentityFromName(commands, displayName);
+      const record = await createIdentityFromName(commands, displayName.trim().slice(0, 32));
       const resumed = await completeIdentityReady(record);
       if (!resumed) {
         setTab('profile');
@@ -184,7 +192,7 @@ export function IdentityModal({
     setError(null);
     setConfirmDelete(false);
     try {
-      const record = await restoreIdentityFromBackup(commands, importText, importName);
+      const record = await restoreIdentityFromBackup(commands, importText, importName.trim().slice(0, 32));
       setImportText('');
       const resumed = await completeIdentityReady(
         record,
@@ -280,14 +288,16 @@ export function IdentityModal({
                 <label className="text-xs font-semibold text-[#C2D4E8]">{t('web.identity.displayName')}</label>
                 <input
                   type="text"
+                  maxLength={32}
                   data-identity-display-name-input
                   value={displayName}
                   onChange={(e) => {
                     hasUserEditedNameRef.current = true;
                     setDisplayName(e.target.value);
+                    if (error) setError(null);
                   }}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !busy) {
+                    if (e.key === 'Enter' && !busy && !isWhitespaceOnlyName) {
                       e.preventDefault();
                       void handleCreate();
                     }
@@ -298,7 +308,7 @@ export function IdentityModal({
               </div>
               <div className="flex justify-end gap-2">
                 <TacticalActionBtn variant="ghost" onClick={closeModal}>{t('web.common.cancel')}</TacticalActionBtn>
-                <TacticalActionBtn variant="primary" disabled={busy} onClick={() => void handleCreate()} data-identity-create-btn>
+                <TacticalActionBtn variant="primary" disabled={busy || isWhitespaceOnlyName} onClick={() => void handleCreate()} data-identity-create-btn>
                   <ShieldCheck className="w-4 h-4" />
                   <span>{busy ? '生成中…' : hasContinuationAction ? '确认身份并继续' : '生成选手身份'}</span>
                 </TacticalActionBtn>

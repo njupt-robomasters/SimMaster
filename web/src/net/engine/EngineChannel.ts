@@ -52,11 +52,20 @@ export function dialEngineSocket(
       return;
     }
 
+    const cleanup = () => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', abort);
+    };
     const abort = () => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
-      ws.close();
+      cleanup();
+      ws.onopen = ws.onerror = ws.onclose = null;
+      try {
+        ws.close();
+      } catch {
+        // Ignore close errors on aborted socket.
+      }
       reject(new Error('Engine connection cancelled'));
     };
     if (signal.aborted) return abort();
@@ -64,13 +73,14 @@ export function dialEngineSocket(
     ws.onopen = () => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
+      cleanup();
       resolve(ws);
     };
     const fail = (message: string) => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
+      cleanup();
+      ws.onopen = ws.onerror = ws.onclose = null;
       reject(new Error(message));
     };
     ws.onerror = () => fail(`Failed to connect to ${url}`);
@@ -83,6 +93,9 @@ export class EngineChannel {
   private ws: EngineWebSocketLike | null = null;
   private seqCounter = 0;
   private pending = new Map<string, PendingRequest>();
+  /** Latest-snapshot single overwrite slots for real-time SMIC/SMLD streams (strictly zero FIFO queue). */
+  private latestSensorFrames: Record<'SMIC' | 'SMLD', Uint8Array | null> = { SMIC: null, SMLD: null };
+  private sensorDrainTimer: ReturnType<typeof setTimeout> | null = null;
   readonly requestTimeoutMs: number;
 
   constructor(
@@ -112,6 +125,12 @@ export class EngineChannel {
   close(): void {
     const socket = this.ws;
     this.ws = null;
+    if (this.sensorDrainTimer !== null) {
+      clearTimeout(this.sensorDrainTimer);
+      this.sensorDrainTimer = null;
+    }
+    this.latestSensorFrames.SMIC = null;
+    this.latestSensorFrames.SMLD = null;
 
     if (socket) {
       socket.onopen = null;
@@ -136,12 +155,51 @@ export class EngineChannel {
     return typeof this.ws?.bufferedAmount === 'number' && this.ws.bufferedAmount > PERIODIC_SYNC_MAX_BUFFERED_BYTES;
   }
 
+  getPendingSensorFrame(kind: 'SMIC' | 'SMLD'): Uint8Array | null {
+    return this.latestSensorFrames[kind];
+  }
+
+  /** Flushes at most one latest-snapshot frame per sensor stream when the WS buffer is clear. */
+  flushPendingSensorFrames(): number {
+    if (this.sensorDrainTimer !== null) {
+      clearTimeout(this.sensorDrainTimer);
+      this.sensorDrainTimer = null;
+    }
+    if (!this.ws || this.ws.readyState !== WS_OPEN) return 0;
+    let flushed = 0;
+    for (const kind of ['SMIC', 'SMLD'] as const) {
+      const latest = this.latestSensorFrames[kind];
+      if (!latest) continue;
+      if (typeof this.ws.bufferedAmount === 'number' && this.ws.bufferedAmount > 0) break;
+      this.latestSensorFrames[kind] = null;
+      try {
+        this.ws.send(latest);
+        flushed++;
+      } catch {
+        // Socket failed while flushing latest snapshot.
+      }
+    }
+    return flushed;
+  }
+
   sendSensorFrame(kind: 'SMIC' | 'SMLD', frame: Uint8Array): boolean {
     if (!this.ws || this.ws.readyState !== WS_OPEN) return false;
     const header = kind === 'SMIC' ? decodeSmicHeader(frame) : decodeSmldHeader(frame);
     if (!header) throw new Error(`Invalid ${kind} binary frame header or length`);
     const buffered = this.ws.bufferedAmount;
-    if (kind === 'SMIC' && typeof buffered === 'number' && buffered > 16 * 1024 * 1024) return false;
+    // Enforce zero-queue / latest-snapshot overwrite: never stack sensor frames onto a busy WS buffer.
+    if (typeof buffered === 'number' && buffered > 0) {
+      this.latestSensorFrames[kind] = frame;
+      if (this.sensorDrainTimer === null) {
+        this.sensorDrainTimer = setTimeout(() => {
+          this.sensorDrainTimer = null;
+          this.flushPendingSensorFrames();
+        }, 16);
+      }
+      return true;
+    }
+    // Buffer is clear: discard any superseded pending snapshot and send the fresh frame directly.
+    this.latestSensorFrames[kind] = null;
     try {
       this.ws.send(frame);
       return true;

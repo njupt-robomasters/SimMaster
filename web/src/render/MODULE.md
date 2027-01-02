@@ -33,7 +33,7 @@
 - 严格实现 `@/contracts/IRenderBackend`，严禁将 Three.js 对象或 Y-up 坐标泄漏回 `sim/`、`net/` 或 `ui/`。
 
 ## 依赖边界与测试
-- **上游依赖**：`@/contracts`、`three`、`meshoptimizer`。
+- **上游依赖**：`@/contracts`、`@/platform`、`three`、`meshoptimizer`。
 - **禁止依赖**：不依赖 `sim/`、`net/`、`store/` 或 React UI。
 - **测试**覆盖同目录 `*.test.ts` 和 `__tests__/`，另见 `scene/` 的切场与资源回收、`rig/` 的占位切换、`model/` 的外部贴图共享与修复测试。
 - 预热只在发起编译时切换离屏目标，等待编译前同步还原。过期回调不得重绑旧场地，首帧必须属于当前地图与绘图缓冲，不能用离屏提交替代。

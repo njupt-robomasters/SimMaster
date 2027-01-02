@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const {
-  DEFAULT_GITHUB_REPO, resolveUpdateRepo, compareSemver, checkForReleaseUpdate,
+  DEFAULT_GITHUB_REPO, resolveUpdateRepo, parseSemver, compareSemver, checkForReleaseUpdate,
 } = require('../src/updater.cjs');
 
 test('DEFAULT_GITHUB_REPO and resolveUpdateRepo respect env and explicit overrides', () => {
@@ -48,6 +48,10 @@ test('compareSemver handles v-prefix, major.minor.patch, build metadata, and pre
   assert.equal(compareSemver('0.14.0', '0.14.0-rc.1'), 1);
   assert.equal(compareSemver('0.14.0-alpha.2', '0.14.0-alpha.10'), -1);
   assert.equal(compareSemver('0.14.0-beta.1', '0.14.0-alpha.9'), 1);
+
+  // Single-number date-prefixed dev versions must not parse as a huge SemVer major
+  assert.equal(parseSemver('20260401-1200-c50706db'), null);
+  assert.equal(parseSemver('1'), null);
 });
 
 test('checkForReleaseUpdate queries GitHub Releases, matches platform ZIP + SHA256SUMS, and handles offline cleanly', async () => {

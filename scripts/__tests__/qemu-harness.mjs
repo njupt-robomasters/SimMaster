@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { qemuPlan } from '../build-qemu.mjs';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
-const manifests = path.join(root, 'backend', 'engine', 'boards');
+const manifests = path.join(root, 'backend', 'engine', 'manifests');
 const rid = { darwin: 'macos-arm64', win32: 'windows-x64', linux: 'linux-x64' }[process.platform];
 const plan = rid && qemuPlan(rid);
 const executable = plan && path.join(process.env.SIMMASTER_TEST_QEMU_DIR ?? plan.output, plan.exe);
@@ -20,7 +20,7 @@ export const native = {
   timeout: 30000,
 };
 // The bare QEMU source archive contains no robot ECU. Feed a synthetic host clock.
-export const boards = fs.readdirSync(manifests).filter(name => name.endsWith('.board.json')).map(name => {
+export const boards = fs.readdirSync(manifests).filter(name => name.startsWith('board-') && name.endsWith('.json')).map(name => {
   const chip = JSON.parse(fs.readFileSync(path.join(manifests, name), 'utf8'));
   return { ...chip, frequency: 180_000_000 };
 });

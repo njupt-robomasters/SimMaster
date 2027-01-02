@@ -230,9 +230,8 @@ describe('Proto3 defaults and wire field numbers', () => {
       matchTick: 51, sightState: 54, presence: 56,
     } satisfies Record<keyof NetEnvelopePayload, number>);
     expect(fields('LobbyRulesState')).toEqual({
-      allowExtraCameras: 1, allowManualSentryControl: 2, allowDirectControl: 3, allowRobotUpright: 4,
-      allowDebugMode: 5, minimapVisibility: 6, allowOverheadHealthBars: 7, showEnemyInfo: 8,
-      allowReturnToSpawn: 11,
+      allowManualSentryControl: 2, allowDirectControl: 3, allowRobotUpright: 4,
+      allowDebugMode: 5, assistInfoEnhanced: 22,
     } satisfies Record<keyof LobbyRulesStateMsg, number>);
     expect(fields('UpdateConfig')).toEqual({
       mapId: 1, rules: 2, pwdHash: 5, acceptsNewConnections: 7, broadcastInLobby: 8,

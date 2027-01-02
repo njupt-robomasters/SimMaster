@@ -24,7 +24,6 @@ import {
   detectHostRid as detectCiHostRid, isX64DeveloperPrompt,
 } from '../native-toolchain.mjs';
 import {
-  formatLocalBuildTimestamp,
   isReleaseTagString,
   pruneOldDistArchives,
   publishUnpackedArtifact,
@@ -80,36 +79,32 @@ function normalizePathForAssert(p) {
   return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
 }
 
-test('resolveReleaseVersion formats non-tag dev builds as YYYYMMDD-HHmm-<shortSha> and keeps tag builds clean', () => {
-  const fixedNow = new Date(2026, 11, 26, 20, 40, 0); // 2026-12-26 20:40 local time
-  assert.equal(formatLocalBuildTimestamp(fixedNow), '20261226-2040');
+test('resolveReleaseVersion formats non-tag dev builds as <shortSha>[-dirty] and keeps clean tag builds verbatim', () => {
   assert.equal(isReleaseTagString('v0.1.0'), true);
   assert.equal(isReleaseTagString('v0.14.0-rc.1'), true);
   assert.equal(isReleaseTagString('70383e4'), false);
   assert.equal(isReleaseTagString(''), false);
 
-  // 1. Clean non-tag dev build -> YYYYMMDD-HHmm-<shortSha>
+  // 1. Clean non-tag dev build -> <shortSha>
   const devInfo = resolveReleaseVersionInfo('0.1.0', {
     env: {},
-    now: fixedNow,
     gitInfo: { isDirty: false, exactVTag: null, shortSha: '70383e4' },
   });
   assert.equal(devInfo.isTagBuild, false);
-  assert.equal(devInfo.releaseVersion, '20261226-2040-70383e4');
-  assert.match(devInfo.releaseVersion, /^\d{8}-\d{4}-[0-9a-f]{7,}$/);
+  assert.equal(devInfo.releaseVersion, '70383e4');
+  assert.match(devInfo.releaseVersion, /^[0-9a-f]{7,}$/);
   assert.equal(devInfo.expectedWebStampVersion, '70383e4');
 
-  // 2. Dirty non-tag dev build -> appends -dirty, keeps expectedWebStampVersion matching vite stamp
+  // 2. Dirty non-tag dev build -> appends -dirty, matching vite stamp
   const dirtyDevInfo = resolveReleaseVersionInfo('0.1.0', {
     env: {},
-    now: fixedNow,
     gitInfo: { isDirty: true, exactVTag: null, shortSha: '70383e4' },
   });
   assert.equal(dirtyDevInfo.isTagBuild, false);
-  assert.equal(dirtyDevInfo.releaseVersion, '20261226-2040-70383e4-dirty');
+  assert.equal(dirtyDevInfo.releaseVersion, '70383e4-dirty');
   assert.equal(dirtyDevInfo.expectedWebStampVersion, '70383e4-dirty');
 
-  // 3. Tag release via --version v0.1.0 -> omits timestamp
+  // 3. Tag release via --version v0.1.0 -> clean tag
   const parsed = parsePackagerArgs(['--version', 'v0.1.0', '--web-only']);
   assert.equal(parsed.versionOverride, 'v0.1.0');
   assert.equal(parsed.webOnly, true);
@@ -117,27 +112,24 @@ test('resolveReleaseVersion formats non-tag dev builds as YYYYMMDD-HHmm-<shortSh
     resolveReleaseVersion('0.1.0', {
       versionOverride: parsed.versionOverride,
       env: {},
-      now: fixedNow,
       gitInfo: { isDirty: true, exactVTag: null, shortSha: '70383e4' },
     }),
     'v0.1.0',
   );
 
-  // 4. Tag release via SIMMASTER_RELEASE_TAG -> omits timestamp
+  // 4. Tag release via SIMMASTER_RELEASE_TAG
   assert.equal(
     resolveReleaseVersion('0.1.0', {
       env: { SIMMASTER_RELEASE_TAG: 'v0.1.0' },
-      now: fixedNow,
       gitInfo: { isDirty: false, exactVTag: null, shortSha: '70383e4' },
     }),
     'v0.1.0',
   );
 
-  // 5. Tag release via GITHUB_REF_NAME starting with v -> omits timestamp
+  // 5. Tag release via GITHUB_REF_NAME starting with v
   assert.equal(
     resolveReleaseVersion('0.1.0', {
       env: { GITHUB_REF_TYPE: 'tag', GITHUB_REF_NAME: 'v0.14.0-rc.1' },
-      now: fixedNow,
       gitInfo: { isDirty: false, exactVTag: null, shortSha: '70383e4' },
     }),
     'v0.14.0-rc.1',
@@ -147,42 +139,47 @@ test('resolveReleaseVersion formats non-tag dev builds as YYYYMMDD-HHmm-<shortSh
   assert.equal(
     resolveReleaseVersion('0.1.0', {
       env: { GITHUB_REF_TYPE: 'branch', GITHUB_REF_NAME: 'v2-dev' },
-      now: fixedNow,
       gitInfo: { isDirty: false, exactVTag: null, shortSha: '70383e4' },
     }),
-    '20261226-2040-70383e4',
+    '70383e4',
   );
 
-  // 7. Exact v* git tag on clean HEAD -> omits timestamp
+  // 7. Exact v* git tag on clean HEAD -> clean tag
   assert.equal(
     resolveReleaseVersion('0.1.0', {
       env: {},
-      now: fixedNow,
       gitInfo: { isDirty: false, exactVTag: 'v0.1.0', shortSha: '70383e4' },
     }),
     'v0.1.0',
   );
 
-  // 8. Exact v* git tag on DIRTY HEAD -> gets timestamp (not clean tag build)
+  // 8. Exact v* git tag on DIRTY HEAD -> <shortSha>-dirty
   assert.equal(
     resolveReleaseVersion('0.1.0', {
       env: {},
-      now: fixedNow,
       gitInfo: { isDirty: true, exactVTag: 'v0.1.0', shortSha: '70383e4' },
     }),
-    '20261226-2040-70383e4-dirty',
+    '70383e4-dirty',
   );
 
-  // 9. resolveEffectiveAppVersion stamps release tag SemVer on tag builds (avoiding auto-update loops)
+  // 9. Explicit non-tag version override passes through without timestamp
+  assert.equal(
+    resolveReleaseVersion('0.1.0', {
+      versionOverride: '3daa4259',
+      env: {},
+      gitInfo: { isDirty: false, exactVTag: null, shortSha: '3daa4259' },
+    }),
+    '3daa4259',
+  );
+
+  // 10. resolveEffectiveAppVersion stamps release tag SemVer on tag builds (avoiding auto-update loops)
   const tagInfo = resolveReleaseVersionInfo('0.1.0', {
     env: { GITHUB_REF_TYPE: 'tag', GITHUB_REF_NAME: 'v0.14.0' },
-    now: fixedNow,
     gitInfo: { isDirty: false, exactVTag: null, shortSha: '70383e4' },
   });
   assert.equal(resolveEffectiveAppVersion('0.1.0', tagInfo), '0.14.0');
   const preTagInfo = resolveReleaseVersionInfo('0.1.0', {
     env: { GITHUB_REF_TYPE: 'tag', GITHUB_REF_NAME: 'v0.14.0-rc.1' },
-    now: fixedNow,
     gitInfo: { isDirty: false, exactVTag: null, shortSha: '70383e4' },
   });
   assert.equal(resolveEffectiveAppVersion('0.1.0', preTagInfo), '0.14.0-rc.1');
@@ -685,7 +682,8 @@ test('MuJoCo SDK and installed engine use the same target triple', () => {
   assert.equal(MUJOCO_VERSION, '3.17.0');
   for (const rid of ['windows-x64', 'linux-x64', 'macos-arm64']) {
     const opts = parseBuildEngineArgs(['--rid', rid, '--ensure-mujoco']);
-    assert.equal(opts.publishDir, path.join(REPO_ROOT, 'build', 'engine', rid, 'engine'));
+    assert.equal(opts.publishDir, path.join(REPO_ROOT, 'build', rid, 'engine', 'engine'));
+    assert.equal(opts.proxyDir, path.join(REPO_ROOT, 'build', rid, 'openocd_proxy'));
     assert.equal(sdkDirectory(rid), path.join(REPO_ROOT, 'tools', 'mujoco', rid));
     const { url, sha256, fileName } = MUJOCO_DOWNLOADS[rid];
     assert.ok(url.endsWith('/' + fileName) && fileName.includes(MUJOCO_VERSION));

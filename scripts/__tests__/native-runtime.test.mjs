@@ -28,12 +28,12 @@ test('portable DMG extraction selects the MuJoCo SDK', t => {
   assert.equal(fs.readFileSync(path.join(destination, 'THIRD_PARTY_NOTICES'), 'utf8'), 'notices');
 });
 
-test('all desktop platforms embed the complete engine under resources', () => {
+test('all desktop platforms embed engine under resources and place openocd_proxy at desktop root', () => {
   for (const platformDir of ['windows', 'linux', 'macos']) {
     const layout = desktopLayout('中文 目录', { platformDir });
     assert.equal(layout.engine, path.join(layout.resources, 'engine'));
     assert.equal(layout.runtime, path.join(layout.engine, 'runtime'));
-    assert.equal(layout.proxy, path.join(layout.engine, 'openocd_proxy'));
+    assert.equal(layout.proxy, path.join('中文 目录', 'openocd_proxy'));
     assert.equal(layout.firmware, path.join(layout.resources, 'firmware', 'original'));
   }
 });

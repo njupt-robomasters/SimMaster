@@ -25,3 +25,4 @@ void CutoutDepthPS(Vertex v) {
 }
 
 GBuffer GeometryPS(Vertex v) { return sampleMaterial(v); }
+GBuffer GeometryRtPS(Vertex v) { return sampleMaterialRt(v); }

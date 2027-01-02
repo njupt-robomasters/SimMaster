@@ -39,6 +39,7 @@ function safeClamp(value: number, min: number, max: number, fallback = min): num
 export class ChassisEnergy2027 {
   static readonly BUFFER_CAPACITY_J = 60.0;
   static readonly IDEAL_CAP_CAPACITY_J = 2000.0;
+  static readonly MAX_POWER_LIMIT_W = 65535.0;
   private static readonly FULL_VOLTAGE_V = 23.85;
   private static readonly CURRENT_LIMIT_A = 10.0;
   private static readonly CAPACITANCE_F =
@@ -137,7 +138,7 @@ export class ChassisEnergy2027 {
       capacitorRatio: capacityJ > 0 ? safeClamp(capacitorJ / capacityJ, 0, 1, 1) : 1,
       thrustScale: safeClamp(this.state.thrustScale, 0, 1, this.cut > 0 ? 0 : this.scale),
       cutSeconds: Math.max(0, safeFinite(this.state.cutSeconds, this.cut)),
-      limitW: Math.max(1, safeFinite(this.state.limitW, 60)),
+      limitW: safeClamp(this.state.limitW, 1, ChassisEnergy2027.MAX_POWER_LIMIT_W, 60),
     };
   }
 
@@ -156,7 +157,7 @@ export class ChassisEnergy2027 {
     const safeIdleW = Math.max(0, safeFinite(idleW, 0));
     const safePolicy: PowerControlPolicy = {
       ...policy,
-      maxPowerW: Math.max(1, safeFinite(policy.maxPowerW, 80)),
+      maxPowerW: safeClamp(policy.maxPowerW, 1, ChassisEnergy2027.MAX_POWER_LIMIT_W, 80),
     };
 
     if (!safePolicy.drivePowered) {
@@ -244,7 +245,7 @@ export class ChassisEnergy2027 {
     dt: number,
   ): ChassisEnergySnapshot {
     this.sanitize();
-    const limit = Math.max(1, safeFinite(policy.maxPowerW, 80));
+    const limit = safeClamp(policy.maxPowerW, 1, ChassisEnergy2027.MAX_POWER_LIMIT_W, 80);
     const safeBatteryW = Math.max(0, safeFinite(batteryW, 0));
     const safeCapacityJ = Math.max(0, safeFinite(capacityJ, ChassisEnergy2027.IDEAL_CAP_CAPACITY_J));
     const safeEnergyJ = safeClamp(energyJ, 0, safeCapacityJ, this.capacitor);

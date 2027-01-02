@@ -214,7 +214,6 @@ function stepDriveForward(
       spinTop: false,
       jump: false,
       crouchOrFold: false,
-      boostCap: false,
       cameraMode: 1,
       freeFlyUp: 0,
       freeFlyFast: false,
@@ -382,10 +381,10 @@ describe('MultiplayerGameplayActionsE2E (Host + Guest full action matrix)', () =
       expect(Math.hypot(guestOnHost!.position.x - guestStart.x, guestOnHost!.position.y - guestStart.y)).toBeGreaterThan(0.25);
 
       // Guest swaps chassis -> Host syncs profile AND Host can still move freely
-      rigA.guest.mp.selectVehicle('infantry', 103);
-      await rigA.guest.session.setLocalPlayerSeat(103, 'infantry', 1);
+      rigA.guest.mp.selectVehicle('tunnel_sentry', 103);
+      await rigA.guest.session.setLocalPlayerSeat(103, 'tunnel_sentry', 1);
       await rigA.pumpBoth();
-      expect(rigA.host.session.getRefereeEngine().getRobotInternal(103)?.profileId).toBe('infantry');
+      expect(rigA.host.session.getRefereeEngine().getRobotInternal(103)?.profileId).toBe('tunnel_sentry');
 
       const hostBeforeSwapDrive = { ...rigA.host.session.getPhysicsBridge().getRobotState(3)!.position };
       stepDriveForward(rigA.host, 25, rigA.nowRef, rigA.guest);
@@ -636,7 +635,6 @@ describe('MultiplayerGameplayActionsE2E (Host + Guest full action matrix)', () =
           spinTop: false,
           jump: false,
           crouchOrFold: false,
-          boostCap: false,
           cameraMode: 1,
           freeFlyUp: 0,
           freeFlyFast: false,
@@ -668,7 +666,6 @@ describe('MultiplayerGameplayActionsE2E (Host + Guest full action matrix)', () =
         spinTop: false,
         jump: false,
         crouchOrFold: false,
-        boostCap: false,
         cameraMode: 1,
         freeFlyUp: 0,
         freeFlyFast: false,

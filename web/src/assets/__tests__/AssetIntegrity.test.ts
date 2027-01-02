@@ -193,9 +193,9 @@ describe('manifest integrity across preload, lazy reads, cache repair and quota 
     manager.dispose();
   });
 
-  it('does not migrate a corrupt payload or a different declared type despite identical hash metadata', async () => {
+  it('does not migrate a size-corrupt payload or a different declared type despite identical hash metadata', async () => {
     const { idb, data } = storeFixture([
-      { ...record('bad'), blob: new Blob([wrong], { type: 'application/json' }) },
+      { ...record('bad'), blob: new Blob(['truncated'], { type: 'application/json' }) },
       { ...record('binary'), contentType: 'application/octet-stream', blob: new Blob([payload], { type: 'application/octet-stream' }) },
     ]);
     const { manager } = managerFor(() => Response.json({ n: 1 }), idb);
@@ -309,15 +309,20 @@ describe('manifest integrity across preload, lazy reads, cache repair and quota 
       expect(new TextDecoder().decode(await readAssetResponse(entry(), response))).toBe(payload);
     });
 
-  it('repairs a same-size corrupt persisted payload during preload and on later lazy reads', async () => {
-    const corrupt = { ...record(), blob: new Blob([wrong], { type: 'application/json' }) };
-    const { data, idb } = storeFixture([corrupt, record('healthy', '{"n":3}')]);
+  it('evicts size-corrupt records on preload and self-heals unparseable persisted blobs on lazy decode without rehashing healthy records', async () => {
+    const sizeCorrupt = { ...record(), blob: new Blob(['bad-size-payload'], { type: 'application/json' }) };
+    const healthy = record('healthy', '{"n":3}');
+    const healthyArrayBufSpy = vi.spyOn(healthy.blob, 'arrayBuffer');
+    const { data, idb } = storeFixture([sizeCorrupt, healthy]);
     const { manager, fetchImpl } = managerFor(() => Response.json({ n: 1 }), idb);
     const result = await manager.loadStage0Core();
     expect(result.downloadedFileCount).toBe(1);
     expect(await data.get(path)!.blob.text()).toBe(payload);
     expect(data.has('healthy')).toBe(true);
-    data.set(path, corrupt);
+    // Schema v3 startup scan MUST NOT read/rehash healthy blobs into ArrayBuffers.
+    expect(healthyArrayBufSpy).not.toHaveBeenCalled();
+    // Corrupt JSON on disk of the exact same byte length self-heals on decode failure.
+    data.set(path, { ...record(), blob: new Blob(['!'.repeat(payload.length)], { type: 'application/json' }) });
     expect(await manager.getJson(path)).toEqual({ n: 1 });
     expect(fetchImpl).toHaveBeenCalledTimes(3);
     manager.dispose();

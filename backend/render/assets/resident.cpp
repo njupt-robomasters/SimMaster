@@ -413,6 +413,9 @@ void VenueGpuAsset::load(IRenderDevice *device, IDeviceContext *context, const f
     };
     for (size_t index = 0; index < scene->nodes_count; ++index) visit(scene->nodes[index]);
 
+    std::sort(draws.begin(), draws.end(), [](const Primitive &a, const Primitive &b) {
+        return a.material != b.material ? a.material < b.material : a.first < b.first;
+    });
     if (!loaded()) throw std::runtime_error("No venue geometry: " + name);
     // Like Metal, use the hall probe for distant rays. The venue must never cast a shadow.
     uploadGeometryBuffers(device, vertexData, indexData, false, vertices, indices);

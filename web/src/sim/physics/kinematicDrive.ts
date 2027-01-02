@@ -37,7 +37,7 @@ export function stepLocalRobot(
 
   // 2. Check tunnel low-profile clearance & crouch/fold intent
   const inTunnel = needsLowProfileTunnel(arenaId, b.position.x, b.position.y, b.position.z);
-  if (inTunnel && b.gimbalPowered) b.gimbalPitchRad = 0;
+  if (inTunnel && b.isFolded && b.gimbalPowered) b.gimbalPitchRad = 0;
 
   if (isDrivingMode && b.gimbalPowered) {
     if (ext.wantFold !== undefined) b.wantFold = ext.wantFold;
@@ -55,13 +55,12 @@ export function stepLocalRobot(
     if (isDrivingMode && ext.legStance) {
       b.legStance = ext.legStance;
     }
-    const targetLegH = inTunnel
-      ? lowH
-      : b.legStance === 'high'
+    const targetLegH =
+      b.legStance === 'high'
         ? highH
-        : b.legStance === 'low'
-          ? lowH
-          : midH;
+        : b.legStance === 'middle'
+          ? midH
+          : lowH;
     const rate = 1.18;
     b.legHeightM = clamp(
       b.legHeightM + clamp(targetLegH - b.legHeightM, -rate * dt, rate * dt),
@@ -84,8 +83,7 @@ export function stepLocalRobot(
     b.isGrounded = false;
   }
 
-  const boostMult = isDrivingMode && input.boostCap && parameters.superCapEnabled ? 1.32 : 1.0;
-  const maxSpeed = Math.max(0.5, (parameters.directControlMoveSpeedMps || cfg.maxSpeedMps) * boostMult);
+  const maxSpeed = Math.max(0.5, parameters.directControlMoveSpeedMps || cfg.maxSpeedMps);
   const inFwd = !isDrivingMode || driveCutActive ? 0 : clamp(input.moveForward, -1, 1);
   const inRight = !isDrivingMode || driveCutActive ? 0 : clamp(input.moveRight, -1, 1);
 
@@ -179,15 +177,14 @@ export function stepLocalRobot(
   const speedNorm = Math.hypot(b.linearVelocity.x, b.linearVelocity.y);
   const reqDriveW =
     Math.hypot(wishVx, wishVy) * 18.0 +
-    Math.abs(b.angularVelocity.z) * 4.5 +
-    (isDrivingMode && input.boostCap ? 45.0 : 0);
+    Math.abs(b.angularVelocity.z) * 4.5;
   const quadW = speedNorm * speedNorm * 2.4;
   const policy: PowerControlPolicy = {
-    enabled: powerLimitEnabled && b.chassisPowerLimitW < 65535,
+    enabled: powerLimitEnabled,
     drivePowered: !driveCutActive,
     superCapEnabled: parameters.superCapEnabled,
     tripEnabled,
-    maxPowerW: b.chassisPowerLimitW,
+    maxPowerW: Math.min(65535, b.chassisPowerLimitW),
   };
   const thrustScale = b.energy.stepDirect(b.isGrounded ? reqDriveW : 0, policy, dt, b.isGrounded ? quadW : 0, 8.0);
   const effectiveWishVx = wishVx * thrustScale;
@@ -248,7 +245,7 @@ export function stepLocalRobot(
 
   // 7. Update fold linkage / wheel-leg five-bar joints & gimbal joints
   if (b.gimbalPowered) {
-    updateGimbalJoints(b, dt, b.wantFold || inTunnel);
+    updateGimbalJoints(b, dt, b.wantFold || (inTunnel && b.isFolded));
   }
   applySuspensionAndFoldJoints(b);
 

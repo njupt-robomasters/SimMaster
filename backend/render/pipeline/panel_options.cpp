@@ -382,7 +382,7 @@ void PanelOptions::drawImaging(PanelState &s) const {
             bool shutterEdited = control("exposureMs", tr("render.option.exposureMs.label"), "Exposure time (ms)", s.exposureMs, .1f, 30.f,
                                          tr("render.option.exposureMs.tooltip"));
             shutterEdited |= control("gainDb", tr("render.option.gainDb.label"), "Gain", image.gainDb, 0.f, 24.f,
-                                     tr("render.option.exposureMs.tooltip"));
+                                     tr("render.option.gainDb.tooltip"));
             if (s.preset != 2) edited |= shutterEdited;
         }
 

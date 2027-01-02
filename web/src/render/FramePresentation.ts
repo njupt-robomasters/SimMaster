@@ -38,7 +38,10 @@ export class FramePresentation {
       });
     } else if (gl?.fenceSync) {
       this.sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-      if (!this.sync) throw new Error('WebGL2 frame fence unavailable');
+      if (!this.sync) {
+        this.fail(new Error('WebGL2 frame fence unavailable'));
+        return;
+      }
       this.state = 'pending';
       gl.flush();
     } else {
@@ -50,7 +53,12 @@ export class FramePresentation {
     if (this.lost || gl?.isContextLost?.()) return false;
     if (this.sync && gl) {
       const result = gl.clientWaitSync(this.sync, 0, 0);
-      if (result === gl.WAIT_FAILED) throw new Error('WebGL2 frame submission failed');
+      if (result === gl.WAIT_FAILED) {
+        gl.deleteSync(this.sync);
+        this.sync = null;
+        this.fail(new Error('WebGL2 frame submission failed'));
+        return false;
+      }
       if (result === gl.TIMEOUT_EXPIRED) return false;
       gl.deleteSync(this.sync);
       this.sync = null;

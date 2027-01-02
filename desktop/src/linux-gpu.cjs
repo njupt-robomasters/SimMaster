@@ -12,28 +12,46 @@ const LINUX_GPU_REEXEC_ENV = 'SIMMASTER_LINUX_GPU_REEXEC';
 
 /** Use PCI addresses, never the order of cardN or a previous Chromium enumeration. */
 function readDrmCards(drmRoot, devRoot) {
+  if (!fs.existsSync(drmRoot)) return [];
   const cards = [];
   for (const entry of fs.readdirSync(drmRoot)) {
     if (!/^card\d+$/.test(entry)) continue;
-    const device = path.join(drmRoot, entry, 'device');
-    if (!fs.existsSync(path.join(device, 'uevent'))) continue;
-    const pci = Object.fromEntries(
-      fs.readFileSync(path.join(device, 'uevent'), 'utf8').trim().split('\n').map(line => line.split('=')),
-    );
-    if (!pci.PCI_ID || !/^0?3[0-9a-f]{4}$/i.test(pci.PCI_CLASS || '')) continue;
-    const slot = pci.PCI_SLOT_NAME?.toLowerCase();
-    if (!/^[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]$/.test(slot)) continue;
-    const renderNode = fs.readdirSync(path.join(device, 'drm')).find(name => /^renderD\d+$/.test(name));
-    if (!renderNode) continue;
-    fs.accessSync(path.join(devRoot, renderNode), fs.constants.R_OK | fs.constants.W_OK);
-    const bootFlag = path.join(device, 'boot_vga');
-    const boot = fs.existsSync(bootFlag) ? fs.readFileSync(bootFlag, 'utf8').trim() : '';
-    cards.push({
-      vendor: pci.PCI_ID.split(':')[0].toLowerCase(),
-      driver: pci.DRIVER,
-      primary: boot === '1',
-      pci: 'pci-' + slot.replace(/[:.]/g, '_'),
-    });
+    try {
+      const device = path.join(drmRoot, entry, 'device');
+      const ueventPath = path.join(device, 'uevent');
+      if (!fs.existsSync(ueventPath)) continue;
+      const pci = Object.fromEntries(
+        fs.readFileSync(ueventPath, 'utf8')
+          .trim()
+          .split('\n')
+          .map((line) => {
+            const eq = line.indexOf('=');
+            return eq === -1 ? [line, ''] : [line.slice(0, eq), line.slice(eq + 1)];
+          }),
+      );
+      if (!pci.PCI_ID || !/^0?3[0-9a-f]{4}$/i.test(pci.PCI_CLASS || '')) continue;
+      const slot = pci.PCI_SLOT_NAME?.toLowerCase();
+      if (!/^[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]$/.test(slot)) continue;
+      const renderNode = fs.readdirSync(path.join(device, 'drm')).find(name => /^renderD\d+$/.test(name));
+      if (!renderNode) continue;
+      let accessible = true;
+      try {
+        fs.accessSync(path.join(devRoot, renderNode), fs.constants.R_OK | fs.constants.W_OK);
+      } catch {
+        accessible = false;
+      }
+      const bootFlag = path.join(device, 'boot_vga');
+      const boot = fs.existsSync(bootFlag) ? fs.readFileSync(bootFlag, 'utf8').trim() : '';
+      cards.push({
+        vendor: pci.PCI_ID.split(':')[0].toLowerCase(),
+        driver: pci.DRIVER,
+        primary: boot === '1',
+        pci: 'pci-' + slot.replace(/[:.]/g, '_'),
+        accessible,
+      });
+    } catch {
+      // Isolate broken, virtual, or restricted DRM devices so healthy GPUs still enumerate.
+    }
   }
   return cards;
 }
@@ -88,7 +106,9 @@ function detectLinuxGpu({
     const primary = cards.find(c => c.primary);
     const target = cards.find(c => !c.primary);
     const info = { cards, session, ozoneBackend, useGlx };
-    if (session === 'unknown' || cards.length !== 2 || !primary || !target || primary.pci === target.pci ||
+    if (session === 'unknown') return info;
+    if (cards.length !== 2 || !primary || !target || !primary.accessible || !target.accessible ||
+        primary.pci === target.pci ||
         primary.vendor === '10de' || MESA_DRIVERS.get(primary.driver) !== primary.vendor) return info;
     if (target.vendor === '10de' && target.driver === 'nvidia') {
       return { ...info, nvidiaOffload: true };
@@ -141,10 +161,35 @@ function relaunchLinuxProcess({
   args = [],
   env = process.env,
   spawnImpl = spawn,
+  stderrFd = null,
+  onSpawn = null,
+  onError = null,
 } = {}) {
-  const child = spawnImpl(execPath, args, { env, detached: true, stdio: 'ignore' });
-  if (child && typeof child.on === 'function') child.on('error', () => {});
-  if (child && typeof child.unref === 'function') child.unref();
+  const stdio = stderrFd !== null && stderrFd !== undefined
+    ? ['ignore', 'ignore', stderrFd]
+    : 'ignore';
+  const child = spawnImpl(execPath, args, { env, detached: true, stdio });
+  const unrefChild = () => {
+    if (child && typeof child.unref === 'function') child.unref();
+  };
+  let settled = false;
+  if (child && typeof child.on === 'function') {
+    child.on('error', (err) => {
+      if (settled) return;
+      settled = true;
+      if (typeof onError === 'function') onError(err);
+    });
+  }
+  if (typeof onSpawn === 'function' && child && typeof child.once === 'function') {
+    child.once('spawn', () => {
+      if (settled) return;
+      settled = true;
+      unrefChild();
+      onSpawn(child);
+    });
+  } else {
+    unrefChild();
+  }
   return child;
 }
 

@@ -4,7 +4,7 @@ export function create() {
   return {
     spec: {
       capacitanceF: 7.0329492043, resistanceOhm: 0.032, fullVoltageV: 23.85, maxCurrentA: 10,
-      efficiency: 0.95, timeoutMs: 100, feedbackPeriodMs: 2,
+      efficiency: 0.95, timeoutMs: 100, feedbackMode: 'reply',
     },
     onCanRx({ id, extended, data }) {
       if (extended || id !== 0x61 || data.length !== 8) return null

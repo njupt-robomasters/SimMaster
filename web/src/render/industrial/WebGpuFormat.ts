@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { WebGpuTslModules } from './WebGpuCameraPost';
 
 export interface WebGpuBufferLike {
   mapAsync: (mode: number) => Promise<void>;
@@ -146,6 +147,7 @@ export interface WebGpuOffscreenCaptureHandle {
   renderer: {
     toneMapping: THREE.ToneMapping;
     toneMappingExposure: number;
+    shadowMap?: { autoUpdate?: boolean };
     backend?: WebGpuBackendLike;
     getRenderTarget?: () => THREE.RenderTarget | null;
     setRenderTarget?: (target: THREE.RenderTarget | null) => void;
@@ -159,6 +161,7 @@ export interface WebGpuOffscreenCaptureHandle {
     ) => Promise<ArrayBufferView>;
   };
   isPreviewingAimbot: boolean;
+  modules?: WebGpuTslModules | null;
 }
 
 export function normalizeHdrReadbackView(

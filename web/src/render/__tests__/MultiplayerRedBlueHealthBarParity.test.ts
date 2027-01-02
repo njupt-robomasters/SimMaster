@@ -248,8 +248,12 @@ describe('Multiplayer Red vs Blue Health Bar Full-Strip Coverage & WebGPU Isolat
         expect(redOverheadMat.map).not.toBe(blueOverheadMat.map);
 
         // 3. Multiplayer asymmetric damage: Blue drops to 50% while Red stays 100%
-        const blueTexBefore = blueMat.emissiveMap;
-        const redTexBefore = redMat.emissiveMap;
+        const blueTexBefore = blueMat.emissiveMap as THREE.DataTexture;
+        const redTexBefore = redMat.emissiveMap as THREE.DataTexture;
+        const blueDataBefore = blueTexBefore.image.data;
+        const blueMatVersionBefore = blueMat.version;
+        const blueTexVersionBefore = blueTexBefore.version;
+        const redTexVersionBefore = redTexBefore.version;
         fixture.rig.syncRobots(
           [redFull, { ...blueFull, hp: 100, hpRatio: 0.5 }],
           300,
@@ -257,9 +261,14 @@ describe('Multiplayer Red vs Blue Health Bar Full-Strip Coverage & WebGPU Isolat
           2,
           false,
         );
-        // Blue ping-pongs to its alternate DataTexture; Red stays completely untouched & 100% full!
-        expect(blueMat.emissiveMap).not.toBe(blueTexBefore);
+        // Blue keeps its single DataTexture identity (zero material.needsUpdate / WebGPU pipeline rebuild)
+        // while ping-ponging its backing pixel buffer; Red stays completely untouched & 100% full!
+        expect(blueMat.emissiveMap).toBe(blueTexBefore);
+        expect(blueMat.version).toBe(blueMatVersionBefore);
+        expect(blueTexBefore.version).toBeGreaterThan(blueTexVersionBefore);
+        expect(blueTexBefore.image.data).not.toBe(blueDataBefore);
         expect(redMat.emissiveMap).toBe(redTexBefore);
+        expect(redTexBefore.version).toBe(redTexVersionBefore);
         const redRowWhileBlue50 = sampleRowBytes(redMat.emissiveMap as THREE.DataTexture);
         const blueRowAt50 = sampleRowBytes(blueMat.emissiveMap as THREE.DataTexture);
         expect(redRowWhileBlue50.every((v) => v === 255)).toBe(true);
@@ -275,6 +284,8 @@ describe('Multiplayer Red vs Blue Health Bar Full-Strip Coverage & WebGPU Isolat
         }
 
         // 4. Symmetric check: Red drops to 50% while Blue restores to 100%
+        const redDataBefore50 = redTexBefore.image.data;
+        const redMatVersionBefore50 = redMat.version;
         fixture.rig.syncRobots(
           [{ ...redFull, hp: 100, hpRatio: 0.5 }, blueFull],
           400,
@@ -286,18 +297,62 @@ describe('Multiplayer Red vs Blue Health Bar Full-Strip Coverage & WebGPU Isolat
         const blueRowRestored = sampleRowBytes(blueMat.emissiveMap as THREE.DataTexture);
         expect(redRowAt50).toEqual(blueRowAt50);
         expect(blueRowRestored.every((v) => v === 255)).toBe(true);
-        expect(redMat.emissiveMap).not.toBe(redTexBefore);
+        expect(redMat.emissiveMap).toBe(redTexBefore);
+        expect(redMat.version).toBe(redMatVersionBefore50);
+        expect(redTexBefore.image.data).not.toBe(redDataBefore50);
 
-        // 5. Red restores to 100% -> ping-pongs cleanly back to full 128/128 coverage (never stuck in middle!)
-        const redTexAt50 = redMat.emissiveMap;
+        // 5. Red restores to 100% -> ping-pongs backing buffer cleanly back to full 128/128 coverage
+        const redDataAt50 = redTexBefore.image.data;
         fixture.rig.syncRobots([redFull, blueFull], 500, true, 2, false);
-        expect(redMat.emissiveMap).not.toBe(redTexAt50);
+        expect(redMat.emissiveMap).toBe(redTexBefore);
+        expect(redMat.version).toBe(redMatVersionBefore50);
+        expect(redTexBefore.image.data).not.toBe(redDataAt50);
         const redRowRestored = sampleRowBytes(redMat.emissiveMap as THREE.DataTexture);
         expect(redRowRestored.every((v) => v === 255)).toBe(true);
       } finally {
         envTex.dispose();
         fixture.cleanup();
       }
+    }
+  });
+
+  it('shares default program cache keys across Red and Blue robots/props in WebGL2 while keeping textures independent', async () => {
+    const fixture = await createHealthBarRigFixture({
+      profileId: 'wheel_leg',
+      rearLedInverted: true,
+      isWebGpu: false,
+      attachDummyMaps: true,
+    });
+    const disposables: Array<{ dispose(): void }> = [];
+    const geo = new THREE.BoxGeometry(0.1, 0.6, 0.1);
+    geo.translate(0, 0.74, 0);
+    const redPropMat = new THREE.MeshStandardMaterial({ name: 'outpost_hp_red_gl' });
+    const bluePropMat = new THREE.MeshStandardMaterial({ name: 'outpost_hp_blue_gl' });
+    try {
+      const red = makeRobotState({ robotId: 3, team: 'red', hp: 200, maxHp: 200, hpRatio: 1 });
+      const blue = makeRobotState({ robotId: 103, team: 'blue', hp: 100, maxHp: 200, hpRatio: 0.5 });
+      fixture.rig.syncRobots([red, blue], 100, true, 2, false);
+
+      const redMat = getHealthBarMatAndMesh(fixture.scene, 3).mat;
+      const blueMat = getHealthBarMatAndMesh(fixture.scene, 103).mat;
+      expect(redMat.customProgramCacheKey()).toBe(blueMat.customProgramCacheKey());
+      expect(redMat.emissiveMap).not.toBe(blueMat.emissiveMap);
+
+      const redBar = (fixture.scene.getObjectByName('Robot_3')!.getObjectByName('RobotOverheadHealthBar') as THREE.Sprite).material;
+      const blueBar = (fixture.scene.getObjectByName('Robot_103')!.getObjectByName('RobotOverheadHealthBar') as THREE.Sprite).material;
+      expect(redBar.customProgramCacheKey()).toBe(blueBar.customProgramCacheKey());
+      expect(redBar.map).not.toBe(blueBar.map);
+
+      prepareInteractivePropLightTarget(new THREE.Mesh(geo), redPropMat, 16, 0, 0, 0, disposables, undefined, false);
+      prepareInteractivePropLightTarget(new THREE.Mesh(geo), bluePropMat, 16, 1, 0, 0, disposables, undefined, false);
+      expect(redPropMat.customProgramCacheKey()).toBe(bluePropMat.customProgramCacheKey());
+      expect(redPropMat.emissiveMap).not.toBe(bluePropMat.emissiveMap);
+    } finally {
+      geo.dispose();
+      redPropMat.dispose();
+      bluePropMat.dispose();
+      for (const d of disposables) d.dispose();
+      fixture.cleanup();
     }
   });
 

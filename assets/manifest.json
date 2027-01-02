@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "appVersion": "0.1.0",
-  "generatedAtIso": "2027-01-02T17:14:57.236Z",
+  "generatedAtIso": "2027-01-02T18:06:51.551Z",
   "maxSingleFileBytes": 20992740,
-  "totalBytes": 101574998,
+  "totalBytes": 101684226,
   "arenas": [
     {
       "id": "rmuc2027_7v7",
@@ -55,7 +55,7 @@
       "labelKey": "assetBundle.core",
       "stage": 0,
       "kind": "core",
-      "totalBytes": 1758371,
+      "totalBytes": 1760401,
       "fileCount": 25,
       "dependencies": []
     },
@@ -201,7 +201,7 @@
       "labelKey": "robotPackage.TunnelSentry",
       "stage": 2,
       "kind": "robot-local",
-      "totalBytes": 238986,
+      "totalBytes": 244041,
       "fileCount": 4,
       "dependencies": [
         "robot_tunnel_sentry"
@@ -223,7 +223,7 @@
       "labelKey": "robotPackage.WheelLeggedInfantry",
       "stage": 2,
       "kind": "robot-local",
-      "totalBytes": 228932,
+      "totalBytes": 331075,
       "fileCount": 4,
       "dependencies": [
         "robot_wheel_leg"
@@ -279,7 +279,7 @@
     {
       "path": "arenas/rmuc2027_7v7/floor-print.json",
       "sizeBytes": 41276,
-      "sha256": "a5f905a4386135c9e95c2d6011b12ea7f1dc0bc738db45841c183d4a339777e6",
+      "sha256": "a74c994ba5571df93ba1eab05d5b90468a7587536328e1a47d933e1a68ff0d2f",
       "contentType": "application/json",
       "bundleId": "arena_rmuc2027_7v7",
       "stage": 1,
@@ -1043,8 +1043,8 @@
     },
     {
       "path": "i18n/en-US.json",
-      "sizeBytes": 80490,
-      "sha256": "6629036a0357f12e80904142da497ed59852fd72d9cc05bd612c0ae4e7c431c3",
+      "sizeBytes": 80492,
+      "sha256": "448b614d1c90e2c1ff6a3fd31b3b2d27d3fafd2e0c5753c677d2b773cf70489e",
       "contentType": "application/json",
       "bundleId": "core",
       "stage": 0,
@@ -1061,8 +1061,8 @@
     },
     {
       "path": "i18n/zh-CN.json",
-      "sizeBytes": 85216,
-      "sha256": "f17ed17de64ae16fc3f588b6ffc699f51f96c461b1f543ee87895384efbe0127",
+      "sizeBytes": 85232,
+      "sha256": "abcd60e569dc636882d58a50ea7f915d33a70809c395229cf4cdab3bc7a63b3d",
       "contentType": "application/json",
       "bundleId": "core",
       "stage": 0,
@@ -1088,8 +1088,8 @@
     },
     {
       "path": "robots/shared/controllers/chassis.js",
-      "sizeBytes": 7640,
-      "sha256": "8a768ce2616454d0cab6bc87cc7a096223264fbca404752d95419e80359da2e4",
+      "sizeBytes": 7641,
+      "sha256": "4e3aff44070b0e692cc8215c1170ef4f55eb7745405d54fbf3c30c75145a128f",
       "contentType": "text/javascript",
       "bundleId": "core",
       "stage": 0,
@@ -1133,8 +1133,8 @@
     },
     {
       "path": "robots/shared/controllers/wheel_leg_balance.js",
-      "sizeBytes": 5229,
-      "sha256": "c1e33d87c83006f93c0bfa8416bb5c925e177ff27f677423bf5b287a8a23cbd8",
+      "sizeBytes": 5231,
+      "sha256": "dea1941c6b2257858480cbf3d1df35299060c76d761b12d0669a07d54d9e4d07",
       "contentType": "text/javascript",
       "bundleId": "core",
       "stage": 0,
@@ -1142,8 +1142,8 @@
     },
     {
       "path": "robots/shared/drivers/birdfly_supercap.js",
-      "sizeBytes": 830,
-      "sha256": "be9c3634599c71745e169d27d5eac256427f19941c2a2f130dec4db65453bbad",
+      "sizeBytes": 832,
+      "sha256": "2e6de6d9fc6de1b227982db22765aa8143e2e97f86f2e570fcc48cca5fa17abd",
       "contentType": "text/javascript",
       "bundleId": "core",
       "stage": 0,
@@ -1151,8 +1151,8 @@
     },
     {
       "path": "robots/shared/drivers/can.js",
-      "sizeBytes": 714,
-      "sha256": "b1ed3b8fa5ce1d83eb35075e40f02d1c41013b0f02e39f486cb5b1f953bb8f43",
+      "sizeBytes": 991,
+      "sha256": "12437d6545d9a41afc9f606ce392df30340dd7241ff24e7222de98cd2bb3b0f2",
       "contentType": "text/javascript",
       "bundleId": "core",
       "stage": 0,
@@ -1160,8 +1160,8 @@
     },
     {
       "path": "robots/shared/drivers/dji_gm6020.js",
-      "sizeBytes": 194,
-      "sha256": "e577d5a45adad90f8eab6fb9c067c67d809c242a84f7d4d0961de77cce1e7e17",
+      "sizeBytes": 235,
+      "sha256": "d32268aed2a27134e248be9aa355dbc88220495d1422148b797f3d131809b21a",
       "contentType": "text/javascript",
       "bundleId": "core",
       "stage": 0,
@@ -1169,8 +1169,8 @@
     },
     {
       "path": "robots/shared/drivers/dji_m2006.js",
-      "sizeBytes": 188,
-      "sha256": "131952029c0c300e352703ade382930b11d187136690ef272126cab7477af373",
+      "sizeBytes": 236,
+      "sha256": "c57e6e222b85ec59939235a4007353e4ffc5a15d26c9c603bba9fc247be5296e",
       "contentType": "text/javascript",
       "bundleId": "core",
       "stage": 0,
@@ -1178,8 +1178,8 @@
     },
     {
       "path": "robots/shared/drivers/dji_m3508.js",
-      "sizeBytes": 296,
-      "sha256": "fa99a05bdb783bf0f3b1ab7ba5678fec62a17287c444d642e64ff95bc508a1ea",
+      "sizeBytes": 344,
+      "sha256": "02cec731717e1628ba92228f60059be35a4fc1f00639cda3c16e4fa7d509b601",
       "contentType": "text/javascript",
       "bundleId": "core",
       "stage": 0,
@@ -1187,8 +1187,8 @@
     },
     {
       "path": "robots/shared/drivers/dji.js",
-      "sizeBytes": 1243,
-      "sha256": "59d269ae99cbeab20cbc7619563e12aaa9a2c25cecc6348eb001a65d2e29a16f",
+      "sizeBytes": 1511,
+      "sha256": "49e106d275870294a07831b8c5be878035ec5c8ba0ee15c4e52d9c9aa3c067a1",
       "contentType": "text/javascript",
       "bundleId": "core",
       "stage": 0,
@@ -1214,8 +1214,8 @@
     },
     {
       "path": "robots/shared/drivers/dm_mit.js",
-      "sizeBytes": 1503,
-      "sha256": "eae6e32ea1ea16dae9622b06e41bf9d5a2b8f392646bf5e052ad4909038b201d",
+      "sizeBytes": 1539,
+      "sha256": "6f9963548a407da741bafc4e84323db05bacd50ba81278c45854d0b791426187",
       "contentType": "text/javascript",
       "bundleId": "core",
       "stage": 0,
@@ -1223,8 +1223,8 @@
     },
     {
       "path": "robots/shared/drivers/el05.js",
-      "sizeBytes": 1204,
-      "sha256": "fc22457dca2ceb0c8f6ebd68a30345a209b95dfac418b0451d9f4cf1dbfba6f1",
+      "sizeBytes": 1240,
+      "sha256": "af4dac3259ff52d37ec2d5f7db24302697f7f39ea0196fdf2f46735a4603316a",
       "contentType": "text/javascript",
       "bundleId": "core",
       "stage": 0,
@@ -1241,8 +1241,8 @@
     },
     {
       "path": "robots/shared/drivers/rmd_l7025.js",
-      "sizeBytes": 1254,
-      "sha256": "1969334f6d2cadb796afe83fae0496ae2d51387c563d3e6bf1411db80c4e7ea0",
+      "sizeBytes": 1290,
+      "sha256": "fdd03f26ad35aae3bac9217bb085e2218c5103d6472fb37f6afed51d4074591c",
       "contentType": "text/javascript",
       "bundleId": "core",
       "stage": 0,
@@ -1250,8 +1250,8 @@
     },
     {
       "path": "robots/shared/drivers/vesc.js",
-      "sizeBytes": 1361,
-      "sha256": "057cf2814f5f4c805afa6c5047c8b5f46cb9ba730c0fa132b5cf4422304fde81",
+      "sizeBytes": 2578,
+      "sha256": "5cc0ad97cdb971902007ed797057131f18fc05a4d4a594fde1b5a8023bd4ed6e",
       "contentType": "text/javascript",
       "bundleId": "core",
       "stage": 0,
@@ -1286,8 +1286,8 @@
     },
     {
       "path": "robots/tunnel_sentry/local/ecu.json",
-      "sizeBytes": 7001,
-      "sha256": "bfe17c2578108c885cba519fa7a7d815cd2dd6d598a8d36bf91b7e6d6e99baa0",
+      "sizeBytes": 6764,
+      "sha256": "bcd707fde75c35cdbb751c466a8780695b1fdc8e84377b6f31da7388380e98eb",
       "contentType": "application/json",
       "bundleId": "robot-local:tunnel_sentry",
       "stage": 2,
@@ -1295,8 +1295,8 @@
     },
     {
       "path": "robots/tunnel_sentry/local/firmware/main.elf",
-      "sizeBytes": 228760,
-      "sha256": "a292a47d5d8218b052d8321dd49cbbc29e2bfc9a80d2187bd107addf95185f24",
+      "sizeBytes": 234052,
+      "sha256": "e17bf3dcd35807d379d08bb9e1327138ad3fc3b369c4f4f1e9f81673d5512bda",
       "contentType": "application/octet-stream",
       "bundleId": "robot-local:tunnel_sentry",
       "stage": 2,
@@ -1403,8 +1403,8 @@
     },
     {
       "path": "robots/wheel_leg/local/ecu.json",
-      "sizeBytes": 9486,
-      "sha256": "3220f17b0a1ba71d35735745eb3f1c31ca06d0354a7efdec6295bbc574bd37a5",
+      "sizeBytes": 9309,
+      "sha256": "428d95f6dd974317400d408de5f16c3ffd9d93db071eb1c9f904f884c631e8fc",
       "contentType": "application/json",
       "bundleId": "robot-local:wheel_leg",
       "stage": 2,
@@ -1412,8 +1412,8 @@
     },
     {
       "path": "robots/wheel_leg/local/firmware/chassis.elf",
-      "sizeBytes": 98988,
-      "sha256": "2f26ebe74d60084f589b677a211c353d60e131ad980dc5f49fa3cb8f4995a34c",
+      "sizeBytes": 147224,
+      "sha256": "5f846b1f7795ae4f6d41f2a570352e3b848c5a9c44cc93de980fd7cf873616ad",
       "contentType": "application/octet-stream",
       "bundleId": "robot-local:wheel_leg",
       "stage": 2,
@@ -1421,8 +1421,8 @@
     },
     {
       "path": "robots/wheel_leg/local/firmware/gimbal.elf",
-      "sizeBytes": 115444,
-      "sha256": "844a4e3a60725cdf78fbe691f337b85ec27bdbccf159f828bdc7625623cd7933",
+      "sizeBytes": 169528,
+      "sha256": "fe12aa689b0d10129eb6ff67b0d7bf6da8924dd54a54796a7f57e80a0962de85",
       "contentType": "application/octet-stream",
       "bundleId": "robot-local:wheel_leg",
       "stage": 2,

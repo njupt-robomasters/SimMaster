@@ -25,74 +25,89 @@ const LAB_SKY_FRAG = /* glsl */ `
   }
 `;
 
-const LAB_GRID_VERT = /* glsl */ `
-  varying vec3 vWorldPos;
-  void main() {
-    vec4 wp = modelMatrix * vec4(position, 1.0);
-    vWorldPos = wp.xyz;
-    gl_Position = projectionMatrix * viewMatrix * wp;
-  }
-`;
+/**
+ * Lit PBR analytic `fwidth()` 1m/5m calibration grid for WebGL2 matching WebGPU's
+ * `createWebGpuLabGridMaterial()` (`MeshStandardMaterial`, roughness 0.72, metalness 0.04,
+ * direct + IBL lighting, shadow receiving, and post-lighting `scene.fog`).
+ */
+function createWebGlLabGridMaterial(
+  cameraPosUniform: { value: THREE.Vector3 },
+): THREE.MeshStandardMaterial {
+  const mat = new THREE.MeshStandardMaterial({
+    roughness: 0.72,
+    metalness: 0.04,
+    fog: true,
+  });
+  mat.customProgramCacheKey = () => 'simmaster-lab-grid-pbr-v1';
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uCameraPos = cameraPosUniform;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vLabWorldPos;')
+      .replace(
+        '#include <project_vertex>',
+        '#include <project_vertex>\nvLabWorldPos = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;',
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        '#include <common>\nvarying vec3 vLabWorldPos;\nuniform vec3 uCameraPos;',
+      )
+      .replace(
+        '#include <color_fragment>',
+        /* glsl */ `
+        #include <color_fragment>
+        {
+          vec2 worldXZ = vLabWorldPos.xz;
+          vec2 fw = max( fwidth( worldXZ ), vec2( 1e-5 ) );
 
-const LAB_GRID_FRAG = /* glsl */ `
-  varying vec3 vWorldPos;
-  uniform vec3 uCameraPos;
+          // 1m minor grid (line width ~2.2 cm)
+          vec2 uv1 = worldXZ + 0.5;
+          vec2 w1 = clamp( vec2( 0.022 ), fw, vec2( 0.5 ) );
+          vec2 aa1 = fw * 1.5;
+          vec2 g1 = 1.0 - abs( fract( uv1 ) * 2.0 - 1.0 );
+          vec2 l1 = smoothstep( w1 + aa1, w1 - aa1, g1 ) * clamp( vec2( 0.022 ) / w1, 0.0, 1.0 );
+          float minorLine = mix( l1.x, 1.0, l1.y );
 
-  void main() {
-    vec2 worldXZ = vWorldPos.xz;
-    vec2 fw = max(fwidth(worldXZ), vec2(1e-5));
+          // 5m major grid (line width ~4.2 cm)
+          vec2 uv5 = worldXZ * 0.2 + 0.5;
+          vec2 fw5 = fw * 0.2;
+          vec2 w5 = clamp( vec2( 0.0084 ), fw5, vec2( 0.5 ) );
+          vec2 aa5 = fw5 * 1.5;
+          vec2 g5 = 1.0 - abs( fract( uv5 ) * 2.0 - 1.0 );
+          vec2 l5 = smoothstep( w5 + aa5, w5 - aa5, g5 ) * clamp( vec2( 0.0084 ) / w5, 0.0, 1.0 );
+          float majorLine = mix( l5.x, 1.0, l5.y );
 
-    // 1m minor grid (line width ~2.2 cm)
-    vec2 uv1 = worldXZ + 0.5;
-    vec2 w1 = clamp(vec2(0.022), fw, vec2(0.5));
-    vec2 aa1 = fw * 1.5;
-    vec2 g1 = 1.0 - abs(fract(uv1) * 2.0 - 1.0);
-    vec2 l1 = smoothstep(w1 + aa1, w1 - aa1, g1) * clamp(vec2(0.022) / w1, 0.0, 1.0);
-    float minorLine = mix(l1.x, 1.0, l1.y);
+          // Subtle 1m checker for speed perception
+          vec2 tile = floor( worldXZ );
+          float checker = mod( abs( tile.x + tile.y ), 2.0 );
+          float dist = length( worldXZ - uCameraPos.xz );
+          float checkerFade = 1.0 - smoothstep( 14.0, 44.0, dist );
+          float gridFade = 1.0 - smoothstep( 28.0, 92.0, dist );
 
-    // 5m major grid (line width ~4.2 cm)
-    vec2 uv5 = worldXZ * 0.2 + 0.5;
-    vec2 fw5 = fw * 0.2;
-    vec2 w5 = clamp(vec2(0.0084), fw5, vec2(0.5));
-    vec2 aa5 = fw5 * 1.5;
-    vec2 g5 = 1.0 - abs(fract(uv5) * 2.0 - 1.0);
-    vec2 l5 = smoothstep(w5 + aa5, w5 - aa5, g5) * clamp(vec2(0.0084) / w5, 0.0, 1.0);
-    float majorLine = mix(l5.x, 1.0, l5.y);
+          vec3 gridCol = vec3( 0.048, 0.060, 0.078 ) + checker * checkerFade * vec3( 0.008, 0.010, 0.014 );
+          gridCol = mix( gridCol, vec3( 0.14, 0.175, 0.228 ), minorLine * 0.68 * gridFade );
+          gridCol = mix( gridCol, vec3( 0.27, 0.335, 0.435 ), majorLine * 0.92 * gridFade );
 
-    // Subtle 1m checker for speed perception
-    vec2 tile = floor(worldXZ);
-    float checker = mod(abs(tile.x + tile.y), 2.0);
-    float dist = length(worldXZ - uCameraPos.xz);
-    float checkerFade = 1.0 - smoothstep(14.0, 44.0, dist);
-    float gridFade = 1.0 - smoothstep(28.0, 92.0, dist);
+          // Origin X (+X red) / Z (-Z north blue) crosshairs + white origin pad
+          float xAxisMask = ( 1.0 - smoothstep( 0.025, 0.025 + fw.y * 1.5, abs( worldXZ.y ) ) ) * clamp( 0.035 / max( fw.y, 0.035 ), 0.0, 1.0 );
+          float zAxisMask = ( 1.0 - smoothstep( 0.025, 0.025 + fw.x * 1.5, abs( worldXZ.x ) ) ) * clamp( 0.035 / max( fw.x, 0.035 ), 0.0, 1.0 );
+          float nearX = 1.0 - smoothstep( 2.5, 5.0, abs( worldXZ.x ) );
+          float nearZ = 1.0 - smoothstep( 2.5, 5.0, abs( worldXZ.y ) );
+          vec3 xCol = worldXZ.x >= 0.0 ? vec3( 0.86, 0.20, 0.24 ) : vec3( 0.45, 0.52, 0.62 );
+          vec3 zCol = worldXZ.y <= 0.0 ? vec3( 0.18, 0.62, 0.92 ) : vec3( 0.45, 0.52, 0.62 );
+          gridCol = mix( gridCol, xCol, xAxisMask * mix( 0.28, 0.95, nearX ) * gridFade );
+          gridCol = mix( gridCol, zCol, zAxisMask * mix( 0.28, 0.95, nearZ ) * gridFade );
 
-    vec3 col = vec3(0.048, 0.060, 0.078) + checker * checkerFade * vec3(0.008, 0.010, 0.014);
-    col = mix(col, vec3(0.14, 0.175, 0.228), minorLine * 0.68 * gridFade);
-    col = mix(col, vec3(0.27, 0.335, 0.435), majorLine * 0.92 * gridFade);
+          float originDot = 1.0 - smoothstep( 0.075, 0.075 + max( fw.x, fw.y ) * 1.5, max( abs( worldXZ.x ), abs( worldXZ.y ) ) );
+          gridCol = mix( gridCol, vec3( 0.92, 0.95, 1.0 ), originDot * gridFade );
 
-    // Origin X (+X red) / Z (-Z north blue) crosshairs
-    float xAxisMask = (1.0 - smoothstep(0.025, 0.025 + fw.y * 1.5, abs(worldXZ.y))) * clamp(0.035 / max(fw.y, 0.035), 0.0, 1.0);
-    float zAxisMask = (1.0 - smoothstep(0.025, 0.025 + fw.x * 1.5, abs(worldXZ.x))) * clamp(0.035 / max(fw.x, 0.035), 0.0, 1.0);
-    float nearX = 1.0 - smoothstep(2.5, 5.0, abs(worldXZ.x));
-    float nearZ = 1.0 - smoothstep(2.5, 5.0, abs(worldXZ.y));
-    vec3 xCol = worldXZ.x >= 0.0 ? vec3(0.86, 0.20, 0.24) : vec3(0.45, 0.52, 0.62);
-    vec3 zCol = worldXZ.y <= 0.0 ? vec3(0.18, 0.62, 0.92) : vec3(0.45, 0.52, 0.62);
-    col = mix(col, xCol, xAxisMask * mix(0.28, 0.95, nearX) * gridFade);
-    col = mix(col, zCol, zAxisMask * mix(0.28, 0.95, nearZ) * gridFade);
-
-    float originDot = 1.0 - smoothstep(0.075, 0.075 + max(fw.x, fw.y) * 1.5, max(abs(worldXZ.x), abs(worldXZ.y)));
-    col = mix(col, vec3(0.92, 0.95, 1.0), originDot * gridFade);
-
-    // Seamless radial fog blend toward exact ACES-calibrated studio sky-dome horizon (#384557 display)
-    vec3 horizon = vec3(0.0578, 0.0782, 0.1070);
-    float fogT = smoothstep(36.0, 115.0, dist);
-    col = mix(col, horizon, fogT);
-
-    gl_FragColor = vec4(col, 1.0);
-    #include <tonemapping_fragment>
-    #include <colorspace_fragment>
-  }
-`;
+          diffuseColor.rgb = gridCol;
+        }
+        `,
+      );
+  };
+  return mat;
+}
 
 function createFallbackLabGridTexture(maxAnisotropy: number): THREE.CanvasTexture {
   const size = 1024;
@@ -146,8 +161,7 @@ function createFallbackLabGridTexture(maxAnisotropy: number): THREE.CanvasTextur
 // move together in ten-metre steps, so the grid stays fixed in world space.
 export class LabFloor {
   private labGridMesh: THREE.Mesh | null = null;
-  private labGridShaderMat: THREE.ShaderMaterial | null = null;
-  private labShadowPlane: THREE.Mesh | null = null;
+  private labGridCameraPos: { value: THREE.Vector3 } | null = null;
   private labSkyDome: THREE.Mesh | null = null;
   private lastLabSnapX = Number.NaN;
   private lastLabSnapZ = Number.NaN;
@@ -180,7 +194,7 @@ export class LabFloor {
     const skyGeo = new THREE.SphereGeometry(160, 32, 16);
 
     if (!isWebGpu) {
-      // WebGL2: seamless studio sky-dome gradient + analytic fwidth() infinite grid + shadow receiver
+      // WebGL2: seamless studio sky-dome gradient + lit PBR analytic fwidth() infinite grid
       const skyMat = new THREE.ShaderMaterial({
         vertexShader: LAB_SKY_VERT,
         fragmentShader: LAB_SKY_FRAG,
@@ -190,27 +204,13 @@ export class LabFloor {
       });
       this.addSky(arenaGroup, skyGeo, skyMat);
 
-      const shaderMat = new THREE.ShaderMaterial({
-        vertexShader: LAB_GRID_VERT,
-        fragmentShader: LAB_GRID_FRAG,
-        uniforms: {
-          uCameraPos: { value: new THREE.Vector3() },
-        },
-        extensions: {
-          derivatives: true,
-        } as THREE.ShaderMaterialParameters['extensions'],
-      });
-      this.labGridShaderMat = shaderMat;
-      this.labGridMesh = new THREE.Mesh(planeGeo, shaderMat);
-      this.labGridMesh.receiveShadow = false;
+      const cameraPosUniform = { value: new THREE.Vector3() };
+      const gridMat = createWebGlLabGridMaterial(cameraPosUniform);
+      this.labGridCameraPos = cameraPosUniform;
+      this.labGridMesh = new THREE.Mesh(planeGeo, gridMat);
+      this.labGridMesh.receiveShadow = true;
       arenaGroup.add(this.labGridMesh);
-
-      const shadowMat = new THREE.ShadowMaterial({ opacity: 0.34 });
-      this.labShadowPlane = new THREE.Mesh(planeGeo, shadowMat);
-      this.labShadowPlane.position.y = 0.002;
-      this.labShadowPlane.receiveShadow = true;
-      arenaGroup.add(this.labShadowPlane);
-      surfaces.own(planeGeo, skyGeo, skyMat, shaderMat, shadowMat);
+      surfaces.own(planeGeo, skyGeo, skyMat, gridMat);
       return;
     }
 
@@ -265,11 +265,8 @@ export class LabFloor {
       const snapX = Math.floor(cameraPosThree.x * 0.1) * 10;
       const snapZ = Math.floor(cameraPosThree.z * 0.1) * 10;
       this.labGridMesh.position.set(snapX, 0, snapZ);
-      if (this.labShadowPlane) {
-        this.labShadowPlane.position.set(snapX, 0.002, snapZ);
-      }
-      if (this.labGridShaderMat) {
-        (this.labGridShaderMat.uniforms.uCameraPos.value as THREE.Vector3).copy(cameraPosThree);
+      if (this.labGridCameraPos) {
+        this.labGridCameraPos.value.copy(cameraPosThree);
       }
       if (snapX !== this.lastLabSnapX || snapZ !== this.lastLabSnapZ) {
         this.lastLabSnapX = snapX;

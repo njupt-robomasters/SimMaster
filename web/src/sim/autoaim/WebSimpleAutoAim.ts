@@ -442,10 +442,14 @@ export class WebSimpleAutoAim {
       hasClearLineOfSight: params.hasClearLineOfSight,
     });
 
+    const matchesLockedTarget =
+      ballisticHit !== null &&
+      ballisticHit.targetId === best.solution.targetId &&
+      (best.solution.kind !== 'power-rune-blade' || ballisticHit.armorId === best.solution.armorId);
     const withinOptionalTolerance =
       params.fireAngleToleranceDeg === undefined || angularErrorDeg <= params.fireAngleToleranceDeg;
     const firePermitted =
-      best.solution.firePermitted && ballisticHit !== null && withinOptionalTolerance;
+      best.solution.firePermitted && matchesLockedTarget && withinOptionalTolerance;
 
     this.lastTelemetry = {
       active: true,

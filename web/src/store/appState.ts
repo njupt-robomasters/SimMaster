@@ -101,6 +101,8 @@ export interface AppStoreData {
   renderStarting: boolean;
   renderStats: RenderStats;
   availableGpus: GpuAdapterInfo[];
+  /** Transient viewport preview FOV (degrees) while actively dragging/editing Auto-Aim FOV. */
+  autoAimFovPreviewDeg: number | null;
 
   // Catalogs & Selection
   arenaCatalog: ArenaCatalogEntry[];
@@ -123,6 +125,8 @@ export interface AppStoreData {
   sensorsPending: SensorPendingTransitions;
   renderStatus: RenderStatus;
   oscilloscopeSamples: OscilloscopeSample[];
+  /** Monotonic revision bumped on every oscilloscope sample push/reset so appends can avoid O(N) array cloning. */
+  oscilloscopeRevision: number;
 
   // Identity & Multiplayer
   identity: PlayerIdentityRecord | null;

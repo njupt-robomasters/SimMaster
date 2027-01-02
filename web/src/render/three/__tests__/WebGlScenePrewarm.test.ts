@@ -124,3 +124,105 @@ it('prewarms directly against the default framebuffer and skips post-render when
     map.dispose();
   }
 });
+
+it('uses batched HDR target compilation and texture uploads even when yieldForBudget is omitted', async () => {
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera();
+  const fieldMap = new THREE.Texture();
+  const venueMap = new THREE.Texture();
+  const field = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial({ map: fieldMap }));
+  const venue = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial({ map: venueMap }));
+  scene.add(field, venue);
+
+  const screen = new THREE.WebGLRenderTarget(4, 4);
+  const hdr = new THREE.WebGLRenderTarget(8, 8, { type: THREE.HalfFloatType });
+  let active: THREE.RenderTarget | null = screen;
+  let firstBatchStarted!: () => void;
+  let releaseFirstBatch!: () => void;
+  const started = new Promise<void>(resolve => { firstBatchStarted = resolve; });
+  const firstBatchGate = new Promise<void>(resolve => { releaseFirstBatch = resolve; });
+  const render = vi.fn();
+  const initTexture = vi.fn();
+  const observed: Array<{
+    targetMatchesHdr: boolean;
+    subsetSize: number;
+    lightingMatchesScene: boolean;
+    cameraMatches: boolean;
+  }> = [];
+
+  let callCount = 0;
+  const warm = prewarmScene({
+    scene, mainCamera: camera, arena: null, robots: null, isWebGpu: false,
+    quality: () => DEFAULT_RENDER_QUALITY, size: new ViewportSize(),
+    cache: new ScenePrewarmCache(), stale: () => false,
+    renderer: {
+      domElement: createMockCanvas(),
+      toneMapping: THREE.ACESFilmicToneMapping,
+      toneMappingExposure: 1,
+      outputColorSpace: THREE.SRGBColorSpace,
+      shadowMap: { enabled: true, type: THREE.PCFSoftShadowMap },
+      setPixelRatio: vi.fn(), setSize: vi.fn(), render: vi.fn(), dispose: vi.fn(),
+      getRenderTarget: () => active, setRenderTarget: target => { active = target; },
+      initTexture,
+      compileAsync(subset, mainCamera, lighting) {
+        observed.push({
+          targetMatchesHdr: active === hdr,
+          subsetSize: subset.children.length,
+          lightingMatchesScene: lighting === scene,
+          cameraMatches: mainCamera === camera,
+        });
+        callCount += 1;
+        if (callCount === 1) {
+          firstBatchStarted();
+          return firstBatchGate;
+        }
+        return Promise.resolve();
+      },
+    },
+    post: {
+      pending: null, gpu: null,
+      gl: {
+        sceneTarget: hdr, msaaEnabled: false, render,
+        warm: vi.fn(), setImaging: vi.fn(), resize: vi.fn(), dispose: vi.fn(),
+      },
+    },
+  }, {});
+
+  try {
+    await started;
+    // Render target, visibility and culling must be restored synchronously before awaiting compilation.
+    expect(observed).toEqual([{
+      targetMatchesHdr: true,
+      subsetSize: 1,
+      lightingMatchesScene: true,
+      cameraMatches: true,
+    }]);
+    expect(active).toBe(screen);
+    expect(venue.visible).toBe(true);
+    expect(field.frustumCulled).toBe(true);
+
+    releaseFirstBatch();
+    await warm;
+
+    expect(observed).toEqual([
+      { targetMatchesHdr: true, subsetSize: 1, lightingMatchesScene: true, cameraMatches: true },
+      { targetMatchesHdr: true, subsetSize: 1, lightingMatchesScene: true, cameraMatches: true },
+    ]);
+    expect(active).toBe(screen);
+    expect(initTexture).toHaveBeenCalledTimes(2);
+    expect(initTexture).toHaveBeenCalledWith(fieldMap);
+    expect(initTexture).toHaveBeenCalledWith(venueMap);
+    expect(render).toHaveBeenCalledTimes(1);
+  } finally {
+    releaseFirstBatch();
+    await warm;
+    screen.dispose();
+    hdr.dispose();
+    field.geometry.dispose();
+    field.material.dispose();
+    venue.geometry.dispose();
+    venue.material.dispose();
+    fieldMap.dispose();
+    venueMap.dispose();
+  }
+});

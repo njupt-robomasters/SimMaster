@@ -12,7 +12,7 @@ import { APP_BUILD_VERSION, GIT_SHA } from '@/version';
 import { buildDiagnosticBundle, type DiagnosticExportResult, type ExportDiagnosticOptions } from './DiagnosticBundle';
 import { DiagnosticSamples } from './DiagnosticSamples';
 import {
-  type DiagnosticCache, formatLogLine, redactContextJson, redactSensitiveData,
+  type DiagnosticCache, formatLogLine, redactContextJson,
   redactStringValue, serializeContext, truncateText,
 } from './DiagnosticFormatting';
 import { BrowserLogHooks } from './BrowserLogHooks';
@@ -233,14 +233,9 @@ export class OfflineLogger {
    * redacting sensitive fields (password, privateKey, pem, token, secret, etc.).
    */
   userAction(action: string, detail?: Record<string, unknown>): void {
-    let cleaned: Record<string, unknown> | undefined;
-    if (detail && typeof detail === 'object') {
-      const redacted = redactSensitiveData(detail);
-      if (redacted && typeof redacted === 'object' && Object.keys(redacted).length > 0) {
-        cleaned = redacted;
-      }
-    }
-    this.log('Info', 'USER', action, cleaned ? { context: cleaned } : {});
+    const hasDetail = Boolean(detail && typeof detail === 'object' && Object.keys(detail).length > 0);
+    // `this.log()` serializes & redacts `context` once via `serializeContext`.
+    this.log('Info', 'USER', action, hasDetail ? { context: detail } : {});
   }
 
   log(level: LogLevel, category: string, message: string, options: LogWriteOptions = {}): void {

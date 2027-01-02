@@ -29,12 +29,12 @@ export class SessionFrames {
     this.match = this.projectMatch();
   }
 
-  refreshRender(cameras?: Cameras, timeMs = Date.now()): void {
+  refreshRender(cameras?: Cameras, timeMs = this.worldMs()): void {
     this.frame = this.projectRender(timeMs, this.latestMatch, cameras);
   }
 
   /** A completed step supersedes deferred telemetry, with exactly one match projection before rendering. */
-  publish(timeMs = Date.now(), cameras?: Cameras): void {
+  publish(timeMs = this.worldMs(), cameras?: Cameras): void {
     this.refreshMatch();
     this.refreshRender(cameras, timeMs);
   }

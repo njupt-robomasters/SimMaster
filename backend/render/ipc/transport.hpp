@@ -36,7 +36,7 @@ struct PendingFrame {
     }
 };
 
-enum class FrameTransport { SharedMemory, WebSocket, WebRtc };
+enum class FrameTransport { SharedMemory, WebSocket };
 std::unique_ptr<IFrameTransport> makeTransport(RpcChannel &rpc, FrameTransport kind, unsigned width, unsigned height,
     const std::string &adapter, const json::Array &codecs, uint32_t surfaceSeq, int targetFps);
 std::unique_ptr<IFrameTransport> makeSensorTransport(std::shared_ptr<sm::CameraMapping>, unsigned width, unsigned height);

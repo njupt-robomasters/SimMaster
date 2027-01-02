@@ -10,7 +10,10 @@ export interface PrewarmBatch {
   file: string;
 }
 
-type ArenaCache = Pick<ArenaSceneManager, 'getVenueGeneration' | 'wasLastVenueReused' | 'wasLastArenaLoadFromCache'>;
+type ArenaCache = Pick<
+  ArenaSceneManager,
+  'getVenueGeneration' | 'wasLastVenueReused' | 'wasLastArenaLoadFromCache'
+> & { getActiveArenaId?: () => string };
 
 function objectContainsMesh(root: THREE.Object3D): boolean {
   if ((root as THREE.Mesh).isMesh) return true;
@@ -75,11 +78,13 @@ export class ScenePrewarmCache {
   private pipeline = '';
   private venue = '';
   private robots = '';
+  private readonly compiledArenas = new Set<string>();
 
   reset(): void {
     this.pipeline = '';
     this.venue = '';
     this.robots = '';
+    this.compiledArenas.clear();
   }
 
   invalidateRobots(): void { this.robots = ''; }
@@ -87,11 +92,14 @@ export class ScenePrewarmCache {
   plan(scene: THREE.Scene, arena: ArenaCache | null, webGpu: boolean, msaa: boolean) {
     const pipeline = `${webGpu ? 'gpu' : 'gl'}|${scene.environment?.id ?? 0}|${webGpu && msaa ? 1 : 0}`;
     const venue = `${pipeline}|v${arena?.getVenueGeneration() ?? 0}`;
+    const arenaId = arena?.getActiveArenaId?.() ?? '';
     const changed = this.pipeline !== '' && this.pipeline !== pipeline;
-    const cached = arena?.wasLastArenaLoadFromCache() && !changed;
+    const arenaCompiled = !arenaId || this.compiledArenas.has(arenaId);
+    const cached = Boolean(arena?.wasLastArenaLoadFromCache() && !changed && (this.pipeline === '' ? !arenaId : arenaCompiled));
     const batches: PrewarmBatch[] = [];
     const skipped: THREE.Object3D[] = [];
     let compiledVenue = false;
+    let compiledArena = false;
     let robots = '';
 
     for (const child of scene.children) {
@@ -109,9 +117,12 @@ export class ScenePrewarmCache {
         continue;
       }
       if (!objectContainsMesh(child)) continue;
-      if (name === 'ArenaRoot' && cached) {
-        skipped.push(child);
-        continue;
+      if (name === 'ArenaRoot') {
+        if (cached) {
+          skipped.push(child);
+          continue;
+        }
+        compiledArena = true;
       }
       if (name === 'VenueRoot') {
         if (arena?.wasLastVenueReused() && this.venue === venue) {
@@ -157,8 +168,12 @@ export class ScenePrewarmCache {
       batches,
       skipped,
       commit: () => {
-        this.pipeline = pipeline;
+        if (this.pipeline !== pipeline) {
+          this.compiledArenas.clear();
+          this.pipeline = pipeline;
+        }
         if (compiledVenue) this.venue = venue;
+        if (compiledArena && arenaId) this.compiledArenas.add(arenaId);
         if (robots) this.robots = robots;
       },
     };

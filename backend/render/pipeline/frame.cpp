@@ -39,7 +39,7 @@ void Scene::Impl::drawParts(const std::vector<Primitive> &parts, const std::vect
             ctx->CommitShaderResources((*bindings)[pr.material], kTransition);
             lastMat = pr.material;
         }
-        DrawIndexedAttribs draw{pr.count, VT_UINT32, DRAW_FLAG_VERIFY_ALL};
+        DrawIndexedAttribs draw{pr.count, VT_UINT32, kDrawFlags};
         draw.FirstIndexLocation = pr.first;
         draw.FirstInstanceLocation = 0;
         ctx->DrawIndexed(draw);
@@ -47,7 +47,11 @@ void Scene::Impl::drawParts(const std::vector<Primitive> &parts, const std::vect
 }
 
 void Scene::Impl::draw(ITextureView *target, ITextureView *depth, unsigned w, unsigned h, const Camera &cam, int view,
-                       const CameraProfile &optics, const PropState &props, const IndustrialView *sensor) {
+                       const CameraProfile &optics, const PropState &props, const IndustrialView *sensor,
+                       const std::vector<RobotRenderState> *robotsOverride,
+                       const std::vector<ProjectileRenderState> *projectilesOverride) {
+    const auto &robotList = robotsOverride ? *robotsOverride : robots;
+    const auto &projectileList = projectilesOverride ? *projectilesOverride : projectiles;
     auto &arena = activeArena();
     if (w != outWidth || h != outHeight) resize(w, h);
     const bool doProf = !sensor && gpuProfReady && render::logger().level() <= render::LogLevel::Debug;
@@ -137,11 +141,13 @@ void Scene::Impl::draw(ITextureView *target, ITextureView *depth, unsigned w, un
     f.rayCount = {float(raysCfg.shadow), float(raysCfg.ao), float(raysCfg.reflections), raysCfg.cutoff};
     f.rayMix = {float(raysCfg.denoise), raysCfg.gi ? raysCfg.bounce : 0.f, raysCfg.spill, raysCfg.history};
     f.colorGrade = {image.temperature, image.contrast, image.saturation, image.tint};
-    f.cameraFx = {image.threshold, image.white ? image.core : 0.f, float(image.automatic), float(quality.shadow)};
+    f.cameraFx = {image.threshold, (!calibrated && image.white) ? image.core : 0.f, float(image.automatic), float(quality.shadow)};
     const unsigned slot = sequence % 2;
-    f.temporal = {float(sequence), float(rt), float(sequence > 0), float(props.time)};
-    f.renderClockSec = {renderClockSec, float(optics.preset), 0.f, 0.f};
-    f.inspection = {float(optics.inspection), optics.illumination, arena.propAssembly.outpostPivotHeight, shutterMs * .001f};
+    const float propTime = static_cast<float>(std::fmod(std::max(0.0, props.time), 15.0));
+    const float relClock = static_cast<float>(clockOriginSec >= 0.0 ? (renderClockSec - clockOriginSec) : renderClockSec);
+    f.temporal = {float(sequence), float(rt), float(sequence > 0), propTime};
+    f.renderClockSec = {relClock, float(optics.preset), 0.f, 0.f};
+    f.shutterParams = {shutterMs * .001f, 0.f, 0.f, 0.f};
     const bool isInfiniteLab = (arena.arenaId == "lab_flat");
     f.arenaBounds = {arena.arenaHalfW, arena.arenaHalfD, isInfiniteLab ? -1.f : (arena.assembled ? 1.f : 0.f), arena.floorBaseY};
     const auto transforms = computePropTransforms(props, arena);
@@ -170,8 +176,9 @@ void Scene::Impl::draw(ITextureView *target, ITextureView *depth, unsigned w, un
     f.propClock = {float(props.energyTime), float(props.outpost[0].color), float(props.outpost[1].color), props.energyBig ? 1.f : 0.f};
 
     if (calibrated && !quality.pbr) f.settings[0] = 0.f;
-    const bool robotsMoved = prepareRobotsForFrame(f, sensor);
-    const bool reflectCourt = optics.planarReflections && !optics.inspection && quality.pbr && view == 1 &&
+    const bool robotsMoved = prepareRobotsForFrame(f, sensor, robotList);
+    f.dynamicLightMeta[1] = float(calibrated ? 0x03u : 0x05u);
+    const bool reflectCourt = !calibrated && !parent && optics.planarReflections && quality.pbr && view == 1 &&
                               arena.courtPlanes[0][1] > 0.f && arena.courtPlanes[1][1] > 0.f;
     f.renderClockSec[2] = reflectCourt ? 1.f : 0.f;
 
@@ -206,7 +213,7 @@ void Scene::Impl::draw(ITextureView *target, ITextureView *depth, unsigned w, un
         }
         if (!frameRobotOpaqueDraws.empty() && shared.robot.robot.loaded) {
             bindMesh(shared.robot.vertices, shared.robot.indices);
-            drawRobotParts(frameRobotOpaqueDraws, pass, &robotBinds);
+            drawRobotParts(frameRobotOpaqueDraws, pass, &robotBinds, &pass != &shadowPass);
         }
     };
 
@@ -223,41 +230,65 @@ void Scene::Impl::draw(ITextureView *target, ITextureView *depth, unsigned w, un
             labShadowMoved = true;
         }
     }
-    const bool movingProps = !hadHistory || robotsMoved || labShadowMoved ||
-                             std::memcmp(transforms.data(), priorTransforms.data(), sizeof(transforms)) != 0;
-    if (movingProps) shadowReady = false;
-    if (quality.shadow && rt < 2 && !shadowReady) {
-        ensureShadowPass();
-        setViewport(shadowSize, shadowSize);
-        if (!fixedShadow) {
-            fixedShadow = texture("Fixed caster depth", shadowSize, shadowSize, TEX_FORMAT_D32_FLOAT,
-                                  BIND_DEPTH_STENCIL | BIND_SHADER_RESOURCE);
-            auto fixed = fixedShadow->GetDefaultView(TEXTURE_VIEW_DEPTH_STENCIL);
-            ctx->SetRenderTargets(0, nullptr, fixed, kTransition);
-            ctx->ClearDepthStencil(fixed, CLEAR_DEPTH_FLAG, 1, 0, kTransition);
-            bindMesh(arena.vertices, arena.indices);
-            drawParts(arena.shadowDraws, arena.materials, shadowPass, &active->bindings.shadowMaterials);
+    const bool shareParentShadow = parent && !isInfiniteLab;
+    Impl *shadowOwner = shareParentShadow ? parent : this;
+    const uint64_t curRobotGen = shadowOwner->robotGen;
+    if (quality.shadow && rt < 2) {
+        bool needShadow = !shadowOwner->shadowReady;
+        if (!needShadow) {
+            if (isInfiniteLab && labShadowMoved) {
+                needShadow = true;
+            } else if (std::memcmp(transforms.data(), shadowOwner->lastShadowTransforms.data(), sizeof(transforms)) != 0) {
+                needShadow = true;
+            } else if (curRobotGen != shadowOwner->shadowRobotGen) {
+                if (robotsMoved) needShadow = true;
+                else shadowOwner->shadowRobotGen = curRobotGen;
+            }
         }
-        ctx->SetRenderTargets(0, nullptr, nullptr, kTransition);
-        ctx->CopyTexture(CopyTextureAttribs{fixedShadow, kTransition, shadow, kTransition});
-        ctx->SetRenderTargets(0, nullptr, shadow->GetDefaultView(TEXTURE_VIEW_DEPTH_STENCIL), kTransition);
-        setViewport(shadowSize, shadowSize);
-        bindMesh(arena.vertices, arena.indices);
-        drawParts(arena.movingDraws, arena.materials, shadowPass, &active->bindings.shadowMaterials);
-        if (!frameRobotOpaqueDraws.empty() && shared.robot.robot.loaded) {
-            bindMesh(shared.robot.vertices, shared.robot.indices);
-            drawRobotParts(frameRobotOpaqueDraws, shadowPass, &robotBindings.shadowMaterials);
+        if (needShadow) {
+            ensureShadowPass();
+            ITexture *shadowTex = activeShadowTexture();
+            setViewport(shadowSize, shadowSize);
+            if (arena.shadowDraws.empty()) {
+                auto *dsv = shadowTex->GetDefaultView(TEXTURE_VIEW_DEPTH_STENCIL);
+                ctx->SetRenderTargets(0, nullptr, dsv, kTransition);
+                ctx->ClearDepthStencil(dsv, CLEAR_DEPTH_FLAG, 1.f, 0, kTransition);
+            } else {
+                if (!shadowOwner->fixedShadow) {
+                    shadowOwner->fixedShadow = texture("Fixed caster depth", shadowSize, shadowSize, TEX_FORMAT_D32_FLOAT,
+                                                       BIND_DEPTH_STENCIL | BIND_SHADER_RESOURCE);
+                    auto *fixed = shadowOwner->fixedShadow->GetDefaultView(TEXTURE_VIEW_DEPTH_STENCIL);
+                    ctx->SetRenderTargets(0, nullptr, fixed, kTransition);
+                    ctx->ClearDepthStencil(fixed, CLEAR_DEPTH_FLAG, 1.f, 0, kTransition);
+                    bindMesh(arena.vertices, arena.indices);
+                    drawParts(arena.shadowDraws, arena.materials, shadowPass, &active->bindings.shadowMaterials);
+                }
+                ctx->SetRenderTargets(0, nullptr, nullptr, kTransition);
+                ctx->CopyTexture(CopyTextureAttribs{shadowOwner->fixedShadow, kTransition, shadowTex, kTransition});
+                ctx->SetRenderTargets(0, nullptr, shadowTex->GetDefaultView(TEXTURE_VIEW_DEPTH_STENCIL), kTransition);
+                setViewport(shadowSize, shadowSize);
+            }
+            if (!arena.movingDraws.empty()) {
+                bindMesh(arena.vertices, arena.indices);
+                drawParts(arena.movingDraws, arena.materials, shadowPass, &active->bindings.shadowMaterials);
+            }
+            if (!frameRobotOpaqueDraws.empty() && shared.robot.robot.loaded) {
+                bindMesh(shared.robot.vertices, shared.robot.indices);
+                drawRobotParts(frameRobotOpaqueDraws, shadowPass, &robotBindings.shadowMaterials, false);
+            }
+            shadowOwner->shadowReady = true;
+            shadowOwner->shadowRobotGen = curRobotGen;
+            shadowOwner->lastShadowTransforms = transforms;
         }
-        shadowReady = true;
     }
 
     if (reflectCourt) {
         // The rough reflection of autonomous props needs only a 30 Hz refresh.
         // View, chassis, material and light state changes bypass this interval.
-        const float clock = renderClockSec > 0.f ? renderClockSec : float(props.time);
+        const double clock = renderClockSec > 0.0 ? renderClockSec : props.time;
         const bool refresh = !hadHistory || robotsMoved || f.settings[3] != 0.f || mirrorLens != f.lens ||
                              mirrorLeds != f.robotLeds || mirrorLightCount != f.dynamicLightMeta[0] ||
-                             clock < mirrorTime || clock - mirrorTime >= 1.f / 30.f;
+                             clock < mirrorTime || clock - mirrorTime >= 1.0 / 30.0;
         if (refresh) {
             drawReflection(f);
             mirrorTime = clock;
@@ -267,13 +298,13 @@ void Scene::Impl::draw(ITextureView *target, ITextureView *depth, unsigned w, un
             boundVb = boundIb = nullptr;
         }
     } else {
-        mirrorTime = -1.f;
+        mirrorTime = -1.0;
     }
     const bool needUpscale = (width != outWidth || height != outHeight);
     ITextureView *sceneDepth = gbufDepth ? gbufDepth->GetDefaultView(TEXTURE_VIEW_DEPTH_STENCIL) : depth;
     const bool forwardFinal = !quality.pbr && view == 1;
-    const bool reuseGeometry = quality.samples == 1 && quality.pbr && !optics.inspection;
-    const bool runRasterAo = quality.pbr && quality.ao && rt < 2 && view == 1 && !optics.inspection;
+    const bool reuseGeometry = quality.samples == 1 && quality.pbr;
+    const bool runRasterAo = quality.pbr && quality.ao && rt < 2 && view == 1;
     if (view != 1 || rt >= 2 || reuseGeometry) {
         if (!gbuf[0]) allocateGeometry(width, height);
         profBegin(0);
@@ -284,9 +315,15 @@ void Scene::Impl::draw(ITextureView *target, ITextureView *depth, unsigned w, un
         float clear[4]{};
         for (auto *v : rtv) ctx->ClearRenderTarget(v, clear, kTransition);
         ctx->ClearDepthStencil(sceneDepth, CLEAR_DEPTH_FLAG, 0.f, 0, kTransition);
-        drawOpaqueWorld(geometry, active->bindings.materials, venueBindings.materials, robotBindings.materials);
+        if (view == 1 && rt >= 2 && !reuseGeometry) {
+            ensureGeometryRt();
+            drawOpaqueWorld(geometryRt, active->bindings.rtMaterials, venueBindings.rtMaterials, robotBindings.rtMaterials);
+        } else {
+            drawOpaqueWorld(geometry, active->bindings.materials, venueBindings.materials, robotBindings.materials);
+        }
         profEnd(0);
     } else if (runRasterAo) {
+        if (!gbuf[1] || !gbuf[2]) allocateDepthNormals(width, height);
         ensureDepthOnly();
         profBegin(0);
         ITextureView *rtv[2] = {
@@ -308,7 +345,7 @@ void Scene::Impl::draw(ITextureView *target, ITextureView *depth, unsigned w, un
         fullscreen(ssaoBlurH, ssaoBlurTmp->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET));
         fullscreen(ssaoBlurV, ssaoFiltered->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET));
     }
-    if (view != 1 && !((view == 7 || view == 8) && rt >= 2)) {
+    if (view != 1 && !(view == 7 && rt >= 2)) {
         ensureDebugPass();
         fullscreen(debug, target);
         return;
@@ -322,7 +359,32 @@ void Scene::Impl::draw(ITextureView *target, ITextureView *depth, unsigned w, un
         accel->refit(ctx, transforms, frameRobotBlas);
         if (!trace.resources || !filters[slot].resources || !compactLights.resources) bindRayComputeResources();
         profBegin(1);
-        dispatchBound(compactLights, 64, 64);
+        Impl *lightOwner = parent ? parent : this;
+        const bool lightsChanged =
+            lightOwner->lightCellsDirty || !lightOwner->hasLastLightState ||
+            lightOwner->lastLightEnergy != f.energyState ||
+            lightOwner->lastLightTower != f.towerState ||
+            lightOwner->lastLightCore != f.coreState ||
+            lightOwner->lastLightOverrides != f.overrides ||
+            lightOwner->lastLightDevice != f.deviceLights ||
+            lightOwner->lastLightBlade != f.bladeState ||
+            lightOwner->lastLightPropClock != f.propClock ||
+            lightOwner->lastLightTime != f.temporal[3] ||
+            std::memcmp(lightOwner->lastLightTransforms.data(), transforms.data(), sizeof(transforms)) != 0;
+        if (lightsChanged) {
+            dispatchBound(compactLights, LightGridW, LightGridH);
+            lightOwner->lightCellsDirty = false;
+            lightOwner->hasLastLightState = true;
+            lightOwner->lastLightEnergy = f.energyState;
+            lightOwner->lastLightTower = f.towerState;
+            lightOwner->lastLightCore = f.coreState;
+            lightOwner->lastLightOverrides = f.overrides;
+            lightOwner->lastLightDevice = f.deviceLights;
+            lightOwner->lastLightBlade = f.bladeState;
+            lightOwner->lastLightPropClock = f.propClock;
+            lightOwner->lastLightTime = f.temporal[3];
+            lightOwner->lastLightTransforms = transforms;
+        }
         dispatchBound(trace, rtWidth, rtHeight);
         profEnd(1);
         profBegin(2);
@@ -402,10 +464,10 @@ void Scene::Impl::draw(ITextureView *target, ITextureView *depth, unsigned w, un
             }
         }
     }
-    if (restingCount) drawProjectiles(color, activeDepth, true);
+    if (restingCount) drawProjectiles(color, activeDepth, true, projectileList);
     profEnd(4);
     const bool hasVenueTransp = !shared.venue.transparentDraws.empty();
-    if (!arena.transparentDraws.empty() || hasVenueTransp || !frameRobotTransparentDraws.empty() || !projectiles.empty()) {
+    if (!arena.transparentDraws.empty() || hasVenueTransp || !frameRobotTransparentDraws.empty() || !projectileList.empty()) {
         profBegin(5);
         ctx->SetRenderTargets(1, &color, activeDepth, kTransition);
         setViewport(width, height);
@@ -422,8 +484,8 @@ void Scene::Impl::draw(ITextureView *target, ITextureView *depth, unsigned w, un
             bindMesh(shared.robot.vertices, shared.robot.indices);
             drawRobotParts(frameRobotTransparentDraws, transparent, &robotBindings.materials);
         }
-        if (!projectiles.empty())
-            drawProjectiles(color, activeDepth, false);
+        if (!projectileList.empty())
+            drawProjectiles(color, activeDepth, false, projectileList);
         profEnd(5);
     }
     ctx->SetRenderTargets(0, nullptr, nullptr, kTransition);
@@ -439,8 +501,8 @@ void Scene::Impl::draw(ITextureView *target, ITextureView *depth, unsigned w, un
     if (!forwardFinal) {
         ensurePostPasses();
         fullscreen(meterPass, meter->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET));
-        if (f.optics[1] > 0.f) drawBloom();
-        const bool runSmaa = quality.edge && view != 7;
+        if (!calibrated && image.bloom && image.strength > 0.f && bloom) drawBloom();
+        const bool runSmaa = !calibrated && quality.edge && view != 7;
         if (!needUpscale) {
             if (!runSmaa) {
                 fullscreen(output, target);
@@ -461,10 +523,10 @@ void Scene::Impl::draw(ITextureView *target, ITextureView *depth, unsigned w, un
                 fullscreen(smaaBlendPass, smaaOut->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET));
                 upSrc = smaaOut.RawPtr();
             }
-            upscaleTo(upSrc, target, optics.preset == 2);
+            upscaleTo(upSrc, target, calibrated);
         }
     } else if (needUpscale) {
-        upscaleTo(mapped.RawPtr(), target, optics.preset == 2);
+        upscaleTo(mapped.RawPtr(), target, calibrated);
     }
     profEnd(6);
     if (recordProf) profRecorded[pSlot] = true;

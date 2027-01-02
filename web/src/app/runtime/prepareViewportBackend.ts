@@ -1,4 +1,5 @@
 import type { ArenaId, IRenderBackend, RenderFrameState, RenderQualityConfig, VenueId } from '@/contracts';
+import { shouldShowOverheadHealthBars } from '@/contracts/CameraPermissions';
 import { computeMenuOrbitPose } from '@/sim';
 import { useAppStore } from '@/store';
 import { measureLogicalViewportSize } from '../PhoneViewport';
@@ -26,9 +27,15 @@ export interface PrewarmableBackend extends IRenderBackend {
 }
 
 export function effectiveQuality(): RenderQualityConfig {
-  const { renderQuality, lobbyRules } = useAppStore.getState();
-  if (!renderQuality.showOverheadHealthBars || lobbyRules.allowOverheadHealthBars) return renderQuality;
-  return { ...renderQuality, showOverheadHealthBars: false };
+  const { renderQuality, lobbyRules, selectedTeam, selectedRobotId } = useAppStore.getState();
+  const isSpectator = selectedTeam === 'spectator' || selectedRobotId <= 0;
+  const showOverheadHealthBars = shouldShowOverheadHealthBars({
+    isSpectator,
+    renderQualityEnabled: renderQuality.showOverheadHealthBars,
+    assistInfoEnhanced: lobbyRules.assistInfoEnhanced,
+  });
+  if (renderQuality.showOverheadHealthBars === showOverheadHealthBars) return renderQuality;
+  return { ...renderQuality, showOverheadHealthBars };
 }
 
 // Give the live canvas its frame first, then take one preparation batch.
@@ -133,7 +140,7 @@ export async function prepareViewportBackend(
   }
   signal.throwIfAborted();
 
-  report('compile', compileStart, `预热 GPU 着色器管线 · ${label}`, file);
+  report('compile', compileStart, `预热 GPU 渲染管线 · ${label}`, file);
   if (backend.prewarmSceneAsync) {
     const frame = preload ? runtime.session?.getLatestRenderFrame?.() : undefined;
     await backend.prewarmSceneAsync({
@@ -142,7 +149,8 @@ export async function prepareViewportBackend(
       ...(frame?.robots?.length ? { robots: frame.robots } : {}),
       onStage: (fraction, stageLabel, currentFile) => {
         const percent = compileStart + Math.max(0, Math.min(1, fraction)) * (BOOT_PREWARM_END - compileStart);
-        report('compile', Math.round(percent), `${stageLabel} · ${label}`, currentFile);
+        const detail = currentFile && currentFile.trim() ? currentFile : stageLabel;
+        report('compile', Math.round(percent), `预热 GPU 渲染管线 · ${label}`, detail);
       },
     });
     signal.throwIfAborted();

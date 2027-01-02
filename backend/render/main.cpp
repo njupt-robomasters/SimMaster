@@ -1,7 +1,9 @@
 #include "json.hpp"
 #include "logger.hpp"
 #include "options.hpp"
+#if RENDER_STANDALONE_UI
 #include "overlay.hpp"
+#endif
 #include "platform/platform.hpp"
 #include "png_writer.hpp"
 #include "props.hpp"
@@ -29,19 +31,12 @@ namespace fs = std::filesystem;
 namespace {
 
 bool isMain7v7Arena(const std::string &id) {
-    return id == "rmuc2027_7v7" || id == "rmuc2027";
+    return id == "rmuc2027_7v7";
 }
 
-int runStandaloneHeadless(const CliArgs &cli, const fs::path &assetsRoot,
-                          const RenderOptionsSchema &schema, const ReadOnlyHostSettings &hostCfg) {
-    auto adapters = platform::enumerateAdapters(cli.dx12Debug, cli.allowSoftwareAdapter);
-    auto activeAdapter = selectAdapter(adapters, cli.adapter);
-    platform::GraphicsContext g;
-    platform::createGraphicsDevice(activeAdapter, cli.dx12Debug, g);
-    logger().setGraphicsInfo(g.device->GetAdapterInfo().Description, platform::driverVersion(g.device));
-
-    bool hwRtSupported = g.supportsInlineRays();
-
+#if RENDER_STANDALONE_UI
+PanelState initStandalonePanelState(const CliArgs &cli, platform::GraphicsContext &g,
+                                    const ReadOnlyHostSettings &hostCfg, bool hwRtSupported) {
     PanelState state;
     state.limits = Scene::limits(g.device, kSessionColorFormat);
     if (hostCfg.hasRenderSettings) state.applyJson(hostCfg.renderSettings, hwRtSupported);
@@ -68,6 +63,19 @@ int runStandaloneHeadless(const CliArgs &cli, const fs::path &assetsRoot,
     state.imageDetails = (cli.detailPanel == 3);
     state.hint = cli.hintPreview;
     state.apply(hwRtSupported);
+    return state;
+}
+
+int runStandaloneHeadless(const CliArgs &cli, const fs::path &assetsRoot,
+                          const RenderOptionsSchema &schema, const ReadOnlyHostSettings &hostCfg) {
+    auto adapters = platform::enumerateAdapters(cli.dx12Debug, cli.allowSoftwareAdapter);
+    auto activeAdapter = selectAdapter(adapters, cli.adapter);
+    platform::GraphicsContext g;
+    platform::createGraphicsDevice(activeAdapter, cli.dx12Debug, g);
+    logger().setGraphicsInfo(g.device->GetAdapterInfo().Description, platform::driverVersion(g.device));
+
+    bool hwRtSupported = g.supportsInlineRays();
+    PanelState state = initStandalonePanelState(cli, g, hostCfg, hwRtSupported);
 
     const fs::path arenaFile = resolveArenaAssetPath(assetsRoot, cli.arenaId, cli.assetPath);
     const std::string activeArenaId = arenaFile.parent_path().filename().u8string();
@@ -109,7 +117,7 @@ int runStandaloneHeadless(const CliArgs &cli, const fs::path &assetsRoot,
 
     const int totalFrames = cli.showUi ? 6 : 4;
     for (int f = 0; f < totalFrames; ++f) {
-        CameraProfile prof{state.preset, state.exposureMs, state.venueId, 0, 1.f, state.rays, state.imaging};
+        CameraProfile prof{state.preset, state.exposureMs, state.venueId, state.rays, state.imaging, true};
         auto rtv = targets.color->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET);
         auto dsv = targets.depth->GetDefaultView(TEXTURE_VIEW_DEPTH_STENCIL);
         scene->draw(rtv, dsv, w, h, camera, state.view, prof, props);
@@ -150,28 +158,7 @@ int runStandaloneWindowed(const CliArgs &cli, const fs::path &assetsRoot,
     platform::createWindowSwapChain(g, window);
 
     bool hwRtSupported = g.supportsInlineRays();
-
-    PanelState state;
-    state.limits = Scene::limits(g.device, kSessionColorFormat);
-    if (hostCfg.hasRenderSettings) state.applyJson(hostCfg.renderSettings, hwRtSupported);
-    if (cli.tierSpecified || !hostCfg.hasRenderSettings) {
-        state.tier = cli.tier;
-        state.quality = Quality::preset(cli.tier);
-    }
-    if (!cli.msaaOverride.empty()) {
-        json::Object patch;
-        patch["msaa"] = cli.msaaOverride;
-        state.applyJson(json::Value(std::move(patch)), hwRtSupported);
-    }
-    state.requestedRt = cli.rt >= 0 ? cli.rt : (hwRtSupported ? 2 : 0);
-    state.rays = RaySettings::preset(state.requestedRt);
-    if (!cli.venueId.empty()) state.venueId = cli.venueId;
-    state.view = cli.view;
-    state.camera = cli.camera;
-    state.details = (cli.detailPanel == 1);
-    state.rayDetails = (cli.detailPanel == 2);
-    state.imageDetails = (cli.detailPanel == 3);
-    state.apply(hwRtSupported);
+    PanelState state = initStandalonePanelState(cli, g, hostCfg, hwRtSupported);
 
     std::vector<std::string> devices;
     for (size_t i = 0; i < adapters.size(); ++i) {
@@ -348,7 +335,7 @@ int runStandaloneWindowed(const CliArgs &cli, const fs::path &assetsRoot,
         if (in.dx || in.dy || in.w || in.a || in.s || in.d || in.rise || in.descend) state.camera = 0;
         props.advance(std::min(dt, .12f));
 
-        CameraProfile prof{state.preset, state.exposureMs, state.venueId, 0, 1.f, state.rays, state.imaging};
+        CameraProfile prof{state.preset, state.exposureMs, state.venueId, state.rays, state.imaging, true};
         auto rtv = targets.color->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET);
         auto dsv = targets.depth->GetDefaultView(TEXTURE_VIEW_DEPTH_STENCIL);
         const auto drawStart = Clock::now();
@@ -380,6 +367,80 @@ int runStandaloneWindowed(const CliArgs &cli, const fs::path &assetsRoot,
     g.context->WaitForIdle();
     return 0;
 }
+#else
+int runStandaloneHeadless(const CliArgs &cli, const fs::path &assetsRoot) {
+    auto adapters = platform::enumerateAdapters(cli.dx12Debug, cli.allowSoftwareAdapter);
+    auto activeAdapter = selectAdapter(adapters, cli.adapter);
+    platform::GraphicsContext g;
+    platform::createGraphicsDevice(activeAdapter, cli.dx12Debug, g);
+    logger().setGraphicsInfo(g.device->GetAdapterInfo().Description, platform::driverVersion(g.device));
+
+    bool hwRtSupported = g.supportsInlineRays();
+    Quality quality = Quality::preset(cli.tier);
+    if (cli.msaaOverride == "off") quality.samples = 1;
+    else if (cli.msaaOverride == "2") quality.samples = 2;
+    else if (cli.msaaOverride == "4") quality.samples = 4;
+    else if (cli.msaaOverride == "8") quality.samples = 8;
+    const auto limits = Scene::limits(g.device, kSessionColorFormat);
+    quality = limits.effective(quality);
+
+    int requestedRt = cli.rt >= 0 ? cli.rt : (hwRtSupported ? 2 : 0);
+    int effectiveRt = (quality.pbr && hwRtSupported) ? requestedRt : 0;
+    RaySettings rays = RaySettings::preset(effectiveRt);
+    if (cli.rtAoSamples >= 0) rays.ao = cli.rtAoSamples;
+    int view = (cli.view == 7 && effectiveRt < 2) ? 1 : cli.view;
+
+    const fs::path arenaFile = resolveArenaAssetPath(assetsRoot, cli.arenaId, cli.assetPath);
+    const std::string activeArenaId = arenaFile.parent_path().filename().u8string();
+    const fs::path robotRoot = resolveRobotRoot(assetsRoot);
+    auto scene = std::make_unique<Scene>(g.device, g.context, kSessionColorFormat, arenaFile,
+                                         quality, robotRoot, Scene::ProgressFn{},
+                                         adapterVramBytes(activeAdapter), cli.cacheDir);
+    scene->setFullResRt(cli.rtFullRes);
+    scene->onRayFailure([&](const std::string &) {
+        hwRtSupported = false;
+        effectiveRt = 0;
+        if (view == 7) view = 1;
+    });
+    scene->rays(effectiveRt);
+
+    const auto [w, h] = renderSize(cli.width, cli.height);
+    OffscreenTargets targets;
+    targets.ensure(g, w, h, false);
+
+    Camera camera;
+    const Imaging imaging = Imaging::preset(0);
+    if (cli.camera != 1 || isMain7v7Arena(activeArenaId)) camera.preset(cli.camera);
+    else applyArenaOverviewCamera(camera, activeArenaId, imaging.fovDeg);
+    PropState props;
+    if (!cli.propEvents.empty()) props.configure(cli.propEvents);
+    if (cli.advanceSec > 0.f) {
+        const int steps = std::max(1, int(std::ceil(cli.advanceSec / 0.016f)));
+        const float stepDt = cli.advanceSec / float(steps);
+        for (int s = 0; s < steps; ++s) props.advance(stepDt);
+    }
+
+    for (int f = 0; f < 4; ++f) {
+        CameraProfile prof{0, 2.f, cli.venueId.empty() ? DefaultVenue : cli.venueId, rays, imaging, true};
+        auto rtv = targets.color->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET);
+        auto dsv = targets.depth->GetDefaultView(TEXTURE_VIEW_DEPTH_STENCIL);
+        scene->draw(rtv, dsv, w, h, camera, view, prof, props);
+        g.context->Flush();
+        g.context->FinishFrame();
+        g.device->ReleaseStaleResources();
+    }
+
+    if (!cli.capturePath.empty()) {
+        captureTextureToFile(g, targets.color, cli.capturePath);
+        g.context->FinishFrame();
+        g.device->ReleaseStaleResources();
+        logMsg(LogLevel::Info, "Saved headless capture to ", cli.capturePath.u8string());
+    }
+    g.context->WaitForIdle();
+    scene->flushShaderCache();
+    return 0;
+}
+#endif
 
 } // namespace
 
@@ -420,16 +481,27 @@ int main(int argc, char **argv) {
         platform::installCrashHandler();
 
         logMsg(LogLevel::Info, "render starting (pid=", platform::processId(),
-               ", mode=", cli.hostPort ? "hosted" : (cli.headless ? "standalone-headless" : "standalone-windowed"),
+               ", mode=", cli.hostPort ? "hosted" : (cli.headless || !cli.capturePath.empty() ? "standalone-headless" : "standalone-windowed"),
                ", backend=", platform::graphicsBackendLabel(),
                ", logLevel=", logLevelName(effectiveLevel), ")");
 
-        int code;
-        if (cli.hostPort > 0) code = runHosted(cli, assetsRoot);
-        else {
+        int code = 0;
+        if (cli.hostPort > 0) {
+            code = runHosted(cli, assetsRoot);
+        } else {
+#if RENDER_STANDALONE_UI
             const auto schema = RenderOptionsSchema::loadOrDefault(assetsRoot);
-            code = cli.headless ? runStandaloneHeadless(cli, assetsRoot, schema, hostCfg)
-                                : runStandaloneWindowed(cli, assetsRoot, schema, hostCfg);
+            code = (cli.headless || !cli.capturePath.empty())
+                       ? runStandaloneHeadless(cli, assetsRoot, schema, hostCfg)
+                       : runStandaloneWindowed(cli, assetsRoot, schema, hostCfg);
+#else
+            if (!cli.headless && cli.capturePath.empty()) {
+                std::cerr << "Render standalone UI is disabled in this build; use --host-port, --headless, or --capture <file.png>.\n";
+                code = 2;
+            } else {
+                code = runStandaloneHeadless(cli, assetsRoot);
+            }
+#endif
         }
 
         logger().shutdown();

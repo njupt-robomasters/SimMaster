@@ -44,9 +44,10 @@ export function parseArgs(args) {
   if (!['Debug','Release'].includes(configuration)) throw Error('Expected Debug or Release');
   const suffix = spec.isPosix ? '' : '.exe';
   const platInfo = { ...spec, engineBin: 'SimMaster.Engine' + suffix, openOcdBin: 'openocd' + suffix,
-    renderBin: spec.binaryName, qemuBin: 'qemu-system-arm' + suffix, mujocoLib: { windows: 'mujoco.dll', macos: 'libmujoco.dylib', linux: 'libmujoco.so' }[spec.platformDir] };
-  const output = path.join(root, 'build', 'engine', rid);
-  return { ...values, platInfo, output, publishDir: path.join(output, 'engine') };
+    renderBin: spec.binaryName, qemuBin: 'qemu' + suffix, mujocoLib: { windows: 'mujoco.dll', macos: 'libmujoco.dylib', linux: 'libmujoco.so' }[spec.platformDir] };
+  const output = path.join(root, 'build', rid, 'engine');
+  const proxyDir = path.join(root, 'build', rid, 'openocd_proxy');
+  return { ...values, platInfo, output, publishDir: path.join(output, 'engine'), proxyDir };
 }
 
 export function sdkDirectory(rid) { return path.join(root, 'tools', 'mujoco', rid); }
@@ -107,16 +108,18 @@ function collectNotices(files, sharedGpl = '') {
 }
 
 export function assembleRuntime(options) {
-  const { rid, platInfo, publishDir } = options;
+  const { rid, platInfo, publishDir, proxyDir } = options;
   const runtime = path.join(publishDir, 'runtime');
   const scripts = path.join(source, 'openocd', 'scripts');
   const licenses = path.join(publishDir, 'licenses');
-  const probe = path.join(publishDir, 'openocd_proxy', 'scripts');
+  const probe = path.join(proxyDir, 'scripts');
   // CMake installs incrementally. Replace only generated trees, never user_data.
-  for (const dir of [licenses, probe, path.join(runtime, 'scripts')]) fs.rmSync(dir, { recursive: true, force: true });
-  for (const file of ['boards/motors.json', 'boards/supercaps.json', 'mujoco/LICENSE', 'mujoco/THIRD_PARTY_NOTICES']) {
-    fs.rmSync(path.join(runtime, file), { force: true });
+  for (const dir of [licenses, probe, path.join(publishDir, 'openocd_proxy'),
+    path.join(runtime, 'scripts'), path.join(runtime, 'boards'),
+    path.join(runtime, 'mujoco'), path.join(runtime, 'qemu'), path.join(runtime, 'render')]) {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
+  fs.rmSync(path.join(runtime, 'genicam.xml'), { force: true });
   fs.mkdirSync(licenses, { recursive: true });
   for (const name of ['LICENSE', 'THIRD-PARTY-LICENSES.md']) {
     fs.copyFileSync(path.join(root, name), path.join(publishDir, name));
@@ -137,6 +140,11 @@ export function assembleRuntime(options) {
     const launcher = path.join(publishDir, 'SimMaster Engine.app');
     runNative('codesign', ['--force', '--sign', '-', '--timestamp=none', launcher]);
     runNative('codesign', ['--verify', '--strict', launcher]);
+    const proxyBin = path.join(proxyDir, 'bin', platInfo.openOcdBin);
+    if (fs.existsSync(proxyBin)) {
+      runNative('codesign', ['--force', '--sign', '-', '--timestamp=none', proxyBin]);
+      runNative('codesign', ['--verify', '--strict', proxyBin]);
+    }
   }
   for (const file of probeScripts) fs.cpSync(path.join(scripts, file), path.join(probe, file));
   attachNativeRuntimes(options);
@@ -145,25 +153,30 @@ export function assembleRuntime(options) {
 /** Only the installed Engine core is cacheable. Always attach this run's sibling outputs. */
 export function attachNativeRuntimes({ rid, platInfo, publishDir }, buildRoot = path.join(root, 'build'), selected = {}) {
   const runtime = path.join(publishDir, 'runtime');
-  const qemu = path.join(buildRoot, 'qemu', rid);
+  const qemu = path.join(buildRoot, rid, 'qemu');
   if (selected.qemu ?? fs.existsSync(qemu)) {
     if (!fs.statSync(path.join(qemu, platInfo.qemuBin)).size) throw Error('Missing QEMU binary for ' + rid);
-    const out = path.join(runtime, 'qemu');
     const notices = { QEMU: path.join(qemu, 'COPYING'), 'QEMU library': path.join(qemu, 'COPYING.LIB') };
     for (const name of fs.readdirSync(path.join(qemu, 'LICENSES')).sort()) {
       notices[path.parse(name).name] = path.join(qemu, 'LICENSES', name);
     }
+    const noticeHeader = fs.readFileSync(path.join(qemu, 'NOTICE'), 'utf8').trim();
     const gpl = fs.readFileSync(path.join(source, 'openocd/scripts/COPYING'), 'utf8').trim().replace(/\s+/g, ' ');
-    const text = 'QEMU and dtc share GPL-2.0 with OpenOCD scripts in engine.txt.\n\n' + collectNotices(notices, gpl);
+    const text = noticeHeader + '\n\nQEMU and dtc share GPL-2.0 with OpenOCD scripts in engine.txt.\n\n' + collectNotices(notices, gpl);
     fs.mkdirSync(path.join(publishDir, 'licenses'), { recursive: true });
     fs.writeFileSync(path.join(publishDir, 'licenses/qemu.txt'), text);
-    fs.rmSync(out, { recursive: true, force: true });
-    for (const file of [platInfo.qemuBin, 'NOTICE']) fs.cpSync(path.join(qemu, file), path.join(out, file));
+    fs.mkdirSync(runtime, { recursive: true });
+    fs.copyFileSync(path.join(qemu, platInfo.qemuBin), path.join(runtime, platInfo.qemuBin));
   }
-  const render = path.join(buildRoot, 'render', rid);
+  const render = path.join(buildRoot, rid, 'render');
   if (selected.render ?? fs.existsSync(path.join(render, platInfo.binaryName))) {
-    fs.mkdirSync(path.join(runtime,'render'),{ recursive: true });
-    for (const name of platInfo.requiredFiles) fs.copyFileSync(path.join(render,name),path.join(runtime,'render',name));
+    fs.mkdirSync(runtime, { recursive: true });
+    for (const name of platInfo.requiredFiles) fs.copyFileSync(path.join(render, name), path.join(runtime, name));
+    const renderLicenses = path.join(render, 'render-licenses.txt');
+    if (fs.existsSync(renderLicenses)) {
+      fs.mkdirSync(path.join(publishDir, 'licenses'), { recursive: true });
+      fs.copyFileSync(renderLicenses, path.join(publishDir, 'licenses', 'render.txt'));
+    }
   }
 }
 
@@ -172,7 +185,7 @@ function build(options) {
     console.log('node scripts/build-engine.mjs [--rid windows-x64|linux-x64|macos-arm64] [-c Release|Debug] [--setup] [--test] [--build-render] [--with-qemu] [--ensure-mujoco]');
     return;
   }
-  const { rid, output, publishDir, configuration, platInfo } = options;
+  const { rid, output, publishDir, proxyDir, configuration, platInfo } = options;
   if (rid !== detectHostRid()) throw Error('Engine requires a native ' + rid + ' builder');
   const sdk = prepareMujoco(options);
   if (options['ensure-mujoco']) return;
@@ -186,14 +199,14 @@ function build(options) {
   if (options.setup) return;
   configure.push('-DNODE_EXECUTABLE:FILEPATH=' + process.execPath, '-DBUILD_TESTING=' + (options.test ? 'ON' : 'OFF'));
   const tree = path.join(output,'cmake');
-  runNative(cmake,['-S',source,'-B',tree,...configure,'-DMUJOCO_SDK:PATH='+sdk,'-DCMAKE_INSTALL_PREFIX:PATH='+publishDir],env);
+  runNative(cmake,['-S',source,'-B',tree,...configure,'-DMUJOCO_SDK:PATH='+sdk,'-DCMAKE_INSTALL_PREFIX:PATH='+publishDir,'-DOPENOCD_PROXY_DIR:PATH='+proxyDir],env);
   runNative(cmake,['--build',tree,'--parallel',String(nativeBuildJobs()),'--target','install'],env);
   assembleRuntime(options);
   if (options.test) {
     runNative(path.join(tree,'lidar_imu_test'+(platInfo.isPosix ? '' : '.exe')),[path.join(root,'assets'),path.join(output,'test-cache'),publishDir],env);
     const engine = path.join(publishDir,platInfo.engineBin);
     runNative(process.execPath,['scripts/engine-contract.mjs',engine]);
-    if (fs.existsSync(path.join(publishDir,'runtime','qemu'))) runNative(process.execPath,['scripts/engine-hil.mjs',engine]);
+    if (fs.existsSync(path.join(publishDir,'runtime',platInfo.qemuBin))) runNative(process.execPath,['scripts/engine-hil.mjs',engine]);
   }
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename) build(parseArgs(process.argv.slice(2)));

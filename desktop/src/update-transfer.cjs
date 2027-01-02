@@ -6,6 +6,7 @@ const fsp = require('node:fs/promises');
 const path = require('node:path');
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 8000;
+const DEFAULT_IDLE_TIMEOUT_MS = 30000;
 const DEFAULT_USER_AGENT = 'SimMaster-Desktop';
 
 async function fetchWithTimeout(fetchImpl, url, options = {}, timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS, consume) {
@@ -22,6 +23,41 @@ async function fetchWithTimeout(fetchImpl, url, options = {}, timeoutMs = DEFAUL
     return consume ? await consume(response) : response;
   } finally {
     clearTimeout(timer);
+  }
+}
+
+/**
+ * Fetches a streaming resource with a connect/header timeout and a sliding idle
+ * timeout that resets on every incoming chunk, avoiding hard total-time aborts
+ * on large archives over slow connections while still failing stalled transfers.
+ */
+async function fetchWithIdleTimeout(
+  fetchImpl,
+  url,
+  options = {},
+  { connectTimeoutMs = DEFAULT_IDLE_TIMEOUT_MS, idleTimeoutMs = DEFAULT_IDLE_TIMEOUT_MS } = {},
+  consume,
+) {
+  const controller = new AbortController();
+  let timer = null;
+  const arm = (ms) => {
+    if (timer !== null) clearTimeout(timer);
+    timer = setTimeout(() => controller.abort(), ms);
+    if (typeof timer.unref === 'function') {
+      timer.unref();
+    }
+  };
+  arm(connectTimeoutMs);
+  try {
+    const response = await fetchImpl(url, {
+      ...options,
+      signal: controller.signal,
+    });
+    const resetIdle = () => arm(idleTimeoutMs);
+    resetIdle();
+    return consume ? await consume(response, resetIdle) : response;
+  } finally {
+    if (timer !== null) clearTimeout(timer);
   }
 }
 
@@ -103,22 +139,43 @@ async function verifyReleaseArchive(zipPath, assetName, sumsText) {
 // Fetch responses and Node streams share one write path, including backpressure.
 async function* readChunks(body) {
   if (typeof body.getReader !== 'function') {
-    yield* body;
+    let finished = false;
+    try {
+      for await (const chunk of body) {
+        yield chunk;
+      }
+      finished = true;
+    } finally {
+      if (!finished && typeof body.destroy === 'function') {
+        try {
+          body.destroy();
+        } catch {
+          // Ignore stream cleanup errors
+        }
+      }
+    }
     return;
   }
   const reader = body.getReader();
+  let finished = false;
   try {
     while (true) {
       const { done, value } = await reader.read();
-      if (done) break;
+      if (done) {
+        finished = true;
+        break;
+      }
       yield value;
     }
   } finally {
+    if (!finished && typeof reader.cancel === 'function') {
+      await reader.cancel().catch(() => {});
+    }
     reader.releaseLock?.();
   }
 }
 
-async function streamResponseToFile(response, targetPath, onProgress) {
+async function streamResponseToFile(response, targetPath, onProgress, { onActivity } = {}) {
   const contentLengthRaw =
     response.headers && typeof response.headers.get === 'function'
       ? response.headers.get('content-length')
@@ -153,6 +210,7 @@ async function streamResponseToFile(response, targetPath, onProgress) {
   if (body && (typeof body.getReader === 'function' || typeof body[Symbol.asyncIterator] === 'function')) {
     async function* measureDownload() {
       for await (const chunk of readChunks(body)) {
+        if (typeof onActivity === 'function') onActivity();
         const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
         downloadedBytes += buf.length;
         yield buf;
@@ -164,6 +222,7 @@ async function streamResponseToFile(response, targetPath, onProgress) {
     await fsp.writeFile(targetPath, measureDownload());
   } else {
     const buf = Buffer.from(await response.arrayBuffer());
+    if (typeof onActivity === 'function') onActivity();
     downloadedBytes = buf.length;
     await fsp.writeFile(targetPath, buf);
   }
@@ -174,8 +233,10 @@ async function streamResponseToFile(response, targetPath, onProgress) {
 
 module.exports = {
   DEFAULT_REQUEST_TIMEOUT_MS,
+  DEFAULT_IDLE_TIMEOUT_MS,
   DEFAULT_USER_AGENT,
   fetchWithTimeout,
+  fetchWithIdleTimeout,
   parseSha256Sums,
   computeFileSha256,
   verifyFileSha256,

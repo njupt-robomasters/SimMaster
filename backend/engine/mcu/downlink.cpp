@@ -45,7 +45,8 @@ void Referee::sync(const Json &snapshot) {
     ports.limit = field(self,"chassisPowerLimitWatts",0.);
     if (ports.limit <= 0) ports.limit = field(self,"chassisPowerWatts",45.);
     if (ports.limit <= 0) ports.limit = 45;
-    ports.trip = !ports.unlimited() && arena != "lab_flat" && (phase == 1 || phase == 4);
+    ports.limit = std::clamp(ports.limit, 1., Supply::maxPowerLimitW);
+    ports.trip = arena != "lab_flat" && (phase == 1 || phase == 4);
 }
 void Referee::remote(const Json &data) {
     positions.clear();

@@ -13,7 +13,8 @@ import { platformShellAdapter, type PlatformShellAdapter } from './PlatformShell
 import { fromPersistedScreen, loadFreshPersistedSession } from './SessionPersistence';
 import { readUserPreferences, resolveHydratedDirectParams } from './UserPreferencesStore';
 import {
-  makeVisualKey, resolveAssetObjectUrl, resolveImportedModelBuffer, type ImportedRobotBody, type RestoreProgressPatch,
+  makeVisualKey, resolveAssetObjectUrl, resolveImportedModelBuffer, revokeCachedManifestBlobUrl,
+  type ImportedRobotBody, type RestoreProgressPatch,
 } from './runtime/bundleCatalogResolver';
 import { bindDiagnosticSources } from './runtime/DiagnosticSources';
 import { LocalEngineBridge } from './runtime/LocalEngineBridge';
@@ -21,7 +22,7 @@ import { EngineAssetBinding } from './runtime/EngineAssetBinding';
 import { isRoomEntryPending } from './runtime/RoomEntry';
 import { bindRoomUnloadGuard } from './SessionTab';
 import {
-  bindMultiplayerStoreSync, joinRoomByCodeAndSync, registerRuntimeCommands,
+  bindMultiplayerStoreSync, clearRegisteredRuntimeSession, joinRoomByCodeAndSync, registerRuntimeCommands,
   type StartSoloCommandParams,
 } from './runtime/RuntimeCommandRegistrar';
 import { installRuntimeDiagnostics } from './runtime/RuntimeDiagnostics';
@@ -69,6 +70,8 @@ export class SimMasterRuntime {
   private readonly lifetime = new AbortController();
   private readonly customPackages = new Map<string, ImportedRobotBody>();
   private initialized = false;
+  private installedGlobalDiag = false;
+  private registeredCommands = false;
   private testSlowdownEnabled = false;
 
   constructor(options: SimMasterRuntimeOptions = {}) {
@@ -183,6 +186,21 @@ export class SimMasterRuntime {
     return this.progress.current;
   }
 
+  private revokeCustomPackageUrls(pkg: ImportedRobotBody, keep?: ImportedRobotBody): void {
+    if (typeof URL === 'undefined' || typeof URL.revokeObjectURL !== 'function') return;
+    const urls = [
+      [pkg.manifestBlobUrl, keep?.manifestBlobUrl],
+      [pkg.visualBlobUrl, keep?.visualBlobUrl],
+      [pkg.materialsBlobUrl, keep?.materialsBlobUrl],
+      [pkg.physicsBlobUrl, keep?.physicsBlobUrl],
+    ] as const;
+    for (const [prev, next] of urls) {
+      if (prev && prev !== next && prev.startsWith('blob:')) {
+        URL.revokeObjectURL(prev);
+      }
+    }
+  }
+
   async dispose(): Promise<void> {
     if (this.lifetime.signal.aborted) return;
     this.lifetime.abort();
@@ -195,7 +213,20 @@ export class SimMasterRuntime {
     this.engineBridge.dispose();
     this.localEngine.disconnect();
     this.session.dispose();
+    for (const pkg of this.customPackages.values()) {
+      this.revokeCustomPackageUrls(pkg);
+    }
     this.customPackages.clear();
+    revokeCachedManifestBlobUrl(this.assets.getManifest());
+    clearRegisteredRuntimeSession(this.session);
+    if (this.registeredCommands) {
+      useAppStore.getState().clearCommands();
+      this.registeredCommands = false;
+    }
+    if (this.installedGlobalDiag && typeof window !== 'undefined') {
+      delete window.__SIMMASTER_DIAG__;
+      this.installedGlobalDiag = false;
+    }
     await this.multiplayer.dispose();
   }
 
@@ -337,8 +368,17 @@ export class SimMasterRuntime {
     this.engineBridge.probeSilently();
     this.sessionBridge.start();
     bindRoomUnloadGuard(this.multiplayer, this.lifetime.signal, !this.shell.isElectron());
-    bindMultiplayerStoreSync(this.multiplayer, (a, v) => this.switchArenaPreview(a, v), this.session);
+    bindMultiplayerStoreSync(
+      this.multiplayer,
+      (a, v) => this.switchArenaPreview(a, v),
+      this.session,
+      {
+        signal: this.lifetime.signal,
+        syncRoomArena: (params) => this.transitions.syncMultiplayerArena(params),
+      },
+    );
     this.audio.bind(() => this.progress.isBootstrapping);
+    this.registeredCommands = true;
     registerRuntimeCommands({
       session: this.session, assets: this.assets, multiplayer: this.multiplayer,
       sessionBridge: this.sessionBridge,
@@ -354,9 +394,14 @@ export class SimMasterRuntime {
           this.session.registerCustomRobotPackage(pkg);
         }
         const { profileId, manifest, visualBytes, manifestBlobUrl, visualBlobUrl, materialsBlobUrl, physicsBlobUrl } = pkg;
-        this.customPackages.set(profileId, {
+        const nextBody: ImportedRobotBody = {
           profileId, manifest, visualBytes, manifestBlobUrl, visualBlobUrl, materialsBlobUrl, physicsBlobUrl,
-        });
+        };
+        const previousBody = this.customPackages.get(profileId);
+        if (previousBody) {
+          this.revokeCustomPackageUrls(previousBody, nextBody);
+        }
+        this.customPackages.set(profileId, nextBody);
         // Commit capability changes before the paused HIL session decides whether to resume.
         current.registerCustomRobot(entry);
       }, pkg.bodyZip),
@@ -398,12 +443,13 @@ export class SimMasterRuntime {
       },
     });
     void this.engineBridge.refreshLogStats();
-    if (this.registerGlobalDiag) {
+    if (this.registerGlobalDiag && !this.lifetime.signal.aborted) {
       installRuntimeDiagnostics({
         session: this.session, assets: this.assets, engineBridge: this.engineBridge,
         startSoloSession: (p) => this.handleStartSolo(p),
         setTestSlowdownEnabled: (e) => this.setTestSlowdownEnabled(e),
       });
+      this.installedGlobalDiag = true;
     }
   }
 

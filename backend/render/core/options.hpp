@@ -10,6 +10,11 @@
 
 namespace render {
 
+#ifndef RENDER_STANDALONE_UI
+#define RENDER_STANDALONE_UI 0
+#endif
+
+#if RENDER_STANDALONE_UI
 struct ChoiceMeta {
     std::string value;
     std::string cn;
@@ -115,9 +120,9 @@ struct PanelState {
         if (view == 7 && rt < 2) view = 1;
     }
 
-    json::Value toJson(bool hwRtSupported) const;
     void applyJson(const json::Value &obj, bool hwRtSupported);
 };
+#endif
 
 struct ReadOnlyHostSettings {
     bool found = false;

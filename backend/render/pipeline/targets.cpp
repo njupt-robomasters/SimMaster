@@ -34,7 +34,21 @@ void Scene::Impl::select(Quality next) {
     if (!next.pbr) forward = make("ForwardVS", "ForwardPS", &format, 1, true, true, false, samples, true);
     else if (samples > 1) light = make("GeometryVS", "StudioPS", &format, 1, true, true, false, samples, true);
     if (!width) return;
-    auto &target = targets[{next.pbr, samples}];
+    const auto key = std::make_pair(next.pbr, samples);
+    if (targets.find(key) == targets.end()) targets.clear();
+    if (next.pbr && !hdr) {
+        hdr = texture("HDR radiance", width, height, TEX_FORMAT_RGBA16_FLOAT, BIND_RENDER_TARGET | BIND_SHADER_RESOURCE);
+    } else if (!next.pbr) {
+        hdr.Release();
+    }
+    if (next.pbr && !parent && !bloom) {
+        bloom = texture("Bloom highlights", std::max(1u, width / 4), std::max(1u, height / 4), TEX_FORMAT_RGBA16_FLOAT,
+                        BIND_RENDER_TARGET | BIND_SHADER_RESOURCE);
+    } else if (!next.pbr) {
+        bloom.Release();
+        bloomMips = {};
+    }
+    auto &target = targets[key];
     if (!target.depth) {
         target.depth = texture("Surface depth", width, height, TEX_FORMAT_D32_FLOAT, BIND_DEPTH_STENCIL, samples);
         if (samples > 1) {
@@ -99,6 +113,10 @@ void Scene::Impl::resize(unsigned ow, unsigned oh) {
 
     for (auto &buffer : gbuf) buffer.Release();
     gbufDepth.Release();
+    courtReflection.Release();
+    mirrorDepth.Release();
+    hdr.Release();
+    bloom.Release();
     smaaOut.Release();
     upscaled.Release();
     targets.clear();
@@ -125,16 +143,19 @@ void Scene::Impl::resize(unsigned ow, unsigned oh) {
     }
     releaseLightingBindings();
 
-    allocateGeometry(width, height);
+    const bool needFullGbuf = (rt >= 2 || raw.visibility || (quality.pbr && quality.samples == 1));
+    if (needFullGbuf) allocateGeometry(width, height);
     if (needUpscale) {
         gbufDepth = texture("Internal depth", width, height, TEX_FORMAT_D32_FLOAT, BIND_DEPTH_STENCIL);
         smaaOut = texture("SMAA internal output", width, height, colorFormat, BIND_RENDER_TARGET | BIND_SHADER_RESOURCE);
         upscaled = texture("EASU upscaled", outWidth, outHeight, colorFormat, BIND_RENDER_TARGET | BIND_SHADER_RESOURCE);
     }
-    allocateReflection();
-    hdr = texture("HDR radiance", width, height, TEX_FORMAT_RGBA16_FLOAT, BIND_RENDER_TARGET | BIND_SHADER_RESOURCE);
-    bloom = texture("Bloom highlights", std::max(1u, width / 4), std::max(1u, height / 4), TEX_FORMAT_RGBA16_FLOAT,
-                    BIND_RENDER_TARGET | BIND_SHADER_RESOURCE);
+    if (quality.pbr) {
+        hdr = texture("HDR radiance", width, height, TEX_FORMAT_RGBA16_FLOAT, BIND_RENDER_TARGET | BIND_SHADER_RESOURCE);
+        if (!parent)
+            bloom = texture("Bloom highlights", std::max(1u, width / 4), std::max(1u, height / 4), TEX_FORMAT_RGBA16_FLOAT,
+                            BIND_RENDER_TARGET | BIND_SHADER_RESOURCE);
+    }
     mapped = texture("Tone mapped", width, height, colorFormat, BIND_RENDER_TARGET | BIND_SHADER_RESOURCE);
     if (quality.pbr) ensurePostPasses();
     select(quality);
@@ -164,6 +185,10 @@ void Scene::Impl::bindRayComputeResources() {
     auto &arena = activeArena();
     auto uav = [](ITexture *t) { return t->GetDefaultView(TEXTURE_VIEW_UNORDERED_ACCESS); };
 
+    if (!active->activeEmitters && parent && parent->active && parent->active->activeEmitters) {
+        active->activeEmitters = parent->active->activeEmitters;
+        active->activeLightCells = parent->active->activeLightCells;
+    }
     if (!active->activeEmitters) {
         auto makeRwCopy = [&](IBuffer *src, const char *name) {
             BufferDesc d = src->GetDesc();
@@ -177,7 +202,14 @@ void Scene::Impl::bindRayComputeResources() {
         };
         active->activeEmitters = makeRwCopy(arena.emitters, "Active LED emitters");
         active->activeLightCells = makeRwCopy(arena.lightCells, "Active LED cell ranges");
+        if (parent && parent->active && !parent->active->activeEmitters) {
+            parent->active->activeEmitters = active->activeEmitters;
+            parent->active->activeLightCells = active->activeLightCells;
+        }
     }
+    Impl *lightOwner = parent ? parent : this;
+    lightOwner->lightCellsDirty = true;
+    lightOwner->hasLastLightState = false;
 
     compactLights.resources.Release();
     compactLights.pipeline->CreateShaderResourceBinding(&compactLights.resources, true);
@@ -197,7 +229,9 @@ void Scene::Impl::bindRayComputeResources() {
     setResource(trace.resources, "Specular", uav(raw.specular), SHADER_TYPE_COMPUTE);
     setResource(trace.resources, "Diffuse", uav(raw.diffuse), SHADER_TYPE_COMPUTE);
     setResource(trace.resources, "Environment", srvOf(shared.environment), SHADER_TYPE_COMPUTE);
-    const auto &paint = arena.floorPrintMap >= 0 ? arena.textures[arena.floorPrintMap] : arena.textures.front();
+    ITexture *paint = (arena.floorPrintMap >= 0 && static_cast<size_t>(arena.floorPrintMap) < arena.textures.size())
+                          ? arena.textures[arena.floorPrintMap].RawPtr()
+                          : (!arena.textures.empty() ? arena.textures.front().RawPtr() : shared.armorAtlas.RawPtr());
     setResource(trace.resources, "ArmorMask", srvOf(shared.armorAtlas), SHADER_TYPE_COMPUTE);
     setResource(trace.resources, "FieldPaint", srvOf(paint), SHADER_TYPE_COMPUTE);
     setResource(trace.resources, "Albedo", srvOf(gbuf[0]), SHADER_TYPE_COMPUTE);
@@ -234,6 +268,12 @@ void Scene::Impl::bindRayComputeResources() {
 }
 
 void Scene::Impl::rayTargets() {
+    if (!trace.pipeline && parent && parent->trace.pipeline) {
+        trace.pipeline = parent->trace.pipeline;
+        compactLights.pipeline = parent->compactLights.pipeline;
+        filters[0].pipeline = parent->filters[0].pipeline;
+        filters[1].pipeline = parent->filters[1].pipeline;
+    }
     if (!trace.pipeline) {
         const auto rtPipeStart = std::chrono::steady_clock::now();
         // Commit a complete set only after all three shader and PSO status checks pass.
@@ -271,11 +311,18 @@ void Scene::Impl::dispatchBound(Pass &pass, unsigned w, unsigned h) {
 
 void Scene::Impl::allocateGeometry(unsigned w, unsigned h) {
     for (int i = 0; i < 5; ++i)
-        gbuf[i] = texture(kGbufNames[i], w, h, kGbufFormats[i], BIND_RENDER_TARGET | BIND_SHADER_RESOURCE);
+        if (!gbuf[i] || gbuf[i]->GetDesc().Width != w || gbuf[i]->GetDesc().Height != h)
+            gbuf[i] = texture(kGbufNames[i], w, h, kGbufFormats[i], BIND_RENDER_TARGET | BIND_SHADER_RESOURCE);
     if (debug.pipeline) {
         bind(debug);
         for (int i = 0; i < 5; ++i) setResource(debug.resources, kGbufNames[i], srvOf(gbuf[i]));
     }
+}
+
+void Scene::Impl::allocateDepthNormals(unsigned w, unsigned h) {
+    for (int i : {1, 2})
+        if (!gbuf[i] || gbuf[i]->GetDesc().Width != w || gbuf[i]->GetDesc().Height != h)
+            gbuf[i] = texture(kGbufNames[i], w, h, kGbufFormats[i], BIND_RENDER_TARGET | BIND_SHADER_RESOURCE);
 }
 
 void Scene::Impl::fullscreen(Pass &pass, ITextureView *target) {
@@ -290,5 +337,5 @@ void Scene::Impl::fullscreen(Pass &pass, ITextureView *target) {
     ctx->SetRenderTargets(1, &target, nullptr, kTransition);
     ctx->SetPipelineState(pass.pipeline);
     ctx->CommitShaderResources(pass.resources, kTransition);
-    ctx->Draw(DrawAttribs{3, DRAW_FLAG_VERIFY_ALL});
+    ctx->Draw(DrawAttribs{3, kDrawFlags});
 }

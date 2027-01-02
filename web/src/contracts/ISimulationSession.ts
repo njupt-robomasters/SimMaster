@@ -59,7 +59,6 @@ export interface DirectControlInput {
   spinTop: boolean;
   jump: boolean;
   crouchOrFold: boolean;
-  boostCap: boolean;
   cameraMode: CameraMode;
   freeFlyUp: number;
   freeFlyFast: boolean;
@@ -117,8 +116,10 @@ export interface MatchRobotSnapshot {
   isOnline: boolean;
   /** Whether this robot slot has participated in the current match (reset to false on non-match offline). */
   hasParticipated?: boolean;
-  /** Whether manual spec overrides detached this robot from referee level/spec tables (cleared by level selection or reset). */
+  /** Whether any manual spec override is active (cleared by level selection or reset). */
   hasCustomPerformanceOverride?: boolean;
+  /** Per-field custom override bitmask: bit0=maxHp, bit1=powerLimit, bit2=heatLimit, bit3=coolingRate. */
+  customOverrideMask?: number;
   isDisabled: boolean;
   isHeatLocked: boolean;
   isMatchFireLocked?: boolean;
@@ -494,6 +495,20 @@ export interface RobotPowerRails {
   chassisPowerOn: boolean;
   gimbalPowerOn: boolean;
   shooterPowerOn: boolean;
+}
+
+/**
+ * Returns true only when ALL 4 performance specs (maxHp, powerLimit, heatLimit, coolingRate)
+ * are overridden, or when a legacy snapshot only sets `hasCustomPerformanceOverride: true`.
+ */
+export function isFullCustomPerformanceOverride(
+  robot?: Pick<MatchRobotSnapshot, 'hasCustomPerformanceOverride' | 'customOverrideMask'>,
+): boolean {
+  if (!robot) return false;
+  if (typeof robot.customOverrideMask === 'number' && robot.customOverrideMask !== 0) {
+    return (robot.customOverrideMask & 0x0f) === 0x0f;
+  }
+  return Boolean(robot.hasCustomPerformanceOverride);
 }
 
 /** Derive the three 24 V rails for snapshots and partial wire updates. Explicit cuts always win. */

@@ -16,7 +16,6 @@ import type {
   RobotMarkerPose6Dof,
 } from './oscilloscopeTypes';
 import {
-  clearMarkers,
   getManifestSync,
   useManifestMarkers,
   resolveMarkerWorldPose,
@@ -147,8 +146,12 @@ export function Oscilloscope3dMarkerTab({
     selectMarkers(ids);
   };
 
+  const handleClearAll = () => {
+    selectMarkers(showRobotOrigin ? [ROBOT_ORIGIN_MARKER_ID] : []);
+  };
+
   return (
-    <div className="flex flex-col h-[472px] max-h-[72vh] gap-2" data-scope-3d-marker-tab>
+    <div className="flex flex-col h-full min-h-0 gap-2" data-scope-3d-marker-tab>
       {/* Top Toolbar: Summary + Dedicated Robot Origin Toggle + Select/Clear */}
       <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-[5px] bg-[#091625] border border-[#243C54]">
         <div className="flex items-center gap-2 min-w-0">
@@ -208,7 +211,7 @@ export function Oscilloscope3dMarkerTab({
             </button>
             <button
               type="button"
-              onClick={clearMarkers}
+              onClick={handleClearAll}
               data-marker-action="clear-all"
               className="h-[26px] px-2.5 rounded-[4px] bg-[#16273A] hover:bg-[#1F354D] border border-[#304D6B] text-[11px] font-medium text-[#C5D8EC] inline-flex items-center gap-1 cursor-pointer transition-colors"
             >

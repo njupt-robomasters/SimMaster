@@ -14,12 +14,6 @@ import { useAppStore } from '@/store';
 import { isRunningInsideDesktopApp } from './DesktopClientActions';
 import { formatVersionTag, type DesktopUpdateStage } from './DesktopUpdateBanner';
 
-type DesktopShellUpdateBridge = {
-  checkForUpdates?: () => Promise<unknown>;
-  downloadAndInstallUpdate?: () => Promise<unknown>;
-  openManualDownload?: (url?: string) => Promise<unknown>;
-};
-
 export interface DesktopMenuUpdateSlotProps {
   /** Allow forcing visibility in specialized previews/tests */
   forceShowInWeb?: boolean;
@@ -107,10 +101,8 @@ export function DesktopMenuUpdateSlot({
         : null;
   const displayPercent = rawPercent !== null ? Math.round(rawPercent) : null;
 
-  const getDesktopBridge = (): DesktopShellUpdateBridge | undefined =>
-    typeof window !== 'undefined'
-      ? (window.simmasterDesktop as DesktopShellUpdateBridge | undefined)
-      : undefined;
+  const getDesktopBridge = () =>
+    typeof window !== 'undefined' ? window.simmasterDesktop : undefined;
 
   const handleRefresh = () => {
     if (isChecking || isBusy) return;

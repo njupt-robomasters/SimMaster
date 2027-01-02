@@ -59,34 +59,27 @@ export const DEFAULT_RELAY_ENDPOINTS: readonly RelayEndpointConfig[] = [
   { id: 'mqtt-hivemq', kind: 'mqtt', url: 'wss://broker.hivemq.com:8884/mqtt', enabled: true },
 ];
 
-/** LobbyRulesState.minimap_visibility (field 6), defined in room.proto. */
-export enum MinimapVisibilityMode {
-  Off = 0,
-  TeamOnly = 1,
-  Both = 2,
-}
-
 export interface LobbyRules {
   allowDirectControl: boolean;
-  allowExtraCameras: boolean;
   allowManualSentryControl: boolean;
   allowRobotUpright: boolean;
   allowDebugMode: boolean;
-  minimapVisibility: MinimapVisibilityMode;
-  allowOverheadHealthBars: boolean;
-  showEnemyInfo: boolean;
+  /**
+   * Single room switch for enhanced assist info (`辅助信息增强`, default ON):
+   * - ON: 3D overhead HP bars, both-team minimap, extra hover/top/Tab enemy info, TPV & free cameras.
+   * - OFF: strict 1:1 2026 official client for all seated players (including host/admin).
+   * Spectators always ignore this switch and receive full enhanced vision.
+   */
+  assistInfoEnhanced: boolean;
 }
 
 export function getDefaultLobbyRulesForMode(_arenaId: ArenaId, _isMultiplayer: boolean): LobbyRules {
   return {
     allowDirectControl: true,
-    allowExtraCameras: true,
     allowManualSentryControl: true,
     allowRobotUpright: true,
     allowDebugMode: false,
-    minimapVisibility: MinimapVisibilityMode.Both,
-    allowOverheadHealthBars: true,
-    showEnemyInfo: true,
+    assistInfoEnhanced: true,
   };
 }
 

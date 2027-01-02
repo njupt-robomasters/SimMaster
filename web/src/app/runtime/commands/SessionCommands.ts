@@ -77,10 +77,14 @@ export function buildSessionCommands(
       logUserAction(isSpec ? 'robot.logout' : 'robot.login', selection);
       if (state.screen === 'arena' && deps.session.getArenaId() === state.arenaId) {
         await deps.session.setLocalPlayerSeat(nextId, profileId, cameraMode, changingVehicle ? undefined : roomProfile);
-        state.setCameraMode(cameraMode);
-        state.setMatchSnapshot(deps.session.getLatestMatchSnapshot());
+        const latest = useAppStore.getState();
+        if (latest.screen !== 'arena' || latest.selectedRobotId !== nextId || latest.selectedProfileId !== profileId) {
+          return;
+        }
+        latest.setCameraMode(cameraMode);
+        latest.setMatchSnapshot(deps.session.getLatestMatchSnapshot());
         publishHostMatchTickIfHost();
-      } else if (state.screen === 'arena' || vehicle) {
+      } else if (state.screen === 'arena') {
         await deps.startSoloSession({
           ...selection, arenaId: state.arenaId, venueId: state.venueId,
           silentRestore: true, initialCameraMode: cameraMode,
@@ -140,7 +144,7 @@ export function buildSessionCommands(
         hasSpectatorTarget = obsId > 0 && snap.robots.some(r => r.robotId === obsId && r.isOnline) &&
           !st.roomMembers.some(m => m.robotId === obsId && !m.isOnline);
       }
-      if (!isCameraModeAllowed(mode, { isSpectator, hasSpectatorTarget, allowExtraCameras: st.lobbyRules.allowExtraCameras })) return;
+      if (!isCameraModeAllowed(mode, { isSpectator, hasSpectatorTarget, allowExtraCameras: st.lobbyRules.assistInfoEnhanced })) return;
       const prevMode = deps.session.getCameraStateMachine().currentMode;
       deps.session.setCameraMode(mode);
       const nextMode = deps.session.getCameraStateMachine().currentMode;

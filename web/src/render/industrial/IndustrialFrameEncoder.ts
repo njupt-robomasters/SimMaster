@@ -47,17 +47,32 @@ export class IndustrialFrameEncoder {
     this.captureCtx = null;
   }
 
-  emitBayer({ width: w, height: h, bayer }: CameraTargets, { timestampNs }: CaptureTime): void {
+  private ensureCanvas(w: number, h: number): void {
+    if (this.captureCanvas && this.captureCanvas.width === w && this.captureCanvas.height === h) return;
+    this.createCanvas(w, h);
+  }
+
+  emitBayer(
+    { width: w, height: h, bayer }: CameraTargets,
+    { timestampNs }: CaptureTime,
+    bayerOverride?: Uint8Array<ArrayBuffer>,
+  ): void {
+    const src = bayerOverride ?? bayer;
     const payload = this.config.reusePayloadBuffer
-      ? new Uint8Array(bayer.buffer, bayer.byteOffset, w * h)
-      : bayer.slice();
+      ? new Uint8Array(src.buffer, src.byteOffset, w * h)
+      : src.slice();
     this.emitPacket({ seq: ++this.seq, timestampNs, width: w, height: h, codec: 'bayer_rg8', payload });
   }
 
-  emitRgba(targets: CameraTargets, time: CaptureTime): void {
-    const { width: w, height: h, rgba, bayer } = targets;
+  emitRgba(
+    targets: CameraTargets,
+    time: CaptureTime,
+    rgbaOverride?: Uint8ClampedArray<ArrayBuffer>,
+  ): void {
+    const { width: w, height: h } = targets;
+    const rgba = rgbaOverride ?? targets.rgba;
     if (this.config.codec === 'bayer_rg8') {
-      packRgbaToBayerRg8(rgba, bayer, w, h);
+      packRgbaToBayerRg8(rgba, targets.bayer, w, h);
       this.emitBayer(targets, time);
       return;
     }
@@ -68,6 +83,7 @@ export class IndustrialFrameEncoder {
       this.emitPacket({ seq: ++this.seq, timestampNs: time.timestampNs, width: w, height: h, codec: 'rgba', payload });
       return;
     }
+    this.ensureCanvas(w, h);
     if (this.captureCtx && typeof ImageData !== 'undefined') {
       const pixels = new Uint8ClampedArray(rgba.buffer, rgba.byteOffset, rgba.byteLength);
       this.captureCtx.putImageData(new ImageData(pixels, w, h), 0, 0);
@@ -77,9 +93,10 @@ export class IndustrialFrameEncoder {
 
   /** Fallback may copy the main canvas only while it displays the industrial view. */
   emitPreview(handle: WebGpuOffscreenCaptureHandle, targets: CameraTargets, time: CaptureTime): void {
-    const { width: w, height: h, bayer } = targets;
+    const { width: w, height: h } = targets;
     const { timestampNs } = time;
     if (!handle.isPreviewingAimbot) return;
+    this.ensureCanvas(w, h);
     if (!this.captureCtx || !this.captureCanvas) return;
     try {
       this.captureCtx.drawImage(handle.canvas, 0, 0, w, h);
@@ -91,7 +108,7 @@ export class IndustrialFrameEncoder {
       try {
         const img = this.captureCtx.getImageData(0, 0, w, h);
         if (this.config.codec === 'bayer_rg8') {
-          packRgbaToBayerRg8(img.data, bayer, w, h);
+          packRgbaToBayerRg8(img.data, targets.bayer, w, h);
           this.emitBayer(targets, time);
         } else {
           this.emitPacket({
@@ -182,19 +199,26 @@ export class IndustrialFrameEncoder {
       return false;
     }
 
+    // Drop stale frames instead of letting hardware VideoEncoder accumulate a backlog queue.
+    if (typeof this.h264Encoder.encodeQueueSize === 'number' && this.h264Encoder.encodeQueueSize >= 2) {
+      return true;
+    }
+
+    let frame: VideoFrame | null = null;
     try {
-      const frame = new VideoFrame(this.captureCanvas as CanvasImageSource, {
+      frame = new VideoFrame(this.captureCanvas as CanvasImageSource, {
         timestamp: Math.round(nowMs * 1000),
       });
       const keyFrame = this.h264FrameCount % Math.max(15, this.config.targetFps) === 0;
       this.h264FrameCount++;
       this.h264Encoder.encode(frame, { keyFrame });
-      frame.close();
       return true;
     } catch {
       this.h264Unavailable = true;
       this.closeH264Encoder();
       return false;
+    } finally {
+      frame?.close();
     }
   }
 

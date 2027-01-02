@@ -1,7 +1,11 @@
 #include "encoder.hpp"
 #import <Foundation/Foundation.h>
 #import <VideoToolbox/VideoToolbox.h>
+#include <chrono>
+#include <condition_variable>
 #include <cstring>
+#include <deque>
+#include <mutex>
 #include <stdexcept>
 
 namespace render::video {
@@ -55,16 +59,41 @@ void convert(CMSampleBufferRef sample, bool hevc, AccessUnit &unit) {
     }
 }
 
+struct SampleGuard {
+    CMSampleBufferRef ref = nullptr;
+    ~SampleGuard() { if (ref) CFRelease(ref); }
+};
+
 class Toolbox final : public Encoder {
+    struct OutputItem {
+        CMSampleBufferRef sample = nullptr;
+        OSStatus status = noErr;
+        bool dropped = false;
+    };
+
     Config cfg;
     VTCompressionSessionRef session = nullptr;
-    CMSampleBufferRef encoded = nullptr;
+    std::mutex mu;
+    std::condition_variable cv;
+    std::deque<OutputItem> outputs;
     int64_t index = 0;
+    unsigned consecutiveDrops = 0;
+    bool forceNextKey = true;
+
     static void receive(void *owner, void *, OSStatus status, VTEncodeInfoFlags flags, CMSampleBufferRef sample) {
-        if (status || !sample || (flags & kVTEncodeInfo_FrameDropped)) return;
         auto &self = *static_cast<Toolbox *>(owner);
-        CFRetain(sample);
-        self.encoded = sample;
+        OutputItem item{};
+        item.status = status;
+        item.dropped = !status && (!sample || (flags & kVTEncodeInfo_FrameDropped) != 0);
+        if (!status && !item.dropped && sample) {
+            CFRetain(sample);
+            item.sample = sample;
+        }
+        {
+            std::lock_guard<std::mutex> lock(self.mu);
+            self.outputs.push_back(item);
+        }
+        self.cv.notify_one();
     }
 public:
     explicit Toolbox(const Config &config) : cfg(config) {}
@@ -88,6 +117,9 @@ public:
                 (__bridge NSString *)kVTCompressionPropertyKey_AverageBitRate: @(cfg.bitrate()),
                 (__bridge NSString *)kVTCompressionPropertyKey_ExpectedFrameRate: @(cfg.fps),
                 (__bridge NSString *)kVTCompressionPropertyKey_MaxKeyFrameInterval: @(cfg.fps),
+                (__bridge NSString *)kVTCompressionPropertyKey_ColorPrimaries: (__bridge NSString *)kCVImageBufferColorPrimaries_ITU_R_709_2,
+                (__bridge NSString *)kVTCompressionPropertyKey_TransferFunction: (__bridge NSString *)kCVImageBufferTransferFunction_ITU_R_709_2,
+                (__bridge NSString *)kVTCompressionPropertyKey_YCbCrMatrix: (__bridge NSString *)kCVImageBufferYCbCrMatrix_ITU_R_709_2,
             };
             check(VTSessionSetProperties(session, (__bridge CFDictionaryRef)settings), "configure");
             check(VTCompressionSessionPrepareToEncodeFrames(session), "prepare");
@@ -98,33 +130,59 @@ public:
             VTCompressionSessionInvalidate(session);
             CFRelease(session);
         }
-        if (encoded) CFRelease(encoded);
+        std::lock_guard<std::mutex> lock(mu);
+        for (auto &item : outputs) {
+            if (item.sample) CFRelease(item.sample);
+        }
+        outputs.clear();
     }
     const char *name() const override { return "VideoToolbox"; }
-    void encode(const uint8_t *bgra, AccessUnit &unit) override {
+    void encode(const uint8_t *bgra, AccessUnit &unit, bool forceKey) override {
         @autoreleasepool {
             auto pool = VTCompressionSessionGetPixelBufferPool(session);
             if (!pool) throw std::runtime_error("Missing VideoToolbox pixel pool");
             CVPixelBufferRef image = nullptr;
             check(CVPixelBufferPoolCreatePixelBuffer(nullptr, pool, &image), "pixel buffer");
+            CVBufferSetAttachment(image, kCVImageBufferColorPrimariesKey, kCVImageBufferColorPrimaries_ITU_R_709_2, kCVAttachmentMode_ShouldPropagate);
+            CVBufferSetAttachment(image, kCVImageBufferTransferFunctionKey, kCVImageBufferTransferFunction_ITU_R_709_2, kCVAttachmentMode_ShouldPropagate);
+            CVBufferSetAttachment(image, kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_709_2, kCVAttachmentMode_ShouldPropagate);
             auto status = CVPixelBufferLockBaseAddress(image, 0);
             if (status == kCVReturnSuccess) {
                 auto *dst = static_cast<uint8_t *>(CVPixelBufferGetBaseAddress(image));
                 const auto stride = CVPixelBufferGetBytesPerRow(image);
                 const auto row = cfg.width * 4;
-                for (unsigned y = 0; y < cfg.height; ++y) std::memcpy(dst + stride*y, bgra + row*y, row);
+                for (unsigned y = 0; y < cfg.height; ++y) std::memcpy(dst + stride * y, bgra + row * y, row);
                 status = CVPixelBufferUnlockBaseAddress(image, 0);
             }
             const auto timestamp = CMTimeMake(index++, cfg.fps);
+            NSDictionary *frameProps = (forceKey || forceNextKey)
+                ? @{ (__bridge NSString *)kVTEncodeFrameOptionKey_ForceKeyFrame: @YES }
+                : nil;
             if (!status) status = VTCompressionSessionEncodeFrame(session, image, timestamp,
-                CMTimeMake(1, cfg.fps), nullptr, nullptr, nullptr);
+                CMTimeMake(1, cfg.fps), (__bridge CFDictionaryRef)frameProps, nullptr, nullptr);
             CVPixelBufferRelease(image);
             check(status, "encode");
-            check(VTCompressionSessionCompleteFrames(session, timestamp), "complete");
-            if (!encoded) throw std::runtime_error("VideoToolbox dropped frame");
-            convert(encoded, cfg.hevc(), unit);
-            CFRelease(encoded);
-            encoded = nullptr;
+            forceNextKey = false;
+
+            OutputItem item{};
+            {
+                std::unique_lock<std::mutex> lock(mu);
+                if (!cv.wait_for(lock, std::chrono::milliseconds(800), [&] { return !outputs.empty(); }))
+                    throw std::runtime_error("VideoToolbox output timeout");
+                item = outputs.front();
+                outputs.pop_front();
+            }
+            SampleGuard guard{item.sample};
+            check(item.status, "callback");
+            if (item.dropped || !item.sample) {
+                if (++consecutiveDrops > 5) throw std::runtime_error("VideoToolbox dropped consecutive frames");
+                forceNextKey = true;
+                unit.bytes.clear();
+                unit.key = false;
+                return;
+            }
+            consecutiveDrops = 0;
+            convert(item.sample, cfg.hevc(), unit);
         }
     }
 };

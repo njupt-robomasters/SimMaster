@@ -251,3 +251,64 @@ GBuffer sampleMaterial(Vertex v) {
     float unusedCutoutAlpha;
     return sampleMaterial(v, unusedCutoutAlpha);
 }
+
+// Lean G-Buffer pre-pass for MSAA + HW RT: TraceCS only reads Albedo.a (metal),
+// Normals (xyz + roughness), DepthZ, Velocity and Glow.w (court reflection flag),
+// skipping BaseMap (except cutouts), fieldPaint, SurfaceNoise and EmissionMap.
+GBuffer sampleMaterialRt(Vertex v) {
+    GBuffer o = (GBuffer)0;
+    if (uint(animation.y) == 18u) {
+        float gridRough = 0.60;
+        (void)infiniteLabGridAlbedo(v.p.xz, now.eye.xyz, gridRough);
+        o.base = float4(0, 0, 0, 0.06);
+        o.normal = float4(0, 1, 0, gridRough);
+        o.viewZ = v.viewZ;
+        o.motion = 0;
+        if (settings.w != 0) {
+            float3 oldRel = v.p - previous.eye.xyz;
+            float oldZ = dot(oldRel, previous.forward.xyz);
+            float3 currentRel = v.p - now.eye.xyz;
+            float currentZ = dot(currentRel, now.forward.xyz);
+            if (oldZ > .001 && currentZ > .001) {
+                float2 currentNdc = float2(dot(currentRel, now.right.xyz) * lens.x, dot(currentRel, now.up.xyz) * lens.y) / currentZ;
+                float2 oldNdc = float2(dot(oldRel, previous.right.xyz) * lens.x, dot(oldRel, previous.up.xyz) * lens.y) / oldZ;
+                o.motion = (oldNdc - currentNdc) * float2(.5, -.5);
+            }
+        }
+        return o;
+    }
+    if (tint.a < .99) {
+        sampleCutoutAlpha(BaseMap.Sample(BaseMap_sampler, v.uv).a);
+    }
+    float3 n = safeUnit(v.n, float3(0, 1, 0));
+    if (factors.z > 0) {
+        float3 dp1 = ddx(v.p), dp2 = ddy(v.p); float2 du1 = ddx(v.uv), du2 = ddy(v.uv);
+        float det = du1.x * du2.y - du1.y * du2.x;
+        float3 T = dp1 * du2.y - dp2 * du1.y; T = safeUnit((T - n * dot(T, n)) * sign(det), float3(1, 0, 0));
+        float3 B = cross(n, T) * sign(dot(cross(n, T), (dp2 * du1.x - dp1 * du2.x) * sign(det)));
+        float3 bump = NormalMap.Sample(NormalMap_sampler, v.uv).xyz * 2 - 1;
+        if (abs(det) > 1e-14) n = safeUnit(n * bump.z + factors.z * (T * bump.x + B * bump.y), n);
+    }
+    float4 mr = MrMap.Sample(MrMap_sampler, v.uv);
+    o.base = float4(0, 0, 0, saturate(mr.b * factors.y));
+    o.normal = float4(n, clamp(mr.g * factors.x, .06, 1));
+    o.viewZ = v.viewZ;
+    o.motion = 0;
+    bool moved = v.boneSlot > 0u ? (BoneTransforms[v.boneSlot].meta.y > .5) : propMoved(uint(animation.x));
+    if (settings.w != 0 || moved) {
+        float3 oldWorld = transformVertexPos(v.local, animation.x, v.boneSlot, true);
+        float3 oldRel = oldWorld - previous.eye.xyz;
+        float oldZ = dot(oldRel, previous.forward.xyz);
+        float3 currentRel = v.p - now.eye.xyz;
+        float currentZ = dot(currentRel, now.forward.xyz);
+        if (oldZ > .001 && currentZ > .001) {
+            float2 currentNdc = float2(dot(currentRel, now.right.xyz) * lens.x,
+                                       dot(currentRel, now.up.xyz) * lens.y) / currentZ;
+            float2 oldNdc = float2(dot(oldRel, previous.right.xyz) * lens.x,
+                                   dot(oldRel, previous.up.xyz) * lens.y) / oldZ;
+            o.motion = (oldNdc - currentNdc) * float2(.5, -.5);
+        }
+    }
+    o.emissive = float4(0, 0, 0, factors.w);
+    return o;
+}

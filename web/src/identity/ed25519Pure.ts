@@ -300,6 +300,10 @@ export function ed25519Verify(
   const aPoint = decodePoint(publicKey32);
   const rPoint = decodePoint(rBytes);
   if (!aPoint || !rPoint) return false;
+  // Reject all 8 low-order / torsion subgroup public keys ([8]A == O).
+  const a2 = pointAdd(aPoint, aPoint);
+  const a4 = pointAdd(a2, a2);
+  if (pointEqual(pointAdd(a4, a4), ZERO)) return false;
 
   const k = bytesToBigIntLE(sha512Sync(concatBytes(rBytes, publicKey32, message))) % L;
   const lhs = pointMul(BASE, s);

@@ -11,9 +11,10 @@ class Hil {
     Log &log;
     string arena, profile, fault, debugBoard;
     fs::path boundRoot;
-    int robot = 0, publishHz = 60, gdbPort = 0, tclPort = 0;
+    int robot = 0, publishHz = 60, swdPort = 0;
     std::vector<Board> boards;
-    Json startParams, match, props, remote, lastPose, pendingShots, scope;
+    Json startParams, match, props, remote, lastPose, pendingShots;
+    std::deque<Json> scope;
     struct PendingInput {
         Json radio, latched, props, remote, match, tuning;
         bool hasProps = false, hasRemote = false, hasMatch = false, hasTuning = false, clearUi = false, paused = false;
@@ -29,12 +30,26 @@ class Hil {
     std::unique_ptr<Qemu> qemu;
     std::unique_ptr<Drive> drive;
     std::unique_ptr<Referee> referee;
-    std::unique_ptr<Child> proxy;
     int selected = -1;
     Strings receivers;
     Metrics metrics;
     std::vector<int> processes;
-    std::mutex gate, inputGate, poseGate;
+    // Lock order: debugGate -> gate -> (inputGate | poseGate | stateGate).
+    // stateGate is a leaf lock holding read-only snapshots; never held across I/O or subprocess ops.
+    std::mutex debugGate, gate, inputGate, poseGate;
+    mutable std::mutex stateGate;
+    struct Snapshot {
+        bool running = false, gdbListening = false, gdbAttached = false;
+        string arena, profile, fault, debugBoard;
+        int robot = 0, publishHz = 60, gdbPort = 0, tclPort = 0;
+        double rtf = 0, loadPct = 0;
+        int propJointCount = 0, activeRemoteCount = 0;
+        Json boards = Json::array();
+        Json poseShm = nullptr;
+        std::set<int> debugPorts;
+        std::vector<int> debugPids;
+        Channels cdcChannels;
+    } snap;
     std::condition_variable gateCv;
     std::atomic<int> gateWaiters{0};
     struct GateGuard {
@@ -48,12 +63,16 @@ class Hil {
     double rtf = 0, loadPct = 0;
     uint64_t tick = 0;
     size_t boardIndex(const string &id) const;
+    static void validateMips(int mips);
     void ensureBoards();
+    void startDebugLocked();
+    void stopDebugLocked();
     void startDebug();
     void stopDebug();
     void drainInputs();
     void applyAction(const Json &p);
-    Json telemetry();
+    Json telemetry() const;
+    void publishSnapshot();
     void loop(std::stop_token stop);
     void publish(uint64_t endUs, bool frozen = false);
     void stop();
@@ -76,6 +95,6 @@ public:
     std::shared_ptr<Scanner> lidar() const { return scanner; }
     void setCamera(const std::shared_ptr<CameraMapping> &next);
     std::set<int> debugPorts() const;
-    bool debuggerAttached() const;
+    bool debuggerAttached();
 };
 } // namespace sm

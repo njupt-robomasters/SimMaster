@@ -3,7 +3,7 @@ import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearUserPreferences } from '@/app/UserPreferencesStore';
 import { requestPhoneLandscape } from '@/app/PhoneViewport';
-import { MatchStage, MinimapVisibilityMode, type RobotControllerActionSpec } from '@/contracts';
+import { MatchStage, type RobotControllerActionSpec } from '@/contracts';
 import type { InputAdapter } from '@/input';
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
 import { useAppStore } from '@/store';
@@ -74,7 +74,7 @@ beforeEach(async () => {
   useAppStore.setState({
     screen: 'arena', selectedTeam: 'red', selectedRobotId: 3, arenaId: snapshot.arenaId,
     venueId: 'shenzhen_bay_sports_center_gymnasium', cameraMode: 1, controlSource: 'direct',
-    lobbyRules: { ...state().lobbyRules, allowDirectControl: true, allowRobotUpright: true, minimapVisibility: MinimapVisibilityMode.Both },
+    lobbyRules: { ...state().lobbyRules, allowDirectControl: true, allowRobotUpright: true, assistInfoEnhanced: true },
     matchSnapshot: {
       ...snapshot, stage: MatchStage.InProgress, redGold: 500,
       rune: { ...snapshot.rune, redOpportunities: 1, blueOpportunities: 1 },
@@ -188,11 +188,11 @@ describe('Phone arena and input ownership', () => {
     const rules = state().lobbyRules;
     act(() => useAppStore.setState({ lobbyRules: {
       ...rules, allowDirectControl: false, allowRobotUpright: false,
-      allowExtraCameras: false, minimapVisibility: MinimapVisibilityMode.Off,
+      assistInfoEnhanced: false,
     } }));
     expect(input.getTouchState().firePrimary).toBe(false);
     expect(get('[data-touch-id="move-stick"], [data-touch-id="btn-fire"], [data-touch-id="btn-camera"]')).toBeNull();
-    expect(get('[data-handheld-open="map"]')).toBeNull();
+    expect(get('[data-handheld-open="map"]')).not.toBeNull();
     await open('robot');
     expect(get('[data-handheld-upright]')?.hasAttribute('disabled')).toBe(true);
     act(() => useAppStore.setState({ selectedTeam: 'spectator', selectedRobotId: 0, cameraMode: 3 }));

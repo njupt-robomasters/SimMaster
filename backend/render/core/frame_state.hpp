@@ -29,8 +29,6 @@ struct CameraProfile {
     int preset = 0;
     float exposureMs = 2.f;
     std::string venueId = render::DefaultVenue;
-    int inspection = 0;
-    float illumination = 1.f;
     RaySettings rays;
     Imaging imaging;
     bool planarReflections = true;
@@ -71,16 +69,14 @@ struct RobotRenderState {
     float respawnProgress = 0.f;
     RobotLedState ledState = RobotLedState::Normal;
     std::array<float, 3> chassisPos{0.f, 0.20f, 0.f};
-    float chassisYaw = 0.f;
-    float chassisPitch = 0.f;
-    float chassisRoll = 0.f;
+    std::array<float, 4> chassisQuat{0.f, 0.f, 0.f, 1.f}; // Unit quaternion (x, y, z, w) in Y-up renderer space
 };
 
 inline constexpr unsigned MaxRestingSlots = 1500;
 inline constexpr unsigned MaxProjectileUpdates = 8192;
 
 struct ProjectileRenderState {
-    float spawnClockSec = 0.f;
+    double spawnClockSec = 0.0;
     std::array<float, 3> velocity{};
     std::array<float, 3> position{};
     float radius = 0.0084f;

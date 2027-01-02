@@ -79,15 +79,23 @@ export interface RoomMemberMsg {
 }
 
 export interface LobbyRulesStateMsg {
-  allowExtraCameras?: boolean;
   allowManualSentryControl?: boolean;
   allowDirectControl?: boolean;
   allowRobotUpright?: boolean;
   allowDebugMode?: boolean;
-  minimapVisibility?: number;
-  allowOverheadHealthBars?: boolean;
-  showEnemyInfo?: boolean;
-  allowReturnToSpawn?: boolean;
+  assistInfoEnhanced?: boolean;
+}
+
+export interface ParticipantNoticeMsg {
+  uid: string;
+  displayName: string;
+  robotId: number;
+  profileId: string;
+  joinSeq: number;
+  kind: 'lost' | 'restored';
+  roomCode: string;
+  authorityEpoch: number;
+  serial: number;
 }
 
 export interface RoomMetaMsg {

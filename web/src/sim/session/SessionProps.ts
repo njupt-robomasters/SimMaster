@@ -1,6 +1,7 @@
 import type { RenderPropState } from '@/contracts';
 import type { PropPoseStateMsg } from '@/net/ProtoCodec';
 import { ArenaPropController, type ArenaPropCommand, type ArenaPropUiSnapshot } from '../ArenaPropController';
+import { decodePropCommands } from '../props/propProtocol';
 import type { SessionFrames } from './SessionFrames';
 import type { SessionRoster } from './SessionRoster';
 
@@ -52,12 +53,35 @@ export class SessionProps {
 
   private commit(effects: readonly PropEffect[]): boolean {
     let changed = false;
-    for (const { refereeAction, refereeValue } of effects) {
-      if (refereeAction === undefined || refereeValue === undefined) continue;
-      this.roster.referee.applyCommand(refereeAction, undefined, refereeValue);
-      changed = true;
+    for (const effect of effects) {
+      const list = effect.refereeCommits?.length
+        ? effect.refereeCommits
+        : effect.refereeAction !== undefined && effect.refereeValue !== undefined
+          ? [{ refereeAction: effect.refereeAction, refereeValue: effect.refereeValue }]
+          : [];
+      for (const { refereeAction, refereeValue } of list) {
+        this.roster.referee.applyCommand(refereeAction, undefined, refereeValue);
+        changed = true;
+      }
     }
     return changed;
+  }
+
+  private applyRuneSideEffects(cmd: ArenaPropCommand): boolean {
+    if (cmd.type === 'setEnergySpec') {
+      this.roster.referee.setRuneDevice(cmd.team === 'blue' ? 1 : 0, cmd.isLarge ? 1 : 0, null, false, false);
+      return true;
+    }
+    if (cmd.type === 'resetDevice' && cmd.device === 'energy') {
+      this.roster.referee.setRuneDevice(cmd.team === 'blue' ? 1 : 0, null, null, false, true);
+      return true;
+    }
+    if (cmd.type === 'resetAll') {
+      this.roster.referee.setRuneDevice(0, null, null, false, true);
+      this.roster.referee.setRuneDevice(1, null, null, false, true);
+      return true;
+    }
+    return false;
   }
 
   private publish(changed: boolean): void {
@@ -73,7 +97,12 @@ export class SessionProps {
   }
 
   applyPose(state: PropPoseStateMsg): ArenaPropUiSnapshot {
-    return this.respond(this.commit([this.controller.applyPropPoseState(state)]));
+    const effect = this.controller.applyPropPoseState(state);
+    let runeChanged = false;
+    for (const cmd of decodePropCommands(state)) {
+      if (this.applyRuneSideEffects(cmd)) runeChanged = true;
+    }
+    return this.respond(this.commit([effect]) || runeChanged);
   }
 
   hydrate(states: readonly PropPoseStateMsg[]): ArenaPropUiSnapshot {
@@ -93,14 +122,7 @@ export class SessionProps {
 
   command(cmd: ArenaPropCommand): ArenaPropUiSnapshot {
     const effect = this.controller.applyCommand(cmd);
-    let runeChanged = false;
-    if (cmd.type === 'setEnergySpec') {
-      this.roster.referee.setRuneDevice(cmd.team === 'blue' ? 1 : 0, cmd.isLarge ? 1 : 0, null, false, false);
-      runeChanged = true;
-    } else if (cmd.type === 'resetDevice' && cmd.device === 'energy') {
-      this.roster.referee.setRuneDevice(cmd.team === 'blue' ? 1 : 0, null, null, false, true);
-      runeChanged = true;
-    }
+    const runeChanged = this.applyRuneSideEffects(cmd);
     return this.respond(this.commit([effect]) || runeChanged);
   }
 

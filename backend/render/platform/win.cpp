@@ -164,23 +164,27 @@ bool TcpClient::connectLoopback(uint16_t port, int timeoutMs) {
         closesocket(s);
         return false;
     }
-    sock_ = static_cast<intptr_t>(s);
+    sock_.store(static_cast<intptr_t>(s), std::memory_order_release);
     return true;
 }
 
-void TcpClient::close() {
-    if (sock_ != -1) {
-        closesocket(static_cast<SOCKET>(sock_));
-        sock_ = -1;
-    }
+void TcpClient::shutdown() {
+    const intptr_t s = sock_.load(std::memory_order_acquire);
+    if (s != -1) ::shutdown(static_cast<SOCKET>(s), SD_BOTH);
 }
 
-bool TcpClient::isConnected() const { return sock_ != -1; }
+void TcpClient::close() {
+    const intptr_t s = sock_.exchange(-1, std::memory_order_acq_rel);
+    if (s != -1) closesocket(static_cast<SOCKET>(s));
+}
+
+bool TcpClient::isConnected() const { return sock_.load(std::memory_order_acquire) != -1; }
 
 int TcpClient::pollReadable(int timeoutMs) {
-    if (sock_ == -1) return -1;
+    const intptr_t s = sock_.load(std::memory_order_acquire);
+    if (s == -1) return -1;
     WSAPOLLFD pfd{};
-    pfd.fd = static_cast<SOCKET>(sock_);
+    pfd.fd = static_cast<SOCKET>(s);
     pfd.events = POLLRDNORM;
     const int r = WSAPoll(&pfd, 1, timeoutMs);
     if (r < 0) {
@@ -199,14 +203,20 @@ int TcpClient::pollReadable(int timeoutMs) {
 }
 
 bool TcpClient::readExact(void *dst, size_t bytes, int timeoutMs) {
-    if (sock_ == -1) return socketFailure("readExact", WSAENOTSOCK);
+    const intptr_t s = sock_.load(std::memory_order_acquire);
+    if (s == -1) return socketFailure("readExact", WSAENOTSOCK);
     auto *p = static_cast<char *>(dst);
     size_t got = 0;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(std::max(1, timeoutMs));
     while (got < bytes) {
-        const int ready = pollReadable(timeoutMs);
+        const auto remain = std::chrono::duration_cast<std::chrono::milliseconds>(
+            deadline - std::chrono::steady_clock::now()).count();
+        if (remain <= 0) return socketFailure("readExact", WSAETIMEDOUT);
+        const int ready = pollReadable(static_cast<int>(remain));
         if (ready < 0) return false;
         if (ready == 0) return socketFailure("readExact", WSAETIMEDOUT);
-        const int n = recv(static_cast<SOCKET>(sock_), p + got, static_cast<int>(bytes - got), 0);
+        const int chunk = static_cast<int>(std::min<size_t>(bytes - got, 1u << 24));
+        const int n = recv(static_cast<SOCKET>(s), p + got, chunk, 0);
         if (n == 0) return false; // orderly EOF
         if (n < 0) return socketFailure("readExact", WSAGetLastError());
         got += static_cast<size_t>(n);
@@ -215,13 +225,44 @@ bool TcpClient::readExact(void *dst, size_t bytes, int timeoutMs) {
 }
 
 bool TcpClient::writeAll(const void *src, size_t bytes) {
-    if (sock_ == -1) return socketFailure("writeAll", WSAENOTSOCK);
-    const auto *p = static_cast<const char *>(src);
-    size_t sent = 0;
-    while (sent < bytes) {
-        const int n = send(static_cast<SOCKET>(sock_), p + sent, static_cast<int>(bytes - sent), 0);
-        if (n <= 0) return socketFailure("writeAll", WSAGetLastError());
-        sent += static_cast<size_t>(n);
+    if (!bytes) return isConnected();
+    const IoSlice slice{src, bytes};
+    return writeAllV(&slice, 1);
+}
+
+bool TcpClient::writeAllV(const IoSlice *slices, size_t count) {
+    const intptr_t s = sock_.load(std::memory_order_acquire);
+    if (s == -1) return socketFailure("writeAllV", WSAENOTSOCK);
+    if (!slices || !count) return true;
+    std::vector<WSABUF> bufs;
+    bufs.reserve(count);
+    for (size_t i = 0; i < count; ++i) {
+        const auto *ptr = static_cast<const char *>(slices[i].data);
+        size_t rem = slices[i].size;
+        while (rem > 0 && ptr) {
+            const ULONG part = static_cast<ULONG>(std::min<size_t>(rem, 1u << 28));
+            bufs.push_back({part, const_cast<CHAR *>(ptr)});
+            ptr += part;
+            rem -= part;
+        }
+    }
+    size_t idx = 0;
+    while (idx < bufs.size()) {
+        DWORD sent = 0;
+        const int rc = WSASend(static_cast<SOCKET>(s), bufs.data() + idx,
+                               static_cast<DWORD>(bufs.size() - idx), &sent, 0, nullptr, nullptr);
+        if (rc != 0 || sent == 0) return socketFailure("writeAllV", rc != 0 ? WSAGetLastError() : WSAECONNRESET);
+        size_t advance = sent;
+        while (idx < bufs.size() && advance > 0) {
+            if (advance >= bufs[idx].len) {
+                advance -= bufs[idx].len;
+                ++idx;
+            } else {
+                bufs[idx].buf += advance;
+                bufs[idx].len -= static_cast<ULONG>(advance);
+                advance = 0;
+            }
+        }
     }
     return true;
 }

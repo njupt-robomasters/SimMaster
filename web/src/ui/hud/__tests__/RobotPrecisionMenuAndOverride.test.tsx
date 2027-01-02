@@ -159,10 +159,11 @@ describe('RobotPrecisionRefereeMenu & Custom Performance Override HUD Hiding', (
     open(107);
     expect(button('yellow-card').title).toBe('底盘断电 2s');
     expect(button('yellow-card').textContent).not.toContain('5s');
+    // Yellow card responds ONLY to left-click (right-click ignored to prevent misclicks)
     const right = new MouseEvent('contextmenu', { button: 2, bubbles: true, cancelable: true });
     act(() => { button('yellow-card').dispatchEvent(right); });
-    expect(right.defaultPrevented).toBe(true);
-    expect(bubble).not.toHaveBeenCalled();
+    expect(action).not.toHaveBeenCalled();
+    act(() => { button('yellow-card').click(); });
     expect(action).toHaveBeenCalledExactlyOnceWith('yellow-card', 107);
     action.mockClear();
     open(3);
@@ -201,7 +202,7 @@ describe('RobotPrecisionRefereeMenu & Custom Performance Override HUD Hiding', (
       onClose={() => {}} onRefereeAction={action} />);
     const field = menu.querySelector<HTMLInputElement>('[data-param-input=ref-power-limit]')!;
     const unlimited = menu.querySelector<HTMLButtonElement>('[data-unlimited-power]')!;
-    expect(unlimited.textContent).toMatch(/^(无限|Unlimited)$/);
+    expect(unlimited.textContent).toMatch(/^(最高|Max)$/);
     act(() => unlimited.click());
     expect(field.value).toBe('65535');
     expect(action).toHaveBeenCalledExactlyOnceWith('set_power_limit', 3, 65535);
@@ -368,6 +369,7 @@ describe('RobotPrecisionRefereeMenu & Custom Performance Override HUD Hiding', (
         React.createElement(ScoreboardPopovers, {
           snapshot,
           canManageRoom: true,
+          canInspectTelemetry: true,
           localRobotId: 3,
           hoverInfo: { meta: red3Meta, pos: { left: 100, top: 100 } },
           ctxMenu: null,
@@ -402,8 +404,18 @@ describe('RobotPrecisionRefereeMenu & Custom Performance Override HUD Hiding', (
     expect(container.querySelector('[data-bottom-left-status-panel]')?.textContent).toContain('Lv.4');
     expect(container.querySelector('[data-tab-robot-row="3"]')?.textContent).toContain('L4');
 
-    // Trigger custom override via set_power_limit -> level hidden everywhere!
+    // Partial single-field override (set_power_limit) keeps L4 / Lv.4 active while showing custom badge on Tab
     ref.applyCommand('set_power_limit', 3, 140);
+    act(() => {
+      root!.render(renderHud());
+    });
+    expect(container.querySelector('[data-roster-level-badge="3"]')?.textContent).toBe('L4');
+    expect(container.querySelector('[data-tab-custom-override="3"]')?.textContent).toBe('自定义');
+
+    // Full 4-field custom override hides level across TopScoreboardBar, RobotHoverPopup, BottomLeftStatusPanel & Tab
+    ref.applyCommand('set_max_hp', 3, 500);
+    ref.applyCommand('set_heat_limit', 3, 200);
+    ref.applyCommand('set_cooling_rate', 3, 50);
     act(() => {
       root!.render(renderHud());
     });

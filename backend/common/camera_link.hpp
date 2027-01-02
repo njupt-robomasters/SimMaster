@@ -4,8 +4,21 @@
 #include <atomic>
 #include <cstring>
 #include <memory>
+#include <optional>
+#include <thread>
 
 namespace sm {
+inline void seqlockPause() {
+#ifdef _WIN32
+    YieldProcessor();
+#elif defined(__x86_64__)
+    __builtin_ia32_pause();
+#elif defined(__aarch64__)
+    asm volatile("yield" ::: "memory");
+#else
+    std::this_thread::yield();
+#endif
+}
 inline constexpr uint64_t noPhysicalSample = uint64_t(1)<<63;
 // Private to Engine and its render child. One writer for poses, one for pixels.
 // Reading a slot pins it until the USB transfer (including short URBs) finishes.
@@ -29,18 +42,30 @@ template<class T> struct CameraSnapshot {
         for (size_t i = 0; i < bits.size(); ++i) words[i].store(bits[i], std::memory_order_relaxed);
         version.fetch_add(1, std::memory_order_release);
     }
-    T read() const {
+    // Bounded seqlock read so a crashed cross-process writer holding an odd version
+    // can never trap the peer in an infinite 100% CPU spin loop.
+    std::optional<T> tryRead(unsigned maxSpins = 1024) const {
         T value;
         std::array<uint32_t, sizeof(T)/4> bits;
-        for (;;) {
-            auto before = version.load(std::memory_order_acquire);
-            if (before & 1) continue;
+        for (unsigned attempt = 0; attempt < maxSpins; ++attempt) {
+            const auto before = version.load(std::memory_order_acquire);
+            if (before & 1u) {
+                if ((attempt & 15u) == 15u) std::this_thread::yield();
+                else seqlockPause();
+                continue;
+            }
             for (size_t i = 0; i < bits.size(); ++i) bits[i] = words[i].load(std::memory_order_relaxed);
             std::atomic_thread_fence(std::memory_order_acquire);
-            if (version.load(std::memory_order_relaxed) == before) break;
+            if (version.load(std::memory_order_relaxed) == before) {
+                std::memcpy(&value, bits.data(), sizeof(value));
+                return value;
+            }
+            seqlockPause();
         }
-        std::memcpy(&value, bits.data(), sizeof(value));
-        return value;
+        return std::nullopt;
+    }
+    T read() const {
+        return tryRead().value_or(T{});
     }
 };
 struct alignas(64) CameraSlot {

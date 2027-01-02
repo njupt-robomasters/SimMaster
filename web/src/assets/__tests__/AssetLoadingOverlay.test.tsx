@@ -32,8 +32,9 @@ describe('AssetLoadingOverlay', () => {
     expect(html).not.toContain('SIMMASTER');
     expect(html).toContain('加载核心资源');
     expect(html).toContain('512.0 KB / 1.00 MB');
+    expect(html).toContain('(2.5 MB/s)');
+    expect(html.indexOf('512.0 KB / 1.00 MB')).toBeLessThan(html.indexOf('(2.5 MB/s)'));
     expect(html).toContain('50%');
-    expect(html).toContain('2.5 MB/s');
     expect(html).toContain('i18n/zh-CN.json');
     expect(html).toContain('>15/26<');
     expect(html).not.toContain('缓存');
@@ -119,5 +120,28 @@ describe('AssetLoadingOverlay', () => {
     const html = renderToStaticMarkup(<AssetLoadingOverlay progress={progress} />);
     expect(html).toContain('编译赛场道具材质 · 1 / 4');
     expect(html).not.toMatch(/PropsRoot|VenueRoot|RobotsRoot/);
+  });
+
+  it('suppresses duplicate bottom status line when currentFile repeats phaseLabel', () => {
+    const html = renderToStaticMarkup(
+      <AssetLoadingOverlay
+        progress={{
+          phaseLabel: '预热后处理管线 · RMUC 2027 7V7',
+          bundleId: 'arena_rmuc2027_7v7',
+          currentFile: '预热后处理管线',
+          downloadedBytes: 0,
+          totalBytes: 0,
+          percent: 92,
+          speedBytesPerSec: 0,
+          cachedFileCount: 16,
+          totalFileCount: 16,
+          updatedFileCount: 0,
+          isBlocking: false,
+          canCancel: false,
+          error: null,
+        }}
+      />,
+    );
+    expect(html.match(/预热后处理管线/g)?.length).toBe(1);
   });
 });

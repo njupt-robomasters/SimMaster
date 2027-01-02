@@ -37,9 +37,11 @@ protected:
     virtual void clear(uint8_t) {}
     virtual Transfer bulk(Request &request) = 0;
     virtual void reset() = 0;
+    void markImageAbort() { abortedImages.fetch_add(1, std::memory_order_relaxed); }
 private:
     Reply control(Setup s, const Bytes &data);
     Bytes answer;
+    std::atomic<uint64_t> abortedImages{0};
 public:
     const uint8_t bus;
     std::atomic<bool> attached{false};
@@ -47,7 +49,11 @@ public:
     Bytes describe(bool list) const;
     Transfer submit(Request &request);
     virtual void idle(bool pending) {}
+    virtual void setWakeup(std::function<void()>) {}
+    virtual bool pollFast() const { return false; }
     virtual bool isImageEndpoint(int) const { return false; }
+    virtual string serialChannelKey(int) const { return {}; }
+    uint64_t imageEpoch() const { return abortedImages.load(std::memory_order_relaxed); }
     void detach();
 };
 using DevicePtr = std::shared_ptr<Device>;

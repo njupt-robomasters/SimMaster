@@ -23,12 +23,8 @@ import { SceneCache, SceneDisposals } from './scene/SceneResources';
 export type { ArenaAssetSource } from './scene/ArenaAssets';
 export { computeFieldHalfExtents } from './scene/ArenaContents';
 export {
-  computeStationChamberLampIntensity,
   type DetachedDevicePropJoint,
   extractDevicePropJoints,
-  STATION_CHAMBER_LAMP_DECAY,
-  STATION_CHAMBER_LAMP_DISTANCE,
-  STATION_CHAMBER_LAMP_MAX_INTENSITY,
 } from './scene/ArenaProps';
 export {
   type FloorPrintManifestJson,
@@ -77,7 +73,7 @@ export class ArenaSceneManager {
     this.maxAnisotropy = Math.min(16, Math.max(1, maxAnisotropy));
     this.disposals = new SceneDisposals(isWebGpu);
     this.catalog = new ArenaAssets(loader, assets, isWebGpu, this.maxAnisotropy, this.disposals);
-    this.venueSurfaces = new ArenaSurfaces(this.maxAnisotropy, this.disposals);
+    this.venueSurfaces = new ArenaSurfaces(this.maxAnisotropy, this.disposals, this.isWebGpu);
 
     this.arenaGroup.name = 'ArenaRoot';
     this.venueGroup.name = 'VenueRoot';
@@ -246,14 +242,17 @@ export class ArenaSceneManager {
 
     // Hiding or restoring the cached venue also supersedes an older asynchronous decode.
     const epoch = ++this.loadEpoch;
-    this.pendingLoad = this.assembleArena(arenaId, targetVenue, epoch, onDecode).catch(error => {
-      if (epoch !== this.loadEpoch) return;
-      // Keep the previously mounted hall and allow the same failed request to be retried.
-      this.activeVenueId = '';
-      throw error;
-    }).finally(() => {
-      if (epoch === this.loadEpoch) this.pendingLoad = null;
-    });
+    this.pendingLoad = this.assembleArena(arenaId, targetVenue, epoch, onDecode)
+      .catch(error => {
+        // Never leave activeArenaId/activeVenueId locked to a failed load so retries can proceed.
+        if (epoch !== this.loadEpoch) return;
+        this.activeArenaId = '';
+        this.activeVenueId = '';
+        throw error;
+      })
+      .finally(() => {
+        if (epoch === this.loadEpoch) this.pendingLoad = null;
+      });
     return this.pendingLoad;
   }
 
@@ -302,7 +301,7 @@ export class ArenaSceneManager {
     this.arenaGroup.visible = this.propsGroup.visible = false;
     if (!reuseVenue) this.venueGroup.visible = false;
 
-    const surfaces = new ArenaSurfaces(this.maxAnisotropy, this.disposals);
+    const surfaces = new ArenaSurfaces(this.maxAnisotropy, this.disposals, this.isWebGpu);
     if (lab) {
       this.activate(new ArenaContents(arenaId, '', surfaces, { halfW: 16, halfD: 16 }));
       this.envAndLighting.configureLightingMode(true);

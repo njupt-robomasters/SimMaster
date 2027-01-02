@@ -22,5 +22,5 @@
 ## 依赖和验证
 - 生产代码只依赖 `@/contracts` 和浏览器 API，保持无头注入可测。会话与移动布局联测限定在 `__tests__/`。
 - `InputEventOrder`、`InputAndTouch` 覆盖时序与多设备采样。`PointerLockFireGate`、`PointerInteractions` 覆盖锁定与拖拽。
-- `SessionFiring` 联测会话开火门控，`TouchLayoutStore` 验证触控预设与持久化。
+- `SessionFiring` 联测会话开火门控，`ui/mobile/__tests__/` 验证统一触控布局与持久化。
 - 能量机关按实际持键时长判定，键盘、手柄和触控松开或失焦时终止蓄时。补给、买活和复活共用裁判资格。

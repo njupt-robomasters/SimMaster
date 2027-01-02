@@ -21,20 +21,6 @@ import { mountDartStickers } from './DartStickers';
 
 const DEVICE_PROP_JOINT_RE = /^joint_(\d+)$/;
 
-export const STATION_CHAMBER_LAMP_MAX_INTENSITY = 0.95;
-export const STATION_CHAMBER_LAMP_DISTANCE = 1.25;
-export const STATION_CHAMBER_LAMP_DECAY = 2.0;
-
-/**
- * Smoothly gate unshadowed dart-station chamber PointLights by door opening so closed doors
- * emit strictly 0 intensity (zero warm light bleed through solid doors/walls) while open
- * chambers receive tightly confined interior warmth (`distance <= 1.35 m`).
- */
-export function computeStationChamberLampIntensity(doorOpen: number): number {
-  const clamped = THREE.MathUtils.clamp(Number.isFinite(doorOpen) ? doorOpen : 0, 0, 1);
-  return STATION_CHAMBER_LAMP_MAX_INTENSITY * THREE.MathUtils.smoothstep(clamped, 0.04, 0.45);
-}
-
 export interface DetachedDevicePropJoint {
   node: THREE.Object3D;
   wrapper: THREE.Group;
@@ -88,17 +74,6 @@ export function extractDevicePropJoints(root: THREE.Object3D): DetachedDevicePro
   return wrappers;
 }
 
-function stationChamberLamp(team: 'Red' | 'Blue'): THREE.PointLight {
-  const lamp = new THREE.PointLight(
-    0xfff0dd, 0, STATION_CHAMBER_LAMP_DISTANCE, STATION_CHAMBER_LAMP_DECAY,
-  );
-  lamp.name = `StationChamberLamp_${team}`;
-  const side = team === 'Red' ? 1 : -1;
-  lamp.position.set(side * 12.96, 0.94, side * 6.71);
-  lamp.castShadow = false;
-  return lamp;
-}
-
 // Materials and transforms stay with each assembled arena while it is parked.
 // The shared rune pixels are supplied by the manager at render time.
 export class ArenaProps {
@@ -112,7 +87,6 @@ export class ArenaProps {
     () => new THREE.Matrix4(),
   );
   private readonly crystalLamps: THREE.PointLight[] = [];
-  private readonly stationChamberLamps?: { red: THREE.PointLight; blue: THREE.PointLight };
   private readonly propHpTracker: ArenaPropHpTracker = { baseMaxHp: 10000, outpostMaxHp: 1000 };
 
   constructor(
@@ -146,13 +120,6 @@ export class ArenaProps {
         this.propsGroup.add(lamp);
         this.surfaces.own(lamp);
       }
-    }
-    if (station) {
-      const red = stationChamberLamp('Red');
-      const blue = stationChamberLamp('Blue');
-      this.stationChamberLamps = { red, blue };
-      this.propsGroup.add(red, blue);
-      this.surfaces.own(red, blue);
     }
 
     mountDartStickers(textures, (groupIdx, mesh) => {
@@ -234,11 +201,6 @@ export class ArenaProps {
       lamp.position.y = 0.7096 + 0.1495 * fill;
       lamp.intensity = 0.16 * fill * THREE.MathUtils.smoothstep(opening, 0.06, 0.36);
       lamp.updateMatrix();
-    }
-    if (this.stationChamberLamps) {
-      const { red, blue } = this.stationChamberLamps;
-      red.intensity = computeStationChamberLampIntensity(props.stationDoorOpenRed);
-      blue.intensity = computeStationChamberLampIntensity(props.stationDoorOpenBlue);
     }
   }
 }

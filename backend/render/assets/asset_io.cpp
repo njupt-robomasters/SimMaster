@@ -34,15 +34,22 @@ RefCntAutoPtr<ITexture> loadImageFromMemory(IRenderDevice *device, IDeviceContex
     const bool isWebp = !hdr && raw && encodedSize >= 12 &&
                         std::memcmp(raw, "RIFF", 4) == 0 && std::memcmp(raw + 8, "WEBP", 4) == 0;
 
+    constexpr uint64_t kMaxImagePixels = 64ull * 1024ull * 1024ull;
     std::unique_ptr<void, void (*)(void *)> bytes(nullptr, [](void *) {});
     if (isWebp) {
+        if (!WebPGetInfo(raw, encodedSize, &w, &h) || w <= 0 || h <= 0 ||
+            uint64_t(w) * uint64_t(h) > kMaxImagePixels)
+            throw std::runtime_error("Invalid WebP image dimensions: " + name);
         uint8_t *decoded = WebPDecodeRGBA(raw, encodedSize, &w, &h);
         bytes = std::unique_ptr<void, void (*)(void *)>(decoded, +[](void *p) { WebPFree(p); });
     } else {
         if (encodedSize > static_cast<size_t>(std::numeric_limits<int>::max()))
             throw std::runtime_error("Image too large to decode: " + name);
         const int length = static_cast<int>(encodedSize);
-        if (hdr && (!raw || !stbi_is_hdr_from_memory(raw, length)))
+        if (!raw || !stbi_info_from_memory(raw, length, &w, &h, &channels) ||
+            w <= 0 || h <= 0 || uint64_t(w) * uint64_t(h) > kMaxImagePixels)
+            throw std::runtime_error("Invalid image dimensions: " + name);
+        if (hdr && !stbi_is_hdr_from_memory(raw, length))
             throw std::runtime_error("Expected a Radiance HDR image: " + name);
         void *decoded = hdr ? static_cast<void *>(stbi_loadf_from_memory(raw, length, &w, &h, &channels, 4))
                             : static_cast<void *>(stbi_load_from_memory(raw, length, &w, &h, &channels, 4));

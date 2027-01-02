@@ -3,7 +3,7 @@
  * Cross-platform CMake/Ninja build orchestrator for native C++17 Render
  * (`backend/render/CMakeLists.txt`).
  *
- * Stages platform deliverables into `build/render/<rid>/`:
+ * Stages platform deliverables into `build/<rid>/render/`:
  *   - `windows-x64`  (D3D12):  `render.exe`, `dxcompiler.dll`, `dxil.dll`
  *   - `macos-arm64` (Metal): `render` (Mach-O binary, chmod 0755)
  *   - `linux-x64` (Vulkan): `render` (ELF binary, chmod 0755)
@@ -30,7 +30,7 @@ const __dirname = path.dirname(__filename);
 const REPO_ROOT = path.resolve(__dirname, '..');
 const RENDER_SRC_DIR = path.join(REPO_ROOT, 'backend', 'render');
 const RENDER_CMAKE_LISTS = path.join(RENDER_SRC_DIR, 'CMakeLists.txt');
-const DEFAULT_BUILD_ROOT = path.join(REPO_ROOT, 'build', 'render');
+const DEFAULT_BUILD_ROOT = path.join(REPO_ROOT, 'build');
 const DEPS_HASH_STAMP_FILE = 'render-cmake-sha256.txt';
 
 function normalizeConfiguration(value) {
@@ -101,8 +101,8 @@ export function parseArgs(argv) {
   }
 
   const normalizedConfig = normalizeConfiguration(configuration);
-  const resolvedOutDir = outDir || path.join(DEFAULT_BUILD_ROOT, normalizedRid);
-  const resolvedBuildDir = buildDir || path.join(DEFAULT_BUILD_ROOT, normalizedRid, 'cmake');
+  const resolvedOutDir = outDir || path.join(DEFAULT_BUILD_ROOT, normalizedRid, 'render');
+  const resolvedBuildDir = buildDir || path.join(DEFAULT_BUILD_ROOT, normalizedRid, 'render', 'cmake');
   const resolvedCacheRoot = cacheRoot || resolveDefaultCacheRoot();
 
   return {
@@ -301,14 +301,88 @@ function printHelp() {
       'Options:',
       `  --rid, -r <rid>             Target RID: windows-x64 | linux-x64 | macos-arm64 (default: ${defaultRid})`,
       '  --configuration, -c <cfg>   Build configuration: Release | Debug (default: Release)',
-      '  --build-dir <path>          CMake build directory (default: build/render/<rid>/cmake)',
-      '  --out, -o <path>            Staged output directory (default: build/render/<rid>)',
+      '  --build-dir <path>          CMake build directory (default: build/<rid>/render/cmake)',
+      '  --out, -o <path>            Staged output directory (default: build/<rid>/render)',
       '  --cache-root <path>         Source cache directory (default: tools/cache)',
       '  --test                      Build and run native renderer contract tests before staging',
       '  --dry-run                   Print resolved toolchain, cache, and CMake commands without building',
       '  --help, -h                  Show this help message',
     ].join('\n'),
   );
+}
+
+function readCmakeCachePaths(buildDir) {
+  const cacheFile = path.join(buildDir, 'CMakeCache.txt');
+  const map = new Map();
+  if (!fs.existsSync(cacheFile)) return map;
+  for (const line of fs.readFileSync(cacheFile, 'utf8').split(/\r?\n/)) {
+    const m = /^([A-Za-z0-9_-]+):(?:PATH|STRING|INTERNAL)=(.+)$/.exec(line);
+    if (m) map.set(m[1], m[2].trim());
+  }
+  return map;
+}
+
+function writeRenderLicenses(opts) {
+  const cache = readCmakeCachePaths(opts.buildDir);
+  const deps = path.join(opts.buildDir, '_deps');
+  const findDir = (keys, fallbacks) => {
+    for (const key of keys) {
+      const val = cache.get(key);
+      if (val && fs.existsSync(val)) return val;
+    }
+    for (const candidate of fallbacks) {
+      if (candidate && fs.existsSync(candidate)) return candidate;
+    }
+    return null;
+  };
+  const sections = [];
+  const addFile = (title, dir, candidates) => {
+    if (!dir) return;
+    for (const name of candidates) {
+      const full = path.join(dir, name);
+      if (fs.existsSync(full)) {
+        const text = fs.readFileSync(full, 'utf8').trim();
+        if (text) {
+          sections.push(`==== ${title} ====\n\n${text}\n`);
+          return;
+        }
+      }
+    }
+  };
+  if (opts.rid !== 'macos-arm64') {
+    const dcDir = findDir(['diligentcore_SOURCE_DIR', 'FETCHCONTENT_SOURCE_DIR_DILIGENTCORE'], [
+      path.join(opts.cacheRoot, 'DiligentCore'),
+      path.join(deps, 'diligentcore-src'),
+    ]);
+    addFile('DiligentCore (Apache-2.0)', dcDir, ['License.txt', 'LICENSE', 'LICENSE.txt']);
+    const imguiDir = findDir(['imgui_SOURCE_DIR', 'FETCHCONTENT_SOURCE_DIR_IMGUI'], [
+      path.join(opts.cacheRoot, 'imgui-1.91.9b'),
+      path.join(deps, 'imgui-src'),
+    ]);
+    addFile('Dear ImGui (MIT)', imguiDir, ['LICENSE.txt', 'LICENSE']);
+  }
+  const meshoptDir = findDir(['meshoptimizer_SOURCE_DIR', 'FETCHCONTENT_SOURCE_DIR_MESHOPTIMIZER'], [
+    path.join(opts.cacheRoot, 'meshoptimizer-0.22'),
+    path.join(opts.cacheRoot, 'meshoptimizer'),
+    path.join(deps, 'meshoptimizer-src'),
+  ]);
+  addFile('meshoptimizer (MIT)', meshoptDir, ['LICENSE.md', 'LICENSE']);
+  const webpDir = findDir(['libwebp_SOURCE_DIR', 'FETCHCONTENT_SOURCE_DIR_LIBWEBP'], [
+    path.join(opts.cacheRoot, 'libwebp-1.5.0'),
+    path.join(opts.cacheRoot, 'libwebp'),
+    path.join(deps, 'libwebp-src'),
+  ]);
+  addFile('libwebp (BSD-3-Clause)', webpDir, ['COPYING', 'LICENSE']);
+  addFile('libwebp Patents', webpDir, ['PATENTS']);
+  sections.push(
+    '==== Header-Only & Platform Runtime Notices ====\n\n' +
+    'cgltf v1.15 - Copyright (c) 2018-2026 Johannes Kuhlmann (MIT License)\n' +
+    'stb_image - Copyright (c) 2017 Sean Barrett (MIT License / Public Domain)\n' +
+    (opts.rid === 'windows-x64'
+      ? 'DirectX Shader Compiler (dxcompiler.dll, dxil.dll) - Copyright (c) Microsoft Corporation (University of Illinois / NCSA Open Source License)\n'
+      : ''),
+  );
+  fs.writeFileSync(path.join(opts.outDir, 'render-licenses.txt'), sections.join('\n'), 'utf8');
 }
 
 function main() {
@@ -398,6 +472,7 @@ function main() {
   runCommandChecked(toolchain.cmake, buildArgs, toolchain.env, 'CMake build');
 
   const staged = stageAndVerifyOutputs(opts, toolchain.isMultiConfig);
+  writeRenderLicenses(opts);
   const summary = staged.map((s) => `${s.fileName} (${formatSizeMB(s.size)})`).join(', ');
   console.log(`[build-render] Verified and staged -> ${opts.outDir}: ${summary}`);
 }

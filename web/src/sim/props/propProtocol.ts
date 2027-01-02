@@ -52,11 +52,19 @@ export function exportPropStates(
       out.push({ ...edit, device: FieldDevice.STATION, stationDoor: station[s].door });
     }
     if (overrides.has(team, 'energy')) {
+      const lights = energy.lights[s];
       out.push({
         ...edit,
         device: FieldDevice.ENERGY,
         energySpec: energy.spec,
         energyMotion: !energy.running ? 0 : energy.reverse !== (s === 1) ? 2 : 1,
+        energyTeam: energy.activeTeam === 'red' ? 1 : energy.activeTeam === 'blue' ? 2 : 0,
+        ...(lights.custom
+          ? {
+              energyLitMask: lights.customLitMask & 0x1f,
+              energyLockedMask: lights.customLockedMask & 0x1f,
+            }
+          : {}),
       });
     }
     if (overrides.has(team, 'outpost')) {
@@ -67,15 +75,33 @@ export function exportPropStates(
         outpostHp: Math.round(o.hp),
         outpostSpin: !o.spinning ? 0 : o.reverse ? 2 : 1,
         outpostColor: teamIdx(o.owner),
+        outpostSpeedRadS: o.speedRadS,
+        outpostAngleRad: o.angleRad,
       });
     }
     if (overrides.has(team, 'core')) {
       const c = core.arms[s];
       const coreEdit = { ...edit, device: FieldDevice.CORE, difficulty: core.difficulty };
-      out.push({ ...coreEdit, coreTarget: c.targetDeg });
-      if (c.manualPose) {
-        for (let i = 0; i < c.pose.length; i++) {
-          out.push({ ...coreEdit, corePoseIndex: i, corePoseValue: c.pose[i] });
+      if (c.directJointsOverride) {
+        out.push({
+          ...coreEdit,
+          coreTarget: c.targetDeg,
+          coreTurnDeg: c.turnDeg,
+          coreShoulderDeg: c.shoulderDeg,
+          coreElbowDeg: c.elbowDeg,
+          coreWristDeg: c.wristDeg,
+          coreYawDeg: c.yawDeg,
+          coreSpinDeg: c.spinDeg,
+          coreRollDeg: c.rollDeg,
+          coreLiftMm: c.liftMm,
+          corePitchDeg: c.pitchDeg,
+        });
+      } else {
+        out.push({ ...coreEdit, coreTarget: c.targetDeg });
+        if (c.manualPose) {
+          for (let i = 0; i < c.pose.length; i++) {
+            out.push({ ...coreEdit, corePoseIndex: i, corePoseValue: c.pose[i] });
+          }
         }
       }
     }
@@ -129,9 +155,32 @@ export function decodePropCommands(prop: PropPoseStateMsg): ArenaPropCommand[] {
       if (typeof prop.energyMotion === 'number') {
         commands.push({ type: 'setEnergyMotion', team, spinDir: spinDirection(prop.energyMotion) });
       }
+      if (prop.energyTeam === 0 && !prop.energyLitMask && !prop.energyLockedMask) {
+        commands.push({ type: 'setEnergyTeam', team: 'none' });
+      } else if (typeof prop.energyLitMask === 'number' || typeof prop.energyLockedMask === 'number') {
+        const bladeTeam =
+          prop.energyTeam === 1 ? 'red' : prop.energyTeam === 2 ? 'blue' : team;
+        commands.push({
+          type: 'setEnergyBlades',
+          team: bladeTeam,
+          litMask: (prop.energyLitMask ?? 0) & 0x1f,
+          lockedMask: (prop.energyLockedMask ?? 0) & 0x1f,
+        });
+      } else if (typeof prop.energyTeam === 'number') {
+        commands.push({
+          type: 'setEnergyTeam',
+          team: prop.energyTeam === 1 ? 'red' : prop.energyTeam === 2 ? 'blue' : 'none',
+        });
+      }
       break;
     case 'outpost':
       if (finite(prop.outpostHp)) commands.push({ type: 'setOutpostHp', team, hp: prop.outpostHp, commit });
+      if (finite(prop.outpostSpeedRadS)) {
+        commands.push({ type: 'setOutpostSpeed', team, speedRadS: prop.outpostSpeedRadS });
+      }
+      if (finite(prop.outpostAngleRad)) {
+        commands.push({ type: 'setOutpostAngle', team, angleRad: prop.outpostAngleRad });
+      }
       if (typeof prop.outpostSpin === 'number') {
         commands.push({ type: 'setOutpostSpin', team, spinDir: spinDirection(prop.outpostSpin) });
       }
@@ -145,6 +194,24 @@ export function decodePropCommands(prop: PropPoseStateMsg): ArenaPropCommand[] {
       const index = prop.corePoseIndex;
       if (finite(index) && Number.isInteger(index) && index >= 0 && index <= 5 && finite(prop.corePoseValue)) {
         commands.push({ type: 'setCorePose', team, index: index as 0 | 1 | 2 | 3 | 4 | 5, value: prop.corePoseValue });
+      }
+      const joints: NonNullable<Extract<ArenaPropCommand, { type: 'setCoreJoints' }>['joints']> = {};
+      if (finite(prop.coreShoulderDeg)) joints.shoulder = prop.coreShoulderDeg;
+      if (finite(prop.coreElbowDeg)) joints.elbow = prop.coreElbowDeg;
+      if (finite(prop.coreWristDeg)) joints.wrist = prop.coreWristDeg;
+      if (finite(prop.coreYawDeg)) joints.yaw = prop.coreYawDeg;
+      if (finite(prop.coreSpinDeg)) joints.spin = prop.coreSpinDeg;
+      if (finite(prop.coreRollDeg)) joints.roll = prop.coreRollDeg;
+      if (finite(prop.coreLiftMm)) joints.lift = prop.coreLiftMm;
+      if (finite(prop.corePitchDeg)) joints.pitch = prop.corePitchDeg;
+      const hasJoints = Object.keys(joints).length > 0;
+      if (finite(prop.coreTurnDeg) || hasJoints) {
+        commands.push({
+          type: 'setCoreJoints',
+          team,
+          ...(finite(prop.coreTurnDeg) ? { turnDeg: prop.coreTurnDeg } : {}),
+          ...(hasJoints ? { joints } : {}),
+        });
       }
       break;
     }
@@ -183,12 +250,35 @@ export function arenaPropCommandToProto(cmd: ArenaPropCommand, revision = 1): Pr
       return { ...edit, device: FieldDevice.OUTPOST, outpostSpin: spinCode(cmd.spinDir) };
     case 'setOutpostBrakeSmooth':
       return { ...edit, device: FieldDevice.OUTPOST, outpostSpin: 0 };
+    case 'setOutpostSpeed':
+      return { ...edit, device: FieldDevice.OUTPOST, outpostSpeedRadS: cmd.speedRadS };
+    case 'setOutpostAngle':
+      return { ...edit, device: FieldDevice.OUTPOST, outpostAngleRad: cmd.angleRad, outpostSpin: 0 };
     case 'setOutpostOwner':
       return { ...edit, device: FieldDevice.OUTPOST, outpostColor: teamIdx(cmd.owner) };
     case 'setEnergySpec':
       return { ...edit, device: FieldDevice.ENERGY, energySpec: cmd.isLarge ? 1 : 0 };
     case 'setEnergyMotion':
       return { ...edit, device: FieldDevice.ENERGY, energyMotion: spinCode(cmd.spinDir) };
+    case 'setEnergyTeam':
+      return {
+        ...edit,
+        team: cmd.team === 'blue' ? 1 : 0,
+        device: FieldDevice.ENERGY,
+        energyTeam: cmd.team === 'red' ? 1 : cmd.team === 'blue' ? 2 : 0,
+        ...(cmd.team === 'none' ? { energyLitMask: 0, energyLockedMask: 0 } : {}),
+      };
+    case 'setEnergyBlades': {
+      const litMask = cmd.litMask & 0x1f;
+      const lockedMask = cmd.lockedMask & 0x1f;
+      return {
+        ...edit,
+        device: FieldDevice.ENERGY,
+        energyTeam: (litMask | lockedMask) !== 0 ? (cmd.team === 'blue' ? 2 : 1) : 0,
+        energyLitMask: litMask,
+        energyLockedMask: lockedMask,
+      };
+    }
     case 'energyStep':
     case 'energyAuto':
       return {
@@ -213,6 +303,20 @@ export function arenaPropCommandToProto(cmd: ArenaPropCommand, revision = 1): Pr
       return { ...edit, device: FieldDevice.CORE, coreTarget: cmd.targetDeg };
     case 'setCorePose':
       return { ...edit, device: FieldDevice.CORE, corePoseIndex: cmd.index, corePoseValue: cmd.value };
+    case 'setCoreJoints':
+      return {
+        ...edit,
+        device: FieldDevice.CORE,
+        ...(finite(cmd.turnDeg) ? { coreTurnDeg: cmd.turnDeg } : {}),
+        ...(finite(cmd.joints?.shoulder) ? { coreShoulderDeg: cmd.joints!.shoulder } : {}),
+        ...(finite(cmd.joints?.elbow) ? { coreElbowDeg: cmd.joints!.elbow } : {}),
+        ...(finite(cmd.joints?.wrist) ? { coreWristDeg: cmd.joints!.wrist } : {}),
+        ...(finite(cmd.joints?.yaw) ? { coreYawDeg: cmd.joints!.yaw } : {}),
+        ...(finite(cmd.joints?.spin) ? { coreSpinDeg: cmd.joints!.spin } : {}),
+        ...(finite(cmd.joints?.roll) ? { coreRollDeg: cmd.joints!.roll } : {}),
+        ...(finite(cmd.joints?.lift) ? { coreLiftMm: cmd.joints!.lift } : {}),
+        ...(finite(cmd.joints?.pitch) ? { corePitchDeg: cmd.joints!.pitch } : {}),
+      };
     default:
       return null;
   }

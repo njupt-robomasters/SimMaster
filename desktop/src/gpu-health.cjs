@@ -72,8 +72,8 @@ function createGpuHealth({ configDir, config, app, log, reload }) {
       const basic = await app.getGPUInfo('basic');
       const probe = JSON.stringify([basic.gpuDevice, featureStatus()]);
       if (probe === lastProbe) return;
-      lastProbe = probe;
       const { auxAttributes: aux = {}, gpuDevice = [] } = await app.getGPUInfo('complete');
+      lastProbe = probe;
       renderer = aux.glRenderer || null;
       const software = aux.softwareRendering === true || (renderer ? SOFTWARE_RENDERER.test(renderer) : null);
       const status = JSON.stringify({

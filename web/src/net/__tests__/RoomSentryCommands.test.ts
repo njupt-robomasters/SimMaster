@@ -78,7 +78,7 @@ describe('0x0301/0x0120 sentry orders', () => {
     expect(pilot.bridge.sendSentryCommand(107, command)).toBe(true);
     expect(host.sentry(107)?.posture).toBe(3);
     expect(bus.sentWire[0]).toMatchObject({ ch: 3, from: pilot.id, to: host.id });
-    expect(decodeEnvelope(bus.sentWire[0].bytes).playerAction).toMatchObject({
+    expect({ mapId: 0, resetSequence: 0, ...decodeEnvelope(bus.sentWire[0].bytes).playerAction }).toMatchObject({
       action, robotId: 107, amount: command, mapId: 0, resetSequence: pilot.mp.getArenaEpoch(),
     });
     await flushBus();

@@ -83,12 +83,14 @@ async function compileWebGlBatch(
   view: ScenePreparation, batch: PrewarmBatch,
   inBatch: BatchScope, uploaded: Set<THREE.Texture>, nextBatch: () => Promise<void>,
 ): Promise<void> {
+  if (view.stale()) return;
   const subset = new THREE.Group();
   subset.children = batch.nodes;
   const { renderer } = view;
   // The default framebuffer compiles a different sRGB + ACES variant from RenderPass.
   const target = view.post?.gl?.sceneTarget;
   await inBatch(() => {
+    if (view.stale()) return Promise.resolve();
     const previous = renderer.getRenderTarget?.() ?? null;
     try {
       if (target) renderer.setRenderTarget?.(target);
@@ -101,6 +103,7 @@ async function compileWebGlBatch(
   // Linking does not upload textures. Avoid deferring every upload to the first visible draw.
   let start = performance.now();
   for (const texture of inBatch(() => pendingWebGlMaps(subset, uploaded))) {
+    if (view.stale()) return;
     renderer.initTexture(texture);
     uploaded.add(texture);
     if (performance.now() - start >= 8) {
@@ -125,7 +128,10 @@ export async function prewarmScene(view: ScenePreparation, options: ScenePrewarm
 
   // Include persistent dark rune maps and any robot already decoded before the first frame.
   const uploaded = new Set<THREE.Texture>(arena?.runePatternTextures);
-  for (const texture of uploaded) renderer.initTexture(texture);
+  for (const texture of uploaded) {
+    if (stale()) return;
+    renderer.initTexture(texture);
+  }
   if (options.robots?.length) {
     robots?.syncRobots(options.robots, 0, Boolean(quality().showOverheadHealthBars), 2, false);
   }
@@ -156,7 +162,7 @@ export async function prewarmScene(view: ScenePreparation, options: ScenePrewarm
       try {
         if (sliced && gpu) {
           await compileScenePass(view, size, gpu, size.pixelRatio(quality()), stale, inBatch);
-        } else if (options.yieldForBudget && !isWebGpu) {
+        } else if (!isWebGpu) {
           await compileWebGlBatch(view, batch, inBatch, uploaded, nextBatch);
         } else {
           await inBatch(() => gpuPass

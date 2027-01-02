@@ -37,7 +37,7 @@ export class TouchSampler {
     return Boolean(
       (patch.moveForward !== undefined && Math.abs(patch.moveForward) > 0.01) ||
       (patch.moveRight !== undefined && Math.abs(patch.moveRight) > 0.01) ||
-      patch.firePrimary || patch.fireSecondary || patch.spinTop || patch.jump || patch.crouchOrFold || patch.boostCap
+      patch.firePrimary || patch.fireSecondary || patch.spinTop || patch.jump || patch.crouchOrFold
     );
   }
 

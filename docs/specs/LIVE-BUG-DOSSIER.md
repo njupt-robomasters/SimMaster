@@ -16,6 +16,13 @@
 - 切换同内容、不同目录的 HDR 会重新烘焙环境贴图并触发 WebGPU 材质重编译。按清单摘要复用贴图，仍按目录同步所选文件。加载失败后清除路径和摘要缓存，避免另一座场馆沿用临时光照。连续切换、加载失败重试和刷新恢复都要核对场馆与场地首帧。
 - 雷达基座的楼梯从传感平台侧翼向场外下行。对照规则手册 §4.2.5 图 4-18、4-19，分别检查红蓝两端的侧视、入场台阶和同点转向场内的避让。偏移导播机位也要纳入遮挡回归。
 
+## 2027-01-02 WSLg 显卡渲染、量化顶点与外设诊断
+
+- **WSLg 平台隔离与显卡防死锁（`desktop/src/platform/wsl/`）。** 所有 WSL 专属适配严格收口在 `platform/wsl/`，主代码（`main.cjs`、`config.cjs`、`linux-gpu.cjs`）仅消费通用平台接口、零 WSL 特判。WSLg 下 `/sys/class/drm` 无 PCI 节点，须在 `platform/wsl/gpu.cjs` 经 `/dev/dxg` + `/usr/lib/wsl/lib/libdxcore.so` 枚举硬件适配器，双卡在 Chromium Zygote 启动前单次重启动注入 `MESA_D3D12_DEFAULT_ADAPTER_NAME` 选中高显存独显（失效覆盖输出通用 `warnings` 并回退），含硬件适配器时注入 `GALLIUM_THREAD=0`（消除 `gdrv0` `futex_do_wait` 死锁）并在 WSLg X11 默认附加 `--use-gl=angle --use-angle=gl-egl --disable-gpu-compositing`（既规避 XWayland GLX 30 s 看门狗 `exit_code=512`，又消除无 DRI3 时 `gl_surface_egl.cc(391)` 启动 25 ms 后回退软件合成打断已建 `WebGL2` 上下文导致 `WebGL2 context lost`），引擎子进程零继承；无头重启动前剥离 `remote-debugging-*` 并禁用父进程硬件加速，主进程日志流捕获 `EPIPE`/`ERR_STREAM_DESTROYED`。
+- **WebGL2 预热批编译、缓存键、量化 `VEC3` 4 通道对齐与 `web/src/platform/wsl/` 计时查询隔离。** `ScenePrewarm` 在 WebGL2 冷启动和切图也须走分批 HDR 目标编译，4 处动态贴图 `customProgramCacheKey()` 仅对 WebGPU 开启，避免 7V7 首帧同步重编译 70+ 重复着色器。`KHR_mesh_quantization` 8/16 位 `VEC3` 顶点在缺乏 3 通道硬件格式的驱动上退回每 draw CPU 转译，WebGL2 在 `offset + 4 * elemBytes <= stride` 时提升为 `size = 4`（紧排自定义 GLB 补齐至 4 元交错步长）；96% 不透明浮层（示波器、3D 位置指示）禁叠不可见 `backdrop-blur-md`。WSLg Mesa Gallium D3D12（渲染器含 `D3D12 (`）的 `EXT_disjoint_timer_query_webgl2` 在 LRU 切图重载时死锁 GPU 主线程导致 20–30 s `exit_code=512`，收口在 `web/src/platform/wsl/webgl.ts` 返回 `supportsTimerQueries: false`，`FrameTelemetry` 仅查询通用平台能力并回退 CPU 计时。
+- **JSON `.403]` 错误误判与 `backend/engine/platform/wsl/` 零弹窗互操作提权。** `localizeRuntimeError` 须优先识别 `nlohmann::json` 异常并限制 HTTP 状态码词边界，防止 `[json.exception.out_of_range.403]` 被误报为 HTTP 403。Linux USB/IP 助手捕获 `STDERR_FILENO`（兼容 UTF-16LE）暴露真实失败原因，原生 Linux 仅在 `pkexec` 缺少图形授权代理/显示时单次安全回退 `sudo -n`（`NoNewPrivs` 或取消不回退），`Sensors::loop` 定期健康轮询不得清空尚未解决的挂载 `lastError`；WSL 平台提权隔离在 `backend/engine/platform/wsl/elevation.cpp`，检测到活跃 `WSL_INTEROP` 与 `wsl.exe` 时复用 `wsl.exe -d <distro> -u root --exec <SimMaster.Engine> usbip` 免弹窗、免改 `sudoers`/`udev` 完成受限私有助手提权，禁用 interop 时自动回退原生 Linux 路径。
+- **MID-360 200 Hz IMU 严禁排队等待 100 Hz 批量射线（`backend/engine/sensors/`）。** `Lidar::loop` 每 5 ms 采样 IMU、每偶数拍（10 ms）触发 `mj_multiRay(384)`（7V7 全场约 1.6 ms）；若先射线后发 IMU，偶数拍 UDP 到达相对奇数拍固定滞后 ~1.6 ms，在按接收时刻打标的 `livox_ros_driver2`（`time_type == 0`）上形成 `6.6 ms / 3.4 ms` 交替锯齿抖动。须在单次无锁快照与 `mj_kinematics`/`mj_comPos`/`mj_comVel` 上拆分为 `Scanner::readImu` + `Device::publishImu` 先发包，再按偶数拍复用同一 `mjData` 执行 `Scanner::castRays` + `Device::publishPoints`，并保持 `nextImu` 锚定 5 ms 节拍与 `livox.cpp` `data[11] = 0`（`NoSync`）。
+
 ## 2027-01-02 联机、驾驶与设备回归
 
 - 仅比较同一 ICE 连接、同一 IPv4 出口的端口。切网期间复验迟到结果和成员类型同步。新房默认全开，收到显式关闭或无效地图权限时按关闭处理。
@@ -64,7 +71,7 @@
 - **异版先读了负载。** 大厅和房间各注入异版路径与不可解码二进制。观察解码器与 JSON 解析器调用次数，不能仅断言未抛错。仅从路径取版本和房号，核对折叠框、禁用操作与直入时的版本提示。
 - **同 UID 的新会话先抢了旧连接。** 在合法会话仍能操控时，依次提交错误密码、旧签名和合法 JOIN。前两次不触及原席位，成功后仅新会话可发指令，旧端收到明确替换通知。补测旧会话迟到的关闭事件、射击和候选。
 - **断网分裂与黑盒建链。** 房主自身信令离线或刚恢复时禁自踢离线成员；退位跟从新房主（或跟从旧名册外的新房主）未收到 `WELCOME` 前清空过期名册并立显「连接中…」与断连提示，杜绝同房号平行空房假象；同 `ownerUid` 同代次双主经确定性排序必然收敛为一主，退位时不发空墓碑清空大厅条目。Answerer 建链每 `HOST_LOST_MS` 重发已收集 ICE 避免 QoS 0 丢中继候选，房主用独立 Worker 定时保活防切窗节流；诊断日志须记录 `local/remote` 候选类型、`v4/v6` 与超时 `ice/sig/cands`。
-- **发包频率看起来对，字节却重复。** 统计两端送入通道的完整信封，逐帧数关节、车型字符串和裁判车辆条数。测前台、后台恢复与低帧率，杜绝额外同步泵和高频冗余元数据。核对[状态表和预算](conventions/net.md)及[本地故障矩阵](E2E-VERIFICATION-MATRIX.md)。
+- **发包频率看起来对，字节却重复。** 统计两端送入通道的完整信封，逐帧数关节、车型字符串和裁判车辆条数。测前台、后台恢复与低帧率，杜绝额外同步泵和高频冗余元数据。核对[状态表和预算](../conventions/net.md)及[本地故障矩阵](E2E-VERIFICATION-MATRIX.md)。
 
 ## 2027-01-01 UI 回归与异步挂载
 
@@ -481,3 +488,9 @@
 ### 高延迟 TURN 中继与 10 Hz 关节回归
 - 客机 WebRTC 静默或建连超 3 秒时须先向 MQTT 探活，房主在线只重连 `PC`、严禁抢主；房主心跳仅按可靠 Ch3 计时，避免 30 Hz 不可靠 Ch0 屏蔽心跳；掉线成员 10 秒宽限后自动移出名册，但保留 `ownerUid` 允许原房主回归收回。
 - 10 Hz 关节同步下，云台偏航关节须按清单在世界空间插值并按 60 FPS 当前底盘朝向反算，避免小陀螺 10 Hz 抽搐与房主转发相位错位；`relay` 链路在网络恢复时后台试探直连并原子切换。
+
+### 仿真时钟域、裁判逐项覆写与道具复位回归
+- 渲染帧 `timestampMs` 必须始终使用单调仿真时钟 `worldMs()`，默认参数严禁落回 `Date.now()`；渲染前端与 `SRF2` 编码器共用单调时钟保护拦截回退与 Unix 纪元跳变。
+- 单车自定义参数须以 4 位逐字段位掩码（`maxHp` / `powerLimit` / `heatLimit` / `coolingRate`）隔离，仅锁定被覆写项而不短路冷却增益、经验成长或未覆写优先型；`65535 W` 按真实数值上限结算并保持超电与超功率熔断有效。
+- 7V7 场地道具「全复位」与「前哨单复位」须同步重置裁判侧血量、前哨归属/重建/停转标志与双侧能量机关；血量数值框须保留草稿态编辑并防滑块/回车重复提交。
+- 自定义机器人 ZIP 流式解压须同时强制单文件 25 MiB 与总计 128 MiB 熔断，材质映射用 `Object.hasOwn` 防原型链绕过，MJCF 解析与出生位姿注入须兼容单双引号与任意属性顺序。

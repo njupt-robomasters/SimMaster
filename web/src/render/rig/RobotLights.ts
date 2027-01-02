@@ -5,15 +5,15 @@ import { UNIFIED_GREEN_LED } from '../props/arenaPropTextures';
 
 /**
  * Double-buffered 128x4 RGBA `DataTexture` strip for each robot's LI01 rear `health_bar`.
- * Ping-ponging two pre-allocated `DataTexture` slots on bucket change triggers synchronous GPU
- * upload + bind-group refresh across Three.js r175 WebGPU and WebGL2 with zero CanvasTexture
- * driver lag and zero cross-robot bind-group aliasing in multiplayer.
+ * Ping-pongs two pre-allocated `Uint8Array` pixel buffers under a single `DataTexture`
+ * (`texture.image.data = nextBuffer; texture.needsUpdate = true`) so HP/healing updates
+ * never reassign `mat.emissiveMap` or flip `mat.needsUpdate = true` (zero WebGPU pipeline rebuilds).
  */
 interface RobotHealthStrip {
   width: number;
   height: number;
   buffers: [Uint8Array, Uint8Array];
-  textures: [THREE.DataTexture, THREE.DataTexture];
+  texture: THREE.DataTexture;
   activeSlot: 0 | 1;
   lastKey: string;
 }
@@ -74,13 +74,12 @@ function createRobotHealthStrip(): RobotHealthStrip {
   const buf1 = new Uint8Array(byteLen);
   buf0.fill(255);
   buf1.fill(255);
-  const tex0 = makeLinearHealthStripTexture(buf0, HEALTH_STRIP_WIDTH, HEALTH_STRIP_HEIGHT);
-  const tex1 = makeLinearHealthStripTexture(buf1, HEALTH_STRIP_WIDTH, HEALTH_STRIP_HEIGHT);
+  const texture = makeLinearHealthStripTexture(buf0, HEALTH_STRIP_WIDTH, HEALTH_STRIP_HEIGHT);
   return {
     width: HEALTH_STRIP_WIDTH,
     height: HEALTH_STRIP_HEIGHT,
     buffers: [buf0, buf1],
-    textures: [tex0, tex1],
+    texture,
     activeSlot: 0,
     lastKey: '',
   };
@@ -150,7 +149,7 @@ export class RobotLights {
 
   mountHeatStrip(
     mounts: { speedMonitor?: SpeedMonitorMount; muzzle?: SpeedMonitorMount } | undefined,
-    nodes: ReadonlyMap<string, THREE.Object3D>, robotId: number,
+    nodes: ReadonlyMap<string, THREE.Object3D>, robotId: number, isWebGpu = true,
   ): void {
     const mount = mounts?.speedMonitor ?? mounts?.muzzle;
     if (!mount) return;
@@ -172,7 +171,7 @@ export class RobotLights {
     if (!mounts?.speedMonitor) pose.translateX(-HEAT_LENGTH_M / 2);
     const geometry = new THREE.PlaneGeometry(HEAT_LENGTH_M, .007);
     const material = new THREE.MeshStandardMaterial({ color: COL_DIFFUSER_UNLIT, roughness: .3 });
-    tagRobotDynamicCacheKey(material, 'speed-monitor:' + robotId);
+    if (isWebGpu) tagRobotDynamicCacheKey(material, 'speed-monitor:' + robotId);
     const lamps = [-1, 1].map(side => {
       const lamp = new THREE.Mesh(geometry, material);
       lamp.position.z = side * (mount.widthM ?? HEAT_WIDTH_M) / 2;
@@ -192,7 +191,9 @@ export class RobotLights {
     if (this.strip) this.strip.lastKey = '';
   }
 
-  bindMaterial(mat: THREE.MeshStandardMaterial, group: 'health_bar' | 'aux_led', robotId: number): void {
+  bindMaterial(
+    mat: THREE.MeshStandardMaterial, group: 'health_bar' | 'aux_led', robotId: number, isWebGpu = true,
+  ): void {
     const isHealth = group === 'health_bar';
     mat.color.copy(COL_DIFFUSER_UNLIT);
     mat.metalness = 0;
@@ -211,9 +212,9 @@ export class RobotLights {
       // Never let WebGPU alias a GLB placeholder to the emissive map. Install
       // the robot key before the environment hook adds its texture id.
       mat.map = mat.roughnessMap = mat.metalnessMap = null;
-      tagRobotDynamicCacheKey(mat, `robot-hp-strip:${robotId}`);
+      if (isWebGpu) tagRobotDynamicCacheKey(mat, `robot-hp-strip:${robotId}`);
       this.strip ??= createRobotHealthStrip();
-      mat.emissiveMap = this.strip.textures[this.strip.activeSlot];
+      mat.emissiveMap = this.strip.texture;
       mat.needsUpdate = true;
       this.healthBarMats.push(mat);
     } else {
@@ -371,17 +372,14 @@ export class RobotLights {
       }
     }
 
-    const nextTex = strip.textures[nextSlot];
-    nextTex.needsUpdate = true;
-    for (const mat of this.healthBarMats) {
-      mat.emissiveMap = nextTex;
-      mat.needsUpdate = true;
-    }
+    // Swap pixel buffer in-place on the single bound DataTexture without invalidating material pipelines.
+    strip.texture.image.data = data;
+    strip.texture.needsUpdate = true;
   }
 
   dispose(): void {
     if (!this.strip) return;
-    for (const texture of this.strip.textures) texture.dispose();
+    this.strip.texture.dispose();
     this.strip = null;
   }
 }

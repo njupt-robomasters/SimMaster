@@ -76,7 +76,7 @@ export function OscilloscopeOverlay({
     a.href = url;
     a.download = `simmaster-scope-${Date.now()}.csv`;
     a.click();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     pushToast('success', `已导出 ${visibleSamples.length} 行波形 CSV`);
   };
 
@@ -86,8 +86,8 @@ export function OscilloscopeOverlay({
       style={{ left: panelPos.x, top: panelPos.y, width: panelSize.width, height: panelSize.height }}
       data-scope-view
     >
-      {/* Crisp rounded dark-glass shell with zero missing-corner chamfer clips */}
-      <div className="relative flex flex-col h-full rounded-[8px] border border-[#4D6E90]/90 bg-[#0B1726]/96 backdrop-blur-md shadow-[0_18px_48px_rgba(2,8,18,0.78)] p-2.5 overflow-hidden">
+      {/* Crisp rounded dark-glass shell with zero missing-corner chamfer clips (no backdrop-blur over live 3D) */}
+      <div className="relative flex flex-col h-full rounded-[8px] border border-[#4D6E90]/90 bg-[#0B1726]/96 shadow-[0_18px_48px_rgba(2,8,18,0.78)] p-2.5 overflow-hidden">
         <span
           aria-hidden
           className="pointer-events-none absolute top-0 left-0 right-0 h-[2px] bg-gradient-to-r from-[#00D4FF]/90 via-[#38BDF8]/55 to-transparent"

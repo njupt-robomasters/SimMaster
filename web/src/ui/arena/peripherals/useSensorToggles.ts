@@ -17,6 +17,7 @@ export interface SensorToggle {
   pending: SensorPendingAction | null;
   checked: boolean;
   disabled: boolean;
+  unlocked: boolean;
   onChange: (checked: boolean) => void;
 }
 
@@ -96,7 +97,7 @@ export function useSensorToggles({
     }
 
     return {
-      sensor, pending, disabled, onChange,
+      sensor, pending, disabled, unlocked, onChange,
       checked: unlocked && (pending === null ? current : pending === 'mounting'),
     };
   }

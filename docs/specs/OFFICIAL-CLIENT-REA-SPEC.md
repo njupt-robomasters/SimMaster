@@ -120,22 +120,19 @@ Measured from `7v7_p28_img14_2519x1417.jpeg` (`1920 × 1080`):
 - **Buffer / Chassis Energy Sub-Bars**: Directly below HP bar at `x = 144 .. 413`, `y = 963 .. 984` (**`W = 270 × H = 22 px`**), top 60J buffer energy bar (ice-white cyan **`#DBF8F4`**) + bottom chassis energy / reserve bar (teal-blue **`#1F6A9A`**).
 - **Combat State Badge**: To the right of HP bar at `x = 525 .. 591`, `y = 932 .. 946` — diamond glyph + `已脱战` (`CrosshairItem_OutBattleState`, emerald **`#00F68C`**) or `未脱战` (`CrosshairItem_BattleStateIng`, amber/red).
 
-### 4.3 Bottom-Left Module Status Strip (`Signallamp` / `SignallampRMUL3V3`) — **`自定义控制器` vs `自定义客户端` RESOLVED!**
+### 4.3 Bottom-Left Module Status Strip (`Signallamp` / `SignallampRMUL3V3`) — **`自定义客户端` (2027 Season Term)**
 
 > [!IMPORTANT]
-> **FORENSIC VERDICT ON `自定义控制器` vs `自定义客户端`**:
-> - **Bottom-Left Module Status Strip (`Signallamp`)** MUST say **`自定义控制器`**!
->   - **Binary Proof**: `RMLanguagePack2020.json` (`12.0.0.213`) defines `"Noun_CC": { "Chinese": "自定义控制器", "English": "Custom CNTRLR" }`, and `Signallamp.DoUpdate()` (`RVA 0x2CFDF0`) drives `customcontrollamp` from `CCSPortManager.Instance.isConnected` (the physical Custom Controller serial port `0x0302`/`0x0306`!). Every single official 2026 screenshot (7v7 p03, p09, p21, p22, p23, p28, p30 & 3v3 p04, p09, p12, p14) displays **`自定义控制器`**.
-> - **P-Key Settings → UI设置/操作设置 → `键鼠控制指令来源`** uses **`官方客户端` / `自定义客户端`**!
->   - **Binary Proof**: `SettingPanel_UI` (`CustomClientCtrlText`, `global-metadata.dat` literal `[14877] 自定义客户端`) toggles `ClientDataManager.isOfficialClientControl` (`+0x2ea`), switching keyboard/mouse input authority between the official client and the MQTT/Protobuf Custom Client (`CustomClientManager` / `CustomClientThread`).
-> - **Native `SimMaster` Defect Found**: Native `OfficialHudStrips.cs:84` mistakenly placed `officialHudStrips.CustomClient` (`自定义客户端`) in the bottom-left module status strip. **Web MUST fix this to `自定义控制器`!**
+> **TERMINOLOGY DECISION (`自定义客户端`)**:
+> - While the legacy 2026 shipped binary (`RMLanguagePack2020.json` `12.0.0.213`, `Noun_CC`) still labeled the third lamp on Row 1 `自定义控制器` (`Custom CNTRLR`), the 2027 season unified both the bottom-left module status strip (`Signallamp`) and the P-key `键鼠控制指令来源` control under the term **`自定义客户端`** (`Custom Client`).
+> - `SimMaster-Web` uses **`自定义客户端`** consistently across both the bottom-left module status light bar and the P-key settings panel (see `docs/specs/conventions/hud.md`).
 
 **Exact 2-Row Borderless Module Status Strip Spec (`1920 × 1080`, measured on `a28`)**:
 - **Container**: **Borderless** floating 2-row layout, starting at `x = 48 px`, sitting `12 px` above the bottom edge (`y = 1015 .. 1070`, total height `55 px`).
 - **Row 1 (`y = 1016 .. 1034`, 5 items)**:
   1. `机器人` (`robotlamp`, `Noun_Robot`) — slash at `x = 48 .. 61`
   2. `遥控器` (`controllamp`, `Noun_RC`) — slash at `x = 137 .. 146`
-  3. **`自定义控制器`** (`customcontrollamp`, `Noun_CC`) — slash at `x = 224 .. 234`
+  3. **`自定义客户端`** (`customcontrollamp`, 2027 term; legacy binary `Noun_CC`) — slash at `x = 224 .. 234`
   4. `图传` (`videolamp`, `Noun_VTM`) — slash at `x = 366 .. 377`
   5. `RFID识别` (`rfid`, `Noun_StateOfOccupation`) — slash at `x = 436 .. 453` *(Aerial drone replaces with `激光检测模块`, `Noun_LaserDet`)*
 - **Row 2 (`y = 1050 .. 1070`, 6 items for 7v7 Ground; 4 items for 3v3 Ground omitting `UWB`/`Marker`)**:
@@ -259,7 +256,7 @@ Toggled by pressing **`P`** (`KeyCode.P = 0x70` in `BattlePanel.Update @ 0x3D800
 | Area | What Native `SimMaster` Got Right (KEEP) | What Drifted from Official 2026 (FIX IN WEB) |
 |---|---|---|
 | **P-Key Settings Modal** | 4-column structure (`登录` / `性能+图传` / `硬件+图形` / `UI+操作`), top header (`一键重置` + `P键关闭面板`), bottom full-width `图传` LED/telemetry bar, occupied-slot protection & clean status pill | Render **4 distinct `1px #454950` bordered inner cards** (`320 / 360 / 360 / 400` ratio inside `1600×512` design frame), use exact cyan `#00DBFF` active values & `#368A8C` teal-glow login button |
-| **Bottom-Left Module Strip** | Borderless 2-row slanted `/` glowing green/red LEDs, crisp white text with drop shadow | **FIX LABEL**: Change Row 1 item 3 from `自定义客户端` → **`自定义控制器`** (`Noun_CC`); keep `自定义客户端` strictly inside P-key `键鼠控制指令来源`; add soft pulsing alpha on offline red slashes (`TransAlpha`) |
+| **Bottom-Left Module Strip** | Borderless 2-row slanted `/` glowing green/red LEDs, crisp white text with drop shadow, 2027 term **`自定义客户端`** | Wire live VT13 disconnect state to `遥控器` lamp and add soft pulsing alpha on offline red slashes (`TransAlpha`) |
 | **Bottom-Left Log Boxes** | Separate `系统` and `机器人` vertical-tab stacked boxes, 4-line cap | Match exact `460px` (`32px` tab + `428px` box) × `124px` height, `9px` gap, official `BattleMessage` hexes (`#FFFFFF` / `#A8FD2D` / `#FFEE45` / `#FF4545`), and **`M:SS` match-clock timestamps** |
 | **Bottom-Right Minimap** | Exact RMUC terrain topology + live robot markers + camera cone | Remove bloated `RMUC 7V7 收起` card header; render **frameless `400 × 214 px` (28:15)** minimap at `(right: 61px, bottom: 94px)` directly above the `触发 / 控制` input strip |
 | **Top Scoreboard** | Flush at `y = 0`, 3-compartment brushed metallic plate, slanted Base HP & Outpost bars, centered dual Economy + Fortress hex bar | Ensure Row 2 central Economy + Fortress / Control Degree bay fits cleanly within `x = 765..1155` (`y = 115..168`, center `y = 142`) with `120px` Roster card pitch (`W ≈ 108 × 69`) and zero overlap |

@@ -9,7 +9,7 @@
 namespace sm {
 void loadMujoco(const fs::path &root) {
 #ifdef _WIN32
-    auto file = root / "runtime" / "mujoco" / "mujoco.dll";
+    auto file = root / "runtime" / "mujoco.dll";
     if (!LoadLibraryExW(file.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32))
         throw std::runtime_error("MuJoCo runtime missing: " + utf8(file));
 #endif
@@ -147,6 +147,32 @@ Model buildModel(const fs::path &arena, const fs::path &robot, const fs::path &c
     sha.update(data.data()+64, length);
     data.replace(0, 64, sha.finalHex());
     atomicWrite(target, data);
+    // Bound historical compiled .mjb physics cache entries so custom robot iterations cannot grow unbounded.
+    constexpr size_t maxPhysicsCacheFiles = 32;
+    struct CacheEntry {
+        fs::path path;
+        fs::file_time_type modified;
+    };
+    std::vector<CacheEntry> entries;
+    std::error_code ec;
+    for (fs::directory_iterator it(target.parent_path(), ec), end; !ec && it != end; it.increment(ec)) {
+        const auto name = utf8(it->path().filename());
+        if (!name.starts_with("hil-") || !name.ends_with(".mjb")) continue;
+        std::error_code itemEc;
+        if (!fs::is_regular_file(it->symlink_status(itemEc)) || itemEc) continue;
+        const auto modified = it->last_write_time(itemEc);
+        if (!itemEc) entries.push_back({it->path(), modified});
+    }
+    if (entries.size() > maxPhysicsCacheFiles) {
+        std::sort(entries.begin(), entries.end(), [](const auto &a, const auto &b) {
+            return a.modified != b.modified ? a.modified > b.modified : a.path > b.path;
+        });
+        for (size_t i = maxPhysicsCacheFiles; i < entries.size(); ++i) {
+            if (entries[i].path == target) continue;
+            std::error_code rmEc;
+            fs::remove(entries[i].path, rmEc);
+        }
+    }
     return model;
 }
 } // namespace sm

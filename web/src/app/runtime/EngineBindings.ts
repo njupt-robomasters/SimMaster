@@ -167,21 +167,9 @@ export class EngineBindings {
       } else if (snap.status === 'disconnected') {
         const wasPreviouslyConnected = this.wasEngineConnected;
         this.wasEngineConnected = false;
-        this.hil.scopeSubscribed = false;
         this.wslListFetchedForConnection = false;
-        this.sensors.wslListResolvedForConnection = false;
-        this.sensors.autoMountedVisionLidarKey = null;
-        this.sensors.autoMountedSerialKey = null;
-        this.hil.hilSyncSeq++;
-        this.hil.hilStartPending = false;
-        this.hil.activeHilKey = null;
-        this.hil.clearMcuConfigDebounceTimer();
-        this.hil.lastPropSyncMs = 0;
-        this.hil.lastRefereeSyncMs = 0;
-        this.hil.lastSyncedRefereeStage = null;
-        this.hil.lastSyncedRefereeResetSeq = null;
-        this.sensors.lastAppliedCameraLiveRevision = 0;
-        this.sensors.lastAppliedCameraLiveSignature = '';
+        this.hil.resetOnDisconnect();
+        this.sensors.resetOnDisconnect();
         if (s.capabilities.localEngineConnected) {
           s.clearLocalEngineConnection();
           offlineLogger.updateEnvironment({ sessionMode: 'web-local' });
@@ -322,27 +310,19 @@ export class EngineBindings {
 
   dispose(): void {
     this.context.disposed = true;
-    this.hil.syncScopeSubscription();
-    this.hil.scopeSubscribed = false;
     this.wasEngineConnected = false;
+    this.wslListFetchedForConnection = false;
     this.connection.clearEndpoint();
     this.connection.pendingReadyDrainScheduled = false;
     this.connection.reconnectAfterDisconnectScheduled = false;
-    this.hil.activeHilKey = null;
-    this.wslListFetchedForConnection = false;
-    this.sensors.wslListResolvedForConnection = false;
-    this.sensors.autoMountedVisionLidarKey = null;
-    this.sensors.autoMountedSerialKey = null;
+    this.hil.dispose();
+    this.sensors.dispose();
     this.desktop.parkedAudioByHandoff = false;
     this.render.dispose();
     this.desktop.manualUpdateCheckInFlight = false;
-    this.sensors.lastAppliedCameraLiveRevision = 0;
-    this.sensors.lastAppliedCameraLiveSignature = '';
-    this.sensors.sensorConfigSeq = { serial: 0, camera: 0, mid360: 0 };
     useAppStore.getState().clearSensorsPending();
     this.connection.clearRetryTimer();
     this.desktop.standalone.cancel();
-    this.hil.clearMcuConfigDebounceTimer();
     for (const cancel of Array.from(this.connection.activeEnsureCancels)) {
       cancel();
     }

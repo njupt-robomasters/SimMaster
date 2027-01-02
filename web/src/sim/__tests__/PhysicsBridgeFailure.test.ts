@@ -20,7 +20,6 @@ const FORWARD_INPUT: DirectControlInput = {
   spinTop: false,
   jump: false,
   crouchOrFold: false,
-  boostCap: false,
   cameraMode: 1,
   freeFlyUp: 0,
   freeFlyFast: false,

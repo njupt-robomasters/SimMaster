@@ -222,7 +222,7 @@ export function applyRobotDamageState(
 
   const buffs = getEffectiveBuffs(victim);
   const damage = Math.min(victim.hp, applyBuffDamage2027(
-    applyArmorArea(state, victim.team, rawDamage, xMm, yMm),
+    applyArmorArea(state, victim.team, rawDamage, xMm, yMm, attacker?.team),
     attacker ? getAttackMultiplier(attacker) : 1,
     Math.max(buffs.defense, equipmentDefense(state, victim.team, victim)),
     buffs.vulnerability,
@@ -265,7 +265,7 @@ export function applyBaseDamageState(
   const prevHp = baseOwner.baseHp;
   const damage = Math.min(
     baseOwner.baseHp,
-    computeBuildingDamage(state, defender, applyArmorArea(state, defender, rawDamage, xMm, yMm), attackerId),
+    computeBuildingDamage(state, defender, applyArmorArea(state, defender, rawDamage, xMm, yMm, attacker?.team), attackerId),
   );
   baseOwner.baseHp -= damage;
   baseOwner.minimumBaseHp = Math.min(baseOwner.minimumBaseHp, baseOwner.baseHp);
@@ -325,7 +325,7 @@ export function applyOutpostDamageState(
   if (heavyHitShielded(state, owner, attacker, ammoType)) return 0;
   const damage = Math.min(
     outpostTeam.outpostHp,
-    computeBuildingDamage(state, owner, applyArmorArea(state, owner, rawDamage, xMm, yMm), attackerId),
+    computeBuildingDamage(state, owner, applyArmorArea(state, owner, rawDamage, xMm, yMm, attacker?.team), attackerId),
   );
   outpostTeam.outpostHp -= damage;
   creditDamageState(state, attacker, owner, damage, damage * 2, ammoType);

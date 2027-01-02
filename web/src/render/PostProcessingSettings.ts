@@ -4,6 +4,7 @@ export interface PostPipelineOptions {
   msaaEnabled: boolean;
   smaaEnabled?: boolean;
   bloomEnabled?: boolean;
+  rcasEnabled?: boolean;
   bloomStrength: number;
   bloomRadius: number;
   bloomThreshold: number;
@@ -65,7 +66,8 @@ export function displayBloom(
   imaging = quality.mainImaging,
   previewAimbot = Boolean(quality.previewAimbotCamera),
 ): boolean {
-  return Boolean(quality.bloom && !previewAimbot && imaging?.ispProfile !== 'hikvision-low-exp');
+  return Boolean(quality.bloom && !previewAimbot && imaging?.ispProfile !== 'hikvision-low-exp' &&
+    (!Number.isFinite(imaging?.bloomStrength) || imaging.bloomStrength > 1e-4));
 }
 
 /**
@@ -91,13 +93,25 @@ export function shouldUsePostPipeline(
 }
 
 export function postOptions(quality: RenderQualityConfig): PostPipelineOptions {
+  const previewAimbot = Boolean(quality.previewAimbotCamera);
+  const activeImaging = previewAimbot ? quality.aimbotImaging : quality.mainImaging;
+  const isHikvision = previewAimbot || activeImaging?.ispProfile === 'hikvision-low-exp';
+  const rawBloomStrength = Number.isFinite(activeImaging?.bloomStrength)
+    ? activeImaging.bloomStrength
+    : LIVE_BLOOM_REF_STRENGTH;
+  const bloomEnabled = displayBloom(quality, activeImaging, previewAimbot);
+  const bloomThreshold = Number.isFinite(activeImaging?.bloomThreshold)
+    ? Math.max(0.1, Math.min(4.0, activeImaging.bloomThreshold!))
+    : LIVE_BLOOM_THRESHOLD;
+  const sharpness = isHikvision ? 0 : DEFAULT_RCAS_SHARPNESS;
   return {
     msaaEnabled: Boolean(quality.msaa),
     smaaEnabled: Boolean(quality.msaa && quality.preset === 'ultra'),
-    bloomEnabled: displayBloom(quality),
-    bloomStrength: LIVE_BLOOM_STRENGTH,
+    bloomEnabled,
+    rcasEnabled: sharpness > 1e-4,
+    bloomStrength: bloomEnabled ? LIVE_BLOOM_STRENGTH * Math.min(6, rawBloomStrength / LIVE_BLOOM_REF_STRENGTH) : 0,
     bloomRadius: LIVE_BLOOM_RADIUS,
-    bloomThreshold: LIVE_BLOOM_THRESHOLD,
-    sharpness: DEFAULT_RCAS_SHARPNESS,
+    bloomThreshold,
+    sharpness,
   };
 }

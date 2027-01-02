@@ -2,17 +2,25 @@ import { clamp } from '../math3d';
 import { RefereeBuffKind, type InfantryAttributes } from './RuleSet2027';
 import type { RobotInternalState } from './refereeInternalTypes';
 
+const MAX_CHASSIS_POWER_LIMIT_W = 65535;
+
 export function effectiveChassisPowerLimit(robot: RobotInternalState): number {
-  if (robot.customPerformanceOverride) {
-    return robot.chassisPowerWatts;
-  }
-  const base = robot.chassisPowerWatts;
-  const boosted = robot.respawnPowerBoostRemaining > 0 ? Math.min(200, base * 2) : base;
+  const base = Math.min(MAX_CHASSIS_POWER_LIMIT_W, robot.powerLimitOverride ?? robot.chassisPowerWatts);
+  const boosted =
+    robot.respawnPowerBoostRemaining > 0
+      ? Math.min(MAX_CHASSIS_POWER_LIMIT_W, Math.max(base, Math.min(200, base * 2)))
+      : base;
   const sentry = robot.sentry;
   if (!sentry) return boosted;
-  if (sentry.posture !== 3) return Math.round(boosted * 0.5);
-  const movement = sentry.enhanced ? 200 : base * (sentry.used[2] > 180 + 1e-8 ? 1.2 : 1.5);
-  return Math.max(boosted, Math.round(movement));
+  if (sentry.posture !== 3) {
+    return robot.powerLimitOverride !== null
+      ? boosted
+      : Math.min(MAX_CHASSIS_POWER_LIMIT_W, Math.round(boosted * 0.5));
+  }
+  const movement = sentry.enhanced
+    ? Math.max(base, 200)
+    : base * (sentry.used[2] > 180 + 1e-8 ? 1.2 : 1.5);
+  return Math.min(MAX_CHASSIS_POWER_LIMIT_W, Math.max(boosted, Math.round(movement)));
 }
 
 export function sentryEffects(robot: RobotInternalState) {
@@ -50,13 +58,11 @@ export function getEffectiveBuffs(robot: RobotInternalState) {
 }
 
 export function effectiveCoolingRate(robot: RobotInternalState): number {
-  if (robot.customPerformanceOverride) {
-    return robot.coolingPerSecond;
-  }
+  const base = robot.coolingRateOverride ?? robot.coolingPerSecond;
   const buffs = getEffectiveBuffs(robot);
   const rate = Math.max(
-    robot.coolingPerSecond * buffs.coolingMultiplier,
-    robot.coolingPerSecond + buffs.coolingBonus,
+    base * buffs.coolingMultiplier,
+    base + buffs.coolingBonus,
   );
   return robot.sentry && robot.sentry.posture !== 1 ? Math.round(rate / 3) : rate;
 }
@@ -74,14 +80,14 @@ export function applyRobotAttributes(
   attrs: InfantryAttributes,
   preserveHpRatio: boolean,
 ): void {
-  if (robot.customPerformanceOverride) {
-    return;
-  }
   const ratio = robot.maxHp <= 0 ? 1 : robot.hp / robot.maxHp;
   robot.maxHp = robot.maxHpOverride ?? attrs.maxHp;
   robot.heatLimit = robot.heatLimitOverride ?? attrs.heatLimit;
   robot.coolingPerSecond = robot.coolingRateOverride ?? attrs.coolingPerSecond;
-  robot.chassisPowerWatts = robot.powerLimitOverride ?? attrs.chassisPowerWatts;
+  robot.chassisPowerWatts = Math.min(
+    MAX_CHASSIS_POWER_LIMIT_W,
+    robot.powerLimitOverride ?? attrs.chassisPowerWatts,
+  );
   robot.hp = preserveHpRatio
     ? clamp(Math.round(robot.maxHp * ratio), 0, robot.maxHp)
     : Math.min(robot.hp, robot.maxHp);

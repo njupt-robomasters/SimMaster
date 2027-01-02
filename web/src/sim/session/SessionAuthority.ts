@@ -1,6 +1,10 @@
 import type { ArenaId } from '@/contracts';
 import type { MatchTickMsg } from '@/net/ProtoCodec';
-import type { RefereeEngine2027 } from '../referee/RefereeEngine2027';
+import {
+  CUSTOM_OVERRIDE_ALL,
+  getCustomOverrideMask,
+  type RefereeEngine2027,
+} from '../referee/RefereeEngine2027';
 
 /** Keep reset generations monotonic across room handovers and arena replacement. */
 export function arenaResetSequence(
@@ -15,9 +19,13 @@ function applyPriorities(referee: RefereeEngine2027, tick: MatchTickMsg): void {
   if (!Array.isArray(tick.robots) || !referee.isPractice) return;
   for (const tr of tick.robots) {
     const id = tr?.robotId ?? 0;
-    if (id <= 0 || tr.customOverride || (tr.chassis === undefined && tr.weapon === undefined)) continue;
+    const tickFullOverride =
+      tr?.customOverrideMask !== undefined
+        ? (tr.customOverrideMask & CUSTOM_OVERRIDE_ALL) === CUSTOM_OVERRIDE_ALL
+        : Boolean(tr?.customOverride);
+    if (id <= 0 || tickFullOverride || (tr.chassis === undefined && tr.weapon === undefined)) continue;
     const current = referee.getRobotInternal(id);
-    if (!current || current.customPerformanceOverride) continue;
+    if (!current || getCustomOverrideMask(current) === CUSTOM_OVERRIDE_ALL) continue;
     const chassis = tr.chassis === undefined ? current.chassisPriority : tr.chassis === 1 ? 'power' : 'health';
     const weapon = tr.weapon === undefined ? current.weaponPriority : tr.weapon === 1 ? 'burst' : 'cooling';
     if (chassis !== current.chassisPriority || weapon !== current.weaponPriority) {

@@ -1,11 +1,14 @@
 import type * as THREE from 'three';
 import type { RenderBackendId, RenderStats } from '@/contracts';
+import { resolveWebGlPlatformProfile } from '@/platform';
 import type { ThreeDevice, UnifiedRenderer } from './ThreeDevice';
 
 interface WebGlDisjointTimerQueryExt {
   readonly TIME_ELAPSED_EXT: number;
   readonly GPU_DISJOINT_EXT: number;
 }
+
+const GPU_TIMER_POLL_STRIDE = 10;
 
 /** Frame cadence is measured separately from CPU work and optional GPU timer queries. */
 export class FrameTelemetry {
@@ -22,13 +25,19 @@ export class FrameTelemetry {
   private webglRenderer: THREE.WebGLRenderer | null = null;
   private activeQuery: WebGLQuery | null = null;
   private workStart = 0;
+  private statsReadPending = false;
+  private framesSinceLastPoll = 0;
 
   attach(glRenderer: THREE.WebGLRenderer): void {
     this.webglRenderer = glRenderer;
     try {
       const gl = glRenderer.getContext() as WebGL2RenderingContext | null;
+      if (!gl || !resolveWebGlPlatformProfile(gl).supportsTimerQueries) {
+        this.webglTimerExt = null;
+        return;
+      }
       const ext =
-        gl && typeof gl.createQuery === 'function'
+        typeof gl.createQuery === 'function'
           ? (gl.getExtension('EXT_disjoint_timer_query_webgl2') as WebGlDisjointTimerQueryExt | null)
           : null;
       this.webglTimerExt = ext && typeof ext.TIME_ELAPSED_EXT === 'number' ? ext : null;
@@ -74,12 +83,16 @@ export class FrameTelemetry {
 
   endWork(): void {
     if (this.activeQuery && this.webglRenderer && this.webglTimerExt) {
+      const gl = this.webglRenderer.getContext() as WebGL2RenderingContext;
       try {
-        const gl = this.webglRenderer.getContext() as WebGL2RenderingContext;
         gl.endQuery(this.webglTimerExt.TIME_ELAPSED_EXT);
         this.webglTimerQueries.push(this.activeQuery);
       } catch {
-        // Ignore timer query finalization failures
+        try {
+          gl.deleteQuery(this.activeQuery);
+        } catch {
+          // ignore cleanup failure on lost context
+        }
       }
     }
     const renderWorkElapsedMs = performance.now() - this.workStart;
@@ -103,6 +116,7 @@ export class FrameTelemetry {
   }
 
   stats(backendId: RenderBackendId, device: Pick<ThreeDevice, 'backendBadge' | 'gpuName'>, activeArenaId: string): RenderStats {
+    this.statsReadPending = true;
     const measuredRenderWorkMs =
       this.webglGpuTimeMs !== null && this.webglGpuTimeMs > 0
         ? this.webglGpuTimeMs
@@ -128,13 +142,23 @@ export class FrameTelemetry {
     if (!this.webglRenderer || !this.webglTimerExt || this.webglTimerQueries.length === 0) {
       return;
     }
+    this.framesSinceLastPoll += 1;
+    if (!this.statsReadPending && this.framesSinceLastPoll < GPU_TIMER_POLL_STRIDE) {
+      return;
+    }
+    this.statsReadPending = false;
+    this.framesSinceLastPoll = 0;
     try {
       const gl = this.webglRenderer.getContext() as WebGL2RenderingContext;
-      const disjoint = Boolean(gl.getParameter(this.webglTimerExt.GPU_DISJOINT_EXT));
+      let disjoint: boolean | null = null;
       while (this.webglTimerQueries.length > 0) {
         const query = this.webglTimerQueries[0];
         const available = Boolean(gl.getQueryParameter(query, gl.QUERY_RESULT_AVAILABLE));
         if (!available) break;
+        // Lazily check GPU_DISJOINT_EXT only when at least one query result is actually ready.
+        if (disjoint === null) {
+          disjoint = Boolean(gl.getParameter(this.webglTimerExt.GPU_DISJOINT_EXT));
+        }
         this.webglTimerQueries.shift();
         if (!disjoint) {
           const elapsedNs = Number(gl.getQueryParameter(query, gl.QUERY_RESULT));

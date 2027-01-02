@@ -385,7 +385,6 @@ describe('Supercapacitor & Buffer Energy Flow in Real MuJoCo WASM', () => {
         spinTop: true,
         jump: false,
         crouchOrFold: false,
-        boostCap: false,
         cameraMode: 1,
         freeFlyUp: 0,
         freeFlyFast: false,
@@ -434,16 +433,21 @@ describe('Supercapacitor & Buffer Energy Flow in Real MuJoCo WASM', () => {
       expect(worker.stepRequests[worker.stepRequests.length - 1].superCapEnabled).toBe(false);
 
       // Only a referee ruling for the driven seat can change the worker's power policy.
+      // 65535 W is the real numeric power cap (power limit remains enabled and settled at 65535 W).
       session.applyRefereeCommand('set_power_limit', 103, 65535);
       session.stepFrame(0.016);
       expect(worker.stepRequests.at(-1)?.powerLimitEnabled).toBe(true);
+      expect(worker.stepRequests.at(-1)?.powerLimitW).toBeLessThan(65535);
       session.applyRefereeCommand('set_power_limit', 3, 65535);
       session.stepFrame(0.016);
-      expect(worker.stepRequests.at(-1)?.powerLimitEnabled).toBe(false);
-      expect(session.getLatestMatchSnapshot().localChassisEnergy?.limitEnabled).toBe(false);
+      expect(worker.stepRequests.at(-1)?.powerLimitEnabled).toBe(true);
+      expect(worker.stepRequests.at(-1)?.powerLimitW).toBe(65535);
+      expect(session.getLatestMatchSnapshot().localChassisEnergy?.limitEnabled).toBe(true);
+      expect(session.getLatestMatchSnapshot().localChassisEnergy?.limitW).toBe(65535);
       session.applyRefereeCommand('reset_robot', 3);
       session.stepFrame(0.016);
       expect(worker.stepRequests.at(-1)?.powerLimitEnabled).toBe(true);
+      expect(worker.stepRequests.at(-1)?.powerLimitW).toBeLessThan(65535);
     } finally {
       session.dispose();
     }
@@ -465,7 +469,7 @@ describe('Supercapacitor & Buffer Energy Flow in Real MuJoCo WASM', () => {
       session.pushInput({
         moveForward: 1, moveRight: 0, gimbalYawDeltaRad: 0, gimbalPitchDeltaRad: 0,
         firePrimary: false, fireSecondary: false, spinTop: true, jump: false,
-        crouchOrFold: false, boostCap: false, cameraMode: 1, freeFlyUp: 0, freeFlyFast: false,
+        crouchOrFold: false, cameraMode: 1, freeFlyUp: 0, freeFlyFast: false,
       });
       for (let i = 0; i < 60; i++) session.stepFrame(0.016);
       session.setRobotParameters({ superCapEnabled: false });
@@ -632,18 +636,21 @@ describe('BottomLeftStatusPanel — Native ChassisEnergyBars, RFID Lamp & Buff S
     expect(lowHtml).toContain('background:#FF5454');
     expect(lowHtml).not.toContain('#FF4545');
 
-    // 4. Unlimited power mode: PowerValue stays #E2FFF9 even when > limit, and displays `底盘功率上限 ∞`
+    // 4. High/unrestricted power mode keeps real W limit (capped at 65535 W, never ∞) and keeps supercap bar
+    const maxCapRobot = makeRobot({ chassisPowerWatts: 95, chassisPowerLimitWatts: 65535, superCapEnergyRatio: 0.75 });
     const unlimitedHtml = renderToStaticMarkup(
       React.createElement(BottomLeftStatusPanel, {
-        robot: overPowerRobot,
-        snapshot: makeSnapshot({ robots: [overPowerRobot] }),
+        robot: maxCapRobot,
+        snapshot: makeSnapshot({ robots: [maxCapRobot] }),
         bufferEnergyJ: 60,
         superCapEnabled: true,
         powerLimitEnabled: false,
       }),
     );
     expect(unlimitedHtml).toMatch(/style="color:#E2FFF9[^"]*"[^>]*data-chassis-power-value="true">95 W/);
-    expect(unlimitedHtml).toContain('底盘功率上限 ∞');
+    expect(unlimitedHtml).toContain('底盘功率上限 65535 W');
+    expect(unlimitedHtml).not.toContain('∞');
+    expect(unlimitedHtml).toContain('data-supercap-bar');
 
     // 5. Supercap disabled: hides SuperCapBar and J readout cleanly (both via prop AND via snapshot.localChassisEnergy)
     const hiddenByPropHtml = renderToStaticMarkup(
@@ -697,7 +704,7 @@ describe('BottomLeftStatusPanel — Native ChassisEnergyBars, RFID Lamp & Buff S
           isLocalSlowdownActive: false,
           engineBackend: 'mujoco-wasm',
         },
-        minimapVisibility: 0,
+        assistInfoEnhanced: false,
       }),
     );
     expect(hiddenBySnapshotHtml).toContain('background:#FFDA61');

@@ -4,8 +4,11 @@ import { Download, FileText, Globe, Trash2 } from 'lucide-react';
 import type { LogLevel } from '@/contracts';
 import { assetManager } from '@/assets';
 import { useI18n, type LanguagePreference } from '@/i18n';
-import { formatClearCacheFeedback } from '@/identity';
 import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
+import {
+  resolveClearCacheOutcome,
+  schedulePostClearCacheReload,
+} from './cacheClearFeedback';
 import {
   clampLogMaxMb,
   clampLogRetentionDays,
@@ -52,7 +55,8 @@ export interface SystemGeneralAndCacheTabProps {
  * and recursive indented resource cache inspector with single-button 2-step cache clear.
  */
 export function SystemGeneralAndCacheTab({ onCopyText }: SystemGeneralAndCacheTabProps) {
-  const { t } = useI18n();
+  const { t, language: activeLanguage } = useI18n();
+  const isEn = activeLanguage === 'en-US';
   const language = useAppStore((s) => s.language);
   const setLanguage = useAppStore((s) => s.setLanguage);
   const logLevel = useAppStore((s) => s.logLevel);
@@ -67,16 +71,6 @@ export function SystemGeneralAndCacheTab({ onCopyText }: SystemGeneralAndCacheTa
   const [exportingLogs, setExportingLogs] = useState(false);
   const [clearingLogs, setClearingLogs] = useState(false);
   const [clearingAllCaches, setClearingAllCaches] = useState(false);
-  const reloadTimerRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    return () => {
-      if (reloadTimerRef.current !== null) {
-        window.clearTimeout(reloadTimerRef.current);
-        reloadTimerRef.current = null;
-      }
-    };
-  }, []);
 
   const usedBytes = logStats?.estimatedBytes ?? 0;
   const activeMaxBytes = logStats?.maxBytes ?? offlineLogger.getMaxBytes();
@@ -89,6 +83,10 @@ export function SystemGeneralAndCacheTab({ onCopyText }: SystemGeneralAndCacheTa
   const [maxMbDraft, setMaxMbDraft] = useState(() => String(activeMaxMb));
   const lastCommittedRetentionRef = useRef(activeRetentionDays);
   const lastCommittedMaxMbRef = useRef(activeMaxMb);
+  const retentionInFlightRef = useRef<number | null>(null);
+  const maxMbInFlightRef = useRef<number | null>(null);
+  const suppressRetentionBlurRef = useRef(false);
+  const suppressMaxMbBlurRef = useRef(false);
 
   useEffect(() => {
     lastCommittedRetentionRef.current = activeRetentionDays;
@@ -162,15 +160,22 @@ export function SystemGeneralAndCacheTab({ onCopyText }: SystemGeneralAndCacheTa
     }
     const clamped = clampLogRetentionDays(parsed);
     setRetentionDraft(String(clamped));
-    if (clamped === lastCommittedRetentionRef.current) return;
-    lastCommittedRetentionRef.current = clamped;
+    if (clamped === lastCommittedRetentionRef.current || retentionInFlightRef.current === clamped) {
+      return;
+    }
+    retentionInFlightRef.current = clamped;
     try {
       await offlineLogger.setRetentionDays(clamped);
+      lastCommittedRetentionRef.current = clamped;
       commands.syncLogPolicy?.({ retentionDays: clamped });
       logUserAction('logs.policy', { retentionDays: clamped });
       setLogStats(await offlineLogger.getStats());
     } catch (err) {
       pushToast('error', localizeRuntimeError(err, '保存日志保留天数失败'));
+    } finally {
+      if (retentionInFlightRef.current === clamped) {
+        retentionInFlightRef.current = null;
+      }
     }
   };
 
@@ -187,16 +192,23 @@ export function SystemGeneralAndCacheTab({ onCopyText }: SystemGeneralAndCacheTa
     }
     const clampedMb = clampLogMaxMb(parsed);
     setMaxMbDraft(String(clampedMb));
-    if (clampedMb === lastCommittedMaxMbRef.current) return;
-    lastCommittedMaxMbRef.current = clampedMb;
+    if (clampedMb === lastCommittedMaxMbRef.current || maxMbInFlightRef.current === clampedMb) {
+      return;
+    }
+    maxMbInFlightRef.current = clampedMb;
     const maxBytes = clampedMb * BYTES_PER_MB;
     try {
       await offlineLogger.setMaxBytes(maxBytes);
+      lastCommittedMaxMbRef.current = clampedMb;
       commands.syncLogPolicy?.({ maxBytes });
       logUserAction('logs.policy', { maxMb: clampedMb });
       setLogStats(await offlineLogger.getStats());
     } catch (err) {
       pushToast('error', localizeRuntimeError(err, '保存日志容量上限失败'));
+    } finally {
+      if (maxMbInFlightRef.current === clampedMb) {
+        maxMbInFlightRef.current = null;
+      }
     }
   };
 
@@ -210,19 +222,11 @@ export function SystemGeneralAndCacheTab({ onCopyText }: SystemGeneralAndCacheTa
       });
       const refreshedSummary = await assetManager.getCacheSummary().catch(() => null);
       useAppStore.getState().setAssetCacheSummary(refreshedSummary);
-      const feedback = formatClearCacheFeedback(result, t);
-      pushToast(feedback.kind, feedback.message, 3200, 'asset:cache');
-      if (reloadTimerRef.current !== null) {
-        window.clearTimeout(reloadTimerRef.current);
+      const outcome = resolveClearCacheOutcome(result, t, isEn);
+      pushToast(outcome.kind, outcome.message, outcome.shouldReload ? 3200 : 4800, 'asset:cache');
+      if (outcome.shouldReload) {
+        schedulePostClearCacheReload();
       }
-      reloadTimerRef.current = window.setTimeout(() => {
-        reloadTimerRef.current = null;
-        try {
-          window.location.reload();
-        } catch {
-          // Ignore reload error in non-browser environments
-        }
-      }, 650);
     } catch (err) {
       pushToast('error', localizeRuntimeError(err, '清理缓存失败，请稍后重试'));
     } finally {
@@ -336,14 +340,27 @@ export function SystemGeneralAndCacheTab({ onCopyText }: SystemGeneralAndCacheTa
                     step={1}
                     value={retentionDraft}
                     onChange={(e) => setRetentionDraft(e.target.value)}
-                    onBlur={(e) => void commitRetentionDraft(e.currentTarget.value)}
+                    onBlur={(e) => {
+                      if (suppressRetentionBlurRef.current) {
+                        suppressRetentionBlurRef.current = false;
+                        return;
+                      }
+                      void commitRetentionDraft(e.currentTarget.value);
+                    }}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') {
-                        void commitRetentionDraft(e.currentTarget.value);
+                        e.preventDefault();
+                        const val = e.currentTarget.value;
+                        suppressRetentionBlurRef.current = true;
                         e.currentTarget.blur();
+                        suppressRetentionBlurRef.current = false;
+                        void commitRetentionDraft(val);
                       } else if (e.key === 'Escape') {
+                        e.preventDefault();
                         setRetentionDraft(String(lastCommittedRetentionRef.current));
+                        suppressRetentionBlurRef.current = true;
                         e.currentTarget.blur();
+                        suppressRetentionBlurRef.current = false;
                       }
                     }}
                     aria-label={t('web.system.logsRetention')}
@@ -374,14 +391,27 @@ export function SystemGeneralAndCacheTab({ onCopyText }: SystemGeneralAndCacheTa
                     step={1}
                     value={maxMbDraft}
                     onChange={(e) => setMaxMbDraft(e.target.value)}
-                    onBlur={(e) => void commitMaxMbDraft(e.currentTarget.value)}
+                    onBlur={(e) => {
+                      if (suppressMaxMbBlurRef.current) {
+                        suppressMaxMbBlurRef.current = false;
+                        return;
+                      }
+                      void commitMaxMbDraft(e.currentTarget.value);
+                    }}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') {
-                        void commitMaxMbDraft(e.currentTarget.value);
+                        e.preventDefault();
+                        const val = e.currentTarget.value;
+                        suppressMaxMbBlurRef.current = true;
                         e.currentTarget.blur();
+                        suppressMaxMbBlurRef.current = false;
+                        void commitMaxMbDraft(val);
                       } else if (e.key === 'Escape') {
+                        e.preventDefault();
                         setMaxMbDraft(String(lastCommittedMaxMbRef.current));
+                        suppressMaxMbBlurRef.current = true;
                         e.currentTarget.blur();
+                        suppressMaxMbBlurRef.current = false;
                       }
                     }}
                     aria-label={t('web.system.logsSizeLimit')}

@@ -19,7 +19,6 @@ export class DirectControlProvider implements LocalControlProvider {
       spinDirection: power.drivePowered ? input.spinDirection : 0,
       jump: power.drivePowered && input.jump,
       jumpJustPressed: power.drivePowered && input.jumpJustPressed,
-      boostCap: power.drivePowered && input.boostCap,
       gimbalYawDeltaRad: power.gimbalPowered ? input.gimbalYawDeltaRad : 0,
       gimbalPitchDeltaRad: power.gimbalPowered ? input.gimbalPitchDeltaRad : 0,
     } satisfies ExtendedDirectControlInput;

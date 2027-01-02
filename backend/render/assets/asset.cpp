@@ -81,11 +81,13 @@ void collectPropLights(LightClusters &propLightClusters, const Material &materia
 void uploadLightGrid(ArenaAsset &arena, IRenderDevice *device) {
     std::vector<ArmorEmitter> lights;
     const auto rest = arena.propAssembly.transforms(PropState{});
-    std::array<std::array<Uint32, 2>, 64 * 64> cells{};
-    for (int z = 0; z < 64; ++z)
-        for (int x = 0; x < 64; ++x) {
-            auto &cell = cells[z * 64 + x];
+    std::array<std::array<Uint32, 2>, LightGridW * LightGridH> cells{};
+    for (unsigned z = 0; z < LightGridH; ++z)
+        for (unsigned x = 0; x < LightGridW; ++x) {
+            auto &cell = cells[z * LightGridW + x];
             cell[0] = static_cast<Uint32>(lights.size());
+            const float cx = LightGridOriginX + static_cast<float>(x) + 0.5f;
+            const float cz = LightGridOriginZ + static_cast<float>(z) + 0.5f;
             for (const auto &source : arena.propLights) {
                 auto location = source.position;
                 const auto group = unsigned(source.animation[0]);
@@ -97,8 +99,8 @@ void uploadLightGrid(ArenaAsset &arena, IRenderDevice *device) {
                         for (int col = 0; col < 3; ++col) location[row] += pose.data[row][col] * source.position[col];
                     }
                 }
-                const float dx = std::max(0.f, std::abs(location[0] - (x - 31.5f)) - .5f);
-                const float dz = std::max(0.f, std::abs(location[2] - (z - 31.5f)) - .5f);
+                const float dx = std::max(0.f, std::abs(location[0] - cx) - .5f);
+                const float dz = std::max(0.f, std::abs(location[2] - cz) - .5f);
                 const float reach = group == 1 ? 3.35f : group >= 10 ? 3.f : group > 0 ? 2.2f : 1.5f;
                 if (source.area > 0 && dx * dx + dz * dz <= reach * reach) lights.push_back(source);
             }
@@ -232,7 +234,7 @@ ArenaAsset::ArenaAsset(IRenderDevice *device, IDeviceContext *context, const fs:
     float fieldMinZ = std::numeric_limits<float>::max();
     float fieldMaxZ = std::numeric_limits<float>::lowest();
 
-    auto append = [&](const fs::path &file, bool trackFieldBounds = false) {
+    auto append = [&](const fs::path &file, bool trackFieldBounds = false, bool castShadowAndRay = true) {
         const auto name = file.u8string();
         auto parsed = loadGltfDocument(name, "arena");
         auto *scene = parsed->scene ? parsed->scene : parsed->scenes;
@@ -363,6 +365,8 @@ ArenaAsset::ArenaAsset(IRenderDevice *device, IDeviceContext *context, const fs:
                         auto material = materials[sourceMaterial];
                         Metadata extras(pr.material->extras.data ? pr.material->extras.data : "{}");
                         const int role = std::stoi(extras.value(extras.find("lightRole")));
+                        if (role < 0 || role > render::armor::Outpost)
+                            throw std::runtime_error("Invalid outpost light role: " + name);
                         material.animation = {float((joint ? OutpostRedGroup : OutpostFootGroup) + team), float(role),
                                               float(team), 0};
                         if ((role == 4 || role == 16) && team) {
@@ -390,13 +394,13 @@ ArenaAsset::ArenaAsset(IRenderDevice *device, IDeviceContext *context, const fs:
                     (surfaceMaterial.alphaBlend ? transparentDraws : draws).push_back(draw);
                     const auto animation = surfaceMaterial.animation[0];
                     const bool opaque = !floorPrint && !surfaceMaterial.alphaBlend;
-                    if (opaque) {
+                    if (opaque && castShadowAndRay) {
                         if (animation >= 1.f) movingDraws.push_back(draw);
                         else shadowDraws.push_back(draw);
                     }
                     if (!screen && (matName.rfind("Prop LEDs ", 0) == 0 || matName.rfind("Tech core LED ", 0) == 0))
                         collectPropLights(propLightClusters, surfaceMaterial, matName, draw, vertexData, indexData);
-                    if (trace && opaque) {
+                    if (trace && opaque && castShadowAndRay) {
                         for (unsigned j = draw.first; j < indexData.size(); j += 3)
                             appendRayTriangle(rayMeshes[static_cast<unsigned>(animation)], draw.material,
                                               vertexData, &indexData[j]);
@@ -414,7 +418,7 @@ ArenaAsset::ArenaAsset(IRenderDevice *device, IDeviceContext *context, const fs:
         append(path, true);
         const auto perimeter = root / "perimeter.glb";
         if (fs::is_regular_file(perimeter)) {
-            append(perimeter);
+            append(perimeter, false, false);
             render::logMsg(render::LogLevel::Debug, "Loaded perimeter: ", arenaId);
         }
     }
@@ -453,6 +457,14 @@ ArenaAsset::ArenaAsset(IRenderDevice *device, IDeviceContext *context, const fs:
     }
 
     findCourtPlanes(*this, vertexData, indexData);
+
+    auto byMaterial = [](const Primitive &a, const Primitive &b) {
+        return a.material != b.material ? a.material < b.material : a.first < b.first;
+    };
+    std::sort(draws.begin(), draws.end(), byMaterial);
+    std::sort(shadowDraws.begin(), shadowDraws.end(), byMaterial);
+    std::sort(movingDraws.begin(), movingDraws.end(), byMaterial);
+    std::sort(cutoutDraws.begin(), cutoutDraws.end(), byMaterial);
 
     const auto uploadStarted = std::chrono::steady_clock::now();
     report("upload_gpu", "splash.CompilingShadersAndLighting", 79);

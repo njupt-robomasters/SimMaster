@@ -166,6 +166,7 @@ describe('WT-37: Robot Hover Card — Player/UID/Copy/RTT/Link Visibility & Stri
         localRobotId: 3,
         isSpectator: false,
         canManageRoom: false,
+        assistInfoEnhanced: false,
         membersByRobotId,
         renderStats: TEST_RENDER_STATS,
         perf: TEST_PERF,
@@ -268,6 +269,7 @@ describe('WT-37: Robot Hover Card — Player/UID/Copy/RTT/Link Visibility & Stri
         localRobotId: 3,
         isSpectator: false,
         canManageRoom: false,
+        assistInfoEnhanced: false,
         membersByRobotId,
         renderStats: TEST_RENDER_STATS,
         perf: TEST_PERF,
@@ -319,10 +321,10 @@ describe('WT-37: Robot Hover Card — Player/UID/Copy/RTT/Link Visibility & Stri
     expect(container.querySelector('[data-robot-hover-popup]')).toBeNull();
   });
 
-  it('shows player and effective performance limits for Host, Admin, and Spectator', () => {
-    expect(deriveCanInspectRobotTelemetry({ canManageRoom: true, isSpectator: false, viewerTeam: 'red', localRobotId: 3 })).toBe(true);
-    expect(deriveCanInspectRobotTelemetry({ canManageRoom: false, isSpectator: true, viewerTeam: 'spectator', localRobotId: null })).toBe(true);
-    expect(deriveCanInspectRobotTelemetry({ canManageRoom: false, isSpectator: false, viewerTeam: 'red', localRobotId: 3 })).toBe(false);
+  it('shows player and effective performance limits when assistInfoEnhanced is enabled or as Spectator, and strictly blocks seated host wallhack when disabled', () => {
+    expect(deriveCanInspectRobotTelemetry({ assistInfoEnhanced: true, isSpectator: false, viewerTeam: 'red', localRobotId: 3 })).toBe(true);
+    expect(deriveCanInspectRobotTelemetry({ assistInfoEnhanced: false, isSpectator: true, viewerTeam: 'spectator', localRobotId: null })).toBe(true);
+    expect(deriveCanInspectRobotTelemetry({ assistInfoEnhanced: false, isSpectator: false, viewerTeam: 'red', localRobotId: 3 })).toBe(false);
 
     const snapshot = makeRichSnapshot();
     const membersByRobotId = buildHudMembersByRobotId({
@@ -333,12 +335,13 @@ describe('WT-37: Robot Hover Card — Player/UID/Copy/RTT/Link Visibility & Stri
     const roles: Array<{
       name: string;
       canManageRoom: boolean;
+      assistInfoEnhanced: boolean;
       isSpectator: boolean;
       viewerTeam: 'red' | 'spectator';
       localRobotId: number | null;
     }> = [
-      { name: 'Host / Admin', canManageRoom: true, isSpectator: false, viewerTeam: 'red', localRobotId: 3 },
-      { name: 'Spectator', canManageRoom: false, isSpectator: true, viewerTeam: 'spectator', localRobotId: null },
+      { name: 'Seated player with assistInfoEnhanced=true', canManageRoom: false, assistInfoEnhanced: true, isSpectator: false, viewerTeam: 'red', localRobotId: 3 },
+      { name: 'Spectator with assistInfoEnhanced=false', canManageRoom: false, assistInfoEnhanced: false, isSpectator: true, viewerTeam: 'spectator', localRobotId: null },
     ];
 
     for (const role of roles) {
@@ -349,6 +352,7 @@ describe('WT-37: Robot Hover Card — Player/UID/Copy/RTT/Link Visibility & Stri
           localRobotId: role.localRobotId,
           isSpectator: role.isSpectator,
           canManageRoom: role.canManageRoom,
+          assistInfoEnhanced: role.assistInfoEnhanced,
           membersByRobotId,
           renderStats: TEST_RENDER_STATS,
           perf: TEST_PERF,
@@ -407,6 +411,7 @@ describe('WT-37: Robot Hover Card — Player/UID/Copy/RTT/Link Visibility & Stri
         localRobotId: 3,
         isSpectator: false,
         canManageRoom: false,
+        assistInfoEnhanced: false,
         membersByRobotId,
         renderStats: TEST_RENDER_STATS,
         perf: TEST_PERF,

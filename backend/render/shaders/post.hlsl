@@ -199,24 +199,17 @@ float4 MeterPS(Screen s):SV_Target {
     return float4(isfinite(gain) ? gain : 1.,0,0,1);
 }
 float4 BloomPS(Screen s):SV_Target {
-    if(renderClockSec.y != 2.) {
-        // Four bilinear samples integrate the full 4x4 footprint. Threshold
-        // each pair of rows before reduction to keep subpixel emitters stable.
-        float3 total=0;
-        float threshold=cameraFx.x;
-        float exposure=optics.x*meterGain();
-        [unroll] for(int y=-1;y<=1;y+=2) [unroll] for(int x=-1;x<=1;x+=2) {
-            float3 c=finiteColor(Hdr.SampleLevel(Hdr_sampler,s.uv+float2(x,y)*lens.zw,0).rgb)*exposure;
-            float peak=max(c.r,max(c.g,c.b));
-            total+=c*bloomWeight(peak,threshold);
-        }
-        return float4(total*.25,1.);
+    // Four bilinear samples integrate the full 4x4 footprint. Threshold
+    // each pair of rows before reduction to keep subpixel emitters stable.
+    float3 total=0;
+    float threshold=cameraFx.x;
+    float exposure=optics.x*meterGain();
+    [unroll] for(int y=-1;y<=1;y+=2) [unroll] for(int x=-1;x<=1;x+=2) {
+        float3 c=finiteColor(Hdr.SampleLevel(Hdr_sampler,s.uv+float2(x,y)*lens.zw,0).rgb)*exposure;
+        float peak=max(c.r,max(c.g,c.b));
+        total+=c*bloomWeight(peak,threshold);
     }
-    // Retain the calibrated industrial preset's optical response.
-    float3 sum=0; for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++){
-        float3 c=finiteColor(Hdr.SampleLevel(Hdr_sampler,s.uv+float2(x,y)*lens.zw*2,0).rgb)*optics.x*meterGain();
-        float l=max(max(c.r,c.g),c.b); sum+=c*max(l-cameraFx.x,0)/max(l,.001);
-    } return float4(sum/9,1);
+    return float4(total*.25,1.);
 }
 float4 BloomReducePS(Screen s):SV_Target {
     uint w,h;
@@ -258,31 +251,13 @@ float4 DebugPS(Screen s):SV_Target {
     else if(view==6)c=float3(.5+Velocity.Load(pixel).xy*50.,.5);
     return float4(c,1);
 }
-float axisLine(float2 pixel,float3 origin,float3 endPoint) {
-    float4 startClip=project(origin,now), endClip=project(endPoint,now);
-    if(min(startClip.w,endClip.w)<clipPlanes.x) return 0;
-    float2 start=(startClip.xy/startClip.w*float2(.5,-.5)+.5)/lens.zw;
-    float2 delta=(endClip.xy/endClip.w*float2(.5,-.5)+.5)/lens.zw-start;
-    float along=saturate(dot(pixel-start,delta)/max(dot(delta,delta),.01));
-    return 1-smoothstep(1.,2.5,length(pixel-start-along*delta));
-}
 float4 OutputPS(Screen s):SV_Target {
     int3 pixel=int3(s.pos.xy,0);
-    if(inspection.x>=2) {
-        float3 result=Hdr.Load(pixel).rgb;
-        if(inspection.x==6) {
-            float3 pivot=float3(0,inspection.z,0);
-            result=lerp(result,float3(1,.1,.17),axisLine(s.pos.xy,pivot,pivot+float3(.46,0,0)));
-            result=lerp(result,float3(.05,.25,1),axisLine(s.pos.xy,pivot,pivot+float3(0,0,.46)));
-            result=lerp(result,float3(.12,1,.38),axisLine(s.pos.xy,float3(0,-.1,0),float3(0,1.6,0)));
-        }
-        return float4(result,1);
-    }
     float3 c=finiteColor(Hdr.Load(pixel).rgb)*optics.x*meterGain();
     if(optics.y>0) c+=finiteColor(tent(s.uv)*1.38)*optics.y;
     c*=float3(1.+colorGrade.x,1.-colorGrade.w,1.-colorGrade.x);
-    if (renderClockSec.y < 2. && settings.y==1.) {
-        // Match the primary meter to the AgX middle-grey exposure.
+    if (!calibratedCamera() && settings.y==1.) {
+        // Match the primary meter to the AgX middle-grey exposure across Broadcast, FPV and Custom.
         c=agx(max(c-.0008,0.)*2.12);
         c=pow(saturate(c),1./max(optics.z,.65));
         c=lerp(luma(c).xxx,c,colorGrade.z*1.025);
@@ -301,7 +276,6 @@ float4 OutputPS(Screen s):SV_Target {
 
 // Draw the studio first, so its analytic floor never enters the scene depth or acceleration structures.
 float4 StudioFloorPS(Screen s):SV_Target {
-    if(inspection.x>0) return float4(inspection.x==1 ? float3(21,20,18) : float3(.28,.28,.28),1);
     float3 ray=viewRay(s.uv);
     if(arenaBounds.z < -0.5) {
         // Infinite lab_flat studio backdrop: seamlessly blends distant grid floor into dark industrial sky

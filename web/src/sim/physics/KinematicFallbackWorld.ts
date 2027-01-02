@@ -140,7 +140,7 @@ export class KinematicFallbackWorld {
   ): void {
     const b = this.bodies.get(robotId);
     if (!b) return;
-    b.chassisPowerLimitW = Math.max(10, limitW);
+    b.chassisPowerLimitW = Math.max(1, Math.min(65535, limitW));
     b.externalCutSeconds = Math.max(0, cutSeconds);
     if (drivePowered !== undefined) b.drivePowered = drivePowered;
     if (gimbalPowered !== undefined) b.gimbalPowered = gimbalPowered;
@@ -263,11 +263,11 @@ export class KinematicFallbackWorld {
         (isDrivingMode ? Math.hypot(input.moveForward, input.moveRight) * b.manifest.directDrive.maxSpeedMps * 14 : 0) +
         Math.abs(b.angularVelocity.z) * 4.0;
       const policy: PowerControlPolicy = {
-        enabled: powerLimitEnabled && b.chassisPowerLimitW < 65535,
+        enabled: powerLimitEnabled,
         drivePowered: !driveCutActive,
         superCapEnabled: this.parameters.superCapEnabled,
         tripEnabled,
-        maxPowerW: b.chassisPowerLimitW,
+        maxPowerW: Math.min(65535, b.chassisPowerLimitW),
       };
       b.energy.stepDirect(reqW, policy, localDtSec, speed * speed * 2.2, 5.0);
       return { localOverpowerTripped: b.energy.snapshot.trippedNow };

@@ -27,7 +27,7 @@ struct Frame {
     Vec lens, settings, optics, temporal;
     std::array<Vec, 3 * PropTransformCount> propTransforms, previousPropTransforms;
     std::array<Vec, 2> energyState, towerState, coreState, overrides;
-    Vec propClock, inspection, renderClockSec;
+    Vec propClock, shutterParams, renderClockSec;
     Vec rayCount, rayMix, colorGrade, cameraFx;
     std::array<Vec, 2> deviceLights, bladeState;
     Vec arenaBounds;
@@ -38,6 +38,15 @@ struct Frame {
     std::array<Vec, MaxDynamicRobots> robotArmor; // one-based atlas tile and linear coverage
     Vec clipPlanes;
     Vec frameMeta;                               // calibrated camera, msaa sample count, 0, 0
+};
+
+struct MirrorInstance {
+    Diligent::Uint32 bone;
+    Vec base, emission, animation;
+};
+
+struct MirrorCommand {
+    Diligent::Uint32 count, first;
 };
 
 struct BoneSlotGpu {
@@ -64,6 +73,11 @@ struct Pass {
 };
 
 inline constexpr auto kTransition = Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
+#ifndef NDEBUG
+inline constexpr Diligent::DRAW_FLAGS kDrawFlags = Diligent::DRAW_FLAG_VERIFY_ALL;
+#else
+inline constexpr Diligent::DRAW_FLAGS kDrawFlags = Diligent::DRAW_FLAG_NONE;
+#endif
 inline constexpr Diligent::TEXTURE_FORMAT kGbufFormats[5] = {
     Diligent::TEX_FORMAT_RGBA8_UNORM,
     Diligent::TEX_FORMAT_RGBA16_FLOAT,
@@ -91,7 +105,7 @@ InstanceMatrix rotationYOrigin(float angle);
 InstanceMatrix rotationZOrigin(float angle);
 InstanceMatrix rotationAxis(Vec pivot, Vec axis, float angle);
 InstanceMatrix compose(const InstanceMatrix &parent, const InstanceMatrix &local);
-InstanceMatrix chassisPoseMatrix(const std::array<float, 3> &pos, float yaw, float pitch, float roll);
+InstanceMatrix chassisPoseMatrix(const std::array<float, 3> &pos, const std::array<float, 4> &quat);
 std::array<InstanceMatrix, PropTransformCount> computePropTransforms(const PropState &props, const ArenaAsset &arena);
 void packPropTransforms(const std::array<InstanceMatrix, PropTransformCount> &source,
                         std::array<Vec, 3 * PropTransformCount> &destination);
@@ -110,6 +124,7 @@ struct Scene::Impl {
     struct MaterialBindings {
         std::vector<Diligent::RefCntAutoPtr<Diligent::IBuffer>> materialBuffers;
         std::vector<Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding>> materials;
+        std::vector<Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding>> rtMaterials;
         std::vector<Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding>> shadowMaterials;
         std::vector<Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding>> depthMaterials;
         std::vector<Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding>> depthPreMaterials;
@@ -117,6 +132,19 @@ struct Scene::Impl {
         std::vector<Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding>> cadMaterials;
         std::vector<Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding>> forwardMaterials;
         std::array<std::vector<Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding>>, 2> tracedMaterials;
+
+        void clearPassBindings(bool includeCore = false) {
+            if (includeCore) {
+                materials.clear();
+                rtMaterials.clear();
+            }
+            shadowMaterials.clear();
+            depthMaterials.clear();
+            depthPreMaterials.clear();
+            depthPreCutoutMaterials.clear();
+            cadMaterials.clear();
+            releaseLighting();
+        }
 
         void releaseLighting() {
             forwardMaterials.clear();
@@ -145,6 +173,7 @@ struct Scene::Impl {
     Diligent::IRenderDevice *dev;
     Diligent::IDeviceContext *ctx;
     Diligent::TEXTURE_FORMAT colorFormat;
+    Impl *parent = nullptr;
     std::shared_ptr<render::ShaderPsoCache> shaderCache;
     Scene::ProgressFn startupProgress;
     int startupLastPercent = 0;
@@ -172,12 +201,20 @@ struct Scene::Impl {
     unsigned sequence = 0;
     Pass mirror;
     Diligent::RefCntAutoPtr<Diligent::IBuffer> mirrorConstants, mirrorInstances;
-    float mirrorTime = -1.f;
+    std::vector<render::scene_detail::MirrorInstance> mirrorInstancesCpu;
+    std::vector<render::scene_detail::MirrorCommand> mirrorCommandsCpu;
+    double mirrorTime = -1.0;
     Vec mirrorLens{};
     float mirrorLightCount = 0.f;
     std::array<Vec, MaxDynamicRobots> mirrorLeds{};
     Diligent::RefCntAutoPtr<Diligent::ITexture> courtReflection, mirrorDepth;
     Pass trace, compactLights;
+    bool lightCellsDirty = true;
+    std::array<Vec, 2> lastLightEnergy{}, lastLightTower{}, lastLightCore{}, lastLightOverrides{}, lastLightDevice{}, lastLightBlade{};
+    Vec lastLightPropClock{};
+    float lastLightTime = -1.f;
+    std::array<Diligent::InstanceMatrix, PropTransformCount> lastLightTransforms{};
+    bool hasLastLightState = false;
     Diligent::RefCntAutoPtr<Diligent::ITexture> surfaceNoise;
     std::array<Pass, 2> filters;
     std::array<Pass, 2> deferred;
@@ -192,6 +229,8 @@ struct Scene::Impl {
     bool fullResRt = false;
     Diligent::TEXTURE_FORMAT forwardFormat = Diligent::TEX_FORMAT_RGBA16_FLOAT;
     bool shadowReady = false, history = false;
+    uint64_t robotGen = 0, shadowRobotGen = 0;
+    std::array<Diligent::InstanceMatrix, PropTransformCount> lastShadowTransforms{};
     unsigned hiddenVenueLayers = 0;
     Pose prior{};
     std::array<Diligent::InstanceMatrix, PropTransformCount> priorPropTransforms{};
@@ -200,17 +239,23 @@ struct Scene::Impl {
     Diligent::RefCntAutoPtr<Diligent::IBuffer> instanceSlotBuffer;
     Diligent::RefCntAutoPtr<Diligent::IBuffer> projectileBuffer;
     Diligent::RefCntAutoPtr<Diligent::IBuffer> restingBuffer;
-    float renderClockSec = 0.f;
+    double renderClockSec = 0.0;
+    double clockOriginSec = -1.0;
     unsigned restingCount = 0;
+    std::vector<ProjectileGpu> restingCpu;
+    unsigned restingDirtyMin = MaxRestingSlots;
+    unsigned restingDirtyMax = 0;
     std::vector<ProjectileRenderState> projectiles;
     std::array<float, 2> lastLabShadowCenter{0.f, 0.f};
     std::vector<RobotRenderState> robots;
-    std::array<Diligent::InstanceMatrix, MaxBoneSlots> priorBoneTransforms{};
+    std::string activeSensorOwner;
+    std::vector<BoneSlotGpu> frameBoneSlots;
+    std::vector<Diligent::InstanceMatrix> priorBoneTransforms;
     bool hasPriorBones = false;
     std::vector<RobotDrawItem> frameRobotOpaqueDraws;
     std::vector<RobotDrawItem> frameRobotTransparentDraws;
     std::vector<RobotBlasInstance> frameRobotBlas;
-    Pass geometry, depthOnly, depthPrePass, depthPreCutout, shadowPass, light, lightCutout, transparent, meterPass, output;
+    Pass geometry, geometryRt, depthOnly, depthPrePass, depthPreCutout, shadowPass, light, lightCutout, transparent, meterPass, output;
     Pass forward, forwardCutout, debug, displayPass, resolvePass, studioFloor;
     Pass projectilePass, restingPass;
     struct BloomMip {
@@ -275,11 +320,14 @@ struct Scene::Impl {
     void bindCoreMaterials();
     void clearAllMaterialPassBindings(bool includeCore = false);
     void allocateReflection();
+    void rebindCourtReflection();
     void drawReflection(const Frame &f);
     void ensureVertexOnlyBindings(Pass &pass, MaterialBindings &mb,
                                   std::vector<Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding>> &dst);
     void ensureDepthOnly();
+    void ensureGeometryRt();
     void ensureShadowPass();
+    Diligent::ITexture *activeShadowTexture();
     void initSurfaceNoise();
     void ensureDebugPass();
     void ensureDisplayPass();
@@ -317,16 +365,21 @@ struct Scene::Impl {
     void rayTargets();
     void dispatchBound(Pass &pass, unsigned w, unsigned h);
     void allocateGeometry(unsigned w, unsigned h);
+    void allocateDepthNormals(unsigned w, unsigned h);
     void fullscreen(Pass &pass, Diligent::ITextureView *target);
 
     // scene_robots.cpp: robot skeletal evaluation, GPU bone upload & draw submission
     void initRobotBuffers();
     void initProjectileBuffers();
-    bool prepareRobotsForFrame(Frame &f, const IndustrialView *sensor);
+    void flushRestingBuffer();
+    bool prepareRobotsForFrame(Frame &f, const IndustrialView *sensor,
+                               const std::vector<RobotRenderState> &robotList);
     void drawRobotParts(const std::vector<RobotDrawItem> &items, Pass &pass,
-                        const std::vector<Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding>> *bindings = nullptr);
+                        const std::vector<Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding>> *bindings = nullptr,
+                        bool cull = true);
     void ensureProjectilePass(Pass &pass, bool resting);
-    void drawProjectiles(Diligent::ITextureView *target, Diligent::ITextureView *depth, bool resting);
+    void drawProjectiles(Diligent::ITextureView *target, Diligent::ITextureView *depth, bool resting,
+                         const std::vector<ProjectileRenderState> &projectileList);
 
     // scene.cpp: arena cache, culling, world drawing & frame orchestration
     bool isColdShaderCompile() const;
@@ -341,5 +394,8 @@ struct Scene::Impl {
                    const std::vector<Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding>> *bindings = nullptr,
                    bool skipCutout = false);
     void draw(Diligent::ITextureView *target, Diligent::ITextureView *depth, unsigned w, unsigned h,
-              const Camera &cam, int view, const CameraProfile &optics, const PropState &props, const IndustrialView *sensor = nullptr);
+              const Camera &cam, int view, const CameraProfile &optics, const PropState &props,
+              const IndustrialView *sensor = nullptr,
+              const std::vector<RobotRenderState> *robotsOverride = nullptr,
+              const std::vector<ProjectileRenderState> *projectilesOverride = nullptr);
 };

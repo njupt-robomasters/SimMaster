@@ -33,18 +33,23 @@ RenderTunnel::RenderTunnel(const Options &opts, Log &log, const fs::path &assets
 }
 RenderTunnel::~RenderTunnel() {
     stop();
+    // Terminate the child BEFORE joining reader so a hung GPU/shader process cannot
+    // keep the peer socket open and deadlock ~RenderTunnel().
+    if (child) child->terminate();
     if (reader.joinable()) reader.join();
+    child.reset();
 }
 void RenderTunnel::stop() {
     if (ended.exchange(true)) return;
-    asio::error_code ec;
-    socket.shutdown(Socket::shutdown_send, ec);
-    child->closeInput();
+    interrupt(socket);
+    if (child) child->closeInput();
 }
 void RenderTunnel::push(int opcode, string_view payload) {
     require(!payload.empty() && payload.size() <= (1 << 20) && !ended, "Invalid render packet");
     uint32_t length = uint32_t(payload.size()) | (opcode == 2 ? 0x80000000u : 0u);
     std::array<asio::const_buffer, 2> buffers{asio::buffer(&length, 4), asio::buffer(payload)};
+    std::lock_guard wlock(writeMutex);
+    if (ended) throw std::runtime_error("Render tunnel closed");
     asio::write(socket, buffers);
 }
 void RenderTunnel::start(std::function<bool(int, string_view)> sendFrame) {
@@ -110,14 +115,50 @@ std::shared_ptr<CameraMapping> Renderer::activeCamera() {
 bool Renderer::poll() {
     std::lock_guard guard(lock);
     auto removed = std::erase_if(sessions, [](auto &t) { return !t->active(); });
-    return discovered.exchange(false) || removed != 0;
+    return discovered.exchange(false) || dirty.exchange(false) || removed != 0;
 }
-Json Renderer::configure(const fs::path &assets, const Json &p) {
-    if (!field(p, "enabled", false)) { stop(); return status(); }
+Json Renderer::configure(std::unique_lock<std::mutex> &sessionLock, const std::shared_ptr<std::atomic<bool>> &auth,
+                         const fs::path &assets, const Json &p) {
+    if (!field(p, "enabled", false)) {
+        stop();
+        clearDirty();
+        return status();
+    }
+    const int w = p.at("width"), h = p.at("height");
+    {
+        std::lock_guard guard(lock);
+        std::erase_if(sessions, [](auto &t) { return !t->claimed || !t->active(); });
+        require(sessions.size() + starting < 2, "正在切换渲染器");
+        ++starting;
+    }
+    // Spawn and handshake the render child outside both Session::gate and Renderer::lock
+    // so 12s cold startup never freezes HIL telemetry or other clients.
+    sessionLock.unlock();
+    std::shared_ptr<RenderTunnel> tunnel;
+    std::exception_ptr failure;
+    try {
+        tunnel = std::make_shared<RenderTunnel>(opts, log, assets, w, h);
+    } catch (...) {
+        failure = std::current_exception();
+    }
+    sessionLock.lock();
+    if (failure) {
+        {
+            std::lock_guard guard(lock);
+            --starting;
+        }
+        std::rethrow_exception(failure);
+    }
+    if (auth && !auth->load(std::memory_order_acquire)) {
+        {
+            std::lock_guard guard(lock);
+            --starting;
+        }
+        tunnel->stop();
+        return describe();
+    }
     std::lock_guard guard(lock);
-    std::erase_if(sessions, [](auto &t) { return !t->claimed || !t->active(); });
-    require(sessions.size() < 2, "正在切换渲染器");
-    auto tunnel = std::make_shared<RenderTunnel>(opts, log, assets, p.at("width"), p.at("height"));
+    --starting;
     sessions.push_back(tunnel);
     auto reply = describe();
     reply["ticket"] = tunnel->credential();
@@ -133,12 +174,14 @@ std::shared_ptr<RenderTunnel> Renderer::claim(string_view ticket) {
     }
     return {};
 }
-void Renderer::stop() {
+bool Renderer::stop() {
     std::vector<std::shared_ptr<RenderTunnel>> old;
     {
         std::lock_guard guard(lock);
         old.swap(sessions);
     }
     for (auto &t : old) t->stop();
+    if (!old.empty()) dirty.store(true, std::memory_order_relaxed);
+    return !old.empty();
 }
 } // namespace sm

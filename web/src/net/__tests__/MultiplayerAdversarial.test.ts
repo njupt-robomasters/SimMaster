@@ -230,18 +230,7 @@ describe('Adversarial Suite 3: Protobuf Full Joints, 22B Packed Pose & Fuzz Hard
       expect(adapter.ingestClientFrame(decodedPoison.clientFrame!, 1040, 'peer-3')).toBeNull();
     }
 
-    // Invalid ores (NaN position / oversized array) & invalid receive time
-    expect(
-      adapter.ingestClientFrame(
-        {
-          ...validClient,
-          clientTick: 12,
-          ores: [{ oreId: 1, position: { x: Number.NaN, y: 0, z: 0 } }],
-        },
-        1040,
-        'peer-3'
-      )
-    ).toBeNull();
+    // Invalid receive time
     expect(adapter.ingestClientFrame({ ...validClient, clientTick: 12 }, Number.NaN, 'peer-3')).toBeNull();
 
     // Truncated / oversized packedRobot

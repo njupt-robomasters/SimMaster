@@ -6,7 +6,7 @@
 struct RobotBlasInstance {
     unsigned nodeIndex = 0;
     unsigned robotIndex = 0;
-    bool visible = false;
+    uint8_t mask = 0x01;
     Diligent::InstanceMatrix transform{};
 };
 
@@ -34,9 +34,13 @@ struct Acceleration {
 
   private:
     std::array<Diligent::RefCntAutoPtr<Diligent::IBottomLevelAS>, PropTransformCount> bottom;
+    std::vector<Diligent::RefCntAutoPtr<Diligent::IBottomLevelAS>> robotBottom;
     std::vector<unsigned> robotNodeToBlas;
+    std::vector<uint32_t> robotBlasLocalSurfaceOffset;
+    uint32_t robotHitsBase = 0;
     unsigned robotBlasCount = 0;
     unsigned propInstanceCount = 0;
+    unsigned maxInstanceCount = 0;
     std::vector<Diligent::TLASBuildInstanceData> instances;
     std::vector<std::string> instanceNames;
     std::vector<unsigned> groups;

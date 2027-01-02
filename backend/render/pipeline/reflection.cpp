@@ -13,15 +13,6 @@ struct MirrorConstants {
     Vec plane, projection;
 };
 
-struct MirrorInstance {
-    Uint32 bone;
-    Vec base, emission, animation;
-};
-
-struct MirrorCommand {
-    Uint32 count, first;
-};
-
 void uploadInstances(IRenderDevice *device, IDeviceContext *context, RefCntAutoPtr<IBuffer> &buffer,
                      const std::vector<MirrorInstance> &instances) {
     const size_t bytes = instances.size() * sizeof(MirrorInstance);
@@ -66,6 +57,10 @@ void Scene::Impl::allocateReflection() {
 }
 
 void Scene::Impl::drawReflection(const Frame &f) {
+    if (!courtReflection) {
+        allocateReflection();
+        rebindCourtReflection();
+    }
     const auto &target = courtReflection->GetDesc();
     if (!mirror.pipeline) {
         mirror = make("MirrorVS", "MirrorPS", &target.Format, 1, true, true);
@@ -82,11 +77,11 @@ void Scene::Impl::drawReflection(const Frame &f) {
         setResource(mirror.resources, "Mirror", mirrorConstants, SHADER_TYPE_VERTEX);
     }
     const auto &arena = activeArena();
-    std::vector<MirrorInstance> instances;
-    std::vector<MirrorCommand> commands;
+    auto &instances = mirrorInstancesCpu;
+    auto &commands = mirrorCommandsCpu;
     const auto capacity = arena.draws.size() + shared.venue.draws.size() + frameRobotOpaqueDraws.size();
-    instances.reserve(capacity);
-    commands.reserve(capacity);
+    if (instances.capacity() < capacity) instances.reserve(capacity);
+    if (commands.capacity() < capacity) commands.reserve(capacity);
 
     auto *rtv = courtReflection->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET);
     auto *dsv = mirrorDepth->GetDefaultView(TEXTURE_VIEW_DEPTH_STENCIL);
@@ -160,7 +155,7 @@ void Scene::Impl::drawReflection(const Frame &f) {
             ctx->SetIndexBuffer(indices, 0, kTransition);
             for (auto i = first; i < end; ++i) {
                 const auto &cmd = commands[i];
-                DrawIndexedAttribs args{cmd.count, VT_UINT32, DRAW_FLAG_VERIFY_ALL | DRAW_FLAG_DYNAMIC_RESOURCE_BUFFERS_INTACT};
+                DrawIndexedAttribs args{cmd.count, VT_UINT32, kDrawFlags | DRAW_FLAG_DYNAMIC_RESOURCE_BUFFERS_INTACT};
                 args.FirstIndexLocation = cmd.first;
                 args.FirstInstanceLocation = i;
                 ctx->DrawIndexed(args);

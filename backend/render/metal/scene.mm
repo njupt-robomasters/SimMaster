@@ -33,22 +33,21 @@ Mat jointPose(const mjcf::Pose &pose) {
         for (int col = 0; col < 4; ++col) result.columns[col][row] = pose.data[row][col];
     return result;
 }
-std::vector<Mat> pose(const Model &model, const RobotRenderState &r) {
-    std::vector<Mat> matrices;
-    matrices.reserve(model.bones.size());
-    const Mat base = move(r.chassisPos) * rotate({0,1,0},r.chassisYaw) *
-                     rotate({0,0,1},r.chassisPitch) * rotate({1,0,0},r.chassisRoll);
-    for (const auto &bone : model.bones) {
+void computePose(const Model &model, const RobotRenderState &r, std::vector<Mat> &matrices) {
+    matrices.resize(model.bones.size());
+    const simd_quatf q = simd_normalize(simd_quaternion(r.chassisQuat[0], r.chassisQuat[1], r.chassisQuat[2], r.chassisQuat[3]));
+    const Mat base = move(r.chassisPos) * simd_matrix4x4(q);
+    for (size_t bi = 0; bi < model.bones.size(); ++bi) {
+        const auto &bone = model.bones[bi];
         Mat link = bone.parent < 0 ? base : matrices[bone.parent] * move(bone.pivot);
         if (bone.jointIndex >= 0) {
             const auto i = size_t(bone.jointIndex);
-            const float q = bone.jointScale * (i < r.jointPositions.size() ? r.jointPositions[i] : bone.restValue);
-            const Point axis{bone.axis[0],bone.axis[1],bone.axis[2]};
-            link = link * (bone.slide ? move({axis[0]*q,axis[1]*q,axis[2]*q}) : rotate(axis,q));
+            const float qVal = bone.jointScale * (i < r.jointPositions.size() ? r.jointPositions[i] : bone.restValue);
+            const Point axis{bone.axis[0], bone.axis[1], bone.axis[2]};
+            link = link * (bone.slide ? move({axis[0] * qVal, axis[1] * qVal, axis[2] * qVal}) : rotate(axis, qVal));
         }
-        matrices.push_back(link);
+        matrices[bi] = link;
     }
-    return matrices;
 }
 V teamLed(int team) { return team == 0 ? V{1,.006f,.002f,3.6f} : V{.008f,.055f,1,3.6f}; }
 constexpr V green = {.01558f,1,.34096f,3};
@@ -186,20 +185,34 @@ Constants cameraConstants(const CameraState &camera, const ViewSettings &setting
             {float(sensor || settings.preset == 2),float(settings.preset),float(hasVenue),0}};
 }
 
+void prepareSceneScratch(Assets &assets, const FrameState &frame, SceneScratch &scratch) {
+    scratch.propPoses = assets.assembly.transforms(frame.props);
+    const size_t n = frame.robots.size();
+    scratch.robotModels.assign(n, nullptr);
+    if (scratch.robotBones.size() < n) scratch.robotBones.resize(n);
+    for (size_t i = 0; i < n; ++i) {
+        const auto &r = frame.robots[i];
+        if (!r.visible) continue;
+        if (const auto *model = assets.robot(r.profileId)) {
+            scratch.robotModels[i] = model;
+            computePose(*model, r, scratch.robotBones[i]);
+        }
+    }
+}
+
 void encodeScene(id<MTLRenderCommandEncoder> e, Assets &assets, const FrameState &frame,
-                 const IndustrialView *view,
+                 const SceneScratch &scratch, const IndustrialView *view,
                  id<MTLRenderPipelineState> glass, id<MTLDepthStencilState> translucent) {
     const bool shadowMap = !view;
     const auto hiddenLayers = view ? hiddenVenueLayers(view->eye[0], view->eye[1], view->eye[2],
                                                        view->forward[0], view->cameraMode) : 0;
     if (!shadowMap) [e setFragmentTexture:assets.environment atIndex:3];
-    const auto poses = assets.assembly.transforms(frame.props);
-    auto draw = [&](const Model &model, bool isProp, const RobotRenderState *robot, bool blend = false) {
+    const auto &poses = scratch.propPoses;
+    auto draw = [&](const Model &model, bool isProp, const RobotRenderState *robot,
+                    const std::vector<Mat> *matrices = nullptr, bool blend = false) {
         if (!model.vertices) return;
         [e setVertexBuffer:model.vertices offset:0 atIndex:0];
         if (!shadowMap) [e setFragmentTexture:model.atlas atIndex:1];
-        std::vector<Mat> matrices;
-        if (robot) matrices = pose(model,*robot);
         for (const auto &d : model.draws) {
             if ((d.role == 10 || d.transparent) != blend || (d.venueLayers & hiddenLayers)) continue;
             if (robot && (!view || view->owner.empty() ? robot->hidePitchInFpv : robot->id == view->owner) &&
@@ -211,9 +224,9 @@ void encodeScene(id<MTLRenderCommandEncoder> e, Assets &assets, const FrameState
             if (isProp) {
                 m.model = jointPose(poses[d.joint]);
                 propMaterial(m, d, frame.props);
-            } else if (robot) {
-                m.model = matrices[d.joint];
-                robotMaterial(m,d,*robot,frame.simulationNs);
+            } else if (robot && matrices) {
+                m.model = (*matrices)[d.joint];
+                robotMaterial(m, d, *robot, frame.simulationNs);
             }
             [e setVertexBytes:&m length:sizeof(m) atIndex:2];
             if (!shadowMap) {
@@ -225,25 +238,29 @@ void encodeScene(id<MTLRenderCommandEncoder> e, Assets &assets, const FrameState
                          indexBuffer:model.indices indexBufferOffset:d.first * sizeof(uint32_t)];
         }
     };
-    draw(assets.field,false,nullptr);
-    for (const auto &prop : assets.props) draw(prop,true,nullptr);
-    for (const auto &r : frame.robots) {
-        if (!r.visible) continue;
-        if (const auto *model = assets.robot(r.profileId)) draw(*model,false,&r);
+    draw(assets.field, false, nullptr);
+    for (const auto &prop : assets.props) draw(prop, true, nullptr);
+    for (size_t i = 0; i < frame.robots.size(); ++i) {
+        const auto *model = i < scratch.robotModels.size() ? scratch.robotModels[i] : nullptr;
+        if (!model) continue;
+        draw(*model, false, &frame.robots[i], &scratch.robotBones[i]);
     }
     if (!shadowMap) {
-        draw(assets.perimeter,false,nullptr);
-        draw(assets.venue,false,nullptr);
+        draw(assets.perimeter, false, nullptr);
+        draw(assets.venue, false, nullptr);
         if (glass) {
             [e setRenderPipelineState:glass];
             [e setDepthStencilState:translucent];
-            draw(assets.venue,false,nullptr,true);
-            for (const auto &prop : assets.props) draw(prop,true,nullptr,true);
+            draw(assets.venue, false, nullptr, nullptr, true);
+            for (const auto &prop : assets.props) draw(prop, true, nullptr, nullptr, true);
         }
     }
 }
 
 void Projectiles::prepare(id<MTLDevice> device, const FrameState &frame) {
+    const double simSec = double(frame.simulationNs) * 1.e-9;
+    if (clockOriginSec < 0.0 || (frame.resting.empty() && std::abs(simSec - clockOriginSec) > 3600.0))
+        clockOriginSec = std::floor(simSec / 11.0) * 11.0;
     struct Shot { V center, velocity, state; };
     auto upload = [&](id<MTLBuffer> buffer, const auto &shots, size_t capacity) -> id<MTLBuffer> {
         if (shots.empty()) return buffer;
@@ -251,21 +268,23 @@ void Projectiles::prepare(id<MTLDevice> device, const FrameState &frame) {
         if (!buffer) throw std::runtime_error("Metal projectile buffer allocation failed");
         auto dst = static_cast<Shot *>(buffer.contents);
         for (const auto &p : shots) {
-            *dst++ = {vector(p.position,p.radius),vector(p.velocity,float(p.luminous)),
-                      {float(p.sleeping),p.spawnClockSec,p.ageSeconds,0}};
+            const float relSpawn = float(p.spawnClockSec - clockOriginSec);
+            *dst++ = {vector(p.position, p.radius), vector(p.velocity, float(p.luminous)),
+                      {float(p.sleeping), relSpawn, p.ageSeconds, 0}};
         }
         return buffer;
     };
     if (restingRevision != frame.restingRevision) {
-        resting = upload(resting,frame.resting,MaxRestingSlots);
+        resting = upload(resting, frame.resting, MaxRestingSlots);
         restingRevision = frame.restingRevision;
     }
-    flying = upload(flying,frame.flying,MaxProjectileUpdates);
+    flying = upload(flying, frame.flying, MaxProjectileUpdates);
 }
 
 void Projectiles::draw(id<MTLRenderCommandEncoder> e, const FrameState &frame, id<MTLDepthStencilState> translucent) {
     if (frame.flying.empty() && frame.resting.empty()) return;
-    const float clock = float(double(frame.simulationNs) * 1.e-9);
+    const double origin = clockOriginSec >= 0.0 ? clockOriginSec : 0.0;
+    const float clock = float(double(frame.simulationNs) * 1.e-9 - origin);
     [e setVertexBytes:&clock length:sizeof(clock) atIndex:3];
     if (!frame.resting.empty()) {
         [e setVertexBuffer:resting offset:0 atIndex:0];

@@ -32,8 +32,6 @@ import {
   RETICLE_NUMERIC_FONT,
   RETICLE_OUTER_ARC_RX,
   RETICLE_OUTER_ARC_RY,
-  RETICLE_RESERVE_COLOR,
-  RETICLE_RESERVE_FONT,
   RETICLE_TEXT_SHADOW_BLUR,
   RETICLE_TEXT_SHADOW_COLOR,
   RETICLE_VALUE_COLOR,
@@ -372,13 +370,13 @@ describe('FPV Right-Flank Reticle Telemetry Box Parity (HeatReticleCanvas)', () 
     expect(layout).not.toHaveBeenCalled();
     expect(resizeListeners()).toBe(initialListeners);
 
-    for (const [ammo, reserve] of [[98, 0], [98, 12], [97, 0]]) {
+    for (const ammo of [98, 97]) {
       clear.mockClear();
       texts.length = 0;
-      act(() => mountedRoot!.render(render(20, ammo, reserve)));
+      act(() => mountedRoot!.render(render(20, ammo, 12)));
       expect(clear).toHaveBeenCalledTimes(2);
       expect(texts.map((row) => row.text)).toContain(String(ammo));
-      expect(texts.at(-1)?.text).toBe(reserve ? '+' + reserve : String(ammo));
+      expect(texts.at(-1)?.text).toBe(String(ammo));
     }
     texts.length = 0;
     layout.mockReturnValue(1201);
@@ -569,7 +567,7 @@ describe('FPV Right-Flank Reticle Telemetry Box Parity (HeatReticleCanvas)', () 
     expect(ammoVal.fillStyle).toBe(RETICLE_VALUE_COLOR);
   });
 
-  it('draws official 5-row box (boxH = 146) with green #00EE8B +N reserve and red #FF5252 alerts', () => {
+  it('draws official 4-row box (boxH = 128) with red #FF5252 alerts and omits duplicate +N reserve', () => {
     const recorder = createRecordingCanvasContext();
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(recorder.ctx as never);
     Object.defineProperty(window, 'innerWidth', { value: 1920, configurable: true });
@@ -586,7 +584,7 @@ describe('FPV Right-Flank Reticle Telemetry Box Parity (HeatReticleCanvas)', () 
 
     const cx = 960;
     const cy = 540;
-    const expectedLayout = computeReticleBoxLayout(cx, cy, true);
+    const expectedLayout = computeReticleBoxLayout(cx, cy, false);
 
     const boxStroke = recorder.draws.find(
       (d) => d.op === 'stroke' && d.style === RETICLE_BOX_STROKE_STYLE,
@@ -595,12 +593,12 @@ describe('FPV Right-Flank Reticle Telemetry Box Parity (HeatReticleCanvas)', () 
     expect(boxStroke!.path[0]).toEqual({
       kind: 'moveTo',
       x: expectedLayout.leftTopX,
-      y: cy - 73,
+      y: expectedLayout.topY,
     });
     expect(boxStroke!.path[boxStroke!.path.length - 1]).toEqual({
       kind: 'lineTo',
       x: expectedLayout.leftBottomX,
-      y: cy + 73,
+      y: expectedLayout.bottomY,
     });
 
     expect(recorder.texts.map((t) => t.text)).toEqual([
@@ -608,19 +606,15 @@ describe('FPV Right-Flank Reticle Telemetry Box Parity (HeatReticleCanvas)', () 
       '31.2',
       '允许发弹量',
       '0',
-      '+150',
     ]);
     expect(recorder.texts.map((t) => t.y)).toEqual([
-      cy - 55,
-      cy - 27.5,
-      cy - 1,
-      cy + 26.5,
-      cy + 54.5,
+      cy - 41,
+      cy - 15,
+      cy + 13,
+      cy + 39,
     ]);
     expect(recorder.texts[1].fillStyle).toBe(RETICLE_ALERT_COLOR);
     expect(recorder.texts[3].fillStyle).toBe(RETICLE_ALERT_COLOR);
-    expect(recorder.texts[4].font).toBe(RETICLE_RESERVE_FONT);
-    expect(recorder.texts[4].fillStyle).toBe(RETICLE_RESERVE_COLOR);
   });
 });
 
@@ -636,7 +630,7 @@ describe('Bottom-Right Minimap & Stacked Console / Input Strip Flush Alignment',
       React.createElement(MinimapOverlay, {
         snapshot: snap,
         viewerTeam: 'red',
-        minimapVisibility: 1,
+        assistInfoEnhanced: false,
         robots: [],
         hudScale: 1,
         rightDockSlot: React.createElement(HudConsole, { defaultTab: 'referee' }),
@@ -663,7 +657,7 @@ describe('Bottom-Right Minimap & Stacked Console / Input Strip Flush Alignment',
       React.createElement(MinimapOverlay, {
         snapshot: snap,
         viewerTeam: 'red',
-        minimapVisibility: 1,
+        assistInfoEnhanced: false,
         robots: [],
         hudScale: scale720,
         showMouseStrip: true,
@@ -742,7 +736,7 @@ describe('Wave 6C Sweep A — Hit Direction Azimuth, Outpost 1000 HP Seed, BigMa
       React.createElement(BigMapOverlay, {
         snapshot: snap3v3,
         viewerTeam: 'red',
-        minimapVisibility: 2,
+        assistInfoEnhanced: true,
         robots: [],
       }),
     );
@@ -756,7 +750,7 @@ describe('Wave 6C Sweep A — Hit Direction Azimuth, Outpost 1000 HP Seed, BigMa
       React.createElement(BigMapOverlay, {
         snapshot: snap3v3,
         viewerTeam: 'red',
-        minimapVisibility: 2,
+        assistInfoEnhanced: true,
         robots: [],
         onTacticalMove: () => {},
       }),
@@ -805,7 +799,7 @@ describe('Wave 6C Sweep A — Hit Direction Azimuth, Outpost 1000 HP Seed, BigMa
       React.createElement(MinimapOverlay, {
         snapshot: snap3v3,
         viewerTeam: 'red',
-        minimapVisibility: 2,
+        assistInfoEnhanced: true,
         robots: [
           { robotId: 3, team: 'red', x: 2, y: 0, yawRad: 0, isAlive: true, isLocalPlayer: true },
           { robotId: 103, team: 'blue', x: -2, y: 0, yawRad: Math.PI, isAlive: true },

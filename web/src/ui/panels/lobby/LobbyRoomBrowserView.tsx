@@ -111,7 +111,14 @@ export function LobbyRoomBrowserView({
           rightSlot={<LobbyIdentityBar copiedKey={copiedKey} onCopyText={onCopyText} />}
         />
 
-        <div data-menu-grid className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[1.52fr_1fr] gap-4 overflow-hidden">
+        <div
+          data-menu-grid
+          className={`flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[1.52fr_1fr] gap-4 ${
+            handheld
+              ? 'overflow-hidden'
+              : 'overflow-y-auto lg:overflow-hidden sm-scroll content-start lg:content-stretch pr-0.5 lg:pr-0'
+          }`}
+        >
           <RoomDirectory joiningKey={joiningKey} onJoin={handleJoinEntry} />
           <DirectJoinCard busy={joiningKey !== null} connecting={joiningKey === CODE_JOIN} onJoin={joinByCode} />
         </div>

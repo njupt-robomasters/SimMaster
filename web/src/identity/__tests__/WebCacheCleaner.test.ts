@@ -13,7 +13,8 @@ import {
   type IndexedDbFactoryLike,
 } from '../index';
 
-const PRIVATE_DB = 'simmaster-identity-protected';
+const LEGACY_IDENTITY_DB = 'simmaster-identity-vault';
+const FOREIGN_IDENTITY_DB = 'simmaster-identity-protected';
 
 class InMemoryEnumerableStorage implements EnumerableStorageLike {
   readonly map = new Map<string, string>();
@@ -179,22 +180,27 @@ describe('One-Click Clear All Web Caches (Hard-Exempting Identity Private Key)',
     const caches = new InMemoryCacheStorage();
     const idb = new InMemoryIndexedDbFactory();
 
-    // 1. Create a real user identity backed by both protected localStorage & isolated simmaster-identity IDB
+    // 1. Create a real user identity backed by both active localStorage key & simmaster-identity IDB.
+    // createIdentity() must await Vault persistence before resolving (no setTimeout delay needed).
     expect(IDENTITY_VAULT_DB_NAME).toBe('simmaster-identity');
     const serviceA = new IdentityService({
       storage: local,
       indexedDB: idb as unknown as IDBFactory,
     });
     const created = await serviceA.createIdentity('Protected Pilot');
-    // Allow async vault mirror write to flush
-    await new Promise((r) => setTimeout(r, 15));
 
-    // All identity storage is protected from general cache cleaning.
-    idb.seedDatabase(PRIVATE_DB, 'identities', 'primary', {
+    // Legacy or unknown identity DB/key names are NOT exempted under zero-backward-compat rules.
+    idb.seedDatabase(LEGACY_IDENTITY_DB, 'identities', 'primary', {
       id: 'primary',
       record: created,
       updatedAtMs: Date.now(),
     });
+    idb.seedDatabase(FOREIGN_IDENTITY_DB, 'identities', 'primary', {
+      id: 'primary',
+      record: created,
+      updatedAtMs: Date.now(),
+    });
+    local.setItem('simmaster.identity.v1', '{"legacy":true}');
 
     // 2. Populate non-identity caches, logs, session state, relays, language, etc.
     local.setItem('SIMMASTER_SESSION_V2', JSON.stringify({ screen: 'arena' }));
@@ -256,25 +262,25 @@ describe('One-Click Clear All Web Caches (Hard-Exempting Identity Private Key)',
     expect(local.getItem('simmaster.relays.v1')).toBeNull();
     expect(local.getItem('simmaster.prefs.v1')).toBeNull();
     expect(local.getItem('simmaster.language')).toBeNull();
+    expect(local.getItem('simmaster.identity.v1')).toBeNull();
     expect(session.getItem('SIMMASTER_SESSION_V2')).toBeNull();
-    expect(result.removedLocalStorageKeys.length).toBe(7);
+    expect(result.removedLocalStorageKeys.length).toBe(8);
 
     expect(unregisterSpy).toHaveBeenCalledTimes(1);
     expect(result.unregisteredServiceWorkers).toBe(1);
     expect(reloadSpy).toHaveBeenCalledTimes(1);
     expect(result.reloaded).toBe(true);
 
-    // 5. HARD EXEMPTION ASSERTIONS: User's private key & publicPlayerId are 100% INTACT!
+    // 5. HARD EXEMPTION ASSERTIONS: ONLY the active Ed25519 identity DB & key are preserved; legacy DBs are deleted!
     expect(result.identityPreserved).toBe(true);
     expect(result.preservedLocalStorageKeys).toEqual([IDENTITY_STORAGE_KEY]);
-    expect(result.preservedIndexedDbNames.sort()).toEqual([
-      IDENTITY_VAULT_DB_NAME,
-      PRIVATE_DB,
-    ]);
+    expect(result.preservedIndexedDbNames).toEqual([IDENTITY_VAULT_DB_NAME]);
     expect(idb.deletedCalls).not.toContain(IDENTITY_VAULT_DB_NAME);
-    expect(idb.deletedCalls).not.toContain(PRIVATE_DB);
+    expect(idb.deletedCalls).toContain(LEGACY_IDENTITY_DB);
+    expect(idb.deletedCalls).toContain(FOREIGN_IDENTITY_DB);
     expect(idb.dbs.has(IDENTITY_VAULT_DB_NAME)).toBe(true);
-    expect(idb.dbs.has(PRIVATE_DB)).toBe(true);
+    expect(idb.dbs.has(LEGACY_IDENTITY_DB)).toBe(false);
+    expect(idb.dbs.has(FOREIGN_IDENTITY_DB)).toBe(false);
 
     const vaultAfter = await loadIdentityFromVault({ indexedDB: idb as unknown as IDBFactory });
     expect(vaultAfter?.publicPlayerId).toBe(created.publicPlayerId);
@@ -298,7 +304,7 @@ describe('One-Click Clear All Web Caches (Hard-Exempting Identity Private Key)',
     expect(restored.privateKeyB64).toBe(created.privateKeyB64);
   });
 
-  it('recovers identity from isolated simmaster-identity-vault if localStorage was wiped externally, and only deletes vault on explicit clearIdentityAsync()', async () => {
+  it('recovers identity from isolated simmaster-identity vault if localStorage was wiped externally, and only deletes vault on explicit clearIdentityAsync()', async () => {
     const local = new InMemoryEnumerableStorage();
     const idb = new InMemoryIndexedDbFactory();
 
@@ -307,7 +313,6 @@ describe('One-Click Clear All Web Caches (Hard-Exempting Identity Private Key)',
       indexedDB: idb as unknown as IDBFactory,
     });
     const created = await serviceA.createIdentity('Vault Pilot');
-    await new Promise((r) => setTimeout(r, 15));
 
     // Simulate external localStorage wipe (e.g. browser privacy cleaner) while IDB vault survives
     local.removeItem(IDENTITY_STORAGE_KEY);
@@ -355,9 +360,9 @@ describe('One-Click Clear All Web Caches (Hard-Exempting Identity Private Key)',
   it('does not read identities from other databases', async () => {
     const idb = new InMemoryIndexedDbFactory();
     const created = await new IdentityService({ storage: new InMemoryEnumerableStorage() }).createIdentity('Private Pilot');
-    idb.seedDatabase(PRIVATE_DB, 'identities', 'primary', { id: 'primary', record: created, updatedAtMs: Date.now() });
+    idb.seedDatabase(FOREIGN_IDENTITY_DB, 'identities', 'primary', { id: 'primary', record: created, updatedAtMs: Date.now() });
     expect(await loadIdentityFromVault({ indexedDB: idb as unknown as IDBFactory })).toBeNull();
-    expect(idb.dbs.has(PRIVATE_DB)).toBe(true);
+    expect(idb.dbs.has(FOREIGN_IDENTITY_DB)).toBe(true);
   });
 
   it('invokes Desktop IPC clearCache() (deleting render shader cache), preserves Ed25519 identity, and formats user-facing feedback', async () => {
@@ -368,7 +373,6 @@ describe('One-Click Clear All Web Caches (Hard-Exempting Identity Private Key)',
       indexedDB: idb as unknown as IDBFactory,
     });
     const created = await service.createIdentity('Desktop Shader Pilot');
-    await new Promise((r) => setTimeout(r, 15));
     local.setItem('simmaster.prefs.v1', JSON.stringify({ activeRenderBackendId: 'render-shm' }));
 
     const desktopClearResult: DesktopClearCacheResult = {
@@ -440,7 +444,6 @@ describe('One-Click Clear All Web Caches (Hard-Exempting Identity Private Key)',
       indexedDB: idb as unknown as IDBFactory,
     });
     const created = await service.createIdentity('Resilient Pilot');
-    await new Promise((r) => setTimeout(r, 15));
 
     const result = await clearAllWebCachesPreservingIdentity({
       localStorage: local,

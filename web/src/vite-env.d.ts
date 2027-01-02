@@ -17,7 +17,6 @@ declare global {
       exportLogsPreview: () => Promise<{ sizeBytes: number; files: string[] }>;
       getAssetCacheSummary: () => Promise<unknown>;
       triggerTestSlowdown: (enabled: boolean) => void;
-      verifyIdentityRoundTrip: (name: string) => Promise<{ publicPlayerId: string; importedId: string; matched: boolean }>;
     };
   }
 }

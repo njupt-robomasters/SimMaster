@@ -64,39 +64,43 @@ export class RefereePacketLatch {
       values: continuousValues as Record<string, number>,
     };
 
-    for (const entry of REFEREE_PACKET_ENTRIES) {
+    for (let eIdx = 0; eIdx < REFEREE_PACKET_ENTRIES.length; eIdx += 1) {
+      const entry = REFEREE_PACKET_ENTRIES[eIdx];
       const { packet, hz, signals } = entry;
-      const candidate: Record<string, number> = {};
-      let hasAnyCandidate = false;
+      const packetId = packet.id;
+      let candidate: Record<string, number> | null = null;
 
-      for (const sig of signals) {
+      for (let sIdx = 0; sIdx < signals.length; sIdx += 1) {
+        const sig = signals[sIdx];
         const rawVal = resolveSampleSignalValue(rawWrapper, sig);
         if (rawVal !== undefined) {
+          if (candidate === null) candidate = {};
           candidate[sig.fieldName] = quantizeSignalValue(rawVal, sig);
-          hasAnyCandidate = true;
         }
       }
 
-      const prevLatched = this.latchedValuesByPacket.get(packet.id);
-      if (!hasAnyCandidate) {
+      const prevLatched = this.latchedValuesByPacket.get(packetId);
+      if (candidate === null) {
         if (prevLatched) {
-          for (const [k, v] of Object.entries(prevLatched)) {
-            out[k] = v;
+          for (let sIdx = 0; sIdx < signals.length; sIdx += 1) {
+            const key = signals[sIdx].fieldName;
+            const val = prevLatched[key];
+            if (val !== undefined) out[key] = val;
           }
         }
         continue;
       }
 
-      const prevRaw = this.prevRawByPacket.get(packet.id);
+      const prevRaw = this.prevRawByPacket.get(packetId);
       let shouldTransmit = false;
 
       if (hz > 0) {
         const slot = computeRefereePacketSlot(timestampS, hz);
-        const lastSlot = this.lastSlotByPacket.get(packet.id);
+        const lastSlot = this.lastSlotByPacket.get(packetId);
         shouldTransmit = lastSlot === undefined || slot !== lastSlot;
 
         // Native RefereeLink.cs:89 — 0x0104 referee_warning transmits at 1 Hz AND immediately on penalty change
-        if (!shouldTransmit && packet.id === '0x0104' && prevLatched) {
+        if (!shouldTransmit && packetId === '0x0104' && prevLatched) {
           if (
             candidate.level !== prevLatched.level ||
             candidate.offending_robot_id !== prevLatched.offending_robot_id ||
@@ -107,21 +111,21 @@ export class RefereePacketLatch {
         }
 
         if (shouldTransmit) {
-          this.lastSlotByPacket.set(packet.id, slot);
+          this.lastSlotByPacket.set(packetId, slot);
         }
       } else {
         // Event-triggered packet (hz === 0)
         if (prevLatched === undefined) {
           shouldTransmit = true;
           if (
-            packet.id === '0x0002' &&
+            packetId === '0x0002' &&
             ((candidate.winner ?? 0) !== 0 || continuousValues.game_progress === 5)
           ) {
             this.matchFinishedLatched = true;
           }
         } else {
           shouldTransmit = this.shouldTriggerEventPacket(
-            packet.id,
+            packetId,
             candidate,
             prevLatched,
             prevRaw,
@@ -130,20 +134,30 @@ export class RefereePacketLatch {
         }
       }
 
-      this.prevRawByPacket.set(packet.id, candidate);
+      this.prevRawByPacket.set(packetId, candidate);
 
       if (shouldTransmit) {
-        const nextLatched: Record<string, number> = {
-          ...(prevLatched ?? {}),
-          ...candidate,
-        };
-        this.latchedValuesByPacket.set(packet.id, nextLatched);
-        for (const [k, v] of Object.entries(nextLatched)) {
-          out[k] = v;
+        let latched = prevLatched;
+        if (!latched) {
+          latched = {};
+          this.latchedValuesByPacket.set(packetId, latched);
+        }
+        for (let sIdx = 0; sIdx < signals.length; sIdx += 1) {
+          const key = signals[sIdx].fieldName;
+          const nextVal = candidate[key];
+          if (nextVal !== undefined) {
+            latched[key] = nextVal;
+            out[key] = nextVal;
+          } else {
+            const heldVal = latched[key];
+            if (heldVal !== undefined) out[key] = heldVal;
+          }
         }
       } else if (prevLatched) {
-        for (const [k, v] of Object.entries(prevLatched)) {
-          out[k] = v;
+        for (let sIdx = 0; sIdx < signals.length; sIdx += 1) {
+          const key = signals[sIdx].fieldName;
+          const val = prevLatched[key];
+          if (val !== undefined) out[key] = val;
         }
       }
     }

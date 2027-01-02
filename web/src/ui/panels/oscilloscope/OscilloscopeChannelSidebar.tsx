@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Check, Plus } from 'lucide-react';
 import type { OscilloscopeSample } from '@/contracts';
 import type { ResolvedScopeChannel, ScopeCategoryId } from './oscilloscopeTypes';
@@ -24,7 +24,7 @@ export interface OscilloscopeChannelSidebarProps {
  * Full-height 2-level cascading selector (`裁判系统` default + `中文名 (0xXXXX 英文名)` packets)
  * with a live scrollable list of all fields in the selected packet and one-click `+ 添加` / `已添加`.
  */
-export function OscilloscopeChannelSidebar({
+export const OscilloscopeChannelSidebar = React.memo(function OscilloscopeChannelSidebar({
   channels,
   cursorSample,
   livePreviewSample,
@@ -122,71 +122,122 @@ export function OscilloscopeChannelSidebar({
               <div
                 key={sig.id}
                 data-scope-field={sig.fieldName}
-                className={`flex items-center justify-between gap-1.5 px-1.5 py-1 rounded-[4px] border transition-colors ${
+                className={`px-1.5 py-1 rounded-[4px] border transition-colors ${
                   isAdded
                     ? 'bg-[#0D2333]/85 border-[#21455F]'
                     : 'bg-[#0A1828]/50 border-transparent hover:bg-[#0F2236] hover:border-[#233E5A]'
                 }`}
               >
-                <div
-                  className="min-w-0 flex-1 leading-tight"
-                  title={sig.wireType ? `${sig.zhLabel} (${sig.fieldName} · ${sig.wireType})` : sig.zhLabel}
-                >
-                  <div className="text-[11px] font-medium text-[#E8F3FE] truncate">
-                    {sig.zhLabel}
-                  </div>
-                  {sig.wireType && (
-                    <div className="flex items-center gap-1 min-w-0">
-                      <span className="font-mono text-[9.5px] text-[#7A9AB8] truncate">
+                {sig.wireType ? (
+                  <div className="space-y-0.5 leading-tight">
+                    <div className="flex items-center justify-between gap-1.5">
+                      <div
+                        className="flex items-center gap-1 min-w-0 flex-1"
+                        title={`${sig.zhLabel} (${sig.fieldName} · ${sig.wireType})`}
+                      >
+                        <span className="text-[11px] font-medium text-[#E8F3FE] truncate">
+                          {sig.zhLabel}
+                        </span>
+                        <span
+                          className="shrink-0 px-1 rounded-[2px] bg-[#10253A] border border-[#1E3B56] font-mono text-[8.5px] leading-[13px] text-[#68A8CC]"
+                          data-scope-field-type={sig.fieldName}
+                        >
+                          {sig.wireType}
+                        </span>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => (isAdded ? onRemoveChannel(sig.id) : onAddChannel(sig.id))}
+                        data-scope-add-field={sig.fieldName}
+                        data-scope-field-added={isAdded ? 'true' : 'false'}
+                        title={isAdded ? `点击移出示波器 (${sig.zhLabel})` : `添加到示波器 (${sig.zhLabel})`}
+                        className={`h-[21px] px-1.5 rounded-[4px] border text-[10.2px] font-medium inline-flex items-center gap-0.5 shrink-0 cursor-pointer transition-colors ${
+                          isAdded
+                            ? 'bg-[#10342A] border-[#36D97C]/50 text-[#86F2B8] hover:bg-[#3A2230] hover:border-[#FF7A90]/60 hover:text-[#FFB3BF]'
+                            : 'bg-[#0F3C54] border-[#00D4FF]/55 text-[#CCF6FF] hover:bg-[#165170] hover:border-[#00D4FF]'
+                        }`}
+                      >
+                        {isAdded ? (
+                          <>
+                            <span
+                              className="w-1.5 h-1.5 rounded-full shrink-0"
+                              style={{ backgroundColor: addedChannel?.color }}
+                            />
+                            <Check className="w-2.5 h-2.5 shrink-0" />
+                            <span>已添加</span>
+                          </>
+                        ) : (
+                          <>
+                            <Plus className="w-2.5 h-2.5 shrink-0" />
+                            <span>添加</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 min-w-0">
+                      <span
+                        className="font-mono text-[9.5px] text-[#7A9AB8] truncate min-w-0"
+                        title={sig.fieldName}
+                      >
                         {sig.fieldName}
                       </span>
                       <span
-                        className="shrink-0 px-1 rounded-[2px] bg-[#10253A] border border-[#1E3B56] font-mono text-[8.5px] leading-[13px] text-[#68A8CC]"
-                        data-scope-field-type={sig.fieldName}
+                        className="font-mono text-[10.5px] text-[#7CE6FC] sm-tabular text-right shrink-0"
+                        data-scope-field-value={sig.fieldName}
                       >
-                        {sig.wireType}
+                        {formatSignalValue(liveVal, sig)}
                       </span>
                     </div>
-                  )}
-                </div>
+                  </div>
+                ) : (
+                  <div className="flex items-center justify-between gap-1.5">
+                    <div className="min-w-0 flex-1 leading-tight" title={sig.zhLabel}>
+                      <div className="text-[11px] font-medium text-[#E8F3FE] truncate">
+                        {sig.zhLabel}
+                      </div>
+                    </div>
 
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <span
-                    className="font-mono text-[10.5px] text-[#7CE6FC] sm-tabular text-right min-w-[44px]"
-                    data-scope-field-value={sig.fieldName}
-                  >
-                    {formatSignalValue(liveVal, sig)}
-                  </span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span
+                        className="font-mono text-[10.5px] text-[#7CE6FC] sm-tabular text-right min-w-[44px]"
+                        data-scope-field-value={sig.fieldName}
+                      >
+                        {formatSignalValue(liveVal, sig)}
+                      </span>
 
-                  <button
-                    type="button"
-                    onClick={() => (isAdded ? onRemoveChannel(sig.id) : onAddChannel(sig.id))}
-                    data-scope-add-field={sig.fieldName}
-                    data-scope-field-added={isAdded ? 'true' : 'false'}
-                    title={isAdded ? `点击移出示波器 (${sig.zhLabel})` : `添加到示波器 (${sig.zhLabel})`}
-                    className={`h-[21px] px-1.5 rounded-[4px] border text-[10.2px] font-medium inline-flex items-center gap-0.5 cursor-pointer transition-colors ${
-                      isAdded
-                        ? 'bg-[#10342A] border-[#36D97C]/50 text-[#86F2B8] hover:bg-[#3A2230] hover:border-[#FF7A90]/60 hover:text-[#FFB3BF]'
-                        : 'bg-[#0F3C54] border-[#00D4FF]/55 text-[#CCF6FF] hover:bg-[#165170] hover:border-[#00D4FF]'
-                    }`}
-                  >
-                    {isAdded ? (
-                      <>
-                        <span
-                          className="w-1.5 h-1.5 rounded-full shrink-0"
-                          style={{ backgroundColor: addedChannel?.color }}
-                        />
-                        <Check className="w-2.5 h-2.5 shrink-0" />
-                        <span>已添加</span>
-                      </>
-                    ) : (
-                      <>
-                        <Plus className="w-2.5 h-2.5 shrink-0" />
-                        <span>添加</span>
-                      </>
-                    )}
-                  </button>
-                </div>
+                      <button
+                        type="button"
+                        onClick={() => (isAdded ? onRemoveChannel(sig.id) : onAddChannel(sig.id))}
+                        data-scope-add-field={sig.fieldName}
+                        data-scope-field-added={isAdded ? 'true' : 'false'}
+                        title={isAdded ? `点击移出示波器 (${sig.zhLabel})` : `添加到示波器 (${sig.zhLabel})`}
+                        className={`h-[21px] px-1.5 rounded-[4px] border text-[10.2px] font-medium inline-flex items-center gap-0.5 cursor-pointer transition-colors ${
+                          isAdded
+                            ? 'bg-[#10342A] border-[#36D97C]/50 text-[#86F2B8] hover:bg-[#3A2230] hover:border-[#FF7A90]/60 hover:text-[#FFB3BF]'
+                            : 'bg-[#0F3C54] border-[#00D4FF]/55 text-[#CCF6FF] hover:bg-[#165170] hover:border-[#00D4FF]'
+                        }`}
+                      >
+                        {isAdded ? (
+                          <>
+                            <span
+                              className="w-1.5 h-1.5 rounded-full shrink-0"
+                              style={{ backgroundColor: addedChannel?.color }}
+                            />
+                            <Check className="w-2.5 h-2.5 shrink-0" />
+                            <span>已添加</span>
+                          </>
+                        ) : (
+                          <>
+                            <Plus className="w-2.5 h-2.5 shrink-0" />
+                            <span>添加</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             );
           })}
@@ -194,4 +245,4 @@ export function OscilloscopeChannelSidebar({
       </div>
     </aside>
   );
-}
+});

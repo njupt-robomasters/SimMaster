@@ -7,6 +7,23 @@ import type {
 } from '@/contracts';
 import type { CreateActions } from './appState';
 
+function normalizeRelayWebSocketUrl(input: string): string {
+  const trimmed = typeof input === 'string' ? input.trim() : '';
+  if (!trimmed) {
+    throw new Error('Invalid relay URL: empty URL');
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error(`Invalid relay URL: ${trimmed}`);
+  }
+  if ((parsed.protocol !== 'ws:' && parsed.protocol !== 'wss:') || !parsed.hostname) {
+    throw new Error(`Invalid relay WebSocket protocol: ${parsed.protocol}`);
+  }
+  return parsed.href;
+}
+
 export interface RoomActions {
   setIdentity: (identity: PlayerIdentityRecord | null) => void;
   setRooms: (rooms: RoomDirectoryEntry[]) => void;
@@ -39,8 +56,14 @@ export const createRoomActions: CreateActions<RoomActions> = (set, get) => ({
   },
 
   addRelay: (kind, input) => {
-    const url = new URL(input).href;
-    const existing = get().relays.find(r => new URL(r.url).href === url);
+    const url = normalizeRelayWebSocketUrl(input);
+    const existing = get().relays.find((r) => {
+      try {
+        return new URL(r.url).href === url;
+      } catch {
+        return r.url === url;
+      }
+    });
     if (existing) return existing;
     const entry: RelayEndpointConfig = {
       id: `${kind}-${Date.now()}-${Math.floor(Math.random() * 1000)}`,

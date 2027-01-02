@@ -3,6 +3,7 @@ import { getInfantryAttributes2027, MatchWinReasonCode } from './RuleSet2027';
 import {
   applyRobotAttributes,
   emitRefereeEvent,
+  getCustomOverrideMask,
   isInfantryId,
   isPracticeStage,
   isHeavyId,
@@ -90,22 +91,22 @@ export function clearWarmupFieldState(state: RefereeRuntimeState): void {
     r.matchLockActive = old.ejected;
     r.chassisPriority = old.chassisPriority;
     r.weaponPriority = old.weaponPriority;
-    if (old.customPerformanceOverride) {
-      r.customPerformanceOverride = true;
-      r.maxHpOverride = old.maxHpOverride;
-      r.maxHp = old.maxHp;
-      r.powerLimitOverride = old.powerLimitOverride;
-      r.chassisPowerWatts = old.chassisPowerWatts;
-      r.heatLimitOverride = old.heatLimitOverride;
-      r.heatLimit = old.heatLimit;
-      r.coolingRateOverride = old.coolingRateOverride;
-      r.coolingPerSecond = old.coolingPerSecond;
-    } else if (isInfantryId(r.id)) {
+    r.maxHpOverride = old.maxHpOverride;
+    r.powerLimitOverride = old.powerLimitOverride;
+    r.heatLimitOverride = old.heatLimitOverride;
+    r.coolingRateOverride = old.coolingRateOverride;
+    r.customPerformanceOverride = getCustomOverrideMask(r) !== 0;
+    if (isInfantryId(r.id)) {
       applyRobotAttributes(
         r,
         getInfantryAttributes2027(state.rules.arenaId, r.level, old.chassisPriority, old.weaponPriority),
         false,
       );
+    } else {
+      if (r.maxHpOverride !== null) r.maxHp = r.maxHpOverride;
+      if (r.powerLimitOverride !== null) r.chassisPowerWatts = r.powerLimitOverride;
+      if (r.heatLimitOverride !== null) r.heatLimit = r.heatLimitOverride;
+      if (r.coolingRateOverride !== null) r.coolingPerSecond = r.coolingRateOverride;
     }
     r.hp = r.ejected ? 0 : r.maxHp;
   }

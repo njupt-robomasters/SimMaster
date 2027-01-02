@@ -73,6 +73,12 @@ function projectRobot(
   const isDisabled = preserveLocal
     ? (!isAlive || isRedCardEjected || (tr.chassisCutSeconds ?? r.chassisCutSeconds) > 0 || (tr.weaknessRemaining ?? r.weaknessRemainingSeconds) > 0)
     : (tr.disabled !== undefined ? Boolean(tr.disabled) : !isAlive || !isOnline);
+  const customOverrideMask =
+    tr.customOverrideMask !== undefined
+      ? tr.customOverrideMask
+      : tr.customOverride !== undefined
+        ? (tr.customOverride ? 0x0f : 0)
+        : r.customOverrideMask;
   return {
     ...r,
     hp,
@@ -90,7 +96,11 @@ function projectRobot(
       tr.chassisPowerLimitWatts > 0
         ? tr.chassisPowerLimitWatts
         : r.chassisPowerLimitWatts,
-    hasCustomPerformanceOverride: Boolean(tr.customOverride),
+    hasCustomPerformanceOverride:
+      customOverrideMask !== undefined
+        ? customOverrideMask !== 0
+        : Boolean(tr.customOverride ?? r.hasCustomPerformanceOverride),
+    customOverrideMask,
     chassisCutSeconds: tr.chassisCutSeconds ?? r.chassisCutSeconds,
     overpowerRemainingSeconds: tr.overpowerRemainingSeconds ?? r.overpowerRemainingSeconds,
     respawnRemainingSeconds: tr.respawn ?? r.respawnRemainingSeconds,

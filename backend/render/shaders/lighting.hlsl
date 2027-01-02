@@ -1,13 +1,6 @@
 #include "lighting.hlsli"
 
 float4 StudioPS(Vertex v):SV_Target {
-    if(inspection.x==2) return float4(.78,.80,.84,1);
-    if(inspection.x==3) return float4(normalize(v.n)*.5+.5,1);
-    if(inspection.x==4) return float4(.7,.76,.79,1);
-    if(inspection.x>=5) {
-        float3 part=animation.x==8 ? float3(1,.53,.13) : float3(.2,.71,.93);
-        return float4(part*(.55+.45*abs(dot(normalize(v.n),now.forward.xyz))),1);
-    }
     float cutoutAlpha = 1.;
     GBuffer surface = sampleMaterial(v, cutoutAlpha);
     float3 value=shadeSurface(v,surface).rgb;

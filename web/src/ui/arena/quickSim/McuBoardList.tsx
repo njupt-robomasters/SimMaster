@@ -8,10 +8,8 @@ import type { McuRuntimeTelemetry } from '@/store/types';
 import { McuBoardCard, sortMcuBoardsUpperFirst, type McuBoardCardProps } from '../McuBoardCard';
 
 function resolvePickedElfFilePath(file: File): string {
-  const { simmasterDesktop } = globalThis as typeof globalThis & {
-    simmasterDesktop?: { getPathForFile?: (f: File) => string };
-  };
-  const fromBridge = simmasterDesktop?.getPathForFile?.(file);
+  const desktopBridge = typeof window !== 'undefined' ? window.simmasterDesktop : undefined;
+  const fromBridge = desktopBridge?.getPathForFile?.(file);
   if (typeof fromBridge === 'string' && fromBridge.trim().length > 0) {
     return fromBridge.trim();
   }

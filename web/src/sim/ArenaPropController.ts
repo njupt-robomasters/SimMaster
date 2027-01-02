@@ -1,7 +1,12 @@
 import type { ArenaId, MatchSnapshot, RenderPropState } from '@/contracts';
 import type { PropPoseStateMsg } from '@/net/ProtoCodec';
 import type { RefereeEngine2027 } from './referee/RefereeEngine2027';
-import { advanceBuildings, applyBuildingCommand, syncBuildings } from './props/buildingProps';
+import {
+  advanceBuildings,
+  applyBuildingCommand,
+  resetAllBuildingCommits,
+  syncBuildings,
+} from './props/buildingProps';
 import { advanceCoreSide } from './props/coreMotion';
 import { applyCoreCommand } from './props/coreProps';
 import { advanceEnergyLights, advanceEnergyRotor, applyEnergyCommand, clearEnergyLights } from './props/energyProps';
@@ -77,7 +82,7 @@ export class ArenaPropController {
     switch (cmd.type) {
       case 'resetAll':
         this.resetAll();
-        return {};
+        return { refereeCommits: resetAllBuildingCommits() };
       case 'resetDevice':
         return resetDeviceState(this.props, cmd.device, cmd.team);
       case 'setEnergySpec':
@@ -158,21 +163,29 @@ export class ArenaPropController {
       this.propRevision += 1;
     }
 
-    let effect: PropCommandResult = {};
+    const commits: RefereeCommit[] = [];
     for (const cmd of decodePropCommands(prop)) {
       const result = this.applyCommand(cmd);
-      if (result.refereeAction !== undefined) effect = result;
+      if (result.refereeCommits?.length) {
+        commits.push(...result.refereeCommits);
+      } else if (result.refereeAction !== undefined && result.refereeValue !== undefined) {
+        commits.push({ refereeAction: result.refereeAction, refereeValue: result.refereeValue });
+      }
     }
-    return effect;
+    if (commits.length === 0) return {};
+    if (commits.length === 1) return commits[0];
+    return { ...commits[commits.length - 1], refereeCommits: commits };
   }
 
   hydrateFromPropStates(states: readonly PropPoseStateMsg[]): RefereeCommit[] {
     const commits: RefereeCommit[] = [];
     this.resetAll();
     for (const p of states) {
-      const { refereeAction, refereeValue } = this.applyPropPoseState(p);
-      if (refereeAction !== undefined && refereeValue !== undefined) {
-        commits.push({ refereeAction, refereeValue });
+      const result = this.applyPropPoseState(p);
+      if (result.refereeCommits?.length) {
+        commits.push(...result.refereeCommits);
+      } else if (result.refereeAction !== undefined && result.refereeValue !== undefined) {
+        commits.push({ refereeAction: result.refereeAction, refereeValue: result.refereeValue });
       }
     }
     return commits;

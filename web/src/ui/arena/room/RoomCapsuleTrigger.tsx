@@ -3,10 +3,13 @@ import { useI18n } from '@/i18n';
 import { SM_THEME } from '../arenaTheme';
 import { RoomAuthorityBadge } from './RoomAuthorityBadge';
 
+export type RoomCapsuleConnectionStatus = 'solo' | 'connected' | 'connecting' | 'error';
+
 export interface RoomCapsuleTriggerProps {
   expanded: boolean;
   canManageRoom: boolean;
   hasRoom: boolean;
+  connectionStatus?: RoomCapsuleConnectionStatus;
   capsuleTitle: string;
   roomCode?: string;
   copiedKey: string | null;
@@ -21,6 +24,7 @@ export function RoomCapsuleTrigger({
   expanded,
   canManageRoom,
   hasRoom,
+  connectionStatus,
   capsuleTitle,
   roomCode,
   copiedKey,
@@ -37,62 +41,70 @@ export function RoomCapsuleTrigger({
     t('hud.TotalPlayersWatching', playerCount + specCount, playerCount, specCount),
     hasRoom && roleBadgeText,
   ].filter(Boolean).join(' · ');
-  const isConnectingBadge = roleBadgeText === '连接中…';
-  const isErrorBadge = roleBadgeText === '未连接';
-  const roleBadgeColor = isErrorBadge ? '#FCA5A5'
-    : isConnectingBadge ? SM_THEME.blueBright
+  const resolvedStatus: RoomCapsuleConnectionStatus =
+    connectionStatus ?? (hasRoom ? 'connected' : 'solo');
+  const isConnecting = resolvedStatus === 'connecting';
+  const isError = resolvedStatus === 'error';
+  const roleBadgeColor = isError ? '#FCA5A5'
+    : isConnecting ? SM_THEME.blueBright
       : SM_THEME.roomMember;
-  const statusDotColor = isErrorBadge
+  const statusDotColor = isError
     ? SM_THEME.red
-    : hasRoom && !isConnectingBadge ? SM_THEME.greenBright : SM_THEME.blue;
+    : resolvedStatus === 'connected' ? SM_THEME.greenBright : SM_THEME.blue;
+  const borderColor = expanded ? '#00D4FF' : 'rgba(64, 114, 158, 0.50)';
 
   return (
     <div
-      role="button"
-      aria-label={label}
-      aria-expanded={expanded}
-      tabIndex={0}
-      onClick={onToggle}
-      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onToggle(); } }}
-      className="pointer-events-auto min-w-[172px] px-2.5 py-[5px] rounded-[6px] flex items-center justify-between gap-2.5 cursor-pointer transition-colors"
+      className="pointer-events-auto min-w-[172px] rounded-[6px] flex items-stretch transition-colors overflow-hidden"
       style={{
         backgroundColor: expanded ? 'rgba(17, 38, 56, 0.92)' : 'rgba(9, 15, 25, 0.80)',
-        border: `1px solid ${expanded ? '#00D4FF' : 'rgba(64, 114, 158, 0.50)'}`,
+        border: `1px solid ${borderColor}`,
         boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.06)',
       }}
-      title="房间成员、设置与出生排布"
-      data-room-capsule-trigger
+      data-room-capsule
     >
-      <div className="flex flex-col gap-[2px] min-w-0">
-        <div className="flex items-center gap-1.5 min-w-0">
-          <span className="w-[6px] h-[6px] rounded-full shrink-0" style={{ backgroundColor: statusDotColor }} />
-          <span className="text-[11.5px] leading-none font-semibold text-[#EFF5FC] truncate max-w-[164px]">{capsuleTitle}</span>
-          {roomCode && (
-            <button
-              type="button"
-              onClick={(e) => { e.stopPropagation(); onCopyCode(); }}
-              title="点击复制房间号"
-              data-capsule-room-code
-              className="inline-flex items-center gap-0.5 text-[10px] leading-none font-mono font-semibold text-[#7CE6FC] hover:text-white cursor-pointer shrink-0"
-            >
-              <span className="leading-none">#{roomCode}</span>
-              {copiedKey === 'capsule' ? <Check className="w-2.5 h-2.5 text-[#36D97C]" /> : <Copy className="w-2.5 h-2.5 opacity-80" />}
-            </button>
-          )}
+      <button
+        type="button"
+        aria-label={label}
+        aria-expanded={expanded}
+        onClick={onToggle}
+        className="flex-1 min-w-0 px-2.5 py-[5px] flex items-center justify-between gap-2.5 text-left cursor-pointer bg-transparent border-0"
+        style={{ borderColor }}
+        title="房间成员、设置与出生排布"
+        data-room-capsule-trigger
+      >
+        <div className="flex flex-col gap-[2px] min-w-0">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className="w-[6px] h-[6px] rounded-full shrink-0" style={{ backgroundColor: statusDotColor }} />
+            <span className="text-[11.5px] leading-none font-semibold text-[#EFF5FC] truncate max-w-[164px]">{capsuleTitle}</span>
+          </div>
+          <div className="flex items-center gap-1.5 pl-3 text-[10.5px] text-[#B8CCE0]">
+            <span>{t('hud.PlayersWatching', playerCount, specCount)}</span>
+            {hasRoom && (
+              <>
+                <span className="text-[#58708C]">·</span>
+                {canManageRoom && !isError && !isConnecting
+                  ? <RoomAuthorityBadge data-capsule-role-badge>{roleBadgeText}</RoomAuthorityBadge>
+                  : <span data-capsule-role-badge className="font-medium" style={{ color: roleBadgeColor }}>{roleBadgeText}</span>}
+              </>
+            )}
+          </div>
         </div>
-        <div className="flex items-center gap-1.5 pl-3 text-[10.5px] text-[#B8CCE0]">
-          <span>{t('hud.PlayersWatching', playerCount, specCount)}</span>
-          {hasRoom && (
-            <>
-              <span className="text-[#58708C]">·</span>
-              {canManageRoom && !isErrorBadge && !isConnectingBadge
-                ? <RoomAuthorityBadge data-capsule-role-badge>{roleBadgeText}</RoomAuthorityBadge>
-                : <span data-capsule-role-badge className="font-medium" style={{ color: roleBadgeColor }}>{roleBadgeText}</span>}
-            </>
-          )}
-        </div>
-      </div>
-      <span className="text-[12px] font-bold text-[#95B2CE] shrink-0">{expanded ? '▴' : '▾'}</span>
+        <span className="text-[12px] font-bold text-[#95B2CE] shrink-0">{expanded ? '▴' : '▾'}</span>
+      </button>
+      {roomCode && (
+        <button
+          type="button"
+          onClick={onCopyCode}
+          title="点击复制房间号"
+          aria-label={`复制房间号 #${roomCode}`}
+          data-capsule-room-code
+          className="px-2 border-l border-[#2B4C70]/75 inline-flex items-center gap-1 text-[10px] leading-none font-mono font-semibold text-[#7CE6FC] hover:text-white hover:bg-[#19304A]/65 cursor-pointer shrink-0 transition-colors"
+        >
+          <span className="leading-none">#{roomCode}</span>
+          {copiedKey === 'capsule' ? <Check className="w-2.5 h-2.5 text-[#36D97C]" /> : <Copy className="w-2.5 h-2.5 opacity-80" />}
+        </button>
+      )}
     </div>
   );
 }

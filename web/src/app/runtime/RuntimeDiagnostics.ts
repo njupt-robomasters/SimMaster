@@ -1,6 +1,5 @@
 import type { ArenaId, CameraMode, RenderBackendId } from '@/contracts';
 import type { AssetManager } from '@/assets';
-import { identityService } from '@/identity';
 import type { WebLocalSession } from '@/sim';
 import { useAppStore } from '@/store';
 import type { LocalEngineBridge } from './LocalEngineBridge';
@@ -103,17 +102,6 @@ export function installRuntimeDiagnostics(deps: RuntimeDiagnosticsDeps): void {
 
     triggerTestSlowdown: (enabled: boolean) => {
       deps.setTestSlowdownEnabled(enabled);
-    },
-
-    verifyIdentityRoundTrip: async (name: string) => {
-      const created = await identityService.createIdentity(name);
-      const imported = await identityService.importIdentityPem(created.identityCode);
-      useAppStore.getState().setIdentity(imported);
-      return {
-        publicPlayerId: created.publicPlayerId,
-        importedId: imported.publicPlayerId,
-        matched: created.publicPlayerId === imported.publicPlayerId,
-      };
     },
   };
 }

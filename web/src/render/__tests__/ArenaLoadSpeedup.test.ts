@@ -333,7 +333,7 @@ describe('ArenaSceneManager Speedup Part 2B: 1-Wave Parallel Load, Off-Thread Fl
     expect(goodBitmap.close).toHaveBeenCalledTimes(1);
   });
 
-  it('shares calibrated structural (lightRole=0) materials across prop joints & outpost instances while keeping interactive (lightRole>0) LEDs and matrix screens strictly independent', async () => {
+  it.each([true, false])('shares calibrated structural (lightRole=0) materials across prop joints & outpost instances while keeping interactive (lightRole>0) LEDs and matrix screens strictly independent (isWebGpu = %s)', async (isWebGpu) => {
     // 1. Build synthetic core.glb with 3 joints sharing both same-UUID and distinct-UUID identical structural mats,
     //    plus 2 independent role 7 slots (slot 0 vs slot 12)
     const coreScene = new THREE.Group();
@@ -441,7 +441,7 @@ describe('ArenaSceneManager Speedup Part 2B: 1-Wave Parallel Load, Off-Thread Fl
     } as unknown as AssetModelLoader;
 
     const scene = new THREE.Scene();
-    const mgr = new ArenaSceneManager(scene, mockLoader, false, 16, mockAssets);
+    const mgr = new ArenaSceneManager(scene, mockLoader, isWebGpu, 16, mockAssets);
     await mgr.loadArena('rmuc2027_7v7', 'none');
 
     const propsRoot = scene.getObjectByName('PropsRoot')!;
@@ -513,7 +513,13 @@ describe('ArenaSceneManager Speedup Part 2B: 1-Wave Parallel Load, Off-Thread Fl
     expect(blueScreen.emissive.b).toBe(1);
     expect(blueScreen.emissiveMap).toBeInstanceOf(THREE.Texture);
     expect(redScreen.emissiveMap).toBe(blueScreen.emissiveMap);
-    expect(redScreen.customProgramCacheKey()).not.toEqual(blueScreen.customProgramCacheKey());
+    if (isWebGpu) {
+      expect(redScreen.customProgramCacheKey()).not.toEqual(blueScreen.customProgramCacheKey());
+      expect(redBackplaneMat.customProgramCacheKey()).not.toEqual(blueBackplaneMat.customProgramCacheKey());
+    } else {
+      expect(redScreen.customProgramCacheKey()).toEqual(blueScreen.customProgramCacheKey());
+      expect(redBackplaneMat.customProgramCacheKey()).toEqual(blueBackplaneMat.customProgramCacheKey());
+    }
     // Core slot 0 & slot 12 animate independently along the wave
     const matSlot0 = ledSlot0.material as THREE.MeshStandardMaterial;
     const matSlot12 = ledSlot12.material as THREE.MeshStandardMaterial;
@@ -932,22 +938,29 @@ describe('Task 2 Forensic Bottlenecks: Meshopt Workers, Zero-Scan Bounds + LRU-2
 
     const batchMeshCounts: number[] = [];
     const batchLampVisible: boolean[] = [];
+    const lightingIsScene: boolean[] = [];
     const compiledMeshes = new Set<string>();
-    const compileAsync = vi.fn(async (targetScene: THREE.Object3D) => {
+    const compileAsync = vi.fn(async (targetScene: THREE.Object3D, _camera?: THREE.Camera, lightingScene?: THREE.Object3D) => {
       let visibleMeshes = 0;
       let lampVisible = false;
-      const visit = (n: THREE.Object3D) => {
+      const visitMeshes = (n: THREE.Object3D) => {
         if (!n.visible) return;
-        if (n.name === 'StationChamberLamp_Red') lampVisible = true;
         if ((n as THREE.Mesh).isMesh) {
           visibleMeshes += 1;
           compiledMeshes.add(n.name);
         }
-        for (const c of n.children) visit(c);
+        for (const c of n.children) visitMeshes(c);
       };
-      visit(targetScene);
+      const visitLights = (n: THREE.Object3D) => {
+        if (!n.visible) return;
+        if (n.name === 'StationChamberLamp_Red') lampVisible = true;
+        for (const c of n.children) visitLights(c);
+      };
+      visitMeshes(targetScene);
+      visitLights(lightingScene ?? targetScene);
       batchMeshCounts.push(visibleMeshes);
       batchLampVisible.push(lampVisible);
+      lightingIsScene.push(lightingScene === scene);
     });
 
     let fromCache = false;
@@ -976,6 +989,7 @@ describe('Task 2 Forensic Bottlenecks: Meshopt Workers, Zero-Scan Bounds + LRU-2
     expect(compileAsync).toHaveBeenCalledTimes(1 + expectedPropBatches);
     expect(batchMeshCounts.every((c) => c <= MAX_PROP_COMPILE_BATCH_NODES)).toBe(true);
     expect(batchLampVisible.every((v) => v === true)).toBe(true);
+    expect(lightingIsScene.every((v) => v === true)).toBe(true);
     expect(compiledMeshes.size).toBe(21);
 
     // Pass 2 (LRU assembled cache hit): skips ArenaRoot + PropsRoot -> 0 compileAsync calls!

@@ -1,4 +1,4 @@
-import type { MatchRobotSnapshot, MatchSnapshot } from '@/contracts';
+import { isFullCustomPerformanceOverride, type MatchRobotSnapshot, type MatchSnapshot, type TeamSide } from '@/contracts';
 import { isLivingGroundCompetitor } from '@/sim/referee/RuleSet2027';
 import {
   getRobotRoleLabel,
@@ -10,6 +10,10 @@ import {
 export interface TabMatchStatsModalProps {
   snapshot: MatchSnapshot;
   localRobotId?: number | null;
+  viewerTeam?: TeamSide;
+  isSpectator?: boolean;
+  /** When false and seated, hides the extra opposing-team gold readout in the Tab top header while preserving all official robot stats. */
+  assistInfoEnhanced?: boolean;
   hudScale?: number;
 }
 
@@ -141,7 +145,7 @@ function TeamRosterTable({
           const hp = Math.max(0, Math.round(r?.hp ?? 0));
           const hpRatio = r && r.maxHp > 0 ? Math.max(0, Math.min(1, hp / maxHp)) : 0;
           const clampedLevel = r ? Math.max(1, Math.min(10, Math.trunc(r.level || 1))) : 0;
-          const isCustomOverride = Boolean(r?.hasCustomPerformanceOverride);
+          const isCustomOverride = isFullCustomPerformanceOverride(r);
           const showLevel = Boolean(r && entry.supportsLevel && clampedLevel > 0 && !isCustomOverride);
           const isUnavailable = !r || !isOnline;
 
@@ -188,7 +192,7 @@ function TeamRosterTable({
                       L{clampedLevel}
                     </span>
                   )}
-                  {!showLevel && isCustomOverride && (
+                  {Boolean(r?.hasCustomPerformanceOverride) && (
                     <span
                       data-tab-custom-override={entry.robotId}
                       className="rounded-[2px] border border-cyan-400/50 bg-cyan-950/60 px-1.5 py-[1px] text-[10px] font-semibold text-cyan-200"
@@ -270,6 +274,9 @@ function TeamRosterTable({
 export function TabMatchStatsModal({
   snapshot,
   localRobotId = null,
+  viewerTeam,
+  isSpectator,
+  assistInfoEnhanced = true,
   hudScale = 1,
 }: TabMatchStatsModalProps) {
   const slots = computeDisplaySlots(snapshot);
@@ -277,7 +284,13 @@ export function TabMatchStatsModal({
   const blueRows = buildSortedTeamRows(snapshot, 'blue', slots);
   const redTotals = computeTeamTotals(snapshot, 'red');
   const blueTotals = computeTeamTotals(snapshot, 'blue');
-  const showControl = snapshot.arenaId !== 'rmul2027_1v1';
+  const showControl = snapshot.arenaId === 'rmuc2027_7v7' || snapshot.arenaId === 'rmul2027_3v3';
+  const resolvedTeam: TeamSide = viewerTeam ?? (
+    localRobotId && localRobotId > 0 ? (localRobotId >= 100 ? 'blue' : 'red') : 'spectator'
+  );
+  const resolvedIsSpectator = isSpectator ?? resolvedTeam === 'spectator';
+  const showRedGold = resolvedIsSpectator || assistInfoEnhanced || resolvedTeam === 'red';
+  const showBlueGold = resolvedIsSpectator || assistInfoEnhanced || resolvedTeam === 'blue';
 
   return (
     <div
@@ -318,12 +331,14 @@ export function TabMatchStatsModal({
                 {redTotals.remainingHp}
               </span>
             </div>
-            <div className="flex items-baseline gap-1.5">
-              <span className="text-[11.5px] text-[#9AB0C7]">金币</span>
-              <span className="font-mono text-[15px] font-bold text-[#F6C84C] tabular-nums">
-                {Math.round(snapshot.redGold)}
-              </span>
-            </div>
+            {showRedGold && (
+              <div className="flex items-baseline gap-1.5" data-tab-gold="red">
+                <span className="text-[11.5px] text-[#9AB0C7]">金币</span>
+                <span className="font-mono text-[15px] font-bold text-[#F6C84C] tabular-nums">
+                  {Math.round(snapshot.redGold)}
+                </span>
+              </div>
+            )}
             {showControl && (
               <div className="flex items-baseline gap-1.5">
                 <span className="text-[11.5px] text-[#9AB0C7]">控制度</span>
@@ -378,12 +393,14 @@ export function TabMatchStatsModal({
                 </span>
               </div>
             )}
-            <div className="flex items-baseline gap-1.5">
-              <span className="text-[11.5px] text-[#9AB0C7]">金币</span>
-              <span className="font-mono text-[15px] font-bold text-[#F6C84C] tabular-nums">
-                {Math.round(snapshot.blueGold)}
-              </span>
-            </div>
+            {showBlueGold && (
+              <div className="flex items-baseline gap-1.5" data-tab-gold="blue">
+                <span className="text-[11.5px] text-[#9AB0C7]">金币</span>
+                <span className="font-mono text-[15px] font-bold text-[#F6C84C] tabular-nums">
+                  {Math.round(snapshot.blueGold)}
+                </span>
+              </div>
+            )}
             <div className="flex items-baseline gap-1.5">
               <span className="text-[11.5px] text-[#9AB0C7]">蓝方总剩余血量</span>
               <span className="font-mono text-[17px] font-black text-[#58BEFF] tabular-nums">

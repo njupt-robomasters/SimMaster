@@ -18,6 +18,7 @@ export function listBuiltinRobotManifests(): readonly RobotManifest[] {
 
 export class RobotManifestRegistry {
   private readonly manifests = new Map<string, RobotManifest>();
+  private readonly warnedUnknownProfiles = new Set<string>();
   private readonly assetBaseUrl: string;
 
   constructor(assetBaseUrl = './assets') {
@@ -32,9 +33,25 @@ export class RobotManifestRegistry {
   getSync(profileId: string): RobotManifest {
     const found = this.manifests.get(profileId);
     if (found) return found;
+    throw new Error(`Unknown robot manifest profile '${profileId}'.`);
+  }
+
+  /**
+   * Explicit placeholder lookup ONLY for remote multiplayer peers whose custom vehicle
+   * package has not been imported on this client. Never used for local vehicle activation.
+   */
+  getSyncOrFallback(profileId: string): RobotManifest {
+    const found = this.manifests.get(profileId);
+    if (found) return found;
     const first = this.manifests.values().next().value;
     if (!first) {
       throw new Error(`No robot manifests registered; requested '${profileId}'.`);
+    }
+    if (!this.warnedUnknownProfiles.has(profileId)) {
+      this.warnedUnknownProfiles.add(profileId);
+      console.warn(
+        `[RobotManifestRegistry] Remote profile '${profileId}' is not registered locally; using placeholder '${first.profileId}'.`,
+      );
     }
     return first;
   }
@@ -60,7 +77,6 @@ export class RobotManifestRegistry {
         return manifest;
       }
     }
-    // A remote profile may not have been imported on this offline client.
-    return this.getSync(profileId);
+    throw new Error(`Robot manifest '${profileId}' could not be resolved.`);
   }
 }

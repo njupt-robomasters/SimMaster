@@ -19,6 +19,18 @@ const DEFAULT_UVC_VID_PID = '0c45:6366';
 const DEFAULT_EXPOSURE_MS = 2.0;
 const DEFAULT_GAIN_DB = 0.0;
 const DEFAULT_TARGET_FPS = 60;
+const STRICT_INT_RE = /^[+-]?\d+$/;
+const STRICT_NUMBER_RE = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
+
+function parseStrictInt(raw: string): number {
+  const trimmed = raw.trim();
+  return STRICT_INT_RE.test(trimmed) ? Number(trimmed) : Number.NaN;
+}
+
+function parseStrictNumber(raw: string): number {
+  const trimmed = raw.trim();
+  return STRICT_NUMBER_RE.test(trimmed) ? Number(trimmed) : Number.NaN;
+}
 
 /**
  * Resolves the clean integer configured target FPS (`10..240`), preferring authoritative
@@ -60,10 +72,11 @@ function useCameraResolution({ sensorsStatus, onConfigure, showNotice }: SensorE
   }
 
   function commit() {
-    const w = Number.parseInt(width.value.trim(), 10);
-    const h = Number.parseInt(height.value.trim(), 10);
+    const w = parseStrictInt(width.value);
+    const h = parseStrictInt(height.value);
     if (Number.isFinite(w) && Number.isFinite(h) &&
         w >= 64 && w <= 1440 && h >= 64 && h <= 1080 && w % 2 === 0 && h % 2 === 0) {
+      if (w === sensorsStatus.cameraWidth && h === sensorsStatus.cameraHeight) return;
       onConfigure({ cameraWidth: w, cameraHeight: h });
       return;
     }
@@ -76,16 +89,18 @@ function useCameraResolution({ sensorsStatus, onConfigure, showNotice }: SensorE
 }
 
 function useCameraTuning({ sensorsStatus, onConfigure, showNotice }: SensorEditor) {
-  const fps = useSensorDraft(resolveTargetCameraFps(sensorsStatus));
+  const targetFps = resolveTargetCameraFps(sensorsStatus);
+  const fps = useSensorDraft(targetFps);
   const exposure = useSensorDraft(sensorsStatus.cameraExposureMs, (v) => formatNumberDraft(v ?? DEFAULT_EXPOSURE_MS, 3));
   const gain = useSensorDraft(sensorsStatus.cameraGainDb, (v) => formatNumberDraft(v ?? DEFAULT_GAIN_DB, 2));
   const rangeNotice = '帧率 10–240，曝光 0.01–1000 ms，增益 0–48 dB';
 
   function commitFps() {
-    const v = Number(fps.value.trim());
+    const v = parseStrictNumber(fps.value);
     if (Number.isFinite(v) && v >= 10 && v <= 240) {
       const rounded = Math.round(v);
       fps.setValue(String(rounded));
+      if (rounded === targetFps) return;
       onConfigure({ cameraFps: rounded });
       return;
     }
@@ -94,8 +109,10 @@ function useCameraTuning({ sensorsStatus, onConfigure, showNotice }: SensorEdito
   }
 
   function commitExposure() {
-    const v = Number(exposure.value.trim());
+    const v = parseStrictNumber(exposure.value);
     if (Number.isFinite(v) && v >= 0.01 && v <= 1000) {
+      const saved = sensorsStatus.cameraExposureMs ?? DEFAULT_EXPOSURE_MS;
+      if (Math.abs(v - saved) < 1e-6) return;
       onConfigure({ cameraExposureMs: v });
       return;
     }
@@ -104,8 +121,10 @@ function useCameraTuning({ sensorsStatus, onConfigure, showNotice }: SensorEdito
   }
 
   function commitGain() {
-    const v = Number(gain.value.trim());
+    const v = parseStrictNumber(gain.value);
     if (Number.isFinite(v) && v >= 0 && v <= 48) {
+      const saved = sensorsStatus.cameraGainDb ?? DEFAULT_GAIN_DB;
+      if (Math.abs(v - saved) < 1e-6) return;
       onConfigure({ cameraGainDb: v });
       return;
     }
@@ -122,10 +141,17 @@ function useHikIdentity({ sensorsStatus, onConfigure }: SensorEditor) {
   const name = useSensorDraft(sensorsStatus.cameraCustomName, (v) => v ?? '');
 
   function commit() {
+    const nextModel = model.value.trim() || DEFAULT_HIK_MODEL;
+    const nextSerial = serial.value.trim() || DEFAULT_HIK_SERIAL;
+    const nextName = name.value.trim();
+    const savedModel = (sensorsStatus.cameraModelName ?? DEFAULT_HIK_MODEL).trim() || DEFAULT_HIK_MODEL;
+    const savedSerial = (sensorsStatus.cameraSerialNumber ?? DEFAULT_HIK_SERIAL).trim() || DEFAULT_HIK_SERIAL;
+    const savedName = (sensorsStatus.cameraCustomName ?? '').trim();
+    if (nextModel === savedModel && nextSerial === savedSerial && nextName === savedName) return;
     onConfigure({
-      cameraModelName: model.value.trim() || DEFAULT_HIK_MODEL,
-      cameraSerialNumber: serial.value.trim() || DEFAULT_HIK_SERIAL,
-      cameraCustomName: name.value.trim(),
+      cameraModelName: nextModel,
+      cameraSerialNumber: nextSerial,
+      cameraCustomName: nextName,
     });
   }
   return { model, serial, name, commit };
@@ -140,11 +166,27 @@ function useUvcIdentity({ sensorsStatus, onConfigure, showNotice }: SensorEditor
   function commit() {
     const usb = readUsbIdentity(vidPid, symlink, DEFAULT_UVC_VID_PID, showNotice);
     if (!usb) return;
+    const nextName = name.value.trim() || DEFAULT_UVC_DEVICE_NAME;
+    const nextVidPid = usb.vidPid || DEFAULT_UVC_VID_PID;
+    const nextSerial = serial.value.trim();
+    const nextSymlink = usb.symlink;
+    const savedName = (sensorsStatus.cameraDeviceName ?? DEFAULT_UVC_DEVICE_NAME).trim() || DEFAULT_UVC_DEVICE_NAME;
+    const savedVidPid = (sensorsStatus.cameraVendorProduct ?? DEFAULT_UVC_VID_PID).trim().toLowerCase();
+    const savedSerial = (sensorsStatus.cameraSerialNumber ?? '').trim();
+    const savedSymlink = (sensorsStatus.cameraSymlink ?? '').trim();
+    if (
+      nextName === savedName &&
+      nextVidPid.toLowerCase() === savedVidPid &&
+      nextSerial === savedSerial &&
+      nextSymlink === savedSymlink
+    ) {
+      return;
+    }
     onConfigure({
-      cameraDeviceName: name.value.trim() || DEFAULT_UVC_DEVICE_NAME,
-      cameraVendorProduct: usb.vidPid || DEFAULT_UVC_VID_PID,
-      cameraSerialNumber: serial.value.trim(),
-      cameraSymlink: usb.symlink,
+      cameraDeviceName: nextName,
+      cameraVendorProduct: nextVidPid,
+      cameraSerialNumber: nextSerial,
+      cameraSymlink: nextSymlink,
     });
   }
   return { name, vidPid, serial, symlink, commit };

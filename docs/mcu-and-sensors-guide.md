@@ -71,11 +71,11 @@ macOS arm64 的桌面包支持原生 MuJoCo、虚拟 SWD、GDB 和实时示波�
 
 ## OpenOCD 虚拟 SWD、烧录与板载存储
 
-在运行中的目标板卡打开「SWD · OpenOCD」。每次选中一块板。引擎自动启动调试桥，IDE 可以直接连接已启用的 GDB 和 Tcl 端口。同一 SWD 端点、芯片及端口组合下，第二次启动会提示复用并退出，原服务继续运行。需要自行管理代理进程的 IDE 请使用独立端口。
+在运行中的目标板卡打开「SWD · OpenOCD」开关，引擎为该板开启 QEMU 虚拟 SWD 端口并将端口号写入 `user_data/swd`（每次选中一块板）。引擎本身不拉起 OpenOCD，也不占用 3333/6666 端口，所有烧录与调试均由 IDE / EmberProbe 或命令行直接拉起 `openocd_proxy` 完成。
 
 ### IDE 与 EmberProbe
 
-以下路径以引擎根目录为准。独立版用解压目录，桌面版用 `resources/engine/`，macOS 用 `SimMaster.app/Contents/Resources/engine/`。源码构建用 `build/engine/<平台>/engine/`。
+独立版与桌面版的 `openocd_proxy/` 均位于解压/安装目录**根部**（桌面端 `resources/engine/` 内不重复放置）。源码开发构建产物位于 `build/<平台>/openocd_proxy/`。
 
 | 配置项 | 相对根目录路径或端口 |
 | --- | --- |
@@ -87,7 +87,7 @@ macOS arm64 的桌面包支持原生 MuJoCo、虚拟 SWD、GDB 和实时示波�
 | STM32H723 | `target/stm32h7x.cfg` |
 | 默认调试端口 | GDB `127.0.0.1:3333`、Tcl `127.0.0.1:6666` |
 
-将 `emberprobe.openocdPath` 设为上表可执行文件的绝对路径。EmberProbe 从可执行文件旁的 `../scripts/` 查找接口和芯片配置。仿真时选择 `simmaster.cfg` 及对应芯片。目标板的 GDB 和 Tcl 端口都就绪后，即可烧录、调试并通过 `emberprobe_read_scatter` 采样波形。关闭开关或切换目标板后，原调试连接断开。
+将 `emberprobe.openocdPath` 设为上表可执行文件的绝对路径。EmberProbe 从可执行文件旁的 `../scripts/` 查找接口和芯片配置。仿真时选择 `simmaster.cfg` 及对应芯片，`openocd_proxy` 会通过 `user_data/swd` 连接当前开启 SWD 的目标板，并经 SWD 获取板卡元信息后启动 GDB 与 Tcl 服务，支持烧录、调试及 `emberprobe_read_scatter` 波形采样。关闭开关或切换目标板后，原调试连接断开。
 
 ### 连接实体探针
 

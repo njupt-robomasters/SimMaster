@@ -6,15 +6,15 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { firmwareSets, lab, readJson, root, run, scenarioImages, seedFirmwareSlot, stringOption, writeJson } from './mcu-lab.mjs';
-import { connectTcl, flashDifference, openEngine, runtimeEnvironment, sampleScope, scopeCounter, sysTickProbe } from './mcu-debug-client.mjs';
+import { connectTcl, flashDifference, launchOpenOcd, openEngine, runtimeEnvironment, sampleScope, scopeCounter, sysTickProbe } from './mcu-debug-client.mjs';
 
 const settings = lab('mcu-debug', { 'both-firmware': { type: 'boolean' }, 'gdb-repeat': stringOption });
 const repeat = Number(settings.values['gdb-repeat'] ?? 1);
 assert.ok(Number.isInteger(repeat) && repeat >= 1 && repeat <= 100, '--gdb-repeat requires 1 to 100 attaches');
 const { engine, proxy, spec, env, out, gdb, values, scenarios, backends } = settings;
 const openocd = path.join(proxy, 'bin', spec.openOcdBin);
-const boardsRoot = path.join(root, 'backend', 'engine', 'boards');
-const chips = fs.readdirSync(boardsRoot).filter(f => f.endsWith('.board.json')).map(f => readJson(path.join(boardsRoot, f)));
+const boardsRoot = path.join(root, 'backend', 'engine', 'manifests');
+const chips = fs.readdirSync(boardsRoot).filter(f => f.startsWith('board-') && f.endsWith('.json')).map(f => readJson(path.join(boardsRoot, f)));
 const hash = file => createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 const hex = n => '0x' + n.toString(16);
 const tclPath = file => '{' + file.replaceAll('\\', '/') + '}';
@@ -75,7 +75,7 @@ async function exercise(scenario, backend, board, record, alternate) {
       seedFirmwareSlot(path.join(overrides, peer.boardId), selected ? boot.elf : peer.elf);
   }
   const server = await openEngine(settings, dir);
-  let tcl;
+  let tcl, ocd;
   try {
     const { osPlatform, capabilities } = server.welcome;
     Object.assign(record, { osPlatform, capabilities, runtimeDiscovery: settings.desk ? 'package' : 'explicit' });
@@ -93,11 +93,10 @@ async function exercise(scenario, backend, board, record, alternate) {
     }
     // Exercise both the desktop switch on a running session and pre-armed debugging.
     const toggle = record.firmwareSet === 'factory';
-    const setDebug = enabled => server.call('mcu.openOcdToggle',
-      { enabled, boardId, tclPort: 0, gdbPort: 0 }, 'mcu.telemetry');
+    const setDebug = enabled => server.call('mcu.openOcdToggle', { enabled, boardId }, 'mcu.telemetry');
     let start = await server.call('mcu.startHil', {
       arenaId: 'lab_flat', profileId: scenario.profile, robotId: scenario.robotId,
-      backend, boardId, publishHz: 100, gdbEnabled: !toggle, tclPort: 0, gdbPort: 0,
+      backend, boardId, publishHz: 100, gdbEnabled: !toggle,
     }, 'mcu.hilStatus');
     if (toggle) {
       assert.ok(start.running && !start.gdbEnabled, JSON.stringify(start));
@@ -112,15 +111,14 @@ async function exercise(scenario, backend, board, record, alternate) {
     writeJson(path.join(dir, 'start.json'), start);
     assert.equal(start.backend, backend);
     assert.ok(start.running && start.boards.find(b => b.boardId === boardId)?.gdbConnected, JSON.stringify(start));
-    record.gdbPort = start.gdbPort;
-    record.tclPort = start.tclPort;
+    assert.equal(start.gdbPort, 0, 'Engine must stay decoupled from OpenOCD GDB ports');
+    assert.equal(start.tclPort, 0, 'Engine must stay decoupled from OpenOCD Tcl ports');
     const endpoint = path.join(server.config, 'swd');
     const swdPort = Number(fs.readFileSync(endpoint, 'utf8'));
-    assert.ok(swdPort > 0 && start.tclPort > 0 && start.gdbPort > 0);
-    assert.equal(new Set([swdPort, start.tclPort, start.gdbPort]).size, 3);
+    assert.ok(swdPort > 0 && swdPort <= 65535);
 
     // Discovery must succeed from just the selected config folder, without
-    // passing the SWD port through the environment to this second process.
+    // passing the SWD port through the environment to this external process.
     const discovered = await run(openocd, ['-s', path.join(proxy, 'scripts'),
       '-f', 'interface/simmaster.cfg', '-f', `target/${chip.debugTarget}.cfg`,
       '-c', 'init; transport select; targets; mdw ' + hex(cpuid) + '; shutdown'],
@@ -128,7 +126,14 @@ async function exercise(scenario, backend, board, record, alternate) {
     assert.ok(discovered.includes(`endpoint=127.0.0.1:${swdPort}`) && discovered.includes(chip.chip), discovered);
     assert.ok(discovered.includes(chip.cpuId.toString(16)), discovered);
     record.discovery = true;
-    tcl = await connectTcl(start.tclPort);
+
+    ocd = await launchOpenOcd(proxy, spec.openOcdBin, server.config, {
+      cwd: dir, env: runtimeEnvironment(settings, dir), log,
+    });
+    record.gdbPort = ocd.gdbPort;
+    record.tclPort = ocd.tclPort;
+    assert.equal(new Set([swdPort, ocd.tclPort, ocd.gdbPort]).size, 3);
+    tcl = await connectTcl(ocd.tclPort);
     const cmd = async command => {
       const result = await tcl.command(command);
       fs.appendFileSync(log, `\n> ${command}\n${result}\n`);
@@ -190,13 +195,13 @@ async function exercise(scenario, backend, board, record, alternate) {
     record.firmwareTelemetry = true;
     const tickProbe = sysTickProbe(fs.readFileSync(target), chip.memory);
     record.tickSource = tickProbe.tick === undefined ? 'symbols' : 'vector';
-    const hit = await breakpoint(dir, target, start.gdbPort, log, tickProbe);
+    const hit = await breakpoint(dir, target, ocd.gdbPort, log, tickProbe);
     record.breakpoint = hit.pc;
     record.gdbHits = 1;
     while (record.gdbHits < repeat) {
       await cmd('poll');
       await delay(60);
-      assert.deepEqual(await breakpoint(dir, target, start.gdbPort, log, tickProbe), hit);
+      assert.deepEqual(await breakpoint(dir, target, ocd.gdbPort, log, tickProbe), hit);
       record.gdbHits++;
     }
     assert.equal(await cmd('halt; poll'), 'halted');
@@ -222,6 +227,8 @@ async function exercise(scenario, backend, board, record, alternate) {
     }
     record.hostCpu = server.pose?.hostCpuPct;
     tcl.close();
+    await ocd.stop().catch(() => {});
+    ocd = null;
     if (toggle) {
       const disabled = await setDebug(false);
       assert.ok(disabled.boards.every(b => !b.gdbEnabled && !b.gdbConnected));
@@ -233,6 +240,7 @@ async function exercise(scenario, backend, board, record, alternate) {
     record.stopped = true;
   } finally {
     tcl?.close();
+    await ocd?.stop().catch(() => {});
     await server.close();
   }
 }

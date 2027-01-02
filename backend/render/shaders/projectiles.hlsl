@@ -19,7 +19,7 @@ ProjectileVertex ProjectileVS(uint vertexId : SV_VertexID, uint instanceId : SV_
     float3 velocity = projectile.velocity.xyz;
     // Clip the exposure segment before perspective division. The changing depth
     // along the gun axis produces visible parallax even for a head-on FPV shot.
-    float shutter = projectile.state.x > 0.5 ? 0.0 : min(inspection.w, projectile.state.z);
+    float shutter = projectile.state.x > 0.5 ? 0.0 : min(shutterParams.x, projectile.state.z);
     float3 delta = velocity * shutter;
     float depth = dot(center - now.eye.xyz, now.forward.xyz);
     float dz = dot(delta, now.forward.xyz);

@@ -383,7 +383,7 @@ describe('WT-56 #3: Compact Idle Robot Hover Card (No Giant 未登录（空闲�
     expect(specPopup.querySelector('[data-hover-referee-telemetry="true"]')).not.toBeNull();
     await unmount();
 
-    // Regular multiplayer combatant hovering idle Red 1 -> sleek single muted text line (no bordered box)
+    // Regular multiplayer combatant hovering idle Red 1 with assistInfoEnhanced=false -> sleek single muted text line (no bordered box)
     const playerEl = await mount(
       React.createElement(TopScoreboardBar, {
         snapshot: snap,
@@ -391,6 +391,7 @@ describe('WT-56 #3: Compact Idle Robot Hover Card (No Giant 未登录（空闲�
         localRobotId: 3,
         isSpectator: false,
         canManageRoom: false,
+        assistInfoEnhanced: false,
         renderStats: TEST_RENDER_STATS,
         perf: TEST_PERF,
         collapsed: false,
@@ -424,7 +425,7 @@ describe('WT-56 #4: Zero Phantom Center Cyan Dot & Triangle FOV Cone on Minimap 
         React.createElement(MinimapOverlay, {
           snapshot: makeSnapshot(arenaId, []),
           viewerTeam: 'spectator',
-          minimapVisibility: 0,
+          assistInfoEnhanced: false,
           robots: [],
           observerPose: { x: 0, y: 0, yawRad: 0 },
         }),
@@ -445,7 +446,7 @@ describe('WT-56 #4: Zero Phantom Center Cyan Dot & Triangle FOV Cone on Minimap 
         React.createElement(BigMapOverlay, {
           snapshot: makeSnapshot(arenaId, []),
           viewerTeam: 'spectator',
-          minimapVisibility: 0,
+          assistInfoEnhanced: false,
           robots: [],
           observerPose: { x: 0, y: 0, yawRad: 0 },
         }),
@@ -460,7 +461,7 @@ describe('WT-56 #4: Zero Phantom Center Cyan Dot & Triangle FOV Cone on Minimap 
       React.createElement(BigMapOverlay, {
         snapshot: makeSnapshot('rmuc2027_7v7', [3]),
         viewerTeam: 'red',
-        minimapVisibility: 1,
+        assistInfoEnhanced: false,
         robots: [
           {
             robotId: 3,

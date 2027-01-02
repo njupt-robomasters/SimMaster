@@ -134,6 +134,7 @@ void Overlay::rebuildFonts(float requestedScale) {
             chinese = true;
             break;
         }
+        ImGui::MemFree(data);
     }
     if (!chinese) {
         ImFontConfig font{};
@@ -166,20 +167,16 @@ void Overlay::draw(IDeviceContext *ctx, ITextureView *target) {
     const auto *data = ImGui::GetDrawData();
     if (!data || !data->TotalVtxCount) return;
 
-    struct V {
-        float x, y, u, v;
-        uint32_t c;
-    };
-    std::vector<V> vertices;
-    std::vector<ImDrawIdx> indices;
-    vertices.reserve(data->TotalVtxCount);
-    indices.reserve(data->TotalIdxCount);
+    vertices_.clear();
+    indices_.clear();
+    vertices_.reserve(data->TotalVtxCount);
+    indices_.reserve(data->TotalIdxCount);
     const float sx = 2.f / data->DisplaySize.x, sy = 2.f / data->DisplaySize.y;
     for (int i = 0; i < data->CmdListsCount; ++i) {
         const auto *list = data->CmdLists[i];
         for (const auto &v : list->VtxBuffer)
-            vertices.push_back({v.pos.x * sx - 1.f, 1.f - v.pos.y * sy, v.uv.x, v.uv.y, v.col});
-        indices.insert(indices.end(), list->IdxBuffer.Data, list->IdxBuffer.Data + list->IdxBuffer.Size);
+            vertices_.push_back({v.pos.x * sx - 1.f, 1.f - v.pos.y * sy, v.uv.x, v.uv.y, v.col});
+        for (const auto idx : list->IdxBuffer) indices_.push_back(static_cast<uint32_t>(idx));
     }
 
     const unsigned ring = bufferRing++ % vertexRing.size();
@@ -204,8 +201,8 @@ void Overlay::draw(IDeviceContext *ctx, ITextureView *target) {
         ctx->UnmapBuffer(buffer, MAP_WRITE);
         return true;
     };
-    if (!upload(vertexBuffer, vertices, BIND_VERTEX_BUFFER) ||
-        !upload(indexBuffer, indices, BIND_INDEX_BUFFER)) {
+    if (!upload(vertexBuffer, vertices_, BIND_VERTEX_BUFFER) ||
+        !upload(indexBuffer, indices_, BIND_INDEX_BUFFER)) {
         return;
     }
 
@@ -220,6 +217,11 @@ void Overlay::draw(IDeviceContext *ctx, ITextureView *target) {
     ctx->SetVertexBuffers(0, 1, &vb, &off, kTransition);
     ctx->SetIndexBuffer(indexBuffer, 0, kTransition);
 
+#ifndef NDEBUG
+    constexpr DRAW_FLAGS kOverlayDrawFlags = DRAW_FLAG_VERIFY_ALL;
+#else
+    constexpr DRAW_FLAGS kOverlayDrawFlags = DRAW_FLAG_NONE;
+#endif
     unsigned vtxOffset = 0, idxOffset = 0;
     for (int i = 0; i < data->CmdListsCount; ++i) {
         const auto *list = data->CmdLists[i];
@@ -230,7 +232,7 @@ void Overlay::draw(IDeviceContext *ctx, ITextureView *target) {
                     static_cast<Int32>(std::min(static_cast<float>(td.Height), cmd.ClipRect.w))};
             if (sc.right <= sc.left || sc.bottom <= sc.top) continue;
             ctx->SetScissorRects(1, &sc, 0, 0);
-            DrawIndexedAttribs draw{cmd.ElemCount, sizeof(ImDrawIdx) == 2 ? VT_UINT16 : VT_UINT32, DRAW_FLAG_VERIFY_ALL};
+            DrawIndexedAttribs draw{cmd.ElemCount, VT_UINT32, kOverlayDrawFlags};
             draw.FirstIndexLocation = idxOffset + cmd.IdxOffset;
             draw.BaseVertex = static_cast<Int32>(vtxOffset + cmd.VtxOffset);
             ctx->DrawIndexed(draw);

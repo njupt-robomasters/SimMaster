@@ -2,9 +2,12 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const { EventEmitter } = require('node:events');
 const fs = require('node:fs');
+const { createRequire } = require('node:module');
 const os = require('node:os');
 const path = require('node:path');
+const vm = require('node:vm');
 const { execFileSync } = require('node:child_process');
 const {
   MANAGED_GPU_ENV_KEYS, buildGpuEnv, applyGpuEnv, engineEnvironment,
@@ -40,6 +43,14 @@ function linux(t) {
     fs.writeFileSync(path.join(device, 'uevent'), values.join('\n'));
     if (primary !== null) fs.writeFileSync(path.join(device, 'boot_vga'), primary ? '1\n' : '0\n');
   }
+  function brokenCard(index) {
+    const device = path.join(drmRoot, 'card' + index, 'device');
+    fs.mkdirSync(device, { recursive: true });
+    // Valid PCI GPU uevent but missing device/drm directory (e.g. simpledrm/virtual placeholder)
+    fs.writeFileSync(path.join(device, 'uevent'), [
+      'DRIVER=simpledrm', 'PCI_CLASS=30000', 'PCI_ID=1234:5678', 'PCI_SLOT_NAME=0000:05:00.0',
+    ].join('\n'));
+  }
   function probe(options = {}) {
     return detectLinuxGpu({
       drmRoot, devRoot, env: { DISPLAY: ':0' }, run: () => ({ status: 1 }), ...options,
@@ -48,7 +59,7 @@ function linux(t) {
   function configured(options) {
     return buildGpuEnv('linux', probe(options));
   }
-  return { card, probe, configured };
+  return { card, brokenCard, probe, configured };
 }
 
 test('legacy power hints and Chromium adapter IDs do not override the high-performance policy', t => {
@@ -221,6 +232,143 @@ test('the engine child process never inherits desktop GPU overrides', t => {
   assert.equal(env.__GLX_VENDOR_LIBRARY_NAME, undefined);
 });
 
+test('readDrmCards isolates broken virtual DRM entries so healthy hybrid GPUs still enable PRIME', t => {
+  const f = linux(t);
+  f.brokenCard(0);
+  f.card(1, '8086', 'i915', '0000:00:02.0', true);
+  f.card(2, '10de', 'nvidia', '0000:01:00.0', false);
+  assert.deepEqual(f.configured(), {
+    __NV_PRIME_RENDER_OFFLOAD: '1',
+    __GLX_VENDOR_LIBRARY_NAME: 'nvidia',
+  });
+});
+
+test('main.cjs guards stdout/stderr EPIPE, wires generic platform GPU switches/warnings, defers probes past lock, and handles headless & GUI re-exec', async t => {
+  const mainPath = path.join(__dirname, '..', 'src', 'main.cjs');
+  const mainSrc = fs.readFileSync(mainPath, 'utf8');
+  const load = createRequire(mainPath);
+  assert.match(mainSrc, /resolvePlatformGpu\(\{\s*platform:\s*process\.platform,\s*graphicsFlags\s*\}\)/);
+  assert.match(mainSrc, /GPU startup[\s\S]{0,160}gpuSwitches/);
+  assert.match(mainSrc, /removeSwitch\('remote-debugging-port'\)[\s\S]{0,240}disableHardwareAcceleration/);
+  assert.match(mainSrc, /child\.exitCode === null && child\.signalCode === null/);
+
+  const broken = () => Object.assign(new EventEmitter(), { write() { throw Object.assign(new Error('epipe'), { code: 'EPIPE' }); } });
+  function bootMain({ extraArgs = [], hasSwitch = () => false, gpu, spawnImpl, lockGranted = true, onResolveGpu } = {}) {
+    const dir = tempDir(t);
+    const switches = new Map(), removed = [];
+    const [stdout, stderr] = [broken(), broken()];
+    let hwDisabled = 0, lockReleased = 0, lockRequests = 0, exitCode = null, quitCount = 0;
+    const host = Object.assign(new EventEmitter(), {
+      argv: ['SimMaster', ...extraArgs, '--config-dir', dir], env: { DISPLAY: ':0' }, platform: 'linux',
+      execPath: path.join(dir, 'SimMaster'), stdout, stderr,
+    });
+    const app = Object.assign(new EventEmitter(), {
+      isPackaged: false, getVersion: () => '0.1.0', setPath() {}, getPath: () => dir, setAppLogsPath() {},
+      requestSingleInstanceLock: () => { lockRequests++; return lockGranted; },
+      releaseSingleInstanceLock: () => { lockReleased++; },
+      disableHardwareAcceleration: () => { hwDisabled++; },
+      exit: code => { exitCode = code; },
+      quit: () => { quitCount++; },
+      isReady: () => false,
+      whenReady: () => new Promise(() => {}),
+      commandLine: { appendSwitch: (...a) => switches.set(a[0], a.length > 1 ? a[1] : null), removeSwitch: k => removed.push(k), getSwitchValue: () => '', hasSwitch },
+    });
+    vm.runInNewContext(mainSrc, {
+      __dirname: path.dirname(mainPath), process: host, setTimeout, clearTimeout, setImmediate,
+      require(id) {
+        if (id === 'electron') return { app, BrowserWindow: class {}, ipcMain: new EventEmitter(), session: {}, shell: {} };
+        if (id === 'node:child_process' && spawnImpl) return { ...load(id), spawn: spawnImpl };
+        if (id === './linux-gpu.cjs' && spawnImpl) {
+          const real = load(id);
+          return {
+            ...real,
+            relaunchLinuxProcess: opts => real.relaunchLinuxProcess({ ...opts, spawnImpl }),
+          };
+        }
+        if (id === './platform/index.cjs') return {
+          ...load(id),
+          resolvePlatformGpu: (...args) => { onResolveGpu?.(); return gpu; },
+        };
+        return load(id);
+      },
+    }, { filename: mainPath });
+    return { dir, host, stdout, stderr, switches, removed, state: () => ({ hwDisabled, lockReleased, lockRequests, exitCode, quitCount }) };
+  }
+
+  // Secondary instance (no single-instance lock) must NOT run GPU probe or touch log files.
+  let secondaryGpuProbes = 0;
+  const secondary = bootMain({
+    lockGranted: false,
+    gpu: { platform: 'linux', env: {}, switches: [], warnings: [], probe: {} },
+    onResolveGpu: () => { secondaryGpuProbes++; },
+  });
+  assert.equal(secondaryGpuProbes, 0);
+  assert.equal(secondary.state().quitCount, 1);
+  assert.equal(fs.existsSync(path.join(secondary.dir, 'logs', 'desktop.log')), false);
+
+  const normal = bootMain({
+    hasSwitch: k => k === 'no-zygote',
+    gpu: {
+      platform: 'linux', env: { __NV_PRIME_RENDER_OFFLOAD: '1' },
+      switches: [['use-gl', 'angle'], ['use-angle', 'gl-egl'], ['disable-gpu-compositing']],
+      warnings: ['Ignoring invalid GPU override; falling back to default adapter.'],
+      probe: { session: 'x11', ozoneBackend: 'x11' },
+    },
+  });
+  assert.equal(normal.switches.get('use-gl'), 'angle');
+  assert.equal(normal.switches.get('use-angle'), 'gl-egl');
+  assert.equal(normal.switches.get('disable-gpu-compositing'), null);
+  assert.equal(normal.host.env.__NV_PRIME_RENDER_OFFLOAD, '1');
+  normal.stdout.emit('error', Object.assign(new Error('epipe'), { code: 'EPIPE' }));
+  normal.stderr.emit('error', Object.assign(new Error('destroyed'), { code: 'ERR_STREAM_DESTROYED' }));
+  normal.host.emit('exit');
+  assert.match(fs.readFileSync(path.join(normal.dir, 'logs', 'desktop.log'), 'utf8'), /WARN.*Ignoring invalid GPU override/);
+
+  const spawnCalls = [];
+  const fakeChild = Object.assign(new EventEmitter(), {
+    exitCode: null, signalCode: null, killed: [], kill(sig) { this.killed.push(sig); },
+  });
+  const reexec = bootMain({
+    extraArgs: ['--headless=new'],
+    gpu: { platform: 'linux', env: { __NV_PRIME_RENDER_OFFLOAD: '1' }, switches: [['use-gl', 'angle']], warnings: [], probe: { session: 'x11' } },
+    spawnImpl: (cmd, args, opts) => { spawnCalls.push({ cmd, args, opts }); return fakeChild; },
+  });
+  assert.equal(reexec.state().lockReleased, 1);
+  assert.equal(reexec.state().hwDisabled, 1);
+  assert.deepEqual(reexec.removed, ['remote-debugging-port', 'remote-debugging-pipe', 'remote-debugging-address']);
+  assert.equal(reexec.switches.has('use-gl'), false);
+  assert.equal(spawnCalls.length, 1);
+  assert.equal(spawnCalls[0].opts.stdio, 'inherit');
+  assert.equal(spawnCalls[0].opts.env[LINUX_GPU_REEXEC_ENV], '1');
+  reexec.host.emit('SIGTERM');
+  assert.deepEqual(fakeChild.killed, ['SIGTERM']);
+  fakeChild.emit('exit', 0, null);
+  assert.equal(reexec.state().exitCode, 0);
+
+  // Non-headless re-exec waits for spawn before exit(0) and recovers in-process on spawn error
+  const guiCalls = [];
+  const guiChild = Object.assign(new EventEmitter(), { unref() { this.unreffed = true; } });
+  const guiReexec = bootMain({
+    gpu: { platform: 'linux', env: { __NV_PRIME_RENDER_OFFLOAD: '1' }, switches: [['use-gl', 'angle']], warnings: [], probe: { session: 'x11' } },
+    spawnImpl: (cmd, args, opts) => { guiCalls.push({ cmd, args, opts }); return guiChild; },
+  });
+  assert.equal(guiReexec.state().exitCode, null, 'must wait for spawn confirmation before exiting');
+  assert.equal(Array.isArray(guiCalls[0].opts.stdio), true, 'must redirect child stderr to log file instead of ignoring');
+  guiChild.emit('spawn');
+  assert.equal(guiChild.unreffed, true);
+  assert.equal(guiReexec.state().exitCode, 0);
+
+  const errChild = Object.assign(new EventEmitter(), { unref() {} });
+  const guiError = bootMain({
+    gpu: { platform: 'linux', env: { __NV_PRIME_RENDER_OFFLOAD: '1' }, switches: [['use-gl', 'angle']], warnings: [], probe: { session: 'x11' } },
+    spawnImpl: () => errChild,
+  });
+  errChild.emit('error', new Error('ENOENT'));
+  assert.equal(guiError.state().exitCode, null, 'must not exit 0 when re-exec spawn fails');
+  assert.equal(guiError.state().lockRequests, 2, 'must re-acquire single-instance lock on fallback');
+  assert.equal(guiError.switches.get('use-gl'), 'angle', 'fallback in-process boot must apply GPU switches');
+});
+
 function monitor(t) {
   const configDir = tempDir(t);
   const logger = createDesktopLogger({ logDir: configDir });
@@ -236,7 +384,10 @@ function monitor(t) {
     log: (level, message) => logger.append(level, message),
     reload: () => { reloads++; },
   });
-  const log = () => fs.readFileSync(path.join(configDir, 'desktop.log'), 'utf8');
+  const log = () => {
+    logger.flushSync();
+    return fs.readFileSync(path.join(configDir, 'desktop.log'), 'utf8');
+  };
   return { app, boot, log, read, reloads: () => reloads };
 }
 
@@ -310,6 +461,27 @@ test('GPU diagnostics log status even when the driver rejects device information
   f.app.getGPUInfo = async () => { throw new Error('GPU disabled'); };
   await f.boot().snapshot('ready');
   assert.match(f.log(), /GPU disabled.*webgpu/);
+});
+
+test('GPU diagnostics retry complete probe after a transient failure instead of locking lastProbe', async t => {
+  const f = monitor(t);
+  const health = f.boot();
+  let completeAttempts = 0;
+  f.app.getGPUInfo = async (type) => {
+    if (type === 'basic') return { gpuDevice: [{ active: true, vendorId: 4203, deviceId: 1 }] };
+    completeAttempts += 1;
+    if (completeAttempts === 1) throw new Error('transient GPU info failure');
+    return {
+      gpuDevice: [{ active: true, vendorId: 4203, deviceId: 1 }],
+      auxAttributes: { glRenderer: 'Recovered Hardware Renderer' },
+    };
+  };
+  await health.snapshot('ready');
+  assert.match(f.log(), /transient GPU info failure/);
+  // Unchanged basic probe must still retry complete info because attempt 1 failed!
+  await health.snapshot('gpu-info-update');
+  assert.equal(completeAttempts, 2);
+  assert.match(f.log(), /"GL_RENDERER":"Recovered Hardware Renderer"/);
 });
 
 test('late GPU notifications do not trigger a new full probe until the device or features change', async t => {

@@ -12,7 +12,9 @@ struct PowerBus::Capacitor {
     Driver driver;
     string bus;
     bool enabled = false;
-    int timeoutMs, period, age = 0;
+    bool replyOnCommand = false;
+    int timeoutMs, period = 0, age = 0;
+    unsigned pendingReplies = 0;
     double full, capacitance, resistance, maxAmps, efficiency, charge;
     double input = 0, output = 0, voltage = 0, current = 0, target = 0, buffer = 60;
     Capacitor(const fs::path &root, const Json &binding) : driver(root, binding) {
@@ -20,12 +22,17 @@ struct PowerBus::Capacitor {
         bus = lower(field(binding,"boardId") + "." + field(binding,"canBus"));
         full = spec.at("fullVoltageV"); capacitance = spec.at("capacitanceF"); resistance = spec.at("resistanceOhm");
         maxAmps = spec.at("maxCurrentA"); efficiency = spec.at("efficiency");
-        timeoutMs = spec.at("timeoutMs"); period = spec.at("feedbackPeriodMs");
+        timeoutMs = spec.at("timeoutMs");
+        const string mode = field(spec, "feedbackMode", string("periodic"));
+        require(mode == "periodic" || mode == "reply", "Invalid capacitor feedbackMode");
+        replyOnCommand = mode == "reply";
+        if (!replyOnCommand) period = spec.at("feedbackPeriodMs");
         require(full > 0 && capacitance > 0 && resistance >= 0 && maxAmps > 0 && efficiency > 0 && efficiency <= 1 &&
-                period > 0 && timeoutMs > 0, "Invalid capacitor parameters");
+                (replyOnCommand || period > 0) && timeoutMs > 0, "Invalid capacitor parameters");
         charge = full*capacitance;
     }
-    bool converting() const { return enabled && age <= timeoutMs; }
+    bool active() const { return enabled && age < timeoutMs; }
+    bool converting() const { return active(); }
     double energy() const { return charge*charge*.5/capacitance; }
     double capacity() const { return capacitance*full*full*.5; }
     double terminal() const { return charge/capacitance + current*resistance; }
@@ -35,10 +42,10 @@ struct PowerBus::Capacitor {
     }
     // A preview participates in the voltage solve. Only the final point integrates charge.
     double exchange(double load, double busVoltage, double limit, bool commit) {
-        const bool active = enabled && age < timeoutMs;
+        const bool isActive = active();
         const double v = charge/capacitance;
         double watts = load, amps = 0;
-        if (active) {
+        if (isActive) {
             const double net = std::max(0., target) - load;
             const double actual = net >= 0 ? net*efficiency : net/efficiency;
             const double root = std::sqrt(std::max(0., v*v + 4*resistance*actual));
@@ -52,7 +59,7 @@ struct PowerBus::Capacitor {
             voltage = busVoltage;
             output = load/voltage; input = watts/voltage; current = amps;
             if (age <= timeoutMs) ++age;
-            if (active) {
+            if (isActive) {
                 charge += amps*.001;
                 double boost = maxAmps*v*std::clamp((v-10)*.5, 0., 1.);
                 buffer = std::clamp(buffer+(std::min(target,limit)+boost-load)*.001, 0., 60.);
@@ -70,10 +77,11 @@ void PowerBus::reset() {
     buffer = 60;
     cut = excess = 0;
     intervals = 0;
-    if (cap) { cap->charge = cap->full*cap->capacitance; cap->current = 0; cap->buffer = 60; }
+    if (cap) { cap->charge = cap->full*cap->capacitance; cap->current = 0; cap->buffer = 60; cap->pendingReplies = 0; }
 }
 void PowerBus::prepare(Supply &ports, uint64_t timeUs, Frames &out) {
-    if (ports.unlimited()) reset();
+    ports.limit = std::clamp(ports.limit, 1., Supply::maxPowerLimitW);
+    limit = ports.limit;
     if (ports.dead) {
         // Death restores referee energy, not the physical supercapacitor charge.
         buffer = 60;
@@ -85,8 +93,14 @@ void PowerBus::prepare(Supply &ports, uint64_t timeUs, Frames &out) {
     if (!cap) return;
     if (!connected) {
         cap->enabled = false;
+        cap->pendingReplies = 0;
         cap->target = cap->voltage = cap->input = cap->output = cap->current = 0;
         cap->buffer = buffer;
+    } else if (cap->replyOnCommand) {
+        while (cap->pendingReplies > 0) {
+            out.push_back(cap->frame(timeUs));
+            --cap->pendingReplies;
+        }
     } else if ((timeUs/1000) % cap->period == 0) out.push_back(cap->frame(timeUs));
 }
 void PowerBus::receive(const Frame &frame) {
@@ -96,10 +110,12 @@ void PowerBus::receive(const Frame &frame) {
     cap->enabled = result->first;
     cap->target = result->second;
     cap->age = 0;
+    if (cap->replyOnCommand && cap->pendingReplies < 16) ++cap->pendingReplies;
 }
 void PowerBus::solve(const Tuning &settings, const Supply &ports, std::vector<Motor> &motors) {
     supply = settings.voltage;
-    limit = std::max(1., ports.limit);
+    // 65535 W is the real numeric power cap (never unlimited or overpower-bypass).
+    limit = std::clamp(ports.limit, 1., Supply::maxPowerLimitW);
     double r = settings.resistance*.001;
     auto demand = [&](double v, bool commit, bool &constant) {
         double drive = 0, other = 0;
@@ -122,7 +138,6 @@ void PowerBus::solve(const Tuning &settings, const Supply &ports, std::vector<Mo
     }
     voltage = high;
     amps = demand(voltage, true, constant)/voltage;
-    if (ports.unlimited()) { reset(); return; }
     if (ports.dead) return;
     cut = ports.trip && cut > .001+1e-9 ? cut-.001 : 0;
     // RMUC and RMUL settle net work once per 100 ms, including exact exhaustion.
@@ -135,9 +150,9 @@ void PowerBus::solve(const Tuning &settings, const Supply &ports, std::vector<Mo
 }
 void PowerBus::describe(Json &out, const Tuning &settings, const Supply &ports) const {
     double joules = cap ? cap->energy() : 0, capacity = cap ? cap->capacity() : 0;
-    out["energy"] = {{"powerW", watts}, {"bufferJ", buffer}, {"capacitorJ", ports.unlimited() ? 2000 : joules},
-        {"capacityJ", ports.unlimited() ? 2000 : capacity}, {"thrustScale", ports.chassis ? 1 : 0}, {"cutSeconds", cut},
-        {"capacitorEnabled", bool(cap)}, {"limitEnabled", !ports.unlimited()}, {"limitW", limit}};
+    out["energy"] = {{"powerW", watts}, {"bufferJ", buffer}, {"capacitorJ", joules},
+        {"capacityJ", capacity}, {"thrustScale", ports.chassis ? 1 : 0}, {"cutSeconds", cut},
+        {"capacitorEnabled", bool(cap)}, {"limitEnabled", true}, {"limitW", limit}};
     out["battery"] = {{"openCircuitV", supply}, {"resistanceMilliOhm", settings.resistance}, {"voltageV", voltage},
         {"currentA", amps}, {"dropV", supply-voltage}, {"powerW", voltage*amps}};
     out["capacitor"] = {{"connected", connected}, {"converterEnabled", connected && cap->converting()},

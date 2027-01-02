@@ -5,6 +5,7 @@
 #include <array>
 #include <cmath>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 
 namespace {
@@ -199,8 +200,9 @@ int main(int argc, char **argv) try {
     check(!settings.sensor.imaging.bloom && !settings.sensor.imaging.automatic && settings.sensor.exposureMs == .7f &&
           settings.sensor.imaging.gainDb == 0 && settings.sensorFps == 0, "Only USB acquisition may enable a sensor");
     check(settings.sensor.rt == main.rt && settings.sensor.quality.samples == main.quality.samples &&
-          settings.sensor.quality.shadow == main.quality.shadow && settings.sensor.planarReflections,
-          "Industrial and viewport quality diverged");
+          settings.sensor.quality.shadow == main.quality.shadow && !settings.sensor.planarReflections &&
+          !settings.sensor.imaging.white,
+          "Industrial view must disable planar reflections and white core while sharing quality");
     check(auxFlashOn(RobotLedState::Buff, 4783000000ull) &&
           auxFlashOn(RobotLedState::Buff, 137499999ull) &&
           !auxFlashOn(RobotLedState::Buff, 137500000ull) &&
@@ -263,7 +265,10 @@ int main(int argc, char **argv) try {
           r.ledState == RobotLedState::Invulnerable, "Wrong robot lights or FPV mask");
     check(r.isHeatLocked && r.heatRatio == .375f, "Wrong heat lock or cooling ratio");
     check(r.chassisPos == std::array<float,3>{1,3,-2}, "Wrong Z-up position");
-    closeTo(r.chassisYaw, 1.57079633f, "Wrong quaternion conversion");
+    closeTo(r.chassisQuat[0], 0.f, "Wrong quaternion x");
+    closeTo(r.chassisQuat[1], .70710678f, "Wrong quaternion y");
+    closeTo(r.chassisQuat[2], 0.f, "Wrong quaternion z");
+    closeTo(r.chassisQuat[3], .70710678f, "Wrong quaternion w");
     check(r.jointPositions.at(0) == -.25f && r.jointPositions.at(4) == .11f &&
           r.jointPositions.at(6) == .12f && r.jointPositions.at(7) == .43f, "Missing named joints or yaw fallback");
     check(frame.resting.at(0).sleeping && !frame.resting[0].luminous && frame.resting[0].radius == .02125f, "White ball lost");
@@ -296,7 +301,65 @@ int main(int argc, char **argv) try {
     rejects(next, 5, {}); // A new resting slot requires its initial value.
     Packet broken = first;
     broken.bytes.pop_back();
-    rejects(broken, 5, {});
+    {
+        render::FrameState intact = frame;
+        bool threw = false;
+        try { decoder.decode(broken.bytes, 5, intact); }
+        catch (const std::invalid_argument &) { threw = true; }
+        check(threw, "Truncated SRF2 frame accepted");
+        check(intact.cameraSeq == frame.cameraSeq && intact.resting.size() == frame.resting.size() &&
+              intact.robots.size() == frame.robots.size(), "Failed decode mutated FrameState");
+    }
+
+    // 64 robots (7V7 + full limit), +-90 deg pitch gimbal-lock quaternion, missing robot.json cache, 57-year timestamp.
+    {
+        Packet big(1, false);
+        big.bytes.clear();
+        big.add(0x32465253u); big.add(7u); big.add(100u);
+        big.add<uint8_t>(2); big.add<uint8_t>(0);
+        big.add<uint16_t>(64);
+        big.add(1800000000000.0); // ~57-year epoch timestamp in ms
+        big.camera(1);
+        for (uint16_t i = 0; i < 64; ++i) {
+            big.add<uint16_t>(i + 1);
+            big.add<uint8_t>(uint8_t((i & 1u) | 4u));
+            big.add<uint8_t>(uint8_t((i % 7) + 1));
+            big.add<uint8_t>(0);
+            big.text(i == 0 ? "nonexistent_profile_test" : "wheel_leg");
+            big.vector(float(i), 0.f, 0.2f);
+            // Pure +90 deg pitch around Z-up Y (maps to -Z in Y-up, gimbal-lock singularity for Euler).
+            big.vector(0.f, .70710678f, 0.f);
+            big.add(.70710678f);
+            big.add(200.f); big.add(200.f); big.add(1.f); big.add(0.f); big.add(0.f);
+            big.add(0.f); big.add(0.f);
+            big.add<uint8_t>(0);
+        }
+        big.add<uint16_t>(1); big.add<uint16_t>(1);
+        big.add<uint16_t>(0); big.add<uint8_t>(42); big.add<uint8_t>(1);
+        big.vector(0.f, 0.f, 0.1f);
+        big.text("");
+        render::FrameState large;
+        decoder.decode(big.bytes, 7, large);
+        check(large.robots.size() == 64, "Failed to decode 64 robots");
+        closeTo(large.robots[0].chassisQuat[2], -.70710678f, "Gimbal-lock quaternion lost");
+        closeTo(large.robots[0].chassisQuat[3], .70710678f, "Gimbal-lock quaternion w lost");
+        check(std::abs(large.resting[0].spawnClockSec - (1800000000.0 - 0.5)) < 1e-6,
+              "57-year resting projectile clock lost double precision");
+    }
+
+    // Degenerate / NaN camera basis rejected safely.
+    {
+        IndustrialView out{};
+        const float nan = std::numeric_limits<float>::quiet_NaN();
+        check(!render::makeCameraBasis({0, 0, 0}, {0, 0, 0}, {0, 1, 0}, out), "Zero forward accepted");
+        check(!render::makeCameraBasis({nan, 0, 0}, {0, 0, 1}, {0, 1, 0}, out), "NaN eye accepted");
+        check(!render::makeCameraBasis({0, 0, 0}, {0, 1, 0}, {0, 1, 0}, out), "Collinear up accepted");
+        check(render::makeCameraBasis({1, 2, 3}, {0, 0, 5}, {0, 2, 0}, out), "Valid camera basis rejected");
+        closeTo(out.forward[2], 1.f, "Basis forward not normalized");
+        closeTo(out.right[0], -1.f, "Basis right wrong");
+        closeTo(out.up[1], 1.f, "Basis up wrong");
+    }
+
     check(!render::validAssetId("../outside") && !render::validAssetId("dir/robot") && render::validAssetId("sample_1"), "Unsafe asset ID");
     return 0;
 } catch (const std::exception &error) {

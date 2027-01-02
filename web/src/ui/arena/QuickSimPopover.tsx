@@ -212,8 +212,6 @@ function DesktopRobotPopover({
 
         <div className="h-px bg-[#253852]/80" />
 
-        <div className="h-px bg-[#253852]/80" />
-
         {/* SECTION 2: Control Mode & Keybinds / Boards */}
         <section className="space-y-1.5">
           <ControlModeSelector mode={mode} />

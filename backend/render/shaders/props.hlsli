@@ -9,14 +9,15 @@ cbuffer Frame {
     float4 coreState[2];   // stage, target slot, current slot, level
     float4 overrides[2];   // three core groups, independent guide
     float4 propClock;      // rotor seconds, outpost owners, large mode
-    float4 inspection, renderClockSec;
+    float4 shutterParams;  // x = shutterSec, yzw = reserved
+    float4 renderClockSec; // x = rebased clock sec, y = imaging preset, z = reflectCourt, w = reserved
     float4 rayCount, rayMix, colorGrade, cameraFx, deviceLights[2], bladeState[2];
     float4 arenaBounds;      // halfW, halfD, hasProps, floorBaseY
-    float4 dynamicLightMeta; // activeDynamicRobotLights, reserved yzw
-    float4 dynamicLightPos[56]; // world xyz, emitting area
-    float4 dynamicLightDir[56]; // outward xyz, robot index * 7 + local channel
-    float4 robotLeds[8];        // team, armor power, rear strip fraction, RobotLedState
-    float4 robotArmor[8];       // one-based atlas tile, coverage, heat ratio, thermal lock
+    float4 dynamicLightMeta; // x = activeDynamicRobotLights, y = rayInstanceMask, zw = reserved
+    float4 dynamicLightPos[448]; // world xyz, emitting area (7 * 64)
+    float4 dynamicLightDir[448]; // outward xyz, robot index * 7 + local channel
+    float4 robotLeds[64];        // team, armor power, rear strip fraction, RobotLedState
+    float4 robotArmor[64];       // one-based atlas tile, coverage, heat ratio, thermal lock
     float4 clipPlanes; // near, far, near/(far-near), unused
     float4 frameMeta;           // calibrated camera, sample count, output width, height
 };

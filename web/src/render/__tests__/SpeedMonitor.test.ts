@@ -47,4 +47,31 @@ describe('speed monitor on the pitch link', () => {
     material.dispose();
     lights.resetBindings();
   });
+
+  it.each([true, false])('gates per-robot program cache key isolation on isWebGpu = %s', isWebGpu => {
+    const mount: SpeedMonitorMount = { mountLink: 'pitch', localPose: { xyz: [0, -.2, 0] } };
+    const mountFor = (robotId: number) => {
+      const lights = new RobotLights();
+      const parent = new Group();
+      lights.mountHeatStrip({ muzzle: mount }, new Map([['pitch', parent]]), robotId, isWebGpu);
+      const mat = (parent.children[0].children[0] as Mesh).material as MeshStandardMaterial;
+      return { lights, mat };
+    };
+    const a = mountFor(3);
+    const b = mountFor(103);
+    try {
+      if (isWebGpu) {
+        expect(a.mat.customProgramCacheKey()).toContain('speed-monitor:3');
+        expect(b.mat.customProgramCacheKey()).toContain('speed-monitor:103');
+        expect(a.mat.customProgramCacheKey()).not.toBe(b.mat.customProgramCacheKey());
+      } else {
+        expect(a.mat.customProgramCacheKey()).toBe(b.mat.customProgramCacheKey());
+      }
+    } finally {
+      a.mat.dispose();
+      b.mat.dispose();
+      a.lights.resetBindings();
+      b.lights.resetBindings();
+    }
+  });
 });

@@ -4,6 +4,29 @@ const { buildRelaunchArgs } = require('./config.cjs');
 const releaseUpdater = require('./updater.cjs');
 
 const DEFAULT_RELEASES_URL = `https://github.com/${releaseUpdater.DEFAULT_GITHUB_REPO}/releases`;
+const TRUSTED_GITHUB_ASSET_HOSTS = new Set([
+  'objects.githubusercontent.com',
+  'release-assets.githubusercontent.com',
+  'github-releases.githubusercontent.com',
+]);
+
+function isTrustedManualDownloadUrl(rawUrl, repo) {
+  if (typeof rawUrl !== 'string') return false;
+  let parsed;
+  try {
+    parsed = new URL(rawUrl.trim());
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== 'https:') return false;
+  const host = parsed.hostname.toLowerCase();
+  if (host === 'github.com') {
+    const expectedPrefix = `/${String(repo || releaseUpdater.DEFAULT_GITHUB_REPO).toLowerCase()}/releases`;
+    const pathLower = parsed.pathname.toLowerCase();
+    return pathLower === expectedPrefix || pathLower.startsWith(`${expectedPrefix}/`);
+  }
+  return TRUSTED_GITHUB_ASSET_HOSTS.has(host);
+}
 
 function getCurrentAppVersion(app) {
   try {
@@ -44,15 +67,20 @@ function createDesktopUpdates({
   updater = releaseUpdater,
 }) {
   const updatedFromVersion = updater.parseUpdatedFromArg(argv);
+  const resolvedRepo = typeof updater.resolveUpdateRepo === 'function'
+    ? updater.resolveUpdateRepo()
+    : releaseUpdater.resolveUpdateRepo();
+  const defaultReleasesUrl = `https://github.com/${resolvedRepo}/releases`;
   let startupUpdateCheckStarted = false;
   let updateInstallInFlight = false;
+  let checkInFlight = null;
 
   let desktopUpdateState = {
     mode: 'desktop-release',
     status: 'idle',
     currentVersion: getCurrentAppVersion(app),
     stage: 'idle',
-    releaseUrl: DEFAULT_RELEASES_URL,
+    releaseUrl: defaultReleasesUrl,
     updatedFromVersion,
   };
 
@@ -72,47 +100,58 @@ function createDesktopUpdates({
     if (updateInstallInFlight) {
       return desktopUpdateState;
     }
-    const currentVersion = getCurrentAppVersion(app);
-    broadcastUpdateState({
-      status: 'checking',
-      currentVersion,
-      stage: 'idle',
-      errorMessage: null,
-    });
+    if (checkInFlight) {
+      return checkInFlight;
+    }
+    const task = (async () => {
+      const currentVersion = getCurrentAppVersion(app);
+      broadcastUpdateState({
+        status: 'checking',
+        currentVersion,
+        stage: 'idle',
+        errorMessage: null,
+      });
+      try {
+        const result = await updater.checkForReleaseUpdate({
+          currentVersion,
+          platform: process.platform,
+          arch: process.arch,
+        });
+        return broadcastUpdateState({
+          status: result.status,
+          currentVersion: result.currentVersion || currentVersion,
+          latestVersion: result.latestVersion,
+          tagName: result.tagName,
+          releaseUrl: result.releaseUrl || defaultReleasesUrl,
+          releaseNotes: result.releaseNotes,
+          assetName: result.assetName ?? null,
+          assetUrl: result.assetUrl ?? null,
+          assetSizeBytes: result.assetSizeBytes ?? null,
+          sha256Url: result.sha256Url ?? null,
+          stage: 'idle',
+          downloadedBytes: 0,
+          totalBytes: result.assetSizeBytes ?? null,
+          percent: null,
+          bytesPerSec: null,
+          errorMessage: null,
+          fallbackManualPath: null,
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        log('WARN', `Release update check failed safely: ${msg}`);
+        return broadcastUpdateState({
+          status: 'offline',
+          currentVersion,
+          stage: 'idle',
+          errorMessage: null,
+        });
+      }
+    })();
+    checkInFlight = task;
     try {
-      const result = await updater.checkForReleaseUpdate({
-        currentVersion,
-        platform: process.platform,
-        arch: process.arch,
-      });
-      return broadcastUpdateState({
-        status: result.status,
-        currentVersion: result.currentVersion || currentVersion,
-        latestVersion: result.latestVersion,
-        tagName: result.tagName,
-        releaseUrl: result.releaseUrl || DEFAULT_RELEASES_URL,
-        releaseNotes: result.releaseNotes,
-        assetName: result.assetName ?? null,
-        assetUrl: result.assetUrl ?? null,
-        assetSizeBytes: result.assetSizeBytes ?? null,
-        sha256Url: result.sha256Url ?? null,
-        stage: 'idle',
-        downloadedBytes: 0,
-        totalBytes: result.assetSizeBytes ?? null,
-        percent: null,
-        bytesPerSec: null,
-        errorMessage: null,
-        fallbackManualPath: null,
-      });
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      log('WARN', `Release update check failed safely: ${msg}`);
-      return broadcastUpdateState({
-        status: 'offline',
-        currentVersion,
-        stage: 'idle',
-        errorMessage: null,
-      });
+      return await task;
+    } finally {
+      if (checkInFlight === task) checkInFlight = null;
     }
   }
 
@@ -142,6 +181,7 @@ function createDesktopUpdates({
       assetName: desktopUpdateState.assetName,
       releaseUrl: desktopUpdateState.releaseUrl,
       installDir,
+      platform: process.platform,
       onProgress: (ev) => {
         const now = Date.now();
         const phase = ev.phase || 'downloading';
@@ -201,7 +241,7 @@ function createDesktopUpdates({
     };
   }
 
-  function restart(staged, currentVersion) {
+  async function restart(staged, currentVersion) {
     broadcastUpdateState({
       stage: 'restarting',
       percent: 100,
@@ -210,7 +250,7 @@ function createDesktopUpdates({
     });
 
     const relaunchArgs = stripUpdatedFromArgs(buildRelaunchArgs(argv));
-    const swap = updater.launchDetachedSwapUpdater({
+    const swap = await updater.launchDetachedSwapUpdater({
       installDir: staged.installDir,
       stagedDir: staged.stagedDir,
       exePath: process.execPath,
@@ -256,7 +296,7 @@ function createDesktopUpdates({
         const state = broadcastUpdateState({ stage: 'idle', percent: 0 });
         return { ok: false, cancelled: true, state };
       }
-      return restart(staged, currentVersion);
+      return await restart(staged, currentVersion);
     } catch (err) {
       roomExit.abortRestart('update');
       updateInstallInFlight = false;
@@ -274,8 +314,12 @@ function createDesktopUpdates({
     const candidate =
       typeof rawUrl === 'string' && rawUrl.trim()
         ? rawUrl.trim()
-        : desktopUpdateState.releaseUrl || DEFAULT_RELEASES_URL;
-    const safeUrl = /^https?:\/\//i.test(candidate) ? candidate : DEFAULT_RELEASES_URL;
+        : desktopUpdateState.releaseUrl || defaultReleasesUrl;
+    const safeUrl = isTrustedManualDownloadUrl(candidate, resolvedRepo)
+      ? candidate
+      : isTrustedManualDownloadUrl(desktopUpdateState.releaseUrl, resolvedRepo)
+        ? desktopUpdateState.releaseUrl
+        : defaultReleasesUrl;
     try {
       await openExternal(safeUrl);
       return { ok: true, url: safeUrl };
@@ -289,7 +333,7 @@ function createDesktopUpdates({
   async function cleanup() {
     if (headless) return;
     try {
-      const res = await updater.cleanupUpdateBackup(installDir);
+      const res = await updater.cleanupUpdateBackup(installDir, { platform: process.platform });
       if (updatedFromVersion || res.cleanedBackup || res.cleanedStaging) {
         log(
           'INFO',

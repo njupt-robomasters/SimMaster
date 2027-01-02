@@ -1,11 +1,12 @@
 /* Scoped to phone panels. These dimensions are CSS pixels, independent of HUD scaling. */
 .sm-handheld-panel {
+  container: handheld-panel / inline-size;
   background: linear-gradient(140deg, #101e30 0%, #091423 40%, #07101d 100%);
   color: #edf6ff;
-  padding: env(safe-area-inset-top, 0px)
-    calc(12px + env(safe-area-inset-right, 0px))
-    calc(10px + env(safe-area-inset-bottom, 0px))
-    calc(12px + env(safe-area-inset-left, 0px));
+  padding: var(--sm-safe-top, env(safe-area-inset-top, 0px))
+    calc(12px + var(--sm-safe-right, env(safe-area-inset-right, 0px)))
+    calc(10px + var(--sm-safe-bottom, env(safe-area-inset-bottom, 0px)))
+    calc(12px + var(--sm-safe-left, env(safe-area-inset-left, 0px)));
   overflow: hidden;
   overscroll-behavior: contain;
   font-size: 13px;
@@ -75,10 +76,10 @@
 .sm-handheld-panel [role=tablist] button > span.truncate { white-space: normal; }
 .sm-handheld-panel [role=switch] {
   background-clip: padding-box;
-  border-block: 10px solid transparent !important;
+  border-block: 10px solid transparent;
   border-inline: 0;
   border-radius: 14px;
-  box-shadow: none !important;
+  box-shadow: none;
 }
 .sm-handheld-panel [role=switch] > :last-child { top: 50%; transform: translateY(-50%); }
 .sm-handheld-panel [data-tactical-number-slider] {
@@ -86,7 +87,7 @@
   min-height: 48px;
 }
 .sm-handheld-panel [data-tactical-number-slider] > span {
-  width: min(29%, 132px) !important;
+  width: min(29%, 132px);
   white-space: normal;
   font-size: 12px;
 }
@@ -192,7 +193,7 @@
 }
 
 [data-handheld-exit-confirm] button { min-height: 44px; min-width: 94px; }
-@media (max-width: 540px) {
+@container handheld-panel (max-width: 540px) {
   .sm-handheld-panel .sm-handheld-compact-label { display: none; }
   .sm-handheld-header { gap: 5px; }
   .sm-handheld-header .sm-handheld-action { padding-inline: 8px; }
@@ -224,15 +225,15 @@
 .sm-handheld-panel [data-system-tab-panel=about] > * { overflow: visible; margin-bottom: 12px; }
 [data-handheld-toast] {
   margin-bottom: 0;
-  right: calc(12px + env(safe-area-inset-right, 0px));
-  bottom: calc(126px + env(safe-area-inset-bottom, 0px));
+  right: calc(12px + var(--sm-safe-right, env(safe-area-inset-right, 0px)));
+  bottom: calc(126px + var(--sm-safe-bottom, env(safe-area-inset-bottom, 0px)));
 }
 [data-handheld-toast] button { width: 44px; min-height: 44px; margin-block: -10px; }
 [data-handheld-toast] button svg { margin-inline: auto; }
 
 /* Reveal live 3D arena + 4:3 cyan Auto-Aim FOV preview box while adjusting FOV slider on mobile. */
 .sm-handheld-panel[data-fov-preview-active="true"] {
-  background: transparent !important;
+  background: transparent;
 }
 
 .sm-handheld-panel[data-fov-preview-active="true"] .sm-handheld-header,
@@ -244,8 +245,8 @@
 }
 
 .sm-handheld-panel[data-fov-preview-active="true"] [data-sim-card="aim"] {
-  background: rgba(7, 12, 21, 0.42) !important;
-  border-color: rgba(124, 230, 252, 0.35) !important;
+  background: rgba(7, 12, 21, 0.42);
+  border-color: rgba(124, 230, 252, 0.35);
 }
 
 .sm-handheld-panel[data-fov-preview-active="true"] [data-sim-card="aim"] [data-tactical-number-slider] {

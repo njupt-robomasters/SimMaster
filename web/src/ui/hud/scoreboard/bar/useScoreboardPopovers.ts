@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { MatchStage, type MatchSnapshot } from '@/contracts';
+import { isTextEntryTarget } from '@/ui/common/isTextEntryTarget';
 import type { ArenaHudRootProps, ScoreboardEditTarget } from '../../hudTypes';
 import { computeScoreboardEditBounds, getRosterForArena, type RosterSlotMeta } from '../../hudUtils';
 import { HOVER_POPUP_WIDTH } from '../RobotHoverPopup';
@@ -94,6 +95,10 @@ export function useScoreboardPopovers(
     if (!ctxMenu && !valEditor && !roundEditor) return;
     const onKeyCapture = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' && e.code !== 'Escape') return;
+      const targetEl = e.target instanceof Element ? e.target : null;
+      if (isTextEntryTarget(e.target) && targetEl?.closest('[data-robot-context-menu]')) {
+        return;
+      }
       e.preventDefault();
       e.stopImmediatePropagation();
       e.stopPropagation();
@@ -173,13 +178,15 @@ export function useScoreboardPopovers(
 
   const commitRoundEditor = () => {
     if (!roundEditor) return;
+    const parsedTot = Number.parseInt(roundEditor.totDraft.trim(), 10);
     const tot = Math.max(
       1,
-      Math.min(99, Number.parseInt(roundEditor.totDraft.trim(), 10) || Math.max(1, snapshot.totalRounds)),
+      Math.min(99, Number.isFinite(parsedTot) ? parsedTot : Math.max(1, snapshot.totalRounds)),
     );
+    const parsedCur = Number.parseInt(roundEditor.curDraft.trim(), 10);
     const cur = Math.max(
       1,
-      Math.min(tot, Number.parseInt(roundEditor.curDraft.trim(), 10) || Math.max(1, snapshot.currentRound)),
+      Math.min(tot, Number.isFinite(parsedCur) ? parsedCur : Math.max(1, snapshot.currentRound)),
     );
     onScoreEdit?.('rounds', cur, tot);
     if (!onScoreEdit) dispatchReferee?.('set-rounds', cur, tot);

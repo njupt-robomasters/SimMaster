@@ -77,9 +77,10 @@ export function nativePlan(requested, hits, clean = false) {
 function paths(workspace, rid, target) {
   if (!targets.includes(target)) throw Error('Unknown native cache target: ' + target);
   const { platInfo } = engineOptions(['--rid', rid]);
-  const cache = path.join(workspace, 'build', 'native-cache', rid, target);
-  const output = path.join(workspace, 'build', target, rid);
-  return { cache, output, platInfo, payload: path.join(cache, 'files'), manifest: path.join(cache, 'manifest.json') };
+  const cache = path.join(workspace, 'build', rid, 'native-cache', target);
+  const output = path.join(workspace, 'build', rid, target);
+  const proxy = path.join(workspace, 'build', rid, 'openocd_proxy');
+  return { cache, output, proxy, platInfo, payload: path.join(cache, 'files'), manifest: path.join(cache, 'manifest.json') };
 }
 
 function verifyCache({ payload, cache, platInfo }, target, source) {
@@ -98,12 +99,21 @@ function verifyCache({ payload, cache, platInfo }, target, source) {
     for (const file of platInfo.requiredFiles) requireFile(file, file === platInfo.binaryName);
   } else if (target === 'engine') {
     requireFile('engine/' + platInfo.engineBin, true);
-    requireFile('engine/openocd_proxy/bin/' + platInfo.openOcdBin, true);
-    for (const file of ['LICENSE', 'THIRD-PARTY-LICENSES.md', 'licenses/engine.txt', 'runtime/mujoco/VERSION', 'runtime/genicam.xml']) {
+    requireFile('openocd_proxy/bin/' + platInfo.openOcdBin, true);
+    for (const file of ['LICENSE', 'THIRD-PARTY-LICENSES.md', 'licenses/engine.txt', 'runtime/manifests/camera-hikvision-u3v.xml']) {
       requireFile('engine/' + file);
     }
-    for (const sibling of ['render', 'qemu']) {
-      if (fs.existsSync(path.join(payload, 'engine', 'runtime', sibling))) throw Error('Nested Engine runtime: ' + sibling);
+    const forbidden = [
+      'engine/openocd_proxy',
+      'engine/licenses/qemu.txt',
+      'engine/licenses/render.txt',
+      'engine/runtime/' + platInfo.qemuBin,
+      ...platInfo.requiredFiles.map(name => 'engine/runtime/' + name),
+      'engine/runtime/render',
+      'engine/runtime/qemu',
+    ];
+    for (const item of forbidden) {
+      if (fs.existsSync(path.join(payload, item))) throw Error('Nested Engine runtime: ' + item);
     }
   } else {
     requireFile(platInfo.qemuBin, true);
@@ -137,7 +147,7 @@ function copyArchives(source, from, to) {
 
 export function stageTarget(workspace, target, keys, source) {
   const dirs = paths(workspace, source.rid, target);
-  const { cache, output, payload, manifest, platInfo } = dirs;
+  const { cache, output, proxy, payload, manifest, platInfo } = dirs;
   fs.rmSync(cache, { recursive: true, force: true });
   if (target === 'qemu') {
     fs.cpSync(output, payload, { recursive: true, verbatimSymlinks: true });
@@ -146,13 +156,22 @@ export function stageTarget(workspace, target, keys, source) {
     const files = testFiles(output, target);
     if (target === 'engine') {
       const installed = path.join(output, 'engine');
-      const siblings = ['render', 'qemu'].map(name => path.join(installed, 'runtime', name));
-      siblings.push(path.join(installed, 'licenses/qemu.txt'));
+      const siblings = new Set([
+        path.join(installed, 'openocd_proxy'),
+        path.join(installed, 'runtime', platInfo.qemuBin),
+        ...platInfo.requiredFiles.map(name => path.join(installed, 'runtime', name)),
+        path.join(installed, 'runtime', 'render'),
+        path.join(installed, 'runtime', 'qemu'),
+        path.join(installed, 'licenses', 'qemu.txt'),
+        path.join(installed, 'licenses', 'render.txt'),
+      ]);
       fs.cpSync(installed, path.join(payload, 'engine'), {
-        recursive: true, verbatimSymlinks: true, filter: file => !siblings.includes(file),
+        recursive: true, verbatimSymlinks: true, filter: file => !siblings.has(file),
       });
+      fs.cpSync(proxy, path.join(payload, 'openocd_proxy'), { recursive: true, verbatimSymlinks: true });
     } else {
       files.push(...platInfo.requiredFiles);
+      if (fs.existsSync(path.join(output, 'render-licenses.txt'))) files.push('render-licenses.txt');
     }
     for (const file of files) fs.cpSync(path.join(output, file), path.join(payload, file));
   }
@@ -162,7 +181,7 @@ export function stageTarget(workspace, target, keys, source) {
 
 export function restoreTarget(workspace, target, keys, source, warn = console.warn) {
   const dirs = paths(workspace, source.rid, target);
-  const { cache, manifest, output, payload } = dirs;
+  const { cache, manifest, output, proxy, payload } = dirs;
   if (!fs.existsSync(cache)) return false;
   try {
     const stored = JSON.parse(fs.readFileSync(manifest, 'utf8'));
@@ -175,7 +194,15 @@ export function restoreTarget(workspace, target, keys, source, warn = console.wa
   }
   // No partial cache reaches a build directory. A failed copy must fail the job.
   if (fs.existsSync(output) && fs.readdirSync(output).length) throw Error('Refusing to overlay native output: ' + output);
-  fs.cpSync(payload, output, { recursive: true, verbatimSymlinks: true });
+  if (target === 'engine') {
+    if (fs.existsSync(proxy) && fs.readdirSync(proxy).length) throw Error('Refusing to overlay native output: ' + proxy);
+    for (const name of fs.readdirSync(payload)) {
+      const dest = name === 'openocd_proxy' ? proxy : path.join(output, name);
+      fs.cpSync(path.join(payload, name), dest, { recursive: true, verbatimSymlinks: true });
+    }
+  } else {
+    fs.cpSync(payload, output, { recursive: true, verbatimSymlinks: true });
+  }
   if (target === 'qemu') copyArchives(source, cache, workspace);
   return true;
 }

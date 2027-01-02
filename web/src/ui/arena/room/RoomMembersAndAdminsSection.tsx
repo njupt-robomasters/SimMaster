@@ -190,14 +190,23 @@ export function RoomMembersAndAdminsSection({
           copied={copiedKey === `uid:${selfUid}`} onCopy={onCopyMemberUid}>
           <input
             type="text"
+            maxLength={32}
+            aria-label="我的昵称"
             value={remarkDraft}
             onChange={(e) => onRemarkDraftChange(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter') onSaveRemark(); }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && remarkDraft.trim()) onSaveRemark();
+            }}
             placeholder="输入联机显示的昵称"
             className="min-w-0 flex-1 h-[27px] px-2 rounded-[4px] bg-[#08101C] border border-[#2D425C] text-[11.2px] text-[#F1F6FC] focus:outline-none focus:border-[#38BDF8]"
           />
         </PlayerNameUidPopover>
-        <button type="button" onClick={onSaveRemark} className="h-[27px] px-2.5 rounded-[4px] bg-[#102236] border border-[#355478] text-[10.8px] font-semibold text-[#DCE8F5] hover:border-[#38BDF8] hover:text-white cursor-pointer">
+        <button
+          type="button"
+          disabled={!remarkDraft.trim()}
+          onClick={() => { if (remarkDraft.trim()) onSaveRemark(); }}
+          className="h-[27px] px-2.5 rounded-[4px] bg-[#102236] border border-[#355478] text-[10.8px] font-semibold text-[#DCE8F5] hover:border-[#38BDF8] hover:text-white cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+        >
           保存
         </button>
       </div>

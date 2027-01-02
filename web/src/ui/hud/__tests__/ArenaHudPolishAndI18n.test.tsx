@@ -117,7 +117,7 @@ describe('ArenaHudRoot Right-Edge Collapse/Expand Tab & Referee Verdict Parity',
         viewerTeam="red"
         localRobotId={3}
         cameraMode={2}
-        minimapVisibility={2}
+        assistInfoEnhanced
         renderStats={{
           backendId: 'three-webgpu',
           backendBadge: 'WebGPU',
@@ -148,14 +148,16 @@ describe('ArenaHudRoot Right-Edge Collapse/Expand Tab & Referee Verdict Parity',
     expect(host.querySelector('[data-official-minimap-dock]')).not.toBeNull();
     expect(host.querySelector('[data-test-console-slot]')).not.toBeNull();
 
-    // Collapse right column
+    // Collapse right column (MinimapOverlay stays mounted with hidden attr to preserve image cache)
     act(() => {
       tab!.click();
     });
     expect(tab!.textContent?.trim()).toBe('«');
     expect(tab!.getAttribute('aria-expanded')).toBe('false');
-    expect(host.querySelector('[data-official-minimap-dock]')).toBeNull();
-    expect(host.querySelector('[data-test-console-slot]')).toBeNull();
+    const collapsedDock = host.querySelector<HTMLElement>('[data-official-minimap-dock]');
+    expect(collapsedDock).not.toBeNull();
+    expect(collapsedDock!.hidden).toBe(true);
+    expect(collapsedDock!.getAttribute('data-minimap-dock-hidden')).toBe('true');
 
     // Re-expand right column
     act(() => {
@@ -163,7 +165,9 @@ describe('ArenaHudRoot Right-Edge Collapse/Expand Tab & Referee Verdict Parity',
     });
     expect(tab!.textContent?.trim()).toBe('»');
     expect(tab!.getAttribute('aria-expanded')).toBe('true');
-    expect(host.querySelector('[data-official-minimap-dock]')).not.toBeNull();
+    const expandedDock = host.querySelector<HTMLElement>('[data-official-minimap-dock]');
+    expect(expandedDock).not.toBeNull();
+    expect(expandedDock!.hidden).toBe(false);
     expect(host.querySelector('[data-test-console-slot]')).not.toBeNull();
   });
 
@@ -230,10 +234,9 @@ describe('P0 i18n English Translation Parity across Owned Arena Components', () 
     expect(fairnessEn).toContain('Control Rules');
     expect(fairnessEn).toContain('Allow Direct Control');
     expect(fairnessEn).toContain('Visibility &amp; Info');
-    expect(fairnessEn).toContain('Minimap Visibility');
-    expect(fairnessEn).toContain('Full Map');
+    expect(fairnessEn).toContain('Assist Info Enhancement');
     expect(fairnessEn).not.toContain('允许游戏直控');
-    expect(fairnessEn).not.toContain('全部可见');
+    expect(fairnessEn).not.toContain('辅助信息增强');
 
     const refereeEn = renderEn(
       React.createElement(RefereeActionGrid, {
@@ -264,7 +267,7 @@ describe('P0 i18n English Translation Parity across Owned Arena Components', () 
         viewerTeam: 'red',
         localRobotId: 3,
         cameraMode: 2,
-        minimapVisibility: 2,
+        assistInfoEnhanced: true,
         renderStats: {
           backendId: 'three-webgpu',
           backendBadge: 'WebGPU',

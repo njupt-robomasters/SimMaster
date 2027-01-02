@@ -413,3 +413,29 @@ export function repairOutpostState(
     setFullControl(state, post, post.fullOwner, callbacks, false);
   }
 }
+
+/** Fully restores an outpost's HP, original team ownership, rebuild count, and spin permission. */
+export function resetOutpostState(
+  state: RefereeRuntimeState,
+  side: 'red' | 'blue',
+  callbacks: ZoneFieldCallbacks,
+): void {
+  if (state.rules.arenaId !== 'rmuc2027_7v7') return;
+  const idx = teamIndex(side);
+  getTeamState(state, side).outpostHp = state.rules.outpostHp;
+  getTeamState(state, side).outpostStoppedAt = null;
+  state.rebuildCounts[idx] = 0;
+  state.outpostSpinStoppedMask &= ~(side === 'red' ? 1 : 2);
+  const post = state.territories.find(
+    (t) => t.team === side && t.kind === RefereeTerritoryKind.Outpost,
+  );
+  if (post) {
+    post.fullOwner = side;
+    post.temporaryOwner = null;
+    post.captureProgress = 0;
+    post.fullControlProgress = 0;
+    onOutpostChanged(state, post, false, callbacks, false);
+  } else {
+    state.sequence++;
+  }
+}

@@ -154,11 +154,21 @@ export const RefereeWireAction = {
   UprightRobot: 123,
 } as const;
 
+function safeInt(v: number | undefined): number | undefined {
+  return typeof v === 'number' && Number.isFinite(v) ? Math.round(v) : undefined;
+}
+
+function safeUint(v: number | undefined): number | undefined {
+  return typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.round(v) : undefined;
+}
+
 export function encodeRefereeCommandAction(
   action: string,
-  targetId?: number,
-  value?: number,
+  rawTargetId?: number,
+  rawValue?: number,
 ): { action: number; targetId?: number; value?: number } | null {
+  const targetId = safeUint(rawTargetId);
+  const value = safeInt(rawValue);
   switch (action) {
     case 'start':
     case 'start-match':
@@ -288,8 +298,16 @@ export function encodeRefereeCommandAction(
       return { action: RefereeWireAction.TriggerRuneSmall, targetId };
     case 'trigger-rune-large':
       return { action: RefereeWireAction.TriggerRuneLarge, targetId };
-    case 'set-base-shield':
-      return { action: RefereeWireAction.SetBaseShield, targetId, value };
+    case 'set-base-shield': {
+      const normalizedShield = typeof rawValue === 'number' && Number.isFinite(rawValue)
+        ? (rawValue > 0 ? 1 : 0)
+        : undefined;
+      return {
+        action: RefereeWireAction.SetBaseShield,
+        ...(targetId !== undefined ? { targetId } : {}),
+        ...(normalizedShield !== undefined ? { value: normalizedShield } : {}),
+      };
+    }
     case 'destroy-outpost':
       return { action: RefereeWireAction.DestroyOutpost, targetId };
     case 'overpower':

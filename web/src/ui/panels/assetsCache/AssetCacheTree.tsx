@@ -1,6 +1,7 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Check, ChevronDown, ChevronRight, Copy, Folder, FolderOpen } from 'lucide-react';
 import { useI18n } from '@/i18n';
+import { copyTextToClipboard } from '@/ui/common/clipboard';
 import type { AssetDirTreeRoot, AssetTreeFile, AssetTreeFolder } from './cacheDirectory';
 import { formatBytes } from './cacheFormat';
 
@@ -149,15 +150,26 @@ export function AssetCacheTree({
   const { t } = useI18n();
   const [expandedDirs, setExpandedDirs] = useState<Record<string, boolean>>({});
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => () => {
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
+  }, []);
 
   const toggleDir = (dirPath: string) =>
     setExpandedDirs((prev) => ({ ...prev, [dirPath]: !prev[dirPath] }));
   const handleCopy = (filePath: string, fullUrl: string) => {
     if (onCopyUrl) onCopyUrl(fullUrl);
-    else if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText)
-      void navigator.clipboard.writeText(fullUrl).catch(() => {});
+    else void copyTextToClipboard(fullUrl).catch(() => {});
     setCopiedPath(filePath);
-    window.setTimeout(() => setCopiedPath((cur) => (cur === filePath ? null : cur)), 1400);
+    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = window.setTimeout(() => {
+      copyTimerRef.current = null;
+      setCopiedPath((cur) => (cur === filePath ? null : cur));
+    }, 1400);
   };
 
   function renderRows(directory: AssetDirTreeRoot, depth: number): ReactNode {

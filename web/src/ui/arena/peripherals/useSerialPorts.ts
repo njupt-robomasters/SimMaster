@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { SensorSerialNodeInfo, SensorSerialPortInfo, SensorsBridgeStatus } from '@/contracts';
 import { readUsbIdentity, type SensorDraft, type SensorEditor } from './useSensorDraft';
 
@@ -48,7 +48,37 @@ type Field = keyof SerialPortDraft;
 type Drafts = Record<string, Partial<SerialPortDraft>>;
 
 export function useSerialPorts({ sensorsStatus, onConfigure, showNotice }: SensorEditor) {
-  const entries = resolvePorts(sensorsStatus);
+  const {
+    serialPorts,
+    serialNodes,
+    serialConfigs,
+    serialVendorProduct,
+    serialDeviceName,
+    serialSerialNumber,
+    serialSymlink,
+  } = sensorsStatus;
+  const entries = useMemo(
+    () =>
+      resolvePorts({
+        ...sensorsStatus,
+        serialPorts,
+        serialNodes,
+        serialConfigs,
+        serialVendorProduct,
+        serialDeviceName,
+        serialSerialNumber,
+        serialSymlink,
+      }),
+    [
+      serialPorts,
+      serialNodes,
+      serialConfigs,
+      serialVendorProduct,
+      serialDeviceName,
+      serialSerialNumber,
+      serialSymlink,
+    ],
+  );
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [drafts, setDrafts] = useState<Drafts>({});
 

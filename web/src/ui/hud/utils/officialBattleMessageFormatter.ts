@@ -195,13 +195,18 @@ export function formatOfficialRefereeEvent(
     case 'remote_ammo_effective':
       return [make(pick(`${slot}号机器人远程兑换 ${cal} 弹丸已生效`, `Unit ${slot} remote ${cal} ammo delivery complete`), 'success')];
     case 'remote_heal_start': {
+      const pct = clean.match(/(\d+(?:\.\d+)?)%/)?.[1] ?? '60';
       const cost = clean.match(/消耗\s*(\d+)\s*金币/)?.[1] ?? '50';
-      return [make(pick(`${slot}号机器人远程兑换 60% 血量，消耗${cost}金币`, `Unit ${slot} started remote 60% HP heal (${cost} Gold)`), 'info')];
+      return [make(pick(`${slot}号机器人远程兑换 ${pct}% 血量，消耗${cost}金币`, `Unit ${slot} started remote ${pct}% HP heal (${cost} Gold)`), 'info')];
     }
-    case 'remote_heal_effective':
-      return [make(pick(`${slot}号机器人远程兑换 60% 血量已生效`, `Unit ${slot} remote 60% HP heal complete`), 'success')];
-    case 'remote_heal_invalid':
-      return [make(pick(`${slot}号机器人远程兑换 60% 血量无效`, `Unit ${slot} remote 60% HP heal cancelled`), 'error')];
+    case 'remote_heal_effective': {
+      const pct = clean.match(/(\d+(?:\.\d+)?)%/)?.[1] ?? '60';
+      return [make(pick(`${slot}号机器人远程兑换 ${pct}% 血量已生效`, `Unit ${slot} remote ${pct}% HP heal complete`), 'success')];
+    }
+    case 'remote_heal_invalid': {
+      const pct = clean.match(/(\d+(?:\.\d+)?)%/)?.[1] ?? '60';
+      return [make(pick(`${slot}号机器人远程兑换 ${pct}% 血量无效`, `Unit ${slot} remote ${pct}% HP heal cancelled`), 'error')];
+    }
     case 'buy_respawn': {
       const m = clean.match(/消耗\s*(\d+)\s*金币|paid\s+(\d+)\s+gold/i);
       const cost = m?.[1] ?? m?.[2] ?? '0';

@@ -58,7 +58,6 @@ function directInput(patch: Partial<ExtendedDirectControlInput> = {}): ExtendedD
     crouchOrFold: false,
     wantFold: false,
     legStance: 'low',
-    boostCap: false,
     cameraMode: 1,
     freeFlyUp: 0,
     freeFlyFast: false,

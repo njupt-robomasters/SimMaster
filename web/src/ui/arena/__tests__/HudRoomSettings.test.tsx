@@ -34,7 +34,7 @@ describe('P0-2 In-Arena Map Switch — Session, Referee & Fairness Matrix Reset'
     store.setArenaId('rmuc2027_7v7');
     store.setSelectedTeam('red');
     store.setSelectedRobotId(3);
-    store.patchLobbyRules({ minimapVisibility: 0, showEnemyInfo: false });
+    store.patchLobbyRules({ assistInfoEnhanced: false });
     store.registerCommands({
       startSoloSession: startSoloSpy,
       updateLobbyRules: updateRulesSpy,
@@ -66,10 +66,9 @@ describe('P0-2 In-Arena Map Switch — Session, Referee & Fairness Matrix Reset'
         initialCameraMode: 1,
       }),
     );
-    // Solo fairness matrix reset: minimap=Both(2), enemyInfo=true, upright/spawn=true
+    // Solo fairness matrix reset: assistInfoEnhanced=true, upright/spawn=true
     expect(useAppStore.getState().lobbyRules).toEqual(getDefaultLobbyRulesForMode('rmul2027_3v3', false));
-    expect(useAppStore.getState().lobbyRules.minimapVisibility).toBe(2);
-    expect(useAppStore.getState().lobbyRules.showEnemyInfo).toBe(true);
+    expect(useAppStore.getState().lobbyRules.assistInfoEnhanced).toBe(true);
     expect(updateRulesSpy).toHaveBeenLastCalledWith(getDefaultLobbyRulesForMode('rmul2027_3v3', false));
 
     // Switch to Multiplayer as Host, then switch 3V3 -> 1V1 & 1V1 -> 平地
@@ -222,26 +221,19 @@ describe('WT-45: In-Room Room-Settings Transitions Reset Fairness Defaults Atomi
     const popover = document.body.querySelector('[data-room-popover]')!;
     const fairnessSection = popover.querySelector('[data-room-fairness-section]')!;
 
-    // Flip all six fairness switches + minimap away from Solo defaults
+    // Flip all four fairness switches away from Solo defaults
     const switches = Array.from(fairnessSection.querySelectorAll('button[role="switch"]'));
-    expect(switches).toHaveLength(6);
+    expect(switches).toHaveLength(4);
     for (const sw of switches) clickEl(sw);
-    const minimapOff = Array.from(fairnessSection.querySelectorAll('button[role="tab"]')).find(
-      (b) => b.textContent?.trim() === '关闭',
-    )!;
-    clickEl(minimapOff);
     expect(useAppStore.getState().lobbyRules).toEqual({
       allowDirectControl: false,
       allowManualSentryControl: false,
       allowRobotUpright: false,
-      minimapVisibility: 0,
-      allowOverheadHealthBars: false,
-      showEnemyInfo: false,
-      allowExtraCameras: false,
+      assistInfoEnhanced: false,
       allowDebugMode: false,
     });
 
-    // 1. Switch 7V7 -> 3V3 -> EVERY fairness rule resets to Solo 3V3 defaults (minimap = 2)
+    // 1. Switch 7V7 -> 3V3 -> EVERY fairness rule resets to Solo 3V3 defaults (assistInfoEnhanced = true)
     const tabByLabel = (label: string) =>
       Array.from(fairnessSection.querySelectorAll('button[role="tab"]')).find((b) => b.textContent?.trim() === label)!;
     clickEl(tabByLabel('3V3'));
@@ -251,17 +243,15 @@ describe('WT-45: In-Room Room-Settings Transitions Reset Fairness Defaults Atomi
 
     // Flip rules away from defaults again on 3V3, then switch 3V3 -> 7V7 -> EVERY rule resets to Solo 7V7 defaults
     for (const sw of Array.from(fairnessSection.querySelectorAll('button[role="switch"]'))) clickEl(sw);
-    clickEl(tabByLabel('仅己方'));
-    expect(useAppStore.getState().lobbyRules.minimapVisibility).toBe(1);
+    expect(useAppStore.getState().lobbyRules.assistInfoEnhanced).toBe(false);
     expect(useAppStore.getState().lobbyRules.allowDirectControl).toBe(false);
 
     clickEl(tabByLabel('7V7'));
     expect(useAppStore.getState().arenaId).toBe('rmuc2027_7v7');
     expect(useAppStore.getState().lobbyRules).toEqual(getDefaultLobbyRulesForMode('rmuc2027_7v7', false));
 
-    // 2. Flip rules away from defaults again, then toggle 开启联机 ON -> resets to Online 7V7 defaults (minimap = 2)
+    // 2. Flip rules away from defaults again, then toggle 开启联机 ON -> resets to Online 7V7 defaults (assistInfoEnhanced = true)
     for (const sw of Array.from(fairnessSection.querySelectorAll('button[role="switch"]'))) clickEl(sw);
-    clickEl(tabByLabel('关闭'));
     const enableMpSwitch = popover.querySelector('[data-enable-multiplayer-row] button[role="switch"]')!;
     await act(async () => {
       enableMpSwitch.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
@@ -332,10 +322,7 @@ describe('WT-45: In-Room Room-Settings Transitions Reset Fairness Defaults Atomi
         allowDirectControl: false,
         allowManualSentryControl: false,
         allowRobotUpright: false,
-        minimapVisibility: 0,
-        allowOverheadHealthBars: false,
-        showEnemyInfo: false,
-        allowExtraCameras: false,
+        assistInfoEnhanced: false,
         allowDebugMode: false,
       };
       act(() => {
@@ -351,7 +338,7 @@ describe('WT-45: In-Room Room-Settings Transitions Reset Fairness Defaults Atomi
         await flushBus();
       });
       const expected3v3 = getDefaultLobbyRulesForMode('rmul2027_3v3', true);
-      expect(expected3v3.minimapVisibility).toBe(2);
+      expect(expected3v3.assistInfoEnhanced).toBe(true);
       expect(useAppStore.getState().arenaId).toBe('rmul2027_3v3');
       expect(useAppStore.getState().lobbyRules).toEqual(expected3v3);
       expect(hostMgr.getSnapshot().rules).toEqual(expected3v3);
@@ -364,14 +351,11 @@ describe('WT-45: In-Room Room-Settings Transitions Reset Fairness Defaults Atomi
           allowDirectControl: false,
           allowManualSentryControl: true,
           allowRobotUpright: true,
-          minimapVisibility: 2,
-          allowOverheadHealthBars: true,
-          showEnemyInfo: true,
-          allowExtraCameras: true,
+          assistInfoEnhanced: false,
         });
       });
       await flushBus();
-      expect(guestMgr.getSnapshot().rules.minimapVisibility).toBe(2);
+      expect(guestMgr.getSnapshot().rules.assistInfoEnhanced).toBe(false);
       expect(guestMgr.getSnapshot().rules.allowDirectControl).toBe(false);
 
       await act(async () => {
@@ -379,23 +363,23 @@ describe('WT-45: In-Room Room-Settings Transitions Reset Fairness Defaults Atomi
         await flushBus();
       });
       const expected7v7 = getDefaultLobbyRulesForMode('rmuc2027_7v7', true);
-      expect(expected7v7.minimapVisibility).toBe(2);
+      expect(expected7v7.assistInfoEnhanced).toBe(true);
       expect(useAppStore.getState().arenaId).toBe('rmuc2027_7v7');
       expect(useAppStore.getState().lobbyRules).toEqual(expected7v7);
       expect(hostMgr.getSnapshot().rules).toEqual(expected7v7);
       expect(guestMgr.getSnapshot().arenaId).toBe('rmuc2027_7v7');
       expect(guestMgr.getSnapshot().rules).toEqual(expected7v7);
 
-      // 3. Modify rules again, then toggle 允许新成员加入 (allowJoin) OFF -> BOTH Host store & Guest snapshot reset to 7V7 online defaults!
+      // 3. Modify rules again, then toggle 允许新成员加入 (allowJoin) OFF -> preserves custom fairness rules
       act(() => {
         hostMgr.applyLobbyRules({
           allowManualSentryControl: true,
           allowRobotUpright: true,
-          minimapVisibility: 2,
+          assistInfoEnhanced: false,
         });
       });
       await flushBus();
-      expect(guestMgr.getSnapshot().rules.minimapVisibility).toBe(2);
+      expect(guestMgr.getSnapshot().rules.assistInfoEnhanced).toBe(false);
 
       const mpSection = popover.querySelector('[data-room-multiplayer-section]')!;
       const mpSwitches = Array.from(mpSection.querySelectorAll('button[role="switch"]'));
@@ -407,10 +391,10 @@ describe('WT-45: In-Room Room-Settings Transitions Reset Fairness Defaults Atomi
       });
       expect(hostMgr.getSnapshot().allowJoin).toBe(false);
       expect(hostMgr.getSnapshot().publicVisible).toBe(false);
-      expect(hostMgr.getSnapshot().rules.minimapVisibility).toBe(2);
-      expect(guestMgr.getSnapshot().rules.minimapVisibility).toBe(2);
+      expect(hostMgr.getSnapshot().rules.assistInfoEnhanced).toBe(false);
+      expect(guestMgr.getSnapshot().rules.assistInfoEnhanced).toBe(false);
 
-      // 4. Switch back to Solo (关闭联机 -> 确认切回单机) -> Host store immediately becomes Solo defaults (minimap = 2)
+      // 4. Switch back to Solo (关闭联机 -> 确认切回单机) -> Host store immediately becomes Solo defaults (assistInfoEnhanced = true)
       await act(async () => {
         mpSwitches[0].dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
         await Promise.resolve();
@@ -422,7 +406,7 @@ describe('WT-45: In-Room Room-Settings Transitions Reset Fairness Defaults Atomi
         await flushBus();
       });
       const expectedSolo7v7 = getDefaultLobbyRulesForMode('rmuc2027_7v7', false);
-      expect(expectedSolo7v7.minimapVisibility).toBe(2);
+      expect(expectedSolo7v7.assistInfoEnhanced).toBe(true);
       expect(useAppStore.getState().currentRoom).toBeNull();
       expect(useAppStore.getState().lobbyRules).toEqual(expectedSolo7v7);
       expect(guestMgr.getSnapshot().connectionNotice).toEqual({ reason: 'closed', blocking: true });

@@ -1,31 +1,33 @@
-import { Suspense, lazy, useCallback, useMemo } from 'react';
-import { MatchStage, MinimapVisibilityMode } from '@/contracts';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { canUseOperatorRune } from '@/app/runtime/PlayerEligibility';
+import { derivePenaltyScreenState, playerScreenMask } from '@/app/runtime/PlayerScreen';
+import { isMatchCountdown, MatchStage } from '@/contracts';
 import { MobileRotationPrompt, useMobileArenaSession } from '@/mobileArena';
 import { togglePlatformFullscreen } from '@/app/PlatformShellAdapter';
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
 import { useAppStore } from '@/store';
 import { ControlHintStrip } from '@/ui/common';
-import { ArenaHudRoot } from '@/ui/hud';
 import { RenderProgressOverlay } from './arena/RenderProgressOverlay';
 import { GlobalTopChromeView } from '@/ui/arena/GlobalTopChromeView';
 import { HudConsole } from '@/ui/arena/HudConsole';
 import { HudRoomPanel } from '@/ui/arena/HudRoomPanel';
-import { OfficialMouseInputStrip } from '@/ui/arena/OfficialMouseInputStrip';
-import { isDrawer } from './handheld/handheldAccess';
-import { useHandheldNavigation } from './handheld/useHandheldNavigation';
+import type { HudNoticeEntry } from '@/ui/hud/hudTypes';
 import {
-  clearCustomUi, handleMemberAction, handlePlayerAction, handleRefereeAction, handleRematch,
-  handleScoreEdit, handleSelectPracticeRune, handleToggleAimbotPreview, toggleArenaSettings,
-  toggleArenaVt13, updateDirectParams,
+  clearCustomUi,
+  handlePlayerAction,
+  handleToggleAimbotPreview,
+  toggleArenaSettings,
+  toggleArenaVt13,
+  updateDirectParams,
 } from './viewport/arenaCommands';
 import { ArenaMarkers } from './viewport/ArenaMarkers';
+import { ArenaMouseInputStrip } from './viewport/ArenaMouseInputStrip';
 import { CollisionDebugOverlay } from './viewport/CollisionDebugOverlay';
 import { EjectedPlayerFrame } from './viewport/EjectedPlayerFrame';
-import { derivePlayerView, deriveRuneView, pendingDeliveryFor } from './viewport/playerView';
-import { useArenaMinimap, useHudMembers } from './viewport/useArenaHud';
+import { LiveArenaHud } from './viewport/LiveArenaHud';
+import { useHudMembers } from './viewport/useArenaHud';
 import { useArenaInput } from './viewport/useArenaInput';
 import { useArenaPanels } from './viewport/useArenaPanels';
-import { robotNotices, useBattleNotices } from './viewport/useBattleNotices';
 import { useApplyPlayerConfig, useHudPreferences } from './viewport/usePlayerSettings';
 import { useSpectatorCamera } from './viewport/useSpectatorCamera';
 import { useViewportRenderer, useViewportVisibility } from './viewport/useViewportRenderer';
@@ -39,19 +41,11 @@ const PlayerSettingsPanelView = lazy(() =>
     default: m.PlayerSettingsPanelView,
   })),
 );
-const MobileTouchControls = lazy(() =>
-  import('@/ui/mobile/MobileTouchControls').then((m) => ({
-    default: m.MobileTouchControls,
-  })),
-);
-const HandheldDrawer = lazy(() =>
-  import('./arena/HandheldDrawers').then((m) => ({ default: m.HandheldDrawer })),
-);
 
 /**
  * Persistent Layer 0 3D Render Viewport & 1:1 Native In-Arena HUD Shell.
- * Delegates render backend lifecycle, 60-120 FPS stepping, `maxFps` pacing,
- * and industrial camera streaming to headless `ArenaViewportController`.
+ * Root subscribes ONLY to low-frequency/discrete primitives so 25 Hz match telemetry,
+ * minimap poses, FPS stats, and high-frequency mouse/keyboard events produce 0 root re-renders.
  */
 export function ArenaViewport({ blockingSplash = false, assetProgressVisible = false, roomDialogOpen = false }: {
   blockingSplash?: boolean;
@@ -62,70 +56,210 @@ export function ArenaViewport({ blockingSplash = false, assetProgressVisible = f
   const { handheld, portrait } = useMobileArenaSession(isArenaScreen);
   const selectedRobotId = useAppStore((s) => s.selectedRobotId);
   const selectedTeam = useAppStore((s) => s.selectedTeam);
-  const renderStats = useAppStore((s) => s.renderStats);
-  const perfStats = useAppStore((s) => s.perfStats);
-  const matchSnapshot = useAppStore((s) => s.matchSnapshot);
-  const lobbyRules = useAppStore((s) => s.lobbyRules);
+  const allowDirectControl = useAppStore((s) => s.lobbyRules.allowDirectControl);
+  const allowDebugMode = useAppStore((s) => s.lobbyRules.allowDebugMode);
+  const assistInfoEnhanced = useAppStore((s) => s.lobbyRules.assistInfoEnhanced);
   const visibility = useViewportVisibility();
   const { arenaId, keepCanvasOpaque } = visibility;
-  const snapshot = matchSnapshot ?? simMasterRuntime.session.getLatestMatchSnapshot();
-  const player = derivePlayerView(snapshot, isArenaScreen, selectedTeam, selectedRobotId);
-  const { localMatchRobot, isSpectator, competitionBlocked, penaltyState } = player;
-  const pendingDelivery = useMemo(() => pendingDeliveryFor(localMatchRobot), [localMatchRobot]);
-  const { canManageRoom, membersByRobotId, isMultiplayer } = useHudMembers();
-  const { hudUiPrefs, handleHudUiPrefsChange } = useHudPreferences();
-  const { notices, pushNotice, clearNotices } = useBattleNotices(snapshot, player);
-  const { minimapRobots, observerPose, minimapPings, handleMinimapPing, clearPings } = useArenaMinimap(player);
-  const panels = useArenaPanels(snapshot, player, roomDialogOpen || portrait, handheld);
-  const { openOverlays, supplyModal, setSupplyModal, setBigMapOpen, closePanels } = panels;
-  const phone = useHandheldNavigation(
-    handheld, panels.overlayOpen || supplyModal !== 'none',
-    snapshot, player, lobbyRules, canManageRoom,
+
+  const isSpectator = selectedTeam === 'spectator' || selectedRobotId <= 0;
+
+  // Narrow primitive selectors derived from matchSnapshot -> 0 root re-renders on steady-state 25 Hz ticks.
+  const snapshotArenaId = useAppStore(
+    (s) => (s.matchSnapshot ?? simMasterRuntime.session.getLatestMatchSnapshot()).arenaId,
   );
-  const anyModalOpen = panels.anyModalOpen || Boolean(phone?.page) ||
-    (handheld && snapshot.stage === MatchStage.Settlement);
-  const { canActivatePowerRune, largeRuneDetails } = deriveRuneView(
-    snapshot, player, anyModalOpen, simMasterRuntime.session.getRefereeEngine().getRuneSides(),
+  const snapshotResetSequence = useAppStore(
+    (s) => (s.matchSnapshot ?? simMasterRuntime.session.getLatestMatchSnapshot()).resetSequence,
   );
-  const camera = useSpectatorCamera(snapshot, isSpectator, membersByRobotId);
-  const { cameraMode, handleSelectCameraMode, hasValidSpectatorTarget, spectatorAttachedRobotId } = camera;
-  const {
-    inputAdapter, activeRobotCapabilities, isMcuMode, mouseInput, pointerCaptured,
-    activeKeys, activeControlText, activeTriggerText, runeHoldProgress, showTouchControls,
-  } = useArenaInput({
-    player, camera, shortcuts: panels.shortcuts, anyModalOpen, keepCanvasOpaque,
-    keyboardControlSource: hudUiPrefs.keyboardControlSource, canActivatePowerRune,
+  const matchStage = useAppStore(
+    (s) => (s.matchSnapshot ?? simMasterRuntime.session.getLatestMatchSnapshot()).stage,
+  );
+  const hasLocalMatchRobot = useAppStore((s) => {
+    if (!isArenaScreen || isSpectator) return false;
+    const snap = s.matchSnapshot ?? simMasterRuntime.session.getLatestMatchSnapshot();
+    return snap.robots.some((r) => r.robotId === selectedRobotId);
+  });
+  const penaltyKind = useAppStore((s) => {
+    if (!isArenaScreen || isSpectator) return null;
+    const snap = s.matchSnapshot ?? simMasterRuntime.session.getLatestMatchSnapshot();
+    const local = snap.robots.find((r) => r.robotId === selectedRobotId);
+    return derivePenaltyScreenState(local)?.kind ?? null;
+  });
+  const competitionBlocked = useAppStore((s) => {
+    if (!isArenaScreen || isSpectator) return false;
+    const snap = s.matchSnapshot ?? simMasterRuntime.session.getLatestMatchSnapshot();
+    const local = snap.robots.find((r) => r.robotId === selectedRobotId);
+    return playerScreenMask(snap.stage, local) !== null;
+  });
+  const countdownLocked = useAppStore((s) => {
+    if (!isArenaScreen || isSpectator) return false;
+    const snap = s.matchSnapshot ?? simMasterRuntime.session.getLatestMatchSnapshot();
+    return isMatchCountdown(snap);
+  });
+  const robotActiveOnline = useAppStore((s) => {
+    if (!isArenaScreen || isSpectator) return false;
+    const snap = s.matchSnapshot ?? simMasterRuntime.session.getLatestMatchSnapshot();
+    if (isMatchCountdown(snap) || snap.stage === MatchStage.Settlement) return false;
+    const local = snap.robots.find((r) => r.robotId === selectedRobotId);
+    if (!local) return true;
+    const blocked = playerScreenMask(snap.stage, local) !== null;
+    return Boolean(
+      local.isOnline &&
+      local.isAlive &&
+      !local.isRedCardEjected &&
+      !blocked &&
+      (local.gimbalPowerOn ?? true),
+    );
   });
 
+  const playerContext = useMemo(
+    () => ({
+      isArenaScreen,
+      selectedTeam,
+      selectedRobotId,
+      isSpectator,
+      competitionBlocked,
+      countdownLocked,
+      robotActiveOnline,
+    }),
+    [isArenaScreen, selectedTeam, selectedRobotId, isSpectator, competitionBlocked, countdownLocked, robotActiveOnline],
+  );
+  const snapshotMeta = useMemo(
+    () => ({ stage: matchStage, arenaId: snapshotArenaId, resetSequence: snapshotResetSequence }),
+    [matchStage, snapshotArenaId, snapshotResetSequence],
+  );
+
+  const { canManageRoom, membersByRobotId, isMultiplayer } = useHudMembers();
+  const { hudUiPrefs, handleHudUiPrefsChange } = useHudPreferences();
+  const panels = useArenaPanels(snapshotMeta, playerContext, roomDialogOpen || portrait, handheld);
+  const { openOverlays, supplyModal, setSupplyModal, setBigMapOpen, closePanels } = panels;
+  const [handheldModalOpen, setHandheldModalOpen] = useState(false);
+  const anyModalOpen =
+    panels.anyModalOpen ||
+    (handheld && handheldModalOpen) ||
+    (handheld && matchStage === MatchStage.Settlement);
+
+  const canActivatePowerRune = useAppStore((s) => {
+    if (!isArenaScreen || anyModalOpen || isSpectator) return false;
+    const snap = s.matchSnapshot ?? simMasterRuntime.session.getLatestMatchSnapshot();
+    const local = snap.robots.find((r) => r.robotId === selectedRobotId);
+    const runeSides = simMasterRuntime.session.getRefereeEngine().getRuneSides();
+    const teamRuneSide = local?.team === 'blue' ? runeSides[1] : runeSides[0];
+    return Boolean(
+      canUseOperatorRune(snap, local) &&
+      teamRuneSide.stage === 0 &&
+      teamRuneSide.opportunities >= 1,
+    );
+  });
+
+  const camera = useSpectatorCamera(isSpectator, membersByRobotId);
+  const { cameraMode, handleSelectCameraMode, hasValidSpectatorTarget, spectatorAttachedRobotId } = camera;
+  const {
+    inputAdapter, inputDisplay, activeRobotCapabilities, isMcuMode, showTouchControls,
+  } = useArenaInput({
+    player: playerContext,
+    camera,
+    shortcuts: panels.shortcuts,
+    anyModalOpen,
+    keepCanvasOpaque,
+    keyboardControlSource: hudUiPrefs.keyboardControlSource,
+    canActivatePowerRune,
+  });
+
+  const liveHudResetRef = useRef<(() => void) | null>(null);
+  const livePushNoticeRef = useRef<((message: string, tone?: HudNoticeEntry['tone']) => void) | null>(null);
+  const toggleBigMapRef = useRef<(() => void) | null>(null);
+  const handleToggleBigMap = useCallback(() => toggleBigMapRef.current?.(), []);
+  const pushNotice = useCallback((message: string, tone?: HudNoticeEntry['tone']) => {
+    livePushNoticeRef.current?.(message, tone);
+  }, []);
   const resetArenaUi = useCallback(() => {
     closePanels();
-    clearPings();
-    clearNotices();
-  }, [closePanels, clearPings, clearNotices]);
+    liveHudResetRef.current?.();
+  }, [closePanels]);
+
   const {
     viewportRef, freezeCanvasRef, freezeVisible, controllerRef, hitMarker, renderProgress,
     renderQuality, isLocalController,
   } = useViewportRenderer(visibility, inputAdapter, hudUiPrefs.videoOrientation, resetArenaUi);
   const handleApplyPlayerConfig = useApplyPlayerConfig(controllerRef, camera, pushNotice);
 
-  const roomPanel = useMemo(() => <HudRoomPanel inline competitionBlocked={competitionBlocked} />, [competitionBlocked]);
-  const refereeConsole = useMemo(() => canManageRoom ? (
-    <HudConsole refereeOnly={competitionBlocked} onLocateProp={(prop, team) => useAppStore.getState().commands.locatePropCamera?.(prop, team)} />
-  ) : undefined, [canManageRoom, competitionBlocked]);
-  const autoAimTelemetry = simMasterRuntime.session.getAutoAimTelemetry();
-  const autoAimLocked = Boolean(autoAimTelemetry?.locked);
-  const nativePointerLocked =
-    pointerCaptured &&
-    typeof document !== 'undefined' &&
-    document.pointerLockElement !== null;
+  // Sync pointer-capture attribute & cursor class directly on viewportRef without re-rendering ArenaViewport.
+  useEffect(() => {
+    const applyCursorState = () => {
+      const el = viewportRef?.current;
+      if (!el) return;
+      const captured = inputDisplay.getPointerCaptured();
+      if (captured) el.setAttribute('data-pointer-captured', 'true');
+      else el.removeAttribute('data-pointer-captured');
+      const nativeLocked =
+        captured && typeof document !== 'undefined' && document.pointerLockElement !== null;
+      el.classList.remove('pointer-events-none', 'cursor-none', 'cursor-grab', 'active:cursor-grabbing', 'cursor-default');
+      if (!isArenaScreen || !keepCanvasOpaque) {
+        el.classList.add('pointer-events-none');
+      } else if (nativeLocked) {
+        el.classList.add('cursor-none');
+      } else if (captured) {
+        el.classList.add('cursor-grab', 'active:cursor-grabbing');
+      } else {
+        el.classList.add('cursor-default');
+      }
+    };
+    applyCursorState();
+    return inputDisplay.subscribePointerCaptured(applyCursorState);
+  }, [viewportRef, inputDisplay, isArenaScreen, keepCanvasOpaque]);
+
+  const roomPanel = useMemo(
+    () => <HudRoomPanel inline competitionBlocked={competitionBlocked} />,
+    [competitionBlocked],
+  );
+  const refereeConsole = useMemo(
+    () =>
+      canManageRoom ? (
+        <HudConsole
+          refereeOnly={competitionBlocked}
+          onLocateProp={(prop, team) => useAppStore.getState().commands.locatePropCamera?.(prop, team)}
+        />
+      ) : undefined,
+    [canManageRoom, competitionBlocked],
+  );
+
   const canDriveKbMouse =
     !isSpectator &&
     (cameraMode === 1 || cameraMode === 2) &&
     hudUiPrefs.keyboardControlSource === 'official' &&
     !anyModalOpen &&
     keepCanvasOpaque &&
-    player.robotActiveOnline &&
-    (isMcuMode || lobbyRules.allowDirectControl);
+    robotActiveOnline &&
+    (isMcuMode || allowDirectControl);
+
+  const mouseStripSlot = useMemo(
+    () => (
+      <ArenaMouseInputStrip
+        inputDisplay={inputDisplay}
+        isArenaScreen={isArenaScreen}
+        anyModalOpen={anyModalOpen}
+        keepCanvasOpaque={keepCanvasOpaque}
+        canDriveKbMouse={canDriveKbMouse}
+      />
+    ),
+    [inputDisplay, isArenaScreen, anyModalOpen, keepCanvasOpaque, canDriveKbMouse],
+  );
+
+  const closePlayerSettings = useCallback(
+    () => useAppStore.getState().closeOverlay('playerSettings'),
+    [],
+  );
+  const handleSensitivityChange = useCallback(
+    (sens: number) => inputAdapter.setOfficialMouseSensitivity(sens),
+    [inputAdapter],
+  );
+  const handlePerformanceChange = useCallback(
+    (robotId: number, chassis: Parameters<NonNullable<typeof controllerRef.current>['applyRobotPerformance']>[1], weapon: Parameters<NonNullable<typeof controllerRef.current>['applyRobotPerformance']>[2]) => {
+      controllerRef.current?.applyRobotPerformance(robotId, chassis, weapon);
+    },
+    [controllerRef],
+  );
 
   return (
     <div className="fixed inset-0 z-0 bg-[#05080d] overflow-hidden select-none">
@@ -135,18 +269,9 @@ export function ArenaViewport({ blockingSplash = false, assetProgressVisible = f
         data-render-phase={renderProgress?.phase}
         data-render-target={renderProgress?.id}
         data-video-orientation={hudUiPrefs.videoOrientation}
-        data-pointer-captured={pointerCaptured ? 'true' : undefined}
         className={`relative block w-full h-full touch-none ${blockingSplash ? 'transition-none' : 'transition-opacity duration-300 ease-out'} ${
           keepCanvasOpaque ? 'opacity-100' : 'opacity-0'
-        } ${
-          !isArenaScreen || !keepCanvasOpaque
-            ? 'pointer-events-none'
-            : nativePointerLocked
-              ? 'cursor-none'
-              : pointerCaptured
-                ? 'cursor-grab active:cursor-grabbing'
-                : 'cursor-default'
-        }`}
+        } ${!isArenaScreen || !keepCanvasOpaque ? 'pointer-events-none' : 'cursor-default'}`}
       />
       {renderProgress && !blockingSplash && !assetProgressVisible && <RenderProgressOverlay progress={renderProgress} />}
       <canvas
@@ -156,15 +281,15 @@ export function ArenaViewport({ blockingSplash = false, assetProgressVisible = f
           freezeVisible ? 'opacity-100' : 'opacity-0'
         }`}
       />
-      {isArenaScreen && !isSpectator && localMatchRobot && (
+      {isArenaScreen && !isSpectator && hasLocalMatchRobot && (
         <EjectedPlayerFrame
-          key={`${arenaId}:${selectedRobotId}:${snapshot.resetSequence}`}
+          key={`${arenaId}:${selectedRobotId}:${snapshotResetSequence}`}
           source={controllerRef}
-          ready={visibility.arenaVisualReady && snapshot.arenaId === arenaId}
-          ejected={competitionBlocked && penaltyState?.kind === 'red'}
+          ready={visibility.arenaVisualReady && snapshotArenaId === arenaId}
+          ejected={competitionBlocked && penaltyKind === 'red'}
         />
       )}
-      {isArenaScreen && !competitionBlocked && (!isMultiplayer || lobbyRules.allowDebugMode) && <CollisionDebugOverlay />}
+      {isArenaScreen && !competitionBlocked && (!isMultiplayer || allowDebugMode) && <CollisionDebugOverlay />}
       {isArenaScreen && !handheld && !competitionBlocked && !isSpectator && selectedRobotId > 0 && openOverlays.positionIndicators && (
         <ArenaMarkers
           selectedRobotId={selectedRobotId}
@@ -174,87 +299,44 @@ export function ArenaViewport({ blockingSplash = false, assetProgressVisible = f
       )}
 
       {isArenaScreen && (
-        <div
-          data-arena-hud-ready={snapshot.arenaId === arenaId ? 'true' : 'false'}
-          className="relative z-10 opacity-100"
-        >
-          <ArenaHudRoot
-            handheld={phone}
-            snapshot={snapshot}
-            viewerTeam={selectedTeam}
+        <>
+          <LiveArenaHud
+            arenaId={arenaId}
+            handheld={handheld}
+            keepCanvasOpaque={keepCanvasOpaque}
+            selectedTeam={selectedTeam}
+            selectedRobotId={selectedRobotId}
             isSpectator={isSpectator}
-            localRobotId={isSpectator ? null : selectedRobotId}
-            attachedRobotId={spectatorAttachedRobotId}
             cameraMode={cameraMode}
-            renderStats={renderStats}
-            perf={perfStats}
-            minimapVisibility={lobbyRules.minimapVisibility}
-            showEnemyInfo={lobbyRules.showEnemyInfo}
-            minimapRobots={minimapRobots}
-            observerPose={observerPose}
-            minimapPings={minimapPings}
-            showCrosshair={keepCanvasOpaque && cameraMode === 1 && hudUiPrefs.showCrosshair}
-            showMinimap={hudUiPrefs.showMinimap}
-            onShowMinimapChange={(show) => handleHudUiPrefsChange({ showMinimap: show })}
-            showCustomUi={hudUiPrefs.showCustomUi}
-            showTopRightStats={false}
-            showMouseStrip={false}
-            previewAimbotCamera={renderQuality.previewAimbotCamera}
-            aimbotExposureEv={renderQuality.aimbotImaging.exposureEv}
-            aimbotExposureMs={renderQuality.aimbotExposureMs ?? renderQuality.aimbotImaging.exposureMs}
+            spectatorAttachedRobotId={spectatorAttachedRobotId}
+            hudUiPrefs={hudUiPrefs}
+            onHudUiPrefsChange={handleHudUiPrefsChange}
+            renderQuality={renderQuality}
             hitMarker={hitMarker}
-            activeKeys={activeKeys}
-            mouseInput={mouseInput}
-            notices={notices}
-            robotNotices={robotNotices}
-            membersByRobotId={membersByRobotId}
-            powerRuneHoldProgress={canActivatePowerRune ? runeHoldProgress : 0}
-            largeRuneDetails={largeRuneDetails}
-            pendingDelivery={pendingDelivery}
-            outOfCombatSeconds={localMatchRobot?.outOfCombatSeconds ?? 0}
-            redOutpostRebuilds={snapshot.redOutpostRebuilds ?? 0}
-            blueOutpostRebuilds={snapshot.blueOutpostRebuilds ?? 0}
-            activeSupplyModal={supplyModal}
-            penaltyState={penaltyState}
             canManageRoom={canManageRoom}
+            membersByRobotId={membersByRobotId}
             isMultiplayer={isMultiplayer}
             isLocalController={isLocalController}
-            onPlayerAction={handlePlayerAction}
-            onOpenPlayerSettings={panels.openPlayerSettings}
-            onRefereeAction={canManageRoom || (!isSpectator && snapshot.stage === MatchStage.NotStarted) ? handleRefereeAction : undefined}
-            onScoreEdit={canManageRoom ? handleScoreEdit : undefined}
-            onMemberAction={canManageRoom ? handleMemberAction : undefined}
-            onSelectPracticeRune={handleSelectPracticeRune}
-            onAttachRobot={isSpectator ? camera.attachRobot : undefined}
-            onMinimapPing={handleMinimapPing}
+            overlayOpen={panels.overlayOpen}
+            anyModalOpen={anyModalOpen}
+            supplyModal={supplyModal}
             onSupplyModalChange={setSupplyModal}
             onBigMapOpenChange={setBigMapOpen}
-            onToggleAimbotPreview={handleToggleAimbotPreview}
-            onRematch={() => handleRematch(canManageRoom, () => setSupplyModal('none'))}
-            onReturnToLobby={() => useAppStore.getState().commands.leaveToMenu?.()}
-            topLeftSlot={roomPanel}
-            rightDockSlot={refereeConsole}
-            rightDockBottomSlot={
-              <OfficialMouseInputStrip
-                width={400}
-                leftHeld={canDriveKbMouse && mouseInput.left}
-                rightHeld={canDriveKbMouse && mouseInput.right}
-                middleHeld={canDriveKbMouse && mouseInput.middle}
-                pointerCaptured={pointerCaptured} autoAimLocked={autoAimLocked}
-                autoAimTargetLabel={autoAimLocked && autoAimTelemetry?.lockedTargetId ? `#${autoAimTelemetry.lockedTargetId}` : undefined}
-                triggerText={activeTriggerText}
-                controlText={canDriveKbMouse ? activeControlText : ''}
-              />
-            }
+            toggleBigMapRef={toggleBigMapRef}
+            onOpenPlayerSettings={panels.openPlayerSettings}
+            onAttachRobot={isSpectator ? camera.attachRobot : undefined}
+            roomPanel={roomPanel}
+            refereeConsole={refereeConsole}
+            mouseStripSlot={mouseStripSlot}
+            inputAdapter={inputAdapter}
+            inputDisplay={inputDisplay}
+            activeRobotCapabilities={activeRobotCapabilities}
+            showTouchControls={showTouchControls}
+            touchEditorOpen={openOverlays.touchEditor}
+            onHandheldModalOpenChange={setHandheldModalOpen}
+            resetRef={liveHudResetRef}
+            pushNoticeRef={livePushNoticeRef}
           />
-
-          {phone && isDrawer(phone.page) && (
-            <Suspense fallback={null}>
-              <HandheldDrawer panel={phone.page} onClose={phone.close} competitionBlocked={competitionBlocked}
-                onOpenPlayerSettings={panels.openPlayerSettings} onRobotAction={handlePlayerAction}
-                onDirectParamsChange={updateDirectParams} onToggleAimbotPreview={handleToggleAimbotPreview} />
-            </Suspense>
-          )}
 
           {!handheld && !roomDialogOpen && (
             <GlobalTopChromeView
@@ -266,52 +348,48 @@ export function ArenaViewport({ blockingSplash = false, assetProgressVisible = f
             />
           )}
 
-          {!handheld && !competitionBlocked && <div className="fixed inset-x-0 bottom-0 z-30 pointer-events-auto">
-            <ControlHintStrip
-              context="arena" cameraMode={cameraMode} isSpectator={isSpectator}
-              hasSpectatorTarget={hasValidSpectatorTarget}
-              canJump={activeRobotCapabilities.canJump} hasFold={activeRobotCapabilities.hasFold} hasLegs={activeRobotCapabilities.hasLegs}
-              allowBigMap={lobbyRules.minimapVisibility !== MinimapVisibilityMode.Off}
-              showCameraPills allowExtraCameras={lobbyRules.allowExtraCameras} isMcuMode={isMcuMode}
-              vt13Open={openOverlays.vt13}
-              onSelectCameraMode={handleSelectCameraMode}
-              onOpenVt13={toggleArenaVt13}
-              onToggleFullscreen={togglePlatformFullscreen}
-              onOpenMenu={toggleArenaSettings}
-            />
-          </div>}
+          {!handheld && !competitionBlocked && (
+            <div className="fixed inset-x-0 bottom-0 z-30 pointer-events-auto">
+              <ControlHintStrip
+                context="arena"
+                cameraMode={cameraMode}
+                isSpectator={isSpectator}
+                hasSpectatorTarget={hasValidSpectatorTarget}
+                canJump={activeRobotCapabilities.canJump}
+                hasFold={activeRobotCapabilities.hasFold}
+                hasLegs={activeRobotCapabilities.hasLegs}
+                allowBigMap
+                showCameraPills
+                allowExtraCameras={assistInfoEnhanced}
+                isMcuMode={isMcuMode}
+                vt13Open={openOverlays.vt13}
+                onSelectCameraMode={handleSelectCameraMode}
+                onOpenSupply={panels.shortcuts.onTouchSupply}
+                onOpenExchange={panels.shortcuts.onOpenRemoteExchange}
+                onToggleBigMap={handleToggleBigMap}
+                onNextSpectatorTarget={camera.cycleSpectatorTarget}
+                onOpenVt13={toggleArenaVt13}
+                onToggleFullscreen={togglePlatformFullscreen}
+                onOpenMenu={toggleArenaSettings}
+              />
+            </div>
+          )}
 
           {!competitionBlocked && openOverlays.playerSettings && (
             <Suspense fallback={null}>
               <PlayerSettingsPanelView
                 isOpen={openOverlays.playerSettings}
-                onClose={() => useAppStore.getState().closeOverlay('playerSettings')}
+                onClose={closePlayerSettings}
                 onApply={handleApplyPlayerConfig}
-                onSensitivityChange={(sens) => inputAdapter.setOfficialMouseSensitivity(sens)}
-                onPerformanceChange={(robotId, chassis, weapon) => {
-                  controllerRef.current?.applyRobotPerformance(robotId, chassis, weapon);
-                }}
+                onSensitivityChange={handleSensitivityChange}
+                onPerformanceChange={handlePerformanceChange}
                 uiPrefs={hudUiPrefs}
                 onUiPrefsChange={handleHudUiPrefsChange}
                 onClearCustomUi={clearCustomUi}
               />
             </Suspense>
           )}
-
-          {!competitionBlocked && !openOverlays.touchEditor && (handheld ? !anyModalOpen && keepCanvasOpaque : showTouchControls) && (
-            <Suspense fallback={null}>
-              <MobileTouchControls
-                inputAdapter={inputAdapter}
-                visible
-                handheld={handheld}
-                robotCapabilities={handheld ? activeRobotCapabilities : undefined}
-                canActivatePowerRune={canActivatePowerRune}
-                runeHoldProgress={runeHoldProgress}
-                onOpenEditor={() => useAppStore.getState().openOverlay('touchEditor')}
-              />
-            </Suspense>
-          )}
-        </div>
+        </>
       )}
       {portrait && <MobileRotationPrompt />}
     </div>

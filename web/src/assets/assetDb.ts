@@ -1,5 +1,5 @@
 import type { AssetFileEntry } from '@/contracts';
-import { sameAssetContent, validStoredAsset } from './assetIntegrity';
+import { sameAssetContent, validStoredAssetMeta } from './assetIntegrity';
 import { ASSET_CACHE_SCHEMA_VERSION, IndexedAssetStore } from './IndexedAssetStore';
 
 export { ASSET_CACHE_DB_NAME, ASSET_CACHE_SCHEMA_VERSION } from './IndexedAssetStore';
@@ -54,11 +54,10 @@ function toMeta(record: CachedAssetRecord): CachedAssetMeta {
 }
 
 /**
- * Single-path IndexedDB asset persistence (`simmaster-assets`, schema v2).
- * Every environment (HTTPS, localhost, plain-HTTP LAN, Electron) stores
- * `{ path, sha256, sizeBytes, bundleId, contentType, schemaVersion, updatedAt, blob }`
- * atomically in one IndexedDB object store transaction, with automatic silent rebuild
- * on schema mismatch or corrupted DB open, and an in-memory fallback when IDB is unavailable.
+ * Single-path IndexedDB asset persistence (`simmaster-assets`, schema v3).
+ * Every write is SHA-256 verified before entering IndexedDB (`readAssetResponse`/`verifyBytes`).
+ * Startup scans, reads and diagnostic snapshots validate schema v3 metadata and blob size
+ * without rehashing stored Blobs; decode failures self-heal a single entry via `decodeWithSelfHeal`.
  */
 export class AssetStorage {
   private readonly disk: IndexedAssetStore;
@@ -141,17 +140,16 @@ export class AssetStorage {
         this.metaCache = new Map();
         return this.metaCache;
       }
-      // Schema v2 predates mandatory hashes. Validate existing blobs once per open, in small
-      // batches so startup never materializes an entire asset library as ArrayBuffers.
+      // Schema v3 only accepts SHA-256 verified writes. Startup scans metadata + blob size
+      // synchronously without rehashing stored Blobs; decode failures self-heal per entry.
       const map = new Map<string, CachedAssetMeta>();
       const invalid: string[] = [];
-      for (let start = 0; start < records.length; start += 2) {
-        const batch = records.slice(start, start + 2);
-        const checks = await Promise.all(batch.map(validStoredAsset));
-        batch.forEach((rec, index) => {
-          if (checks[index]) map.set(rec.path, toMeta(rec));
-          else if (!this.memRecords.has(rec.path)) invalid.push(rec.path);
-        });
+      for (const rec of records) {
+        if (validStoredAssetMeta(rec)) {
+          map.set(rec.path, toMeta(rec));
+        } else if (rec?.path && !this.memRecords.has(rec.path)) {
+          invalid.push(rec.path);
+        }
       }
       if (invalid.length && this.metaEpoch === startEpoch) {
         // A quota-recovery write may be waiting on this scan. Do the guarded cleanup
@@ -215,7 +213,7 @@ export class AssetStorage {
         });
         return null;
       }
-      if (record.path !== path || !await validStoredAsset(record)) {
+      if (record.path !== path || !validStoredAssetMeta(record)) {
         await this.enqueueWrite(async () => {
           if (readEpoch === this.metaEpoch) await this.removeRecords([path]);
         });
@@ -250,7 +248,7 @@ export class AssetStorage {
     const records = this.disk.available ? await this.disk.readAllRecords(true) : [];
     const snapshot = new Map<string, CachedAssetMeta>();
     for (const record of records) {
-      if (record?.schemaVersion !== ASSET_CACHE_SCHEMA_VERSION || !await validStoredAsset(record)) {
+      if (record?.schemaVersion !== ASSET_CACHE_SCHEMA_VERSION || !validStoredAssetMeta(record)) {
         throw new Error('Invalid asset cache record');
       }
       snapshot.set(record.path, toMeta(record));
@@ -374,7 +372,7 @@ export class AssetStorage {
         if (!record) {
           const stored = this.memRecords.get(source.path) ?? (this.disk.available && await this.disk.readRecord(source.path));
           if (!stored || stored.schemaVersion !== ASSET_CACHE_SCHEMA_VERSION || stored.path !== source.path ||
-              !sameAssetContent(stored, file) || !await validStoredAsset(stored)) continue;
+              !sameAssetContent(stored, file) || !validStoredAssetMeta(stored)) continue;
           sources.set(source.path, stored);
           record = stored;
         }

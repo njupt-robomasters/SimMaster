@@ -79,7 +79,7 @@ export function assembleCombatTargets(
     if (!rSnap.isOnline) continue;
     const phys = physMap.get(rSnap.robotId);
     if (!phys) continue;
-    const manifest = registry.getSync(phys.profileId);
+    const manifest = registry.getSyncOrFallback(phys.profileId);
     targets.push(armorTarget(rSnap, phys, manifest));
   }
 

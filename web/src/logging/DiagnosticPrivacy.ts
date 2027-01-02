@@ -4,9 +4,27 @@ import type { LogRecord } from '@/contracts';
 const PLACEHOLDER = /\[(?:REDACTED|home|path|anon-\d+)\]/;
 const UID = /(?<!\d)\d{4}-\d{4}-\d{4}(?!\d)/;
 const ROOM = /(?<![a-zA-Z0-9_])\d{6}(?![a-zA-Z0-9_])/;
-const IPV4 = /\b(?:(?:10|127)\.\d{1,3}|192\.168|172\.(?:1[6-9]|2\d|3[01])|169\.254)(?:\.\d{1,3}){2}\b/;
-const IPV6 = /\b(?:[fF][eE][89abAB][\da-fA-F]|[fF][cdCD][\da-fA-F]{2}):[\da-fA-F:]+(?:%[\w.-]+)?|(?<![\da-fA-F:])::1\b/;
+const OCTET = '(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)';
+// Match both private and public IPv4 while skipping single-slash UA/product tokens (e.g. Chrome/131.0.0.0)
+// and letter-prefixed versions (e.g. v1.2.3.4). URLs like https://203.0.113.5 still match via `//`.
+const IPV4 = new RegExp(`(?<![\\w.]|(?<!\\/)\\/)${OCTET}\\.${OCTET}\\.${OCTET}\\.${OCTET}(?![\\w.])`);
+const IPV4_EXACT = new RegExp(`^${OCTET}\\.${OCTET}\\.${OCTET}\\.${OCTET}$`);
+const VERSION_PREFIX = /(?:^|[^\w])(?:v(?:er(?:sion)?)?|build|release|driver|chrome|chromium|firefox|safari|edge|edg|electron|node|opengl|vulkan|metal|d3d|directx|mesa|webkit|gecko|trident|rv|os|windows\s+nt|android|ios|macos|linux|kernel|sdk|firmware|proto(?:col)?)["']?[\s/:=：-]+["']?$/i;
+// Match loopback ::1, IPv4-mapped ::ffff:a.b.c.d, full 8-group IPv6, and compressed global/ULA/link-local IPv6
+// without colliding with timestamps (12:00:00), file:line:col stacks, or short C++ symbols (a::b).
+const IPV6 = new RegExp(
+  '(?<![\\w:])(?:' +
+    `::ffff:${OCTET}\\.${OCTET}\\.${OCTET}\\.${OCTET}` +
+    '|(?:[\\da-fA-F]{1,4}:){7}[\\da-fA-F]{1,4}' +
+    '|(?:[\\da-fA-F]{1,4}:){2,7}:(?:[\\da-fA-F]{1,4}(?::[\\da-fA-F]{1,4}){0,5})?' +
+    '|(?:[23][\\da-fA-F]{3}|[fF][cCdDeEfF][\\da-fA-F]{2}|[1-9a-fA-F][\\da-fA-F]{3})::(?:[\\da-fA-F]{1,4}(?::[\\da-fA-F]{1,4}){0,5})?' +
+    '|[\\da-fA-F]{1,4}::[\\da-fA-F]{1,4}(?::[\\da-fA-F]{1,4}){1,5}' +
+    '|::[\\da-fA-F]{1,4}(?::[\\da-fA-F]{1,4}){1,6}' +
+    '|::1' +
+  ')(?:%[\\w.-]+)?(?![\\w:])',
+);
 const IDENTIFIER = [UID, ROOM, IPV4, IPV6].map(re => re.source).join('|');
+const MAX_REGEX_DYNAMIC_LABELS = 256;
 const IDENTIFIER_PREFIX = new RegExp('^(?:' + IDENTIFIER + ')');
 function identifiers(extended: string[] = [], names: string[] = []) {
   return new RegExp([PLACEHOLDER.source, ...extended, IDENTIFIER, ...names].join('|'), 'gu');
@@ -98,7 +116,7 @@ export class DiagnosticPrivacy {
     const extended: string[] = [], names: string[] = [];
     for (const value of [...this.aliases.keys()].sort((a, b) => b.length - a.length)) {
       if (/^\d+$/.test(value)) continue;
-      if (value.length > 128) {
+      if (value.length > 128 || (extended.length + names.length >= MAX_REGEX_DYNAMIC_LABELS)) {
         this.longLabels.push(value);
         continue;
       }
@@ -123,6 +141,7 @@ export class DiagnosticPrivacy {
     return text.replace(this.identifiers, (value: string, offset: number) => {
       const prefix = text.slice(Math.max(0, offset - 48), offset);
       if (/(?:room|lobby|join)[ _-]*code["']?\s*[:=：]\s*["']?$/i.test(prefix)) return this.alias(value);
+      if (IPV4_EXACT.test(value) && VERSION_PREFIX.test(prefix)) return value;
       if (STATUS_PREFIX.test(prefix) && (CODE_VALUE.test(value) || STATE_VALUE.test(value))) return value;
       if (/^\d{6}$/.test(value) && /(?:\b[A-Z]+-|\d\.)$/.test(prefix) && !/\b(?:ROOM|UID|LOBBY)-$/.test(prefix)) return value;
       if (STATUS_KEY.test(value) && /^["']?\s*[:=：]/.test(text.slice(offset + value.length))) return value;
@@ -130,8 +149,8 @@ export class DiagnosticPrivacy {
     });
   }
 
-  text(input: string): string {
-    const clean = redactStringValue(input);
+  text(input: string, skipSecretRedaction = false): string {
+    const clean = skipSecretRedaction ? input : redactStringValue(input);
     let output = '', cursor = 0;
     for (const field of clean.matchAll(FIELD)) {
       const key = field[1] ?? field[3];
@@ -141,13 +160,13 @@ export class DiagnosticPrivacy {
     return output + this.plain(clean.slice(cursor));
   }
 
-  value<T>(input: T, dynamicKeys = true, idMap = false): T {
-    if (typeof input === 'string') return this.text(input) as T;
+  value<T>(input: T, dynamicKeys = true, idMap = false, skipSecretRedaction = false): T {
+    if (typeof input === 'string') return this.text(input, skipSecretRedaction) as T;
     if (!input || typeof input !== 'object') return input;
-    if (Array.isArray(input)) return input.map(v => this.value(v, dynamicKeys)) as T;
+    if (Array.isArray(input)) return input.map(v => this.value(v, dynamicKeys, false, skipSecretRedaction)) as T;
     return Object.fromEntries(Object.entries(input).map(([key, value]) => {
       const schema = FIELD_KEY.test(key) || STATUS_KEY.test(key) || SCHEMA_KEYS.has(key);
-      const outputKey = idMap ? this.alias(key) : !dynamicKeys || schema ? key : this.text(key);
+      const outputKey = idMap ? this.alias(key) : !dynamicKeys || schema ? key : this.text(key, skipSecretRedaction);
       if (!idMap && FIELD_KEY.test(key) && (typeof value === 'string' || typeof value === 'number')) {
         return [outputKey, this.alias(String(value))];
       }
@@ -155,7 +174,7 @@ export class DiagnosticPrivacy {
           (STATE_VALUE.test(value) || (CODE_KEY.test(key) && CODE_VALUE.test(value)))) {
         return [outputKey, value];
       }
-      return [outputKey, this.value(value, dynamicKeys, ID_MAP.test(key))];
+      return [outputKey, this.value(value, dynamicKeys, ID_MAP.test(key), skipSecretRedaction)];
     })) as T;
   }
 
@@ -167,8 +186,13 @@ export class DiagnosticPrivacy {
   record(record: LogRecord): LogRecord {
     let contextJson = record.contextJson;
     if (contextJson) {
-      try { contextJson = JSON.stringify(this.value(redactSensitiveData(JSON.parse(contextJson)))); }
-      catch { contextJson = this.text(contextJson); }
+      try {
+        // redactSensitiveData already runs redactStringValue on every string inside the parsed object;
+        // pass skipSecretRedaction=true to avoid scanning every string a second time.
+        contextJson = JSON.stringify(this.value(redactSensitiveData(JSON.parse(contextJson)), true, false, true));
+      } catch {
+        contextJson = this.text(contextJson);
+      }
     }
     return {
       ...record, message: this.text(record.message), sessionId: this.text(record.sessionId),

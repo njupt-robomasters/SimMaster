@@ -92,24 +92,29 @@ export interface UnifiedMultiplayerOptions {
 }
 
 export const ROOM_SHARE_CODE_PREFIX = 'SMROOM-';
+export const MAX_SHARE_CODE_LENGTH = 1024;
+export const MAX_SHARE_CODE_RELAYS = 4;
 export interface CustomRelayHints { mqtt?: string[] }
 export interface ParsedRoomShareCode { roomCode: string; customMqttRelays: string[]; rawShareCode: string }
 
 export function encodeRoomShareCode(roomCode: string, custom?: CustomRelayHints): string {
   if (!/^\d{6}$/.test(roomCode)) throw new Error('房间号应为六位数字');
-  const urls = [...new Set(custom?.mqtt?.filter(isValidRelayWebSocketUrl))];
+  const urls = [...new Set(custom?.mqtt?.filter(isValidRelayWebSocketUrl))].slice(0, MAX_SHARE_CODE_RELAYS);
   const suffix = urls.length ? '-' + bytesToBase64Url(utf8ToBytes(JSON.stringify(urls))) : '';
   return ROOM_SHARE_CODE_PREFIX + roomCode + suffix;
 }
 
 export function parseRoomShareCode(input: string): ParsedRoomShareCode | null {
-  const match = /^(?:SMROOM-)?(\d{6})(?:-([\w-]+))?$/i.exec(input.trim());
+  const trimmed = input.trim();
+  if (trimmed.length > MAX_SHARE_CODE_LENGTH) return null;
+  const match = /^(?:SMROOM-)?(\d{6})(?:-([\w-]+))?$/i.exec(trimmed);
   if (!match) return null;
   try {
     const [, roomCode, suffix] = match;
     const urls = suffix ? JSON.parse(bytesToUtf8(base64UrlToBytes(suffix))) : [];
-    if (!Array.isArray(urls) || !urls.every(isValidRelayWebSocketUrl)) return null;
-    return { roomCode, customMqttRelays: urls, rawShareCode: encodeRoomShareCode(roomCode, { mqtt: urls }) };
+    if (!Array.isArray(urls) || urls.length > MAX_SHARE_CODE_RELAYS || !urls.every(isValidRelayWebSocketUrl)) return null;
+    const unique = [...new Set(urls)];
+    return { roomCode, customMqttRelays: unique, rawShareCode: encodeRoomShareCode(roomCode, { mqtt: unique }) };
   } catch { return null; }
 }
 

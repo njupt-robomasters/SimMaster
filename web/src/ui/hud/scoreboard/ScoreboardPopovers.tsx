@@ -26,10 +26,8 @@ export interface ScoreboardPopoversProps {
   snapshot: MatchSnapshot;
   membersByRobotId?: ReadonlyMap<number, ArenaHudMemberInfo>;
   canManageRoom?: boolean;
-  /** Private combat telemetry gate: true ONLY for Solo, Host/ActingHost/Admin, or Spectator. */
+  /** Extra combat telemetry gate: true for spectators or when `assistInfoEnhanced` is ON. */
   canInspectTelemetry?: boolean;
-  /** Alias for `canInspectTelemetry` kept for backwards compatibility with callers/tests. */
-  canInspectRobotHover?: boolean;
   localRobotId?: number | null;
   hoverInfo: HoverPopoverState | null;
   ctxMenu: RobotContextMenuState | null;
@@ -54,7 +52,6 @@ export function ScoreboardPopovers({
   membersByRobotId,
   canManageRoom = true,
   canInspectTelemetry,
-  canInspectRobotHover,
   localRobotId = null,
   hoverInfo,
   ctxMenu,
@@ -73,9 +70,7 @@ export function ScoreboardPopovers({
   onMemberAction,
 }: ScoreboardPopoversProps) {
   const resolvedCanInspectTelemetry =
-    canInspectTelemetry ??
-    canInspectRobotHover ??
-    (canManageRoom || localRobotId === null || localRobotId <= 0);
+    canInspectTelemetry ?? (localRobotId === null || localRobotId <= 0);
   const hoveredUnit = hoverInfo
     ? snapshot.robots.find((r) => r.robotId === hoverInfo.meta.robotId)
     : undefined;

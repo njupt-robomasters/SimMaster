@@ -8,7 +8,7 @@ interface OverheadBarHandle {
   sprite: THREE.Sprite;
   canvases: [HTMLCanvasElement, HTMLCanvasElement];
   ctxs: [CanvasRenderingContext2D | null, CanvasRenderingContext2D | null];
-  textures: [THREE.CanvasTexture, THREE.CanvasTexture];
+  texture: THREE.CanvasTexture;
   activeSlot: 0 | 1;
   lastKey: string;
 }
@@ -83,28 +83,25 @@ function createContactShadowTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-function createOverheadBar(robotId: number): OverheadBarHandle {
-  const mkSlot = () => {
-    const canvas = createCanvas2D(320, 64);
-    const ctx = typeof canvas.getContext === 'function' ? canvas.getContext('2d') : null;
-    const texture = new THREE.CanvasTexture(canvas);
-    texture.colorSpace = THREE.SRGBColorSpace;
-    texture.minFilter = THREE.LinearFilter;
-    texture.magFilter = THREE.LinearFilter;
-    texture.generateMipmaps = false;
-    return { canvas, ctx, texture };
-  };
-  const s0 = mkSlot();
-  const s1 = mkSlot();
+function createOverheadBar(robotId: number, isWebGpu: boolean): OverheadBarHandle {
+  const c0 = createCanvas2D(320, 64);
+  const c1 = createCanvas2D(320, 64);
+  const ctx0 = typeof c0.getContext === 'function' ? c0.getContext('2d') : null;
+  const ctx1 = typeof c1.getContext === 'function' ? c1.getContext('2d') : null;
+  const texture = new THREE.CanvasTexture(c0);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.minFilter = THREE.LinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  texture.generateMipmaps = false;
 
   const mat = new THREE.SpriteMaterial({
-    map: s0.texture,
+    map: texture,
     transparent: true,
     depthTest: true,
     depthWrite: false,
     toneMapped: false,
   });
-  tagRobotDynamicCacheKey(mat, `robot-overhead-hp:${robotId}`);
+  if (isWebGpu) tagRobotDynamicCacheKey(mat, `robot-overhead-hp:${robotId}`);
   const sprite = new THREE.Sprite(mat);
   sprite.name = 'RobotOverheadHealthBar';
   sprite.userData.isOverheadHealthBar = true;
@@ -115,9 +112,9 @@ function createOverheadBar(robotId: number): OverheadBarHandle {
 
   return {
     sprite,
-    canvases: [s0.canvas, s1.canvas],
-    ctxs: [s0.ctx, s1.ctx],
-    textures: [s0.texture, s1.texture],
+    canvases: [c0, c1],
+    ctxs: [ctx0, ctx1],
+    texture,
     activeSlot: 0,
     lastKey: '',
   };
@@ -146,7 +143,6 @@ function redrawOverheadBar(handle: OverheadBarHandle, robot: RenderRobotState): 
   if (!ctx) return;
   handle.activeSlot = nextSlot;
   const canvas = handle.canvases[nextSlot];
-  const nextTex = handle.textures[nextSlot];
   const w = canvas.width;
   const h = canvas.height;
   ctx.clearRect(0, 0, w, h);
@@ -234,10 +230,9 @@ function redrawOverheadBar(handle: OverheadBarHandle, robot: RenderRobotState): 
     ctx.stroke();
   }
 
-  nextTex.needsUpdate = true;
-  const mat = handle.sprite.material;
-  mat.map = nextTex;
-  mat.needsUpdate = true;
+  // Swap backing canvas in-place on the single bound CanvasTexture without rebuilding material pipelines.
+  handle.texture.image = canvas;
+  handle.texture.needsUpdate = true;
 }
 
 type ShadowMesh = THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
@@ -287,8 +282,10 @@ export class RobotOverlays {
   private roofHeightM = 0.36;
   private shadowDiameterM = 0;
 
-  constructor(private readonly root: THREE.Group, robotId: number, shadows: RobotShadows) {
-    this.bar = createOverheadBar(robotId);
+  constructor(
+    private readonly root: THREE.Group, robotId: number, shadows: RobotShadows, isWebGpu = true,
+  ) {
+    this.bar = createOverheadBar(robotId, isWebGpu);
     this.shadow = shadows.createMesh();
     root.add(this.bar.sprite, this.shadow);
   }
@@ -330,7 +327,7 @@ export class RobotOverlays {
   }
 
   dispose(): void {
-    for (const texture of this.bar.textures) texture.dispose();
+    this.bar.texture.dispose();
     this.bar.sprite.material.dispose();
     this.shadow.material.dispose();
   }

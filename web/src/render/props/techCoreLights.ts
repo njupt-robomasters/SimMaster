@@ -1,8 +1,10 @@
 import * as THREE from 'three';
+import type { CoreLightColors } from '@/contracts';
 import { CORE_ALIGN_GREEN, OFF, WHITE } from './arenaPropTextures';
 
 export interface TechCoreLightStyle {
   teamColor: THREE.Color;
+  opposingTeamColor?: THREE.Color;
   unlitColor: THREE.Color;
   diffuserDark: THREE.Color;
   litColorScale: number;
@@ -42,6 +44,21 @@ export function resolveTechCoreAngleDeg(angle: number | undefined, fallback: num
   return typeof angle === 'number' && Number.isFinite(angle) ? angle : fallback;
 }
 
+function resolveCoreOverrideCode(lightRole: number, coreColor?: CoreLightColors): number {
+  if (!coreColor) return lightRole === 7 ? 0 : 1;
+  const group = THREE.MathUtils.clamp(lightRole - 7, 0, 2);
+  const raw = coreColor[group];
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return lightRole === 7 ? 0 : 1;
+  return THREE.MathUtils.clamp(Math.trunc(raw), 0, 4);
+}
+
+function resolveCoreColorFromCode(code: number, style: TechCoreLightStyle): THREE.Color {
+  if (code === 2) return style.opposingTeamColor ?? style.teamColor;
+  if (code === 3) return CORE_ALIGN_GREEN;
+  if (code === 4) return WHITE;
+  return style.teamColor;
+}
+
 function lit(material: THREE.MeshStandardMaterial, color: THREE.Color, intensity: number, scale: number): void {
   material.emissive.copy(color);
   material.emissiveIntensity = intensity;
@@ -57,9 +74,18 @@ function unlit(material: THREE.MeshStandardMaterial, diffuser: THREE.Color): voi
 function updateArc(
   material: THREE.MeshStandardMaterial, slot: number, stage: number,
   targetDeg: number, rollDeg: number, timeSec: number, style: TechCoreLightStyle,
+  overrideCode: number, resolvedColor: THREE.Color,
 ): void {
-  const { teamColor, unlitColor, litColorScale, activeIntensity, whiteActiveIntensity } = style;
-  if (stage === 0) return unlit(material, unlitColor);
+  const { unlitColor, litColorScale, idleBarIntensity, activeIntensity, whiteActiveIntensity } = style;
+  if (stage === 0) {
+    if (overrideCode === 0) return unlit(material, unlitColor);
+    return lit(
+      material,
+      resolvedColor,
+      overrideCode === 4 ? whiteActiveIntensity : idleBarIntensity,
+      litColorScale,
+    );
+  }
 
   if (stage === 1) {
     // The moving white highlight keeps the underlying arc diffuser frosted.
@@ -79,7 +105,7 @@ function updateArc(
   if (stage === 6 || stage === 7) {
     // The target takes precedence when both angles land on the same tick.
     if (matchesCoreTickSlot(slot, coreAngleToTickSlot(targetDeg))) {
-      const color = stage === 6 ? teamColor : CORE_ALIGN_GREEN;
+      const color = stage === 6 ? resolvedColor : CORE_ALIGN_GREEN;
       return lit(material, color, activeIntensity, litColorScale);
     }
     if (stage === 6 && matchesCoreTickSlot(slot, coreAngleToTickSlot(rollDeg))) {
@@ -98,8 +124,10 @@ function updateArc(
 }
 
 /**
- * Evaluates all 9 official 2027 Tech Core LED stages (`0..8`) across all 3 light zones
- * (`role 7` 36-slot arc, `role 8` side strips, `role 9` MARK vision reticle).
+ * Evaluates all 9 official 2027 Tech Core LED stages (`0..8`) and per-zone color overrides
+ * (`CoreLightColors`: `0=off, 1=own team, 2=opposing team, 3=green, 4=white`) across all 3 zones
+ * (`role 7` 36-slot arc, `role 8` side strips, `role 9` MARK vision reticle), matching
+ * `backend/render/pipeline/frame.cpp` & `props.hlsli:150-169`.
  * Updates material uniforms only (zero `material.needsUpdate` churn).
  */
 export function applyTechCoreLightState(
@@ -111,9 +139,22 @@ export function applyTechCoreLightState(
   rollDeg: number,
   timeSec: number,
   style: TechCoreLightStyle,
+  coreColor?: CoreLightColors,
 ): void {
+  const overrideCode = resolveCoreOverrideCode(lightRole, coreColor);
+  const resolvedColor = resolveCoreColorFromCode(overrideCode, style);
+
   if (lightRole === 7) {
-    updateArc(material, slot, stage, targetDeg, rollDeg, timeSec, style);
+    updateArc(material, slot, stage, targetDeg, rollDeg, timeSec, style, overrideCode, resolvedColor);
+    return;
+  }
+
+  if (stage === 0) {
+    if (overrideCode === 0) {
+      unlit(material, style.diffuserDark);
+    } else {
+      lit(material, resolvedColor, style.idleBarIntensity, style.litColorScale);
+    }
     return;
   }
 
@@ -124,8 +165,7 @@ export function applyTechCoreLightState(
   else if (stage === 4 || stage === 8) hz = 3;
 
   if (hz === 0 || fract(timeSec * hz) < 0.5) {
-    const intensity = stage === 0 ? style.idleBarIntensity : style.activeIntensity;
-    lit(material, style.teamColor, intensity, style.litColorScale);
+    lit(material, resolvedColor, style.activeIntensity, style.litColorScale);
   } else {
     unlit(material, style.diffuserDark);
   }

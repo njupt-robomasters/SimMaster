@@ -106,6 +106,7 @@ export interface TacticalToggleSwitchProps {
   compact?: boolean;
   showDivider?: boolean;
   description?: string;
+  ariaLabel?: string;
 }
 
 /**
@@ -120,6 +121,7 @@ export function TacticalToggleSwitch({
   compact = false,
   showDivider = false,
   description,
+  ariaLabel,
 }: TacticalToggleSwitchProps) {
   const swW = compact ? 48 : 54;
   const swH = compact ? 20 : 22;
@@ -144,6 +146,7 @@ export function TacticalToggleSwitch({
       <button
         type="button"
         role="switch"
+        aria-label={ariaLabel ?? title}
         aria-checked={checked}
         disabled={disabled}
         onClick={() => onChange(!checked)}

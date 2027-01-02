@@ -2,19 +2,21 @@
 #include "metal/renderer.hpp"
 #include "png_writer.hpp"
 #include "options.hpp"
+#include <algorithm>
 #include <iostream>
 
 namespace render {
 namespace fs = std::filesystem;
 namespace {
 class Capture final : public IFrameTransport {
-    const CliArgs &cli;
+    const fs::path &path;
+    unsigned width, height;
   public:
-    explicit Capture(const CliArgs &args) : cli(args) {}
+    Capture(const fs::path &outPath, unsigned w, unsigned h) : path(outPath), width(w), height(h) {}
     void publish(const uint8_t *pixels, unsigned stride, uint64_t) override {
-        if (!cli.capturePath.empty()) {
-            if (cli.capturePath.has_parent_path()) fs::create_directories(cli.capturePath.parent_path());
-            writePngRgb24(cli.capturePath, cli.width, cli.height, pixels, stride, true);
+        if (!path.empty()) {
+            if (path.has_parent_path()) fs::create_directories(path.parent_path());
+            writePngRgb24(path, width, height, pixels, stride, true);
         }
     }
     json::Value descriptor() const override { return {}; }
@@ -23,7 +25,7 @@ class Capture final : public IFrameTransport {
 int headless(const CliArgs &cli, const fs::path &root, IHostedRenderer &driver) {
     const auto adapters = driver.adapters();
     if (adapters.empty()) throw std::runtime_error("No Metal device");
-    const auto it = std::find_if(adapters.begin(),adapters.end(),[&](const auto &d) { return d.id == cli.adapter; });
+    const auto it = std::find_if(adapters.begin(), adapters.end(), [&](const auto &d) { return d.id == cli.adapter; });
     if (cli.adapter != "auto" && it == adapters.end()) throw std::runtime_error("Metal device not available");
     const auto index = it == adapters.end() ? size_t(0) : size_t(it - adapters.begin());
     driver.start(index, [](const std::string &method, const json::Value &message) {
@@ -37,15 +39,17 @@ int headless(const CliArgs &cli, const fs::path &root, IHostedRenderer &driver) 
     p.apply(driver.capabilities());
     driver.configure(settings);
     driver.load(cli.assetPath.empty() ? root / "arenas" / cli.arenaId / "field.glb" : cli.assetPath);
+    const unsigned width = std::clamp(cli.width, 64u, 7680u);
+    const unsigned height = std::clamp(cli.height, 64u, 4320u);
     FrameState frame;
     frame.epoch = frame.cameraSeq = 1;
     auto &c = frame.main;
-    c.view.eye = {0,13.f,14.f};
-    c.view.forward = {0,-.669f,-.7433f};
-    c.view.up = {0,.7433f,-.669f};
-    c.view.right = {1,0,0};
+    c.view.eye = {0, 13.f, 14.f};
+    c.view.forward = {0, -.669f, -.7433f};
+    c.view.up = {0, .7433f, -.669f};
+    c.view.right = {1, 0, 0};
     c.fov = 55.f;
-    driver.draw(frame,{cli.width,cli.height,std::make_shared<Capture>(cli)},{});
+    driver.draw(frame, {width, height, std::make_shared<Capture>(cli.capturePath, width, height)}, {});
     driver.finish();
     return 0;
 }
@@ -68,14 +72,21 @@ int main(int argc, char **argv) {
             logger().configure(args.logDir.empty() ? dir / "logs" : args.logDir, args.logLevel,
                                uint64_t(maxMb) * 1024u * 1024u, RollingLogger::kDefaultMaxFileBytes,
                                args.logRetentionDays >= 0 ? args.logRetentionDays : 7);
-            if (args.hostPort) return serve(args,assets,*driver);
-            if (!args.headless && args.capturePath.empty()) {
+            platform::installCrashHandler();
+            int code = 0;
+            if (args.hostPort) code = serve(args, assets, *driver);
+            else if (!args.headless && args.capturePath.empty()) {
                 std::cerr << "Metal supports --host-port, --headless and --capture <file.png>.\n";
-                return 2;
+                code = 2;
+            } else {
+                code = headless(args, assets, *driver);
             }
-            return headless(args,assets,*driver);
+            logger().shutdown();
+            return code;
         } catch (const std::exception &error) {
+            logMsg(LogLevel::Error, "[FATAL] ", error.what());
             std::cerr << "[FATAL] " << error.what() << '\n';
+            logger().shutdown();
             return 1;
         }
     }

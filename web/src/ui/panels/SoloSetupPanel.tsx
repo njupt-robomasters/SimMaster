@@ -1,9 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Play } from 'lucide-react';
 import { preferredRoomName, rememberRoomName, savedRoomName } from '@/app/roomNamePreferences';
 import { CONTROL_RULES, VISION_RULES } from '@/ui/arena/room/fairnessRules';
 import { RoomNameInput } from '@/ui/arena/room/RoomNameInput';
-import { getDefaultLobbyRulesForMode, type ArenaId, type MinimapVisibilityMode } from '@/contracts';
+import { getDefaultLobbyRulesForMode, type ArenaId } from '@/contracts';
 import { useI18n } from '@/i18n';
 import { useMobileArena } from '@/mobileArena';
 import './handheldMenus.css';
@@ -20,7 +20,6 @@ import {
   TacticalToggleRow,
   type ChamferAccent,
 } from '@/ui/common';
-import { minimapOptions } from '@/ui/hud/utils/minimapMath';
 import { useMinimapImageUrl } from '@/ui/hud/useMinimapImageUrl';
 
 type MatchNetworkMode = 'solo' | 'multiplayer';
@@ -113,6 +112,7 @@ export function SoloSetupPanel() {
   const [roomName, setRoomName] = useState(() => savedRoomName());
   const [roomPassword, setRoomPassword] = useState('');
   const [launching, setLaunching] = useState(false);
+  const launchingRef = useRef(false);
 
   const activeMeta = ARENA_CARD_LIST.find((m) => m.id === arenaId) ?? ARENA_CARD_LIST[0];
 
@@ -142,6 +142,8 @@ export function SoloSetupPanel() {
   };
 
   const executeCreateMultiplayerRoom = async (ownerName: string) => {
+    if (launchingRef.current) return;
+    launchingRef.current = true;
     setLaunching(true);
     try {
       const customName = rememberRoomName(roomName);
@@ -155,16 +157,19 @@ export function SoloSetupPanel() {
     } catch (err) {
       pushToast('error', localizeRuntimeError(err, '创建房间失败，请稍后重试'));
     } finally {
+      launchingRef.current = false;
       setLaunching(false);
     }
   };
 
   const handleLaunch = async () => {
+    if (launching || launchingRef.current) return;
     if (networkMode === 'multiplayer') {
       requestIdentityThen((identity) => executeCreateMultiplayerRoom(identity.displayName));
       return;
     }
 
+    launchingRef.current = true;
     setLaunching(true);
     try {
       useAppStore.getState().setCurrentRoom(null);
@@ -183,6 +188,7 @@ export function SoloSetupPanel() {
     } catch (err) {
       pushToast('error', localizeRuntimeError(err, '进入赛场失败，请稍后重试'));
     } finally {
+      launchingRef.current = false;
       setLaunching(false);
     }
   };
@@ -208,9 +214,16 @@ export function SoloSetupPanel() {
           className="mb-2.5 shrink-0"
         />
 
-        <div data-menu-grid className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[0.95fr_1.2fr] gap-5 overflow-hidden">
+        <div
+          data-menu-grid
+          className={`flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[0.95fr_1.2fr] gap-5 ${
+            handheld
+              ? 'overflow-hidden'
+              : 'overflow-y-auto lg:overflow-hidden sm-scroll content-start lg:content-stretch pr-0.5 lg:pr-0'
+          }`}
+        >
           {/* LEFT COLUMN: Clean 4-Arena Selector (1:1 Native Layout) */}
-          <div className="min-h-0 overflow-y-auto sm-scroll pr-1.5 space-y-2.5">
+          <div className={`${handheld ? 'min-h-0 overflow-y-auto' : 'lg:min-h-0 lg:overflow-y-auto'} sm-scroll pr-1.5 space-y-2.5`}>
             <div className="pb-0.5">
               <span className="sm-eyebrow">{isEn ? 'SELECT ARENA' : '选择赛场'}</span>
             </div>
@@ -253,8 +266,8 @@ export function SoloSetupPanel() {
             showBrackets
             surfaceColor="rgba(15, 22, 34, 0.86)"
             borderColor="#334964"
-            className="min-h-0 flex flex-col"
-            bodyClassName="sm-match-options flex-1 min-h-0 flex flex-col px-5 py-3.5 overflow-y-auto sm-scroll space-y-2.5"
+            className={`${handheld ? 'min-h-0' : 'lg:min-h-0'} flex flex-col`}
+            bodyClassName={`sm-match-options flex-1 ${handheld ? 'min-h-0 overflow-y-auto' : 'lg:min-h-0 lg:overflow-y-auto'} flex flex-col px-5 py-3.5 sm-scroll space-y-2.5`}
           >
             {/* Arena Title + Aspect-Exact Minimap Preview (Zero Letterboxing) */}
             <div className="flex items-center justify-between gap-4">
@@ -370,21 +383,7 @@ export function SoloSetupPanel() {
                 <div className="my-2.5 border-t border-[#22344D]" />
 
                 <div className="text-[12px] font-semibold text-[#EEF4FC] pb-1">
-                  {isEn ? 'Vision Assist' : '视野增强'}
-                </div>
-                <div className="flex items-center justify-between gap-3 py-1.5 border-b border-[#1D2D42]/80">
-                  <span className="text-[12px] text-[#B4C6DA] shrink-0">
-                    {isEn ? 'Minimap' : '小地图'}
-                  </span>
-                  <div className="w-[240px] max-w-full">
-                    <SegmentedControl<MinimapVisibilityMode>
-                      fullWidth
-                      size="xs"
-                      value={lobbyRules.minimapVisibility}
-                      options={minimapOptions(t)}
-                      onChange={(minimapVisibility) => patchLobbyRules({ minimapVisibility })}
-                    />
-                  </div>
+                  {t('web.room.visibilitySection')}
                 </div>
                 {VISION_RULES.map((rule, idx) => (
                   <TacticalToggleRow

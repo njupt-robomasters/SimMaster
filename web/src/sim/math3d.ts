@@ -122,6 +122,25 @@ export function rotateVec3ByQuat(v: Vec3Tuple, q: QuatTuple): Vec3Tuple {
   };
 }
 
+/** Intrinsic Z-Y'-X'' (extrinsic X-Y-Z) RPY Euler angles in degrees -> unit quaternion. */
+export function quatFromRpyDeg(rpyDeg: readonly [number, number, number]): QuatTuple {
+  const r = (rpyDeg[0] ?? 0) * DEG_TO_RAD * 0.5;
+  const p = (rpyDeg[1] ?? 0) * DEG_TO_RAD * 0.5;
+  const y = (rpyDeg[2] ?? 0) * DEG_TO_RAD * 0.5;
+  const cr = Math.cos(r);
+  const sr = Math.sin(r);
+  const cp = Math.cos(p);
+  const sp = Math.sin(p);
+  const cy = Math.cos(y);
+  const sy = Math.sin(y);
+  return normalizeQuat({
+    x: sr * cp * cy - cr * sp * sy,
+    y: cr * sp * cy + sr * cp * sy,
+    z: cr * cp * sy - sr * sp * cy,
+    w: cr * cp * cy + sr * sp * sy,
+  });
+}
+
 /** Z-up unit direction from world yaw (CCW from +X) and pitch (+Z up) */
 export function directionFromYawPitch(yawRad: number, pitchRad: number): Vec3Tuple {
   const cosPitch = Math.cos(pitchRad);

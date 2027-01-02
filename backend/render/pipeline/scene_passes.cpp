@@ -142,7 +142,7 @@ Scene::Impl::Pass Scene::Impl::make(const char *vsName, const char *psName, cons
                                     bool depth, bool mesh, bool blend, unsigned samples, bool depthEqual,
                                     bool alphaToCoverage) {
     const std::string passName = psName ? psName : vsName;
-    const bool tiled = passName == "GeometryPS" || passName == "StudioPS" ||
+    const bool tiled = passName == "GeometryPS" || passName == "GeometryRtPS" || passName == "StudioPS" ||
                        passName == "TransparentPS" || passName == "ForwardPS" ||
                        passName == "CutoutDepthPS";
     auto key = std::make_tuple(passName, passName == "ResolvePS" ? quality.samples : samples,
@@ -184,6 +184,11 @@ Scene::Impl::Pass Scene::Impl::make(const char *vsName, const char *psName, cons
         rtBlend.SrcBlend = BLEND_FACTOR_SRC_ALPHA;
         rtBlend.DestBlend = BLEND_FACTOR_INV_SRC_ALPHA;
         rtBlend.RenderTargetWriteMask = COLOR_MASK_RGB;
+    } else if (passName == "GeometryRtPS") {
+        // TraceCS only reads Albedo.a (metalness) and Glow.w (court reflection flag).
+        g.BlendDesc.IndependentBlendEnable = True;
+        g.BlendDesc.RenderTargets[0].RenderTargetWriteMask = COLOR_MASK_ALPHA;
+        g.BlendDesc.RenderTargets[4].RenderTargetWriteMask = COLOR_MASK_ALPHA;
     }
     g.DSVFormat = depth ? TEX_FORMAT_D32_FLOAT : TEX_FORMAT_UNKNOWN;
     // Field walls, machined panels and the baked ramp closures include
@@ -225,6 +230,9 @@ Scene::Impl::Pass Scene::Impl::make(const char *vsName, const char *psName, cons
         SamplerDesc volume{};
         volume.AddressU = volume.AddressV = volume.AddressW = TEXTURE_ADDRESS_WRAP;
         samplers.emplace_back(SHADER_TYPE_PIXEL, "SurfaceNoise", volume);
+    } else if (name == "GeometryRtPS") {
+        for (auto t : {"BaseMap", "NormalMap", "MrMap"})
+            samplers.emplace_back(SHADER_TYPE_PIXEL, t, tile);
     }
     if (name == "TransparentPS" || name == "CutoutDepthPS")
         samplers.emplace_back(SHADER_TYPE_PIXEL, "BaseMap", tile);
@@ -277,9 +285,6 @@ Scene::Impl::Pass Scene::Impl::compute(const char *entry, bool ray) {
         desc.PSODesc.ResourceLayout.NumImmutableSamplers = 1;
     }
     Pass pass;
-    const auto *failEntry = std::getenv("SIMMASTER_TEST_FAIL_RT_PIPELINE");
-    if (failEntry && std::strcmp(entry, failEntry) == 0)
-        throw std::runtime_error(pipelineFailure(dev, entry, "DXC SM=cs_6_5 (injected)"));
     dev->CreateComputePipelineState(desc, &pass.pipeline);
     if (!pass.pipeline || pass.pipeline->GetStatus(true) != PIPELINE_STATE_STATUS_READY) {
         if (shaderCache && shaderCache->retryCold(dev)) {

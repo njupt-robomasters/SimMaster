@@ -2,14 +2,23 @@
 #include "core/assets.hpp"
 
 namespace sm {
-void Cdc::connect(bool active) {
+void Cdc::setWakeup(std::function<void()> callback) {
     std::lock_guard guard(mutex);
-    if (connected == active) return;
-    connected = active;
-    ++generation;
-    queued = 0;
-    fromBoard.clear();
-    toBoard.clear();
+    wakeup = std::move(callback);
+}
+void Cdc::connect(bool active) {
+    std::function<void()> notify;
+    {
+        std::lock_guard guard(mutex);
+        if (connected == active) return;
+        connected = active;
+        ++generation;
+        queued = 0;
+        fromBoard.clear();
+        toBoard.clear();
+        notify = wakeup;
+    }
+    if (notify) notify();
 }
 bool Cdc::write(View data) {
     std::lock_guard guard(mutex);
@@ -50,18 +59,24 @@ void Cdc::reply(Cursor &input, uint64_t tick, std::span<const uint64_t> stamps) 
     auto timestamp = length ? input.get<uint64_t>() : 0;
     auto payload = input.take(length);
     if (consumed > inFlight) throw std::runtime_error("Invalid CDC reply");
-    std::lock_guard guard(mutex);
-    if (generation != sent || !connected) return;
-    accepted += consumed;
-    toBoard.erase(toBoard.begin(), toBoard.begin() + consumed);
-    if (length) {
-        // The virtual USB endpoint may have waited for host capacity for many
-        // quanta. Charge that queueing time to the original simulation tick.
-        auto origin = std::min(tick,timestamp/1000000);
-        auto sample = tick-origin < stamps.size() ? stamps[origin%stamps.size()] : 0;
-        fromBoard.push_back({Bytes(payload.begin(), payload.end()),sample,true});
-        queued += length;
+    std::function<void()> notify;
+    {
+        std::lock_guard guard(mutex);
+        if (generation != sent || !connected) return;
+        const bool wasBackpressured = toBoard.size() > maxBytes - 16384;
+        accepted += consumed;
+        toBoard.erase(toBoard.begin(), toBoard.begin() + consumed);
+        if (length) {
+            // The virtual USB endpoint may have waited for host capacity for many
+            // quanta. Charge that queueing time to the original simulation tick.
+            auto origin = std::min(tick,timestamp/1000000);
+            auto sample = tick-origin < stamps.size() ? stamps[origin%stamps.size()] : 0;
+            fromBoard.push_back({Bytes(payload.begin(), payload.end()),sample,true});
+            queued += length;
+        }
+        if (length || (consumed && wasBackpressured)) notify = wakeup;
     }
+    if (notify) notify();
 }
 Board::Board(const Options &opts, const fs::path &root, const Json &binding) {
     id = field(binding, "boardId");
@@ -105,10 +120,11 @@ Board::Board(const Options &opts, const fs::path &root, const Json &binding) {
     }
     custom = fs::is_regular_file(storage / "firmware.elf");
 }
-Json Board::telemetry(double ratio, bool running, int gdbPort) const {
+Json Board::telemetry(double ratio, bool running, int gdbPort, bool gdbListening, bool gdbAttached) const {
     return {{"boardId", id}, {"boardName", name}, {"role", role}, {"firmwarePath", utf8(custom ? storage / "firmware.elf" : factory)},
         {"running", running && !offline}, {"simSpeedRatio", ratio}, {"mips", budget}, {"gdbPort", gdbPort},
-        {"gdbEnabled", gdbPort != 0}, {"gdbConnected", running && gdbPort != 0}, {"canTxRateHz", txHz}, {"canRxRateHz", rxHz},
+        {"gdbEnabled", gdbPort != 0}, {"gdbListening", gdbListening}, {"gdbAttached", gdbAttached},
+        {"gdbConnected", gdbListening}, {"canTxRateHz", txHz}, {"canRxRateHz", rxHz},
         {"uartTxBytes", txBytes}, {"uartRxBytes", rxBytes}, {"uptimeUs", uptimeUs}, {"userFirmware", custom}};
 }
 Wire::Wire(Board &board, const Options &opts, Log &log) : board(board), lease(board.storage / ".lock") {
@@ -119,7 +135,7 @@ Wire::Wire(Board &board, const Options &opts, Log &log) : board(board), lease(bo
     auto spec = opts.cache / "boards" / board.storage.parent_path().parent_path().filename() / (board.id + ".json");
     atomicWrite(spec, board.manifest.dump());
     Strings args{"-M", machine, "-nographic", "-monitor", "none", "-serial", "none", "-nodefaults", "-icount", "shift=3,sleep=off"};
-    child = std::make_unique<Child>(opts.qemu / exe("qemu-system-arm"), args, Child::Env{{"SIMMASTER_BOARD", utf8(spec)}},
+    child = std::make_unique<Child>(opts.qemu / exe("qemu"), args, Child::Env{{"SIMMASTER_BOARD", utf8(spec)}},
         [&log, id = board.id](const string &s) { log.write("MCU", id + ": " + s); });
     socket = acceptUntil(listener, Clock::now() + 8s, [&] { return child->running(); });
     timeouts(socket, 5000);
@@ -245,7 +261,25 @@ int Wire::select(uint8_t action) {
     send(control, &action, 1);
     int32_t result;
     receive(control, &result, sizeof(result));
-    if (result < 0) throw std::runtime_error("Board rejected SWD operation");
+    if (result < 0) {
+        string reason;
+        try {
+            unsigned length = 0;
+            for (int shift = 0; shift <= 21; shift += 7) {
+                uint8_t ch = 0;
+                receive(control, &ch, 1);
+                length |= unsigned(ch & 127) << shift;
+                if (ch < 128) {
+                    if (length <= 4096) {
+                        reason.resize(length);
+                        if (length) receive(control, reason.data(), length);
+                    }
+                    break;
+                }
+            }
+        } catch (...) {}
+        throw std::runtime_error(reason.empty() ? "Board rejected SWD operation" : "Board rejected SWD operation: " + reason);
+    }
     if (action >= 128 && action != 255) board.uptimeUs = 0;
     return result;
 }

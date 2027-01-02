@@ -1,3 +1,4 @@
+import { useId } from 'react';
 import type { MatchSnapshot, TeamSide } from '@/contracts';
 import { MatchStage } from '@/contracts';
 
@@ -35,6 +36,7 @@ const PALETTES: Record<TeamSide, OverlayPalette> = {
  * - `MatchStage.InProgress` (`elapsedSeconds < 1.05s`): Dramatic "比赛开始" burst!
  */
 export function MatchStartOverlay({ snapshot, viewerTeam }: MatchStartOverlayProps) {
+  const gradPrefix = useId();
   const isSelfCheck = snapshot.stage === MatchStage.SelfCheck;
   const isCountdown = snapshot.stage === MatchStage.Countdown5s;
   const isJustStarted =
@@ -54,6 +56,7 @@ export function MatchStartOverlay({ snapshot, viewerTeam }: MatchStartOverlayPro
     const barW = 432 * progress;
     const edgeX = -216 + barW;
 
+    const scGradId = `${gradPrefix}-${palette.id}-sc`;
     return (
       <div
         className="pointer-events-none fixed inset-0 z-[35] flex items-start justify-center"
@@ -67,7 +70,7 @@ export function MatchStartOverlay({ snapshot, viewerTeam }: MatchStartOverlayPro
           preserveAspectRatio="xMidYMid meet"
         >
           <defs>
-            <radialGradient id={`${palette.id}-sc`}>
+            <radialGradient id={scGradId}>
               <stop offset="0%" stopColor={palette.glowHex} stopOpacity="1" />
               <stop offset="45%" stopColor={palette.glowHex} stopOpacity="0.56" />
               <stop offset="100%" stopColor={palette.glowHex} stopOpacity="0" />
@@ -130,7 +133,7 @@ export function MatchStartOverlay({ snapshot, viewerTeam }: MatchStartOverlayPro
                 cy={35}
                 rx={barW * 0.65}
                 ry={29}
-                fill={`url(#${palette.id}-sc)`}
+                fill={`url(#${scGradId})`}
                 opacity={0.45}
               />
               <rect
@@ -147,7 +150,7 @@ export function MatchStartOverlay({ snapshot, viewerTeam }: MatchStartOverlayPro
                 cy={35}
                 rx={35}
                 ry={18}
-                fill={`url(#${palette.id}-sc)`}
+                fill={`url(#${scGradId})`}
               />
               <ellipse cx={edgeX} cy={35} rx={1.5} ry={7} fill="#FFFFFF" />
             </>
@@ -167,6 +170,7 @@ export function MatchStartOverlay({ snapshot, viewerTeam }: MatchStartOverlayPro
   const ringOpacity = Math.max(0, Math.min(1, 1 - t));
   const ringR = 65 + 60 * t;
 
+  const pulseGradId = `${gradPrefix}-${palette.id}-pulse`;
   return (
     <div
       className="pointer-events-none fixed inset-0 z-[35] flex items-start justify-center"
@@ -180,7 +184,7 @@ export function MatchStartOverlay({ snapshot, viewerTeam }: MatchStartOverlayPro
         preserveAspectRatio="xMidYMid meet"
       >
         <defs>
-          <radialGradient id={`${palette.id}-pulse`}>
+          <radialGradient id={pulseGradId}>
             <stop offset="0%" stopColor={palette.glowHex} stopOpacity="1" />
             <stop offset="45%" stopColor={palette.glowHex} stopOpacity="0.56" />
             <stop offset="100%" stopColor={palette.glowHex} stopOpacity="0" />
@@ -193,9 +197,9 @@ export function MatchStartOverlay({ snapshot, viewerTeam }: MatchStartOverlayPro
             cy={0}
             rx={started ? 320 : 188}
             ry={137}
-            fill={`url(#${palette.id}-pulse)`}
+            fill={`url(#${pulseGradId})`}
           />
-          <ellipse cx={0} cy={0} rx={360} ry={5} fill={`url(#${palette.id}-pulse)`} />
+          <ellipse cx={0} cy={0} rx={360} ry={5} fill={`url(#${pulseGradId})`} />
 
           {/* Expanding double shockwave rings */}
           <g opacity={ringOpacity}>

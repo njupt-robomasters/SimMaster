@@ -206,6 +206,7 @@ export class AssetFileCache {
       return { url: originUrl, blob };
     }
 
+    this.revokeObjectUrl(normalized);
     const url = URL.createObjectURL(blob);
     this.objectUrls.set(normalized, { url, sha256: entry?.sha256 ?? '' });
     return { url, blob };

@@ -1,6 +1,6 @@
 #pragma once
-#include "mount.hpp"
-#include "lidar.hpp"
+#include "lidar_manager.hpp"
+#include "usb_manager.hpp"
 
 namespace sm {
 class Sensors {
@@ -18,72 +18,43 @@ private:
     const fs::path file;
     Timing timing;
     Mounts mounts;
-    struct SerialSlot {
-        uint8_t bus = 2;
-        UsbId id;
-        Channels channels;
-        Strings symlinks;
-        DevicePtr device;
-    };
-    DevicePtr video;
-    std::vector<SerialSlot> serials;
-    std::unique_ptr<UsbServer> usb;
-    Channels channels;
-    UsbId cameraId;
-    string distro, error, lidarError, protocol, videoLink;
-    Strings distros;
-    Json settings = Json::object();
-    bool enabled = false, cdc = false;
-    int wantedPort;
-    struct Traffic {
-        uint64_t sent = 0, received = 0;
-        double tx = 0, rx = 0;
-    };
-    std::map<const Cdc *,Traffic> rates;
-    Clock::time_point lastRates{}, nextRetry{}, nextStatus{};
-    uint64_t revision = 0;
     std::mutex gate;
     std::condition_variable wake;
+    SensorSettings settings;
+    string distro, error;
+    Strings distros;
+    Clock::time_point nextRetry{}, nextStatus{};
+    uint64_t camRevision = 0, camUrgentRevision = 0;
+    bool initialized = false;
     std::deque<Command> commands;
     std::deque<Response> responses;
-    Channels desired;
-    std::shared_ptr<Scanner> requestedSource, source;
-    Json requestedMounts, lidarMounts;
+    Channels desired, desiredDeclared, declaredChannels;
+    std::shared_ptr<Scanner> requestedSource;
+    Json requestedMounts;
     std::set<string> paired;
     bool peersChanged = false;
-    LidarRoute route;
-    bool routeOpen = false;
-    std::shared_ptr<Lidar> lidar;
-    bool lidarEnabled = false;
-    string target, sourceHost;
-    int destination = 0;
     Json snapshot;
     std::atomic<int> port{0};
     std::atomic<bool> occupied{false};
+public:
+    CameraStream camera;
+private:
+    UsbBridge usbBridge;
+    LidarController lidarCtrl;
     std::jthread thread;
+
     void loop(std::stop_token stop);
     void update(const Json &p);
     void ensureWsl();
-    void reconcile(const Channels &next, string &failure);
-    void syncLidar();
-    void stopLidarWorker();
-    void stopLidar();
     void publish(const Command &cmd);
     void list();
-    void remove(int bus);
-    void removeSerials();
-    static string channelKey(const Cdc &c);
-    UsbId cameraIdentity() const;
-    UsbId serialIdentity(const Cdc *channel, const Json &cfg) const;
-    string serialLinkFor(const Cdc &channel, size_t index, size_t total, const Json &cfg) const;
-    std::vector<SerialSlot> planSerial(const Channels &next, const Json &cfg) const;
     Json describe();
 public:
-    CameraStream camera;
+    static bool canBridgeSensors(const Options &opts);
     Sensors(const Options &opts, Log &log);
     ~Sensors();
     void request(Command command);
-    void bind(Channels next, std::shared_ptr<Scanner> source, Json mounts);
+    void bind(Channels next, Channels declared, std::shared_ptr<Scanner> source, Json mounts);
     void peers(std::set<string> addresses);
     void submit(Scan scan);
     Json status();

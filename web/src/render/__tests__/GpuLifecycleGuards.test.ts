@@ -652,7 +652,7 @@ describe('GPU Lifecycle Guards, Leak Fixes & Video Orientation', () => {
     lateHdr.dispose();
   });
 
-  it('GPU-4: a robot owns screen UVs but the shared loader owns the atlas and module', async () => {
+  it.each([true, false])('GPU-4: a robot owns screen UVs but the shared loader owns the atlas and module (isWebGpu = %s)', async (isWebGpu) => {
     const atlas = new THREE.Texture();
     const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.115, 0.100),
       new THREE.MeshStandardMaterial({ name: 'armor_screen' }));
@@ -676,7 +676,7 @@ describe('GPU Lifecycle Guards, Leak Fixes & Video Orientation', () => {
       loadText: vi.fn(async () => robotBodyXml), dispose: vi.fn(),
     } as unknown as AssetModelLoader;
     const scene = new THREE.Scene();
-    const rig = new RobotVisualRigManager(sharedLoader, scene, true, 4, () => mockLoader);
+    const rig = new RobotVisualRigManager(sharedLoader, scene, isWebGpu, 4, () => mockLoader);
     await rig.ensureRobotModel('test_bot');
     expect(sharedLoader.loadGlb).toHaveBeenCalledWith('robots/shared/armor-module.glb');
     expect(sharedLoader.loadTexture).toHaveBeenCalledWith('robots/shared/armor-matrix.png', expect.objectContaining({
@@ -721,7 +721,11 @@ describe('GPU Lifecycle Guards, Leak Fixes & Video Orientation', () => {
     expect(front.material).toBe(right.material);
     expect(front.material.emissiveMap).toBe(atlas);
     expect(other.material.emissiveMap).toBe(atlas);
-    expect(front.material.customProgramCacheKey()).not.toEqual(other.material.customProgramCacheKey());
+    if (isWebGpu) {
+      expect(front.material.customProgramCacheKey()).not.toEqual(other.material.customProgramCacheKey());
+    } else {
+      expect(front.material.customProgramCacheKey()).toEqual(other.material.customProgramCacheKey());
+    }
     const disposed = vi.fn();
     front.geometry.addEventListener('dispose', disposed);
     const retired = vi.fn();

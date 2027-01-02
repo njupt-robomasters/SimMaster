@@ -29,6 +29,7 @@ inline Strings wslDatagramCommand(const Request &r, Channel channel, const Endpo
 // WSL forwards datagrams over stdio. Reads can split or combine messages,
 // so never infer the UDP boundary from a pipe's current byte count.
 class Framer {
+    static constexpr size_t kMaxPending = 256 * 1024;
     bool stream;
     Bytes pending;
     size_t first = 0;
@@ -39,13 +40,32 @@ public:
             pending.erase(pending.begin(),pending.begin()+first);
             first = 0;
         }
+        require(pending.size() + bytes.size() <= kMaxPending, "MID-360 数据缓冲溢出");
         pending.insert(pending.end(),bytes.begin(),bytes.end());
     }
     View next() {
         auto bytes = View(pending).subspan(first);
+        if (!stream && !bytes.empty() && (bytes[0] != 0xaa || (bytes.size() >= 2 && bytes[1] != 0))) {
+            for (size_t i = 0; i + 1 < bytes.size(); ++i) {
+                if (bytes[i] == 0xaa && bytes[i + 1] == 0) {
+                    first += i;
+                    bytes = View(pending).subspan(first);
+                    break;
+                }
+            }
+        }
         if (bytes.size() < 4) return {};
+        if (!stream && (bytes[0] != 0xaa || bytes[1] != 0)) throw std::runtime_error("MID-360 数据长度无效");
+        if (stream && bytes[0] != 0) throw std::runtime_error("MID-360 数据长度无效");
         size_t size = load<uint16_t>(&bytes[stream ? 1 : 2]);
         if (size < (stream ? 36u : 24u) || size > 4096) throw std::runtime_error("MID-360 数据长度无效");
+        if (stream && bytes.size() >= 11) {
+            const uint8_t dataType = bytes[10];
+            const bool validType = (dataType == 0 && size == 60) ||
+                                   (dataType == 1 && (size - 36) % 14 == 0) ||
+                                   (dataType == 2 && (size - 36) % 8 == 0);
+            if (!validType) throw std::runtime_error("MID-360 数据长度无效");
+        }
         if (bytes.size() < size) return {};
         first += size;
         return bytes.first(size);

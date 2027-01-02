@@ -22,8 +22,8 @@
 
 using namespace Diligent;
 
+// Hook invoked by cmake/dxgi.cmake's patched Diligent SwapChainD3DBase.hpp.
 namespace RenderDXGI {
-thread_local DXGI_SWAP_EFFECT effect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
 DWORD WaitForSlot(HANDLE handle) {
     return WaitForSingleObject(handle, 500);
 }
@@ -142,6 +142,7 @@ void createGraphicsDevice(const AdapterInfo &adapter, bool /*enableDebugLayer*/,
     out.backendName = "D3D12";
 }
 
+#if RENDER_STANDALONE_UI
 void createWindowSwapChain(GraphicsContext &g, const NativeWindow &window) {
     auto *factory = getFactory();
     auto [w, h] = window.size();
@@ -159,10 +160,11 @@ void createWindowSwapChain(GraphicsContext &g, const NativeWindow &window) {
 void presentWindowSwapChain(GraphicsContext &g, bool vsync) {
     if (g.chain) g.chain->Present(vsync ? 1 : 0);
 }
+#endif
 
 const char *graphicsBackendLabel() { return "D3D12"; }
 
-FenceWaitResult waitForFence(Diligent::IFence *fence, uint64_t value, uint32_t timeoutMs) {
+FenceWaitResult waitForFence(Diligent::IRenderDevice *, Diligent::IFence *fence, uint64_t value, uint32_t timeoutMs) {
     if (!fence) return FenceWaitResult::Completed;
 
     RefCntAutoPtr<IFenceD3D12> d3d12FenceIface{fence, IID_FenceD3D12};

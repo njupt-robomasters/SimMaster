@@ -13,92 +13,32 @@ const vm = require('node:vm');
 
 const source = name => fs.readFileSync(path.resolve(__dirname, '../src', name + '.cjs'), 'utf8');
 
-test('desktop entry points keep graphics, shutdown and IPC contracts', () => {
-  for (const name of ['main', 'preload', 'config', 'logger']) {
+test('desktop entry points pass syntax check and keep core security and architecture invariants', () => {
+  for (const name of ['main', 'preload', 'config', 'logger', 'embedded-engine', 'desktop-window']) {
     execFileSync(process.execPath, ['--check', path.resolve(__dirname, '../src', name + '.cjs')], { stdio: 'pipe' });
   }
   const mainSrc = source('main');
   const preloadSrc = source('preload');
-  const configSrc = source('config');
   const engineSrc = source('embedded-engine');
   const windowSrc = source('desktop-window');
-  const updateSrc = source('desktop-updates');
-  assert.doesNotMatch(mainSrc, /['"]\.\.['"],\s*['"]SimMaster['"]/);
-  assert.match(mainSrc, /require\('\.\/logger\.cjs'\)/);
-  assert.match(mainSrc, /createDesktopLogger\(\{\s*logDir\s*\}\)/);
-  assert.match(engineSrc, /const ENGINE_GRACEFUL_SHUTDOWN_TIMEOUT_MS = 4000;/);
-  assert.match(mainSrc, /applyGpuEnv\(process\.env, process\.platform, linuxGpu\)/);
-  assert.match(mainSrc, /needsLinuxGpuReexec\(process\.env, desiredGpuEnv, MANAGED_GPU_ENV_KEYS\)/);
-  assert.match(engineSrc, /env: engineEnvironment\(process\.env\)/);
-  assert.doesNotMatch(mainSrc, /if\s*\(\s*process\.env\[key\]\s*===\s*undefined\s*\)/);
-  assert.doesNotMatch(configSrc, /--background-engine|backgroundEngine/);
-  assert.doesNotMatch(engineSrc, /process\.kill\(pid,\s*'SIGTERM'\)[\s\S]{0,120}process\.kill\(pid,\s*'SIGKILL'\)/);
-  for (const source of [mainSrc, preloadSrc]) {
-    assert.doesNotMatch(source, /simmaster:(render-frame-state|render-configure|render-ray-fallback|shm-frame|open-shm|close-shm)/);
-  }
-  assert.doesNotMatch(mainSrc, /NativeSharedFramebufferReader/);
-  assert.match(preloadSrc, /convertToRgba:\s*false/);
+
   assert.match(windowSrc, /contextIsolation:\s*true/);
   assert.match(windowSrc, /nodeIntegration:\s*false/);
   assert.match(windowSrc, /sandbox:\s*false/);
-  assert.match(updateSrc, /stripUpdatedFromArgs\(buildRelaunchArgs\(argv\)\)/);
-  assert.match(engineSrc, /detached:\s*process\.platform === 'linux'/);
-  assert.match(engineSrc, /process\.kill\(-pid,\s*'SIGKILL'\)/);
-  assert.doesNotMatch(mainSrc, /lastRenderFrameState/);
-  assert.doesNotMatch(windowSrc, /path\.join\(resourcesPath,\s*'app',\s*'resources'\)/);
-  assert.match(windowSrc, /resolveWindowIconPath/);
-  assert.doesNotMatch(mainSrc, /simmaster:incoming-handoff|simmaster:handoff-ack|pendingIncomingHandoffs/);
-  assert.doesNotMatch(preloadSrc, /sendHandoffAck|onIncomingHandoff|simmaster:incoming-handoff|simmaster:handoff-ack/);
-  assert.match(preloadSrc, /hasDirectRenderShm:/);
-  assert.match(preloadSrc, /openDirectRenderShm/);
-  assert.match(preloadSrc, /closeDirectRenderShm/);
-  assert.match(preloadSrc, /pollRenderFrame/);
+  assert.match(windowSrc, /will-frame-navigate/);
+  assert.doesNotMatch(windowSrc, /simmaster:key-intercept/);
+  assert.doesNotMatch(preloadSrc, /simmaster:key-intercept|onKeyIntercept/);
+  assert.match(engineSrc, /detached:\s*process\.platform !== 'win32'/);
+  assert.match(engineSrc, /--session-token-stdin/);
+  assert.doesNotMatch(engineSrc, /'--session-token',/);
+  assert.match(preloadSrc, /webUtils/);
   assert.match(mainSrc, /appendSwitch\('force_high_performance_gpu'\)/);
-  for (const source of [mainSrc, preloadSrc]) {
-    assert.doesNotMatch(source, /simmaster:(get|set)-gpu-preference/);
-    assert.match(source, /simmaster:webgpu-attempt/);
-  }
-  assert.doesNotMatch(preloadSrc, /sendRenderFrameState|configureRender|onRenderRayFallback|notifyRenderRayFallback/);
-});
-
-test('desktop and preload keep release update controls and plain simmaster://launch', () => {
-  const mainSrc = source('main');
-  const preloadSrc = source('preload');
-  const updateSrc = source('desktop-updates');
-  // Updater wiring & startup cleanup / release check
-  assert.match(updateSrc, /require\('\.\/updater\.cjs'\)/);
-  assert.match(updateSrc, /cleanupUpdateBackup\(installDir\)/);
-  assert.match(updateSrc, /checkForReleaseUpdate\(/);
-  assert.match(updateSrc, /downloadAndStageUpdate\(/);
-  assert.match(updateSrc, /launchDetachedSwapUpdater\(/);
-  assert.match(mainSrc, /simmaster:get-update-state/);
-  assert.match(mainSrc, /simmaster:check-for-updates/);
-  assert.match(mainSrc, /simmaster:download-and-install-update/);
-  assert.match(mainSrc, /simmaster:open-manual-download/);
-  assert.match(mainSrc, /simmaster:update-state/);
-
-  // Silent background-engine mode removed so waking Desktop always shows/focuses UI
-  assert.doesNotMatch(mainSrc, /Launched in silent --background-engine mode/);
-  assert.doesNotMatch(mainSrc, /let silentBg = args\.backgroundEngine/);
-  assert.doesNotMatch(mainSrc, /const triggeredSilent/);
-  assert.doesNotMatch(mainSrc, /launchedSilentBg/);
-  assert.match(updateSrc, /if \(!staged\.ok\)/);
-
-  // Preload exposes complete updater API on window.simmasterDesktop
-  for (const method of [
-    'getUpdateState',
-    'checkForUpdates',
-    'downloadAndInstallUpdate',
-    'openManualDownload',
-    'onUpdateState',
-  ]) {
-    assert.match(preloadSrc, new RegExp(`${method}:`), `preload should expose ${method}`);
-  }
+  assert.match(mainSrc, /resolveInstallRoot/);
 });
 
 // Exercise the two packaged entry points together without a Chromium process,
 // OS protocol registration, or a native engine. Only the host APIs are doubles.
-test('main and preload replay links and the private endpoint from a portable package layout', async t => {
+test('main and preload replay links, guard all 13 IPC channels, handle macOS pre-ready open-url, and survive quit config write errors', async t => {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), '桌面 启动 ')));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const resourcesPath = path.join(root, 'resources');
@@ -119,13 +59,27 @@ test('main and preload replay links and the private endpoint from a portable pac
   const switches = new Map();
   const handlers = new Map();
   const logs = [];
+  const stdinChunks = [];
   let win;
   let bridge;
   let launches = 0;
   let quits = 0;
+  let appReady = false;
+  let resolveReady;
+  const readyPromise = new Promise(resolve => { resolveReady = resolve; });
   const child = Object.assign(new EventEmitter(), {
-    stdout: new EventEmitter(), exitCode: null,
-    stdin: { end: () => child.emit('exit', 0, null) },
+    stdout: new EventEmitter(),
+    stderr: new EventEmitter(),
+    exitCode: null,
+    signalCode: null,
+    stdin: {
+      on() {},
+      write(chunk) { stdinChunks.push(String(chunk)); },
+      end: () => {
+        child.exitCode = 0;
+        child.emit('exit', 0, null);
+      },
+    },
   });
   const app = Object.assign(new EventEmitter(), {
     isPackaged: true,
@@ -145,8 +99,8 @@ test('main and preload replay links and the private endpoint from a portable pac
       assert.equal(switches.get('disk-cache-dir'), path.join(profile, 'cache', 'chromium'));
       return true;
     },
-    whenReady: () => Promise.resolve(),
-    isReady: () => true,
+    whenReady: () => readyPromise,
+    isReady: () => appReady,
     getGPUInfo: async () => ({ gpuDevice: [] }),
     getGPUFeatureStatus: () => ({}),
     quit: () => { quits++; },
@@ -164,9 +118,12 @@ test('main and preload replay links and the private endpoint from a portable pac
       return event.returnValue;
     },
   });
+  let createdWindows = 0;
   class BrowserWindow extends EventEmitter {
     constructor(options) {
       super();
+      assert.equal(appReady, true, 'BrowserWindow must never be created before app.isReady()');
+      createdWindows += 1;
       win = this;
       this.options = options;
       this.webContents = Object.assign(new EventEmitter(), {
@@ -183,6 +140,7 @@ test('main and preload replay links and the private endpoint from a portable pac
   const electron = {
     app, BrowserWindow, ipcMain, ipcRenderer,
     screen: { getPrimaryDisplay: () => ({ displayFrequency: 120 }) },
+    webUtils: { getPathForFile: f => f?.path || '' },
     contextBridge: { exposeInMainWorld(name, api) {
       assert.equal(name, 'simmasterDesktop');
       bridge = api;
@@ -196,6 +154,7 @@ test('main and preload replay links and the private endpoint from a portable pac
     stdout: { write: line => logs.push(line) },
     stderr: { write: line => logs.push(line) },
   });
+  let failSaveConfig = false;
   function loadEntry(file) {
     const filename = path.join(srcDir, file);
     const load = createRequire(filename);
@@ -203,12 +162,27 @@ test('main and preload replay links and the private endpoint from a portable pac
       __dirname: srcDir, process: host, setTimeout, clearTimeout, setImmediate,
       require(id) {
         if (id === 'electron') return electron;
-        if (id === './linux-gpu.cjs') return { ...load(id), detectLinuxGpu: () => ({}) };
+        if (id === './config.cjs') {
+          const real = load(id);
+          return {
+            ...real,
+            saveDesktopConfig(dir, cfg) {
+              if (failSaveConfig) throw new Error('EPERM: config locked');
+              return real.saveDesktopConfig(dir, cfg);
+            },
+          };
+        }
+        if (id === './platform/index.cjs') return {
+          ...load(id),
+          resolvePlatformGpu: () => ({ platform: host.platform, env: {}, switches: [], warnings: [], probe: undefined }),
+        };
         if (id === './embedded-engine.cjs') return {
           createEmbeddedEngine: opts => load(id).createEmbeddedEngine({
             ...opts,
             spawnImpl(command, args) {
               assert.equal(command, enginePath);
+              assert.ok(args.includes('--session-token-stdin'));
+              assert.ok(!args.includes('--session-token'));
               assert.equal(args.at(-1), path.join(appDir, 'web', 'assets'));
               launches++;
               return child;
@@ -221,8 +195,23 @@ test('main and preload replay links and the private endpoint from a portable pac
   }
 
   loadEntry('main.cjs');
+
+  // macOS cold-start open-url BEFORE app.whenReady() must NOT create BrowserWindow or crash.
+  app.emit('open-url', { preventDefault() {} }, 'simmaster://launch');
+  app.emit('open-url', { preventDefault() {} }, 'simmaster://join?code=778899');
+  assert.equal(createdWindows, 0);
+
+  // Now complete Electron ready transition.
+  appReady = true;
+  resolveReady();
   await new Promise(setImmediate);
+
+  assert.equal(createdWindows, 1);
   assert.equal(launches, 1);
+  assert.equal(stdinChunks.length, 1);
+  assert.match(stdinChunks[0], /^[0-9a-f]{64}\n$/);
+  const expectedToken = stdinChunks[0].trim();
+
   assert.equal(win.url, pathToFileURL(index).href);
   assert.equal(win.options.icon, icon);
   assert.equal(win.options.show, false);
@@ -241,33 +230,72 @@ test('main and preload replay links and the private endpoint from a portable pac
   bridge.onUpdateState(state => states.push(state));
   assert.deepEqual(links, []);
   bridge.notifyRendererReady();
-  assert.deepEqual(links, ['123456', '654321']);
+  assert.deepEqual(links, ['123456', '778899', '654321']);
   assert.equal(launches, 1);
   assert.equal(endpoints.length, 1);
   assert.equal(endpoints[0].port, 31234);
-  assert.match(endpoints[0].token, /^[0-9a-f]{64}$/);
+  assert.equal(endpoints[0].token, expectedToken);
   assert.deepEqual(await bridge.getEngineEndpoint(), endpoints[0]);
   assert.ok(!logs.join('').includes(endpoints[0].token));
   assert.deepEqual(await bridge.getUpdateState(), states[0]);
   assert.equal(states[0].status, 'idle');
-  const foreign = { ...mainFrameEvent(), senderFrame: {} };
-  await assert.rejects(handlers.get('simmaster:get-engine-endpoint')(foreign), /Private engine endpoint/);
 
+  // Verify ALL 13 IPC handlers in main.cjs reject non-main-frame callers!
+  const foreign = { ...mainFrameEvent(), senderFrame: {} };
+  const handleChannels = [
+    'simmaster:toggle-fullscreen',
+    'simmaster:protocol-status',
+    'simmaster:get-engine-endpoint',
+    'simmaster:clear-cache',
+    'simmaster:getSystemUsername',
+    'simmaster:get-update-state',
+    'simmaster:check-for-updates',
+    'simmaster:download-and-install-update',
+    'simmaster:open-manual-download',
+  ];
+  assert.equal(handlers.size, handleChannels.length);
+  for (const channel of handleChannels) {
+    await assert.rejects(
+      async () => handlers.get(channel)(foreign),
+      channel === 'simmaster:get-engine-endpoint' ? /Private engine endpoint/ : /Unauthorized IPC/,
+      `IPC handle channel ${channel} must reject non-main-frame sender`,
+    );
+  }
+  const webGpuStateForeign = { ...foreign, returnValue: 'untouched' };
+  ipcMain.emit('simmaster:webgpu-state', webGpuStateForeign);
+  assert.equal(webGpuStateForeign.returnValue, null);
+  const webGpuAttemptForeign = { ...foreign, returnValue: 'untouched' };
+  ipcMain.emit('simmaster:webgpu-attempt', webGpuAttemptForeign, 'begin', 1);
+  assert.equal(webGpuAttemptForeign.returnValue, false);
+  const usernameSyncForeign = { ...foreign, returnValue: 'untouched' };
+  ipcMain.emit('simmaster:getSystemUsernameSync', usernameSyncForeign);
+  assert.equal(usernameSyncForeign.returnValue, '');
+
+  // Foreign renderer-ready must not replay private engine endpoint or queued links
   win.webContents.emit('did-start-loading');
   app.emit('open-url', { preventDefault() {} }, 'simmaster://join?code=112233');
-  assert.equal(links.length, 2);
+  ipcMain.emit('simmaster:renderer-ready', foreign);
+  assert.equal(links.length, 3);
+  assert.equal(endpoints.length, 1);
+
   bridge.notifyRendererReady();
-  assert.deepEqual(links, ['123456', '654321', '112233']);
+  assert.deepEqual(links, ['123456', '778899', '654321', '112233']);
   assert.equal(endpoints.length, 2);
   assert.equal(endpoints[1].token, endpoints[0].token);
   assert.equal(states.length, 2);
 
+  // Even if saveDesktopConfig throws during quit, engine cleanup & app.quit still execute!
+  failSaveConfig = true;
   let prevented = 0;
   app.emit('before-quit', { preventDefault() { prevented++; } });
   await new Promise(setImmediate);
   assert.equal(prevented, 1);
   assert.equal(quits, 1);
-  assert.ok(fs.existsSync(path.join(profile, 'desktop-config.json')));
+  assert.equal(child.exitCode, 0);
+
+  // Second-instance while quitting must NOT restart the engine!
+  app.emit('second-instance', {}, ['simmaster://launch']);
+  assert.equal(launches, 1);
 });
 
 test('dev mode falls back missing build/web/assets/* file:// requests to repo assets/* safely', async t => {
@@ -298,7 +326,6 @@ test('dev mode falls back missing build/web/assets/* file:// requests to repo as
     // Symlink creation may require elevation on Windows; skip symlink sub-check if unavailable.
   }
 
-  // Missing manifest & versioned asset query fall back to <repoRoot>/assets
   assert.equal(
     resolveDevAssetFallbackUrl(pathToFileURL(path.join(buildAssetsDir, 'manifest.json')).href, {
       buildAssetsDir, repoAssetsDir,
@@ -312,16 +339,12 @@ test('dev mode falls back missing build/web/assets/* file:// requests to repo as
     ),
     pathToFileURL(path.join(repoAssetsDir, 'robots', 'tunnel_sentry', 'local', 'ecu.json')).href,
   );
-
-  // Existing Vite chunk in build/web/assets must NOT be overridden
   assert.equal(
     resolveDevAssetFallbackUrl(pathToFileURL(path.join(buildAssetsDir, 'App-chunk.js')).href, {
       buildAssetsDir, repoAssetsDir,
     }),
     null,
   );
-
-  // Non-existent file, non-file URL, path traversal, and symlink escape are rejected
   assert.equal(
     resolveDevAssetFallbackUrl(pathToFileURL(path.join(buildAssetsDir, 'missing.json')).href, {
       buildAssetsDir, repoAssetsDir,
@@ -353,7 +376,6 @@ test('dev mode falls back missing build/web/assets/* file:// requests to repo as
     resourcesPath: path.join(root, 'electron', 'resources'),
   };
 
-  // Packaged builds and explicit --url dev servers do NOT register the file:// fallback
   let registered = null;
   const fetchCalls = [];
   const makeElectron = (isPackaged) => ({
@@ -385,7 +407,6 @@ test('dev mode falls back missing build/web/assets/* file:// requests to repo as
   );
   assert.equal(registered, null);
 
-  // Unpackaged dev mode loading build/web/index.html registers the fallback once
   const logs = [];
   const devElectron = makeElectron(false);
   assert.equal(
@@ -399,10 +420,8 @@ test('dev mode falls back missing build/web/assets/* file:// requests to repo as
   );
   assert.equal(registered, 'file');
   assert.equal(logs.length, 1);
-  // Idempotent on second call
   assert.equal(registerDevAssetsFallback({ electron: devElectron, roots, cli: { url: null } }), false);
 
-  // Rewrites missing asset to repo assets with bypassCustomProtocolHandlers: true
   const manifestReq = {
     url: `${pathToFileURL(path.join(buildAssetsDir, 'manifest.json')).href}?v=12345678`,
     method: 'GET',
@@ -414,7 +433,6 @@ test('dev mode falls back missing build/web/assets/* file:// requests to repo as
   assert.equal(fetchCalls[0].init.bypassCustomProtocolHandlers, true);
   assert.equal(fetchCalls[0].init.method, 'GET');
 
-  // Passes existing Vite chunks straight through with bypassCustomProtocolHandlers: true
   const chunkReq = {
     url: pathToFileURL(path.join(buildAssetsDir, 'App-chunk.js')).href,
     method: 'GET',

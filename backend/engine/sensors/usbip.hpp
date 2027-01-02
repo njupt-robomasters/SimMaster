@@ -1,5 +1,7 @@
 #pragma once
 #include "usbip_cli.hpp"
+#include "core/process.hpp"
+#include "core/socket.hpp"
 
 namespace sm::usbip {
 inline constexpr auto camera = "1-1", serial = "1-2";
@@ -15,8 +17,8 @@ struct Options {
     Action action = Action::Attach;
     string host, bus, protocol, link, user, distro;
     std::set<string> buses;
-    std::map<string,Strings> symlinks;
-    std::map<int,string> detachPorts; // local port -> expected mount ID for automatic cleanup
+    std::map<string, Strings> symlinks;
+    std::map<int, string> detachPorts; // local rhport -> expected mount ID for automatic cleanup
     fs::path state;
     Strings unlink;
     int port = defaultPort;
@@ -37,12 +39,24 @@ struct Discovery {
     Strings nodes;
 };
 struct Imported { uint32_t device; int speed; };
-using Ports = std::map<int,Port>;
-using Devices = std::map<string,string>; // USB/IP bus ID -> protocol
+struct LinuxReadiness {
+    bool vhciAvailable = false;
+    bool isRoot = false;
+    bool wslInterop = false;
+    bool noNewPrivs = false;
+    bool passwordlessSudo = false;
+    bool pkexecAvailable = false;
+    bool graphicalSession = false;
+    bool polkitAgentRunning = false;
+};
+
+using Ports = std::map<int, Port>;
+using Devices = std::map<string, string>; // USB/IP bus ID -> protocol
 using Ready = std::function<void(int)>;
 using Save = std::function<void(const Json &)>;
 using Read = std::function<void(std::span<uint8_t>)>;
 using Write = std::function<void(View)>;
+using WslCommand = std::function<string(const Strings &, std::chrono::milliseconds, const Child::Output &)>;
 
 // Only the guest owns Linux descriptors and sysfs. Keep the transaction and
 // its ownership checks shared by native Linux, WSL2 and the offline fixture.
@@ -77,7 +91,7 @@ Json execute(const Strings &args, const Ready &ready = {}, bool closing = false)
 Json transact(Guest &, const Options &, const Devices &, Json &ports, const Save &, const Ready &);
 Strings parseDistros(string text);
 Strings hosts(const string &host, bool wsl, bool mirrored, string_view routes);
-std::pair<string,uint16_t> reverseEndpoint(const string &expected, const std::function<string(const string &, int)> &route);
+std::pair<string, uint16_t> reverseEndpoint(const string &expected, const std::function<string(const string &, int)> &route);
 bool allowedPeer(const string &expected, const string &peer);
 bool validLocalId(string_view value);
 int decimal(string_view value, int otherwise = -1);
@@ -92,22 +106,28 @@ Strings sortedNodes(std::vector<Node> entries, const string &protocol);
 string usbfsPath(const string &bus, const string &device);
 Devices listDevices(const Read &, const Write &);
 Imported importDevice(const string &bus, const Read &, const Write &);
+Socket connect(asio::io_context &, const string &host, int port, std::chrono::milliseconds timeout);
+Imported importSocket(Socket &, const string &bus);
 Devices queryDevices(const string &host, int port);
+bool evaluateLinuxReadiness(const LinuxReadiness &readiness, bool needElevation = true);
 std::unique_ptr<Guest> nativeGuest();
+std::unique_ptr<Guest> makeWslGuest(WslCommand command);
 std::unique_ptr<Guest> wslGuest(const string &distro);
 Json elevated(const Strings &args, const Ready &, bool closing);
 #ifdef __linux__
+LinuxReadiness probeLinuxReadiness(const fs::path &executable);
 int serveSession(Guest &guest, const fs::path &state, const string &user);
 class Session {
     struct Process;
     std::unique_ptr<Process> process;
     fs::path state;
-    std::function<Strings()> launcher;
+    std::function<Strings()> launcher, fallbackLauncher;
     bool blocked = false;
     Clock::time_point blockedAt{};
     void ensureStarted(std::chrono::milliseconds authTimeout);
 public:
-    explicit Session(fs::path state, std::function<Strings()> launcher = {});
+    explicit Session(fs::path state, std::function<Strings()> launcher = {},
+                     std::function<Strings()> fallbackLauncher = {});
     ~Session();
     void allowRetry(Clock::time_point requestedAt = Clock::now());
     Json request(const Strings &args, const Ready &ready = {}, bool closing = false);

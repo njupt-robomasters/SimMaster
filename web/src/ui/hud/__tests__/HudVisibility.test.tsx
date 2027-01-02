@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-import { act } from 'react';
+import { act, createRef } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
-import { MatchStage, MinimapVisibilityMode as Mode, type MatchRobotSnapshot, type MatchSnapshot } from '@/contracts';
+import { MatchStage, type MatchRobotSnapshot, type MatchSnapshot } from '@/contracts';
 import { playerScreenMask } from '@/app/runtime/PlayerScreen';
 import { WebLocalSession } from '@/sim/WebLocalSession';
 import { useAppStore } from '@/store';
@@ -51,82 +51,86 @@ function key(code: string, repeat = false) {
 
 function renderHud(overrides: Partial<ExtendedArenaHudRootProps> = {}) {
   const state = useAppStore.getState();
+  const toggleBigMapRef = createRef<() => void>();
   const props: ExtendedArenaHudRootProps = {
     snapshot: initialSnapshot, viewerTeam: 'red', localRobotId: 3, cameraMode: 1,
-    renderStats: state.renderStats, perf: state.perfStats, minimapVisibility: Mode.Off, isMultiplayer: true,
+    renderStats: state.renderStats, perf: state.perfStats, assistInfoEnhanced: false, isMultiplayer: true,
     minimapRobots: [
       { robotId: 3, team: 'red', x: 3, y: 2, yawRad: 0, isAlive: true },
       { robotId: 103, team: 'blue', x: -2, y: -1, yawRad: Math.PI, isAlive: true },
     ],
     rightDockSlot: <button data-console />, rightDockBottomSlot: <div data-input />,
+    toggleBigMapRef,
     ...overrides,
   };
   act(() => {
     root.render(<>
       <ArenaHudRoot {...props} />
       <ControlHintStrip context="arena" cameraMode={props.cameraMode} isSpectator={props.isSpectator}
-        allowBigMap={props.minimapVisibility !== Mode.Off} />
+        allowExtraCameras={props.isSpectator ? true : Boolean(props.assistInfoEnhanced)}
+        onToggleBigMap={() => toggleBigMapRef.current?.()} />
     </>);
   });
 }
 
-it.each([true, false])('removes every map entry while keeping the dock and personal preference (manager=%s)', (canManageRoom) => {
+it.each([true, false])('enforces single assistInfoEnhanced switch for map & personal preference (manager=%s)', (canManageRoom) => {
   const onShowMinimapChange = vi.fn();
   const onBigMapOpenChange = vi.fn();
-  const show = (mode: Mode, showMinimap = true) => renderHud({
-    canManageRoom, minimapVisibility: mode, showMinimap, onShowMinimapChange, onBigMapOpenChange,
+  const show = (enhanced: boolean, showMinimap = true) => renderHud({
+    canManageRoom, assistInfoEnhanced: enhanced, showMinimap, onShowMinimapChange, onBigMapOpenChange,
   });
 
-  show(Mode.Both);
+  show(true);
   act(() => find(mapButton)!.click());
   expect(find('[data-bigmap-robot="103"]')).not.toBeNull();
   expect(onBigMapOpenChange).toHaveBeenLastCalledWith(true);
-  show(Mode.Off);
-  expect(onBigMapOpenChange).toHaveBeenLastCalledWith(false);
-  expect(find(`${map},${mini},${expand},${mapButton},[data-minimap-bigmap-btn]`)).toBeNull();
+
+  // Turning assistInfoEnhanced OFF keeps official 2026 ally-only map and hides enemy markers (even for seated host/admin!)
+  show(false);
+  expect(find(mini)).not.toBeNull();
+  expect(find('[data-bigmap-robot="3"]')).not.toBeNull();
+  expect(find('[data-bigmap-robot="103"]')).toBeNull();
   expect(find('[data-input]')).not.toBeNull();
   expect(find('[data-console]')).not.toBeNull();
   expect(find('[data-hint-chip="player-settings"]')).not.toBeNull();
-  expect(key('KeyM').defaultPrevented).toBe(false);
-  key('KeyM', true);
+  key('Escape');
   expect(find(map)).toBeNull();
   key('Tab');
   expect(find('[data-official-aux-panel="tab"]')).not.toBeNull();
   act(() => { window.dispatchEvent(new KeyboardEvent('keyup', { code: 'Tab' })); });
 
-  show(Mode.TeamOnly);
-  expect(find(map)).toBeNull();
-  expect(find(mini)).not.toBeNull();
-  act(() => find('[data-minimap-bigmap-btn]')!.click());
-  expect(find('[data-bigmap-robot="3"]')).not.toBeNull();
-  expect(find('[data-bigmap-robot="103"]')).toBeNull();
-  show(Mode.Off, false);
-  expect(find(`${map},${mini},${expand},${mapButton}`)).toBeNull();
-  show(Mode.Both, false);
+  // Personal showMinimap=false collapses dock to expand bar without firing callback
+  show(false, false);
   expect(find(expand)).not.toBeNull();
   expect(find(mini)).toBeNull();
   expect(onShowMinimapChange).not.toHaveBeenCalled();
+  show(true, false);
+  expect(find(expand)).not.toBeNull();
+  expect(find(mini)).toBeNull();
   key('KeyM');
   expect(find('[data-bigmap-robot="103"]')).not.toBeNull();
 });
 
 it('allows a spectator following a robot to see both teams until taking a seat', () => {
-  renderHud({ viewerTeam: 'spectator', localRobotId: null, attachedRobotId: 3, isSpectator: true, canManageRoom: false });
+  renderHud({ viewerTeam: 'spectator', localRobotId: null, attachedRobotId: 3, isSpectator: true, canManageRoom: false, assistInfoEnhanced: false });
   expect(find(mini)).not.toBeNull();
   expect(find(mapButton)).not.toBeNull();
   key('KeyM');
   expect(find('[data-bigmap-robot="3"]')).not.toBeNull();
   expect(find('[data-bigmap-robot="103"]')).not.toBeNull();
-  renderHud({ canManageRoom: false });
-  expect(find(`${map},${mini},${expand},${mapButton}`)).toBeNull();
+  // Taking a seat with assistInfoEnhanced=false immediately hides enemy on map & masks enemy gold!
+  renderHud({ canManageRoom: true, assistInfoEnhanced: false });
+  expect(find('[data-bigmap-robot="3"]')).not.toBeNull();
+  expect(find('[data-bigmap-robot="103"]')).toBeNull();
+  expect(find('[data-hidden-gold-eye="blue"]')).not.toBeNull();
 });
 
-it('keeps enemy HUD details independent of map access', () => {
-  renderHud({ canManageRoom: false, showEnemyInfo: false, minimapVisibility: Mode.Both });
+it('ties enemy gold eye mask and map enemy visibility together under assistInfoEnhanced (including seated host/admin)', () => {
+  renderHud({ canManageRoom: true, assistInfoEnhanced: false });
   expect(find('[data-hidden-gold-eye="blue"]')).not.toBeNull();
-  renderHud({ canManageRoom: false, showEnemyInfo: true, minimapVisibility: Mode.Off });
+  renderHud({ canManageRoom: false, assistInfoEnhanced: true });
   expect(find('[data-hidden-gold-eye="blue"]')).toBeNull();
-  expect(find(mini)).toBeNull();
+  expect(find(mini)).not.toBeNull();
 });
 
 function playerState(patch: Partial<MatchRobotSnapshot>) {
@@ -154,7 +158,7 @@ it.each([
 ] as const)('removes all live competition panels during %s, retaining only settings and referee controls', (mask, patch) => {
   const onBigMapOpenChange = vi.fn();
   const base = {
-    minimapVisibility: Mode.Both, canManageRoom: true, onBigMapOpenChange,
+    assistInfoEnhanced: true, canManageRoom: true, onBigMapOpenChange,
     topLeftSlot: <button data-settings />, onRefereeAction: vi.fn(), onMemberAction: vi.fn(),
   };
   renderHud(base);

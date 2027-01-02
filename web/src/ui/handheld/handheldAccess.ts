@@ -1,8 +1,7 @@
-import { MinimapVisibilityMode, type LobbyRules, type MatchSnapshot } from '@/contracts';
+import type { LobbyRules, MatchSnapshot } from '@/contracts';
 import { canOpenExchange, canUseOperatorRune } from '@/app/runtime/PlayerEligibility';
-import { isHeavyId } from '@/sim/launcherSettings';
+import { hasHeavyLauncher } from '@/sim/launcherSettings';
 import type { HandheldPanel } from '@/ui/arena/HandheldDrawers';
-import { resolveMapVisibility } from '@/ui/hud/utils/minimapMath';
 import type { PlayerView } from '@/ui/viewport/playerView';
 
 export type HandheldPage = HandheldPanel | 'score' | 'map' | 'referee' | 'rune' | 'exit';
@@ -18,20 +17,19 @@ export function isDrawer(page: HandheldPage | null): page is HandheldPanel {
   return page === 'room' || page === 'graphics' || page === 'robot';
 }
 
-type ArenaRules = Pick<LobbyRules, 'minimapVisibility' | 'allowRobotUpright'>;
+type ArenaRules = Pick<LobbyRules, 'assistInfoEnhanced' | 'allowRobotUpright'>;
 
 /** The same seat, phase and fairness gates as physical shortcuts. No inferred equipment defaults. */
 export function handheldAccess(
-  snapshot: MatchSnapshot, player: PlayerView, rules: ArenaRules, canManageRoom: boolean,
+  snapshot: MatchSnapshot, player: PlayerView, _rules: ArenaRules, canManageRoom: boolean,
 ) {
   const { competitionBlocked, countdownLocked, selectedTeam, isSpectator, localMatchRobot } = player;
   const robot = localMatchRobot?.team === selectedTeam ? localMatchRobot : undefined;
-  const mapTeam = isSpectator ? 'spectator' : selectedTeam;
   const interactive = !competitionBlocked && !countdownLocked;
   const refereeButtons: HandheldRefereeButtons = {
     P: interactive,
     ammo: {
-      label: robot && isHeavyId(robot.robotId) ? 'I' : 'O',
+      label: robot && hasHeavyLauncher(robot) ? 'I' : 'O',
       enabled: interactive && Boolean(robot && canOpenExchange(snapshot, robot, 'ammo')),
     },
     H: interactive && canOpenExchange(snapshot, robot, 'hp'),
@@ -44,7 +42,7 @@ export function handheldAccess(
     referee: canManageRoom,
     robot: interactive && !isSpectator,
     score: !competitionBlocked,
-    map: !competitionBlocked && resolveMapVisibility(mapTeam, rules.minimapVisibility) !== MinimapVisibilityMode.Off,
+    map: !competitionBlocked,
     rune: refereeButtons.F,
   };
   return { pages, refereeButtons };

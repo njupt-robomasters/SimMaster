@@ -66,12 +66,12 @@ markmap:
 - [C++20 Engine](../backend/engine/MODULE.md) 由 CMake 与 Ninja 构建。`common/` 提供进程间映射、单调计时和版本生成。
 - [独立引擎](engine-cli.md) 的 `cli/` 处理启动、用户级协议注册、配置、外设自检与挂载命令。双击登记当前路径并打开网页，网页只在用户请求时通过 `simmaster-engine://launch` 唤起。
 - `server/` 的 CivetWeb 宿主默认监听 `127.0.0.1:18740..18744`，支持自定义端口和范围。桌面使用随机回环端口与私有凭据。显式开启局域网调试时，按本机网卡或网段筛选地址并独立配对。
-  - [无界面示例](../examples/engine/) 通过 `/v1/session`、`/ws`、`/render` 演示外部裁判快照、QEMU HIL 和原生图像回读。
+  - [无界面示例](../scripts/engine-examples/) 通过 `/v1/session`、`/ws`、`/render` 演示外部裁判快照、QEMU HIL 和原生图像回读。
   - 仅主控可修改状态。`control.takeover` 交接时撤销旧资产凭据和渲染票据，返回新快照。各连接独立订阅 100 Hz 示波器。
   - `core/` 校验板卡与战车包。主控按 SHA-256 上传缺失文件，物理与渲染共用已提交的资产视图。`localRobotIds` 限定本机单片机仿真需要的车型，房间不传送扩展。
 - `mcu/` 和 `physics/` 每 1 ms 并行派发 Wire v7 时间片，仲裁 CAN，调用 MuJoCo 3.17.0 C API，推进 UART、VT13、裁判串口和电源。WS 同步遥测，Electron 可读 SMP1 双槽位姿。
-  - `boards/*.board.json` 描述芯片、存储、总线和 IRQ。`local/ecu.json` 指定主频、接线与驱动，固件在 `local/firmware/`。QuickJS-NG 执行本机与共享设备脚本，C++ 求解供电、能量与动力学。每板一个 [QEMU 9.2.4 ARM TCG](../backend/qemu-mcu/MODULE.md) 进程。
-  - `openocd/` 对接虚拟 SWD，提供 GDB `:3333`、FastTcl `:6666`。`EngineCapabilities` 按实际可用文件报告能力。
+  - `manifests/board-*.json` 描述芯片、存储、总线和 IRQ，`manifests/camera-hikvision-u3v.xml` 描述海康相机 GenICam。`local/ecu.json` 指定主频、接线与驱动，固件在 `local/firmware/`。QuickJS-NG 执行本机与共享设备脚本，C++ 求解供电、能量与动力学。每板一个 [QEMU 9.2.4 ARM TCG](../backend/qemu/MODULE.md) 进程。
+  - `openocd/` 独立构建至 `build/<rid>/openocd_proxy/`，由外部 IDE / EmberProbe 拉起并通过 QEMU SWD `opcode 14` 读取板卡元信息；Engine 仅维护 QEMU SWD 端口与 `user_data/swd`，不拉起代理也不占听 `3333`/`6666`。`EngineCapabilities` 按实际可用文件报告能力。
 - `sensors/` 以 USB/IP 1.1.1 接入海康 U3V、UVC 1.1 和 CDC。引擎内置挂载管理。Windows 自动反连 WSL2，Linux 直接挂本机内核。
   - 设备开流才采集。原生副相机经共享内存交给引擎，Three.js 通过 `SMIC` 输入。图像和串口以采样到发完的时间计延迟。
   - MID-360 独立线程按物理位姿对场地几何批量发射射线，通过 Livox UDP 发送点云与 IMU。
@@ -79,7 +79,7 @@ markmap:
 ## 4. 原生光追渲染器 (`backend/render/`)
 - [原生模块](../backend/render/MODULE.md) 的 `platform/` 分离系统监测、窗口输入和设备初始化，`assets/` 管理场景导入与驻留，`pipeline/` 管理绘制和后处理，`ipc/` 处理宿主会话。
 - **技术栈**：Windows D3D12 与 Linux Vulkan 使用 C++17 / HLSL + Diligent Engine。macOS 14+ Apple Silicon 使用 Objective-C++ / Metal / MSL，无需窗口或额外运行库
-- **产物命名**：全小写 `render` / `render.exe`（产物 `build/render/<rid>/`）
+- **产物命名**：全小写 `render` / `render.exe`（产物 `build/<rid>/render/`）
 - **数据流**：共用 `assets/`（Meshopt + WebP），`SRF2` 传输相机、机器人、动态赛场和增量弹丸状态。渲染边界统一从 Z-up 转 Y-up，按设备能力启用光追。主相机双槽异步回读，副相机以独立节拍读取物理位姿并通过共享内存交付。比赛 HUD 归前端管理
 
 ## 5. 唯一协议与共享资产 (`proto/`, `assets/`, `cad/`)
@@ -96,8 +96,8 @@ markmap:
 - **双端统一 CLI**：`SimMaster.ps1` / `SimMaster.sh`
   - `setup <web|desktop|engine|all>`（纯 CLI 按需装工具链，无参打印引导）
   - `doctor`（工具链体检）、`build` / `test` / `ci`（按模块细分）、`web` / `desktop` / `package` / `clean`
-  - [`package engine`](./specs/MCU-DESKTOP.md#浏览器配合独立引擎) 复用原生构建，组装 `SimMaster-Engine-<ver>-<rid>.zip`，从中文空格目录冷启。包根放置 Engine 和 `openocd_proxy/`，`runtime/` 含 render、QEMU、MuJoCo、板卡与相机描述。macOS 另带 `SimMaster Engine.app`，运行数据默认写在包内 `user_data/`
-- `build qemu` 只编译 `arm-softmmu`。上游缓存在 `tools/cache/qemu/`，输出到 `build/qemu/<rid>/`，配套源码归档按成品指纹校验
+  - [`package engine`](./specs/MCU-DESKTOP.md#浏览器配合独立引擎) 复用原生构建，组装 `SimMaster-Engine-<ver>-<rid>.zip`，从中文空格目录冷启。包根放置 Engine 和 `openocd_proxy/`，展平后的 `runtime/` 含 `render`、`qemu`、MuJoCo 与 `manifests/`，`licenses/` 含 `engine.txt`/`qemu.txt`/`render.txt`。macOS 另带 `SimMaster Engine.app`，运行数据默认写在包内 `user_data/`
+- `build qemu` 只编译 `arm-softmmu`。上游缓存在 `tools/cache/qemu/`，输出 `qemu(.exe)` 到 `build/<rid>/qemu/`，配套源码归档按成品指纹校验
 - [工具脚本](../scripts/MODULE.md) 通过 `native-toolchain.mjs` 统一发现编译器、生成器与编译缓存，`render-staging.mjs` 校验平台二进制与可执行权限。
 - [ci.yml](../.github/workflows/ci.yml) 接收面向 `master` 或 `refactor/**` 基线的 PR、`master` 推送和手动验证。普通分支推送不自动构建。`scripts/ci-path-filter.mjs` 先按路径划分 Web、Engine、render 和 MCU，再计算打包依赖。`CI Gate` 汇总所选任务。
 - [站点统计](../functions/MODULE.md) 由 Pages 转发设备心跳。Durable Object 内存统计在线人数，SQLite 保存盐与每日访客哈希。正式版标签先更新统计 Worker 再部署 Pages。
@@ -106,7 +106,7 @@ markmap:
 - [release.yml](../.github/workflows/release.yml) 仅由 `v*` 标签触发独立洁净全量构建。主版本默认发布 Web 与 Windows/Linux 共 5 份 ZIP（设 `INCLUDE_MACOS=true` 时含 macOS 共 7 份）及 `SHA256SUMS.txt`，随后从该版 Web ZIP 部署 Pages。
   - Web 一份 `SimMaster-Web-<ver>.zip`。
   - 每个 RID 各两份 `SimMaster-Desktop-<ver>-<rid>.zip`、`SimMaster-Engine-<ver>-<rid>.zip`。Linux 生成三平台共用的 `SimMaster-QEMU-Source-<sourceHash8>.zip`。发布前逐包比对 QEMU 声明与完整源码指纹，源码按指纹复用或上传到 `qemu-sources`，独立维护校验和。
-  - 归档使用 `ZIP_DEFLATED` 级别 6，音频原样存储。桌面包的 `resources/engine/` 与独立包逐文件比对，独立引擎在含中文与空格的解压路径冷启动验收。
+  - 归档使用 `ZIP_DEFLATED` 级别 6，音频原样存储。桌面包的 `resources/engine/` 与独立包引擎主体（不含独立 `openocd_proxy/`）逐文件比对，桌面包根的 `openocd_proxy/` 与独立包逐文件比对，独立引擎在含中文与空格的解压路径冷启动验收。
 
 ## 7. 架构规范与远期 RFC (`docs/`)
 - **工程规格与领域约定 (`docs/specs/`)**
@@ -116,7 +116,7 @@ markmap:
   - [渲染光照与材质规范](./specs/RENDER-LIGHTING-MATERIAL-SPEC.md)
   - [端到端验收矩阵](./specs/E2E-VERIFICATION-MATRIX.md)
   - [高频排坑手册](./specs/LIVE-BUG-DOSSIER.md)
-  - **六大领域硬约定与防再犯清单 (`docs/specs/conventions/`)**：[desktop](./specs/conventions/desktop.md) · [engine](./specs/conventions/engine.md) · [hud](./specs/conventions/hud.md) · [net](./specs/conventions/net.md) · [physics](./specs/conventions/physics.md) · [render](./specs/conventions/render.md)
+  - **六大领域硬约定与防再犯清单 (`docs/conventions/`)**：[desktop](./conventions/desktop.md) · [engine](./conventions/engine.md) · [hud](./conventions/hud.md) · [net](./conventions/net.md) · [physics](./conventions/physics.md) · [render](./conventions/render.md)
 - **远期蓝图与预研 (`docs/rfcs/`)**
   - [浏览器与独立引擎](./specs/MCU-DESKTOP.md#浏览器配合独立引擎)
   - [弹丸物理](./rfcs/projectile-sync-and-tire-slip-rfc.md)

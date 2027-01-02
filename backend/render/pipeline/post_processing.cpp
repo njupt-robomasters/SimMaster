@@ -42,19 +42,18 @@ void Scene::Impl::ensurePostPasses() {
     bool created = false;
     if (!meterPass.pipeline) { meterPass = make("FullVS", "MeterPS", &linear, 1, false, false); created = true; }
     if (!output.pipeline) { output = make("FullVS", "OutputPS", &colorFormat, 1, false, false); created = true; }
-    if ((created || !meterPass.resources || !output.resources) && width && gbuf[0] && hdr && bloom) {
-        for (auto *p : {&meterPass, &output}) {
-            bind(*p);
-            for (int i = 0; i < 5; i++) setResource(p->resources, kGbufNames[i], srvOf(gbuf[i]));
-        }
+    if ((created || !meterPass.resources || !output.resources) && width && hdr) {
+        bind(meterPass);
         setResource(meterPass.resources, "Hdr", srvOf(hdr));
+        bind(output);
         setResource(output.resources, "Meter", srvOf(meter));
         setResource(output.resources, "Hdr", srvOf(hdr));
-        setResource(output.resources, "Bloom", srvOf(bloom));
+        setResource(output.resources, "Bloom", srvOf(bloom ? bloom.RawPtr() : meter.RawPtr()));
     }
 }
 
 void Scene::Impl::drawBloom() {
+    if (!bloom) return;
     // Separate mip targets avoid sampling from an attachment that the backend
     // is still writing. The smallest mip starts the tent reconstruction.
     if (!bloomMips.front().highlights) {

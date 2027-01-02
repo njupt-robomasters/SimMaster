@@ -360,7 +360,8 @@ export class ViewportHandoff {
       const label = en && working === 'render-shm' ? 'Ray tracing' : labels[working];
       const notice = en ? `${reason || 'Switch failed.'} Kept ${label}.` : `${reason || '切换失败'}，已保留 ${label}`;
       state.pushToast('warning', notice, 4800, 'render:backend-error');
-      state.setActiveRenderBackendId(working);
+      // Update runtime state only — do not overwrite the persisted user backend preference.
+      useAppStore.setState(s => (s.activeRenderBackendId === working ? s : { activeRenderBackendId: working }));
       return;
     }
     if (this.candidate) return;
@@ -378,7 +379,10 @@ export class ViewportHandoff {
         state.pushToast('warning', prefix + (en ? 'WebGL2 fallback' : '回退至 WebGL2'), 3200, 'render:backend-error');
       }
       this.request(next);
-      if (state.activeRenderBackendId !== next) state.setActiveRenderBackendId(next);
+      // Update runtime state only — transient fallback must not clobber the user's saved backend choice.
+      if (state.activeRenderBackendId !== next) {
+        useAppStore.setState(s => (s.activeRenderBackendId === next ? s : { activeRenderBackendId: next }));
+      }
       return;
     }
     state.setRenderStats({ ...state.renderStats, fps: 0, frameTimeMs: 0, renderWorkMs: null, gpuUtilizationPct: null });

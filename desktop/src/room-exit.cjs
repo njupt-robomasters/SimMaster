@@ -38,8 +38,8 @@ function createRoomExitGate({ getWindow, ipcMain, log, leaveTimeoutMs = 5000 }) 
       }, leaveTimeoutMs);
     } else if (stage === 'left' && (pending.deadline || !active)) {
       finish(true);
-    } else if (stage === 'failed' && pending.deadline) {
-      log('WARN', 'Room leave failed after confirmation.');
+    } else if (stage === 'failed') {
+      log('WARN', 'Room exit failed in renderer; proceeding with exit.');
       finish(true);
     }
   });
@@ -54,7 +54,12 @@ function createRoomExitGate({ getWindow, ipcMain, log, leaveTimeoutMs = 5000 }) 
     return new Promise((resolve) => {
       const id = ++sequence;
       pending = { id, reason, resolve, deadline: null };
-      window.webContents.send('simmaster:room-exit-request', { id, reason });
+      try {
+        window.webContents.send('simmaster:room-exit-request', { id, reason });
+      } catch (err) {
+        log('WARN', `Room exit prompt delivery failed: ${err instanceof Error ? err.message : String(err)}`);
+        finish(true);
+      }
     });
   }
 
@@ -63,6 +68,12 @@ function createRoomExitGate({ getWindow, ipcMain, log, leaveTimeoutMs = 5000 }) 
     // own continuation and must not race a second close or before-quit event.
     if (approved === 'close' || approved === 'quit') return false;
     if (!active && !pending && !approved) return false;
+    const window = getWindow();
+    if (pending && (!window || window.isDestroyed() || window.webContents.isCrashed())) {
+      log('WARN', 'Renderer unavailable during pending room exit; allowing exit.');
+      finish(true);
+      return false;
+    }
     event.preventDefault();
     if (!pending && !approved) {
       void request(reason).then((allow) => {
@@ -70,6 +81,12 @@ function createRoomExitGate({ getWindow, ipcMain, log, leaveTimeoutMs = 5000 }) 
       });
     }
     return true;
+  }
+
+  function onUnresponsive() {
+    if (!pending) return;
+    log('WARN', 'Renderer became unresponsive during room exit prompt; allowing exit.');
+    finish(true);
   }
 
   function reset() {
@@ -81,6 +98,7 @@ function createRoomExitGate({ getWindow, ipcMain, log, leaveTimeoutMs = 5000 }) 
   return {
     request,
     intercept,
+    onUnresponsive,
     reset,
     abortRestart(reason) {
       if (approved === reason) approved = null;

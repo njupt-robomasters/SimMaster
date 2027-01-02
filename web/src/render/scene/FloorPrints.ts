@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { AssetModelLoader } from '../AssetModelLoader';
-import { isSharedBitmap } from '../DecodedAssetPool';
+import { isSharedBitmap, releaseSharedBitmap, retainSharedBitmap } from '../DecodedAssetPool';
 import { createWebGpuFloorPrintMaterial } from '../WebGpuNodeMaterials';
 import type { ArenaAssetSource } from './ArenaAssets';
 import type { ArenaSurfaces } from './ArenaSurfaces';
@@ -30,7 +30,10 @@ export function disposeOwnedTexture(tex: THREE.Texture | null | undefined): void
   if (!tex) return;
   const img = tex.image as { close?: () => void } | null;
   tex.dispose();
-  if (img && !isSharedBitmap(img) && typeof img.close === 'function') {
+  if (!img) return;
+  if (isSharedBitmap(img)) {
+    releaseSharedBitmap(img);
+  } else if (typeof img.close === 'function') {
     img.close();
   }
 }
@@ -100,6 +103,7 @@ export class FloorPrints {
       const digest = pool && this.assets.getManifest?.()?.files?.find(file => file.path === relPath)?.sha256;
       const decode = () => createImageBitmap(blob, FLOOR_PRINT_BITMAP_OPTIONS);
       const bitmap = await (pool && digest ? pool.image(digest, decode) : decode());
+      if (isSharedBitmap(bitmap)) retainSharedBitmap(bitmap);
       return this.configureRawLinearTexture(new THREE.Texture(bitmap));
     };
 

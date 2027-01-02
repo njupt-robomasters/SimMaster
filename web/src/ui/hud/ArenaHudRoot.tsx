@@ -1,5 +1,5 @@
-import { useRef, useState, type CSSProperties } from 'react';
-import { MatchStage, MinimapVisibilityMode } from '@/contracts';
+import { useCallback, useRef, useState, type CSSProperties, type Ref } from 'react';
+import { MatchStage } from '@/contracts';
 import { isHeavyId } from '@/sim/launcherSettings';
 import { useI18n } from '@/i18n';
 import { useAppStore } from '@/store';
@@ -43,6 +43,8 @@ export type ExtendedArenaHudRootProps = ArenaHudRootProps & {
   onOpenPlayerSettings?: () => void;
   /** Notifies parent viewport whenever the interactive `M` Big Map opens or closes. */
   onBigMapOpenChange?: (open: boolean) => void;
+  /** Optional imperative handle to toggle the `M` tactical big map (used by ControlHintStrip without synthetic DOM events). */
+  toggleBigMapRef?: Ref<() => void>;
 };
 
 /**
@@ -60,12 +62,12 @@ export function ArenaHudRoot({
   showCustomUi: allowCustomUi = true,
   onOpenPlayerSettings,
   onBigMapOpenChange,
+  toggleBigMapRef: externalToggleBigMapRef,
   cameraMode,
   renderStats,
   perf,
   rttMs,
-  minimapVisibility,
-  showEnemyInfo = false,
+  assistInfoEnhanced = true,
   minimapRobots = [],
   observerPose,
   minimapPings = [],
@@ -74,7 +76,6 @@ export function ArenaHudRoot({
   aimbotExposureEv = -3.0,
   aimbotExposureMs,
   hitMarker = null,
-  activeKeys,
   mouseInput,
   notices = [],
   robotNotices = [],
@@ -99,8 +100,6 @@ export function ArenaHudRoot({
   defaultTopBarCollapsed = false,
   penaltyState,
   controlZones,
-  redOutpostRebuilds = 0,
-  blueOutpostRebuilds = 0,
   settlementStageOverride,
   onPlayerAction,
   onRefereeAction,
@@ -127,7 +126,13 @@ export function ArenaHudRoot({
   );
   const [topBarCollapsed, setTopBarCollapsed] = useState(defaultTopBarCollapsed);
   const [rightColumnCollapsed, setRightColumnCollapsed] = useState(false);
-  const toggleBigMapRef = useRef<(() => void) | null>(null);
+  const internalToggleBigMapRef = useRef<(() => void) | null>(null);
+  const resolvedToggleBigMapRef = externalToggleBigMapRef ?? internalToggleBigMapRef;
+  const handleToggleTopBar = useCallback(() => setTopBarCollapsed((v) => !v), []);
+  const handleToggleBigMap = useCallback(() => {
+    if (typeof resolvedToggleBigMapRef === 'function') return;
+    resolvedToggleBigMapRef.current?.();
+  }, [resolvedToggleBigMapRef]);
   const { isMinimapCollapsed, handleMinimapCollapsedChange } =
     useMinimapCollapse(showMinimap, defaultMinimapCollapsed, onShowMinimapChange);
 
@@ -136,9 +141,9 @@ export function ArenaHudRoot({
   } = resolveHudSeat(snapshot, { viewerTeam, isSpectator, localRobotId, attachedRobotId }, resolveRobotSnapshot);
   const { resolvedPenalty, mask, competitionBlocked } =
     resolveHudPenalty(snapshot.stage, localRobot, resolvedIsSpectator, penaltyState);
-  const showBothTeams = resolvedIsSpectator || showEnemyInfo || canManageRoom;
+  const showBothTeams = resolvedIsSpectator || assistInfoEnhanced;
   const showRightDock = !handheld && (!competitionBlocked || (canManageRoom && Boolean(rightDockSlot)));
-  const dockLabel = competitionBlocked || (!resolvedIsSpectator && minimapVisibility === MinimapVisibilityMode.Off)
+  const dockLabel = competitionBlocked
     ? (language === 'en-US' ? 'Toggle side panel' : '展开 / 收起右侧面板')
     : t('hud.ToggleMatchPanelAndMinimap');
 
@@ -175,20 +180,20 @@ export function ArenaHudRoot({
       data-hud-scale={hudScale.toFixed(3)}
     >
       <PenaltyScreen penalty={resolvedPenalty} language={language} />
+      {/* Keep mounted across yellow-card/respawn transitions so damageBreakdown baseline never resets and causes a ghost flash */}
+      <OfficialHitFeedbackOverlay
+        hitMarker={hitMarker}
+        robotId={activePlayerRobot?.robotId ?? null}
+        hp={activePlayerRobot?.hp}
+        maxHp={activePlayerRobot?.maxHp}
+        isAlive={activePlayerRobot?.isAlive}
+        damageBreakdown={activePlayerRobot?.damageBreakdown}
+        isSpectator={resolvedIsSpectator}
+        isSettlement={snapshot.stage === MatchStage.Settlement}
+        blocked={competitionBlocked}
+      />
       {!competitionBlocked && (
         <>
-          {/* Official Hit Flash (Mask-Bleeding) & Low-HP / Penalty Vignette (Mask-Bleeding2) */}
-          <OfficialHitFeedbackOverlay
-            hitMarker={hitMarker}
-            robotId={activePlayerRobot?.robotId ?? null}
-            hp={activePlayerRobot?.hp}
-            maxHp={activePlayerRobot?.maxHp}
-            isAlive={activePlayerRobot?.isAlive}
-            damageBreakdown={activePlayerRobot?.damageBreakdown}
-            isSpectator={resolvedIsSpectator}
-            isSettlement={snapshot.stage === MatchStage.Settlement}
-          />
-
           {/* FPV Heat Reticle + Aimbot Preview */}
           <HeatReticleCanvas
             robot={possessedRobot}
@@ -235,7 +240,7 @@ export function ArenaHudRoot({
           notices={notices} onAttachRobot={resolvedIsSpectator ? onAttachRobot : undefined} onClose={handheld.close} />
       )}
       {handheld?.page === 'map' && !competitionBlocked && (
-        <BigMapOverlay handheld snapshot={snapshot} viewerTeam={mapTeam} minimapVisibility={minimapVisibility}
+        <BigMapOverlay handheld snapshot={snapshot} viewerTeam={mapTeam} assistInfoEnhanced={assistInfoEnhanced}
           robots={minimapRobots} observerPose={observerPose} pings={minimapPings} controlZones={controlZones}
           onMinimapPing={onMinimapPing} onTacticalMove={onTacticalMove} onClose={handheld.close} />
       )}
@@ -251,22 +256,19 @@ export function ArenaHudRoot({
         renderStats={renderStats}
         perf={perf}
         rttMs={rttMs}
-        notices={notices}
         membersByRobotId={membersByRobotId}
         collapsed={topBarCollapsed}
-        onToggleCollapse={() => setTopBarCollapsed((v) => !v)}
+        onToggleCollapse={handleToggleTopBar}
         onAttachRobot={resolvedIsSpectator ? onAttachRobot : undefined}
         onRefereeAction={onRefereeAction}
         onScoreEdit={onScoreEdit}
         onMemberAction={onMemberAction}
         canManageRoom={canManageRoom}
         topLeftSlot={topLeftSlot}
-        showEnemyInfo={showEnemyInfo}
+        assistInfoEnhanced={assistInfoEnhanced}
         showTopRightStats={showTopRightStats}
         hudScale={hudScale}
         controlZones={controlZones}
-        redOutpostRebuilds={redOutpostRebuilds}
-        blueOutpostRebuilds={blueOutpostRebuilds}
       />}
 
       {/* Bottom-Left SYS/BOT Feeds + Circular Buffs + Portrait/EXP Badge + Connector + Energy + 11-Item LEDs */}
@@ -275,7 +277,6 @@ export function ArenaHudRoot({
           robot={resolvedIsSpectator ? undefined : possessedRobot}
           snapshot={snapshot}
           isSpectator={resolvedIsSpectator}
-          attachedRobotId={resolvedIsSpectator ? attachedRobotId : null}
           notices={notices}
           robotNotices={robotNotices}
           outOfCombatSeconds={outOfCombatSeconds}
@@ -283,10 +284,7 @@ export function ArenaHudRoot({
           superCapCapacityJ={superCapCapacityJ}
           superCapEnabled={superCapEnabled}
           powerLimitEnabled={powerLimitEnabled}
-          activeKeys={activeKeys}
-          mouseInput={mouseInput}
           moduleLinks={moduleLinks}
-          onOpenLoginPanel={onOpenPlayerSettings}
           hudScale={hudScale}
         />
       )}
@@ -314,13 +312,14 @@ export function ArenaHudRoot({
         </button>
       )}
 
-      {/* Bottom-Right Dock: HudConsole (always visible when right column expanded) + Collapsible Minimap + Mouse Strip */}
-      {showRightDock && !rightColumnCollapsed && (
+      {/* Bottom-Right Dock: keep mounted when right column collapses so decoded minimap bitmaps & console state persist. */}
+      {showRightDock && (
         <MinimapOverlay
           snapshot={snapshot}
           viewerTeam={mapTeam}
-          minimapVisibility={minimapVisibility}
+          assistInfoEnhanced={assistInfoEnhanced}
           controlsOnly={competitionBlocked}
+          dockHidden={rightColumnCollapsed}
           robots={minimapRobots}
           observerPose={observerPose}
           pings={minimapPings}
@@ -328,7 +327,7 @@ export function ArenaHudRoot({
           defaultCollapsed={defaultMinimapCollapsed}
           onCollapsedChange={handleMinimapCollapsedChange}
           onPing={onMinimapPing}
-          onToggleBigMap={() => toggleBigMapRef.current?.()}
+          onToggleBigMap={handleToggleBigMap}
           onTacticalMove={onTacticalMove}
           controlZones={controlZones}
           rightDockSlot={rightDockSlot}
@@ -401,7 +400,7 @@ export function ArenaHudRoot({
         disabled={competitionBlocked || activeSupplyModal !== 'none'}
         hudScale={hudScale}
         viewerTeam={mapTeam}
-        minimapVisibility={minimapVisibility}
+        assistInfoEnhanced={assistInfoEnhanced}
         minimapRobots={minimapRobots}
         observerPose={observerPose}
         minimapPings={minimapPings}
@@ -409,7 +408,7 @@ export function ArenaHudRoot({
         onMinimapPing={onMinimapPing}
         onTacticalMove={onTacticalMove}
         onBigMapOpenChange={onBigMapOpenChange}
-        toggleBigMapRef={toggleBigMapRef}
+        toggleBigMapRef={resolvedToggleBigMapRef}
       />}
 
       {/* Official 2-Stage Match Settlement Burst & Stats Breakdown Card */}

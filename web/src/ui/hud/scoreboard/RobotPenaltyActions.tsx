@@ -50,11 +50,6 @@ export function RobotPenaltyActions({ meta, ejected, yellowCards, onRefereeActio
           <button
             type="button" data-action="yellow-card" disabled={ejected} title={yellowEffect}
             onClick={issueYellow}
-            onContextMenu={(event) => {
-              event.preventDefault();
-              event.stopPropagation();
-              issueYellow();
-            }}
             className="rounded-[3px] border border-[#8F6A2E] bg-[#5C431C] py-1 text-[10.5px] font-bold text-[#E8C37D] hover:brightness-110 disabled:opacity-40"
           >
             {yellowCards > 0 ? `黄牌 (${yellowCards}/3)` : sentry

@@ -428,7 +428,7 @@ describe('OfficialHitFeedbackOverlay — 1:1 Official RoboMaster Hit Flash & Low
             cameraMode={1}
             renderStats={renderStats}
             perf={perf}
-            minimapVisibility={0}
+            assistInfoEnhanced={false}
             hitMarker={hitMarker}
           />,
         );

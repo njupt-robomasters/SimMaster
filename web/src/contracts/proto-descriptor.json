@@ -1,9 +1,6 @@
 {
   "nested": {
     "simmaster": {
-      "options": {
-        "csharp_namespace": "SimMaster.Proto"
-      },
       "nested": {
         "Vec3": {
           "fields": {
@@ -38,30 +35,6 @@
             "w": {
               "type": "float",
               "id": 4
-            }
-          }
-        },
-        "OrePoseState": {
-          "fields": {
-            "oreId": {
-              "type": "uint32",
-              "id": 1
-            },
-            "oreLevel": {
-              "type": "uint32",
-              "id": 2
-            },
-            "position": {
-              "type": "Vec3",
-              "id": 3
-            },
-            "orientation": {
-              "type": "Quat",
-              "id": 4
-            },
-            "holderRobotId": {
-              "type": "uint32",
-              "id": 5
             }
           }
         },
@@ -244,10 +217,6 @@
         },
         "LobbyRulesState": {
           "fields": {
-            "allowExtraCameras": {
-              "type": "bool",
-              "id": 1
-            },
             "allowManualSentryControl": {
               "type": "bool",
               "id": 2
@@ -264,24 +233,32 @@
               "type": "bool",
               "id": 5
             },
-            "minimapVisibility": {
-              "type": "uint32",
-              "id": 6
-            },
-            "allowOverheadHealthBars": {
+            "assistInfoEnhanced": {
               "type": "bool",
-              "id": 7
-            },
-            "showEnemyInfo": {
-              "type": "bool",
-              "id": 8
-            },
-            "allowReturnToSpawn": {
-              "type": "bool",
-              "id": 11
+              "id": 22
             }
           },
           "reserved": [
+            [
+              1,
+              1
+            ],
+            [
+              6,
+              6
+            ],
+            [
+              7,
+              7
+            ],
+            [
+              8,
+              8
+            ],
+            "allow_extra_cameras",
+            "minimap_visibility",
+            "allow_overhead_health_bars",
+            "show_enemy_info",
             [
               9,
               9
@@ -290,7 +267,12 @@
               10,
               10
             ],
+            [
+              11,
+              11
+            ],
             "unlock_all_controls",
+            "allow_return_to_spawn",
             [
               12,
               21
@@ -909,13 +891,17 @@
               "type": "double",
               "id": 75
             },
-            "rfidMask_1": {
+            "rfidMask1": {
               "type": "uint32",
               "id": 10
             },
-            "rfidMask_2": {
+            "rfidMask2": {
               "type": "uint32",
               "id": 11
+            },
+            "customOverrideMask": {
+              "type": "uint32",
+              "id": 76
             }
           },
           "reserved": [
@@ -1279,6 +1265,23 @@
             "active": {
               "type": "bool",
               "id": 5
+            },
+            "shots": {
+              "type": "uint32",
+              "id": 6
+            },
+            "recentShots": {
+              "type": "uint32",
+              "id": 7
+            },
+            "recentHits": {
+              "type": "uint32",
+              "id": 8
+            },
+            "hits": {
+              "rule": "repeated",
+              "type": "uint32",
+              "id": 9
             }
           }
         },
@@ -1473,10 +1476,6 @@
               "type": "int32",
               "id": 41
             },
-            "lastEventSeverity": {
-              "type": "uint32",
-              "id": 42
-            },
             "resetSequence": {
               "type": "int64",
               "id": 43
@@ -1538,7 +1537,12 @@
             [
               44,
               44
-            ]
+            ],
+            [
+              42,
+              42
+            ],
+            "last_event_severity"
           ]
         },
         "PowerRuneTick": {
@@ -1824,11 +1828,6 @@
               "type": "bytes",
               "id": 2
             },
-            "ores": {
-              "rule": "repeated",
-              "type": "OrePoseState",
-              "id": 4
-            },
             "packedJoints": {
               "type": "bytes",
               "id": 7
@@ -1838,6 +1837,10 @@
             [
               3,
               3
+            ],
+            [
+              4,
+              4
             ],
             [
               5,
@@ -1890,11 +1893,6 @@
               "type": "uint32",
               "id": 7
             },
-            "ores": {
-              "rule": "repeated",
-              "type": "OrePoseState",
-              "id": 4
-            },
             "manualOverrideMask": {
               "type": "uint32",
               "id": 8
@@ -1908,6 +1906,10 @@
             [
               3,
               3
+            ],
+            [
+              4,
+              4
             ],
             [
               5,
@@ -2074,6 +2076,76 @@
               "oneof": [
                 "corePoseValue"
               ]
+            },
+            "_energyTeam": {
+              "oneof": [
+                "energyTeam"
+              ]
+            },
+            "_energyLitMask": {
+              "oneof": [
+                "energyLitMask"
+              ]
+            },
+            "_energyLockedMask": {
+              "oneof": [
+                "energyLockedMask"
+              ]
+            },
+            "_outpostSpeedRadS": {
+              "oneof": [
+                "outpostSpeedRadS"
+              ]
+            },
+            "_outpostAngleRad": {
+              "oneof": [
+                "outpostAngleRad"
+              ]
+            },
+            "_coreTurnDeg": {
+              "oneof": [
+                "coreTurnDeg"
+              ]
+            },
+            "_coreShoulderDeg": {
+              "oneof": [
+                "coreShoulderDeg"
+              ]
+            },
+            "_coreElbowDeg": {
+              "oneof": [
+                "coreElbowDeg"
+              ]
+            },
+            "_coreWristDeg": {
+              "oneof": [
+                "coreWristDeg"
+              ]
+            },
+            "_coreYawDeg": {
+              "oneof": [
+                "coreYawDeg"
+              ]
+            },
+            "_coreSpinDeg": {
+              "oneof": [
+                "coreSpinDeg"
+              ]
+            },
+            "_coreRollDeg": {
+              "oneof": [
+                "coreRollDeg"
+              ]
+            },
+            "_coreLiftMm": {
+              "oneof": [
+                "coreLiftMm"
+              ]
+            },
+            "_corePitchDeg": {
+              "oneof": [
+                "corePitchDeg"
+              ]
             }
           },
           "fields": {
@@ -2180,6 +2252,104 @@
             "corePoseValue": {
               "type": "double",
               "id": 17,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "energyTeam": {
+              "type": "int32",
+              "id": 18,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "energyLitMask": {
+              "type": "int32",
+              "id": 19,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "energyLockedMask": {
+              "type": "int32",
+              "id": 20,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "outpostSpeedRadS": {
+              "type": "double",
+              "id": 21,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "outpostAngleRad": {
+              "type": "double",
+              "id": 22,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "coreTurnDeg": {
+              "type": "double",
+              "id": 23,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "coreShoulderDeg": {
+              "type": "double",
+              "id": 24,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "coreElbowDeg": {
+              "type": "double",
+              "id": 25,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "coreWristDeg": {
+              "type": "double",
+              "id": 26,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "coreYawDeg": {
+              "type": "double",
+              "id": 27,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "coreSpinDeg": {
+              "type": "double",
+              "id": 28,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "coreRollDeg": {
+              "type": "double",
+              "id": 29,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "coreLiftMm": {
+              "type": "double",
+              "id": 30,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "corePitchDeg": {
+              "type": "double",
+              "id": 31,
               "options": {
                 "proto3_optional": true
               }
@@ -2450,6 +2620,14 @@
               "options": {
                 "proto3_optional": true
               }
+            },
+            "mapId": {
+              "type": "uint32",
+              "id": 4
+            },
+            "resetSequence": {
+              "type": "int64",
+              "id": 5
             }
           }
         },

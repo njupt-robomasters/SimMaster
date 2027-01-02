@@ -38,6 +38,7 @@ import { updateHealingRate } from './refereeSupply';
 import {
   recordOutpostDestroyedState,
   repairOutpostState,
+  resetOutpostState,
   updateFortressesState,
 } from './refereeTerritoriesAndFortress';
 
@@ -421,6 +422,14 @@ export function executeRefereeCommandState(
         } else {
           repairOutpostState(state, side, callbacks);
         }
+        state.sequence++;
+      }
+      break;
+    case 'reset-red-outpost':
+    case 'reset-blue-outpost':
+      if (state.rules.outpostHp > 0) {
+        const side = action === 'reset-red-outpost' ? 'red' : 'blue';
+        resetOutpostState(state, side, createCombatCallbacks(state));
         state.sequence++;
       }
       break;

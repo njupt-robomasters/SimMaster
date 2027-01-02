@@ -8,11 +8,11 @@ const { parseUpdatedFromArg, DEFAULT_GITHUB_REPO } = require('../src/updater.cjs
 const release = {
   status: 'update-available',
   latestVersion: '0.14.0',
-  assetUrl: 'https://example.invalid/desktop.zip',
+  assetUrl: 'https://github.com/njupt-robomasters/SimMaster/releases/download/v0.14.0/desktop.zip',
   assetName: 'desktop.zip',
   assetSizeBytes: 150,
-  sha256Url: 'https://example.invalid/SHA256SUMS.txt',
-  releaseUrl: 'https://example.invalid/release',
+  sha256Url: 'https://github.com/njupt-robomasters/SimMaster/releases/download/v0.14.0/SHA256SUMS.txt',
+  releaseUrl: 'https://github.com/njupt-robomasters/SimMaster/releases/tag/v0.14.0',
 };
 
 function fixture({ headless = false, request = async () => true, ...overrides } = {}) {
@@ -35,7 +35,7 @@ function fixture({ headless = false, request = async () => true, ...overrides } 
       onProgress({ phase: 'extracting', downloadedBytes: 150, totalBytes: 150, percent: 100, bytesPerSec: 0 });
       return { ok: true, installDir, stagedDir: 'staged' };
     },
-    launchDetachedSwapUpdater({ installDir, stagedDir, currentVersion, relaunchArgs }) {
+    async launchDetachedSwapUpdater({ installDir, stagedDir, currentVersion, relaunchArgs }) {
       calls.push(['swap', installDir, stagedDir, currentVersion, relaunchArgs]);
       return { pid: 42, scriptPath: 'swap.sh' };
     },
@@ -81,10 +81,37 @@ test('startup cleanup and the single automatic update check stay disabled in hea
   assert.equal(updates.state.totalBytes, 150);
   await updates.openManualDownload();
   await updates.openManualDownload('file:///private');
-  assert.deepEqual(calls.slice(-2), [
+  await updates.openManualDownload('http://github.com/njupt-robomasters/SimMaster/releases');
+  await updates.openManualDownload('https://attacker.invalid/fake.exe');
+  await updates.openManualDownload('https://github.com/other-org/evil/releases');
+  await updates.openManualDownload('https://objects.githubusercontent.com/github-production-release-asset/asset.zip');
+  assert.deepEqual(calls.slice(-6), [
     ['open', release.releaseUrl],
-    ['open', 'https://github.com/' + DEFAULT_GITHUB_REPO + '/releases'],
+    ['open', release.releaseUrl],
+    ['open', release.releaseUrl],
+    ['open', release.releaseUrl],
+    ['open', release.releaseUrl],
+    ['open', 'https://objects.githubusercontent.com/github-production-release-asset/asset.zip'],
   ]);
+});
+
+test('concurrent checkForUpdates calls deduplicate into a single in-flight request', async () => {
+  const deferred = Promise.withResolvers();
+  let checkCount = 0;
+  const { updates } = fixture({
+    async checkForReleaseUpdate() {
+      checkCount += 1;
+      return deferred.promise;
+    },
+  });
+  const first = updates.check();
+  const second = updates.check();
+  assert.equal(checkCount, 1);
+  deferred.resolve(release);
+  const [r1, r2] = await Promise.all([first, second]);
+  assert.equal(r1.status, 'update-available');
+  assert.equal(r2.status, 'update-available');
+  assert.equal(checkCount, 1);
 });
 
 test('a staged update waits for room exit, excludes concurrent actions and drops one-shot relaunch flags', async () => {

@@ -6,6 +6,8 @@ export interface ControlZoneStripProps {
   width?: number | string;
   /** Optional remaining capture/match seconds (e.g. 200s countdown in RMUL 3v3) */
   countdownSeconds?: number;
+  /** Optional marker attribute when rendered inside the under-gold capture stack. */
+  underGoldStack?: boolean;
   className?: string;
 }
 
@@ -27,14 +29,15 @@ export const CONTROL_ZONE_COLORS = {
 } as const;
 
 /**
- * 1:1 port of `SimMaster.Shell.Controls.ControlZoneStrip` for RMUL 2027 3V3:
+ * Single shared 1:1 port of `SimMaster.Shell.Controls.ControlZoneStrip` for RMUL 2027 3V3:
  * Displays [红方高地 | 中央控制区 | 蓝方高地] with live capture ownership, 0..5s progress bar,
- * and optional 200s countdown indicator.
+ * and optional 200s countdown indicator. Reused by both `TopScoreboardBar` and `UnderGoldCaptureBanners`.
  */
 export function ControlZoneStrip({
   zones,
   width,
   countdownSeconds,
+  underGoldStack = false,
   className = '',
 }: ControlZoneStripProps) {
   if (!zones || zones.length === 0) return null;
@@ -51,6 +54,7 @@ export function ControlZoneStrip({
       className={`pointer-events-none flex flex-col gap-1 ${className}`}
       style={{ width: width ?? '100%' }}
       data-control-zone-strip
+      data-under-gold-control-zones={underGoldStack ? '' : undefined}
     >
       <div className="grid grid-cols-3 gap-1">
         {ordered.map((z) => {
@@ -102,8 +106,12 @@ export function ControlZoneStrip({
                 border: `1px solid ${borderColor}`,
               }}
               data-control-zone-id={z.id}
+              data-control-zone-card={z.id}
+              data-zone-contested={z.contested ? 'true' : 'false'}
               data-zone-color={color}
+              data-bar-color={color}
               data-border-color={borderColor}
+              data-progress-value={z.progressSec.toFixed(2)}
             >
               <div className="flex items-center justify-between gap-1 text-[11.5px] leading-none">
                 <span className="truncate font-medium text-white">{z.title}</span>
@@ -121,7 +129,10 @@ export function ControlZoneStrip({
                     style={{ width: `${pct.toFixed(1)}%`, background: barBackground }}
                   />
                 </div>
-                <span className="shrink-0 font-mono text-[10px] leading-none text-white">
+                <span
+                  className="shrink-0 font-mono text-[10px] leading-none text-white"
+                  style={{ fontVariantNumeric: 'tabular-nums' }}
+                >
                   {timeLabel}
                 </span>
               </div>

@@ -1,4 +1,4 @@
-// node --experimental-strip-types backend/render/tests/protocol.mjs build/render/<rid>/render [--shm] [--video] [--asset-view=<dir>] [--sustain] [--heat] [--venues] [--close-during-stream]
+// node --experimental-strip-types backend/render/tests/protocol.mjs build/<rid>/render/render [--shm] [--video] [--asset-view=<dir>] [--sustain] [--heat] [--venues] [--close-during-stream]
 // Uses the production TS frame writer, renderer and (optionally) Electron's SHM reader.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
