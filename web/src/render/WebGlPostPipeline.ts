@@ -184,6 +184,7 @@ export function createWebGlPost(
       new THREE.Vector2(width, height), options.bloomStrength, options.bloomRadius, options.bloomThreshold,
     );
     resources.push(bloom);
+    bloom.enabled = options.bloomEnabled !== false && options.bloomStrength > 1e-4;
     bloom.materialHighPassFilter.fragmentShader = WEBGL_PEAK_BLOOM_HIGHPASS_FRAG;
     bloom.materialHighPassFilter.needsUpdate = true;
 
@@ -198,6 +199,7 @@ export function createWebGlPost(
     output.material.needsUpdate = true;
     const rcas = new ShaderPass(WEBGL_RCAS_SHADER);
     resources.push(rcas);
+    rcas.enabled = options.sharpness > 1e-4;
     rcas.uniforms.uSharpness.value = options.sharpness;
     const inverseSize = rcas.uniforms.uInvSize.value as THREE.Vector2;
     inverseSize.set(1 / width, 1 / height);
@@ -231,6 +233,7 @@ export function createWebGlPost(
       setImaging(next: Imaging) {
         bloom.strength = next.bloomStrength;
         bloom.threshold = next.bloomThreshold;
+        bloom.enabled = next.bloomStrength > 1e-4;
         isp.uGamma.value = next.gamma;
         isp.uSaturation.value = next.saturation;
         isp.uContrast.value = next.contrast;
@@ -238,6 +241,7 @@ export function createWebGlPost(
         isp.uTint.value = next.tint;
         isp.uExposure.value = next.exposure;
         rcas.uniforms.uSharpness.value = next.rcasSharpness;
+        rcas.enabled = next.rcasSharpness > 1e-4;
       },
       render() { composer.render(); },
     };

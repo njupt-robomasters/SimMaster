@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useAppStore } from '@/store';
 import { createInitialDataState } from '@/store/useAppStore';
 import { createUiTestRoot } from '@/ui/__tests__/uiTestRoot';
+import { isLandscapeFallback, measureLogicalViewportSize } from '@/app/PhoneViewport';
 import { isMobileArena, MobileRotationPrompt, useMobileArena, useMobileArenaSession } from '@/mobileArena';
 import { displayRenderQuality, patchUserPreferences, readUserPreferences } from '../UserPreferencesStore';
 
@@ -191,6 +192,51 @@ describe('Phone viewport and browser ownership', () => {
     await deferred;
     expect(unlock).toHaveBeenCalledTimes(1);
     expect(exit).not.toHaveBeenCalled();
+  });
+
+  it('keeps rotated landscape fallback active in Chrome F12 portrait emulation when fullscreen succeeds without rotating viewport', async () => {
+    lock.mockRejectedValue(new DOMException('screen.orientation.lock() is not available on this device', 'NotSupportedError'));
+    const enter = vi.fn(async () => {
+      Object.defineProperty(document, 'fullscreenElement', { configurable: true, value: root });
+      document.dispatchEvent(new Event('fullscreenchange'));
+    });
+    const exit = vi.fn(async () => {
+      Object.defineProperty(document, 'fullscreenElement', { configurable: true, value: null });
+      document.dispatchEvent(new Event('fullscreenchange'));
+    });
+    Object.defineProperty(document, 'fullscreenEnabled', { configurable: true, value: true });
+    Object.defineProperty(document, 'exitFullscreen', { configurable: true, value: exit });
+    Object.defineProperty(root, 'requestFullscreen', { configurable: true, value: enter });
+
+    const host = await view.mount(<Screen />);
+    host.id = 'root';
+    resize(390, 844);
+    expect(host.hasAttribute('inert')).toBe(true);
+    expect(document.querySelector('[data-mobile-rotation]')).not.toBeNull();
+
+    await act(async () => document.querySelector<HTMLButtonElement>('[data-mobile-rotation] button')!.click());
+
+    expect(enter).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('[data-mobile-rotation]')).toBeNull();
+    expect(host.hasAttribute('inert')).toBe(false);
+    expect(isLandscapeFallback()).toBe(true);
+    expect(root.hasAttribute('data-landscape-fallback')).toBe(true);
+
+    // Measure untransformed CSS layout dimensions under 90° fallback rotation
+    const rotatedCanvas = document.createElement('canvas');
+    Object.defineProperty(rotatedCanvas, 'clientWidth', { configurable: true, value: 844 });
+    Object.defineProperty(rotatedCanvas, 'clientHeight', { configurable: true, value: 390 });
+    vi.spyOn(rotatedCanvas, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 390, 844));
+    expect(measureLogicalViewportSize(rotatedCanvas)).toEqual({ width: 844, height: 390 });
+
+    // Exiting fullscreen while still in portrait emulation keeps fallback active
+    await act(async () => { await exit(); });
+    expect(root.hasAttribute('data-landscape-fallback')).toBe(true);
+
+    // Native landscape rotation turns off CSS fallback rotation cleanly
+    resize(844, 390);
+    expect(isLandscapeFallback()).toBe(false);
+    expect(root.hasAttribute('data-landscape-fallback')).toBe(false);
   });
 });
 

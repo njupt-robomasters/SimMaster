@@ -6,6 +6,7 @@ import { offlineLogger } from '@/logging';
 import { computeMenuOrbitPose } from '@/sim';
 import { useAppStore, type AppScreen, type AppStoreState } from '@/store';
 import type { ArenaViewportControllerCallbacks, RenderBackendFactoryLike } from '../../ArenaViewportController';
+import { isLandscapeFallback, measureLogicalViewportSize, subscribePhoneViewport } from '../../PhoneViewport';
 import type { SimMasterRuntime } from '../../SimMasterRuntime';
 import { makeVisualKey } from '../bundleCatalogResolver';
 import type { PreparedArena, PrewarmableBackend } from '../prepareViewportBackend';
@@ -37,6 +38,9 @@ export class ViewportScene {
   private deferredBackend?: { id: RenderBackendId; force: boolean };
   private unsubBackend?: () => void;
   private resizeObserver: ResizeObserver | null = null;
+  private unsubPhoneViewport: (() => void) | null = null;
+  private viewportSyncRaf = 0;
+  private lastLandscapeFallback = false;
   private unsubArenaReady: (() => void) | null = null;
   private unsubViewportDriver: (() => void) | null = null;
 
@@ -78,6 +82,14 @@ export class ViewportScene {
   }
 
   start(canvas: HTMLCanvasElement, backendId: RenderBackendId, startFrameLoop: () => void): void {
+    const host = canvas.parentElement ?? canvas;
+    const syncLogicalSize = () => {
+      const target = this.mountedCanvas?.parentElement ?? this.mountedCanvas ?? host;
+      const measured = measureLogicalViewportSize(target);
+      if (!measured) return;
+      const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+      this.handoff?.resize(measured.width, measured.height, dpr);
+    };
     if (typeof ResizeObserver !== 'undefined') {
       this.resizeObserver = new ResizeObserver((entries) => {
         const entry = entries[0];
@@ -86,8 +98,22 @@ export class ViewportScene {
         const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
         this.handoff?.resize(Math.max(1, width), Math.max(1, height), dpr);
       });
-      this.resizeObserver.observe(canvas.parentElement ?? canvas);
+      this.resizeObserver.observe(host);
     }
+    this.lastLandscapeFallback = isLandscapeFallback();
+    this.unsubPhoneViewport = subscribePhoneViewport(() => {
+      const fallback = isLandscapeFallback();
+      const toggled = fallback !== this.lastLandscapeFallback;
+      this.lastLandscapeFallback = fallback;
+      syncLogicalSize();
+      if (toggled && typeof requestAnimationFrame === 'function') {
+        if (this.viewportSyncRaf) cancelAnimationFrame(this.viewportSyncRaf);
+        this.viewportSyncRaf = requestAnimationFrame(() => {
+          this.viewportSyncRaf = 0;
+          if (!this.disposed) syncLogicalSize();
+        });
+      }
+    });
     this.handoff = new ViewportHandoff(this.runtime, this.backendFactory, {
       layers: this.callbacks.layers,
       progress: this.callbacks.onRenderProgress,
@@ -144,6 +170,11 @@ export class ViewportScene {
     this.pendingVenueId = undefined;
     this.queuedArenaCommit = null;
     this.resizeObserver?.disconnect(); this.resizeObserver = null;
+    if (this.viewportSyncRaf && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(this.viewportSyncRaf);
+    }
+    this.viewportSyncRaf = 0;
+    this.unsubPhoneViewport?.(); this.unsubPhoneViewport = null;
     this.unsubArenaReady?.(); this.unsubArenaReady = null;
     this.unsubViewportDriver?.(); this.unsubViewportDriver = null;
     this.unsubBackend?.();

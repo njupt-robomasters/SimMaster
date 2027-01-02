@@ -4,6 +4,7 @@ import type { IRenderBackend, RenderBackendId, RenderFrameState } from '@/contra
 import type { InputAdapter } from '@/input';
 import { useAppStore } from '@/store';
 import { ArenaViewportController, buildMenuOrbitFrame } from '../ArenaViewportController';
+import { requestPhoneLandscape } from '../PhoneViewport';
 import type { SimMasterRuntime } from '../SimMasterRuntime';
 
 let controller: ArenaViewportController;
@@ -89,6 +90,7 @@ async function fixture(...backends: ReturnType<typeof makeBackend>[]) {
 
 beforeEach(() => { vi.useFakeTimers(); bootAssetsReady = Promise.resolve(); });
 afterEach(() => {
+  requestPhoneLandscape(false);
   controller?.dispose();
   vi.unstubAllGlobals();
   vi.useRealTimers();
@@ -543,4 +545,36 @@ it.each([webgpu, webgl, native] as const)('commits only the last menu venue when
   expect(ready).toHaveBeenCalledExactlyOnceWith(`${arenaId}|${venueId}`);
   expect(runtime.notifyArenaVisualReady).toHaveBeenLastCalledWith(arenaId, venueId);
   expect(front.render.mock.lastCall?.[0].venueId).toEqual(venueId);
+});
+
+it('syncs untransformed landscape canvas dimensions when html[data-landscape-fallback] toggles and across handoffs', async () => {
+  vi.stubGlobal('innerWidth', 390);
+  vi.stubGlobal('innerHeight', 844);
+  vi.stubGlobal('devicePixelRatio', 2);
+
+  const front = makeBackend(webgpu), next = makeBackend(webgl);
+  const { tick, layers } = await fixture(front, next);
+  const canvas = layers.create.mock.results[0].value as HTMLCanvasElement;
+  let rotated = false;
+  Object.defineProperty(canvas, 'clientWidth', { configurable: true, get: () => rotated ? 844 : 390 });
+  Object.defineProperty(canvas, 'clientHeight', { configurable: true, get: () => rotated ? 390 : 844 });
+  vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 390, 844));
+  layers.create.mockImplementation(() => {
+    const nextCanvas = document.createElement('canvas');
+    Object.defineProperty(nextCanvas, 'clientWidth', { configurable: true, value: 844 });
+    Object.defineProperty(nextCanvas, 'clientHeight', { configurable: true, value: 390 });
+    vi.spyOn(nextCanvas, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 390, 844));
+    return nextCanvas;
+  });
+
+  tick(); tick();
+  rotated = true;
+  requestPhoneLandscape(true);
+  expect(front.resize).toHaveBeenLastCalledWith(844, 390, 2);
+
+  // Handoff while landscape fallback is active must apply untransformed 844x390 before first render
+  original.setActiveRenderBackendId(webgl);
+  await settle();
+  expect(next.resize).toHaveBeenLastCalledWith(844, 390, 2);
+  expect(next.render).not.toHaveBeenCalled();
 });

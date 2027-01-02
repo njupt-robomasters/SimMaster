@@ -95,3 +95,26 @@ it('restores the live render target, tone mapping, color space and XR state afte
     previous.dispose();
   }
 });
+
+it('builds the WebGPU post pipeline without BloomNode when bloomEnabled is false', async () => {
+  const renderer = {
+    toneMapping: THREE.ACESFilmicToneMapping,
+    outputColorSpace: THREE.SRGBColorSpace,
+    xr: { enabled: false },
+    getRenderTarget: () => null,
+    setRenderTarget: vi.fn(),
+    render: vi.fn(),
+  };
+
+  const pipeline = await createWebGpuPostSharpPipeline(
+    renderer, new THREE.Scene(), new THREE.PerspectiveCamera(),
+    { msaaEnabled: false, bloomEnabled: false, bloomStrength: 0, bloomThreshold: 2.55, bloomRadius: 0.16, sharpness: 0.26 },
+  );
+  try {
+    expect(pipeline.bloomEnabled).toBe(false);
+    expect(pipeline.bloomStrengthUniform.value).toBe(0);
+    expect(pipeline.sharpnessUniform.value).toBe(0.26);
+  } finally {
+    pipeline.disposeResources();
+  }
+});

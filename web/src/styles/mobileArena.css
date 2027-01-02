@@ -9,9 +9,19 @@ html[data-mobile-arena] #root {
   user-select: none;
 }
 
+html[data-landscape-fallback],
+html[data-landscape-fallback] body {
+  width: 100%;
+  height: 100dvh;
+  overflow: hidden;
+}
+
 html[data-landscape-fallback] #root {
   --arena-width: 100dvh;
   --arena-height: 100dvw;
+  position: fixed;
+  top: 0;
+  left: 0;
   width: var(--arena-width);
   height: var(--arena-height);
   transform-origin: top left;
@@ -63,4 +73,6 @@ html[data-mobile-arena] :is(input[type="text"], input[type="password"], textarea
   font-size: 15px;
   background: var(--sm-accent-cyan);
   color: var(--sm-bg-base);
+  cursor: pointer;
+  touch-action: manipulation;
 }

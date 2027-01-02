@@ -23,7 +23,7 @@ import { FrameTelemetry } from './three/FrameTelemetry';
 import { prewarmScene, type ScenePrewarmOptions } from './three/ScenePrewarm';
 import { ScenePrewarmCache } from './three/ScenePrewarmCache';
 import { ThreeDevice, type UnifiedRenderer } from './three/ThreeDevice';
-import { ThreePostPipeline } from './three/ThreePostPipeline';
+import { shouldUsePostPipeline, ThreePostPipeline } from './three/ThreePostPipeline';
 import { applyShadows, copyQuality, positionCamera, ViewportSize } from './three/ViewportSettings';
 
 export { WEBGL_PEAK_BLOOM_HIGHPASS_FRAG, WEBGL_EMITTER_OUTPUT_FRAG } from './WebGlPostPipeline';
@@ -31,7 +31,8 @@ export { computeImagingExposure } from './three/CameraImaging';
 export type { ScenePrewarmOptions } from './three/ScenePrewarm';
 export { MAX_PROP_COMPILE_BATCH_NODES } from './three/ScenePrewarmCache';
 export {
-  DEFAULT_BLOOM_THRESHOLD, DEFAULT_BLOOM_STRENGTH, DEFAULT_BLOOM_RADIUS, computePeakBloomExcess,
+  DEFAULT_BLOOM_THRESHOLD, DEFAULT_BLOOM_STRENGTH, DEFAULT_BLOOM_RADIUS,
+  computePeakBloomExcess, shouldUsePostPipeline,
 } from './three/ThreePostPipeline';
 
 export interface ThreeJsRenderBackendOptions extends RenderBackendFactoryOptions {
@@ -232,9 +233,16 @@ export class ThreeJsRenderBackend implements IRenderBackend {
 
   setQuality(quality: RenderQualityConfig): void {
     if (this.disposed) return;
-    const flagsChanged = this.quality.msaa !== quality.msaa || this.quality.preset !== quality.preset;
+    const postModeChanged = shouldUsePostPipeline(this.quality) !== shouldUsePostPipeline(quality);
+    const bloomChanged = Boolean(this.quality.bloom) !== Boolean(quality.bloom);
+    const flagsChanged =
+      this.quality.msaa !== quality.msaa ||
+      this.quality.preset !== quality.preset ||
+      postModeChanged ||
+      bloomChanged;
     const staged = this.post?.commit();
     this.quality = copyQuality(quality);
+    if (postModeChanged) this.prewarmCache.reset();
     this.applyQualityInternal();
     if (!staged && flagsChanged) this.post?.refresh(quality);
     this.resize(this.size.width, this.size.height, this.size.dpr);

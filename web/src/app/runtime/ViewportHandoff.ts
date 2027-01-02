@@ -5,6 +5,7 @@ import { offlineLogger } from '@/logging';
 import { DecodedAssetPool } from '@/render/DecodedAssetPool';
 import { useAppStore } from '@/store';
 import type { RenderBackendFactoryLike } from '../ArenaViewportController';
+import { isLandscapeFallback, measureLogicalViewportSize } from '../PhoneViewport';
 import type { SimMasterRuntime } from '../SimMasterRuntime';
 import { RenderQualityTransition } from './RenderQualityTransition';
 import { effectiveQuality, prepareViewportBackend, type PreparedArena, type RenderPhase } from './prepareViewportBackend';
@@ -76,6 +77,7 @@ export class ViewportHandoff {
   private stableFrames = 0;
   private generation = 0;
   private rememberedView = '';
+  private latestSize?: [number, number, number];
   private readonly retired = new Map<() => void, () => void>();
 
   constructor(
@@ -174,7 +176,19 @@ export class ViewportHandoff {
     if (signal.aborted) return;
     // Resize notifications may have arrived during mesh decode
     // or compilation, while applying them to the candidate was unsafe.
-    if (surface.size) backend.resize(...surface.size);
+    // Also restore untransformed CSS dimensions under 90° landscape fallback
+    // after prepareViewportBackend's getBoundingClientRect() call.
+    const logicalSize = surface.size
+      ?? this.latestSize
+      ?? (isLandscapeFallback()
+        ? (() => {
+            const measured = measureLogicalViewportSize(surface.canvas);
+            return measured
+              ? ([measured.width, measured.height, globalThis.devicePixelRatio || 1] as [number, number, number])
+              : undefined;
+          })()
+        : undefined);
+    if (logicalSize) backend.resize(...logicalSize);
     surface.arena = arena;
     surface.quality = new RenderQualityTransition(backend, quality, percent => {
       if (surface === this.front && !this.candidate) {
@@ -295,6 +309,7 @@ export class ViewportHandoff {
   }
 
   resize(width: number, height: number, dpr: number): void {
+    this.latestSize = [width, height, dpr];
     if (this.candidate && !this.candidate.arena) this.candidate.size = [width, height, dpr];
     this.apply(backend => backend.resize(width, height, dpr));
   }
