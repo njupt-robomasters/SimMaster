@@ -107,6 +107,7 @@ export class RobotVisualInstance {
     this.root.name = `Robot_${robot.robotId}`;
     this.root.userData.robotId = robot.robotId;
     this.root.userData.isLocalPlayer = Boolean(robot.isLocalPlayer);
+    this.visualContainer.userData.industrialCameraSkipSubtree = true;
     this.root.add(this.visualContainer);
     this.overlays = new RobotOverlays(this.root, robot.robotId, resources.shadows, resources.isWebGpu);
     this.installBody(robot, profile);
@@ -152,7 +153,8 @@ export class RobotVisualInstance {
       this.lights.update(robot, view.timeSec, view.previewAimbotCamera, this.armor, profile.healthBarUvReversed);
     }
 
-    const showBar = view.showBars && !hideFpvMount && !robot.isLocalPlayer;
+    // Spectators always see overhead bars; seated robots follow room rules while never blocking FPV.
+    const showBar = view.showBars && !hideFpvMount;
     this.overlays.update(robot, hideEntireSelf, showBar);
   }
 

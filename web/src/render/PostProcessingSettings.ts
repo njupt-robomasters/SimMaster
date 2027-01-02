@@ -4,6 +4,7 @@ export interface PostPipelineOptions {
   msaaEnabled: boolean;
   smaaEnabled?: boolean;
   bloomEnabled?: boolean;
+  rcasEnabled?: boolean;
   bloomStrength: number;
   bloomRadius: number;
   bloomThreshold: number;
@@ -13,9 +14,8 @@ export interface PostPipelineOptions {
 // Live photographic studio bloom: significantly tighter radius & restrained strength matching real RMUC broadcast photography
 // (crisp saturated LED strips with only a subtle 2-5px tight edge glare — zero wide neon haze bleeding onto dark armor).
 export const LIVE_BLOOM_THRESHOLD = 2.55;
-export const LIVE_BLOOM_STRENGTH = 0.068;
+export const LIVE_BLOOM_STRENGTH = 0.085;
 export const LIVE_BLOOM_RADIUS = 0.16;
-export const LIVE_BLOOM_REF_STRENGTH = 0.085;
 export const LIVE_EXPOSURE_EV_REF = 0.065;
 export const DEFAULT_RCAS_SHARPNESS = 0.26;
 
@@ -83,13 +83,25 @@ export function shouldUsePostPipeline(
 }
 
 export function postOptions(quality: RenderQualityConfig): PostPipelineOptions {
+  const previewAimbot = Boolean(quality.previewAimbotCamera);
+  const activeImaging = previewAimbot ? quality.aimbotImaging : quality.mainImaging;
+  const isHikvision = previewAimbot || activeImaging?.ispProfile === 'hikvision-low-exp';
+  const rawBloomStrength = Number.isFinite(activeImaging?.bloomStrength)
+    ? activeImaging.bloomStrength
+    : LIVE_BLOOM_STRENGTH;
+  const bloomEnabled = Boolean(quality.bloom && !previewAimbot && rawBloomStrength > 1e-4);
+  const bloomThreshold = Number.isFinite(activeImaging?.bloomThreshold)
+    ? Math.max(0.1, Math.min(4.0, activeImaging.bloomThreshold!))
+    : LIVE_BLOOM_THRESHOLD;
+  const sharpness = isHikvision ? 0 : DEFAULT_RCAS_SHARPNESS;
   return {
     msaaEnabled: Boolean(quality.msaa),
     smaaEnabled: Boolean(quality.msaa && quality.preset === 'ultra'),
-    bloomEnabled: Boolean(quality.bloom && !quality.previewAimbotCamera),
-    bloomStrength: LIVE_BLOOM_STRENGTH,
+    bloomEnabled,
+    rcasEnabled: sharpness > 1e-4,
+    bloomStrength: bloomEnabled ? Math.max(0, Math.min(1.0, rawBloomStrength)) : 0,
     bloomRadius: LIVE_BLOOM_RADIUS,
-    bloomThreshold: LIVE_BLOOM_THRESHOLD,
-    sharpness: DEFAULT_RCAS_SHARPNESS,
+    bloomThreshold,
+    sharpness,
   };
 }

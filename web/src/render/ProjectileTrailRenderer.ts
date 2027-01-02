@@ -64,12 +64,16 @@ export function computePhosphorCharge(ageSec: number): number {
   return 0.7 * Math.pow(2, -safeAge / 0.9) + 0.3 * Math.pow(2, -safeAge / 3.5);
 }
 
-/** Distance-adaptive ball radius keeping distant Broadcast pellets readable without cartoon bloat. */
+/** Distance-adaptive ball radius keeping distant Broadcast pellets readable without cartoon bloat.
+ * Quantizes resting pellet distance to 1 m steps so camera movement does not dirty all 1024 resting
+ * instances on every frame. */
 export function computeAdaptiveBallRadius(baseRadius: number, distanceM: number, isResting: boolean): number {
   if (!Number.isFinite(distanceM) || distanceM <= 2.5) return baseRadius;
+  const effectiveDist = isResting ? Math.floor(distanceM) : distanceM;
+  if (effectiveDist <= 2.5) return baseRadius;
   const maxFactor = isResting ? 1.55 : baseRadius < 0.015 ? 2.5 : 1.75;
   const growthPerM = isResting ? 0.00055 : 0.00115;
-  return Math.min(baseRadius * maxFactor, baseRadius + (distanceM - 2.5) * growthPerM);
+  return Math.min(baseRadius * maxFactor, baseRadius + (effectiveDist - 2.5) * growthPerM);
 }
 
 function markActiveRows(attribute: THREE.InstancedBufferAttribute, count: number): void {
@@ -137,7 +141,7 @@ export class ProjectileTrailRenderer {
       new THREE.SphereGeometry(1, 24, 16), mats.flyingMat, MAX_ACTIVE_INSTANCES, 'ProjectileFlyingBalls', true, 7,
     );
     this.restingBallMesh = makeInstancedMesh(
-      new THREE.SphereGeometry(1, 20, 14), mats.restingMat, MAX_RESTING_INSTANCES, 'ProjectileRestingBalls', false, 0,
+      new THREE.SphereGeometry(1, 10, 8), mats.restingMat, MAX_RESTING_INSTANCES, 'ProjectileRestingBalls', false, 0,
     );
     this.streakMesh = makeInstancedMesh(
       buildCapsuleStreakGeometry(), mats.streakMat, MAX_ACTIVE_INSTANCES, 'ProjectileMotionStreaks', true, 8,
@@ -146,7 +150,7 @@ export class ProjectileTrailRenderer {
       buildCapsuleStreakGeometry(), mats.heavyStreakMat, MAX_HEAVY_ACTIVE_INSTANCES, 'ProjectileHeavy42mmMotionStreaks', true, 7,
     );
     const heavyBall = (mat: THREE.Material, name: string, resting: boolean) => makeInstancedMesh(
-      new THREE.SphereGeometry(1, resting ? 28 : 32, resting ? 18 : 20), mat,
+      new THREE.SphereGeometry(1, resting ? 16 : 32, resting ? 10 : 20), mat,
       resting ? MAX_HEAVY_RESTING_INSTANCES : MAX_HEAVY_ACTIVE_INSTANCES, name, false, resting ? 0 : 6,
     );
     this.heavyFlyingBallMesh = heavyBall(mats.heavyFlyingMat, 'ProjectileHeavy42mmFlyingBalls', false);

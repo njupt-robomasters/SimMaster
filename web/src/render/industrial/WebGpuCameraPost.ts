@@ -16,22 +16,43 @@ export interface WebGpuPostPassHandle {
   dispose: () => void;
 }
 
-/** Load TSL only on a native WebGPU device. Until ready, use the CPU HDR grading path. */
+export interface WebGpuTslModules {
+  webgpu: typeof import('three/webgpu');
+  tsl: typeof import('three/tsl');
+}
+
+/** Load TSL only on a native WebGPU device. Reuses preloaded modules synchronously to avoid frame-1 CPU HDR stalls. */
 export class WebGpuCameraPost {
   private pass: WebGpuPostPassHandle | null = null;
+  private cachedModules: WebGpuTslModules | null = null;
   private loading = false;
   private failed = false;
   private generation = 0;
 
-  get(hdrTexture: THREE.Texture): WebGpuPostPassHandle | null {
+  get(hdrTexture: THREE.Texture, modules?: WebGpuTslModules | null): WebGpuPostPassHandle | null {
     if (this.failed) return null;
     if (this.pass?.hdrTexture === hdrTexture) return this.pass;
+    const readyModules = modules ?? this.cachedModules;
+    if (readyModules) {
+      this.cachedModules = readyModules;
+      try {
+        const pass = buildCameraPost(hdrTexture, readyModules.webgpu, readyModules.tsl);
+        this.pass?.dispose();
+        this.pass = pass;
+        this.loading = false;
+        return this.pass;
+      } catch {
+        this.failed = true;
+        return null;
+      }
+    }
     if (this.loading) return null;
     const generation = ++this.generation;
     this.loading = true;
     void Promise.all([import('three/webgpu'), import('three/tsl')])
       .then(([webgpu, tsl]) => {
         if (generation !== this.generation) return;
+        this.cachedModules = { webgpu, tsl };
         const pass = buildCameraPost(hdrTexture, webgpu, tsl);
         this.pass?.dispose();
         this.pass = pass;

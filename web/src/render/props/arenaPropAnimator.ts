@@ -32,6 +32,7 @@ export interface ArenaPropHpTracker {
 
 const RED_CORE_STYLE: TechCoreLightStyle = {
   teamColor: TEAM_RED,
+  opposingTeamColor: TEAM_BLUE,
   unlitColor: CORE_UNLIT_FROSTED,
   diffuserDark: DIFFUSER_DARK,
   litColorScale: 0.14,
@@ -40,7 +41,11 @@ const RED_CORE_STYLE: TechCoreLightStyle = {
   whiteActiveIntensity: 6.8,
 };
 
-const BLUE_CORE_STYLE: TechCoreLightStyle = { ...RED_CORE_STYLE, teamColor: TEAM_BLUE };
+const BLUE_CORE_STYLE: TechCoreLightStyle = {
+  ...RED_CORE_STYLE,
+  teamColor: TEAM_BLUE,
+  opposingTeamColor: TEAM_RED,
+};
 
 function applyDartGuideLed(
   material: THREE.MeshStandardMaterial,
@@ -264,6 +269,7 @@ export function updateArenaPropEmissiveMaterials(
         team === 0 ? redCoreRollDeg : blueCoreRollDeg,
         timeSec,
         team === 0 ? RED_CORE_STYLE : BLUE_CORE_STYLE,
+        team === 0 ? props.redCoreColor : props.blueCoreColor,
       );
       continue;
     }

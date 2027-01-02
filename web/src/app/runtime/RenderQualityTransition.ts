@@ -49,7 +49,14 @@ export class RenderQualityTransition {
           this.progress(90);
         }
       } catch (error) {
-        if (!cancel.signal.aborted) this.fail(error);
+        if (!cancel.signal.aborted) {
+          if (this.pending?.cancel === cancel) {
+            this.pending = undefined;
+            cancel.abort();
+            this.progress(null);
+          }
+          this.fail(error);
+        }
       }
     }, 150);
     this.pending = { key, timer, cancel, ready: false };

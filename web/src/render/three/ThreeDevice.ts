@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { beginWebGpuAttempt, type WebGpuAttempt } from '../WebGpuRecovery';
 import type { RenderQualityConfig } from '@/contracts';
 import type { PmremGeneratorLike } from '../ArenaEnvironmentAndLighting';
+import type { WebGpuTslModules } from '../industrial/WebGpuCameraPost';
 import { trackShadowBindings, type WebGpuShadowNodes } from '../WebGpuShadowBindings';
 import { cancelWebGlRelease, releaseWebGlContext } from '../WebGlContextRelease';
 import { computeImagingExposure } from './CameraImaging';
@@ -177,6 +178,9 @@ export class ThreeDevice {
   private webGpuAttempt: WebGpuAttempt | null = null;
   private webgpuRenderer: WebGpuRendererLike | null = null;
   private webglRenderer: THREE.WebGLRenderer | null = null;
+  private pendingDisposeWebgl: THREE.WebGLRenderer | null = null;
+  private readonly inFlightWebGlCompiles = new Set<Promise<unknown>>();
+  private webGpuTslModules: WebGpuTslModules | null = null;
   private pmremGenerator: PmremGeneratorLike | null = null;
   private maxAnisotropy = 16;
   private adapter = 'Unknown GPU';
@@ -187,6 +191,7 @@ export class ThreeDevice {
 
   get webgl(): THREE.WebGLRenderer | null { return this.webglRenderer; }
   get isWebGpu(): boolean { return this.webgpuRenderer !== null; }
+  get webGpuModules(): WebGpuTslModules | null { return this.webGpuTslModules; }
   get queue(): GPUQueue | undefined { return this.webgpuRenderer?.backend?.device?.queue; }
   get pmrem(): PmremGeneratorLike | null { return this.pmremGenerator; }
   get anisotropy(): number { return this.maxAnisotropy; }
@@ -214,16 +219,21 @@ export class ThreeDevice {
       // Parallelize WebGPU core + TSL + BloomNode (+ SMAANode on Ultra) dynamic imports up-front so
       // the 3-hop module waterfall collapses into 1 parallel fetch overlapping with requestAdapter/requestDevice.
       const webgpuModPromise = import('three/webgpu');
+      const tslModPromise = import('three/tsl');
       const warmPostImports: Array<Promise<unknown>> = [
-        import('three/tsl'),
+        tslModPromise,
         import('three/examples/jsm/tsl/display/BloomNode.js'),
       ];
       if (quality().msaa && quality().preset === 'ultra') {
         warmPostImports.push(import('three/examples/jsm/tsl/display/SMAANode.js'));
       }
       void Promise.allSettled(warmPostImports);
-      const webgpuMod = await webgpuModPromise;
+      const [webgpuMod, tslMod] = await Promise.all([
+        webgpuModPromise,
+        tslModPromise.catch(() => null),
+      ]);
       if (this.disposed) return null;
+      if (tslMod) this.webGpuTslModules = { webgpu: webgpuMod, tsl: tslMod };
 
       webgpuRenderer = new webgpuMod.WebGPURenderer({
         canvas,
@@ -295,6 +305,26 @@ export class ThreeDevice {
 
     cancelWebGlRelease(canvas);
     patchWebGl2PackedVec3VertexFormat(glRenderer.getContext?.() as WebGL2RenderingContext | undefined);
+    // Three.js WebGLRenderer.compileAsync polls materials with an uncancellable setTimeout(10ms)
+    // that reads `properties.get(mat).currentProgram.isReady()`. Disposing glRenderer while
+    // compileAsync is still in flight resets `properties` to an empty WeakMap and triggers an
+    // uncaught TypeError from the orphan timer. Track in-flight compiles and defer teardown until
+    // they drain.
+    if (typeof glRenderer.compileAsync === 'function') {
+      const rawCompileAsync = glRenderer.compileAsync.bind(glRenderer);
+      glRenderer.compileAsync = (scene, camera, targetScene) => {
+        if (this.disposed) return Promise.resolve(scene);
+        const pending = Promise.resolve(rawCompileAsync(scene, camera, targetScene));
+        this.inFlightWebGlCompiles.add(pending);
+        void pending.finally(() => {
+          this.inFlightWebGlCompiles.delete(pending);
+          if (this.disposed && this.inFlightWebGlCompiles.size === 0) {
+            this.finalizeWebGlDispose();
+          }
+        });
+        return pending;
+      };
+    }
     glRenderer.outputColorSpace = THREE.SRGBColorSpace;
     glRenderer.toneMapping = THREE.ACESFilmicToneMapping;
     glRenderer.toneMappingExposure = computeImagingExposure(quality.mainImaging);
@@ -309,6 +339,24 @@ export class ThreeDevice {
     return glRenderer as unknown as UnifiedRenderer;
   }
 
+  private finalizeWebGlDispose(): void {
+    const glRenderer = this.pendingDisposeWebgl;
+    if (!glRenderer) return;
+    this.pendingDisposeWebgl = null;
+    try {
+      glRenderer.dispose();
+    } catch {
+      // ignore partial WebGL dispose errors
+    }
+    releaseWebGlContext(glRenderer.domElement, () => {
+      try {
+        if (!glRenderer.getContext().isContextLost?.()) glRenderer.forceContextLoss?.();
+      } catch {
+        // ignore environments without WEBGL_lose_context
+      }
+    });
+  }
+
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
@@ -319,22 +367,14 @@ export class ThreeDevice {
       this.webgpuRenderer.backend?.device?.removeEventListener?.('uncapturederror', this.handleWebGpuError);
       disposeWebGpuRendererCleanly(this.webgpuRenderer);
     } else if (this.webglRenderer) {
-      const glRenderer = this.webglRenderer;
-      try {
-        glRenderer.dispose();
-      } catch {
-        // ignore partial WebGL dispose errors
+      this.pendingDisposeWebgl = this.webglRenderer;
+      if (this.inFlightWebGlCompiles.size === 0) {
+        this.finalizeWebGlDispose();
       }
-      releaseWebGlContext(glRenderer.domElement, () => {
-        try {
-          if (!glRenderer.getContext().isContextLost?.()) glRenderer.forceContextLoss?.();
-        } catch {
-          // ignore environments without WEBGL_lose_context
-        }
-      });
     }
     this.pmremGenerator = null;
     this.webgpuRenderer = null;
     this.webglRenderer = null;
+    this.webGpuTslModules = null;
   }
 }

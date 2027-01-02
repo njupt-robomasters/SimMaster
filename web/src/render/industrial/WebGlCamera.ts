@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import {
-  CameraTargets, hideExcludedObjectsForIndustrialPass, restoreHiddenObjects, type CameraFrame,
+  CameraTargets, hideExcludedObjectsForIndustrialPass, pauseShadowUpdatesForIndustrialPass,
+  restoreHiddenObjects, restoreShadowUpdatesForIndustrialPass,
+  type CameraFrame, type HiddenObjectRecord, type SavedShadowUpdates,
 } from './CameraTargets';
 import type { IndustrialFrameEncoder } from './IndustrialFrameEncoder';
 import { WebGlPixelReadback } from './WebGlPixelReadback';
@@ -8,15 +10,28 @@ import {
   INDUSTRIAL_POST_VERTEX_SHADER, INDUSTRIAL_POST_FRAGMENT_SHADER, INDUSTRIAL_BAYER_POST_FRAGMENT_SHADER,
 } from './WebGlShaders';
 
-/** Synchronous WebGL reads arrive bottom-up. Async PBO reads are flipped by the shader. */
+/** Synchronous WebGL reads arrive bottom-up. Async PBO reads are flipped by the shader,
+ * so bottom-up scratch buffers are allocated lazily only when sync fallback is actually needed. */
 export class WebGlCameraTargets extends CameraTargets<THREE.WebGLRenderTarget> {
-  readonly rgbaBottomUp: Uint8Array<ArrayBuffer>;
-  readonly bayerBottomUp: Uint8Array<ArrayBuffer>;
+  private _rgbaBottomUp: Uint8Array<ArrayBuffer> | null = null;
+  private _bayerBottomUp: Uint8Array<ArrayBuffer> | null = null;
 
   constructor(width: number, height: number, samples: number) {
     super(THREE.WebGLRenderTarget, width, height, samples);
-    this.rgbaBottomUp = new Uint8Array(width * height * 4);
-    this.bayerBottomUp = new Uint8Array(width * height);
+  }
+
+  get rgbaBottomUp(): Uint8Array<ArrayBuffer> {
+    return (this._rgbaBottomUp ??= new Uint8Array(this.width * this.height * 4));
+  }
+
+  get bayerBottomUp(): Uint8Array<ArrayBuffer> {
+    return (this._bayerBottomUp ??= new Uint8Array(this.width * this.height));
+  }
+
+  override dispose(): void {
+    super.dispose();
+    this._rgbaBottomUp = null;
+    this._bayerBottomUp = null;
   }
 }
 
@@ -59,6 +74,8 @@ function createCameraPost() {
 
 export class WebGlCamera {
   private readonly readback = new WebGlPixelReadback();
+  private readonly hiddenScratch: HiddenObjectRecord[] = [];
+  private readonly savedShadows: SavedShadowUpdates = { lights: [] };
   private post: ReturnType<typeof createCameraPost> | null = null;
 
   constructor(private readonly encoder: IndustrialFrameEncoder) {}
@@ -67,20 +84,21 @@ export class WebGlCamera {
     this.readback.poll(renderer, targets, this.encoder);
   }
 
-  capture(frame: CameraFrame, renderer: THREE.WebGLRenderer, targets: WebGlCameraTargets): void {
+  capture(frame: CameraFrame, renderer: THREE.WebGLRenderer, targets: WebGlCameraTargets): boolean {
     const post = this.post ??= createCameraPost();
     const { width, height } = targets;
     const packed = this.encoder.codec === 'bayer_rg8' ? targets.packed : null;
     const target = packed ?? targets.ldr;
     const pass = packed ? post.bayer : post.rgba;
-    const source = packed ? targets.bayerBottomUp : targets.rgbaBottomUp;
     const mode = this.readback.prepare(renderer, targets, Boolean(packed));
-    if (mode === 'busy') return;
+    if (mode === 'busy') return false;
 
     const prevTarget = renderer.getRenderTarget();
     const prevExposure = renderer.toneMappingExposure;
     const prevToneMapping = renderer.toneMapping;
-    const hidden = hideExcludedObjectsForIndustrialPass(frame.scene, frame.localRobotId);
+    pauseShadowUpdatesForIndustrialPass(frame.scene, renderer, this.savedShadows);
+    const hidden = hideExcludedObjectsForIndustrialPass(frame.scene, frame.localRobotId, this.hiddenScratch);
+    let syncSource: Uint8Array | null = null;
     try {
       renderer.setRenderTarget(targets.hdr);
       if (typeof renderer.clear === 'function') renderer.clear();
@@ -102,14 +120,17 @@ export class WebGlCamera {
       renderer.setRenderTarget(target);
       renderer.render(pass.scene, post.camera);
       if (mode === 'pbo') {
-        if (this.readback.submit(frame)) return;
+        if (this.readback.submit(frame)) return true;
         // A failed fence requires another draw without the PBO's shader flip.
         u.uFlipY.value = 0;
         renderer.render(pass.scene, post.camera);
       }
-      renderer.readRenderTargetPixels(target, 0, 0, target.width, height, source);
+      syncSource = packed ? targets.bayerBottomUp : targets.rgbaBottomUp;
+      renderer.readRenderTargetPixels(target, 0, 0, target.width, height, syncSource);
     } finally {
       restoreHiddenObjects(hidden);
+      hidden.length = 0;
+      restoreShadowUpdatesForIndustrialPass(renderer, this.savedShadows);
       renderer.setRenderTarget(prevTarget);
       renderer.toneMapping = prevToneMapping;
       renderer.toneMappingExposure = prevExposure;
@@ -119,10 +140,11 @@ export class WebGlCamera {
     const rowBytes = target.width * 4;
     for (let y = 0; y < height; y++) {
       const start = (height - 1 - y) * rowBytes;
-      dst.set(source.subarray(start, start + rowBytes), y * rowBytes);
+      dst.set(syncSource.subarray(start, start + rowBytes), y * rowBytes);
     }
     if (packed) this.encoder.emitBayer(targets, frame);
     else this.encoder.emitRgba(targets, frame);
+    return true;
   }
 
   reset(): void { this.readback.reset(); }

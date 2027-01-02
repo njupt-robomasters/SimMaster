@@ -4,11 +4,44 @@
  * a switch that supersedes another before the first decode completes.
  */
 type Decoded = Uint8Array | ImageBitmap;
-const sharedBitmaps = new WeakSet<object>();
+
+interface SharedBitmapState {
+  bitmap: ImageBitmap;
+  inPool: boolean;
+  holders: number;
+  closed: boolean;
+}
+
+const sharedBitmaps = new WeakMap<object, SharedBitmapState>();
+
+function closeBitmapOnce(state: SharedBitmapState): void {
+  if (state.closed) return;
+  state.closed = true;
+  try {
+    state.bitmap.close();
+  } catch {
+    // ignore already-closed ImageBitmap
+  }
+}
+
 export const isSharedBitmap = (image: object): boolean => sharedBitmaps.has(image);
+
+export function retainSharedBitmap(image: object): void {
+  const state = sharedBitmaps.get(image);
+  if (state) state.holders += 1;
+}
+
+export function releaseSharedBitmap(image: object): void {
+  const state = sharedBitmaps.get(image);
+  if (!state) return;
+  state.holders = Math.max(0, state.holders - 1);
+  if (!state.inPool && state.holders === 0) closeBitmapOnce(state);
+}
+
 interface Entry {
   ready: Promise<Decoded>;
   bytes: number;
+  bitmapState?: SharedBitmapState;
 }
 
 export class DecodedAssetPool {
@@ -41,16 +74,22 @@ export class DecodedAssetPool {
         if (!(value instanceof Uint8Array)) value.close();
         return;
       }
-      if (!(value instanceof Uint8Array)) sharedBitmaps.add(value);
+      if (!(value instanceof Uint8Array)) {
+        const state: SharedBitmapState = { bitmap: value, inPool: true, holders: 0, closed: false };
+        sharedBitmaps.set(value, state);
+        entry.bitmapState = state;
+      }
       entry.bytes = value instanceof Uint8Array ? value.byteLength : value.width * value.height * 4;
       this.bytes += entry.bytes;
-      // Drop only the cache's reference. A live renderer may still own a view
-      // of these bytes or use the bitmap to recreate a texture after a resize.
       for (const [id, candidate] of this.entries) {
         if (this.bytes <= this.byteLimit) break;
-        if (!candidate.bytes) continue;
+        if (id === key || !candidate.bytes) continue;
         this.bytes -= candidate.bytes;
         this.entries.delete(id);
+        if (candidate.bitmapState) {
+          candidate.bitmapState.inPool = false;
+          if (candidate.bitmapState.holders === 0) closeBitmapOnce(candidate.bitmapState);
+        }
       }
     }, () => this.entries.delete(key));
     return entry.ready as Promise<T>;
@@ -59,9 +98,10 @@ export class DecodedAssetPool {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    for (const [key, entry] of this.entries) {
-      if (key.startsWith('image:') && entry.bytes) {
-        void entry.ready.then(value => (value as ImageBitmap).close());
+    for (const entry of this.entries.values()) {
+      if (entry.bitmapState) {
+        entry.bitmapState.inPool = false;
+        if (entry.bitmapState.holders === 0) closeBitmapOnce(entry.bitmapState);
       }
     }
     this.entries.clear();

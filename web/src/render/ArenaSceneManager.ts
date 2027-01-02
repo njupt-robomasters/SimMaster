@@ -21,12 +21,8 @@ import { SceneCache, SceneDisposals } from './scene/SceneResources';
 export type { ArenaAssetSource } from './scene/ArenaAssets';
 export { computeFieldHalfExtents } from './scene/ArenaContents';
 export {
-  computeStationChamberLampIntensity,
   type DetachedDevicePropJoint,
   extractDevicePropJoints,
-  STATION_CHAMBER_LAMP_DECAY,
-  STATION_CHAMBER_LAMP_DISTANCE,
-  STATION_CHAMBER_LAMP_MAX_INTENSITY,
 } from './scene/ArenaProps';
 export {
   type FloorPrintManifestJson,
@@ -183,6 +179,7 @@ export class ArenaSceneManager {
 
   // A venue-only change must leave the field, prop animation and 8K atlas in place.
   private async switchVenue(venueId: string, epoch: number): Promise<void> {
+    const previousVenueId = this.activeVenueId;
     this.activeVenueId = venueId;
     this.lastArenaLoadFromCache = true;
     if (venueId === 'none' || this.hasVenue(venueId)) {
@@ -191,15 +188,20 @@ export class ArenaSceneManager {
       return;
     }
 
-    const venue = await this.catalog.loadVenue(venueId);
-    if (epoch !== this.loadEpoch) return;
-    this.clearVenue();
-    if (venue) {
-      this.mountVenue(venueId, venue.scene);
-      this.lastVenueReused = false;
-      this.envAndLighting.syncExplicitEnvMaps();
+    try {
+      const venue = await this.catalog.loadVenue(venueId);
+      if (epoch !== this.loadEpoch) return;
+      this.clearVenue();
+      if (venue) {
+        this.mountVenue(venueId, venue.scene);
+        this.lastVenueReused = false;
+        this.envAndLighting.syncExplicitEnvMaps();
+      }
+      this.venueGroup.visible = true;
+    } catch (error) {
+      if (epoch === this.loadEpoch) this.activeVenueId = previousVenueId;
+      throw error;
     }
-    this.venueGroup.visible = true;
   }
 
   private activate(contents: ArenaContents): void {
@@ -244,9 +246,18 @@ export class ArenaSceneManager {
 
     // Hiding or restoring the cached venue also supersedes an older asynchronous decode.
     const epoch = ++this.loadEpoch;
-    this.pendingLoad = this.assembleArena(arenaId, targetVenue, epoch, onDecode).finally(() => {
-      if (epoch === this.loadEpoch) this.pendingLoad = null;
-    });
+    this.pendingLoad = this.assembleArena(arenaId, targetVenue, epoch, onDecode)
+      .catch(error => {
+        // Never leave activeArenaId/activeVenueId locked to a failed load so retries can proceed.
+        if (epoch === this.loadEpoch) {
+          this.activeArenaId = '';
+          this.activeVenueId = '';
+        }
+        throw error;
+      })
+      .finally(() => {
+        if (epoch === this.loadEpoch) this.pendingLoad = null;
+      });
     return this.pendingLoad;
   }
 

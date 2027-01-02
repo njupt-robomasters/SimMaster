@@ -7,7 +7,6 @@ import {
   type IRenderBackend,
   type RenderBackendId,
   type RenderFrameState,
-  type RenderPropState,
   type RenderQualityConfig,
   type RenderStats,
   type RobotModelProgress,
@@ -16,7 +15,7 @@ import { ArenaSceneManager } from './ArenaSceneManager';
 import { AssetModelLoader } from './AssetModelLoader';
 import { FramePresentation } from './FramePresentation';
 import { IndustrialCameraStreamer, type WebGpuOffscreenCaptureHandle } from './IndustrialCameraStreamer';
-import { MonotonicFrameClock } from './RenderFrameEncoder';
+import { MonotonicFrameClock, normalizeRenderPropState } from './RenderFrameEncoder';
 import type { RenderBackendFactoryOptions } from './RenderBackendRegistry';
 import { RobotVisualRigManager } from './RobotVisualRig';
 import { computeImagingExposure } from './three/CameraImaging';
@@ -36,30 +35,11 @@ export {
   computePeakBloomExcess, shouldUsePostPipeline,
 } from './three/ThreePostPipeline';
 
+export { normalizeRenderPropState } from './RenderFrameEncoder';
+
 export interface ThreeJsRenderBackendOptions extends RenderBackendFactoryOptions {
   /** The viewport handles WebGPU fallback on a fresh canvas. */
   preferredBackend?: 'three-webgpu' | 'three-webgl2';
-}
-
-/** Keep the idle menu's energy mechanism dark without touching live props. */
-export function normalizeRenderPropState(frame: RenderFrameState): RenderPropState {
-  const isMenuOrbitIdle =
-    frame.robots.length === 0 &&
-    frame.projectiles.length === 0 &&
-    !frame.industrialCamera &&
-    frame.cameraMode === 3 &&
-    frame.menuOrbit === true;
-  if (!isMenuOrbitIdle) {
-    return frame.props;
-  }
-  return {
-    ...frame.props,
-    powerRuneTeam: 'none',
-    powerRuneLitMask: 0,
-    powerRuneLockedMask: 0,
-    redCoreStage: 0,
-    blueCoreStage: 0,
-  };
 }
 
 function arenaQualityKey(quality: RenderQualityConfig): string {
@@ -94,6 +74,8 @@ export class ThreeJsRenderBackend implements IRenderBackend {
   private lastArenaQualityKey = '';
   private initialShadowMapBaked = false;
   private renderedInCurrentTick = false;
+  private industrialOverwroteTrails = false;
+  private lastMainImaging: CameraImagingPreset | null = null;
   private disposed = false;
 
   constructor(options: ThreeJsRenderBackendOptions = {}) {
@@ -201,7 +183,6 @@ export class ThreeJsRenderBackend implements IRenderBackend {
       await this.arenaManager.loadArena(arenaId, venueId, onDecode);
       if (this.disposed || epoch !== this.sceneEpoch) return;
       this.lastArenaQualityKey = '';
-      this.prewarmCache.reset();
       this.frameClock.reset();
       this.applyQualityInternal();
     } finally {
@@ -314,28 +295,15 @@ export class ThreeJsRenderBackend implements IRenderBackend {
     const previewAimbot = Boolean(q.previewAimbotCamera && frame.industrialCamera);
     const activeImaging = previewAimbot ? q.aimbotImaging : q.mainImaging;
     const exposure = this.applyExposure(activeImaging);
+    this.lastMainImaging = activeImaging;
+    this.industrialOverwroteTrails = false;
 
-    const inspectOverride =
-      typeof globalThis !== 'undefined'
-        ? (globalThis as {
-            __SIMMASTER_RENDER_OVERRIDE__?: {
-              camera?: RenderFrameState['mainCamera'];
-              props?: Partial<RenderPropState>;
-            };
-          }).__SIMMASTER_RENDER_OVERRIDE__
-        : undefined;
-
-    const activeCamPose =
-      inspectOverride?.camera ??
-      (previewAimbot && frame.industrialCamera ? frame.industrialCamera : frame.mainCamera);
+    const activeCamPose = previewAimbot && frame.industrialCamera ? frame.industrialCamera : frame.mainCamera;
     positionCamera(activeCamPose, this.mainCamera);
 
     this.telemetry.beginWork();
     try {
-      const baseProps = normalizeRenderPropState(frame);
-      const effectiveProps = inspectOverride?.props
-        ? { ...baseProps, ...inspectOverride.props }
-        : baseProps;
+      const effectiveProps = normalizeRenderPropState(frame);
       const safeTimestampMs = this.frameClock.normalize(frame.timestampMs);
       this.arenaManager?.updateFrame(
         this.mainCamera.position,
@@ -388,10 +356,11 @@ export class ThreeJsRenderBackend implements IRenderBackend {
               canvas: this.canvas,
               renderer: this.renderer,
               isPreviewingAimbot: previewAimbot,
+              modules: this.device.webGpuModules,
             }
           : null;
 
-      this.industrialStreamer.captureIfDue(
+      this.industrialOverwroteTrails = this.industrialStreamer.captureIfDue(
         this.scene,
         frame.industrialCamera,
         effectiveAimbotImaging,
@@ -412,7 +381,18 @@ export class ThreeJsRenderBackend implements IRenderBackend {
     if (this.canvas.width <= 0 || this.canvas.height <= 0) return null;
     try {
       if (!this.hasPresentedFrame()) return null;
-      if (!this.renderedInCurrentTick) this.post.redraw();
+      if (!this.renderedInCurrentTick) {
+        if (this.industrialOverwroteTrails && this.lastMainImaging) {
+          this.arenaManager?.getProjectileRenderer().exposeTrails(
+            this.mainCamera.position,
+            this.lastMainImaging,
+            this.mainCamera,
+            this.lastMainImaging.ispProfile !== 'hikvision-low-exp',
+          );
+          this.industrialOverwroteTrails = false;
+        }
+        this.post.redraw();
+      }
       return this.canvas;
     } catch {
       return null;
