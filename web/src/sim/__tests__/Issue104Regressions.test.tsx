@@ -414,23 +414,8 @@ describe('Issue #104 Regressions', () => {
     }
     expect(world.getRobotState(7)!.isFolded).toBe(false);
 
-    // boostCap has zero speed boost
-    const baseWorld = new KinematicFallbackWorld();
-    const boostWorld = new KinematicFallbackWorld();
-    baseWorld.setArena('lab_flat');
-    boostWorld.setArena('lab_flat');
-    baseWorld.spawnRobot(3, registry.getSync('wheel_leg'), { position: vec3(0, 0, 0.2), yawRad: 0 });
-    boostWorld.spawnRobot(3, registry.getSync('wheel_leg'), { position: vec3(0, 0, 0.2), yawRad: 0 });
-    for (let i = 0; i < 50; i++) {
-      const common = {
-        ...EMPTY_DIRECT_INPUT,
-        moveForward: 1,
-        cameraMode: 1 as const,
-      };
-      baseWorld.step(3, 0.02, 0.02, { ...common, boostCap: false }, false, false);
-      boostWorld.step(3, 0.02, 0.02, { ...common, boostCap: true }, false, false);
-    }
-    expect(boostWorld.getRobotState(3)!.position.x).toBeCloseTo(baseWorld.getRobotState(3)!.position.x, 5);
+    // Obsolete manual boostCap field is completely removed from DirectControlInput
+    expect('boostCap' in EMPTY_DIRECT_INPUT).toBe(false);
   });
 
   it('locks auto-aim fire verification to targetId, applies projectile radius to hull occlusion, and keeps HIL SHM alive across 1.2s WS jitter', () => {

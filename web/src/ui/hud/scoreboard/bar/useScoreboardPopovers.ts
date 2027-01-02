@@ -178,13 +178,15 @@ export function useScoreboardPopovers(
 
   const commitRoundEditor = () => {
     if (!roundEditor) return;
+    const parsedTot = Number.parseInt(roundEditor.totDraft.trim(), 10);
     const tot = Math.max(
       1,
-      Math.min(99, Number.parseInt(roundEditor.totDraft.trim(), 10) || Math.max(1, snapshot.totalRounds)),
+      Math.min(99, Number.isFinite(parsedTot) ? parsedTot : Math.max(1, snapshot.totalRounds)),
     );
+    const parsedCur = Number.parseInt(roundEditor.curDraft.trim(), 10);
     const cur = Math.max(
       1,
-      Math.min(tot, Number.parseInt(roundEditor.curDraft.trim(), 10) || Math.max(1, snapshot.currentRound)),
+      Math.min(tot, Number.isFinite(parsedCur) ? parsedCur : Math.max(1, snapshot.currentRound)),
     );
     onScoreEdit?.('rounds', cur, tot);
     if (!onScoreEdit) dispatchReferee?.('set-rounds', cur, tot);

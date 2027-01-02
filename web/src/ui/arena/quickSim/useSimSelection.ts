@@ -84,7 +84,7 @@ export function useControlMode(
   // Browsers keep the desktop handoff. A connecting shell can still retry.
   const showModeSelector = hasLocal && (mcuClickable || !capabilities.isElectronShell);
   const handleWakeup = () => invokeLocalClientWakeup(commands, pushToast, language === 'en-US');
-  const handleDownload = () => notifyDesktopClientDownload(pushToast, language === 'en-US');
+  const handleDownload = () => notifyDesktopClientDownload(pushToast, language === 'en-US', commands);
 
   function selectMcu() {
     if (!hasLocal) return;

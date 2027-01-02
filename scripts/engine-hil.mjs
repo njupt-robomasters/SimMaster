@@ -8,6 +8,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { startEngine } from './engine-contract.mjs';
 import { usbDevice } from './engine-usb.mjs';
 import { verifyLidar } from './engine-lidar.mjs';
+import { launchOpenOcd } from './mcu-debug-client.mjs';
+import { parseArgs as engineArgs } from './build-engine.mjs';
 import { root } from './mcu-lab.mjs';
 
 async function tcl(port, query) {
@@ -86,7 +88,7 @@ async function verifyArenaReset(client) {
   console.log('OK  remote collision proxy retained on MCU attach and removed on new match');
 }
 
-async function verifyHil(client, debug) {
+async function verifyHil(client, debug, work, binary) {
   const selected = await client.call('sim.startArena', arena, 'engine.statePush');
   assert.deepEqual(selected.mcuBoards, [], 'Selecting the body must not load its controller');
   client.send('sim.refereeSync', {
@@ -98,7 +100,7 @@ async function verifyHil(client, debug) {
   client.send('mcu.scopeSubscribe', { enabled: true });
   const referee = refereeCapture();
   const status = await client.call('mcu.startHil', {
-    ...arena, backend: 'qemu', boardId: 'gimbal', gdbPort: 0, tclPort: 0, gdbEnabled: debug,
+    ...arena, backend: 'qemu', boardId: 'gimbal', gdbEnabled: debug,
     poseShmVersion: 1, publishHz: 60,
   }, 'mcu.hilStatus', 30000);
   assert.ok(status.running, status.error ?? JSON.stringify(status));
@@ -115,10 +117,24 @@ async function verifyHil(client, debug) {
   client.send('mcu.triggerHit', { reason: 0, armorId: 1, hitPosXMm: -22, hitPosYMm: 33 });
   client.send('mcu.triggerHit', { reason: 0, armorId: 3, hitPosXMm: 72, hitPosYMm: 44 });
   if (debug) {
-    assert.ok(status.gdbPort > 0 && status.tclPort > 0 && status.gdbPort !== status.tclPort, JSON.stringify(status.boards));
-    assert.equal(await tcl(status.tclPort, 'emberprobe_read_scatter version'), '1');
-    assert.equal(await tcl(status.tclPort, 'emberprobe_read_scatter {0xe000ed00 32 1} {0xe0042000 32 1}'), '41c20f41\n13640710');
-    assert.equal(await tcl(status.tclPort, 'halt; poll; resume; poll'), 'halted\nrunning');
+    assert.equal(status.gdbEnabled, true);
+    assert.equal(status.gdbPort, 0);
+    assert.equal(status.tclPort, 0);
+    const configDir = path.join(work, 'config');
+    const swdPort = Number(fs.readFileSync(path.join(configDir, 'swd'), 'utf8').trim());
+    assert.ok(swdPort > 0 && swdPort <= 65535, 'Expected virtual SWD port in config/swd');
+    const { platInfo, proxyDir } = engineArgs([]);
+    const siblingProxy = path.join(path.dirname(path.resolve(binary)), 'openocd_proxy');
+    const resolvedProxy = fs.existsSync(path.join(siblingProxy, 'bin', platInfo.openOcdBin)) ? siblingProxy : proxyDir;
+    const ocd = await launchOpenOcd(resolvedProxy, platInfo.openOcdBin, configDir, { cwd: work, env: process.env });
+    try {
+      assert.ok(ocd.gdbPort > 0 && ocd.tclPort > 0 && ocd.gdbPort !== ocd.tclPort);
+      assert.equal(await tcl(ocd.tclPort, 'emberprobe_read_scatter version'), '1');
+      assert.equal(await tcl(ocd.tclPort, 'emberprobe_read_scatter {0xe000ed00 32 1} {0xe0042000 32 1}'), '41c20f41\n13640710');
+      assert.equal(await tcl(ocd.tclPort, 'halt; poll; resume; poll'), 'halted\nrunning');
+    } finally {
+      await ocd.stop().catch(() => {});
+    }
   }
   let previous = 0, count = 0, pose;
   client.send('mcu.vt13', { mode: 1, mouseX: 2, keys: 0 });
@@ -246,8 +262,11 @@ async function verifyCameras(client) {
 async function verifyDualCdcSerial(client) {
   const arena = { arenaId: 'lab_flat', profileId: 'tunnel_sentry', robotId: 7 };
   await client.call('sim.startArena', arena, 'engine.statePush');
+  // Pre-HIL serialPorts must already expose both declared CDC ports while toggle is OFF.
+  const preHil = await client.call('sensors.configure', {}, 'sensors.status');
+  assert.deepEqual(preHil.serialPorts.map(p => p.key), ['main:CDC1', 'main:CDC2'], JSON.stringify(preHil.serialPorts));
   const hil = await client.call('mcu.startHil', {
-    ...arena, backend: 'qemu', boardId: 'main', gdbEnabled: false, gdbPort: 0, tclPort: 0,
+    ...arena, backend: 'qemu', boardId: 'main', gdbEnabled: false,
   }, 'mcu.hilStatus', 30000);
   assert.ok(hil.running, hil.error ?? JSON.stringify(hil));
   try {
@@ -352,7 +371,7 @@ try {
   const welcome = await client.call('engine.hello', client.hello, 'engine.welcome');
   assert.ok(welcome.capabilities.availableMcuBackends.includes('qemu'));
   if (!process.argv.includes('--usb-only')) {
-    await verifyHil(client, !process.argv.includes('--no-debug'));
+    await verifyHil(client, !process.argv.includes('--no-debug'), work, process.argv[2]);
     if (!process.argv.includes('--hil-only')) await verifyLidar(client, true);
     const stopped = await client.call('mcu.stopHil', {}, 'mcu.hilStatus');
     assert.equal(stopped.running, false);

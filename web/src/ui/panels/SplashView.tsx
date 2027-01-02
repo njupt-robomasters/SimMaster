@@ -137,20 +137,19 @@ export function SplashView({
     isElectron,
     isEn,
   );
-  const fallbackAssetLabel =
-    (hasError
+  const allowPreTransferFallback =
+    !hasError &&
+    !readyToEnter &&
+    (!progress || (progress.percent < 50 && progress.downloadedBytes === 0 && !progress.currentFile));
+  const fallbackAssetLabel = allowPreTransferFallback
+    ? isElectron
       ? isEn
-        ? isElectron
-          ? 'Local asset load interrupted'
-          : 'Asset load interrupted'
-        : '资源加载中断'
-      : isElectron
-        ? isEn
-          ? 'Loading local asset manifest…'
-          : '正在读取本地资源清单…'
-        : isEn
-          ? 'Verifying manifest SHA-256 hashes…'
-          : '校验资源清单 SHA-256 哈希…');
+        ? 'Loading local asset manifest…'
+        : '正在读取本地资源清单…'
+      : isEn
+        ? 'Verifying manifest SHA-256 hashes…'
+        : '校验资源清单 SHA-256 哈希…'
+    : '';
 
   return (
     <div
@@ -170,33 +169,59 @@ export function SplashView({
         }}
       />
 
-      {/* Subtle ambient radial glow */}
+      {/* Layered tactical ambient radial glow */}
       <div
         aria-hidden="true"
         className="pointer-events-none fixed inset-0"
         style={{
           background:
-            'radial-gradient(circle at 50% 42%, rgba(0, 180, 216, 0.13) 0%, rgba(5, 9, 17, 0) 58%)',
+            'radial-gradient(circle at 50% 38%, rgba(0, 196, 240, 0.18) 0%, rgba(5, 9, 17, 0) 56%), radial-gradient(circle at 30% 34%, rgba(230, 57, 70, 0.08) 0%, rgba(5, 9, 17, 0) 44%), radial-gradient(circle at 72% 36%, rgba(244, 162, 97, 0.07) 0%, rgba(5, 9, 17, 0) 42%)',
         }}
       />
 
       {/* Centered Minimalist Stack */}
       <div className="relative z-10 flex-1 flex flex-col items-center justify-center px-6 py-8">
-        <div className="w-full max-w-[520px] flex flex-col items-center gap-6">
-          <div className="flex w-full max-w-[460px] flex-col items-center text-center">
+        <div className="w-full max-w-[520px] flex flex-col items-center gap-7">
+          <div className="flex w-full max-w-[500px] flex-col items-center text-center">
             <BrandLogos splash />
             <h1
               data-brand-tagline
               data-splash-tagline
               className={isEn
-                ? 'mt-4 text-[16px] font-semibold tracking-wide text-[#B6E7F4]'
-                : 'mt-4 text-[20px] font-semibold tracking-[0.18em] pl-[0.18em] text-[#B6E7F4]'}
+                ? 'mt-5 text-[21px] sm:text-[23px] font-extrabold tracking-[0.06em] bg-gradient-to-r from-[#F4FAFF] via-[#7EE8FF] to-[#38BDF8] bg-clip-text text-transparent'
+                : 'mt-5 text-[28px] sm:text-[31px] font-extrabold tracking-[0.22em] pl-[0.22em] bg-gradient-to-r from-[#F4FAFF] via-[#7EE8FF] to-[#38BDF8] bg-clip-text text-transparent'}
+              style={{
+                filter: 'drop-shadow(0 0 18px rgba(0, 198, 255, 0.42)) drop-shadow(0 2px 6px rgba(3, 10, 22, 0.85))',
+              }}
             >
               {t('web.brand.tagline')}
             </h1>
-            <p data-brand-subtitle data-splash-subtitle className="mt-1 text-[13px] tracking-wide text-[#94B6D6]">
-              {t('web.brand.subtitle')}
-            </p>
+            <div className="mt-2.5 flex items-center justify-center gap-3 w-full">
+              <span
+                aria-hidden="true"
+                className="h-[1px] w-10 sm:w-14 shrink-0"
+                style={{
+                  background: 'linear-gradient(90deg, rgba(0, 180, 216, 0) 0%, rgba(126, 232, 255, 0.65) 100%)',
+                }}
+              />
+              <p
+                data-brand-subtitle
+                data-splash-subtitle
+                className={isEn
+                  ? 'text-[14px] sm:text-[15px] font-medium tracking-[0.08em] text-[#CFE6FA]'
+                  : 'text-[14.5px] sm:text-[15.5px] font-medium tracking-[0.14em] pl-[0.14em] text-[#CFE6FA]'}
+                style={{ textShadow: '0 0 14px rgba(56, 189, 248, 0.28)' }}
+              >
+                {t('web.brand.subtitle')}
+              </p>
+              <span
+                aria-hidden="true"
+                className="h-[1px] w-10 sm:w-14 shrink-0"
+                style={{
+                  background: 'linear-gradient(90deg, rgba(126, 232, 255, 0.65) 0%, rgba(244, 162, 97, 0) 100%)',
+                }}
+              />
+            </div>
           </div>
 
           <ChamferPanel

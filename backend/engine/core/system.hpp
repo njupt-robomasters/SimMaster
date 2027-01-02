@@ -23,6 +23,12 @@ Strings arguments(int argc, char **argv);
 fs::path executablePath();
 fs::path executableDir();
 
+struct HostInterface {
+    uint32_t address = 0, mask = 0;
+    bool up = false, loopback = false, pointToPoint = false;
+};
+std::vector<HostInterface> hostInterfaces();
+
 struct LanScope {
     string text = "0.0.0.0";
     uint32_t network = 0, mask = 0;

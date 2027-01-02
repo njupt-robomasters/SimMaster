@@ -93,7 +93,6 @@ function makeDrivingInput(overrides: Partial<DirectControlInput> = {}): DirectCo
     spinTop: false,
     jump: false,
     crouchOrFold: false,
-    boostCap: false,
     cameraMode: 1,
     freeFlyUp: 0,
     freeFlyFast: false,

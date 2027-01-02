@@ -21,7 +21,7 @@ const arena = 'rmuc2027_7v7';
 const mapPath = 'arenas/' + arena + '/minimap.png';
 const bundleId = 'arena_' + arena;
 const snapshot = new RefereeEngine2027(arena).getSnapshot();
-const props = { viewerTeam: 'red' as const, robots: [], minimapVisibility: 1, snapshot };
+const props = { viewerTeam: 'red' as const, robots: [], assistInfoEnhanced: false, snapshot };
 const preview = () => document.querySelector('[data-start-match-minimap-preview] img')?.getAttribute('src');
 const bigMap = () => document.querySelector('[data-bigmap-image]')?.getAttribute('src');
 let root: Root;

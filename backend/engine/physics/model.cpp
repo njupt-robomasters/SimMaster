@@ -9,7 +9,7 @@
 namespace sm {
 void loadMujoco(const fs::path &root) {
 #ifdef _WIN32
-    auto file = root / "runtime" / "mujoco" / "mujoco.dll";
+    auto file = root / "runtime" / "mujoco.dll";
     if (!LoadLibraryExW(file.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32))
         throw std::runtime_error("MuJoCo runtime missing: " + utf8(file));
 #endif

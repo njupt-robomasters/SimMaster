@@ -192,7 +192,7 @@ describe('wheel support and angular momentum', () => {
   const input: DirectControlInput = {
     moveForward: 1, moveRight: 0, gimbalYawDeltaRad: 0, gimbalPitchDeltaRad: 0,
     firePrimary: false, fireSecondary: false, spinTop: true, jump: false,
-    crouchOrFold: false, boostCap: false, cameraMode: 1, freeFlyUp: 0, freeFlyFast: false,
+    crouchOrFold: false, cameraMode: 1, freeFlyUp: 0, freeFlyFast: false,
   };
 
   it.each([[1, true], [10, false]] as const)('coasts beyond the ledge and checks coyote time after %i ticks', (ticks, canJump) => {

@@ -385,7 +385,6 @@ describe('Supercapacitor & Buffer Energy Flow in Real MuJoCo WASM', () => {
         spinTop: true,
         jump: false,
         crouchOrFold: false,
-        boostCap: false,
         cameraMode: 1,
         freeFlyUp: 0,
         freeFlyFast: false,
@@ -470,7 +469,7 @@ describe('Supercapacitor & Buffer Energy Flow in Real MuJoCo WASM', () => {
       session.pushInput({
         moveForward: 1, moveRight: 0, gimbalYawDeltaRad: 0, gimbalPitchDeltaRad: 0,
         firePrimary: false, fireSecondary: false, spinTop: true, jump: false,
-        crouchOrFold: false, boostCap: false, cameraMode: 1, freeFlyUp: 0, freeFlyFast: false,
+        crouchOrFold: false, cameraMode: 1, freeFlyUp: 0, freeFlyFast: false,
       });
       for (let i = 0; i < 60; i++) session.stepFrame(0.016);
       session.setRobotParameters({ superCapEnabled: false });

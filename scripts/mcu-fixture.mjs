@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { connectTcl, openEngine } from './mcu-debug-client.mjs';
+import { connectTcl, launchOpenOcd, openEngine } from './mcu-debug-client.mjs';
 import { archiveTool } from './engine-deps.mjs';
 import { root, readJson, run, seedFirmwareSlot, writeJson } from './mcu-lab.mjs';
 
@@ -43,8 +43,8 @@ export async function fetchFixture(cache, env, { repository, tag, sha256, files 
 }
 
 export function targets(settings) {
-  const dir = path.join(root, 'backend', 'engine', 'boards');
-  const profiles = fs.readdirSync(dir).filter(file => file.endsWith('.board.json')).map(file => readJson(path.join(dir, file)));
+  const dir = path.join(root, 'backend', 'engine', 'manifests');
+  const profiles = fs.readdirSync(dir).filter(file => file.startsWith('board-') && file.endsWith('.json')).map(file => readJson(path.join(dir, file)));
   const selected = new Map();
   for (const scenario of settings.scenarios) for (const board of scenario.boards) {
     if (settings.values.board && board.boardId !== settings.values.board) continue;
@@ -114,16 +114,21 @@ export async function runFixture(settings, target, backend, elf, {
     seedFirmwareSlot(slot, elf);
   }
   const server = await openEngine(settings, dir);
-  let tcl;
+  let tcl, ocd;
   try {
     const start = await server.call('mcu.startHil', {
       arenaId: 'lab_flat', profileId: scenario.profile, robotId: scenario.robotId,
-      backend, boardId: board.boardId, publishHz: 100, gdbEnabled: true, tclPort: 0, gdbPort: 0,
+      backend, boardId: board.boardId, publishHz: 100, gdbEnabled: true,
     }, 'mcu.hilStatus');
     writeJson(path.join(dir, 'start.json'), start);
     const active = start.boards.find(b => b.boardId === board.boardId);
-    assert.ok(start.running && start.backend === backend && active?.gdbConnected, JSON.stringify(start));
-    tcl = await connectTcl(start.tclPort);
+    assert.ok(start.running && start.backend === backend && active?.gdbEnabled && active?.gdbConnected, JSON.stringify(start));
+    assert.equal(start.gdbPort, 0);
+    assert.equal(start.tclPort, 0);
+    ocd = await launchOpenOcd(settings.proxy, settings.spec.openOcdBin, server.config, {
+      cwd: dir, env: settings.env, log: path.join(dir, 'openocd.log'),
+    });
+    tcl = await connectTcl(ocd.tclPort);
     const deadline = Date.now() + 20000;
     while (!(server.pose?.mcuTimeUs >= ticks * 1000) && Date.now() < deadline) await delay(10);
     assert.equal(await tcl.command('halt; poll'), 'halted');
@@ -135,10 +140,13 @@ export async function runFixture(settings, target, backend, elf, {
     assert.ok(result.mcuTimeUs >= ticks * 1000, 'Simulation stalled: ' + JSON.stringify(result));
     assert.ok(words.length === readWords && words.every(Number.isInteger), raw);
     tcl.close();
+    await ocd.stop().catch(() => {});
+    ocd = null;
     await server.call('mcu.stopHil', {}, 'mcu.hilStatus');
     return result;
   } finally {
     tcl?.close();
+    await ocd?.stop().catch(() => {});
     await server.close();
   }
 }

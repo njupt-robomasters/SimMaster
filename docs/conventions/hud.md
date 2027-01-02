@@ -1,6 +1,6 @@
 # HUD 与界面域 · 用户约定与防再犯清单
 
-> 汇总原 `SimMaster` 与当前重构全部持久产品/交互/视觉约定。**本文件是 HUD 与全站界面唯一约定真源，任何改动须先核对本清单，同类问题举一反三一并横扫。** 跨模块硬契约见 [ARCHITECTURE-CONTRACT.md](../ARCHITECTURE-CONTRACT.md)，全站缺陷样本库见 [LIVE-BUG-DOSSIER.md](../LIVE-BUG-DOSSIER.md)。
+> 汇总原 `SimMaster` 与当前重构全部持久产品/交互/视觉约定。**本文件是 HUD 与全站界面唯一约定真源，任何改动须先核对本清单，同类问题举一反三一并横扫。** 跨模块硬契约见 [ARCHITECTURE-CONTRACT.md](../specs/ARCHITECTURE-CONTRACT.md)，全站缺陷样本库见 [LIVE-BUG-DOSSIER.md](../specs/LIVE-BUG-DOSSIER.md)。
 
 ---
 

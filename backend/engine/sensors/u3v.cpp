@@ -2,7 +2,7 @@
 
 namespace sm {
 namespace {
-struct Pipe {
+struct PacketQueue {
     std::deque<Bytes> packets;
     Bytes current;
     size_t offset = 0;
@@ -22,7 +22,7 @@ struct Pipe {
 class U3v final : public Device {
     CameraStream &camera;
     Genicam registers;
-    Pipe replies, events;
+    PacketQueue replies, events;
     Bytes command;
     uint16_t eventId = 0;
     uint64_t block = 0;
@@ -35,10 +35,13 @@ class U3v final : public Device {
     std::array<int,3> sizes{};
     bool last = false;
     bool isImageEndpoint(int ep) const override { return ep == 0x83; }
+    bool pollFast() const override { return camera.usesSharedMemory(); }
+    void setWakeup(std::function<void()> callback) override { camera.setWakeup(std::move(callback)); }
     void discard() {
         image.release();
         pending = pixels = {};
         last = false;
+        markImageAbort();
     }
     void clear(uint8_t ep) override {
         if (ep == 1) command.clear();
@@ -175,6 +178,7 @@ public:
         std::memcpy(trailer.data(),"U3VT",4);
         trailer[6] = uint8_t(trailer.size());
     }
+    ~U3v() override { camera.setWakeup({}); }
 };
 }
 DevicePtr makeU3v(const UsbId &id, CameraStream &camera, const fs::path &xml) {

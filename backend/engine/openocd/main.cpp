@@ -6,19 +6,20 @@ namespace sm {
 namespace {
 volatile std::sig_atomic_t stopping = 0;
 void stop(int) { stopping = 1; }
-
 fs::path resolveConfigDir() {
-    auto engine = executableDir().parent_path().parent_path();
-    auto dir = engine / "user_data";
-    if (auto config = std::getenv("SIMMASTER_CONFIG_DIR")) dir = pathOf(config);
-    else if (lower(utf8(engine.parent_path().filename())) == "resources") {
-        auto desktop = engine.parent_path().parent_path();
+    if (auto config = std::getenv("SIMMASTER_CONFIG_DIR")) return pathOf(config);
+    auto root = executableDir().parent_path().parent_path();
+    for (const auto &dir : {root / "user_data", root / "engine" / "engine" / "user_data"}) {
+        if (fs::is_regular_file(dir / "swd")) return dir;
+    }
+    if (lower(utf8(root.parent_path().filename())) == "resources") {
+        auto desktop = root.parent_path().parent_path();
 #ifdef __APPLE__
         desktop = desktop.parent_path().parent_path();
 #endif
-        dir = desktop / "user_data";
+        return desktop / "user_data";
     }
-    return dir;
+    return root / "user_data";
 }
 
 int endpoint(const fs::path &configDir) {

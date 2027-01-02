@@ -164,6 +164,20 @@ test('reselecting a target cancels outstanding SWD and Tcl writes before the nex
     client.send(Buffer.from([9]));
     assert.deepEqual(await client.read(1), status);
     assert.equal((await target.step()).offline, false);
+    // Verify SWD opcode 14 returns board debug profile JSON directly from QEMU memory.
+    client.send(Buffer.from([14]));
+    assert.deepEqual(await client.read(1), status);
+    let len = 0, shift = 0;
+    for (;;) {
+      const ch = (await client.read(1))[0];
+      len |= (ch & 127) << shift;
+      if (ch < 128) break;
+      shift += 7;
+    }
+    const meta = JSON.parse((await client.read(len)).toString('utf8'));
+    assert.equal(meta.platform, board.platform);
+    assert.equal(meta.debugTarget, board.debugTarget);
+    assert.deepEqual(meta.sectorSizesKiB, board.sectorSizesKiB);
   } finally {
     tcl.socket.destroy();
     swd.socket.destroy();

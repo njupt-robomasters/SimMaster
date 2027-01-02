@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RoomDirectoryEntry } from '@/contracts';
 import { useI18n } from '@/i18n';
 import { useAppStore } from '@/store';
+import { copyTextToClipboard } from '@/ui/common/clipboard';
 import { JoinPasswordModal } from './lobby/CreateRoomModal';
 import { LobbyRoomBrowserView } from './lobby/LobbyRoomBrowserView';
 
@@ -20,6 +21,14 @@ export function UnifiedMultiplayerLobby() {
 
   const [passwordTargetRoom, setPasswordTargetRoom] = useState<RoomDirectoryEntry | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => () => {
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
+  }, []);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -43,10 +52,14 @@ export function UnifiedMultiplayerLobby() {
     (text: string, key: string) => {
       void (async () => {
         try {
-          await navigator.clipboard.writeText(text);
+          await copyTextToClipboard(text);
           setCopiedKey(key);
           pushToast('success', t('web.common.copied'));
-          window.setTimeout(() => setCopiedKey((cur) => (cur === key ? null : cur)), 1500);
+          if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+          copyTimerRef.current = window.setTimeout(() => {
+            copyTimerRef.current = null;
+            setCopiedKey((cur) => (cur === key ? null : cur));
+          }, 1500);
         } catch {
           pushToast('info', text);
         }

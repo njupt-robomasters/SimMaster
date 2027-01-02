@@ -1,9 +1,9 @@
 # Third-Party Licenses, Asset Attributions & Trademark Notices
 
 > **许可范围**
-> - 除另有标注外，**SimMaster 源代码、构建与打包脚本、通信协议与原创文档**采用 [MIT License](./LICENSE)。`backend/qemu-mcu/` 中标有 `SPDX-License-Identifier: GPL-2.0-or-later` 的源码按 **GPL-2.0-or-later** 分发。
+> - 除另有标注外，**SimMaster 源代码、构建与打包脚本、通信协议与原创文档**采用 [MIT License](./LICENSE)。`backend/qemu/` 中标有 `SPDX-License-Identifier: GPL-2.0-or-later` 的源码按 **GPL-2.0-or-later** 分发。
 > - **源自 DJI / RoboMaster 官方图纸与高校战队开源机械结构的 3D 赛场、道具与战车衍生资产**（`assets/arenas/`、`assets/robots/`）沿用 **CC BY-NC-SA 4.0**（署名-非商业-相同方式共享），**严禁商用**。
-> - **桌面发行包**在 `licenses/` 提供 Chromium、Electron 和 Koffi 许可。独立及桌面内置引擎的许可统一收录在各自的 `licenses/engine.txt` 与 `licenses/qemu.txt`。详见[第 3 节](#3-单片机协同仿真与虚拟调试组件)。
+> - **桌面发行包**在 `licenses/` 提供 Chromium、Electron 和 Koffi 许可。独立及桌面内置引擎的许可统一收录在各自的 `licenses/engine.txt`、`licenses/qemu.txt` 与 `licenses/render.txt`。详见[第 2–3 节](#2-原生-3d-光追渲染器render--c17--hlsl)。
 
 ---
 
@@ -60,7 +60,7 @@
 | stb_image | f056911 | MIT / Public Domain | Copyright (c) 2017 Sean Barrett · https://github.com/nothings/stb |
 | DirectX Shader Compiler (`dxcompiler.dll`, `dxil.dll`, Windows) | Windows SDK 10.0.26100 | NCSA / MIT-style | Copyright (c) Microsoft Corporation · https://github.com/microsoft/DirectXShaderCompiler |
 
-> **Apache-2.0 Notice**：`render` 与本地物理引擎分别集成基于 Apache License 2.0 发布的 DiligentCore 与 MuJoCo，完整协议文本见随附 `licenses/engine.txt` 或 https://www.apache.org/licenses/LICENSE-2.0 。
+> **Apache-2.0 Notice**：`render` 与本地物理引擎分别集成基于 Apache License 2.0 发布的 DiligentCore 与 MuJoCo，完整协议文本分别见随附 `licenses/render.txt`、`licenses/engine.txt` 或 https://www.apache.org/licenses/LICENSE-2.0 。
 
 ---
 
@@ -71,8 +71,8 @@ This software is based in part on the work of the Independent JPEG Group.
 独立包根目录和桌面包的 `resources/engine/` 采用同一布局。macOS 对应 `SimMaster.app/Contents/Resources/engine/`。第 1.3 节各库的授权文本与通用 GPL-2.0 全文收录在 `licenses/engine.txt`。
 
 - **rmpp 出厂固件** 由 [南京邮电大学 Potential 战队](https://github.com/njupt-robomasters/rmpp) 提供。2027 版适配裁判通信协议，打包时移除 DWARF 调试信息并保留 ELF 符号表。选装的原始 ELF 与哈希清单位于 桌面包的 `resources/firmware/original/`。固件权利归对应作者所有。
-- **[QEMU](https://www.qemu.org/) 9.2.4** 包含 SimMaster STM32 机器和 TCG，主程序采用 GPL-2.0-or-later。按 `runtime/qemu/NOTICE` 的完整 Source SHA-256 查找[源码归档](https://github.com/njupt-robomasters/SimMaster/releases/tag/qemu-sources)，跨平台 `SimMaster-QEMU-Source-<sourceHash8>.zip` 附对应源码、构建脚本、依赖及校验记录。
-- **QEMU 依赖** 包括 dtc `b6910bec`。Apple Silicon 包还静态链接 GLib 2.82.5、proxy-libintl 0.4、PCRE2 10.45 与 libffi 3.4.8。各组件的来源与哈希见 `runtime/qemu/NOTICE`。QEMU 与 dtc 同用 `licenses/engine.txt` 的 GPL-2.0，库及其他依赖许可见 `licenses/qemu.txt`。
+- **[QEMU](https://www.qemu.org/) 9.2.4** 包含 SimMaster STM32 机器和 TCG，主程序采用 GPL-2.0-or-later。按 `licenses/qemu.txt` 顶部 NOTICE 区块的完整 Source SHA-256 查找[源码归档](https://github.com/njupt-robomasters/SimMaster/releases/tag/qemu-sources)，跨平台 `SimMaster-QEMU-Source-<sourceHash8>.zip` 附对应源码、构建脚本、依赖及校验记录。
+- **QEMU 依赖** 包括 dtc `b6910bec`。Apple Silicon 包还静态链接 GLib 2.82.5、proxy-libintl 0.4、PCRE2 10.45 与 libffi 3.4.8。各组件的来源、哈希与库依赖许可统一收录在 `licenses/qemu.txt`，QEMU 与 dtc 适用的 GPL-2.0 全文见 `licenses/engine.txt`。
 - **OpenOCD 配置脚本** 与本项目的虚拟调试桥 `openocd_proxy/bin/openocd` 配套使用。发行包选用 [Sysprogs OpenOCD 0.12.0](https://github.com/sysprogs/openocd)（2025-12-11）的 STM32F4/H7、接口与 Tcl 依赖，适用 GPL-2.0-or-later。仓库内 NanoXplore 两份配置适用 `BSD-3-Clause.txt`。`interface/simmaster.cfg` 为本项目原创。
 
 ---

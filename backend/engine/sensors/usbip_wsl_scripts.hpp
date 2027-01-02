@@ -42,9 +42,7 @@ dir=$(mktemp -d /run/simmaster-usbip.XXXXXXXX)
 pid=
 cleanup() {
     if test -n "$pid"; then kill "$pid" 2>/dev/null || :; wait "$pid" 2>/dev/null || :; fi
-    rm -f "$dir/result" "$dir/failed"
-    rmdir "$dir/client" 2>/dev/null || :
-    rmdir "$dir"
+    rm -rf -- "$dir"
 }
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
@@ -112,5 +110,30 @@ for n do
     test ! -L "$n"
     chmod 0666 "$n"
 done
+)SH";
+// Target prefixes (/dev/video*, /dev/ttyACM*) must stay synchronized with usbip_nodes.cpp:validTarget().
+inline constexpr auto linkNode = R"SH(
+set -eu
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+if test -L "$1"; then
+    old=$(readlink "$1")
+    test "$old" != "$2" || exit 0
+    case "$old" in /dev/video*) id=${old#/dev/video};; /dev/ttyACM*) id=${old#/dev/ttyACM};; *) exit 1;; esac
+    case "$id" in ''|*[!0-9]*) exit 1;; esac
+    test ! -e "$1"
+    rm -- "$1"
+fi
+ln -sT -- "$2" "$1"
+)SH";
+inline constexpr auto unlinkNode = R"SH(
+set -eu
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+test -L "$1" || exit 0
+actual=$(readlink "$1")
+test -z "$2" || test "$2" = "$actual" || exit 0
+case "$actual" in /dev/video*) id=${actual#/dev/video};; /dev/ttyACM*) id=${actual#/dev/ttyACM};; *) exit 0;; esac
+case "$id" in ''|*[!0-9]*) exit 0;; esac
+rm -- "$1"
+echo removed
 )SH";
 } // namespace sm::usbip::script

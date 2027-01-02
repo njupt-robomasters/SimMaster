@@ -42,15 +42,12 @@ void Probe::exchange(uint8_t opcode, View data) {
     receive(socket,&status,1);
     if (status != 0) throw std::runtime_error(readText());
 }
-Probe::Probe(int port, const fs::path &boardsDir) : socket(connectTo(port, 0ms)) {
+Probe::Probe(int port, [[maybe_unused]] const fs::path &boardsDir) : socket(connectTo(port, 0ms)) {
     timeouts(socket,10000);
-    exchange(3);
-    auto platform = readText();
-    uint8_t rest[13];
-    receive(socket,rest,sizeof(rest));
+    exchange(14);
+    profile = Json::parse(readText());
+    auto platform = field(profile,"platform");
     require(identifier(platform), "Invalid board profile");
-    auto dir = boardsDir.empty() ? executableDir().parent_path().parent_path() / "runtime" / "boards" : boardsDir;
-    profile = readJson(dir / (platform + ".board.json"));
     target = field(profile,"debugTarget") + ".cpu";
 }
 bool Probe::halted() {

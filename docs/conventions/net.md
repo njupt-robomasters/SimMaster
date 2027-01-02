@@ -1,10 +1,10 @@
 # 联机网络、房间治理与身份
 
-[跨模块契约](../ARCHITECTURE-CONTRACT.md)第 2 节定义线上字段。下表用于实现、审查与[验收](../E2E-VERIFICATION-MATRIX.md)。模拟、裁判、房管与视图不依赖具体信令和传输实现。
+[跨模块契约](../specs/ARCHITECTURE-CONTRACT.md)第 2 节定义线上字段。下表用于实现、审查与[验收](../specs/E2E-VERIFICATION-MATRIX.md)。模拟、裁判、房管与视图不依赖具体信令和传输实现。
 
 ## 1. 状态、时钟与弹窗
 
-计时使用本机单调时钟，阈值左闭右开。只在 [netConstants.ts](../../../web/src/net/netConstants.ts) 定义 `HOST_LOST_MS = 3000`、`SIGNAL_OFFLINE_MS = 6000`、`CONNECT_TIMEOUT_MS = 10000`。半程、顺位间隔、预取预算和提示阈值从三者派生。不要把频率、包数或凭证 TTL 当作第四个断连计时器。
+计时使用本机单调时钟，阈值左闭右开。只在 [netConstants.ts](../../web/src/net/netConstants.ts) 定义 `HOST_LOST_MS = 3000`、`SIGNAL_OFFLINE_MS = 6000`、`CONNECT_TIMEOUT_MS = 10000`。半程、顺位间隔、预取预算和提示阈值从三者派生。不要把频率、包数或凭证 TTL 当作第四个断连计时器。
 
 | 触发源 | 已过毫秒 | 状态和动作 | 玩家界面 |
 | --- | ---: | --- | --- |

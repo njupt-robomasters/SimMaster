@@ -83,7 +83,6 @@ const KEYBIND_ACTION_LABELS_ZH: Readonly<Record<string, string>> = {
   legLow: '低腿姿',
   legMiddle: '中腿姿',
   legHigh: '高腿姿',
-  superCap: '超级电容加速',
   powerRuneInteract: '开启能量机关',
   quickBuyAmmo: '弹丸补给',
   quickBuyHp: '远程兑换',

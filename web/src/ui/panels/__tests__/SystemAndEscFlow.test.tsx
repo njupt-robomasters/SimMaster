@@ -137,9 +137,12 @@ describe('Menu and arena navigation', () => {
     expect(startLobbyDiscovery).toHaveBeenCalledTimes(1);
   });
 
-  it('hides the main menu behind the system preferences page', async () => {
+  it('hides the main menu behind the system preferences page without unmounting brand SVGs', async () => {
     const container = await mount(<App />);
-    expect(container.querySelector('[data-main-menu-scrim]')).not.toBeNull();
+    const scrimBefore = container.querySelector('[data-main-menu-scrim]');
+    const brandImgBefore = container.querySelector<HTMLImageElement>('img[alt="SimMaster"]');
+    expect(scrimBefore).not.toBeNull();
+    expect(brandImgBefore).not.toBeNull();
 
     await act(async () => {
       useAppStore.getState().openSystemPreferences();
@@ -148,8 +151,24 @@ describe('Menu and arena navigation', () => {
     const sysPage = container.querySelector('[data-system-preferences-page]');
     expect(sysPage).not.toBeNull();
     expect(sysPage!.className).toContain('backdrop-blur-md');
-    expect(container.querySelector('[data-main-menu-scrim]')).toBeNull();
-    expect(container.querySelector('[data-app-version]')).toBeNull();
+
+    const preArenaLayer = container.querySelector<HTMLElement>('[data-pre-arena-layer]');
+    expect(preArenaLayer).not.toBeNull();
+    expect(preArenaLayer!.getAttribute('data-pre-arena-hidden')).toBe('true');
+    expect(preArenaLayer!.getAttribute('aria-hidden')).toBe('true');
+    expect(preArenaLayer!.className).toContain('invisible');
+    expect(preArenaLayer!.className).toContain('pointer-events-none');
+    // MainMenuPanel stays mounted so closing Settings never triggers a 1-frame blank SVG flash
+    expect(container.querySelector('[data-main-menu-scrim]')).toBe(scrimBefore);
+    expect(container.querySelector<HTMLImageElement>('img[alt="SimMaster"]')).toBe(brandImgBefore);
+
+    await act(async () => {
+      useAppStore.getState().closeOverlay('settings');
+    });
+    expect(container.querySelector('[data-system-preferences-page]')).toBeNull();
+    expect(preArenaLayer!.getAttribute('data-pre-arena-hidden')).toBeNull();
+    expect(preArenaLayer!.className).not.toContain('invisible');
+    expect(container.querySelector<HTMLImageElement>('img[alt="SimMaster"]')).toBe(brandImgBefore);
   });
 });
 

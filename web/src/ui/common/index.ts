@@ -11,4 +11,5 @@ export * from './PageBreadcrumbBar';
 export * from './TacticalNumberSlider';
 export * from './DesktopClientActions';
 export * from './DesktopClientHoverTip';
+export * from './clipboard';
 export * from './DesktopMenuUpdateSlot';

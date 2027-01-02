@@ -98,10 +98,14 @@ function useNickname(isEn: boolean) {
   return { identity, nicknameDraft, editNickname, savingNickname, handleSaveNickname };
 }
 
-export function LobbyIdentityBar(_props: Pick<LobbyRoomBrowserViewProps, 'copiedKey' | 'onCopyText'>) {
+export function LobbyIdentityBar({
+  copiedKey,
+  onCopyText,
+}: Pick<LobbyRoomBrowserViewProps, 'copiedKey' | 'onCopyText'>) {
   const { t, language } = useI18n();
   const isEn = language === 'en-US';
   const { identity, nicknameDraft, editNickname, savingNickname, handleSaveNickname } = useNickname(isEn);
+  const uidCopyKey = identity?.publicPlayerId ? `uid:${identity.publicPlayerId}` : null;
   return (
     <div
       data-lobby-identity-bar
@@ -114,7 +118,12 @@ export function LobbyIdentityBar(_props: Pick<LobbyRoomBrowserViewProps, 'copied
       >
         {isEn ? 'My Nickname' : '我的昵称'}
       </label>
-      <PlayerNameUidPopover embedded uid={identity?.publicPlayerId}>
+      <PlayerNameUidPopover
+        embedded
+        uid={identity?.publicPlayerId}
+        copied={Boolean(uidCopyKey && copiedKey === uidCopyKey)}
+        onCopy={(uid, formatted) => onCopyText(formatted, `uid:${uid}`)}
+      >
         <input
           id="lobby-nickname-input"
           type="text"

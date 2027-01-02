@@ -35,11 +35,18 @@ export function useRelayProbes(relays: readonly RelayEndpointConfig[]) {
     const controller = new AbortController();
     pending.current.set(url, controller);
     setReadings(previous => new Map(previous).set(url, { status: 'testing' }));
-    void probeMqttRelay(url, controller.signal).then(result => {
-      if (!result || controller.signal.aborted) return;
-      pending.current.delete(url);
-      setReadings(previous => new Map(previous).set(url, result));
-    });
+    void probeMqttRelay(url, controller.signal)
+      .catch((): MqttProbeResult => ({ status: 'unreachable' }))
+      .then(result => {
+        if (controller.signal.aborted) return;
+        const next: MqttProbeResult = result ?? { status: 'unreachable' };
+        setReadings(previous => new Map(previous).set(url, next));
+      })
+      .finally(() => {
+        if (pending.current.get(url) === controller) {
+          pending.current.delete(url);
+        }
+      });
   }
 
   // Explicit diagnostics include disabled servers without enabling them for game traffic.

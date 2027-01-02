@@ -37,7 +37,7 @@ export async function syncArena(client, credentials) {
 
 export async function sampleHil(client) {
   if (!client.welcome.capabilities.availableMcuBackends.includes('qemu'))
-    throw Error('QEMU unavailable, check runtime/qemu or --qemu-dir');
+    throw Error('QEMU unavailable, check runtime/qemu(.exe) or --qemu-dir');
 
   const match = await startArena(client);
   client.send('sim.refereeSync', match);

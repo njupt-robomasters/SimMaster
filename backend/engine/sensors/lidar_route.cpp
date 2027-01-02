@@ -1,14 +1,5 @@
 #include "lidar.hpp"
 #include "mount.hpp"
-#ifdef _WIN32
-#include <winsock2.h>
-#include <windows.h>
-#include <iphlpapi.h>
-#else
-#include <arpa/inet.h>
-#include <ifaddrs.h>
-#include <net/if.h>
-#endif
 
 namespace sm {
 namespace {
@@ -18,44 +9,25 @@ struct HostNetwork {
     std::vector<std::pair<uint32_t, uint32_t>> activeSubnets;
 #endif
 };
+
 HostNetwork queryHostNetwork() {
     HostNetwork net;
+    for (const auto &iface : hostInterfaces()) {
 #ifdef _WIN32
-    ULONG size = 16384;
-    for (;;) {
-        Bytes data(size);
-        auto first = reinterpret_cast<IP_ADAPTER_ADDRESSES *>(data.data());
-        auto status = GetAdaptersAddresses(AF_INET, GAA_FLAG_SKIP_DNS_SERVER | GAA_FLAG_SKIP_MULTICAST, nullptr, first, &size);
-        if (status == ERROR_BUFFER_OVERFLOW) continue;
-        if (status != NO_ERROR) break;
-        for (auto a = first; a; a = a->Next) {
-            if (a->OperStatus != IfOperStatusUp) continue;
-            for (auto u = a->FirstUnicastAddress; u; u = u->Next) {
-                if (!u->Address.lpSockaddr || u->Address.lpSockaddr->sa_family != AF_INET) continue;
-                net.localIps.insert(ntohl(reinterpret_cast<const sockaddr_in *>(u->Address.lpSockaddr)->sin_addr.s_addr));
-            }
-        }
-        break;
-    }
+        if (!iface.up) continue;
+        net.localIps.insert(iface.address);
 #else
-    ifaddrs *list = nullptr;
-    if (!getifaddrs(&list)) {
-        for (auto a = list; a; a = a->ifa_next) {
-            if (!a->ifa_addr || a->ifa_addr->sa_family != AF_INET) continue;
-            const auto host = ntohl(reinterpret_cast<const sockaddr_in *>(a->ifa_addr)->sin_addr.s_addr);
-            net.localIps.insert(host);
+        net.localIps.insert(iface.address);
 #ifdef __linux__
-            if (!(a->ifa_flags & IFF_UP) || (a->ifa_flags & IFF_LOOPBACK) || (a->ifa_flags & IFF_POINTOPOINT)) continue;
-            if (!a->ifa_netmask || a->ifa_netmask->sa_family != AF_INET) continue;
-            const auto mask = ntohl(reinterpret_cast<const sockaddr_in *>(a->ifa_netmask)->sin_addr.s_addr);
-            if (mask && mask != 0xffffffffu) net.activeSubnets.emplace_back(host & mask, mask);
+        if (!iface.up || iface.loopback || iface.pointToPoint) continue;
+        if (iface.mask && iface.mask != 0xffffffffu)
+            net.activeSubnets.emplace_back(iface.address & iface.mask, iface.mask);
 #endif
-        }
-        freeifaddrs(list);
+#endif
     }
-#endif
     return net;
 }
+
 #ifdef __linux__
 bool inAnySubnet(const Address &address, const std::vector<std::pair<uint32_t, uint32_t>> &subnets) {
     const auto value = address.to_uint();
@@ -64,35 +36,47 @@ bool inAnySubnet(const Address &address, const std::vector<std::pair<uint32_t, u
     return false;
 }
 #endif
+
 Address interfaceFor(Address target) {
-    Udp::socket probe(io(),Udp::v4());
-    probe.connect({target,56301});
+    Udp::socket probe(io(), Udp::v4());
+    probe.connect({target, 56301});
     return probe.local_endpoint().address().to_v4();
 }
+
 #ifdef _WIN32
 string command(const string &distro, const Strings &args) {
-    Strings words{"-d",distro,"-u","root","--exec"};
-    words.insert(words.end(),args.begin(),args.end());
-    return trim(run(wsl(),words,5s,{{"WSL_UTF8","1"}}));
+    Strings words{"-d", distro, "-u", "root", "--exec"};
+    words.insert(words.end(), args.begin(), args.end());
+    return trim(run(wsl(), words, 5s, {{"WSL_UTF8", "1"}}));
 }
 Json network(const string &distro, Strings args) {
-    args.insert(args.begin(),{"ip","-j","-4"});
-    auto text = command(distro,args);
+    args.insert(args.begin(), {"ip", "-j", "-4"});
+    auto text = command(distro, args);
     auto start = text.find('[');
-    require(start!=string::npos,"Cannot query WSL network");
+    require(start != string::npos, "Cannot query WSL network");
     return Json::parse(text.substr(start));
 }
-#endif
+bool isWslMirrored(const string &distro) {
+    try {
+        return lower(command(distro, {"wslinfo", "--networking-mode"})).ends_with("mirrored");
+    } catch (const std::exception &) {
+        // Older WSL2 distributions may omit wslinfo; fall back to NAT route discovery.
+        return false;
+    }
 }
+#endif
+} // namespace
+
 bool usableUnicastV4(const Address &address) {
     return !address.is_unspecified() && !address.is_multicast() && (address.to_uint() >> 28) != 0xfu;
 }
+
 void LidarRoute::open(const string &name, const string &requestedTarget, const string &requestedSource,
                       const std::set<string> &paired, bool loopbackOnly, bool noAutoMount,
                       [[maybe_unused]] Mounts &mounts) {
     *this = {};
-    const auto parsedTarget = requestedTarget.empty() ? loopback() : parseIpv4(requestedTarget,"Invalid LiDAR target IP");
-    const auto parsedSource = requestedSource.empty() ? loopback() : parseIpv4(requestedSource,"Invalid LiDAR source IP");
+    const auto parsedTarget = requestedTarget.empty() ? loopback() : parseIpv4(requestedTarget, "Invalid LiDAR target IP");
+    const auto parsedSource = requestedSource.empty() ? loopback() : parseIpv4(requestedSource, "Invalid LiDAR source IP");
     const auto net = queryHostNetwork();
     // Explicit paired LAN peer path never creates loopback aliases.
     if (!requestedTarget.empty() && !parsedTarget.is_loopback() && paired.contains(requestedTarget)) {
@@ -112,30 +96,37 @@ void LidarRoute::open(const string &name, const string &requestedTarget, const s
     // Default auto-detect / loopback path when both fields are empty.
     if (requestedTarget.empty() && requestedSource.empty()) {
 #ifdef _WIN32
-        if (loopbackOnly || name.empty()) return;
+        if (loopbackOnly || noAutoMount || name.empty()) return;
         distro = name;
-        if (command(name,{"wslinfo","--networking-mode"}).ends_with("mirrored")) return;
-        auto routes = network(name,{"route","show","default"});
-        require(!routes.empty(),"No WSL route");
-        auto gateway = asio::ip::make_address_v4(field(routes[0],"gateway"));
-        interfaceName = field(routes[0],"dev");
-        auto entries = network(name,{"addr","show","dev",interfaceName});
-        require(!entries.empty(),"WSL adapter unavailable");
+        if (isWslMirrored(name)) return;
+        auto routes = network(name, {"route", "show", "default"});
+        require(!routes.empty(), "No WSL route");
+        auto gateway = asio::ip::make_address_v4(field(routes[0], "gateway"));
+        interfaceName = field(routes[0], "dev");
+        auto entries = network(name, {"addr", "show", "dev", interfaceName});
+        require(!entries.empty(), "WSL adapter unavailable");
         auto &addresses = entries[0].at("addr_info");
         const auto subnet = gateway.to_uint() & 0xffffff00u;
         int prefix = 0;
         for (auto &addr : addresses) {
-            if (field(addr,"family") != "inet") continue;
-            auto client = asio::ip::make_address_v4(field(addr,"local"));
+            if (field(addr, "family") != "inet") continue;
+            auto client = asio::ip::make_address_v4(field(addr, "local"));
             if (interfaceFor(client) != gateway) continue;
-            if (!prefix) { local = gateway; target = client; prefix = field(addr,"prefixlen",0); }
-            if ((client.to_uint() & 0xffffff00u)==subnet) { target = client; return; }
+            if (!prefix) {
+                local = gateway;
+                target = client;
+                prefix = field(addr, "prefixlen", 0);
+            }
+            if ((client.to_uint() & 0xffffff00u) == subnet) {
+                target = client;
+                return;
+            }
         }
-        require(prefix>0 && prefix<=32,"No matching local WSL route");
-        auto candidate = Address(subnet+(gateway.to_bytes()[3] == 2 ? 3 : 2));
-        if (prefix>24 || interfaceFor(candidate)!=gateway) return;
-        auto cidr = candidate.to_string()+"/"+to_string(prefix);
-        command(distro,{"ip","addr","add",cidr,"dev",interfaceName});
+        require(prefix > 0 && prefix <= 32, "No matching local WSL route");
+        auto candidate = Address(subnet + (gateway.to_bytes()[3] == 2 ? 3 : 2));
+        if (prefix > 24 || interfaceFor(candidate) != gateway) return;
+        auto cidr = candidate.to_string() + "/" + to_string(prefix);
+        command(distro, {"ip", "addr", "add", cidr, "dev", interfaceName});
         alias = cidr;
         target = candidate;
 #endif
@@ -158,17 +149,15 @@ void LidarRoute::open(const string &name, const string &requestedTarget, const s
     require(!loopbackOnly, "Only loopback LiDAR targets are allowed");
 #ifdef __linux__
     Strings needed;
-    auto queueAlias = [&](const Address &address) {
+    auto queueAlias = [&](const Address &address, const char *role) {
         if (address.is_loopback() || net.localIps.contains(address.to_uint())) return;
+        if (inAnySubnet(address, net.activeSubnets))
+            throw std::runtime_error(string("MID-360 virtual ") + role + " IP conflicts with an active LAN subnet");
         auto cidr = address.to_string() + "/32";
         if (std::find(needed.begin(), needed.end(), cidr) == needed.end()) needed.push_back(std::move(cidr));
     };
-    if (!target.is_loopback() && !net.localIps.contains(target.to_uint())) {
-        if (inAnySubnet(target, net.activeSubnets))
-            throw std::runtime_error("MID-360 virtual host IP conflicts with an active LAN subnet");
-        queueAlias(target);
-    }
-    if (explicitLocal) queueAlias(local);
+    queueAlias(target, "host");
+    if (explicitLocal) queueAlias(local, "source");
     if (!needed.empty()) {
         require(!noAutoMount, "MID-360 virtual IP pair requires local interface addresses");
         mounts.loopbackAliases(needed, true, false);
@@ -181,16 +170,17 @@ void LidarRoute::open(const string &name, const string &requestedTarget, const s
         throw std::runtime_error("MID-360 virtual source IP is not assigned on a local interface");
 #endif
 }
+
 void LidarRoute::close(Log &log, [[maybe_unused]] Mounts &mounts) {
 #ifdef _WIN32
     if (!alias.empty()) {
-        try { command(distro,{"ip","addr","del",alias,"dev",interfaceName}); }
-        catch (const std::exception &e) { log.write("MID360",e.what(),true); }
+        try { command(distro, {"ip", "addr", "del", alias, "dev", interfaceName}); }
+        catch (const std::exception &e) { log.write("MID360", e.what(), true); }
     }
 #elif defined(__linux__)
     if (!loopbackAliases.empty()) {
         try { mounts.loopbackAliases(loopbackAliases, false, true); }
-        catch (const std::exception &e) { log.write("MID360",e.what(),true); }
+        catch (const std::exception &e) { log.write("MID360", e.what(), true); }
     }
 #endif
     *this = {};

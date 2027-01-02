@@ -46,7 +46,8 @@ export function DirectJoinCard({ busy, connecting, onJoin }: DirectJoinCardProps
   const resolvedQuickCode = resolveDirectRoomCodeInput(quickCode);
 
   function join() {
-    if (resolvedQuickCode) onJoin(resolvedQuickCode, quickPassword || undefined);
+    if (busy || !resolvedQuickCode) return;
+    onJoin(resolvedQuickCode, quickPassword || undefined);
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLInputElement>) {

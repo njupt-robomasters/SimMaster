@@ -67,7 +67,7 @@ it('skips unchanged map paints but tracks ownership and retires controlled ping 
   const context = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
   const snapshot = session.getLatestMatchSnapshot();
   const pings = [{ id: 1, x: 3, y: 5, team: 'red' as const, createdAtMs: Date.now(), ttlMs: 400 }];
-  const props = { viewerTeam: 'red' as const, minimapVisibility: 1, robots: [], pings, onPing: vi.fn() };
+  const props = { viewerTeam: 'red' as const, assistInfoEnhanced: false, robots: [], pings, onPing: vi.fn() };
   act(() => root.render(<MinimapOverlay {...props} snapshot={snapshot} />));
   expect(context).toHaveBeenCalledTimes(1);
   const copy = { ...snapshot, territories: snapshot.territories.map((t) => ({ ...t })) };

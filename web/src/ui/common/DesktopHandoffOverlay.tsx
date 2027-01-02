@@ -94,7 +94,9 @@ export function DesktopHandoffOverlay({
 
   if (status === 'idle' || (status === 'engine-status' && !engine.connected)) return null;
 
-  const desktopUrl = downloadUrl + '#:~:text=SimMaster-Desktop-';
+  const desktopUrl = !downloadUrl || downloadUrl.includes('#')
+    ? downloadUrl
+    : `${downloadUrl}#:~:text=SimMaster-Desktop-`;
   const handleDownload = () => {
     if (onDownloadDesktop) {
       onDownloadDesktop(desktopUrl);

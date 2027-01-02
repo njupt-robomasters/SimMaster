@@ -84,6 +84,16 @@ class SerialDevice final : public Device {
     std::vector<Bytes> lines;
     std::array<uint64_t,7> generation{1,1,1,1,1,1,1};
     std::optional<Cdc::Chunk> packet;
+    void setWakeup(std::function<void()> callback) override {
+        for (auto &c : channels) c->setWakeup(callback);
+    }
+    string serialChannelKey(int ep) const override {
+        const int num = ep & 15;
+        if (num < 2 || (num & 1)) return {};
+        const size_t index = size_t((num - 1) / 2);
+        if (index >= channels.size()) return {};
+        return channels[index]->board + ":CDC" + to_string(channels[index]->endpoint);
+    }
     void reset() override {
         for (size_t i=0; i<channels.size(); ++i) { ++generation[i]; channels[i]->connect(false); }
     }
@@ -142,6 +152,7 @@ public:
         }
         configure(uint8_t(2*channels.size()),body);
     }
+    ~SerialDevice() override { setWakeup({}); }
 };
 }
 DevicePtr makeSerial(const UsbId &id, const Channels &channels, uint8_t bus) { return std::make_shared<SerialDevice>(bus,id,channels); }

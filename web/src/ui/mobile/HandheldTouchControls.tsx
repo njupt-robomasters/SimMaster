@@ -1,4 +1,5 @@
-import { memo, useMemo, useSyncExternalStore } from 'react';
+import { memo, useMemo, useSyncExternalStore, type MouseEvent } from 'react';
+import { SlidersHorizontal } from 'lucide-react';
 import type { InputAdapter, RobotInputCapabilities } from '@/input/InputAdapter';
 import { useI18n } from '@/i18n';
 import { useAppStore } from '@/store';
@@ -10,14 +11,19 @@ import { useHandheldStage } from './useHandheldStage';
 
 export interface HandheldControlsProps {
   inputAdapter: InputAdapter;
+  handheld?: boolean;
   canActivatePowerRune?: boolean;
   runeHoldProgress?: number;
   robotCapabilities?: RobotInputCapabilities;
   viewportSize?: StageSize;
   stickMode?: 'floating' | 'fixed';
+  onOpenEditor?: () => void;
+  className?: string;
 }
 
 type Access = ReturnType<InputAdapter['getTouchAccess']>;
+
+const preventContextMenu = (event: MouseEvent) => event.preventDefault();
 
 function available(id: HandheldControlId, access: Access) {
   if (id === 'aim-pad') return true;
@@ -26,7 +32,13 @@ function available(id: HandheldControlId, access: Access) {
 }
 
 function ActiveControls({
-  inputAdapter, access, viewportSize, stickMode = 'fixed',
+  inputAdapter,
+  access,
+  handheld = true,
+  viewportSize,
+  stickMode = 'fixed',
+  onOpenEditor,
+  className,
 }: HandheldControlsProps & { access: Access }) {
   const en = useI18n().language === 'en-US';
   const layout = useSyncExternalStore(handheldLayoutStore.subscribe, handheldLayoutStore.getState);
@@ -38,27 +50,44 @@ function ActiveControls({
     () => widgets.filter((widget) => widget.visible && available(widget.id, access)),
     [widgets, access],
   );
-  const { feedback, handlers } = useHandheldPointers(inputAdapter, preset, stickMode, visible);
+  const { feedback, widgetHandlers } = useHandheldPointers(inputAdapter, preset, stickMode, visible);
 
   return (
     <div
       ref={ref}
-      className="htc-stage htc-live"
+      className={className ? `htc-stage htc-live ${className}` : 'htc-stage htc-live'}
       data-testid="mobile-touch-controls"
-      data-handheld-preset={preset.id}
+      data-touch-surface={handheld ? 'phone' : 'tablet'}
+      data-touch-preset={preset.id}
+      data-handheld-preset={handheld ? preset.id : undefined}
       data-viewport-width={size.width}
       data-viewport-height={size.height}
-      onContextMenu={(event) => event.preventDefault()}
+      onContextMenu={preventContextMenu}
     >
+      {!handheld && onOpenEditor && (
+        <button
+          type="button"
+          className="htc-tablet-edit-btn"
+          data-touch-open-editor
+          aria-label={en ? 'Edit layout' : '调整布局'}
+          onPointerDown={(event) => event.stopPropagation()}
+          onClick={onOpenEditor}
+        >
+          <SlidersHorizontal size={14} aria-hidden />
+          <span>{en ? 'Layout' : '调整布局'}</span>
+        </button>
+      )}
       {visible.map((widget) => (
         <HandheldWidgetView
           key={widget.id}
           widget={widget}
           en={en}
-          feedback={feedback}
-          autoAimAvailable={access.autoAim}
-          actionState={actionState}
-          {...handlers(widget)}
+          live
+          pressed={feedback.held.has(widget.id)}
+          actionActive={Boolean(widget.action && actionState[widget.action.id])}
+          aimFireState={widget.id === 'btn-fire' ? feedback.aimFireState : undefined}
+          autoAimAvailable={widget.id === 'btn-fire' ? access.autoAim : undefined}
+          {...widgetHandlers}
         />
       ))}
     </div>

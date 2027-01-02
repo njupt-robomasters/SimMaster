@@ -88,7 +88,6 @@ void Hil::start(const fs::path &assets, const Json &request, const Json &snapsho
     if (request.contains("gdbEnabled") && !request.at("gdbEnabled").is_null()) {
         auto id = field(request,"boardId");
         debugBoard = request.at("gdbEnabled") == true ? boards.at(boardIndex(id)).id : "";
-        gdbPort = field(request,"gdbPort",3333); tclPort = field(request,"tclPort",6666);
     }
     try {
         world = std::make_unique<World>(assets,opts.cache,map,id,robot,ecu,request);
@@ -129,10 +128,6 @@ void Hil::start(const fs::path &assets, const Json &request, const Json &snapsho
 }
 void Hil::stop() {
     running = false;
-    {
-        std::lock_guard dlock(debugGate);
-        if (proxy) { proxy->closeInput(); proxy->wait(300ms); }
-    }
     if (thread.joinable()) {
         // Hold gate while signalling stop to avoid a lost wakeup on gateCv.
         {
@@ -427,8 +422,7 @@ Json Hil::telemetry() const {
     Json out = Json::array();
     for (auto &board : boards) {
         const bool selectedBoard = !curDebugBoard.empty() && board.id == curDebugBoard;
-        auto row = board.telemetry(rtf, running, selectedBoard ? curGdbPort : 0,
-                                   selectedBoard && curListening, selectedBoard && curAttached);
+        auto row = board.telemetry(rtf, running, 0, selectedBoard && curListening, selectedBoard && curAttached);
         if (selectedBoard) row["gdbEnabled"] = true;
         if (!curFault.empty()) row["faultText"] = curFault;
         out.push_back(std::move(row));
@@ -439,23 +433,16 @@ void Hil::publishSnapshot() {
     Json boardRows = Json::array();
     string curDebugBoard = debugBoard;
     string curFault = fault;
-    int curGdbPort = gdbPort;
-    int curTclPort = tclPort;
     bool curListening = false, curAttached = false;
     {
         std::lock_guard slock(stateGate);
         curListening = snap.gdbListening;
         curAttached = snap.gdbAttached;
-        if (curListening) {
-            curGdbPort = snap.gdbPort;
-            curTclPort = snap.tclPort;
-            curDebugBoard = snap.debugBoard;
-        }
+        if (curListening) curDebugBoard = snap.debugBoard;
     }
     for (const auto &board : boards) {
         const bool selectedBoard = !curDebugBoard.empty() && board.id == curDebugBoard;
-        auto row = board.telemetry(rtf, running, selectedBoard ? curGdbPort : 0,
-                                   selectedBoard && curListening, selectedBoard && curAttached);
+        auto row = board.telemetry(rtf, running, 0, selectedBoard && curListening, selectedBoard && curAttached);
         if (selectedBoard) row["gdbEnabled"] = true;
         if (!curFault.empty()) row["faultText"] = curFault;
         boardRows.push_back(std::move(row));
@@ -480,8 +467,8 @@ void Hil::publishSnapshot() {
     snap.fault = curFault;
     if (!snap.gdbListening) {
         snap.debugBoard = debugBoard;
-        snap.gdbPort = gdbPort;
-        snap.tclPort = tclPort;
+        snap.gdbPort = 0;
+        snap.tclPort = 0;
     }
     snap.boards = std::move(boardRows);
     snap.poseShm = std::move(shmDesc);
@@ -502,8 +489,7 @@ Json Hil::status() {
         {"publishHz", copy.publishHz}, {"localRobotTimeScale", copy.rtf}, {"cpuLoadPct", copy.loadPct},
         {"propJointCount", copy.propJointCount}, {"activeRemoteCount", copy.activeRemoteCount},
         {"gdbEnabled", !copy.debugBoard.empty()}, {"gdbBoardId", copy.debugBoard},
-        {"gdbPort", copy.debugBoard.empty() ? 0 : copy.gdbPort},
-        {"tclPort", copy.debugBoard.empty() ? 0 : copy.tclPort}, {"boards", copy.boards}};
+        {"gdbPort", 0}, {"tclPort", 0}, {"boards", copy.boards}};
     if (!copy.poseShm.is_null() && copy.running) result["poseShm"] = copy.poseShm;
     if (copy.running) metrics.append(result);
     if (!copy.fault.empty()) result["error"] = copy.fault;
@@ -536,7 +522,7 @@ void Hil::publish(uint64_t endUs, bool frozen) {
     }
     pose.update({{"running",true}, {"phase","running"}, {"backend","qemu"}, {"arenaId",arena}, {"profileId",profile},
                  {"robotId",robot}, {"localRobotTimeScale",rtf}, {"simTimeSec",endUs*1e-6}, {"boards", telemetry()},
-                 {"gdbEnabled",!curDebugBoard.empty()}, {"gdbBoardId", curDebugBoard}, {"gdbPort",curDebugBoard.empty() ? 0 : curGdbPort},
+                 {"gdbEnabled",!curDebugBoard.empty()}, {"gdbBoardId", curDebugBoard}, {"gdbPort", 0},
                  {"physicsStepMs",world->stepMs}, {"isGrounded",world->grounded}, {"circuitBreakerTrips",world->trips},
                  {"cpuLoadPct",loadPct}, {"customUiGraphics",referee->customUi()}});
     // Carry undelivered events forward, never attach a sample newer than this pose.

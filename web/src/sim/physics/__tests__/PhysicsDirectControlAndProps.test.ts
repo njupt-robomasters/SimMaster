@@ -160,7 +160,6 @@ describe('Direct-Control Smooth A/D Spin-Accel Transition (MuJoCo WASM & Kinemat
         spinTop: false,
         jump: false,
         crouchOrFold: false,
-        boostCap: false,
         cameraMode: 1,
         freeFlyUp: 0,
         freeFlyFast: false,

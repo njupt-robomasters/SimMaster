@@ -22,19 +22,18 @@ export function classifyChanges(paths) {
   );
   const mcu = pipeline || touches(
     /^assets\/robots\/(?:shared\/drivers\/|[^/]+\/local\/(?:ecu\.json$|drivers\/|firmware\/))/,
-    /^backend\/(?:qemu-mcu|engine\/(?:mcu|openocd|boards))\//,
+    /^backend\/(?:qemu|engine\/(?:mcu|openocd|manifests))\//,
     /^scripts\/(?:__tests__\/)?[^/]*(?:qemu|mcu)[^/]*\.mjs$/,
     /^scripts\/fixtures\/mcu-/,
   );
   const engine = shared || touches(
-    /^backend\/(?!render\/|qemu-mcu\/)/,
+    /^backend\/(?!render\/|qemu\/)/,
     /^proto\//,
     /^scripts\/__tests__\/(?:engine-cli|engine-doctor|usbip)\.test\.mjs$/,
     /^scripts\/(?:build-engine|native-toolchain|portable-dmg|engine-(?:deps|contract|hil|lidar|startup|usb))\.mjs$/,
   );
   const render = shared || touches(/^backend\/(?:render|common)\//, /^scripts\/(?:build-render|render-staging|native-toolchain|ci\/linux-render)\.mjs$/);
   const web = shared || preview || touches(
-    /^examples\/engine\//,
     /^desktop\//, /^SimMaster\.(?:ps1|sh)$/,
     /^scripts\/(?!(?:build-(?:engine|render|qemu)|render-staging|ci\/linux-render)\.mjs$)/,
   );

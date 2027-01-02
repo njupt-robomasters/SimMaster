@@ -47,6 +47,7 @@ typedef struct SmDevice {
 
 typedef struct {
     QDict *profile;
+    char *profile_json;
     const char *platform;
     uint32_t port, mips, frequency, can_sync;
     ARMv7MState *arm;

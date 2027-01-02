@@ -7,13 +7,13 @@
 - `doctor.mjs` 供根启动器 `doctor` 检查 Node/pnpm/C++20/QEMU/MuJoCo/CMake 与可开发范围。外设自检用 `SimMaster.Engine doctor`。
 - `gen-proto.mjs`：由 `proto/*.proto` 生成前端运行时描述符 `web/src/contracts/proto-descriptor.json`（`pnpm run proto:gen`）。
 - `assets/build-assets.mjs` 与 `assets/asset-media.mjs` 按配置处理 Meshopt 14-bit、sharp WebP 与可选近红外标定，单文件 ≤25 MiB。`assets/robot-layers.mjs` 校验车体和可选 `local/` 并生成独立分包。`assets/published-assets.mjs` 仅复制 `assets/manifest.json` 登记且摘要匹配的文件。
-- `build-engine.mjs`：按 RID 隔离构建、测试与发布 `SimMaster.Engine` 至 `build/engine/<rid>/engine/`，并可选联动原生 `render` 构建。
+- `build-engine.mjs`：按 RID 隔离构建、测试与发布 `SimMaster.Engine` 至 `build/<rid>/engine/engine/`、`openocd_proxy` 至 `build/<rid>/openocd_proxy/`，并可选联动原生 `render` 构建。
 - `native-toolchain.mjs` 供 Engine、render 和 doctor 复用平台、编译器与缓存探测。`render-staging.mjs` 按平台校验成品格式和权限。
-- `build-render.mjs`：跨平台 CMake/Ninja 原生 C++17 `render`（`backend/render/CMakeLists.txt`）构建编排器，按 `windows-x64`（D3D12）/ `linux-x64`（Vulkan）/ `macos-arm64`（Metal）输出至 `build/render/<rid>/`，`--test` 同步运行 CTest。
+- `build-render.mjs`：跨平台 CMake/Ninja 原生 C++17 `render`（`backend/render/CMakeLists.txt`）构建编排器，按 `windows-x64`（D3D12）/ `linux-x64`（Vulkan）/ `macos-arm64`（Metal）输出至 `build/<rid>/render/`，`--test` 同步运行 CTest。
 - `preview-server.mjs`：提供兼容非 HTTPS 局域网 IP 的静态预览服（默认端口 `8080`，冲突顺延 `8081..8089`，按 `--dir` / `build/web/` / 最新 `release/unpacked/SimMaster-Web-*/` 自动解析，含 `/assets/*` 根资产回退与 `/__health` 探针）。
-- `build-qemu.mjs` 按 RID 编译 ARM 系统模拟器，`build-rmpp.mjs` 从独立工作树构建两种裁判协议的 ELF。`package-qemu-source.mjs` 校验桌面端及独立引擎的 NOTICE，生成对应的 `SimMaster-QEMU-Source-<sourceHash8>.zip`。
+- `build-qemu.mjs` 按 RID 编译 ARM 系统模拟器至 `build/<rid>/qemu/`，`build-rmpp.mjs` 从独立工作树构建两种裁判协议的 ELF。`package-qemu-source.mjs` 校验桌面端及独立引擎的 `licenses/qemu.txt` NOTICE 区块，生成对应的 `SimMaster-QEMU-Source-<sourceHash8>.zip`。
 - `bench-mcu.mjs` 与 `verify-mcu-*.mjs` 使用独立进程、临时配置和回环端口。本机基准通过生产 WS、USB/IP 和示波器访问真机固件。详见 [HIL 验收](../docs/specs/MCU-BENCHMARK.md)。
-- `package-desktop.mjs` 暂存至 `build/desktop/<platform>/`。CI 使用 `--require-built` 校验并复用已构建 Web 和运行时，叠加 `--web-only --skip-zip` 生成 Pages 目录。
+- `package-desktop.mjs` 暂存至 `build/<platform>/desktop/`。CI 使用 `--require-built` 校验并复用已构建 Web 和运行时，叠加 `--web-only --skip-zip` 生成 Pages 目录。
 - `engine-deps.mjs` 验证原生依赖。`engine-startup.mjs` 统一启动回环测试引擎。`engine-contract.mjs`、`engine-hil.mjs`、`engine-usb.mjs` 与 `engine-lidar.mjs` 验证可执行文件的协议。
 - `release-archive.mjs` 统一版本、ZIP、校验清单与解压目录，`stamp-pe.mjs` 写入并校验 Windows PE 的图标和版本。
 - `package-engine.mjs --rid <rid> --version <ver>` 复用完整 Engine、render、QEMU 产物，生成 `SimMaster-Engine-<ver>-<rid>.zip`。`verify-engine-package.mjs` 解压到含中文和空格的临时路径冷启动验收。

@@ -1,6 +1,6 @@
 import type { LobbyRules, MatchSnapshot } from '@/contracts';
 import { canOpenExchange, canUseOperatorRune } from '@/app/runtime/PlayerEligibility';
-import { isHeavyId } from '@/sim/launcherSettings';
+import { hasHeavyLauncher } from '@/sim/launcherSettings';
 import type { HandheldPanel } from '@/ui/arena/HandheldDrawers';
 import type { PlayerView } from '@/ui/viewport/playerView';
 
@@ -29,7 +29,7 @@ export function handheldAccess(
   const refereeButtons: HandheldRefereeButtons = {
     P: interactive,
     ammo: {
-      label: robot && isHeavyId(robot.robotId) ? 'I' : 'O',
+      label: robot && hasHeavyLauncher(robot) ? 'I' : 'O',
       enabled: interactive && Boolean(robot && canOpenExchange(snapshot, robot, 'ammo')),
     },
     H: interactive && canOpenExchange(snapshot, robot, 'hp'),

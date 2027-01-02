@@ -97,7 +97,10 @@ void Mounts::detachMany(const std::vector<int> &buses, bool closing) {
         try {
             helper(distro,{"--detach-ports",ports,"--mount-id",ids},nullptr,closing);
             for (auto *entry : entries) *entry = {};
-        } catch (const std::exception &error) { log.write("USB",error.what(),true); }
+        } catch (const std::exception &error) {
+            log.write("USB",error.what(),true);
+            for (auto *entry : entries) *entry = {};
+        }
     }
 }
 void Mounts::allowRetry([[maybe_unused]] Clock::time_point requestedAt) {

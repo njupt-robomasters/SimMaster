@@ -28,7 +28,7 @@ import { formatSeatBadge } from './room/roomMemberLinks';
 import { isRoomMemberSpectator, selectRemovableRegularUids, selectRevocableAdminUids } from './room/roomMemberHelpers';
 import { copyRoomText } from './room/roomClipboard';
 import { HandheldRoom } from './room/HandheldRoom';
-import { RoomCapsuleTrigger } from './room/RoomCapsuleTrigger';
+import { RoomCapsuleTrigger, type RoomCapsuleConnectionStatus } from './room/RoomCapsuleTrigger';
 import { RoomFairnessSection } from './room/RoomFairnessSection';
 import { RoomFormationSection, resolveFormationPermissions } from './room/RoomFormationSection';
 import { RoomMembersAndAdminsSection } from './room/RoomMembersAndAdminsSection';
@@ -154,6 +154,11 @@ export function HudRoomPanel({
   ]);
   const specCount = effectiveMembers.filter(isRoomMemberSpectator).length;
   const playerCount = effectiveMembers.length - specCount;
+  const capsuleConnectionStatus: RoomCapsuleConnectionStatus = !currentRoom
+    ? 'solo'
+    : isGuestPendingConnection
+      ? (mpAccess.status === 'error' ? 'error' : 'connecting')
+      : 'connected';
   const roleBadgeText = !currentRoom
     ? '单机'
     : isGuestPendingConnection
@@ -355,7 +360,7 @@ export function HudRoomPanel({
   };
 
   const handleSaveRemark = () => {
-    const name = remarkDraft.trim();
+    const name = remarkDraft.trim().slice(0, 32);
     if (name) void commands.renameIdentity?.(name);
   };
 
@@ -506,6 +511,7 @@ export function HudRoomPanel({
       ) : (
         <RoomCapsuleTrigger
           expanded={expanded} canManageRoom={canManageRoom} hasRoom={Boolean(currentRoom)}
+          connectionStatus={capsuleConnectionStatus}
           capsuleTitle={capsuleTitle} roomCode={roomCode} copiedKey={copiedKey}
           playerCount={playerCount} specCount={specCount} roleBadgeText={roleBadgeText}
           onToggle={() => setExpanded((v) => !v)} onCopyCode={() => { if (roomCode) void copyValue(roomCode, 'capsule', '房间号'); }}

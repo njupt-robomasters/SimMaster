@@ -140,7 +140,7 @@ export async function prepareViewportBackend(
   }
   signal.throwIfAborted();
 
-  report('compile', compileStart, `预热 GPU 着色器管线 · ${label}`, file);
+  report('compile', compileStart, `预热 GPU 渲染管线 · ${label}`, file);
   if (backend.prewarmSceneAsync) {
     const frame = preload ? runtime.session?.getLatestRenderFrame?.() : undefined;
     await backend.prewarmSceneAsync({
@@ -149,7 +149,8 @@ export async function prepareViewportBackend(
       ...(frame?.robots?.length ? { robots: frame.robots } : {}),
       onStage: (fraction, stageLabel, currentFile) => {
         const percent = compileStart + Math.max(0, Math.min(1, fraction)) * (BOOT_PREWARM_END - compileStart);
-        report('compile', Math.round(percent), `${stageLabel} · ${label}`, currentFile);
+        const detail = currentFile && currentFile.trim() ? currentFile : stageLabel;
+        report('compile', Math.round(percent), `预热 GPU 渲染管线 · ${label}`, detail);
       },
     });
     signal.throwIfAborted();

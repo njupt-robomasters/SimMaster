@@ -53,7 +53,7 @@ export function PeripheralCard({ title, toggle, children, footer }: {
   toggle: SensorToggle;
   children: ReactNode;
 }) {
-  const { sensor, checked, pending, disabled, onChange } = toggle;
+  const { sensor, checked, pending, disabled, unlocked, onChange } = toggle;
   return (
     <div className={CARD_CLASS} data-sensor-card={sensor === 'mid360' ? 'lidar' : sensor}>
       <TacticalToggleSwitch compact title={title} checked={checked} disabled={disabled} onChange={onChange} />
@@ -62,7 +62,11 @@ export function PeripheralCard({ title, toggle, children, footer }: {
           <PendingBadge toggle={toggle} />
         </div>
       )}
-      {checked && children}
+      {unlocked && (
+        <fieldset disabled={disabled} className="min-w-0 space-y-2">
+          {children}
+        </fieldset>
+      )}
       {footer}
     </div>
   );
@@ -124,8 +128,8 @@ export function AdvancedField({ label, ...props }: FieldProps) {
     <div className="grid grid-cols-[96px_1fr] items-center gap-1.5">
       <span className="text-[10.5px] text-[#B4C6DA]">{label}</span>
       {'readOnlyValue' in props
-        ? <input type="text" readOnly value={props.readOnlyValue} className={READONLY_INPUT_CLASS} />
-        : <DraftInput {...props} />}
+        ? <input type="text" readOnly aria-label={label} value={props.readOnlyValue} className={READONLY_INPUT_CLASS} />
+        : <DraftInput aria-label={label} {...props} />}
     </div>
   );
 }

@@ -39,7 +39,7 @@ struct Lidar::Device {
             } catch (const std::system_error &e) {
                 for (auto &socket : sockets) socket.close();
                 if (e.code()==asio::error::address_in_use && !ephemeral && offset<8000) offset += 10;
-                else if (local!=route.local) local = route.local;
+                else if (local!=route.local) { local = route.local; offset = 0; }
                 else throw;
             }
         }

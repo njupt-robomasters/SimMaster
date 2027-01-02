@@ -6,7 +6,7 @@ import { pipeline } from 'node:stream/promises';
 import { crc32, createDeflateRaw } from 'node:zlib';
 
 const programs = new Set(['SimMaster', 'SimMaster.Engine', 'SimMaster Engine', 'openocd', 'render',
-  'qemu-system-arm', 'chrome_crashpad_handler', 'chrome-sandbox', 'dxc', 'glslangValidator']);
+  'qemu', 'chrome_crashpad_handler', 'chrome-sandbox', 'dxc', 'glslangValidator']);
 const binaries = new Set(['7f454c46', 'feedface', 'feedfacf', 'cefaedfe', 'cffaedfe', 'cafebabe']);
 export const ZIP_STORED = 0, ZIP_DEFLATED = 8;
 

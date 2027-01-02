@@ -401,10 +401,11 @@ export class ViewportScene {
           onStage: (fraction01, stageLabel, currentFile) => {
             if (this.disposed || epoch !== this.arenaLoadEpoch || this.backend !== backend) return;
             const percent = Math.round(80 + Math.max(0, Math.min(1, fraction01)) * 16);
+            const detail = currentFile && currentFile.trim() ? currentFile : stageLabel;
             this.runtime.reportArenaSwitchProgress?.(targetKey, {
               percent,
-              phaseLabel: fraction01 >= 1 ? '正在预热渲染管线…' : `正在预热渲染管线 · ${stageLabel}`,
-              ...(currentFile ? { currentFile } : {}),
+              phaseLabel: '正在预热渲染管线…',
+              ...(detail ? { currentFile: detail } : {}),
             });
           },
         });

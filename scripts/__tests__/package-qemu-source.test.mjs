@@ -21,8 +21,10 @@ for (const rid of ['linux-x64', 'macos-arm64', 'windows-x64']) {
     assert.match(plan.id, /^[0-9a-f]{64}$/);
     assert.equal(plan.id, qemuSourcePlan('linux-x64').id);
     const names = plan.files.map(f => f.name);
-    assert.ok(names.includes('backend/qemu-mcu/machine.c'));
-    assert.ok(names.includes('backend/qemu-mcu/clock-read.inc'));
+    assert.ok(names.includes('backend/qemu/machine.c'));
+    assert.ok(names.includes('backend/qemu/clock-read.inc'));
+    assert.ok(names.includes('backend/engine/manifests/board-stm32f407.json'));
+    assert.ok(names.includes('backend/engine/manifests/board-stm32h723.json'));
     assert.ok(names.includes('scripts/build-qemu.mjs'));
     assert.ok(names.includes('tools/cache/qemu/qemu-' + plan.version + '.tar.xz'));
     assert.ok(names.includes('tools/cache/qemu/dtc.tar.gz'));

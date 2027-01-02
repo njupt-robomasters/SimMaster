@@ -78,12 +78,36 @@ void Session::refreshAssets() {
 void Session::bindSensors() {
     auto scanner = hil->lidar();
     auto bindings = Json::array();
+    Channels declared;
     if (scanner) bindings = scanner->mounts;
     else if (!publishedRoot.empty() && !profile.empty()) {
         auto path = publishedRoot/"robots"/profile/"robot.json";
         if (fs::is_regular_file(path)) bindings = field(readJson(path).at("mounts"),"lidars",Json::array());
     }
-    sensors->bind(hil->channels(),std::move(scanner),std::move(bindings));
+    if (!publishedRoot.empty() && !profile.empty()) {
+        auto ecuPath = publishedRoot/"robots"/profile/"local"/"ecu.json";
+        if (fs::is_regular_file(ecuPath)) {
+            try {
+                auto ecu = readJson(ecuPath);
+                if (ecu.contains("boards") && ecu.at("boards").is_array()) {
+                    for (auto &board : ecu.at("boards")) {
+                        auto id = field(board, "boardId");
+                        if (!identifier(id) || !board.contains("serialBindings") || !board.at("serialBindings").is_object()) continue;
+                        std::vector<uint8_t> endpoints;
+                        for (auto &[port, _] : board.at("serialBindings").items()) {
+                            if (!port.starts_with("CDC")) continue;
+                            auto suffix = port.substr(3);
+                            if (suffix.size() == 1 && suffix[0] >= '1' && suffix[0] <= '7')
+                                endpoints.push_back(uint8_t(suffix[0] - '0'));
+                        }
+                        std::sort(endpoints.begin(), endpoints.end());
+                        for (uint8_t ep : endpoints) declared.push_back(std::make_shared<Cdc>(id, ep));
+                    }
+                }
+            } catch (...) {}
+        }
+    }
+    sensors->bind(hil->channels(),std::move(declared),std::move(scanner),std::move(bindings));
 }
 void Session::resetMatch() {
     auto sequence = field(match, "sequence", 0) + 1;
@@ -190,11 +214,11 @@ void Session::hello(Peer &peer, const Json &p, const Json &id, string_view secre
     const bool native = renderer.available();
     Strings renderers{"three-webgpu", "three-webgl2"};
     if (native) renderers.push_back("render-shm");
-    const bool qemu = fs::is_regular_file(opts.qemu / exe("qemu-system-arm"));
+    const bool qemu = fs::is_regular_file(opts.qemu / exe("qemu"));
     Json capabilities = {{"localEngineConnected", true}, {"isElectronShell", peer.kind == "electron"},
         {"availableMcuBackends", qemu ? Strings{"qemu"} : Strings{}},
-        {"canUseOpenOcd", qemu && fs::exists(opts.root / "openocd_proxy" / "bin" / exe("openocd"))},
-        {"canBridgeWslSensors", string_view(osName) != "macos"}, {"canUseNativeRender", native},
+        {"canUseOpenOcd", qemu},
+        {"canBridgeWslSensors", Sensors::canBridgeSensors(opts)}, {"canUseNativeRender", native},
         {"availableRenderBackends", renderers}, {"allowDirectControlInRoom", true}, {"hasWebGpu", true}, {"isSecureContext", true}};
     auto state = snapshot();
     Json welcome = {{"hostMode", opts.embedded ? "desktop-embedded" : "standalone"}, {"engineVersion", ENGINE_VERSION},
@@ -419,7 +443,7 @@ void Session::dispatchHil(Peer &peer, const string &type, const Json &p, const J
     }
     const bool start = type == "mcu.startHil", stop = type == "mcu.stopHil";
     if (start) {
-        if (field(p,"backend","qemu") != "qemu" || !fs::is_regular_file(opts.qemu / exe("qemu-system-arm"))) {
+        if (field(p,"backend","qemu") != "qemu" || !fs::is_regular_file(opts.qemu / exe("qemu"))) {
             log.error("MCU", "MCU_BACKEND_UNAVAILABLE: QEMU unavailable");
             peer.send("engine.error",{{"code","MCU_BACKEND_UNAVAILABLE"},{"message","QEMU unavailable"},{"requestType",type}},id);
             return;

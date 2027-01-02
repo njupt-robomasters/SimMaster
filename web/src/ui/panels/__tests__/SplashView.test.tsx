@@ -237,6 +237,21 @@ describe('SplashView Desktop vs Web version refresh wording, update indicator & 
     expect(nonAssetHtml).not.toContain('<a ');
     expect(nonAssetHtml).toContain('编译赛场道具材质 · 1 / 4');
     expect(nonAssetHtml).not.toMatch(/PropsRoot|VenueRoot|RobotsRoot|ArenaRoot/);
+
+    // Post-download ready state must never flash back to manifest SHA-256 fallback or duplicate top line.
+    const readyHtml = renderSplash(
+      React.createElement(SplashView, {
+        progress: {
+          ...BLOCKING_PROGRESS,
+          phaseLabel: '3D 赛场首帧就绪',
+          currentFile: '',
+          percent: 100,
+        },
+      }),
+    );
+    expect(readyHtml).toContain('3D 赛场首帧就绪');
+    expect(readyHtml).not.toContain('校验资源清单 SHA-256 哈希');
+    expect(readyHtml).not.toContain('正在读取本地资源清单');
   });
 
   it('leads with both white wordmarks above the bilingual tagline and subtitle', () => {

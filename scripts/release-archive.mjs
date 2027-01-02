@@ -28,11 +28,6 @@ export function archiveStem(component, version, rid) {
   return 'SimMaster-' + component + '-' + version + '-' + rid;
 }
 
-export function formatLocalBuildTimestamp(date = new Date()) {
-  const pad = (n) => String(n).padStart(2, '0');
-  return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}`;
-}
-
 export function isReleaseTagString(value) {
   return typeof value === 'string' && /^v\S+/.test(value.trim());
 }
@@ -67,7 +62,7 @@ function queryGitReleaseInfo(repoRoot = REPO_ROOT) {
 
 export function resolveReleaseVersionInfo(
   appVersion,
-  { versionOverride = null, env = process.env, now = new Date(), gitInfo = null, repoRoot = REPO_ROOT } = {},
+  { versionOverride = null, env = process.env, gitInfo = null, repoRoot = REPO_ROOT } = {},
 ) {
   const cliVersion = typeof versionOverride === 'string' ? versionOverride.trim() : '';
   const envTag = typeof env?.SIMMASTER_RELEASE_TAG === 'string' ? env.SIMMASTER_RELEASE_TAG.trim() : '';
@@ -93,7 +88,7 @@ export function resolveReleaseVersionInfo(
   const exactVTag = typeof git.exactVTag === 'string' && git.exactVTag.trim() ? git.exactVTag.trim() : null;
   const shortSha = typeof git.shortSha === 'string' && git.shortSha.trim() ? git.shortSha.trim() : null;
 
-  // 2. Clean HEAD exactly matching a `v*` git tag -> clean release tag without timestamp
+  // 2. Clean HEAD exactly matching a `v*` git tag -> clean release tag
   if (!cliVersion && !envTag && exactVTag && isReleaseTagString(exactVTag) && !isDirty) {
     return {
       releaseVersion: exactVTag,
@@ -104,26 +99,23 @@ export function resolveReleaseVersionInfo(
     };
   }
 
-  // 3. Non-tag rolling dev/temp build -> prefix local compile timestamp YYYYMMDD-HHmm before short hash
-  const timestamp = formatLocalBuildTimestamp(now);
+  // 3. Explicit non-tag override -> use verbatim without timestamp prefix
   const explicitNonTag = cliVersion || envTag;
   if (explicitNonTag) {
-    const releaseVersion = /^\d{8}-\d{4}-/.test(explicitNonTag)
-      ? explicitNonTag
-      : `${timestamp}-${explicitNonTag}`;
     return {
-      releaseVersion,
-      expectedWebStampVersion: shortSha ? `${shortSha}${dirtySuffix}` : null,
+      releaseVersion: explicitNonTag,
+      expectedWebStampVersion: shortSha ? `${exactVTag || shortSha}${dirtySuffix}` : null,
       isTagBuild: false,
       isDirty,
       shortSha,
     };
   }
 
+  // 4. Non-tag / dirty rolling build -> short commit hash (+ `-dirty` when worktree has changes)
   if (shortSha) {
     const webStampBase = exactVTag || shortSha;
     return {
-      releaseVersion: `${timestamp}-${shortSha}${dirtySuffix}`,
+      releaseVersion: `${shortSha}${dirtySuffix}`,
       expectedWebStampVersion: `${webStampBase}${dirtySuffix}`,
       isTagBuild: false,
       isDirty,
@@ -133,7 +125,7 @@ export function resolveReleaseVersionInfo(
 
   const fallbackStamp = appVersion.startsWith('v') ? appVersion : `v${appVersion}`;
   return {
-    releaseVersion: `${timestamp}-${appVersion}-local`,
+    releaseVersion: `${appVersion}-local`,
     expectedWebStampVersion: fallbackStamp,
     isTagBuild: false,
     isDirty,

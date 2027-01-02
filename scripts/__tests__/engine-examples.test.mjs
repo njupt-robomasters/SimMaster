@@ -5,10 +5,10 @@ import { join, resolve } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
 import { crc32, inflateSync } from 'node:zlib';
-import { connect, receive, session } from '../../examples/engine/client.mjs';
-import { announcedPort, engineArgs, parse, withEngine } from '../../examples/engine/run.mjs';
-import { arena, sampleHil, syncArena } from '../../examples/engine/simulation.mjs';
-import { captureRender, framePng } from '../../examples/engine/render.mjs';
+import { connect, receive, session } from '../engine-examples/client.mjs';
+import { announcedPort, engineArgs, parse, withEngine } from '../engine-examples/run.mjs';
+import { arena, sampleHil, syncArena } from '../engine-examples/simulation.mjs';
+import { captureRender, framePng } from '../engine-examples/render.mjs';
 
 const port = 31234;
 const credentials = { port, token: '0123456789abcdef'.repeat(4) };

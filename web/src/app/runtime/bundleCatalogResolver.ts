@@ -414,7 +414,7 @@ export function createRestoreProgressTracker(params: {
       advance({
         percent: 100,
         phaseLabel: `3D 赛场首帧就绪 · ${arenaLabel}`,
-        currentFile: `arenas/${arenaId}/field.glb`,
+        currentFile: '',
       });
       if (completeHoldMs > 0) {
         await waitMs(completeHoldMs);
@@ -436,7 +436,7 @@ export async function presentReadySplash(
   progress: AssetLoadProgress,
   emitProgress: (progress: AssetLoadProgress) => void,
 ): Promise<void> {
-  emitProgress({ ...progress, percent: 100, phaseLabel: '3D 赛场首帧就绪', error: null });
+  emitProgress({ ...progress, percent: 100, phaseLabel: '3D 赛场首帧就绪', currentFile: '', error: null });
   // Paint the opaque canvas and 100% before releasing the blocking layer.
   await waitOneAnimationFrame();
   await waitOneAnimationFrame();

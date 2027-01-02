@@ -5,7 +5,6 @@ import {
   toHandheldActionId, type HandheldBox, type StageSize,
 } from '../handheldLayout';
 import { HANDHELD_LAYOUT_KEY, HandheldLayoutStore, activeHandheldPreset } from '../handheldLayoutStore';
-import { TOUCH_LAYOUT_STORAGE_KEY } from '../touchLayoutStorage';
 import { createMemoryStorage } from './touchFixtures';
 
 const viewports = [
@@ -111,7 +110,6 @@ it('moves spin to the upper claw area in the three-finger preset', () => {
 
 it('sanitizes valid core and dynamic action keys while ignoring removed legacy widget IDs', () => {
   const storage = createMemoryStorage();
-  storage.setItem(TOUCH_LAYOUT_STORAGE_KEY, 'existing-tablet');
   storage.setItem(HANDHELD_LAYOUT_KEY, JSON.stringify({
     version: 1, activePresetId: 'three',
     presets: [{
@@ -139,9 +137,29 @@ it('sanitizes valid core and dynamic action keys while ignoring removed legacy w
   expect(store.getState().presets[0]).toEqual(defaultHandheldPreset('two'));
   store.save(store.getState());
   expect(new HandheldLayoutStore(storage).getState()).toEqual(store.getState());
-  expect(storage.getItem(TOUCH_LAYOUT_STORAGE_KEY)).toBe('existing-tablet');
   storage.setItem(HANDHELD_LAYOUT_KEY, '{');
   expect(activeHandheldPreset(new HandheldLayoutStore(storage).getState())).toEqual(defaultHandheldPreset('two'));
+});
+
+it('skips hidden widgets during collision resolution so they never block visible buttons or aim-pad', () => {
+  const stage = { width: 844, height: 390 };
+  const baseline = resolveHandheldLayout(defaultHandheldPreset('two'), stage, FOUR_ACTIONS);
+  const spinDefault = baseline.find((w) => w.id === 'btn-spin')!;
+  const jumpDefault = baseline.find((w) => w.id === 'action:jump')!;
+
+  // Hide btn-spin and move action:jump directly over btn-spin's default coordinates
+  const preset = defaultHandheldPreset('two');
+  preset.widgets['btn-spin'] = { visible: false };
+  preset.widgets[toHandheldActionId('jump')] = {
+    xPct: (spinDefault.left + spinDefault.width / 2) / stage.width,
+    yPct: (spinDefault.top + spinDefault.height / 2) / stage.height,
+  };
+  const resolved = resolveHandheldLayout(preset, stage, FOUR_ACTIONS);
+  const movedJump = resolved.find((w) => w.id === 'action:jump')!;
+  // action:jump lands directly on btn-spin's vacated center instead of being pushed aside
+  expect(Math.abs((movedJump.left + movedJump.width / 2) - (spinDefault.left + spinDefault.width / 2))).toBeLessThanOrEqual(2);
+  expect(Math.abs((movedJump.top + movedJump.height / 2) - (spinDefault.top + spinDefault.height / 2))).toBeLessThanOrEqual(2);
+  expect(movedJump.left).not.toBe(jumpDefault.left);
 });
 
 it('keeps the session configuration usable with unavailable persistent storage', () => {

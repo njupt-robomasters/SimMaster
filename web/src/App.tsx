@@ -251,8 +251,17 @@ function SimMasterShell() {
       />
 
       {/* Layer 10: Pre-Arena Native Views Transparently Mounted Over Live 3D Arena */}
-      {screen !== 'arena' && !hidePreArenaLayerForSystemPrefs && (
-        <div className="relative z-10 w-full h-full pointer-events-auto">
+      {/* Keep mounted (visibility-hidden + inert) while System Preferences is open so closing Settings never flashes blank SVGs */}
+      {screen !== 'arena' && (
+        <div
+          data-pre-arena-layer
+          data-pre-arena-hidden={hidePreArenaLayerForSystemPrefs ? 'true' : undefined}
+          aria-hidden={hidePreArenaLayerForSystemPrefs || undefined}
+          inert={hidePreArenaLayerForSystemPrefs}
+          className={`relative z-10 w-full h-full ${
+            hidePreArenaLayerForSystemPrefs ? 'invisible pointer-events-none' : 'pointer-events-auto'
+          }`}
+        >
           {screen === 'menu' && <MainMenuPanel onOpenSettings={handleOpenSystemPreferences} readSplashText={readCoreText} />}
           <Suspense fallback={null}>
             {screen === 'solo-setup' && <SoloSetupPanel />}
