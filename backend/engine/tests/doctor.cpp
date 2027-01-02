@@ -269,6 +269,10 @@ void protocol() {
     check(args.back()=="UDP4:127.0.0.101:56100,bind=127.0.0.1","WSL unicast target");
     args = wslDatagramCommand({},Channel::command,{Address::any(),0},{Address::broadcast(),56000});
     check(args.back()=="UDP4-DATAGRAM:255.255.255.255:56000,broadcast,bind=0.0.0.0","WSL broadcast discovery");
+    args = wslDatagramCommand({},Channel::command,{loopback(),56000},{found->control.address(),56000});
+    check(args.back()=="UDP4:127.0.0.101:56000,bind=127.0.0.1:56000,reuseaddr","WSL unicast discovery source port");
+    args = wslDatagramCommand({},Channel::command,{Address::any(),56000},{Address::broadcast(),56000});
+    check(args.back()=="UDP4-DATAGRAM:255.255.255.255:56000,broadcast,bind=0.0.0.0:56000,reuseaddr","WSL broadcast discovery source port");
     args = wslDatagramCommand({},Channel::stream,{loopback(),56301},{Address(0x7f000065),56300});
     check(args.at(args.size()-2)=="UDP4-RECV:56301,bind=127.0.0.1,rcvbuf=2097152,range=127.0.0.101/32,sourceport=56300",
           "WSL stream address and sender filter");
@@ -358,13 +362,87 @@ void streams() {
     Framer overflow(true);
     rejects([&] { overflow.add(Bytes(300 * 1024, 0)); },"framer rejects unbounded buffer growth");
 }
+void lidarDiscoveryTransport() {
+#ifdef __linux__
+    using namespace mid;
+    auto makeAck = [](uint32_t seq, string_view sn, Address ip, uint16_t ctrlPort) {
+        Bytes identity(24, 0);
+        identity[1] = 9;
+        std::memcpy(&identity[2], sn.data(), std::min<size_t>(sn.size(), 15));
+        auto octets = ip.to_bytes();
+        std::copy(octets.begin(), octets.end(), identity.begin() + 18);
+        store<uint16_t>(&identity[22], ctrlPort);
+        return command(seq, 0, 1, identity);
+    };
+    const Address targetIp(0x7f000065); // 127.0.0.101
+    const Address otherIp(0x7f000066);  // 127.0.0.102
+    auto runMockCase = [&](bool exclusiveBind) {
+        asio::io_context ctx;
+        Udp::socket target(ctx), other(ctx);
+        uint16_t port = 0;
+        for (int attempt = 0; attempt < 8; ++attempt) {
+            asio::error_code ec;
+            target = Udp::socket(ctx, Udp::v4());
+            if (!exclusiveBind) target.set_option(asio::socket_base::reuse_address(true));
+            target.set_option(asio::socket_base::broadcast(true));
+            target.bind({targetIp, 0}, ec);
+            if (ec) throw std::system_error(ec);
+            port = target.local_endpoint().port();
+            other = Udp::socket(ctx, Udp::v4());
+            other.set_option(asio::socket_base::reuse_address(true));
+            other.set_option(asio::socket_base::broadcast(true));
+            other.bind({otherIp, port}, ec);
+            if (!ec) break;
+            target.close(); other.close(); port = 0;
+        }
+        check(port != 0, "allocate loopback mock MID-360 port");
+        target.non_blocking(true);
+        other.non_blocking(true);
+
+        std::atomic<bool> done{false}, droppedEphemeral{false}, sawValidSourcePort{false};
+        std::jthread responder([&](std::stop_token) {
+            std::array<uint8_t, 512> buf{};
+            while (!done.load()) {
+                Udp::endpoint from;
+                asio::error_code ec;
+                auto n = target.receive_from(asio::buffer(buf), from, 0, ec);
+                if (ec) { std::this_thread::sleep_for(2ms); continue; }
+                auto req = decode(View(buf.data(), n), 0, 0);
+                if (!req || req->id != 0 || !req->payload.empty()) continue;
+                if (from.port() != port) { droppedEphemeral = true; continue; }
+                sawValidSourcePort = true;
+                // Emit an unrelated device broadcast first to prove --host filters strictly.
+                auto decoy = makeAck(req->sequence, "OTHER_0002", otherIp, 56100);
+                other.send_to(asio::buffer(decoy), {Address::broadcast(), port}, 0, ec);
+                // Reply with a broadcast ACK to 255.255.255.255:<port>, matching physical MID-360.
+                auto ack = makeAck(req->sequence, "REAL360_0001", targetIp, 56100);
+                target.send_to(asio::buffer(ack), {Address::broadcast(), port}, 0, ec);
+            }
+        });
+
+        Request req = parseRequest({"lidar", "check", "--host", targetIp.to_string(), "--port", to_string(port)});
+        Report report{req, {}};
+        Network net{};
+        auto devices = discoverDevices(report, net, [] { return false; });
+        done = true;
+        responder.join();
+        check(sawValidSourcePort && !droppedEphemeral, "doctor lidar sends discovery from source port <port>");
+        check(devices.size() == 1 && devices.front().serial == "REAL360_0001" &&
+              devices.front().control == Endpoint{targetIp, 56100},
+              exclusiveBind ? "doctor lidar receives broadcast ACK via 255.255.255.255 fallback"
+                            : "doctor lidar receives broadcast ACK for unicast --host and filters other devices");
+    };
+    runMockCase(false);
+    runMockCase(true);
+#endif
+}
 } // namespace
 } // namespace sm::cli::peripheral::tests
 
 int main() {
     using namespace sm::cli::peripheral::tests;
     try {
-        parsing(); preview(); cameras(); serialTerminal(); wslSelection(); dependenciesAndAccess(); protocol(); streams();
+        parsing(); preview(); cameras(); serialTerminal(); wslSelection(); dependenciesAndAccess(); protocol(); streams(); lidarDiscoveryTransport();
         std::cout << "doctor checks: " << count << '\n';
         return 0;
     } catch (const std::exception &error) {

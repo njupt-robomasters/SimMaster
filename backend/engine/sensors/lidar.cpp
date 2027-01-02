@@ -12,6 +12,9 @@ bool sent(Udp::socket &socket, View bytes, const Udp::endpoint &endpoint) {
 }
 struct Lidar::Device {
     std::array<Udp::socket,5> sockets{Udp::socket(io()),Udp::socket(io()),Udp::socket(io()),Udp::socket(io()),Udp::socket(io())};
+#ifdef __linux__
+    Udp::socket broadcastDiscovery{io()};
+#endif
     std::array<Udp::endpoint,5> source;
     std::optional<Livox> protocol;
     int pointCount = 0, scanCount = 0, imuCount = 0;
@@ -31,13 +34,39 @@ struct Lidar::Device {
                 for (int i=0; i<5; ++i) {
                     auto &socket = sockets[i];
                     socket.open(Udp::v4());
+                    if (!i && !ephemeral) {
+#ifdef __linux__
+                        // Allow coexisting with Livox-SDK2 / doctor binding 0.0.0.0:56000;
+                        // sockets[1..4] remain exclusive so multi-instance offset += 10 stays intact.
+                        socket.set_option(asio::socket_base::reuse_address(true));
+#endif
+                        socket.set_option(asio::socket_base::broadcast(true));
+                    }
                     socket.bind({local,uint16_t(ephemeral ? 0 : 56000+100*i+offset)});
                     socket.non_blocking(true);
                     source[i] = socket.local_endpoint();
                 }
+#ifdef __linux__
+                if (!ephemeral) {
+                    asio::error_code ec;
+                    broadcastDiscovery.open(Udp::v4(),ec);
+                    if (!ec) broadcastDiscovery.set_option(asio::socket_base::reuse_address(true),ec);
+                    if (!ec) broadcastDiscovery.set_option(asio::socket_base::broadcast(true),ec);
+                    if (!ec) broadcastDiscovery.bind({Address::broadcast(),source[0].port()},ec);
+                    if (!ec) broadcastDiscovery.non_blocking(true,ec);
+                    if (ec) {
+                        asio::error_code ignored;
+                        broadcastDiscovery.close(ignored);
+                    }
+                }
+#endif
                 break;
             } catch (const std::system_error &e) {
                 for (auto &socket : sockets) socket.close();
+#ifdef __linux__
+                asio::error_code ignored;
+                broadcastDiscovery.close(ignored);
+#endif
                 if (e.code()==asio::error::address_in_use && !ephemeral && offset<8000) offset += 10;
                 else if (local!=route.local) { local = route.local; offset = 0; }
                 else throw;
@@ -53,21 +82,45 @@ struct Lidar::Device {
         scansPerSec = std::exchange(scanCount,0)/duration;
         imuPerSec = std::exchange(imuCount,0)/duration;
         if (protocol->state().port()) sent(sockets[2],protocol->push(),protocol->state());
-        if (!ephemeral) sent(sockets[0],protocol->announcement(),{protocol->points().address(),source[0].port()});
+        if (!ephemeral) {
+#ifdef __linux__
+            sent(sockets[0],protocol->announcement(),{Address::broadcast(),source[0].port()});
+#else
+            sent(sockets[0],protocol->announcement(),{protocol->points().address(),source[0].port()});
+#endif
+        }
     }
-    void receive(std::atomic<uint64_t> &recent) {
+    void receiveFrom(Udp::socket &socket, bool isDiscovery, std::atomic<uint64_t> &recent) {
         std::array<uint8_t,4096> buffer;
-        for (int i : {0,1}) for (int k=0; k<8; ++k) {
+        for (int k=0; k<8; ++k) {
             Udp::endpoint from;
             asio::error_code ec;
-            auto n = sockets[i].receive_from(asio::buffer(buffer),from,0,ec);
+            auto n = socket.receive_from(asio::buffer(buffer),from,0,ec);
             if (ec) break;
             if (from.address()!=protocol->points().address()) continue;
-            auto response = protocol->respond(View(buffer.data(),n),!i);
+#ifdef __linux__
+            // Match physical MID-360 UDP 56000 behavior: ignore ephemeral source ports and broadcast ACKs.
+            if (isDiscovery && !ephemeral && from.port()!=source[0].port()) continue;
+#endif
+            auto response = protocol->respond(View(buffer.data(),n),isDiscovery);
             if (response.empty()) continue;
-            if (i) recent = nowNs();
-            sent(sockets[i],response,from);
+            if (!isDiscovery) recent = nowNs();
+#ifdef __linux__
+            const Udp::endpoint replyTo = (isDiscovery && !ephemeral)
+                ? Udp::endpoint{Address::broadcast(),source[0].port()}
+                : from;
+#else
+            const Udp::endpoint replyTo = from;
+#endif
+            sent(isDiscovery ? sockets[0] : socket,response,replyTo);
         }
+    }
+    void receive(std::atomic<uint64_t> &recent) {
+        receiveFrom(sockets[0],true,recent);
+#ifdef __linux__
+        if (broadcastDiscovery.is_open()) receiveFrom(broadcastDiscovery,true,recent);
+#endif
+        receiveFrom(sockets[1],false,recent);
     }
     void publishImu(const Scan &scan) {
         if (!protocol->imuEnabled()) return;

@@ -16,7 +16,9 @@ inline Strings wslDatagramCommand(const Request &r, Channel channel, const Endpo
         string address = discoveryBroadcast(peer.address().to_v4())
             ? "UDP4-DATAGRAM:"+host+":"+to_string(peer.port())+",broadcast"
             : "UDP4:"+host+":"+to_string(peer.port());
-        args.insert(args.end(),{"STDIO",address+",bind="+ip});
+        string binding = ",bind="+ip;
+        if (bind.port()) binding += ":"+to_string(bind.port())+",reuseaddr";
+        args.insert(args.end(),{"STDIO",address+binding});
     } else {
         string address = "UDP4-RECV:"+to_string(bind.port())+",bind="+ip+",rcvbuf=2097152";
         if (channel == Channel::announcement) address += ",reuseaddr";
@@ -93,8 +95,14 @@ public:
         pipe = std::make_unique<WslPipe>(request.distro,wslDatagramCommand(request,channel,bind,peer));
 #else
         (void)request;
-        if (channel == Channel::command) socket.set_option(asio::socket_base::broadcast(true));
-        if (channel == Channel::announcement) socket.set_option(asio::socket_base::reuse_address(true));
+        if (channel == Channel::command) {
+            socket.set_option(asio::socket_base::broadcast(true));
+            if (bind.port()) socket.set_option(asio::socket_base::reuse_address(true));
+        }
+        if (channel == Channel::announcement) {
+            socket.set_option(asio::socket_base::reuse_address(true));
+            socket.set_option(asio::socket_base::broadcast(true));
+        }
         if (channel == Channel::stream) socket.set_option(asio::socket_base::receive_buffer_size(2*1024*1024));
         socket.bind(bind);
         local = socket.local_endpoint();
@@ -107,6 +115,14 @@ public:
         pipe->write(packet);
 #else
         socket.send_to(asio::buffer(packet.data(),packet.size()),remote);
+#endif
+    }
+    void sendTo(View packet, const Endpoint &target) {
+#ifdef _WIN32
+        require(target == remote, "WSL datagram target mismatch");
+        pipe->write(packet);
+#else
+        socket.send_to(asio::buffer(packet.data(),packet.size()),target);
 #endif
     }
     bool receive(auto consume) {
@@ -139,4 +155,16 @@ public:
         return true;
     }
 };
+
+struct Network {
+    std::vector<Address> addresses;
+    std::optional<Address> gateway;
+    string interfaceName;
+    Address local(Address ip) const {
+        if (ip.is_loopback()) return loopback();
+        for (auto host : addresses) if (host != ip && sameSubnet(host,ip)) return host;
+        return Address::any();
+    }
+};
+std::vector<Device> discoverDevices(Report &report, const Network &net, const std::function<bool()> &stopped);
 } // namespace sm::cli::peripheral::mid
