@@ -99,7 +99,7 @@ function verifyCache({ payload, cache, platInfo }, target, source) {
   } else if (target === 'engine') {
     requireFile('engine/' + platInfo.engineBin, true);
     requireFile('engine/openocd_proxy/bin/' + platInfo.openOcdBin, true);
-    for (const file of ['LICENSE', 'THIRD-PARTY-LICENSES.md', 'runtime/mujoco/VERSION', 'runtime/genicam.xml']) {
+    for (const file of ['LICENSE', 'THIRD-PARTY-LICENSES.md', 'licenses/engine.txt', 'runtime/mujoco/VERSION', 'runtime/genicam.xml']) {
       requireFile('engine/' + file);
     }
     for (const sibling of ['render', 'qemu']) {
@@ -147,6 +147,7 @@ export function stageTarget(workspace, target, keys, source) {
     if (target === 'engine') {
       const installed = path.join(output, 'engine');
       const siblings = ['render', 'qemu'].map(name => path.join(installed, 'runtime', name));
+      siblings.push(path.join(installed, 'licenses/qemu.txt'));
       fs.cpSync(installed, path.join(payload, 'engine'), {
         recursive: true, verbatimSymlinks: true, filter: file => !siblings.includes(file),
       });

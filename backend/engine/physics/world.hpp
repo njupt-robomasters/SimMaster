@@ -10,7 +10,10 @@ using Data = std::unique_ptr<mjData, decltype(&mj_deleteData)>;
 using Quat = std::array<double, 4>; // MuJoCo internal wxyz
 constexpr double pi = std::numbers::pi, tau = pi*2, rad = pi/180;
 Json vectorJson(const double *v);
-Vec vectorOf(const Json &v);
+inline Vec vectorOf(const Json &v) {
+    if (v.is_array()) return v.get<Vec>();
+    return {v.at("x"), v.at("y"), v.at("z")};
+}
 Model buildModel(const fs::path &arena, const fs::path &robot, const fs::path &cache);
 void loadMujoco(const fs::path &root);
 struct Mount {

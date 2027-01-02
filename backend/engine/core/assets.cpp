@@ -26,7 +26,7 @@ void checkPath(const string &path, bool member = false) {
     const auto slash = path.find('/');
     const auto first = path.substr(0, slash);
     if (!member && path != "manifest.json") {
-        static const std::set<string> allowed{"arenas", "environments", "textures", "robots", "images", "i18n", "imports"};
+        static const std::set<string> allowed{"arenas", "environments", "robots", "i18n", "imports"};
         require(slash != path.npos && allowed.contains(first), "Invalid asset directory");
         if (first == "imports") {
             require(path.ends_with(".zip") && path.find('/', slash + 1) == path.npos &&
@@ -34,11 +34,14 @@ void checkPath(const string &path, bool member = false) {
             return;
         }
     }
+    if (path.ends_with(".js") && (member || first == "robots")) return;
     static const std::set<string> extensions{".json", ".xml", ".glb", ".webp", ".png", ".jpg", ".hdr", ".stl",
                                               ".obj", ".elf", ".bin", ".svg", ".txt", ".md"};
     require(first != "imports" && extensions.contains(lower(pathOf(path).extension().string())), "Unknown asset format");
 }
 void checkRobotFile(const string &path, bool withLocal) {
+    if (path.ends_with(".js"))
+        require(path == "local/controller.js" || (path.starts_with("local/") && driverPath(path)), "Invalid robot script");
     if (path.starts_with("local/")) {
         require(withLocal, "Robot extension not selected");
         if (lower(path).ends_with(".elf")) require(isFactoryPath(path), "Invalid factory firmware path");
@@ -117,7 +120,7 @@ void validateView(const fs::path &root, const std::set<string> &localRobotIds) {
         }
     }
     if (fs::is_directory(root / "robots")) {
-        for (const auto &entry : fs::directory_iterator(root / "robots")) if (entry.is_directory())
+        for (const auto &entry : fs::directory_iterator(root / "robots")) if (entry.is_directory() && entry.path().filename() != "shared")
             validateRobot(entry.path(), localRobotIds.contains(utf8(entry.path().filename())));
     }
 }
@@ -153,7 +156,8 @@ Assets::Plan Assets::validate(const Json &body) const {
     require(files.is_array() && files.size() <= maxEntries, "Invalid plan");
     std::map<string, string> profiles;
     auto profile = [&](const string &id) {
-        require(identifier(id) && profiles.emplace(lower(id), id).first->second == id, "Invalid robot profile ID");
+        require(identifier(id) && lower(id) != "shared" && profiles.emplace(lower(id), id).first->second == id,
+                "Invalid robot profile ID");
     };
     if (body.contains("localRobotIds")) {
         const auto &ids = body.at("localRobotIds");
@@ -177,6 +181,10 @@ Assets::Plan Assets::validate(const Json &body) const {
             auto id = pathOf(name).stem().string();
             profile(id);
             imports.insert(id);
+        } else if (name.starts_with("robots/shared/")) {
+            require(name == "robots/shared/armor-module.glb" || name == "robots/shared/armor-matrix.png" ||
+                    name == "robots/shared/rear-led.glb" || (!plan.localRobotIds.empty() && driverPath(name.substr(7))),
+                    "Invalid shared robot asset");
         } else if (name.starts_with("robots/")) {
             auto slash = name.find('/', 7);
             require(slash != name.npos, "Missing robot file");

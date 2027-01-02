@@ -7,69 +7,31 @@ void Tuning::update(const Json &settings) {
     friction = std::clamp(field(settings, "wheelFriction", friction), .01, 3.);
     spread = std::clamp(field(settings, "muzzleSpeedRangeMps", spread), 0., 5.);
     dispersion = std::clamp(field(settings, "ballisticDispersionDistM", dispersion), 0., 20.);
-    capacitor = field(settings, "superCapEnabled", capacitor);
 }
 struct PowerBus::Capacitor {
-    struct Signal { string name; int offset; double scale; };
-    std::vector<Signal> signals;
+    Driver driver;
     string bus;
-    uint32_t command, feedback;
-    bool big, extended, enabled = false;
-    int enableByte, powerByte, mask, length, feedbackLength, timeoutMs, period, age = 0;
-    double wattsPerCount, full, capacitance, resistance, maxAmps, efficiency, charge;
+    bool enabled = false;
+    int timeoutMs, period, age = 0;
+    double full, capacitance, resistance, maxAmps, efficiency, charge;
     double input = 0, output = 0, voltage = 0, current = 0, target = 0, buffer = 60;
-    Capacitor(const Json &binding, const Json &spec) {
+    Capacitor(const fs::path &root, const Json &binding) : driver(root, binding) {
+        const auto spec = driver.spec();
         bus = lower(field(binding,"boardId") + "." + field(binding,"canBus"));
-        command = spec.at("commandId"); feedback = spec.at("feedbackId");
         full = spec.at("fullVoltageV"); capacitance = spec.at("capacitanceF"); resistance = spec.at("resistanceOhm");
         maxAmps = spec.at("maxCurrentA"); efficiency = spec.at("efficiency");
-        require(full > 0 && capacitance > 0 && resistance >= 0 && maxAmps > 0 && efficiency > 0 && efficiency <= 1,
-                "Invalid capacitor parameters");
+        timeoutMs = spec.at("timeoutMs"); period = spec.at("feedbackPeriodMs");
+        require(full > 0 && capacitance > 0 && resistance >= 0 && maxAmps > 0 && efficiency > 0 && efficiency <= 1 &&
+                period > 0 && timeoutMs > 0, "Invalid capacitor parameters");
         charge = full*capacitance;
-        auto &p = spec.at("protocol");
-        extended = field(p, "extended", false);
-        big = p.at("byteOrder") == "big";
-        enableByte = p.at("enableByte"); mask = p.at("enableMask"); powerByte = p.at("powerByte");
-        length = field(p, "commandLength", 8); feedbackLength = field(p, "feedbackLength", 8);
-        wattsPerCount = p.at("wattsPerCount"); timeoutMs = p.at("timeoutMs"); period = p.at("feedbackPeriodMs");
-        require((big || p.at("byteOrder") == "little") && length >= 3 && length <= 8 && feedbackLength >= 2 && feedbackLength <= 8 &&
-            enableByte >= 0 && enableByte < length && powerByte >= 0 && powerByte < length-1 &&
-            (enableByte < powerByte || enableByte > powerByte+1) && mask > 0 && mask <= 255 &&
-            period > 0 && timeoutMs > 0 && wattsPerCount > 0, "Invalid capacitor protocol");
-        int used = 0;
-        for (auto &field : p.at("feedback")) {
-            int index = field.at("offset");
-            require(index >= 0 && index < feedbackLength-1 && !(used & (3 << index)), "Overlapping capacitor signal");
-            used |= 3 << index;
-            signals.push_back({field.at("signal"), index, field.at("countsPerUnit")});
-            signal(signals.back().name);
-        }
-        require(!signals.empty(), "Missing capacitor feedback");
     }
     bool converting() const { return enabled && age <= timeoutMs; }
     double energy() const { return charge*charge*.5/capacitance; }
     double capacity() const { return capacitance*full*full*.5; }
     double terminal() const { return charge/capacitance + current*resistance; }
-    double signal(const string &name) const {
-        if (name == "busVoltage") return voltage;
-        if (name == "inputCurrent") return input;
-        if (name == "outputCurrent") return output;
-        if (name == "terminalVoltage") return terminal();
-        if (name == "openCircuitVoltage") return charge/capacitance;
-        if (name == "current") return current;
-        if (name == "energy") return energy();
-        if (name == "buffer") return buffer;
-        if (name == "targetPower") return converting() ? target : 0;
-        throw std::invalid_argument("Unknown capacitor signal");
-    }
-    Frame frame(uint64_t timeUs) const {
-        Frame f{bus, timeUs, feedback, extended, uint8_t(feedbackLength)};
-        for (auto &item : signals) {
-            auto value = signed16(signal(item.name)*item.scale);
-            if (big) be16(f.data.data()+item.offset, value);
-            else store(f.data.data()+item.offset, value);
-        }
-        return f;
+    Frame frame(uint64_t timeUs) {
+        return driver.feedback(bus, timeUs, {voltage, output, terminal(), current, input, energy(), buffer,
+                                              converting() ? target : 0, charge/capacitance});
     }
     // A preview participates in the voltage solve. Only the final point integrates charge.
     double exchange(double load, double busVoltage, double limit, bool commit) {
@@ -99,11 +61,9 @@ struct PowerBus::Capacitor {
         return watts;
     }
 };
-PowerBus::PowerBus(const Json &ecu, const Json &library) {
-    if (ecu.contains("superCap") && ecu.at("superCap").is_object()) {
-        auto &binding = ecu.at("superCap");
-        cap = std::make_unique<Capacitor>(binding, library.at(field(binding,"model")));
-    }
+PowerBus::PowerBus(const fs::path &root, const Json &ecu) {
+    if (ecu.contains("superCap") && ecu.at("superCap").is_object())
+        cap = std::make_unique<Capacitor>(root, ecu.at("superCap"));
 }
 PowerBus::~PowerBus() = default;
 void PowerBus::reset() {
@@ -112,7 +72,7 @@ void PowerBus::reset() {
     intervals = 0;
     if (cap) { cap->charge = cap->full*cap->capacitance; cap->current = 0; cap->buffer = 60; }
 }
-void PowerBus::prepare(const Tuning &settings, Supply &ports, uint64_t timeUs, Frames &out) {
+void PowerBus::prepare(Supply &ports, uint64_t timeUs, Frames &out) {
     if (ports.unlimited()) reset();
     if (ports.dead) {
         // Death restores referee energy, not the physical supercapacitor charge.
@@ -121,7 +81,7 @@ void PowerBus::prepare(const Tuning &settings, Supply &ports, uint64_t timeUs, F
         intervals = 0;
     }
     ports.chassis &= cut <= 0;
-    connected = cap && settings.capacitor && ports.chassis;
+    connected = cap && ports.chassis;
     if (!cap) return;
     if (!connected) {
         cap->enabled = false;
@@ -130,11 +90,11 @@ void PowerBus::prepare(const Tuning &settings, Supply &ports, uint64_t timeUs, F
     } else if ((timeUs/1000) % cap->period == 0) out.push_back(cap->frame(timeUs));
 }
 void PowerBus::receive(const Frame &frame) {
-    if (!connected || frame.bus != cap->bus || frame.id != cap->command || frame.extended != cap->extended ||
-        frame.size != cap->length) return;
-    cap->enabled = frame.data[cap->enableByte] & cap->mask;
-    auto d = frame.data.data()+cap->powerByte;
-    cap->target = cap->wattsPerCount*(cap->big ? int16_t(d[0] << 8 | d[1]) : load<int16_t>(d));
+    if (!connected || frame.bus != cap->bus) return;
+    auto result = cap->driver.converter(frame);
+    if (!result) return;
+    cap->enabled = result->first;
+    cap->target = result->second;
     cap->age = 0;
 }
 void PowerBus::solve(const Tuning &settings, const Supply &ports, std::vector<Motor> &motors) {
@@ -177,7 +137,7 @@ void PowerBus::describe(Json &out, const Tuning &settings, const Supply &ports) 
     double joules = cap ? cap->energy() : 0, capacity = cap ? cap->capacity() : 0;
     out["energy"] = {{"powerW", watts}, {"bufferJ", buffer}, {"capacitorJ", ports.unlimited() ? 2000 : joules},
         {"capacityJ", ports.unlimited() ? 2000 : capacity}, {"thrustScale", ports.chassis ? 1 : 0}, {"cutSeconds", cut},
-        {"capacitorEnabled", settings.capacitor}, {"limitEnabled", !ports.unlimited()}, {"limitW", limit}};
+        {"capacitorEnabled", bool(cap)}, {"limitEnabled", !ports.unlimited()}, {"limitW", limit}};
     out["battery"] = {{"openCircuitV", supply}, {"resistanceMilliOhm", settings.resistance}, {"voltageV", voltage},
         {"currentA", amps}, {"dropV", supply-voltage}, {"powerW", voltage*amps}};
     out["capacitor"] = {{"connected", connected}, {"converterEnabled", connected && cap->converting()},

@@ -28,7 +28,7 @@
   },
   "boards": [
     {
-      "boardId": "up",
+      "boardId": "gimbal",
       "displayNameKey": "roomModels.UpperBoard",
       "boardModelKey": "roomModels.TypeC",
       "type": "C_BOARD",
@@ -36,17 +36,17 @@
       "mountLink": "gimbal_pitch_link",
       "localPose": {
         "xyz": [
-          0.0,
-          0.0,
-          0.0
+          0,
+          0,
+          0
         ],
         "rpyDeg": [
-          0.0,
-          0.0,
-          180.0
+          0,
+          0,
+          180
         ]
       },
-      "firmwarePath": "local/firmware/up.elf",
+      "firmwarePath": "local/firmware/gimbal.elf",
       "peripheralWhitelist": [
         "SPI1",
         "CAN1",
@@ -66,10 +66,11 @@
       "serialBindings": {
         "USART6": "VT13",
         "CDC1": "/dev/ttyACM0"
-      }
+      },
+      "clockMHz": 168
     },
     {
-      "boardId": "down",
+      "boardId": "chassis",
       "displayNameKey": "roomModels.LowerBoard",
       "boardModelKey": "roomModels.TypeC",
       "type": "C_BOARD",
@@ -77,17 +78,17 @@
       "mountLink": "base_link",
       "localPose": {
         "xyz": [
-          0.0,
-          0.0,
-          0.0
+          0,
+          0,
+          0
         ],
         "rpyDeg": [
-          0.0,
-          0.0,
-          180.0
+          0,
+          0,
+          180
         ]
       },
-      "firmwarePath": "local/firmware/down.elf",
+      "firmwarePath": "local/firmware/chassis.elf",
       "peripheralWhitelist": [
         "SPI1",
         "CAN1",
@@ -105,27 +106,28 @@
       },
       "serialBindings": {
         "USART1": "Referee"
-      }
+      },
+      "clockMHz": 168
     }
   ],
   "canLinks": [
     [
-      "up.CAN1",
-      "down.CAN1"
+      "gimbal.CAN1",
+      "chassis.CAN1"
     ]
   ],
   "canMessages": [
     {
-      "name": "leg_protocol_up_to_down",
-      "bus": "up.CAN1",
-      "direction": "up->down",
+      "name": "leg_protocol_gimbal_to_chassis",
+      "bus": "gimbal.CAN1",
+      "direction": "gimbal->chassis",
       "canId": 2,
       "format": "board_link"
     },
     {
-      "name": "leg_protocol_down_to_up",
-      "bus": "down.CAN1",
-      "direction": "down->up",
+      "name": "leg_protocol_chassis_to_gimbal",
+      "bus": "chassis.CAN1",
+      "direction": "chassis->gimbal",
       "canId": 3,
       "format": "board_link"
     }
@@ -134,18 +136,16 @@
     {
       "name": "left_wheel",
       "joint": "left_wheel_joint",
-      "motorType": "M3508",
-      "protocol": "DJI_CURRENT",
-      "boardId": "down",
+      "driver": "shared/drivers/dji_m3508.js",
+      "params": {
+        "id": 1,
+        "maxTorqueNm": 5.090086882
+      },
+      "boardId": "chassis",
       "canBus": "CAN1",
-      "commandId": 512,
-      "feedbackId": 513,
-      "canId": 1,
       "invertDir": true,
-      "zeroOffsetRad": 0.0,
+      "zeroOffsetRad": 0,
       "reduction": 16.875,
-      "maxTorqueNm": 5.090086882,
-      "rateHz": 1000,
       "feedbackPeriodUs": 1000,
       "feedbackPhaseUs": 280,
       "powerPort": "chassis"
@@ -153,98 +153,92 @@
     {
       "name": "right_wheel",
       "joint": "right_wheel_joint",
-      "motorType": "M3508",
-      "protocol": "DJI_CURRENT",
-      "boardId": "down",
+      "driver": "shared/drivers/dji_m3508.js",
+      "params": {
+        "id": 2,
+        "maxTorqueNm": 5.090086882
+      },
+      "boardId": "chassis",
       "canBus": "CAN1",
-      "commandId": 512,
-      "feedbackId": 514,
-      "canId": 2,
       "invertDir": false,
-      "zeroOffsetRad": 0.0,
+      "zeroOffsetRad": 0,
       "reduction": 16.875,
-      "maxTorqueNm": 5.090086882,
-      "rateHz": 1000,
       "feedbackPeriodUs": 1000,
       "feedbackPhaseUs": 760,
       "powerPort": "chassis"
     },
     {
       "name": "left_front",
-      "motorType": "DM8009",
-      "protocol": "DM_MIT",
-      "boardId": "down",
-      "canBus": "CAN1",
-      "canId": 17,
-      "commandId": 17,
-      "feedbackId": 33,
       "joint": "left_leg",
+      "driver": "shared/drivers/dm_8009.js",
+      "params": {
+        "id": 17,
+        "feedbackId": 33
+      },
+      "boardId": "chassis",
+      "canBus": "CAN1",
       "transmission": "left_leg",
       "transmissionInput": "E",
       "invertDir": false,
       "zeroOffsetRad": -2.793,
-      "reduction": 1.0,
-      "rateHz": 500,
+      "reduction": 1,
       "feedbackPeriodUs": 2000,
       "feedbackPhaseUs": 100,
       "powerPort": "gimbal"
     },
     {
       "name": "left_back",
-      "motorType": "DM8009",
-      "protocol": "DM_MIT",
-      "boardId": "down",
-      "canBus": "CAN1",
-      "canId": 18,
-      "commandId": 18,
-      "feedbackId": 34,
       "joint": "left_leg",
+      "driver": "shared/drivers/dm_8009.js",
+      "params": {
+        "id": 18,
+        "feedbackId": 34
+      },
+      "boardId": "chassis",
+      "canBus": "CAN1",
       "transmission": "left_leg",
       "transmissionInput": "A",
       "invertDir": false,
       "zeroOffsetRad": -0.745,
-      "reduction": 1.0,
-      "rateHz": 500,
+      "reduction": 1,
       "feedbackPeriodUs": 2000,
       "feedbackPhaseUs": 500,
       "powerPort": "gimbal"
     },
     {
       "name": "right_back",
-      "motorType": "DM8009",
-      "protocol": "DM_MIT",
-      "boardId": "down",
-      "canBus": "CAN1",
-      "canId": 19,
-      "commandId": 19,
-      "feedbackId": 35,
       "joint": "right_leg",
+      "driver": "shared/drivers/dm_8009.js",
+      "params": {
+        "id": 19,
+        "feedbackId": 35
+      },
+      "boardId": "chassis",
+      "canBus": "CAN1",
       "transmission": "right_leg",
       "transmissionInput": "E",
       "invertDir": false,
       "zeroOffsetRad": -1.1478,
-      "reduction": 1.0,
-      "rateHz": 500,
+      "reduction": 1,
       "feedbackPeriodUs": 2000,
       "feedbackPhaseUs": 1100,
       "powerPort": "gimbal"
     },
     {
       "name": "right_front",
-      "motorType": "DM8009",
-      "protocol": "DM_MIT",
-      "boardId": "down",
-      "canBus": "CAN1",
-      "canId": 20,
-      "commandId": 20,
-      "feedbackId": 36,
       "joint": "right_leg",
+      "driver": "shared/drivers/dm_8009.js",
+      "params": {
+        "id": 20,
+        "feedbackId": 36
+      },
+      "boardId": "chassis",
+      "canBus": "CAN1",
       "transmission": "right_leg",
       "transmissionInput": "A",
       "invertDir": false,
       "zeroOffsetRad": 1.225,
-      "reduction": 1.0,
-      "rateHz": 500,
+      "reduction": 1,
       "feedbackPeriodUs": 2000,
       "feedbackPhaseUs": 1500,
       "powerPort": "gimbal"
@@ -252,18 +246,15 @@
     {
       "name": "yaw",
       "joint": "gimbal_yaw_joint",
-      "motorType": "GM6020",
-      "protocol": "DJI_CURRENT",
-      "boardId": "up",
+      "driver": "shared/drivers/dji_gm6020.js",
+      "params": {
+        "id": 1
+      },
+      "boardId": "gimbal",
       "canBus": "CAN2",
-      "commandId": 510,
-      "feedbackId": 517,
-      "canId": 5,
       "invertDir": true,
       "zeroOffsetRad": 5.06981,
-      "reduction": 1.0,
-      "maxTorqueNm": 2.223,
-      "rateHz": 1000,
+      "reduction": 1,
       "feedbackPeriodUs": 1000,
       "feedbackPhaseUs": 200,
       "powerPort": "gimbal"
@@ -271,18 +262,15 @@
     {
       "name": "pitch",
       "joint": "gimbal_pitch_joint",
-      "motorType": "GM6020",
-      "protocol": "DJI_CURRENT",
-      "boardId": "up",
+      "driver": "shared/drivers/dji_gm6020.js",
+      "params": {
+        "id": 2
+      },
+      "boardId": "gimbal",
       "canBus": "CAN2",
-      "commandId": 510,
-      "feedbackId": 518,
-      "canId": 6,
       "invertDir": true,
       "zeroOffsetRad": 0.05522,
-      "reduction": 1.0,
-      "maxTorqueNm": 2.223,
-      "rateHz": 1000,
+      "reduction": 1,
       "feedbackPeriodUs": 1000,
       "feedbackPhaseUs": 650,
       "powerPort": "gimbal"
@@ -290,100 +278,112 @@
     {
       "name": "flywheel_left",
       "joint": "flywheel_left",
-      "motorType": "VESC",
-      "protocol": "VESC",
-      "boardId": "up",
+      "driver": "shared/drivers/vesc.js",
+      "params": {
+        "id": 48
+      },
+      "boardId": "gimbal",
       "canBus": "CAN2",
-      "canId": 48,
-      "commandId": 48,
-      "feedbackId": 48,
       "invertDir": false,
       "zeroOffsetRad": 0,
       "reduction": 7,
       "powerPort": "shooter",
-      "rateHz": 1000,
       "feedbackPeriodUs": 1000,
       "feedbackPhaseUs": 0
     },
     {
       "name": "flywheel_right",
       "joint": "flywheel_right",
-      "motorType": "VESC",
-      "protocol": "VESC",
-      "boardId": "up",
+      "driver": "shared/drivers/vesc.js",
+      "params": {
+        "id": 49
+      },
+      "boardId": "gimbal",
       "canBus": "CAN2",
-      "canId": 49,
-      "commandId": 49,
-      "feedbackId": 49,
       "invertDir": false,
       "zeroOffsetRad": 0,
       "reduction": 7,
       "powerPort": "shooter",
-      "rateHz": 1000,
       "feedbackPeriodUs": 1000,
       "feedbackPhaseUs": 110
     },
     {
       "name": "feeder",
       "joint": "feeder",
-      "motorType": "M3508",
-      "protocol": "DJI_CURRENT",
-      "boardId": "up",
+      "driver": "shared/drivers/dji_m3508.js",
+      "params": {
+        "id": 1
+      },
+      "boardId": "gimbal",
       "canBus": "CAN2",
-      "canId": 1,
-      "commandId": 512,
-      "feedbackId": 513,
       "invertDir": false,
       "zeroOffsetRad": 0,
       "reduction": 19.203208556149733,
       "powerPort": "shooter",
-      "rateHz": 1000,
       "feedbackPeriodUs": 1000,
       "feedbackPhaseUs": 220
     }
   ],
   "referee": {
     "type": "uart",
-    "boardId": "down",
+    "boardId": "chassis",
     "peripheral": "USART1"
   },
   "transmissions": [
     {
       "name": "left_leg",
-      "hip": "left_hip_joint",
-      "knee": "left_knee_joint",
+      "driver": "shared/drivers/five_bar.js",
+      "joints": [
+        "left_hip_joint",
+        "left_knee_joint"
+      ],
+      "inputs": [
+        "A",
+        "E"
+      ],
       "mirror": -1,
-      "thigh": [
-        -0.209853,
-        -0.007843
-      ],
-      "calf": [
-        0.209853,
-        -0.132157
-      ],
-      "activeLinkM": 0.21,
-      "passiveLinkM": 0.248
+      "params": {
+        "thigh": [
+          -0.209853,
+          -0.007843
+        ],
+        "calf": [
+          0.209853,
+          -0.132157
+        ],
+        "activeLinkM": 0.21,
+        "passiveLinkM": 0.248
+      }
     },
     {
       "name": "right_leg",
-      "hip": "right_hip_joint",
-      "knee": "right_knee_joint",
+      "driver": "shared/drivers/five_bar.js",
+      "joints": [
+        "right_hip_joint",
+        "right_knee_joint"
+      ],
+      "inputs": [
+        "A",
+        "E"
+      ],
       "mirror": 1,
-      "thigh": [
-        -0.209853,
-        -0.007843
-      ],
-      "calf": [
-        0.209853,
-        -0.132157
-      ],
-      "activeLinkM": 0.21,
-      "passiveLinkM": 0.248
+      "params": {
+        "thigh": [
+          -0.209853,
+          -0.007843
+        ],
+        "calf": [
+          0.209853,
+          -0.132157
+        ],
+        "activeLinkM": 0.21,
+        "passiveLinkM": 0.248
+      }
     }
   ],
   "superCap": {
-    "model": "birdfly_g474",
-    "boardId": "up",
+    "driver": "shared/drivers/birdfly_supercap.js",
+    "boardId": "gimbal",
     "canBus": "CAN1"
   },
   "launcher": {

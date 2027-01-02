@@ -88,6 +88,7 @@ void Hil::resetBoard(const Json &p) {
     if (running) {
         auto result = qemu->at(i).select(action == "restore" ? 0xa0 : action == "clear" ? 0xc0 : 0x80);
         require(result == 1, "Board reset rejected");
+        referee->resetInput();
     } else {
         FileLock lease(b.storage / ".lock");
         if (action == "restore") fs::remove(b.storage / "firmware.elf");
@@ -103,7 +104,12 @@ void Hil::resetBoard(const Json &p) {
     }
     b.custom = fs::is_regular_file(b.storage / "firmware.elf");
     std::lock_guard poseLock(poseGate);
-    if (!lastPose.is_null()) lastPose["boards"] = telemetry();
+    if (!lastPose.is_null()) {
+        lastPose["boards"] = telemetry();
+        lastPose["customUiGraphics"] = Json::array();
+        lastPose.erase("sentryCommands");
+        lastPose.erase("sentryResetSequence");
+    }
 }
 void Hil::program(const fs::path &assets, const Json &p, bool restart) {
     auto profileId = field(p,"profileId",profile);

@@ -116,7 +116,7 @@ function installed(t, rid = 'linux-x64') {
   const stage = target => stageTarget(root, target, keys, source);
   const warnings = [];
   const restore = target => restoreTarget(root, target, keys, source, message => warnings.push(message));
-  for (const name of ['LICENSE', 'THIRD-PARTY-LICENSES.md', 'runtime/mujoco/VERSION', 'runtime/genicam.xml',
+  for (const name of ['LICENSE', 'THIRD-PARTY-LICENSES.md', 'licenses/engine.txt', 'licenses/qemu.txt', 'runtime/mujoco/VERSION', 'runtime/genicam.xml',
     platInfo.engineBin, 'openocd_proxy/bin/' + platInfo.openOcdBin, 'runtime/render/old', 'runtime/qemu/old']) put(engine + '/' + name);
   for (const file of platInfo.requiredFiles) put(render + '/' + file);
   put(render + '/cmake/CTestTestfile.cmake');
@@ -136,7 +136,7 @@ for (const rid of Object.keys(SUPPORTED_RIDS)) {
     for (const name of [engine, render, qemu, archive]) drop(name);
     for (const target of targets) assert.equal(restore(target), true);
     assert.deepEqual(warnings, []);
-    for (const name of ['runtime/qemu', 'runtime/render']) assert.equal(fs.existsSync(file(engine + '/' + name)), false);
+    for (const name of ['runtime/qemu', 'runtime/render', 'licenses/qemu.txt']) assert.equal(fs.existsSync(file(engine + '/' + name)), false);
     for (const name of ['cmake/CMakeCache.txt', 'cmake/_deps']) assert.equal(fs.existsSync(file(render + '/' + name)), false);
     assert.ok(fs.existsSync(file(render + '/cmake/CTestTestfile.cmake')));
     assert.equal(fs.readFileSync(file(archive), 'utf8'), archive);
@@ -146,6 +146,8 @@ for (const rid of Object.keys(SUPPORTED_RIDS)) {
       assert.equal(fs.readFileSync(file(engine + '/runtime/render/' + name), 'utf8'), render + '/' + name);
     }
     assert.equal(fs.readFileSync(file(engine + '/runtime/qemu/' + platInfo.qemuBin), 'utf8'), qemu + '/' + platInfo.qemuBin);
+    assert.ok(fs.readFileSync(file(engine + '/licenses/qemu.txt'), 'utf8').includes(qemu + '/COPYING.LIB'));
+    assert.deepEqual(fs.readdirSync(file(engine + '/runtime/qemu')).sort(), ['NOTICE', platInfo.qemuBin]);
     assert.equal(fs.existsSync(file(cache + '/engine/files/engine/runtime/qemu')), false);
     assert.equal(fs.existsSync(file(engine + '/runtime/render/old')), false);
     assert.equal(fs.existsSync(file(engine + '/runtime/qemu/old')), false);

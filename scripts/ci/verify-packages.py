@@ -222,8 +222,8 @@ def verify_archive(archive, rid, version, standalone):
         legal + 'LICENSE', legal + 'THIRD-PARTY-LICENSES.md',
         proxy + 'scripts/interface/simmaster.cfg', proxy + 'scripts/target/stm32f4x.cfg',
         proxy + 'scripts/target/stm32h7x.cfg', runtime + 'genicam.xml', runtime + 'mujoco/' + mujoco,
-        runtime + 'mujoco/VERSION', runtime + 'mujoco/LICENSE',
-        *[runtime + 'qemu/' + name for name in ['COPYING', 'COPYING.LIB', 'NOTICE', 'LICENSES/dtc.txt']],
+        runtime + 'mujoco/VERSION', runtime + 'qemu/NOTICE',
+        engine + 'licenses/engine.txt', engine + 'licenses/qemu.txt',
         *[runtime + 'boards/' + board.name for board in Path('backend/engine/boards').glob('*.json')],
     ]
     binaries = [engine + 'SimMaster.Engine' + ext, proxy + 'bin/openocd' + ext,
@@ -233,9 +233,10 @@ def verify_archive(archive, rid, version, standalone):
         binaries.append(launcher + 'MacOS/SimMaster Engine')
     if ext:
         required.extend([render + 'dxcompiler.dll', render + 'dxil.dll'])
-    forbidden = ['Launch-SimMaster.cmd', 'LICENSES.chromium.html', 'package-manifest.json']
+    forbidden = ['Launch-SimMaster.cmd', 'LICENSES.chromium.html', 'package-manifest.json',
+                 runtime + 'mujoco/LICENSE', runtime + 'qemu/COPYING', runtime + 'qemu/COPYING.LIB']
     invalid_dirs = ['user_data/', engine + 'user_data/', engine + 'cmake/', runtime + 'sensors/',
-                    render + 'assets/', render + 'cmake/', render + 'out/', 'scripts/']
+                    render + 'assets/', render + 'cmake/', render + 'out/', runtime + 'qemu/LICENSES/', 'scripts/']
     if standalone:
         invalid_dirs.extend(['resources/', 'desktop/'])
     else:
@@ -273,11 +274,16 @@ def verify_archive(archive, rid, version, standalone):
             if info.get('CFBundleExecutable') != 'SimMaster Engine' or schemes != ['simmaster-engine']:
                 raise ValueError(f'{archive}: invalid Engine launcher registration')
         configs = Path('backend/engine/openocd/scripts')
-        for source in configs.rglob('*'):
-            if source.is_file():
-                dest = proxy + 'scripts/' + source.relative_to(configs).as_posix()
-                if zf.read(dest) != source.read_bytes():
-                    raise ValueError(f'{archive}: stale OpenOCD file {dest}')
+        scripts = json.loads((configs.parent / 'runtime.json').read_text(encoding='utf-8'))
+        expected = {proxy + 'scripts/' + name for name in scripts}
+        if expected != {name for name in entries if name.startswith(proxy + 'scripts/')}:
+            raise ValueError(f'{archive}: unexpected OpenOCD files')
+        for name in scripts:
+            if zf.read(proxy + 'scripts/' + name) != (configs / name).read_bytes():
+                raise ValueError(f'{archive}: stale OpenOCD file {name}')
+        for name in ('LICENSE', 'THIRD-PARTY-LICENSES.md'):
+            if zf.read(legal + name) != Path(name).read_bytes() or zf.read(engine + name) != Path(name).read_bytes():
+                raise ValueError(f'{archive}: stale license {name}')
         if not standalone:
             verify_robot_layers(zf, resources + 'app/web/assets/')
             manifest = json.loads(zf.read(resources + 'package-manifest.json'))

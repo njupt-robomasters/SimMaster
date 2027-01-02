@@ -1,24 +1,11 @@
 #include "drive.hpp"
 
 namespace sm {
-namespace {
-Json library(const Options &opts, const fs::path &root, const char *name) {
-    Json contents = readJson(opts.root / "runtime" / "boards" / name);
-    auto path = root / "local" / name;
-    if (fs::is_regular_file(path)) {
-        auto overrides = readJson(path);
-        for (auto &[key, value] : overrides.items()) contents[key].update(value);
-    }
-    return contents;
-}
-}
-Drive::Drive(const Options &opts, const fs::path &root, const Json &ecu, World &world)
-    : power(ecu, library(opts, root, "supercaps.json")) {
-    auto models = library(opts, root, "motors.json");
+Drive::Drive(const fs::path &root, const Json &ecu, World &world) : power(root, ecu) {
     std::map<string,size_t> indices, inputs;
     for (auto &b : ecu.at("actuators")) {
         auto index = motors.size();
-        auto &motor = motors.emplace_back(b, models.at(field(b,"motorType")));
+        auto &motor = motors.emplace_back(root, b);
         require(!motor.name.empty() && indices.emplace(motor.name,index).second, "Invalid actuator name");
         auto joint = world.jointIndex(field(b, "joint"));
         if (!field(b, "transmission").empty()) {
@@ -30,11 +17,11 @@ Drive::Drive(const Options &opts, const fs::path &root, const Json &ecu, World &
     }
     if (ecu.contains("transmissions")) for (auto &b : ecu.at("transmissions")) {
         auto name = field(b, "name");
-        auto &thigh = b.at("thigh"), &calf = b.at("calf");
-        legs.push_back({world.jointIndex(field(b,"hip")), world.jointIndex(field(b,"knee")),
-            inputs.at(name+".A"), inputs.at(name+".E"), b.at("mirror"), thigh.at(0), thigh.at(1),
-            calf.at(0), calf.at(1), b.at("activeLinkM"), b.at("passiveLinkM")});
-        require(legs.back().active > 0 && legs.back().passive > 0, "Invalid five-bar links");
+        auto &drive = transmissions.emplace_back(Transmission{Driver(root, b)});
+        for (const auto &key : b.at("joints")) drive.joints.push_back(world.jointIndex(key.get<string>()));
+        for (const auto &key : b.at("inputs")) drive.inputs.push_back(inputs.at(name + "." + key.get<string>()));
+        drive.angles.resize(drive.joints.size());
+        drive.rows.resize((drive.joints.size() + 1) * drive.inputs.size());
     }
     if (ecu.contains("launcher") && ecu.at("launcher").is_object()) {
         auto &b = ecu.at("launcher");
@@ -44,25 +31,31 @@ Drive::Drive(const Options &opts, const fs::path &root, const Json &ecu, World &
         require(radius > 0 && shotsPerRev > 0, "Invalid launcher geometry");
     }
 }
-void Drive::Leg::sample(const World &world, std::vector<Motor> &motors, const Supply &ports) {
-    double c = std::cos(world.angle[knee]), s = std::sin(world.angle[knee]);
-    double dx = c*calfX + s*calfZ, dz = -s*calfX + c*calfZ;
-    double x = thighX + dx, z = thighZ + dz, length = std::max(1e-6, std::hypot(x,z));
-    double center = pi*.5 + mirror*(world.angle[hip]+std::atan2(-x,-z));
-    double dl = (x*dz-z*dx)/length, ds = (x*dx+z*dz)/(length*length);
-    double diff = active*active-passive*passive;
-    double spread = std::acos(std::clamp((length*length+diff)/(2*active*length), -.999999, .999999));
-    double derivative = -(1-diff/(length*length))*dl/(2*active*std::sin(spread));
-    kneeA = -mirror*ds-derivative;
-    kneeE = -mirror*ds+derivative;
-    motors[a].sample(pi-center-spread, -mirror*world.speed[hip]+kneeA*world.speed[knee], ports);
-    motors[e].sample(spread-center, -mirror*world.speed[hip]+kneeE*world.speed[knee], ports);
+void Drive::Transmission::sample(const World &world, std::vector<Motor> &motors, const Supply &ports) {
+    for (size_t i = 0; i < joints.size(); ++i) angles[i] = world.angle[joints[i]];
+    // Each script row contains shaft angle followed by d(angle)/d(joint).
+    driver.sample(angles, rows);
+    size_t cursor = 0;
+    for (auto motor : inputs) {
+        double angle = rows[cursor++], speed = 0;
+        for (auto joint : joints) speed += rows[cursor++]*world.speed[joint];
+        motors[motor].sample(angle, speed, ports);
+    }
+}
+void Drive::Transmission::apply(World &world, const std::vector<Motor> &motors) const {
+    // Apply J^T to the same rows to preserve mechanical work.
+    for (auto joint : joints) world.torque[joint] = 0;
+    size_t cursor = 0;
+    for (auto motor : inputs) {
+        ++cursor;
+        for (auto joint : joints) world.torque[joint] += rows[cursor++]*motors[motor].torque;
+    }
 }
 void Drive::prepare(World &world, Supply supply, uint64_t timeUs, Frames &commands) {
     ports = supply;
-    power.prepare(tuning, ports, timeUs, commands);
+    power.prepare(ports, timeUs, commands);
     for (auto [motor, joint] : direct) motors[motor].sample(world.angle[joint], world.speed[joint], ports);
-    for (auto &leg : legs) leg.sample(world, motors, ports);
+    for (auto &drive : transmissions) drive.sample(world, motors, ports);
     for (auto i : rotors) motors[i].sample(motors[i].angle, motors[i].speed, ports);
     for (auto &motor : motors) motor.advance(timeUs+1000, commands);
 }
@@ -74,12 +67,7 @@ void Drive::apply(World &world, const Frames &arrivals) {
     for (auto &motor : motors) motor.resolve();
     power.solve(tuning, ports, motors);
     for (auto [motor, joint] : direct) world.torque[joint] = motors[motor].torque;
-    // The transpose of the velocity Jacobian preserves work in each five-bar linkage.
-    for (auto &leg : legs) {
-        double a = motors[leg.a].torque, e = motors[leg.e].torque;
-        world.torque[leg.hip] = -leg.mirror*(a+e);
-        world.torque[leg.knee] = leg.kneeA*a + leg.kneeE*e;
-    }
+    for (auto &drive : transmissions) drive.apply(world, motors);
     for (auto i : rotors) motors[i].advanceRotor(power.voltage);
 }
 Json Drive::shot(const World &world) {

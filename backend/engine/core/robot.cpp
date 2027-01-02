@@ -46,14 +46,18 @@ void validateBodyFields(const Json &robot) {
                 "Invalid launcher geometry");
     }
 }
-void validateBindings(const Json &robot, const Json &ecu, const Names &synced) {
+void validateBindings(const fs::path &root, const Json &robot, const Json &ecu, const Names &synced) {
     Names actuators, inputs;
+    if (ecu.contains("superCap") && !ecu.at("superCap").is_null()) driverFile(root, field(ecu.at("superCap"), "driver"));
+    if (ecu.contains("referee") && field(ecu.at("referee"), "type") == "can_relay")
+        driverFile(root, field(ecu.at("referee"), "driver"));
     if (ecu.contains("actuators")) {
         require(ecu.at("actuators").is_array(), "Invalid actuators");
         for (const auto &binding : ecu.at("actuators")) {
-            auto name = field(binding, "name"), leg = field(binding, "transmission");
+            driverFile(root, field(binding, "driver"));
+            auto name = field(binding, "name"), drive = field(binding, "transmission");
             require(!trim(name).empty() && actuators.insert(name).second, "Invalid actuator name");
-            if (!leg.empty()) require(inputs.insert(leg + "." + field(binding, "transmissionInput")).second,
+            if (!drive.empty()) require(inputs.insert(drive + "." + field(binding, "transmissionInput")).second,
                                       "Repeated transmission input");
         }
     }
@@ -66,12 +70,15 @@ void validateBindings(const Json &robot, const Json &ecu, const Names &synced) {
     }
     if (ecu.contains("transmissions")) {
         require(ecu.at("transmissions").is_array(), "Invalid transmission bindings");
-        for (const auto &leg : ecu.at("transmissions")) {
-            auto name = field(leg, "name"), hip = field(leg, "hip"), knee = field(leg, "knee");
+        for (const auto &drive : ecu.at("transmissions")) {
+            driverFile(root, field(drive, "driver"));
+            auto name = field(drive, "name");
             const auto &body = robot.at("transmissions").at(name);
-            require(synced.contains(hip) && synced.contains(knee) && body.at("joints") == Json::array({hip, knee}) &&
-                    body.at("mirror") == leg.at("mirror"), "Inconsistent transmission " + name);
-            require(inputs.erase(name + ".A") && inputs.erase(name + ".E"), "Missing transmission input");
+            require(body.at("joints") == drive.at("joints") && body.at("mirror") == drive.at("mirror"),
+                    "Inconsistent transmission " + name);
+            for (const auto &joint : names(drive.at("joints"))) require(synced.contains(joint), "Unknown joint " + joint);
+            for (const auto &input : names(drive.at("inputs")))
+                require(inputs.erase(name + "." + input), "Missing transmission input");
         }
     }
     require(inputs.empty(), "Unknown transmission input");
@@ -144,6 +151,14 @@ const Json &boardProfile(const Json &binding) {
     auto it = library.find(lower(field(binding,"profile",field(binding,"type"))));
     require(it != library.end(), "Unknown board profile");
     return it->second;
+}
+bool driverPath(string_view name) {
+    return (name.starts_with("local/drivers/") || name.starts_with("shared/drivers/")) && name.ends_with(".js") &&
+           std::count(name.begin(), name.end(), '/') == 2;
+}
+fs::path driverFile(const fs::path &root, const string &name) {
+    require(driverPath(name), "Expected local/drivers/*.js or shared/drivers/*.js");
+    return resolve(name.starts_with("local/") ? root : root.parent_path(), name);
 }
 bool isFactoryPath(string_view relative) {
     constexpr string_view prefix = "local/firmware/";
@@ -237,11 +252,13 @@ Json validateRobot(const fs::path &root, bool withLocal) {
     Names ids;
     for (auto &board : boards) {
         auto boardId = field(board, "boardId");
+        const auto &clock = board.at("clockMHz");
+        require(clock.is_number_integer() && clock >= 1 && clock <= 1000, "Invalid MCU clockMHz");
         require(identifier(boardId) && ids.insert(lower(boardId)).second && field(board, "mips", 1) > 0 &&
                 !trim(field(board, "type")).empty() && bodies.contains(field(board, "mountLink")), "Invalid board");
         Flash(boardProfile(board)).segments(readFile(factoryFirmware(root, board)));
     }
-    validateBindings(robot, ecu, synced);
+    validateBindings(root, robot, ecu, synced);
     return ecu;
 }
 } // namespace sm

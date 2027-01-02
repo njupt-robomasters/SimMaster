@@ -85,10 +85,10 @@ void Hil::start(const fs::path &assets, const Json &request, const Json &snapsho
         if (!remote.empty()) world->syncRemote(remote);
         if (auto &mounts = world->robot.at("mounts"); mounts.contains("lidars") && !mounts.at("lidars").empty())
             scanner = std::make_shared<Scanner>(*world);
-        drive = std::make_unique<Drive>(opts,root,ecu,*world);
+        drive = std::make_unique<Drive>(root,ecu,*world);
         drive->tuning = tuning;
         world->friction(tuning.friction);
-        referee = std::make_unique<Referee>(ecu.at("referee"), arena, robot, subscribed);
+        referee = std::make_unique<Referee>(root, ecu.at("referee"), arena, robot, subscribed);
         referee->sync(snapshot);
         if (remote.contains("robots")) referee->remote(remote);
         receivers.clear();

@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
-import { detectHostRid, parseArgs as engineArgs, MUJOCO_VERSION } from './build-engine.mjs';
+import { detectHostRid, parseArgs as engineArgs, MUJOCO_VERSION, probeScripts } from './build-engine.mjs';
 import { qemuSourcePlan } from './build-qemu.mjs';
 import { archiveStem, createZipArchive, pruneOldDistArchives, publishUnpackedArtifact,
   resolveReleaseVersionInfo, writeSha256Sums } from './release-archive.mjs';
@@ -54,14 +54,12 @@ export async function verifyEngineTree({ rid, spec, publishDir }) {
   const source = path.join(root, 'backend', 'engine');
   const library = spec.platformDir === 'linux' ? spec.mujocoLib + '.' + MUJOCO_VERSION : spec.mujocoLib;
   const mac = spec.platformDir === 'macos';
-  const licenses = mac ? ['dtc', 'ffi', 'glib', 'intl', 'pcre'] : ['dtc'];
   const launcher = 'SimMaster Engine.app/Contents/';
   const files = [spec.engineBin, 'LICENSE', 'THIRD-PARTY-LICENSES.md', 'openocd_proxy/bin/' + spec.openOcdBin,
     ...(mac ? [launcher + 'Info.plist', launcher + 'MacOS/SimMaster Engine', launcher + '_CodeSignature/CodeResources'] : []),
     'runtime/genicam.xml', 'runtime/mujoco/' + library,
-    'runtime/mujoco/VERSION', 'runtime/mujoco/LICENSE', 'runtime/qemu/' + spec.qemuBin,
-    'runtime/qemu/COPYING', 'runtime/qemu/COPYING.LIB', 'runtime/qemu/NOTICE',
-    ...licenses.map(name => 'runtime/qemu/LICENSES/' + name + '.txt'),
+    'runtime/mujoco/VERSION', 'runtime/qemu/' + spec.qemuBin, 'runtime/qemu/NOTICE',
+    'licenses/engine.txt', 'licenses/qemu.txt',
     ...spec.requiredFiles.map(name => 'runtime/render/' + name)];
   for (const name of files) {
     const file = path.join(publishDir, name);
@@ -78,6 +76,19 @@ export async function verifyEngineTree({ rid, spec, publishDir }) {
   };
   for (const file of await fs.readdir(path.join(source, 'boards'))) {
     await compare('runtime/boards/' + file, path.join(source, 'boards', file));
+  }
+  for (const name of ['LICENSE', 'THIRD-PARTY-LICENSES.md']) await compare(name, path.join(root, name));
+  const probe = path.join(publishDir, 'openocd_proxy/scripts');
+  const deployed = await fs.readdir(probe, { recursive: true, withFileTypes: true });
+  if (deployed.filter(entry => entry.isFile()).length !== probeScripts.length) throw Error('Unexpected OpenOCD script count');
+  for (const file of probeScripts) await compare('openocd_proxy/scripts/' + file, path.join(source, 'openocd/scripts', file));
+  const engineLicenses = await fs.readFile(path.join(publishDir, 'licenses/engine.txt'), 'utf8');
+  const qemuLicenses = await fs.readFile(path.join(publishDir, 'licenses/qemu.txt'), 'utf8');
+  for (const name of ['QuickJS-NG', 'libjpeg-turbo', 'OpenOCD scripts (GPL-2.0)', 'MuJoCo']) {
+    if (!engineLicenses.includes(name)) throw Error('Missing Engine notice for ' + name);
+  }
+  for (const name of ['QEMU library', 'dtc', ...(mac ? ['ffi', 'glib', 'intl', 'pcre'] : [])]) {
+    if (!qemuLicenses.includes(name)) throw Error('Missing QEMU notice for ' + name);
   }
   for (const name of spec.requiredFiles) {
     await compare('runtime/render/' + name, path.join(root, 'build', 'render', rid, name));
