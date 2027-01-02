@@ -4,6 +4,7 @@ import {
   type NativeKeyBindingsConfig,
   type RenderBackendId,
   type RenderQualityConfig,
+  type RobotActionKeyBindingsMap,
 } from '@/contracts';
 import {
   DEFAULT_ROBOT_PARAMETERS,
@@ -74,6 +75,7 @@ export interface UserPreferencesPatch {
   mobileRenderQuality?: Partial<RenderQualityConfig>;
   activeRenderBackendId?: RenderBackendId;
   keyBindings?: Partial<NativeKeyBindingsConfig>;
+  robotActionKeyBindings?: RobotActionKeyBindingsMap;
   playerPrefs?: PersistedPlayerPrefs;
   directControlParams?: Partial<RobotParameters>;
   mcuSupplyVoltageV?: number;
@@ -141,6 +143,14 @@ export function patchUserPreferences(
     engineLoopbackPort: patch.engineLoopbackPort ?? current.engineLoopbackPort,
     ...(current.keyBindings || patch.keyBindings
       ? { keyBindings: { ...current.keyBindings, ...patch.keyBindings } }
+      : {}),
+    ...(current.robotActionKeyBindings || patch.robotActionKeyBindings
+      ? {
+          robotActionKeyBindings: mergeRobotActionKeyBindings(
+            current.robotActionKeyBindings,
+            patch.robotActionKeyBindings,
+          ),
+        }
       : {}),
     ...(current.playerPrefs || patch.playerPrefs
       ? {
@@ -257,6 +267,40 @@ export function resolveHydratedKeyBindings(
     ...NATIVE_KEY_BINDINGS,
     ...saved,
   };
+}
+
+export function resolveHydratedRobotActionKeyBindings(
+  saved?: RobotActionKeyBindingsMap,
+): RobotActionKeyBindingsMap {
+  if (!saved) return {};
+  const out: RobotActionKeyBindingsMap = {};
+  for (const [profileId, map] of Object.entries(saved)) {
+    if (map && Object.keys(map).length > 0) {
+      out[profileId] = { ...map };
+    }
+  }
+  return out;
+}
+
+function mergeRobotActionKeyBindings(
+  current?: RobotActionKeyBindingsMap,
+  patch?: RobotActionKeyBindingsMap,
+): RobotActionKeyBindingsMap | undefined {
+  if (!patch) return current;
+  const out: RobotActionKeyBindingsMap = {};
+  if (current) {
+    for (const [profileId, map] of Object.entries(current)) {
+      if (Object.keys(map).length > 0) out[profileId] = { ...map };
+    }
+  }
+  for (const [profileId, map] of Object.entries(patch)) {
+    if (!map || Object.keys(map).length === 0) {
+      delete out[profileId];
+    } else {
+      out[profileId] = { ...map };
+    }
+  }
+  return out;
 }
 
 export function resolveHydratedDirectParams(

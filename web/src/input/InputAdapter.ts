@@ -1,6 +1,6 @@
 import {
   NATIVE_KEY_BINDINGS, type CameraMode, type ExtendedDirectControlInput, type InputDeviceKind,
-  type LegStance, type NativeKeyBindingsConfig, type PlayerActionKind,
+  type LegStance, type NativeKeyBindingsConfig, type PlayerActionKind, type RobotControllerActionSpec,
 } from '@/contracts';
 import { isCameraModeAllowed } from '@/contracts/CameraPermissions';
 import { ViewportMouseCapturePolicy, type ViewportPointerButtonState } from './NativeInputModels';
@@ -12,6 +12,7 @@ import {
   RUNE_HOLD_DURATION_MS, RobotActionLatchState, createIdleDirectControlInput, isTouchEnvironment,
   type RobotActionLatchCallbacks,
 } from './RobotActionLatchState';
+import { RobotActionState } from './RobotActionState';
 import { KeyboardSampler } from './KeyboardSampler';
 import { dispatchPlayerShortcut, isBoundKeyCode, isMatchingKeyCode } from './KeyboardBindings';
 import { ControlFrameSampler } from './ControlFrameSampler';
@@ -63,6 +64,7 @@ export class InputAdapter {
   private readonly pointer: PointerCaptureController;
   private readonly gamepad: GamepadSampler;
   private readonly latch: RobotActionLatchState;
+  private readonly robotActions = new RobotActionState();
   private readonly touch = new TouchSampler();
   private lastPollTimeMs: number | null = null;
 
@@ -105,7 +107,7 @@ export class InputAdapter {
       invertPitch: options.invertPitch,
     });
     this.latch = new RobotActionLatchState(options.robotCapabilities, options.runeHoldDurationMs);
-    this.frames = new ControlFrameSampler(this.keyboard, this.pointer, this.latch);
+    this.frames = new ControlFrameSampler(this.keyboard, this.pointer, this.latch, this.robotActions);
     this.syncTouchAccess();
   }
 
@@ -188,7 +190,29 @@ export class InputAdapter {
   }
 
   public setRobotCapabilities(caps: RobotInputCapabilities): void { this.latch.setRobotCapabilities(caps); }
-  public resetRobotMotionState(): void { this.latch.resetMotionState(); }
+  public resetRobotMotionState(): void {
+    this.latch.resetMotionState();
+    this.robotActions.resetMotionState();
+  }
+  public setRobotActions(
+    profileId: string,
+    actions: readonly RobotControllerActionSpec[],
+    overrides?: Readonly<Record<string, string>>,
+  ): void {
+    this.robotActions.setActions(profileId, actions, overrides);
+  }
+  public readonly getRobotActions = (): readonly RobotControllerActionSpec[] => this.robotActions.getActions();
+  public readonly subscribeRobotActions = (listener: () => void): (() => void) =>
+    this.robotActions.subscribeActions(listener);
+  public readonly getRobotActionState = (): Readonly<Record<string, boolean>> => this.robotActions.getActiveState();
+  public readonly subscribeRobotActionState = (listener: () => void): (() => void) =>
+    this.robotActions.subscribeState(listener);
+  public setTouchActionPressed(actionId: string, pressed: boolean, edge?: 'press' | 'cancel'): void {
+    if (this.suspended || !this.canDriveRobot()) return;
+    if (this.robotActions.setTouchPressed(actionId, pressed, edge)) {
+      this.setActiveDevice('touch');
+    }
+  }
   public getLegStance(): LegStance { return this.latch.getLegStance(); }
   public setLegStance(stance: LegStance): void { this.latch.setLegStance(stance); }
   public getWantFold(): boolean { return this.latch.getWantFold(); }
@@ -302,6 +326,7 @@ export class InputAdapter {
   public getTouchState(): TouchControlState { return this.touch.read(); }
   public resetTouchState(): void {
     this.touch.reset();
+    this.robotActions.resetTouch();
     this.pointer.discardTouchDeltas();
     this.releaseRune('touch');
   }
@@ -371,6 +396,7 @@ export class InputAdapter {
     this.gamepad.reset();
     this.runeSource = null;
     this.latch.clearTransient(this.latchCallbacks());
+    this.robotActions.clearTransient();
     this.pointer.clearTransient(this.pointerCallbacks());
     this.emitVt13KeysIfChanged();
   }
@@ -456,7 +482,7 @@ export class InputAdapter {
       }
       return;
     }
-    if (event && (PREVENT_DEFAULT_CODES.has(code) || isBoundKeyCode(code, kb))) event.preventDefault();
+    if (event && (PREVENT_DEFAULT_CODES.has(code) || isBoundKeyCode(code, kb) || this.robotActions.isBoundKeyCode(code))) event.preventDefault();
     this.processKeyDown(code, nowMs ?? performance.now(), repeat, unmodified);
   }
 
@@ -482,7 +508,11 @@ export class InputAdapter {
       return;
     }
     if (code === 'Tab') { this.callbacks.onCycleSpectatorTarget?.(); return; }
-    if (this.canDriveRobot() && this.latch.applyDrivingKeyDown(code, kb, this.latchCallbacks())) return;
+    if (this.canDriveRobot()) {
+      const handledDynamic = this.robotActions.handleKeyDown(code);
+      if (this.latch.applyDrivingKeyDown(code, kb, this.latchCallbacks())) return;
+      if (handledDynamic) return;
+    }
 
     if (unmodified && this.isLoggedInPlayer && dispatchPlayerShortcut(code, kb, this.callbacks, this.allowRobotUpright && this.canDriveRobot())) return;
 
@@ -492,6 +522,7 @@ export class InputAdapter {
 
   private processKeyUp(code: string): void {
     this.keyboard.release(code);
+    this.robotActions.handleKeyUp(code);
     this.emitVt13KeysIfChanged();
     if (isMatchingKeyCode(code, this.keyboard.bindings.powerRuneInteract)) this.releaseRune('keyboard');
   }

@@ -13,6 +13,7 @@ import type {
   RenderBackendId,
   RenderPropState,
   RenderQualityConfig,
+  RobotControllerActionSpec,
   RoomDirectoryEntry,
   ScoreboardEditTarget,
   SensorsBridgeStatus,
@@ -149,6 +150,8 @@ export interface RobotCatalogEntry {
   localAssetKey?: string | null;
   /** Only the UI and telemetry projection. Firmware bytes stay outside the store. */
   local?: RobotLocalMetadata;
+  /** Dynamic direct-control actions exported by `local/controller.js`. */
+  controllerActions?: readonly RobotControllerActionSpec[];
 }
 
 export function supportsRobotMcu(robot: RobotCatalogEntry | undefined): boolean {

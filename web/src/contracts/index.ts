@@ -6,5 +6,6 @@ export * from './AssetManifest';
 export * from './Identity';
 export * from './NetworkTypes';
 export * from './InputAdapter';
+export * from './RobotControllerActions';
 export * from './LogTypes';
 export * from './StartingFormation';

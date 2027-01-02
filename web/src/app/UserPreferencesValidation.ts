@@ -9,6 +9,7 @@ import {
   type QualityPreset,
   type RenderBackendId,
   type RenderQualityConfig,
+  type RobotActionKeyBindingsMap,
 } from '@/contracts';
 import { isEnginePort } from '@/net/EngineHttpClient';
 import {
@@ -187,6 +188,23 @@ function sanitizeKeyBindings(raw: unknown): Partial<NativeKeyBindingsConfig> | u
     if (typeof v === 'string' && v.trim().length > 0 && v.length <= 32) {
       out[k as keyof NativeKeyBindingsConfig] = v.trim();
     }
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function sanitizeRobotActionKeyBindings(raw: unknown): RobotActionKeyBindingsMap | undefined {
+  if (!isPlainObject(raw)) return undefined;
+  const out: RobotActionKeyBindingsMap = {};
+  for (const [profileId, entry] of Object.entries(raw)) {
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(profileId) || !isPlainObject(entry)) continue;
+    const actions: Record<string, string> = {};
+    for (const [actionId, code] of Object.entries(entry)) {
+      if (!/^[A-Za-z][A-Za-z0-9_-]{0,47}$/.test(actionId)) continue;
+      if (typeof code === 'string' && /^[A-Za-z0-9]{1,32}$/.test(code.trim())) {
+        actions[actionId] = code.trim();
+      }
+    }
+    if (Object.keys(actions).length > 0) out[profileId] = actions;
   }
   return Object.keys(out).length > 0 ? out : undefined;
 }
@@ -375,6 +393,9 @@ export function sanitizePreferencesRecord(raw: unknown): UserPreferencesV1 {
 
   const keyBindings = sanitizeKeyBindings(raw.keyBindings);
   if (keyBindings) out.keyBindings = keyBindings;
+
+  const robotActionKeyBindings = sanitizeRobotActionKeyBindings(raw.robotActionKeyBindings);
+  if (robotActionKeyBindings) out.robotActionKeyBindings = robotActionKeyBindings;
 
   const playerPrefs = sanitizePlayerPrefs(raw.playerPrefs);
   if (playerPrefs) out.playerPrefs = playerPrefs;

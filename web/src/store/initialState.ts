@@ -14,6 +14,7 @@ import { fromPersistedScreen, loadFreshPersistedSession } from '@/app/SessionPer
 import {
   readUserPreferences,
   resolveHydratedKeyBindings,
+  resolveHydratedRobotActionKeyBindings,
   displayRenderQuality,
 } from '@/app/UserPreferencesStore';
 import { readPersistedAudioSettings } from '@/audio';
@@ -179,6 +180,9 @@ export function createInitialDataState(hydrateFromStorage = false): AppStoreData
     keyBindings: savedPrefs?.keyBindings
       ? resolveHydratedKeyBindings(savedPrefs.keyBindings)
       : { ...NATIVE_KEY_BINDINGS },
+    robotActionKeyBindings: savedPrefs?.robotActionKeyBindings
+      ? resolveHydratedRobotActionKeyBindings(savedPrefs.robotActionKeyBindings)
+      : {},
     audioConfig: hydrateFromStorage ? readInitialAudioConfig() : { ...DEFAULT_AUDIO_CONFIG },
     logLevel: hydrateFromStorage ? offlineLogger.getLevel() : 'Info',
     logStats: null,

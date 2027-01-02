@@ -1,9 +1,11 @@
 import {
   NATIVE_KEY_BINDINGS,
+  resolveRobotActionKeyCode,
   type AssetCacheSummary,
   type LogLevel,
   type LogStorageStats,
   type NativeKeyBindingsConfig,
+  type RobotActionKeyBindingsMap,
 } from '@/contracts';
 import { patchUserPreferences } from '@/app/UserPreferencesStore';
 import {
@@ -22,6 +24,12 @@ export interface PreferenceActions {
     code: string
   ) => { swappedWith: keyof NativeKeyBindingsConfig | null };
   resetKeyBindings: () => void;
+  setRobotActionKeyBinding: (
+    profileId: string,
+    actionId: string,
+    code: string,
+  ) => { swappedWith: string | null };
+  resetRobotActionKeyBindings: (profileId?: string) => void;
   patchAudioConfig: (patch: Partial<AudioConfig>) => void;
   setLogLevel: (level: LogLevel) => void;
   setLogStats: (stats: LogStorageStats | null) => void;
@@ -80,6 +88,45 @@ export const createPreferenceActions: CreateActions<PreferenceActions> = (set, g
     set({ keyBindings: next });
     patchUserPreferences({ keyBindings: next });
     get().commands.syncKeyBindings?.(next);
+  },
+
+  setRobotActionKeyBinding: (profileId, actionId, code) => {
+    const all = { ...get().robotActionKeyBindings };
+    const currentForProfile = { ...(all[profileId] ?? {}) };
+    const entry = get().robotCatalog.find((r) => r.profileId === profileId);
+    const actions = entry?.controllerActions ?? [];
+    const targetSpec = actions.find((a) => a.id === actionId);
+    const prevCode = targetSpec ? resolveRobotActionKeyCode(targetSpec, currentForProfile) : currentForProfile[actionId];
+    let swappedWith: string | null = null;
+    if (prevCode && prevCode !== code) {
+      for (const other of actions) {
+        if (other.id === actionId) continue;
+        if (resolveRobotActionKeyCode(other, currentForProfile) === code) {
+          currentForProfile[other.id] = prevCode;
+          swappedWith = other.id;
+          break;
+        }
+      }
+    }
+    currentForProfile[actionId] = code;
+    const nextMap: RobotActionKeyBindingsMap = { ...all, [profileId]: currentForProfile };
+    set({ robotActionKeyBindings: nextMap });
+    patchUserPreferences({ robotActionKeyBindings: { [profileId]: currentForProfile } });
+    return { swappedWith };
+  },
+
+  resetRobotActionKeyBindings: (profileId) => {
+    if (profileId) {
+      const nextMap = { ...get().robotActionKeyBindings };
+      delete nextMap[profileId];
+      set({ robotActionKeyBindings: nextMap });
+      patchUserPreferences({ robotActionKeyBindings: { [profileId]: {} } });
+    } else {
+      const patch: RobotActionKeyBindingsMap = {};
+      for (const id of Object.keys(get().robotActionKeyBindings)) patch[id] = {};
+      set({ robotActionKeyBindings: {} });
+      patchUserPreferences({ robotActionKeyBindings: patch });
+    }
   },
 
   patchAudioConfig: (patch) => {

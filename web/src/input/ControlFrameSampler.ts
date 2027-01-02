@@ -3,6 +3,7 @@ import type { GamepadSampleFrame } from './GamepadSampler';
 import type { KeyboardSampleFrame, KeyboardSampler } from './KeyboardSampler';
 import type { PointerCaptureController } from './PointerCaptureController';
 import type { RobotActionLatchState } from './RobotActionLatchState';
+import type { RobotActionState } from './RobotActionState';
 import type { TouchControlState } from './InputTypes';
 
 function clampAxis(value: number): number {
@@ -15,6 +16,7 @@ export class ControlFrameSampler {
     private readonly keyboard: KeyboardSampler,
     private readonly pointer: PointerCaptureController,
     private readonly latch: RobotActionLatchState,
+    private readonly dynamicActions: RobotActionState,
   ) {}
 
   public compose(
@@ -26,6 +28,7 @@ export class ControlFrameSampler {
   ): ExtendedDirectControlInput {
     const deltas = this.pointer.consumeDeltas();
     const jumpJustPressed = this.latch.consumeJumpEdge();
+    const actionFrame = this.dynamicActions.consumeFrame();
 
     const moveForward = clampAxis(kb.moveForward + gp.moveForward + touch.moveForward);
     const moveRight = clampAxis(kb.moveRight + gp.moveRight + touch.moveRight);
@@ -47,6 +50,8 @@ export class ControlFrameSampler {
         boostCap: false, cameraMode, freeFlyUp, freeFlyFast,
         wheelDelta: deltas.wheelDelta, mouseDxPx: deltas.mouseDxPx, mouseDyPx: deltas.mouseDyPx,
         topDownPanDeltaPx: deltas.topDownPanDeltaPx, isDragLook: deltas.isDragLook,
+        robotActions: actionFrame.active,
+        robotActionTriggers: [],
       };
     }
 
@@ -69,6 +74,8 @@ export class ControlFrameSampler {
       freeFlyUp: 0, freeFlyFast: false,
       wheelDelta: deltas.wheelDelta, mouseDxPx: deltas.mouseDxPx, mouseDyPx: deltas.mouseDyPx,
       topDownPanDeltaPx: deltas.topDownPanDeltaPx, isDragLook: deltas.isDragLook,
+      robotActions: actionFrame.active,
+      robotActionTriggers: actionFrame.triggered,
     };
   }
 }
