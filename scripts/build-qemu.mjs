@@ -2,11 +2,12 @@
 /** Build just the ARM TCG system emulator and the SimMaster STM32 machine. */
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
-import { availableParallelism } from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
+import { downloadVerifiedFile } from './lib/download.mjs';
+import { nativeBuildJobs } from './native-toolchain.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const cache = path.join(root, 'tools', 'cache', 'qemu');
@@ -26,7 +27,7 @@ const downloads = {
 const platforms = { 'macos-arm64': 'darwin-arm64', 'linux-x64': 'linux-x64', 'windows-x64': 'win32-x64' };
 const host = process.platform + '-' + process.arch;
 const hostRid = Object.keys(platforms).find((rid) => platforms[rid] === host);
-const jobs = String(Math.min(8, availableParallelism()));
+const jobs = String(nativeBuildJobs());
 const env = { ...process.env, PYTHONDONTWRITEBYTECODE: '1' };
 
 export function qemuPlan(rid = hostRid) {
@@ -59,7 +60,6 @@ function writeChanged(file, bytes) {
   if (!fs.existsSync(file) || !fs.readFileSync(file).equals(Buffer.from(bytes))) fs.writeFileSync(file, bytes);
 }
 
-const digest = file => createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 const machineFiles = () => fs.readdirSync(integration).filter(name => /^[a-z0-9_-]+\.(c|h|inc)$/.test(name)).sort();
 
 export function sourceArchiveName(id) {
@@ -93,14 +93,14 @@ export function qemuSourcePlan(rid = hostRid) {
 
 export function fetchArchive(key) {
   const [url, expected, name] = downloads[key];
-  const file = path.join(cache, name ?? path.basename(url));
-  if (!fs.existsSync(file)) {
-    const tmp = file + '.part';
-    run('curl', ['--fail', '--location', '--retry', '3', '--output', path.basename(tmp), url]);
-    if (digest(tmp) !== expected) throw new Error('SHA-256 mismatch: ' + tmp);
-    fs.renameSync(tmp, file);
-  } else if (digest(file) !== expected) throw new Error('SHA-256 mismatch: ' + file);
-  return file;
+  return downloadVerifiedFile({
+    cacheDir: cache,
+    fileName: name ?? path.basename(url),
+    url,
+    sha256: expected,
+    env,
+    maxTimeSec: 0,
+  });
 }
 
 function fetchSource(key, target, marker) {

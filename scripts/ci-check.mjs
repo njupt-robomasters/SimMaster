@@ -5,6 +5,7 @@ import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { isMainModule } from './lib/cli.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -243,8 +244,8 @@ function executeStep(stepId, results, opts) {
   switch (stepId) {
     case 'proto-check': {
       if (!fs.existsSync(PROTO_DIR)) {
-        console.log('[ci-check] proto/ directory not present; skipping Proto3 descriptor check.');
-        return 0;
+        console.error(`[ci-check] Missing required proto/ directory: ${PROTO_DIR}`);
+        return 1;
       }
       const genCode = runSubcommand(nodeExe, [path.join('scripts', 'gen-proto.mjs')], {
         displayCmd: 'node scripts/gen-proto.mjs',
@@ -356,6 +357,10 @@ function main() {
   }
 
   const steps = selectSteps(opts);
+  if (steps.length === 0) {
+    console.error('[ci-check] No CI steps selected for the given options. Remove --fast or choose another profile/step.');
+    process.exit(2);
+  }
   const modeLabel = opts.only.length > 0
     ? `only (${opts.only.join(', ')})`
     : opts.profile
@@ -404,12 +409,6 @@ function main() {
   process.exit(firstFailureCode);
 }
 
-function isSamePath(a, b) {
-  const pa = path.resolve(a);
-  const pb = path.resolve(b);
-  return process.platform === 'win32' ? pa.toLowerCase() === pb.toLowerCase() : pa === pb;
-}
-
-if (process.argv[1] && isSamePath(process.argv[1], __filename)) {
+if (isMainModule(import.meta.url)) {
   main();
 }

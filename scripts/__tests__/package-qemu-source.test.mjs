@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
 import { qemuSourcePlan } from '../build-qemu.mjs';
-import { publishSourceArchive, sourceArchiveName } from '../package-qemu-source.mjs';
+import { packageQemuSource, publishSourceArchive, sourceArchiveName } from '../package-qemu-source.mjs';
 
 test('one source fingerprint covers the build inputs of every native platform', () => {
   const { id, manifest } = qemuSourcePlan('linux-x64');
@@ -57,4 +57,18 @@ test('a second QEMU source package replaces only the previous source companion b
   const expected = await Promise.all(keep.map(async file =>
     createHash('sha256').update(await fs.readFile(path.join(dist, file))).digest('hex') + '  ' + file));
   assert.deepEqual(sums.sort(), expected.sort());
+});
+
+test('packageQemuSource rejects an incomplete dist directory missing Desktop or Engine archive', async t => {
+  const scratch = path.resolve(import.meta.dirname, '../../tmp/qemu-source');
+  await fs.mkdir(scratch, { recursive: true });
+  const root = await fs.mkdtemp(path.join(scratch, 'pair-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const dist = path.join(root, 'dist');
+  await fs.mkdir(dist, { recursive: true });
+  await fs.writeFile(path.join(dist, 'SimMaster-Engine-abcd123-linux-x64.zip'), 'stub');
+  await assert.rejects(
+    packageQemuSource({ rid: 'linux-x64', output: root }),
+    /matching Desktop and Engine archive pair/,
+  );
 });

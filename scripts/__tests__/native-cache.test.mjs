@@ -6,7 +6,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { attachNativeRuntimes, parseArgs as engineOptions } from '../build-engine.mjs';
 import { qemuSourcePlan } from '../build-qemu.mjs';
-import { findCachedDepsOverrides } from '../build-render.mjs';
+import { computeRenderDepsFingerprint, findCachedDepsOverrides } from '../build-render.mjs';
 import { cacheKeys, nativePlan, restoreTarget, stageTarget } from '../ci/native-cache.mjs';
 import { jpegLibraryStamp } from '../engine-deps.mjs';
 import { nativeBuildJobs, nativeToolchain, SUPPORTED_RIDS } from '../native-toolchain.mjs';
@@ -53,12 +53,13 @@ test('independent native plans cover every hit combination and the clean release
   assert.equal(engine.linux_packages, '');
 });
 
-test('build parallelism respects runner cores, memory, upstream limits and the eight-job ceiling', () => {
+test('build parallelism respects runner cores, memory, explicit CMAKE_BUILD_PARALLEL_LEVEL and the auto eight-job ceiling', () => {
   const jobs = (cpus, gib, limit = '') => nativeBuildJobs({ cpus, memory: gib * 1024 ** 3, limit });
   assert.equal(jobs(2, 16), 2);
   assert.equal(jobs(8, 6), 4);
   assert.equal(jobs(8, 16, '2'), 2);
-  assert.equal(jobs(16, 64, '42'), 8);
+  assert.equal(jobs(16, 64, '12'), 12);
+  assert.equal(jobs(16, 64, '42'), 16);
   assert.equal(jobs(16, 64, 'bad'), 8);
   assert.equal(jobs(1, 0.5), 1);
 });
@@ -79,6 +80,7 @@ test('cache keys isolate source changes, shared inputs, QEMU fingerprint and run
   const source = qemuSourcePlan(rid);
   const options = { workspace: root, imageOS: 'ubuntu24', imageVersion: '1' };
   for (const name of ['.github/workflows/_build-native.yml', 'scripts/ci/native-cache.mjs', 'scripts/native-toolchain.mjs',
+    'scripts/lib/build-version.mjs', 'scripts/lib/download.mjs',
     'backend/common/toolchain.cmake', 'backend/render/main.cpp', 'scripts/build-render.mjs', 'scripts/render-staging.mjs',
     'backend/engine/main.cpp', 'proto/test.proto', 'desktop/resources/icon.ico', 'scripts/build-engine.mjs',
     'scripts/engine-deps.mjs', 'scripts/portable-dmg.mjs', 'LICENSE', 'THIRD-PARTY-LICENSES.md']) put(name);
@@ -96,6 +98,8 @@ test('cache keys isolate source changes, shared inputs, QEMU fingerprint and run
   check('backend/engine/main.cpp', ['engine']);
   check('proto/test.proto', ['engine']);
   check('scripts/engine-deps.mjs', ['engine']);
+  check('scripts/lib/build-version.mjs', ['engine', 'render']);
+  check('scripts/lib/download.mjs', ['engine', 'qemu']);
   check('backend/common/toolchain.cmake', ['engine', 'render']);
   check('.github/workflows/_build-native.yml', ['engine', 'qemu', 'render']);
   assert.deepEqual(changed(cacheKeys(rid, { ...source, id: sha256('new source') }, options)), ['qemu']);
@@ -257,6 +261,13 @@ test('DiligentCore uses the exact restored recipe and yields to an explicit sour
   assert.deepEqual(overrides().map(dep => dep.variable), ['FETCHCONTENT_SOURCE_DIR_DILIGENTCORE']);
   put('cache/DiligentCore/CMakeLists.txt');
   assert.deepEqual(overrides(), []);
+
+  put('render-src/CMakeLists.txt', 'v1');
+  put('render-src/cmake/deps.cmake', 'dep-v1');
+  const fp1 = computeRenderDepsFingerprint(file('render-src'));
+  put('render-src/cmake/deps.cmake', 'dep-v2');
+  const fp2 = computeRenderDepsFingerprint(file('render-src'));
+  assert.notEqual(fp1, fp2, 'Changing backend/render/cmake/** must invalidate local _deps fingerprint');
 });
 
 test('JPEG cache stamp binds source and library content, including missing and empty files', t => {
