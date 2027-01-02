@@ -3,7 +3,7 @@ import { canChoosePerformance, isPlayerInfantry } from '@/app/runtime/PlayerElig
 import { isHeavyId } from '@/sim/launcherSettings';
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
 import { patchUserPreferences, readUserPreferences } from '@/app/UserPreferencesStore';
-import { MatchStage } from '@/contracts';
+import { isFullCustomPerformanceOverride, MatchStage } from '@/contracts';
 import type { ChassisPriority, WeaponPriority } from '@/sim/types';
 import { DEFAULT_FPS_CAP, useAppStore } from '@/store';
 import type { OfficialHudUiPrefs, PlayerSettingsPanelViewProps, PlayerVehicleConfig } from '../PlayerSettingsPanelView';
@@ -95,7 +95,7 @@ export function usePlayerPreferences(
   const liveRobot = matchSnapshot?.robots.find((r) => r.robotId === activeSeatForPerf);
   const isHeroSeat = isHeavyId(activeSeatForPerf);
   const fixedPerformance = !isPlayerInfantry(activeSeatForPerf) || roster.arenaId === 'rmul2027_1v1' ||
-    Boolean(liveRobot?.hasCustomPerformanceOverride);
+    isFullCustomPerformanceOverride(liveRobot);
   const phase = matchSnapshot ?? { arenaId: roster.arenaId, stage: MatchStage.NotStarted };
   const perfLocked = fixedPerformance || !canChoosePerformance(phase, activeSeatForPerf);
 

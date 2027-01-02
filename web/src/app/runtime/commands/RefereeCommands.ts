@@ -295,22 +295,62 @@ function renderPropPatchToProtoStates(patch: Partial<RenderPropState>): PropPose
       ...(typeof patch.blueBaseCrownOffsetMm === 'number' ? { baseOffsetMm: patch.blueBaseCrownOffsetMm } : {}),
     });
   }
-  if (typeof patch.redOutpostHp === 'number' || patch.redOutpostOwner !== undefined) {
+  if (
+    typeof patch.redOutpostHp === 'number' ||
+    patch.redOutpostOwner !== undefined ||
+    typeof patch.redOutpostAngleRad === 'number'
+  ) {
     out.push({
       team: 0,
       device: FieldDevice.OUTPOST,
       operation: FieldOperation.EDIT,
       ...(typeof patch.redOutpostHp === 'number' ? { outpostHp: Math.round(patch.redOutpostHp) } : {}),
       ...(patch.redOutpostOwner ? { outpostColor: patch.redOutpostOwner === 'blue' ? 1 : 0 } : {}),
+      ...(typeof patch.redOutpostAngleRad === 'number'
+        ? { outpostAngleRad: patch.redOutpostAngleRad, outpostSpin: 0 }
+        : {}),
     });
   }
-  if (typeof patch.blueOutpostHp === 'number' || patch.blueOutpostOwner !== undefined) {
+  if (
+    typeof patch.blueOutpostHp === 'number' ||
+    patch.blueOutpostOwner !== undefined ||
+    typeof patch.blueOutpostAngleRad === 'number'
+  ) {
     out.push({
       team: 1,
       device: FieldDevice.OUTPOST,
       operation: FieldOperation.EDIT,
       ...(typeof patch.blueOutpostHp === 'number' ? { outpostHp: Math.round(patch.blueOutpostHp) } : {}),
       ...(patch.blueOutpostOwner ? { outpostColor: patch.blueOutpostOwner === 'blue' ? 1 : 0 } : {}),
+      ...(typeof patch.blueOutpostAngleRad === 'number'
+        ? { outpostAngleRad: patch.blueOutpostAngleRad, outpostSpin: 0 }
+        : {}),
+    });
+  }
+  if (
+    typeof patch.powerRuneLargeMode === 'boolean' ||
+    patch.powerRuneTeam !== undefined ||
+    typeof patch.powerRuneLitMask === 'number' ||
+    typeof patch.powerRuneLockedMask === 'number'
+  ) {
+    const teamCode = patch.powerRuneTeam === 'blue' ? 1 : 0;
+    const energyTeam =
+      patch.powerRuneTeam === 'none'
+        ? 0
+        : patch.powerRuneTeam === 'red'
+          ? 1
+          : patch.powerRuneTeam === 'blue'
+            ? 2
+            : undefined;
+    out.push({
+      team: teamCode,
+      device: FieldDevice.ENERGY,
+      operation: FieldOperation.EDIT,
+      ...(typeof patch.powerRuneLargeMode === 'boolean' ? { energySpec: patch.powerRuneLargeMode ? 1 : 0 } : {}),
+      ...(energyTeam !== undefined ? { energyTeam } : {}),
+      ...(typeof patch.powerRuneLitMask === 'number' ? { energyLitMask: patch.powerRuneLitMask & 0x1f } : {}),
+      ...(typeof patch.powerRuneLockedMask === 'number' ? { energyLockedMask: patch.powerRuneLockedMask & 0x1f } : {}),
+      ...(patch.powerRuneTeam === 'none' ? { energyLitMask: 0, energyLockedMask: 0 } : {}),
     });
   }
   if (typeof patch.stationDoorOpenRed === 'number') {
@@ -319,11 +359,49 @@ function renderPropPatchToProtoStates(patch: Partial<RenderPropState>): PropPose
   if (typeof patch.stationDoorOpenBlue === 'number') {
     out.push({ team: 1, device: FieldDevice.STATION, operation: FieldOperation.EDIT, stationDoor: patch.stationDoorOpenBlue });
   }
-  if (typeof patch.redCoreTargetDeg === 'number') {
-    out.push({ team: 0, device: FieldDevice.CORE, operation: FieldOperation.EDIT, coreTarget: patch.redCoreTargetDeg });
+  if (
+    typeof patch.redCoreTargetDeg === 'number' ||
+    typeof patch.redCoreTurnDeg === 'number' ||
+    patch.redCoreJoints !== undefined
+  ) {
+    const j = patch.redCoreJoints;
+    out.push({
+      team: 0,
+      device: FieldDevice.CORE,
+      operation: FieldOperation.EDIT,
+      ...(typeof patch.redCoreTargetDeg === 'number' ? { coreTarget: patch.redCoreTargetDeg } : {}),
+      ...(typeof patch.redCoreTurnDeg === 'number' ? { coreTurnDeg: patch.redCoreTurnDeg } : {}),
+      ...(typeof j?.shoulder === 'number' ? { coreShoulderDeg: j.shoulder } : {}),
+      ...(typeof j?.elbow === 'number' ? { coreElbowDeg: j.elbow } : {}),
+      ...(typeof j?.wrist === 'number' ? { coreWristDeg: j.wrist } : {}),
+      ...(typeof j?.yaw === 'number' ? { coreYawDeg: j.yaw } : {}),
+      ...(typeof j?.spin === 'number' ? { coreSpinDeg: j.spin } : {}),
+      ...(typeof j?.roll === 'number' ? { coreRollDeg: j.roll } : {}),
+      ...(typeof j?.lift === 'number' ? { coreLiftMm: j.lift } : {}),
+      ...(typeof j?.pitch === 'number' ? { corePitchDeg: j.pitch } : {}),
+    });
   }
-  if (typeof patch.blueCoreTargetDeg === 'number') {
-    out.push({ team: 1, device: FieldDevice.CORE, operation: FieldOperation.EDIT, coreTarget: patch.blueCoreTargetDeg });
+  if (
+    typeof patch.blueCoreTargetDeg === 'number' ||
+    typeof patch.blueCoreTurnDeg === 'number' ||
+    patch.blueCoreJoints !== undefined
+  ) {
+    const j = patch.blueCoreJoints;
+    out.push({
+      team: 1,
+      device: FieldDevice.CORE,
+      operation: FieldOperation.EDIT,
+      ...(typeof patch.blueCoreTargetDeg === 'number' ? { coreTarget: patch.blueCoreTargetDeg } : {}),
+      ...(typeof patch.blueCoreTurnDeg === 'number' ? { coreTurnDeg: patch.blueCoreTurnDeg } : {}),
+      ...(typeof j?.shoulder === 'number' ? { coreShoulderDeg: j.shoulder } : {}),
+      ...(typeof j?.elbow === 'number' ? { coreElbowDeg: j.elbow } : {}),
+      ...(typeof j?.wrist === 'number' ? { coreWristDeg: j.wrist } : {}),
+      ...(typeof j?.yaw === 'number' ? { coreYawDeg: j.yaw } : {}),
+      ...(typeof j?.spin === 'number' ? { coreSpinDeg: j.spin } : {}),
+      ...(typeof j?.roll === 'number' ? { coreRollDeg: j.roll } : {}),
+      ...(typeof j?.lift === 'number' ? { coreLiftMm: j.lift } : {}),
+      ...(typeof j?.pitch === 'number' ? { corePitchDeg: j.pitch } : {}),
+    });
   }
   return out;
 }

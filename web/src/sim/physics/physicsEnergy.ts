@@ -24,14 +24,14 @@ export interface DrivePower {
 }
 
 export function initialDrivePower(manifest?: RobotManifest): DrivePower {
-  const limitW = manifest?.directDrive.powerLimit?.maxPowerW ?? 80;
+  const limitW = Math.max(1, Math.min(65535, manifest?.directDrive.powerLimit?.maxPowerW ?? 80));
   return {
     limitW,
     externalCutSeconds: 0,
     drivePowered: true,
     gimbalPowered: true,
     refereeDead: false,
-    limitEnabled: limitW < 65535,
+    limitEnabled: true,
   };
 }
 
@@ -72,7 +72,7 @@ export function workerEnergyTelemetry(
     cutSeconds: remainingCut(drive, ws.chassisCutSeconds),
     capacitorEnabled: parameters.superCapEnabled,
     limitEnabled: drive.limitEnabled,
-    limitW: Math.max(1, finiteOr(limitW, 80)),
+    limitW: Math.max(1, Math.min(65535, finiteOr(limitW, 80))),
   };
 }
 
@@ -92,7 +92,7 @@ export function kinematicEnergyTelemetry(
     cutSeconds: remainingCut(drive, state.chassisCutSeconds),
     capacitorEnabled: parameters.superCapEnabled,
     limitEnabled: drive.limitEnabled,
-    limitW: Math.max(1, finiteOr(drive.limitW, 80)),
+    limitW: Math.max(1, Math.min(65535, finiteOr(drive.limitW, 80))),
   };
 }
 

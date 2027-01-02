@@ -1,6 +1,6 @@
 import { TWO_PI, clamp, finiteOr, ieeeRemainder, moveToward, quatToRotMat } from './math.js';
 
-export const DEFAULT_WHEEL_FRICTION = 1.0;
+export const DEFAULT_WHEEL_FRICTION = 0.9;
 export const TIRE_LOAD_RAMP_SEC = 0.03;
 
 const DEFAULT_MOVE_SPEED_MPS = 3.5;
@@ -52,7 +52,7 @@ export function computeChassisCommand(ch, state, input, api, options) {
     finiteOr(input.spinAccelRadS2, finiteOr(cfg.spinTopAccelRadS2, DEFAULT_SPIN_ACCEL_RAD_S2)),
   );
   const maxFollowRate = Math.max(finiteOr(cfg.chassisFollowMaxRateRadS, 14), effectiveSpinRate, 12);
-  const mu = clamp(finiteOr(input.wheelFriction, DEFAULT_WHEEL_FRICTION), 0.1, 3.0);
+  const mu = clamp(finiteOr(input.wheelFriction, DEFAULT_WHEEL_FRICTION), 0.01, 3.0);
 
   const wasSpinning = ch.isSpinning;
   const requestedDir = !driveActive

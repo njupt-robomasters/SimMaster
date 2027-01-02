@@ -184,9 +184,9 @@ describe('Handheld top bar, vitals and match controls', () => {
     expect(find('[data-handheld-buff="defense"]')).not.toBeNull();
     expect(find('[data-handheld-buff="attack"]')).not.toBeNull();
 
-    // Unlimited power hides supercapacitor bar
+    // 65535 W is a real numeric power ceiling, NOT unlimited power: supercapacitor bar stays visible
     snap({}, { chassisPowerLimitWatts: 65535 });
-    expect(find('[data-handheld-supercap-bar]')).toBeNull();
+    expect(find('[data-handheld-supercap-bar]')).not.toBeNull();
 
     // Blue team uses blue faction HP color
     act(() => useAppStore.setState({ selectedTeam: 'blue', selectedRobotId: 103 }));

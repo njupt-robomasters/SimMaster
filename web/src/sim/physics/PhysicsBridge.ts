@@ -195,12 +195,12 @@ export class PhysicsBridge {
     gimbalPowered?: boolean,
     refereeDead?: boolean,
   ): void {
-    const safeLimitW = Number.isFinite(limitW) ? Math.max(1, limitW) : 80;
+    const safeLimitW = Number.isFinite(limitW) ? Math.max(1, Math.min(65535, limitW)) : 80;
     const safeCutSec = Number.isFinite(cutSeconds) ? Math.max(0, cutSeconds) : 0;
     this.fallback.setChassisPowerLimit(robotId, safeLimitW, safeCutSec, drivePowered, gimbalPowered, refereeDead);
-    if (robotId === this.localRobotId || this.localRobotId === 0) {
+    if (this.localRobotId > 0 && robotId === this.localRobotId) {
       this.drive.limitW = safeLimitW;
-      this.drive.limitEnabled = safeLimitW < 65535;
+      this.drive.limitEnabled = true;
       this.drive.externalCutSeconds = safeCutSec;
       if (refereeDead !== undefined) this.drive.refereeDead = refereeDead;
       if (drivePowered !== undefined) {
@@ -328,13 +328,13 @@ export class PhysicsBridge {
     this.session.setPose(msg, 'spawn');
   }
 
-  async loadArena(
+  loadArena(
     arenaId: ArenaId,
     localRobotId: number,
     localManifest: RobotManifest,
     additionalRobots: Array<{ robotId: number; manifest: RobotManifest }> = [],
     customPhysicsAssets?: CustomPhysicsAssets,
-  ): Promise<void> {
+  ): void {
     this.externalLocalPose = null;
     this.externalEnergy = null;
     this.localRobotId = localRobotId;
@@ -367,7 +367,7 @@ export class PhysicsBridge {
     const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
     let localOverpowerTripped = false;
     if (localRobotId > 0) this.localRobotId = localRobotId;
-    this.drive.limitEnabled = powerLimitEnabled && this.drive.limitW < 65535;
+    this.drive.limitEnabled = powerLimitEnabled;
     const authoritativeRemoteIds = new Set<number>();
     if (remoteMotion) {
       for (const r of remoteMotion) authoritativeRemoteIds.add(r.robotId);

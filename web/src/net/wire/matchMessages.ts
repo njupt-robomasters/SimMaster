@@ -133,6 +133,7 @@ export interface RobotMatchStatusMsg {
   captureHoldSeconds?: number;
   overpowerRemainingSeconds?: number;
   customOverride?: boolean;
+  customOverrideMask?: number;
   chassisPowerLimitWatts?: number;
   customCoolingRate?: number;
 }
@@ -168,7 +169,17 @@ export interface TeamStatsMsg {
     timeLeft?: number;
     escape?: number;
   };
-  armor?: { used?: number; x?: number; y?: number; radius?: number; active?: boolean };
+  armor?: {
+    used?: number;
+    x?: number;
+    y?: number;
+    radius?: number;
+    active?: boolean;
+    shots?: number;
+    recentShots?: number;
+    recentHits?: number;
+    hits?: number[];
+  };
 }
 
 export interface ZoneStateMsg {

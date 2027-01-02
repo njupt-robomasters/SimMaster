@@ -257,9 +257,29 @@ export abstract class MultiplayerStateSync {
     if (prop.operation === FieldOperation.RESET_ALL) return this.update({ propStates: [] });
     if (prop.operation === FieldOperation.RESET_DEVICE) return this.update({ propStates: props.filter(p => !same(p)) });
     if (prop.operation && prop.operation !== FieldOperation.EDIT) return;
-    const old = props.find(p => same(p) && p.corePoseIndex === prop.corePoseIndex);
+    const hasCoreJoints =
+      prop.coreTurnDeg !== undefined || prop.coreShoulderDeg !== undefined ||
+      prop.coreElbowDeg !== undefined || prop.coreWristDeg !== undefined ||
+      prop.coreYawDeg !== undefined || prop.coreSpinDeg !== undefined ||
+      prop.coreRollDeg !== undefined || prop.coreLiftMm !== undefined ||
+      prop.corePitchDeg !== undefined;
+    let baseProps = props;
+    if (hasCoreJoints) {
+      baseProps = props.filter(p => !(same(p) && p.corePoseIndex !== undefined));
+    } else if (prop.corePoseIndex !== undefined) {
+      baseProps = props.map((p) => {
+        if (!same(p) || p.corePoseIndex !== undefined) return p;
+        const {
+          coreTurnDeg: _t, coreShoulderDeg: _s, coreElbowDeg: _e, coreWristDeg: _w,
+          coreYawDeg: _y, coreSpinDeg: _sp, coreRollDeg: _r, coreLiftMm: _l, corePitchDeg: _p,
+          ...rest
+        } = p;
+        return rest;
+      });
+    }
+    const old = baseProps.find(p => same(p) && p.corePoseIndex === prop.corePoseIndex);
     if ((old?.revision ?? 0) > (prop.revision ?? Infinity)) return;
-    this.update({ propStates: [...props.filter(p => p !== old), { ...old, ...prop }] });
+    this.update({ propStates: [...baseProps.filter(p => p !== old), { ...old, ...prop }] });
   }
 
   publishAuthoritativePropOverride(state: PropPoseStateMsg): boolean {

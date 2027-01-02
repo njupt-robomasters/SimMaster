@@ -20,6 +20,17 @@ function normalizeDecodedTeamStats(stats: TeamStatsMsg): void {
   stats.dualYellowCards ??= 0;
   if (stats.controlRemainder === undefined) stats.controlRemainder = 0;
   if (stats.compensationSteps === undefined) stats.compensationSteps = 0;
+  if (stats.armor) {
+    stats.armor.used ??= 0;
+    stats.armor.x ??= 0;
+    stats.armor.y ??= 0;
+    stats.armor.radius ??= 0;
+    stats.armor.active ??= false;
+    stats.armor.shots ??= 0;
+    stats.armor.recentShots ??= 0;
+    stats.armor.recentHits ??= 0;
+    stats.armor.hits ??= [];
+  }
   // proto3_optional fields (`firstDamage`, `firstShot`, `dartWindowSeconds`, `minimumBaseHp`)
   // intentionally remain `undefined` when absent on the wire.
 }
@@ -97,6 +108,9 @@ function normalizeDecodedRobotMatchStatus(robot: RobotMatchStatusMsg): void {
   if (robot.captureHoldSeconds === undefined) robot.captureHoldSeconds = 0;
   if (robot.overpowerRemainingSeconds === undefined) robot.overpowerRemainingSeconds = 0;
   if (robot.customOverride === undefined) robot.customOverride = false;
+  if (robot.customOverrideMask === undefined) {
+    robot.customOverrideMask = robot.customOverride ? 0x0f : 0;
+  }
   if (robot.chassisPowerLimitWatts === undefined) robot.chassisPowerLimitWatts = 0;
   // proto3_optional `customCoolingRate` intentionally remains `undefined` when absent.
 }

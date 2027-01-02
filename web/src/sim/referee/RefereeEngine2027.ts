@@ -55,7 +55,11 @@ import {
   buildArenaPropState, buildMatchSnapshot, buildRobotSnapshot, buildTeamStats,
   collectCollidableRobotIds, copyRuneSides,
 } from './refereeSnapshots';
-import { recordOutpostDestroyedState, repairOutpostState } from './refereeTerritoriesAndFortress';
+import {
+  recordOutpostDestroyedState,
+  repairOutpostState,
+  resetOutpostState,
+} from './refereeTerritoriesAndFortress';
 import { updateFieldState } from './refereeZonesAndRfid';
 import {
   abortMatchState,
@@ -411,6 +415,11 @@ export class RefereeEngine2027 {
     repairOutpostState(this.state, side, createCombatCallbacks(this.state));
   }
 
+  resetOutpost(side: 'red' | 'blue'): void {
+    resetOutpostState(this.state, side, createCombatCallbacks(this.state));
+    this.state.sequence++;
+  }
+
   advance(elapsedSeconds: number): void {
     const before = this.state.runeMotion;
     advanceRefereeState(this.state, elapsedSeconds);
@@ -488,6 +497,14 @@ export {
 } from './refereeRobotControls';
 export { computeRuneRing } from './refereePowerRune';
 export { HERO_42MM_RAW_DAMAGE, INFANTRY_17MM_RAW_DAMAGE, getExperienceThreshold2027 } from './RuleSet2027';
+export {
+  CUSTOM_OVERRIDE_ALL,
+  CUSTOM_OVERRIDE_COOLING_RATE,
+  CUSTOM_OVERRIDE_HEAT_LIMIT,
+  CUSTOM_OVERRIDE_MAX_HP,
+  CUSTOM_OVERRIDE_POWER_LIMIT,
+  getCustomOverrideMask,
+} from './refereeInternalTypes';
 export {
   MATCH_STAGE,
   type RefereeActionResult,

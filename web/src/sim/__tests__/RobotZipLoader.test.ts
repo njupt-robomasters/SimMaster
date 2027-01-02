@@ -453,6 +453,39 @@ describe('RobotZipLoader — Drag-and-Drop Robot Zip Validation', () => {
 
     const forgedRes = loadRobotZipPackageSync(forgedBomb);
     expect(forgedRes.valid).toBe(false);
-    expect(forgedRes.errors.some((e) => e.stage === 'archive' && e.message.includes('128 MiB'))).toBe(true);
+    // Single-file 25 MiB streaming fuse aborts immediately without buffering 128 MiB
+    expect(forgedRes.errors.some((e) => e.stage === 'archive' && e.message.includes('25 MiB'))).toBe(true);
+
+    // Multi-file forged-header bomb: 6 x 24 MiB files (each < 25 MiB, total 144 MiB > 128 MiB)
+    const multiChunks: Uint8Array[] = [];
+    const multiZipper = new Zip((err, data) => {
+      if (err) throw err;
+      if (data.byteLength > 0) multiChunks.push(data.slice());
+    });
+    for (let f = 0; f < 6; f++) {
+      const entry = new ZipDeflate(`part${f}.bin`, { level: 1 });
+      multiZipper.add(entry);
+      for (let i = 0; i < 24; i++) entry.push(oneMiB, i === 23);
+    }
+    multiZipper.end();
+    const multiTotal = multiChunks.reduce((acc, c) => acc + c.byteLength, 0);
+    const forgedMulti = new Uint8Array(multiTotal);
+    let mOff = 0;
+    for (const c of multiChunks) {
+      forgedMulti.set(c, mOff);
+      mOff += c.byteLength;
+    }
+    const multiView = new DataView(forgedMulti.buffer, forgedMulti.byteOffset, forgedMulti.byteLength);
+    let patchedMulti = 0;
+    for (let off = forgedMulti.byteLength - 22; off >= 0; off--) {
+      if (multiView.getUint32(off, true) === 0x02014b50) {
+        multiView.setUint32(off + 24, 1024, true);
+        patchedMulti++;
+      }
+    }
+    expect(patchedMulti).toBe(6);
+    const forgedMultiRes = loadRobotZipPackageSync(forgedMulti);
+    expect(forgedMultiRes.valid).toBe(false);
+    expect(forgedMultiRes.errors.some((e) => e.stage === 'archive' && e.message.includes('128 MiB'))).toBe(true);
   }, 15_000);
 });

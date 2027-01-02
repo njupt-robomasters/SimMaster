@@ -1,9 +1,10 @@
 import type { ArenaId } from '@/contracts';
-import { isRobotBodyPath } from '@/contracts/RobotAssetPaths';
+import { isRobotBodyPath, isSafeRelativePath } from '@/contracts/RobotAssetPaths';
 import { assetManager } from '@/assets';
 import { bytesToHex, sha256Sync } from '@/identity/cryptoPrimitives';
 import type { RobotManifest } from '../types';
 import { getSharedControllerModules } from './controllerRuntime';
+import { extractUniqueMeshFiles } from './mjcfXmlUtils';
 import type { WorkerLoadSceneRequest } from './mujocoWorkerTypes';
 
 export type PhysicsAssetUrlResolver = (relPath: string) => Promise<string>;
@@ -155,19 +156,11 @@ export class PhysicsSceneAssets {
         transferables.push(copy);
       }
     } else {
-      const meshPaths: string[] = [];
-      const seenMeshes = new Set<string>();
-      const regex = /<mesh[^>]+file="([^"]+)"/g;
-      let match: RegExpExecArray | null;
-      while ((match = regex.exec(robotXml)) !== null) {
-        if (!seenMeshes.has(match[1])) {
-          seenMeshes.add(match[1]);
-          meshPaths.push(match[1]);
-        }
-      }
-
-      if (!meshPaths.every(isRobotBodyPath)) return { ok: false, reason: '战车碰撞网格路径无效' };
+      const meshPaths = extractUniqueMeshFiles(robotXml);
       const physicsDir = manifest.physicsPath.slice(0, manifest.physicsPath.lastIndexOf('/') + 1);
+      if (!meshPaths.every((rel) => isSafeRelativePath(rel) && isRobotBodyPath(`${physicsDir}${rel}`))) {
+        return { ok: false, reason: '战车碰撞网格路径无效' };
+      }
 
       // Fetch collision .stl meshes concurrently alongside the optional direct-control script.
       const [meshResults, controllerResp] = await Promise.all([

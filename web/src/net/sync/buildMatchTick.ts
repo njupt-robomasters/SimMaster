@@ -1,5 +1,10 @@
 import type { MatchSnapshot } from '@/contracts';
-import type { RefereeEngine2027 } from '@/sim/referee/RefereeEngine2027';
+import {
+  CUSTOM_OVERRIDE_ALL,
+  CUSTOM_OVERRIDE_COOLING_RATE,
+  getCustomOverrideMask,
+  type RefereeEngine2027,
+} from '@/sim/referee/RefereeEngine2027';
 import { isPassiveBuffSource } from '@/sim/referee/RuleSet2027';
 import { buffSourceId } from '@/sim/referee/refereeTerrainSync';
 import type { MatchTickMsg, RuneSideTickMsg } from '../ProtoCodec';
@@ -23,6 +28,9 @@ function robotEntries(snap: MatchSnapshot, ref?: RefereeEngine2027) {
     r.isOnline || r.hasParticipated || r.pendingRedCard || r.isRedCardEjected || r.yellowCards > 0);
   const robots: NonNullable<MatchTickMsg['robots']> = participants.map((r) => {
     const internal = ref?.getRobotInternal(r.robotId);
+    const customOverrideMask = internal
+      ? getCustomOverrideMask(internal)
+      : (r.customOverrideMask ?? (r.hasCustomPerformanceOverride ? CUSTOM_OVERRIDE_ALL : 0));
     const experienceTenths = u32(r.experience * 10);
     for (const b of internal?.buffs ?? r.buffs) {
       if (isPassiveBuffSource(b.sourceCode)) continue;
@@ -112,9 +120,12 @@ function robotEntries(snap: MatchSnapshot, ref?: RefereeEngine2027) {
       captureSeconds: r.captureSeconds,
       captureHoldSeconds: r.captureHoldSeconds,
       overpowerRemainingSeconds: r.overpowerRemainingSeconds,
-      customOverride: Boolean(r.hasCustomPerformanceOverride),
+      customOverride: customOverrideMask !== 0,
+      customOverrideMask,
       chassisPowerLimitWatts: u32(r.chassisPowerLimitWatts),
-      ...(r.hasCustomPerformanceOverride ? { customCoolingRate: i32(r.coolingRate) } : {}),
+      ...((customOverrideMask & CUSTOM_OVERRIDE_COOLING_RATE) !== 0
+        ? { customCoolingRate: i32(internal?.coolingRateOverride ?? r.baseCoolingRate ?? r.coolingRate) }
+        : {}),
     };
   });
   return { robots, robotBuffs };

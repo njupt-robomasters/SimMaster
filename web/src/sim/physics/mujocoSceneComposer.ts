@@ -1,6 +1,7 @@
 import type { MainModule } from 'mujoco-js';
 import type { Vec3Tuple } from '@/contracts';
 import type { RobotManifest } from '../types';
+import { applyBaseLinkSpawnXml, getXmlAttr, replaceXmlAttr } from './mjcfXmlUtils';
 import { MAX_REMOTE_ROBOT_PROXIES, type WorkerLoadSceneRequest } from './mujocoWorkerTypes';
 
 export { bindRobotModelMetadata } from './mujocoModelBindings';
@@ -120,22 +121,17 @@ export function removeDirRecursive(fs: MainModule['FS'], dirPath: string): void 
 
 function applyRobotCollisionBitmask(robotWorldInner: string): string {
   return robotWorldInner.replace(/<geom\b([^>]*?)(\/?)>/gi, (full, rawAttrs: string, slash: string) => {
-    const ctMatch = /\bcontype="([^"]*)"/i.exec(rawAttrs);
-    const caMatch = /\bconaffinity="([^"]*)"/i.exec(rawAttrs);
-    const parsedCt = ctMatch ? Number.parseInt(ctMatch[1], 10) : 1;
-    const parsedCa = caMatch ? Number.parseInt(caMatch[1], 10) : 1;
+    const ctRaw = getXmlAttr(rawAttrs, 'contype');
+    const caRaw = getXmlAttr(rawAttrs, 'conaffinity');
+    const parsedCt = ctRaw !== null ? Number.parseInt(ctRaw, 10) : 1;
+    const parsedCa = caRaw !== null ? Number.parseInt(caRaw, 10) : 1;
     const ct = Number.isFinite(parsedCt) ? parsedCt : 1;
     const ca = Number.isFinite(parsedCa) ? parsedCa : 1;
     if (ct === 0 && ca === 0) return full;
 
     const nextCa = ca | 4; // Preserve arena bit 0 & any self-collision bit 1, enable remote obstacle bit 2
-    let attrs = rawAttrs;
-    attrs = ctMatch
-      ? attrs.replace(/\bcontype="[^"]*"/i, 'contype="2"')
-      : `${attrs} contype="2"`;
-    attrs = caMatch
-      ? attrs.replace(/\bconaffinity="[^"]*"/i, `conaffinity="${nextCa}"`)
-      : `${attrs} conaffinity="${nextCa}"`;
+    let attrs = replaceXmlAttr(rawAttrs, 'contype', '2');
+    attrs = replaceXmlAttr(attrs, 'conaffinity', String(nextCa));
     return `<geom${attrs}${slash}>`;
   });
 }
@@ -164,10 +160,13 @@ function extractInnerTag(xml: string, tag: string): string {
 }
 
 function prefixRobotMeshPaths(robotAssetInner: string, sceneDir: string): string {
-  return robotAssetInner.replace(/file="([^"]+)"/g, (_m, relPath: string) => {
-    const clean = relPath.replace(/^\/+/, '');
-    return `file="${sceneDir}/robot/${clean}"`;
-  });
+  return robotAssetInner.replace(
+    /((?:^|\s))file\s*=\s*(?:"([^"]+)"|'([^']+)')/gi,
+    (_m, ws: string, dq?: string, sq?: string) => {
+      const clean = (dq ?? sq ?? '').replace(/^\/+/, '');
+      return `${ws}file="${sceneDir}/robot/${clean}"`;
+    },
+  );
 }
 
 function zeroDirectDriveLegTendonsXml(robotTendonInner: string, manifest: RobotManifest): string {
@@ -177,11 +176,11 @@ function zeroDirectDriveLegTendonsXml(robotTendonInner: string, manifest: RobotM
   }
   if (legTendons.size === 0) return robotTendonInner;
   return robotTendonInner.replace(/<spatial\b([^>]*)>/gi, (full, attrs: string) => {
-    const nameMatch = /name="([^"]+)"/.exec(attrs);
-    if (!nameMatch || !legTendons.has(nameMatch[1])) return full;
+    const name = getXmlAttr(attrs, 'name');
+    if (!name || !legTendons.has(name)) return full;
     const zeroed = attrs
-      .replace(/\bstiffness="[^"]*"/gi, 'stiffness="0"')
-      .replace(/\bdamping="[^"]*"/gi, 'damping="0"');
+      .replace(/((?:^|\s))stiffness\s*=\s*(?:"[^"]*"|'[^']*')/gi, '$1stiffness="0"')
+      .replace(/((?:^|\s))damping\s*=\s*(?:"[^"]*"|'[^']*')/gi, '$1damping="0"');
     return `<spatial${zeroed}>`;
   });
 }
@@ -193,8 +192,5 @@ function applySpawnToBaseBody(robotWorldInner: string, spawn: Vec3Tuple, yawRad:
   const posStr = `${spawn.x.toFixed(5)} ${spawn.y.toFixed(5)} ${spawn.z.toFixed(5)}`;
   const quatStr = `${qw} 0 0 ${qz}`;
 
-  return robotWorldInner.replace(/<body\s+name="base_link"([^>]*)>/, (_m, attrs: string) => {
-    const cleaned = attrs.replace(/\spos="[^"]*"/g, '').replace(/\squat="[^"]*"/g, '');
-    return `<body name="base_link" pos="${posStr}" quat="${quatStr}"${cleaned}>`;
-  });
+  return applyBaseLinkSpawnXml(robotWorldInner, posStr, quatStr);
 }

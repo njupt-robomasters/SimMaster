@@ -106,6 +106,12 @@ function unzipWithSafetyLimits(
         return;
       }
       if (data && data.byteLength > 0) {
+        if (fileBytes + data.byteLength > MAX_ASSET_BYTES) {
+          abortError = new ZipArchiveLimitError(`File exceeds 25 MiB: '${file.name}'.`);
+          chunks.length = 0;
+          file.terminate();
+          return;
+        }
         streamBytes += data.byteLength;
         if (streamBytes > maxUncompressedBytes) {
           abortError = new ZipArchiveLimitError(

@@ -1,7 +1,7 @@
 import { useI18n } from '@/i18n';
 import { useDefaultNickname } from '@/ui/common/identityActions';
 import { PlayerNameUidPopover } from '@/ui/common/PlayerNameUidPopover';
-import type { MatchRobotSnapshot } from '@/contracts';
+import { isFullCustomPerformanceOverride, type MatchRobotSnapshot } from '@/contracts';
 import { useAppStore } from '@/store';
 import { resolveHoverMemberLinkInfo } from '@/ui/arena/room/roomMemberLinks';
 import { RoomAuthorityBadge } from '@/ui/arena/room/RoomAuthorityBadge';
@@ -101,7 +101,7 @@ export function RobotHoverPopup({
             {canInspectTelemetry &&
             hoverInfo.meta.supportsLevel &&
             unit &&
-            !unit.hasCustomPerformanceOverride
+            !isFullCustomPerformanceOverride(unit)
               ? ` · Lv.${unit.level}`
               : ''}
           </span>

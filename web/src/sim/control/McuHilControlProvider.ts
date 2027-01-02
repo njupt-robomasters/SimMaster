@@ -47,6 +47,7 @@ export class McuHilControlProvider implements LocalControlProvider {
     if (!v || v.length !== 19 + keys.length || v[2] !== robotId || v[1] < ws.mcuTimeUs ||
         v[1] <= this.sampledUs || !v.every(Number.isFinite)) return;
     this.sampledUs = v[1];
+    this.silenceSec = 0;
     const joints: Record<string, number> = {};
     for (let i = 0; i < keys.length; i++) joints[keys[i]] = v[19 + i];
     this.pose = {
@@ -113,21 +114,27 @@ export class McuHilControlProvider implements LocalControlProvider {
 
   step(frame: LocalDriveStep): LocalDriveSnapshot {
     const { physics, robotId, worldDtSec, remoteMotion } = frame;
-    if (this.telemetry) this.silenceSec += worldDtSec;
-    const telemetryExpired = this.silenceSec >= HIL_SILENCE_SEC;
-    if (telemetryExpired) this.reset();
-    else this.samplePose(robotId);
+    if (this.telemetry) {
+      this.silenceSec += worldDtSec;
+      this.samplePose(robotId);
+    }
+    const telemetryExpired = this.telemetry !== null && this.silenceSec >= HIL_SILENCE_SEC;
+    if (telemetryExpired) this.clearTelemetry();
     // The MCU owns the local chassis even during startup or an interrupted telemetry stream.
     physics.setExternalLocalPose(this.pose, true);
     const result = physics.step(robotId, 0, worldDtSec, EMPTY_DIRECT_INPUT, false, false, remoteMotion);
     return { ...result, state: this.pose ? physics.getRobotState(robotId) : null, telemetryExpired };
   }
 
-  reset(): void {
-    this.setPoseSource(undefined);
+  private clearTelemetry(): void {
     this.pose = null;
     this.telemetry = null;
     this.cutActive = false;
     this.silenceSec = 0;
+  }
+
+  reset(): void {
+    this.setPoseSource(undefined);
+    this.clearTelemetry();
   }
 }

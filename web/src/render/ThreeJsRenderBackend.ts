@@ -16,6 +16,7 @@ import { ArenaSceneManager } from './ArenaSceneManager';
 import { AssetModelLoader } from './AssetModelLoader';
 import { FramePresentation } from './FramePresentation';
 import { IndustrialCameraStreamer, type WebGpuOffscreenCaptureHandle } from './IndustrialCameraStreamer';
+import { MonotonicFrameClock } from './RenderFrameEncoder';
 import type { RenderBackendFactoryOptions } from './RenderBackendRegistry';
 import { RobotVisualRigManager } from './RobotVisualRig';
 import { computeImagingExposure } from './three/CameraImaging';
@@ -77,6 +78,7 @@ export class ThreeJsRenderBackend implements IRenderBackend {
   private readonly size = new ViewportSize();
   private readonly prewarmCache = new ScenePrewarmCache();
   private readonly industrialStreamer = new IndustrialCameraStreamer();
+  private readonly frameClock = new MonotonicFrameClock();
   private readonly mainCamera = new THREE.PerspectiveCamera(60, 16 / 9, 0.04, 240);
 
   private canvas: HTMLCanvasElement | null = null;
@@ -200,6 +202,7 @@ export class ThreeJsRenderBackend implements IRenderBackend {
       if (this.disposed || epoch !== this.sceneEpoch) return;
       this.lastArenaQualityKey = '';
       this.prewarmCache.reset();
+      this.frameClock.reset();
       this.applyQualityInternal();
     } finally {
       if (epoch === this.sceneEpoch) this.arenaLoadInFlight = false;
@@ -333,11 +336,12 @@ export class ThreeJsRenderBackend implements IRenderBackend {
       const effectiveProps = inspectOverride?.props
         ? { ...baseProps, ...inspectOverride.props }
         : baseProps;
+      const safeTimestampMs = this.frameClock.normalize(frame.timestampMs);
       this.arenaManager?.updateFrame(
         this.mainCamera.position,
         effectiveProps,
         frame.projectiles,
-        frame.timestampMs,
+        safeTimestampMs,
         this.mainCamera.far,
         activeImaging,
         this.mainCamera,
@@ -345,7 +349,7 @@ export class ThreeJsRenderBackend implements IRenderBackend {
 
       this.robotManager?.syncRobots(
         frame.robots,
-        frame.timestampMs,
+        safeTimestampMs,
         q.showOverheadHealthBars,
         frame.cameraMode,
         previewAimbot,
@@ -474,6 +478,7 @@ export class ThreeJsRenderBackend implements IRenderBackend {
     this.device.dispose();
     this.loader.dispose();
     this.prewarmCache.reset();
+    this.frameClock.reset();
     this.renderedInCurrentTick = false;
     this.robotManager = null;
     this.arenaManager = null;

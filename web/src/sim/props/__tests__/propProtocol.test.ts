@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { FieldDevice, FieldOperation } from '@/net/ProtoCodec';
-import { ArenaPropController, arenaPropCommandToProto } from '../../ArenaPropController';
+import {
+  ArenaPropController,
+  arenaPropCommandToProto,
+  DEFAULT_OUTPOST_ANGULAR_SPEED_RAD_S,
+} from '../../ArenaPropController';
 import { RefereeEngine2027 } from '../../referee/RefereeEngine2027';
 
 const arena = 'rmuc2027_7v7';
@@ -36,7 +40,8 @@ describe('arena prop checkpoints', () => {
       { team: 0, device: FieldDevice.BASE, operation: FieldOperation.EDIT, revision: 9,
         baseHp: 7000, baseOpening: 0.5, baseOffsetMm: 60 },
       { team: 1, device: FieldDevice.OUTPOST, operation: FieldOperation.EDIT, revision: 9,
-        outpostHp: 500, outpostSpin: 2, outpostColor: 0 },
+        outpostHp: 500, outpostSpin: 2, outpostColor: 0,
+        outpostSpeedRadS: DEFAULT_OUTPOST_ANGULAR_SPEED_RAD_S, outpostAngleRad: 0 },
     ]);
     controller.applyCommand({ type: 'setStationDoor', team: 'blue', door: 1 });
     expect(controller.hydrateFromPropStates(saved)).toEqual(commits);

@@ -100,6 +100,7 @@ export function willBallisticShotHit(
 
   const settings = params.settings ?? DEFAULT_BALLISTICS_SETTINGS;
   const ammoType: ProjectileAmmoType = params.ammoType ?? '17mm';
+  const radius = ammoType === '42mm' ? settings.collisionRadius42mmM : settings.collisionRadius17mmM;
   const maxFlightSec = params.maxFlightSec ?? AUTO_AIM_MAX_FLIGHT_SEC;
 
   const eligible: Array<{
@@ -178,9 +179,10 @@ export function willBallisticShotHit(
       center.x = blocker.position.x + blocker.linearVelocity.x * midTime;
       center.y = blocker.position.y + blocker.linearVelocity.y * midTime;
       center.z = blocker.position.z + blocker.linearVelocity.z * midTime + blocker.hullHeightM * 0.35;
-      const cullR = blocker.hullRadiusM + stepLen + 0.05;
+      const effectiveHullR = blocker.hullRadiusM + radius;
+      const cullR = effectiveHullR + stepLen + 0.05;
       if (distanceSqVec3(midPos, center) > cullR * cullR) continue;
-      const frac = intersectRaySphere(prevPos, seg, center, blocker.hullRadiusM);
+      const frac = intersectRaySphere(prevPos, seg, center, effectiveHullR);
       if (frac !== null && frac < earliestHullFrac) {
         earliestHullFrac = frac;
         earliestHullTargetId = blocker.targetId;
@@ -243,12 +245,29 @@ export function willBallisticShotHit(
         const rel = subVec3(hitPos, fHit.center);
         const localX = dotVec3(rel, fHit.right);
         const localY = dotVec3(rel, fHit.up);
-        // Use the same signed millimetre coordinates and ring boundaries as settlement.
+        // Use the same signed millimetre coordinates and ring boundaries as settlement,
+        // and verify the sphere's first-contact offset (for non-perpendicular/inclined impacts).
+        const hitVel = lerpVec3(velocity, nextVel, frac);
+        const approach = -dotVec3(hitVel, fHit.normal);
+        const sphereDx = approach > 1e-5 ? (dotVec3(hitVel, fHit.right) * radius) / approach : 0;
+        const sphereDy = approach > 1e-5 ? (dotVec3(hitVel, fHit.up) * radius) / approach : 0;
         if (target.kind === 'power-rune-blade') {
           const deadline = target.hitDeadlineSec ?? Number.POSITIVE_INFINITY;
           const contact = runeContactMm(localX, localY);
-          if (tHit >= deadline || !contact || computeRuneRing(...contact) !== 10) continue;
-        } else if (!insideArmorArea(plate, localX, localY)) {
+          const sphereContact = runeContactMm(localX - sphereDx, localY - sphereDy);
+          if (
+            tHit >= deadline ||
+            !contact ||
+            computeRuneRing(...contact) !== 10 ||
+            !sphereContact ||
+            computeRuneRing(...sphereContact) !== 10
+          ) {
+            continue;
+          }
+        } else if (
+          !insideArmorArea(plate, localX, localY) ||
+          !insideArmorArea(plate, localX - sphereDx, localY - sphereDy)
+        ) {
           continue;
         }
 

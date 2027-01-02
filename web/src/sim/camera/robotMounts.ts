@@ -2,7 +2,7 @@ import type { RenderCameraPose, Vec3Tuple } from '@/contracts';
 import type { PhysicsRobotState, RobotManifest } from '../types';
 import {
   addVec3, clamp, DEG_TO_RAD, directionFromYawPitch, lengthVec3, mulQuat,
-  normalizeVec3, quatFromAxisAngle, rotateVec3ByQuat, scaleVec3, vec3,
+  normalizeVec3, quatFromAxisAngle, quatFromRpyDeg, rotateVec3ByQuat, scaleVec3, vec3,
 } from '../math3d';
 
 /** Default industrial aimbot camera vertical/horizontal FOV matching native `backend/render/core/quality.hpp:64` */
@@ -84,31 +84,43 @@ export function computeRobotMountPosesWorld(
   const barrelLengthM = Math.max(0.05, lengthVec3(vec3(muzzleXyz[0], muzzleXyz[1], muzzleXyz[2])));
   const muzzlePosition = addVec3(gimbalPivot, scaleVec3(sightForward, barrelLengthM));
 
-  // Transform a pitch-link sensor mount into Z-up world coordinates
+  // Align pitch-link mounts authored in link space to robot-forward (+X) sight space via FPV yaw.
+  const fpvYawDeg = manifest.mounts.fpv.localPose.rpyDeg?.[2] ?? 0;
+  const pitchAlignQuat = quatFromAxisAngle(vec3(0, 0, 1), -fpvYawDeg * DEG_TO_RAD);
+
+  // Transform a pitch-link sensor mount into Z-up world coordinates preserving full 3D RPY orientation.
   const transformSensorMount = (
     localXyz: [number, number, number],
     rpyDeg: [number, number, number] | undefined,
     fovDeg: number,
     nearM: number,
   ): RenderCameraPose => {
-    const yawAlignRad = -(rpyDeg?.[2] ?? 0) * DEG_TO_RAD;
     const alignedLocal = rotateVec3ByQuat(
       vec3(localXyz[0], localXyz[1], localXyz[2]),
-      quatFromAxisAngle(vec3(0, 0, 1), yawAlignRad),
+      pitchAlignQuat,
     );
     const worldOffset = rotateVec3ByQuat(alignedLocal, sightQuat);
     const eyePos = addVec3(gimbalPivot, worldOffset);
 
-    const pitchTrimRad = (rpyDeg?.[1] ?? 0) * DEG_TO_RAD;
-    const camDir =
-      Math.abs(pitchTrimRad) > 1e-5
-        ? directionFromYawPitch(robot.gimbalWorldYawRad, robot.gimbalPitchRad - pitchTrimRad)
-        : sightForward;
+    const relRollDeg = rpyDeg?.[0] ?? 0;
+    const relPitchDeg = rpyDeg?.[1] ?? 0;
+    const relYawDeg = (rpyDeg?.[2] ?? 0) - fpvYawDeg;
+    const hasLocalRotation =
+      Math.abs(relRollDeg) > 1e-5 || Math.abs(relPitchDeg) > 1e-5 || Math.abs(relYawDeg) > 1e-5;
+    const camQuat = hasLocalRotation
+      ? mulQuat(sightQuat, quatFromRpyDeg([relRollDeg, relPitchDeg, relYawDeg]))
+      : sightQuat;
+    const camDir = hasLocalRotation
+      ? normalizeVec3(rotateVec3ByQuat(vec3(1, 0, 0), camQuat), sightForward)
+      : sightForward;
+    const camUp = hasLocalRotation
+      ? normalizeVec3(rotateVec3ByQuat(vec3(0, 0, 1), camQuat), sightUp)
+      : sightUp;
 
     return {
       position: eyePos,
       target: addVec3(eyePos, scaleVec3(camDir, 10.0)),
-      up: sightUp,
+      up: camUp,
       fovDeg,
       nearM,
       farM: 140.0,

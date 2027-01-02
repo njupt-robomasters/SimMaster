@@ -119,7 +119,7 @@ export class SessionRoster {
 
   launcher(id = this.localId, profileId?: string) {
     const profile = profileId ?? (id === this.localId ? this.profile : this.seatProfile(id));
-    return resolveWeaponAmmoType(id, this.registry.getSync(profile));
+    return resolveWeaponAmmoType(id, this.registry.getSyncOrFallback(profile));
   }
 
   syncColliders(): void {
@@ -143,7 +143,7 @@ export class SessionRoster {
   place(id: number, avoidOverlap: boolean): void {
     this.syncColliders();
     const pose = this.spawnPose(id, avoidOverlap);
-    this.physics.spawnRobot(id, this.registry.getSync(this.seatProfile(id)), pose);
+    this.physics.spawnRobot(id, this.registry.getSyncOrFallback(this.seatProfile(id)), pose);
   }
 
   reposition(previous: MatchStartingFormations): boolean {
@@ -224,7 +224,7 @@ export class SessionRoster {
     if (!Number.isInteger(id) || id <= 0 || (!this.spectating && id === this.localId)) return false;
     const clean = typeof profileId === 'string' ? profileId.trim() : '';
     if (!isRobotProfileId(clean)) return false;
-    const manifest = this.registry.getSync(clean);
+    const manifest = this.registry.getSyncOrFallback(clean);
     this.referee.setRobotProfile(id, this.registry.has(clean) ? manifest.profileId : clean);
     const world = this.physics.getFallbackWorld();
     if (world.hasRobot(id) && world.getRobotState(id)?.profileId !== manifest.profileId) {

@@ -110,7 +110,15 @@ function hydrateTeam(s: RefereeRuntimeState, tick: MatchTickMsg, team: 'red' | '
     count: src.warning.count ?? 0,
   } : null;
   dst.assembly = { ...initialAssembly(), ...src.assembly };
-  dst.armor = { ...initialArmor(), ...src.armor };
+  if (src.armor) {
+    dst.armor = {
+      ...initialArmor(),
+      ...src.armor,
+      hits: Array.isArray(src.armor.hits) ? [...src.armor.hits] : [],
+    };
+  } else {
+    dst.armor = initialArmor();
+  }
   if (typeof src.shield === 'boolean') s.baseShields[idx] = src.shield;
   // TeamStats is a snapshot. An absent optional timestamp clears the previous round or partition.
   dst.dartWindowSeconds = finiteField(src.dartWindowSeconds) ? src.dartWindowSeconds : null;
