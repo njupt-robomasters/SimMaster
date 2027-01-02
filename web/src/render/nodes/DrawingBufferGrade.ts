@@ -82,6 +82,10 @@ export function createDrawingBufferGrade(
     override dispose(): void {
       this._renderTarget.dispose();
       this._material.dispose();
+      quadMesh.material = null as unknown as THREE.Material;
+      (quadMesh as unknown as { dispose?: () => void }).dispose?.();
+      rendererState = undefined;
+      super.dispose();
     }
   }
 

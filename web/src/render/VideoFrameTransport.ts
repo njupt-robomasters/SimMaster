@@ -45,7 +45,7 @@ export class VideoFrameTransport implements IFrameTransport {
           if (this.decoder === decoder) this.fallback('Unexpected decoded size');
           return;
         }
-        --this.pending;
+        this.pending = Math.max(0, this.pending - 1);
         clearTimeout(this.timeout);
         this.timeout = undefined;
         this.watchDecoder();
@@ -87,12 +87,24 @@ export class VideoFrameTransport implements IFrameTransport {
   }
 
   read(bounds: RenderShmPollOptions): FrameImage | null {
-    this.held?.close();
-    this.held = this.latest;
-    this.latest = undefined;
-    const video = this.held;
-    if (!video || video.timestamp < bounds.minCameraSeq || video.timestamp > bounds.maxCameraSeq) return null;
-    return { width: video.displayWidth, height: video.displayHeight, cameraSeq: video.timestamp, pixels: null, bgra: false, video };
+    if (this.latest) {
+      this.held?.close();
+      this.held = this.latest;
+      this.latest = undefined;
+      const video = this.held;
+      if (video.timestamp < bounds.minCameraSeq || video.timestamp > bounds.maxCameraSeq) return null;
+      return { width: video.displayWidth, height: video.displayHeight, cameraSeq: video.timestamp, pixels: null, bgra: false, video };
+    }
+    if (
+      bounds.replayIfNoNew &&
+      this.held &&
+      this.held.timestamp >= bounds.minCameraSeq &&
+      this.held.timestamp <= bounds.maxCameraSeq
+    ) {
+      const video = this.held;
+      return { width: video.displayWidth, height: video.displayHeight, cameraSeq: video.timestamp, pixels: null, bgra: false, video };
+    }
+    return null;
   }
 
   close(): void {

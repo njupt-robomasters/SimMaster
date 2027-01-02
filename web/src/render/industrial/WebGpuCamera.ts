@@ -1,13 +1,14 @@
 import type * as THREE from 'three';
 import type { IndustrialGradingParams } from './CameraGrading';
 import {
-  hideExcludedObjectsForIndustrialPass, restoreHiddenObjects,
-  type CameraFrame, type CameraTargets, type CaptureTime,
+  hideExcludedObjectsForIndustrialPass, pauseShadowUpdatesForIndustrialPass,
+  restoreHiddenObjects, restoreShadowUpdatesForIndustrialPass,
+  type CameraFrame, type CameraTargets, type CaptureTime, type HiddenObjectRecord, type SavedShadowUpdates,
 } from './CameraTargets';
 import type { IndustrialFrameEncoder } from './IndustrialFrameEncoder';
 import { WebGpuCameraPost, type WebGpuPostPassHandle } from './WebGpuCameraPost';
 import type { WebGpuBackendLike, WebGpuOffscreenCaptureHandle } from './WebGpuFormat';
-import { copyWebGpuRows, WebGpuReadback } from './WebGpuReadback';
+import { copyWebGpuRows, WebGpuReadback, type WebGpuReadbackResult } from './WebGpuReadback';
 
 type Renderer = WebGpuOffscreenCaptureHandle['renderer'];
 
@@ -15,6 +16,8 @@ type Renderer = WebGpuOffscreenCaptureHandle['renderer'];
 export class WebGpuCamera {
   private readonly post = new WebGpuCameraPost();
   private readonly readback = new WebGpuReadback();
+  private readonly hiddenScratch: HiddenObjectRecord[] = [];
+  private readonly savedShadows: SavedShadowUpdates = { lights: [] };
   private offscreenFailed = false;
   private pending = false;
   private submitted = 0;
@@ -34,7 +37,7 @@ export class WebGpuCamera {
     this.lastEmitted = 0;
   }
 
-  capture(frame: CameraFrame, handle: WebGpuOffscreenCaptureHandle, targets: CameraTargets): void {
+  capture(frame: CameraFrame, handle: WebGpuOffscreenCaptureHandle, targets: CameraTargets): boolean {
     const r = handle.renderer;
     const native = r.backend?.isWebGPUBackend === true;
     const direct = native && r.backend?.device && typeof r.backend.get === 'function' ? r.backend : null;
@@ -42,13 +45,14 @@ export class WebGpuCamera {
     if (!this.offscreenFailed && typeof r.setRenderTarget === 'function' && canRead) {
       const raw = this.encoder.codec === 'rgba' || this.encoder.codec === 'bayer_rg8';
       const overlap = !!direct && raw;
-      if (overlap && this.readback.busy) return;
+      if (overlap && this.readback.busy) return false;
 
-      const post = native ? this.post.get(targets.hdr.texture) : null;
+      const post = native ? this.post.get(targets.hdr.texture, handle.modules) : null;
       const prevTarget = r.getRenderTarget?.() ?? null;
       const prevExposure = r.toneMappingExposure;
       const prevToneMapping = r.toneMapping;
-      const hidden = hideExcludedObjectsForIndustrialPass(frame.scene, frame.localRobotId);
+      pauseShadowUpdatesForIndustrialPass(frame.scene, r, this.savedShadows);
+      const hidden = hideExcludedObjectsForIndustrialPass(frame.scene, frame.localRobotId, this.hiddenScratch);
       let readTarget = targets.hdr;
       try {
         r.setRenderTarget(targets.hdr);
@@ -58,14 +62,17 @@ export class WebGpuCamera {
         this.offscreenFailed = true;
       } finally {
         restoreHiddenObjects(hidden);
+        hidden.length = 0;
+        restoreShadowUpdatesForIndustrialPass(r, this.savedShadows);
         r.setRenderTarget(prevTarget);
         r.toneMapping = prevToneMapping;
         r.toneMappingExposure = prevExposure;
       }
 
-      if (!this.offscreenFailed && this.submit(r, direct, overlap, targets, readTarget, frame)) return;
+      if (!this.offscreenFailed && this.submit(r, direct, overlap, targets, readTarget, frame)) return true;
     }
     this.encoder.emitPreview(handle, targets, frame);
+    return handle.isPreviewingAimbot;
   }
 
   private grade(
@@ -109,13 +116,15 @@ export class WebGpuCamera {
     const time = { nowMs, timestampNs };
     const seq = ++this.submitted;
     if (!overlap) this.pending = true;
-    const transfer = direct && this.readback.readAligned(direct, targets, readTarget, grading);
+    const transfer = direct && this.readback.readAligned(
+      direct, targets, readTarget, grading, () => !targets.disposed && seq > this.lastEmitted,
+    );
     if (transfer) {
-      void transfer.then(ready => {
+      void transfer.then(result => {
         if (targets.disposed) return;
-        if (ready && seq > this.lastEmitted) {
+        if (result && seq > this.lastEmitted) {
           this.lastEmitted = seq;
-          this.emit(targets, readTarget, time);
+          this.emitAligned(targets, result, time);
         }
         if (!overlap && !targets.disposed) this.pending = false;
       }).catch(() => this.failRead(targets, overlap));
@@ -127,7 +136,10 @@ export class WebGpuCamera {
       void renderer.readRenderTargetPixelsAsync(readTarget, 0, 0, readTarget.width, targets.height)
         .then(view => {
           if (targets.disposed) return;
-          if (copyWebGpuRows(view, targets, readTarget, grading)) this.emit(targets, readTarget, time);
+          if (seq > this.lastEmitted && copyWebGpuRows(view, targets, readTarget, grading)) {
+            this.lastEmitted = seq;
+            this.emit(targets, readTarget, time);
+          }
           if (!targets.disposed) this.pending = false;
         }).catch(() => this.failRead(targets, false));
       return true;
@@ -137,8 +149,13 @@ export class WebGpuCamera {
     return false;
   }
 
+  private emitAligned(targets: CameraTargets, result: WebGpuReadbackResult, time: CaptureTime): void {
+    if (result.packed) this.encoder.emitBayer(targets, time, result.bayer);
+    else this.encoder.emitRgba(targets, time, result.rgba);
+  }
+
   private emit(targets: CameraTargets, readTarget: THREE.RenderTarget, time: CaptureTime): void {
-    if (readTarget === targets.packed) this.encoder.emitBayer(targets, time);
+    if (targets.isPackedTarget(readTarget)) this.encoder.emitBayer(targets, time);
     else this.encoder.emitRgba(targets, time);
   }
 

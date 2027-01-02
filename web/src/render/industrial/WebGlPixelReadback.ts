@@ -47,27 +47,32 @@ export class WebGlPixelReadback {
     if (!this.slots.length) return;
     const gl = getWebGl2PboContext(renderer);
     if (!gl || gl !== this.gl) return;
-    // The write position is the older slot when both are in flight.
-    for (const index of [this.writeIndex, 1 - this.writeIndex]) {
+    // The write position is the older slot when both are in flight. If both slots finished
+    // during a main-thread hiccup, drop the older frame and emit only the latest snapshot.
+    const olderIndex = this.writeIndex;
+    const newerIndex = 1 - this.writeIndex;
+    let readySlot: Slot | null = null;
+    for (const index of [olderIndex, newerIndex]) {
       const slot = this.slots[index];
       if (!slot.sync) continue;
       const status = gl.clientWaitSync(slot.sync, 0, 0);
       if (status === gl.TIMEOUT_EXPIRED) continue;
       gl.deleteSync(slot.sync);
       slot.sync = null;
-      if (status === gl.WAIT_FAILED || encoder.busy || targets.disposed) continue;
-      if (this.width !== targets.width || this.height !== targets.height) continue;
-      const dst = this.packed ? targets.bayer : targets.rgba;
-      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, slot.buffer);
-      try {
-        gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, dst, 0, dst.byteLength);
-      } finally {
-        gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
-      }
-      if (this.packed) encoder.emitBayer(targets, slot);
-      else encoder.emitRgba(targets, slot);
-      if (targets.disposed) return;
+      if (status === gl.WAIT_FAILED) continue;
+      readySlot = slot;
     }
+    if (!readySlot || encoder.busy || targets.disposed) return;
+    if (this.width !== targets.width || this.height !== targets.height) return;
+    const dst = this.packed ? targets.bayer : targets.rgba;
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, readySlot.buffer);
+    try {
+      gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, dst, 0, dst.byteLength);
+    } finally {
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    }
+    if (this.packed) encoder.emitBayer(targets, readySlot);
+    else encoder.emitRgba(targets, readySlot);
   }
 
   private allocate(

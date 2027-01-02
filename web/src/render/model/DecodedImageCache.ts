@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { isSharedBitmap } from '../DecodedAssetPool';
+import { isSharedBitmap, releaseSharedBitmap, retainSharedBitmap } from '../DecodedAssetPool';
 import type { AssetSource } from './AssetSource';
 
 export function canUseImageBitmapDecode(): boolean {
@@ -58,7 +58,10 @@ export async function decodeBlobToBitmapTexture(
 function disposeTextureAndBitmap(tex: THREE.Texture): void {
   const img = tex.image as { close?: () => void } | undefined;
   tex.dispose();
-  if (img && !isSharedBitmap(img) && typeof img.close === 'function') {
+  if (!img) return;
+  if (isSharedBitmap(img)) {
+    releaseSharedBitmap(img);
+  } else if (typeof img.close === 'function') {
     try {
       img.close();
     } catch {
@@ -106,6 +109,7 @@ export class DecodedImageCache {
           texture.dispose();
           return image;
         }).then(image => {
+          retainSharedBitmap(image);
           const texture = new THREE.Texture(image);
           texture.needsUpdate = true;
           return texture;

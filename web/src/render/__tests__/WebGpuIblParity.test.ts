@@ -12,13 +12,7 @@ import {
   shadowMapSizeForPreset,
   type PmremGeneratorLike,
 } from '../ArenaEnvironmentAndLighting';
-import {
-  ArenaSceneManager,
-  STATION_CHAMBER_LAMP_DECAY,
-  STATION_CHAMBER_LAMP_DISTANCE,
-  STATION_CHAMBER_LAMP_MAX_INTENSITY,
-  computeStationChamberLampIntensity,
-} from '../ArenaSceneManager';
+import { ArenaSceneManager } from '../ArenaSceneManager';
 import type { AssetModelLoader } from '../AssetModelLoader';
 import { RobotVisualRigManager } from '../RobotVisualRig';
 import { ThreeJsRenderBackend } from '../ThreeJsRenderBackend';
@@ -801,16 +795,7 @@ describe('WebGPU IBL / PMREM Parity & Deferred RenderTarget Lifecycle', () => {
     netProp.dispose();
   });
 
-  it('gates dart station interior chamber PointLights smoothly by door opening with tight <= 1.35m cutoff so closed doors emit zero bleed', async () => {
-    expect(STATION_CHAMBER_LAMP_DISTANCE).toBeLessThanOrEqual(1.35);
-    expect(STATION_CHAMBER_LAMP_DECAY).toBeGreaterThanOrEqual(2.0);
-    expect(computeStationChamberLampIntensity(0)).toBe(0);
-    expect(computeStationChamberLampIntensity(0.02)).toBe(0);
-    const midIntensity = computeStationChamberLampIntensity(0.25);
-    expect(midIntensity).toBeGreaterThan(0);
-    expect(midIntensity).toBeLessThan(STATION_CHAMBER_LAMP_MAX_INTENSITY);
-    expect(computeStationChamberLampIntensity(1.0)).toBeCloseTo(STATION_CHAMBER_LAMP_MAX_INTENSITY, 5);
-
+  it('adds zero extra dart station PointLights so NUM_POINT_LIGHTS stays constant across arenas', async () => {
     const fieldScene = new THREE.Group();
     fieldScene.add(
       new THREE.Mesh(
@@ -825,17 +810,15 @@ describe('WebGPU IBL / PMREM Parity & Deferred RenderTarget Lifecycle', () => {
     stationScene.add(joint0);
 
     const mockLoader = {
-      loadJson: vi.fn(async () => {
-        return {
-          arenas: [{ id: 'rmuc2027_7v7', assetPath: 'arenas/rmuc2027_7v7/field.glb' }],
-          venues: [],
-          files: [
-            { path: 'arenas/rmuc2027_7v7/field.glb' },
-            { path: 'arenas/rmuc2027_7v7/physics/props.xml' },
-            { path: 'arenas/rmuc2027_7v7/props/station.glb' },
-          ],
-        };
-      }),
+      loadJson: vi.fn(async () => ({
+        arenas: [{ id: 'rmuc2027_7v7', assetPath: 'arenas/rmuc2027_7v7/field.glb' }],
+        venues: [],
+        files: [
+          { path: 'arenas/rmuc2027_7v7/field.glb' },
+          { path: 'arenas/rmuc2027_7v7/physics/props.xml' },
+          { path: 'arenas/rmuc2027_7v7/props/station.glb' },
+        ],
+      })),
       loadText: vi.fn(async () => '<mujoco model="props"><worldbody/></mujoco>'),
       loadGlb: vi.fn(async (relPath: string) => {
         if (relPath.endsWith('station.glb')) return { scene: stationScene } as unknown as GLTF;
@@ -851,60 +834,15 @@ describe('WebGPU IBL / PMREM Parity & Deferred RenderTarget Lifecycle', () => {
     const arenaMgr = new ArenaSceneManager(scene, mockLoader, false, 16);
     await arenaMgr.loadArena('rmuc2027_7v7', 'none');
 
-    const redLamp = scene.getObjectByName('StationChamberLamp_Red') as THREE.PointLight | undefined;
-    const blueLamp = scene.getObjectByName('StationChamberLamp_Blue') as THREE.PointLight | undefined;
-    expect(redLamp).toBeInstanceOf(THREE.PointLight);
-    expect(blueLamp).toBeInstanceOf(THREE.PointLight);
-    expect(redLamp!.castShadow).toBe(false);
-    expect(blueLamp!.castShadow).toBe(false);
-    expect(redLamp!.distance).toBeLessThanOrEqual(1.35);
-    expect(blueLamp!.distance).toBeLessThanOrEqual(1.35);
-    expect(redLamp!.decay).toBeGreaterThanOrEqual(2.0);
-    expect(blueLamp!.decay).toBeGreaterThanOrEqual(2.0);
-    expect(redLamp!.position.x).toBeGreaterThan(0);
-    expect(blueLamp!.position.x).toBeLessThan(0);
-    // Initial intensity MUST be 0 so zero warm light bleeds through solid closed doors
-    expect(redLamp!.intensity).toBe(0);
-    expect(blueLamp!.intensity).toBe(0);
-
-    const baseProps = {
-      redBaseOpening: 0,
-      blueBaseOpening: 0,
-      redBaseHp: 5000,
-      blueBaseHp: 5000,
-      redOutpostAngleRad: 0,
-      blueOutpostAngleRad: 0,
-      redOutpostHp: 1000,
-      blueOutpostHp: 1000,
-      redOutpostOwner: 'red' as const,
-      blueOutpostOwner: 'blue' as const,
-      powerRuneAngleRad: 0,
-      powerRuneLitMask: 0,
-      powerRuneLockedMask: 0,
-      powerRuneTeam: 'none' as const,
-      stationDoorOpenRed: 0,
-      stationDoorOpenBlue: 0,
-    };
-    const camPos = new THREE.Vector3(0, 5, 10);
-
-    // Closed doors -> strictly 0 intensity on both lamps
-    arenaMgr.updateFrame(camPos, baseProps, [], 1000);
-    expect(redLamp!.intensity).toBe(0);
-    expect(blueLamp!.intensity).toBe(0);
-
-    // Opening Red door illuminates only Red chamber while Blue stays strictly 0
-    arenaMgr.updateFrame(camPos, { ...baseProps, stationDoorOpenRed: 1.0, stationDoorOpenBlue: 0 }, [], 1100);
-    expect(redLamp!.intensity).toBeCloseTo(STATION_CHAMBER_LAMP_MAX_INTENSITY, 5);
-    expect(blueLamp!.intensity).toBe(0);
-
-    // Closing Red door and partially opening Blue door smoothly ramps only Blue
-    arenaMgr.updateFrame(camPos, { ...baseProps, stationDoorOpenRed: 0, stationDoorOpenBlue: 0.25 }, [], 1200);
-    expect(redLamp!.intensity).toBe(0);
-    expect(blueLamp!.intensity).toBeGreaterThan(0);
-    expect(blueLamp!.intensity).toBeLessThan(STATION_CHAMBER_LAMP_MAX_INTENSITY);
-
-    arenaMgr.dispose();
+    let pointLights = 0;
+    scene.traverse((obj) => {
+      if (obj instanceof THREE.PointLight) pointLights += 1;
+    });
+    // Only ArenaLights' 3 constant overhead truss fixtures exist (0 added by station.glb)
+    expect(pointLights).toBe(3);
     expect(scene.getObjectByName('StationChamberLamp_Red')).toBeUndefined();
     expect(scene.getObjectByName('StationChamberLamp_Blue')).toBeUndefined();
+
+    arenaMgr.dispose();
   });
 });

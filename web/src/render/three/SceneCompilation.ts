@@ -65,10 +65,34 @@ export function compileWebGpuScene(
   }
 }
 
+const SLICE_PIPELINE_BATCH_SIZE = 8;
+
+function drawablePipelineKey(node: THREE.Object3D): string {
+  const mesh = node as THREE.Mesh;
+  const mat = mesh.material;
+  const matKey = Array.isArray(mat)
+    ? mat.map(m => `${m.id}:${m.customProgramCacheKey?.() ?? ''}`).join(',')
+    : mat
+      ? `${mat.id}:${mat.customProgramCacheKey?.() ?? ''}`
+      : 'none';
+  const kind = (node as THREE.InstancedMesh).isInstancedMesh
+    ? 'inst'
+    : (node as THREE.SkinnedMesh).isSkinnedMesh
+      ? 'skin'
+      : (node as THREE.Sprite).isSprite
+        ? 'sprite'
+        : 'mesh';
+  const geo = mesh.geometry;
+  const attrs = geo?.attributes ? Object.keys(geo.attributes).sort().join(',') : '';
+  const indexed = geo?.index ? '1' : '0';
+  return `${kind}|${node.receiveShadow ? 1 : 0}|${indexed}|${attrs}|${matKey}`;
+}
+
 /** A new sample count needs new scene pipelines. In three r175 compileAsync
  * does most of its work synchronously and reuses the previous quad's frustum.
- * Keep all lights and child meshes reachable, limiting only which drawables
- * match the camera layers. Restore the live scene before every yield. */
+ * Deduplicate drawables by pipeline key and compile representative chunks so
+ * sliced compilation stays O(N) instead of O(N^2) full-scene traversals.
+ * Restore the live scene before every yield. */
 export async function compileScenePass(
   view: ThreeScene, size: ViewportSize,
   gpu: WebGpuPostSharpPipelineHandle, ratio: number, stale: () => boolean,
@@ -81,23 +105,41 @@ export async function compileScenePass(
   pass.setSize?.(size.width, size.height);
   const binding = { target: pass.renderTarget, mrt: pass.getMRT?.() ?? null };
   const nodes: THREE.Object3D[] = [];
+  const representatives: number[] = [];
+  const seenPipelines = new Set<string>();
   inBatch(() => view.scene.traverseVisible(node => {
-    if ((node as THREE.Mesh).isMesh || (node as THREE.Sprite).isSprite) nodes.push(node);
+    if ((node as THREE.Mesh).isMesh || (node as THREE.Sprite).isSprite) {
+      const idx = nodes.length;
+      nodes.push(node);
+      const key = drawablePipelineKey(node);
+      if (!seenPipelines.has(key)) {
+        seenPipelines.add(key);
+        representatives.push(idx);
+      }
+    }
   }));
+  if (!representatives.length) {
+    await waitAnimationFrame();
+    return;
+  }
   const masks = new Int32Array(nodes.length);
   const cull = new Uint8Array(nodes.length);
-  // One mesh can cost an entire frame on a cold pipeline. Cached draws
-  // continue in the same turn until the 8 ms CPU budget runs out.
+  // Compile unique pipeline representatives in small chunks while respecting the 8 ms CPU budget.
   let sliceStart = performance.now();
-  for (let start = 0; start < nodes.length; start++) {
+  for (let start = 0; start < representatives.length; start += SLICE_PIPELINE_BATCH_SIZE) {
+    const end = Math.min(representatives.length, start + SLICE_PIPELINE_BATCH_SIZE);
     let compiling: Promise<unknown>;
     try {
       for (let i = 0; i < nodes.length; i++) {
         const node = nodes[i];
         masks[i] = node.layers.mask;
         cull[i] = Number(node.frustumCulled);
-        if (i !== start) node.layers.disableAll();
-        else node.frustumCulled = false;
+        node.layers.disableAll();
+      }
+      for (let j = start; j < end; j++) {
+        const idx = representatives[j];
+        nodes[idx].layers.mask = masks[idx];
+        nodes[idx].frustumCulled = false;
       }
       compiling = inBatch(() => compileWebGpuScene(view, binding));
     } finally {

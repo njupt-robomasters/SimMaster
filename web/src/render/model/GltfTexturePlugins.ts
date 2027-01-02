@@ -79,6 +79,7 @@ interface GltfParserLike {
 export interface GlbParseTextureContext {
   glbDir: string;
   forceOriginExternal: boolean;
+  loadedMainFromCache?: boolean;
   externalTargets: Map<string, { effectiveKey: string; url: string }>;
   trackedBlobExternals: Set<string>;
 }
@@ -217,7 +218,12 @@ export class GltfTexturePlugins {
       parser.associations?.set?.(texture, { textures: textureIndex });
       return texture;
     })().catch((err) => {
-      if (!ctx.forceOriginExternal && ctx.trackedBlobExternals.size > 0) {
+      // Surface corrupt embedded GLB textures and any cached-blob decode failures so
+      // GlbAssets.loadWithRepair() evicts & repairs the bad cache entry instead of rendering white models.
+      if (
+        sourceDef.bufferView !== undefined ||
+        (!ctx.forceOriginExternal && (ctx.loadedMainFromCache || ctx.trackedBlobExternals.size > 0))
+      ) {
         throw err;
       }
       return null;

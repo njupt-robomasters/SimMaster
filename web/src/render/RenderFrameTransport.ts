@@ -28,9 +28,11 @@ export class StreamFrameTransport implements IFrameTransport {
   readonly kind = 'ws';
   private surface?: RenderSurface;
   private latest?: FrameImage;
+  private lastRead?: FrameImage;
 
   open(surface: RenderSurface): void {
     this.surface = surface;
+    this.latest = this.lastRead = undefined;
   }
 
   receive(bytes: ArrayBuffer, bounds: RenderShmPollOptions): void {
@@ -54,11 +56,26 @@ export class StreamFrameTransport implements IFrameTransport {
   read(bounds: RenderShmPollOptions): FrameImage | null {
     const image = this.latest;
     this.latest = undefined;
-    return image && image.cameraSeq >= bounds.minCameraSeq ? image : null;
+    if (image) {
+      if (image.cameraSeq >= bounds.minCameraSeq && image.cameraSeq <= bounds.maxCameraSeq) {
+        this.lastRead = image;
+        return image;
+      }
+      return null;
+    }
+    if (
+      bounds.replayIfNoNew &&
+      this.lastRead &&
+      this.lastRead.cameraSeq >= bounds.minCameraSeq &&
+      this.lastRead.cameraSeq <= bounds.maxCameraSeq
+    ) {
+      return this.lastRead;
+    }
+    return null;
   }
 
   close(): void {
-    this.surface = this.latest = undefined;
+    this.surface = this.latest = this.lastRead = undefined;
   }
 }
 

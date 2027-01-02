@@ -156,7 +156,7 @@ export class ArenaTransitions {
       }
       void this.syncCacheSummary();
     } catch (err) {
-      if (!isAbortError(err)) {
+      if (!isAbortError(err) && seq === this.activeSwitchSeq && !abortCtrl.signal.aborted && !this.deps.lifetime.aborted) {
         offlineLogger.warn(
           'ARENA',
           `Remote arena sync failed (${params.arenaId}): ${err instanceof Error ? err.message : String(err)}`,
@@ -275,7 +275,7 @@ export class ArenaTransitions {
           if (cancelFlag.cancelled || (seq === this.activeSwitchSeq && abortCtrl.signal.aborted)) {
             revertStoreToPrevVisual();
           }
-        } else {
+        } else if (seq === this.activeSwitchSeq && !abortCtrl.signal.aborted && !cancelFlag.cancelled) {
           offlineLogger.warn('ASSETS', `Arena switch failed (${arenaId}): ${err instanceof Error ? err.message : String(err)}`);
         }
       } finally {
@@ -430,7 +430,8 @@ export class ArenaTransitions {
 
       if (needsVisualWait) {
         const ready = await this.viewport.waitForArenaVisualReady(params.arenaId, params.venueId, this.viewport.timeoutMs);
-        if (!ready && isCurrent()) throw new Error(this.viewport.failure?.message ?? '赛场首帧加载失败');
+        if (seq !== this.activeSwitchSeq || abortCtrl.signal.aborted || !isCurrent()) return;
+        if (!ready) throw new Error(this.viewport.failure?.message ?? '赛场首帧加载失败');
       }
       if (seq !== this.activeSwitchSeq || abortCtrl.signal.aborted || !isCurrent()) return;
 
@@ -463,7 +464,8 @@ export class ArenaTransitions {
       void this.deps.assets.prefetchStage3Audio({ deferToIdle: true, signal: this.deps.lifetime });
       this.deps.onEntered();
     } catch (err) {
-      if (!isAbortError(err)) {
+      const superseded = seq !== this.activeSwitchSeq || abortCtrl.signal.aborted || !isCurrent();
+      if (!isAbortError(err) && !superseded) {
         const msg = err instanceof Error ? err.message : String(err);
         offlineLogger.error('ARENA', `Failed to enter arena: ${msg}`);
         useAppStore

@@ -170,7 +170,24 @@ export class ArenaLights {
   dispose(): void {
     this.scene.fog = null;
 
-    for (const f of this.courtFixtures) this.scene.remove(f);
+    this.keyLight.shadow.map?.dispose();
+    this.keyLight.shadow.map = null;
+    this.scene.remove(
+      this.keyLight,
+      this.keyLight.target,
+      this.rimLightA,
+      this.rimLightB,
+      this.hemiLight,
+    );
+    this.keyLight.dispose();
+    this.rimLightA.dispose();
+    this.rimLightB.dispose();
+    this.hemiLight.dispose();
+
+    for (const f of this.courtFixtures) {
+      this.scene.remove(f);
+      f.dispose();
+    }
     this.courtFixtures.length = 0;
   }
 }

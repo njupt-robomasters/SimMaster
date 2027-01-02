@@ -23,7 +23,6 @@ export async function createWebGpuLabGridMaterial(): Promise<THREE.Material> {
     abs,
     cameraPosition,
     clamp,
-    color,
     float,
     floor,
     fract,
@@ -96,16 +95,14 @@ export async function createWebGpuLabGridMaterial(): Promise<THREE.Material> {
     const originDot = float(1.0).sub(
       smoothstep(float(0.075), float(0.075).add(maxFw.mul(1.5)), max(abs(worldXZ.x), abs(worldXZ.y))),
     );
-    const c5 = mix(c4, vec3(0.92, 0.95, 1.0), originDot.mul(gridFade));
-
-    // Radial fog into exact studio horizon color (#384557)
-    const fogT = smoothstep(float(36.0), float(115.0), dist);
-    return mix(c5, color(LAB_HORIZON_COL), fogT);
+    // Horizon fog is applied post-lighting by `scene.fog` (`LAB_HORIZON_HEX`), matching WebGL2.
+    return mix(c4, vec3(0.92, 0.95, 1.0), originDot.mul(gridFade));
   });
 
   const mat = new webgpu.MeshStandardNodeMaterial({
     roughness: 0.72,
     metalness: 0.04,
+    fog: true,
   });
   mat.colorNode = gridAlbedo();
   return mat;
