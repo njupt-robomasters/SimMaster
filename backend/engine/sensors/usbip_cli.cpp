@@ -1,9 +1,12 @@
-#include "usbip_protocol.hpp"
+#include "usbip.hpp"
 #include "core/system.hpp"
 #ifdef __linux__
 #include <csignal>
+#include <cstdlib>
 #include <poll.h>
+#include <pwd.h>
 #include <sys/prctl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
@@ -19,7 +22,7 @@ std::map<string,Strings> parseLinks(const string &text) {
             path = trim(path);
             if (path.empty()) continue;
             validateLink(path);
-            require(used.insert(path).second,"Duplicate serial symlink: " + path);
+            require(used.insert(path).second,"重复的串口软链：" + path);
         }
     }
     return links;
@@ -371,14 +374,34 @@ int runUsbip(const Strings &args) {
     try {
 #ifdef __linux__
         if (args.front() == "--daemon") {
-            require(!geteuid() && args.size() == 5 && args[1] == "--state-file" && args[3] == "--user",
+            const bool hasUser = args.size() == 5 && args[3] == "--user";
+            require(!geteuid() && (args.size() == 3 || hasUser) && args[1] == "--state-file",
                     "USB/IP 助手启动参数无效");
-            for (auto fd : {STDIN_FILENO,STDOUT_FILENO})
-                require(fs::read_symlink("/proc/self/fd/"+to_string(fd)).string().starts_with("pipe:["),
+            for (auto fd : {STDIN_FILENO, STDOUT_FILENO})
+                require(fs::read_symlink("/proc/self/fd/" + to_string(fd)).string().starts_with("pipe:["),
                         "USB/IP 助手需要匿名管道");
-            auto opts = usbip::parse(Strings(args.begin()+1,args.end()));
-            require(opts.state.filename() == "usbip.json","USB/IP 会话状态文件无效");
-            return usbip::serveSession(*usbip::nativeGuest(),opts.state,opts.user);
+            auto opts = usbip::parse(Strings(args.begin() + 1, args.end()));
+            require(opts.state.filename() == "usbip.json", "USB/IP 会话状态文件无效");
+            const auto parent = opts.state.parent_path();
+            struct stat parentSt{};
+            require(!parent.empty() && ::lstat(parent.c_str(), &parentSt) == 0 &&
+                        S_ISDIR(parentSt.st_mode) && (parentSt.st_mode & S_IWOTH) == 0,
+                    "USB/IP 状态目录无效或不安全");
+            const char *uidEnv = std::getenv("PKEXEC_UID");
+            if (!uidEnv || !*uidEnv) uidEnv = std::getenv("SUDO_UID");
+            if (uidEnv && *uidEnv) {
+                const int parsedUid = usbip::decimal(uidEnv, -1);
+                require(parsedUid >= 0, "USB/IP 调用者 UID 无效");
+                const uid_t callerUid = uid_t(parsedUid);
+                require(parentSt.st_uid == callerUid || parentSt.st_uid == 0, "USB/IP 状态目录属主不匹配");
+                if (const auto *pw = ::getpwuid(callerUid)) {
+                    if (opts.user.empty()) opts.user = pw->pw_name;
+                    else require(opts.user == pw->pw_name, "USB/IP 助手用户身份不匹配");
+                } else {
+                    require(opts.user.empty(), "USB/IP 助手用户身份无效");
+                }
+            }
+            return usbip::serveSession(*usbip::nativeGuest(), opts.state, opts.user);
         }
 #endif
         auto result = usbip::execute(args,[](int port) {

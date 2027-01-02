@@ -1,4 +1,4 @@
-#include "usbip_protocol.hpp"
+#include "usbip.hpp"
 #include <sstream>
 
 namespace sm::usbip {
@@ -185,9 +185,19 @@ int freePort(const Ports &ports, int speed, const std::set<int> &avoid) {
 }
 Strings modulesFor(const Devices &devices) {
     Strings modules{"vhci-hcd"};
-    if (devices.contains(serial)) modules.push_back("cdc-acm");
+    if (std::any_of(devices.begin(), devices.end(),
+                    [](const auto &item) { return serialBus(item.first) || item.second == "serial"; }))
+        modules.push_back("cdc-acm");
     if (auto it = devices.find(camera); it != devices.end() && it->second == "uvc") modules.push_back("uvcvideo");
     return modules;
+}
+bool evaluateLinuxReadiness(const LinuxReadiness &r, bool needElevation) {
+    if (!r.vhciAvailable) return false;
+    if (!needElevation) return true;
+    if (r.isRoot || r.wslInterop) return true;
+    if (r.noNewPrivs) return false;
+    if (r.passwordlessSudo) return true;
+    return r.pkexecAvailable && r.graphicalSession && r.polkitAgentRunning;
 }
 string findTool(const string &name, const std::function<bool(const string &)> &exists) {
     for (auto dir : {"/usr/sbin/", "/sbin/", "/usr/bin/", "/bin/"}) {

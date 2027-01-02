@@ -126,6 +126,7 @@ void aravis(Report &report) {
         return value ? trim(value.text) : string{};
     };
     auto previous = env("GST_PLUGIN_FEATURE_RANK");
+    while (!previous.empty() && previous.back() == ',') previous.pop_back();
     if (!previous.empty()) rank += previous + ",";
     rank += "gtkglsink:NONE,glimagesink:NONE,xvimagesink:NONE";
     Strings args{"env",rank};
