@@ -1,4 +1,5 @@
 #include "platform/elevation.hpp"
+#include "platform/wsl/elevation.hpp"
 #include <cstdlib>
 #include <unistd.h>
 
@@ -11,6 +12,7 @@ bool hasEnv(const char *name) {
 } // namespace
 
 ElevationPlan resolveElevationPlan(const fs::path &executable) {
+    if (auto plan = wsl::tryElevationPlan(executable)) return *plan;
     const string exe = utf8(executable);
     if ((hasEnv("DISPLAY") || hasEnv("WAYLAND_DISPLAY")) && ::access("/usr/bin/pkexec", X_OK) == 0) {
         Strings fallback;

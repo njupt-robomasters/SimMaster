@@ -1,6 +1,7 @@
 #include "sensors/usbip.hpp"
 #ifdef __linux__
 #include "core/system.hpp"
+#include "platform/wsl/elevation.hpp"
 #include <csignal>
 #include <unistd.h>
 #endif
@@ -161,6 +162,96 @@ void runLinux() {
     fs::remove_all(dir.parent_path());
 }
 
+void runWslElevationTests() {
+    using sm::platform::wsl::Probe;
+    using sm::platform::wsl::tryElevationPlan;
+    const fs::path exe = "/opt/sim master/SimMaster.Engine";
+    auto makeProbe = [](string kernel, std::map<string,string> env, std::set<string> sockets, std::set<string> execs) {
+        return Probe{
+            [env=std::move(env)](const char *name) -> string {
+                auto it = env.find(name);
+                return it == env.end() ? string{} : it->second;
+            },
+            [kernel=std::move(kernel)]() -> string { return kernel; },
+            [sockets=std::move(sockets)](const string &path) -> bool { return sockets.contains(path); },
+            [execs=std::move(execs)](const string &path) -> bool { return execs.contains(path); },
+        };
+    };
+
+    const string interop = "/run/WSL/42_interop";
+    const string pathWsl = "/mnt/c/Windows/system32/wsl.exe";
+    const string sys32Wsl = "/mnt/c/Windows/System32/wsl.exe";
+    const string progFilesWsl = "/mnt/c/Program Files/WSL/wsl.exe";
+    const std::map<string,string> baseEnv{
+        {"WSL_INTEROP", interop},
+        {"WSL_DISTRO_NAME", "ubuntu24"},
+        {"PATH", ":/usr/bin:/mnt/c/Windows/system32/:"},
+    };
+
+    // 1. Non-WSL kernel returns nullopt even with all WSL env vars and wsl.exe present.
+    {
+        auto probe = makeProbe("6.8.0-45-generic", baseEnv, {interop}, {pathWsl, sys32Wsl});
+        check(!tryElevationPlan(exe, probe).has_value(), "non-WSL kernel returns nullopt");
+    }
+
+    // 2. Missing WSL_INTEROP or non-socket interop path returns nullopt.
+    {
+        auto noInteropEnv = baseEnv;
+        noInteropEnv.erase("WSL_INTEROP");
+        auto probeMissing = makeProbe("6.18.58.1-microsoft-standard-WSL2", noInteropEnv, {interop}, {pathWsl});
+        check(!tryElevationPlan(exe, probeMissing).has_value(), "missing WSL_INTEROP returns nullopt");
+
+        auto probeNotSock = makeProbe("6.18.58.1-microsoft-standard-WSL2", baseEnv, {}, {pathWsl});
+        check(!tryElevationPlan(exe, probeNotSock).has_value(), "non-socket WSL_INTEROP returns nullopt");
+    }
+
+    // 3. Empty, leading-dash, control-char, or oversized WSL_DISTRO_NAME returns nullopt.
+    for (const string &badDistro : Strings{"", "-ubuntu24", "ubuntu\n24", "ubuntu\t24", string("ubuntu") + char(0x7f), string(256, 'u')}) {
+        auto env = baseEnv;
+        env["WSL_DISTRO_NAME"] = badDistro;
+        auto probe = makeProbe("6.18.58.1-microsoft-standard-WSL2", env, {interop}, {pathWsl});
+        check(!tryElevationPlan(exe, probe).has_value(), "invalid WSL_DISTRO_NAME rejected");
+    }
+
+    // 4. Finds wsl.exe via PATH (case-insensitive Microsoft kernel) and builds exact ElevationPlan.
+    {
+        auto probe = makeProbe("5.15.146.1-Microsoft-standard-WSL2", baseEnv, {interop}, {pathWsl});
+        auto plan = tryElevationPlan(exe, probe);
+        check(plan.has_value(), "PATH wsl.exe produces ElevationPlan");
+        const Strings expected{pathWsl, "-d", "ubuntu24", "-u", "root", "--exec", utf8(exe), "usbip"};
+        check(plan->primary == expected, "PATH wsl.exe exact argv");
+        check(plan->fallback.empty(), "WSL plan has empty fallback");
+        check(!plan->fallbackOnMissingPolkitAgent, "WSL plan disables polkit fallback");
+    }
+
+    // 5. Falls back to /mnt/c/Windows/System32/wsl.exe when PATH has no wsl.exe.
+    {
+        auto env = baseEnv;
+        env["PATH"] = "/usr/local/bin:/usr/bin";
+        auto probe = makeProbe("6.18.58.1-microsoft-standard-WSL2", env, {interop}, {sys32Wsl});
+        auto plan = tryElevationPlan(exe, probe);
+        check(plan.has_value(), "System32 fallback produces ElevationPlan");
+        const Strings expected{sys32Wsl, "-d", "ubuntu24", "-u", "root", "--exec", utf8(exe), "usbip"};
+        check(plan->primary == expected, "System32 fallback exact argv");
+        check(!plan->fallbackOnMissingPolkitAgent, "System32 fallback disables polkit fallback");
+    }
+
+    // 6. Falls back to /mnt/c/Program Files/WSL/wsl.exe when System32 is absent.
+    {
+        auto env = baseEnv;
+        env["PATH"] = "/usr/bin";
+        auto probe = makeProbe("6.18.58.1-microsoft-standard-WSL2", env, {interop}, {progFilesWsl});
+        auto plan = tryElevationPlan(exe, probe);
+        check(plan.has_value(), "Program Files WSL fallback produces ElevationPlan");
+        check(plan->primary.front() == progFilesWsl, "Program Files WSL path selected");
+    }
+
+    // 7. Returns nullopt when no executable wsl.exe exists (falls back to native Linux pkexec/sudo).
+    {
+        auto probe = makeProbe("6.18.58.1-microsoft-standard-WSL2", baseEnv, {interop}, {});
+        check(!tryElevationPlan(exe, probe).has_value(), "missing wsl.exe returns nullopt");
+    }
+}
 #endif
 } // namespace
 } // namespace sm::usbip::session_tests
@@ -207,6 +298,7 @@ int main([[maybe_unused]] int argc, [[maybe_unused]] char **argv) {
             return sm::usbip::serveSession(guest,argv[4],argv[6]);
         }
         sm::usbip::session_tests::runLinux();
+        sm::usbip::session_tests::runWslElevationTests();
 #endif
         std::cout << "USB/IP session checks passed: " << sm::usbip::session_tests::assertions << '\n';
         return 0;

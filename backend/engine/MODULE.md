@@ -18,6 +18,7 @@
 - 进入赛场只绑定车体。启动 HIL、刷机或显式操作板卡时才读取 `robots/<profileId>/local/ecu.json`，按车体根相对路径定位出厂 ELF。停止 HIL 释放板卡，用户固件与板载存储保留。
 - `referee.cpp`、`downlink.cpp` 处理 VT13、裁判快照及自绘图层，跨局和单板复位清空图元与在途解析。`openocd/runtime.json` 列出随原生 SWD/GDB/FastTcl 代理分发的 STM32F4/H7 配置。
 - `sensors/bridge.cpp` 在外设线程配置和重挂。`usb.cpp`、`device.cpp` 驱动 USB/IP。`mount.cpp` 与 `usbip` 子命令共用 `sensors/usbip_*.cpp` 的 Linux 和 WSL2 挂载、节点与状态管理。
+- `platform/elevation.hpp` 统一提权计划解析：`platform/wsl/elevation.cpp` 隔离 WSL2 原生互操作提权，`platform/elevation_linux.cpp` 在不可用时回退标准 Linux `pkexec` / `sudo -n`。
 - `uvc.cpp` 和 `u3v.cpp` 按设备读流或 GenICam 采集状态开关相机，CDC 只连接清单声明的接口。`cli/doctor.cpp` 与 `cli/peripheral*.cpp` 提供 `doctor` / `check` 外设自检，预览用 `--dry-run --json`。
 - `camera.cpp` 消费 render 的共享槽或 Three.js 的 SMIC。libjpeg-turbo 负责 MJPEG。图像与串口均统计单调采样到 USB/IP 发完的时间。`scanner.cpp` 通过无锁三槽最新快照在独立 MuJoCo 场景批量射线与实测 RTF 换算 IMU，`lidar.cpp` 按真实实时时钟发 Livox UDP。
 

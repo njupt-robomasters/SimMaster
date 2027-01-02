@@ -62,7 +62,7 @@ else()
     target_link_libraries(platform PUBLIC OpenSSL::Crypto)
 endif()
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    target_sources(platform PRIVATE platform/elevation_linux.cpp)
+    target_sources(platform PRIVATE platform/elevation_linux.cpp platform/wsl/elevation.cpp)
 endif()
 
 add_library(usbip STATIC sensors/usbip_cli.cpp sensors/usbip_protocol.cpp sensors/usbip_state.cpp
