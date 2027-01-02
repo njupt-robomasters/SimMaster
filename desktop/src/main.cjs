@@ -112,7 +112,8 @@ const gpuEnv = applyGpuEnv(process.env, process.platform, gpuPlatform);
 const gpuSwitches = Array.isArray(gpuPlatform?.switches) ? gpuPlatform.switches : [];
 if (!shouldReexecForLinuxGpu) {
   for (const [flag, value] of gpuSwitches) {
-    app.commandLine.appendSwitch(flag, value);
+    if (value === undefined) app.commandLine.appendSwitch(flag);
+    else app.commandLine.appendSwitch(flag, value);
   }
 }
 app.commandLine.appendSwitch('force_high_performance_gpu');

@@ -248,7 +248,7 @@ test('main.cjs guards stdout/stderr EPIPE, wires generic platform GPU switches/w
       requestSingleInstanceLock: () => true, releaseSingleInstanceLock: () => { lockReleased++; },
       disableHardwareAcceleration: () => { hwDisabled++; }, exit: code => { exitCode = code; },
       whenReady: () => new Promise(() => {}),
-      commandLine: { appendSwitch: (k, v) => switches.set(k, v), removeSwitch: k => removed.push(k), getSwitchValue: () => '', hasSwitch },
+      commandLine: { appendSwitch: (...a) => switches.set(a[0], a.length > 1 ? a[1] : null), removeSwitch: k => removed.push(k), getSwitchValue: () => '', hasSwitch },
     });
     vm.runInNewContext(mainSrc, {
       __dirname: path.dirname(mainPath), process: host, setTimeout, clearTimeout, setImmediate,
@@ -266,13 +266,14 @@ test('main.cjs guards stdout/stderr EPIPE, wires generic platform GPU switches/w
     hasSwitch: k => k === 'no-zygote',
     gpu: {
       platform: 'linux', env: { __NV_PRIME_RENDER_OFFLOAD: '1' },
-      switches: [['use-gl', 'angle'], ['use-angle', 'gl-egl']],
+      switches: [['use-gl', 'angle'], ['use-angle', 'gl-egl'], ['disable-gpu-compositing']],
       warnings: ['Ignoring invalid GPU override; falling back to default adapter.'],
       probe: { session: 'x11', ozoneBackend: 'x11' },
     },
   });
   assert.equal(normal.switches.get('use-gl'), 'angle');
   assert.equal(normal.switches.get('use-angle'), 'gl-egl');
+  assert.equal(normal.switches.get('disable-gpu-compositing'), null);
   assert.equal(normal.host.env.__NV_PRIME_RENDER_OFFLOAD, '1');
   normal.stdout.emit('error', Object.assign(new Error('epipe'), { code: 'EPIPE' }));
   normal.stderr.emit('error', Object.assign(new Error('destroyed'), { code: 'ERR_STREAM_DESTROYED' }));

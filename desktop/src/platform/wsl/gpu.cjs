@@ -255,11 +255,17 @@ function detectWslGpu({
   if (wslAdapter) gpuEnv.MESA_D3D12_DEFAULT_ADAPTER_NAME = wslAdapter;
   if (wslGalliumThread) gpuEnv.GALLIUM_THREAD = wslGalliumThread;
 
+  // On WSLg X11 (XWayland without DRI3), ANGLE gl-egl has no hardware EGL window config and
+  // Chromium unconditionally falls back to software compositing (`gl_surface_egl.cc(391)`) ~25 ms
+  // into startup, tearing down any WebGL2 context created during that window (`WebGL2 context lost`).
+  // Pass `--disable-gpu-compositing` upfront so hardware WebGL2 (`enabled_readback`) starts cleanly.
   const glFlag = String(gl || '').trim();
   const angleFlag = String(angle || '').trim();
   const switches =
     resolvedOzoneBackend === 'x11' && adapters.length > 0 && (!glFlag || glFlag === 'angle') && !angleFlag
-      ? (glFlag === 'angle' ? [['use-angle', 'gl-egl']] : [['use-gl', 'angle'], ['use-angle', 'gl-egl']])
+      ? (glFlag === 'angle'
+        ? [['use-angle', 'gl-egl'], ['disable-gpu-compositing']]
+        : [['use-gl', 'angle'], ['use-angle', 'gl-egl'], ['disable-gpu-compositing']])
       : [];
 
   const probe = {

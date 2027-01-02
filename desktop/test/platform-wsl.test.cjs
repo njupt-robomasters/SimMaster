@@ -198,16 +198,16 @@ test('WSLg validates MESA_D3D12_DEFAULT_ADAPTER_NAME overrides and produces warn
   assert.equal(f.resolve({ readWslAdapters: WSL_SINGLE }).probe.wslIgnoredAdapter, undefined);
 });
 
-test('WSLg enables ANGLE gl-egl switches only on X11 with hardware adapters and no conflicting flags', t => {
+test('WSLg enables ANGLE gl-egl and disable-gpu-compositing switches only on X11 with hardware adapters and no conflicting flags', t => {
   const f = wslFixture(t);
   f.enableDxg();
-  const both = [['use-gl', 'angle'], ['use-angle', 'gl-egl']];
+  const full = [['use-gl', 'angle'], ['use-angle', 'gl-egl'], ['disable-gpu-compositing']];
 
-  assert.deepEqual(f.resolve({ readWslAdapters: WSL_HYBRID }).switches, both);
-  assert.deepEqual(f.resolve({ readWslAdapters: WSL_SINGLE }).switches, both);
+  assert.deepEqual(f.resolve({ readWslAdapters: WSL_HYBRID }).switches, full);
+  assert.deepEqual(f.resolve({ readWslAdapters: WSL_SINGLE }).switches, full);
   assert.deepEqual(
     f.resolve({ readWslAdapters: WSL_HYBRID, graphicsFlags: { gl: 'angle' } }).switches,
-    [['use-angle', 'gl-egl']],
+    [['use-angle', 'gl-egl'], ['disable-gpu-compositing']],
   );
 
   for (const opts of [
