@@ -1,3 +1,4 @@
+import { DEFAULT_VENUE_ID, parseVenueId } from '@/contracts/ISimulationSession';
 import type {
   ArenaId, CameraMode, ControlSource, DirectControlInput, Formation3v3SlotKey, FormationSlotKey,
   FormationTeam, ISimulationSession, MatchStartingFormations, McuHilPosePayload, McuPoseBridge,
@@ -91,7 +92,7 @@ export class WebLocalSession implements ISimulationSession {
 
   constructor(options: WebLocalSessionOptions = {}) {
     const rng = options.rng ?? Math.random;
-    this.venueId = options.initialVenueId ?? 'default_studio';
+    this.venueId = parseVenueId(options.initialVenueId) ?? DEFAULT_VENUE_ID;
     this.registry = new RobotManifestRegistry(options.assetBaseUrl);
     this.runtime = new SessionRuntime(options, () => this.roster.arenaId);
     this.physics = this.runtime.physics;
@@ -155,7 +156,7 @@ export class WebLocalSession implements ISimulationSession {
     if (token !== this.vehicles.token) return;
 
     this.resetControl(robotId <= 0 ? 'direct' : undefined);
-    this.venueId = venueId;
+    this.venueId = parseVenueId(venueId) ?? venueId;
     this.roster.start(arenaId, sequence, robotId, profileId, manifest.profileId, options?.slotVehicles);
     this.combat.rounds.engine.configureArena(arenaId);
     this.combat.resetArena();

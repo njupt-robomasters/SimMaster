@@ -99,7 +99,7 @@ describe('Full-Configuration Smooth Multiplayer Sync (#85 Part 3)', () => {
 
   it('RoomRobotSync sends joints on EVERY pose frame for both seated drivers and spectator hosts (zero 1/3 decimation)', async () => {
     const session = new WebLocalSession({ enableWasmWorker: false });
-    await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3);
+    await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3);
     try {
       const sentLocal: boolean[] = [];
       const sentHostSpectator: boolean[] = [];

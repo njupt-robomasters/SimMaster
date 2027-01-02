@@ -1,4 +1,4 @@
-import type { ArenaId, AssetLoadProgress, AssetManifest, VenueId } from '@/contracts';
+import { venueForArena, type ArenaId, type AssetLoadProgress, type AssetManifest, type VenueId } from '@/contracts';
 import { isRobotBodyPath } from '@/contracts/RobotAssetPaths';
 import type { AssetManager } from '@/assets';
 import { AssetIntegrityError } from '@/assets/assetIntegrity';
@@ -50,8 +50,8 @@ export function arenaIdToBundle(arenaId: ArenaId): string {
   return `arena_${arenaId}`;
 }
 
-export function venueIdToBundle(venueId: VenueId): string | null {
-  return venueId === 'none' ? null : `venue_${venueId}`;
+export function venueIdToBundle(venueId: VenueId): string {
+  return `venue_${venueId}`;
 }
 
 export function getArenaDisplayLabel(arenaId: ArenaId): string {
@@ -74,10 +74,11 @@ export function resolveVenueBundleId(
   manifest?: AssetManifest | null,
 ): string | null {
   const candidate = venueIdToBundle(venueId);
-  if (!candidate) return null;
   if (!manifest) return candidate;
   if (manifest.bundles[candidate]) return candidate;
-  const match = manifest.files.find((f) => f.path.startsWith(`environments/${venueId}/`));
+  const venue = manifest.venues?.find(v => v.id === venueId);
+  const path = venue?.assetPath ?? venue?.envPath ?? `environments/${venueId}/stadium.glb`;
+  const match = manifest.files.find(f => f.path === path);
   return match && manifest.bundles[match.bundleId] ? match.bundleId : null;
 }
 
@@ -113,7 +114,7 @@ export function resolveStartupBundleRoots(
   if (roots.length === 0 && manifest.bundles.core) roots.push('core');
   const arenaBundle = resolveArenaBundleId(arenaId, manifest);
   if (arenaBundle && !roots.includes(arenaBundle)) roots.push(arenaBundle);
-  const venueBundle = resolveVenueBundleId(venueId, manifest);
+  const venueBundle = resolveVenueBundleId(venueForArena(arenaId, venueId), manifest);
   if (venueBundle && !roots.includes(venueBundle)) roots.push(venueBundle);
   return roots;
 }
@@ -149,7 +150,7 @@ export function resolveArenaSwitchBundleRoots(
   venueId: VenueId,
 ): { roots: string[]; arenaBundle: string } {
   const arenaBundle = resolveArenaBundleId(arenaId, manifest);
-  const venueBundle = resolveVenueBundleId(venueId, manifest);
+  const venueBundle = resolveVenueBundleId(venueForArena(arenaId, venueId), manifest);
   const roots: string[] = [];
   if (arenaBundle) roots.push(arenaBundle);
   if (venueBundle && !roots.includes(venueBundle)) roots.push(venueBundle);
@@ -164,7 +165,7 @@ export function resolveArenaEntryBundleRoots(
   customProfileIds?: ReadonlySet<string>,
 ): { roots: string[]; arenaBundle: string; primaryBundleId: string } {
   const arenaBundle = resolveArenaBundleId(arenaId, manifest);
-  const venueBundle = resolveVenueBundleId(venueId, manifest);
+  const venueBundle = resolveVenueBundleId(venueForArena(arenaId, venueId), manifest);
   const robotBundle = resolveRobotBundleId(profileId, manifest, customProfileIds);
   const roots: string[] = [];
   if (arenaBundle) roots.push(arenaBundle);

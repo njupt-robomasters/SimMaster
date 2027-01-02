@@ -5,9 +5,9 @@ import type { AssetModelLoader } from './AssetModelLoader';
 import { MUJOCO_TO_THREE_BASIS } from './CoordinateTransform';
 
 export const ARMOR_ROLE = { robot: 21, base: 22, outpost: 23 } as const;
-export const ARMOR_PEAK = 6;
-const RED = new THREE.Color(1, 0.004, 0.001);
-const BLUE = new THREE.Color(0.002, 0.085, 1);
+export const ARMOR_PEAK = 6.8;
+const RED = new THREE.Color(1, 0.012, 0.003);
+const BLUE = new THREE.Color(0.006, 0.085, 1);
 const TILES: readonly (number | string)[] = [1, 3, 4, 7, 'base', 'outpost'];
 const UNIT_SCALE = new THREE.Vector3(1, 1, 1);
 

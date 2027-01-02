@@ -39,11 +39,41 @@ test('the five asset directories reproduce one catalog and every deployed checks
   }
 });
 
-test('the studio decodes with Meshopt, preserves the CAD triangle count and uses only its own textures', async () => {
-  const pathName = 'environments/default_studio/stadium.glb';
+test('the venue catalog selects one isolated hall or just the default probe', async () => {
+  const manifest = JSON.parse(await fs.readFile(path.join(assets, 'manifest.json'), 'utf8'));
+  const { venues, bundles, files } = manifest;
+  assert.deepEqual(venues.map(v => v.id), ['shenzhen_bay_sports_center_gymnasium', 'none']);
+  assert.deepEqual(await fs.readdir(path.join(assets, 'environments')), [venues[0].id]);
+  assert.deepEqual(Object.values(bundles).filter(b => b.kind === 'venue').map(b => b.id).sort(),
+    venues.map(v => 'venue_' + v.id).sort());
+  assert.equal(venues[1].envPath, venues[0].envPath);
+  assert.equal(venues[1].assetPath, undefined);
+  for (const venue of venues) {
+    const id = 'venue_' + venue.id;
+    const bundle = bundles[id];
+    assert.equal(bundle.labelKey, venue.labelKey);
+    assert.equal(bundle.kind, 'venue');
+    const included = new Set([id, ...bundle.dependencies]);
+    const paths = files.filter(f => included.has(f.bundleId) && f.path.startsWith('environments/')).map(f => f.path);
+    assert.ok(paths.includes(venue.envPath));
+    if (venue.assetPath) {
+      assert.ok(paths.includes(venue.assetPath));
+      assert.ok(paths.every(file => file.startsWith('environments/' + venue.id + '/')));
+    } else {
+      assert.deepEqual(paths, [venue.envPath]);
+    }
+  }
+  for (const bundle of Object.values(bundles).filter(b => b.kind === 'arena')) {
+    assert.ok(bundle.dependencies.every(id => bundles[id].kind !== 'venue'));
+  }
+});
+
+async function decodeVenue(id) {
+  const pathName = 'environments/' + id + '/stadium.glb';
   const file = path.join(assets, pathName);
   const json = readGlbJson(await fs.readFile(file), pathName);
   assert.ok(json.extensionsRequired.includes('EXT_meshopt_compression'));
+  assert.ok(json.extensionsRequired.includes('EXT_texture_webp'));
   assert.ok(json.images.length > 0);
   for (const image of json.images) assert.match(image.uri, /^[\w-]+\.(webp|png)$/);
   await MeshoptDecoder.ready;
@@ -54,9 +84,94 @@ test('the studio decodes with Meshopt, preserves the CAD triangle count and uses
     json.asset.extras.triangleCounts.venue.output);
   for (const primitive of primitives) {
     const count = primitive.getAttribute('POSITION').getCount();
+    assert.equal(primitive.getAttribute('COLOR_0'), null);
     assert.equal(primitive.getAttribute('NORMAL').getCount(), count);
     assert.equal(primitive.getAttribute('TEXCOORD_0').getCount(), count);
     assert.ok(primitive.getIndices().getArray().every((i) => i < count));
+  }
+  return { root, triangles: json.asset.extras.triangleCounts.venue.output };
+}
+
+test('each display has full-frame UVs and shares one texture per configured feed', async () => {
+  const config = JSON.parse(await fs.readFile(path.join(root, 'cad/venue/screens.json'), 'utf8'));
+  const { root: scene } = await decodeVenue('shenzhen_bay_sports_center_gymnasium');
+  const maps = new Map();
+  const seen = new Set();
+  for (const mesh of scene.listMeshes()) {
+    for (const primitive of mesh.listPrimitives()) {
+      const material = primitive.getMaterial();
+      const { screen, source } = material.getExtras();
+      if (!screen) continue;
+      seen.add(screen);
+      const feed = config.screens[screen];
+      assert.equal(source, feed.source);
+      const map = material.getEmissiveTexture();
+      assert.equal(map, material.getBaseColorTexture());
+      assert.equal(map.getURI(), 'screen-' + source + '.webp');
+      assert.equal(material.getExtension('KHR_materials_emissive_strength')?.getEmissiveStrength() ?? 1, feed.brightness);
+      if (maps.has(source)) assert.equal(maps.get(source), map);
+      maps.set(source, map);
+      const uv = primitive.getAttribute('TEXCOORD_0');
+      assert.deepEqual(uv.getMin([]), [0, 0]);
+      assert.deepEqual(uv.getMax([]), [1, 1]);
+    }
+  }
+  assert.deepEqual(seen, new Set(Object.keys(config.screens)));
+  assert.equal(new Set(maps.values()).size, maps.size);
+});
+
+test('both radar decks straddle the entry and their offset stairs descend away from the net', async () => {
+  const { root } = await decodeVenue('shenzhen_bay_sports_center_gymnasium');
+  for (const [sector, side] of [[0, 1], [4, -1]]) {
+    const node = root.listNodes().find(n => n.getName() === 'Venue_Radar_' + sector);
+    assert.ok(node, 'missing radar platform at sector ' + sector);
+    const primitives = node.getMesh().listPrimitives();
+    const positions = name => primitives.find(p => p.getMaterial().getName() === name).getAttribute('POSITION');
+    // Rotate the blue end 180 degrees and measure in the local millimetres of figures 4-18/19.
+    const body = positions('Venue booth');
+    const points = Array.from({ length: body.getCount() }, (_, i) => {
+      const [x, y, z] = body.getElement(i, []);
+      return [Math.round(side * x * 1000), Math.round(y * 1000), Math.round(-side * z * 1000)];
+    });
+    const deck = points.filter(([, y]) => y === 2400);
+    for (const u of [14415, 15575]) {
+      for (const v of [-1700, 3410]) assert.ok(deck.some(([x, , z]) => x === u && z === v));
+    }
+    assert.equal(Math.round(positions('Venue steel').getMax([])[1] * 1000), 3500);
+    const stairs = points.filter(([u, y]) => u > 15575 && y > -320);
+    assert.ok(stairs.every(([, , v]) => v >= 1700 && v <= 2860));
+    const levels = [...new Set(stairs.map(([, y]) => y))].sort((a, b) => b - a);
+    assert.equal(levels.length, 9);
+    let previous = 15575;
+    for (const level of levels) {
+      const edge = Math.max(...stairs.filter(([, y]) => y === level).map(([u]) => u));
+      assert.ok(edge > previous, 'each lower tread must be farther from the field');
+      previous = edge;
+    }
+  }
+});
+
+test('the packed hall preserves the camera layers, overhead height and 7V7 clearance', async () => {
+  const { root, triangles } = await decodeVenue('shenzhen_bay_sports_center_gymnasium');
+  assert.ok(triangles >= 20000 && triangles <= 55000);
+  const layers = new Set(root.listNodes().map(node => node.getName()));
+  for (const layer of ['Ceiling', 'Scoreboard', 'Flags']) assert.ok(layers.has('Venue_Overhead_' + layer));
+  for (let i = 0; i < 8; i++) assert.ok(layers.has('Venue_Bowl_' + i));
+  for (const i of [0, 2, 4, 6]) assert.ok(layers.has('Venue_Sideline_' + i));
+  for (const node of root.listNodes()) {
+    assert.deepEqual(node.getWorldMatrix(), [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+    for (const primitive of node.getMesh().listPrimitives()) {
+      const pos = primitive.getAttribute('POSITION');
+      const indices = primitive.getIndices().getArray();
+      for (let i = 0; i < indices.length; i += 3) {
+        const t = [0, 1, 2].map(j => pos.getElement(indices[i + j], []));
+        if (node.getName().startsWith('Venue_Overhead_')) assert.ok(t.every(p => p[1] >= 8.4));
+        // At least one separating plane must exist between every triangle and the protected box.
+        assert.ok(t.every(p => p[1] < -.25) || t.every(p => p[1] > 2.6) ||
+          t.every(p => p[0] < -14.4) || t.every(p => p[0] > 14.4) ||
+          t.every(p => p[2] < -7.8) || t.every(p => p[2] > 7.8), node.getName());
+      }
+    }
   }
 });
 

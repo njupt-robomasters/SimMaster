@@ -424,7 +424,7 @@ describe('Deferred Multiplayer Identity Flow', () => {
       roomCode: '482916',
       roomName: '华南公开对抗房',
       arenaId: 'rmul2027_3v3' as const,
-      venueId: 'default_studio' as const,
+      venueId: 'shenzhen_bay_sports_center_gymnasium' as const,
       format: '3V3' as const,
       hasPassword: false,
       rules: useAppStore.getState().lobbyRules,

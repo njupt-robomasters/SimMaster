@@ -1,4 +1,4 @@
-import type { ArenaId, LobbyRules, VenueId } from '@/contracts';
+import type { ArenaId, LobbyRules } from '@/contracts';
 import { getRosterForArena, isReservedAerialSeat } from '@/sim/referee/RuleSet2027';
 
 /**
@@ -33,17 +33,13 @@ const ARENA_TO_FORMAT: Readonly<Record<ArenaId, CanonicalMatchFormat>> = {
   lab_flat: 'LAB',
 };
 
-const VALID_VENUES = new Set<string>(['default_studio', 'none']);
+export { isValidVenueId } from '@/contracts/ISimulationSession';
 
 export function isValidArenaId(raw: unknown): raw is ArenaId {
   return (
     typeof raw === 'string' &&
     Object.prototype.hasOwnProperty.call(ARENA_TO_WIRE_MAP_ID, raw.trim())
   );
-}
-
-export function isValidVenueId(raw: unknown): raw is VenueId {
-  return typeof raw === 'string' && VALID_VENUES.has(raw.trim());
 }
 
 export function arenaIdToWireMapId(arenaId: ArenaId): WireArenaMapId {

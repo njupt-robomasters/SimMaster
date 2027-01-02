@@ -18,7 +18,7 @@ struct Material {
 
 struct Primitive {
     unsigned first, count, material;
-    bool venue = false, visible = true;
+    unsigned venueLayers = 0;
     std::array<float, 3> center{}, extent{};
 };
 
@@ -103,19 +103,16 @@ struct RobotGpuAsset {
 };
 
 struct VenueGpuAsset {
-    bool loaded = false;
-    unsigned vertexCount = 0;
+    std::string id;
     size_t venueTriangles = 0;
-    size_t venueRayTriangles = 0;
     Diligent::RefCntAutoPtr<Diligent::IBuffer> vertices, indices;
     std::vector<Diligent::RefCntAutoPtr<Diligent::ITexture>> textures;
     std::vector<Material> materials;
     std::vector<Primitive> draws;
     std::vector<Primitive> transparentDraws;
-    RayMesh venueRayMesh;
+    bool loaded() const { return venueTriangles > 0; }
 
-    void load(Diligent::IRenderDevice *, Diligent::IDeviceContext *, const std::filesystem::path &venueGlb,
-              const LoadProgressCallback &onProgress = {});
+    void load(Diligent::IRenderDevice *, Diligent::IDeviceContext *, const std::filesystem::path &venueGlb);
 };
 
 struct SharedRenderAssets {
@@ -137,7 +134,6 @@ struct ArenaAsset {
     std::array<std::array<float, 4>, 2> courtPlanes{};
     render::mjcf::Assembly propAssembly;
     bool assembled = false;
-    bool hasVenue = false;
     float arenaHalfW = 14.f;
     float arenaHalfD = 7.5f;
     float floorBaseY = -0.265f;

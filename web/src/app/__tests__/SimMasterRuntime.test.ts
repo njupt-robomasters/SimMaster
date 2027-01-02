@@ -48,9 +48,9 @@ function makeTestManifest(): AssetManifest {
       contentType: 'image/webp',
     },
     {
-      path: 'environments/default_studio/stadium.glb',
+      path: 'environments/shenzhen_bay_sports_center_gymnasium/stadium.glb',
       body: 'venue-studio-glb-payload-abcdef',
-      bundleId: 'venue_default_studio',
+      bundleId: 'venue_shenzhen_bay_sports_center_gymnasium',
       stage: 1 as const,
       contentType: 'model/gltf-binary',
     },
@@ -109,13 +109,13 @@ function makeTestManifest(): AssetManifest {
         fileCount: countFiles('shared_arena_textures'),
         dependencies: ['core'],
       },
-      venue_default_studio: {
-        id: 'venue_default_studio',
-        labelKey: 'venue.default_studio.label',
+      venue_shenzhen_bay_sports_center_gymnasium: {
+        id: 'venue_shenzhen_bay_sports_center_gymnasium',
+        labelKey: 'venue.shenzhen_bay_sports_center_gymnasium.label',
         stage: 1,
         kind: 'venue',
-        totalBytes: sumBytes('venue_default_studio'),
-        fileCount: countFiles('venue_default_studio'),
+        totalBytes: sumBytes('venue_shenzhen_bay_sports_center_gymnasium'),
+        fileCount: countFiles('venue_shenzhen_bay_sports_center_gymnasium'),
         dependencies: ['core'],
       },
       arena_rmuc2027_7v7: {
@@ -125,7 +125,7 @@ function makeTestManifest(): AssetManifest {
         kind: 'arena',
         totalBytes: sumBytes('arena_rmuc2027_7v7'),
         fileCount: countFiles('arena_rmuc2027_7v7'),
-        dependencies: ['core', 'shared_arena_textures', 'venue_default_studio'],
+        dependencies: ['core', 'shared_arena_textures', 'venue_shenzhen_bay_sports_center_gymnasium'],
       },
       arena_rmul2027_3v3: {
         id: 'arena_rmul2027_3v3',
@@ -291,7 +291,7 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
       await joinRoomByCodeAndSync(runtime.multiplayer, (a, v) => runtime.switchArenaPreview(a, v), roomCode,
         undefined, (params) => runtime.handleStartSolo(params));
       expect(visualCommits).toEqual([provisional.arenaId, authoritative.arenaId]);
-      expect(runtime.getActiveVisualReadyKey()).toBe('rmuc2027_7v7|default_studio');
+      expect(runtime.getActiveVisualReadyKey()).toBe('rmuc2027_7v7|shenzhen_bay_sports_center_gymnasium');
       expect(runtime.session.getArenaId()).toBe(authoritative.arenaId);
       expect(runtime.session.getMonotonicResetSequence()).toBe(authoritative.arenaEpoch);
       expect(useAppStore.getState()).toMatchObject({
@@ -324,7 +324,7 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
     // Simulate decoded model, shader batches, then two submitted frames.
     let visualReadyNotified = false;
     const unsubReady = runtime.subscribeArenaAssetsReady((arenaId, venueId) => {
-      if (arenaId === 'rmuc2027_7v7' && venueId === 'default_studio') {
+      if (arenaId === 'rmuc2027_7v7' && venueId === 'shenzhen_bay_sports_center_gymnasium') {
         runtime.reportRestoreProgress({ percent: 76, phaseLabel: '解码 3D 赛场与贴图' });
         runtime.reportRestoreProgress({ percent: 30, phaseLabel: 'GPU 后端已就绪' });
         runtime.reportRestoreProgress({ percent: 82, phaseLabel: '编译赛场着色器' });
@@ -342,16 +342,16 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
     unsubReady();
     expect(events.slice(0, -1).every((progress) => progress?.isBlocking)).toBe(true);
 
-    // 1) Downloaded core + shared_arena_textures + venue_default_studio + arena_rmuc2027_7v7 during Splash!
+    // 1) Downloaded core + shared_arena_textures + venue_shenzhen_bay_sports_center_gymnasium + arena_rmuc2027_7v7 during Splash!
     expect(fetchedUrls).toContain('./assets/i18n/zh-CN.json');
     expect(fetchedUrls).toContain('./assets/arenas/shared/floor.webp');
-    expect(fetchedUrls).toContain('./assets/environments/default_studio/stadium.glb');
+    expect(fetchedUrls).toContain('./assets/environments/shenzhen_bay_sports_center_gymnasium/stadium.glb');
     expect(fetchedUrls).toContain('./assets/arenas/rmuc2027_7v7/field.glb');
     expect(fetchedUrls).not.toContain('./assets/arenas/rmul2027_3v3/field.glb');
 
     // 2) Keep the cold download total throughout 3D assembly and never move backwards.
     expect(visualReadyNotified).toBe(true);
-    expect(waitForVisual).toHaveBeenCalledWith('rmuc2027_7v7', 'default_studio', 30_000);
+    expect(waitForVisual).toHaveBeenCalledWith('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 30_000);
     const blockingEvents = events.filter((e): e is AssetLoadProgress => Boolean(e && e.isBlocking));
     expect(blockingEvents.length).toBeGreaterThanOrEqual(3);
     expect(blockingEvents.some((e) => e.phaseLabel.includes('RMUC 2027 7V7'))).toBe(true);
@@ -438,7 +438,7 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
       await boot;
       expect(backend.render).toHaveBeenCalledTimes(2);
       expect(percentages.at(-1)).toBe(100);
-      expect(runtime.getActiveVisualReadyKey()).toBe('rmuc2027_7v7|default_studio');
+      expect(runtime.getActiveVisualReadyKey()).toBe('rmuc2027_7v7|shenzhen_bay_sports_center_gymnasium');
       expect(runtime.getLastLoadProgress()).toBeNull();
     } finally {
       controller.dispose();
@@ -467,7 +467,7 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
       expect(events.every((p) => p?.isBlocking && p.percent < 100)).toBe(true);
       runtime.notifyArenaVisualReady('rmul2027_3v3', 'none');
       expect(runtime.getLastLoadProgress()?.percent).toBe(89);
-      runtime.notifyArenaVisualReady('rmuc2027_7v7', 'default_studio');
+      runtime.notifyArenaVisualReady('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium');
       expect(runtime.getLastLoadProgress()).toMatchObject({ percent: 100, isBlocking: true, error: null });
       await vi.waitFor(() => expect(runtime.getLastLoadProgress()).toBeNull());
       expect(loadBuildStamp()).not.toBeNull();
@@ -484,7 +484,7 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
     const detach = runtime.attachViewportBootDriver();
     try {
       if (source === 'renderer') {
-        runtime.notifyArenaVisualFailure('rmuc2027_7v7', 'default_studio', '渲染初始化失败');
+        runtime.notifyArenaVisualFailure('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', '渲染初始化失败');
       } else {
         vi.spyOn(manager, 'loadBundlesWithDeps').mockRejectedValueOnce(new Error('Failed to fetch'));
       }
@@ -695,7 +695,7 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
       }
     });
 
-    await runtime.switchArenaPreview('rmul2027_3v3', 'default_studio');
+    await runtime.switchArenaPreview('rmul2027_3v3', 'shenzhen_bay_sports_center_gymnasium');
     unsubViewportA();
     unsubProgressA();
 
@@ -738,7 +738,7 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
     });
 
     try {
-      const switchPromiseB = runtime.switchArenaPreview('rmuc2027_7v7', 'default_studio');
+      const switchPromiseB = runtime.switchArenaPreview('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium');
       // Immediately on click tick BEFORE rAF fires: 10% overlay is ALREADY emitted, heavy bundle/GPU work has NOT started!
       expect(switchEventsB.some((e) => e && !e.isBlocking && e.percent === 10 && e.phaseLabel === '正在切换赛场 · RMUC 2027 7V7')).toBe(true);
       expect(loadBundlesSpy).not.toHaveBeenCalled();
@@ -764,7 +764,7 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
     expect(nonBlockingB.every((e) => e.totalBytes === 0)).toBe(true);
     expect(switchEventsB[switchEventsB.length - 1]).toBeNull();
 
-    // Case C: Venue-only toggle on the SAME arena (7V7 default_studio -> none) stays instant with ZERO overlay popup
+    // Case C: Venue-only toggle on the SAME arena (7V7 shenzhen_bay_sports_center_gymnasium -> none) stays instant with ZERO overlay popup
     const switchEventsC: Array<AssetLoadProgress | null> = [];
     const unsubProgressC = runtime.subscribeLoadProgress((p) => switchEventsC.push(p));
     const unsubVenue = runtime.subscribeArenaAssetsReady((a, v) => {
@@ -789,7 +789,7 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
     });
     await runtime.handleStartSolo({
       arenaId: 'rmul2027_3v3',
-      venueId: 'default_studio',
+      venueId: 'shenzhen_bay_sports_center_gymnasium',
       profileId: 'wheel_leg',
       robotId: 0,
       team: 'spectator',
@@ -810,9 +810,9 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
     // Case E: Backend engine switch routes cleanly onto unified non-blocking AssetLoadingOverlay
     const switchEventsE: Array<AssetLoadProgress | null> = [];
     const unsubProgressE = runtime.subscribeLoadProgress((p) => switchEventsE.push(p));
-    runtime.beginBackendSwitch('rmul2027_3v3', 'default_studio');
+    runtime.beginBackendSwitch('rmul2027_3v3', 'shenzhen_bay_sports_center_gymnasium');
     expect(switchEventsE.some((e) => e && !e.isBlocking && e.percent === 15 && e.phaseLabel === '正在切换渲染引擎…')).toBe(true);
-    runtime.notifyArenaVisualReady('rmul2027_3v3', 'default_studio');
+    runtime.notifyArenaVisualReady('rmul2027_3v3', 'shenzhen_bay_sports_center_gymnasium');
     await new Promise((r) => setTimeout(r, 35));
     unsubProgressE();
     expect(switchEventsE[switchEventsE.length - 1]).toBeNull();
@@ -835,10 +835,10 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
     });
     // Mark 7V7 as already rendered and load manifest
     await manager.loadManifest(true);
-    runtime.notifyArenaVisualReady('rmuc2027_7v7', 'default_studio');
+    runtime.notifyArenaVisualReady('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium');
     useAppStore.getState().setArenaId('rmul2027_3v3');
 
-    const switchPromise = runtime.switchArenaPreview('rmul2027_3v3', 'default_studio');
+    const switchPromise = runtime.switchArenaPreview('rmul2027_3v3', 'shenzhen_bay_sports_center_gymnasium');
     await new Promise((r) => setTimeout(r, 25));
     runtime.cancelActiveAssetLoad();
     await switchPromise;
@@ -856,7 +856,7 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
     const mockEngine = new LocalEngineClient({ clientKind: 'browser' });
     vi.spyOn(mockEngine, 'probeAndConnect').mockResolvedValue(null);
 
-    await manager.loadBundlesWithDeps(['core', 'arena_rmuc2027_7v7', 'venue_default_studio']);
+    await manager.loadBundlesWithDeps(['core', 'arena_rmuc2027_7v7', 'venue_shenzhen_bay_sports_center_gymnasium']);
 
     // 1. Persisted 7V7 arena session (logged-in Red #3, FPV)
     savePersistedSession({
@@ -866,7 +866,7 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
       savedAtMs: Date.now(),
       screen: 'arena',
       arenaId: 'rmuc2027_7v7',
-      venueId: 'default_studio',
+      venueId: 'shenzhen_bay_sports_center_gymnasium',
       selectedProfileId: 'wheel_leg',
       selectedTeam: 'red',
       selectedRobotId: 3,
@@ -878,7 +878,7 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
     const hydrated = readHydratedSessionInitials();
     expect(hydrated?.screen).toBe('arena');
     expect(hydrated?.arenaId).toBe('rmuc2027_7v7');
-    expect(hydrated?.venueId).toBe('default_studio');
+    expect(hydrated?.venueId).toBe('shenzhen_bay_sports_center_gymnasium');
     expect(hydrated?.selectedRobotId).toBe(3);
     expect(hydrated?.cameraMode).toBe(1);
 
@@ -886,7 +886,7 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
     useAppStore.setState({
       screen: 'arena',
       arenaId: 'rmuc2027_7v7',
-      venueId: 'default_studio',
+      venueId: 'shenzhen_bay_sports_center_gymnasium',
       selectedTeam: 'red',
       selectedRobotId: 3,
       cameraMode: 1,
@@ -913,7 +913,7 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
     expect(t0Snap.robots.length).toBeGreaterThanOrEqual(10);
     expect(t0Snap.robots.find((r) => r.robotId === 3)?.isOnline).toBe(true);
     expect(t0Frame.arenaId).toBe('rmuc2027_7v7');
-    expect(t0Frame.venueId).toBe('default_studio');
+    expect(t0Frame.venueId).toBe('shenzhen_bay_sports_center_gymnasium');
     expect(t0Frame.cameraMode).toBe(1);
     expect(useAppStore.getState().matchSnapshot?.arenaId).toBe('rmuc2027_7v7');
     expect(t0Progress).not.toBeNull();
@@ -937,7 +937,7 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
     expect(runtime.isArenaRestoreSessionPending()).toBe(false);
     expect(progressEvents.some((e) => Boolean(e && e.isBlocking))).toBe(false);
 
-    runtime.notifyArenaVisualReady('rmuc2027_7v7', 'default_studio');
+    runtime.notifyArenaVisualReady('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium');
     await new Promise((r) => setTimeout(r, 35));
     unsubProgress();
     expect(progressEvents[progressEvents.length - 1]).toBeNull();
@@ -990,7 +990,7 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
       savedAtMs: Date.now(),
       screen: 'arena',
       arenaId: 'rmuc2027_7v7',
-      venueId: 'default_studio',
+      venueId: 'shenzhen_bay_sports_center_gymnasium',
       selectedProfileId: 'wheel_leg',
       selectedTeam: 'red',
       selectedRobotId: 3,
@@ -1009,7 +1009,7 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
     const mockEngine = new LocalEngineClient({ clientKind: 'browser' });
     vi.spyOn(mockEngine, 'probeAndConnect').mockResolvedValue(null);
 
-    await manager.loadBundlesWithDeps(['core', 'arena_rmuc2027_7v7', 'venue_default_studio']);
+    await manager.loadBundlesWithDeps(['core', 'arena_rmuc2027_7v7', 'venue_shenzhen_bay_sports_center_gymnasium']);
 
     savePersistedSession({
       schemaVersion: 2,
@@ -1018,7 +1018,7 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
       savedAtMs: Date.now(),
       screen: 'menu',
       arenaId: 'rmuc2027_7v7',
-      venueId: 'default_studio',
+      venueId: 'shenzhen_bay_sports_center_gymnasium',
       selectedProfileId: 'wheel_leg',
       selectedTeam: 'red',
       selectedRobotId: 3,
@@ -1064,7 +1064,7 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
 
     // Notifying visual-ready completes and clears promptly (completeHoldMs = 0, no 180ms hold)
     const tBeforeReady = performance.now();
-    runtime.notifyArenaVisualReady('rmuc2027_7v7', 'default_studio');
+    runtime.notifyArenaVisualReady('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium');
     await new Promise((r) => setTimeout(r, 40));
     expect(observed[observed.length - 1]).toBeNull();
     expect(performance.now() - tBeforeReady).toBeLessThan(150);
@@ -1091,7 +1091,7 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
       const roomCode = '986201';
       await mp.hostRoom({
         roomCode, roomName: 'Room Private Name', arenaId: 'rmuc2027_7v7', password: 'secret-match-password',
-        venueId: 'default_studio', broadcastInLobby: false, robotId: 3, profileId: 'wheel_leg',
+        venueId: 'shenzhen_bay_sports_center_gymnasium', broadcastInLobby: false, robotId: 3, profileId: 'wheel_leg',
       });
       st.setScreen('arena');
       st.setPlayerSelection({ robotId: 3, team: 'red', profileId: 'wheel_leg' });
@@ -1134,11 +1134,11 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
       const resume = previous.getResumeInfo()!;
       await previous.dispose();
       await flushBus();
-      await manager.loadBundlesWithDeps(['core', 'arena_rmuc2027_7v7', 'venue_default_studio']);
+      await manager.loadBundlesWithDeps(['core', 'arena_rmuc2027_7v7', 'venue_shenzhen_bay_sports_center_gymnasium']);
       savePersistedSession({
         schemaVersion: 2, appVersion: manifest.appVersion, manifestHash: computeManifestHash(manifest),
         savedAtMs: Date.now(), hadCompletedInitialLoad: true, screen: 'arena',
-        arenaId: 'rmuc2027_7v7', venueId: 'default_studio', selectedProfileId: 'wheel_leg',
+        arenaId: 'rmuc2027_7v7', venueId: 'shenzhen_bay_sports_center_gymnasium', selectedProfileId: 'wheel_leg',
         selectedTeam: 'spectator', selectedRobotId: 0, controlSource: 'direct', cameraMode: 2, ...resume,
       });
       runtime = new SimMasterRuntime({
@@ -1184,7 +1184,7 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
     const mockEngine = new LocalEngineClient({ clientKind: 'browser' });
     vi.spyOn(mockEngine, 'probeAndConnect').mockResolvedValue(null);
 
-    await manager.loadBundlesWithDeps(['core', 'arena_rmuc2027_7v7', 'venue_default_studio']);
+    await manager.loadBundlesWithDeps(['core', 'arena_rmuc2027_7v7', 'venue_shenzhen_bay_sports_center_gymnasium']);
     fetchedUrls.length = 0;
     const field = manifest.files.find(file => file.bundleId === 'arena_rmuc2027_7v7')!;
     field.path = 'arenas/rmuc2027_7v7/models/field.glb';
@@ -1247,7 +1247,7 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
       savedAtMs: Date.now(),
       screen: 'arena',
       arenaId: 'rmuc2027_7v7',
-      venueId: 'default_studio',
+      venueId: 'shenzhen_bay_sports_center_gymnasium',
       selectedProfileId: 'wheel_leg',
       selectedTeam: 'red',
       selectedRobotId: 3,
@@ -1378,7 +1378,7 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
     // 5) Mid-session arena switch also never says 正在下载赛场资源 or copies blobs to IDB
     const switchEvents: Array<AssetLoadProgress | null> = [];
     const unsubSwitch = runtime.subscribeLoadProgress((p) => switchEvents.push(p));
-    await runtime.switchArenaPreview('rmul2027_3v3', 'default_studio');
+    await runtime.switchArenaPreview('rmul2027_3v3', 'shenzhen_bay_sports_center_gymnasium');
     unsubSwitch();
 
     const switchNonNull = switchEvents.filter((e): e is AssetLoadProgress => e !== null);
@@ -1399,8 +1399,8 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
     const mockEngine = new LocalEngineClient({ clientKind: 'browser' });
     vi.spyOn(mockEngine, 'probeAndConnect').mockResolvedValue(null);
 
-    // Pre-cache all default startup bundles (core + shared_arena_textures + arena_rmuc2027_7v7 + venue_default_studio)
-    await manager.loadBundlesWithDeps(['core', 'arena_rmuc2027_7v7', 'venue_default_studio']);
+    // Pre-cache all default startup bundles (core + shared_arena_textures + arena_rmuc2027_7v7 + venue_shenzhen_bay_sports_center_gymnasium)
+    await manager.loadBundlesWithDeps(['core', 'arena_rmuc2027_7v7', 'venue_shenzhen_bay_sports_center_gymnasium']);
 
     // Simulate closing the tab (sessionStorage cleared) while keeping localStorage buildStamp for the same version
     window.sessionStorage.clear();
@@ -1433,7 +1433,7 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
     expect(warmEvents.some((e) => Boolean(e && !e.isBlocking))).toBe(true);
     // The uncached 3V3 bundle is unrelated to the ready menu scene.
     expect(warmEvents.at(-1)).toMatchObject({ cachedFileCount: 4, totalFileCount: 4 });
-    warmRuntime.notifyArenaVisualReady('rmuc2027_7v7', 'default_studio');
+    warmRuntime.notifyArenaVisualReady('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium');
     await new Promise((r) => setTimeout(r, 25));
     expect(warmRuntime.getLastLoadProgress()).toBeNull();
 

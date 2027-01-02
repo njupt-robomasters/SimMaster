@@ -1,5 +1,5 @@
 import { syncEngineAssets, type AssetManager, type EngineAssetSelection } from '@/assets';
-import type { AssetManifest, EngineAssetTransport } from '@/contracts';
+import { venueForArena, type AssetManifest, type EngineAssetTransport } from '@/contracts';
 import { isRobotBodyPath, isRobotLocalPath, LOCAL_ECU_PATH } from '@/contracts/RobotAssetPaths';
 import { resolveLanguagePreference } from '@/i18n';
 import { offlineLogger } from '@/logging';
@@ -247,12 +247,13 @@ export class EngineAssetBinding {
       const archive = this.archives.get(profile);
       if (archive) archives.set(profile, profile === localProfileId ? archive.blob : archive.bodyZip ?? archive.blob);
     }
+    const venueId = venueForArena(state.arenaId, state.venueId);
     const key = JSON.stringify(local
       ? [[...archives.keys()], this.archiveRevision, localProfileId]
-      : [state.arenaId, state.venueId, profiles, [...archives.keys()], this.archiveRevision, localProfileId]);
+      : [state.arenaId, venueId, profiles, [...archives.keys()], this.archiveRevision, localProfileId]);
     const manifest = local && !localProfileId ? null : this.assets.getManifest();
     const covers = (job: Publication) => !job.signal.aborted && job.manifest === manifest && job.key === key;
-    return { state, profiles, archives, localProfileId, key, manifest, covers, entry };
+    return { state, venueId, profiles, archives, localProfileId, key, manifest, covers, entry };
   }
 
   private async prepare(
@@ -262,7 +263,7 @@ export class EngineAssetBinding {
     if (!this.assets.getManifest() && (!mode.local || localDriver(useAppStore.getState()))) await this.waitForBoot();
     lease.throwIfAborted();
 
-    const { state, profiles, archives, localProfileId, key, manifest, covers, entry } = this.target(mode.local);
+    const { state, venueId, profiles, archives, localProfileId, key, manifest, covers, entry } = this.target(mode.local);
     const last = this.latest;
     if (last?.lease !== lease) this.localOverlay = mode.overridden;
     if (!last || last.failed || last.lease !== lease || !covers(last)) {
@@ -286,8 +287,8 @@ export class EngineAssetBinding {
         if (!mode.local) {
           if (!manifest) throw new Error('Missing asset manifest');
           const arena = resolveArenaBundleId(state.arenaId, manifest);
-          const venue = resolveVenueBundleId(state.venueId, manifest);
-          if (!arena || (state.venueId !== 'none' && !venue)) throw new Error('Missing scene asset bundle');
+          const venue = resolveVenueBundleId(venueId, manifest);
+          if (!arena || (!venue && venueId !== 'none')) throw new Error('Missing scene asset bundle');
           const bundles = venue ? [arena, venue] : [arena];
           for (const profile of profiles) {
             if (archives.has(profile)) continue;

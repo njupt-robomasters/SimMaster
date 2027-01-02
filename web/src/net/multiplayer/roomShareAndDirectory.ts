@@ -1,4 +1,4 @@
-import { createDefaultMatchFormations, getDefaultLobbyRulesForMode, type ArenaId, type VenueId,
+import { DEFAULT_VENUE_ID, createDefaultMatchFormations, getDefaultLobbyRulesForMode, type ArenaId, type VenueId,
   type EngineCapabilities, type LobbyRules, type MatchStartingFormations, type RoomDirectoryEntry,
   type RoomMemberView, type MatchStage, type PeerConnectionPath } from '@/contracts';
 import type { RoomConnectionNotice } from '@/contracts/RoomRecovery';
@@ -131,7 +131,7 @@ export function initialRoom(caps: EngineCapabilities, directory: RoomDirectoryEn
   const rules = getDefaultLobbyRulesForMode('rmuc2027_7v7', true);
   return {
     status: 'idle', connectionNotice: null, isHost: false, hostUid: null, ownerUid: null, epoch: 0,
-    roomCode: null, roomName: '', shareCode: null, arenaId: 'rmuc2027_7v7', venueId: 'default_studio',
+    roomCode: null, roomName: '', shareCode: null, arenaId: 'rmuc2027_7v7', venueId: DEFAULT_VENUE_ID,
     format: '7V7', hasPassword: false, allowJoin: true, publicVisible: false, rules,
     seatEligibility: evaluateSeatEligibility(rules, caps), members: [], directory,
     localConnectionPath: 'connecting', lastError: null, metaRevision: 0, arenaEpoch: 0,

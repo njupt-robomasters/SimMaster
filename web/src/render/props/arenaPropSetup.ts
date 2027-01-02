@@ -1,5 +1,6 @@
 import { ARMOR_ROLE, bakePropArmorUvs, configureArmorScreen } from '../ArmorDisplay';
 import * as THREE from 'three';
+import { bakeGuideUvs, guideLens, stripU } from './towerOptics';
 import {
   BASE_CORE_Y_MIN,
   BASE_CORE_Y_SPAN,
@@ -65,6 +66,7 @@ export function bakeVerticalSpanUvs(
   yMin: number,
   ySpan: number,
   disposableSink: Array<{ dispose(): void }>,
+  role = 0,
 ): boolean {
   const posAttr = mesh.geometry?.getAttribute('position');
   if (!posAttr || posAttr.count === 0 || ySpan <= 1e-6) return false;
@@ -74,7 +76,7 @@ export function bakeVerticalSpanUvs(
   const uvs = new Float32Array(posAttr.count * 2);
   for (let i = 0; i < posAttr.count; i++) {
     _tmpVert.fromBufferAttribute(posAttr, i).applyMatrix4(mesh.matrixWorld);
-    uvs[i * 2] = 0.5;
+    uvs[i * 2] = stripU(_tmpVert, role);
     uvs[i * 2 + 1] = THREE.MathUtils.clamp((_tmpVert.y - yMin) / ySpan, 0, 1);
   }
   clonedGeo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
@@ -131,14 +133,18 @@ export function bakeInteractivePropMeshUvs(
     disposableSink.push(bakePropArmorUvs(mesh, lightRole));
     return true;
   }
+  if (lightRole === 5 || lightRole === 6) {
+    disposableSink.push(bakeGuideUvs(mesh, lightRole === 5));
+    return true;
+  }
   if (lightRole === 10 || lightRole === 3) {
     return bakeVerticalSpanUvs(mesh, BASE_CORE_Y_MIN, BASE_CORE_Y_SPAN, disposableSink);
   }
   if (lightRole === 2) {
-    return bakeVerticalSpanUvs(mesh, BASE_PETAL_Y_MIN, BASE_PETAL_Y_SPAN, disposableSink);
+    return bakeVerticalSpanUvs(mesh, BASE_PETAL_Y_MIN, BASE_PETAL_Y_SPAN, disposableSink, lightRole);
   }
   if (lightRole === 16) {
-    return bakeVerticalSpanUvs(mesh, OUTPOST_BAR_Y_MIN, OUTPOST_BAR_Y_SPAN, disposableSink);
+    return bakeVerticalSpanUvs(mesh, OUTPOST_BAR_Y_MIN, OUTPOST_BAR_Y_SPAN, disposableSink, lightRole);
   }
   if ((lightRole === 1 || lightRole === 14) && slot >= 0 && slot <= 4) {
     return bakeEnergyRuneBladeUvs(mesh, slot, disposableSink);
@@ -421,6 +427,14 @@ export function prepareInteractivePropLightTarget(
     cloned.roughness = lightRole === 14 ? 0.24 : 0.22;
     cloned.metalness = 0.02;
     cloned.envMapIntensity = lightRole === 14 ? 0.28 : 0.55;
+    cloned.needsUpdate = true;
+  } else if (lightRole === 5 || lightRole === 6) {
+    cloned.emissiveMap = guideLens();
+    disposableSink.push(cloned.emissiveMap);
+    tagDynamicEmissiveCacheKey(cloned);
+    cloned.roughness = 0.32;
+    cloned.metalness = 0;
+    cloned.envMapIntensity = 0.28;
     cloned.needsUpdate = true;
   } else if (lightRole === 7) {
     // Milky frosted polycarbonate 36-slot outer ring: broad matte diffuse scatter even when unlit

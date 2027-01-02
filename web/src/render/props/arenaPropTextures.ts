@@ -31,7 +31,7 @@ export const CORE_UNLIT_FROSTED = new THREE.Color(0.145, 0.152, 0.165);
 export const CRYSTAL_GLASS_TINT = new THREE.Color(0.055, 0.078, 0.105);
 
 /**
- * Double-buffered 4x64 RGBA `DataTexture` strip for vertical HP fill columns (`role 2, 3, 16`).
+ * Double-buffered 32x64 RGBA `DataTexture` strip for vertical HP fill columns (`role 2, 3, 16`).
  * Ping-pong pixel buffers under one texture per strip. Its ID is part of the WebGPU
  * program cache key, so replacing the texture on damage would rebuild the render object.
  */
@@ -99,7 +99,7 @@ function makeLinearDataTexture(
 }
 
 export function createHpDataStrip(disposableSink: Array<{ dispose(): void }>): HpDataStrip {
-  const width = 4;
+  const width = 32;
   const height = 64;
   const buf0 = new Uint8Array(width * height * 4);
   const buf1 = new Uint8Array(width * height * 4);
@@ -151,11 +151,16 @@ export function updateHpDataStrip(
         : Math.pow(2, -40 * Math.max(0, heightNorm - clamped)) * 0.08;
     }
 
-    // Grayscale vertical fill and waterline bleed, tinted with the team's material.emissive.
+    // The vertical fill is shared by all channels. Preserve the saturated
+    // perimeter around a narrow line of hot diodes on the two strip types.
     const byte = Math.round(THREE.MathUtils.clamp(lit + bleed, 0, 1) * 255);
     for (let x = 0; x < w; x++) {
       const idx = (y * w + x) * 4;
-      data[idx] = data[idx + 1] = data[idx + 2] = byte;
+      const lateral = Math.abs((x + 0.5) * 2 / w - 1);
+      const line = withHotCore ? 0 : 1 - THREE.MathUtils.smoothstep(lateral, 0.08, 0.58);
+      data[idx] = withHotCore || team === 0 ? byte : Math.round(byte * (0.05 + 0.95 * line));
+      data[idx + 1] = withHotCore ? byte : Math.round(byte * (0.1 + 0.9 * line));
+      data[idx + 2] = withHotCore || team === 1 ? byte : Math.round(byte * (0.04 + 0.96 * line));
       data[idx + 3] = 255;
     }
   }
@@ -230,11 +235,11 @@ export function updateCrystalSleeveStrip(
         (level > 0.94 ? Math.pow(2, -16 * (1 - heightNorm)) * 0.18 : 0);
     }
 
-    const scatter = THREE.MathUtils.clamp((0.18 * lit + 0.14 * bleed + endCouple) * visScale, 0, 1);
+    const scatter = THREE.MathUtils.clamp((0.58 * lit + 0.30 * bleed + endCouple) * visScale, 0, 1);
     const eByte = Math.round(scatter * 255);
 
     const alphaNorm = THREE.MathUtils.clamp(
-      0.24 + 0.14 * lit + 0.08 * bleed + 0.22 * endCouple,
+      0.24 + 0.28 * lit + 0.12 * bleed + 0.22 * endCouple,
       0.22,
       0.72,
     );

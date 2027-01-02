@@ -1,3 +1,4 @@
+import { DEFAULT_VENUE_ID } from '@/contracts/ISimulationSession';
 import type * as THREE from 'three';
 import type { RenderQualityConfig } from '@/contracts';
 import type { AssetModelLoader } from './AssetModelLoader';
@@ -15,7 +16,7 @@ export {
   disposeSceneGeometriesAndMaterials, type ArenaEnvMaterialBuckets, type EnvMapBindableMaterial,
 } from './lighting/EnvironmentMaterials';
 
-export const DEFAULT_STUDIO_HDR = 'environments/default_studio/env.hdr';
+export const DEFAULT_VENUE_HDR = `environments/${DEFAULT_VENUE_ID}/env.hdr`;
 export const DEFAULT_SCENE_ENV_INTENSITY = 0.22;
 
 export interface PmremRenderTargetLike {
@@ -55,6 +56,7 @@ export class ArenaEnvironmentAndLighting {
   private readonly lights: ArenaLights;
   private pmremRenderTarget: PmremRenderTargetLike | null = null;
   private activePmremGenerator: PmremGeneratorLike | null = null;
+  private environmentKey: string | null = null;
   private readonly retiredTargets = new Map<PmremRenderTargetLike, () => void>();
   private onEnvironmentChanged?: (envMap: THREE.Texture | null) => void;
   private lastPlanarReflections = true;
@@ -99,11 +101,15 @@ export class ArenaEnvironmentAndLighting {
 
   initEnvironment(
     pmremGenerator: PmremGeneratorLike | null,
-    envHdrPath = DEFAULT_STUDIO_HDR,
+    envHdrPath = DEFAULT_VENUE_HDR,
+    key = envHdrPath,
   ): void {
     if (!pmremGenerator || this.disposed) return;
+    // Identical probes in independent bundles share one bake. Replacing envMap.id recompiles WebGPU materials.
+    if (pmremGenerator === this.activePmremGenerator && key === this.environmentKey) return;
     const epoch = ++this.envEpoch;
     this.activePmremGenerator = pmremGenerator;
+    this.environmentKey = key;
     this.initialHdrSettled = false;
 
     if (!envHdrPath) {
@@ -128,6 +134,7 @@ export class ArenaEnvironmentAndLighting {
             '[ArenaEnvironmentAndLighting] Cached HDR PMREM bake failed, falling back to procedural studio IBL:',
             err,
           );
+          this.environmentKey = null;
           this.bakeProceduralFallback(pmremGenerator);
           this.initialHdrSettled = true;
           this.initialHdrReadyPromise = Promise.resolve(false);
@@ -155,6 +162,7 @@ export class ArenaEnvironmentAndLighting {
         if (this.disposed || epoch !== this.envEpoch) return false;
         const img = hdr?.image as { width?: number; height?: number } | undefined;
         if (!hdr || (img && (img.width === 0 || img.height === 0))) {
+          this.environmentKey = null;
           if (!this.pmremRenderTarget) {
             this.bakeProceduralFallback(pmremGenerator);
           }
@@ -172,8 +180,9 @@ export class ArenaEnvironmentAndLighting {
         return true;
       } catch (err) {
         console.warn('[ArenaEnvironmentAndLighting] HDR PMREM upgrade failed, keeping procedural studio IBL:', err);
-        if (!this.disposed && epoch === this.envEpoch && !this.pmremRenderTarget) {
-          this.bakeProceduralFallback(pmremGenerator);
+        if (!this.disposed && epoch === this.envEpoch) {
+          this.environmentKey = null;
+          if (!this.pmremRenderTarget) this.bakeProceduralFallback(pmremGenerator);
         }
         return false;
       } finally {
@@ -184,6 +193,10 @@ export class ArenaEnvironmentAndLighting {
     })();
 
     this.initialHdrReadyPromise = hdrUpgradePromise;
+  }
+
+  selectEnvironment({ path, key }: { path: string; key: string }): void {
+    this.initEnvironment(this.activePmremGenerator, path, key);
   }
 
   /**

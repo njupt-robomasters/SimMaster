@@ -85,7 +85,7 @@ beforeEach(() => {
       savedAtMs: 1_700_000_000_000,
       screen: 'menu',
       arenaId: 'rmuc2027_7v7',
-      venueId: 'default_studio',
+      venueId: 'shenzhen_bay_sports_center_gymnasium',
       selectedProfileId: 'wheel_leg',
       selectedTeam: 'red',
       selectedRobotId: 3,

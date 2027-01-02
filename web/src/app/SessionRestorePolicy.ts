@@ -1,4 +1,5 @@
-import type { AssetManifest } from '@/contracts';
+import { venueForArena, type AssetManifest } from '@/contracts';
+import { resolveVenueBundleId } from './runtime/bundleCatalogResolver';
 import type {
   BootRestoreDecision,
   EvaluateBootRestoreOptions,
@@ -90,13 +91,10 @@ export function getRequiredBundleIdsForSession(
     seeds.push(arenaBundle);
   }
 
+  const venueBundle = resolveVenueBundleId(venueForArena(state.arenaId, state.venueId), manifest);
+  if (venueBundle) seeds.push(venueBundle);
+
   if (state.screen === 'arena') {
-    if (state.venueId !== 'none') {
-      const venueBundle = `venue_${state.venueId}`;
-      if (manifest.bundles[venueBundle]) {
-        seeds.push(venueBundle);
-      }
-    }
     const robotBundle = `robot_${state.selectedProfileId}`;
     if (manifest.bundles[robotBundle]?.kind === 'robot') {
       seeds.push(robotBundle);

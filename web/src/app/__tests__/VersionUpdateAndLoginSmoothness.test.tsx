@@ -62,9 +62,9 @@ function makeTestManifest(appVersion = '0.14.0', fieldVersion = 'v2'): AssetMani
       contentType: 'application/json',
     },
     {
-      path: 'environments/default_studio/stadium.glb',
+      path: 'environments/shenzhen_bay_sports_center_gymnasium/stadium.glb',
       body: 'venue-studio-glb-payload',
-      bundleId: 'venue_default_studio',
+      bundleId: 'venue_shenzhen_bay_sports_center_gymnasium',
       stage: 1 as const,
       contentType: 'model/gltf-binary',
     },
@@ -107,13 +107,13 @@ function makeTestManifest(appVersion = '0.14.0', fieldVersion = 'v2'): AssetMani
         fileCount: countFiles('core'),
         dependencies: [],
       },
-      venue_default_studio: {
-        id: 'venue_default_studio',
-        labelKey: 'venue.default_studio.label',
+      venue_shenzhen_bay_sports_center_gymnasium: {
+        id: 'venue_shenzhen_bay_sports_center_gymnasium',
+        labelKey: 'venue.shenzhen_bay_sports_center_gymnasium.label',
         stage: 1,
         kind: 'venue',
-        totalBytes: sumBytes('venue_default_studio'),
-        fileCount: countFiles('venue_default_studio'),
+        totalBytes: sumBytes('venue_shenzhen_bay_sports_center_gymnasium'),
+        fileCount: countFiles('venue_shenzhen_bay_sports_center_gymnasium'),
         dependencies: ['core'],
       },
       arena_rmuc2027_7v7: {
@@ -123,7 +123,7 @@ function makeTestManifest(appVersion = '0.14.0', fieldVersion = 'v2'): AssetMani
         kind: 'arena',
         totalBytes: sumBytes('arena_rmuc2027_7v7'),
         fileCount: countFiles('arena_rmuc2027_7v7'),
-        dependencies: ['core', 'venue_default_studio'],
+        dependencies: ['core', 'venue_shenzhen_bay_sports_center_gymnasium'],
       },
     },
     files,
@@ -241,7 +241,7 @@ describe('Clean-Slate Version Update, MCU Runtime Telemetry & Zero-Freeze Robot 
         savedAtMs: Date.now(),
         screen: 'arena',
         arenaId: 'rmuc2027_7v7',
-        venueId: 'default_studio',
+        venueId: 'shenzhen_bay_sports_center_gymnasium',
         selectedProfileId: 'wheel_leg',
         selectedTeam: 'red',
         selectedRobotId: 3,
@@ -386,7 +386,7 @@ describe('Clean-Slate Version Update, MCU Runtime Telemetry & Zero-Freeze Robot 
       savedAtMs: Date.now(),
       screen: 'menu',
       arenaId: 'rmuc2027_7v7',
-      venueId: 'default_studio',
+      venueId: 'shenzhen_bay_sports_center_gymnasium',
       selectedProfileId: 'wheel_leg',
       selectedTeam: 'red',
       selectedRobotId: 3,
@@ -519,7 +519,7 @@ describe('Clean-Slate Version Update, MCU Runtime Telemetry & Zero-Freeze Robot 
       initialProfileId: 'tunnel_sentry',
       initialRobotId: 4,
     });
-    await session.startArena('rmuc2027_7v7', 'default_studio', 'tunnel_sentry', 4);
+    await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'tunnel_sentry', 4);
     session.setControlSource('mcu');
     let hilPoseListener: ((pose: McuHilPosePayload) => void) | null = null;
     const mockBackend: IRenderBackend = {
@@ -681,7 +681,7 @@ describe('Clean-Slate Version Update, MCU Runtime Telemetry & Zero-Freeze Robot 
       visualReadyTimeoutMs: 200,
       registerGlobalDiag: false,
     });
-    await runtime.session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 0, 3);
+    await runtime.session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 0, 3);
 
     // Mock multiplayer connected state & selectSeat spy
     const selectSeatSpy = vi.fn(() => ({ ok: true }));
@@ -720,7 +720,7 @@ describe('Clean-Slate Version Update, MCU Runtime Telemetry & Zero-Freeze Robot 
     useAppStore.setState({
       screen: 'arena',
       arenaId: 'rmuc2027_7v7',
-      venueId: 'default_studio',
+      venueId: 'shenzhen_bay_sports_center_gymnasium',
       selectedTeam: 'spectator',
       selectedRobotId: 0,
       selectedProfileId: 'wheel_leg',

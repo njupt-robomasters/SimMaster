@@ -533,7 +533,7 @@ it.each([webgpu, webgl, native] as const)('commits only the last menu venue when
   ready.mockClear();
   let finish!: () => void;
   front.loadArena.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));
-  onArena(arenaId, venueId === 'none' ? 'default_studio' : 'none');
+  onArena(arenaId, venueId === 'none' ? 'shenzhen_bay_sports_center_gymnasium' : 'none');
   onArena(arenaId, venueId);
   tick();
   expect(ready).not.toHaveBeenCalled();

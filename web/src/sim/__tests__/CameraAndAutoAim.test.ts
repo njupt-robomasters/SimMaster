@@ -112,7 +112,7 @@ describe('CameraStateMachine — Native 1-5 Numbering, OrbitMenu & SpectatorCame
     });
     try {
       expect(session.getLatestRenderFrame().mainCamera.fovDeg).toBe(82);
-      await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3, 1);
+      await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3, 1);
       expect(session.getLatestRenderFrame().mainCamera.fovDeg).toBe(82);
       session.setRenderQuality({ cameraFovDeg: 91 });
       session.stepFrame(0.016);
@@ -425,7 +425,7 @@ describe('WebSimpleAutoAim & WebLocalSession Driving Mode Gate', () => {
     const flightTimes: number[] = [];
     try {
       for (const arena of ['rmuc2027_7v7', 'rmul2027_3v3'] as const) {
-        await session.startArena(arena, 'default_studio', 'wheel_leg', 1);
+        await session.startArena(arena, 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 1);
         if (speed !== 16) session.setRobotParameters({ projectileMuzzleSpeedMps: speed });
         session.pushInput(idleInput(1, { fireSecondary: true }));
         session.stepFrame(0.02);
@@ -463,7 +463,7 @@ describe('WebSimpleAutoAim & WebLocalSession Driving Mode Gate', () => {
 
   it('COMPLETELY blocks robot driving/firing/gimbal in Camera Modes 3/4/5 and publishes autoAimTelemetry in Modes 1-2', async () => {
     const session = new WebLocalSession({ enableWasmWorker: false, autoRunLoop: false });
-    await session.startArena('rmul2027_1v1', 'default_studio', 'wheel_leg', 3);
+    await session.startArena('rmul2027_1v1', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3);
 
     const fb = session.getPhysicsBridge().getFallbackWorld();
     const startRobot = { ...fb.getRobotState(3)!.position };
@@ -910,7 +910,7 @@ describe('WebSimpleAutoAim & WebLocalSession Driving Mode Gate', () => {
 
     // 5. End-to-end WebLocalSession.setRobotParameters({ autoAimFovDeg }) takes immediate effect!
     const session = new WebLocalSession({ enableWasmWorker: false, autoRunLoop: false });
-    await session.startArena('rmul2027_1v1', 'default_studio', 'wheel_leg', 3);
+    await session.startArena('rmul2027_1v1', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3);
     session.applyRefereeCommand('force_login_robot', 103);
     const fb = session.getPhysicsBridge().getFallbackWorld();
 
@@ -938,7 +938,7 @@ describe('WebSimpleAutoAim & WebLocalSession Driving Mode Gate', () => {
 
   it('enforces strict RMB auto-aim fire gate (blocks when unlocked/slewing, fires reliably once converged on stationary/moving/spinning robots & outpost, and manual fires without RMB)', async () => {
     const session = new WebLocalSession({ enableWasmWorker: false, autoRunLoop: false });
-    await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3);
+    await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3);
     session.applyRefereeCommand('skip-to-match');
     const referee = session.getRefereeEngine();
     referee.updateField(new Map([[3, { x: 12, y: 5.5, z: 0 }]]));

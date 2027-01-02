@@ -1,6 +1,7 @@
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import { I18nProvider } from '@/i18n';
 import type { MatchSnapshot, RenderStats, SimPerformanceStats } from '@/contracts';
 import {
   CUSTOM_COOLING_RATE_MAX,
@@ -198,7 +199,7 @@ describe('RefereePrecisionControls — Host/Admin Precision Referee, Spawn & Sco
 
   it('force-logs in an offline/removed robot at spawn in WebLocalSession so player can shoot and damage it', async () => {
     const session = new WebLocalSession({ enableWasmWorker: false, autoRunLoop: false });
-    await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3);
+    await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3);
 
     const ref = session.getRefereeEngine();
     const fallback = session.getPhysicsBridge().getFallbackWorld();
@@ -242,7 +243,7 @@ describe('RefereePrecisionControls — Host/Admin Precision Referee, Spawn & Sco
 
   it('clears ALL custom HP / maxHp / powerLimit / forced-login overrides on global reset_match', async () => {
     const session = new WebLocalSession({ enableWasmWorker: false, autoRunLoop: false });
-    await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3);
+    await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3);
 
     session.applyRefereeCommand('set_max_hp', 3, 1200);
     session.applyRefereeCommand('set_hp', 3, 500);
@@ -275,7 +276,7 @@ describe('RefereePrecisionControls — Host/Admin Precision Referee, Spawn & Sco
 
   it('teleports both local and remote robots back to official spawn via teleport_spawn in WebLocalSession', async () => {
     const session = new WebLocalSession({ enableWasmWorker: false, autoRunLoop: false });
-    await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3);
+    await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3);
 
     const fallback = session.getPhysicsBridge().getFallbackWorld();
     const origLocal = fallback.getRobotState(3)!;
@@ -354,23 +355,24 @@ describe('RefereePrecisionControls — Host/Admin Precision Referee, Spawn & Sco
     const ctxMenu = { meta: blue3Meta, pos: { left: 200, top: 140 } };
 
     // Host/Admin sees ordered precision controls: Upright+ForceLogin/Spawn -> Cards -> Level -> 5 direct inputs (NO ± steppers, NO Reset Match)
+    const hostMenu = React.createElement(ScoreboardPopovers, {
+      snapshot,
+      canManageRoom: true,
+      localRobotId: 3,
+      hoverInfo: null,
+      ctxMenu,
+      valEditor: null,
+      roundEditor: null,
+      onCloseCtxMenu: () => {},
+      onCloseValEditor: () => {},
+      onCloseRoundEditor: () => {},
+      onValDraftChange: () => {},
+      onCommitValEditor: () => {},
+      onRoundEditorChange: () => {},
+      onCommitRoundEditor: () => {},
+    });
     const hostHtml = renderToStaticMarkup(
-      React.createElement(ScoreboardPopovers, {
-        snapshot,
-        canManageRoom: true,
-        localRobotId: 3,
-        hoverInfo: null,
-        ctxMenu,
-        valEditor: null,
-        roundEditor: null,
-        onCloseCtxMenu: () => {},
-        onCloseValEditor: () => {},
-        onCloseRoundEditor: () => {},
-        onValDraftChange: () => {},
-        onCommitValEditor: () => {},
-        onRoundEditorChange: () => {},
-        onCommitRoundEditor: () => {},
-      }),
+      React.createElement(I18nProvider, { language: 'zh-CN', children: hostMenu }),
     );
     expect(hostHtml).toContain('data-robot-context-menu');
     expect(hostHtml).not.toContain('重置该车');

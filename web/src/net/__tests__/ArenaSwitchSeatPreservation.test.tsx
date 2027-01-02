@@ -162,7 +162,7 @@ describe('Solo Arena Switch — Seat Preservation & Fallback', () => {
     const mp = manager();
     try {
       wireSoloRuntime(session, mp);
-      await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3, 2);
+      await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3, 2);
       const st = useAppStore.getState();
       st.setScreen('arena');
       st.setArenaId('rmuc2027_7v7');
@@ -226,7 +226,7 @@ describe('Solo Arena Switch — Seat Preservation & Fallback', () => {
     const mp = manager();
     try {
       wireSoloRuntime(session, mp);
-      await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 1, 1);
+      await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 1, 1);
       const st = useAppStore.getState();
       st.setScreen('arena');
       st.setArenaId('rmuc2027_7v7');
@@ -267,7 +267,7 @@ describe('Solo Arena Switch — Seat Preservation & Fallback', () => {
     const mp = manager();
     try {
       wireSoloRuntime(session, mp);
-      await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 4, 1);
+      await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 4, 1);
       const st = useAppStore.getState();
       st.setScreen('arena');
       st.setArenaId('rmuc2027_7v7');
@@ -341,9 +341,9 @@ describe('Multiplayer Arena Switch — Host + Guests Seat Preservation & Sentry 
     const guest2Bridge = new MultiplayerSessionBridge(guest2Mgr, guest2Session, { enableFallbackTimer: false, nowFn });
 
     try {
-      await hostSession.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3, 1);
-      await guest1Session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 103, 2);
-      await guest2Session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 104, 1);
+      await hostSession.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3, 1);
+      await guest1Session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 103, 2);
+      await guest2Session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 104, 1);
 
       hostBridge.start();
       guest1Bridge.start();
@@ -363,7 +363,7 @@ describe('Multiplayer Arena Switch — Host + Guests Seat Preservation & Sentry 
       await hostMgr.hostRoom({
         roomName: 'WT33 Seat Keep 7V7',
         arenaId: 'rmuc2027_7v7',
-        venueId: 'default_studio',
+        venueId: 'shenzhen_bay_sports_center_gymnasium',
         roomCode: '337733',
         rules: { ...DEFAULT_LOBBY_RULES, allowManualSentryControl: true },
         role: 0,
@@ -503,7 +503,7 @@ describe('Multiplayer Arena Switch — Host + Guests Seat Preservation & Sentry 
       await hostMgr.hostRoom({
         roomName: 'WT33 Sentry Keep',
         arenaId: 'rmuc2027_7v7',
-        venueId: 'default_studio',
+        venueId: 'shenzhen_bay_sports_center_gymnasium',
         roomCode: '337707',
         rules: { ...DEFAULT_LOBBY_RULES, allowManualSentryControl: true },
         role: 0,

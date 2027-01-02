@@ -132,7 +132,8 @@ describe('WebGL2 ThreePostPipeline bypass and toggle lifecycle', () => {
 
       draw(backend, low);
       expect(lastRenderer.render).toHaveBeenCalledTimes(1);
-      expect(lastRenderer.toneMapping).toBe(THREE.ACESFilmicToneMapping);
+      expect(lastRenderer.toneMapping).toBe(THREE.CustomToneMapping);
+      expect(THREE.ShaderChunk.tonemapping_pars_fragment).toContain('vec3 lit = emitterColor(');
       expect(lastRenderer.outputColorSpace).toBe(THREE.SRGBColorSpace);
       expect(composerRenderSpy).not.toHaveBeenCalled();
       expect(createPostSpy).not.toHaveBeenCalled();

@@ -23,7 +23,7 @@ it('normalizes menu props independently of the lens and never overrides an empty
     menuOrbit: true,
     timestampMs: 0,
     arenaId: 'rmuc2027_7v7',
-    venueId: 'default_studio',
+    venueId: 'shenzhen_bay_sports_center_gymnasium',
     cameraMode: 3,
     mainCamera: {
       position: { x: 10, y: 10, z: 6 },
@@ -86,7 +86,7 @@ it('FIX #4: ArenaViewportController overlaps backend.init with waitForBootAssets
   useAppStore.setState({
     screen: 'arena',
     arenaId: 'rmuc2027_7v7',
-    venueId: 'default_studio',
+    venueId: 'shenzhen_bay_sports_center_gymnasium',
     selectedProfileId: 'wheel_leg',
   });
 
@@ -262,7 +262,7 @@ it('pauses rendering during arena switches, prewarms, and commits only after two
   useAppStore.setState({
     screen: 'arena',
     arenaId: 'rmuc2027_7v7',
-    venueId: 'default_studio',
+    venueId: 'shenzhen_bay_sports_center_gymnasium',
     selectedProfileId: 'wheel_leg',
   });
 
@@ -355,7 +355,7 @@ it('pauses rendering during arena switches, prewarms, and commits only after two
       getLatestRenderFrame: () => ({
         timestampMs: 100,
         arenaId: currentSessionArena,
-        venueId: 'default_studio',
+        venueId: 'shenzhen_bay_sports_center_gymnasium',
         cameraMode: 3,
         mainCamera: {
           position: { x: 1, y: 2, z: 3 },
@@ -385,12 +385,12 @@ it('pauses rendering during arena switches, prewarms, and commits only after two
       expect(mockBackend.prewarmSceneAsync).toHaveBeenCalledTimes(1);
     });
     // A duplicate assets-ready event cannot bypass either frame.
-    arenaReadyCb!('rmuc2027_7v7', 'default_studio');
+    arenaReadyCb!('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium');
     expect(mockRuntime.invalidateArenaVisualReady).not.toHaveBeenCalled();
     ctrl.stepFrameTick(16);
     expect(notifyVisualReady).not.toHaveBeenCalled();
     ctrl.stepFrameTick(36);
-    expect(notifyVisualReady).toHaveBeenCalledWith('rmuc2027_7v7', 'default_studio');
+    expect(notifyVisualReady).toHaveBeenCalledWith('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium');
     expect(mockBackend.ensureRobotModel).toHaveBeenCalledTimes(1);
 
     // Now trigger an arena switch to 3V3 while 60Hz ticks continue firing
@@ -398,7 +398,7 @@ it('pauses rendering during arena switches, prewarms, and commits only after two
     progressReports.length = 0;
     notifyVisualReady.mockClear();
     expect(arenaReadyCb).toBeDefined();
-    arenaReadyCb!('rmul2027_3v3', 'default_studio');
+    arenaReadyCb!('rmul2027_3v3', 'shenzhen_bay_sports_center_gymnasium');
 
     await vi.waitFor(() => {
       expect(switchLoadCount).toBe(1);
@@ -429,9 +429,9 @@ it('pauses rendering during arena switches, prewarms, and commits only after two
     expect(notifyVisualReady).not.toHaveBeenCalled();
     ctrl.stepFrameTick(116);
     expect(renderCalls).toHaveLength(2);
-    expect(renderCalls[0]).toEqual({ arenaId: 'rmul2027_3v3', venueId: 'default_studio' });
-    expect(notifyVisualReady).toHaveBeenCalledWith('rmul2027_3v3', 'default_studio');
-    expect(visualReadyKeys[visualReadyKeys.length - 1]).toBe('rmul2027_3v3|default_studio');
+    expect(renderCalls[0]).toEqual({ arenaId: 'rmul2027_3v3', venueId: 'shenzhen_bay_sports_center_gymnasium' });
+    expect(notifyVisualReady).toHaveBeenCalledWith('rmul2027_3v3', 'shenzhen_bay_sports_center_gymnasium');
+    expect(visualReadyKeys[visualReadyKeys.length - 1]).toBe('rmul2027_3v3|shenzhen_bay_sports_center_gymnasium');
 
     ctrl.dispose();
   } finally {

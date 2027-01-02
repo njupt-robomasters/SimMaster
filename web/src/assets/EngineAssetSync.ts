@@ -1,3 +1,4 @@
+import { DEFAULT_VENUE_ID } from '@/contracts/ISimulationSession';
 import type {
   AssetFileEntry, AssetManifest, EngineAssetPlan, EngineAssetTransport,
 } from '@/contracts';
@@ -53,9 +54,10 @@ async function buildPlan(selection: EngineAssetSelection, signal: AbortSignal) {
       roots.push(local.ecu.bundleId);
     }
     const included = new Set(resolveDependencies(manifest, roots));
-    // Native rendering needs an HDR even with venue geometry turned off.
+    // A geometry-free plan needs the default probe, independent of catalog order.
     const fallbackEnv = manifest.files.some(f => included.has(f.bundleId) && f.path.endsWith('.hdr'))
-      ? undefined : manifest.venues?.find(venue => venue.envPath)?.envPath;
+      ? undefined : manifest.venues?.find(venue => venue.id === 'none')?.envPath
+        ?? manifest.venues?.find(venue => venue.id === DEFAULT_VENUE_ID)?.envPath;
     for (const file of manifest.files) {
       const { path, sha256, sizeBytes } = file;
       if (path.startsWith('robots/shared/')) {

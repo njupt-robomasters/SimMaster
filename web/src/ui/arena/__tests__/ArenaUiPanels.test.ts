@@ -739,7 +739,7 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
             savedAtMs: Date.now(),
             screen: 'menu',
             arenaId: 'rmuc2027_7v7',
-            venueId: 'default_studio',
+            venueId: 'shenzhen_bay_sports_center_gymnasium',
             selectedProfileId: 'wheel_leg',
             selectedTeam: 'red',
             selectedRobotId: 3,
@@ -1450,7 +1450,7 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
       roomName: 'Room',
       status: 'connected',
       arenaId: 'rmul2027_3v3',
-      venueId: 'default_studio',
+      venueId: 'shenzhen_bay_sports_center_gymnasium',
       format: '3V3',
       hasPassword: false,
       localConnectionPath: 'ipv4',
@@ -1460,13 +1460,13 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
       hostUid: null, ownerUid: null, epoch: 1,
       lastError: null,
     });
-    expect(switchPreviewMock).toHaveBeenCalledWith('rmul2027_3v3', 'default_studio');
+    expect(switchPreviewMock).toHaveBeenCalledWith('rmul2027_3v3', 'shenzhen_bay_sports_center_gymnasium');
     // Remote arena sync awaits preview/asset preload before invoking session.startArena.
     await Promise.resolve();
     await Promise.resolve();
     expect(startArenaMock).toHaveBeenCalledWith(
       'rmul2027_3v3',
-      'default_studio',
+      'shenzhen_bay_sports_center_gymnasium',
       'wheel_leg',
       3,
       expect.anything(),

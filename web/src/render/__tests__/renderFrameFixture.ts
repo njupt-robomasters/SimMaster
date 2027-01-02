@@ -4,7 +4,7 @@ export function createSampleFrame(arenaId = 'rmuc2027_7v7'): RenderFrameState {
   return {
     timestampMs: 1234,
     arenaId,
-    venueId: 'default_studio',
+    venueId: 'shenzhen_bay_sports_center_gymnasium',
     cameraMode: 3,
     mainCamera: {
       position: { x: 8, y: -6, z: 4 },

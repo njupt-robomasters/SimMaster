@@ -2,6 +2,7 @@ import { initialWebBackend } from '@/app/WebGpuRecovery';
 import { isMobileArena } from '@/app/PhoneViewport';
 import {
   DEFAULT_LOBBY_RULES,
+  DEFAULT_VENUE_ID,
   DEFAULT_WEB_CAPABILITIES,
   NATIVE_KEY_BINDINGS,
   type ControlLeaseState,
@@ -155,7 +156,7 @@ export function createInitialDataState(hydrateFromStorage = false): AppStoreData
     venueCatalog: DEFAULT_VENUES.map((v) => ({ ...v })),
     robotCatalog: DEFAULT_ROBOTS.map((r) => ({ ...r, roles: [...r.roles], capabilitySlots: [...r.capabilitySlots] })),
     arenaId: initialArenaId,
-    venueId: hydrated?.venueId ?? 'default_studio',
+    venueId: hydrated?.venueId ?? DEFAULT_VENUE_ID,
     selectedProfileId: hydrated?.selectedProfileId ?? DEFAULT_ROBOTS[0].profileId,
     selectedTeam: hydrated?.selectedTeam ?? 'red',
     selectedRobotId: hydrated?.selectedRobotId ?? 3,

@@ -125,7 +125,6 @@ void Scene::Impl::resize(unsigned ow, unsigned oh) {
     deferred[0].resources.Release();
     deferred[1].resources.Release();
     meterPass.resources.Release();
-    bloomPass.resources.Release();
     bloomMips = {};
     output.resources.Release();
     debug.resources.Release();
@@ -142,14 +141,7 @@ void Scene::Impl::resize(unsigned ow, unsigned oh) {
         smaaEdges.Release();
         smaaBlend.Release();
     }
-    auto clearFwd = [](MaterialBindings &mb) {
-        mb.forwardMaterials.clear();
-        mb.tracedMaterials[0].clear();
-        mb.tracedMaterials[1].clear();
-    };
-    clearFwd(venueBindings);
-    clearFwd(robotBindings);
-    for (auto &[_, entry] : arenaCache) clearFwd(entry->bindings);
+    releaseLightingBindings();
 
     const bool needFullGbuf = (rt >= 2 || raw.visibility || (quality.pbr && quality.samples == 1));
     if (needFullGbuf) allocateGeometry(width, height);

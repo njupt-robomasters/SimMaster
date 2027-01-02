@@ -32,7 +32,7 @@ struct CliArgs {
     int rt = -1; // -1 = auto
     int camera = 1;
     int view = 1;
-    int venue = 0;
+    std::string venueId;
     int detailPanel = 0; // 1=quality, 2=ray, 3=imaging
     int hintPreview = 0;
     int propsPanel = -1; // 0..4 opens props panel on that tab

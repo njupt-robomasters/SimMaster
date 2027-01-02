@@ -254,8 +254,7 @@ float4 DebugPS(Screen s):SV_Target {
 float4 OutputPS(Screen s):SV_Target {
     int3 pixel=int3(s.pos.xy,0);
     float3 c=finiteColor(Hdr.Load(pixel).rgb)*optics.x*meterGain();
-    float3 b=optics.y>0 ? tent(s.uv)*1.38 : 0.;
-    c+=finiteColor(b)*optics.y;
+    if(optics.y>0) c+=finiteColor(tent(s.uv)*1.38)*optics.y;
     c*=float3(1.+colorGrade.x,1.-colorGrade.w,1.-colorGrade.x);
     if (!calibratedCamera() && settings.y==1.) {
         // Match the primary meter to the AgX middle-grey exposure across Broadcast, FPV and Custom.

@@ -345,12 +345,7 @@ void RobotGpuAsset::load(IRenderDevice *device, IDeviceContext *context, const f
     robot.loaded = true;
 }
 
-void VenueGpuAsset::load(IRenderDevice *device, IDeviceContext *context, const fs::path &file,
-                         const LoadProgressCallback &onProgress) {
-    if (file.empty() || !fs::is_regular_file(file)) return;
-    if (onProgress) onProgress("load_venue", "splash.LoadingArenaAndProps", 30);
-
-    const bool trace = deviceSupportsInlineRt(device);
+void VenueGpuAsset::load(IRenderDevice *device, IDeviceContext *context, const fs::path &file) {
     std::vector<Vertex> vertexData;
     std::vector<Uint32> indexData;
     TextureCache cache;
@@ -362,7 +357,7 @@ void VenueGpuAsset::load(IRenderDevice *device, IDeviceContext *context, const f
     const int defaultNeutralMrTex = static_cast<int>(textures.size());
     textures.push_back(createSolidTexture(device, "Venue default neutral mr", 255, 255, 255, 255));
 
-    const SceneTextures maps{device, context, textures, cache, file.parent_path().parent_path().parent_path(), file};
+    const SceneTextures maps{device, context, textures, cache, file.parent_path(), file};
     const auto name = file.u8string();
     auto parsed = loadGltfDocument(name, "venue");
     auto *scene = parsed->scene ? parsed->scene : parsed->scenes;
@@ -371,8 +366,11 @@ void VenueGpuAsset::load(IRenderDevice *device, IDeviceContext *context, const f
     for (size_t i = 0; i < parsed->materials_count; ++i) {
         const auto &src = parsed->materials[i];
         if (!src.has_pbr_metallic_roughness) throw std::runtime_error("Missing venue PBR material");
-        auto m = readPbrFactors(src, src.normal_texture.scale);
+        auto m = readPbrFactors(src, src.normal_texture.texture ? src.normal_texture.scale : 0.f);
         maps.bind(m, src, defaultWhiteTex, defaultFlatNormalTex, defaultNeutralMrTex);
+        // Carry the hall exposure through both MSAA and the single-sample G-buffer.
+        m.factors[3] = -render::venueAlbedoScale(src.name ? src.name : "");
+        if (!src.emissive_texture.texture) m.maps[3] = defaultWhiteTex;
         materials.push_back(m);
     }
 
@@ -380,6 +378,7 @@ void VenueGpuAsset::load(IRenderDevice *device, IDeviceContext *context, const f
         for (size_t child = 0; child < node->children_count; ++child) visit(node->children[child]);
         auto *mesh = node->mesh;
         if (!mesh) return;
+        const unsigned layers = venueLayers(node);
         float world[16]{}, normalMat[9]{};
         cgltf_node_transform_world(node, world);
         const bool applyTransform = node->parent || node->has_rotation || node->has_matrix || node->has_translation || node->has_scale;
@@ -387,9 +386,8 @@ void VenueGpuAsset::load(IRenderDevice *device, IDeviceContext *context, const f
             throw std::runtime_error("Degenerate venue node transform");
         for (size_t i = 0; i < mesh->primitives_count; ++i) {
             auto &pr = mesh->primitives[i];
-            const std::string matName = pr.material && pr.material->name ? pr.material->name : "";
             const TriangleAttributes attributes{pr};
-            if (!attributes.complete())
+            if (!attributes.complete(true))
                 throw std::runtime_error("Incomplete venue triangle attributes");
             const auto base = static_cast<Uint32>(vertexData.size());
             const auto count = attributes.position->count;
@@ -407,17 +405,9 @@ void VenueGpuAsset::load(IRenderDevice *device, IDeviceContext *context, const f
                 if (local >= count) throw std::runtime_error("Invalid venue index");
                 indexData.push_back(base + static_cast<Uint32>(local));
             }
-            draw.venue = true;
-            draw.visible = matName != "Venue lamp housings" && matName != "Broadcast ceiling panels";
-            if (draw.visible) {
-                (materials[draw.material].alphaBlend ? transparentDraws : draws).push_back(draw);
-                venueTriangles += draw.count / 3;
-            }
-            if (trace && draw.visible && !materials[draw.material].alphaBlend) {
-                for (unsigned j = draw.first; j < indexData.size(); j += 3)
-                    appendRayTriangle(venueRayMesh, draw.material, vertexData, &indexData[j]);
-                venueRayTriangles += draw.count / 3;
-            }
+            draw.venueLayers = layers;
+            (materials[draw.material].alphaBlend ? transparentDraws : draws).push_back(draw);
+            venueTriangles += draw.count / 3;
         }
     };
     for (size_t index = 0; index < scene->nodes_count; ++index) visit(scene->nodes[index]);
@@ -425,9 +415,9 @@ void VenueGpuAsset::load(IRenderDevice *device, IDeviceContext *context, const f
     std::sort(draws.begin(), draws.end(), [](const Primitive &a, const Primitive &b) {
         return a.material != b.material ? a.material < b.material : a.first < b.first;
     });
-    vertexCount = static_cast<unsigned>(vertexData.size());
-    uploadGeometryBuffers(device, vertexData, indexData, trace, vertices, indices);
-    loaded = vertexCount > 0;
+    if (!loaded()) throw std::runtime_error("No venue geometry: " + name);
+    // Like Metal, use the hall probe for distant rays. The venue must never cast a shadow.
+    uploadGeometryBuffers(device, vertexData, indexData, false, vertices, indices);
     render::logMsg(render::LogLevel::Debug, "Loaded resident venue GLB: ", name,
                       " venue_tris=", venueTriangles);
 }
@@ -439,16 +429,8 @@ SharedRenderAssets::SharedRenderAssets(IRenderDevice *device, IDeviceContext *co
     const auto arenasDir = arenaDir.parent_path();
     const auto assetsRoot = arenasDir.parent_path();
 
-    const auto studio = assetsRoot / "environments" / "default_studio";
-    const auto venueFile = studio / "stadium.glb";
-    if (fs::is_regular_file(venueFile)) {
-        venue.load(device, context, venueFile, onProgress);
-    }
-
     const auto atlas = render::readBinary(assetsRoot / render::armor::Atlas);
     armorAtlas = loadImageFromMemory(device, context, render::armor::Atlas, atlas.data(), atlas.size(),
                                      false, false, &armorCoverage);
     robot.load(device, context, robotRoot, armorAtlas, onProgress);
-
-    environment = loadImage(device, context, render::asset_io::environmentPath(arenaDir), false, true);
 }

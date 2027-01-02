@@ -208,7 +208,7 @@ describe('WT-25: 2. Spectator Key Gate (O/H/I/F/N Completely Ignored When Not Lo
       initialArenaId: 'rmuc2027_7v7',
       initialRobotId: 0,
     });
-    await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 0, 3);
+    await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 0, 3);
     const initialGoldRed = session.getLatestMatchSnapshot().redGold;
     const initialGoldBlue = session.getLatestMatchSnapshot().blueGold;
 

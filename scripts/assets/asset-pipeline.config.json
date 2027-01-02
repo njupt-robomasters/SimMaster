@@ -20,6 +20,19 @@
     "quality": 85,
     "includePrefixes": ["arenas/shared/", "environments/"]
   },
+  "venues": [
+    {
+      "id": "shenzhen_bay_sports_center_gymnasium",
+      "labelKey": "venue.shenzhen_bay_sports_center_gymnasium.label",
+      "assetPath": "environments/shenzhen_bay_sports_center_gymnasium/stadium.glb",
+      "envPath": "environments/shenzhen_bay_sports_center_gymnasium/env.hdr"
+    },
+    {
+      "id": "none",
+      "labelKey": "venue.none.label",
+      "envPath": "environments/shenzhen_bay_sports_center_gymnasium/env.hdr"
+    }
+  ],
   "bundles": {
     "core": {
       "labelKey": "assetBundle.core",
@@ -55,10 +68,16 @@
       "labelKey": "arena.rmuc2027_7v7.label",
       "stage": 1,
       "kind": "arena",
-      "dependencies": ["core", "shared_arena_textures", "venue_default_studio"]
+      "dependencies": ["core", "shared_arena_textures"]
     },
-    "venue_default_studio": {
-      "labelKey": "venue.default_studio.label",
+    "venue_shenzhen_bay_sports_center_gymnasium": {
+      "labelKey": "venue.shenzhen_bay_sports_center_gymnasium.label",
+      "stage": 1,
+      "kind": "venue",
+      "dependencies": ["core", "venue_none"]
+    },
+    "venue_none": {
+      "labelKey": "venue.none.label",
       "stage": 1,
       "kind": "venue",
       "dependencies": ["core"]

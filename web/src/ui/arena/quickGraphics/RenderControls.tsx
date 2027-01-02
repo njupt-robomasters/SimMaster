@@ -6,7 +6,7 @@ import { useAppStore } from '@/store';
 import {
   applyQualityPreset, applyRayTracingMode, FPS_LIMIT_OPTIONS, getRayTracingMode, getRayTracingOptions,
   getRenderBackendOptions, invokeLocalClientWakeup, notifyDesktopClientDownload, QUALITY_PRESET_OPTIONS,
-  HANDHELD_SCALE_OPTIONS, RENDER_SCALE_OPTIONS, snapRenderScale, VENUE_OPTIONS, type RayTracingMode,
+  HANDHELD_SCALE_OPTIONS, RENDER_SCALE_OPTIONS, snapRenderScale, type RayTracingMode,
 } from '@/ui/settings/graphicsPresetUtils';
 import { NativeGpuControls, WebGpuControls } from '../GraphicsGpuControls';
 import { NativeSegmentedSelector, SM_THEME, TacticalToggleSwitch } from '../arenaTheme';
@@ -59,6 +59,7 @@ export function BackendSettings({ backend, renderStatsOverride, maxFps, handheld
   const { activeRenderBackendId, capabilities, isNativeRenderActive, selectBackend, desktopActions } = backend;
   const renderStarting = useAppStore((s) => s.renderStarting);
   const venueId = useAppStore((s) => s.venueId);
+  const venues = useAppStore((s) => s.venueCatalog);
   const setVenueId = useAppStore((s) => s.setVenueId);
   const patchRenderQuality = useAppStore((s) => s.patchRenderQuality);
   const recoveryKey = webGpuRecoveryMessageKey();
@@ -67,8 +68,12 @@ export function BackendSettings({ backend, renderStatsOverride, maxFps, handheld
   return (
     <section className="space-y-2">
       <div className="space-y-1">
-        <div className={GRAPHICS_SECTION_TITLE_CLASS}>体育馆</div>
-        <NativeSegmentedSelector<VenueId> height={25} value={venueId} options={VENUE_OPTIONS} onChange={setVenueId} />
+        <div className={GRAPHICS_SECTION_TITLE_CLASS}>{t('globalTopChrome.Stadium')}</div>
+        <NativeSegmentedSelector<VenueId>
+          className="[&>button]:basis-auto [&>button]:px-1"
+          height={25} value={venueId} onChange={setVenueId}
+          options={venues.map(({ id, labelKey }) => ({ value: id, label: t(labelKey) }))}
+        />
       </div>
 
       <div className="space-y-1">

@@ -131,37 +131,39 @@ function ImagingDetails({ renderQuality }: { renderQuality: RenderQualityConfig 
         ))}
       </div>
 
-      <div className="space-y-1.5">
-        <DetailTitle label="灯条辉光" />
-        <TacticalToggleSwitch
-          title="灯条泛光"
-          compact
-          checked={renderQuality.bloom}
-          onChange={(bloom) => patchRenderQuality({ bloom })}
-        />
-        <TacticalNumberSlider
-          label="泛光强度"
-          labelClassName="w-[76px]"
-          min={0.0}
-          max={0.45}
-          step={0.005}
-          precision={3}
-          disabled={!renderQuality.bloom}
-          value={mainImaging.bloomStrength}
-          onChange={(bloomStrength) => update({ bloomStrength })}
-        />
-        <TacticalNumberSlider
-          label="泛光阈值"
-          labelClassName="w-[76px]"
-          min={0.1}
-          max={4.0}
-          step={0.05}
-          precision={2}
-          disabled={!renderQuality.bloom}
-          value={mainImaging.bloomThreshold ?? 2.55}
-          onChange={(bloomThreshold) => update({ bloomThreshold })}
-        />
-      </div>
+      {!isHikvision && (
+        <div className="space-y-1.5">
+          <DetailTitle label="灯条辉光" />
+          <TacticalToggleSwitch
+            title="灯条泛光"
+            compact
+            checked={renderQuality.bloom}
+            onChange={(bloom) => patchRenderQuality({ bloom })}
+          />
+          <TacticalNumberSlider
+            label="泛光强度"
+            labelClassName="w-[76px]"
+            min={0.0}
+            max={0.45}
+            step={0.005}
+            precision={3}
+            disabled={!renderQuality.bloom}
+            value={mainImaging.bloomStrength}
+            onChange={(bloomStrength) => update({ bloomStrength })}
+          />
+          <TacticalNumberSlider
+            label="泛光阈值"
+            labelClassName="w-[76px]"
+            min={0.1}
+            max={4.0}
+            step={0.05}
+            precision={2}
+            disabled={!renderQuality.bloom}
+            value={mainImaging.bloomThreshold ?? 2.55}
+            onChange={(bloomThreshold) => update({ bloomThreshold })}
+          />
+        </div>
+      )}
     </div>
   );
 }

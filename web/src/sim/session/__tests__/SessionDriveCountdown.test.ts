@@ -18,7 +18,7 @@ describe('five-second countdown control gate', () => {
       const step = vi.spyOn(direct, 'step');
       const session = new WebLocalSession({ enableWasmWorker: false, controlProviders: { direct } });
       try {
-        await session.startArena(arena, 'default_studio', 'wheel_leg', 3, 1);
+        await session.startArena(arena, 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3, 1);
         const fired = vi.fn();
         session.subscribeShotFired(fired);
         session.pushInput(driving);
@@ -55,7 +55,7 @@ describe('five-second countdown control gate', () => {
     const session = new WebLocalSession({ enableWasmWorker: false });
     const sink = { sendVt13: vi.fn() };
     try {
-      await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3, 1);
+      await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3, 1);
       session.setControlSource('mcu');
       session.sendRefereeCommand('countdown-5s');
       for (const command of ['pause', 'resume']) {

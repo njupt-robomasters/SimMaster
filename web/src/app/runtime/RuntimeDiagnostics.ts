@@ -53,7 +53,7 @@ export function installRuntimeDiagnostics(deps: RuntimeDiagnosticsDeps): void {
         profileId ?? st.selectedProfileId ?? st.robotCatalog[0]?.profileId ?? '';
       await deps.startSoloSession({
         arenaId: arenaId as ArenaId,
-        venueId: arenaId === 'rmuc2027_7v7' ? 'default_studio' : 'none',
+        venueId: st.venueId,
         profileId: resolvedProfileId,
         robotId,
         team: robotId <= 0 ? 'spectator' : robotId >= 100 ? 'blue' : 'red',

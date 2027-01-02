@@ -4,7 +4,7 @@ import { WebLocalSession } from '../WebLocalSession';
 it('binds player and spectator camera mounts to the observed robot without changing ownership', async () => {
   const session = new WebLocalSession({ enableWasmWorker: false, autoRunLoop: false });
   try {
-    await session.startArena('rmul2027_1v1', 'default_studio', 'wheel_leg', 3);
+    await session.startArena('rmul2027_1v1', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3);
     session.applyRefereeCommand('force_login_robot', 103);
     session.stepFrame(0.02);
     const driver = session.getLatestRenderFrame();

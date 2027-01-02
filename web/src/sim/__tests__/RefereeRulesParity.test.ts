@@ -33,7 +33,7 @@ describe('RefereeRulesParity — 1:1 the reference simulator Referee & ArenaProp
       initialRobotId: 0,
       rng: makeDeterministicRng(),
     });
-    await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 0, 3);
+    await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 0, 3);
 
     const ref = session.getRefereeEngine();
     expect(ref.currentStage).toBe(MATCH_STAGE.NotStarted);
@@ -107,7 +107,7 @@ describe('RefereeRulesParity — 1:1 the reference simulator Referee & ArenaProp
       initialArenaId: 'rmuc2027_7v7',
       initialRobotId: 0,
     });
-    await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 0, 3);
+    await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 0, 3);
 
     const ref = session.getRefereeEngine();
 
@@ -258,7 +258,7 @@ describe('RefereeRulesParity — 1:1 the reference simulator Referee & ArenaProp
       initialArenaId: 'rmuc2027_7v7',
       initialRobotId: 0,
     });
-    await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 0, 3);
+    await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 0, 3);
     expect(session.getRefereeEngine().getTeamInternalStats('red').dartWindowSeconds).toBeNull();
     session.applyPropCommand({ type: 'setStationDoor', team: 'red', door: 1.0 });
     session.stepFrame(0.1);
@@ -323,7 +323,7 @@ describe('RefereeRulesParity — 1:1 the reference simulator Referee & ArenaProp
       initialRobotId: 3,
       rng: makeDeterministicRng(0.51),
     });
-    await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3, 1);
+    await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3, 1);
     const sRef = session.getRefereeEngine();
     expect(sRef.triggerPowerRune(3)).toBe(true);
     const firstMask = sRef.getRuneSides()[0].lit;

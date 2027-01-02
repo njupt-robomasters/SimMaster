@@ -114,7 +114,7 @@ describe('4-channel gameplay budget', () => {
     };
     const bridge = new MultiplayerSessionBridge(manager as unknown as UnifiedMultiplayerManager, session);
     try {
-      await session.startArena(arenaId, 'default_studio', 'wheel_leg', 3);
+      await session.startArena(arenaId, 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3);
       vi.useFakeTimers({ now: 0 });
       bridge.start();
       const stepSecond = () => {

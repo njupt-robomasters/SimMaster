@@ -1,3 +1,4 @@
+import { EMITTER_GLSL } from './three/EmitterToneMapping';
 import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
@@ -36,6 +37,7 @@ export const WEBGL_EMITTER_OUTPUT_FRAG = /* glsl */ `
 
   #include <tonemapping_pars_fragment>
   #include <colorspace_pars_fragment>
+  ${EMITTER_GLSL}
 
   varying vec2 vUv;
 
@@ -59,7 +61,7 @@ export const WEBGL_EMITTER_OUTPUT_FRAG = /* glsl */ `
     #elif defined(NEUTRAL_TONE_MAPPING)
       gl_FragColor.rgb = NeutralToneMapping(gl_FragColor.rgb);
     #elif defined(CUSTOM_TONE_MAPPING)
-      gl_FragColor.rgb = CustomToneMapping(gl_FragColor.rgb);
+      gl_FragColor.rgb = ACESFilmicToneMapping(gl_FragColor.rgb);
     #endif
 
     #ifdef SRGB_TRANSFER
@@ -69,17 +71,7 @@ export const WEBGL_EMITTER_OUTPUT_FRAG = /* glsl */ `
     // Match WebGPU gradedLdr emitter chroma preservation (backend/render/shaders/post.hlsl:236-243)
     // Guard pow(0.0, y) against driver NaN propagation into 5-tap RCAS.
     vec3 lin = hdrBalanced * max(uExposure, 0.0);
-    float peak = max(lin.r, max(lin.g, lin.b));
-    vec3 chroma = lin / max(peak, 0.0001);
-    float purity = 1.0 - min(chroma.r, min(chroma.g, chroma.b));
-    float emitter = smoothstep(1.1, 4.2, peak) * smoothstep(0.58, 0.94, purity);
-    vec3 chromaClamped = clamp(chroma, 0.0, 1.0);
-    vec3 chromaSrgb = mix(
-      vec3(0.0),
-      pow(max(chromaClamped, vec3(1e-6)), vec3(1.0 / 2.2)),
-      step(vec3(1e-6), chromaClamped)
-    );
-    vec3 col = mix(gl_FragColor.rgb, chromaSrgb, emitter * 0.78);
+    vec3 col = emitterColor(lin, gl_FragColor.rgb);
 
     // GPU-native gamma, saturation & contrast matching WebGPU gradedLdr bit-for-bit
     float safeGamma = max(uGamma, 0.5);

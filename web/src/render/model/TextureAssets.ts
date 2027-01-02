@@ -286,6 +286,7 @@ export class TextureAssets {
         this.resolvedHdrs.set(key, hdr);
         return hdr;
       } catch {
+        this.hdrCache.delete(key);
         return null;
       } finally {
         this.hdrInFlight.delete(key);

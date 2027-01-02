@@ -173,7 +173,6 @@ Scene::Impl::Impl(IRenderDevice *d, IDeviceContext *c, TEXTURE_FORMAT fmt, const
 
     if (quality.pbr) {
         meterPass = make("FullVS", "MeterPS", &linear, 1, false, false);
-        bloomPass = make("FullVS", "BloomPS", &linear, 1, false, false);
         output = make("FullVS", "OutputPS", &colorFormat, 1, false, false);
         if (samples > 1) {
             resolvePass = make("FullVS", "ResolvePS", &linear, 1, false, false);
@@ -183,10 +182,6 @@ Scene::Impl::Impl(IRenderDevice *d, IDeviceContext *c, TEXTURE_FORMAT fmt, const
         forward = make("ForwardVS", "ForwardPS", &colorFormat, 1, true, true, false, samples, true);
     }
 
-    if (shared.venue.loaded) {
-        createMaterialConstantBuffers(shared.venue.materials, venueBindings);
-        bindCoreMaterialsFor(shared.venue.materials, shared.venue.textures, venueBindings);
-    }
     if (shared.robot.robot.loaded) {
         createMaterialConstantBuffers(shared.robot.materials, robotBindings);
         bindCoreMaterialsFor(shared.robot.materials, shared.robot.textures, robotBindings);
@@ -287,12 +282,8 @@ double Scene::Impl::switchArena(const fs::path &arenaPath) {
     deferred[1].resources.Release();
     compactLights.resources.Release();
     trace.resources.Release();
-    venueBindings.forwardMaterials.clear();
-    venueBindings.tracedMaterials[0].clear();
-    venueBindings.tracedMaterials[1].clear();
-    robotBindings.forwardMaterials.clear();
-    robotBindings.tracedMaterials[0].clear();
-    robotBindings.tracedMaterials[1].clear();
+    venueBindings.releaseLighting();
+    robotBindings.releaseLighting();
 
     if (rt >= 2 && raw.visibility) {
         initializeRays([&] {
@@ -396,7 +387,8 @@ void Scene::setProjectiles(std::vector<ProjectileRenderState> projectiles) {
     impl->projectiles = std::move(projectiles);
 }
 
-void Scene::warmup(unsigned width, unsigned height, bool trace) {
+void Scene::warmup(unsigned width, unsigned height, bool trace, const std::string &venueId) {
+    selectVenue(venueId);
     if (impl->outWidth != width || impl->outHeight != height) impl->resize(width, height);
     if (trace && impl->rt >= 2 && !impl->rayFailed) {
         impl->initializeRays([&] {
@@ -482,6 +474,7 @@ void Scene::resetHistory() {
 
 void Scene::draw(ITextureView *target, ITextureView *depth, unsigned w, unsigned h, const Camera &cam,
                  int view, const CameraProfile &p, const PropState &props, const IndustrialView *sensor, bool secondary) {
+    selectVenue(p.venueId);
     impl->flushRestingBuffer();
     if (!secondary) return impl->draw(target, depth, w, h, cam, view, p, props, sensor);
     if (!cameraView || cameraView->rt != impl->rt) cameraView = std::make_unique<Impl>(*impl);
@@ -512,12 +505,12 @@ void Scene::display(ITextureView *source, ITextureView *target) {
 }
 
 bool Scene::hasOfficialProps() const { return impl->active && impl->active->asset->assembled; }
-bool Scene::hasVenue() const { return impl->active && impl->active->asset->hasVenue; }
+bool Scene::hasVenue() const { return impl->shared.venue.loaded(); }
 const std::string &Scene::arenaId() const {
     static const std::string kEmpty;
     return impl->active ? impl->active->asset->arenaId : kEmpty;
 }
-size_t Scene::triangleCount() const { return impl->active ? impl->active->asset->totalTriangles : 0; }
+size_t Scene::triangleCount() const { return impl->activeArena().totalTriangles + impl->shared.venue.venueTriangles; }
 size_t Scene::rayTriangleCount() const { return impl->active ? impl->active->asset->totalRayTriangles : 0; }
 void Scene::setStartupProgressCallback(ProgressFn onProgress) {
     if (impl) {

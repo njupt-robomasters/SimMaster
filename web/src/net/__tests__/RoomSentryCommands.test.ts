@@ -8,7 +8,7 @@ import { UnifiedMultiplayerManager } from '../UnifiedMultiplayerManager';
 import { createRoomBus, flushBus, MemoryStorage } from './roomBus';
 
 const arenaId = 'rmuc2027_7v7';
-const venueId = 'default_studio';
+const venueId = 'shenzhen_bay_sports_center_gymnasium';
 const roomCode = '516032';
 const action = PlayerActionType.SENTRY_COMMAND;
 const posture = (value: number) => value << 21;

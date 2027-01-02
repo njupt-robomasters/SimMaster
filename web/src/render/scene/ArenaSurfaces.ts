@@ -6,8 +6,9 @@ import {
 } from '../ArenaPropMaterials';
 import { bakeLocalMatrices } from '../RigidTransforms';
 import type { SceneDisposals, SceneResource } from './SceneResources';
+import { assignVenueLayers } from './VenueLayers';
 
-const HIDDEN_VENUE_MATERIALS = new Set(['Venue lamp housings', 'Broadcast ceiling panels']);
+const VENUE_DETAIL_MATERIALS = new Set(['Venue glass', 'Venue steel', 'Venue booth', 'Venue banner']);
 
 function buildStructuralPropMaterialKey(src: THREE.Material): string {
   if (!(src instanceof THREE.MeshStandardMaterial)) {
@@ -82,30 +83,18 @@ function applyMaxAnisotropy(mat: THREE.MeshStandardMaterial, maxAnisotropy: numb
 }
 
 function calibrateVenue(m: THREE.MeshStandardMaterial): void {
-  const hasEmissive =
-    m.emissive && (m.emissive.r > 0.02 || m.emissive.g > 0.02 || m.emissive.b > 0.02);
-  if (hasEmissive) {
-    if (m.name === 'Venue balcony edge') {
-      // Signature cool-blue broadcast balcony ring
-      m.emissiveIntensity = 0.72;
-      m.color.multiplyScalar(0.10);
-    } else {
-      // Subtle warm amber stair aisle ticks matching native 04-native
-      m.emissiveIntensity = 0.16;
-      m.color.multiplyScalar(0.04);
-    }
-    m.roughness = 0.92;
-    m.metalness = 0.0;
-    m.envMapIntensity = 0.005;
-  } else if (m.name === 'Grandstand tiers' || m.name === 'Stadium seats') {
-    // Pitch-dark broadcast stands reproducing native render's outside-court spill rolloff (p95 <= 5 sRGB);
-    // high metalness with near-zero albedo suppresses dielectric F0=0.04 directional specular stripes.
-    m.color.multiplyScalar(0.010);
+  if (m.name === 'Grandstand tiers' || m.name === 'Stadium seats') {
+    // Preserve the baked seat lighting while suppressing specular stripes from the field lights.
+    m.color.multiplyScalar(0.0085);
     m.roughness = 1.0;
     m.metalness = 0.94;
     m.envMapIntensity = 0.002;
+  } else if (VENUE_DETAIL_MATERIALS.has(m.name)) {
+    m.color.multiplyScalar(0.14);
+    m.envMapIntensity = 0.04;
+    if (m.transparent) m.depthWrite = false;
   } else {
-    // Outer hall shell, stage surround & roof truss
+    // Retain authored linear emissive factors and maps, including low-output screen graphics.
     m.color.multiplyScalar(0.025);
     m.roughness = 1.0;
     m.metalness = 0.90;
@@ -215,6 +204,8 @@ export class ArenaSurfaces {
   private readonly owned: SceneResource[] = [];
   private readonly courts: EnvMapBindableMaterial[] = [];
   private readonly standard: EnvMapBindableMaterial[] = [];
+  private readonly venueEmitters = new Map<THREE.MeshStandardMaterial, { color: THREE.Color; gain: number }>();
+  private industrial = false;
   private readonly lightTargets: ArenaPropLightTarget[] = [];
 
   constructor(
@@ -229,6 +220,17 @@ export class ArenaSurfaces {
 
   get materials(): readonly EnvMapBindableMaterial[] {
     return this.standard;
+  }
+
+  // Calibrated background gain for the industrial ISP. Both passes use the
+  // same display textures. Restore the authored strength exactly on return.
+  setIndustrialView(industrial: boolean): void {
+    if (this.industrial === industrial) return;
+    this.industrial = industrial;
+    // Three r175 observes emissive colour, but skips intensity-only changes.
+    for (const [material, { color, gain }] of this.venueEmitters) {
+      material.emissive.copy(color).multiplyScalar(industrial ? gain : 1);
+    }
   }
 
   get lights(): readonly ArenaPropLightTarget[] {
@@ -248,18 +250,17 @@ export class ArenaSurfaces {
     const root = template.clone(true);
     bakeLocalMatrices(root);
     const isVenue = kind === 'venue';
+    if (isVenue) assignVenueLayers(root);
     const clonedMatCache = new Map<THREE.Material, THREE.Material>();
 
     root.traverse((obj) => {
       if (!(obj instanceof THREE.Mesh)) return;
       let isTransparent = false;
-      let hideMesh = false;
 
       const processMat = (src: THREE.Material): THREE.Material => {
         const cached = clonedMatCache.get(src);
         if (cached) {
           if (cached.transparent) isTransparent = true;
-          if (isVenue && HIDDEN_VENUE_MATERIALS.has(cached.name)) hideMesh = true;
           return cached;
         }
         const m = src.clone();
@@ -268,8 +269,16 @@ export class ArenaSurfaces {
         if (m instanceof THREE.MeshStandardMaterial) {
           applyMaxAnisotropy(m, this.maxAnisotropy);
           if (isVenue) {
-            if (HIDDEN_VENUE_MATERIALS.has(m.name)) hideMesh = true;
             calibrateVenue(m);
+            const color = m.emissive.clone();
+            // Preserve screen contrast. Reserve the highest background level
+            // for neutral overhead lighting, away from saturated team LEDs.
+            const peak = Math.max(color.r, color.g, color.b) * m.emissiveIntensity;
+            if (peak > 0) {
+              const white = Math.min(color.r, color.g, color.b) * m.emissiveIntensity;
+              const gain = Math.min(0.4, (white > peak * 0.9 ? 0.88 : 0.60) / peak);
+              this.venueEmitters.set(m, { color, gain });
+            }
           } else if (kind === 'field') {
             calibrateField(m, planarReflections);
           } else {
@@ -288,9 +297,6 @@ export class ArenaSurfaces {
         obj.material = processMat(obj.material);
       }
 
-      if (hideMesh) {
-        obj.visible = false;
-      }
       obj.receiveShadow = kind === 'field' && !isTransparent;
       obj.castShadow = obj.receiveShadow && !obj.name.toLowerCase().includes('floor');
     });
@@ -409,6 +415,8 @@ export class ArenaSurfaces {
     this.courts.length = 0;
     this.standard.length = 0;
     this.lightTargets.length = 0;
+    this.venueEmitters.clear();
+    this.industrial = false;
     this.disposals.retire(this.owned.splice(0));
   }
 }

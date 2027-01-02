@@ -55,7 +55,7 @@ PanelState initStandalonePanelState(const CliArgs &cli, platform::GraphicsContex
         state.rays.ao = cli.rtAoSamples;
         state.rayCustom = true;
     }
-    state.venue = cli.venue;
+    state.venueId = cli.venueId;
     state.view = cli.view;
     state.camera = cli.camera;
     state.details = (cli.detailPanel == 1);
@@ -117,7 +117,7 @@ int runStandaloneHeadless(const CliArgs &cli, const fs::path &assetsRoot,
 
     const int totalFrames = cli.showUi ? 6 : 4;
     for (int f = 0; f < totalFrames; ++f) {
-        CameraProfile prof{state.preset, state.exposureMs, state.venue == 0, state.rays, state.imaging, true};
+        CameraProfile prof{state.preset, state.exposureMs, state.venueId, state.rays, state.imaging, true};
         auto rtv = targets.color->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET);
         auto dsv = targets.depth->GetDefaultView(TEXTURE_VIEW_DEPTH_STENCIL);
         scene->draw(rtv, dsv, w, h, camera, state.view, prof, props);
@@ -267,7 +267,7 @@ int runStandaloneWindowed(const CliArgs &cli, const fs::path &assetsRoot,
             targets.ensure(g, rw, rh, false);
             scene->resetHistory();
             if (needsWarmup) {
-                scene->warmup(rw, rh, hwRtSupported);
+                scene->warmup(rw, rh, hwRtSupported, state.venueId);
                 needsWarmup = false;
             }
             updateTitle();
@@ -335,7 +335,7 @@ int runStandaloneWindowed(const CliArgs &cli, const fs::path &assetsRoot,
         if (in.dx || in.dy || in.w || in.a || in.s || in.d || in.rise || in.descend) state.camera = 0;
         props.advance(std::min(dt, .12f));
 
-        CameraProfile prof{state.preset, state.exposureMs, state.venue == 0, state.rays, state.imaging, true};
+        CameraProfile prof{state.preset, state.exposureMs, state.venueId, state.rays, state.imaging, true};
         auto rtv = targets.color->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET);
         auto dsv = targets.depth->GetDefaultView(TEXTURE_VIEW_DEPTH_STENCIL);
         const auto drawStart = Clock::now();
@@ -421,7 +421,7 @@ int runStandaloneHeadless(const CliArgs &cli, const fs::path &assetsRoot) {
     }
 
     for (int f = 0; f < 4; ++f) {
-        CameraProfile prof{0, 2.f, cli.venue == 0, rays, imaging, true};
+        CameraProfile prof{0, 2.f, cli.venueId, rays, imaging, true};
         auto rtv = targets.color->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET);
         auto dsv = targets.depth->GetDefaultView(TEXTURE_VIEW_DEPTH_STENCIL);
         scene->draw(rtv, dsv, w, h, camera, view, prof, props);
@@ -489,6 +489,7 @@ int main(int argc, char **argv) {
         if (cli.hostPort > 0) {
             code = runHosted(cli, assetsRoot);
         } else {
+            cli.venueId = standaloneVenue(cli.venueId, hostCfg.renderSettings);
 #if RENDER_STANDALONE_UI
             const auto schema = RenderOptionsSchema::loadOrDefault(assetsRoot);
             code = (cli.headless || !cli.capturePath.empty())

@@ -153,7 +153,7 @@ describe('WT-56 #1: Spectator Camera Gate (1 FPV / 2 TPV requires clicking an ON
       initialArenaId: 'rmuc2027_7v7',
       initialRobotId: 0, // Spectator
     });
-    await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 0);
+    await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 0);
 
     expect(session.isSpectatorMode()).toBe(true);
     expect(session.getCameraStateMachine().currentMode).toBe(3);

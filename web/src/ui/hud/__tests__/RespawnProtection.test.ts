@@ -120,7 +120,7 @@ describe('2027 respawn protection', () => {
     expect(wire.robots?.find(r => r.robotId === 3)?.readBarRespawn).toBe(true);
     const guest = new WebLocalSession({ enableWasmWorker: false, autoRunLoop: false });
     try {
-      await guest.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3);
+      await guest.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3);
       guest.applyAuthoritativeMatchTick(wire);
       const rendered = guest.getLatestMatchSnapshot().robots.find(r => r.robotId === 3)!;
       expect(computeRobotUnitStatus(rendered).text).toBe('虚弱');

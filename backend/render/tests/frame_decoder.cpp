@@ -148,7 +148,60 @@ int main(int argc, char **argv) try {
     check(main.rt == 0 && main.requestedRt == 3 && main.planarReflections,
           "Hardware fallback must leave the requested planar switch intact");
     check(main.imaging.bloom && main.imaging.gainDb == 12, "Imaging settings must apply independently");
-    check(main.stadium && settings.sensor.stadium, "Both views should default to the studio");
+    check(!Imaging::preset(2).bloom, "Industrial preset must disable bloom");
+    check(main.venueId == render::DefaultVenue && settings.sensor.venueId == main.venueId,
+          "Both views should default to the competition venue");
+    const render::json::Value noHall = Object{{"venue", "none"}};
+    check(render::standaloneVenue("", noHall) == "none" &&
+          render::standaloneVenue(render::DefaultVenue, noHall) == render::DefaultVenue,
+          "Standalone capture must use the saved venue unless --venue overrides it");
+    auto change = cfg;
+    for (auto alias : {"basic_studio", "classic_studio", "default_studio", "stadium"}) {
+        check(render::standaloneVenue("", Object{{"venue", alias}}) == render::DefaultVenue,
+              "Legacy standalone venue not migrated");
+        change["venueId"] = alias;
+        settings.apply(change, {true, false});
+        check(main.venueId == render::DefaultVenue && settings.sensor.venueId == main.venueId,
+              "Legacy venue not migrated");
+    }
+    for (auto id : {"none", "shenzhen_bay_sports_center_gymnasium"}) {
+        change["venueId"] = id;
+        settings.apply(change, {true, false});
+        check(main.venueId == id && settings.sensor.venueId == id, "Venue lost on settings.apply");
+        const auto paths = render::venueFiles(root, id);
+        const auto folder = root / "environments" / (main.venueId == "none" ? render::DefaultVenue : id);
+        check(paths.environment == folder / "env.hdr", "Wrong venue probe");
+        check(main.venueId == "none" ? paths.geometry.empty() : paths.geometry == folder / "stadium.glb",
+              "Wrong venue geometry");
+    }
+    check(render::effectiveVenue("lab_flat", render::DefaultVenue) == "none", "Lab loaded a venue");
+    check(render::hiddenVenueLayers(0,7.49f,0,0) == 0 &&
+          render::hiddenVenueLayers(0,7.5f,0,0) == render::venueLayer("Venue_Overhead_Scoreboard"),
+          "Wrong ceiling clearance");
+    check((render::hiddenVenueLayers(18,9,-17,0) & 0xffu) ==
+          (render::venueLayer("Venue_Bowl_7") | render::venueLayer("Venue_Bowl_6")), "Wrong near stands hidden");
+    const auto endView = render::hiddenVenueLayers(35,9,0,-1);
+    check((endView & render::venueLayer("Venue_Sideline_0")) &&
+          !(endView & render::venueLayer("Venue_Sideline_4")), "Wrong booth hidden");
+    const auto sideView = render::hiddenVenueLayers(0,9,-35,0);
+    check((sideView & render::venueLayer("Venue_Sideline_6")) &&
+          !(sideView & render::venueLayer("Venue_Sideline_2")), "Bridge blocks lens");
+    for (float side : {-1.f, 1.f}) {
+        const auto radar = render::venueLayer(side > 0 ? "Venue_Radar_0" : "Venue_Radar_4");
+        check(radar && render::hiddenVenueLayers(side * 14.41f, 3.5f, 0, -side) == radar,
+              "Near radar platform must be independent from the booth");
+        check(!render::hiddenVenueLayers(side * 14.4f, 3.f, 0, -side) &&
+              !render::hiddenVenueLayers(side * 14.5f, 4.3f, 0, -side), "Radar platform hidden above sightline");
+        check(!render::hiddenVenueLayers(side * 15.f, 1.f, 0, -.35f * side) &&
+              !render::hiddenVenueLayers(side * 15.f, 1.f, 0, side), "Radar platform missing in inspection view");
+        check((render::hiddenVenueLayers(side * 18.2f, 23.52f, 0, 0) & radar) &&
+              (render::hiddenVenueLayers(side * 15.6f, 5.36f, -27.f, -.1f * side) & radar),
+              "Panned top-down or distant camera blocked by radar platform");
+    }
+    change["venueId"] = "../outside";
+    bool invalidVenue = false;
+    try { settings.apply(change, {true, false}); } catch (const std::invalid_argument &) { invalidVenue = true; }
+    check(invalidVenue && main.venueId == render::DefaultVenue, "Invalid venue accepted");
     check(!settings.sensor.imaging.bloom && !settings.sensor.imaging.automatic && settings.sensor.exposureMs == .7f &&
           settings.sensor.imaging.gainDb == 0 && settings.sensorFps == 0, "Only USB acquisition may enable a sensor");
     check(settings.sensor.rt == main.rt && settings.sensor.quality.samples == main.quality.samples &&
@@ -232,6 +285,15 @@ int main(int argc, char **argv) try {
     decoder.decode(next.bytes, 5, frame);
     check(frame.restingRevision == 11 && frame.resting.size() == 1 && frame.resting[0].position[0] == 4.f && frame.flying.empty(), "Delta cleared the sleeping slot");
     check(!frame.sensor && frame.robots.empty() && frame.props.base[0].opening == .45, "Delta lost props or retained stale camera");
+    render::FrameState cameras;
+    for (int mode : {5, 3, 4, 5, 1, 2}) {
+        Packet packet(cameras.cameraSeq + 1, true);
+        packet.bytes[12] = static_cast<char>(mode);
+        decoder.decode(packet.bytes, 5, cameras);
+        const auto mask = [](const IndustrialView &v) { return render::hiddenVenueLayers(38, 15, 24, -1, v.cameraMode); };
+        check((mask(cameras.main.view) == 0) == (mode == 5), "Wrong SRF2 main venue mask");
+        check(cameras.sensor && mask(cameras.sensor->view) != 0, "Sensor inherited free flight");
+    }
     auto rejects = [&](const Packet &packet, uint32_t epoch, render::FrameState copy) {
         try { decoder.decode(packet.bytes, epoch, copy); }
         catch (const std::invalid_argument &) { return; }

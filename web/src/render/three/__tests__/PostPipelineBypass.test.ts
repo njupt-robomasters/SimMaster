@@ -27,6 +27,9 @@ describe('shouldUsePostPipeline predicate', () => {
       mainImaging: { ...mobileLow.mainImaging, exposureEv: -0.75 },
     })).toBe(false);
     expect(shouldUsePostPipeline(DEFAULT_RENDER_QUALITY, DEFAULT_RENDER_QUALITY.aimbotImaging, true)).toBe(false);
+    expect(shouldUsePostPipeline({
+      ...DEFAULT_RENDER_QUALITY, mainImaging: DEFAULT_RENDER_QUALITY.aimbotImaging, bloom: true,
+    })).toBe(false);
   });
 
   it('enables post-processing for bloom, Ultra MSAA SMAA, or explicit custom ISP grading', () => {
@@ -100,7 +103,7 @@ describe('WebGPU ThreePostPipeline bypass and toggle lifecycle', () => {
       expect(stages.at(-1)).toBe('渲染管线预热完成');
       expect(compileObservations.length).toBeGreaterThan(0);
       expect(compileObservations[0].renderTarget).toBeNull();
-      expect(compileObservations[0].toneMapping).toBe(THREE.ACESFilmicToneMapping);
+      expect(compileObservations[0].toneMapping).toBe(THREE.CustomToneMapping);
       expect(compileObservations[0].outputColorSpace).toBe(THREE.SRGBColorSpace);
 
       const renderSpy = vi.mocked((mockRenderer as unknown as { render: ReturnType<typeof vi.fn> }).render);

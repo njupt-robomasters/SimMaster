@@ -9,7 +9,7 @@ describe('frame-end direct discharge', () => {
   it('settles an earlier lethal contact before deciding whether the frame-end shot may launch', async () => {
     const session = new WebLocalSession({ enableWasmWorker: false, autoRunLoop: false });
     try {
-      await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3);
+      await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3);
       session.applyRefereeCommand('set-hp', 3, 100);
       const state = session.getPhysicsBridge().getRobotState(3)!;
       const plate = session.getRobotManifest(state.profileId).mounts.armor[0];
@@ -32,7 +32,7 @@ describe('frame-end direct discharge', () => {
   it.each([3, 1])('shows the muzzle shot immediately for seat %i and advances only elapsed flight time', async (seat) => {
     const session = new WebLocalSession({ enableWasmWorker: false, autoRunLoop: false });
     try {
-      await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', seat);
+      await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', seat);
       const engine = session.getBallisticsEngine();
       const remote = session.spawnRemoteProjectile({
         shooterId: 103, position: vec3(-5, 3, 2), velocity: vec3(12, 0, 0), ammoType: '17mm',
@@ -65,12 +65,12 @@ describe('frame-end direct discharge', () => {
   it('clears a just-fired shot on arena change without replaying it in the new scene', async () => {
     const session = new WebLocalSession({ enableWasmWorker: false, autoRunLoop: false });
     try {
-      await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3);
+      await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3);
       session.pushInput(fire);
       session.stepFrame(1 / 60);
       const [shot] = session.getBallisticsEngine().activeProjectiles;
       expect(shot.ageSeconds).toBe(0);
-      await session.startArena('rmul2027_3v3', 'default_studio', 'wheel_leg', 3);
+      await session.startArena('rmul2027_3v3', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3);
       session.stepFrame(1 / 30);
       expect(shot.isExpired).toBe(true);
       expect(session.getBallisticsEngine().activeProjectiles).toHaveLength(0);
@@ -81,7 +81,7 @@ describe('frame-end direct discharge', () => {
   it.each([30, 60, 120])('keeps both moving rune impacts within the ten-ring at %i Hz', async hz => {
     const session = new WebLocalSession({ enableWasmWorker: false, autoRunLoop: false });
     try {
-      await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3);
+      await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3);
       session.setRobotParameters({ autoAimFovDeg: 70, projectileSpeedRangeMps: 0, dispersionDistanceM: 0 });
       const bridge = session.getPhysicsBridge();
       const yawRad = Math.atan2(6.5, -9.4);

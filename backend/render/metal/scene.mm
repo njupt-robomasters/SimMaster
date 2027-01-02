@@ -49,7 +49,7 @@ void computePose(const Model &model, const RobotRenderState &r, std::vector<Mat>
         matrices[bi] = link;
     }
 }
-V teamLed(int team) { return team == 0 ? V{1,.009f,.003f,5} : V{.009f,.048f,1,5}; }
+V teamLed(int team) { return team == 0 ? V{1,.006f,.002f,3.6f} : V{.008f,.055f,1,3.6f}; }
 constexpr V green = {.01558f,1,.34096f,3};
 constexpr V yellow = {1,.69f,.001f,3};
 constexpr V off = {0,0,0,0};
@@ -74,18 +74,20 @@ void robotMaterial(Material &m, const Draw &draw, const RobotRenderState &r, uin
         m.color = darkDiffuser;
         m.robot.y = locked ? 1.f : r.heatRatio;
         m.healthSweep = 1.f;
-        m.emission = locked ? V{.43415f, .05127f, 1.f, 3.2f} : teamLed(r.team);
-        m.emission.w = armor::robotTile(r) ? 3.2f : 0.f;
+        m.emission = locked ? V{.43415f, .05127f, 1.f, 3.4f} : teamLed(r.team);
+        m.emission.w = armor::robotTile(r) ? 3.4f : 0.f;
     } else if (group == "health_bar" || group == "aux_led") {
         m.color = {.018f,.023f,.03f,1};
         m.probeStrength = .22f;
         m.emission = r.lightsOn && r.ledState != RobotLedState::Off ? teamLed(r.team) : off;
-        if (m.emission.w > 0) m.emission.w = group == "health_bar" ? 2.64f : 3.4f;
-        if (group == "health_bar") m.robot.y = r.hpRatio;
+        if (group == "health_bar") {
+            m.robot.y = r.hpRatio;
+            m.healthSweep = 1.f;
+        }
         switch (r.ledState) {
             case RobotLedState::Healing:
                 m.emission = green;
-                if (group == "health_bar")
+                if (group == "health_bar" && r.hpRatio < 1.f)
                     m.healthSweep = float(time % 1100000000ull) / 1.1e9f;
                 break;
             case RobotLedState::Respawning:
@@ -106,34 +108,40 @@ void robotMaterial(Material &m, const Draw &draw, const RobotRenderState &r, uin
             case RobotLedState::Buff:
             case RobotLedState::Invulnerable:
                 if (group == "aux_led")
-                    m.emission = auxFlashOn(r.ledState, time) ? V{1,1,1,16} : off;
+                    m.emission = auxFlashOn(r.ledState, time) ? V{1,1,1,3.1f} : off;
                 break;
             default: break;
         }
+        if (m.emission.w && group == "health_bar")
+            m.emission.w = r.ledState == RobotLedState::Healing && r.hpRatio < 1.f ? 3.6f : 3.4f;
+        else if (m.emission.w && m.emission.x != m.emission.z) m.emission.w = 3.6f;
     }
 }
 void propMaterial(Material &m, const Draw &d, const PropState &p) {
     const int t = d.team;
     const auto &rune = p.energy[t];
+    if (d.role == 0) {
+        // Base struts and collars share the column fill, including the dark reset state.
+        m.tower = {0, p.base[t].hp/10000.f, float(p.base[t].opening), float(t)};
+    }
     switch (d.role) {
         case 1: case 14:
+            m.tower.x = float(d.role);
+            m.color = darkDiffuser;
+            m.emission = teamLed(t);
+            m.emission.w = d.role == 14 ? 7.6f : d.slot == 5 ? 5.8f : 6.8f;
             if (!rune.stage || (d.slot < 5 && rune.stage < 2 && !((rune.mask | rune.completed) & (1 << d.slot)))) m.emission = off;
             break;
         case armor::Base: return armorMaterial(m, p.base[t].hp > 0 ? armor::BaseTile : 0, t);
         case armor::Outpost: return armorMaterial(m, p.outpost[t].hp > 0 ? armor::OutpostTile : 0, p.outpost[t].color);
-        case 2: case 3: case 15:
+        case 2: case 3: case 5: case 15:
             m.color = darkDiffuser;
-            m.emission = p.base[t].hp > 0 ? teamLed(t) : off;
-            if (d.role != 15) m.tower = {float(d.role), p.base[t].hp / 10000.f, float(p.base[t].opening), 0};
+            m.tower = {float(d.role), p.base[t].hp / 10000.f, float(p.base[t].opening), float(t)};
             break;
-        case 4: case 16:
-            // Both instances share a red STEP lens. Only the light follows ownership.
+        case 4: case 6: case 16:
             m.color = darkDiffuser;
-            m.emission = p.outpost[t].hp > 0 ? teamLed(p.outpost[t].color) : off;
-            if (d.role == 16) m.tower = {16, p.outpost[t].hp / 1000.f, 0, 0};
+            m.tower = {float(d.role), p.outpost[t].hp / 1000.f, 0, float(p.outpost[t].color)};
             break;
-        case 5: m.emission = p.base[t].hp ? green : off; break;
-        case 6: m.emission = p.outpost[t].hp ? green : off; break;
         case 7: case 8: case 9: {
             const auto &core = p.core[t];
             // The scale is dark at rest. The side bars and MARK stay team-lit.
@@ -150,6 +158,10 @@ void propMaterial(Material &m, const Draw &d, const PropState &p) {
             m.tower = {10, p.base[t].hp / 10000.f, float(p.base[t].opening), float(t)};
             m.emission = teamLed(t);
             break;
+        case 11: case 13:
+            m.tower.x = float(d.role);
+            m.emission.w = d.role == 11 ? 6.8f : 3.8f;
+            break;
         case 12: m.emission = off; break;
         default: break;
     }
@@ -157,7 +169,8 @@ void propMaterial(Material &m, const Draw &d, const PropState &p) {
 }
 } // namespace
 
-Constants cameraConstants(const CameraState &camera, const ViewSettings &settings, const Surface &out, bool sensor) {
+Constants cameraConstants(const CameraState &camera, const ViewSettings &settings, const Surface &out,
+                          bool sensor, bool hasVenue) {
     const auto &v = camera.view;
     const float focal = 1.f / std::tan(camera.fov * .00872664626f);
     const auto &i = settings.imaging;
@@ -167,9 +180,9 @@ Constants cameraConstants(const CameraState &camera, const ViewSettings &setting
     return {vector(v.eye,camera.nearM),vector(v.right,focal * out.height/out.width),
             vector(v.up,focal),vector(v.forward,camera.farM),
             {exposure,i.contrast,i.saturation,1.f/i.gamma},
-            {i.temperature,i.tint,i.threshold,i.bloom && !sensor ? i.strength : 0.f},
+            {i.temperature,i.tint,i.threshold,i.bloom && !sensor && settings.preset != 2 ? i.strength : 0.f},
             {1.f/out.width,1.f/out.height,float(settings.quality.shadow),shutter * .001f},
-            {float(sensor || settings.preset == 2),float(settings.preset),float(settings.stadium),0}};
+            {float(sensor || settings.preset == 2),float(settings.preset),float(hasVenue),0}};
 }
 
 void prepareSceneScratch(Assets &assets, const FrameState &frame, SceneScratch &scratch) {
@@ -188,22 +201,26 @@ void prepareSceneScratch(Assets &assets, const FrameState &frame, SceneScratch &
 }
 
 void encodeScene(id<MTLRenderCommandEncoder> e, Assets &assets, const FrameState &frame,
-                 const SceneScratch &scratch, const ViewSettings &settings, bool shadowMap, const std::string &hidden,
+                 const SceneScratch &scratch, const IndustrialView *view,
                  id<MTLRenderPipelineState> glass, id<MTLDepthStencilState> translucent) {
+    const bool shadowMap = !view;
+    const auto hiddenLayers = view ? hiddenVenueLayers(view->eye[0], view->eye[1], view->eye[2],
+                                                       view->forward[0], view->cameraMode) : 0;
     if (!shadowMap) [e setFragmentTexture:assets.environment atIndex:3];
     const auto &poses = scratch.propPoses;
-    auto draw = [&](const Model &model, bool isProp, bool isVenue, const RobotRenderState *robot,
-                    const std::vector<Mat> *matrices = nullptr, bool sleeve = false) {
+    auto draw = [&](const Model &model, bool isProp, const RobotRenderState *robot,
+                    const std::vector<Mat> *matrices = nullptr, bool blend = false) {
         if (!model.vertices) return;
         [e setVertexBuffer:model.vertices offset:0 atIndex:0];
         if (!shadowMap) [e setFragmentTexture:model.atlas atIndex:1];
         for (const auto &d : model.draws) {
-            if ((d.role == 10) != sleeve) continue;
-            if (robot && (hidden.empty() ? robot->hidePitchInFpv : robot->id == hidden) && model.bones[d.joint].hideInFpv) continue;
+            if ((d.role == 10 || d.transparent) != blend || (d.venueLayers & hiddenLayers)) continue;
+            if (robot && (!view || view->owner.empty() ? robot->hidePitchInFpv : robot->id == view->owner) &&
+                model.bones[d.joint].hideInFpv) continue;
             const bool cutout = d.group == "net" || d.group == "dart";
             if (shadowMap && (d.paint.x || cutout)) continue;
-            Material m{matrix_identity_float4x4, d.color, d.emission, d.paint,
-                       {d.roughness, d.metallic, float(cutout), float(isVenue)}, {0, -1, 0, 0}};
+            Material m{matrix_identity_float4x4,d.color,d.emission,d.paint,
+                       {d.roughness,d.metallic,float(cutout),d.venueExposure},{0,-1,0,0}};
             if (isProp) {
                 m.model = jointPose(poses[d.joint]);
                 propMaterial(m, d, frame.props);
@@ -214,26 +231,28 @@ void encodeScene(id<MTLRenderCommandEncoder> e, Assets &assets, const FrameState
             [e setVertexBytes:&m length:sizeof(m) atIndex:2];
             if (!shadowMap) {
                 [e setFragmentTexture:d.albedo atIndex:0];
+                if (d.emissionMap) [e setFragmentTexture:d.emissionMap atIndex:1];
                 [e setFragmentBytes:&m length:sizeof(m) atIndex:2];
             }
             [e drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:d.count indexType:MTLIndexTypeUInt32
                          indexBuffer:model.indices indexBufferOffset:d.first * sizeof(uint32_t)];
         }
     };
-    draw(assets.field, false, false, nullptr);
-    for (const auto &prop : assets.props) draw(prop, true, false, nullptr);
+    draw(assets.field, false, nullptr);
+    for (const auto &prop : assets.props) draw(prop, true, nullptr);
     for (size_t i = 0; i < frame.robots.size(); ++i) {
         const auto *model = i < scratch.robotModels.size() ? scratch.robotModels[i] : nullptr;
         if (!model) continue;
-        draw(*model, false, false, &frame.robots[i], &scratch.robotBones[i]);
+        draw(*model, false, &frame.robots[i], &scratch.robotBones[i]);
     }
     if (!shadowMap) {
-        draw(assets.perimeter, false, false, nullptr);
-        if (settings.stadium) draw(assets.venue, false, true, nullptr);
-        if (glass && !assets.props.empty()) {
+        draw(assets.perimeter, false, nullptr);
+        draw(assets.venue, false, nullptr);
+        if (glass) {
             [e setRenderPipelineState:glass];
             [e setDepthStencilState:translucent];
-            for (const auto &prop : assets.props) draw(prop, true, false, nullptr, nullptr, true);
+            draw(assets.venue, false, nullptr, nullptr, true);
+            for (const auto &prop : assets.props) draw(prop, true, nullptr, nullptr, true);
         }
     }
 }

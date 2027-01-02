@@ -13,7 +13,11 @@ import { webGpuRecoveryReason } from './WebGpuRecovery';
 
 export type RenderBackendFactoryOptions = Pick<
   AssetModelLoaderOptions, 'assetBaseUrl' | 'assetUrlResolver' | 'assetArrayBufferResolver' | 'decodedAssets'
-> & { bootAssetsReady?: Promise<void>; isImportedRobot?: (profileId: string) => boolean };
+> & {
+  bootAssetsReady?: Promise<void>;
+  bootVenue?: () => string;
+  isImportedRobot?: (profileId: string) => boolean;
+};
 
 export type RenderBackendFactory = (options?: RenderBackendFactoryOptions) => IRenderBackend;
 export type RenderBackendAsyncFactory = (

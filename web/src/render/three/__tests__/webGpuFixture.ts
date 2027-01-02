@@ -112,6 +112,7 @@ vi.mock('three/webgpu', async () => {
   const actualThree = await vi.importActual<typeof import('three')>('three');
 
   class MockWebGPURenderer {
+    library = { addToneMapping: vi.fn() };
     domElement: HTMLCanvasElement;
     outputColorSpace = actualThree.SRGBColorSpace;
     toneMapping: THREE.ToneMapping = actualThree.ACESFilmicToneMapping;

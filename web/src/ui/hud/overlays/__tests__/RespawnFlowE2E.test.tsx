@@ -93,7 +93,7 @@ async function createSoloRuntimeHarness(robotId = 3) {
     initialRobotId: robotId,
     initialCameraMode: robotId > 0 ? 1 : 3,
   });
-  await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', robotId, robotId > 0 ? 1 : 3);
+  await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', robotId, robotId > 0 ? 1 : 3);
 
   const mp = new UnifiedMultiplayerManager({
     identityService: idSvc,
@@ -394,7 +394,7 @@ describe('RespawnFlowE2E: Real UI + RuntimeCommandRegistrar + WebLocalSession + 
     await act(async () => {
       await useAppStore.getState().commands.startSoloSession?.({
         arenaId: 'rmul2027_3v3',
-        venueId: 'default_studio',
+        venueId: 'shenzhen_bay_sports_center_gymnasium',
         profileId: 'wheel_leg',
         robotId: 3,
         team: 'red',
@@ -438,8 +438,8 @@ describe('RespawnFlowE2E: Real UI + RuntimeCommandRegistrar + WebLocalSession + 
       initialRobotId: 103,
       initialCameraMode: 1,
     });
-    await hostSession.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3, 1);
-    await guestSession.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 103, 1);
+    await hostSession.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3, 1);
+    await guestSession.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 103, 1);
 
     const hostBridge = new MultiplayerSessionBridge(hostMgr, hostSession, {
       enableFallbackTimer: false,
@@ -458,7 +458,7 @@ describe('RespawnFlowE2E: Real UI + RuntimeCommandRegistrar + WebLocalSession + 
     await hostMgr.hostRoom({
       roomName: 'Respawn E2E 7V7',
       arenaId: 'rmuc2027_7v7',
-      venueId: 'default_studio',
+      venueId: 'shenzhen_bay_sports_center_gymnasium',
       roomCode: '848484',
       broadcastInLobby: false,
       role: 0,

@@ -1,3 +1,4 @@
+import { emitterColor } from './three/EmitterToneMapping';
 import type { PostPipelineOptions } from './PostProcessingSettings';
 import * as THREE from 'three';
 import { createDrawingBufferGrade } from './nodes/DrawingBufferGrade';
@@ -134,24 +135,13 @@ export async function createWebGpuPostSharpPipeline(
     max(hdrCombined.rgb, vec3(0.0, 0.0, 0.0)).mul(wbGain),
     hdrCombined.a,
   );
-  const ldrOutput = renderOutput(hdrBalanced);
+  // Prewarming may start while the previous view still uses direct output.
+  const ldrOutput = renderOutput(hdrBalanced, THREE.ACESFilmicToneMapping);
 
   // Port of backend/render/shaders/post.hlsl:236-243 emitter chroma preservation + GPU imaging grade
   const gradedLdr = Fn(() => {
     const lin = max(hdrBalanced.rgb, vec3(0.0, 0.0, 0.0)).mul(max(exposureUniform, float(0.0)));
-    const peak = max(lin.r, max(lin.g, lin.b));
-    const chroma = lin.div(max(peak, float(0.0001)));
-    const purity = float(1.0).sub(min(chroma.r, min(chroma.g, chroma.b)));
-    const emitter = smoothstep(float(1.1), float(4.2), peak).mul(
-      smoothstep(float(0.58), float(0.94), purity),
-    );
-    const chromaClamped = clamp(chroma, float(0.0), float(1.0));
-    const chromaSrgb = mix(
-      vec3(0.0, 0.0, 0.0),
-      pow(max(chromaClamped, vec3(1e-6, 1e-6, 1e-6)), vec3(1.0 / 2.2)),
-      step(vec3(1e-6, 1e-6, 1e-6), chromaClamped),
-    );
-    let col = mix(ldrOutput.rgb, chromaSrgb, emitter.mul(0.78));
+    let col = emitterColor(tslMod, lin, ldrOutput.rgb);
 
     // GPU-native gamma, saturation & contrast (bit-for-bit aligned with WebGL2 OutputPass)
     const safeGamma = max(gammaUniform, float(0.5));

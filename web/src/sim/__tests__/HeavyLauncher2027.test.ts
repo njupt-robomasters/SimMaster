@@ -22,7 +22,7 @@ describe('2027 42 mm launcher profiles', () => {
   it.each(arenas)('changes profile on login, with 16.0 ±0.1 m/s actual shots in %s', async (arena) => {
     const session = newSession();
     try {
-      await session.startArena(arena, 'default_studio', 'wheel_leg', 3);
+      await session.startArena(arena, 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3);
       expect(session.getRobotParameters()).toMatchObject({ projectileMuzzleSpeedMps: 24, projectileSpeedRangeMps: 1 });
       session.setRobotParameters({ projectileMuzzleSpeedMps: 23.8, projectileSpeedRangeMps: 0.8 });
       await session.setLocalPlayerSeat(1);
@@ -61,7 +61,7 @@ describe('2027 42 mm launcher profiles', () => {
       const session = newSession();
       const update = vi.spyOn(WebSimpleAutoAim.prototype, 'update');
       try {
-        await session.startArena(arena, 'default_studio', 'wheel_leg', 1);
+        await session.startArena(arena, 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 1);
         session.setRobotParameters({ projectileMuzzleSpeedMps: speed, projectileSpeedRangeMps: 0, dispersionDistanceM: 0 });
         session.pushInput({ ...fire, firePrimary: false, fireSecondary: true });
         session.stepFrame(0.02);
@@ -83,7 +83,7 @@ describe('2027 42 mm launcher profiles', () => {
     it.each([16.5, 16.500000000000004, 16.500001, 16.5001, 17])(`preserves an MCU measurement of %f m/s including the velocity vector in ${arena}`, async (speed) => {
       const session = newSession();
       try {
-        await session.startArena(arena, 'default_studio', 'wheel_leg', 1);
+        await session.startArena(arena, 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 1);
         prepareMatch(session, arena);
         const velocity = { x: speed, y: 0, z: 0 };
         const shot = session.applyMcuDischargedShot(1, { x: 0, y: 0, z: 1 }, velocity);
@@ -100,7 +100,7 @@ describe('2027 42 mm launcher profiles', () => {
     async (blocked) => {
       const session = newSession();
       try {
-        await session.startArena(arenas[0], 'default_studio', 'wheel_leg', 1);
+        await session.startArena(arenas[0], 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 1);
         prepareMatch(session, arenas[0]);
         const ref = session.getRefereeEngine();
         const fireMeasured = (speed: number) =>
@@ -143,7 +143,7 @@ describe('2027 42 mm launcher profiles', () => {
   it('keeps the 17 mm measured discharge debt rule when the launcher is otherwise available', async () => {
     const session = newSession();
     try {
-      await session.startArena(arenas[0], 'default_studio', 'wheel_leg', 3);
+      await session.startArena(arenas[0], 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3);
       session.applyRefereeCommand('skip-to-match');
       const ref = session.getRefereeEngine();
       expect(ref.tryFire(3, 24).allowed).toBe(false);
@@ -158,7 +158,7 @@ describe('2027 42 mm launcher profiles', () => {
   it.each(['local', 'guest'] as const)('keeps the live shot, measured speed and lock across a %s resume', async (mode) => {
     const session = newSession();
     try {
-      await session.startArena(arenas[0], 'default_studio', 'wheel_leg', 1);
+      await session.startArena(arenas[0], 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 1);
       prepareMatch(session, arenas[0]);
       const speed = 16.5001;
       const shot = session.applyMcuDischargedShot(1, { x: 0, y: 0, z: 1 }, { x: speed, y: 0, z: 0 });
@@ -186,7 +186,7 @@ describe('2027 42 mm launcher profiles', () => {
   it('clears warmup telemetry when the first guest match tick is already paused', async () => {
     const session = newSession();
     try {
-      await session.startArena(arenas[0], 'default_studio', 'wheel_leg', 1);
+      await session.startArena(arenas[0], 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 1);
       session.applyMcuDischargedShot(1, { x: 0, y: 0, z: 1 }, { x: 16, y: 0, z: 0 });
       expect(session.getLatestMatchSnapshot().muzzleSpeedMps).toBe(16);
       session.applyAuthoritativeMatchTick({ stage: MATCH_STAGE.Paused, pausedFromPhase: MATCH_STAGE.InProgress });
@@ -225,7 +225,7 @@ describe('2027 42 mm launcher profiles', () => {
   ] as const)('applies the exact measured tier in %s at %s m/s (%s)', async (arena, speed, lock) => {
     const session = newSession();
     try {
-      await session.startArena(arena, 'default_studio', 'wheel_leg', 1);
+      await session.startArena(arena, 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 1);
       prepareMatch(session, arena);
       // The projected direction may be identical on either side of a measured threshold.
       const velocity = { x: Math.fround(speed * 0.8), y: Math.fround(speed * 0.6), z: 0 };

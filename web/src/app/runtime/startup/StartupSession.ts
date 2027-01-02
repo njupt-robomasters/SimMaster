@@ -181,7 +181,7 @@ export class StartupSession {
     }
     useAppStore.getState().setBootDecision(decision);
     return {
-      decision, manifest, wasNonMenuScreen, warmCacheReopen,
+      decision, manifest, wasNonMenuScreen, warmCacheReopen, savedVenueId: freshPersisted?.venueId,
       preserveVerifiedAssets: decision?.mode === 'full-reload-updated' &&
         Boolean(manifest && preCache && !assets.isLocalBundledMode()),
       verifiedCounts: verifiedCounts(decision?.mode === 'instant-restore' ? required : startupBundleIds),

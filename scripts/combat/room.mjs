@@ -49,7 +49,7 @@ async function floorTraffic(m, bus, hostUid, guests, nowFn, advance) {
       const session = new m.WebLocalSession({ enableWasmWorker: false });
       const bridge = new m.MultiplayerSessionBridge(manager, session, { nowFn, enableFallbackTimer: false });
       pilots.push({ seat, session, bridge });
-      await session.startArena(arenaId, 'default_studio', m.defaultSeatProfile(seat), seat);
+      await session.startArena(arenaId, 'shenzhen_bay_sports_center_gymnasium', m.defaultSeatProfile(seat), seat);
       bridge.start();
       bridge.pumpNow(nowFn(), true);
     }
@@ -118,13 +118,13 @@ export async function runRoom(m, seats, rounds) {
     });
     managers.push(manager);
     if (id === 'host') {
-      await session.startArena(arenaId, 'default_studio', 'wheel_leg', 0);
+      await session.startArena(arenaId, 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 0);
       bridge = new m.MultiplayerSessionBridge(manager, session, {
         nowFn, enableFallbackTimer: false, onMatchSnapshotUpdated: () => { publish++; },
       });
       bridge.start();
       await manager.hostRoom({
-        roomCode, arenaId, roomName: 'Combat', venueId: 'default_studio',
+        roomCode, arenaId, roomName: 'Combat', venueId: 'shenzhen_bay_sports_center_gymnasium',
         robotId: 0, rules, broadcastInLobby: false,
       });
     } else {

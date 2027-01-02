@@ -12,9 +12,6 @@ struct RobotBlasInstance {
 
 struct SharedAcceleration {
     bool built = false;
-    Diligent::RefCntAutoPtr<Diligent::IBottomLevelAS> venueBlas;
-    std::vector<HitSurface> venueHits;
-    std::vector<std::array<float, 12>> venuePalette;
 
     std::vector<Diligent::RefCntAutoPtr<Diligent::IBottomLevelAS>> robotBottom;
     std::vector<unsigned> robotNodeToBlas;
@@ -29,7 +26,7 @@ struct Acceleration {
     Acceleration(Diligent::IRenderDevice *, Diligent::IDeviceContext *, const ArenaAsset &,
                  const SharedAcceleration &);
     void refit(Diligent::IDeviceContext *,
-               const std::array<Diligent::InstanceMatrix, PropTransformCount> &, bool stadium,
+               const std::array<Diligent::InstanceMatrix, PropTransformCount> &,
                const std::vector<RobotBlasInstance> &robotInstances = {});
     void forceRebuild() { built = false; }
     Diligent::RefCntAutoPtr<Diligent::ITopLevelAS> top;

@@ -68,7 +68,7 @@ describe('Ed25519 JOIN interoperability', () => {
     const open = vi.spyOn(network, 'room');
     const manager = new UnifiedMultiplayerManager({ identityService, network });
     try {
-      await expect(manager.hostRoom({ roomName: 'Test', arenaId: 'rmuc2027_7v7', venueId: 'default_studio' }))
+      await expect(manager.hostRoom({ roomName: 'Test', arenaId: 'rmuc2027_7v7', venueId: 'shenzhen_bay_sports_center_gymnasium' }))
         .rejects.toThrow('联机需要 Ed25519 身份');
       await expect(manager.joinRoomByCode(room.code)).rejects.toThrow('联机需要 Ed25519 身份');
       expect(open).not.toHaveBeenCalled();

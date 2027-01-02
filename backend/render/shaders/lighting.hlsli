@@ -80,6 +80,10 @@ float4 shadeSurface(Vertex v,GBuffer surface) {
     // CAD silhouettes never spike ddx(N) to 2.0 across a 2x2 pixel quad.
     rough=filteredRoughness(rough,dNdxRaw,dNdyRaw);
     float3 base=surface.base.rgb, R=reflect(-V,N);
+    // Negative fractional values encode the venue's albedo exposure. -1 and
+    // -2 remain reserved for diffusers and armor screens respectively.
+    if (surface.emissive.w < 0. && surface.emissive.w > -1.)
+        return float4(100. * venueRadiance(N,V,base,rough,metal,surface.emissive.rgb,-surface.emissive.w),1);
     float nv=saturate(dot(N,V));
     float3 f0=lerp(.04,base,metal);
     // Rough dark microfacets lose grazing reflectance to Smith masking; quadratic
@@ -310,7 +314,10 @@ float4 shadeSurface(Vertex v,GBuffer surface) {
     }
     c+=coat*direct(N,V,keyDir,.04,0,.18,shadow*1.2);
     if (arenaBounds.z > 0.5) {
-        float chamberDoor=deviceLights[v.p.x<0 ? 1 : 0].w;
+        uint side=v.p.x<0 ? 1u : 0u;
+        float4 tower=towerState[side];
+        c+=columnSpill(v.p,N,base,side,tower.x,tower.z);
+        float chamberDoor=deviceLights[side].w;
         if (chamberDoor > 1e-4) {
             float3 chamber=abs(float3(abs(v.p.x)-13.08,v.p.y-.719,abs(v.p.z)-6.71));
             float lampWeight=saturate(1.-max(max(chamber.x*1.55,chamber.y*1.45),chamber.z*3.3));
