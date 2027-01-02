@@ -19,6 +19,7 @@ export class ArenaLights {
   private readonly rimLightB: THREE.DirectionalLight;
   private readonly hemiLight: THREE.HemisphereLight;
   private readonly courtFixtures: THREE.PointLight[] = [];
+  private static readonly COURT_FIXTURE_OFFSETS = [-9.0, 0.0, 9.0] as const;
 
   constructor(private readonly scene: THREE.Scene, private readonly isWebGpu: boolean) {
     this.scene.background = new THREE.Color(STUDIO_BG_HEX);
@@ -48,7 +49,7 @@ export class ArenaLights {
     this.scene.add(this.rimLightB);
 
     // Overhead ceiling truss pool fixtures at native truss height (y = 8.83m), naturally rolling off over grandstands
-    for (const x of [-9.0, 0.0, 9.0]) {
+    for (const x of ArenaLights.COURT_FIXTURE_OFFSETS) {
       const fixture = new THREE.PointLight(0xedf4ff, 34, 18.0, 2.0);
       fixture.position.set(x, 8.83, 0);
       fixture.castShadow = false;
@@ -110,6 +111,8 @@ export class ArenaLights {
     isLabFlat: boolean,
     arenaHalfW: number,
     arenaHalfD: number,
+    centerX = 0,
+    centerZ = 0,
   ): void {
     // Keep the shadow shader variant stable when disabling shadows.
     this.keyLight.castShadow = true;
@@ -130,7 +133,7 @@ export class ArenaLights {
       }
       shadow.needsUpdate = true;
     }
-    this.updateShadowFrustum(isLabFlat, arenaHalfW, arenaHalfD);
+    this.updateShadowFrustum(isLabFlat, arenaHalfW, arenaHalfD, centerX, centerZ);
     this.applyLightingCalibration(isLabFlat);
   }
 
@@ -165,6 +168,16 @@ export class ArenaLights {
     );
     this.keyLight.target.position.set(centerX, 0, centerZ);
     this.keyLight.target.updateMatrixWorld();
+
+    if (!isLabFlat) {
+      for (let i = 0; i < this.courtFixtures.length; i++) {
+        this.courtFixtures[i].position.set(
+          centerX + ArenaLights.COURT_FIXTURE_OFFSETS[i],
+          8.83,
+          centerZ,
+        );
+      }
+    }
   }
 
   dispose(): void {

@@ -216,7 +216,7 @@ describe('Requirement 3 — Official BattleMessage templates, unified 00:00 / MM
     ref.drainEvents();
 
     // Advance past 60s -> triggers 360s periodic_gold (+100) and 60s sentry_ammo (+100)
-    ref.updateField(new Map([[7, { x: 12.0, y: 5.5, z: 0 }], [3, { x: 12.0, y: 5.5, z: 0 }], [1, { x: 12.0, y: 5.5, z: 0 }]]));
+    ref.updateField(new Map([[7, { x: 2.0, y: 2.0, z: 0 }], [3, { x: 2.0, y: 2.0, z: 0 }], [1, { x: 2.0, y: 2.0, z: 0 }]]));
     ref.advance(61.1);
     const evts1 = ref.drainEvents();
     const goldEv = evts1.find((e) => e.code === 'periodic_gold')!;
@@ -419,7 +419,7 @@ describe('Requirement 3 — Official BattleMessage templates, unified 00:00 / MM
     refFort.advance(180);
     refFort.drainEvents();
     refFort.recordOutpostDestroyed('blue');
-    refFort.updateField(new Map([[3, { x: -2.8, y: -3.8, z: 0 }]]));
+    refFort.updateField(new Map([[3, { x: 16.8, y: 11.3, z: 0 }]]));
     refFort.advance(5.0);
     const rebuildEv = refFort.drainEvents().find((e) => e.code === 'outpost_rebuilt')!;
     expect(formatOfficialRefereeEvent(rebuildEv, red3Ctx)[0]).toMatchObject({
@@ -432,7 +432,7 @@ describe('Requirement 3 — Official BattleMessage templates, unified 00:00 / MM
     });
 
     for (let i = 0; i < 105; i++) {
-      refFort.updateField(new Map([[3, { x: -7.3, y: 0, z: 0 }]]));
+      refFort.updateField(new Map([[3, { x: 21.3, y: 7.5, z: 0 }]]));
       refFort.advance(0.1);
     }
     const fortEv = refFort.drainEvents().find((e) => e.code === 'fortress_captured')!;
@@ -620,7 +620,7 @@ describe('Requirement 3 — Official BattleMessage templates, unified 00:00 / MM
     refTer.drainEvents();
 
     // Blue captures Red outpost territory -> outpost_captured
-    refTer.updateField(new Map([[103, { x: 2.8, y: 3.8, z: 0 }]]));
+    refTer.updateField(new Map([[103, { x: 11.2, y: 3.7, z: 0 }]]));
     refTer.advance(5.0);
     const outCapEv = refTer.drainEvents().find((e) => e.code === 'outpost_captured')!;
     expect(formatOfficialRefereeEvent(outCapEv, red3Live)[0]).toMatchObject({
@@ -633,7 +633,7 @@ describe('Requirement 3 — Official BattleMessage templates, unified 00:00 / MM
     });
 
     // Red takes the point. The blue RFID lingers 2s, then 5s of uncontested red occupancy restores it.
-    refTer.updateField(new Map([[3, { x: 2.8, y: 3.8, z: 0 }]]));
+    refTer.updateField(new Map([[3, { x: 11.2, y: 3.7, z: 0 }]]));
     refTer.advance(7.0);
     const outRestEv = refTer.drainEvents().find((e) => e.code === 'outpost_restored')!;
     expect(formatOfficialRefereeEvent(outRestEv, red3Live)[0]).toMatchObject({
@@ -646,7 +646,7 @@ describe('Requirement 3 — Official BattleMessage templates, unified 00:00 / MM
     });
 
     // Sniper Peak first-time +300 XP -> terrain_leap_first (self-filtered!)
-    refTer.updateField(new Map([[3, { x: 12.55, y: -4.62, z: 0 }]]));
+    refTer.updateField(new Map([[3, { x: 1.45, y: 12.12, z: 0 }]]));
     const leapEv = refTer.drainEvents().find((e) => e.code === 'terrain_leap_first')!;
     expect(formatOfficialRefereeEvent(leapEv, red3Live)[0]).toMatchObject({
       message: '首次占领制高点，获得 300 经验',

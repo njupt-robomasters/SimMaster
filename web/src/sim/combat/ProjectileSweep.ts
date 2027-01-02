@@ -298,14 +298,21 @@ export class ProjectileSweep {
       }
     }
 
-    if (Math.abs(end.x) < bounds.halfWidthX - radius && Math.abs(end.y) < bounds.halfDepthY - radius) {
+    const minX = bounds.minX ?? -bounds.halfWidthX;
+    const maxX = bounds.maxX ?? bounds.halfWidthX;
+    const minY = bounds.minY ?? -bounds.halfDepthY;
+    const maxY = bounds.maxY ?? bounds.halfDepthY;
+    if (
+      end.x > minX + radius && end.x < maxX - radius &&
+      end.y > minY + radius && end.y < maxY - radius
+    ) {
       return best;
     }
     const wallPlanes: Array<{ val0: number; val1: number; normal: Vec3Tuple }> = [
-      { val0: bounds.halfWidthX - radius - start.x, val1: bounds.halfWidthX - radius - end.x, normal: vec3(-1, 0, 0) },
-      { val0: start.x - (-bounds.halfWidthX + radius), val1: end.x - (-bounds.halfWidthX + radius), normal: vec3(1, 0, 0) },
-      { val0: bounds.halfDepthY - radius - start.y, val1: bounds.halfDepthY - radius - end.y, normal: vec3(0, -1, 0) },
-      { val0: start.y - (-bounds.halfDepthY + radius), val1: end.y - (-bounds.halfDepthY + radius), normal: vec3(0, 1, 0) },
+      { val0: maxX - radius - start.x, val1: maxX - radius - end.x, normal: vec3(-1, 0, 0) },
+      { val0: start.x - (minX + radius), val1: end.x - (minX + radius), normal: vec3(1, 0, 0) },
+      { val0: maxY - radius - start.y, val1: maxY - radius - end.y, normal: vec3(0, -1, 0) },
+      { val0: start.y - (minY + radius), val1: end.y - (minY + radius), normal: vec3(0, 1, 0) },
     ];
     for (const w of wallPlanes) {
       if (w.val1 <= 0 && w.val0 >= -0.05) {

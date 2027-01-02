@@ -27,8 +27,8 @@ describe('RMUL 3V3 tunnel', () => {
           // Sample both ends of the shoulder as well as its center. A shortened
           // collider can match the centerline while leaving the leading edge clear.
           for (const [along, offset] of [[2.326, 0.03], [2.5, 0.01], [2.5, 0.03], [2.5, 0.05], [2.674, 0.03]]) {
-            const x = side * along;
-            const y = side * (-3.46 + edge * (0.48 + offset));
+            const x = 6 - side * along;
+            const y = 4 - side * (-3.46 + edge * (0.48 + offset));
             const ray = new Raycaster(new Vector3(x, 1, -y), new Vector3(0, -1, 0));
             const visual = ray.intersectObject(scene, true)[0].distance;
             expect(1 - visual).toBeCloseTo(0.27 - offset, 6);
@@ -38,8 +38,8 @@ describe('RMUL 3V3 tunnel', () => {
               expect(collider.raycast(origin, down, 1)?.distance).toBeCloseTo(visual, 6);
             }
           }
-          const through = vec3(side * 2, side * (-3.46 + edge * 0.3999), 0.2499);
-          const dir = vec3(side, 0, 0);
+          const through = vec3(6 - side * 2, 4 - side * (-3.46 + edge * 0.3999), 0.2499);
+          const dir = vec3(-side, 0, 0);
           expect(engine.castAuthoritativeProjectileRay(through, dir).distance).toBeGreaterThan(1);
           for (const collider of colliders) expect(collider.raycast(through, dir, 1)).toBeNull();
         }
@@ -63,10 +63,12 @@ describe('RMUL 3V3 tunnel', () => {
       powerLimitEnabled: limited, powerLimitW: 80, superCapEnabled: !limited,
     });
     try {
+      const tunnelX = 6 - side * 2.5;
+      const tunnelY = 4 + side * 3.46;
       for (const mode of ['partial', 'holding', 'folded', 'standing']) {
         const req = loadRealSceneRequest(arena, 'tunnel_sentry', side === 1 ? 7 : 107, { spawnYawOverride: yaw });
-        req.spawnPosition.x = side * 2.5 - direction * (mode === 'partial' || mode === 'holding' ? 1.35 : 2);
-        req.spawnPosition.y = side * -3.46;
+        req.spawnPosition.x = tunnelX - direction * (mode === 'partial' || mode === 'holding' ? 1.35 : 2);
+        req.spawnPosition.y = tunnelY;
         expect((await engine.loadScene(req)).ok).toBe(true);
         const probe = await makeLintelProbe(engine, side);
         for (let i = 0; i < (mode === 'folded' ? 40 : 5); i++) engine.step(command(0, mode === 'folded'));
@@ -84,7 +86,7 @@ describe('RMUL 3V3 tunnel', () => {
           }
           const fold = mode === 'folded' || mode === 'holding' || (mode === 'partial' && !released);
           const state = engine.step(command(1, fold, dt))!;
-          progress = (state.position.x - side * 2.5) * direction;
+          progress = (state.position.x - tunnelX) * direction;
           if (mode === 'partial' && progress >= -0.35 && !released) {
             // Q while pitch is still in motion, before isFolded becomes true.
             expect(state.joints.pitch1_joint).toBeGreaterThan(0.1);
@@ -105,7 +107,7 @@ describe('RMUL 3V3 tunnel', () => {
           for (let i = 0; i < 130 && progress > -0.7; i++) {
             // Keeping E latched at a partial approach must not jam the chassis.
             const state = engine.step(command(-1, mode === 'holding', 0.01))!;
-            progress = (state.position.x - side * 2.5) * direction;
+            progress = (state.position.x - tunnelX) * direction;
             expect(probe(), mode + ' reverse').toBeNull();
           }
           expect(progress, mode).toBeLessThanOrEqual(-0.7);
@@ -122,8 +124,8 @@ describe('RMUL 3V3 tunnel', () => {
     try {
       const req = loadRealSceneRequest(arena, 'tunnel_sentry', 7, { spawnYawOverride: 0 });
       req.arenaId = 'lab_flat'; // same rigid obstacle, without the mapped low-profile zone
-      req.spawnPosition.x = 1.3;
-      req.spawnPosition.y = -3.46;
+      req.spawnPosition.x = 4.7;
+      req.spawnPosition.y = 7.46;
       expect((await engine.loadScene(req)).ok).toBe(true);
       const fold = makeStep(0, { wantFold: true });
       for (let i = 0; i < 50; i++) engine.step(fold);
@@ -143,7 +145,7 @@ describe('RMUL 3V3 tunnel', () => {
       expect(shown.isFolded).toBe(true);
       expect(shown.joints).toMatchObject(solved.joints);
       const { mujoco, model, data, bindings } = physics(engine);
-      data.qpos[bindings.rootQposAdr] = 2.5;
+      data.qpos[bindings.rootQposAdr] = 3.5;
       data.qvel.fill(0);
       mujoco.mj_forward(model, data);
       const probe = await makeLintelProbe(engine, 1);

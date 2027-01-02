@@ -3,6 +3,7 @@ export * from './IRenderBackend';
 export * from './ISimulationSession';
 export * from './LocalEngineProtocol';
 export * from './AssetManifest';
+export * from './ArenaCoordinateFrame';
 export * from './Identity';
 export * from './NetworkTypes';
 export * from './InputAdapter';

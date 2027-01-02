@@ -368,7 +368,9 @@ void VenueGpuAsset::load(IRenderDevice *device, IDeviceContext *context, const f
         if (!src.has_pbr_metallic_roughness) throw std::runtime_error("Missing venue PBR material");
         auto m = readPbrFactors(src, src.normal_texture.texture ? src.normal_texture.scale : 0.f);
         maps.bind(m, src, defaultWhiteTex, defaultFlatNormalTex, defaultNeutralMrTex);
-        // Carry the hall exposure through both MSAA and the single-sample G-buffer.
+        // Carry the hall exposure through both MSAA and the single-sample G-buffer,
+        // and mount the shared gymnasium at VenueGroup = arenaCenterXZ.
+        m.animation[0] = float(VenueGroup);
         m.factors[3] = -render::venueAlbedoScale(src.name ? src.name : "");
         if (!src.emissive_texture.texture) m.maps[3] = defaultWhiteTex;
         materials.push_back(m);

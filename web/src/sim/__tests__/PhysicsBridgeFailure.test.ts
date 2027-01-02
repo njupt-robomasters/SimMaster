@@ -246,12 +246,12 @@ describe('PhysicsBridge & WebLocalSession — Strict MuJoCo WASM Failure Reporti
     const loadMsg = mockWorker.posted[0] as WorkerLoadSceneRequest;
     expect(loadMsg.type).toBe('load-scene');
 
-    const customPose = { position: { x: 11.92, y: -1.31, z: 0 }, yawRad: Math.PI };
+    const customPose = { position: { x: 2.08, y: 8.81, z: 0 }, yawRad: 0 };
     bridge.placeRobotAtSpawn(3, customPose);
 
     // Fallback immediately reflects custom pose
-    expect(bridge.getRobotState(3)!.position.x).toBeCloseTo(11.92, 4);
-    expect(bridge.getRobotState(3)!.position.y).toBeCloseTo(-1.31, 4);
+    expect(bridge.getRobotState(3)!.position.x).toBeCloseTo(2.08, 4);
+    expect(bridge.getRobotState(3)!.position.y).toBeCloseTo(8.81, 4);
     // Worker has NOT received set-pose yet while still loading
     expect(mockWorker.posted.length).toBe(1);
 
@@ -266,9 +266,9 @@ describe('PhysicsBridge & WebLocalSession — Strict MuJoCo WASM Failure Reporti
     expect(mockWorker.posted.length).toBe(2);
     const replayMsg = mockWorker.posted[1] as WorkerResetPoseRequest;
     expect(replayMsg.type).toBe('set-pose');
-    expect(replayMsg.position.x).toBeCloseTo(11.92, 4);
-    expect(replayMsg.position.y).toBeCloseTo(-1.31, 4);
-    expect(replayMsg.yawRad).toBeCloseTo(Math.PI, 6);
+    expect(replayMsg.position.x).toBeCloseTo(2.08, 4);
+    expect(replayMsg.position.y).toBeCloseTo(8.81, 4);
+    expect(replayMsg.yawRad).toBeCloseTo(0, 6);
 
     // Also verify WebLocalSession custom formation spawn before scene-loaded replays exact slot pose
     const sessionWorker = new MockWorker();
@@ -321,8 +321,8 @@ describe('PhysicsBridge & WebLocalSession — Strict MuJoCo WASM Failure Reporti
         gimbalYawRad: 0.45, gimbalPitchRad: 0.1, isGrounded: true,
       });
       const workerBase = {
-        ...sample(11, 0), type: 'state' as const, isFolded: false, legHeightM: 0.14,
-        pitchPivotWorld: { x: 11, y: 0, z: 0.5 }, chassisPowerWatts: 50, bufferEnergyJ: 60,
+        ...sample(3, 7.5), type: 'state' as const, isFolded: false, legHeightM: 0.14,
+        pitchPivotWorld: { x: 3, y: 7.5, z: 0.5 }, chassisPowerWatts: 50, bufferEnergyJ: 60,
         superCapEnergyJ: 2000, superCapCapacityJ: 2000, superCapEnergyRatio: 1,
         chassisCutSeconds: 0, superCapEnabled: true, powerLimitEnabled: true, powerLimitW: 60,
         overpowerTripped: false, stepDurationMs: 0.5, simTimeSec: 1, circuitBreakerTrips: 0,
@@ -333,9 +333,9 @@ describe('PhysicsBridge & WebLocalSession — Strict MuJoCo WASM Failure Reporti
       worker.emitMessage(workerBase);
       session.stepFrame(0.05);
       expect(defense()).toMatchObject({ valueText: '50%', sustained: true, remainingSeconds: 2 });
-      expect(bridge.getLatestPitchPivotWorld()?.x).toBe(11);
+      expect(bridge.getLatestPitchPivotWorld()?.x).toBe(3);
       const postedBeforeHil = worker.posted.length;
-      session.setExternalLocalPose(sample(5.23, 0));
+      session.setExternalLocalPose(sample(8.77, 7.5));
       worker.emitMessage({ ...workerBase, overpowerTripped: true });
       session.stepFrame(0.05, { measuredStepMs: 250 });
       expect(field).toHaveBeenCalledTimes(2);
@@ -343,39 +343,39 @@ describe('PhysicsBridge & WebLocalSession — Strict MuJoCo WASM Failure Reporti
       expect(robot().chassisCutSeconds).toBe(0);
       expect(robot().rfidMask1 & (1 << 14)).toBeTruthy();
       expect(defense()?.remainingSeconds).toBeCloseTo(1.95);
-      session.setExternalLocalPose(sample(3.2, 0, 0.65));
+      session.setExternalLocalPose(sample(10.8, 7.5, 0.65));
       for (let i = 0; i < 40; i++) session.stepFrame(0.05, { measuredStepMs: 250 });
       expect(robot().buffs.some((b) => b.sourceCode === RefereeBuffSource.BaseTerritory)).toBe(false);
       expect(defense()).toMatchObject({ valueText: '25%', sustained: true });
       expect(session.getLatestRenderFrame().robots[0].joints.yaw_joint).toBe(0.55);
-      session.setExternalLocalPose(sample(5.78, 5.04));
+      session.setExternalLocalPose(sample(8.22, 2.46));
       session.stepFrame(0.05);
-      session.setExternalLocalPose(sample(5.78, 5.9));
+      session.setExternalLocalPose(sample(8.22, 1.6));
       session.stepFrame(0.05);
       expect(defense()).toMatchObject({ valueText: '50%', sustained: false });
       const crossingTime = defense()!.remainingSeconds;
-      session.setExternalLocalPose(sample(12.55, -4.62));
+      session.setExternalLocalPose(sample(1.45, 12.12));
       session.stepFrame(0.05);
       expect(defense()).toMatchObject({ valueText: '50%', sustained: true, durationSeconds: 2 });
-      session.setExternalLocalPose(sample(0, 0));
+      session.setExternalLocalPose(sample(14, 7.5));
       session.stepFrame(0.05);
       expect(defense()?.remainingSeconds).toBeCloseTo(crossingTime - 0.1);
       expect(defense()?.sustained).toBe(false);
       expect(worker.posted).toHaveLength(postedBeforeHil);
       session.setExternalLocalPose(null);
-      expect(worker.posted.at(-1)).toMatchObject({ type: 'set-pose', position: { x: 0, y: 0 } });
+      expect(worker.posted.at(-1)).toMatchObject({ type: 'set-pose', position: { x: 14, y: 7.5 } });
       session.stepFrame(0.05);
       expect(worker.posted.at(-1)).toMatchObject({ type: 'step' });
       worker.emitMessage(workerBase);
       session.stepFrame(0.05);
-      expect(bridge.getRobotState(3)?.position.x).toBe(11);
-      session.setExternalLocalPose(sample(3.2, 0));
+      expect(bridge.getRobotState(3)?.position.x).toBe(3);
+      session.setExternalLocalPose(sample(10.8, 7.5));
       await session.setLocalPlayerSeat(0);
       await session.setLocalPlayerSeat(4, 'wheel_leg');
-      session.setExternalLocalPose(sample(5.23, 0));
+      session.setExternalLocalPose(sample(8.77, 7.5));
       session.stepFrame(0.05);
       expect(bridge.engineBackend).toBe('mujoco-wasm');
-      expect(bridge.getRobotState(4)?.position.x).not.toBe(5.23);
+      expect(bridge.getRobotState(4)?.position.x).not.toBe(8.77);
       session.stopArena();
       expect(worker.terminated).toBe(true);
     } finally {

@@ -42,8 +42,8 @@ MirrorVertex MirrorVS(MirrorInput v) {
     // reflecting plane clips submerged geometry before rasterisation.
     o.pos.z=o.pos.w-projection.x*(distance-.002);
     float eyeDistance=dot(plane,float4(now.eye.xyz,1.));
-    // Sign of z where the eye-to-mirrored-point ray crosses the plane.
-    float side=eyeDistance*mirrored.z+distance*now.eye.z;
+    // Sign of (z - arenaCenterZ) where the eye-to-mirrored-point ray crosses the plane.
+    float side=eyeDistance*(mirrored.z-arenaCenter.y)+distance*(now.eye.z-arenaCenter.y);
     o.distances=float2(distance,side*projection.y);
     o.local=v.p;
     o.uv=v.uv;

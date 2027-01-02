@@ -1,4 +1,5 @@
 #import <Foundation/Foundation.h>
+#include "arena_coordinate_frame.hpp"
 #include "metal/renderer.hpp"
 #include "png_writer.hpp"
 #include "options.hpp"
@@ -43,8 +44,9 @@ int headless(const CliArgs &cli, const fs::path &root, IHostedRenderer &driver) 
     const unsigned height = std::clamp(cli.height, 64u, 4320u);
     FrameState frame;
     frame.epoch = frame.cameraSeq = 1;
+    const auto af = sm::coords::getArenaCoordinateFrame(cli.arenaId);
     auto &c = frame.main;
-    c.view.eye = {0, 13.f, 14.f};
+    c.view.eye = {af.centerYUp[0], 13.f, af.centerYUp[2] + 14.f};
     c.view.forward = {0, -.669f, -.7433f};
     c.view.up = {0, .7433f, -.669f};
     c.view.right = {1, 0, 0};

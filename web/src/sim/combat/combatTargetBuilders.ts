@@ -23,7 +23,7 @@ import {
 } from '../math3d';
 import type { ArmorPlateDef, CombatTarget } from './ballisticKinematics';
 
-export const RUNE_AXIS = normalizeVec3({ x: 1, y: -1, z: 0 });
+export const RUNE_AXIS = normalizeVec3({ x: -1, y: 1, z: 0 });
 
 export interface PlateWorldFrame {
   center: Vec3Tuple;
@@ -72,7 +72,7 @@ export function buildPowerRuneTarget(
 ): CombatTarget {
   const isRed = team === 'red';
   const normal = isRed ? RUNE_AXIS : scaleVec3(RUNE_AXIS, -1);
-  const pivot = addVec3(vec3(0, 0, 2.597), scaleVec3(normal, isRed ? 0.3206 : 0.3204));
+  const pivot = addVec3(vec3(14, 7.5, 2.597), scaleVec3(normal, isRed ? 0.3206 : 0.3204));
   const tangent = normalizeVec3(crossVec3(vec3(0, 0, 1), RUNE_AXIS));
   const plates: ArmorPlateDef[] = [];
 
@@ -124,7 +124,7 @@ export function buildOutpostTarget(
     localNormal: normalizeVec3(vec3(...normal)),
     ...ARMOR_HIT_AREA,
   }));
-  const baseYaw = isRed ? Math.PI : 0;
+  const baseYaw = isRed ? 0 : Math.PI;
   // Exact 1:1 native CombatTargets.Outpost mount: yaw(baseYaw) * pitchX(+1.5°)
   const mount = mulQuat(
     quatFromAxisAngle(vec3(0, 0, 1), baseYaw),

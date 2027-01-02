@@ -1,26 +1,26 @@
-/** RMUC 2027 V1.1.0, metres. The STEP court's two keyholes differ in width and bevel angle.
- * Close each pair of open white line ends along their outer edge. Both polygons are expressed
- * in the owning team's coordinates (+X toward its own base), as used by the RFID reader.
+/** RMUC 2027 V1.1.0, metres in World Z-up Red-bottom-left coordinates ([0, 28] x [0, 15]).
+ * The STEP court's two keyholes differ in width and bevel angle. Close each pair of open white
+ * line ends along their outer edge. Both polygons are expressed directly in world metres.
  */
 export const BASE_ZONE_BOUNDARIES = {
   red: [
-    [8.60692, -0.97793], [8.94359, -1.21359], [10.42747, -1.21359],
-    [11.79222, -2.00153], [13.22971, -1.17159], [13.22971, 1.21328],
-    [11.79222, 2.04322], [10.42747, 1.25529], [8.94354, 1.25529], [8.60687, 1.01963],
+    [5.39308, 8.47793], [5.05641, 8.71359], [3.57253, 8.71359],
+    [2.20778, 9.50153], [0.77029, 8.67159], [0.77029, 6.28672],
+    [2.20778, 5.45678], [3.57253, 6.24471], [5.05646, 6.24471], [5.39313, 6.48037],
   ],
   blue: [
-    [8.57996, -0.88064], [8.87058, -1.17116], [10.35452, -1.17116],
-    [11.79221, -2.00121], [13.22970, -1.17128], [13.22970, 1.21360],
-    [11.79221, 2.04353], [10.35447, 1.21346], [8.87058, 1.21346], [8.57996, 0.92294],
+    [22.57996, 6.61936], [22.87058, 6.32884], [24.35452, 6.32884],
+    [25.79221, 5.49879], [27.22970, 6.32872], [27.22970, 8.71360],
+    [25.79221, 9.54353], [24.35447, 8.71346], [22.87058, 8.71346], [22.57996, 8.42294],
   ],
 } as const;
 
-/** MJCF base pivots and outpost feet (groups 27/28), plus the STEP fortress crests. */
+/** MJCF base pivots and outpost feet (groups 27/28), plus the STEP fortress crests (World Z-up metres). */
 export const RMUC_7V7_STRUCTURES = {
-  redBase: { x: 11.611, y: 0, z: 0 },
-  blueBase: { x: -11.611, y: 0, z: 0 },
-  redOutpost: { x: 3.100029933, y: 3.864148711, z: 0.350587856 },
-  blueOutpost: { x: -3.100015519, y: -3.864461358, z: 0.350587856 },
-  redFortress: { x: 7.42887, y: -0.00019 },
-  blueFortress: { x: -7.42886, y: -0.00013 },
+  redBase: { x: 2.389, y: 7.5, z: 0 },
+  blueBase: { x: 25.611, y: 7.5, z: 0 },
+  redOutpost: { x: 10.899970067, y: 3.635851289, z: 0.350587856 },
+  blueOutpost: { x: 17.100015519, y: 11.364461358, z: 0.350587856 },
+  redFortress: { x: 6.57113, y: 7.50019 },
+  blueFortress: { x: 21.42886, y: 7.50013 },
 } as const;

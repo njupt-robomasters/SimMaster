@@ -118,16 +118,16 @@ describe('Minimap coordinate mapping (Z-up meters <-> pixels)', () => {
     expect(resolveFortressState(snapshot, attacker.team)).toBe('neutral');
   });
 
-  it('maps Red (+X) left, Blue (-X) right, and +Y downward on RMUC 7v7', () => {
+  it('maps Red (0, y) left, Blue (W, y) right, and +Y upward on RMUC 7v7', () => {
     const rect = computeMinimapFieldRect(400, 240, 'rmuc2027_7v7', 10);
     const dims = getArenaDimensions('rmuc2027_7v7');
     expect(dims).toEqual({ widthM: 28, depthM: 15 });
 
-    const redBase = worldToMinimapPixel(RMUC_7V7_STRUCTURES.redBase.x, 0, 'rmuc2027_7v7', rect);
-    const blueBase = worldToMinimapPixel(RMUC_7V7_STRUCTURES.blueBase.x, 0, 'rmuc2027_7v7', rect);
-    const center = worldToMinimapPixel(0, 0, 'rmuc2027_7v7', rect);
-    const redOutpost = worldToMinimapPixel(3.1, 3.864, 'rmuc2027_7v7', rect);
-    const blueOutpost = worldToMinimapPixel(-3.1, -3.864, 'rmuc2027_7v7', rect);
+    const redBase = worldToMinimapPixel(RMUC_7V7_STRUCTURES.redBase.x, RMUC_7V7_STRUCTURES.redBase.y, 'rmuc2027_7v7', rect);
+    const blueBase = worldToMinimapPixel(RMUC_7V7_STRUCTURES.blueBase.x, RMUC_7V7_STRUCTURES.blueBase.y, 'rmuc2027_7v7', rect);
+    const center = worldToMinimapPixel(14, 7.5, 'rmuc2027_7v7', rect);
+    const redOutpost = worldToMinimapPixel(10.9, 3.636, 'rmuc2027_7v7', rect);
+    const blueOutpost = worldToMinimapPixel(17.1, 11.364, 'rmuc2027_7v7', rect);
 
     expect(redBase.x).toBeLessThan(center.x);
     expect(blueBase.x).toBeGreaterThan(center.x);
@@ -149,9 +149,13 @@ describe('Minimap coordinate mapping (Z-up meters <-> pixels)', () => {
     expect(red[0].y).toBeCloseTo(313.06, 1);
     expect(blue[0].x).toBeCloseTo(1083.84, 1);
     expect(blue[0].y).toBeCloseTo(402.27, 1);
-    for (const [w, h] of [[400, 214], [756, 392]]) {
+    for (const [w, h, exact] of [[400, 214, false], [756, 405, true]] as const) {
       const rect = computeMinimapFieldRect(w, h, 'rmuc2027_7v7');
-      expect(rect).toMatchObject({ x: 0, y: 0, width: w, height: h });
+      if (exact) {
+        expect(rect).toMatchObject({ x: 0, y: 0, width: w, height: h });
+      } else {
+        expect(rect.width / rect.height).toBeCloseTo(28 / 15, 6);
+      }
       for (const point of Object.values(RMUC_7V7_STRUCTURES)) {
         const px = worldToMinimapPixel(point.x, point.y, 'rmuc2027_7v7', rect);
         const back = minimapPixelToWorld(px.x, px.y, 'rmuc2027_7v7', rect);
@@ -159,7 +163,7 @@ describe('Minimap coordinate mapping (Z-up meters <-> pixels)', () => {
         expect(back.y).toBeCloseTo(point.y, 8);
       }
       const edge = baseZonePixels('red', rect)[0];
-      expect(minimapPixelToWorld(edge.x, edge.y, 'rmuc2027_7v7', rect).x).toBeCloseTo(8.60692, 5);
+      expect(minimapPixelToWorld(edge.x, edge.y, 'rmuc2027_7v7', rect).x).toBeCloseTo(5.39308, 5);
     }
   });
 
@@ -167,11 +171,17 @@ describe('Minimap coordinate mapping (Z-up meters <-> pixels)', () => {
     const arenas = ['rmuc2027_7v7', 'rmul2027_3v3', 'rmul2027_1v1', 'lab_flat'] as const;
     for (const arenaId of arenas) {
       const rect = computeMinimapFieldRect(396, 226, arenaId, 5);
-      const samples = [
-        { x: 0, y: 0 },
-        { x: 1.5, y: -1.2 },
-        { x: -2.1, y: 1.8 },
-      ];
+      const samples = arenaId === 'lab_flat'
+        ? [
+          { x: 0, y: 0 },
+          { x: 1.5, y: -1.2 },
+          { x: -2.1, y: 1.8 },
+        ]
+        : [
+          { x: 0, y: 0 },
+          { x: 1.5, y: 1.2 },
+          { x: 3.1, y: 3.8 },
+        ];
       for (const s of samples) {
         const px = worldToMinimapPixel(s.x, s.y, arenaId, rect);
         const world = minimapPixelToWorld(px.x, px.y, arenaId, rect);
@@ -183,9 +193,12 @@ describe('Minimap coordinate mapping (Z-up meters <-> pixels)', () => {
 
   it('clamps out-of-bounds minimap clicks cleanly to arena dimensions', () => {
     const rect = computeMinimapFieldRect(300, 200, 'rmul2027_1v1', 6);
-    const farCorner = minimapPixelToWorld(-500, 9999, 'rmul2027_1v1', rect);
-    expect(farCorner.x).toBe(2.5);
-    expect(farCorner.y).toBe(2.5);
+    const bottomLeft = minimapPixelToWorld(-500, 9999, 'rmul2027_1v1', rect);
+    expect(bottomLeft.x).toBe(0);
+    expect(bottomLeft.y).toBe(0);
+    const topRight = minimapPixelToWorld(9999, -500, 'rmul2027_1v1', rect);
+    expect(topRight.x).toBe(5);
+    expect(topRight.y).toBe(5);
   });
 
   it('extracts Z-up quaternion yaw and maps heading into minimap screen angle', () => {
@@ -193,8 +206,8 @@ describe('Minimap coordinate mapping (Z-up meters <-> pixels)', () => {
     const yaw = yawFromQuatZUp(q);
     expect(yaw).toBeCloseTo(Math.PI / 2, 5);
 
-    expect(worldYawToMinimapAngleRad(0)).toBeCloseTo(Math.PI, 5);
-    expect(worldYawToMinimapAngleRad(Math.PI / 2)).toBeCloseTo(Math.PI / 2, 5);
+    expect(worldYawToMinimapAngleRad(0)).toBeCloseTo(0, 5);
+    expect(worldYawToMinimapAngleRad(Math.PI / 2)).toBeCloseTo(-Math.PI / 2, 5);
   });
 });
 

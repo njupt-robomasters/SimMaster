@@ -17,8 +17,8 @@ struct DartSticker {
     float x, y, z, nx;
 };
 inline constexpr DartSticker dartStickers[] = {
-    {CrownGroup,            11.58829f, 1.32030f,  .00016f, -.46175f},
-    {CrownGroup + 1,       -11.58988f, 1.32030f,  .00016f,  .46175f},
+    {CrownGroup,             2.41171f, 1.32030f, -7.50016f,  .46175f},
+    {CrownGroup + 1,        25.58988f, 1.32030f, -7.50016f, -.46175f},
     {OutpostFootGroup,        .07390f, 1.41581f, -.00009f,  .46175f},
     {OutpostFootGroup + 1,    .07390f, 1.41581f, -.00009f,  .46175f},
 };

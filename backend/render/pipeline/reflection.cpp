@@ -116,9 +116,10 @@ void Scene::Impl::drawReflection(const Frame &f) {
         if (split) {
             // Cull against the same eye/plane intersection as the pixel shader.
             // This suppresses duplicate draws on the other half of a split deck.
-            const float slope = f.now.eye[2] - 2.f * eyeHeight * n[2];
+            const float zCenter = arena.arenaCenterZ;
+            const float slope = (f.now.eye[2] - zCenter) - 2.f * eyeHeight * n[2];
             for (unsigned i = 0; i < 4; ++i)
-                planes[5][i] = params.projection[1] * (slope * n[i] + (i == 2 ? eyeHeight : 0.f));
+                planes[5][i] = params.projection[1] * (slope * n[i] + (i == 2 ? eyeHeight : (i == 3 ? -zCenter * eyeHeight : 0.f)));
         }
         // Stream material and link data per instance. Primitive order stays
         // unchanged and each mesh uses one binding for the entire reflection.

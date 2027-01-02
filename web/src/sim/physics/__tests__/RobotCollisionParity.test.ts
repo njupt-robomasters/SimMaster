@@ -41,7 +41,7 @@ describe('Robot-to-Robot Collision Parity (SimMaster 1:1)', () => {
       const lastDirectTime = worker.engine.getCurrentState()!.simTimeSec;
       session.setExternalLocalPose({
         robotId: 3, arenaId: 'rmuc2027_7v7', profileId: 'wheel_leg',
-        position: vec3(3.2, 0, 0.65), orientation: quatFromAxisAngle(vec3(0, 0, 1), 0),
+        position: vec3(10.8, 7.5, 0.65), orientation: quatFromAxisAngle(vec3(0, 0, 1), 0),
         linearVelocity: vec3(0, 0, 0), angularVelocity: vec3(0, 0, 0),
         isGrounded: true, gimbalYawRad: 0, gimbalPitchRad: 0, joints: { gimbal_yaw_joint: 0 },
       });
@@ -50,18 +50,18 @@ describe('Robot-to-Robot Collision Parity (SimMaster 1:1)', () => {
       for (let i = 0; i < 45; i++) session.stepFrame(0.05);
       expect(sent).not.toHaveBeenCalled();
       expect(updated).not.toHaveBeenCalled();
-      collider.raycast(vec3(0, 0, 2), vec3(0, 0, -1));
-      collider.raycast(vec3(0, 0, 2), vec3(0, 0, -1));
+      collider.raycast(vec3(14, 7.5, 2), vec3(0, 0, -1));
+      collider.raycast(vec3(14, 7.5, 2), vec3(0, 0, -1));
       expect(updated).toHaveBeenCalledTimes(1);
       expect(worker.engine.getCurrentState()!.simTimeSec).toBe(lastDirectTime);
-      expect(physics.getRobotState(3)?.position).toEqual(vec3(3.2, 0, 0.65));
+      expect(physics.getRobotState(3)?.position).toEqual(vec3(10.8, 7.5, 0.65));
       const self = session.getLatestMatchSnapshot().robots.find((r) => r.robotId === 3)!;
       expect(self.buffs.filter((b) => b.kind === 0)).toMatchObject([{ value: 0.25, isSustainedActive: true }]);
       session.setControlSource('direct');
       session.stepFrame(1 / 60);
       expect(updated).toHaveBeenCalledTimes(2);
       expect(worker.engine.getCurrentState()!.simTimeSec).toBeGreaterThan(lastDirectTime);
-      expect(worker.engine.getCurrentState()!.position.x).toBeCloseTo(3.2, 1);
+      expect(worker.engine.getCurrentState()!.position.x).toBeCloseTo(10.8, 1);
 
       // Compare every dynamic geom center and orientation against the actual MuJoCo model.
       // Include offsets, clamping, mirrored chains, nested hinges and prismatic joints.

@@ -20,8 +20,8 @@ import { evaluateFortressBanner } from '@/ui/hud/overlays/UnderGoldCaptureBanner
 
 const RED_FORTRESS_3D = { x: RMUC_7V7_STRUCTURES.redFortress.x, y: RMUC_7V7_STRUCTURES.redFortress.y, z: 0.149 };
 const BLUE_FORTRESS_3D = { x: RMUC_7V7_STRUCTURES.blueFortress.x, y: RMUC_7V7_STRUCTURES.blueFortress.y, z: 0.149 };
-const NEUTRAL_FIELD_3D = { x: 0, y: 0, z: 0 };
-const BLUE_OUTPOST_3D = { x: -3.1, y: -3.86, z: 0.35 };
+const NEUTRAL_FIELD_3D = { x: 14, y: 7.5, z: 0 };
+const BLUE_OUTPOST_3D = { x: 17.1, y: 11.36, z: 0.35 };
 
 function getRobot(ref: RefereeEngine2027, id: number) {
   const r = ref.getSnapshot().robots.find((u) => u.robotId === id);
@@ -31,24 +31,24 @@ function getRobot(ref: RefereeEngine2027, id: number) {
 
 describe('RMUC 2027 7V7 Enemy Fortress Capture After Outpost Destroyed (Rulebook §5.6.4.9 + Native Parity)', () => {
   it('maps exact 3D arena Fortress plateau coordinates to RFID bit 4 (Red) and bit 5 (Blue) for both teams', () => {
-    // Red robot on Blue Fortress (-7.45, 0) -> bit 5 (Blue Fortress), NOT bit 4
+    // Red robot on Blue Fortress (21.45, 7.5) -> bit 5 (Blue Fortress), NOT bit 4
     const redOnBlue = readRfidCards2027('rmuc2027_7v7', BLUE_FORTRESS_3D.x, BLUE_FORTRESS_3D.y, true, BLUE_FORTRESS_3D.z);
     expect((redOnBlue & (1n << 5n)) !== 0n).toBe(true);
     expect((redOnBlue & (1n << 4n)) !== 0n).toBe(false);
 
-    // Blue robot on Red Fortress (+7.45, 0) -> local = (-7.45, 0) -> bit 4 (Red Fortress), NOT bit 5
-    const blueOnRed = readRfidCards2027('rmuc2027_7v7', -RED_FORTRESS_3D.x, -RED_FORTRESS_3D.y, false, RED_FORTRESS_3D.z);
+    // Blue robot on Red Fortress (6.55, 7.5) -> bit 4 (Red Fortress), NOT bit 5
+    const blueOnRed = readRfidCards2027('rmuc2027_7v7', RED_FORTRESS_3D.x, RED_FORTRESS_3D.y, false, RED_FORTRESS_3D.z);
     expect((blueOnRed & (1n << 4n)) !== 0n).toBe(true);
     expect((blueOnRed & (1n << 5n)) !== 0n).toBe(false);
 
     // Own fortress detection: Red on Red -> bit 4, Blue on Blue -> bit 5
     const redOnRed = readRfidCards2027('rmuc2027_7v7', RED_FORTRESS_3D.x, RED_FORTRESS_3D.y, true, RED_FORTRESS_3D.z);
     expect((redOnRed & (1n << 4n)) !== 0n).toBe(true);
-    const blueOnBlue = readRfidCards2027('rmuc2027_7v7', -BLUE_FORTRESS_3D.x, -BLUE_FORTRESS_3D.y, false, BLUE_FORTRESS_3D.z);
+    const blueOnBlue = readRfidCards2027('rmuc2027_7v7', BLUE_FORTRESS_3D.x, BLUE_FORTRESS_3D.y, false, BLUE_FORTRESS_3D.z);
     expect((blueOnBlue & (1n << 5n)) !== 0n).toBe(true);
 
     // Outside fortress ramp boundary -> neither bit 4 nor bit 5
-    const outside = readRfidCards2027('rmuc2027_7v7', -5.5, 0, true, 0);
+    const outside = readRfidCards2027('rmuc2027_7v7', 19.5, 7.5, true, 0);
     expect((outside & ((1n << 4n) | (1n << 5n))) === 0n).toBe(true);
   });
 

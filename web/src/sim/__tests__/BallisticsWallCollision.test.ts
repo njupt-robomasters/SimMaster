@@ -103,7 +103,7 @@ function fireAndTrace(
   const shot = engine.spawnProjectile(3, origin, direction, speedMps, ammoType);
   const positions: Vec3Tuple[] = [{ ...shot.position }];
   const hits = [];
-  const bounds = { halfWidthX: 20, halfDepthY: 20, collider };
+  const bounds = { minX: -20, maxX: 40, minY: -20, maxY: 40, halfWidthX: 30, halfDepthY: 30, collider };
   for (let i = 0; i < stepsMs; i++) {
     hits.push(...engine.step(0.001, targets, bounds));
     const cur = engine.activeProjectiles.find((p) => p.id === shot.id);
@@ -128,7 +128,7 @@ describe('Ballistics Wall Collision — 1:1 Native MuJoCo Parity & Zero Penetrat
     const engine = new BallisticsEngine();
     const base = buildBaseTarget(team, 1, true);
     const post = buildOutpostTarget(team, 0, 0, true);
-    const sign = team === 'red' ? 1 : -1;
+    const sign = team === 'red' ? -1 : 1;
     for (const target of [base, post]) {
       const center = target.position;
       const z = target === base ? 1.26 : center.z + 1.40;
@@ -158,6 +158,10 @@ describe('Ballistics Wall Collision — 1:1 Native MuJoCo Parity & Zero Penetrat
   });
 
   it('matches live MuJoCo WASM mj_ray within < 2 mm across rmuc2027_7v7, rmul2027_3v3, rmul2027_1v1, and lab_flat (both WASM-extracted & XML-parsed colliders)', async () => {
+    const t7 = (x: number, y: number, z: number) => vec3(14 - x, 7.5 - y, z);
+    const t3 = (x: number, y: number, z: number) => vec3(6 - x, 4 - y, z);
+    const t1 = (x: number, y: number, z: number) => vec3(2.5 - x, 2.5 - y, z);
+    const flip = (x: number, y: number, z: number) => vec3(-x, -y, z);
     const cases: Array<{
       arenaId: ArenaId;
       rays: Array<{ label: string; origin: Vec3Tuple; dir: Vec3Tuple; expectHit: boolean }>;
@@ -165,48 +169,48 @@ describe('Ballistics Wall Collision — 1:1 Native MuJoCo Parity & Zero Penetrat
       {
         arenaId: 'rmuc2027_7v7',
         rays: [
-          { label: '7v7 wall_pos_x', origin: vec3(12.0, 0, 1.0), dir: vec3(1, 0, 0), expectHit: true },
-          { label: '7v7 wall_neg_y', origin: vec3(0, -6.0, 1.0), dir: vec3(0, -1, 0), expectHit: true },
-          { label: '7v7 concrete_20_0_0 bunker wall', origin: vec3(-9.5, -5.5, 0.5), dir: vec3(-1, 0, 0), expectHit: true },
-          { label: '7v7 concrete_398_0_0 tall wall', origin: vec3(12.3, -5.0, 1.2), dir: vec3(0, -1, 0), expectHit: true },
-          { label: '7v7 ultra-thin concrete_25_0_0 (2.1cm)', origin: vec3(-13.75, -6.0, 0.5), dir: vec3(0, -1, 0), expectHit: true },
-          { label: '7v7 central foundation_4_0_0', origin: vec3(0.4, -1.5, 0.5), dir: vec3(0, 1, 0), expectHit: true },
-          { label: '7v7 central red_foundation_bevel_0 (free air above deck topZ=0.275)', origin: vec3(2.5, -0.8, 0.32), dir: vec3(-1, 0, 0), expectHit: true },
-          { label: '7v7 road_18_0_3 elevated wall', origin: vec3(10.5, -4.3, 0.4), dir: vec3(1, 0, 0), expectHit: true },
-          { label: '7v7 red_station_left_0 wall', origin: vec3(13.0, -7.4, 0.8), dir: vec3(0, 1, 0), expectHit: true },
-          { label: '7v7 red_station_rear_0 wall', origin: vec3(12.8, -6.7, 0.8), dir: vec3(1, 0, 0), expectHit: true },
-          { label: '7v7 red_rack_cells_0', origin: vec3(12.0, 6.55, 0.5), dir: vec3(1, 0, 0), expectHit: true },
-          { label: '7v7 red_tunnel_incline_0 ceiling', origin: vec3(4.65, 5.25, 0.15), dir: vec3(0, 0, 1), expectHit: true },
-          { label: '7v7 sloped court_floor_pos_y', origin: vec3(0, 4.0, 1.0), dir: vec3(0, 0, -1), expectHit: true },
-          { label: '7v7 sloped court_floor_neg_y', origin: vec3(0, -4.0, 1.0), dir: vec3(0, 0, -1), expectHit: true },
-          { label: '7v7 prop_energy_red_upright_0 pillar', origin: vec3(0.0, 0.8, 1.5), dir: vec3(1, 0, 0), expectHit: true },
-          { label: '7v7 prop_energy_hub cylinder', origin: vec3(0, 0, 1.8), dir: vec3(0, 0, 1), expectHit: true },
-          { label: '7v7 prop_outpost_red_shaft_ray (group 4)', origin: vec3(2.0, 3.864, 0.7), dir: vec3(1, 0, 0), expectHit: true },
-          { label: '7v7 prop_base_red_shaft_ray (group 4)', origin: vec3(10.5, 0, 0.5), dir: vec3(1, 0, 0), expectHit: true },
-          { label: '7v7 prop_station_red_door_geom (closed)', origin: vec3(11.5, -6.7, 0.7), dir: vec3(1, 0, 0), expectHit: true },
-          { label: '7v7 open sky ray misses', origin: vec3(5.0, 0, 2.0), dir: vec3(0, 0, 1), expectHit: false },
+          { label: '7v7 wall_neg_x', origin: t7(12.0, 0, 1.0), dir: flip(1, 0, 0), expectHit: true },
+          { label: '7v7 wall_pos_y', origin: t7(0, -6.0, 1.0), dir: flip(0, -1, 0), expectHit: true },
+          { label: '7v7 concrete_20_0_0 bunker wall', origin: t7(-9.5, -5.5, 0.5), dir: flip(-1, 0, 0), expectHit: true },
+          { label: '7v7 concrete_398_0_0 tall wall', origin: t7(12.3, -5.0, 1.2), dir: flip(0, -1, 0), expectHit: true },
+          { label: '7v7 ultra-thin concrete_25_0_0 (2.1cm)', origin: t7(-13.75, -6.0, 0.5), dir: flip(0, -1, 0), expectHit: true },
+          { label: '7v7 central foundation_4_0_0', origin: t7(0.4, -1.5, 0.5), dir: flip(0, 1, 0), expectHit: true },
+          { label: '7v7 central red_foundation_bevel_0 (free air above deck topZ=0.275)', origin: t7(2.5, -0.8, 0.32), dir: flip(-1, 0, 0), expectHit: true },
+          { label: '7v7 road_18_0_3 elevated wall', origin: t7(10.5, -4.3, 0.4), dir: flip(1, 0, 0), expectHit: true },
+          { label: '7v7 red_station_left_0 wall', origin: t7(13.0, -7.4, 0.8), dir: flip(0, 1, 0), expectHit: true },
+          { label: '7v7 red_station_rear_0 wall', origin: t7(12.8, -6.7, 0.8), dir: flip(1, 0, 0), expectHit: true },
+          { label: '7v7 red_rack_cells_0', origin: t7(12.0, 6.55, 0.5), dir: flip(1, 0, 0), expectHit: true },
+          { label: '7v7 red_tunnel_incline_0 ceiling', origin: t7(4.65, 5.25, 0.15), dir: flip(0, 0, 1), expectHit: true },
+          { label: '7v7 sloped court_floor_pos_y', origin: t7(0, 4.0, 1.0), dir: flip(0, 0, -1), expectHit: true },
+          { label: '7v7 sloped court_floor_neg_y', origin: t7(0, -4.0, 1.0), dir: flip(0, 0, -1), expectHit: true },
+          { label: '7v7 prop_energy_red_upright_0 pillar', origin: t7(0.0, 0.8, 1.5), dir: flip(1, 0, 0), expectHit: true },
+          { label: '7v7 prop_energy_hub cylinder', origin: t7(0, 0, 1.8), dir: flip(0, 0, 1), expectHit: true },
+          { label: '7v7 prop_outpost_red_shaft_ray (group 4)', origin: t7(2.0, 3.864, 0.7), dir: flip(1, 0, 0), expectHit: true },
+          { label: '7v7 prop_base_red_shaft_ray (group 4)', origin: t7(10.5, 0, 0.5), dir: flip(1, 0, 0), expectHit: true },
+          { label: '7v7 prop_station_red_door_geom (closed)', origin: t7(11.5, -6.7, 0.7), dir: flip(1, 0, 0), expectHit: true },
+          { label: '7v7 open sky ray misses', origin: t7(5.0, 0, 2.0), dir: flip(0, 0, 1), expectHit: false },
         ],
       },
       {
         arenaId: 'rmul2027_3v3',
         rays: [
-          { label: '3v3 wall_pos_x', origin: vec3(5.0, 0, 1.0), dir: vec3(1, 0, 0), expectHit: true },
-          { label: '3v3 red_highland_0 side', origin: vec3(0.5, -1.0, 0.1), dir: vec3(1, 0, 0), expectHit: true },
-          { label: '3v3 red_ledge_0 wall', origin: vec3(0.5, -0.8, 0.3), dir: vec3(1, 0, 0), expectHit: true },
-          { label: '3v3 red_jamb_0_0 (above border z=0.20)', origin: vec3(1.8, -3.9, 0.23), dir: vec3(1, 0, 0), expectHit: true },
-          { label: '3v3 red_lintel_0 from below', origin: vec3(2.5, -3.45, 0.1), dir: vec3(0, 0, 1), expectHit: true },
-          { label: '3v3 red_supply_0', origin: vec3(4.5, -3.75, 0.25), dir: vec3(1, 0, 0), expectHit: true },
-          { label: '3v3 blue_ledge_0 wall', origin: vec3(-0.5, 0.8, 0.3), dir: vec3(-1, 0, 0), expectHit: true },
+          { label: '3v3 wall_neg_x', origin: t3(5.0, 0, 1.0), dir: flip(1, 0, 0), expectHit: true },
+          { label: '3v3 red_highland_0 side', origin: t3(0.5, -1.0, 0.1), dir: flip(1, 0, 0), expectHit: true },
+          { label: '3v3 red_ledge_0 wall', origin: t3(0.5, -0.8, 0.3), dir: flip(1, 0, 0), expectHit: true },
+          { label: '3v3 red_jamb_0_0 (above border z=0.20)', origin: t3(1.8, -3.9, 0.23), dir: flip(1, 0, 0), expectHit: true },
+          { label: '3v3 red_lintel_0 from below', origin: t3(2.5, -3.45, 0.1), dir: flip(0, 0, 1), expectHit: true },
+          { label: '3v3 red_supply_0', origin: t3(4.5, -3.75, 0.25), dir: flip(1, 0, 0), expectHit: true },
+          { label: '3v3 blue_ledge_0 wall', origin: t3(-0.5, 0.8, 0.3), dir: flip(-1, 0, 0), expectHit: true },
         ],
       },
       {
         arenaId: 'rmul2027_1v1',
         rays: [
-          { label: '1v1 wall_pos_x', origin: vec3(1.5, 0, 1.0), dir: vec3(1, 0, 0), expectHit: true },
-          { label: '1v1 rotated barrier_0 front', origin: vec3(-0.8935, -0.8, 0.15), dir: vec3(0, 1, 0), expectHit: true },
-          { label: '1v1 rotated barrier_1 front', origin: vec3(0.8935, 0.8, 0.15), dir: vec3(0, -1, 0), expectHit: true },
+          { label: '1v1 wall_neg_x', origin: t1(1.5, 0, 1.0), dir: flip(1, 0, 0), expectHit: true },
+          { label: '1v1 rotated barrier_0 front', origin: t1(-0.8935, -0.8, 0.15), dir: flip(0, 1, 0), expectHit: true },
+          { label: '1v1 rotated barrier_1 front', origin: t1(0.8935, 0.8, 0.15), dir: flip(0, -1, 0), expectHit: true },
           // Point inside unrotated AABB of barrier_0, but strictly OUTSIDE the rotated 37.3 deg OBB!
-          { label: '1v1 rotated barrier_0 corner miss', origin: vec3(-1.35, 0.42, 0.15), dir: vec3(0, 0, -1), expectHit: true },
+          { label: '1v1 rotated barrier_0 corner miss', origin: t1(-1.35, 0.42, 0.15), dir: flip(0, 0, -1), expectHit: true },
         ],
       },
       {
@@ -266,56 +270,53 @@ describe('Ballistics Wall Collision — 1:1 Native MuJoCo Parity & Zero Penetrat
       assertNoPenetration: (positions: readonly Vec3Tuple[]) => void;
     }> = [
       {
-        name: 'Perimeter glass wall_pos_x (x = 14.0)',
-        origin: vec3(12.5, 0, 1.0),
+        name: 'Perimeter glass wall_neg_x (x = 0.0)',
+        origin: vec3(1.5, 7.5, 1.0),
+        dir: vec3(-1, 0, 0),
+        speed: 30,
+        ammo: '17mm',
+        assertNoPenetration: (pts) => {
+          expect(Math.min(...pts.map((p) => p.x))).toBeGreaterThanOrEqual(0.0);
+        },
+      },
+      {
+        name: 'Tall sloped concrete bunker wall concrete_20_0_0 (front face x≈24.33 at z=0.55, back face x=24.367)',
+        origin: vec3(23.2, 13.0, 0.55),
         dir: vec3(1, 0, 0),
         speed: 30,
         ammo: '17mm',
         assertNoPenetration: (pts) => {
-          expect(Math.max(...pts.map((p) => p.x))).toBeLessThanOrEqual(14.0);
-        },
-      },
-      {
-        name: 'Tall sloped concrete bunker wall concrete_20_0_0 (front face x≈-10.33 at z=0.55, back face x=-10.367)',
-        origin: vec3(-9.2, -5.5, 0.55),
-        dir: vec3(-1, 0, 0),
-        speed: 30,
-        ammo: '17mm',
-        assertNoPenetration: (pts) => {
-          // Exact front bevel face at z=0.55 is x≈-10.330; 17mm radius stops at x≈-10.321, NEVER crosses back x=-10.367!
-          expect(Math.min(...pts.map((p) => p.x))).toBeGreaterThan(-10.335);
+          expect(Math.max(...pts.map((p) => p.x))).toBeLessThan(24.335);
         },
       },
       {
         name: 'High-speed 42mm into concrete_20_0_0',
-        origin: vec3(-9.2, -5.5, 0.55),
-        dir: vec3(-1, 0, 0),
+        origin: vec3(23.2, 13.0, 0.55),
+        dir: vec3(1, 0, 0),
         speed: 30,
         ammo: '42mm',
         assertNoPenetration: (pts) => {
-          expect(Math.min(...pts.map((p) => p.x))).toBeGreaterThan(-10.325);
+          expect(Math.max(...pts.map((p) => p.x))).toBeLessThan(24.325);
         },
       },
       {
         name: 'Ultra-thin 2.1cm concrete wall concrete_25_0_0 (30 m/s = 3.0cm/ms > wall thickness!)',
-        origin: vec3(-13.75, -6.70, 0.55),
-        dir: vec3(0, -1, 0),
+        origin: vec3(27.75, 14.20, 0.55),
+        dir: vec3(0, 1, 0),
         speed: 30,
         ammo: '17mm',
         assertNoPenetration: (pts) => {
-          // Wall face is around y = -6.83..-6.86; must NEVER reach y < -6.87!
-          expect(Math.min(...pts.map((p) => p.y))).toBeGreaterThan(-6.87);
+          expect(Math.max(...pts.map((p) => p.y))).toBeLessThan(14.37);
         },
       },
       {
         name: 'Central elevated island 45-deg diagonal foundation wall foundation_4_0_0',
-        origin: vec3(0.4, -1.2, 0.5),
-        dir: vec3(0, 1, 0),
+        origin: vec3(13.6, 8.7, 0.5),
+        dir: vec3(0, -1, 0),
         speed: 25,
         ammo: '17mm',
         assertNoPenetration: (pts) => {
-          // Exact diagonal face raycast check: bullet MUST stay on the outward side of hit plane & deflect +X!
-          const rayHit = collider.raycast(vec3(0.4, -1.2, 0.5), vec3(0, 1, 0), 5)!;
+          const rayHit = collider.raycast(vec3(13.6, 8.7, 0.5), vec3(0, -1, 0), 5)!;
           expect(rayHit).not.toBeNull();
           for (const p of pts) {
             const signedOut =
@@ -324,32 +325,32 @@ describe('Ballistics Wall Collision — 1:1 Native MuJoCo Parity & Zero Penetrat
               (p.z - rayHit.position.z) * rayHit.normal.z;
             expect(signedOut).toBeGreaterThanOrEqual(-0.002);
           }
-          expect(pts[pts.length - 1].x).toBeGreaterThan(0.5);
+          expect(pts[pts.length - 1].x).toBeLessThan(13.5);
         },
       },
       {
-        name: 'Elevated base road wall road_18_0_3 (x in [11.50, 12.00])',
-        origin: vec3(10.5, -4.3, 0.45),
-        dir: vec3(1, 0, 0),
+        name: 'Elevated base road wall road_18_0_3 (x in [2.00, 2.50])',
+        origin: vec3(3.5, 11.8, 0.45),
+        dir: vec3(-1, 0, 0),
         speed: 25,
         ammo: '17mm',
         assertNoPenetration: (pts) => {
-          expect(Math.max(...pts.map((p) => p.x))).toBeLessThanOrEqual(11.52);
+          expect(Math.min(...pts.map((p) => p.x))).toBeGreaterThanOrEqual(2.48);
         },
       },
       {
-        name: 'Dart station wall red_station_left_0 (y in [-7.13, -7.065], z up to 1.54)',
-        origin: vec3(13.0, -7.35, 0.9),
-        dir: vec3(0, 1, 0),
+        name: 'Dart station wall red_station_left_0 (y in [14.565, 14.63], z up to 1.54)',
+        origin: vec3(1.0, 14.85, 0.9),
+        dir: vec3(0, -1, 0),
         speed: 30,
         ammo: '17mm',
         assertNoPenetration: (pts) => {
-          expect(Math.max(...pts.map((p) => p.y))).toBeLessThanOrEqual(-7.12);
+          expect(Math.min(...pts.map((p) => p.y))).toBeGreaterThanOrEqual(14.62);
         },
       },
       {
         name: 'Tunnel lintel red_tunnel_incline_0 (z in [0.32, 0.42])',
-        origin: vec3(4.65, 5.24, 0.15),
+        origin: vec3(9.35, 2.26, 0.15),
         dir: vec3(0, 0, 1),
         speed: 25,
         ammo: '17mm',
@@ -359,13 +360,12 @@ describe('Ballistics Wall Collision — 1:1 Native MuJoCo Parity & Zero Penetrat
       },
       {
         name: 'Energy mechanism 45-deg upright pillar prop_energy_red_upright_0',
-        origin: vec3(0.0, 0.8, 1.5),
-        dir: vec3(1, 0, 0),
+        origin: vec3(14.0, 6.7, 1.5),
+        dir: vec3(-1, 0, 0),
         speed: 30,
         ammo: '17mm',
         assertNoPenetration: (pts) => {
-          // 45-deg diagonal pillar face normal is (-0.707, -0.707, 0): every point stays strictly outside!
-          const rayHit = collider.raycast(vec3(0.0, 0.8, 1.5), vec3(1, 0, 0), 5)!;
+          const rayHit = collider.raycast(vec3(14.0, 6.7, 1.5), vec3(-1, 0, 0), 5)!;
           expect(rayHit).not.toBeNull();
           expect(rayHit.geomName).toBe('prop_energy_red_upright_0');
           for (const p of pts) {
@@ -375,41 +375,38 @@ describe('Ballistics Wall Collision — 1:1 Native MuJoCo Parity & Zero Penetrat
               (p.z - rayHit.position.z) * rayHit.normal.z;
             expect(signedOut).toBeGreaterThanOrEqual(-0.002);
           }
-          // Reflected bullet deflects in -Y off the 45-deg face
-          expect(pts[pts.length - 1].y).toBeLessThan(0.5);
+          expect(pts[pts.length - 1].y).toBeGreaterThan(7.0);
         },
       },
       {
         name: 'Outpost narrow ballistic shaft prop_outpost_red_shaft_ray (group 4 cylinder)',
-        origin: vec3(2.2, 3.864, 0.65),
-        dir: vec3(1, 0, 0),
+        origin: vec3(11.8, 3.636, 0.65),
+        dir: vec3(-1, 0, 0),
         speed: 25,
         ammo: '17mm',
         assertNoPenetration: (pts) => {
-          // Shaft centered at x=3.100, radius=0.18 -> front face x=2.92
-          expect(Math.max(...pts.map((p) => p.x))).toBeLessThanOrEqual(2.94);
+          expect(Math.min(...pts.map((p) => p.x))).toBeGreaterThanOrEqual(11.06);
         },
       },
       {
         name: 'Close-range shot 3cm from concrete_20_0_0 wall',
-        origin: vec3(-10.27, -5.5, 0.55),
-        dir: vec3(-1, 0, 0),
+        origin: vec3(24.27, 13.0, 0.55),
+        dir: vec3(1, 0, 0),
         speed: 30,
         ammo: '17mm',
         assertNoPenetration: (pts) => {
-          expect(Math.min(...pts.map((p) => p.x))).toBeGreaterThan(-10.335);
+          expect(Math.max(...pts.map((p) => p.x))).toBeLessThan(24.335);
         },
       },
       {
         name: 'Muzzle clipped 5mm INSIDE concrete_20_0_0 wall (must reflect back, NEVER pass through!)',
-        origin: vec3(-10.335, -5.5, 0.55),
-        dir: vec3(-1, 0, 0),
+        origin: vec3(24.335, 13.0, 0.55),
+        dir: vec3(1, 0, 0),
         speed: 30,
         ammo: '17mm',
         assertNoPenetration: (pts) => {
-          // Must reflect out in +X and NEVER pass through far face at x = -10.367!
-          expect(Math.min(...pts.map((p) => p.x))).toBeGreaterThan(-10.35);
-          expect(pts[pts.length - 1].x).toBeGreaterThan(-10.25);
+          expect(Math.max(...pts.map((p) => p.x))).toBeLessThan(24.35);
+          expect(pts[pts.length - 1].x).toBeLessThan(24.25);
         },
       },
     ];
@@ -429,18 +426,17 @@ describe('Ballistics Wall Collision — 1:1 Native MuJoCo Parity & Zero Penetrat
       testCase.assertNoPenetration(res.positions);
     }
 
-    // Sloped 7V7 court_floor_pos_y at Blue 3 spawn (-5.95, 2.2): true MuJoCo floor slopes downward (~z = -0.058m, NOT flat z = 0)
-    const floorHit = collider.raycast(vec3(-5.95, 2.2, 1.0), vec3(0, 0, -1), 5)!;
+    // Sloped 7V7 court_floor_neg_y at (19.95, 5.3): true MuJoCo floor slopes downward (~z = -0.058m, NOT flat z = 0)
+    const floorHit = collider.raycast(vec3(19.95, 5.3, 1.0), vec3(0, 0, -1), 5)!;
     expect(floorHit).not.toBeNull();
-    expect(floorHit.geomName).toBe('court_floor_pos_y');
+    expect(floorHit.geomName).toBe('court_floor_neg_y');
     expect(floorHit.position.z).toBeLessThan(-0.04);
     engine.clear();
-    const dropShot = engine.spawnProjectile(3, vec3(-5.95, 2.2, 0.5), vec3(0, 0, -1), 8, '17mm');
-    const bounds = { halfWidthX: 20, halfDepthY: 20, collider };
+    const dropShot = engine.spawnProjectile(3, vec3(19.95, 5.3, 0.5), vec3(0, 0, -1), 8, '17mm');
+    const bounds = { minX: 0, maxX: 28, minY: 0, maxY: 15, halfWidthX: 14, halfDepthY: 7.5, collider };
     for (let i = 0; i < 150; i++) engine.step(0.02, [], bounds);
     const settled = engine.activeProjectiles.find((p) => p.id === dropShot.id);
     expect(settled?.isResting).toBe(true);
-    // Pellet rolled slightly downhill along the 1.5 deg sloped court_floor_pos_y; check exact height at resting (x, y)!
     const settledFloorHit = collider.raycast(vec3(settled!.position.x, settled!.position.y, 1.0), vec3(0, 0, -1), 5)!;
     expect(settledFloorHit).not.toBeNull();
     expect(settled!.position.z).toBeLessThan(-0.04);
@@ -450,51 +446,47 @@ describe('Ballistics Wall Collision — 1:1 Native MuJoCo Parity & Zero Penetrat
   });
 
   it('blocks shots against 3V3 highland/ledge/jamb/supply walls and 1V1 rotated diagonal OBB barriers with exact rotated reflection', () => {
-    // 1. RMUL 2027 3V3 interior convex meshes
     const xml3 = readArenaXmls('rmul2027_3v3');
     const col3 = buildArenaColliderFromXml('rmul2027_3v3', xml3.arenaXml);
     const engine = new BallisticsEngine();
 
-    // red_ledge_0 spans x=[1.50, 1.65], y=[-1.70, 0.10], z=[0, 0.40]
-    const ledgeRes = fireAndTrace(engine, col3, vec3(0.5, -0.8, 0.3), vec3(1, 0, 0), 30, '17mm', 100);
+    // red_ledge_0 spans x=[4.35, 4.50], y=[3.90, 5.70], z=[0, 0.40]
+    const ledgeRes = fireAndTrace(engine, col3, vec3(5.5, 4.8, 0.3), vec3(-1, 0, 0), 30, '17mm', 100);
     expect(ledgeRes.shot.hasImpacted).toBe(true);
-    expect(Math.max(...ledgeRes.positions.map((p) => p.x))).toBeLessThanOrEqual(1.505);
+    expect(Math.min(...ledgeRes.positions.map((p) => p.x))).toBeGreaterThanOrEqual(4.495);
 
-    // red_highland_0 side wall x=[1.50, 3.50], z=[0, 0.20]
-    const highlandRes = fireAndTrace(engine, col3, vec3(0.8, 0.5, 0.12), vec3(1, 0, 0), 25, '42mm', 100);
+    // red_highland_0 side wall x=[2.50, 4.50], z=[0, 0.20]
+    const highlandRes = fireAndTrace(engine, col3, vec3(5.2, 3.5, 0.12), vec3(-1, 0, 0), 25, '42mm', 100);
     expect(highlandRes.shot.hasImpacted).toBe(true);
-    expect(Math.max(...highlandRes.positions.map((p) => p.x))).toBeLessThanOrEqual(1.505);
+    expect(Math.min(...highlandRes.positions.map((p) => p.x))).toBeGreaterThanOrEqual(4.495);
 
-    // red_supply_0 x=[5.25, 6.00], y=[-4.00, -3.55], z=[0, 0.403]
-    const supplyRes = fireAndTrace(engine, col3, vec3(4.5, -3.75, 0.25), vec3(1, 0, 0), 25, '17mm', 100);
+    // red_supply_0 x=[0.00, 0.75], y=[7.55, 8.00], z=[0, 0.403]
+    const supplyRes = fireAndTrace(engine, col3, vec3(1.5, 7.75, 0.25), vec3(-1, 0, 0), 25, '17mm', 100);
     expect(supplyRes.shot.hasImpacted).toBe(true);
-    expect(Math.max(...supplyRes.positions.map((p) => p.x))).toBeLessThanOrEqual(5.26);
+    expect(Math.min(...supplyRes.positions.map((p) => p.x))).toBeGreaterThanOrEqual(0.74);
 
     // 2. RMUL 2027 1V1 rotated diagonal barriers (`euler="0 0 0.65108"`, 37.3 deg)
     const xml1 = readArenaXmls('rmul2027_1v1');
     const col1 = buildArenaColliderFromXml('rmul2027_1v1', xml1.arenaXml);
 
-    // Shoot along +Y directly at barrier_0 center (-0.8935, 0.0611, 0.21)
+    // Shoot along -Y directly at barrier_0 center (3.3935, 2.4389, 0.21)
     const theta = 0.65108;
-    const expectedNormal = vec3(Math.sin(theta), -Math.cos(theta), 0); // outward face facing -Y/+X
-    const hitInfo = col1.raycast(vec3(-0.8935, -0.8, 0.18), vec3(0, 1, 0), 5);
+    const expectedNormal = vec3(-Math.sin(theta), Math.cos(theta), 0); // outward face facing +Y/-X
+    const hitInfo = col1.raycast(vec3(3.3935, 3.3, 0.18), vec3(0, -1, 0), 5);
     expect(hitInfo).not.toBeNull();
     expect(dotVec3(hitInfo!.normal, expectedNormal)).toBeGreaterThan(0.999);
 
-    const barrierRes = fireAndTrace(engine, col1, vec3(-0.8935, -0.6, 0.18), vec3(0, 1, 0), 30, '17mm', 80);
+    const barrierRes = fireAndTrace(engine, col1, vec3(3.3935, 3.1, 0.18), vec3(0, -1, 0), 30, '17mm', 80);
     expect(barrierRes.shot.hasImpacted).toBe(true);
-    // Every single position MUST remain strictly on the front side of the rotated barrier_0 face (halfY = 0.1379)!
-    const barrierCenter = vec3(-0.8935, 0.0611, 0.21);
+    const barrierCenter = vec3(3.3935, 2.4389, 0.21);
     for (const p of barrierRes.positions) {
       const signedFrontDist =
         (p.x - barrierCenter.x) * expectedNormal.x + (p.y - barrierCenter.y) * expectedNormal.y;
       expect(signedFrontDist).toBeGreaterThanOrEqual(0.1379);
     }
-    // Because face normal has +X component (+sin(37.3°) = +0.606), reflected velocity MUST deflect in +X!
-    expect(barrierRes.positions[barrierRes.positions.length - 1].x).toBeGreaterThan(-0.85);
+    expect(barrierRes.positions[barrierRes.positions.length - 1].x).toBeLessThan(3.35);
 
-    // Shoot past rotated barrier_0 corner (inside its unrotated AABB, outside the rotated OBB!) -> MUST NOT false-hit!
-    const cornerPassHit = col1.raycast(vec3(-1.35, 0.42, 0.18), vec3(0, 1, 0), 0.5);
+    const cornerPassHit = col1.raycast(vec3(3.85, 2.08, 0.18), vec3(0, -1, 0), 0.5);
     expect(cornerPassHit).toBeNull();
   });
 
@@ -503,12 +495,12 @@ describe('Ballistics Wall Collision — 1:1 Native MuJoCo Parity & Zero Penetrat
     const collider = buildArenaColliderFromXml('rmuc2027_7v7', arenaXml, propsXml);
     const engine = new BallisticsEngine();
 
-    // 1. Enemy robot placed directly behind concrete_20_0_0 (x in [-10.37, -10.30]) -> MUST take 0 hits!
+    // 1. Enemy robot placed directly behind concrete_20_0_0 (x in [24.30, 24.37]) -> MUST take 0 hits!
     const occludedEnemy: CombatTarget = {
       targetId: 103,
       kind: 'robot-armor',
       team: 'blue',
-      position: vec3(-11.2, -5.5, 0.55),
+      position: vec3(25.2, 13.0, 0.55),
       orientation: { x: 0, y: 0, z: 0, w: 1 },
       linearVelocity: vec3(0, 0, 0),
       angularVelocity: vec3(0, 0, 0),
@@ -518,8 +510,8 @@ describe('Ballistics Wall Collision — 1:1 Native MuJoCo Parity & Zero Penetrat
       armorPlates: [
         {
           armorId: 0,
-          localCenterM: vec3(0.25, 0, 0),
-          localNormal: vec3(1, 0, 0),
+          localCenterM: vec3(-0.25, 0, 0),
+          localNormal: vec3(-1, 0, 0),
           ...ARMOR_HIT_AREA,
         },
       ],
@@ -527,15 +519,15 @@ describe('Ballistics Wall Collision — 1:1 Native MuJoCo Parity & Zero Penetrat
     const blockedRes = fireAndTrace(
       engine,
       collider,
-      vec3(-9.2, -5.5, 0.56),
-      vec3(-1, 0, 0.005),
+      vec3(23.2, 13.0, 0.56),
+      vec3(1, 0, 0.005),
       25,
       '17mm',
       150,
       [occludedEnemy],
     );
     expect(blockedRes.hits).toHaveLength(0);
-    expect(collider.hasClearLineOfSight(vec3(-9.2, -5.5, 0.55), vec3(-10.95, -5.5, 0.55), 103)).toBe(false);
+    expect(collider.hasClearLineOfSight(vec3(23.2, 13.0, 0.55), vec3(24.95, 13.0, 0.55), 103)).toBe(false);
 
     // 2. Red Outpost armor plate #0 MUST still register damage (group 5 pillar hull is excluded!)
     const redOutpost = buildOutpostTarget('red', 0, 0, true);
@@ -592,7 +584,7 @@ describe('Ballistics Wall Collision — 1:1 Native MuJoCo Parity & Zero Penetrat
       const collider = ArenaBallisticsCollider.fromSnapshot(loaded.arenaCollider!);
 
       // Closed dart station door (stationDoorOpenRed = 0): shot into doorway at z=0.75 MUST hit door!
-      const closedHit = collider.raycast(vec3(11.8, -6.7, 0.75), vec3(1, 0, 0), 2.0);
+      const closedHit = collider.raycast(vec3(2.2, 14.2, 0.75), vec3(-1, 0, 0), 2.0);
       expect(closedHit).not.toBeNull();
       expect(closedHit!.geomName).toBe('prop_station_red_door_geom');
       expect(closedHit!.distance).toBeLessThan(0.9);
@@ -604,7 +596,7 @@ describe('Ballistics Wall Collision — 1:1 Native MuJoCo Parity & Zero Penetrat
         moveForward: 0,
         moveRight: 0,
         spinTop: false,
-        gimbalWorldYawRad: Math.PI,
+        gimbalWorldYawRad: 0,
         gimbalPitchRad: 0,
         driveCutActive: true,
         props: {
@@ -630,8 +622,8 @@ describe('Ballistics Wall Collision — 1:1 Native MuJoCo Parity & Zero Penetrat
       expect(state?.dynamicPropTransforms).toBeDefined();
       collider.updateDynamicPropTransforms(state!.dynamicPropTransforms!);
 
-      // Now door is raised open: same shot at z=0.75 passes doorway and hits rear wall at x=13.59!
-      const openHit = collider.raycast(vec3(11.8, -6.7, 0.75), vec3(1, 0, 0), 2.5);
+      // Now door is raised open: same shot at z=0.75 passes doorway and hits rear wall at x=0.41!
+      const openHit = collider.raycast(vec3(2.2, 14.2, 0.75), vec3(-1, 0, 0), 2.5);
       expect(openHit).not.toBeNull();
       expect(openHit!.geomName).toBe('red_station_rear_0');
       expect(openHit!.distance).toBeGreaterThan(1.5);
@@ -683,15 +675,15 @@ describe('Ballistics Wall Collision — 1:1 Native MuJoCo Parity & Zero Penetrat
     expect(bounds.collider).toBe(registered);
 
     const engine = new BallisticsEngine();
-    const shot = engine.spawnProjectile(3, vec3(-9.2, -5.5, 0.55), vec3(-1, 0, 0), 30, '17mm');
-    let minX = shot.position.x;
+    const shot = engine.spawnProjectile(3, vec3(23.2, 13.0, 0.55), vec3(1, 0, 0), 30, '17mm');
+    let maxX = shot.position.x;
     for (let i = 0; i < 80; i++) {
       engine.step(0.001, [], bounds);
       const cur = engine.activeProjectiles.find((p) => p.id === shot.id);
-      if (cur && cur.position.x < minX) minX = cur.position.x;
+      if (cur && cur.position.x > maxX) maxX = cur.position.x;
     }
     expect(shot.hasImpacted).toBe(true);
-    expect(minX).toBeGreaterThan(-10.335);
+    expect(maxX).toBeLessThan(24.335);
 
     bridge.dispose();
     expect(getRegisteredArenaBallisticsCollider('rmuc2027_7v7')).toBeNull();
@@ -720,12 +712,12 @@ describe('Ballistics Wall Collision — 1:1 Native MuJoCo Parity & Zero Penetrat
 
       for (let attempt = 0; attempt < 600 && compared < 200; attempt++) {
         const origin = vec3(
-          (rand() * 2 - 1) * 13.5,
-          (rand() * 2 - 1) * 7.2,
+          0.5 + rand() * 27.0,
+          0.3 + rand() * 14.4,
           0.35 + rand() * 1.45,
         );
-        // Avoid spawning inside the local robot near spawn (5.95, -2.2)
-        if (Math.hypot(origin.x - 5.95, origin.y + 2.2) < 1.0) continue;
+        // Avoid spawning inside the local robot near spawn
+        if (Math.hypot(origin.x - req.spawnPosition.x, origin.y - req.spawnPosition.y) < 1.0) continue;
 
         const yaw = rand() * Math.PI * 2;
         const pitch = (rand() * 2 - 1) * 0.45;
@@ -740,14 +732,14 @@ describe('Ballistics Wall Collision — 1:1 Native MuJoCo Parity & Zero Penetrat
         if (wasmHit?.inside) continue;
 
         const mjHit = mjEngine.castAuthoritativeProjectileRay(origin, dir);
-        // Also ignore rays that grazed the spawned robot at (5.95, -2.2)
+        // Also ignore rays that grazed the spawned robot
         if (mjHit.hit) {
           const hitPt = vec3(
             origin.x + dir.x * mjHit.distance,
             origin.y + dir.y * mjHit.distance,
             origin.z + dir.z * mjHit.distance,
           );
-          if (Math.hypot(hitPt.x - 5.95, hitPt.y + 2.2) < 0.8 && hitPt.z < 0.8) continue;
+          if (Math.hypot(hitPt.x - req.spawnPosition.x, hitPt.y - req.spawnPosition.y) < 0.8 && hitPt.z < 0.8) continue;
         }
 
         const xmlHit = xmlCollider.raycast(origin, dir, 50);

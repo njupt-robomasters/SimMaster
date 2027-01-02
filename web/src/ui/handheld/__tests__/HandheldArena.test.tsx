@@ -62,8 +62,8 @@ function Arena({ manager = false, phone = true, portrait = false }) {
       renderStats={state().renderStats} perf={state().perfStats}
       assistInfoEnhanced={lobbyRules.assistInfoEnhanced}
       minimapRobots={[
-        { robotId: 3, team: 'red', x: 4, y: 1, yawRad: 0, isAlive: true },
-        { robotId: 103, team: 'blue', x: -4, y: -1, yawRad: 1, isAlive: true },
+        { robotId: 3, team: 'red', x: 10, y: 6.5, yawRad: 0, isAlive: true },
+        { robotId: 103, team: 'blue', x: 18, y: 8.5, yawRad: Math.PI, isAlive: true },
       ]}
       largeRuneDetails={{
         rings: [8, 9, 0, 0, 0, 0, 0, 0, 0, 0],
@@ -203,7 +203,7 @@ describe('Handheld top bar, vitals and match controls', () => {
       expect(find('[data-bigmap-robot="103"], [data-official-minimap-dock]')).toBeNull();
       const map = find('[data-bigmap-surface]')!;
       const h = height - 66;
-      const w = h * 756 / 392;
+      const w = h * 756 / 405;
       const bounds = new DOMRect((width - w) / 2, 54, w, h);
       vi.spyOn(map, 'getBoundingClientRect').mockReturnValue(bounds);
       act(() => {
@@ -211,8 +211,8 @@ describe('Handheld top bar, vitals and match controls', () => {
       });
       expect(ping).toHaveBeenCalledOnce();
       const [x, y, arena] = ping.mock.calls[0];
-      expect(x).toBeCloseTo(0, 1);
-      expect(y).toBeCloseTo(0, 1);
+      expect(x).toBeCloseTo(14, 1);
+      expect(y).toBeCloseTo(7.5, 1);
       expect(arena).toBe(initial.arenaId);
       await close();
       await open('map');

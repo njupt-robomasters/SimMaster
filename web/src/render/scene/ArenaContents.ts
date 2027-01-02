@@ -7,15 +7,22 @@ import type { ArenaSurfaces } from './ArenaSurfaces';
 
 const MAX_VERTEX_SCAN_FOR_FALLBACK_BOUNDS = 4096;
 
+export interface ArenaFieldBounds {
+  halfW: number;
+  halfD: number;
+  centerX: number;
+  centerZ: number;
+}
+
 /**
- * Compute arena world-space XZ half extents in O(meshes) directly from glTF accessor
+ * Compute arena world-space XZ half extents and center in O(meshes) directly from glTF accessor
  * `geometry.boundingBox` / `geometry.boundingSphere` metadata, eliminating the 1.42M-vertex
  * main-thread JS scan caused by `new THREE.Box3().setFromObject(fieldClone)`.
  * Falls back to `computeBoundingBox()` ONLY for tiny synthetic/procedural meshes (`<= 4096` verts).
  */
 export function computeFieldHalfExtents(
   fieldRoot: THREE.Object3D,
-): { halfW: number; halfD: number } | null {
+): ArenaFieldBounds | null {
   fieldRoot.updateMatrixWorld(true);
   const unionBox = new THREE.Box3();
   const scratchBox = new THREE.Box3();
@@ -58,8 +65,10 @@ export function computeFieldHalfExtents(
 
   if (!hasAnyBounds || unionBox.isEmpty()) return null;
   return {
-    halfW: Math.max(4, Math.abs(unionBox.max.x), Math.abs(unionBox.min.x)),
-    halfD: Math.max(4, Math.abs(unionBox.max.z), Math.abs(unionBox.min.z)),
+    halfW: Math.max(4, (unionBox.max.x - unionBox.min.x) * 0.5),
+    halfD: Math.max(4, (unionBox.max.z - unionBox.min.z) * 0.5),
+    centerX: (unionBox.min.x + unionBox.max.x) * 0.5,
+    centerZ: (unionBox.min.z + unionBox.max.z) * 0.5,
   };
 }
 
@@ -74,7 +83,7 @@ export class ArenaContents {
     readonly arenaId: string,
     readonly arenaDir: string,
     readonly surfaces: ArenaSurfaces,
-    readonly bounds: { halfW: number; halfD: number },
+    readonly bounds: ArenaFieldBounds,
   ) {}
 
   mountProps(propsGroup: THREE.Group, bundle: PropBundle): void {

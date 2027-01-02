@@ -31,6 +31,7 @@ struct Frame {
     Vec rayCount, rayMix, colorGrade, cameraFx;
     std::array<Vec, 2> deviceLights, bladeState;
     Vec arenaBounds;
+    Vec arenaCenter; // centerX, centerZ, 0, 0
     Vec dynamicLightMeta;
     std::array<Vec, MaxDynamicLights> dynamicLightPos;
     std::array<Vec, MaxDynamicLights> dynamicLightDir;

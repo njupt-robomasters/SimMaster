@@ -429,7 +429,11 @@ async function renderAssets(srcDir, stageDir, catalog, config, calibrationOverri
       files.splice(i, 1);
     }
   }
-  validateCatalog({ arenas: catalog.arenas, venues: config.venues }, paths);
+  const arenas = catalog.arenas.map((arena) => {
+    const frame = config.arenaFrames?.[arena.id];
+    return frame ? { ...arena, ...frame } : arena;
+  });
+  validateCatalog({ arenas, venues: config.venues }, paths);
   files.sort((a, b) => a.path.localeCompare(b.path, 'en'));
   const manifest = {
     schemaVersion: config.schemaVersion,
@@ -437,7 +441,7 @@ async function renderAssets(srcDir, stageDir, catalog, config, calibrationOverri
     generatedAtIso: catalog.generatedAtIso,
     maxSingleFileBytes: Math.max(...files.map((f) => f.sizeBytes)),
     totalBytes: files.reduce((sum, f) => sum + f.sizeBytes, 0),
-    arenas: catalog.arenas,
+    arenas,
     venues: config.venues,
     bundles: buildBundleIndex(files, config, Boolean(calibration)),
     files,

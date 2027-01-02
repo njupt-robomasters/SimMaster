@@ -6,9 +6,9 @@ import { physics } from './tunnelVisualProbe';
 
 it.each([
   // profile, arena, lane origin, wall inner face, command frequency
-  ['tunnel_sentry', 'rmul2027_1v1', -0.75, 0.85, 2.5, 120],
-  ['wheel_leg', 'rmul2027_3v3', -0.1, 2.15, 6, 90],
-  ['wheel_leg', 'rmuc2027_7v7', 9.6, -1, 14, 120],
+  ['tunnel_sentry', 'rmul2027_1v1', 1.75, 3.35, 5, 120],
+  ['wheel_leg', 'rmul2027_3v3', 5.9, 6.15, 12, 90],
+  ['wheel_leg', 'rmuc2027_7v7', 23.6, 6.5, 28, 120],
 ] as const)('publishes separated %s poses at the %s wall', async (profile, arena, x, y, limit, hz) => {
   const engine = new MujocoDirectEngine();
   try {

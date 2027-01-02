@@ -477,9 +477,9 @@ describe('Authoritative room state', () => {
     await flushBus();
     expect(red.session.getTeam3v3Formation('red')).toEqual(custom3v3.red3v3);
     expect(blue.session.getTeam3v3Formation('blue')).toEqual(custom3v3.blue3v3);
-    await midfield(0);
+    await midfield(6);
     await reset();
-    check(red.session, 3, get3v3FormationSlotPose('red', 'right'), Math.PI / 2);
-    check(blue.session, 103, get3v3FormationSlotPose('blue', 'left'), -Math.PI / 2);
+    check(red.session, 3, get3v3FormationSlotPose('red', 'right'), -Math.PI / 2);
+    check(blue.session, 103, get3v3FormationSlotPose('blue', 'left'), Math.PI / 2);
   });
 });

@@ -91,25 +91,23 @@ function drawRmucTerrainFallback(ctx: CanvasRenderingContext2D, rect: ReturnType
   ctx.fillRect(rect.x, rect.y, rect.width, rect.height);
   ctx.strokeStyle = 'rgba(143,163,184,0.12)';
   ctx.lineWidth = 0.7;
-  for (let gx = -10; gx <= 10; gx += 5) {
-    const a = p(gx, -8), b = p(gx, 8);
+  for (let gx = 4; gx <= 24; gx += 5) {
+    const a = p(gx, 0), b = p(gx, 15);
     ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
   }
-  const midL = p(14, 0), midR = p(-14, 0);
+  const midL = p(0, 7.5), midR = p(28, 7.5);
   ctx.beginPath(); ctx.moveTo(midL.x, midL.y); ctx.lineTo(midR.x, midR.y); ctx.stroke();
 
-  drawPolygon(ctx, [p(10, -7.6), p(1.4, -7.6), p(3.8, -3), p(10, -3)], '#1E2937', 'rgba(122,148,176,0.36)');
-  drawPolygon(ctx, [p(-10, 7.6), p(-1.4, 7.6), p(-3.8, 3), p(-10, 3)], '#1E2937', 'rgba(122,148,176,0.36)');
-  drawPolygon(ctx, [p(10.4, 7.6), p(2.4, 7.6), p(4.2, 3.4), p(10.4, 3.4)], '#182230', 'rgba(122,148,176,0.36)');
-  drawPolygon(ctx, [p(-10.4, -7.6), p(-2.4, -7.6), p(-4.2, -3.4), p(-10.4, -3.4)], '#182230', 'rgba(122,148,176,0.36)');
-  drawPolygon(ctx, [p(1, -6.9), p(-3.5, -6.9), p(-4.5, -2.2), p(-4.2, 1.8), p(-1, 6.9), p(3.5, 6.9), p(4.5, 2.2), p(4.2, -1.8)], '#223040', 'rgba(122,148,176,0.40)');
+  drawPolygon(ctx, [p(4, 15), p(12.6, 15), p(10.2, 10.5), p(4, 10.5)], '#1E2937', 'rgba(122,148,176,0.36)');
+  drawPolygon(ctx, [p(24, 0), p(15.4, 0), p(17.8, 4.5), p(24, 4.5)], '#1E2937', 'rgba(122,148,176,0.36)');
+  drawPolygon(ctx, [p(3.6, 0), p(11.6, 0), p(9.8, 4.1), p(3.6, 4.1)], '#182230', 'rgba(122,148,176,0.36)');
+  drawPolygon(ctx, [p(24.4, 15), p(16.4, 15), p(18.2, 10.9), p(24.4, 10.9)], '#182230', 'rgba(122,148,176,0.36)');
+  drawPolygon(ctx, [p(13, 14.4), p(17.5, 14.4), p(18.5, 9.7), p(18.2, 5.7), p(15, 0.6), p(10.5, 0.6), p(9.5, 5.3), p(9.8, 9.3)], '#223040', 'rgba(122,148,176,0.40)');
 
   const supply = getZonesForArena(arenaId).find(zone => zone.kind === ZoneKind.Supply)!;
-  for (const team of ['red', 'blue'] as const) {
-    const sign = team === 'red' ? 1 : -1;
-    drawPolygon(ctx, supply.boundary.map(([x, y]) => p(sign * x, sign * y)), '#253244', teamColor[team]);
-  }
-  const center = p(0, 0);
+  drawPolygon(ctx, supply.boundary.map(([x, y]) => p(x, y)), '#253244', teamColor.red);
+  drawPolygon(ctx, supply.boundary.map(([x, y]) => p(28 - x, 15 - y)), '#253244', teamColor.blue);
+  const center = p(14, 7.5);
   drawRegularPoly(ctx, center.x, center.y, 0.92 * rect.scale, 8, Math.PI / 8, 'rgba(255,255,255,0.72)', '#111822');
 
   const rf = p(RMUC_7V7_STRUCTURES.redFortress.x, RMUC_7V7_STRUCTURES.redFortress.y);

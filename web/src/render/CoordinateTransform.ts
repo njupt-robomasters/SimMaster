@@ -1,5 +1,11 @@
 import * as THREE from 'three';
-import type { QuatTuple, RenderCameraPose, Vec3Tuple } from '@/contracts';
+import {
+  quatYUpToZUp,
+  yUpToZUp,
+  type QuatTuple,
+  type RenderCameraPose,
+  type Vec3Tuple,
+} from '@/contracts';
 
 /**
  * Single authoritative coordinate transform boundary between:
@@ -44,7 +50,7 @@ export function mujocoPosToThree(pos: Vec3Tuple, out = new THREE.Vector3()): THR
 
 /** Convert a world position from Three.js Y-up meters back to MuJoCo Z-up meters. */
 export function threePosToMujoco(pos: THREE.Vector3): Vec3Tuple {
-  return { x: pos.x, y: -pos.z, z: pos.y };
+  return yUpToZUp(pos);
 }
 
 /** Convert a direction/axis/velocity vector from MuJoCo Z-up to Three.js Y-up. */
@@ -54,7 +60,7 @@ export function mujocoDirToThree(dir: Vec3Tuple, out = new THREE.Vector3()): THR
 
 /** Convert a direction/axis/velocity vector from Three.js Y-up back to MuJoCo Z-up. */
 export function threeDirToMujoco(dir: THREE.Vector3): Vec3Tuple {
-  return { x: dir.x, y: -dir.z, z: dir.y };
+  return yUpToZUp(dir);
 }
 
 /**
@@ -79,17 +85,7 @@ export function mujocoQuatToThree(
 
 /** Convert an orientation quaternion from Three.js Y-up back to MuJoCo Z-up (x, y, z, w). */
 export function threeQuatToMujoco(quat: THREE.Quaternion): QuatTuple {
-  const len = Math.hypot(quat.x, quat.y, quat.z, quat.w);
-  if (len <= 1e-12) {
-    return { x: 0, y: 0, z: 0, w: 1 };
-  }
-  const inv = 1 / len;
-  return {
-    x: quat.x * inv,
-    y: -quat.z * inv,
-    z: quat.y * inv,
-    w: quat.w * inv,
-  };
+  return quatYUpToZUp(quat);
 }
 
 /**

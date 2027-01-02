@@ -41,7 +41,15 @@ export interface AssetManifest {
   bundles: Record<string, AssetBundleInfo>;
   files: AssetFileEntry[];
   /** Older file-only indexes omit the scene catalog. */
-  arenas?: Array<{ id: string; labelKey: string; enabled: boolean; assetPath: string }>;
+  arenas?: Array<{
+    id: string;
+    labelKey: string;
+    enabled: boolean;
+    assetPath: string;
+    originMode?: 'red-bottom-left' | 'center';
+    sizeM?: [number, number];
+    bounds?: { minX: number; maxX: number; minY: number; maxY: number };
+  }>;
   venues?: Array<{ id: string; labelKey: string; assetPath?: string; envPath?: string }>;
 }
 

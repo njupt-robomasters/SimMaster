@@ -109,7 +109,7 @@ void Scene::Impl::draw(ITextureView *target, ITextureView *depth, unsigned w, un
         f.now = cameraPose(cam);
     }
     const auto mask = render::hiddenVenueLayers(f.now.eye[0], f.now.eye[1], f.now.eye[2], f.now.forward[0],
-                                                pose ? pose->cameraMode : 0);
+                                                pose ? pose->cameraMode : 0, arena.arenaCenterX, arena.arenaCenterZ);
     if (mask != hiddenVenueLayers && hasVenue) {
         hiddenVenueLayers = mask;
         history = false;
@@ -150,6 +150,7 @@ void Scene::Impl::draw(ITextureView *target, ITextureView *depth, unsigned w, un
     f.shutterParams = {shutterMs * .001f, 0.f, 0.f, 0.f};
     const bool isInfiniteLab = (arena.arenaId == "lab_flat");
     f.arenaBounds = {arena.arenaHalfW, arena.arenaHalfD, isInfiniteLab ? -1.f : (arena.assembled ? 1.f : 0.f), arena.floorBaseY};
+    f.arenaCenter = {arena.arenaCenterX, arena.arenaCenterZ, 0.f, 0.f};
     const auto transforms = computePropTransforms(props, arena);
     const auto priorTransforms = history ? priorPropTransforms : transforms;
     packPropTransforms(transforms, f.propTransforms);

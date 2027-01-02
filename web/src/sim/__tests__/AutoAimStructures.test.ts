@@ -25,7 +25,7 @@ const outpost = (frame: number) => ballistics.buildOutpostTarget('blue', spin * 
 
 function setup(target: ballistics.CombatTarget, heavy = false): WebAutoAimUpdateParams {
   const isBase = target.kind === 'base-armor';
-  const origin = isBase ? vec3(-5, 0, 0.78) : vec3(5, -7, 0.8);
+  const origin = isBase ? vec3(19, 7.5, 0.78) : vec3(9, 14.5, 0.8);
   const direction = normalizeVec3(subVec3({ ...target.position, z: isBase ? 1.077 : 1.42 }, origin));
   const yaw = Math.atan2(direction.y, direction.x);
   const pitch = Math.asin(direction.z);
@@ -69,12 +69,12 @@ describe('FPV tracking of the opened base', () => {
   }) => {
     const target = ballistics.buildBaseTarget(team, 1, true);
     const fortress = team === 'red' ? RMUC_7V7_STRUCTURES.redFortress : RMUC_7V7_STRUCTURES.blueFortress;
-    const sign = Math.sign(fortress.x);
+    const sign = team === 'red' ? -1 : 1;
     const yawRad = sign > 0 ? 0 : Math.PI;
     const world = new KinematicFallbackWorld();
     world.setArena(arena);
-    for (const x of [fortress.x + sign * 0.4, fortress.x, fortress.x - sign * 0.4, sign * 3.2]) {
-      const ground = collider.raycast(vec3(x, 0, 1), vec3(0, 0, -1))!.position;
+    for (const x of [fortress.x + sign * 0.4, fortress.x, fortress.x - sign * 0.4, 14 + sign * 3.2]) {
+      const ground = collider.raycast(vec3(x, 7.5, 1), vec3(0, 0, -1))!.position;
       const position = addVec3(ground, vec3(0, 0, manifest.standingPose.baseHeightM));
       for (const initialPitch of [-10, 0]) {
         const aim = new WebSimpleAutoAim();
@@ -104,7 +104,7 @@ describe('FPV tracking of the opened base', () => {
           }
           const hits = [];
           for (let i = 0; i < 4; i++) {
-            hits.push(...engine.step(0.2, [target], { halfWidthX: 14, halfDepthY: 8, collider }));
+            hits.push(...engine.step(0.2, [target], { minX: 0, maxX: 28, minY: 0, maxY: 15, halfWidthX: 14, halfDepthY: 7.5, collider }));
           }
           expect(shot?.hasHitTarget).toBe(true);
           expect(hits, `x=${x}, pitch=${initialPitch}`).toMatchObject([{ targetId: target.targetId, armorId, ammoType: ammo }]);
@@ -120,7 +120,7 @@ describe('FPV tracking of the opened base', () => {
     'reacquires the upper plate after losing the lower lock (%s)', reason => {
       const aim = new WebSimpleAutoAim();
       const frame = setup(base, true);
-      frame.cameraForward = vec3(-1, 0, 0);
+      frame.cameraForward = vec3(1, 0, 0);
       for (let n = 0; n < 8; n++) expect(step(aim, frame).telemetry.lockedArmorId).toBe(3);
 
       // Heavy projectile drop puts the upper plate nearer the crosshair. Small input
@@ -147,9 +147,9 @@ describe('7V7 base and outpost fire control', () => {
     speed, shotFrames, impactFrames,
   }) => {
     const initial = { angle: 0.2, time: 0, amplitude: 0.87, frequency: 1.93, direction: 1 as const };
-    const pivot = vec3(9.4, -6.5, 1);
+    const pivot = vec3(4.6, 14.0, 1);
     const center = ballistics.buildPowerRuneTarget('red', initial, 5).position;
-    const direction = normalizeVec3(subVec3(center, vec3(7, -7, 1)));
+    const direction = normalizeVec3(subVec3(center, vec3(7, 14.5, 1)));
     const aim = new WebSimpleAutoAim();
     const engine = new ballistics.BallisticsEngine();
     const frame = setup(base);
@@ -186,7 +186,7 @@ describe('7V7 base and outpost fire control', () => {
       }
       if (mask === 0) expect(result.solution).toBeNull();
       if (mask === 10) expect([1, 3]).toContain(result.telemetry.lockedArmorId);
-      const impacts = engine.step(frame.dtSec, frame.targets, { halfWidthX: 14, halfDepthY: 8, collider });
+      const impacts = engine.step(frame.dtSec, frame.targets, { minX: 0, maxX: 28, minY: 0, maxY: 15, halfWidthX: 14, halfDepthY: 7.5, collider });
       if (shots.length < 2 && result.telemetry.firePermitted) {
         shots.push(n);
         const bore = directionFromYawPitch(result.nextYawRad, result.nextPitchRad);

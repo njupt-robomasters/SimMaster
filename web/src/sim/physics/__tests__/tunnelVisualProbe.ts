@@ -73,7 +73,7 @@ async function loadLinkVertices({ mujoco, model }: Physics) {
 
 export function makeLintelProbe(engine: MujocoDirectEngine, side: number) {
   return makeVisualProbe(engine, new Box3().setFromCenterAndSize(
-    new Vector3(side * 2.5, -side * 3.46, 0.26), new Vector3(0.35, 0.8, 0.02),
+    new Vector3(6 - side * 2.5, 4 + side * 3.46, 0.26), new Vector3(0.35, 0.8, 0.02),
   ));
 }
 

@@ -15,9 +15,15 @@ export function copyQuality(quality: RenderQualityConfig): RenderQualityConfig {
 }
 
 /** Keep the sky dome and lab horizon visible for the shorter first-person and chase lenses. */
-export function positionCamera(pose: RenderCameraPose, camera: THREE.PerspectiveCamera, mode?: CameraMode): void {
+export function positionCamera(
+  pose: RenderCameraPose,
+  camera: THREE.PerspectiveCamera,
+  mode?: CameraMode,
+  centerX = 0,
+  centerZ = 0,
+): void {
   mujocoCameraToThree(pose, camera);
-  selectVenueLayers(camera, mode);
+  selectVenueLayers(camera, mode, centerX, centerZ);
   if (camera.far < 240) {
     camera.far = 240;
     camera.updateProjectionMatrix();

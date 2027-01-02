@@ -223,6 +223,9 @@ class MetalRenderer final : public IHostedRenderer {
         auto encoder = [command renderCommandEncoderWithDescriptor:desc];
         [encoder setRenderPipelineState:shadow];
         [encoder setDepthStencilState:depthState];
+        Constants constants{};
+        constants.arenaCenter = {assets.arenaCenterX, assets.arenaCenterZ, assets.arenaHalfW, assets.arenaHalfD};
+        [encoder setVertexBytes:&constants length:sizeof(constants) atIndex:1];
         if (settings.primary.quality.shadow) encodeScene(encoder, assets, frame, scratch, nullptr);
         [encoder endEncoding];
     }
@@ -233,7 +236,7 @@ class MetalRenderer final : public IHostedRenderer {
         const auto &cfg = aux ? settings.sensor : settings.primary;
         const auto &usbCam = frame.usbSensor ? frame.usbSensor : frame.sensor;
         const auto &camera = aux ? *usbCam : (industrial ? *frame.sensor : frame.main);
-        const auto constants = cameraConstants(camera, cfg, out, industrial, assets.venue.vertices != nil);
+        const auto constants = cameraConstants(camera, cfg, out, industrial, assets.venue.vertices != nil, assets);
         unsigned samples = cfg.quality.samples;
         if (![assets.device supportsTextureSampleCount:samples]) samples = 1;
         targets.ensure(assets.device, out.width, out.height, samples);

@@ -44,7 +44,8 @@ class World {
     std::vector<double> safe;
     std::vector<BoardSensor> sensors;
     int rootBody, qpos, dof;
-    double boundX, boundY;
+    double minBoundX, maxBoundX, minBoundY, maxBoundY;
+    bool infiniteArena = false;
     Vec sight;
     bool owned(int geom) const;
     void separate();

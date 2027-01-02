@@ -283,12 +283,12 @@ describe('PowerRuneRulebookParity — RMUC 2027 §5.6.3 Large & Small Power Rune
       session.applyPropCommand({ type: 'setEnergySpec', team: side, isLarge: true });
       expect(session.getArenaPropController().hasManualOverride(side, 'energy')).toBe(true);
 
-      // Position Infantry 6.5m directly facing its own Power Rune face (RUNE_AXIS = (+0.707, -0.707, 0))
+      // Position Infantry 6.5m directly facing its own Power Rune face (Red normal (-0.707, +0.707, 0) from hub (14, 7.5))
       // so all 5 rotating blades (z = 1.90..3.30m) stay cleanly within wheel_leg's +-34 deg pitch range.
       const sign = side === 'red' ? 1 : -1;
       const dist = 6.5 * Math.SQRT1_2;
-      const pos = vec3(sign * dist, -sign * dist, 0.28);
-      const aimYaw = Math.atan2(-pos.y, -pos.x);
+      const pos = vec3(14 - sign * dist, 7.5 + sign * dist, 0.28);
+      const aimYaw = Math.atan2(7.5 - pos.y, 14 - pos.x);
       const fb = session.getPhysicsBridge().getFallbackWorld();
       fb.setRobotPoseDirect(shooterId, pos, quatFromAxisAngle(vec3(0, 0, 1), aimYaw));
       fb.setGimbalAngles(shooterId, aimYaw, 0.34);

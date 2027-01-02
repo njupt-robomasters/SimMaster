@@ -1,5 +1,6 @@
 import type { ArenaId } from './ISimulationSession';
 import type { Vec3Tuple } from './IRenderBackend';
+import { getArenaCoordinateFrame } from './ArenaCoordinateFrame';
 
 export type FormationTeam = 'red' | 'blue';
 export type FormationSlotKey = 'frontLeft' | 'rearLeft' | 'frontRight' | 'rearRight';
@@ -125,43 +126,58 @@ const TEAM_3V3_FORMATION_ROBOT_IDS: Readonly<Record<FormationTeam, readonly numb
 };
 
 /**
- * Red-side 4-slot 2x2 start-zone XY coordinates in MuJoCo right-handed Z-up meters (7V7 / LAB).
- * Red stands on +X facing -X (yaw = PI): smaller X is forward, -Y is left, +Y is right.
- * Blue uses exact 180-degree rotational symmetry (-x, -y) facing +X (yaw = 0): +Y is left, -Y is right.
- * RMUC 2027 7V7 coordinates match the official starting zone surrounding Base (10.34, ±0.52 & 11.92, ±1.31).
+ * Red-side 4-slot 2x2 start-zone XY coordinates in World Z-up meters (7V7 / LAB).
+ * Red stands on the left facing +X (yaw = 0): larger X is forward, +Y is left, -Y is right.
+ * Blue uses exact 180-degree rotational symmetry around `frame.centerZUp` facing -X (yaw = PI).
+ * RMUC 2027 7V7 coordinates match the official starting zone surrounding Red Base (3.66, 7.5±0.52 & 2.08, 7.5±1.31).
  */
 const RED_2X2_FORMATION_XY: Readonly<
   Record<'rmuc2027_7v7' | 'lab_flat', Readonly<Record<FormationSlotKey, readonly [number, number]>>>
 > = {
   rmuc2027_7v7: {
-    frontLeft: [10.34, -0.52],
-    frontRight: [10.34, 0.52],
-    rearLeft: [11.92, -1.31],
-    rearRight: [11.92, 1.31],
+    frontLeft: [3.66, 8.02],
+    frontRight: [3.66, 6.98],
+    rearLeft: [2.08, 8.81],
+    rearRight: [2.08, 6.19],
   },
   lab_flat: {
-    frontLeft: [2.0, -0.9],
-    frontRight: [2.0, 0.9],
-    rearLeft: [3.4, -0.9],
-    rearRight: [3.4, 0.9],
+    frontLeft: [-2.0, 0.9],
+    frontRight: [-2.0, -0.9],
+    rearLeft: [-3.4, 0.9],
+    rearRight: [-3.4, -0.9],
   },
 };
 
 /**
- * Red-side 3V3 1x3 start-zone XY coordinates in MuJoCo right-handed Z-up meters.
- * Red Start Zone spans X ∈ [3.50, 6.00] (2.5m long edge), Y ∈ [-2.00, -1.00] (1.0m short edge, center Y = -1.50).
- * Red faces +Y (yaw = +PI/2, toward the arena short side): Left = -X (3.97), Center = 4.75, Right = +X (5.53).
- * Blue uses exact 180-degree rotational symmetry (-x, -y) at Y = +1.50 facing -Y (yaw = -PI/2):
- * Left = +X (-3.97), Center = -4.75, Right = -X (-5.53).
+ * Red-side 3V3 1x3 start-zone XY coordinates in World Z-up Red-bottom-left meters ([0, 12] x [0, 8]).
+ * Red Start Zone spans X ∈ [0.00, 2.50] (2.5m long edge), Y ∈ [5.00, 6.00] (1.0m short edge, center Y = 5.50).
+ * Red faces -Y (yaw = -PI/2, toward the arena center): Left = +X (2.03), Center = 1.25, Right = -X (0.47).
+ * Blue uses exact 180-degree rotational symmetry around (6, 4) at Y = 2.50 facing +Y (yaw = +PI/2):
+ * Left = 9.97, Center = 10.75, Right = 11.53.
  */
 const RED_3V3_FORMATION_XY: Readonly<Record<Formation3v3SlotKey, readonly [number, number]>> = {
-  left: [3.97, -1.5],
-  center: [4.75, -1.5],
-  right: [5.53, -1.5],
+  left: [2.03, 5.5],
+  center: [1.25, 5.5],
+  right: [0.47, 5.5],
 };
 
-/** Official 1V1 Red single starting pad center (MuJoCo Z-up meters, facing -X; Blue uses (-x, -y) facing +X). */
-const RED_1V1_SPAWN_XY: readonly [number, number] = [1.55, -1.55];
+/** Official 1V1 Red single starting pad center in World Z-up meters ([0, 5] x [0, 5], facing +X). */
+const RED_1V1_SPAWN_XY: readonly [number, number] = [0.95, 4.05];
+
+function mirrorAroundArenaCenter(
+  arenaId: ArenaId,
+  team: FormationTeam,
+  rx: number,
+  ry: number,
+): Vec3Tuple {
+  if (team === 'red') return { x: rx, y: ry, z: 0 };
+  const { x: cx, y: cy } = getArenaCoordinateFrame(arenaId).centerZUp;
+  return {
+    x: Math.round((2 * cx - rx) * 1e6) / 1e6,
+    y: Math.round((2 * cy - ry) * 1e6) / 1e6,
+    z: 0,
+  };
+}
 
 export function getArenaFormationMode(arenaId: ArenaId): ArenaFormationMode {
   if (arenaId === 'rmul2027_1v1') return 'none';
@@ -340,21 +356,19 @@ export function get3v3FormationSlotPose(
   team: FormationTeam,
   slot: Formation3v3SlotKey,
 ): Formation3v3SlotPose {
-  const [ox, oy] = RED_3V3_FORMATION_XY[slot];
-  const sign = team === 'red' ? 1 : -1;
+  const [rx, ry] = RED_3V3_FORMATION_XY[slot];
   return {
     slot,
-    position: { x: sign * ox, y: sign * oy, z: 0 },
-    yawRad: team === 'red' ? Math.PI * 0.5 : -Math.PI * 0.5,
+    position: mirrorAroundArenaCenter('rmul2027_3v3', team, rx, ry),
+    yawRad: team === 'red' ? -Math.PI * 0.5 : Math.PI * 0.5,
   };
 }
 
 export function get1v1SpawnPose(team: FormationTeam): { position: Vec3Tuple; yawRad: number } {
-  const [ox, oy] = RED_1V1_SPAWN_XY;
-  const sign = team === 'red' ? 1 : -1;
+  const [rx, ry] = RED_1V1_SPAWN_XY;
   return {
-    position: { x: sign * ox, y: sign * oy, z: 0 },
-    yawRad: team === 'red' ? Math.PI : 0,
+    position: mirrorAroundArenaCenter('rmul2027_1v1', team, rx, ry),
+    yawRad: team === 'red' ? 0 : Math.PI,
   };
 }
 
@@ -372,10 +386,13 @@ export function getFormationSlotPose(
     const base = get1v1SpawnPose(team);
     return { slot, position: base.position, yawRad: base.yawRad };
   }
-  const table = RED_2X2_FORMATION_XY[arenaId] ?? RED_2X2_FORMATION_XY.lab_flat;
-  const [ox, oy] = table[slot];
-  const sign = team === 'red' ? 1 : -1;
-  return { slot, position: { x: sign * ox, y: sign * oy, z: 0 }, yawRad: team === 'red' ? Math.PI : 0 };
+  const key = arenaId === 'rmuc2027_7v7' ? 'rmuc2027_7v7' : 'lab_flat';
+  const [rx, ry] = RED_2X2_FORMATION_XY[key][slot];
+  return {
+    slot,
+    position: mirrorAroundArenaCenter(key, team, rx, ry),
+    yawRad: team === 'red' ? 0 : Math.PI,
+  };
 }
 
 export function resolveRobotFormationPose(

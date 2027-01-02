@@ -261,7 +261,7 @@ export function resolveNonOverlappingSpawnPose(
   const isClear = (x: number, y: number) => others.every((o) => Math.hypot(o.position.x - x, o.position.y - y) >= 0.75);
   if (isClear(baseSpawn.position.x, baseSpawn.position.y)) return baseSpawn;
   const sign = robotId < 100 ? 1 : -1;
-  for (const [dx, dy] of [[0, 0.9], [0, -0.9], [-0.9 * sign, 0], [0.9 * sign, 0]] as const) {
+  for (const [dx, dy] of [[0, 0.9], [0, -0.9], [0.9 * sign, 0], [-0.9 * sign, 0]] as const) {
     const cx = clamp(baseSpawn.position.x + dx, bounds.minX + 0.35, bounds.maxX - 0.35);
     const cy = clamp(baseSpawn.position.y + dy, bounds.minY + 0.35, bounds.maxY - 0.35);
     if (isClear(cx, cy)) return { position: vec3(cx, cy, 0), yawRad: baseSpawn.yawRad };

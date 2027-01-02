@@ -112,13 +112,13 @@ export function mountDartStickers(
     addStickerToGroup(
       PROP_GROUP_CROWN_RED,
       buildStickerQuadMesh(baseDart, 0.124, 0.1144, 0.0014, [
-        { cx: 11.58829, cy: 1.3203, cz: 0.00016, nx: -0.46175, ny: 0.88701, nz: 0.0 },
+        { cx: 2.41171, cy: 1.3203, cz: -7.50016, nx: 0.46175, ny: 0.88701, nz: 0.0 },
       ]),
     );
     addStickerToGroup(
       PROP_GROUP_CROWN_BLUE,
       buildStickerQuadMesh(baseDart, 0.124, 0.1144, 0.0014, [
-        { cx: -11.58988, cy: 1.3203, cz: 0.00016, nx: 0.46175, ny: 0.88701, nz: 0.0 },
+        { cx: 25.58988, cy: 1.3203, cz: -7.50016, nx: -0.46175, ny: 0.88701, nz: 0.0 },
       ]),
     );
   }

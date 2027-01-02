@@ -1,33 +1,77 @@
 {
   "schemaVersion": 1,
   "appVersion": "0.1.0",
-  "generatedAtIso": "2027-01-02T19:40:50.466Z",
-  "maxSingleFileBytes": 20992740,
-  "totalBytes": 98462818,
+  "generatedAtIso": "2027-01-02T21:01:09.885Z",
+  "maxSingleFileBytes": 20963856,
+  "totalBytes": 97354652,
   "arenas": [
     {
       "id": "rmuc2027_7v7",
       "labelKey": "arena.rmuc2027_7v7.label",
       "enabled": true,
-      "assetPath": "arenas/rmuc2027_7v7/field.glb"
+      "assetPath": "arenas/rmuc2027_7v7/field.glb",
+      "originMode": "red-bottom-left",
+      "sizeM": [
+        28,
+        15
+      ],
+      "bounds": {
+        "minX": 0,
+        "maxX": 28,
+        "minY": 0,
+        "maxY": 15
+      }
     },
     {
       "id": "rmul2027_3v3",
       "labelKey": "arena.rmul2027_3v3.label",
       "enabled": true,
-      "assetPath": "arenas/rmul2027_3v3/field.glb"
+      "assetPath": "arenas/rmul2027_3v3/field.glb",
+      "originMode": "red-bottom-left",
+      "sizeM": [
+        12,
+        8
+      ],
+      "bounds": {
+        "minX": 0,
+        "maxX": 12,
+        "minY": 0,
+        "maxY": 8
+      }
     },
     {
       "id": "rmul2027_1v1",
       "labelKey": "arena.rmul2027_1v1.label",
       "enabled": true,
-      "assetPath": "arenas/rmul2027_1v1/field.glb"
+      "assetPath": "arenas/rmul2027_1v1/field.glb",
+      "originMode": "red-bottom-left",
+      "sizeM": [
+        5,
+        5
+      ],
+      "bounds": {
+        "minX": 0,
+        "maxX": 5,
+        "minY": 0,
+        "maxY": 5
+      }
     },
     {
       "id": "lab_flat",
       "labelKey": "arena.lab_flat.label",
       "enabled": true,
-      "assetPath": "arenas/lab_flat/field.glb"
+      "assetPath": "arenas/lab_flat/field.glb",
+      "originMode": "center",
+      "sizeM": [
+        32,
+        32
+      ],
+      "bounds": {
+        "minX": -16,
+        "maxX": 16,
+        "minY": -16,
+        "maxY": 16
+      }
     }
   ],
   "venues": [
@@ -69,7 +113,7 @@
       "labelKey": "arena.lab_flat.label",
       "stage": 1,
       "kind": "arena",
-      "totalBytes": 39259,
+      "totalBytes": 39575,
       "fileCount": 4,
       "dependencies": [
         "core",
@@ -81,7 +125,7 @@
       "labelKey": "arena.rmul2027_1v1.label",
       "stage": 1,
       "kind": "arena",
-      "totalBytes": 296098,
+      "totalBytes": 296238,
       "fileCount": 4,
       "dependencies": [
         "core",
@@ -93,7 +137,7 @@
       "labelKey": "arena.rmul2027_3v3.label",
       "stage": 1,
       "kind": "arena",
-      "totalBytes": 512782,
+      "totalBytes": 512735,
       "fileCount": 4,
       "dependencies": [
         "core",
@@ -105,7 +149,7 @@
       "labelKey": "arena.rmuc2027_7v7.label",
       "stage": 1,
       "kind": "arena",
-      "totalBytes": 54474570,
+      "totalBytes": 53367111,
       "fileCount": 14,
       "dependencies": [
         "core",
@@ -117,7 +161,7 @@
       "labelKey": "venue.shenzhen_bay_sports_center_gymnasium.label",
       "stage": 1,
       "kind": "venue",
-      "totalBytes": 3637868,
+      "totalBytes": 3636752,
       "fileCount": 10,
       "dependencies": [
         "core",
@@ -216,8 +260,8 @@
   "files": [
     {
       "path": "arenas/lab_flat/field.glb",
-      "sizeBytes": 27352,
-      "sha256": "f71f5f6fe0026783bedb3658cfa2f583f90fb7e718cc5d7db32a5632fb7fb387",
+      "sizeBytes": 27668,
+      "sha256": "b447b485062ccf7aa7b62c25b99c8f4107981952a7f7c3004c4f6ead01122aab",
       "contentType": "model/gltf-binary",
       "bundleId": "arena_lab_flat",
       "stage": 1,
@@ -252,8 +296,8 @@
     },
     {
       "path": "arenas/rmuc2027_7v7/field.glb",
-      "sizeBytes": 20992740,
-      "sha256": "f80375ee1193aea9017286f5a9974a6ec29687f114796359446c0b4a191f76ad",
+      "sizeBytes": 20963856,
+      "sha256": "0ba01fbabd571ecfb48675dc8896b03d105651710207843a0d3a7c3d14d0d2c0",
       "contentType": "model/gltf-binary",
       "bundleId": "arena_rmuc2027_7v7",
       "stage": 1,
@@ -261,8 +305,8 @@
     },
     {
       "path": "arenas/rmuc2027_7v7/floor-print.json",
-      "sizeBytes": 41276,
-      "sha256": "a74c994ba5571df93ba1eab05d5b90468a7587536328e1a47d933e1a68ff0d2f",
+      "sizeBytes": 42850,
+      "sha256": "90a9130f9114b7647bcb5d7be6029065a78c7d22255bc222508d03d0f64d4985",
       "contentType": "application/json",
       "bundleId": "arena_rmuc2027_7v7",
       "stage": 1,
@@ -270,8 +314,8 @@
     },
     {
       "path": "arenas/rmuc2027_7v7/floor-print.png",
-      "sizeBytes": 439365,
-      "sha256": "7c51e463bcb909c4abc58a591ce8563f6466d82a3e0b911d5517d19805cd02f2",
+      "sizeBytes": 441558,
+      "sha256": "c7f4ec8122975830a58d43eb930c7f4b993af37719adb55317e643f42d9df455",
       "contentType": "image/png",
       "bundleId": "arena_rmuc2027_7v7",
       "stage": 1,
@@ -279,8 +323,8 @@
     },
     {
       "path": "arenas/rmuc2027_7v7/minimap.png",
-      "sizeBytes": 176962,
-      "sha256": "1d00383910ed34ce45fb6d0c7f22e460d411d7366b0655935f782532a8dbd0be",
+      "sizeBytes": 181280,
+      "sha256": "1e16124755e91461b34fe691c39411446bb6faa25130f45220956b58e3ae1764",
       "contentType": "image/png",
       "bundleId": "arena_rmuc2027_7v7",
       "stage": 1,
@@ -288,8 +332,8 @@
     },
     {
       "path": "arenas/rmuc2027_7v7/perimeter.glb",
-      "sizeBytes": 173180,
-      "sha256": "2065c999bb5f827e8636c14ca4d7e525ce0f18a1791f372eb129692340f77443",
+      "sizeBytes": 173116,
+      "sha256": "39092ac8e214ac2e858fa279e44e0c39962ddda04f9086bdc9d6c104bddc9601",
       "contentType": "model/gltf-binary",
       "bundleId": "arena_rmuc2027_7v7",
       "stage": 1,
@@ -297,8 +341,8 @@
     },
     {
       "path": "arenas/rmuc2027_7v7/physics/mujoco.xml",
-      "sizeBytes": 583022,
-      "sha256": "f90831cbaccb9176ade302df819b14843f9ec0aec16209da00c4aa2f6ea8783b",
+      "sizeBytes": 565910,
+      "sha256": "40d054b1eb22c6891783e21729e1aeceef1816f7189424f3abc2733a84c9769a",
       "contentType": "application/xml",
       "bundleId": "arena_rmuc2027_7v7",
       "stage": 1,
@@ -306,8 +350,8 @@
     },
     {
       "path": "arenas/rmuc2027_7v7/physics/props.xml",
-      "sizeBytes": 174832,
-      "sha256": "0e828fe945337a3a920aecc713ffdce1e6ecb96184b196e683771b817008d625",
+      "sizeBytes": 173672,
+      "sha256": "6f9251f431280a1580f4e885ab952ddf42baad3d6150ef05f65644aaad16d76f",
       "contentType": "application/xml",
       "bundleId": "arena_rmuc2027_7v7",
       "stage": 1,
@@ -315,8 +359,8 @@
     },
     {
       "path": "arenas/rmuc2027_7v7/props/base.glb",
-      "sizeBytes": 12055836,
-      "sha256": "64425c8fd1037e4b53aa6b3f796b74b2a150732e3e8b13891438c2a1bca6904b",
+      "sizeBytes": 11623620,
+      "sha256": "3e5b33ea638dd311aef9531876b297d66130c5dab13d762d4d0dc4198ba9b69a",
       "contentType": "model/gltf-binary",
       "bundleId": "arena_rmuc2027_7v7",
       "stage": 2,
@@ -324,8 +368,8 @@
     },
     {
       "path": "arenas/rmuc2027_7v7/props/core.glb",
-      "sizeBytes": 5762392,
-      "sha256": "6a5d88c1e99426b036c6a17b4103de6ec6619bc250b7fb5587745d42878a6264",
+      "sizeBytes": 5322228,
+      "sha256": "25c1ea77e4475b790491bf7ed24d0c2a171deace2bd0bb011730ab7665f8898f",
       "contentType": "model/gltf-binary",
       "bundleId": "arena_rmuc2027_7v7",
       "stage": 2,
@@ -333,8 +377,8 @@
     },
     {
       "path": "arenas/rmuc2027_7v7/props/energy.glb",
-      "sizeBytes": 4144044,
-      "sha256": "4f7e53b53995c659a62a08a0f70a1be1ff34e020f6c692011a000cb17fd49f64",
+      "sizeBytes": 3818080,
+      "sha256": "79373d9d30f9e1c3e2f4c5ebc4a25b965229e0fad3ecb85cf1574820e563eeda",
       "contentType": "model/gltf-binary",
       "bundleId": "arena_rmuc2027_7v7",
       "stage": 2,
@@ -351,8 +395,8 @@
     },
     {
       "path": "arenas/rmuc2027_7v7/props/station.glb",
-      "sizeBytes": 7009296,
-      "sha256": "3e060ce6d9ef3621760b6124c9093116613c95ac6c187b603b8543da18665812",
+      "sizeBytes": 7139316,
+      "sha256": "d1fba12faf7507bfc54eef3da3bd1e5810d821d3ef81e772f504019fb85f0ff8",
       "contentType": "model/gltf-binary",
       "bundleId": "arena_rmuc2027_7v7",
       "stage": 2,
@@ -378,8 +422,8 @@
     },
     {
       "path": "arenas/rmul2027_1v1/field.glb",
-      "sizeBytes": 242068,
-      "sha256": "7dbecc47c40b6045952f211db178403cc2e00317ec2d07c08dd95d60ae1313c0",
+      "sizeBytes": 242256,
+      "sha256": "64cbab3c88edd296dccd361f7beb8cb7f923a59eb5046330bbe399082f555140",
       "contentType": "model/gltf-binary",
       "bundleId": "arena_rmul2027_1v1",
       "stage": 1,
@@ -396,8 +440,8 @@
     },
     {
       "path": "arenas/rmul2027_1v1/perimeter.glb",
-      "sizeBytes": 47316,
-      "sha256": "74356b020ba424d9aaffa5dd6d249af5dad2b254d968f0cd7727e4941b0243a7",
+      "sizeBytes": 47252,
+      "sha256": "7d7cf7ce5f21f10b29f542bb7d9bae037be30a9629fdc2a085e4840e25ffd7ac",
       "contentType": "model/gltf-binary",
       "bundleId": "arena_rmul2027_1v1",
       "stage": 1,
@@ -405,8 +449,8 @@
     },
     {
       "path": "arenas/rmul2027_1v1/physics/mujoco.xml",
-      "sizeBytes": 1927,
-      "sha256": "b1fc5cc0705e7ad60fd4e534358700e4bb4f0b8367abdbd20daf600d9418e326",
+      "sizeBytes": 1943,
+      "sha256": "e8dad0c06c003d2a0dabb52f1594a9df0f3c26d5a182efeee3f29a23aad21aac",
       "contentType": "application/xml",
       "bundleId": "arena_rmul2027_1v1",
       "stage": 1,
@@ -414,8 +458,8 @@
     },
     {
       "path": "arenas/rmul2027_3v3/field.glb",
-      "sizeBytes": 398716,
-      "sha256": "3632ed85f753f5362bc772901edb58cadffbf3926f7c41cb61f8dc50cf66d139",
+      "sizeBytes": 398936,
+      "sha256": "d0175431fd2e22310c10d52102eb8086bc984b120cd3f6d005e5ef29e5f8077b",
       "contentType": "model/gltf-binary",
       "bundleId": "arena_rmul2027_3v3",
       "stage": 1,
@@ -423,8 +467,8 @@
     },
     {
       "path": "arenas/rmul2027_3v3/minimap.png",
-      "sizeBytes": 17194,
-      "sha256": "5a172132e985d7a5c28fb78f887fd91080578456ac9db27e84ca137916a4e609",
+      "sizeBytes": 17137,
+      "sha256": "69e400dc9eba6dd1f97e8b7bf23e2264f16579aef0b98eb920b19b93fd3a07bd",
       "contentType": "image/png",
       "bundleId": "arena_rmul2027_3v3",
       "stage": 1,
@@ -432,8 +476,8 @@
     },
     {
       "path": "arenas/rmul2027_3v3/perimeter.glb",
-      "sizeBytes": 85616,
-      "sha256": "93880d635d37c809b9abfcf6992a4a761b457effaae510a268c881fd01976415",
+      "sizeBytes": 85560,
+      "sha256": "ff143beecc42ff4be7efcdfedf588f69c6661bed6a309fda08171c9fb58f09c5",
       "contentType": "model/gltf-binary",
       "bundleId": "arena_rmul2027_3v3",
       "stage": 1,
@@ -441,8 +485,8 @@
     },
     {
       "path": "arenas/rmul2027_3v3/physics/mujoco.xml",
-      "sizeBytes": 11256,
-      "sha256": "768e21eba19f670f9a817fbb161169494e02cf9234beee7e36c2a45e5a33f65e",
+      "sizeBytes": 11102,
+      "sha256": "127b23bd3f07c467543f3ace42ec6b6720f65178c8e18eb55ac6dd5f722a710f",
       "contentType": "application/xml",
       "bundleId": "arena_rmul2027_3v3",
       "stage": 1,
@@ -819,8 +863,8 @@
     },
     {
       "path": "environments/shenzhen_bay_sports_center_gymnasium/banners.webp",
-      "sizeBytes": 1221826,
-      "sha256": "3504dcb6064330871820892f6d0c6f2fa474bcebcfd33764c5dac0e918cbf727",
+      "sizeBytes": 1221384,
+      "sha256": "efc52a5eaf4e9ba158f2fa3c98df74088a715361ede5981ddf94c7d2a2c31e8d",
       "contentType": "image/webp",
       "bundleId": "venue_shenzhen_bay_sports_center_gymnasium",
       "stage": 1,
@@ -900,8 +944,8 @@
     },
     {
       "path": "environments/shenzhen_bay_sports_center_gymnasium/stadium.glb",
-      "sizeBytes": 1816808,
-      "sha256": "47c004bd6f3c965f876103c0b2dce03d78357a772b6ddd43ce5657034df5db19",
+      "sizeBytes": 1816088,
+      "sha256": "b1bc614ced6b6b72dc1e3431cc921d89e3510386153b32c41f58f7766a0eb28a",
       "contentType": "model/gltf-binary",
       "bundleId": "venue_shenzhen_bay_sports_center_gymnasium",
       "stage": 1,
@@ -909,8 +953,8 @@
     },
     {
       "path": "environments/shenzhen_bay_sports_center_gymnasium/tournament.webp",
-      "sizeBytes": 106774,
-      "sha256": "8d05ae4e7adecf2bbb1f22912f092803b6c669dfead66ad329360ca7d2a47c6d",
+      "sizeBytes": 106820,
+      "sha256": "ceeb7448d969a656f093ae62fc5f5bc51de56add8392a1275cb4280a5140b21f",
       "contentType": "image/webp",
       "bundleId": "venue_shenzhen_bay_sports_center_gymnasium",
       "stage": 1,

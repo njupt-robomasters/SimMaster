@@ -157,7 +157,7 @@ describe('RefereeRulesParity — 1:1 the reference simulator Referee & ArenaProp
     const refInstant = new RefereeEngine2027('rmuc2027_7v7');
     expect(refInstant.currentStage).toBe(MATCH_STAGE.NotStarted);
     refInstant.drainEvents();
-    refInstant.updateField(new Map([[103, { x: 2.8, y: 3.8, z: 0 }]]));
+    refInstant.updateField(new Map([[103, { x: 11.2, y: 3.7, z: 0 }]]));
     refInstant.advance(5.0);
     expect(refInstant.drainEvents().some((e) => e.code === 'outpost_captured')).toBe(true);
     expect(refInstant.isBaseInvulnerable('red')).toBe(false);
@@ -189,7 +189,7 @@ describe('RefereeRulesParity — 1:1 the reference simulator Referee & ArenaProp
 
     // 3. RepairOutpost MUST NOT cancel an enemy's ongoing temporary occupation of an intact outpost
     const refOccupied = new RefereeEngine2027('rmuc2027_7v7');
-    refOccupied.updateField(new Map([[103, { x: 2.8, y: 3.8, z: 0 }]]));
+    refOccupied.updateField(new Map([[103, { x: 11.2, y: 3.7, z: 0 }]]));
     refOccupied.advance(5.0);
     expect(refOccupied.isBaseInvulnerable('red')).toBe(false);
     refOccupied.executeRefereeCommand('set-red-outpost-hp', undefined, 1000);
@@ -207,8 +207,8 @@ describe('RefereeRulesParity — 1:1 the reference simulator Referee & ArenaProp
     refFort.advance(5.0);
     expect(refFort.getOutpostOwner('red')).toBe('blue');
     expect(refFort.getSnapshot().redOutpostHp).toBe(500);
-    // Blue 104 stands on Red Fortress (+7.4, 0) for 10s in Practice -> opens Red Base & stops Blue Outpost!
-    refFort.updateField(new Map([[104, { x: 7.4, y: 0, z: 0 }]]));
+    // Blue 104 stands on Red Fortress (6.6, 7.5) for 10s in Practice -> opens Red Base & stops Blue Outpost!
+    refFort.updateField(new Map([[104, { x: 6.6, y: 7.5, z: 0 }]]));
     refFort.advance(10.0);
     expect((refFort.openBaseBitmask & 1) !== 0).toBe(true);
     expect(refFort.isOutpostRotationStopped('blue')).toBe(true);
@@ -224,7 +224,7 @@ describe('RefereeRulesParity — 1:1 the reference simulator Referee & ArenaProp
 
     // 2. 3V3 Practice drains Control to 0 without comeback gold or premature finish, then resets on InProgress
     const ref3 = new RefereeEngine2027('rmul2027_3v3');
-    ref3.updateField(new Map([[3, { x: 0, y: 0, z: 0 }]]));
+    ref3.updateField(new Map([[3, { x: 6, y: 4, z: 0 }]]));
     ref3.advance(605.0);
     expect(ref3.getSnapshot().blueControl).toBe(0);
     expect(ref3.getSnapshot().blueGold).toBe(200);
@@ -402,7 +402,7 @@ describe('RefereeRulesParity — 1:1 the reference simulator Referee & ArenaProp
     expect(getRobot(migrated, 4).weaknessRemainingSeconds).toBeGreaterThan(0);
 
     // Sentry already collected 2 minutes -> standing at supply at t=160s (min=2) collects ZERO duplicate ammo!
-    migrated.updateField(new Map([[7, { x: 12.0, y: 5.5, z: 0 }]]));
+    migrated.updateField(new Map([[7, { x: 2.0, y: 2.0, z: 0 }]]));
     expect(getRobot(migrated, 7).ammoRemaining).toBe(500);
   });
 });

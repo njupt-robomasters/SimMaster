@@ -89,10 +89,10 @@ async function drive(run: Run) {
 describe('tunnel sentry manoeuvres on real MuJoCo terrain', () => {
   it.each(['stop', 'reverse', 'weave'] as const)('crosses a 200 mm edge during %s', async (action) => {
     const result = await drive({
-      arena: three, pose: [2.1, -0.8, 0], speed: 3.5, watts: 100, action, delay: 0.55, duration: 2.8,
+      arena: three, pose: [8.1, 3.2, 0], speed: 3.5, watts: 100, action, delay: 0.55, duration: 2.8,
     });
-    expect(result.beforeAction.position.x).toBeGreaterThan(3.2);
-    expect(result.maxX).toBeGreaterThan(3.6);
+    expect(result.beforeAction.position.x).toBeGreaterThan(9.2);
+    expect(result.maxX).toBeGreaterThan(9.6);
     expect(result.peakSpeed).toBeGreaterThan(2.9);
     expect(result.peakTilt).toBeLessThan(45);
     if (action !== 'weave') {
@@ -105,17 +105,17 @@ describe('tunnel sentry manoeuvres on real MuJoCo terrain', () => {
     const result = await drive({ arena: seven, headingOffset: -12, duration: 2.4 });
     expect(result.peakSpeed).toBeGreaterThan(5.5);
     expect(result.highest).toBeGreaterThan(0.2);
-    expect(result.minX).toBeLessThan(6);
+    expect(result.maxX).toBeGreaterThan(8);
     expect(result.peakTilt).toBeLessThan(45);
   });
 
   it('reverses over the road crest without overturning', async () => {
     const result = await drive({
-      arena: seven, pose: [10.34, 0.76, 180], accel: 50, action: 'reverse', delay: 0.72, duration: 2.85,
+      arena: seven, pose: [3.66, 6.74, 0], accel: 50, action: 'reverse', delay: 0.72, duration: 2.85,
     });
-    expect(result.minX).toBeLessThan(7.5);
+    expect(result.maxX).toBeGreaterThan(6.5);
     expect(result.highest).toBeGreaterThan(0.2);
-    expect(result.state.position.x).toBeGreaterThan(10.34);
+    expect(result.state.position.x).toBeLessThan(3.66);
     expect(result.peakTilt).toBeLessThan(60);
   });
 
@@ -137,30 +137,30 @@ describe('display clearance at 6 m/s on the 3v3 field', () => {
   // millimetre tolerates float quantization while catching single-frame overlap.
   it('keeps the whole display behind the positive-X perimeter wall at 90 Hz', async () => {
     const result = await drive({
-      arena: three, pose: [-0.1, 2.15, 0], hz: 90, duration: 2.3,
-      solid: new Box3(new Vector3(6.0001, -4.3, 0), new Vector3(6.3, 4.3, 2.4)),
+      arena: three, pose: [5.9, 6.15, 0], hz: 90, duration: 2.3,
+      solid: new Box3(new Vector3(12.0001, -0.3, 0), new Vector3(12.3, 8.3, 2.4)),
     });
     expect(result.peakSpeed).toBeGreaterThan(5.6);
-    expect(result.maxX).toBeGreaterThan(5.65);
+    expect(result.maxX).toBeGreaterThan(11.65);
   });
 
   it('does not clip the near jamb on a diagonal approach', async () => {
     const result = await drive({
-      arena: three, pose: [-1.5, -3.26 - 3.825 * Math.tan(-25 * rad), -25], accel: 50, duration: 2.1,
-      solid: new Box3(new Vector3(2.3251, -3.9399, 0), new Vector3(2.6749, -3.8601, 0.2699)),
+      arena: three, pose: [4.5, 0.74 - 3.825 * Math.tan(-25 * rad), -25], accel: 50, duration: 2.1,
+      solid: new Box3(new Vector3(8.3251, 0.0601, 0), new Vector3(8.6749, 0.1399, 0.2699)),
     });
     expect(result.peakSpeed).toBeGreaterThan(5.6);
-    expect(result.maxX).toBeGreaterThan(2.2);
-    expect(result.maxX).toBeLessThan(2.5);
+    expect(result.maxX).toBeGreaterThan(8.2);
+    expect(result.maxX).toBeLessThan(8.5);
   });
 
   it('blocks the standing chassis when the barrel points down', async () => {
     const result = await drive({
-      arena: three, pose: [-1.5, -3.35, 0], pitch: -22, duration: 1.8,
-      solid: new Box3(new Vector3(2.3251, -3.8599, 0.2501), new Vector3(2.6749, -3.0601, 0.2699)),
+      arena: three, pose: [4.5, 0.65, 0], pitch: -22, duration: 1.8,
+      solid: new Box3(new Vector3(8.3251, 0.1401, 0.2501), new Vector3(8.6749, 0.9399, 0.2699)),
     });
     expect(result.peakSpeed).toBeGreaterThan(5.6);
-    expect(result.maxX).toBeGreaterThan(2.2);
-    expect(result.maxX).toBeLessThan(2.5);
+    expect(result.maxX).toBeGreaterThan(8.2);
+    expect(result.maxX).toBeLessThan(8.5);
   });
 });

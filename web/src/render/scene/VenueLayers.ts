@@ -35,14 +35,24 @@ function setVisible(layers: THREE.Layers, channel: number, visible: boolean): vo
   else layers.disable(channel);
 }
 
-/** Each camera selects its own layers. A simultaneous industrial pass shares the same scene. */
-export function selectVenueLayers(camera: THREE.Camera, mode?: CameraMode): void {
+/** Each camera selects its own layers. A simultaneous industrial pass shares the same scene.
+ * `stadium.glb` is rotated 180° around Y and mounted at `(centerX, 0, centerZ)` so Red stays left (-X).
+ */
+export function selectVenueLayers(
+  camera: THREE.Camera,
+  mode?: CameraMode,
+  centerX = 0,
+  centerZ = 0,
+): void {
   const { layers } = camera;
   if (mode === 5) {
     layers.mask |= VENUE_MASK;
     return;
   }
-  const { x, y, z } = camera.position;
+  const { x: camX, y, z: camZ } = camera.position;
+  // Convert camera into the unrotated venue-local coordinate frame used by BOWL_PLANES / sector tags.
+  const x = -(camX - centerX);
+  const z = -(camZ - centerZ);
   setVisible(layers, OVERHEAD_LAYER, y < OVERHEAD_CUTOFF_M);
   for (let i = 0; i < BOWL_PLANES.length; i++) {
     const [nx, nz, distance] = BOWL_PLANES[i];
@@ -55,7 +65,7 @@ export function selectVenueLayers(camera: THREE.Camera, mode?: CameraMode): void
   setVisible(layers, LAYER_START.Sideline + 6, -z < 9.2 || y >= 1.64 * (-z - 7.5));
   // A low, close side view may inspect the stairway. Panned broadcast cameras need full clearance.
   const inspection = y < OVERHEAD_CUTOFF_M && Math.abs(z) <= 7.5 && Math.abs(x) <= 20;
-  const forwardX = camera.getWorldDirection(forward).x;
+  const forwardX = -camera.getWorldDirection(forward).x;
   setVisible(layers, LAYER_START.Radar, x < 14.41 || y >= 8.60 * (x - 14) || (inspection && forwardX >= -0.35));
   setVisible(layers, LAYER_START.Radar + 4, -x < 14.41 || y >= 8.60 * (-x - 14) || (inspection && forwardX <= 0.35));
 }

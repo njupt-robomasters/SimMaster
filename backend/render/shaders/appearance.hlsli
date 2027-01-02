@@ -27,16 +27,17 @@ float3 towerTeam(uint team) {
 
 // Project the original STEP diffuser in its rest frame, before shield and
 // crown motion. See towerOptics.ts for the corresponding Web UVs.
-float3 guideRadiance(uint role, float3 p) {
+float3 guideRadiance(uint role, float3 p, float2 centerXZ) {
     float y = role == 5u ? 1.24087f : 1.33638f;
-    float radius = length(float2(p.z/.0285f,(p.y-y)/.0276f));
+    float gz = role == 5u ? -(p.z - centerXZ.y) : p.z;
+    float radius = length(float2(gz/.0285f,(p.y-y)/.0276f));
     float inner = 1.f - smoothstep(.4f,.92f,radius);
     return lampOutput(5.6f) * float3(4.f+128.f*inner,255.f,28.f+118.f*inner) / 255.f;
 }
-float3 towerRadiance(uint role, uint team, float3 p, float level, float opening, float face, float pixelY) {
+float3 towerRadiance(uint role, uint team, float3 p, float level, float opening, float face, float pixelY, float2 centerXZ) {
     if (level <= 0.f) return float3(0.f,0.f,0.f);
     if (role == 4u || role == 15u) return lampOutput(3.6f)*towerTeam(team);
-    if (role == 5u || role == 6u) return guideRadiance(role,p);
+    if (role == 5u || role == 6u) return guideRadiance(role,p,centerXZ);
     bool core = role == 3u;
     float2 span = core ? float2(.7096f,.299f) : role == 2u ? float2(.614f,.416f) : float2(.441f,.581f);
     float h = saturate((p.y-span.x)/span.y);
@@ -50,8 +51,10 @@ float3 towerRadiance(uint role, uint team, float3 p, float level, float opening,
         float center = smoothstep(.38f,.98f,face) * smoothstep(.01f,.10f,h) * (1.f-smoothstep(.81f,1.f,h));
         return (edge+(hot-edge)*center)*lampOutput(6.8f)*fill*smoothstep(0.f,.10f,opening);
     }
-    float x = abs(p.x)-(p.x > 0.f ? 11.611f : 11.6126f);
-    float shield = x > 0.f ? p.z : .8660254f*x+.5f*abs(p.z)+.0216f;
+    float lx = -(p.x - centerXZ.x);
+    float lz = -(p.z - centerXZ.y);
+    float x = abs(lx)-(lx > 0.f ? 11.611f : 11.6126f);
+    float shield = x > 0.f ? lz : .8660254f*x+.5f*abs(lz)+.0216f;
     float lateral = role == 16u ? (p.x > .08f ? p.z : p.x)/.020f : shield/.0117f;
     float stripe = 1.f-smoothstep(.08f,.58f,abs(lateral));
     float3 edge = team == 0u ? float3(1.f,.036f,.003f) : float3(.0045f,.053f,1.f);
@@ -71,8 +74,8 @@ float4 crystalWall(uint team, float y, float level, float opening, float face) {
     return float4(glow,alpha*(gain>0.f && level>0.f ? .45f : .20f));
 }
 
-float3 columnSpill(float3 p, float3 n, float3 base, uint team, float fill, float opening) {
-    float3 delta = float3(team == 0u ? 11.611f : -11.611f, .7096f+.1495f*fill, 0.f)-p;
+float3 columnSpill(float3 p, float3 n, float3 base, uint team, float fill, float opening, float2 centerXZ) {
+    float3 delta = float3(centerXZ.x + (team == 0u ? -11.611f : 11.611f), .7096f+.1495f*fill, centerXZ.y)-p;
     float d2 = max(dot(delta,delta),.0001f);
     float weight = saturate(1.f-d2*d2/.0081f);
     float cosine = saturate(dot(n,delta)*rsqrt(d2));

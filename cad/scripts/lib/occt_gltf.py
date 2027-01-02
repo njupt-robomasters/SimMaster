@@ -189,6 +189,23 @@ class Geometry:
             material,
         )
 
+    def transform_to_red_bottom_left(self, width: float, depth: float):
+        """Rigid 180-deg Y-rotation + translation (+width/2, 0, -depth/2) into Red bottom-left glTF Y-up."""
+        cx, cz = float(width) * 0.5, -float(depth) * 0.5
+        for key, part_list in self.parts.items():
+            transformed = []
+            for vertices, indices in part_list:
+                v = vertices.copy()
+                v[:, 0] = -v[:, 0] + cx
+                v[:, 2] = -v[:, 2] + cz
+                v[:, 3] = -v[:, 3]
+                v[:, 5] = -v[:, 5]
+                transformed.append((v, indices))
+            self.parts[key] = transformed
+        for intake in self.intakes:
+            c = intake["center"]
+            intake["center"] = [round(-c[0] + cx, 4), c[1], round(-c[2] + cz, 4)]
+
     def save(self, out: Path, source_hash: str = "", node_name: str = "RMUC 2027 Field"):
         binary = bytearray()
         views = []

@@ -170,7 +170,7 @@ void propMaterial(Material &m, const Draw &d, const PropState &p) {
 } // namespace
 
 Constants cameraConstants(const CameraState &camera, const ViewSettings &settings, const Surface &out,
-                          bool sensor, bool hasVenue) {
+                          bool sensor, bool hasVenue, const Assets &assets) {
     const auto &v = camera.view;
     const float focal = 1.f / std::tan(camera.fov * .00872664626f);
     const auto &i = settings.imaging;
@@ -182,7 +182,8 @@ Constants cameraConstants(const CameraState &camera, const ViewSettings &setting
             {exposure,i.contrast,i.saturation,1.f/i.gamma},
             {i.temperature,i.tint,i.threshold,i.bloom && !sensor && settings.preset != 2 ? i.strength : 0.f},
             {1.f/out.width,1.f/out.height,float(settings.quality.shadow),shutter * .001f},
-            {float(sensor || settings.preset == 2),float(settings.preset),float(hasVenue),0}};
+            {float(sensor || settings.preset == 2),float(settings.preset),float(hasVenue),0},
+            {assets.arenaCenterX,assets.arenaCenterZ,assets.arenaHalfW,assets.arenaHalfD}};
 }
 
 void prepareSceneScratch(Assets &assets, const FrameState &frame, SceneScratch &scratch) {
@@ -205,11 +206,13 @@ void encodeScene(id<MTLRenderCommandEncoder> e, Assets &assets, const FrameState
                  id<MTLRenderPipelineState> glass, id<MTLDepthStencilState> translucent) {
     const bool shadowMap = !view;
     const auto hiddenLayers = view ? hiddenVenueLayers(view->eye[0], view->eye[1], view->eye[2],
-                                                       view->forward[0], view->cameraMode) : 0;
+                                                       view->forward[0], view->cameraMode,
+                                                       assets.arenaCenterX, assets.arenaCenterZ) : 0;
+    const Mat venueTransform = move({assets.arenaCenterX, 0.f, assets.arenaCenterZ});
     if (!shadowMap) [e setFragmentTexture:assets.environment atIndex:3];
     const auto &poses = scratch.propPoses;
     auto draw = [&](const Model &model, bool isProp, const RobotRenderState *robot,
-                    const std::vector<Mat> *matrices = nullptr, bool blend = false) {
+                    const std::vector<Mat> *matrices = nullptr, bool blend = false, bool isVenue = false) {
         if (!model.vertices) return;
         [e setVertexBuffer:model.vertices offset:0 atIndex:0];
         if (!shadowMap) [e setFragmentTexture:model.atlas atIndex:1];
@@ -219,7 +222,7 @@ void encodeScene(id<MTLRenderCommandEncoder> e, Assets &assets, const FrameState
                 model.bones[d.joint].hideInFpv) continue;
             const bool cutout = d.group == "net" || d.group == "dart";
             if (shadowMap && (d.paint.x || cutout)) continue;
-            Material m{matrix_identity_float4x4,d.color,d.emission,d.paint,
+            Material m{isVenue ? venueTransform : matrix_identity_float4x4,d.color,d.emission,d.paint,
                        {d.roughness,d.metallic,float(cutout),d.venueExposure},{0,-1,0,0}};
             if (isProp) {
                 m.model = jointPose(poses[d.joint]);
@@ -247,11 +250,11 @@ void encodeScene(id<MTLRenderCommandEncoder> e, Assets &assets, const FrameState
     }
     if (!shadowMap) {
         draw(assets.perimeter, false, nullptr);
-        draw(assets.venue, false, nullptr);
+        draw(assets.venue, false, nullptr, nullptr, false, true);
         if (glass) {
             [e setRenderPipelineState:glass];
             [e setDepthStencilState:translucent];
-            draw(assets.venue, false, nullptr, nullptr, true);
+            draw(assets.venue, false, nullptr, nullptr, true, true);
             for (const auto &prop : assets.props) draw(prop, true, nullptr, nullptr, true);
         }
     }

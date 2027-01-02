@@ -1,4 +1,5 @@
 #pragma once
+#include "arena_coordinate_frame.hpp"
 #include "frame_state.hpp"
 #include "props.hpp"
 #include <cmath>
@@ -13,7 +14,7 @@ namespace render {
 
 // Sole Z-up -> Y-up coordinate conversion shared by SRF2 decode and USB camera pose.
 inline std::array<float, 3> zUpToYUp(const std::array<float, 3> &xyz) {
-    return {xyz[0], xyz[2], -xyz[1]};
+    return sm::coords::zUpToYUp(xyz);
 }
 
 // Builds a normalized orthonormal right-handed camera basis. Returns false on NaN/Inf/degenerate vectors.

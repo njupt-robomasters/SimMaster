@@ -284,13 +284,13 @@ describe('Real Headless mujoco-js WASM Stability Soak Suite (Zero Explosions)', 
       robotId: number;
       expectedYaw: number;
     }> = [
-      { arenaId: 'rmul2027_3v3', profileId: 'tunnel_sentry', robotId: 7, expectedYaw: Math.PI / 2 },
-      { arenaId: 'rmul2027_3v3', profileId: 'wheel_leg', robotId: 3, expectedYaw: Math.PI / 2 },
-      { arenaId: 'rmul2027_3v3', profileId: 'wheel_leg', robotId: 1, expectedYaw: Math.PI / 2 },
-      { arenaId: 'rmul2027_3v3', profileId: 'tunnel_sentry', robotId: 107, expectedYaw: -Math.PI / 2 },
-      { arenaId: 'rmul2027_3v3', profileId: 'wheel_leg', robotId: 101, expectedYaw: -Math.PI / 2 },
-      { arenaId: 'rmuc2027_7v7', profileId: 'wheel_leg', robotId: 4, expectedYaw: Math.PI },
-      { arenaId: 'rmuc2027_7v7', profileId: 'wheel_leg', robotId: 1, expectedYaw: Math.PI },
+      { arenaId: 'rmul2027_3v3', profileId: 'tunnel_sentry', robotId: 7, expectedYaw: -Math.PI / 2 },
+      { arenaId: 'rmul2027_3v3', profileId: 'wheel_leg', robotId: 3, expectedYaw: -Math.PI / 2 },
+      { arenaId: 'rmul2027_3v3', profileId: 'wheel_leg', robotId: 1, expectedYaw: -Math.PI / 2 },
+      { arenaId: 'rmul2027_3v3', profileId: 'tunnel_sentry', robotId: 107, expectedYaw: Math.PI / 2 },
+      { arenaId: 'rmul2027_3v3', profileId: 'wheel_leg', robotId: 101, expectedYaw: Math.PI / 2 },
+      { arenaId: 'rmuc2027_7v7', profileId: 'wheel_leg', robotId: 4, expectedYaw: 0 },
+      { arenaId: 'rmuc2027_7v7', profileId: 'wheel_leg', robotId: 1, expectedYaw: 0 },
     ];
 
     const engine = new MujocoDirectEngine();

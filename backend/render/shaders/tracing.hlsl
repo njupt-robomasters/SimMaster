@@ -76,8 +76,8 @@ float3 incident(RayDesc r,float rough,bool diffuseBounce,inout uint seed) {
         emission *= diffuseBounce ? 0. : ArmorMask.SampleLevel(SkySampler, uv, lod).r;
     }
     m.baseMetal.rgb=diffuserColor(m.baseMetal.rgb,anim.y,emission);
-    if(m.emission.a>30. && all(abs(p.xz)<2.)) {
-        float side = m.emission.r > m.emission.b ? 1. : -1.;
+    if(m.emission.a>30. && all(abs(p.xz-arenaCenter.xy)<2.)) {
+        float side = m.emission.r > m.emission.b ? -1. : 1.;
         emission *= step(0.,-side*(r.Direction.x+r.Direction.z));
     }
     if(diffuseBounce && m.emission.a>=14.) emission*=smoothstep(1.,1.5,q.CommittedRayT());
@@ -134,7 +134,7 @@ float evalDynLightVisibility(float3 lp, float3 p, float3 n) {
     return lerp(vis,broad,floorWeight);
 }
 float3 ledIrradiance(float3 p,float3 n,bool localBounce,bool twoSamples,inout uint seed) {
-    int2 cell=int2(floor(p.xz-float2(-20.,-12.)));
+    int2 cell=int2(floor((p.xz-arenaCenter.xy)-float2(-20.,-12.)));
     float3 totalLight=0;
     if(!any(cell<0) && cell.x<40 && cell.y<24) {
         uint2 region=LightCells[cell.y*40+cell.x];

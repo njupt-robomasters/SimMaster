@@ -176,15 +176,15 @@ describe('P0-2 In-Arena Map Switch — Session, Referee & Fairness Matrix Reset'
       // Swap Red 1 into Left via select change -> Red 7 swaps to Right & Standby physics positions update immediately!
       changeSelect(redLeftSelect, '1');
       expect(session.getTeam3v3Formation('red')).toEqual({ left: 1, center: 3, right: 7 });
-      expect(session.getPhysicsBridge().getRobotState(1)!.position.x).toBeCloseTo(3.97, 3);
-      expect(session.getPhysicsBridge().getRobotState(7)!.position.x).toBeCloseTo(5.53, 3);
+      expect(session.getPhysicsBridge().getRobotState(1)!.position.x).toBeCloseTo(2.03, 3);
+      expect(session.getPhysicsBridge().getRobotState(7)!.position.x).toBeCloseTo(0.47, 3);
 
       // Click 恢复默认排布 -> restores { left: 7, center: 3, right: 1 } cleanly
       const resetBtn = section.querySelector('[data-formation-reset-btn]') as HTMLButtonElement;
       expect(resetBtn.disabled).toBe(false);
       clickEl(resetBtn);
       expect(session.getTeam3v3Formation('red')).toEqual({ left: 7, center: 3, right: 1 });
-      expect(session.getPhysicsBridge().getRobotState(7)!.position.x).toBeCloseTo(3.97, 3);
+      expect(session.getPhysicsBridge().getRobotState(7)!.position.x).toBeCloseTo(2.03, 3);
 
       // Switch to 1V1 -> empty formation panel with ZERO selects and ZERO reset button
       act(() => {

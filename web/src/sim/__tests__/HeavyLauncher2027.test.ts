@@ -266,10 +266,11 @@ function prepareMatch(session: WebLocalSession, arena: typeof arenas[number]) {
   const referee = session.getRefereeEngine();
   if (arena === arenas[0]) session.applyRefereeCommand('set-match-time', undefined, 120);
   referee.setShooterTelemetry(1, true);
-  const point = arena === arenas[0] ? { x: 12, y: 5.5, z: 0 } : { x: 4.75, y: -2.5, z: 0 };
+  const point = arena === arenas[0] ? { x: 2, y: 2.0, z: 0 } : { x: 1.25, y: 6.5, z: 0 };
   referee.updateField(new Map([[1, point]]));
   expect(referee.buyAmmo(1, { amount: 5 })).toBe(true);
-  referee.updateField(new Map([[1, { x: 0, y: 0, z: 0 }]]));
+  const offZone = arena === arenas[0] ? { x: 14, y: 7.5, z: 0 } : { x: 6, y: 4, z: 0 };
+  referee.updateField(new Map([[1, offZone]]));
   referee.advance(2.01);
 }
 

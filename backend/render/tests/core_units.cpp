@@ -1,3 +1,4 @@
+#include "arena_coordinate_frame.hpp"
 #include "core_ik.hpp"
 #include "frame_delay.hpp"
 #include "json.hpp"
@@ -78,6 +79,32 @@ int main() try {
         for (int team = 0; team < 2; ++team) {
             for (double v : props.core[team].pose) check(std::isfinite(v), "assemble produced non-finite pose");
         }
+    }
+
+    // 5. Single-source ArenaCoordinateFrame invariants (C++17 parity with TS).
+    {
+        const auto f7 = sm::coords::getArenaCoordinateFrame("rmuc2027_7v7");
+        check(f7.originMode == sm::coords::ArenaOriginMode::RedBottomLeft, "7V7 originMode mismatch");
+        check(f7.bounds.minX == 0.f && f7.bounds.maxX == 28.f && f7.bounds.minY == 0.f && f7.bounds.maxY == 15.f,
+              "7V7 bounds mismatch");
+        check(f7.centerYUp[0] == 14.f && f7.centerYUp[1] == 0.f && f7.centerYUp[2] == -7.5f,
+              "7V7 glTF center mismatch");
+        const auto f3 = sm::coords::getArenaCoordinateFrame("rmul2027_3v3");
+        check(f3.centerYUp[0] == 6.f && f3.centerYUp[2] == -4.f, "3V3 glTF center mismatch");
+        const auto f1 = sm::coords::getArenaCoordinateFrame("rmul2027_1v1");
+        check(f1.centerYUp[0] == 2.5f && f1.centerYUp[2] == -2.5f, "1V1 glTF center mismatch");
+        const auto lab = sm::coords::getArenaCoordinateFrame("lab_flat");
+        check(lab.originMode == sm::coords::ArenaOriginMode::Center && lab.centerYUp[0] == 0.f && lab.centerYUp[2] == 0.f,
+              "lab_flat center mismatch");
+        const std::array<float, 3> p{2.389f, 7.5f, 1.3203f};
+        const auto yUp = sm::coords::zUpToYUp(p);
+        check(yUp[0] == 2.389f && yUp[1] == 1.3203f && yUp[2] == -7.5f, "zUpToYUp mismatch");
+        const auto back = sm::coords::yUpToZUp(yUp);
+        check(back[0] == p[0] && back[1] == p[1] && back[2] == p[2], "yUpToZUp round-trip mismatch");
+        check(std::abs(sm::coords::worldYawRadToRefereeHeadingDeg(sm::coords::kPi * 0.5) - 0.0) < 1e-6, "0x0203 North != 0");
+        check(std::abs(sm::coords::worldYawRadToRefereeHeadingDeg(0.0) - 90.0) < 1e-6, "0x0203 East != 90");
+        check(std::abs(sm::coords::worldYawRadToRefereeHeadingDeg(-sm::coords::kPi * 0.5) - 180.0) < 1e-6, "0x0203 South != 180");
+        check(std::abs(sm::coords::worldYawRadToRefereeHeadingDeg(sm::coords::kPi) - 270.0) < 1e-6, "0x0203 West != 270");
     }
 
     return 0;

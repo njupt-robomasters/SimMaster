@@ -35,6 +35,12 @@ GRADE = math.tan(math.radians(1.5))
 FOUNDATION = -0.22
 
 
+def transform_plane_z(plane, cx: float, cy: float):
+    """Transform z = a*x_old + b*y_old + c under x_old = cx - x, y_old = cy - y."""
+    a, b, c = plane
+    return (-a, -b, c + a * cx + b * cy)
+
+
 def convex_parts(polygon):
     """Constrained triangulation preserves recesses. Merge only across shared internal edges."""
     if polygon.equals(polygon.convex_hull):
@@ -102,6 +108,7 @@ def planar_faces(triangles):
 def add_field(asset, wb, field):
     # Explicit roof clearances at the three pairs of gates. Each soffit is parallel
     # to the PVC, even over the inclined lane. The road below it is a separate solid.
+    cx, cy = 14.0, 7.5
     gates = [
         ('highway', -.15125, 6.536, .19875, 7.33575, .45, .47),
         ('low', -1.10125, 5.5611, -.75125, 6.36085, .25, .417),
@@ -109,17 +116,25 @@ def add_field(asset, wb, field):
     ]
     apertures = []
     for sign, team in ((1, 'red'), (-1, 'blue')):
+        def pt(points):
+            return np.array([cx, cy]) - np.array(points) * sign
+
+        def box_new(x0, y0, x1, y1):
+            xs = sorted((cx - sign * x0, cx - sign * x1))
+            ys = sorted((cy - sign * y0, cy - sign * y1))
+            return shapely.box(xs[0], ys[0], xs[1], ys[1])
+
         def road(height):
-            return (0, -sign * GRADE, COURT_Z + height)
+            return transform_plane_z((0, -sign * GRADE, COURT_Z + height), cx, cy)
 
         def solid(name, points, plane):
-            add_surface(asset, wb, team + '_' + name, shapely.Polygon(np.array(points) * sign), plane)
+            add_surface(asset, wb, team + '_' + name, shapely.Polygon(pt(points)), transform_plane_z(plane, cx, cy))
 
         # Separate the station shell from its moving front. The floor and guide
         # rails follow the same transverse grade as the approach plate.
         def slab(name, x0, y0, x1, y1, top, bottom=FOUNDATION):
-            footprint = shapely.box(sign*x0, sign*y0, sign*x1, sign*y1)
-            add_surface(asset, wb, team + '_' + name, footprint, top, (0, 0, bottom))
+            footprint = box_new(x0, y0, x1, y1)
+            add_surface(asset, wb, team + '_' + name, footprint, transform_plane_z(top, cx, cy), (0, 0, bottom))
 
         solid('station_apron', [(11.925,-6.861), (11.925,-6.481), (11.985,-6.421),
                                 (12.33,-6.421), (12.33,-6.921), (11.985,-6.921)],
@@ -137,20 +152,22 @@ def add_field(asset, wb, field):
         slab('rack_frame', 13.099,6.382,13.681,6.724, (0,0,.772))
 
         for label, x0, y0, x1, y1, clearance, top in gates:
-            opening = shapely.box(sign*x0, sign*y0, sign*x1, sign*y1)
+            opening = box_new(x0, y0, x1, y1)
             # The inclined upper skin projects 2.6 mm beyond the soffit.
             # Trim the entire projection so a rounding sliver cannot seal the lane.
             if label == 'incline':
-                apertures.append(shapely.box(sign*x0, sign*(y0-.004), sign*x1, sign*(y1+.004)))
+                apertures.append(box_new(x0, y0-.004, x1, y1+.004))
             else:
-                apertures.append(shapely.box(sign*(x0-.0001), sign*y0, sign*(x1+.0001), sign*y1))
+                apertures.append(box_new(x0-.0001, y0, x1+.0001, y1))
             add_surface(asset, wb, f'{team}_tunnel_{label}', opening, road(top), road(clearance))
 
         # Two small bevels join the sloping foundation to the platform edge.
         solid('foundation_bevel', [(2.03954,-1.23375), (1.91011,-.55607),
                                     (2.03923,-1.23406)], (-sign*1.02472, 0, 2.35628))
         # Restore the uninterrupted substrate under inlaid paint, lettering and RFID cards.
-        solid('highway', [(-1.5013,6.3595), (1.39875,6.3595), (1.39875,7.4992), (-1.5013,7.4992)], road(.2))
+        add_surface(asset, wb, team + '_highway',
+                    shapely.Polygon(pt([(-1.5013,6.3595), (1.39875,6.3595), (1.39875,7.4992), (-1.5013,7.4992)])),
+                    road(.2))
         # The two fan bays have hollow vertical fascias but continuous driving surfaces.
         # Span the narrow bay and the surrounding platform with one slab. The wide
         # bay is joined to the adjacent Road deck by planar_faces below.
@@ -163,14 +180,20 @@ def add_field(asset, wb, field):
                    (3.4011,4.26), (3.4011,3.4604), (3.87,2.38), (3.87,0)]
         cutout = [(-2.0073,0), (-2.0395,1.2334), (-1.0783,2.1945), (.8182,1.5958),
                   (2.0176,.3965), (2.0073,0)]
-        central = shapely.Polygon(sign*np.array(outline)).difference(shapely.Polygon(sign*np.array(cutout)))
+        central = shapely.Polygon(pt(outline)).difference(shapely.Polygon(pt(cutout)))
         add_surface(asset, wb, team + '_highland', central, road(.3))
         solid('incline', [(3.87745,4.6709), (3.895,4.65853), (5.18645,4.65853),
                           (5.18645,5.40992), (4.2084,5.40992), (4.1464,5.05758)],
               (0, sign * .24008, -1.24162))
-        solid('incline_left', [(3.9633,5.0653), (4.28645,5.05758), (4.28645,5.4167), (4.2084,5.4167)], road(.46))
-        solid('incline_right', [(5.08645,5.05758), (5.18645,5.05758), (5.18645,5.4167), (5.08645,5.4167)], road(.46))
-        solid('apron', [(-1.4492,5.4097), (.6988,5.4097), (.6988,5.4258), (-1.4492,5.4258)], road(.2))
+        add_surface(asset, wb, team + '_incline_left',
+                    shapely.Polygon(pt([(3.9633,5.0653), (4.28645,5.05758), (4.28645,5.4167), (4.2084,5.4167)])),
+                    road(.46))
+        add_surface(asset, wb, team + '_incline_right',
+                    shapely.Polygon(pt([(5.08645,5.05758), (5.18645,5.05758), (5.18645,5.4167), (5.08645,5.4167)])),
+                    road(.46))
+        add_surface(asset, wb, team + '_apron',
+                    shapely.Polygon(pt([(-1.4492,5.4097), (.6988,5.4097), (.6988,5.4258), (-1.4492,5.4258)])),
+                    road(.2))
         solid('crest', [(-1.8374,4.8583), (3.8202,4.8583), (4.2084,5.4098), (-1.4492,5.4098)],
               (0, -sign * .212556, 1.204386))
         # Longitudinal corrugation from the STEP road profile, ten 70 mm waves.
@@ -197,12 +220,14 @@ def add_field(asset, wb, field):
         triangles = gltf_to_mj_pts(g.triangles).astype(float)
         centre = triangles.mean(axis=1)
         if category == 'road':
-            corrugated = ((abs(centre[:, 0]) > 6.33478) & (abs(centre[:, 0]) < 8.74122) &
-                          (abs(centre[:, 1]) > 5.41009) & (centre[:, 0]*centre[:, 1] > 0))
+            dx = centre[:, 0] - cx
+            dy = centre[:, 1] - cy
+            corrugated = ((abs(dx) > 6.33478) & (abs(dx) < 8.74122) &
+                          (abs(dy) > 5.41009) & (dx * dy > 0))
             triangles = triangles[~corrugated]
         for j, (shape, plane) in enumerate(planar_faces(triangles)):
             x, y = shape.centroid.coords[0]
-            h = plane @ [x, y, 1] - COURT_Z + GRADE * abs(y)
+            h = plane @ [x, y, 1] - COURT_Z + GRADE * abs(y - cy)
             if h < .008 or shape.area < .001:
                 continue
             if category == 'deck':
@@ -210,14 +235,15 @@ def add_field(asset, wb, field):
                     continue  # continuous crest above
                 if shape.area < 1:
                     continue
-                if abs(plane[2] - .199) < .001 or abs(plane[2] - .299) < .001:
+                z_center = plane @ [cx, cy, 1.0]
+                if abs(z_center - .199) < .001 or abs(z_center - .299) < .001:
                     continue  # continuous platform slabs above
             elif category == 'road':
                 if shape.area < .04:
                     continue
                 shape = shapely.Polygon(shape.exterior)
             elif category == 'concrete':
-                if abs(abs(plane[1]) - .24) < .001 and 3.8 < abs(x) < 5.2:
+                if abs(abs(plane[1]) - .24) < .001 and 3.8 < abs(x - cx) < 5.2:
                     continue  # painted incline
                 if h > .22 and shape.intersects(openings):
                     shape = shape.difference(openings)
@@ -231,6 +257,7 @@ def add_field(asset, wb, field):
 def export_arena_physics_7v7(assets_dir: Path):
     arena = assets_dir / 'arenas' / 'rmuc2027_7v7'
     field = trimesh.load(arena / 'field.glb', force='scene', process=False)
+    cx, cy = 14.0, 7.5
     court_z0, court_slope = COURT_Z, -GRADE
     mj = ET.Element("mujoco", model="simmaster_rmuc2027_7v7")
     ET.SubElement(mj, "compiler", angle="radian", autolimits="true", meshdir="meshes")
@@ -238,34 +265,33 @@ def export_arena_physics_7v7(assets_dir: Path):
     asset = ET.SubElement(mj, "asset")
     wb = ET.SubElement(mj, "worldbody")
 
-    # Exact 2-half analytic PVC court floor (exact 1.5-deg symmetric gable matching field.glb to 0.000mm!)
+    # Exact 2-half analytic PVC court floor (exact 1.5-deg symmetric gable centered at y = 7.5 m)
     half_y = 4.0
     slope_ang = math.atan(court_slope)  # negative (~ -0.02618 rad)
     thick_floor = 0.15
     for sname, sign_y in (("court_floor_pos_y", 1.0), ("court_floor_neg_y", -1.0)):
-        # Top face passes through (y=0, z=court_z0) and slopes down by court_slope*|y|
-        # Local normal for y>0: (0, -sin(slope_ang), cos(slope_ang)) -> rotate around X by +slope_ang (y>0) / -slope_ang (y<0)
+        # Top face passes through (y=7.5, z=court_z0) and slopes down by court_slope*|y - 7.5|
         rx = sign_y * slope_ang
         ny_n = -math.sin(rx)
         nz_n = math.cos(rx)
-        cy = sign_y * half_y
+        mid_y = cy + sign_y * half_y
         top_z_mid = court_z0 + court_slope * half_y
-        pos_y = cy - ny_n * thick_floor
+        pos_y = mid_y - ny_n * thick_floor
         pos_z = top_z_mid - nz_n * thick_floor
         ET.SubElement(
             wb, "geom", name=sname, type="box",
-            pos=f"0 {pos_y:.5f} {pos_z:.5f}",
+            pos=f"{cx:.5f} {pos_y:.5f} {pos_z:.5f}",
             size=f"14.5 {half_y / math.cos(slope_ang):.5f} {thick_floor:.4f}",
             euler=f"{rx:.6f} 0 0",
             contype="1", conaffinity="2", friction="1.0 0.01 0.002",
             solref="0.004 1", solimp="0.97 0.995 0.001",
         )
-    # 4 Perimeter walls
+    # 4 Perimeter walls enclosing [0, 28] x [0, 15]
     for wname, pos, size in (
-        ("wall_pos_x", "14.15 0 1.0", "0.15 7.80 1.40"),
-        ("wall_neg_x", "-14.15 0 1.0", "0.15 7.80 1.40"),
-        ("wall_pos_y", "0 7.65 1.0", "14.30 0.15 1.40"),
-        ("wall_neg_y", "0 -7.65 1.0", "14.30 0.15 1.40"),
+        ("wall_pos_x", "28.15 7.5 1.0", "0.15 7.80 1.40"),
+        ("wall_neg_x", "-0.15 7.5 1.0", "0.15 7.80 1.40"),
+        ("wall_pos_y", "14.0 15.15 1.0", "14.30 0.15 1.40"),
+        ("wall_neg_y", "14.0 -0.15 1.0", "14.30 0.15 1.40"),
     ):
         ET.SubElement(
             wb, "geom", name=wname, type="box", pos=pos, size=size,
@@ -281,7 +307,7 @@ def export_arena_physics_7v7(assets_dir: Path):
 
 
 def render_tactical_minimap(out_path: Path, buckets: dict, half_w: float, half_d: float, out_w: int, out_h: int, palette: dict):
-    """Render orthographic top-down minimap aligned with OfficialMinimapControl (Red +X LEFT, Blue -X RIGHT, +Z UP)."""
+    """Render orthographic top-down minimap in unified Red bottom-left coordinates (Red x=0 LEFT, Blue x=W RIGHT, North -z=D UP)."""
     SS = 2
     W, H = out_w * SS, out_h * SS
     img = Image.new("RGB", (W, H), (16, 22, 30))
@@ -303,9 +329,11 @@ def render_tactical_minimap(out_path: Path, buckets: dict, half_w: float, half_d
     # A long triangle on a banked deck can have a higher centroid than the
     # short inlaid strokes at its low end. Paint the markings after the deck.
     draw_list.sort(key=lambda item: (str(item[1]).startswith('Floor markings '), item[0]))
+    width_m = 2.0 * half_w
+    depth_m = 2.0 * half_d
     for _ym, _mi, tri, col in draw_list:
         poly = [
-            ((half_w - float(v[0])) / (2.0 * half_w) * W, (half_d - float(v[2])) / (2.0 * half_d) * H)
+            (float(v[0]) / width_m * W, (depth_m + float(v[2])) / depth_m * H)
             for v in tri
         ]
         dr.polygon(poly, fill=col)
@@ -380,13 +408,14 @@ def add_mat(wb, name, x, y, half_x, half_y, height):
 
 def export_arena_physics_1v1(assets_dir: Path):
     """
-    RMUL 2027 1V1 (5m x 5m interior: X in [-2.5, +2.5], Y_mj in [-2.5, +2.5], floor Z = 0).
+    RMUL 2027 1V1 (5m x 5m interior: X in [0, 5], Y_mj in [0, 5], floor Z = 0).
     Extracts exact oriented barrier boxes directly from assets/arenas/rmul2027_1v1/field.glb!
     """
+    cx, cy = 2.5, 2.5
     field_glb = assets_dir / "arenas" / "rmul2027_1v1" / "field.glb"
     scene = trimesh.load(str(field_glb), force="scene")
 
-    # Find internal barrier connected components strictly inside [-2.45, 2.45] with height > 0.04m
+    # Find internal barrier connected components strictly inside [0.05, 4.95] x [-4.95, -0.05] with height > 0.04m
     inner_tris = []
     for _gn, g in scene.geometry.items():
         mn = getattr(getattr(g.visual, "material", None), "name", "")
@@ -394,7 +423,7 @@ def export_arena_physics_1v1(assets_dir: Path):
             continue
         t = g.triangles.astype(np.float64)
         c = t.mean(axis=1)
-        inside = (np.abs(c[:, 0]) < 2.45) & (np.abs(c[:, 2]) < 2.45) & (t[:, :, 1].max(axis=1) > 0.04)
+        inside = (np.abs(c[:, 0] - cx) < 2.45) & (np.abs(c[:, 2] + cy) < 2.45) & (t[:, :, 1].max(axis=1) > 0.04)
         if np.any(inside):
             inner_tris.append(t[inside])
 
@@ -402,16 +431,16 @@ def export_arena_physics_1v1(assets_dir: Path):
     ET.SubElement(mj, "compiler", angle="radian", autolimits="true")
     ET.SubElement(mj, "option", timestep="0.002", gravity="0 0 -9.81", integrator="implicitfast")
     wb = ET.SubElement(mj, "worldbody")
-    # Analytic solid floor & 4 outer perimeter walls (X in [-2.5, 2.5], Y_mj in [-2.5, 2.5])
+    # Analytic solid floor & 4 outer perimeter walls enclosing [0, 5] x [0, 5]
     ET.SubElement(
-        wb, "geom", name="floor", type="box", pos="0 0 -0.10", size="3.0 3.0 0.10",
+        wb, "geom", name="floor", type="box", pos="2.5 2.5 -0.10", size="3.0 3.0 0.10",
         contype="1", conaffinity="2", friction="1.0 0.01 0.002", solref="0.004 1", solimp="0.97 0.995 0.001",
     )
     for wname, pos, size in (
-        ("wall_pos_x", "2.65 0 1.20", "0.15 2.80 1.20"),
-        ("wall_neg_x", "-2.65 0 1.20", "0.15 2.80 1.20"),
-        ("wall_pos_y", "0 2.65 1.20", "2.80 0.15 1.20"),
-        ("wall_neg_y", "0 -2.65 1.20", "2.80 0.15 1.20"),
+        ("wall_pos_x", "5.15 2.5 1.20", "0.15 2.80 1.20"),
+        ("wall_neg_x", "-0.15 2.5 1.20", "0.15 2.80 1.20"),
+        ("wall_pos_y", "2.5 5.15 1.20", "2.80 0.15 1.20"),
+        ("wall_neg_y", "2.5 -0.15 1.20", "2.80 0.15 1.20"),
     ):
         ET.SubElement(
             wb, "geom", name=wname, type="box", pos=pos, size=size,
@@ -419,7 +448,7 @@ def export_arena_physics_1v1(assets_dir: Path):
         )
 
     for sign, team in ((1, 'red'), (-1, 'blue')):
-        add_mat(wb, team + '_corner_mat', 2*sign, -2*sign, .5, .5, .001)
+        add_mat(wb, team + '_corner_mat', cx - 2 * sign, cy + 2 * sign, .5, .5, .001)
 
     if inner_tris:
         arr = np.vstack(inner_tris)
@@ -469,7 +498,8 @@ def export_arena_physics_1v1(assets_dir: Path):
 
 
 def export_arena_physics_3v3(assets_dir: Path):
-    """STEP edges in metres, with the underpass separated from the raised deck."""
+    """STEP edges in metres, with the underpass separated from the raised deck (Red bottom-left [0,12] x [0,8])."""
+    cx, cy = 6.0, 4.0
     mj = ET.Element("mujoco", model="simmaster_rmul2027_3v3")
     ET.SubElement(mj, "compiler", angle="radian", autolimits="true", meshdir="meshes")
     ET.SubElement(mj, "option", timestep="0.002", gravity="0 0 -9.81", integrator="implicitfast")
@@ -477,27 +507,27 @@ def export_arena_physics_3v3(assets_dir: Path):
     wb = ET.SubElement(mj, "worldbody")
 
     ET.SubElement(
-        wb, "geom", name="floor", type="box", pos="0 0 -0.10", size="6.5 4.5 0.10",
+        wb, "geom", name="floor", type="box", pos="6 4 -0.10", size="6.5 4.5 0.10",
         contype="1", conaffinity="2", friction="1.0 0.01 0.002", solref="0.004 1", solimp="0.97 0.995 0.001",
     )
     for wname, pos, size in (
-        ("wall_pos_x", "6.15 0 1.20", "0.15 4.30 1.20"),
-        ("wall_neg_x", "-6.15 0 1.20", "0.15 4.30 1.20"),
-        ("wall_pos_y", "0 4.15 1.20", "6.30 0.15 1.20"),
-        ("wall_neg_y", "0 -4.15 1.20", "6.30 0.15 1.20"),
+        ("wall_pos_x", "12.15 4 1.20", "0.15 4.30 1.20"),
+        ("wall_neg_x", "-0.15 4 1.20", "0.15 4.30 1.20"),
+        ("wall_pos_y", "6 8.15 1.20", "6.30 0.15 1.20"),
+        ("wall_neg_y", "6 -0.15 1.20", "6.30 0.15 1.20"),
     ):
         ET.SubElement(
             wb, "geom", name=wname, type="box", pos=pos, size=size,
             contype="1", conaffinity="2", friction="0.4 0.01 0.002", solref="0.004 1", solimp="0.97 0.995 0.001",
         )
 
-    add_mat(wb, 'central_mat', 0, 0, 1.5, 1.5, .010)
+    add_mat(wb, 'central_mat', cx, cy, 1.5, 1.5, .010)
     for sign, team in ((1, 'red'), (-1, 'blue')):
-        add_mat(wb, team + '_supply_mat', 4.75*sign, -3*sign, 1.25, 1, .003)
-        add_mat(wb, team + '_highland_mat', 2.5*sign, -.8*sign, .6, .6, .2012)
+        add_mat(wb, team + '_supply_mat', cx - 4.75 * sign, cy + 3 * sign, 1.25, 1, .003)
+        add_mat(wb, team + '_highland_mat', cx - 2.5 * sign, cy + .8 * sign, .6, .6, .2012)
 
         def solid(label, height, xy, bottom=0):
-            footprint = shapely.Polygon(np.array(xy) * sign)
+            footprint = shapely.Polygon(np.array([cx, cy]) - np.array(xy) * sign)
             add_surface(asset, wb, team + '_' + label, footprint, (0,0,height), (0,0,bottom))
 
         solid('highland', .2, [(1.5,-2.98), (1.63856,-3.06), (3.36144,-3.06),
@@ -512,10 +542,10 @@ def export_arena_physics_3v3(assets_dir: Path):
         # Rotate the slope as well as the footprint on the opposite half of the field.
         for i, (edge, slope) in enumerate(((-3.94, 1), (-2.98, -1))):
             outer = edge - slope * .06
-            footprint = shapely.Polygon(np.array([(2.325, edge), (2.675, edge),
+            footprint = shapely.Polygon(np.array([cx, cy]) - np.array([(2.325, edge), (2.675, edge),
                                                  (2.675, outer), (2.325, outer)]) * sign)
             add_surface(asset, wb, f'{team}_shoulder_{i}', footprint,
-                        (0, sign * slope, .27 - slope * edge), (0, 0, .2))
+                        transform_plane_z((0, sign * slope, .27 - slope * edge), cx, cy), (0, 0, .2))
         solid('supply', .403, [(5.3,-4), (5.95,-4), (6,-3.95), (6,-3.6),
                                (5.95,-3.55), (5.3,-3.55), (5.25,-3.6), (5.25,-3.95)])
 

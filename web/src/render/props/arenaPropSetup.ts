@@ -115,7 +115,7 @@ export function bakeEnergyRuneBladeUvs(
 
   for (let i = 0; i < posAttr.count; i++) {
     _tmpVert.fromBufferAttribute(posAttr, i).applyMatrix4(mesh.matrixWorld);
-    const dx = (_tmpVert.x - _tmpVert.z) * Math.SQRT1_2;
+    const dx = ((_tmpVert.z + 7.5) - (_tmpVert.x - 14.0)) * Math.SQRT1_2;
     const dy = _tmpVert.y - RUNE_HUB_Y;
     const along = dx * rx + dy * ry;
     const across = Math.abs(dx * ry - dy * rx);

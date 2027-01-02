@@ -126,6 +126,7 @@ std::array<InstanceMatrix, PropTransformCount> computePropTransforms(const PropS
     for (size_t i = 0; i < nodes.size(); ++i)
         for (unsigned row = 0; row < 3; ++row)
             std::copy_n(poses[i].data[row], 4, nodes[i].data[row]);
+    nodes[VenueGroup] = translation(arena.arenaCenterX, 0.f, arena.arenaCenterZ);
     return nodes;
 }
 

@@ -3,7 +3,6 @@ import type {
 } from '@/contracts';
 import type { PhysicsRobotState, RobotManifest } from './types';
 import { clamp } from './math3d';
-import { getArenaDimensions } from './referee/RuleSet2027';
 import { computeMenuOrbitPose } from './camera/cameraPresets';
 import { computeRobotMountPosesWorld, type RobotLinkMountsWorld } from './camera/robotMounts';
 import { FreeFlyCamera } from './camera/FreeFlyCamera';
@@ -80,12 +79,10 @@ export class CameraStateMachine {
     this.arenaId = arenaId;
     this.mode = initialMode;
     this.attachedRobotId = null;
-    const { widthX, depthY } = getArenaDimensions(arenaId);
-    const span = Math.max(widthX, depthY);
     this.thirdPerson.reset();
-    this.broadcast.configureArena(span);
-    this.topDown.configureArena(span);
-    this.freeFly.configureArena(widthX, depthY);
+    this.broadcast.configureArena(arenaId);
+    this.topDown.configureArena(arenaId);
+    this.freeFly.configureArena(arenaId);
     this.lastMainPose = this.broadcast.pose(this.mainFovDeg);
   }
 

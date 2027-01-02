@@ -4,9 +4,9 @@ import { derive3v3ControlZones } from '../../../hudUtils';
 import { evaluateFortressBanner, evaluateTerritoryBanner } from '../captureProgress';
 import { evaluateControlZoneCards } from '../controlZones';
 
-const post = { x: 2.8, y: 3.8, z: 0 };
-const fortress = { x: 7.3, y: 0, z: 0 };
-const offZone = { x: 0, y: 0, z: 0 };
+const post = { x: 11.2, y: 3.7, z: 0 };
+const fortress = { x: 6.7, y: 7.5, z: 0 };
+const offZone = { x: 14, y: 7.5, z: 0 };
 
 function running(arena: 'rmuc2027_7v7' | 'rmul2027_3v3') {
   const ref = new RefereeEngine2027(arena);
@@ -105,8 +105,8 @@ describe('Live RefereeEngine2027 Snapshot Telemetry Integration', () => {
 
   it('holds partial neutral progress and drains only occupied 3v3 zones once released', () => {
     const ref = running('rmul2027_3v3');
-    const hill = { x: 2.5, y: -0.8, z: 0 };
-    const center = { x: 0, y: 0, z: 0 };
+    const hill = { x: 3.5, y: 4.8, z: 0 };
+    const center = { x: 6, y: 4, z: 0 };
     const positions = new Map([[3, hill], [1, center], [103, center]]);
     ref.updateField(positions);
     ref.advance(2.5);
@@ -117,7 +117,7 @@ describe('Live RefereeEngine2027 Snapshot Telemetry Integration', () => {
     expect(zones().find(z => z.id === 0)!.redCaptureProgressSeconds).toBeCloseTo(2.5, 6);
     expect(zones().find(z => z.id === 2)).toMatchObject({ redActive: true, blueActive: true });
 
-    positions.set(3, { x: 0, y: 3, z: 0 });
+    positions.set(3, { x: 6, y: 1, z: 0 });
     ref.updateField(positions);
     ref.advance(3);
     expect(zones().find(z => z.id === 0)!.redCaptureProgressSeconds).toBeCloseTo(4.5, 6);
@@ -132,7 +132,7 @@ describe('Live RefereeEngine2027 Snapshot Telemetry Integration', () => {
     ref.updateField(positions);
     ref.advance(0.5);
     expect(cards()[0].owner).toBe('red');
-    positions.set(3, { x: 0, y: 3, z: 0 });
+    positions.set(3, { x: 6, y: 1, z: 0 });
     ref.updateField(positions);
     ref.advance(3);
     expect(cards()[0].progressSeconds).toBeCloseTo(4, 6);
@@ -141,7 +141,7 @@ describe('Live RefereeEngine2027 Snapshot Telemetry Integration', () => {
 
   it('projects across a 3v3 ownership change without mutating the referee snapshot', () => {
     const ref = running('rmul2027_3v3');
-    const hill = { x: 2.5, y: -0.8, z: 0 };
+    const hill = { x: 3.5, y: 4.8, z: 0 };
     ref.updateField(new Map([[3, hill]]));
     ref.advance(5);
     ref.updateField(new Map([[103, hill]]));

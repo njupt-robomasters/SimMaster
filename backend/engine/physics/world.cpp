@@ -1,4 +1,5 @@
 #include "world.hpp"
+#include "arena_coordinate_frame.hpp"
 
 namespace sm {
 Json vectorJson(const double *v) { return {{"x", v[0]}, {"y", v[1]}, {"z", v[2]}}; }
@@ -43,21 +44,28 @@ Imu BoardSensor::sample(const mjModel *model, const mjData *data) {
 }
 namespace {
 std::pair<Vec, double> spawnPoint(const string &arena, int robot) {
-    int slot = robot % 100;
-    double sign = robot < 100 ? 1. : -1.;
-    double yaw = robot < 100 ? pi : 0.;
+    const auto frame = sm::coords::getArenaCoordinateFrame(arena);
+    const int slot = robot % 100;
+    const bool isRed = robot < 100;
+    double yaw = isRed ? 0. : pi;
     Vec position{};
     if (arena == "rmuc2027_7v7") {
-        position = {10.34, -.52, 0};
-        if (slot == 3) position[1] = .52;
-        if (slot == 1 || slot == 4) position = {11.92, slot == 1 ? -1.31 : 1.31, 0};
-        if (slot == 6) position = {12.68, -.76, 0};
+        position = {3.66, 8.02, 0};
+        if (slot == 3) position[1] = 6.98;
+        if (slot == 1 || slot == 4) position = {2.08, slot == 1 ? 8.81 : 6.19, 0};
+        if (slot == 6) position = {1.32, 8.26, 0};
     } else if (arena == "rmul2027_3v3") {
-        position = {slot == 7 ? 3.97 : slot == 1 ? 5.53 : 4.75, -1.5, 0};
-        yaw = sign*pi/2;
-    } else if (arena == "rmul2027_1v1") position = {1.55, -1.55, 0};
-    else position = {slot == 1 || slot == 4 ? 3.4 : 2., slot == 7 || slot == 1 ? -.9 : .9, 0};
-    mju_scl3(position.data(), position.data(), sign);
+        position = {slot == 7 ? 2.03 : slot == 1 ? .47 : 1.25, 5.5, 0};
+        yaw = isRed ? -pi / 2. : pi / 2.;
+    } else if (arena == "rmul2027_1v1") {
+        position = {.95, 4.05, 0};
+    } else {
+        position = {slot == 1 || slot == 4 ? -3.4 : -2., slot == 7 || slot == 1 ? .9 : -.9, 0};
+    }
+    if (!isRed) {
+        position[0] = 2. * frame.centerZUp[0] - position[0];
+        position[1] = 2. * frame.centerZUp[1] - position[1];
+    }
     return {position, yaw};
 }
 }
@@ -78,10 +86,18 @@ World::World(const fs::path &assets, const fs::path &cache, const string &arena,
     rootBody = m->jnt_bodyid[base];
     qpos = m->jnt_qposadr[base]; dof = m->jnt_dofadr[base];
     safe.resize(m->nq - qpos);
-    boundX = 13.94; boundY = 7.44;
-    if (arena == "lab_flat") boundX = boundY = 1e5;
-    if (arena == "rmul2027_3v3") { boundX = 5.96; boundY = 3.96; }
-    if (arena == "rmul2027_1v1") boundX = boundY = 2.46;
+    const auto frame = sm::coords::getArenaCoordinateFrame(arena);
+    infiniteArena = frame.infinite;
+    if (infiniteArena) {
+        minBoundX = minBoundY = -1e5;
+        maxBoundX = maxBoundY = 1e5;
+    } else {
+        const double margin = arena == "rmuc2027_7v7" ? .06 : .04;
+        minBoundX = frame.bounds.minX + margin;
+        maxBoundX = frame.bounds.maxX - margin;
+        minBoundY = frame.bounds.minY + margin;
+        maxBoundY = frame.bounds.maxY - margin;
+    }
     for (auto &name : names) {
         const int j = joint(name);
         int actuator = -1;
@@ -133,8 +149,10 @@ void World::reset(const Json &spawn, bool upright) {
         pos = vectorOf(spawn.at("spawnPosition"));
         heading = field(spawn, "spawnYawRad", heading);
     }
-    pos[0] = std::clamp(pos[0], .3-boundX, boundX-.3);
-    pos[1] = std::clamp(pos[1], .3-boundY, boundY-.3);
+    if (!infiniteArena) {
+        pos[0] = std::clamp(pos[0], minBoundX + .3, maxBoundX - .3);
+        pos[1] = std::clamp(pos[1], minBoundY + .3, maxBoundY - .3);
+    }
     pos[2] = std::max(pos[2]+.75, 1.2);
     const mjtByte groups[6]{1,0,0,0,0,1};
     const Vec down{0,0,-1};
@@ -247,11 +265,18 @@ void World::checkStep() {
         double length = mju_norm3(v+i), limit = i == 0 ? 12. : 30.;
         if (length > limit) mju_scl3(v+i, v+i, limit/length);
     }
-    for (int i = 0; i < 2; ++i) {
-        auto limit = (i ? boundY : boundX) - .5*robot.at("standingPose").at("collisionRadiusM").get<double>();
-        if (std::abs(p[i]) > limit) {
-            if (p[i]*v[i] > 0) v[i] = 0;
-            p[i] = std::copysign(limit, p[i]);
+    if (!infiniteArena) {
+        const double radius = .5 * robot.at("standingPose").at("collisionRadiusM").get<double>();
+        const double lo[2]{minBoundX + radius, minBoundY + radius};
+        const double hi[2]{maxBoundX - radius, maxBoundY - radius};
+        for (int i = 0; i < 2; ++i) {
+            if (p[i] < lo[i]) {
+                if (v[i] < 0) v[i] = 0;
+                p[i] = lo[i];
+            } else if (p[i] > hi[i]) {
+                if (v[i] > 0) v[i] = 0;
+                p[i] = hi[i];
+            }
         }
     }
 }

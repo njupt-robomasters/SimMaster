@@ -14,6 +14,7 @@ struct Vertex {
 struct Camera {
     float4 eye, right, up, forward; // w: near, focal/aspect, focal, far
     float4 grade, white, dimensions, lighting;
+    float4 arenaCenter; // centerX, centerZ, halfW, halfD
 };
 struct Surface {
     float4x4 model;
@@ -38,16 +39,20 @@ vertex Varying geometry(const device Vertex *v [[buffer(0)]], constant Camera &c
     float3 normal = (s.model * float4(v[index].normal,0)).xyz;
     return {projection(world, c), world, p, normal, v[index].uv};
 }
-float4 lightProjection(float3 world) {
-    return float4(world.x / 15.f, world.z / 9.f, .25f + world.y * .125f, 1);
+float4 lightProjection(float3 world, constant Camera &c) {
+    float2 halfSpan = max(c.arenaCenter.zw + float2(1.f, 1.5f), float2(4.f, 4.f));
+    return float4((world.x - c.arenaCenter.x) / halfSpan.x,
+                  (world.z - c.arenaCenter.y) / halfSpan.y,
+                  .25f + world.y * .125f, 1);
 }
-vertex float4 shadow(const device Vertex *v [[buffer(0)]], constant Surface &s [[buffer(2)]], uint index [[vertex_id]]) {
-    return lightProjection((s.model * float4(v[index].pos,1)).xyz);
+vertex float4 shadow(const device Vertex *v [[buffer(0)]], constant Camera &c [[buffer(1)]],
+                     constant Surface &s [[buffer(2)]], uint index [[vertex_id]]) {
+    return lightProjection((s.model * float4(v[index].pos,1)).xyz, c);
 }
 
-float shadowFactor(float3 p, depth2d<float> shadow) {
+float shadowFactor(float3 p, constant Camera &c, depth2d<float> shadow) {
     constexpr sampler smp(coord::normalized, address::clamp_to_edge, filter::linear, compare_func::greater_equal);
-    float3 l = lightProjection(p).xyz;
+    float3 l = lightProjection(p, c).xyz;
     float2 uv = l.xy * float2(.5f,-.5f) + .5f;
     if (any(abs(l.xy) >= 1.f)) return 1;
     float sum = 0;
@@ -74,7 +79,8 @@ float3 environment(texture2d<half> env, float3 dir, float lod) {
 }
 
 float3 lightSurface(texture2d<half> env, float3 world, float3 n, float3 eye,
-                    float3 base, float rough, float metalness, float shadow, bool court, float probeStrength) {
+                    float3 base, float rough, float metalness, float shadow, bool court, float probeStrength,
+                    float2 centerXZ) {
     float3 r = reflect(-eye,n);
     float3 f0 = mix(float3(.04f),base,metalness);
     float grazing = (1.f-rough)*(1.f-rough);
@@ -87,8 +93,9 @@ float3 lightSurface(texture2d<half> env, float3 world, float3 n, float3 eye,
     rgb += direct(n,eye,rim,base,metalness,max(.36f,rough),
                   float3(.68f,.85f,1.12f)*.95f*(mix(.20f,1.f,shadow)));
     // Integrate the overhead bank and the two broad studio softboxes.
-    float3 fill = normalize(float3(-world.x*.32f,8.83f-world.y,-world.z*.52f));
-    float flux = 1.38f-.52f*saturate(dot(world.xz*world.xz,float2(.0045f,.010f)));
+    float2 rel = world.xz - centerXZ;
+    float3 fill = normalize(float3(-rel.x*.32f,8.83f-world.y,-rel.y*.52f));
+    float flux = 1.38f-.52f*saturate(dot(rel*rel,float2(.0045f,.010f)));
     rgb += base*(1.f-metalness)*.3056f*flux*saturate(dot(n,fill))*mix(.36f,1.f,shadow);
     for (int i=0; i<2; ++i) {
         float3 l = normalize(i ? float3(-.79f,.48f,-.38f) : float3(.44f,.35f,.83f));
@@ -141,7 +148,7 @@ fragment half4 shade(Varying v [[stage_in]],
         float3 emission = s.emission.rgb * s.emission.w * float3(paint.sample(tex,v.uv).rgb);
         return half4(half3(venueRadiance(n,eye,albedo.rgb,rough,metalness,venueEmission(emission,c.lighting.x > 0.f),s.pbr.w)),1.h);
     }
-    float visibility = c.dimensions.z > 0 ? shadowFactor(v.world + n * .002f,shadows) : 1.f;
+    float visibility = c.dimensions.z > 0 ? shadowFactor(v.world + n * .002f,c,shadows) : 1.f;
 #if RENDER_METAL_RAY
     if (n.y > -.1f) {
         ray test;
@@ -162,7 +169,7 @@ fragment half4 shade(Varying v [[stage_in]],
     }
 #endif
     float3 light = lightSurface(env,v.world,n,eye,albedo.rgb,rough,saturate(metalness),
-                                visibility,s.paint.x > 0.f,s.probeStrength);
+                                visibility,s.paint.x > 0.f,s.probeStrength,c.arenaCenter.xy);
     // Matte rubber scatters the studio light under the same shadow.
     if (s.scattering > 0.f) {
         float3 bank = environment(env,float3(0,1,0),7.f);
@@ -176,9 +183,9 @@ fragment half4 shade(Varying v [[stage_in]],
     uint role = uint(s.tower.x);
     if (role == 2u || role == 3u || role == 4u || role == 5u || role == 6u || role == 15u || role == 16u) {
         emission = towerRadiance(role,uint(s.tower.w),v.local,s.tower.y,s.tower.z,
-                                 saturate(dot(n,eye)),fwidth(v.local.y));
+                                 saturate(dot(n,eye)),fwidth(v.local.y),c.arenaCenter.xy);
     } else if (role == 0u && s.tower.y > 0.f) {
-        light += columnSpill(v.world,n,albedo.rgb,uint(s.tower.w),s.tower.y,s.tower.z);
+        light += columnSpill(v.world,n,albedo.rgb,uint(s.tower.w),s.tower.y,s.tower.z,c.arenaCenter.xy);
     }
     if (role >= 7u && role <= 9u && s.tower.z > 0.f) {
         uint stage = uint(s.tower.z);

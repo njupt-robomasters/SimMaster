@@ -307,7 +307,8 @@ export class ThreeJsRenderBackend implements IRenderBackend {
     this.industrialOverwroteTrails = false;
 
     const activeCamPose = previewAimbot && frame.industrialCamera ? frame.industrialCamera : frame.mainCamera;
-    positionCamera(activeCamPose, this.mainCamera, previewAimbot ? undefined : frame.cameraMode);
+    const arenaCenter = this.arenaManager?.getArenaCenterXZ() ?? { x: 0, z: 0 };
+    positionCamera(activeCamPose, this.mainCamera, previewAimbot ? undefined : frame.cameraMode, arenaCenter.x, arenaCenter.z);
 
     this.telemetry.beginWork();
     try {
@@ -380,7 +381,7 @@ export class ThreeJsRenderBackend implements IRenderBackend {
           cameraRobotId,
           this.arenaManager?.getProjectileRenderer(),
           camera => {
-            selectVenueLayers(camera);
+            selectVenueLayers(camera, undefined, arenaCenter.x, arenaCenter.z);
             this.arenaManager?.setIndustrialView(true);
           },
           q.msaa ? 4 : 0,

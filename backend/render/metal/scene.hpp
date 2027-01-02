@@ -9,6 +9,7 @@ namespace render::metal {
 struct Constants {
     simd_float4 eye, right, up, forward;
     simd_float4 grade, white, dimensions, lighting;
+    simd_float4 arenaCenter; // centerX, centerZ, halfW, halfD
 };
 
 // Reused per-frame prop & robot pose scratch shared across shadow, main, and sensor passes.
@@ -18,7 +19,8 @@ struct SceneScratch {
     std::vector<std::vector<simd_float4x4>> robotBones;
 };
 
-Constants cameraConstants(const CameraState &camera, const ViewSettings &settings, const Surface &output, bool sensor, bool hasVenue);
+Constants cameraConstants(const CameraState &camera, const ViewSettings &settings, const Surface &output,
+                          bool sensor, bool hasVenue, const Assets &assets);
 void prepareSceneScratch(Assets &assets, const FrameState &frame, SceneScratch &scratch);
 void encodeScene(id<MTLRenderCommandEncoder> encoder, Assets &assets, const FrameState &frame,
                  const SceneScratch &scratch, const IndustrialView *view,

@@ -2,6 +2,7 @@ import { dartFields, fieldEvents, sentryFields } from './ScopeRefereeFields';
 import { hasHeavyLauncher, launcherSpeedLimitMps } from '../launcherSettings';
 import {
   resolveRobotPowerRails,
+  worldYawRadToRefereeHeadingDeg,
   type ControlSource,
   type MatchRobotSnapshot,
   type MatchSnapshot,
@@ -167,7 +168,7 @@ export function deriveLiveRefereeValues(params: LiveTelemetry & {
   const yawRad = finiteRaw(rawSample, 'gimbal_yaw_rad') ?? 0;
   const pitchRad = finiteRaw(rawSample, 'gimbal_pitch_rad') ?? 0;
   const headingAngle =
-    finiteRaw(rawSample, 'angle') ?? ((((270 - (yawRad * 180) / Math.PI) % 360) + 360) % 360);
+    finiteRaw(rawSample, 'angle') ?? worldYawRadToRefereeHeadingDeg(yawRad);
   const muzzleSpeed =
     finiteRaw(rawSample, 'initial_speed') ?? matchSnapshot?.muzzleSpeedMps ?? speedLimit;
 

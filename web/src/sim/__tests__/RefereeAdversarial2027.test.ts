@@ -141,7 +141,7 @@ describe('RefereeAdversarial2027 — Full 2027 Official Rule & Edge-Case Audit',
     expect(getRobot(ref, 3).ammoRemaining).toBe(-7);
 
     // Local supply purchase of 10 rounds deducts 7 debt first -> net +3
-    ref.updateField(new Map([[3, { x: 12.0, y: 5.5, z: 0 }]]));
+    ref.updateField(new Map([[3, { x: 2.0, y: 2.0, z: 0 }]]));
     expect(ref.buyAmmo(3, { amount: 10 })).toBe(true);
     expect(getRobot(ref, 3).ammoRemaining).toBe(3);
     expect(delivered[0]).toEqual({ id: 3, ammo: 10, heal: 0 });
@@ -516,15 +516,15 @@ describe('RefereeAdversarial2027 — Full 2027 Official Rule & Edge-Case Audit',
     r7Fort.skipToStage(MATCH_STAGE.InProgress);
     r7Fort.advance(180);
     r7Fort.recordOutpostDestroyed('blue');
-    // Blue fortress is at (-7.3, 0) world (mirror of Red fortress at (+7.3, 0))
+    // Blue fortress is at (21.3, 7.5) world (mirror of Red fortress at (6.7, 7.5))
     // Red 4 captures the destroyed post, then Red 3 can open the base armor.
-    r7Fort.updateField(new Map([[4, { x: -3.1, y: -3.86, z: 0.35 }]]));
+    r7Fort.updateField(new Map([[4, { x: 17.1, y: 11.36, z: 0.35 }]]));
     r7Fort.advance(5.0);
     expect(r7Fort.getOutpostOwner('blue')).toBe('red');
     expect(r7Fort.openBaseBitmask).toBe(0);
     // Red 3 stands on Blue fortress for 10s
     for (let i = 0; i < 105; i++) {
-      r7Fort.updateField(new Map([[3, { x: -7.3, y: 0, z: 0 }]]));
+      r7Fort.updateField(new Map([[3, { x: 21.3, y: 7.5, z: 0 }]]));
       r7Fort.advance(0.1);
     }
     expect((r7Fort.openBaseBitmask & 2) !== 0).toBe(true);
@@ -569,13 +569,13 @@ describe('RefereeAdversarial2027 — Full 2027 Official Rule & Edge-Case Audit',
   });
 
   it('verifies fortress reserve and grace, Fig 5-23 terrain, contested control, respawn weakness, rune opportunities and private sentry ammo', () => {
-    // 1. Own Fortress (x = ±7.45, y = 0) in BOTH NotStarted (Practice) and InProgress
+    // 1. Own Fortress (x = 6.55, y = 7.5) in BOTH NotStarted (Practice) and InProgress
     for (const mode of ['practice', 'match'] as const) {
       const ref = new RefereeEngine2027('rmuc2027_7v7');
       if (mode === 'match') ref.skipToStage(MATCH_STAGE.InProgress);
 
       // Outpost intact & controlled by Red -> Own Fortress grants STRICTLY 0 buffs & 0 reserve (RFID bit 4 only!)
-      ref.updateField(new Map([[3, { x: 7.45, y: 0, z: 0 }]]));
+      ref.updateField(new Map([[3, { x: 6.55, y: 7.5, z: 0 }]]));
       let r3 = getRobot(ref, 3);
       expect((r3.rfidMask1 & (1 << 4)) !== 0).toBe(true);
       expect(r3.buffs).toHaveLength(0);
@@ -584,10 +584,10 @@ describe('RefereeAdversarial2027 — Full 2027 Official Rule & Edge-Case Audit',
       // On the match field, Blue must capture the destroyed post.
       ref.applyOutpostDamage('red', 1000, 103);
       if (mode === 'match') {
-        ref.updateField(new Map([[3, { x: 7.45, y: 0, z: 0 }], [103, { x: 3.1, y: 3.86, z: 0.35 }]]));
+        ref.updateField(new Map([[3, { x: 6.55, y: 7.5, z: 0 }], [103, { x: 10.9, y: 3.64, z: 0.35 }]]));
       }
       ref.advance(5.0);
-      ref.updateField(new Map([[3, { x: 7.45, y: 0, z: 0 }]]));
+      ref.updateField(new Map([[3, { x: 6.55, y: 7.5, z: 0 }]]));
       r3 = getRobot(ref, 3);
       expect(r3.buffs.some((b) => b.kind === RefereeBuffKind.Defense && b.value === 0.5)).toBe(true);
       expect(r3.ammoReserve).toBe(100);
@@ -602,7 +602,7 @@ describe('RefereeAdversarial2027 — Full 2027 Official Rule & Edge-Case Audit',
       expect(ref.getOutpostOwner('red')).toBe('blue');
 
       // Leave Fortress -> retains buffs & reserve for 1.9s grace, then strictly zeroes at > 2.0s!
-      ref.updateField(new Map([[3, { x: 5.5, y: 0, z: 0 }]]));
+      ref.updateField(new Map([[3, { x: 8.5, y: 7.5, z: 0 }]]));
       ref.advance(1.9);
       expect(getRobot(ref, 3).ammoReserve).toBe(206);
       ref.advance(0.15);
@@ -614,21 +614,21 @@ describe('RefereeAdversarial2027 — Full 2027 Official Rule & Edge-Case Audit',
       expect(getRobot(ref, 3).ammoReserve).toBe(0);
     }
 
-    // 2. Fig 5-23 [8] HighlandLow (5.23, 0) NEVER gives healing; [9] Outpost (2.8, 3.8) gives 50% supply healing only when fully controlled
+    // 2. Fig 5-23 [8] HighlandLow (8.77, 7.5) NEVER gives healing; [9] Outpost (11.2, 3.7) gives 50% supply healing only when fully controlled
     const refZones = new RefereeEngine2027('rmuc2027_7v7');
     refZones.skipToStage(MATCH_STAGE.InProgress);
-    refZones.updateField(new Map([[3, { x: 5.23, y: 0, z: 0 }]]));
+    refZones.updateField(new Map([[3, { x: 8.77, y: 7.5, z: 0 }]]));
     expect(getRobot(refZones, 3).buffs.some((b) => b.kind === RefereeBuffKind.Healing)).toBe(false);
-    refZones.updateField(new Map([[3, { x: 2.8, y: 3.8, z: 0 }]]));
+    refZones.updateField(new Map([[3, { x: 11.2, y: 3.7, z: 0 }]]));
     expect(getRobot(refZones, 3).buffs.some((b) => b.kind === RefereeBuffKind.Healing && b.value === 10)).toBe(true);
 
     // 3. Both teams can activate [12]. Contests suspend either transition (Table 5-22).
     const refHill = new RefereeEngine2027('rmuc2027_7v7');
     refHill.skipToStage(MATCH_STAGE.InProgress);
-    refHill.updateField(new Map([[103, { x: 3.2, y: 0, z: 0.4 }]]));
+    refHill.updateField(new Map([[103, { x: 10.8, y: 7.5, z: 0.4 }]]));
     refHill.advance(1.0);
     // Both robots receive 25% defense on the same hill.
-    refHill.updateField(new Map([[103, { x: 3.2, y: 0, z: 0.4 }], [3, { x: 3.2, y: 0, z: 0.4 }]]));
+    refHill.updateField(new Map([[103, { x: 10.8, y: 7.5, z: 0.4 }], [3, { x: 10.8, y: 7.5, z: 0.4 }]]));
     expect(getRobot(refHill, 103).buffs.some((b) => b.kind === RefereeBuffKind.Defense && b.value === 0.25)).toBe(true);
     expect(getRobot(refHill, 3).buffs.some((b) => b.kind === RefereeBuffKind.Defense && b.value === 0.25)).toBe(true);
 
@@ -636,13 +636,13 @@ describe('RefereeAdversarial2027 — Full 2027 Official Rule & Edge-Case Audit',
       refHill.getSnapshot().territories.find((t) => t.team === 'red' && t.kind === RefereeTerritoryKind.Outpost)!;
     refHill.advance(4);
     expect(outpostTerr().captureProgressSeconds).toBeCloseTo(1, 6);
-    refHill.updateField(new Map([[103, { x: 3.2, y: 0, z: 0.4 }]]));
+    refHill.updateField(new Map([[103, { x: 10.8, y: 7.5, z: 0.4 }]]));
     refHill.advance(6); // 2s Red grace and 4s Blue occupation
     expect(outpostTerr().temporaryOwner).toBe('blue');
-    refHill.updateField(new Map([[3, { x: 2.8, y: 3.8, z: 0 }]]));
+    refHill.updateField(new Map([[3, { x: 11.2, y: 3.7, z: 0 }]]));
     refHill.advance(5); // 2s Blue grace and 3s Red restoration
     expect(outpostTerr().fullControlProgressSeconds).toBeCloseTo(3.0, 2);
-    refHill.updateField(new Map([[3, { x: 2.8, y: 3.8, z: 0 }], [103, { x: 2.8, y: 3.8, z: 0 }]]));
+    refHill.updateField(new Map([[3, { x: 11.2, y: 3.7, z: 0 }], [103, { x: 11.2, y: 3.7, z: 0 }]]));
     refHill.advance(0.1);
     expect(outpostTerr().fullControlProgressSeconds).toBeCloseTo(3, 6);
     refHill.updateField(new Map());
@@ -659,7 +659,7 @@ describe('RefereeAdversarial2027 — Full 2027 Official Rule & Edge-Case Audit',
     expect(getRobot(refWeak, 3).invulnerableSeconds).toBe(0);
     expect(getRobot(refWeak, 3).weaknessRemainingSeconds).toBeGreaterThan(0); // persists!
     expect(refWeak.tryFire(3, 24).allowed).toBe(false);
-    refWeak.updateField(new Map([[3, { x: 12.0, y: 5.5, z: 0 }]])); // own supply clears weakness!
+    refWeak.updateField(new Map([[3, { x: 2.0, y: 2.0, z: 0 }]])); // own supply clears weakness!
     expect(getRobot(refWeak, 3).weaknessRemainingSeconds).toBe(0);
 
     // 5. skipToStage(Preparation / SelfCheck / Countdown5s) zeroes Power Rune opportunities (0)
@@ -674,7 +674,7 @@ describe('RefereeAdversarial2027 — Full 2027 Official Rule & Edge-Case Audit',
     const refSentry = new RefereeEngine2027('rmuc2027_7v7');
     refSentry.skipToStage(MATCH_STAGE.InProgress);
     refSentry.drainEvents();
-    refSentry.updateField(new Map([[7, { x: 12.0, y: 5.5, z: 0 }]]));
+    refSentry.updateField(new Map([[7, { x: 2.0, y: 2.0, z: 0 }]]));
     refSentry.advance(60.1);
     expect(getRobot(refSentry, 7).ammoRemaining).toBe(400);
     const sentryEv = refSentry.drainEvents().find((e) => e.code === 'sentry_ammo');
@@ -687,12 +687,12 @@ describe('RefereeAdversarial2027 — Full 2027 Official Rule & Edge-Case Audit',
     const refFort = new RefereeEngine2027('rmuc2027_7v7');
     refFort.skipToStage(MATCH_STAGE.InProgress);
     refFort.applyOutpostDamage('red', 1000, 103);
-    refFort.updateField(new Map([[103, { x: 3.1, y: 3.86, z: 0.35 }]]));
+    refFort.updateField(new Map([[103, { x: 10.9, y: 3.64, z: 0.35 }]]));
     refFort.advance(5.0);
-    refFort.updateField(new Map([[3, { x: 7.45, y: 0, z: 0 }]]));
+    refFort.updateField(new Map([[3, { x: 6.55, y: 7.5, z: 0 }]]));
     expect(getRobot(refFort, 3).ammoReserve).toBe(100);
     refFort.resetRobot(3);
-    refFort.updateField(new Map([[3, { x: 12, y: 5.5, z: 0 }], [4, { x: 7.45, y: 0, z: 0 }]]));
+    refFort.updateField(new Map([[3, { x: 2, y: 2.0, z: 0 }], [4, { x: 6.55, y: 7.5, z: 0 }]]));
     expect(getRobot(refFort, 3).ammoReserve).toBe(0);
     expect(getRobot(refFort, 3).buffs.some((b) => b.kind === RefereeBuffKind.Defense)).toBe(false);
     expect(getRobot(refFort, 4).ammoReserve).toBe(100);
@@ -711,7 +711,7 @@ describe('RefereeAdversarial2027 — Full 2027 Official Rule & Edge-Case Audit',
     // 3. Paused & Settlement block fire, damage, respawn, and post-settlement deliveries; abortMatch never double-scores
     const refFreeze = new RefereeEngine2027('rmuc2027_7v7');
     refFreeze.skipToStage(MATCH_STAGE.InProgress);
-    refFreeze.updateField(new Map([[3, { x: 12, y: 5.5, z: 0 }]]));
+    refFreeze.updateField(new Map([[3, { x: 2, y: 2.0, z: 0 }]]));
     refFreeze.buyAmmo(3, { amount: 20 });
     refFreeze.pause();
     expect(refFreeze.tryFire(3, 24).allowed).toBe(false);
@@ -816,10 +816,10 @@ describe('RefereeAdversarial2027 — Full 2027 Official Rule & Edge-Case Audit',
     refCap.skipToStage(MATCH_STAGE.InProgress);
     refCap.advance(180);
     refCap.recordOutpostDestroyed('blue');
-    refCap.updateField(new Map([[4, { x: -3.1, y: -3.86, z: 0.35 }]]));
+    refCap.updateField(new Map([[4, { x: 17.1, y: 11.36, z: 0.35 }]]));
     refCap.advance(5.0);
     for (let i = 0; i < 40; i++) {
-      refCap.updateField(new Map([[3, { x: -7.3, y: 0, z: 0 }]]));
+      refCap.updateField(new Map([[3, { x: 21.3, y: 7.5, z: 0 }]]));
       refCap.advance(0.1);
     }
     expect(getRobot(refCap, 3).captureSeconds).toBeGreaterThan(3.5);
@@ -828,7 +828,7 @@ describe('RefereeAdversarial2027 — Full 2027 Official Rule & Edge-Case Audit',
     // Retains progress immediately on death & across 2.0s hold without relaying to teammate Red 4
     expect(getRobot(refCap, 3).captureSeconds).toBeCloseTo(savedCapture, 6);
     expect(getRobot(refCap, 3).captureHoldSeconds).toBeCloseTo(3.0, 6);
-    refCap.updateField(new Map([[4, { x: -7.3, y: 0, z: 0 }]]));
+    refCap.updateField(new Map([[4, { x: 21.3, y: 7.5, z: 0 }]]));
     refCap.advance(2.0);
     expect(getRobot(refCap, 3).captureSeconds).toBeCloseTo(savedCapture, 6);
     expect(getRobot(refCap, 3).captureHoldSeconds).toBeCloseTo(1.0, 6);
@@ -903,7 +903,7 @@ describe('RefereeAdversarial2027 — Full 2027 Official Rule & Edge-Case Audit',
 
     refDmg.applyRobotDamage(103, 3, 20); // 17mm armor hit -> 20
     refDmg.applyCommand('set-match-time', undefined, 120);
-    refDmg.updateField(new Map([[101, { x: -12, y: -5.5, z: 0 }]]));
+    refDmg.updateField(new Map([[101, { x: 26, y: 13.0, z: 0 }]]));
     expect(refDmg.buyAmmo(101, { amount: 1 })).toBe(true);
     expect(refDmg.tryFire(101, 16).allowed).toBe(true);
     expect(refDmg.applyRobotDamage(101, 3, 200)).toBe(200);
@@ -957,13 +957,16 @@ describe('RefereeAdversarial2027 — Full 2027 Official Rule & Edge-Case Audit',
   });
 
   it('enforces Auto-Aim LOS (rejecting enemies behind walls & back-facing Base plates), 32m range, 1.5° Outpost tilt, and mid-match WebLocalSession.setLocalPlayerSeat', async () => {
-    // 1. Outpost 1.5° X-axis mount tilt matches native CombatTargets.Outpost
+    // 1. Outpost 1.5° X-axis mount tilt matches CAD props.xml & native CombatTargets.Outpost
     const redOutpost = buildOutpostTarget('red', 0, 0, true);
     expect(redOutpost.angularVelocity.y).toBeCloseTo(0, 6);
-    const spinningOutpost = buildOutpostTarget('blue', 0, 1.0, true);
-    // Rotating UnitZ by +1.5° around X yields (0, -sin(1.5°), cos(1.5°))
-    expect(spinningOutpost.angularVelocity.y).toBeCloseTo(-Math.sin(1.5 * DEG_TO_RAD), 5);
-    expect(spinningOutpost.angularVelocity.z).toBeCloseTo(Math.cos(1.5 * DEG_TO_RAD), 5);
+    const spinningRedOutpost = buildOutpostTarget('red', 0, 1.0, true);
+    const spinningBlueOutpost = buildOutpostTarget('blue', 0, 1.0, true);
+    // Red mount yaw(0)*pitchX(+1.5°) -> (0, -sin(1.5°), cos(1.5°)); Blue mount yaw(π)*pitchX(+1.5°) -> (0, +sin(1.5°), cos(1.5°))
+    expect(spinningRedOutpost.angularVelocity.y).toBeCloseTo(-Math.sin(1.5 * DEG_TO_RAD), 5);
+    expect(spinningRedOutpost.angularVelocity.z).toBeCloseTo(Math.cos(1.5 * DEG_TO_RAD), 5);
+    expect(spinningBlueOutpost.angularVelocity.y).toBeCloseTo(Math.sin(1.5 * DEG_TO_RAD), 5);
+    expect(spinningBlueOutpost.angularVelocity.z).toBeCloseTo(Math.cos(1.5 * DEG_TO_RAD), 5);
     const p0Frame = predictArmorPlateFrame(redOutpost, redOutpost.armorPlates[0], 0);
     expect(Math.abs(p0Frame.center.y - redOutpost.position.y)).toBeGreaterThan(0.02);
 
@@ -1015,18 +1018,18 @@ describe('RefereeAdversarial2027 — Full 2027 Official Rule & Edge-Case Audit',
     const collider = buildArenaColliderFromXml('rmuc2027_7v7', arenaXml, propsXml);
     registerArenaBallisticsCollider('rmuc2027_7v7', collider);
     try {
-      // Enemy behind concrete_20_0_0 wall (x in [-10.37, -10.30])
+      // Enemy behind concrete_20_0_0 wall (x in [24.30, 24.37], y = 13.0)
       const occludedEnemy: CombatTarget = {
         ...longRangeEnemy,
-        position: vec3(-11.2, -5.5, 0.55),
-        orientation: { x: 0, y: 0, z: 0, w: 1 },
+        position: vec3(25.2, 13.0, 0.55),
+        orientation: { x: 0, y: 0, z: 1, w: 0 },
       };
-      const shooterOrigin = vec3(-9.2, -5.5, 0.55);
+      const shooterOrigin = vec3(23.2, 13.0, 0.55);
       const blockedSol = computeAutoAimSolution({
         shooterId: 3,
         muzzlePosition: shooterOrigin,
         cameraPosition: shooterOrigin,
-        cameraForward: vec3(-1, 0, 0),
+        cameraForward: vec3(1, 0, 0),
         projectileSpeedMps: 25.0,
         targets: [occludedEnemy],
         mode: 'enemy',
@@ -1034,14 +1037,14 @@ describe('RefereeAdversarial2027 — Full 2027 Official Rule & Edge-Case Audit',
       });
       expect(blockedSol).toBeNull();
 
-      // Back-facing Red Base top armor plates (id=1,2) ONLY, viewed from front (-X side, elevated so facing > -0.25)
+      // Back-facing Red Base top armor plates (id=1,2) ONLY, viewed from front (+X side, elevated so facing > -0.25)
       const fullRedBase = buildBaseTarget('red', 0, true);
       const backPlatesOnlyBase: CombatTarget = {
         ...fullRedBase,
         armorPlates: fullRedBase.armorPlates.filter((p) => p.armorId === 1 || p.armorId === 2),
       };
-      const frontElevated = vec3(6.5, 0, 1.45);
-      const toBase = normalizeVec3(subVec3(vec3(11.611, 0, 1.08), frontElevated));
+      const frontElevated = vec3(7.5, 7.5, 1.45);
+      const toBase = normalizeVec3(subVec3(vec3(2.389, 7.5, 1.08), frontElevated));
       const baseBackSol = computeAutoAimSolution({
         shooterId: 103,
         muzzlePosition: frontElevated,
@@ -1093,7 +1096,7 @@ describe('RefereeAdversarial2027 — Full 2027 Official Rule & Edge-Case Audit',
         'rmuc2027_7v7',
       );
       expect(typeof params.hasClearLineOfSight).toBe('function');
-      expect(params.hasClearLineOfSight!(vec3(-9.2, -5.5, 0.55), vec3(-10.95, -5.5, 0.55), 103, 0)).toBe(false);
+      expect(params.hasClearLineOfSight!(vec3(23.2, 13.0, 0.55), vec3(24.95, 13.0, 0.55), 103, 0)).toBe(false);
 
       // 4. Mid-match WebLocalSession.setLocalPlayerSeat reloads robot profile & seat WITHOUT wiping RefereeEngine2027
       session.getRefereeEngine().startMatch();
@@ -1134,7 +1137,7 @@ describe('RefereeAdversarial2027 — Full 2027 Official Rule & Edge-Case Audit',
     expect(refTime.getSnapshot().elapsedSeconds).toBe(0);
 
     // Jump forward to elapsed = 200s (rem = 220s) -> Large Rune (granted=3), both outposts stopped, sentry collects 3 min
-    refTime.updateField(new Map([[7, { x: 12.0, y: 5.5, z: 0 }]]));
+    refTime.updateField(new Map([[7, { x: 2.0, y: 2.0, z: 0 }]]));
     refTime.executeRefereeCommand('set-match-time', undefined, 220);
     refTime.advance(0.1);
     expect(refTime.getRuneMeta().granted).toBe(3);
@@ -1197,9 +1200,9 @@ describe('RefereeAdversarial2027 — Full 2027 Official Rule & Edge-Case Audit',
     refHero.applyCommand('set-match-time', undefined, 120);
     refHero.setShooterTelemetry(1, true);
     refHero.applyOutpostDamage('red', 1000, 103);
-    refHero.updateField(new Map([[103, { x: 3.1, y: 3.86, z: 0.35 }]]));
+    refHero.updateField(new Map([[103, { x: 10.9, y: 3.64, z: 0.35 }]]));
     refHero.advance(5.0);
-    refHero.updateField(new Map([[1, { x: 7.45, y: 0, z: 0 }]])); // Hero #1 claims Red Fortress (reserve = 100)
+    refHero.updateField(new Map([[1, { x: 6.55, y: 7.5, z: 0 }]])); // Hero #1 claims Red Fortress (reserve = 100)
     expect(getRobot(refHero, 1).ammoReserve).toBe(100);
     expect(getRobot(refHero, 1).shooterPowerOn).toBe(true);
     // Fire 10 x 42mm rounds (consumes 100 reserve units -> reserve = 0, shooterPowerOn = false)

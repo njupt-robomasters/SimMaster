@@ -37,7 +37,7 @@ from OCP.TopLoc import TopLoc_Location
 from OCP.TopoDS import TopoDS
 
 from . import armor
-from .armor import UPRIGHT_MM, placed
+from .armor import T_GL_7V7, UPRIGHT_MM, placed
 from .derived import add_surface, add_hull, gltf_to_mj_pts, write_arena_xml
 from .occt_gltf import SHARED_TEXTURES, Geometry, field_material, bbox_of, explore, make_mesh_params, surface_normals
 
@@ -456,7 +456,7 @@ def _base_module(geometry, chunk, matrix, team, slot, assets_dir):
     key = (*finish, "joint_0", 0, team, 0, 0)
     _geometry_batches(geometry, {key: [f for f in chunk if f is not screen]}, matrix)
     if team == 0 and slot == 0:
-        armor.export_shared_module(assets_dir, chunk, screen, matrix)
+        armor.export_shared_module(assets_dir, chunk, screen, T_GL_7V7 @ matrix)
         # The inner set is a three-way copy of the forward module. Preserve
         # the measured clocking of the original, including its cable exit.
         source_axes, source = armor.plate_frame(armor.MOUNTS["base"]["red"][0])
@@ -467,7 +467,7 @@ def _base_module(geometry, chunk, matrix, team, slot, assets_dir):
                 local = np.eye(4)
                 local[:3, :3] = UPRIGHT_MM.T @ rotation @ UPRIGHT_MM
                 local[:3, 3] = UPRIGHT_MM.T @ (dest - rotation @ source) * .001
-                _base_module(geometry, chunk, local @ matrix, side, i, assets_dir)
+                _base_module(geometry, chunk, T_GL_7V7 @ local @ T_GL_7V7 @ matrix, side, i, assets_dir)
 
 
 def _export_fixed(scene, name, assets_dir):
@@ -505,6 +505,7 @@ def _export_fixed(scene, name, assets_dir):
     geometry.nodes = [dict(name=name + "_root", children=list(range(1, len(groups) + 1)))] + [
         dict(name=f"joint_{group}", mesh=index) for index, group in enumerate(groups)
     ]
+    geometry.transform_to_red_bottom_left(28.0, 15.0)
     return geometry
 
 
@@ -533,7 +534,7 @@ def _export_outpost(scene):
         world = scene.nodes[node_id].world.copy()
         world[:3, :3] = world[:3, :3] @ UPRIGHT_MM.T
         world[:3, 3] += world[:3, :3] @ origin * .001
-        poses.append(world)
+        poses.append(T_GL_7V7 @ world)
     matrix = np.eye(4)
     matrix[:3, :3] = UPRIGHT_MM
     matrix[:3, 3] = -origin * .001
@@ -599,19 +600,20 @@ def export_7v7_props(scene, assets_dir: Path):
 
 
 def add_centre_props(asset, wb, arena, bodies):
-    # Both devices are exported separately from field.glb, already in world coordinates.
-    # Fit each member in the diagonal frame instead of hulling across the gaps.
+    # Both devices are exported separately from field.glb, already in Red bottom-left world coordinates.
+    # Fit each member in the diagonal frame relative to the 7V7 center (14, 7.5).
+    center = np.array([14.0, 7.5])
     for device in ('energy', 'core'):
         path = arena / 'props' / (device + '.glb')
         scene = trimesh.load(path, force='scene', process=False, merge_primitives=device == 'core')
         vertices = gltf_to_mj_pts(scene.to_geometry().vertices).astype(float)
-        for sign, team in ((1, 'red'), (-1, 'blue')):
+        for sign, team in ((-1, 'red'), (1, 'blue')):
             axes = sign * np.array([[1, 1], [-1, 1]]) / math.sqrt(2)
-            uv = vertices[:, :2] @ axes.T
+            uv = (vertices[:, :2] - center) @ axes.T
             label = f'prop_{device}_{team}'
 
             def member(name, profile, z0, z1):
-                xy = np.array(profile) @ axes
+                xy = np.array(profile) @ axes + center
                 add_surface(asset, wb, label + '_' + name, shapely.Polygon(xy), (0,0,z1), (0,0,z0))
 
             if device == 'energy':
@@ -658,22 +660,22 @@ def vector(values):
     return " ".join(f"{value:.12g}" for value in values)
 
 
-def add_ballistic_solids(world, bodies, tag, team, sign, bx, contacts):
+def add_ballistic_solids(world, bodies, tag, team, sign, bx, by, contacts):
     """Inset ray surfaces use the same moving bodies as the driving hulls."""
     def ray(node, name, kind, pos, size, **attrs):
         ET.SubElement(node, "geom", name=f"prop_{name}_ray", type=kind, group="4",
                       pos=vector(pos), size=vector(size), contype="0", conaffinity="0", **attrs)
 
     base = f"base_{tag}"
-    ray(world, f"{base}_upper", "cylinder", (bx, 0, 1.183), (.060, .143))
-    ray(bodies[22 + team], f"{base}_crown", "box", (bx, 0, 1.2495), (.098, .116, .0765))
+    ray(world, f"{base}_upper", "cylinder", (bx, by, 1.183), (.060, .143))
+    ray(bodies[22 + team], f"{base}_crown", "box", (bx, by, 1.2495), (.098, .116, .0765))
     for leaf in range(3):
         angle = math.radians(leaf * 120)
-        radial = sign * np.array([math.cos(angle), -math.sin(angle), 0.])
+        radial = -sign * np.array([math.cos(angle), -math.sin(angle), 0.])
         # The three shield ribs sit between adjacent armor windows. Keep the
         # open sectors clear even for grazing shots at the bottom row.
         ray(bodies[2 + team * 3 + leaf], f"{base}_petal_{leaf}", "box",
-            [bx, 0, .745] + .315 * radial, (.063, .163, .244),
+            [bx, by, .745] + .315 * radial, (.063, .163, .244),
             euler=vector((0, 0, math.atan2(radial[1], radial[0]))))
 
     post = f"outpost_{tag}"
@@ -691,7 +693,8 @@ def add_ballistic_solids(world, bodies, tag, team, sign, bx, contacts):
 
 
 def export_prop_mjcf(arena, axes, outpost_pivot, instances, contacts):
-    """Bind the GLB rest-space meshes to the native Z-up articulated hierarchy."""
+    """Bind the GLB rest-space meshes to the native Z-up articulated hierarchy (Red bottom-left [0,28] x [0,15])."""
+    cx, cy = 14.0, 7.5
     mj = ET.Element("mujoco", model="rmuc2027_props")
     mj.append(ET.Comment(f'stepSha256="{SOURCE_7V7_SHA256}"'))
     ET.SubElement(mj, "compiler", angle="radian", autolimits="true")
@@ -719,24 +722,25 @@ def export_prop_mjcf(arena, axes, outpost_pivot, instances, contacts):
                       solref="0.005 1.1", solimp="0.97 0.995 0.001", **attrs)
 
     rotor = body(1)
-    joint(rotor, "energy_rotor", (1, -1, 0), (0, 0, 2.597))
-    geom(rotor, "prop_energy_hub", "cylinder", (0, 0, 2.597), (.22, .16), zaxis="1 -1 0")
+    joint(rotor, "energy_rotor", (-1, 1, 0), (cx, cy, 2.597))
+    geom(rotor, "prop_energy_hub", "cylinder", (cx, cy, 2.597), (.22, .16), zaxis="-1 1 0")
     for team, (tag, sign) in enumerate((("red", 1), ("blue", -1))):
         base = f"base_{tag}"
-        bx = sign * CENTRES_MM["base"][0] / 1000
-        geom(world, f"prop_{base}_core", "cylinder", (bx, 0, .62), (.46, .68), group="5")
+        bx = cx - sign * CENTRES_MM["base"][0] / 1000
+        by = cy
+        geom(world, f"prop_{base}_core", "cylinder", (bx, by, .62), (.46, .68), group="5")
         ET.SubElement(world, "geom", name=f"prop_{base}_shaft_ray", type="cylinder", group="4",
-                      pos=vector((bx, 0, .52)), size="0.085 0.52", contype="0", conaffinity="0")
+                      pos=vector((bx, by, .52)), size="0.085 0.52", contype="0", conaffinity="0")
         crown = body(22 + team)
-        joint(crown, f"{base}_crown", (0, -1, 0), slide=True, travel=(-.28, .28))
-        geom(crown, f"prop_{base}_crown", "box", (bx, 0, 1.277), (.102, .12, .104), group="5")
+        joint(crown, f"{base}_crown", (0, 1, 0), slide=True, travel=(-.28, .28))
+        geom(crown, f"prop_{base}_crown", "box", (bx, by, 1.277), (.102, .12, .104), group="5")
         for leaf in range(3):
             angle = math.radians(leaf * 120)
-            radial = sign * np.array([math.cos(angle), -math.sin(angle), 0.])
+            radial = -sign * np.array([math.cos(angle), -math.sin(angle), 0.])
             tangent = np.cross([0., 0., 1.], radial)
             first = 37 + team * 6 + leaf * 2
             reach = -.285 * math.sin(.17) * radial + [0, 0, .285 * math.cos(.17)]
-            hub = np.array([bx, 0, .352]) + .299 * radial
+            hub = np.array([bx, by, .352]) + .299 * radial
             for bar in range(2):
                 pivot = hub + [0, 0, .165 * bar]
                 link = body(first + bar)
@@ -746,7 +750,7 @@ def export_prop_mjcf(arena, axes, outpost_pivot, instances, contacts):
             # Counter-rotation at the other end of the lower bar keeps the armor upright.
             petal = body(2 + team * 3 + leaf, first)
             joint(petal, f"{base}_petal_{leaf}", -tangent, hub + reach, travel=(0, .76))
-            geom(petal, f"prop_{base}_petal_{leaf}_geom", "box", [bx, 0, .782] + .29 * radial,
+            geom(petal, f"prop_{base}_petal_{leaf}_geom", "box", [bx, by, .782] + .29 * radial,
                  (.10, .29, .30), group="5", euler=vector((0, 0, math.atan2(radial[1], radial[0]))))
 
         # The same local outpost GLB is mounted twice on the two sloping court halves.
@@ -763,11 +767,11 @@ def export_prop_mjcf(arena, axes, outpost_pivot, instances, contacts):
         for blade, (center, half_extents, yaw) in enumerate(contacts):
             geom(rotor, f"prop_{post}_arm_{blade}", "box", center, half_extents,
                  group="5", euler=vector((0, 0, yaw)))
-        add_ballistic_solids(world, bodies, tag, team, sign, bx, contacts)
+        add_ballistic_solids(world, bodies, tag, team, sign, bx, by, contacts)
 
         # CAD exports the door in its raised pose. Travel is the rail length, not vertical height.
         door = body(20 + team)
-        rail = np.array([sign * .26795, -sign * .007, 1.])
+        rail = np.array([-sign * .26795, sign * .007, 1.])
         lift = rail * 1.08
         joint(door, f"station_{tag}_door", rail, slide=True, travel=(-np.linalg.norm(lift), 0))
         panel = f"prop_station_{tag}_panel"
@@ -775,7 +779,7 @@ def export_prop_mjcf(arena, axes, outpost_pivot, instances, contacts):
                    for y in (-.435, .435) for z in (-.45, 1.10)]
         ET.SubElement(asset, "mesh", name=panel, inertia="convex", vertex=vector(np.ravel(corners)))
         ET.SubElement(door, "geom", name=f"prop_station_{tag}_door_geom", type="mesh", mesh=panel,
-                      pos=vector([sign * 12.35, -sign * 6.69, .42] + lift),
+                      pos=vector([cx - sign * 12.35, cy + sign * 6.69, .42] + lift),
                       contype="1", conaffinity="2", friction="0.4 0.01 0.002",
                       solref="0.005 1.1", solimp="0.97 0.995 0.001")
 

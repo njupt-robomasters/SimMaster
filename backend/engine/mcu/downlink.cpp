@@ -1,4 +1,5 @@
 #include "referee.hpp"
+#include "arena_coordinate_frame.hpp"
 
 namespace sm {
 namespace {
@@ -56,11 +57,9 @@ Bytes Referee::payload(int command, const RefereeReadings &reading) {
     auto value = [&](const char *key, double fallback = 0) { return field(self,key,fallback); };
     auto teamValue = [&](const string &side, const string &key) { return field(match,(side+key).c_str(),0.); };
     auto position = [&](Bytes &data, int offset, const double *v) {
-        double x = 14, y = 7.5;
-        if (arena == "rmul2027_3v3") { x = 6; y = 4; }
-        if (arena == "rmul2027_1v1") x = y = 2.5;
-        if (arena == "lab_flat") x = y = 16;
-        store(data.data()+offset, float(x-v[0])); store(data.data()+offset+4, float(y-v[1]));
+        const auto p = sm::coords::worldPosToReferee0x0203(v[0], v[1]);
+        store(data.data() + offset, p[0]);
+        store(data.data() + offset + 4, p[1]);
     };
     double cooling = value("baseCoolingRate",value("coolingRate",12));
     switch (command) {
@@ -114,7 +113,7 @@ Bytes Referee::payload(int command, const RefereeReadings &reading) {
     case 0x203: {
         Bytes data(12);
         position(data,0,reading.position);
-        store(data.data()+8,float(std::fmod(630.-reading.yaw/rad,360.)));
+        store(data.data()+8,float(sm::coords::worldYawRadToRefereeHeadingDeg(reading.yaw)));
         return data;
     }
     case 0x204: {

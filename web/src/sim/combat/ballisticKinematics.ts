@@ -216,6 +216,10 @@ export interface ProjectileInstance {
 export interface ArenaBounds {
   halfWidthX: number;
   halfDepthY: number;
+  minX?: number;
+  maxX?: number;
+  minY?: number;
+  maxY?: number;
   floorZAt?: (x: number, y: number) => number;
   /** Optional arena ID used to auto-resolve a registered MuJoCo arena collider. */
   arenaId?: ArenaId;

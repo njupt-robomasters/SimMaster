@@ -571,19 +571,19 @@ describe('MultiplayerGameplayActionsE2E (Host + Guest full action matrix)', () =
   it('Guest Shooting deducts authoritative ammo & adds heat on Host, and applies EXACTLY 1x armor damage (zero double-damage)', async () => {
     const { host, guest, nowRef, pumpBoth } = await setupHostAndGuest7v7();
     try {
-      // Position Host Red 3 at (-6.0, -3.0, 0) and Guest Blue 3 at (-3.8, -3.0, 0) on unobstructed open floor facing each other
+      // Position Host Red 3 at (18.0, 10.5, 0) and Guest Blue 3 at (20.2, 10.5, 0) on unobstructed open floor facing each other
       const qFaceNegX = { x: 0, y: 0, z: 1, w: 0 };
       const qIdentity = { x: 0, y: 0, z: 0, w: 1 };
       host.session.getPhysicsBridge().getFallbackWorld().setRobotPoseDirect(
         3,
-        { x: -6.0, y: -3.0, z: 0 },
+        { x: 18.0, y: 10.5, z: 0 },
         qIdentity,
         {},
       );
       host.session.getPhysicsBridge().setGimbalAngles(3, 0, 0);
       guest.session.getPhysicsBridge().getFallbackWorld().setRobotPoseDirect(
         103,
-        { x: -3.8, y: -3.0, z: 0 },
+        { x: 20.2, y: 10.5, z: 0 },
         qFaceNegX,
         {},
       );

@@ -166,7 +166,7 @@ describe('Issue #104 Regressions', () => {
       // Destroy red outpost & let Blue 103 capture/rebuild it so owner flips to 'blue' and spin stops
       session.applyPropCommand({ type: 'setOutpostHp', team: 'red', hp: 0, commit: true });
       session.setRemotePlayerOnline(103, true, 'wheel_leg');
-      session.getPhysicsBridge().placeRobotAtSpawn(103, { position: vec3(3.1, 3.86, 0.35), yawRad: 0 });
+      session.getPhysicsBridge().placeRobotAtSpawn(103, { position: vec3(10.9, 3.64, 0.35), yawRad: Math.PI });
       for (let i = 0; i < 55; i++) session.stepFrame(0.1);
       expect(session.getRefereeEngine().getOutpostOwner('red')).toBe('blue');
       expect(session.getRefereeEngine().isOutpostRotationStopped('red')).toBe(true);
@@ -397,7 +397,7 @@ describe('Issue #104 Regressions', () => {
     // KinematicFallbackWorld: no auto-crouch in tunnel, no auto-fold in tunnel, no boostCap speed boost
     const world = new KinematicFallbackWorld();
     world.setArena('rmuc2027_7v7');
-    world.spawnRobot(3, registry.getSync('wheel_leg'), { position: vec3(4.5, 5.2, 0.35), yawRad: 0 });
+    world.spawnRobot(3, registry.getSync('wheel_leg'), { position: vec3(9.5, 2.3, 0.35), yawRad: 0 });
     for (let i = 0; i < 40; i++) {
       const highInput: ExtendedDirectControlInput = {
         ...EMPTY_DIRECT_INPUT,
@@ -408,7 +408,7 @@ describe('Issue #104 Regressions', () => {
     }
     expect(world.getRobotState(3)!.legHeightM).toBeGreaterThan(0.3);
 
-    world.spawnRobot(7, registry.getSync('tunnel_sentry'), { position: vec3(4.5, 5.2, 0.1), yawRad: 0 });
+    world.spawnRobot(7, registry.getSync('tunnel_sentry'), { position: vec3(9.5, 2.3, 0.1), yawRad: 0 });
     for (let i = 0; i < 30; i++) {
       const standingInput: ExtendedDirectControlInput = {
         ...EMPTY_DIRECT_INPUT,

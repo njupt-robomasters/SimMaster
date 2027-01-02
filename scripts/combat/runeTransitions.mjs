@@ -9,7 +9,7 @@ const newGroup = firstHit + 60 + 9; // 1 s pair window, then 150 ms blanking at 
 /** Replay referee mask transitions; the browser test covers the live shot and its effect. */
 export function runeTransitions(m) {
   const aim = new m.WebSimpleAutoAim();
-  const pivot = m.vec3(7, -7, 1);
+  const pivot = m.vec3(7, 14.5, 1);
   const center = m.buildPowerRuneTarget('red', initial, pairs[0]).position;
   const forward = m.normalizeVec3(m.subVec3(center, pivot));
   let yaw = Math.atan2(forward.y, forward.x);
@@ -79,7 +79,7 @@ export function checkRuneInFlight(m, bounds, speed) {
   const aim = new m.WebSimpleAutoAim();
   const engine = new m.BallisticsEngine();
   engine.configureArena('rmuc2027_7v7');
-  const pivot = m.vec3(9.4, -6.5, 1);
+  const pivot = m.vec3(4.6, 14.0, 1);
   const center = m.buildPowerRuneTarget('red', initial, pairs[0]).position;
   const forward = m.normalizeVec3(m.subVec3(center, pivot));
   let yaw = Math.atan2(forward.y, forward.x), pitch = Math.asin(forward.z);

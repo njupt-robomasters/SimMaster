@@ -35,7 +35,7 @@ void addHeatStrip(const Value &profile, const Nodes &nodes, size_t first,
     const Axis forward{cy*cp, -sp, -sy*cp};
     const Axis right{sy*cr - cy*sp*sr, -cp*sr, cy*cr + sy*sp*sr};
     const Axis up{cy*sp*cr + sy*sr, cp*cr, cy*sr - sy*sp*cr};
-    Axis start{float(xyz[0].asDouble()), float(xyz[2].asDouble()), -float(xyz[1].asDouble())};
+    Axis start = sm::coords::zUpToYUp(Axis{float(xyz[0].asDouble()), float(xyz[1].asDouble()), float(xyz[2].asDouble())});
     float offset = 0.f;
     for (size_t k = 0; k < 3; ++k) {
         start[k] -= (monitor ? .5f : 1.f) * HeatLength * forward[k];

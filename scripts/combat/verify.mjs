@@ -28,7 +28,7 @@ function arena(impl, id) {
   const collider = id ? impl.buildArenaColliderFromXml(
     id, read('mujoco.xml'), id === 'rmuc2027_7v7' ? read('props.xml') : undefined,
   ) : null;
-  return { halfWidthX: 14, halfDepthY: 7.5, collider };
+  return { halfWidthX: 14, halfDepthY: 7.5, minX: 0, maxX: 28, minY: 0, maxY: 15, collider };
 }
 
 function robot(time) {
@@ -36,8 +36,8 @@ function robot(time) {
     ...m.buildOutpostTarget('blue', time * 13, 13, true),
     targetId: 103,
     kind: 'robot-armor',
-    position: vec3(3, 1 + 4 * time, 0.3),
-    linearVelocity: vec3(0, 4, 0),
+    position: vec3(11, 6.5 - 4 * time, 0.3),
+    linearVelocity: vec3(0, -4, 0),
   };
 }
 
@@ -71,9 +71,9 @@ function compareShots(id) {
     }
   }
   // Horizontal wall returns and rolling/falling rounds exercise several trajectories within one frame.
-  shoot(vec3(13.9, 0, 0.3), vec3(1, 0, 0), 35, '17mm');
-  shoot(vec3(1, 1, 0.04), vec3(1, 0, -0.3), 7, '42mm');
-  shoot(vec3(-13.75, -6.7, 0.55), vec3(0, -1, 0), 30, '17mm');
+  shoot(vec3(0.1, 7.5, 0.3), vec3(-1, 0, 0), 35, '17mm');
+  shoot(vec3(13, 6.5, 0.04), vec3(-1, 0, -0.3), 7, '42mm');
+  shoot(vec3(27.75, 14.2, 0.55), vec3(0, 1, 0), 30, '17mm');
   let time = 0;
   for (const dt of [0.0004, 0.0007, 0.0029, 0.0075, 0.0106, 0.0167, 0.0245, 0.036, 0.091, 0.25, 0.032, 0.2]) {
     time += dt;
@@ -91,10 +91,10 @@ function compareShots(id) {
 }
 
 function compareAim() {
-  const origin = vec3(7, -7, 1);
+  const origin = vec3(7, 14.5, 1);
   const forward = normalizeVec3(subVec3(targets(0)[2].position, origin));
   const aimers = [old.mod, current.mod].map((impl) => ({
-    aim: new impl.WebSimpleAutoAim(), yaw: Math.PI * 0.75, pitch: 0.2,
+    aim: new impl.WebSimpleAutoAim(), yaw: -Math.PI * 0.25, pitch: 0.2,
   }));
   let maxImpactDeltaMm = 0;
   let maxTenRingMissMm = 0;

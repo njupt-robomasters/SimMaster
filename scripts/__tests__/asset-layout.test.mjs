@@ -122,7 +122,7 @@ test('each display has full-frame UVs and shares one texture per configured feed
 
 test('both radar decks straddle the entry and their offset stairs descend away from the net', async () => {
   const { root } = await decodeVenue('shenzhen_bay_sports_center_gymnasium');
-  for (const [sector, side] of [[0, 1], [4, -1]]) {
+  for (const [sector, side] of [[0, -1], [4, 1]]) {
     const node = root.listNodes().find(n => n.getName() === 'Venue_Radar_' + sector);
     assert.ok(node, 'missing radar platform at sector ' + sector);
     const primitives = node.getMesh().listPrimitives();

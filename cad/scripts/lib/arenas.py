@@ -112,6 +112,7 @@ def export_7v7_field(scene, assets_dir, digest):
             walk(child, assembly + "/" + name)
 
     walk(0, "")
+    arena.transform_to_red_bottom_left(28.0, 15.0)
     arena.save(assets_dir / "arenas/rmuc2027_7v7/field.glb", digest)
 
 
@@ -138,8 +139,13 @@ def _load_scene_with_transform(scene, transform):
 
 def export_3v3_field(scene, assets_dir: Path):
     print("\n[Step 2] Building RMUL 2027 3V3 field.glb from official STEP...", flush=True)
-    # Official RMUL 3V3 STEP is Y-down -> 180 deg around X gives right-handed Y-up, Red +X, Blue -X, floor Y=0.
-    aligned = _load_scene_with_transform(scene, np.diag([1.0, -1.0, -1.0, 1.0]))
+    # Official RMUL 3V3 STEP is Y-down -> 180 deg around X gives center-origin Red +X;
+    # compose with 180 deg around Y + (+6, 0, -4) -> Red bottom-left [0, 12] x [-8, 0] (det = +1).
+    tf_3v3 = np.array(
+        [[-1.0, 0.0, 0.0, 6.0], [0.0, -1.0, 0.0, 0.0], [0.0, 0.0, 1.0, -4.0], [0.0, 0.0, 0.0, 1.0]],
+        dtype=np.float64,
+    )
+    aligned = _load_scene_with_transform(scene, tf_3v3)
     tex = SHARED_TEXTURES
     mats = [
         dict(name="Matte PVC court", baseColor=[0.162, 0.168, 0.182, 1.0], roughness=0.98, metallic=0.0, normalScale=0.04,
@@ -199,7 +205,7 @@ def export_3v3_field(scene, assets_dir: Path):
             else:
                 buckets[2].append(tri)
 
-    for t in _make_box_tris(0.0, -0.1875, 0.0, 6.30, 0.1725, 4.30):
+    for t in _make_box_tris(6.0, -0.1875, -4.0, 6.30, 0.1725, 4.30):
         buckets[3].append(t)
 
     prims = []
@@ -217,8 +223,12 @@ def export_3v3_field(scene, assets_dir: Path):
 
 def export_1v1_field(scene, assets_dir: Path):
     print("\n[Step 2] Building RMUL 2027 1V1 field.glb from official STEP...", flush=True)
-    # Official RMUL 1V1 STEP is already right-handed Y-up, floor Y=0, walls +0.42m.
-    aligned = _load_scene_with_transform(scene, np.eye(4, dtype=np.float64))
+    # Official RMUL 1V1 STEP is center-origin Y-up -> rotate 180 deg around Y + (+2.5, 0, -2.5) -> [0, 5] x [-5, 0].
+    tf_1v1 = np.array(
+        [[-1.0, 0.0, 0.0, 2.5], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, -1.0, -2.5], [0.0, 0.0, 0.0, 1.0]],
+        dtype=np.float64,
+    )
+    aligned = _load_scene_with_transform(scene, tf_1v1)
     tex = SHARED_TEXTURES
     mats = [
         dict(name="Matte PVC court", baseColor=[0.162, 0.168, 0.182, 1.0], roughness=0.98, metallic=0.0, normalScale=0.04,
@@ -264,10 +274,12 @@ def export_1v1_field(scene, assets_dir: Path):
             (1.35, 1.50, 2.30, 2.35, 0), (1.50, 2.35, 2.30, 2.35, .001),
             (2.30, 2.35, 1.40, 1.50, 0), (2.30, 2.35, 1.50, 2.30, .001),
         ):
-            buckets[bucket].extend(_make_quad_tris(sign*x0, sign*x1, sign*z0, sign*z1, height + .0001))
-    for t in _make_box_tris(0.0, -0.1875, 0.0, 2.80, 0.1725, 2.80):
+            xa, xb = sorted((2.5 - sign * x0, 2.5 - sign * x1))
+            za, zb = sorted((-2.5 - sign * z0, -2.5 - sign * z1))
+            buckets[bucket].extend(_make_quad_tris(xa, xb, za, zb, height + .0001))
+    for t in _make_box_tris(2.5, -0.1875, -2.5, 2.80, 0.1725, 2.80):
         buckets[3].append(t)
-    for t in _make_quad_tris(-0.025, 0.025, -2.45, 2.45, 0.0001):
+    for t in _make_quad_tris(2.475, 2.525, -4.95, -0.05, 0.0001):
         buckets[6].append(t)
 
     prims = []
@@ -338,8 +350,8 @@ def export_lab_flat_field(assets_dir: Path):
         _make_box_tris(0, curb_h * 0.5, H + curb_w * 0.5, H + curb_w, curb_h * 0.5, curb_w * 0.5),
         _make_box_tris(0, -0.06, 0, H + curb_w, 0.05, H + curb_w),
     ])
-    red_mark = np.vstack([_make_quad_tris(0.15, 4.0, -0.04, 0.04, 0.002), _make_quad_tris(1.96, 2.04, -0.35, 0.35, 0.002)])
-    blue_mark = np.vstack([_make_quad_tris(-4.0, -0.15, -0.04, 0.04, 0.002), _make_quad_tris(-2.04, -1.96, -0.35, 0.35, 0.002)])
+    red_mark = np.vstack([_make_quad_tris(-4.0, -0.15, -0.04, 0.04, 0.002), _make_quad_tris(-2.04, -1.96, -0.35, 0.35, 0.002)])
+    blue_mark = np.vstack([_make_quad_tris(0.15, 4.0, -0.04, 0.04, 0.002), _make_quad_tris(1.96, 2.04, -0.35, 0.35, 0.002)])
     white_mark = np.vstack([_make_quad_tris(-0.03, 0.03, -4.0, 4.0, 0.0018), _make_quad_tris(-0.15, 0.15, -0.15, 0.15, 0.0022)])
     prims = [
         (0, *make_flat_shaded_tris(floor_tris, uv_scale=0.5)),
@@ -416,4 +428,5 @@ def build_perimeters(assets_dir=DEFAULT_ASSETS_DIR, arenas=COURTS):
                 frame.parts[mesh].append((vertices, faces.ravel()))
                 frame.triangle_counts["wire"]["input"] += 2
                 frame.triangle_counts["wire"]["output"] += 2
+        frame.transform_to_red_bottom_left(width, depth)
         frame.save(root / folder / "perimeter.glb", node_name=folder + " perimeter")

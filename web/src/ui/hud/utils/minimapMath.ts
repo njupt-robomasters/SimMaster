@@ -1,25 +1,26 @@
 import { BASE_ZONE_BOUNDARIES } from '@/contracts/RmucField';
-import type { ArenaId, MatchSnapshot, QuatTuple, TeamSide } from '@/contracts';
+import {
+  getArenaCoordinateFrame,
+  normalizedArenaUVToWorld,
+  worldToNormalizedArenaUV,
+  worldYawToScreenRad,
+  type ArenaId,
+  type MatchSnapshot,
+  type QuatTuple,
+  type TeamSide,
+} from '@/contracts';
 import { createLanguageTranslator, type LanguagePreference } from '@/i18n';
 import { RefereeBuffKind, RefereeBuffSource } from '@/sim/referee/RuleSet2027';
 import type { MinimapRobotPose } from '../hudTypes';
 
 export interface ArenaDimensions {
-  widthM: number; // X axis (Red +X left, Blue -X right on broadcast minimap)
-  depthM: number; // Y axis (Z-up arena width)
+  widthM: number; // X axis (Red left -> Blue right, +X)
+  depthM: number; // Y axis (South bottom -> North top, +Y)
 }
 
 export function getArenaDimensions(arenaId: ArenaId): ArenaDimensions {
-  switch (arenaId) {
-    case 'rmuc2027_7v7':
-      return { widthM: 28, depthM: 15 };
-    case 'rmul2027_3v3':
-      return { widthM: 12, depthM: 8 };
-    case 'rmul2027_1v1':
-      return { widthM: 5, depthM: 5 };
-    case 'lab_flat':
-      return { widthM: 32, depthM: 32 };
-  }
+  const frame = getArenaCoordinateFrame(arenaId);
+  return { widthM: frame.widthX, depthM: frame.depthY };
 }
 
 export function getArenaShortName(
@@ -64,10 +65,8 @@ export function computeMinimapFieldRect(
   const availW = Math.max(1, canvasWidth - paddingPx * 2);
   const availH = Math.max(1, canvasHeight - paddingPx * 2);
   const scale = Math.min(availW / widthM, availH / depthM);
-  // Both official HUD frames show the entire 7v7 field, including the slightly wider tactical map.
-  const fill = hasOfficial7v7Props(arenaId) && paddingPx === 0;
-  const width = fill ? availW : widthM * scale;
-  const height = fill ? availH : depthM * scale;
+  const width = widthM * scale;
+  const height = depthM * scale;
   return {
     x: (canvasWidth - width) * 0.5,
     y: (canvasHeight - height) * 0.5,
@@ -78,9 +77,8 @@ export function computeMinimapFieldRect(
 }
 
 /**
- * Broadcast minimap projection from MuJoCo right-handed Z-up meters `(x, y)`:
- * Red side (+X) maps left, Blue side (-X) maps right, +Y maps downward.
- * Matches `OfficialMinimapControl` and generated `minimap.png` landmark positions.
+ * Broadcast minimap projection from World Z-up meters `(x, y)` via `ArenaCoordinateFrame`:
+ * Red side (minX) maps left, Blue side (maxX) maps right, North (maxY) maps top, South (minY) maps bottom.
  */
 export function worldToMinimapPixel(
   worldX: number,
@@ -88,29 +86,25 @@ export function worldToMinimapPixel(
   arenaId: ArenaId,
   rect: MinimapFieldRect,
 ): { x: number; y: number } {
-  const { widthM, depthM } = getArenaDimensions(arenaId);
-  const clampedX = Math.max(-widthM * 0.52, Math.min(widthM * 0.52, worldX));
-  const clampedY = Math.max(-depthM * 0.52, Math.min(depthM * 0.52, worldY));
+  const { u, v } = worldToNormalizedArenaUV(worldX, worldY, arenaId);
+  const clampedU = Math.max(-0.02, Math.min(1.02, u));
+  const clampedV = Math.max(-0.02, Math.min(1.02, v));
   return {
-    x: rect.x + (0.5 - clampedX / widthM) * rect.width,
-    y: rect.y + (0.5 + clampedY / depthM) * rect.height,
+    x: rect.x + clampedU * rect.width,
+    y: rect.y + clampedV * rect.height,
   };
 }
 
-/** Inverse projection from canvas pixel to MuJoCo Z-up arena meters `(x, y)`. */
+/** Inverse projection from canvas pixel to World Z-up arena meters `(x, y)`. */
 export function minimapPixelToWorld(
   pixelX: number,
   pixelY: number,
   arenaId: ArenaId,
   rect: MinimapFieldRect,
 ): { x: number; y: number } {
-  const { widthM, depthM } = getArenaDimensions(arenaId);
-  const rawX = (0.5 - (pixelX - rect.x) / rect.width) * widthM;
-  const rawY = ((pixelY - rect.y) / rect.height - 0.5) * depthM;
-  return {
-    x: Math.max(-widthM * 0.5, Math.min(widthM * 0.5, rawX)),
-    y: Math.max(-depthM * 0.5, Math.min(depthM * 0.5, rawY)),
-  };
+  const u = Math.max(0, Math.min(1, (pixelX - rect.x) / rect.width));
+  const v = Math.max(0, Math.min(1, (pixelY - rect.y) / rect.height));
+  return normalizedArenaUVToWorld(u, v, arenaId);
 }
 
 /** Extracts Z-up yaw angle (rad) from MuJoCo quaternion `(x, y, z, w)`. */
@@ -121,11 +115,11 @@ export function yawFromQuatZUp(q: QuatTuple): number {
 }
 
 /**
- * Converts Z-up heading yaw (0 = +X, CCW toward +Y) into minimap screen angle
- * where screen +X corresponds to world -X and screen +Y corresponds to world +Y.
+ * Converts World Z-up heading yaw (0 = +X Red->Blue, CCW toward +Y North) into minimap
+ * screen angle where screen +X = world +X and screen +Y (down) = world -Y.
  */
 export function worldYawToMinimapAngleRad(yawRad: number): number {
-  return Math.atan2(Math.sin(yawRad), -Math.cos(yawRad));
+  return worldYawToScreenRad(yawRad);
 }
 
 export type ResolvedMinimapMode = 'team' | 'both';
@@ -174,8 +168,7 @@ export { RMUC_7V7_STRUCTURES } from '@/contracts/RmucField';
 
 /** Match the white boundary and the referee zone on both map sizes. */
 export function baseZonePixels(team: 'red' | 'blue', rect: MinimapFieldRect) {
-  const sign = team === 'red' ? 1 : -1;
   return BASE_ZONE_BOUNDARIES[team].map(([x, y]) =>
-    worldToMinimapPixel(sign * x, sign * y, 'rmuc2027_7v7', rect),
+    worldToMinimapPixel(x, y, 'rmuc2027_7v7', rect),
   );
 }

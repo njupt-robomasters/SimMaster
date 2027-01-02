@@ -46,6 +46,8 @@ struct Assets {
     std::map<std::string, Model> robots;
     std::filesystem::path root;
     std::string arenaId, venueId;
+    float arenaCenterX = 14.f, arenaCenterZ = -7.5f;
+    float arenaHalfW = 14.f, arenaHalfD = 7.5f;
     mjcf::Assembly assembly;
     void load(const std::filesystem::path &path);
     void selectVenue(const std::string &requested);

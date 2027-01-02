@@ -4,14 +4,16 @@ import type { ArenaPropLightTarget } from './arenaPropSetup';
 // RMUC 2027 V1.1.0 diffuser coordinates in metres, before articulated motion.
 export function stripU(p: THREE.Vector3, role: number): number {
   if (role === 16) {
-    // Two strips on the sides of the post, one on the forward face.
+    // Two strips on the sides of the post, one on the forward face (outpost local).
     return 0.5 + (p.x > 0.08 ? p.z : p.x) / 0.04;
   }
   if (role !== 2) return 0.5;
-  // Project onto the tangent of each of the three 120° shields. The STEP
-  // shield centre is offset from the straight crystal axis by 1.6 mm on blue.
-  const x = Math.abs(p.x) - (p.x > 0 ? 11.611 : 11.6126);
-  const across = x > 0 ? p.z : Math.sqrt(0.75) * x + 0.5 * Math.abs(p.z) + 0.0216;
+  // Project onto the tangent of each of the three 120° shields relative to 7v7 glTF center (14, 0, -7.5).
+  // The STEP shield centre is offset from the straight crystal axis by 1.6 mm on blue.
+  const lx = -(p.x - 14);
+  const lz = -(p.z + 7.5);
+  const x = Math.abs(lx) - (lx > 0 ? 11.611 : 11.6126);
+  const across = x > 0 ? lz : Math.sqrt(0.75) * x + 0.5 * Math.abs(lz) + 0.0216;
   return 0.5 + across / 0.0234;
 }
 
@@ -23,7 +25,8 @@ export function bakeGuideUvs(mesh: THREE.Mesh, base: boolean): THREE.BufferGeome
   mesh.updateWorldMatrix(true, false);
   for (let i = 0; i < positions.count; ++i) {
     p.fromBufferAttribute(positions, i).applyMatrix4(mesh.matrixWorld);
-    uvs[i * 2] = 0.5 + p.z / 0.057;
+    const gz = base ? -(p.z + 7.5) : p.z;
+    uvs[i * 2] = 0.5 + gz / 0.057;
     uvs[i * 2 + 1] = 0.5 + (p.y - (base ? 1.24087 : 1.33638)) / 0.0552;
   }
   geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));

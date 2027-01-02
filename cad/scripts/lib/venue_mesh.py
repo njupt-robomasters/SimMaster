@@ -116,6 +116,10 @@ class Layer:
         for material, faces in self.faces.items():
             vertices, uvs = zip(*faces)
             p = np.array(vertices, dtype=np.float32)
+            # Rotate 180 deg around Y (det = +1) so Red booths/radar/flags sit at -X (left)
+            # and Blue at +X (right), matching the unified +X Red -> Blue arena frame.
+            p[:, :, 0] *= -1.0
+            p[:, :, 2] *= -1.0
             normals = np.cross(p[:, 1]-p[:, 0], p[:, 3]-p[:, 0])
             lengths = np.linalg.norm(normals, axis=1, keepdims=True)
             if np.any(lengths < 1e-8):

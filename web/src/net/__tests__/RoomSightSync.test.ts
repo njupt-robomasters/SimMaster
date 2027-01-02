@@ -103,7 +103,7 @@ describe('SightState 0x0301', () => {
     host.session.applyRefereeCommand('skip-to-match');
     host.session.applyRefereeCommand('set-match-time', undefined, 120);
     const ref = host.session.getRefereeEngine();
-    ref.updateField(new Map([[1, { x: 12, y: 5.5, z: 0 }]]));
+    ref.updateField(new Map([[1, { x: 2, y: 2.0, z: 0 }]]));
     expect(ref.buyAmmo(1, { amount: 5 })).toBe(true);
     host.session.applyAuthoritativeMatchTick(null);
     host.pump();
