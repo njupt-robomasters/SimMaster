@@ -97,6 +97,7 @@ vi.mock('../../WebGpuNodeMaterials', async () => {
           tintUniform: { value: 0 },
           exposureUniform: { value: 1 },
           sharpnessUniform: { value: options.sharpness },
+          bloomEnabled: options.bloomEnabled !== false,
           msaaEnabled: options.msaaEnabled,
           smaaEnabled: !!options.smaaEnabled,
         };
