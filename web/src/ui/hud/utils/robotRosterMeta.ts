@@ -262,9 +262,8 @@ export function computeModuleStatus11(
   ): ModuleStatusItem11 => {
     let state: ModuleStatusState = online ? 'online' : 'offline';
     if (opts?.fault) state = 'fault';
-    else if (opts?.warning && online) state = 'warning' as ModuleStatusState;
-    const isWarn = (state as string) === 'warning';
-    return { key, label, row, state, online: state === 'online' || isWarn };
+    else if (opts?.warning && online) state = 'warning';
+    return { key, label, row, state, online: state === 'online' || state === 'warning' };
   };
 
   const items: ModuleStatusItem11[] = [

@@ -1,4 +1,5 @@
 import type { IRenderBackend, RenderQualityConfig } from '@/contracts';
+import { shouldShowOverheadHealthBars } from '@/contracts/CameraPermissions';
 import { packSmicFrameInto } from '@/render/SmicPacker';
 import { useAppStore } from '@/store';
 import type { SimMasterRuntime } from '../../SimMasterRuntime';
@@ -90,10 +91,14 @@ export class IndustrialCamera {
         state.lease.isSelfActiveController !== prevState.lease.isSelfActiveController ||
         state.capabilities.localEngineConnected !== prevState.capabilities.localEngineConnected;
       if (aimbotChanged) {
+        const isSpectator = state.selectedTeam === 'spectator' || state.selectedRobotId <= 0;
         applyRenderQuality({
           ...state.renderQuality,
-          showOverheadHealthBars:
-            state.renderQuality.showOverheadHealthBars && state.lobbyRules.allowOverheadHealthBars,
+          showOverheadHealthBars: shouldShowOverheadHealthBars({
+            isSpectator,
+            renderQualityEnabled: state.renderQuality.showOverheadHealthBars,
+            assistInfoEnhanced: state.lobbyRules.assistInfoEnhanced,
+          }),
         });
       }
       if (sensorsChanged || aimbotChanged) {

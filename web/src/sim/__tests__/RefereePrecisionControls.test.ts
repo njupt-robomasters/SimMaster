@@ -348,7 +348,7 @@ describe('RefereePrecisionControls — Host/Admin Precision Referee, Spawn & Sco
   });
 
   it('restricts control of other seats to Host/Admin', () => {
-    const ref = new RefereeEngine2027('rmuc2027_7v7');
+    const ref = new RefereeEngine2027('rmuc2027_7v7', undefined, { defaultRobotsOffline: true });
     const snapshot = ref.getSnapshot();
     const blue3Meta = getRosterForArena('rmuc2027_7v7', 'blue').find((m) => m.robotId === 103)!;
     const ctxMenu = { meta: blue3Meta, pos: { left: 200, top: 140 } };

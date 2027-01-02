@@ -1,5 +1,5 @@
-import { useCallback, useRef, useState, type CSSProperties } from 'react';
-import { MatchStage, MinimapVisibilityMode } from '@/contracts';
+import { useCallback, useRef, useState, type CSSProperties, type Ref } from 'react';
+import { MatchStage } from '@/contracts';
 import { isHeavyId } from '@/sim/launcherSettings';
 import { useI18n } from '@/i18n';
 import { useAppStore } from '@/store';
@@ -43,6 +43,8 @@ export type ExtendedArenaHudRootProps = ArenaHudRootProps & {
   onOpenPlayerSettings?: () => void;
   /** Notifies parent viewport whenever the interactive `M` Big Map opens or closes. */
   onBigMapOpenChange?: (open: boolean) => void;
+  /** Optional imperative handle to toggle the `M` tactical big map (used by ControlHintStrip without synthetic DOM events). */
+  toggleBigMapRef?: Ref<() => void>;
 };
 
 /**
@@ -60,12 +62,12 @@ export function ArenaHudRoot({
   showCustomUi: allowCustomUi = true,
   onOpenPlayerSettings,
   onBigMapOpenChange,
+  toggleBigMapRef: externalToggleBigMapRef,
   cameraMode,
   renderStats,
   perf,
   rttMs,
-  minimapVisibility,
-  showEnemyInfo = false,
+  assistInfoEnhanced = true,
   minimapRobots = [],
   observerPose,
   minimapPings = [],
@@ -124,9 +126,13 @@ export function ArenaHudRoot({
   );
   const [topBarCollapsed, setTopBarCollapsed] = useState(defaultTopBarCollapsed);
   const [rightColumnCollapsed, setRightColumnCollapsed] = useState(false);
-  const toggleBigMapRef = useRef<(() => void) | null>(null);
+  const internalToggleBigMapRef = useRef<(() => void) | null>(null);
+  const resolvedToggleBigMapRef = externalToggleBigMapRef ?? internalToggleBigMapRef;
   const handleToggleTopBar = useCallback(() => setTopBarCollapsed((v) => !v), []);
-  const handleToggleBigMap = useCallback(() => toggleBigMapRef.current?.(), []);
+  const handleToggleBigMap = useCallback(() => {
+    if (typeof resolvedToggleBigMapRef === 'function') return;
+    resolvedToggleBigMapRef.current?.();
+  }, [resolvedToggleBigMapRef]);
   const { isMinimapCollapsed, handleMinimapCollapsedChange } =
     useMinimapCollapse(showMinimap, defaultMinimapCollapsed, onShowMinimapChange);
 
@@ -135,9 +141,9 @@ export function ArenaHudRoot({
   } = resolveHudSeat(snapshot, { viewerTeam, isSpectator, localRobotId, attachedRobotId }, resolveRobotSnapshot);
   const { resolvedPenalty, mask, competitionBlocked } =
     resolveHudPenalty(snapshot.stage, localRobot, resolvedIsSpectator, penaltyState);
-  const showBothTeams = resolvedIsSpectator || showEnemyInfo || canManageRoom;
+  const showBothTeams = resolvedIsSpectator || assistInfoEnhanced;
   const showRightDock = !handheld && (!competitionBlocked || (canManageRoom && Boolean(rightDockSlot)));
-  const dockLabel = competitionBlocked || (!resolvedIsSpectator && minimapVisibility === MinimapVisibilityMode.Off)
+  const dockLabel = competitionBlocked
     ? (language === 'en-US' ? 'Toggle side panel' : '展开 / 收起右侧面板')
     : t('hud.ToggleMatchPanelAndMinimap');
 
@@ -234,7 +240,7 @@ export function ArenaHudRoot({
           notices={notices} onAttachRobot={resolvedIsSpectator ? onAttachRobot : undefined} onClose={handheld.close} />
       )}
       {handheld?.page === 'map' && !competitionBlocked && (
-        <BigMapOverlay handheld snapshot={snapshot} viewerTeam={mapTeam} minimapVisibility={minimapVisibility}
+        <BigMapOverlay handheld snapshot={snapshot} viewerTeam={mapTeam} assistInfoEnhanced={assistInfoEnhanced}
           robots={minimapRobots} observerPose={observerPose} pings={minimapPings} controlZones={controlZones}
           onMinimapPing={onMinimapPing} onTacticalMove={onTacticalMove} onClose={handheld.close} />
       )}
@@ -259,7 +265,7 @@ export function ArenaHudRoot({
         onMemberAction={onMemberAction}
         canManageRoom={canManageRoom}
         topLeftSlot={topLeftSlot}
-        showEnemyInfo={showEnemyInfo}
+        assistInfoEnhanced={assistInfoEnhanced}
         showTopRightStats={showTopRightStats}
         hudScale={hudScale}
         controlZones={controlZones}
@@ -306,13 +312,14 @@ export function ArenaHudRoot({
         </button>
       )}
 
-      {/* Bottom-Right Dock: HudConsole (always visible when right column expanded) + Collapsible Minimap + Mouse Strip */}
-      {showRightDock && !rightColumnCollapsed && (
+      {/* Bottom-Right Dock: keep mounted when right column collapses so decoded minimap bitmaps & console state persist. */}
+      {showRightDock && (
         <MinimapOverlay
           snapshot={snapshot}
           viewerTeam={mapTeam}
-          minimapVisibility={minimapVisibility}
+          assistInfoEnhanced={assistInfoEnhanced}
           controlsOnly={competitionBlocked}
+          dockHidden={rightColumnCollapsed}
           robots={minimapRobots}
           observerPose={observerPose}
           pings={minimapPings}
@@ -393,7 +400,7 @@ export function ArenaHudRoot({
         disabled={competitionBlocked || activeSupplyModal !== 'none'}
         hudScale={hudScale}
         viewerTeam={mapTeam}
-        minimapVisibility={minimapVisibility}
+        assistInfoEnhanced={assistInfoEnhanced}
         minimapRobots={minimapRobots}
         observerPose={observerPose}
         minimapPings={minimapPings}
@@ -401,7 +408,7 @@ export function ArenaHudRoot({
         onMinimapPing={onMinimapPing}
         onTacticalMove={onTacticalMove}
         onBigMapOpenChange={onBigMapOpenChange}
-        toggleBigMapRef={toggleBigMapRef}
+        toggleBigMapRef={resolvedToggleBigMapRef}
       />}
 
       {/* Official 2-Stage Match Settlement Burst & Stats Breakdown Card */}

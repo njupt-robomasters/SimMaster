@@ -446,11 +446,10 @@ describe('F12ShortcutsHelpModal', () => {
     const controls = Array.from(region.querySelectorAll('[data-shortcut-key]'));
     expect(controls.map((e) => e.getAttribute('data-shortcut-key'))).toEqual(['P', '~', 'Tab', 'O / I']);
     expect(controls[0].parentElement?.classList.contains('grid-cols-2')).toBe(true);
-    const damage = arenaId === 'rmuc2027_7v7' ? '总伤害量和发射飞镖数' : '总伤害量';
     expect(region.textContent).toBe(
       '帮助提示P设置面板，可设置客户端ID、鼠标灵敏度、自定义数据、准星等' +
       '~显示机器人模块状态、各项扣血值及所占比例等' +
-      'Tab显示比赛中双方的机器人状态、性能体系属性、等级血量、' + damage + '等信息' +
+      'Tab显示比赛中双方的机器人状态、性能体系属性、等级血量、总伤害量等信息' +
       'O / I加弹界面，需要识别补给区RFID卡',
     );
   });
@@ -647,7 +646,7 @@ describe('BigMapOverlay & OfficialAuxPanelsHost KeyM — 2027 Tactical Big Map',
     { robotId: 101, team: 'blue', x: -8, y: 2, yawRad: Math.PI, isAlive: true },
   ];
 
-  it('renders crisp 2027 arena asset, structures, 3v3 control zones, observer cone, pings, and enforces minimapVisibility fairness', () => {
+  it('renders crisp 2027 arena asset, structures, 3v3 control zones, observer cone, pings, and enforces assistInfoEnhanced fairness', () => {
     const snap7v7 = makeFull7v7Snapshot();
     const now = Date.now();
 
@@ -658,10 +657,8 @@ describe('BigMapOverlay & OfficialAuxPanelsHost KeyM — 2027 Tactical Big Map',
         { id: 10, x: 1, y: 1, team: 'blue' as const, createdAtMs: now, ttlMs: 3200 },
       ],
     };
-    const htmlOff = renderToStaticMarkup(<BigMapOverlay {...props} minimapVisibility={0} />);
-    expect(htmlOff).toBe('');
 
-    const htmlTeamOnly = renderToStaticMarkup(<BigMapOverlay {...props} minimapVisibility={1} />);
+    const htmlTeamOnly = renderToStaticMarkup(<BigMapOverlay {...props} assistInfoEnhanced={false} />);
     expect(htmlTeamOnly).toContain('data-official-aux-panel="map"');
     expect(htmlTeamOnly).toContain('RMUC 2027 7V7');
     // SSR has no asset provider. The interactive surface remains available without a second image request.
@@ -676,25 +673,25 @@ describe('BigMapOverlay & OfficialAuxPanelsHost KeyM — 2027 Tactical Big Map',
     expect(htmlTeamOnly).not.toContain('data-bigmap-robot="103"');
     expect(htmlTeamOnly).not.toContain('data-bigmap-robot="101"');
 
-    // Mode 2 (all visible): both teams rendered
+    // Enhanced mode (assistInfoEnhanced=true): both teams rendered
     const htmlAll = renderToStaticMarkup(
       React.createElement(BigMapOverlay, {
         snapshot: snap7v7,
         viewerTeam: 'red',
-        minimapVisibility: 2,
+        assistInfoEnhanced: true,
         robots: sampleRobots,
       }),
     );
     expect(htmlAll).toContain('data-bigmap-robot="101"');
     expect(htmlAll).toContain('data-bigmap-robot="103"');
 
-    // 3V3 arena in spectator mode renders ZERO phantom cyan observer dot/FOV cone
+    // 3V3 arena in spectator mode renders ZERO phantom cyan observer dot/FOV cone (and ignores assistInfoEnhanced=false)
     const snap3v3 = makeFull7v7Snapshot({ arenaId: 'rmul2027_3v3' });
     const html3v3 = renderToStaticMarkup(
       React.createElement(BigMapOverlay, {
         snapshot: snap3v3,
         viewerTeam: 'spectator',
-        minimapVisibility: 0,
+        assistInfoEnhanced: false,
         robots: sampleRobots.map((r) => ({ ...r, isLocalPlayer: false })),
         observerPose: { x: 0, y: 0, yawRad: 0 },
       }),
@@ -714,7 +711,7 @@ describe('BigMapOverlay & OfficialAuxPanelsHost KeyM — 2027 Tactical Big Map',
       React.createElement(BigMapOverlay, {
         snapshot: snap,
         viewerTeam: 'red',
-        minimapVisibility: 2,
+        assistInfoEnhanced: true,
         robots: sampleRobots,
         onMinimapPing,
         onTacticalMove,
@@ -753,7 +750,7 @@ describe('BigMapOverlay & OfficialAuxPanelsHost KeyM — 2027 Tactical Big Map',
           localRobot,
           forcedPanel: 'map',
           viewerTeam: 'red',
-          minimapVisibility: 2,
+          assistInfoEnhanced: true,
           minimapRobots: sampleRobots,
         }),
       ),
@@ -769,7 +766,7 @@ describe('BigMapOverlay & OfficialAuxPanelsHost KeyM — 2027 Tactical Big Map',
           localRobot,
           isSpectator: false,
           viewerTeam: 'red',
-          minimapVisibility: 2,
+          assistInfoEnhanced: true,
           minimapRobots: sampleRobots,
         }),
       ),

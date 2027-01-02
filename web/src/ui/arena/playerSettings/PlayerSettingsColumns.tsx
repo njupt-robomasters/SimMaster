@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { togglePlatformFullscreen } from '@/app/PlatformShellAdapter';
 import { useI18n } from '@/i18n';
 import { useAppStore } from '@/store';
@@ -106,7 +107,6 @@ export function HardwareSettings({ sensitivity, handheld }: { handheld?: boolean
   const en = handheld && language === 'en-US';
   const audioConfig = useAppStore((s) => s.audioConfig);
   const maxFps = useAppStore((s) => s.renderQuality.maxFps);
-  const { patchAudioConfig, patchRenderQuality } = useAppStore.getState();
   const normalizedFps = maxFps === 0 || maxFps === 30 || maxFps === 120 ? maxFps : 60;
   const sfxPct = Math.round(audioConfig.sfxVolume * 100);
   const bgmPct = Math.round(audioConfig.bgmVolume * 100);
@@ -126,14 +126,14 @@ export function HardwareSettings({ sensitivity, handheld }: { handheld?: boolean
         value={sfxPct}
         min={0}
         max={100}
-        onChange={(v) => patchAudioConfig({ sfxVolume: v / 100 })}
+        onChange={(v) => useAppStore.getState().patchAudioConfig({ sfxVolume: v / 100 })}
       />
       <OfficialSliderRow
         label={en ? t('web.audio.bgmVolume') : '背景音量设置'}
         value={bgmPct}
         min={0}
         max={100}
-        onChange={(v) => patchAudioConfig({ bgmVolume: v / 100 })}
+        onChange={(v) => useAppStore.getState().patchAudioConfig({ bgmVolume: v / 100 })}
       />
 
       <div className="pt-[2px] space-y-[10px]">
@@ -156,7 +156,7 @@ export function HardwareSettings({ sensitivity, handheld }: { handheld?: boolean
             ['120', '120 FPS'],
             ['0', en ? 'Unlimited' : '不限'],
           ]}
-          onChange={(v) => patchRenderQuality({ maxFps: Number(v) })}
+          onChange={(v) => useAppStore.getState().patchRenderQuality({ maxFps: Number(v) })}
         />
       </div>
     </div>
@@ -168,8 +168,16 @@ export function HudSettings({ hud, onClearCustomUi }: {
   onClearCustomUi: PlayerSettingsPanelViewProps['onClearCustomUi'];
 }) {
   const { uiPrefs, updateUiPrefs } = hud;
-  const pushToast = useAppStore((s) => s.pushToast);
-  const isFullscreen = typeof document !== 'undefined' && Boolean(document.fullscreenElement);
+  const [isFullscreen, setIsFullscreen] = useState(
+    () => typeof document !== 'undefined' && Boolean(document.fullscreenElement),
+  );
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const syncFullscreen = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    syncFullscreen();
+    document.addEventListener('fullscreenchange', syncFullscreen);
+    return () => document.removeEventListener('fullscreenchange', syncFullscreen);
+  }, []);
   return (
     <div className="rounded-[4px] border border-[#363D48] bg-[#191C22]/75 p-[18px] flex flex-col gap-[14px]">
       <h3 className="text-[14.5px] font-bold text-[#EFF4F8]">UI 设置/操作设置</h3>
@@ -187,7 +195,7 @@ export function HudSettings({ hud, onClearCustomUi }: {
           type="button"
           onClick={() => {
             onClearCustomUi?.();
-            pushToast('info', '已清除自定义 UI 图层', 2400, 'hud:clear-custom-ui');
+            useAppStore.getState().pushToast('info', '已清除自定义 UI 图层', 2400, 'hud:clear-custom-ui');
           }}
           className="h-[32px] rounded-[3px] border border-[#495160] bg-[#2C313A] hover:border-[#6A7688] text-[12.2px] text-[#E6ECF2] transition-colors cursor-pointer"
         >

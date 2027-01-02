@@ -216,7 +216,7 @@ describe('WT-43 Legacy P0 & P1 Regressions Suite', () => {
             isLocalSlowdownActive: false,
             engineBackend: 'fallback-kinematic',
           }}
-          minimapVisibility={2}
+          assistInfoEnhanced
           onSupplyModalChange={onSupplyModalChange}
           onPlayerAction={onPlayerAction}
         />,
@@ -348,7 +348,7 @@ describe('WT-43 Legacy P0 & P1 Regressions Suite', () => {
             isLocalSlowdownActive: false,
             engineBackend: 'fallback-kinematic',
           }}
-          minimapVisibility={2}
+          assistInfoEnhanced
         />,
       );
 
@@ -452,13 +452,13 @@ describe('WT-43 Legacy P0 & P1 Regressions Suite', () => {
       expect(RM_42MM_SPEED_LIMIT_MPS).toBe(16.5);
       expect(RM_17MM_SPEED_LIMIT_MPS).toBe(25.0);
 
-      expect(formatReticleTelemetry({ robotId: 1, ammoRemaining: 10, ammoReserve: 0 }, 16.5).overspeed).toBe(false);
-      expect(formatReticleTelemetry({ robotId: 1, ammoRemaining: 10, ammoReserve: 0 }, 16.6).overspeed).toBe(true);
-      expect(formatReticleTelemetry({ robotId: 101, ammoRemaining: 10, ammoReserve: 0 }, 17.0).overspeed).toBe(true);
+      expect(formatReticleTelemetry({ robotId: 1, ammoRemaining: 10 }, 16.5).overspeed).toBe(false);
+      expect(formatReticleTelemetry({ robotId: 1, ammoRemaining: 10 }, 16.6).overspeed).toBe(true);
+      expect(formatReticleTelemetry({ robotId: 101, ammoRemaining: 10 }, 17.0).overspeed).toBe(true);
 
-      expect(formatReticleTelemetry({ robotId: 3, ammoRemaining: 50, ammoReserve: 0 }, 24.9).overspeed).toBe(false);
-      expect(formatReticleTelemetry({ robotId: 3, ammoRemaining: 50, ammoReserve: 0 }, 25.0).overspeed).toBe(false);
-      expect(formatReticleTelemetry({ robotId: 103, ammoRemaining: 50, ammoReserve: 0 }, 25.1).overspeed).toBe(true);
+      expect(formatReticleTelemetry({ robotId: 3, ammoRemaining: 50 }, 24.9).overspeed).toBe(false);
+      expect(formatReticleTelemetry({ robotId: 3, ammoRemaining: 50 }, 25.0).overspeed).toBe(false);
+      expect(formatReticleTelemetry({ robotId: 103, ammoRemaining: 50 }, 25.1).overspeed).toBe(true);
     });
   });
 

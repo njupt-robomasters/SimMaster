@@ -2,7 +2,7 @@
 import { act, Profiler } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { MatchStage, MinimapVisibilityMode, type RobotControllerActionSpec } from '@/contracts';
+import { MatchStage, type RobotControllerActionSpec } from '@/contracts';
 import { DEFAULT_TOUCH_SENSITIVITY, InputAdapter } from '@/input';
 import { RefereeEngine2027 } from '@/sim/referee/RefereeEngine2027';
 import { useAppStore } from '@/store';
@@ -279,7 +279,7 @@ describe('Issue #97 — Unified Tablet/Phone Touch Controls, Hot-Path Perf & Res
             : r,
       ),
     };
-    const rules = { minimapVisibility: MinimapVisibilityMode.Both, allowRobotUpright: true };
+    const rules = { assistInfoEnhanced: true, allowRobotUpright: true };
     const heavyOn3 = handheldAccess(customHeavyOnInfantrySlot, derivePlayerView(customHeavyOnInfantrySlot, true, 'red', 3), rules, false);
     const lightOn1 = handheldAccess(customHeavyOnInfantrySlot, derivePlayerView(customHeavyOnInfantrySlot, true, 'red', 1), rules, false);
     expect(heavyOn3.refereeButtons.ammo.label).toBe('I');

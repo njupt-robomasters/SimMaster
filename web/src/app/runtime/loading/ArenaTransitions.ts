@@ -417,7 +417,7 @@ export class ArenaTransitions {
       const rawNextCamMode: CameraMode = params.initialCameraMode ?? (effectiveRobotId > 0 ? 1 : 3);
       const isSpectator = effectiveRobotId <= 0;
       const nextCamMode = isCameraModeAllowed(rawNextCamMode, {
-        isSpectator, hasSpectatorTarget: false, allowExtraCameras: useAppStore.getState().lobbyRules.allowExtraCameras,
+        isSpectator, hasSpectatorTarget: false, allowExtraCameras: useAppStore.getState().lobbyRules.assistInfoEnhanced,
       }) ? rawNextCamMode : isSpectator ? 3 : 1;
       const options = params.joiningRoomCode ? { minResetSequence: this.deps.multiplayer.getArenaEpoch() }
         : params.slotVehicles ? { slotVehicles: params.slotVehicles } : undefined;

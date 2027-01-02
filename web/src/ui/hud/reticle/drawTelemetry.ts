@@ -63,9 +63,9 @@ export function drawTelemetry(
   ctx: CanvasRenderingContext2D,
   cx: number,
   cy: number,
-  { speedLabel, speedText, overspeed, ammoLabel, ammoText, ammoAlert, reserveText }: ReticleTelemetryDisplay,
+  { speedLabel, speedText, overspeed, ammoLabel, ammoText, ammoAlert }: ReticleTelemetryDisplay,
 ) {
-  const boxLayout = computeReticleBoxLayout(cx, cy, reserveText !== null);
+  const boxLayout = computeReticleBoxLayout(cx, cy, false);
   drawReticleTelemetryBox(ctx, cx, cy, boxLayout);
 
   ctx.save();
@@ -91,11 +91,5 @@ export function drawTelemetry(
   ctx.font = RETICLE_NUMERIC_FONT;
   ctx.fillStyle = ammoAlert ? RETICLE_ALERT_COLOR : RETICLE_VALUE_COLOR;
   ctx.fillText(ammoText, boxLayout.textCenterX, boxLayout.rows.ammoValueY);
-
-  if (reserveText !== null && boxLayout.rows.reserveValueY !== null) {
-    ctx.font = RETICLE_RESERVE_FONT;
-    ctx.fillStyle = RETICLE_RESERVE_COLOR;
-    ctx.fillText(reserveText, boxLayout.textCenterX, boxLayout.rows.reserveValueY);
-  }
   ctx.restore();
 }

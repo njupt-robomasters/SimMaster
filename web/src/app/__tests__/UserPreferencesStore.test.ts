@@ -555,9 +555,19 @@ describe('Task 2: Novice Mouse-Only UX P0/P1 Sweep', () => {
       expect(useAppStore.getState().openOverlays.playerSettings).toBe(true);
       unmount();
 
-      // Player FPV mode: [O] 补给, [H] 兑换, [M] 大地图 are genuine clickable <button>s
+      // Player FPV mode: [O] 补给, [H] 兑换, [M] 大地图 are genuine clickable <button>s backed by explicit callbacks (no fake KeyboardEvents)
+      const onOpenSupply = vi.fn();
+      const onOpenExchange = vi.fn();
+      const onToggleBigMap = vi.fn();
       const fpvStrip = mount(
-        React.createElement(ControlHintStrip, { context: 'arena', cameraMode: 1, isSpectator: false }),
+        React.createElement(ControlHintStrip, {
+          context: 'arena',
+          cameraMode: 1,
+          isSpectator: false,
+          onOpenSupply,
+          onOpenExchange,
+          onToggleBigMap,
+        }),
       );
       for (const attr of ['supply', 'exchange', 'bigmap', 'player-settings']) {
         const btn = fpvStrip.querySelector<HTMLButtonElement>(`[data-hint-chip="${attr}"]`);
@@ -569,7 +579,10 @@ describe('Task 2: Novice Mouse-Only UX P0/P1 Sweep', () => {
         fpvStrip.querySelector<HTMLButtonElement>('[data-hint-chip="exchange"]')!.click();
         fpvStrip.querySelector<HTMLButtonElement>('[data-hint-chip="bigmap"]')!.click();
       });
-      expect(capturedCodes).toEqual(['KeyO', 'KeyH', 'KeyM']);
+      expect(onOpenSupply).toHaveBeenCalledTimes(1);
+      expect(onOpenExchange).toHaveBeenCalledTimes(1);
+      expect(onToggleBigMap).toHaveBeenCalledTimes(1);
+      expect(capturedCodes).toEqual([]);
       unmount();
 
       // MinimapOverlay ⤢ button opens BigMapOverlay via OfficialAuxPanelsHost
@@ -582,7 +595,7 @@ describe('Task 2: Novice Mouse-Only UX P0/P1 Sweep', () => {
           React.createElement(MinimapOverlay, {
             snapshot: snap,
             viewerTeam: 'red',
-            minimapVisibility: 2,
+            assistInfoEnhanced: true,
             robots: [],
             onToggleBigMap: () => toggleBigMapRef.current?.(),
           }),
@@ -599,7 +612,7 @@ describe('Task 2: Novice Mouse-Only UX P0/P1 Sweep', () => {
       act(() => {
         expandMapBtn!.click();
       });
-      expect(capturedCodes).toEqual(['KeyO', 'KeyH', 'KeyM']);
+      expect(capturedCodes).toEqual([]);
       expect(mapHost.querySelector('[data-official-aux-panel="map"]')).not.toBeNull();
 
       // Mutual exclusion: [data-room-popover] present dismisses BigMapOverlay
@@ -728,7 +741,7 @@ describe('Task 2: Novice Mouse-Only UX P0/P1 Sweep', () => {
       React.createElement(BigMapOverlay, {
         snapshot: snap,
         viewerTeam: 'red',
-        minimapVisibility: 2,
+        assistInfoEnhanced: true,
         robots: [],
         onClose: closeBigMap,
       }),
@@ -808,7 +821,7 @@ describe('Task 2: Novice Mouse-Only UX P0/P1 Sweep', () => {
     );
     const settleText = document.body.querySelector('[data-settlement-overlay]')?.textContent ?? '';
     expect(settleText).toContain('第 2/3 局');
-    expect(settleText).toContain('本局用时');
+    expect(settleText).toContain('比赛用时');
     expect(settleText).not.toContain('Round Duration');
     unmount();
 

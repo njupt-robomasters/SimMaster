@@ -67,7 +67,7 @@ it('skips unchanged map paints but tracks ownership and retires controlled ping 
   const context = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
   const snapshot = session.getLatestMatchSnapshot();
   const pings = [{ id: 1, x: 3, y: 5, team: 'red' as const, createdAtMs: Date.now(), ttlMs: 400 }];
-  const props = { viewerTeam: 'red' as const, minimapVisibility: 1, robots: [], pings, onPing: vi.fn() };
+  const props = { viewerTeam: 'red' as const, assistInfoEnhanced: false, robots: [], pings, onPing: vi.fn() };
   act(() => root.render(<MinimapOverlay {...props} snapshot={snapshot} />));
   expect(context).toHaveBeenCalledTimes(1);
   const copy = { ...snapshot, territories: snapshot.territories.map((t) => ({ ...t })) };
@@ -91,8 +91,9 @@ it('skips unchanged map paints but tracks ownership and retires controlled ping 
 it('refreshes the score plates and opens editors with the current values and permissions', () => {
   const state = useAppStore.getState();
   const snapshot = session.getLatestMatchSnapshot();
-  const show = (next: typeof snapshot, canManageRoom = true) => act(() => {
+  const show = (next: typeof snapshot, canManageRoom = true, assistInfoEnhanced = true) => act(() => {
     root.render(<TopScoreboardBar snapshot={next} viewerTeam="red" localRobotId={3} collapsed={false}
+      assistInfoEnhanced={assistInfoEnhanced}
       renderStats={state.renderStats} perf={state.perfStats} onToggleCollapse={vi.fn()} canManageRoom={canManageRoom} />);
   });
   const open = (selector: string) => {
@@ -113,7 +114,7 @@ it('refreshes the score plates and opens editors with the current values and per
   expect(open('[data-base-metric-bar="red"]')).toBe('1234');
   expect(open('[data-outpost-bar="red"] [title]')).toBe('420');
   expect(open('[data-economy-fortress-bar]')).toBe('871');
-  show(next, false);
+  show(next, false, false);
   expect(open('[data-economy-fortress-bar]')).toBeUndefined();
   expect(document.querySelector('[data-hidden-gold-eye="blue"]')).not.toBeNull();
 });

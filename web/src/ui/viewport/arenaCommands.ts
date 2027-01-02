@@ -58,23 +58,16 @@ export function handleScoreEdit(target: ScoreboardEditTarget, value: number, ext
   const st = useAppStore.getState();
   if (st.commands.editScoreboardField) {
     st.commands.editScoreboardField(target, value, extra);
-  } else if (target === 'rounds') {
-    st.commands.applyRefereeCommand?.('set-rounds', value, extra);
-  } else if (target === 'red-gold') {
-    st.commands.applyRefereeCommand?.('add-gold', 1, value - (st.matchSnapshot?.redGold ?? 0));
-  } else if (target === 'blue-gold') {
-    st.commands.applyRefereeCommand?.('add-gold', 2, value - (st.matchSnapshot?.blueGold ?? 0));
-  } else {
-    st.commands.applyRefereeCommand?.(`set-${target}`, undefined, value);
+    return;
   }
-  if (!st.commands.editScoreboardField && !st.commands.applyRefereeCommand) {
-    const notice = formatRefereeNotice(
-      target === 'rounds' ? 'set-rounds' : `set-${target}`,
-      target === 'rounds' ? value : undefined,
-      target === 'rounds' ? extra : value,
-      { language: st.language },
-    );
-    if (notice) st.pushToast(notice.kind, notice.message, notice.durationMs ?? 3000, notice.dedupeKey);
+  if (target === 'rounds') {
+    handleRefereeAction('set-rounds', value, extra);
+  } else if (target === 'red-gold') {
+    handleRefereeAction('add-gold', 1, value - (st.matchSnapshot?.redGold ?? 0));
+  } else if (target === 'blue-gold') {
+    handleRefereeAction('add-gold', 2, value - (st.matchSnapshot?.blueGold ?? 0));
+  } else {
+    handleRefereeAction(`set-${target}`, undefined, value);
   }
 }
 

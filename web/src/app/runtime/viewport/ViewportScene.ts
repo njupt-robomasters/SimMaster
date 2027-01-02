@@ -1,6 +1,7 @@
 import type {
   ArenaId, IRenderBackend, RenderBackendId, RenderFrameState, RenderQualityConfig, RenderStats, VenueId,
 } from '@/contracts';
+import { shouldShowOverheadHealthBars } from '@/contracts/CameraPermissions';
 import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import { offlineLogger } from '@/logging';
 import { computeMenuOrbitPose } from '@/sim';
@@ -266,10 +267,11 @@ export class ViewportScene {
 
   drawMatch(
     frame: RenderFrameState,
-    st: Pick<AppStoreState, 'renderQuality' | 'lobbyRules' | 'currentRoom' | 'arenaId'>,
+    st: Pick<AppStoreState, 'renderQuality' | 'lobbyRules' | 'currentRoom' | 'arenaId' | 'selectedTeam' | 'selectedRobotId'>,
     orientation: ViewportVideoOrientation,
   ): void {
     if (this.arenaSwitchInFlight) return;
+    const isSpectator = st.selectedTeam === 'spectator' || st.selectedRobotId <= 0;
     const frameToRender = applyVideoOrientationToFrame(
       {
         ...frame,
@@ -278,8 +280,11 @@ export class ViewportScene {
           : {}),
         quality: {
           ...st.renderQuality,
-          showOverheadHealthBars:
-            st.renderQuality.showOverheadHealthBars && st.lobbyRules.allowOverheadHealthBars,
+          showOverheadHealthBars: shouldShowOverheadHealthBars({
+            isSpectator,
+            renderQualityEnabled: st.renderQuality.showOverheadHealthBars,
+            assistInfoEnhanced: st.lobbyRules.assistInfoEnhanced,
+          }),
         },
       },
       orientation,

@@ -3,7 +3,7 @@ import { Play } from 'lucide-react';
 import { preferredRoomName, rememberRoomName, savedRoomName } from '@/app/roomNamePreferences';
 import { CONTROL_RULES, VISION_RULES } from '@/ui/arena/room/fairnessRules';
 import { RoomNameInput } from '@/ui/arena/room/RoomNameInput';
-import { getDefaultLobbyRulesForMode, type ArenaId, type MinimapVisibilityMode } from '@/contracts';
+import { getDefaultLobbyRulesForMode, type ArenaId } from '@/contracts';
 import { useI18n } from '@/i18n';
 import { useMobileArena } from '@/mobileArena';
 import './handheldMenus.css';
@@ -20,7 +20,6 @@ import {
   TacticalToggleRow,
   type ChamferAccent,
 } from '@/ui/common';
-import { minimapOptions } from '@/ui/hud/utils/minimapMath';
 import { useMinimapImageUrl } from '@/ui/hud/useMinimapImageUrl';
 
 type MatchNetworkMode = 'solo' | 'multiplayer';
@@ -384,21 +383,7 @@ export function SoloSetupPanel() {
                 <div className="my-2.5 border-t border-[#22344D]" />
 
                 <div className="text-[12px] font-semibold text-[#EEF4FC] pb-1">
-                  {isEn ? 'Vision Assist' : '视野增强'}
-                </div>
-                <div className="flex items-center justify-between gap-3 py-1.5 border-b border-[#1D2D42]/80">
-                  <span className="text-[12px] text-[#B4C6DA] shrink-0">
-                    {isEn ? 'Minimap' : '小地图'}
-                  </span>
-                  <div className="w-[240px] max-w-full">
-                    <SegmentedControl<MinimapVisibilityMode>
-                      fullWidth
-                      size="xs"
-                      value={lobbyRules.minimapVisibility}
-                      options={minimapOptions(t)}
-                      onChange={(minimapVisibility) => patchLobbyRules({ minimapVisibility })}
-                    />
-                  </div>
+                  {t('web.room.visibilitySection')}
                 </div>
                 {VISION_RULES.map((rule, idx) => (
                   <TacticalToggleRow

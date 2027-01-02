@@ -318,13 +318,13 @@ describe('RemoteRobotSyncAdapter & Cross-End Joint/Pose Interop', () => {
         roomCode: '112233',
         rules: {
           allowDirectControl: false,
-          allowExtraCameras: true,
+          assistInfoEnhanced: true,
         },
       },
     });
     const decodedMeta = decodeEnvelope(metaWire);
     expect(decodedMeta.roomMeta?.rules?.allowDirectControl).toBe(false);
-    expect(decodedMeta.roomMeta?.rules?.allowExtraCameras).toBe(true);
+    expect(decodedMeta.roomMeta?.rules?.assistInfoEnhanced).toBe(true);
     const reEncodedMeta = decodeEnvelope(encodeEnvelope({ roomMeta: decodedMeta.roomMeta }));
     expect(reEncodedMeta.roomMeta).toEqual(decodedMeta.roomMeta);
 

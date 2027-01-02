@@ -1,6 +1,5 @@
 import { Lock } from 'lucide-react';
-import type { ArenaId, LobbyRules, MinimapVisibilityMode } from '@/contracts';
-import { minimapOptions } from '@/ui/hud/utils/minimapMath';
+import type { ArenaId, LobbyRules } from '@/contracts';
 import { useI18n } from '@/i18n';
 import { TacticalToggleSwitch } from '../arenaTheme';
 import { CONTROL_RULES, VISION_RULES } from './fairnessRules';
@@ -100,21 +99,6 @@ export function RoomFairnessSection({
           {t('web.room.visibilitySection')}
         </div>
         <div className="space-y-1">
-          <div className="flex flex-wrap items-center justify-between gap-2 px-2 py-1.5 rounded-[5px] border border-[#1E3148] bg-[#0F1B2C]/75">
-            <span className="text-[11.3px] text-[#C2D4E8] shrink-0">
-              {t('web.room.ruleMinimap')}
-            </span>
-            <div className="w-[228px] max-w-full">
-              <EnclosedSegmentedControl<MinimapVisibilityMode>
-                height={24}
-                value={rules.minimapVisibility}
-                options={minimapOptions(t, !canManageRoom)}
-                onChange={(minimapVisibility) => {
-                  if (canManageRoom) onRulePatch({ minimapVisibility });
-                }}
-              />
-            </div>
-          </div>
           {VISION_RULES.map((row) => (
             <div
               key={row.key} data-room-rule={row.key}

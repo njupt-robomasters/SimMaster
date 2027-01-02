@@ -159,10 +159,11 @@ describe('RobotPrecisionRefereeMenu & Custom Performance Override HUD Hiding', (
     open(107);
     expect(button('yellow-card').title).toBe('底盘断电 2s');
     expect(button('yellow-card').textContent).not.toContain('5s');
+    // Yellow card responds ONLY to left-click (right-click ignored to prevent misclicks)
     const right = new MouseEvent('contextmenu', { button: 2, bubbles: true, cancelable: true });
     act(() => { button('yellow-card').dispatchEvent(right); });
-    expect(right.defaultPrevented).toBe(true);
-    expect(bubble).not.toHaveBeenCalled();
+    expect(action).not.toHaveBeenCalled();
+    act(() => { button('yellow-card').click(); });
     expect(action).toHaveBeenCalledExactlyOnceWith('yellow-card', 107);
     action.mockClear();
     open(3);
@@ -368,6 +369,7 @@ describe('RobotPrecisionRefereeMenu & Custom Performance Override HUD Hiding', (
         React.createElement(ScoreboardPopovers, {
           snapshot,
           canManageRoom: true,
+          canInspectTelemetry: true,
           localRobotId: 3,
           hoverInfo: { meta: red3Meta, pos: { left: 100, top: 100 } },
           ctxMenu: null,

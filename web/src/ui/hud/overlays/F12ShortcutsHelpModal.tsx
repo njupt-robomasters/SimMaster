@@ -5,12 +5,11 @@ interface F12ShortcutsHelpModalProps {
   hudScale?: number;
 }
 
-export function F12ShortcutsHelpModal({ arenaId, hudScale = 1 }: F12ShortcutsHelpModalProps) {
-  const damage = arenaId === 'rmuc2027_7v7' ? '总伤害量和发射飞镖数' : '总伤害量';
+export function F12ShortcutsHelpModal({ arenaId: _arenaId, hudScale = 1 }: F12ShortcutsHelpModalProps) {
   const shortcuts = [
     ['P', '设置面板，可设置客户端ID、鼠标灵敏度、自定义数据、准星等'],
     ['~', '显示机器人模块状态、各项扣血值及所占比例等'],
-    ['Tab', `显示比赛中双方的机器人状态、性能体系属性、等级血量、${damage}等信息`],
+    ['Tab', '显示比赛中双方的机器人状态、性能体系属性、等级血量、总伤害量等信息'],
     ['O / I', '加弹界面，需要识别补给区RFID卡'],
   ];
 

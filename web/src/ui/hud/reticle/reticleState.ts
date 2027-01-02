@@ -26,7 +26,6 @@ export interface ReticleTelemetryDisplay {
   ammoValue: number;
   ammoText: string;
   ammoAlert: boolean;
-  reserveText: string | null;
 }
 
 export const RETICLE_HEAT_NORMAL_COLOR = '#91F2D2';
@@ -85,15 +84,14 @@ function speedDisplay(
   return { speedText: speed.toFixed(1), overspeed: speed > launcherSpeedLimitMps(robot) };
 }
 
-/** Formats official FPV right-flank muzzle velocity, allowed ammo & Fortress reserve ammo (+N). */
+/** Formats official FPV right-flank muzzle velocity & allowed ammo (Fortress reserve +N lives exclusively in bottom-left Buff strip). */
 export function formatReticleTelemetry(
-  robot: Pick<MatchRobotSnapshot, 'robotId' | 'launcherCaliberMm' | 'ammoRemaining' | 'ammoReserve'> | undefined,
+  robot: Pick<MatchRobotSnapshot, 'robotId' | 'launcherCaliberMm' | 'ammoRemaining'> | undefined,
   muzzleSpeedMps: number,
   isMatchFinished = false,
 ): ReticleTelemetryDisplay {
   const { speedText, overspeed } = speedDisplay(robot, muzzleSpeedMps);
   const ammoValue = isMatchFinished ? 0 : Math.trunc(robot?.ammoRemaining ?? 0);
-  const reserveValue = isMatchFinished ? 0 : Math.max(0, Math.trunc(robot?.ammoReserve ?? 0));
 
   return {
     speedLabel: '射击初速度',
@@ -103,7 +101,6 @@ export function formatReticleTelemetry(
     ammoValue,
     ammoText: String(ammoValue),
     ammoAlert: ammoValue <= 0,
-    reserveText: reserveValue > 0 ? `+${reserveValue}` : null,
   };
 }
 
@@ -122,10 +119,19 @@ export function shouldShowReticleFireLock(
   return robot.fireLockRemainingSeconds > 0;
 }
 
-export function computeReticleFireLock(robot: MatchRobotSnapshot | undefined, isMatchFinished = false) {
+export function computeReticleFireLock(
+  robot: MatchRobotSnapshot | undefined,
+  isMatchFinished = false,
+  durationSeconds?: number,
+) {
   const locked = shouldShowReticleFireLock(robot, isMatchFinished);
   const remaining = locked ? Math.max(0, robot?.fireLockRemainingSeconds ?? 0) : 0;
-  return { locked, tenths: locked ? Math.max(1, Math.round(remaining * 10)) : 0, seconds: Math.ceil(remaining) };
+  return {
+    locked,
+    tenths: locked ? Math.max(1, Math.round(remaining * 10)) : 0,
+    seconds: Math.ceil(remaining),
+    durationSeconds,
+  };
 }
 
 export type ReticleFireLock = ReturnType<typeof computeReticleFireLock>;
@@ -142,13 +148,6 @@ export function areHeatReticlePropsEqual(
     prev.language !== next.language ||
     prev.autoAimFovPreviewDeg !== next.autoAimFovPreviewDeg ||
     prev.cameraVerticalFovDeg !== next.cameraVerticalFovDeg
-  ) {
-    return false;
-  }
-  if (
-    next.previewAimbotCamera &&
-    (prev.aimbotExposureEv !== next.aimbotExposureEv ||
-      prev.aimbotExposureMs !== next.aimbotExposureMs)
   ) {
     return false;
   }
@@ -171,7 +170,6 @@ export function areHeatReticlePropsEqual(
     prevHeatState.tier === nextHeatState.tier &&
     prevHeatState.isHeatExceeded === nextHeatState.isHeatExceeded &&
     Math.trunc(pr.ammoRemaining) === Math.trunc(nr.ammoRemaining) &&
-    Math.max(0, Math.trunc(pr.ammoReserve)) === Math.max(0, Math.trunc(nr.ammoReserve)) &&
     pr.isHeatLocked === nr.isHeatLocked &&
     pr.isAlive === nr.isAlive &&
     pr.isRedCardEjected === nr.isRedCardEjected &&

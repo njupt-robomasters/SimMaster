@@ -35,7 +35,7 @@ import {
 import { ScoreboardPopovers } from './scoreboard/ScoreboardPopovers';
 import { RefereeControls } from './scoreboard/RefereeControls';
 
-export { deriveCanInspectRobotTelemetry, deriveCanInspectRobotHover } from './scoreboard/bar/scoreboardState';
+export { deriveCanInspectRobotTelemetry } from './scoreboard/bar/scoreboardState';
 
 export interface TopScoreboardBarProps {
   snapshot: MatchSnapshot;
@@ -58,7 +58,7 @@ export interface TopScoreboardBarProps {
   onMemberAction?: ArenaHudRootProps['onMemberAction'];
   canManageRoom?: boolean;
   topLeftSlot?: React.ReactNode;
-  showEnemyInfo?: boolean;
+  assistInfoEnhanced?: boolean;
   showTopRightStats?: boolean;
   hudScale?: number;
   controlZones?: readonly ControlZoneDisplayItem[];
@@ -193,7 +193,7 @@ function areTopScoreboardPropsEqual(prev: TopScoreboardBarProps, next: TopScoreb
     prev.onMemberAction !== next.onMemberAction ||
     prev.canManageRoom !== next.canManageRoom ||
     prev.topLeftSlot !== next.topLeftSlot ||
-    prev.showEnemyInfo !== next.showEnemyInfo ||
+    prev.assistInfoEnhanced !== next.assistInfoEnhanced ||
     prev.showTopRightStats !== next.showTopRightStats ||
     prev.hudScale !== next.hudScale ||
     prev.controlZones !== next.controlZones
@@ -229,7 +229,7 @@ export const TopScoreboardBar = React.memo(function TopScoreboardBar({
   onMemberAction,
   canManageRoom = true,
   topLeftSlot,
-  showEnemyInfo = false,
+  assistInfoEnhanced = true,
   showTopRightStats = true,
   hudScale = 1,
   controlZones,
@@ -245,14 +245,14 @@ export const TopScoreboardBar = React.memo(function TopScoreboardBar({
   const resolvedIsSpectator = resolveSpectator(isSpectator, localRobotId, viewerTeam);
   const resolvedLocalRobotId = resolvedIsSpectator ? null : (localRobotId ?? attachedRobotId);
   const canInspectTelemetry = deriveCanInspectRobotTelemetry({
-    canManageRoom,
+    assistInfoEnhanced,
     isSpectator: resolvedIsSpectator,
     viewerTeam,
     localRobotId,
   });
   const dispatchReferee = onRefereeAction ?? onRefereeCommand;
 
-  const canSeeBoth = viewerTeam === 'spectator' || showEnemyInfo || canManageRoom;
+  const canSeeBoth = resolvedIsSpectator || assistInfoEnhanced;
   const canSeeRed = canSeeBoth || viewerTeam === 'red';
   const canSeeBlue = canSeeBoth || viewerTeam === 'blue';
   const resolved3v3Zones = is3v3 ? derive3v3ControlZones(snapshot, controlZones) : [];

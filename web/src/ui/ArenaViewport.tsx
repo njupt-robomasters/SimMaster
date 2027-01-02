@@ -1,7 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { canUseOperatorRune } from '@/app/runtime/PlayerEligibility';
 import { derivePenaltyScreenState, playerScreenMask } from '@/app/runtime/PlayerScreen';
-import { isMatchCountdown, MatchStage, MinimapVisibilityMode } from '@/contracts';
+import { isMatchCountdown, MatchStage } from '@/contracts';
 import { MobileRotationPrompt, useMobileArenaSession } from '@/mobileArena';
 import { togglePlatformFullscreen } from '@/app/PlatformShellAdapter';
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
@@ -58,8 +58,7 @@ export function ArenaViewport({ blockingSplash = false, assetProgressVisible = f
   const selectedTeam = useAppStore((s) => s.selectedTeam);
   const allowDirectControl = useAppStore((s) => s.lobbyRules.allowDirectControl);
   const allowDebugMode = useAppStore((s) => s.lobbyRules.allowDebugMode);
-  const allowExtraCameras = useAppStore((s) => s.lobbyRules.allowExtraCameras);
-  const minimapVisibility = useAppStore((s) => s.lobbyRules.minimapVisibility);
+  const assistInfoEnhanced = useAppStore((s) => s.lobbyRules.assistInfoEnhanced);
   const visibility = useViewportVisibility();
   const { arenaId, keepCanvasOpaque } = visibility;
 
@@ -169,6 +168,8 @@ export function ArenaViewport({ blockingSplash = false, assetProgressVisible = f
 
   const liveHudResetRef = useRef<(() => void) | null>(null);
   const livePushNoticeRef = useRef<((message: string, tone?: HudNoticeEntry['tone']) => void) | null>(null);
+  const toggleBigMapRef = useRef<(() => void) | null>(null);
+  const handleToggleBigMap = useCallback(() => toggleBigMapRef.current?.(), []);
   const pushNotice = useCallback((message: string, tone?: HudNoticeEntry['tone']) => {
     livePushNoticeRef.current?.(message, tone);
   }, []);
@@ -321,6 +322,7 @@ export function ArenaViewport({ blockingSplash = false, assetProgressVisible = f
             supplyModal={supplyModal}
             onSupplyModalChange={setSupplyModal}
             onBigMapOpenChange={setBigMapOpen}
+            toggleBigMapRef={toggleBigMapRef}
             onOpenPlayerSettings={panels.openPlayerSettings}
             onAttachRobot={isSpectator ? camera.attachRobot : undefined}
             roomPanel={roomPanel}
@@ -356,12 +358,16 @@ export function ArenaViewport({ blockingSplash = false, assetProgressVisible = f
                 canJump={activeRobotCapabilities.canJump}
                 hasFold={activeRobotCapabilities.hasFold}
                 hasLegs={activeRobotCapabilities.hasLegs}
-                allowBigMap={minimapVisibility !== MinimapVisibilityMode.Off}
+                allowBigMap
                 showCameraPills
-                allowExtraCameras={allowExtraCameras}
+                allowExtraCameras={assistInfoEnhanced}
                 isMcuMode={isMcuMode}
                 vt13Open={openOverlays.vt13}
                 onSelectCameraMode={handleSelectCameraMode}
+                onOpenSupply={panels.shortcuts.onTouchSupply}
+                onOpenExchange={panels.shortcuts.onOpenRemoteExchange}
+                onToggleBigMap={handleToggleBigMap}
+                onNextSpectatorTarget={camera.cycleSpectatorTarget}
                 onOpenVt13={toggleArenaVt13}
                 onToggleFullscreen={togglePlatformFullscreen}
                 onOpenMenu={toggleArenaSettings}

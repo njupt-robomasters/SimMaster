@@ -2,7 +2,7 @@
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  MatchStage, MinimapVisibilityMode as Mode, type MatchRobotSnapshot, type MatchSnapshot,
+  MatchStage, type MatchRobotSnapshot, type MatchSnapshot,
 } from '@/contracts';
 import { RefereeEngine2027 } from '@/sim/referee/RefereeEngine2027';
 import { RefereeBuffKind, REMOTE_AMMO_AMOUNT } from '@/sim/referee/RuleSet2027';
@@ -60,7 +60,7 @@ function Arena({ manager = false, phone = true, portrait = false }) {
       handheld={navigation} snapshot={snapshot} viewerTeam={team} localRobotId={player.isSpectator ? null : id}
       cameraMode={1} isSpectator={player.isSpectator} isMultiplayer canManageRoom={manager}
       renderStats={state().renderStats} perf={state().perfStats}
-      showEnemyInfo={lobbyRules.showEnemyInfo} minimapVisibility={lobbyRules.minimapVisibility}
+      assistInfoEnhanced={lobbyRules.assistInfoEnhanced}
       minimapRobots={[
         { robotId: 3, team: 'red', x: 4, y: 1, yawRad: 0, isAlive: true },
         { robotId: 103, team: 'blue', x: -4, y: -1, yawRad: 1, isAlive: true },
@@ -91,7 +91,7 @@ beforeEach(() => {
   state().resetStore();
   useAppStore.setState({
     screen: 'arena', selectedTeam: 'red', selectedRobotId: 3, arenaId: initial.arenaId,
-    lobbyRules: { ...state().lobbyRules, allowRobotUpright: true, showEnemyInfo: false, minimapVisibility: Mode.TeamOnly },
+    lobbyRules: { ...state().lobbyRules, allowRobotUpright: true, assistInfoEnhanced: false },
     matchSnapshot: {
       ...initial,
       stage: MatchStage.InProgress,
@@ -220,10 +220,12 @@ describe('Handheld top bar, vitals and match controls', () => {
       act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); });
       expect(find('[data-handheld-map]')).toBeNull();
       await open('map');
-      rules({ minimapVisibility: Mode.Off });
-      expect(find('[data-handheld-map], [data-handheld-open="map"]')).toBeNull();
-      rules({ minimapVisibility: Mode.Both });
-      expect(find('[data-handheld-map]')).toBeNull();
+      rules({ assistInfoEnhanced: true });
+      expect(find('[data-handheld-map] [data-bigmap-robot="103"]')).not.toBeNull();
+      rules({ assistInfoEnhanced: false });
+      expect(find('[data-bigmap-robot="103"]')).toBeNull();
+      expect(find('[data-handheld-map] [data-bigmap-robot="3"]')).not.toBeNull();
+      await close();
     },
   );
 
@@ -234,7 +236,7 @@ describe('Handheld top bar, vitals and match controls', () => {
     expect(find('[data-handheld-roster="blue"]')?.textContent).not.toContain('520');
     expect(find('[data-handheld-follow]')).toBeNull();
     await close();
-    rules({ minimapVisibility: Mode.Off });
+    rules({ assistInfoEnhanced: false });
     act(() => useAppStore.setState({ selectedTeam: 'spectator', selectedRobotId: 0 }));
     expect(find('[data-handheld-vitals], [data-handheld-open="robot"]')).toBeNull();
     expect(refBtn('P')?.disabled).toBe(false);

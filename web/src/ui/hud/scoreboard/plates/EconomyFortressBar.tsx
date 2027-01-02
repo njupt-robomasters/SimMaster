@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useId } from 'react';
 import type { FortressState } from '../scoreboardHelpers';
 import { goldRegion, plateMenuHandler } from './plateInput';
 
@@ -77,6 +77,9 @@ export const OfficialEconomyFortressBarSvg = React.memo(function OfficialEconomy
   canEdit,
   onRightClickHalf,
 }: OfficialEconomyFortressBarSvgProps) {
+  const uid = useId();
+  const capGradId = `${uid}-econ-cap-grad`;
+  const coinGradId = `${uid}-econ-coin-grad`;
   const handleContextMenu = plateMenuHandler(canEdit, onRightClickHalf, goldRegion);
 
   return (
@@ -90,13 +93,13 @@ export const OfficialEconomyFortressBarSvg = React.memo(function OfficialEconomy
       aria-label={`红方金币 ${showRed ? redGold : '隐藏'} · 蓝方金币 ${showBlue ? blueGold : '隐藏'}`}
     >
       <defs>
-        <linearGradient id="econ-cap-grad" x1="0" y1="0.5" x2="1" y2="0.5">
+        <linearGradient id={capGradId} x1="0" y1="0.5" x2="1" y2="0.5">
           <stop offset="0%" stopColor="#66262C" stopOpacity="0.88" />
           <stop offset="44%" stopColor="#1A2029" stopOpacity="0.93" />
           <stop offset="56%" stopColor="#1A2029" stopOpacity="0.93" />
           <stop offset="100%" stopColor="#164E74" stopOpacity="0.88" />
         </linearGradient>
-        <radialGradient id="econ-coin-grad" cx="35%" cy="30%" r="70%">
+        <radialGradient id={coinGradId} cx="35%" cy="30%" r="70%">
           <stop offset="0%" stopColor="#FFF5B8" />
           <stop offset="68%" stopColor="#EAB33A" />
           <stop offset="100%" stopColor="#9B6816" />
@@ -109,13 +112,13 @@ export const OfficialEconomyFortressBarSvg = React.memo(function OfficialEconomy
       {/* Center dual economy capsule */}
       <polygon
         points="52,5 276,5 286,23 276,41 52,41 42,23"
-        fill="url(#econ-cap-grad)"
+        fill={`url(#${capGradId})`}
         stroke="rgba(158,182,206,0.60)"
         strokeWidth="1.35"
       />
 
       {/* Centered full-size golden R coin */}
-      <circle cx="164" cy="23" r="14.5" fill="url(#econ-coin-grad)" stroke="#FFE699" strokeWidth="1.5" />
+      <circle cx="164" cy="23" r="14.5" fill={`url(#${coinGradId})`} stroke="#FFE699" strokeWidth="1.5" />
       <circle cx="164" cy="23" r="11.6" fill="none" stroke="rgba(128,76,12,0.45)" strokeWidth="0.9" />
       <text
         x="164"

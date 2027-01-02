@@ -79,14 +79,11 @@ export interface RoomMemberMsg {
 }
 
 export interface LobbyRulesStateMsg {
-  allowExtraCameras?: boolean;
   allowManualSentryControl?: boolean;
   allowDirectControl?: boolean;
   allowRobotUpright?: boolean;
   allowDebugMode?: boolean;
-  minimapVisibility?: number;
-  allowOverheadHealthBars?: boolean;
-  showEnemyInfo?: boolean;
+  assistInfoEnhanced?: boolean;
 }
 
 export interface ParticipantNoticeMsg {

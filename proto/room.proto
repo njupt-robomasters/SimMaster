@@ -76,21 +76,21 @@ message StartingFormations {
 }
 
 message LobbyRulesState {
-  bool allow_extra_cameras = 1;
+  reserved 1, 6, 7, 8;
+  reserved "allow_extra_cameras", "minimap_visibility", "allow_overhead_health_bars", "show_enemy_info";
   bool allow_manual_sentry_control = 2;
   bool allow_direct_control = 3;
   bool allow_robot_upright = 4;
   bool allow_debug_mode = 5;
-  // Players (including hosts): 0 off, 1 allies only, 2 both teams. Spectators see both.
-  uint32 minimap_visibility = 6;
-  bool allow_overhead_health_bars = 7;
-  bool show_enemy_info = 8;
   reserved 9, 10, 11;
   reserved "unlock_all_controls", "allow_return_to_spawn";
   reserved 12 to 21;
   reserved "allow_auto_aim", "allow_all_strafe", "allow_all_jump", "allow_all_tunnel",
            "enforce_shooting_params", "forced_speed_range_mps", "forced_dispersion_meters",
            "enforce_chassis_power_limit", "super_cap_rule";
+  // Single room switch for enhanced assist info (3D overhead HP bars, both-team minimap,
+  // hover/top/Tab extra enemy info, TPV & free cameras). Spectators always see full enhanced view.
+  bool assist_info_enhanced = 22;
 }
 
 message RoomMeta {

@@ -195,6 +195,20 @@ export function HudRoomPanel({
       return;
     }
     if (!currentRoom) patchLobbyRules(patch);
+    if (!currentRoom && patch.allowManualSentryControl === false && !commands.updateLobbyRules) {
+      const st = useAppStore.getState();
+      if (st.selectedTeam !== 'spectator' && st.selectedRobotId > 0 && st.selectedRobotId % 100 === 7) {
+        const msg = st.language === 'en-US'
+          ? 'Manual sentry control was disabled; returned to spectator'
+          : '房间已关闭哨兵手动控制，已退出至观战席';
+        st.pushToast('warning', msg, 3200, 'room:sentry-manual-disabled');
+        if (st.commands.selectSeat) void st.commands.selectSeat(0, 1);
+        else {
+          st.setPlayerSelection({ team: 'spectator', robotId: 0 });
+          st.setCameraMode(3);
+        }
+      }
+    }
     void commands.updateLobbyRules?.({ ...lobbyRules, ...patch });
   };
 

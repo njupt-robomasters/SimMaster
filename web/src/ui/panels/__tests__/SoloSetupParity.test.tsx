@@ -152,10 +152,11 @@ describe('SoloSetupPanel (开始比赛) Native Parity & Clean Aesthetics', () =>
     expect(box.contains(heading)).toBe(false);
     expect(box.textContent).toContain('控制规则');
     expect(box.textContent).not.toContain('对战与控制规则');
-    expect(box.textContent).toContain('视野增强');
-    expect(box.textContent).toContain('小地图');
-    expect(box.textContent).toContain('头顶血条');
-    expect(box.textContent).toContain('显示敌方信息');
+    expect(box.textContent).toContain('视野与信息');
+    expect(box.textContent).toContain('辅助信息增强');
+    expect(box.textContent).not.toContain('小地图可见性');
+    expect(box.textContent).not.toContain('头顶血条');
+    expect(box.textContent).not.toContain('显示敌方信息');
   });
 
   it('resets ALL modified fairness rules to exact target defaults on arena or mode switches and resists idle multiplayer directory ticks', async () => {
@@ -169,18 +170,14 @@ describe('SoloSetupPanel (开始比赛) Native Parity & Clean Aesthetics', () =>
       const container = await mount(<SoloSetupPanel />);
       const fairnessBox = container.querySelector('[data-fairness-container]')!;
 
-      // Customize fairness toggles + minimap away from Solo 7V7 defaults
+      // Customize fairness toggles away from Solo 7V7 defaults
       for (const sw of Array.from(fairnessBox.querySelectorAll('button[role="switch"]'))) {
         await click(sw);
       }
-      const mapOff = Array.from(fairnessBox.querySelectorAll('button[role="tab"]')).find(
-        (b) => b.textContent?.trim() === '关闭',
-      )!;
-      await click(mapOff);
-      expect(useAppStore.getState().lobbyRules.minimapVisibility).toBe(0);
+      expect(useAppStore.getState().lobbyRules.assistInfoEnhanced).toBe(false);
       expect(useAppStore.getState().lobbyRules.allowManualSentryControl).toBe(false);
 
-      // Switching arena in Solo mode resets EVERY rule to Solo 3V3 defaults (minimap = 2)
+      // Switching arena in Solo mode resets EVERY rule to Solo 3V3 defaults (assistInfoEnhanced = true)
       const clickArena = (label: string) => {
         const btn = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.includes(label)) ?? null;
         return click(btn);
@@ -188,7 +185,7 @@ describe('SoloSetupPanel (开始比赛) Native Parity & Clean Aesthetics', () =>
       await clickArena('RMUL 2027 3V3 赛场');
       expect(useAppStore.getState().lobbyRules).toEqual(getDefaultLobbyRulesForMode('rmul2027_3v3', false));
 
-      // Customize again, then toggle 开放联机 -> resets EVERY rule to Online 3V3 defaults (minimap = 2)
+      // Customize again, then toggle 开放联机 -> resets EVERY rule to Online 3V3 defaults (assistInfoEnhanced = true)
       for (const sw of Array.from(fairnessBox.querySelectorAll('button[role="switch"]'))) {
         await click(sw);
       }
@@ -197,16 +194,16 @@ describe('SoloSetupPanel (开始比赛) Native Parity & Clean Aesthetics', () =>
       )!;
       await click(openMatchTab);
       expect(useAppStore.getState().lobbyRules).toEqual(getDefaultLobbyRulesForMode('rmul2027_3v3', true));
-      expect(useAppStore.getState().lobbyRules.minimapVisibility).toBe(2);
+      expect(useAppStore.getState().lobbyRules.assistInfoEnhanced).toBe(true);
 
       // Simulate an idle multiplayer directory refresh -> MUST NOT overwrite SoloSetupPanel's online rules back to Solo defaults!
       await act(async () => idleMp.refreshDiscovery());
       expect(useAppStore.getState().lobbyRules).toEqual(getDefaultLobbyRulesForMode('rmul2027_3v3', true));
 
-      // Switching 3V3 -> 7V7 in 开放联机 resets to Online 7V7 defaults (minimap = 2)
+      // Switching 3V3 -> 7V7 in 开放联机 resets to Online 7V7 defaults (assistInfoEnhanced = true)
       await clickArena('RMUC 2027 7V7 赛场');
       expect(useAppStore.getState().lobbyRules).toEqual(getDefaultLobbyRulesForMode('rmuc2027_7v7', true));
-      expect(useAppStore.getState().lobbyRules.minimapVisibility).toBe(2);
+      expect(useAppStore.getState().lobbyRules.assistInfoEnhanced).toBe(true);
     } finally {
       await act(async () => idleMp.dispose());
     }
@@ -263,13 +260,13 @@ describe('Full-Corner Toggle Switches & Segmented Controls (Zero Chamfer Clips)'
     const container = await mount(<SoloSetupPanel />);
 
     const switches = Array.from(container.querySelectorAll('button[role="switch"]'));
-    expect(switches).toHaveLength(6);
+    expect(switches).toHaveLength(4);
     for (const sw of switches) {
       expect(collectClipPaths(sw)).toEqual([]);
     }
 
     const tablists = Array.from(container.querySelectorAll('[role="tablist"]'));
-    expect(tablists.length).toBeGreaterThanOrEqual(2);
+    expect(tablists.length).toBeGreaterThanOrEqual(1);
     for (const tl of tablists) {
       expect(collectClipPaths(tl)).toEqual([]);
     }

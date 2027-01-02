@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
-import { MatchStage, MinimapVisibilityMode, type ArenaId, type MatchRobotSnapshot, type MatchSnapshot, type TeamSide } from '@/contracts';
+import { MatchStage, type ArenaId, type MatchRobotSnapshot, type MatchSnapshot, type TeamSide } from '@/contracts';
 import { useAppStore } from '@/store';
 import type { ControlZoneDisplayItem, MinimapPing, MinimapRobotPose } from '../hudTypes';
 import { TabMatchStatsModal } from './TabMatchStatsModal';
@@ -10,7 +10,6 @@ import {
 } from './TildeDiagnosticsModal';
 import { F12ShortcutsHelpModal } from './F12ShortcutsHelpModal';
 import { BigMapOverlay } from './BigMapOverlay';
-import { resolveMapVisibility } from '../utils/minimapMath';
 
 export type OfficialAuxPanelKind = 'tab' | 'tilde' | 'f12' | 'map';
 
@@ -34,7 +33,7 @@ export interface OfficialAuxPanelsHostProps {
   moduleStatusOverrides?: Partial<Record<DiagnosticModuleKey, boolean>>;
   /** Minimap & tactical Big Map props forwarded from ArenaHudRoot. */
   viewerTeam?: TeamSide;
-  minimapVisibility?: MinimapVisibilityMode;
+  assistInfoEnhanced?: boolean;
   minimapRobots?: readonly MinimapRobotPose[];
   observerPose?: { x: number; y: number; yawRad: number };
   minimapPings?: readonly MinimapPing[];
@@ -84,7 +83,7 @@ export function OfficialAuxPanelsHost({
   damageBreakdown,
   moduleStatusOverrides,
   viewerTeam,
-  minimapVisibility = MinimapVisibilityMode.Off,
+  assistInfoEnhanced = true,
   minimapRobots = [],
   observerPose,
   minimapPings = [],
@@ -97,8 +96,7 @@ export function OfficialAuxPanelsHost({
   const [activePanel, setActivePanel] = useState<OfficialAuxPanelKind | null>(null);
   const resolvedIsSpectator = isSpectator ?? (viewerTeam ? viewerTeam === 'spectator' : !localRobot);
   const mapTeam = resolvedIsSpectator ? 'spectator' : (localRobot?.team ?? viewerTeam);
-  const canOpenMap = mapTeam !== undefined && resolveMapVisibility(mapTeam, minimapVisibility) !== MinimapVisibilityMode.Off
-    && snapshot.stage !== MatchStage.Settlement;
+  const canOpenMap = mapTeam !== undefined && snapshot.stage !== MatchStage.Settlement;
   const mapOpenedAtRef = useRef<number>(0);
   const onBigMapOpenChangeRef = useRef(onBigMapOpenChange);
   onBigMapOpenChangeRef.current = onBigMapOpenChange;
@@ -334,6 +332,9 @@ export function OfficialAuxPanelsHost({
       <TabMatchStatsModal
         snapshot={snapshot}
         localRobotId={localRobot?.robotId ?? null}
+        viewerTeam={mapTeam}
+        isSpectator={resolvedIsSpectator}
+        assistInfoEnhanced={assistInfoEnhanced}
         hudScale={hudScale}
       />
     );
@@ -360,7 +361,7 @@ export function OfficialAuxPanelsHost({
       <BigMapOverlay
         snapshot={snapshot}
         viewerTeam={mapTeam}
-        minimapVisibility={minimapVisibility}
+        assistInfoEnhanced={assistInfoEnhanced}
         robots={minimapRobots}
         observerPose={observerPose}
         pings={minimapPings}

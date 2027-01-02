@@ -1,4 +1,10 @@
-import { isFullCustomPerformanceOverride, MatchStage, type MatchRobotSnapshot } from '@/contracts';
+import {
+  isFullCustomPerformanceOverride,
+  MatchStage,
+  type ArenaId,
+  type MatchRobotSnapshot,
+} from '@/contracts';
+import { getRuleSet2027 } from '@/sim/referee/RuleSet2027';
 import type { ArenaHudMemberInfo } from '../../hudTypes';
 import type { RosterSlotMeta } from '../../hudUtils';
 
@@ -10,6 +16,7 @@ interface RosterCardData {
   isLocalPlayer?: boolean;
   canSeeTeamInfo: boolean;
   matchStage: MatchStage;
+  arenaId?: ArenaId;
   hasRosterMembership: boolean;
 }
 
@@ -31,6 +38,7 @@ export function areRosterCardPropsEqual(
     Boolean(prev.isLocalPlayer) !== Boolean(next.isLocalPlayer) ||
     prev.canSeeTeamInfo !== next.canSeeTeamInfo ||
     prev.matchStage !== next.matchStage ||
+    prev.arenaId !== next.arenaId ||
     prev.hasRosterMembership !== next.hasRosterMembership ||
     Boolean(prev.onClick) !== Boolean(next.onClick) ||
     Boolean(prev.onRightClick) !== Boolean(next.onRightClick)
@@ -92,8 +100,7 @@ export function sameRosterDisplay(pu?: MatchRobotSnapshot, nu?: MatchRobotSnapsh
     (pu.damageDealt > 0) === (nu.damageDealt > 0) &&
     (pu.kills > 0) === (nu.kills > 0) &&
     (pu.experience > 0) === (nu.experience > 0) &&
-    (pu.buffs.length > 0) === (nu.buffs.length > 0) &&
-    (pu.chassisPowerWatts < 0.5) === (nu.chassisPowerWatts < 0.5)
+    (pu.buffs.length > 0) === (nu.buffs.length > 0)
   );
 }
 
@@ -116,11 +123,30 @@ export interface RosterAmmoState {
   showNoFire: boolean;
 }
 
-function resolveAmmo(unit: MatchRobotSnapshot, stage: MatchStage, dead: boolean): RosterAmmoState {
+function isFreeFireAmmoExempt(stage: MatchStage, arenaId?: ArenaId): boolean {
+  if (arenaId && getRuleSet2027(arenaId).isFreeRoam) return true;
+  return (
+    stage === MatchStage.NotStarted ||
+    stage === MatchStage.Preparation ||
+    stage === MatchStage.SelfCheck
+  );
+}
+
+function resolveAmmo(
+  unit: MatchRobotSnapshot,
+  stage: MatchStage,
+  dead: boolean,
+  arenaId?: ArenaId,
+): RosterAmmoState {
   const value = stage === MatchStage.Settlement ? 0 : unit.ammoRemaining;
+  const freeFire = isFreeFireAmmoExempt(stage, arenaId);
   const showNoFire = Boolean(
-    shooterOff(unit) || unit.isDisabled || unit.isHeatLocked ||
-    unit.fireLockRemainingSeconds > 0.05 || dead || value <= 0,
+    shooterOff(unit) ||
+    unit.isDisabled ||
+    unit.isHeatLocked ||
+    unit.fireLockRemainingSeconds > 0.05 ||
+    dead ||
+    (!freeFire && value <= 0),
   );
   return { value, showNoFire };
 }
@@ -141,40 +167,26 @@ export function resolveRosterDisplay({
   meta,
   unit,
   member,
-  isSelected,
   isLocalPlayer = false,
   canSeeTeamInfo,
   matchStage,
-  hasRosterMembership,
+  arenaId,
 }: RosterCardData) {
-  const effectiveUnitOnline = Boolean(unit && unit.isOnline && (!member || member.isOnline));
+  const effectiveUnitOnline = Boolean(
+    unit &&
+      unit.isOnline &&
+      (!member || member.isOnline) &&
+      (isLocalPlayer || Boolean(member?.isOnline) || unit.hasParticipated !== false),
+  );
   const memberCountsAsJoined = Boolean(
     member &&
       (member.isOnline || (matchStage !== MatchStage.NotStarted && unit?.hasParticipated !== false)),
   );
-  const hasEverJoined =
-    isLocalPlayer || memberCountsAsJoined || effectiveUnitOnline || Boolean(unit && hasParticipationHistory(unit));
-
-  const isStandbyPlaceholder = Boolean(
-    unit &&
-      !member &&
-      !isSelected &&
-      !isLocalPlayer &&
-      !hasRosterMembership &&
-      matchStage === MatchStage.NotStarted &&
-      effectiveUnitOnline &&
-      unit.isAlive &&
-      unit.hp >= unit.maxHp &&
-      unit.damageDealt === 0 &&
-      unit.kills === 0 &&
-      unit.experience === 0 &&
-      unit.yellowCards === 0 &&
-      !unit.isRedCardEjected &&
-      unit.buffs.length === 0 &&
-      unit.chassisPowerWatts < 0.5,
-  );
-
-  const hasJoined = hasEverJoined && !isStandbyPlaceholder;
+  const hasJoined =
+    isLocalPlayer ||
+    memberCountsAsJoined ||
+    effectiveUnitOnline ||
+    Boolean(unit && hasParticipationHistory(unit));
   const isAlive = Boolean(unit && unit.isAlive && !unit.isRedCardEjected && unit.hp > 0);
 
   // A participant can die or be ejected while disconnected. Death takes precedence.
@@ -191,7 +203,7 @@ export function resolveRosterDisplay({
   const invulnerable = Boolean(status === 'active' && effectiveUnitOnline && unit && unit.invulnerableSeconds > 0);
   const showDetails = canSeeTeamInfo && hasJoined && status !== 'offline';
   const ammo = showDetails && unit && meta.slotNumber !== 2
-    ? resolveAmmo(unit, matchStage, status === 'dead')
+    ? resolveAmmo(unit, matchStage, status === 'dead', arenaId)
     : null;
   const level = showDetails && unit && meta.supportsLevel && !isFullCustomPerformanceOverride(unit)
     ? Math.max(1, Math.min(10, unit.level))

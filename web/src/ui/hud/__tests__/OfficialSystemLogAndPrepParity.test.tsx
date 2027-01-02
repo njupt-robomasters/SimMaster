@@ -164,7 +164,7 @@ describe('Requirement 1 — Spectator Mode hides Bottom-Left 系统 & 机器人 
           isLocalSlowdownActive: false,
           engineBackend: 'mujoco-wasm',
         },
-        minimapVisibility: 0,
+        assistInfoEnhanced: false,
       }),
     );
     expect(hudSpecHtml).not.toContain('data-bottom-left-status-panel');

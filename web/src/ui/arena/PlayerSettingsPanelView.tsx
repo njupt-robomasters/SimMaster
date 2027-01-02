@@ -64,6 +64,7 @@ function usePanelKeys(isOpen: boolean, onClose: () => void) {
       if (e.key === 'Tab' && !e.ctrlKey && !e.altKey && !e.metaKey && panel && panel.scrollWidth > panel.clientWidth) {
         // The logged-in HUD also claims Tab. Keep keyboard navigation inside the dialog.
         const controls = Array.from(panel.querySelectorAll<HTMLElement>('button:enabled, select:enabled, input:enabled'));
+        if (controls.length === 0) return;
         const current = controls.findIndex((control) => control === document.activeElement);
         const next = e.shiftKey ? (current <= 0 ? controls.length - 1 : current - 1) : (current + 1) % controls.length;
         e.preventDefault();

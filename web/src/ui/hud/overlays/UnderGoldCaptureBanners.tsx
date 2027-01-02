@@ -1,4 +1,6 @@
 import type { MatchSnapshot } from '@/contracts';
+import { ControlZoneStrip } from '../ControlZoneStrip';
+import type { ControlZoneDisplayItem } from '../hudTypes';
 import {
   CAPTURE_BANNER_COLORS,
   clamp,
@@ -98,71 +100,26 @@ function ChamferProgressBanner({
   );
 }
 
-function ControlZoneCard({ card }: { card: ControlZoneCardState }) {
-  const pct = clamp((card.progressSeconds / card.maximum) * 100, 0, 100);
-  const cardBackground =
-    card.team === 'red'
-      ? card.owner
-        ? CAPTURE_BANNER_COLORS.redOwnedSurface
-        : CAPTURE_BANNER_COLORS.redCapturingSurface
-      : card.team === 'blue'
-        ? card.owner
-          ? CAPTURE_BANNER_COLORS.blueOwnedSurface
-          : CAPTURE_BANNER_COLORS.blueCapturingSurface
-        : CAPTURE_BANNER_COLORS.cardSurface;
-  const barBackground =
-    card.team === 'red'
-      ? CAPTURE_BANNER_COLORS.redBarGradient
-      : card.team === 'blue'
-        ? CAPTURE_BANNER_COLORS.blueBarGradient
-        : card.color;
-  return (
-    <div
-      className="flex h-[34px] flex-col justify-between rounded-[3px] px-[5px] py-[2px]"
-      style={{
-        background: cardBackground,
-        border: `1px solid ${card.borderColor}`,
-      }}
-      data-control-zone-card={card.id}
-      data-zone-contested={card.contested ? 'true' : 'false'}
-      data-border-color={card.borderColor}
-      data-bar-color={card.color}
-      data-progress-value={card.progressSeconds.toFixed(2)}
-    >
-      <div className="flex items-center justify-between gap-1 text-[11.5px] leading-none">
-        <span className="truncate font-medium text-white">{card.title}</span>
-        <span className="shrink-0 font-bold" style={{ color: card.color }}>
-          {card.statusText}
-        </span>
-      </div>
-      <div className="flex items-center gap-1.5">
-        <div
-          className="h-[4px] flex-1 overflow-hidden rounded-full"
-          style={{ background: CAPTURE_BANNER_COLORS.cardTrack }}
-        >
-          <div
-            className="h-full"
-            style={{
-              width: `${pct.toFixed(1)}%`,
-              background: barBackground,
-            }}
-          />
-        </div>
-        <span
-          className="shrink-0 font-mono text-[10px] leading-none text-white"
-          style={{ fontVariantNumeric: 'tabular-nums' }}
-        >
-          {card.timeText}
-        </span>
-      </div>
-    </div>
-  );
+function toControlZoneDisplayItem(card: ControlZoneCardState): ControlZoneDisplayItem {
+  return {
+    id: card.id,
+    title: card.title,
+    owner: card.owner,
+    redProgressSec: card.redProgressSeconds,
+    blueProgressSec: card.blueProgressSeconds,
+    redActive: card.redActive,
+    blueActive: card.blueActive,
+    contested: card.contested,
+    statusText: card.statusText,
+    progressSec: card.progressSeconds,
+    maxProgressSec: card.maximum,
+  };
 }
 
 /**
  * Legacy SimMaster Under-Gold Capture Progress Banners (`MatchBanners.cs` + `ControlZoneStrip.cs`).
  * Renders Outpost 5s capture/retreat/contested/recovery, Enemy Fortress 10s capture + 3s amber hold,
- * and RMUL 3V3 ControlZoneStrip 3-card row directly beneath the top Gold/Control bar.
+ * and the shared RMUL 3V3 `ControlZoneStrip` 3-card row directly beneath the top Gold/Control bar.
  */
 export function UnderGoldCaptureBanners({
   snapshot,
@@ -190,12 +147,11 @@ export function UnderGoldCaptureBanners({
   const content = (
     <>
       {zoneCards.length > 0 && (
-        <div
-          className="pointer-events-none grid w-[522px] grid-cols-3 gap-1"
-          data-under-gold-control-zones
-        >
-          {zoneCards.map((card) => <ControlZoneCard key={card.id} card={card} />)}
-        </div>
+        <ControlZoneStrip
+          zones={zoneCards.map(toControlZoneDisplayItem)}
+          width={522}
+          underGoldStack
+        />
       )}
       {territory && <ChamferProgressBanner banner={territory} dataAttr="territory" />}
       {fortress && <ChamferProgressBanner banner={fortress} dataAttr="fortress" />}
