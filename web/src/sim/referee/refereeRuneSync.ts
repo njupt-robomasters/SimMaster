@@ -1,4 +1,4 @@
-import type { PowerRuneTickMsg, RuneSideTickMsg } from '@/net/ProtoCodec';
+import type { PowerRuneTickMsg, RuneSideTickMsg } from '@/contracts';
 import { clamp, TWO_PI, wrapAngleRad } from '../math3d';
 import type { RuneMotionState } from '../types';
 import type { RuneStage } from './RuleSet2027';

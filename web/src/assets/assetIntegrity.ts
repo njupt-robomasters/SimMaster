@@ -1,7 +1,9 @@
-import type { AssetFileEntry } from '@/contracts';
+import { AssetIntegrityError, type AssetFileEntry } from '@/contracts';
 import { MAX_ASSET_BYTES } from '@/contracts/RobotAssetPaths';
-import { bytesToHex, sha256Sync } from '@/identity/cryptoPrimitives';
+import { bytesToHex, sha256Sync } from '@/contracts/cryptoPrimitives';
 import type { CachedAssetMeta, CachedAssetRecord } from './assetDb';
+
+export { AssetIntegrityError };
 
 const aliases: Record<string, readonly string[]> = {
   'text/javascript': ['application/javascript'],
@@ -15,8 +17,6 @@ const aliases: Record<string, readonly string[]> = {
 };
 
 type IntegrityEntry = Pick<AssetFileEntry, 'path' | 'contentType' | 'sizeBytes' | 'sha256'>;
-
-export class AssetIntegrityError extends Error {}
 
 function mime(type: string): string {
   return type.split(';', 1)[0].trim().toLowerCase();

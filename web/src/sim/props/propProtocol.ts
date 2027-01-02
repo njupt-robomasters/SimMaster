@@ -1,4 +1,4 @@
-import { FieldDevice, FieldOperation, type PropPoseStateMsg } from '@/net/ProtoCodec';
+import { FieldDevice, FieldOperation, type PropPoseStateMsg } from '@/contracts';
 import { clamp } from '../math3d';
 import { TEAMS, teamIdx } from './propOverrides';
 import type { PropState } from './propState';

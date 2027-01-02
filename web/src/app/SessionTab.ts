@@ -1,64 +1,13 @@
-import type { SessionNavigationType } from '@/contracts/SessionPersistenceTypes';
 import type { UnifiedMultiplayerManager } from '@/net/UnifiedMultiplayerManager';
 
-export const SESSION_STORAGE_KEY = 'SIMMASTER_SESSION_V2';
-export const RESUME_STORAGE_KEY = 'SIMMASTER_RESUME_V1';
-
-/**
- * Detects the current browser navigation type using the Navigation Timing Level 2 API.
- * Returns `'unknown'` when unavailable (e.g. SSR or headless jsdom tests).
- */
-export function detectNavigationType(): SessionNavigationType {
-  if (typeof performance === 'undefined' || typeof performance.getEntriesByType !== 'function') {
-    return 'unknown';
-  }
-  try {
-    const entries = performance.getEntriesByType('navigation');
-    if (entries && entries.length > 0) {
-      const navType = (entries[0] as PerformanceNavigationTiming).type;
-      if (
-        navType === 'navigate' ||
-        navType === 'reload' ||
-        navType === 'back_forward' ||
-        navType === 'prerender'
-      ) {
-        return navType;
-      }
-    }
-  } catch {
-    // Ignore unsupported performance entry types
-  }
-  return 'unknown';
-}
-
-/** Distinguish same-tab reload from a cloned sessionStorage snapshot in a new tab. */
-export function isReloadNavigation(navigationType?: SessionNavigationType): boolean {
-  const resolved = navigationType ?? detectNavigationType();
-  return resolved === 'reload';
-}
-
-let active = true;
-
-export function ownsResumeSession(): boolean {
-  return active;
-}
-
-/** Each tab may resume its own explicit join. A copied or reopened tab starts at the menu. */
-export function claimSessionTab(): void {
-  active = true;
-  const clearTab = () => {
-    try { window.sessionStorage.removeItem(SESSION_STORAGE_KEY); }
-    catch { /* Storage denied. Reload will start at the menu. */ }
-  };
-  if (!isReloadNavigation()) clearTab();
-  window.addEventListener('pagehide', () => { active = false; }, { once: true });
-  window.addEventListener('pageshow', (event) => {
-    if (!event.persisted) return;
-    // History navigation restores a stale transport. Clear before reloading it.
-    clearTab();
-    window.location.reload();
-  });
-}
+export {
+  RESUME_STORAGE_KEY,
+  SESSION_STORAGE_KEY,
+  claimSessionTab,
+  detectNavigationType,
+  isReloadNavigation,
+  ownsResumeSession,
+} from '@/platform/SessionStorage';
 
 type ExitSource = Pick<UnifiedMultiplayerManager, 'getSnapshot' | 'getSelfPeerId' | 'subscribe' | 'dispose'>;
 

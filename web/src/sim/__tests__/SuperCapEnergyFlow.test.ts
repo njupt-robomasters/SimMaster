@@ -362,7 +362,6 @@ describe('Supercapacitor & Buffer Energy Flow in Real MuJoCo WASM', () => {
     const session = new WebLocalSession({
       enableWasmWorker: true,
       autoRunLoop: false,
-      reportPhysicsErrorsToStore: false,
       workerFactory: () => worker as unknown as Worker,
       fetchImpl: makeLocalAssetFetch(),
     });
@@ -456,7 +455,7 @@ describe('Supercapacitor & Buffer Energy Flow in Real MuJoCo WASM', () => {
   it.each([false, true])('restores only the 60 J buffer after death with a pending step = %s', async busy => {
     const worker = new InProcessMujocoWorker();
     const session = new WebLocalSession({
-      enableWasmWorker: true, autoRunLoop: false, reportPhysicsErrorsToStore: false,
+      enableWasmWorker: true, autoRunLoop: false,
       workerFactory: () => worker as unknown as Worker, fetchImpl: makeLocalAssetFetch(),
     });
     try {
@@ -515,7 +514,6 @@ describe('Supercapacitor & Buffer Energy Flow in Real MuJoCo WASM', () => {
     const session = new WebLocalSession({
       enableWasmWorker: true,
       autoRunLoop: false,
-      reportPhysicsErrorsToStore: false,
       workerFactory: () => worker as unknown as Worker,
       fetchImpl: makeLocalAssetFetch(),
     });

@@ -1,6 +1,6 @@
-import { webGpuRecoveryReason } from '@/app/WebGpuRecovery';
+import { webGpuRecoveryReason } from '@/platform/WebGpuRecovery';
 
-export { retryWebGpu, webGpuRecoveryReason } from '@/app/WebGpuRecovery';
+export { retryWebGpu, webGpuRecoveryReason } from '@/platform/WebGpuRecovery';
 
 export interface WebGpuAttempt {
   ready(): void;

@@ -55,9 +55,7 @@ export async function probeStun(urls: string[], signal: AbortSignal): Promise<Pr
         }
       });
     }
-  } catch {
-    // The browser may disable WebRTC or omit getStats. Keep any ICE readings already received.
-  } finally {
+  } catch { /* intentionally ignored: the browser may disable WebRTC or omit getStats. Keep any ICE readings already received */ } finally {
     clearTimeout(timeout);
     signal.removeEventListener('abort', finish);
     pc?.close();

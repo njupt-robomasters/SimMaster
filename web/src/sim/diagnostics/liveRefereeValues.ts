@@ -1,5 +1,5 @@
-import { dartFields, fieldEvents, sentryFields } from '@/app/runtime/ScopeRefereeFields';
-import { hasHeavyLauncher, launcherSpeedLimitMps } from '@/sim/launcherSettings';
+import { dartFields, fieldEvents, sentryFields } from './ScopeRefereeFields';
+import { hasHeavyLauncher, launcherSpeedLimitMps } from '../launcherSettings';
 import {
   resolveRobotPowerRails,
   type ControlSource,
@@ -108,9 +108,9 @@ export function deriveLiveRefereeValues(params: LiveTelemetry & {
   )?.localChassisEnergy;
   const localEnergy = snapEnergy && snapEnergy.robotId === effectiveId ? snapEnergy : undefined;
 
-  const hp = finiteRaw(rawSample, 'current_HP', 'referee.hp') ?? robot?.hp ?? 0;
+  const hp = finiteRaw(rawSample, 'current_HP') ?? robot?.hp ?? 0;
   const chassisPower =
-    finiteRaw(rawSample, 'chassis_power', 'power.chassis_w') ??
+    finiteRaw(rawSample, 'chassis_power') ??
     localEnergy?.powerW ??
     robot?.chassisPowerWatts ??
     0;
@@ -124,8 +124,8 @@ export function deriveLiveRefereeValues(params: LiveTelemetry & {
       ? Math.max(0, Math.min(1, localEnergy.capacitorRatio))
       : robot !== undefined
         ? Math.max(0, Math.min(1, robot.superCapEnergyRatio))
-        : rawSample?.['power.supercap_pct'] !== undefined
-          ? Math.max(0, Math.min(1, rawSample['power.supercap_pct'] / 100))
+        : rawSample?.cap_energy_pct !== undefined
+          ? Math.max(0, Math.min(1, rawSample.cap_energy_pct / 100))
           : 1;
   const bufferEnergy = finiteRaw(rawSample, 'buffer_energy') ?? localEnergy?.bufferJ;
   const capCapacityJ = localEnergy?.capacityJ ?? 2000;
@@ -135,7 +135,6 @@ export function deriveLiveRefereeValues(params: LiveTelemetry & {
     finiteRaw(
       rawSample,
       isHeavy ? 'shooter_42mm_barrel_heat' : 'shooter_17mm_barrel_heat',
-      'referee.heat',
     ) ??
     robot?.currentHeat ??
     0;
@@ -165,9 +164,7 @@ export function deriveLiveRefereeValues(params: LiveTelemetry & {
   const currentA =
     finiteRaw(rawSample, 'battery_bus_current_a') ?? (voltageV > 0.1 ? chassisPower / voltageV : 0);
 
-  const yawRad =
-    finiteRaw(rawSample, 'gimbal_yaw_rad') ??
-    ((finiteRaw(rawSample, 'motor.gimbal_yaw') ?? 0) * Math.PI) / 180;
+  const yawRad = finiteRaw(rawSample, 'gimbal_yaw_rad') ?? 0;
   const pitchRad = finiteRaw(rawSample, 'gimbal_pitch_rad') ?? 0;
   const headingAngle =
     finiteRaw(rawSample, 'angle') ?? ((((270 - (yawRad * 180) / Math.PI) % 360) + 360) % 360);
@@ -246,8 +243,8 @@ export function deriveLiveRefereeValues(params: LiveTelemetry & {
     shooter_42mm_barrel_heat: isHeavy ? heat : 0,
 
     // 0x0203 robot_pos
-    x: finiteRaw(rawSample, 'x', 'robot_pos.x') ?? 0,
-    y: finiteRaw(rawSample, 'y', 'robot_pos.y') ?? 0,
+    x: finiteRaw(rawSample, 'x') ?? 0,
+    y: finiteRaw(rawSample, 'y') ?? 0,
     angle: headingAngle,
 
     // 0x0204 buff
@@ -285,7 +282,7 @@ export function deriveLiveRefereeValues(params: LiveTelemetry & {
 
     // Motor and electrical telemetry remain continuous between referee packets.
     chassis_power: chassisPower,
-    chassis_speed_mps: finiteRaw(rawSample, 'chassis_speed_mps', 'chassis.speed_mps') ?? 0,
+    chassis_speed_mps: finiteRaw(rawSample, 'chassis_speed_mps') ?? 0,
     wheel_left_rad_s: finiteRaw(rawSample, 'wheel_left_rad_s') ?? 0,
     wheel_right_rad_s: finiteRaw(rawSample, 'wheel_right_rad_s') ?? 0,
     wheel_left_torque_nm: finiteRaw(rawSample, 'wheel_left_torque_nm') ?? 0,

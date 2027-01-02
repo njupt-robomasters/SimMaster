@@ -1,19 +1,17 @@
 import type {
-  ArenaDecodeProgress,
   EngineCapabilities,
-  IIndustrialCameraSource,
   IRenderBackend,
   RenderBackendId,
-  RenderFrameState,
-  RenderQualityConfig,
-  RenderStats,
 } from '@/contracts';
+import type { ArenaAssetSource } from './ArenaSceneManager';
 import type { AssetModelLoaderOptions } from './AssetModelLoader';
 import { webGpuRecoveryReason } from './WebGpuRecovery';
 
 export type RenderBackendFactoryOptions = Pick<
-  AssetModelLoaderOptions, 'assetBaseUrl' | 'assetUrlResolver' | 'assetArrayBufferResolver' | 'decodedAssets'
+  AssetModelLoaderOptions,
+  'assetBaseUrl' | 'assetUrlResolver' | 'assetArrayBufferResolver' | 'corruptAssetRecovery' | 'decodedAssets'
 > & {
+  arenaAssetSource?: ArenaAssetSource;
   bootAssetsReady?: Promise<void>;
   bootVenue?: () => string;
   isImportedRobot?: (profileId: string) => boolean;
@@ -29,148 +27,6 @@ export interface RenderBackendRegistryEntry {
   readonly displayName: string;
   readonly factory?: RenderBackendFactory;
   readonly asyncFactory?: RenderBackendAsyncFactory;
-}
-
-/**
- * Lightweight synchronous `IRenderBackend` proxy returned by `create()` for dynamically split
- * backends so synchronous registry callers work without pulling `three` into the initial bundle.
- * Prefer `createAsync()` / `createRenderBackendAsync()` for direct unwrapped backend instances.
- */
-class LazyRenderBackendProxy implements IRenderBackend {
-  readonly id: RenderBackendId;
-  private readonly displayName: string;
-  private readonly loader: () => Promise<IRenderBackend>;
-  private instance: IRenderBackend | null = null;
-  private pending: Promise<IRenderBackend> | null = null;
-  private readonly deviceListeners = new Set<(error: Error) => void>();
-  private unsubscribeDevice?: () => void;
-  private disposed = false;
-
-  private pendingQuality: RenderQualityConfig | null = null;
-  private pendingResize: { width: number; height: number; dpr: number } | null = null;
-
-  constructor(
-    id: RenderBackendId,
-    displayName: string,
-    loader: () => Promise<IRenderBackend>,
-  ) {
-    this.id = id;
-    this.displayName = displayName;
-    this.loader = loader;
-  }
-
-  private async ensureLoaded(): Promise<IRenderBackend> {
-    if (this.instance) return this.instance;
-    if (!this.pending) {
-      this.pending = this.loader().then((inst) => {
-        if (this.disposed) {
-          inst.dispose();
-          throw new Error(`Render backend '${this.id}' disposed before initialization completed.`);
-        }
-        this.instance = inst;
-        this.unsubscribeDevice = inst.onDeviceLost?.(error => {
-          for (const listener of this.deviceListeners) listener(error);
-        });
-        return inst;
-      });
-    }
-    return this.pending;
-  }
-
-  async init(canvas: HTMLCanvasElement, quality: RenderQualityConfig): Promise<void> {
-    const inst = await this.ensureLoaded();
-    if (this.disposed) {
-      inst.dispose();
-      return;
-    }
-    await inst.init(canvas, this.pendingQuality ?? quality);
-    if (this.disposed) {
-      inst.dispose();
-      return;
-    }
-    if (this.pendingResize) {
-      const { width, height, dpr } = this.pendingResize;
-      this.pendingResize = null;
-      inst.resize(width, height, dpr);
-    }
-  }
-
-  async loadArena(arenaId: string, venueId: string, onDecode?: ArenaDecodeProgress): Promise<void> {
-    const inst = await this.ensureLoaded();
-    await inst.loadArena(arenaId, venueId, onDecode);
-  }
-
-  async ensureRobotModel(profileId: string, onProgress?: import('@/contracts').RobotModelProgress): Promise<void> {
-    const inst = await this.ensureLoaded();
-    await inst.ensureRobotModel(profileId, onProgress);
-  }
-
-  invalidateRobotModel(profileId: string): void {
-    this.instance?.invalidateRobotModel?.(profileId);
-  }
-
-  setQuality(quality: RenderQualityConfig): void {
-    this.pendingQuality = quality;
-    this.instance?.setQuality(quality);
-  }
-
-  async prepareQuality(quality: RenderQualityConfig, signal: AbortSignal): Promise<void> {
-    await this.instance?.prepareQuality?.(quality, signal);
-  }
-
-  hasPresentedFrame(): boolean {
-    return !!this.instance && (this.instance.hasPresentedFrame?.() ?? true);
-  }
-
-  isSuperseded(): boolean {
-    return this.instance?.isSuperseded?.() ?? false;
-  }
-
-  isPresentationLost(): boolean {
-    return this.instance?.isPresentationLost?.() ?? false;
-  }
-
-  onDeviceLost(listener: (error: Error) => void): () => void {
-    this.deviceListeners.add(listener);
-    return () => this.deviceListeners.delete(listener);
-  }
-
-  resize(width: number, height: number, dpr: number): void {
-    this.pendingResize = { width, height, dpr };
-    this.instance?.resize(width, height, dpr);
-  }
-
-  render(frame: RenderFrameState): void {
-    this.instance?.render(frame);
-  }
-
-  getIndustrialCameraSource(): IIndustrialCameraSource | null {
-    return this.instance?.getIndustrialCameraSource() ?? null;
-  }
-
-  getStats(): RenderStats {
-    if (this.instance) return this.instance.getStats();
-    return {
-      backendId: this.id,
-      backendBadge: this.displayName,
-      gpuName: '',
-      fps: 0,
-      frameTimeMs: 0,
-      gpuUtilizationPct: null,
-      renderWorkMs: null,
-      drawCalls: 0,
-      triangles: 0,
-      activeArenaId: '',
-    };
-  }
-
-  dispose(): void {
-    this.disposed = true;
-    this.unsubscribeDevice?.();
-    this.deviceListeners.clear();
-    this.instance?.dispose();
-    this.instance = null;
-  }
 }
 
 /**
@@ -229,19 +85,6 @@ export class RenderBackendRegistry {
 
   listRegistered(): RenderBackendRegistryEntry[] {
     return Array.from(this.entries.values());
-  }
-
-  create(id: RenderBackendId, options?: RenderBackendFactoryOptions): IRenderBackend {
-    const entry = this.entries.get(id);
-    if (!entry) {
-      throw new Error(`Render backend '${id}' is not registered.`);
-    }
-    if (entry.factory) {
-      return entry.factory(options);
-    }
-    return new LazyRenderBackendProxy(entry.id, entry.displayName, () =>
-      entry.asyncFactory!(options),
-    );
   }
 
   async createAsync(

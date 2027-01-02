@@ -146,6 +146,8 @@ export class ViewportHandoff {
     }, error => this.failed(surface, error));
     const created = this.factory(surface.id, {
       assetBaseUrl: './assets', bootAssetsReady, decodedAssets: this.assets,
+      corruptAssetRecovery: this.runtime.assets,
+      arenaAssetSource: this.runtime.assets,
       bootVenue: () => {
         const { arenaId, venueId } = useAppStore.getState();
         return venueForArena(arenaId, venueId);

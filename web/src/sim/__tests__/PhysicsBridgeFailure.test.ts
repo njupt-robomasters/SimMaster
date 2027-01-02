@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DirectControlInput } from '@/contracts';
 import { offlineLogger } from '@/logging';
+import { reportPhysicsErrorToStore } from '@/app/SimMasterRuntime';
 import { useAppStore } from '@/store';
 import { WebLocalSession } from '../WebLocalSession';
 import { MujocoDirectEngine } from '../physics/MujocoDirectCore';
@@ -71,6 +72,7 @@ describe('PhysicsBridge & WebLocalSession — Strict MuJoCo WASM Failure Reporti
     const session = new WebLocalSession({
       enableWasmWorker: true,
       autoRunLoop: false,
+      onPhysicsErrorChange: reportPhysicsErrorToStore,
       onPhysicsError: (err) => errors.push(err.userMessage),
     });
 
@@ -113,6 +115,7 @@ describe('PhysicsBridge & WebLocalSession — Strict MuJoCo WASM Failure Reporti
     const sessionInitThrow = new WebLocalSession({
       enableWasmWorker: true,
       autoRunLoop: false,
+      onPhysicsErrorChange: reportPhysicsErrorToStore,
       workerFactory: () => {
         throw new Error('CSP blocked module worker');
       },
@@ -131,6 +134,7 @@ describe('PhysicsBridge & WebLocalSession — Strict MuJoCo WASM Failure Reporti
     const session404 = new WebLocalSession({
       enableWasmWorker: true,
       autoRunLoop: false,
+      onPhysicsErrorChange: reportPhysicsErrorToStore,
       workerFactory: () => mockWorker404 as unknown as Worker,
       fetchImpl: (async () => new Response('Not Found', { status: 404 })) as unknown as typeof fetch,
     });
@@ -147,6 +151,7 @@ describe('PhysicsBridge & WebLocalSession — Strict MuJoCo WASM Failure Reporti
     const sessionSceneFail = new WebLocalSession({
       enableWasmWorker: true,
       autoRunLoop: false,
+      onPhysicsErrorChange: reportPhysicsErrorToStore,
       workerFactory: () => mockWorkerLoadFail as unknown as Worker,
       fetchImpl: makeSuccessFetch(),
     });
@@ -178,6 +183,7 @@ describe('PhysicsBridge & WebLocalSession — Strict MuJoCo WASM Failure Reporti
     const sessionCrash = new WebLocalSession({
       enableWasmWorker: true,
       autoRunLoop: false,
+      onPhysicsErrorChange: reportPhysicsErrorToStore,
       workerFactory: () => mockWorkerCrash as unknown as Worker,
       fetchImpl: makeSuccessFetch(),
     });

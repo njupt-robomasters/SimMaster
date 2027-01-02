@@ -1,5 +1,4 @@
-import type { MatchStage } from '@/contracts';
-import type { RoomAudioAnchor } from '@/net/sync/RoomAudioClock';
+import type { MatchStage, RoomAudioAnchor } from '@/contracts';
 import { AudioOutput, type AudioAssets, type PersistedAudioSettings } from './AudioOutput';
 import type { BgmTrackId, CueTrackId, SfxTrackId } from './audioTracks';
 import { BgmPlayer, type BgmOptions } from './BgmPlayer';
@@ -73,9 +72,7 @@ function saveSettings(storageKey: string, settings: PersistedAudioSettings): voi
   try {
     if (typeof globalThis.localStorage === 'undefined') return;
     globalThis.localStorage.setItem(storageKey, JSON.stringify(settings));
-  } catch {
-    // Ignore storage quota/privacy restrictions.
-  }
+  } catch { /* intentionally ignored: storage quota/privacy restrictions */ }
 }
 
 /**
@@ -292,9 +289,7 @@ export class AudioManager {
     for (const listener of this.listeners) {
       try {
         listener(snapshot);
-      } catch {
-        // Ignore subscriber errors.
-      }
+      } catch { /* intentionally ignored: subscriber errors */ }
     }
   }
 

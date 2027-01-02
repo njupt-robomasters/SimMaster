@@ -100,7 +100,7 @@ function formatMoveKeyCap(bindings: NativeKeyBindingsConfig): string {
 }
 
 function formatSpinKeyCap(bindings: NativeKeyBindingsConfig): string {
-  const ccw = formatKeyCapLabel(bindings.spinTopCcw ?? bindings.spinTop, 'Shift');
+  const ccw = formatKeyCapLabel(bindings.spinTopCcw, 'Shift');
   const cw = formatKeyCapLabel(bindings.spinTopCw, 'Ctrl');
   return ccw === cw ? ccw : `${ccw}/${cw}`;
 }
@@ -108,7 +108,7 @@ function formatSpinKeyCap(bindings: NativeKeyBindingsConfig): string {
 function resolveActionKeyFallback(actionId: string, bindings: NativeKeyBindingsConfig): string | undefined {
   switch (actionId) {
     case 'jump': return bindings.jump;
-    case 'fold': return bindings.fold ?? bindings.crouchFold;
+    case 'fold': return bindings.fold;
     case 'unfold': return bindings.unfold;
     case 'leg_low':
     case 'legLow': return bindings.legLow;
@@ -155,7 +155,7 @@ function buildLegacyCapabilityHints(
     });
   }
   if (hasFold) {
-    const foldKey = formatKeyCapLabel(bindings.fold ?? bindings.crouchFold, 'E');
+    const foldKey = formatKeyCapLabel(bindings.fold, 'E');
     const unfoldKey = formatKeyCapLabel(bindings.unfold, 'Q');
     hints.push({
       keyCap: foldKey === unfoldKey ? foldKey : `${foldKey}/${unfoldKey}`,

@@ -169,8 +169,6 @@ export const CORE_FALLBACK_LABELS = {
   'venue.none.label': ['无体育馆', 'No Venue'],
   'venue.shenzhen_bay_sports_center_gymnasium.label': ['春茧体育馆', 'Spring Cocoon Gymnasium'],
   'web.arena.labFlat': ['平地实验室', 'Flat Arena'],
-  'web.arenaCmd.aimbotPreviewOff': ['已切回主视角', 'Exited aimbot camera preview'],
-  'web.arenaCmd.aimbotPreviewOn': ['已开启自瞄工业相机预览', 'Enabled aimbot camera preview'],
   'web.arenaCmd.hostOnlyReset': ['仅房主或管理员可重置联机对局', 'Only the host or an admin can reset the match'],
   'web.arenaCmd.practiceLargeRune': ['已切换为大能量机关练习', 'Practice: Switched to Large Power Rune'],
   'web.arenaCmd.practiceSmallRune': ['已切换为小能量机关练习', 'Practice: Switched to Small Power Rune'],

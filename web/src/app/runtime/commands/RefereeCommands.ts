@@ -34,11 +34,11 @@ export function buildRefereeCommands(
       const inMp = Boolean(mpSnap.roomCode && mpSnap.status !== 'idle');
       const stBefore = useAppStore.getState();
       const fallbackRobotId = stBefore.selectedRobotId > 0 ? stBefore.selectedRobotId : 3;
-      if ((action === 'force_login_robot' || action === 'force-login-robot') &&
+      const canonical = action.trim().toLowerCase().replace(/_/g, '-');
+      if (canonical === 'force-login-robot' &&
           !isRobotSeatAvailableInArena(inMp ? mpSnap.arenaId : stBefore.arenaId, targetId ?? fallbackRobotId)) return;
       const preSnapshot = deps.session.getLatestMatchSnapshot();
-      let normalizedAction =
-        action === 'set-robot-hp' || action === 'set_robot_hp' ? 'set-hp' : action;
+      let normalizedAction = canonical === 'set-robot-hp' ? 'set-hp' : canonical;
       if (normalizedAction === 'pause-toggle') {
         normalizedAction = preSnapshot.stage === MatchStage.Paused ? 'resume' : 'pause';
       }
@@ -66,15 +66,11 @@ export function buildRefereeCommands(
       }
       deps.session.applyRefereeCommand(normalizedAction, targetId, value);
       if (deps.engineBridge?.isMcuHilActive?.()) {
-        const lowerAction = normalizedAction.trim().toLowerCase();
         if (
-          lowerAction === 'reset' ||
-          lowerAction === 'reset_match' ||
-          lowerAction === 'reset-match' ||
-          lowerAction === 'reset_robot' ||
-          lowerAction === 'reset-robot' ||
-          lowerAction === 'teleport_spawn' ||
-          lowerAction === 'teleport-spawn'
+          normalizedAction === 'reset' ||
+          normalizedAction === 'reset-match' ||
+          normalizedAction === 'reset-robot' ||
+          normalizedAction === 'teleport-spawn'
         ) {
           deps.engineBridge.sendRefereeCommand?.(normalizedAction, targetId, value);
         }
@@ -83,7 +79,7 @@ export function buildRefereeCommands(
       const stAfter = useAppStore.getState();
       stAfter.setMatchSnapshot(latest);
       if (inMp && mpSnap.isHost) {
-        const resetMatch = ['reset', 'reset_match', 'reset-match'].includes(normalizedAction);
+        const resetMatch = normalizedAction === 'reset' || normalizedAction === 'reset-match';
         if (resetMatch) {
           if (deps.multiplayer.getArenaEpoch() < latest.resetSequence) {
             deps.multiplayer.bumpArenaEpoch(latest.resetSequence);
@@ -160,72 +156,6 @@ export function buildRefereeCommands(
       } else {
         st.pushToast('info', t('web.props.toast.noPropsOverview'), 2400, 'prop:locate');
       }
-    },
-
-    launchDartTest: (team, target) => {
-      const opponent = team === 'red' ? 'blue' : 'red';
-      const normalizedTarget: 'outpost' | 'base-fixed' | 'base-random' =
-        target === 'outpost' || target === 'base-fixed' || target === 'base-random'
-          ? target
-          : 'outpost';
-      logUserAction('prop.dartTest', { team, target: normalizedTarget });
-      const targetKeys: Readonly<Record<'outpost' | 'base-fixed' | 'base-random', string>> = {
-        outpost: 'web.props.outpost',
-        'base-fixed': 'web.props.dartBaseFixed',
-        'base-random': 'web.props.dartBaseRandom',
-      };
-      const mpSnap = deps.multiplayer.getSnapshot();
-      const inMp = Boolean(mpSnap.roomCode && mpSnap.status !== 'idle');
-      if (inMp && !mpSnap.isHost) {
-        deps.multiplayer.sendPropOverrideIntent({
-          team: team === 'blue' ? 1 : 0,
-          device: FieldDevice.STATION,
-          operation: FieldOperation.EDIT,
-          stationDoor: 1,
-        });
-        const curSnap = deps.session.getLatestMatchSnapshot();
-        if (normalizedTarget === 'outpost') {
-          const curHp = opponent === 'blue' ? curSnap.blueOutpostHp : curSnap.redOutpostHp;
-          deps.multiplayer.sendRefereeCommandIntent(
-            opponent === 'blue' ? 'set-blue-outpost-hp' : 'set-red-outpost-hp',
-            undefined,
-            Math.max(0, curHp - 250),
-          );
-        } else {
-          const curHp = opponent === 'blue' ? curSnap.blueBaseHp : curSnap.redBaseHp;
-          deps.multiplayer.sendRefereeCommandIntent(
-            opponent === 'blue' ? 'set-blue-base-hp' : 'set-red-base-hp',
-            undefined,
-            Math.max(0, curHp - 250),
-          );
-        }
-      } else {
-        deps.session.launchDartTest(team, normalizedTarget);
-        const latest = deps.session.getLatestMatchSnapshot();
-        useAppStore.getState().setMatchSnapshot(latest);
-        if (inMp && mpSnap.isHost) {
-          deps.multiplayer.publishAuthoritativePropOverride({
-            team: team === 'blue' ? 1 : 0,
-            device: FieldDevice.STATION,
-            operation: FieldOperation.EDIT,
-            stationDoor: 1,
-          });
-          deps.multiplayer.publishAuthoritativeMatchTick(hostMatchTick(deps, latest));
-        }
-      }
-      const st = useAppStore.getState();
-      const t = createLanguageTranslator(st.language);
-      st.pushToast(
-        'warning',
-        t(
-          'web.props.toast.dartLaunched',
-          t(team === 'red' ? 'web.team.red' : 'web.team.blue'),
-          t(opponent === 'red' ? 'web.team.red' : 'web.team.blue'),
-          t(targetKeys[normalizedTarget]),
-        ),
-        3000,
-        'prop:dart-test',
-      );
     },
 
     editScoreboardField: (target, val, extra) => {

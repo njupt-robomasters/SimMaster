@@ -7,13 +7,12 @@ import { Gamepad2, Monitor, Volume2, VolumeX } from 'lucide-react';
 import type {
   ControlSource,
   McuBoardTelemetry,
-  RenderBackendId,
   RenderQualityConfig,
   RenderStats,
   SimPerformanceStats,
 } from '@/contracts';
 import type { RobotParameters } from '@/sim/types';
-import { createLanguageTranslator, useI18n, type LanguagePreference } from '@/i18n';
+import { useI18n } from '@/i18n';
 import { useAppStore } from '@/store';
 import type { McuRuntimeTelemetry } from '@/store/types';
 import { getFpsStatusColor, SM_THEME, useHudScale } from './arenaTheme';
@@ -34,7 +33,6 @@ export interface GlobalTopChromeViewProps {
   onOpenPlayerSettings?: () => void;
   onRobotAction?: (action: 'upright-robot') => void;
   onDirectParamsChange?: (patch: Partial<RobotParameters>) => void;
-  onToggleAimbotPreview?: () => void;
   controlSourceOverride?: ControlSource;
   mcuRuntimeOverride?: McuRuntimeTelemetry;
   mcuBoardsOverride?: McuBoardTelemetry[];
@@ -44,20 +42,6 @@ export interface GlobalTopChromeViewProps {
   /** Disable fixed top-right anchor when embedded inside a custom container */
   inline?: boolean;
   className?: string;
-}
-
-export function formatBackendShortLabel(
-  backendId: RenderBackendId,
-  backendBadge?: string,
-  language: LanguagePreference = 'zh-CN',
-): string {
-  const nativeRenderLabel = createLanguageTranslator(language)('web.graphics.renderNative');
-  if (backendId === 'render-shm') return nativeRenderLabel;
-  if (backendId === 'three-webgl2') return 'WebGL2';
-  if (backendId === 'wgpu-native') return 'wgpu';
-  if (backendBadge && /webgl2/i.test(backendBadge)) return 'WebGL2';
-  if (backendBadge && /^render\b|本地渲染|光追渲染/i.test(backendBadge)) return nativeRenderLabel;
-  return 'WebGPU';
 }
 
 /**
@@ -72,7 +56,6 @@ export const GlobalTopChromeView = React.memo(function GlobalTopChromeView({
   onOpenPlayerSettings,
   onRobotAction,
   onDirectParamsChange,
-  onToggleAimbotPreview,
   controlSourceOverride,
   mcuRuntimeOverride,
   mcuBoardsOverride,
@@ -292,7 +275,7 @@ export const GlobalTopChromeView = React.memo(function GlobalTopChromeView({
 
   const popup = activePopover === 'graphics' ? (
     <QuickGraphicsPopover handheld={handheld} maxHeightPx={maxPopoverHeightPx}
-      onClose={closePopover} onToggleAimbotPreview={onToggleAimbotPreview} />
+      onClose={closePopover} />
   ) : showRobotPill && activePopover === 'sim' ? (
     <QuickSimPopover maxHeightPx={maxPopoverHeightPx} onClose={closePopover}
       onOpenPlayerSettings={onOpenPlayerSettings} onRobotAction={onRobotAction} onDirectParamsChange={onDirectParamsChange} />

@@ -3,7 +3,7 @@ import {
   type LegStance, type NativeKeyBindingsConfig, type PlayerActionKind, type RobotControllerActionSpec,
 } from '@/contracts';
 import { isCameraModeAllowed } from '@/contracts/CameraPermissions';
-import { isTextEntryTarget } from '@/ui/common/isTextEntryTarget';
+import { isTextEntryTarget } from '@/platform/dom';
 import { ViewportMouseCapturePolicy, type ViewportPointerButtonState } from './NativeInputModels';
 import { DEFAULT_GAMEPAD_DEADZONE, DEFAULT_GAMEPAD_LOOK_SPEED, GamepadSampler } from './GamepadSampler';
 import {

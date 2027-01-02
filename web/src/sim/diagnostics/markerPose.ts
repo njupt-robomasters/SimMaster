@@ -1,4 +1,4 @@
-import type { RobotManifest } from '@/sim/types';
+import type { RobotManifest } from '../types';
 import type {
   QuatLike,
   RobotMarkerItem,

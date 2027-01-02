@@ -16,16 +16,22 @@ const PROTO_DESCRIPTOR_REL_PATH = path.join('web', 'src', 'contracts', 'proto-de
 const SCRIPTS_TESTS_DIR = path.join(REPO_ROOT, 'scripts', '__tests__');
 
 export const PROFILES = {
-  web: ['proto-check', 'web-tsc', 'web-test', 'web-build', 'desktop-build-test', 'scripts-test'],
+  web: ['proto-check', 'web-dag', 'web-tsc', 'web-test', 'web-build', 'desktop-build-test', 'scripts-test'],
   engine: ['engine-contract'],
   render: ['render-build'],
-  all: ['proto-check', 'web-tsc', 'web-test', 'web-build', 'desktop-build-test', 'scripts-test', 'engine-contract'],
+  all: ['proto-check', 'web-dag', 'web-tsc', 'web-test', 'web-build', 'desktop-build-test', 'scripts-test', 'engine-contract'],
 };
 
 export const ALL_STEPS = [
   {
     id: 'proto-check',
     label: 'Proto3 descriptor synchronization check',
+    defaultEnabled: true,
+    fastEnabled: true,
+  },
+  {
+    id: 'web-dag',
+    label: 'Web domain DAG & layering guard',
     defaultEnabled: true,
     fastEnabled: true,
   },
@@ -112,7 +118,7 @@ export function formatHelpText() {
     '  --help, -h             Show this help message',
     '',
     'Profiles:',
-    '  web                    proto-check, web-tsc, web-test, web-build, desktop-build-test, scripts-test',
+    '  web                    proto-check, web-dag, web-tsc, web-test, web-build, desktop-build-test, scripts-test',
     '  engine                 engine-contract',
     '  render                 render-build',
     '  all                    All default steps (default when omitted)',
@@ -255,6 +261,11 @@ function executeStep(stepId, results, opts) {
         displayCmd: `git diff --exit-code -- ${PROTO_DESCRIPTOR_REL_PATH.replace(/\\/g, '/')}`,
       });
     }
+
+    case 'web-dag':
+      return runSubcommand(nodeExe, [path.join('scripts', 'check-web-dag.mjs')], {
+        displayCmd: 'node scripts/check-web-dag.mjs',
+      });
 
     case 'web-tsc':
       return runSubcommand(pnpm, ['--filter', '@simmaster/web', 'exec', 'tsc', '--noEmit'], {

@@ -1,4 +1,5 @@
 import type { LocalEngineEnvelope } from '@/contracts';
+import { offlineLogger } from '@/logging';
 import { decodeSmicHeader, decodeSmldHeader } from './sensorFrames';
 
 export const MCU_LONG_REQUEST_TIMEOUT_MS = 35_000;
@@ -37,9 +38,7 @@ export function dialEngineSocket(
       settled = true;
       try {
         ws.close();
-      } catch {
-        // The dial has already timed out.
-      }
+      } catch { /* intentionally ignored: the dial has already timed out */ }
       reject(new Error(`Timeout connecting to ${url}`));
     }, timeoutMs);
 
@@ -63,9 +62,7 @@ export function dialEngineSocket(
       ws.onopen = ws.onerror = ws.onclose = null;
       try {
         ws.close();
-      } catch {
-        // Ignore close errors on aborted socket.
-      }
+      } catch { /* intentionally ignored: close errors on aborted socket */ }
       reject(new Error('Engine connection cancelled'));
     };
     if (signal.aborted) return abort();
@@ -139,9 +136,7 @@ export class EngineChannel {
       socket.onclose = null;
       try {
         socket.close(1000, 'client_disconnect');
-      } catch {
-        // Ignore close errors.
-      }
+      } catch { /* intentionally ignored: close errors */ }
     }
 
     for (const [id, pending] of this.pending.entries()) {
@@ -175,8 +170,11 @@ export class EngineChannel {
       try {
         this.ws.send(latest);
         flushed++;
-      } catch {
-        // Socket failed while flushing latest snapshot.
+      } catch (err) {
+        offlineLogger.debug('net.engine', 'Failed to flush latest sensor snapshot over engine socket', {
+          kind,
+          error: err instanceof Error ? err.message : String(err),
+        });
       }
     }
     return flushed;

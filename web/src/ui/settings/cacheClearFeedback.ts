@@ -85,9 +85,7 @@ export function schedulePostClearCacheReload(
       } else {
         window.location.reload();
       }
-    } catch {
-      // Ignore reload errors in non-browser environments
-    }
+    } catch { /* intentionally ignored: reload errors in non-browser environments */ }
   }, delayMs);
 }
 

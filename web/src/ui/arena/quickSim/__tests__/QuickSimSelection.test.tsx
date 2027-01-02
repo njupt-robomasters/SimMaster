@@ -94,7 +94,8 @@ describe('QuickSim selection and capture', () => {
   });
 
   it('discards an ELF picked for a different profile, even when the board id matches', async () => {
-    const loadFirmware = vi.spyOn(simMasterRuntime.engineBridge, 'loadMcuFirmware').mockResolvedValue(null);
+    const loadFirmware = vi.fn().mockResolvedValue(null);
+    store().registerCommands({ loadMcuFirmware: loadFirmware });
     store().setMcuRuntime({ phase: 'running' });
     store().setMcuBoards([{
       boardId: 'controller', boardName: 'Controller', role: 'C_BOARD', running: true,
@@ -106,21 +107,27 @@ describe('QuickSim selection and capture', () => {
     const picker = host.querySelector<HTMLInputElement>('input[type=file]')!;
     vi.spyOn(picker, 'click').mockImplementation(() => {});
     const path = '/tmp/test build/control.elf';
-    const file = Object.assign(new File([], 'control.elf'), { path });
-    Object.defineProperty(picker, 'files', { value: [file] });
-    click('[data-mcu-flash-btn]');
-    click('[data-mcu-pick-elf-btn]');
-    await render({ controlSourceOverride: 'mcu', profileIdOverride: next.profileId });
-    expect(host.querySelector('[data-mcu-flash-panel]')).toBeNull();
-    click('[data-mcu-flash-btn]');
-    const finishPick = async () => act(async () => {
-      picker.dispatchEvent(new Event('change', { bubbles: true }));
-    });
-    await finishPick();
-    expect(loadFirmware).not.toHaveBeenCalled();
-    click('[data-mcu-pick-elf-btn]');
-    await finishPick();
-    expect(loadFirmware).toHaveBeenCalledExactlyOnceWith(next.profileId, 'controller', path);
+    const file = new File([], 'control.elf');
+    const prevDesktop = window.simmasterDesktop;
+    window.simmasterDesktop = { ...prevDesktop, getPathForFile: (picked) => (picked === file ? path : '') };
+    try {
+      Object.defineProperty(picker, 'files', { value: [file] });
+      click('[data-mcu-flash-btn]');
+      click('[data-mcu-pick-elf-btn]');
+      await render({ controlSourceOverride: 'mcu', profileIdOverride: next.profileId });
+      expect(host.querySelector('[data-mcu-flash-panel]')).toBeNull();
+      click('[data-mcu-flash-btn]');
+      const finishPick = async () => act(async () => {
+        picker.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      await finishPick();
+      expect(loadFirmware).not.toHaveBeenCalled();
+      click('[data-mcu-pick-elf-btn]');
+      await finishPick();
+      expect(loadFirmware).toHaveBeenCalledExactlyOnceWith(next.profileId, 'controller', path);
+    } finally {
+      window.simmasterDesktop = prevDesktop;
+    }
   });
 
   it('dynamically renders per-robot controllerActions in QuickKeyBindings & ControlHintStrip and persists per-(profileId, actionId) rebinds', async () => {

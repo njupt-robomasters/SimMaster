@@ -181,7 +181,8 @@ export function executeRefereeCommandState(
   targetId?: number,
   value?: number,
 ): void {
-  switch (action) {
+  const norm = action.trim().toLowerCase().replace(/_/g, '-');
+  switch (norm) {
     case 'start':
       host.startMatch();
       break;
@@ -202,7 +203,6 @@ export function executeRefereeCommandState(
       host.resume();
       break;
     case 'reset':
-    case 'reset_match':
     case 'reset-match':
       host.resetMatch();
       break;
@@ -270,92 +270,72 @@ export function executeRefereeCommandState(
       }
       break;
     case 'full-hp':
-    case 'full_hp':
       if (targetId !== undefined) {
         const robot = state.robots.get(targetId);
         if (robot) setRobotHpState(state, targetId, robot.maxHp);
       }
       break;
-    case 'set_hp':
     case 'set-hp':
-    case 'set_robot_hp':
     case 'set-robot-hp':
       if (targetId !== undefined && value !== undefined) setRobotHpState(state, targetId, value);
       break;
-    case 'adjust_hp':
     case 'adjust-hp':
       if (targetId !== undefined && value !== undefined) {
         const robot = state.robots.get(targetId);
         if (robot) setRobotHpState(state, targetId, robot.hp + value);
       }
       break;
-    case 'set_max_hp':
     case 'set-max-hp':
-    case 'set_robot_max_hp':
     case 'set-robot-max-hp':
       if (targetId !== undefined && value !== undefined) setRobotMaxHpState(state, targetId, value);
       break;
-    case 'adjust_max_hp':
     case 'adjust-max-hp':
       if (targetId !== undefined && value !== undefined) {
         const robot = state.robots.get(targetId);
         if (robot) setRobotMaxHpState(state, targetId, robot.maxHp + value);
       }
       break;
-    case 'set_power_limit':
     case 'set-power-limit':
-    case 'set_robot_power':
     case 'set-robot-power':
       if (targetId !== undefined && value !== undefined) {
         setRobotPowerLimitState(state, targetId, value);
       }
       break;
-    case 'adjust_power_limit':
     case 'adjust-power-limit':
       if (targetId !== undefined && value !== undefined) {
         const robot = state.robots.get(targetId);
         if (robot) setRobotPowerLimitState(state, targetId, robot.chassisPowerWatts + value);
       }
       break;
-    case 'set_heat_limit':
     case 'set-heat-limit':
-    case 'set_robot_heat_limit':
     case 'set-robot-heat-limit':
       if (targetId !== undefined && value !== undefined) {
         setRobotHeatLimitState(state, targetId, value);
       }
       break;
-    case 'set_cooling_rate':
     case 'set-cooling-rate':
-    case 'set_cooling':
     case 'set-cooling':
-    case 'set_robot_cooling':
     case 'set-robot-cooling':
       if (targetId !== undefined && value !== undefined) {
         setRobotCoolingRateState(state, targetId, value);
       }
       break;
     case 'set-level':
-    case 'set_level':
     case 'set-robot-level':
-    case 'set_robot_level':
       if (targetId !== undefined && value !== undefined) setRobotLevelState(state, targetId, value);
       break;
-    case 'reset_robot':
     case 'reset-robot':
       if (targetId !== undefined) {
         if (host.resetRobot) host.resetRobot(targetId);
         else resetRobotToRuleDefaultsState(state, targetId);
       }
       break;
-    case 'teleport_spawn':
     case 'teleport-spawn':
       if (targetId !== undefined) {
         emitRefereeEvent(state, 'teleport_spawn', `Robot ${targetId} returned to spawn.`, 'info');
         state.sequence++;
       }
       break;
-    case 'force_login_robot':
     case 'force-login-robot':
       if (targetId !== undefined) forceLoginRobotState(state, targetId);
       break;
@@ -370,7 +350,7 @@ export function executeRefereeCommandState(
     case 'set-blue-score':
       if (value !== undefined && Number.isFinite(value)) {
         const clamped = Math.round(clamp(value, 0, 99));
-        if (action === 'set-red-score') state.redScore = clamped;
+        if (norm === 'set-red-score') state.redScore = clamped;
         else state.blueScore = clamped;
         state.sequence++;
       }
@@ -390,13 +370,12 @@ export function executeRefereeCommandState(
       break;
     }
     case 'set-match-time':
-    case 'set_match_time':
       setMatchTime(state, value);
       break;
     case 'set-red-base-hp':
     case 'set-blue-base-hp':
       if (value !== undefined && Number.isFinite(value) && state.rules.baseHp > 0) {
-        const side = action === 'set-red-base-hp' ? 'red' : 'blue';
+        const side = norm === 'set-red-base-hp' ? 'red' : 'blue';
         const team = side === 'red' ? state.red : state.blue;
         team.baseHp = Math.round(clamp(value, 0, state.rules.baseHp));
         team.minimumBaseHp = Math.min(team.minimumBaseHp, team.baseHp);
@@ -412,7 +391,7 @@ export function executeRefereeCommandState(
     case 'set-red-outpost-hp':
     case 'set-blue-outpost-hp':
       if (value !== undefined && Number.isFinite(value) && state.rules.outpostHp > 0) {
-        const side = action === 'set-red-outpost-hp' ? 'red' : 'blue';
+        const side = norm === 'set-red-outpost-hp' ? 'red' : 'blue';
         const team = side === 'red' ? state.red : state.blue;
         const clamped = Math.round(clamp(value, 0, state.rules.outpostHp));
         team.outpostHp = clamped;
@@ -428,7 +407,7 @@ export function executeRefereeCommandState(
     case 'reset-red-outpost':
     case 'reset-blue-outpost':
       if (state.rules.outpostHp > 0) {
-        const side = action === 'reset-red-outpost' ? 'red' : 'blue';
+        const side = norm === 'reset-red-outpost' ? 'red' : 'blue';
         resetOutpostState(state, side, createCombatCallbacks(state));
         state.sequence++;
       }
@@ -437,7 +416,7 @@ export function executeRefereeCommandState(
     case 'set-blue-control':
       if (value !== undefined && Number.isFinite(value)) {
         const maxControl = state.rules.arenaId === 'rmul2027_3v3' ? 600 : Infinity;
-        const team = action === 'set-red-control' ? state.red : state.blue;
+        const team = norm === 'set-red-control' ? state.red : state.blue;
         team.control = Math.round(clamp(value, 0, maxControl));
         if (state.stage === MATCH_STAGE.InProgress) updateHeavyUnlocks(state);
         checkImmediateWinnerState(state);

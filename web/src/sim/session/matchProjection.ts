@@ -1,5 +1,4 @@
-import { resolveRobotPowerRails, type MatchRobotSnapshot, type MatchStage } from '@/contracts';
-import type { MatchTickMsg } from '@/net/ProtoCodec';
+import { resolveRobotPowerRails, type MatchRobotSnapshot, type MatchStage, type MatchTickMsg } from '@/contracts';
 import { isPassiveBuffSource } from '../referee/RuleSet2027';
 import type { RemoteSight } from '../control/RemotePeerControlProvider';
 import type { WebMatchSnapshot } from '../sessionFrameAssembler';

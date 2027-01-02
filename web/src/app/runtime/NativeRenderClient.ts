@@ -1,4 +1,4 @@
-import type { RenderBackendId, RenderStatus } from '@/contracts';
+import type { EngineCapabilities, RenderBackendId, RenderStatus } from '@/contracts';
 import { resolveLanguagePreference } from '@/i18n';
 import { logUserAction, offlineLogger } from '@/logging';
 import { bindNativeRenderHost, type NativeRenderHost, type NativeRenderWarning } from '@/render/NativeRenderHost';
@@ -7,7 +7,7 @@ import { useAppStore } from '@/store';
 import { readUserPreferences } from '../UserPreferencesStore';
 import { webGpuRecoveryReason } from '../WebGpuRecovery';
 import type { EngineConnection } from './EngineConnection';
-import type { EngineContext } from './EngineContext';
+import type { EngineContext, EngineServiceLifecycle, EngineWelcomeContext } from './EngineContext';
 
 const warnings = {
   adapter: ['所选显卡不可用，已自动选卡', 'Selected GPU unavailable. Using automatic selection.'],
@@ -30,13 +30,25 @@ interface Session {
 }
 
 /** The viewport owns the canvases and drives both of them from one simulation tick. */
-export class NativeRenderClient {
+export class NativeRenderClient implements EngineServiceLifecycle {
   private unbind?: () => void;
   private unsubscribe?: () => void;
   private revision = 0;
   private readonly sessions: Session[] = [];
 
   constructor(private readonly context: EngineContext, private readonly connection: EngineConnection) {}
+
+  onConnected(welcome: EngineWelcomeContext): void {
+    if (welcome.capabilities.canUseNativeRender && welcome.lease.isSelfActiveController) {
+      void this.restoreNativeRender();
+    }
+  }
+
+  onControlGained(capabilities: EngineCapabilities): void {
+    if (capabilities.canUseNativeRender) {
+      void this.restoreNativeRender();
+    }
+  }
 
   bind(): void {
     if (this.unbind) return;

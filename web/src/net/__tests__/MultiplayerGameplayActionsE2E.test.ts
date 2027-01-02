@@ -55,7 +55,6 @@ async function createPeerRig(
   const session = new WebLocalSession({
     enableWasmWorker: false,
     allowKinematicFallback: true,
-    reportPhysicsErrorsToStore: false,
   });
   const bridge = new MultiplayerSessionBridge(mp, session, {
     enableFallbackTimer: false,

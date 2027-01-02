@@ -1,7 +1,8 @@
+import { ASSET_CACHE_DB_NAME } from '@/contracts';
+import { openVersionedIdb, resolveIndexedDb } from '@/platform/idb';
 import type { AssetStorageBackend, AssetStorageOptions, CachedAssetRecord } from './assetDb';
-import { openVersionedIdb, resolveIndexedDb } from './openVersionedIdb';
 
-export const ASSET_CACHE_DB_NAME = 'simmaster-assets';
+export { ASSET_CACHE_DB_NAME };
 export const ASSET_CACHE_SCHEMA_VERSION = 3;
 
 const STORE_ASSETS = 'assets';
@@ -219,9 +220,7 @@ export class IndexedAssetStore {
     if (this.db) {
       try {
         this.db.close();
-      } catch {
-        // Ignore.
-      }
+      } catch { /* intentionally ignored: IDB handle may already be closed */ }
       this.db = null;
     }
     this.initPromise = null;

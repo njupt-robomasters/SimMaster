@@ -13,7 +13,6 @@ import { APP_VERSION } from '@/net/ProtoCodec';
 import { useAppStore } from '@/store';
 import {
   ArenaChamferFrame,
-  DualSegmentUsageBar,
   GlobalTopChromeView,
   HudConsole,
   HudRoomPanel,
@@ -24,12 +23,9 @@ import {
   QuickSimPopover,
   REFEREE_GRID_ACTIONS,
   SM_THEME,
-  buildPropStatePatch,
-  computeDualSegmentPercents,
   computeHudScale,
   createInitialPropsConsoleState,
   cycleRuneBladeState,
-  formatBackendShortLabel,
   getFpsStatusColor,
   getMcuRtfColor,
   trBlChamferClipPath,
@@ -88,7 +84,7 @@ function renderWithI18n(
   );
 }
 
-describe('Arena Theme, Scaling & DualSegmentUsageBar helpers', () => {
+describe('Arena Theme & Scaling helpers', () => {
   it('generates exact TR+BL 45° chamfer clip-path matching native ChamferFrame.cs', () => {
     expect(trBlChamferClipPath(10)).toBe(
       'polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 10px 100%, 0 calc(100% - 10px))'
@@ -108,30 +104,7 @@ describe('Arena Theme, Scaling & DualSegmentUsageBar helpers', () => {
     expect(computeHudScale(0, 0)).toBe(1);
   });
 
-  it('clamps DualSegmentUsageBar ratios and shows divider only when total > app', () => {
-    const normal = computeDualSegmentPercents(0.35, 0.72);
-    expect(normal.appPct).toBeCloseTo(35, 4);
-    expect(normal.totalPct).toBeCloseTo(72, 4);
-    expect(normal.showDivider).toBe(true);
-
-    // When app > total, total automatically elevates to app
-    const inverted = computeDualSegmentPercents(0.65, 0.4);
-    expect(inverted.appPct).toBeCloseTo(65, 4);
-    expect(inverted.totalPct).toBeCloseTo(65, 4);
-    expect(inverted.showDivider).toBe(false);
-
-    // Out-of-range clamping
-    const clamped = computeDualSegmentPercents(1.5, -0.2);
-    expect(clamped.appPct).toBe(100);
-    expect(clamped.totalPct).toBe(100);
-    expect(clamped.showDivider).toBe(false);
-  });
-
-  it('formats render backend pills and WebRTC connection path badges accurately', () => {
-    expect(formatBackendShortLabel('three-webgpu')).toBe('WebGPU');
-    expect(formatBackendShortLabel('three-webgl2')).toBe('WebGL2');
-    expect(formatBackendShortLabel('render-shm')).toBe('光追渲染器');
-
+  it('formats WebRTC connection path badges accurately', () => {
     const path = (connectionPath: RoomMemberView['connectionPath']) =>
       resolveHoverMemberLinkInfo({ isOnline: true, connectionPath, rttMs: 8 });
     expect(path('lan')).toMatchObject({ label: 'LAN', rttLabel: '8 ms' });
@@ -162,51 +135,6 @@ describe('HudConsole 5-Prop Debugger & Referee Grid State Mapping', () => {
       'core',
       'station',
     ]);
-  });
-
-  it('maps all 5 props including 5-blade bitmasks and 6-DOF tech core joints into RenderPropState', () => {
-    const state = createInitialPropsConsoleState();
-    state.outpost.red.hp = 420;
-    state.outpost.red.owner = 'blue';
-    state.base.red.openingPct = 65;
-    state.base.red.crownOffsetMm = 140;
-    state.energy.team = 'blue';
-    state.energy.isLarge = true;
-    state.energy.blades = ['locked', 'lit', 'off', 'locked', 'off'];
-    state.station.redDoorPct = 80;
-    state.core.red.turnDeg = 35;
-    state.core.red.shoulderDeg = -20;
-    state.core.red.elbowDeg = 45;
-    state.core.red.wristDeg = 12;
-    state.core.red.yawDeg = -15;
-    state.core.red.spinDeg = 90;
-    state.core.red.rollDeg = 18;
-    state.core.red.liftMm = 180;
-    state.core.red.pitchDeg = 60;
-
-    const patch = buildPropStatePatch(state);
-    expect(patch.redOutpostHp).toBe(420);
-    expect(patch.redOutpostOwner).toBe('blue');
-    expect(patch.redBaseOpening).toBeCloseTo(0.65, 5);
-    expect(patch.redBaseCrownOffsetMm).toBe(140);
-    expect(patch.powerRuneTeam).toBe('blue');
-    expect(patch.powerRuneLargeMode).toBe(true);
-    // Blade 0 locked (bit 0), blade 1 lit (bit 1), blade 3 locked (bit 3) -> litMask = 0b01011 = 11, lockedMask = 0b01001 = 9
-    expect(patch.powerRuneLitMask).toBe(0b01011);
-    expect(patch.powerRuneLockedMask).toBe(0b01001);
-    expect(patch.powerRuneProgress).toBe(2);
-    expect(patch.stationDoorOpenRed).toBeCloseTo(0.8, 5);
-    expect(patch.redCoreTurnDeg).toBe(35);
-    expect(patch.redCoreJoints).toEqual({
-      shoulder: -20,
-      elbow: 45,
-      wrist: 12,
-      yaw: -15,
-      spin: 90,
-      roll: 18,
-      lift: 180,
-      pitch: 60,
-    });
   });
 
   it('cycles power rune blades off -> lit -> locked -> off', () => {
@@ -584,14 +512,10 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
     expect(idProfileHtml).toContain('本机私钥');
     expect(idProfileHtml).toContain('删除本机身份');
 
-    const barHtml = renderWithI18n(
-      React.createElement(
-        ArenaChamferFrame,
-        { showBrackets: true },
-        React.createElement(DualSegmentUsageBar, { appRatio: 0.4, totalRatio: 0.8, label: 'CPU' })
-      )
+    const frameHtml = renderWithI18n(
+      React.createElement(ArenaChamferFrame, { showBrackets: true }, 'FRAME'),
     );
-    expect(barHtml).toContain('CPU');
+    expect(frameHtml).toContain('FRAME');
   });
 
   it('renders MainMenuPanel, SoloSetupPanel & UnifiedMultiplayerLobby with GlobalTopChromeView and clean native copy', () => {

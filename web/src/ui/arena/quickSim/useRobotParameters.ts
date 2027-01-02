@@ -1,11 +1,10 @@
 import { useState } from 'react';
 import { isMobileArena } from '@/mobileArena';
-import { simMasterRuntime } from '@/app/SimMasterRuntime';
 import {
   patchUserPreferences,
   readUserPreferences,
   resolveHydratedDirectParams,
-} from '@/app/UserPreferencesStore';
+} from '@/platform/UserPreferencesStore';
 import { DEFAULT_ROBOT_PARAMETERS, type RobotParameters } from '@/sim/types';
 import { LAUNCHER_FIELDS, resolveWeaponAmmoType } from '@/sim/launcherSettings';
 import { robotParameterPatch, type RobotParameterPatch } from '@/sim/robotParameterPatch';
@@ -18,28 +17,26 @@ const DEFAULT_MCU_BATTERY_RESISTANCE_MOHM = 40;
 type PatchParameters = (patch: RobotParameterPatch) => void;
 
 export function useMcuEnergy(patchParams: PatchParameters) {
+  const setMcuSupplyVoltageCmd = useAppStore((s) => s.commands.setMcuSupplyVoltage);
+  const setMcuElectricalConfigCmd = useAppStore((s) => s.commands.setMcuElectricalConfig);
   const [mcuSupplyVoltageV, setMcuSupplyVoltageV] = useState(() =>
-    readUserPreferences().mcuSupplyVoltageV ??
-      simMasterRuntime?.engineBridge?.getMcuSupplyVoltage?.() ??
-      DEFAULT_MCU_SUPPLY_VOLTAGE_V,
+    readUserPreferences().mcuSupplyVoltageV ?? DEFAULT_MCU_SUPPLY_VOLTAGE_V,
   );
   const [mcuBatteryResistanceMilliOhm, setMcuBatteryResistanceMilliOhm] = useState(() =>
-    readUserPreferences().mcuBatteryResistanceMOhm ??
-      simMasterRuntime?.engineBridge?.getMcuBatteryResistanceMilliOhm?.() ??
-      DEFAULT_MCU_BATTERY_RESISTANCE_MOHM,
+    readUserPreferences().mcuBatteryResistanceMOhm ?? DEFAULT_MCU_BATTERY_RESISTANCE_MOHM,
   );
 
   const updateMcuSupplyVoltage = (nextVoltageV: number) => {
     setMcuSupplyVoltageV(nextVoltageV);
     patchUserPreferences({ mcuSupplyVoltageV: nextVoltageV });
-    simMasterRuntime?.engineBridge?.setMcuSupplyVoltage?.(nextVoltageV);
+    setMcuSupplyVoltageCmd?.(nextVoltageV);
   };
 
   const updateMcuBatteryResistance = (nextResistanceMilliOhm: number) => {
     const clamped = Math.max(0, Math.min(100, Math.round(nextResistanceMilliOhm)));
     setMcuBatteryResistanceMilliOhm(clamped);
     patchUserPreferences({ mcuBatteryResistanceMOhm: clamped });
-    simMasterRuntime?.engineBridge?.setMcuElectricalConfig?.({
+    setMcuElectricalConfigCmd?.({
       batteryResistanceMilliOhm: clamped,
     });
   };
@@ -51,7 +48,7 @@ export function useMcuEnergy(patchParams: PatchParameters) {
       mcuSupplyVoltageV: DEFAULT_MCU_SUPPLY_VOLTAGE_V,
       mcuBatteryResistanceMOhm: DEFAULT_MCU_BATTERY_RESISTANCE_MOHM,
     });
-    simMasterRuntime?.engineBridge?.setMcuElectricalConfig?.({
+    setMcuElectricalConfigCmd?.({
       supplyVoltageV: DEFAULT_MCU_SUPPLY_VOLTAGE_V,
       batteryResistanceMilliOhm: DEFAULT_MCU_BATTERY_RESISTANCE_MOHM,
     });
@@ -78,6 +75,7 @@ export function useRobotParameters({ activeRobot, selectedRobotId, onDirectParam
   const ammoType = resolveWeaponAmmoType(selectedRobotId, activeRobot);
   const launcher = LAUNCHER_FIELDS[ammoType];
   const updateRobotParams = useAppStore((s) => s.commands.updateRobotParams);
+  const setMcuElectricalConfigCmd = useAppStore((s) => s.commands.setMcuElectricalConfig);
   const [params, setParams] = useState<RobotParameters>(() =>
     resolveHydratedDirectParams(readUserPreferences().directControlParams),
   );
@@ -86,10 +84,10 @@ export function useRobotParameters({ activeRobot, selectedRobotId, onDirectParam
     const next = { ...params, ...patch };
     setParams(next);
     patchUserPreferences({ directControlParams: next });
-    // The registered command owns the MCU write. Standalone panels have no command bus.
+    // The registered command owns the MCU write. Standalone panels fall back to setMcuElectricalConfig if provided.
     if (!updateRobotParams && !isMobileArena()) {
       const { electrical } = robotParameterPatch(patch, ammoType);
-      if (electrical) simMasterRuntime.engineBridge.setMcuElectricalConfig(electrical);
+      if (electrical) setMcuElectricalConfigCmd?.(electrical);
     }
     void (onDirectParamsChange ?? updateRobotParams)?.(patch);
   };

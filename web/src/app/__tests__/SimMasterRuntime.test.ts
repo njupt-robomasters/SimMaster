@@ -294,7 +294,7 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
     try {
       useAppStore.getState().setScreen('lobby');
       await joinRoomByCodeAndSync(runtime.multiplayer, (a, v) => runtime.switchArenaPreview(a, v), roomCode,
-        undefined, (params) => runtime.handleStartSolo(params));
+        undefined, (params) => runtime.enterArenaSession(params));
       expect(visualCommits).toEqual([provisional.arenaId, authoritative.arenaId]);
       expect(runtime.getActiveVisualReadyKey()).toBe('rmuc2027_7v7|shenzhen_bay_sports_center_gymnasium');
       expect(runtime.session.getArenaId()).toBe(authoritative.arenaId);
@@ -780,7 +780,7 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
     unsubProgressC();
     expect(switchEventsC.filter((e) => e !== null)).toHaveLength(0);
 
-    // Case D: In-arena map switch via handleStartSolo (7V7 -> 3V3) emits identical non-blocking milestones
+    // Case D: In-arena map switch via enterArenaSession (7V7 -> 3V3) emits identical non-blocking milestones
     // and dismisses cleanly right after Frame 1 commits
     const switchEventsD: Array<AssetLoadProgress | null> = [];
     const unsubProgressD = runtime.subscribeLoadProgress((p) => switchEventsD.push(p));
@@ -792,7 +792,7 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
       });
       runtime.notifyArenaVisualReady(a, v);
     });
-    await runtime.handleStartSolo({
+    await runtime.enterArenaSession({
       arenaId: 'rmul2027_3v3',
       venueId: 'shenzhen_bay_sports_center_gymnasium',
       profileId: 'wheel_leg',

@@ -85,9 +85,7 @@ export class WebGpuReadback {
     if (slot.buffer) {
       try {
         slot.buffer.destroy();
-      } catch {
-        // ignore already-destroyed GPUBuffer
-      }
+      } catch { /* intentionally ignored: already-destroyed GPUBuffer */ }
       slot.buffer = null;
       slot.size = 0;
       slot.device = null;
@@ -149,9 +147,7 @@ export class WebGpuReadback {
       } else {
         try {
           readBuf.destroy();
-        } catch {
-          // ignore already-destroyed GPUBuffer
-        }
+        } catch { /* intentionally ignored: already-destroyed GPUBuffer */ }
       }
     };
 
@@ -202,9 +198,7 @@ export class WebGpuReadback {
         if (mapped) {
           try {
             readBuf.unmap();
-          } catch {
-            // ignore if buffer was destroyed during resize/dispose
-          }
+          } catch { /* intentionally ignored: if buffer was destroyed during resize/dispose */ }
         }
         releaseBuffer();
       }
@@ -218,9 +212,7 @@ export class WebGpuReadback {
       if (slot.buffer) {
         try {
           slot.buffer.destroy();
-        } catch {
-          // ignore already-destroyed GPUBuffer
-        }
+        } catch { /* intentionally ignored: already-destroyed GPUBuffer */ }
         slot.buffer = null;
         slot.size = 0;
         slot.device = null;

@@ -1,5 +1,4 @@
-import { assetManager } from '@/assets';
-import { AssetIntegrityError } from '@/assets/assetIntegrity';
+import { AssetIntegrityError } from '@/contracts';
 import type { DecodedAssetPool } from '../DecodedAssetPool';
 
 export type AssetUrlResolver = (relPath: string) => Promise<string>;
@@ -31,25 +30,13 @@ export interface AssetModelLoaderOptions {
   /** Optional direct Blob resolver bypassing blob URL double-hops. */
   assetBlobResolver?: (relPath: string) => Promise<Blob | null>;
   /**
-   * Optional corrupt-blob recovery handler. Defaults to the shared `assetManager` singleton so
-   * failed cached `blob:` decodes evict the bad entry from `simmaster-assets` and retry once
-   * directly from network origin (`?v=<sha8>`). Pass `null` to disable eviction hooks.
+   * Optional corrupt-blob recovery handler injected by the application host so failed cached
+   * `blob:` decodes evict the bad entry from `simmaster-assets` and retry once directly from
+   * network origin (`?v=<sha8>`). Pass `null` or omit to disable eviction hooks.
    */
   corruptAssetRecovery?: AssetCorruptRecoveryHandler | null;
   /** Optional WARN logger hook for corrupt-blob self-heal diagnostics. */
   onWarn?: (message: string, err?: unknown) => void;
-}
-
-const KNOWN_WEBP_CONVERTED_TEXTURE_RE =
-  /(?:^|\/)(?:concrete|court|deck|metal|rubber)-(?:color|mr|normal)\.png$|\/matte-mr\.png$/i;
-
-const LOSSLESS_DATA_TEXTURE_RE = /(?:^|\/)(?:floor-print|floor-nir905)\.png$/i;
-
-// Arena and venue surface textures have WebP variants. Linear masks stay lossless.
-export function preferredTexturePath(key: string): string {
-  return !LOSSLESS_DATA_TEXTURE_RE.test(key) && KNOWN_WEBP_CONVERTED_TEXTURE_RE.test(key)
-    ? key.replace(/\.png$/i, '.webp')
-    : key;
 }
 
 export function isBlobUrl(url: string): boolean {
@@ -115,8 +102,7 @@ export class AssetSource {
     this.assetUrlResolver = options.assetUrlResolver;
     this.assetArrayBufferResolver = options.assetArrayBufferResolver;
     this.assetBlobResolver = options.assetBlobResolver;
-    this.corruptAssetRecovery = this.importedRobot ? null
-      : options.corruptAssetRecovery === undefined ? assetManager : options.corruptAssetRecovery;
+    this.corruptAssetRecovery = this.importedRobot ? null : (options.corruptAssetRecovery ?? null);
     this.onWarn = options.onWarn;
   }
 
@@ -206,9 +192,7 @@ export class AssetSource {
     const normalized = normalizeAssetPath(relPath);
     try {
       await this.corruptAssetRecovery?.evictCachedAsset(normalized);
-    } catch {
-      // Never block origin retry if cache eviction itself fails.
-    }
+    } catch { /* intentionally ignored: never block origin retry if cache eviction itself fails */ }
     const originUrl = this.getDirectOriginUrl(normalized);
     this.logWarn(
       `[AssetModelLoader] Corrupt cached ${kind} "${normalized}" failed decode; evicted from simmaster-assets and retrying once from origin (${originUrl})`,
@@ -264,21 +248,10 @@ export class AssetSource {
 
   async resolveTextureTarget(relPath: string): Promise<{ effectiveKey: string; url: string }> {
     const normalized = normalizeAssetPath(relPath);
-    const webpPath = preferredTexturePath(normalized);
-    if (webpPath !== normalized) {
-      try {
-        return { effectiveKey: webpPath, url: await this.resolveUrl(webpPath) };
-      } catch {
-        // Fallback to original path below
-      }
-    }
     return { effectiveKey: normalized, url: await this.resolveUrl(normalized) };
   }
 
-  /**
-   * Resolve a texture path, automatically preferring compressed `.webp` variants when
-   * legacy GLB external URIs reference `.png` arena textures converted by the asset pipeline.
-   */
+  /** Resolve a normalized texture asset path into a fetchable URL. */
   async resolveTextureUrl(relPath: string): Promise<string> {
     const target = await this.resolveTextureTarget(relPath);
     return target.url;

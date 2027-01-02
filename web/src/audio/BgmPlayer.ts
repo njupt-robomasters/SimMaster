@@ -75,9 +75,7 @@ export class BgmPlayer {
     if (muted && !this.element.paused) {
       try {
         this.element.pause();
-      } catch {
-        // Ignore pause errors on disposed elements.
-      }
+      } catch { /* intentionally ignored: pause errors on disposed elements */ }
     }
   }
 
@@ -104,9 +102,7 @@ export class BgmPlayer {
     if (!element.paused) return;
     try {
       void Promise.resolve(element.play()).catch(() => {});
-    } catch {
-      // Autoplay may be blocked until the next user gesture.
-    }
+    } catch { /* intentionally ignored: autoplay may be blocked until the next user gesture */ }
   }
 
   resumeAfterUnmute(): void {
@@ -267,18 +263,14 @@ export class BgmPlayer {
         fadeGain.gain.value = 1;
         try {
           fadeGain.gain.setValueAtTime?.(1, graph.ctx.currentTime);
-        } catch {
-          // Ignore minimal test mocks without setValueAtTime.
-        }
+        } catch { /* intentionally ignored: minimal test mocks without setValueAtTime */ }
         src.connect(fadeGain);
         fadeGain.connect(graph.bgm);
         this.sourceNode = src;
         this.fadeGain = fadeGain;
         el.volume = 1;
         return;
-      } catch {
-        // The media element can still play the same source directly.
-      }
+      } catch { /* intentionally ignored: the media element can still play the same source directly */ }
     }
     this.sourceNode = null;
     this.fadeGain = null;
@@ -307,9 +299,7 @@ export class BgmPlayer {
     if (this.element && !this.element.paused) {
       try {
         this.element.pause();
-      } catch {
-        // Ignore.
-      }
+      } catch { /* intentionally ignored: element may already be disposed */ }
     }
     const duration = this.element?.duration;
     if (this.element && duration && Number.isFinite(duration) && positionMs !== undefined) {
@@ -368,9 +358,7 @@ export class BgmPlayer {
       } else {
         try {
           el.pause();
-        } catch {
-          // Ignore.
-        }
+        } catch { /* intentionally ignored: fading audio element may already be disposed */ }
       }
     };
 
@@ -436,9 +424,7 @@ export class BgmPlayer {
             el.muted = true;
           }
           el.volume = startVol * ratio;
-        } catch {
-          // Ignore.
-        }
+        } catch { /* intentionally ignored: mock or detached audio element may reject volume updates */ }
         if (this.output.settings.muted || current >= steps) {
           if (this.fadeTimer !== null) {
             clearInterval(this.fadeTimer);
@@ -457,26 +443,20 @@ export class BgmPlayer {
     if (this.sourceNode) {
       try {
         this.sourceNode.disconnect();
-      } catch {
-        // Ignore.
-      }
+      } catch { /* intentionally ignored: audio node may already be disconnected */ }
       this.sourceNode = null;
     }
     if (this.fadeGain) {
       try {
         this.fadeGain.disconnect();
-      } catch {
-        // Ignore.
-      }
+      } catch { /* intentionally ignored: gain node may already be disconnected */ }
       this.fadeGain = null;
     }
     if (this.element) {
       try {
         this.element.pause();
         this.element.src = '';
-      } catch {
-        // Ignore.
-      }
+      } catch { /* intentionally ignored: media element teardown on disposed handle */ }
       this.element = null;
     }
   }

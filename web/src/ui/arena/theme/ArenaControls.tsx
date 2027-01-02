@@ -1,5 +1,7 @@
-import { Fragment, type ButtonHTMLAttributes } from 'react';
-import { actionColors, SM_THEME, type ActionVariant } from './palette';
+import { SegmentedControl } from '@/ui/common/SegmentedControl';
+import { SM_THEME } from '@/ui/common/themePalette';
+
+export { TacticalActionBtn, type TacticalActionBtnProps } from '@/ui/common/TacticalActionBtn';
 
 export interface NativeSegmentedOption<T extends string | number> {
   value: T;
@@ -29,71 +31,16 @@ export function NativeSegmentedSelector<T extends string | number>({
   height = 30,
   className = '',
 }: NativeSegmentedSelectorProps<T>) {
-  const activeIdx = options.findIndex((o) => o.value === value);
-  const innerHeight = Math.max(20, height - 4);
-
   return (
-    <div
-      role="tablist"
-      className={`flex w-full items-center p-[2px] rounded-[4px] border border-[#2B3E57] bg-[#080D16]/85 ${className}`}
-      style={{ minHeight: height }}
-    >
-      {options.map((opt, idx) => {
-        const active = opt.value === value;
-        const showDivider = idx > 0 && idx !== activeIdx && idx - 1 !== activeIdx;
-        return (
-          <Fragment key={String(opt.value)}>
-            {idx > 0 && (
-              <span
-                aria-hidden="true"
-                className={`w-[1px] h-[14px] shrink-0 transition-opacity ${
-                  showDivider ? 'bg-[#223247] opacity-100' : 'opacity-0'
-                }`}
-              />
-            )}
-            <button
-              type="button"
-              role="tab"
-              aria-selected={active}
-              disabled={opt.disabled}
-              title={opt.title}
-              onClick={() => {
-                if (!opt.disabled) onChange(opt.value);
-              }}
-              className={`relative flex-1 inline-flex items-center justify-center gap-1 px-2 rounded-[3px] border text-[11.5px] font-semibold transition-colors cursor-pointer whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed ${
-                active
-                  ? 'text-white'
-                  : 'border-transparent text-[#8AA0BA] hover:text-[#DCE8F5] hover:bg-[#283952]/75'
-              }`}
-              style={{
-                height: innerHeight,
-                ...(active
-                  ? {
-                      backgroundColor: `${accentColor}3D`,
-                      borderColor: accentColor,
-                      boxShadow: `inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 0 8px ${accentColor}26`,
-                    }
-                  : undefined),
-              }}
-            >
-              <span className="truncate">{opt.label}</span>
-              {opt.badge && (
-                <span className="px-1 py-0.2 rounded-[2px] bg-slate-900/80 text-[9.5px] font-mono text-[#7CE6FC]">
-                  {opt.badge}
-                </span>
-              )}
-              {active && (
-                <span
-                  aria-hidden="true"
-                  className="pointer-events-none absolute inset-x-1.5 bottom-0 h-[2px] rounded-full"
-                  style={{ backgroundColor: accentColor }}
-                />
-              )}
-            </button>
-          </Fragment>
-        );
-      })}
-    </div>
+    <SegmentedControl
+      value={value}
+      options={options}
+      onChange={onChange}
+      accentColor={accentColor}
+      height={height}
+      fullWidth
+      className={className}
+    />
   );
 }
 
@@ -180,45 +127,5 @@ export function TacticalToggleSwitch({
         />
       </button>
     </div>
-  );
-}
-
-export interface TacticalActionBtnProps extends ButtonHTMLAttributes<HTMLButtonElement> {
-  variant?: ActionVariant;
-  active?: boolean;
-  cutSize?: number;
-}
-
-/**
- * Clean full-corner subtle rounded action button aligned 1:1 with native `TacticalActionButton.cs`.
- */
-export function TacticalActionBtn({
-  variant = 'ghost',
-  active = false,
-  cutSize: _cutSize,
-  className = '',
-  style,
-  children,
-  type = 'button',
-  ...rest
-}: TacticalActionBtnProps) {
-  const p = actionColors(variant, active);
-
-  return (
-    <button
-      type={type}
-      className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-[4px] text-[12.5px] ${
-        p.bold ? 'font-bold' : 'font-semibold'
-      } transition-all cursor-pointer select-none whitespace-nowrap hover:brightness-115 active:brightness-95 disabled:opacity-45 disabled:cursor-not-allowed ${className}`}
-      style={{
-        backgroundColor: p.bg,
-        border: `1px solid ${p.border}`,
-        color: p.fg,
-        ...style,
-      }}
-      {...rest}
-    >
-      {children}
-    </button>
   );
 }

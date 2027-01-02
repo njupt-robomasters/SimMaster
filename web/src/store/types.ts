@@ -2,10 +2,13 @@ import type {
   ArenaId,
   CameraMode,
   ControlSource,
+  DesktopHandoffState,
+  DesktopUpdateStage,
   EngineCapabilities,
   LobbyRules,
   LogLevel,
   McuBackend,
+  McuBoardTelemetry,
   NativeKeyBindingsConfig,
   PlayerActionKind,
   PlayerIdentityRecord,
@@ -14,10 +17,14 @@ import type {
   RenderPropState,
   RenderQualityConfig,
   RobotControllerActionSpec,
+  RobotLocalMetadata,
+  RobotParameterPatch,
   RoomDirectoryEntry,
   ScoreboardEditTarget,
   SensorsBridgeStatus,
+  SensorsWslListResponse,
   TeamSide,
+  ToastKind,
   VenueId,
 } from '@/contracts';
 import type {
@@ -27,11 +34,7 @@ import type {
   PersistedSessionSnapshot,
   PersistedSessionState,
 } from '@/contracts/SessionPersistenceTypes';
-import type { DesktopHandoffState } from '@/app/desktopHandoff';
-import type { DesktopUpdateStage } from '@/ui/common/DesktopUpdateBanner';
 import type { LanguagePreference } from '@/i18n';
-import type { RobotParameterPatch } from '@/sim/robotParameterPatch';
-import type { RobotLocalMetadata } from '@/sim/types';
 
 export type {
   AppScreen,
@@ -40,6 +43,7 @@ export type {
   PersistedScreen,
   PersistedSessionSnapshot,
   PersistedSessionState,
+  ToastKind,
 };
 
 export type DesktopUpdateMode = 'desktop-release' | 'web-desktop-outdated';
@@ -105,8 +109,6 @@ export type SettingsTabId = 'graphics' | 'robot' | 'controls' | 'system';
 export type SystemPreferencesTabId = 'general' | 'identity' | 'network' | 'about';
 
 export type SettingsOverlayMode = 'esc-confirm' | 'system-preferences';
-
-export type ToastKind = 'info' | 'success' | 'warning' | 'error';
 
 export type SensorPeripheralKey = 'serial' | 'camera' | 'mid360';
 export type SensorPendingAction = 'mounting' | 'unmounting';
@@ -250,6 +252,24 @@ export interface AppCommandBus {
   // MCU, Sensors & Robot Params
   toggleMcuGdb?: (boardId: string, enabled: boolean) => Promise<void> | void;
   restartMcuBoard?: (boardId: string) => Promise<void> | void;
+  loadMcuFirmware?: (
+    profileId: string,
+    boardId: string,
+    elfPath: string,
+  ) => Promise<McuBoardTelemetry[] | null>;
+  restoreDefaultMcuFirmware?: (boardId: string) => Promise<McuBoardTelemetry[] | null>;
+  clearMcuBoardStorage?: (boardId: string) => Promise<McuBoardTelemetry[] | null>;
+  setMcuSupplyVoltage?: (voltageV: number) => void;
+  setMcuElectricalConfig?: (patch: {
+    supplyVoltageV?: number;
+    batteryResistanceMilliOhm?: number;
+    wheelFriction?: number;
+    superCapEnabled?: boolean;
+    muzzleSpeedRangeMps?: number;
+    ballisticDispersionDistM?: number;
+  }) => void;
+  refreshWslDistros?: () => Promise<SensorsWslListResponse | null | void>;
+  ensureElectronEngineConnected?: (timeoutMs?: number) => Promise<boolean>;
   updateSensorsConfig?: (
     patch: Partial<SensorsBridgeStatus>,
   ) => Promise<SensorsBridgeStatus | null | void> | void;
@@ -278,7 +298,6 @@ export interface AppCommandBus {
   applyRefereeCommand?: (action: string, targetId?: number, value?: number) => void;
   applyPropOverride?: (patch: Partial<RenderPropState>) => void;
   locatePropCamera?: (prop: string, team: 'red' | 'blue') => void;
-  launchDartTest?: (team: 'red' | 'blue', target: string) => void;
   editScoreboardField?: (target: ScoreboardEditTarget, value: number, extra?: number) => void;
   switchPlayerRobot?: (config: {
     team: TeamSide;

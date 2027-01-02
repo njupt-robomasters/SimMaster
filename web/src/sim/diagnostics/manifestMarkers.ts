@@ -1,6 +1,6 @@
 import { ARMOR_HIT_AREA } from '@/contracts/Armor';
 import { createLanguageTranslator, type I18nContextValue } from '@/i18n';
-import type { RobotManifest } from '@/sim/types';
+import type { RobotManifest } from '../types';
 import type { RobotMarkerItem, RobotMarkerMountFrame } from './oscilloscopeTypes';
 import { add3, createMarkerFrames, normalize3, rpyDegFromOutwardNormal } from './markerPose';
 

@@ -1,6 +1,6 @@
 import type { PointerCaptureController } from './PointerCaptureController';
 import type { PointerCaptureCallbacks, PointerDomBridge } from './InputTypes';
-import { isTextEntryTarget } from '@/ui/common/isTextEntryTarget';
+import { isTextEntryTarget } from '@/platform/dom';
 
 type PointerEventHandlers = Pick<PointerCaptureController,
   | 'handleMouseMove'
@@ -130,9 +130,7 @@ export class PointerDomEvents {
   exitNativeLock(): void {
     try {
       this.hostDocument?.exitPointerLock?.();
-    } catch {
-      // Browsers can revoke capture before dispatching the corresponding change event.
-    }
+    } catch { /* intentionally ignored: browsers can revoke capture before dispatching the corresponding change event */ }
   }
 
   requestNativeLock(cb: PointerCaptureCallbacks): boolean {

@@ -1,5 +1,5 @@
 import type { LogLevel, LogRecord, LogStorageStats } from '@/contracts';
-import { openVersionedIdb, resolveIndexedDb } from '@/assets/openVersionedIdb';
+import { openVersionedIdb, resolveIndexedDb } from '@/platform/idb';
 
 export const LOG_DB_NAME = 'simmaster-logs';
 export const LOG_DB_SCHEMA_VERSION = 1;
@@ -284,9 +284,7 @@ export class LogStore {
           tx.onerror = () => reject(tx.error);
           tx.onabort = () => reject(tx.error ?? new Error('Log IDB prune write aborted'));
         });
-      } catch {
-        // Ignore prune error.
-      }
+      } catch { /* intentionally ignored: prune error */ }
     }
 
     return {
@@ -341,18 +339,14 @@ export class LogStore {
         tx.onerror = () => reject(tx.error);
         tx.onabort = () => reject(tx.error ?? new Error('Log IDB clear aborted'));
       });
-    } catch {
-      // Ignore.
-    }
+    } catch { /* intentionally ignored: IDB clear failure is non-fatal during log reset */ }
   }
 
   dispose(): void {
     if (this.db) {
       try {
         this.db.close();
-      } catch {
-        // Ignore.
-      }
+      } catch { /* intentionally ignored: IDB handle may already be closed */ }
       this.db = null;
     }
     this.initPromise = null;

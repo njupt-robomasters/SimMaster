@@ -166,4 +166,27 @@ describe('Architecture Anti-Rot Guards', () => {
 
     expect(violations).toEqual([]);
   });
+
+  it('Guard 6: strict cross-domain DAG across web/src/ with zero domain cycles or reverse layering edges', async () => {
+    const dagModulePath = path.join(REPO_ROOT, 'scripts', 'check-web-dag.mjs');
+    const { analyzeWebDomainDag } = (await import(
+      /* @vite-ignore */ `file:///${dagModulePath.replace(/\\/g, '/')}`
+    )) as {
+      analyzeWebDomainDag: (webSrcDir?: string, repoRoot?: string) => {
+        fileCount: number;
+        domains: string[];
+        runtimeSccs: string[][];
+        allSccs: string[][];
+        forbiddenViolations: string[];
+        uiCommonViolations: string[];
+      };
+    };
+
+    const result = analyzeWebDomainDag(WEB_SRC_DIR, REPO_ROOT);
+    expect(result.fileCount).toBeGreaterThan(100);
+    expect(result.runtimeSccs).toEqual([]);
+    expect(result.allSccs).toEqual([]);
+    expect(result.forbiddenViolations).toEqual([]);
+    expect(result.uiCommonViolations).toEqual([]);
+  }, 30_000);
 });

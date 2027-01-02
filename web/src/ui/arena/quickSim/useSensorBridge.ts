@@ -1,15 +1,14 @@
 import { useState } from 'react';
-import { simMasterRuntime } from '@/app/SimMasterRuntime';
 import { useAppStore } from '@/store';
 
 export function useSensorBridge(sensorsUnlocked: boolean) {
   const sensorsStatus = useAppStore((s) => s.sensorsStatus);
   const sensorsPending = useAppStore((s) => s.sensorsPending);
+  const engineOsPlatform = useAppStore((s) => s.engineOsPlatform);
   const commands = useAppStore((s) => s.commands);
   const patchSensorsStatus = useAppStore((s) => s.patchSensorsStatus);
   const [refreshingWslDistros, setRefreshingWslDistros] = useState(false);
 
-  const engineOsPlatform = simMasterRuntime?.localEngine?.getSnapshot?.()?.osPlatform;
   const showWslRow =
     engineOsPlatform != null
       ? engineOsPlatform === 'windows' || sensorsStatus.availableWslDistros.length > 0
@@ -19,7 +18,7 @@ export function useSensorBridge(sensorsUnlocked: boolean) {
     if (refreshingWslDistros) return;
     setRefreshingWslDistros(true);
     try {
-      await simMasterRuntime?.engineBridge?.refreshWslDistros?.();
+      await commands.refreshWslDistros?.();
     } finally {
       setRefreshingWslDistros(false);
     }

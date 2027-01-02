@@ -1,5 +1,4 @@
-import { MatchStage, type MatchSnapshot } from '@/contracts';
-import type { ToastKind } from '@/store/types';
+import { MatchStage, type MatchSnapshot, type ToastKind } from '@/contracts';
 import {
   createLanguageTranslator,
   resolveLanguagePreference,

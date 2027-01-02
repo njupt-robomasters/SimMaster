@@ -10,7 +10,7 @@ import type {
   QuatLike,
   RobotMarkerItem,
   Vec3Like,
-} from '@/ui/panels/oscilloscope/oscilloscopeTypes';
+} from '@/sim/diagnostics/oscilloscopeTypes';
 import { layoutMarkerWireframes, type ProjectedMarkerWireframe } from './markerLayout';
 import { createCameraBasis, type MarkerViewport } from './perspective';
 

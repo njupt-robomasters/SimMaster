@@ -174,16 +174,8 @@ export class FloorPrints {
 
   async loadTexture(arenaDir: string): Promise<THREE.Texture | null> {
     const pngPath = `${arenaDir}/floor-print.png`;
-    const webpPath = `${arenaDir}/floor-print.webp`;
-    let floorTex: THREE.Texture | null = null;
-
-    if (this.hasAssetFile(pngPath)) {
-      floorTex = await this.loadRawLinearTexture(pngPath);
-    }
-    if (!floorTex && this.hasAssetFile(webpPath)) {
-      floorTex = await this.loadRawLinearTexture(webpPath);
-    }
-    return floorTex;
+    if (!this.hasAssetFile(pngPath)) return null;
+    return this.loadRawLinearTexture(pngPath);
   }
 
   async mount(options: FloorPrintMount): Promise<void> {

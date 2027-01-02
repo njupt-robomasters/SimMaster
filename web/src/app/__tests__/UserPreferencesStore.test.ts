@@ -40,7 +40,7 @@ import { SupplyExchangeModals } from '@/ui/hud/overlays/SupplyExchangeModals';
 import { computeAnchoredPos } from '@/ui/hud/scoreboard/scoreboardHelpers';
 import { IdentityModal } from '@/ui/panels/IdentityModal';
 import { OscilloscopeOverlay } from '@/ui/panels/OscilloscopeOverlay';
-import { JoinPasswordModal } from '@/ui/panels/lobby/CreateRoomModal';
+import { JoinPasswordModal } from '@/ui/panels/lobby/JoinPasswordModal';
 import { LobbyRoomBrowserView } from '@/ui/panels/lobby/LobbyRoomBrowserView';
 import { SystemIdentityTab } from '@/ui/settings/SystemIdentityTab';
 

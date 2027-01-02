@@ -3,8 +3,8 @@ import { MatchStage, type MatchSnapshot, type SimPerformanceStats } from '@/cont
 import { applyRefereeFrames } from '@/app/runtime/ScopeRefereeFrames';
 import { serialFrames } from '@/app/runtime/__tests__/scopeFrameFixtures';
 import { RefereeEngine2027 } from '@/sim/referee/RefereeEngine2027';
-import { deriveLiveRefereeValues } from '../liveRefereeValues';
-import { getSignalsForPacket, quantizeRefereeValues, SCOPE_PACKETS } from '../refereeSignalCatalog';
+import { deriveLiveRefereeValues } from '@/sim/diagnostics/liveRefereeValues';
+import { getSignalsForPacket, quantizeRefereeValues, SCOPE_PACKETS } from '@/sim/diagnostics/refereeSignalCatalog';
 
 const perfStats: SimPerformanceStats = {
   worldTimeScale: 1, localRobotTimeScale: 1, physicsStepMs: 1, physicsHz: 120,

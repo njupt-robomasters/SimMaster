@@ -1,6 +1,5 @@
 import { useRef, useState, type ChangeEvent } from 'react';
 import { AlertTriangle } from 'lucide-react';
-import { simMasterRuntime } from '@/app/SimMasterRuntime';
 import type { McuBoardTelemetry } from '@/contracts';
 import { useI18n } from '@/i18n';
 import { useAppStore } from '@/store';
@@ -12,10 +11,6 @@ function resolvePickedElfFilePath(file: File): string {
   const fromBridge = desktopBridge?.getPathForFile?.(file);
   if (typeof fromBridge === 'string' && fromBridge.trim().length > 0) {
     return fromBridge.trim();
-  }
-  const withPath = file as File & { path?: string };
-  if (typeof withPath.path === 'string' && withPath.path.trim().length > 0) {
-    return withPath.path.trim();
   }
   return file.name;
 }
@@ -52,7 +47,7 @@ function useMcuBoardControls({
       return;
     }
     await runOnBoard(boardId, async () => {
-      const boards = await simMasterRuntime.engineBridge.loadMcuFirmware(selectedProfileId, boardId, targetPath);
+      const boards = await commands.loadMcuFirmware?.(selectedProfileId, boardId, targetPath);
       const updated = boards?.find((board) => board.boardId === boardId);
       if (updated && !updated.faultText) {
         setFlash((cur) => cur?.profileId === selectedProfileId && cur.boardId === boardId ? null : cur);
@@ -103,8 +98,8 @@ function useMcuBoardControls({
       },
       onSubmitFlashElf: (boardId) => void handleFlashFirmware(boardId, path),
       onResetBoard: (boardId) => void commands.restartMcuBoard?.(boardId),
-      onRestoreFirmware: (boardId) => void runOnBoard(boardId, () => simMasterRuntime.engineBridge.restoreDefaultMcuFirmware(boardId)),
-      onClearStorage: (boardId) => void runOnBoard(boardId, () => simMasterRuntime.engineBridge.clearMcuBoardStorage(boardId)),
+      onRestoreFirmware: (boardId) => void runOnBoard(boardId, async () => commands.restoreDefaultMcuFirmware?.(boardId)),
+      onClearStorage: (boardId) => void runOnBoard(boardId, async () => commands.clearMcuBoardStorage?.(boardId)),
       onToggleGdb: canUseOpenOcd
         ? (boardId, enabled) => void commands.toggleMcuGdb?.(boardId, enabled)
         : undefined,

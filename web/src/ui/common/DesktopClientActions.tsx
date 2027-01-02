@@ -5,7 +5,7 @@ import { useAppStore } from '@/store';
 import {
   invokeLocalClientWakeup,
   notifyDesktopClientDownload,
-} from '@/ui/settings/graphicsPresetUtils';
+} from './desktopClientHelpers';
 
 export function isRunningInsideDesktopApp(isElectronShell?: boolean): boolean {
   if (isElectronShell) return true;

@@ -44,7 +44,7 @@ it.each(['wheel_leg', 'tunnel_sentry'])('drives a bare %s ZIP through WebLocalSe
   const posted = vi.spyOn(worker, 'postMessage');
   const session = new WebLocalSession({
     workerFactory: () => worker, autoRunLoop: false, fetchImpl,
-    enableWasmWorker: true, allowKinematicFallback: false, reportPhysicsErrorsToStore: false,
+    enableWasmWorker: true, allowKinematicFallback: false,
   });
   try {
     session.registerCustomRobotPackage(body);

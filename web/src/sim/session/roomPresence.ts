@@ -1,4 +1,4 @@
-import type { MatchTickMsg } from '@/net/ProtoCodec';
+import type { MatchTickMsg } from '@/contracts';
 import type { PhysicsBridge } from '../physics/PhysicsBridge';
 import { MATCH_STAGE, type RefereeEngine2027 } from '../referee/RefereeEngine2027';
 import type { SessionAuthority } from './SessionAuthority';

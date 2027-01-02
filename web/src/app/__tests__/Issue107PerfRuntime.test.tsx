@@ -24,9 +24,9 @@ import { TopScoreboardBar } from '@/ui/hud/TopScoreboardBar';
 import * as scoreboardHelpers from '@/ui/hud/scoreboard/scoreboardHelpers';
 import * as robotStatus from '@/ui/hud/status/robotStatus';
 import { OscilloscopeCanvas } from '@/ui/panels/oscilloscope/OscilloscopeCanvas';
-import { ScopeSampler } from '@/ui/panels/oscilloscope/ScopeSampler';
-import { sampleAtCursor, samplesInWindow } from '@/ui/panels/oscilloscope/scopeSeries';
-import { getRefereeSignalById } from '@/ui/panels/oscilloscope/refereeSignalCatalog';
+import { ScopeSampler } from '@/sim/diagnostics/ScopeSampler';
+import { sampleAtCursor, samplesInWindow } from '@/sim/diagnostics/scopeSeries';
+import { getRefereeSignalById } from '@/sim/diagnostics/refereeSignalCatalog';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

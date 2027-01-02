@@ -9,11 +9,14 @@ import {
   ShieldCheck,
   X,
 } from 'lucide-react';
+import { formatByteRate, type DesktopUpdateStage } from '@/contracts';
 import { useI18n } from '@/i18n';
 import {
   DEFAULT_DESKTOP_RELEASES_URL,
   formatDesktopOutdatedNotice,
 } from '@/app/desktopHandoff';
+
+export type { DesktopUpdateStage };
 
 export interface DesktopUpdateInfo {
   status: 'update-available' | 'up-to-date' | 'offline' | 'no-stable-release' | 'missing-platform' | 'rate-limited';
@@ -27,15 +30,6 @@ export interface DesktopUpdateInfo {
   assetSizeBytes?: number | null;
   sha256Url?: string | null;
 }
-
-export type DesktopUpdateStage =
-  | 'idle'
-  | 'downloading'
-  | 'verifying'
-  | 'extracting'
-  | 'restarting'
-  | 'readonly-fallback'
-  | 'error';
 
 export interface DesktopUpdateProgress {
   stage: DesktopUpdateStage;
@@ -75,13 +69,8 @@ export function formatBytesMb(bytes: number | undefined | null): string {
 }
 
 export function formatTransferSpeed(bytesPerSec: number | undefined | null): string {
-  if (typeof bytesPerSec !== 'number' || !Number.isFinite(bytesPerSec) || bytesPerSec <= 0) {
-    return '--';
-  }
-  if (bytesPerSec >= 1024 * 1024) {
-    return `${(bytesPerSec / (1024 * 1024)).toFixed(1)} MB/s`;
-  }
-  return `${Math.max(1, Math.round(bytesPerSec / 1024))} KB/s`;
+  if (typeof bytesPerSec !== 'number') return '--';
+  return formatByteRate(bytesPerSec, { zeroText: '--', minKb: 1 });
 }
 
 export function summarizeReleaseNotes(rawNotes: string | undefined | null, maxLen = 140): string {
