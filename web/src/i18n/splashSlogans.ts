@@ -106,9 +106,7 @@ export function getLastShownSplash(lang: SupportedLanguage): string | null {
         lastShownByLocale.set(lang, saved);
         return saved;
       }
-    } catch {
-      // Ignore storage access errors in restricted/private browsing contexts
-    }
+    } catch { /* intentionally ignored: storage access errors in restricted/private browsing contexts */ }
   }
   return null;
 }
@@ -120,9 +118,7 @@ export function rememberShownSplash(lang: SupportedLanguage, slogan: string): vo
   if (typeof window !== 'undefined') {
     try {
       window.sessionStorage.setItem(`${SPLASH_LAST_STORAGE_PREFIX}${lang}`, trimmed);
-    } catch {
-      // Ignore storage access errors in restricted/private browsing contexts
-    }
+    } catch { /* intentionally ignored: storage access errors in restricted/private browsing contexts */ }
   }
 }
 
@@ -166,9 +162,7 @@ export async function loadSplashSlogans(
         const response = await fetchFn(url);
         if (response.ok) rawText = await response.text();
       }
-    } catch {
-      // Keep the built-in slogan when the source cannot be read or verified.
-    }
+    } catch { /* intentionally ignored: keep the built-in slogan when the source cannot be read or verified */ }
 
     const parsed = rawText ? parseSplashLines(rawText) : [];
     if (parsed.length > 0) {
@@ -201,8 +195,6 @@ export function resetSplashSlogansStateForTests(): void {
     try {
       window.sessionStorage.removeItem(`${SPLASH_LAST_STORAGE_PREFIX}zh-CN`);
       window.sessionStorage.removeItem(`${SPLASH_LAST_STORAGE_PREFIX}en-US`);
-    } catch {
-      // Ignore storage access errors
-    }
+    } catch { /* intentionally ignored: storage access errors */ }
   }
 }

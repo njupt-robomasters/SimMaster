@@ -1,6 +1,5 @@
-import { initialWebBackend } from '@/app/WebGpuRecovery';
-import { isMobileArena } from '@/app/PhoneViewport';
 import {
+  createInitialDesktopHandoffState,
   DEFAULT_LOBBY_RULES,
   DEFAULT_VENUE_ID,
   DEFAULT_WEB_CAPABILITIES,
@@ -10,14 +9,15 @@ import {
   type RenderStatus,
   type SimPerformanceStats,
 } from '@/contracts';
-import { createInitialDesktopHandoffState } from '@/app/desktopHandoff';
-import { fromPersistedScreen, loadFreshPersistedSession } from '@/app/SessionPersistence';
+import { isMobileArena } from '@/platform/PhoneViewport';
+import { fromPersistedScreen, loadFreshPersistedSession } from '@/platform/SessionStorage';
 import {
+  displayRenderQuality,
   readUserPreferences,
   resolveHydratedKeyBindings,
   resolveHydratedRobotActionKeyBindings,
-  displayRenderQuality,
-} from '@/app/UserPreferencesStore';
+} from '@/platform/UserPreferencesStore';
+import { initialWebBackend } from '@/platform/WebGpuRecovery';
 import { readPersistedAudioSettings } from '@/audio';
 import { offlineLogger } from '@/logging';
 import { APP_BUILD_ID } from '@/version';
@@ -130,6 +130,7 @@ export function createInitialDataState(hydrateFromStorage = false): AppStoreData
     settingsOverlayMode: 'system-preferences',
     pendingIdentityAction: null,
     desktopSystemUsername: null,
+    engineOsPlatform: null,
     cameraMode: hydrated?.cameraMode ?? 3,
     bootDecision: null,
     language: detectInitialLanguagePreference(),

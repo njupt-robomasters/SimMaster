@@ -15,7 +15,7 @@ import type {
   RobotMarkerCategory,
   RobotMarkerItem,
   RobotMarkerPose6Dof,
-} from './oscilloscopeTypes';
+} from '@/sim/diagnostics/oscilloscopeTypes';
 import {
   getManifestSync,
   useManifestMarkers,

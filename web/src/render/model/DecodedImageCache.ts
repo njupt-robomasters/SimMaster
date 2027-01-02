@@ -64,9 +64,7 @@ function disposeTextureAndBitmap(tex: THREE.Texture): void {
   } else if (typeof img.close === 'function') {
     try {
       img.close();
-    } catch {
-      // ignore already-closed ImageBitmap
-    }
+    } catch { /* intentionally ignored: already-closed ImageBitmap */ }
   }
 }
 

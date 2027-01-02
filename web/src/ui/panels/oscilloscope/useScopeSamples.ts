@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from 'react';
 import type { OscilloscopeSample } from '@/contracts';
 import { useAppStore } from '@/store';
-import { FALLBACK_INTERVAL_MS, matchChanged, previewSample, ScopeSampler } from './ScopeSampler';
-import { sampleAtCursor, samplesInWindow } from './scopeSeries';
+import { FALLBACK_INTERVAL_MS, matchChanged, previewSample, ScopeSampler } from '@/sim/diagnostics/ScopeSampler';
+import { sampleAtCursor, samplesInWindow } from '@/sim/diagnostics/scopeSeries';
 
 const EMPTY_SAMPLES: readonly OscilloscopeSample[] = [];
 

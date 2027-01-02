@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'meshoptimizer';
-import { isBlobUrl, normalizeAssetPath, preferredTexturePath, type AssetSource } from './AssetSource';
+import { isBlobUrl, normalizeAssetPath, type AssetSource } from './AssetSource';
 import { canUseImageBitmapDecode, hashBufferContentKey, type DecodedImageCache } from './DecodedImageCache';
 import { GltfTexturePlugins, type GlbParseTextureContext } from './GltfTexturePlugins';
 
@@ -37,9 +37,7 @@ export function configureMeshoptWorkers(): number {
   } catch {
     try {
       MeshoptDecoder.useWorkers(0);
-    } catch {
-      // ignore partial worker teardown errors
-    }
+    } catch { /* intentionally ignored: partial worker teardown errors */ }
     meshoptWorkersInitialized = true;
     return 0;
   }
@@ -382,25 +380,22 @@ export class GlbAssets {
   ): Promise<void> {
     const { glbDir, forceOriginExternal, externalTargets, trackedBlobExternals } = ctx;
     const joined = normalizeAssetPath(glbDir ? `${glbDir}/${rawUri}` : rawUri);
-    const preferredKey = preferredTexturePath(joined);
     if (!forceOriginExternal && canDirectBlobDecode) {
       // Let the plugin read a Blob before allocating a URL for this image.
-      externalTargets.set(rawUri, { effectiveKey: preferredKey, url: '' });
+      externalTargets.set(rawUri, { effectiveKey: joined, url: '' });
       return;
     }
 
     try {
       const target = forceOriginExternal
-        ? { effectiveKey: preferredKey, url: this.source.getDirectOriginUrl(preferredKey) }
+        ? { effectiveKey: joined, url: this.source.getDirectOriginUrl(joined) }
         : await this.source.resolveTextureTarget(joined);
       if (!forceOriginExternal && isBlobUrl(target.url)) trackedBlobExternals.add(target.effectiveKey);
       externalTargets.set(rawUri, target);
       urlMap.set(rawUri, target.url);
       urlMap.set(`./${rawUri}`, target.url);
       urlMap.set(joined, target.url);
-    } catch {
-      // Leave unresolved references to GLTFLoader's default URL handler.
-    }
+    } catch { /* intentionally ignored: leave unresolved references to GLTFLoader's default URL handler */ }
   }
 
   private finalizeGlb(gltf: GLTF): GLTF {

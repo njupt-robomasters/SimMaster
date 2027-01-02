@@ -1,6 +1,5 @@
-import type { ArenaId, MatchSnapshot, MatchStage, SightGraphicPrimitive, Vec3Tuple } from '@/contracts';
+import type { ArenaId, MatchSnapshot, MatchStage, MatchTickMsg, SightGraphicPrimitive, TerrainSyncState, Vec3Tuple } from '@/contracts';
 import { sameSightGraphics } from '@/contracts';
-import type { MatchTickMsg, TerrainSyncState } from '@/net/ProtoCodec';
 import type { ChassisPriority, RuneMotionState, WeaponPriority } from '../types';
 import { changeArmorArea } from './refereeAdaptiveArmor';
 import { captureTerrain } from './refereeTerrainSync';

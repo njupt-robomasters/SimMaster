@@ -98,9 +98,7 @@ export class AssetStorage {
     if (!this.disk.available) return;
     try {
       await this.disk.clear();
-    } catch {
-      // Ignore cleanup errors.
-    }
+    } catch { /* intentionally ignored: cleanup errors */ }
   }
 
   private addMemoryMetadata(map: Map<string, CachedAssetMeta>): void {
@@ -425,9 +423,7 @@ export class AssetStorage {
     if (this.disk.available) {
       try {
         await this.disk.removeRecords(paths);
-      } catch {
-        // Continue clearing memory fallback.
-      }
+      } catch { /* intentionally ignored: continue clearing memory fallback */ }
     }
 
     for (const p of paths) {
@@ -455,9 +451,7 @@ export class AssetStorage {
       try {
         const dbCount = await this.disk.countRecords(this.memRecords.keys());
         count = Math.max(count, dbCount);
-      } catch {
-        // Ignore count error; proceed with clear.
-      }
+      } catch { /* intentionally ignored: count error; proceed with clear */ }
     }
 
     return count;

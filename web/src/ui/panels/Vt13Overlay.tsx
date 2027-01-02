@@ -3,6 +3,7 @@ import { GripHorizontal } from 'lucide-react';
 import { isVt13RemoteEligible } from '@/app/runtime/EngineInput';
 import { useI18n } from '@/i18n';
 import { useActiveFirmwareControls } from '@/ui/common/useActiveFirmwareControls';
+import { clampFloatingPos, useFloatingDrag } from '@/ui/common/useFloatingWindow';
 import { computeHudScale } from '@/ui/hud/hudUtils';
 import { useAppStore } from '@/store';
 import { DIAGNOSTIC_BASE_Z_INDEX, useDiagnosticWindowZIndex } from './diagnosticFocusOrder';
@@ -64,20 +65,22 @@ function Vt13DockExpanded({
 
   const uid = useId().replace(/:/g, '');
   const dockRef = useRef<HTMLDivElement | null>(null);
-  const panelDragRef = useRef<{
-    startX: number;
-    startY: number;
-    originX: number;
-    originY: number;
-    width: number;
-    height: number;
-  } | null>(null);
-  const dragMoveCleanupRef = useRef<(() => void) | null>(null);
-
-  const stopDragMoveListener = useCallback(() => {
-    dragMoveCleanupRef.current?.();
-    dragMoveCleanupRef.current = null;
-  }, []);
+  const { startDrag, stopDrag } = useFloatingDrag({
+    getOriginAndSize: () => {
+      const rect = dockRef.current?.getBoundingClientRect();
+      return {
+        originX: customPos?.x ?? rect?.left ?? 200,
+        originY: customPos?.y ?? rect?.top ?? 200,
+        width: rect?.width ?? dockWidth,
+        height: rect?.height ?? Math.round(dockWidth * 0.74),
+      };
+    },
+    onMove: (pos) => setCustomPos(pos),
+    onDragStart: bringToFront,
+    onDragEnd: releaseAllMomentaryInputs,
+    viewportMargin: 8,
+    bottomClearance: 44,
+  });
 
   const closeOverlay = useCallback(() => {
     releaseAllMomentaryInputs();
@@ -94,9 +97,9 @@ function Vt13DockExpanded({
 
   // Release active momentary holds cleanly on collapse/unmount (right-click locks persist in latchesRef)
   useEffect(() => () => {
-    stopDragMoveListener();
+    stopDrag();
     releaseAllMomentaryInputs();
-  }, [releaseAllMomentaryInputs, stopDragMoveListener]);
+  }, [releaseAllMomentaryInputs, stopDrag]);
 
   // Single native pointerleave listener on the expanded dock (works with both browser and jsdom events).
   useEffect(() => {
@@ -111,8 +114,6 @@ function Vt13DockExpanded({
   // Global momentary release safeguard + viewport resize clamping (pointermove attached ONLY during drag)
   useEffect(() => {
     const onUp = () => {
-      panelDragRef.current = null;
-      stopDragMoveListener();
       releaseAllMomentaryInputs();
     };
     const onResize = () => {
@@ -123,12 +124,9 @@ function Vt13DockExpanded({
         const rect = dockRef.current?.getBoundingClientRect();
         const width = rect?.width || nextWidth;
         const height = rect?.height || Math.round(nextWidth * 0.74);
-        const maxX = Math.max(8, window.innerWidth - width - 8);
-        const maxY = Math.max(8, window.innerHeight - height - 44);
-        const nextX = clamp(prev.x, 8, maxX);
-        const nextY = clamp(prev.y, 8, maxY);
-        if (nextX === prev.x && nextY === prev.y) return prev;
-        return { x: nextX, y: nextY };
+        const clamped = clampFloatingPos(prev.x, prev.y, width, height, 8, 44);
+        if (clamped.x === prev.x && clamped.y === prev.y) return prev;
+        return clamped;
       });
     };
     window.addEventListener('pointerup', onUp);
@@ -141,36 +139,7 @@ function Vt13DockExpanded({
       window.removeEventListener('blur', onUp);
       window.removeEventListener('resize', onResize);
     };
-  }, [releaseAllMomentaryInputs, setCustomPos, stopDragMoveListener]);
-
-  const startDrag = (e: React.PointerEvent<HTMLDivElement>) => {
-    e.stopPropagation();
-    if (e.button !== 0) return;
-    bringToFront();
-    const rect = dockRef.current?.getBoundingClientRect();
-    panelDragRef.current = {
-      startX: e.clientX,
-      startY: e.clientY,
-      originX: customPos?.x ?? rect?.left ?? 200,
-      originY: customPos?.y ?? rect?.top ?? 200,
-      width: rect?.width ?? dockWidth,
-      height: rect?.height ?? Math.round(dockWidth * 0.74),
-    };
-    if (!dragMoveCleanupRef.current && typeof window !== 'undefined') {
-      const onMove = (ev: PointerEvent) => {
-        const d = panelDragRef.current;
-        if (!d) return;
-        const maxX = Math.max(8, window.innerWidth - d.width - 8);
-        const maxY = Math.max(8, window.innerHeight - d.height - 44);
-        setCustomPos({
-          x: clamp(d.originX + ev.clientX - d.startX, 8, maxX),
-          y: clamp(d.originY + ev.clientY - d.startY, 8, maxY),
-        });
-      };
-      window.addEventListener('pointermove', onMove);
-      dragMoveCleanupRef.current = () => window.removeEventListener('pointermove', onMove);
-    }
-  };
+  }, [releaseAllMomentaryInputs, setCustomPos]);
 
   const dockStyle: React.CSSProperties = customPos
     ? { left: customPos.x, top: customPos.y, zIndex }

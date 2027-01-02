@@ -93,7 +93,6 @@ async function createSoloRuntimeHarness(robotId = 3) {
   const session = new WebLocalSession({
     enableWasmWorker: false,
     allowKinematicFallback: true,
-    reportPhysicsErrorsToStore: false,
     initialArenaId: 'rmuc2027_7v7',
     initialRobotId: robotId,
     initialCameraMode: robotId > 0 ? 1 : 3,
@@ -430,7 +429,6 @@ describe('RespawnFlowE2E: Real UI + RuntimeCommandRegistrar + WebLocalSession + 
     const hostSession = new WebLocalSession({
       enableWasmWorker: false,
       allowKinematicFallback: true,
-      reportPhysicsErrorsToStore: false,
       initialArenaId: 'rmuc2027_7v7',
       initialRobotId: 3,
       initialCameraMode: 1,
@@ -438,7 +436,6 @@ describe('RespawnFlowE2E: Real UI + RuntimeCommandRegistrar + WebLocalSession + 
     const guestSession = new WebLocalSession({
       enableWasmWorker: false,
       allowKinematicFallback: true,
-      reportPhysicsErrorsToStore: false,
       initialArenaId: 'rmuc2027_7v7',
       initialRobotId: 103,
       initialCameraMode: 1,

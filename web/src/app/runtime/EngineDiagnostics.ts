@@ -2,12 +2,27 @@ import type { EngineLogsBundleResp, LogLevel } from '@/contracts';
 import { resolveLanguagePreference } from '@/i18n';
 import { type ExportDiagnosticOptions, logUserAction, offlineLogger } from '@/logging';
 import { useAppStore } from '@/store';
-import type { EngineContext } from './EngineContext';
+import type { EngineContext, EngineServiceLifecycle } from './EngineContext';
 
-export class EngineDiagnostics {
+export class EngineDiagnostics implements EngineServiceLifecycle {
   constructor(
     private readonly context: EngineContext,
   ) {}
+
+  onConnected(): void {
+    offlineLogger.updateEnvironment({ sessionMode: 'local-engine' });
+    this.syncLogPolicyToEngine();
+  }
+
+  onDisconnected(wasPreviouslyConnected: boolean): void {
+    if (wasPreviouslyConnected) {
+      offlineLogger.updateEnvironment({ sessionMode: 'web-local' });
+    }
+  }
+
+  onControlGained(): void {
+    this.syncLogPolicyToEngine();
+  }
 
   async initLoggerEnvironment(protocolVersion: string): Promise<void> {
     const store = useAppStore.getState();
@@ -105,8 +120,10 @@ export class EngineDiagnostics {
     try {
       const stats = await offlineLogger.getStats();
       useAppStore.getState().setLogStats(stats);
-    } catch {
-      // ignore storage stats errors
+    } catch (err) {
+      offlineLogger.debug('logs.stats', 'Failed to refresh offline log storage stats', {
+        error: err instanceof Error ? err.message : String(err),
+      });
     }
   }
 

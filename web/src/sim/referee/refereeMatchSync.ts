@@ -1,5 +1,4 @@
-import type { MatchStage } from '@/contracts';
-import type { MatchTickMsg } from '@/net/ProtoCodec';
+import type { MatchStage, MatchTickMsg } from '@/contracts';
 import { clamp } from '../math3d';
 import { initialArmor } from './refereeAdaptiveArmor';
 import { initialAssembly } from './refereeAssembly';

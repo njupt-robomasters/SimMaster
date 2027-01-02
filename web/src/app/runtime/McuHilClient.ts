@@ -7,7 +7,7 @@ import { DEFAULT_ROBOT_PARAMETERS } from '@/sim/types';
 import { LAUNCHER_FIELDS, resolveWeaponAmmoType } from '@/sim/launcherSettings';
 import { supportsRobotMcu, useAppStore } from '@/store';
 import { sanitizeMatchSnapshotForRefereeSync } from './RefereeSnapshotForSync';
-import type { EngineContext, McuStartPose } from './EngineContext';
+import type { EngineContext, EngineServiceLifecycle, McuStartPose } from './EngineContext';
 import { EngineAssetSyncError } from './EngineAssetBinding';
 import { renderPropStateToSimPropSync } from './EngineInput';
 
@@ -16,15 +16,15 @@ const REFEREE_SYNC_MIN_INTERVAL_MS = 100; // 10 Hz max
 const DEFAULT_MCU_SUPPLY_VOLTAGE_V = 25.2;
 const DEFAULT_MCU_BATTERY_RESISTANCE_MOHM = 40;
 
-export class McuHilClient {
+export class McuHilClient implements EngineServiceLifecycle {
   constructor(
     private readonly context: EngineContext,
   ) {}
 
-  activeHilKey: string | null = null;
-  hilSyncSeq = 0;
-  hilStartPending = false;
-  scopeSubscribed = false;
+  private activeHilKey: string | null = null;
+  private hilSyncSeq = 0;
+  private hilStartPending = false;
+  private scopeSubscribed = false;
   private updatingPackage = false;
   private mcuSupplyVoltageV = DEFAULT_MCU_SUPPLY_VOLTAGE_V;
   private mcuBatteryResistanceMilliOhm = DEFAULT_MCU_BATTERY_RESISTANCE_MOHM;
@@ -33,12 +33,35 @@ export class McuHilClient {
   private mcuMuzzleSpeedRangeMps = DEFAULT_ROBOT_PARAMETERS.projectileSpeedRangeMps;
   private mcuBallisticDispersionDistM = DEFAULT_ROBOT_PARAMETERS.dispersionDistanceM;
   private mcuConfigDebounceTimer: ReturnType<typeof setTimeout> | null = null;
-  lastPropSyncMs = 0;
+  private lastPropSyncMs = 0;
   private lastRemotePosesSyncMs = -Infinity;
   private sentEmptyRemotePoses = false;
-  lastRefereeSyncMs = 0;
-  lastSyncedRefereeStage: number | null = null;
-  lastSyncedRefereeResetSeq: number | null = null;
+  private lastRefereeSyncMs = 0;
+  private lastSyncedRefereeStage: number | null = null;
+  private lastSyncedRefereeResetSeq: number | null = null;
+
+  onConnected(): void {
+    this.reconcileMcuHilLifecycle();
+  }
+
+  onDisconnected(): void {
+    this.resetOnDisconnect();
+  }
+
+  handleMcuHilStatus(status: McuHilStatusPayload | null | undefined): void {
+    // An earlier stop may arrive while the same seat is starting again. Only the
+    // matching start request can settle that transition.
+    if (this.hilStartPending && status?.phase !== 'starting') return;
+    this.applyMcuHilStatusToRuntime(status);
+  }
+
+  syncRefereeSnapshotIfNeeded(snapshot: MatchSnapshot): boolean {
+    if (!this.isMcuHilActive()) return false;
+    const forceSync =
+      snapshot.stage !== this.lastSyncedRefereeStage ||
+      snapshot.resetSequence !== this.lastSyncedRefereeResetSeq;
+    return this.syncRefereeSnapshot(snapshot, forceSync);
+  }
 
   resetOnDisconnect(): void {
     this.scopeSubscribed = false;

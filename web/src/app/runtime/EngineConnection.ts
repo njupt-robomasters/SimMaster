@@ -1,5 +1,4 @@
-import type { EmbeddedEndpoint, ExtendedDesktopBridge } from './EngineContext';
-import type { EngineContext } from './EngineContext';
+import type { EmbeddedEndpoint, EngineContext, EngineServiceLifecycle, ExtendedDesktopBridge } from './EngineContext';
 
 type ReadyEndpoint = EmbeddedEndpoint & { port: number };
 const ready = (ep: EmbeddedEndpoint | null | undefined): ep is ReadyEndpoint =>
@@ -10,16 +9,42 @@ const ELECTRON_SLOW_POLL_DELAY_MS = 2000;
 const ELECTRON_SLOW_POLL_MAX_ATTEMPTS = 30;
 const ELECTRON_READY_CONNECT_TIMEOUT_MS = 2000;
 
-export class EngineConnection {
+export class EngineConnection implements EngineServiceLifecycle {
   constructor(
     private readonly context: EngineContext,
   ) {}
 
-  activeEnsureCancels = new Set<() => void>();
-  retryTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly activeEnsureCancels = new Set<() => void>();
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private revision = 0;
   private known: ReadyEndpoint | null = null;
-  pending: ReadyEndpoint | null = null;
+  private pending: ReadyEndpoint | null = null;
+  private pendingReadyDrainScheduled = false;
+  private reconnectAfterDisconnectScheduled = false;
+
+  onConnected(): void {
+    this.clearRetryTimer();
+  }
+
+  onDisconnected(wasPreviouslyConnected: boolean): void {
+    if (this.context.disposed || !this.context.shell.isElectron()) return;
+    if (this.pending !== null) {
+      this.schedulePendingReadyEndpointDrain();
+    } else if (wasPreviouslyConnected) {
+      this.scheduleElectronReconnectAfterDisconnect();
+    }
+  }
+
+  dispose(): void {
+    this.clearEndpoint();
+    this.pendingReadyDrainScheduled = false;
+    this.reconnectAfterDisconnectScheduled = false;
+    this.clearRetryTimer();
+    for (const cancel of Array.from(this.activeEnsureCancels)) {
+      cancel();
+    }
+    this.activeEnsureCancels.clear();
+  }
   clearEndpoint(): void {
     ++this.revision;
     this.known = this.pending = null;
@@ -63,9 +88,6 @@ export class EngineConnection {
     this.context.localEngine.setToken?.(ep.token);
     return this.context.localEngine.connectToPort(ep.port, timeout);
   }
-
-  pendingReadyDrainScheduled = false;
-  reconnectAfterDisconnectScheduled = false;
 
   probeSilently(): void {
     // Pure Web and Desktop App run completely independently; never silently auto-connect

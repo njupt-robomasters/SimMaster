@@ -37,7 +37,7 @@ async function openRoom(names: string[]) {
 
 async function attach(mp: UnifiedMultiplayerManager, robotId: number, nowFn: () => number) {
   const session = new WebLocalSession({
-    enableWasmWorker: false, allowKinematicFallback: true, reportPhysicsErrorsToStore: false,
+    enableWasmWorker: false, allowKinematicFallback: true,
     initialArenaId: 'rmuc2027_7v7', initialRobotId: robotId, initialCameraMode: 1,
   });
   cleanup.push(() => session.dispose());

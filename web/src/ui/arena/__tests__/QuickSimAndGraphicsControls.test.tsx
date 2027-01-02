@@ -87,6 +87,10 @@ describe('QuickGraphicsPopover, QuickSimPopover, and AlgorithmPeripheralsSection
     vi.spyOn(simMasterRuntime.localEngine, 'isConnected').mockReturnValue(true);
     vi.spyOn(simMasterRuntime.localEngine, 'mcuStartHil').mockImplementation(startHilSpy);
     vi.spyOn(simMasterRuntime.localEngine, 'sendMcuUpdateConfig').mockImplementation(updateConfigSpy);
+    useAppStore.getState().registerCommands({
+      setMcuSupplyVoltage: (v) => simMasterRuntime.engineBridge.setMcuSupplyVoltage(v),
+      setMcuElectricalConfig: (p) => simMasterRuntime.engineBridge.setMcuElectricalConfig(p),
+    });
 
     const container = await mount(<QuickSimPopover onClose={() => {}} />);
 

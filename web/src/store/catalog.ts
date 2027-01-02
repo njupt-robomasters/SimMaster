@@ -1,8 +1,12 @@
-import { VENUE_IDS, type SensorsBridgeStatus } from '@/contracts';
-import { getBuiltinRobotControllerActions } from '@/sim/physics/controllerRuntime';
-import { getRosterForArena } from '@/sim/referee/RuleSet2027';
-import { listBuiltinRobotManifests } from '@/sim/RobotManifestRegistry';
-import type { RobotManifest } from '@/sim/types';
+import {
+  getRosterForArena,
+  VENUE_IDS,
+  type SensorsBridgeStatus,
+} from '@/contracts';
+import {
+  getBuiltinControllerActionsForProfile,
+  listBuiltinRobotCatalogSummaries,
+} from '@/contracts/BuiltinRobotCatalog';
 import type {
   ArenaCatalogEntry,
   AudioConfig,
@@ -49,7 +53,21 @@ export const DEFAULT_ARENAS: ArenaCatalogEntry[] = [
 
 export const DEFAULT_VENUES: VenueCatalogEntry[] = VENUE_IDS.map(id => ({ id, labelKey: `venue.${id}.label` }));
 
-export function robotCatalogEntry(manifest: RobotManifest): RobotCatalogEntry {
+export interface RobotManifestCatalogInput {
+  profileId: string;
+  displayNameKey: string;
+  chassisSummaryKey?: string;
+  roles: readonly string[];
+  capabilitySlots: readonly string[];
+  kinematics: {
+    canStrafe: boolean;
+    canJump: boolean;
+    fold?: unknown;
+  };
+  transmissions?: Record<string, unknown>;
+}
+
+export function robotCatalogEntry(manifest: RobotManifestCatalogInput): RobotCatalogEntry {
   return {
     profileId: manifest.profileId,
     displayNameKey: manifest.displayNameKey,
@@ -60,11 +78,15 @@ export function robotCatalogEntry(manifest: RobotManifest): RobotCatalogEntry {
     canJump: manifest.kinematics.canJump,
     hasFold: !!manifest.kinematics.fold,
     hasLegs: Object.keys(manifest.transmissions ?? {}).length > 0,
-    controllerActions: getBuiltinRobotControllerActions(manifest.profileId),
+    controllerActions: getBuiltinControllerActionsForProfile(manifest.profileId),
   };
 }
 
-export const DEFAULT_ROBOTS = listBuiltinRobotManifests().map(robotCatalogEntry);
+export const DEFAULT_ROBOTS: RobotCatalogEntry[] = listBuiltinRobotCatalogSummaries().map((summary) => ({
+  ...summary,
+  roles: [...summary.roles],
+  capabilitySlots: [...summary.capabilitySlots],
+}));
 
 export { DEFAULT_RELAY_ENDPOINTS as DEFAULT_RELAYS } from '@/contracts/NetworkTypes';
 

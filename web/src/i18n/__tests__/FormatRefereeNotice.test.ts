@@ -386,9 +386,9 @@ describe('pushToast dedupeKey coalescing & RuntimeCommandRegistrar referee integ
     cmds.applyRefereeCommand?.('red-card', 103);
     expect(sendRefereeCommandIntent).toHaveBeenCalledWith('red-card', 103, undefined);
     expect(useAppStore.getState().toastNotifications).toHaveLength(0);
-    cmds.applyRefereeCommand?.('set_power_limit', 103, 65);
+    cmds.applyRefereeCommand?.('set-power-limit', 103, 65);
     cmds.applyRefereeCommand?.('add-gold', 1, 150);
-    expect(sendRefereeCommandIntent).toHaveBeenCalledWith('set_power_limit', 103, 65);
+    expect(sendRefereeCommandIntent).toHaveBeenCalledWith('set-power-limit', 103, 65);
     expect(sendRefereeCommandIntent).toHaveBeenCalledWith('add-gold', 1, 150);
     toasts = useAppStore.getState().toastNotifications;
     expect(toasts.map((t) => t.message)).toEqual([

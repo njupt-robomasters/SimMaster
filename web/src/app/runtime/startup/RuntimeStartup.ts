@@ -16,7 +16,7 @@ import { displayRenderQuality, patchUserPreferences } from '../../UserPreference
 import { getArenaDisplayLabel, makeVisualKey, runBlockingColdBootPreload } from '../bundleCatalogResolver';
 import type { LoadProgress } from '../loading/LoadProgress';
 import type { ViewportReadiness } from '../loading/ViewportReadiness';
-import type { StartSoloCommandParams } from '../RuntimeCommandRegistrar';
+import type { EnterArenaParams } from '../RuntimeCommandRegistrar';
 import type { StartupSession } from './StartupSession';
 
 interface StartupOptions {
@@ -25,7 +25,7 @@ interface StartupOptions {
   viewport: ViewportReadiness;
   progress: LoadProgress;
   isDesktop: () => boolean;
-  startSolo: (params: StartSoloCommandParams) => Promise<void>;
+  startSolo: (params: EnterArenaParams) => Promise<void>;
   waitForVisualReady: (arena: ArenaId, venue: VenueId, timeoutMs: number) => Promise<boolean>;
   onReady: (room?: PersistedSessionState) => void;
 }

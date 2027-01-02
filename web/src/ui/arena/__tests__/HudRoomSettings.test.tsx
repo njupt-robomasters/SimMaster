@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { bindMultiplayerStoreSync, type StartSoloCommandParams } from '@/app/runtime/RuntimeCommandRegistrar';
+import { bindMultiplayerStoreSync, type EnterArenaParams } from '@/app/runtime/RuntimeCommandRegistrar';
 import type { LobbyRules } from '@/contracts';
 import { IdentityService } from '@/identity/IdentityService';
 import { LocalEngineClient, UnifiedMultiplayerManager } from '@/net';
@@ -17,7 +17,7 @@ beforeEach(() => {
 });
 
 // Mirror the runtime's single selection commit without booting the physics worker in jsdom.
-function startArenaSelection(params: StartSoloCommandParams) {
+function startArenaSelection(params: EnterArenaParams) {
   useAppStore.getState().setPlayerSelection(params);
 }
 

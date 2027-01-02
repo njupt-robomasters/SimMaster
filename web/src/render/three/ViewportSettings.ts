@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { measureLogicalViewportSize } from '@/app/PhoneViewport';
+import { measureLogicalViewportSize } from '@/platform/PhoneViewport';
 import type { CameraMode, RenderCameraPose, RenderQualityConfig } from '@/contracts';
 import { mujocoCameraToThree } from '../CoordinateTransform';
 import { selectVenueLayers } from '../scene/VenueLayers';

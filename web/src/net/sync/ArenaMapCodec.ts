@@ -169,7 +169,8 @@ export function encodeRefereeCommandAction(
 ): { action: number; targetId?: number; value?: number } | null {
   const targetId = safeUint(rawTargetId);
   const value = safeInt(rawValue);
-  switch (action) {
+  const canonical = action.trim().toLowerCase().replace(/_/g, '-');
+  switch (canonical) {
     case 'start':
     case 'start-match':
       return { action: RefereeWireAction.StartPreparation };
@@ -185,7 +186,6 @@ export function encodeRefereeCommandAction(
     case 'resume':
       return { action: RefereeWireAction.Resume };
     case 'reset':
-    case 'reset_match':
     case 'reset-match':
       return { action: RefereeWireAction.Reset };
     case 'abort':
@@ -205,9 +205,7 @@ export function encodeRefereeCommandAction(
     case 'revive-all':
       return { action: RefereeWireAction.ReviveAll };
     case 'set-level':
-    case 'set_level':
     case 'set-robot-level':
-    case 'set_robot_level':
       return {
         action: RefereeWireAction.SetRobotLevel,
         ...(targetId !== undefined ? { targetId } : {}),
@@ -236,57 +234,38 @@ export function encodeRefereeCommandAction(
         ...(value !== undefined ? { value: Math.round(value) } : {}),
       };
     case 'set-hp':
-    case 'set_hp':
     case 'set-robot-hp':
-    case 'set_robot_hp':
       return { action: RefereeWireAction.SetRobotHp, targetId, value: value !== undefined ? Math.round(value) : undefined };
     case 'adjust-hp':
-    case 'adjust_hp':
       return { action: RefereeWireAction.AdjustRobotHp, targetId, value: value !== undefined ? Math.round(value) : undefined };
     case 'set-max-hp':
-    case 'set_max_hp':
     case 'set-robot-max-hp':
-    case 'set_robot_max_hp':
       return { action: RefereeWireAction.SetRobotMaxHp, targetId, value: value !== undefined ? Math.round(value) : undefined };
     case 'adjust-max-hp':
-    case 'adjust_max_hp':
       return { action: RefereeWireAction.AdjustRobotMaxHp, targetId, value: value !== undefined ? Math.round(value) : undefined };
     case 'set-power-limit':
-    case 'set_power_limit':
     case 'set-robot-power':
-    case 'set_robot_power':
       return { action: RefereeWireAction.SetRobotPowerLimit, targetId, value: value !== undefined ? Math.round(value) : undefined };
     case 'adjust-power-limit':
-    case 'adjust_power_limit':
       return { action: RefereeWireAction.AdjustRobotPowerLimit, targetId, value: value !== undefined ? Math.round(value) : undefined };
     case 'set-heat-limit':
-    case 'set_heat_limit':
     case 'set-robot-heat-limit':
-    case 'set_robot_heat_limit':
       return { action: RefereeWireAction.SetRobotHeatLimit, targetId, value: value !== undefined ? Math.round(value) : undefined };
     case 'set-cooling-rate':
-    case 'set_cooling_rate':
     case 'set-cooling':
-    case 'set_cooling':
     case 'set-robot-cooling':
-    case 'set_robot_cooling':
       return { action: RefereeWireAction.SetRobotCoolingRate, targetId, value: value !== undefined ? Math.round(value) : undefined };
     case 'full-hp':
-    case 'full_hp':
       return { action: RefereeWireAction.FullRobotHp, targetId };
     case 'upright-robot':
       return { action: RefereeWireAction.UprightRobot, targetId };
     case 'reset-robot':
-    case 'reset_robot':
       return { action: RefereeWireAction.ResetRobot, targetId };
     case 'teleport-spawn':
-    case 'teleport_spawn':
       return { action: RefereeWireAction.TeleportSpawn, targetId };
     case 'force-login-robot':
-    case 'force_login_robot':
       return { action: RefereeWireAction.ForceLoginRobot, targetId };
     case 'set-match-time':
-    case 'set_match_time':
       return { action: RefereeWireAction.SetMatchTime, value: value !== undefined ? Math.round(value) : undefined };
     case 'set-red-control':
       return { action: RefereeWireAction.SetRedControl, value: value !== undefined ? Math.round(value) : undefined };

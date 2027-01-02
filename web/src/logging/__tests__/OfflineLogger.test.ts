@@ -8,7 +8,6 @@ import {
   DEFAULT_LOG_RETENTION_DAYS,
   formatLogEventJsonLine,
   formatLogLine,
-  LEGACY_LOG_LEVEL_STORAGE_KEY,
   LOG_LEVEL_STORAGE_KEY,
   LOG_MAX_BYTES_STORAGE_KEY,
   LOG_RETENTION_DAYS_STORAGE_KEY,
@@ -653,9 +652,9 @@ describe('OfflineLogger', () => {
     store.dispose();
   });
 
-  it('handles circular/BigInt context, oversized message truncation, NaN timestamps, legacy level key migration, and automatic rolling flush prune', async () => {
+  it('handles circular/BigInt context, oversized message truncation, NaN timestamps, persisted level reading, and automatic rolling flush prune', async () => {
     const storageData = new Map<string, string>([
-      [LEGACY_LOG_LEVEL_STORAGE_KEY, 'Debug'],
+      [LOG_LEVEL_STORAGE_KEY, 'Debug'],
     ]);
     const g = globalThis as unknown as { localStorage?: Storage };
     const origStorage = g.localStorage;
@@ -681,10 +680,8 @@ describe('OfflineLogger', () => {
         retentionDays: 7,
       });
 
-      // Silent legacy key migration from simmaster.log.level.v1 -> simmaster.log.level
       expect(logger.getLevel()).toBe('Debug');
       expect(storageData.get(LOG_LEVEL_STORAGE_KEY)).toBe('Debug');
-      expect(storageData.has(LEGACY_LOG_LEVEL_STORAGE_KEY)).toBe(false);
 
       // Circular object + BigInt + Error + oversized message
       const circular: Record<string, unknown> = { big: 12345678901234567890n };

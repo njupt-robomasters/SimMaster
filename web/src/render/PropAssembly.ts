@@ -2,12 +2,6 @@ import * as THREE from 'three';
 import type { RenderPropState } from '@/contracts';
 import { mjcfWxyzQuatToThree, mujocoDirToThree, mujocoPosToThree } from './CoordinateTransform';
 
-export {
-  BASE_CORE_Y_MIN, BASE_CORE_Y_SPAN, configurePropRoleMaterial, createCrystalSleevePhysicalMaterial,
-  type PropHpColumnStrip, type PropLightTarget,
-} from './assembly/PropRoleMaterials';
-export { BASE_MAX_HP_REF, OUTPOST_MAX_HP_REF, updatePropEmissiveMaterials } from './assembly/PropLights';
-
 export const PROP_TRANSFORM_COUNT = 49;
 export const PROP_GROUP_OUTPOST_RED_ROTOR = 8;
 export const PROP_GROUP_OUTPOST_BLUE_ROTOR = 9;

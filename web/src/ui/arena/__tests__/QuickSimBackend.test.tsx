@@ -6,7 +6,6 @@ import { fileURLToPath } from 'node:url';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { simMasterRuntime } from '@/app/SimMasterRuntime';
 import { clearUserPreferences } from '@/app/UserPreferencesStore';
 import { I18nProvider, type SupportedLanguage } from '@/i18n';
 import { useAppStore } from '@/store';
@@ -118,11 +117,11 @@ describe('MCU controls', () => {
 
   it('allows reconnect during cold boot, then hides choices the connected engine cannot serve', async () => {
     store().patchCapabilities({ isElectronShell: true, localEngineConnected: false });
-    const connect = vi.spyOn(simMasterRuntime.engineBridge, 'ensureElectronEngineConnected')
-      .mockImplementation(async () => {
-        store().patchCapabilities({ localEngineConnected: true, availableMcuBackends: ['qemu'] });
-        return true;
-      });
+    const connect = vi.fn(async () => {
+      store().patchCapabilities({ localEngineConnected: true, availableMcuBackends: ['qemu'] });
+      return true;
+    });
+    store().registerCommands({ ensureElectronEngineConnected: connect });
     await mount('en-US');
     expect(mode()?.title).toBe('Local engine connecting…');
     expect(document.querySelector('[data-desktop-hover-tip]')).toBeNull();
@@ -181,8 +180,9 @@ describe('MCU controls', () => {
     };
     const custom = { ...factory, firmwarePath: 'slot/firmware.elf', userFirmware: true };
     store().setMcuBoards([factory]);
-    const load = vi.spyOn(simMasterRuntime.engineBridge, 'loadMcuFirmware')
+    const load = vi.fn()
       .mockResolvedValueOnce(null).mockResolvedValueOnce([custom]);
+    store().registerCommands({ loadMcuFirmware: load });
     await mount('en-US');
     const input = () => document.querySelector<HTMLInputElement>('[data-mcu-firmware-input]');
     const click = (suffix: string) => document.querySelector<HTMLButtonElement>('[data-mcu-' + suffix + '-btn]')!.click();

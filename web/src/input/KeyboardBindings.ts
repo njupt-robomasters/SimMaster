@@ -17,7 +17,7 @@ export function isMatchingKeyCode(eventCode: string, bindingCode: string | undef
 }
 
 export function resolveSpinCcwCode(kb: NativeKeyBindingsConfig): string {
-  return kb.spinTopCcw || kb.spinTop || NATIVE_KEY_BINDINGS.spinTopCcw;
+  return kb.spinTopCcw || NATIVE_KEY_BINDINGS.spinTopCcw;
 }
 
 /**
@@ -50,16 +50,7 @@ export function isBoundKeyCode(code: string, kb: NativeKeyBindingsConfig): boole
 export function normalizeKeyBindings(
   next?: Partial<NativeKeyBindingsConfig>,
 ): NativeKeyBindingsConfig {
-  const merged: NativeKeyBindingsConfig = { ...NATIVE_KEY_BINDINGS, ...next };
-  if (next?.spinTop !== undefined && next.spinTopCcw === undefined) {
-    merged.spinTopCcw = next.spinTop;
-  } else if (next?.spinTopCcw !== undefined && next.spinTop === undefined) {
-    merged.spinTop = next.spinTopCcw;
-  }
-  if (next?.fold !== undefined && next.crouchFold === undefined) {
-    merged.crouchFold = next.fold;
-  }
-  return merged;
+  return { ...NATIVE_KEY_BINDINGS, ...next };
 }
 
 /** Dispatch robot-only shortcuts after checking driving bindings. */

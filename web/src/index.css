@@ -27,14 +27,6 @@
   --sm-accent-green-bright: #36D97C;
   --sm-accent-cyan: #38C8E8;
 
-  /* Legacy alias tokens preserved for compatibility */
-  --sm-bg: #070B12;
-  --sm-surface: rgba(15, 22, 34, 0.80);
-  --sm-red: #E63946;
-  --sm-blue: #00B4D8;
-  --sm-accent: #38BDF8;
-  --sm-gold: #F4A261;
-
   --sm-font-sans: "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", "Source Han Sans SC", "Inter", "Segoe UI", system-ui, sans-serif;
   --sm-font-mono: "Consolas", "Cascadia Mono", "JetBrains Mono", "DejaVu Sans Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 }
@@ -96,12 +88,6 @@ html, body, #root {
   text-transform: uppercase;
 }
 
-.sm-hero-title {
-  font-weight: 900;
-  color: #F1F6FC;
-  letter-spacing: 0.05em;
-}
-
 .sm-mono {
   font-family: var(--sm-font-mono);
   font-variant-numeric: tabular-nums;
@@ -109,18 +95,6 @@ html, body, #root {
 
 .sm-tabular {
   font-variant-numeric: tabular-nums;
-}
-
-/* Native 45-degree TR + BL chamfer geometry */
-.sm-chamfer-tr-bl {
-  clip-path: polygon(
-    0 0,
-    calc(100% - var(--sm-cut, 12px)) 0,
-    100% var(--sm-cut, 12px),
-    100% 100%,
-    var(--sm-cut, 12px) 100%,
-    0 calc(100% - var(--sm-cut, 12px))
-  );
 }
 
 /* Native TacticalTheme TextBox input style (bottom-accented dark well) */
@@ -144,23 +118,6 @@ html, body, #root {
 .sm-input:focus {
   border-bottom-color: #00B4D8;
   background: rgba(13, 23, 38, 0.92);
-}
-
-.sm-select {
-  background: rgba(12, 20, 33, 0.86);
-  color: #F1F6FC;
-  border: 1px solid #304663;
-  border-bottom-width: 1.5px;
-  border-radius: 2px;
-  padding: 6px 10px;
-  font-size: 12.5px;
-  outline: none;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
-  transition: border-color 140ms ease;
-}
-
-.sm-select:focus {
-  border-color: #00B4D8;
 }
 
 /* Native TacticalTheme horizontal slider thumb (10x14 rectangular high-contrast grip) */
@@ -206,70 +163,10 @@ html, body, #root {
   box-shadow: 0 0 6px rgba(82, 232, 255, 0.45);
 }
 
-/* Glass & Tactical Grid helpers */
-.sm-glass {
-  background: rgba(13, 20, 32, 0.78);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  border: 1px solid rgba(64, 92, 124, 0.52);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.06),
-    0 12px 32px rgba(2, 6, 14, 0.52);
-}
-
+/* Tactical Grid helper */
 .sm-tactical-grid {
   background-image:
     linear-gradient(to right, rgba(0, 180, 216, 0.045) 1px, transparent 1px),
     linear-gradient(to bottom, rgba(0, 180, 216, 0.045) 1px, transparent 1px);
   background-size: 32px 32px;
-}
-
-/* Explicit scrollbar utility aligned with global tactical dark scrollbar */
-.sm-scroll {
-  scrollbar-width: thin;
-  scrollbar-color: rgba(104, 146, 192, 0.38) transparent;
-}
-
-.sm-scroll::-webkit-scrollbar {
-  width: 5px;
-  height: 5px;
-}
-
-.sm-scroll::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.sm-scroll::-webkit-scrollbar-thumb {
-  background: rgba(104, 146, 192, 0.36);
-  border-radius: 999px;
-}
-
-.sm-scroll::-webkit-scrollbar-thumb:hover {
-  background: rgba(138, 192, 238, 0.62);
-}
-
-@keyframes sm-spin-slow {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-@keyframes sm-spin-reverse {
-  from {
-    transform: rotate(360deg);
-  }
-  to {
-    transform: rotate(0deg);
-  }
-}
-
-.sm-spin-slow {
-  animation: sm-spin-slow 12s linear infinite;
-}
-
-.sm-spin-reverse {
-  animation: sm-spin-reverse 18s linear infinite;
 }

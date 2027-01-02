@@ -9,3 +9,8 @@ export * from './InputAdapter';
 export * from './RobotControllerActions';
 export * from './LogTypes';
 export * from './StartingFormation';
+export * from './StorageKeys';
+export * from './DomainTypes';
+export * from './ArenaRules';
+export * from './WireMessages';
+export * from './formatBytes';

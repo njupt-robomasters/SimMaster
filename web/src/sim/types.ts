@@ -1,53 +1,31 @@
 import type { RobotArmorMountJson } from '@/contracts/Armor';
 import type { RobotBodyPaths } from '@/contracts/RobotAssetPaths';
-import type { QuatTuple, Vec3Tuple } from '@/contracts';
+import type {
+  AutoAimMode,
+  ChassisPriority,
+  FirmwareControlLabel,
+  FirmwareControls,
+  FirmwareRemoteControl,
+  QuatTuple,
+  RobotLocalMetadata,
+  RobotParameters,
+  Vec3Tuple,
+  WeaponPriority,
+} from '@/contracts';
+import { DEFAULT_42MM_MUZZLE_SPEED_MPS, DEFAULT_ROBOT_PARAMETERS } from '@/contracts';
 
 export type { RobotArmorMountJson } from '@/contracts/Armor';
-
-export type ChassisPriority = 'power' | 'health';
-export type WeaponPriority = 'burst' | 'cooling';
-export type AutoAimMode = 'off' | 'enemy' | 'both';
-
-export interface RobotParameters {
-  directControlMoveSpeedMps: number;
-  directControlSpinRateRadS: number;
-  directControlMoveAccelMps2: number;
-  directControlSpinAccelRadS2: number;
-  jumpHeightM: number;
-  wheelFriction: number;
-  superCapEnabled: boolean;
-  projectileMuzzleSpeedMps: number;
-  directControlFireRateHz: number;
-  /** Full min-to-max width in m/s for a truncated Gaussian (6σ). */
-  projectileSpeedRangeMps: number;
-  heavyMuzzleSpeedMps: number;
-  /** Full min-to-max width of the 42 mm speed distribution, in m/s. */
-  heavySpeedRangeMps: number;
-  dispersionDistanceM: number;
-  directControlHeatProtectionEnabled: boolean;
-  autoAimMode: AutoAimMode;
-  autoAimFovDeg: number;
-}
-
-export const DEFAULT_42MM_MUZZLE_SPEED_MPS = 16.0;
-
-export const DEFAULT_ROBOT_PARAMETERS: RobotParameters = {
-  directControlMoveSpeedMps: 3.5,
-  directControlSpinRateRadS: 12.5,
-  directControlMoveAccelMps2: 24.0,
-  directControlSpinAccelRadS2: 100.0,
-  jumpHeightM: 0.4,
-  wheelFriction: 0.9,
-  superCapEnabled: true,
-  projectileMuzzleSpeedMps: 24.0,
-  directControlFireRateHz: 10.0,
-  projectileSpeedRangeMps: 1.0,
-  heavyMuzzleSpeedMps: DEFAULT_42MM_MUZZLE_SPEED_MPS,
-  heavySpeedRangeMps: 0.2,
-  dispersionDistanceM: 10,
-  directControlHeatProtectionEnabled: true,
-  autoAimMode: 'enemy',
-  autoAimFovDeg: 45.0,
+export {
+  DEFAULT_42MM_MUZZLE_SPEED_MPS,
+  DEFAULT_ROBOT_PARAMETERS,
+  type AutoAimMode,
+  type ChassisPriority,
+  type FirmwareControlLabel,
+  type FirmwareControls,
+  type FirmwareRemoteControl,
+  type RobotLocalMetadata,
+  type RobotParameters,
+  type WeaponPriority,
 };
 
 export interface RobotLocalPoseJson {
@@ -122,28 +100,6 @@ export interface RobotDirectDriveJson {
     maxAccelScale: number;
     maxSpeedScale: number;
   };
-}
-
-export type FirmwareControlLabel = Readonly<Record<'zh-CN' | 'en-US', string>>;
-export type FirmwareRemoteControl = 'C' | 'N' | 'S' | 'pause' | 'fn1' | 'fn2' | 'trigger' | 'wheel' | 'leftStick' | 'rightStick';
-
-export interface FirmwareControls {
-  readonly vt13: Readonly<Partial<Record<FirmwareRemoteControl, FirmwareControlLabel>>>;
-  readonly keyboard: readonly {
-    readonly key: string | FirmwareControlLabel;
-    readonly label: FirmwareControlLabel;
-  }[];
-}
-
-/** Available only to this client's MCU controls, never part of the physical scene. */
-export interface RobotLocalMetadata {
-  readonly boardCount: number;
-  readonly firmwareControls?: FirmwareControls;
-  readonly launcher?: Readonly<{
-    left: string;
-    right: string;
-    feeder: string;
-  }>;
 }
 
 export interface RobotManifest extends RobotBodyPaths {

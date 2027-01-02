@@ -94,8 +94,7 @@ export function useControlMode(
     }
     if (electronEngineConnecting) {
       pushToast('info', t('mcu.Connecting'), 3000, 'mcu:hil-status');
-      void simMasterRuntime?.engineBridge
-        ?.ensureElectronEngineConnected?.(8000)
+      void commands.ensureElectronEngineConnected?.(8000)
         .then((connected) => {
           const latest = useAppStore.getState();
           if (connected && latest.capabilities.availableMcuBackends.length > 0) {

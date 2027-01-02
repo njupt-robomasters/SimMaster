@@ -8,7 +8,7 @@ import { isRobotSeatAvailableInArena } from '@/net/sync/ArenaMapCodec';
 import { supportsRobotMcu, useAppStore } from '@/store';
 import type { AppCommandBus } from '@/store/types';
 import { beginRoomEntry } from '../RoomEntry';
-import type { RuntimeCommandRegistrarDeps, StartSoloCommandParams } from '../RuntimeCommandRegistrar';
+import type { RuntimeCommandRegistrarDeps, EnterArenaParams } from '../RuntimeCommandRegistrar';
 import { currentRoom, formatMultiplayerErrorToast, formatRoomActionErrorZh, localMember } from './RoomView';
 
 export function buildRoomCommands(
@@ -226,7 +226,7 @@ export function joinRoomByCodeAndSync(
   switchArenaPreview: (arenaId: ArenaId, venueId: VenueId) => Promise<void>,
   roomCode: string,
   password?: string,
-  startSoloSession?: (params: StartSoloCommandParams) => Promise<void>,
+  startSoloSession?: (params: EnterArenaParams) => Promise<void>,
 ): Promise<void> {
   return enterRoom(multiplayer, () => multiplayer.joinRoomByCode(roomCode, { password }), switchArenaPreview, startSoloSession);
 }
@@ -236,7 +236,7 @@ async function enterRoom(
   multiplayer: UnifiedMultiplayerManager,
   join: () => Promise<MultiplayerSnapshot>,
   switchArenaPreview: (arenaId: ArenaId, venueId: VenueId) => Promise<void>,
-  startSoloSession?: (params: StartSoloCommandParams) => Promise<void>,
+  startSoloSession?: (params: EnterArenaParams) => Promise<void>,
 ): Promise<void> {
   const entry = beginRoomEntry(multiplayer);
   try {
@@ -254,7 +254,7 @@ async function enterRoom(
       profileId: robotId && member?.profileId ? member.profileId : st.selectedProfileId,
       team: !robotId ? 'spectator' : robotId >= 100 ? 'blue' : 'red',
       controlSource: st.controlSource, initialCameraMode: robotId ? 1 : 3,
-    } satisfies StartSoloCommandParams;
+    } satisfies EnterArenaParams;
     if (startSoloSession) {
       await startSoloSession(selection);
     } else {

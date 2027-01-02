@@ -3,30 +3,36 @@ import { createLanguageTranslator, resolveLanguagePreference } from '@/i18n';
 import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import { offlineLogger } from '@/logging';
 import { useAppStore } from '@/store';
-import type { ExtendedDesktopBridge } from './EngineContext';
-import type { EngineContext } from './EngineContext';
+import type {
+  EngineContext,
+  EngineServiceLifecycle,
+  EngineWelcomeContext,
+  ExtendedDesktopBridge,
+} from './EngineContext';
 import type { McuHilClient } from './McuHilClient';
 import type { SensorsClient } from './SensorsClient';
 import type { EngineConnection } from './EngineConnection';
 import type { ShellBridge } from './ShellBridge';
-import { onStandaloneWelcome } from './StandaloneEngineDiscovery';
 import type { NativeRenderClient } from './NativeRenderClient';
 import type { EngineDiagnostics } from './EngineDiagnostics';
 
 export class EngineBindings {
+  private readonly services: readonly EngineServiceLifecycle[];
+
   constructor(
     private readonly context: EngineContext,
     private readonly desktop: ShellBridge,
     private readonly connection: EngineConnection,
     private readonly sensors: SensorsClient,
     private readonly render: NativeRenderClient,
-    private readonly diagnostics: EngineDiagnostics,
+    diagnostics: EngineDiagnostics,
     private readonly hil: McuHilClient,
-  ) {}
+  ) {
+    this.services = [connection, diagnostics, desktop, render, hil, sensors];
+  }
 
   private cleanupFns: Array<() => void> = [];
   private wasEngineConnected = false;
-  private wslListFetchedForConnection = false;
   private bound = false;
 
   bind(): void {
@@ -110,20 +116,18 @@ export class EngineBindings {
           s.dismissToastByKey('engine:api');
           this.wasEngineConnected = true;
           this.context.engineConnectionSeq += 1;
-          this.sensors.wslListResolvedForConnection = false;
-          this.sensors.autoMountedVisionLidarKey = null;
-          this.sensors.autoMountedSerialKey = null;
           const mergedCaps: EngineCapabilities = {
             ...snap.capabilities,
             isElectronShell: this.context.shell.isElectron() || snap.capabilities.isElectronShell,
             hasWebGpu: this.context.shell.hasWebGpu(),
             isSecureContext: this.context.shell.isSecureContext(),
           };
+          const hostMode = snap.hostMode ?? 'standalone';
           s.applyEngineWelcome({
             protocolVersion: LOCAL_ENGINE_PROTOCOL_VERSION,
             engineVersion: snap.engineVersion ?? '',
             engineApiVersion: snap.engineApiVersion ?? 0,
-            hostMode: snap.hostMode ?? 'standalone',
+            hostMode,
             enginePid: snap.enginePid ?? 0,
             osPlatform: snap.osPlatform ?? 'windows',
             ...(snap.systemUserName ? { systemUserName: snap.systemUserName } : {}),
@@ -134,24 +138,17 @@ export class EngineBindings {
             sensors: snap.sensors ?? s.sensorsStatus,
             mcuBoards: snap.mcuBoards,
           });
-          if (snap.sensors) {
-            this.sensors.syncCameraLiveSettingsFromEngine(snap.sensors);
+          const welcomeCtx: EngineWelcomeContext = {
+            capabilities: mergedCaps,
+            lease: snap.lease,
+            hostMode,
+            sensors: snap.sensors ?? undefined,
+            protocolRegistered: snap.protocolRegistered,
+            connectedPort: snap.connectedPort,
+          };
+          for (const service of this.services) {
+            service.onConnected?.(welcomeCtx);
           }
-          if (mergedCaps.canUseNativeRender && snap.lease.isSelfActiveController) {
-            void this.render.restoreNativeRender();
-          }
-          offlineLogger.updateEnvironment({ sessionMode: 'local-engine' });
-          this.diagnostics.syncLogPolicyToEngine();
-          if (snap.hostMode === 'standalone') {
-            onStandaloneWelcome(snap.protocolRegistered, snap.connectedPort);
-            if (s.desktopHandoffState.status === 'requesting' || s.desktopHandoffState.status === 'not-installed-fallback') this.desktop.reclaimFromDesktop();
-          }
-          if (!this.wslListFetchedForConnection) {
-            this.wslListFetchedForConnection = true;
-            void this.sensors.refreshWslDistros();
-          }
-          this.hil.reconcileMcuHilLifecycle();
-          this.sensors.reconcileSavedPeripheralsAutoMount();
         } else if (
           snap.lease.leaseEpoch !== s.lease.leaseEpoch ||
           snap.lease.activeControllerClientId !== s.lease.activeControllerClientId ||
@@ -160,26 +157,19 @@ export class EngineBindings {
         ) {
           s.setLease(snap.lease);
           if (snap.lease.isSelfActiveController && !s.lease.isSelfActiveController) {
-            this.diagnostics.syncLogPolicyToEngine();
-            if (snap.capabilities.canUseNativeRender) void this.render.restoreNativeRender();
+            for (const service of this.services) {
+              service.onControlGained?.(snap.capabilities);
+            }
           }
         }
       } else if (snap.status === 'disconnected') {
         const wasPreviouslyConnected = this.wasEngineConnected;
         this.wasEngineConnected = false;
-        this.wslListFetchedForConnection = false;
-        this.hil.resetOnDisconnect();
-        this.sensors.resetOnDisconnect();
         if (s.capabilities.localEngineConnected) {
           s.clearLocalEngineConnection();
-          offlineLogger.updateEnvironment({ sessionMode: 'web-local' });
         }
-        if (!this.context.disposed && this.context.shell.isElectron()) {
-          if (this.connection.pending !== null) {
-            this.connection.schedulePendingReadyEndpointDrain();
-          } else if (wasPreviouslyConnected) {
-            this.connection.scheduleElectronReconnectAfterDisconnect();
-          }
+        for (const service of this.services) {
+          service.onDisconnected?.(wasPreviouslyConnected);
         }
       }
     });
@@ -209,10 +199,7 @@ export class EngineBindings {
 
     // 4. Live MCU HIL status notifications
     const unsubHilStatus = this.context.localEngine.onMcuHilStatus((status) => {
-      // An earlier stop may arrive while the same seat is starting again. Only the
-      // matching start request can settle that transition.
-      if (this.hil.hilStartPending && status.phase !== 'starting') return;
-      this.hil.applyMcuHilStatusToRuntime(status);
+      this.hil.handleMcuHilStatus(status);
     });
     this.cleanupFns.push(unsubHilStatus);
 
@@ -254,14 +241,10 @@ export class EngineBindings {
       }
 
       if (
-        this.hil.isMcuHilActive() &&
         state.matchSnapshot &&
         state.matchSnapshot !== prevState.matchSnapshot
       ) {
-        const forceSync =
-          state.matchSnapshot.stage !== this.hil.lastSyncedRefereeStage ||
-          state.matchSnapshot.resetSequence !== this.hil.lastSyncedRefereeResetSeq;
-        this.hil.syncRefereeSnapshot(state.matchSnapshot, forceSync);
+        this.hil.syncRefereeSnapshotIfNeeded(state.matchSnapshot);
       }
     });
     this.cleanupFns.push(unsubStore);
@@ -292,53 +275,30 @@ export class EngineBindings {
 
   sendRefereeCommand(action: string, targetId?: number, value?: number): boolean {
     if (!this.context.localEngine.isConnected()) return false;
-    const normalized = action.trim().toLowerCase();
+    const normalized = action.trim().toLowerCase().replace(/_/g, '-');
+    const isGlobalReset = normalized === 'reset' || normalized === 'reset-match';
     const isSpawnReset =
-      normalized === 'reset' ||
-      normalized === 'reset_match' ||
-      normalized === 'reset-match' ||
-      normalized === 'reset_robot' ||
-      normalized === 'reset-robot' ||
-      normalized === 'teleport_spawn' ||
-      normalized === 'teleport-spawn';
+      isGlobalReset || normalized === 'reset-robot' || normalized === 'teleport-spawn';
     const localRobotId = useAppStore.getState().selectedRobotId;
-    const spawnRobotId =
-      normalized === 'reset' || normalized === 'reset_match' || normalized === 'reset-match'
-        ? localRobotId
-        : (targetId ?? localRobotId);
+    const spawnRobotId = isGlobalReset ? localRobotId : (targetId ?? localRobotId);
     const spawnPose =
       isSpawnReset && spawnRobotId > 0
         ? this.context.resolveSpawnPoseFn?.(spawnRobotId) ?? null
         : null;
-    return this.context.localEngine.sendRefereeCommand(action, targetId, value, spawnPose);
+    return this.context.localEngine.sendRefereeCommand(normalized, targetId, value, spawnPose);
   }
 
   dispose(): void {
     this.context.disposed = true;
     this.wasEngineConnected = false;
-    this.wslListFetchedForConnection = false;
-    this.connection.clearEndpoint();
-    this.connection.pendingReadyDrainScheduled = false;
-    this.connection.reconnectAfterDisconnectScheduled = false;
-    this.hil.dispose();
-    this.sensors.dispose();
-    this.desktop.parkedAudioByHandoff = false;
-    this.render.dispose();
-    this.desktop.manualUpdateCheckInFlight = false;
-    useAppStore.getState().clearSensorsPending();
-    this.connection.clearRetryTimer();
-    this.desktop.standalone.cancel();
-    for (const cancel of Array.from(this.connection.activeEnsureCancels)) {
-      cancel();
+    for (const service of this.services) {
+      service.dispose?.();
     }
-    this.connection.activeEnsureCancels.clear();
     const fns = this.cleanupFns.splice(0);
     for (const fn of fns) {
       try {
         fn();
-      } catch {
-        // ignore listener cleanup errors
-      }
+      } catch { /* intentionally ignored: listener cleanup failure during dispose */ }
     }
     this.bound = false;
   }

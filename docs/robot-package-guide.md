@@ -12,7 +12,7 @@
 ├── robot.json                 # 必填，schemaVersion: 4（运动学、挂点、资源路径）
 ├── model/
 │   ├── robot.glb              # 必填，glTF 2.0 二进制单缓冲视觉模型（含 base_link，<= 28 节点）
-│   └── materials.json         # 必填，schemaVersion: 2（连杆关节绑定、材质组与可选 nir905）
+│   └── materials.json         # 必填，schemaVersion: 2（连杆关节绑定与材质组）
 ├── physics/
 │   ├── mujoco.xml             # 必填，独立 MJCF（含 base_link 与 root_free 自由关节）
 │   └── collision/*.stl        # 必填，mujoco.xml 引用的米制凸包碰撞网格
@@ -48,7 +48,7 @@ ZIP 文件名和唯一一层外包装目录名可含中文与空格。以 `robot
    ```bash
    pnpm run assets:build
    ```
-   管线使用 Meshopt（14-bit 位置量化）与 WebP 压缩大型 GLB，合并可选近红外标定文件，校验单文件 `≤ 25 MiB` 后更新 `assets/manifest.json`。已有 ZIP 包按 `robot.json` 声明的 `physicsPath`、`visualPath`、`materialsPath` 读取。
+   管线使用 Meshopt（14-bit 位置量化）与 WebP 压缩大型 GLB，校验单文件 `≤ 25 MiB` 后更新 `assets/manifest.json`（默认不注入未并入主链的 905 nm 标定字段）。已有 ZIP 包按 `robot.json` 声明的 `physicsPath`、`visualPath`、`materialsPath` 读取。
    每个车体独立生成 `robot_<profileId>`。存在 `local/` 时，额外生成 `robot-local:<profileId>`。网页和桌面发行包会包含这两类已登记资源，请勿把私有扩展放进待发布目录。
 3. 联机协议按席位同步 `profileId` 及车体运动状态。各端各自安装同 ID、同版本车体，可使用不同的本机扩展。房间不传输 ZIP、直控脚本、ECU 或固件。比赛期间锁定车型，赛外切车保留位置和朝向。
 
@@ -88,7 +88,7 @@ ZIP 文件名和唯一一层外包装目录名可含中文与空格。以 `robot
 - **`materials`**：须覆盖 GLB 中的全部材质名，记录所属 `partId` 与 `materialGroup`（支持 `plate`、`cnc`、`armor_body`、`motor`、`rubber`、`friction_rubber`、`sensor_body`、`led_housing`、`health_bar`、`aux_led`）。
 - **加工面**：按单件区分。正反两面加工、通孔、沉孔或同轴台阶孔均归板材 `plate`。另有侧向钻孔、斜面加工等多向特征时归 `cnc`。外轮廓厚度、网格三角面数量不决定分组。
 - **固定件**：底盘轮胎 `rubber` 为黑色橡胶，发射摩擦轮 `friction_rubber` 为白色橡胶。轮毂和驱动电机分别建组。电机 `motor`、裁判系统外壳 `armor_body`、成品传感器外壳 `sensor_body` 和灯条外壳 `led_housing` 固定黑色阳极氧化。尾部灯窗和血条各自独立分组。`plate` 与 `cnc` 使用固定的包内分组，Web 与原生端保持一致。
-- **可选 905 nm 近红外参数**：每个材质条目支持附加可选 `nir905` 对象（`rhoD`、`ks`、`sigmaS`、`alpha`、`gRetro`、`tGlass`），用于激光雷达反射率扩展。两种橡胶的 905 nm 反射率沿用橡胶默认值。可见光颜色不用于推算红外参数。
+- **905 nm 近红外扩展说明**：生产默认 `materials.json` 不要求且不注入 `nir905` 字段；未来雷达 905 nm 反射率标定规范见 [mid360-905nm-calibration.md](rfcs/mid360-905nm-calibration.md)。
 
 ### 2027 点阵装甲（`mounts.armor`）
 

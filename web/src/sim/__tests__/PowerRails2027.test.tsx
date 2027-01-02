@@ -11,7 +11,7 @@ import {
   TildeDiagnosticsModal,
   computeDiagnosticModules,
 } from '@/ui/hud/overlays/TildeDiagnosticsModal';
-import { deriveLiveRefereeValues } from '@/ui/panels/oscilloscope/refereeSignalCatalog';
+import { deriveLiveRefereeValues } from '@/sim/diagnostics/refereeSignalCatalog';
 import { buildMatchTickFromSnapshot } from '@/net/MultiplayerSessionBridge';
 import { decodeEnvelope, encodeEnvelope } from '@/net/ProtoCodec';
 import { EMPTY_DIRECT_INPUT } from '../sessionFrameAssembler';

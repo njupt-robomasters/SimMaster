@@ -1,32 +1,23 @@
+import {
+  createInitialDesktopHandoffState,
+  DEFAULT_DESKTOP_RELEASES_URL,
+  DESKTOP_LAUNCH_URI,
+  type DesktopHandoffEvent,
+  type DesktopHandoffState,
+  type DesktopHandoffStatus,
+} from '@/contracts';
 import type { I18nContextValue } from '@/i18n';
 
-export const DEFAULT_DESKTOP_RELEASES_URL =
-  'https://github.com/njupt-robomasters/SimMaster/releases';
-export const DESKTOP_LAUNCH_URI = 'simmaster://launch';
+export {
+  createInitialDesktopHandoffState,
+  DEFAULT_DESKTOP_RELEASES_URL,
+  DESKTOP_LAUNCH_URI,
+  type DesktopHandoffEvent,
+  type DesktopHandoffState,
+  type DesktopHandoffStatus,
+};
 
 export type VersionComparisonResult = 'match' | 'local-outdated' | 'remote-outdated';
-
-export type DesktopHandoffStatus =
-  | 'idle'
-  | 'engine-status'
-  | 'requesting'
-  | 'parked-in-desktop'
-  | 'not-installed-fallback';
-
-export interface DesktopHandoffState {
-  status: DesktopHandoffStatus;
-  launchUrl: string | null;
-  startedAtMs: number | null;
-  parkedAtMs: number | null;
-  reason: string | null;
-}
-
-export type DesktopHandoffEvent =
-  | { type: 'engine-status' }
-  | { type: 'request'; nowMs?: number }
-  | { type: 'parked'; nowMs?: number }
-  | { type: 'not-installed'; reason?: string }
-  | { type: 'reset' };
 
 interface ParsedSemver {
   major: number;
@@ -161,16 +152,6 @@ export function formatDesktopOutdatedNotice(
   return compareProtocolOrAppVersion(desktopVersion, latestVersion) === 'local-outdated'
     ? t('web.desktopUpdate.outdated', desktopTag, formatNormalizedVersionTag(latestVersion))
     : t('web.desktopUpdate.current', desktopTag);
-}
-
-export function createInitialDesktopHandoffState(): DesktopHandoffState {
-  return {
-    status: 'idle',
-    launchUrl: null,
-    startedAtMs: null,
-    parkedAtMs: null,
-    reason: null,
-  };
 }
 
 export function beginDesktopHandoff(

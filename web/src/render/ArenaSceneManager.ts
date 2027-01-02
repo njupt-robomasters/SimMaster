@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { assetManager } from '@/assets';
 import { DEFAULT_VENUE_ID, venueForArena } from '@/contracts/ISimulationSession';
 import type {
   ArenaDecodeProgress,
@@ -68,7 +67,7 @@ export class ArenaSceneManager {
     private readonly loader: AssetModelLoader,
     private readonly isWebGpu: boolean,
     maxAnisotropy = 16,
-    assets: ArenaAssetSource = assetManager,
+    assets: ArenaAssetSource = {},
   ) {
     this.maxAnisotropy = Math.min(16, Math.max(1, maxAnisotropy));
     this.disposals = new SceneDisposals(isWebGpu);

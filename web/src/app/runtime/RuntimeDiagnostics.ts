@@ -3,13 +3,13 @@ import type { AssetManager } from '@/assets';
 import type { WebLocalSession } from '@/sim';
 import { useAppStore } from '@/store';
 import type { LocalEngineBridge } from './LocalEngineBridge';
-import type { StartSoloCommandParams } from './RuntimeCommandRegistrar';
+import type { EnterArenaParams } from './RuntimeCommandRegistrar';
 
 export interface RuntimeDiagnosticsDeps {
   session: WebLocalSession;
   assets: AssetManager;
   engineBridge: LocalEngineBridge;
-  startSoloSession: (params: StartSoloCommandParams) => Promise<void>;
+  startSoloSession: (params: EnterArenaParams) => Promise<void>;
   setTestSlowdownEnabled: (enabled: boolean) => void;
 }
 

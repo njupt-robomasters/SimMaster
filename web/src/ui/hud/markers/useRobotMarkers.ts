@@ -9,7 +9,7 @@ import {
   useSelected3dMarkers,
   type LiveRobotPoseContext,
 } from '@/ui/panels/oscilloscope/markerSelectionStore';
-import type { RobotMarkerItem, Vec3Like } from '@/ui/panels/oscilloscope/oscilloscopeTypes';
+import type { RobotMarkerItem, Vec3Like } from '@/sim/diagnostics/oscilloscopeTypes';
 import { projectRobotMarkerWireframesTo2D, type ProjectRobotMarkersParams } from './projectRobotMarkers';
 
 export interface MarkerOverlayInput extends Omit<ProjectRobotMarkersParams, 'joints' | 'markers'> {

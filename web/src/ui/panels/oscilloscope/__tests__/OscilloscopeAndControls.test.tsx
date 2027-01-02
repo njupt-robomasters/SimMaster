@@ -43,11 +43,11 @@ import {
   getSignalsForPacket,
   quantizeSignalValue,
   resolveSampleSignalValue,
-} from '@/ui/panels/oscilloscope/refereeSignalCatalog';
+} from '@/sim/diagnostics/refereeSignalCatalog';
 import {
   RefereePacketLatch,
   computeRefereePacketSlot,
-} from '@/ui/panels/oscilloscope/refereePacketLatch';
+} from '@/sim/diagnostics/refereePacketLatch';
 
 beforeEach(() => {
   const language = vi.spyOn(navigator, 'language', 'get').mockReturnValue('zh-CN');
@@ -493,7 +493,7 @@ describe('OscilloscopeOverlay — Empty Default, 3-Column Right-Side Manager, Di
 
     expect(powerSig.packetId).toBe('chassis_wheels');
     expect(formatSignalValue(62.4, powerSig)).toBe('62.4 W');
-    expect(resolveSampleSignalValue({ timestampS: 0, values: { 'power.chassis_w': 62.4 } }, powerSig)).toBe(62.4);
+    expect(resolveSampleSignalValue({ timestampS: 0, values: { chassis_power: 62.4 } }, powerSig)).toBe(62.4);
 
     expect(posXSig.wireType).toBe('float32');
     expect(quantizeSignalValue(1.23456789, posXSig)).toBe(Math.fround(1.23456789));
@@ -510,14 +510,14 @@ describe('OscilloscopeOverlay — Empty Default, 3-Column Right-Side Manager, Di
       assigned.push(next);
     }
 
-    // Legacy sample key resolution still works transparently
+    // Canonical sample key resolution works strictly without legacy alias shims
     expect(resolveSampleSignalValue({ timestampS: 1, values: { current_HP: 185 } }, hpSig)).toBe(185);
-    expect(resolveSampleSignalValue({ timestampS: 1, values: { 'referee.hp': 170 } }, hpSig)).toBe(170);
+    expect(resolveSampleSignalValue({ timestampS: 1, values: { 'referee.hp': 170 } }, hpSig)).toBeUndefined();
     expect(
-      resolveSampleSignalValue({ timestampS: 1, values: { 'power.supercap_pct': 50 } }, getRefereeSignalById('cap.energy_pct')!),
+      resolveSampleSignalValue({ timestampS: 1, values: { cap_energy_pct: 50 } }, getRefereeSignalById('cap.energy_pct')!),
     ).toBe(50);
     expect(
-      resolveSampleSignalValue({ timestampS: 1, values: { 'referee.heat': 42 } }, heatSig),
+      resolveSampleSignalValue({ timestampS: 1, values: { shooter_17mm_barrel_heat: 42 } }, heatSig),
     ).toBe(42);
   });
 

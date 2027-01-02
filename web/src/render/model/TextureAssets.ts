@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
 import {
-  inferContentType, isBlobUrl, normalizeAssetPath, preferredTexturePath, type AssetSource,
+  inferContentType, isBlobUrl, normalizeAssetPath, type AssetSource,
 } from './AssetSource';
 import { canUseImageBitmapDecode, decodeBlobToBitmapTexture, type DecodedImageCache } from './DecodedImageCache';
 
@@ -132,7 +132,7 @@ export class TextureAssets {
         return this.loadTexture(key, options);
       }
 
-      const effectiveKey = preserveFormat ? key : preferredTexturePath(key);
+      const effectiveKey = key;
       const sharedKey = options.flipY === true ? `uri:${effectiveKey}:flipY` : `uri:${effectiveKey}`;
       const bitmapOpts: ImageBitmapOptions =
         options.flipY === true

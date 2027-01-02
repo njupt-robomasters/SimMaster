@@ -14,7 +14,6 @@ export { resolveGraphicsLoadTelemetry, type GraphicsLoadTelemetry } from './quic
 export interface QuickGraphicsPopoverProps {
   onClose: () => void;
   handheld?: boolean;
-  onToggleAimbotPreview?: () => void;
   /** Optional initial state for the collapsible quality details drawer (used by tests/deep-links). */
   defaultQualityDetailsOpen?: boolean;
   /** Optional initial state for the collapsible imaging details drawer (used by tests/deep-links). */

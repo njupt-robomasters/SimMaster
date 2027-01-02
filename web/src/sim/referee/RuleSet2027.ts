@@ -1,30 +1,21 @@
 import { RM_17MM_SPEED_LIMIT_MPS, RM_42MM_SPEED_LIMIT_MPS } from '../launcherSettings';
-import type { ArenaId } from '@/contracts';
+import {
+  ENTITY_IDS_2027,
+  getRosterForArena,
+  isLivingGroundCompetitor,
+  isReservedAerialSeat,
+  isSentryId,
+  type ArenaId,
+} from '@/contracts';
 import type { ChassisPriority, WeaponPriority } from '../types';
 
-/** Official 2027 RoboMaster Entity IDs */
-export const ENTITY_IDS_2027 = {
-  RED_HERO: 1,
-  RED_INFANTRY_3: 3,
-  RED_INFANTRY_4: 4,
-  RED_AERIAL: 6,
-  RED_SENTRY: 7,
-  RED_DART: 8,
-  RED_RADAR: 9,
-  RED_BASE: 10,
-  RED_OUTPOST: 11,
-  RED_POWER_RUNE: 12,
-  BLUE_HERO: 101,
-  BLUE_INFANTRY_3: 103,
-  BLUE_INFANTRY_4: 104,
-  BLUE_AERIAL: 106,
-  BLUE_SENTRY: 107,
-  BLUE_DART: 108,
-  BLUE_RADAR: 109,
-  BLUE_BASE: 110,
-  BLUE_OUTPOST: 111,
-  BLUE_POWER_RUNE: 112,
-} as const;
+export {
+  ENTITY_IDS_2027,
+  getRosterForArena,
+  isLivingGroundCompetitor,
+  isReservedAerialSeat,
+  isSentryId,
+};
 
 export const enum MatchWinReasonCode {
   None = 0,
@@ -135,7 +126,6 @@ export const INFANTRY_17MM_RAW_DAMAGE = 20;
 export const HERO_42MM_RAW_DAMAGE = 200;
 export const YELLOW_CARD_SCREEN_SECONDS = 5;
 export const SENTRY_CARD_CUT_SECONDS = 2;
-export const ARMOR_MIN_DETECTION_INTERVAL_MS = 50;
 export const POWER_RUNE_HOLD_TRIGGER_SECONDS = 1.0;
 
 const LEVEL_EXPERIENCE = [0, 550, 1100, 1650, 2200, 2750, 3300, 3850, 4400, 5000] as const;
@@ -397,51 +387,6 @@ export function applyBuffDamage2027(
 }
 
 /** Aerial slots stay on the scoreboard while ground vehicles use the other slots. */
-export function isReservedAerialSeat(robotId: number): boolean {
-  return robotId % 100 === 6;
-}
-
-export function isSentryId(id: number): boolean {
-  return id % 100 === 7;
-}
-
-export function isLivingGroundCompetitor(
-  robotId: number, participated: boolean, online: boolean, alive: boolean,
-): boolean {
-  return participated && online && alive && !isReservedAerialSeat(robotId);
-}
-
-export function getRosterForArena(arenaId: ArenaId): Array<{ robotId: number; team: 'red' | 'blue' }> {
-  if (arenaId === 'rmul2027_1v1') {
-    return [
-      { robotId: ENTITY_IDS_2027.RED_INFANTRY_3, team: 'red' },
-      { robotId: ENTITY_IDS_2027.BLUE_INFANTRY_3, team: 'blue' },
-    ];
-  }
-  if (arenaId === 'rmul2027_3v3') {
-    return [
-      { robotId: ENTITY_IDS_2027.RED_HERO, team: 'red' },
-      { robotId: ENTITY_IDS_2027.RED_INFANTRY_3, team: 'red' },
-      { robotId: ENTITY_IDS_2027.RED_SENTRY, team: 'red' },
-      { robotId: ENTITY_IDS_2027.BLUE_HERO, team: 'blue' },
-      { robotId: ENTITY_IDS_2027.BLUE_INFANTRY_3, team: 'blue' },
-      { robotId: ENTITY_IDS_2027.BLUE_SENTRY, team: 'blue' },
-    ];
-  }
-  return [
-    { robotId: ENTITY_IDS_2027.RED_HERO, team: 'red' },
-    { robotId: ENTITY_IDS_2027.RED_INFANTRY_3, team: 'red' },
-    { robotId: ENTITY_IDS_2027.RED_INFANTRY_4, team: 'red' },
-    { robotId: ENTITY_IDS_2027.RED_AERIAL, team: 'red' },
-    { robotId: ENTITY_IDS_2027.RED_SENTRY, team: 'red' },
-    { robotId: ENTITY_IDS_2027.BLUE_HERO, team: 'blue' },
-    { robotId: ENTITY_IDS_2027.BLUE_INFANTRY_3, team: 'blue' },
-    { robotId: ENTITY_IDS_2027.BLUE_INFANTRY_4, team: 'blue' },
-    { robotId: ENTITY_IDS_2027.BLUE_AERIAL, team: 'blue' },
-    { robotId: ENTITY_IDS_2027.BLUE_SENTRY, team: 'blue' },
-  ];
-}
-
 export {
   getArenaDimensions,
   getArenaPlayableBounds,

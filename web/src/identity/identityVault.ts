@@ -60,9 +60,7 @@ export async function loadIdentityFromVault(options?: { indexedDB?: IDBFactory |
   } finally {
     try {
       db?.close();
-    } catch {
-      // ignore close error
-    }
+    } catch { /* intentionally ignored: close error */ }
   }
 }
 
@@ -94,9 +92,7 @@ export async function saveIdentityToVault(
   } finally {
     try {
       db?.close();
-    } catch {
-      // ignore close error
-    }
+    } catch { /* intentionally ignored: close error */ }
   }
 }
 
@@ -125,8 +121,6 @@ export async function deleteIdentityFromVault(options?: { indexedDB?: IDBFactory
   } finally {
     try {
       db?.close();
-    } catch {
-      // ignore close error
-    }
+    } catch { /* intentionally ignored: close error */ }
   }
 }

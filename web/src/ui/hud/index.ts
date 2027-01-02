@@ -41,7 +41,6 @@ export type { SettlementOverlayProps } from './SettlementOverlay';
 export type {
   ArenaHudMemberInfo,
   ArenaHudRootProps,
-  AutoAimLockState,
   ControlZoneDisplayItem,
   HitMarkerState,
   HudNoticeEntry,

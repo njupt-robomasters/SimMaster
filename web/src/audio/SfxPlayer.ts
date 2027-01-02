@@ -15,21 +15,15 @@ export class SfxPlayer {
     this.activeBufferSources.delete(source);
     try {
       source.onended = null;
-    } catch {
-      // Ignore read-only mock properties.
-    }
+    } catch { /* intentionally ignored: read-only mock properties */ }
     if (stop) {
       try {
         source.stop();
-      } catch {
-        // Ignore already-stopped source errors.
-      }
+      } catch { /* intentionally ignored: already-stopped source errors */ }
     }
     try {
       source.disconnect?.();
-    } catch {
-      // Ignore disconnect errors.
-    }
+    } catch { /* intentionally ignored: disconnect errors */ }
   }
 
   private trackElement(el: HTMLAudioElement): void {
@@ -62,9 +56,7 @@ export class SfxPlayer {
       el.volume = 0;
       el.pause();
       el.src = '';
-    } catch {
-      // Ignore cleanup errors on mock/disposed elements.
-    }
+    } catch { /* intentionally ignored: cleanup errors on mock/disposed elements */ }
   }
 
   stopFallbacks(): void {
@@ -119,14 +111,10 @@ export class SfxPlayer {
             source.onended = () => {
               this.releaseBufferSource(source, false);
             };
-          } catch {
-            // Ignore read-only mock properties.
-          }
+          } catch { /* intentionally ignored: read-only mock properties */ }
           source.start(0);
           return true;
-        } catch {
-          // Fall through to HTMLAudioElement playback of the official MP3 asset.
-        }
+        } catch { /* intentionally ignored: fall through to HTMLAudioElement playback of the official MP3 asset */ }
       }
     }
 

@@ -1,11 +1,13 @@
 # 落地弹丸全量同步、平滑滚动收敛、确定性碾压踢弹与踩弹物理打滑架构预研 RFC
 
-> **文档路径**：`agents/future/notes/projectile-sync-and-tire-slip-rfc.md`  
-> **归属阶段**：远期演进架构预研（Post-Parity Backlog，承接 [`agents/review/FUTURE-ROADMAP.md`](../../review/FUTURE-ROADMAP.md) §3.1–§3.3）  
-> **实施红线**：本 RFC 为纯架构预研与详细工程规范；**前置条件**是独立 1 ms 解析弹道 + 扫掠求交已完成原版 1:1 对齐（弹丸不作为 MuJoCo 刚体）。立项后，Web 与原生双端可直接按本规范协议、算法与物理耦合细节落地。  
+> **状态**：活跃未进提案（Active / Unshipped）  
+> **原型目录**：无（渲染层已有 `RestingProjectileBuffer.ts` 固定槽基础，全量快照/踢弹/踩弹打滑均未落地）  
+> **关联 Issue**：待立项  
+> **前置依赖**：`#112` 全栈坐标系迁移至红方左下角 `0..28 m` 后统一落地，避免双套坐标转换。  
+> **实施红线**：弹丸不作为 MuJoCo 刚体；立项后按本规范在 Web（TypeScript）与原生引擎（C++20 `backend/engine/physics/`）双端同源实现。  
 > **目标代码锚点**：  
-> - Web 端：`web/src/sim/combat/BallisticsEngine.ts`、`web/src/sim/physics/MujocoDirectCore.ts`、`web/src/sim/physics/PhysicsBridge.ts`、`web/src/render/ArenaSceneManager.ts`、`web/src/net/ProtoCodec.ts`  
-> - 原生参考端为 `backend/engine/physics/`。线上格式见 `proto/combat.proto` 与 `proto/envelope.proto`。
+> - Web 端：`web/src/sim/combat/BallisticsEngine.ts`、`web/src/sim/physics/MujocoDirectCore.ts`、`web/src/sim/physics/PhysicsBridge.ts`、`web/src/render/RestingProjectileBuffer.ts`、`web/src/net/ProtoCodec.ts`  
+> - 原生引擎：`backend/engine/physics/`；线上协议：`proto/combat.proto`、`proto/envelope.proto`。
 
 ---
 
@@ -17,7 +19,7 @@
 |---|---|---|
 | **静止弹丸上限** | Web `BallisticsEngine.ts:57` 设定 `maxRestingSeconds = 15.0` 过期清除且 `ArenaSceneManager.ts:81` 上限 `2048` | 7V7 七分钟交战实际落地弹丸可达 `6,000 ~ 10,000+` 颗，早中局满地弹丸被过早裁切，丢失赛场真实残骸氛围与打滑热区 |
 | **入房全量快照体积** | `combat.proto` 中 `FloorAmmoHeatmap.contacts` 逐颗编码 Proto3 `RestingShot`（含 3×float `Vec3` + 嵌套 tag ≈ `28~34 B/颗`） | 若放开至 10,000 颗直接用原 Proto 结构，单次快照高达 `300+ KB`，触发 DataChannel 队头阻塞与重连卡顿 |
-| **落点收敛跳变** | 原生 `ArenaCombatController.UpsertResting()`（第 126–144 行）收到发射方 `RestingShot` 时直接移除飞行实例并瞬移定格 | 跨网延迟下常见弹丸仍在半空或刚弹起半米就突然“闪现定死”在地面某处，观感极假 |
+| **落点收敛跳变** | 接收端收到发射方 `RestingShot` 时直接移除飞行实例并瞬移定格 | 跨网延迟下常见弹丸仍在半空或刚弹起半米就突然“闪现定死”在地面某处，观感极假 |
 | **地面弹丸交互** | 静止弹丸为纯静态渲染点，车轮穿过毫无响应；机器人压过百颗弹丸抓地力丝毫不变 | 缺失真实 RoboMaster 赛场核心物理体验——战车碾压弹丸堆时“弹丸四散滚飞 + 轮胎像踩滚珠一样打滑、单侧跑偏、轮式里程计滑移飘移” |
 
 ### 1.2 四层解耦架构总览（零弹丸刚体开销）
@@ -63,9 +65,9 @@ flowchart LR
 
 ### 2.1 `int16` 毫米级量化 + SoA 列式 `deflate-raw` 二进制格式
 
-依据 `web/src/sim/referee/RuleSet2027.ts`（`getArenaPlayableBounds`）中所有官方场地尺寸：
-- `rmuc2027_7v7`：`X ∈ [-13.94, +13.94] m`，`Y ∈ [-7.44, +7.44] m`，`Z ∈ [-0.01, +3.50] m`；
-- `rmul2027_3v3`：`X ∈ [-5.96, +5.96] m`，`Y ∈ [-3.96, +3.96] m`；
+依据目标唯一世界坐标系（`#112` 落地后有限赛场统一以红方左下角为原点 `(0, 0, 0)`，`lab_flat` 原点在出生中心；迁移前当前代码仍为中心原点 `[-13.94, +13.94] m`）：
+- `rmuc2027_7v7`：目标 `X ∈ [0, 28.0] m`、`Y ∈ [0, 15.0] m`、`Z ∈ [-0.01, +3.50] m`（`int16` 毫米量化配合 `anchorMm` 可无损覆盖任意 `±32.767 m` 区域，兼容迁移前后两套原点）；
+- `rmul2027_3v3`：目标 `X ∈ [0, 12.0] m`、`Y ∈ [0, 8.0] m`；
 - `lab_flat`：无界平地，允许在头部指定 `anchorMm (int32 x, y, z)` 相对原点，支持以当前战场中心为原点覆盖 **`65.534 m × 65.534 m`** 的毫米级空间！
 
 #### 2.1.1 逻辑数据布局（按 `shooterId` 分桶 + SoA 列式排布）
@@ -428,37 +430,33 @@ export class RestingPelletSpatialGrid {
 > - 原生端在 `backend/engine/physics/` 中按接地几何设置摩擦优先级。
 > - **但 Web 端 `MujocoDirectCore.ts:276`（`composeCombinedSceneXml`）目前尚未为机器人 geom 注入 `priority="1"`**！若直接调低 `model.geom_friction[treadGeomId * 3]` 而不把 `model.geom_priority[treadGeomId]` 设为 `1`，MuJoCo 仍会取地面的 `1.0`，踩弹打滑将在 WASM 物理接触层完全静默失效！
 
-#### 5.3.1 模式 A：原生 MuJoCo / 本地引擎 QEMU MCU 硬件在环模式
+#### 5.3.1 模式 A：原生 C++20 引擎 MuJoCo（`backend/engine/physics/`）QEMU MCU 硬件在环模式
 
-原生端通过 MuJoCo 的 `geom_friction` 设置轮和全向轮滚子的摩擦系数。
+原生 C++20 引擎通过 MuJoCo C API（`mjModel::geom_friction`）设置车轮和全向轮滚子的摩擦系数。
 
-1. 将扁平的 `List<int> Treads` 升级为按车轮分组的 `WheelTreadGroup[]`：
-   ```csharp
-   public sealed class WheelTreadGroup
-   {
-       public int WheelIndex;
-       public int WheelBodyId;
-       public int[] TreadGeomIds = [];       // wheel_leg 为 1 个圆柱；全向轮为该轮下属全部滚子 capsule
-       public double BaseSlideFriction = 0.52;
-       public double BaseRollFriction = 0.001;
-       public double SmoothedMultiplier = 1.0;
+1. 在 `backend/engine/physics/` 中将轮接地几何按车轮分组为 `WheelTreadGroup`：
+   ```cpp
+   struct WheelTreadGroup {
+     int wheel_index = 0;
+     int wheel_body_id = -1;
+     std::vector<int> tread_geom_ids; // 轮腿为单圆柱；全向轮为该轮下属全部滚子 capsule
+     double base_slide_friction = 0.52;
+     double base_roll_friction = 0.001;
+     double smoothed_multiplier = 1.0;
+   };
+   ```
+2. 仅在 **MCU HIL 模式**下，每 5 ms（200 Hz，无需 1 kHz 每子步重复写）根据各轮 `wheel_body_id` 世界坐标 `d->xpos` 查 2D 网格并更新 `m->geom_friction`：
+   ```cpp
+   for (const auto& wg : wheel_tread_groups) {
+     const double slide = std::clamp(base_wheel_mu * wg.smoothed_multiplier, 0.08, 3.0);
+     const double roll = wg.base_roll_friction * (0.4 + 0.6 * wg.smoothed_multiplier);
+     for (int gid : wg.tread_geom_ids) {
+       m->geom_friction[gid * 3 + 0] = slide;
+       m->geom_friction[gid * 3 + 2] = roll;
+     }
    }
    ```
-2. 仅在 **Hardware / MCU 模式**（`b.ExternalJointTorquesNm != null`）下，每 5ms（200 Hz，无需 400 Hz 每子步重复写）根据各轮 `WheelBodyId` 世界坐标 `xpos` 查 2D 网格并更新：
-   ```csharp
-   var frictionPtr = MujocoNative.ReadDoublePtr(_model, MujocoNative.OffModelGeomFriction);
-   foreach (var wg in b.WheelTreadGroups)
-   {
-       double slide = Math.Clamp(baseWheelMu * wg.SmoothedMultiplier, 0.08, 3.0);
-       double roll  = wg.BaseRollFriction * (0.4 + 0.6 * wg.SmoothedMultiplier);
-       foreach (int gid in wg.TreadGeomIds)
-       {
-           frictionPtr[gid * 3 + 0] = slide;
-           frictionPtr[gid * 3 + 2] = roll;
-       }
-   }
-   ```
-3. **里程计真实反馈闭环**：在 MCU 闭环模式下，由于 `geom_friction` 真实降低，电机 PID 施加同样转矩时打滑车轮角速度 `qvel[wheel.Dof]` 瞬间飙升空转，电控固件通过 `ReadJointState` 读到的编码器速度积分自动产生与真机一致的**里程计滑移误差**，轮腿 LQR/VMC 也会真实感知到轮地打滑扰动！
+3. **里程计真实反馈闭环**：在 MCU 闭环模式下，由于 `geom_friction` 真实降低，电机 PID 施加同样转矩时打滑车轮角速度 `d->qvel[dof]` 瞬间飙升空转，电控固件通过编码器反馈积分自动产生与真机一致的**里程计滑移误差**，轮腿 LQR/VMC 也会真实感知到轮地打滑扰动！
 
 #### 5.3.2 模式 B：Web `mujoco-js` WASM Worker（`MujocoDirectCore.ts` + `PhysicsBridge.ts`）与原生直控模式
 

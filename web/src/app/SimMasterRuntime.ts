@@ -7,7 +7,7 @@ import {
   APP_VERSION, LocalEngineClient, MultiplayerSessionBridge, RelayPool,
   UnifiedMultiplayerManager, type NetworkProvider,
 } from '@/net';
-import { WebLocalSession } from '@/sim';
+import { WebLocalSession, type PhysicsErrorInfo } from '@/sim';
 import { useAppStore } from '@/store';
 import { platformShellAdapter, type PlatformShellAdapter } from './PlatformShellAdapter';
 import { fromPersistedScreen, loadFreshPersistedSession } from './SessionPersistence';
@@ -23,7 +23,7 @@ import { isRoomEntryPending } from './runtime/RoomEntry';
 import { bindRoomUnloadGuard } from './SessionTab';
 import {
   bindMultiplayerStoreSync, clearRegisteredRuntimeSession, joinRoomByCodeAndSync, registerRuntimeCommands,
-  type StartSoloCommandParams,
+  type EnterArenaParams,
 } from './runtime/RuntimeCommandRegistrar';
 import { installRuntimeDiagnostics } from './runtime/RuntimeDiagnostics';
 import { RuntimeAudio } from './runtime/RuntimeAudio';
@@ -34,6 +34,12 @@ import { runStartup } from './runtime/startup/RuntimeStartup';
 import { StartupSession } from './runtime/startup/StartupSession';
 
 export type { LoadProgressListener, ArenaAssetsReadyListener };
+
+export function reportPhysicsErrorToStore(error: PhysicsErrorInfo | null): void {
+  const store = useAppStore.getState();
+  store.setPhysicsError(error?.userMessage ?? null);
+  if (error) store.pushToast('error', error.userMessage, 10000);
+}
 
 export interface SimMasterRuntimeOptions {
   assetManager?: AssetManager;
@@ -114,6 +120,7 @@ export class SimMasterRuntime {
       initialRobotId,
       initialCameraMode,
       robotParameters: hydratedRobotParameters,
+      onPhysicsErrorChange: (options.enableWasmWorker ?? true) ? reportPhysicsErrorToStore : undefined,
       onUnfoldBlocked: () => {
         const store = useAppStore.getState();
         const english = resolveLanguagePreference(store.language) === 'en-US';
@@ -176,7 +183,7 @@ export class SimMasterRuntime {
           (a, v) => this.switchArenaPreview(a, v),
           code,
           undefined,
-          (p) => this.handleStartSolo(p),
+          (p) => this.enterArenaSession(p),
         ).catch(() => { /* The join flow already surfaced the error. */ });
       },
     });
@@ -335,8 +342,8 @@ export class SimMasterRuntime {
     return this.switchArenaPreview(arenaId, venueId);
   }
 
-  handleStartSolo(params: StartSoloCommandParams): Promise<void> {
-    return this.transitions.handleStartSolo(params);
+  enterArenaSession(params: EnterArenaParams): Promise<void> {
+    return this.transitions.enterArenaSession(params);
   }
 
   getInitialBlockingSplashProgress(): AssetLoadProgress | null {
@@ -406,14 +413,14 @@ export class SimMasterRuntime {
         current.registerCustomRobot(entry);
       }, pkg.bodyZip),
       switchArenaPreview: (a, v) => this.switchArenaPreview(a, v),
-      startSoloSession: (p) => this.handleStartSolo(p),
+      startSoloSession: (p) => this.enterArenaSession(p),
       joinRoomByCode: (code, pwd) =>
         joinRoomByCodeAndSync(
           this.multiplayer,
           (a, v) => this.switchArenaPreview(a, v),
           code,
           pwd,
-          (p) => this.handleStartSolo(p),
+          (p) => this.enterArenaSession(p),
         ),
     });
 
@@ -435,7 +442,7 @@ export class SimMasterRuntime {
     await runStartup({
       assets: this.assets, startup: this.startup, viewport: this.viewport, progress: this.progress,
       isDesktop: () => this.shell.isElectron(),
-      startSolo: (params) => this.handleStartSolo(params),
+      startSolo: (params) => this.enterArenaSession(params),
       waitForVisualReady: (a, v, t) => this.waitForArenaVisualReady(a, v, t),
       onReady: (room) => {
         this.startup.commit(this.session, this.multiplayer, this.lifetime.signal, room);
@@ -446,7 +453,7 @@ export class SimMasterRuntime {
     if (this.registerGlobalDiag && !this.lifetime.signal.aborted) {
       installRuntimeDiagnostics({
         session: this.session, assets: this.assets, engineBridge: this.engineBridge,
-        startSoloSession: (p) => this.handleStartSolo(p),
+        startSoloSession: (p) => this.enterArenaSession(p),
         setTestSlowdownEnabled: (e) => this.setTestSlowdownEnabled(e),
       });
       this.installedGlobalDiag = true;

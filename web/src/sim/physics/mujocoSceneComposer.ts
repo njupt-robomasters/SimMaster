@@ -109,14 +109,10 @@ export function removeDirRecursive(fs: MainModule['FS'], dirPath: string): void 
         } else {
           fs.unlink(child);
         }
-      } catch {
-        // ignore single-entry cleanup errors
-      }
+      } catch { /* intentionally ignored: single-entry cleanup errors */ }
     }
     fs.rmdir(dirPath);
-  } catch {
-    // ignore cleanup errors
-  }
+  } catch { /* intentionally ignored: cleanup errors */ }
 }
 
 function applyRobotCollisionBitmask(robotWorldInner: string): string {

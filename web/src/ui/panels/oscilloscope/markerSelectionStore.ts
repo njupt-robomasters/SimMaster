@@ -4,8 +4,8 @@ import { createLanguageTranslator, useI18n, type I18nContextValue } from '@/i18n
 import { useAppStore } from '@/store';
 import type { RobotManifestRegistry } from '@/sim/RobotManifestRegistry';
 import type { RobotManifest } from '@/sim/types';
-import { buildManifestMarkers } from './manifestMarkers';
-import type { RobotMarkerItem } from './oscilloscopeTypes';
+import { buildManifestMarkers } from '@/sim/diagnostics/manifestMarkers';
+import type { RobotMarkerItem } from '@/sim/diagnostics/oscilloscopeTypes';
 
 export {
   mulQuat,
@@ -16,8 +16,8 @@ export {
   rotateVec3ByQuat,
   rpyDegFromQuat,
   toVec3,
-} from './markerPose';
-export type { LiveRobotPoseContext, Quat, ResolvedWorldPose, Vec3 } from './markerPose';
+} from '@/sim/diagnostics/markerPose';
+export type { LiveRobotPoseContext, Quat, ResolvedWorldPose, Vec3 } from '@/sim/diagnostics/markerPose';
 
 /**
  * Sentinel ID stored inside `selectedMarkerIds` for the dedicated robot center origin triad (`base_link`).
@@ -49,9 +49,7 @@ function persistSelection(ids: ReadonlySet<string>): void {
     } else {
       window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(Array.from(ids)));
     }
-  } catch {
-    // Ignore restricted storage environments.
-  }
+  } catch { /* intentionally ignored: restricted storage environments */ }
 }
 
 let selectedMarkerIds: ReadonlySet<string> = readPersistedSelection();
@@ -80,16 +78,6 @@ export function toggleMarker(id: string): void {
   const next = new Set(selectedMarkerIds);
   if (next.has(id)) next.delete(id);
   else next.add(id);
-  selectedMarkerIds = next;
-  notify();
-}
-
-export function setMarkerSelected(id: string, selected: boolean): void {
-  const has = selectedMarkerIds.has(id);
-  if (has === selected) return;
-  const next = new Set(selectedMarkerIds);
-  if (selected) next.add(id);
-  else next.delete(id);
   selectedMarkerIds = next;
   notify();
 }

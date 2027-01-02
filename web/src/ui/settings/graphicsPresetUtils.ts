@@ -2,6 +2,7 @@ import {
   DEFAULT_RENDER_QUALITY,
   exposureEvToMs,
   exposureMsToEv,
+  formatByteCount,
   type CameraImagingPreset,
   type EngineCapabilities,
   type IspProfile,
@@ -9,14 +10,16 @@ import {
   type RenderBackendId,
   type RenderQualityConfig,
 } from '@/contracts';
-import { DEFAULT_DESKTOP_RELEASES_URL } from '@/app/desktopHandoff';
 import { displayRenderQuality } from '@/app/UserPreferencesStore';
 import { createLanguageTranslator, type I18nContextValue } from '@/i18n';
-import { useAppStore } from '@/store';
+
+export {
+  DESKTOP_CLIENT_DOWNLOAD_TOAST,
+  invokeLocalClientWakeup,
+  notifyDesktopClientDownload,
+} from '@/ui/common/desktopClientHelpers';
 
 export type RayTracingMode = 'off' | 'planar' | 'hw';
-
-export const DESKTOP_CLIENT_DOWNLOAD_TOAST = '已打开 SimMaster 桌面端下载页';
 
 export function getFpsLimitOptions(t: I18nContextValue['t'] = createLanguageTranslator()): Array<{ value: number; label: string }> {
   return [
@@ -324,51 +327,6 @@ export function applyRayTracingMode(
   patchRenderQuality({ rayTracing: mode === 'hw', planarReflections: mode === 'planar' });
 }
 
-export function invokeLocalClientWakeup(
-  commands: {
-    launchLocalEngine?: () => Promise<void> | void;
-    wakeupLocalEngine?: () => Promise<void> | void;
-  },
-  pushToast: (kind: 'info' | 'success' | 'warning' | 'error', message: string) => void,
-  isEn = false
-): void {
-  const fn = commands.launchLocalEngine ?? commands.wakeupLocalEngine;
-  if (fn) {
-    void fn();
-    return;
-  }
-  pushToast('info', isEn ? 'Engine connection is unavailable.' : '暂时无法连接引擎。');
-}
-
-export function notifyDesktopClientDownload(
-  pushToast: (kind: 'info' | 'success' | 'warning' | 'error', message: string) => void,
-  isEn = false,
-  commands?: {
-    openDesktopDownload?: () => void;
-    openDesktopManualDownload?: (url?: string) => void;
-  }
-): void {
-  const storeCommands = useAppStore.getState().commands;
-  const openDownload = commands?.openDesktopDownload ?? storeCommands.openDesktopDownload;
-  if (openDownload) {
-    openDownload();
-    return;
-  }
-  const openManual = commands?.openDesktopManualDownload ?? storeCommands.openDesktopManualDownload;
-  if (openManual) {
-    openManual(DEFAULT_DESKTOP_RELEASES_URL);
-  } else if (typeof window !== 'undefined' && typeof window.open === 'function') {
-    window.open(DEFAULT_DESKTOP_RELEASES_URL, '_blank', 'noopener,noreferrer');
-  }
-  pushToast(
-    'info',
-    isEn ? 'Opened SimMaster Desktop download page' : DESKTOP_CLIENT_DOWNLOAD_TOAST
-  );
-}
-
 export function formatByteSize(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  return formatByteCount(bytes, { roundBytes: false });
 }

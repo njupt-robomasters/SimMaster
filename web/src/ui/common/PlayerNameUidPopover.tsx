@@ -4,7 +4,7 @@ import { Check, Copy } from 'lucide-react';
 import { isLandscapeFallback, landscapeRect } from '@/app/PhoneViewport';
 import { useI18n } from '@/i18n';
 import { useAppStore } from '@/store';
-import { formatMemberDisplayUid } from '@/ui/arena/room/roomMemberHelpers';
+import { formatMemberDisplayUid } from './formatUid';
 import { copyTextToClipboard } from './clipboard';
 
 /** Reserve height for the fixed y = 8..40px top chrome bar so the popover never covers it. */

@@ -121,7 +121,8 @@ it('releases keyboard capture before restoring defaults', async () => {
 
 it('resets local MCU energy settings with a remote host', async () => {
   useAppStore.setState({ hostUid: 'other-player' });
-  const electrical = vi.spyOn(simMasterRuntime.engineBridge, 'setMcuElectricalConfig').mockImplementation(() => {});
+  const electrical = vi.fn();
+  useAppStore.getState().registerCommands({ setMcuElectricalConfig: electrical });
   await render(<QuickSimPopover onClose={vi.fn()} controlSourceOverride="mcu" />);
   const energy = host.querySelector<HTMLFieldSetElement>('fieldset[data-sim-card="mcu-energy"]')!;
   const button = energy.querySelector('button')!;

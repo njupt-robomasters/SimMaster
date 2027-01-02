@@ -202,9 +202,7 @@ export class EngineConnection {
       try {
         const welcome = await this.activeConnectPromise;
         if (welcome) return welcome;
-      } catch {
-        // Fall through to port-range probe if targeted connect failed.
-      }
+      } catch { /* intentionally ignored: fall through to port-range probe if targeted connect failed */ }
       if (generation !== this.probeGeneration || this.isConnected()) return null;
     }
     if (this.activeProbePromise) {
@@ -355,9 +353,7 @@ export class EngineConnection {
     if (myEpoch !== this.connectEpoch) {
       try {
         socket.close(1000, 'superseded_connect');
-      } catch {
-        // ignore
-      }
+      } catch { /* intentionally ignored: superseded socket may already be closed */ }
       throw new Error(`Connection to ${url} aborted`);
     }
 

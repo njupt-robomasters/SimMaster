@@ -11,7 +11,6 @@ import {
   PropAssembly,
 } from '@/render/PropAssembly';
 import {
-  buildPropStatePatch,
   createInitialPropsConsoleState,
   syncPropsConsoleFromSnapshot,
 } from '@/ui/arena/console/propsConsoleState';
@@ -620,15 +619,14 @@ describe('Arena Props 1:1 Native Parity — Locate Camera & All 5 Interactive Pr
     session.applyPropCommand({ type: 'setCoreJoints', team: 'red', joints: { roll: -25 } });
     expect(session.getLatestRenderFrame().props.redCoreStage).toBe(7);
 
-    // Sync propsConsoleState -> buildPropStatePatch preserves Tech Core stage/level/targetDeg
+    // Sync propsConsoleState preserves Tech Core stage/level/targetDeg
     const syncedConsole = syncPropsConsoleFromSnapshot(
       createInitialPropsConsoleState(),
       session.getArenaPropUiSnapshot(),
     );
-    const consolePatch = buildPropStatePatch(syncedConsole);
-    expect(consolePatch.redCoreStage).toBe(7);
-    expect(consolePatch.redCoreLevel).toBe(3);
-    expect(consolePatch.redCoreTargetDeg).toBe(-25);
+    expect(syncedConsole.core.redMeta.stage).toBe(7);
+    expect(syncedConsole.core.redMeta.level).toBe(3);
+    expect(syncedConsole.core.redMeta.targetDeg).toBe(-25);
 
     // Final step -> stage 8 -> resets back to idle
     session.applyPropCommand({ type: 'coreStep', team: 'red' });
@@ -727,16 +725,9 @@ describe('Arena Props 1:1 Native Parity — Locate Camera & All 5 Interactive Pr
     expect(session.getLatestRenderFrame().props.stationDoorOpenRed).toBe(0);
     expect(session.getLatestRenderFrame().props.stationDoorOpenBlue).toBe(0);
 
-    // 5. Test dart launch opens Red door smoothly AND deducts 250 HP from Blue Outpost on BOTH MatchSnapshot & RenderPropState!
+    // 5. Reset Red Station closes Red door to 0%
     session.applyRefereeCommand('reset_match');
-    session.launchDartTest('red', 'outpost');
-    expect(session.getLatestMatchSnapshot().blueOutpostHp).toBe(750);
-    expect(session.getLatestRenderFrame().props.blueOutpostHp).toBe(750);
-    for (let i = 0; i < 10; i++) session.stepFrame(0.1);
-    expect(session.getLatestRenderFrame().props.stationDoorOpenRed).toBeCloseTo(0.5, 2);
-    expect(session.getLatestRenderFrame().props.blueOutpostHp).toBe(750);
-
-    // 6. Reset Red Station closes Red door to 0%
+    session.applyPropCommand({ type: 'setStationDoor', team: 'red', door: 0.5 });
     session.applyPropCommand({ type: 'resetDevice', device: 'station', team: 'red' });
     expect(session.getLatestRenderFrame().props.stationDoorOpenRed).toBe(0);
 

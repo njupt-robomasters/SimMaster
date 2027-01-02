@@ -1,7 +1,4 @@
-import type { AssetLoadProgress } from '@/contracts';
-
-const MIB = 1024 * 1024;
-const KIB = 1024;
+import { formatByteCount, formatByteRate, type AssetLoadProgress } from '@/contracts';
 
 export function formatFileProgress(progress?: AssetLoadProgress | null): string {
   if (!progress?.totalFileCount) return '';
@@ -10,25 +7,11 @@ export function formatFileProgress(progress?: AssetLoadProgress | null): string 
 }
 
 export function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '0.00 MB';
-  if (bytes >= MIB) {
-    return `${(bytes / MIB).toFixed(2)} MB`;
-  }
-  if (bytes >= KIB) {
-    return `${(bytes / KIB).toFixed(1)} KB`;
-  }
-  return `${Math.round(bytes)} B`;
+  return formatByteCount(bytes, { zeroText: '0.00 MB', kbDecimals: 1, mbDecimals: 2 });
 }
 
 export function formatSpeed(bytesPerSec: number): string {
-  if (!Number.isFinite(bytesPerSec) || bytesPerSec <= 0) return '0.0 MB/s';
-  if (bytesPerSec >= MIB) {
-    return `${(bytesPerSec / MIB).toFixed(1)} MB/s`;
-  }
-  if (bytesPerSec >= KIB) {
-    return `${(bytesPerSec / KIB).toFixed(0)} KB/s`;
-  }
-  return `${Math.round(bytesPerSec)} B/s`;
+  return formatByteRate(bytesPerSec, { zeroText: '0.0 MB/s', kbDecimals: 0, mbDecimals: 1 });
 }
 
 export function normalizeAssetPath(relPath: string): string {

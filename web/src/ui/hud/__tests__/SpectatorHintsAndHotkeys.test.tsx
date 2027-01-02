@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
-import { DEFAULT_KEY_BINDINGS, NATIVE_KEY_BINDINGS } from '@/contracts';
+import { NATIVE_KEY_BINDINGS } from '@/contracts';
 import { InputAdapter } from '@/input';
 import { useAppStore } from '@/store';
 import { isRobotOnlineForSpectator } from '@/ui/ArenaViewport';
@@ -91,9 +91,7 @@ describe('Spectator camera hint pills and F9 oscilloscope hotkey removal', () =>
   });
 
   it('removes F9 oscilloscope binding from keymaps, help modal, hint strip, and InputAdapter', () => {
-    expect('openOscilloscope' in DEFAULT_KEY_BINDINGS).toBe(false);
     expect('openOscilloscope' in NATIVE_KEY_BINDINGS).toBe(false);
-    expect(Object.values(DEFAULT_KEY_BINDINGS)).not.toContain('F9');
     expect(Object.values(NATIVE_KEY_BINDINGS)).not.toContain('F9');
 
     const f12Html = renderWithI18n(<F12ShortcutsHelpModal arenaId="rmuc2027_7v7" />);

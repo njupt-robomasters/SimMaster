@@ -7,7 +7,7 @@ import {
   type NativeKeyBindingsConfig,
   type RobotActionKeyBindingsMap,
 } from '@/contracts';
-import { patchUserPreferences } from '@/app/UserPreferencesStore';
+import { patchUserPreferences } from '@/platform/UserPreferencesStore';
 import {
   clearAllWebCachesPreservingIdentity,
   type ClearWebCachesOptions,
@@ -40,37 +40,20 @@ export interface PreferenceActions {
   patchVt13State: (patch: Partial<Vt13ControlState>) => void;
 }
 
-const KEYBIND_ALIAS_MAP: Partial<
-  Record<keyof NativeKeyBindingsConfig, keyof NativeKeyBindingsConfig>
-> = {
-  spinTop: 'spinTopCcw',
-  spinTopCcw: 'spinTop',
-  crouchFold: 'fold',
-  fold: 'crouchFold',
-};
-
 export const createPreferenceActions: CreateActions<PreferenceActions> = (set, get) => ({
   setKeyBinding: (action, code) => {
     const defaults: Partial<Record<keyof NativeKeyBindingsConfig, string>> = NATIVE_KEY_BINDINGS;
     const current: NativeKeyBindingsConfig = { ...NATIVE_KEY_BINDINGS, ...get().keyBindings };
     const prevCode = current[action] ?? defaults[action];
-    const actionAlias = KEYBIND_ALIAS_MAP[action];
     const next: NativeKeyBindingsConfig = { ...current, [action]: code };
-    if (actionAlias) {
-      next[actionAlias] = code;
-    }
 
     let swappedWith: keyof NativeKeyBindingsConfig | null = null;
     if (prevCode && prevCode !== code) {
       for (const key of Object.keys(NATIVE_KEY_BINDINGS) as Array<keyof NativeKeyBindingsConfig>) {
-        if (key === action || key === actionAlias) continue;
+        if (key === action) continue;
         const keyCode = current[key] ?? defaults[key];
         if (keyCode === code) {
           next[key] = prevCode;
-          const conflictAlias = KEYBIND_ALIAS_MAP[key];
-          if (conflictAlias && conflictAlias !== action) {
-            next[conflictAlias] = prevCode;
-          }
           swappedWith = key;
           break;
         }

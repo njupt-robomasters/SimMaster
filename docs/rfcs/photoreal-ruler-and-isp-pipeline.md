@@ -1,9 +1,10 @@
-# 实拍量化尺子、实时相机 ISP 后期与盲测迭代方案 (`agents/future/notes/photoreal-ruler-and-isp-pipeline.md`)
+# 实拍量化尺子、实时相机 ISP 后期与盲测迭代方案
 
-> **定位**：渲染写实化与算法 Sim2Real 演进预研（对主线定性基线 [official-material-calibration.md](../../render/notes/official-material-calibration.md) 的**定量升级构想**，暂归口 `agents/future/`，待用户收集齐实拍素材后正式立项移交渲染域）。  
-> **参考来源**：吸收离线写真项目 `garycaogan/gary-hometown-3d`（Blender 5.2 Cycles + 52 张真照片尺子 + `post/phone.py` 手机 ISP 管线）与 `RezAIT00/agent-demos/prompts/backyard-pov`（多 Agent 盲测 `CRITIC` 闭环）的工程实证，针对 SimMaster **60~120 FPS 实时渲染 + 算法组工业相机仿真**做降维适配。  
-> **红线**：实拍参考素材仅存 `refs/`（如 `refs/图片/实拍尺子/`）供离线量数与视觉核对，`src/`、`tests/`、`assets/` **严禁引用 `refs/`**。  
-> **最后更新**：2026-12-25
+> **状态**：活跃未进提案（Active / Unshipped）  
+> **原型目录**：无（待收集齐 `refs/图片/实拍尺子/` 后于 `experiments/` 建立离线量测脚本）  
+> **关联 Issue**：待立项  
+> **前置依赖**：收集齐真实 RMUC 赛场直播、DJI 图传、战车近景与海康工业相机原图素材。  
+> **参考与边界**：对主线渲染定性基线 [render.md](../conventions/render.md) 的定量升级预研；吸收离线写真项目与盲测 `CRITIC` 闭环经验，面向 60–120 FPS 实时渲染与工业相机仿真做降维适配。实拍参考素材仅存 `refs/` 供离线量数与视觉核对，`web/`、`backend/`、`assets/` **严禁引用 `refs/`**。
 
 ---
 
@@ -55,7 +56,7 @@
 
 ## 4. 实时渲染引擎可落地的 ISP 后处理管线（`< 0.5 ms` GPU Pass）
 
-在现有 `SimRender`（或未来 2.0 WebGPU 渲染器）底层唯一 PBR 线性 HDR 缓冲之后，按 `CameraProfile` 分叉轻量化可开关 ISP 链，**零修改 3D 模型与物理场景**：
+在现有原生 `render`（及 WebGPU 渲染后端）底层唯一 PBR 线性 HDR 缓冲之后，按 `CameraProfile` 分叉轻量化可开关 ISP 链，**零修改 3D 模型与物理场景**：
 
 ### 4.1 三套核心成像 Profile
 
@@ -77,7 +78,7 @@
 
 收集齐实拍素材、正式立项移交渲染域后，按以下固定 4 步推进（避免盲目调参）：
 
-1. **建尺子**：用测量脚本把 `refs/图片/实拍尺子/` 跑成结构化基线表，落盘至 `agents/render/notes/`（仅保存数值统计，不把受版权限制的第三方图片拷入 `assets/`）。
+1. **建尺子**：用测量脚本把 `refs/图片/实拍尺子/` 跑成结构化基线表，落盘至 `experiments/` 并在 `docs/rfcs/` 登记（仅保存数值统计，不把受版权限制的第三方图片拷入 `assets/`）。
 2. **同机位抓拍基线**：用 SimMaster 无头/自动抓图导出与实拍同类别的 4~6 组视角（第三人称全景、FPV 正对装甲板、战车碳板近景、海康低曝光帧），先跑同一套测量脚本定位数值偏差最大的 Top 3 指标。
 3. **定向调优（至少 3 轮）**：
    - 第 1 轮先动**光照比值与环境补光**（解决最大 EV 档差与阴影色偏）；

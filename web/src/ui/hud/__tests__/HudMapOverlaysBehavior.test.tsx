@@ -217,7 +217,6 @@ describe('HUD map overlays, arena-switch state reset, and observer markers', () 
           viewerTeam="spectator"
           assistInfoEnhanced={false}
           robots={[]}
-          observerPose={{ x: 0, y: 0, yawRad: 0 }}
         />,
       );
       expect(styles.length, arenaId).toBeGreaterThan(0);
@@ -238,7 +237,6 @@ describe('HUD map overlays, arena-switch state reset, and observer markers', () 
           viewerTeam="spectator"
           assistInfoEnhanced={false}
           robots={[]}
-          observerPose={{ x: 0, y: 0, yawRad: 0 }}
         />,
       );
       expect(specHtml, arenaId).not.toContain('data-bigmap-observer');
@@ -263,7 +261,6 @@ describe('HUD map overlays, arena-switch state reset, and observer markers', () 
             isLocalPlayer: true,
           },
         ]}
-        observerPose={{ x: 0, y: 0, yawRad: 0 }}
       />,
     );
     expect(loggedInHtml).toContain('data-bigmap-robot="3"');

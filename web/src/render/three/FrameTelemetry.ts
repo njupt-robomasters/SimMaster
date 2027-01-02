@@ -90,9 +90,7 @@ export class FrameTelemetry {
       } catch {
         try {
           gl.deleteQuery(this.activeQuery);
-        } catch {
-          // ignore cleanup failure on lost context
-        }
+        } catch { /* intentionally ignored: cleanup failure on lost context */ }
       }
     }
     const renderWorkElapsedMs = performance.now() - this.workStart;
@@ -172,9 +170,7 @@ export class FrameTelemetry {
         }
         gl.deleteQuery(query);
       }
-    } catch {
-      // Ignore WebGL2 timer query readback quirks
-    }
+    } catch { /* intentionally ignored: webGL2 timer query readback quirks */ }
   }
 
   dispose(): void {
@@ -184,9 +180,7 @@ export class FrameTelemetry {
         for (const q of this.webglTimerQueries) {
           gl.deleteQuery(q);
         }
-      } catch {
-        // ignore timer query cleanup errors
-      }
+      } catch { /* intentionally ignored: timer query cleanup errors */ }
     }
     this.webglTimerQueries = [];
     this.webglTimerExt = null;

@@ -1,8 +1,11 @@
-import type { AssetManager } from '@/assets/AssetManager';
-import { AssetIntegrityError } from '@/assets/assetIntegrity';
+import { AssetIntegrityError } from '@/contracts';
 import { AUDIO_TRACKS, type AudioTrackDescriptor, type CueTrackId, type SfxTrackId } from './audioTracks';
 
-export type AudioAssets = Pick<AssetManager, 'getObjectUrl' | 'getArrayBuffer' | 'getAssetUrl'>;
+export interface AudioAssets {
+  getObjectUrl(relPath: string): Promise<string | null>;
+  getArrayBuffer(relPath: string): Promise<ArrayBuffer | null>;
+  getAssetUrl(relPath: string): string;
+}
 type SfxClipTrackId = CueTrackId | SfxTrackId;
 
 export interface PersistedAudioSettings {
@@ -78,9 +81,7 @@ export class AudioOutput {
         master.gain.setValueAtTime?.(effectiveMaster, now);
         bgm.gain.setValueAtTime?.(this.settings.bgmVolume, now);
         sfx.gain.setValueAtTime?.(this.settings.sfxVolume, now);
-      } catch {
-        // Ignore minimal test mocks without setValueAtTime.
-      }
+      } catch { /* intentionally ignored: minimal test mocks without setValueAtTime */ }
 
       bgm.connect(master);
       sfx.connect(master);
@@ -180,9 +181,7 @@ export class AudioOutput {
     if (this.graph) {
       try {
         void this.graph.ctx.close();
-      } catch {
-        // The browser may have already closed the context.
-      }
+      } catch { /* intentionally ignored: the browser may have already closed the context */ }
       this.graph = null;
     }
   }

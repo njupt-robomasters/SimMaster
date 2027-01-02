@@ -24,7 +24,7 @@ import { InputAdapter } from '@/input';
 import { LocalEngineClient, type EngineWebSocketLike, type McuHilPosePayload } from '@/net';
 import { DEFAULT_VT13_STATE, useAppStore } from '@/store';
 import { CustomUiCanvas } from '@/ui/hud/CustomUiCanvas';
-import { deriveLiveRefereeValues } from '@/ui/panels/oscilloscope/refereeSignalCatalog';
+import { deriveLiveRefereeValues } from '@/sim/diagnostics/refereeSignalCatalog';
 
 function createFakeLocalEngineWs() {
   const sentEnvelopes: Array<{ id?: string; type: string; payload: Record<string, unknown> }> = [];

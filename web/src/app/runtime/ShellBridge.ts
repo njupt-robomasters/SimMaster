@@ -5,10 +5,10 @@ import { useAppStore } from '@/store';
 import type { DesktopUpdateState } from '@/store/types';
 import { APP_BUILD_VERSION, FALLBACK_PACKAGE_VERSION } from '@/version';
 import { beginDesktopHandoff, cancelOrResumeWebHandoff, DEFAULT_DESKTOP_RELEASES_URL, DESKTOP_LAUNCH_URI, markDesktopHandoffParked } from '../desktopHandoff';
-import type { ExtendedDesktopBridge } from './EngineContext';
-import type { EngineContext } from './EngineContext';
+import type { EngineContext, EngineServiceLifecycle, EngineWelcomeContext, ExtendedDesktopBridge } from './EngineContext';
 import type { McuHilClient } from './McuHilClient';
 import type { EngineConnection } from './EngineConnection';
+import { onStandaloneWelcome } from './StandaloneEngineDiscovery';
 import { StandaloneEngineDiscovery } from './StandaloneEngineDiscovery';
 
 function resolveComparableWebVersion(appVersionOverride?: string): string {
@@ -20,7 +20,7 @@ function resolveComparableWebVersion(appVersionOverride?: string): string {
 }
 
 
-export class ShellBridge {
+export class ShellBridge implements EngineServiceLifecycle {
   constructor(
     private readonly context: EngineContext,
     private readonly connection: EngineConnection,
@@ -30,8 +30,23 @@ export class ShellBridge {
   }
 
   readonly standalone: StandaloneEngineDiscovery;
-  parkedAudioByHandoff = false;
-  manualUpdateCheckInFlight = false;
+  private parkedAudioByHandoff = false;
+  private manualUpdateCheckInFlight = false;
+
+  onConnected(welcome: EngineWelcomeContext): void {
+    if (welcome.hostMode !== 'standalone') return;
+    onStandaloneWelcome(welcome.protocolRegistered, welcome.connectedPort);
+    const status = useAppStore.getState().desktopHandoffState.status;
+    if (status === 'requesting' || status === 'not-installed-fallback') {
+      this.reclaimFromDesktop();
+    }
+  }
+
+  dispose(): void {
+    this.parkedAudioByHandoff = false;
+    this.manualUpdateCheckInFlight = false;
+    this.standalone.cancel();
+  }
 
   applyDesktopUpdateStateFromShell(
     nextState: DesktopUpdateState,
@@ -110,9 +125,7 @@ export class ShellBridge {
       if (typeof this.context.localEngine.disconnect === 'function') {
         try {
           this.context.localEngine.disconnect();
-        } catch {
-          // Ignore disconnect errors on mock clients
-        }
+        } catch { /* intentionally ignored: disconnect errors on mock clients */ }
       }
       if (useAppStore.getState().capabilities.localEngineConnected) {
         useAppStore.getState().clearLocalEngineConnection();
@@ -122,9 +135,7 @@ export class ShellBridge {
     if (typeof document !== 'undefined' && document.pointerLockElement) {
       try {
         document.exitPointerLock?.();
-      } catch {
-        // Ignore pointer-lock exit errors in headless environments
-      }
+      } catch { /* intentionally ignored: pointer-lock exit errors in headless environments */ }
     }
   }
 

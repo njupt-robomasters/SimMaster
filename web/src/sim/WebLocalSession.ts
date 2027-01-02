@@ -1,12 +1,11 @@
 import { DEFAULT_VENUE_ID, parseVenueId } from '@/contracts/ISimulationSession';
 import type {
   ArenaId, CameraMode, ControlSource, DirectControlInput, Formation3v3SlotKey, FormationSlotKey,
-  FormationTeam, ISimulationSession, MatchStartingFormations, McuHilPosePayload, McuPoseBridge,
-  McuPoseShmDescriptor, PlayerActionKind, RenderCameraPose, RenderFrameState, RenderPropState,
+  FormationTeam, ISimulationSession, MatchStartingFormations, MatchTickMsg, McuHilPosePayload, McuPoseBridge,
+  McuPoseShmDescriptor, PlayerActionKind, PropPoseStateMsg, RenderCameraPose, RenderFrameState, RenderPropState,
   RenderQualityConfig, SessionMode, SightGraphicPrimitive, Team3v3StartingFormation, TeamStartingFormation,
   Vec3Tuple, VenueId,
 } from '@/contracts';
-import type { MatchTickMsg, PropPoseStateMsg } from '@/net/ProtoCodec';
 import type { ArenaPropCommand, ArenaPropUiSnapshot } from './ArenaPropController';
 import type { ArenaPropLocateTarget } from './CameraStateMachine';
 import type { ArmorHitEvent0x0206, ProjectileInstance } from './combat/BallisticsEngine';
@@ -268,9 +267,6 @@ export class WebLocalSession implements ISimulationSession {
   applyPropCommand(command: ArenaPropCommand) { return this.props.command(command); }
   applyPropOverride(patch: Partial<RenderPropState>) { this.props.override(patch); }
   clearPropOverrides() { this.props.clearOverrides(); }
-  launchDartTest(team: 'red' | 'blue', target: 'outpost' | 'base-fixed' | 'base-random' = 'outpost'): void {
-    this.props.launchDart(team, target);
-  }
 
   getMonotonicResetSequence() { return this.authority.resetSequence(this.roster.referee); }
   syncResetSequence(minimum: number) { this.authority.syncSequence(this.roster.referee, minimum); }

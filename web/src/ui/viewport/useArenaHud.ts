@@ -28,14 +28,10 @@ export function useHudMembers() {
   return { canManageRoom, membersByRobotId, isMultiplayer: Boolean(currentRoom) };
 }
 
-export function useArenaMinimap({ selectedTeam, selectedRobotId, isSpectator }: PlayerView) {
+export function useArenaMinimap({ selectedTeam, selectedRobotId }: PlayerView) {
   const { t } = useI18n();
   const assistInfoEnhanced = useAppStore((s) => s.lobbyRules.assistInfoEnhanced);
   const minimapRobots = useAppStore((s) => s.minimapRobots);
-  const observerPose = useMemo(() => {
-    const self = !isSpectator && minimapRobots.find((p) => p.robotId === selectedRobotId);
-    return self ? { x: self.x, y: self.y, yawRad: self.gimbalYawRad ?? self.yawRad } : undefined;
-  }, [minimapRobots, isSpectator, selectedRobotId]);
   const [minimapPings, setMinimapPings] = useState<MinimapPing[]>([]);
   const pingSeqRef = useRef(1);
   const clearPings = useCallback(() => setMinimapPings([]), []);
@@ -68,5 +64,5 @@ export function useArenaMinimap({ selectedTeam, selectedRobotId, isSpectator }: 
     [selectedTeam, t],
   );
 
-  return { minimapRobots, observerPose, minimapPings, handleMinimapPing, clearPings };
+  return { minimapRobots, minimapPings, handleMinimapPing, clearPings };
 }

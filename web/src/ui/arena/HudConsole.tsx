@@ -22,7 +22,6 @@ export {
   CORE_SLIDER_DEFS,
   PROP_TABS,
   PROP_TAB_LABELS,
-  buildPropStatePatch,
   createDefaultCoreJoints,
   createDefaultCorePoseMeta,
   createInitialPropsConsoleState,

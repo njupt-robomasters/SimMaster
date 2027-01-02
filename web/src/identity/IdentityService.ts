@@ -59,9 +59,7 @@ function resolveDefaultStorage(): StorageLike {
       globalThis.localStorage.removeItem(probe);
       return globalThis.localStorage;
     }
-  } catch {
-    // Restricted browser contexts fall back to process memory storage.
-  }
+  } catch { /* intentionally ignored: restricted browser contexts fall back to process memory storage */ }
   return new MemoryStorage();
 }
 
@@ -99,9 +97,7 @@ export class IdentityService {
     for (const listener of this.listeners) {
       try {
         listener(identity);
-      } catch {
-        // Isolate subscriber errors.
-      }
+      } catch { /* intentionally ignored: isolate subscriber errors */ }
     }
   }
 

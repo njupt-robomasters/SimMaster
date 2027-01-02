@@ -1,4 +1,4 @@
-import type { MatchTickMsg, RobotMatchStatusMsg } from '@/net/ProtoCodec';
+import type { MatchTickMsg, RobotMatchStatusMsg } from '@/contracts';
 import { clamp } from '../math3d';
 import {
   RefereeBuffKind,

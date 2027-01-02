@@ -5,8 +5,8 @@ import type { McuScopeSample } from '@/contracts';
 import { readEcuManifest } from '@/sim/ecuManifest';
 import { checkedManifest } from '@/sim/robotZip/manifest';
 import { RobotManifestRegistry } from '@/sim/RobotManifestRegistry';
-import { RefereePacketLatch } from '../refereePacketLatch';
-import { deriveLiveRefereeValues, getSignalsForPacket } from '../refereeSignalCatalog';
+import { RefereePacketLatch } from '@/sim/diagnostics/refereePacketLatch';
+import { deriveLiveRefereeValues, getSignalsForPacket } from '@/sim/diagnostics/refereeSignalCatalog';
 
 type Sources = Parameters<typeof collectScopeSamples>[0];
 
