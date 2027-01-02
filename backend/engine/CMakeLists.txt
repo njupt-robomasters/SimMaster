@@ -172,9 +172,18 @@ if(BUILD_TESTING)
     if(WIN32)
         target_link_libraries(engine_core_test PRIVATE delayimp)
         target_link_options(engine_core_test PRIVATE /DELAYLOAD:mujoco.dll)
-    else()
+    elseif(APPLE)
         set_target_properties(engine_core_test PROPERTIES BUILD_WITH_INSTALL_RPATH YES
             INSTALL_RPATH "${MUJOCO_SDK};${CMAKE_INSTALL_PREFIX}/runtime/mujoco")
+    else()
+        # Linux libmujoco.so carries SONAME libmujoco.so.<version>, which install() only stages
+        # after CTest runs. Place a versioned symlink beside engine_core_test for CTest.
+        add_custom_command(TARGET engine_core_test POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" -E create_symlink
+                "${MUJOCO_SDK}/libmujoco.so"
+                "$<TARGET_FILE_DIR:engine_core_test>/libmujoco.so.${sdk_version}")
+        set_target_properties(engine_core_test PROPERTIES BUILD_WITH_INSTALL_RPATH YES
+            INSTALL_RPATH "$ORIGIN;${MUJOCO_SDK};${CMAKE_INSTALL_PREFIX}/runtime/mujoco")
     endif()
     add_test(NAME engine_core COMMAND engine_core_test
         "${CMAKE_CURRENT_SOURCE_DIR}/../../assets"

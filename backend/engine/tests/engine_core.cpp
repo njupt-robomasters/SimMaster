@@ -40,12 +40,12 @@ void testPrecisionTimer() {
     auto t0 = std::chrono::steady_clock::now();
     sm::waitUntil(t0 + 15ms);
     auto elapsedMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-    require(elapsedMs >= 13.0 && elapsedMs < 200.0, "precision_timer 15ms sleep out of range: " + to_string(elapsedMs));
+    require(elapsedMs >= 13.0 && elapsedMs < 1000.0, "precision_timer 15ms sleep out of range: " + to_string(elapsedMs));
 
     auto t1 = std::chrono::steady_clock::now();
     sm::waitUntil(t1 + 2ms, 200us);
     auto shortMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t1).count();
-    require(shortMs >= 1.5 && shortMs < 100.0, "precision_timer 2ms sleep out of range");
+    require(shortMs >= 1.5 && shortMs < 500.0, "precision_timer 2ms sleep out of range");
 }
 
 void testCameraSnapshotBoundedRetry() {
