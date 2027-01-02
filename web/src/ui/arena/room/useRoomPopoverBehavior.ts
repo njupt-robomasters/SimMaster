@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useState, type RefObject } from 'react';
+import { isTextEntryTarget } from '@/ui/common/isTextEntryTarget';
 
 const ESC_BLOCKING_SELECTORS =
   '[data-keybind-capturing="true"], [data-identity-modal], [data-settings-overlay], [data-player-settings-panel], [data-quick-graphics-popover], [data-quick-sim-popover]';
@@ -88,11 +89,7 @@ export function useRoomPopoverBehavior({
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.key !== 'Escape' && e.code !== 'Escape') || blockingModalOpen) return;
-      const t = e.target;
-      if (
-        t instanceof HTMLTextAreaElement ||
-        (t instanceof HTMLInputElement && !['range', 'checkbox', 'radio', 'button'].includes(t.type))
-      ) {
+      if (isTextEntryTarget(e.target)) {
         return;
       }
       if (typeof document !== 'undefined' && document.querySelector(ESC_BLOCKING_SELECTORS)) return;

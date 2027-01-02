@@ -84,7 +84,11 @@ export async function packageQemuSource({ rid, output = 'release' } = {}) {
   const archives = (await fs.readdir(dist)).filter(f =>
     /^SimMaster-(?:Desktop|Engine)-/.test(f) && f.endsWith('-' + plan.rid + '.zip'));
   const names = new Set(archives.map(file => file.replace(/^SimMaster-(?:Desktop|Engine)-/, '')));
-  if (names.size !== 1) throw new Error('Expected one release version for ' + plan.rid + ' in ' + dist);
+  const hasDesktop = archives.some(f => f.startsWith('SimMaster-Desktop-'));
+  const hasEngine = archives.some(f => f.startsWith('SimMaster-Engine-'));
+  if (archives.length !== 2 || !hasDesktop || !hasEngine || names.size !== 1) {
+    throw new Error('Expected one matching Desktop and Engine archive pair for ' + plan.rid + ' in ' + dist);
+  }
   const notices = new Set(await Promise.all(archives.map(file => packageNotice(path.join(dist, file)))));
   const [notice] = notices;
   const lines = notice.split(/\r?\n/);

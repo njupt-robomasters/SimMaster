@@ -40,10 +40,10 @@ export function JoinPasswordModal({ room, onClose, onRequireIdentity }: JoinPass
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' && e.code !== 'Escape') return;
       if (useAppStore.getState().openOverlays.identityModal) return;
-      if (joining) return;
       e.preventDefault();
       e.stopImmediatePropagation();
       e.stopPropagation();
+      if (joining) return;
       onClose();
     };
     window.addEventListener('keydown', onKeyDown, true);
@@ -111,6 +111,7 @@ export function JoinPasswordModal({ room, onClose, onRequireIdentity }: JoinPass
             type="button"
             disabled={joining}
             onClick={onClose}
+            data-modal-close
             className="inline-flex items-center justify-center w-7 h-7 rounded-[3px] text-[#9BB0C9] hover:bg-[#1B2A3E] hover:text-white transition-colors cursor-pointer shrink-0 disabled:opacity-45 disabled:cursor-not-allowed"
             aria-label={t('web.common.close')}
           >

@@ -20,18 +20,27 @@ jobs:
   web:
     uses: ./.github/workflows/_build-web.yml
     with:
+      version: ${{ github.ref_name }}
+      full_tests: true
       upload_artifact: true
       packages: true
 
   native:
-    needs: web
     uses: ./.github/workflows/_build-native.yml
     with:
-      version: ${{ needs.web.outputs.version }}
+      version: ${{ github.ref_name }}
       engine: true
       render: true
       mcu: true
       packages: true
+      include_macos: ${{ vars.INCLUDE_MACOS == 'true' }}
+      clean: true
+
+  package:
+    needs: [web, native]
+    uses: ./.github/workflows/_package-native.yml
+    with:
+      version: ${{ github.ref_name }}
       include_macos: ${{ vars.INCLUDE_MACOS == 'true' }}
       clean: true
 
@@ -43,6 +52,7 @@ jobs:
     needs:
       - web
       - native
+      - package
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -143,9 +153,13 @@ jobs:
     runs-on: ubuntu-latest
     environment: simmaster
     steps:
-      - name: Checkout Pages Functions for stats and hosted TURN
+      - name: Checkout Pages Functions and stats Worker
         uses: actions/checkout@v4
         with:
+          fetch-depth: 1
+          sparse-checkout: |
+            functions
+            workers/stats
           persist-credentials: false
 
       - name: Setup Node.js

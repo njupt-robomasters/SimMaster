@@ -332,7 +332,9 @@ describe('Native Parity UI & Controls Suite', () => {
     act(() => { last.focus(); });
     expect(last.parentElement!.scrollIntoView).toHaveBeenCalledWith({ block: 'nearest', inline: 'center' });
     Object.defineProperty(panel, 'clientWidth', { value: 1404 });
-    expect(tab()).toBe(false);
+    // Desktop widescreen also traps Tab strictly inside PlayerSettingsPanelView so Tab never leaks to OfficialAuxPanelsHost.
+    expect(tab()).toBe(true);
+    expect(document.activeElement).toBe(first);
   });
 
   it('shows the official read-only decoder, channel and VSync values in the P panel', async () => {

@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { useAppStore } from '@/store';
 import { NativeSegmentedSelector } from '@/ui/arena';
+import { useDiagnosticWindowZIndex } from './diagnosticFocusOrder';
 import { OscilloscopeAddedSignalsPanel } from './oscilloscope/OscilloscopeAddedSignalsPanel';
 import { OscilloscopeCanvas } from './oscilloscope/OscilloscopeCanvas';
 import { OscilloscopeChannelSidebar } from './oscilloscope/OscilloscopeChannelSidebar';
@@ -41,6 +42,7 @@ export function OscilloscopeOverlay({
   const closeOverlay = () =>
     controlledClose ? controlledClose() : closeOverlayStore('oscilloscope');
 
+  const { zIndex, bringToFront } = useDiagnosticWindowZIndex('oscilloscope', isOpen);
   const { panelPos, panelSize, startDrag, startResize } = useScopeWindow();
   const {
     timebaseSec, autoScale, normalize, resolvedChannels, activeChannels,
@@ -82,9 +84,11 @@ export function OscilloscopeOverlay({
 
   return (
     <div
-      className="fixed z-40 max-w-[calc(100vw-16px)] max-h-[calc(100vh-52px)] select-none"
-      style={{ left: panelPos.x, top: panelPos.y, width: panelSize.width, height: panelSize.height }}
+      className="fixed max-w-[calc(100vw-16px)] max-h-[calc(100vh-52px)] select-none"
+      style={{ left: panelPos.x, top: panelPos.y, width: panelSize.width, height: panelSize.height, zIndex }}
       data-scope-view
+      data-diagnostic-window="oscilloscope"
+      onPointerDownCapture={bringToFront}
     >
       {/* Crisp rounded dark-glass shell with zero missing-corner chamfer clips (no backdrop-blur over live 3D) */}
       <div className="relative flex flex-col h-full rounded-[8px] border border-[#4D6E90]/90 bg-[#0B1726]/96 shadow-[0_18px_48px_rgba(2,8,18,0.78)] p-2.5 overflow-hidden">

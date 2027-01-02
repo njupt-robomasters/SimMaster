@@ -3,11 +3,11 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
-import { availableParallelism } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { parseArgs as engineArgs } from './build-engine.mjs';
+import { nativeBuildJobs } from './native-toolchain.mjs';
 import { firmwareFilename, LOCAL_ECU } from './assets/robot-layers.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -111,7 +111,7 @@ function run(argv) {
   }
   const protocol = options.protocol;
   if (!['original', '2027'].includes(protocol)) throw new Error('Expected --protocol original or 2027');
-  const jobs = Number(options.jobs ?? Math.min(6, availableParallelism()));
+  const jobs = Number(options.jobs ?? nativeBuildJobs());
   if (!Number.isSafeInteger(jobs) || jobs < 1) throw new Error('Expected a positive integer for --jobs');
   const targets = rmppTargets(options.profile, options.board);
   const { rid } = engineArgs([]);

@@ -1,48 +1,56 @@
 #!/usr/bin/env node
 import { execFileSync } from 'node:child_process';
 import { qemuSourcePlan, sourceArchiveName } from './build-qemu.mjs';
-import { archiveStem } from './release-archive.mjs';
-import { appendFileSync, readFileSync } from 'node:fs';
+import { archiveStem, resolveReleaseVersionInfo } from './release-archive.mjs';
+import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 // Match one path at a time. A negated glob in an any-of filter matches almost every other file.
 export function classifyChanges(paths) {
-  const files = paths.filter(file => !/\.(?:md|mdx|rst)$/i.test(file));
+  const files = paths.filter(file => file === 'THIRD-PARTY-LICENSES.md' || !/\.(?:md|mdx|rst)$/i.test(file));
   const touches = (...patterns) => files.some(file => patterns.some(pattern => pattern.test(file)));
   const pipeline = touches(
-    /^\.github\/workflows\/(?:ci|release|_build-native)\.yml$/,
+    /^\.github\/workflows\/(?:ci|release|_build-native|_package-native)\.yml$/,
     /^scripts\/(?:ci-path-filter\.mjs|ci\/native-cache\.mjs|ci\/verify-packages\.py|__tests__\/test_ci_packages\.py)$/,
   );
   const shared = pipeline || touches(/^scripts\/ci-check\.mjs$/);
   const preview = touches(
     /^(?:web|assets|proto|functions|workers)\//,
-    /^(?:package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|\.npmrc|LICENSE)$/,
-    /^scripts\/(?:gen-proto|package-desktop|package-zip|release-archive|ci\/preview-url)\.mjs$/,
+    /^(?:package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|\.npmrc|LICENSE|THIRD-PARTY-LICENSES\.md)$/,
+    /^scripts\/(?:gen-proto|package-desktop|package-zip|release-archive|lib\/build-version|ci\/preview-url|assets\/(?:published-assets|robot-layers))\.mjs$/,
     /^\.github\/workflows\/(?:_build-web|_preview-web)\.yml$/,
   );
   const mcu = pipeline || touches(
-    /^assets\/robots\/(?:shared\/drivers\/|[^/]+\/local\/(?:ecu\.json$|drivers\/|firmware\/))/,
+    /^assets\/robots\/(?:shared\/drivers\/|[^/]+\/local\/(?!controller\.js$))/,
     /^backend\/(?:qemu|engine\/(?:mcu|openocd|manifests))\//,
     /^scripts\/(?:__tests__\/)?[^/]*(?:qemu|mcu)[^/]*\.mjs$/,
+    /^scripts\/lib\/download\.mjs$/,
     /^scripts\/fixtures\/mcu-/,
   );
   const engine = shared || touches(
+    /^THIRD-PARTY-LICENSES\.md$/,
+    /^assets\/(?:robots|arenas)\/.*(?:\.xml|robot\.json|ecu\.json|\.elf)$/,
     /^backend\/(?!render\/|qemu\/)/,
     /^proto\//,
     /^scripts\/__tests__\/(?:engine-cli|engine-doctor|usbip)\.test\.mjs$/,
-    /^scripts\/(?:build-engine|native-toolchain|portable-dmg|engine-(?:deps|contract|hil|lidar|startup|usb))\.mjs$/,
+    /^scripts\/(?:build-engine|native-toolchain|portable-dmg|lib\/(?:build-version|download)|engine-(?:deps|contract|hil|lidar|startup|usb))\.mjs$/,
   );
-  const render = shared || touches(/^backend\/(?:render|common)\//, /^scripts\/(?:build-render|render-staging|native-toolchain|ci\/linux-render)\.mjs$/);
+  const render = shared || touches(
+    /^backend\/(?:render|common)\//,
+    /^scripts\/(?:build-render|render-staging|native-toolchain|lib\/build-version|ci\/linux-render)\.mjs$/,
+  );
   const web = shared || preview || touches(
     /^desktop\//, /^SimMaster\.(?:ps1|sh)$/,
     /^scripts\/(?!(?:build-(?:engine|render|qemu)|render-staging|ci\/linux-render)\.mjs$)/,
   );
   const packages = pipeline || mcu || touches(
     /^\.github\/workflows\/_build-web\.yml$/,
+    /^THIRD-PARTY-LICENSES\.md$/,
     /^desktop\/(?!test\/)/,
     /^scripts\/stamp-pe\.mjs$/,
     /^backend\//,
-    /^scripts\/(?:build-engine|build-render|render-staging|native-toolchain|ci\/linux-render|package-desktop|package-engine|verify-engine-package|desktop-layout|desktop-firmware|package-zip|release-archive|engine-deps|macos-bundle|portable-dmg)\.mjs$/,
+    /^scripts\/(?:build-engine|build-render|render-staging|native-toolchain|ci\/linux-render|package-desktop|package-engine|verify-engine-package|desktop-layout|desktop-firmware|package-zip|release-archive|engine-deps|macos-bundle|portable-dmg|lib\/(?:build-version|download)|assets\/(?:published-assets|robot-layers))\.mjs$/,
   );
   return { web, engine, render, mcu, packages, preview };
 }
@@ -138,8 +146,16 @@ async function main(env) {
     event, verifiedTree, sameRepo: pr?.head.repo?.full_name === env.GITHUB_REPOSITORY,
     packageLabel: pr?.labels.some(label => label.name === 'package-preview'),
   });
-  console.log({ scopes, tree, verifiedTree, includeMacos, plan });
-  for (const [key, value] of Object.entries({ ...plan, include_macos: includeMacos, tree })) {
+  const pkgPath = path.join(process.cwd(), 'package.json');
+  const appVersion = existsSync(pkgPath)
+    ? (JSON.parse(readFileSync(pkgPath, 'utf8')).version || '0.1.0')
+    : '0.1.0';
+  const version = resolveReleaseVersionInfo(appVersion, {
+    env,
+    repoRoot: process.cwd(),
+  }).releaseVersion;
+  console.log({ scopes, tree, verifiedTree, includeMacos, version, plan });
+  for (const [key, value] of Object.entries({ ...plan, include_macos: includeMacos, tree, version })) {
     appendFileSync(env.GITHUB_OUTPUT, key + '=' + value + '\n');
   }
 }

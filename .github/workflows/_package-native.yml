@@ -1,0 +1,171 @@
+name: Package Native
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: true
+      clean:
+        type: boolean
+        default: false
+      include_macos:
+        type: boolean
+        default: false
+      retention_days:
+        type: number
+        default: 1
+
+permissions:
+  contents: read
+
+env:
+  ARCHIVE_VERSION: ${{ inputs.version }}
+  SIMMASTER_BUILD_VERSION: ${{ inputs.version }}
+
+jobs:
+  package:
+    name: Package (${{ matrix.rid }})
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(inputs.include_macos && '{"include":[{"rid":"windows-x64","os":"windows-latest"},{"rid":"linux-x64","os":"ubuntu-24.04"},{"rid":"macos-arm64","os":"macos-15"}]}' || '{"include":[{"rid":"windows-x64","os":"windows-latest"},{"rid":"linux-x64","os":"ubuntu-24.04"}]}') }}
+    runs-on: ${{ matrix.os }}
+    env:
+      RID: ${{ matrix.rid }}
+      electron_config_cache: ${{ github.workspace }}/tools/cache/electron
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: '9'
+
+      - name: Install Linux runtime libraries for cold-start verification
+        if: runner.os == 'Linux'
+        timeout-minutes: 3
+        run: |
+          required=(mesa-vulkan-drivers libvulkan1 libxcb1 libglib2.0-0t64 zlib1g)
+          missing=()
+          for pkg in "${required[@]}"; do
+            if ! dpkg-query -W -f='${Status}\n' "$pkg" 2>/dev/null | grep -qx 'install ok installed'; then
+              missing+=("$pkg")
+            fi
+          done
+          if (( ${#missing[@]} )); then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends "${missing[@]}"
+          fi
+
+      - name: Cache Electron downloads
+        if: ${{ !inputs.clean }}
+        uses: actions/cache@v4
+        with:
+          path: tools/cache/electron
+          key: electron-${{ matrix.rid }}-${{ hashFiles('pnpm-lock.yaml') }}
+
+      - name: Cache cross-platform QEMU source tarballs
+        if: matrix.rid == 'linux-x64' && !inputs.clean
+        uses: actions/cache@v4
+        with:
+          path: tools/cache/qemu
+          key: qemu-source-tarballs-v1-${{ hashFiles('scripts/build-qemu.mjs') }}
+
+      - name: Install desktop dependencies and verify Electron
+        timeout-minutes: 5
+        run: |
+          pnpm --filter @simmaster/desktop install --frozen-lockfile --config.side-effects-cache=false
+          if [ ! -d desktop/node_modules/electron/dist ]; then
+            pnpm --filter @simmaster/desktop exec node node_modules/electron/install.js
+          fi
+          test -d desktop/node_modules/electron/dist
+
+      - name: Download tested Web bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: web-build
+          path: build
+
+      - name: Download verified native runtimes
+        uses: actions/download-artifact@v4
+        with:
+          name: native-built-${{ matrix.rid }}
+          path: build/handoff
+
+      - name: Restore verified native runtimes with POSIX modes and symlinks
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          tar_cmd=tar
+          if [ "$RUNNER_OS" = Windows ]; then tar_cmd="$SYSTEMROOT/System32/tar.exe"; fi
+          "$tar_cmd" -xf "build/handoff/native-built-$RID.tar"
+          rm -rf build/handoff
+
+      - name: Package desktop and smoke test the embedded engine
+        timeout-minutes: 5
+        run: node scripts/package-desktop.mjs --require-built --rid "$RID" --version "$ARCHIVE_VERSION" --skip-web
+
+      - name: Package standalone Engine and cold start from a Chinese path with spaces
+        timeout-minutes: 2
+        run: node scripts/package-engine.mjs --rid "$RID" --version "$ARCHIVE_VERSION"
+
+      - name: Package cross-platform QEMU sources once
+        id: source
+        if: matrix.rid == 'linux-x64'
+        timeout-minutes: 5
+        run: |
+          node scripts/package-qemu-source.mjs --rid "$RID"
+          id=$(sed -n 's/^Source SHA-256 //p' "build/$RID/qemu/NOTICE")
+          echo "hash8=${id:0:8}" >> "$GITHUB_OUTPUT"
+
+      - name: Compare the embedded payload with the standalone ZIP and check matching sources
+        timeout-minutes: 5
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then py=python; else py=python3; fi
+          options=()
+          if [ "$RID" != linux-x64 ]; then options+=(--products-only); fi
+          "$py" scripts/ci/verify-packages.py "$RID" "$ARCHIVE_VERSION" "${options[@]}"
+
+      - name: Upload Desktop ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: SimMaster-Desktop-${{ inputs.version }}-${{ matrix.rid }}
+          path: |
+            release/dist/SimMaster-Desktop-${{ inputs.version }}-${{ matrix.rid }}.zip
+            release/dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: ${{ inputs.retention_days }}
+          compression-level: 0
+
+      - name: Upload Engine ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: SimMaster-Engine-${{ inputs.version }}-${{ matrix.rid }}
+          path: |
+            release/dist/SimMaster-Engine-${{ inputs.version }}-${{ matrix.rid }}.zip
+            release/dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: ${{ inputs.retention_days }}
+          compression-level: 0
+
+      - name: Upload QEMU-Source ZIP
+        if: matrix.rid == 'linux-x64'
+        uses: actions/upload-artifact@v4
+        with:
+          name: SimMaster-QEMU-Source-${{ steps.source.outputs.hash8 }}
+          path: |
+            release/dist/SimMaster-QEMU-Source-${{ steps.source.outputs.hash8 }}.zip
+            release/dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: ${{ inputs.retention_days }}
+          compression-level: 0

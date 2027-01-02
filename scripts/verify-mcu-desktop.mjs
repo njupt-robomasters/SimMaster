@@ -12,6 +12,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { lab, launch, verifyMcuSelection } from './mcu-lab.mjs';
+import { WsCdpClient } from './lib/cdp.mjs';
 import { captureScene, checkControlWidths, exportScopeCsv, verifyFire } from './mcu-desktop-captures.mjs';
 import { measureDesktop, observeNativeRender, verifyNativeRender } from './mcu-desktop-bench.mjs';
 
@@ -31,12 +32,11 @@ await fs.access(pkg.executable);
 const profiles = scenarios.map(s => s.profile);
 const report = { app: pkg.executable, profiles, backends, installed, seconds, starts: [], cases: [], captures: [], errors: [] };
 const start = Date.now();
-let output = '', exit, socket, requestId = 0;
+let output = '', exit, socket, cdp;
 let status, pose, frames = 0, shots = 0, radio, firstStart;
 let requestAt, requested, firstPoseAt;
 const arrivalTimes = [];
 const native = {};
-const pending = new Map();
 const scopeYaw = new Map();
 const env = { ...process.env, HOME: work, XDG_CONFIG_HOME: work, TMPDIR: work, TEMP: work, TMP: work };
 for (const key of ['SIMMASTER_MEM_PORT', 'SIMMASTER_CONFIG_DIR']) delete env[key];
@@ -69,19 +69,8 @@ async function waitFor(label, check, timeout = 18000, pollMs = 100) {
   throw new Error('Timed out waiting for ' + label);
 }
 function call(method, params = {}) {
-  return new Promise((resolve, reject) => {
-    const id = ++requestId;
-    const timer = setTimeout(() => {
-      pending.delete(id);
-      reject(new Error('CDP timed out: ' + method));
-    }, 10000);
-    pending.set(id, msg => {
-      clearTimeout(timer);
-      if (msg.error) reject(new Error(method + ': ' + msg.error.message));
-      else resolve(msg.result);
-    });
-    socket.send(JSON.stringify({ id, method, params }));
-  });
+  if (!cdp) return Promise.reject(new Error('CDP client not connected for ' + method));
+  return cdp.call(method, params, 10000);
 }
 async function evaluate(fn, ...args) {
   const expression = '(' + fn.toString() + ')(...' + JSON.stringify(args) + ')';
@@ -89,13 +78,7 @@ async function evaluate(fn, ...args) {
   if (res.exceptionDetails) throw new Error(res.exceptionDetails.exception?.description ?? res.exceptionDetails.text);
   return res.result.value;
 }
-function observe(event) {
-  const msg = JSON.parse(event.data);
-  if (msg.id) {
-    pending.get(msg.id)?.(msg);
-    pending.delete(msg.id);
-    return;
-  }
+function observe(msg) {
   const { method, params } = msg;
   if (method === 'Runtime.exceptionThrown') {
     report.errors.push(params.exceptionDetails.exception?.description ?? params.exceptionDetails.text);
@@ -154,7 +137,7 @@ async function connect() {
   });
   socket = new WebSocket(target.webSocketDebuggerUrl);
   await once(socket, 'open');
-  socket.addEventListener('message', observe);
+  cdp = new WsCdpClient(socket, observe);
   for (const domain of ['Page', 'Runtime', 'Network']) await call(domain + '.enable');
   report.rendererMs = Date.now() - start;
 }
@@ -251,7 +234,7 @@ async function enterSeat(robotId) {
   await delay(180);
   const selected = await evaluate(() => document.querySelector('[data-login-seat-select]').value);
   if (selected !== String(robotId)) throw new Error('Seat selection changed to ' + selected);
-  await point('[data-login-logout-btn]', '^登录$');
+  await point('[data-login-logout-btn]');
   await waitFor('player login', async () => !await exists('[data-login-logout-btn]') && await exists('[data-my-robot-panel]'));
   await openPanel();
 }

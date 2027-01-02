@@ -347,6 +347,7 @@ function DirectNumericInputRow({
   const [focused, setFocused] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const lastCommittedRef = useRef<number | null>(null);
+  const skipBlurCommitRef = useRef(false);
 
   useEffect(() => {
     lastCommittedRef.current = null;
@@ -382,24 +383,37 @@ function DirectNumericInputRow({
         value={draft}
         aria-label={label}
         data-param-input={dataTestId}
-        onFocus={() => setFocused(true)}
+        onFocus={() => {
+          skipBlurCommitRef.current = false;
+          setFocused(true);
+        }}
         onChange={(e) => {
           lastCommittedRef.current = null;
           setDraft(e.target.value);
         }}
         onBlur={() => {
           setFocused(false);
+          if (skipBlurCommitRef.current) {
+            skipBlurCommitRef.current = false;
+            return;
+          }
           commitDraft();
         }}
         onKeyDown={(e) => {
           e.stopPropagation();
           if (e.key === 'Enter') {
+            e.preventDefault();
+            skipBlurCommitRef.current = true;
             commitDraft();
             e.currentTarget.blur();
+            skipBlurCommitRef.current = false;
           } else if (e.key === 'Escape') {
+            e.preventDefault();
             lastCommittedRef.current = null;
+            skipBlurCommitRef.current = true;
             setDraft(String(value));
             e.currentTarget.blur();
+            skipBlurCommitRef.current = false;
           }
         }}
         onKeyUp={(e) => e.stopPropagation()}

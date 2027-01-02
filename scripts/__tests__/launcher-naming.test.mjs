@@ -21,6 +21,11 @@ import {
 } from '../ci-check.mjs';
 import { inspectEnvironment as inspectDoctorEnv } from '../doctor.mjs';
 import {
+  formatHelpText,
+  MENU_ITEMS,
+  resolveOrExtractDesktopBin,
+} from '../launcher.mjs';
+import {
   detectHostRid as detectCiHostRid, isX64DeveloperPrompt,
 } from '../native-toolchain.mjs';
 import {
@@ -77,6 +82,16 @@ function resolveGitBashOnWindows() {
 function normalizePathForAssert(p) {
   const resolved = path.resolve(p);
   return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
+async function copyLauncherSupportFiles(tmpRepo) {
+  await fsp.mkdir(path.join(tmpRepo, 'scripts'), { recursive: true });
+  await fsp.mkdir(path.join(tmpRepo, 'desktop', 'src'), { recursive: true });
+  await fsp.copyFile(path.join(REPO_ROOT, 'scripts', 'launcher.mjs'), path.join(tmpRepo, 'scripts', 'launcher.mjs'));
+  await fsp.copyFile(
+    path.join(REPO_ROOT, 'desktop', 'src', 'update-archive.cjs'),
+    path.join(tmpRepo, 'desktop', 'src', 'update-archive.cjs'),
+  );
 }
 
 test('resolveReleaseVersion formats non-tag dev builds as <shortSha>[-dirty] and keeps clean tag builds verbatim', () => {
@@ -326,7 +341,7 @@ test('SimMaster.ps1 parses cleanly and resolves/auto-extracts latest unpacked we
   const tmpRepo = await fsp.mkdtemp(path.join(os.tmpdir(), 'simmaster-ps1-test-'));
   try {
     await fsp.copyFile(ps1Path, path.join(tmpRepo, 'SimMaster.ps1'));
-    await fsp.mkdir(path.join(tmpRepo, 'scripts'), { recursive: true });
+    await copyLauncherSupportFiles(tmpRepo);
     const recordFile = path.join(tmpRepo, 'preview-args.json');
     await fsp.writeFile(
       path.join(tmpRepo, 'scripts', 'preview-server.mjs'),
@@ -395,28 +410,7 @@ test('SimMaster.ps1 parses cleanly and resolves/auto-extracts latest unpacked we
     await fsp.writeFile(engineZip, buildZipBuffer([{ name: 'SimMaster.Engine.exe', content: 'ENGINE' }]));
     await fsp.utimes(engineZip, tFuture, tFuture);
 
-    // Dot-source helper functions from SimMaster.ps1 without executing top-level launcher
-    const desktopCheckScript = path.join(tmpRepo, 'check-desktop-resolver.ps1');
-    const ps1Text = await fsp.readFile(path.join(tmpRepo, 'SimMaster.ps1'), 'utf8');
-    const fnOnly = ps1Text.slice(0, ps1Text.indexOf('if ($args.Count -eq 0)'));
-    await fsp.writeFile(
-      desktopCheckScript,
-      [
-        fnOnly,
-        `$RepoRoot = '${tmpRepo.replace(/'/g, "''")}'`,
-        '$resolved = Resolve-OrExtractDesktopExe',
-        'if (-not ($resolved -is [string])) { throw "Expected string return value" }',
-        `Set-Content -LiteralPath '${path.join(tmpRepo, 'resolved-desktop.txt').replace(/'/g, "''")}' -Value $resolved -NoNewline`,
-      ].join('\n'),
-      'utf8',
-    );
-    execFileSync(
-      'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', desktopCheckScript],
-      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true },
-    );
-    const resolvedExe = (await fsp.readFile(path.join(tmpRepo, 'resolved-desktop.txt'), 'utf8')).trim();
-
+    const resolvedExe = await resolveOrExtractDesktopBin(tmpRepo, { platform: 'win32', arch: 'x64' });
     const expectedDesktopExe = path.join(tmpRepo, 'release', 'unpacked', desktopBase, 'SimMaster.exe');
     assert.equal(resolvedExe, expectedDesktopExe);
     assert.equal(await fsp.readFile(expectedDesktopExe, 'utf8'), 'FAKE-EXE-MARKER');
@@ -430,7 +424,7 @@ test('SimMaster.ps1 no-arg opens numbered interactive menu, handles EOF/invalid 
   const tmpRepo = await fsp.mkdtemp(path.join(os.tmpdir(), 'simmaster-ps1-menu-'));
   try {
     await fsp.copyFile(ps1Path, path.join(tmpRepo, 'SimMaster.ps1'));
-    await fsp.mkdir(path.join(tmpRepo, 'scripts'), { recursive: true });
+    await copyLauncherSupportFiles(tmpRepo);
     const recordFile = path.join(tmpRepo, 'preview-args.json');
     const previewScriptPath = path.join(tmpRepo, 'scripts', 'preview-server.mjs');
     await fsp.writeFile(
@@ -558,7 +552,7 @@ test('SimMaster.sh passes bash -n syntax validation, menu dispatch, and LF check
           await fsp.chmod(tmpShPath, 0o755);
         }
 
-        await fsp.mkdir(path.join(tmpRepo, 'scripts'), { recursive: true });
+        await copyLauncherSupportFiles(tmpRepo);
         const recordFile = path.join(tmpRepo, 'preview-args.json');
         const previewScriptPath = path.join(tmpRepo, 'scripts', 'preview-server.mjs');
         await fsp.writeFile(
@@ -660,14 +654,12 @@ test('SimMaster.sh passes bash -n syntax validation, menu dispatch, and LF check
           const sourceZip = path.join(dist, 'SimMaster-QEMU-Source-123abcde.zip');
           await fsp.writeFile(sourceZip, buildZipBuffer([{ name: 'NOTICE', content: 'source' }]));
           await fsp.utimes(sourceZip, future, future);
-          const helper = normalizedSh.slice(0, normalizedSh.indexOf('dispatch_command()'));
-          await fsp.writeFile(tmpShPath, helper + '\nresolve_or_extract_desktop_bin\n');
           const expected = path.join(unpacked, desktop, 'SimMaster');
-          assert.equal(runSh([], '').trim(), expected);
+          assert.equal(await resolveOrExtractDesktopBin(tmpRepo), expected);
           await fsp.mkdir(path.join(unpacked, engine));
           await fsp.writeFile(path.join(unpacked, engine, 'SimMaster'), 'unrelated', { mode: 0o755 });
           await fsp.utimes(path.join(unpacked, engine), future, future);
-          assert.equal(runSh([], '').trim(), expected);
+          assert.equal(await resolveOrExtractDesktopBin(tmpRepo), expected);
         }
       } finally {
         await fsp.rm(tmpRepo, { recursive: true, force: true });
@@ -757,15 +749,22 @@ test('ci-check selects web, native contract and render profiles', () => {
 });
 
 test('SimMaster.ps1 and SimMaster.sh expose 1:1 parity for commands, targets, menu items, and doctor', async () => {
-  const [ps1Raw, shRaw] = await Promise.all([
+  const [ps1Raw, shRaw, launcherRaw] = await Promise.all([
     fsp.readFile(path.join(REPO_ROOT, 'SimMaster.ps1'), 'utf8'),
     fsp.readFile(path.join(REPO_ROOT, 'SimMaster.sh'), 'utf8'),
+    fsp.readFile(path.join(REPO_ROOT, 'scripts', 'launcher.mjs'), 'utf8'),
   ]);
+
+  assert.match(ps1Raw, /scripts[\\/]launcher\.mjs/);
+  assert.match(shRaw, /scripts\/launcher\.mjs/);
+
+  const ps1Help = formatHelpText('ps1');
+  const shHelp = formatHelpText('sh');
 
   const sharedCommands = ['web', 'desktop', 'setup', 'build', 'build-assets', 'test', 'ci', 'doctor', 'package', 'clean', 'help'];
   for (const cmd of sharedCommands) {
-    assert.ok(ps1Raw.includes(`  ${cmd}`), `SimMaster.ps1 help must document '${cmd}'`);
-    assert.ok(shRaw.includes(`  ${cmd}`), `SimMaster.sh help must document '${cmd}'`);
+    assert.ok(ps1Help.includes(`  ${cmd}`), `SimMaster.ps1 help must document '${cmd}'`);
+    assert.ok(shHelp.includes(`  ${cmd}`), `SimMaster.sh help must document '${cmd}'`);
   }
 
   for (const targetPattern of [
@@ -774,21 +773,16 @@ test('SimMaster.ps1 and SimMaster.sh expose 1:1 parity for commands, targets, me
     /test \[web \| desktop \| scripts \| engine \| render \| all\]/,
     /ci \[web \| engine \| render \| all\]/,
   ]) {
-    assert.match(ps1Raw, targetPattern, `SimMaster.ps1 must match ${targetPattern}`);
-    assert.match(shRaw, targetPattern, `SimMaster.sh must match ${targetPattern}`);
+    assert.match(ps1Help, targetPattern, `SimMaster.ps1 help must match ${targetPattern}`);
+    assert.match(shHelp, targetPattern, `SimMaster.sh help must match ${targetPattern}`);
   }
 
-  for (let i = 1; i <= 12; i++) {
-    const labelRe = new RegExp(`\\b${i}\\.\\s+`);
-    assert.match(ps1Raw, labelRe, `SimMaster.ps1 menu must include item ${i}`);
-    assert.match(shRaw, labelRe, `SimMaster.sh menu must include item ${i}`);
-  }
+  assert.deepEqual(MENU_ITEMS.map(([num]) => num), Array.from({ length: 12 }, (_, idx) => String(idx + 1)));
 
-  assert.equal(ps1Raw.includes('install-deps'), false, 'SimMaster.ps1 must not retain obsolete install-deps command');
-  assert.equal(shRaw.includes('install-deps'), false, 'SimMaster.sh must not retain obsolete install-deps command');
+  assert.equal(launcherRaw.includes('install-deps'), false, 'launcher must not retain obsolete install-deps command');
 
   for (const flag of ['scripts/build-qemu.mjs', '--with-qemu', '--firmware-dir', '--extra-firmware-dir']) {
-    for (const launcher of [shRaw, ps1Raw]) assert.ok(launcher.includes(flag), flag);
+    assert.ok(launcherRaw.includes(flag), flag);
   }
   assert.doesNotMatch(shRaw, /macOS does not auto-download/);
   const doctorReport = inspectDoctorEnv({ repoRoot: REPO_ROOT });

@@ -23,7 +23,10 @@ function node(key, text, value, children = []) {
 export function versionInfo(version) {
   const parts = (version.match(/\d+/g) ?? []).slice(0, 4).map(Number);
   while (parts.length < 4) parts.push(0);
-  const pair = i => (parts[i] & 65535) * 65536 + (parts[i + 1] & 65535);
+  if (parts.some((v) => !Number.isSafeInteger(v) || v < 0 || v > 65535)) {
+    throw Error('Version component exceeds 16-bit PE VERSIONINFO limit: ' + version);
+  }
+  const pair = i => parts[i] * 65536 + parts[i + 1];
   const fixed = words([0xfeef04bd, 0x10000, pair(0), pair(2), pair(0), pair(2), 63, 0, 0x40004, 1, 0, 0, 0], 4);
   const fields = {
     CompanyName: 'SimMaster Contributors', FileDescription: 'SimMaster', FileVersion: parts.join('.'),
@@ -113,7 +116,11 @@ function win32(koffi) {
       }
       discard = false;
     } finally {
-      check(end(handle, Number(discard)), 'EndUpdateResourceW');
+      if (discard) {
+        end(handle, 1);
+      } else {
+        check(end(handle, 0), 'EndUpdateResourceW');
+      }
     }
     inspect(file, module => {
       for (const [type, name, expected] of entries) {

@@ -3,7 +3,7 @@
  * Local static preview server (default 127.0.0.1:8080 with automatic 8081..8089 fallback;
  * pass `--lan` or `--host 0.0.0.0` for LAN access).
  * Root resolution order:
- *   1. Explicit `--dir <path>` or `SIMMASTER_PREVIEW_DIR` (legacy `PREVIEW_DIR`)
+ *   1. Explicit `--dir <path>` or `SIMMASTER_PREVIEW_DIR`
  *   2. `build/web/` (when `build/web/index.html` exists; `/assets/*` falls back to repo `assets/`)
  *   3. Newest `release/unpacked/SimMaster-Web-<ver>/` directory by mtime then name (containing `index.html`)
  *
@@ -20,6 +20,7 @@ import { spawn } from 'node:child_process';
 import { pipeline } from 'node:stream';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
+import { isMainModule } from './lib/cli.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -79,7 +80,7 @@ export function resolvePreviewWebDir({
   if (explicitDir) {
     return { dir: path.resolve(explicitDir), source: 'cli' };
   }
-  const envDir = env.SIMMASTER_PREVIEW_DIR || env.PREVIEW_DIR;
+  const envDir = env.SIMMASTER_PREVIEW_DIR;
   if (envDir && envDir.trim()) {
     return { dir: path.resolve(envDir.trim()), source: 'env' };
   }
@@ -97,13 +98,34 @@ export function resolvePreviewWebDir({
   return { dir: buildWebDir, source: 'default-missing' };
 }
 
+function parsePortValue(raw, source) {
+  const text = String(raw ?? '').trim();
+  if (!/^\d+$/.test(text)) {
+    throw new Error(`Invalid port value "${raw}" for ${source}. Expected integer 0..65535.`);
+  }
+  const num = Number(text);
+  if (!Number.isInteger(num) || num < 0 || num > 65535) {
+    throw new Error(`Port out of range "${raw}" for ${source}. Expected integer 0..65535.`);
+  }
+  return num;
+}
+
 export function parseArgs(argv, { env = process.env, repoRoot = REPO_ROOT } = {}) {
-  let port = env.PREVIEW_PORT ? Number(env.PREVIEW_PORT) : DEFAULT_PORT;
-  let explicitPort = Boolean(env.PREVIEW_PORT);
+  let port = env.PREVIEW_PORT !== undefined && env.PREVIEW_PORT !== ''
+    ? parsePortValue(env.PREVIEW_PORT, 'PREVIEW_PORT')
+    : DEFAULT_PORT;
+  let explicitPort = Boolean(env.PREVIEW_PORT !== undefined && env.PREVIEW_PORT !== '');
   let host = env.PREVIEW_HOST || '127.0.0.1';
   let explicitDir = null;
   let openBrowser = false;
   let showHelp = false;
+
+  const requireValue = (flag, index) => {
+    if (index + 1 >= argv.length) {
+      throw new Error(`Option "${flag}" requires a value.`);
+    }
+    return argv[index + 1];
+  };
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -115,20 +137,25 @@ export function parseArgs(argv, { env = process.env, repoRoot = REPO_ROOT } = {}
       openBrowser = false;
     } else if (arg === '--lan') {
       host = '0.0.0.0';
-    } else if (arg === '--port' && i + 1 < argv.length) {
-      port = Number(argv[++i]);
+    } else if (arg === '--port') {
+      port = parsePortValue(requireValue('--port', i), '--port');
+      i += 1;
       explicitPort = true;
     } else if (arg.startsWith('--port=')) {
-      port = Number(arg.slice('--port='.length));
+      port = parsePortValue(arg.slice('--port='.length), '--port');
       explicitPort = true;
-    } else if (arg === '--dir' && i + 1 < argv.length) {
-      explicitDir = argv[++i];
+    } else if (arg === '--dir') {
+      explicitDir = requireValue('--dir', i);
+      i += 1;
     } else if (arg.startsWith('--dir=')) {
       explicitDir = arg.slice('--dir='.length);
-    } else if (arg === '--host' && i + 1 < argv.length) {
-      host = argv[++i];
+    } else if (arg === '--host') {
+      host = requireValue('--host', i);
+      i += 1;
     } else if (arg.startsWith('--host=')) {
       host = arg.slice('--host='.length);
+    } else {
+      throw new Error(`Unknown option "${arg}". Run with --help for usage.`);
     }
   }
 
@@ -244,38 +271,59 @@ function getLanAddresses() {
   return addrs;
 }
 
+function isLoopbackAddress(addr) {
+  if (!addr || typeof addr !== 'string') return false;
+  return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
+}
+
+function isInsideRoot(rootDir, candidatePath) {
+  const rel = path.relative(rootDir, candidatePath);
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
 export function createPreviewServer({
   webDir,
   fallbackAssetsDir = path.join(REPO_ROOT, 'assets'),
 } = {}) {
-  async function resolveFile(cleanPath) {
-    const safePath = path.normalize(cleanPath).replace(/^(\.\.[/\\])+/, '');
-    const rel = safePath.replace(/^[/\\]+/, '');
+  const resolvedWebDir = path.resolve(webDir);
+  const resolvedAssetsDir = path.resolve(fallbackAssetsDir);
 
-    const candidate = path.join(webDir, rel || 'index.html');
+  async function resolveFile(cleanPath) {
+    if (cleanPath.includes('\0')) return null;
+    const rawRel = cleanPath.replace(/\\/g, '/').replace(/^\/+/, '');
+    const segments = rawRel.split('/').filter((seg) => seg.length > 0 && seg !== '.');
+    if (segments.some((seg) => seg === '..' || seg.includes(':'))) {
+      return null;
+    }
+    const rel = segments.join('/');
+
+    const candidate = path.resolve(resolvedWebDir, rel || 'index.html');
+    if (!isInsideRoot(resolvedWebDir, candidate)) return null;
     try {
       const st = await fsp.stat(candidate);
       if (st.isFile()) return candidate;
       if (st.isDirectory()) {
-        const idx = path.join(candidate, 'index.html');
-        if ((await fsp.stat(idx)).isFile()) return idx;
+        const idx = path.resolve(candidate, 'index.html');
+        if (isInsideRoot(resolvedWebDir, idx) && (await fsp.stat(idx)).isFile()) return idx;
       }
     } catch {
       // Fallback: serve /assets/* directly from repo assets/ when serving build/web/
-      if (rel.startsWith('assets/') || rel.startsWith('assets\\')) {
+      if (rel.startsWith('assets/')) {
         const assetRel = rel.slice('assets/'.length);
-        const assetCand = path.join(fallbackAssetsDir, assetRel);
-        try {
-          if ((await fsp.stat(assetCand)).isFile()) return assetCand;
-        } catch {
-          // ignore
+        const assetCand = path.resolve(resolvedAssetsDir, assetRel);
+        if (isInsideRoot(resolvedAssetsDir, assetCand)) {
+          try {
+            if ((await fsp.stat(assetCand)).isFile()) return assetCand;
+          } catch {
+            // ignore
+          }
         }
       }
     }
 
     // SPA fallback only for extensionless navigation routes
     if (!path.extname(rel)) {
-      const idx = path.join(webDir, 'index.html');
+      const idx = path.resolve(resolvedWebDir, 'index.html');
       try {
         if ((await fsp.stat(idx)).isFile()) return idx;
       } catch {
@@ -297,15 +345,16 @@ export function createPreviewServer({
       return;
     }
 
-    if (req.url === '/__health') {
+    const rawPathname = (req.url || '/').split('?')[0];
+    if (rawPathname === '/__health') {
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-cache' });
-      res.end(JSON.stringify({ ok: true, pid: process.pid, webDir, time: new Date().toISOString() }));
+      res.end(req.method === 'HEAD' ? undefined : JSON.stringify({ ok: true, pid: process.pid, webDir, time: new Date().toISOString() }));
       return;
     }
 
     let cleanPath;
     try {
-      cleanPath = decodeURIComponent((req.url || '/').split('?')[0]);
+      cleanPath = decodeURIComponent(rawPathname);
     } catch {
       res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
       res.end('Bad Request');
@@ -343,16 +392,15 @@ export function createPreviewServer({
 
     try {
       const stat = await fsp.stat(filePath);
-      const isRangeRequest = Boolean(req.headers.range);
-      const isCompressible = COMPRESSIBLE_EXTS.has(ext) && stat.size >= COMPRESS_MIN_BYTES;
-      const encoding = !isRangeRequest && isCompressible
-        ? negotiateEncoding(req.headers['accept-encoding'])
-        : null;
+      // Skip uncached live Brotli/gzip on loopback where bandwidth is local memory speed;
+      // use fast gzip only for remote LAN peers, keeping HEAD and GET headers consistent.
+      const loopback = isLoopbackAddress(req.socket?.remoteAddress);
+      const isCompressible = !loopback && COMPRESSIBLE_EXTS.has(ext) && stat.size >= COMPRESS_MIN_BYTES;
+      const encoding = isCompressible && negotiateEncoding(req.headers['accept-encoding']) ? 'gzip' : null;
       const etag = isImmutable ? null : `W/"${stat.size}-${Math.trunc(stat.mtimeMs)}"`;
 
       if (
         etag &&
-        !isRangeRequest &&
         (req.method === 'GET' || req.method === 'HEAD') &&
         matchesIfNoneMatch(req.headers['if-none-match'], etag)
       ) {
@@ -381,19 +429,14 @@ export function createPreviewServer({
         headers.Vary = 'Accept-Encoding';
       }
 
-      if (encoding && req.method !== 'HEAD') {
+      if (encoding) {
         headers['Content-Encoding'] = encoding;
         res.writeHead(200, headers);
-        const compressor =
-          encoding === 'br'
-            ? zlib.createBrotliCompress({
-                params: {
-                  [zlib.constants.BROTLI_PARAM_QUALITY]: 4,
-                  [zlib.constants.BROTLI_PARAM_SIZE_HINT]: stat.size,
-                },
-              })
-            : zlib.createGzip({ level: 6 });
-        pipeline(fs.createReadStream(filePath), compressor, res, () => {});
+        if (req.method === 'HEAD') {
+          res.end();
+          return;
+        }
+        pipeline(fs.createReadStream(filePath), zlib.createGzip({ level: 6 }), res, () => {});
         return;
       }
 
@@ -412,7 +455,13 @@ export function createPreviewServer({
 }
 
 function runCli() {
-  const opts = parseArgs(process.argv.slice(2));
+  let opts;
+  try {
+    opts = parseArgs(process.argv.slice(2));
+  } catch (err) {
+    console.error(`[SimMaster Preview Server] ${err.message}`);
+    process.exit(2);
+  }
   if (opts.showHelp) {
     console.log(
       'Usage: node scripts/preview-server.mjs [--port <port>] [--dir <path>] [--host <addr>] [--lan] [--open | --no-open]\n' +
@@ -461,13 +510,6 @@ function runCli() {
   listenWithFallback(basePort);
 }
 
-function isSamePath(a, b) {
-  const pa = path.resolve(a);
-  const pb = path.resolve(b);
-  return process.platform === 'win32' ? pa.toLowerCase() === pb.toLowerCase() : pa === pb;
-}
-
-const isMain = Boolean(process.argv[1]) && isSamePath(process.argv[1], __filename);
-if (isMain) {
+if (isMainModule(import.meta.url)) {
   runCli();
 }

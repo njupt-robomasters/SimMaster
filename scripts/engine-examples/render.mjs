@@ -82,6 +82,7 @@ export async function captureRender(client) {
 
   const status = await client.call('render.configure', { enabled: true, width, height }, 'render.status', 20000);
   let ws;
+  let failed = false;
   try {
     if (!status.running || !status.ticket) throw Error('Missing render ticket');
     ws = await socket(client.port, '/render', ['simmaster-render-v2', 'ticket.' + status.ticket]);
@@ -105,9 +106,16 @@ export async function captureRender(client) {
     }, 60000);
     notify('session.shutdown', {});
     return result;
+  } catch (err) {
+    failed = true;
+    throw err;
   } finally {
     ws?.close();
-    const stopped = await client.call('render.configure', { enabled: false, width, height }, 'render.status');
-    if (stopped.running) throw Error('Could not stop render');
+    try {
+      const stopped = await client.call('render.configure', { enabled: false, width, height }, 'render.status');
+      if (!failed && stopped.running) throw Error('Could not stop render');
+    } catch (cleanupErr) {
+      if (!failed) throw cleanupErr;
+    }
   }
 }

@@ -179,7 +179,7 @@ export function SupplyExchangeModals({
       {/* O/I-Key: Official 17mm / 42mm Supply Ammo Modal (no backdrop click-to-close) */}
       {derived.supplyModal === 'ammo' && (
         <div
-          className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-[#050A12]/44 p-4 backdrop-blur-[2px]"
+          className="pointer-events-auto fixed inset-0 z-[45] flex items-center justify-center bg-[#050A12]/44 p-4 backdrop-blur-[2px]"
           data-supply-backdrop="ammo"
         >
           <TacticalChamferModal
@@ -198,6 +198,7 @@ export function SupplyExchangeModals({
                   type="button"
                   onClick={() => onModalChange?.('none')}
                   data-supply-close-btn
+                  data-modal-close
                   aria-label={t('web.common.close')}
                   className="inline-flex h-[26px] w-[26px] items-center justify-center rounded-[3px] border border-[#3B5068] bg-[#162231] text-[#C4D0DF] transition hover:border-[#6D8CAE] hover:bg-[#1E2E42] hover:text-white cursor-pointer"
                 >
@@ -304,7 +305,7 @@ export function SupplyExchangeModals({
       {/* H-Key: Official 3-Card Remote Exchange Modal (no backdrop click-to-close) */}
       {derived.supplyModal === 'hp' && (
         <div
-          className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-[#050A12]/50 p-4 backdrop-blur-[2px]"
+          className="pointer-events-auto fixed inset-0 z-[45] flex items-center justify-center bg-[#050A12]/50 p-4 backdrop-blur-[2px]"
           data-supply-backdrop="hp"
         >
           <TacticalChamferModal
@@ -318,6 +319,7 @@ export function SupplyExchangeModals({
               type="button"
               onClick={() => onModalChange?.('none')}
               data-remote-exchange-close-btn
+              data-modal-close
               aria-label={t('web.common.close')}
               className="absolute right-3 top-3 inline-flex h-[24px] w-[24px] items-center justify-center rounded-[3px] border border-[#3B5068] bg-[#162231] text-[#C4D0DF] transition hover:border-[#6D8CAE] hover:bg-[#1E2E42] hover:text-white cursor-pointer"
             >

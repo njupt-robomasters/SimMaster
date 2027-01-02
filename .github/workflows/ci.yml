@@ -39,13 +39,17 @@ jobs:
       comment: ${{ steps.plan.outputs.comment }}
       include_macos: ${{ steps.plan.outputs.include_macos }}
       tree: ${{ steps.plan.outputs.tree }}
+      version: ${{ steps.plan.outputs.version }}
     steps:
       - uses: actions/checkout@v4
         with:
-          # Keep the merge base and all tree objects. The planner reads only
-          # scripts and Git paths, so it does not need the asset blobs.
+          # Keep the merge base and all tree objects. The planner reads scripts plus
+          # backend/qemu and backend/engine/manifests to compute the QEMU source fingerprint.
           fetch-depth: 0
-          sparse-checkout: scripts
+          sparse-checkout: |
+            scripts
+            backend/qemu
+            backend/engine/manifests
           persist-credentials: false
 
       - uses: actions/setup-node@v4
@@ -65,16 +69,16 @@ jobs:
     if: needs.changes.outputs.web == 'true'
     uses: ./.github/workflows/_build-web.yml
     with:
+      version: ${{ needs.changes.outputs.version }}
+      full_tests: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
       packages: ${{ needs.changes.outputs.packages == 'true' }}
       retention_days: 3
       upload_artifact: ${{ needs.changes.outputs.packages == 'true' || needs.changes.outputs.preview == 'true' }}
 
   native:
-    needs: [changes, web]
+    needs: changes
     if: >-
-      !cancelled() && needs.changes.result == 'success' &&
-      (needs.changes.outputs.engine == 'true' || needs.changes.outputs.render == 'true') &&
-      (needs.changes.outputs.packages != 'true' || needs.web.result == 'success')
+      needs.changes.outputs.engine == 'true' || needs.changes.outputs.render == 'true'
     uses: ./.github/workflows/_build-native.yml
     with:
       engine: ${{ needs.changes.outputs.engine == 'true' }}
@@ -82,7 +86,18 @@ jobs:
       mcu: ${{ needs.changes.outputs.mcu == 'true' }}
       packages: ${{ needs.changes.outputs.packages == 'true' }}
       include_macos: ${{ needs.changes.outputs.include_macos == 'true' }}
-      version: ${{ needs.web.outputs.version }}
+      version: ${{ needs.changes.outputs.version }}
+
+  package:
+    needs: [changes, web, native]
+    if: >-
+      !cancelled() && needs.changes.result == 'success' &&
+      needs.changes.outputs.packages == 'true' &&
+      needs.web.result == 'success' && needs.native.result == 'success'
+    uses: ./.github/workflows/_package-native.yml
+    with:
+      version: ${{ needs.changes.outputs.version }}
+      include_macos: ${{ needs.changes.outputs.include_macos == 'true' }}
       retention_days: 3
 
   preview:
@@ -97,7 +112,7 @@ jobs:
 
   comment:
     name: Update PR preview
-    needs: [changes, web, native, preview]
+    needs: [changes, web, native, package, preview]
     if: >-
       !cancelled() && needs.changes.outputs.comment == 'true' &&
       github.event.pull_request.head.repo.full_name == github.repository
@@ -110,8 +125,8 @@ jobs:
         env:
           PREVIEW_URL: ${{ needs.preview.outputs.url }}
           HAS_WEB: ${{ needs.changes.outputs.preview }}
-          HAS_PACKAGES: ${{ needs.changes.outputs.packages == 'true' && needs.native.result == 'success' }}
-          BUILD_VERSION: ${{ needs.web.outputs.version }}
+          HAS_PACKAGES: ${{ needs.changes.outputs.packages == 'true' && needs.package.result == 'success' }}
+          BUILD_VERSION: ${{ needs.web.outputs.version || needs.changes.outputs.version }}
         with:
           script: |
             const marker = '<!-- simmaster-pr-preview -->';
@@ -142,7 +157,7 @@ jobs:
 
   gate:
     name: CI Gate
-    needs: [changes, web, native, preview, comment]
+    needs: [changes, web, native, package, preview, comment]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -161,6 +176,7 @@ jobs:
             const required = {
               changes: true, web: plan.web === 'true',
               native: plan.engine === 'true' || plan.render === 'true',
+              package: plan.packages === 'true',
               preview: plan.preview === 'true', comment: plan.comment === 'true',
             };
             for (const [id, enabled] of Object.entries(required)) {

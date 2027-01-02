@@ -49,6 +49,7 @@ export async function sampleHil(client) {
     ...arena, backend: 'qemu', publishHz: 60, gdbEnabled: false,
   }, 'mcu.hilStatus', 30000);
   if (!status.running) throw Error('HIL did not start, see the engine log');
+  let failed = false;
   try {
     if (status.backend !== 'qemu' || !status.boards.length || status.activeRemoteCount !== 1)
       throw Error('Expected a live QEMU world with one remote proxy');
@@ -76,8 +77,15 @@ export async function sampleHil(client) {
         runningBoards: boards.length, onlineMotors: motors.filter(m => m.online).length,
       };
     }, 45000);
+  } catch (err) {
+    failed = true;
+    throw err;
   } finally {
-    const stopped = await client.call('mcu.stopHil', {}, 'mcu.hilStatus');
-    if (stopped.running) throw Error('Could not stop HIL');
+    try {
+      const stopped = await client.call('mcu.stopHil', {}, 'mcu.hilStatus');
+      if (!failed && stopped.running) throw Error('Could not stop HIL');
+    } catch (cleanupErr) {
+      if (!failed) throw cleanupErr;
+    }
   }
 }
