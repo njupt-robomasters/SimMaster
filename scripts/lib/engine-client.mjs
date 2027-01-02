@@ -1,6 +1,40 @@
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
+
+export function waitForWebSocketOpen(ws, timeoutMs = 10000) {
+  if (ws.readyState === WebSocket.OPEN) return Promise.resolve();
+  if (ws.readyState === WebSocket.CLOSING || ws.readyState === WebSocket.CLOSED) {
+    return Promise.reject(new Error('WebSocket closed before opening'));
+  }
+  return new Promise((resolve, reject) => {
+    const cleanup = () => {
+      clearTimeout(timer);
+      ws.removeEventListener('open', onOpen);
+      ws.removeEventListener('error', onError);
+      ws.removeEventListener('close', onClose);
+    };
+    const onOpen = () => {
+      cleanup();
+      resolve();
+    };
+    const onError = () => {
+      cleanup();
+      reject(new Error('WebSocket handshake failed before opening'));
+    };
+    const onClose = (event) => {
+      cleanup();
+      reject(new Error(`WebSocket closed before opening (${event?.code ?? 0}) ${event?.reason || ''}`.trim()));
+    };
+    const timer = setTimeout(() => {
+      cleanup();
+      try { ws.close(); } catch { /* ignore */ }
+      reject(new Error(`WebSocket open timed out after ${timeoutMs}ms`));
+    }, timeoutMs);
+    ws.addEventListener('open', onOpen);
+    ws.addEventListener('error', onError);
+    ws.addEventListener('close', onClose);
+  });
+}
 
 export async function fetchEngineHealth(base, { expectedPid, expectedPort, timeoutMs = 8000 } = {}) {
   const response = await fetch(base + '/health', { signal: AbortSignal.timeout(timeoutMs) });
@@ -41,6 +75,8 @@ export async function connectEngineWs({
   onMessage = null,
   sockets = null,
 }) {
+  assert.equal(typeof endpoint, 'string', 'connectEngineWs requires an endpoint URL string');
+  assert.ok(typeof token === 'string' && token.length > 0, 'connectEngineWs requires a non-empty session token');
   const ws = new WebSocket(endpoint.replace(/^http:/, 'ws:') + '/ws', ['simmaster', 'auth.' + token]);
   sockets?.add(ws);
   const inbox = [];
@@ -50,7 +86,7 @@ export async function connectEngineWs({
     inbox.push(msg);
     onMessage?.(msg);
   });
-  await once(ws, 'open', { signal: AbortSignal.timeout(openTimeoutMs) });
+  await waitForWebSocketOpen(ws, openTimeoutMs);
   assert.equal(ws.protocol, 'simmaster');
 
   const take = async (predicate, label, timeout = 8000) => {

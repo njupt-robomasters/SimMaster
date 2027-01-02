@@ -51,37 +51,34 @@ export function coldEnvironment(profile, scratch) {
     TMPDIR: scratch, TEMP: scratch, TMP: scratch };
 }
 
-async function verifyHandshake(base, health) {
-  const { token } = await createEngineSession(base, { timeoutMs: 5000 });
-  const socket = await connectEngineWs(base.replace('http:', 'ws:') + '/ws', token, { timeoutMs: 15000 });
-  const signal = AbortSignal.timeout(15000);
+export async function verifyHandshake(base, health) {
+  const token = await createEngineSession(base, { timeoutMs: 5000 });
+  const client = await connectEngineWs({
+    endpoint: base,
+    token,
+    clientId: 'package-test',
+    clientKind: 'browser',
+    clientLabel: 'Package test',
+    appVersion: health.engineVersion,
+    protocolVersion: health.protocolVersion,
+    openTimeoutMs: 15000,
+  });
   try {
-    socket.send(JSON.stringify({ id: 'check', type: 'engine.hello', payload: {
-      token, protocolVersion: health.protocolVersion, appVersion: health.engineVersion, clientId: 'package-test',
-      clientKind: 'browser', clientLabel: 'Package test',
-    } }));
-    for (;;) {
-      const [event] = await once(socket, 'message', { signal });
-      if (typeof event.data !== 'string') continue;
-      const { id, type, payload } = JSON.parse(event.data);
-      if (id !== 'check') continue;
-      assert.equal(type, 'engine.welcome');
-      assert.equal(payload.hostMode, 'standalone');
-      assert.equal(payload.enginePid, health.pid);
-      assert.equal(payload.assetsLocal, false, 'A fresh Engine must not discover checkout assets');
-      assert.equal(payload.assetsOverridden, false, 'A fresh Engine must not reuse an old view');
-      assert.deepEqual(payload.capabilities.availableMcuBackends, ['qemu']);
-      assert.equal(payload.capabilities.canUseOpenOcd, true);
-      assert.equal(payload.capabilities.canUseNativeRender, true, 'Missing native render capability');
-      assert.ok(payload.capabilities.availableRenderBackends.includes('render-shm'));
-      break;
-    }
+    const payload = await client.call('engine.hello', client.hello, 'engine.welcome', 15000);
+    assert.equal(payload.hostMode, 'standalone');
+    assert.equal(payload.enginePid, health.pid);
+    assert.equal(payload.assetsLocal, false, 'A fresh Engine must not discover checkout assets');
+    assert.equal(payload.assetsOverridden, false, 'A fresh Engine must not reuse an old view');
+    assert.deepEqual(payload.capabilities.availableMcuBackends, ['qemu']);
+    assert.equal(payload.capabilities.canUseOpenOcd, true);
+    assert.equal(payload.capabilities.canUseNativeRender, true, 'Missing native render capability');
+    assert.ok(payload.capabilities.availableRenderBackends.includes('render-shm'));
   } finally {
-    if (socket.readyState === WebSocket.OPEN) {
-      const closed = once(socket, 'close', { signal: AbortSignal.timeout(5000) });
-      socket.close(1000);
+    if (client.ws.readyState === WebSocket.OPEN) {
+      const closed = once(client.ws, 'close', { signal: AbortSignal.timeout(5000) });
+      client.ws.close(1000);
       await closed;
-    } else socket.close();
+    } else client.ws.close();
   }
 }
 

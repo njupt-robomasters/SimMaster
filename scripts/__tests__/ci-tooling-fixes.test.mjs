@@ -18,9 +18,11 @@ import {
   splitBuildArgs,
 } from '../launcher.mjs';
 import { numericVersionTuple, resolveBuildVersionInfo } from '../lib/build-version.mjs';
+import { connectEngineWs, createEngineSession, waitForWebSocketOpen } from '../lib/engine-client.mjs';
 import { connectOpenOcdTcl } from '../lib/openocd-tcl.mjs';
 import { collectMacSigningTargets } from '../macos-bundle.mjs';
 import { createPreviewServer, parseArgs as parsePreviewArgs } from '../preview-server.mjs';
+import { verifyHandshake } from '../verify-engine-package.mjs';
 import { createAssetsOverlay } from '../verify-mcu-timers.mjs';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '../..');
@@ -271,4 +273,95 @@ test('doctor excludes web from readyScopes when web/node_modules is missing and 
     }),
     (err) => err && err.status === 2 && /No CI steps selected/.test(String(err.stderr)),
   );
+});
+
+test('engine-client returns string token, fails fast on WS rejection, and verifyHandshake/mcu-debug-client use valid auth subprotocol', async (t) => {
+  const tokenHex = 'a1b2c3d4'.repeat(8);
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    if (String(url).endsWith('/v1/session')) {
+      return Response.json({ token: tokenHex, engineApiVersion: 2, protocolRegistered: false });
+    }
+    throw new Error('Unexpected fetch URL: ' + url);
+  });
+
+  const issuedToken = await createEngineSession('http://127.0.0.1:41234', { timeoutMs: 2000 });
+  assert.equal(typeof issuedToken, 'string');
+  assert.equal(issuedToken, tokenHex);
+
+  await assert.rejects(
+    connectEngineWs({ endpoint: 'http://127.0.0.1:41234', token: undefined, clientId: 'test' }),
+    /non-empty session token/,
+  );
+
+  // waitForWebSocketOpen rejects immediately on close/error instead of hanging until timeoutMs
+  const failingWs = new EventTarget();
+  failingWs.readyState = WebSocket.CONNECTING;
+  failingWs.close = () => { failingWs.readyState = WebSocket.CLOSED; };
+  const startMs = Date.now();
+  queueMicrotask(() => {
+    failingWs.readyState = WebSocket.CLOSED;
+    failingWs.dispatchEvent(Object.assign(new Event('close'), { code: 1006, reason: 'auth rejected' }));
+  });
+  await assert.rejects(waitForWebSocketOpen(failingWs, 10000), /closed before opening/);
+  assert.ok(Date.now() - startMs < 2000, 'waitForWebSocketOpen must reject immediately on close');
+
+  // verifyHandshake sends the real 64-hex token in subprotocol and completes engine.hello -> engine.welcome
+  const OriginalWebSocket = globalThis.WebSocket;
+  t.after(() => { globalThis.WebSocket = OriginalWebSocket; });
+  const observedProtocols = [];
+  globalThis.WebSocket = class MockEngineWs extends EventTarget {
+    static CONNECTING = 0;
+    static OPEN = 1;
+    static CLOSING = 2;
+    static CLOSED = 3;
+    constructor(url, protocols) {
+      super();
+      assert.equal(url, 'ws://127.0.0.1:41234/ws');
+      observedProtocols.push(protocols);
+      this.protocol = protocols[0];
+      this.readyState = MockEngineWs.CONNECTING;
+      queueMicrotask(() => {
+        this.readyState = MockEngineWs.OPEN;
+        this.dispatchEvent(new Event('open'));
+      });
+    }
+    send(raw) {
+      const msg = JSON.parse(raw);
+      assert.equal(msg.type, 'engine.hello');
+      assert.equal(msg.payload.token, tokenHex);
+      queueMicrotask(() => {
+        this.dispatchEvent(new MessageEvent('message', {
+          data: JSON.stringify({
+            id: msg.id,
+            type: 'engine.welcome',
+            payload: {
+              hostMode: 'standalone',
+              enginePid: 9876,
+              assetsLocal: false,
+              assetsOverridden: false,
+              capabilities: {
+                availableMcuBackends: ['qemu'],
+                canUseOpenOcd: true,
+                canUseNativeRender: true,
+                availableRenderBackends: ['three-webgpu', 'three-webgl2', 'render-shm'],
+              },
+            },
+          }),
+        }));
+      });
+    }
+    close() {
+      this.readyState = MockEngineWs.CLOSED;
+      queueMicrotask(() => this.dispatchEvent(new Event('close')));
+    }
+  };
+
+  await verifyHandshake('http://127.0.0.1:41234', { pid: 9876, protocolVersion: 1, engineVersion: '442339e9' });
+  assert.deepEqual(observedProtocols, [['simmaster', 'auth.' + tokenHex]]);
+
+  // Regression guard: neither mcu-debug-client nor verify-engine-package may destructure `{ token }` from createEngineSession
+  for (const rel of ['scripts/mcu-debug-client.mjs', 'scripts/verify-engine-package.mjs']) {
+    const src = fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8');
+    assert.doesNotMatch(src, /\{\s*token\s*\}\s*=\s*await\s+createEngineSession/, rel + ' must not destructure string token');
+  }
 });

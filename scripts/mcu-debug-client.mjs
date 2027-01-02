@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import path from 'node:path';
 import { launchEngine } from './engine-startup.mjs';
-import { createEngineSession, fetchEngineHealth } from './lib/engine-client.mjs';
+import { createEngineSession, fetchEngineHealth, waitForWebSocketOpen } from './lib/engine-client.mjs';
 import { connectOpenOcdTcl } from './lib/openocd-tcl.mjs';
 import { launch } from './mcu-lab.mjs';
 import { loadSegments } from './desktop-firmware.mjs';
@@ -124,12 +123,12 @@ export async function openEngine(lab, cwd) {
   let ws;
   try {
     const { base, wsUrl } = await server.ready;
-    const { token } = await createEngineSession(base);
+    const token = await createEngineSession(base);
     const health = await fetchEngineHealth(base);
     ws = new WebSocket(wsUrl, ['simmaster', 'auth.' + token]);
     const closed = server.done.then(() => { throw new Error('Engine stopped unexpectedly'); });
     closed.catch(() => {});
-    await Promise.race([closed, once(ws, 'open', { signal: AbortSignal.timeout(10000) })]);
+    await Promise.race([closed, waitForWebSocketOpen(ws, 10000)]);
     const waiting = new Map();
     let index = 0, pose, boards, status;
     ws.addEventListener('close', ({ code, reason }) => {
