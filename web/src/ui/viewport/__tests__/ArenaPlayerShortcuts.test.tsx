@@ -30,7 +30,7 @@ function PlayerControls() {
   const id = useAppStore((s) => s.selectedRobotId);
   const player = derivePlayerView(current, true, team, id);
   const panels = useArenaPanels(current, player, false);
-  const camera = useSpectatorCamera(current, player.isSpectator, members);
+  const camera = useSpectatorCamera(player.isSpectator, members);
   const { inputAdapter } = useArenaInput({
     player, camera, shortcuts: panels.shortcuts, anyModalOpen: panels.anyModalOpen,
     keepCanvasOpaque: true, keyboardControlSource: 'official',
@@ -207,7 +207,7 @@ it('leaves P open after a declined seat and closes it only after the requested s
   const controller = { current: { applyPlayerVehicleConfig: apply } };
   function Login() {
     const open = useAppStore((s) => s.openOverlays.playerSettings);
-    const camera = useSpectatorCamera(snapshot, true, members);
+    const camera = useSpectatorCamera(true, members);
     const onApply = useApplyPlayerConfig(controller, camera, announce);
     return <PlayerSettingsPanelView isOpen={open} onClose={() => state().closeOverlay('playerSettings')} onApply={onApply} />;
   }

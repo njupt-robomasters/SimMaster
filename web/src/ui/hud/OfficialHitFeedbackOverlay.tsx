@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import React, { useEffect, useRef } from 'react';
 import type { MatchRobotDamageBreakdownSnapshot } from '@/contracts';
 import type { HitMarkerState } from './hudTypes';
 import {
@@ -80,9 +80,9 @@ export interface OfficialHitFeedbackOverlayProps {
  * - Layer 2 (`HittedTransAlpha` + `Mask-Bleeding2`): 2.0s linear triangle-wave elliptical vignette while `<= 20%` HP
  *   (graceful wind-down on heal `> 20%`) or on penalty HP loss (`penalty`, `offline`, `moduleOffline`).
  * - Immediately clears both layers on death, spectator, settlement, or yellow-card block.
- * - Schedules zero idle `requestAnimationFrame` callbacks when neither layer is active.
+ * - Schedules zero idle `requestAnimationFrame` callbacks and performs zero idle canvas clears when inactive.
  */
-export function OfficialHitFeedbackOverlay({
+export const OfficialHitFeedbackOverlay = React.memo(function OfficialHitFeedbackOverlay({
   hitMarker = null,
   robotId = null,
   hp,
@@ -96,11 +96,17 @@ export function OfficialHitFeedbackOverlay({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const stateRef = useRef<HitVignetteState>(createInitialHitVignetteState());
   const isLowHpRef = useRef<boolean>(false);
+  // Start true so initial mount performs one clean clearRect; subsequent idle ticks perform 0 clears.
+  const hasPaintedContentRef = useRef<boolean>(true);
   const lastSeenHitTsRef = useRef<number>(-1);
   const prevRobotIdRef = useRef<number | null>(robotId);
   const prevBreakdownRef = useRef<DamageBreakdownBaseline | null>(null);
   const rafRef = useRef<number | null>(null);
   const lastRafMsRef = useRef<number | null>(null);
+  const damageBreakdownRef = useRef(damageBreakdown);
+  damageBreakdownRef.current = damageBreakdown;
+  const hitMarkerRef = useRef(hitMarker);
+  hitMarkerRef.current = hitMarker;
 
   const effectiveAlive = Boolean(isAlive && (hp === undefined || hp > 0));
   const suppressed = Boolean(blocked || isSpectator || isSettlement || !effectiveAlive);
@@ -114,8 +120,15 @@ export function OfficialHitFeedbackOverlay({
   };
 
   const paintCurrentState = () => {
+    const s = stateRef.current;
+    const active = isHitVignetteActive(s);
+    if (!active && !hasPaintedContentRef.current) return;
+
     const canvas = canvasRef.current;
-    if (!canvas) return;
+    if (!canvas) {
+      if (!active) hasPaintedContentRef.current = false;
+      return;
+    }
     const dpr = Math.min(
       typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1,
       2,
@@ -135,7 +148,6 @@ export function OfficialHitFeedbackOverlay({
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    const s = stateRef.current;
     drawOfficialHitVignettes(
       ctx,
       cssW,
@@ -143,6 +155,7 @@ export function OfficialHitFeedbackOverlay({
       s.layer1RemainSec > 0,
       s.layer2Active ? s.layer2Phase : 0,
     );
+    hasPaintedContentRef.current = active;
   };
 
   const scheduleNextFrame = () => {
@@ -168,22 +181,27 @@ export function OfficialHitFeedbackOverlay({
 
   useEffect(() => () => stopLoop(), []);
 
-  // Destructure numeric damage counters so effect triggers accurately even if caller mutates/reuses objects
+  // Primitive keys only — 25 Hz new `damageBreakdown` object references with unchanged counts never re-run this effect.
+  const hasDamageBreakdown = Boolean(damageBreakdown);
   const { projectile17mm, projectile42mm, collision, penalty, offline, moduleOffline } = damageBreakdown ?? {};
+  const hitTimestampMs = hitMarker?.timestampMs ?? null;
+  const hitIncoming = hitMarker?.incoming;
 
   useEffect(() => {
+    const latestBreakdown = damageBreakdownRef.current;
+    const latestHit = hitMarkerRef.current;
     const isLowHp = !suppressed && isLowHpCondition(hp, maxHp, effectiveAlive);
     isLowHpRef.current = isLowHp;
 
     if (suppressed) {
-      if (hitMarker && Number.isFinite(hitMarker.timestampMs)) {
-        lastSeenHitTsRef.current = hitMarker.timestampMs;
-      } else if (!hitMarker) {
+      if (latestHit && Number.isFinite(latestHit.timestampMs)) {
+        lastSeenHitTsRef.current = latestHit.timestampMs;
+      } else if (!latestHit) {
         lastSeenHitTsRef.current = -1;
       }
       prevRobotIdRef.current = robotId;
-      prevBreakdownRef.current = damageBreakdown
-        ? normalizeDamageBreakdown(damageBreakdown)
+      prevBreakdownRef.current = latestBreakdown
+        ? normalizeDamageBreakdown(latestBreakdown)
         : null;
 
       clearHitVignetteState(stateRef.current);
@@ -198,12 +216,12 @@ export function OfficialHitFeedbackOverlay({
     // 2. Detect damageBreakdown increments (reset baseline cleanly when switching robots)
     if (prevRobotIdRef.current !== robotId) {
       prevRobotIdRef.current = robotId;
-      prevBreakdownRef.current = damageBreakdown
-        ? normalizeDamageBreakdown(damageBreakdown)
+      prevBreakdownRef.current = latestBreakdown
+        ? normalizeDamageBreakdown(latestBreakdown)
         : null;
-    } else if (damageBreakdown) {
+    } else if (latestBreakdown) {
       const { armorOrCollisionDelta, penaltyDelta, nextBaseline } =
-        extractDamageBreakdownDeltas(prevBreakdownRef.current, damageBreakdown);
+        extractDamageBreakdownDeltas(prevBreakdownRef.current, latestBreakdown);
       prevBreakdownRef.current = nextBaseline;
 
       if (armorOrCollisionDelta > 0) {
@@ -217,19 +235,19 @@ export function OfficialHitFeedbackOverlay({
     }
 
     // 3. Detect incoming hitMarker (17mm / 42mm / collision) even without relativeAngleRad; ignore outgoing shooter hits
-    if (!hitMarker) {
+    if (!latestHit) {
       lastSeenHitTsRef.current = -1;
     } else if (
-      Number.isFinite(hitMarker.timestampMs) &&
-      hitMarker.timestampMs !== lastSeenHitTsRef.current
+      Number.isFinite(latestHit.timestampMs) &&
+      latestHit.timestampMs !== lastSeenHitTsRef.current
     ) {
-      lastSeenHitTsRef.current = hitMarker.timestampMs;
-      if (hitMarker.incoming !== false) {
+      lastSeenHitTsRef.current = latestHit.timestampMs;
+      if (latestHit.incoming !== false) {
         triggerArmorHitFlash(stateRef.current);
       }
     }
 
-    // 4. Paint synchronously and run rAF strictly while at least one layer is active
+    // 4. Paint synchronously only when active or clearing previously painted content
     paintCurrentState();
     if (isHitVignetteActive(stateRef.current)) {
       scheduleNextFrame();
@@ -242,8 +260,9 @@ export function OfficialHitFeedbackOverlay({
     hp,
     maxHp,
     effectiveAlive,
-    hitMarker,
-    damageBreakdown,
+    hitTimestampMs,
+    hitIncoming,
+    hasDamageBreakdown,
     projectile17mm,
     projectile42mm,
     collision,
@@ -262,4 +281,4 @@ export function OfficialHitFeedbackOverlay({
       aria-hidden="true"
     />
   );
-}
+});

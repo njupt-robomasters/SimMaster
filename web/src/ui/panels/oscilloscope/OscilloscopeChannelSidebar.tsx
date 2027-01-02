@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Check, Plus } from 'lucide-react';
 import type { OscilloscopeSample } from '@/contracts';
 import type { ResolvedScopeChannel, ScopeCategoryId } from './oscilloscopeTypes';
@@ -24,7 +24,7 @@ export interface OscilloscopeChannelSidebarProps {
  * Full-height 2-level cascading selector (`裁判系统` default + `中文名 (0xXXXX 英文名)` packets)
  * with a live scrollable list of all fields in the selected packet and one-click `+ 添加` / `已添加`.
  */
-export function OscilloscopeChannelSidebar({
+export const OscilloscopeChannelSidebar = React.memo(function OscilloscopeChannelSidebar({
   channels,
   cursorSample,
   livePreviewSample,
@@ -194,4 +194,4 @@ export function OscilloscopeChannelSidebar({
       </div>
     </aside>
   );
-}
+});

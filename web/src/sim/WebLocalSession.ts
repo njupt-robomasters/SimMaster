@@ -51,7 +51,18 @@ export type { ArenaPropCommand, ArenaPropLocateTarget, ArenaPropUiSnapshot, Loca
 /** Coordinates arena lifetime and the order of physics, referee, combat, camera and snapshot updates. */
 export class WebLocalSession implements ISimulationSession {
   readonly mode: SessionMode = 'web-local';
-  onArmorHit?: (hit: ArmorHitEvent0x0206) => void;
+  private legacyOnArmorHit?: (hit: ArmorHitEvent0x0206) => void;
+
+  get onArmorHit(): ((hit: ArmorHitEvent0x0206) => void) | undefined {
+    return (hit: ArmorHitEvent0x0206) => {
+      this.combat.rounds.hit.emit(hit);
+      this.legacyOnArmorHit?.(hit);
+    };
+  }
+
+  set onArmorHit(handler: ((hit: ArmorHitEvent0x0206) => void) | undefined) {
+    this.legacyOnArmorHit = handler;
+  }
 
   private readonly runtime: SessionRuntime;
   private readonly physics: PhysicsBridge;
@@ -91,7 +102,7 @@ export class WebLocalSession implements ISimulationSession {
     this.view = new SessionView(options, this.roster, this.physics, this.registry);
     this.props = new SessionProps(rng, this.roster, this.frames, () => this.getArenaPropUiSnapshot());
     this.combat = new SessionCombat(this.roster, this.drive, this.physics, this.registry,
-      this.props.controller, this.authority, rng, hit => this.onArmorHit?.(hit));
+      this.props.controller, this.authority, rng, hit => this.legacyOnArmorHit?.(hit));
     this.match = new SessionMatch(this.roster, this.authority, this.props, this.frames,
       this.physics, this.drive, this.view, this.combat);
     this.frames.publish(0);

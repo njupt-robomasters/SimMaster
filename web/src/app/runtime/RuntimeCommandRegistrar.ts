@@ -138,8 +138,14 @@ function buildIdentityAndSystemCommands(
   };
 }
 
-/** Active session bound by `registerRuntimeCommands` for multiplayer map-switch sync. */
-let activeRegisteredSession: WebLocalSession | null = null;
+/** Weakly tracks the latest registered session for standalone test callers without retaining disposed sessions. */
+let activeRegisteredSessionRef: WeakRef<WebLocalSession> | null = null;
+
+export function clearRegisteredRuntimeSession(session: WebLocalSession): void {
+  if (activeRegisteredSessionRef?.deref() === session) {
+    activeRegisteredSessionRef = null;
+  }
+}
 
 /**
  * Project room membership, authority and settings into the UI.
@@ -148,9 +154,25 @@ export function bindMultiplayerStoreSync(
   multiplayer: UnifiedMultiplayerManager,
   switchArenaPreview?: (arenaId: ArenaId, venueId: VenueId) => Promise<void>,
   session?: WebLocalSession,
-): void {
-  if (session) activeRegisteredSession = session;
-  observeRoomStore(multiplayer, () => session ?? activeRegisteredSession, switchArenaPreview);
+  options?: {
+    signal?: AbortSignal;
+    syncRoomArena?: (params: {
+      arenaId: ArenaId;
+      venueId: VenueId;
+      profileId: string;
+      robotId: number;
+      cameraMode: CameraMode;
+      minResetSequence: number;
+    }) => Promise<void>;
+  },
+): () => void {
+  if (session) activeRegisteredSessionRef = new WeakRef(session);
+  return observeRoomStore(
+    multiplayer,
+    () => session ?? activeRegisteredSessionRef?.deref() ?? null,
+    switchArenaPreview,
+    options,
+  );
 }
 
 /**
@@ -172,6 +194,6 @@ export function createRuntimeCommandBus(deps: RuntimeCommandRegistrarDeps): Part
  * Registers all domain-grouped UI commands onto `useAppStore.commands`.
  */
 export function registerRuntimeCommands(deps: RuntimeCommandRegistrarDeps): void {
-  activeRegisteredSession = deps.session;
+  activeRegisteredSessionRef = new WeakRef(deps.session);
   useAppStore.getState().registerCommands(createRuntimeCommandBus(deps));
 }

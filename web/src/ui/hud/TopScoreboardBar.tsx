@@ -66,6 +66,149 @@ export interface TopScoreboardBarProps {
   blueOutpostRebuilds?: number;
 }
 
+function areScoreboardSnapshotsEqual(a: MatchSnapshot, b: MatchSnapshot): boolean {
+  if (a === b) return true;
+  if (
+    a.arenaId !== b.arenaId ||
+    a.stage !== b.stage ||
+    a.pausedFromStage !== b.pausedFromStage ||
+    a.resetSequence !== b.resetSequence ||
+    a.currentRound !== b.currentRound ||
+    a.totalRounds !== b.totalRounds ||
+    a.redScore !== b.redScore ||
+    a.blueScore !== b.blueScore ||
+    a.redBaseHp !== b.redBaseHp ||
+    a.blueBaseHp !== b.blueBaseHp ||
+    a.redBaseInvulnerable !== b.redBaseInvulnerable ||
+    a.blueBaseInvulnerable !== b.blueBaseInvulnerable ||
+    a.redOutpostHp !== b.redOutpostHp ||
+    a.blueOutpostHp !== b.blueOutpostHp ||
+    a.redOutpostRebuilds !== b.redOutpostRebuilds ||
+    a.blueOutpostRebuilds !== b.blueOutpostRebuilds ||
+    a.redControl !== b.redControl ||
+    a.blueControl !== b.blueControl ||
+    a.redGold !== b.redGold ||
+    a.blueGold !== b.blueGold ||
+    Math.round(a.redDamageDealt ?? 0) !== Math.round(b.redDamageDealt ?? 0) ||
+    Math.round(a.blueDamageDealt ?? 0) !== Math.round(b.blueDamageDealt ?? 0)
+  ) {
+    return false;
+  }
+
+  const ma = scoreboardMatch(a);
+  const mb = scoreboardMatch(b);
+  if (ma.clockText !== mb.clockText || ma.urgent !== mb.urgent) return false;
+
+  if (ma.is3v3) {
+    if (Math.floor(a.phaseRemainingSeconds) !== Math.floor(b.phaseRemainingSeconds)) return false;
+    const za = a.controlZones ?? [];
+    const zb = b.controlZones ?? [];
+    if (za.length !== zb.length) return false;
+    for (let i = 0; i < za.length; i += 1) {
+      if (
+        za[i].id !== zb[i].id ||
+        za[i].owner !== zb[i].owner ||
+        za[i].redActive !== zb[i].redActive ||
+        za[i].blueActive !== zb[i].blueActive ||
+        Math.round(za[i].redCaptureProgressSeconds * 10) !== Math.round(zb[i].redCaptureProgressSeconds * 10) ||
+        Math.round(za[i].blueCaptureProgressSeconds * 10) !== Math.round(zb[i].blueCaptureProgressSeconds * 10)
+      ) {
+        return false;
+      }
+    }
+  }
+
+  if (ma.is7v7) {
+    if (
+      resolveFortressState(a, 'red') !== resolveFortressState(b, 'red') ||
+      resolveFortressState(a, 'blue') !== resolveFortressState(b, 'blue')
+    ) {
+      return false;
+    }
+    if (a.territories.length !== b.territories.length) return false;
+    for (let i = 0; i < a.territories.length; i += 1) {
+      const ta = a.territories[i];
+      const tb = b.territories[i];
+      if (
+        ta.team !== tb.team ||
+        ta.kind !== tb.kind ||
+        ta.fullOwner !== tb.fullOwner ||
+        ta.temporaryOwner !== tb.temporaryOwner ||
+        Math.round(ta.captureProgressSeconds * 10) !== Math.round(tb.captureProgressSeconds * 10)
+      ) {
+        return false;
+      }
+    }
+  }
+
+  if (a.robots.length !== b.robots.length) return false;
+  for (let i = 0; i < a.robots.length; i += 1) {
+    const ra = a.robots[i];
+    const rb = b.robots[i];
+    if (
+      ra.robotId !== rb.robotId ||
+      ra.hp !== rb.hp ||
+      ra.maxHp !== rb.maxHp ||
+      ra.level !== rb.level ||
+      ra.isAlive !== rb.isAlive ||
+      ra.isOnline !== rb.isOnline ||
+      ra.hasParticipated !== rb.hasParticipated ||
+      ra.isRedCardEjected !== rb.isRedCardEjected ||
+      ra.yellowCards !== rb.yellowCards ||
+      Math.ceil(ra.respawnRemainingSeconds) !== Math.ceil(rb.respawnRemainingSeconds) ||
+      ra.readBarRespawn !== rb.readBarRespawn ||
+      (ra.invulnerableSeconds > 0) !== (rb.invulnerableSeconds > 0) ||
+      ra.chassisPowerOn !== rb.chassisPowerOn ||
+      ra.gimbalPowerOn !== rb.gimbalPowerOn ||
+      ra.shooterPowerOn !== rb.shooterPowerOn ||
+      ra.ammoRemaining !== rb.ammoRemaining ||
+      Math.round(ra.currentHeat) !== Math.round(rb.currentHeat) ||
+      ra.heatLimit !== rb.heatLimit ||
+      Math.round(ra.chassisPowerWatts ?? 0) !== Math.round(rb.chassisPowerWatts ?? 0) ||
+      ra.chassisPowerLimitWatts !== rb.chassisPowerLimitWatts ||
+      Math.round(ra.coolingRate ?? 0) !== Math.round(rb.coolingRate ?? 0) ||
+      ra.buffs.length !== rb.buffs.length
+    ) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+function areTopScoreboardPropsEqual(prev: TopScoreboardBarProps, next: TopScoreboardBarProps): boolean {
+  if (
+    prev.viewerTeam !== next.viewerTeam ||
+    prev.localRobotId !== next.localRobotId ||
+    prev.attachedRobotId !== next.attachedRobotId ||
+    prev.isSpectator !== next.isSpectator ||
+    prev.membersByRobotId !== next.membersByRobotId ||
+    prev.collapsed !== next.collapsed ||
+    prev.controlsOnly !== next.controlsOnly ||
+    prev.onToggleCollapse !== next.onToggleCollapse ||
+    prev.onAttachRobot !== next.onAttachRobot ||
+    prev.onRefereeAction !== next.onRefereeAction ||
+    prev.onRefereeCommand !== next.onRefereeCommand ||
+    prev.onScoreEdit !== next.onScoreEdit ||
+    prev.onMemberAction !== next.onMemberAction ||
+    prev.canManageRoom !== next.canManageRoom ||
+    prev.topLeftSlot !== next.topLeftSlot ||
+    prev.showEnemyInfo !== next.showEnemyInfo ||
+    prev.showTopRightStats !== next.showTopRightStats ||
+    prev.hudScale !== next.hudScale ||
+    prev.controlZones !== next.controlZones
+  ) {
+    return false;
+  }
+  const showStats = next.showTopRightStats !== false;
+  if (showStats) {
+    if (prev.renderStats !== next.renderStats || prev.perf !== next.perf || prev.rttMs !== next.rttMs) {
+      return false;
+    }
+  }
+  return areScoreboardSnapshotsEqual(prev.snapshot, next.snapshot);
+}
+
 export const TopScoreboardBar = React.memo(function TopScoreboardBar({
   snapshot,
   viewerTeam,
@@ -291,4 +434,4 @@ export const TopScoreboardBar = React.memo(function TopScoreboardBar({
       />
     </div>
   );
-});
+}, areTopScoreboardPropsEqual);

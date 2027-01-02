@@ -20,7 +20,9 @@ export class BgmPlayer {
   private loop = true;
   private element: HTMLAudioElement | null = null;
   private sourceNode: MediaElementAudioSourceNode | null = null;
+  private fadeGain: GainNode | null = null;
   private fadeTimer: ReturnType<typeof setInterval> | null = null;
+  private fadeTimeout: ReturnType<typeof setTimeout> | null = null;
   private fadeResolve: (() => void) | null = null;
   private requestToken = 0;
   private loadingToken = 0;
@@ -46,8 +48,21 @@ export class BgmPlayer {
     return this.element.currentTime * 1000;
   }
 
+  private isFading(): boolean {
+    return this.fadeTimer !== null || this.fadeTimeout !== null;
+  }
+
   alignBgm(positionMs: number | null): void {
-    if (this.element) alignBgmElement(this.element, positionMs);
+    if (!this.element) return;
+    const ctx = this.output.current;
+    const webAudioFade =
+      this.fadeGain && ctx && typeof this.fadeGain.gain.linearRampToValueAtTime === 'function'
+        ? { ctx, gain: this.fadeGain }
+        : undefined;
+    alignBgmElement(this.element, positionMs, {
+      webAudioFade,
+      getTargetVolume: () => (this.output.settings.muted ? 0 : this.sourceNode ? 1 : this.output.settings.bgmVolume),
+    });
   }
 
   applyVolume(): void {
@@ -142,10 +157,29 @@ export class BgmPlayer {
       return false;
     }
 
-    if (this.trackId === trackId && this.element && !this.element.paused && this.fadeTimer === null) {
+    if (this.trackId === trackId && this.element && !this.isFading()) {
       this.element.muted = false;
+      this.element.loop = loop;
       this.loop = loop;
-      return true;
+      if (!this.element.paused) {
+        return true;
+      }
+      // Reuse the existing paused element (e.g. after autoplay policy rejection) instead of
+      // tearing down and recreating a fresh HTMLAudioElement + MediaElementAudioSourceNode.
+      if (!this.matchPaused) {
+        try {
+          await this.element.play();
+          if (this.output.settings.muted) {
+            this.element.muted = true;
+            this.element.volume = 0;
+            this.element.pause();
+            return false;
+          }
+          return true;
+        } catch {
+          return false;
+        }
+      }
     }
 
     const token = ++this.requestToken;
@@ -229,8 +263,17 @@ export class BgmPlayer {
     if (graph && typeof graph.ctx.createMediaElementSource === 'function') {
       try {
         const src = graph.ctx.createMediaElementSource(el);
-        src.connect(graph.bgm);
+        const fadeGain = graph.ctx.createGain();
+        fadeGain.gain.value = 1;
+        try {
+          fadeGain.gain.setValueAtTime?.(1, graph.ctx.currentTime);
+        } catch {
+          // Ignore minimal test mocks without setValueAtTime.
+        }
+        src.connect(fadeGain);
+        fadeGain.connect(graph.bgm);
         this.sourceNode = src;
+        this.fadeGain = fadeGain;
         el.volume = 1;
         return;
       } catch {
@@ -238,6 +281,7 @@ export class BgmPlayer {
       }
     }
     this.sourceNode = null;
+    this.fadeGain = null;
     el.volume = this.output.settings.muted ? 0 : this.output.settings.bgmVolume;
   }
 
@@ -295,6 +339,20 @@ export class BgmPlayer {
       clearInterval(this.fadeTimer);
       this.fadeTimer = null;
     }
+    if (this.fadeTimeout !== null) {
+      clearTimeout(this.fadeTimeout);
+      this.fadeTimeout = null;
+    }
+    if (this.fadeGain && this.output.current) {
+      try {
+        const now = this.output.current.currentTime;
+        this.fadeGain.gain.cancelScheduledValues?.(now);
+        this.fadeGain.gain.setValueAtTime?.(1, now);
+        this.fadeGain.gain.value = 1;
+      } catch {
+        this.fadeGain.gain.value = 1;
+      }
+    }
     if (this.fadeResolve !== null) {
       const resolve = this.fadeResolve;
       this.fadeResolve = null;
@@ -304,6 +362,55 @@ export class BgmPlayer {
 
   private fadeOut(el: HTMLAudioElement, durationMs: number): Promise<void> {
     this.clearFadeTimer();
+    const completeElement = () => {
+      if (this.element === el) {
+        this.teardown();
+      } else {
+        try {
+          el.pause();
+        } catch {
+          // Ignore.
+        }
+      }
+    };
+
+    // Preferred WebAudio path: sample-accurate linear gain ramp with zero setInterval stepping.
+    const ctx = this.output.current;
+    const gainNode = this.fadeGain;
+    if (
+      this.element === el &&
+      this.sourceNode &&
+      gainNode &&
+      ctx &&
+      typeof gainNode.gain.linearRampToValueAtTime === 'function'
+    ) {
+      return new Promise<void>((resolve) => {
+        let settled = false;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          if (this.fadeResolve === finish) this.fadeResolve = null;
+          resolve();
+        };
+        this.fadeResolve = finish;
+        try {
+          const now = ctx.currentTime;
+          const currentGain = Number.isFinite(gainNode.gain.value) ? gainNode.gain.value : 1;
+          gainNode.gain.cancelScheduledValues?.(now);
+          gainNode.gain.setValueAtTime?.(currentGain, now);
+          gainNode.gain.linearRampToValueAtTime(0, now + Math.max(0.01, durationMs / 1000));
+        } catch {
+          gainNode.gain.value = 0;
+        }
+        this.fadeTimeout = setTimeout(() => {
+          this.fadeTimeout = null;
+          completeElement();
+          finish();
+        }, Math.max(15, durationMs));
+      });
+    }
+
+    // Direct HTMLAudioElement fallback (no WebAudio MediaElementAudioSourceNode):
     return new Promise<void>((resolve) => {
       const startVol = el.volume;
       const steps = 8;
@@ -337,15 +444,7 @@ export class BgmPlayer {
             clearInterval(this.fadeTimer);
             this.fadeTimer = null;
           }
-          if (this.element === el) {
-            this.teardown();
-          } else {
-            try {
-              el.pause();
-            } catch {
-              // Ignore.
-            }
-          }
+          completeElement();
           finish();
         }
       }, stepMs);
@@ -362,6 +461,14 @@ export class BgmPlayer {
         // Ignore.
       }
       this.sourceNode = null;
+    }
+    if (this.fadeGain) {
+      try {
+        this.fadeGain.disconnect();
+      } catch {
+        // Ignore.
+      }
+      this.fadeGain = null;
     }
     if (this.element) {
       try {

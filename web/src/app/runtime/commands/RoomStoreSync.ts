@@ -14,9 +14,22 @@ export function observeRoomStore(
   multiplayer: UnifiedMultiplayerManager,
   getSession: () => WebLocalSession | null,
   switchArenaPreview?: (arenaId: ArenaId, venueId: VenueId) => Promise<void>,
-): void {
+  options?: {
+    signal?: AbortSignal;
+    syncRoomArena?: (params: {
+      arenaId: ArenaId;
+      venueId: VenueId;
+      profileId: string;
+      robotId: number;
+      cameraMode: CameraMode;
+      minResetSequence: number;
+    }) => Promise<void>;
+  },
+): () => void {
   let lastSurfacedError: string | null = null;
   let lastSyncedRoomArenaKey: string | null = null;
+  let fallbackArenaSyncSeq = 0;
+  let disposed = false;
   const transferSeat = transferredSeatHandler(multiplayer);
 
   const adminState = (snap: MultiplayerSnapshot, member?: RoomMemberView) => {
@@ -36,13 +49,15 @@ export function observeRoomStore(
     useAppStore.getState().setRooms(initialSnap.directory);
   }
 
-  multiplayer.onParticipantPresence?.(event => {
+  const unsubPresence = multiplayer.onParticipantPresence?.(event => {
+    if (disposed) return;
     const state = useAppStore.getState();
     state.pushToast(event.kind === 'lost' ? 'warning' : 'success', formatParticipantNotice(event, state.language),
       undefined, 'room:presence:' + event.uid);
   });
 
-  multiplayer.subscribe((mpSnap) => {
+  const unsubSubscribe = multiplayer.subscribe((mpSnap) => {
+    if (disposed) return;
     const s = useAppStore.getState();
     const inActiveRoom = Boolean(mpSnap.roomCode && (mpSnap.status === 'connected' || mpSnap.status === 'hosting'));
     if (s.roomConnectionNotice !== (mpSnap.connectionNotice ?? null)) {
@@ -134,9 +149,6 @@ export function observeRoomStore(
           else if (keepSeat && s.cameraMode === 3) s.setCameraMode(1);
         }
 
-        if (arenaChanged && switchArenaPreview) {
-          void switchArenaPreview(mpSnap.arenaId, mpSnap.venueId);
-        }
         const sessionNeedsSwitch = Boolean(
           activeSession &&
             s.screen === 'arena' &&
@@ -158,22 +170,51 @@ export function observeRoomStore(
           } else if (canKeepSeat && stNow.cameraMode !== camMode) {
             stNow.setCameraMode(camMode);
           }
-          void activeSession
-            .startArena(mpSnap.arenaId, mpSnap.venueId, stNow.selectedProfileId, robotId, camMode, {
+          if (options?.syncRoomArena) {
+            // Single generational queue inside ArenaTransitions: downloads assets BEFORE startArena
+            // and discards superseded switches cleanly.
+            void options.syncRoomArena({
+              arenaId: mpSnap.arenaId,
+              venueId: mpSnap.venueId,
+              profileId: stNow.selectedProfileId,
+              robotId,
+              cameraMode: camMode,
               minResetSequence: mpSnap.arenaEpoch,
-            })
-            .then(() => {
-              const latestStore = useAppStore.getState();
-              if (latestStore.screen === 'arena') {
-                latestStore.setMatchSnapshot(activeSession.getLatestMatchSnapshot());
-              }
-            })
-            .catch((err) => {
-              offlineLogger.warn(
-                'ARENA',
-                `Remote arena sync failed (${mpSnap.arenaId}): ${err instanceof Error ? err.message : String(err)}`,
-              );
             });
+          } else {
+            const syncSeq = ++fallbackArenaSyncSeq;
+            const loadFirst = arenaChanged && switchArenaPreview
+              ? switchArenaPreview(mpSnap.arenaId, mpSnap.venueId).catch(() => {})
+              : Promise.resolve();
+            void loadFirst
+              .then(() => {
+                if (disposed || syncSeq !== fallbackArenaSyncSeq) return;
+                return activeSession.startArena(
+                  mpSnap.arenaId,
+                  mpSnap.venueId,
+                  useAppStore.getState().selectedProfileId,
+                  robotId,
+                  camMode,
+                  { minResetSequence: mpSnap.arenaEpoch },
+                );
+              })
+              .then(() => {
+                if (disposed || syncSeq !== fallbackArenaSyncSeq) return;
+                const latestStore = useAppStore.getState();
+                if (latestStore.screen === 'arena') {
+                  latestStore.setMatchSnapshot(activeSession.getLatestMatchSnapshot());
+                }
+              })
+              .catch((err) => {
+                if (disposed || syncSeq !== fallbackArenaSyncSeq) return;
+                offlineLogger.warn(
+                  'ARENA',
+                  `Remote arena sync failed (${mpSnap.arenaId}): ${err instanceof Error ? err.message : String(err)}`,
+                );
+              });
+          }
+        } else if (arenaChanged && switchArenaPreview) {
+          void switchArenaPreview(mpSnap.arenaId, mpSnap.venueId);
         }
       }
 
@@ -253,4 +294,20 @@ export function observeRoomStore(
 
     offlineLogger.updateEnvironment({ connectionPath: mpSnap.roomCode ? mpSnap.localConnectionPath : 'n/a' });
   });
+
+  const cleanup = () => {
+    if (disposed) return;
+    disposed = true;
+    fallbackArenaSyncSeq += 1;
+    unsubPresence?.();
+    unsubSubscribe?.();
+  };
+  if (options?.signal) {
+    if (options.signal.aborted) {
+      cleanup();
+    } else {
+      options.signal.addEventListener('abort', cleanup, { once: true });
+    }
+  }
+  return cleanup;
 }

@@ -1,4 +1,5 @@
 import type { LogLevel, LogRecord, LogStorageStats } from '@/contracts';
+import { openVersionedIdb, resolveIndexedDb } from '@/assets/openVersionedIdb';
 
 export const LOG_DB_NAME = 'simmaster-logs';
 export const LOG_DB_SCHEMA_VERSION = 1;
@@ -26,43 +27,6 @@ export function estimateLogRecordBytes(record: LogRecord): number {
     (record?.contextJson ? utf8ByteLength(record.contextJson) + 8 : 0) +
     (record?.fatal ? 7 : 0)
   );
-}
-
-function resolveIndexedDb(override?: IDBFactory | null): IDBFactory | null {
-  if (override !== undefined) return override;
-  try {
-    if (typeof globalThis !== 'undefined' && typeof globalThis.indexedDB !== 'undefined') {
-      return globalThis.indexedDB;
-    }
-  } catch {
-    // Restricted storage context.
-  }
-  return null;
-}
-
-function deleteLogDatabaseSafe(idb: IDBFactory, dbName: string, timeoutMs = 400): Promise<void> {
-  return new Promise<void>((resolve) => {
-    if (typeof idb.deleteDatabase !== 'function') {
-      resolve();
-      return;
-    }
-    let settled = false;
-    const finish = () => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      resolve();
-    };
-    const timer = setTimeout(finish, timeoutMs);
-    try {
-      const req = idb.deleteDatabase(dbName);
-      req.onsuccess = () => finish();
-      req.onerror = () => finish();
-      req.onblocked = () => setTimeout(finish, Math.min(100, timeoutMs));
-    } catch {
-      finish();
-    }
-  });
 }
 
 export interface LogStoreOptions {
@@ -121,62 +85,6 @@ export class LogStore {
     return this.initPromise;
   }
 
-  private openDbOnce(idb: IDBFactory): Promise<IDBDatabase> {
-    return new Promise<IDBDatabase>((resolve, reject) => {
-      let req: IDBOpenDBRequest;
-      try {
-        req = idb.open(this.dbName, LOG_DB_SCHEMA_VERSION);
-      } catch (err) {
-        reject(err);
-        return;
-      }
-      req.onupgradeneeded = (event) => {
-        const db = req.result;
-        const oldVersion =
-          typeof (event as IDBVersionChangeEvent | undefined)?.oldVersion === 'number'
-            ? (event as IDBVersionChangeEvent).oldVersion
-            : 0;
-        const existingNames = Array.from(db.objectStoreNames ?? []);
-        const shouldResetStores =
-          (oldVersion > 0 && oldVersion !== LOG_DB_SCHEMA_VERSION) ||
-          existingNames.some((name) => name !== STORE_RECORDS);
-        if (shouldResetStores) {
-          for (const storeName of existingNames) {
-            if (typeof db.deleteObjectStore === 'function') {
-              db.deleteObjectStore(storeName);
-            }
-          }
-        }
-        if (!db.objectStoreNames.contains(STORE_RECORDS)) {
-          const store = db.createObjectStore(STORE_RECORDS, {
-            keyPath: 'id',
-            autoIncrement: true,
-          });
-          if (typeof store.createIndex === 'function') {
-            store.createIndex(INDEX_TIMESTAMP, 'timestampMs', { unique: false });
-          }
-        }
-      };
-      req.onsuccess = () => {
-        const db = req.result;
-        db.onversionchange = () => {
-          try {
-            db.close();
-          } catch {
-            // Ignore close error.
-          }
-          if (this.db === db) {
-            this.db = null;
-            this.initPromise = null;
-          }
-        };
-        resolve(db);
-      };
-      req.onerror = () => reject(req.error ?? new Error('Failed to open log IndexedDB'));
-      req.onblocked = () => reject(new Error('Log IndexedDB open blocked'));
-    });
-  }
-
   private async doInit(): Promise<void> {
     if (this.forceMemory) {
       return;
@@ -185,37 +93,41 @@ export class LogStore {
     if (!idb) {
       return;
     }
-    try {
-      const db = await this.openDbOnce(idb);
-      if (!db.objectStoreNames.contains(STORE_RECORDS)) {
-        try {
-          db.close();
-        } catch {
-          // Ignore close error.
+    const db = await openVersionedIdb({
+      idb,
+      dbName: this.dbName,
+      schemaVersion: LOG_DB_SCHEMA_VERSION,
+      requiredStore: STORE_RECORDS,
+      onUpgrade: (upgradeDb, oldVersion) => {
+        const existingNames = Array.from(upgradeDb.objectStoreNames ?? []);
+        const shouldResetStores =
+          (oldVersion > 0 && oldVersion !== LOG_DB_SCHEMA_VERSION) ||
+          existingNames.some((name) => name !== STORE_RECORDS);
+        if (shouldResetStores) {
+          for (const storeName of existingNames) {
+            if (typeof upgradeDb.deleteObjectStore === 'function') {
+              upgradeDb.deleteObjectStore(storeName);
+            }
+          }
         }
-        throw new Error(`Log IndexedDB "${this.dbName}" missing "${STORE_RECORDS}" store`);
-      }
-      this.db = db;
-      return;
-    } catch {
-      // Silently delete and rebuild on schema version mismatch or corrupted DB open.
-      await deleteLogDatabaseSafe(idb, this.dbName);
-      try {
-        const rebuilt = await this.openDbOnce(idb);
-        if (rebuilt.objectStoreNames.contains(STORE_RECORDS)) {
-          this.db = rebuilt;
-          return;
+        if (!upgradeDb.objectStoreNames.contains(STORE_RECORDS)) {
+          const store = upgradeDb.createObjectStore(STORE_RECORDS, {
+            keyPath: 'id',
+            autoIncrement: true,
+          });
+          if (typeof store.createIndex === 'function') {
+            store.createIndex(INDEX_TIMESTAMP, 'timestampMs', { unique: false });
+          }
         }
-        try {
-          rebuilt.close();
-        } catch {
-          // Ignore close error.
+      },
+      onVersionChange: (changedDb) => {
+        if (this.db === changedDb) {
+          this.db = null;
+          this.initPromise = null;
         }
-      } catch {
-        // Fall back to memory ring buffer.
-      }
-    }
-    this.db = null;
+      },
+    });
+    this.db = db;
   }
 
   async appendBatch(records: LogRecord[]): Promise<void> {

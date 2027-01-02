@@ -134,10 +134,8 @@ export const createNavigationActions: CreateActions<NavigationActions> = (set, g
   enterMultiplayer: () => {
     const state = get();
     const targetScreen = state.currentRoom ? 'arena' : 'lobby';
-    set({ screen: targetScreen });
-    if (targetScreen !== state.screen) {
-      logUserAction('screen.navigate', { from: state.screen, to: targetScreen });
-    }
+    // Route through `setScreen` so arena overlays and MCU runtime state reset consistently.
+    state.setScreen(targetScreen);
   },
 
   requestIdentityThen: (action) => {

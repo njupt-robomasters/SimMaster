@@ -1,3 +1,4 @@
+import type React from 'react';
 import { useCallback, useEffect, useRef, useState, type PointerEvent, type WheelEvent } from 'react';
 import { DEFAULT_VT13_STATE, useAppStore } from '@/store';
 import type { Vt13ControlState } from '@/store/types';
@@ -5,9 +6,10 @@ import { axisAt, centerAxis, SVG_HEIGHT, SVG_WIDTH, wheelValue, type Axis } from
 
 export type ButtonKey = 'trigger' | 'fn1' | 'fn2' | 'pause';
 type DragTarget = Axis | 'mode';
-type Latches = Record<Axis | ButtonKey, boolean>;
+export type Vt13Latches = Record<Axis | ButtonKey, boolean>;
+type Latches = Vt13Latches;
 
-const UNLATCHED: Latches = {
+export const UNLATCHED_VT13_LATCHES: Latches = {
   left: false,
   right: false,
   wheel: false,
@@ -16,17 +18,21 @@ const UNLATCHED: Latches = {
   fn2: false,
   pause: false,
 };
+const UNLATCHED = UNLATCHED_VT13_LATCHES;
 
 /** Keep pointer-event state synchronous even when React batches down/up into one render. */
-export function useVt13Input() {
+export function useVt13Input(sharedLocksRef?: React.MutableRefObject<Vt13Latches>) {
   const vt13State = useAppStore((s) => s.vt13State);
   const patchVt13State = useAppStore((s) => s.patchVt13State);
   const setVt13State = useAppStore((s) => s.setVt13State);
   const svgRef = useRef<SVGSVGElement | null>(null);
   const drag = useRef<DragTarget | null>(null);
   const momentary = useRef(new Set<ButtonKey>());
-  const [latched, setLatched] = useState(UNLATCHED);
-  const locks = useRef(latched);
+  const [latched, setLatched] = useState<Latches>(() =>
+    sharedLocksRef ? { ...sharedLocksRef.current } : UNLATCHED,
+  );
+  const localLocks = useRef(latched);
+  const locks = sharedLocksRef ?? localLocks;
 
   // Reconcile local button latches whenever external resets (countdown, penalty, seat reset)
   // clear vt13State buttons so left-clicking btn_Pause/Fn1/Fn2/Trigger never deadlocks.

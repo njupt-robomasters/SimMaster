@@ -76,7 +76,7 @@ export function OscilloscopeOverlay({
     a.href = url;
     a.download = `simmaster-scope-${Date.now()}.csv`;
     a.click();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     pushToast('success', `已导出 ${visibleSamples.length} 行波形 CSV`);
   };
 

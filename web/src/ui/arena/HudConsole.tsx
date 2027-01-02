@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { MatchStage, type RenderPropState } from '@/contracts';
 import { publishHostMatchTickNow } from '@/app/runtime/commands/RefereeCommands';
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
@@ -93,6 +93,8 @@ export function HudConsole({
       return base;
     }
   });
+  const propsStateRef = useRef(propsState);
+  propsStateRef.current = propsState;
 
   useLayoutEffect(() => {
     if (!hasProps) {
@@ -160,18 +162,16 @@ export function HudConsole({
         cmd.type === 'resetAll';
 
       const uiSnap = activeSession.applyPropCommand(cmd);
-      setPropsState((prev) => {
-        const next = syncPropsConsoleFromSnapshot(prev, uiSnap);
-        // Sync updated Referee MatchSnapshot to store when referee state changed
-        if (refereeMutated) {
-          useAppStore.getState().setMatchSnapshot(activeSession.getLatestMatchSnapshot());
-        }
-        // Only notify external `onPropsPatch` listener when a custom non-runtime callback is injected
-        if (onPropsPatch && session) {
-          onPropsPatch(activeSession.getLatestRenderFrame().props, next);
-        }
-        return next;
-      });
+      const nextState = syncPropsConsoleFromSnapshot(propsStateRef.current, uiSnap);
+      propsStateRef.current = nextState;
+      setPropsState(nextState);
+      // Sync updated Referee MatchSnapshot & external callbacks outside React state updaters.
+      if (refereeMutated) {
+        useAppStore.getState().setMatchSnapshot(activeSession.getLatestMatchSnapshot());
+      }
+      if (onPropsPatch && session) {
+        onPropsPatch(activeSession.getLatestRenderFrame().props, nextState);
+      }
 
       if (inLiveMp && mp && mpSnap?.isHost) {
         if (protoProp) {
@@ -195,45 +195,55 @@ export function HudConsole({
     [activeSession],
   );
 
+  const handleSelectPropTab = useCallback((activeProp: PropTabId) => {
+    setPropsState((prev) => {
+      const next = prev.activeProp === activeProp ? prev : { ...prev, activeProp };
+      propsStateRef.current = next;
+      return next;
+    });
+  }, []);
+
   const handleVerdictChoice = (choice: VerdictChoice) => {
     const winnerCode = choice === 'red-win' ? 1 : choice === 'blue-win' ? 2 : 0;
     setVerdictMenuOpen(false);
     dispatchRef('abort', undefined, winnerCode);
   };
 
-  const handleResetActiveProp = () => {
+  const handleResetActiveProp = useCallback(() => {
+    const cur = propsStateRef.current;
     handlePropCommand({
       type: 'resetDevice',
-      device: propsState.activeProp,
-      team: propsState.team,
+      device: cur.activeProp,
+      team: cur.team,
     });
     pushToast(
       'info',
-      `已复位${propsState.team === 'red' ? '红方' : '蓝方'}${PROP_TAB_LABELS[propsState.activeProp]}`,
+      `已复位${cur.team === 'red' ? '红方' : '蓝方'}${PROP_TAB_LABELS[cur.activeProp]}`,
       2400,
       'prop:reset',
     );
-  };
+  }, [handlePropCommand, pushToast]);
 
-  const handleResetAllProps = () => {
+  const handleResetAllProps = useCallback(() => {
     handlePropCommand({ type: 'resetAll' });
     pushToast('info', '已复位全部场地道具', 2400, 'prop:reset');
-  };
+  }, [handlePropCommand, pushToast]);
 
-  const handleLocateProp = () => {
+  const handleLocateProp = useCallback(() => {
+    const cur = propsStateRef.current;
     if (onLocateProp) {
-      onLocateProp(propsState.activeProp, propsState.team);
+      onLocateProp(cur.activeProp, cur.team);
     } else {
-      activeSession.locatePropCamera(propsState.activeProp, propsState.team);
+      activeSession.locatePropCamera(cur.activeProp, cur.team);
       useAppStore.getState().setCameraMode(5);
       pushToast(
         'info',
-        `已定位至${propsState.team === 'red' ? '红方' : '蓝方'}${PROP_TAB_LABELS[propsState.activeProp]}`,
+        `已定位至${cur.team === 'red' ? '红方' : '蓝方'}${PROP_TAB_LABELS[cur.activeProp]}`,
         2400,
         'prop:locate',
       );
     }
-  };
+  }, [activeSession, onLocateProp, pushToast]);
 
   const manualOverride = propsState.manualOverrideMask !== 0;
 
@@ -312,7 +322,7 @@ export function HudConsole({
       ) : (
         <ArenaPropsDebugger
           propsState={propsState}
-          onSelectPropTab={(activeProp) => setPropsState((prev) => ({ ...prev, activeProp }))}
+          onSelectPropTab={handleSelectPropTab}
           onSelectTeam={handleSelectTeam}
           onPropCommand={handlePropCommand}
           onLocateProp={handleLocateProp}

@@ -118,7 +118,10 @@ export function DesktopClientHoverTip({
       placement === 'left' || placement === 'right' ? 'bottom' : placement;
     const measuredW = tipRef.current?.offsetWidth || TIP_WIDTH;
     const measuredH = tipRef.current?.offsetHeight || TIP_EST_HEIGHT;
-    setCoords(computeAnchoredPos(rect, effectivePlacement, measuredW, measuredH));
+    const next = computeAnchoredPos(rect, effectivePlacement, measuredW, measuredH);
+    setCoords((prev) =>
+      prev && prev.left === next.left && prev.top === next.top ? prev : next,
+    );
   }, [placement]);
 
   const handleEnter = () => {
@@ -142,12 +145,26 @@ export function DesktopClientHoverTip({
 
   useEffect(() => {
     if (!open) return;
-    const onScrollOrResize = () => syncCoords();
-    window.addEventListener('resize', onScrollOrResize);
-    window.addEventListener('scroll', onScrollOrResize, true);
+    let rafId: number | null = null;
+    const scheduleSync = () => {
+      if (rafId !== null) return;
+      if (typeof requestAnimationFrame === 'function') {
+        rafId = requestAnimationFrame(() => {
+          rafId = null;
+          syncCoords();
+        });
+      } else {
+        syncCoords();
+      }
+    };
+    window.addEventListener('resize', scheduleSync, { passive: true });
+    window.addEventListener('scroll', scheduleSync, { passive: true, capture: true });
     return () => {
-      window.removeEventListener('resize', onScrollOrResize);
-      window.removeEventListener('scroll', onScrollOrResize, true);
+      if (rafId !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(rafId);
+      }
+      window.removeEventListener('resize', scheduleSync);
+      window.removeEventListener('scroll', scheduleSync, true);
     };
   }, [open, syncCoords]);
 

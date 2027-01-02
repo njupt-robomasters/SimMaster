@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import React, { useState } from 'react';
 import type { ArenaPropCommand } from '@/sim';
 import { TacticalNumberSlider } from '@/ui/common/TacticalNumberSlider';
 import {
@@ -42,7 +42,7 @@ const SPIN_OPTIONS: ReadonlyArray<{ value: SpinDirMode; label: string }> = [
  * 1:1 Native SimMaster five-prop arena debugger covering:
  * Outpost, Base, Power Rune, 6-DOF IK + 9-joint Tech Core, and Dart Station.
  */
-export function ArenaPropsDebugger({
+export const ArenaPropsDebugger = React.memo(function ArenaPropsDebugger({
   propsState,
   onSelectPropTab,
   onSelectTeam,
@@ -489,4 +489,4 @@ export function ArenaPropsDebugger({
       </div>
     </div>
   );
-}
+});

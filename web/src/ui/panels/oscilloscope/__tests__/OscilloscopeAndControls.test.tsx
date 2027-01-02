@@ -1499,20 +1499,21 @@ describe('Robot3dMarkerOverlay & 3D->2D Perspective Projection', () => {
 
     expect(container.querySelector('[data-robot-3d-marker-overlay]')).toBeNull();
 
-    // Toggle ONLY robot origin -> overlay mounts and renders RGB XYZ triad with X/Y/Z axis tips
+    // Toggle ONLY robot origin -> overlay mounts with Canvas2D (0 SVG lines) and RGB XYZ triad axis tips
     act(() => {
       toggleRobotOrigin();
     });
     expect(container.querySelector('[data-robot-3d-marker-overlay]')).toBeTruthy();
-    expect(container.querySelector('[data-marker-shape="origin"]')).toBeTruthy();
-    expect(container.querySelector('[data-origin-axis-tip="X"]')).toBeTruthy();
-    expect(container.querySelector('[data-origin-axis-tip="Y"]')).toBeTruthy();
-    expect(container.querySelector('[data-origin-axis-tip="Z"]')).toBeTruthy();
+    expect(container.querySelector('[data-robot-3d-marker-canvas]')).toBeTruthy();
+    expect(container.querySelectorAll('svg line')).toHaveLength(0);
+    const originCallout = container.querySelector('[data-marker-shape="origin"]');
+    expect(originCallout).toBeTruthy();
+    expect(originCallout?.getAttribute('data-origin-axis-tips')).toBe('X,Y,Z');
     expect(
       container.querySelector(`[data-marker-callout="${ROBOT_ORIGIN_MARKER_ID}"]`)?.textContent,
     ).toBe('机器人原点');
 
-    // Toggle industrial camera + MID-360 lidar + wheel motor -> renders all 3D shapes & sleek callouts
+    // Toggle industrial camera + MID-360 lidar + wheel motor -> renders all 3D shapes on Canvas2D (0 SVG <line>)
     act(() => {
       toggleMarker('sensor_fpv');
       toggleMarker('sensor_cam_aim');
@@ -1520,14 +1521,15 @@ describe('Robot3dMarkerOverlay & 3D->2D Perspective Projection', () => {
       toggleMarker('motor_left_wheel_joint');
     });
 
+    expect(container.querySelectorAll('svg line')).toHaveLength(0);
     const camGroup = container.querySelector('[data-marker-id="sensor_cam_aim"]');
     expect(camGroup?.getAttribute('data-marker-shape')).toBe('camera-fov');
     expect(camGroup?.getAttribute('data-camera-aspect')).toBe('1.333');
-    expect(camGroup?.querySelectorAll('line').length).toBeGreaterThanOrEqual(15);
+    expect(Number(camGroup?.getAttribute('data-line-count'))).toBeGreaterThanOrEqual(15);
 
     const lidarGroup = container.querySelector('[data-marker-id="sensor_lidar_lidar"]');
     expect(lidarGroup?.getAttribute('data-marker-shape')).toBe('lidar-360');
-    expect(lidarGroup?.querySelectorAll('line').length).toBeGreaterThan(100);
+    expect(Number(lidarGroup?.getAttribute('data-line-count'))).toBeGreaterThan(100);
 
     expect(
       container.querySelector('[data-marker-callout="sensor_cam_aim"]')?.textContent,

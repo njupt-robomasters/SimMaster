@@ -4,7 +4,7 @@ import { isHeavyId } from '@/sim/launcherSettings';
 import { supplyShortcutBlocked } from '@/ui/hud/overlays/supplyHotkeys';
 import { playerScreenMask } from '@/app/runtime/PlayerScreen';
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
-import { isMatchCountdown, MatchStage, type MatchSnapshot } from '@/contracts';
+import { isMatchCountdown, MatchStage, type ArenaId } from '@/contracts';
 import type { InputAdapterCallbacks } from '@/input';
 import { useAppStore, type AppStoreState } from '@/store';
 import type { SupplyModalMode } from '@/ui/hud/hudTypes';
@@ -18,9 +18,20 @@ type PanelShortcuts = Pick<InputAdapterCallbacks,
   'onOpenSettings' | 'onOpenPlayerSettings' | 'onOpenSupply' | 'onOpenRemoteExchange' | 'onOpenBuyRespawn'
 > & { onTouchSupply: () => void };
 
+export interface ArenaPanelsSnapshotMeta {
+  stage: MatchStage;
+  arenaId: ArenaId;
+  resetSequence: number;
+}
+
+export type ArenaPanelsPlayerContext = Pick<
+  PlayerView,
+  'isArenaScreen' | 'isSpectator' | 'selectedTeam' | 'selectedRobotId' | 'competitionBlocked' | 'countdownLocked'
+>;
+
 export function useArenaPanels(
-  snapshot: MatchSnapshot,
-  { isArenaScreen, isSpectator, selectedTeam, selectedRobotId, competitionBlocked, countdownLocked }: PlayerView,
+  snapshotMeta: ArenaPanelsSnapshotMeta,
+  { isArenaScreen, isSpectator, selectedTeam, selectedRobotId, competitionBlocked, countdownLocked }: ArenaPanelsPlayerContext,
   blockedByDialog: boolean,
   handheld = false,
 ) {
@@ -60,14 +71,16 @@ export function useArenaPanels(
   }, [isArenaScreen, handheld, overlayOpen, closePanels]);
 
   useEffect(() => {
-    if (isSpectator || snapshot.stage === MatchStage.Settlement || competitionBlocked || countdownLocked) {
+    if (isSpectator || snapshotMeta.stage === MatchStage.Settlement || competitionBlocked || countdownLocked) {
       setSupplyModal('none');
     } else {
       setSupplyModal((cur) => (cur === 'respawn' ? 'none' : cur));
     }
-  }, [isSpectator, snapshot.stage, competitionBlocked, countdownLocked]);
+  }, [isSpectator, snapshotMeta.stage, competitionBlocked, countdownLocked]);
 
-  useLayoutEffect(() => setSupplyModal('none'), [handheld, selectedTeam, selectedRobotId, snapshot.arenaId, snapshot.resetSequence]);
+  useLayoutEffect(() => setSupplyModal('none'), [
+    handheld, selectedTeam, selectedRobotId, snapshotMeta.arenaId, snapshotMeta.resetSequence,
+  ]);
 
   // The input adapter persists across screen and seat changes. Evaluate eligibility at keydown.
   const shortcuts = useMemo<PanelShortcuts>(() => {
