@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState, type PointerEvent, type WheelEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type PointerEvent, type WheelEvent } from 'react';
 import { DEFAULT_VT13_STATE, useAppStore } from '@/store';
 import type { Vt13ControlState } from '@/store/types';
 import { axisAt, centerAxis, SVG_HEIGHT, SVG_WIDTH, wheelValue, type Axis } from './remoteGeometry';
@@ -27,6 +27,24 @@ export function useVt13Input() {
   const momentary = useRef(new Set<ButtonKey>());
   const [latched, setLatched] = useState(UNLATCHED);
   const locks = useRef(latched);
+
+  // Reconcile local button latches whenever external resets (countdown, penalty, seat reset)
+  // clear vt13State buttons so left-clicking btn_Pause/Fn1/Fn2/Trigger never deadlocks.
+  useEffect(() => {
+    const cur = locks.current;
+    let changed = false;
+    const next: Latches = { ...cur };
+    for (const key of ['trigger', 'fn1', 'fn2', 'pause'] as const) {
+      if (cur[key] && !vt13State[key]) {
+        next[key] = false;
+        changed = true;
+      }
+    }
+    if (changed) {
+      locks.current = next;
+      setLatched(next);
+    }
+  }, [vt13State.trigger, vt13State.fn1, vt13State.fn2, vt13State.pause]);
 
   const setLatch = (key: keyof Latches, value: boolean) => {
     locks.current = { ...locks.current, [key]: value };

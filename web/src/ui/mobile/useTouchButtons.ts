@@ -136,10 +136,13 @@ export function useTouchButtons(adapter: InputAdapter, visible: boolean, profile
     const setToggled = isSpin ? setSpinToggled : setFoldToggled;
     return {
       active: isSpin ? spinToggled : foldToggled,
-      handlers: tapHandlers(() => setToggled((prev) => {
-        adapter.setTouchState({ [key]: !prev });
-        return !prev;
-      })),
+      handlers: tapHandlers(() => {
+        if (!adapter.canDriveRobot() || adapter.isSuspended()) return;
+        setToggled((prev) => {
+          adapter.setTouchState({ [key]: !prev });
+          return !prev;
+        });
+      }),
     };
   }
 
@@ -173,6 +176,7 @@ export function useTouchButtons(adapter: InputAdapter, visible: boolean, profile
   }
 
   function selectLegStance(value: LegStance) {
+    if (!adapter.canDriveRobot() || adapter.isSuspended()) return;
     setLegStance(value);
     adapter.setLegStance(value);
   }

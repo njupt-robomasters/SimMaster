@@ -7,7 +7,7 @@ import type { MultiplayerSessionBridge, RelayPool, UnifiedMultiplayerManager } f
 import type { LoadedRobotZipPackage, WebLocalSession } from '@/sim';
 import { useAppStore } from '@/store';
 import type { AppCommandBus, RobotCatalogEntry } from '@/store/types';
-import type { LocalEngineBridge } from './LocalEngineBridge';
+import { canSendVt13Remote, type LocalEngineBridge } from './LocalEngineBridge';
 import { buildPlayerCommands } from './commands/PlayerCommands';
 import { buildRefereeCommands } from './commands/RefereeCommands';
 import { buildRobotCommands } from './commands/RobotCommands';
@@ -64,8 +64,11 @@ function buildEngineAndHardwareCommands(
     restartMcuBoard: (boardId) => deps.engineBridge.restartMcuBoard(boardId),
     updateSensorsConfig: (patch) => deps.engineBridge.updateSensorsConfig(patch),
     onVt13Input: (vt) => {
-      const { cameraMode, selectedTeam } = useAppStore.getState();
-      if (selectedTeam !== 'spectator' && (cameraMode === 1 || cameraMode === 2)) deps.engineBridge.sendVt13Input(vt);
+      const st = useAppStore.getState();
+      if (!canSendVt13Remote(st)) return;
+      if (deps.engineBridge.isViewportVt13Bound?.()) return;
+      const isDrivingCam = st.cameraMode === 1 || st.cameraMode === 2;
+      deps.engineBridge.sendVt13Input(isDrivingCam ? vt : { ...vt, pressedKeys: {} });
     },
   };
 }

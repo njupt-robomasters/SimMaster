@@ -77,13 +77,19 @@ export function RefereeActionGrid({
             btn.id === 'pause-resume' && matchStage === MatchStage.Paused
               ? PAUSE_ACTIVE_STYLE
               : BUTTON_TONE_STYLES[btn.tone];
+          const pauseDisabled = btn.id === 'pause-resume' && matchStage === MatchStage.Settlement;
           return (
             <button
               key={btn.id}
               data-referee-command={btn.command}
               type="button"
+              disabled={pauseDisabled}
               onClick={() => onDispatch(btn.command, undefined, undefined, dynamicLabel)}
-              className="py-[6px] px-1.5 rounded-[3px] text-[12px] leading-tight font-bold cursor-pointer hover:brightness-110 active:brightness-95 transition whitespace-nowrap"
+              className={`py-[6px] px-1.5 rounded-[3px] text-[12px] leading-tight font-bold transition whitespace-nowrap ${
+                pauseDisabled
+                  ? 'opacity-45 cursor-not-allowed'
+                  : 'cursor-pointer hover:brightness-110 active:brightness-95'
+              }`}
               style={btnStyle}
             >
               {dynamicLabel}

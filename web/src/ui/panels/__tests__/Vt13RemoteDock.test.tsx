@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MatchStage, type MatchSnapshot } from '@/contracts';
 import { I18nProvider } from '@/i18n';
 import { InputAdapter } from '@/input';
 import { readEcuManifest } from '@/sim/ecuManifest';
@@ -417,5 +418,72 @@ describe('VT13 RemoteDock Auto-Display, Collapse Tab, Momentary/Latch & MCU Inpu
       expect(led.getAttribute('data-vt13-led-lit')).toBe('false');
       expect(led.getAttribute('fill')).toBe('#0c141d');
     }
+  });
+
+  it('reconciles latched btn_Pause on external resets, stays operable in cameras 3/4/5, hides collapsed tab in countdown/settlement, and ignores right-click header drag', async () => {
+    enableMcuCapabilities();
+    const st = useAppStore.getState();
+    st.setScreen('arena');
+    st.setSelectedTeam('red');
+    st.setSelectedRobotId(3);
+    st.setControlSource('mcu');
+    st.setCameraMode(3);
+    st.openOverlay('vt13');
+
+    const parentWheelSpy = vi.fn();
+    const container = await mount(
+      <div onWheel={parentWheelSpy}>
+        <Vt13Overlay />
+      </div>,
+    );
+
+    const pauseBtn = container.querySelector('[data-vt13-control="btn_Pause"]')!;
+    const dock = container.querySelector<HTMLElement>('[data-vt13-dock]')!;
+    const dragHandle = container.querySelector<HTMLElement>('[data-vt13-drag-handle]')!;
+
+    // Right-click latch btn_Pause in camera 3
+    firePointer(pauseBtn, 'pointerdown', { button: 2 });
+    expect(useAppStore.getState().vt13State.pause).toBe(true);
+    expect(pauseBtn.getAttribute('data-vt13-latched')).toBe('true');
+
+    // External reset clears vt13State.pause -> local latch must clear so left-click never deadlocks
+    act(() => {
+      useAppStore.getState().patchVt13State({ pause: false });
+    });
+    expect(pauseBtn.getAttribute('data-vt13-latched')).toBeNull();
+    firePointer(pauseBtn, 'pointerdown', { button: 0 });
+    expect(useAppStore.getState().vt13State.pause).toBe(true);
+    firePointer(pauseBtn, 'pointerup', { button: 0 });
+    expect(useAppStore.getState().vt13State.pause).toBe(false);
+
+    // Wheel on dock does not bubble to viewport; right-click on header handle does not drag dock
+    act(() => {
+      dock.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: 100 }));
+    });
+    expect(parentWheelSpy).not.toHaveBeenCalled();
+    firePointer(dragHandle, 'pointerdown', { button: 2, clientX: 200, clientY: 200 });
+    firePointer(window, 'pointermove', { button: 2, clientX: 350, clientY: 350 });
+    expect(dock.style.left).toBe('50%');
+
+    // Collapsing VT13 shows tab in cameras 3/4/5, but hides tab completely during Countdown5s & Settlement
+    click(container.querySelector('[data-vt13-collapse-btn]'));
+    expect(container.querySelector('[data-vt13-collapsed-tab]')).not.toBeNull();
+    const baseSnap: MatchSnapshot = {
+      sequence: 1, resetSequence: 1, arenaId: 'rmuc2027_7v7', stage: MatchStage.Countdown5s,
+      phaseRemainingSeconds: 5, elapsedSeconds: 0, redGold: 0, blueGold: 0, redBaseHp: 5000, blueBaseHp: 5000,
+      redOutpostHp: 1500, blueOutpostHp: 1500, redScore: 0, blueScore: 0, redControl: 0, blueControl: 0,
+      winnerTeam: 0, winReasonCode: 0, currentRound: 1, totalRounds: 1, robots: [], territories: [],
+      rune: {
+        angleRad: 0, direction: 1, redStage: 0, blueStage: 0, redLitMask: 0, blueLitMask: 0,
+        redRemainingSec: 0, blueRemainingSec: 0, isLarge: false, isStopped: true,
+      },
+      customUiGraphics: [], muzzleSpeedMps: 25,
+    };
+    act(() => { useAppStore.getState().setMatchSnapshot(baseSnap); });
+    expect(container.querySelector('[data-vt13-collapsed-tab]')).toBeNull();
+    act(() => { useAppStore.getState().setMatchSnapshot({ ...baseSnap, stage: MatchStage.Settlement }); });
+    expect(container.querySelector('[data-vt13-collapsed-tab]')).toBeNull();
+    act(() => { useAppStore.getState().setMatchSnapshot({ ...baseSnap, stage: MatchStage.InProgress }); });
+    expect(container.querySelector('[data-vt13-collapsed-tab]')).not.toBeNull();
   });
 });

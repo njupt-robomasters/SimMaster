@@ -126,6 +126,7 @@ export function useScopeWindow() {
   }, []);
 
   const startDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
     dragRef.current = {
       startX: event.clientX,
       startY: event.clientY,

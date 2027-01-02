@@ -110,7 +110,7 @@ export class ArenaViewportController {
     this.nowFn = deps.now ?? (() => (typeof performance !== 'undefined' ? performance.now() : Date.now()));
     const scope = new McuScopeBuffer();
     this.hud = new ViewportHud(this.runtime.session, scope);
-    this.mcu = new ViewportMcu(this.runtime, scope);
+    this.mcu = new ViewportMcu(this.runtime, scope, this.nowFn);
     this.camera = new IndustrialCamera(this.runtime);
     this.feedback = new GameplayFeedback(this.runtime, this.nowFn, callbacks.onArmorHit);
     this.scene = new ViewportScene(this.runtime, deps.backendFactory ?? createRenderBackendAsync, callbacks, this.camera);

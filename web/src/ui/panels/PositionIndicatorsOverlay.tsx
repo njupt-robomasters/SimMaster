@@ -177,6 +177,7 @@ export function PositionIndicatorsOverlay({
           <div
             className="flex-1 flex items-center gap-2 cursor-move pr-2"
             onPointerDown={(e) => {
+              if (e.button !== 0) return;
               dragRef.current = {
                 startX: e.clientX,
                 startY: e.clientY,
