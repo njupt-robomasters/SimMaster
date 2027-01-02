@@ -73,11 +73,6 @@ struct Reader {
 };
 } // namespace
 
-bool validAssetId(std::string_view id) {
-    return !id.empty() && id.size() <= 128 &&
-        id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") == std::string_view::npos;
-}
-
 const json::Value &required(const json::Value &obj, const char *key) {
     if (auto v = obj.find(key)) return *v;
     throw std::invalid_argument(std::string("Missing render field: ") + key);

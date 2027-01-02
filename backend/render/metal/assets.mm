@@ -86,19 +86,20 @@ struct Loader {
     bool exactIndexMatch = false;
     std::vector<FloorPrintPatchBounds> deckBounds;
     std::map<std::string, std::array<float, 3>> pivots;
-    bool outpost = false;
+    bool outpost = false, isVenue = false;
 
     explicit Loader(Assets &a) : assets(a) {}
 
     id<MTLTexture> texture(const cgltf_texture *tex) {
         auto img = resolveTextureImage(tex);
+        if (isVenue && tex && !img) throw std::runtime_error("Missing venue image: " + file.string());
         if (!img) return assets.white;
         auto &cached = textures[img];
         if (cached) return cached;
         if (img->buffer_view) {
             cached = image(assets, cgltf_buffer_view_data(img->buffer_view), img->buffer_view->size);
         } else if (img->uri) {
-            const auto path = resolveImageUriPath(assets.root, file.parent_path(), img->uri);
+            const auto path = resolveImageUriPath(isVenue ? file.parent_path() : assets.root, file.parent_path(), img->uri);
             if (!profile.isNull() && !isAssetPath(file.parent_path().parent_path(), path))
                 throw std::runtime_error("Robot texture outside package");
             const auto data = readBinary(path);
@@ -121,6 +122,14 @@ struct Loader {
         d.metallic = p.metallic_factor;
         if (p.base_color_texture.texture) d.albedo = texture(p.base_color_texture.texture);
         const std::string name = mat->name ? mat->name : "";
+        if (isVenue) {
+            float strength = d.emission.w;
+            d.venueExposure = venueAlbedoScale(name, strength);
+            d.emission.w = strength;
+            d.emissionMap = texture(mat->emissive_texture.texture);
+            d.transparent = mat->alpha_mode == cgltf_alpha_mode_blend;
+            return d;
+        }
         d.group = field(field(field(materials, "materials"), name.c_str()), "materialGroup").asString();
         if (!profile.isNull()) {
             if (const auto *rubber = rig::robotRubber(d.group)) {
@@ -172,20 +181,27 @@ struct Loader {
         }
         if (node->mesh) {
             if (!computeNormalMatrix(transform, normals)) throw std::runtime_error("Invalid GLB transform");
-            loadMesh(node->mesh, unsigned(std::max(current, 0)), rotor, transform, normals, false);
+            loadMesh(node->mesh, unsigned(std::max(current, 0)), rotor, transform, normals, false,
+                     isVenue ? venueLayers(node) : 0);
         }
         for (size_t i = 0; i < node->children_count; ++i) loadNode(node->children[i], current, rotor);
     }
 
-    void loadMesh(cgltf_mesh *mesh, unsigned bone, int rotor, const float *transform, const float *normals, bool module) {
+    void loadMesh(cgltf_mesh *mesh, unsigned bone, int rotor, const float *transform, const float *normals,
+                  bool module, unsigned layers = 0) {
         for (size_t i = 0; i < mesh->primitives_count; ++i) {
             auto &p = mesh->primitives[i];
+            const std::string material = p.material && p.material->name ? p.material->name : "";
+            if (isVenue && (!p.material || !p.material->has_pbr_metallic_roughness))
+                throw std::runtime_error("Missing venue PBR material");
+            if (isVenue && hiddenVenueMaterial(material)) continue;
             if (p.type != cgltf_primitive_type_triangles || !p.indices) throw std::runtime_error("Expected indexed triangles");
             auto pos = cgltf_find_accessor(&p, cgltf_attribute_type_position, 0);
             auto normal = cgltf_find_accessor(&p, cgltf_attribute_type_normal, 0);
             auto uv = cgltf_find_accessor(&p, cgltf_attribute_type_texcoord, 0);
             if (!pos || !normal) throw std::runtime_error("Missing positions or normals");
             Draw d = surface(p.material, bone, rotor);
+            if (isVenue) d.venueLayers = venueMaterialLayers(layers, material);
             if (module) {
                 d.group = p.material && p.material->name ? p.material->name : "";
                 if (d.group == "armor_screen") d.role = armor::Robot;
@@ -228,7 +244,6 @@ struct Loader {
                 }
             }
             d.first = uint32_t(indices.size());
-            const std::string material = p.material && p.material->name ? p.material->name : "";
             const auto &remove = field(field(deck, "remove"), material.c_str()).asArray();
             size_t range = 0;
             for (size_t k = 0; k + 2 < p.indices->count; k += 3) {
@@ -377,6 +392,7 @@ struct Loader {
 void Assets::load(const fs::path &path) {
     const auto dir = path.parent_path();
     root = dir.parent_path().parent_path();
+    arenaId = dir.filename().string();
     if (!white) {
         const uint8_t rgba[] = {255, 255, 255, 255};
         white = upload(*this, rgba, 1, 1, MTLPixelFormatRGBA8Unorm_sRGB);
@@ -386,7 +402,6 @@ void Assets::load(const fs::path &path) {
         armorAtlas = image(*this, png.data(), png.size(), false);
         armorModule = std::make_shared<armor::ModuleGeometry>(root);
     }
-    environment = radiance(*this, environmentPath(dir));
     const auto physics = dir / "physics/props.xml";
     assembly = fs::is_regular_file(physics) ? mjcf::load(physics) : mjcf::Assembly{};
     field = Loader(*this).load(path);
@@ -397,9 +412,20 @@ void Assets::load(const fs::path &path) {
         for (const auto &name : {"base", "energy", "core", "station", "outpost"})
             props.push_back(Loader(*this).load(dir / "props" / (std::string(name) + ".glb")));
     }
-    const auto stadium = root / "environments/default_studio/stadium.glb";
-    if (!venue.vertices && fs::is_regular_file(stadium)) venue = Loader(*this).load(stadium);
 }
+
+void Assets::selectVenue(const std::string &requested) {
+    const auto id = effectiveVenue(arenaId, requested);
+    if (venueId == id) return;
+    const auto files = venueFiles(root, id);
+    Loader loader(*this);
+    loader.isVenue = true;
+    Model next = files.geometry.empty() ? Model{} : loader.load(files.geometry);
+    environment = radiance(*this, files.environment);
+    venue = std::move(next);
+    venueId = id;
+}
+
 const Model *Assets::robot(const std::string &id) {
     if (auto it = robots.find(id); it != robots.end()) return &it->second;
     const auto folder = root / "robots" / id;

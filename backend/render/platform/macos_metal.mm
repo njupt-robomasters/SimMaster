@@ -32,7 +32,7 @@ int headless(const CliArgs &cli, const fs::path &root, IHostedRenderer &driver) 
     SessionSettings settings;
     auto &p = settings.primary;
     p.quality = Quality::preset(cli.tier);
-    p.stadium = cli.venue == 0;
+    if (!cli.venueId.empty()) p.venueId = cli.venueId;
     p.requestedRt = cli.rt < 0 ? 2 : cli.rt;
     p.apply(driver.capabilities());
     driver.configure(settings);

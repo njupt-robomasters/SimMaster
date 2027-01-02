@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "appVersion": "0.1.0",
-  "generatedAtIso": "2027-01-02T05:22:59.974Z",
+  "generatedAtIso": "2027-01-02T11:30:51.961Z",
   "maxSingleFileBytes": 20992740,
-  "totalBytes": 95821329,
+  "totalBytes": 99601808,
   "arenas": [
     {
       "id": "rmuc2027_7v7",
@@ -38,8 +38,15 @@
       "envPath": "environments/default_studio/env.hdr"
     },
     {
+      "id": "classic_studio",
+      "labelKey": "venue.classic_studio.label",
+      "assetPath": "environments/classic_studio/stadium.glb",
+      "envPath": "environments/classic_studio/env.hdr"
+    },
+    {
       "id": "none",
-      "labelKey": "venue.none.label"
+      "labelKey": "venue.none.label",
+      "envPath": "environments/default_studio/env.hdr"
     }
   ],
   "bundles": {
@@ -48,7 +55,7 @@
       "labelKey": "assetBundle.core",
       "stage": 0,
       "kind": "core",
-      "totalBytes": 1758204,
+      "totalBytes": 1758321,
       "fileCount": 25,
       "dependencies": []
     },
@@ -108,8 +115,7 @@
       "fileCount": 14,
       "dependencies": [
         "core",
-        "shared_arena_textures",
-        "venue_default_studio"
+        "shared_arena_textures"
       ]
     },
     "venue_default_studio": {
@@ -117,8 +123,31 @@
       "labelKey": "venue.default_studio.label",
       "stage": 1,
       "kind": "venue",
+      "totalBytes": 1664728,
+      "fileCount": 3,
+      "dependencies": [
+        "core",
+        "venue_none"
+      ]
+    },
+    "venue_classic_studio": {
+      "id": "venue_classic_studio",
+      "labelKey": "venue.classic_studio.label",
+      "stage": 1,
+      "kind": "venue",
       "totalBytes": 3326740,
       "fileCount": 12,
+      "dependencies": [
+        "core"
+      ]
+    },
+    "venue_none": {
+      "id": "venue_none",
+      "labelKey": "venue.none.label",
+      "stage": 1,
+      "kind": "venue",
+      "totalBytes": 2115634,
+      "fileCount": 1,
       "dependencies": [
         "core"
       ]
@@ -806,99 +835,126 @@
       "compression": "none"
     },
     {
-      "path": "environments/default_studio/concrete-color.webp",
+      "path": "environments/classic_studio/concrete-color.webp",
       "sizeBytes": 297602,
       "sha256": "e9fe61d0b0cab16539fd38a2a22008244e73738877555d2e14e8aec47644b17a",
       "contentType": "image/webp",
-      "bundleId": "venue_default_studio",
+      "bundleId": "venue_classic_studio",
       "stage": 1,
       "compression": "webp"
     },
     {
-      "path": "environments/default_studio/concrete-mr.webp",
+      "path": "environments/classic_studio/concrete-mr.webp",
       "sizeBytes": 4338,
       "sha256": "0787f5affad40de6b394d4e1da790756508e2a6ef9ecaa52e1ca4e7d98b7d637",
       "contentType": "image/webp",
-      "bundleId": "venue_default_studio",
+      "bundleId": "venue_classic_studio",
       "stage": 1,
       "compression": "webp"
     },
     {
-      "path": "environments/default_studio/concrete-normal.webp",
+      "path": "environments/classic_studio/concrete-normal.webp",
       "sizeBytes": 134870,
       "sha256": "dd976e938eeb456e963065efdbdf7a736eb590cb667b67209e9d102add9ee2e1",
       "contentType": "image/webp",
-      "bundleId": "venue_default_studio",
+      "bundleId": "venue_classic_studio",
       "stage": 1,
       "compression": "webp"
+    },
+    {
+      "path": "environments/classic_studio/env.hdr",
+      "sizeBytes": 2115634,
+      "sha256": "fbe4aca23a5d2736279d5c8a9c11a0e45157b9e99de37ef57c183fa71401ab8f",
+      "contentType": "image/vnd.radiance",
+      "bundleId": "venue_classic_studio",
+      "stage": 1,
+      "compression": "none"
+    },
+    {
+      "path": "environments/classic_studio/led-emission.png",
+      "sizeBytes": 76,
+      "sha256": "7d001f8fab18d1119fc5976ea2f716929d139013e9b4fcec48c9531b7ca4212c",
+      "contentType": "image/png",
+      "bundleId": "venue_classic_studio",
+      "stage": 1,
+      "compression": "none"
+    },
+    {
+      "path": "environments/classic_studio/metal-color.webp",
+      "sizeBytes": 33914,
+      "sha256": "5ad28766ceb942044a1c4ad9a48c15b0667b588b1a3968e1238ceda72f97b06f",
+      "contentType": "image/webp",
+      "bundleId": "venue_classic_studio",
+      "stage": 1,
+      "compression": "webp"
+    },
+    {
+      "path": "environments/classic_studio/metal-mr.webp",
+      "sizeBytes": 47550,
+      "sha256": "a7c5ef2d05116e6c0b637bf4153a3496764665999942f6f493fbb3f1b9633639",
+      "contentType": "image/webp",
+      "bundleId": "venue_classic_studio",
+      "stage": 1,
+      "compression": "webp"
+    },
+    {
+      "path": "environments/classic_studio/metal-normal.webp",
+      "sizeBytes": 17250,
+      "sha256": "8906df84ddee8ab7d104ba113151e8bfd4e6e488adc103db3f87e3d2a2fc8f9e",
+      "contentType": "image/webp",
+      "bundleId": "venue_classic_studio",
+      "stage": 1,
+      "compression": "webp"
+    },
+    {
+      "path": "environments/classic_studio/rubber-color.webp",
+      "sizeBytes": 5248,
+      "sha256": "ae23a6f28475e78013d9640938cb0c180f40df53014e9247c71199ff344391dc",
+      "contentType": "image/webp",
+      "bundleId": "venue_classic_studio",
+      "stage": 1,
+      "compression": "webp"
+    },
+    {
+      "path": "environments/classic_studio/rubber-mr.webp",
+      "sizeBytes": 4306,
+      "sha256": "c5a81933a89714c7f202bb07b0e37e81b99b6c227af916dabee6ceb7e9d0113c",
+      "contentType": "image/webp",
+      "bundleId": "venue_classic_studio",
+      "stage": 1,
+      "compression": "webp"
+    },
+    {
+      "path": "environments/classic_studio/rubber-normal.webp",
+      "sizeBytes": 333384,
+      "sha256": "cc9cf8147c4de27e87d1d96d8ff2aaafb745d89728bd26e3b42617e02ff48d8d",
+      "contentType": "image/webp",
+      "bundleId": "venue_classic_studio",
+      "stage": 1,
+      "compression": "webp"
+    },
+    {
+      "path": "environments/classic_studio/stadium.glb",
+      "sizeBytes": 332568,
+      "sha256": "59afefd57e28ff745afceab04a7d56f60002e0f593a560c55eeeffe9bf33eaa6",
+      "contentType": "model/gltf-binary",
+      "bundleId": "venue_classic_studio",
+      "stage": 1,
+      "compression": "meshopt+webp"
     },
     {
       "path": "environments/default_studio/env.hdr",
       "sizeBytes": 2115634,
       "sha256": "fbe4aca23a5d2736279d5c8a9c11a0e45157b9e99de37ef57c183fa71401ab8f",
       "contentType": "image/vnd.radiance",
-      "bundleId": "venue_default_studio",
+      "bundleId": "venue_none",
       "stage": 1,
       "compression": "none"
     },
     {
-      "path": "environments/default_studio/led-emission.png",
-      "sizeBytes": 76,
-      "sha256": "7d001f8fab18d1119fc5976ea2f716929d139013e9b4fcec48c9531b7ca4212c",
-      "contentType": "image/png",
-      "bundleId": "venue_default_studio",
-      "stage": 1,
-      "compression": "none"
-    },
-    {
-      "path": "environments/default_studio/metal-color.webp",
-      "sizeBytes": 33914,
-      "sha256": "5ad28766ceb942044a1c4ad9a48c15b0667b588b1a3968e1238ceda72f97b06f",
-      "contentType": "image/webp",
-      "bundleId": "venue_default_studio",
-      "stage": 1,
-      "compression": "webp"
-    },
-    {
-      "path": "environments/default_studio/metal-mr.webp",
-      "sizeBytes": 47550,
-      "sha256": "a7c5ef2d05116e6c0b637bf4153a3496764665999942f6f493fbb3f1b9633639",
-      "contentType": "image/webp",
-      "bundleId": "venue_default_studio",
-      "stage": 1,
-      "compression": "webp"
-    },
-    {
-      "path": "environments/default_studio/metal-normal.webp",
-      "sizeBytes": 17250,
-      "sha256": "8906df84ddee8ab7d104ba113151e8bfd4e6e488adc103db3f87e3d2a2fc8f9e",
-      "contentType": "image/webp",
-      "bundleId": "venue_default_studio",
-      "stage": 1,
-      "compression": "webp"
-    },
-    {
-      "path": "environments/default_studio/rubber-color.webp",
-      "sizeBytes": 5248,
-      "sha256": "ae23a6f28475e78013d9640938cb0c180f40df53014e9247c71199ff344391dc",
-      "contentType": "image/webp",
-      "bundleId": "venue_default_studio",
-      "stage": 1,
-      "compression": "webp"
-    },
-    {
-      "path": "environments/default_studio/rubber-mr.webp",
-      "sizeBytes": 4306,
-      "sha256": "c5a81933a89714c7f202bb07b0e37e81b99b6c227af916dabee6ceb7e9d0113c",
-      "contentType": "image/webp",
-      "bundleId": "venue_default_studio",
-      "stage": 1,
-      "compression": "webp"
-    },
-    {
-      "path": "environments/default_studio/rubber-normal.webp",
-      "sizeBytes": 333384,
-      "sha256": "cc9cf8147c4de27e87d1d96d8ff2aaafb745d89728bd26e3b42617e02ff48d8d",
+      "path": "environments/default_studio/seats.webp",
+      "sizeBytes": 6632,
+      "sha256": "34aaf633ad7e69bf99adde795832659b58bd0360aa5f760fd9f3e47dd1c33bef",
       "contentType": "image/webp",
       "bundleId": "venue_default_studio",
       "stage": 1,
@@ -906,17 +962,26 @@
     },
     {
       "path": "environments/default_studio/stadium.glb",
-      "sizeBytes": 332568,
-      "sha256": "59afefd57e28ff745afceab04a7d56f60002e0f593a560c55eeeffe9bf33eaa6",
+      "sizeBytes": 1243072,
+      "sha256": "57d58e61ba7124415fbe5940bcee66cc6c6d43bc244e991879ffcbc81e5a910b",
       "contentType": "model/gltf-binary",
       "bundleId": "venue_default_studio",
       "stage": 1,
       "compression": "meshopt+webp"
     },
     {
+      "path": "environments/default_studio/tournament.webp",
+      "sizeBytes": 415024,
+      "sha256": "3644e7c702285558856b53a891daf0f97c4e9d7e2a94befd8b764c69254cdaaa",
+      "contentType": "image/webp",
+      "bundleId": "venue_default_studio",
+      "stage": 1,
+      "compression": "webp"
+    },
+    {
       "path": "i18n/en-US.json",
-      "sizeBytes": 80394,
-      "sha256": "f9909207370c108e07973243f3c078679eee7610a94dc720530ad06435fbdadc",
+      "sizeBytes": 80448,
+      "sha256": "90c45e657a1e5557db46e170be8994acfb36abeb536c66091166212e738bfb9b",
       "contentType": "application/json",
       "bundleId": "core",
       "stage": 0,
@@ -933,8 +998,8 @@
     },
     {
       "path": "i18n/zh-CN.json",
-      "sizeBytes": 85145,
-      "sha256": "0fff76b7e071da53555b95948d47fa05ee8c469bf2633c38c364dcfb17758764",
+      "sizeBytes": 85208,
+      "sha256": "24b076c3228b186762c858fec77144a09760de27303daa1a4174a785d389fb68",
       "contentType": "application/json",
       "bundleId": "core",
       "stage": 0,

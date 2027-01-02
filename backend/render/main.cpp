@@ -60,7 +60,7 @@ int runStandaloneHeadless(const CliArgs &cli, const fs::path &assetsRoot,
         state.rays.ao = cli.rtAoSamples;
         state.rayCustom = true;
     }
-    state.venue = cli.venue;
+    if (!cli.venueId.empty()) state.venueId = cli.venueId;
     state.view = cli.view;
     state.camera = cli.camera;
     state.details = (cli.detailPanel == 1);
@@ -109,7 +109,7 @@ int runStandaloneHeadless(const CliArgs &cli, const fs::path &assetsRoot,
 
     const int totalFrames = cli.showUi ? 6 : 4;
     for (int f = 0; f < totalFrames; ++f) {
-        CameraProfile prof{state.preset, state.exposureMs, state.venue == 0, 0, 1.f, state.rays, state.imaging};
+        CameraProfile prof{state.preset, state.exposureMs, state.venueId, 0, 1.f, state.rays, state.imaging};
         auto rtv = targets.color->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET);
         auto dsv = targets.depth->GetDefaultView(TEXTURE_VIEW_DEPTH_STENCIL);
         scene->draw(rtv, dsv, w, h, camera, state.view, prof, props);
@@ -165,7 +165,7 @@ int runStandaloneWindowed(const CliArgs &cli, const fs::path &assetsRoot,
     }
     state.requestedRt = cli.rt >= 0 ? cli.rt : (hwRtSupported ? 2 : 0);
     state.rays = RaySettings::preset(state.requestedRt);
-    state.venue = cli.venue;
+    if (!cli.venueId.empty()) state.venueId = cli.venueId;
     state.view = cli.view;
     state.camera = cli.camera;
     state.details = (cli.detailPanel == 1);
@@ -280,7 +280,7 @@ int runStandaloneWindowed(const CliArgs &cli, const fs::path &assetsRoot,
             targets.ensure(g, rw, rh, false);
             scene->resetHistory();
             if (needsWarmup) {
-                scene->warmup(rw, rh, hwRtSupported);
+                scene->warmup(rw, rh, hwRtSupported, state.venueId);
                 needsWarmup = false;
             }
             updateTitle();
@@ -348,7 +348,7 @@ int runStandaloneWindowed(const CliArgs &cli, const fs::path &assetsRoot,
         if (in.dx || in.dy || in.w || in.a || in.s || in.d || in.rise || in.descend) state.camera = 0;
         props.advance(std::min(dt, .12f));
 
-        CameraProfile prof{state.preset, state.exposureMs, state.venue == 0, 0, 1.f, state.rays, state.imaging};
+        CameraProfile prof{state.preset, state.exposureMs, state.venueId, 0, 1.f, state.rays, state.imaging};
         auto rtv = targets.color->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET);
         auto dsv = targets.depth->GetDefaultView(TEXTURE_VIEW_DEPTH_STENCIL);
         const auto drawStart = Clock::now();

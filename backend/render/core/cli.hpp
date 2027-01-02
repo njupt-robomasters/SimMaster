@@ -32,7 +32,7 @@ struct CliArgs {
     int rt = -1; // -1 = auto
     int camera = 1;
     int view = 1;
-    int venue = 0;
+    std::string venueId;
     int preset = 0;
     int detailPanel = 0; // 1=quality, 2=ray, 3=imaging
     int hintPreview = 0;

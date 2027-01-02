@@ -31,7 +31,7 @@ void Scene::Impl::drawParts(const std::vector<Primitive> &parts, const std::vect
     if (!bindings) ctx->CommitShaderResources(pass.resources, kTransition);
     unsigned lastMat = ~0u;
     for (const auto &pr : parts) {
-        if (!stadium && pr.venue) continue;
+        if (pr.venueLayers & hiddenVenueLayers) continue;
         if (skipCutout && srcMats[pr.material].alphaCutout) continue;
         const unsigned group = unsigned(srcMats[pr.material].animation[0]);
         if (&pass != &shadowPass && outside(pr, priorPropTransforms[group])) continue;
@@ -95,20 +95,19 @@ void Scene::Impl::draw(ITextureView *target, ITextureView *depth, unsigned w, un
     auto profEnd = [&](unsigned p) {
         if (recordProf && profUsed[pSlot][p]) ctx->EndQuery(profQueries[pSlot][p]);
     };
-    const bool effectiveStadium = optics.stadium && arena.hasVenue;
-    if (stadium != effectiveStadium) {
-        stadium = effectiveStadium;
-        fixedShadow.Release();
-        shadowReady = false;
-        sequence = 0;
-        history = false;
-    }
+    const bool hasVenue = shared.venue.loaded();
     Frame f{};
     if (const auto *pose = sensor ? sensor : cam.pose) {
         const auto vector = [](const auto &v) -> Vec { return {v[0], v[1], v[2], 0.f}; };
         f.now = {vector(pose->eye), vector(pose->right), vector(pose->up), vector(pose->forward)};
     } else {
         f.now = cameraPose(cam);
+    }
+    const auto mask = render::hiddenVenueLayers(f.now.eye[0], f.now.eye[1], f.now.eye[2], f.now.forward[0]);
+    if (mask != hiddenVenueLayers && hasVenue) {
+        hiddenVenueLayers = mask;
+        history = false;
+        sequence = 0;
     }
     f.previous = history ? prior : f.now;
     const bool calibrated = sensor || optics.preset == 2;
@@ -132,7 +131,7 @@ void Scene::Impl::draw(ITextureView *target, ITextureView *depth, unsigned w, un
     const auto &raysCfg = optics.rays;
     const auto [shutterMs, gain] = optics.exposure();
     f.optics = {shutterMs * gain / 3000.f,
-                image.bloom ? image.strength : 0.f, image.gamma, float(stadium)};
+                image.bloom ? image.strength : 0.f, image.gamma, float(hasVenue)};
     f.rayCount = {float(raysCfg.shadow), float(raysCfg.ao), float(raysCfg.reflections), raysCfg.cutoff};
     f.rayMix = {float(raysCfg.denoise), raysCfg.gi ? raysCfg.bounce : 0.f, raysCfg.spill, raysCfg.history};
     f.colorGrade = {image.temperature, image.contrast, image.saturation, image.tint};
@@ -199,7 +198,7 @@ void Scene::Impl::draw(ITextureView *target, ITextureView *depth, unsigned w, un
                                bool skipCutout = false) {
         bindMesh(arena.vertices, arena.indices);
         drawParts(arena.draws, arena.materials, pass, &arenaBinds, skipCutout);
-        if (arena.hasVenue && shared.venue.loaded) {
+        if (hasVenue) {
             bindMesh(shared.venue.vertices, shared.venue.indices);
             drawParts(shared.venue.draws, shared.venue.materials, pass, &venueBinds);
         }
@@ -318,7 +317,7 @@ void Scene::Impl::draw(ITextureView *target, ITextureView *depth, unsigned w, un
     ITextureView *activeDepth = reuseGeometry ? sceneDepth : multisampleDepth->GetDefaultView(TEXTURE_VIEW_DEPTH_STENCIL);
     if (rt >= 2) {
         ctx->SetRenderTargets(0, nullptr, nullptr, kTransition);
-        accel->refit(ctx, transforms, stadium, frameRobotBlas);
+        accel->refit(ctx, transforms, frameRobotBlas);
         if (!trace.resources || !filters[slot].resources || !compactLights.resources) bindRayComputeResources();
         profBegin(1);
         dispatchBound(compactLights, 64, 64);
@@ -328,7 +327,7 @@ void Scene::Impl::draw(ITextureView *target, ITextureView *depth, unsigned w, un
         dispatchBound(filters[slot], rtWidth, rtHeight);
         profEnd(2);
     }
-    if (!stadium) {
+    if (!hasVenue) {
         ensureStudioFloor();
         fullscreen(studioFloor, color);
     }
@@ -351,8 +350,8 @@ void Scene::Impl::draw(ITextureView *target, ITextureView *depth, unsigned w, un
         ensureForwardPass(forward);
         ctx->SetRenderTargets(1, &color, activeDepth, kTransition);
         setViewport(width, height);
-        const float dark[] = {.035f, .04f, .045f, 1.f};
-        if (stadium) ctx->ClearRenderTarget(color, dark, kTransition);
+        const float dark[] = {.003f, .004f, .005f, 1.f};
+        if (hasVenue) ctx->ClearRenderTarget(color, dark, kTransition);
         drawOpaqueWorld(forward, active->bindings.cadMaterials, venueBindings.cadMaterials, robotBindings.cadMaterials, useA2cCutouts);
         if (useA2cCutouts) {
             if (!forwardCutout.pipeline)
@@ -363,8 +362,8 @@ void Scene::Impl::draw(ITextureView *target, ITextureView *depth, unsigned w, un
     } else {
         ctx->SetRenderTargets(1, &color, activeDepth, kTransition);
         setViewport(width, height);
-        const float clear[] = {4.f, 5.6f, 8.f, 1.f};
-        if (stadium) ctx->ClearRenderTarget(color, clear, kTransition);
+        const float clear[] = {.8f, .8f, .9f, 1.f};
+        if (hasVenue) ctx->ClearRenderTarget(color, clear, kTransition);
         if (reuseGeometry) {
             if (rt >= 2) {
                 if (!deferred[slot].resources) bindTraceInputs();
@@ -403,7 +402,7 @@ void Scene::Impl::draw(ITextureView *target, ITextureView *depth, unsigned w, un
     }
     if (restingCount) drawProjectiles(color, activeDepth, true);
     profEnd(4);
-    const bool hasVenueTransp = arena.hasVenue && shared.venue.loaded && !shared.venue.transparentDraws.empty();
+    const bool hasVenueTransp = !shared.venue.transparentDraws.empty();
     if (!arena.transparentDraws.empty() || hasVenueTransp || !frameRobotTransparentDraws.empty() || !projectiles.empty()) {
         profBegin(5);
         ctx->SetRenderTargets(1, &color, activeDepth, kTransition);

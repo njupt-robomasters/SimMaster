@@ -158,7 +158,8 @@ void propMaterial(Material &m, const Draw &d, const PropState &p) {
 }
 } // namespace
 
-Constants cameraConstants(const CameraState &camera, const ViewSettings &settings, const Surface &out, bool sensor) {
+Constants cameraConstants(const CameraState &camera, const ViewSettings &settings, const Surface &out,
+                          bool sensor, bool hasVenue) {
     const auto &v = camera.view;
     const float focal = 1.f / std::tan(camera.fov * .00872664626f);
     const auto &i = settings.imaging;
@@ -170,27 +171,30 @@ Constants cameraConstants(const CameraState &camera, const ViewSettings &setting
             {exposure,i.contrast,i.saturation,1.f/i.gamma},
             {i.temperature,i.tint,i.threshold,i.bloom && !sensor ? i.strength : 0.f},
             {1.f/out.width,1.f/out.height,float(settings.quality.shadow),shutter * .001f},
-            {float(sensor || settings.preset == 2),float(settings.preset),float(settings.stadium),0}};
+            {float(sensor || settings.preset == 2),float(settings.preset),float(hasVenue),0}};
 }
 
 void encodeScene(id<MTLRenderCommandEncoder> e, Assets &assets, const FrameState &frame,
-                 const ViewSettings &settings, bool shadowMap, const std::string &hidden,
+                 const IndustrialView *view,
                  id<MTLRenderPipelineState> glass, id<MTLDepthStencilState> translucent) {
+    const bool shadowMap = !view;
+    const auto hiddenLayers = view ? hiddenVenueLayers(view->eye[0], view->eye[1], view->eye[2], view->forward[0]) : 0;
     if (!shadowMap) [e setFragmentTexture:assets.environment atIndex:3];
     const auto poses = assets.assembly.transforms(frame.props);
-    auto draw = [&](const Model &model, bool isProp, bool isVenue, const RobotRenderState *robot, bool sleeve = false) {
+    auto draw = [&](const Model &model, bool isProp, const RobotRenderState *robot, bool blend = false) {
         if (!model.vertices) return;
         [e setVertexBuffer:model.vertices offset:0 atIndex:0];
         if (!shadowMap) [e setFragmentTexture:model.atlas atIndex:1];
         std::vector<Mat> matrices;
         if (robot) matrices = pose(model,*robot);
         for (const auto &d : model.draws) {
-            if ((d.role == 10) != sleeve) continue;
-            if (robot && (hidden.empty() ? robot->hidePitchInFpv : robot->id == hidden) && model.bones[d.joint].hideInFpv) continue;
+            if ((d.role == 10 || d.transparent) != blend || (d.venueLayers & hiddenLayers)) continue;
+            if (robot && (!view || view->owner.empty() ? robot->hidePitchInFpv : robot->id == view->owner) &&
+                model.bones[d.joint].hideInFpv) continue;
             const bool cutout = d.group == "net" || d.group == "dart";
             if (shadowMap && (d.paint.x || cutout)) continue;
             Material m{matrix_identity_float4x4,d.color,d.emission,d.paint,
-                       {d.roughness,d.metallic,float(cutout),float(isVenue)},{0,-1,0,0}};
+                       {d.roughness,d.metallic,float(cutout),d.venueExposure},{0,-1,0,0}};
             if (isProp) {
                 m.model = jointPose(poses[d.joint]);
                 propMaterial(m, d, frame.props);
@@ -201,25 +205,27 @@ void encodeScene(id<MTLRenderCommandEncoder> e, Assets &assets, const FrameState
             [e setVertexBytes:&m length:sizeof(m) atIndex:2];
             if (!shadowMap) {
                 [e setFragmentTexture:d.albedo atIndex:0];
+                if (d.emissionMap) [e setFragmentTexture:d.emissionMap atIndex:1];
                 [e setFragmentBytes:&m length:sizeof(m) atIndex:2];
             }
             [e drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:d.count indexType:MTLIndexTypeUInt32
                          indexBuffer:model.indices indexBufferOffset:d.first * sizeof(uint32_t)];
         }
     };
-    draw(assets.field,false,false,nullptr);
-    for (const auto &prop : assets.props) draw(prop,true,false,nullptr);
+    draw(assets.field,false,nullptr);
+    for (const auto &prop : assets.props) draw(prop,true,nullptr);
     for (const auto &r : frame.robots) {
         if (!r.visible) continue;
-        if (const auto *model = assets.robot(r.profileId)) draw(*model,false,false,&r);
+        if (const auto *model = assets.robot(r.profileId)) draw(*model,false,&r);
     }
     if (!shadowMap) {
-        draw(assets.perimeter,false,false,nullptr);
-        if (settings.stadium) draw(assets.venue,false,true,nullptr);
-        if (glass && !assets.props.empty()) {
+        draw(assets.perimeter,false,nullptr);
+        draw(assets.venue,false,nullptr);
+        if (glass) {
             [e setRenderPipelineState:glass];
             [e setDepthStencilState:translucent];
-            for (const auto &prop : assets.props) draw(prop,true,false,nullptr,true);
+            draw(assets.venue,false,nullptr,true);
+            for (const auto &prop : assets.props) draw(prop,true,nullptr,true);
         }
     }
 }

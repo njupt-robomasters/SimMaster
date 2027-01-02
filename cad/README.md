@@ -26,10 +26,14 @@ python -m pip install -r cad/scripts/requirements.txt
 python cad/scripts/build.py --arena all --steps 1,2,3
 python cad/scripts/build.py --arena 1v1 --steps 1 --export-patched-step
 python cad/scripts/build.py --arena lab_flat --steps 3
+python cad/scripts/build.py --venues --assets-dir tmp/venues/assets
+node scripts/assets/build-assets.mjs --src tmp/venues/assets
 python cad/scripts/build.py --robot wheel_leg --robot-source <source-directory>
 ```
 
 - `--arena` 支持 `7v7`、`3v3`、`1v1`、`lab_flat` 或 `all`。使用 `--assets-dir` 指定输出素材根目录，默认 `assets/`。
+- `--venues` 可独立重建两座场馆。经典演播厅使用现有赛场公共贴图的副本。春茧由 `lib/spring_cocoon.py` 组织看台、场边、吊装与程序化图集，各层在 glTF 内按材质合批。两馆各自保存一份对齐 5×3 顶灯阵的 HDR。
+- 默认沿用仓库随附的 `tournament.webp`。重绘赛事图集时运行 `python cad/scripts/build.py --venues --assets-dir tmp/venues/assets --brand-dir "<品牌视觉目录>/Logo图"`，离线读取原版 RoboMaster 标识 `gray_1.png`、`gray_2.png`、`gray_4.png` 的透明通道。雷达基座及出入口见 2027 超级对抗赛规则手册 V1.1.0 §4.2.5 图 4-18、4-19，未标注的梯级尺寸按图估算。
 - `--export-patched-step` 额外写出可供 CAD 软件检视的修补图纸，默认落入本地 `cad/patched/` 和其 `props/` 子目录。使用 `--cad-dir` 可切换输出根目录。
 - `--robot` 通过 `lib/robots.py` 按 `assets/robots/<profileId>/robot.json` 导入模型。输入结构和投稿要求见[机器人包指南](../docs/robot-package-guide.md)。
 - 指定 `--assets-dir tmp/robot-export/assets` 可导出独立车体，默认省略 `local/`。需要本机扩展时加 `--include-local`，复制电控清单、声明的 ELF、器件库与已登记的算法资源。请使用不含旧扩展的输出目录。原地重建模型保留原有扩展。
@@ -69,7 +73,7 @@ python -m cad.scripts.lib.robot_cables assets/robots/tunnel_sentry \
 1. `lib/step_import.py` 读取 STEP、去图层、构建 XCAF 场景，保护装甲、灯带、关节和外露件，剔除遮蔽紧固件。7V7 校验上表中的原始文件摘要。
 2. `lib/occt_gltf.py` 使用 OCCT 剖分和 NURBS 解析法线。 `lib/arenas.py` 导出赛场与围网，`lib/environment.py` 从校验过的 ambientCG 素材生成共享 PBR 贴图，导出场馆和环境光。`lib/props.py` 修补结构、切分运动部件并导出 5 份 GLB 与 `assets/arenas/rmuc2027_7v7/physics/props.xml`。单跑第 2 步会自动完成内存导入。
 3. `lib/derived.py` 生成小地图及四赛场碰撞模型。7V7 的 `mujoco.xml` 通过标准 `<include file="props.xml"/>` 引入道具。`lib/floor_print.py` 由 `field.glb` 生成 7V7 各层画线承载面 `floor-print.json` 及覆盖率和边缘距离图 `floor-print.png`。更新场地后用 `--arena 7v7 --steps 3` 同步重建。联赛小地图依赖第 2 步产生的分区数据，重建时使用 `--steps 2,3`。
-4. STEP 产出原始 GLB 后，在仓库根目录运行 `pnpm run assets:build`，执行 Meshopt 量化和 WebP 纹理压缩。管线从 `assets/manifest.json` 读取赛场和场馆目录，在临时目录验证模型引用、大小与摘要后更新资产。独立 CAD 输出可运行 `node scripts/assets/build-assets.mjs --src <目录>`，管线将缺少根清单的导出目录叠加到已有资产。赛场共享纹理位于 `arenas/shared/`，场馆模型与纹理均位于 `environments/default_studio/`。
+4. STEP 产出原始 GLB 后，在仓库根目录运行 `pnpm run assets:build`，执行 Meshopt 和 WebP 压缩。管线从 `assets/manifest.json` 读取赛场目录，从 `scripts/assets/asset-pipeline.config.json` 读取场馆目录，在临时目录验证模型引用、大小与摘要后更新资产。独立 CAD 输出可运行 `node scripts/assets/build-assets.mjs --src <目录>`，管线将缺少根清单的导出目录叠加到已有资产。赛场共享纹理位于 `arenas/shared/`，场馆模型与纹理位于各自的 `environments/<id>/`。
 
 7V7 V1.1.0 在 XCAF 中展开为 496 个节点、30 种颜色和 10 个道具定义。红蓝宽台阶分别挂于公路与根节点。两种台阶的涵道和防护网参与显示，碰撞采用覆盖整段的连续行车平面。堡垒五处外围角标由六片丝印组成，导出时将跨坡脊的角标镜像到靠近基地的一角。基地护盾的浮雕高约 4.82 mm，烘焙时与其下方 PVC 配对。
 

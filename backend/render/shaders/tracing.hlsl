@@ -201,7 +201,8 @@ float3 hemisphere(float3 n,float2 u) {
     uint gW,gH; DepthZ.GetDimensions(gW,gH);
     uint2 gpx=(gW==w && gH==h) ? px : clamp(uint2(floor((float2(px)+.5)/float2(w,h)*float2(gW,gH))), uint2(0,0), uint2(gW-1,gH-1));
     float z=DepthZ[gpx];
-    if(z<=0) { Result[px]=1; Specular[px]=0; Diffuse[px]=0; return; }
+    float surface = Glow[gpx].w;
+    if(z<=0 || (surface < 0. && surface > -1.)) { Result[px]=1; Specular[px]=0; Diffuse[px]=0; return; }
     // Reconstruct ray from the exact G-Buffer sample center to prevent grazing-angle self-shadowing when rtSize != gbufSize.
     float2 gUv=(float2(gpx)+.5)/float2(gW,gH);
     float2 xy=(gUv*float2(2,-2)+float2(-1,1))/lens.xy;
@@ -249,7 +250,7 @@ float3 hemisphere(float3 n,float2 u) {
     float matte=smoothstep(.55,.78,nr.w)*(1-smoothstep(.05,.25,metal));
     // The primary PVC lobe is resolved once from the planar pass. Keep AO, GI
     // and area-light spill, including the shadow rays for the latter.
-    if (renderClockSec.z > .5 && n.y > .96 && Glow[gpx].w == 2.) matte=1.;
+    if (renderClockSec.z > .5 && n.y > .96 && surface == 2.) matte=1.;
     uint rays=uint(rayCount.z);
     if(matte<.999 && nr.w<=rayCount.w && rays>0) {
         for (uint k=0;k<rays;k++) {

@@ -137,9 +137,13 @@ fragment half4 shade(Varying v [[stage_in]],
     // Filter the link-local normal before the two-sided flip to avoid white CAD edges.
     rough = clamp(filteredRoughness(rough,dfdx(n),dfdy(n)),.07f,1.f);
     if (dot(n,eye) < 0) n = -n;
-    float visibility = c.dimensions.z > 0 && s.pbr.w < .5f ? shadowFactor(v.world + n * .002f,shadows) : 1.f;
+    if (s.pbr.w > 0.f) {
+        float3 emission = s.emission.rgb * s.emission.w * float3(paint.sample(tex,v.uv).rgb);
+        return half4(half3(venueRadiance(n,eye,albedo.rgb,rough,metalness,emission,s.pbr.w)),1.h);
+    }
+    float visibility = c.dimensions.z > 0 ? shadowFactor(v.world + n * .002f,shadows) : 1.f;
 #if RENDER_METAL_RAY
-    if (s.pbr.w < .5f && n.y > -.1f) {
+    if (n.y > -.1f) {
         ray test;
         test.origin = v.world + n * .002f;
         test.direction = normalize(float3(.015f,1.f,.021f));
@@ -168,7 +172,6 @@ fragment half4 shade(Varying v [[stage_in]],
         float wrap = saturate(.5f+.5f*dot(n,normalize(float3(-.6f,.36f,.7f))));
         light += albedo.rgb*(1.f-metalness)*float3(.24f,.27f,.31f)*wrap;
     }
-    if (s.pbr.w > .5f) light *= .035f;
     float3 emission = s.emission.rgb * s.emission.w;
     uint role = uint(s.tower.x);
     if (role == 2u || role == 3u || role == 16u) {
@@ -204,7 +207,14 @@ fragment half4 shade(Varying v [[stage_in]],
 
 // The inner light column writes depth. Composite the transparent wall last so
 // it transmits both that column and the moving links visible through it.
-fragment half4 crystal(Varying v [[stage_in]], constant Camera &c [[buffer(1)]], constant Surface &s [[buffer(2)]]) {
+fragment half4 crystal(Varying v [[stage_in]], constant Camera &c [[buffer(1)]], constant Surface &s [[buffer(2)]],
+                       texture2d<half> baseMap [[texture(0)]], texture2d<half> emissionMap [[texture(1)]]) {
+    if (s.pbr.w > 0.f) {
+        constexpr sampler tex(coord::normalized,address::repeat,filter::linear,mip_filter::linear);
+        float4 glass = s.color * float4(baseMap.sample(tex,v.uv));
+        float3 emission = s.emission.rgb * s.emission.w * float3(emissionMap.sample(tex,v.uv).rgb);
+        return half4(half3(venueFill(glass.rgb,s.pbr.w) + emission),half(glass.a));
+    }
     float3 n = normalize(v.normal), eye = normalize(c.eye.xyz-v.world);
     float facing = dot(n,eye);
     if (facing <= 0.f) discard_fragment();

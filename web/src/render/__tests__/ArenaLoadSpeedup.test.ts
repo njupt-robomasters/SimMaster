@@ -1083,6 +1083,11 @@ describe('Task 2 Forensic Bottlenecks: Meshopt Workers, Zero-Scan Bounds + LRU-2
     expect(await env3.waitForInitialHdrReady(100)).toBe(false);
     expect(pmremFail.fromScene).toHaveBeenCalledTimes(1);
     expect(scene3.environment).toBe(procTex);
+    // Another venue can supply the same probe after a transient failure.
+    vi.mocked(failingLoader.loadHdr).mockResolvedValueOnce(hdrData);
+    env3.initEnvironment(pmremFail);
+    expect(await env3.waitForInitialHdrReady(100)).toBe(true);
+    expect(scene3.environment).toBe(hdrTex);
     env3.dispose();
 
     hdrData.dispose();

@@ -29,6 +29,22 @@ function button(host: HTMLElement, label: string) {
 }
 
 describe('Quick graphics controls', () => {
+  it('uses the active venue catalog in both languages and applies each selection immediately', async () => {
+    const panel = <QuickGraphicsPopover onClose={vi.fn()} />;
+    const host = await mount(panel);
+    expect(button(host, '默认体育馆（春茧）').getAttribute('aria-selected')).toBe('true');
+    await click(button(host, '经典演播厅'));
+    expect(store().venueId).toBe('classic_studio');
+    await mount(panel, 'en-US');
+    expect(button(host, 'Classic Studio').getAttribute('aria-selected')).toBe('true');
+    await click(button(host, 'No Venue'));
+    expect(store().venueId).toBe('none');
+    await click(button(host, 'Spring Cocoon'));
+    expect(store().venueId).toBe('default_studio');
+    act(() => store().setVenueCatalog(store().venueCatalog.filter(venue => venue.id !== 'classic_studio')));
+    expect(button(host, 'Classic Studio')).toBeUndefined();
+  });
+
   it('updates live load without rebuilding backend options or closing preset details', async () => {
     const options = vi.spyOn(presets, 'getRenderBackendOptions');
     const host = await mount(<QuickGraphicsPopover onClose={vi.fn()} />);

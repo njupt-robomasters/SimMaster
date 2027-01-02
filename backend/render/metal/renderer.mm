@@ -195,7 +195,7 @@ class MetalRenderer final : public IHostedRenderer {
         auto encoder = [command renderCommandEncoderWithDescriptor:desc];
         [encoder setRenderPipelineState:shadow];
         [encoder setDepthStencilState:depthState];
-        if (settings.primary.quality.shadow) encodeScene(encoder,assets,frame,settings.primary,true,"");
+        if (settings.primary.quality.shadow) encodeScene(encoder,assets,frame,nullptr);
         [encoder endEncoding];
     }
 
@@ -204,7 +204,7 @@ class MetalRenderer final : public IHostedRenderer {
         const bool industrial = aux || (settings.preview && frame.sensor);
         const auto &cfg = aux ? settings.sensor : settings.primary;
         const auto &camera = industrial ? *frame.sensor : frame.main;
-        const auto constants = cameraConstants(camera,cfg,out,industrial);
+        const auto constants = cameraConstants(camera,cfg,out,industrial,assets.venue.vertices != nil);
         unsigned samples = cfg.quality.samples;
         if (![assets.device supportsTextureSampleCount:samples]) samples = 1;
         targets.ensure(assets.device, out.width, out.height, samples);
@@ -228,7 +228,7 @@ class MetalRenderer final : public IHostedRenderer {
         [e setFragmentBytes:&constants length:sizeof(constants) atIndex:1];
         [e setFragmentTexture:shadowMap atIndex:2];
         if (rays) [e setFragmentAccelerationStructure:bvh atBufferIndex:3];
-        encodeScene(e,assets,frame,cfg,false,camera.view.owner,passes.glass,translucent);
+        encodeScene(e,assets,frame,&camera.view,passes.glass,translucent);
         [e setDepthStencilState:depthState];
         [e setRenderPipelineState:passes.shot];
         shots.draw(e,frame,translucent);
@@ -309,6 +309,7 @@ class MetalRenderer final : public IHostedRenderer {
     bool viewportInFlight() const override { return primary.slots[1 - primary.current].command != nil; }
     void draw(const FrameState &frame, const Surface &main, const Surface &aux) override {
         @autoreleasepool {
+            assets.selectVenue(settings.primary.venueId);
             auto &target = main.sink ? primary : sensor;
             target.slots[target.current].drain(target.row,true);
             auto &shots = projectiles[(main.sink ? 0 : 2)+target.current];

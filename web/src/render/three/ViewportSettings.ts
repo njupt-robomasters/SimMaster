@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { measureLogicalViewportSize } from '@/app/PhoneViewport';
 import type { RenderCameraPose, RenderQualityConfig } from '@/contracts';
 import { mujocoCameraToThree } from '../CoordinateTransform';
+import { selectVenueLayers } from '../scene/VenueLayers';
 import type { WebGlPost } from '../WebGlPostPipeline';
 import type { UnifiedRenderer } from './ThreeDevice';
 
@@ -16,6 +17,7 @@ export function copyQuality(quality: RenderQualityConfig): RenderQualityConfig {
 /** Keep the sky dome and lab horizon visible for the shorter first-person and chase lenses. */
 export function positionCamera(pose: RenderCameraPose, camera: THREE.PerspectiveCamera): void {
   mujocoCameraToThree(pose, camera);
+  selectVenueLayers(camera);
   if (camera.far < 240) {
     camera.far = 240;
     camera.updateProjectionMatrix();

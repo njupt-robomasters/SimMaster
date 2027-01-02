@@ -1,6 +1,6 @@
 import { assetManager, type AssetManager } from '@/assets';
 import { audioManager } from '@/audio';
-import type { ArenaId, AssetLoadProgress, CameraMode, VenueId } from '@/contracts';
+import { isValidVenueId, type ArenaId, type AssetLoadProgress, type CameraMode, type VenueId } from '@/contracts';
 import { resolveLanguagePreference } from '@/i18n';
 import { identityService } from '@/identity';
 import {
@@ -323,6 +323,11 @@ export class SimMasterRuntime {
     useAppStore.setState({ relays: this.relayPool.getRelays() });
 
     this.audio.initialize(this.assets, store.audioConfig);
+    const unsubscribeVenues = this.assets.onManifest(({ venues }) => {
+      const catalog = venues?.flatMap(({ id, labelKey }) => isValidVenueId(id) ? [{ id, labelKey }] : []);
+      if (catalog?.length) store.setVenueCatalog(catalog);
+    });
+    this.lifetime.signal.addEventListener('abort', unsubscribeVenues, { once: true });
     const engineAssets = new EngineAssetBinding(
       this.localEngine, this.assets, () => this.waitForBootAssetsReady(), this.engineBridge.updateMcuPackage,
       () => this.transitions.entrySignal,

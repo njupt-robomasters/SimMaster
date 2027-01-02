@@ -219,6 +219,32 @@ describe('Render Protocol v2', () => {
     backend.dispose();
   });
 
+  it('sends the selected venue on a hot switch, and only the default probe for the lab', async () => {
+    const { peer, backend, render, frame } = await setup();
+    try {
+      render();
+      peer.ready();
+      peer.image();
+      render();
+      frame.venueId = 'classic_studio';
+      await backend.loadArena(frame.arenaId, frame.venueId);
+      peer.image(2);
+      render();
+      expect(peer.commands('settings.apply').at(-1)?.venueId).toBe('classic_studio');
+      expect(backend.hasPresentedFrame()).toBe(false);
+      peer.image(3);
+      render();
+      expect(backend.hasPresentedFrame()).toBe(true);
+      frame.arenaId = 'lab_flat';
+      await backend.loadArena(frame.arenaId, frame.venueId);
+      peer.image(4);
+      render();
+      expect(peer.commands('settings.apply').at(-1)?.venueId).toBe('none');
+    } finally {
+      backend.dispose();
+    }
+  });
+
   it('keeps the actual presentation rate across suspension and the first visible readback', async () => {
     const peer = new RenderPeer();
     const { canvas, ctx } = canvasFixture();

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { assetManager } from '@/assets';
+import { venueForArena } from '@/contracts/ISimulationSession';
 import type {
   ArenaDecodeProgress,
   CameraImagingPreset,
@@ -70,7 +71,7 @@ export class ArenaSceneManager {
     private readonly loader: AssetModelLoader,
     private readonly isWebGpu: boolean,
     maxAnisotropy = 16,
-    private readonly assets: ArenaAssetSource = assetManager,
+    assets: ArenaAssetSource = assetManager,
   ) {
     this.maxAnisotropy = Math.min(16, Math.max(1, maxAnisotropy));
     this.disposals = new SceneDisposals(isWebGpu);
@@ -136,9 +137,10 @@ export class ArenaSceneManager {
    */
   initEnvironment(
     pmremGenerator: PmremGeneratorLike | null,
-    envHdrPath = this.assets.getManifest?.()?.venues?.find((v) => v.id === 'default_studio')?.envPath,
+    venueId = 'default_studio',
   ): void {
-    this.envAndLighting.initEnvironment(pmremGenerator, envHdrPath);
+    const { path, key } = this.catalog.venueEnvironment(venueId);
+    this.envAndLighting.initEnvironment(pmremGenerator, path, key);
   }
 
   prepareShadowSize(quality: RenderQualityConfig, renderer: THREE.WebGLRenderer | null) {
@@ -185,21 +187,16 @@ export class ArenaSceneManager {
   private async switchVenue(venueId: string, epoch: number): Promise<void> {
     this.activeVenueId = venueId;
     this.lastArenaLoadFromCache = true;
-    if (venueId === 'none' || this.hasVenue(venueId)) {
-      this.venueGroup.visible = venueId !== 'none';
-      this.lastVenueReused = true;
-      return;
-    }
-
-    const venue = await this.catalog.loadVenue(venueId);
-    if (epoch !== this.loadEpoch) return;
-    this.clearVenue();
-    if (venue) {
+    this.lastVenueReused = venueId === 'none' || this.hasVenue(venueId);
+    if (!this.lastVenueReused) {
+      const venue = await this.catalog.loadVenue(venueId);
+      if (epoch !== this.loadEpoch) return;
+      this.clearVenue();
       this.mountVenue(venueId, venue.scene);
-      this.lastVenueReused = false;
       this.envAndLighting.syncExplicitEnvMaps();
     }
-    this.venueGroup.visible = true;
+    this.envAndLighting.selectEnvironment(this.catalog.venueEnvironment(venueId));
+    this.venueGroup.visible = venueId !== 'none';
   }
 
   private activate(contents: ArenaContents): void {
@@ -237,14 +234,19 @@ export class ArenaSceneManager {
 
   loadArena(arenaId: string, venueId: string, onDecode?: ArenaDecodeProgress): Promise<void> {
     if (this.disposed) return Promise.resolve();
-    const targetVenue = venueId || 'default_studio';
+    const targetVenue = venueForArena(arenaId, venueId || 'default_studio');
     if (this.activeArenaId === arenaId && this.activeVenueId === targetVenue) {
       return this.pendingLoad ?? Promise.resolve();
     }
 
     // Hiding or restoring the cached venue also supersedes an older asynchronous decode.
     const epoch = ++this.loadEpoch;
-    this.pendingLoad = this.assembleArena(arenaId, targetVenue, epoch, onDecode).finally(() => {
+    this.pendingLoad = this.assembleArena(arenaId, targetVenue, epoch, onDecode).catch(error => {
+      if (epoch !== this.loadEpoch) return;
+      // Keep the previously mounted hall and allow the same failed request to be retried.
+      this.activeVenueId = '';
+      throw error;
+    }).finally(() => {
       if (epoch === this.loadEpoch) this.pendingLoad = null;
     });
     return this.pendingLoad;
@@ -261,7 +263,7 @@ export class ArenaSceneManager {
     const isCurrent = () => epoch === this.loadEpoch && !this.disposed;
     this.activeArenaId = arenaId;
     this.activeVenueId = targetVenue;
-    const wantVenue = !lab && targetVenue !== 'none';
+    const wantVenue = targetVenue !== 'none';
     const reuseVenue = wantVenue && this.hasVenue(targetVenue);
     const loadVenue = wantVenue && !reuseVenue;
     this.lastVenueReused = reuseVenue;
@@ -270,12 +272,13 @@ export class ArenaSceneManager {
     if (loadVenue && this.venueGroup.children.length) this.clearVenue();
 
     const cached = !lab && this.arenaCache.peek(arenaId);
+    if (lab || cached) this.envAndLighting.selectEnvironment(this.catalog.venueEnvironment(targetVenue));
     if (cached) {
       if (loadVenue) {
         this.arenaGroup.visible = this.propsGroup.visible = this.venueGroup.visible = false;
         const venue = await this.catalog.loadVenue(targetVenue);
         if (!isCurrent()) return;
-        if (venue) this.mountVenue(targetVenue, venue.scene);
+        this.mountVenue(targetVenue, venue.scene);
       }
       this.arenaCache.touch(arenaId);
       this.catalog.floorPrints.touch(cached.arenaDir);
@@ -309,6 +312,7 @@ export class ArenaSceneManager {
     const manifest = this.catalog.manifest
       ?? await this.loader.loadJson<AssetManifestLite>('manifest.json').catch(() => null);
     if (!isCurrent()) return;
+    this.envAndLighting.selectEnvironment(this.catalog.venueEnvironment(targetVenue, manifest));
     this.envAndLighting.configureLightingMode(false);
     const bundle = await this.catalog.loadWave(
       arenaId, loadVenue ? targetVenue : null, manifest, isCurrent, onDecode,

@@ -90,6 +90,10 @@ float4 shadeSurface(Vertex v,GBuffer surface) {
     // CAD silhouettes never spike ddx(N) to 2.0 across a 2x2 pixel quad.
     rough=filteredRoughness(rough,dNdxRaw,dNdyRaw);
     float3 base=surface.base.rgb, R=reflect(-V,N);
+    // Negative fractional values encode the venue's albedo exposure. -1 and
+    // -2 remain reserved for diffusers and armor screens respectively.
+    if (surface.emissive.w < 0. && surface.emissive.w > -1.)
+        return float4(100. * venueRadiance(N,V,base,rough,metal,surface.emissive.rgb,-surface.emissive.w),1);
     float nv=saturate(dot(N,V));
     float3 f0=lerp(.04,base,metal);
     // Rough dark microfacets lose grazing reflectance to Smith masking; quadratic

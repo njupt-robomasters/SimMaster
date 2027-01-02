@@ -140,8 +140,12 @@ void Scene::Impl::drawReflection(const Frame &f) {
         };
         for (const auto &part : arena.draws) append(part, arena.materials[part.material], 0);
         const auto venueStart = static_cast<Uint32>(commands.size());
-        if (stadium)
-            for (const auto &part : shared.venue.draws) append(part, shared.venue.materials[part.material], 0);
+        for (const auto &part : shared.venue.draws) {
+            if (part.venueLayers & hiddenVenueLayers) continue;
+            auto material = shared.venue.materials[part.material];
+            for (unsigned i = 0; i < 3; ++i) material.base[i] *= -material.factors[3];
+            append(part, material, 0);
+        }
         const auto robotStart = static_cast<Uint32>(commands.size());
         for (const auto &item : frameRobotOpaqueDraws)
             append(*item.primitive, shared.robot.materials[item.primitive->material], item.boneSlot);

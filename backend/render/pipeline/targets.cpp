@@ -124,14 +124,7 @@ void Scene::Impl::resize(unsigned ow, unsigned oh) {
         smaaEdges.Release();
         smaaBlend.Release();
     }
-    auto clearFwd = [](MaterialBindings &mb) {
-        mb.forwardMaterials.clear();
-        mb.tracedMaterials[0].clear();
-        mb.tracedMaterials[1].clear();
-    };
-    clearFwd(venueBindings);
-    clearFwd(robotBindings);
-    for (auto &[_, entry] : arenaCache) clearFwd(entry->bindings);
+    releaseLightingBindings();
 
     allocateGeometry(width, height);
     if (needUpscale) {

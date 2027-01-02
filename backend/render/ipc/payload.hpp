@@ -35,7 +35,6 @@ class FrameDecoder {
     const std::vector<std::string> &jointsFor(const std::string &profile);
 };
 
-bool validAssetId(std::string_view id);
 const json::Value &required(const json::Value &obj, const char *key);
 const json::Value &field(const json::Value &obj, const char *key);
 

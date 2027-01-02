@@ -118,16 +118,9 @@ struct Scene::Impl {
         std::vector<Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding>> forwardMaterials;
         std::array<std::vector<Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding>>, 2> tracedMaterials;
 
-        void clearPassBindings() {
-            materials.clear();
-            shadowMaterials.clear();
-            depthMaterials.clear();
-            depthPreMaterials.clear();
-            depthPreCutoutMaterials.clear();
-            cadMaterials.clear();
+        void releaseLighting() {
             forwardMaterials.clear();
-            tracedMaterials[0].clear();
-            tracedMaterials[1].clear();
+            for (auto &slot : tracedMaterials) slot.clear();
         }
     };
 
@@ -198,7 +191,8 @@ struct Scene::Impl {
     unsigned shadowSize = 2048;
     bool fullResRt = false;
     Diligent::TEXTURE_FORMAT forwardFormat = Diligent::TEX_FORMAT_RGBA16_FLOAT;
-    bool shadowReady = false, history = false, stadium = true;
+    bool shadowReady = false, history = false;
+    unsigned hiddenVenueLayers = 0;
     Pose prior{};
     std::array<Diligent::InstanceMatrix, PropTransformCount> priorPropTransforms{};
     Diligent::RefCntAutoPtr<Diligent::IBuffer> frame;
@@ -253,6 +247,8 @@ struct Scene::Impl {
          const ProgressFn &onProgress, uint64_t dedicatedVramBytes, const std::filesystem::path &cacheDir);
 
     explicit Impl(Impl &source);
+    void switchVenue(std::string_view id);
+    void releaseLightingBindings();
     ArenaAsset &activeArena() const { return *active->asset; }
     Diligent::TEXTURE_FORMAT activeSurfaceFormat() const;
     unsigned desiredShadowSize(int shadowQuality) const;

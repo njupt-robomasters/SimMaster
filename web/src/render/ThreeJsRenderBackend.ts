@@ -18,6 +18,7 @@ import { FramePresentation } from './FramePresentation';
 import { IndustrialCameraStreamer, type WebGpuOffscreenCaptureHandle } from './IndustrialCameraStreamer';
 import type { RenderBackendFactoryOptions } from './RenderBackendRegistry';
 import { RobotVisualRigManager } from './RobotVisualRig';
+import { selectVenueLayers } from './scene/VenueLayers';
 import { computeImagingExposure } from './three/CameraImaging';
 import { FrameTelemetry } from './three/FrameTelemetry';
 import { prewarmScene, type ScenePrewarmOptions } from './three/ScenePrewarm';
@@ -71,6 +72,7 @@ export class ThreeJsRenderBackend implements IRenderBackend {
   private readonly loader: AssetModelLoader;
   private readonly createRobotLoader: (profileId: string) => AssetModelLoader;
   private readonly bootAssetsReady?: Promise<void>;
+  private readonly bootVenue?: () => string;
   private readonly device = new ThreeDevice(message => this.deviceLost(message));
   private readonly telemetry = new FrameTelemetry();
   private readonly presentation = new FramePresentation();
@@ -96,6 +98,7 @@ export class ThreeJsRenderBackend implements IRenderBackend {
 
   constructor(options: ThreeJsRenderBackendOptions = {}) {
     this.bootAssetsReady = options.bootAssetsReady;
+    this.bootVenue = options.bootVenue;
     this.preferredBackend = options.preferredBackend ?? 'three-webgpu';
     this.loader = new AssetModelLoader(options);
     this.createRobotLoader = id => new AssetModelLoader({
@@ -186,7 +189,7 @@ export class ThreeJsRenderBackend implements IRenderBackend {
     this.resize(this.size.width, this.size.height, this.size.dpr);
     // GPU initialization overlaps downloads. Bake the HDR once the boot bundle is complete.
     if (this.bootAssetsReady) await this.bootAssetsReady;
-    if (!this.disposed) this.arenaManager.initEnvironment(this.device.pmrem);
+    if (!this.disposed) this.arenaManager.initEnvironment(this.device.pmrem, this.bootVenue?.());
   }
 
   async loadArena(arenaId: string, venueId: string, onDecode?: ArenaDecodeProgress): Promise<void> {
@@ -396,7 +399,7 @@ export class ThreeJsRenderBackend implements IRenderBackend {
         webGpuHandle,
         cameraRobotId,
         this.arenaManager?.getProjectileRenderer(),
-        undefined,
+        selectVenueLayers,
         q.msaa ? 4 : 0,
       );
     }

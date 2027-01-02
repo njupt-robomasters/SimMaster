@@ -121,8 +121,8 @@ RenderOptionsSchema RenderOptionsSchema::loadOrDefault(const fs::path &assetsDir
         {"lab_flat", "Flat Arena", "Flat Arena", 0, 0, 0, false, true},
     };
     out.venues = {
-        {"default_studio", "Stadium", "Stadium", 0, 0, 0, false, true},
-        {"none", "Field only", "Field only", 0, 0, 0, false, true},
+        {DefaultVenue, "Stadium", "Stadium"},
+        {NoVenue, "Field only", "Field only"},
     };
     out.props.tabs = {{"Base", "Base"}, {"Dart Station", "Dart Station"}, {"Power Rune", "Power Rune"}, {"Outpost", "Outpost"}, {"Tech Core", "Tech Core"}};
     out.props.energySpecsCn = {"Small", "Large"};
@@ -234,7 +234,7 @@ json::Value PanelState::toJson(bool hwRtSupported) const {
     o["device"] = device;
     o["targetFps"] = (targetFps == 0 || (targetFps >= 24 && targetFps <= 360)) ? targetFps : 60;
     o["vsync"] = vsync;
-    o["venue"] = venue == 0 ? "default_studio" : "none";
+    o["venue"] = venueId;
     o["qualityPreset"] = kQual[std::clamp(tier - 1, 0, 3)];
     o["material"] = quality.pbr ? "pbr" : "basic";
     o["msaa"] = quality.samples == 8 ? "8"
@@ -290,7 +290,7 @@ void PanelState::applyJson(const json::Value &obj, bool hwRtSupported) {
         targetFps = (raw <= 0) ? 60 : (raw <= 45) ? 30 : (raw <= 90) ? 60 : 120;
     }
     if (auto *v = obj.find("vsync")) vsync = v->asBool(vsync);
-    if (auto *v = obj.find("venue")) venue = (v->asString() == "none") ? 1 : 0;
+    if (auto *v = obj.find("venue"); v && validAssetId(v->asString())) venueId = v->asString();
     if (auto *v = obj.find("view")) view = std::clamp(v->asInt(view), 1, 7);
 
     // Quality preset first, then fine overrides.

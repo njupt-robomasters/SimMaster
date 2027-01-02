@@ -5,6 +5,27 @@ import { EngineAssetSyncError } from '../EngineAssetBinding';
 import { createContext, paths } from './engineAssetFixture';
 
 describe('Engine scene lifecycle', () => {
+  it('publishes only the selected venue and its probe while switching on 7V7', async () => {
+    useAppStore.setState({ screen: 'arena', arenaId: 'rmuc2027_7v7', venueId: 'default_studio' });
+    const { connect, engine, commits, assets } = await createContext();
+    await connect();
+    const store = useAppStore.getState();
+    for (const venueId of ['default_studio', 'classic_studio', 'none', 'default_studio'] as const) {
+      store.setVenueId(venueId);
+      await engine.prepareAssets();
+      const published = paths(commits.at(-1)!).filter(path => path.startsWith('environments/'));
+      const expected = venueId === 'none' ? ['environments/default_studio/env.hdr']
+        : assets.getManifest()!.files.filter(file => file.path.startsWith('environments/' + venueId + '/'))
+          .map(file => file.path);
+      expect(published).toEqual(expected);
+    }
+    expect(commits).toHaveLength(4);
+    useAppStore.setState({ arenaId: 'lab_flat', venueId: 'classic_studio' });
+    await engine.prepareAssets();
+    expect(paths(commits.at(-1)!).filter(path => path.startsWith('environments/')))
+      .toEqual(['environments/default_studio/env.hdr']);
+  });
+
   it('keeps an idle controller from preloading the selected robot or room before entry', async () => {
     const { connect, engine, plans, commits, changeLease } = await createContext();
     const prepare = vi.spyOn(engine, 'prepareAssets');

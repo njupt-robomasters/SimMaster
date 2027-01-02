@@ -172,8 +172,6 @@ void buildLabFloor(ArenaAsset &arena, IRenderDevice *device, bool trace,
     }
 
     Primitive pr{firstIndex, static_cast<Uint32>(indexData.size()) - firstIndex, matIdx};
-    pr.venue = false;
-    pr.visible = true;
     pr.center = {0.f, 0.f, 0.f};
     pr.extent = {1e6f, 1.f, 1e6f}; // Never frustum-cull infinite ground
     arena.draws.push_back(pr);
@@ -181,7 +179,6 @@ void buildLabFloor(ArenaAsset &arena, IRenderDevice *device, bool trace,
     arena.arenaHalfW = 16.f;
     arena.arenaHalfD = 16.f;
     arena.floorBaseY = 0.f;
-    arena.hasVenue = false;
 }
 
 void findCourtPlanes(ArenaAsset &arena, const std::vector<Vertex> &vertexData, const std::vector<Uint32> &indexData) {
@@ -390,8 +387,7 @@ ArenaAsset::ArenaAsset(IRenderDevice *device, IDeviceContext *context, const fs:
                         std::copy_n(vertexData[base].normal, 3, lamp.outward.begin());
                         propLights.push_back(lamp);
                     }
-                    if (draw.visible)
-                        (surfaceMaterial.alphaBlend ? transparentDraws : draws).push_back(draw);
+                    (surfaceMaterial.alphaBlend ? transparentDraws : draws).push_back(draw);
                     const auto animation = surfaceMaterial.animation[0];
                     const bool opaque = !floorPrint && !surfaceMaterial.alphaBlend;
                     if (opaque) {
@@ -434,7 +430,6 @@ ArenaAsset::ArenaAsset(IRenderDevice *device, IDeviceContext *context, const fs:
     }
 
     if (assembled) {
-        hasVenue = shared.venue.loaded;
         armorMap = int(textures.size());
         textures.push_back(shared.armorAtlas);
         const std::pair<const char *, int> deviceProgress[] = {
@@ -445,8 +440,6 @@ ArenaAsset::ArenaAsset(IRenderDevice *device, IDeviceContext *context, const fs:
         }
         report("load_props", "splash.LoadingArenaAndProps", 70);
         append(prop);
-    } else if (arenaId != "lab_flat" && arenaHalfW <= 10.f) {
-        hasVenue = shared.venue.loaded;
     }
 
     if (assembled) mountStickers(*this, device, context, root, vertexData, indexData);
@@ -470,19 +463,13 @@ ArenaAsset::ArenaAsset(IRenderDevice *device, IDeviceContext *context, const fs:
     totalTriangles = 0;
     for (const auto &list : {&draws, &transparentDraws})
         for (const auto &draw : *list) totalTriangles += draw.count / 3;
-    if (hasVenue) {
-        totalTriangles += shared.venue.venueTriangles;
-    }
     totalTriangles += shared.robot.robot.triangleCount;
     totalRayTriangles = 0;
     for (const auto &rm : rayMeshes) totalRayTriangles += rm.surfaces.size();
-    if (hasVenue) {
-        totalRayTriangles += shared.venue.venueRayTriangles;
-    }
     totalRayTriangles += shared.robot.robot.rayTriangleCount;
 
     const auto done = std::chrono::steady_clock::now();
-    render::logMsg(render::LogLevel::Info, "arena=", arenaId, " assembled=", assembled, " hasVenue=", hasVenue,
+    render::logMsg(render::LogLevel::Info, "arena=", arenaId, " assembled=", assembled,
                       " bounds=", arenaHalfW, "x", arenaHalfD,
                       " scene_triangles=", totalTriangles,
                       " ray_triangles=", totalRayTriangles, " materials=", materials.size(),

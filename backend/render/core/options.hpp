@@ -2,6 +2,7 @@
 #include "json.hpp"
 #include "logger.hpp"
 #include "quality.hpp"
+#include "venue.hpp"
 #include <filesystem>
 #include <map>
 #include <string>
@@ -91,7 +92,7 @@ struct PanelState {
     int camera = 1;
     int view = 1;
     int arena = 0;
-    int venue = 0;
+    std::string venueId = DefaultVenue;
     int preset = 0;      // 0=broadcast, 1=fpv, 2=hikvision, 3=custom
     int device = 0;
     int targetFps = 60;

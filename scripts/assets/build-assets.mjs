@@ -40,19 +40,22 @@ function toPosix(relPath) {
   return relPath.split(path.sep).join('/');
 }
 
-function classifyFile(relPath, bundles) {
+function classifyFile(relPath, { bundles, venues }) {
   const [dir, id, subdir] = relPath.split('/');
-  const category = { arenas: 'arena', environments: 'venue' }[dir];
   let bundleId = 'core';
   if (dir === 'arenas' && id === 'shared') {
     bundleId = 'shared_arena_textures';
   } else if (dir === 'robots' && id !== 'shared') {
     bundleId = robotBundleId(id, subdir === 'local');
-  } else if (category) {
-    bundleId = category + '_' + id;
+  } else if (dir === 'environments') {
+    // The geometry-free option owns its probe. The corresponding hall depends on it.
+    const probe = venues.find(v => !v.assetPath && v.envPath === relPath);
+    bundleId = 'venue_' + (probe?.id ?? id);
+    if (bundles[bundleId]?.kind !== 'venue') throw new Error('Undeclared venue: ' + relPath);
+  } else if (dir === 'arenas') {
+    bundleId = 'arena_' + id;
     if (!bundles[bundleId]) {
-      const dependencies = category === 'arena' ? ['core', 'shared_arena_textures'] : ['core'];
-      bundles[bundleId] = { kind: category, labelKey: id, stage: 1, dependencies };
+      bundles[bundleId] = { kind: 'arena', labelKey: id, stage: 1, dependencies: ['core', 'shared_arena_textures'] };
     }
   } else if (dir === 'audio' && id === 'bgm') {
     if (subdir === 'robot_heart.mp3') bundleId = 'audio_menu';
@@ -363,10 +366,10 @@ async function renderAssets(srcDir, stageDir, catalog, config, calibrationOverri
     files.push({
       path: filePath, sizeBytes: bytes.byteLength, sha256: sha256Buffer(bytes),
       contentType: MIME_MAP[path.extname(filePath).toLowerCase()] ?? 'application/octet-stream',
-      ...classifyFile(filePath, config.bundles), compression,
+      ...classifyFile(filePath, config), compression,
     });
   }
-  validateCatalog(catalog, paths);
+  validateCatalog({ arenas: catalog.arenas, venues: config.venues }, paths);
   files.sort((a, b) => a.path.localeCompare(b.path, 'en'));
   const manifest = {
     schemaVersion: config.schemaVersion,
@@ -375,7 +378,7 @@ async function renderAssets(srcDir, stageDir, catalog, config, calibrationOverri
     maxSingleFileBytes: Math.max(...files.map((f) => f.sizeBytes)),
     totalBytes: files.reduce((sum, f) => sum + f.sizeBytes, 0),
     arenas: catalog.arenas,
-    venues: catalog.venues,
+    venues: config.venues,
     bundles: buildBundleIndex(files, config),
     files,
   };

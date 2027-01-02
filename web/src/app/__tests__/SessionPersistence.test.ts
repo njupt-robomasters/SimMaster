@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { AssetManifest } from '@/contracts';
+import { VENUE_IDS, type AssetManifest } from '@/contracts';
+import { isValidVenueId } from '@/net/sync/ArenaMapCodec';
 import {
   BUILD_STAMP_STORAGE_KEY,
   clearBuildStamp,
@@ -170,6 +171,22 @@ function makePersistedState(
 }
 
 describe('SessionPersistence & Zero-Splash Boot Restore', () => {
+  it.each(VENUE_IDS)('restores %s from the same tab and checks its menu and arena assets', venueId => {
+    const manifest = makeManifest();
+    const id = 'venue_' + venueId;
+    manifest.bundles[id] = { ...manifest.bundles.venue_default_studio, id };
+    const session = createMemoryStorage();
+    const state = makePersistedState(manifest, { venueId });
+    expect(isValidVenueId(venueId)).toBe(true);
+    expect(savePersistedSession(state, { session })).toBe(true);
+    expect(loadPersistedSession({ session }, { navigationType: 'reload' })?.venueId).toBe(venueId);
+    for (const screen of ['menu', 'arena'] as const) {
+      const bundles = getRequiredBundleIdsForSession(manifest, { ...state, screen });
+      expect(bundles.filter(bundle => bundle.startsWith('venue_'))).toEqual([id]);
+    }
+    expect(parsePersistedSession(JSON.stringify({ ...state, venueId: 'unknown' }))).toBeNull();
+  });
+
   it('accepts only a six-digit room code and a valid JOIN digest, without restoring local authority', () => {
     const state = makePersistedState(makeManifest(), { pwdHash: 'a'.repeat(64) });
     expect(parsePersistedSession(JSON.stringify({

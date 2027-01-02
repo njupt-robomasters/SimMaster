@@ -87,6 +87,7 @@ markmap:
 - **Proto3 单源 (`proto/`)**：`common` / `room` / `match` / `combat` / `envelope`，握手强校验构建版本；`scripts/gen-proto.mjs` 同步生成 TS 描述符，本地引擎的 WS 契约见 `scripts/engine-contract.mjs`
 - **共享压缩资产 (`assets/`)**：`scripts/assets/build-assets.mjs` 压制（Meshopt 14-bit + WebP，无损 `floor-print.png`，`audio/` 禁压缩，单文件 `≤ 25 MiB`，SHA-256 `manifest.json`）
 - **离线 CAD 管线 (`cad/`)**：Python + OCCT 从官方 2027 STEP（7V7 V1.1.0）生成 GLB / 小地图 / MJCF 碰撞体（`cad/raw/` 不入库）
+- [场馆目录](../scripts/assets/asset-pipeline.config.json) 独立于赛场。`default_studio` 为春茧，`classic_studio` 为经典演播厅，`venue_none` 仅提供默认环境探针。Web 与原生端按相机逐层裁去吊具、近侧看台和场边设施。
 - **2027 装甲**：`cad/scripts/lib/armor.py` 从基地实体提取 `robots/shared/armor-module.glb`，按 `scripts/assets/armor-2027.json` 生成 `robots/shared/armor-matrix.png`。渲染端依 `mounts.armor` 与 `mounts.rearLed` 挂载装甲和 `rear-led.glb`。场地 PBR 收在 `arenas/shared/`，场馆自带贴图，界面图标由 Vite 打包。场地屏面与命中判定共用 `web/src/sim/combat/armorMounts.json`。
 
 ## 6. 工具链、CI 与开源协作 (`scripts/`, `.github/`)

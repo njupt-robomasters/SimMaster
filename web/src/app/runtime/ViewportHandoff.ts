@@ -1,4 +1,5 @@
 import type { IRenderBackend, RenderBackendId, RenderFrameState, RenderQualityConfig } from '@/contracts';
+import { venueForArena } from '@/contracts/ISimulationSession';
 import { BUILTIN_FALLBACK_DICTIONARIES, resolveLanguagePreference } from '@/i18n';
 import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import { offlineLogger } from '@/logging';
@@ -145,6 +146,10 @@ export class ViewportHandoff {
     }, error => this.failed(surface, error));
     const created = this.factory(surface.id, {
       assetBaseUrl: './assets', bootAssetsReady, decodedAssets: this.assets,
+      bootVenue: () => {
+        const { arenaId, venueId } = useAppStore.getState();
+        return venueForArena(arenaId, venueId);
+      },
       assetUrlResolver: rel => this.runtime.resolveAssetUrl(rel),
       assetArrayBufferResolver: rel => this.runtime.resolveRobotModelBuffer(rel),
       isImportedRobot: id => !!useAppStore.getState().robotCatalog.find(robot => robot.profileId === id)?.isCustomImported,

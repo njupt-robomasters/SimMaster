@@ -1,5 +1,6 @@
 #pragma once
 #include "file_io.hpp"
+#include "venue.hpp"
 #include <cgltf.h>
 #include <meshoptimizer.h>
 #include <algorithm>
@@ -13,12 +14,12 @@
 #include <string>
 
 namespace render::asset_io {
-// A venue may omit stadium geometry, but its environment still lights the field.
-inline std::filesystem::path environmentPath(const std::filesystem::path &arenaDir) {
-    const auto studio = arenaDir.parent_path().parent_path() / "environments/default_studio/env.hdr";
-    if (std::filesystem::is_regular_file(studio)) return studio;
-    const auto local = arenaDir / "env.hdr";
-    return std::filesystem::is_regular_file(local) ? local : arenaDir / "stadium.hdr";
+// Mesh quantization can add unnamed children to the authored layer.
+inline unsigned venueLayers(const cgltf_node *node) {
+    unsigned mask = 0;
+    for (; node; node = node->parent)
+        if (node->name) mask |= venueLayer(node->name);
+    return mask;
 }
 
 // Geometry is always embedded in SimMaster GLBs. All platforms use the same

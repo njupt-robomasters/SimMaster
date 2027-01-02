@@ -1,5 +1,6 @@
 #include "cli.hpp"
 #include "file_io.hpp"
+#include "venue.hpp"
 #include <charconv>
 #include <iostream>
 
@@ -35,7 +36,7 @@ CliArgs parseArgs(const std::vector<std::string> &argv) {
                       << "          [--log-dir DIR] [--assets-dir DIR] [--log-level debug|info|warn|error] [--log-max-mb MB]\n"
                       << "          [--asset PATH] [--arena ID] [--capture PATH.png] [--show-ui|--no-ui] [--detail-panel 1..3]\n"
                       << "          [--props-panel 0..4] [--rt off|balanced|full] [--tier low|medium|high]\n"
-                      << "          [--rt-ao 0..4] [--camera 1..11] [--view 1..7] [--venue stadium|none]\n"
+                      << "          [--rt-ao 0..4] [--camera 1..11] [--view 1..7] [--venue ID|none]\n"
                       << "          [--prop-events SPEC] [--no-activate] [--dx12-debug]\n";
             std::exit(0);
         }
@@ -88,7 +89,11 @@ CliArgs parseArgs(const std::vector<std::string> &argv) {
         else if (arg == "--msaa") { o.msaaOverride = nextVal(); }
         else if (arg == "--camera") { o.camera = parsePositiveInt(nextVal(), 1, 11); }
         else if (arg == "--view") { o.view = parsePositiveInt(nextVal(), 1, 7); }
-        else if (arg == "--venue") { o.venue = (nextVal() == "none") ? 1 : 0; }
+        else if (arg == "--venue") {
+            o.venueId = nextVal();
+            if (o.venueId == "stadium") o.venueId = DefaultVenue;
+            if (!validAssetId(o.venueId)) throw std::runtime_error("Invalid --venue");
+        }
         else if (arg == "--detail-panel") { o.detailPanel = parsePositiveInt(nextVal(), 1, 3); }
         else if (arg == "--hint") { o.hintPreview = parsePositiveInt(nextVal(), 0, 3); }
         else if (arg == "--props-panel") { o.propsPanel = parsePositiveInt(nextVal(), 0, 4); }

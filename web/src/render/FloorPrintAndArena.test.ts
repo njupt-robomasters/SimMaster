@@ -587,7 +587,7 @@ describe('Lossless floor-print asset integrity & legacy marking suppression', ()
       if (!(obj instanceof THREE.Mesh)) return;
       const mat = obj.material as THREE.MeshStandardMaterial;
       if (mat.name === 'Grandstand tiers') {
-        expect(mat.color.r).toBeCloseTo(0.1 * 0.01, 5);
+        expect(mat.color.r).toBeCloseTo(0.1 * 0.0085, 5);
         expect(mat.metalness).toBeGreaterThanOrEqual(0.9);
         expect(mat.envMap).toBe(fakeEnvTex);
       } else if (mat.name === 'Venue balcony edge') {

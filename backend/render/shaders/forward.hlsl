@@ -2,6 +2,13 @@
 
 float4 TransparentPS(Vertex v):SV_Target {
     float4 surface = BaseMap.Sample(BaseMap_sampler, v.uv) * tint;
+    if (factors.w < 0. && factors.w > -1.) {
+        float3 glass = sampledEmission(v.local, v.boneSlot, v.uv);
+        if (settings.x == 1.) return float4(display(surface.rgb * -factors.w + glass), surface.a);
+        glass += venueFill(surface.rgb, -factors.w);
+        if (settings.x == 0.) return float4(sensorColor(100. * glass), surface.a);
+        return float4(100. * glass, surface.a);
+    }
     if (animation.y==10) {
         float3 normal=safeUnit(v.n,float3(1,0,0));
         float3 eye=safeUnit(now.eye.xyz-v.p,float3(1,0,0));
@@ -81,6 +88,10 @@ float4 ForwardPS(ForwardVertex v):SV_Target {
     float3 base=tint.rgb*lerp(1.,textureColor,step(.95,max(tint.r,max(tint.g,tint.b))));
     base=fieldPaint(base,v.worldPos);
     float3 glow=sampledEmission(v.local, v.boneSlot, v.uv);
+    if (factors.w < 0. && factors.w > -1.) {
+        float3 hall = tint.rgb * textureColor * -factors.w * v.light + glow;
+        return float4(settings.x == 0. ? sensorColor(100. * hall) : display(hall), cutoutAlpha);
+    }
     if (v.viewSide <= 0. && frontLamp(animation.y)) glow=0.;
     base=diffuserColor(base,animation.y,glow);
     if (settings.x == 0.) {

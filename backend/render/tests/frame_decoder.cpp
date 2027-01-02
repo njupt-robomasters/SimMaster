@@ -147,7 +147,48 @@ int main(int argc, char **argv) try {
     check(main.rt == 0 && main.requestedRt == 3 && main.planarReflections,
           "Hardware fallback must leave the requested planar switch intact");
     check(main.imaging.bloom && main.imaging.gainDb == 12, "Imaging settings must apply independently");
-    check(main.stadium && settings.sensor.stadium, "Both views should default to the studio");
+    check(main.venueId == render::DefaultVenue && settings.sensor.venueId == main.venueId,
+          "Both views should default to the studio");
+    auto change = cfg;
+    for (auto id : {"classic_studio", "none", "default_studio"}) {
+        change["venueId"] = id;
+        settings.apply(change, {true, false});
+        check(main.venueId == id && settings.sensor.venueId == id, "Venue lost on settings.apply");
+        const auto paths = render::venueFiles(root, id);
+        const auto folder = root / "environments" / (main.venueId == "none" ? render::DefaultVenue : id);
+        check(paths.environment == folder / "env.hdr", "Wrong venue probe");
+        check(main.venueId == "none" ? paths.geometry.empty() : paths.geometry == folder / "stadium.glb",
+              "Wrong venue geometry");
+    }
+    check(render::effectiveVenue("lab_flat", "classic_studio") == "none", "Lab loaded a venue");
+    check(render::hiddenVenueLayers(0,7.49f,0,0) == 0 &&
+          render::hiddenVenueLayers(0,7.5f,0,0) == render::venueLayer("Venue_Overhead_Scoreboard"),
+          "Wrong ceiling clearance");
+    check((render::hiddenVenueLayers(18,9,-17,0) & 0xffu) ==
+          (render::venueLayer("Venue_Bowl_7") | render::venueLayer("Venue_Bowl_6")), "Wrong near stands hidden");
+    check((render::hiddenVenueLayers(0,5,-20,0) & render::venueLayer("Studio")) != 0, "Old stands block lens");
+    const auto endView = render::hiddenVenueLayers(35,9,0,-1);
+    check((endView & render::venueLayer("Venue_Sideline_0")) &&
+          !(endView & render::venueLayer("Venue_Sideline_4")), "Wrong booth hidden");
+    const auto sideView = render::hiddenVenueLayers(0,9,-35,0);
+    check((sideView & render::venueLayer("Venue_Sideline_6")) &&
+          !(sideView & render::venueLayer("Venue_Sideline_2")), "Bridge blocks lens");
+    for (float side : {-1.f, 1.f}) {
+        const auto radar = render::venueLayer(side > 0 ? "Venue_Radar_0" : "Venue_Radar_4");
+        check(radar && render::hiddenVenueLayers(side * 14.41f, 3.5f, 0, -side) == radar,
+              "Near radar platform must be independent from the booth");
+        check(!render::hiddenVenueLayers(side * 14.4f, 3.f, 0, -side) &&
+              !render::hiddenVenueLayers(side * 14.5f, 4.3f, 0, -side), "Radar platform hidden above sightline");
+        check(!render::hiddenVenueLayers(side * 15.f, 1.f, 0, -.35f * side) &&
+              !render::hiddenVenueLayers(side * 15.f, 1.f, 0, side), "Radar platform missing in inspection view");
+        check((render::hiddenVenueLayers(side * 18.2f, 23.52f, 0, 0) & radar) &&
+              (render::hiddenVenueLayers(side * 15.6f, 5.36f, -27.f, -.1f * side) & radar),
+              "Panned top-down or distant camera blocked by radar platform");
+    }
+    change["venueId"] = "../outside";
+    bool invalidVenue = false;
+    try { settings.apply(change, {true, false}); } catch (const std::invalid_argument &) { invalidVenue = true; }
+    check(invalidVenue && main.venueId == render::DefaultVenue, "Invalid venue accepted");
     check(!settings.sensor.imaging.bloom && !settings.sensor.imaging.automatic && settings.sensor.exposureMs == .7f &&
           settings.sensor.imaging.gainDb == 0 && settings.sensorFps == 0, "Only USB acquisition may enable a sensor");
     check(settings.sensor.rt == main.rt && settings.sensor.quality.samples == main.quality.samples &&

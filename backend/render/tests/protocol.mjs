@@ -1,4 +1,4 @@
-// node --experimental-strip-types backend/render/tests/protocol.mjs build/render/<rid>/render [--shm] [--video] [--asset-view=<dir>] [--sustain] [--heat] [--close-during-stream]
+// node --experimental-strip-types backend/render/tests/protocol.mjs build/render/<rid>/render [--shm] [--video] [--asset-view=<dir>] [--sustain] [--heat] [--venues] [--close-during-stream]
 // Uses the production TS frame writer, renderer and (optionally) Electron's SHM reader.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -200,6 +200,63 @@ try {
     await read(64);
     child.stdin.end();
     socket.destroy();
+  } else if (process.argv.includes('--venues')) {
+    Object.assign(frame, { robots: [], projectiles: [] });
+    settings.quality.planarReflections = true;
+    let seq = 1;
+    const capture = async (name, eye, target, fovDeg) => {
+      Object.assign(camera, { position: v(...eye), target: v(...target), fovDeg });
+      send(encoder.encode(frame, epoch, ++seq), true);
+      const shot = await receive(smfb);
+      assert.equal(shot.readBigUInt64LE(16), stamp(seq));
+      const pixels = shot.subarray(32);
+      png(name, pixels, width, height);
+      return pixels;
+    };
+    const panorama = async (name, id) => {
+      settings.venueId = id;
+      call('settings.apply', settings);
+      return capture(name, [0, 11.6, 3.6], [0, 0, 4.5], 91);
+    };
+    const original = await panorama('venue-default', 'default_studio');
+    const classic = await panorama('venue-classic', 'classic_studio');
+    const empty = await panorama('venue-none', 'none');
+    const restored = await panorama('venue-restored', 'default_studio');
+    // The upper half contains the stands and rig. Ignore single-pixel ray noise.
+    const changed = (a, b) => {
+      let count = 0;
+      for (let i = 0; i < width * height * 2; i += 4) {
+        if (Math.abs(a[i] - b[i]) > 12 || Math.abs(a[i + 1] - b[i + 1]) > 12 ||
+            Math.abs(a[i + 2] - b[i + 2]) > 12) count++;
+      }
+      return count;
+    };
+    const changes = [changed(original, classic), changed(classic, empty), changed(empty, restored)];
+    assert.ok(changes.every(n => n > width * height * .01), 'Venue switch did not replace the stands: ' + changes);
+    assert.ok(changed(original, restored) < Math.min(...changes) / 4, 'Stale venue after hot switch');
+    await capture('venue-wide', [12.2, 18.4, 20], [0, 0, 0], 74);
+    await capture('venue-top', [0, 4.199, 48], [0, 0, 0], 68);
+    await capture('venue-oblique', [0, 34.93, 9.06], [0, 0, .35], 68);
+    for (const [team, s] of [['red', 1], ['blue', -1]]) {
+      await capture('venue-' + team, [s * 12.9, -s * 5.7, 4.3], [s * 19.4, 0, 1.8], 55);
+      await capture('platform-' + team, [s * 18.2, -s * 6.3, 6.9], [s * 15.85, s * .85, 1.35], 40);
+      await capture('stairs-' + team, [s * 18.06, s * 6.38, 3.76], [s * 16.57, s * 2.3, 1.49], 64);
+      await capture('steps-' + team, [s * 17.1, s * 5.9, 1.1], [s * 16.6, s * 2.3, 1.4], 60);
+      await capture('inward-' + team, [s * 18.2, -s * 6.3, 6.9], [0, 0, .35], 68);
+    }
+    await capture('venue-overhead', [7.9, 5, .92], [0, 0, 10], 86);
+    await capture('venue-seating', [4.2, -4, 1.1], [0, -20.6, 6], 62);
+    settings.previewAimbotCamera = true;
+    settings.aimbotImaging.exposureEv = -4;
+    call('settings.apply', settings);
+    frame.mainCamera = { ...camera, position: v(0, 4, 48), target: v(0, 0, 0) };
+    const sensor = await capture('venue-industrial', [8.3, -.4, .89], [11.6, 0, .71], 42);
+    // The upper background lies above the active base and covers the far stand.
+    const background = sensor.subarray(0, width * 100 * 4);
+    const bright = background.some((value, index) => index % 4 !== 3 && value > 40);
+    assert.ok(!bright, 'Bright venue artifacts in the low-exposure preview');
+    await capture('venue-industrial-blue', [-4, -.3, .9], [-12, 0, .9], 56);
+    await capture('venue-industrial-up', [0, 4, 1], [0, 0, 10], 73);
   } else if (process.argv.includes('--heat')) {
     delete frame.industrialCamera;
     frame.projectiles = [];

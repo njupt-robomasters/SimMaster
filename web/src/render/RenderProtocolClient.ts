@@ -1,4 +1,5 @@
 import type { RenderFrameState, RenderQualityConfig, RenderStatus } from '@/contracts';
+import { venueForArena } from '@/contracts/ISimulationSession';
 import type { RenderShmPollOptions } from '@/contracts/DesktopBridge';
 import {
   resolveNativeLighting, type NativeRenderSettings, type RenderControl, type RenderNotification,
@@ -304,7 +305,8 @@ export class RenderProtocolClient {
       image = null;
     }
     const viewedRobotId = frame.viewedRobotId ?? frame.robots.find(robot => robot.isLocalPlayer)?.robotId;
-    if (this.arena !== frame.arenaId || this.venue !== frame.venueId || this.viewedRobotId !== viewedRobotId ||
+    const venue = venueForArena(frame.arenaId, frame.venueId);
+    if (this.arena !== frame.arenaId || this.venue !== venue || this.viewedRobotId !== viewedRobotId ||
         this.viewMode !== frame.cameraMode || this.preview !== this.quality.previewAimbotCamera) {
       // Still count old views towards flow control, but never reveal one for the incoming view.
       this.skipThrough = this.cameraSeq;
@@ -319,8 +321,8 @@ export class RenderProtocolClient {
       image = null;
     }
     this.arena = frame.arenaId;
-    if (this.venue !== frame.venueId) {
-      this.venue = frame.venueId;
+    if (this.venue !== venue) {
+      this.venue = venue;
       this.dirty = true;
     }
     if (this.cameraSeq - this.acknowledged >= MAX_OUTSTANDING || congested) {

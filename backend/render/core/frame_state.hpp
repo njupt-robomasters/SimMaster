@@ -1,6 +1,7 @@
 #pragma once
 #include "platform/host.hpp"
 #include "quality.hpp"
+#include "venue.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -26,7 +27,7 @@ struct IndustrialView {
 struct CameraProfile {
     int preset = 0;
     float exposureMs = 2.f;
-    bool stadium = true;
+    std::string venueId = render::DefaultVenue;
     int inspection = 0;
     float illumination = 1.f;
     RaySettings rays;

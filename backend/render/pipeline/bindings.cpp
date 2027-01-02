@@ -1,4 +1,5 @@
 #include "scene_internal.hpp"
+#include "asset_io.hpp"
 
 #include <stdexcept>
 
@@ -78,7 +79,7 @@ void Scene::Impl::bindCoreMaterialsFor(const std::vector<Material> &srcMats,
 }
 
 void Scene::Impl::bindCoreMaterials() {
-    if (shared.venue.loaded) bindCoreMaterialsFor(shared.venue.materials, shared.venue.textures, venueBindings);
+    if (shared.venue.loaded()) bindCoreMaterialsFor(shared.venue.materials, shared.venue.textures, venueBindings);
     if (shared.robot.robot.loaded) bindCoreMaterialsFor(shared.robot.materials, shared.robot.textures, robotBindings);
     for (auto &[_, entry] : arenaCache) {
         bindCoreMaterialsFor(entry->asset->materials, entry->asset->textures, entry->bindings);
@@ -93,9 +94,7 @@ void Scene::Impl::clearAllMaterialPassBindings(bool includeCore) {
         mb.depthPreMaterials.clear();
         mb.depthPreCutoutMaterials.clear();
         mb.cadMaterials.clear();
-        mb.forwardMaterials.clear();
-        mb.tracedMaterials[0].clear();
-        mb.tracedMaterials[1].clear();
+        mb.releaseLighting();
     };
     clearOne(venueBindings);
     clearOne(robotBindings);
@@ -120,7 +119,7 @@ void Scene::Impl::ensureDepthOnly() {
         bind(depthOnly);
     }
     ensureVertexOnlyBindings(depthOnly, active->bindings, active->bindings.depthMaterials);
-    if (shared.venue.loaded) ensureVertexOnlyBindings(depthOnly, venueBindings, venueBindings.depthMaterials);
+    if (shared.venue.loaded()) ensureVertexOnlyBindings(depthOnly, venueBindings, venueBindings.depthMaterials);
     if (shared.robot.robot.loaded) ensureVertexOnlyBindings(depthOnly, robotBindings, robotBindings.depthMaterials);
 }
 
@@ -154,7 +153,7 @@ void Scene::Impl::ensureDepthPrePass(unsigned samples) {
         depthPreSamples = samples;
     }
     ensureVertexOnlyBindings(depthPrePass, active->bindings, active->bindings.depthPreMaterials);
-    if (shared.venue.loaded) ensureVertexOnlyBindings(depthPrePass, venueBindings, venueBindings.depthPreMaterials);
+    if (shared.venue.loaded()) ensureVertexOnlyBindings(depthPrePass, venueBindings, venueBindings.depthPreMaterials);
     if (shared.robot.robot.loaded) ensureVertexOnlyBindings(depthPrePass, robotBindings, robotBindings.depthPreMaterials);
 
     auto &arena = activeArena();
@@ -195,7 +194,7 @@ void Scene::Impl::ensureForwardPass(Pass &pass) {
     }
     auto &arena = activeArena();
     ensureForwardPassFor(pass, arena.materials, arena.textures, active->bindings);
-    if (shared.venue.loaded) ensureForwardPassFor(pass, shared.venue.materials, shared.venue.textures, venueBindings);
+    if (shared.venue.loaded()) ensureForwardPassFor(pass, shared.venue.materials, shared.venue.textures, venueBindings);
     if (shared.robot.robot.loaded) ensureForwardPassFor(pass, shared.robot.materials, shared.robot.textures, robotBindings);
 }
 
@@ -231,7 +230,7 @@ void Scene::Impl::ensureLightPass() {
     }
     auto &arena = activeArena();
     ensureLightPassFor(arena.materials, arena.textures, active->bindings);
-    if (shared.venue.loaded) ensureLightPassFor(shared.venue.materials, shared.venue.textures, venueBindings);
+    if (shared.venue.loaded()) ensureLightPassFor(shared.venue.materials, shared.venue.textures, venueBindings);
     if (shared.robot.robot.loaded) ensureLightPassFor(shared.robot.materials, shared.robot.textures, robotBindings);
 }
 
@@ -322,6 +321,48 @@ void Scene::Impl::ensureTracedMaterials() {
     }
     auto &arena = activeArena();
     ensureTracedMaterialsFor(arena.materials, arena.textures, active->bindings);
-    if (shared.venue.loaded) ensureTracedMaterialsFor(shared.venue.materials, shared.venue.textures, venueBindings);
+    if (shared.venue.loaded()) ensureTracedMaterialsFor(shared.venue.materials, shared.venue.textures, venueBindings);
     if (shared.robot.robot.loaded) ensureTracedMaterialsFor(shared.robot.materials, shared.robot.textures, robotBindings);
+}
+
+void Scene::Impl::releaseLightingBindings() {
+    venueBindings.releaseLighting();
+    robotBindings.releaseLighting();
+    for (auto &[_, entry] : arenaCache) entry->bindings.releaseLighting();
+}
+
+void Scene::selectVenue(const std::string &venueId) {
+    const auto id = render::effectiveVenue(arenaId(), venueId);
+    if (impl->shared.venue.id == id) return;
+    impl->switchVenue(id);
+    // The secondary view owns its own bindings but shares the geometry and HDR.
+    resetHistory();
+}
+
+void Scene::Impl::switchVenue(std::string_view id) try {
+    const auto root = active->path.parent_path().parent_path().parent_path();
+    const auto files = render::venueFiles(root, id);
+    VenueGpuAsset next;
+    next.id = id;
+    MaterialBindings bindings;
+    if (!files.geometry.empty()) {
+        next.load(dev, ctx, files.geometry);
+        createMaterialConstantBuffers(next.materials, bindings);
+        bindCoreMaterialsFor(next.materials, next.textures, bindings);
+    }
+    // Publish a single complete GLB/probe pair. The arena and robot BVHs are independent.
+    auto probe = render::asset_io::loadImage(dev, ctx, files.environment, false, true);
+    shared.environment = std::move(probe);
+    shared.venue = std::move(next);
+    venueBindings = std::move(bindings);
+    releaseLightingBindings();
+    rasterDeferred.resources.Release();
+    for (auto &pass : deferred) pass.resources.Release();
+    trace.resources.Release();
+    render::logMsg(render::LogLevel::Info, "venue=", id, " tris=", shared.venue.venueTriangles,
+                   " probe=", files.environment.u8string());
+} catch (...) {
+    // A failed asset or probe decode can leave earlier uploads queued on the context.
+    ctx->Flush();
+    throw;
 }

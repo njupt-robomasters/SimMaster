@@ -1,4 +1,4 @@
-"""Regenerate shared PBR maps using hash-pinned ambientCG CC0 archives."""
+"""Shared court maps, studio lighting probe and standalone competition venues."""
 
 import io
 import shutil
@@ -204,7 +204,7 @@ def make_stadium_environment(path):
                     output.write(bytes((len(literal),)) + literal)
 
 
-def add_venue(a):
+def add_classic_studio(a):
     stage = a.material("Venue stage surround", "metal", (.018, .021, .032), .83, .18)
     ribbon = a.material("Venue balcony edge", "rubber", (.055, .17, .42), .8, 0, .48)
     wall = a.material("Venue interior black", "metal", (0.008, 0.010, 0.016), 0.94, 0.08)
@@ -246,15 +246,25 @@ def add_venue(a):
             a.box((x, 26.48, z), (0.09, 0.55, 0.09), beams)
 
 
-def build_venue(assets_dir=DEFAULT_ASSETS_DIR):
-    output = assets_dir / "environments/default_studio"
+def build_classic_studio(assets_dir):
+    output = assets_dir / "environments/classic_studio"
     output.mkdir(parents=True, exist_ok=True)
     # The venue ships independently. It owns all textures referenced by stadium.glb.
-    textures = assets_dir / "arenas/shared"
+    textures = (assets_dir if has_textures(assets_dir) else DEFAULT_ASSETS_DIR) / "arenas/shared"
     for image in textures.iterdir():
         if image.stem == "led-emission" or image.stem.partition("-")[0] in SETS:
             shutil.copyfile(image, output / image.name)
     hall = Geometry(tex_prefix="")
-    add_venue(hall)
+    add_classic_studio(hall)
     hall.save(output / "stadium.glb", node_name="Studio")
+    make_stadium_environment(output / "env.hdr")
+
+
+def build_venues(assets_dir=DEFAULT_ASSETS_DIR, brand_dir=None):
+    from .spring_cocoon import build_spring_cocoon
+
+    build_classic_studio(assets_dir)
+    output = assets_dir / "environments/default_studio"
+    output.mkdir(parents=True, exist_ok=True)
+    build_spring_cocoon(output, brand_dir)
     make_stadium_environment(output / "env.hdr")

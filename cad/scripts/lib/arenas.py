@@ -7,7 +7,8 @@ import numpy as np
 from PIL import Image
 import trimesh
 
-from .occt_gltf import DEFAULT_ASSETS_DIR, SHARED_TEXTURES, Geometry, field_material, make_flat_shaded_tris, write_simple_glb
+from .gltf_mesh import make_flat_shaded_tris, write_simple_glb
+from .occt_gltf import DEFAULT_ASSETS_DIR, SHARED_TEXTURES, Geometry, field_material
 
 
 def frame_mesh(arena, points, steel):

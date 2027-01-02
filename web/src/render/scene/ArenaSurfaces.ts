@@ -6,8 +6,10 @@ import {
 } from '../ArenaPropMaterials';
 import { bakeLocalMatrices } from '../RigidTransforms';
 import type { SceneDisposals, SceneResource } from './SceneResources';
+import { assignVenueLayers } from './VenueLayers';
 
 const HIDDEN_VENUE_MATERIALS = new Set(['Venue lamp housings', 'Broadcast ceiling panels']);
+const VENUE_DETAIL_MATERIALS = new Set(['Venue glass', 'Venue steel', 'Venue booth', 'Venue banner']);
 
 function buildStructuralPropMaterialKey(src: THREE.Material): string {
   if (!(src instanceof THREE.MeshStandardMaterial)) {
@@ -82,30 +84,26 @@ function applyMaxAnisotropy(mat: THREE.MeshStandardMaterial, maxAnisotropy: numb
 }
 
 function calibrateVenue(m: THREE.MeshStandardMaterial): void {
-  const hasEmissive =
-    m.emissive && (m.emissive.r > 0.02 || m.emissive.g > 0.02 || m.emissive.b > 0.02);
-  if (hasEmissive) {
-    if (m.name === 'Venue balcony edge') {
-      // Signature cool-blue broadcast balcony ring
-      m.emissiveIntensity = 0.72;
-      m.color.multiplyScalar(0.10);
-    } else {
-      // Subtle warm amber stair aisle ticks matching native 04-native
-      m.emissiveIntensity = 0.16;
-      m.color.multiplyScalar(0.04);
-    }
+  if (m.name === 'Venue balcony edge' || m.name === 'Stadium aisle trim') {
+    const balcony = m.name === 'Venue balcony edge';
+    m.emissiveIntensity = balcony ? 0.72 : 0.16;
+    m.color.multiplyScalar(balcony ? 0.10 : 0.04);
     m.roughness = 0.92;
     m.metalness = 0.0;
     m.envMapIntensity = 0.005;
   } else if (m.name === 'Grandstand tiers' || m.name === 'Stadium seats') {
     // Pitch-dark broadcast stands reproducing native render's outside-court spill rolloff (p95 <= 5 sRGB);
     // high metalness with near-zero albedo suppresses dielectric F0=0.04 directional specular stripes.
-    m.color.multiplyScalar(0.010);
+    m.color.multiplyScalar(0.0085);
     m.roughness = 1.0;
     m.metalness = 0.94;
     m.envMapIntensity = 0.002;
+  } else if (VENUE_DETAIL_MATERIALS.has(m.name)) {
+    m.color.multiplyScalar(0.14);
+    m.envMapIntensity = 0.04;
+    if (m.transparent) m.depthWrite = false;
   } else {
-    // Outer hall shell, stage surround & roof truss
+    // Retain authored linear emissive factors and maps, including low-output screen graphics.
     m.color.multiplyScalar(0.025);
     m.roughness = 1.0;
     m.metalness = 0.90;
@@ -244,6 +242,7 @@ export class ArenaSurfaces {
     const root = template.clone(true);
     bakeLocalMatrices(root);
     const isVenue = kind === 'venue';
+    if (isVenue) assignVenueLayers(root);
     const clonedMatCache = new Map<THREE.Material, THREE.Material>();
 
     root.traverse((obj) => {

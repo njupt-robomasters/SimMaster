@@ -58,6 +58,21 @@ float3 direct(float3 N,float3 V,float3 L,float3 albedo,float metal,float rough,f
     return ((1-F)*(1-metal)*albedo*.31831+D*vis*F)*flux*nl;
 }
 
+// Broad fill includes the dark dielectric reflection of the surrounding hall.
+// At the 1 ms industrial shutter this term falls below the sensor's black level.
+float3 venueFill(float3 base, float exposure) {
+    return float3(.008f,.008f,.009f) + 1.12f * exposure * base;
+}
+
+// Authored LED output is independent of the diffuse and overhead illumination.
+float3 venueRadiance(float3 n, float3 eye, float3 base, float rough, float metalness,
+                     float3 emission, float exposure) {
+    float3 key = direct(n, eye, float3(0,1,0), base, metalness, rough, float3(1.8f,1.94f,2.2f));
+    float3 rim = direct(n, eye, normalize(float3(.64f,.32f,-.71f)), base, metalness, rough,
+                        float3(.36f,.45f,.59f));
+    return venueFill(base, exposure) + exposure * (key + rim) + emission;
+}
+
 // Apply threshold and soft knee to exposed radiance on both backends.
 float bloomWeight(float peak, float threshold) {
     float knee=max(.001,.45*threshold);

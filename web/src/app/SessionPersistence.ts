@@ -1,13 +1,12 @@
 import { ownsResumeSession, isReloadNavigation, RESUME_STORAGE_KEY, SESSION_STORAGE_KEY } from './SessionTab';
 export { detectNavigationType, isReloadNavigation, RESUME_STORAGE_KEY, SESSION_STORAGE_KEY } from './SessionTab';
-import { isRobotSeatAvailableInArena } from '@/net/sync/ArenaMapCodec';
+import { isRobotSeatAvailableInArena, isValidVenueId } from '@/net/sync/ArenaMapCodec';
 import { readSeatVehicles } from '@/sim/seatVehicles';
 import type {
   ArenaId,
   CameraMode,
   ControlSource,
   TeamSide,
-  VenueId,
 } from '@/contracts';
 import type {
   AppScreen,
@@ -42,7 +41,6 @@ export const BUILD_STAMP_STORAGE_KEY = 'SIMMASTER_BUILD_STAMP_V1';
 
 const VALID_SCREENS = new Set<string>(['menu', 'solo', 'lobby', 'room', 'arena']);
 const VALID_ARENAS = new Set<string>(['lab_flat', 'rmul2027_1v1', 'rmul2027_3v3', 'rmuc2027_7v7']);
-const VALID_VENUES = new Set<string>(['default_studio', 'none']);
 const VALID_TEAMS = new Set<string>(['red', 'blue', 'spectator']);
 const VALID_CONTROL_SOURCES = new Set<string>(['direct', 'mcu']);
 const VALID_CAMERA_MODES = new Set<number>([1, 2, 3, 4, 5]);
@@ -77,7 +75,7 @@ export function parsePersistedSession(raw: string | null | undefined): Persisted
   if (typeof r.savedAtMs !== 'number' || !Number.isFinite(r.savedAtMs) || r.savedAtMs <= 0) return null;
   if (typeof r.screen !== 'string' || !VALID_SCREENS.has(r.screen)) return null;
   if (typeof r.arenaId !== 'string' || !VALID_ARENAS.has(r.arenaId)) return null;
-  if (typeof r.venueId !== 'string' || !VALID_VENUES.has(r.venueId)) return null;
+  if (!isValidVenueId(r.venueId)) return null;
   if (typeof r.selectedProfileId !== 'string' || r.selectedProfileId.trim().length === 0) return null;
   if (typeof r.selectedTeam !== 'string' || !VALID_TEAMS.has(r.selectedTeam)) return null;
   if (typeof r.selectedRobotId !== 'number' || !Number.isInteger(r.selectedRobotId) || r.selectedRobotId < 0) {
@@ -94,7 +92,7 @@ export function parsePersistedSession(raw: string | null | undefined): Persisted
     savedAtMs: r.savedAtMs,
     screen: r.screen as PersistedScreen,
     arenaId: r.arenaId as ArenaId,
-    venueId: r.venueId as VenueId,
+    venueId: r.venueId,
     selectedProfileId: r.selectedProfileId,
     selectedTeam: r.selectedTeam as TeamSide,
     selectedRobotId: r.selectedRobotId,

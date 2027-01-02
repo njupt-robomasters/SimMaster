@@ -50,7 +50,7 @@ describe('Engine asset publication', () => {
   it('projects a direct-drive scene without ECU or ELF files and keeps the original catalog', async () => {
     const { assets, selection, origin } = await scene();
     const { blobs, transport } = engine();
-    selection.official.bundles.push('venue_default_studio');
+    selection.official.bundles.push('venue_classic_studio');
     const original = JSON.stringify(selection.official.manifest);
     const sync = () => syncEngineAssets(assets, transport, selection, signal);
     expect(await sync()).toBe(true);
@@ -110,7 +110,7 @@ describe('Engine asset publication', () => {
     assets.dispose();
   });
 
-  it.each(['lab_flat', 'rmul2027_1v1', 'rmul2027_3v3'])(
+  it.each(['lab_flat', 'rmul2027_1v1', 'rmul2027_3v3', 'rmuc2027_7v7'])(
     'retains the native HDR without venue geometry on %s', async arena => {
       const { assets, selection } = await scene();
       selection.official.bundles[0] = 'arena_' + arena;
@@ -139,11 +139,11 @@ describe('Engine asset publication', () => {
 
   it('uses verified cached aliases offline and only reads the missing digest', async () => {
     const { assets, selection, origin } = await scene();
-    selection.official.bundles.push('venue_default_studio');
-    await assets.getBlob('environments/default_studio/concrete-mr.webp');
+    selection.official.bundles.push('venue_classic_studio');
+    await assets.getBlob('environments/classic_studio/concrete-mr.webp');
     origin.mockClear().mockRejectedValue(new Error('offline'));
     const { transport } = engine();
-    const digest = selection.official.manifest.files.find(f => f.path === 'environments/default_studio/concrete-mr.webp')!.sha256;
+    const digest = selection.official.manifest.files.find(f => f.path === 'environments/classic_studio/concrete-mr.webp')!.sha256;
     transport.planAssets.mockResolvedValue({ local: false, ready: false, missing: [digest, digest] });
     transport.commitAssets.mockResolvedValue(undefined);
     const read = vi.spyOn(assets, 'getEngineBlob');

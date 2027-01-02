@@ -20,6 +20,25 @@
     "quality": 85,
     "includePrefixes": ["arenas/shared/", "environments/"]
   },
+  "venues": [
+    {
+      "id": "default_studio",
+      "labelKey": "venue.default_studio.label",
+      "assetPath": "environments/default_studio/stadium.glb",
+      "envPath": "environments/default_studio/env.hdr"
+    },
+    {
+      "id": "classic_studio",
+      "labelKey": "venue.classic_studio.label",
+      "assetPath": "environments/classic_studio/stadium.glb",
+      "envPath": "environments/classic_studio/env.hdr"
+    },
+    {
+      "id": "none",
+      "labelKey": "venue.none.label",
+      "envPath": "environments/default_studio/env.hdr"
+    }
+  ],
   "bundles": {
     "core": {
       "labelKey": "assetBundle.core",
@@ -55,10 +74,22 @@
       "labelKey": "arena.rmuc2027_7v7.label",
       "stage": 1,
       "kind": "arena",
-      "dependencies": ["core", "shared_arena_textures", "venue_default_studio"]
+      "dependencies": ["core", "shared_arena_textures"]
     },
     "venue_default_studio": {
       "labelKey": "venue.default_studio.label",
+      "stage": 1,
+      "kind": "venue",
+      "dependencies": ["core", "venue_none"]
+    },
+    "venue_classic_studio": {
+      "labelKey": "venue.classic_studio.label",
+      "stage": 1,
+      "kind": "venue",
+      "dependencies": ["core"]
+    },
+    "venue_none": {
+      "labelKey": "venue.none.label",
       "stage": 1,
       "kind": "venue",
       "dependencies": ["core"]

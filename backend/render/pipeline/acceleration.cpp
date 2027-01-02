@@ -101,16 +101,6 @@ void SharedAcceleration::ensureBuilt(IRenderDevice *d, IDeviceContext *ctx, Shar
     if (built) return;
     std::vector<RefCntAutoPtr<IBuffer>> inputs, buildScratch;
 
-    if (shared.venue.loaded) {
-        venuePalette = packPalette(shared.venue.materials);
-        if (!shared.venue.venueRayMesh.indices.empty()) {
-            buildMeshBlas(d, ctx, "Resident Stadium", shared.venue.vertices, shared.venue.vertexCount,
-                          shared.venue.venueRayMesh, venueBlas, inputs, buildScratch);
-            venueHits = shared.venue.venueRayMesh.surfaces;
-            shared.venue.venueRayMesh = {};
-        }
-    }
-
     robotNodeToBlas.assign(shared.robot.robot.nodes.size(), ~0u);
     if (shared.robot.robot.loaded) {
         robotPalette = packPalette(shared.robot.materials);
@@ -131,8 +121,7 @@ void SharedAcceleration::ensureBuilt(IRenderDevice *d, IDeviceContext *ctx, Shar
 
     if (!inputs.empty()) ctx->WaitForIdle();
     built = true;
-    render::logMsg(render::LogLevel::Info, "shared_ray_blas venue=", (venueBlas ? 1 : 0),
-                      " robot_bones=", robotBottom.size());
+    render::logMsg(render::LogLevel::Info, "shared_ray_blas robot_bones=", robotBottom.size());
 }
 
 Acceleration::Acceleration(IRenderDevice *d, IDeviceContext *ctx, const ArenaAsset &arena,
@@ -178,21 +167,6 @@ Acceleration::Acceleration(IRenderDevice *d, IDeviceContext *ctx, const ArenaAss
         groups.push_back(i);
     }
 
-    if (arena.hasVenue && sharedAccel.venueBlas) {
-        const unsigned venueMatOffset = static_cast<unsigned>(palette.size());
-        palette.insert(palette.end(), sharedAccel.venuePalette.begin(), sharedAccel.venuePalette.end());
-
-        const Uint32 surfOffset = surfaceBlock(hits);
-        hits.reserve(hits.size() + sharedAccel.venueHits.size());
-        for (const auto &h : sharedAccel.venueHits) hits.push_back({h.normal, h.material + venueMatOffset});
-        instanceNames.emplace_back("Stadium");
-        TLASBuildInstanceData instance{};
-        instance.InstanceName = instanceNames.back().c_str();
-        instance.pBLAS = sharedAccel.venueBlas;
-        instance.CustomId = surfOffset;
-        instances.push_back(instance);
-        groups.push_back(VenueGroup);
-    }
     propInstanceCount = static_cast<unsigned>(instances.size());
 
     // Reuse resident robot bone BLASes across MaxDynamicRobots slots!
@@ -226,7 +200,7 @@ Acceleration::Acceleration(IRenderDevice *d, IDeviceContext *ctx, const ArenaAss
     materials = buffer(d, "Hit material palette", palette.size() * 48, BIND_SHADER_RESOURCE, palette.data(), 48);
 
     TopLevelASDesc desc{};
-    desc.Name = "Venue instances";
+    desc.Name = "Arena instances";
     desc.MaxInstanceCount = std::max<Uint32>(1u, static_cast<Uint32>(instances.size()));
     desc.Flags = RAYTRACING_BUILD_AS_ALLOW_UPDATE | RAYTRACING_BUILD_AS_PREFER_FAST_TRACE;
     d->CreateTLAS(desc, &top);
@@ -244,24 +218,14 @@ Acceleration::Acceleration(IRenderDevice *d, IDeviceContext *ctx, const ArenaAss
 }
 
 void Acceleration::refit(IDeviceContext *ctx,
-                         const std::array<InstanceMatrix, PropTransformCount> &transforms, bool stadium,
+                         const std::array<InstanceMatrix, PropTransformCount> &transforms,
                          const std::vector<RobotBlasInstance> &robotInstances) {
     if (instances.empty()) return;
-    auto visibility = [&](unsigned group) -> Uint8 {
-        if (group == VenueGroup && !stadium) return 0;
-        return 0xff;
-    };
     bool unchanged = built;
     bool maskChanged = !built;
 
     for (unsigned i = 0; i < propInstanceCount; ++i) {
         const unsigned group = groups[i];
-        const Uint8 mask = visibility(group);
-        if (instances[i].Mask != mask) {
-            maskChanged = true;
-            unchanged = false;
-            instances[i].Mask = mask;
-        }
         if (std::memcmp(transforms[group].data, instances[i].Transform.data, sizeof(transforms[group].data)) != 0) {
             unchanged = false;
             instances[i].Transform = transforms[group];
