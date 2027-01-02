@@ -1,14 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { isSamePath } from './lib/cli.mjs';
+
+export { isSamePath };
 
 const PE_MAGIC = Buffer.from([0x4d, 0x5a]); // "MZ"
 const ELF_MAGIC = Buffer.from([0x7f, 0x45, 0x4c, 0x46]); // "\x7fELF"
-
-export function isSamePath(a, b) {
-  const pa = path.resolve(a);
-  const pb = path.resolve(b);
-  return process.platform === 'win32' ? pa.toLowerCase() === pb.toLowerCase() : pa === pb;
-}
 
 function syncFile(src, dst) {
   if (isSamePath(src, dst)) return false;

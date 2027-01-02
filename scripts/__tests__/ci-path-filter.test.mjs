@@ -13,11 +13,17 @@ for (const [label, paths, expected] of [
   ['unrelated', ['.gitignore', 'cad/a.py', 'refs/file.txt', 'not-web/foo.ts'], []],
   ['web', ['web/src/main.ts'], ['web', 'preview']],
   ['asset', ['assets/manifest.json'], ['web', 'preview']],
+  ['third-party licenses', ['THIRD-PARTY-LICENSES.md'], ['web', 'engine', 'packages', 'preview']],
   ['shared MCU protocol', ['assets/robots/shared/drivers/servo.js'], ['web', 'mcu', 'packages', 'preview']],
   ['robot MCU protocol', ['assets/robots/demo/local/drivers/serial.js'], ['web', 'mcu', 'packages', 'preview']],
-  ['robot ECU', ['assets/robots/demo/local/ecu.json'], ['web', 'mcu', 'packages', 'preview']],
-  ['robot firmware', ['assets/robots/demo/local/firmware/control.elf'], ['web', 'mcu', 'packages', 'preview']],
+  ['robot local extension', ['assets/robots/demo/local/extra.json'], ['web', 'mcu', 'packages', 'preview']],
+  ['robot ECU', ['assets/robots/demo/local/ecu.json'], ['web', 'engine', 'mcu', 'packages', 'preview']],
+  ['robot firmware', ['assets/robots/demo/local/firmware/control.elf'], ['web', 'engine', 'mcu', 'packages', 'preview']],
+  ['robot definition', ['assets/robots/demo/robot.json'], ['web', 'engine', 'preview']],
+  ['arena physics xml', ['assets/arenas/demo/scene.xml'], ['web', 'engine', 'preview']],
   ['game controller', ['assets/robots/demo/local/controller.js'], ['web', 'preview']],
+  ['published assets script', ['scripts/assets/published-assets.mjs'], ['web', 'packages', 'preview']],
+  ['robot layers script', ['scripts/assets/robot-layers.mjs'], ['web', 'packages', 'preview']],
   ['hosted TURN', ['functions/api/turn.ts'], ['web', 'preview']],
   ['engine', ['backend/engine/main.cpp'], ['engine', 'packages']],
   ['engine tests', ['scripts/engine-contract.mjs'], ['web', 'engine']],
@@ -43,6 +49,7 @@ for (const [label, paths, expected] of [
   ['cross-domain', ['backend/render/main.cpp', 'web/foo.ts', 'backend/engine/foo.cpp'], ['web', 'engine', 'render', 'packages', 'preview']],
   ['Web and docs', ['web/main.ts', 'backend/render/README.md'], ['web', 'preview']],
   ['Web ZIP workflow', ['.github/workflows/_build-web.yml'], ['web', 'packages', 'preview']],
+  ['package native workflow', ['.github/workflows/_package-native.yml'], ['web', 'engine', 'render', 'mcu', 'packages']],
   ['pipeline', ['.github/workflows/ci.yml'], ['web', 'engine', 'render', 'mcu', 'packages']],
   ['native cache policy', ['scripts/ci/native-cache.mjs'], ['web', 'engine', 'render', 'mcu', 'packages']],
 ]) {
@@ -166,7 +173,9 @@ test('real git diff and CLI handle moved, deleted, multiline and non-ASCII paths
       GITHUB_EVENT_PATH: 'event.json', GITHUB_OUTPUT: 'ci-output' },
   });
   const values = Object.fromEntries(readFileSync(output, 'utf8').trim().split('\n').map(line => line.split('=')));
-  assert.deepEqual(values, {
+  assert.match(values.version, /^[0-9a-f]{6,40}(?:-dirty)?$/);
+  const { version: _version, ...rest } = values;
+  assert.deepEqual(rest, {
     web: 'true', engine: 'true', render: 'true', mcu: 'false', packages: 'true', preview: 'true', comment: 'true',
     include_macos: 'false',
     tree: git('rev-parse', 'HEAD^{tree}'),

@@ -65,10 +65,29 @@ test('all archives mark factory firmware read-only for both the shell and the pa
     const bytes = await fs.readFile(zip);
     const directory = bytes.readUInt32LE(bytes.length - 6);
     assert.equal(bytes.readUInt32LE(directory), 0x02014b50);
+    assert.equal(bytes.readUInt16LE(directory + 4), 0x0314);
     assert.equal(bytes.readUInt16LE(directory + 38), 1);
     assert.equal(bytes.readUInt16LE(directory + 40), 0o100444);
     assert.equal(payloads(bytes).get(entry).method, 8);
   }
+});
+
+test('ZIP DOS timestamps are encoded deterministically in UTC across timezones', async t => {
+  const { src, zip } = await workspace(t);
+  const target = path.join(src, 'utc-check.txt');
+  await fs.writeFile(target, 'utc');
+  const fixed = new Date(Date.UTC(2027, 0, 2, 16, 30, 12)); // 2027-01-02 16:30:12 UTC
+  await fs.utimes(target, fixed, fixed);
+  await createZipArchive(src, zip, { posixExec: false });
+  const bytes = await fs.readFile(zip);
+  const expectedTime = (16 << 11) | (30 << 5) | (12 >> 1);
+  const expectedDate = ((2027 - 1980) << 9) | (1 << 5) | 2;
+  assert.equal(bytes.readUInt16LE(10), expectedTime);
+  assert.equal(bytes.readUInt16LE(12), expectedDate);
+  // Regular file in non-POSIX archive stays pure MS-DOS (versionMadeBy = 20, upper external_attr = 0).
+  const directory = bytes.readUInt32LE(bytes.length - 6);
+  assert.equal(bytes.readUInt16LE(directory + 4), 20);
+  assert.equal(bytes.readUInt16LE(directory + 40), 0);
 });
 
 test('QEMU metadata requires exactly one uncorrupted NOTICE', async t => {

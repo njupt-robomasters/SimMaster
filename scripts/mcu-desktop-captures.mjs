@@ -113,7 +113,7 @@ export async function exportScopeCsv({ evaluate, point, work, scopeYaw }, name) 
   const scope = { rows: rows.length, matches, header, spanSec: (times.at(-1) - times[0]) / 1e6,
     minStepMs: Math.min(...deltas) / 1000, maxStepMs: Math.max(...deltas) / 1000 };
   console.log('[scope]', name, scope);
-  await point('[data-scope-view] button[aria-label="关闭示波器"]');
+  await point('[data-scope-view] [data-scope-close-btn], [data-scope-view] > div > div:first-of-type > button');
   if (!header.startsWith('timestamp_s,') || matches !== rows.length || rows.length < 100 ||
       deltas.some(us => us !== 10000)) throw new Error(name + ': expected continuous 100 Hz MCU yaw samples');
   return scope;

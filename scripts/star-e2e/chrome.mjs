@@ -1,20 +1,14 @@
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { closeSync, existsSync, mkdtempSync, openSync } from 'node:fs';
+import { closeSync, mkdtempSync, openSync } from 'node:fs';
 import { rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
-
-const executable = [
-  process.env.CHROME_BIN,
-  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-  '/usr/bin/google-chrome', '/usr/bin/chromium',
-  'C:/Program Files/Google/Chrome/Application/chrome.exe',
-].find(file => file && existsSync(file));
+import { findChromeExecutable, killProcessTree, resolveKeyEvent } from '../lib/cdp.mjs';
 
 /** Independent Chrome per player. DevTools uses pipes, with a separate target for each tab. */
 export function launch(dir, player, errors, { phone = false } = {}) {
-  if (!executable) throw Error('Chrome not found. Set CHROME_BIN.');
+  const executable = findChromeExecutable({ allowEdge: false });
   const profile = mkdtempSync(join(dir, player + '-profile-'));
   const args = [
     '--user-data-dir=' + profile, '--headless=new', '--mute-audio', '--no-first-run',
@@ -82,12 +76,7 @@ export function launch(dir, player, errors, { phone = false } = {}) {
   });
   const kill = () => {
     if (!child.pid || stopped) return;
-    if (process.platform === 'win32') {
-      const result = spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, timeout: 5000 });
-      if (result.status !== 0) child.kill('SIGKILL');
-    } else {
-      try { process.kill(-child.pid, 'SIGKILL'); } catch (e) { if (e.code !== 'ESRCH') throw e; }
-    }
+    killProcessTree(child);
   };
   process.once('exit', kill);
   child.stdio[3].on('error', () => kill());
@@ -166,9 +155,7 @@ export function launch(dir, player, errors, { phone = false } = {}) {
           await until(`document.querySelector(${JSON.stringify(selector)}).value === ${JSON.stringify(text)}`);
         },
         async key(code, pressed) {
-          const key = code === 'ShiftLeft' ? 'Shift' :
-            ['Escape', 'Enter', 'F1', 'Tab'].includes(code) ? code : code.slice(-1).toLowerCase();
-          const windowsVirtualKeyCode = { ShiftLeft: 16, Escape: 27, F1: 112, Enter: 13, Tab: 9 }[code] ?? code.slice(-1).charCodeAt(0);
+          const { key, keyCode: windowsVirtualKeyCode } = resolveKeyEvent(code);
           for (const down of pressed === undefined ? [true, false] : [pressed]) {
             await command('Input.dispatchKeyEvent', { type: down ? 'rawKeyDown' : 'keyUp', key, code, windowsVirtualKeyCode });
           }

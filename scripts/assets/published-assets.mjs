@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { mapLimit } from '../lib/cli.mjs';
 import { publishedLocalProfiles } from './robot-layers.mjs';
 
 /** Publish exactly the indexed bytes. Private or stale files beside them stay local. */
@@ -15,7 +16,13 @@ export async function copyPublishedAssets(source, destination) {
   if ((await fs.readdir(destination)).some(name => name.toLowerCase() === 'robots')) {
     throw new Error('Unexpected robot tree in the frontend build: ' + destination);
   }
-  for (const file of manifest.files) {
+  const createdDirs = new Set([destination]);
+  const ensureDir = async (dir) => {
+    if (createdDirs.has(dir)) return;
+    await fs.mkdir(dir, { recursive: true });
+    createdDirs.add(dir);
+  };
+  await mapLimit(manifest.files, 16, async (file) => {
     if (file.path.split('/').some(p => !p || p === '.' || p === '..' || /[\\:]/.test(p))) {
       throw new Error('Invalid published asset path: ' + file.path);
     }
@@ -26,8 +33,8 @@ export async function copyPublishedAssets(source, destination) {
       throw new Error('Published asset digest mismatch: ' + file.path);
     }
     const dst = path.join(destination, file.path);
-    await fs.mkdir(path.dirname(dst), { recursive: true });
+    await ensureDir(path.dirname(dst));
     await fs.writeFile(dst, content, { flag: 'wx' });
-  }
+  });
   await fs.writeFile(path.join(destination, 'manifest.json'), bytes, { flag: 'wx' });
 }

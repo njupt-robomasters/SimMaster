@@ -129,27 +129,28 @@ export async function packageEngine(options) {
   const staging = path.dirname(publishDir);
   await fs.mkdir(staging, { recursive: true });
   const batch = await fs.mkdtemp(path.join(staging, rid + '-'));
-  const candidate = path.join(batch, name + '.zip');
   const dir = path.join(batch, 'package');
-  const temporary = path.join(dist, '.' + name + '.' + process.pid + '.tmp');
   try {
     await copyEngine(publishDir, dir);
     await copyProxy(proxyDir, dir);
     if (options.skipZip) {
       return await publishUnpackedArtifact(dir, path.join(releaseDir, 'unpacked'), name, 'standalone Engine');
     }
-    await createZipArchive(dir, candidate, { posixExec: spec.isPosix });
-    await verifyEngineArchive(candidate, options);
-    await fs.mkdir(dist, { recursive: true });
-    await fs.copyFile(candidate, temporary);
-    const unpacked = await publishUnpackedArtifact(dir, path.join(releaseDir, 'unpacked'), name, 'standalone Engine');
-    await fs.rename(temporary, destination);
+    let unpacked = null;
+    await createZipArchive(dir, destination, {
+      posixExec: spec.isPosix,
+      beforePublish: async (tmpZip) => {
+        await verifyEngineArchive(tmpZip, options);
+        unpacked = await publishUnpackedArtifact(dir, path.join(releaseDir, 'unpacked'), name, 'standalone Engine');
+      },
+    });
     await pruneOldDistArchives(dist, new RegExp('^SimMaster-Engine-.+-' + rid + '\\.zip$', 'i'), name + '.zip');
-    const sums = await writeSha256Sums(dist);
-    console.log('[package-engine] ' + sums.find(line => line.endsWith('  ' + name + '.zip')));
+    if (!options.skipSums) {
+      const sums = await writeSha256Sums(dist);
+      console.log('[package-engine] ' + sums.find(line => line.endsWith('  ' + name + '.zip')));
+    }
     return { archive: destination, unpacked: unpacked.targetDir };
   } finally {
-    await fs.rm(temporary, { force: true });
     await fs.rm(batch, { recursive: true, force: true, maxRetries: 3 });
   }
 }

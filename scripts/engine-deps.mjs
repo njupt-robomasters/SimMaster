@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { downloadVerifiedFile, matchesSha256 } from './lib/download.mjs';
 import { nativeBuildJobs, nativeToolchain } from './native-toolchain.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
@@ -30,21 +31,8 @@ export function runNative(file, args, env = process.env, cwd = root) {
   if (result.status !== 0) throw Error(path.basename(file) + ' failed (' + (result.status ?? result.signal) + ')');
 }
 
-function matches(file, digest) {
-  return fs.existsSync(file) && createHash('sha256').update(fs.readFileSync(file)).digest('hex') === digest;
-}
-
 export function verifiedSource(name, url, digest) {
-  fs.mkdirSync(cache, { recursive: true });
-  const file = path.join(cache, name);
-  if (matches(file, digest)) return file;
-  const temp = file + '.' + process.pid + '.part';
-  try {
-    runNative('curl', ['-fsSL', '--retry', '3', '--max-time', '150', '--output', temp, url]);
-    if (!matches(temp, digest)) throw Error('SHA-256 mismatch: ' + name);
-    fs.renameSync(temp, file);
-  } finally { fs.rmSync(temp, { force: true }); }
-  return file;
+  return downloadVerifiedFile({ cacheDir: cache, fileName: name, url, sha256: digest });
 }
 
 function prepare(name, destination) {
@@ -52,7 +40,7 @@ function prepare(name, destination) {
   const output = path.join(destination, name.split('.')[0]);
   if (!name.endsWith('.gz') && !name.endsWith('.zip')) {
     const file = path.join(destination, name);
-    if (!matches(file, digest)) fs.copyFileSync(verifiedSource(name, url, digest), file);
+    if (!matchesSha256(file, digest)) fs.copyFileSync(verifiedSource(name, url, digest), file);
     return;
   }
   const marker = path.join(output, '.source-sha256');

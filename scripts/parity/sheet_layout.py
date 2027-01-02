@@ -41,6 +41,7 @@ def load_font(size: int, bold: bool = False, mono: bool = False) -> ImageFont.Fr
     if mono:
         candidates.extend([
             "C:/Windows/Fonts/consolab.ttf" if bold else "C:/Windows/Fonts/consola.ttf",
+            "/System/Library/Fonts/Menlo.ttc",
             "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf" if bold else "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
         ])
     else:
@@ -48,6 +49,8 @@ def load_font(size: int, bold: bool = False, mono: bool = False) -> ImageFont.Fr
             "C:/Windows/Fonts/segoeuib.ttf" if bold else "C:/Windows/Fonts/segoeui.ttf",
             "C:/Windows/Fonts/msyhbd.ttc" if bold else "C:/Windows/Fonts/msyh.ttc",
             "C:/Windows/Fonts/arialbd.ttf" if bold else "C:/Windows/Fonts/arial.ttf",
+            "/System/Library/Fonts/SFNS.ttf",
+            "/System/Library/Fonts/Helvetica.ttc",
             "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf" if bold else "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
         ])
 
@@ -149,9 +152,9 @@ def render_side_by_side_pair(
     draw.ellipse([mx - 16, 17, mx - 6, 27], fill=status_color)
     draw.text((mx, 14), metric_text, fill=TEXT_PRIMARY if non_blank_ok else ACCENT_FAIL, font=f_metric)
 
-    # Left subheader (Native)
+    # Left subheader (Native reference)
     draw.rectangle([12, top_h + 6, 18, top_h + sub_h - 6], fill=ACCENT_NATIVE)
-    draw.text((26, top_h + 5), f"NATIVE SimMaster.exe  ·  {native_label}", fill=TEXT_PRIMARY, font=f_sub)
+    draw.text((26, top_h + 5), f"NATIVE REF  ·  {native_label}", fill=TEXT_PRIMARY, font=f_sub)
 
     # Right subheader (Web)
     rx = panel_w + divider_w
@@ -217,7 +220,7 @@ def build_contact_sheets(
                 font=f_sheet_title,
             )
 
-            legend = "LEFT: Native SimMaster.exe   |   RIGHT: SimMaster"
+            legend = "LEFT: Native Reference   |   RIGHT: SimMaster"
             lb = draw.textbbox((0, 0), legend, font=f_sheet_sub)
             draw.text((sheet_w - (lb[2] - lb[0]) - gutter, 15), legend, fill=TEXT_MUTED, font=f_sheet_sub)
 

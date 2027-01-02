@@ -299,3 +299,54 @@ test('render uses a one-use ticket, production SRF2 and a matching BGRA8 first f
   assert.equal(peers[2].readyState, 3);
   client.ws.close();
 });
+
+test('withEngine settles immediately on spawn error without hanging when close never fires', async () => {
+  const original = process.listenerCount('SIGINT');
+  const child = Object.assign(new EventEmitter(), {
+    stdout: new PassThrough(),
+    stdin: new PassThrough(),
+    exitCode: null,
+    signalCode: null,
+    kill: () => assert.fail('Must not kill a process that never spawned'),
+  });
+  const task = withEngine(child, assert.fail);
+  queueMicrotask(() => child.emit('error', Object.assign(new Error('spawn ENOENT'), { code: 'ENOENT' })));
+  await assert.rejects(task, /ENOENT/);
+  assert.equal(process.listenerCount('SIGINT'), original);
+});
+
+test('sampleHil and captureRender preserve the primary failure when finally cleanup also fails', async t => {
+  sockets(t, (ws, msg) => {
+    if (msg.type === 'sim.refereeSync' || msg.type === 'sim.remotePoses') return;
+    if (msg.type === 'mcu.startHil') {
+      return ws.reply('mcu.hilStatus', { running: true, backend: 'qemu', boards: [{}], activeRemoteCount: 1 }, msg.id);
+    }
+    if (msg.type === 'mcu.vt13') {
+      return ws.reply('mcu.hilStatus', { running: false });
+    }
+    if (msg.type === 'mcu.stopHil') {
+      return ws.reply('engine.error', { code: 'CLEANUP_FAIL', message: 'stop failed' }, msg.id);
+    }
+  });
+  const hilClient = await connect(credentials, 'controller');
+  await assert.rejects(sampleHil(hilClient), /HIL stopped before sampling/);
+  hilClient.ws.close();
+
+  sockets(t, (ws, msg) => {
+    if (msg.type === 'render.configure') {
+      if (msg.payload.enabled) {
+        return ws.reply('render.status', { running: true, ticket: 'one-use' }, msg.id);
+      }
+      return ws.reply('engine.error', { code: 'CLEANUP_FAIL', message: 'stop failed' }, msg.id);
+    }
+    if (msg.method === 'session.init') {
+      ws.emit({ method: 'session.ready', params: { backend: 'test', protocolVersion: 2 } });
+      return ws.emit({ method: 'surface.ready', params: {
+        kind: 'ws', format: 'annex-b', width: 640, height: 360, surfaceSeq: 1, switchEpoch: 1,
+      } });
+    }
+  });
+  const renderClient = await connect(credentials, 'controller');
+  await assert.rejects(captureRender(renderClient), /Unexpected render surface/);
+  renderClient.ws.close();
+});

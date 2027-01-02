@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs as parse } from 'node:util';
+import { resolveBuildVersionInfo } from './lib/build-version.mjs';
 import { detectHostRid, nativeBuildJobs, SUPPORTED_RIDS } from './native-toolchain.mjs';
 import { archiveTool, engineDependencies, runNative, verifiedSource } from './engine-deps.mjs';
 import { extractMujocoFramework, withReadOnlyDiskImage } from './portable-dmg.mjs';
@@ -73,7 +74,9 @@ export function prepareMujoco(options) {
     } else {
       runNative(archiveTool, ['-xf', archive, '-C', tmp]);
     }
-    const files = fs.readdirSync(tmp, { recursive: true }).map(file => path.join(tmp, file));
+    const files = fs.readdirSync(tmp, { recursive: true })
+      .map(file => path.join(tmp, file))
+      .sort((a, b) => a.split(path.sep).length - b.split(path.sep).length || a.localeCompare(b));
     const header = files.find(file => path.basename(file) === 'mujoco.h');
     if (!header) throw Error('Missing MuJoCo SDK headers');
     fs.mkdirSync(dir, { recursive: true });
@@ -187,26 +190,31 @@ function build(options) {
   }
   const { rid, output, publishDir, proxyDir, configuration, platInfo } = options;
   if (rid !== detectHostRid()) throw Error('Engine requires a native ' + rid + ' builder');
+  const buildVersion = process.env.SIMMASTER_BUILD_VERSION?.trim() || resolveBuildVersionInfo('0.1.0', {
+    repoRoot: root,
+    ignorePaths: ['tools', 'tmp', 'refs'],
+  }).releaseVersion;
   const sdk = prepareMujoco(options);
   if (options['ensure-mujoco']) return;
   if (options['with-qemu']) runNative(process.execPath, ['scripts/build-qemu.mjs', '--rid', rid]);
   if (options['build-render']) {
     const args = ['scripts/build-render.mjs', '--rid', rid, '--configuration', configuration];
     if (options.test) args.push('--test');
-    runNative(process.execPath, args);
+    runNative(process.execPath, args, { ...process.env, SIMMASTER_BUILD_VERSION: buildVersion });
   }
   const { cmake, configure, env } = engineDependencies(rid, configuration);
   if (options.setup) return;
+  const buildEnv = { ...env, SIMMASTER_BUILD_VERSION: buildVersion };
   configure.push('-DNODE_EXECUTABLE:FILEPATH=' + process.execPath, '-DBUILD_TESTING=' + (options.test ? 'ON' : 'OFF'));
-  const tree = path.join(output,'cmake');
-  runNative(cmake,['-S',source,'-B',tree,...configure,'-DMUJOCO_SDK:PATH='+sdk,'-DCMAKE_INSTALL_PREFIX:PATH='+publishDir,'-DOPENOCD_PROXY_DIR:PATH='+proxyDir],env);
-  runNative(cmake,['--build',tree,'--parallel',String(nativeBuildJobs()),'--target','install'],env);
+  const tree = path.join(output, 'cmake');
+  runNative(cmake, ['-S', source, '-B', tree, ...configure, '-DMUJOCO_SDK:PATH=' + sdk, '-DCMAKE_INSTALL_PREFIX:PATH=' + publishDir, '-DOPENOCD_PROXY_DIR:PATH=' + proxyDir], buildEnv);
+  runNative(cmake, ['--build', tree, '--parallel', String(nativeBuildJobs()), '--target', 'install'], buildEnv);
   assembleRuntime(options);
   if (options.test) {
-    runNative(path.join(tree,'lidar_imu_test'+(platInfo.isPosix ? '' : '.exe')),[path.join(root,'assets'),path.join(output,'test-cache'),publishDir],env);
-    const engine = path.join(publishDir,platInfo.engineBin);
-    runNative(process.execPath,['scripts/engine-contract.mjs',engine]);
-    if (fs.existsSync(path.join(publishDir,'runtime',platInfo.qemuBin))) runNative(process.execPath,['scripts/engine-hil.mjs',engine]);
+    runNative(path.join(tree, 'lidar_imu_test' + (platInfo.isPosix ? '' : '.exe')), [path.join(root, 'assets'), path.join(output, 'test-cache'), publishDir], buildEnv);
+    const engine = path.join(publishDir, platInfo.engineBin);
+    runNative(process.execPath, ['scripts/engine-contract.mjs', engine]);
+    if (fs.existsSync(path.join(publishDir, 'runtime', platInfo.qemuBin))) runNative(process.execPath, ['scripts/engine-hil.mjs', engine]);
   }
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename) build(parseArgs(process.argv.slice(2)));

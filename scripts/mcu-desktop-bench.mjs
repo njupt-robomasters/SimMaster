@@ -142,7 +142,7 @@ async function processTimes(root) {
   // it. Only query this application's descendants and keep the type flag.
   if (process.platform === 'linux') {
     for (const p of children) {
-      const argv = await readFile('/proc/' + p.pid + '/cmdline', 'utf8');
+      const argv = await readFile('/proc/' + p.pid + '/cmdline', 'utf8').catch(() => '');
       p.name = argv.split('\0').find(a => a.startsWith('--type=')) ?? p.name;
     }
   }

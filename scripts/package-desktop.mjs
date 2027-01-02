@@ -59,22 +59,17 @@ function resolveSources() {
 
 async function copyDir(src, dst, filterFn = null) {
   await fs.mkdir(dst, { recursive: true });
-  const entries = await fs.readdir(src, { withFileTypes: true });
-  for (const entry of entries) {
-    const s = path.join(src, entry.name);
-    const d = path.join(dst, entry.name);
-    if (filterFn && !filterFn(s, entry)) continue;
-    if (entry.isDirectory()) {
-      await copyDir(s, d, filterFn);
-    } else if (entry.isSymbolicLink()) {
-      const linkTarget = await fs.readlink(s);
-      await fs.symlink(linkTarget, d).catch(async () => {
-        await fs.copyFile(s, d);
-      });
-    } else if (entry.isFile()) {
-      await fs.copyFile(s, d);
-    }
-  }
+  await fs.cp(src, dst, {
+    recursive: true,
+    verbatimSymlinks: true,
+    filter: filterFn
+      ? (filePath) => {
+          if (filePath === src) return true;
+          const name = path.basename(filePath);
+          return filterFn(filePath, { name });
+        }
+      : undefined,
+  });
 }
 
 function formatMB(bytes) {
@@ -315,12 +310,10 @@ async function runDeterministicAssembler(opts, sources, appVersion, releaseVer) 
     if (!opts.skipZip) {
       const dist = path.join(opts.releaseDir, 'dist');
       const zip = path.join(dist, name + '.zip');
-      const candidate = zip + '.' + process.pid + '.tmp';
-      try {
-        await createZipArchive(stageDir, candidate, { posixExec: spec.isPosix });
-        if (spec.platform === 'win32') await verifyEngineArchive(candidate, opts, true);
-        await fs.rename(candidate, zip);
-      } finally { await fs.rm(candidate, { force: true }); }
+      await createZipArchive(stageDir, zip, {
+        posixExec: spec.isPosix,
+        beforePublish: async (tmpZip) => verifyEngineArchive(tmpZip, opts, true),
+      });
       await pruneOldDistArchives(dist, new RegExp('^SimMaster-Desktop-.+-' + rid + '\\.zip$'), name + '.zip');
     }
     await publishUnpackedArtifact(stageDir, path.join(opts.releaseDir, 'unpacked'), name, 'desktop');
@@ -383,7 +376,7 @@ async function main() {
   if (!opts.webOnly) await runDeterministicAssembler(opts, sources, effectiveAppVersion, releaseVer);
   if (opts.all) {
     // Freeze the version across minute boundaries and reuse the same native build.
-    await packageEngine({ ...opts, versionOverride: releaseVer });
+    await packageEngine({ ...opts, versionOverride: releaseVer, skipSums: !opts.skipZip });
     if (!opts.skipZip) await packageQemuSource({ rid: opts.rid, output: opts.releaseDir });
   } else if (!opts.skipZip) {
     await writeSha256Sums(path.join(opts.releaseDir, 'dist'));

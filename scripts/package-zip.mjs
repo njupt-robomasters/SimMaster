@@ -86,14 +86,14 @@ async function writeEntry(out, root, start, { file, st, name }, posix) {
   if (!symlink && size !== st.size) throw Error('File changed during packaging: ' + name);
 
   const date = st.mtime;
-  const year = Math.min(2107, Math.max(1980, date.getFullYear()));
+  const year = Math.min(2107, Math.max(1980, date.getUTCFullYear()));
   const local = Buffer.alloc(30);
   local.writeUInt32LE(0x04034b50);
   local.writeUInt16LE(20, 4);
   local.writeUInt16LE(0x800, 6); // UTF-8
   local.writeUInt16LE(method, 8);
-  local.writeUInt16LE((date.getHours() << 11) | (date.getMinutes() << 5) | (date.getSeconds() >> 1), 10);
-  local.writeUInt16LE(((year - 1980) << 9) | ((date.getMonth() + 1) << 5) | date.getDate(), 12);
+  local.writeUInt16LE((date.getUTCHours() << 11) | (date.getUTCMinutes() << 5) | (date.getUTCSeconds() >> 1), 10);
+  local.writeUInt16LE(((year - 1980) << 9) | ((date.getUTCMonth() + 1) << 5) | date.getUTCDate(), 12);
   local.writeUInt32LE(crc, 14);
   local.writeUInt32LE(zipSize(packed), 18);
   local.writeUInt32LE(zipSize(size), 22);
@@ -102,10 +102,13 @@ async function writeEntry(out, root, start, { file, st, name }, posix) {
 
   const record = Buffer.alloc(46);
   const mode = symlink ? 0o120777 : unixMode(name, st.mode, prefix);
+  const writeUnixMode = posix || mode === 0o100444;
   record.writeUInt32LE(0x02014b50);
-  record.writeUInt16LE(posix ? 0x0314 : 20, 4);
+  // Declare Unix host OS (0x0314) whenever Unix permissions populate the high 16 bits
+  // of external_attr, avoiding mixed MS-DOS/Unix headers on read-only factory ELFs.
+  record.writeUInt16LE(writeUnixMode ? 0x0314 : 20, 4);
   local.copy(record, 6, 4);
-  if (posix || mode === 0o100444) record.writeUInt16LE(mode, 40);
+  if (writeUnixMode) record.writeUInt16LE(mode, 40);
   if (mode === 0o100444) record.writeUInt16LE(1, 38); // DOS read-only for Windows extractors
   record.writeUInt32LE(zipSize(start), 42);
   return { end: dataStart + packed, record: Buffer.concat([record, label]) };

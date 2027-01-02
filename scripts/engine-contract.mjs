@@ -3,12 +3,13 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { launchEngine } from './engine-startup.mjs';
 import { verifyLidarCustomLoopback } from './engine-lidar.mjs';
 import { usbDevice } from './engine-usb.mjs';
+import { connectEngineWs, createEngineSession, fetchEngineHealth } from './lib/engine-client.mjs';
 import { root } from './mcu-lab.mjs';
 import { robotAssetFixtures, verifyRobotAssetPlans } from './__tests__/engine-assets.mjs';
 
@@ -31,51 +32,17 @@ export async function startEngine(binary, work, args = [], timeout = 180000, lau
   try {
     const { base, port } = await server.ready;
     const request = (url, options) => fetch(base + url, { signal: AbortSignal.timeout(8000), ...options });
-    const health = await (await request('/health')).json();
-    assert.equal(health.ok, true);
-    assert.equal(health.pid, server.child.pid);
-    assert.equal(health.protocolVersion, 1);
-    assert.equal(health.port, port);
-    const connect = async (token, clientId, clientKind = 'browser', endpoint = base) => {
-      const ws = new WebSocket(endpoint.replace('http:', 'ws:') + '/ws', ['simmaster', 'auth.' + token]);
-      sockets.add(ws);
-      const inbox = [];
-      ws.addEventListener('message', e => {
-        if (typeof e.data === 'string') inbox.push(JSON.parse(e.data));
+    const health = await fetchEngineHealth(base, { expectedPid: server.child.pid, expectedPort: port });
+    const connect = (token, clientId, clientKind = 'browser', endpoint = base) =>
+      connectEngineWs({
+        endpoint,
+        token,
+        clientId,
+        clientKind,
+        appVersion: health.engineVersion,
+        sockets,
       });
-      await once(ws, 'open', { signal: AbortSignal.timeout(6000) });
-      assert.equal(ws.protocol, 'simmaster');
-      const take = async (predicate, label, timeout = 8000) => {
-        const end = Date.now() + timeout;
-        while (Date.now() < end) {
-          const index = inbox.findIndex(predicate);
-          if (index !== -1) return inbox.splice(index, 1)[0];
-          if (ws.readyState !== WebSocket.OPEN) throw Error('Closed while waiting for ' + label);
-          await delay(10);
-        }
-        throw Error('Timeout waiting for ' + label + ': ' + inbox.slice(-8).map(m => m.type).join(' '));
-      };
-      let sequence = 0;
-      const send = (type, payload = {}, id) => ws.send(JSON.stringify({ type, payload, id }));
-      const call = async (type, payload, response, timeout) => {
-        const id = String(++sequence);
-        send(type, payload, id);
-        const reply = await take(m => m.id === id, type, timeout);
-        assert.equal(reply.type, response, type + ' returned ' + (reply.payload?.message ?? reply.type));
-        return reply.payload;
-      };
-      const hello = { token, clientId, clientKind, clientLabel: clientId, protocolVersion: 1, appVersion: health.engineVersion };
-      return { ws, inbox, take, send, call, hello };
-    };
-    const session = async () => {
-      const session = await request('/v1/session', { method: 'POST', headers: { 'X-SimMaster-Client': '1' } });
-      assert.equal(session.status, 200);
-      const { token, engineApiVersion, protocolRegistered } = await session.json();
-      assert.ok(/^[a-f0-9]{64}$/i.test(token));
-      assert.equal(engineApiVersion, 2);
-      assert.equal(protocolRegistered, false, 'Headless tests must ignore desktop registration');
-      return token;
-    };
+    const session = () => createEngineSession(base, { requireUnregistered: true });
     return { base, health, request, session, connect, stop, done: server.done };
   } catch (error) {
     await stop();
@@ -399,37 +366,46 @@ async function verifyIdle(binary, work, withCamera) {
   } finally { await idle.stop(); }
 }
 
-async function main() {
-  // Both the local build and cached CI jobs exercise the exact staged CLI.
-  const binary = path.resolve(process.argv[2]);
-  const parent = path.join(root, 'tmp', 'native');
-  mkdirSync(parent, { recursive: true });
-  const work = mkdtempSync(path.join(parent, 'contract-'));
-  const tests = ['engine-cli', 'engine-doctor', 'usbip'].map(name => 'scripts/__tests__/' + name + '.test.mjs');
-  execFileSync(process.execPath, ['--test', '--test-concurrency=1', ...tests], {
-    cwd: root, env: { ...process.env, SIMMASTER_ENGINE_CLI_BIN: binary,
-      SIMMASTER_ENGINE_CLI_TMP: process.env.SIMMASTER_ENGINE_CLI_TMP ?? work },
-    stdio: 'inherit', windowsHide: true, timeout: 90000,
-  });
-  const secret = randomBytes(32).toString('hex');
-  const fixture = robotAssetFixtures(path.join(root, 'assets'));
-  for (const embedded of [false, true]) {
-    const engine = await startEngine(binary, work, ['--assets-dir', embedded ? path.join(root, 'assets') : path.join(work, 'missing'),
-      '--allow-origin', 'https://team.example', ...(embedded ? ['--session-token', secret] : [])]);
-    try {
-      if (embedded) await verifyPrivate(engine, secret, fixture);
-      else await verifyController(engine, work, fixture);
-    } finally {
-      const output = await engine.stop();
-      assert.ok(!output.includes(secret));
-    }
+export async function runContractSuite(binaryPath, { parentDir = path.join(root, 'tmp', 'native') } = {}) {
+  if (!binaryPath) {
+    throw new Error('Usage: node scripts/engine-contract.mjs <SimMaster.Engine>');
   }
-  const paired = await startEngine(binary, work, ['--ephemeral-sensors']);
-  try { await verifyPairing(paired); } finally { await paired.stop(); }
-  await verifyLinuxSensorIsolation(binary, work);
-  await verifyNoAutoMount(binary, work);
-  await verifyLidarIpRecovery(binary, work);
-  await verifyIdle(binary, work, false);
-  await verifyIdle(binary, work, true);
+  // Both the local build and cached CI jobs exercise the exact staged CLI.
+  const binary = path.resolve(binaryPath);
+  mkdirSync(parentDir, { recursive: true });
+  const work = mkdtempSync(path.join(parentDir, 'contract-'));
+  try {
+    const tests = ['engine-cli', 'engine-doctor', 'usbip'].map(name => 'scripts/__tests__/' + name + '.test.mjs');
+    execFileSync(process.execPath, ['--test', '--test-concurrency=1', ...tests], {
+      cwd: root, env: { ...process.env, SIMMASTER_ENGINE_CLI_BIN: binary,
+        SIMMASTER_ENGINE_CLI_TMP: process.env.SIMMASTER_ENGINE_CLI_TMP ?? work },
+      stdio: 'inherit', windowsHide: true, timeout: 90000,
+    });
+    const secret = randomBytes(32).toString('hex');
+    const fixture = robotAssetFixtures(path.join(root, 'assets'));
+    for (const embedded of [false, true]) {
+      const engine = await startEngine(binary, work, ['--assets-dir', embedded ? path.join(root, 'assets') : path.join(work, 'missing'),
+        '--allow-origin', 'https://team.example', ...(embedded ? ['--session-token', secret] : [])]);
+      try {
+        if (embedded) await verifyPrivate(engine, secret, fixture);
+        else await verifyController(engine, work, fixture);
+      } finally {
+        const output = await engine.stop();
+        assert.ok(!output.includes(secret));
+      }
+    }
+    const paired = await startEngine(binary, work, ['--ephemeral-sensors']);
+    try { await verifyPairing(paired); } finally { await paired.stop(); }
+    await verifyLinuxSensorIsolation(binary, work);
+    await verifyNoAutoMount(binary, work);
+    await verifyLidarIpRecovery(binary, work);
+    await verifyIdle(binary, work, false);
+    await verifyIdle(binary, work, true);
+  } finally {
+    rmSync(work, { recursive: true, force: true, maxRetries: 3 });
+  }
 }
-if (path.resolve(process.argv[1]) === import.meta.filename) await main();
+
+if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename) {
+  await runContractSuite(process.argv[2]);
+}
