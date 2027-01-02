@@ -7,16 +7,6 @@
 namespace sm::cli::peripheral {
 namespace mid {
 namespace {
-struct Network {
-    std::vector<Address> addresses;
-    std::optional<Address> gateway;
-    string interfaceName;
-    Address local(Address ip) const {
-        if (ip.is_loopback()) return loopback();
-        for (auto host : addresses) if (host != ip && sameSubnet(host,ip)) return host;
-        return Address::any();
-    }
-};
 Network network(Report &report) {
     Network result;
 #ifndef __APPLE__
@@ -61,40 +51,79 @@ void subnetHint(Report &report, const Network &net, Address remote, Address clie
         report.show({"sudo","ip","addr","replace",candidate.to_string()+"/24","dev",net.interfaceName});
     }
 }
-std::vector<Device> discover(Report &report, const Network &net, const InterruptGuard &interrupt) {
+} // namespace
+
+std::vector<Device> discoverDevices(Report &report, const Network &net, const std::function<bool()> &stopped) {
     const auto &r = report.request;
     std::vector<Address> targets;
-    if (!r.host.empty()) targets.push_back(asio::ip::make_address_v4(r.host));
-    else {
+    std::optional<Address> expectedHost;
+    if (!r.host.empty()) {
+        auto host = asio::ip::make_address_v4(r.host);
+        targets.push_back(host);
+        if (!discoveryBroadcast(host)) expectedHost = host;
+    } else {
         if (net.gateway) targets.push_back(*net.gateway);
         targets.insert(targets.end(),{Address::broadcast(),Address(0x7f000065),loopback()});
     }
     std::vector<std::unique_ptr<Datagram>> listeners;
     string error;
-    if (r.host.empty() || discoveryBroadcast(targets.front())) {
+    auto bindAnnouncement = [&](Address addr) {
+        listeners.push_back(std::make_unique<Datagram>(r,Channel::announcement,Endpoint{addr,r.port},Endpoint{}));
+    };
+    // Real MID-360s always broadcast discovery ACKs to 255.255.255.255:<port>,
+    // even when queried via unicast --host <ip>.
+    try {
+        bindAnnouncement(Address::any());
+    } catch (const std::system_error &e) {
+        if (e.code() != asio::error::address_in_use) throw;
+#ifdef __linux__
+        // A socket bound to a specific IP without SO_REUSEADDR blocks 0.0.0.0:<port>,
+        // while Linux still permits 255.255.255.255:<port> with SO_REUSEADDR.
         try {
-            listeners.push_back(std::make_unique<Datagram>(r,Channel::announcement,Endpoint{Address::any(),r.port},Endpoint{}));
-        } catch (const std::system_error &e) {
-            // The simulator itself may own discovery on this host. Unicast still works.
-            if (e.code() != asio::error::address_in_use) throw;
+            bindAnnouncement(Address::broadcast());
+        } catch (const std::system_error &fallback) {
+            if (fallback.code() != asio::error::address_in_use &&
+                fallback.code() != std::errc::address_not_available) throw;
+            error = fallback.what();
         }
+#else
+        error = e.what();
+#endif
     }
     auto request = command(1,0,0,{},0);
+#ifndef _WIN32
+    std::map<Address, Datagram *> senders;
+    if (!listeners.empty() && listeners.front()->destination().address() == Address::any())
+        senders[Address::any()] = listeners.front().get();
+#endif
+    // Real MID-360s silently drop discovery requests whose UDP source port is not <port>.
     for (auto ip : targets) {
         try {
-            auto link = std::make_unique<Datagram>(r,Channel::command,Endpoint{net.local(ip),0},Endpoint{ip,r.port});
+            auto sourceIp = net.local(ip);
+#ifndef _WIN32
+            auto it = senders.find(sourceIp);
+            if (it == senders.end()) {
+                auto link = std::make_unique<Datagram>(r,Channel::announcement,Endpoint{sourceIp,r.port},Endpoint{});
+                it = senders.emplace(sourceIp,link.get()).first;
+                listeners.push_back(std::move(link));
+            }
+            it->second->sendTo(request,Endpoint{ip,r.port});
+#else
+            auto link = std::make_unique<Datagram>(r,Channel::command,Endpoint{sourceIp,r.port},Endpoint{ip,r.port});
             link->send(request);
             listeners.push_back(std::move(link));
+#endif
         } catch (const std::exception &e) { error = e.what(); }
     }
     std::vector<Device> devices;
     auto end = Clock::now()+2500ms;
-    while (!listeners.empty() && !interrupt.stopped() && Clock::now() < end) {
+    while (!listeners.empty() && !stopped() && Clock::now() < end) {
         for (auto it = listeners.begin(); it != listeners.end();) {
             try {
                 (*it)->receive([&](View bytes,Address source){
                     auto device = discovery(bytes);
                     if (!device || (!source.is_unspecified() && device->control.address() != source)) return;
+                    if (expectedHost && device->control.address() != *expectedHost) return;
                     for (auto &known : devices) if (known.control == device->control) return;
                     if (devices.empty()) end = std::min(end,Clock::now()+200ms);
                     devices.push_back(*device);
@@ -104,7 +133,7 @@ std::vector<Device> discover(Report &report, const Network &net, const Interrupt
         }
         std::this_thread::sleep_for(3ms);
     }
-    if (interrupt.stopped()) throw std::runtime_error("已取消 MID-360 检查");
+    if (stopped()) throw std::runtime_error("已取消 MID-360 检查");
     if (devices.empty()) {
         if (net.gateway) subnetHint(report,net,*net.gateway,net.local(*net.gateway));
         if (!error.empty()) report.note(error);
@@ -112,6 +141,8 @@ std::vector<Device> discover(Report &report, const Network &net, const Interrupt
     }
     return devices;
 }
+
+namespace {
 
 Bytes exchange(const Request &r, const Device &device, Address client, View request, uint32_t sequence) {
     Datagram link(r,Channel::command,Endpoint{client,0},device.control);
@@ -259,7 +290,7 @@ void lidar(Report &report) {
 #endif
     InterruptGuard interrupt;
     auto net = network(report);
-    auto devices = discover(report,net,interrupt);
+    auto devices = discoverDevices(report,net,[&]{ return interrupt.stopped(); });
     for (auto &device : devices) {
         auto ip = device.control.address().to_string();
         report.details["devices"].push_back({{"sn",device.serial},{"ip",ip},{"cmdPort",device.control.port()}});

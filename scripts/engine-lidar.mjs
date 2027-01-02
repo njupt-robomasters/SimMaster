@@ -98,6 +98,91 @@ export async function verifyLidarCustomLoopback(client) {
   }
 }
 
+export async function verifyLidarDiscoveryParity(client) {
+  if (process.platform !== 'linux') return;
+  const sockets = [];
+  const open = async (options, port, host) => {
+    const socket = createSocket(options);
+    sockets.push(socket);
+    socket.bind(port, host);
+    await once(socket, 'listening');
+    return socket;
+  };
+  const expectNoMessage = async (socket, ms) => {
+    let saw = false;
+    const onMsg = () => { saw = true; };
+    socket.on('message', onMsg);
+    await delay(ms);
+    socket.off('message', onMsg);
+    return !saw;
+  };
+  const waitAck = async (socket, expectedIp, expectedCtrlPort, expectedSeq, timeoutMs = 2000) => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const remaining = Math.max(10, deadline - Date.now());
+      const [packet, rinfo] = await once(socket, 'message', { signal: AbortSignal.timeout(remaining) });
+      // Ignore broadcast self-loopback (cmd_type=0, sender_type=0) and 1 Hz announcements (seq=0).
+      if (packet.length < 48 || packet[0] !== 0xaa || packet[10] !== 1 || packet[11] !== 1) continue;
+      if (packet.readUInt32LE(4) !== expectedSeq) continue;
+      validateCommand(packet, 0, 1);
+      assert.equal(rinfo.address, expectedIp);
+      assert.equal(packet.subarray(24).readUInt16LE(22), expectedCtrlPort);
+      return;
+    }
+    throw new Error('Timed out waiting for MID-360 broadcast discovery ACK seq=' + expectedSeq);
+  };
+  const commandWithSeq = (id, seq) => {
+    const pkt = command(id);
+    pkt.writeUInt32LE(seq, 4);
+    pkt.writeUInt16LE(checksum(pkt.subarray(0, 18)), 18);
+    return pkt;
+  };
+  const apply = config => client.call('sensors.configure', config, 'sensors.status');
+  try {
+    const st = await apply({ mid360UdpEnabled: true, mid360SourceHost: '', mid360TargetHost: '' });
+    assert.equal(st.mid360UdpEnabled, true, st.lidarError ?? st.lastError);
+    const srcIp = st.lidarSourceIp;
+    const dstIp = st.mid360TargetHost;
+    const discPort = st.lidarPorts.discovery;
+    const ctrlPort = st.lidarPorts.control;
+    assert.notEqual(srcIp, dstIp);
+
+    // 1. Ephemeral source port must be silently dropped, matching real MID-360.
+    const ephem = await open({ type: 'udp4' }, 0, dstIp);
+    ephem.send(commandWithSeq(0, 11), discPort, srcIp);
+    assert.equal(await expectNoMessage(ephem, 250), true, 'ephemeral source port must receive no discovery reply');
+
+    // 2. Unicast-only socket on <discPort> (no broadcast listener) must receive neither ACK nor 1 Hz announcement.
+    const unicast = await open({ type: 'udp4', reuseAddr: true }, discPort, dstIp);
+    unicast.setBroadcast(true);
+    unicast.send(commandWithSeq(0, 12), discPort, srcIp);
+    assert.equal(await expectNoMessage(unicast, 1200), true, 'discovery ACK/announcement must not arrive unicast');
+
+    // 3. Broadcast listener on 255.255.255.255:<discPort> receives ACKs for both unicast and broadcast queries,
+    // and a wildcard 0.0.0.0:<discPort> listener (Livox-SDK2 style) coexists cleanly.
+    const bcastRx = await open({ type: 'udp4', reuseAddr: true }, discPort, '255.255.255.255');
+    bcastRx.setBroadcast(true);
+    const wildcardRx = await open({ type: 'udp4', reuseAddr: true }, discPort, '0.0.0.0');
+    wildcardRx.setBroadcast(true);
+
+    unicast.send(commandWithSeq(0, 13), discPort, srcIp);
+    await Promise.all([
+      waitAck(bcastRx, srcIp, ctrlPort, 13),
+      waitAck(wildcardRx, srcIp, ctrlPort, 13),
+    ]);
+
+    unicast.send(commandWithSeq(0, 14), discPort, '255.255.255.255');
+    await Promise.all([
+      waitAck(bcastRx, srcIp, ctrlPort, 14),
+      waitAck(wildcardRx, srcIp, ctrlPort, 14),
+    ]);
+
+    await apply({ mid360UdpEnabled: false });
+  } finally {
+    for (const socket of sockets) socket.close();
+  }
+}
+
 export async function verifyLidar(client, native) {
   const sockets = [];
   const open = async () => {

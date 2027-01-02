@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { launchEngine } from './engine-startup.mjs';
-import { verifyLidarCustomLoopback } from './engine-lidar.mjs';
+import { verifyLidarCustomLoopback, verifyLidarDiscoveryParity } from './engine-lidar.mjs';
 import { usbDevice } from './engine-usb.mjs';
 import { connectEngineWs, createEngineSession, fetchEngineHealth } from './lib/engine-client.mjs';
 import { root } from './mcu-lab.mjs';
@@ -17,7 +17,8 @@ export async function startEngine(binary, work, args = [], timeout = 180000, lau
   const sockets = new Set();
   const command = launchOptions.command ?? path.resolve(binary);
   const engineArgs = [
-    '--headless=new', '--mute-audio', '--port', '0', ...(args.includes('--ephemeral-sensors') ? [] : ['--loopback-only']),
+    '--headless=new', '--mute-audio', '--port', '0',
+    ...(args.includes('--ephemeral-sensors') || launchOptions.standardPorts ? [] : ['--loopback-only']),
     '--exit-on-stdin-eof', '--config-dir', path.join(work, 'config'),
     '--log-dir', path.join(work, 'logs'), '--cache-dir', path.join(work, 'cache'), ...args,
   ];
@@ -336,6 +337,48 @@ async function verifyLidarIpRecovery(binary, work) {
   } finally { await engine.stop(); }
 }
 
+async function verifyLidarDiscovery(binary, work) {
+  if (process.platform !== 'linux') return;
+  const firstWork = mkdtempSync(path.join(work, 'lidar-disc-a-'));
+  const secondWork = mkdtempSync(path.join(work, 'lidar-disc-b-'));
+  const first = await startEngine(binary, firstWork, ['--no-auto-mount'], 180000, { standardPorts: true });
+  let second;
+  try {
+    const clientA = await first.connect(await first.session(), 'lidar-disc-a');
+    await clientA.call('engine.hello', clientA.hello, 'engine.welcome');
+    await verifyLidarDiscoveryParity(clientA);
+    const stA = await clientA.call('sensors.configure', { mid360UdpEnabled: true }, 'sensors.status');
+    assert.equal(stA.mid360UdpEnabled, true, stA.lidarError ?? stA.lastError);
+
+    // Verify `doctor lidar check --host <srcIp> --port <discPort>` discovers the simulated MID-360
+    // via source port <discPort> + broadcast ACK (sampling fails cleanly here because no HIL scanner runs).
+    let doctorOut = '';
+    try {
+      doctorOut = execFileSync(binary, ['doctor', 'lidar', 'check', '--host', stA.lidarSourceIp,
+        '--port', String(stA.lidarPorts.discovery), '--duration', '0.1', '--json'],
+        { encoding: 'utf8', timeout: 8000 });
+    } catch (err) {
+      doctorOut = String(err.stdout ?? '');
+    }
+    const doctorJson = JSON.parse(doctorOut);
+    assert.ok(doctorJson.details?.devices?.some(d => d.ip === stA.lidarSourceIp && d.cmdPort === stA.lidarPorts.control),
+      'doctor lidar must discover simulated MID-360 over unicast --host: ' + doctorOut);
+
+    // Ensure a second non-ephemeral instance still shifts ports via offset += 10 (sockets[1..4] stay exclusive).
+    second = await startEngine(binary, secondWork, ['--no-auto-mount'], 180000, { standardPorts: true });
+    const clientB = await second.connect(await second.session(), 'lidar-disc-b');
+    await clientB.call('engine.hello', clientB.hello, 'engine.welcome');
+    const stB = await clientB.call('sensors.configure', { mid360UdpEnabled: true }, 'sensors.status');
+    assert.equal(stB.mid360UdpEnabled, true, stB.lidarError ?? stB.lastError);
+    assert.notEqual(stB.lidarPorts.discovery, stA.lidarPorts.discovery, 'second instance must shift port family');
+    assert.notEqual(stB.lidarPorts.control, stA.lidarPorts.control);
+    console.log('OK  MID-360 Linux UDP 56000 broadcast discovery parity & multi-instance port shift');
+  } finally {
+    if (second) await second.stop();
+    await first.stop();
+  }
+}
+
 async function verifyIdle(binary, work, withCamera) {
   const dir = mkdtempSync(path.join(work, 'idle-'));
   const idle = await startEngine(binary, dir, ['--idle-timeout-ms', '600', '--no-auto-mount']);
@@ -399,6 +442,7 @@ export async function runContractSuite(binaryPath, { parentDir = path.join(root,
     await verifyLinuxSensorIsolation(binary, work);
     await verifyNoAutoMount(binary, work);
     await verifyLidarIpRecovery(binary, work);
+    await verifyLidarDiscovery(binary, work);
     await verifyIdle(binary, work, false);
     await verifyIdle(binary, work, true);
   } finally {
