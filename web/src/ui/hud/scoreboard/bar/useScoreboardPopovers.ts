@@ -95,8 +95,7 @@ export function useScoreboardPopovers(
     if (!ctxMenu && !valEditor && !roundEditor) return;
     const onKeyCapture = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' && e.code !== 'Escape') return;
-      const targetEl = e.target instanceof Element ? e.target : null;
-      if (isTextEntryTarget(e.target) && targetEl?.closest('[data-robot-context-menu]')) {
+      if (isTextEntryTarget(e.target)) {
         return;
       }
       e.preventDefault();

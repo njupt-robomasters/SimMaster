@@ -262,7 +262,7 @@ export function ArenaViewport({ blockingSplash = false, assetProgressVisible = f
   );
 
   return (
-    <div className="fixed inset-0 z-0 bg-[#05080d] overflow-hidden select-none">
+    <div className="absolute inset-0 bg-[#05080d] overflow-hidden select-none">
       <div
         ref={viewportRef}
         data-arena-viewport

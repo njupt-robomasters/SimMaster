@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
 import { OfficialMouseInputStrip } from '@/ui/arena/OfficialMouseInputStrip';
+import { isTextEntryTarget } from '@/ui/common/isTextEntryTarget';
 import type { ArenaInputDisplayStore } from './arenaInputDisplay';
 
 const VT13_DISPLAY_LABELS: ReadonlyArray<readonly [string, string]> = [
@@ -28,16 +29,7 @@ function useActiveKeys(isArenaScreen: boolean, anyModalOpen: boolean, keepCanvas
       return;
     }
     const onDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.isComposing) return;
-      if (e.target instanceof HTMLElement) {
-        if (e.target.isContentEditable || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') return;
-        if (
-          e.target.tagName === 'INPUT' &&
-          !['range', 'checkbox', 'radio', 'button'].includes((e.target as HTMLInputElement).type?.toLowerCase() ?? 'text')
-        ) {
-          return;
-        }
-      }
+      if (e.defaultPrevented || e.isComposing || isTextEntryTarget(e.target)) return;
       setActiveKeys((p) => (p[e.code] ? p : { ...p, [e.code]: true }));
     };
     const onUp = (e: KeyboardEvent) => setActiveKeys((prev) => {

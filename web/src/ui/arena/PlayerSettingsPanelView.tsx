@@ -59,11 +59,16 @@ function usePanelKeys(isOpen: boolean, onClose: () => void) {
   useEffect(() => {
     if (!isOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (useAppStore.getState().openOverlays.identityModal) return;
+      const st = useAppStore.getState();
+      if (st.openOverlays.identityModal || st.desktopHandoffState.status !== 'idle') return;
       const panel = panelRef.current;
-      if (e.key === 'Tab' && !e.ctrlKey && !e.altKey && !e.metaKey && panel && panel.scrollWidth > panel.clientWidth) {
-        // The logged-in HUD also claims Tab. Keep keyboard navigation inside the dialog.
-        const controls = Array.from(panel.querySelectorAll<HTMLElement>('button:enabled, select:enabled, input:enabled'));
+      if (e.key === 'Tab' && !e.ctrlKey && !e.altKey && !e.metaKey && panel) {
+        // Trap Tab focus strictly inside the dialog on all desktop widths so Tab never leaks to OfficialAuxPanelsHost.
+        const controls = Array.from(
+          panel.querySelectorAll<HTMLElement>(
+            'button:enabled, select:enabled, input:enabled:not([type="hidden"]), a[href]',
+          ),
+        ).filter((control) => window.getComputedStyle(control).display !== 'none');
         if (controls.length === 0) return;
         const current = controls.findIndex((control) => control === document.activeElement);
         const next = e.shiftKey ? (current <= 0 ? controls.length - 1 : current - 1) : (current + 1) % controls.length;
@@ -72,8 +77,10 @@ function usePanelKeys(isOpen: boolean, onClose: () => void) {
         controls[next].focus();
         return;
       }
-      if (isTextEntryTarget(e.target)) return;
-      if (e.key === 'Escape' || e.code === 'Escape' || e.code === 'KeyP') {
+      if (isTextEntryTarget(e.target, { includeSelect: false })) return;
+      const isEscape = e.key === 'Escape' || e.code === 'Escape';
+      const isPlainP = e.code === 'KeyP' && !e.ctrlKey && !e.metaKey && !e.altKey;
+      if (!e.repeat && (isEscape || isPlainP)) {
         e.preventDefault();
         onClose();
         e.stopImmediatePropagation();
@@ -176,6 +183,7 @@ export function PlayerSettingsPanelView({
                 type="button"
                 onClick={onClose}
                 data-player-settings-close
+                data-modal-close
                 aria-label="关闭设置面板"
                 className="inline-flex h-[28px] w-[28px] items-center justify-center rounded-[3px] border border-[#3B424E] bg-[#252A33] text-[#C4D0DF] hover:border-[#6A7688] hover:bg-[#313743] hover:text-white transition-colors cursor-pointer"
               >

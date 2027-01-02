@@ -129,6 +129,8 @@ export interface ToastStackProps {
   className?: string;
   /** Feedback for actions performed while the arena HUD is covered. */
   inDrawer?: boolean;
+  /** Identifies which HandheldFrame drawer hosts this inline header notice. */
+  drawerPanel?: string;
   /** Render inline as a normal flex child inside ArenaHudRoot's unified under-gold vertical stack. */
   embeddedInStack?: boolean;
   /** Force arena banner style even if store.screen is not 'arena' (used by UnderGoldToastHost). */
@@ -144,6 +146,7 @@ export interface ToastStackProps {
 export function ToastStack({
   className = '',
   inDrawer = false,
+  drawerPanel,
   embeddedInStack = false,
   forceArenaBanner = false,
   hideInArena = false,
@@ -153,8 +156,14 @@ export function ToastStack({
   const { t } = useI18n();
   const handheld = useMobileArena();
   const screen = useAppStore((s) => s.screen);
-  const globalOverlay = useAppStore(s => s.openOverlays.settings || s.openOverlays.identityModal);
-  const leaving = useAppStore(s => s.openOverlays.settings && s.settingsOverlayMode === 'esc-confirm');
+  const identityModalOpen = useAppStore((s) => s.openOverlays.identityModal);
+  const settingsOpen = useAppStore((s) => s.openOverlays.settings);
+  const settingsOverlayMode = useAppStore((s) => s.settingsOverlayMode);
+  const desktopHandoffOpen = useAppStore((s) => s.desktopHandoffState.status !== 'idle');
+  const globalOverlay = settingsOpen || identityModalOpen;
+  const leaving = settingsOpen && settingsOverlayMode === 'esc-confirm';
+  const settingsSystemDrawerOpen =
+    handheld && settingsOpen && settingsOverlayMode === 'system-preferences';
   const inset = useBottomOverlayInset('toast');
   const toasts = useAppStore((s) => s.toastNotifications);
   // Opening a drawer must not replay a notice from the previous action.
@@ -166,10 +175,29 @@ export function ToastStack({
   const hudScale = hudScaleOverride ?? viewportHudScale;
   const closeLabel = t('web.common.close');
 
-  if (inDrawer && (screen !== 'arena' || globalOverlay || blocking)) return null;
+  const isSystemDrawerHost = inDrawer && drawerPanel === 'system';
+  if (inDrawer) {
+    if (isSystemDrawerHost) {
+      if (identityModalOpen || blocking || desktopHandoffOpen || leaving) return null;
+    } else if (screen !== 'arena' || globalOverlay || blocking) {
+      return null;
+    }
+  }
   if (blocking && embeddedInStack) return null;
   if (toasts.length === 0 && blocking !== false) return null;
   if (hideInArena && screen === 'arena' && !forceArenaBanner) return null;
+
+  // On mobile, SystemPreferencesPage mounts inside HandheldFrame whose 56px header already renders
+  // <ToastStack inDrawer drawerPanel="system" />. Keep timers active here without overlapping the top bar.
+  const delegatedToSettingsDrawer =
+    !inDrawer &&
+    !embeddedInStack &&
+    !forceArenaBanner &&
+    !aboveSettings &&
+    settingsSystemDrawerOpen &&
+    !identityModalOpen &&
+    !desktopHandoffOpen &&
+    !blocking;
 
   const Banner = inDrawer ? HeaderNotice : ArenaBanner;
   const hint = notice?.blocking === false && (
@@ -183,7 +211,7 @@ export function ToastStack({
   const compact = handheld || inDrawer;
   // A deduplicated notice keeps its original array slot. Choose by creation time.
   let latest: ToastItem | undefined;
-  if (compact && !hint && !leaving) {
+  if (compact && !hint && !leaving && !delegatedToSettingsDrawer) {
     for (const item of toasts) {
       if (!earlier.includes(item) && (!latest || item.createdAtMs >= latest.createdAtMs)) latest = item;
     }
@@ -191,9 +219,10 @@ export function ToastStack({
   const layout = inDrawer ? 'header' : embeddedInStack || forceArenaBanner || screen === 'arena' ? 'banner' : 'card';
   const rows = toasts.map(item => (
     <ToastRow key={item.id} item={item} onDismiss={dismissToast} closeLabel={closeLabel}
-      layout={compact && item !== latest ? 'hidden' : layout} />
+      layout={delegatedToSettingsDrawer || (compact && item !== latest) ? 'hidden' : layout} />
   ));
   if (inDrawer) return <>{hint}{rows}</>;
+  if (delegatedToSettingsDrawer) return <>{rows}</>;
 
   if (embeddedInStack) {
     return (
@@ -209,11 +238,18 @@ export function ToastStack({
   }
 
   if (forceArenaBanner || screen === 'arena') {
+    const topPos = handheld
+      ? aboveSettings || settingsSystemDrawerOpen
+        ? 'calc(env(safe-area-inset-top, 0px) + 64px)'
+        : 'calc(env(safe-area-inset-top, 0px) + 8px)'
+      : aboveSettings
+        ? 16
+        : Math.round(204 * hudScale);
     return (
       <div
         data-arena-toast-host
-        style={{ top: handheld ? 'calc(env(safe-area-inset-top, 0px) + 8px)' : aboveSettings ? 16 : Math.round(204 * hudScale) }}
-        className={`pointer-events-none fixed left-1/2 -translate-x-1/2 z-[90] flex flex-col items-center gap-1.5 ${className}`}
+        style={{ top: topPos }}
+        className={`pointer-events-none fixed left-1/2 -translate-x-1/2 z-[130] flex flex-col items-center gap-1.5 ${className}`}
       >
         {hint}
         {rows}
@@ -224,12 +260,20 @@ export function ToastStack({
   return (
     <>
       {hint && (
-        <div className="pointer-events-none fixed top-14 left-1/2 -translate-x-1/2 z-[90]">{hint}</div>
+        <div
+          className={`pointer-events-none fixed left-1/2 -translate-x-1/2 z-[130] ${
+            handheld && settingsSystemDrawerOpen
+              ? 'top-[calc(env(safe-area-inset-top,0px)+64px)]'
+              : 'top-14'
+          }`}
+        >
+          {hint}
+        </div>
       )}
       <div
         data-global-toast-host
         data-handheld-toast={handheld || undefined}
-        className={`pointer-events-none fixed right-4 bottom-12 z-[90] flex max-w-[calc(100vw-2rem)] flex-col gap-2 items-end ${inset} ${className}`}
+        className={`pointer-events-none fixed right-4 bottom-12 z-[130] flex max-w-[calc(100vw-2rem)] flex-col gap-2 items-end ${inset} ${className}`}
       >
         {rows}
       </div>

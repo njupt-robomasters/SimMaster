@@ -3,10 +3,31 @@ import { GripHorizontal } from 'lucide-react';
 import { isVt13RemoteEligible } from '@/app/runtime/EngineInput';
 import { useI18n } from '@/i18n';
 import { useActiveFirmwareControls } from '@/ui/common/useActiveFirmwareControls';
+import { computeHudScale } from '@/ui/hud/hudUtils';
 import { useAppStore } from '@/store';
+import { DIAGNOSTIC_BASE_Z_INDEX, useDiagnosticWindowZIndex } from './diagnosticFocusOrder';
 import { clamp } from './vt13/remoteGeometry';
 import { UNLATCHED_VT13_LATCHES, useVt13Input, type Vt13Latches } from './vt13/useVt13Input';
 import { Vt13Remote } from './vt13/Vt13Remote';
+
+const VT13_BASE_DOCK_WIDTH = 368;
+const VT13_MIN_DOCK_WIDTH = 248;
+
+/**
+ * Viewport-scaled default VT13 dock width so the bottom-centered dock stays proportional
+ * to the HUD (e.g. `276px` at `1440×900`) and clears `wheel_leg` 0x0301 bottom `RPM`/`PIECES` labels.
+ */
+export function computeVt13DockWidth(viewportWidth: number, viewportHeight: number): number {
+  const hudScale = computeHudScale(viewportWidth, viewportHeight);
+  return Math.round(clamp(VT13_BASE_DOCK_WIDTH * hudScale, VT13_MIN_DOCK_WIDTH, VT13_BASE_DOCK_WIDTH));
+}
+
+function readViewportVt13Width(): number {
+  if (typeof window === 'undefined' || window.innerWidth <= 0 || window.innerHeight <= 0) {
+    return VT13_BASE_DOCK_WIDTH;
+  }
+  return computeVt13DockWidth(window.innerWidth, window.innerHeight);
+}
 
 export interface Vt13OverlayProps {
   isOpen?: boolean;
@@ -38,6 +59,8 @@ function Vt13DockExpanded({
     remote, releaseAllMomentaryInputs, releaseMomentaryButtons,
   } = useVt13Input(latchesRef);
   const closeOverlayStore = useAppStore((s) => s.closeOverlay);
+  const { zIndex, bringToFront } = useDiagnosticWindowZIndex('vt13', true);
+  const [dockWidth, setDockWidth] = useState<number>(readViewportVt13Width);
 
   const uid = useId().replace(/:/g, '');
   const dockRef = useRef<HTMLDivElement | null>(null);
@@ -93,11 +116,13 @@ function Vt13DockExpanded({
       releaseAllMomentaryInputs();
     };
     const onResize = () => {
+      const nextWidth = readViewportVt13Width();
+      setDockWidth(nextWidth);
       setCustomPos((prev) => {
         if (!prev) return prev;
         const rect = dockRef.current?.getBoundingClientRect();
-        const width = rect?.width || 392;
-        const height = rect?.height || 290;
+        const width = rect?.width || nextWidth;
+        const height = rect?.height || Math.round(nextWidth * 0.74);
         const maxX = Math.max(8, window.innerWidth - width - 8);
         const maxY = Math.max(8, window.innerHeight - height - 44);
         const nextX = clamp(prev.x, 8, maxX);
@@ -121,14 +146,15 @@ function Vt13DockExpanded({
   const startDrag = (e: React.PointerEvent<HTMLDivElement>) => {
     e.stopPropagation();
     if (e.button !== 0) return;
+    bringToFront();
     const rect = dockRef.current?.getBoundingClientRect();
     panelDragRef.current = {
       startX: e.clientX,
       startY: e.clientY,
       originX: customPos?.x ?? rect?.left ?? 200,
       originY: customPos?.y ?? rect?.top ?? 200,
-      width: rect?.width ?? 392,
-      height: rect?.height ?? 290,
+      width: rect?.width ?? dockWidth,
+      height: rect?.height ?? Math.round(dockWidth * 0.74),
     };
     if (!dragMoveCleanupRef.current && typeof window !== 'undefined') {
       const onMove = (ev: PointerEvent) => {
@@ -147,20 +173,26 @@ function Vt13DockExpanded({
   };
 
   const dockStyle: React.CSSProperties = customPos
-    ? { left: customPos.x, top: customPos.y }
-    : { left: '50%', bottom: 44, transform: 'translateX(-50%)' };
+    ? { left: customPos.x, top: customPos.y, zIndex }
+    : { left: '50%', bottom: 44, transform: 'translateX(-50%)', zIndex };
 
   return (
     <div
       ref={dockRef}
-      className="fixed z-40 select-none"
+      className="fixed select-none"
       style={dockStyle}
       data-vt13-dock
+      data-vt13-dock-width={dockWidth}
+      data-diagnostic-window="vt13"
+      onPointerDownCapture={bringToFront}
       onPointerDown={(e) => e.stopPropagation()}
       onWheel={(e) => e.stopPropagation()}
       onContextMenu={(e) => e.preventDefault()}
     >
-      <div className="w-[392px] max-w-[92vw] rounded-[18px] bg-[#0A111D]/86 backdrop-blur-md border border-[#344C68]/80 shadow-[0_18px_42px_rgba(0,0,0,0.68)] px-2.5 pt-1.5 pb-2">
+      <div
+        style={{ width: dockWidth }}
+        className="max-w-[92vw] rounded-[14px] bg-[#0A111D]/86 backdrop-blur-md border border-[#344C68]/80 shadow-[0_18px_42px_rgba(0,0,0,0.68)] px-2 pt-1 pb-1.5"
+      >
         {/* Minimal Floating Peripheral Drag Bar */}
         <div className="flex items-center justify-between gap-2 pb-1 px-1">
           <div
@@ -243,7 +275,8 @@ export function Vt13Overlay({
           onWheel={(e) => e.stopPropagation()}
           onContextMenu={(e) => e.preventDefault()}
           onClick={() => useAppStore.getState().openOverlay('vt13')}
-          className="fixed z-40 left-1/2 -translate-x-1/2 bottom-[44px] select-none px-5 py-1.5 rounded-[4px] bg-[#181D25]/90 hover:bg-[#222B37] border border-[#4B5B70] text-[12px] font-semibold text-[#DAE2EC] shadow-lg cursor-pointer transition-colors"
+          style={{ zIndex: DIAGNOSTIC_BASE_Z_INDEX }}
+          className="fixed left-1/2 -translate-x-1/2 bottom-[44px] select-none px-5 py-1.5 rounded-[4px] bg-[#181D25]/90 hover:bg-[#222B37] border border-[#4B5B70] text-[12px] font-semibold text-[#DAE2EC] shadow-lg cursor-pointer transition-colors"
         >
           VT13 ▴
         </button>

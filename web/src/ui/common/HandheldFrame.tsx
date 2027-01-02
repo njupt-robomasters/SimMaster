@@ -78,11 +78,11 @@ export function HandheldFrame({ panel, icon: Icon, title, actions, children, onC
         <Icon className="size-5 shrink-0 text-[#7CE6FC]" aria-hidden />
         <div className="min-w-0 flex-1">
           <h2 className="truncate text-[16px] font-semibold">{title}</h2>
-          <ToastStack inDrawer />
+          <ToastStack inDrawer drawerPanel={panel} />
         </div>
         {actions}
         <button type="button" className="sm-handheld-action sm-handheld-close" onClick={onClose}
-          data-handheld-close data-player-settings-close={player || undefined} aria-label={t('web.common.close')}>
+          data-handheld-close data-modal-close data-player-settings-close={player || undefined} aria-label={t('web.common.close')}>
           <X aria-hidden size={21} />
         </button>
       </header>
