@@ -1,6 +1,7 @@
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import { I18nProvider } from '@/i18n';
 import type { MatchSnapshot, RenderStats, SimPerformanceStats } from '@/contracts';
 import {
   CUSTOM_COOLING_RATE_MAX,
@@ -354,23 +355,24 @@ describe('RefereePrecisionControls — Host/Admin Precision Referee, Spawn & Sco
     const ctxMenu = { meta: blue3Meta, pos: { left: 200, top: 140 } };
 
     // Host/Admin sees ordered precision controls: Upright+ForceLogin/Spawn -> Cards -> Level -> 5 direct inputs (NO ± steppers, NO Reset Match)
+    const hostMenu = React.createElement(ScoreboardPopovers, {
+      snapshot,
+      canManageRoom: true,
+      localRobotId: 3,
+      hoverInfo: null,
+      ctxMenu,
+      valEditor: null,
+      roundEditor: null,
+      onCloseCtxMenu: () => {},
+      onCloseValEditor: () => {},
+      onCloseRoundEditor: () => {},
+      onValDraftChange: () => {},
+      onCommitValEditor: () => {},
+      onRoundEditorChange: () => {},
+      onCommitRoundEditor: () => {},
+    });
     const hostHtml = renderToStaticMarkup(
-      React.createElement(ScoreboardPopovers, {
-        snapshot,
-        canManageRoom: true,
-        localRobotId: 3,
-        hoverInfo: null,
-        ctxMenu,
-        valEditor: null,
-        roundEditor: null,
-        onCloseCtxMenu: () => {},
-        onCloseValEditor: () => {},
-        onCloseRoundEditor: () => {},
-        onValDraftChange: () => {},
-        onCommitValEditor: () => {},
-        onRoundEditorChange: () => {},
-        onCommitRoundEditor: () => {},
-      }),
+      React.createElement(I18nProvider, { language: 'zh-CN', children: hostMenu }),
     );
     expect(hostHtml).toContain('data-robot-context-menu');
     expect(hostHtml).not.toContain('重置该车');
