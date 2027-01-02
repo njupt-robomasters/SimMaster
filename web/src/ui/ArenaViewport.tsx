@@ -19,6 +19,7 @@ import {
   toggleArenaVt13, updateDirectParams,
 } from './viewport/arenaCommands';
 import { ArenaMarkers } from './viewport/ArenaMarkers';
+import { CollisionDebugOverlay } from './viewport/CollisionDebugOverlay';
 import { EjectedPlayerFrame } from './viewport/EjectedPlayerFrame';
 import { derivePlayerView, deriveRuneView, pendingDeliveryFor } from './viewport/playerView';
 import { useArenaMinimap, useHudMembers } from './viewport/useArenaHud';
@@ -155,6 +156,7 @@ export function ArenaViewport({ blockingSplash = false, assetProgressVisible = f
           ejected={competitionBlocked && penaltyState?.kind === 'red'}
         />
       )}
+      {isArenaScreen && !competitionBlocked && (!isMultiplayer || lobbyRules.allowDebugMode) && <CollisionDebugOverlay />}
       {isArenaScreen && !handheld && !competitionBlocked && !isSpectator && selectedRobotId > 0 && openOverlays.positionIndicators && (
         <ArenaMarkers
           selectedRobotId={selectedRobotId}

@@ -21,13 +21,13 @@ async function fixture(t) {
   return path.join(dir, 'assets');
 }
 
-test('the seven asset directories reproduce one catalog and every deployed checksum in place', async (t) => {
+test('the five asset directories reproduce one catalog and every deployed checksum in place', async (t) => {
   const output = await fixture(t);
   const expected = JSON.parse(await fs.readFile(path.join(assets, 'manifest.json'), 'utf8'));
   const built = await buildAssets(assets, output);
   assert.deepEqual(built, expected);
   assert.deepEqual((await fs.readdir(output)).sort(), [
-    'arenas', 'audio', 'environments', 'i18n', 'images', 'manifest.json', 'robots', 'textures',
+    'arenas', 'audio', 'environments', 'i18n', 'manifest.json', 'robots',
   ]);
   assert.equal(built.files.some((f) => /(^|\/)manifest[.]json$/.test(f.path)), false);
   assert.equal(built.files.some((f) => f.path.startsWith('audio/') && f.compression !== 'none'), false);
@@ -39,13 +39,13 @@ test('the seven asset directories reproduce one catalog and every deployed check
   }
 });
 
-test('the studio decodes with Meshopt, preserves the CAD triangle count and references shared textures', async () => {
+test('the studio decodes with Meshopt, preserves the CAD triangle count and uses only its own textures', async () => {
   const pathName = 'environments/default_studio/stadium.glb';
   const file = path.join(assets, pathName);
   const json = readGlbJson(await fs.readFile(file), pathName);
   assert.ok(json.extensionsRequired.includes('EXT_meshopt_compression'));
   assert.ok(json.images.length > 0);
-  for (const image of json.images) assert.match(image.uri, /^\.\.\/\.\.\/textures\//);
+  for (const image of json.images) assert.match(image.uri, /^[\w-]+\.(webp|png)$/);
   await MeshoptDecoder.ready;
   const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({ 'meshopt.decoder': MeshoptDecoder });
   const root = (await io.read(file)).getRoot();

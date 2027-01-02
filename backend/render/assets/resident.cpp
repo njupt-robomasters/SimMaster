@@ -45,7 +45,9 @@ void RobotReader::collectStripLights(RobotRig &rig, const Primitive &draw, float
         const float cx = (a[0] + b[0] + c[0]) / 3.f;
         const float cy = (a[1] + b[1] + c[1]) / 3.f;
         const float cz = (a[2] + b[2] + c[2]) / 3.f;
-        const unsigned channel = role == 19.f ? 4u : (cz < draw.center[2] ? 5u : 6u);
+        const auto &axis = rig.localLights[4].lateral;
+        const float side = axis[0] * (cx - draw.center[0]) + axis[1] * (cy - draw.center[1]) + axis[2] * (cz - draw.center[2]);
+        const unsigned channel = role == 19.f ? 4u : (side < 0.f ? 5u : 6u);
         auto &l = rig.localLights[channel];
         l.nodeIndex = targetNodeIdx;
         l.area += area;
@@ -60,7 +62,7 @@ void RobotReader::collectStripLights(RobotRig &rig, const Primitive &draw, float
 Material RobotReader::armorMaterial(const cgltf_material &source, const render::armor::Mount &mount,
                                     RobotRig &rig, size_t targetNodeIdx) const {
     const std::string_view group = source.name ? source.name : "";
-    Material m{};
+    auto m = readPbrFactors(source, 0.f);
     m.maps = {defaultWhiteTex, defaultFlatNormalTex, defaultNeutralMrTex, defaultWhiteTex};
     if (group == "armor_screen") {
         m.animation[1] = render::armor::Robot;
@@ -73,11 +75,14 @@ Material RobotReader::armorMaterial(const cgltf_material &source, const render::
             lamp.outward = mount.normal;
             lamp.area = render::armor::Width * render::armor::Height;
         }
-    } else if (group == "armor_body") {
-        const auto &pbr = source.pbr_metallic_roughness;
-        std::copy_n(pbr.base_color_factor, 4, m.base.begin());
-        m.factors = {pbr.roughness_factor, pbr.metallic_factor, 0.f, 0.f};
-    } else throw std::runtime_error("Invalid armor module material");
+    } else if (group == "health_bar" || group == "aux_led") {
+        m.animation[1] = group == "health_bar" ? 19.f : 20.f;
+        auto &lateral = rig.localLights[4].lateral;
+        lateral = mount.right;
+        if (mount.inverted) for (float &v : lateral) v = -v;
+    } else if (group != "armor_body" && group != "led_housing") {
+        throw std::runtime_error("Invalid shared robot material");
+    }
     return m;
 }
 
@@ -162,12 +167,21 @@ void RobotReader::add(const fs::path &folder) {
             auto &mat = materials[draw.material];
             const auto role = mat.animation[1];
             if (role == 19.f) {
-                // Link-local lateral glTF axis. Ray hits have positions but no UVs.
-                mat.animation[2] = draw.center[2];
-                // Exclude the 0.1 mm culling margin from the mechanical lamp width.
-                const float halfWidth = std::max(draw.extent[2] - .0001f, 1.e-6f);
-                mat.animation[3] = 1.f / halfWidth;
-                rig.localLights[4].halfWidth = halfWidth;
+                // Ray hits carry local positions only. Store the lateral axis and projected
+                // span of this diffuser so arbitrary mount rotations match the Web UVs.
+                auto &strip = rig.localLights[4];
+                const auto &axis = strip.lateral;
+                std::copy_n(axis.begin(), 3, mat.emission.begin());
+                float low = 1e9f, high = -1e9f;
+                for (size_t j = 0; j < count; ++j) {
+                    const auto &p = vertexData[base + j].position;
+                    const float coordinate = p[0]*axis[0] + p[1]*axis[1] + p[2]*axis[2];
+                    low = std::min(low, coordinate);
+                    high = std::max(high, coordinate);
+                }
+                strip.halfWidth = std::max((high-low) * .5f, 1.e-6f);
+                mat.animation[2] = (high+low) * .5f;
+                mat.animation[3] = 1.f / strip.halfWidth;
             }
             if (role == 19.f || role == 20.f) mat.factors[3] = -1.f;
             if (mat.alphaBlend) targetNode.transparentDraws.push_back(draw);
@@ -250,15 +264,17 @@ void RobotReader::add(const fs::path &folder) {
     visitRobot(scene->nodes[0], -1);
     if (readerTriangleCount == robot.triangleCount) throw std::runtime_error("No robot primitives: " + name);
 
-    for (auto &l : rig.localLights) {
-        if (l.area <= 1e-6f) continue;
-        for (float &v : l.position) v /= l.area;
-        for (float &v : l.outward) v /= l.area;
-    }
     module.attach(profile, robot.nodes, rig.firstNode,
         [&](const render::armor::Mount &mount, size_t index, cgltf_mesh *mesh, const float *transform, const float *normals) {
             appendMeshToNode(mesh, robot.nodes[rig.firstNode + index], index, true, transform, normals, &mount);
         });
+    // Armor channels 0..3 hold direct centroids. Only the rear lights accumulate triangle areas.
+    for (size_t channel = 4; channel < rig.localLights.size(); ++channel) {
+        auto &l = rig.localLights[channel];
+        if (l.area <= 1e-6f) continue;
+        for (float &v : l.position) v /= l.area;
+        for (float &v : l.outward) v /= l.area;
+    }
     addHeatStrip(profile, robot.nodes, rig.firstNode, vertexData, indexData,
         [&](size_t bone, Uint32 base, Uint32 first, const Axis &axis, float start) {
             Material m{};

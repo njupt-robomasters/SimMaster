@@ -153,19 +153,22 @@ function checkBody(body, id, files) {
   }
 }
 
-function checkLocal(body, ecu, files) {
+function checkLocal(body, ecu, files, sharedDrivers) {
   const label = body.profileId + '/' + LOCAL_ECU;
   if (ecu.schemaVersion !== 2 || !Array.isArray(ecu.boards) || !ecu.boards.length || ecu.boards.length > 32) {
     throw new Error('Expected ECU v2 with 1..32 boards in ' + label);
   }
   const declared = new Set();
   const boardIds = new Set();
-  for (const { boardId, firmwarePath, type, mountLink } of ecu.boards) {
+  for (const { boardId, firmwarePath, type, mountLink, clockMHz } of ecu.boards) {
     if (typeof boardId !== 'string' || !PROFILE_ID.test(boardId) || boardIds.has(boardId.toLowerCase())) {
       throw new Error('Invalid or duplicate board ID in ' + label + ': ' + boardId);
     }
     if (typeof type !== 'string' || !type.trim() || typeof mountLink !== 'string' || !mountLink.trim()) {
       throw new Error('Missing board type or mount link in ' + label + ': ' + boardId);
+    }
+    if (!Number.isInteger(clockMHz) || clockMHz < 1 || clockMHz > 1000) {
+      throw new Error('Invalid clockMHz in ' + label + ': ' + boardId);
     }
     boardIds.add(boardId.toLowerCase());
     firmwareFilename(firmwarePath);
@@ -181,14 +184,34 @@ function checkLocal(body, ecu, files) {
   if (!Array.isArray(actuators) || !Array.isArray(ecu.transmissions ?? [])) {
     throw new Error('Expected actuator and transmission arrays in ' + label);
   }
+  const devices = [...actuators, ...(ecu.transmissions ?? [])];
+  if (ecu.superCap) devices.push(ecu.superCap);
+  if (ecu.referee?.type === 'can_relay') devices.push(ecu.referee);
+  for (const { driver } of devices) {
+    const local = files.has(driver) && driver.startsWith('local/drivers/') && driver.endsWith('.js');
+    if (!local && !sharedDrivers.has(driver)) throw new Error('Missing device driver in ' + label + ': ' + driver);
+  }
+  const bindings = new Map();
+  for (const { transmission, transmissionInput } of actuators) {
+    if (transmission === undefined && transmissionInput === undefined) continue;
+    const inputs = bindings.get(transmission) ?? new Set();
+    if (!transmission || !transmissionInput || inputs.has(transmissionInput)) {
+      throw new Error('Invalid transmission input in ' + label);
+    }
+    inputs.add(transmissionInput);
+    bindings.set(transmission, inputs);
+  }
   for (const tx of ecu.transmissions ?? []) {
     const link = body.transmissions?.[tx.name];
-    const inputs = new Set(actuators.filter(a => a.transmission === tx.name).map(a => a.transmissionInput));
-    if (!link || link.mirror !== tx.mirror || link.joints?.[0] !== tx.hip || link.joints?.[1] !== tx.knee ||
-        !inputs.has('A') || !inputs.has('E')) {
+    const inputs = bindings.get(tx.name);
+    if (!link || link.mirror !== tx.mirror || !Array.isArray(tx.joints) || link.joints.length !== tx.joints.length ||
+        tx.joints.some((joint, i) => joint !== link.joints[i]) || !inputs || !Array.isArray(tx.inputs) ||
+        tx.inputs.length !== inputs.size || new Set(tx.inputs).size !== inputs.size || !tx.inputs.every(id => inputs.has(id))) {
       throw new Error('Transmission does not match body in ' + label + ': ' + tx.name);
     }
+    bindings.delete(tx.name);
   }
+  if (bindings.size) throw new Error('Unknown transmission in ' + label);
   const launcher = ecu.launcher;
   if (launcher !== undefined) {
     const names = new Set(actuators.map(a => a.name));
@@ -208,7 +231,11 @@ export async function collectRobotBundles(items) {
   const profiles = new Map();
   const ids = new Set();
   const paths = new Set();
+  const sharedDrivers = new Set();
   for (const { relPath, fullPath } of items) {
+    if (relPath.startsWith('robots/shared/drivers/') && SHARED.test(relPath)) {
+      sharedDrivers.add(relPath.slice('robots/'.length));
+    }
     if (!relPath.startsWith('robots/') || SHARED.test(relPath)) continue;
     const { id, relative } = robotFile(relPath);
     if (!profiles.has(id)) {
@@ -231,7 +258,7 @@ export async function collectRobotBundles(items) {
     const local = [...files.keys()].filter(file => file.startsWith('local/'));
     if (!local.length) continue;
     if (local.length !== 1 || local[0] !== LOCAL_CONTROLLER) {
-      checkLocal(body, await document(files, id, LOCAL_ECU), files);
+      checkLocal(body, await document(files, id, LOCAL_ECU), files, sharedDrivers);
     }
     bundles[robotBundleId(id, true)] = {
       kind: 'robot-local', labelKey: body.displayNameKey, stage: 2, dependencies: [bodyId],

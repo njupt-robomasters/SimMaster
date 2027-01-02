@@ -320,8 +320,8 @@ float3 surfaceEmission(float4 source, float4 binding, float3 local, uint robotIn
     }
     if (role == 19u || role == 20u) {
         float4 robot = robotLeds[robotIndex];
-        float lateral = (local.z - binding.z) * binding.w;
-        float lateralFp = localFp.z * abs(binding.w);
+        float lateral = (dot(local, source.xyz) - binding.z) * binding.w;
+        float lateralFp = dot(localFp, abs(source.xyz)) * abs(binding.w);
         light = source.a * (role == 19u ? healthBarColor(robot, lateral, false, lateralFp) : auxiliaryColor(robot));
     } else {
         light = propEmission(source, binding, local, localFp);

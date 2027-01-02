@@ -284,6 +284,10 @@ describe('Cloudflare Pages Realtime TURN credentials', () => {
     const fetch = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('unexpected request'));
     for (const bindings of [{}, { ...env, CF_TURN_KEY_ID: ' ' }, { ...env, CF_TURN_API_TOKEN: '' }]) {
       check(await onRequestPost({ request: request(), env: bindings }), 503);
+      const optional = new Request(request().url + '?optional=1', { method: 'POST' });
+      const result = await onRequestPost({ request: optional, env: bindings });
+      check(result, 204);
+      expect(await result.text()).toBe('');
     }
     expect(fetch).not.toHaveBeenCalled();
   });

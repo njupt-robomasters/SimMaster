@@ -166,6 +166,10 @@ def verify_robot_layers(zf, root):
         extension = name.startswith('local/')
         bundle = manifest['bundles'][entry['bundleId']]
         expected = ('robot-local:' + profile, 'robot-local', [body_id]) if extension else (body_id, 'robot', ['core'])
+        if profile == 'shared':
+            if not re.fullmatch(r'(armor-module\.glb|armor-matrix\.png|rear-led\.glb|(?:drivers|controllers)/[\w-][\w.-]*\.js)', name):
+                raise ValueError(f'Unexpected shared file: {path}')
+            expected = ('core', 'core', [])
         if (entry['bundleId'], bundle['kind'], bundle['dependencies']) != expected:
             raise ValueError(f'Wrong robot layer: {path}')
         info = zf.getinfo(root + path)
@@ -199,7 +203,9 @@ def verify_robot_layers(zf, root):
                 raise ValueError(f'Invalid read-only factory image: {path}')
     for path in entries:
         _, profile, name = path.split('/', 2)
-        if profile not in bodies or (name.startswith('local/') and profile not in local):
+        if profile == 'shared':
+            continue
+        if profile not in bodies or (name.startswith('local/') and name != 'local/controller.js' and profile not in local):
             raise ValueError(f'Incomplete robot layer: {path}')
     if declared != images:
         raise ValueError(f'Firmware differs from the ECU: {declared ^ images}')

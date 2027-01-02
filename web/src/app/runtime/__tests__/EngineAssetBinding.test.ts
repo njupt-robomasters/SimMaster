@@ -214,7 +214,7 @@ describe('Engine scene lifecycle', () => {
     expect(install).toHaveBeenCalledTimes(2);
     expect(updateMcuPackage).not.toHaveBeenCalled();
     expect(commits).toHaveLength(2);
-    const changed = new Map(files).set('local/firmware/up.elf', 'replacement');
+    const changed = new Map(files).set('local/firmware/gimbal.elf', 'replacement');
     await binding.registerArchive('wheel_leg', new Blob(['new']), changed, install, body);
     expect(updateMcuPackage).toHaveBeenCalledOnce();
     expect(commits).toHaveLength(3);

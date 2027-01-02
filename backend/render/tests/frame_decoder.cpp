@@ -92,6 +92,18 @@ int main(int argc, char **argv) try {
     closeTo(plate.normal[2], -.8f, "Armor normal facing inward");
     closeTo(plate.right[0], -1.f, "Mirrored armor digits");
     closeTo(plate.up[1], .8f, "Inverted armor digits");
+    const auto legacy = render::armor::rearLedMount(render::json::parse(R"({
+        "mountLink":"rear", "localPosMm":[-200,0,70], "tilt":1, "inverted":true, "clearanceM":0.002
+    })"));
+    const auto rear = render::armor::rearLedMount(render::json::parse(R"({
+        "mountLink":"rear", "localPose":{"xyz":[-0.2,0,0.07], "rpyDeg":[180,-45,180]}, "clearanceM":0.002
+    })"));
+    for (int i = 0; i < 3; ++i) {
+        closeTo(legacy.center[i], rear.center[i], "Rear LED origin drift");
+        closeTo(legacy.normal[i], rear.normal[i], "Rear LED normal drift");
+        closeTo(legacy.right[i], rear.right[i], "Rear LED lateral drift");
+        closeTo(legacy.up[i], rear.up[i], "Rear LED inversion drift");
+    }
     RobotRenderState led;
     const int units[] = {1, 3, 4, 7};
     for (int i = 0; i < 4; ++i) {
@@ -112,8 +124,8 @@ int main(int argc, char **argv) try {
     led.hp = 1;
     led.lightsOn = false;
     check(render::armor::robotTile(led) == 0, "Dead SRF2 robot emitted light");
-    check(render::assetUri(root,arena,"../../textures/led-emission.png") ==
-          root / "textures" / "led-emission.png", "Shared texture lookup");
+    check(render::assetUri(root,arena,"../shared/led-emission.png") ==
+          root / "arenas" / "shared" / "led-emission.png", "Shared texture lookup");
     for (const char *uri : {"../../../outside", "/absolute", "file:asset", "https://invalid/texture", "\\network\\path"}) {
         try { (void)render::assetUri(root,arena,uri); }
         catch (const std::runtime_error &) { continue; }

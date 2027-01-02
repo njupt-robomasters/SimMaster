@@ -1,3 +1,4 @@
+import { rosterIcons } from '@/assets/images/rosterIcons';
 import {
   MatchStage,
   resolveRobotPowerRails,
@@ -25,8 +26,8 @@ export interface RosterSlotMeta {
   iconUrl: string;
 }
 
-const ROLE_BY_SLOT: Record<number, { label: string; iconKey: string; supportsLevel: boolean }> = {
-  1: { label: '重装', iconKey: 'hero', supportsLevel: true },
+const ROLE_BY_SLOT: Record<number, { label: string; iconKey: keyof typeof rosterIcons.red; supportsLevel: boolean }> = {
+  1: { label: '重装', iconKey: 'heavy', supportsLevel: true },
   3: { label: '步兵', iconKey: 'infantry', supportsLevel: true },
   4: { label: '步兵', iconKey: 'infantry', supportsLevel: true },
   6: { label: '空中', iconKey: 'drone', supportsLevel: false },
@@ -61,7 +62,7 @@ export function getRobotIconUrl(robotId: number): string {
   const team = robotId < 100 ? 'red' : 'blue';
   const slot = robotId % 100;
   const iconKey = ROLE_BY_SLOT[slot]?.iconKey ?? 'infantry';
-  return `./assets/images/ui/icons/${team}_${iconKey}.png`;
+  return rosterIcons[team][iconKey];
 }
 
 export function getRosterForArena(arenaId: ArenaId, team: 'red' | 'blue'): RosterSlotMeta[] {

@@ -31,6 +31,8 @@ function makeRobotState(overrides: Partial<RenderRobotState> = {}): RenderRobotS
     hp: 200,
     maxHp: 200,
     hpRatio: 1,
+    heatRatio: 0,
+    isHeatLocked: false,
     respawnProgress: 0,
     ledState: RobotLedState.Normal,
     isLocalPlayer: false,

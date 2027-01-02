@@ -147,7 +147,8 @@ function validateManifestSchema(raw: unknown, errors: RobotZipValidationIssue[])
 
   const speedMonitor = mounts.speedMonitor;
   req(speedMonitor === undefined || (isRecord(speedMonitor) && isNonEmptyString(speedMonitor.mountLink) &&
-    validLocalPose(speedMonitor.localPose)), 'invalid mounts.speedMonitor');
+    validLocalPose(speedMonitor.localPose) && (speedMonitor.widthM === undefined || positive(speedMonitor.widthM))),
+    'invalid mounts.speedMonitor');
   req(isRecord(muzzle) && isNonEmptyString(muzzle.mountLink) && validLocalPose(muzzle.localPose) &&
     vec3LengthSq(muzzle.localPose.xyz) > 1e-8,
     'mounts.muzzle requires mountLink and non-zero localPose.xyz');

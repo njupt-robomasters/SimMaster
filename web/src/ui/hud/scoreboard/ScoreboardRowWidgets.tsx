@@ -1,4 +1,5 @@
 import React from 'react';
+import emblem from '@/assets/images/brand/emblem.png';
 import { MatchStage } from '@/contracts';
 import { getRttColor } from '@/ui/arena/room/roomMemberLinks';
 import { ChevronDown, ChevronUp, Cpu } from 'lucide-react';
@@ -335,7 +336,7 @@ export const TeamEmblem = React.memo(function TeamEmblem({
       >
         {!imgError ? (
           <img
-            src="./assets/images/brand/emblem.png"
+            src={emblem}
             alt={isRed ? 'Red Emblem' : 'Blue Emblem'}
             onError={onImgError}
             className="h-[32px] w-[32px] object-contain"

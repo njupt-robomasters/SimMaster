@@ -98,9 +98,11 @@ describe('Engine asset publication', () => {
     expect(plan.localRobotIds).toEqual(['wheel_leg']);
     expect(plan.files.map(file => file.path)).toEqual(expect.arrayContaining([
       'robots/tunnel_sentry/robot.json', 'robots/wheel_leg/local/ecu.json',
-      'robots/wheel_leg/local/firmware/up.elf', 'robots/wheel_leg/local/firmware/down.elf',
+      'robots/wheel_leg/local/firmware/gimbal.elf', 'robots/wheel_leg/local/firmware/chassis.elf',
+      'robots/shared/drivers/birdfly_supercap.js', 'robots/shared/drivers/five_bar.js',
     ]));
     expect(plan.files.some(file => file.path.startsWith('robots/tunnel_sentry/local/'))).toBe(false);
+    expect(plan.files.some(file => file.path.includes('/controllers/') || file.path.endsWith('/controller.js'))).toBe(false);
     expect(origin.mock.calls.some(([url]) => String(url).includes('/tunnel_sentry/local/'))).toBe(false);
     await expect(syncEngineAssets(assets, transport, { ...selection, localProfileId: 'missing' }, signal))
       .rejects.toThrow('Missing local robot bundle');

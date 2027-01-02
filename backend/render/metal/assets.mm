@@ -189,7 +189,8 @@ struct Loader {
             if (module) {
                 d.group = p.material && p.material->name ? p.material->name : "";
                 if (d.group == "armor_screen") d.role = armor::Robot;
-                else if (d.group != "armor_body") throw std::runtime_error("Invalid armor module material");
+                else if (d.group != "armor_body" && d.group != "health_bar" && d.group != "aux_led" && d.group != "led_housing")
+                    throw std::runtime_error("Invalid shared robot material");
             }
             if (d.role == armor::Robot || d.role == armor::Base || d.role == armor::Outpost) {
                 if (!uv) throw std::runtime_error("Missing armor UVs");
@@ -209,7 +210,12 @@ struct Loader {
                     throw std::runtime_error("Invalid GLB attributes");
                 transformVertexAffine(v.position, v.normal, transform, normals);
             }
-            if (d.group == "health_bar" && pos->count) {
+            if (d.group == "health_bar" && module) {
+                const auto &led = field(field(profile, "mounts"), "rearLed");
+                if (field(led, "inverted").asBool()) {
+                    for (size_t j = base; j < vertices.size(); ++j) vertices[j].uv[0] = 1.f - vertices[j].uv[0];
+                }
+            } else if (d.group == "health_bar" && pos->count) {
                 // The physical light strip follows the link-local lateral axis.
                 // Compute its span once, independent of chassis and texture size.
                 auto begin = vertices.begin() + base;

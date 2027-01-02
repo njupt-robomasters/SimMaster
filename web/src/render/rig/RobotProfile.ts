@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { SpeedMonitorMount } from './RobotLights';
 import type { RobotArmorMountJson } from '@/contracts/Armor';
 import { isRobotBodyPath, isRobotProfileId, type RobotBodyPaths } from '@/contracts/RobotAssetPaths';
 import { loadArmorModule, type ArmorModule } from '../ArmorDisplay';
@@ -33,6 +34,8 @@ interface RobotManifestJson extends RobotBodyPaths {
     armor?: RobotArmorMountJson[];
     fpv?: { mountLink?: string };
     rearLed?: RearLedMount;
+    muzzle?: SpeedMonitorMount;
+    speedMonitor?: SpeedMonitorMount;
   };
 }
 

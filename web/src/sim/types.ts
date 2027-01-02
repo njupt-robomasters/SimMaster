@@ -192,7 +192,7 @@ export interface RobotManifest extends RobotBodyPaths {
       tilt?: number;
       clearanceM?: number;
     };
-    speedMonitor?: { mountLink: string; localPose: RobotLocalPoseJson };
+    speedMonitor?: { mountLink: string; localPose: RobotLocalPoseJson; widthM?: number };
     muzzle: {
       mountLink: string;
       localPose: RobotLocalPoseJson;

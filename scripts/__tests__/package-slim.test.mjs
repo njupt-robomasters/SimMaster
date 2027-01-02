@@ -46,7 +46,7 @@ test('OpenOCD scripts include native adapters, target definitions and their Tcl 
 
 test('desktop icons ship a dedicated RGBA design at every Windows and Linux size', () => {
   const resources = path.join(REPO_ROOT, 'desktop', 'resources');
-  const favicon = fs.readFileSync(path.join(REPO_ROOT, 'assets', 'images', 'brand', 'app-icon.png'));
+  const favicon = fs.readFileSync(path.join(REPO_ROOT, 'web', 'src', 'assets', 'images', 'brand', 'app-icon.png'));
   const ico = fs.readFileSync(path.join(resources, 'icon.ico'));
   const sizes = [16, 32, 48, 64, 128, 256];
   assert.equal(ico.readUInt16LE(2), 1);

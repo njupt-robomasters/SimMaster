@@ -1156,10 +1156,10 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
     };
     const boards = [
       {
-        boardId: 'up',
+        boardId: 'gimbal',
         boardName: '云台 C 板',
         role: 'stm32f407',
-        firmwarePath: 'C:\\robots\\wheel_leg\\up.elf',
+        firmwarePath: 'C:\\robots\\wheel_leg\\gimbal.elf',
         running: true,
         simSpeedRatio: 0.78, // gold (0.60..0.95)
         mips: 45,
@@ -1175,10 +1175,10 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
         faultText: null,
       },
       {
-        boardId: 'down',
+        boardId: 'chassis',
         boardName: '底盘 C 板',
         role: 'stm32f407',
-        firmwarePath: 'C:\\robots\\wheel_leg\\down.elf',
+        firmwarePath: 'C:\\robots\\wheel_leg\\chassis.elf',
         running: false,
         simSpeedRatio: 0.42, // red (< 0.60)
         mips: 45,
@@ -1245,20 +1245,20 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
 
     // McuBoardCard: SWD · OpenOCD switch, NO raw .elf filename / CAN Hz / GDB:3333 clutter
     expect(mcuPopoverHtml).toContain('SWD · OpenOCD');
-    expect(mcuPopoverHtml).not.toContain('up.elf');
-    expect(mcuPopoverHtml).not.toContain('down.elf');
+    expect(mcuPopoverHtml).not.toContain('gimbal.elf');
+    expect(mcuPopoverHtml).not.toContain('chassis.elf');
     expect(mcuPopoverHtml).not.toContain('CAN 500/500Hz');
     expect(mcuPopoverHtml).not.toContain('GDB:0');
     expect(mcuPopoverHtml).not.toContain('GDB:3333');
-    expect(mcuPopoverHtml).toContain('data-mcu-reset-btn="up"');
-    expect(mcuPopoverHtml).toContain('data-mcu-flash-btn="up"');
-    expect(mcuPopoverHtml).toContain('data-mcu-restore-btn="up"');
-    expect(mcuPopoverHtml).toContain('data-mcu-clear-storage-btn="up"');
-    expect(mcuPopoverHtml).toContain('data-mcu-board-fault="down"');
+    expect(mcuPopoverHtml).toContain('data-mcu-reset-btn="gimbal"');
+    expect(mcuPopoverHtml).toContain('data-mcu-flash-btn="gimbal"');
+    expect(mcuPopoverHtml).toContain('data-mcu-restore-btn="gimbal"');
+    expect(mcuPopoverHtml).toContain('data-mcu-clear-storage-btn="gimbal"');
+    expect(mcuPopoverHtml).toContain('data-mcu-board-fault="chassis"');
     expect(mcuPopoverHtml).toContain('Invalid ELF32 header');
     // McuBoardCard status semantics: running = green (#36D97C), stopped = neutral slate (#95ABC6)
-    expect(mcuPopoverHtml).toContain('style="color:#36D97C" data-mcu-board-status="up">运行中');
-    expect(mcuPopoverHtml).toContain('style="color:#95ABC6" data-mcu-board-status="down">已停核');
+    expect(mcuPopoverHtml).toContain('style="color:#36D97C" data-mcu-board-status="gimbal">运行中');
+    expect(mcuPopoverHtml).toContain('style="color:#95ABC6" data-mcu-board-status="chassis">已停核');
 
     // 3-card collapsible 算法外设 strictly ordered: USB 串口 -> 工业相机 -> MID-360 雷达
     expect(mcuPopoverHtml).toContain('算法外设');
