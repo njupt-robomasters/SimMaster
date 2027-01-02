@@ -10,6 +10,7 @@ import './handheldMenus.css';
 import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import { useAppStore } from '@/store';
 import { GlobalTopChromeView } from '@/ui/arena';
+import { isTextEntryTarget } from '@/ui/common/isTextEntryTarget';
 import { robotZipDrop } from '@/ui/common/robotZipDrop';
 import {
   ChamferPanel,
@@ -122,9 +123,10 @@ export function SoloSetupPanel() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      if (useAppStore.getState().openOverlays.settings) return;
-      if (e.target instanceof HTMLElement && ['INPUT', 'TEXTAREA'].includes(e.target.tagName)) return;
+      if ((e.key !== 'Escape' && e.code !== 'Escape') || e.defaultPrevented) return;
+      const st = useAppStore.getState();
+      if (st.openOverlays.settings || st.openOverlays.identityModal || st.desktopHandoffState.status !== 'idle') return;
+      if (isTextEntryTarget(e.target)) return;
       setScreen('menu');
     };
     window.addEventListener('keydown', onKeyDown);

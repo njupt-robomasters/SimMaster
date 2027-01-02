@@ -357,6 +357,7 @@ export function SystemGeneralAndCacheTab({ onCopyText }: SystemGeneralAndCacheTa
                         void commitRetentionDraft(val);
                       } else if (e.key === 'Escape') {
                         e.preventDefault();
+                        e.stopPropagation();
                         setRetentionDraft(String(lastCommittedRetentionRef.current));
                         suppressRetentionBlurRef.current = true;
                         e.currentTarget.blur();
@@ -408,6 +409,7 @@ export function SystemGeneralAndCacheTab({ onCopyText }: SystemGeneralAndCacheTa
                         void commitMaxMbDraft(val);
                       } else if (e.key === 'Escape') {
                         e.preventDefault();
+                        e.stopPropagation();
                         setMaxMbDraft(String(lastCommittedMaxMbRef.current));
                         suppressMaxMbBlurRef.current = true;
                         e.currentTarget.blur();

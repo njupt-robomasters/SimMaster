@@ -1,21 +1,9 @@
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
-import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { formatGitBuildVersion } from './src/version';
-
-function runGit(cwd: string, args: string[]): string | null {
-  const res = spawnSync('git', args, {
-    cwd,
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'ignore'],
-    windowsHide: true,
-  });
-  if (res.error || res.status !== 0) return null;
-  return res.stdout ?? '';
-}
+import { queryGitBuildInfo, resolveBuildVersionInfo } from '../scripts/lib/build-version.mjs';
 
 function readFallbackPackageVersion(): string {
   for (const pkgPath of [
@@ -34,26 +22,12 @@ function readFallbackPackageVersion(): string {
   return '0.1.0';
 }
 
-function resolveGitBuildVersion(): string {
-  const repoRoot = path.resolve(__dirname, '..');
-  const ciTag =
-    process.env.GITHUB_REF_TYPE === 'tag' && process.env.GITHUB_REF_NAME?.trim().startsWith('v')
-      ? process.env.GITHUB_REF_NAME.trim()
-      : null;
-  const exactTag = ciTag || runGit(repoRoot, ['describe', '--tags', '--match', 'v*', '--exact-match'])?.trim() || null;
-  const shortCommit = exactTag ? null : runGit(repoRoot, ['rev-parse', '--short', 'HEAD'])?.trim() || null;
-  const hasGitCommit = Boolean(exactTag || shortCommit);
-  const porcelain = hasGitCommit ? runGit(repoRoot, ['status', '--porcelain']) : null;
-  const dirty = Boolean(porcelain && porcelain.trim().length > 0);
-  const fallbackPackageVersion = readFallbackPackageVersion();
-
-  return formatGitBuildVersion({
-    exactTag,
-    shortCommit,
-    dirty,
-    fallbackPackageVersion,
-  });
-}
+const REPO_ROOT = path.resolve(__dirname, '..');
+const GIT_BUILD_INFO = queryGitBuildInfo(REPO_ROOT);
+const BUILD_VERSION_INFO = resolveBuildVersionInfo(readFallbackPackageVersion(), {
+  repoRoot: REPO_ROOT,
+  gitInfo: GIT_BUILD_INFO,
+});
 
 function resolveBuildDate(): string {
   return new Date().toISOString();
@@ -63,7 +37,7 @@ function resolveBuildId(buildVersion: string): string {
   return `${buildVersion}#${Date.now().toString(36)}`;
 }
 
-const APP_BUILD_VERSION = resolveGitBuildVersion();
+const APP_BUILD_VERSION = BUILD_VERSION_INFO.webBuildVersion;
 const APP_BUILD_DATE = resolveBuildDate();
 const APP_BUILD_ID = resolveBuildId(APP_BUILD_VERSION);
 
@@ -94,7 +68,7 @@ export default defineConfig({
   base: './',
   define: {
     __SIMMASTER_BUILD_VERSION__: JSON.stringify(APP_BUILD_VERSION),
-    __SIMMASTER_GIT_SHA__: JSON.stringify(runGit(path.resolve(__dirname, '..'), ['rev-parse', 'HEAD'])?.trim() || 'n/a'),
+    __SIMMASTER_GIT_SHA__: JSON.stringify(GIT_BUILD_INFO.fullSha || 'n/a'),
     __SIMMASTER_BUILD_DATE__: JSON.stringify(APP_BUILD_DATE),
     __SIMMASTER_BUILD_ID__: JSON.stringify(APP_BUILD_ID),
   },

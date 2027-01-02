@@ -52,7 +52,7 @@ export function inspectEnvironment({
   const pnpmOk = Boolean(pnpmVer && (parseMajor(pnpmVer) ?? 0) >= 9);
 
   const webDepsOk = fs.existsSync(path.join(repoRoot, 'web', 'node_modules'));
-  const electronBinOk = fs.existsSync(path.join(repoRoot, 'desktop', 'node_modules', 'electron', 'path.txt'));
+  const electronBinOk = fs.existsSync(path.join(repoRoot, 'desktop', 'node_modules', 'electron', 'dist'));
 
   const sdk = path.join(repoRoot, 'tools', 'mujoco', rid);
   const mujocoOk = !!RENDER_TARGETS[rid] && hasMujoco(engineArgs(['--rid', rid]), sdk);
@@ -70,8 +70,8 @@ export function inspectEnvironment({
   const renderSupported = renderTarget?.platform === platform;
 
   const readyScopes = [];
-  if (nodeOk && pnpmOk) readyScopes.push('web');
-  if (nodeOk && pnpmOk && electronBinOk) readyScopes.push('desktop');
+  if (nodeOk && pnpmOk && webDepsOk) readyScopes.push('web');
+  if (nodeOk && pnpmOk && webDepsOk && electronBinOk) readyScopes.push('desktop');
   if (nodeOk && mujocoOk && cmakeVer && ninjaVer) readyScopes.push('engine');
   if (qemuOk) readyScopes.push('qemu');
   if (nodeOk && renderSupported && cmakeVer && ninjaVer) readyScopes.push('render');
@@ -112,7 +112,7 @@ function main() {
   }
   console.log('');
   console.log(`Ready scopes: ${report.readyScopes.length > 0 ? report.readyScopes.join(', ') : 'none'}`);
-  if (!report.readyScopes.includes('web')) {
+  if (!report.checks[0].ok || !report.checks[1].ok) {
     console.log('Next step: install Node.js 22+ and pnpm 9+, then run `./SimMaster.sh setup web` (or `.\\SimMaster.ps1 setup web`).');
   } else if (!report.checks[2].ok) {
     console.log('Next step: run `./SimMaster.sh setup web` (or `.\\SimMaster.ps1 setup web`) to install workspace packages.');

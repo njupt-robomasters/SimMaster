@@ -170,8 +170,8 @@ export function ArenaHudRoot({
   );
   return (
     <div
-      className={`pointer-events-none fixed inset-0 select-none overflow-hidden text-slate-100 ${
-        handheld && liveFovPreview !== null ? 'z-[75]' : handheld ? 'z-30' : 'z-20'
+      className={`pointer-events-none absolute inset-0 select-none overflow-hidden text-slate-100 ${
+        handheld && liveFovPreview !== null ? 'z-[75]' : ''
       }`}
       data-arena-hud-root
       data-handheld-hud={Boolean(handheld) || undefined}

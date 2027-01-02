@@ -171,7 +171,7 @@ export function SystemPreferencesPage({
 
   return (
     <div
-      className="fixed inset-0 z-40 flex flex-col justify-between text-[#F0F4F8] overflow-hidden select-none backdrop-blur-md"
+      className="fixed inset-0 z-50 flex flex-col justify-between text-[#F0F4F8] overflow-hidden select-none backdrop-blur-md"
       style={{
         background:
           'linear-gradient(100deg, rgba(6, 10, 17, 0.92) 0%, rgba(11, 18, 31, 0.88) 54%, rgba(6, 10, 17, 0.92) 100%)',

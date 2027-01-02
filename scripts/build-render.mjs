@@ -22,6 +22,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { resolveBuildVersionInfo } from './lib/build-version.mjs';
 import { detectHostRid, nativeBuildJobs, nativeToolchain, SUPPORTED_RIDS } from './native-toolchain.mjs';
 import { isSamePath, stageAndVerifyOutputs } from './render-staging.mjs';
 
@@ -125,6 +126,36 @@ function toCmakePath(p) {
 export function computeFileSha256(filePath) {
   const hash = crypto.createHash('sha256');
   hash.update(fs.readFileSync(filePath));
+  return hash.digest('hex');
+}
+
+/**
+ * Fingerprint `CMakeLists.txt` and every file under `cmake/` recursively so local
+ * `_deps/` cache invalidates whenever pinned dependency scripts/patches change.
+ */
+export function computeRenderDepsFingerprint(renderSrcDir = RENDER_SRC_DIR) {
+  const hash = crypto.createHash('sha256');
+  const rootFile = path.join(renderSrcDir, 'CMakeLists.txt');
+  const files = ['CMakeLists.txt'];
+  const cmakeDir = path.join(renderSrcDir, 'cmake');
+  if (fs.existsSync(cmakeDir)) {
+    const walk = (dir, prefix) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+        const rel = `${prefix}/${entry.name}`;
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) walk(full, rel);
+        else if (entry.isFile()) files.push(rel);
+      }
+    };
+    walk(cmakeDir, 'cmake');
+  }
+  files.sort();
+  for (const rel of files) {
+    const full = rel === 'CMakeLists.txt' ? rootFile : path.join(renderSrcDir, rel);
+    hash.update(rel + '\0');
+    hash.update(fs.readFileSync(full));
+    hash.update('\0');
+  }
   return hash.digest('hex');
 }
 
@@ -424,10 +455,15 @@ function main() {
       }
     : nativeToolchain(process.env, opts.spec.platform);
 
-  const cmakeListsSha256 = computeFileSha256(RENDER_CMAKE_LISTS);
+  const cmakeListsSha256 = computeRenderDepsFingerprint(RENDER_SRC_DIR);
   const cachedDepsOverrides = findCachedDepsOverrides(opts.buildDir, cmakeListsSha256, opts.cacheRoot);
   const configureArgs = buildCmakeConfigureArgs(opts, toolchain, cachedDepsOverrides);
   const buildArgs = buildCmakeBuildArgs(opts, toolchain);
+  const buildVersion = process.env.SIMMASTER_BUILD_VERSION?.trim() || resolveBuildVersionInfo('0.1.0', {
+    repoRoot: REPO_ROOT,
+    ignorePaths: ['tools', 'tmp', 'refs'],
+  }).releaseVersion;
+  const buildEnv = { ...toolchain.env, SIMMASTER_BUILD_VERSION: buildVersion };
 
   console.log(`[build-render] RID:           ${opts.rid} (${opts.spec.backend})`);
   console.log(`[build-render] Config:        ${opts.configuration}`);
@@ -462,14 +498,14 @@ function main() {
   fs.mkdirSync(opts.buildDir, { recursive: true });
   resetStaleCmakeCacheIfNeeded(opts.buildDir, toolchain.generator);
 
-  runCommandChecked(toolchain.cmake, configureArgs, toolchain.env, 'CMake configure');
+  runCommandChecked(toolchain.cmake, configureArgs, buildEnv, 'CMake configure');
 
   const depsDir = path.join(opts.buildDir, '_deps');
   if (fs.existsSync(depsDir)) {
     fs.writeFileSync(path.join(depsDir, DEPS_HASH_STAMP_FILE), `${cmakeListsSha256}\n`, 'ascii');
   }
 
-  runCommandChecked(toolchain.cmake, buildArgs, toolchain.env, 'CMake build');
+  runCommandChecked(toolchain.cmake, buildArgs, buildEnv, 'CMake build');
 
   const staged = stageAndVerifyOutputs(opts, toolchain.isMultiConfig);
   writeRenderLicenses(opts);

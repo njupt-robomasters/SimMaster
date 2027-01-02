@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import net from 'node:net';
-import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import path from 'node:path';
 import { launchEngine } from './engine-startup.mjs';
+import { createEngineSession, fetchEngineHealth, waitForWebSocketOpen } from './lib/engine-client.mjs';
+import { connectOpenOcdTcl } from './lib/openocd-tcl.mjs';
 import { launch } from './mcu-lab.mjs';
 import { loadSegments } from './desktop-firmware.mjs';
 
@@ -123,15 +123,12 @@ export async function openEngine(lab, cwd) {
   let ws;
   try {
     const { base, wsUrl } = await server.ready;
-    const session = await fetch(base + '/v1/session', {
-      method: 'POST', headers: { 'X-SimMaster-Client': '1' },
-    });
-    if (!session.ok) throw new Error('Engine session refused');
-    const { token } = await session.json();
-    const health = await (await fetch(base + '/health')).json();
+    const token = await createEngineSession(base);
+    const health = await fetchEngineHealth(base);
     ws = new WebSocket(wsUrl, ['simmaster', 'auth.' + token]);
     const closed = server.done.then(() => { throw new Error('Engine stopped unexpectedly'); });
-    await Promise.race([closed, once(ws, 'open', { signal: AbortSignal.timeout(10000) })]);
+    closed.catch(() => {});
+    await Promise.race([closed, waitForWebSocketOpen(ws, 10000)]);
     const waiting = new Map();
     let index = 0, pose, boards, status;
     ws.addEventListener('close', ({ code, reason }) => {
@@ -220,40 +217,7 @@ export async function launchOpenOcd(proxyDir, openOcdBin, configDir, { cwd, env,
 
 // One in-flight operation per connection, including fallback Tcl commands.
 export async function connectTcl(port) {
-  assert.ok(Number.isInteger(port) && port > 0 && port <= 65535);
-  const socket = net.createConnection({ host: '127.0.0.1', port });
-  socket.setNoDelay(true);
-  socket.setEncoding('utf8');
-  socket.setTimeout(15000, () => socket.destroy(new Error('OpenOCD timed out')));
-  let pending, response = '';
-  socket.on('error', err => pending?.reject(err));
-  socket.on('close', () => pending?.reject(new Error('OpenOCD closed the Tcl socket')));
-  socket.on('data', data => {
-    response += data;
-    if (response.endsWith('\x1a')) {
-      const text = response.slice(0, -1).trim();
-      if (/^(EP_ERR:|Error:)/.test(text)) pending.reject(new Error(text));
-      else pending.resolve(text);
-      pending = null;
-      response = '';
-    }
-  });
-  await once(socket, 'connect');
-  function command(script) {
-    assert.ok(!pending && !socket.destroyed);
-    return new Promise((resolve, reject) => {
-      pending = { resolve, reject };
-      socket.write(script + '\x1a');
-    });
-  }
-  async function scatter(regions) {
-    // Match EmberProbe's no-echo form so this exercises the actual fast path.
-    const text = await command('set _ep_rc [catch {emberprobe_read_scatter ' + regions +
-      '} _ep_msg]; if {$_ep_rc} {set _ep_out "EP_ERR:${_ep_msg}"} else {set _ep_out "EP_OK:${_ep_msg}"}; return -code exit $_ep_out');
-    assert.ok(text.startsWith('EP_OK:'), text);
-    return text.slice(6);
-  }
-  return { command, scatter, close: () => socket.destroy() };
+  return connectOpenOcdTcl(port, { commandTimeoutMs: 15000 });
 }
 
 // Compare two firmware time sources. Wall time includes host load and is

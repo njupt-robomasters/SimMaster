@@ -1,27 +1,14 @@
 import { once } from 'node:events';
-import { existsSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import path from 'node:path';
+import { findChromeExecutable } from '../lib/cdp.mjs';
 import { createPreviewServer } from '../preview-server.mjs';
 import { CdpClient } from './cdp.mjs';
 import { VIEWPORT } from './options.mjs';
 import { withProcess } from './process.mjs';
 
 export function findChrome() {
-  const candidates = [
-    process.env.CHROME_BIN,
-    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-    '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
-    '/Applications/Chromium.app/Contents/MacOS/Chromium',
-    'C:/Program Files/Google/Chrome/Application/chrome.exe',
-    'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
-    'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
-    'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
-    '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser',
-  ];
-  const binary = candidates.find(file => file && existsSync(file));
-  if (!binary) throw Error('Chrome or Edge was not found. Set CHROME_BIN to the installed executable.');
-  return path.resolve(binary);
+  return findChromeExecutable({ allowEdge: true });
 }
 
 export function chromeArgs(profile) {

@@ -40,15 +40,18 @@ export function detectHostRid(platform = process.platform, arch = process.arch) 
   return (system || platform) + '-' + arch;
 }
 
-/** Respect an explicit lower CMake limit and leave memory for linking and the runner. */
+/** Respect an explicit CMake parallelism limit while defaulting to <= 8 jobs and safe RAM headroom. */
 export function nativeBuildJobs({
   cpus = availableParallelism(),
   memory = process.constrainedMemory?.() || totalmem(),
   limit = process.env.CMAKE_BUILD_PARALLEL_LEVEL,
 } = {}) {
   const requested = Number(limit);
-  const maxJobs = Number.isSafeInteger(requested) && requested > 0 ? Math.min(requested, 8) : 8;
-  return Math.max(1, Math.min(cpus, maxJobs, Math.floor(memory / (1.5 * 1024 ** 3))));
+  const memCap = Math.floor(memory / (1.5 * 1024 ** 3));
+  if (Number.isSafeInteger(requested) && requested > 0) {
+    return Math.max(1, Math.min(cpus, requested, memCap));
+  }
+  return Math.max(1, Math.min(cpus, 8, memCap));
 }
 
 function getEnvKey(env, targetName) {
@@ -210,10 +213,6 @@ export function discoverVisualStudio(env = process.env) {
     'C:\\Program Files\\Microsoft Visual Studio\\2022\\Professional',
     'C:\\Program Files\\Microsoft Visual Studio\\2022\\Community',
     'C:\\Program Files (x86)\\Microsoft Visual Studio\\2022\\BuildTools',
-    'D:\\Microsoft Visual Studio\\2022\\BuildTools',
-    'D:\\Microsoft Visual Studio\\2022\\Community',
-    'D:\\Microsoft Visual Studio\\2022\\Professional',
-    'D:\\Microsoft Visual Studio\\2022\\Enterprise',
   ].filter(Boolean);
 
   for (const root of fallbackRoots) {
@@ -282,13 +281,25 @@ function activateMsvcEnv(vcvarsPath, baseEnv) {
   return nextEnv;
 }
 
-function collectWindowsSdkX64Dirs() {
+function compareDottedVersionsDesc(a, b) {
+  const pa = a.split('.').map((part) => Number.parseInt(part, 10) || 0);
+  const pb = b.split('.').map((part) => Number.parseInt(part, 10) || 0);
+  const len = Math.max(pa.length, pb.length);
+  for (let i = 0; i < len; i++) {
+    const diff = (pb[i] ?? 0) - (pa[i] ?? 0);
+    if (diff !== 0) return diff;
+  }
+  return b.localeCompare(a);
+}
+
+function collectWindowsSdkX64Dirs(env = process.env) {
   const dirs = [];
+  const sdkDir = getEnvValue(env, 'WindowsSdkDir');
   const roots = [
-    path.join(process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', 'Windows Kits', '10', 'bin'),
-    'D:\\Windows Kits\\10\\bin',
+    sdkDir ? path.join(sdkDir, 'bin') : null,
+    path.join(getEnvValue(env, 'ProgramFiles(x86)') || 'C:\\Program Files (x86)', 'Windows Kits', '10', 'bin'),
     'C:\\Program Files (x86)\\Windows Kits\\10\\bin',
-  ];
+  ].filter(Boolean);
   const seen = new Set();
   for (const root of roots) {
     const norm = root.toLowerCase();
@@ -298,8 +309,7 @@ function collectWindowsSdkX64Dirs() {
       const vers = fs
         .readdirSync(root)
         .filter((v) => v.startsWith('10.'))
-        .sort()
-        .reverse();
+        .sort(compareDottedVersionsDesc);
       for (const ver of vers) {
         const x64Dir = path.join(root, ver, 'x64');
         if (fs.existsSync(path.join(x64Dir, 'dxcompiler.dll'))) {
@@ -363,7 +373,7 @@ function prepareWindowsToolchain(baseEnv) {
     path.join(REPO_ROOT, 'tools', 'ninja', 'windows-x64'),
   );
   if (!findExecutableInEnv(['dxcompiler.dll'], env, 'win32')) {
-    extraPaths.push(...collectWindowsSdkX64Dirs());
+    extraPaths.push(...collectWindowsSdkX64Dirs(env));
   }
   prependEnvPath(env, extraPaths);
 

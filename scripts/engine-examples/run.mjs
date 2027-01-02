@@ -79,18 +79,27 @@ export async function run({ mode, engine, parent, options }) {
 
 export async function withEngine(child, visit) {
   const lines = createInterface({ input: child.stdout });
-  const done = new Promise(resolve => child.once('close', code => resolve(code)));
+  let spawnError = null;
+  const done = new Promise(resolve => {
+    child.once('close', code => resolve(code));
+    child.once('error', error => {
+      spawnError = error;
+      resolve(null);
+    });
+  });
   const ready = Promise.withResolvers();
-  child.on('error', ready.reject);
+  child.once('error', ready.reject);
   lines.on('line', line => {
     const port = announcedPort(line);
     if (port) ready.resolve(port);
   });
-  done.then(() => ready.reject(Error('Engine exited before announcing its port')));
+  done.then(() => {
+    if (!spawnError) ready.reject(Error('Engine exited before announcing its port'));
+  });
   const startup = setTimeout(() => ready.reject(Error('Engine startup timed out')), 15000);
   let deadline;
   function stop() {
-    if (deadline || child.exitCode !== null || child.signalCode !== null) return;
+    if (deadline || spawnError || child.exitCode !== null || child.signalCode !== null) return;
     child.stdin.end();
     deadline = setTimeout(() => child.kill('SIGKILL'), 10000);
   }
@@ -110,6 +119,7 @@ export async function withEngine(child, visit) {
     process.off('SIGINT', stop);
     process.off('SIGTERM', stop);
   }
+  if (spawnError) throw spawnError;
   if (code !== 0) throw Error('Engine did not exit cleanly');
   return result;
 }

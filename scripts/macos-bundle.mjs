@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import fsSync from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 
@@ -79,10 +80,120 @@ export async function configureMacBundle(layout, sources, version, rid) {
   }
 }
 
+function isMachOOrNativeAddon(name, stat) {
+  if (!stat.isFile()) return false;
+  return /\.(?:dylib|node|so)$/i.test(name);
+}
+
+function walkFilesSorted(rootDir, predicate, out) {
+  if (!fsSync.existsSync(rootDir)) return;
+  for (const entry of fsSync.readdirSync(rootDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+    const full = path.join(rootDir, entry.name);
+    if (entry.isSymbolicLink()) continue;
+    if (entry.isDirectory()) {
+      walkFilesSorted(full, predicate, out);
+    } else if (predicate(entry.name, fsSync.lstatSync(full))) {
+      out.push(full);
+    }
+  }
+}
+
+/**
+ * Collect macOS ad-hoc signing targets in Apple TN3127 inside-out order.
+ * Explicitly skips `Contents/Resources/engine/` and external `openocd_proxy/` so
+ * embedded Engine and OpenOCD binaries stay byte-for-byte identical to the
+ * standalone Engine archive (`nested == standalone` and `desktop_proxy == standalone_proxy`).
+ */
+export function collectMacSigningTargets(layout) {
+  const targets = [];
+  const seen = new Set();
+  const add = (targetPath) => {
+    const resolved = path.resolve(targetPath);
+    if (!seen.has(resolved)) {
+      seen.add(resolved);
+      targets.push(targetPath);
+    }
+  };
+
+  // 1. Native addons inside app/ (e.g. koffi.node), never touching Resources/engine/.
+  if (layout.app && fsSync.existsSync(layout.app)) {
+    const addons = [];
+    walkFilesSorted(layout.app, isMachOOrNativeAddon, addons);
+    for (const file of addons) add(file);
+  }
+
+  // 2. Frameworks (libraries & helpers first, then framework bundle) and Helper .app bundles.
+  const frameworksDir = path.join(layout.contents, 'Frameworks');
+  if (fsSync.existsSync(frameworksDir)) {
+    const entries = fsSync.readdirSync(frameworksDir, { withFileTypes: true })
+      .sort((a, b) => a.name.localeCompare(b.name));
+
+    for (const entry of entries) {
+      if (entry.isSymbolicLink() || entry.isDirectory()) continue;
+      if (entry.name.endsWith('.dylib')) add(path.join(frameworksDir, entry.name));
+    }
+
+    for (const entry of entries) {
+      if (entry.isSymbolicLink() || !entry.isDirectory() || !entry.name.endsWith('.framework')) continue;
+      const fwDir = path.join(frameworksDir, entry.name);
+      const versionsDir = path.join(fwDir, 'Versions');
+      const currentLink = path.join(versionsDir, 'Current');
+      const versionRoot = fsSync.existsSync(currentLink) ? fsSync.realpathSync(currentLink) : fwDir;
+
+      const libsDir = path.join(versionRoot, 'Libraries');
+      const nestedLibs = [];
+      walkFilesSorted(libsDir, isMachOOrNativeAddon, nestedLibs);
+      for (const lib of nestedLibs) add(lib);
+
+      const helpersDir = path.join(versionRoot, 'Helpers');
+      if (fsSync.existsSync(helpersDir)) {
+        for (const helper of fsSync.readdirSync(helpersDir, { withFileTypes: true })
+          .sort((a, b) => a.name.localeCompare(b.name))) {
+          if (helper.isSymbolicLink()) continue;
+          const helperPath = path.join(helpersDir, helper.name);
+          if (helper.isDirectory() && helper.name.endsWith('.app')) {
+            add(helperPath);
+          } else if (helper.isFile()) {
+            const st = fsSync.lstatSync(helperPath);
+            if ((st.mode & 0o111) !== 0 || helper.name.endsWith('.dylib')) add(helperPath);
+          }
+        }
+      }
+
+      add(fwDir);
+    }
+
+    for (const entry of entries) {
+      if (entry.isSymbolicLink() || !entry.isDirectory() || !entry.name.endsWith('.app')) continue;
+      add(path.join(frameworksDir, entry.name));
+    }
+  }
+
+  // 3. Finally sign the outer .app bundle itself (without --deep).
+  add(layout.bundle);
+  return targets;
+}
+
 export function signMacBundle(layout) {
-  execFileSync('codesign', ['--force', '--deep', '--sign', '-', '--timestamp=none', layout.bundle], { stdio: 'inherit' });
-  execFileSync('codesign', ['--verify', '--deep', '--strict', layout.bundle], { stdio: 'inherit' });
-  const proxyBin = path.join(layout.proxy, 'bin', 'openocd');
-  execFileSync('codesign', ['--force', '--sign', '-', '--timestamp=none', proxyBin], { stdio: 'inherit' });
-  execFileSync('codesign', ['--verify', '--strict', proxyBin], { stdio: 'inherit' });
+  const targets = collectMacSigningTargets(layout);
+  for (const target of targets) {
+    execFileSync('codesign', ['--force', '--sign', '-', '--timestamp=none', target], { stdio: 'inherit' });
+  }
+  const verifyTargets = targets.filter((t) => t === layout.bundle || t.endsWith('.app') || t.endsWith('.framework'));
+  for (const target of verifyTargets) {
+    execFileSync('codesign', ['--verify', '--strict', target], { stdio: 'inherit' });
+  }
+  // build-engine.mjs already ad-hoc signs openocd_proxy/bin/openocd; verify it without
+  // re-signing so desktop openocd_proxy stays byte-identical to the standalone Engine ZIP.
+  if (layout.proxy) {
+    const proxyBin = path.join(layout.proxy, 'bin', 'openocd');
+    if (fsSync.existsSync(proxyBin)) {
+      try {
+        execFileSync('codesign', ['--verify', '--strict', proxyBin], { stdio: 'pipe' });
+      } catch {
+        execFileSync('codesign', ['--force', '--sign', '-', '--timestamp=none', proxyBin], { stdio: 'inherit' });
+        execFileSync('codesign', ['--verify', '--strict', proxyBin], { stdio: 'inherit' });
+      }
+    }
+  }
 }

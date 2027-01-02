@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """
-Side-by-Side Visual Parity Stitcher for SimMaster vs Native SimMaster.exe.
+Side-by-Side Visual Parity Stitcher for SimMaster vs Native Reference captures.
 
 Pairs every captured SimMaster screenshot with its matching golden reference in
 `tmp/native-ref/` (1280x720), generates:
-  1. Individual 2-column side-by-side comparison PNGs: `[Native SimMaster.exe | SimMaster]`
+  1. Individual 2-column side-by-side comparison PNGs: `[Native Reference | SimMaster]`
   2. Grouped 2x2 overview contact sheets for rapid visual inspection
   3. Structured visual metrics in `<out>/summary.json` (mean RGB delta, luminance delta,
      MAD pixel diff, top-band sky/studio luminance check, and non-blank canvas check).
@@ -32,13 +32,13 @@ from parity.sheet_pairs import ScreenshotPair, resolve_pairs
 
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Stitch side-by-side [Native SimMaster.exe | SimMaster] visual parity PNGs and 2x2 contact sheets."
+        description="Stitch side-by-side [Native Reference | SimMaster] visual parity PNGs and 2x2 contact sheets."
     )
     parser.add_argument(
         "--native",
         type=Path,
         default=Path("tmp/native-ref"),
-        help="Directory containing golden native SimMaster.exe PNGs (default: tmp/native-ref)",
+        help="Directory containing golden native reference PNGs (default: tmp/native-ref)",
     )
     parser.add_argument(
         "--web",

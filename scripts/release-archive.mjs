@@ -3,7 +3,7 @@ import { writePackageZip } from './package-zip.mjs';
 import fs from 'node:fs/promises';
 import fsSync from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { isReleaseTagString, resolveBuildVersionInfo } from './lib/build-version.mjs';
 const REPO_ROOT = path.resolve(import.meta.dirname, '..');
 const exists = fsSync.existsSync;
 const ZIP_LOCAL_FILE_HEADER_MAGIC = [0x50, 0x4b, 0x03, 0x04]; // PK\x03\x04
@@ -28,108 +28,24 @@ export function archiveStem(component, version, rid) {
   return 'SimMaster-' + component + '-' + version + '-' + rid;
 }
 
-export function isReleaseTagString(value) {
-  return typeof value === 'string' && /^v\S+/.test(value.trim());
-}
-
-function queryGitReleaseInfo(repoRoot = REPO_ROOT) {
-  const statusRes = spawnSync('git', ['status', '--porcelain'], {
-    cwd: repoRoot,
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'ignore'],
-    windowsHide: true,
-  });
-  const isDirty = statusRes.status === 0 && statusRes.stdout.trim().length > 0;
-
-  const tagRes = spawnSync('git', ['describe', '--exact-match', '--tags', '--match', 'v*'], {
-    cwd: repoRoot,
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'ignore'],
-    windowsHide: true,
-  });
-  const exactVTag = tagRes.status === 0 && tagRes.stdout.trim() ? tagRes.stdout.trim() : null;
-
-  const shaRes = spawnSync('git', ['rev-parse', '--short', 'HEAD'], {
-    cwd: repoRoot,
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'ignore'],
-    windowsHide: true,
-  });
-  const shortSha = shaRes.status === 0 && shaRes.stdout.trim() ? shaRes.stdout.trim() : null;
-
-  return { isDirty, exactVTag, shortSha };
-}
+export { isReleaseTagString };
 
 export function resolveReleaseVersionInfo(
   appVersion,
   { versionOverride = null, env = process.env, gitInfo = null, repoRoot = REPO_ROOT } = {},
 ) {
-  const cliVersion = typeof versionOverride === 'string' ? versionOverride.trim() : '';
-  const envTag = typeof env?.SIMMASTER_RELEASE_TAG === 'string' ? env.SIMMASTER_RELEASE_TAG.trim() : '';
-  const ghRefType = typeof env?.GITHUB_REF_TYPE === 'string' ? env.GITHUB_REF_TYPE.trim().toLowerCase() : '';
-  const ghRefName =
-    ghRefType !== 'branch' && typeof env?.GITHUB_REF_NAME === 'string' ? env.GITHUB_REF_NAME.trim() : '';
-
-  // 1. Explicit release tag override (--version / SIMMASTER_RELEASE_TAG / GITHUB_REF_NAME starting with `v`)
-  const explicitTag = [cliVersion, envTag, ghRefName].find((cand) => isReleaseTagString(cand));
-  if (explicitTag) {
-    return {
-      releaseVersion: explicitTag,
-      expectedWebStampVersion: explicitTag,
-      isTagBuild: true,
-      isDirty: false,
-      shortSha: null,
-    };
-  }
-
-  const git = gitInfo || queryGitReleaseInfo(repoRoot);
-  const isDirty = Boolean(git.isDirty);
-  const dirtySuffix = isDirty ? '-dirty' : '';
-  const exactVTag = typeof git.exactVTag === 'string' && git.exactVTag.trim() ? git.exactVTag.trim() : null;
-  const shortSha = typeof git.shortSha === 'string' && git.shortSha.trim() ? git.shortSha.trim() : null;
-
-  // 2. Clean HEAD exactly matching a `v*` git tag -> clean release tag
-  if (!cliVersion && !envTag && exactVTag && isReleaseTagString(exactVTag) && !isDirty) {
-    return {
-      releaseVersion: exactVTag,
-      expectedWebStampVersion: exactVTag,
-      isTagBuild: true,
-      isDirty: false,
-      shortSha,
-    };
-  }
-
-  // 3. Explicit non-tag override -> use verbatim without timestamp prefix
-  const explicitNonTag = cliVersion || envTag;
-  if (explicitNonTag) {
-    return {
-      releaseVersion: explicitNonTag,
-      expectedWebStampVersion: shortSha ? `${exactVTag || shortSha}${dirtySuffix}` : null,
-      isTagBuild: false,
-      isDirty,
-      shortSha,
-    };
-  }
-
-  // 4. Non-tag / dirty rolling build -> short commit hash (+ `-dirty` when worktree has changes)
-  if (shortSha) {
-    const webStampBase = exactVTag || shortSha;
-    return {
-      releaseVersion: `${shortSha}${dirtySuffix}`,
-      expectedWebStampVersion: `${webStampBase}${dirtySuffix}`,
-      isTagBuild: false,
-      isDirty,
-      shortSha,
-    };
-  }
-
-  const fallbackStamp = appVersion.startsWith('v') ? appVersion : `v${appVersion}`;
+  const info = resolveBuildVersionInfo(appVersion, {
+    versionOverride,
+    env,
+    gitInfo,
+    repoRoot,
+  });
   return {
-    releaseVersion: `${appVersion}-local`,
-    expectedWebStampVersion: fallbackStamp,
-    isTagBuild: false,
-    isDirty,
-    shortSha: null,
+    releaseVersion: info.releaseVersion,
+    expectedWebStampVersion: info.expectedWebStampVersion,
+    isTagBuild: info.isTagBuild,
+    isDirty: info.isDirty,
+    shortSha: info.shortSha,
   };
 }
 
@@ -169,7 +85,7 @@ async function assertTrueZipMagic(zipPath) {
   }
 }
 
-export async function createZipArchive(srcDir, destZip, { posixExec = false } = {}) {
+export async function createZipArchive(srcDir, destZip, { posixExec = false, beforePublish = null } = {}) {
   await fs.mkdir(path.dirname(destZip), { recursive: true });
   const tmpZip = path.join(path.dirname(destZip), `.${path.basename(destZip)}.tmp-${crypto.randomUUID()}`);
 
@@ -177,6 +93,10 @@ export async function createZipArchive(srcDir, destZip, { posixExec = false } = 
     await writePackageZip(srcDir, tmpZip, posixExec);
     // Hard post-check gate: verify PK\x03\x04 local file header before publishing
     await assertTrueZipMagic(tmpZip);
+
+    if (beforePublish) {
+      await beforePublish(tmpZip);
+    }
 
     await fs.rename(tmpZip, destZip);
 

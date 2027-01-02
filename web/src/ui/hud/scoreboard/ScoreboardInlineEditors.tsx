@@ -72,8 +72,15 @@ export function ValueEditorPopup({
           value={valEditor.draft}
           onChange={(e) => onDraftChange(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter') onCommit(true);
-            if (e.key === 'Escape') onClose();
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              e.stopPropagation();
+              onCommit(true);
+            } else if (e.key === 'Escape') {
+              e.preventDefault();
+              e.stopPropagation();
+              onClose();
+            }
           }}
           className="h-[28px] min-w-0 flex-1 rounded-[3px] border border-slate-600 bg-slate-950 px-2 text-center font-mono text-[11.5px] text-white outline-none focus:border-amber-400"
         />
@@ -154,6 +161,7 @@ export function RoundEditorPopup({
           onStep={(delta) => stepDraft('curDraft', 1, delta)}
           onChange={(v) => onChange((prev) => (prev ? { ...prev, curDraft: v } : null))}
           onCommit={onCommit}
+          onClose={onClose}
         />
         <RoundStepperRow
           label="总局数"
@@ -161,6 +169,7 @@ export function RoundEditorPopup({
           onStep={(delta) => stepDraft('totDraft', 3, delta)}
           onChange={(v) => onChange((prev) => (prev ? { ...prev, totDraft: v } : null))}
           onCommit={onCommit}
+          onClose={onClose}
         />
         <button
           type="button"
@@ -180,12 +189,14 @@ function RoundStepperRow({
   onStep,
   onChange,
   onCommit,
+  onClose,
 }: {
   label: string;
   value: string;
   onStep: (delta: number) => void;
   onChange: (value: string) => void;
   onCommit: () => void;
+  onClose: () => void;
 }) {
   return (
     <div className="grid grid-cols-[64px_24px_1fr_24px] items-center gap-1.5">
@@ -203,7 +214,17 @@ function RoundStepperRow({
         aria-label={label}
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        onKeyDown={(e) => e.key === 'Enter' && onCommit()}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            e.stopPropagation();
+            onCommit();
+          } else if (e.key === 'Escape') {
+            e.preventDefault();
+            e.stopPropagation();
+            onClose();
+          }
+        }}
         className="h-6 min-w-0 rounded-[3px] border border-slate-600 bg-slate-950 text-center font-mono text-[11.5px] text-white outline-none"
       />
       <button

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import { createPortal } from 'react-dom';
 import { useMobileArena } from '@/mobileArena';
 import { isTextEntryTarget } from '@/ui/common/isTextEntryTarget';
+import { Z_INDEX } from '@/ui/common/zIndex';
 import { Gamepad2, Monitor, Volume2, VolumeX } from 'lucide-react';
 import type {
   ControlSource,
@@ -281,7 +282,7 @@ export const GlobalTopChromeView = React.memo(function GlobalTopChromeView({
         position: 'fixed',
         top: handheld ? 'calc(8px + env(safe-area-inset-top, 0px))' : 8,
         right: handheld ? 'calc(12px + env(safe-area-inset-right, 0px))' : 12,
-        zIndex: activePopover !== 'none' ? 48 : 35,
+        zIndex: activePopover !== 'none' ? Z_INDEX.topPopover : Z_INDEX.topChromeClosed,
         transform: handheld ? undefined : `scale(${scale})`,
         transformOrigin: 'top right',
       };
