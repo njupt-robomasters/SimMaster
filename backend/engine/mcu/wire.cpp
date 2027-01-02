@@ -135,7 +135,7 @@ Wire::Wire(Board &board, const Options &opts, Log &log) : board(board), lease(bo
     auto spec = opts.cache / "boards" / board.storage.parent_path().parent_path().filename() / (board.id + ".json");
     atomicWrite(spec, board.manifest.dump());
     Strings args{"-M", machine, "-nographic", "-monitor", "none", "-serial", "none", "-nodefaults", "-icount", "shift=3,sleep=off"};
-    child = std::make_unique<Child>(opts.qemu / exe("qemu-system-arm"), args, Child::Env{{"SIMMASTER_BOARD", utf8(spec)}},
+    child = std::make_unique<Child>(opts.qemu / exe("qemu"), args, Child::Env{{"SIMMASTER_BOARD", utf8(spec)}},
         [&log, id = board.id](const string &s) { log.write("MCU", id + ": " + s); });
     socket = acceptUntil(listener, Clock::now() + 8s, [&] { return child->running(); });
     timeouts(socket, 5000);

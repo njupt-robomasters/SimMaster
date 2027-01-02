@@ -12,5 +12,5 @@ C++17 独立渲染进程。Windows D3D12 和 Linux Vulkan 使用 Diligent Engine
 - `platform/posix.cpp` 统一 Linux/macOS 的 POSIX 套接字、崩溃清理与共享内存逻辑；Metal 按 registryID 选卡并支持离线截图与托管模式。
 
 ## 开发与测试
-- `node scripts/build-render.mjs --rid windows-x64 --test` 构建并运行全部 CTest（支持 `windows-x64`、`linux-x64`、`macos-arm64`），产物位于 `build/render/<rid>/render[.exe]`。
-- 联测脚本：`node --experimental-strip-types backend/render/tests/protocol.mjs build/render/<rid>/render[.exe]`（可选 `--shm`、`--video`、`--sustain`、`--asset-view`、`--close-during-stream`）。
+- `node scripts/build-render.mjs --rid windows-x64 --test` 构建并运行全部 CTest（另支持 `linux-x64`、`macos-arm64`），产物位于 `build/<rid>/render/render[.exe]`。
+- 联测脚本：`node --experimental-strip-types backend/render/tests/protocol.mjs build/<rid>/render/render[.exe]`（可选 `--shm`、`--video`、`--sustain`、`--asset-view`、`--close-during-stream`；本机验证 Metal 时设 `MTL_DEBUG_LAYER=1`）。

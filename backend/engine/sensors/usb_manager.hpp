@@ -48,7 +48,8 @@ public:
     void resetAll();
     bool reconcile(const Channels &next, const SensorSettings &settings, const string &distro,
                    const std::function<void()> &ensureWsl, string &failure);
-    void writeStatus(Json &value, const SensorSettings &settings, const CameraSettings &live, uint64_t camRevision);
+    void writeStatus(Json &value, const SensorSettings &settings, const CameraSettings &live, uint64_t camRevision,
+                     const Channels &declaredChannels = {});
 
     bool cameraEnabled() const { return enabled; }
     bool cdcEnabled() const { return cdc; }

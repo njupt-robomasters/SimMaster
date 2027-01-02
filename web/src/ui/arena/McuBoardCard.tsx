@@ -208,10 +208,11 @@ export function McuBoardCard({
   const statusColor = isStarting ? '#7CE6FC' : board.running ? '#36D97C' : '#95ABC6';
 
   const gdbEnabled = board.gdbEnabled ?? (board.gdbConnected || board.gdbPort > 0);
-  const gdbTooltip =
-    gdbEnabled && board.gdbPort > 0
+  const gdbTooltip = gdbEnabled
+    ? board.gdbPort > 0
       ? t('mcu.GdbPort', board.gdbPort)
-      : t('mcu.EnableSwd');
+      : t('mcu.SwdReady')
+    : t('mcu.EnableSwd');
 
   const isFlashOpen = activeFlashBoardId === board.boardId;
   const isRestoreConfirming = pendingConfirm === 'restore';

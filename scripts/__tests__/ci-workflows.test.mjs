@@ -87,7 +87,7 @@ test('native caches roll compiler objects forward but reuse only verified target
   assert.equal(native.match(/sudo apt-get update/g)?.length, 1);
   assert.equal(native.match(/sudo apt-get install/g)?.length, 1);
   for (const target of ['render', 'engine', 'qemu']) {
-    const scoped = cached.filter(step => step.includes('path: build/native-cache/${{ matrix.rid }}/' + target));
+    const scoped = cached.filter(step => step.includes('path: build/${{ matrix.rid }}/native-cache/' + target));
     assert.equal(scoped.length, 2, target);
     assert.match(scoped[0], /uses: actions\/cache\/restore@/);
     assert.ok(scoped[0].includes('restore-keys: ${{ steps.keys.outputs.' + target + ' }}-'));

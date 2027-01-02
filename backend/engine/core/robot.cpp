@@ -138,8 +138,9 @@ void checkVisual(const fs::path &file, const Json &materials, const Names &joint
 const Json &boardProfile(const Json &binding) {
     static const auto library = [] {
         std::map<string, Json> profiles;
-        for (auto &entry : fs::directory_iterator(executableDir() / "runtime" / "boards")) {
-            if (!utf8(entry.path().filename()).ends_with(".board.json")) continue;
+        for (auto &entry : fs::directory_iterator(executableDir() / "runtime" / "manifests")) {
+            auto file = utf8(entry.path().filename());
+            if (!file.starts_with("board-") || !file.ends_with(".json")) continue;
             auto spec = readJson(entry.path());
             for (auto key : {"model", "platform"}) {
                 auto name = lower(field(spec,key));

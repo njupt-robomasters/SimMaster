@@ -100,7 +100,7 @@ jobs:
         uses: actions/cache/restore@v4
         timeout-minutes: 2
         with:
-          path: build/native-cache/${{ matrix.rid }}/render
+          path: build/${{ matrix.rid }}/native-cache/render
           key: ${{ steps.keys.outputs.render }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: ${{ steps.keys.outputs.render }}-
 
@@ -110,7 +110,7 @@ jobs:
         uses: actions/cache/restore@v4
         timeout-minutes: 2
         with:
-          path: build/native-cache/${{ matrix.rid }}/qemu
+          path: build/${{ matrix.rid }}/native-cache/qemu
           key: ${{ steps.keys.outputs.qemu }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: ${{ steps.keys.outputs.qemu }}-
 
@@ -120,7 +120,7 @@ jobs:
         uses: actions/cache/restore@v4
         timeout-minutes: 2
         with:
-          path: build/native-cache/${{ matrix.rid }}/engine
+          path: build/${{ matrix.rid }}/native-cache/engine
           key: ${{ steps.keys.outputs.engine }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: ${{ steps.keys.outputs.engine }}-
 
@@ -198,9 +198,9 @@ jobs:
         with:
           path: |
             tools/cache/render
-            build/render/${{ matrix.rid }}/cmake/_deps/*-src
-            build/render/${{ matrix.rid }}/cmake/_deps/render-cmake-sha256.txt
-            build/render/${{ matrix.rid }}/cmake/render-headers
+            build/${{ matrix.rid }}/render/cmake/_deps/*-src
+            build/${{ matrix.rid }}/render/cmake/_deps/render-cmake-sha256.txt
+            build/${{ matrix.rid }}/render/cmake/render-headers
           key: render-deps-v5-${{ steps.image.outputs.os }}-${{ matrix.rid }}-${{ hashFiles('backend/render/CMakeLists.txt', 'backend/render/cmake/**') }}
 
       - name: Build render once (${{ matrix.backend }})
@@ -212,7 +212,7 @@ jobs:
         if: inputs.render
         timeout-minutes: 2
         run: |
-          dir="build/render/$RID"
+          dir="build/$RID/render"
           if [ "$RUNNER_OS" = Windows ]; then
             for file in render.exe dxcompiler.dll dxil.dll; do test -s "$dir/$file"; done
           else
@@ -226,14 +226,14 @@ jobs:
         if: inputs.render && runner.os == 'macOS'
         timeout-minutes: 2
         run: |
-          lipo "build/render/$RID/render" -verify_arch arm64
-          "build/render/$RID/render" --headless --no-activate --mute-audio --list-adapters | \
+          lipo "build/$RID/render/render" -verify_arch arm64
+          "build/$RID/render/render" --headless --no-activate --mute-audio --list-adapters | \
             node -e 'const devices = JSON.parse(require("fs").readFileSync(0, "utf8")); if (!Array.isArray(devices)) process.exit(1); console.log(devices)'
 
       - name: Check Linux render linkage and Vulkan diagnostics
         if: inputs.render && runner.os == 'Linux'
         timeout-minutes: 2
-        run: node scripts/ci/linux-render.mjs "build/render/$RID/render"
+        run: node scripts/ci/linux-render.mjs "build/$RID/render/render"
 
       - name: Stage verified render files
         if: steps.plan.outputs.render == 'true' && !inputs.clean
@@ -245,7 +245,7 @@ jobs:
         uses: actions/cache/save@v4
         timeout-minutes: 2
         with:
-          path: build/native-cache/${{ matrix.rid }}/render
+          path: build/${{ matrix.rid }}/native-cache/render
           key: ${{ steps.render_cache.outputs.cache-primary-key }}
 
       - name: Set up uv for the isolated macOS QEMU toolchain
@@ -294,7 +294,7 @@ jobs:
         uses: actions/cache/save@v4
         timeout-minutes: 2
         with:
-          path: build/native-cache/${{ matrix.rid }}/qemu
+          path: build/${{ matrix.rid }}/native-cache/qemu
           key: ${{ steps.qemu_cache.outputs.cache-primary-key }}
 
       - name: Compile the native Engine and verify HTTP, WebSocket, HIL and sensor contracts
@@ -307,10 +307,10 @@ jobs:
         timeout-minutes: 3
         run: |
           node scripts/ci/native-cache.mjs --attach
-          if [ -f "build/engine/$RID/cmake/CTestTestfile.cmake" ]; then
-            ctest --test-dir "build/engine/$RID/cmake" -C Release -R '^engine_' --no-tests=error --output-on-failure
+          if [ -f "build/$RID/engine/cmake/CTestTestfile.cmake" ]; then
+            ctest --test-dir "build/$RID/engine/cmake" -C Release -R '^engine_' --no-tests=error --output-on-failure
           fi
-          engine="build/engine/$RID/engine/SimMaster.Engine"
+          engine="build/$RID/engine/engine/SimMaster.Engine"
           if [ "$RUNNER_OS" = Windows ]; then engine="$engine.exe"; fi
           node scripts/engine-contract.mjs "$engine"
           if [ "$BUILD_QEMU" = true ]; then node scripts/engine-hil.mjs "$engine"; fi
@@ -325,7 +325,7 @@ jobs:
         uses: actions/cache/save@v4
         timeout-minutes: 2
         with:
-          path: build/native-cache/${{ matrix.rid }}/engine
+          path: build/${{ matrix.rid }}/native-cache/engine
           key: ${{ steps.engine_cache.outputs.cache-primary-key }}
 
       - name: Report compiler cache hit rates
@@ -389,7 +389,7 @@ jobs:
         timeout-minutes: 5
         run: |
           node scripts/package-qemu-source.mjs --rid "$RID"
-          id=$(sed -n 's/^Source SHA-256 //p' "build/qemu/$RID/NOTICE")
+          id=$(sed -n 's/^Source SHA-256 //p' "build/$RID/qemu/NOTICE")
           echo "hash8=${id:0:8}" >> "$GITHUB_OUTPUT"
 
       - name: Compare the embedded payload with the standalone ZIP and check matching sources

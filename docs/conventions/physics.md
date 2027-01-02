@@ -1,6 +1,6 @@
 # 物理、弹道、2027 裁判与资产/存储/日志域 · 用户约定与防再犯清单
 
-> 汇总原 `SimMaster` 与当前重构全部物理、弹道自瞄、2027 裁判规则与资产/存储/音频/日志约定。跨模块硬契约见 [ARCHITECTURE-CONTRACT.md](../ARCHITECTURE-CONTRACT.md)，全站缺陷样本库见 [LIVE-BUG-DOSSIER.md](../LIVE-BUG-DOSSIER.md)。
+> 汇总原 `SimMaster` 与当前重构全部物理、弹道自瞄、2027 裁判规则与资产/存储/音频/日志约定。跨模块硬契约见 [ARCHITECTURE-CONTRACT.md](../specs/ARCHITECTURE-CONTRACT.md)，全站缺陷样本库见 [LIVE-BUG-DOSSIER.md](../specs/LIVE-BUG-DOSSIER.md)。
 
 ---
 
@@ -28,7 +28,7 @@
 5. **1 kHz 物理归属、慢机隔离与反静默兜底**
    - 前端负责直控、裁判和弹道。原生引擎负责 QEMU 与 MuJoCo 的 1 kHz 闭环，另用独立线程对 MID-360 进行批量射线采样。
    - 联机时钟以房主实时时钟为准；本机 WASM/物理/MCU 掉速仅放慢本机单车，严禁阻塞或拖慢全场。
-   - **全局实时时间域解耦**：仿真中仅受 MCU/QEMU 慢放影响的己方控制机器人物理引擎及其虚拟串口允许慢放（`RTF < 1`，串口按实时度等比降频）；其余一切子系统（含雷达及内置 IMU、副相机/工业相机视频流）一律严格按真实实时时钟独立推进，不同步时间域之间严禁任何队列和缓冲区（仅允许无队列最新状态快照/双槽覆写读取），详见 [ARCHITECTURE-CONTRACT.md](../ARCHITECTURE-CONTRACT.md) 第 4 节与 [engine.md](engine.md)。
+   - **全局实时时间域解耦**：仿真中仅受 MCU/QEMU 慢放影响的己方控制机器人物理引擎及其虚拟串口允许慢放（`RTF < 1`，串口按实时度等比降频）；其余一切子系统（含雷达及内置 IMU、副相机/工业相机视频流）一律严格按真实实时时钟独立推进，不同步时间域之间严禁任何队列和缓冲区（仅允许无队列最新状态快照/双槽覆写读取），详见 [ARCHITECTURE-CONTRACT.md](../specs/ARCHITECTURE-CONTRACT.md) 第 4 节与 [engine.md](engine.md)。
    - 生产模式严禁 `KinematicFallbackWorld` 静默掩盖 `mujoco-js` 加载失败，须显式报错；前后端共享 XML 保持自动化 `< 2 mm` 落地与力矩对拍护栏。
 
 ---

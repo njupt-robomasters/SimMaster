@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import path from 'node:path';
 import { launchEngine } from './engine-startup.mjs';
+import { launch } from './mcu-lab.mjs';
 import { loadSegments } from './desktop-firmware.mjs';
 
 // The factory images in assets/ have no symbol table. Resolve the Cortex-M
@@ -168,6 +169,51 @@ export async function openEngine(lab, cwd) {
   } catch (err) {
     ws?.close();
     await server.stop().catch(() => {});
+    throw err;
+  }
+}
+
+// Launch external openocd_proxy decoupled from Engine, discovering user_data/swd via configDir.
+export async function launchOpenOcd(proxyDir, openOcdBin, configDir, { cwd, env, log, extraArgs = [], timeout = 15000 } = {}) {
+  const openocd = path.join(proxyDir, 'bin', openOcdBin);
+  const args = [
+    '-s', path.join(proxyDir, 'scripts'),
+    '-f', 'interface/simmaster.cfg',
+    ...extraArgs,
+    '-c', 'gdb_port 0',
+    '-c', 'tcl_port 0',
+  ];
+  let gdbPort = 0, tclPort = 0;
+  let resolveReady;
+  const ready = new Promise(resolve => { resolveReady = resolve; });
+  const proc = launch(openocd, args, {
+    cwd,
+    env: { ...env, SIMMASTER_CONFIG_DIR: configDir },
+    log,
+    timeout: 180000,
+    onText(text) {
+      if (gdbPort && tclPort) return;
+      for (const line of text.split(/\r?\n/)) {
+        const m = /^Info : Listening on port (\d+) for (tcl|gdb) connections/.exec(line);
+        if (!m) continue;
+        if (m[2] === 'tcl') tclPort = Number(m[1]);
+        if (m[2] === 'gdb') gdbPort = Number(m[1]);
+      }
+      if (gdbPort && tclPort) resolveReady({ gdbPort, tclPort });
+    },
+  });
+  const timer = delay(timeout, null, { ref: false }).then(() => {
+    throw new Error('openocd_proxy did not publish gdb/tcl ports in time');
+  });
+  try {
+    const ports = await Promise.race([
+      ready,
+      proc.done.then(() => { throw new Error('openocd_proxy exited before listening'); }),
+      timer,
+    ]);
+    return { ...ports, stop: () => proc.stop(), done: proc.done };
+  } catch (err) {
+    await proc.stop().catch(() => {});
     throw err;
   }
 }

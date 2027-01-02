@@ -95,7 +95,7 @@ export function lab(name, extra = {}) {
     package: stringOption, 'firmware-dir': stringOption, backend: stringOption, profile: stringOption,
     board: stringOption, ...extra,
   } });
-  const { rid, platInfo: spec, publishDir } = engineArgs([]);
+  const { rid, platInfo: spec, publishDir, proxyDir } = engineArgs([]);
   const tools = join(root, 'tools', 'arm-none-eabi', rid);
   const scenarios = readJson(join(root, 'scripts', 'fixtures', 'mcu-scenarios.json'))
     .filter(x => !values.profile || values.profile === x.profile);
@@ -116,14 +116,14 @@ export function lab(name, extra = {}) {
   }
   const desk = stage && desktopLayout(stage, spec);
   const engine = join(desk?.engine ?? publishDir, spec.engineBin);
-  const proxy = desk?.proxy ?? join(publishDir, 'openocd_proxy');
+  const proxy = desk?.proxy ?? proxyDir;
   const assets = desk ? join(desk.app, 'web', 'assets') : join(root, 'assets');
   const firmware = values['firmware-dir'] === 'original' && desk
     ? desk.firmware
     : values['firmware-dir'] ? path.resolve(values['firmware-dir']) : '-';
-  const runtimes = { qemu: join(desk?.runtime ?? join(publishDir, 'runtime'), 'qemu') };
+  const runtimes = { qemu: desk?.runtime ?? join(publishDir, 'runtime') };
   const exe = x => x + (spec.isPosix ? '' : '.exe');
-  const installed = fs.existsSync(join(runtimes.qemu, exe('qemu-system-arm'))) ? ['qemu'] : [];
+  const installed = fs.existsSync(join(runtimes.qemu, exe('qemu'))) ? ['qemu'] : [];
   const backends = values.backend ? [values.backend] : installed;
   if (!installed.length || backends.some(id => id !== 'qemu')) throw new Error('QEMU runtime required');
   const tmp = join(root, 'tmp', 'native');

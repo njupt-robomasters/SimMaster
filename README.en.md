@@ -177,7 +177,12 @@ Direct control and spectating use the body package, which includes the model, ma
 Launch the Web edition directly for instant 2027 arenas, physics simulation, and WebRTC multiplayer (keyboard/mouse, gamepads, touch controls, and offline caching):
 
 > **[Open SimMaster Online → `https://simmaster.app/`][web-demo]**
-> <sub>Pre-release: <a href="https://preview.simmaster.app/"><code>preview.simmaster.app</code></a> · Latest `master` build: <a href="https://canary.simmaster.app/"><code>canary.simmaster.app</code></a> · Mirror: <a href="https://simmaster.pages.dev/"><code>simmaster.pages.dev</code></a></sub>
+
+Other web channels:
+
+- Pre-release: [preview.simmaster.app](https://preview.simmaster.app/)
+- Latest `master` build: [canary.simmaster.app](https://canary.simmaster.app/)
+- Mirror: [simmaster.pages.dev](https://simmaster.pages.dev/)
 
 ### Option 2: Download Portable Desktop Edition
 
@@ -187,34 +192,48 @@ Download the portable archive for your platform from **[GitHub Releases][release
 - **Linux (`x64`)**: Extract `SimMaster-Desktop-<version>-linux-x64.zip` and run **`./SimMaster`**
 - **macOS (Apple Silicon)**: Extract `SimMaster-Desktop-<version>-macos-arm64.zip` and open **`SimMaster.app`**
 
-Each release also includes the static site in `SimMaster-Web-<version>.zip`. All platforms share one [QEMU source archive](https://github.com/njupt-robomasters/SimMaster/releases/tag/qemu-sources). Follow the link in the release notes or `runtime/qemu/NOTICE` to download `SimMaster-QEMU-Source-<sourceHash8>.zip`. Verify each download against `SHA256SUMS.txt` on its release page.
+**Notes & Checksums**:
 
-<sub>Note: Open **Robot & Control → MCU Simulation** inside the arena to launch factory firmware and virtual OpenOCD debugging. USB/IP camera & serial mounting supports Windows (WSL2) and native Linux.</sub>
+- Open **Robot & Control → MCU Simulation** inside the arena to run factory firmware and enable virtual SWD for external OpenOCD / EmberProbe debugging. USB/IP camera & serial mounting supports Windows (WSL2) and native Linux.
+- Each release also provides the static site archive `SimMaster-Web-<version>.zip` and `SHA256SUMS.txt` for verification.
+- All platforms share one [QEMU corresponding source archive](https://github.com/njupt-robomasters/SimMaster/releases/tag/qemu-sources) (`SimMaster-QEMU-Source-<sourceHash8>.zip`), linked from the release notes and the header of `licenses/qemu.txt`.
 
 <details>
 <summary><strong>Advanced: Browser + Standalone Engine / Build from Source</strong></summary>
 
 #### Option 3: Browser + Standalone Local Engine
 
-1. Download `SimMaster-Engine-<version>-<platform>.zip` from [GitHub Releases][releases] and extract it to a writable folder.
-2. Double-click `SimMaster.Engine.exe` on Windows, `SimMaster.Engine` on Linux or `SimMaster Engine.app` on macOS. It registers the current location and opens the [Web edition][web-demo]. Keep the extracted folder intact.
-3. Click **Connect local engine**. If the browser blocks the launch request after an idle shutdown, start the engine manually and retry detection.
+1. Download `SimMaster-Engine-<version>-<rid>.zip` from [GitHub Releases][releases] and extract it to a writable folder.
+2. Double-click to launch:
+   - **Windows**: `SimMaster.Engine.exe`
+   - **Linux**: `SimMaster.Engine`
+   - **macOS**: `SimMaster Engine.app`
+   First launch registers the path and opens the [Web edition][web-demo] (keep the extracted folder intact).
+3. Click **Connect local engine** in the browser; if blocked after an idle shutdown, start the engine manually and click retry.
 
-From a terminal, run `.\SimMaster.Engine.exe serve` on Windows or `./SimMaster.Engine serve` on Linux or macOS. Access defaults to loopback. See the [CLI guide](docs/engine-cli.md) and [MCU & Sensors Guide](docs/mcu-and-sensors-guide.md) for connection settings, offline assets and LAN pairing.
+Terminal usage:
+
+```bash
+./SimMaster.Engine serve       # Windows: .\SimMaster.Engine.exe serve (loopback by default)
+./SimMaster.Engine doctor      # Peripheral & environment diagnostics (--menu for interactive)
+```
+
+> See [Standalone Engine CLI](docs/engine-cli.md) and [MCU & Sensors Guide](docs/mcu-and-sensors-guide.md) for ports, offline assets, and LAN pairing.
 
 #### Option 4: Run & Build from Source
 
-Web development requires **Node.js 22+** and **`pnpm` 9+**. Native engine and renderer builds also require **C++20, CMake, and Ninja**. Building QEMU from source requires its upstream toolchain. See [Build Instructions](docs/specs/MCU-DESKTOP.md#开发机组装).
+- **Web**: **Node.js 22+** and **`pnpm` 9+**.
+- **Native Engine / Renderer**: **C++20, CMake, and Ninja** (QEMU also requires its platform build toolchain; see [Build Instructions](docs/specs/MCU-DESKTOP.md#开发机组装)).
 
 ```bash
 git clone https://github.com/njupt-robomasters/SimMaster.git
 cd SimMaster
-./SimMaster.sh setup web       # Use .\SimMaster.ps1 on Windows (web | desktop | engine | all)
-./SimMaster.sh web --dev       # Start Web dev server (desktop --dev for Electron, doctor for env check)
+./SimMaster.sh setup web       # Windows: .\SimMaster.ps1 (web | desktop | engine | all)
+./SimMaster.sh web --dev       # Start Web dev server (desktop --dev for Electron, doctor to inspect)
 ./SimMaster.sh ci web          # Run shared local/cloud CI checks (use build to package)
 ```
 
-> Run `.\SimMaster.ps1` or `./SimMaster.sh` to open the development menu. For sensor diagnostics, run `.\SimMaster.Engine.exe doctor` or `./SimMaster.Engine doctor` in the extracted folder. Add `--menu` for interactive checks.
+> Run `.\SimMaster.ps1` or `./SimMaster.sh` with no arguments to open the interactive developer menu.
 
 </details>
 
@@ -222,19 +241,31 @@ cd SimMaster
 
 ## Documentation
 
-| Guide | Overview |
-| :--- | :--- |
-| **[Architecture Map & Contracts](docs/ARCHITECTURE-MAP.md)** | Full-repo Markmap, [system topology & CI/PR workflows](docs/ARCHITECTURE-DIAGRAMS.md), [hard contracts](docs/specs/ARCHITECTURE-CONTRACT.md) & [RFCs](docs/rfcs/) |
-| **[Standalone engine CLI](docs/engine-cli.md)** | Launch, registration, ports, HTTP and WebSocket access, [headless simulation and rendering examples](examples/engine/) |
-| **[MCU & Algorithm Sensors Guide](docs/mcu-and-sensors-guide.md)** | Standalone engine, offline assets, LAN pairing, 1 kHz QEMU, OpenOCD SWD/GDB, virtual cameras/serial & MID-360 |
-| **[WebRTC Multiplayer Guide](docs/multiplayer-webrtc-guide.md)** | Account-free PKCS#8 identity, MQTT room discovery, direct connections to the host and Cloudflare Realtime TURN |
-| **[CAD Offline Pipeline](cad/README.md)** | Official 2027 STEP checksums, mesh tessellation & collision generation |
+*(Technical documentation under `docs/` is maintained in Chinese.)*
+
+### Guides
+
+- **[MCU & Algorithm Sensors Guide](docs/mcu-and-sensors-guide.md)** — Standalone engine, 1 kHz firmware HIL, OpenOCD / EmberProbe debugging, virtual cameras/serial & MID-360
+- **[Standalone Engine CLI](docs/engine-cli.md)** — Launch, ports, LAN pairing, and headless HTTP/WebSocket integration
+- **[WebRTC Multiplayer Guide](docs/multiplayer-webrtc-guide.md)** — Account-free identity, public lobby discovery, and P2P/TURN setup
+- **[Custom Robot Package Guide](docs/robot-package-guide.md)** — Body layers, physics assets, and optional local ECU extensions
+- **[CAD Offline Pipeline](cad/README.md)** — Official 2027 STEP verification, mesh compression, and collision generation
+
+### Architecture & Specs
+
+- **[Architecture Map](docs/ARCHITECTURE-MAP.md)** · **[System Diagrams](docs/ARCHITECTURE-DIAGRAMS.md)** — Repository layout, data flow, and CI/release workflows
+- **[Specifications & Contracts (`docs/specs/`)](docs/specs/ARCHITECTURE-CONTRACT.md)** — Cross-module contracts, 2027 rules audit, rendering specs, bug dossier & E2E matrix
+- **[Domain Conventions (`docs/conventions/`)](docs/conventions/)** — Maintenance guardrails across Desktop, Engine, HUD, Net, Physics, and Render
+
+### Proposals (RFCs)
+
+- **[Design Proposals (`docs/rfcs/`)](docs/rfcs/)** — 905 nm LiDAR & camera calibration, RL autonomous decision, auto-broadcasting, and community plugins
 
 ---
 
 ## Licenses & Credits
 
-- **Source Code**: Licensed under the [MIT License](LICENSE) unless noted otherwise; QEMU 9.2.4 and marked [STM32 machine sources](backend/qemu-mcu/) use **GPL-2.0-or-later**. See [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md) for full component notices.
+- **Source Code**: Licensed under the [MIT License](LICENSE) unless noted otherwise; QEMU 9.2.4 and marked [STM32 machine sources](backend/qemu/) use **GPL-2.0-or-later**. See [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md) for full component notices.
 - **Derivative 3D Assets**: Built-in arena and robot models are adapted from the open-source works below under [**CC BY-NC-SA 4.0**](https://creativecommons.org/licenses/by-nc-sa/4.0/) (Attribution-NonCommercial-ShareAlike), with selected motor, mechanical, and ECU adjustments for simulation.
 - **Authorized Background Music**: Background track *Robot Heart* (《机甲之心》) by **South China University of Technology · South China Tigers · RoboSouls**, used with authorization for non-commercial simulation.
 

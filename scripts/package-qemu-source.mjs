@@ -14,8 +14,8 @@ export { sourceArchiveName };
 const root = fileURLToPath(new URL('..', import.meta.url));
 
 async function packageNotice(archive) {
-  const bytes = await readZipMetadata(archive, name => ('/' + name).endsWith('/runtime/qemu/NOTICE'));
-  return bytes.toString('utf8');
+  const bytes = await readZipMetadata(archive, name => ('/' + name).endsWith('/licenses/qemu.txt'));
+  return bytes.toString('utf8').split(/\r?\n\r?\n/, 1)[0].trim() + '\n';
 }
 
 async function stageSources(dir, plan, notice) {
@@ -50,7 +50,7 @@ async function stageSources(dir, plan, notice) {
     '',
     'This archive includes the upstream source tarballs, the SimMaster machine, build integration and tests.',
     'See COPYING, COPYING.LIB, LICENSES, the source file headers and the licenses within each archive.',
-    'The SHA-256 manifest is SOURCES.json. The source identifier also appears in the application runtime NOTICE.',
+    'The SHA-256 manifest is SOURCES.json. The source identifier also appears in the application licenses/qemu.txt.',
     '',
     '## Native build',
     '',
@@ -65,7 +65,7 @@ async function stageSources(dir, plan, notice) {
     '    node scripts/build-qemu.mjs',
     '    node --test --test-concurrency=1 ' + nativeTests.map(name => 'scripts/__tests__/' + name).join(' '),
     '',
-    'The executable and notices are in build/qemu/<rid>/. The tests use ephemeral loopback ports.',
+    'The executable and notices are in build/<rid>/qemu/. The tests use ephemeral loopback ports.',
   ].join('\n') + '\n');
 }
 
@@ -92,7 +92,9 @@ export async function packageQemuSource({ rid, output = 'release' } = {}) {
       !lines.includes('Corresponding source: ' + sourceLink(plan.id))) {
     throw new Error('QEMU sources differ from the application archives. Rebuild QEMU and its packages together.');
   }
-  const staging = await fs.mkdtemp(path.join(root, 'build', 'qemu', 'source-'));
+  const stagingRoot = path.join(root, 'build', plan.rid, 'qemu');
+  await fs.mkdir(stagingRoot, { recursive: true });
+  const staging = await fs.mkdtemp(path.join(stagingRoot, 'source-'));
   try {
     await stageSources(staging, plan, notice);
     return await publishSourceArchive(staging, dist, plan.id);

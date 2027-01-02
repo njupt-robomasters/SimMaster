@@ -64,16 +64,16 @@ Windows 的 `doctor` 自动检查首个可用 WSL2 发行版的环境和挂载�
 
 ## 三个无界面示例
 
-准备同版本独立引擎、源码中的 [examples/engine](../examples/engine/) 和完整 `assets/`。在仓库根目录使用 Node.js 22.18 或更高版本。无需安装前端依赖、启动网页或连接实体设备。将命令中的引擎路径改成自己的解压位置。
+准备同版本独立引擎、仓库内的 [scripts/engine-examples](../scripts/engine-examples/) 和完整 `assets/`。在仓库根目录使用 Node.js 22.18 或更高版本。无需安装前端依赖、启动网页或连接实体设备。将命令中的引擎路径改成自己的解压位置。
 
 ```sh
-node examples/engine/run.mjs arena "/path/to/SimMaster.Engine"
-node examples/engine/run.mjs hil "/path/to/SimMaster.Engine"
-node examples/engine/run.mjs render "/path/to/SimMaster.Engine"
+node scripts/engine-examples/run.mjs arena "/path/to/SimMaster.Engine"
+node scripts/engine-examples/run.mjs hil "/path/to/SimMaster.Engine"
+node scripts/engine-examples/run.mjs render "/path/to/SimMaster.Engine"
 ```
 
 ```powershell
-node examples/engine/run.mjs hil "C:\SimMaster Engine\SimMaster.Engine.exe"
+node scripts/engine-examples/run.mjs hil "C:\SimMaster Engine\SimMaster.Engine.exe"
 ```
 
 | 模式 | 输入和观察结果 |
@@ -89,13 +89,13 @@ node examples/engine/run.mjs hil "C:\SimMaster Engine\SimMaster.Engine.exe"
 `arena` 和 `hil` 只需示例目录。`render` 另用一份纯数据编码器，Node.js 直接读取它，无需构建前端。在仓库根目录执行下列命令，将示例及编码器复制到全新目录。保留相对路径即可把该目录移到其他位置。
 
 ```sh
-node --input-type=module -e "import {cpSync} from 'node:fs'; for (const file of ['examples/engine','web/src/render/RenderFrameEncoder.ts']) cpSync(file,'tmp/standalone-client/'+file,{recursive:true,force:false,errorOnExist:true})"
-node tmp/standalone-client/examples/engine/run.mjs render "/path/to/SimMaster.Engine" --assets-dir "/path/to/assets"
+node --input-type=module -e "import {cpSync} from 'node:fs'; for (const file of ['scripts/engine-examples','web/src/render/RenderFrameEncoder.ts']) cpSync(file,'tmp/standalone-client/'+file,{recursive:true,force:false,errorOnExist:true})"
+node tmp/standalone-client/scripts/engine-examples/run.mjs render "/path/to/SimMaster.Engine" --assets-dir "/path/to/assets"
 ```
 
 ## HTTP 和 WebSocket 调用顺序
 
-外部程序可按 [client.mjs](../examples/engine/client.mjs) 接入。以 `127.0.0.1` 与实际端口为准。程序自行拉起时，读取标准输出中 `SimMaster.Engine listening on …` 一行的端口，核对 HTTP 和 WS 端口一致。所有端点都拒绝 URL 查询参数。
+外部程序可按 [client.mjs](../scripts/engine-examples/client.mjs) 接入。以 `127.0.0.1` 与实际端口为准。程序自行拉起时，读取标准输出中 `SimMaster.Engine listening on …` 一行的端口，核对 HTTP 和 WS 端口一致。所有端点都拒绝 URL 查询参数。
 
 1. `GET /health` 检查 `ok`、`port`、`pid`、`protocolVersion=1`。自行拉起时核对进程号。健康检查不能代替会话认证。
 2. 本机独立版调用 `POST /v1/session`，带请求头 `X-SimMaster-Client: 1`。响应含 `engineApiVersion=2`、`token` 与 `protocolRegistered`。远端使用本机主控提供的配对口令，无法请求本机会话。桌面版由应用传递私有凭据。
@@ -113,6 +113,6 @@ node tmp/standalone-client/examples/engine/run.mjs render "/path/to/SimMaster.En
 | `mcu.startHil` / `mcu.stopHil` | `mcu.hilStatus` 确认启停。运行时通过 `mcu.vt13` 发送操控并从 `mcu.hilPose` 取得位姿和遥测。 |
 | `render.configure` | 请求带 `width`、`height` 与 `enabled`。`render.status` 的启动回执提供短期单次 `ticket`。以 `enabled: false` 停止。 |
 
-[仿真示例](../examples/engine/simulation.mjs) 中的裁判决策由外部程序给出。原生引擎通过 HIL 运行物理。无 MCU 的直控仿真需要由调用方自行推进物理。`mcuTimeUs` 是模拟时间，`physicsStepMs` 是单次物理计算耗时。
+[仿真示例](../scripts/engine-examples/simulation.mjs) 中的裁判决策由外部程序给出。原生引擎通过 HIL 运行物理。无 MCU 的直控仿真需要由调用方自行推进物理。`mcuTimeUs` 是模拟时间，`physicsStepMs` 是单次物理计算耗时。
 
-[渲染示例](../examples/engine/render.mjs) 另开 `/render`，依次提供 `simmaster-render-v2` 和 `ticket.<ticket>` 两个子协议。先发 JSON-RPC `session.init`，随即发代次和相机序号一致的完整 SRF2。等待 `session.ready`、`surface.ready` 和匹配的 SMFB v2 像素帧。结束时发 `session.shutdown`，关闭渲染连接，再停止渲染进程。详见 [Render Protocol v2](../proto/render-v2.md)。
+[渲染示例](../scripts/engine-examples/render.mjs) 另开 `/render`，依次提供 `simmaster-render-v2` 和 `ticket.<ticket>` 两个子协议。先发 JSON-RPC `session.init`，随即发代次和相机序号一致的完整 SRF2。等待 `session.ready`、`surface.ready` 和匹配的 SMFB v2 像素帧。结束时发 `session.shutdown`，关闭渲染连接，再停止渲染进程。详见 [Render Protocol v2](../proto/render-v2.md)。

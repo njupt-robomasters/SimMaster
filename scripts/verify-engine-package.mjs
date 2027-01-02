@@ -143,9 +143,9 @@ export async function verifyEngineArchive(archive, { spec }, desktop = false) {
       }
       assert.match(invoke(path.join(target, 'openocd_proxy/bin', spec.openOcdBin),
         ['-f', 'interface/simmaster.cfg', '--version'], options), /Open On-Chip Debugger.*\(SimMaster\)/);
-      assert.match(invoke(path.join(target, 'runtime', 'qemu', spec.qemuBin), ['-machine', 'help'], options),
+      assert.match(invoke(path.join(target, 'runtime', spec.qemuBin), ['-machine', 'help'], options),
         /^simmaster-stm32\s/m);
-      assert.match(invoke(path.join(target, 'runtime/render', spec.renderBin),
+      assert.match(invoke(path.join(target, 'runtime', spec.renderBin),
         ['--headless=new', '--mute-audio', '--no-activate', '--help'], options), /--headless/);
       await verifyHost(path.join(target, spec.engineBin), options);
     }
@@ -178,6 +178,9 @@ export async function verifyEngineArchive(archive, { spec }, desktop = false) {
 async function verifyDesktop(target, spec, options) {
   const { launch } = await import('./mcu-lab.mjs');
   const layout = desktopLayout(target, spec);
+  assert.match(invoke(path.join(layout.proxy, 'bin', spec.openOcdBin),
+    ['-f', 'interface/simmaster.cfg', '--version'], options), /Open On-Chip Debugger.*\(SimMaster\)/);
+  assert.equal(await fs.stat(path.join(layout.engine, 'openocd_proxy')).catch(() => null), null);
   const desktop = launch(layout.executable,
     ['--headless=new', '--headless-check', '--mute-audio', '--no-activate', '--noerrdialogs', '--disable-background-networking'],
     { ...options, timeout: 30000 });

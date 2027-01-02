@@ -18,10 +18,10 @@
 ## 契约与不变量
 - 只从 `resources/engine/` 启动内置宿主，通过 `--session-token-stdin` 传递私有凭据，凭据不入命令行与日志；引擎不继承壳的显卡覆盖。
 - Electron 在 ready 前设置 `userData`/`sessionData`/日志/缓存路径。Windows 与 Linux 取程序同级 `user_data/`，macOS 取 `.app` 外部同级，只读目录全平台回退 `appData/SimMaster/<ver>`；更新与回滚保留该目录。
-- macOS 支持 WebGPU、WebGL2 及原生 Metal 光追；`SimMaster.app/Contents/Resources/` 内含 `app/web/`、`engine/`（含 `openocd_proxy/` 与 `runtime/`）与许可证，更新在 `.app` 同级隐藏目录完成包级原子替换。
+- macOS 支持 WebGPU、WebGL2 及原生 Metal 光追；`SimMaster.app/Contents/Resources/` 内含 `app/web/`、`engine/runtime/` 与许可证，独立的 `openocd_proxy/` 置于桌面包根（`engine/` 内不重复放置），更新在 `.app` 同级隐藏目录完成包级原子替换。
 - SMFB v2（`0x534D4642`）与 SMP1（`0x31504D53`）读端均在前后验序间插入显式 Acquire 屏障，防 ARM64 撕裂读。
 - 桌面壳不承载物理、裁判或联机业务逻辑，所有重计算下沉至 `web/` 或 `backend/engine`。
 
 ## 依赖边界与测试
-- **运行时依赖**：`electron`、`koffi`；图标归 `desktop/resources/`；加载 `build/web/` 与 `build/engine/<rid>/engine/`。
-- `pnpm --filter @simmaster/desktop build` 与 `test` 均运行全量 `test/*.test.cjs`（含 `desktop-bridge-contract.test.cjs` 跨端键集合 100% 校验）。
+- **运行时依赖**：`electron`、`koffi`；图标归 `desktop/resources/`；加载 `build/web/` 与 `build/<rid>/engine/engine/`。
+- `pnpm --filter @simmaster/desktop build` 与 `test` 均运行全量 `test/*.test.cjs`（含 `desktop-bridge-contract.test.cjs` 跨端键集合 100% 校验）；[打包与验收](../docs/specs/MCU-DESKTOP.md)使用 `scripts/package-desktop.mjs`。

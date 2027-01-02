@@ -77,7 +77,7 @@ void loadTestMujoco(const Strings &args) {
     const auto exeDir = executableDir();
     std::vector<fs::path> candidates{
         exeDir / "mujoco.dll",
-        exeDir.parent_path() / "engine" / "runtime" / "mujoco" / "mujoco.dll",
+        exeDir.parent_path() / "engine" / "runtime" / "mujoco.dll",
     };
     if (args.size() >= 3) {
         const fs::path root = pathOf(args[2]);

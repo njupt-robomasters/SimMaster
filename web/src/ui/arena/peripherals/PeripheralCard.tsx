@@ -53,7 +53,7 @@ export function PeripheralCard({ title, toggle, children, footer }: {
   toggle: SensorToggle;
   children: ReactNode;
 }) {
-  const { sensor, checked, pending, disabled, onChange } = toggle;
+  const { sensor, checked, pending, disabled, unlocked, onChange } = toggle;
   return (
     <div className={CARD_CLASS} data-sensor-card={sensor === 'mid360' ? 'lidar' : sensor}>
       <TacticalToggleSwitch compact title={title} checked={checked} disabled={disabled} onChange={onChange} />
@@ -62,7 +62,11 @@ export function PeripheralCard({ title, toggle, children, footer }: {
           <PendingBadge toggle={toggle} />
         </div>
       )}
-      {checked && children}
+      {unlocked && (
+        <fieldset disabled={disabled} className="min-w-0 space-y-2">
+          {children}
+        </fieldset>
+      )}
       {footer}
     </div>
   );

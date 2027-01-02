@@ -89,7 +89,7 @@ export function processTree(rows, root) {
 export function processRole(name, pid, root) {
   if (pid === root) return 'electron';
   if (/SimMaster\.Engin(?:e|$)/i.test(name)) return 'engine';
-  if (/qemu-system-arm/i.test(name)) return 'qemu';
+  if (/(^|[\\/])qemu(\.exe)?$/i.test(name)) return 'qemu';
   if (/(^|[\\/])render(\.exe)?$/i.test(name)) return 'render';
   if (/\(Renderer\)|--type=renderer/i.test(name)) return 'renderer';
   if (/\(GPU\)|--type=gpu-process/i.test(name)) return 'gpu';
@@ -119,7 +119,7 @@ async function processTimes(root) {
   if (win) {
     // PowerShell's Get-Process CPU is rounded in a formatted table. Use the
     // kernel's cumulative user + kernel counters in 100 ns units instead.
-    const names = ['SimMaster', 'SimMaster.Engine', 'render', 'qemu-system-arm'];
+    const names = ['SimMaster', 'SimMaster.Engine', 'render', 'qemu'];
     const filter = names.map(n => "Name='" + n + ".exe'").join(' OR ');
     const cmd = 'Get-CimInstance Win32_Process -Filter "' + filter + '" | ForEach-Object {' +
       ' $type = if ($_.CommandLine -match "--type=[a-z-]+") { $Matches[0] } else { "" };' +
