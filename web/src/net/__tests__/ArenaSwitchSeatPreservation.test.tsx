@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import '@/test/dom';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
@@ -21,11 +22,10 @@ import { useAppStore } from '@/store';
 import {
   bindMultiplayerStoreSync,
   registerRuntimeCommands,
-  type StartSoloCommandParams,
+  type EnterArenaParams,
 } from '@/app/runtime/RuntimeCommandRegistrar';
 import { HudRoomPanel, getDefaultLobbyRulesForMode } from '@/ui/arena/HudRoomPanel';
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 let mountEl: HTMLDivElement | null = null;
 let root: Root | null = null;
@@ -137,7 +137,7 @@ describe('Solo Arena Switch — Seat Preservation & Fallback', () => {
       engineBridge: {} as never,
       registerCustomPackage: () => {},
       switchArenaPreview: async () => {},
-      startSoloSession: async (params: StartSoloCommandParams) => {
+      startSoloSession: async (params: EnterArenaParams) => {
         const st = useAppStore.getState();
         st.setArenaId(params.arenaId);
         st.setVenueId(params.venueId);
@@ -361,7 +361,7 @@ describe('Multiplayer Arena Switch — Host + Guests Seat Preservation & Sentry 
       bindMultiplayerStoreSync(hostMgr, undefined, hostSession);
 
       await hostMgr.hostRoom({
-        roomName: 'WT33 Seat Keep 7V7',
+        roomName: 'Seat Keep 7V7',
         arenaId: 'rmuc2027_7v7',
         venueId: 'shenzhen_bay_sports_center_gymnasium',
         roomCode: '337733',
@@ -501,7 +501,7 @@ describe('Multiplayer Arena Switch — Host + Guests Seat Preservation & Sentry 
 
     try {
       await hostMgr.hostRoom({
-        roomName: 'WT33 Sentry Keep',
+        roomName: 'Sentry Keep 7V7',
         arenaId: 'rmuc2027_7v7',
         venueId: 'shenzhen_bay_sports_center_gymnasium',
         roomCode: '337707',

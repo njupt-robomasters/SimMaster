@@ -1,5 +1,7 @@
 import type { RoomMemberView } from '@/contracts';
 
+export { formatMemberDisplayUid } from '@/ui/common/formatUid';
+
 interface RoomUids {
   selfUid: string;
   hostUid: string | null;
@@ -8,11 +10,6 @@ interface RoomUids {
 
 export function isRoomMemberSpectator(member: Pick<RoomMemberView, 'role' | 'robotId'>): boolean {
   return member.role !== 0 || member.robotId <= 0;
-}
-
-export function formatMemberDisplayUid({ uid }: Pick<RoomMemberView, 'uid'>): string {
-  const digits = uid.replace(/[\s-]/g, '');
-  return /^\d{12}$/.test(digits) ? digits.replace(/(\d{4})(\d{4})(\d{4})/, '$1-$2-$3') : '';
 }
 
 // Seated drivers stay in robot order. Authority only changes the spectator order.

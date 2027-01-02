@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import '@/test/dom';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -27,7 +28,6 @@ import { MainMenuPanel } from '@/ui/panels/MainMenuPanel';
 import { UnifiedMultiplayerLobby } from '@/ui/panels/UnifiedMultiplayerLobby';
 import { resolveDirectRoomCodeInput } from '@/ui/panels/lobby/LobbyRoomBrowserView';
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 let hostEl: HTMLDivElement | null = null;
 let root: Root | null = null;
@@ -737,7 +737,7 @@ describe('Desktop OS Username Prefill & IdentityModal onIdentityReady', () => {
   });
 });
 
-describe('Join Match Room Row Cleanup & IdentityModal Polish (WT-39)', () => {
+describe('Join Match Room Row Cleanup & IdentityModal Polish', () => {
   it('shows only room name, lock, format, code and online count while allowing spectators over capacity', async () => {
     const lab = { ...LOCKED_ROOM, roomName: '实验平地训练房', format: 'LAB', memberCount: 1 };
     useAppStore.getState().setRooms([{ ...OPEN_ROOM, memberCount: 20 }, lab]);

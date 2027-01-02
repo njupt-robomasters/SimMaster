@@ -23,9 +23,7 @@ export function resolveDirectRoomCodeInput(raw: string): string | null {
       const clean = param.trim();
       if (/^\d{6}$/.test(clean) || parseRoomShareCode(clean)) return clean;
     }
-  } catch {
-    // Not a URL
-  }
+  } catch { /* intentionally ignored: not a URL */ }
   return null;
 }
 

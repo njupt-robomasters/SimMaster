@@ -15,7 +15,6 @@ import type { HudNoticeEntry } from '@/ui/hud/hudTypes';
 import {
   clearCustomUi,
   handlePlayerAction,
-  handleToggleAimbotPreview,
   toggleArenaSettings,
   toggleArenaVt13,
   updateDirectParams,
@@ -344,7 +343,6 @@ export function ArenaViewport({ blockingSplash = false, assetProgressVisible = f
               onOpenPlayerSettings={panels.togglePlayerSettings}
               onRobotAction={handlePlayerAction}
               onDirectParamsChange={updateDirectParams}
-              onToggleAimbotPreview={handleToggleAimbotPreview}
             />
           )}
 

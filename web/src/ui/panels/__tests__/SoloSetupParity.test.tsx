@@ -16,7 +16,6 @@ import { SegmentedControl } from '@/ui/common/SegmentedControl';
 import { TacticalToggleRow } from '@/ui/common/TacticalToggleRow';
 import { SoloSetupPanel } from '@/ui/panels/SoloSetupPanel';
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const { mount, unmount } = createUiTestRoot();
 

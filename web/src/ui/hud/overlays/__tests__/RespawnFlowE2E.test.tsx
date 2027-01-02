@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import '@/test/dom';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -22,7 +23,6 @@ beforeEach(() => {
   return () => language.mockRestore();
 });
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const activeRoots: Array<{ root: Root; el: HTMLDivElement }> = [];
 
@@ -93,7 +93,6 @@ async function createSoloRuntimeHarness(robotId = 3) {
   const session = new WebLocalSession({
     enableWasmWorker: false,
     allowKinematicFallback: true,
-    reportPhysicsErrorsToStore: false,
     initialArenaId: 'rmuc2027_7v7',
     initialRobotId: robotId,
     initialCameraMode: robotId > 0 ? 1 : 3,
@@ -430,7 +429,6 @@ describe('RespawnFlowE2E: Real UI + RuntimeCommandRegistrar + WebLocalSession + 
     const hostSession = new WebLocalSession({
       enableWasmWorker: false,
       allowKinematicFallback: true,
-      reportPhysicsErrorsToStore: false,
       initialArenaId: 'rmuc2027_7v7',
       initialRobotId: 3,
       initialCameraMode: 1,
@@ -438,7 +436,6 @@ describe('RespawnFlowE2E: Real UI + RuntimeCommandRegistrar + WebLocalSession + 
     const guestSession = new WebLocalSession({
       enableWasmWorker: false,
       allowKinematicFallback: true,
-      reportPhysicsErrorsToStore: false,
       initialArenaId: 'rmuc2027_7v7',
       initialRobotId: 103,
       initialCameraMode: 1,

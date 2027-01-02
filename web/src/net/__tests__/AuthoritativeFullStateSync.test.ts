@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import '@/test/dom';
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -22,7 +23,6 @@ import { RoomMembership } from '../multiplayer/RoomMembership';
 import { flushBus } from './roomBus';
 import { recoveryRoom } from './roomRecoveryFixture';
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const cleanup: Array<() => unknown> = [];
 afterEach(async () => {
@@ -37,7 +37,7 @@ async function openRoom(names: string[]) {
 
 async function attach(mp: UnifiedMultiplayerManager, robotId: number, nowFn: () => number) {
   const session = new WebLocalSession({
-    enableWasmWorker: false, allowKinematicFallback: true, reportPhysicsErrorsToStore: false,
+    enableWasmWorker: false, allowKinematicFallback: true,
     initialArenaId: 'rmuc2027_7v7', initialRobotId: robotId, initialCameraMode: 1,
   });
   cleanup.push(() => session.dispose());

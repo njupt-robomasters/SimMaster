@@ -35,7 +35,7 @@ const DEFAULT_PROPS: RenderPropState = {
 };
 
 describe('RenderBackendRegistry, RenderShmBackend & PropAssembly', () => {
-  it('registers all active render backends and selects defaults from EngineCapabilities', () => {
+  it('registers all active render backends and selects defaults from EngineCapabilities', async () => {
     const registry = new RenderBackendRegistry();
     expect(registry.has('three-webgpu')).toBe(true);
     expect(registry.has('three-webgl2')).toBe(true);
@@ -59,17 +59,23 @@ describe('RenderBackendRegistry, RenderShmBackend & PropAssembly', () => {
     expect(desktopAvailable).toContain('three-webgl2');
     expect(desktopAvailable).toContain('render-shm');
 
-    // Creates instances for every active backend
-    expect(registry.create('three-webgpu').id).toBe('three-webgpu');
-    expect(registry.create('three-webgl2').id).toBe('three-webgl2');
-    expect(registry.create('render-shm').id).toBe('render-shm');
+    // Creates instances for every active backend via createAsync
+    const webgpu = await registry.createAsync('three-webgpu');
+    const webgl2 = await registry.createAsync('three-webgl2');
+    const native = await registry.createAsync('render-shm');
+    expect(webgpu.id).toBe('three-webgpu');
+    expect(webgl2.id).toBe('three-webgl2');
+    expect(native.id).toBe('render-shm');
+    webgpu.dispose();
+    webgl2.dispose();
+    native.dispose();
   });
 
-  it('uses the runtime host in a lazily created native backend and presents an actual v2 BGRA frame', async () => {
+  it('uses the runtime host in a native backend created via createAsync and presents an actual v2 BGRA frame', async () => {
     const peer = new RenderPeer();
     const unbind = bindNativeRenderHost(() => peer.host);
     const { canvas, ctx } = canvasFixture();
-    const backend = new RenderBackendRegistry().create('render-shm');
+    const backend = await new RenderBackendRegistry().createAsync('render-shm');
     try {
       await backend.init(canvas, DEFAULT_RENDER_QUALITY);
       const frame = createSampleFrame();

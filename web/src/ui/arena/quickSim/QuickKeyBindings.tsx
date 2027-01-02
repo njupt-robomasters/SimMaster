@@ -27,11 +27,9 @@ const KEYBIND_ACTION_KEYS: Record<keyof NativeKeyBindingsConfig, string> = {
   moveBackward: 'keyBindings.Backward',
   moveLeft: 'keyBindings.StrafeLeft',
   moveRight: 'keyBindings.StrafeRight',
-  spinTop: 'keyBindings.SpinCcw',
   spinTopCcw: 'keyBindings.SpinCcw',
   spinTopCw: 'keyBindings.SpinCw',
   jump: 'keyBindings.Jump',
-  crouchFold: 'keyBindings.Fold',
   fold: 'keyBindings.Fold',
   unfold: 'keyBindings.Unfold',
   legLow: 'keyBindings.LegLow',
@@ -125,12 +123,8 @@ export function useKeyCapture(activeRobot?: RobotCatalogEntry) {
     t,
   ]);
 
-  const resolveKeyCode = (action: UniversalKeybindAction): string | undefined => {
-    if (action === 'spinTopCcw') {
-      return keyBindings.spinTopCcw ?? keyBindings.spinTop ?? NATIVE_KEY_BINDINGS.spinTopCcw;
-    }
-    return keyBindings[action] ?? NATIVE_KEY_BINDINGS[action];
-  };
+  const resolveKeyCode = (action: UniversalKeybindAction): string | undefined =>
+    keyBindings[action] ?? NATIVE_KEY_BINDINGS[action];
 
   const resolveActionKeyCode = (
     profileId: string,

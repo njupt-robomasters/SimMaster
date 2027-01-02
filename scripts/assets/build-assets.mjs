@@ -4,8 +4,8 @@
  * - Compresses GLB models with Meshopt (14-bit position quantization -> zero armor/arc distortion) + WebP textures.
  * - Converts heavy standalone PBR PNGs to WebP (configurable in asset-pipeline.config.json).
  * - Preserves all physics MJCF/STL, ELF firmware, i18n JSON, stickers, SVG, audio, HDR.
- * - Merges optional `nir905` calibration overlays from `scripts/assets/calibration/` into `materials.json`
- *   and detects optional `floor-nir905.png` arena maps for future Livox MID-360 calibration.
+ * - By default, omits unshipped `nir905` calibration fields from production `materials.json` / `manifest.json`;
+ *   pass `--nir-calibration <path>` explicitly to merge optional Livox MID-360 905 nm calibration overlays.
  * - Enforces the 25 MiB per-file limit and writes `assets/manifest.json` (SHA-256).
  */
 
@@ -19,7 +19,7 @@ import { collectRobotBundles, robotBundleId } from './robot-layers.mjs';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '../..');
 const CONFIG_PATH = path.join(__dirname, 'asset-pipeline.config.json');
-const DEFAULT_NIR905_PATH = path.join(__dirname, 'nir905-materials.json');
+const DEFAULT_NIR905_PATH = path.join(REPO_ROOT, 'experiments', 'calibration', 'mid360-905nm', 'nir905-materials.json');
 
 const MIME_MAP = {
   '.glb': 'model/gltf-binary',
@@ -130,6 +130,19 @@ function parseFlagValue(args, flagName) {
   return null;
 }
 
+function parseNirCalibrationFlag(args) {
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '--nir-calibration') {
+      const next = args[i + 1];
+      return next && !next.startsWith('-') ? next : DEFAULT_NIR905_PATH;
+    }
+    if (args[i].startsWith('--nir-calibration=')) {
+      return args[i].slice('--nir-calibration='.length) || DEFAULT_NIR905_PATH;
+    }
+  }
+  return null;
+}
+
 export async function loadNir905Calibration(defaultPath = DEFAULT_NIR905_PATH, overridePath = null) {
   let merged = {
     schemaVersion: 1,
@@ -189,7 +202,9 @@ export async function loadNir905Calibration(defaultPath = DEFAULT_NIR905_PATH, o
   };
 
   await applyFile(defaultPath, false);
-  if (overridePath) {
+  if (overridePath && path.resolve(overridePath) !== path.resolve(defaultPath)) {
+    await applyFile(path.resolve(overridePath), true);
+  } else if (overridePath && !loadedAny) {
     await applyFile(path.resolve(overridePath), true);
   }
 
@@ -271,7 +286,31 @@ export async function maybeMergeNir905Calibration(relPosix, rawBuf, calibrationD
       configSha256: nirCalibration.configSha256,
     };
   }
-  return Buffer.from(JSON.stringify(json, null, 2), 'utf8');
+  return Buffer.from(JSON.stringify(json, null, 2) + '\n', 'utf8');
+}
+
+function stripNir905Calibration(relPosix, rawBuf) {
+  if (!relPosix.endsWith('materials.json')) return rawBuf;
+  const json = JSON.parse(rawBuf.toString('utf8'));
+  let changed = false;
+  if (json.materials && typeof json.materials === 'object') {
+    for (const matEntry of Object.values(json.materials)) {
+      if (matEntry && typeof matEntry === 'object' && 'nir905' in matEntry) {
+        delete matEntry.nir905;
+        changed = true;
+      }
+    }
+  }
+  if ('nir905CalibrationApplied' in json) {
+    delete json.nir905CalibrationApplied;
+    changed = true;
+  }
+  if ('nir905Calibration' in json) {
+    delete json.nir905Calibration;
+    changed = true;
+  }
+  if (!changed) return rawBuf;
+  return Buffer.from(JSON.stringify(json, null, 2) + '\n', 'utf8');
 }
 
 function validateCatalog(catalog, paths) {
@@ -289,11 +328,11 @@ function validateCatalog(catalog, paths) {
   }
 }
 
-function buildBundleIndex(files, config) {
+function buildBundleIndex(files, config, includeNirCalibration = false) {
   const bundles = {};
   for (const [id, spec] of Object.entries(config.bundles)) {
     const entries = files.filter((file) => file.bundleId === id);
-    const floorNir = entries.find((file) => file.path.endsWith('/floor-nir905.png'));
+    const floorNir = includeNirCalibration ? entries.find((file) => file.path.endsWith('/floor-nir905.png')) : null;
     bundles[id] = {
       id, labelKey: spec.labelKey, stage: spec.stage, kind: spec.kind,
       totalBytes: entries.reduce((sum, file) => sum + file.sizeBytes, 0),
@@ -308,7 +347,9 @@ async function renderAssets(srcDir, stageDir, catalog, config, calibrationOverri
   const items = (await walkFiles(srcDir)).filter((file) => file.relPath !== 'manifest.json');
   Object.assign(config.bundles, await collectRobotBundles(items));
   const previous = new Map(catalog.files?.map((entry) => [entry.path, entry]));
-  const calibration = await loadNir905Calibration(DEFAULT_NIR905_PATH, calibrationOverride);
+  const calibration = calibrationOverride
+    ? await loadNir905Calibration(DEFAULT_NIR905_PATH, calibrationOverride)
+    : null;
   const calibrationDir = path.resolve(REPO_ROOT, config.calibrationDir);
   const io = await createModelIO();
   const textures = config.standaloneTextureWebp;
@@ -349,7 +390,7 @@ async function renderAssets(srcDir, stageDir, catalog, config, calibrationOverri
       }
     } else if (ext === '.png' && textures.enabled && raw.length >= textures.minBytesToConvert &&
         textures.includePrefixes.some((prefix) => relPath.startsWith(prefix)) &&
-        !/(floor-print|floor-nir905|armor-matrix)[.]png$/.test(relPath)) {
+        !(calibration ? /(floor-print|floor-nir905|armor-matrix)[.]png$/ : /(floor-print|armor-matrix)[.]png$/).test(relPath)) {
       const encoded = await encodeWebp(raw, textures.quality, 2048);
       if (encoded && encoded.length < raw.length) {
         converted.add(relPath);
@@ -357,9 +398,13 @@ async function renderAssets(srcDir, stageDir, catalog, config, calibrationOverri
         compression = 'webp';
         bytes = encoded;
       }
-    } else if (relPath.endsWith('/materials.json') && (!unchanged || calibrationOverride || catalog.nir905Calibration)) {
-      bytes = await maybeMergeNir905Calibration(relPath, raw, calibrationDir, calibration);
-      calibrated ||= bytes !== raw;
+    } else if (relPath.endsWith('/materials.json')) {
+      if (calibration) {
+        bytes = await maybeMergeNir905Calibration(relPath, raw, calibrationDir, calibration);
+        calibrated ||= bytes !== raw;
+      } else {
+        bytes = stripNir905Calibration(relPath, raw);
+      }
     }
     if (bytes.byteLength > config.maxSingleFileBytes) throw new Error('Asset exceeds 25 MiB: ' + filePath);
     if (paths.has(filePath)) throw new Error('Duplicate asset path: ' + filePath);
@@ -398,7 +443,7 @@ async function renderAssets(srcDir, stageDir, catalog, config, calibrationOverri
     totalBytes: files.reduce((sum, f) => sum + f.sizeBytes, 0),
     arenas,
     venues: config.venues,
-    bundles: buildBundleIndex(files, config),
+    bundles: buildBundleIndex(files, config, Boolean(calibration)),
     files,
   };
   if (calibration && calibrated) {
@@ -471,7 +516,7 @@ async function main() {
   const args = process.argv.slice(2);
   const override = parseFlagValue(args, '--src');
   const src = override ? path.resolve(override) : process.env.SIMMASTER_ASSETS_SRC;
-  const manifest = await buildAssets(src, undefined, parseFlagValue(args, '--nir-calibration'));
+  const manifest = await buildAssets(src, undefined, parseNirCalibrationFlag(args));
   console.log('[assets:build] %d files, %d bytes, largest %d bytes',
     manifest.files.length, manifest.totalBytes, manifest.maxSingleFileBytes);
 }

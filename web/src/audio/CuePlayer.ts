@@ -23,9 +23,7 @@ export class CuePlayer {
     if (cancel) {
       try {
         cancel();
-      } catch {
-        // Ignore cleanup errors.
-      }
+      } catch { /* intentionally ignored: cleanup errors */ }
     }
   }
 
@@ -84,9 +82,7 @@ export class CuePlayer {
         }
         try {
           return await this.playBuffer(ctx, sfx, buffer, offset, clearActive);
-        } catch {
-          // Fall through to HTMLAudioElement playback of the official MP3 asset.
-        }
+        } catch { /* intentionally ignored: fall through to HTMLAudioElement playback of the official MP3 asset */ }
       }
     }
 
@@ -133,14 +129,10 @@ export class CuePlayer {
       const stopAndDisconnect = () => {
         try {
           source.stop();
-        } catch {
-          // Ignore already-stopped source errors.
-        }
+        } catch { /* intentionally ignored: already-stopped source errors */ }
         try {
           source.disconnect?.();
-        } catch {
-          // Ignore.
-        }
+        } catch { /* intentionally ignored: buffer source may already be disconnected */ }
       };
 
       const finish = (completed: boolean) => {
@@ -152,9 +144,7 @@ export class CuePlayer {
         }
         try {
           source.onended = null;
-        } catch {
-          // Ignore read-only mock properties.
-        }
+        } catch { /* intentionally ignored: read-only mock properties */ }
         clearActive();
         resolve(completed);
       };
@@ -194,9 +184,7 @@ export class CuePlayer {
         try {
           el.pause();
           el.src = '';
-        } catch {
-          // Ignore.
-        }
+        } catch { /* intentionally ignored: cue element may already be disposed */ }
         finish(true);
       };
 
@@ -229,9 +217,7 @@ export class CuePlayer {
         try {
           el.onended = null;
           el.onerror = null;
-        } catch {
-          // Ignore.
-        }
+        } catch { /* intentionally ignored: read-only handler properties on audio mocks */ }
       };
 
       const finish = (completed: boolean) => {
@@ -250,9 +236,7 @@ export class CuePlayer {
         try {
           el.pause();
           el.src = '';
-        } catch {
-          // Ignore.
-        }
+        } catch { /* intentionally ignored: cue element teardown during cancel */ }
         finish(false);
       };
 

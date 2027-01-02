@@ -1,6 +1,6 @@
 # Official RoboMaster 2026 Student Client — Forensic UI & Interaction Specification (REA-CLIENT)
 
-> **Purpose**: Pixel-accurate, binary-verified forensic specification of the official RoboMaster 2026 Student Client (`RoboMasterClient 12.0.0.213_Student` & `12.0.0.30_3v3_Student`), cross-referenced against official 2026 manuals and the existing native `SimMaster` Avalonia implementation, to serve as the single engineering ground truth for `SimMaster-Web`.
+> **Purpose**: Pixel-accurate, binary-verified forensic specification of the official RoboMaster 2026 Student Client (`RoboMasterClient 12.0.0.213_Student` & `12.0.0.30_3v3_Student`), cross-referenced against official 2026 manuals and the historical native `SimMaster` Avalonia implementation, to serve as the single engineering ground truth for `SimMaster` Web HUD.
 >
 > **Coordinate Base**: All pixel measurements are normalized to canonical **`1920 × 1080`** (`16:9`) design coordinates. Scale uniformly via `s = clamp(min(vw / 1920, vh / 1080), 0.5, 2.0)`.
 
@@ -8,25 +8,19 @@
 
 ## 1. Evidence & Provenance Ledger
 
-### 1.1 Analyzed Shipped Artifacts (Read-Only)
-| Artifact | Exact Path | Size / Metadata |
+### 1.1 Analyzed Shipped Artifacts (Read-Only, Stored Locally Under Ignored `refs/`)
+| Artifact | Relative Reference Path | Size / Metadata |
 |---|---|---|
-| Official 7v7 Student Client IL2CPP Metadata | `E:\rm\code\potential\SimMaster\refs\裁判系统\RoboMasterClient 12.0.0.213_Student\RoboMasterClient\RoboMasterClient_Data\il2cpp_data\Metadata\global-metadata.dat` | `8,130,256 B`, Magic `0xFAB11BAF`, **IL2CPP v29** (unencrypted), 57 images, 9,672 types (`1,101` in `Assembly-CSharp.dll`), 15,020 string literals, 70,486 identifiers |
-| Official 7v7 Student Client Native Code | `E:\rm\code\potential\SimMaster\refs\裁判系统\RoboMasterClient 12.0.0.213_Student\RoboMasterClient\GameAssembly.dll` | `33,987,072 B`, PE32+ x86-64 (`ImageBase = 0x180000000`), `il2cpp` section RVA `0x26B000..0x17C802C`; 53/57 `Il2CppCodeGenModule` tables resolved (`46,726` unique function VAs, `5,604` `Assembly-CSharp` methods) |
-| Official 7v7 Localization Table | `...\RoboMasterClient 12.0.0.213_Student\RoboMasterClient\RoboMasterClient_Data\StreamingAssets\Config\Language\RMLanguagePack2020.json` | `151,168 B`, **GB18030** encoded JSON, `954` UI string keys |
-| Official 3v3 Localization Table | `...\RoboMasterClient 12.0.0.30_3v3_Student\RoboMasterClient\RoboMasterClient_Data\StreamingAssets\Config\Language\RMLanguagePack2020.json` | `939` UI string keys |
-| Official 2026 RMUC 7v7 Manual | `E:\rm\code\potential\SimMaster\refs\裁判系统\RoboMaster 2026 机甲大师超级对抗赛选手端界面说明手册-学生版（202607）.pdf` | 30 pages; extracted native embedded 16:9 captures (`2519×1417` on p03/p22/p23/p28/p30; `2240×1259` on p21; high-res crops on p09/p14/p20) via PyMuPDF (`fitz`) |
-| Official 2026 RMUL 3v3 Manual | `E:\rm\code\potential\SimMaster\refs\裁判系统\RoboMaster 2026 机甲大师高校联盟赛选手端界面说明手册（20260206）.pdf` | 20 pages; extracted native embedded **4K (`3840×2160`)** captures on p04/p12/p14 |
-| Native `SimMaster` Reference Source | `E:\rm\code\potential\SimMaster\src\SimMaster.Shell\` & `src\SimMaster.DesignSystem\` | `PlayerSettingsPanelView.axaml(.cs)`, `OfficialArenaHudView.*`, `HudScoreboard.axaml`, `HudRobotPanel.axaml`, `HudConsole.axaml`, `OfficialHudStrips.cs`, `OfficialScoreboardPlate.cs`, `OfficialEconomyFortressBar.cs`, `OfficialRobotRosterCard.cs`, `OfficialMyRobotBadge.cs`, `OfficialMinimapControl.cs`, `PowerRunePanel.cs`, `MainWindow.Popups.cs`, `SimRenderViewportControl.Input.cs` |
+| Official 7v7 Student Client IL2CPP Metadata | `refs/裁判系统/RoboMasterClient 12.0.0.213_Student/RoboMasterClient/RoboMasterClient_Data/il2cpp_data/Metadata/global-metadata.dat` | `8,130,256 B`, Magic `0xFAB11BAF`, **IL2CPP v29** (unencrypted), 57 images, 9,672 types (`1,101` in `Assembly-CSharp.dll`), 15,020 string literals, 70,486 identifiers |
+| Official 7v7 Student Client Native Code | `refs/裁判系统/RoboMasterClient 12.0.0.213_Student/RoboMasterClient/GameAssembly.dll` | `33,987,072 B`, PE32+ x86-64 (`ImageBase = 0x180000000`), `il2cpp` section RVA `0x26B000..0x17C802C`; 53/57 `Il2CppCodeGenModule` tables resolved (`46,726` unique function VAs, `5,604` `Assembly-CSharp` methods) |
+| Official 7v7 Localization Table | `refs/裁判系统/RoboMasterClient 12.0.0.213_Student/.../StreamingAssets/Config/Language/RMLanguagePack2020.json` | `151,168 B`, **GB18030** encoded JSON, `954` UI string keys |
+| Official 3v3 Localization Table | `refs/裁判系统/RoboMasterClient 12.0.0.30_3v3_Student/.../StreamingAssets/Config/Language/RMLanguagePack2020.json` | `939` UI string keys |
+| Official 2026 RMUC 7v7 Manual | `refs/裁判系统/RoboMaster 2026 机甲大师超级对抗赛选手端界面说明手册-学生版（202607）.pdf` | 30 pages; extracted native embedded 16:9 captures (`2519×1417` on p03/p22/p23/p28/p30; `2240×1259` on p21; high-res crops on p09/p14/p20) via PyMuPDF (`fitz`) |
+| Official 2026 RMUL 3v3 Manual | `refs/裁判系统/RoboMaster 2026 机甲大师高校联盟赛选手端界面说明手册（20260206）.pdf` | 20 pages; extracted native embedded **4K (`3840×2160`)** captures on p04/p12/p14 |
+| Historical Native `SimMaster` Reference Source | Historical Avalonia shell (`SimMaster.Shell` & `SimMaster.DesignSystem`) | `PlayerSettingsPanelView.axaml(.cs)`, `OfficialArenaHudView.*`, `HudScoreboard.axaml`, `HudRobotPanel.axaml`, `HudConsole.axaml`, `OfficialHudStrips.cs`, `OfficialScoreboardPlate.cs`, `OfficialEconomyFortressBar.cs`, `OfficialRobotRosterCard.cs`, `OfficialMyRobotBadge.cs`, `OfficialMinimapControl.cs`, `PowerRunePanel.cs`, `MainWindow.Popups.cs`, `SimRenderViewportControl.Input.cs` |
 
 ### 1.2 Tooling & REA CLI Execution Record
-- **REA CLI attempted first**:
-  ```powershell
-  npx -y rea-agents@6.10.1 inspect-il2cpp-metadata --help
-  ```
-  **Observed blocker (exit code 1)**:
-  `REA requires Node.js 22.x (>=22.23.4), 24.x (>=24.22.1), 26.12.1+; this process runs Node.js 24.19.0. Install a supported release, then retry.`
-- **Clean static fallback (no host modification)**: Pure-Python IL2CPP v29 metadata & PE32+/Capstone symbolic disassembler + PyMuPDF/Pillow/NumPy caliper scripts written strictly under `E:\rm\code\potential\SimMaster-Web\tmp\rea-client\`:
+- **Static forensic toolchain**: Pure-Python IL2CPP v29 metadata & PE32+/Capstone symbolic disassembler + PyMuPDF/Pillow/NumPy caliper scripts (executed under local scratch `tmp/rea-client/`):
   - `il2cpp_inspect.py`, `il2cpp_v29_dump.py`, `query_forensics.py` (metadata tables + GB18030 language pack extraction)
   - `il2cpp_disasm.py`, `disasm_deep.py`, `disasm_verify_all.py`, `verify_f_key_and_spectator.py`, `final_verify.py` (PE `Il2CppCodeGenModule` resolution + x86-64 Capstone disassembly + `.rdata` IEEE-754 RGBA float recovery)
   - `extract_pdf_imgs.py`, `pixel_measure_spec.py`, `measure_all_exact.py` (native PDF screenshot extraction & 1920×1080 pixel/hex measurement)
@@ -125,7 +119,7 @@ Measured from `7v7_p28_img14_2519x1417.jpeg` (`1920 × 1080`):
 > [!IMPORTANT]
 > **TERMINOLOGY DECISION (`自定义客户端`)**:
 > - While the legacy 2026 shipped binary (`RMLanguagePack2020.json` `12.0.0.213`, `Noun_CC`) still labeled the third lamp on Row 1 `自定义控制器` (`Custom CNTRLR`), the 2027 season unified both the bottom-left module status strip (`Signallamp`) and the P-key `键鼠控制指令来源` control under the term **`自定义客户端`** (`Custom Client`).
-> - `SimMaster-Web` uses **`自定义客户端`** consistently across both the bottom-left module status light bar and the P-key settings panel (see `docs/specs/conventions/hud.md`).
+> - `SimMaster` uses **`自定义客户端`** consistently across both the bottom-left module status light bar and the P-key settings panel (see [hud.md](../conventions/hud.md)).
 
 **Exact 2-Row Borderless Module Status Strip Spec (`1920 × 1080`, measured on `a28`)**:
 - **Container**: **Borderless** floating 2-row layout, starting at `x = 48 px`, sitting `12 px` above the bottom edge (`y = 1015 .. 1070`, total height `55 px`).
@@ -251,7 +245,7 @@ Toggled by pressing **`P`** (`KeyCode.P = 0x70` in `BattlePanel.Update @ 0x3D800
 
 ---
 
-## 8. Concise Drift Audit: Native `SimMaster` vs Official 2026 (Checklist for `SimMaster-Web`)
+## 8. Concise Drift Audit: Historical Native `SimMaster` vs Official 2026 (Checklist for `SimMaster` Web)
 
 | Area | What Native `SimMaster` Got Right (KEEP) | What Drifted from Official 2026 (FIX IN WEB) |
 |---|---|---|

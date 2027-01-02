@@ -5,25 +5,6 @@
 
 export type AssetStage = 0 | 1 | 2 | 3;
 
-/**
- * Optional 905 nm Near-Infrared reflectivity calibration parameters (for future Livox MID-360 calibration).
- * Stored inside robot/arena `materials.json` without breaking backward compatibility.
- */
-export interface Nir905MaterialParams {
-  /** Diffuse Lambertian reflectivity at 905 nm (0.0..1.0, maps to Livox 0..150) */
-  rhoD: number;
-  /** Specular metal highlight gain */
-  ks: number;
-  /** Specular angular lobe width */
-  sigmaS: number;
-  /** Modified Lambertian / Oren-Nayar incidence exponent (typically 0.75..0.85) */
-  alpha: number;
-  /** Retro-reflector gain (0 = non-retro, >0 maps into Livox 151..255 band) */
-  gRetro: number;
-  /** Acrylic/glass transmission probability (0 = opaque, 0..1 transparent fence) */
-  tGlass: number;
-}
-
 export interface AssetFileEntry {
   /** Relative path under `assets/`, always POSIX forward slashes */
   path: string;
@@ -49,8 +30,6 @@ export interface AssetBundleInfo {
   totalBytes: number;
   fileCount: number;
   dependencies: string[];
-  /** Optional 2D top-down 905 nm floor reflectivity lookup texture path */
-  floorNir905Path?: string;
 }
 
 export interface AssetManifest {

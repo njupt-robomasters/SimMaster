@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import '@/test/dom';
 import React, { act } from 'react';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -66,7 +67,6 @@ import { ArenaViewport } from '@/ui/ArenaViewport';
 import { ControlHintStrip } from '@/ui/common/ControlHintStrip';
 import { Vt13Overlay } from '@/ui/panels/Vt13Overlay';
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 let hostEl: HTMLDivElement | null = null;
 let root: Root | null = null;

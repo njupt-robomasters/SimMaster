@@ -13,7 +13,7 @@ import type { RobotManifestRegistry } from '@/sim';
 import type { RobotLocalMetadata, RobotManifest } from '@/sim/types';
 import { applyRefereeFrames } from './ScopeRefereeFrames';
 import type { DirectScopeSample } from './DirectScopeEvents';
-import { dartFields } from './ScopeRefereeFields';
+import { dartFields } from '@/sim/diagnostics/ScopeRefereeFields';
 import { hasHeavyLauncher } from '@/sim/launcherSettings';
 import type { SimMasterRuntime } from '../SimMasterRuntime';
 

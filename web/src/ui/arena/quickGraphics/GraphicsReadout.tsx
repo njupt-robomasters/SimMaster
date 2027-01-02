@@ -52,13 +52,13 @@ export function resolveGraphicsLoadTelemetry(
 }
 
 /** Subscribe only to visible values, keeping per-frame updates out of the preset controls. */
-export function GraphicsReadout({ stats, maxFps }: { stats?: RenderStats; maxFps: number }) {
+export function GraphicsReadout({ maxFps }: { maxFps: number }) {
   const { language } = useI18n();
   const roundedFps = useAppStore((s) => {
-    const { fps } = stats ?? s.renderStats;
+    const { fps } = s.renderStats;
     return Number.isFinite(fps) && fps > 0.5 ? Math.round(fps) : 0;
   });
-  const loadLabel = useAppStore((s) => resolveGraphicsLoadTelemetry(stats ?? s.renderStats, language)?.label ?? null);
+  const loadLabel = useAppStore((s) => resolveGraphicsLoadTelemetry(s.renderStats, language)?.label ?? null);
   const hasLiveFps = roundedFps > 0;
   if (!hasLiveFps && loadLabel === null) return null;
 

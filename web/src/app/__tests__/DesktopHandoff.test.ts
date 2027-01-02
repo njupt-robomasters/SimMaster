@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import '@/test/dom';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -37,7 +38,6 @@ let mountedRoot: Root | null = null;
 let mountedContainer: HTMLDivElement | null = null;
 
 function mountElement(node: React.ReactElement): HTMLDivElement {
-  (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   if (mountedRoot) {
     act(() => {
       mountedRoot!.unmount();

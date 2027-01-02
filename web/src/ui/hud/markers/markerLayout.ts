@@ -1,5 +1,5 @@
 import type { ResolvedWorldPose } from '@/ui/panels/oscilloscope/markerSelectionStore';
-import type { ProjectedRobotMarker, RobotMarkerItem } from '@/ui/panels/oscilloscope/oscilloscopeTypes';
+import type { ProjectedRobotMarker, RobotMarkerItem } from '@/sim/diagnostics/oscilloscopeTypes';
 import { projectPoint, type PerspectiveCameraBasis } from './perspective';
 import { projectMarkerGeometry, type MarkerGeometry } from './wireframeGeometry';
 

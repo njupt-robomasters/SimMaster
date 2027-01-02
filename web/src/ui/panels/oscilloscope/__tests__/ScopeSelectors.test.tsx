@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import '@/test/dom';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -27,7 +28,6 @@ describe('real-time scope signal browser', () => {
   };
 
   beforeEach(() => {
-    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
     clearUserPreferences();
     useAppStore.getState().resetStore();
@@ -88,12 +88,13 @@ describe('real-time scope signal browser', () => {
     expect(find('[data-scope-field-list]')?.textContent).toContain('stage_remain_time');
   });
 
-  it('moves electrical preferences to measured channels and keeps only the first occurrence', () => {
+  it('keeps canonical measured electrical channels, deduplicates, and drops unknown legacy IDs', () => {
     patchUserPreferences({ oscilloscope: { selectedChannels: [
-      { signalId: 'ref.0x0202.chassis_power', color: '#abcdef', visible: true },
-      { signalId: 'ref.0x0202.chassis_current', color: '#334455', visible: false },
-      { signalId: 'ref.0x0202.chassis_voltage', color: '#123456', visible: true },
+      { signalId: 'motor.chassis_power', color: '#abcdef', visible: true },
+      { signalId: 'battery.bus_current_a', color: '#334455', visible: false },
+      { signalId: 'battery.bus_voltage_v', color: '#123456', visible: true },
       { signalId: 'battery.bus_voltage_v', color: '#654321', visible: true },
+      { signalId: 'ref.0x0202.chassis_power', color: '#999999', visible: true },
     ] } });
     useAppStore.getState().pushOscilloscopeSample({
       timestampS: 1, values: { chassis_power: 62.5, battery_bus_current_a: 2.25, battery_bus_voltage_v: 24.15 },
@@ -108,15 +109,16 @@ describe('real-time scope signal browser', () => {
       .toEqual(['motor.chassis_power', 'battery.bus_current_a', 'battery.bus_voltage_v']);
   });
 
-  it('restores the color and visibility of renamed channels, deduplicates and drops retired channels', () => {
+  it('preserves color and visibility of canonical channels, deduplicates and drops retired channels', () => {
     patchUserPreferences({ oscilloscope: { selectedChannels: [
-      { signalId: 'motor.wheel_left_rpm', color: '#012345', visible: false },
+      { signalId: 'motor.wheel_left_rad_s', color: '#012345', visible: false },
       { signalId: 'motor.wheel_left_rad_s', color: '#abcdef', visible: true },
-      { signalId: 'motor.feeder_rpm', color: '#567890', visible: true },
+      { signalId: 'motor.feeder_rad_s', color: '#567890', visible: true },
+      { signalId: 'motor.wheel_left_rpm', color: '#999999', visible: true },
       { signalId: 'cap.virtual_buffer_j', color: '#334455', visible: true },
     ] } });
     useAppStore.getState().pushOscilloscopeSample({
-      timestampS: 1, values: { wheel_left_rad_s: 0.5, feeder_rad_s: 11.5, feeder_rpm: 109.8 },
+      timestampS: 1, values: { wheel_left_rad_s: 0.5, feeder_rad_s: 11.5 },
     });
     act(() => root.render(<OscilloscopeOverlay isOpen />));
     expect(find('[data-scope-channel-count]')?.textContent).toBe('1/2');

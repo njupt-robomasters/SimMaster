@@ -1,4 +1,4 @@
-import type { RobotMatchStatusMsg, TerrainSyncState } from '@/net/ProtoCodec';
+import type { RobotMatchStatusMsg, TerrainSyncState } from '@/contracts';
 import { getZonesForArena, RefereeBuffSource, ZoneKind, type ArenaZone2027 } from './RuleSet2027';
 import { teamIndex, type RefereeRuntimeState, type RobotInternalState } from './refereeInternalTypes';
 import { terrainWindowOpen } from './refereeTerrainCrossings';

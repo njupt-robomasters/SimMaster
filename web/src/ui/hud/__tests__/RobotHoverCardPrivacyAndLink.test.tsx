@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import '@/test/dom';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -19,7 +20,6 @@ import {
 import { TopScoreboardBar, deriveCanInspectRobotTelemetry } from '../TopScoreboardBar';
 import { HOVER_POPUP_WIDTH } from '../scoreboard/RobotHoverPopup';
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const TEST_RENDER_STATS: RenderStats = {
   backendId: 'three-webgpu',
@@ -141,7 +141,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe('WT-37: Robot Hover Card — Player/UID/Copy/RTT/Link Visibility & Strict Anti-Cheat Telemetry Gate', () => {
+describe('Robot Hover Card — Player/UID/Copy/RTT/Link Visibility & Strict Anti-Cheat Telemetry Gate', () => {
   it('shows normal seated player nickname, copyable UID, RTT & link relation on enemy/ally/self while STRICTLY hiding HP, heat, cooling, power, ammo, level & buffs', async () => {
     const writeTextMock = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', {

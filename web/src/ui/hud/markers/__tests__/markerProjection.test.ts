@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { RobotMarkerItem } from '@/ui/panels/oscilloscope/oscilloscopeTypes';
+import type { RobotMarkerItem } from '@/sim/diagnostics/oscilloscopeTypes';
 import { layoutMarkerWireframes } from '../markerLayout';
 import { createCameraBasis, projectPoint, projectPolygon, projectSegment } from '../perspective';
 

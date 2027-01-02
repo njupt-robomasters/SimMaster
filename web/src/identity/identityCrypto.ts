@@ -120,9 +120,7 @@ export async function generateIdentityKeyMaterial(subtle: SubtleCrypto | null): 
         publicKeyBytes: new Uint8Array(await subtle.exportKey('spki', pair.publicKey)),
         privateKeyBytes: new Uint8Array(await subtle.exportKey('pkcs8', pair.privateKey)),
       };
-    } catch {
-      // Some browsers expose WebCrypto but cannot generate or export Ed25519 keys.
-    }
+    } catch { /* intentionally ignored: some browsers expose WebCrypto but cannot generate or export Ed25519 keys */ }
   }
   const seed32 = getRandomBytes(32);
   const pub32 = ed25519GetPublicKey(seed32);
@@ -156,9 +154,7 @@ export async function importPkcs8KeyMaterial(
           privateKeyBytes: derBytes,
           publicKeyBytes: derived.publicKeyBytes,
         };
-      } catch {
-        // Fall through to pure-JS Ed25519 when WebCrypto lacks Ed25519 support.
-      }
+      } catch { /* intentionally ignored: fall through to pure-JS Ed25519 when WebCrypto lacks Ed25519 support */ }
     }
     const seed32 = unwrapEd25519SeedFromPkcs8Der(derBytes);
     const pub32 = ed25519GetPublicKey(seed32);

@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Check, Plus } from 'lucide-react';
 import type { OscilloscopeSample } from '@/contracts';
 import { useI18n } from '@/i18n';
-import type { ResolvedScopeChannel, ScopeCategoryId } from './oscilloscopeTypes';
+import type { ResolvedScopeChannel, ScopeCategoryId } from '@/sim/diagnostics/oscilloscopeTypes';
 import {
   formatScopeCategoryLabel,
   formatScopePacketCadenceLabel,
@@ -14,7 +14,7 @@ import {
   getSignalsForPacket,
   resolveSampleSignalValue,
   SCOPE_CATEGORIES,
-} from './refereeSignalCatalog';
+} from '@/sim/diagnostics/refereeSignalCatalog';
 
 export interface OscilloscopeChannelSidebarProps {
   channels: readonly ResolvedScopeChannel[];

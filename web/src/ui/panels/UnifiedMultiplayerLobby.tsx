@@ -4,7 +4,7 @@ import { useI18n } from '@/i18n';
 import { useAppStore } from '@/store';
 import { copyTextToClipboard } from '@/ui/common/clipboard';
 import { isTextEntryTarget } from '@/ui/common/isTextEntryTarget';
-import { JoinPasswordModal } from './lobby/CreateRoomModal';
+import { JoinPasswordModal } from './lobby/JoinPasswordModal';
 import { LobbyRoomBrowserView } from './lobby/LobbyRoomBrowserView';
 
 /**

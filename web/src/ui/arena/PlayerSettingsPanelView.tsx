@@ -4,7 +4,7 @@ import { useI18n } from '@/i18n';
 import { useMobileArena } from '@/mobileArena';
 import { HandheldFrame } from '@/ui/common/HandheldFrame';
 import { isTextEntryTarget } from '@/ui/common/isTextEntryTarget';
-import type { ControlSource, SensorsBridgeStatus, TeamSide } from '@/contracts';
+import type { ControlSource, TeamSide } from '@/contracts';
 import type { AutoAimMode, ChassisPriority, WeaponPriority } from '@/sim/types';
 import { useAppStore } from '@/store';
 import { useViewportHudScale } from '@/ui/common/ScaledAnchorBox';
@@ -48,7 +48,6 @@ export interface PlayerSettingsPanelViewProps {
     chassisPriority: ChassisPriority,
     weaponPriority: WeaponPriority,
   ) => void;
-  sensorsStatusOverride?: SensorsBridgeStatus;
   uiPrefs?: OfficialHudUiPrefs;
   onUiPrefsChange?: (patch: Partial<OfficialHudUiPrefs>) => void;
   onClearCustomUi?: () => void;
@@ -95,7 +94,7 @@ function usePanelKeys(isOpen: boolean, onClose: () => void) {
 
 /** Native 1380 px P-key panel with four columns and a persistent video status row. */
 export function PlayerSettingsPanelView({
-  isOpen, onClose, onApply, onSensitivityChange, onPerformanceChange, sensorsStatusOverride,
+  isOpen, onClose, onApply, onSensitivityChange, onPerformanceChange,
   uiPrefs, onUiPrefsChange, onClearCustomUi,
 }: PlayerSettingsPanelViewProps) {
   const handheld = useMobileArena();
@@ -203,7 +202,7 @@ export function PlayerSettingsPanelView({
             <HardwareSettings sensitivity={sensitivity} />
             <HudSettings hud={hud} onClearCustomUi={onClearCustomUi} />
           </div>
-          <TransmissionBar loggedIn={loggedIn} sensorsStatusOverride={sensorsStatusOverride} />
+          <TransmissionBar loggedIn={loggedIn} />
         </div>
       </div>
     </div>

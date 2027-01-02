@@ -1,4 +1,5 @@
 import { useI18n } from '@/i18n';
+import { SegmentedControl } from '@/ui/common/SegmentedControl';
 import { X } from 'lucide-react';
 
 export type RoomPanelTabId = 'members' | 'settings' | 'formation';
@@ -36,37 +37,14 @@ export function EnclosedSegmentedControl<T extends string | number>({
   className = '',
 }: EnclosedSegmentedControlProps<T>) {
   return (
-    <div
-      role="tablist"
-      data-enclosed-segmented="true"
-      className={`flex w-full items-center gap-1 p-1 rounded-md border border-[#2C415C] bg-[#08101C]/95 ${className}`}
-    >
-      {options.map((opt) => {
-        const active = opt.value === value;
-        return (
-          <button
-            key={String(opt.value)}
-            type="button"
-            role="tab"
-            aria-selected={active}
-            data-segmented-active={active ? 'true' : 'false'}
-            disabled={opt.disabled}
-            title={opt.title}
-            onClick={() => {
-              if (!opt.disabled) onChange(opt.value);
-            }}
-            className={`flex-1 inline-flex items-center justify-center px-2 rounded-[4px] border text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed ${
-              active
-                ? 'border-[#38BDF8] bg-[rgba(0,180,216,0.22)] text-white shadow-[inset_0_1px_0_rgba(124,230,252,0.18)]'
-                : 'border-[#1E3148] bg-[#101C2D]/80 text-[#9EB5CE] hover:border-[#3A5678] hover:text-white'
-            }`}
-            style={{ height }}
-          >
-            <span className="truncate">{opt.label}</span>
-          </button>
-        );
-      })}
-    </div>
+    <SegmentedControl
+      value={value}
+      options={options}
+      onChange={onChange}
+      height={height}
+      variant="enclosed"
+      className={className}
+    />
   );
 }
 

@@ -1,4 +1,5 @@
 import type { ArenaId, RenderPropState } from '@/contracts';
+import { offlineLogger } from '@/logging';
 import type { RobotManifest } from '../types';
 import type { CollisionDebugFrame, CollisionDebugRequest } from './collisionDebug';
 import type {
@@ -277,9 +278,7 @@ export class PhysicsWorkerSession {
       worker.onerror = null;
       worker.onmessageerror = null;
       worker.terminate();
-    } catch {
-      // ignore termination error
-    }
+    } catch { /* intentionally ignored: termination error */ }
   }
 
   private dispatchWorkerStep(message: WorkerStepRequest): void {
@@ -362,9 +361,7 @@ export class PhysicsWorkerSession {
     if (this.worker) {
       try {
         this.worker.postMessage({ type: 'dispose' });
-      } catch {
-        // ignore dispose post error
-      }
+      } catch { /* intentionally ignored: dispose post error */ }
       this.terminateWorker();
     }
   }
@@ -385,8 +382,11 @@ export class PhysicsWorkerSession {
     this.lastError = info;
     try {
       this.onPhysicsError?.(info);
-    } catch {
-      // Isolate callback exceptions
+    } catch (err) {
+      offlineLogger.warn('sim.physics', 'onPhysicsError callback threw', {
+        code,
+        error: err instanceof Error ? err.message : String(err),
+      });
     }
   }
 
@@ -521,9 +521,7 @@ export class PhysicsWorkerSession {
               cachedArenaColliderSnapshots.set(arenaId, snapshot);
               this.setArenaCollider(ArenaBallisticsCollider.fromSnapshot(snapshot));
             }
-          } catch {
-            // Malformed mock XML in unit tests falls back cleanly until MuJoCo scene-loaded arrives.
-          }
+          } catch { /* intentionally ignored: malformed mock XML in unit tests falls back cleanly until MuJoCo scene-loaded arrives */ }
         }
       }
     } catch (err) {

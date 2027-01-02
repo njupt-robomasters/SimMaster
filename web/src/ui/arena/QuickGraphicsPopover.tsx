@@ -2,7 +2,6 @@ import { memo } from 'react';
 import { Monitor, X } from 'lucide-react';
 import { useI18n } from '@/i18n';
 import { HandheldFrame } from '@/ui/common/HandheldFrame';
-import type { EngineCapabilities, RenderBackendId, RenderQualityConfig, RenderStats } from '@/contracts';
 import { useAppStore } from '@/store';
 import { ArenaChamferFrame, SM_THEME } from './arenaTheme';
 import { GraphicsReadout } from './quickGraphics/GraphicsReadout';
@@ -14,19 +13,10 @@ export { resolveGraphicsLoadTelemetry, type GraphicsLoadTelemetry } from './quic
 export interface QuickGraphicsPopoverProps {
   onClose: () => void;
   handheld?: boolean;
-  onToggleAimbotPreview?: () => void;
-  /** Optional initial state for the collapsible quality details drawer (used by tests/deep-links). */
+  /** Optional initial state for the collapsible quality details drawer (used by deep-links). */
   defaultQualityDetailsOpen?: boolean;
-  /** Optional initial state for the collapsible imaging details drawer (used by tests/deep-links). */
+  /** Optional initial state for the collapsible imaging details drawer (used by deep-links). */
   defaultImagingDetailsOpen?: boolean;
-  /** Optional override for SSR tests where React `renderToStaticMarkup` reads Zustand's initial server snapshot. */
-  renderQualityOverride?: RenderQualityConfig;
-  /** Optional render stats override for deterministic SSR/unit tests. */
-  renderStatsOverride?: RenderStats;
-  /** Optional active render backend override for SSR tests. */
-  activeRenderBackendIdOverride?: RenderBackendId;
-  /** Optional capabilities override for SSR tests. */
-  capabilitiesOverride?: Partial<EngineCapabilities>;
   /** Maximum logical height before touching the bottom hint bar */
   maxHeightPx?: number;
   className?: string;
@@ -36,19 +26,15 @@ export const QuickGraphicsPopover = memo(function QuickGraphicsPopover({
   onClose, handheld = false,
   defaultQualityDetailsOpen = false,
   defaultImagingDetailsOpen = false,
-  renderQualityOverride,
-  renderStatsOverride,
-  activeRenderBackendIdOverride,
-  capabilitiesOverride,
   maxHeightPx,
   className = '',
 }: QuickGraphicsPopoverProps) {
   const { t } = useI18n();
-  const renderQuality = useAppStore((s) => renderQualityOverride ?? s.renderQuality);
-  const backend = useRenderBackend(activeRenderBackendIdOverride, capabilitiesOverride);
+  const renderQuality = useAppStore((s) => s.renderQuality);
+  const backend = useRenderBackend();
 
-  const stats = <GraphicsReadout stats={renderStatsOverride} maxFps={renderQuality.maxFps} />;
-  const renderer = <BackendSettings handheld={handheld} backend={backend} renderStatsOverride={renderStatsOverride} maxFps={renderQuality.maxFps} />;
+  const stats = <GraphicsReadout maxFps={renderQuality.maxFps} />;
+  const renderer = <BackendSettings handheld={handheld} backend={backend} maxFps={renderQuality.maxFps} />;
   const quality = <QualitySettings handheld={handheld} backend={backend} renderQuality={renderQuality} defaultOpen={defaultQualityDetailsOpen} />;
   const imaging = <ImagingSettings renderQuality={renderQuality} defaultOpen={defaultImagingDetailsOpen} />;
   if (handheld) return (

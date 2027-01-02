@@ -1,11 +1,11 @@
 import * as THREE from 'three';
 import { expect, it } from 'vitest';
 import { createSampleFrame } from '../__tests__/renderFrameFixture';
-import { updatePropEmissiveMaterials, type PropLightTarget } from '../PropAssembly';
 import { updateArenaPropEmissiveMaterials } from './arenaPropAnimator';
+import type { ArenaPropLightTarget } from './arenaPropSetup';
 import { resolveTeamRuneVisual } from './energyRuneLights';
 
-function target(team: 0 | 1, lightRole: number, slot: number): PropLightTarget {
+function target(team: 0 | 1, lightRole: number, slot: number): ArenaPropLightTarget {
   const material = new THREE.MeshStandardMaterial();
   return {
     material, team, lightRole, slot, joint: 1,
@@ -32,7 +32,7 @@ it('keeps explicit zero side signals separate from shared large-rune progress', 
   });
 });
 
-it('keeps blade, bullseye and hub calibration distinct while selecting the same active slots', () => {
+it('keeps blade, bullseye and hub calibration distinct while selecting active slots', () => {
   const props = {
     ...createSampleFrame().props,
     redPowerRuneLitMask: 0b00101, redPowerRuneLockedMask: 0b00100, bluePowerRuneStage: 2,
@@ -43,8 +43,6 @@ it('keeps blade, bullseye and hub calibration distinct while selecting the same 
   ];
   const intensity = () => targets.map(item => item.material.emissiveIntensity);
   try {
-    updatePropEmissiveMaterials(targets, props, 0);
-    expect(intensity()).toEqual([10.5, 0, 9.5, 6.5, 11.5, 12.5, 11.5]);
     updateArenaPropEmissiveMaterials(targets, props, 0, { baseMaxHp: 10000, outpostMaxHp: 1000 }, null);
     expect(intensity()).toEqual([6.8, 0, 6, 5.8, 7, 8, 7.6]);
   } finally {

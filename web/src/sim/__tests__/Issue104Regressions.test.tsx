@@ -1,3 +1,4 @@
+import '@/test/dom';
 /** @vitest-environment jsdom */
 import React from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -44,7 +45,6 @@ beforeEach(() => {
   return () => language.mockRestore();
 });
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 describe('Issue #104 Regressions', () => {
   let root: Root | null = null;

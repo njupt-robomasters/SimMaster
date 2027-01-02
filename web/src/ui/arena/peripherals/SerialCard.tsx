@@ -1,7 +1,7 @@
 import { createLanguageTranslator, localizeRuntimeError, useI18n, type I18nContextValue } from '@/i18n';
 import { formatMcuBoardName } from '../McuBoardCard';
 import { useSerialPorts } from './useSerialPorts';
-import type { SensorsBridgeStatus } from '@/contracts';
+import { formatByteRate, type SensorsBridgeStatus } from '@/contracts';
 import {
   AdvancedField, AdvancedPanel, COPY_CHIP_CLASS, MountError, PendingBadge, PeripheralCard, type SensorCardProps,
 } from './PeripheralCard';
@@ -11,10 +11,7 @@ const DEFAULT_SERIAL_VID_PID = '0483:5740';
 const DEFAULT_SERIAL_DEVICE_NAME = 'STM32 Virtual ComPort';
 
 function formatBytesPerSec(bytesPerSec: number): string {
-  const safe = Number.isFinite(bytesPerSec) && bytesPerSec > 0 ? bytesPerSec : 0;
-  if (safe >= 1024 * 1024) return `${(safe / (1024 * 1024)).toFixed(1)} MB/s`;
-  if (safe >= 1024) return `${(safe / 1024).toFixed(1)} KB/s`;
-  return `${Math.round(safe)} B/s`;
+  return formatByteRate(bytesPerSec, { kbDecimals: 1, mbDecimals: 1 });
 }
 
 export function formatSerialBoardLabel(

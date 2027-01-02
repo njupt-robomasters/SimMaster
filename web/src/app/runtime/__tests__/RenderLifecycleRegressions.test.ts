@@ -201,7 +201,7 @@ describe('ArenaTransitions superseded arena switch (#91)', () => {
       progress,
     );
 
-    const first = transitions.handleStartSolo({
+    const first = transitions.enterArenaSession({
       arenaId: 'rmuc2027_7v7',
       venueId: 'shenzhen_bay_sports_center_gymnasium',
       team: 'red',
@@ -214,7 +214,7 @@ describe('ArenaTransitions superseded arena switch (#91)', () => {
     expect(typeof rejectFirstStart).toBe('function');
 
     // Supersede with a rapid switch to lab_flat before first completes.
-    const second = transitions.handleStartSolo({
+    const second = transitions.enterArenaSession({
       arenaId: 'lab_flat',
       venueId: 'shenzhen_bay_sports_center_gymnasium',
       team: 'red',

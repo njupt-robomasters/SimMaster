@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { RobotManifestRegistry } from '@/sim/RobotManifestRegistry';
-import { buildManifestMarkers } from '../manifestMarkers';
-import { resolveMarkerWorldPose } from '../markerPose';
+import { buildManifestMarkers } from '@/sim/diagnostics/manifestMarkers';
+import { resolveMarkerWorldPose } from '@/sim/diagnostics/markerPose';
 
 describe('manifest marker geometry', () => {
   it('groups markers by function and names duplicate armor sides without mutating the source', () => {

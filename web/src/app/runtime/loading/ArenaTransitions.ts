@@ -13,7 +13,7 @@ import {
   getArenaDisplayLabel, makeVisualKey, parseVisualKey, resolveArenaEntryBundleRoots,
   resolveArenaSwitchBundleRoots, waitOneAnimationFrame,
 } from '../bundleCatalogResolver';
-import type { StartSoloCommandParams } from '../RuntimeCommandRegistrar';
+import type { EnterArenaParams } from '../RuntimeCommandRegistrar';
 import type { LoadProgress } from './LoadProgress';
 import type { ViewportReadiness } from './ViewportReadiness';
 
@@ -295,7 +295,7 @@ export class ArenaTransitions {
     return this.activeSwitchPromise;
   }
 
-  async handleStartSolo(params: StartSoloCommandParams): Promise<void> {
+  async enterArenaSession(params: EnterArenaParams): Promise<void> {
     const screen = useAppStore.getState().screen;
     const unsubscribe = useAppStore.subscribe((state, previous) => {
       if (state.screen !== previous.screen && state.screen === 'menu' && screen !== 'menu') {
@@ -332,7 +332,7 @@ export class ArenaTransitions {
         if (room.roomCode !== params.joiningRoomCode) return;
         const seat = confirmedSeat(room);
         const robotId = seat?.robotId ?? 0;
-        const target: StartSoloCommandParams = {
+        const target: EnterArenaParams = {
           ...params, arenaId: room.arenaId, venueId: room.venueId, robotId,
           team: !robotId ? 'spectator' : robotId >= 100 ? 'blue' : 'red',
           profileId: seat?.profileId || params.profileId,
@@ -352,7 +352,7 @@ export class ArenaTransitions {
     }
   }
 
-  private async enterArena(params: StartSoloCommandParams, seq: number, isCurrent = () => true): Promise<void> {
+  private async enterArena(params: EnterArenaParams, seq: number, isCurrent = () => true): Promise<void> {
     if (!params.silentRestore) this.progress.stopRestoreVisualProgress(false);
     this.abortInFlightSwitch();
 

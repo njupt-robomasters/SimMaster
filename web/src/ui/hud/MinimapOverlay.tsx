@@ -3,11 +3,12 @@ import type { ArenaId, MatchSnapshot, TeamSide } from '@/contracts';
 import { useI18n } from '@/i18n';
 import type { ControlZoneDisplayItem, MinimapPing, MinimapRobotPose, MouseInputDisplayState } from './hudTypes';
 import {
-  fortressStatus, type MinimapFieldRect, baseZonePixels, computeHudScale, computeMinimapFieldRect, filterVisibleRobotsForMinimap,
+  fortressStatus, type MinimapFieldRect, baseZonePixels, computeMinimapFieldRect, filterVisibleRobotsForMinimap,
   getRobotNumber, hasOfficial7v7Props, minimapPixelToWorld,
   RMUC_7V7_STRUCTURES, TACTICAL_COLORS, worldToMinimapPixel,
   worldYawToMinimapAngleRad, resolveMapVisibility,
 } from './hudUtils';
+import { useHudScale } from '@/ui/common/useViewportScale';
 import { RefereeTerritoryKind } from '@/sim/referee/RuleSet2027';
 import { getZonesForArena, ZoneKind } from '@/sim/referee/arenaGeometry2027';
 import { MOUSE_STRIP_HEIGHT, OfficialMouseInputStrip } from '@/ui/arena/OfficialMouseInputStrip';
@@ -37,7 +38,6 @@ export interface MinimapOverlayProps {
   /** Hides the entire right dock via CSS without unmounting so decoded bitmaps and console state persist. */
   dockHidden?: boolean;
   robots: readonly MinimapRobotPose[];
-  observerPose?: { x: number; y: number; yawRad: number };
   pings?: readonly MinimapPing[];
   /** Controlled collapsed state for the minimap canvas (does NOT hide rightDockSlot / bottomDockSlot). */
   collapsed?: boolean;
@@ -46,7 +46,6 @@ export interface MinimapOverlayProps {
   /** Fired whenever the user clicks the minimap collapse (`▾`) or expand (`小地图 ▴`) button. */
   onCollapsedChange?: (collapsed: boolean) => void;
   onPing?: (worldX: number, worldY: number, arenaId: ArenaId) => void;
-  onTacticalMove?: (worldX: number, worldY: number, arenaId: ArenaId) => void;
   onToggleBigMap?: () => void;
   embedded?: boolean;
   canvasWidth?: number;
@@ -60,17 +59,8 @@ export interface MinimapOverlayProps {
 }
 
 function useLocalHudScale(override?: number): number {
-  const [scale, setScale] = useState<number>(() =>
-    override ?? (typeof window !== 'undefined' ? computeHudScale(window.innerWidth, window.innerHeight) : 1),
-  );
-  useEffect(() => {
-    if (override !== undefined || typeof window === 'undefined') return;
-    const onResize = () => setScale(computeHudScale(window.innerWidth, window.innerHeight));
-    onResize();
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
-  }, [override]);
-  return override ?? scale;
+  const viewportScale = useHudScale();
+  return override ?? viewportScale;
 }
 
 function drawPolygon(ctx: CanvasRenderingContext2D, pts: ReadonlyArray<{ x: number; y: number }>, fill?: string, stroke?: string, lw = 1) {
@@ -200,7 +190,7 @@ export function MinimapOverlay({
 
 function InteractiveMinimap({
   snapshot, viewerTeam, assistInfoEnhanced = true, dockHidden = false, robots, pings = NO_PINGS,
-  collapsed, onCollapsedChange: setCollapsed, onPing, onTacticalMove, onToggleBigMap,
+  collapsed, onCollapsedChange: setCollapsed, onPing, onToggleBigMap,
   canvasWidth = OFFICIAL_MINIMAP_WIDTH, canvasHeight = OFFICIAL_MINIMAP_HEIGHT,
 }: MinimapOverlayProps & { collapsed: boolean; onCollapsedChange: (next: boolean) => void }) {
   const { t } = useI18n();
@@ -301,14 +291,6 @@ function InteractiveMinimap({
         { id: pingSeqRef.current++, x: world.x, y: world.y, team: viewerTeam, createdAtMs: Date.now(), ttlMs: 3200 },
       ]);
     }
-    if (e.shiftKey) onTacticalMove?.(world.x, world.y, arenaId);
-  };
-
-  const handleCanvasContextMenu = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    if (!onTacticalMove) return;
-    e.preventDefault();
-    const world = toWorldCoords(e);
-    if (world) onTacticalMove(world.x, world.y, arenaId);
   };
 
   const handleToggleBigMap = (e: React.MouseEvent<HTMLButtonElement>) => {
@@ -331,7 +313,7 @@ function InteractiveMinimap({
     </button>
   ) : (
     <div className="pointer-events-auto group relative overflow-hidden rounded-[2px] ring-1 ring-[#454950]/75 bg-[#0D131A]/85 shadow-[0_6px_20px_rgba(0,0,0,0.45)]" style={{ width: canvasWidth }} data-official-minimap-frameless>
-      <canvas ref={canvasRef} onClick={handleCanvasClick} onContextMenu={handleCanvasContextMenu} style={{ width: canvasWidth, height: canvasHeight }} className="block cursor-crosshair" aria-label={t('web.minimap.canvasAria')} />
+      <canvas ref={canvasRef} onClick={handleCanvasClick} style={{ width: canvasWidth, height: canvasHeight }} className="block cursor-crosshair" aria-label={t('web.minimap.canvasAria')} />
       <svg className="pointer-events-none absolute inset-0 h-full w-full" aria-hidden viewBox={`0 0 ${canvasWidth} ${canvasHeight}`}>
         <MapMarkers snapshot={snapshot} viewerTeam={viewerTeam} assistInfoEnhanced={assistInfoEnhanced} robots={robots} rect={rect} pings={allPings} />
       </svg>

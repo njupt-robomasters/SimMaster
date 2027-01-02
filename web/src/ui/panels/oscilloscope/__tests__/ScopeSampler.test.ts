@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { OscilloscopeSample } from '@/contracts';
 import { RefereeEngine2027 } from '@/sim/referee/RefereeEngine2027';
-import type { LiveTelemetry } from '../liveRefereeValues';
-import { previewSample, ScopeSampler } from '../ScopeSampler';
+import type { LiveTelemetry } from '@/sim/diagnostics/liveRefereeValues';
+import { previewSample, ScopeSampler } from '@/sim/diagnostics/ScopeSampler';
 
 const match = { arenaId: 'rmuc2027_7v7', resetSequence: 1 } as const;
 const telemetry: LiveTelemetry = {

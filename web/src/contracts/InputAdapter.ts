@@ -40,9 +40,14 @@ export interface KeyBindingsConfig {
   moveBackward: string;
   moveLeft: string;
   moveRight: string;
-  spinTop: string;
+  spinTopCcw: string;
+  spinTopCw: string;
   jump: string;
-  crouchFold: string;
+  fold: string;
+  unfold: string;
+  legLow: string;
+  legMiddle: string;
+  legHigh: string;
   powerRuneInteract: string;
   quickBuyAmmo: string;
   quickBuyHp: string;
@@ -52,39 +57,12 @@ export interface KeyBindingsConfig {
   openSettings: string;
   openOscilloscope?: string;
   openVt13: string;
+  playerSettings: string;
+  confirmAction: string;
+  cancelAction: string;
 }
 
-/** Extended native SimMaster keybind configuration (backward-compatible superset of `KeyBindingsConfig`). */
-export interface NativeKeyBindingsConfig extends KeyBindingsConfig {
-  spinTopCcw?: string;
-  spinTopCw?: string;
-  fold?: string;
-  unfold?: string;
-  legLow?: string;
-  legMiddle?: string;
-  legHigh?: string;
-  playerSettings?: string;
-  confirmAction?: string;
-  cancelAction?: string;
-}
-
-export const DEFAULT_KEY_BINDINGS: KeyBindingsConfig = {
-  moveForward: 'KeyW',
-  moveBackward: 'KeyS',
-  moveLeft: 'KeyA',
-  moveRight: 'KeyD',
-  spinTop: 'ShiftLeft',
-  jump: 'KeyE',
-  crouchFold: 'ControlLeft',
-  powerRuneInteract: 'KeyF',
-  quickBuyAmmo: 'KeyO',
-  quickBuyHp: 'KeyH',
-  quickRespawn: 'F1',
-  uprightRobot: 'KeyR',
-  toggleCursor: 'AltLeft',
-  openSettings: 'Escape',
-  openVt13: 'F10',
-};
+export type NativeKeyBindingsConfig = KeyBindingsConfig;
 
 /**
  * Exact 1:1 native SimMaster desktop keybind profile:
@@ -101,11 +79,9 @@ export const NATIVE_KEY_BINDINGS: Required<Omit<NativeKeyBindingsConfig, 'openOs
   moveBackward: 'KeyS',
   moveLeft: 'KeyA',
   moveRight: 'KeyD',
-  spinTop: 'ShiftLeft',
   spinTopCcw: 'ShiftLeft',
   spinTopCw: 'ControlLeft',
   jump: 'KeyE',
-  crouchFold: 'KeyE',
   fold: 'KeyE',
   unfold: 'KeyQ',
   legLow: 'KeyZ',

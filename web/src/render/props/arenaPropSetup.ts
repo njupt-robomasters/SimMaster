@@ -1,11 +1,20 @@
 import { ARMOR_ROLE, bakePropArmorUvs, configureArmorScreen } from '../ArmorDisplay';
 import * as THREE from 'three';
 import { bakeGuideUvs, guideLens, stripU } from './towerOptics';
-import {
-  BASE_CORE_Y_MIN,
-  BASE_CORE_Y_SPAN,
-  type PropLightTarget,
-} from '../PropAssembly';
+
+export const BASE_CORE_Y_MIN = 0.7096;
+export const BASE_CORE_Y_SPAN = 0.299;
+
+export interface PropLightTarget {
+  material: THREE.MeshStandardMaterial;
+  lightRole: number;
+  team: 0 | 1;
+  slot: number;
+  joint: number;
+  baseColor: THREE.Color;
+  baseEmissive: THREE.Color;
+  baseEmissiveIntensity: number;
+}
 import {
   CORE_UNLIT_FROSTED,
   CRYSTAL_GLASS_TINT,

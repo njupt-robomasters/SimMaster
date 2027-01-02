@@ -42,17 +42,6 @@ export interface MinimapPing {
   ttlMs?: number;
 }
 
-export interface AutoAimLockState {
-  locked: boolean;
-  targetRobotId?: number;
-  distanceM?: number;
-  /** Normalized offset relative to viewport center (-0.5..0.5) */
-  offsetXNorm?: number;
-  offsetYNorm?: number;
-  /** Bracket radius in virtual 1920x1080 pixels */
-  bracketSizePx?: number;
-}
-
 export interface HitMarkerState {
   /** Monotonic timestamp (ms) when hit occurred */
   timestampMs: number;
@@ -192,8 +181,6 @@ export interface ArenaHudRootProps {
   assistInfoEnhanced?: boolean;
   /** Live Z-up robot poses for minimap rendering */
   minimapRobots?: readonly MinimapRobotPose[];
-  /** Self camera/observer Z-up position & yaw for minimap frustum cone */
-  observerPose?: { x: number; y: number; yawRad: number };
   /** Active tactical pings on minimap */
   minimapPings?: readonly MinimapPing[];
   /** Show crosshair/reticle in FPV */
@@ -204,8 +191,6 @@ export interface ArenaHudRootProps {
   aimbotExposureEv?: number;
   /** Optional explicit aimbot industrial camera exposure time in milliseconds */
   aimbotExposureMs?: number;
-  /** Auto-aim target lock visualization state */
-  autoAimLock?: AutoAimLockState;
   /** Recent hitmarker confirmation / damage indicator */
   hitMarker?: HitMarkerState | null;
   /** Pressed key codes (e.g. 'KeyW', 'Space', 'ShiftLeft', 'KeyF') */
@@ -259,8 +244,6 @@ export interface ArenaHudRootProps {
   /** Optional outpost rebuild counts */
   redOutpostRebuilds?: number;
   blueOutpostRebuilds?: number;
-  /** Force settlement stage for preview/testing */
-  settlementStageOverride?: 1 | 2;
   /** Callbacks */
   onPlayerAction?: (action: PlayerActionKind, amount?: number) => void;
   onRefereeAction?: (action: string, targetRobotId?: number, value?: number) => void;
@@ -269,12 +252,10 @@ export interface ArenaHudRootProps {
   onSelectPracticeRune?: (isLarge: boolean) => void;
   onAttachRobot?: (robotId: number) => void;
   onMinimapPing?: (worldX: number, worldY: number, arenaId: ArenaId) => void;
-  onTacticalMove?: (worldX: number, worldY: number, arenaId: ArenaId) => void;
   onSupplyModalChange?: (mode: SupplyModalMode) => void;
   onRematch?: () => void;
   onReturnToLobby?: () => void;
   onCloseSettlement?: () => void;
-  onToggleAimbotPreview?: () => void;
   /** Extra top-left content slot (e.g. room capsule or settings trigger) */
   topLeftSlot?: React.ReactNode;
   /** Extra bottom-right dock slot above minimap (e.g. HudConsole) */

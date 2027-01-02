@@ -1,6 +1,5 @@
-import type { ArenaId, MatchStartingFormations } from '@/contracts';
+import type { ArenaId, MatchStartingFormations, MatchTickMsg } from '@/contracts';
 import { isRobotProfileId } from '@/contracts/RobotAssetPaths';
-import type { MatchTickMsg } from '@/net/ProtoCodec';
 import type { PhysicsBridge } from '../physics/PhysicsBridge';
 import type { RobotManifestRegistry } from '../RobotManifestRegistry';
 import { MATCH_STAGE, RefereeEngine2027 } from '../referee/RefereeEngine2027';

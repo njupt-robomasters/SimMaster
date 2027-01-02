@@ -1,5 +1,4 @@
-import type { ArenaId } from '@/contracts';
-import type { MatchTickMsg } from '@/net/ProtoCodec';
+import type { ArenaId, MatchTickMsg } from '@/contracts';
 import {
   CUSTOM_OVERRIDE_ALL,
   getCustomOverrideMask,

@@ -10,6 +10,7 @@ import {
   type DirectControlInput,
   type MatchRobotSnapshot,
 } from '@/contracts';
+import { makeRobot as baseMakeRobot, makeSnapshot as baseMakeSnapshot } from '@/test';
 import {
   MujocoDirectEngine,
   type MujocoWorkerInbound,
@@ -110,87 +111,24 @@ function makeStepReq(
   };
 }
 
-function makeRobot(overrides: Partial<MatchRobotSnapshot> = {}): MatchRobotSnapshot {
-  return {
-    robotId: 3,
-    team: 'red',
-    profileId: 'wheel_leg',
-    hp: 200,
-    maxHp: 200,
-    level: 1,
-    experience: 0,
+const makeRobot = (overrides: Partial<MatchRobotSnapshot> = {}): MatchRobotSnapshot =>
+  baseMakeRobot({
     ammoRemaining: 50,
-    ammoReserve: 0,
-    currentHeat: 0,
-    heatLimit: 100,
-    coolingRate: 20,
     chassisPowerWatts: 40,
     chassisPowerLimitWatts: 45,
-    superCapEnergyRatio: 1,
-    chassisCutSeconds: 0,
-    overpowerRemainingSeconds: 0,
-    respawnRemainingSeconds: 0,
-    respawnTotalSeconds: 15,
-    invulnerableSeconds: 0,
-    weaknessRemainingSeconds: 0,
-    fireLockRemainingSeconds: 0,
-    isAlive: true,
-    isOnline: true,
-    isDisabled: false,
-    isHeatLocked: false,
-    isRedCardEjected: false,
-    yellowCards: 0,
-    inSupplyZone: true,
-    damageDealt: 0,
-    kills: 0,
-    rfidMask1: 0,
-    rfidMask2: 0,
-    buffs: [],
     ...overrides,
-  };
-}
+  });
 
-function makeSnapshot(overrides: Partial<WebMatchSnapshot> = {}): WebMatchSnapshot {
-  return {
-    sequence: 1,
-    resetSequence: 1,
-    arenaId: 'rmuc2027_7v7',
-    stage: MatchStage.InProgress,
-    phaseRemainingSeconds: 300,
-    elapsedSeconds: 120,
+const makeSnapshot = (overrides: Partial<WebMatchSnapshot> = {}): WebMatchSnapshot =>
+  baseMakeSnapshot({
     redGold: 400,
     blueGold: 400,
-    redBaseHp: 10000,
-    blueBaseHp: 10000,
     redOutpostHp: 1500,
     blueOutpostHp: 1500,
-    redScore: 0,
-    blueScore: 0,
-    redControl: 0,
-    blueControl: 0,
-    winnerTeam: 0,
-    winReasonCode: 0,
-    currentRound: 1,
     totalRounds: 1,
     robots: [makeRobot({ robotId: 3, team: 'red' })],
-    territories: [],
-    rune: {
-      angleRad: 0,
-      direction: 1,
-      redStage: 0,
-      blueStage: 0,
-      redLitMask: 0,
-      blueLitMask: 0,
-      redRemainingSec: 0,
-      blueRemainingSec: 0,
-      isLarge: false,
-      isStopped: false,
-    },
-    customUiGraphics: [],
-    muzzleSpeedMps: 24,
     ...overrides,
-  };
-}
+  });
 
 function makeLocalAssetFetch(): typeof fetch {
   return (async (input: RequestInfo | URL) => {
@@ -362,7 +300,6 @@ describe('Supercapacitor & Buffer Energy Flow in Real MuJoCo WASM', () => {
     const session = new WebLocalSession({
       enableWasmWorker: true,
       autoRunLoop: false,
-      reportPhysicsErrorsToStore: false,
       workerFactory: () => worker as unknown as Worker,
       fetchImpl: makeLocalAssetFetch(),
     });
@@ -456,7 +393,7 @@ describe('Supercapacitor & Buffer Energy Flow in Real MuJoCo WASM', () => {
   it.each([false, true])('restores only the 60 J buffer after death with a pending step = %s', async busy => {
     const worker = new InProcessMujocoWorker();
     const session = new WebLocalSession({
-      enableWasmWorker: true, autoRunLoop: false, reportPhysicsErrorsToStore: false,
+      enableWasmWorker: true, autoRunLoop: false,
       workerFactory: () => worker as unknown as Worker, fetchImpl: makeLocalAssetFetch(),
     });
     try {
@@ -515,7 +452,6 @@ describe('Supercapacitor & Buffer Energy Flow in Real MuJoCo WASM', () => {
     const session = new WebLocalSession({
       enableWasmWorker: true,
       autoRunLoop: false,
-      reportPhysicsErrorsToStore: false,
       workerFactory: () => worker as unknown as Worker,
       fetchImpl: makeLocalAssetFetch(),
     });

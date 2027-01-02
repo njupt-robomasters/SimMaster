@@ -27,7 +27,7 @@ describe('Robot-to-Robot Collision Parity (SimMaster 1:1)', () => {
     const worker = new InProcessRealMujocoWorker();
     const session = new WebLocalSession({
       enableWasmWorker: true, workerFactory: () => worker,
-      fetchImpl: makeRealAssetsFetch(), reportPhysicsErrorsToStore: false,
+      fetchImpl: makeRealAssetsFetch(),
     });
     try {
       await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3);
@@ -273,7 +273,6 @@ describe('Robot-to-Robot Collision Parity (SimMaster 1:1)', () => {
     const session = new WebLocalSession({
       enableWasmWorker: true,
       autoRunLoop: false,
-      reportPhysicsErrorsToStore: false,
       workerFactory: () => worker,
       fetchImpl: makeRealAssetsFetch(),
     });

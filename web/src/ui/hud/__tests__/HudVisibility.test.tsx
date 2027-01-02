@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import '@/test/dom';
 import { act, createRef } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
@@ -10,7 +11,6 @@ import { GlobalTopChromeView } from '@/ui/arena/GlobalTopChromeView';
 import { ControlHintStrip } from '@/ui/common/ControlHintStrip';
 import { ArenaHudRoot, type ExtendedArenaHudRootProps } from '../ArenaHudRoot';
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 let root: Root;
 let initialSnapshot: MatchSnapshot;

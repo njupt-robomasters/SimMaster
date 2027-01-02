@@ -1,38 +1,25 @@
 // @vitest-environment jsdom
 import { act } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { I18nProvider } from '@/i18n';
 import { useAppStore } from '@/store';
+import { createUiTestRoot } from '@/test';
 import { Vt13Overlay } from '../../Vt13Overlay';
 
-let host: HTMLDivElement;
-let root: Root;
+const { mount, unmount } = createUiTestRoot();
 let svg: SVGSVGElement;
 const state = () => useAppStore.getState().vt13State;
 const control = (name: string) => svg.querySelector(`[data-vt13-control="${name}"]`)!;
 
 beforeEach(async () => {
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   useAppStore.getState().resetStore();
-  host = document.createElement('div');
-  document.body.appendChild(host);
-  root = createRoot(host);
-  await act(async () => {
-    root.render(
-      <I18nProvider language="zh-CN" loadDictionary={async () => ({})}>
-        <Vt13Overlay isOpen />
-      </I18nProvider>,
-    );
-  });
+  const host = await mount(<Vt13Overlay isOpen />);
   svg = host.querySelector<SVGSVGElement>('[data-vt13-svg]')!;
   // Offset and scale the dock to exercise local coordinate conversion.
   vi.spyOn(svg, 'getBoundingClientRect').mockReturnValue(new DOMRect(50, 20, 864, 576));
 });
 
-afterEach(() => {
-  act(() => root.unmount());
-  host.remove();
+afterEach(async () => {
+  await unmount();
   useAppStore.getState().resetStore();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();

@@ -21,12 +21,9 @@ import {
 import {
   CORE_ALIGN_GREEN,
   CORE_UNLIT_FROSTED,
-  DART_GREEN,
   DIFFUSER_DARK,
-  UNIFIED_GREEN_LED,
 } from './props/arenaPropTextures';
 import {
-  OUTPOST_MAX_HP_REF,
   PROP_GROUP_CROWN_BLUE,
   PROP_GROUP_CROWN_RED,
   PROP_GROUP_OUTPOST_BLUE_FOOT,
@@ -35,10 +32,6 @@ import {
   PROP_GROUP_OUTPOST_RED_ROTOR,
   PROP_TRANSFORM_COUNT,
   PropAssembly,
-  configurePropRoleMaterial,
-  createCrystalSleevePhysicalMaterial,
-  updatePropEmissiveMaterials,
-  type PropLightTarget,
 } from './PropAssembly';
 import {
   DEFAULT_BLOOM_RADIUS,
@@ -163,189 +156,7 @@ describe('PropAssembly MJCF parser & interactive prop shaders', () => {
     expect(pos.z).toBeCloseTo(-0.12, 4);
   });
 
-  it('drives all interactive lightRoles accurately without painting outpost dart guide red/blue', () => {
-    const mkTarget = (
-      lightRole: number,
-      team: 0 | 1,
-      slot = 0,
-    ): PropLightTarget => {
-      const material = new THREE.MeshStandardMaterial();
-      configurePropRoleMaterial(material, lightRole, team);
-      return {
-        material,
-        lightRole,
-        team,
-        slot,
-        joint: 0,
-        baseColor: material.color.clone(),
-        baseEmissive: new THREE.Color(1, 1, 1),
-        baseEmissiveIntensity: 14,
-      };
-    };
-
-    const runeBladeLit = mkTarget(1, 0, 2);
-    const runeBullseyeLit = mkTarget(14, 0, 2);
-    const runeBullseyeOff = mkTarget(14, 1, 2);
-    const outpostGreenDart = mkTarget(6, 0, 0);
-    const outpostArmorRed = mkTarget(4, 0, 0);
-    const baseHpCore = mkTarget(3, 0, 0);
-    const baseCrystalSleeveMat = createCrystalSleevePhysicalMaterial(
-      new THREE.MeshStandardMaterial({ name: 'Crystal sleeve' }),
-      0,
-    );
-    const baseCrystalSleeve: PropLightTarget = {
-      material: baseCrystalSleeveMat,
-      lightRole: 10,
-      team: 0,
-      slot: 0,
-      joint: 0,
-      baseColor: baseCrystalSleeveMat.color.clone(),
-      baseEmissive: baseCrystalSleeveMat.emissive.clone(),
-      baseEmissiveIntensity: baseCrystalSleeveMat.emissiveIntensity,
-    };
-    const coreLed = mkTarget(8, 1, 0);
-
-    updatePropEmissiveMaterials(
-      [
-        runeBladeLit,
-        runeBullseyeLit,
-        runeBullseyeOff,
-        outpostGreenDart,
-        outpostArmorRed,
-        baseHpCore,
-        baseCrystalSleeve,
-        coreLed,
-      ],
-      {
-        ...REST_PROPS,
-        powerRuneTeam: 'red',
-        powerRuneLitMask: 1 << 2,
-        powerRuneLockedMask: 0,
-        redBaseHp: 2500,
-      },
-      0.25,
-    );
-
-    // Energy rune blade & bullseye for red slot 2 clear the peak-channel bloom threshold (1.85); blue bullseye is off
-    expect(runeBladeLit.material.emissiveIntensity).toBeCloseTo(10.5, 2);
-    expect(runeBullseyeLit.material.emissiveIntensity).toBeCloseTo(13.0, 2);
-    expect(runeBullseyeOff.material.emissiveIntensity).toBe(0);
-
-    // Outpost green dart indicator (lightRole === 6) MUST stay unified #1CE08A emerald green, NOT red or lime!
-    expect(outpostGreenDart.material.emissive.r).toBeCloseTo(UNIFIED_GREEN_LED.r, 3);
-    expect(outpostGreenDart.material.emissive.g).toBeCloseTo(UNIFIED_GREEN_LED.g, 3);
-    expect(outpostGreenDart.material.emissive.b).toBeCloseTo(UNIFIED_GREEN_LED.b, 3);
-    expect(DART_GREEN.b).toBeCloseTo(UNIFIED_GREEN_LED.b, 4);
-    expect(outpostGreenDart.material.emissiveIntensity).toBeCloseTo(11.0, 2);
-
-    // Outpost dart detector indicators (role 4) are saturated calibrated team red driving studio bloom
-    expect(outpostArmorRed.material.emissive.r).toBeGreaterThan(0.9);
-    expect(outpostArmorRed.material.emissiveIntensity).toBeCloseTo(13.0, 2);
-
-    // Base HP core (role 3) scales smoothly and crystal sleeve (role 10) is MeshPhysicalMaterial below bloom threshold (1.85)
-    expect(baseHpCore.material.emissiveIntensity).toBeGreaterThan(6);
-    expect(baseCrystalSleeve.material).toBeInstanceOf(THREE.MeshPhysicalMaterial);
-    const physSleeve = baseCrystalSleeve.material as THREE.MeshPhysicalMaterial;
-    expect(physSleeve.clearcoat).toBe(1.0);
-    expect(physSleeve.ior).toBeCloseTo(1.49, 2);
-    expect(physSleeve.roughness).toBeCloseTo(0.12, 2);
-    expect(physSleeve.transparent).toBe(true);
-    expect(physSleeve.opacity).toBeGreaterThan(0.24);
-    expect(physSleeve.opacity).toBeLessThan(0.42);
-    expect(physSleeve.emissiveIntensity).toBeLessThan(DEFAULT_BLOOM_THRESHOLD);
-
-    // Core inner pedestal accent LEDs (role 8) stay steady calibrated team blue
-    expect(coreLed.material.emissive.b).toBeGreaterThan(0.9);
-    expect(coreLed.material.emissiveIntensity).toBeCloseTo(7.5, 2);
-  });
-
-  it('keeps energy mechanism and tech core outer ring completely dark and non-flashing when idle or on Main Menu OrbitMenu', () => {
-    const mkTarget = (lightRole: number, team: 0 | 1, slot = 0): PropLightTarget => {
-      const material = new THREE.MeshStandardMaterial();
-      configurePropRoleMaterial(material, lightRole, team);
-      return {
-        material,
-        lightRole,
-        team,
-        slot,
-        joint: 0,
-        baseColor: material.color.clone(),
-        baseEmissive: new THREE.Color(1, 1, 1),
-        baseEmissiveIntensity: 10,
-      };
-    };
-
-    const redHub = mkTarget(1, 0, 5);
-    const redBlade0 = mkTarget(1, 0, 0);
-    const redBullseye0 = mkTarget(14, 0, 0);
-    const coreRing0 = mkTarget(7, 0, 0);
-    const coreRing12 = mkTarget(7, 0, 12);
-    const coreBar8 = mkTarget(8, 0, 0);
-    const targets = [redHub, redBlade0, redBullseye0, coreRing0, coreRing12, coreBar8];
-
-    // 1. Idle energy state (even if powerRuneTeam is 'red' with zero lit/locked mask) MUST stay 100% dark across time
-    for (const t of [0.0, 0.25, 0.5, 1.37]) {
-      updatePropEmissiveMaterials(
-        targets,
-        {
-          ...REST_PROPS,
-          powerRuneTeam: 'red',
-          powerRuneLitMask: 0,
-          powerRuneLockedMask: 0,
-        },
-        t,
-      );
-      expect(redHub.material.emissiveIntensity).toBe(0);
-      expect(redBlade0.material.emissiveIntensity).toBe(0);
-      expect(redBullseye0.material.emissiveIntensity).toBe(0);
-      // Tech core 36-slot outer ring stays 100% unlit on idle (matching native props.hlsli:162)
-      expect(coreRing0.material.emissiveIntensity).toBe(0);
-      expect(coreRing12.material.emissiveIntensity).toBe(0);
-      // Inner pedestal bar stays steady & calibrated
-      expect(coreBar8.material.emissiveIntensity).toBeCloseTo(7.5, 2);
-    }
-
-    // 2. Active energy blade MUST stay steady (zero distracting strobe oscillation over time)
-    updatePropEmissiveMaterials(
-      targets,
-      { ...REST_PROPS, powerRuneTeam: 'red', powerRuneLitMask: 0x01, powerRuneLockedMask: 0 },
-      0.1,
-    );
-    const bladeAtT1 = redBlade0.material.emissiveIntensity;
-    const bullseyeAtT1 = redBullseye0.material.emissiveIntensity;
-    const hubAtT1 = redHub.material.emissiveIntensity;
-    expect(bladeAtT1).toBeCloseTo(10.5, 2);
-    expect(bullseyeAtT1).toBeCloseTo(13.0, 2);
-    expect(hubAtT1).toBeCloseTo(6.5, 2);
-
-    updatePropEmissiveMaterials(
-      targets,
-      { ...REST_PROPS, powerRuneTeam: 'red', powerRuneLitMask: 0x01, powerRuneLockedMask: 0 },
-      0.62,
-    );
-    expect(redBlade0.material.emissiveIntensity).toBe(bladeAtT1);
-    expect(redBullseye0.material.emissiveIntensity).toBe(bullseyeAtT1);
-
-    // 3. Tech core outer ring stays OFF when idle even if joints are moved, and illuminates at stage 1
-    updatePropEmissiveMaterials(
-      targets,
-      { ...REST_PROPS, redCoreStage: 0, redCoreTurnDeg: 25, redCoreJoints: { lift: 50, pitch: 45 } },
-      0.1,
-    );
-    expect(coreRing0.material.emissiveIntensity).toBe(0);
-    expect(coreRing12.material.emissiveIntensity).toBe(0);
-
-    updatePropEmissiveMaterials(
-      targets,
-      { ...REST_PROPS, redCoreStage: 1, redCoreTurnDeg: 25, redCoreJoints: { lift: 50, pitch: 45 } },
-      0.1,
-    );
-    expect(coreRing0.material.emissiveIntensity).toBeGreaterThan(1);
-    expect(coreRing0.material.emissive.r).toBeCloseTo(1, 3);
-    expect(coreRing0.material.emissive.g).toBeCloseTo(1, 3);
-    expect(coreRing0.material.emissive.b).toBeCloseTo(1, 3);
-
-    // 4. Main Menu OrbitMenu normalization clears spurious menu rune bits while leaving live arena untouched
+  it('normalizes Main Menu OrbitMenu rune bits while leaving live arena untouched', () => {
     const menuOrbitFrame: RenderFrameState = {
       menuOrbit: true,
       timestampMs: 1000,
@@ -814,7 +625,7 @@ describe('PropAssembly MJCF parser & interactive prop shaders', () => {
     );
     const sleeveTarget = prepareInteractivePropLightTarget(coreMesh, sleeveMat, 10, 0, 0, 0, disposables);
     const targets = [coreTarget, sleeveTarget];
-    const tracker = { baseMaxHp: 5000, outpostMaxHp: OUTPOST_MAX_HP_REF };
+    const tracker = { baseMaxHp: 5000, outpostMaxHp: 1000 };
 
     const { texture: core } = coreTarget.hpDataStrip!;
     const { emissiveTexture: glow, alphaTexture: alpha } = sleeveTarget.crystalStrip!;
@@ -848,29 +659,7 @@ describe('PropAssembly MJCF parser & interactive prop shaders', () => {
   });
 
   it('uses official 2027 Outpost max HP (1000) so a full-HP Outpost lights 100% of its 3D vertical HP bar', () => {
-    expect(OUTPOST_MAX_HP_REF).toBe(1000);
-
-    // 1. Legacy/contract helper `updatePropEmissiveMaterials` hits 100% intensity at 1000 HP (not 66.7%)
-    const legacyBarMat = new THREE.MeshStandardMaterial({ name: 'Outpost bar' });
-    configurePropRoleMaterial(legacyBarMat, 16, 0);
-    const legacyTarget: PropLightTarget = {
-      material: legacyBarMat,
-      lightRole: 16,
-      team: 0,
-      slot: 0,
-      joint: 0,
-      baseColor: legacyBarMat.color.clone(),
-      baseEmissive: new THREE.Color(1, 0, 0),
-      baseEmissiveIntensity: 11.5,
-    };
-    updatePropEmissiveMaterials([legacyTarget], { ...REST_PROPS, redOutpostHp: 1000 }, 0.1);
-    expect(legacyBarMat.emissiveIntensity).toBeCloseTo(11.5, 3);
-
-    updatePropEmissiveMaterials([legacyTarget], { ...REST_PROPS, redOutpostHp: 500 }, 0.2);
-    expect(legacyBarMat.emissiveIntensity).toBeCloseTo(11.5 * 0.65, 3);
-    legacyBarMat.dispose();
-
-    // 2. Active vertical HP DataTexture strip (`role 16`) lights 100% height at 1000 HP and drops top texel at 500 HP
+    // Active vertical HP DataTexture strip (`role 16`) lights 100% height at 1000 HP and drops top texel at 500 HP
     const disposables: Array<{ dispose(): void }> = [];
     const barMesh = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.58, 0.06));
     barMesh.position.set(3.1, 0.73, -3.86);
@@ -878,7 +667,7 @@ describe('PropAssembly MJCF parser & interactive prop shaders', () => {
     const barTarget = prepareInteractivePropLightTarget(barMesh, barMat, 16, 0, 0, 27, disposables);
     expect(barTarget.hpDataStrip).toBeDefined();
 
-    const tracker = { baseMaxHp: 5000, outpostMaxHp: OUTPOST_MAX_HP_REF };
+    const tracker = { baseMaxHp: 5000, outpostMaxHp: 1000 };
     updateArenaPropEmissiveMaterials([barTarget], { ...REST_PROPS, redOutpostHp: 1000 }, 0.1, tracker, null);
     const strip = barTarget.hpDataStrip!;
     const fullBuf = strip.buffers[strip.activeSlot];
@@ -1010,7 +799,7 @@ describe('PropAssembly MJCF parser & interactive prop shaders', () => {
       baseCoreTarget,
       baseSleeveTarget,
     ];
-    const tracker = { baseMaxHp: 10000, outpostMaxHp: OUTPOST_MAX_HP_REF };
+    const tracker = { baseMaxHp: 10000, outpostMaxHp: 1000 };
 
     // 3. Outpost HP 100% -> 50% -> 20% -> 0% -> destroyed & converted to Blue at 50% (500 HP) & 20% (200 HP)
     updateArenaPropEmissiveMaterials(
@@ -1154,31 +943,17 @@ describe('PropAssembly MJCF parser & interactive prop shaders', () => {
       expect(mat.emissive.b).toBe(0);
     };
 
-    const runSuite = (pipeline: 'animator' | 'assembly') => {
+    const runSuite = () => {
       const disposables: Array<{ dispose(): void }> = [];
       const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.1));
-      const tracker = { baseMaxHp: 10000, outpostMaxHp: OUTPOST_MAX_HP_REF };
-      const idleBarI = pipeline === 'animator' ? 5.8 : 7.5;
-      const activeI = pipeline === 'animator' ? 7.2 : 10.0;
-      const whiteI = pipeline === 'animator' ? 6.8 : 9.5;
+      const tracker = { baseMaxHp: 10000, outpostMaxHp: 1000 };
+      const idleBarI = 5.8;
+      const activeI = 7.2;
+      const whiteI = 6.8;
 
       const mkCoreTarget = (role: 7 | 8 | 9, team: 0 | 1, slot = 0) => {
         const mat = new THREE.MeshStandardMaterial({ name: `core_${role}_${team}_${slot}` });
-        if (pipeline === 'animator') {
-          return prepareInteractivePropLightTarget(mesh, mat, role, team, slot, 0, disposables);
-        }
-        configurePropRoleMaterial(mat, role, team);
-        const target: PropLightTarget = {
-          material: mat,
-          lightRole: role,
-          team,
-          slot,
-          joint: 0,
-          baseColor: mat.color.clone(),
-          baseEmissive: new THREE.Color(0, 0, 0),
-          baseEmissiveIntensity: 0,
-        };
-        return target;
+        return prepareInteractivePropLightTarget(mesh, mat, role, team, slot, 0, disposables);
       };
 
       const redSlots = {
@@ -1213,17 +988,7 @@ describe('PropAssembly MJCF parser & interactive prop shaders', () => {
       const initialVersions = allTargets.map((t) => t.material.version);
 
       const apply = (props: RenderPropState, timeSec: number) => {
-        if (pipeline === 'animator') {
-          updateArenaPropEmissiveMaterials(
-            allTargets as Parameters<typeof updateArenaPropEmissiveMaterials>[0],
-            props,
-            timeSec,
-            tracker,
-            null,
-          );
-        } else {
-          updatePropEmissiveMaterials(allTargets, props, timeSec);
-        }
+        updateArenaPropEmissiveMaterials(allTargets, props, timeSec, tracker, null);
       };
 
       // Stage 0 (Idle): role 7 stays OFF even with manually moved pose/joints; role 8 & 9 stay SOLID Team
@@ -1239,9 +1004,7 @@ describe('PropAssembly MJCF parser & interactive prop shaders', () => {
         );
         for (const s of Object.values(redSlots)) {
           expectOff(s.material);
-          if (pipeline === 'animator') {
-            expect(s.material.color.r).toBeCloseTo(CORE_UNLIT_FROSTED.r, 3);
-          }
+          expect(s.material.color.r).toBeCloseTo(CORE_UNLIT_FROSTED.r, 3);
         }
         expectRed(redSide.material);
         expect(redSide.material.emissiveIntensity).toBeCloseTo(idleBarI, 2);
@@ -1253,9 +1016,7 @@ describe('PropAssembly MJCF parser & interactive prop shaders', () => {
       apply({ ...REST_PROPS, redCoreStage: 1 }, 0.0);
       expectWhite(redSlots.s0.material);
       expect(redSlots.s0.material.emissiveIntensity).toBeCloseTo(whiteI, 2);
-      if (pipeline === 'animator') {
-        expect(redSlots.s0.material.color.r).toBeCloseTo(CORE_UNLIT_FROSTED.r, 3);
-      }
+      expect(redSlots.s0.material.color.r).toBeCloseTo(CORE_UNLIT_FROSTED.r, 3);
       expectOff(redSlots.s19.material);
       expectRed(redSide.material);
       expect(redSide.material.emissiveIntensity).toBeCloseTo(activeI, 2);
@@ -1285,9 +1046,7 @@ describe('PropAssembly MJCF parser & interactive prop shaders', () => {
       expectOff(redSlots.s0.material);
       expectOff(redSide.material);
       expectOff(redMark.material);
-      if (pipeline === 'animator') {
-        expect(redSide.material.color.r).toBeCloseTo(DIFFUSER_DARK.r, 4);
-      }
+      expect(redSide.material.color.r).toBeCloseTo(DIFFUSER_DARK.r, 4);
 
       // Stage 3: role 7 = 1 Hz WHITE, role 8 = 1 Hz Team, role 9 = 3 Hz Team!
       // t = 0.10 -> 1Hz ON, 3Hz ON
@@ -1464,8 +1223,7 @@ describe('PropAssembly MJCF parser & interactive prop shaders', () => {
       mesh.geometry.dispose();
     };
 
-    runSuite('animator');
-    runSuite('assembly');
+    runSuite();
   });
 
   it('keeps independent stable WebGPU programs and half-lit LEDs when a 500 HP outpost changes owner', () => {

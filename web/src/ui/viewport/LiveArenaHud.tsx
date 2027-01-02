@@ -23,7 +23,6 @@ import {
   handleRematch,
   handleScoreEdit,
   handleSelectPracticeRune,
-  handleToggleAimbotPreview,
   updateDirectParams,
 } from './arenaCommands';
 import type { ArenaInputDisplayStore } from './arenaInputDisplay';
@@ -157,7 +156,7 @@ export const LiveArenaHud = React.memo(function LiveArenaHud({
   );
 
   const { notices, pushNotice, clearNotices } = useBattleNotices(snapshot, player);
-  const { minimapRobots, observerPose, minimapPings, handleMinimapPing, clearPings } = useArenaMinimap(player);
+  const { minimapRobots, minimapPings, handleMinimapPing, clearPings } = useArenaMinimap(player);
   const phone = useHandheldNavigation(
     handheld,
     overlayOpen || supplyModal !== 'none',
@@ -236,7 +235,6 @@ export const LiveArenaHud = React.memo(function LiveArenaHud({
           perf={IDLE_PERF_STATS}
           assistInfoEnhanced={lobbyRules.assistInfoEnhanced}
           minimapRobots={minimapRobots}
-          observerPose={observerPose}
           minimapPings={minimapPings}
           showCrosshair={keepCanvasOpaque && cameraMode === 1 && hudUiPrefs.showCrosshair}
           showMinimap={hudUiPrefs.showMinimap}
@@ -272,7 +270,6 @@ export const LiveArenaHud = React.memo(function LiveArenaHud({
           onSupplyModalChange={onSupplyModalChange}
           onBigMapOpenChange={onBigMapOpenChange}
           toggleBigMapRef={toggleBigMapRef}
-          onToggleAimbotPreview={handleToggleAimbotPreview}
           onRematch={handleRematchCb}
           onReturnToLobby={handleReturnToLobby}
           topLeftSlot={roomPanel}
@@ -289,7 +286,6 @@ export const LiveArenaHud = React.memo(function LiveArenaHud({
               onOpenPlayerSettings={onOpenPlayerSettings}
               onRobotAction={handlePlayerAction}
               onDirectParamsChange={updateDirectParams}
-              onToggleAimbotPreview={handleToggleAimbotPreview}
             />
           </Suspense>
         )}

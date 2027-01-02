@@ -1,10 +1,8 @@
 import { useRef, useState, type ChangeEvent } from 'react';
 import { AlertTriangle } from 'lucide-react';
-import { simMasterRuntime } from '@/app/SimMasterRuntime';
 import type { McuBoardTelemetry } from '@/contracts';
 import { useI18n } from '@/i18n';
 import { useAppStore } from '@/store';
-import type { McuRuntimeTelemetry } from '@/store/types';
 import { McuBoardCard, sortMcuBoardsUpperFirst, type McuBoardCardProps } from '../McuBoardCard';
 
 function resolvePickedElfFilePath(file: File): string {
@@ -13,30 +11,23 @@ function resolvePickedElfFilePath(file: File): string {
   if (typeof fromBridge === 'string' && fromBridge.trim().length > 0) {
     return fromBridge.trim();
   }
-  const withPath = file as File & { path?: string };
-  if (typeof withPath.path === 'string' && withPath.path.trim().length > 0) {
-    return withPath.path.trim();
-  }
   return file.name;
 }
 
 interface BoardSelection {
   selectedProfileId: string;
   canUseOpenOcd: boolean;
-  mcuRuntimeOverride?: McuRuntimeTelemetry;
-  mcuBoardsOverride?: McuBoardTelemetry[];
 }
 
 function useMcuBoardControls({
-  selectedProfileId, canUseOpenOcd, mcuRuntimeOverride, mcuBoardsOverride,
+  selectedProfileId, canUseOpenOcd,
 }: BoardSelection) {
   const { t } = useI18n();
   const commands = useAppStore((s) => s.commands);
   const pushToast = useAppStore((s) => s.pushToast);
-  const mcuPhase = useAppStore((s) => (mcuRuntimeOverride ?? s.mcuRuntime).phase);
-  const mcuError = useAppStore((s) => (mcuRuntimeOverride ?? s.mcuRuntime).error);
-  const storeMcuBoards = useAppStore((s) => s.mcuBoards);
-  const mcuBoards = mcuBoardsOverride ?? storeMcuBoards;
+  const mcuPhase = useAppStore((s) => s.mcuRuntime.phase);
+  const mcuError = useAppStore((s) => s.mcuRuntime.error);
+  const mcuBoards = useAppStore((s) => s.mcuBoards);
   // Until the user edits, the path belongs to live board telemetry. SWD can
   // replace the active image while this drawer is open.
   const [flash, setFlash] = useState<{ profileId: string; boardId: string; path?: string } | null>(null);
@@ -52,7 +43,7 @@ function useMcuBoardControls({
       return;
     }
     await runOnBoard(boardId, async () => {
-      const boards = await simMasterRuntime.engineBridge.loadMcuFirmware(selectedProfileId, boardId, targetPath);
+      const boards = await commands.loadMcuFirmware?.(selectedProfileId, boardId, targetPath);
       const updated = boards?.find((board) => board.boardId === boardId);
       if (updated && !updated.faultText) {
         setFlash((cur) => cur?.profileId === selectedProfileId && cur.boardId === boardId ? null : cur);
@@ -103,8 +94,8 @@ function useMcuBoardControls({
       },
       onSubmitFlashElf: (boardId) => void handleFlashFirmware(boardId, path),
       onResetBoard: (boardId) => void commands.restartMcuBoard?.(boardId),
-      onRestoreFirmware: (boardId) => void runOnBoard(boardId, () => simMasterRuntime.engineBridge.restoreDefaultMcuFirmware(boardId)),
-      onClearStorage: (boardId) => void runOnBoard(boardId, () => simMasterRuntime.engineBridge.clearMcuBoardStorage(boardId)),
+      onRestoreFirmware: (boardId) => void runOnBoard(boardId, async () => commands.restoreDefaultMcuFirmware?.(boardId)),
+      onClearStorage: (boardId) => void runOnBoard(boardId, async () => commands.clearMcuBoardStorage?.(boardId)),
       onToggleGdb: canUseOpenOcd
         ? (boardId, enabled) => void commands.toggleMcuGdb?.(boardId, enabled)
         : undefined,

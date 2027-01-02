@@ -1,4 +1,4 @@
-import { isNativeAdapterId, type RenderStats } from '@/contracts';
+import { isNativeAdapterId } from '@/contracts';
 import { useI18n } from '@/i18n';
 import { useAppStore } from '@/store';
 import { GRAPHICS_SECTION_TITLE_CLASS } from './quickGraphics/GraphicsSelectors';
@@ -24,10 +24,10 @@ export function reportedGpuName(name?: string) {
   return trimmed && !/^(?:auto|detecting\.*|webgpu adapter|webgl2 gpu|unknown(?: gpu)?)$/i.test(trimmed) ? trimmed : '';
 }
 
-export function WebGpuControls({ stats }: { stats?: RenderStats }) {
+export function WebGpuControls() {
   const { t } = useI18n();
   const gpuName = useAppStore((s) => s.renderStats.gpuName);
-  const actual = reportedGpuName(stats ? stats.gpuName : gpuName);
+  const actual = reportedGpuName(gpuName);
   return <DeviceInfoBlock label={t('gpu.actual')} value={actual || t('gpu.unknown')} dataAttr="web" />;
 }
 

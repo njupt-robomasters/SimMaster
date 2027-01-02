@@ -121,7 +121,7 @@ it('P0-5 WebGPU resize/stale-epoch readback rejection does not permanently disab
   }
 });
 
-it('WT-84 WebGPU copy layout & unpadding: aligns bytesPerRow to 256 bytes and strips row padding for 1440x1080 / 800x600 / 720x540 without shearing', () => {
+it('WebGPU copy layout & unpadding: aligns bytesPerRow to 256 bytes and strips row padding for 1440x1080 / 800x600 / 720x540 without shearing', () => {
   // 1440x1080 rgba8unorm: 1440 * 4 = 5760 -> padded bytesPerRow = 5888, bufferSize = 6,359,040
   // (three@0.175.0 wrongly allocated 6,220,800 < required 6,358,912 -> solid-black frames!)
   const layout1440Ldr = computeWebGpuCopyLayout(1440, 1080, 4);
@@ -233,7 +233,7 @@ it('WT-84 WebGPU copy layout & unpadding: aligns bytesPerRow to 256 bytes and st
   expect(gradedOut[row2Start + 2]).toBeGreaterThan(175);
 });
 
-it('WT-84 WebGPU direct aligned readback: enforces Dawn 256-byte buffer sizing, reuses & unmaps staging GPUBuffer (zero VRAM leak), and unpacks non-64-aligned widths', async () => {
+it('WebGPU direct aligned readback: enforces Dawn 256-byte buffer sizing, reuses & unmaps staging GPUBuffer (zero VRAM leak), and unpacks non-64-aligned widths', async () => {
   // 72x64: NOT divisible by 64 (rgba8unorm: 288 -> 512) and NOT divisible by 32 (rgba16float: 576 -> 768)
   const w = 72;
   const h = 64;

@@ -4,8 +4,9 @@ import type { DesktopRoomExitPrompt } from '@/app/DesktopRoomExit';
 import type { RoomConnectionNotice } from '@/contracts/RoomRecovery';
 import { useI18n } from '@/i18n';
 import { useAppStore } from '@/store';
-import { ArenaChamferFrame, SM_THEME, TacticalActionBtn } from '@/ui/arena/arenaTheme';
-import { GlobalTopChromeView } from '@/ui/arena/GlobalTopChromeView';
+import { ArenaChamferFrame } from './ChamferPanel';
+import { TacticalActionBtn } from './TacticalActionBtn';
+import { SM_THEME } from './themePalette';
 import { ToastStack } from './ToastStack';
 
 type Reason = RoomConnectionNotice['reason'];
@@ -26,7 +27,11 @@ const exitLabels: Record<DesktopRoomExitPrompt['reason'], string> = {
   update: 'web.recovery.updateApp',
 };
 
-function RecoveryTools() {
+function RecoveryTools({
+  renderTopChrome,
+}: {
+  renderTopChrome?: (extraActions: React.ReactNode) => React.ReactNode;
+}) {
   const { t } = useI18n();
   const [exporting, setExporting] = useState(false);
   const exportLogs = useAppStore((s) => s.commands.exportDiagnosticLogsZip);
@@ -44,25 +49,27 @@ function RecoveryTools() {
     }
   }
 
+  const actions = (
+    <>
+      <button type="button" className={buttonClass} onClick={() => openSettings()} data-room-settings>
+        <Settings className="size-3.5 text-[#7CE6FC]" />
+        {t('mainMenu.Settings')}
+      </button>
+      {exportLogs && (
+        <button type="button" className={buttonClass} onClick={download} disabled={exporting}
+          title={t('web.system.logsExport')} data-room-export>
+          <Download className="size-3.5 text-[#7CE6FC]" />
+          {exporting ? t('web.system.logsExporting') : t('web.recovery.export')}
+        </button>
+      )}
+    </>
+  );
+
+  if (renderTopChrome) return <>{renderTopChrome(actions)}</>;
   return (
-    <GlobalTopChromeView
-      showRobotPill={false}
-      extraActions={
-        <>
-          <button type="button" className={buttonClass} onClick={() => openSettings()} data-room-settings>
-            <Settings className="size-3.5 text-[#7CE6FC]" />
-            {t('mainMenu.Settings')}
-          </button>
-          {exportLogs && (
-            <button type="button" className={buttonClass} onClick={download} disabled={exporting}
-              title={t('web.system.logsExport')} data-room-export>
-              <Download className="size-3.5 text-[#7CE6FC]" />
-              {exporting ? t('web.system.logsExporting') : t('web.recovery.export')}
-            </button>
-          )}
-        </>
-      }
-    />
+    <div className="fixed top-2 right-2 z-50 flex h-8 items-center rounded border border-[#2C4563] bg-[#0B121F]/90 shadow-lg">
+      {actions}
+    </div>
   );
 }
 
@@ -124,8 +131,9 @@ function ExitActions({ prompt }: { prompt: DesktopRoomExitPrompt }) {
 type RoomBlocker = { exit: DesktopRoomExitPrompt; reason?: never } | { exit?: never; reason: Reason };
 
 /** Keep the game, including HUD portals, inert while the recovery tools remain usable. */
-export function RoomBlockingDialog({ blocker, children }: {
+export function RoomBlockingDialog({ blocker, renderTopChrome, children }: {
   blocker: RoomBlocker;
+  renderTopChrome?: (extraActions: React.ReactNode) => React.ReactNode;
   children?: React.ReactNode;
 }) {
   const { t } = useI18n();
@@ -178,7 +186,7 @@ export function RoomBlockingDialog({ blocker, children }: {
           </div>
         </ArenaChamferFrame>
       </div>
-      {!exit && !overlayOpen && <RecoveryTools />}
+      {!exit && !overlayOpen && <RecoveryTools renderTopChrome={renderTopChrome} />}
       {!exit && children}
       {!exit && <ToastStack aboveSettings={overlayOpen} />}
     </dialog>

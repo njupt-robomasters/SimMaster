@@ -1,26 +1,19 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { patchUserPreferences, readUserPreferences } from '@/app/UserPreferencesStore';
-import type { ResolvedScopeChannel, SelectedScopeChannel } from './oscilloscopeTypes';
+import type { ResolvedScopeChannel, SelectedScopeChannel } from '@/sim/diagnostics/oscilloscopeTypes';
 import {
   allocateChannelColor,
   DEFAULT_SCOPE_SIGNAL_IDS,
   getRefereeSignalById,
   nextPaletteColor,
-} from './refereeSignalCatalog';
-
-const movedElectricalChannels = new Map([
-  ['ref.0x0202.chassis_power', 'motor.chassis_power'],
-  ['ref.0x0202.chassis_voltage', 'battery.bus_voltage_v'],
-  ['ref.0x0202.chassis_current', 'battery.bus_current_a'],
-]);
+} from '@/sim/diagnostics/refereeSignalCatalog';
 
 function buildInitialSelectedChannels(): SelectedScopeChannel[] {
   const savedChannels = readUserPreferences().oscilloscope?.selectedChannels;
   if (savedChannels !== undefined) {
     const valid: SelectedScopeChannel[] = [];
     for (const ch of savedChannels) {
-      // Only migrate the channel preference. Old numeric samples have different units.
-      const signalId = movedElectricalChannels.get(ch.signalId) ?? ch.signalId.replace(/_rpm$/, '_rad_s');
+      const { signalId } = ch;
       if (!getRefereeSignalById(signalId) || valid.some((c) => c.signalId === signalId)) continue;
       valid.push({
         signalId,

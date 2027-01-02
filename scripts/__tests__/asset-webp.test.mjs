@@ -40,20 +40,38 @@ test('asset build converts eligible large PNGs but preserves lossless floor art 
   const previous = await buildAssets(join(root, 'assets'), output);
   await mkdir(join(source, 'arenas/shared'), { recursive: true });
   const png = await texture(520, 320);
-  for (const file of ['sample.png', 'floor-print.png', 'floor-nir905.png', 'armor-matrix.png']) {
+  for (const file of ['sample.png', 'floor-print.png', 'armor-matrix.png']) {
     await writeFile(join(source, 'arenas/shared', file), png);
   }
   const current = await buildAssets(source, output);
+  assert.equal(current.nir905Calibration, undefined);
   const sample = current.files.find(entry => entry.path === 'arenas/shared/sample.webp');
   assert.equal(sample.compression, 'webp');
   assert.ok(sample.sizeBytes < png.length);
-  for (const file of ['floor-print.png', 'floor-nir905.png', 'armor-matrix.png']) {
+  for (const file of ['floor-print.png', 'armor-matrix.png']) {
     assert.deepEqual(await readFile(join(output, 'arenas/shared', file)), png);
   }
   const sound = m => m.files.filter(f => f.path.startsWith('audio/'));
   assert.ok(sound(previous).length > 0);
   assert.deepEqual(sound(current), sound(previous));
   assert.deepEqual(await buildAssets(output, output), current);
+});
+
+test('nir905 calibration is opt-in via --nir-calibration and excluded from default production assets', async t => {
+  const dir = await scratch(t);
+  const defaultOut = join(dir, 'default'), optInOut = join(dir, 'optin');
+  const defaultManifest = await buildAssets(join(root, 'assets'), defaultOut);
+  assert.equal(defaultManifest.nir905Calibration, undefined);
+  const cleanMats = JSON.parse(await readFile(join(defaultOut, 'robots/wheel_leg/model/materials.json'), 'utf8'));
+  assert.equal(cleanMats.nir905CalibrationApplied, undefined);
+  assert.ok(Object.values(cleanMats.materials).every(entry => entry.nir905 === undefined));
+
+  const calPath = join(root, 'experiments/calibration/mid360-905nm/nir905-materials.json');
+  const optInManifest = await buildAssets(join(root, 'assets'), optInOut, calPath);
+  assert.equal(optInManifest.nir905Calibration?.sensorModel, 'livox_mid360_905nm');
+  const calMats = JSON.parse(await readFile(join(optInOut, 'robots/wheel_leg/model/materials.json'), 'utf8'));
+  assert.equal(calMats.nir905CalibrationApplied, true);
+  assert.ok(Object.values(calMats.materials).some(entry => entry.nir905 !== undefined));
 });
 
 test('embedded textures and mesh data round-trip through the native encoder and Meshopt', async t => {

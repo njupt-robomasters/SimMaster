@@ -3,8 +3,8 @@ import { MatchStage, type MatchSnapshot, type SimPerformanceStats } from '@/cont
 import { applyRefereeFrames } from '@/app/runtime/ScopeRefereeFrames';
 import { serialFrames } from '@/app/runtime/__tests__/scopeFrameFixtures';
 import { RefereeEngine2027 } from '@/sim/referee/RefereeEngine2027';
-import { deriveLiveRefereeValues } from '../liveRefereeValues';
-import { getSignalsForPacket, quantizeRefereeValues, SCOPE_PACKETS } from '../refereeSignalCatalog';
+import { deriveLiveRefereeValues } from '@/sim/diagnostics/liveRefereeValues';
+import { getSignalsForPacket, quantizeRefereeValues, SCOPE_PACKETS } from '@/sim/diagnostics/refereeSignalCatalog';
 
 const perfStats: SimPerformanceStats = {
   worldTimeScale: 1, localRobotTimeScale: 1, physicsStepMs: 1, physicsHz: 120,
@@ -136,5 +136,18 @@ describe('2027 direct scope projection', () => {
     expect(values.SyncTimeStamp).toBe(1_800_123_456_789_000);
     expect(values).not.toHaveProperty('buffer_energy');
     expect(values).not.toHaveProperty('data_cmd_id');
+  });
+
+  it('derives 0x0203 heading angle from ArenaCoordinateFrame (North +Y = 0 deg, East +X = 90 deg)', () => {
+    const snap = match();
+    const sample = (rawSample: Record<string, number>) =>
+      deriveLiveRefereeValues({
+        matchSnapshot: snap, selectedRobotId: 3, timeSec: 10, perfStats, mcuBoards: [], controlSource: 'direct', rawSample,
+      });
+    expect(sample({ gimbal_yaw_rad: 0 }).angle).toBeCloseTo(90, 6);
+    expect(sample({ gimbal_yaw_rad: Math.PI / 2 }).angle).toBeCloseTo(0, 6);
+    expect(sample({ gimbal_yaw_rad: Math.PI }).angle).toBeCloseTo(270, 6);
+    expect(sample({ gimbal_yaw_rad: -Math.PI / 2 }).angle).toBeCloseTo(180, 6);
+    expect(sample({ gimbal_yaw_rad: 0, angle: 42.5 }).angle).toBeCloseTo(42.5, 6);
   });
 });

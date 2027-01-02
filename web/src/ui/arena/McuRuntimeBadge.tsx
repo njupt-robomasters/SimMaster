@@ -1,7 +1,5 @@
-import type { McuBoardTelemetry } from '@/contracts';
 import { useI18n } from '@/i18n';
 import { useAppStore } from '@/store';
-import type { McuRuntimeTelemetry } from '@/store/types';
 import { SM_THEME } from './arenaTheme';
 
 export function getMcuRtfColor(rtf: number): string {
@@ -11,12 +9,14 @@ export function getMcuRtfColor(rtf: number): string {
 }
 
 /** Subscribe here so RTF, CPU and load changes leave the form and board controls untouched. */
-export function McuRuntimeBadge({ runtimeOverride, boardsOverride }: {
-  runtimeOverride?: McuRuntimeTelemetry;
-  boardsOverride?: readonly McuBoardTelemetry[];
-}) {
+export function McuRuntimeBadge() {
   const { t } = useI18n();
-  const runtime = useAppStore((s) => runtimeOverride ?? s.mcuRuntime);
+  const runtime = useAppStore((s) => s.mcuRuntime);
+  const runningBoardSpeed = useAppStore((s) => {
+    if (s.mcuRuntime.phase !== 'idle') return null;
+    const active = s.mcuBoards.find((board) => board.running);
+    return active ? active.simSpeedRatio : null;
+  });
   let rate = t('web.topChrome.mcuStarting');
   let color: string = SM_THEME.gold;
   if (runtime.phase === 'running') {
@@ -25,12 +25,9 @@ export function McuRuntimeBadge({ runtimeOverride, boardsOverride }: {
   } else if (runtime.phase === 'error') {
     rate = t('web.topChrome.mcuError');
     color = SM_THEME.red;
-  } else if (!runtimeOverride && boardsOverride) {
-    const active = boardsOverride.find((board) => board.running);
-    if (active) {
-      rate = `${active.simSpeedRatio.toFixed(2)}×`;
-      color = getMcuRtfColor(active.simSpeedRatio);
-    }
+  } else if (runningBoardSpeed !== null) {
+    rate = `${runningBoardSpeed.toFixed(2)}×`;
+    color = getMcuRtfColor(runningBoardSpeed);
   }
   const load = runtime.loadPct >= 0 ? t('globalTopChrome.LoadPct', runtime.loadPct) : t('globalTopChrome.LoadEmpty');
   const cpu = runtime.systemCpuPct >= 0 ? `CPU ${Math.round(runtime.systemCpuPct)}%` : 'CPU --';

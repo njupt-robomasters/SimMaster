@@ -1,5 +1,6 @@
 import { MatchStage } from '@/contracts';
 import type { RemoteRobotMotionTarget } from '@/sim/physics/KinematicFallbackWorld';
+import { defaultSeatProfile } from '@/sim/seatVehicles';
 import type { WebLocalSession } from '@/sim/WebLocalSession';
 import type { MatchTickMsg, WorldFrameMsg } from '../ProtoCodec';
 import type { NormalizedRemoteRobotPose } from '../RemoteRobotSyncAdapter';
@@ -112,7 +113,7 @@ export class RoomRobotSync {
 
   private trackProfile(robotId: number, fallback: string | undefined): void {
     const actual = this.session.getPhysicsBridge().getRobotState(robotId)?.profileId;
-    this.profiles.set(robotId, actual || fallback || 'wheel_leg');
+    this.profiles.set(robotId, actual || fallback || defaultSeatProfile(robotId));
   }
 
   private ensureRemoteRobotSynced(robotId: number, desiredProfileId: string | undefined): void {

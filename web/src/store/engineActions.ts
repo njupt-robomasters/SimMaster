@@ -1,12 +1,12 @@
-import { initialWebBackend } from '@/app/WebGpuRecovery';
 import {
+  createInitialDesktopHandoffState,
   DEFAULT_WEB_CAPABILITIES,
   type ControlLeaseState,
   type EngineCapabilities,
   type EngineWelcomePayload,
   type RenderBackendId,
 } from '@/contracts';
-import { createInitialDesktopHandoffState } from '@/app/desktopHandoff';
+import { initialWebBackend } from '@/platform/WebGpuRecovery';
 import { DEFAULT_MCU_RUNTIME, type DesktopHandoffState, type DesktopUpdateState } from './types';
 import type { AppStoreData, CreateActions } from './appState';
 import { INITIAL_LEASE, INITIAL_RENDER_STATUS } from './initialState';
@@ -95,6 +95,7 @@ export const createEngineActions: CreateActions<EngineActions> = (set) => ({
         sensorsStatus: welcome.sensors,
         mcuBoards: welcome.mcuBoards,
         desktopSystemUsername: normalizedSystemUser ?? s.desktopSystemUsername,
+        engineOsPlatform: welcome.osPlatform ?? null,
         isEngineConnecting: false,
       };
     }),
@@ -140,6 +141,7 @@ export const createEngineActions: CreateActions<EngineActions> = (set) => ({
         },
         sensorsPending: {},
         desktopSystemUsername: null,
+        engineOsPlatform: null,
       };
     }),
 });

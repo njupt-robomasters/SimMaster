@@ -18,7 +18,6 @@ let nextId = 0;
 const frames = new Map<number, FrameRequestCallback>();
 
 beforeEach(() => {
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.spyOn(performance, 'now').mockImplementation(() => now);
   vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
     frames.set(++nextId, callback);

@@ -11,7 +11,7 @@ import {
   type RenderStats,
   type RobotModelProgress,
 } from '@/contracts';
-import { ArenaSceneManager } from './ArenaSceneManager';
+import { ArenaSceneManager, type ArenaAssetSource } from './ArenaSceneManager';
 import { AssetModelLoader } from './AssetModelLoader';
 import { FramePresentation } from './FramePresentation';
 import { IndustrialCameraStreamer, type WebGpuOffscreenCaptureHandle } from './IndustrialCameraStreamer';
@@ -52,6 +52,7 @@ export class ThreeJsRenderBackend implements IRenderBackend {
   private readonly preferredBackend: 'three-webgpu' | 'three-webgl2';
   private readonly loader: AssetModelLoader;
   private readonly createRobotLoader: (profileId: string) => AssetModelLoader;
+  private readonly arenaAssetSource?: ArenaAssetSource;
   private readonly bootAssetsReady?: Promise<void>;
   private readonly bootVenue?: () => string;
   private readonly device = new ThreeDevice(message => this.deviceLost(message));
@@ -81,6 +82,7 @@ export class ThreeJsRenderBackend implements IRenderBackend {
   private disposed = false;
 
   constructor(options: ThreeJsRenderBackendOptions = {}) {
+    this.arenaAssetSource = options.arenaAssetSource;
     this.bootAssetsReady = options.bootAssetsReady;
     this.bootVenue = options.bootVenue;
     this.preferredBackend = options.preferredBackend ?? 'three-webgpu';
@@ -149,6 +151,7 @@ export class ThreeJsRenderBackend implements IRenderBackend {
       this.loader,
       this.device.isWebGpu,
       this.device.anisotropy,
+      this.arenaAssetSource,
     );
     this.robotManager = new RobotVisualRigManager(
       this.loader,

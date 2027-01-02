@@ -1,5 +1,4 @@
-import { MatchStage } from '@/contracts';
-import type { RoomAudioAnchor } from '@/net/sync/RoomAudioClock';
+import { MatchStage, type RoomAudioAnchor } from '@/contracts';
 import type { AudioManager, BgmTrackId, CueTrackId } from './AudioManager';
 
 /** Re-evaluate the cursor after asynchronous decoding, not at the time playCue was requested. */

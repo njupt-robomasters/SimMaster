@@ -120,9 +120,7 @@ export class IndustrialFrameEncoder {
             payload: new Uint8Array(img.data.buffer.slice(0)),
           });
         }
-      } catch {
-        // ignore readback failure
-      }
+      } catch { /* intentionally ignored: transient canvas readback failure drops single frame */ }
       return;
     }
 
@@ -272,9 +270,7 @@ export class IndustrialFrameEncoder {
         if (this.h264Encoder.state !== 'closed') {
           this.h264Encoder.close();
         }
-      } catch {
-        // ignore
-      }
+      } catch { /* intentionally ignored: VideoEncoder may already be closed */ }
       this.h264Encoder = null;
       this.h264ConfiguredKey = '';
     }

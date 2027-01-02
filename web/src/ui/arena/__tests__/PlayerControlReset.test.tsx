@@ -1,37 +1,32 @@
 // @vitest-environment jsdom
 import React, { act, useState } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
 import { clearUserPreferences, patchUserPreferences, readUserPreferences } from '@/app/UserPreferencesStore';
 import { MatchStage } from '@/contracts';
-import { I18nProvider } from '@/i18n';
 import { useAppStore } from '@/store';
+import { createUiTestRoot } from '@/test';
 import { PlayerSettingsPanelView, type OfficialHudUiPrefs } from '../PlayerSettingsPanelView';
 import { QuickSimPopover } from '../QuickSimPopover';
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+const { mount, unmount } = createUiTestRoot();
 let host: HTMLDivElement;
-let root: Root;
 
 beforeEach(() => {
-  host = document.body.appendChild(document.createElement('div'));
-  root = createRoot(host);
   clearUserPreferences();
   useAppStore.getState().resetStore();
   useAppStore.setState({ selectedRobotId: 3, selectedTeam: 'red', controlSource: 'direct', screen: 'arena' });
 });
 
-afterEach(() => {
-  act(() => root.unmount());
-  host.remove();
+afterEach(async () => {
+  await unmount();
   vi.restoreAllMocks();
   clearUserPreferences();
   useAppStore.getState().resetStore();
 });
 
 async function render(node: React.ReactNode) {
-  await act(async () => root.render(<I18nProvider language="zh-CN" loadDictionary={async () => ({})}>{node}</I18nProvider>));
+  host = await mount(node);
 }
 
 function clickButton(text: string) {
@@ -125,9 +120,10 @@ it('releases keyboard capture before restoring defaults', async () => {
 });
 
 it('resets local MCU energy settings with a remote host', async () => {
-  useAppStore.setState({ hostUid: 'other-player' });
-  const electrical = vi.spyOn(simMasterRuntime.engineBridge, 'setMcuElectricalConfig').mockImplementation(() => {});
-  await render(<QuickSimPopover onClose={vi.fn()} controlSourceOverride="mcu" />);
+  useAppStore.setState({ hostUid: 'other-player', controlSource: 'mcu' });
+  const electrical = vi.fn();
+  useAppStore.getState().registerCommands({ setMcuElectricalConfig: electrical });
+  await render(<QuickSimPopover onClose={vi.fn()} />);
   const energy = host.querySelector<HTMLFieldSetElement>('fieldset[data-sim-card="mcu-energy"]')!;
   const button = energy.querySelector('button')!;
   expect(host.querySelector('[data-hint-chip="firmware"]')).toBeNull();

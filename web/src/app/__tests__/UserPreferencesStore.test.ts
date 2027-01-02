@@ -5,12 +5,12 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   DEFAULT_RENDER_QUALITY,
-  MatchStage,
   NATIVE_KEY_BINDINGS,
   type MatchSnapshot,
   type PlayerIdentityRecord,
   type RoomDirectoryEntry,
 } from '@/contracts';
+import { makeSnapshot as baseMakeSnapshot, makeTestIdentity } from '@/test';
 import {
   USER_PREFERENCES_STORAGE_KEY,
   clearUserPreferences,
@@ -40,7 +40,7 @@ import { SupplyExchangeModals } from '@/ui/hud/overlays/SupplyExchangeModals';
 import { computeAnchoredPos } from '@/ui/hud/scoreboard/scoreboardHelpers';
 import { IdentityModal } from '@/ui/panels/IdentityModal';
 import { OscilloscopeOverlay } from '@/ui/panels/OscilloscopeOverlay';
-import { JoinPasswordModal } from '@/ui/panels/lobby/CreateRoomModal';
+import { JoinPasswordModal } from '@/ui/panels/lobby/JoinPasswordModal';
 import { LobbyRoomBrowserView } from '@/ui/panels/lobby/LobbyRoomBrowserView';
 import { SystemIdentityTab } from '@/ui/settings/SystemIdentityTab';
 
@@ -49,7 +49,6 @@ beforeEach(() => {
   return () => language.mockRestore();
 });
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 let hostEl: HTMLDivElement | null = null;
 let root: Root | null = null;
@@ -97,59 +96,19 @@ function setNativeValue(el: HTMLInputElement | HTMLSelectElement, value: string)
   });
 }
 
-function makeSnapshot(overrides: Partial<MatchSnapshot> = {}): MatchSnapshot {
-  return {
-    sequence: 1,
-    resetSequence: 1,
-    arenaId: 'rmuc2027_7v7',
-    stage: MatchStage.InProgress,
-    phaseRemainingSeconds: 300,
-    elapsedSeconds: 120,
-    redGold: 800,
+const makeSnapshot = (overrides: Partial<MatchSnapshot> = {}): MatchSnapshot =>
+  baseMakeSnapshot({
     blueGold: 600,
-    redBaseHp: 10000,
-    blueBaseHp: 10000,
-    redOutpostHp: 1000,
-    blueOutpostHp: 1000,
     redScore: 1,
-    blueScore: 0,
     redControl: 50,
     blueControl: 30,
     winnerTeam: 1,
     winReasonCode: 10,
     currentRound: 2,
-    totalRounds: 3,
-    robots: [],
-    territories: [],
-    rune: {
-      angleRad: 0,
-      direction: 1,
-      redStage: 0,
-      blueStage: 0,
-      redLitMask: 0,
-      blueLitMask: 0,
-      redRemainingSec: 0,
-      blueRemainingSec: 0,
-      isLarge: false,
-      isStopped: false,
-    },
-    customUiGraphics: [],
-    muzzleSpeedMps: 24,
     ...overrides,
-  };
-}
+  });
 
-const SAMPLE_IDENTITY: PlayerIdentityRecord = {
-  version: 1,
-  algorithm: 'Ed25519',
-  publicPlayerId: '4829-1034-7261',
-  displayName: 'PrefsPilot',
-  publicKeyB64: 'pub',
-  privateKeyB64: 'priv',
-  identityCode:
-    '-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIA==\n-----END PRIVATE KEY-----',
-  createdAtIso: '2026-12-25T00:00:00.000Z',
-};
+const SAMPLE_IDENTITY: PlayerIdentityRecord = makeTestIdentity({ displayName: 'PrefsPilot' });
 
 const LOCKED_ROOM: RoomDirectoryEntry = {
   protocolVersion: APP_VERSION,
@@ -436,8 +395,9 @@ describe('Task 1: Tier-2 UserPreferencesStore F5 Round-Trip & Safety', () => {
       mcuSupplyVoltageV: 22.8,
       mcuBatteryResistanceMOhm: 72,
     });
+    useAppStore.setState({ controlSource: 'direct' });
     const simDirectEl = mount(
-      React.createElement(QuickSimPopover, { onClose: () => {}, controlSourceOverride: 'direct' }),
+      React.createElement(QuickSimPopover, { onClose: () => {} }),
     );
     const directInputVals = Array.from(
       simDirectEl.querySelectorAll<HTMLInputElement>('input[type="text"]'),
@@ -446,8 +406,9 @@ describe('Task 1: Tier-2 UserPreferencesStore F5 Round-Trip & Safety', () => {
     expect(directInputVals).toContain('29.0');
     unmount();
 
+    useAppStore.setState({ controlSource: 'mcu' });
     const simMcuEl = mount(
-      React.createElement(QuickSimPopover, { onClose: () => {}, controlSourceOverride: 'mcu' }),
+      React.createElement(QuickSimPopover, { onClose: () => {} }),
     );
     const mcuInputVals = Array.from(
       simMcuEl.querySelectorAll<HTMLInputElement>('input[type="text"]'),
@@ -491,8 +452,9 @@ describe('Task 1: Tier-2 UserPreferencesStore F5 Round-Trip & Safety', () => {
     expect(hydrated.directControlSpinAccelRadS2).toBe(100.0);
 
     // Fresh load in QuickSimPopover displays default values
+    useAppStore.setState({ controlSource: 'direct' });
     const freshEl = mount(
-      React.createElement(QuickSimPopover, { onClose: () => {}, controlSourceOverride: 'direct' }),
+      React.createElement(QuickSimPopover, { onClose: () => {} }),
     );
     const freshDriveCard = freshEl.querySelector('[data-sim-card="drive"]')!;
     const freshVals = Array.from(
@@ -514,7 +476,6 @@ describe('Task 1: Tier-2 UserPreferencesStore F5 Round-Trip & Safety', () => {
     const customEl = mount(
       React.createElement(QuickSimPopover, {
         onClose: () => {},
-        controlSourceOverride: 'direct',
         onDirectParamsChange,
       }),
     );

@@ -3,7 +3,6 @@ import {
   type EngineCapabilities, type RenderQualityConfig, type VenueId,
 } from '@/contracts';
 import { offlineLogger } from '@/logging';
-import { useAppStore } from '@/store';
 import { clamp } from '../math3d';
 import { PhysicsBridge, type PhysicsBridgeOptions, type PhysicsErrorInfo } from '../physics/PhysicsBridge';
 import type { RemoteRobotMotionTarget } from '../physics/KinematicFallbackWorld';
@@ -13,8 +12,8 @@ import type { SessionControlProviders } from './SessionDrive';
 /** Physical assets and explicit test substitutes use the same options as the bridge. */
 export interface WebLocalSessionOptions extends Omit<PhysicsBridgeOptions, 'assetUrlResolver'> {
   controlProviders?: Partial<SessionControlProviders>;
-  /** Errors always reach the log and callback. Reporting to the UI defaults to the Worker setting. */
-  reportPhysicsErrorsToStore?: boolean;
+  /** Optional host hook notified whenever the active physics Worker error is set or cleared. */
+  onPhysicsErrorChange?: (error: PhysicsErrorInfo | null) => void;
   autoRunLoop?: boolean;
   // Synchronous t=0 setup before the first asynchronous startArena.
   initialArenaId?: ArenaId;
@@ -38,14 +37,17 @@ export interface StepFrameOptions {
 export class SessionRuntime {
   readonly physics: PhysicsBridge;
   readonly useWorker: boolean;
-  private readonly reportToStore: boolean;
+  private readonly onPhysicsErrorChange?: (error: PhysicsErrorInfo | null) => void;
   private lastError: PhysicsErrorInfo | null = null;
   private rafHandle: number | null = null;
 
   constructor(options: WebLocalSessionOptions, currentArena: () => ArenaId) {
-    const { assetBaseUrl, allowKinematicFallback, workerFactory, fetchImpl, onPhysicsError, onUnfoldBlocked } = options;
+    const {
+      assetBaseUrl, allowKinematicFallback, workerFactory, fetchImpl,
+      onPhysicsError, onPhysicsErrorChange, onUnfoldBlocked,
+    } = options;
     this.useWorker = options.enableWasmWorker ?? true;
-    this.reportToStore = options.reportPhysicsErrorsToStore ?? this.useWorker;
+    this.onPhysicsErrorChange = onPhysicsErrorChange;
     this.physics = new PhysicsBridge({
       assetBaseUrl, allowKinematicFallback, workerFactory, fetchImpl, onUnfoldBlocked,
       enableWasmWorker: this.useWorker,
@@ -70,15 +72,10 @@ export class SessionRuntime {
   }
 
   private publishError(): void {
-    if (!this.reportToStore) return;
-    const error = this.lastError;
+    if (!this.onPhysicsErrorChange) return;
     try {
-      const store = useAppStore.getState();
-      store.setPhysicsError(error?.userMessage ?? null);
-      if (error) store.pushToast('error', error.userMessage, 10000);
-    } catch {
-      // A headless store failure must not hide the original Worker error from its callback.
-    }
+      this.onPhysicsErrorChange(this.lastError);
+    } catch { /* intentionally ignored: UI reporter error must not hide original Worker error */ }
   }
 
   start(step: (dt: number) => void): void {

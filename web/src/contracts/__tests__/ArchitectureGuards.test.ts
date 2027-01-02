@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -47,7 +48,7 @@ function walkFiles(
 }
 
 function isTestFilePath(relPath: string): boolean {
-  return /(^|\/)__tests__\//.test(relPath) || /\.(test|spec)\.[cm]?[jt]sx?$/.test(relPath);
+  return /(^|\/)(?:__tests__|test)\//.test(relPath) || /\.(test|spec)\.[cm]?[jt]sx?$/.test(relPath);
 }
 
 function extractModuleSpecifiers(source: string): string[] {
@@ -166,4 +167,17 @@ describe('Architecture Anti-Rot Guards', () => {
 
     expect(violations).toEqual([]);
   });
+
+  it('Guard 6: strict cross-domain DAG across web/src/ with zero domain cycles or reverse layering edges', () => {
+    const dagModulePath = path.join(REPO_ROOT, 'scripts', 'check-web-dag.mjs');
+    const output = execFileSync(process.execPath, [dagModulePath], {
+      cwd: REPO_ROOT,
+      encoding: 'utf8',
+      stdio: 'pipe',
+    });
+    const match = output.match(/\[web-dag\] OK:\s+(\d+) files across (\d+) domains/);
+    expect(match).not.toBeNull();
+    expect(Number(match?.[1])).toBeGreaterThan(100);
+    expect(output).toContain('0 runtime SCCs, 0 all-edge SCCs, 0 forbidden edges.');
+  }, 30_000);
 });

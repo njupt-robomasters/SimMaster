@@ -15,7 +15,7 @@
  *   44      Control lease takeover banner (fixed, always visible & clear of top chrome buttons)
  *   45      Arena auxiliary & supply modals (`BigMapOverlay`, `SupplyExchangeModals`, `Tab`/`~`/`F12`)
  *   48      Top-bar popovers (`GlobalTopChromeView` open `QuickSim`/`QuickGraphics`, `HudRoomPanel` popover)
- *   50      Blocking modals & fullscreen pages (`PlayerSettingsPanelView`, `SettingsOverlay`, `CreateRoomModal`, `SplashView`)
+ *   50      Blocking modals & fullscreen pages (`PlayerSettingsPanelView`, `SettingsOverlay`, `JoinPasswordModal`, `SplashView`)
  *   60      Non-blocking asset / render progress overlays
  *   65      Mobile fullscreen drawers (`HandheldFrame`) & ray-tracing startup progress
  *   70      `IdentityModal` (above Settings & Handheld drawers)

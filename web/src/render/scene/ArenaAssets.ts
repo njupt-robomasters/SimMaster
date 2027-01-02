@@ -109,7 +109,6 @@ export class ArenaAssets {
     const propsXmlPath = `${arenaDir}/physics/props.xml`;
     const floorPrintJsonPath = `${arenaDir}/floor-print.json`;
     const floorPrintPngPath = `${arenaDir}/floor-print.png`;
-    const floorPrintWebpPath = `${arenaDir}/floor-print.webp`;
     const venuePath = venueId ? this.venueModelPath(venueId) : '';
 
     const cachedFloorPrint = this.floorPrints.touch(arenaDir);
@@ -117,7 +116,7 @@ export class ArenaAssets {
       !cachedFloorPrint &&
       this.assetManifestPaths !== null &&
       this.hasAssetFile(floorPrintJsonPath) &&
-      (this.hasAssetFile(floorPrintPngPath) || this.hasAssetFile(floorPrintWebpPath));
+      this.hasAssetFile(floorPrintPngPath);
     const canPreloadProps =
       this.assetManifestPaths !== null && this.hasAssetFile(propsXmlPath);
 
@@ -160,7 +159,7 @@ export class ArenaAssets {
         return null;
       }), venuePath) : Promise.resolve(null),
       canPreloadFloorPrintTex
-        ? track(this.floorPrints.loadTexture(arenaDir), this.hasAssetFile(floorPrintPngPath) ? floorPrintPngPath : floorPrintWebpPath)
+        ? track(this.floorPrints.loadTexture(arenaDir), floorPrintPngPath)
         : Promise.resolve(null),
       canPreloadProps ? track(this.loadPropGlbs(arenaDir), createLanguageTranslator()('web.renderProgress.propModels')) : Promise.resolve(null),
       canPreloadProps ? track(this.loadPropTextures(arenaDir), createLanguageTranslator()('web.renderProgress.propTextures')) : Promise.resolve(null),

@@ -1,11 +1,9 @@
 import { memo } from 'react';
 import { Activity, Crosshair, X } from 'lucide-react';
-import type { ControlSource, EngineCapabilities, McuBoardTelemetry } from '@/contracts';
 import { useI18n } from '@/i18n';
 import { useMobileArena } from '@/mobileArena';
 import type { RobotParameters } from '@/sim/types';
 import { useAppStore } from '@/store';
-import type { McuRuntimeTelemetry } from '@/store/types';
 import { DesktopClientHoverTip } from '@/ui/common/DesktopClientHoverTip';
 import { robotZipDrop } from '@/ui/common/robotZipDrop';
 import { AlgorithmPeripheralsSection } from './AlgorithmPeripheralsSection';
@@ -26,11 +24,6 @@ export interface QuickSimPopoverProps {
   onOpenPlayerSettings?: () => void;
   onRobotAction?: (action: 'upright-robot') => void;
   onDirectParamsChange?: (patch: Partial<RobotParameters>) => void;
-  profileIdOverride?: string;
-  controlSourceOverride?: ControlSource;
-  mcuRuntimeOverride?: McuRuntimeTelemetry;
-  mcuBoardsOverride?: McuBoardTelemetry[];
-  capabilitiesOverride?: Partial<EngineCapabilities>;
   maxHeightPx?: number;
   className?: string;
 }
@@ -162,20 +155,15 @@ function DesktopRobotPopover({
   onClose,
   onRobotAction,
   onDirectParamsChange,
-  profileIdOverride,
-  controlSourceOverride,
-  mcuRuntimeOverride,
-  mcuBoardsOverride,
-  capabilitiesOverride,
   maxHeightPx,
   className = '',
 }: QuickSimPopoverProps) {
   const { t } = useI18n();
   const importRobotZip = useAppStore((s) => s.commands.importRobotZip);
   const pushToast = useAppStore((s) => s.pushToast);
-  const mode = useControlMode(controlSourceOverride, capabilitiesOverride, profileIdOverride);
+  const mode = useControlMode();
   const { controlSource, capabilities, handleWakeup, handleDownload } = mode;
-  const profile = useRobotProfile(controlSource, profileIdOverride);
+  const profile = useRobotProfile(controlSource);
   const { activeRobot, selectedProfileId, selectedRobotId, isLoggedInRobot } = profile;
   const capture = useKeyCapture(activeRobot);
   const sensors = useSensorBridge(controlSource === 'mcu' && capabilities.canBridgeWslSensors);
@@ -196,9 +184,7 @@ function DesktopRobotPopover({
       <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-[#253852]">
         <span className="text-[13px] font-bold text-[#F1F6FC] whitespace-nowrap">{t('globalTopChrome.RobotControls')}</span>
         <div className="flex items-center gap-2 min-w-0">
-          {controlSource === 'mcu' && (
-            <McuRuntimeBadge runtimeOverride={mcuRuntimeOverride} boardsOverride={mcuBoardsOverride} />
-          )}
+          {controlSource === 'mcu' && <McuRuntimeBadge />}
           <button type="button" onClick={onClose} className="p-0.5 text-[#95ABC6] hover:text-white cursor-pointer shrink-0" data-quick-sim-close aria-label={t('globalTopChrome.CloseRobotControls')}>
             <X className="w-3.5 h-3.5" />
           </button>
@@ -222,8 +208,6 @@ function DesktopRobotPopover({
             <McuBoardList
               selectedProfileId={selectedProfileId}
               canUseOpenOcd={capabilities.canUseOpenOcd}
-              mcuRuntimeOverride={mcuRuntimeOverride}
-              mcuBoardsOverride={mcuBoardsOverride}
             />
           )}
         </section>

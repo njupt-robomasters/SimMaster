@@ -1,8 +1,31 @@
-import { type Vec3Tuple } from '@/contracts';
+import type {
+  ControlLeaseState,
+  EngineCapabilities,
+  EngineHostMode,
+  SensorsBridgeStatus,
+  Vec3Tuple,
+} from '@/contracts';
 import type { LocalEngineClient } from '@/net';
 import type { RobotParameters } from '@/sim/types';
 import type { DesktopUpdateState } from '@/store/types';
 import { platformShellAdapter, type PlatformShellAdapter } from '../PlatformShellAdapter';
+
+export interface EngineWelcomeContext {
+  readonly capabilities: EngineCapabilities;
+  readonly lease: ControlLeaseState;
+  readonly hostMode: EngineHostMode;
+  readonly sensors?: SensorsBridgeStatus;
+  readonly protocolRegistered?: boolean;
+  readonly connectedPort: number | null;
+}
+
+/** Uniform lifecycle contract implemented by every LocalEngineBridge sub-service. */
+export interface EngineServiceLifecycle {
+  onConnected?(welcome: EngineWelcomeContext): void;
+  onDisconnected?(wasPreviouslyConnected: boolean): void;
+  onControlGained?(capabilities: EngineCapabilities): void;
+  dispose?(): void;
+}
 
 const HANDOFF_DETECT_TIMEOUT_MS = 6000;
 export type EmbeddedEndpoint = { port?: number; ready?: boolean; running?: boolean; token?: string };

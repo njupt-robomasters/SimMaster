@@ -1,4 +1,4 @@
-import type { EngineCapabilities, QualityPreset, RenderBackendId, RenderQualityConfig, RenderStats, VenueId } from '@/contracts';
+import type { QualityPreset, RenderBackendId, RenderQualityConfig, VenueId } from '@/contracts';
 import { resolveNativeLighting } from '@/contracts/RenderProtocol';
 import { retryWebGpu, webGpuRecoveryMessageKey } from '@/app/WebGpuRecovery';
 import { useI18n } from '@/i18n';
@@ -13,16 +13,10 @@ import { NativeGpuControls, WebGpuControls } from '../GraphicsGpuControls';
 import { NativeSegmentedSelector, SM_THEME, TacticalToggleSwitch } from '../arenaTheme';
 import { CapabilitySegmentedBar, GRAPHICS_SECTION_TITLE_CLASS, PresetSelector } from './GraphicsSelectors';
 
-export function useRenderBackend(
-  activeRenderBackendIdOverride?: RenderBackendId,
-  capabilitiesOverride?: Partial<EngineCapabilities>,
-) {
+export function useRenderBackend() {
   const { t, language } = useI18n();
-  const activeRenderBackendId = useAppStore((s) => activeRenderBackendIdOverride ?? s.activeRenderBackendId);
-  const storeCapabilities = useAppStore((s) => s.capabilities);
-  const capabilities = capabilitiesOverride
-    ? { ...storeCapabilities, ...capabilitiesOverride }
-    : storeCapabilities;
+  const activeRenderBackendId = useAppStore((s) => s.activeRenderBackendId);
+  const capabilities = useAppStore((s) => s.capabilities);
   const commands = useAppStore((s) => s.commands);
   const pushToast = useAppStore((s) => s.pushToast);
   const setActiveRenderBackendId = useAppStore((s) => s.requestRenderBackendSwitch);
@@ -50,10 +44,9 @@ export function useRenderBackend(
 
 type Backend = ReturnType<typeof useRenderBackend>;
 
-export function BackendSettings({ backend, renderStatsOverride, maxFps, handheld }: {
+export function BackendSettings({ backend, maxFps, handheld }: {
   handheld?: boolean;
   backend: Backend;
-  renderStatsOverride?: RenderStats;
   maxFps: number;
 }) {
   const { t } = useI18n();
@@ -100,7 +93,7 @@ export function BackendSettings({ backend, renderStatsOverride, maxFps, handheld
           {t(recoveryKey)}
         </div>
       )}
-      {isNativeRenderActive ? <NativeGpuControls /> : <WebGpuControls stats={renderStatsOverride} />}
+      {isNativeRenderActive ? <NativeGpuControls /> : <WebGpuControls />}
 
       <div className="space-y-1">
         <div className={GRAPHICS_SECTION_TITLE_CLASS}>{t('web.graphics.fpsLimit')}</div>

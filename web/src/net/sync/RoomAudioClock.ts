@@ -1,13 +1,8 @@
 import { HOST_LOST_MS } from '../netConstants';
-import { MatchStage } from '@/contracts';
+import { MatchStage, type RoomAudioAnchor } from '@/contracts';
 import type { MatchTickMsg, RoomMetaMsg } from '../ProtoCodec';
 
-/** Stable for one logical playback segment. The cursor advances without the render loop. */
-export interface RoomAudioAnchor {
-  stage: MatchStage;
-  paused: boolean;
-  positionMs(): number;
-}
+export type { RoomAudioAnchor };
 
 function phaseOf(tick: MatchTickMsg): MatchStage {
   const phase = tick.stage === MatchStage.Paused ? tick.pausedFromPhase : tick.stage;

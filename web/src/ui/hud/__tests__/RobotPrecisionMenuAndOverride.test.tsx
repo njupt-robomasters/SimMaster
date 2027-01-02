@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import '@/test/dom';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -17,7 +18,6 @@ beforeEach(() => {
   return () => language.mockRestore();
 });
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const TEST_RENDER_STATS: RenderStats = {
   backendId: 'three-webgpu',
@@ -87,7 +87,7 @@ describe('RobotPrecisionRefereeMenu & Custom Performance Override HUD Hiding', (
     open(3);
     expect(el.querySelectorAll('[data-param-input]')).toHaveLength(5);
     expect(el.querySelectorAll('[data-level-btn]')).toHaveLength(10);
-    expect(el.querySelector('[data-member-action], [data-action="yellow-card"], [data-action="teleport_spawn"]')).toBeNull();
+    expect(el.querySelector('[data-member-action], [data-action="yellow-card"], [data-action="teleport-spawn"]')).toBeNull();
     act(() => el.querySelector<HTMLButtonElement>('[data-action="upright-robot"]')!.click());
     expect(action).toHaveBeenCalledExactlyOnceWith('upright-robot', 3);
     ref.startMatch();
@@ -210,7 +210,7 @@ describe('RobotPrecisionRefereeMenu & Custom Performance Override HUD Hiding', (
     expect(unlimited.textContent).toMatch(/^(最高|Max)$/);
     act(() => unlimited.click());
     expect(field.value).toBe('65535');
-    expect(action).toHaveBeenCalledExactlyOnceWith('set_power_limit', 3, 65535);
+    expect(action).toHaveBeenCalledExactlyOnceWith('set-power-limit', 3, 65535);
   });
 
   it('renders 5 direct numeric inputs with ZERO ± buttons, commits exact values via Enter / apply button without duplicate calls, and syncs live values', () => {
@@ -272,7 +272,7 @@ describe('RobotPrecisionRefereeMenu & Custom Performance Override HUD Hiding', (
       heatInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     });
     expect(onRefereeAction).toHaveBeenCalledTimes(1);
-    expect(onRefereeAction).toHaveBeenLastCalledWith('set_heat_limit', 3, 360);
+    expect(onRefereeAction).toHaveBeenLastCalledWith('set-heat-limit', 3, 360);
 
     // Re-render menu with updated snapshot -> Lv.X badge hidden, 自定义参数 shown, all 10 level buttons enabled
     act(() => {
@@ -297,7 +297,7 @@ describe('RobotPrecisionRefereeMenu & Custom Performance Override HUD Hiding', (
       coolApplyBtn.click();
     });
     expect(onRefereeAction).toHaveBeenCalledTimes(2);
-    expect(onRefereeAction).toHaveBeenLastCalledWith('set_cooling_rate', 3, 75);
+    expect(onRefereeAction).toHaveBeenLastCalledWith('set-cooling-rate', 3, 75);
 
     // Direct input into 血量上限, 当前血量, 底盘功率
     act(() => {
@@ -322,16 +322,16 @@ describe('RobotPrecisionRefereeMenu & Custom Performance Override HUD Hiding', (
       root!.render(renderMenu());
     });
 
-    expect(onRefereeAction).toHaveBeenCalledWith('set_max_hp', 3, 600);
-    expect(onRefereeAction).toHaveBeenCalledWith('set_hp', 3, 450);
-    expect(onRefereeAction).toHaveBeenCalledWith('set_power_limit', 3, 150);
+    expect(onRefereeAction).toHaveBeenCalledWith('set-max-hp', 3, 600);
+    expect(onRefereeAction).toHaveBeenCalledWith('set-hp', 3, 450);
+    expect(onRefereeAction).toHaveBeenCalledWith('set-power-limit', 3, 150);
     expect(maxHpInput.value).toBe('600');
     expect(hpInput.value).toBe('450');
     expect(powerInput.value).toBe('150');
     expect(heatInput.value).toBe('360');
     expect(coolInput.value).toBe('75');
 
-    expect(container.querySelector('[data-action="reset_robot"]')).toBeNull();
+    expect(container.querySelector('[data-action="reset-robot"]')).toBeNull();
     act(() => levelBtns[0].click());
     act(() => {
       root!.render(renderMenu());

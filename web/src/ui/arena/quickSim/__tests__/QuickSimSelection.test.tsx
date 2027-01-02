@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 import { act } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
 import {
@@ -8,38 +7,26 @@ import {
   readUserPreferences,
   resolveHydratedRobotActionKeyBindings,
 } from '@/app/UserPreferencesStore';
-import { I18nProvider } from '@/i18n';
 import { useAppStore } from '@/store';
+import { createUiTestRoot } from '@/test';
 import { ControlHintStrip } from '@/ui/common/ControlHintStrip';
 import { QuickSimPopover, type QuickSimPopoverProps } from '../../QuickSimPopover';
 
-const loadDictionary = async () => ({});
 const store = useAppStore.getState;
+const { mount, unmount } = createUiTestRoot();
 let host: HTMLDivElement;
-let root: Root;
 
 async function render(props: Partial<QuickSimPopoverProps> = {}) {
-  await act(async () => {
-    root.render(
-      <I18nProvider language="zh-CN" loadDictionary={loadDictionary}>
-        <QuickSimPopover onClose={vi.fn()} {...props} />
-      </I18nProvider>,
-    );
-  });
+  host = await mount(<QuickSimPopover onClose={vi.fn()} {...props} />);
 }
 
 beforeEach(() => {
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   clearUserPreferences();
   store().resetStore();
-  host = document.createElement('div');
-  document.body.appendChild(host);
-  root = createRoot(host);
 });
 
-afterEach(() => {
-  act(() => root.unmount());
-  host.remove();
+afterEach(async () => {
+  await unmount();
   clearUserPreferences();
   store().resetStore();
   vi.restoreAllMocks();
@@ -70,7 +57,7 @@ describe('QuickSim selection and capture', () => {
     expect(press('Escape')).toBe(true);
     expect(host.querySelector('[data-keybind-capturing]')).toBeNull();
     click(forward);
-    act(() => root.render(null));
+    await mount(null, null);
     expect(press('KeyF')).toBe(false);
     expect(syncKeyBindings).toHaveBeenCalledTimes(1);
   });
@@ -94,7 +81,8 @@ describe('QuickSim selection and capture', () => {
   });
 
   it('discards an ELF picked for a different profile, even when the board id matches', async () => {
-    const loadFirmware = vi.spyOn(simMasterRuntime.engineBridge, 'loadMcuFirmware').mockResolvedValue(null);
+    const loadFirmware = vi.fn().mockResolvedValue(null);
+    store().registerCommands({ loadMcuFirmware: loadFirmware });
     store().setMcuRuntime({ phase: 'running' });
     store().setMcuBoards([{
       boardId: 'controller', boardName: 'Controller', role: 'C_BOARD', running: true,
@@ -102,29 +90,37 @@ describe('QuickSim selection and capture', () => {
       canTxRateHz: 0, canRxRateHz: 0, uartTxBytes: 0, uartRxBytes: 0, faultText: null,
     }]);
     const [current, next] = store().robotCatalog;
-    await render({ controlSourceOverride: 'mcu', profileIdOverride: current.profileId });
+    useAppStore.setState({ controlSource: 'mcu', selectedProfileId: current.profileId });
+    await render();
     const picker = host.querySelector<HTMLInputElement>('input[type=file]')!;
     vi.spyOn(picker, 'click').mockImplementation(() => {});
     const path = '/tmp/test build/control.elf';
-    const file = Object.assign(new File([], 'control.elf'), { path });
-    Object.defineProperty(picker, 'files', { value: [file] });
-    click('[data-mcu-flash-btn]');
-    click('[data-mcu-pick-elf-btn]');
-    await render({ controlSourceOverride: 'mcu', profileIdOverride: next.profileId });
-    expect(host.querySelector('[data-mcu-flash-panel]')).toBeNull();
-    click('[data-mcu-flash-btn]');
-    const finishPick = async () => act(async () => {
-      picker.dispatchEvent(new Event('change', { bubbles: true }));
-    });
-    await finishPick();
-    expect(loadFirmware).not.toHaveBeenCalled();
-    click('[data-mcu-pick-elf-btn]');
-    await finishPick();
-    expect(loadFirmware).toHaveBeenCalledExactlyOnceWith(next.profileId, 'controller', path);
+    const file = new File([], 'control.elf');
+    const prevDesktop = window.simmasterDesktop;
+    window.simmasterDesktop = { ...prevDesktop, getPathForFile: (picked) => (picked === file ? path : '') };
+    try {
+      Object.defineProperty(picker, 'files', { value: [file] });
+      click('[data-mcu-flash-btn]');
+      click('[data-mcu-pick-elf-btn]');
+      act(() => useAppStore.setState({ selectedProfileId: next.profileId }));
+      expect(host.querySelector('[data-mcu-flash-panel]')).toBeNull();
+      click('[data-mcu-flash-btn]');
+      const finishPick = async () => act(async () => {
+        picker.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      await finishPick();
+      expect(loadFirmware).not.toHaveBeenCalled();
+      click('[data-mcu-pick-elf-btn]');
+      await finishPick();
+      expect(loadFirmware).toHaveBeenCalledExactlyOnceWith(next.profileId, 'controller', path);
+    } finally {
+      window.simmasterDesktop = prevDesktop;
+    }
   });
 
   it('dynamically renders per-robot controllerActions in QuickKeyBindings & ControlHintStrip and persists per-(profileId, actionId) rebinds', async () => {
-    await render({ profileIdOverride: 'wheel_leg' });
+    useAppStore.setState({ selectedProfileId: 'wheel_leg' });
+    await render();
     // wheel_leg renders jump, leg_low, leg_mid, leg_high from local/controller.js
     expect(host.querySelector('[data-robot-action-keybinds="wheel_leg"]')).not.toBeNull();
     expect(host.querySelector('[data-robot-action-keybind="jump"]')?.textContent).toBe('E');
@@ -156,7 +152,7 @@ describe('QuickSim selection and capture', () => {
     });
 
     // Switching to tunnel_sentry renders fold/unfold dynamically without touching wheel_leg overrides
-    await render({ profileIdOverride: 'tunnel_sentry' });
+    act(() => useAppStore.setState({ selectedProfileId: 'tunnel_sentry' }));
     expect(host.querySelector('[data-robot-action-keybinds="tunnel_sentry"]')).not.toBeNull();
     expect(host.querySelector('[data-robot-action-keybind="fold"]')?.textContent).toBe('E');
     expect(host.querySelector('[data-robot-action-keybind="unfold"]')?.textContent).toBe('Q');
@@ -164,13 +160,7 @@ describe('QuickSim selection and capture', () => {
 
     // ControlHintStrip reflects active robot's dynamic actions + custom key override
     useAppStore.setState({ selectedProfileId: 'wheel_leg' });
-    await act(async () => {
-      root.render(
-        <I18nProvider language="zh-CN" loadDictionary={loadDictionary}>
-          <ControlHintStrip context="arena" cameraMode={1} isSpectator={false} />
-        </I18nProvider>,
-      );
-    });
+    await mount(<ControlHintStrip context="arena" cameraMode={1} isSpectator={false} />);
     const jumpHint = host.querySelector('[data-hint-chip="action-jump"]');
     expect(jumpHint?.textContent).toContain('Space');
     expect(jumpHint?.textContent).toContain('跳跃');
@@ -182,7 +172,8 @@ describe('QuickSim selection and capture', () => {
       profileId: 'bare_body',
       controllerActions: [],
     });
-    await render({ profileIdOverride: 'bare_body' });
+    useAppStore.setState({ selectedProfileId: 'bare_body' });
+    await render();
     expect(host.querySelector('[data-robot-action-keybinds]')).toBeNull();
   });
 });

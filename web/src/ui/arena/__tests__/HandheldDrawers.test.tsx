@@ -114,7 +114,8 @@ describe('phone drawer interaction', () => {
 
   it('opens a full-size portal from phone menus and returns to normal desktop popovers on resize', async () => {
     store().setScreen('menu');
-    const host = await mount(<GlobalTopChromeView showRobotPill={false} controlSourceOverride="mcu" />);
+    useAppStore.setState({ controlSource: 'mcu' });
+    const host = await mount(<GlobalTopChromeView showRobotPill={false} />);
     expect(find('[data-handheld-chrome]')).toBeTruthy();
     expect(find('[data-mcu-rtf-badge]')).toBeNull();
     await click(find('[data-top-chrome-fps]'));
@@ -139,9 +140,9 @@ describe('phone drawer interaction', () => {
     const switchPlayerRobot = vi.fn();
     const change = vi.fn();
     const [current, next] = store().robotCatalog;
-    useAppStore.setState({ selectedTeam: 'red', selectedRobotId: 3, selectedProfileId: current.profileId });
+    useAppStore.setState({ selectedTeam: 'red', selectedRobotId: 3, selectedProfileId: current.profileId, controlSource: 'mcu' });
     store().registerCommands({ switchPlayerRobot });
-    await mount(<QuickSimPopover controlSourceOverride="mcu" onClose={close}
+    await mount(<QuickSimPopover onClose={close}
       onDirectParamsChange={change} onOpenPlayerSettings={seats} />);
     const root = find('[data-handheld-drawer="robot"]')!;
     expect(root.textContent).not.toMatch(/MCU|HIL|VT13|串口|示波器|固件|外设/i);

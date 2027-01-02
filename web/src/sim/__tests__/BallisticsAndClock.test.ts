@@ -1,7 +1,7 @@
 import { ARMOR_HIT_AREA } from '@/contracts/Armor';
 import { describe, expect, it } from 'vitest';
 import { formatReticleTelemetry } from '@/ui/hud/HeatReticleCanvas';
-import { deriveLiveRefereeValues } from '@/ui/panels/oscilloscope/refereeSignalCatalog';
+import { deriveLiveRefereeValues } from '@/sim/diagnostics/refereeSignalCatalog';
 import {
   BallisticsEngine,
   buildBaseTarget,

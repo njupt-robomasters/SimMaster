@@ -1,5 +1,5 @@
 import type { CameraMode } from '@/contracts';
-import type { BootRestoreDecision } from '@/app/SessionPersistence';
+import type { BootRestoreDecision } from '@/contracts/SessionPersistenceTypes';
 import { logUserAction } from '@/logging';
 import {
   LANGUAGE_STORAGE_KEY,
@@ -171,9 +171,7 @@ export const createNavigationActions: CreateActions<NavigationActions> = (set, g
     if (typeof window !== 'undefined') {
       try {
         window.localStorage.setItem(LANGUAGE_STORAGE_KEY, language);
-      } catch {
-        // Ignore storage errors
-      }
+      } catch { /* intentionally ignored: storage errors */ }
     }
     if (typeof document !== 'undefined') {
       document.documentElement.lang = resolveLanguagePreference(language);

@@ -1,11 +1,11 @@
 import type { CameraMode } from '@/contracts';
 import { isCameraModeAllowed } from '@/contracts/CameraPermissions';
 import { createLanguageTranslator } from '@/i18n';
-import { logUserAction } from '@/logging';
+import { logUserAction, offlineLogger } from '@/logging';
 import { isRobotSeatAvailableInArena } from '@/net/sync/ArenaMapCodec';
 import { supportsRobotMcu, useAppStore } from '@/store';
 import type { AppCommandBus } from '@/store/types';
-import type { RuntimeCommandRegistrarDeps, StartSoloCommandParams } from '../RuntimeCommandRegistrar';
+import type { RuntimeCommandRegistrarDeps, EnterArenaParams } from '../RuntimeCommandRegistrar';
 import { publishHostMatchTickNow } from './RefereeCommands';
 import { formatSeatRejectReasonZh } from './RoomView';
 
@@ -24,7 +24,7 @@ export function buildSessionCommands(
     publishHostMatchTickNow(deps);
   };
 
-  function changeSeat(robotId: number, source?: StartSoloCommandParams['controlSource'], vehicle?: string) {
+  function changeSeat(robotId: number, source?: EnterArenaParams['controlSource'], vehicle?: string) {
     return runSerializedSeatSwitch(async () => {
       const state = useAppStore.getState();
       const room = deps.multiplayer.getSnapshot();
@@ -129,8 +129,10 @@ export function buildSessionCommands(
         });
         try {
           await deps.multiplayer.leaveRoom();
-        } catch {
-          // Ensure returning to menu never stalls on transport cleanup errors
+        } catch (err) {
+          offlineLogger.warn('room.leave', 'Multiplayer leaveRoom failed during leaveToMenu', {
+            error: err instanceof Error ? err.message : String(err),
+          });
         }
         useAppStore.getState().setCurrentRoom(null);
       }

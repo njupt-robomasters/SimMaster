@@ -1,4 +1,4 @@
-import { MatchStage, type SensorsBridgeStatus } from '@/contracts';
+import { MatchStage } from '@/contracts';
 import { useI18n } from '@/i18n';
 import { useAppStore } from '@/store';
 
@@ -6,12 +6,9 @@ function StatusDot({ online }: { online: boolean }) {
   return <span className="h-[7px] w-[7px] rounded-full" style={{ backgroundColor: online ? '#36D97C' : '#C84048' }} />;
 }
 
-export function TransmissionBar({ loggedIn, sensorsStatusOverride }: {
-  loggedIn: boolean;
-  sensorsStatusOverride?: SensorsBridgeStatus;
-}) {
+export function TransmissionBar({ loggedIn }: { loggedIn: boolean }) {
   const { t } = useI18n();
-  const sensorsStatus = useAppStore((s) => sensorsStatusOverride ?? s.sensorsStatus);
+  const sensorsStatus = useAppStore((s) => s.sensorsStatus);
   const connected = useAppStore((s) => s.capabilities.localEngineConnected);
   const stage = useAppStore((s) => s.matchSnapshot?.stage);
   const hasActiveCamera = sensorsStatus.enabled && sensorsStatus.cameraBandwidthMbps > 0;

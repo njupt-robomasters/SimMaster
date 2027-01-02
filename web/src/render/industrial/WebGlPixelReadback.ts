@@ -118,14 +118,10 @@ export class WebGlPixelReadback {
       for (const slot of this.slots) {
         try {
           if (slot.sync) gl.deleteSync(slot.sync);
-        } catch {
-          // ignore context-lost sync deletion errors
-        }
+        } catch { /* intentionally ignored: context-lost sync deletion errors */ }
         try {
           gl.deleteBuffer(slot.buffer);
-        } catch {
-          // ignore context-lost buffer deletion errors
-        }
+        } catch { /* intentionally ignored: context-lost buffer deletion errors */ }
       }
     }
     this.slots = [];

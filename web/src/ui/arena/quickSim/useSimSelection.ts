@@ -1,14 +1,13 @@
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
-import { MatchStage, type ControlSource, type EngineCapabilities } from '@/contracts';
+import { MatchStage, type ControlSource } from '@/contracts';
 import { useI18n } from '@/i18n';
 import { supportsRobotMcu, useAppStore } from '@/store';
 import { invokeLocalClientWakeup, notifyDesktopClientDownload } from '@/ui/settings/graphicsPresetUtils';
 
-export function useRobotProfile(controlSource: ControlSource, profileIdOverride?: string) {
+export function useRobotProfile(controlSource: ControlSource) {
   const screen = useAppStore((s) => s.screen);
   const robotCatalog = useAppStore((s) => s.robotCatalog);
-  const storeProfileId = useAppStore((s) => s.selectedProfileId);
-  const selectedProfileId = profileIdOverride ?? storeProfileId;
+  const selectedProfileId = useAppStore((s) => s.selectedProfileId);
   const selectedTeam = useAppStore((s) => s.selectedTeam);
   const selectedRobotId = useAppStore((s) => s.selectedRobotId);
   const matchStage = useAppStore((s) => s.matchSnapshot?.stage);
@@ -56,21 +55,14 @@ export function useRobotProfile(controlSource: ControlSource, profileIdOverride?
   };
 }
 
-export function useControlMode(
-  controlSourceOverride?: ControlSource,
-  capabilitiesOverride?: Partial<EngineCapabilities>,
-  profileIdOverride?: string,
-) {
+export function useControlMode() {
   const { t, language } = useI18n();
   const storeControlSource = useAppStore((s) => s.controlSource);
   const hasLocal = useAppStore(s => supportsRobotMcu(
-    s.robotCatalog.find(robot => robot.profileId === (profileIdOverride ?? s.selectedProfileId)),
+    s.robotCatalog.find(robot => robot.profileId === s.selectedProfileId),
   ));
-  const controlSource = hasLocal ? controlSourceOverride ?? storeControlSource : 'direct';
-  const storeCapabilities = useAppStore((s) => s.capabilities);
-  const capabilities = capabilitiesOverride
-    ? { ...storeCapabilities, ...capabilitiesOverride }
-    : storeCapabilities;
+  const controlSource = hasLocal ? storeControlSource : 'direct';
+  const capabilities = useAppStore((s) => s.capabilities);
   const commands = useAppStore((s) => s.commands);
 
   const setControlSource = useAppStore((s) => s.setControlSource);
@@ -94,8 +86,7 @@ export function useControlMode(
     }
     if (electronEngineConnecting) {
       pushToast('info', t('mcu.Connecting'), 3000, 'mcu:hil-status');
-      void simMasterRuntime?.engineBridge
-        ?.ensureElectronEngineConnected?.(8000)
+      void commands.ensureElectronEngineConnected?.(8000)
         .then((connected) => {
           const latest = useAppStore.getState();
           if (connected && latest.capabilities.availableMcuBackends.length > 0) {

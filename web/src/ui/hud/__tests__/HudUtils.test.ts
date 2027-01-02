@@ -7,6 +7,7 @@ import {
   type MatchSnapshot,
   type SightGraphicPrimitive,
 } from '@/contracts';
+import { makeRobot as baseMakeRobot, makeRuneSnapshot, makeSnapshot as baseMakeSnapshot } from '@/test';
 import { ArenaHudRoot } from '../ArenaHudRoot';
 import { RefereeBuffKind, RefereeBuffSource, RefereeTerritoryKind } from '@/sim/referee/RuleSet2027';
 import { resolveFortressState } from '../scoreboard/scoreboardHelpers';
@@ -58,87 +59,32 @@ import {
 } from '../hudUtils';
 import type { MinimapRobotPose } from '../hudTypes';
 
-function makeRobot(overrides: Partial<MatchRobotSnapshot> = {}): MatchRobotSnapshot {
-  return {
-    robotId: 3,
-    team: 'red',
-    profileId: 'wheel_leg',
-    hp: 200,
-    maxHp: 200,
-    level: 1,
-    experience: 0,
+const makeRobot = (overrides: Partial<MatchRobotSnapshot> = {}): MatchRobotSnapshot =>
+  baseMakeRobot({
     ammoRemaining: 50,
-    ammoReserve: 0,
-    currentHeat: 0,
-    heatLimit: 100,
-    coolingRate: 20,
     chassisPowerWatts: 40,
     chassisPowerLimitWatts: 45,
-    superCapEnergyRatio: 1,
-    chassisCutSeconds: 0,
-    overpowerRemainingSeconds: 0,
-    respawnRemainingSeconds: 0,
-    respawnTotalSeconds: 15,
-    invulnerableSeconds: 0,
-    weaknessRemainingSeconds: 0,
-    fireLockRemainingSeconds: 0,
-    isAlive: true,
-    isOnline: true,
-    isDisabled: false,
-    isHeatLocked: false,
-    isRedCardEjected: false,
-    yellowCards: 0,
-    inSupplyZone: true,
-    damageDealt: 0,
-    kills: 0,
-    rfidMask1: 0,
-    rfidMask2: 0,
-    buffs: [],
     ...overrides,
-  };
-}
+  });
 
-function makeSnapshot(overrides: Partial<MatchSnapshot> = {}): MatchSnapshot {
-  return {
+const makeSnapshot = (overrides: Partial<MatchSnapshot> = {}): MatchSnapshot =>
+  baseMakeSnapshot({
     sequence: 12,
-    resetSequence: 1,
-    arenaId: 'rmuc2027_7v7',
-    stage: MatchStage.InProgress,
     phaseRemainingSeconds: 255,
     elapsedSeconds: 165,
     redGold: 850,
     blueGold: 620,
     redBaseHp: 9200,
     blueBaseHp: 7800,
-    redOutpostHp: 1000,
     blueOutpostHp: 450,
     redScore: 1,
-    blueScore: 0,
     redControl: 120,
     blueControl: 80,
-    winnerTeam: 0,
-    winReasonCode: 0,
-    currentRound: 1,
-    totalRounds: 3,
     robots: [makeRobot({ robotId: 3, team: 'red' }), makeRobot({ robotId: 103, team: 'blue' })],
-    territories: [],
-    rune: {
-      angleRad: 0.3,
-      direction: 1,
-      redStage: 0,
-      blueStage: 0,
-      redLitMask: 0b00111,
-      blueLitMask: 0b00001,
-      redRemainingSec: 0,
-      blueRemainingSec: 0,
-      isLarge: false,
-      isStopped: false,
-    },
-    customUiGraphics: [],
+    rune: makeRuneSnapshot({ angleRad: 0.3, redLitMask: 0b00111, blueLitMask: 0b00001 }),
     muzzleSpeedMps: 23.8,
     ...overrides,
-  };
-}
+  });
 
 describe('Continuous 1920x1080 HUD scaling', () => {
   it('computes exact scale across 1280x720, 1920x1080, small, and 4K viewports', () => {
@@ -729,7 +675,6 @@ describe('ArenaHudRoot & New Overlays SSR smoke tests', () => {
         },
         pendingDelivery: { kind: 'hp', remainingSeconds: 4.2, totalSeconds: 6, amount: 120 },
         activeSupplyModal: 'ammo',
-        settlementStageOverride: 2,
       }),
     );
 
@@ -753,7 +698,6 @@ describe('ArenaHudRoot & New Overlays SSR smoke tests', () => {
     expect(html).toContain('data-base-invincible="true"');
     expect(html).not.toContain('>无敌<');
     expect(html).toContain('远程回血');
-    expect(html).toContain('按下 ESC 关闭该面板');
     expect(html).not.toContain('再来一局');
     expect(html).not.toContain('返回赛场');
     expect(html).not.toContain('返回大厅');

@@ -28,7 +28,6 @@ export {
   DEFAULT_LOG_MAX_BYTES,
   DEFAULT_LOG_MAX_MB,
   DEFAULT_LOG_RETENTION_DAYS,
-  LEGACY_LOG_LEVEL_STORAGE_KEY,
   LOG_LEVEL_STORAGE_KEY,
   LOG_MAX_BYTES_STORAGE_KEY,
   LOG_MAX_MB_MAX,
@@ -70,9 +69,7 @@ function createSessionId(): string {
     if (typeof globalThis.crypto !== 'undefined' && typeof globalThis.crypto.randomUUID === 'function') {
       return globalThis.crypto.randomUUID();
     }
-  } catch {
-    // Fallback below.
-  }
+  } catch { /* intentionally ignored: fallback below */ }
   return `sess-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
@@ -308,9 +305,7 @@ export class OfflineLogger {
     for (const listener of this.listeners) {
       try {
         listener(record);
-      } catch {
-        // Listener errors must never disrupt logging.
-      }
+      } catch { /* intentionally ignored: listener errors must never disrupt logging */ }
     }
   }
 

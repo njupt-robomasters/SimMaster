@@ -50,11 +50,9 @@ export interface OfficialAuxPanelsHostProps {
   viewerTeam?: TeamSide;
   assistInfoEnhanced?: boolean;
   minimapRobots?: readonly MinimapRobotPose[];
-  observerPose?: { x: number; y: number; yawRad: number };
   minimapPings?: readonly MinimapPing[];
   controlZones?: readonly ControlZoneDisplayItem[];
   onMinimapPing?: (worldX: number, worldY: number, arenaId: ArenaId) => void;
-  onTacticalMove?: (worldX: number, worldY: number, arenaId: ArenaId) => void;
   /** Notifies parent viewport whenever the interactive `M` Big Map opens or closes so pointer lock & driving input suspend cleanly. */
   toggleBigMapRef?: Ref<() => void>;
   onBigMapOpenChange?: (open: boolean) => void;
@@ -86,11 +84,9 @@ export function OfficialAuxPanelsHost({
   viewerTeam,
   assistInfoEnhanced = true,
   minimapRobots = [],
-  observerPose,
   minimapPings = [],
   controlZones,
   onMinimapPing,
-  onTacticalMove,
   onBigMapOpenChange,
   toggleBigMapRef,
 }: OfficialAuxPanelsHostProps) {
@@ -319,9 +315,7 @@ export function OfficialAuxPanelsHost({
     if (isBigMapVisible && typeof document !== 'undefined' && document.pointerLockElement) {
       try {
         document.exitPointerLock?.();
-      } catch {
-        // ignore pointer lock release errors
-      }
+      } catch { /* intentionally ignored: pointer lock release errors */ }
     }
     onBigMapOpenChangeRef.current?.(isBigMapVisible);
   }, [isBigMapVisible]);
@@ -368,11 +362,9 @@ export function OfficialAuxPanelsHost({
         viewerTeam={mapTeam}
         assistInfoEnhanced={assistInfoEnhanced}
         robots={minimapRobots}
-        observerPose={observerPose}
         pings={minimapPings}
         controlZones={controlZones}
         onMinimapPing={onMinimapPing}
-        onTacticalMove={onTacticalMove}
         onClose={() => {
           mapOpenedAtRef.current = 0;
           setActivePanel(null);

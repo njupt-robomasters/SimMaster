@@ -164,9 +164,9 @@ export function RobotPrecisionRefereeMenu({
           {canManageRoom && (isOfflineOrUnspawned ? (
             <button
               type="button"
-              data-action="force_login_robot"
+              data-action="force-login-robot"
               disabled={isReservedAerialSeat(robotId)}
-              onClick={() => onRefereeAction?.('force_login_robot', robotId)}
+              onClick={() => onRefereeAction?.('force-login-robot', robotId)}
               className="inline-flex items-center justify-center gap-1 rounded-[3px] border border-emerald-400/60 bg-emerald-950/75 py-1 text-[10.6px] font-bold text-emerald-200 enabled:hover:bg-emerald-900/70 disabled:cursor-not-allowed disabled:opacity-40"
             >
               <UserPlus className="h-3 w-3" />
@@ -175,8 +175,8 @@ export function RobotPrecisionRefereeMenu({
           ) : (
             <button
               type="button"
-              data-action="teleport_spawn"
-              onClick={() => onRefereeAction?.('teleport_spawn', robotId)}
+              data-action="teleport-spawn"
+              onClick={() => onRefereeAction?.('teleport-spawn', robotId)}
               className="inline-flex items-center justify-center gap-1 rounded-[3px] border border-sky-500/45 bg-sky-950/60 py-1 text-[10.6px] font-semibold text-sky-200 hover:bg-sky-900/60"
             >
               <Crosshair className="h-3 w-3" />
@@ -244,7 +244,7 @@ export function RobotPrecisionRefereeMenu({
           max={maxHp}
           disabled={isEjected}
           dataTestId="ref-hp"
-          onCommit={(val) => onRefereeAction?.('set_hp', robotId, val)}
+          onCommit={(val) => onRefereeAction?.('set-hp', robotId, val)}
         />
         <DirectNumericInputRow
           label={t('web.refMenu.maxHp')}
@@ -252,7 +252,7 @@ export function RobotPrecisionRefereeMenu({
           min={CUSTOM_MAX_HP_MIN}
           max={CUSTOM_MAX_HP_MAX}
           dataTestId="ref-max-hp"
-          onCommit={(val) => onRefereeAction?.('set_max_hp', robotId, val)}
+          onCommit={(val) => onRefereeAction?.('set-max-hp', robotId, val)}
         />
         <DirectNumericInputRow
           label={t('web.refMenu.heatLimit')}
@@ -260,7 +260,7 @@ export function RobotPrecisionRefereeMenu({
           min={CUSTOM_HEAT_LIMIT_MIN}
           max={CUSTOM_HEAT_LIMIT_MAX}
           dataTestId="ref-heat-limit"
-          onCommit={(val) => onRefereeAction?.('set_heat_limit', robotId, val)}
+          onCommit={(val) => onRefereeAction?.('set-heat-limit', robotId, val)}
         />
         <DirectNumericInputRow
           label={t('web.refMenu.coolingRate')}
@@ -268,7 +268,7 @@ export function RobotPrecisionRefereeMenu({
           min={CUSTOM_COOLING_RATE_MIN}
           max={CUSTOM_COOLING_RATE_MAX}
           dataTestId="ref-cooling-rate"
-          onCommit={(val) => onRefereeAction?.('set_cooling_rate', robotId, val)}
+          onCommit={(val) => onRefereeAction?.('set-cooling-rate', robotId, val)}
         />
         <DirectNumericInputRow
           label={t('web.refMenu.chassisPowerW')}
@@ -277,7 +277,7 @@ export function RobotPrecisionRefereeMenu({
           max={CUSTOM_POWER_LIMIT_MAX_W}
           unlimitedOption
           dataTestId="ref-power-limit"
-          onCommit={(val) => onRefereeAction?.('set_power_limit', robotId, val)}
+          onCommit={(val) => onRefereeAction?.('set-power-limit', robotId, val)}
         />
       </div>
 

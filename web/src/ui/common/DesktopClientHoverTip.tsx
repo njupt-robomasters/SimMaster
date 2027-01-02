@@ -7,7 +7,7 @@ import {
   DESKTOP_CLIENT_DOWNLOAD_TOAST,
   invokeLocalClientWakeup,
   notifyDesktopClientDownload,
-} from '@/ui/settings/graphicsPresetUtils';
+} from './desktopClientHelpers';
 import { DesktopClientActions, isRunningInsideDesktopApp } from './DesktopClientActions';
 
 export interface DesktopClientHoverTipProps {

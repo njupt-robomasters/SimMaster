@@ -38,7 +38,6 @@ beforeEach(() => {
   return () => language.mockRestore();
 });
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const { mount, unmount } = createUiTestRoot();
 
@@ -358,7 +357,7 @@ describe('Issue #95 — ControlHintStrip, PlayerSettingsColumns & QuickSimPopove
   });
 
   it('removes duplicate consecutive dividers in QuickSimPopover', () => {
-    const html = renderToStaticMarkup(<QuickSimPopover onClose={() => {}} controlSourceOverride="direct" />);
+    const html = renderToStaticMarkup(<QuickSimPopover onClose={() => {}} />);
     expect(html).not.toMatch(/bg-\[#223045\]\/70[^>]*><\/div>\s*<div[^>]*bg-\[#223045\]\/70/);
   });
 });

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import '@/test/dom';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -23,7 +24,7 @@ import { InputAdapter } from '@/input';
 import { LocalEngineClient, type EngineWebSocketLike, type McuHilPosePayload } from '@/net';
 import { DEFAULT_VT13_STATE, useAppStore } from '@/store';
 import { CustomUiCanvas } from '@/ui/hud/CustomUiCanvas';
-import { deriveLiveRefereeValues } from '@/ui/panels/oscilloscope/refereeSignalCatalog';
+import { deriveLiveRefereeValues } from '@/sim/diagnostics/refereeSignalCatalog';
 
 function createFakeLocalEngineWs() {
   const sentEnvelopes: Array<{ id?: string; type: string; payload: Record<string, unknown> }> = [];
@@ -174,7 +175,6 @@ describe('MCU VT13 Mouse-Y, Referee Parity, Heat/Energy & 0x0301 Custom UI', () 
   let hostEl: HTMLDivElement | null = null;
 
   beforeEach(() => {
-    (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     useAppStore.getState().resetStore();
     useAppStore.setState({
       screen: 'arena',
@@ -699,7 +699,7 @@ describe('MCU VT13 Mouse-Y, Referee Parity, Heat/Energy & 0x0301 Custom UI', () 
     expect(live.attack_buff).toBe(50);
     expect(live.rfid_status).toBe(0x0000_0005); // 31-bit masked
     expect(live.rfid_status_2).toBe(0x0101); // 9-bit masked
-    expect(live.angle).toBeCloseTo(180, 3); // (270 - 90) mod 360 = 180
+    expect(live.angle).toBeCloseTo(0, 3); // (90 - 90) mod 360 = 0 (North +Y)
     expect(live.out_of_combat).toBe(1);
     expect(live.team_ammo_quota_left).toBe(850); // 1000 - 150
     expect(live.rune_available).toBe(1);

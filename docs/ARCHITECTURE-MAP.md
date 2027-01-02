@@ -13,13 +13,13 @@ markmap:
 - **技术栈**：Vite 6 · React 19 · TypeScript 5 · Zustand 5 · Tailwind v4
 - **应用编排 (`src/app/`)**
   - [前端契约](../web/src/contracts/MODULE.md) 将引擎信封和 MCU 载荷分开定义。[国际化](../web/src/i18n/MODULE.md) 统一词典和比赛、战车通知。
-  - [应用运行时](../web/src/app/MODULE.md) 由 `SimMasterRuntime` 组织启动、切图、音频和领域命令。`ArenaViewportController` 持有唯一帧循环，`runtime/viewport/` 协调场景、HUD、HIL 与相机。
+  - [应用运行时](../web/src/app/MODULE.md) 由 `SimMasterRuntime` 组织启动、切图、音频和领域命令。`ArenaViewportController` 持有唯一帧循环，[运行时子域](../web/src/app/runtime/MODULE.md) 协调启动、视口、命令、引擎资产绑定、原生渲染与 HIL 桥。
   - [状态与动作](../web/src/store/MODULE.md)：`initialState` 负责冷启与重置，`useAppStore` 组合各领域动作。席位、车型与控制源一次提交，供 HIL 同步订阅
   - [资产管理](../web/src/assets/MODULE.md) 按清单分四阶段加载，分开管理目录、分包、单文件和持久缓存。`sim/robotZip/` 校验[车体和本机扩展](robot-package-guide.md)，为直控、观战与远端车辆提供纯车体。
   - [离线日志](../web/src/logging/MODULE.md) 分开管理写入策略、浏览器钩子和批量落盘。诊断包合并引擎记录，先脱敏再建立 `SUMMARY.md` 的首错、聚合和时间线索引。
-  - 三层浏览器持久化
-    - 永久身份层（IndexedDB `simmaster-identity`，清缓存与升级豁免）
-    - `UserPreferencesStore` 合并本地偏好，`UserPreferencesValidation` 校验字段，首帧同步音量、画质、键位和语言
+  - 三层浏览器持久化（全线零向后兼容，版本更新清空除当前唯一 `simmaster-identity` 外的一切本地数据）
+    - 永久身份层（IndexedDB `simmaster-identity`，清缓存与升级硬豁免，保护同版多标签 `onblocked`）
+    - `UserPreferencesStore` 合并本地偏好，`UserPreferencesValidation` 校验字段，同版 F5 首帧同步音量、画质、键位和语言
     - `SessionPersistence` 仅保存本页会话和密码摘要，`SessionRestorePolicy` 核对版本、缓存与有效期，刷新后房主按 UID 恢复席位
 - **渲染抽象与双端引擎 (`src/render/`)**
   - 唯一渲染契约：`IRenderBackend` 接收纯数据 `RenderFrameState`（右手 Z-up → 边界转 Y-up）
@@ -33,7 +33,7 @@ markmap:
   - [物理桥](../web/src/sim/physics/MODULE.md) 管理 Worker 和场景代次，分开处理资产收集、输入积压和回包。Worker 依据 `robot.json` 与 `mujoco.xml` 驱动 `mujoco-js`，`tunnel_sentry` 完整保留 64 颗独立全向轮滚子。
   - 直控在物理 Worker 内以原生 V8 受限沙箱（方案 C）运行 `local/controller.js` 与 `assets/robots/shared/controllers/`，主线程配超时看门狗；核心物理仅保留通用受控原语与不可绕过的 `ChassisEnergy2027`。
   - [裁判内核](../web/src/sim/referee/MODULE.md) 拆分赛制参数、伤害与补给、占领、复活和结算。[场地道具](../web/src/sim/props/MODULE.md) 按设备接收操作，向裁判与渲染提供同步快照。
-  - `frame/` 组装弹道碰撞与瞄准目标，`coreArm/` 提供机械臂几何与间隙检测。[传感器](../web/src/sim/sensors/MODULE.md) 的反射率仿真和标定共用 `mid360/optics.ts`。
+  - `frame/` 组装弹道碰撞与瞄准目标，`coreArm/` 提供机械臂几何与间隙检测（未并入主链的 905 nm 雷达反射率原型已独立迁出至 `experiments/calibration/mid360-905nm/`）。
   - [2027 正赛核查](./specs/2027-RULES-AUDIT.md) 列出各赛制依据、真实输入和模拟边界。`RefereeSnapshotForSync` 将同一裁判结果投影到 HIL 与示波器。
   - 虚拟传感器预览（工业相机成像预设）
 - **跨网联机与身份 (`src/net/`, `src/identity/`)**
@@ -48,9 +48,8 @@ markmap:
   - 房主负责比赛和 BGM 时钟，客机平滑校正能量机关相位。本机慢只影响本车。本地战车调参留在本机，房主只广播共同规则。
   - `ownerUid` 标识永久房主，`hostUid` 标识当前执权者。代理只可移交执权，房主身份随已核验的永久移交更新。
 - **HUD 与交互 (`src/ui/`, `src/input/`, `src/audio/`)**
-  - [前端界面](../web/src/ui/MODULE.md) 的 `ArenaViewport` 组合视口、操作和裁判 HUD。`viewport/` 处理生命周期与输入，`hud/markers/` 和 `hud/settlement/` 负责标记投影和结算。键鼠、触控和 VT13 各有独立适配层。
+  - [前端界面](../web/src/ui/MODULE.md) 的 `ArenaViewport` 组合视口、操作和裁判 HUD，按三大子域拆分：[官方 HUD 与标记/结算](../web/src/ui/hud/MODULE.md)、[赛场顶栏/房间/操控/外设面板](../web/src/ui/arena/MODULE.md)、[菜单/大厅/示波器/VT13/缓存浮窗](../web/src/ui/panels/MODULE.md)。键鼠、触控和 VT13 各有独立适配层。
     - 手机由 [PhoneViewport](../web/src/app/PhoneViewport.ts) 订阅视口和指针能力，[mobileArena](../web/src/mobileArena.ts) 管理转屏与全屏。`ui/handheld/` 承载左上返回主菜单、右上静音、红蓝阵营血条/超电条/增益条、直出 `P/O(I)/H/F` 裁判入口、战车面板与地图；`ui/mobile/` 提供右手自瞄+开火一体化键、动态脚本导出 `actions` 触控键与自定义布局。
-  - 战车控制与外设分别在 `arena/quickSim/`、`arena/peripherals/`，资产缓存与示波器分属 `panels/assetsCache/` 和 `panels/oscilloscope/`。
   - [输入适配](../web/src/input/MODULE.md) 将浏览器事件、按键绑定与逐帧采样分离，键鼠、手柄与触控共用输入契约。[音频管理](../web/src/audio/MODULE.md) 分开调度联机背景音乐、阶段提示与并发音效，共享解码缓存。
 
 ## 2. 桌面壳 (`desktop/`)
@@ -72,7 +71,7 @@ markmap:
 - `mcu/` 和 `physics/` 每 1 ms 并行派发 Wire v7 时间片，仲裁 CAN，调用 MuJoCo 3.17.0 C API，推进 UART、VT13、裁判串口和电源。WS 同步遥测，Electron 可读 SMP1 双槽位姿。
   - `manifests/board-*.json` 描述芯片、存储、总线和 IRQ，`manifests/camera-hikvision-u3v.xml` 描述海康相机 GenICam。`local/ecu.json` 指定主频、接线与驱动，固件在 `local/firmware/`。QuickJS-NG 执行本机与共享设备脚本，C++ 求解供电、能量与动力学。每板一个 [QEMU 9.2.4 ARM TCG](../backend/qemu/MODULE.md) 进程。
   - `openocd/` 独立构建至 `build/<rid>/openocd_proxy/`，由外部 IDE / EmberProbe 拉起并通过 QEMU SWD `opcode 14` 读取板卡元信息；Engine 仅维护 QEMU SWD 端口与 `user_data/swd`，不拉起代理也不占听 `3333`/`6666`。`EngineCapabilities` 按实际可用文件报告能力。
-- `sensors/` 以 USB/IP 1.1.1 接入海康 U3V、UVC 1.1 和 CDC。引擎内置挂载管理。Windows 自动反连 WSL2，Linux 直接挂本机内核。
+- [外设与传感器桥 (`sensors/`)](../backend/engine/sensors/MODULE.md) 以 USB/IP 1.1.1 接入海康 U3V、UVC 1.1 和 CDC。引擎内置挂载管理。Windows 自动反连 WSL2，Linux 直接挂本机内核。
   - 设备开流才采集。原生副相机经共享内存交给引擎，Three.js 通过 `SMIC` 输入。图像和串口以采样到发完的时间计延迟。
   - MID-360 独立线程按物理位姿对场地几何批量发射射线，通过 Livox UDP 发送点云与 IMU。
 
@@ -86,7 +85,7 @@ markmap:
 - [战车分层](../scripts/assets/robot-layers.mjs)按实际目录生成车体 `robot_<profileId>` 和可选本机扩展 `robot-local:<profileId>`。车体保留真实关节、发射机构几何与传感器挂点。独立 CAD 导出默认仅车体，`--include-local` 附带本机扩展。
 - **Proto3 单源 (`proto/`)**：`common` / `room` / `match` / `combat` / `envelope`，握手强校验构建版本；`scripts/gen-proto.mjs` 同步生成 TS 描述符，本地引擎的 WS 契约见 `scripts/engine-contract.mjs`
 - **共享压缩资产 (`assets/`)**：`scripts/assets/build-assets.mjs` 压制（Meshopt 14-bit + WebP，无损 `floor-print.png`，`audio/` 禁压缩，单文件 `≤ 25 MiB`，SHA-256 `manifest.json`）
-- **离线 CAD 管线 (`cad/`)**：Python + OCCT 从官方 2027 STEP（7V7 V1.1.0）生成 GLB / 小地图 / MJCF 碰撞体（`cad/raw/` 不入库）
+- **离线 CAD 管线 (`cad/`)**：Python + OCCT 从官方 2027 STEP（7V7 V1.1.0）生成 GLB / 小地图 / MJCF 碰撞体（`cad/raw/` 不入库），脚本索引见 [cad/scripts/MODULE.md](../cad/scripts/MODULE.md)
 - [场馆目录](../scripts/assets/asset-pipeline.config.json) 独立于赛场。`shenzhen_bay_sports_center_gymnasium` 为春茧，`venue_none` 仅提供默认环境探针。Web 与原生端按当前视角独立选层。自由飞行主相机（SRF2 模式 5）保留全馆遮挡，环绕、导播和俯视裁去遮挡赛场的吊具、近侧看台和场边设施，工业预览与副摄各用自己的机位。
 - [春茧屏幕](../cad/venue/screens.json) 用 glTF 材质的 `extras.screen` 定位九处显示面，`extras.source` 标识共用图源。换图和接线由 [CAD 管线](../cad/README.md) 更新外部 WebP 和材质表，主副摄与反射读取同一模型。旗面、看台与静态受光按图集发布。
 - 基地、前哨和装甲从道具状态和点阵纹理取色。Web `props/towerOptics.ts` 与原生 `shaders/appearance.hlsli` 依据灯罩位置和视角计算灯芯，工业相机独立控制场馆背景增益，展示泛光仅用于普通主画面。
@@ -108,18 +107,20 @@ markmap:
   - 每个 RID 各两份 `SimMaster-Desktop-<ver>-<rid>.zip`、`SimMaster-Engine-<ver>-<rid>.zip`。Linux 生成三平台共用的 `SimMaster-QEMU-Source-<sourceHash8>.zip`。发布前逐包比对 QEMU 声明与完整源码指纹，源码按指纹复用或上传到 `qemu-sources`，独立维护校验和。
   - 归档使用 `ZIP_DEFLATED` 级别 6，音频原样存储。桌面包的 `resources/engine/` 与独立包引擎主体（不含独立 `openocd_proxy/`）逐文件比对，桌面包根的 `openocd_proxy/` 与独立包逐文件比对，独立引擎在含中文与空格的解压路径冷启动验收。
 
-## 7. 架构规范与远期 RFC (`docs/`)
-- **工程规格与领域约定 (`docs/specs/`)**
+## 7. 架构规范与三态 RFC 索引 (`docs/`)
+- **工程规格与领域约定 (`docs/specs/`, `docs/conventions/`)**
   - [固件构建](./specs/MCU-FIRMWARE.md) · [引擎与桌面打包](./specs/MCU-DESKTOP.md) · [HIL 与调试](./specs/MCU-BENCHMARK.md)
   - [跨模块硬契约](./specs/ARCHITECTURE-CONTRACT.md)
   - [官方客户端 REA 规格](./specs/OFFICIAL-CLIENT-REA-SPEC.md)
-  - [渲染光照与材质规范](./specs/RENDER-LIGHTING-MATERIAL-SPEC.md)
   - [端到端验收矩阵](./specs/E2E-VERIFICATION-MATRIX.md)
   - [高频排坑手册](./specs/LIVE-BUG-DOSSIER.md)
   - **六大领域硬约定与防再犯清单 (`docs/conventions/`)**：[desktop](./conventions/desktop.md) · [engine](./conventions/engine.md) · [hud](./conventions/hud.md) · [net](./conventions/net.md) · [physics](./conventions/physics.md) · [render](./conventions/render.md)
-- **远期蓝图与预研 (`docs/rfcs/`)**
-  - [浏览器与独立引擎](./specs/MCU-DESKTOP.md#浏览器配合独立引擎)
-  - [弹丸物理](./rfcs/projectile-sync-and-tire-slip-rfc.md)
-  - **Sim2Real 视觉与雷达**：[mid360-905nm-calibration.md](./rfcs/mid360-905nm-calibration.md) · [mid360-reflectivity-calibration.md](./rfcs/mid360-reflectivity-calibration.md) · [photoreal-ruler-and-isp-pipeline.md](./rfcs/photoreal-ruler-and-isp-pipeline.md) · [synthetic-cv-dataset-pipeline.md](./rfcs/synthetic-cv-dataset-pipeline.md)
-  - **自主决策与强化学习**：[rl-autonomous-decision-rfc.md](./rfcs/rl-autonomous-decision-rfc.md)（多时间尺度决策、在线故障脱困、FCP 人机协作、全 GPU Warp 并行训练与 30 Hz `.onnx` 三端部署）
-  - **赛事转播与多端生态**：[broadcast-ceremony.md](./rfcs/broadcast-ceremony.md)（自动导播/高光/颁奖） · [mobile-pwa-and-app-packaging.md](./rfcs/mobile-pwa-and-app-packaging.md) · [plugin-marketplace-rfc.md](./rfcs/plugin-marketplace-rfc.md)（零服务端 PR 审核社区插件市场）
+- **活跃未进提案 (`docs/rfcs/` · 8 份)**
+  - **Sim2Real 视觉与雷达**：[mid360-905nm-calibration.md](./rfcs/mid360-905nm-calibration.md)（原型目录 `experiments/calibration/mid360-905nm/`，`#132`） · [photoreal-ruler-and-isp-pipeline.md](./rfcs/photoreal-ruler-and-isp-pipeline.md) · [synthetic-cv-dataset-pipeline.md](./rfcs/synthetic-cv-dataset-pipeline.md)
+  - **弹丸物理与打滑**：[projectile-sync-and-tire-slip-rfc.md](./rfcs/projectile-sync-and-tire-slip-rfc.md)
+  - **自主决策与强化学习**：[rl-autonomous-decision-rfc.md](./rfcs/rl-autonomous-decision-rfc.md)
+  - **赛事转播与多端生态**：[broadcast-ceremony.md](./rfcs/broadcast-ceremony.md) · [mobile-pwa-and-app-packaging.md](./rfcs/mobile-pwa-and-app-packaging.md) · [plugin-marketplace-rfc.md](./rfcs/plugin-marketplace-rfc.md)
+- **已完成归档 (`docs/rfcs/archive/` · 1 份)**
+  - [RENDER-LIGHTING-MATERIAL-SPEC.md](./rfcs/archive/RENDER-LIGHTING-MATERIAL-SPEC.md)（2026-12 渲染校色记录，活规则已并入 `docs/conventions/render.md`）
+- **已废止提案 (`docs/rfcs/deprecated/` · 1 份)**
+  - [overlay-mesh-routing-rfc.md](./rfcs/deprecated/overlay-mesh-routing-rfc.md)（已被纯星型 `StarRtcTransport` + `SimpleRoomCore` 替代）

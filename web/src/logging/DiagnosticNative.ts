@@ -61,9 +61,7 @@ function graphicsReport(text: string, privacy: DiagnosticPrivacy): NativeCapture
         driver: /^\d+(?:\.\d+)*$/.test(report.driver) ? report.driver : privacy.text(report.driver),
       };
     }
-  } catch {
-    // A partial process line remains available as sanitized text.
-  }
+  } catch { /* intentionally ignored: a partial process line remains available as sanitized text */ }
 }
 
 function nativeFile(source: NativeSource, raw: string, privacy: DiagnosticPrivacy): NativeEntry {

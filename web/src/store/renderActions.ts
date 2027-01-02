@@ -1,15 +1,15 @@
 import {
   exposureEvToMs,
   exposureMsToEv,
+  normalizeAutoAimFovDeg,
   type CameraImagingPreset,
   type GpuAdapterInfo,
   type RenderBackendId,
   type RenderQualityConfig,
   type RenderStats,
 } from '@/contracts';
-import { displayRenderQuality, patchUserPreferences, readUserPreferences } from '@/app/UserPreferencesStore';
 import { logUserAction } from '@/logging';
-import { normalizeAutoAimFovDeg } from '@/sim/autoaim/AutoAimProjection';
+import { displayRenderQuality, patchUserPreferences, readUserPreferences } from '@/platform/UserPreferencesStore';
 import type { AppStoreData, CreateActions } from './appState';
 
 export interface RenderActions {
