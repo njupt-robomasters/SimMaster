@@ -399,10 +399,11 @@ describe('RefereeAdversarial2027 — Full 2027 Official Rule & Edge-Case Audit',
     const unlitBlade = Math.round(Math.log2(unlitMask & -unlitMask));
     expect(ref.hitPowerRune(3, 12, unlitBlade, 0, 0, 22, true)).toBe(true);
     expect(ref.getRuneSides()[0].groups).toBe(0);
-    // Non-17mm or <= 12 m/s hits rejected
+    // Only front-facing 17 mm contacts can score.
     ref.advance(0.16);
-    expect(ref.hitPowerRune(3, 12, wrongBlade, 0, 0, 12, true)).toBe(false);
+    expect(ref.hitPowerRune(3, 12, wrongBlade, 0, 0, 0, true)).toBe(false);
     expect(ref.hitPowerRune(3, 12, wrongBlade, 0, 0, 24, false)).toBe(false);
+    expect(ref.hitPowerRune(3, 12, wrongBlade, 0, 0, 1, true)).toBe(true);
 
     // Advance to 180s -> Large Power Rune window opens (opportunities reset to 1, large = true)
     ref.advance(180);

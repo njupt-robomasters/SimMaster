@@ -157,7 +157,8 @@ bool Scene::Impl::prepareRobotsForFrame(Frame &f, const IndustrialView *sensor) 
             fraction = std::clamp(fraction, 0.f, 1.f);
             f.robotLeds[ri] = {float(r.team), r.lightsOn ? 1.f : 0.f, fraction, float(r.ledState)};
             const int tile = render::armor::robotTile(r);
-            if (tile) f.robotArmor[ri] = {float(tile), shared.armorCoverage[tile - 1], 0.f, 0.f};
+            if (tile) f.robotArmor[ri] = {float(tile), shared.armorCoverage[tile - 1],
+                                         r.heatRatio, r.isHeatLocked ? 1.f : 0.f};
             const auto model = robot.profiles.find(r.profileId);
             if (model == robot.profiles.end()) continue;
             const auto &rig = model->second;

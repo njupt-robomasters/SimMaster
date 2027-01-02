@@ -1,4 +1,4 @@
-// node --experimental-strip-types backend/render/tests/protocol.mjs build/render/<rid>/render [--shm] [--video] [--asset-view=<dir>] [--sustain] [--close-during-stream]
+// node --experimental-strip-types backend/render/tests/protocol.mjs build/render/<rid>/render [--shm] [--video] [--asset-view=<dir>] [--sustain] [--heat] [--close-during-stream]
 // Uses the production TS frame writer, renderer and (optionally) Electron's SHM reader.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -127,6 +127,7 @@ try {
     robots: [{ robotId: 3, team: 'red', isAlive: true, armorNumber: 3, ledState: 1,
       profileId, position: v(origin, 0, .349), orientation: { x: 0, y: 0, z: 1, w: 0 },
       gimbalYawRad: 0, gimbalPitchRad: 0, hp: 250, maxHp: 400, hpRatio: .625,
+      heatRatio: .625, isHeatLocked: false,
       respawnProgress: 0, joints: { gimbal_pitch: .2 } }],
     projectiles: [42, 17, 42].map((caliberMm, i) => ({
       caliberMm, ageSeconds: 0, luminous: i !== 2, position: v(origin - .75, .20 - i * .09, .869),
@@ -199,6 +200,22 @@ try {
     await read(64);
     child.stdin.end();
     socket.destroy();
+  } else if (process.argv.includes('--heat')) {
+    delete frame.industrialCamera;
+    frame.projectiles = [];
+    camera.position = v(origin - .15, .23, .604);
+    camera.target = v(origin - .15, 0, .554);
+    let seq = 1;
+    for (const [name, team, heatRatio, isHeatLocked, isAlive] of [
+      ['red', 'red', .5, false, true], ['blue', 'blue', .75, false, true],
+      ['hot', 'blue', 1, false, true], ['locked', 'red', .25, true, true], ['off', 'blue', 1, true, false],
+    ]) {
+      Object.assign(frame.robots[0], { team, heatRatio, isHeatLocked, isAlive });
+      send(encoder.encode(frame, epoch, ++seq), true);
+      const shot = await receive(smfb);
+      assert.equal(shot.readBigUInt64LE(16), stamp(seq));
+      png('heat-' + name, shot.subarray(32), width, height);
+    }
   } else if (process.argv.includes('--sustain')) {
     // Opt-in performance measurement only on an idle machine. Each completed
     // BGRA frame permits exactly one new SRF2 submission, with no pipelining.

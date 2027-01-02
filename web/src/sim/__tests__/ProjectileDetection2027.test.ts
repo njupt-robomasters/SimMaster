@@ -19,30 +19,30 @@ const unit: CombatTarget = {
   armorPlates: [plate],
 };
 
-describe('RMUC tables 5-1, 5-2 and RMUL tables 3-7, 3-8', () => {
-  for (const [ammo, limit] of [['17mm', 12], ['42mm', 8]] as const) {
+describe('first front impact and per-plate timing', () => {
+  for (const ammo of ['17mm', '42mm'] as const) {
     it.each(['robot-armor', 'base-armor', 'outpost-armor'] as const)(
-      `uses strict ${ammo} normal speed for %s, including the next representable value`, kind => {
+      `accepts ${ammo} front contact for %s at low normal speeds`, kind => {
         const targets = [{ ...unit, kind }];
         const origin = vec3(0.045, 0, 1);
-        for (const speed of [limit, limit + 2 ** -49, limit + 0.01, 10]) {
+        for (const speed of [5, 8, 10, 12, 16]) {
           const engine = new BallisticsEngine(straight);
           const shot = engine.spawnProjectile(3, origin, forward, speed, ammo);
           const hits = engine.step(0.01, targets, bounds);
-          expect(hits).toHaveLength(speed > limit ? 1 : 0);
-          if (speed > limit) expect(hits[0].impactNormalSpeedMps).toBe(speed);
+          expect(hits).toHaveLength(1);
+          expect(hits[0].impactNormalSpeedMps).toBe(speed);
           expect(shot.bounceCount).toBe(1);
           const predicted = willBallisticShotHit({
             shooterId: 3, targets, muzzlePosition: origin, muzzleForward: forward,
             ammoType: ammo, projectileSpeedMps: speed, settings: engine.config, maxFlightSec: 0.01,
           });
-          expect(Boolean(predicted)).toBe(kind === 'base-armor' || speed > limit);
+          expect(predicted).toBeTruthy();
         }
       },
     );
   }
 
-  it('reports only the normal component even on an inclined base and preserves a non-scoring bounce', () => {
+  it('reports the normal component on a grazing base hit and preserves the bounce', () => {
     const target: CombatTarget = { ...unit, kind: 'base-armor', targetId: 110 };
     for (const inward of [4, 13]) {
       const engine = new BallisticsEngine(straight);
@@ -50,8 +50,8 @@ describe('RMUC tables 5-1, 5-2 and RMUL tables 3-7, 3-8', () => {
       const shot = engine.spawnProjectile(3, vec3(0.009, 0, 1), velocity, 20);
       const hits = engine.step(0.004, [target], bounds);
       expect(shot.velocity.x).toBeGreaterThan(0);
-      expect(hits).toHaveLength(inward === 4 ? 0 : 1);
-      if (inward === 13) expect(hits[0].impactNormalSpeedMps).toBeCloseTo(13, 10);
+      expect(hits).toHaveLength(1);
+      expect(hits[0].impactNormalSpeedMps).toBeCloseTo(inward, 10);
     }
   });
 

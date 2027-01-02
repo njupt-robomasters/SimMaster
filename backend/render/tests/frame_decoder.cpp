@@ -39,7 +39,7 @@ struct Packet {
     }
     void robot() {
         add<uint16_t>(107);
-        add<uint8_t>(13); // Blue, alive, viewed by a spectator, not locally controlled.
+        add<uint8_t>(13 | 16); // Blue, alive, viewed by a spectator, heat locked.
         add<uint8_t>(7);
         add<uint8_t>(2);
         text("wheel_leg");
@@ -47,6 +47,7 @@ struct Packet {
         vector(0, 0, .70710678f);
         add(.70710678f);
         add(150.f); add(200.f); add(.75f); add(0.f);
+        add(.375f);
         add(.12f); add(.25f);
         add<uint8_t>(3);
         text("gimbal_pitch_joint"); add(.43f);
@@ -200,6 +201,7 @@ int main(int argc, char **argv) try {
     const auto &r = frame.robots.at(0);
     check(r.team == 1 && r.id == "b107" && r.unitNumber == 7 && r.lightsOn && r.hidePitchInFpv &&
           r.ledState == RobotLedState::Invulnerable, "Wrong robot lights or FPV mask");
+    check(r.isHeatLocked && r.heatRatio == .375f, "Wrong heat lock or cooling ratio");
     check(r.chassisPos == std::array<float,3>{1,3,-2}, "Wrong Z-up position");
     closeTo(r.chassisYaw, 1.57079633f, "Wrong quaternion conversion");
     check(r.jointPositions.at(0) == -.25f && r.jointPositions.at(4) == .11f &&

@@ -28,7 +28,7 @@ describe('Ch2 launch admission and match boundaries', () => {
     const report = encodeEnvelope({ hitReport });
     const launch = encodeEnvelope({ fireShot: { ...fireShot, measuredSpeedMps: 24 } });
     const first = bus.sentWire.length;
-    inject(2, encodeEnvelope({ hitReport: { ...hitReport, impactSpeed: 12 } }));
+    inject(2, encodeEnvelope({ hitReport: { ...hitReport, impactSpeed: 0 } }));
     inject(2, encodeEnvelope({ hitReport: { ...hitReport, ammoType: AmmoType.AMMO_42MM } }));
     inject(2, report);
     inject(2, report);

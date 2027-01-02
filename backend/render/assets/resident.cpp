@@ -1,6 +1,7 @@
 #include "gltf_scene.hpp"
 #include "logger.hpp"
 #include "armor_geometry.hpp"
+#include "heat_strip.hpp"
 #include "robot_rubber.hpp"
 #include <algorithm>
 #include <cmath>
@@ -257,6 +258,26 @@ void RobotReader::add(const fs::path &folder) {
     module.attach(profile, robot.nodes, rig.firstNode,
         [&](const render::armor::Mount &mount, size_t index, cgltf_mesh *mesh, const float *transform, const float *normals) {
             appendMeshToNode(mesh, robot.nodes[rig.firstNode + index], index, true, transform, normals, &mount);
+        });
+    addHeatStrip(profile, robot.nodes, rig.firstNode, vertexData, indexData,
+        [&](size_t bone, Uint32 base, Uint32 first, const Axis &axis, float start) {
+            Material m{};
+            m.maps = {defaultWhiteTex, defaultFlatNormalTex, defaultNeutralMrTex, defaultWhiteTex};
+            m.base = {.014f, .016f, .021f, 1.f};
+            m.factors = {.3f, 0.f, 0.f, -1.f};
+            m.animation = {0.f, float(HeatRole), start, 1.f / HeatLength};
+            m.emission = {axis[0], axis[1], axis[2], 3.2f};
+            Primitive draw{first, Uint32(indexData.size()) - first, Uint32(materials.size())};
+            materials.push_back(m);
+            fitPrimitiveBounds(draw, vertexData, base);
+            auto &node = robot.nodes[bone];
+            node.draws.push_back(draw);
+            robot.triangleCount += draw.count / 3;
+            if (trace) {
+                for (unsigned j = first; j < first + draw.count; j += 3)
+                    appendRayTriangle(node.rayMesh, draw.material, vertexData, &indexData[j]);
+                robot.rayTriangleCount += draw.count / 3;
+            }
         });
     rig.nodeCount = robot.nodes.size() - rig.firstNode;
     robot.profiles.emplace(id, rig);

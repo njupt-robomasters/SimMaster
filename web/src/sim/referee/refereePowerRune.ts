@@ -1,4 +1,5 @@
 import { runeMotionAngleAt } from '../types';
+import { isFrontImpact } from '../combat/ArmorDetection';
 import { TWO_PI } from '../math3d';
 import {
   POWER_RUNE_HOLD_TRIGGER_SECONDS,
@@ -383,8 +384,7 @@ export function hitPowerRuneState(
     blade < 0 ||
     blade >= 5 ||
     !is17Mm ||
-    !Number.isFinite(normalSpeedMps) ||
-    normalSpeedMps <= 12 ||
+    !isFrontImpact(normalSpeedMps) ||
     state.stage === MATCH_STAGE.Paused ||
     state.stage === MATCH_STAGE.Settlement
   ) {

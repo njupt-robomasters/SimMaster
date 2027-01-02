@@ -1,6 +1,7 @@
 import loadMujoco, { type MainModule, type MjData, type MjModel } from 'mujoco-js';
 import type { ArenaId, Vec3Tuple } from '@/contracts';
 import { extractPropKinematics } from './PropColliderKinematics';
+import { sampleCollisionDebug, type CollisionDebugRequest } from './collisionDebug';
 import type { RobotManifest } from '../types';
 import { clamp } from '../math3d';
 import { getArenaPlayableBounds, type ArenaPlayableBounds } from '../referee/RuleSet2027';
@@ -404,6 +405,11 @@ export class MujocoDirectEngine {
     if (!this.mujoco || !this.model || !this.data || !this.activeManifest) return null;
     const ctx = this.controllerContext(this.mujoco, this.model, this.data, this.activeManifest);
     return this.publisher.buildStateResponse(ctx, 0);
+  }
+
+  collisionDebug(request: CollisionDebugRequest) {
+    if (!this.mujoco || !this.model || !this.data || !this.projectionData) return;
+    return sampleCollisionDebug(this.mujoco, this.model, this.data, this.projectionData, this.bindings, request);
   }
 
   /**

@@ -16,7 +16,7 @@ cbuffer Frame {
     float4 dynamicLightPos[56]; // world xyz, emitting area
     float4 dynamicLightDir[56]; // outward xyz, robot index * 7 + local channel
     float4 robotLeds[8];        // team, armor power, rear strip fraction, RobotLedState
-    float4 robotArmor[8];       // one-based atlas tile and linear coverage
+    float4 robotArmor[8];       // one-based atlas tile, coverage, heat ratio, thermal lock
     float4 clipPlanes; // near, far, near/(far-near), unused
     float4 frameMeta;           // calibrated camera, sample count, output width, height
 };
@@ -127,7 +127,7 @@ float3 healthBarColor(float4 robot, float lateral, bool areaLight, float lateral
     return color * (1. - smoothstep(robot.z - halfBand, robot.z + halfBand, position));
 }
 bool armorScreen(float role) { return role == 21. || role == 22. || role == 23.; }
-bool frontLamp(float role) { return armorScreen(role) || role == 19. || role == 20.; }
+bool frontLamp(float role) { return armorScreen(role) || role == 19. || role == 20. || role == 24.; }
 float screenTile(float role, uint robot) {
     return role == 21. ? robotArmor[robot].x : (role == 22. ? 5. : 6.);
 }
@@ -311,6 +311,13 @@ float3 surfaceEmission(float4 source, float4 binding, float3 local, uint robotIn
     uint role = uint(binding.y);
     float3 light = 0;
     if (role == 21u) return robotArmor[robotIndex].x > 0. ? armorRadiance(uint(robotLeds[robotIndex].x)) : 0.;
+    if (role == 24u) {
+        float4 heat = robotArmor[robotIndex];
+        if (heat.x == 0.) return 0.;
+        if (heat.w > 0. || heat.z >= 1.) return source.a * float3(.43415,.05127,1.);
+        float position = (dot(local,source.xyz) - binding.z) * binding.w;
+        return position < heat.z ? source.a * teamColor(uint(robotLeds[robotIndex].x)) : 0.;
+    }
     if (role == 19u || role == 20u) {
         float4 robot = robotLeds[robotIndex];
         float lateral = (local.z - binding.z) * binding.w;

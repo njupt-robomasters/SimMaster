@@ -108,6 +108,9 @@ export function assembleRenderRobots(
       const hp = rSnap?.hp ?? 200;
       const maxHp = Math.max(1, rSnap?.maxHp ?? 200);
       const isAlive = rSnap?.isAlive ?? true;
+      // A heat lock disables the launcher drive, but its speed monitor still warns the operator.
+      const monitorOn = rSnap && isAlive && hp > 0 && !rSnap.shooterOffline && !rSnap.isRedCardEjected &&
+        rSnap.gimbalPowerOn !== false && (rSnap.shooterPowerOn !== false || rSnap.isHeatLocked);
       const respawnProgress =
         rSnap && !isAlive && rSnap.respawnTotalSeconds > 0
           ? clamp(1 - rSnap.respawnRemainingSeconds / rSnap.respawnTotalSeconds, 0, 1)
@@ -125,6 +128,8 @@ export function assembleRenderRobots(
         hp,
         maxHp,
         hpRatio: clamp(hp / maxHp, 0, 1),
+        heatRatio: monitorOn && rSnap.heatLimit > 0 ? clamp(rSnap.currentHeat / rSnap.heatLimit, 0, 1) : 0,
+        isHeatLocked: Boolean(monitorOn && rSnap.isHeatLocked),
         respawnProgress,
         ledState: resolveRobotLedState(rSnap),
         isLocalPlayer: !isSpectator && phys.robotId === localRobotId,

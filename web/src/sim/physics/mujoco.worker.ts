@@ -33,6 +33,11 @@ const engine = new MujocoDirectEngine();
 self.onmessage = (ev: MessageEvent<MujocoWorkerInbound>) => {
   const msg = ev.data;
   switch (msg.type) {
+    case 'collision-debug': {
+      const frame = engine.collisionDebug(msg);
+      if (frame) self.postMessage(frame, [frame.transforms.buffer]);
+      break;
+    }
     case 'load-scene':
       void engine.loadScene(msg).then((resp) => {
         const transferables = collectColliderTransferables(resp.arenaCollider);

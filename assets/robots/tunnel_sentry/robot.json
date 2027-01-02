@@ -198,6 +198,13 @@
       "tilt": -1,
       "clearanceM": 0
     },
+    "speedMonitor": {
+      "mountLink": "pitch2_link",
+      "widthM": 0.151,
+      "localPose": {
+        "xyz": [0.007, -0.166, 0]
+      }
+    },
     "muzzle": {
       "mountLink": "pitch2_link",
       "localPose": {

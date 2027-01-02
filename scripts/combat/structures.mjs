@@ -15,7 +15,7 @@ export const structures = {
   outpostNear: { origin: [0, -5, 0.78], speed: spin },
 };
 
-// Both calibers may fire on exposed armor regardless of the damage threshold.
+// Both calibers may fire on first front contact with the exposed armor.
 const checks = {
   ...structures,
   baseHeavy: { ...structures.base, heavy: true },

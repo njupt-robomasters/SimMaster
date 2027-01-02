@@ -1,6 +1,7 @@
 #include "scene.hpp"
 #include "robot_rubber.hpp"
 #include "armor.hpp"
+#include "heat_strip.hpp"
 #include <cmath>
 
 namespace render::metal {
@@ -69,6 +70,13 @@ void robotMaterial(Material &m, const Draw &draw, const RobotRenderState &r, uin
         m.scattering = .11f;
     } else if (draw.role == armor::Robot) {
         armorMaterial(m, armor::robotTile(r), r.team);
+    } else if (draw.role == rig::HeatRole) {
+        const bool locked = r.isHeatLocked || r.heatRatio >= 1.f;
+        m.color = darkDiffuser;
+        m.robot.y = locked ? 1.f : r.heatRatio;
+        m.healthSweep = 1.f;
+        m.emission = locked ? V{.43415f, .05127f, 1.f, 3.2f} : teamLed(r.team);
+        m.emission.w = armor::robotTile(r) ? 3.2f : 0.f;
     } else if (group == "health_bar" || group == "aux_led") {
         m.color = {.018f,.023f,.03f,1};
         m.probeStrength = .22f;

@@ -16,6 +16,7 @@ import {
 } from './KinematicFallbackWorld';
 import type { WorkerResetPoseRequest, WorkerRobotObstacle } from './mujocoWorkerTypes';
 import type { ArenaBallisticsCollider } from './ArenaBallisticsCollider';
+import type { CollisionDebugFrame } from './collisionDebug';
 import { placeAtSpawn, recordedSpawn, scenePlacement } from './physicsPlacement';
 import type { CustomPhysicsAssets, PhysicsAssetUrlResolver } from './PhysicsSceneAssets';
 import { PhysicsWorkerSession, type PhysicsBridgeOptions, type PhysicsErrorInfo } from './PhysicsWorkerSession';
@@ -142,6 +143,14 @@ export class PhysicsBridge {
 
   getArenaCollider(): ArenaBallisticsCollider | null {
     return this.session.getArenaCollider();
+  }
+
+  requestCollisionDebug(sceneId: number | undefined, receive: (frame: CollisionDebugFrame) => void): void {
+    this.session.requestCollisionDebug(sceneId, this.externalLocalPose ?? undefined, receive);
+  }
+
+  stopCollisionDebug(): void {
+    this.session.stopCollisionDebug();
   }
 
   setArenaCollider(collider: ArenaBallisticsCollider | null): void {
