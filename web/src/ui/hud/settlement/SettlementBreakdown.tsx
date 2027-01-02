@@ -1,21 +1,21 @@
 import { useState } from 'react';
 import { Crown } from 'lucide-react';
 import { isFullCustomPerformanceOverride, type MatchRobotSnapshot, type MatchSnapshot } from '@/contracts';
-import { useI18n } from '@/i18n';
+import { createLanguageTranslator, resolveLanguagePreference, useI18n, type SupportedLanguage } from '@/i18n';
 import { useAppStore } from '@/store';
 import { getRobotIconUrl, getRobotNumber, getRobotRoleLabel, getRobotShortCode, robotSupportsLevel } from '../hudUtils';
 import { settlementStats, type ComparisonMetric, type ComparisonRow } from './settlementStats';
 
-const COMPARISON_LABELS: Record<ComparisonMetric, { zh: string; en: string }> = {
-  baseHp: { zh: '基地血量', en: 'Base HP' },
-  outpostHp: { zh: '前哨站血量', en: 'Outpost HP' },
-  controlPoints: { zh: '控制度', en: 'Control' },
-  victoryPoints: { zh: '胜利点', en: 'Victory Points' },
-  shotsFired: { zh: '发弹量', en: 'Shots Fired' },
-  damage: { zh: '伤害血量', en: 'Damage Dealt' },
-  kills: { zh: '击杀数', en: 'Kills' },
-  robotHp: { zh: '机器人血量', en: 'Robot HP' },
-  economy: { zh: '剩余金币', en: 'Remaining Gold' },
+const COMPARISON_KEYS: Record<ComparisonMetric, string> = {
+  baseHp: 'web.settlement.metric.baseHp',
+  outpostHp: 'web.settlement.metric.outpostHp',
+  controlPoints: 'web.settlement.metric.controlPoints',
+  victoryPoints: 'web.settlement.metric.victoryPoints',
+  shotsFired: 'web.settlement.metric.shotsFired',
+  damage: 'web.settlement.metric.damage',
+  kills: 'web.settlement.metric.kills',
+  robotHp: 'web.settlement.metric.robotHp',
+  economy: 'web.settlement.metric.economy',
 };
 
 // Exact SVG comparison icons from SettlementControl.cs
@@ -39,13 +39,17 @@ function RobotSettlementRow({
   maxDamage,
   isMvp,
   showLevelShield,
+  lang,
 }: {
   robot: MatchRobotSnapshot;
   maxDamage: number;
   isMvp: boolean;
   showLevelShield: boolean;
+  lang: SupportedLanguage;
 }) {
   const [iconErr, setIconErr] = useState(false);
+  const t = createLanguageTranslator(lang);
+  const roleLabel = getRobotRoleLabel(robot.robotId, lang);
   const alignRight = robot.team === 'blue';
   const teamCol = alignRight ? '#56C3FF' : '#FF625B';
   const barPct =
@@ -76,7 +80,7 @@ function RobotSettlementRow({
             />
           ) : (
             <span className="text-xs font-bold text-slate-200">
-              {getRobotRoleLabel(robot.robotId)}
+              {roleLabel}
             </span>
           )}
         </div>
@@ -116,7 +120,7 @@ function RobotSettlementRow({
             )}
           </div>
           <span className="font-mono text-[10.5px] text-slate-400">
-            {robot.kills}杀 · {Math.max(0, robot.hp)}/{robot.maxHp}
+            {t('web.settlement.killsCount', robot.kills)} · {Math.max(0, robot.hp)}/{robot.maxHp}
           </span>
         </div>
 
@@ -133,7 +137,7 @@ function RobotSettlementRow({
         <div
           className={`mt-0.5 text-[10px] text-slate-400 ${alignRight ? 'text-right' : 'text-left'}`}
         >
-          {getRobotRoleLabel(robot.robotId)} #{getRobotNumber(robot.robotId)}
+          {roleLabel} #{getRobotNumber(robot.robotId)}
         </div>
       </div>
     </div>
@@ -145,7 +149,8 @@ function comparisonColor(value: number | undefined, other: number | undefined) {
   return value > other ? '#FFFFFF' : value < other ? '#7E8E9E' : '#E4EEF8';
 }
 
-function TeamComparison({ row, en }: { row: ComparisonRow; en: boolean }) {
+function TeamComparison({ row, lang }: { row: ComparisonRow; lang: SupportedLanguage }) {
+  const t = createLanguageTranslator(lang);
   const { red = 0, blue = 0 } = row;
   const maxVal = Math.max(1, red, blue);
   const rPct = red > 0 ? Math.max(2, (red / maxVal) * 100) : 0;
@@ -170,7 +175,7 @@ function TeamComparison({ row, en }: { row: ComparisonRow; en: boolean }) {
             />
           </svg>
           <span className="text-[12.5px] font-semibold text-[#DCE7F3]">
-            {en ? COMPARISON_LABELS[row.metric].en : COMPARISON_LABELS[row.metric].zh}
+            {t(COMPARISON_KEYS[row.metric])}
           </span>
         </div>
         <span
@@ -207,9 +212,11 @@ function TeamComparison({ row, en }: { row: ComparisonRow; en: boolean }) {
 export function SettlementBreakdown({ snapshot }: { snapshot: MatchSnapshot }) {
   const { language: i18nLanguage, languagePreference } = useI18n();
   const storeLanguage = useAppStore((s) => s.language);
-  const en =
-    storeLanguage === 'en-US' ||
-    (languagePreference === 'en-US' && i18nLanguage === 'en-US');
+  const effectiveLang: SupportedLanguage =
+    languagePreference !== 'auto'
+      ? i18nLanguage
+      : resolveLanguagePreference(storeLanguage);
+  const t = createLanguageTranslator(effectiveLang);
   const arenaHasLevels = snapshot.arenaId === 'rmuc2027_7v7';
   const { redRobots, blueRobots, maxDamage, mvpRobotId, rows } = settlementStats(snapshot);
   const renderRobot = (robot: MatchRobotSnapshot) => (
@@ -218,6 +225,7 @@ export function SettlementBreakdown({ snapshot }: { snapshot: MatchSnapshot }) {
       robot={robot}
       maxDamage={maxDamage}
       isMvp={mvpRobotId === robot.robotId}
+      lang={effectiveLang}
       showLevelShield={
         arenaHasLevels &&
         robotSupportsLevel(robot.robotId) &&
@@ -230,16 +238,16 @@ export function SettlementBreakdown({ snapshot }: { snapshot: MatchSnapshot }) {
     <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 min-[60rem]:grid-cols-[276px_minmax(0,1fr)_276px]">
       <div className="space-y-2">
         <div className="text-[13px] font-semibold text-[#B0C2CE]">
-          {en ? 'Single-Unit Damage · Red' : '单兵伤害量 · 红方'}
+          {t('web.settlement.damageRed')}
         </div>
         {redRobots.map(renderRobot)}
       </div>
       <div className="space-y-3 pt-1 max-[60rem]:row-start-1 sm:max-[60rem]:col-span-2">
-        {rows.map((row) => <TeamComparison key={row.metric} row={row} en={en} />)}
+        {rows.map((row) => <TeamComparison key={row.metric} row={row} lang={effectiveLang} />)}
       </div>
       <div className="space-y-2">
         <div className="text-right text-[13px] font-semibold text-[#B0C2CE]">
-          {en ? 'Single-Unit Damage · Blue' : '单兵伤害量 · 蓝方'}
+          {t('web.settlement.damageBlue')}
         </div>
         {blueRobots.map(renderRobot)}
       </div>

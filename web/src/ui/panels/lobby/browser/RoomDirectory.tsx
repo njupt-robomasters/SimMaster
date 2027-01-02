@@ -11,6 +11,7 @@ import { ChamferPanel, TacticalButton } from '@/ui/common';
 import { formatArenaBadge } from '../lobbyBadges';
 
 function useRoomDirectory() {
+  const { t, language } = useI18n();
   const directory = useAppStore((s) => s.rooms);
   const { rooms, otherRooms } = useMemo(() => {
     const rooms: RoomDirectoryEntry[] = [];
@@ -37,20 +38,20 @@ function useRoomDirectory() {
       try {
         await refreshRoomsCmd();
       } catch (err) {
-        if (!disposed) pushToast('error', localizeRuntimeError(err, '刷新房间列表失败，请稍后重试'));
+        if (!disposed) pushToast('error', localizeRuntimeError(err, t('web.lobby.refreshFailed'), language));
       } finally {
         if (!disposed) setInitialScanning(false);
       }
     })();
     return () => { disposed = true; };
-  }, [refreshRoomsCmd, pushToast]);
+  }, [refreshRoomsCmd, pushToast, t, language]);
 
   const handleRefresh = async () => {
     setRefreshing(true);
     try {
       await refreshRoomsCmd?.();
     } catch (err) {
-      pushToast('error', localizeRuntimeError(err, '刷新房间列表失败，请稍后重试'));
+      pushToast('error', localizeRuntimeError(err, t('web.lobby.refreshFailed'), language));
     } finally {
       setRefreshing(false);
     }

@@ -1,5 +1,6 @@
 import type { AssetManager } from '@/assets';
 import type { ArenaId, AssetLoadProgress, VenueId } from '@/contracts';
+import { createLanguageTranslator } from '@/i18n';
 import { offlineLogger } from '@/logging';
 import {
   createRestoreProgressTracker, makeVisualKey, presentReadySplash,
@@ -191,13 +192,18 @@ export class LoadProgress {
     // Finish bootstrap even on headless clients. An attached, slow viewport may
     // still submit both frames later, so never expose its empty drawing buffer.
     if (this.viewport.hasViewportBootDriver() && this.lastLoadProgress?.isBlocking) {
+      const t = createLanguageTranslator();
       this.stalledSplash = { lateFrameKey: error ? null : key };
       this.emit({
         ...this.lastLoadProgress,
-        phaseLabel: assetError ? '资源加载失败' : error ? '赛场渲染失败' : '等待赛场首帧',
+        phaseLabel: assetError
+          ? t('web.loading.assetLoadFailed')
+          : error
+            ? t('web.loading.arenaRenderFailed')
+            : t('web.loading.waitingFirstFrame'),
         speedBytesPerSec: 0,
         canCancel: false,
-        error: error ?? '渲染时间较长，可继续等待或重试加载。',
+        error: error ?? t('web.loading.renderTakingLong'),
       });
     }
   }
@@ -242,11 +248,12 @@ export class LoadProgress {
     this.viewport.invalidateArenaVisualReady();
     this.pendingViewportRestorePatch = null;
     this.stopRestoreVisualProgress();
+    const t = createLanguageTranslator();
     this.restoreTracker = this.createTracker(arenaId, venueId, true);
     this.restoreTracker.advance({
       percent: 15,
-      phaseLabel: '正在切换渲染引擎…',
-      currentFile: 'WebGPU / WebGL2 渲染管线',
+      phaseLabel: t('web.loading.switchingRenderEngine'),
+      currentFile: t('web.loading.renderPipeline'),
     });
   }
 

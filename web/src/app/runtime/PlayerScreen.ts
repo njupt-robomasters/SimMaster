@@ -1,8 +1,5 @@
 import { MatchStage, type MatchRobotSnapshot } from '@/contracts';
-
-const PENALTY_ROLE_LABELS: Record<number, string> = {
-  1: '重装', 3: '步兵', 4: '步兵', 6: '空中', 7: '哨兵',
-};
+import { formatRefereeRobotLabel, getActiveRuntimeLanguage, resolveLanguagePreference, type LanguagePreference } from '@/i18n';
 
 export type ExtendedPenaltyRobotSnapshot = MatchRobotSnapshot & {
   isEjected?: boolean;
@@ -21,15 +18,19 @@ export interface ViewportPenaltyScreenState {
   isTeammateOffender?: boolean;
 }
 
-export function derivePenaltyScreenState(robot: ExtendedPenaltyRobotSnapshot | undefined): ViewportPenaltyScreenState | null {
+export function derivePenaltyScreenState(
+  robot: ExtendedPenaltyRobotSnapshot | undefined,
+  language?: LanguagePreference,
+): ViewportPenaltyScreenState | null {
   if (!robot) return null;
+  const en = (language !== undefined ? resolveLanguagePreference(language) : getActiveRuntimeLanguage('zh-CN')) === 'en-US';
 
-  // Official Red Card (`ServerKillMask`): grayscale-only FPV + compact `罚下` plaque (ZERO opaque blackout).
+  // Official Red Card (`ServerKillMask`): grayscale-only FPV + compact ejected plaque (ZERO opaque blackout).
   // A third yellow in self-check schedules an ejection for match start.
   if (robot.isRedCardEjected || robot.isEjected) {
     const slot = robot.robotId % 100;
     const offenderLabel = `${robot.robotId < 100 ? 'R' : 'B'}${slot}`;
-    const robotName = `${robot.robotId < 100 ? '红' : '蓝'} ${slot} ${PENALTY_ROLE_LABELS[slot] ?? `单位${slot}`}`;
+    const robotName = formatRefereeRobotLabel(robot.robotId, en);
     return {
       kind: 'red',
       offenderLabel,
@@ -55,7 +56,7 @@ export function derivePenaltyScreenState(robot: ExtendedPenaltyRobotSnapshot | u
       : robot.robotId;
   const slot = offenderId % 100;
   const offenderLabel = isDual ? '' : `${offenderId < 100 ? 'R' : 'B'}${slot}`;
-  const robotName = `${offenderId < 100 ? '红' : '蓝'} ${slot} ${PENALTY_ROLE_LABELS[slot] ?? `单位${slot}`}`;
+  const robotName = formatRefereeRobotLabel(offenderId, en);
   const rawPct =
     typeof robot.penaltyPercent === 'number' && Number.isFinite(robot.penaltyPercent) && robot.penaltyPercent > 0
       ? Math.round(robot.penaltyPercent)

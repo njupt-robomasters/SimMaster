@@ -88,7 +88,8 @@ export function formatMcuBoardName(
     lowerName === 'gimbal' ||
     lowerName === 'gimbal board' ||
     lowerName === 'turret' ||
-    lowerName === 'turret board'
+    lowerName === 'turret board' ||
+    lowerName === '上板'
   ) {
     return t('roomModels.UpperBoard');
   }
@@ -101,11 +102,12 @@ export function formatMcuBoardName(
     lowerName === 'chassis' ||
     lowerName === 'chassis board' ||
     lowerName === 'base' ||
-    lowerName === 'base board'
+    lowerName === 'base board' ||
+    lowerName === '下板'
   ) {
     return t('roomModels.LowerBoard');
   }
-  if (id === 'main' || lowerName === 'main' || lowerName === 'main board') {
+  if (id === 'main' || lowerName === 'main' || lowerName === 'main board' || lowerName === '主控板') {
     return t('roomModels.MainBoard');
   }
   return name || board.boardId;

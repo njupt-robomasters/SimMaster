@@ -2,8 +2,10 @@ import {
   isFullCustomPerformanceOverride,
   MatchStage,
   type ArenaId,
+  type LanguagePreference,
   type MatchRobotSnapshot,
 } from '@/contracts';
+import { createLanguageTranslator } from '@/i18n';
 import { getRuleSet2027 } from '@/sim/referee/RuleSet2027';
 import type { ArenaHudMemberInfo } from '../../hudTypes';
 import type { RosterSlotMeta } from '../../hudUtils';
@@ -106,15 +108,20 @@ export function sameRosterDisplay(pu?: MatchRobotSnapshot, nu?: MatchRobotSnapsh
 
 type RosterStatus = 'standby' | 'offline' | 'dead' | 'active';
 
-function resolveStatusBadge(status: RosterStatus, unit?: MatchRobotSnapshot): string {
+function resolveStatusBadge(
+  status: RosterStatus,
+  unit?: MatchRobotSnapshot,
+  language: LanguagePreference = 'zh-CN',
+): string {
+  const t = createLanguageTranslator(language);
   if (status === 'standby') return '';
-  if (unit?.isRedCardEjected) return '罚下';
+  if (unit?.isRedCardEjected) return t('web.hud.unitStatus.ejected');
   if (status === 'dead') {
     const seconds = unit ? respawnSeconds(unit) : 0;
-    return seconds > 0 ? `复活 ${seconds}s` : '阵亡';
+    return seconds > 0 ? t('web.roster.respawnSec', seconds) : t('web.hud.unitStatus.destroyed');
   }
-  if (status === 'offline') return '离线';
-  if (unit && unit.yellowCards > 0) return `黄 ${unit.yellowCards}/3`;
+  if (status === 'offline') return t('web.hud.unitStatus.offline');
+  if (unit && unit.yellowCards > 0) return t('web.roster.yellowShort', unit.yellowCards);
   return '';
 }
 
@@ -171,7 +178,7 @@ export function resolveRosterDisplay({
   canSeeTeamInfo,
   matchStage,
   arenaId,
-}: RosterCardData) {
+}: RosterCardData, language: LanguagePreference = 'zh-CN') {
   const effectiveUnitOnline = Boolean(
     unit &&
       unit.isOnline &&
@@ -209,5 +216,5 @@ export function resolveRosterDisplay({
     ? Math.max(1, Math.min(10, unit.level))
     : null;
 
-  return { status, statusBadge: resolveStatusBadge(status, unit), hpRatio, invulnerable, ammo, level };
+  return { status, statusBadge: resolveStatusBadge(status, unit, language), hpRatio, invulnerable, ammo, level };
 }

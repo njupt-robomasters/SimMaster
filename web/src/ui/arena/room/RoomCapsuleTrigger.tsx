@@ -70,7 +70,7 @@ export function RoomCapsuleTrigger({
         onClick={onToggle}
         className="flex-1 min-w-0 px-2.5 py-[5px] flex items-center justify-between gap-2.5 text-left cursor-pointer bg-transparent border-0"
         style={{ borderColor }}
-        title="房间成员、设置与出生排布"
+        title={t('web.roomPanel.capsuleTooltip')}
         data-room-capsule-trigger
       >
         <div className="flex flex-col gap-[2px] min-w-0">
@@ -96,8 +96,8 @@ export function RoomCapsuleTrigger({
         <button
           type="button"
           onClick={onCopyCode}
-          title="点击复制房间号"
-          aria-label={`复制房间号 #${roomCode}`}
+          title={t('web.roomPanel.clickCopyRoomCode')}
+          aria-label={t('web.roomPanel.copyRoomCodeAria', roomCode)}
           data-capsule-room-code
           className="px-2 border-l border-[#2B4C70]/75 inline-flex items-center gap-1 text-[10px] leading-none font-mono font-semibold text-[#7CE6FC] hover:text-white hover:bg-[#19304A]/65 cursor-pointer shrink-0 transition-colors"
         >

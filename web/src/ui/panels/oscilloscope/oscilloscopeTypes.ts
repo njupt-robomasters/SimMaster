@@ -29,6 +29,8 @@ export interface ScopePacketDef {
   englishName?: string;
   /** Official Chinese packet or group name (e.g. `比赛状态数据`) */
   zhName: string;
+  /** Concise English packet or group title (e.g. `Game Status`) */
+  enName?: string;
   /** Formatted 2nd-dropdown label: `中文名 (0xXXXX 英文名)` for referee packets */
   displayLabel: string;
   /** Cadence badge matching Native diagnostics (e.g. `周期 · 10 Hz`, `触发报文`) */
@@ -53,6 +55,8 @@ export interface RefereeSignalDef {
   fieldName: string;
   /** Concise Chinese label shown in the picker and active channel list */
   zhLabel: string;
+  /** Concise English label shown in `en-US` locale */
+  enLabel?: string;
   /** Only referee packets have a command ID and a binary wire type. */
   packetCode?: string;
   wireType?: ScopeWireType;

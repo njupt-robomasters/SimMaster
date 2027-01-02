@@ -1,5 +1,6 @@
 import { X } from 'lucide-react';
 import type { MatchSnapshot } from '@/contracts';
+import { useI18n } from '@/i18n';
 import type { ScoreboardEditTarget } from '../hudTypes';
 import { computeScoreboardEditBounds } from '../hudUtils';
 import type { AnchorPos } from './scoreboardHelpers';
@@ -29,7 +30,8 @@ export function ValueEditorPopup({
   onDraftChange: (draft: string) => void;
   onCommit: (closeAfter: boolean, overrideVal?: number) => void;
 }) {
-  const bounds = computeScoreboardEditBounds(valEditor.target, snapshot);
+  const { t, language } = useI18n();
+  const bounds = computeScoreboardEditBounds(valEditor.target, snapshot, language);
   const draft = Number.parseInt(valEditor.draft, 10);
   const current = Number.isFinite(draft) ? draft : bounds.current;
 
@@ -49,7 +51,7 @@ export function ValueEditorPopup({
         <button
           type="button"
           onClick={onClose}
-          aria-label="关闭"
+          aria-label={t('web.common.close')}
           className="rounded p-0.5 text-[#95ABC6] hover:text-white"
         >
           <X className="h-3.5 w-3.5" />
@@ -59,7 +61,7 @@ export function ValueEditorPopup({
         {bounds.step > 0 && (
           <button
             type="button"
-            aria-label={`减少 ${bounds.step}`}
+            aria-label={t('web.scoreboard.decreaseBy', bounds.step)}
             onClick={() => onCommit(false, current - bounds.step)}
             className="rounded-[3px] border border-[#E63946]/50 bg-[#E63946]/15 px-2 py-1 text-[10.5px] font-bold text-[#FF9BA4]"
           >
@@ -80,7 +82,7 @@ export function ValueEditorPopup({
         {bounds.step > 0 && (
           <button
             type="button"
-            aria-label={`增加 ${bounds.step}`}
+            aria-label={t('web.scoreboard.increaseBy', bounds.step)}
             onClick={() => onCommit(false, current + bounds.step)}
             className="rounded-[3px] border border-[#36D97C]/50 bg-[#36D97C]/15 px-2 py-1 text-[10.5px] font-bold text-[#7CF0B0]"
           >
@@ -90,14 +92,14 @@ export function ValueEditorPopup({
       </div>
       <div className="mt-2 flex items-center justify-between">
         <span className="text-[9.8px] text-[#8FA8C6]">
-          {Number.isFinite(bounds.max) ? `范围 ${bounds.min} – ${bounds.max}` : '非负整数'} · 回车确认
+          {Number.isFinite(bounds.max) ? t('web.scoreboard.rangeHint', bounds.min, bounds.max) : t('web.scoreboard.nonNegIntHint')}
         </span>
         <button
           type="button"
           onClick={() => onCommit(true)}
           className="rounded-[3px] bg-[#F4A261] px-3 py-1 text-[10.5px] font-bold text-[#081018]"
         >
-          确定
+          {t('web.common.confirm')}
         </button>
       </div>
     </div>
@@ -115,6 +117,7 @@ export function RoundEditorPopup({
   onChange: (updater: (prev: RoundEditorState | null) => RoundEditorState | null) => void;
   onCommit: () => void;
 }) {
+  const { t } = useI18n();
   const stepDraft = (field: 'curDraft' | 'totDraft', fallback: number, delta: number) => {
     onChange((prev) => {
       if (!prev) return null;
@@ -137,11 +140,11 @@ export function RoundEditorPopup({
       data-round-editor-popup
     >
       <div className="flex items-center justify-between">
-        <span className="text-[11.8px] font-bold text-[#7CE6FC]">编辑比赛局数</span>
+        <span className="text-[11.8px] font-bold text-[#7CE6FC]">{t('web.scoreboard.editRounds')}</span>
         <button
           type="button"
           onClick={onClose}
-          aria-label="关闭"
+          aria-label={t('web.common.close')}
           className="rounded p-0.5 text-[#95ABC6] hover:text-white"
         >
           <X className="h-3.5 w-3.5" />
@@ -149,14 +152,14 @@ export function RoundEditorPopup({
       </div>
       <div className="mt-2 space-y-2">
         <RoundStepperRow
-          label="当前局数"
+          label={t('web.scoreboard.currentRound')}
           value={roundEditor.curDraft}
           onStep={(delta) => stepDraft('curDraft', 1, delta)}
           onChange={(v) => onChange((prev) => (prev ? { ...prev, curDraft: v } : null))}
           onCommit={onCommit}
         />
         <RoundStepperRow
-          label="总局数"
+          label={t('web.scoreboard.totalRounds')}
           value={roundEditor.totDraft}
           onStep={(delta) => stepDraft('totDraft', 3, delta)}
           onChange={(v) => onChange((prev) => (prev ? { ...prev, totDraft: v } : null))}
@@ -167,7 +170,7 @@ export function RoundEditorPopup({
           onClick={onCommit}
           className="w-full rounded-[3px] bg-[#34C0EC] py-1 text-[11px] font-bold text-[#081018]"
         >
-          确定
+          {t('web.common.confirm')}
         </button>
       </div>
     </div>
@@ -187,12 +190,13 @@ function RoundStepperRow({
   onChange: (value: string) => void;
   onCommit: () => void;
 }) {
+  const { t } = useI18n();
   return (
     <div className="grid grid-cols-[64px_24px_1fr_24px] items-center gap-1.5">
       <span className="text-[11px] text-[#B4C6DA]">{label}</span>
       <button
         type="button"
-        aria-label={`减少${label}`}
+        aria-label={t('web.scoreboard.decreaseField', label)}
         onClick={() => onStep(-1)}
         className="h-6 w-6 rounded-[3px] border border-[#3B5270] bg-[#223146] text-xs font-bold text-[#E4EEF8]"
       >
@@ -208,7 +212,7 @@ function RoundStepperRow({
       />
       <button
         type="button"
-        aria-label={`增加${label}`}
+        aria-label={t('web.scoreboard.increaseField', label)}
         onClick={() => onStep(1)}
         className="h-6 w-6 rounded-[3px] border border-[#3B5270] bg-[#223146] text-xs font-bold text-[#E4EEF8]"
       >

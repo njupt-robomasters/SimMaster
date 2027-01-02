@@ -1,4 +1,5 @@
-import { MatchStage, type MatchControlZoneSnapshot, type MatchSnapshot } from '@/contracts';
+import { MatchStage, type LanguagePreference, type MatchControlZoneSnapshot, type MatchSnapshot } from '@/contracts';
+import { createLanguageTranslator } from '@/i18n';
 import { advanceZoneProgress } from '@/sim/referee/fieldProgress';
 import { BANNER_INTERPOLATION_LIMIT_SECONDS, CAPTURE_BANNER_COLORS, clamp } from './captureProgress';
 
@@ -21,10 +22,10 @@ export interface ControlZoneCardState {
   animate: boolean;
 }
 
-const CONTROL_ZONE_ORDER: ReadonlyArray<{ id: number; title: string }> = [
-  { id: 0, title: '红方高地' },
-  { id: 2, title: '中央控制区' },
-  { id: 1, title: '蓝方高地' },
+const CONTROL_ZONE_ORDER: ReadonlyArray<{ id: number; titleKey: string }> = [
+  { id: 0, titleKey: 'web.zone3v3.redHighland' },
+  { id: 2, titleKey: 'web.zone3v3.centerControl' },
+  { id: 1, titleKey: 'web.zone3v3.blueHighland' },
 ];
 
 function interpolateControlZone(
@@ -53,10 +54,12 @@ function interpolateControlZone(
 export function evaluateControlZoneCards(
   snapshot: MatchSnapshot | null | undefined,
   elapsedSeconds = 0,
+  language: LanguagePreference = 'zh-CN',
 ): ControlZoneCardState[] {
   if (!snapshot || !snapshot.controlZones || snapshot.controlZones.length === 0) {
     return [];
   }
+  const t = createLanguageTranslator(language);
 
   const isPausedOrFinished =
     snapshot.stage === MatchStage.Paused || snapshot.stage === MatchStage.Settlement;
@@ -79,21 +82,21 @@ export function evaluateControlZoneCards(
         : team === 'blue'
           ? CAPTURE_BANNER_COLORS.blue
           : CAPTURE_BANNER_COLORS.neutral;
-    const teamName = team === 'red' ? '红方' : '蓝方';
+    const teamName = team === 'red' ? t('web.team.red') : t('web.team.blue');
     const statusText = owner
-      ? `${teamName}已占领`
+      ? t('web.zone3v3.capturedBy', teamName)
       : contested
-        ? '争夺中'
+        ? t('web.zone3v3.contested')
         : team
-          ? `${teamName}占领中`
-          : '中立';
+          ? t('web.zone3v3.capturingBy', teamName)
+          : t('web.zone3v3.neutral');
     const progressSeconds = clamp(Math.max(red, blue), 0, 5);
     const timeText =
-      contested && owner ? '争夺中' : `${progressSeconds.toFixed(1)}/5`;
+      contested && owner ? t('web.zone3v3.contested') : `${progressSeconds.toFixed(1)}/5`;
 
     cards.push({
       id: spec.id,
-      title: spec.title,
+      title: t(spec.titleKey),
       owner,
       team,
       redActive: Boolean(zone.redActive),

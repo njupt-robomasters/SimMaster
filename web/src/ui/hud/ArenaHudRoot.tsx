@@ -144,7 +144,7 @@ export function ArenaHudRoot({
   const showBothTeams = resolvedIsSpectator || assistInfoEnhanced;
   const showRightDock = !handheld && (!competitionBlocked || (canManageRoom && Boolean(rightDockSlot)));
   const dockLabel = competitionBlocked
-    ? (language === 'en-US' ? 'Toggle side panel' : '展开 / 收起右侧面板')
+    ? t('web.hud.toggleSidePanel')
     : t('hud.ToggleMatchPanelAndMinimap');
 
   const isLocalHeavy = Boolean(activePlayerRobot && isHeavyId(activePlayerRobot.robotId));
@@ -360,7 +360,8 @@ export function ArenaHudRoot({
           {pendingDelivery && pendingDelivery.remainingSeconds > 0 && (
             <DeliveryCountdownBanner
               delivery={pendingDelivery}
-              compactLanguage={handheld ? language : undefined}
+              compact={Boolean(handheld)}
+              language={language}
               hudScale={hudScale}
               embeddedInStack
             />

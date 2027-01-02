@@ -13,8 +13,8 @@ interface HandheldRoomProps {
 }
 
 export function HandheldRoom({ title, roomCode, copied, onCopy, onClose, children }: HandheldRoomProps) {
-  const { language } = useI18n();
-  const copyLabel = language === 'en-US' ? 'Copy room code' : '复制房间号';
+  const { t } = useI18n();
+  const copyLabel = t('web.roomPanel.copyRoomCode');
   const copy = roomCode && (
     <button type="button" className="sm-handheld-action font-mono text-[#7CE6FC]"
       data-capsule-room-code onClick={onCopy} aria-label={copyLabel + ' ' + roomCode}>

@@ -1,3 +1,4 @@
+import { createLanguageTranslator } from '@/i18n';
 import { HUD_VIRTUAL_HEIGHT, HUD_VIRTUAL_WIDTH } from '../hudUtils';
 import { drawTelemetry } from './drawTelemetry';
 import { RETICLE_OUTER_ARC_RX, RETICLE_OUTER_ARC_RY } from './reticleGeometry';
@@ -128,7 +129,8 @@ export function computeFireLockProgress(remainingSec: number, totalDurationSec?:
   return Math.max(0, Math.min(1, remainingSec / total));
 }
 
-function drawFireLock(ctx: CanvasRenderingContext2D, lock: ReticleFireLock) {
+function drawFireLock(ctx: CanvasRenderingContext2D, lock: ReticleFireLock, isEn = false) {
+  const t = createLanguageTranslator(isEn ? 'en-US' : 'zh-CN');
   const fireLockRem = lock.tenths / 10;
   const lockRadius = innerR + 14;
   const progress = computeFireLockProgress(fireLockRem, lock.durationSeconds);
@@ -137,11 +139,11 @@ function drawFireLock(ctx: CanvasRenderingContext2D, lock: ReticleFireLock) {
   ctx.lineWidth = 8;
   drawArc(ctx, lockRadius, lockRadius, -90, -90 + 360 * progress);
 
-  ctx.font = '700 16px "Microsoft YaHei UI", sans-serif';
+  ctx.font = '700 16px "Microsoft YaHei UI", "Segoe UI", sans-serif';
   ctx.fillStyle = '#FF5258';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'top';
-  ctx.fillText(`已超限，锁定 ${lock.seconds}s`, cx, cy + innerR + 28);
+  ctx.fillText(t('web.reticle.fireLocked', lock.seconds), cx, cy + innerR + 28);
 }
 
 export function drawHeatRing(
@@ -149,6 +151,7 @@ export function drawHeatRing(
   heat: HeatRingVisualState,
   lock: ReticleFireLock,
   nowMs: number,
+  isEn = false,
 ) {
   // Full 360-degree barrel heat ring (r = 76)
   ctx.lineCap = 'butt';
@@ -177,14 +180,15 @@ export function drawHeatRing(
   }
 
   // Permanent / timed fire-lock ring & red label MUST render independently of overheat banner.
-  if (lock.locked) drawFireLock(ctx, lock);
+  if (lock.locked) drawFireLock(ctx, lock, isEn);
 
   if (heat.isHeatExceeded) {
-    ctx.font = '700 15px "Microsoft YaHei UI", sans-serif';
+    const t = createLanguageTranslator(isEn ? 'en-US' : 'zh-CN');
+    ctx.font = '700 15px "Microsoft YaHei UI", "Segoe UI", sans-serif';
     ctx.fillStyle = '#FF5258';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('热量超限', cx, cy);
+    ctx.fillText(t('web.reticle.overheat'), cx, cy);
   } else {
     drawCrosshair(ctx, lock.locked);
   }

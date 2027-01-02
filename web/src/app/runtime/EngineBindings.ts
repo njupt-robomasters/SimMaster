@@ -1,5 +1,5 @@
 import { DEFAULT_WEB_CAPABILITIES, LOCAL_ENGINE_PROTOCOL_VERSION, type EngineCapabilities } from '@/contracts';
-import { resolveLanguagePreference } from '@/i18n';
+import { createLanguageTranslator, resolveLanguagePreference } from '@/i18n';
 import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import { offlineLogger } from '@/logging';
 import { useAppStore } from '@/store';
@@ -270,13 +270,18 @@ export class EngineBindings {
   async requestControlTakeover(): Promise<void> {
     try {
       await this.context.localEngine.requestTakeover('User requested seamless takeover');
-      useAppStore
-        .getState()
-        .pushToast('success', '已无缝接管桌面端会话', 3200, 'engine:takeover');
+      const st = useAppStore.getState();
+      const t = createLanguageTranslator(st.language);
+      st.pushToast('success', t('web.engineToast.takeoverSuccess'), 3200, 'engine:takeover');
     } catch (err) {
-      useAppStore
-        .getState()
-        .pushToast('error', `接管失败：${localizeRuntimeError(err, '请稍后重试')}`, 4200, 'engine:takeover');
+      const st = useAppStore.getState();
+      const t = createLanguageTranslator(st.language);
+      st.pushToast(
+        'error',
+        t('web.engineToast.takeoverFailed', localizeRuntimeError(err, '请稍后重试', st.language)),
+        4200,
+        'engine:takeover',
+      );
     }
   }
 

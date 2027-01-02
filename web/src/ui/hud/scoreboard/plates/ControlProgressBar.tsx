@@ -1,4 +1,5 @@
 import React, { useId } from 'react';
+import { useI18n } from '@/i18n';
 import { CONTROL_TRACK as track, controlTrackGeometry } from '../scoreboardGeometry';
 import { controlRegion, plateMenuHandler } from './plateInput';
 
@@ -48,6 +49,7 @@ export const OfficialControlProgressBarSvg = React.memo(function OfficialControl
   canEdit,
   onRightClickHalf,
 }: OfficialControlProgressBarSvgProps) {
+  const { t } = useI18n();
   const uid = useId();
   const plateGradId = `${uid}-ctrl-plate-grad`;
   const redFillId = `${uid}-ctrl-red-fill`;
@@ -74,7 +76,7 @@ export const OfficialControlProgressBarSvg = React.memo(function OfficialControl
       data-red-control={String(red)}
       data-blue-control={String(blue)}
       data-control-leader={leader}
-      aria-label={`红方控制度 ${red} · 蓝方控制度 ${blue}`}
+      aria-label={t('web.scoreboard.controlAria', red, blue)}
     >
       <defs>
         <linearGradient id={plateGradId} x1="0" y1="0.5" x2="1" y2="0.5">
@@ -124,7 +126,7 @@ export const OfficialControlProgressBarSvg = React.memo(function OfficialControl
         fontWeight="700"
         fontFamily='"Microsoft YaHei UI", sans-serif'
       >
-        控制度
+        {t('web.scoreboard.controlShort')}
       </text>
 
       <ControlReadout x={76} value={red} leading={leader === 'red'} />

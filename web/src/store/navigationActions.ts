@@ -4,6 +4,7 @@ import { logUserAction } from '@/logging';
 import {
   LANGUAGE_STORAGE_KEY,
   resolveLanguagePreference,
+  setActiveRuntimeLanguage,
   type LanguagePreference,
   type SupportedLanguage,
 } from '@/i18n';
@@ -166,6 +167,7 @@ export const createNavigationActions: CreateActions<NavigationActions> = (set, g
   },
 
   setLanguage: (language) => {
+    setActiveRuntimeLanguage(language);
     if (typeof window !== 'undefined') {
       try {
         window.localStorage.setItem(LANGUAGE_STORAGE_KEY, language);

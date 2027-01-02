@@ -20,8 +20,7 @@ interface PlayerNameProps {
 }
 
 export function PlayerNameUidPopover({ uid = '', children, className, onCopy, copied, embedded }: PlayerNameProps) {
-  const { language } = useI18n();
-  const english = language === 'en-US';
+  const { t } = useI18n();
   const formatted = formatMemberDisplayUid({ uid });
   const anchor = useRef<HTMLSpanElement>(null);
   const popup = useRef<HTMLDivElement>(null);
@@ -92,7 +91,7 @@ export function PlayerNameUidPopover({ uid = '', children, className, onCopy, co
       window.clearTimeout(copyResetTimer.current);
       copyResetTimer.current = window.setTimeout(() => setDidCopy(false), 2000);
     } catch {
-      useAppStore.getState().pushToast('error', english ? 'Clipboard unavailable' : '无法访问剪贴板');
+      useAppStore.getState().pushToast('error', t('web.common.clipboardUnavailable'));
     }
   }
 
@@ -124,7 +123,7 @@ export function PlayerNameUidPopover({ uid = '', children, className, onCopy, co
             className="flex items-center gap-2 whitespace-nowrap rounded border border-[#00B4D8]/75 bg-[#091524] px-2.5 py-1.5 text-[11px] text-[#7CE6FC] shadow-lg hover:border-white">
             UID <span data-member-uid-value={uid} className="font-mono leading-none text-[#7CE6FC] select-all">{formatted}</span>
             {done ? <Check size={13} /> : <Copy size={13} />}
-            {done ? (english ? 'Copied' : '已复制') : (english ? 'Copy' : '复制')}
+            {t(done ? 'web.common.copied' : 'web.common.copy')}
           </button>
         </div>, target,
       )}

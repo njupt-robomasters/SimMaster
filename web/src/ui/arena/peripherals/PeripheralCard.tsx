@@ -78,6 +78,7 @@ export function AdvancedPanel({ sensor, state, portKey, children }: {
   state: ReturnType<typeof useAdvancedSettings>;
   children: ReactNode;
 }) {
+  const { t } = useI18n();
   return (
     <div>
       <button
@@ -86,7 +87,7 @@ export function AdvancedPanel({ sensor, state, portKey, children }: {
         className={ADV_TOGGLE_CLASS}
         {...{ [`data-${sensor}-advanced-toggle`]: portKey ?? true }}
       >
-        {state.open ? '高级设置 ▴' : '高级设置 ▾'}
+        {state.open ? `${t('web.sensors.advancedSettings')} ▴` : `${t('web.sensors.advancedSettings')} ▾`}
       </button>
       {state.open && (
         <div className={`mt-1 ${ADV_PANEL_CLASS}`} {...{ [`data-${sensor}-advanced-panel`]: portKey ?? true }}>
@@ -140,6 +141,7 @@ export function MountError({ sensor, message, command, handleCopy }: {
   command: string;
   handleCopy: SensorCardProps['handleCopy'];
 }) {
+  const { t } = useI18n();
   return (
     <div className="space-y-1" {...{ [`data-${sensor}-error-row`]: true }}>
       <div className="text-[10.5px] text-[#F4C461] leading-snug break-words">{message}</div>
@@ -149,7 +151,7 @@ export function MountError({ sensor, message, command, handleCopy }: {
         className="h-[23px] px-2.5 rounded-[3px] bg-[#142338] border border-[#385371] text-[10.5px] text-[#7CE6FC] hover:bg-[#1B2F4B] hover:border-[#4E83B5] cursor-pointer transition-colors"
         {...{ [`data-copy-${sensor}-mount-btn`]: true }}
       >
-        复制挂载命令
+        {t('web.sensors.copyMountCommand')}
       </button>
     </div>
   );

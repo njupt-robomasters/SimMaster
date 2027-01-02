@@ -1,4 +1,5 @@
 import type { AssetCacheSummary, AssetFileEntry, AssetLoadProgress, AssetManifest } from '@/contracts';
+import { createLanguageTranslator } from '@/i18n';
 import { AssetBundleLoader } from './AssetBundleLoader';
 import { AssetCatalog } from './AssetCatalog';
 import { AssetFileCache } from './AssetFileCache';
@@ -144,10 +145,11 @@ export class AssetManager {
       coreBundles.push('core');
     }
 
+    const t = createLanguageTranslator();
     return this.bundles.load(coreBundles, {
       blocking: options.blocking ?? true,
       signal: options.signal,
-      phaseLabel: options.phaseLabel ?? '加载核心资源',
+      phaseLabel: options.phaseLabel ?? t('web.assets.loadingCore'),
       concurrency: options.concurrency,
       silent: options.silent,
       primaryBundleId: options.primaryBundleId ?? coreBundles[0] ?? 'core',
@@ -177,12 +179,15 @@ export class AssetManager {
     const primaryBundleId =
       options.primaryBundleId ?? uniqueRoots[uniqueRoots.length - 1] ?? resolvedIds[resolvedIds.length - 1] ?? 'core';
 
+    const t = createLanguageTranslator();
     return this.bundles.load(resolvedIds, {
       blocking,
       signal: options.signal,
       phaseLabel:
         options.phaseLabel ??
-        (blocking ? `加载资源包 · ${primaryBundleId}` : `后台切换资源 · ${primaryBundleId}`),
+        (blocking
+          ? t('web.assets.loadingBundle', primaryBundleId)
+          : t('web.assets.switchingBundle', primaryBundleId)),
       concurrency: options.concurrency,
       silent: options.silent,
       primaryBundleId,
@@ -224,10 +229,11 @@ export class AssetManager {
 
         if (audioBundles.length === 0) return null;
 
+        const t = createLanguageTranslator();
         return await this.bundles.load(this.resolveBundlesDependencies(audioBundles), {
           blocking: false,
           signal: options.signal,
-          phaseLabel: '后台预取音频资源',
+          phaseLabel: t('web.assets.prefetchAudio'),
           concurrency: options.concurrency ?? 2,
           silent: true,
           primaryBundleId: audioBundles[0],
@@ -292,11 +298,12 @@ export class AssetManager {
         const allBundleIds = Object.keys(manifest.bundles);
         if (!allBundleIds.length) return createBundleResult([], 0, 0);
 
+        const t = createLanguageTranslator();
         const orderedIds = this.resolveBundlesDependencies(allBundleIds);
         return await this.bundles.load(orderedIds, {
           blocking: false,
           signal: controller.signal,
-          phaseLabel: '下载全部资源',
+          phaseLabel: t('web.assets.downloadingAll'),
           concurrency: options.concurrency,
           silent: false,
           primaryBundleId: 'all',

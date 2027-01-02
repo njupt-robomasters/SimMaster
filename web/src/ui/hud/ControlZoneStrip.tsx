@@ -1,3 +1,4 @@
+import { useI18n } from '@/i18n';
 import type { ControlZoneDisplayItem } from './hudTypes';
 
 export interface ControlZoneStripProps {
@@ -40,6 +41,7 @@ export function ControlZoneStrip({
   underGoldStack = false,
   className = '',
 }: ControlZoneStripProps) {
+  const { t } = useI18n();
   if (!zones || zones.length === 0) return null;
 
   // Enforce canonical order: id 0 (Red High Ground), id 2 (Center Control Zone), id 1 (Blue High Ground)
@@ -94,7 +96,7 @@ export function ControlZoneStrip({
           );
           const timeLabel =
             z.contested && z.owner
-              ? '争夺中'
+              ? t('web.zone3v3.contested')
               : `${z.progressSec.toFixed(1)}/${z.maxProgressSec}`;
 
           return (
@@ -143,7 +145,7 @@ export function ControlZoneStrip({
 
       {countdownSeconds !== undefined && Number.isFinite(countdownSeconds) && countdownSeconds >= 0 && (
         <div className="flex items-center justify-center gap-2 text-[10px] font-semibold text-slate-300">
-          <span>中心控制区计时</span>
+          <span>{t('web.zone3v3.centerTimer')}</span>
           <span className="font-mono font-bold text-[#7CE6FC]">
             {Math.ceil(countdownSeconds)}s / 200s
           </span>

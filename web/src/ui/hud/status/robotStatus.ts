@@ -1,4 +1,4 @@
-import { isFullCustomPerformanceOverride, type MatchRobotSnapshot, type MatchSnapshot } from '@/contracts';
+import { isFullCustomPerformanceOverride, type LanguagePreference, type MatchRobotSnapshot, type MatchSnapshot } from '@/contracts';
 import { isHeavyId } from '@/sim/launcherSettings';
 import { getInfantryLevelCap2027 } from '@/sim/referee/RuleSet2027';
 import type { WebMatchSnapshot } from '@/sim/sessionFrameAssembler';
@@ -95,7 +95,12 @@ export function chassisEnergyDisplay(
   };
 }
 
-export function robotStatusDisplay(robot: MatchRobotSnapshot, snapshot: MatchSnapshot, outOfCombatSeconds: number) {
+export function robotStatusDisplay(
+  robot: MatchRobotSnapshot,
+  snapshot: MatchSnapshot,
+  outOfCombatSeconds: number,
+  language: LanguagePreference = 'zh-CN',
+) {
   const { arenaId } = snapshot;
   const isBlue = robot.team === 'blue';
   const factionHex = isBlue ? '#199EEE' : '#F03C32';
@@ -104,7 +109,7 @@ export function robotStatusDisplay(robot: MatchRobotSnapshot, snapshot: MatchSna
   const hpVal = Math.max(0, Math.min(hpMax, safeFinite(robot.hp, 0)));
   const hpRatio = hpVal / hpMax;
   const combatTime = Math.max(outOfCombatSeconds, robot.outOfCombatSeconds ?? 0);
-  const statusMeta = computeRobotUnitStatus(robot, combatTime);
+  const statusMeta = computeRobotUnitStatus(robot, combatTime, language);
   const isInCombat =
     robot.isAlive &&
     robot.isOnline &&
@@ -117,7 +122,7 @@ export function robotStatusDisplay(robot: MatchRobotSnapshot, snapshot: MatchSna
   const levelCap = getInfantryLevelCap2027(arenaId, assemblyLevel);
   const heavy = isHeavyId(robot.robotId);
   const showExperience = showLevel && !heavy && robot.level < levelCap;
-  const expInfo = computeExpProgress(robot.level, robot.experience, levelCap);
+  const expInfo = computeExpProgress(robot.level, robot.experience, levelCap, language);
 
   return {
     factionHex, factionGlow, hpMax, hpVal, hpRatio, statusMeta, isInCombat, isCustomOverride,

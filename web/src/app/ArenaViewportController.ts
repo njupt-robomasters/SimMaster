@@ -2,6 +2,7 @@ import type {
   ArenaId, CameraMode, ControlSource, IRenderBackend, RenderBackendId, RenderQualityConfig,
   RoomDirectoryEntry, RoomMemberView, TeamSide, VenueId,
 } from '@/contracts';
+import { createLanguageTranslator, type LanguagePreference } from '@/i18n';
 import type { InputAdapter, RobotInputCapabilities } from '@/input';
 import { isRobotSeatAvailableInArena } from '@/net/sync/ArenaMapCodec';
 import { createRenderBackendAsync, type RenderBackendFactoryOptions } from '@/render/RenderBackendRegistry';
@@ -29,6 +30,18 @@ export {
 export const CAMERA_MODE_NAMES: Record<CameraMode, string> = {
   1: '第一人称 (FPV)', 2: '第三人称 (TPV)', 3: '导播视角', 4: '俯视视角', 5: '自由视角',
 };
+
+const CAMERA_MODE_KEYS: Record<CameraMode, string> = {
+  1: 'web.cameraMode.fpv',
+  2: 'web.cameraMode.tpv',
+  3: 'web.cameraMode.broadcast',
+  4: 'web.cameraMode.topDown',
+  5: 'web.cameraMode.free',
+};
+
+export function formatCameraModeName(mode: CameraMode, language?: LanguagePreference): string {
+  return createLanguageTranslator(language)(CAMERA_MODE_KEYS[mode]);
+}
 
 export { derivePenaltyScreenState, type ExtendedPenaltyRobotSnapshot, type ViewportPenaltyScreenState } from './runtime/PlayerScreen';
 

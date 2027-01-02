@@ -1,4 +1,5 @@
-import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
+import { createLanguageTranslator, localizeRuntimeError, useI18n, type I18nContextValue } from '@/i18n';
+import { formatMcuBoardName } from '../McuBoardCard';
 import { useSerialPorts } from './useSerialPorts';
 import type { SensorsBridgeStatus } from '@/contracts';
 import {
@@ -16,42 +17,19 @@ function formatBytesPerSec(bytesPerSec: number): string {
   return `${Math.round(safe)} B/s`;
 }
 
-export function formatSerialBoardLabel(boardName: string, peripheralName?: string): string {
+export function formatSerialBoardLabel(
+  boardName: string,
+  peripheralName?: string,
+  t: I18nContextValue['t'] = createLanguageTranslator(),
+): string {
   const localizeBoardToken = (raw: string): string => {
     const trimmed = raw.trim();
     if (!trimmed) return '';
-    const normalized = trimmed.toLowerCase();
-    if (
-      normalized === 'upper' ||
-      normalized === 'upper board' ||
-      normalized === 'gimbal' ||
-      normalized === 'gimbal board' ||
-      normalized === 'turret' ||
-      normalized === 'turret board'
-    ) {
-      return '上板';
-    }
-    if (
-      normalized === 'lower' ||
-      normalized === 'lower board' ||
-      normalized === 'chassis' ||
-      normalized === 'chassis board' ||
-      normalized === 'base' ||
-      normalized === 'base board'
-    ) {
-      return '下板';
-    }
-    if (normalized === 'main' || normalized === 'main board') {
-      return '主控板';
-    }
+    const mapped = formatMcuBoardName({ boardId: trimmed, boardName: trimmed }, t);
+    if (mapped !== trimmed) return mapped;
     return trimmed.replace(
       /^(upper|gimbal|turret|lower|chassis|base|main)\b/i,
-      (tok) => {
-        const k = tok.toLowerCase();
-        if (k === 'upper' || k === 'gimbal' || k === 'turret') return '上板';
-        if (k === 'lower' || k === 'chassis' || k === 'base') return '下板';
-        return '主控板';
-      },
+      (tok) => formatMcuBoardName({ boardId: tok, boardName: tok }, t),
     );
   };
 
@@ -66,7 +44,7 @@ export function formatSerialBoardLabel(boardName: string, peripheralName?: strin
 }
 
 export function useSerialSettings(editor: SensorEditor) {
-  const { sensorsStatus, onConfigure, showNotice } = editor;
+  const { sensorsStatus, onConfigure, showNotice, t } = editor;
   const ports = useSerialPorts(editor);
   const advanced = useAdvancedSettings();
   const vidPid = useSensorDraft(sensorsStatus.serialVendorProduct, (v) => v ?? '');
@@ -75,7 +53,7 @@ export function useSerialSettings(editor: SensorEditor) {
   const symlink = useSensorDraft(sensorsStatus.serialSymlink, (v) => v ?? '');
 
   function commit() {
-    const usb = readUsbIdentity(vidPid, symlink, DEFAULT_SERIAL_VID_PID, showNotice);
+    const usb = readUsbIdentity(vidPid, symlink, DEFAULT_SERIAL_VID_PID, showNotice, t);
     if (!usb) return;
     const nextName = name.value.trim();
     const nextSerial = number.value.trim();
@@ -104,17 +82,18 @@ export function useSerialSettings(editor: SensorEditor) {
 type SerialEditor = Omit<ReturnType<typeof useSerialSettings>, 'ports'>;
 
 function SerialFields({ settings, portKey }: { settings: SerialEditor; portKey?: string }) {
+  const { t } = useI18n();
   const { advanced, vidPid, name, number, symlink, commit } = settings;
   return (
     <div className="space-y-1.5">
-      <AdvancedField label="Linux 固定软链" draft={symlink} commit={commit} placeholder="/dev/ttyACM0"
+      <AdvancedField label={t('web.sensors.linuxSymlink')} draft={symlink} commit={commit} placeholder="/dev/ttyACM0"
         data-serial-symlink-input={portKey ?? true} />
       <AdvancedPanel sensor="serial" state={advanced} portKey={portKey}>
         <AdvancedField label="VID:PID" draft={vidPid} commit={commit} placeholder={DEFAULT_SERIAL_VID_PID}
           data-serial-vidpid-input={portKey} />
-        <AdvancedField label="设备名称" draft={name} commit={commit} placeholder={DEFAULT_SERIAL_DEVICE_NAME}
+        <AdvancedField label={t('web.sensors.deviceName')} draft={name} commit={commit} placeholder={DEFAULT_SERIAL_DEVICE_NAME}
           data-serial-name-input={portKey} />
-        <AdvancedField label="序列号" draft={number} commit={commit} data-serial-sn-input={portKey} />
+        <AdvancedField label={t('web.sensors.serialNumber')} draft={number} commit={commit} data-serial-sn-input={portKey} />
       </AdvancedPanel>
     </div>
   );
@@ -129,6 +108,7 @@ interface SerialCardProps extends SensorCardProps {
 export function SerialCard({
   sensorsStatus, toggle, settings, handleCopy, serialError, serialMountCommand,
 }: SerialCardProps) {
+  const { t, language } = useI18n();
   const { ports } = settings;
   const serialNodes = sensorsStatus.serialNodes ?? [];
   const sensorsStatusExt = sensorsStatus as SensorsBridgeStatus & { serialError?: string | null };
@@ -152,7 +132,7 @@ export function SerialCard({
       .join(' && ');
 
   return (
-    <PeripheralCard title="USB 串口" toggle={toggle}>
+    <PeripheralCard title={t('web.sensors.usbSerialTitle')} toggle={toggle}>
       <div className="space-y-1.5" data-sensor-serial-body>
         {toggle.pending === 'mounting' ? (
           <div className="min-h-[22px] flex items-center" data-sensor-pending-row="serial">
@@ -160,7 +140,7 @@ export function SerialCard({
           </div>
         ) : toggle.checked && serialNodes.length === 0 && (
           <div className="min-h-[22px] flex items-center text-[11px] text-[#B4C6DA]">
-            {sensorsStatus.cdcSerialAttached ? '已挂载' : '等待挂载'}
+            {sensorsStatus.cdcSerialAttached ? t('web.sensors.mounted') : t('web.sensors.waitingMount')}
           </div>
         )}
         {ports.map((entry) => {
@@ -176,16 +156,16 @@ export function SerialCard({
                         node.opened ? 'font-semibold' : ''
                       }`}
                     >
-                      {node.opened ? '已打开' : '已挂载'}
+                      {node.opened ? t('web.sensors.opened') : t('web.sensors.mounted')}
                     </span>
                   )}
                   <span className="text-[11px] text-[#B4C6DA] truncate">
-                    {formatSerialBoardLabel(entry.boardName, entry.peripheralName)}
+                    {formatSerialBoardLabel(entry.boardName, entry.peripheralName, t)}
                   </span>
                   {toggle.checked && node?.devicePath && (
                     <button
                       type="button"
-                      title="点击复制地址或设备路径"
+                      title={t('web.sensors.clickToCopyPath')}
                       onClick={() => void handleCopy(node.devicePath)}
                       className={COPY_CHIP_CLASS}
                     >
@@ -205,7 +185,7 @@ export function SerialCard({
           );
         })}
         {toggle.checked && !toggle.pending && error && (
-          <MountError sensor="serial" message={localizeRuntimeError(error, error)}
+          <MountError sensor="serial" message={localizeRuntimeError(error, error, language)}
             command={resolvedSerialMountCommand} handleCopy={handleCopy} />
         )}
         {ports.length === 0 && <SerialFields settings={settings} />}

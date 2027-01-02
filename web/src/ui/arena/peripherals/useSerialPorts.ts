@@ -47,7 +47,7 @@ function resolvePorts(status: SensorsBridgeStatus): ResolvedSerialPortEntry[] {
 type Field = keyof SerialPortDraft;
 type Drafts = Record<string, Partial<SerialPortDraft>>;
 
-export function useSerialPorts({ sensorsStatus, onConfigure, showNotice }: SensorEditor) {
+export function useSerialPorts({ sensorsStatus, onConfigure, showNotice, t }: SensorEditor) {
   const {
     serialPorts,
     serialNodes,
@@ -120,12 +120,12 @@ export function useSerialPorts({ sensorsStatus, onConfigure, showNotice }: Senso
     const number = fieldDraft('serialNumber');
     const symlink = fieldDraft('symlink');
     function commit() {
-      const usb = readUsbIdentity(vidPid, symlink, '0483:5740', showNotice);
+      const usb = readUsbIdentity(vidPid, symlink, '0483:5740', showNotice, t);
       if (!usb) return;
       const link = usb.symlink;
       if (link && entries.some((other) => other.key !== key &&
           (drafts[other.key]?.symlink ?? other.serverDraft.symlink).trim() === link)) {
-        showNotice('多个 USB 串口不能使用相同的 Linux 固定软链');
+        showNotice(t('web.sensors.duplicateSerialSymlink'));
         symlink.reset();
         return;
       }

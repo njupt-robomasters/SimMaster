@@ -1,4 +1,10 @@
 import type { RoomDirectoryEntry } from '@/contracts';
+import {
+  createLanguageTranslator,
+  getActiveRuntimeLanguage,
+  resolveLanguagePreference,
+  type LanguagePreference,
+} from '@/i18n';
 import { formatRefereeRobotLabel } from '@/i18n/formatRefereeNotice';
 import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import { APP_VERSION, type MultiplayerSnapshot, type UnifiedMultiplayerManager } from '@/net';
@@ -16,25 +22,41 @@ export function localMember(multiplayer: UnifiedMultiplayerManager, snap: Multip
   return snap.members.find(m => m.uid === uid && m.isOnline && m.isVerifiedIdentity);
 }
 
-export function formatSeatRejectReasonZh(reason?: string): string {
-  if (!reason) return '无法切换至该席位';
+function isEnLang(language?: LanguagePreference): boolean {
+  return (language !== undefined ? resolveLanguagePreference(language) : getActiveRuntimeLanguage('zh-CN')) === 'en-US';
+}
+
+export function formatSeatRejectReasonZh(reason?: string, language?: LanguagePreference): string {
+  const t = createLanguageTranslator(language);
+  if (!reason) return t('web.roomToast.seatSwitchFailed');
   if (reason === 'DIRECT_CONTROL_DISABLED') {
-    return '该房间已关闭游戏直控，仅允许通过桌面端运行单片机控制参战。';
+    return t('web.roomToast.directControlDisabledDetail');
   }
-  if (/[\u4e00-\u9fff]/.test(reason)) return reason;
-  return '无法切换至该席位';
+  if (!isEnLang(language) && /[\u4e00-\u9fff]/.test(reason)) return reason;
+  return t('web.roomToast.seatSwitchFailed');
 }
 
-export function formatRoomActionErrorZh(err: unknown): string {
-  return localizeRuntimeError(err, '网络连接异常，请稍后重试');
+export function formatRoomActionErrorZh(err: unknown, language?: LanguagePreference): string {
+  return localizeRuntimeError(err, '网络连接异常，请稍后重试', language);
 }
 
-export function formatMultiplayerErrorToast(rawError: string): {
+export function formatMultiplayerErrorToast(
+  rawError: string,
+  language?: LanguagePreference,
+): {
   kind: 'error' | 'warning';
   message: string;
 } {
-  if (rawError === '房间密码错误' || rawError.includes('关闭加入') || rawError.includes('不一致，无法加入')) {
-    return { kind: 'warning', message: rawError };
+  const en = isEnLang(language);
+  const t = createLanguageTranslator(language);
+  if (rawError === '房间密码错误') {
+    return { kind: 'warning', message: t('web.roomToast.wrongPassword') };
+  }
+  if (rawError.includes('关闭加入')) {
+    return { kind: 'warning', message: en ? t('web.roomToast.joinClosed') : rawError };
+  }
+  if (rawError.includes('不一致，无法加入')) {
+    return { kind: 'warning', message: en ? t('web.roomToast.versionMismatchJoin') : rawError };
   }
   if (rawError.startsWith('SEAT_REJECTED_OCCUPIED:')) {
     const rawSeat = rawError.slice('SEAT_REJECTED_OCCUPIED:'.length).trim();
@@ -42,15 +64,15 @@ export function formatMultiplayerErrorToast(rawError: string): {
     const parsedId = Number(normalizedSeat);
     const seatDisplay =
       Number.isInteger(parsedId) && parsedId > 0
-        ? formatRefereeRobotLabel(parsedId, false)
+        ? formatRefereeRobotLabel(parsedId, en)
         : rawSeat;
-    return { kind: 'warning', message: `${seatDisplay} 席位已被其他选手占用` };
+    return { kind: 'warning', message: t('web.roomToast.seatOccupied', seatDisplay) };
   }
   if (rawError === 'SEAT_REJECTED_UNAVAILABLE') {
-    return { kind: 'warning', message: '当前房间已关闭直控，无法进入参战席位' };
+    return { kind: 'warning', message: t('web.roomToast.seatUnavailableDirectOff') };
   }
   if (rawError === 'SEAT_REJECTED') {
-    return { kind: 'warning', message: '席位切换请求被拒绝' };
+    return { kind: 'warning', message: t('web.roomToast.seatRejected') };
   }
-  return { kind: 'error', message: formatRoomActionErrorZh(rawError) };
+  return { kind: 'error', message: formatRoomActionErrorZh(rawError, language) };
 }

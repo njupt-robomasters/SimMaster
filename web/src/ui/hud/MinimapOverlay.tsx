@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useId, useRef, useState } from 'react';
 import type { ArenaId, MatchSnapshot, TeamSide } from '@/contracts';
+import { useI18n } from '@/i18n';
 import type { ControlZoneDisplayItem, MinimapPing, MinimapRobotPose, MouseInputDisplayState } from './hudTypes';
 import {
   fortressStatus, type MinimapFieldRect, baseZonePixels, computeHudScale, computeMinimapFieldRect, filterVisibleRobotsForMinimap,
@@ -204,6 +205,7 @@ function InteractiveMinimap({
   collapsed, onCollapsedChange: setCollapsed, onPing, onTacticalMove, onToggleBigMap,
   canvasWidth = OFFICIAL_MINIMAP_WIDTH, canvasHeight = OFFICIAL_MINIMAP_HEIGHT,
 }: MinimapOverlayProps & { collapsed: boolean; onCollapsedChange: (next: boolean) => void }) {
+  const { t } = useI18n();
   const [localPings, setLocalPings] = useState<MinimapPing[]>([]);
   const rect = useMemo(
     () => computeMinimapFieldRect(canvasWidth, canvasHeight, snapshot.arenaId),
@@ -321,17 +323,17 @@ function InteractiveMinimap({
     <button
       type="button"
       onClick={() => setCollapsed(false)}
-      title="展开小地图"
-      aria-label="展开小地图"
+      title={t('web.minimap.expand')}
+      aria-label={t('web.minimap.expand')}
       className="pointer-events-auto flex items-center gap-1.5 rounded-[3px] border border-[#454950] bg-[#141922]/88 px-3 py-1 text-[12px] font-medium text-[#DAE2EC] shadow-[0_4px_14px_rgba(0,0,0,0.45)] hover:border-[#00DBFF]/70 hover:text-white transition cursor-pointer"
       data-minimap-expand-btn
     >
-      <span>小地图</span>
+      <span>{t('web.minimap.label')}</span>
       <span className="text-[#7CE6FC]">▴</span>
     </button>
   ) : (
     <div className="pointer-events-auto group relative overflow-hidden rounded-[2px] ring-1 ring-[#454950]/75 bg-[#0D131A]/85 shadow-[0_6px_20px_rgba(0,0,0,0.45)]" style={{ width: canvasWidth }} data-official-minimap-frameless>
-      <canvas ref={canvasRef} onClick={handleCanvasClick} onContextMenu={handleCanvasContextMenu} style={{ width: canvasWidth, height: canvasHeight }} className="block cursor-crosshair" aria-label="官方小地图" />
+      <canvas ref={canvasRef} onClick={handleCanvasClick} onContextMenu={handleCanvasContextMenu} style={{ width: canvasWidth, height: canvasHeight }} className="block cursor-crosshair" aria-label={t('web.minimap.canvasAria')} />
       <svg className="pointer-events-none absolute inset-0 h-full w-full" aria-hidden viewBox={`0 0 ${canvasWidth} ${canvasHeight}`}>
         <MapMarkers snapshot={snapshot} viewerTeam={viewerTeam} assistInfoEnhanced={assistInfoEnhanced} robots={robots} rect={rect} pings={allPings} />
       </svg>
@@ -339,8 +341,8 @@ function InteractiveMinimap({
         {onToggleBigMap && <button
           type="button"
           onClick={handleToggleBigMap}
-          title="展开战术大地图 (M)"
-          aria-label="展开战术大地图"
+          title={t('web.minimap.openBigMapTitle')}
+          aria-label={t('web.minimap.openBigMapAria')}
           data-minimap-bigmap-btn
           className="flex h-[20px] w-[20px] items-center justify-center rounded-[2px] bg-[#0B1018]/65 text-[11px] text-[#B8C6D6] opacity-65 transition hover:bg-[#0B1018]/92 hover:text-[#7CE6FC] group-hover:opacity-100 cursor-pointer"
         >
@@ -349,8 +351,8 @@ function InteractiveMinimap({
         <button
           type="button"
           onClick={() => setCollapsed(true)}
-          title="收起小地图"
-          aria-label="收起小地图"
+          title={t('web.minimap.collapse')}
+          aria-label={t('web.minimap.collapse')}
           data-minimap-collapse-btn
           className="flex h-[20px] w-[20px] items-center justify-center rounded-[2px] bg-[#0B1018]/65 text-[11px] text-[#B8C6D6] opacity-65 transition hover:bg-[#0B1018]/92 hover:text-white group-hover:opacity-100 cursor-pointer"
         >
@@ -378,13 +380,15 @@ function Ring({ radius, progress, color, width }: { radius: number; progress: nu
 }
 
 function Structures({ snapshot, rect, large, team }: Pick<MapMarkersProps, 'snapshot' | 'rect' | 'large'> & { team: 'red' | 'blue' }) {
+  const { language } = useI18n();
   const color = teamColor[team];
   const enemy = team === 'red' ? OFFICIAL_BLUE_BRIGHT : OFFICIAL_RED_BRIGHT;
   const zone = snapshot.territories.find(t => t.team === team && t.kind === RefereeTerritoryKind.Base);
   const owner = zone && zone.temporaryOwner !== 'none' ? zone.temporaryOwner : zone?.fullOwner ?? team;
   const zoneActive = zone && (zone.temporaryOwner !== 'none' || zone.captureProgressSeconds > 0 || zone.fullOwner !== team);
   const { territory, metric, outpostHp, invincible } = scoreboardTeam(snapshot, team, true);
-  const post = resolveOutpostRingState(team, territory);
+  const post = resolveOutpostRingState(team, territory, language);
+  const isTempGlyph = post.glyph !== 'A';
   const rebuilds = snapshot[team === 'red' ? 'redOutpostRebuilds' : 'blueOutpostRebuilds'] ?? 0;
   const fort = fortressStatus(snapshot, team);
   const line = large ? 2.6 : 1.8;
@@ -423,9 +427,9 @@ function Structures({ snapshot, rect, large, team }: Pick<MapMarkersProps, 'snap
       <circle r={0.7 * r} fill="#0B101AD9" />
       <Ring radius={0.7 * r} progress={outpostHp / 1000} color={teamColor[territory?.fullOwner ?? team]} width={line} />
       {post.mode !== 'full' && <Ring radius={0.7 * r + line + 1} progress={post.progress} color={post.activeColor} width={line} />}
-      {post.glyph === '临' && <text fill={post.activeColor}>临</text>}
+      {isTempGlyph && <text fill={post.activeColor}>{post.glyph}</text>}
       {rebuilds > 0 && <text fill="white" stroke="#101722" paintOrder="stroke" strokeWidth={2}
-        y={post.glyph === '临' ? 1.45 * r : 0}>×{rebuilds}</text>}
+        y={isTempGlyph ? 1.45 * r : 0}>×{rebuilds}</text>}
     </g>
   </>;
 }

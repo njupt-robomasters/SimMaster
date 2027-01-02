@@ -1,5 +1,6 @@
 import { BASE_ZONE_BOUNDARIES } from '@/contracts/RmucField';
-import type { ArenaId, MatchSnapshot, QuatTuple, TeamSide } from '@/contracts';
+import type { ArenaId, LanguagePreference, MatchSnapshot, QuatTuple, TeamSide } from '@/contracts';
+import { createLanguageTranslator } from '@/i18n';
 import { RefereeBuffKind, RefereeBuffSource } from '@/sim/referee/RuleSet2027';
 import type { MinimapRobotPose } from '../hudTypes';
 
@@ -21,7 +22,10 @@ export function getArenaDimensions(arenaId: ArenaId): ArenaDimensions {
   }
 }
 
-export function getArenaShortName(arenaId: ArenaId): string {
+export function getArenaShortName(
+  arenaId: ArenaId,
+  language: LanguagePreference = 'zh-CN',
+): string {
   switch (arenaId) {
     case 'rmuc2027_7v7':
       return '7V7';
@@ -30,7 +34,7 @@ export function getArenaShortName(arenaId: ArenaId): string {
     case 'rmul2027_1v1':
       return '1V1';
     case 'lab_flat':
-      return '平地';
+      return createLanguageTranslator(language)('web.arenaShort.flat');
   }
 }
 

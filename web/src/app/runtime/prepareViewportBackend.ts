@@ -1,5 +1,6 @@
 import type { ArenaId, IRenderBackend, RenderFrameState, RenderQualityConfig, VenueId } from '@/contracts';
 import { shouldShowOverheadHealthBars } from '@/contracts/CameraPermissions';
+import { createLanguageTranslator } from '@/i18n';
 import { computeMenuOrbitPose } from '@/sim';
 import { useAppStore } from '@/store';
 import { measureLogicalViewportSize } from '../PhoneViewport';
@@ -89,13 +90,14 @@ export async function prepareViewportBackend(
     if (initial) runtime.reportRestoreProgress({ percent, phaseLabel, currentFile });
     options.progress(phase, percent);
   };
+  const t = createLanguageTranslator(useAppStore.getState().language);
   if (yieldForBudget) await yieldForBudget();
   const init = backend.init(canvas, quality).then(() => {
     signal.throwIfAborted();
     const { width, height } = measureLogicalViewportSize(canvas) ?? { width: 1, height: 1 };
     backend.resize(Math.max(1, width), Math.max(1, height), globalThis.devicePixelRatio || 1);
     const stats = backend.getStats();
-    report('init', 30, `GPU 渲染后端就绪 · ${stats.backendBadge}`, stats.gpuName);
+    report('init', 30, t('web.loading.gpuBackendReady', stats.backendBadge), stats.gpuName);
   });
   await Promise.all([init, options.bootAssetsReady]);
   if (yieldForBudget) await yieldForBudget();
@@ -103,18 +105,18 @@ export async function prepareViewportBackend(
 
   const state = useAppStore.getState();
   const { arenaId, venueId, selectedProfileId } = state;
-  const label = getArenaDisplayLabel(arenaId);
+  const label = getArenaDisplayLabel(arenaId, state.language);
   const file = `arenas/${arenaId}/field.glb`;
   const coldBoot = initial && !!runtime.getLastLoadProgress?.()?.isBlocking;
   const decodeStart = coldBoot ? COLD_BOOT_DOWNLOAD_END : 35;
   const compileStart = coldBoot ? COLD_BOOT_DECODE_END : 65;
   const preload = state.screen === 'arena' || (initial &&
     state.bootDecision?.mode === 'instant-restore' && state.bootDecision.targetState.screen === 'arena');
-  report('decode', decodeStart, preload ? `并行解码赛场与战车 3D 资产 · ${label}` : `解码 3D 赛场与贴图 · ${label}`, file);
+  report('decode', decodeStart, preload ? t('web.loading.decodingArenaAndRobot', label) : t('web.loading.decodingArena', label), file);
 
   const arena = backend.loadArena(arenaId, venueId, (fraction, currentFile) => {
     report('decode', Math.round(decodeStart + fraction * (compileStart - decodeStart)),
-      `解码 3D 赛场与贴图 · ${label}`, currentFile);
+      t('web.loading.decodingArena', label), currentFile);
   });
   const profiles = new Set<string>();
   if (preload) {
@@ -140,7 +142,7 @@ export async function prepareViewportBackend(
   }
   signal.throwIfAborted();
 
-  report('compile', compileStart, `预热 GPU 渲染管线 · ${label}`, file);
+  report('compile', compileStart, t('web.loading.prewarmingGpu', label), file);
   if (backend.prewarmSceneAsync) {
     const frame = preload ? runtime.session?.getLatestRenderFrame?.() : undefined;
     await backend.prewarmSceneAsync({
@@ -150,16 +152,16 @@ export async function prepareViewportBackend(
       onStage: (fraction, stageLabel, currentFile) => {
         const percent = compileStart + Math.max(0, Math.min(1, fraction)) * (BOOT_PREWARM_END - compileStart);
         const detail = currentFile && currentFile.trim() ? currentFile : stageLabel;
-        report('compile', Math.round(percent), `预热 GPU 渲染管线 · ${label}`, detail);
+        report('compile', Math.round(percent), t('web.loading.prewarmingGpu', label), detail);
       },
     });
     signal.throwIfAborted();
   }
   if (initial && useAppStore.getState().screen === 'arena' && runtime.isArenaRestoreSessionPending?.()) {
-    report('present', BOOT_PREWARM_END, `同步仿真物理与战车出生点 · ${label}`, `arenas/${arenaId}/physics/mujoco.xml`);
+    report('present', BOOT_PREWARM_END, t('web.loading.syncPhysicsSpawns', label), `arenas/${arenaId}/physics/mujoco.xml`);
     await runtime.waitForArenaSessionReady?.();
     signal.throwIfAborted();
   }
-  report('present', BOOT_PREWARM_END, `渲染 3D 赛场首帧 · ${label}`, file);
+  report('present', BOOT_PREWARM_END, t('web.loading.renderingFirstFrame', label), file);
   return { arenaId, venueId, profileId: preload ? selectedProfileId : undefined };
 }

@@ -150,7 +150,7 @@ export function MenuBrand({ readSplashText }: Pick<MainMenuPanelProps, 'readSpla
             type="button"
             data-main-menu-splash
             onClick={handleCycleSplash}
-            title="点击换一句"
+            title={t('web.menu.clickNextSplash')}
             className="text-left text-[13px] [@media(max-height:680px)]:text-[12px] font-normal leading-relaxed [@media(max-height:680px)]:leading-snug tracking-[0.02em] text-[#B4C9E0]/92 hover:text-[#DCEBFA] transition-colors cursor-pointer focus:outline-none focus-visible:ring-1 focus-visible:ring-[#00D4FF]/80 rounded-[2px]"
           >
             {activeSplash || (typeof window === 'undefined' ? defaultSplash : '\u00A0')}

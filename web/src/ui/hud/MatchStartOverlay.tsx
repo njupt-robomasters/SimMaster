@@ -1,6 +1,7 @@
 import { useId } from 'react';
 import type { MatchSnapshot, TeamSide } from '@/contracts';
 import { MatchStage } from '@/contracts';
+import { useI18n } from '@/i18n';
 
 export interface MatchStartOverlayProps {
   snapshot: MatchSnapshot;
@@ -36,6 +37,7 @@ const PALETTES: Record<TeamSide, OverlayPalette> = {
  * - `MatchStage.InProgress` (`elapsedSeconds < 1.05s`): Dramatic "比赛开始" burst!
  */
 export function MatchStartOverlay({ snapshot, viewerTeam }: MatchStartOverlayProps) {
+  const { t } = useI18n();
   const gradPrefix = useId();
   const isSelfCheck = snapshot.stage === MatchStage.SelfCheck;
   const isCountdown = snapshot.stage === MatchStage.Countdown5s;
@@ -99,7 +101,7 @@ export function MatchStartOverlay({ snapshot, viewerTeam }: MatchStartOverlayPro
             fontWeight={700}
             fontFamily='"Microsoft YaHei UI", "PingFang SC", sans-serif'
           >
-            裁判系统自检
+            {t('web.matchStart.selfCheck')}
           </text>
           <text
             x={0}
@@ -221,7 +223,7 @@ export function MatchStartOverlay({ snapshot, viewerTeam }: MatchStartOverlayPro
                   fontWeight={900}
                   fontFamily='"Microsoft YaHei UI", "PingFang SC", sans-serif'
                 >
-                  比赛开始
+                  {t('web.matchStart.battleStart')}
                 </text>
                 <text
                   x={0}
@@ -233,7 +235,7 @@ export function MatchStartOverlay({ snapshot, viewerTeam }: MatchStartOverlayPro
                   fontWeight={900}
                   fontFamily='"Microsoft YaHei UI", "PingFang SC", sans-serif'
                 >
-                  比赛开始
+                  {t('web.matchStart.battleStart')}
                 </text>
               </>
             ) : (

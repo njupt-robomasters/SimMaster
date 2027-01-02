@@ -72,7 +72,7 @@ export function useMobileArenaSession(inArena: boolean) {
 }
 
 export function MobileRotationPrompt() {
-  const english = useI18n().language === 'en-US';
+  const { t } = useI18n();
   // The layout editor and system overlays live outside the viewport stacking context.
   useLayoutEffect(() => {
     const app = document.getElementById('root');
@@ -95,8 +95,8 @@ export function MobileRotationPrompt() {
   }
   return createPortal(createElement('div', { 'data-mobile-rotation': '', role: 'status' },
     createElement('span', { 'aria-hidden': true }),
-    english ? 'Rotate your phone to landscape' : '请将手机转至横屏',
+    t('web.mobile.rotateLandscape'),
     createElement('button', { type: 'button', onClick: fullscreen },
-      english ? 'Enter landscape' : '进入横屏'),
+      t('web.mobile.enterLandscape')),
   ), document.body);
 }

@@ -80,11 +80,11 @@ export function SystemPreferencesPage({
         pushToast('success', toastMsg);
         return true;
       } catch {
-        pushToast('error', '无法访问剪贴板');
+        pushToast('error', t('web.common.clipboardUnavailable'));
         return false;
       }
     },
-    [pushToast],
+    [pushToast, t],
   );
 
   const tabs = (

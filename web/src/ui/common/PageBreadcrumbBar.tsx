@@ -72,8 +72,8 @@ export function PageBreadcrumbBar({
   rightSlot,
   className = '',
 }: PageBreadcrumbBarProps) {
-  const { language } = useI18n();
-  const resolvedBackLabel = backLabel ?? (language === 'en-US' ? 'Back' : '返回');
+  const { t } = useI18n();
+  const resolvedBackLabel = backLabel ?? t('web.common.back');
   const resolvedEyebrow = resolvePageBreadcrumbEyebrow(breadcrumbTrail, pageTitle);
 
   return (

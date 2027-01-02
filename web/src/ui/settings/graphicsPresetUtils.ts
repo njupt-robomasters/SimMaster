@@ -12,11 +12,54 @@ import {
 } from '@/contracts';
 import { DEFAULT_DESKTOP_RELEASES_URL } from '@/app/desktopHandoff';
 import { displayRenderQuality } from '@/app/UserPreferencesStore';
+import { createLanguageTranslator, type I18nContextValue } from '@/i18n';
 import { useAppStore } from '@/store';
 
 export type RayTracingMode = 'off' | 'planar' | 'hw';
 
 export const DESKTOP_CLIENT_DOWNLOAD_TOAST = '已打开 SimMaster 桌面端下载页';
+
+export function getVenueOptions(t: I18nContextValue['t'] = createLanguageTranslator()): Array<{ value: VenueId; label: string }> {
+  return [
+    { value: 'default_studio', label: t('web.graphics.venueDefault') },
+    { value: 'none', label: t('web.graphics.venueNone') },
+  ];
+}
+
+export function getFpsLimitOptions(t: I18nContextValue['t'] = createLanguageTranslator()): Array<{ value: number; label: string }> {
+  return [
+    { value: 30, label: '30' },
+    { value: 60, label: '60' },
+    { value: 120, label: '120' },
+    { value: 0, label: t('web.playerSettings.fpsUnlimited') },
+  ];
+}
+
+export function getRenderScaleOptions(t: I18nContextValue['t'] = createLanguageTranslator()): Array<{ value: number; label: string }> {
+  return [
+    { value: 0.75, label: '0.75×' },
+    { value: 1.0, label: t('web.graphics.scaleNative') },
+    { value: 1.25, label: '1.25×' },
+    { value: 1.5, label: '1.5×' },
+  ];
+}
+
+export function getQualityPresetOptions(t: I18nContextValue['t'] = createLanguageTranslator()): Array<{ value: QualityPreset; label: string }> {
+  return [
+    { value: 'low', label: t('web.graphics.presetLow') },
+    { value: 'medium', label: t('web.graphics.presetMedium') },
+    { value: 'high', label: t('web.graphics.presetHigh') },
+    { value: 'ultra', label: t('web.graphics.presetUltra') },
+  ];
+}
+
+export function getIspProfileOptionsCompact(t: I18nContextValue['t'] = createLanguageTranslator()): Array<{ value: IspProfile; label: string }> {
+  return [
+    { value: 'clean', label: t('web.graphics.ispClean') },
+    { value: 'fpv-link', label: t('web.graphics.ispFpvLink') },
+    { value: 'hikvision-low-exp', label: t('web.graphics.ispHikvision') },
+  ];
+}
 
 export const VENUE_OPTIONS: Array<{ value: VenueId; label: string }> = [
   { value: 'default_studio', label: '默认体育馆' },
@@ -235,11 +278,13 @@ export interface SegmentedCapabilityOption<T extends string | number> {
 export function getRenderBackendOptions(
   capabilities: EngineCapabilities,
   renderStarting = false,
-  connectingTitle = '本地引擎连接中…',
+  connectingTitle?: string,
+  t: I18nContextValue['t'] = createLanguageTranslator(),
 ): Array<SegmentedCapabilityOption<RenderBackendId>> {
   const electronEngineConnecting = Boolean(
     capabilities.isElectronShell && !capabilities.localEngineConnected,
   );
+  const resolvedConnectingTitle = connectingTitle ?? t('web.graphics.localEngineConnecting');
   return [
     {
       value: 'three-webgpu',
@@ -253,11 +298,11 @@ export function getRenderBackendOptions(
     },
     {
       value: 'render-shm',
-      label: '光追渲染器',
+      label: t('web.graphics.renderNative'),
       disabled: !capabilities.canUseNativeRender && !electronEngineConnecting,
       requiresDesktopClient: !capabilities.canUseNativeRender && !capabilities.isElectronShell,
       loading: renderStarting,
-      ...(electronEngineConnecting ? { title: connectingTitle } : {}),
+      ...(electronEngineConnecting ? { title: resolvedConnectingTitle } : {}),
     },
   ];
 }
@@ -265,13 +310,14 @@ export function getRenderBackendOptions(
 export function getRayTracingOptions(
   hasHardwareRt: boolean,
   isElectronShell = false,
+  t: I18nContextValue['t'] = createLanguageTranslator(),
 ): Array<SegmentedCapabilityOption<RayTracingMode>> {
   return [
-    { value: 'off', label: '关闭' },
-    { value: 'planar', label: '平面反射' },
+    { value: 'off', label: t('web.graphics.rtOff') },
+    { value: 'planar', label: t('web.graphics.rtPlanar') },
     {
       value: 'hw',
-      label: '硬件光追',
+      label: t('web.graphics.rtHardware'),
       disabled: !hasHardwareRt,
       requiresDesktopClient: !hasHardwareRt && !isElectronShell,
     },

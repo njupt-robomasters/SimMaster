@@ -1,5 +1,5 @@
 import { MatchStage, type MatchRobotSnapshot, type MatchSnapshot, type TeamSide } from '@/contracts';
-import type { SupportedLanguage } from '@/i18n';
+import { createLanguageTranslator, type SupportedLanguage } from '@/i18n';
 import { isHeavyId } from '@/sim/launcherSettings';
 import { playerScreenMask } from '@/app/runtime/PlayerScreen';
 import {
@@ -64,9 +64,9 @@ export type DerivedSupplyModalsState = ReturnType<typeof deriveSupplyModalsState
 export function deriveSupplyModalsState({
   snapshot, robot, viewerTeam, activeModal, supplyAmount, pendingDelivery, outOfCombatSeconds, language,
 }: SupplyInputs) {
-  const en = language === 'en-US';
-  const unavailable = en ? 'Unavailable' : '无法兑换';
-  const insufficient = en ? 'Not enough gold' : '金币不足，无法兑换';
+  const t = createLanguageTranslator(language ?? 'zh-CN');
+  const unavailable = t('web.supply.error.unavailable');
+  const insufficient = t('web.supply.error.insufficientGold');
   const is7v7 = snapshot.arenaId === 'rmuc2027_7v7';
   const is1v1 = snapshot.arenaId === 'rmul2027_1v1';
   const isPractice = playerPracticeStage(snapshot);
@@ -89,11 +89,11 @@ export function deriveSupplyModalsState({
   const localSupplyError = !localAllowed || !seated
     ? unavailable
     : seated.weaknessRemainingSeconds > 0
-      ? (en ? 'Unavailable while weakened' : '虚弱中，无法兑换')
+      ? t('web.supply.error.weakened')
       : !isPractice && !canRobotUseLocalSupplyZone(snapshot, seated)
-        ? (en ? 'Outside supply zone' : '未在补给区')
+        ? t('web.supply.error.outsideZone')
         : !isPractice && is7v7 && quota.remaining < supplyStep
-          ? (en ? 'Team purchase limit reached' : '已达兑换上限，无法兑换')
+          ? t('web.supply.error.quotaReached')
           : teamGold < localSupplyCost ? insufficient : null;
 
   // Health and ammo have independent in-flight orders. The server computes healing again on arrival.
@@ -107,20 +107,20 @@ export function deriveSupplyModalsState({
   const remoteCommonError = !remoteAllowed
     ? unavailable
     : combatSeconds > 0
-      ? (en ? `In combat (${Math.ceil(combatSeconds)}s)` : `未脱战（剩余 ${Math.ceil(combatSeconds)}s）`)
+      ? t('web.supply.error.inCombat', Math.ceil(combatSeconds))
       : null;
   const deliveryError = (kind: PendingDeliveryState['kind'], remaining = 0) => {
     const order = pendingDelivery?.kind === kind ? pendingDelivery : pendingDelivery?.concurrent;
     const delay = Math.max(remaining, order?.kind === kind ? order.remainingSeconds : 0);
     if (delay <= 0) return null;
-    return en ? `In transit (${Math.ceil(delay)}s)` : `物资运送中（剩余 ${Math.ceil(delay)}s）`;
+    return t('web.supply.error.inTransit', Math.ceil(delay));
   };
   const remoteHpError = remoteCommonError ?? deliveryError('hp', robot?.pendingHealDelaySeconds) ??
     (teamGold < remoteHpCost ? insufficient : null);
   const remoteAmmoAmount = isHero ? REMOTE_42MM_AMMO_AMOUNT : REMOTE_AMMO_AMOUNT;
   const remoteAmmoError = remoteCommonError ?? deliveryError('ammo', robot?.pendingAmmoDelaySeconds) ??
     (!isPractice && quota.remaining < remoteAmmoAmount
-      ? (en ? 'Exceeds team ammunition limit' : '本次兑换将超过全队购弹上限')
+      ? t('web.supply.error.exceedsTeamLimit')
       : teamGold < remoteAmmoCost ? insufficient : null);
 
   const showRespawnModal = playerScreenMask(snapshot.stage, seated) === 'respawn';
@@ -151,8 +151,8 @@ export function deriveSupplyModalsState({
     remoteAmmo42Amount: REMOTE_42MM_AMMO_AMOUNT,
     remoteAmmo42Cost: remoteAmmoCost,
     remoteHpError,
-    remoteAmmo17Error: isHero ? '当前重装机器人仅支持 42mm 弹丸' : remoteAmmoError,
-    remoteAmmo42Error: !isHero ? '当前机器人仅支持 17mm 弹丸' : remoteAmmoError,
+    remoteAmmo17Error: isHero ? t('web.supply.error.heavyOnly42mm') : remoteAmmoError,
+    remoteAmmo42Error: !isHero ? t('web.supply.error.only17mm') : remoteAmmoError,
     supplyModal,
     showRespawnModal,
     timedRespawn: !is1v1,

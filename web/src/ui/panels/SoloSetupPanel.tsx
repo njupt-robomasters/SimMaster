@@ -155,7 +155,7 @@ export function SoloSetupPanel() {
         rules: lobbyRules,
       });
     } catch (err) {
-      pushToast('error', localizeRuntimeError(err, '创建房间失败，请稍后重试'));
+      pushToast('error', localizeRuntimeError(err, t('web.lobby.createRoomFailed'), language));
     } finally {
       launchingRef.current = false;
       setLaunching(false);
@@ -186,7 +186,7 @@ export function SoloSetupPanel() {
         setScreen('arena');
       }
     } catch (err) {
-      pushToast('error', localizeRuntimeError(err, '进入赛场失败，请稍后重试'));
+      pushToast('error', localizeRuntimeError(err, t('web.lobby.enterArenaFailed'), language));
     } finally {
       launchingRef.current = false;
       setLaunching(false);

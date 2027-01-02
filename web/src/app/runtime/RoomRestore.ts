@@ -1,4 +1,6 @@
 import type { PersistedSessionState } from '@/contracts/SessionPersistenceTypes';
+import { createLanguageTranslator } from '@/i18n';
+import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import type { UnifiedMultiplayerManager } from '@/net';
 import { useAppStore } from '@/store';
 import { ownsResumeSession } from '../SessionTab';
@@ -39,7 +41,10 @@ export async function resumeRoom(mp: UnifiedMultiplayerManager, saved: ReloadSta
     if (!active() || connectionNotice?.blocking) return;
     store.setScreen('lobby');
     // The store subscription has already surfaced any protocol rejection.
-    if (!lastError) store.pushToast('warning', error instanceof Error ? error.message : '未能恢复房间');
+    if (!lastError) {
+      const t = createLanguageTranslator(store.language);
+      store.pushToast('warning', localizeRuntimeError(error, t('web.roomToast.resumeFailed'), store.language));
+    }
   } finally {
     stop();
   }

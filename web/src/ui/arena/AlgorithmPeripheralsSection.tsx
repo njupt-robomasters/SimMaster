@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { SensorsBridgeStatus } from '@/contracts';
+import { useI18n, type I18nContextValue } from '@/i18n';
 import type { SensorPendingTransitions, ToastKind } from '@/store/types';
 import { DesktopClientHoverTip } from '@/ui/common/DesktopClientHoverTip';
 import { copyTextToClipboard } from '@/ui/common/clipboard';
@@ -39,9 +40,6 @@ export interface AlgorithmPeripheralsSectionProps {
   className?: string;
 }
 
-const WSL_DISTRO_TOOLTIP =
-  '选择目标 WSL2 发行版。挂载后同一 WSL2 内核下的 Docker 容器可通过 --device 或 --network=host 访问外设。';
-
 function isWindowsHost(): boolean {
   if (typeof navigator === 'undefined') return false;
   const nav = navigator as Navigator & { userAgentData?: { platform?: string } };
@@ -49,7 +47,10 @@ function isWindowsHost(): boolean {
   return /win/i.test(platform);
 }
 
-function useSensorNotices(onCopyNotice: AlgorithmPeripheralsSectionProps['onCopyNotice']) {
+function useSensorNotices(
+  onCopyNotice: AlgorithmPeripheralsSectionProps['onCopyNotice'],
+  t: I18nContextValue['t'],
+) {
   const [noticeText, setNoticeText] = useState<string | null>(null);
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -82,10 +83,10 @@ function useSensorNotices(onCopyNotice: AlgorithmPeripheralsSectionProps['onCopy
         await copyTextToClipboard(trimmed);
         onCopyNotice?.(trimmed);
       } catch {
-        showNotice('复制失败，请重试');
+        showNotice(t('web.sensors.copyFailed'));
       }
     },
-    [onCopyNotice, showNotice],
+    [onCopyNotice, showNotice, t],
   );
 
   return { noticeText, showNotice, handleCopy };
@@ -118,10 +119,11 @@ export function AlgorithmPeripheralsSection({
   serialError,
   className = '',
 }: AlgorithmPeripheralsSectionProps) {
-  const { noticeText, showNotice, handleCopy } = useSensorNotices(onCopyNotice);
+  const { t, language } = useI18n();
+  const { noticeText, showNotice, handleCopy } = useSensorNotices(onCopyNotice, t);
 
   // The desktop hover wrapper can appear or disappear. Keep drafts outside its subtree.
-  const editor = { sensorsStatus, onConfigure, showNotice };
+  const editor = { sensorsStatus, onConfigure, showNotice, t, language };
   const serial = useSerialSettings(editor);
   const camera = useCameraSettings(editor);
   const lidar = useLidarSettings(editor);
@@ -137,10 +139,11 @@ export function AlgorithmPeripheralsSection({
   const resolvedShowWslRow =
     showWslRow ?? (isWindowsHost() || sensorsStatus.availableWslDistros.length > 0);
   const wslDistros = sensorsStatus.availableWslDistros;
+  const wslDistroTooltip = t('web.sensors.wslDistroTooltip');
 
   const isCapturing = sensorsStatus.cameraLiveSettings?.streaming === true;
   const delays = [
-    ['图像', isCapturing ? sensorsStatus.cameraLatencyMs : null],
+    [t('web.sensors.imageLabel'), isCapturing ? sensorsStatus.cameraLatencyMs : null],
     ['IMU', toggles.serial.checked ? sensorsStatus.imuLatencyMs : null],
     ['Δt', isCapturing && toggles.serial.checked ? sensorsStatus.imageImuDeltaMs : null],
   ] as const;
@@ -152,11 +155,11 @@ export function AlgorithmPeripheralsSection({
       data-sensors-unlocked={unlocked ? 'true' : 'false'}
     >
       {/* Section Header */}
-      <div className="text-[11.5px] font-semibold text-[#EEF4FC]">算法外设</div>
+      <div className="text-[11.5px] font-semibold text-[#EEF4FC]">{t('web.sensors.sectionTitle')}</div>
 
       {delays.some(([, value]) => Number.isFinite(value)) && (
         <div className="flex flex-wrap justify-between gap-1 text-[10.5px] tabular-nums text-[#B4C6DA]"
-          title="采样至发送完成的平均延迟（近 1 秒），Δt = 图像 − IMU" data-sensor-latency>
+          title={t('web.sensors.latencyTooltip')} data-sensor-latency>
           {delays.map(([label, value]) => typeof value === 'number' && Number.isFinite(value) && (
             <span key={label}>{label} <span className="text-[#7CE6FC]">{value.toFixed(1)} ms</span></span>
           ))}
@@ -167,20 +170,20 @@ export function AlgorithmPeripheralsSection({
       {resolvedShowWslRow && (
         <div
           className="grid grid-cols-[auto_1fr_auto] gap-2 items-center"
-          title={WSL_DISTRO_TOOLTIP}
+          title={wslDistroTooltip}
           data-wsl-distro-row
         >
-          <span className="text-[11px] text-[#B4C6DA] whitespace-nowrap">WSL 发行版</span>
+          <span className="text-[11px] text-[#B4C6DA] whitespace-nowrap">{t('web.sensors.wslDistro')}</span>
           <select
-            aria-label="WSL 发行版"
-            title={WSL_DISTRO_TOOLTIP}
+            aria-label={t('web.sensors.wslDistro')}
+            title={wslDistroTooltip}
             value={sensorsStatus.selectedWslDistro}
             disabled={!unlocked || refreshingWslDistros || wslDistros.length === 0}
             onChange={(e) => onConfigure({ selectedWslDistro: e.target.value })}
             className={SELECT_CLASS}
           >
             {wslDistros.length === 0 ? (
-              <option value="">{refreshingWslDistros ? '探测中...' : '未检测到可用 WSL'}</option>
+              <option value="">{refreshingWslDistros ? t('web.sensors.wslProbing') : t('web.sensors.wslNone')}</option>
             ) : (
               wslDistros.map((distro) => (
                 <option key={distro} value={distro}>
@@ -196,7 +199,7 @@ export function AlgorithmPeripheralsSection({
             className="h-[24px] px-2.5 rounded-[3px] bg-[#142338] border border-[#385371] text-[11px] text-[#7CE6FC] hover:bg-[#1B2F4B] hover:border-[#4E83B5] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap transition-colors"
             data-wsl-refresh-btn
           >
-            刷新
+            {t('common.Refresh')}
           </button>
         </div>
       )}

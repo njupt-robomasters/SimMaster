@@ -286,7 +286,7 @@ export class SensorsClient {
         const t = createLanguageTranslator(st.language);
         const latestStatus = settledStatus ?? st.sensorsStatus;
         for (const item of freshItems) {
-          const toast = buildSensorToggleToast(item.key, item.target, latestStatus, failure, t);
+          const toast = buildSensorToggleToast(item.key, item.target, latestStatus, failure, t, st.language);
           st.pushToast(toast.kind, toast.message, toast.durationMs, toast.dedupeKey);
         }
       }

@@ -54,7 +54,7 @@ export function transferredSeatHandler(mp: UnifiedMultiplayerManager) {
         // Loading the body sets its initial camera. Preserve any newer user or reload choice.
         if (active.cameraMode !== camera) session.setCameraMode(active.cameraMode);
         active.setMatchSnapshot(session.getLatestMatchSnapshot());
-      }).catch(err => state.pushToast('error', localizeRuntimeError(err, '战车加载失败')));
+      }).catch(err => state.pushToast('error', localizeRuntimeError(err, '战车加载失败', state.language)));
     };
     cancel = useAppStore.subscribe(restore);
     restore();

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { currentTabLastRobotId } from '@/app/SessionPersistence';
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
 import type { ArenaId, TeamSide } from '@/contracts';
+import { createLanguageTranslator, useI18n, type LanguagePreference } from '@/i18n';
 import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import { isRobotSeatAvailableInArena } from '@/net/sync/ArenaMapCodec';
 import { getRosterForArena } from '@/sim/referee/RuleSet2027';
@@ -16,8 +17,8 @@ function formatSeatCode(robotId: number): string {
   return `${blue ? 'B' : 'R'}${num}`;
 }
 
-function formatSeatFull(robotId: number): string {
-  return `${formatSeatCode(robotId)} - ${getRobotFullLabel(robotId)}`;
+function formatSeatFull(robotId: number, language?: LanguagePreference): string {
+  return `${formatSeatCode(robotId)} - ${getRobotFullLabel(robotId, language)}`;
 }
 
 export interface SeatRoster {
@@ -46,20 +47,31 @@ function defaultSeat(roster: SeatRoster) {
 }
 
 /** A seated player can always log out, including after a rule change. */
-export function describeSeat(roster: SeatRoster, id: number, occupant?: { displayName: string }) {
+export function describeSeat(
+  roster: SeatRoster,
+  id: number,
+  occupant?: { displayName: string },
+  language?: LanguagePreference,
+) {
+  const t = createLanguageTranslator(language);
   const current = roster.loggedIn && id === roster.selectedRobotId;
   const restricted = !current && !canLogin(roster, id);
-  const restriction = id % 100 === 7 ? '房间已关闭手动操作哨兵' : '暂未开放';
+  const restriction = t(id % 100 === 7 ? 'web.playerSettings.sentryManualDisabledHint' : 'web.playerSettings.seatUnavailable');
   const tag = current
-    ? '（当前已登录）'
-    : occupant ? `（${occupant.displayName}）` : restricted ? `（${restriction}）` : '';
+    ? t('web.playerSettings.seatTagCurrent')
+    : occupant
+      ? t('web.playerSettings.seatTagOccupant', occupant.displayName)
+      : restricted
+        ? t('web.playerSettings.seatTagRestricted', restriction)
+        : '';
   const conflict = restricted ? restriction : occupant && !current
-    ? `登录角色已存在：${formatSeatCode(id)} 已被 ${occupant.displayName} 占用`
+    ? t('web.playerSettings.seatConflictOccupied', formatSeatCode(id), occupant.displayName)
     : null;
-  return { id, current, disabled: Boolean(occupant) || restricted, conflict, label: formatSeatFull(id) + tag };
+  return { id, current, disabled: Boolean(occupant) || restricted, conflict, label: formatSeatFull(id, language) + tag };
 }
 
 export function usePlayerSeats(isOpen: boolean) {
+  const { language } = useI18n();
   const arenaId = useAppStore((s) => s.arenaId);
   const arenaCatalog = useAppStore((s) => s.arenaCatalog);
   const selectedTeam = useAppStore((s) => s.selectedTeam);
@@ -91,11 +103,11 @@ export function usePlayerSeats(isOpen: boolean) {
   const { options, selected } = useMemo(() => {
     const describe = (id: number) => describeSeat(roster, id, roomMembers.find(
       (m) => m.isOnline && m.role === 0 && m.robotId === id && (!identity || m.uid !== identity.publicPlayerId),
-    ));
+    ), language);
     const options = roster.allSeats.map(describe);
     const selected = options.find((seat) => seat.id === selectedSlotId) ?? describe(selectedSlotId);
     return { options, selected };
-  }, [roster, roomMembers, identity, selectedSlotId]);
+  }, [roster, roomMembers, identity, selectedSlotId, language]);
   const showSentryHint = !allowManualSentryControl && roster.allSeats.some((id) => id % 100 === 7);
   return { roster, options, selected, select, showSentryHint };
 }
@@ -139,17 +151,20 @@ export function useSeatLogin(
     clearConflict();
 
     function success() {
-      const { pushToast } = useAppStore.getState();
-      if (selected.current) pushToast('info', '已登出战车 · 返回观战席');
-      else pushToast('success', `已登录成功：${formatSeatFull(selected.id)}`);
+      const { pushToast, language: storeLang } = useAppStore.getState();
+      const t = createLanguageTranslator(storeLang);
+      if (selected.current) pushToast('info', t('web.playerSettings.loggedOutNotice'));
+      else pushToast('success', t('web.playerSettings.loggedInNotice', formatSeatFull(selected.id, storeLang)));
       onClose();
     }
 
     function failure(error: unknown) {
-      const fallback = selected.current ? '登出战车失败，请稍后重试' : '登录席位失败，请稍后重试';
-      const message = localizeRuntimeError(error, fallback);
+      const { pushToast, language: storeLang } = useAppStore.getState();
+      const t = createLanguageTranslator(storeLang);
+      const fallback = t(selected.current ? 'web.playerSettings.logoutFailed' : 'web.playerSettings.loginFailed');
+      const message = localizeRuntimeError(error, fallback, storeLang);
       setConflictMsg(message);
-      useAppStore.getState().pushToast('error', message);
+      pushToast('error', message);
     }
 
     try {

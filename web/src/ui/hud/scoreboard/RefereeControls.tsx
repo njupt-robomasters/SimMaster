@@ -17,21 +17,21 @@ interface RefereeControlsProps {
 export const RefereeControls = React.memo(function RefereeControls({
   arenaId, red, blue, hudScale, onRobot, onEdit,
 }: RefereeControlsProps) {
-  const { language } = useI18n();
+  const { t, language } = useI18n();
   const en = language === 'en-US';
   const is7v7 = hasOfficial7v7Props(arenaId);
   const is3v3 = arenaId === 'rmul2027_3v3';
-  const control = en ? 'Control' : '控制度';
-  const metric = is3v3 ? control : arenaId === 'rmul2027_1v1' ? (en ? 'HP' : '血量') : (en ? 'Base' : '基地');
-  const score = en ? 'Wins' : '胜场';
-  const outpost = en ? 'Outpost' : '前哨站';
-  const gold = en ? 'Gold' : '金币';
+  const control = t('web.scoreboard.controlShort');
+  const metric = is3v3 ? control : arenaId === 'rmul2027_1v1' ? t('web.scoreboard.hpShort') : t('web.props.base');
+  const score = t('web.scoreboard.winsShort');
+  const outpost = t('web.props.outpost');
+  const gold = t('web.scoreboard.goldShort');
 
   function button(target: ScoreboardEditTarget | RosterSlotMeta, label: string, width?: number) {
     const robot = typeof target !== 'string' ? target : undefined;
     const team = typeof target === 'string' ? target.split('-')[0] : target.team;
-    const side = team === 'red' ? (en ? 'Red ' : '红方') : team === 'blue' ? (en ? 'Blue ' : '蓝方') : '';
-    const title = robot ? (en ? robot.shortCode : robot.fullLabel) : side + label;
+    const side = team === 'red' ? t('web.team.red') : team === 'blue' ? t('web.team.blue') : '';
+    const title = robot ? (en ? robot.shortCode : robot.fullLabel) : (side ? `${side}${en ? ' ' : ''}${label}` : label);
     const colors = team === 'red' ? 'border-rose-300/40 text-rose-100 hover:bg-rose-950'
       : team === 'blue' ? 'border-sky-300/40 text-sky-100 hover:bg-sky-950'
         : 'border-slate-300/40 text-slate-100 hover:bg-slate-700';
@@ -66,7 +66,7 @@ export const RefereeControls = React.memo(function RefereeControls({
         {is7v7 && button('red-outpost-hp', outpost, 108)}
         {arenaId !== 'lab_flat' && button('red-base-hp', metric, 252)}
         {button('red-score', score, 80)}
-        {button('rounds', en ? 'Rounds' : '局数', 120)}
+        {button('rounds', t('web.scoreboard.roundsShort'), 120)}
         {button('blue-score', score, 80)}
         {arenaId !== 'lab_flat' && button('blue-base-hp', metric, 252)}
         {is7v7 && button('blue-outpost-hp', outpost, 108)}

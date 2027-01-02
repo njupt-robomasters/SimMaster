@@ -1,4 +1,5 @@
 import React, { useId } from 'react';
+import { useI18n } from '@/i18n';
 import type { FortressState } from '../scoreboardHelpers';
 import { goldRegion, plateMenuHandler } from './plateInput';
 
@@ -77,10 +78,12 @@ export const OfficialEconomyFortressBarSvg = React.memo(function OfficialEconomy
   canEdit,
   onRightClickHalf,
 }: OfficialEconomyFortressBarSvgProps) {
+  const { t } = useI18n();
   const uid = useId();
   const capGradId = `${uid}-econ-cap-grad`;
   const coinGradId = `${uid}-econ-coin-grad`;
   const handleContextMenu = plateMenuHandler(canEdit, onRightClickHalf, goldRegion);
+  const hiddenLabel = t('web.scoreboard.hidden');
 
   return (
     <svg
@@ -90,7 +93,7 @@ export const OfficialEconomyFortressBarSvg = React.memo(function OfficialEconomy
       className={`pointer-events-auto block shrink-0 ${canEdit ? 'cursor-pointer' : ''}`}
       onContextMenu={handleContextMenu}
       data-economy-fortress-bar="true"
-      aria-label={`红方金币 ${showRed ? redGold : '隐藏'} · 蓝方金币 ${showBlue ? blueGold : '隐藏'}`}
+      aria-label={t('web.scoreboard.goldAria', showRed ? redGold : hiddenLabel, showBlue ? blueGold : hiddenLabel)}
     >
       <defs>
         <linearGradient id={capGradId} x1="0" y1="0.5" x2="1" y2="0.5">
@@ -140,8 +143,9 @@ export const OfficialEconomyFortressBarSvg = React.memo(function OfficialEconomy
 });
 
 function HiddenGoldEyeGlyph({ cx, cy, side }: { cx: number; cy: number; side: 'red' | 'blue' }) {
+  const { t } = useI18n();
   return (
-    <g transform={`translate(${cx}, ${cy}) scale(1.35)`} data-hidden-gold-eye={side} aria-label="敌方经济隐藏">
+    <g transform={`translate(${cx}, ${cy}) scale(1.35)`} data-hidden-gold-eye={side} aria-label={t('web.scoreboard.enemyEconomyHidden')}>
       <path
         d="M -8.4 0 C -5.7 -4.3 -2.5 -5.3 0 -5.3 C 2.5 -5.3 5.7 -4.3 8.4 0 C 5.7 4.3 2.5 5.3 0 5.3 C -2.5 5.3 -5.7 4.3 -8.4 0 Z"
         fill="rgba(24, 166, 232, 0.14)"

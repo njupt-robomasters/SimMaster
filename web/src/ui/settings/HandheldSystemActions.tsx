@@ -5,7 +5,7 @@ import { useI18n } from '@/i18n';
 import { useAppStore } from '@/store';
 
 function FullscreenAction() {
-  const { language } = useI18n();
+  const { t } = useI18n();
   const [full, setFull] = useState(() => typeof document !== 'undefined' && Boolean(document.fullscreenElement));
   useEffect(() => {
     const sync = () => setFull(Boolean(document.fullscreenElement));
@@ -13,9 +13,7 @@ function FullscreenAction() {
     return () => document.removeEventListener('fullscreenchange', sync);
   }, []);
   if (typeof document === 'undefined' || !document.fullscreenEnabled) return null;
-  const label = language === 'en-US'
-    ? (full ? 'Exit fullscreen' : 'Fullscreen')
-    : (full ? '退出全屏' : '进入全屏');
+  const label = t(full ? 'web.handheld.exitFullscreen' : 'web.handheld.enterFullscreen');
   return (
     <button type="button" className="sm-handheld-action" onClick={togglePlatformFullscreen}
       aria-label={label} data-handheld-fullscreen>
@@ -25,10 +23,10 @@ function FullscreenAction() {
 }
 
 export function HandheldSystemActions({ arena, onClose }: { arena: boolean; onClose: () => void }) {
-  const { t, language } = useI18n();
+  const { t } = useI18n();
   const sound = useAppStore(s => s.audioConfig.enabled);
-  const layout = language === 'en-US' ? 'Touch layout' : '触控布局';
-  const leave = language === 'en-US' ? 'Main menu' : '返回主菜单';
+  const layout = t('web.handheld.touchLayout');
+  const leave = t('web.arenaEsc.title');
   return (
     <>
       {arena && <FullscreenAction />}

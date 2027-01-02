@@ -1,11 +1,16 @@
 import type { ArenaId, AssetLoadProgress, AssetManifest, VenueId } from '@/contracts';
 import { isRobotBodyPath } from '@/contracts/RobotAssetPaths';
+import { createLanguageTranslator, type LanguagePreference } from '@/i18n';
 import type { AssetManager } from '@/assets';
 import { AssetIntegrityError } from '@/assets/assetIntegrity';
 import type { LoadedRobotZipPackage } from '@/sim';
 
-const ARENA_DISPLAY_LABELS: Record<ArenaId, string> = {
-  lab_flat: '平地实验室',
+const ARENA_DISPLAY_KEYS: Partial<Record<ArenaId, string>> = {
+  lab_flat: 'web.arena.labFlat',
+};
+
+const ARENA_DISPLAY_FALLBACKS: Record<ArenaId, string> = {
+  lab_flat: 'Flat Lab',
   rmul2027_1v1: 'RMUL 2027 1V1',
   rmul2027_3v3: 'RMUL 2027 3V3',
   rmuc2027_7v7: 'RMUC 2027 7V7',
@@ -54,8 +59,10 @@ export function venueIdToBundle(venueId: VenueId): string | null {
   return venueId === 'none' ? null : `venue_${venueId}`;
 }
 
-export function getArenaDisplayLabel(arenaId: ArenaId): string {
-  return ARENA_DISPLAY_LABELS[arenaId] ?? arenaId;
+export function getArenaDisplayLabel(arenaId: ArenaId, language?: LanguagePreference): string {
+  const key = ARENA_DISPLAY_KEYS[arenaId];
+  if (key) return createLanguageTranslator(language)(key);
+  return ARENA_DISPLAY_FALLBACKS[arenaId] ?? arenaId;
 }
 
 export function resolveArenaBundleId(
@@ -307,11 +314,12 @@ export function createRestoreProgressTracker(params: {
   const realPipelineDriven = Boolean(params.realPipelineDriven);
   const completeHoldMs = Math.max(0, params.completeHoldMs ?? 0);
   const arenaBundle = arenaIdToBundle(arenaId);
+  const t = createLanguageTranslator();
   const arenaLabel = getArenaDisplayLabel(arenaId);
   let disposed = false;
   let currentPercent = 0;
-  let currentLabel = realPipelineDriven ? '校验本地缓存与清单...' : '初始化 3D 渲染引擎...';
-  let currentFile = realPipelineDriven ? 'manifest.json' : 'WebGPU / WebGL2 渲染管线';
+  let currentLabel = realPipelineDriven ? t('web.loading.verifyCacheManifest') : t('web.loading.init3dEngine');
+  let currentFile = realPipelineDriven ? 'manifest.json' : t('web.loading.renderPipeline');
   let cachedFiles = Math.max(1, initialCounts?.cachedFileCount ?? 1);
   let totalFiles = Math.max(cachedFiles, initialCounts?.totalFileCount ?? cachedFiles);
 
@@ -347,16 +355,16 @@ export function createRestoreProgressTracker(params: {
   if (realPipelineDriven) {
     advance({
       percent: 10,
-      phaseLabel: `校验本地缓存 · ${arenaLabel}`,
+      phaseLabel: t('web.loading.verifyLocalCacheArena', arenaLabel),
       currentFile: 'manifest.json',
     });
   } else {
-    advance({ percent: 20, phaseLabel: '初始化 3D 渲染引擎...', currentFile: 'WebGPU / WebGL2 渲染管线' });
+    advance({ percent: 20, phaseLabel: t('web.loading.init3dEngine'), currentFile: t('web.loading.renderPipeline') });
     stage2Timer = setTimeout(() => {
       if (!disposed && currentPercent < 55) {
         advance({
           percent: 55,
-          phaseLabel: `读取本地缓存赛场 · ${arenaLabel}`,
+          phaseLabel: t('web.loading.readCachedArena', arenaLabel),
           currentFile: `arenas/${arenaId}/field.glb`,
         });
       }
@@ -367,7 +375,7 @@ export function createRestoreProgressTracker(params: {
       if (currentPercent < 85) {
         advance({
           percent: 85,
-          phaseLabel: `装配道具与 3D 场馆 · ${arenaLabel}`,
+          phaseLabel: t('web.loading.assemblePropsVenue', arenaLabel),
           currentFile: `arenas/${arenaId}/field.glb`,
         });
       }
@@ -375,7 +383,7 @@ export function createRestoreProgressTracker(params: {
         if (!disposed && currentPercent < 98) {
           advance({
             percent: Math.min(98, currentPercent + 3),
-            phaseLabel: `正在装配 3D 赛场 · ${arenaLabel}`,
+            phaseLabel: t('web.loading.assemblingArena', arenaLabel),
             currentFile: `arenas/${arenaId}/field.glb`,
           });
         }
@@ -413,7 +421,7 @@ export function createRestoreProgressTracker(params: {
     if (ready) {
       advance({
         percent: 100,
-        phaseLabel: `3D 赛场首帧就绪 · ${arenaLabel}`,
+        phaseLabel: t('web.loading.firstFrameReadyArena', arenaLabel),
         currentFile: '',
       });
       if (completeHoldMs > 0) {
@@ -436,7 +444,8 @@ export async function presentReadySplash(
   progress: AssetLoadProgress,
   emitProgress: (progress: AssetLoadProgress) => void,
 ): Promise<void> {
-  emitProgress({ ...progress, percent: 100, phaseLabel: '3D 赛场首帧就绪', currentFile: '', error: null });
+  const t = createLanguageTranslator();
+  emitProgress({ ...progress, percent: 100, phaseLabel: t('web.loading.firstFrameReady'), currentFile: '', error: null });
   // Paint the opaque canvas and 100% before releasing the blocking layer.
   await waitOneAnimationFrame();
   await waitOneAnimationFrame();
@@ -456,7 +465,8 @@ export async function runBlockingColdBootPreload(params: {
   const { assets, manifest, arenaId, venueId, visualReadyTimeoutMs } = params;
   const arenaBundle = arenaIdToBundle(arenaId);
   const startupRoots = resolveStartupBundleRoots(manifest, arenaId, venueId);
-  const label = `预加载核心与 ${getArenaDisplayLabel(arenaId)} 赛场`;
+  const t = createLanguageTranslator();
+  const label = t('web.loading.preloadCoreArena', getArenaDisplayLabel(arenaId));
 
   params.emitProgress(makeProgressPayload({ phaseLabel: label, bundleId: arenaBundle, percent: 0, isBlocking: true }));
 
@@ -481,7 +491,7 @@ export async function runBlockingColdBootPreload(params: {
   const readyFiles = loadResult.cachedFileCount + loadResult.downloadedFileCount;
 
   const assembly = makeProgressPayload({
-    phaseLabel: '正在装配 3D 赛场...',
+    phaseLabel: t('web.loading.assembling3dArena'),
     bundleId: arenaBundle,
     currentFile: `arenas/${arenaId}/field.glb`,
     downloadedBytes: displayBytes,

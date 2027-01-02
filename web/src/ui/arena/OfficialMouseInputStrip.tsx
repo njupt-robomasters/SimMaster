@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from 'react';
+import { useI18n } from '@/i18n';
 import { SM_THEME } from './arenaTheme';
 
 export const MOUSE_STRIP_HEIGHT = 50;
@@ -128,6 +129,7 @@ export const OfficialMouseInputStrip = React.memo(function OfficialMouseInputStr
   width = 400,
   className = '',
 }: OfficialMouseInputStripProps) {
+  const { t } = useI18n();
   const upPathRef = useRef<SVGPathElement | null>(null);
   const downPathRef = useRef<SVGPathElement | null>(null);
   const leftPathRef = useRef<SVGPathElement | null>(null);
@@ -230,10 +232,10 @@ export const OfficialMouseInputStrip = React.memo(function OfficialMouseInputStr
         {/* Row 1: 触发 */}
         <div className="flex items-center gap-1.5 h-[20px]">
           <span
-            className="w-[36px] shrink-0 text-[11px] font-medium text-[#B5C2D2]"
+            className="w-[46px] shrink-0 text-[11px] font-medium text-[#B5C2D2] truncate"
             style={{ textShadow: '0.6px 0.7px 0 #06090F' }}
           >
-            触发
+            {t('web.mouseStrip.trigger')}
           </span>
           <div className="flex-1 min-w-0 h-[19px] rounded-[2px] bg-[rgba(24,32,44,0.72)] border border-[#4E5A6A]/70 px-1.5 flex items-center justify-between gap-1.5 overflow-hidden">
             <span
@@ -246,7 +248,7 @@ export const OfficialMouseInputStrip = React.memo(function OfficialMouseInputStr
             <div className="shrink-0 flex items-center gap-1">
               {autoAimLocked && (
                 <span className="px-1 py-0 rounded-[2px] text-[9px] font-mono font-bold bg-[#E63946]/25 text-[#FF8C94] border border-[#E63946]/60">
-                  锁定{autoAimTargetLabel ? ` ${autoAimTargetLabel}` : ''}
+                  {t('web.mouseStrip.locked')}{autoAimTargetLabel ? ` ${autoAimTargetLabel}` : ''}
                 </span>
               )}
               <span
@@ -261,7 +263,7 @@ export const OfficialMouseInputStrip = React.memo(function OfficialMouseInputStr
                   }`,
                 }}
               >
-                {pointerCaptured ? '视角已捕获' : '自由光标'}
+                {pointerCaptured ? t('web.mouseStrip.pointerCaptured') : t('web.mouseStrip.freeCursor')}
               </span>
             </div>
           </div>
@@ -270,10 +272,10 @@ export const OfficialMouseInputStrip = React.memo(function OfficialMouseInputStr
         {/* Row 2: 控制 (strictly 16 official VT13 keys + mouse/scroll, blank when idle) */}
         <div className="flex items-center gap-1.5 h-[22px]">
           <span
-            className="w-[36px] shrink-0 text-[11px] font-medium text-[#B5C2D2]"
+            className="w-[46px] shrink-0 text-[11px] font-medium text-[#B5C2D2] truncate"
             style={{ textShadow: '0.6px 0.7px 0 #06090F' }}
           >
-            控制
+            {t('web.mouseStrip.control')}
           </span>
           <div className="flex-1 min-w-0 h-[21px] rounded-[2px] bg-[rgba(16,24,34,0.78)] border border-[#4A6658]/80 px-1.5 flex items-center justify-between gap-1.5 overflow-hidden">
             <span
@@ -285,7 +287,7 @@ export const OfficialMouseInputStrip = React.memo(function OfficialMouseInputStr
             </span>
             {wheelDirection !== 0 && (
               <span className="shrink-0 font-mono text-[9.5px] text-[#39E2FF]">
-                {wheelDirection > 0 ? '滚轮 ▲' : '滚轮 ▼'}
+                {wheelDirection > 0 ? t('web.mouseStrip.wheelUp') : t('web.mouseStrip.wheelDown')}
               </span>
             )}
           </div>
@@ -299,7 +301,7 @@ export const OfficialMouseInputStrip = React.memo(function OfficialMouseInputStr
           height="40"
           viewBox="0 0 32 40"
           fill="none"
-          aria-label="鼠标按键与位移实时状态"
+          aria-label={t('web.mouseStrip.mouseStatusAria')}
         >
           {/* Up movement chevron */}
           <path
@@ -406,7 +408,7 @@ export const OfficialMouseInputStrip = React.memo(function OfficialMouseInputStr
         {/* Dual vertical serial status indicators: VTM serial + Custom Controller serial */}
         <div className="flex items-center gap-[3px]" data-serial-status-pair>
           <span
-            aria-label={vtmActive ? '图传串口链路已连接' : '图传串口链路离线'}
+            aria-label={vtmActive ? t('web.mouseStrip.vtmConnectedAria') : t('web.mouseStrip.vtmOfflineAria')}
             data-serial-indicator="vtm"
             data-active={vtmActive ? 'true' : 'false'}
             className="inline-block w-[3px] h-[24px] rounded-[1px]"
@@ -416,7 +418,7 @@ export const OfficialMouseInputStrip = React.memo(function OfficialMouseInputStr
             }}
           />
           <span
-            aria-label={customSerialActive ? '自定义控制器串口活跃' : '自定义控制器串口空闲'}
+            aria-label={customSerialActive ? t('web.mouseStrip.customSerialActiveAria') : t('web.mouseStrip.customSerialIdleAria')}
             data-serial-indicator="custom-controller"
             data-active={customSerialActive ? 'true' : 'false'}
             className="inline-block w-[3px] h-[24px] rounded-[1px]"

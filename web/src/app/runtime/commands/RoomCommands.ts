@@ -1,6 +1,7 @@
 import {
   getDefaultLobbyRulesForMode, type ArenaId, type LobbyRules, type MatchStartingFormations, type VenueId,
 } from '@/contracts';
+import { createLanguageTranslator } from '@/i18n';
 import { logUserAction } from '@/logging';
 import type { MultiplayerSnapshot, UnifiedMultiplayerManager } from '@/net';
 import { isRobotSeatAvailableInArena } from '@/net/sync/ArenaMapCodec';
@@ -96,13 +97,15 @@ export function buildRoomCommands(
           });
           if (useAppStore.getState().screen !== 'arena') return;
         }
-        st.pushToast('success', `房间已开启 [${snap.roomCode}] ${snap.roomName}`);
+        const t = createLanguageTranslator(st.language);
+        st.pushToast('success', t('web.roomToast.created', snap.roomCode, snap.roomName));
       } catch (err) {
         const cur = useAppStore.getState();
         if (!cur.currentRoom) {
           cur.setLobbyRules(getDefaultLobbyRulesForMode(pre.arenaId, false));
         }
-        cur.pushToast('error', `创建房间失败：${formatRoomActionErrorZh(err)}`);
+        const t = createLanguageTranslator(cur.language);
+        cur.pushToast('error', t('web.roomToast.createFailed', formatRoomActionErrorZh(err, cur.language)));
       } finally {
         await entry?.finish();
         const state = useAppStore.getState();
@@ -160,10 +163,8 @@ export function buildRoomCommands(
       if (!rules.allowManualSentryControl) {
         const st = useAppStore.getState();
         if (st.selectedTeam !== 'spectator' && st.selectedRobotId > 0 && st.selectedRobotId % 100 === 7) {
-          const msg = st.language === 'en-US'
-            ? 'Manual sentry control was disabled; returned to spectator'
-            : '房间已关闭哨兵手动控制，已退出至观战席';
-          st.pushToast('warning', msg, 3200, 'room:sentry-manual-disabled');
+          const t = createLanguageTranslator(st.language);
+          st.pushToast('warning', t('web.roomToast.sentryManualDisabled'), 3200, 'room:sentry-manual-disabled');
           void st.commands.selectSeat?.(0, 1);
         }
       }
@@ -265,7 +266,7 @@ async function enterRoom(
     if (snap.seatEligibility?.guidanceMessage) st.pushToast('warning', snap.seatEligibility.guidanceMessage);
   } catch (err) {
     const st = useAppStore.getState();
-    const toast = formatMultiplayerErrorToast(err instanceof Error ? err.message : String(err));
+    const toast = formatMultiplayerErrorToast(err instanceof Error ? err.message : String(err), st.language);
     if (!st.roomConnectionNotice?.blocking) st.pushToast(toast.kind, toast.message);
     throw Object.assign(new Error(toast.message), { __toasted: true });
   } finally {

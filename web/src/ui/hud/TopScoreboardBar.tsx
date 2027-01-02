@@ -6,6 +6,7 @@ import type {
   TeamSide,
 } from '@/contracts';
 import { MatchStage } from '@/contracts';
+import { useI18n } from '@/i18n';
 import type {
   ArenaHudMemberInfo,
   ArenaHudRootProps,
@@ -234,14 +235,15 @@ export const TopScoreboardBar = React.memo(function TopScoreboardBar({
   hudScale = 1,
   controlZones,
 }: TopScoreboardBarProps) {
+  const { t, language } = useI18n();
   const [redEmblemErr, setRedEmblemErr] = useState(false);
   const [blueEmblemErr, setBlueEmblemErr] = useState(false);
   const onRedEmblemError = useCallback(() => setRedEmblemErr(true), []);
   const onBlueEmblemError = useCallback(() => setBlueEmblemErr(true), []);
   const { is7v7, is3v3, isFreeRoam, stageMeta, clockText, urgent } = scoreboardMatch(snapshot);
   const hasRosterMembership = Boolean(membersByRobotId && membersByRobotId.size > 0);
-  const redRoster = useMemo(() => getRosterForArena(snapshot.arenaId, 'red'), [snapshot.arenaId]);
-  const blueRoster = useMemo(() => getRosterForArena(snapshot.arenaId, 'blue'), [snapshot.arenaId]);
+  const redRoster = useMemo(() => getRosterForArena(snapshot.arenaId, 'red', language), [snapshot.arenaId, language]);
+  const blueRoster = useMemo(() => getRosterForArena(snapshot.arenaId, 'blue', language), [snapshot.arenaId, language]);
   const resolvedIsSpectator = resolveSpectator(isSpectator, localRobotId, viewerTeam);
   const resolvedLocalRobotId = resolvedIsSpectator ? null : (localRobotId ?? attachedRobotId);
   const canInspectTelemetry = deriveCanInspectRobotTelemetry({
@@ -255,7 +257,7 @@ export const TopScoreboardBar = React.memo(function TopScoreboardBar({
   const canSeeBoth = resolvedIsSpectator || assistInfoEnhanced;
   const canSeeRed = canSeeBoth || viewerTeam === 'red';
   const canSeeBlue = canSeeBoth || viewerTeam === 'blue';
-  const resolved3v3Zones = is3v3 ? derive3v3ControlZones(snapshot, controlZones) : [];
+  const resolved3v3Zones = is3v3 ? derive3v3ControlZones(snapshot, controlZones, language) : [];
   const { barRef, ctxMenu, openValueEditorAt, roster, popovers } = useScoreboardPopovers(
     snapshot,
     { canManageRoom, canInspectTelemetry, controlsOnly, hudScale, localRobotId: resolvedLocalRobotId },
@@ -364,8 +366,8 @@ export const TopScoreboardBar = React.memo(function TopScoreboardBar({
               redScore={snapshot.redScore}
               blueScore={snapshot.blueScore}
               clockText={clockText}
-              roundText={`第 ${Math.max(1, snapshot.currentRound)}/${Math.max(1, snapshot.totalRounds)} 局`}
-              phaseSubText={stageMeta.labelZh}
+              roundText={t('web.scoreboard.roundBadge', Math.max(1, snapshot.currentRound), Math.max(1, snapshot.totalRounds))}
+              phaseSubText={language === 'en-US' ? stageMeta.labelEn : stageMeta.labelZh}
               phaseSubColor={stageMeta.color}
               isUrgent={urgent}
               canEdit={canManageRoom}

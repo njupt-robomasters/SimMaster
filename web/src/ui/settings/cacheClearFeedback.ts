@@ -36,22 +36,20 @@ export function resolveClearCacheOutcome(
         ? desktop.error.trim()
         : null;
       const detail = rawError
-        ? (isEn ? rawError : localizeRuntimeError(rawError, rawError))
+        ? localizeRuntimeError(rawError, rawError, isEn ? 'en-US' : 'zh-CN')
         : null;
       return {
         kind: 'error',
         message: detail
-          ? (isEn ? `Failed to clear desktop cache: ${detail}` : `清理桌面端缓存失败：${detail}`)
-          : (isEn ? 'Failed to clear desktop cache; please try again or restart.' : '清理桌面端缓存失败，请重试或重启客户端。'),
+          ? t('web.cache.clearDesktopFailedDetail', detail)
+          : t('web.cache.clearDesktopFailed'),
         shouldReload: false,
       };
     }
     if (desktop.restartRequired) {
       return {
         kind: 'warning',
-        message: isEn
-          ? 'Caches cleared, but a restart is required to finish releasing desktop cache files.'
-          : '缓存已清理，但需要重启桌面端以完成残留缓存文件释放。',
+        message: t('web.cache.clearDesktopRestartRequired'),
         shouldReload: false,
       };
     }

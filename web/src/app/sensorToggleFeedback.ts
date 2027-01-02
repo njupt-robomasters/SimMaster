@@ -1,4 +1,5 @@
 import type { SensorsBridgeStatus } from '@/contracts';
+import type { LanguagePreference } from '@/i18n';
 import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import type { SensorPeripheralKey, ToastKind } from '@/store/types';
 
@@ -21,11 +22,17 @@ export function buildSensorToggleToast(
   settledStatus: SensorsBridgeStatus | null | undefined,
   error: unknown,
   t: TranslateFn,
+  language?: LanguagePreference,
 ): SensorToggleToastSpec {
   const dedupeKey = `sensors:${key}`;
+  const checkDesktopWsl = t('web.sensors.toast.checkDesktopWsl');
+  const checkWsl = t('web.sensors.toast.checkWsl');
+  const checkNetworkWsl = t('web.sensors.toast.checkNetworkWsl');
+  const resolvedLang: LanguagePreference | undefined =
+    language ?? (checkWsl && !/[\u4e00-\u9fff]/.test(checkWsl) ? 'en-US' : undefined);
 
   if (error !== undefined && error !== null) {
-    const detail = localizeRuntimeError(error, '请检查桌面端与 WSL2 状态');
+    const detail = localizeRuntimeError(error, checkDesktopWsl, resolvedLang);
     const msgKey =
       key === 'serial'
         ? 'web.sensors.toast.serialFailed'
@@ -66,7 +73,7 @@ export function buildSensorToggleToast(
     if (lastError && !settledStatus?.cdcSerialAttached && nodes.length === 0) {
       return {
         kind: 'error',
-        message: t('web.sensors.toast.serialFailed', localizeRuntimeError(lastError, lastError)),
+        message: t('web.sensors.toast.serialFailed', localizeRuntimeError(lastError, lastError, resolvedLang)),
         durationMs: 4200,
         dedupeKey,
       };
@@ -102,7 +109,7 @@ export function buildSensorToggleToast(
       !settledStatus?.enabled ||
       (lastError && nodes.length === 0 && !settledStatus.usbipListening)
     ) {
-      const detail = lastError ? localizeRuntimeError(lastError, lastError) : '请检查 WSL2 状态';
+      const detail = lastError ? localizeRuntimeError(lastError, lastError, resolvedLang) : checkWsl;
       return {
         kind: 'error',
         message: t('web.sensors.toast.cameraFailed', detail),
@@ -113,7 +120,7 @@ export function buildSensorToggleToast(
     if (lastError) {
       return {
         kind: 'warning',
-        message: t('web.sensors.toast.cameraFailed', localizeRuntimeError(lastError, lastError)),
+        message: t('web.sensors.toast.cameraFailed', localizeRuntimeError(lastError, lastError, resolvedLang)),
         durationMs: 4000,
         dedupeKey,
       };
@@ -138,8 +145,8 @@ export function buildSensorToggleToast(
   if (!settledStatus?.mid360UdpEnabled) {
     const lidarError = settledStatus?.lidarError?.trim() || lastError;
     const detail = lidarError
-      ? localizeRuntimeError(lidarError, lidarError)
-      : '请检查网络与 WSL2 路由';
+      ? localizeRuntimeError(lidarError, lidarError, resolvedLang)
+      : checkNetworkWsl;
     return {
       kind: 'error',
       message: t('web.sensors.toast.lidarFailed', detail),

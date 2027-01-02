@@ -1,7 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import { subscribePhoneViewport } from '@/app/PhoneViewport';
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
-import { useI18n } from '@/i18n';
+import { resolveLanguagePreference, useI18n, type SupportedLanguage } from '@/i18n';
 import { normalizeAutoAimFovDeg } from '@/sim/autoaim/AutoAimProjection';
 import { useAppStore } from '@/store';
 import { drawHeatRing, drawIndustrialFrame, drawOuterArcs } from './reticle/drawReticle';
@@ -73,10 +73,12 @@ export const HeatReticleCanvas = React.memo(function HeatReticleCanvas({
       ? normalizeAutoAimFovDeg(autoAimFovPreviewDegProp)
       : livePreviewFovDeg;
   const showFovPreview = activeFovPreviewDeg !== null;
-  const isEn =
-    languageProp === 'en-US' ||
-    (languageProp === undefined &&
-      (storeLanguage === 'en-US' || (languagePreference === 'en-US' && i18nLanguage === 'en-US')));
+  const resolvedLanguage: SupportedLanguage =
+    languageProp ??
+    (languagePreference !== 'auto'
+      ? i18nLanguage
+      : resolveLanguagePreference(storeLanguage));
+  const isEn = resolvedLanguage === 'en-US';
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const rafRef = useRef<number | null>(null);
   const lastPaint = useRef<ReticlePaintState | null>(null);
@@ -122,14 +124,14 @@ export const HeatReticleCanvas = React.memo(function HeatReticleCanvas({
     }
   }
   const lock = computeReticleFireLock(robot, isMatchFinished, fireLockPeakRef.current.peakSec);
-  const telemetry = formatReticleTelemetry(robot, muzzleSpeedMps, isMatchFinished);
+  const telemetry = formatReticleTelemetry(robot, muzzleSpeedMps, isMatchFinished, resolvedLanguage);
   const ammoRemaining = Math.trunc(robot?.ammoRemaining ?? 0);
 
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const telemetryKey = previewAimbotCamera || showFovPreview ? null :
-      [telemetry.speedText, telemetry.overspeed, telemetry.ammoText].join('|');
+      [resolvedLanguage, telemetry.speedText, telemetry.overspeed, telemetry.ammoText].join('|');
 
     const renderFrame = () => {
       const ctx = canvas.getContext('2d');
@@ -142,7 +144,7 @@ export const HeatReticleCanvas = React.memo(function HeatReticleCanvas({
       if (previewAimbotCamera) drawIndustrialFrame(ctx);
       if (visible) {
         if (showOuterArcs) drawOuterArcs(ctx, paintTelemetry, telemetry);
-        drawHeatRing(ctx, heat, lock, nowMs);
+        drawHeatRing(ctx, heat, lock, nowMs, isEn);
       }
 
       ctx.restore();

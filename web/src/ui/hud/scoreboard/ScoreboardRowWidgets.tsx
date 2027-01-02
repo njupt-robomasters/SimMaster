@@ -1,6 +1,7 @@
 import React from 'react';
 import emblem from '@/assets/images/brand/emblem.png';
 import { MatchStage } from '@/contracts';
+import { useI18n } from '@/i18n';
 import { getRttColor } from '@/ui/arena/room/roomMemberLinks';
 import { ChevronDown, ChevronUp, Cpu } from 'lucide-react';
 import type {
@@ -46,8 +47,9 @@ export function TopScoreboardCornerChrome({
   showTopRightStats: boolean;
   hudScale: number;
 }) {
+  const { t, language } = useI18n();
   const maxFps = useAppStore((s) => s.renderQuality.maxFps);
-  const backendBadge = formatRenderBackendBadge(renderStats.backendId, renderStats.backendBadge);
+  const backendBadge = formatRenderBackendBadge(renderStats.backendId, renderStats.backendBadge, language);
   const fpsColor = getFpsStatusColor(renderStats.fps, maxFps);
   const triggerScale = controlsOnly ? Math.max(1, hudScale) : hudScale;
 
@@ -73,7 +75,7 @@ export function TopScoreboardCornerChrome({
             aria-expanded={!collapsed}
           >
             <ChevronDown className="h-3.5 w-3.5" />
-            <span>{`${getArenaShortName(snapshot.arenaId)} · ${clockText}`}</span>
+            <span>{`${getArenaShortName(snapshot.arenaId, language)} · ${clockText}`}</span>
           </button>
         )}
       </div>
@@ -115,8 +117,8 @@ export function TopScoreboardCornerChrome({
                 type="button"
                 onClick={onToggleCollapse}
                 className="pointer-events-auto ml-0.5 rounded p-0.5 text-slate-400 hover:bg-slate-700/60 hover:text-white"
-                title="收起顶部记分牌"
-                aria-label="收起顶部记分牌"
+                title={t('web.scoreboard.collapseTop')}
+                aria-label={t('web.scoreboard.collapseTop')}
               >
                 <ChevronUp className="h-3 w-3" />
               </button>
@@ -144,6 +146,7 @@ export const OutpostCluster = React.memo(function OutpostCluster({
   canEdit: boolean;
   onEdit: (target: 'red-outpost-hp' | 'blue-outpost-hp', rect: DOMRect) => void;
 }) {
+  const { t } = useI18n();
   const isRed = team === 'red';
   const fullOwner = territory?.fullOwner;
   const resolvedOwner = fullOwner ?? team;
@@ -188,14 +191,14 @@ export const OutpostCluster = React.memo(function OutpostCluster({
         className={`pointer-events-none absolute bottom-[calc(100%+4px)] inset-x-0 flex items-center gap-1 ${isRed ? 'justify-end pr-[14px]' : 'justify-start pl-[14px]'}`}
         data-outpost-label={team}
       >
-        {isRed && <span className="text-[12px] font-semibold leading-none text-[#D4DCE6]">前哨站</span>}
+        {isRed && <span className="text-[12px] font-semibold leading-none text-[#D4DCE6]">{t('web.props.outpost')}</span>}
         <span
           className="rounded-[2px] px-1.5 py-[1px] font-mono text-[10.5px] font-black leading-none"
           style={{ background: badgeBg, color: badgeColor }}
         >
-          {tempOwner ? '临控' : 'A'}
+          {tempOwner ? t('web.outpostRing.tempShort') : 'A'}
         </span>
-        {!isRed && <span className="text-[12px] font-semibold leading-none text-[#D4DCE6]">前哨站</span>}
+        {!isRed && <span className="text-[12px] font-semibold leading-none text-[#D4DCE6]">{t('web.props.outpost')}</span>}
       </div>
       <div
         className={`pointer-events-auto ${canEdit ? 'cursor-pointer' : ''}`}
@@ -204,7 +207,7 @@ export const OutpostCluster = React.memo(function OutpostCluster({
           e.preventDefault();
           onEdit(isRed ? 'red-outpost-hp' : 'blue-outpost-hp', e.currentTarget.getBoundingClientRect());
         }}
-        title={canEdit ? (isRed ? '右键编辑红方前哨站血量' : '右键编辑蓝方前哨站血量') : undefined}
+        title={canEdit ? (isRed ? t('web.scoreboard.rightClickRedOutpost') : t('web.scoreboard.rightClickBlueOutpost')) : undefined}
       >
         <SlantedGlossBar
           ratio={hp / OUTPOST_HP_BAR_MAX}
@@ -263,6 +266,7 @@ export const BaseMetricBar = React.memo(function BaseMetricBar({
   canEdit: boolean;
   onEdit: (target: 'red-base-hp' | 'blue-base-hp', rect: DOMRect) => void;
 }) {
+  const { t } = useI18n();
   const isRed = team === 'red';
   const ratio = metric.max > 0 ? metric.value / metric.max : 0;
   const isLowHp = !showInvincible && ratio > 0 && ratio < 0.2;
@@ -275,7 +279,7 @@ export const BaseMetricBar = React.memo(function BaseMetricBar({
         e.preventDefault();
         onEdit(isRed ? 'red-base-hp' : 'blue-base-hp', e.currentTarget.getBoundingClientRect());
       }}
-      title={canEdit ? (isRed ? '右键编辑红方数值' : '右键编辑蓝方数值') : undefined}
+      title={canEdit ? (isRed ? t('web.scoreboard.rightClickRedMetric') : t('web.scoreboard.rightClickBlueMetric')) : undefined}
       data-base-metric-bar={team}
       data-base-invincible={showInvincible ? 'true' : undefined}
       data-base-low-hp={isLowHp ? 'true' : undefined}

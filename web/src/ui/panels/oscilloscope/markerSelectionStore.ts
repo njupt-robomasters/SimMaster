@@ -1,5 +1,6 @@
 import { useMemo, useSyncExternalStore } from 'react';
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
+import { createLanguageTranslator, useI18n, type I18nContextValue } from '@/i18n';
 import { useAppStore } from '@/store';
 import type { RobotManifestRegistry } from '@/sim/RobotManifestRegistry';
 import type { RobotManifest } from '@/sim/types';
@@ -130,12 +131,14 @@ export function useShowRobotOrigin(): boolean {
 }
 
 /** Creates the dedicated robot center origin marker descriptor (`base_link`). */
-export function createRobotOriginMarker(): RobotMarkerItem {
+export function createRobotOriginMarker(
+  t: I18nContextValue['t'] = createLanguageTranslator(),
+): RobotMarkerItem {
   return {
     id: ROBOT_ORIGIN_MARKER_ID,
     category: 'electronics',
     shape: 'origin',
-    label: '机器人原点',
+    label: t('web.markers.robotOrigin'),
     link: 'base_link',
     mountLink: 'base_link',
     mountFrame: 'base',
@@ -148,8 +151,9 @@ export function createRobotOriginMarker(): RobotMarkerItem {
 export function resolveManifestMarkers(
   profileId: string,
   registry?: RobotManifestRegistry,
+  t: I18nContextValue['t'] = createLanguageTranslator(),
 ): RobotMarkerItem[] {
-  return buildManifestMarkers(getManifestSync(profileId, registry));
+  return buildManifestMarkers(getManifestSync(profileId, registry), t);
 }
 
 export function getManifestSync(
@@ -161,6 +165,7 @@ export function getManifestSync(
 
 /** A same-ID ZIP replacement publishes a new catalog entry after installing the new manifest. */
 export function useManifestMarkers(profileId: string) {
+  const { t } = useI18n();
   const revision = useAppStore(state => state.robotCatalog.find(entry => entry.profileId === profileId));
-  return useMemo(() => resolveManifestMarkers(profileId), [profileId, revision]);
+  return useMemo(() => resolveManifestMarkers(profileId, undefined, t), [profileId, revision, t]);
 }

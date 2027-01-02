@@ -106,19 +106,19 @@ function drawInsignia(ctx: CanvasRenderingContext2D, edgeGrad: CanvasGradient, m
   stamp(metal, '#FFFFFF', 2);
 }
 
-function drawTitle(ctx: CanvasRenderingContext2D, titleZh: string) {
-  const titleSize = titleZh.length >= 6 ? 106 : 137;
+function drawTitle(ctx: CanvasRenderingContext2D, titleText: string) {
+  const titleSize = titleText.length >= 12 ? 78 : titleText.length >= 6 ? 102 : 137;
   ctx.save();
   ctx.transform(1, 0, -0.15, 1, 0, 2);
-  ctx.font = `900 ${titleSize}px "Microsoft YaHei UI", "PingFang SC", sans-serif`;
+  ctx.font = `900 ${titleSize}px "Microsoft YaHei UI", "PingFang SC", "Segoe UI", sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillStyle = PLAQUE_COLOR;
   for (let yOff = 2; yOff <= 9; yOff += 2) {
-    ctx.fillText(titleZh, 3, yOff);
+    ctx.fillText(titleText, 3, yOff);
   }
   ctx.fillStyle = '#FFFFFF';
-  ctx.fillText(titleZh, 0, 0);
+  ctx.fillText(titleText, 0, 0);
   ctx.restore();
 }
 

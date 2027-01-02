@@ -1,6 +1,11 @@
 import { MatchStage, type MatchSnapshot } from '@/contracts';
 import type { ToastKind } from '@/store/types';
-import { resolveLanguagePreference, type LanguagePreference, type SupportedLanguage } from './I18nProvider';
+import {
+  createLanguageTranslator,
+  resolveLanguagePreference,
+  type LanguagePreference,
+  type SupportedLanguage,
+} from './I18nProvider';
 
 export interface RefereeNoticePayload {
   kind: ToastKind;
@@ -32,24 +37,14 @@ export function isRedCardDeferred(snapshot: MatchSnapshot | null | undefined, ro
   return stage === MatchStage.SelfCheck;
 }
 
-const ROLE_ZH: Readonly<Record<number, string>> = {
-  1: '重装',
-  2: '工程',
-  3: '步兵',
-  4: '步兵',
-  5: '步兵',
-  6: '空中',
-  7: '哨兵',
-};
-
-const ROLE_EN: Readonly<Record<number, string>> = {
-  1: 'Hero',
-  2: 'Engineer',
-  3: 'Infantry',
-  4: 'Infantry',
-  5: 'Infantry',
-  6: 'Aerial',
-  7: 'Sentry',
+const ROLE_KEY: Readonly<Record<number, string>> = {
+  1: 'web.robotRole.heavy',
+  2: 'web.robotRole.engineer',
+  3: 'web.robotRole.infantry',
+  4: 'web.robotRole.infantry',
+  5: 'web.robotRole.infantry',
+  6: 'web.robotRole.aerial',
+  7: 'web.robotRole.sentry',
 };
 
 export function isEnglish(lang?: LanguagePreference | SupportedLanguage): boolean {
@@ -63,13 +58,10 @@ export function formatRefereeRobotLabel(robotId: number, en = false): string {
   const safeId = Number.isFinite(robotId) && robotId > 0 ? Math.trunc(robotId) : 3;
   const isBlue = safeId >= 100;
   const slot = safeId % 100;
-  if (en) {
-    const side = isBlue ? 'Blue' : 'Red';
-    const role = ROLE_EN[slot] ?? `Unit ${slot}`;
-    return `${side} ${slot} ${role}`;
-  }
-  const side = isBlue ? '蓝' : '红';
-  const role = ROLE_ZH[slot] ?? `单位${slot}`;
+  const t = createLanguageTranslator(en ? 'en-US' : 'zh-CN');
+  const side = t(isBlue ? 'web.team.blueShort' : 'web.team.redShort');
+  const roleKey = ROLE_KEY[slot];
+  const role = roleKey ? t(roleKey) : t('web.robotRole.unit', slot);
   return `${side} ${slot} ${role}`;
 }
 
@@ -78,15 +70,17 @@ export function formatParticipantNotice(
   language?: LanguagePreference,
 ): string {
   const en = isEnglish(language);
+  const t = createLanguageTranslator(en ? 'en-US' : 'zh-CN');
   const label = member.robotId > 0 ? formatRefereeRobotLabel(member.robotId, en) : '';
   const name = member.displayName.replace(/[\r\n]+/g, ' ').trim();
-  const who = label && name ? label + ' · ' + name : label || name;
-  const action = member.kind === 'lost'
-    ? (en ? 'disconnected' : '断开连接')
-    : member.kind === 'left'
-      ? (en ? 'left the room' : '已离开房间')
-      : (en ? 'reconnected' : '已恢复连接');
-  return who + ' ' + action;
+  const who = label && name ? `${label} · ${name}` : label || name;
+  const actionKey =
+    member.kind === 'lost'
+      ? 'web.refNotice.participantDisconnected'
+      : member.kind === 'left'
+        ? 'web.refNotice.participantLeft'
+        : 'web.refNotice.participantReconnected';
+  return `${who} ${t(actionKey)}`;
 }
 
 export function formatSignedDelta(delta: number): string {

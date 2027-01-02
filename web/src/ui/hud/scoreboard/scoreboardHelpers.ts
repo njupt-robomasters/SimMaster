@@ -1,4 +1,5 @@
-import type { ArenaId, MatchSnapshot, MatchTerritorySnapshot } from '@/contracts';
+import type { ArenaId, LanguagePreference, MatchSnapshot, MatchTerritorySnapshot } from '@/contracts';
+import { createLanguageTranslator, resolveLanguagePreference } from '@/i18n';
 import { fortressStatus } from '../utils/minimapMath';
 
 export interface AnchorPos {
@@ -30,7 +31,7 @@ export interface OutpostRingState {
   trackTeam: 'red' | 'blue';
   activeColor: string;
   trackColor: string;
-  glyph: 'A' | '临';
+  glyph: 'A' | '临' | 'T';
   contested: boolean;
   ariaStatus: string;
 }
@@ -42,10 +43,6 @@ function teamRingColor(team: 'red' | 'blue', vivid = false): string {
   return vivid ? '#38B6FF' : '#18A6E8';
 }
 
-function teamLabelZh(team: 'red' | 'blue'): string {
-  return team === 'red' ? '红方' : '蓝方';
-}
-
 /**
  * Resolves the 2027 Outpost 5-second capture / full-control progress ring state
  * from authoritative `MatchTerritorySnapshot` telemetry.
@@ -53,7 +50,12 @@ function teamLabelZh(team: 'red' | 'blue'): string {
 export function resolveOutpostRingState(
   team: 'red' | 'blue',
   territory?: MatchTerritorySnapshot,
+  language: LanguagePreference = 'zh-CN',
 ): OutpostRingState {
+  const t = createLanguageTranslator(language);
+  const isEn = resolveLanguagePreference(language) === 'en-US';
+  const teamLabel = (side: 'red' | 'blue') => (side === 'red' ? t('web.team.red') : t('web.team.blue'));
+  const tempGlyph: '临' | 'T' = isEn ? 'T' : '临';
   const fullOwner: 'red' | 'blue' = territory?.fullOwner ?? team;
   const temporaryOwner: 'red' | 'blue' | null =
     territory && territory.temporaryOwner !== 'none' ? territory.temporaryOwner : null;
@@ -80,9 +82,9 @@ export function resolveOutpostRingState(
         trackTeam: recoveringTeam,
         activeColor: teamRingColor(temporaryOwner, true),
         trackColor: teamRingColor(recoveringTeam, false),
-        glyph: '临',
+        glyph: tempGlyph,
         contested,
-        ariaStatus: `${teamLabelZh(temporaryOwner)}临时控制回退 ${Math.round(remainingProgress * 100)}%`,
+        ariaStatus: t('web.outpostRing.tempRetreating', teamLabel(temporaryOwner), Math.round(remainingProgress * 100)),
       };
     }
 
@@ -93,9 +95,9 @@ export function resolveOutpostRingState(
       trackTeam: fullOwner,
       activeColor: teamRingColor(temporaryOwner, true),
       trackColor: teamRingColor(fullOwner, false),
-      glyph: '临',
+      glyph: tempGlyph,
       contested,
-      ariaStatus: `${teamLabelZh(temporaryOwner)}临时控制`,
+      ariaStatus: t('web.outpostRing.tempControl', teamLabel(temporaryOwner)),
     };
   }
 
@@ -112,8 +114,8 @@ export function resolveOutpostRingState(
       glyph: 'A',
       contested,
       ariaStatus: contested
-        ? `争夺中 ${Math.round(progress * 100)}%`
-        : `${teamLabelZh(capturingTeam)}占领中 ${Math.round(progress * 100)}%`,
+        ? t('web.outpostRing.contestedPct', Math.round(progress * 100))
+        : t('web.outpostRing.capturingPct', teamLabel(capturingTeam), Math.round(progress * 100)),
     };
   }
 
@@ -126,7 +128,7 @@ export function resolveOutpostRingState(
     trackColor: teamRingColor(fullOwner, false),
     glyph: 'A',
     contested: false,
-    ariaStatus: `${teamLabelZh(fullOwner)}完全控制`,
+    ariaStatus: t('web.outpostRing.fullControl', teamLabel(fullOwner)),
   };
 }
 

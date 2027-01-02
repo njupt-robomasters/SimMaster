@@ -53,7 +53,7 @@ export function RoomMembersAndAdminsSection({
     const q = searchQuery.trim().toLowerCase();
     if (!q) return { filteredPlayers: players, filteredSpectators: spectators };
     const matches = (m: RoomMemberView) => {
-      const seat = formatSeatBadge(m.robotId, m.role);
+      const seat = formatSeatBadge(m.robotId, m.role, t);
       return (
         m.displayName.toLowerCase().includes(q) ||
         m.uid.includes(q) || formatMemberDisplayUid(m).includes(q) ||
@@ -64,7 +64,7 @@ export function RoomMembersAndAdminsSection({
       filteredPlayers: players.filter(matches),
       filteredSpectators: spectators.filter(matches),
     };
-  }, [players, spectators, searchQuery]);
+  }, [players, spectators, searchQuery, t]);
 
   const selectorOpts = { selfUid, hostUid, ownerUid };
   const revocableAdminIds = selectRevocableAdminUids(members, selectorOpts);
@@ -75,11 +75,17 @@ export function RoomMembersAndAdminsSection({
   const totalFiltered = filteredPlayers.length + filteredSpectators.length;
 
   const renderMemberRow = (m: RoomMemberView) => {
-    const seat = formatSeatBadge(m.robotId, m.role);
+    const seat = formatSeatBadge(m.robotId, m.role, t);
     const isSelf = m.uid === selfUid;
     const host = m.uid === hostUid;
     const isActing = host && !!ownerUid && ownerUid !== hostUid;
-    const roleLabel = isActing ? '代理房主' : host ? '房主' : m.isAdmin ? '管理员' : null;
+    const roleLabel = isActing
+      ? t('web.roomMembers.actingHost')
+      : host
+        ? t('web.roomMembers.host')
+        : m.isAdmin
+          ? t('web.roomMembers.admin')
+          : null;
     const badge = resolveHoverMemberLinkInfo(m, isSelf, t);
     const canManageTarget = showAuthoritySection && !isSelf && !host && m.isVerifiedIdentity;
     const canToggleAdmin = canManageTarget && isLocalHost;
@@ -146,10 +152,10 @@ export function RoomMembersAndAdminsSection({
                 type="button"
                 data-member-admin-btn={m.uid}
                 onClick={() => onToggleAdmin(m.uid, !m.isAdmin)}
-                title={m.isAdmin ? '撤销管理员' : '设为管理员'}
+                title={m.isAdmin ? t('web.roomMembers.revokeAdmin') : t('web.roomMembers.grantAdmin')}
                 className="px-1 py-0.5 rounded-[4px] bg-[#1A2B40] border border-[#355275] text-[9.8px] font-semibold text-[#A8D0F5] hover:border-[#38BDF8] hover:text-white cursor-pointer whitespace-nowrap"
               >
-                {m.isAdmin ? '撤销管理员' : '设为管理员'}
+                {m.isAdmin ? t('web.roomMembers.revokeAdmin') : t('web.roomMembers.grantAdmin')}
               </button>
             )}
             {canTransfer && (
@@ -169,8 +175,8 @@ export function RoomMembersAndAdminsSection({
                 type="button"
                 data-member-kick-btn={m.uid}
                 onClick={() => onKickMember(m.uid)}
-                title="移出房间"
-                aria-label={`将 ${m.displayName} 移出房间`}
+                title={t('web.roomMembers.kickMember')}
+                aria-label={t('web.roomMembers.kickMemberAria', m.displayName)}
                 className="p-[3px] rounded-[4px] bg-[#2D171D] border border-[#A83842] text-[#FF9BA4] hover:brightness-125 cursor-pointer"
               >
                 <UserMinus className="w-3 h-3" />
@@ -185,19 +191,19 @@ export function RoomMembersAndAdminsSection({
   return (
     <div className="flex flex-col gap-2 text-xs" data-room-members-section>
       <div data-member-editor className="flex items-center gap-1.5 p-2 rounded-md border border-[#2C415C] bg-[#0B1422]/90">
-        <span className="text-[11px] font-semibold text-[#B4C6DC] shrink-0">我的昵称</span>
+        <span className="text-[11px] font-semibold text-[#B4C6DC] shrink-0">{t('web.roomMembers.myNickname')}</span>
         <PlayerNameUidPopover embedded uid={selfUid} className="flex min-w-0 flex-1"
           copied={copiedKey === `uid:${selfUid}`} onCopy={onCopyMemberUid}>
           <input
             type="text"
             maxLength={32}
-            aria-label="我的昵称"
+            aria-label={t('web.roomMembers.myNickname')}
             value={remarkDraft}
             onChange={(e) => onRemarkDraftChange(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && remarkDraft.trim()) onSaveRemark();
             }}
-            placeholder="输入联机显示的昵称"
+            placeholder={t('web.roomMembers.nicknamePlaceholder')}
             className="min-w-0 flex-1 h-[27px] px-2 rounded-[4px] bg-[#08101C] border border-[#2D425C] text-[11.2px] text-[#F1F6FC] focus:outline-none focus:border-[#38BDF8]"
           />
         </PlayerNameUidPopover>
@@ -207,13 +213,13 @@ export function RoomMembersAndAdminsSection({
           onClick={() => { if (remarkDraft.trim()) onSaveRemark(); }}
           className="h-[27px] px-2.5 rounded-[4px] bg-[#102236] border border-[#355478] text-[10.8px] font-semibold text-[#DCE8F5] hover:border-[#38BDF8] hover:text-white cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
         >
-          保存
+          {t('common.Save')}
         </button>
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px]">
-        <span className="font-semibold text-[#95ABC6]">成员列表</span>
-        <span className="text-[#7CE6FC] font-mono text-[10.5px]">共 {members.length} 人 · 参赛 {players.length} / 观众 {spectators.length}</span>
+        <span className="font-semibold text-[#95ABC6]">{t('web.roomMembers.memberList')}</span>
+        <span className="text-[#7CE6FC] font-mono text-[10.5px]">{t('hud.TotalPlayersWatching', members.length, players.length, spectators.length)}</span>
       </div>
 
       <div data-member-filter className="relative">
@@ -222,14 +228,14 @@ export function RoomMembersAndAdminsSection({
           type="text"
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
-          placeholder="按昵称、席位或选手 ID 筛选成员..."
+          placeholder={t('web.roomMembers.filterPlaceholder')}
           className="w-full h-[28px] pl-8 pr-2 rounded-md bg-[#08101C] border border-[#2C415C] text-[11.2px] text-[#F1F6FC] focus:outline-none focus:border-[#38BDF8]"
         />
       </div>
 
       <div data-room-members-list className="max-h-[268px] overflow-y-auto rounded-md bg-[#0B1422]/90 border border-[#2C415C] p-1.5 space-y-2">
         {totalFiltered === 0 ? (
-          <div className="py-4 text-center text-[11px] text-[#7A92AD]">未找到匹配成员</div>
+          <div className="py-4 text-center text-[11px] text-[#7A92AD]">{t('web.roomMembers.noMatches')}</div>
         ) : (
           <>
             {filteredPlayers.length > 0 && (
@@ -237,7 +243,7 @@ export function RoomMembersAndAdminsSection({
                 <div className="flex items-center justify-between px-1.5 pt-0.5" data-member-group-header="players">
                   <span className="inline-flex items-center gap-1.5 text-[10.4px] font-bold tracking-wider text-[#B8D0E8]">
                     <span className="w-1.5 h-1.5 rounded-full bg-[#38BDF8]" />
-                    <span>参赛</span>
+                    <span>{t('web.roomMembers.playersGroup')}</span>
                   </span>
                   <span className="text-[10px] font-mono text-[#7C97B4]">{filteredPlayers.length}</span>
                 </div>
@@ -255,7 +261,7 @@ export function RoomMembersAndAdminsSection({
                 <div className="flex items-center justify-between px-1.5 pt-0.5" data-member-group-header="spectators">
                   <span className="inline-flex items-center gap-1.5 text-[10.4px] font-bold tracking-wider text-[#9BB0C9]">
                     <span className="w-1.5 h-1.5 rounded-full bg-[#7A92AD]" />
-                    <span>观众</span>
+                    <span>{t('web.roomMembers.spectator')}</span>
                   </span>
                   <span className="text-[10px] font-mono text-[#7C97B4]">{filteredSpectators.length}</span>
                 </div>
@@ -279,11 +285,11 @@ export function RoomMembersAndAdminsSection({
               data-batch-action="revoke-all-admins"
               disabled={revocableAdminIds.length === 0 || !onRevokeAllAdmins}
               onClick={() => onRevokeAllAdmins?.()}
-              title="撤销所有非房主管理员权限"
+              title={t('web.roomMembers.revokeAllAdminsTooltip')}
               className="inline-flex items-center justify-center gap-1 h-[27px] px-1.5 rounded-[4px] border border-[#F4A261]/75 bg-[#F4A261]/14 text-[10.2px] font-semibold text-[#FFD09B] hover:bg-[#F4A261]/24 transition-colors cursor-pointer whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-[#F4A261]/14"
             >
               <ShieldOff className="w-3 h-3 shrink-0 text-[#F4A261]" />
-              <span className="truncate">撤销全部管理</span>
+              <span className="truncate">{t('web.roomMembers.revokeAllAdmins')}</span>
               <span className="font-mono text-[9.6px] opacity-85">({revocableAdminIds.length})</span>
             </button>
           )}
@@ -292,11 +298,11 @@ export function RoomMembersAndAdminsSection({
             data-batch-action="kick-regular-spectators"
             disabled={removableSpectatorIds.length === 0 || !onKickSpectators}
             onClick={() => onKickSpectators?.()}
-            title="仅移除普通观众"
+            title={t('web.roomMembers.kickSpectatorsTooltip')}
             className="inline-flex items-center justify-center gap-1 h-[27px] px-1.5 rounded-[4px] border border-[#F07148]/75 bg-[#F07148]/14 text-[10.2px] font-semibold text-[#FFB59A] hover:bg-[#F07148]/24 transition-colors cursor-pointer whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-[#F07148]/14"
           >
             <UserMinus className="w-3 h-3 shrink-0 text-[#F07148]" />
-            <span className="truncate">移除普通观众</span>
+            <span className="truncate">{t('web.roomMembers.kickSpectators')}</span>
             <span className="font-mono text-[9.6px] opacity-85">({removableSpectatorIds.length})</span>
           </button>
           <button
@@ -304,11 +310,11 @@ export function RoomMembersAndAdminsSection({
             data-batch-action="kick-regular-members"
             disabled={removableRegularIds.length === 0 || !onKickRegularMembers}
             onClick={() => onKickRegularMembers?.()}
-            title="仅移除普通成员"
+            title={t('web.roomMembers.kickMembersTooltip')}
             className="inline-flex items-center justify-center gap-1 h-[27px] px-1.5 rounded-[4px] border border-[#E63946]/80 bg-[#E63946]/16 text-[10.2px] font-semibold text-[#FF9AA3] hover:bg-[#E63946]/26 transition-colors cursor-pointer whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-[#E63946]/16"
           >
             <Users className="w-3 h-3 shrink-0 text-[#E63946]" />
-            <span className="truncate">移除普通成员</span>
+            <span className="truncate">{t('web.roomMembers.kickMembers')}</span>
             <span className="font-mono text-[9.6px] opacity-85">({removableRegularIds.length})</span>
           </button>
         </div>

@@ -1,7 +1,7 @@
 import { getPlatformSystemUsername } from '@/app/PlatformShellAdapter';
 import type { PlayerIdentityRecord } from '@/contracts';
 import { identityService, parseIdentityBackup } from '@/identity';
-import { resolveLanguagePreference } from '@/i18n';
+import { createLanguageTranslator, resolveLanguagePreference } from '@/i18n';
 import { useAppStore, type AppCommandBus, type AppStoreState } from '@/store';
 import { downloadPemBackup } from './IdentityBackup';
 
@@ -44,5 +44,6 @@ export function downloadIdentityBackup(
 ) {
   if (!identity?.identityCode) return;
   downloadPemBackup(identity.identityCode, identity.publicPlayerId);
-  pushToast('success', '已下载密钥');
+  const t = createLanguageTranslator(useAppStore.getState().language);
+  pushToast('success', t('web.identity.keyDownloaded'));
 }

@@ -72,14 +72,14 @@ export const QuickGraphicsPopover = memo(function QuickGraphicsPopover({
     >
       {/* Header Row */}
       <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-[#253852]">
-        <span className="text-[13px] font-bold text-[#F1F6FC]">画质与光追</span>
+        <span className="text-[13px] font-bold text-[#F1F6FC]">{t('web.graphics.title')}</span>
         <div className="flex items-center gap-2">
           {stats}
           <button
             type="button"
             onClick={onClose}
             className="p-0.5 text-[#95ABC6] hover:text-white cursor-pointer"
-            aria-label="关闭画质面板"
+            aria-label={t('web.graphics.closeAria')}
           >
             <X className="w-3.5 h-3.5" />
           </button>

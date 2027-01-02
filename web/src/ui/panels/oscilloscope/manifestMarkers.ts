@@ -1,4 +1,5 @@
 import { ARMOR_HIT_AREA } from '@/contracts/Armor';
+import { createLanguageTranslator, type I18nContextValue } from '@/i18n';
 import type { RobotManifest } from '@/sim/types';
 import type { RobotMarkerItem, RobotMarkerMountFrame } from './oscilloscopeTypes';
 import { add3, createMarkerFrames, normalize3, rpyDegFromOutwardNormal } from './markerPose';
@@ -6,17 +7,18 @@ import { add3, createMarkerFrames, normalize3, rpyDegFromOutwardNormal } from '.
 type MarkerFrames = ReturnType<typeof createMarkerFrames>;
 
 const ARMOR_SIDES = ['front', 'left', 'back', 'right'];
-const ARMOR_SIDE_LABELS: Readonly<Record<string, string>> = {
-  front: '前装甲板',
-  left: '左装甲板',
-  back: '后装甲板',
-  rear: '后装甲板',
-  right: '右装甲板',
+const ARMOR_SIDE_KEYS: Readonly<Record<string, string>> = {
+  front: 'web.markers.armorFront',
+  left: 'web.markers.armorLeft',
+  back: 'web.markers.armorBack',
+  rear: 'web.markers.armorBack',
+  right: 'web.markers.armorRight',
 };
 
 function deriveWheelLocalPosition(
   jointName: string,
   manifest: RobotManifest,
+  t: I18nContextValue['t'],
 ): { label: string; xyz: [number, number, number] } {
   const lower = jointName.toLowerCase();
   const radius = manifest.standingPose.collisionRadiusM * 0.78;
@@ -29,13 +31,13 @@ function deriveWheelLocalPosition(
   const x = isFront ? radius * 0.85 : isRear ? -radius * 0.85 : 0;
   const y = isLeft ? radius : isRight ? -radius : 0;
 
-  let label = '底盘轮电机';
-  if (isFront && isLeft) label = '底盘左前轮电机';
-  else if (isFront && isRight) label = '底盘右前轮电机';
-  else if (isRear && isLeft) label = '底盘左后轮电机';
-  else if (isRear && isRight) label = '底盘右后轮电机';
-  else if (isLeft) label = '底盘左轮电机';
-  else if (isRight) label = '底盘右轮电机';
+  let label = t('web.markers.wheelDefault');
+  if (isFront && isLeft) label = t('web.markers.wheelFl');
+  else if (isFront && isRight) label = t('web.markers.wheelFr');
+  else if (isRear && isLeft) label = t('web.markers.wheelRl');
+  else if (isRear && isRight) label = t('web.markers.wheelRr');
+  else if (isLeft) label = t('web.markers.wheelLeft');
+  else if (isRight) label = t('web.markers.wheelRight');
 
   return { label, xyz: [x, y, wheelZ] };
 }
@@ -49,7 +51,7 @@ function resolveMountFrameForLink(
   return 'base';
 }
 
-function refereeMarkers(frames: MarkerFrames): RobotMarkerItem[] {
+function refereeMarkers(frames: MarkerFrames, t: I18nContextValue['t']): RobotMarkerItem[] {
   const { manifest, resolveLink, pitchLinkName, alignLocalVec } = frames;
   const items: RobotMarkerItem[] = [];
   const sideOf = (mount: RobotManifest['mounts']['armor'][number]) =>
@@ -61,7 +63,9 @@ function refereeMarkers(frames: MarkerFrames): RobotMarkerItem[] {
   }
   for (const armor of manifest.mounts.armor) {
     const sideKey = sideOf(armor);
-    const baseLabel = ARMOR_SIDE_LABELS[sideKey] ?? `${armor.side || sideKey}装甲板`;
+    const baseLabel = ARMOR_SIDE_KEYS[sideKey]
+      ? t(ARMOR_SIDE_KEYS[sideKey])
+      : t('web.markers.armorGeneric', armor.side || sideKey);
     const dup = (sideCounts.get(sideKey) ?? 0) > 1;
     const normal = normalize3(armor.outwardNormalMj);
     items.push({
@@ -86,7 +90,7 @@ function refereeMarkers(frames: MarkerFrames): RobotMarkerItem[] {
     id: 'referee_rfid',
     category: 'referee',
     shape: 'module',
-    label: 'RFID 交互模块',
+    label: t('web.markers.rfid'),
     link: 'rfid_link',
     mountLink: 'base_link',
     mountFrame: 'base',
@@ -106,7 +110,7 @@ function refereeMarkers(frames: MarkerFrames): RobotMarkerItem[] {
     id: 'referee_uwb',
     category: 'referee',
     shape: 'module',
-    label: 'UWB 定位模块',
+    label: t('web.markers.uwb'),
     link: manifest.kinematics.fold?.followerJoint ?? 'uwb_link',
     mountLink: uwbMountLink,
     mountFrame: resolveMountFrameForLink(uwbMountLink, manifest),
@@ -126,7 +130,7 @@ function refereeMarkers(frames: MarkerFrames): RobotMarkerItem[] {
     id: 'sensor_fpv',
     category: 'referee',
     shape: 'camera-fov',
-    label: '图传发送端',
+    label: t('web.markers.fpv'),
     link: 'fpv_cam_link',
     mountLink: fpv.mountLink,
     mountFrame: resolveMountFrameForLink(fpv.mountLink, manifest),
@@ -139,7 +143,7 @@ function refereeMarkers(frames: MarkerFrames): RobotMarkerItem[] {
   return items;
 }
 
-function actuatorMarkers(frames: MarkerFrames): RobotMarkerItem[] {
+function actuatorMarkers(frames: MarkerFrames, t: I18nContextValue['t']): RobotMarkerItem[] {
   const { manifest, resolveLink, alignLocalVec } = frames;
   const items: RobotMarkerItem[] = [];
   const emittedJoints = new Set<string>();
@@ -148,7 +152,7 @@ function actuatorMarkers(frames: MarkerFrames): RobotMarkerItem[] {
   for (const wheelJoint of manifest.kinematics.wheelJoints) {
     emittedJoints.add(wheelJoint);
     const matchedDesc = Object.values(manifest.joints).find((j) => j.joint === wheelJoint);
-    const derived = deriveWheelLocalPosition(wheelJoint, manifest);
+    const derived = deriveWheelLocalPosition(wheelJoint, manifest, t);
     items.push({
       id: `motor_${wheelJoint}`,
       category: 'actuators',
@@ -171,7 +175,8 @@ function actuatorMarkers(frames: MarkerFrames): RobotMarkerItem[] {
     const baseH = manifest.standingPose.baseHeightM;
     for (const [trName, tr] of Object.entries(manifest.transmissions)) {
       const sideSign = tr.mirror < 0 ? 1 : -1; // mirror -1 = left (+Y), mirror +1 = right (-Y)
-      const sideZh = trName.toLowerCase().includes('left') || tr.mirror < 0 ? '左腿' : '右腿';
+      const isLeftLeg = trName.toLowerCase().includes('left') || tr.mirror < 0;
+      const sideLabel = isLeftLeg ? t('web.markers.leftLeg') : t('web.markers.rightLeg');
       const sideY = sideSign * legRadius;
       for (const jointName of tr.joints) {
         if (emittedJoints.has(jointName)) continue;
@@ -180,10 +185,10 @@ function actuatorMarkers(frames: MarkerFrames): RobotMarkerItem[] {
         const isHip = lower.includes('hip');
         const isKnee = lower.includes('knee');
         const label = isHip
-          ? `${sideZh}髋关节电机`
+          ? t('web.markers.legHipMotor', sideLabel)
           : isKnee
-            ? `${sideZh}膝关节电机`
-            : `${sideZh}连杆电机`;
+            ? t('web.markers.legKneeMotor', sideLabel)
+            : t('web.markers.legLinkMotor', sideLabel);
         const localXyz: [number, number, number] = isHip
           ? [0, sideY, -baseH * 0.12]
           : [-thighLen * 0.45, sideY, -baseH * 0.55];
@@ -223,7 +228,7 @@ function actuatorMarkers(frames: MarkerFrames): RobotMarkerItem[] {
         id: `actuator_${fold.pitchJoint}`,
         category: 'actuators',
         shape: 'motor',
-        label: '折叠俯仰机构',
+        label: t('web.markers.foldPitch'),
         link: fold.pitchJoint,
         mountLink: yawDesc.link,
         mountFrame: 'gimbal-yaw',
@@ -248,7 +253,7 @@ function actuatorMarkers(frames: MarkerFrames): RobotMarkerItem[] {
         id: `actuator_${fold.smallYawJoint}`,
         category: 'actuators',
         shape: 'motor',
-        label: '折叠小云台电机',
+        label: t('web.markers.foldSmallYaw'),
         link: fold.smallYawJoint,
         mountLink: yawDesc.link,
         mountFrame: 'gimbal-yaw',
@@ -269,7 +274,7 @@ function actuatorMarkers(frames: MarkerFrames): RobotMarkerItem[] {
     id: `joint_${yawDesc.joint}`,
     category: 'actuators',
     shape: 'motor',
-    label: '云台 Yaw 电机',
+    label: t('web.markers.gimbalYawMotor'),
     link: yawDesc.joint,
     mountLink: yawDesc.link,
     mountFrame: 'gimbal-yaw',
@@ -283,7 +288,7 @@ function actuatorMarkers(frames: MarkerFrames): RobotMarkerItem[] {
     id: `joint_${pitchDesc.joint}`,
     category: 'actuators',
     shape: 'motor',
-    label: '云台 Pitch 电机',
+    label: t('web.markers.gimbalPitchMotor'),
     link: pitchDesc.joint,
     mountLink: pitchDesc.link,
     mountFrame: 'gimbal-pitch',
@@ -304,7 +309,7 @@ function actuatorMarkers(frames: MarkerFrames): RobotMarkerItem[] {
       id: 'actuator_launcher',
       category: 'actuators',
       shape: 'motor',
-      label: '摩擦轮发射机构',
+      label: t('web.markers.launcher'),
       link: 'launcher_motor_joint',
       mountLink: muzzleLink,
       mountFrame: resolveMountFrameForLink(muzzleLink, manifest),
@@ -321,7 +326,7 @@ function actuatorMarkers(frames: MarkerFrames): RobotMarkerItem[] {
   return items;
 }
 
-function electronicsMarkers(frames: MarkerFrames): RobotMarkerItem[] {
+function electronicsMarkers(frames: MarkerFrames, t: I18nContextValue['t']): RobotMarkerItem[] {
   const { manifest, resolveLink, pitchLinkName, alignLocalVec } = frames;
   const items: RobotMarkerItem[] = [];
   const pitchDesc = manifest.joints.gimbalPitch;
@@ -333,7 +338,7 @@ function electronicsMarkers(frames: MarkerFrames): RobotMarkerItem[] {
       id: 'mcu_board_lower',
       category: 'electronics',
       shape: 'module',
-      label: '下主控板 (底盘)',
+      label: t('web.markers.lowerMcu'),
       link: 'mcu_lower_link',
       mountLink: 'base_link',
       mountFrame: 'base',
@@ -345,7 +350,7 @@ function electronicsMarkers(frames: MarkerFrames): RobotMarkerItem[] {
       id: 'mcu_board_upper',
       category: 'electronics',
       shape: 'module',
-      label: '上主控板 (云台)',
+      label: t('web.markers.upperMcu'),
       link: 'mcu_upper_link',
       mountLink: pitchDesc.link,
       mountFrame: 'gimbal-pitch',
@@ -359,7 +364,7 @@ function electronicsMarkers(frames: MarkerFrames): RobotMarkerItem[] {
       id: 'mcu_board_main',
       category: 'electronics',
       shape: 'module',
-      label: '主控板',
+      label: t('roomModels.MainBoard'),
       link: 'mcu_main_link',
       mountLink: mainMcuLink,
       mountFrame: resolveMountFrameForLink(mainMcuLink, manifest),
@@ -381,7 +386,7 @@ function electronicsMarkers(frames: MarkerFrames): RobotMarkerItem[] {
       id: `sensor_cam_${cam.id}`,
       category: 'electronics',
       shape: 'camera-fov',
-      label: indCams.length === 1 ? '工业相机' : `工业相机 (${cam.id})`,
+      label: indCams.length === 1 ? t('web.markers.industrialCamera') : `${t('web.markers.industrialCamera')} (${cam.id})`,
       link: indCams.length === 1 ? 'industrial_cam_link' : `industrial_cam_${cam.id}_link`,
       mountLink: cam.mountLink,
       mountFrame: resolveMountFrameForLink(cam.mountLink, manifest),
@@ -407,7 +412,7 @@ function electronicsMarkers(frames: MarkerFrames): RobotMarkerItem[] {
       id: `sensor_lidar_${lidar.id}`,
       category: 'electronics',
       shape: 'lidar-360',
-      label: lidars.length === 1 ? 'Livox MID-360 激光雷达' : `Livox MID-360 (${lidar.id})`,
+      label: lidars.length === 1 ? t('web.markers.livoxMid360') : `Livox MID-360 (${lidar.id})`,
       link: lidars.length === 1 ? 'mid360_link' : `mid360_${lidar.id}_link`,
       mountLink: lidar.mountLink,
       mountFrame: resolveMountFrameForLink(lidar.mountLink, manifest),
@@ -425,7 +430,10 @@ function electronicsMarkers(frames: MarkerFrames): RobotMarkerItem[] {
 }
 
 /** Keep the same presentation order across the marker list and 3D projection. */
-export function buildManifestMarkers(manifest: RobotManifest): RobotMarkerItem[] {
+export function buildManifestMarkers(
+  manifest: RobotManifest,
+  t: I18nContextValue['t'] = createLanguageTranslator(),
+): RobotMarkerItem[] {
   const frames = createMarkerFrames(manifest);
-  return [...refereeMarkers(frames), ...actuatorMarkers(frames), ...electronicsMarkers(frames)];
+  return [...refereeMarkers(frames, t), ...actuatorMarkers(frames, t), ...electronicsMarkers(frames, t)];
 }

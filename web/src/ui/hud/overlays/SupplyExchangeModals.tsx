@@ -48,7 +48,7 @@ export function SupplyExchangeModals({
   outOfCombatSeconds = 0,
   onPlayerAction,
 }: SupplyExchangeModalsProps) {
-  const { language } = useI18n();
+  const { language, t } = useI18n();
   const bindings = supplyBindings(useAppStore((st) => st.keyBindings));
   const isHeavySeat = Boolean(robot && isHeavyId(robot.robotId));
   const [supplyAmount, setSupplyAmount] = useState(isHeavySeat ? 5 : 50);
@@ -62,7 +62,7 @@ export function SupplyExchangeModals({
   }, [activeModal, isHeavySeat, robot?.robotId, snapshot.resetSequence, snapshot.arenaId]);
 
   const derived = deriveSupplyModalsState({
-    language: handheld ? language : undefined,
+    language,
     snapshot,
     robot,
     viewerTeam,
@@ -92,7 +92,7 @@ export function SupplyExchangeModals({
 
   const stepperNeg = derived.isHero ? STEPPER_42MM_NEG : STEPPER_17MM_NEG;
   const stepperPos = derived.isHero ? STEPPER_42MM_POS : STEPPER_17MM_POS;
-  const supplyPanelTitle = derived.isHero ? '42mm弹丸补给面板' : '17mm弹丸补给面板';
+  const supplyPanelTitle = t(derived.isHero ? 'web.supply.title42mm' : 'web.supply.title17mm');
 
   const adjustStepper = (deltaOrAction: number | 'max' | 'clear') => {
     setSupplyAmount((cur) =>
@@ -198,7 +198,7 @@ export function SupplyExchangeModals({
                   type="button"
                   onClick={() => onModalChange?.('none')}
                   data-supply-close-btn
-                  aria-label="关闭"
+                  aria-label={t('web.common.close')}
                   className="inline-flex h-[26px] w-[26px] items-center justify-center rounded-[3px] border border-[#3B5068] bg-[#162231] text-[#C4D0DF] transition hover:border-[#6D8CAE] hover:bg-[#1E2E42] hover:text-white cursor-pointer"
                 >
                   <X className="w-3.5 h-3.5" />
@@ -210,7 +210,7 @@ export function SupplyExchangeModals({
               <div className="flex flex-col items-center gap-[5px]">
                 <div className="flex items-center gap-[10px]">
                   <span className="h-px w-[42px] bg-[#465D78]" />
-                  <span className="text-[12.2px] text-[#A2B8CE]">已有/可兑换允许发弹量</span>
+                  <span className="text-[12.2px] text-[#A2B8CE]">{t('web.supply.allowedAmmoRatioLabel')}</span>
                   <span className="h-px w-[42px] bg-[#465D78]" />
                 </div>
                 <div className="font-mono text-[26px] font-black leading-tight text-white">
@@ -265,7 +265,7 @@ export function SupplyExchangeModals({
                       background: 'linear-gradient(180deg, #27C5E8 0%, #0E96BA 100%)',
                     }}
                   >
-                    确定
+                    {t('web.common.confirm')}
                   </button>
                 </div>
               ) : (
@@ -274,8 +274,8 @@ export function SupplyExchangeModals({
                   data-supply-step2
                 >
                   <div className="text-center text-[13.5px] font-bold leading-relaxed text-[#F2F7FC]">
-                    <div>此次兑换将消耗 {derived.localSupplyCost} 金币，</div>
-                    <div>请确认是否兑换</div>
+                    <div>{t('web.supply.confirmCostLine1', derived.localSupplyCost)}</div>
+                    <div>{t('web.supply.confirmCostLine2')}</div>
                   </div>
                   <div className="flex items-center gap-3.5">
                     <button
@@ -284,14 +284,14 @@ export function SupplyExchangeModals({
                       onClick={confirmLocalSupply}
                       className="rounded-[3px] bg-[#36D97C] px-6 py-1.5 text-[13px] font-bold text-[#061410] hover:brightness-110 cursor-pointer"
                     >
-                      是
+                      {t('web.common.yes')}
                     </button>
                     <button
                       type="button"
                       onClick={() => setLocalQuote(null)}
                       className="rounded-[3px] bg-[#D9424A] px-6 py-1.5 text-[13px] font-bold text-white hover:brightness-110 cursor-pointer"
                     >
-                      否
+                      {t('web.common.no')}
                     </button>
                   </div>
                 </div>
@@ -311,14 +311,14 @@ export function SupplyExchangeModals({
             width={560}
             accentColor="#38C8E8"
             borderColor="rgba(138, 168, 196, 0.48)"
-            ariaLabel="远程兑换"
+            ariaLabel={t('web.supply.remoteTitle')}
             dataAttr="remote-exchange"
           >
             <button
               type="button"
               onClick={() => onModalChange?.('none')}
               data-remote-exchange-close-btn
-              aria-label="关闭"
+              aria-label={t('web.common.close')}
               className="absolute right-3 top-3 inline-flex h-[24px] w-[24px] items-center justify-center rounded-[3px] border border-[#3B5068] bg-[#162231] text-[#C4D0DF] transition hover:border-[#6D8CAE] hover:bg-[#1E2E42] hover:text-white cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
@@ -333,17 +333,13 @@ export function SupplyExchangeModals({
                   data-remote-step2
                 >
                   <div className="text-center text-[14px] font-bold leading-relaxed text-[#F4F8FC]">
-                    <div>
-                      是否消耗{' '}
-                      {remoteOrder(derived, remotePending).cost}{' '}
-                      金币
-                    </div>
+                    <div>{t('web.supply.remoteSpendGold', remoteOrder(derived, remotePending, t).cost)}</div>
                     <div>
                       {remotePending === 'hp'
-                        ? `兑换${derived.remoteHpPercent}%血量回复`
+                        ? t('web.supply.remoteForHp', derived.remoteHpPercent)
                         : remotePending === 'ammo17'
-                          ? `兑换${derived.remoteAmmo17Amount}发17mm弹丸`
-                          : `兑换${derived.remoteAmmo42Amount}发42mm弹丸`}
+                          ? t('web.supply.remoteForAmmo17', derived.remoteAmmo17Amount)
+                          : t('web.supply.remoteForAmmo42', derived.remoteAmmo42Amount)}
                     </div>
                   </div>
                   <div className="flex items-center gap-4">
@@ -353,14 +349,14 @@ export function SupplyExchangeModals({
                       onClick={() => confirmRemoteOrder(remotePending)}
                       className="rounded-[3px] bg-[#36D97C] px-6 py-1.5 text-[13.5px] font-bold text-[#061410] hover:brightness-110 cursor-pointer"
                     >
-                      确定
+                      {t('web.common.confirm')}
                     </button>
                     <button
                       type="button"
                       onClick={() => setRemoteQuote(null)}
                       className="rounded-[3px] bg-[#D9424A] px-6 py-1.5 text-[13.5px] font-bold text-white hover:brightness-110 cursor-pointer"
                     >
-                      取消
+                      {t('web.common.cancel')}
                     </button>
                   </div>
                 </div>
@@ -373,7 +369,7 @@ export function SupplyExchangeModals({
                   onClick={() => onModalChange?.('none')}
                   className="px-2 py-0.5 text-[12px] text-[#B4C6DA] transition hover:text-white cursor-pointer"
                 >
-                  按&quot;{keyCaption(bindings.remote)}&quot;关闭远程兑换面板
+                  {t('web.supply.remoteCloseHint', keyCaption(bindings.remote))}
                 </button>
               </div>
             </div>

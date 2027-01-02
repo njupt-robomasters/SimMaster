@@ -1,5 +1,8 @@
 import { useEffect, useState } from 'react';
 import type { SensorsBridgeStatus } from '@/contracts';
+import type { I18nContextValue } from '@/i18n';
+import { createLanguageTranslator } from '@/i18n';
+import type { LanguagePreference } from '@/contracts';
 
 export type ConfigureSensors = (
   patch: Partial<SensorsBridgeStatus>,
@@ -9,6 +12,8 @@ export interface SensorEditor {
   sensorsStatus: SensorsBridgeStatus;
   onConfigure: ConfigureSensors;
   showNotice: (message: string) => void;
+  t: I18nContextValue['t'];
+  language: LanguagePreference;
 }
 
 export function formatNumberDraft(value: number, maxDecimals: number): string {
@@ -40,16 +45,17 @@ export function readUsbIdentity(
   symlinkDraft: SensorDraft,
   example: string,
   showNotice: SensorEditor['showNotice'],
+  t: I18nContextValue['t'] = createLanguageTranslator(),
 ) {
   const vidPid = vidPidDraft.value.trim();
   if (vidPid && (!VID_PID_RE.test(vidPid) || vidPid.split(':').includes('0000'))) {
-    showNotice(`VID:PID 格式需为 4 位十六进制，如 ${example}`);
+    showNotice(t('web.sensors.invalidVidPid', example));
     vidPidDraft.reset();
     return null;
   }
   const symlink = symlinkDraft.value.trim();
   if (symlink && (!LINUX_SYMLINK_RE.test(symlink) || symlink === '/dev/.' || symlink.includes('..') || symlink.length > 128)) {
-    showNotice('软链路径仅支持 /dev/ 下的字母、数字、点、横线或下划线');
+    showNotice(t('web.sensors.invalidSymlink'));
     symlinkDraft.reset();
     return null;
   }

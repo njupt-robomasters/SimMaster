@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import type { MatchSnapshot } from '@/contracts';
+import type { LanguagePreference, MatchSnapshot } from '@/contracts';
+import { useI18n } from '@/i18n';
 import { buildSnapshotKey, evaluateFortressBanner, evaluateTerritoryBanner } from './captureProgress';
 import { evaluateControlZoneCards } from './controlZones';
 
@@ -8,10 +9,11 @@ function sampleCaptureBanners(
   focusRobotId: number | null,
   showControlZones: boolean,
   elapsed: number,
+  language: LanguagePreference,
 ) {
-  const territory = evaluateTerritoryBanner(snapshot, focusRobotId, elapsed);
-  const fortress = evaluateFortressBanner(snapshot, focusRobotId, elapsed);
-  const zoneCards = showControlZones ? evaluateControlZoneCards(snapshot, elapsed) : [];
+  const territory = evaluateTerritoryBanner(snapshot, focusRobotId, elapsed, language);
+  const fortress = evaluateFortressBanner(snapshot, focusRobotId, elapsed, language);
+  const zoneCards = showControlZones ? evaluateControlZoneCards(snapshot, elapsed, language) : [];
   const animate = Boolean(territory?.animate || fortress?.animate || zoneCards.some((card) => card.animate));
   return { territory, fortress, zoneCards, animate };
 }
@@ -28,12 +30,14 @@ export function useCaptureBanners(
   showControlZones: boolean,
   elapsedSecondsOverride?: number,
 ) {
+  const { language } = useI18n();
   const snapshotKey = buildSnapshotKey(snapshot, focusRobotId);
   const snapshotRef = useRef<MatchSnapshot>(snapshot);
   const anchorMsRef = useRef(nowMs());
   const lastCommittedKeyRef = useRef<string>(snapshotKey);
   const focusRobotIdRef = useRef(focusRobotId);
   const showControlZonesRef = useRef(showControlZones);
+  const languageRef = useRef(language);
   const [liveState, setLiveState] = useState<{ key: string; elapsedSec: number }>({
     key: snapshotKey,
     elapsedSec: 0,
@@ -44,6 +48,7 @@ export function useCaptureBanners(
     snapshotRef.current = snapshot;
     focusRobotIdRef.current = focusRobotId;
     showControlZonesRef.current = showControlZones;
+    languageRef.current = language;
     if (lastCommittedKeyRef.current !== snapshotKey) {
       lastCommittedKeyRef.current = snapshotKey;
       anchorMsRef.current = nowMs();
@@ -53,7 +58,7 @@ export function useCaptureBanners(
           : { key: snapshotKey, elapsedSec: 0 },
       );
     }
-  }, [snapshot, snapshotKey, focusRobotId, showControlZones]);
+  }, [snapshot, snapshotKey, focusRobotId, showControlZones, language]);
 
   const effectiveElapsed =
     elapsedSecondsOverride !== undefined
@@ -61,7 +66,7 @@ export function useCaptureBanners(
       : liveState.key === snapshotKey
         ? liveState.elapsedSec
         : 0;
-  const banners = sampleCaptureBanners(snapshot, focusRobotId, showControlZones, effectiveElapsed);
+  const banners = sampleCaptureBanners(snapshot, focusRobotId, showControlZones, effectiveElapsed, language);
   const needsAnimation = elapsedSecondsOverride === undefined && banners.animate;
 
   // Single persistent rAF throttled to 10 Hz while animating (never torn down on 25 Hz snapshot ticks).
@@ -85,6 +90,7 @@ export function useCaptureBanners(
           focusRobotIdRef.current,
           showControlZonesRef.current,
           dt,
+          languageRef.current,
         ).animate
       ) {
         rafId = requestAnimationFrame(tick);

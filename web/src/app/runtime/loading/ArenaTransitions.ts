@@ -2,7 +2,7 @@ import type { AssetManager, BundleLoadResult } from '@/assets';
 import { isAbortError } from '@/assets/assetLoad';
 import type { ArenaId, CameraMode, VenueId } from '@/contracts';
 import { isCameraModeAllowed } from '@/contracts/CameraPermissions';
-import { resolveLanguagePreference } from '@/i18n';
+import { createLanguageTranslator } from '@/i18n';
 import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import { logUserAction, offlineLogger } from '@/logging';
 import type { LocalEngineClient, MultiplayerSnapshot, UnifiedMultiplayerManager } from '@/net';
@@ -100,7 +100,8 @@ export class ArenaTransitions {
       );
 
       if (!isSameVisual) {
-        this.progress.beginSwitchProgress(seq, targetKey, arenaBundle, `正在切换赛场 · ${arenaLabel}`);
+        const t = createLanguageTranslator(useAppStore.getState().language);
+        this.progress.beginSwitchProgress(seq, targetKey, arenaBundle, t('web.loading.switchingArena', arenaLabel));
         await waitOneAnimationFrame();
         if (seq !== this.activeSwitchSeq || abortCtrl.signal.aborted || this.deps.lifetime.aborted) return;
         this.reportCacheCheck(seq);
@@ -222,7 +223,8 @@ export class ArenaTransitions {
 
         if (!isVenueOnlyToggle) {
           // Let the first overlay frame paint before touching the cache.
-          this.progress.beginSwitchProgress(seq, targetKey, arenaBundle, `正在切换赛场 · ${arenaLabel}`);
+          const t = createLanguageTranslator(useAppStore.getState().language);
+          this.progress.beginSwitchProgress(seq, targetKey, arenaBundle, t('web.loading.switchingArena', arenaLabel));
           await waitOneAnimationFrame();
           if (cancelFlag.cancelled) {
             revertStoreToPrevVisual();
@@ -365,8 +367,9 @@ export class ArenaTransitions {
     const arenaLabel = getArenaDisplayLabel(params.arenaId);
 
     const st = useAppStore.getState();
+    const t = createLanguageTranslator(st.language);
     const sameScene = this.viewport.activeKey === targetKey;
-    const preparing = resolveLanguagePreference(st.language) === 'en-US' ? 'Preparing match assets' : '正在准备比赛资源';
+    const preparing = t('web.loading.preparingMatchAssets');
 
     try {
       const { roots, arenaBundle, primaryBundleId } = resolveArenaEntryBundleRoots(
@@ -375,7 +378,7 @@ export class ArenaTransitions {
 
       if (showSwitchProgress) {
         // Paint before starting cache, model and physics work.
-        this.progress.beginSwitchProgress(seq, targetKey, arenaBundle, sameScene ? preparing : `正在切换赛场 · ${arenaLabel}`);
+        this.progress.beginSwitchProgress(seq, targetKey, arenaBundle, sameScene ? preparing : t('web.loading.switchingArena', arenaLabel));
         await waitOneAnimationFrame();
         if (seq !== this.activeSwitchSeq || abortCtrl.signal.aborted) return;
         this.reportCacheCheck(seq);
@@ -431,7 +434,7 @@ export class ArenaTransitions {
       if (needsVisualWait) {
         const ready = await this.viewport.waitForArenaVisualReady(params.arenaId, params.venueId, this.viewport.timeoutMs);
         if (seq !== this.activeSwitchSeq || abortCtrl.signal.aborted || !isCurrent()) return;
-        if (!ready) throw new Error(this.viewport.failure?.message ?? '赛场首帧加载失败');
+        if (!ready) throw new Error(this.viewport.failure?.message ?? t('web.loading.firstFrameFailed'));
       }
       if (seq !== this.activeSwitchSeq || abortCtrl.signal.aborted || !isCurrent()) return;
 
@@ -468,9 +471,9 @@ export class ArenaTransitions {
       if (!isAbortError(err) && !superseded) {
         const msg = err instanceof Error ? err.message : String(err);
         offlineLogger.error('ARENA', `Failed to enter arena: ${msg}`);
-        useAppStore
-          .getState()
-          .pushToast('error', `进入赛场失败：${localizeRuntimeError(err, '请稍后重试')}`);
+        const cur = useAppStore.getState();
+        const tCur = createLanguageTranslator(cur.language);
+        cur.pushToast('error', tCur('web.loading.enterArenaFailed', localizeRuntimeError(err, '请稍后重试', cur.language)));
       }
     } finally {
       if (this.entryAssets === abortCtrl.signal) this.entryAssets = undefined;
@@ -481,9 +484,10 @@ export class ArenaTransitions {
   }
 
   private reportCacheCheck(seq: number): void {
+    const t = createLanguageTranslator(useAppStore.getState().language);
     this.progress.advanceSwitchProgress(seq, {
       percent: 30,
-      phaseLabel: this.deps.shell.isElectron() ? '正在读取本地资源清单…' : '正在校验本地缓存…',
+      phaseLabel: this.deps.shell.isElectron() ? t('web.loading.readingLocalManifest') : t('web.loading.verifyingLocalCache'),
       currentFile: 'manifest.json',
     });
   }
@@ -491,10 +495,11 @@ export class ArenaTransitions {
   private reportAssembly(
     seq: number, arenaId: ArenaId, result: BundleLoadResult | null, sameSceneLabel?: string,
   ): void {
+    const t = createLanguageTranslator(useAppStore.getState().language);
     const readyFiles = (result?.cachedFileCount ?? 0) + (result?.downloadedFileCount ?? 0);
     this.progress.advanceSwitchProgress(seq, {
       percent: 55,
-      phaseLabel: sameSceneLabel ?? '正在装配 3D 赛场与材质…',
+      phaseLabel: sameSceneLabel ?? t('web.loading.assemblingArenaMaterials'),
       currentFile: sameSceneLabel || arenaId === 'lab_flat' ? '' : `arenas/${arenaId}/field.glb`,
       cachedFileCount: readyFiles,
       totalFileCount: result?.totalFileCount ?? readyFiles,
@@ -503,18 +508,20 @@ export class ArenaTransitions {
   }
 
   private reportFirstFrame(seq: number, _arenaId: ArenaId, arenaLabel: string): void {
+    const t = createLanguageTranslator(useAppStore.getState().language);
     this.progress.advanceSwitchProgress(seq, {
       percent: 100,
-      phaseLabel: `3D 赛场首帧就绪 · ${arenaLabel}`,
+      phaseLabel: t('web.loading.firstFrameReadyArena', arenaLabel),
       currentFile: '',
       canCancel: false,
     });
   }
 
   private getArenaAssetLoadLabel(arenaLabel: string): string {
+    const t = createLanguageTranslator(useAppStore.getState().language);
     return this.deps.shell.isElectron()
-      ? `正在加载本地赛场资源 · ${arenaLabel}`
-      : `正在下载赛场资源 · ${arenaLabel}`;
+      ? t('web.loading.loadingLocalArena', arenaLabel)
+      : t('web.loading.downloadingArena', arenaLabel);
   }
 
   private abortInFlightSwitch(): void {

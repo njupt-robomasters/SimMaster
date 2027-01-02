@@ -1,5 +1,6 @@
 import { Fragment, useState, type ReactNode } from 'react';
 import { Loader2 } from 'lucide-react';
+import { useI18n } from '@/i18n';
 import { DesktopClientHoverTip } from '@/ui/common/DesktopClientHoverTip';
 import type { SegmentedCapabilityOption } from '@/ui/settings/graphicsPresetUtils';
 import { NativeSegmentedSelector, SM_THEME, type NativeSegmentedSelectorProps } from '../arenaTheme';
@@ -130,13 +131,15 @@ export const GRAPHICS_SECTION_TITLE_CLASS = 'text-[11px] font-semibold text-[#EE
 export function PresetSelector<T extends string>({
   kind, defaultOpen = false, children, ...selector
 }: PresetSelectorProps<T>) {
+  const { t } = useI18n();
   const [open, setOpen] = useState(defaultOpen);
   const imaging = kind === 'imaging';
-  const label = imaging ? '成像' : '画质';
+  const presetLabel = imaging ? t('web.graphics.imagingPreset') : t('web.graphics.qualityPreset');
+  const detailsLabel = imaging ? t('web.graphics.imagingDetails') : t('web.graphics.qualityDetails');
   return (
     <div className="space-y-1">
       <div className="flex items-center justify-between">
-        <span className={GRAPHICS_SECTION_TITLE_CLASS}>{`${label}预设`}</span>
+        <span className={GRAPHICS_SECTION_TITLE_CLASS}>{presetLabel}</span>
         <button
           type="button"
           data-imaging-details-toggle={imaging || undefined}
@@ -145,7 +148,7 @@ export function PresetSelector<T extends string>({
           onClick={() => setOpen((v) => !v)}
           className="px-2 py-0.5 rounded-[3px] bg-[#172436] border border-[#2F4766] text-[10px] text-[#9EC4E6] hover:text-white cursor-pointer"
         >
-          {`${open ? '▾' : '▸'} ${label}细节`}
+          {`${open ? '▾' : '▸'} ${detailsLabel}`}
         </button>
       </div>
       <NativeSegmentedSelector<T> {...selector} height={25} />

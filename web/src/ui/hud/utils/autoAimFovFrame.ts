@@ -1,3 +1,4 @@
+import { createLanguageTranslator } from '@/i18n';
 import {
   computeAutoAimProjection,
   normalizeAutoAimFovDeg,
@@ -113,7 +114,8 @@ export function formatAutoAimFovFrameLabel(
   geometry: Pick<AutoAimFovFrameGeometry, 'formattedDegrees' | 'widthPct' | 'heightPct'>,
   isEn: boolean,
 ): string {
-  const prefix = isEn ? 'Auto-aim FOV' : '自瞄视场角';
+  const t = createLanguageTranslator(isEn ? 'en-US' : 'zh-CN');
+  const prefix = t('web.reticle.autoAimFov');
   return `${prefix} ${geometry.formattedDegrees}° · ${geometry.widthPct}% × ${geometry.heightPct}%`;
 }
 

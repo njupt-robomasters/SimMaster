@@ -70,7 +70,7 @@ function MainMenuNavItem({
           {title}
         </span>
         <span
-          className={`block text-[11.5px] [@media(max-height:680px)]:text-[11px] tracking-[0.02em] transition-colors mt-0.5 [@media(max-height:680px)]:mt-0 truncate ${
+          className={`block text-[11.5px] [@media(max-height:680px)]:text-[11px] leading-snug tracking-[0.02em] transition-colors mt-0.5 [@media(max-height:680px)]:mt-0 whitespace-normal ${
             dangerHover
               ? 'text-[#7389A4] group-hover:text-[#FFB3BA]'
               : 'text-[#7D95B2] group-hover:text-[#B4CCE4]'
@@ -96,23 +96,14 @@ function MainMenuNavItem({
 }
 
 function CacheMenuAction({ isDesktopApp }: { isDesktopApp: boolean }) {
-  const { t, language } = useI18n();
-  const isEn = language === 'en-US';
+  const { t } = useI18n();
   const { phase, request, cancel, confirm } = useMenuCache();
   if (phase === 'idle') {
     return (
       <MainMenuNavItem
         dangerHover
-        title={isEn ? 'Clear Cache' : '清空缓存'}
-        subtitle={
-          isDesktopApp
-            ? isEn
-              ? 'Clear local & ray-tracing shader caches and reload, keeps identity key'
-              : '清空本地与光追着色器缓存并刷新，保留身份密钥'
-            : isEn
-              ? 'Clear resource cache & reload, keeps identity key'
-              : '清空资源缓存并刷新，保留身份密钥'
-        }
+        title={t('web.menu.clearCacheTitle')}
+        subtitle={t(isDesktopApp ? 'web.menu.clearCacheSubtitleDesktop' : 'web.menu.clearCacheSubtitleWeb')}
         onClick={request}
       />
     );
@@ -125,11 +116,7 @@ function CacheMenuAction({ isDesktopApp }: { isDesktopApp: boolean }) {
       data-main-menu-clear-cache-confirm
     >
       <div className="text-[11.5px] leading-snug text-[#FFD4D8]">
-        {isDesktopApp
-          ? t('web.cache.confirmPromptDesktop')
-          : isEn
-            ? 'Clear all resource cache & web data and reload? Your identity private key & UID are protected.'
-            : '确认清空全部资源缓存与网页缓存并刷新？不会清除选手身份与 UID。'}
+        {t(isDesktopApp ? 'web.cache.confirmPromptDesktop' : 'web.menu.clearCacheConfirmWeb')}
       </div>
       <div className="flex items-center gap-2">
         <button
@@ -139,13 +126,7 @@ function CacheMenuAction({ isDesktopApp }: { isDesktopApp: boolean }) {
           data-main-menu-confirm-clear-cache-btn
           className="px-3 py-1 rounded-[2px] bg-[#E63946] hover:bg-[#F04956] text-[11px] font-bold text-white cursor-pointer disabled:opacity-60"
         >
-          {clearingCache
-            ? isEn
-              ? 'Clearing…'
-              : '清理中…'
-            : isEn
-              ? 'Confirm Clear & Reload'
-              : '确认清空并刷新'}
+          {t(clearingCache ? 'web.menu.clearingCache' : 'web.menu.confirmClearReload')}
         </button>
         <button
           type="button"
@@ -153,7 +134,7 @@ function CacheMenuAction({ isDesktopApp }: { isDesktopApp: boolean }) {
           onClick={cancel}
           className="px-2.5 py-1 rounded-[2px] bg-[#152235] hover:bg-[#1E304A] border border-[#324B6B] text-[11px] text-[#C4D6E8] cursor-pointer"
         >
-          {isEn ? 'Cancel' : '取消'}
+          {t('web.common.cancel')}
         </button>
       </div>
     </div>
@@ -165,18 +146,17 @@ interface MenuNavigationProps extends Pick<MainMenuPanelProps, 'onOpenSettings'>
 }
 
 export function MenuNavigation({ isDesktopApp, onOpenSettings }: MenuNavigationProps) {
-  const { t, language } = useI18n();
-  const isEn = language === 'en-US';
+  const { t } = useI18n();
   const setScreen = useAppStore((s) => s.setScreen);
   const enterMultiplayer = useAppStore((s) => s.enterMultiplayer);
   const openSystemPreferences = useAppStore((s) => s.openSystemPreferences);
   const setSettingsTab = useAppStore((s) => s.setSettingsTab);
 
   return (
-    <nav aria-label="Main Menu" className="my-auto py-4 flex flex-col gap-2 [@media(max-height:680px)]:py-1.5 [@media(max-height:680px)]:gap-0.5">
+    <nav aria-label={t('web.menu.navAria')} className="my-auto py-4 flex flex-col gap-2 [@media(max-height:680px)]:py-1.5 [@media(max-height:680px)]:gap-0.5">
       <MainMenuNavItem
-        title={isEn ? 'Start Match' : '开始比赛'}
-        subtitle={isEn ? 'Pick arena · Solo or create room' : '选择赛场 · 单机或创建房间'}
+        title={t('web.menu.startMatchTitle')}
+        subtitle={t('web.menu.startMatchSubtitle')}
         onPreload={() => {
           void preloadSoloSetupPanel();
         }}
@@ -184,8 +164,8 @@ export function MenuNavigation({ isDesktopApp, onOpenSettings }: MenuNavigationP
       />
 
       <MainMenuNavItem
-        title={isEn ? 'Join Match' : '加入比赛'}
-        subtitle={isEn ? 'Room list · Room code' : '房间列表 · 房间号直连'}
+        title={t('web.menu.joinMatchTitle')}
+        subtitle={t('web.menu.joinMatchSubtitle')}
         onPreload={() => {
           void preloadUnifiedMultiplayerLobby();
           void preloadIdentityModal();
@@ -204,7 +184,7 @@ export function MenuNavigation({ isDesktopApp, onOpenSettings }: MenuNavigationP
 
       <MainMenuNavItem
         title={t('mainMenu.Settings')}
-        subtitle={isEn ? 'Language · Identity · Cache · Logs' : '语言 · 身份 · 缓存 · 日志'}
+        subtitle={t('web.menu.settingsSubtitle')}
         onPreload={() => {
           void preloadSettingsOverlay();
         }}

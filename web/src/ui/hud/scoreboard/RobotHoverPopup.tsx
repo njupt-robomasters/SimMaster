@@ -6,6 +6,7 @@ import { useAppStore } from '@/store';
 import { resolveHoverMemberLinkInfo } from '@/ui/arena/room/roomMemberLinks';
 import { RoomAuthorityBadge } from '@/ui/arena/room/RoomAuthorityBadge';
 import type { ArenaHudMemberInfo } from '../hudTypes';
+import { getRobotFullLabel } from '../utils/robotRosterMeta';
 import type { HoverPopoverState } from './ScoreboardPopovers';
 
 export const HOVER_POPUP_WIDTH = 268;
@@ -33,7 +34,6 @@ export function RobotHoverPopup({
   const identity = useAppStore((s) => s.identity);
   const { t, language } = useI18n();
   const defaultNickname = useDefaultNickname();
-  const en = language === 'en-US';
   const effectiveMember: ArenaHudMemberInfo | undefined =
     member ??
     (localRobotId != null && localRobotId > 0 && localRobotId === hoverInfo.meta.robotId
@@ -54,21 +54,26 @@ export function RobotHoverPopup({
   const teamAccent = hoverInfo.meta.team === 'red' ? '#EE3026' : '#18A6E8';
   const statusPill = effectiveMember
     ? !effectiveMember.isOnline
-      ? { text: '离线', color: '#F4A261', bg: 'rgba(244, 162, 97, 0.14)', border: 'rgba(244, 162, 97, 0.45)' }
+      ? { text: t('web.hud.unitStatus.offline'), color: '#F4A261', bg: 'rgba(244, 162, 97, 0.14)', border: 'rgba(244, 162, 97, 0.45)' }
       : canInspectTelemetry && unit?.isRedCardEjected
-        ? { text: '罚下', color: '#FF6B77', bg: 'rgba(230, 57, 70, 0.16)', border: 'rgba(230, 57, 70, 0.48)' }
+        ? { text: t('web.hud.unitStatus.ejected'), color: '#FF6B77', bg: 'rgba(230, 57, 70, 0.16)', border: 'rgba(230, 57, 70, 0.48)' }
         : canInspectTelemetry && unit && !unit.isAlive
-          ? { text: '阵亡', color: '#FF6B77', bg: 'rgba(230, 57, 70, 0.16)', border: 'rgba(230, 57, 70, 0.48)' }
-          : { text: '在线', color: '#34D399', bg: 'rgba(16, 185, 129, 0.15)', border: 'rgba(52, 211, 153, 0.45)' }
+          ? { text: t('web.hud.unitStatus.destroyed'), color: '#FF6B77', bg: 'rgba(230, 57, 70, 0.16)', border: 'rgba(230, 57, 70, 0.48)' }
+          : { text: t('web.hoverPopup.online'), color: '#34D399', bg: 'rgba(16, 185, 129, 0.15)', border: 'rgba(52, 211, 153, 0.45)' }
     : unit && unit.hasParticipated !== false && !unit.isOnline
-      ? { text: '离线', color: '#F4A261', bg: 'rgba(244, 162, 97, 0.14)', border: 'rgba(244, 162, 97, 0.45)' }
-      : { text: '空闲', color: '#94A3B8', bg: 'rgba(148, 163, 184, 0.12)', border: 'rgba(148, 163, 184, 0.35)' };
+      ? { text: t('web.hud.unitStatus.offline'), color: '#F4A261', bg: 'rgba(244, 162, 97, 0.14)', border: 'rgba(244, 162, 97, 0.45)' }
+      : { text: t('web.hoverPopup.idle'), color: '#94A3B8', bg: 'rgba(148, 163, 184, 0.12)', border: 'rgba(148, 163, 184, 0.35)' };
 
   const roleTag = effectiveMember?.isActingHost
-    ? '代理房主'
-    : effectiveMember?.isHost ? '房主' : effectiveMember?.isAdmin ? '管理员' : null;
+    ? t('web.roomMembers.actingHost')
+    : effectiveMember?.isHost
+      ? t('web.roomMembers.host')
+      : effectiveMember?.isAdmin
+        ? t('web.roomMembers.admin')
+        : null;
 
   const showTelemetrySection = Boolean(canInspectTelemetry && unit);
+  const fullLabel = getRobotFullLabel(hoverInfo.meta.robotId, language);
 
   return (
     <div
@@ -97,7 +102,7 @@ export function RobotHoverPopup({
             style={{ backgroundColor: teamAccent }}
           />
           <span className="truncate text-[12px] font-bold text-[#F2F7FC]">
-            {hoverInfo.meta.fullLabel}
+            {fullLabel}
             {canInspectTelemetry &&
             hoverInfo.meta.supportsLevel &&
             unit &&
@@ -124,7 +129,7 @@ export function RobotHoverPopup({
         <div className="mt-1.5 space-y-1.5 text-[11px]" data-hover-player-section>
           {/* Logged-in player nickname + role / self badges */}
           <div className="flex items-center justify-between gap-2">
-            <span className="shrink-0 text-[10.5px] text-[#8FA8C4]">登录玩家</span>
+            <span className="shrink-0 text-[10.5px] text-[#8FA8C4]">{t('web.hoverPopup.player')}</span>
             <div className="flex items-center justify-end gap-1 min-w-0">
               <PlayerNameUidPopover uid={effectiveMember.uid} className="truncate text-[11.5px] font-semibold text-[#F1F6FC]">
                 <span data-hover-player-name>{effectiveMember.displayName}</span>
@@ -135,7 +140,7 @@ export function RobotHoverPopup({
                   className="shrink-0 rounded-[3px] border border-[#2ECC71]/60 bg-[#2ECC71]/16 px-1 py-[0.5px] text-[9.5px] font-semibold leading-tight text-[#6EE7A8]"
                   data-hover-self-badge
                 >
-                  本机
+                  {t('web.hoverPopup.localSelf')}
                 </span>
               )}
             </div>
@@ -143,7 +148,7 @@ export function RobotHoverPopup({
 
           {!isSelf && <>
             <div className="flex items-center justify-between gap-2">
-              <span className="shrink-0 text-[10.5px] text-[#8FA8C4]">{en ? 'Latency' : '延迟'}</span>
+              <span className="shrink-0 text-[10.5px] text-[#8FA8C4]">{t('web.hoverPopup.latency')}</span>
               <span
                 data-hover-member-rtt
                 className="shrink-0 font-mono text-[11px] font-semibold"
@@ -154,7 +159,7 @@ export function RobotHoverPopup({
             </div>
 
             <div className="flex items-center justify-between gap-2">
-              <span className="shrink-0 text-[10.5px] text-[#8FA8C4]">{en ? 'Connection' : '连接关系'}</span>
+              <span className="shrink-0 text-[10.5px] text-[#8FA8C4]">{t('web.hoverPopup.connection')}</span>
               <span
                 data-hover-member-link
                 data-hover-link-tone={linkDisplay.tone}
@@ -179,16 +184,18 @@ export function RobotHoverPopup({
           className="mt-1.5 text-[11px] leading-tight text-[#7D95B0]"
           data-hover-unoccupied="true"
         >
-          {unit && unit.hasParticipated !== false && !unit.isOnline ? '操作手已离线' : '暂无操作手'}
+          {unit && unit.hasParticipated !== false && !unit.isOnline
+            ? t('web.hoverPopup.operatorOffline')
+            : t('web.hoverPopup.noOperator')}
         </div>
       ) : null}
 
       {showTelemetrySection && unit && (
         <dl className={`mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-[11px] text-slate-400 ${effectiveMember ? 'border-t border-slate-700/60 pt-1.5' : ''}`} data-hover-referee-telemetry="true">
-          <div className="flex justify-between"><dt>{en ? 'Max HP' : '血量上限'}</dt><dd>{unit.maxHp}</dd></div>
-          <div className="flex justify-between"><dt>{en ? 'Power limit' : '功率上限'}</dt><dd>{unit.chassisPowerLimitWatts} W</dd></div>
-          <div className="flex justify-between"><dt>{en ? 'Heat limit' : '热量上限'}</dt><dd>{unit.heatLimit}</dd></div>
-          <div className="flex justify-between"><dt>{en ? 'Cooling rate' : '每秒冷却'}</dt><dd>{unit.coolingRate}/s</dd></div>
+          <div className="flex justify-between"><dt>{t('web.hoverPopup.maxHp')}</dt><dd>{unit.maxHp}</dd></div>
+          <div className="flex justify-between"><dt>{t('web.hoverPopup.powerLimit')}</dt><dd>{unit.chassisPowerLimitWatts} W</dd></div>
+          <div className="flex justify-between"><dt>{t('web.hoverPopup.heatLimit')}</dt><dd>{unit.heatLimit}</dd></div>
+          <div className="flex justify-between"><dt>{t('web.hoverPopup.coolingRate')}</dt><dd>{unit.coolingRate}/s</dd></div>
         </dl>
       )}
     </div>

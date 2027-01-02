@@ -27,6 +27,7 @@ type JoinOptions = Pick<LobbyRoomBrowserViewProps, 'onRequireIdentity' | 'onRequ
 
 /** Both cards share the same in-flight operation, including joins resumed after identity creation. */
 function useRoomJoin({ onRequireIdentity, onRequestRoomPassword }: JoinOptions) {
+  const { t, language } = useI18n();
   const pushToast = useAppStore((s) => s.pushToast);
   const storeRequestIdentityThen = useAppStore((s) => s.requestIdentityThen);
   const runWithIdentity = onRequireIdentity ?? storeRequestIdentityThen;
@@ -42,7 +43,10 @@ function useRoomJoin({ onRequireIdentity, onRequestRoomPassword }: JoinOptions) 
         await action();
       } catch (err) {
         if (!(err as { __toasted?: boolean } | null)?.__toasted) {
-          pushToast(classifyLobbyActionErrorKind(err), localizeRuntimeError(err, '加入房间失败，请稍后重试'));
+          pushToast(
+            classifyLobbyActionErrorKind(err),
+            localizeRuntimeError(err, t('web.lobby.joinRoomFailed'), language),
+          );
         }
       } finally {
         joiningKeyRef.current = null;
