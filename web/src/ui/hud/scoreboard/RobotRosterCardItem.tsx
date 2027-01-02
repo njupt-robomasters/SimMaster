@@ -1,4 +1,6 @@
 import React, { useState } from 'react';
+import { useI18n } from '@/i18n';
+import { getRobotFullLabel, getRobotRoleLabel } from '../utils/robotRosterMeta';
 import { AmmoGradients, RosterAmmoStrip } from './roster/RosterAmmoStrip';
 import { rosterCardGeometry } from './roster/rosterGeometry';
 import {
@@ -56,17 +58,21 @@ export const OfficialRobotRosterCardItem = React.memo(function OfficialRobotRost
     meta, mirrorRight, isSelected, isLocalPlayer = false, canSeeTeamInfo,
     onClick, onHoverStart, onHoverEnd, onRightClick,
   } = props;
+  const { t, language } = useI18n();
   const [hovered, setHovered] = useState(false);
   const [imgFailed, setImgFailed] = useState(false);
 
   const showSpectatorSelection = isSelected && !isLocalPlayer;
-  const { status, statusBadge, hpRatio, invulnerable, ammo, level } = resolveRosterDisplay(props);
+  const { status, statusBadge, hpRatio, invulnerable, ammo, level } = resolveRosterDisplay(props, language);
   const notJoined = status === 'standby';
   const offlineMidMatch = status === 'offline';
   const dead = status === 'dead';
   const colors = CARD_COLORS[status];
-  const lblText = statusBadge || meta.roleLabel;
+  const roleLabel = getRobotRoleLabel(meta.robotId, language);
+  const fullLabel = getRobotFullLabel(meta.robotId, language);
+  const lblText = statusBadge || roleLabel;
   const lblCol = status === 'active' && statusBadge ? '#F4C461' : colors.label;
+  const notJoinedLabel = t('web.roster.notJoined');
   const factionHex = meta.team === 'red' ? '#EE3026' : '#18A6E8';
   const gradId = `rc-body-${meta.robotId}`;
   const cardOpacity = showSpectatorSelection || isLocalPlayer || notJoined || hovered ? 1 : 0.88;
@@ -96,7 +102,7 @@ export const OfficialRobotRosterCardItem = React.memo(function OfficialRobotRost
       style={{ width: 104, height: svgH, opacity: cardOpacity }}
       data-roster-card={meta.robotId}
       data-spectator-selected={showSpectatorSelection ? 'true' : undefined}
-      aria-label={`${meta.fullLabel} ${lblText}`}
+      aria-label={`${fullLabel} ${lblText}`}
     >
       <svg
         width="104"
@@ -213,7 +219,7 @@ export const OfficialRobotRosterCardItem = React.memo(function OfficialRobotRost
           textAnchor="middle"
           dominantBaseline="central"
           fill={lblCol}
-          fontSize={lblText.length > 4 ? '9.8' : '12.6'}
+          fontSize={lblText.length > 7 ? '8.4' : lblText.length > 4 ? '9.8' : '12.6'}
           fontWeight="700"
           fontFamily='"Microsoft YaHei UI", sans-serif'
         >
@@ -241,11 +247,11 @@ export const OfficialRobotRosterCardItem = React.memo(function OfficialRobotRost
               textAnchor="middle"
               dominantBaseline="central"
               fill="#B5C1CE"
-              fontSize="8.4"
+              fontSize={notJoinedLabel.length > 4 ? '7.6' : '8.4'}
               fontWeight="700"
               fontFamily='"Microsoft YaHei UI", sans-serif'
             >
-              未参战
+              {notJoinedLabel}
             </text>
           </g>
         ) : level !== null ? (

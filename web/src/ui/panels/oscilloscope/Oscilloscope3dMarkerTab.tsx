@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import type { RenderRobotState } from '@/contracts';
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
+import { useI18n } from '@/i18n';
 import { CollisionDebugSwitch } from '@/ui/viewport/CollisionDebugOverlay';
 import type {
   RobotMarkerCategory,
@@ -36,12 +37,12 @@ export interface Oscilloscope3dMarkerTabProps {
 
 const MARKER_GROUP_SECTIONS: ReadonlyArray<{
   key: RobotMarkerCategory;
-  title: string;
+  titleKey: string;
   icon: 'referee' | 'actuators' | 'electronics';
 }> = [
-  { key: 'referee', title: '裁判系统', icon: 'referee' },
-  { key: 'actuators', title: '电机与机构', icon: 'actuators' },
-  { key: 'electronics', title: '电控与传感', icon: 'electronics' },
+  { key: 'referee', titleKey: 'web.markers.groupReferee', icon: 'referee' },
+  { key: 'actuators', titleKey: 'web.markers.groupActuators', icon: 'actuators' },
+  { key: 'electronics', titleKey: 'web.markers.groupElectronics', icon: 'electronics' },
 ];
 
 function yawFromQuat(q: { x: number; y: number; z: number; w: number }): number {
@@ -94,6 +95,7 @@ export function Oscilloscope3dMarkerTab({
   robotId,
   liveRobotOverride,
 }: Oscilloscope3dMarkerTabProps) {
+  const { t } = useI18n();
   const selectedIds = useSelected3dMarkers();
   const showRobotOrigin = useShowRobotOrigin();
   const manifest = getManifestSync(profileId);
@@ -157,10 +159,10 @@ export function Oscilloscope3dMarkerTab({
         <div className="flex items-center gap-2 min-w-0">
           <Crosshair className="w-3.5 h-3.5 text-[#00D4FF] shrink-0" />
           <span className="text-[11.8px] font-semibold text-[#EEF5FD] truncate">
-            3D 组件坐标指示
+            {t('web.markers.toolbarTitle')}
           </span>
           <span className="px-1.5 py-0.5 rounded bg-[#10263A] font-mono text-[10px] text-[#7CE6FC] tabular-nums sm-tabular">
-            已选 {selectedCount} / {markers.length}
+            {t('web.markers.selectedCount', selectedCount, markers.length)}
           </span>
         </div>
 
@@ -184,7 +186,7 @@ export function Oscilloscope3dMarkerTab({
               <span className="w-1.5 h-1.5 rounded-full bg-[#34D399]" />
               <span className="w-1.5 h-1.5 rounded-full bg-[#38BDF8]" />
             </span>
-            <span className="font-medium">机器人原点</span>
+            <span className="font-medium">{t('web.markers.robotOrigin')}</span>
             <span className="font-mono text-[10px] text-[#7FA6C7]">base_link</span>
             <span
               className={`relative w-7 h-3.5 rounded-full transition-colors ${
@@ -207,7 +209,7 @@ export function Oscilloscope3dMarkerTab({
               className="h-[26px] px-2.5 rounded-[4px] bg-[#12374C] hover:bg-[#194A66] border border-[#00D4FF]/55 text-[11px] font-medium text-[#BFF3FF] inline-flex items-center gap-1 cursor-pointer transition-colors"
             >
               <CheckSquare className="w-3 h-3" />
-              <span>全选</span>
+              <span>{t('web.markers.selectAll')}</span>
             </button>
             <button
               type="button"
@@ -216,7 +218,7 @@ export function Oscilloscope3dMarkerTab({
               className="h-[26px] px-2.5 rounded-[4px] bg-[#16273A] hover:bg-[#1F354D] border border-[#304D6B] text-[11px] font-medium text-[#C5D8EC] inline-flex items-center gap-1 cursor-pointer transition-colors"
             >
               <RotateCcw className="w-3 h-3" />
-              <span>清空</span>
+              <span>{t('web.common.clear')}</span>
             </button>
           </div>
         </div>
@@ -237,7 +239,7 @@ export function Oscilloscope3dMarkerTab({
                 <div className="flex items-center gap-1.5 min-w-0">
                   {renderCategoryIcon(section.icon)}
                   <span className="text-[11.5px] font-semibold text-[#E2EFFC] truncate">
-                    {section.title}
+                    {t(section.titleKey)}
                   </span>
                 </div>
                 <span className="font-mono text-[10px] text-[#7595B3] tabular-nums sm-tabular">

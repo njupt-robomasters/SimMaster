@@ -43,6 +43,7 @@ export interface Formation3v3SlotPose {
 export interface FormationSlotMeta {
   key: FormationSlotKey;
   labelZh: string;
+  labelEn: string;
   row: 'front' | 'rear';
   side: 'left' | 'right';
 }
@@ -50,7 +51,9 @@ export interface FormationSlotMeta {
 export interface Formation3v3SlotMeta {
   key: Formation3v3SlotKey;
   labelZh: string;
+  labelEn: string;
   positionZh: string;
+  positionEn: string;
 }
 
 /** 2x2 tactical grid order: top row (左前 / 右前), bottom row (左后 / 右后). */
@@ -62,10 +65,10 @@ export const FORMATION_SLOT_KEYS: readonly FormationSlotKey[] = [
 ] as const;
 
 export const FORMATION_SLOT_META: Readonly<Record<FormationSlotKey, FormationSlotMeta>> = {
-  frontLeft: { key: 'frontLeft', labelZh: '左前', row: 'front', side: 'left' },
-  frontRight: { key: 'frontRight', labelZh: '右前', row: 'front', side: 'right' },
-  rearLeft: { key: 'rearLeft', labelZh: '左后', row: 'rear', side: 'left' },
-  rearRight: { key: 'rearRight', labelZh: '右后', row: 'rear', side: 'right' },
+  frontLeft: { key: 'frontLeft', labelZh: '左前', labelEn: 'Front Left', row: 'front', side: 'left' },
+  frontRight: { key: 'frontRight', labelZh: '右前', labelEn: 'Front Right', row: 'front', side: 'right' },
+  rearLeft: { key: 'rearLeft', labelZh: '左后', labelEn: 'Rear Left', row: 'rear', side: 'left' },
+  rearRight: { key: 'rearRight', labelZh: '右后', labelEn: 'Rear Right', row: 'rear', side: 'right' },
 };
 
 /** 3V3 1x3 horizontal row order along the start-zone long edge: 左 / 中 / 右. */
@@ -76,9 +79,9 @@ export const FORMATION_3V3_SLOT_KEYS: readonly Formation3v3SlotKey[] = [
 ] as const;
 
 export const FORMATION_3V3_SLOT_META: Readonly<Record<Formation3v3SlotKey, Formation3v3SlotMeta>> = {
-  left: { key: 'left', labelZh: '左', positionZh: '左侧' },
-  center: { key: 'center', labelZh: '中', positionZh: '中间' },
-  right: { key: 'right', labelZh: '右', positionZh: '右侧' },
+  left: { key: 'left', labelZh: '左', labelEn: 'Left', positionZh: '左侧', positionEn: 'Left' },
+  center: { key: 'center', labelZh: '中', labelEn: 'Center', positionZh: '中间', positionEn: 'Center' },
+  right: { key: 'right', labelZh: '右', labelEn: 'Right', positionZh: '右侧', positionEn: 'Right' },
 };
 
 /** Official 4-slot default starting formation for Red team (7V7 / LAB): 左前=7(哨兵), 左后=1(重装), 右前=3(步兵), 右后=4(步兵). */
@@ -186,8 +189,15 @@ export function createDefaultMatchFormations(): MatchStartingFormations {
   return { red: createDefaultTeamFormation('red'), blue: createDefaultTeamFormation('blue') };
 }
 
-export function formatFormationRobotLabel(robotId: number): string {
+export function formatFormationRobotLabel(robotId: number, language?: 'zh-CN' | 'en-US'): string {
   const num = robotId % 100;
+  if (language === 'en-US') {
+    if (num === 1) return '#1 Heavy';
+    if (num === 3) return '#3 Infantry';
+    if (num === 4) return '#4 Infantry';
+    if (num === 7) return '#7 Sentry';
+    return `#${num} Robot`;
+  }
   if (num === 1) return '1 号重装';
   if (num === 3) return '3 号步兵';
   if (num === 4) return '4 号步兵';

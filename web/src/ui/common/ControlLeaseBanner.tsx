@@ -13,7 +13,6 @@ export interface ControlLeaseBannerProps {
 
 export function ControlLeaseBanner({ className = '' }: ControlLeaseBannerProps) {
   const { t, language } = useI18n();
-  const isEn = language === 'en-US';
   const handheld = useMobileArena();
   const screen = useAppStore((s) => s.screen);
   const capabilities = useAppStore((s) => s.capabilities);
@@ -32,29 +31,21 @@ export function ControlLeaseBanner({ className = '' }: ControlLeaseBannerProps) 
   const rawOwner = lease.activeControllerLabel?.trim() || lease.activeControllerClientId?.trim() || '';
   const ownerLabel =
     !rawOwner || /^unknown$/i.test(rawOwner)
-      ? isEn
-        ? 'Other Client'
-        : '其他客户端'
+      ? t('web.lease.otherClient')
       : rawOwner;
   const ownerKind =
     lease.activeControllerKind === 'electron'
-      ? isEn
-        ? 'Desktop App'
-        : '桌面端'
+      ? t('web.lease.desktopClient')
       : lease.activeControllerKind === 'browser'
-        ? isEn
-          ? 'Web Browser'
-          : '网页端'
-        : isEn
-          ? 'Other Client'
-          : '其他客户端';
+        ? t('web.lease.webClient')
+        : t('web.lease.otherClient');
 
   const handleTakeover = async () => {
     setTakingOver(true);
     try {
       await commands.requestControlTakeover?.();
     } catch (err) {
-      pushToast('error', localizeRuntimeError(err, '接管控制权失败，请稍后重试'));
+      pushToast('error', localizeRuntimeError(err, t('web.lease.takeoverFailed'), language));
     } finally {
       setTakingOver(false);
     }

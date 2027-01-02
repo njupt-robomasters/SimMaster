@@ -1,8 +1,9 @@
 import type { CameraImagingPreset, IspProfile, RenderQualityConfig } from '@/contracts';
+import { useI18n } from '@/i18n';
 import { useAppStore } from '@/store';
 import { TacticalNumberSlider } from '@/ui/common/TacticalNumberSlider';
 import {
-  applyImagingDetailPatch, applyImagingPreset, applyManualExposure, ISP_PROFILE_OPTIONS_COMPACT,
+  applyImagingDetailPatch, applyImagingPreset, applyManualExposure, getIspProfileOptionsCompact,
   resolveGainDb, resolveManualExposureMs,
 } from '@/ui/settings/graphicsPresetUtils';
 import { SM_THEME, TacticalToggleSwitch } from '../arenaTheme';
@@ -13,11 +14,11 @@ const MIN_CAMERA_FOV_DEG = 45;
 const MAX_CAMERA_FOV_DEG = 105;
 
 const COLOR_SLIDERS = [
-  { field: 'gamma', label: '伽玛', min: 0.65, max: 1.5, step: 0.01, precision: 2 },
-  { field: 'contrast', label: '对比度', min: 0.5, max: 1.6, step: 0.01, precision: 2 },
-  { field: 'saturation', label: '饱和度', min: 0, max: 2, step: 0.01, precision: 2 },
-  { field: 'temperature', label: '色温微调', min: -0.3, max: 0.3, step: 0.005, precision: 3 },
-  { field: 'tint', label: '色调偏移', min: -0.2, max: 0.2, step: 0.005, precision: 3 },
+  { field: 'gamma', labelKey: 'web.graphics.gamma', min: 0.65, max: 1.5, step: 0.01, precision: 2 },
+  { field: 'contrast', labelKey: 'web.graphics.contrast', min: 0.5, max: 1.6, step: 0.01, precision: 2 },
+  { field: 'saturation', labelKey: 'web.graphics.saturation', min: 0, max: 2, step: 0.01, precision: 2 },
+  { field: 'temperature', labelKey: 'web.graphics.temperature', min: -0.3, max: 0.3, step: 0.005, precision: 3 },
+  { field: 'tint', labelKey: 'web.graphics.tint', min: -0.2, max: 0.2, step: 0.005, precision: 3 },
 ] as const;
 
 function clampFov(value: number) {
@@ -34,6 +35,7 @@ function DetailTitle({ label }: { label: string }) {
 }
 
 function ImagingDetails({ renderQuality }: { renderQuality: RenderQualityConfig }) {
+  const { t } = useI18n();
   const patchRenderQuality = useAppStore((s) => s.patchRenderQuality);
   const mainImaging = renderQuality.mainImaging;
   const isHikvision = mainImaging.ispProfile === 'hikvision-low-exp';
@@ -54,9 +56,9 @@ function ImagingDetails({ renderQuality }: { renderQuality: RenderQualityConfig 
   return (
     <div className="p-2 rounded-[4px] bg-[#070C15]/85 border border-[#283C54] space-y-2" data-imaging-details-panel>
       <div className="space-y-1.5" data-camera-fov-section>
-        <DetailTitle label="镜头视角" />
+        <DetailTitle label={t('web.graphics.cameraLens')} />
         <TacticalNumberSlider
-          label="视场角 (FOV)"
+          label={t('web.graphics.fov')}
           labelClassName="w-[76px]"
           min={MIN_CAMERA_FOV_DEG}
           max={MAX_CAMERA_FOV_DEG}
@@ -69,10 +71,10 @@ function ImagingDetails({ renderQuality }: { renderQuality: RenderQualityConfig 
       </div>
 
       <div className="space-y-1.5">
-        <DetailTitle label="曝光" />
+        <DetailTitle label={t('web.graphics.exposure')} />
         {!isHikvision && (
           <TacticalToggleSwitch
-            title="自动曝光"
+            title={t('web.graphics.autoExposure')}
             compact
             checked={autoExposureOn}
             onChange={(autoExposure) => update({ autoExposure })}
@@ -80,7 +82,7 @@ function ImagingDetails({ renderQuality }: { renderQuality: RenderQualityConfig 
         )}
         {autoExposureOn ? (
           <TacticalNumberSlider
-            label="曝光补偿"
+            label={t('web.graphics.exposureComp')}
             labelClassName="w-[76px]"
             min={-3.0}
             max={3.0}
@@ -93,7 +95,7 @@ function ImagingDetails({ renderQuality }: { renderQuality: RenderQualityConfig 
         ) : (
           <>
             <TacticalNumberSlider
-              label="曝光时间"
+              label={t('web.graphics.exposureTime')}
               labelClassName="w-[76px]"
               min={0.1}
               max={30.0}
@@ -104,7 +106,7 @@ function ImagingDetails({ renderQuality }: { renderQuality: RenderQualityConfig 
               onChange={(exposureMs) => manual({ exposureMs })}
             />
             <TacticalNumberSlider
-              label="增益"
+              label={t('web.graphics.gain')}
               labelClassName="w-[76px]"
               min={0.0}
               max={24.0}
@@ -119,11 +121,12 @@ function ImagingDetails({ renderQuality }: { renderQuality: RenderQualityConfig 
       </div>
 
       <div className="space-y-1.5">
-        <DetailTitle label="色彩" />
-        {COLOR_SLIDERS.map(({ field, ...slider }) => (
+        <DetailTitle label={t('web.graphics.color')} />
+        {COLOR_SLIDERS.map(({ field, labelKey, ...slider }) => (
           <TacticalNumberSlider
             key={field}
             {...slider}
+            label={t(labelKey)}
             labelClassName="w-[76px]"
             value={mainImaging[field] ?? 0}
             onChange={(value) => update({ [field]: value })}
@@ -133,15 +136,15 @@ function ImagingDetails({ renderQuality }: { renderQuality: RenderQualityConfig 
 
       {!isHikvision && (
         <div className="space-y-1.5">
-          <DetailTitle label="灯条辉光" />
+          <DetailTitle label={t('web.graphics.ledGlow')} />
           <TacticalToggleSwitch
-            title="灯条泛光"
+            title={t('web.graphics.ledBloom')}
             compact
             checked={renderQuality.bloom}
             onChange={(bloom) => patchRenderQuality({ bloom })}
           />
           <TacticalNumberSlider
-            label="泛光强度"
+            label={t('web.graphics.bloomStrength')}
             labelClassName="w-[76px]"
             min={0.0}
             max={0.45}
@@ -152,7 +155,7 @@ function ImagingDetails({ renderQuality }: { renderQuality: RenderQualityConfig 
             onChange={(bloomStrength) => update({ bloomStrength })}
           />
           <TacticalNumberSlider
-            label="泛光阈值"
+            label={t('web.graphics.bloomThreshold')}
             labelClassName="w-[76px]"
             min={0.1}
             max={4.0}
@@ -172,6 +175,7 @@ export function ImagingSettings({ renderQuality, defaultOpen }: {
   renderQuality: RenderQualityConfig;
   defaultOpen?: boolean;
 }) {
+  const { t } = useI18n();
   const patchRenderQuality = useAppStore((s) => s.patchRenderQuality);
   return (
     <section className="space-y-1.5">
@@ -180,7 +184,7 @@ export function ImagingSettings({ renderQuality, defaultOpen }: {
         defaultOpen={defaultOpen}
         accentColor={SM_THEME.blueCyan}
         value={renderQuality.mainImaging.ispProfile}
-        options={ISP_PROFILE_OPTIONS_COMPACT}
+        options={getIspProfileOptionsCompact(t)}
         onChange={(isp) => applyImagingPreset(isp, renderQuality, patchRenderQuality)}
       >
         <ImagingDetails renderQuality={renderQuality} />

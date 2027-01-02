@@ -22,10 +22,9 @@ export function ArenaEscConfirmModal({
   onConfirm,
   onCancel,
 }: ArenaEscConfirmModalProps) {
-  const { language, t } = useI18n();
+  const { t } = useI18n();
   const handheld = useMobileArena();
-  const en = handheld && language === 'en-US';
-  const title = en ? 'Main menu' : '返回主菜单';
+  const title = t('web.arenaEsc.title');
   const showHostHandoverWarning = isHost && hasOtherMembers;
   return (
     <div
@@ -60,7 +59,7 @@ export function ArenaEscConfirmModal({
             <h2 className="text-[15px] font-bold tracking-wide text-[#F1F6FC]">{title}</h2>
           </div>
           {!handheld && <span className="px-1.5 py-0.5 rounded-[2px] border border-[#304865] bg-[#0B1321] font-mono text-[10px] text-[#8DA6C2]">
-            ESC 返回赛场
+            {t('web.arenaEsc.resumeHint')}
           </span>}
         </div>
 
@@ -72,10 +71,10 @@ export function ArenaEscConfirmModal({
           data-arena-esc-message
         >
           {showHostHandoverWarning
-            ? en ? 'Return to the main menu and transfer hosting to another member?' : '确认返回主菜单？退出后房主权限将移交其他成员。'
+            ? t('web.arenaEsc.hostHandoverPrompt')
             : isHost
-              ? en ? 'You are the last member. Close the room and return to the main menu?' : '确认返回主菜单？当前房间仅您一人，退出后将关闭房间。'
-              : en ? 'Leave the arena and return to the main menu?' : '确认离开当前赛场并返回主菜单？'}
+              ? t('web.arenaEsc.hostLastMemberPrompt')
+              : t('web.arenaEsc.leaveArenaPrompt')}
         </p>
 
         {/* Actions */}
@@ -86,7 +85,7 @@ export function ArenaEscConfirmModal({
             onClick={onCancel}
             data-arena-esc-cancel
           >
-            {handheld ? t('web.common.cancel') : '取消'}
+            {t('web.common.cancel')}
           </TacticalActionBtn>
           <TacticalActionBtn
             variant={showHostHandoverWarning ? 'amber' : 'primary'}
@@ -94,7 +93,7 @@ export function ArenaEscConfirmModal({
             onClick={onConfirm}
             data-arena-esc-confirm
           >
-            {en ? 'Leave' : '确认返回'}
+            {t('web.arenaEsc.confirmLeave')}
           </TacticalActionBtn>
         </div>
       </ArenaChamferFrame>

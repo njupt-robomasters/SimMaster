@@ -1,4 +1,5 @@
 import type { MatchSnapshot } from '@/contracts';
+import { createLanguageTranslator } from './I18nProvider';
 import {
   formatRefereeRobotLabel,
   formatSignedDelta,
@@ -30,6 +31,7 @@ export function formatRobotNotice(
   prefix: string,
 ): RefereeNoticePayload | null {
   const robotId = resolveRobotId(targetId, ctx);
+  const t = createLanguageTranslator(en ? 'en-US' : 'zh-CN');
   const label = formatRefereeRobotLabel(robotId, en);
   const snap = ctx?.snapshot;
   const pre = ctx?.preSnapshot;
@@ -54,19 +56,14 @@ export function formatRobotNotice(
       if (resolvedHp !== null) {
         return {
           kind: 'info',
-          message: en
-            ? `${prefix}${label} HP set to ${resolvedHp}`
-            : `${prefix}${label} 血量已调至 ${resolvedHp}`,
+          message: `${prefix}${t('web.refNotice.robotHpSet', label, resolvedHp)}`,
           dedupeKey: `referee:hp:${robotId}`,
         };
       }
       if (finiteVal !== null) {
-        const deltaText = formatSignedDelta(finiteVal);
         return {
           kind: 'info',
-          message: en
-            ? `${prefix}${label} HP adjusted ${deltaText}`
-            : `${prefix}${label} 血量已调整 ${deltaText}`,
+          message: `${prefix}${t('web.refNotice.robotHpAdjusted', label, formatSignedDelta(finiteVal))}`,
           dedupeKey: `referee:hp:${robotId}`,
         };
       }
@@ -78,14 +75,11 @@ export function formatRobotNotice(
       const maxHp = postRobot ? Math.round(postRobot.maxHp) : null;
       return {
         kind: 'success',
-        message:
+        message: `${prefix}${
           maxHp !== null
-            ? en
-              ? `${prefix}${label} HP restored to full (${maxHp})`
-              : `${prefix}${label} 血量已回满（${maxHp}）`
-            : en
-              ? `${prefix}${label} HP restored to full`
-              : `${prefix}${label} 血量已回满`,
+            ? t('web.refNotice.robotFullHpWithVal', label, maxHp)
+            : t('web.refNotice.robotFullHp', label)
+        }`,
         dedupeKey: `referee:hp:${robotId}`,
       };
     }
@@ -110,19 +104,14 @@ export function formatRobotNotice(
       if (resolvedMaxHp !== null) {
         return {
           kind: 'info',
-          message: en
-            ? `${prefix}${label} max HP set to ${resolvedMaxHp}`
-            : `${prefix}${label} 血量上限已调至 ${resolvedMaxHp}`,
+          message: `${prefix}${t('web.refNotice.robotMaxHpSet', label, resolvedMaxHp)}`,
           dedupeKey: `referee:max-hp:${robotId}`,
         };
       }
       if (finiteVal !== null) {
-        const deltaText = formatSignedDelta(finiteVal);
         return {
           kind: 'info',
-          message: en
-            ? `${prefix}${label} max HP adjusted ${deltaText}`
-            : `${prefix}${label} 血量上限已调整 ${deltaText}`,
+          message: `${prefix}${t('web.refNotice.robotMaxHpAdjusted', label, formatSignedDelta(finiteVal))}`,
           dedupeKey: `referee:max-hp:${robotId}`,
         };
       }
@@ -152,19 +141,14 @@ export function formatRobotNotice(
       if (resolvedWatts !== null) {
         return {
           kind: 'info',
-          message: en
-            ? `${prefix}${label} chassis power set to ${resolvedWatts} W`
-            : `${prefix}${label} 底盘功率已调至 ${resolvedWatts} W`,
+          message: `${prefix}${t('web.refNotice.robotPowerSet', label, resolvedWatts)}`,
           dedupeKey: `referee:power:${robotId}`,
         };
       }
       if (finiteVal !== null) {
-        const deltaText = formatSignedDelta(finiteVal);
         return {
           kind: 'info',
-          message: en
-            ? `${prefix}${label} chassis power adjusted ${deltaText} W`
-            : `${prefix}${label} 底盘功率已调整 ${deltaText} W`,
+          message: `${prefix}${t('web.refNotice.robotPowerAdjusted', label, formatSignedDelta(finiteVal))}`,
           dedupeKey: `referee:power:${robotId}`,
         };
       }
@@ -183,9 +167,7 @@ export function formatRobotNotice(
       if (resolvedHeatLimit === null) return null;
       return {
         kind: 'info',
-        message: en
-          ? `${prefix}${label} heat limit set to ${resolvedHeatLimit}`
-          : `${prefix}${label} 热量上限已调至 ${resolvedHeatLimit}`,
+        message: `${prefix}${t('web.refNotice.robotHeatLimitSet', label, resolvedHeatLimit)}`,
         dedupeKey: `referee:heat-limit:${robotId}`,
       };
     }
@@ -203,9 +185,7 @@ export function formatRobotNotice(
       if (resolvedCooling === null) return null;
       return {
         kind: 'info',
-        message: en
-          ? `${prefix}${label} cooling rate set to ${resolvedCooling} /s`
-          : `${prefix}${label} 冷却速率已调至 ${resolvedCooling} /s`,
+        message: `${prefix}${t('web.refNotice.robotCoolingSet', label, resolvedCooling)}`,
         dedupeKey: `referee:cooling-rate:${robotId}`,
       };
     }
@@ -223,27 +203,13 @@ export function formatRobotNotice(
       if (resolvedLevel === null) return null;
       const wasDown = Boolean(preRobot && (!preRobot.isAlive || preRobot.isRedCardEjected));
       const fullHp = postRobot ? Math.round(postRobot.maxHp) : null;
-      const hpSuffixZh =
+      const suffix =
         fullHp !== null
-          ? wasDown
-            ? `（已复活并回满血量至 ${fullHp}）`
-            : `（血量回满至 ${fullHp}）`
-          : wasDown
-            ? '（已复活并回满血量）'
-            : '（血量回满）';
-      const hpSuffixEn =
-        fullHp !== null
-          ? wasDown
-            ? ` (revived at full HP ${fullHp})`
-            : ` (HP restored to ${fullHp})`
-          : wasDown
-            ? ' (revived at full HP)'
-            : ' (HP restored to full)';
+          ? t(wasDown ? 'web.refNotice.levelRevivedHp' : 'web.refNotice.levelRestoredHp', fullHp)
+          : t(wasDown ? 'web.refNotice.levelRevived' : 'web.refNotice.levelRestored');
       return {
         kind: 'info',
-        message: en
-          ? `${prefix}${label} level set to Lv.${resolvedLevel}${hpSuffixEn}`
-          : `${prefix}${label} 等级已调至 Lv.${resolvedLevel}${hpSuffixZh}`,
+        message: `${prefix}${t('web.refNotice.robotLevelSet', label, resolvedLevel, suffix)}`,
         dedupeKey: `referee:level:${robotId}`,
       };
     }
@@ -261,13 +227,10 @@ export function formatRobotNotice(
         const deferred = isRedCardDeferred(snap ?? pre, robotId);
         return {
           kind: 'warning',
-          message: deferred
-            ? en
-              ? `${prefix}${label} reached 3 yellow cards and will be ejected at match start`
-              : `${prefix}${label} 累计 3 次黄牌，开赛时罚下`
-            : en
-              ? `${prefix}${label} reached 3 yellow cards and was ejected by red card`
-              : `${prefix}${label} 累计 3 次黄牌，已红牌罚下`,
+          message: `${prefix}${t(
+            deferred ? 'web.refNotice.yellowEscalatedDeferred' : 'web.refNotice.yellowEscalatedEjected',
+            label,
+          )}`,
           dedupeKey: `referee:card:${robotId}`,
         };
       }
@@ -279,14 +242,11 @@ export function formatRobotNotice(
             : null;
       return {
         kind: 'warning',
-        message:
+        message: `${prefix}${
           cardCount !== null
-            ? en
-              ? `${prefix}${label} issued yellow card (#${cardCount})`
-              : `${prefix}${label} 已判罚黄牌（第 ${cardCount} 次）`
-            : en
-              ? `${prefix}${label} issued yellow card`
-              : `${prefix}${label} 已判罚黄牌`,
+            ? t('web.refNotice.yellowCardCount', label, cardCount)
+            : t('web.refNotice.yellowCard', label)
+        }`,
         dedupeKey: `referee:card:${robotId}`,
       };
     }
@@ -295,11 +255,10 @@ export function formatRobotNotice(
       const deferred = isRedCardDeferred(snap ?? pre, robotId);
       return {
         kind: 'warning',
-        message: deferred
-          ? en
-            ? `${prefix}${label} received a red card and will be ejected at match start`
-            : `${prefix}${label} 已判红牌，开赛时罚下`
-          : en ? `${prefix}${label} ejected by red card` : `${prefix}${label} 已红牌罚下`,
+        message: `${prefix}${t(
+          deferred ? 'web.refNotice.redCardDeferred' : 'web.refNotice.redCardEjected',
+          label,
+        )}`,
         dedupeKey: `referee:card:${robotId}`,
       };
     }
@@ -307,7 +266,7 @@ export function formatRobotNotice(
     case 'revive': {
       return {
         kind: 'success',
-        message: en ? `${prefix}Revived ${label}` : `${prefix}已复活 ${label}`,
+        message: `${prefix}${t('web.refNotice.revived', label)}`,
         dedupeKey: `referee:revive:${robotId}`,
       };
     }
@@ -315,7 +274,7 @@ export function formatRobotNotice(
     case 'reset-robot': {
       return {
         kind: 'info',
-        message: en ? `${prefix}Reset ${label}` : `${prefix}已重置 ${label}`,
+        message: `${prefix}${t('web.refNotice.resetRobot', label)}`,
         dedupeKey: `referee:reset:${robotId}`,
       };
     }
@@ -323,7 +282,7 @@ export function formatRobotNotice(
     case 'force-login-robot': {
       return {
         kind: 'success',
-        message: en ? `${prefix}Force-logged in ${label}` : `${prefix}已强制上线 ${label}`,
+        message: `${prefix}${t('web.refNotice.forceLogin', label)}`,
         dedupeKey: `referee:login:${robotId}`,
       };
     }
@@ -331,7 +290,7 @@ export function formatRobotNotice(
     case 'teleport-spawn': {
       return {
         kind: 'info',
-        message: en ? `${prefix}Returned ${label} to spawn` : `${prefix}${label} 已回出生点`,
+        message: `${prefix}${t('web.refNotice.teleportSpawn', label)}`,
         dedupeKey: `referee:spawn:${robotId}`,
       };
     }
@@ -339,9 +298,7 @@ export function formatRobotNotice(
     case 'overpower': {
       return {
         kind: 'warning',
-        message: en
-          ? `${prefix}Triggered chassis overpower on ${label}`
-          : `${prefix}${label} 已触发底盘超功率`,
+        message: `${prefix}${t('web.refNotice.overpower', label)}`,
         dedupeKey: `referee:overpower:${robotId}`,
       };
     }
@@ -350,14 +307,11 @@ export function formatRobotNotice(
       const dmg = finiteVal !== null ? Math.max(0, Math.round(finiteVal)) : null;
       return {
         kind: 'warning',
-        message:
+        message: `${prefix}${
           dmg !== null
-            ? en
-              ? `${prefix}Dealt ${dmg} damage to ${label}`
-              : `${prefix}已对 ${label} 施加 ${dmg} 点伤害`
-            : en
-              ? `${prefix}Dealt test damage to ${label}`
-              : `${prefix}已对 ${label} 施加测试伤害`,
+            ? t('web.refNotice.damageVal', label, dmg)
+            : t('web.refNotice.damageTest', label)
+        }`,
         dedupeKey: `referee:hp:${robotId}`,
       };
     }

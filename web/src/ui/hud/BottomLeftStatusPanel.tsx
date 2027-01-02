@@ -1,5 +1,6 @@
 import React from 'react';
 import { isFullCustomPerformanceOverride, type MatchRobotSnapshot, type MatchSnapshot } from '@/contracts';
+import { useI18n } from '@/i18n';
 import type { WebMatchSnapshot } from '@/sim/sessionFrameAssembler';
 import type { HudNoticeEntry, HudTelemetryLinks, MouseInputDisplayState } from './hudTypes';
 import {
@@ -136,18 +137,19 @@ export const BottomLeftStatusPanel = React.memo(function BottomLeftStatusPanel({
   outOfCombatSeconds = 0, bufferEnergyJ, superCapCapacityJ, superCapEnabled, powerLimitEnabled,
   moduleLinks, hudScale = 1,
 }: BottomLeftStatusPanelProps) {
+  const { t, language } = useI18n();
   if (isSpectator || !robot) return null;
   const {
     factionHex, factionGlow, hpMax, hpVal, hpRatio, statusMeta, isInCombat, isCustomOverride,
     showLevel, showExperience, expInfo, heavy,
-  } = robotStatusDisplay(robot, snapshot, outOfCombatSeconds);
+  } = robotStatusDisplay(robot, snapshot, outOfCombatSeconds, language);
   // Hide unadapted heavy ore assembly level & launcher installation status text.
   const levelLabel = showLevel && !heavy ? expInfo.label : undefined;
   const energy = chassisEnergyDisplay(robot, snapshot, {
     bufferEnergyJ, superCapCapacityJ, superCapEnabled, powerLimitEnabled,
   });
-  const buffItems = formatOfficialBuffItems(robot);
-  const moduleItems = computeModuleStatus11(robot, snapshot, moduleLinks);
+  const buffItems = formatOfficialBuffItems(robot, language);
+  const moduleItems = computeModuleStatus11(robot, snapshot, moduleLinks, language);
 
   return (
     <>
@@ -170,8 +172,8 @@ export const BottomLeftStatusPanel = React.memo(function BottomLeftStatusPanel({
         data-bottom-left-status-panel
       >
         <div className="flex flex-col gap-[6px]">
-          <OfficialBattleLogBox tab="系统" entries={notices} testAttr="data-sys-ticker" bodyHeight={106} requireClockPrefix />
-          <OfficialBattleLogBox tab="机器人" entries={robotNotices} testAttr="data-bot-ticker" bodyHeight={78} neutralOnly />
+          <OfficialBattleLogBox tab={t('web.hud.logTabSys')} entries={notices} testAttr="data-sys-ticker" bodyHeight={106} requireClockPrefix />
+          <OfficialBattleLogBox tab={t('web.hud.logTabBot')} entries={robotNotices} testAttr="data-bot-ticker" bodyHeight={78} neutralOnly />
         </div>
 
         <div className="flex w-[660px] flex-col gap-[10px]" data-my-robot-panel>
@@ -190,14 +192,14 @@ export const BottomLeftStatusPanel = React.memo(function BottomLeftStatusPanel({
             </div>
 
             <div className="absolute left-[-3px] top-[14px] z-[3]">
-              <OfficialMyRobotBadgeSvg unitNumber={String(getRobotNumber(robot.robotId))} roleLabel={getRobotRoleLabel(robot.robotId)} factionColor={factionHex} expRatio={expInfo.ratio} level={robot.level} showLevel={showLevel} showExperience={showExperience} hideLevelBadge={isCustomOverride} />
+              <OfficialMyRobotBadgeSvg unitNumber={String(getRobotNumber(robot.robotId))} roleLabel={getRobotRoleLabel(robot.robotId, language)} factionColor={factionHex} expRatio={expInfo.ratio} level={robot.level} showLevel={showLevel} showExperience={showExperience} hideLevelBadge={isCustomOverride} />
             </div>
 
             {robot.yellowCards > 0 && (
               <div
                 className="pointer-events-none absolute left-[-4px] top-[101px] z-[4] flex items-center gap-[3px]"
                 data-portrait-yellow-card-badge
-                aria-label={`黄牌 ${robot.yellowCards} 张`}
+                aria-label={t('web.hud.yellowCardsAria', robot.yellowCards)}
               >
                 <svg
                   width="15"

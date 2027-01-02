@@ -1,4 +1,5 @@
 import React, { useId } from 'react';
+import { useI18n } from '@/i18n';
 import { plateMenuHandler, scoreRegion } from './plates/plateInput';
 
 export * from './plates/StructureBars';
@@ -59,6 +60,7 @@ export const OfficialScoreboardPlateSvg = React.memo(function OfficialScoreboard
   canEdit,
   onRightClickRegion,
 }: OfficialScoreboardPlateSvgProps) {
+  const { t } = useI18n();
   const uid = useId();
   const topMetalId = `${uid}-sb-top-metal`;
   const darkBezelId = `${uid}-sb-dark-bezel`;
@@ -72,7 +74,7 @@ export const OfficialScoreboardPlateSvg = React.memo(function OfficialScoreboard
       className={`pointer-events-auto relative z-10 block shrink-0 ${canEdit ? 'cursor-pointer' : ''}`}
       onContextMenu={handleContextMenu}
       data-scoreboard-plate="true"
-      aria-label={`比分 ${redScore} 比 ${blueScore} · ${clockText}`}
+      aria-label={t('web.scoreboard.scoreAria', redScore, blueScore, clockText)}
     >
       <defs>
         <linearGradient id={topMetalId} x1="0" y1="0" x2="0" y2="1">

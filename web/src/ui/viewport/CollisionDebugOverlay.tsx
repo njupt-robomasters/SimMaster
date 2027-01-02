@@ -1,4 +1,5 @@
 import { lazy, Suspense, useSyncExternalStore } from 'react';
+import { useI18n } from '@/i18n';
 import { useAppStore } from '@/store';
 
 const CollisionCanvas = lazy(() => import('./CollisionCanvas'));
@@ -11,6 +12,7 @@ function subscribe(listener: () => void) {
 const getEnabled = () => enabled;
 
 export function CollisionDebugSwitch() {
+  const { t } = useI18n();
   const active = useSyncExternalStore(subscribe, getEnabled, getEnabled);
   const allowed = useAppStore(s => !s.currentRoom || s.lobbyRules.allowDebugMode);
   if (!allowed) return null;
@@ -21,8 +23,8 @@ export function CollisionDebugSwitch() {
         enabled = !enabled;
         listeners.forEach(listener => listener());
       }}>
-      碰撞体透视
-      <span className={active ? 'text-[#00D4FF]' : 'text-[#708399]'}>{active ? '开' : '关'}</span>
+      {t('web.markers.collisionWireframe')}
+      <span className={active ? 'text-[#00D4FF]' : 'text-[#708399]'}>{active ? t('web.common.on') : t('web.common.off')}</span>
     </button>
   );
 }

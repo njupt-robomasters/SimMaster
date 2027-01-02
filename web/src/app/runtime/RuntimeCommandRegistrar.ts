@@ -1,6 +1,7 @@
 import type { AssetManager } from '@/assets';
 import { audioManager } from '@/audio';
 import type { ArenaId, CameraMode, VenueId } from '@/contracts';
+import { createLanguageTranslator } from '@/i18n';
 import { identityService } from '@/identity';
 import { logUserAction, offlineLogger } from '@/logging';
 import type { MultiplayerSessionBridge, RelayPool, UnifiedMultiplayerManager } from '@/net';
@@ -103,8 +104,9 @@ function buildIdentityAndSystemCommands(
       await deps.assets.loadManifest(true);
       const summary = await deps.assets.getCacheSummary();
       const st = useAppStore.getState();
+      const t = createLanguageTranslator(st.language);
       st.setAssetCacheSummary(summary);
-      st.pushToast('success', '已刷新资源清单', 2600, 'asset:manifest');
+      st.pushToast('success', t('web.assets.manifestRefreshed'), 2600, 'asset:manifest');
     },
 
     clearAssetCache: async () => {
@@ -112,8 +114,9 @@ function buildIdentityAndSystemCommands(
       await deps.assets.clearCache();
       const summary = await deps.assets.getCacheSummary();
       const st = useAppStore.getState();
+      const t = createLanguageTranslator(st.language);
       st.setAssetCacheSummary(summary);
-      st.pushToast('info', '已清空本地资源缓存', 2600, 'asset:cache');
+      st.pushToast('info', t('web.assets.cacheCleared'), 2600, 'asset:cache');
     },
 
     setLogLevel: (level) => {

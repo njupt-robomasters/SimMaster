@@ -1,5 +1,5 @@
 import React from 'react';
-import type { SupportedLanguage } from '@/i18n';
+import { useI18n, type SupportedLanguage } from '@/i18n';
 import type { PenaltyScreenState } from './hudTypes';
 
 export interface PenaltyScreenProps {
@@ -186,8 +186,10 @@ function OfficialCrimsonPenaltyPlaque({
  * - Red Card (`ServerKillMask`): grayscale-only FPV filter (`backdropFilter: 'grayscale(1)'`, transparent
  *   background with ZERO opaque blackout) + compact 584x144 `罚下` plaque.
  */
-export function PenaltyScreen({ penalty, language = 'zh-CN' }: PenaltyScreenProps) {
-  const en = language === 'en-US';
+export function PenaltyScreen({ penalty, language }: PenaltyScreenProps) {
+  const { language: ctxLanguage } = useI18n();
+  const activeLanguage = language ?? ctxLanguage;
+  const en = activeLanguage === 'en-US';
   if (!penalty || (penalty.kind === 'yellow' && penalty.remainingSeconds <= 0)) return null;
 
   if (penalty.kind === 'red') {
@@ -212,7 +214,7 @@ export function PenaltyScreen({ penalty, language = 'zh-CN' }: PenaltyScreenProp
     );
   }
 
-  const parts = formatYellowCardDisplayParts(penalty, language);
+  const parts = formatYellowCardDisplayParts(penalty, activeLanguage);
   const offenderTitleColor = parts.isBlueOffender ? '#38B6FF' : '#F03A30';
   const offenderTitleShadow = parts.isBlueOffender
     ? '0 0 20px rgba(56, 182, 255, 0.55)'

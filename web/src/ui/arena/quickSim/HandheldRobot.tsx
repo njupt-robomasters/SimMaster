@@ -20,8 +20,7 @@ export function HandheldRobot({
   onDirectParamsChange,
   profileIdOverride,
 }: HandheldRobotProps) {
-  const { t, language } = useI18n();
-  const en = language === 'en-US';
+  const { t } = useI18n();
   const allowDirect = useAppStore(s => s.lobbyRules.allowDirectControl);
   const allowRobotUpright = useAppStore(s => s.lobbyRules.allowRobotUpright);
   const matchSnapshot = useAppStore(s => s.matchSnapshot);
@@ -54,7 +53,7 @@ export function HandheldRobot({
       }}
     >
       <UserRound aria-hidden size={16} className="text-[#7CE6FC]" />
-      {en ? 'Seat settings' : '席位设置'}
+      {t('web.handheld.seatSettings')}
     </button>
   );
 
@@ -76,14 +75,14 @@ export function HandheldRobot({
             type="button"
             className="sm-handheld-action justify-center"
             data-handheld-touch-editor
-            aria-label={en ? 'Touch layout' : '触控布局调整'}
+            aria-label={t('web.handheld.touchLayout')}
             onClick={() => {
               onClose();
               useAppStore.getState().openOverlay('touchEditor');
             }}
           >
             <SlidersHorizontal aria-hidden size={16} className="text-[#7CE6FC]" />
-            <span>{en ? 'Touch layout' : '触控布局调整'}</span>
+            <span>{t('web.handheld.touchLayout')}</span>
           </button>
 
           {confirmUpright && canUpright ? (
@@ -93,7 +92,7 @@ export function HandheldRobot({
                 className="hh-secondary !min-w-0 !px-2 text-[12px]"
                 onClick={() => setConfirmUpright(false)}
               >
-                {en ? 'Cancel' : '取消'}
+                {t('web.common.cancel')}
               </button>
               <button
                 type="button"
@@ -101,7 +100,7 @@ export function HandheldRobot({
                 data-handheld-confirm="R"
                 onClick={triggerUpright}
               >
-                {en ? 'Confirm' : '确认扶正'}
+                {t('web.handheld.confirmSelfRight')}
               </button>
             </div>
           ) : (
@@ -113,7 +112,7 @@ export function HandheldRobot({
               onClick={() => setConfirmUpright(true)}
             >
               <RotateCcw aria-hidden size={16} className={canUpright ? 'text-[#7CE6FC]' : 'text-[#6c8094]'} />
-              <span>{en ? 'Self-right' : '一键扶正'}</span>
+              <span>{t('web.handheld.selfRight')}</span>
             </button>
           )}
         </div>

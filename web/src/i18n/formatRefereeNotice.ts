@@ -1,4 +1,5 @@
 import { MatchStage } from '@/contracts';
+import { createLanguageTranslator } from './I18nProvider';
 import { formatRobotNotice } from './formatRobotNotice';
 import {
   formatSignedDelta,
@@ -37,7 +38,7 @@ function isBlueTeamTarget(targetId?: number): boolean {
  * - `warning` (Yellow/Amber): penalties, pauses, verdicts, destructive/negative actions
  * - `error` (Red): reserved strictly for critical system errors & room disconnects (unused here)
  *
- * Returns `null` for unrecognized actions (never emits vague `"已执行裁判指令"` or raw slugs).
+ * Returns `null` for unrecognized actions (never emits vague fallbacks or raw slugs).
  */
 export function formatRefereeNotice(
   action: string,
@@ -49,7 +50,9 @@ export function formatRefereeNotice(
   if (!norm) return null;
 
   const en = isEnglish(ctx?.language);
-  const prefix = en ? 'Referee: ' : '裁判指令：';
+  const t = createLanguageTranslator(en ? 'en-US' : 'zh-CN');
+  const prefix = t('web.refNotice.prefix');
+  const teamLabel = (isBlue: boolean) => t(isBlue ? 'web.team.blue' : 'web.team.red');
   const snap = ctx?.snapshot ?? null;
   const pre = ctx?.preSnapshot ?? null;
   const finiteVal = typeof value === 'number' && Number.isFinite(value) ? value : null;
@@ -68,9 +71,7 @@ export function formatRefereeNotice(
       if (hp === null) return null;
       return {
         kind: 'info',
-        message: en
-          ? `${prefix}${isBlue ? 'Blue' : 'Red'} base HP set to ${hp}`
-          : `${prefix}${isBlue ? '蓝方' : '红方'}基地血量已调至 ${hp}`,
+        message: `${prefix}${t('web.refNotice.baseHpSet', teamLabel(isBlue), hp)}`,
         dedupeKey: `referee:base-hp:${isBlue ? 'blue' : 'red'}`,
       };
     }
@@ -87,9 +88,7 @@ export function formatRefereeNotice(
       if (hp === null) return null;
       return {
         kind: 'info',
-        message: en
-          ? `${prefix}${isBlue ? 'Blue' : 'Red'} outpost HP set to ${hp}`
-          : `${prefix}${isBlue ? '蓝方' : '红方'}前哨站血量已调至 ${hp}`,
+        message: `${prefix}${t('web.refNotice.outpostHpSet', teamLabel(isBlue), hp)}`,
         dedupeKey: `referee:outpost-hp:${isBlue ? 'blue' : 'red'}`,
       };
     }
@@ -113,19 +112,14 @@ export function formatRefereeNotice(
       if (resolvedGold !== null) {
         return {
           kind: 'info',
-          message: en
-            ? `${prefix}${isBlue ? 'Blue' : 'Red'} gold set to ${resolvedGold}`
-            : `${prefix}${isBlue ? '蓝方' : '红方'}金币已调至 ${resolvedGold}`,
+          message: `${prefix}${t('web.refNotice.goldSet', teamLabel(isBlue), resolvedGold)}`,
           dedupeKey: `referee:gold:${isBlue ? 'blue' : 'red'}`,
         };
       }
       const delta = Math.round(finiteVal ?? 200);
-      const deltaText = formatSignedDelta(delta);
       return {
         kind: 'info',
-        message: en
-          ? `${prefix}${isBlue ? 'Blue' : 'Red'} gold adjusted ${deltaText}`
-          : `${prefix}${isBlue ? '蓝方' : '红方'}金币已调整 ${deltaText}`,
+        message: `${prefix}${t('web.refNotice.goldAdjusted', teamLabel(isBlue), formatSignedDelta(delta))}`,
         dedupeKey: `referee:gold:${isBlue ? 'blue' : 'red'}`,
       };
     }
@@ -138,12 +132,9 @@ export function formatRefereeNotice(
             ? Math.max(0, Math.round(finiteVal))
             : null;
       if (resolvedSec === null) return null;
-      const clock = formatClock(resolvedSec);
       return {
         kind: 'info',
-        message: en
-          ? `${prefix}Match time remaining set to ${clock}`
-          : `${prefix}比赛剩余时间已调至 ${clock}`,
+        message: `${prefix}${t('web.refNotice.matchTimeSet', formatClock(resolvedSec))}`,
         dedupeKey: 'referee:match-time',
       };
     }
@@ -159,9 +150,7 @@ export function formatRefereeNotice(
       if (ctrl === null) return null;
       return {
         kind: 'info',
-        message: en
-          ? `${prefix}${isBlue ? 'Blue' : 'Red'} control set to ${ctrl}`
-          : `${prefix}${isBlue ? '蓝方' : '红方'}控制度已调至 ${ctrl}`,
+        message: `${prefix}${t('web.refNotice.controlSet', teamLabel(isBlue), ctrl)}`,
         dedupeKey: `referee:control:${isBlue ? 'blue' : 'red'}`,
       };
     }
@@ -177,9 +166,7 @@ export function formatRefereeNotice(
       if (score === null) return null;
       return {
         kind: 'info',
-        message: en
-          ? `${prefix}${isBlue ? 'Blue' : 'Red'} wins set to ${score}`
-          : `${prefix}${isBlue ? '蓝方' : '红方'}胜场已调至 ${score}`,
+        message: `${prefix}${t('web.refNotice.scoreSet', teamLabel(isBlue), score)}`,
         dedupeKey: `referee:score:${isBlue ? 'blue' : 'red'}`,
       };
     }
@@ -197,9 +184,7 @@ export function formatRefereeNotice(
           : Math.max(cur, 3);
       return {
         kind: 'info',
-        message: en
-          ? `${prefix}Match round set to ${cur}/${tot}`
-          : `${prefix}比赛局数已调至 第 ${cur}/${tot} 局`,
+        message: `${prefix}${t('web.refNotice.roundsSet', cur, tot)}`,
         dedupeKey: 'referee:rounds',
       };
     }
@@ -209,23 +194,19 @@ export function formatRefereeNotice(
     case 'trigger-rune-large': {
       const hasTeam = typeof targetId === 'number' && Number.isFinite(targetId) && targetId > 0;
       const isBlue = hasTeam && isBlueTeamTarget(targetId);
-      const teamZh = hasTeam ? (isBlue ? '蓝方' : '红方') : '';
-      const teamEn = hasTeam ? (isBlue ? 'Blue ' : 'Red ') : '';
-      const runeZh =
+      const runeKey =
         norm === 'trigger-rune-large'
-          ? '大能量机关'
+          ? 'web.refNotice.runeLarge'
           : norm === 'trigger-rune-small'
-            ? '小能量机关'
-            : '能量机关';
-      const runeEn =
-        norm === 'trigger-rune-large'
-          ? 'Large Power Rune'
-          : norm === 'trigger-rune-small'
-            ? 'Small Power Rune'
-            : 'Power Rune';
+            ? 'web.refNotice.runeSmall'
+            : 'web.refNotice.runeGeneric';
+      const runeLabel = t(runeKey);
+      const body = hasTeam
+        ? t('web.refNotice.runeTriggeredTeam', teamLabel(isBlue), runeLabel)
+        : t('web.refNotice.runeTriggered', runeLabel);
       return {
         kind: 'info',
-        message: en ? `${prefix}Triggered ${teamEn}${runeEn}` : `${prefix}已触发${teamZh}${runeZh}`,
+        message: `${prefix}${body}`,
         dedupeKey: 'referee:power-rune',
       };
     }
@@ -235,9 +216,10 @@ export function formatRefereeNotice(
       const enabled = (finiteVal ?? 1) > 0;
       return {
         kind: 'info',
-        message: en
-          ? `${prefix}${isBlue ? 'Blue' : 'Red'} base shield ${enabled ? 'enabled' : 'disabled'}`
-          : `${prefix}${isBlue ? '蓝方' : '红方'}基地护盾已${enabled ? '开启' : '关闭'}`,
+        message: `${prefix}${t(
+          enabled ? 'web.refNotice.baseShieldEnabled' : 'web.refNotice.baseShieldDisabled',
+          teamLabel(isBlue),
+        )}`,
         dedupeKey: `referee:base-shield:${isBlue ? 'blue' : 'red'}`,
       };
     }
@@ -246,9 +228,7 @@ export function formatRefereeNotice(
       const isBlue = isBlueTeamTarget(targetId);
       return {
         kind: 'warning',
-        message: en
-          ? `${prefix}Destroyed ${isBlue ? 'Blue' : 'Red'} outpost`
-          : `${prefix}已摧毁${isBlue ? '蓝方' : '红方'}前哨站`,
+        message: `${prefix}${t('web.refNotice.outpostDestroyed', teamLabel(isBlue))}`,
         dedupeKey: `referee:outpost-hp:${isBlue ? 'blue' : 'red'}`,
       };
     }
@@ -258,21 +238,21 @@ export function formatRefereeNotice(
     case 'start-match':
       return {
         kind: 'info',
-        message: en ? `${prefix}Entered preparation phase` : `${prefix}已进入准备阶段`,
+        message: `${prefix}${t('web.refNotice.enteredPrep')}`,
         dedupeKey: 'referee:match-stage',
       };
 
     case 'self-check':
       return {
         kind: 'info',
-        message: en ? `${prefix}Entered 15s self-check` : `${prefix}已进入 15 秒自检阶段`,
+        message: `${prefix}${t('web.refNotice.enteredSelfCheck')}`,
         dedupeKey: 'referee:match-stage',
       };
 
     case 'countdown-5s':
       return {
         kind: 'info',
-        message: en ? `${prefix}Entered 5s countdown` : `${prefix}已进入 5 秒倒计时`,
+        message: `${prefix}${t('web.refNotice.enteredCountdown')}`,
         dedupeKey: 'referee:match-stage',
       };
 
@@ -280,7 +260,7 @@ export function formatRefereeNotice(
     case 'skip-to-match':
       return {
         kind: 'success',
-        message: en ? `${prefix}Match started` : `${prefix}已直接开始比赛`,
+        message: `${prefix}${t('web.refNotice.matchStarted')}`,
         dedupeKey: 'referee:match-stage',
       };
 
@@ -288,7 +268,7 @@ export function formatRefereeNotice(
       if (snap && snap.stage !== MatchStage.Paused) return null;
       return {
         kind: 'warning',
-        message: en ? `${prefix}Match paused` : `${prefix}已暂停比赛`,
+        message: `${prefix}${t('web.refNotice.matchPaused')}`,
         dedupeKey: 'referee:match-stage',
       };
 
@@ -296,7 +276,7 @@ export function formatRefereeNotice(
       if (snap && pre && pre.stage !== MatchStage.Paused) return null;
       return {
         kind: 'success',
-        message: en ? `${prefix}Match resumed` : `${prefix}已恢复比赛`,
+        message: `${prefix}${t('web.refNotice.matchResumed')}`,
         dedupeKey: 'referee:match-stage',
       };
 
@@ -309,12 +289,12 @@ export function formatRefereeNotice(
       return isNowPaused
         ? {
             kind: 'warning',
-            message: en ? `${prefix}Match paused` : `${prefix}已暂停比赛`,
+            message: `${prefix}${t('web.refNotice.matchPaused')}`,
             dedupeKey: 'referee:match-stage',
           }
         : {
             kind: 'success',
-            message: en ? `${prefix}Match resumed` : `${prefix}已恢复比赛`,
+            message: `${prefix}${t('web.refNotice.matchResumed')}`,
             dedupeKey: 'referee:match-stage',
           };
     }
@@ -323,7 +303,7 @@ export function formatRefereeNotice(
     case 'reset-match':
       return {
         kind: 'info',
-        message: en ? `${prefix}Match reset` : `${prefix}已重置比赛`,
+        message: `${prefix}${t('web.refNotice.matchReset')}`,
         dedupeKey: 'referee:match-stage',
       };
 
@@ -333,20 +313,20 @@ export function formatRefereeNotice(
       if (finiteVal === 2) {
         return {
           kind: 'warning',
-          message: en ? `${prefix}Red ruled loss` : `${prefix}已判定红方负`,
+          message: `${prefix}${t('web.refNotice.redRuledLoss')}`,
           dedupeKey: 'referee:match-stage',
         };
       }
       if (finiteVal === 1) {
         return {
           kind: 'warning',
-          message: en ? `${prefix}Blue ruled loss` : `${prefix}已判定蓝方负`,
+          message: `${prefix}${t('web.refNotice.blueRuledLoss')}`,
           dedupeKey: 'referee:match-stage',
         };
       }
       return {
         kind: 'warning',
-        message: en ? `${prefix}Match aborted` : `${prefix}已中止比赛`,
+        message: `${prefix}${t('web.refNotice.matchAborted')}`,
         dedupeKey: 'referee:match-stage',
       };
     }
@@ -354,14 +334,14 @@ export function formatRefereeNotice(
     case 'yellow-both':
       return {
         kind: 'warning',
-        message: en ? `${prefix}Issued yellow card to both teams` : `${prefix}已向双方判罚黄牌`,
+        message: `${prefix}${t('web.refNotice.yellowBoth')}`,
         dedupeKey: 'referee:batch-penalty',
       };
 
     case 'revive-all':
       return {
         kind: 'success',
-        message: en ? `${prefix}Revived all robots` : `${prefix}已复活全部战车`,
+        message: `${prefix}${t('web.refNotice.revivedAll')}`,
         dedupeKey: 'referee:batch-penalty',
       };
 
@@ -369,9 +349,7 @@ export function formatRefereeNotice(
       const deferred = isRedCardDeferred(snap ?? pre);
       return {
         kind: 'warning',
-        message: deferred
-          ? en ? `${prefix}All robots will be ejected at match start` : `${prefix}开赛时将罚下全部战车`
-          : en ? `${prefix}Ejected all robots` : `${prefix}已罚下全部战车`,
+        message: `${prefix}${t(deferred ? 'web.refNotice.ejectAllDeferred' : 'web.refNotice.ejectedAll')}`,
         dedupeKey: 'referee:batch-penalty',
       };
     }

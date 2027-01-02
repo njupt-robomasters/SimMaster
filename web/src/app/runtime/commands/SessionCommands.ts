@@ -34,9 +34,10 @@ export function buildSessionCommands(
       const nextId = isSpec ? 0 : robotId;
       const cameraMode: CameraMode = isSpec ? 3 : 1;
       const controlSource = source ?? state.controlSource;
+      const t = createLanguageTranslator(state.language);
       if (!isSpec && !isRobotSeatAvailableInArena(inRoom ? room.arenaId : state.arenaId, robotId,
         inRoom ? room.rules : state.lobbyRules)) {
-        state.pushToast('warning', '该席位暂未开放');
+        state.pushToast('warning', t('web.roomToast.seatNotOpen'));
         return;
       }
       const sameSeat = !isSpec && state.selectedTeam !== 'spectator' && state.selectedRobotId === robotId;
@@ -44,30 +45,33 @@ export function buildSessionCommands(
       const roomProfile = inRoom ? deps.multiplayer.getSeatProfile(nextId) : undefined;
       const profileId = changingVehicle ? vehicle : roomProfile ?? deps.session.getSeatProfile(nextId);
       if (!isSpec && !deps.session.hasVehicle(profileId)) {
-        state.pushToast('warning', '请先导入该席位的战车包');
+        state.pushToast('warning', t('web.roomToast.importRobotFirst'));
         return;
       }
       if (inRoom) {
         if (!isSpec && !room.seatEligibility.canJoinCombatSeat) {
-          state.pushToast('warning', room.seatEligibility.guidanceMessage ??
-            '该房间已关闭游戏直控，仅允许通过桌面端运行单片机控制参战', 3600, 'seat:direct-disabled');
+          state.pushToast(
+            'warning',
+            room.seatEligibility.guidanceMessage ?? t('web.roomToast.directControlDisabledDetail'),
+            3600,
+            'seat:direct-disabled',
+          );
           return;
         }
         if (!isSpec && !room.rules.allowDirectControl &&
             !supportsRobotMcu(state.robotCatalog.find(robot => robot.profileId === profileId))) {
-          const t = createLanguageTranslator(state.language);
           state.pushToast('warning', t('globalTopChrome.DirectControlDisabled'), 3600, 'seat:direct-disabled');
           return;
         }
         if (changingVehicle) {
           if (!deps.multiplayer.selectVehicle(profileId, nextId)) {
-            state.pushToast('warning', '未能切换战车，请检查房间连接');
+            state.pushToast('warning', t('web.roomToast.vehicleSwitchFailed'));
             return;
           }
         } else {
           const result = deps.multiplayer.selectSeat(nextId, isSpec ? 1 : 0, profileId);
           if (!result.ok) {
-            state.pushToast('warning', formatSeatRejectReasonZh(result.reason));
+            state.pushToast('warning', formatSeatRejectReasonZh(result.reason, state.language));
             return;
           }
         }

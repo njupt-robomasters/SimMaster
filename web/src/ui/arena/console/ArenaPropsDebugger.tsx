@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useI18n } from '@/i18n';
 import type { ArenaPropCommand } from '@/sim';
 import { TacticalNumberSlider } from '@/ui/common/TacticalNumberSlider';
 import {
@@ -6,10 +7,10 @@ import {
   SM_THEME,
 } from '../arenaTheme';
 import {
-  CORE_POSE_SLIDER_DEFS,
-  CORE_SLIDER_DEFS,
-  PROP_TABS,
   cycleRuneBladeState,
+  getCorePoseSliderDefs,
+  getCoreSliderDefs,
+  getPropTabs,
   runeBladesToMasks,
   type PropTabId,
   type PropTeamSide,
@@ -32,16 +33,6 @@ export interface ArenaPropsDebuggerProps {
   onResetAllProps: () => void;
 }
 
-const SPIN_OPTIONS: ReadonlyArray<{ value: SpinDirMode; label: string }> = [
-  { value: 'stop', label: '停转' },
-  { value: 'ccw', label: '逆时针' },
-  { value: 'cw', label: '顺时针' },
-];
-
-/**
- * 1:1 Native SimMaster five-prop arena debugger covering:
- * Outpost, Base, Power Rune, 6-DOF IK + 9-joint Tech Core, and Dart Station.
- */
 export const ArenaPropsDebugger = React.memo(function ArenaPropsDebugger({
   propsState,
   onSelectPropTab,
@@ -51,8 +42,18 @@ export const ArenaPropsDebugger = React.memo(function ArenaPropsDebugger({
   onResetActiveProp,
   onResetAllProps,
 }: ArenaPropsDebuggerProps) {
+  const { t } = useI18n();
   const [coreDetailsOpen, setCoreDetailsOpen] = useState(false);
   const [coreRawJointsOpen, setCoreRawJointsOpen] = useState(false);
+
+  const spinOptions: ReadonlyArray<{ value: SpinDirMode; label: string }> = [
+    { value: 'stop', label: t('web.props.spinStop') },
+    { value: 'ccw', label: t('web.props.spinCcw') },
+    { value: 'cw', label: t('web.props.spinCw') },
+  ];
+  const propTabs = getPropTabs(t);
+  const corePoseSliderDefs = getCorePoseSliderDefs(t);
+  const coreSliderDefs = getCoreSliderDefs(t);
 
   const teamSide = propsState.team;
   const activeOutpost = propsState.outpost[teamSide];
@@ -64,23 +65,23 @@ export const ArenaPropsDebugger = React.memo(function ArenaPropsDebugger({
     teamSide === 'red' ? propsState.station.redDoorPct : propsState.station.blueDoorPct;
 
   const energyStepLabel = activeEnergyDemo.awaitingResetStep
-    ? '复位 (5/5)'
+    ? t('web.props.stepReset')
     : activeEnergyDemo.inStepMode
-      ? `下一步 (${activeEnergyDemo.stepCurrent}/${activeEnergyDemo.stepTotal})`
-      : '单步交互';
+      ? t('web.props.stepNext', activeEnergyDemo.stepCurrent, activeEnergyDemo.stepTotal)
+      : t('web.props.singleStep');
   const energyStepDisabled = activeEnergyDemo.locked && !activeEnergyDemo.canStep;
   const energyAutoLabel = activeEnergyDemo.inStepMode && !activeEnergyDemo.awaitingResetStep
-    ? '自动播完'
-    : '自动演示';
+    ? t('web.props.autoFinish')
+    : t('web.props.autoDemo');
   const energyAutoDisabled = activeEnergyDemo.locked && !activeEnergyDemo.inStepMode;
 
   const coreStepLabel = activeCoreMeta.inStepMode
     ? activeCoreMeta.canStep
-      ? `下一步 (${activeCoreMeta.stepCurrent}/${activeCoreMeta.stepTotal})`
-      : `执行中 (${activeCoreMeta.stepCurrent}/${activeCoreMeta.stepTotal})`
-    : '单步交互';
+      ? t('web.props.stepNext', activeCoreMeta.stepCurrent, activeCoreMeta.stepTotal)
+      : t('web.props.stepRunning', activeCoreMeta.stepCurrent, activeCoreMeta.stepTotal)
+    : t('web.props.singleStep');
   const coreStepDisabled = activeCoreMeta.locked && !(activeCoreMeta.inStepMode && activeCoreMeta.canStep);
-  const coreAutoLabel = activeCoreMeta.inStepMode ? '自动播完' : '自动演示';
+  const coreAutoLabel = activeCoreMeta.inStepMode ? t('web.props.autoFinish') : t('web.props.autoDemo');
   const coreAutoDisabled = activeCoreMeta.locked && !activeCoreMeta.inStepMode;
 
   return (
@@ -90,7 +91,7 @@ export const ArenaPropsDebugger = React.memo(function ArenaPropsDebugger({
         height={24}
         accentColor={SM_THEME.amber}
         value={propsState.activeProp}
-        options={PROP_TABS}
+        options={propTabs}
         onChange={onSelectPropTab}
       />
 
@@ -101,8 +102,8 @@ export const ArenaPropsDebugger = React.memo(function ArenaPropsDebugger({
           accentColor={teamSide === 'red' ? SM_THEME.red : SM_THEME.blue}
           value={teamSide}
           options={[
-            { value: 'red', label: '红方' },
-            { value: 'blue', label: '蓝方' },
+            { value: 'red', label: t('web.team.red') },
+            { value: 'blue', label: t('web.team.blue') },
           ]}
           onChange={onSelectTeam}
         />
@@ -112,7 +113,7 @@ export const ArenaPropsDebugger = React.memo(function ArenaPropsDebugger({
           onClick={onLocateProp}
           className="h-[23px] px-2 rounded-[3px] bg-[#1A3248] hover:bg-[#00B4D8]/28 border border-[#00B4D8] text-[11px] font-semibold text-[#7CE6FC] hover:text-white transition-colors cursor-pointer"
         >
-          定位
+          {t('web.props.locate')}
         </button>
         <button
           type="button"
@@ -120,7 +121,7 @@ export const ArenaPropsDebugger = React.memo(function ArenaPropsDebugger({
           onClick={onResetActiveProp}
           className="h-[23px] px-2 rounded-[3px] bg-[#1C2A3E] border border-[#35506F] text-[11px] text-[#DCE8F5] hover:border-[#00B4D8] hover:text-white transition-colors cursor-pointer"
         >
-          复位
+          {t('web.props.reset')}
         </button>
         <button
           type="button"
@@ -128,7 +129,7 @@ export const ArenaPropsDebugger = React.memo(function ArenaPropsDebugger({
           onClick={onResetAllProps}
           className="h-[23px] px-2 rounded-[3px] bg-[#1C2A3E] border border-[#35506F] text-[11px] text-[#DCE8F5] hover:border-[#00B4D8] hover:text-white transition-colors cursor-pointer"
         >
-          全复位
+          {t('web.props.resetAll')}
         </button>
       </div>
 
@@ -139,7 +140,7 @@ export const ArenaPropsDebugger = React.memo(function ArenaPropsDebugger({
         {propsState.activeProp === 'outpost' && (
           <div className="space-y-1.5">
             <PropRangeNumberRow
-              label="前哨血量"
+              label={t('web.props.outpostHp')}
               min={0}
               max={1000}
               step={10}
@@ -148,25 +149,25 @@ export const ArenaPropsDebugger = React.memo(function ArenaPropsDebugger({
               onCommit={(hp) => onPropCommand({ type: 'setOutpostHp', team: teamSide, hp, commit: true })}
             />
             <div className="grid grid-cols-[62px_1fr] items-center gap-1.5">
-              <span className="text-[11px] text-[#B4C6DA]">旋转模式</span>
+              <span className="text-[11px] text-[#B4C6DA]">{t('web.props.spinMode')}</span>
               <NativeSegmentedSelector<SpinDirMode>
                 height={23}
                 value={activeOutpost.spinDir}
-                options={SPIN_OPTIONS}
+                options={spinOptions}
                 onChange={(spinDir) =>
                   onPropCommand({ type: 'setOutpostSpin', team: teamSide, spinDir })
                 }
               />
             </div>
             <div className="grid grid-cols-[62px_1fr] items-center gap-1.5">
-              <span className="text-[11px] text-[#B4C6DA]">灯条阵营</span>
+              <span className="text-[11px] text-[#B4C6DA]">{t('web.props.lightTeam')}</span>
               <NativeSegmentedSelector<PropTeamSide>
                 height={23}
                 accentColor={activeOutpost.owner === 'red' ? SM_THEME.red : SM_THEME.blue}
                 value={activeOutpost.owner}
                 options={[
-                  { value: 'red', label: '红方灯条' },
-                  { value: 'blue', label: '蓝方灯条' },
+                  { value: 'red', label: t('web.props.redLight') },
+                  { value: 'blue', label: t('web.props.blueLight') },
                 ]}
                 onChange={(owner) =>
                   onPropCommand({ type: 'setOutpostOwner', team: teamSide, owner })
@@ -179,7 +180,7 @@ export const ArenaPropsDebugger = React.memo(function ArenaPropsDebugger({
         {propsState.activeProp === 'base' && (
           <div className="space-y-1.5">
             <PropRangeNumberRow
-              label="基地血量"
+              label={t('web.props.baseHp')}
               min={0}
               max={10000}
               step={100}
@@ -188,7 +189,7 @@ export const ArenaPropsDebugger = React.memo(function ArenaPropsDebugger({
               onCommit={(hp) => onPropCommand({ type: 'setBaseHp', team: teamSide, hp, commit: true })}
             />
             <PropRangeValueRow
-              label="装甲展开"
+              label={t('web.props.baseOpening')}
               min={0}
               max={100}
               step={1}
@@ -199,7 +200,7 @@ export const ArenaPropsDebugger = React.memo(function ArenaPropsDebugger({
               }
             />
             <PropRangeValueRow
-              label="底部偏移"
+              label={t('web.props.crownOffset')}
               min={-280}
               max={280}
               step={5}
@@ -215,13 +216,13 @@ export const ArenaPropsDebugger = React.memo(function ArenaPropsDebugger({
         {propsState.activeProp === 'energy' && (
           <div className="space-y-1.5">
             <div className="grid grid-cols-[62px_1fr] items-center gap-1.5">
-              <span className="text-[11px] text-[#B4C6DA]">机关规格</span>
+              <span className="text-[11px] text-[#B4C6DA]">{t('web.props.energySpec')}</span>
               <NativeSegmentedSelector<string>
                 height={23}
                 value={propsState.energy.isLarge ? 'large' : 'small'}
                 options={[
-                  { value: 'small', label: '小能量 (恒速)' },
-                  { value: 'large', label: '大能量 (变速)' },
+                  { value: 'small', label: t('web.props.smallRune') },
+                  { value: 'large', label: t('web.props.largeRune') },
                 ]}
                 onChange={(v) =>
                   onPropCommand({ type: 'setEnergySpec', team: teamSide, isLarge: v === 'large' })
@@ -230,11 +231,11 @@ export const ArenaPropsDebugger = React.memo(function ArenaPropsDebugger({
             </div>
 
             <div className="grid grid-cols-[62px_1fr] items-center gap-1.5">
-              <span className="text-[11px] text-[#B4C6DA]">旋转模式</span>
+              <span className="text-[11px] text-[#B4C6DA]">{t('web.props.spinMode')}</span>
               <NativeSegmentedSelector<SpinDirMode>
                 height={23}
                 value={propsState.energy.spinDir}
-                options={SPIN_OPTIONS}
+                options={spinOptions}
                 onChange={(spinDir) =>
                   onPropCommand({ type: 'setEnergyMotion', team: teamSide, spinDir })
                 }
@@ -304,15 +305,15 @@ export const ArenaPropsDebugger = React.memo(function ArenaPropsDebugger({
         {propsState.activeProp === 'core' && (
           <div className="space-y-1.5">
             <div className="grid grid-cols-[62px_1fr] items-center gap-1.5">
-              <span className="text-[11px] text-[#B4C6DA]">任务难度</span>
+              <span className="text-[11px] text-[#B4C6DA]">{t('web.props.difficulty')}</span>
               <NativeSegmentedSelector<1 | 2 | 3 | 4>
                 height={23}
                 value={propsState.core.difficulty}
                 options={[
-                  { value: 1, label: '1 级' },
-                  { value: 2, label: '2 级' },
-                  { value: 3, label: '3 级' },
-                  { value: 4, label: '4 级' },
+                  { value: 1, label: t('web.props.levelN', 1) },
+                  { value: 2, label: t('web.props.levelN', 2) },
+                  { value: 3, label: t('web.props.levelN', 3) },
+                  { value: 4, label: t('web.props.levelN', 4) },
                 ]}
                 onChange={(d) =>
                   onPropCommand({
@@ -368,13 +369,13 @@ export const ArenaPropsDebugger = React.memo(function ArenaPropsDebugger({
               className="w-full text-left px-2 py-1 rounded-[3px] bg-[#172436] border border-[#2F4766] text-[11px] font-semibold text-[#9EC4E6] hover:border-[#00B4D8] cursor-pointer"
             >
               {coreDetailsOpen
-                ? '▾ 收起详细参数（支持演示中实时修改）'
-                : '▸ 展开详细参数（支持演示中实时修改）'}
+                ? `▾ ${t('web.props.collapseDetails')}`
+                : `▸ ${t('web.props.expandDetails')}`}
             </button>
 
             {coreDetailsOpen && (
               <div className="space-y-1 pt-0.5">
-                {CORE_POSE_SLIDER_DEFS.map((sl) => {
+                {corePoseSliderDefs.map((sl) => {
                   const val = activeCoreMeta.pose[sl.index];
                   return (
                     <TacticalNumberSlider
@@ -400,7 +401,7 @@ export const ArenaPropsDebugger = React.memo(function ArenaPropsDebugger({
                   );
                 })}
                 <PropRangeValueRow
-                  label="目标角度"
+                  label={t('web.props.targetAngle')}
                   min={-90}
                   max={90}
                   step={5}
@@ -413,7 +414,7 @@ export const ArenaPropsDebugger = React.memo(function ArenaPropsDebugger({
                 />
                 {activeCoreMeta.residualMm > 0.5 && (
                   <div className="text-[10.5px] text-[#F4A261]">
-                    目标位姿超出可达域（IK 残差 {activeCoreMeta.residualMm.toFixed(1)} mm）
+                    {t('web.props.ikResidualWarning', activeCoreMeta.residualMm.toFixed(1))}
                   </div>
                 )}
 
@@ -422,12 +423,12 @@ export const ArenaPropsDebugger = React.memo(function ArenaPropsDebugger({
                   onClick={() => setCoreRawJointsOpen((v) => !v)}
                   className="w-full text-left px-2 py-0.5 rounded-[2px] bg-[#111A27] border border-[#24364E] text-[10.5px] text-[#8DA9C7] hover:text-white cursor-pointer"
                 >
-                  {coreRawJointsOpen ? '▾ 收起 9 轴关节直调' : '▸ 展开 9 轴关节直调'}
+                  {coreRawJointsOpen ? `▾ ${t('web.props.collapseJoints')}` : `▸ ${t('web.props.expandJoints')}`}
                 </button>
 
                 {coreRawJointsOpen && (
                   <div className="space-y-1 pt-0.5">
-                    {CORE_SLIDER_DEFS.map((sl) => (
+                    {coreSliderDefs.map((sl) => (
                       <TacticalNumberSlider
                         key={sl.key}
                         label={sl.label}
@@ -472,7 +473,7 @@ export const ArenaPropsDebugger = React.memo(function ArenaPropsDebugger({
         {propsState.activeProp === 'station' && (
           <div className="space-y-1.5">
             <PropRangeValueRow
-              label="飞镖闸门"
+              label={t('web.props.dartGate')}
               min={0}
               max={100}
               step={1}

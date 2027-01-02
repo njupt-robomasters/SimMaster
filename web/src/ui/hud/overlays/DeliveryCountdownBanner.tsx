@@ -1,8 +1,11 @@
+import { createLanguageTranslator, useI18n, type SupportedLanguage } from '@/i18n';
 import type { PendingDeliveryItem, PendingDeliveryState } from '../hudTypes';
-import type { SupportedLanguage } from '@/i18n';
 
 export interface DeliveryCountdownBannerProps {
   delivery: PendingDeliveryState;
+  compact?: boolean;
+  language?: SupportedLanguage;
+  /** Legacy prop alias kept for callers/tests passing compactLanguage directly. */
   compactLanguage?: SupportedLanguage;
   hudScale: number;
   /** When true, renders inline as a normal flex child inside ArenaHudRoot's unified under-gold stack. */
@@ -12,14 +15,21 @@ export interface DeliveryCountdownBannerProps {
 /** Remote exchange 6-second delivery countdown banner. */
 export function DeliveryCountdownBanner({
   delivery,
+  compact,
+  language,
   compactLanguage,
   hudScale,
   embeddedInStack = false,
 }: DeliveryCountdownBannerProps) {
+  const { language: ctxLanguage } = useI18n();
+  const isCompact = compact ?? Boolean(compactLanguage);
+  const resolvedLang = language ?? compactLanguage ?? ctxLanguage;
   const card = (
     <>
-      <DeliveryOrder delivery={delivery} compactLanguage={compactLanguage} />
-      {delivery.concurrent && <DeliveryOrder delivery={delivery.concurrent} compactLanguage={compactLanguage} />}
+      <DeliveryOrder delivery={delivery} compact={isCompact} language={resolvedLang} />
+      {delivery.concurrent && (
+        <DeliveryOrder delivery={delivery.concurrent} compact={isCompact} language={resolvedLang} />
+      )}
     </>
   );
   const placement = embeddedInStack ? undefined : {
@@ -39,12 +49,25 @@ export function DeliveryCountdownBanner({
   );
 }
 
-function DeliveryOrder({ delivery, compactLanguage }: { delivery: PendingDeliveryItem; compactLanguage?: SupportedLanguage }) {
+function DeliveryOrder({
+  delivery,
+  compact,
+  language,
+}: {
+  delivery: PendingDeliveryItem;
+  compact: boolean;
+  language: SupportedLanguage;
+}) {
+  const t = createLanguageTranslator(language);
   const total = Math.max(0.1, delivery.totalSeconds);
   const rem = Math.max(0, delivery.remainingSeconds);
   const pct = Math.max(0, Math.min(100, (rem / total) * 100));
   const isHp = delivery.kind === 'hp';
-  const amount = isHp ? `+${delivery.amount} HP` : `+${delivery.amount} ${compactLanguage === 'en-US' ? 'rds' : '发'}`;
+  const label = compact
+    ? (isHp ? `+${delivery.amount} HP` : t('web.delivery.compactAmmo', delivery.amount))
+    : isHp
+      ? t('web.delivery.hpCountdown', delivery.amount)
+      : t('web.delivery.ammoCountdown', delivery.amount);
 
   return (
     <div
@@ -60,9 +83,7 @@ function DeliveryOrder({ delivery, compactLanguage }: { delivery: PendingDeliver
         <div className="flex items-center gap-2">
           <span className="h-2 w-2 rounded-full bg-[#38B6FF]" />
           <span className="text-[12.8px] font-semibold text-[#EBF5FF]">
-            {compactLanguage ? amount : isHp
-              ? `远程回血 (+${delivery.amount} HP) 生效倒计时`
-              : `远程兑换 ${delivery.amount} 发弹丸生效倒计时`}
+            {label}
           </span>
         </div>
         <span className="font-mono text-[14.5px] font-black text-[#7CE0FF]">

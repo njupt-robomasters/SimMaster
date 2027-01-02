@@ -89,7 +89,14 @@ function useNickname(isEn: boolean) {
         );
       }
     } catch (err) {
-      pushToast('warning', localizeRuntimeError(err, '更新昵称失败，请稍后重试'));
+      pushToast(
+        'warning',
+        localizeRuntimeError(
+          err,
+          isEn ? 'Failed to update nickname. Please try again.' : '更新昵称失败，请稍后重试',
+          isEn ? 'en-US' : 'zh-CN',
+        ),
+      );
     } finally {
       setSavingNickname(false);
     }

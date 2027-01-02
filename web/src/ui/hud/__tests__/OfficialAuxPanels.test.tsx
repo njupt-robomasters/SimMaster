@@ -2,7 +2,7 @@
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   MatchStage,
   type MatchRobotSnapshot,
@@ -22,6 +22,11 @@ import {
   F12ShortcutsHelpModal,
 } from '../overlays/F12ShortcutsHelpModal';
 import { OfficialAuxPanelsHost } from '../overlays/OfficialAuxPanelsHost';
+
+beforeEach(() => {
+  const language = vi.spyOn(navigator, 'language', 'get').mockReturnValue('zh-CN');
+  return () => language.mockRestore();
+});
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

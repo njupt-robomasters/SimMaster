@@ -1,4 +1,5 @@
 import type { OscilloscopeSample } from '@/contracts';
+import { createLanguageTranslator, resolveLanguagePreference, type I18nContextValue, type LanguagePreference } from '@/i18n';
 import type {
   RefereeSignalDef,
   ScopeCategoryDef,
@@ -52,9 +53,55 @@ export const SCOPE_CATEGORIES: readonly ScopeCategoryDef[] = [
   { id: 'capacitor', label: '超级电容' },
 ];
 
+const SCOPE_CATEGORY_KEYS: Readonly<Record<ScopeCategoryId, string>> = {
+  referee: 'web.scope.cat.referee',
+  motor: 'web.scope.cat.motor',
+  battery: 'web.scope.cat.battery',
+  capacitor: 'web.scope.cat.capacitor',
+};
+
+export function formatScopeCategoryLabel(
+  cat: ScopeCategoryDef,
+  t: I18nContextValue['t'] = createLanguageTranslator(),
+): string {
+  return t(SCOPE_CATEGORY_KEYS[cat.id]);
+}
+
+export function formatScopePacketDisplayLabel(
+  pkt: ScopePacketDef,
+  language: LanguagePreference = 'zh-CN',
+): string {
+  if (resolveLanguagePreference(language) !== 'en-US') return pkt.displayLabel;
+  const title = pkt.enName ?? pkt.englishName ?? pkt.zhName;
+  if (pkt.packetHex) {
+    return pkt.englishName ? `${title} (${pkt.packetHex} ${pkt.englishName})` : `${title} (${pkt.packetHex})`;
+  }
+  return pkt.englishName && pkt.englishName.toLowerCase() !== title.toLowerCase()
+    ? `${title} (${pkt.englishName})`
+    : title;
+}
+
+export function formatScopePacketCadenceLabel(
+  pkt: ScopePacketDef,
+  t: I18nContextValue['t'] = createLanguageTranslator(),
+): string {
+  if (pkt.categoryId !== 'referee') return t('web.scope.cadenceRealtime');
+  if (pkt.triggered) return t('web.scope.cadenceTriggered');
+  return t('web.scope.cadencePeriodic', pkt.hz ?? 1);
+}
+
+export function formatScopeSignalLabel(
+  sig: Pick<RefereeSignalDef, 'id' | 'zhLabel' | 'enLabel' | 'fieldName'>,
+  language: LanguagePreference = 'zh-CN',
+): string {
+  if (resolveLanguagePreference(language) !== 'en-US') return sig.zhLabel;
+  return sig.enLabel ?? EN_SIGNAL_LABELS[sig.id] ?? sig.fieldName;
+}
+
 function refPacket(
   packetHex: string,
   zhName: string,
+  enName: string,
   englishName: string,
   hz: number,
   cadenceLabel: string,
@@ -65,6 +112,7 @@ function refPacket(
     categoryId: 'referee',
     packetHex,
     zhName,
+    enName,
     englishName,
     displayLabel: `${zhName} (${packetHex} ${englishName})`,
     cadenceLabel,
@@ -77,12 +125,14 @@ function groupPacket(
   id: string,
   categoryId: Exclude<ScopeCategoryId, 'referee'>,
   zhName: string,
+  enName: string,
   englishName?: string,
 ): ScopePacketDef {
   return {
     id,
     categoryId,
     zhName,
+    enName,
     englishName,
     displayLabel: englishName ? `${zhName} (${englishName})` : zhName,
     cadenceLabel: '实时遥测',
@@ -96,30 +146,141 @@ function groupPacket(
  */
 export const SCOPE_PACKETS: readonly ScopePacketDef[] = [
   // 2027 RoboMaster Referee System Packets (exact protocol order & Hz from Native RefereeLink.cs)
-  refPacket('0x0001', '比赛状态数据', 'game_status', 1, '周期 · 1 Hz'),
-  refPacket('0x0002', '比赛结果数据', 'game_result', 0, '触发报文', true),
-  refPacket('0x0003', '机器人血量数据', 'game_robot_HP', 3, '周期 · 3 Hz'),
-  refPacket('0x0101', '场地事件数据', 'event_data', 1, '周期 · 1 Hz'),
-  refPacket('0x0104', '裁判警告数据', 'referee_warning', 1, '周期 · 1 Hz'),
-  refPacket('0x0105', '飞镖发射相关数据', 'dart_info', 1, '周期 · 1 Hz'),
-  refPacket('0x0201', '机器人性能体系数据', 'robot_status', 10, '周期 · 10 Hz'),
-  refPacket('0x0202', '实时底盘缓冲能量和射击热量', 'power_heat_data', 10, '周期 · 10 Hz'),
-  refPacket('0x0203', '机器人位置数据', 'robot_pos', 1, '周期 · 1 Hz'),
-  refPacket('0x0204', '机器人增益数据', 'buff', 3, '周期 · 3 Hz'),
-  refPacket('0x0206', '伤害状态数据', 'hurt_data', 0, '触发报文', true),
-  refPacket('0x0207', '实时射击数据', 'shoot_data', 0, '触发报文', true),
-  refPacket('0x0208', '允许发弹量', 'projectile_allowance', 10, '周期 · 10 Hz'),
-  refPacket('0x0209', '机器人 RFID 模块状态', 'rfid_status', 3, '周期 · 3 Hz'),
-  refPacket('0x020B', '地面机器人位置数据', 'ground_robot_position', 1, '周期 · 1 Hz'),
-  refPacket('0x020D', '哨兵自主决策信息', 'sentry_info', 1, '周期 · 1 Hz'),
-  refPacket('0x0301', '机器人交互数据', 'robot_interaction_data', 0, '触发报文', true),
+  refPacket('0x0001', '比赛状态数据', 'Game Status', 'game_status', 1, '周期 · 1 Hz'),
+  refPacket('0x0002', '比赛结果数据', 'Game Result', 'game_result', 0, '触发报文', true),
+  refPacket('0x0003', '机器人血量数据', 'Robot HP', 'game_robot_HP', 3, '周期 · 3 Hz'),
+  refPacket('0x0101', '场地事件数据', 'Field Events', 'event_data', 1, '周期 · 1 Hz'),
+  refPacket('0x0104', '裁判警告数据', 'Referee Warning', 'referee_warning', 1, '周期 · 1 Hz'),
+  refPacket('0x0105', '飞镖发射相关数据', 'Dart Launch Info', 'dart_info', 1, '周期 · 1 Hz'),
+  refPacket('0x0201', '机器人性能体系数据', 'Robot Status', 'robot_status', 10, '周期 · 10 Hz'),
+  refPacket('0x0202', '实时底盘缓冲能量和射击热量', 'Power & Heat Data', 'power_heat_data', 10, '周期 · 10 Hz'),
+  refPacket('0x0203', '机器人位置数据', 'Robot Position', 'robot_pos', 1, '周期 · 1 Hz'),
+  refPacket('0x0204', '机器人增益数据', 'Robot Buffs', 'buff', 3, '周期 · 3 Hz'),
+  refPacket('0x0206', '伤害状态数据', 'Damage Event', 'hurt_data', 0, '触发报文', true),
+  refPacket('0x0207', '实时射击数据', 'Shoot Data', 'shoot_data', 0, '触发报文', true),
+  refPacket('0x0208', '允许发弹量', 'Projectile Allowance', 'projectile_allowance', 10, '周期 · 10 Hz'),
+  refPacket('0x0209', '机器人 RFID 模块状态', 'RFID Status', 'rfid_status', 3, '周期 · 3 Hz'),
+  refPacket('0x020B', '地面机器人位置数据', 'Ground Robot Positions', 'ground_robot_position', 1, '周期 · 1 Hz'),
+  refPacket('0x020D', '哨兵自主决策信息', 'Sentry Info', 'sentry_info', 1, '周期 · 1 Hz'),
+  refPacket('0x0301', '机器人交互数据', 'Robot Interaction', 'robot_interaction_data', 0, '触发报文', true),
 
-  groupPacket('chassis_wheels', 'motor', '底盘', 'chassis'),
-  groupPacket('gimbal_motors', 'motor', '云台', 'gimbal'),
-  groupPacket('launcher_motors', 'motor', '发射机构', 'ammo-booster'),
-  groupPacket('battery_bus', 'battery', '电池母线'),
-  groupPacket('supercap_module', 'capacitor', '超级电容'),
+  groupPacket('chassis_wheels', 'motor', '底盘', 'Chassis', 'chassis'),
+  groupPacket('gimbal_motors', 'motor', '云台', 'Gimbal', 'gimbal'),
+  groupPacket('launcher_motors', 'motor', '发射机构', 'Launcher', 'ammo-booster'),
+  groupPacket('battery_bus', 'battery', '电池母线', 'Battery Bus'),
+  groupPacket('supercap_module', 'capacitor', '超级电容', 'Supercapacitor'),
 ];
+
+const EN_SIGNAL_LABELS: Readonly<Record<string, string>> = {
+  'ref.0x0001.game_type': 'Game Type',
+  'ref.0x0001.game_progress': 'Match Stage',
+  'ref.0x0001.stage_remain_time': 'Stage Time Left',
+  'ref.0x0001.SyncTimeStamp': 'Sync Timestamp',
+  'ref.0x0002.winner': 'Winner Code',
+  'ref.0x0003.ally_1_robot_HP': 'Ally #1 Heavy HP',
+  'ref.0x0003.ally_3_robot_HP': 'Ally #3 Infantry HP',
+  'ref.0x0003.ally_4_robot_HP': 'Ally #4 Infantry HP',
+  'ref.0x0003.ally_7_robot_HP': 'Ally #7 Sentry HP',
+  'ref.0x0003.damage_difference': 'Damage Differential',
+  'ref.0x0003.outpost_R_HP': 'Red Outpost HP',
+  'ref.0x0003.outpost_B_HP': 'Blue Outpost HP',
+  'ref.0x0003.ally_base_HP': 'Ally Base HP',
+  'ref.0x0003.enemy_base_HP': 'Enemy Base HP',
+  'ref.0x0003.ally_control_degree': 'Ally Control',
+  'ref.0x0003.enemy_control_degree': 'Enemy Control',
+  'ref.0x0101.event_data': 'Field Events Word 1',
+  'ref.0x0101.event_data_2': 'Field Events Word 2',
+  'ref.0x0104.level': 'Penalty Level',
+  'ref.0x0104.offending_robot_id': 'Offending Robot ID',
+  'ref.0x0104.count': 'Offense Count',
+  'ref.0x0105.dart_remaining_time': 'Dart Countdown',
+  'ref.0x0105.dart_info': 'Dart Status Bits',
+  'ref.0x0105.last_target': 'Last Dart Target',
+  'ref.0x0105.target_hits': 'Target Hit Count',
+  'ref.0x0105.selected_target': 'Selected Target',
+  'ref.0x0201.robot_id': 'Own Robot ID',
+  'ref.0x0201.robot_level': 'Robot Level',
+  'ref.0x0201.current_HP': 'Current HP',
+  'ref.0x0201.maximum_HP': 'Max HP',
+  'ref.0x0201.shooter_barrel_cooling_value': 'Barrel Cooling Rate',
+  'ref.0x0201.shooter_barrel_heat_limit': 'Barrel Heat Limit',
+  'ref.0x0201.chassis_power_limit': 'Chassis Power Limit',
+  'ref.0x0201.bullet_speed_limit': 'Projectile Speed Limit',
+  'ref.0x0201.power_management_gimbal_output': 'Gimbal Power Rail',
+  'ref.0x0201.power_management_chassis_output': 'Chassis Power Rail',
+  'ref.0x0201.power_management_shooter_output': 'Shooter Power Rail',
+  'ref.0x0202.buffer_energy': 'Buffer Energy',
+  'ref.0x0202.shooter_17mm_barrel_heat': '17mm Barrel Heat',
+  'ref.0x0202.shooter_42mm_barrel_heat': '42mm Barrel Heat',
+  'ref.0x0203.x': 'Arena X Position',
+  'ref.0x0203.y': 'Arena Y Position',
+  'ref.0x0203.angle': 'Muzzle Heading',
+  'ref.0x0204.recovery_buff': 'Healing Buff',
+  'ref.0x0204.cooling_buff': 'Cooling Buff',
+  'ref.0x0204.defence_buff': 'Defense Buff',
+  'ref.0x0204.vulnerability_buff': 'Vulnerability Debuff',
+  'ref.0x0204.attack_buff': 'Attack Buff',
+  'ref.0x0206.armor_id': 'Hit Armor ID',
+  'ref.0x0206.HP_deduction_reason': 'Damage Reason Code',
+  'ref.0x0206.hit_sequence': 'Hit Sequence',
+  'ref.0x0206.hit_position_x': 'Hit Position X',
+  'ref.0x0206.hit_position_y': 'Hit Position Y',
+  'ref.0x0207.bullet_type': 'Projectile Type',
+  'ref.0x0207.shooter_number': 'Shooter Index',
+  'ref.0x0207.launching_frequency': 'Fire Rate',
+  'ref.0x0207.initial_speed': 'Muzzle Velocity',
+  'ref.0x0208.projectile_allowance_17mm': '17mm Allowance',
+  'ref.0x0208.projectile_allowance_42mm': '42mm Allowance',
+  'ref.0x0208.remaining_gold_coin': 'Remaining Gold',
+  'ref.0x0208.projectile_allowance_fortress': 'Fortress Reserve Ammo',
+  'ref.0x0209.rfid_status': 'RFID Status Bits 1',
+  'ref.0x0209.rfid_status_2': 'RFID Status Bits 2',
+  'ref.0x020B.heavyengineer_x': 'Ally #1 Heavy X',
+  'ref.0x020B.heavyengineer_y': 'Ally #1 Heavy Y',
+  'ref.0x020B.standard_3_x': 'Ally #3 Infantry X',
+  'ref.0x020B.standard_3_y': 'Ally #3 Infantry Y',
+  'ref.0x020B.standard_4_x': 'Ally #4 Infantry X',
+  'ref.0x020B.standard_4_y': 'Ally #4 Infantry Y',
+  'ref.0x020D.out_of_combat': 'Out of Combat',
+  'ref.0x020D.free_respawn_ready': 'Free Respawn Ready',
+  'ref.0x020D.team_ammo_quota_left': 'Team 17mm Quota Left',
+  'ref.0x020D.rune_available': 'Power Rune Available',
+  'ref.0x020D.sentry_ammo_purchased': 'Supply Ammo Purchased',
+  'ref.0x020D.remote_ammo_orders': 'Remote Ammo Orders',
+  'ref.0x020D.remote_heal_orders': 'Remote Heal Orders',
+  'ref.0x020D.buy_respawn_ready': 'Instant Respawn Ready',
+  'ref.0x020D.buy_respawn_cost': 'Instant Respawn Cost',
+  'ref.0x020D.sentry_posture': 'Current Posture',
+  'ref.0x020D.posture_enhanced': 'Posture Enhanced',
+  'ref.0x020D.attack_remaining': 'Attack Posture Left',
+  'ref.0x020D.defence_remaining': 'Defense Posture Left',
+  'ref.0x020D.movement_remaining': 'Mobility Posture Left',
+  'ref.0x020D.enhanced_attack_remaining': 'Enhanced Attack Left',
+  'ref.0x020D.enhanced_defence_remaining': 'Enhanced Defense Left',
+  'ref.0x020D.enhanced_movement_remaining': 'Enhanced Mobility Left',
+  'ref.0x0301.data_cmd_id': 'Sub-Command ID',
+  'ref.0x0301.sender_id': 'Sender ID',
+  'ref.0x0301.receiver_id': 'Receiver ID',
+  'ref.0x0301.user_data_length': 'Payload Length',
+  'motor.chassis_power': 'Chassis Power',
+  'motor.chassis_speed_mps': 'Chassis Speed',
+  'motor.wheel_left_rad_s': 'Left Wheel Speed',
+  'motor.wheel_right_rad_s': 'Right Wheel Speed',
+  'motor.wheel_left_torque_nm': 'Left Wheel Torque',
+  'motor.wheel_right_torque_nm': 'Right Wheel Torque',
+  'motor.gimbal_yaw_rad': 'Gimbal Yaw',
+  'motor.gimbal_pitch_rad': 'Gimbal Pitch',
+  'motor.feeder_rad_s': 'Feeder Speed',
+  'motor.friction_wheel_rad_s': 'Friction Wheel Speed',
+  'battery.bus_voltage_v': 'Bus Voltage',
+  'battery.bus_current_a': 'Bus Current',
+  'battery.bus_power_w': 'Bus Power',
+  'battery.voltage_drop_v': 'Internal Voltage Drop',
+  'cap.energy_pct': 'Supercap Charge',
+  'cap.energy_j': 'Supercap Energy',
+  'cap.terminal_v': 'Supercap Voltage',
+  'cap.target_power_w': 'Target Power',
+};
 
 interface SignalExtraOptions {
   quantizeRounding?: ScopeQuantizeRounding;
@@ -467,14 +628,25 @@ export function quantizeRefereeValues(
   return out;
 }
 
+const EN_UNIT_MAP: Readonly<Record<string, string>> = {
+  '次': '',
+  '发': 'rds',
+  '枚': 'G',
+};
+
 /** Formats a signal value cleanly for display in the picker and active channel manager. */
 export function formatSignalValue(
   value: number | undefined,
   signal: Pick<RefereeSignalDef, 'precision' | 'unit'> & { wireType?: ScopeWireType },
+  language: LanguagePreference = 'zh-CN',
 ): string {
   if (value === undefined || !Number.isFinite(value)) return '--';
   const decimals =
     signal.wireType && isIntegerWireType(signal.wireType) ? 0 : signal.precision;
   const num = decimals === 0 ? Math.round(value).toString() : value.toFixed(decimals);
-  return signal.unit ? `${num} ${signal.unit}` : num;
+  const resolvedUnit =
+    resolveLanguagePreference(language) === 'en-US' && Object.prototype.hasOwnProperty.call(EN_UNIT_MAP, signal.unit)
+      ? EN_UNIT_MAP[signal.unit]
+      : signal.unit;
+  return resolvedUnit ? `${num} ${resolvedUnit}` : num;
 }

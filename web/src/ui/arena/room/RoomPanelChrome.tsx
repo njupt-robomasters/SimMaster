@@ -4,9 +4,9 @@ import { X } from 'lucide-react';
 export type RoomPanelTabId = 'members' | 'settings' | 'formation';
 
 export const ROOM_PANEL_TABS: ReadonlyArray<readonly [RoomPanelTabId, string]> = [
-  ['members', '房间成员'],
-  ['settings', '房间设置'],
-  ['formation', '出生排布'],
+  ['members', 'web.roomPanel.tab.members'],
+  ['settings', 'web.roomPanel.tab.settings'],
+  ['formation', 'web.roomPanel.tab.formation'],
 ];
 
 export interface EnclosedSegmentedOption<T extends string | number> {
@@ -80,15 +80,14 @@ export interface RoomPopoverHeaderProps {
 export function RoomPopoverHeader({
   activeTab, onTabChange, onClose, settingsTitle,
 }: RoomPopoverHeaderProps) {
-  const { language } = useI18n();
-  const en = !onClose && language === 'en-US' ? { members: 'Members', settings: 'Room settings', formation: 'Formation' } : null;
+  const { t } = useI18n();
   return (
     <div className="mb-2.5 shrink-0" data-room-header-row>
       <div className="flex items-center justify-between gap-1.5">
         {settingsTitle ? (
           <h2 className="text-sm font-bold text-slate-100" data-room-tab="settings">{settingsTitle}</h2>
         ) : <div className="flex-1 grid grid-cols-3 gap-1 p-1 rounded-md border border-[#2C415C] bg-[#08101C]/95">
-          {ROOM_PANEL_TABS.map(([tabId, label]) => (
+          {ROOM_PANEL_TABS.map(([tabId, labelKey]) => (
             <button
               key={tabId} type="button" onClick={() => onTabChange(tabId)} aria-pressed={activeTab === tabId}
               data-room-tab={tabId} data-tab-active={activeTab === tabId ? 'true' : 'false'}
@@ -98,11 +97,11 @@ export function RoomPopoverHeader({
                   : 'border-[#1E3148] bg-[#101C2D]/85 text-[#B4C6DC] hover:border-[#3A5678] hover:text-white'
               }`}
             >
-              {en?.[tabId] ?? label}
+              {t(labelKey)}
             </button>
           ))}
         </div>}
-        {onClose && <button type="button" onClick={onClose} aria-label="关闭房间面板"
+        {onClose && <button type="button" onClick={onClose} aria-label={t('web.roomPanel.closePanel')}
           className="inline-flex items-center justify-center w-[28px] h-[28px] rounded-md border border-[#2C415C] bg-[#0B1422]/90 text-[#95ABC6] hover:border-[#38BDF8] hover:text-white cursor-pointer shrink-0 transition-colors">
           <X className="w-3.5 h-3.5" />
         </button>}
@@ -112,6 +111,7 @@ export function RoomPopoverHeader({
 }
 
 export function GuestConnectionBanner({ error, onRetry }: { error: string | null; onRetry: () => void }) {
+  const { t } = useI18n();
   const isError = !!error;
   return (
     <div
@@ -129,7 +129,7 @@ export function GuestConnectionBanner({ error, onRetry }: { error: string | null
             isError ? 'bg-[#E63946]' : 'bg-[#38BDF8] animate-pulse'
           }`}
         />
-        <span className="leading-snug">{error ?? '正在通过信令连接房主…'}</span>
+        <span className="leading-snug">{error ?? t('web.roomPanel.connectingHost')}</span>
       </div>
       {isError && (
         <button
@@ -138,7 +138,7 @@ export function GuestConnectionBanner({ error, onRetry }: { error: string | null
           onClick={onRetry}
           className="px-2 py-1 rounded-[4px] border border-[#38BDF8]/75 bg-[#0E253B] text-[10.2px] font-bold text-[#7CE6FC] hover:border-[#7CE6FC] hover:text-white cursor-pointer shrink-0 whitespace-nowrap"
         >
-          重试连接
+          {t('web.roomPanel.retryConnection')}
         </button>
       )}
     </div>

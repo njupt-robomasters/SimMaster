@@ -1,8 +1,9 @@
 import React, { useMemo } from 'react';
 import { Trash2, X } from 'lucide-react';
 import type { OscilloscopeSample } from '@/contracts';
+import { useI18n } from '@/i18n';
 import type { ResolvedScopeChannel } from './oscilloscopeTypes';
-import { formatSignalValue, resolveSampleSignalValue } from './refereeSignalCatalog';
+import { formatScopeSignalLabel, formatSignalValue, resolveSampleSignalValue } from './refereeSignalCatalog';
 
 export interface OscilloscopeAddedSignalsPanelProps {
   channels: readonly ResolvedScopeChannel[];
@@ -28,6 +29,7 @@ export const OscilloscopeAddedSignalsPanel = React.memo(function OscilloscopeAdd
   onRemoveChannel,
   onClearChannels,
 }: OscilloscopeAddedSignalsPanelProps) {
+  const { t, language } = useI18n();
   const activeCount = useMemo(
     () => channels.filter((ch) => ch.visible).length,
     [channels],
@@ -42,7 +44,7 @@ export const OscilloscopeAddedSignalsPanel = React.memo(function OscilloscopeAdd
     >
       <div className="flex items-center justify-between gap-2 px-2 py-1.5 bg-[#0B192A] border-b border-[#1A3046] shrink-0">
         <div className="flex items-center gap-1.5 min-w-0">
-          <span className="text-[10.8px] font-semibold text-[#DCEBF8] truncate">已添加信号</span>
+          <span className="text-[10.8px] font-semibold text-[#DCEBF8] truncate">{t('web.scope.addedSignals')}</span>
           <span
             className="px-1.5 py-0.5 rounded-[3px] bg-[#122940] font-mono text-[9.8px] text-[#7CE6FC] sm-tabular shrink-0"
             data-scope-channel-count
@@ -57,10 +59,10 @@ export const OscilloscopeAddedSignalsPanel = React.memo(function OscilloscopeAdd
           disabled={channels.length === 0}
           data-scope-clear-channels
           className="h-[20px] px-1.5 rounded-[4px] text-[10px] text-[#9BB6CE] hover:bg-[#2F1F2C] hover:text-[#FFA3B1] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer inline-flex items-center gap-1 shrink-0 transition-colors"
-          title="清空所有已添加信号"
+          title={t('web.scope.clearAllTooltip')}
         >
           <Trash2 className="w-2.5 h-2.5" />
-          <span>清空</span>
+          <span>{t('web.common.clear')}</span>
         </button>
       </div>
 
@@ -70,11 +72,12 @@ export const OscilloscopeAddedSignalsPanel = React.memo(function OscilloscopeAdd
       >
         {channels.length === 0 ? (
           <div className="h-full flex items-center justify-center px-3 py-6 text-center text-[11px] leading-relaxed text-[#6E8BA8]">
-            暂无已添加信号，请从左侧报文列表点击「+ 添加」
+            {t('web.scope.emptyAdded')}
           </div>
         ) : (
           channels.map((ch) => {
             const val = resolveSampleSignalValue(readoutSample, ch.signal);
+            const sigLabel = formatScopeSignalLabel(ch.signal, language);
             return (
               <div
                 key={ch.signalId}
@@ -93,8 +96,8 @@ export const OscilloscopeAddedSignalsPanel = React.memo(function OscilloscopeAdd
                     checked={ch.visible}
                     onChange={(e) => onToggleChannel(ch.signalId, e.target.checked)}
                     data-channel-checkbox={ch.signal.fieldName}
-                    aria-label={`显示波形 ${ch.signal.zhLabel}`}
-                    title={ch.visible ? '取消勾选以隐藏波形' : '勾选以显示波形'}
+                    aria-label={t('web.scope.toggleWaveAria', sigLabel)}
+                    title={ch.visible ? t('web.scope.hideWaveTooltip') : t('web.scope.showWaveTooltip')}
                     className="accent-[#00D4FF] shrink-0 cursor-pointer"
                   />
 
@@ -102,8 +105,8 @@ export const OscilloscopeAddedSignalsPanel = React.memo(function OscilloscopeAdd
                     type="button"
                     onClick={() => onCycleChannelColor(ch.signalId)}
                     data-channel-color-swatch={ch.signal.fieldName}
-                    aria-label={`切换 ${ch.signal.zhLabel} 波形颜色`}
-                    title="点击切换波形颜色"
+                    aria-label={t('web.scope.cycleColorAria', sigLabel)}
+                    title={t('web.scope.cycleColorTooltip')}
                     className="w-[7px] h-[16px] rounded-[2px] shrink-0 cursor-pointer ring-1 ring-white/20 hover:scale-110 transition-transform"
                     style={{ backgroundColor: ch.color }}
                   />
@@ -112,11 +115,11 @@ export const OscilloscopeAddedSignalsPanel = React.memo(function OscilloscopeAdd
                     className="min-w-0 flex-1 leading-tight cursor-pointer"
                     onClick={() => onToggleChannel(ch.signalId, !ch.visible)}
                     title={ch.signal.packetCode
-                      ? `${ch.signal.zhLabel} (${ch.signal.packetCode} · ${ch.signal.fieldName})`
-                      : ch.signal.zhLabel}
+                      ? `${sigLabel} (${ch.signal.packetCode} · ${ch.signal.fieldName})`
+                      : sigLabel}
                   >
                     <div className="text-[11px] font-medium text-[#EEF6FF] truncate">
-                      {ch.signal.zhLabel}
+                      {sigLabel}
                     </div>
                   </div>
 
@@ -126,7 +129,7 @@ export const OscilloscopeAddedSignalsPanel = React.memo(function OscilloscopeAdd
                       style={{ color: ch.visible ? ch.color : '#8AA6C2' }}
                       data-channel-value={ch.signal.fieldName}
                     >
-                      {formatSignalValue(val, ch.signal)}
+                      {formatSignalValue(val, ch.signal, language)}
                     </span>
                   )}
 
@@ -134,7 +137,7 @@ export const OscilloscopeAddedSignalsPanel = React.memo(function OscilloscopeAdd
                     type="button"
                     onClick={() => onRemoveChannel(ch.signalId)}
                     data-scope-remove={ch.signal.fieldName}
-                    aria-label={`移除通道 ${ch.signal.zhLabel}`}
+                    aria-label={t('web.scope.removeChannelAria', sigLabel)}
                     className="w-4 h-4 rounded-[3px] flex items-center justify-center text-[#7B96B2] hover:bg-[#3A2230] hover:text-[#FF9DAD] cursor-pointer shrink-0 transition-colors"
                   >
                     <X className="w-3 h-3" />
@@ -154,7 +157,7 @@ export const OscilloscopeAddedSignalsPanel = React.memo(function OscilloscopeAdd
                       style={{ color: ch.visible ? ch.color : '#8AA6C2' }}
                       data-channel-value={ch.signal.fieldName}
                     >
-                      {formatSignalValue(val, ch.signal)}
+                      {formatSignalValue(val, ch.signal, language)}
                     </span>
                   </div>
                 )}

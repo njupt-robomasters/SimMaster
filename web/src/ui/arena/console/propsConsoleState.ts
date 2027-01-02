@@ -1,4 +1,5 @@
 import type { RenderPropState } from '@/contracts';
+import { createLanguageTranslator, type I18nContextValue } from '@/i18n';
 import type { ArenaPropUiSnapshot } from '@/sim';
 
 export type PropTabId = 'outpost' | 'base' | 'energy' | 'core' | 'station';
@@ -78,6 +79,60 @@ export interface PropsConsoleState {
     dartTarget: 'outpost' | 'base-fixed' | 'base-random';
     launchCount: number;
   };
+}
+
+export const PROP_TAB_KEYS: Readonly<Record<PropTabId, string>> = {
+  outpost: 'web.props.outpost',
+  base: 'web.props.base',
+  energy: 'web.props.energy',
+  core: 'web.props.core',
+  station: 'web.props.station',
+};
+
+export function getPropTabs(t: I18nContextValue['t'] = createLanguageTranslator()): Array<{ value: PropTabId; label: string }> {
+  return (['outpost', 'base', 'energy', 'core', 'station'] as const).map((value) => ({
+    value,
+    label: t(PROP_TAB_KEYS[value]),
+  }));
+}
+
+export function getPropTabLabel(id: PropTabId, t: I18nContextValue['t'] = createLanguageTranslator()): string {
+  return t(PROP_TAB_KEYS[id]);
+}
+
+const CORE_POSE_LABEL_KEYS: Readonly<Record<0 | 1 | 2 | 3 | 4 | 5, string>> = {
+  0: 'web.props.corePose.0',
+  1: 'web.props.corePose.1',
+  2: 'web.props.corePose.2',
+  3: 'web.props.corePose.3',
+  4: 'web.props.corePose.4',
+  5: 'web.props.corePose.5',
+};
+
+const CORE_JOINT_LABEL_KEYS: Readonly<Record<keyof TechCoreJointsState, string>> = {
+  turnDeg: 'web.props.coreJoint.turnDeg',
+  shoulderDeg: 'web.props.coreJoint.shoulderDeg',
+  elbowDeg: 'web.props.coreJoint.elbowDeg',
+  wristDeg: 'web.props.coreJoint.wristDeg',
+  yawDeg: 'web.props.coreJoint.yawDeg',
+  spinDeg: 'web.props.coreJoint.spinDeg',
+  rollDeg: 'web.props.coreJoint.rollDeg',
+  liftMm: 'web.props.coreJoint.liftMm',
+  pitchDeg: 'web.props.coreJoint.pitchDeg',
+};
+
+export function getCorePoseSliderDefs(t: I18nContextValue['t'] = createLanguageTranslator()) {
+  return CORE_POSE_SLIDER_DEFS.map((sl) => ({
+    ...sl,
+    label: t(CORE_POSE_LABEL_KEYS[sl.index]),
+  }));
+}
+
+export function getCoreSliderDefs(t: I18nContextValue['t'] = createLanguageTranslator()) {
+  return CORE_SLIDER_DEFS.map((sl) => ({
+    ...sl,
+    label: t(CORE_JOINT_LABEL_KEYS[sl.key]),
+  }));
 }
 
 export const PROP_TABS: ReadonlyArray<{ value: PropTabId; label: string }> = [

@@ -69,7 +69,7 @@ function RobotVitals({ robot, snapshot }: { robot: MatchRobotSnapshot; snapshot:
   const teamColor = robot.team === 'blue' ? '#3AA7FF' : '#E64A50';
   const cut = Math.ceil(Math.max(robot.chassisCutSeconds, robot.overpowerRemainingSeconds));
   const energy = chassisEnergyDisplay(robot, snapshot, {});
-  const buffItems = formatOfficialBuffItems(robot);
+  const buffItems = formatOfficialBuffItems(robot, language);
 
   return (
     <div className="flex w-full flex-col items-center gap-1">

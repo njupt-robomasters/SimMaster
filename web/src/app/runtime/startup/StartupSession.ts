@@ -1,5 +1,6 @@
 import type { AssetManager } from '@/assets';
 import type { AssetLoadProgress } from '@/contracts';
+import { createLanguageTranslator } from '@/i18n';
 import { offlineLogger } from '@/logging';
 import { APP_VERSION, type UnifiedMultiplayerManager } from '@/net';
 import type { WebLocalSession } from '@/sim';
@@ -34,10 +35,13 @@ export class StartupSession {
   }
 
   restoreProgress(persisted: PersistedSessionState, desktop: boolean): AssetLoadProgress {
+    const lang = useAppStore.getState().language;
+    const t = createLanguageTranslator(lang);
+    const label = getArenaDisplayLabel(persisted.arenaId, lang);
     return {
       phaseLabel: desktop
-        ? `加载本地赛场 · ${getArenaDisplayLabel(persisted.arenaId)}`
-        : `校验本地缓存 · ${getArenaDisplayLabel(persisted.arenaId)}`,
+        ? t('web.loading.loadLocalArenaShort', label)
+        : t('web.loading.verifyLocalCacheArena', label),
       bundleId: arenaIdToBundle(persisted.arenaId),
       currentFile: 'manifest.json',
       downloadedBytes: 0,
@@ -70,8 +74,9 @@ export class StartupSession {
       if (buildStamp?.buildVersion === this.buildVersion) return null;
       updated = !!buildStamp;
     }
+    const t = createLanguageTranslator(useAppStore.getState().language);
     return {
-      phaseLabel: updated ? '检测到新版本，正在同步最新资源…' : '正在初始化仿真环境…',
+      phaseLabel: updated ? t('web.loading.newVersionSyncing') : t('web.loading.initializingEnv'),
       bundleId: 'core',
       currentFile: '',
       downloadedBytes: 0,

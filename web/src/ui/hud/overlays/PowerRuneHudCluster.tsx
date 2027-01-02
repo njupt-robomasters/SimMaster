@@ -1,5 +1,6 @@
 import React from 'react';
 import { canUseOperatorRune } from '@/app/runtime/PlayerEligibility';
+import { useI18n, type SupportedLanguage } from '@/i18n';
 import { useRuneHold } from './useRuneHold';
 import type { MatchRobotSnapshot, MatchSnapshot, TeamSide } from '@/contracts';
 import { MatchStage } from '@/contracts';
@@ -35,6 +36,7 @@ export function PowerRuneHudCluster({
   onSelectPracticeRune,
   hudScale,
 }: PowerRuneHudClusterProps) {
+  const { t, language } = useI18n();
   const isBlue = robot ? robot.team === 'blue' : viewerTeam === 'blue';
   const stage = isBlue ? snapshot.rune.blueStage : snapshot.rune.redStage;
   const remainingSec = isBlue ? snapshot.rune.blueRemainingSec : snapshot.rune.redRemainingSec;
@@ -70,17 +72,19 @@ export function PowerRuneHudCluster({
   );
 
   const remSecInt = Math.ceil(Math.max(0, remainingSec));
-  const largeActivatedSuffix = isLarge ? ` 已激活(${activatedCount})` : '';
+  const largeActivatedSuffix = isLarge ? t('web.rune.activatedSuffix', activatedCount) : '';
   const caption =
     stage === 0
-      ? `长按开启${isLarge ? '大' : '小'}能量机关(${opportunities})${largeActivatedSuffix}`
+      ? (isLarge
+          ? t('web.rune.holdOpenLarge', opportunities, largeActivatedSuffix)
+          : t('web.rune.holdOpenSmall', opportunities, largeActivatedSuffix))
       : largeRuneDetails?.noTimeout
-        ? `已开启(无超时)${largeActivatedSuffix}`
+        ? t('web.rune.openedNoTimeout', largeActivatedSuffix)
         : stage === 1
-          ? `已开启,${remSecInt}s后结束${largeActivatedSuffix}`
+          ? t('web.rune.openedEndsIn', remSecInt, largeActivatedSuffix)
           : isLarge
-            ? `已激活(${Math.max(1, activatedCount)}),${remSecInt}s后结束`
-            : `已激活,${remSecInt}s后结束`;
+            ? t('web.rune.activatedLargeEndsIn', Math.max(1, activatedCount), remSecInt)
+            : t('web.rune.activatedSmallEndsIn', remSecInt);
 
   const pressing = progress > 0.01;
   const teamStroke = isBlue ? '#68BFFF' : '#FF7680';
@@ -126,7 +130,7 @@ export function PowerRuneHudCluster({
               : undefined,
             backdropFilter: 'blur(4px)',
           }}
-          aria-label={`长按 ${key} 触发能量机关`}
+          aria-label={t('web.rune.holdTriggerAria', key)}
         >
           {pressing && progress < 1 && (
             <div
@@ -183,7 +187,7 @@ export function PowerRuneHudCluster({
                 color: !isLarge ? '#F2F6FA' : '#8FA0B2',
               }}
             >
-              小符
+              {t('web.rune.smallShort')}
             </button>
             <button
               type="button"
@@ -197,7 +201,7 @@ export function PowerRuneHudCluster({
                 color: isLarge ? '#F2F6FA' : '#8FA0B2',
               }}
             >
-              大符
+              {t('web.rune.largeShort')}
             </button>
           </div>
         </div>
@@ -206,6 +210,7 @@ export function PowerRuneHudCluster({
       {showLargeTable && (
         <LargeRuneScoreTable
           teamStroke={teamStroke}
+          language={language}
           rings={largeRuneDetails?.rings ?? []}
           groups={largeRuneDetails?.groups ?? 0}
           minimumRing={largeRuneDetails?.minimumRing ?? 1}
@@ -218,9 +223,10 @@ export function PowerRuneHudCluster({
 
 // Referee snapshots copy the ten ring scores on each display tick.
 const LargeRuneScoreTable = React.memo(function LargeRuneScoreTable({
-  teamStroke, rings, groups, minimumRing, blanking,
-}: Pick<LargeRuneScoreState, 'rings' | 'groups' | 'minimumRing' | 'blanking'> & { teamStroke: string }) {
-  const stats = computeLargeRuneTableStats(rings, groups, minimumRing, blanking);
+  teamStroke, language, rings, groups, minimumRing, blanking,
+}: Pick<LargeRuneScoreState, 'rings' | 'groups' | 'minimumRing' | 'blanking'> & { teamStroke: string; language: SupportedLanguage }) {
+  const { t } = useI18n();
+  const stats = computeLargeRuneTableStats(rings, groups, minimumRing, blanking, language);
   return (
     <div
       className="pointer-events-none relative w-[280px] overflow-hidden"
@@ -247,7 +253,7 @@ const LargeRuneScoreTable = React.memo(function LargeRuneScoreTable({
         </svg>
         <div className="ml-[12px] flex flex-1 flex-col gap-[3px]">
           <div className="flex items-baseline justify-between">
-            <span className="text-[12.5px] font-medium text-[#C8D4E2]">平均环数</span>
+            <span className="text-[12.5px] font-medium text-[#C8D4E2]">{t('web.rune.avgRing')}</span>
             <span
               className="text-[15.5px] font-bold text-[#FFE07A]"
               style={{
@@ -259,7 +265,7 @@ const LargeRuneScoreTable = React.memo(function LargeRuneScoreTable({
             </span>
           </div>
           <div className="flex items-baseline justify-between">
-            <span className="text-[12.5px] font-medium text-[#C8D4E2]">总臂数</span>
+            <span className="text-[12.5px] font-medium text-[#C8D4E2]">{t('web.rune.totalHits')}</span>
             <span
               className="text-[15.5px] font-bold text-[#F4F8FC]"
               style={{
@@ -272,7 +278,7 @@ const LargeRuneScoreTable = React.memo(function LargeRuneScoreTable({
           </div>
           {stats.excludedRingsText !== '—' && (
             <div className="flex items-baseline justify-between">
-              <span className="text-[11.5px] font-medium text-[#93A8BA]">不可命中环数</span>
+              <span className="text-[11.5px] font-medium text-[#93A8BA]">{t('web.rune.excludedRings')}</span>
               <span
                 className="text-[12.5px] font-semibold text-[#E2EAF2]"
                 style={{
@@ -299,7 +305,7 @@ const LargeRuneScoreTable = React.memo(function LargeRuneScoreTable({
 
           const formatHit = (val: number) => {
             if (val === 0 && row.state !== 'completed') return '';
-            if (val < 0) return '无效';
+            if (val < 0) return t('web.rune.invalidHit');
             if (val > 0) return `+${val}`;
             return '—';
           };
@@ -361,7 +367,7 @@ const LargeRuneScoreTable = React.memo(function LargeRuneScoreTable({
     </div>
   );
 }, (prev, next) =>
-  prev.teamStroke === next.teamStroke && prev.groups === next.groups &&
+  prev.teamStroke === next.teamStroke && prev.language === next.language && prev.groups === next.groups &&
   prev.minimumRing === next.minimumRing && prev.blanking === next.blanking &&
   prev.rings.length === next.rings.length && prev.rings.every((ring, i) => ring === next.rings[i]),
 );

@@ -443,3 +443,83 @@ test('dev mode falls back missing build/web/assets/* file:// requests to repo as
   assert.equal(fetchCalls[1].input, chunkReq);
   assert.equal(fetchCalls[1].init.bypassCustomProtocolHandlers, true);
 });
+
+test('desktop window initial title and missing-bundle fallback page localize cleanly for en-US and zh-CN OS locales', () => {
+  const {
+    resolveDesktopLocale,
+    getDesktopWindowCopy,
+    createDesktopWindow,
+    loadDesktopWindow,
+  } = require('../src/desktop-window.cjs');
+
+  assert.equal(resolveDesktopLocale({ getLocale: () => 'en-US' }, {}), 'en-US');
+  assert.equal(resolveDesktopLocale({ getLocale: () => 'fr-FR' }, {}), 'en-US');
+  assert.equal(resolveDesktopLocale({ getLocale: () => 'zh-CN' }, {}), 'zh-CN');
+  assert.equal(resolveDesktopLocale({ getLocale: () => 'zh-TW' }, {}), 'zh-CN');
+  assert.equal(resolveDesktopLocale(null, { LANG: 'en_US.UTF-8' }), 'en-US');
+  assert.equal(resolveDesktopLocale(null, { LANG: 'zh_CN.UTF-8' }), 'zh-CN');
+
+  const enCopy = getDesktopWindowCopy('en-US');
+  assert.equal(enCopy.title, 'SimMaster Full-Stack RoboMaster Simulator');
+  assert.doesNotMatch(enCopy.title, /[\u4e00-\u9fff]/);
+  assert.doesNotMatch(enCopy.missingBundleBody, /[\u4e00-\u9fff]/);
+
+  const zhCopy = getDesktopWindowCopy('zh-CN');
+  assert.equal(zhCopy.title, 'SimMaster 机甲全栈模拟器');
+
+  for (const locale of ['en-US', 'zh-CN']) {
+    let capturedTitle = null;
+    let loadedUrl = null;
+    class FakeBrowserWindow extends EventEmitter {
+      constructor(options) {
+        super();
+        capturedTitle = options.title;
+        this.webContents = Object.assign(new EventEmitter(), {
+          isOffscreen: () => false,
+          setWindowOpenHandler() {},
+        });
+      }
+      loadURL(url) {
+        loadedUrl = url;
+        return Promise.resolve();
+      }
+    }
+    const win = createDesktopWindow({
+      electron: {
+        app: {
+          isPackaged: false,
+          getLocale: () => locale,
+          commandLine: { getSwitchValue: () => '' },
+        },
+        BrowserWindow: FakeBrowserWindow,
+        screen: { getPrimaryDisplay: () => ({ displayFrequency: 60 }) },
+        shell: { openExternal: async () => {} },
+      },
+      cli: { headless: true, headlessCheck: false, url: null },
+      roots: { desktopRoot: os.tmpdir(), repoRoot: os.tmpdir(), resourcesPath: os.tmpdir() },
+      desktopConfig: { windowBounds: { width: 1280, height: 720 } },
+    });
+
+    const expected = getDesktopWindowCopy(locale);
+    assert.equal(capturedTitle, expected.title);
+
+    loadDesktopWindow(win, {
+      roots: {
+        desktopRoot: path.join(os.tmpdir(), 'simmaster-nonexistent-desktop-dir'),
+        repoRoot: path.join(os.tmpdir(), 'simmaster-nonexistent-repo-dir'),
+        resourcesPath: path.join(os.tmpdir(), 'simmaster-nonexistent-res-dir'),
+      },
+      cli: { url: null },
+      log: () => {},
+      onFailure: () => {},
+    });
+    assert.ok(loadedUrl && loadedUrl.startsWith('data:text/html;charset=utf-8,'));
+    const html = decodeURIComponent(loadedUrl.slice('data:text/html;charset=utf-8,'.length));
+    assert.ok(html.includes(`lang="${expected.lang}"`));
+    assert.ok(html.includes(`<h2>${expected.title}</h2>`));
+    assert.ok(html.includes(expected.missingBundleBody));
+    if (locale === 'en-US') {
+      assert.doesNotMatch(html, /[\u4e00-\u9fff]/);
+    }
+  }
+});

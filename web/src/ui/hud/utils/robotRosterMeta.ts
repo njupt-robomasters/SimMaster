@@ -6,6 +6,7 @@ import {
   type MatchRobotSnapshot,
   type MatchSnapshot,
 } from '@/contracts';
+import { createLanguageTranslator, type LanguagePreference } from '@/i18n';
 import type {
   HudTelemetryLinks,
   ModuleStatusItem11,
@@ -26,12 +27,12 @@ export interface RosterSlotMeta {
   iconUrl: string;
 }
 
-const ROLE_BY_SLOT: Record<number, { label: string; iconKey: keyof typeof rosterIcons.red; supportsLevel: boolean }> = {
-  1: { label: '重装', iconKey: 'heavy', supportsLevel: true },
-  3: { label: '步兵', iconKey: 'infantry', supportsLevel: true },
-  4: { label: '步兵', iconKey: 'infantry', supportsLevel: true },
-  6: { label: '空中', iconKey: 'drone', supportsLevel: false },
-  7: { label: '哨兵', iconKey: 'sentry', supportsLevel: false },
+const ROLE_BY_SLOT: Record<number, { labelKey: string; iconKey: keyof typeof rosterIcons.red; supportsLevel: boolean }> = {
+  1: { labelKey: 'web.robotRole.heavy', iconKey: 'heavy', supportsLevel: true },
+  3: { labelKey: 'web.robotRole.infantry', iconKey: 'infantry', supportsLevel: true },
+  4: { labelKey: 'web.robotRole.infantry', iconKey: 'infantry', supportsLevel: true },
+  6: { labelKey: 'web.robotRole.aerial', iconKey: 'drone', supportsLevel: false },
+  7: { labelKey: 'web.robotRole.sentry', iconKey: 'sentry', supportsLevel: false },
 };
 
 export function getRobotNumber(robotId: number): number {
@@ -43,14 +44,23 @@ export function getRobotShortCode(robotId: number): string {
   return `${prefix}${robotId % 100}`;
 }
 
-export function getRobotRoleLabel(robotId: number): string {
+export function getRobotRoleLabel(
+  robotId: number,
+  language: LanguagePreference = 'zh-CN',
+): string {
+  const t = createLanguageTranslator(language);
   const slot = robotId % 100;
-  return ROLE_BY_SLOT[slot]?.label ?? `单位${slot}`;
+  const entry = ROLE_BY_SLOT[slot];
+  return entry ? t(entry.labelKey) : t('web.robotRole.unitN', slot);
 }
 
-export function getRobotFullLabel(robotId: number): string {
-  const side = robotId < 100 ? '红' : '蓝';
-  return `${side} ${getRobotNumber(robotId)} ${getRobotRoleLabel(robotId)}`;
+export function getRobotFullLabel(
+  robotId: number,
+  language: LanguagePreference = 'zh-CN',
+): string {
+  const t = createLanguageTranslator(language);
+  const side = robotId < 100 ? t('web.team.redShort') : t('web.team.blueShort');
+  return `${side} ${getRobotNumber(robotId)} ${getRobotRoleLabel(robotId, language)}`;
 }
 
 export function robotSupportsLevel(robotId: number): boolean {
@@ -65,7 +75,11 @@ export function getRobotIconUrl(robotId: number): string {
   return rosterIcons[team][iconKey];
 }
 
-export function getRosterForArena(arenaId: ArenaId, team: 'red' | 'blue'): RosterSlotMeta[] {
+export function getRosterForArena(
+  arenaId: ArenaId,
+  team: 'red' | 'blue',
+  language: LanguagePreference = 'zh-CN',
+): RosterSlotMeta[] {
   const roster = getRefereeRoster(arenaId).filter((entry) => entry.team === team);
   if (team === 'red') roster.reverse();
   return roster.map(({ robotId }) => {
@@ -75,8 +89,8 @@ export function getRosterForArena(arenaId: ArenaId, team: 'red' | 'blue'): Roste
       team,
       slotNumber,
       shortCode: getRobotShortCode(robotId),
-      roleLabel: getRobotRoleLabel(robotId),
-      fullLabel: getRobotFullLabel(robotId),
+      roleLabel: getRobotRoleLabel(robotId, language),
+      fullLabel: getRobotFullLabel(robotId, language),
       supportsLevel: robotSupportsLevel(robotId),
       iconUrl: getRobotIconUrl(robotId),
     };
@@ -200,14 +214,16 @@ export function computeModuleStatus11(
   snapshot: Pick<MatchSnapshot, 'customUiGraphics'> &
     Partial<Pick<MatchSnapshot, 'arenaId' | 'stage' | 'pausedFromStage'>>,
   overrides?: ModuleStatusOverrides,
+  language: LanguagePreference = 'zh-CN',
 ): ModuleStatusItem11[] {
+  const t = createLanguageTranslator(language);
   const slot = robot ? robot.robotId % 100 : 0;
   const isHero = slot === 1;
   const isEngineer = slot === 2;
   const isAerial = slot === 6;
   const is3v3 = snapshot.arenaId === 'rmul2027_3v3';
-  const launcherLabel = isHero ? '42mm电源' : '17mm电源';
-  const rfidLabel = isAerial ? '激光检测模块' : 'RFID识别';
+  const launcherLabel = isHero ? t('web.hud.module.power42mm') : t('web.hud.module.power17mm');
+  const rfidLabel = isAerial ? t('web.hud.module.laserDetector') : t('web.hud.module.rfid');
 
   const robotOnline = overrides?.robot ?? Boolean(robot?.isOnline);
   const radioOnline = overrides?.radio ?? Boolean(robot?.isOnline);
@@ -267,12 +283,12 @@ export function computeModuleStatus11(
   };
 
   const items: ModuleStatusItem11[] = [
-    toItem('robot', '机器人', 0, robotOnline),
-    toItem('radio', '遥控器', 0, radioOnline),
-    toItem('customClient', '自定义客户端', 0, customClientOnline),
-    toItem('video', '图传', 0, videoOnline, { warning: videoDegraded }),
+    toItem('robot', t('web.hud.module.robot'), 0, robotOnline),
+    toItem('radio', t('web.hud.module.radio'), 0, radioOnline),
+    toItem('customClient', t('web.hud.module.customClient'), 0, customClientOnline),
+    toItem('video', t('web.hud.module.video'), 0, videoOnline, { warning: videoDegraded }),
     toItem('rfid', rfidLabel, 0, rfidDetected),
-    toItem('modules', '模块', 1, modulesOnline, { warning: modulesDegraded }),
+    toItem('modules', t('web.hud.module.modules'), 1, modulesOnline, { warning: modulesDegraded }),
   ];
 
   if (!is3v3) {
@@ -280,8 +296,8 @@ export function computeModuleStatus11(
     items.push(toItem('marker', 'Marker', 1, markerOnline));
   }
 
-  items.push(toItem('chassis', '底盘', 1, chassisOnline, { fault: chassisFault }));
-  items.push(toItem('gimbal', '云台', 1, gimbalOnline));
+  items.push(toItem('chassis', t('web.hud.module.chassis'), 1, chassisOnline, { fault: chassisFault }));
+  items.push(toItem('gimbal', t('web.hud.module.gimbal'), 1, gimbalOnline));
 
   if (!isEngineer) {
     items.push(toItem('shooter', launcherLabel, 1, shooterOnline, { fault: shooterFault }));
@@ -296,23 +312,27 @@ export function computeRobotUnitStatus(
     'isRedCardEjected' | 'isAlive' | 'isOnline' | 'weaknessRemainingSeconds' | 'readBarRespawn'
   >,
   outOfCombatRemainingSeconds = 0,
+  language: LanguagePreference = 'zh-CN',
 ): { text: string; color: string } {
-  if (robot.isRedCardEjected) return { text: '罚下', color: '#FF6B77' };
-  if (!robot.isOnline) return { text: '离线', color: '#F4C461' };
-  if (!robot.isAlive) return { text: '阵亡', color: '#FF6B77' };
+  const t = createLanguageTranslator(language);
+  if (robot.isRedCardEjected) return { text: t('web.hud.unitStatus.ejected'), color: '#FF6B77' };
+  if (!robot.isOnline) return { text: t('web.hud.unitStatus.offline'), color: '#F4C461' };
+  if (!robot.isAlive) return { text: t('web.hud.unitStatus.destroyed'), color: '#FF6B77' };
   if (robot.weaknessRemainingSeconds > 0) {
     return {
-      text: robot.readBarRespawn ? '虚弱' : `虚弱 ${Math.ceil(robot.weaknessRemainingSeconds)}s`,
+      text: robot.readBarRespawn
+        ? t('web.hud.unitStatus.weak')
+        : t('web.hud.unitStatus.weakSeconds', Math.ceil(robot.weaknessRemainingSeconds)),
       color: '#F4C461',
     };
   }
   if (outOfCombatRemainingSeconds > 0) {
     return {
-      text: `${Math.ceil(outOfCombatRemainingSeconds)}s 后脱战`,
+      text: t('web.hud.unitStatus.outOfCombatIn', Math.ceil(outOfCombatRemainingSeconds)),
       color: '#F4C461',
     };
   }
-  return { text: '已脱战', color: '#1CE08A' };
+  return { text: t('web.hud.unitStatus.outOfCombat'), color: '#1CE08A' };
 }
 
 /** Finds the highest-impact MVP robotId for settlement display. */
@@ -349,45 +369,47 @@ export interface ScoreboardEditBounds {
 export function computeScoreboardEditBounds(
   target: ScoreboardEditTarget,
   snapshot: MatchSnapshot,
+  language: LanguagePreference = 'zh-CN',
 ): ScoreboardEditBounds {
+  const t = createLanguageTranslator(language);
   const arenaId = snapshot.arenaId;
   switch (target) {
     case 'red-gold':
-      return { title: '编辑 红方金币', min: 0, max: 99999, step: 100, current: snapshot.redGold };
+      return { title: t('web.scoreboard.editRedGold'), min: 0, max: 99999, step: 100, current: snapshot.redGold };
     case 'blue-gold':
-      return { title: '编辑 蓝方金币', min: 0, max: 99999, step: 100, current: snapshot.blueGold };
+      return { title: t('web.scoreboard.editBlueGold'), min: 0, max: 99999, step: 100, current: snapshot.blueGold };
     case 'red-base-hp':
       if (arenaId === 'rmul2027_1v1') {
         const u = snapshot.robots.find((r) => r.robotId === 3);
-        return { title: '编辑 红 3 步兵血量', min: 0, max: u?.maxHp ?? 200, step: 20, current: u?.hp ?? 200 };
+        return { title: t('web.scoreboard.editRed3Hp'), min: 0, max: u?.maxHp ?? 200, step: 20, current: u?.hp ?? 200 };
       }
       if (arenaId === 'rmul2027_3v3') {
-        return computeScoreboardEditBounds('red-control', snapshot);
+        return computeScoreboardEditBounds('red-control', snapshot, language);
       }
-      return { title: '编辑 红方基地血量', min: 0, max: 10000, step: 200, current: snapshot.redBaseHp };
+      return { title: t('web.scoreboard.editRedBaseHp'), min: 0, max: 10000, step: 200, current: snapshot.redBaseHp };
     case 'blue-base-hp':
       if (arenaId === 'rmul2027_1v1') {
         const u = snapshot.robots.find((r) => r.robotId === 103);
-        return { title: '编辑 蓝 3 步兵血量', min: 0, max: u?.maxHp ?? 200, step: 20, current: u?.hp ?? 200 };
+        return { title: t('web.scoreboard.editBlue3Hp'), min: 0, max: u?.maxHp ?? 200, step: 20, current: u?.hp ?? 200 };
       }
       if (arenaId === 'rmul2027_3v3') {
-        return computeScoreboardEditBounds('blue-control', snapshot);
+        return computeScoreboardEditBounds('blue-control', snapshot, language);
       }
-      return { title: '编辑 蓝方基地血量', min: 0, max: 10000, step: 200, current: snapshot.blueBaseHp };
+      return { title: t('web.scoreboard.editBlueBaseHp'), min: 0, max: 10000, step: 200, current: snapshot.blueBaseHp };
     case 'red-outpost-hp':
-      return { title: '编辑 红方前哨站血量', min: 0, max: 1000, step: 200, current: snapshot.redOutpostHp };
+      return { title: t('web.scoreboard.editRedOutpostHp'), min: 0, max: 1000, step: 200, current: snapshot.redOutpostHp };
     case 'blue-outpost-hp':
-      return { title: '编辑 蓝方前哨站血量', min: 0, max: 1000, step: 200, current: snapshot.blueOutpostHp };
+      return { title: t('web.scoreboard.editBlueOutpostHp'), min: 0, max: 1000, step: 200, current: snapshot.blueOutpostHp };
     case 'red-score':
-      return { title: '编辑 红方胜场数', min: 0, max: 99, step: 1, current: snapshot.redScore };
+      return { title: t('web.scoreboard.editRedScore'), min: 0, max: 99, step: 1, current: snapshot.redScore };
     case 'blue-score':
-      return { title: '编辑 蓝方胜场数', min: 0, max: 99, step: 1, current: snapshot.blueScore };
+      return { title: t('web.scoreboard.editBlueScore'), min: 0, max: 99, step: 1, current: snapshot.blueScore };
     case 'red-control':
-      return { title: '编辑 红方控制度', min: 0, max: arenaId === 'rmul2027_3v3' ? 600 : Infinity, step: 0, current: snapshot.redControl };
+      return { title: t('web.scoreboard.editRedControl'), min: 0, max: arenaId === 'rmul2027_3v3' ? 600 : Infinity, step: 0, current: snapshot.redControl };
     case 'blue-control':
-      return { title: '编辑 蓝方控制度', min: 0, max: arenaId === 'rmul2027_3v3' ? 600 : Infinity, step: 0, current: snapshot.blueControl };
+      return { title: t('web.scoreboard.editBlueControl'), min: 0, max: arenaId === 'rmul2027_3v3' ? 600 : Infinity, step: 0, current: snapshot.blueControl };
     case 'rounds':
     default:
-      return { title: '编辑比赛局数', min: 1, max: 99, step: 1, current: Math.max(1, snapshot.currentRound) };
+      return { title: t('web.scoreboard.editRounds'), min: 1, max: 99, step: 1, current: Math.max(1, snapshot.currentRound) };
   }
 }

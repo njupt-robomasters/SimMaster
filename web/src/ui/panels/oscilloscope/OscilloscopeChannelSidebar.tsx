@@ -1,8 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import { Check, Plus } from 'lucide-react';
 import type { OscilloscopeSample } from '@/contracts';
+import { useI18n } from '@/i18n';
 import type { ResolvedScopeChannel, ScopeCategoryId } from './oscilloscopeTypes';
 import {
+  formatScopeCategoryLabel,
+  formatScopePacketCadenceLabel,
+  formatScopePacketDisplayLabel,
+  formatScopeSignalLabel,
   formatSignalValue,
   getPacketById,
   getPacketsForCategory,
@@ -31,6 +36,7 @@ export const OscilloscopeChannelSidebar = React.memo(function OscilloscopeChanne
   onAddChannel,
   onRemoveChannel,
 }: OscilloscopeChannelSidebarProps) {
+  const { t, language } = useI18n();
   const [categoryId, setCategoryId] = useState<ScopeCategoryId>('referee');
   const packets = useMemo(() => getPacketsForCategory(categoryId), [categoryId]);
   const [packetId, setPacketId] = useState<string>(
@@ -61,7 +67,7 @@ export const OscilloscopeChannelSidebar = React.memo(function OscilloscopeChanne
         <div className="p-2 pb-1.5 space-y-1.5 shrink-0 border-b border-[#1A3046]/70">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[10.5px] font-semibold tracking-wide text-[#7CE6FC]">
-              信号浏览与添加
+              {t('web.scope.browseAndAdd')}
             </span>
             {selectedPacket && (
               <span
@@ -71,7 +77,7 @@ export const OscilloscopeChannelSidebar = React.memo(function OscilloscopeChanne
                     : 'bg-[#0F2A36]/80 border-[#36D97C]/35 text-[#85EFC0]'
                 }`}
               >
-                {selectedPacket.cadenceLabel}
+                {formatScopePacketCadenceLabel(selectedPacket, t)}
               </span>
             )}
           </div>
@@ -80,13 +86,13 @@ export const OscilloscopeChannelSidebar = React.memo(function OscilloscopeChanne
           <select
             value={categoryId}
             onChange={(e) => handleCategoryChange(e.target.value as ScopeCategoryId)}
-            aria-label="信号分类"
+            aria-label={t('web.scope.signalCategoryAria')}
             data-scope-select="category"
             className="w-full h-[27px] px-2 rounded-[5px] bg-[#0F2033] border border-[#2C4866] text-[11.5px] font-medium text-[#ECF5FF] focus:outline-none focus:border-[#00D4FF] cursor-pointer"
           >
             {SCOPE_CATEGORIES.map((cat) => (
               <option key={cat.id} value={cat.id} className="bg-[#0D1B2A] text-[#ECF5FF]">
-                {cat.label}
+                {formatScopeCategoryLabel(cat, t)}
               </option>
             ))}
           </select>
@@ -95,13 +101,13 @@ export const OscilloscopeChannelSidebar = React.memo(function OscilloscopeChanne
             <select
               value={packetId}
               onChange={(e) => setPacketId(e.target.value)}
-              aria-label={selectedPacket?.packetHex ? '报文选择' : '电机分组'}
+              aria-label={selectedPacket?.packetHex ? t('web.scope.packetSelectAria') : t('web.scope.motorGroupAria')}
               data-scope-select="packet"
               className="w-full h-[27px] px-2 rounded-[5px] bg-[#0F2033] border border-[#2C4866] text-[11.2px] text-[#E6F3FF] focus:outline-none focus:border-[#00D4FF] cursor-pointer"
             >
               {packets.map((pkt) => (
                 <option key={pkt.id} value={pkt.id} className="bg-[#0D1B2A] text-[#ECF5FF]">
-                  {pkt.displayLabel}
+                  {formatScopePacketDisplayLabel(pkt, language)}
                 </option>
               ))}
             </select>
@@ -117,6 +123,7 @@ export const OscilloscopeChannelSidebar = React.memo(function OscilloscopeChanne
             const addedChannel = channelBySignalId.get(sig.id);
             const isAdded = Boolean(addedChannel);
             const liveVal = resolveSampleSignalValue(livePreviewSample ?? cursorSample, sig);
+            const sigLabel = formatScopeSignalLabel(sig, language);
 
             return (
               <div
@@ -133,10 +140,10 @@ export const OscilloscopeChannelSidebar = React.memo(function OscilloscopeChanne
                     <div className="flex items-center justify-between gap-1.5">
                       <div
                         className="flex items-center gap-1 min-w-0 flex-1"
-                        title={`${sig.zhLabel} (${sig.fieldName} · ${sig.wireType})`}
+                        title={`${sigLabel} (${sig.fieldName} · ${sig.wireType})`}
                       >
                         <span className="text-[11px] font-medium text-[#E8F3FE] truncate">
-                          {sig.zhLabel}
+                          {sigLabel}
                         </span>
                         <span
                           className="shrink-0 px-1 rounded-[2px] bg-[#10253A] border border-[#1E3B56] font-mono text-[8.5px] leading-[13px] text-[#68A8CC]"
@@ -151,7 +158,7 @@ export const OscilloscopeChannelSidebar = React.memo(function OscilloscopeChanne
                         onClick={() => (isAdded ? onRemoveChannel(sig.id) : onAddChannel(sig.id))}
                         data-scope-add-field={sig.fieldName}
                         data-scope-field-added={isAdded ? 'true' : 'false'}
-                        title={isAdded ? `点击移出示波器 (${sig.zhLabel})` : `添加到示波器 (${sig.zhLabel})`}
+                        title={isAdded ? t('web.scope.removeTooltip', sigLabel) : t('web.scope.addTooltip', sigLabel)}
                         className={`h-[21px] px-1.5 rounded-[4px] border text-[10.2px] font-medium inline-flex items-center gap-0.5 shrink-0 cursor-pointer transition-colors ${
                           isAdded
                             ? 'bg-[#10342A] border-[#36D97C]/50 text-[#86F2B8] hover:bg-[#3A2230] hover:border-[#FF7A90]/60 hover:text-[#FFB3BF]'
@@ -165,12 +172,12 @@ export const OscilloscopeChannelSidebar = React.memo(function OscilloscopeChanne
                               style={{ backgroundColor: addedChannel?.color }}
                             />
                             <Check className="w-2.5 h-2.5 shrink-0" />
-                            <span>已添加</span>
+                            <span>{t('web.scope.added')}</span>
                           </>
                         ) : (
                           <>
                             <Plus className="w-2.5 h-2.5 shrink-0" />
-                            <span>添加</span>
+                            <span>{t('web.scope.add')}</span>
                           </>
                         )}
                       </button>
@@ -187,15 +194,15 @@ export const OscilloscopeChannelSidebar = React.memo(function OscilloscopeChanne
                         className="font-mono text-[10.5px] text-[#7CE6FC] sm-tabular text-right shrink-0"
                         data-scope-field-value={sig.fieldName}
                       >
-                        {formatSignalValue(liveVal, sig)}
+                        {formatSignalValue(liveVal, sig, language)}
                       </span>
                     </div>
                   </div>
                 ) : (
                   <div className="flex items-center justify-between gap-1.5">
-                    <div className="min-w-0 flex-1 leading-tight" title={sig.zhLabel}>
+                    <div className="min-w-0 flex-1 leading-tight" title={sigLabel}>
                       <div className="text-[11px] font-medium text-[#E8F3FE] truncate">
-                        {sig.zhLabel}
+                        {sigLabel}
                       </div>
                     </div>
 
@@ -204,7 +211,7 @@ export const OscilloscopeChannelSidebar = React.memo(function OscilloscopeChanne
                         className="font-mono text-[10.5px] text-[#7CE6FC] sm-tabular text-right min-w-[44px]"
                         data-scope-field-value={sig.fieldName}
                       >
-                        {formatSignalValue(liveVal, sig)}
+                        {formatSignalValue(liveVal, sig, language)}
                       </span>
 
                       <button
@@ -212,7 +219,7 @@ export const OscilloscopeChannelSidebar = React.memo(function OscilloscopeChanne
                         onClick={() => (isAdded ? onRemoveChannel(sig.id) : onAddChannel(sig.id))}
                         data-scope-add-field={sig.fieldName}
                         data-scope-field-added={isAdded ? 'true' : 'false'}
-                        title={isAdded ? `点击移出示波器 (${sig.zhLabel})` : `添加到示波器 (${sig.zhLabel})`}
+                        title={isAdded ? t('web.scope.removeTooltip', sigLabel) : t('web.scope.addTooltip', sigLabel)}
                         className={`h-[21px] px-1.5 rounded-[4px] border text-[10.2px] font-medium inline-flex items-center gap-0.5 cursor-pointer transition-colors ${
                           isAdded
                             ? 'bg-[#10342A] border-[#36D97C]/50 text-[#86F2B8] hover:bg-[#3A2230] hover:border-[#FF7A90]/60 hover:text-[#FFB3BF]'
@@ -226,12 +233,12 @@ export const OscilloscopeChannelSidebar = React.memo(function OscilloscopeChanne
                               style={{ backgroundColor: addedChannel?.color }}
                             />
                             <Check className="w-2.5 h-2.5 shrink-0" />
-                            <span>已添加</span>
+                            <span>{t('web.scope.added')}</span>
                           </>
                         ) : (
                           <>
                             <Plus className="w-2.5 h-2.5 shrink-0" />
-                            <span>添加</span>
+                            <span>{t('web.scope.add')}</span>
                           </>
                         )}
                       </button>

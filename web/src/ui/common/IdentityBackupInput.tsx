@@ -1,4 +1,5 @@
 import { FileKey2, Upload } from 'lucide-react';
+import { useI18n } from '@/i18n';
 import { TacticalActionBtn } from '@/ui/arena/arenaTheme';
 import type { useIdentityImport } from './IdentityBackup';
 
@@ -9,6 +10,7 @@ interface IdentityBackupInputProps {
 
 // The host owns the draft so switching tabs does not interrupt an in-flight read.
 export function IdentityBackupInput({ surface, draft }: IdentityBackupInputProps) {
+  const { t } = useI18n();
   const {
     importText, setImportText, loadedFileName, isDraggingFile, setIsDraggingFile,
     fileInputRef, handleFileLoad, placeholder,
@@ -37,7 +39,7 @@ export function IdentityBackupInput({ surface, draft }: IdentityBackupInputProps
         <div className={`flex items-center ${modal ? 'gap-2.5' : 'gap-2'} min-w-0`}>
           <FileKey2 className="w-4 h-4 shrink-0 text-[#7CE6FC]" />
           <FileLabel className={`${modal ? 'text-xs' : 'text-[11.5px]'} text-[#C2D4E8] truncate`}>
-            {loadedFileName ? `已载入：${loadedFileName}` : '拖拽或选择 .pem 私钥文件'}
+            {loadedFileName ? t('web.identity.loadedFile', loadedFileName) : t('web.identity.dropOrSelectPem')}
           </FileLabel>
         </div>
         <input
@@ -56,13 +58,13 @@ export function IdentityBackupInput({ surface, draft }: IdentityBackupInputProps
           onClick={() => fileInputRef.current?.click()}
         >
           <Upload className="w-3 h-3" />
-          <span>选择 .pem 文件</span>
+          <span>{t('web.identity.choosePemBtn')}</span>
         </TacticalActionBtn>
       </div>
 
       <div className={modal ? 'space-y-1.5' : 'space-y-1'}>
         <label className={modal ? 'text-xs font-semibold text-[#C2D4E8]' : 'text-[11.5px] text-[#95ABC6]'}>
-          身份备份文本
+          {t('web.identity.backupTextLabel')}
         </label>
         <textarea
           rows={3}

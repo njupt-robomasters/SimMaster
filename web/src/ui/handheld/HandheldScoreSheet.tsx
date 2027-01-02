@@ -20,7 +20,8 @@ export function HandheldScoreSheet({
   snapshot, viewerTeam, localRobotId, attachedRobotId, membersByRobotId, showBothTeams, notices, onAttachRobot, onClose,
 }: ScoreProps) {
   const identity = useAppStore(s => s.identity);
-  const en = useI18n().language === 'en-US';
+  const { language } = useI18n();
+  const en = language === 'en-US';
   const { clockText, is3v3, is7v7, isFreeRoam } = scoreboardMatch(snapshot);
   const metricName = is7v7 ? (en ? 'Base' : '基地') : is3v3 ? (en ? 'Control' : '控制度') : 'HP';
   const title = en ? 'Match status' : '战况';
@@ -38,7 +39,7 @@ export function HandheldScoreSheet({
           {is7v7 && <span>{en ? 'Outpost' : '前哨'} {visible ? outpostHp : '—'}</span>}
           <span className="ml-auto text-[#f8ce76]">{en ? 'Gold' : '金币'} {visible ? gold : '—'}</span>
         </h3>
-        {getRosterForArena(snapshot.arenaId, side).map(meta => {
+        {getRosterForArena(snapshot.arenaId, side, language).map(meta => {
           const id = meta.robotId;
           const member = membersByRobotId?.get(id);
           const self = id === localRobotId && viewerTeam !== 'spectator' ? identity : null;

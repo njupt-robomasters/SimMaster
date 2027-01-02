@@ -4,6 +4,7 @@ import { isHeavyId } from '@/sim/launcherSettings';
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
 import { patchUserPreferences, readUserPreferences } from '@/app/UserPreferencesStore';
 import { isFullCustomPerformanceOverride, MatchStage } from '@/contracts';
+import { createLanguageTranslator } from '@/i18n';
 import type { ChassisPriority, WeaponPriority } from '@/sim/types';
 import { DEFAULT_FPS_CAP, useAppStore } from '@/store';
 import type { OfficialHudUiPrefs, PlayerSettingsPanelViewProps, PlayerVehicleConfig } from '../PlayerSettingsPanelView';
@@ -162,7 +163,9 @@ export function usePlayerPreferences(
       setWeaponPriority(defaults.weaponPriority);
       if (loggedIn) applyLivePerformance(selectedRobotId, defaults.chassisPriority, defaults.weaponPriority);
     }
-    pushToast('info', '已重置选手设置', 2400, 'settings:player-reset');
+    const stNow = useAppStore.getState();
+    const t = createLanguageTranslator(stNow.language);
+    pushToast('info', t('web.playerSettings.resetDone'), 2400, 'settings:player-reset');
   };
 
   const handleChassisChange = (next: ChassisPriority) => {

@@ -128,7 +128,7 @@ export function SystemGeneralAndCacheTab({ onCopyText }: SystemGeneralAndCacheTa
     try {
       await commands.exportDiagnosticLogsZip?.();
     } catch (err) {
-      pushToast('error', localizeRuntimeError(err, '导出日志失败，请稍后重试'));
+      pushToast('error', localizeRuntimeError(err, t('web.system.exportLogsFailed'), activeLanguage));
     } finally {
       setExportingLogs(false);
     }
@@ -141,7 +141,7 @@ export function SystemGeneralAndCacheTab({ onCopyText }: SystemGeneralAndCacheTa
       setLogStats(await offlineLogger.getStats());
       pushToast('info', t('web.system.logsClearedToast'), 2600, 'logs:clear');
     } catch (err) {
-      pushToast('error', localizeRuntimeError(err, '清理日志失败，请稍后重试'));
+      pushToast('error', localizeRuntimeError(err, t('web.system.clearLogsFailed'), activeLanguage));
     } finally {
       setClearingLogs(false);
     }
@@ -171,7 +171,7 @@ export function SystemGeneralAndCacheTab({ onCopyText }: SystemGeneralAndCacheTa
       logUserAction('logs.policy', { retentionDays: clamped });
       setLogStats(await offlineLogger.getStats());
     } catch (err) {
-      pushToast('error', localizeRuntimeError(err, '保存日志保留天数失败'));
+      pushToast('error', localizeRuntimeError(err, t('web.system.saveRetentionFailed'), activeLanguage));
     } finally {
       if (retentionInFlightRef.current === clamped) {
         retentionInFlightRef.current = null;
@@ -204,7 +204,7 @@ export function SystemGeneralAndCacheTab({ onCopyText }: SystemGeneralAndCacheTa
       logUserAction('logs.policy', { maxMb: clampedMb });
       setLogStats(await offlineLogger.getStats());
     } catch (err) {
-      pushToast('error', localizeRuntimeError(err, '保存日志容量上限失败'));
+      pushToast('error', localizeRuntimeError(err, t('web.system.saveSizeLimitFailed'), activeLanguage));
     } finally {
       if (maxMbInFlightRef.current === clampedMb) {
         maxMbInFlightRef.current = null;
@@ -228,7 +228,7 @@ export function SystemGeneralAndCacheTab({ onCopyText }: SystemGeneralAndCacheTa
         schedulePostClearCacheReload();
       }
     } catch (err) {
-      pushToast('error', localizeRuntimeError(err, '清理缓存失败，请稍后重试'));
+      pushToast('error', localizeRuntimeError(err, t('web.system.clearCacheFailed'), activeLanguage));
     } finally {
       setClearingAllCaches(false);
     }

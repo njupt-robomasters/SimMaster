@@ -47,7 +47,7 @@ export function resolveTargetCameraFps(sensorsStatus: SensorsBridgeStatus): numb
   return Math.max(10, Math.min(240, Math.round(raw)));
 }
 
-function useCameraResolution({ sensorsStatus, onConfigure, showNotice }: SensorEditor) {
+function useCameraResolution({ sensorsStatus, onConfigure, showNotice, t }: SensorEditor) {
   const [customSizeExplicit, setCustomSizeExplicit] = useState(false);
   const width = useSensorDraft(sensorsStatus.cameraWidth);
   const height = useSensorDraft(sensorsStatus.cameraHeight);
@@ -80,7 +80,7 @@ function useCameraResolution({ sensorsStatus, onConfigure, showNotice }: SensorE
       onConfigure({ cameraWidth: w, cameraHeight: h });
       return;
     }
-    showNotice('分辨率范围 64–1440 × 64–1080（偶数）');
+    showNotice(t('web.sensors.invalidResolution'));
     width.reset();
     height.reset();
   }
@@ -88,12 +88,12 @@ function useCameraResolution({ sensorsStatus, onConfigure, showNotice }: SensorE
   return { width, height, value: resolutionSelectValue, isCustomSize, select, commit };
 }
 
-function useCameraTuning({ sensorsStatus, onConfigure, showNotice }: SensorEditor) {
+function useCameraTuning({ sensorsStatus, onConfigure, showNotice, t }: SensorEditor) {
   const targetFps = resolveTargetCameraFps(sensorsStatus);
   const fps = useSensorDraft(targetFps);
   const exposure = useSensorDraft(sensorsStatus.cameraExposureMs, (v) => formatNumberDraft(v ?? DEFAULT_EXPOSURE_MS, 3));
   const gain = useSensorDraft(sensorsStatus.cameraGainDb, (v) => formatNumberDraft(v ?? DEFAULT_GAIN_DB, 2));
-  const rangeNotice = '帧率 10–240，曝光 0.01–1000 ms，增益 0–48 dB';
+  const rangeNotice = t('web.sensors.invalidCameraTuning');
 
   function commitFps() {
     const v = parseStrictNumber(fps.value);
@@ -157,14 +157,14 @@ function useHikIdentity({ sensorsStatus, onConfigure }: SensorEditor) {
   return { model, serial, name, commit };
 }
 
-function useUvcIdentity({ sensorsStatus, onConfigure, showNotice }: SensorEditor) {
+function useUvcIdentity({ sensorsStatus, onConfigure, showNotice, t }: SensorEditor) {
   const name = useSensorDraft(sensorsStatus.cameraDeviceName, (v) => v ?? DEFAULT_UVC_DEVICE_NAME);
   const vidPid = useSensorDraft(sensorsStatus.cameraVendorProduct, (v) => v ?? DEFAULT_UVC_VID_PID);
   const serial = useSensorDraft(sensorsStatus.cameraSerialNumber, (v) => v ?? '');
   const symlink = useSensorDraft(sensorsStatus.cameraSymlink, (v) => v ?? '');
 
   function commit() {
-    const usb = readUsbIdentity(vidPid, symlink, DEFAULT_UVC_VID_PID, showNotice);
+    const usb = readUsbIdentity(vidPid, symlink, DEFAULT_UVC_VID_PID, showNotice, t);
     if (!usb) return;
     const nextName = name.value.trim() || DEFAULT_UVC_DEVICE_NAME;
     const nextVidPid = usb.vidPid || DEFAULT_UVC_VID_PID;

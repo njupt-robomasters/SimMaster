@@ -1,4 +1,5 @@
 import type { ArenaId } from '@/contracts';
+import { useI18n } from '@/i18n';
 
 interface F12ShortcutsHelpModalProps {
   arenaId: ArenaId;
@@ -6,11 +7,12 @@ interface F12ShortcutsHelpModalProps {
 }
 
 export function F12ShortcutsHelpModal({ arenaId: _arenaId, hudScale = 1 }: F12ShortcutsHelpModalProps) {
+  const { t } = useI18n();
   const shortcuts = [
-    ['P', '设置面板，可设置客户端ID、鼠标灵敏度、自定义数据、准星等'],
-    ['~', '显示机器人模块状态、各项扣血值及所占比例等'],
-    ['Tab', '显示比赛中双方的机器人状态、性能体系属性、等级血量、总伤害量等信息'],
-    ['O / I', '加弹界面，需要识别补给区RFID卡'],
+    ['P', t('web.f12Help.keyP')],
+    ['~', t('web.f12Help.keyTilde')],
+    ['Tab', t('web.f12Help.keyTab')],
+    ['O / I', t('web.f12Help.keyOI')],
   ];
 
   return (
@@ -18,13 +20,13 @@ export function F12ShortcutsHelpModal({ arenaId: _arenaId, hudScale = 1 }: F12Sh
       className="pointer-events-none fixed inset-0 z-[45] flex items-center justify-center p-4"
       data-official-aux-panel="f12"
       role="region"
-      aria-label="帮助提示"
+      aria-label={t('web.f12Help.title')}
     >
       <div
         className="w-[820px] max-w-[94vw] rounded-[6px] border border-[#8AA8C4]/40 bg-[#0C121C]/90 px-6 py-5 text-[#F1F6FC] shadow-2xl"
         style={{ transform: `scale(${hudScale})` }}
       >
-        <h2 className="mb-5 text-[16px] font-bold">帮助提示</h2>
+        <h2 className="mb-5 text-[16px] font-bold">{t('web.f12Help.title')}</h2>
         <div className="grid grid-cols-2 gap-x-8 gap-y-6">
           {shortcuts.map(([key, description]) => (
             <div key={key} data-shortcut-key={key} className="flex items-start gap-3">

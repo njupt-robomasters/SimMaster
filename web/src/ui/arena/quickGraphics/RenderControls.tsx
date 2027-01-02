@@ -4,9 +4,10 @@ import { retryWebGpu, webGpuRecoveryMessageKey } from '@/app/WebGpuRecovery';
 import { useI18n } from '@/i18n';
 import { useAppStore } from '@/store';
 import {
-  applyQualityPreset, applyRayTracingMode, FPS_LIMIT_OPTIONS, getRayTracingMode, getRayTracingOptions,
-  getRenderBackendOptions, invokeLocalClientWakeup, notifyDesktopClientDownload, QUALITY_PRESET_OPTIONS,
-  HANDHELD_SCALE_OPTIONS, RENDER_SCALE_OPTIONS, snapRenderScale, type RayTracingMode,
+  applyQualityPreset, applyRayTracingMode, getFpsLimitOptions, getQualityPresetOptions,
+  getRayTracingMode, getRayTracingOptions, getRenderBackendOptions, getRenderScaleOptions,
+  HANDHELD_SCALE_OPTIONS, invokeLocalClientWakeup, notifyDesktopClientDownload,
+  snapRenderScale, type RayTracingMode,
 } from '@/ui/settings/graphicsPresetUtils';
 import { NativeGpuControls, WebGpuControls } from '../GraphicsGpuControls';
 import { NativeSegmentedSelector, SM_THEME, TacticalToggleSwitch } from '../arenaTheme';
@@ -63,7 +64,7 @@ export function BackendSettings({ backend, renderStatsOverride, maxFps, handheld
   const setVenueId = useAppStore((s) => s.setVenueId);
   const patchRenderQuality = useAppStore((s) => s.patchRenderQuality);
   const recoveryKey = webGpuRecoveryMessageKey();
-  const backends = getRenderBackendOptions(capabilities, renderStarting, t('mcu.Connect'))
+  const backends = getRenderBackendOptions(capabilities, renderStarting, t('mcu.Connect'), t)
     .filter(option => !handheld || !option.requiresDesktopClient);
   return (
     <section className="space-y-2">
@@ -78,7 +79,7 @@ export function BackendSettings({ backend, renderStatsOverride, maxFps, handheld
 
       <div className="space-y-1">
         <div className="flex items-center justify-between gap-2">
-          <span className={GRAPHICS_SECTION_TITLE_CLASS}>渲染后端</span>
+          <span className={GRAPHICS_SECTION_TITLE_CLASS}>{t('web.graphics.renderBackend')}</span>
           {capabilities.isElectronShell && !capabilities.localEngineConnected && (
             <span className="text-[10px] text-[#7CE6FC]" data-electron-engine-connecting>
               {t('mcu.Connect')}
@@ -102,12 +103,12 @@ export function BackendSettings({ backend, renderStatsOverride, maxFps, handheld
       {isNativeRenderActive ? <NativeGpuControls /> : <WebGpuControls stats={renderStatsOverride} />}
 
       <div className="space-y-1">
-        <div className={GRAPHICS_SECTION_TITLE_CLASS}>帧率上限</div>
+        <div className={GRAPHICS_SECTION_TITLE_CLASS}>{t('web.graphics.fpsLimit')}</div>
         <NativeSegmentedSelector<number>
           height={24}
           accentColor={SM_THEME.blueCyan}
           value={maxFps}
-          options={FPS_LIMIT_OPTIONS}
+          options={getFpsLimitOptions(t)}
           onChange={(maxFps) => patchRenderQuality({ maxFps })}
         />
       </div>
@@ -121,6 +122,7 @@ export function QualitySettings({ backend, renderQuality, defaultOpen, handheld 
   renderQuality: RenderQualityConfig;
   defaultOpen?: boolean;
 }) {
+  const { t } = useI18n();
   const { capabilities, isNativeRenderActive, selectBackend, desktopActions } = backend;
   const renderStatus = useAppStore((s) => s.renderStatus);
   const patchRenderQuality = useAppStore((s) => s.patchRenderQuality);
@@ -129,8 +131,8 @@ export function QualitySettings({ backend, renderQuality, defaultOpen, handheld 
   const pipeline = getRayTracingMode({
     ...renderQuality, ...(nativeLighting?.settings ?? { rayTracing: false }),
   });
-  const scaleOptions = handheld ? HANDHELD_SCALE_OPTIONS : RENDER_SCALE_OPTIONS;
-  const rtOptions = getRayTracingOptions(hasHardwareRt, capabilities.isElectronShell || isNativeRenderActive)
+  const scaleOptions = handheld ? HANDHELD_SCALE_OPTIONS : getRenderScaleOptions(t);
+  const rtOptions = getRayTracingOptions(hasHardwareRt, capabilities.isElectronShell || isNativeRenderActive, t)
     .filter(option => !handheld || !option.requiresDesktopClient)
     .filter(({ value }) => value !== 'planar' || nativeLighting?.planar !== false);
 
@@ -146,7 +148,7 @@ export function QualitySettings({ backend, renderQuality, defaultOpen, handheld 
         defaultOpen={defaultOpen}
         accentColor={SM_THEME.greenBright}
         value={renderQuality.preset}
-        options={QUALITY_PRESET_OPTIONS}
+        options={getQualityPresetOptions(t)}
         onChange={(preset) => applyQualityPreset(preset, patchRenderQuality, handheld)}
       >
         <div
@@ -155,7 +157,7 @@ export function QualitySettings({ backend, renderQuality, defaultOpen, handheld 
         >
           {!isNativeRenderActive && (
             <div className="space-y-1">
-              <div className="text-[11px] text-[#B4C6DA]">渲染分辨率倍率</div>
+              <div className="text-[11px] text-[#B4C6DA]">{t('web.graphics.renderScale')}</div>
               <NativeSegmentedSelector<number>
                 height={24}
                 value={snapRenderScale(renderQuality.renderScale, scaleOptions)}
@@ -165,14 +167,14 @@ export function QualitySettings({ backend, renderQuality, defaultOpen, handheld 
             </div>
           )}
           {nativeLighting?.pbr !== false && (
-            <TacticalToggleSwitch title="实时阴影" compact checked={renderQuality.shadows} onChange={(shadows) => patchRenderQuality({ shadows })} />
+            <TacticalToggleSwitch title={t('web.graphics.realtimeShadows')} compact checked={renderQuality.shadows} onChange={(shadows) => patchRenderQuality({ shadows })} />
           )}
-          <TacticalToggleSwitch title="多重采样 MSAA" compact checked={renderQuality.msaa} onChange={(msaa) => patchRenderQuality({ msaa })} />
+          <TacticalToggleSwitch title={t('web.graphics.msaa')} compact checked={renderQuality.msaa} onChange={(msaa) => patchRenderQuality({ msaa })} />
         </div>
       </PresetSelector>
 
       <div className="space-y-1">
-        <div className={GRAPHICS_SECTION_TITLE_CLASS}>光线追踪</div>
+        <div className={GRAPHICS_SECTION_TITLE_CLASS}>{t('web.graphics.rayTracing')}</div>
         <CapabilitySegmentedBar<RayTracingMode>
           height={25}
           accentColor={SM_THEME.amber}

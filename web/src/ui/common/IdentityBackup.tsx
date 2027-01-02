@@ -1,6 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { KeyRound, type LucideIcon } from 'lucide-react';
 import { BACKUP_MARKER, parseIdentityBackup } from '@/identity';
+import { useI18n } from '@/i18n';
 
 export function IdentityHeading({ children, icon: Icon = KeyRound }: { children: React.ReactNode; icon?: LucideIcon }) {
   return (
@@ -21,6 +22,7 @@ export function downloadPemBackup(text: string, uid: string) {
 }
 
 export function useIdentityImport(setError: (message: string | null) => void) {
+  const { t } = useI18n();
   const [importText, setText] = useState('');
   const [importName, setImportName] = useState('');
   const [loadedFileName, setFileName] = useState('');
@@ -50,9 +52,9 @@ export function useIdentityImport(setError: (message: string | null) => void) {
       const text = await file.text();
       if (token !== revision.current) return;
       setImportText(text, file.name);
-      if (!text.trim()) setError('所选身份备份为空');
+      if (!text.trim()) setError(t('web.identity.emptyBackupFile'));
     } catch {
-      if (token === revision.current) setError('无法读取身份备份');
+      if (token === revision.current) setError(t('web.identity.readBackupFailed'));
     }
   }
 

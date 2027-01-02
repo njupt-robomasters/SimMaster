@@ -14,7 +14,7 @@ export interface JoinPasswordModalProps {
 }
 
 export function JoinPasswordModal({ room, onClose, onRequireIdentity }: JoinPasswordModalProps) {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
   const storeRequestIdentityThen = useAppStore((s) => s.requestIdentityThen);
   const runWithIdentity = onRequireIdentity ?? storeRequestIdentityThen;
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -67,7 +67,7 @@ export function JoinPasswordModal({ room, onClose, onRequireIdentity }: JoinPass
         setErrorMsg(null);
         onClose();
       } catch (err) {
-        const msg = localizeRuntimeError(err, '房间密码错误或连接失败，请重试');
+        const msg = localizeRuntimeError(err, t('web.lobby.wrongPasswordOrFailed'), language);
         const kind = classifyLobbyActionErrorKind(err);
         setErrorMsg(msg);
         setErrorKind(kind);

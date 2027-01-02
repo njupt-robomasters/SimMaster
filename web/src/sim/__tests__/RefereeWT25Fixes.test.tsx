@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RenderStats, RoomMemberView, SimPerformanceStats } from '@/contracts';
 import { derivePenaltyScreenState } from '@/app/ArenaViewportController';
 import { registerRuntimeCommands } from '@/app/runtime/RuntimeCommandRegistrar';
@@ -21,6 +21,11 @@ import { SupplyExchangeModals } from '@/ui/hud/overlays/SupplyExchangeModals';
 import { RobotPrecisionRefereeMenu } from '@/ui/hud/scoreboard/RobotPrecisionRefereeMenu';
 import { ScoreboardPopovers } from '@/ui/hud/scoreboard/ScoreboardPopovers';
 import { deriveCanInspectRobotTelemetry, TopScoreboardBar } from '@/ui/hud/TopScoreboardBar';
+
+beforeEach(() => {
+  const language = vi.spyOn(navigator, 'language', 'get').mockReturnValue('zh-CN');
+  return () => language.mockRestore();
+});
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

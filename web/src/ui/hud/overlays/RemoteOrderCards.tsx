@@ -1,3 +1,4 @@
+import { createLanguageTranslator, useI18n, type I18nContextValue } from '@/i18n';
 import type { DerivedSupplyModalsState } from './supplyModalState';
 
 const kinds = ['hp', 'ammo17', 'ammo42'] as const;
@@ -8,17 +9,21 @@ export function remoteShortcut(code: string): RemoteOrderKind | undefined {
 }
 
 /** Both the card and the confirmation read the latest quote from the live match. */
-export function remoteOrder(state: DerivedSupplyModalsState, kind: RemoteOrderKind) {
+export function remoteOrder(
+  state: DerivedSupplyModalsState,
+  kind: RemoteOrderKind,
+  t: I18nContextValue['t'] = createLanguageTranslator(),
+) {
   switch (kind) {
     case 'hp':
       return { action: 'buy-hp', amount: state.remoteHpRestoreAmount, cost: state.remoteHpCost,
-        error: state.remoteHpError, label: `${state.remoteHpPercent}%血量` } as const;
+        error: state.remoteHpError, label: t('web.supply.cardHp', state.remoteHpPercent) } as const;
     case 'ammo17':
       return { action: 'remote-ammo', amount: state.remoteAmmo17Amount, cost: state.remoteAmmo17Cost,
-        error: state.remoteAmmo17Error, label: '17mm弹丸' } as const;
+        error: state.remoteAmmo17Error, label: t('web.supply.cardAmmo17') } as const;
     case 'ammo42':
       return { action: 'remote-ammo', amount: state.remoteAmmo42Amount, cost: state.remoteAmmo42Cost,
-        error: state.remoteAmmo42Error, label: '42mm弹丸' } as const;
+        error: state.remoteAmmo42Error, label: t('web.supply.cardAmmo42') } as const;
   }
 }
 
@@ -47,10 +52,11 @@ interface RemoteOrderCardsProps {
 }
 
 export function RemoteOrderCards({ state, onSelect }: RemoteOrderCardsProps) {
+  const { t } = useI18n();
   return (
     <div className="grid grid-cols-3 gap-3">
       {kinds.map((kind, index) => {
-        const { error, label } = remoteOrder(state, kind);
+        const { error, label } = remoteOrder(state, kind, t);
         const hover = kind === 'ammo42' ? 'hover:border-amber-400/70' : 'hover:border-emerald-400/70';
         const badge = error
           ? 'border-[#3E4B5B] bg-[#121820]/60 text-[#7A8899]'

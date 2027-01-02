@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { PlayerNameUidPopover } from '@/ui/common/PlayerNameUidPopover';
 import { ShieldCheck, Trash2, Upload } from 'lucide-react';
-import { useI18n } from '@/i18n';
+import { localizeRuntimeError, useI18n } from '@/i18n';
 import { identityService } from '@/identity';
 import { useAppStore } from '@/store';
 import { ArenaChamferFrame, SM_THEME, TacticalActionBtn } from '@/ui/arena/arenaTheme';
@@ -27,7 +27,7 @@ export interface SystemIdentityTabProps {
  * Ed25519 PKCS#8 `.pem` backup/copy/download/restore, and lazy identity creation.
  */
 export function SystemIdentityTab({ onCopyText }: SystemIdentityTabProps) {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
   const identity = useAppStore((s) => s.identity);
   const setIdentity = useAppStore((s) => s.setIdentity);
   const commands = useAppStore((s) => s.commands);
@@ -57,14 +57,14 @@ export function SystemIdentityTab({ onCopyText }: SystemIdentityTabProps) {
   const currentPem = identity?.identityCode ?? '';
 
   function showError(err: unknown) {
-    setError(err instanceof Error ? err.message : String(err));
+    setError(localizeRuntimeError(err, t('web.common.operationFailed'), language));
   }
 
   const handleSaveNickname = async () => {
     if (!identity) return;
     const nextName = nicknameDraft.trim();
     if (!nextName) {
-      setError('昵称不能为空');
+      setError(t('web.identity.errorEmptyName'));
       return;
     }
     setBusyAction('rename');
@@ -74,10 +74,10 @@ export function SystemIdentityTab({ onCopyText }: SystemIdentityTabProps) {
         await commands.renameIdentity(nextName);
       } else {
         const updated = identityService.updateDisplayName(nextName);
-        if (!updated) throw new Error('未找到本机身份');
+        if (!updated) throw new Error(t('web.identity.errorNotFound'));
         setIdentity(updated);
       }
-      pushToast('success', `已更新昵称：${nextName}`);
+      pushToast('success', t('web.identity.nicknameUpdated', nextName));
     } catch (err) {
       showError(err);
     } finally {
@@ -106,7 +106,7 @@ export function SystemIdentityTab({ onCopyText }: SystemIdentityTabProps) {
       setIdentity(record);
       setImportText('');
       setConfirmDelete(false);
-      pushToast('success', `已恢复身份：${record.displayName}`);
+      pushToast('success', t('web.identity.restored', record.displayName));
     } catch (err) {
       showError(err);
     } finally {
@@ -131,7 +131,7 @@ export function SystemIdentityTab({ onCopyText }: SystemIdentityTabProps) {
       setConfirmDelete(false);
       setImportText('');
       setCreateNameDraft(platformUsername ?? '');
-      pushToast('info', '已从本机删除身份私钥');
+      pushToast('info', t('web.identity.deletedLocalKey'));
     } catch (err) {
       showError(err);
     } finally {
@@ -149,7 +149,7 @@ export function SystemIdentityTab({ onCopyText }: SystemIdentityTabProps) {
       className="p-4 space-y-3"
     >
       <IdentityHeading icon={Upload}>
-        {identity ? '从身份备份 (.pem) 恢复 / 切换' : '导入身份备份 (.pem)'}
+        {t(identity ? 'web.identity.restoreOrSwitchHeading' : 'web.identity.importBackupHeading')}
       </IdentityHeading>
 
       <IdentityBackupInput surface="settings" draft={draft} />
@@ -162,7 +162,7 @@ export function SystemIdentityTab({ onCopyText }: SystemIdentityTabProps) {
           onClick={() => void handleImport()}
           data-system-identity-import-btn
         >
-          {busyAction === 'import' ? '恢复中…' : '恢复身份'}
+          {t(busyAction === 'import' ? 'web.identity.restoring' : 'web.identity.restoreBtn')}
         </TacticalActionBtn>
       </div>
     </ArenaChamferFrame>
@@ -193,10 +193,10 @@ export function SystemIdentityTab({ onCopyText }: SystemIdentityTabProps) {
               borderColor={CARD_BORDER}
               className="p-4 space-y-3.5"
             >
-              <IdentityHeading>选手身份与备份</IdentityHeading>
+              <IdentityHeading>{t('web.identity.heading')}</IdentityHeading>
               {identity.algorithm !== 'Ed25519' && (
                 <p role="status" className="text-xs text-[#FFE0B5]">
-                  联机需使用 Ed25519 身份，请先备份当前身份再切换。
+                  {t('web.identity.ed25519Required')}
                 </p>
               )}
 
@@ -206,7 +206,7 @@ export function SystemIdentityTab({ onCopyText }: SystemIdentityTabProps) {
                   htmlFor="system-identity-nickname"
                   className="text-[11.5px] font-semibold text-[#B4C6DA]"
                 >
-                  我的昵称
+                  {t('web.identity.myNickname')}
                 </label>
                 <div className="flex items-center gap-2">
                   <PlayerNameUidPopover embedded uid={identity.publicPlayerId} className="flex min-w-0 flex-1">
@@ -234,13 +234,13 @@ export function SystemIdentityTab({ onCopyText }: SystemIdentityTabProps) {
                     onClick={() => void handleSaveNickname()}
                     data-system-identity-nickname-save-btn
                   >
-                    {busyAction === 'rename' ? '保存中…' : '保存'}
+                    {t(busyAction === 'rename' ? 'web.common.saving' : 'web.common.save')}
                   </TacticalActionBtn>
                 </div>
               </div>
 
               <IdentityBackupActions surface="settings" onDownload={handleDownloadPem}
-                onCopy={() => void onCopyText(currentPem, '已复制 PKCS#8 PEM 私钥')} />
+                onCopy={() => void onCopyText(currentPem, t('web.identity.copiedPem'))} />
               {confirmDelete ? (
                 <IdentityDeleteConfirmation
                   surface="settings"
@@ -259,7 +259,7 @@ export function SystemIdentityTab({ onCopyText }: SystemIdentityTabProps) {
                     data-system-identity-delete-btn
                   >
                     <Trash2 className="w-3.5 h-3.5" />
-                    <span>删除本机身份</span>
+                    <span>{t('web.identity.deleteLocalBtn')}</span>
                   </TacticalActionBtn>
                 </div>
               )}
@@ -280,10 +280,10 @@ export function SystemIdentityTab({ onCopyText }: SystemIdentityTabProps) {
             className="p-4 space-y-3.5"
             data-system-identity-lazy-create
           >
-            <IdentityHeading>选手身份与备份</IdentityHeading>
+            <IdentityHeading>{t('web.identity.heading')}</IdentityHeading>
 
             <p className="text-xs text-[#95ABC6] leading-relaxed">
-              首次联机时可创建身份，生成 Ed25519 私钥与 12 位 UID。
+              {t('web.identity.lazyCreateDesc')}
             </p>
 
             <div className="space-y-1.5">
@@ -291,7 +291,7 @@ export function SystemIdentityTab({ onCopyText }: SystemIdentityTabProps) {
                 htmlFor="system-identity-create-name"
                 className="text-[11.5px] font-semibold text-[#B4C6DA]"
               >
-                我的昵称
+                {t('web.identity.myNickname')}
               </label>
               <input
                 id="system-identity-create-name"
@@ -320,7 +320,7 @@ export function SystemIdentityTab({ onCopyText }: SystemIdentityTabProps) {
                 data-system-identity-create-btn
               >
                 <ShieldCheck className="w-4 h-4" />
-                <span>{busyAction === 'create' ? '生成中…' : '生成选手身份 (.pem)'}</span>
+                <span>{t(busyAction === 'create' ? 'web.identity.generating' : 'web.identity.generateBtn')}</span>
               </TacticalActionBtn>
             </div>
           </ArenaChamferFrame>

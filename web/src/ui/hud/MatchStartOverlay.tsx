@@ -1,6 +1,7 @@
 import { useId } from 'react';
 import type { MatchSnapshot, TeamSide } from '@/contracts';
 import { MatchStage } from '@/contracts';
+import { useI18n } from '@/i18n';
 
 export interface MatchStartOverlayProps {
   snapshot: MatchSnapshot;
@@ -36,6 +37,7 @@ const PALETTES: Record<TeamSide, OverlayPalette> = {
  * - `MatchStage.InProgress` (`elapsedSeconds < 1.05s`): Dramatic "比赛开始" burst!
  */
 export function MatchStartOverlay({ snapshot, viewerTeam }: MatchStartOverlayProps) {
+  const { t } = useI18n();
   const gradPrefix = useId();
   const isSelfCheck = snapshot.stage === MatchStage.SelfCheck;
   const isCountdown = snapshot.stage === MatchStage.Countdown5s;
@@ -99,7 +101,7 @@ export function MatchStartOverlay({ snapshot, viewerTeam }: MatchStartOverlayPro
             fontWeight={700}
             fontFamily='"Microsoft YaHei UI", "PingFang SC", sans-serif'
           >
-            裁判系统自检
+            {t('web.matchStart.selfCheck')}
           </text>
           <text
             x={0}
@@ -164,11 +166,11 @@ export function MatchStartOverlay({ snapshot, viewerTeam }: MatchStartOverlayPro
   const started = isJustStarted;
   const seconds = started ? snapshot.elapsedSeconds : snapshot.phaseRemainingSeconds;
   const digit = Math.max(1, Math.min(5, Math.ceil(seconds)));
-  const t = Math.max(0, started ? seconds : digit - seconds);
-  const zoom = 1 + 0.42 * Math.exp(-t * 10);
-  const fadeOpacity = Math.max(0, Math.min(1, (1.05 - t) * 4));
-  const ringOpacity = Math.max(0, Math.min(1, 1 - t));
-  const ringR = 65 + 60 * t;
+  const animT = Math.max(0, started ? seconds : digit - seconds);
+  const zoom = 1 + 0.42 * Math.exp(-animT * 10);
+  const fadeOpacity = Math.max(0, Math.min(1, (1.05 - animT) * 4));
+  const ringOpacity = Math.max(0, Math.min(1, 1 - animT));
+  const ringR = 65 + 60 * animT;
 
   const pulseGradId = `${gradPrefix}-${palette.id}-pulse`;
   return (
@@ -221,7 +223,7 @@ export function MatchStartOverlay({ snapshot, viewerTeam }: MatchStartOverlayPro
                   fontWeight={900}
                   fontFamily='"Microsoft YaHei UI", "PingFang SC", sans-serif'
                 >
-                  比赛开始
+                  {t('web.matchStart.battleStart')}
                 </text>
                 <text
                   x={0}
@@ -233,7 +235,7 @@ export function MatchStartOverlay({ snapshot, viewerTeam }: MatchStartOverlayPro
                   fontWeight={900}
                   fontFamily='"Microsoft YaHei UI", "PingFang SC", sans-serif'
                 >
-                  比赛开始
+                  {t('web.matchStart.battleStart')}
                 </text>
               </>
             ) : (

@@ -3,7 +3,7 @@ import React from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { act } from 'react';
 import { zipSync } from 'fflate';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ExtendedDirectControlInput } from '@/contracts';
 import { ARMOR_HIT_AREA } from '@/contracts/Armor';
 import {
@@ -38,6 +38,11 @@ import { ArenaPropController, arenaPropCommandToProto } from '../ArenaPropContro
 import { DEFAULT_ROBOT_PARAMETERS, type CombatTarget, type PhysicsRobotState } from '../index';
 import { EMPTY_DIRECT_INPUT } from '../sessionFrameAssembler';
 import { WebLocalSession } from '../WebLocalSession';
+
+beforeEach(() => {
+  const language = vi.spyOn(navigator, 'language', 'get').mockReturnValue('zh-CN');
+  return () => language.mockRestore();
+});
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

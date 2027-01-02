@@ -38,6 +38,20 @@ export interface I18nProviderProps {
 
 const I18nContext = createContext<I18nContextValue | null>(null);
 
+let activeRuntimeLanguage: SupportedLanguage | null = null;
+const runtimeDictionaries: Record<SupportedLanguage, Record<string, string>> = {
+  'zh-CN': { ...BUILTIN_FALLBACK_DICTIONARIES['zh-CN'] },
+  'en-US': { ...BUILTIN_FALLBACK_DICTIONARIES['en-US'] },
+};
+
+export function setActiveRuntimeLanguage(lang: LanguagePreference | null): void {
+  activeRuntimeLanguage = lang === null ? null : resolveLanguagePreference(lang);
+}
+
+export function getActiveRuntimeLanguage(fallback: SupportedLanguage = 'zh-CN'): SupportedLanguage {
+  return activeRuntimeLanguage ?? fallback;
+}
+
 export function detectSystemLanguage(navLanguage?: string): SupportedLanguage {
   const raw =
     navLanguage ??
@@ -59,9 +73,11 @@ export function resolveLanguagePreference(
 }
 
 /** Runtime notifications can arrive before the UI has loaded its language assets. */
-export function createLanguageTranslator(language: LanguagePreference): I18nContextValue['t'] {
-  const dict = BUILTIN_FALLBACK_DICTIONARIES[resolveLanguagePreference(language)];
-  return (key, ...args) => formatTemplate(dict[key] ?? key, args);
+export function createLanguageTranslator(language?: LanguagePreference): I18nContextValue['t'] {
+  const resolved = language !== undefined ? resolveLanguagePreference(language) : getActiveRuntimeLanguage('zh-CN');
+  const dict = runtimeDictionaries[resolved];
+  const builtin = BUILTIN_FALLBACK_DICTIONARIES[resolved];
+  return (key, ...args) => formatTemplate(dict[key] ?? builtin[key] ?? key, args);
 }
 
 export function detectInitialLanguagePreference(): LanguagePreference {
@@ -138,6 +154,10 @@ export function I18nProvider({
         const loader = loadDictionary ?? ((l: SupportedLanguage) => loadLanguageDictionary(l, baseUrl));
         const remote = await loader(target);
         loadedRef.current.add(target);
+        runtimeDictionaries[target] = {
+          ...BUILTIN_FALLBACK_DICTIONARIES[target],
+          ...remote,
+        };
         setDicts((prev) => ({
           ...prev,
           [target]: {
@@ -199,6 +219,8 @@ export function I18nProvider({
   }, [language, ensureLoaded]);
 
   useEffect(() => {
+    const prevRuntimeLang = activeRuntimeLanguage;
+    activeRuntimeLanguage = language;
     if (typeof document !== 'undefined') {
       document.documentElement.lang = language;
       document.title = BUILTIN_FALLBACK_DICTIONARIES[language]['web.brand.windowTitle'];
@@ -210,10 +232,17 @@ export function I18nProvider({
         // Ignore storage errors
       }
     }
+    return () => {
+      if (activeRuntimeLanguage === language) {
+        activeRuntimeLanguage = prevRuntimeLang;
+      }
+    };
   }, [language, languagePreference]);
 
   const setLanguage = useCallback(
     (next: LanguagePreference) => {
+      const resolved = resolveLanguagePreference(next);
+      activeRuntimeLanguage = resolved;
       if (controlledLanguage === undefined) {
         setInternalPreference(next);
       }
@@ -225,7 +254,6 @@ export function I18nProvider({
         }
       }
       if (typeof document !== 'undefined') {
-        const resolved = resolveLanguagePreference(next);
         document.documentElement.lang = resolved;
         document.title = BUILTIN_FALLBACK_DICTIONARIES[resolved]['web.brand.windowTitle'];
       }

@@ -1,7 +1,12 @@
 import type { AssetManager } from '@/assets';
 import { audioManager } from '@/audio';
 import { DEFAULT_VENUE_ID, NATIVE_KEY_BINDINGS, type ArenaId, type CameraMode, type VenueId } from '@/contracts';
-import { detectInitialLanguagePreference, resolveLanguagePreference } from '@/i18n';
+import {
+  createLanguageTranslator,
+  detectInitialLanguagePreference,
+  resolveLanguagePreference,
+  setActiveRuntimeLanguage,
+} from '@/i18n';
 import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import { offlineLogger } from '@/logging';
 import { useAppStore } from '@/store';
@@ -46,6 +51,7 @@ async function resetUpdatedSession(assets: AssetManager, preserveVerifiedAssets:
   const defaultAudioConfig = { ...DEFAULT_AUDIO_CONFIG };
   const defaultKeyBindings = { ...NATIVE_KEY_BINDINGS };
   const defaultLanguage = detectInitialLanguagePreference();
+  setActiveRuntimeLanguage(defaultLanguage);
   useAppStore.setState({
     renderQuality: defaultRenderQuality,
     audioConfig: defaultAudioConfig,
@@ -82,13 +88,16 @@ async function prepareCachedScene(
 ): Promise<void> {
   const targetKey = makeVisualKey(arenaId, venueId);
   const realDriven = viewport.hasViewportBootDriver();
+  const lang = useAppStore.getState().language;
+  const t = createLanguageTranslator(lang);
+  const arenaLabel = getArenaDisplayLabel(arenaId, lang);
   if (viewport.activeKey !== targetKey) {
     progress.startRestoreVisualProgress(arenaId, venueId, counts);
     progress.advanceRestore({
       percent: realDriven ? 15 : 55,
       phaseLabel: realDriven
-        ? `本地缓存校验完成 · ${getArenaDisplayLabel(arenaId)}`
-        : `读取本地缓存赛场 · ${getArenaDisplayLabel(arenaId)}`,
+        ? t('web.loading.cacheVerifiedArena', arenaLabel)
+        : t('web.loading.readCachedArena', arenaLabel),
       currentFile: `arenas/${arenaId}/field.glb`,
       ...counts,
     });
@@ -107,7 +116,7 @@ async function prepareCachedScene(
   if (!realDriven && viewport.activeKey !== targetKey) {
     progress.advanceRestore({
       percent: 85,
-      phaseLabel: `装配道具与 3D 场馆 · ${getArenaDisplayLabel(arenaId)}`,
+      phaseLabel: t('web.loading.assemblePropsVenue', arenaLabel),
       currentFile: `arenas/${arenaId}/field.glb`,
     });
   }
@@ -176,10 +185,12 @@ export async function runStartup(options: StartupOptions): Promise<void> {
         // Skip redundant blocking download / IndexedDB copy and mount the 3D scene directly.
         const targetKey = makeVisualKey(arenaId, venueId);
         if (viewport.activeKey !== targetKey) {
+          const lang = useAppStore.getState().language;
+          const t = createLanguageTranslator(lang);
           progress.startRestoreVisualProgress(arenaId, venueId, counts);
           progress.advanceRestore({
             percent: 20,
-            phaseLabel: `正在加载本地赛场资源 · ${getArenaDisplayLabel(arenaId)}`,
+            phaseLabel: t('web.loading.loadingLocalArena', getArenaDisplayLabel(arenaId, lang)),
             currentFile: `arenas/${arenaId}/field.glb`,
             ...counts,
           });
@@ -216,19 +227,20 @@ export async function runStartup(options: StartupOptions): Promise<void> {
     offlineLogger.warn('ASSETS', 'Startup preload fallback', {
       mode: startupMode, reason: String(err), stack: err instanceof Error ? err.stack : undefined,
     });
-    const { arenaId, venueId } = useAppStore.getState();
-    progress.holdSplashUntilRendered(arenaId, venueId, localizeRuntimeError(err, '请检查网络连接后重试。'));
+    const { arenaId, venueId, language } = useAppStore.getState();
+    progress.holdSplashUntilRendered(arenaId, venueId, localizeRuntimeError(err, '请检查网络连接后重试。', language));
   } finally {
     viewport.resolveBootAssetsReady();
     viewport.restoreSession.resolve();
     progress.finishStartup(() => {
-      const { screen, arenaId, activeRenderBackendId } = useAppStore.getState();
+      const { screen, arenaId, activeRenderBackendId, language } = useAppStore.getState();
       offlineLogger.info('BOOT', 'Startup complete', {
         mode: startupMode, screen, arenaId, backend: activeRenderBackendId,
         elapsedMs: Math.round(performance.now() - startedAt), visualReady: viewport.activeKey !== null,
       });
       if (shouldNotifyVersionUpdated) {
-        useAppStore.getState().pushToast('info', '版本已更新，已返回主菜单');
+        const t = createLanguageTranslator(language);
+        useAppStore.getState().pushToast('info', t('web.loading.versionUpdatedBackToMenu'));
       }
       options.onReady(roomToResume);
     });

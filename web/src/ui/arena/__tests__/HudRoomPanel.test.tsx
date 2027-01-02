@@ -35,7 +35,9 @@ describe('Room panel, roles and formations', () => {
     expect(capsule.textContent).toContain(room);
     expect(capsule.getAttribute('aria-label')).toContain(room);
     expect(capsule.getAttribute('aria-label')).toContain('#654321');
-    expect(document.querySelector('[data-room-popover]')?.textContent).toContain('观众');
+    expect(document.querySelector('[data-room-popover]')?.textContent).toContain(
+      language === 'en-US' ? 'Spectator' : '观众',
+    );
   });
 
   it('anchors an open member popover below the trigger after the new HUD scale is applied', () => {

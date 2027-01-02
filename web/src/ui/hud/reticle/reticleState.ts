@@ -1,5 +1,5 @@
 import type { MatchRobotSnapshot } from '@/contracts';
-import type { SupportedLanguage } from '@/i18n';
+import { createLanguageTranslator, type SupportedLanguage } from '@/i18n';
 import { launcherSpeedLimitMps } from '@/sim/launcherSettings';
 
 export interface HeatReticleCanvasProps {
@@ -19,10 +19,10 @@ export interface HeatReticleCanvasProps {
 }
 
 export interface ReticleTelemetryDisplay {
-  speedLabel: '射击初速度';
+  speedLabel: string;
   speedText: string;
   overspeed: boolean;
-  ammoLabel: '允许发弹量';
+  ammoLabel: string;
   ammoValue: number;
   ammoText: string;
   ammoAlert: boolean;
@@ -89,15 +89,17 @@ export function formatReticleTelemetry(
   robot: Pick<MatchRobotSnapshot, 'robotId' | 'launcherCaliberMm' | 'ammoRemaining'> | undefined,
   muzzleSpeedMps: number,
   isMatchFinished = false,
+  language: SupportedLanguage = 'zh-CN',
 ): ReticleTelemetryDisplay {
+  const t = createLanguageTranslator(language);
   const { speedText, overspeed } = speedDisplay(robot, muzzleSpeedMps);
   const ammoValue = isMatchFinished ? 0 : Math.trunc(robot?.ammoRemaining ?? 0);
 
   return {
-    speedLabel: '射击初速度',
+    speedLabel: t('web.reticle.muzzleSpeed'),
     speedText,
     overspeed,
-    ammoLabel: '允许发弹量',
+    ammoLabel: t('web.reticle.allowedAmmo'),
     ammoValue,
     ammoText: String(ammoValue),
     ammoAlert: ammoValue <= 0,

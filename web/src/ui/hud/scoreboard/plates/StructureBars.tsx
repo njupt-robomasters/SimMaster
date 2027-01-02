@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import type { MatchTerritorySnapshot } from '@/contracts';
+import { useI18n } from '@/i18n';
 import { computeSlantedPolygon } from '../../hudUtils';
 import { structureBarGeometry } from '../scoreboardGeometry';
 import { resolveOutpostRingState } from '../scoreboardHelpers';
@@ -121,7 +122,8 @@ export function OfficialOutpostRing({
   territory,
   hp,
 }: OfficialOutpostRingProps) {
-  const ringState = resolveOutpostRingState(team, territory);
+  const { t, language } = useI18n();
+  const ringState = resolveOutpostRingState(team, territory, language);
   const radius = 17.5;
   const circumference = 2 * Math.PI * radius;
   const clampedProgress = Math.max(0, Math.min(1, ringState.progress));
@@ -143,7 +145,7 @@ export function OfficialOutpostRing({
       data-outpost-ring-state={ringState.mode}
       data-outpost-ring-progress={clampedProgress.toFixed(3)}
       data-outpost-ring-team={ringState.activeTeam}
-      aria-label={`前哨站 ${ringState.ariaStatus} HP ${hp}`}
+      aria-label={`${t('web.props.outpost')} ${ringState.ariaStatus} HP ${hp}`}
     >
       <circle
         cx="23"

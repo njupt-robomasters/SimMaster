@@ -102,7 +102,7 @@ export const OPEN_SOURCE_ASSET_ATTRIBUTIONS: readonly AssetAttributionEntry[] = 
     badgeZh: '背景音乐 · 授权使用',
     badgeEn: 'Background Music · Authorized',
     titleZh: '《机甲之心》',
-    titleEn: 'Robot Heart (《机甲之心》)',
+    titleEn: 'Robot Heart',
     authorLabelZh: '创作者：',
     authorLabelEn: 'Creator: ',
     authorZh: '华南理工大学 · 华南虎战队 · RoboSouls',
@@ -159,7 +159,7 @@ export function SystemAboutTab() {
               rel="noopener noreferrer"
               className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#FAD48E] hover:text-[#FFE7B5] hover:underline"
             >
-              <span>CC BY-NC-SA 4.0（{isEn ? 'Non-Commercial' : '仅限非商业用途'}）</span>
+              <span>{isEn ? 'CC BY-NC-SA 4.0 (Non-Commercial)' : 'CC BY-NC-SA 4.0（仅限非商业用途）'}</span>
               <ExternalLink className="w-3 h-3" />
             </a>
           </div>

@@ -1,11 +1,16 @@
 // @vitest-environment jsdom
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { rosterIcons } from '@/assets/images/rosterIcons';
 import { MatchStage, type MatchRobotSnapshot } from '@/contracts';
 import type { RosterSlotMeta } from '../hudUtils';
 import { OfficialRobotRosterCardItem, sameRosterDisplay } from '../scoreboard/RobotRosterCardItem';
+
+beforeEach(() => {
+  const language = vi.spyOn(navigator, 'language', 'get').mockReturnValue('zh-CN');
+  return () => language.mockRestore();
+});
 
 function makeMeta(robotId: number, slotNumber: number, roleLabel: string): RosterSlotMeta {
   const team = robotId < 100 ? 'red' : 'blue';

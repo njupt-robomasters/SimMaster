@@ -143,10 +143,7 @@ export function useAssetCache(assetCacheSummary: AssetCacheSummary | null, isDes
       if (isAbort) {
         pushToast('info', t('web.cache.downloadAllCancelledToast'), 3200, 'asset:download-all');
       } else {
-        const detail =
-          language === 'en-US'
-            ? (err instanceof Error && err.message ? err.message : 'Network error')
-            : localizeRuntimeError(err, '请检查网络连接后重试');
+        const detail = localizeRuntimeError(err, '请检查网络连接后重试', language);
         pushToast('error', t('web.cache.downloadAllFailedToast', detail), 4200, 'asset:download-all');
       }
     } finally {

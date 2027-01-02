@@ -1,4 +1,5 @@
 import type { McuBoardTelemetry, McuTriggerHitPayload } from '@/contracts';
+import { createLanguageTranslator, type LanguagePreference } from '@/i18n';
 import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import { logUserAction, offlineLogger } from '@/logging';
 import { useAppStore } from '@/store';
@@ -8,21 +9,22 @@ import type { Vt13MouseInputOverride } from './EngineInput';
 import { clampInt16, mapVt13ControlStateToPayload } from './EngineInput';
 import type { McuHilClient } from './McuHilClient';
 
-const MCU_BOARD_LABELS_ZH: Readonly<Record<string, string>> = {
-  up: '上板',
-  upper: '上板',
-  down: '下板',
-  lower: '下板',
-  chassis: '下板',
-  gimbal: '上板',
-  main: '主控板',
-  turret: '上板',
-  base: '下板',
+const MCU_BOARD_KEY: Readonly<Record<string, string>> = {
+  up: 'roomModels.UpperBoard',
+  upper: 'roomModels.UpperBoard',
+  down: 'roomModels.LowerBoard',
+  lower: 'roomModels.LowerBoard',
+  chassis: 'roomModels.LowerBoard',
+  gimbal: 'roomModels.UpperBoard',
+  main: 'roomModels.MainBoard',
+  turret: 'roomModels.UpperBoard',
+  base: 'roomModels.LowerBoard',
 };
 
-function formatMcuBoardLabelZh(boardId: string): string {
-  const key = boardId.trim().toLowerCase();
-  return MCU_BOARD_LABELS_ZH[key] ?? boardId;
+function formatMcuBoardLabel(boardId: string, language?: LanguagePreference): string {
+  const key = MCU_BOARD_KEY[boardId.trim().toLowerCase()];
+  if (!key) return boardId;
+  return createLanguageTranslator(language)(key);
 }
 
 
@@ -51,14 +53,14 @@ export class McuBoardClient {
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       offlineLogger.warn('MCU', `mcu.openOcdToggle failed (${boardId}, ${enabled}): ${msg}`);
-      useAppStore
-        .getState()
-        .pushToast(
-          'error',
-          `SWD 调试切换失败：${localizeRuntimeError(err, '请检查调试端口')}`,
-          4200,
-          `mcu:gdb:${boardId}`,
-        );
+      const st = useAppStore.getState();
+      const t = createLanguageTranslator(st.language);
+      st.pushToast(
+        'error',
+        t('web.mcuToast.swdToggleFailed', localizeRuntimeError(err, '请检查调试端口', st.language)),
+        4200,
+        `mcu:gdb:${boardId}`,
+      );
     }
   }
 
@@ -71,15 +73,15 @@ export class McuBoardClient {
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       offlineLogger.warn('MCU', `mcu.resetBoard failed (${boardId}): ${msg}`);
-      const label = formatMcuBoardLabelZh(boardId);
-      useAppStore
-        .getState()
-        .pushToast(
-          'error',
-          `${label}重启失败：${localizeRuntimeError(err, '请稍后重试')}`,
-          4200,
-          `mcu:board:${boardId}`,
-        );
+      const st = useAppStore.getState();
+      const t = createLanguageTranslator(st.language);
+      const label = formatMcuBoardLabel(boardId, st.language);
+      st.pushToast(
+        'error',
+        t('web.mcuToast.boardRestartFailed', label, localizeRuntimeError(err, '请稍后重试', st.language)),
+        4200,
+        `mcu:board:${boardId}`,
+      );
     }
   }
 
@@ -98,7 +100,6 @@ export class McuBoardClient {
       file: fileName,
       ...(mips !== undefined ? { mips } : {}),
     });
-    const label = formatMcuBoardLabelZh(boardId);
     try {
       const resp = await this.context.localEngine.mcuLoadFirmware({
         profileId,
@@ -108,33 +109,37 @@ export class McuBoardClient {
       });
       const boards = Array.isArray(resp?.boards) ? resp.boards : null;
       if (boards) {
-        useAppStore.getState().setMcuBoards(boards);
+        const st = useAppStore.getState();
+        const t = createLanguageTranslator(st.language);
+        const label = formatMcuBoardLabel(boardId, st.language);
+        st.setMcuBoards(boards);
         const updated = boards.find((b) => b.boardId === boardId);
         if (updated?.faultText) {
-          useAppStore
-            .getState()
-            .pushToast(
-              'error',
-              `${label}固件校验失败：${localizeRuntimeError(updated.faultText, '请确认固件格式与板卡匹配')}`,
-              4800,
-              `mcu:board:${boardId}`,
-            );
+          st.pushToast(
+            'error',
+            t(
+              'web.mcuToast.firmwareCheckFailed',
+              label,
+              localizeRuntimeError(updated.faultText, '请确认固件格式与板卡匹配', st.language),
+            ),
+            4800,
+            `mcu:board:${boardId}`,
+          );
         } else {
-          useAppStore
-            .getState()
-            .pushToast('success', `${label}固件已刷入`, 3000, `mcu:board:${boardId}`);
+          st.pushToast('success', t('web.mcuToast.firmwareFlashed', label), 3000, `mcu:board:${boardId}`);
         }
       }
       return boards;
     } catch (err) {
-      useAppStore
-        .getState()
-        .pushToast(
-          'error',
-          `${label}固件刷入失败：${localizeRuntimeError(err, '请确认固件文件有效')}`,
-          4500,
-          `mcu:board:${boardId}`,
-        );
+      const st = useAppStore.getState();
+      const t = createLanguageTranslator(st.language);
+      const label = formatMcuBoardLabel(boardId, st.language);
+      st.pushToast(
+        'error',
+        t('web.mcuToast.firmwareFlashFailed', label, localizeRuntimeError(err, '请确认固件文件有效', st.language)),
+        4500,
+        `mcu:board:${boardId}`,
+      );
       return null;
     }
   }
@@ -142,52 +147,54 @@ export class McuBoardClient {
   async restoreDefaultMcuFirmware(boardId: string): Promise<McuBoardTelemetry[] | null> {
     if (!this.context.localEngine.isConnected()) return null;
     logUserAction('mcu.firmware.restore', { boardId });
-    const label = formatMcuBoardLabelZh(boardId);
     try {
       const resp = await this.context.localEngine.mcuRestoreDefaultFirmware(boardId);
       const boards = Array.isArray(resp?.boards) ? resp.boards : null;
       if (boards) {
-        useAppStore.getState().setMcuBoards(boards);
-        useAppStore
-          .getState()
-          .pushToast('success', `${label}已恢复默认固件`, 3000, `mcu:board:${boardId}`);
+        const st = useAppStore.getState();
+        const t = createLanguageTranslator(st.language);
+        const label = formatMcuBoardLabel(boardId, st.language);
+        st.setMcuBoards(boards);
+        st.pushToast('success', t('web.mcuToast.firmwareRestored', label), 3000, `mcu:board:${boardId}`);
       }
       return boards;
     } catch (err) {
-      useAppStore
-        .getState()
-        .pushToast(
-          'error',
-          `${label}恢复默认固件失败：${localizeRuntimeError(err, '请稍后重试')}`,
-          4200,
-          `mcu:board:${boardId}`,
-        );
+      const st = useAppStore.getState();
+      const t = createLanguageTranslator(st.language);
+      const label = formatMcuBoardLabel(boardId, st.language);
+      st.pushToast(
+        'error',
+        t('web.mcuToast.firmwareRestoreFailed', label, localizeRuntimeError(err, '请稍后重试', st.language)),
+        4200,
+        `mcu:board:${boardId}`,
+      );
       return null;
     }
   }
 
   async clearMcuBoardStorage(boardId: string): Promise<McuBoardTelemetry[] | null> {
     if (!this.context.localEngine.isConnected()) return null;
-    const label = formatMcuBoardLabelZh(boardId);
     try {
       const resp = await this.context.localEngine.mcuClearStorage(boardId);
       const boards = Array.isArray(resp?.boards) ? resp.boards : null;
       if (boards) {
-        useAppStore.getState().setMcuBoards(boards);
-        useAppStore
-          .getState()
-          .pushToast('info', `${label}已清除板载存储`, 3000, `mcu:board:${boardId}`);
+        const st = useAppStore.getState();
+        const t = createLanguageTranslator(st.language);
+        const label = formatMcuBoardLabel(boardId, st.language);
+        st.setMcuBoards(boards);
+        st.pushToast('info', t('web.mcuToast.storageCleared', label), 3000, `mcu:board:${boardId}`);
       }
       return boards;
     } catch (err) {
-      useAppStore
-        .getState()
-        .pushToast(
-          'error',
-          `${label}清除存储失败：${localizeRuntimeError(err, '请稍后重试')}`,
-          4200,
-          `mcu:board:${boardId}`,
-        );
+      const st = useAppStore.getState();
+      const t = createLanguageTranslator(st.language);
+      const label = formatMcuBoardLabel(boardId, st.language);
+      st.pushToast(
+        'error',
+        t('web.mcuToast.storageClearFailed', label, localizeRuntimeError(err, '请稍后重试', st.language)),
+        4200,
+        `mcu:board:${boardId}`,
+      );
       return null;
     }
   }

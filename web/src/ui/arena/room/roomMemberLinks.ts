@@ -11,16 +11,34 @@ export interface SeatBadgeInfo {
   team: 'red' | 'blue' | 'spectator';
 }
 
-const SEAT_ROLE_LABELS: Readonly<Record<number, string>> = { 1: '重装', 3: '步兵', 4: '步兵', 6: '空中', 7: '哨兵' };
+const SEAT_ROLE_KEYS: Readonly<Record<number, string>> = {
+  1: 'web.robotRole.heavy',
+  3: 'web.robotRole.infantry',
+  4: 'web.robotRole.infantry',
+  6: 'web.robotRole.aerial',
+  7: 'web.robotRole.sentry',
+};
 
-export function formatSeatBadge(robotId: number, role: number): SeatBadgeInfo {
-  if (role !== 0 || robotId <= 0) return { short: '观战', full: '观众', color: '#7A92AD', team: 'spectator' };
+export function formatSeatBadge(
+  robotId: number,
+  role: number,
+  t: I18nContextValue['t'] = createLanguageTranslator(),
+): SeatBadgeInfo {
+  if (role !== 0 || robotId <= 0) {
+    return {
+      short: t('web.roomMembers.spectatingShort'),
+      full: t('web.roomMembers.spectator'),
+      color: '#7A92AD',
+      team: 'spectator',
+    };
+  }
   const isBlue = robotId >= 100;
   const num = isBlue ? robotId - 100 : robotId;
-  const roleName = SEAT_ROLE_LABELS[num] ?? '战车';
+  const roleName = SEAT_ROLE_KEYS[num] ? t(SEAT_ROLE_KEYS[num]) : t('web.robotRole.robot');
+  const teamShort = isBlue ? t('web.team.blueShort') : t('web.team.redShort');
   return isBlue
-    ? { short: `蓝${num}`, full: `蓝 ${num} ${roleName}`, color: SM_THEME.blue, team: 'blue' }
-    : { short: `红${num}`, full: `红 ${num} ${roleName}`, color: SM_THEME.red, team: 'red' };
+    ? { short: `${teamShort}${num}`, full: `${teamShort} ${num} ${roleName}`, color: SM_THEME.blue, team: 'blue' }
+    : { short: `${teamShort}${num}`, full: `${teamShort} ${num} ${roleName}`, color: SM_THEME.red, team: 'red' };
 }
 
 const LINKS: Record<PeerConnectionPath | 'offline', string> = {

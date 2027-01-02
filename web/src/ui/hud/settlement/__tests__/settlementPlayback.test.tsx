@@ -1,10 +1,15 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { expect, it, vi } from 'vitest';
+import { beforeEach, expect, it, vi } from 'vitest';
 import { MatchStage } from '@/contracts';
 import { RefereeEngine2027 } from '@/sim/referee/RefereeEngine2027';
 import { SettlementOverlay } from '../../SettlementOverlay';
+
+beforeEach(() => {
+  const language = vi.spyOn(navigator, 'language', 'get').mockReturnValue('zh-CN');
+  return () => language.mockRestore();
+});
 
 it('uses the referee shot totals through crossfade, click-to-skip and reset', () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);

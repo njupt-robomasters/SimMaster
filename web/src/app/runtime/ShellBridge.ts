@@ -1,5 +1,5 @@
 import { audioManager } from '@/audio';
-import { resolveLanguagePreference } from '@/i18n';
+import { createLanguageTranslator } from '@/i18n';
 import { offlineLogger } from '@/logging';
 import { useAppStore } from '@/store';
 import type { DesktopUpdateState } from '@/store/types';
@@ -210,20 +210,20 @@ export class ShellBridge {
       const state = await rawBridge.checkForUpdates().catch(() => null);
       if (this.context.disposed) return;
       const st = useAppStore.getState();
-      const isEn = resolveLanguagePreference(st.language) === 'en-US';
+      const t = createLanguageTranslator(st.language);
       if (state) {
         this.applyDesktopUpdateStateFromShell(state, { forceShowBanner: true });
         if (state.status === 'up-to-date') {
           st.pushToast(
             'info',
-            isEn ? 'You are on the latest version' : '当前已是最新版本',
+            t('web.desktopUpdate.upToDate'),
             3000,
             'desktop:update-check',
           );
         } else if (state.status === 'offline') {
           st.pushToast(
             'warning',
-            isEn ? 'Unable to connect to the update server' : '暂时无法连接更新服务器',
+            t('web.desktopUpdate.serverOffline'),
             3600,
             'desktop:update-check',
           );
@@ -239,7 +239,7 @@ export class ShellBridge {
         });
         st.pushToast(
           'warning',
-          isEn ? 'Unable to connect to the update server' : '暂时无法连接更新服务器',
+          t('web.desktopUpdate.serverOffline'),
           3600,
           'desktop:update-check',
         );
@@ -278,14 +278,13 @@ export class ShellBridge {
 
   openDesktopDownload(): void {
     this.openManualDownload(DEFAULT_DESKTOP_RELEASES_URL);
-    const isEn = useAppStore.getState().language === 'en-US';
-    useAppStore
-      .getState()
-      .pushToast(
-        'info',
-        isEn ? 'Opened SimMaster Desktop download page' : '已打开 SimMaster 桌面端下载页',
-        3600,
-        'desktop:download',
-      );
+    const st = useAppStore.getState();
+    const t = createLanguageTranslator(st.language);
+    st.pushToast(
+      'info',
+      t('web.desktopUpdate.downloadOpened'),
+      3600,
+      'desktop:download',
+    );
   }
 }

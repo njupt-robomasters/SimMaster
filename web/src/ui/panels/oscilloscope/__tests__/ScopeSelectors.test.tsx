@@ -6,6 +6,11 @@ import { clearUserPreferences, patchUserPreferences, readUserPreferences } from 
 import { useAppStore } from '@/store';
 import { OscilloscopeOverlay } from '../../OscilloscopeOverlay';
 
+beforeEach(() => {
+  const language = vi.spyOn(navigator, 'language', 'get').mockReturnValue('zh-CN');
+  return () => language.mockRestore();
+});
+
 describe('real-time scope signal browser', () => {
   let container: HTMLDivElement;
   let root: Root;

@@ -31,6 +31,11 @@ import {
 } from '../SessionPersistence';
 import { SimMasterRuntime, simMasterRuntime } from '../SimMasterRuntime';
 
+beforeEach(() => {
+  const language = vi.spyOn(navigator, 'language', 'get').mockReturnValue('zh-CN');
+  return () => language.mockRestore();
+});
+
 vi.mock('@/ui/ArenaViewport', () => ({
   ArenaViewport: () => React.createElement('div', { 'data-mock-arena-viewport': 'true' }),
 }));

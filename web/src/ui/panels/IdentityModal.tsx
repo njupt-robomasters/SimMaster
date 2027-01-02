@@ -39,7 +39,7 @@ export function IdentityModal({
   identityOverride,
   onIdentityReady,
 }: IdentityModalProps) {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
   const storeOpen = useAppStore((s) => s.openOverlays.identityModal);
   const isOpen = controlledOpen ?? storeOpen;
   const storeIdentity = useAppStore((s) => s.identity);
@@ -140,7 +140,7 @@ export function IdentityModal({
         await pendingAction(record);
       }
     } catch (err) {
-      pushToast('error', localizeRuntimeError(err));
+      pushToast('error', localizeRuntimeError(err, undefined, language));
     }
     return true;
   };
@@ -148,9 +148,9 @@ export function IdentityModal({
   const copyText = async (text: string) => {
     try {
       await copyTextToClipboard(text);
-      pushToast('success', '已复制 PKCS#8 PEM 私钥');
+      pushToast('success', t('web.identity.copiedPemToast'));
     } catch {
-      pushToast('error', '无法访问剪贴板');
+      pushToast('error', t('web.identity.clipboardUnavailable'));
     }
   };
 
@@ -158,7 +158,7 @@ export function IdentityModal({
     try {
       downloadIdentityBackup(identity, pushToast);
     } catch (err) {
-      setError(localizeRuntimeError(err));
+      setError(localizeRuntimeError(err, undefined, language));
     }
   };
 
@@ -167,7 +167,7 @@ export function IdentityModal({
   const handleCreate = async () => {
     if (busy) return;
     if (isWhitespaceOnlyName) {
-      setError('昵称不能为空白字符');
+      setError(t('web.identity.whitespaceNameError'));
       return;
     }
     setBusy(true);
@@ -180,7 +180,7 @@ export function IdentityModal({
         setTab('profile');
       }
     } catch (err) {
-      setError(localizeRuntimeError(err));
+      setError(localizeRuntimeError(err, undefined, language));
     } finally {
       setBusy(false);
     }
@@ -202,7 +202,7 @@ export function IdentityModal({
         setTab('profile');
       }
     } catch (err) {
-      setError(localizeRuntimeError(err));
+      setError(localizeRuntimeError(err, undefined, language));
     } finally {
       setBusy(false);
     }
@@ -219,9 +219,9 @@ export function IdentityModal({
       setDisplayName(platformUsername ?? '');
       setImportText('');
       setTab('create');
-      pushToast('info', '已从本机删除身份私钥');
+      pushToast('info', t('web.identity.deletedToast'));
     } catch (err) {
-      setError(localizeRuntimeError(err));
+      setError(localizeRuntimeError(err, undefined, language));
     } finally {
       setBusy(false);
     }
@@ -242,7 +242,7 @@ export function IdentityModal({
     >
       <ArenaChamferFrame cutSize={14} accentEdge="top" accentColor={SM_THEME.blue} showBrackets surfaceColor={SM_THEME.surfacePopover} borderColor={SM_THEME.borderBright} className="w-full max-w-[548px] overflow-hidden">
         <div className="flex items-center justify-between gap-3 px-5 py-3 border-b border-[#253852] bg-[#0B121F]/90">
-          <IdentityHeading>选手身份与备份</IdentityHeading>
+          <IdentityHeading>{t('web.identity.modalTitle')}</IdentityHeading>
           <button
             type="button"
             disabled={busy}
@@ -265,7 +265,7 @@ export function IdentityModal({
             options={[
               ...(identity ? [{ value: 'profile' as const, label: t('web.identity.tabProfile') }] : []),
               { value: 'create', label: t('web.identity.tabCreate') },
-              { value: 'import', label: '导入私钥 (.pem)' },
+              { value: 'import', label: t('web.identity.tabImportPem') },
             ]}
             onChange={(next) => {
               setTab(next);
@@ -312,7 +312,13 @@ export function IdentityModal({
                 <TacticalActionBtn variant="ghost" onClick={closeModal}>{t('web.common.cancel')}</TacticalActionBtn>
                 <TacticalActionBtn variant="primary" disabled={busy || isWhitespaceOnlyName} onClick={() => void handleCreate()} data-identity-create-btn>
                   <ShieldCheck className="w-4 h-4" />
-                  <span>{busy ? '生成中…' : hasContinuationAction ? '确认身份并继续' : '生成选手身份'}</span>
+                  <span>
+                    {busy
+                      ? t('web.identity.creating')
+                      : hasContinuationAction
+                        ? t('web.identity.confirmAndContinue')
+                        : t('web.identity.createPlayerIdentity')}
+                  </span>
                 </TacticalActionBtn>
               </div>
             </div>
@@ -353,7 +359,7 @@ export function IdentityModal({
               <div className="flex justify-end gap-2">
                 <TacticalActionBtn variant="ghost" onClick={closeModal}>{t('web.common.cancel')}</TacticalActionBtn>
                 <TacticalActionBtn variant="primary" disabled={!canImport} onClick={() => void handleImport()} data-identity-import-btn>
-                  {busy ? '导入中…' : t('web.identity.importBtn')}
+                  {busy ? t('web.identity.importing') : t('web.identity.importBtn')}
                 </TacticalActionBtn>
               </div>
             </div>
@@ -380,7 +386,11 @@ export function IdentityModal({
 
               <div className="flex items-start gap-2 text-[11.5px] text-[#FFE0B5] bg-[#F4A261]/15 border border-[#F4A261]/50 rounded-[3px] px-3 py-2" role="alert">
                 <ShieldAlert className="w-4 h-4 shrink-0 text-[#F4A261] mt-0.5" />
-                <span>该文件/文本为<strong>本机私钥</strong>，请妥善保管切勿公开分享。</span>
+                <span>
+                  {t('web.identity.privateKeyWarningPrefix')}
+                  <strong>{t('web.identity.privateKeyWarningStrong')}</strong>
+                  {t('web.identity.privateKeyWarningSuffix')}
+                </span>
               </div>
 
               {confirmDelete ? (
@@ -396,7 +406,7 @@ export function IdentityModal({
                 <div className="flex items-center justify-between gap-2 pt-1">
                   <TacticalActionBtn variant="danger" className="py-1.5 px-3 text-[11.5px]" onClick={() => setConfirmDelete(true)} data-delete-identity-btn>
                     <Trash2 className="w-3.5 h-3.5" />
-                    <span>删除本机身份</span>
+                    <span>{t('web.identity.deleteLocalBtn')}</span>
                   </TacticalActionBtn>
                   <TacticalActionBtn variant="primary" onClick={closeModal}>
                     {t('web.common.close')}

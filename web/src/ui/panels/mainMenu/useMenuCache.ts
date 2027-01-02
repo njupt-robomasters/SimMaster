@@ -31,7 +31,7 @@ export function useMenuCache() {
         schedulePostClearCacheReload();
       }
     } catch (err) {
-      pushToast('error', localizeRuntimeError(err, '清理缓存失败，请稍后重试'));
+      pushToast('error', localizeRuntimeError(err, t('web.cache.clearFailed'), language));
     } finally {
       setPhase('idle');
     }

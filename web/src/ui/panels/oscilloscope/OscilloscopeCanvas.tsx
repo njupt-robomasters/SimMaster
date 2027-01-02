@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useRef } from 'react';
 import type { OscilloscopeSample } from '@/contracts';
+import { useI18n } from '@/i18n';
 import type { ResolvedScopeChannel } from './oscilloscopeTypes';
-import { formatSignalValue, resolveSampleSignalValue } from './refereeSignalCatalog';
+import { formatScopeSignalLabel, formatSignalValue, resolveSampleSignalValue } from './refereeSignalCatalog';
 
 export interface OscilloscopeCanvasProps {
   visibleSamples: readonly OscilloscopeSample[];
@@ -229,6 +230,7 @@ export const OscilloscopeCanvas = React.memo(function OscilloscopeCanvas({
   cursorSample,
   onCursorRatioChange,
 }: OscilloscopeCanvasProps) {
+  const { t, language } = useI18n();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const metricsRef = useRef<CanvasMetrics | null>(null);
   const drawParamsRef = useRef({
@@ -254,11 +256,11 @@ export const OscilloscopeCanvas = React.memo(function OscilloscopeCanvas({
   const hasPlottableWaveform = activeChannels.length > 0 && visibleSamples.length >= 2;
   const emptyPrompt =
     totalChannels === 0
-      ? '暂未添加信号，请从左侧选择报文并点击「+ 添加」'
+      ? t('web.scope.emptyNoSignals')
       : activeChannels.length === 0
-        ? '请在右侧勾选开启至少一条波形通道'
+        ? t('web.scope.emptyNoVisible')
         : visibleSamples.length < 2
-          ? '暂无波形采样 · 进入赛场后自动采集实时遥测'
+          ? t('web.scope.emptyNoSamples')
           : null;
 
   const paintNow = useCallback(() => {
@@ -381,7 +383,7 @@ export const OscilloscopeCanvas = React.memo(function OscilloscopeCanvas({
           data-scope-cursor-bar
         >
           <span className="text-[#7A94B0] sm-tabular">
-            游标 {cursorSample.timestampS.toFixed(2)}s
+            {t('web.scope.cursorAt', cursorSample.timestampS.toFixed(2))}
           </span>
           {activeChannels.map((ch) => {
             const val = resolveSampleSignalValue(cursorSample, ch.signal);
@@ -392,9 +394,9 @@ export const OscilloscopeCanvas = React.memo(function OscilloscopeCanvas({
                 className="inline-flex items-center gap-1"
               >
                 <span className="w-2 h-2 rounded-full" style={{ backgroundColor: ch.color }} />
-                <span className="text-[#9EC4DF]">{ch.signal.zhLabel}</span>
+                <span className="text-[#9EC4DF]">{formatScopeSignalLabel(ch.signal, language)}</span>
                 <strong className="text-white sm-tabular">
-                  {formatSignalValue(val, ch.signal)}
+                  {formatSignalValue(val, ch.signal, language)}
                 </strong>
               </span>
             );

@@ -1,4 +1,5 @@
 import type { RenderStats } from '@/contracts';
+import { createLanguageTranslator, useI18n, type LanguagePreference } from '@/i18n';
 import { useAppStore } from '@/store';
 import { getFpsStatusColor } from '../arenaTheme';
 
@@ -16,6 +17,7 @@ export interface GraphicsLoadTelemetry {
  */
 export function resolveGraphicsLoadTelemetry(
   stats: Pick<RenderStats, 'fps' | 'frameTimeMs' | 'gpuUtilizationPct' | 'renderWorkMs'>,
+  language: LanguagePreference = 'zh-CN',
 ): GraphicsLoadTelemetry | null {
   if (
     typeof stats.gpuUtilizationPct === 'number' &&
@@ -45,16 +47,18 @@ export function resolveGraphicsLoadTelemetry(
   }
 
   const pct = Math.min(100, Math.max(0, Math.round((renderWorkMs / frameIntervalMs) * 100)));
-  return { kind: 'estimated', label: `负载 ${pct}%`, percent: pct };
+  const t = createLanguageTranslator(language);
+  return { kind: 'estimated', label: t('web.graphics.loadPct', pct), percent: pct };
 }
 
 /** Subscribe only to visible values, keeping per-frame updates out of the preset controls. */
 export function GraphicsReadout({ stats, maxFps }: { stats?: RenderStats; maxFps: number }) {
+  const { language } = useI18n();
   const roundedFps = useAppStore((s) => {
     const { fps } = stats ?? s.renderStats;
     return Number.isFinite(fps) && fps > 0.5 ? Math.round(fps) : 0;
   });
-  const loadLabel = useAppStore((s) => resolveGraphicsLoadTelemetry(stats ?? s.renderStats)?.label ?? null);
+  const loadLabel = useAppStore((s) => resolveGraphicsLoadTelemetry(stats ?? s.renderStats, language)?.label ?? null);
   const hasLiveFps = roundedFps > 0;
   if (!hasLiveFps && loadLabel === null) return null;
 

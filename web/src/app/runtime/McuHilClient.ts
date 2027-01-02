@@ -1,4 +1,5 @@
 import { type MatchSnapshot, type McuBackend, type RemoteRobotPosePayload, type RenderPropState, type SimPropSyncPayload } from '@/contracts';
+import { createLanguageTranslator } from '@/i18n';
 import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import { logUserAction, offlineLogger } from '@/logging';
 import type { McuHilStatusPayload } from '@/net';
@@ -292,14 +293,14 @@ export class McuHilClient {
           this.syncRefereeSnapshot(useAppStore.getState().matchSnapshot!, true);
         } else if (status?.error) {
           offlineLogger.warn('MCU', `MCU HIL start reported error: ${status.error}`);
-          useAppStore
-            .getState()
-            .pushToast(
-              'warning',
-              `单片机仿真启动异常：${localizeRuntimeError(status.error, '请检查固件与桌面端状态')}`,
-              4500,
-              'mcu:hil-status',
-            );
+          const stNow = useAppStore.getState();
+          const t = createLanguageTranslator(stNow.language);
+          stNow.pushToast(
+            'warning',
+            t('web.mcuToast.hilStartWarning', localizeRuntimeError(status.error, '请检查固件与桌面端状态', stNow.language)),
+            4500,
+            'mcu:hil-status',
+          );
         }
       })
       .catch((err) => {
@@ -310,21 +311,21 @@ export class McuHilClient {
         if (this.activeHilKey === desiredKey) {
           this.activeHilKey = null;
         }
-        useAppStore.getState().setMcuRuntime({
+        const stNow = useAppStore.getState();
+        stNow.setMcuRuntime({
           phase: 'error',
           rtf: 0,
           loadPct: -1,
           error: msg,
         });
         if (err instanceof EngineAssetSyncError) return; // The asset binding already reported this failure.
-        useAppStore
-          .getState()
-          .pushToast(
-            'error',
-            `单片机仿真启动失败：${localizeRuntimeError(err, '请确认桌面端运行正常')}`,
-            4800,
-            'mcu:hil-status',
-          );
+        const t = createLanguageTranslator(stNow.language);
+        stNow.pushToast(
+          'error',
+          t('web.mcuToast.hilStartFailed', localizeRuntimeError(err, '请确认桌面端运行正常', stNow.language)),
+          4800,
+          'mcu:hil-status',
+        );
       });
   }
 

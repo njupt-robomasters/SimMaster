@@ -1,4 +1,5 @@
 import type { SensorsBridgeStatus } from '@/contracts';
+import { localizeRuntimeError, useI18n } from '@/i18n';
 import {
   AdvancedField, AdvancedPanel, COPY_CHIP_CLASS, DraftInput, MountError, PendingBadge,
   PeripheralCard, SELECT_CLASS, type SensorCardProps,
@@ -13,6 +14,7 @@ interface CameraCardProps extends SensorCardProps {
 export function CameraCard({
   sensorsStatus, toggle, settings, handleCopy, cameraMountCommand,
 }: CameraCardProps) {
+  const { t, language } = useI18n();
   const { advanced, resolution, tuning, hik, uvc, selectMode } = settings;
   const isHikMode = sensorsStatus.cameraMode === 'hikvision-u3v';
   const isCapturing = sensorsStatus.cameraLiveSettings?.streaming === true;
@@ -21,7 +23,11 @@ export function CameraCard({
     (sensorsStatus.cameraNodes === undefined &&
       sensorsStatus.usbipListening &&
       !sensorsStatus.lastError);
-  const cameraStateText = isCapturing ? '正在采集' : isCameraMounted ? '已挂载' : '等待挂载';
+  const cameraStateText = isCapturing
+    ? t('web.sensors.capturing')
+    : isCameraMounted
+      ? t('web.sensors.mounted')
+      : t('web.sensors.waitingMount');
   const cameraStateColor = isCapturing || isCameraMounted ? '#36D97C' : '#B4C6DA';
 
   const cameraNodeChips: string[] =
@@ -40,7 +46,7 @@ export function CameraCard({
     `usbip attach --remote=127.0.0.1 --tcp-port=${sensorsStatus.usbipPort || 3240} --busid=1-1`;
 
   return (
-    <PeripheralCard title="工业相机" toggle={toggle}>
+    <PeripheralCard title={t('web.sensors.cameraTitle')} toggle={toggle}>
       <div className="space-y-2" data-sensor-camera-body>
         {/* Status Row (visible only while mounted or mounting) */}
         {(toggle.checked || toggle.pending === 'mounting') && (
@@ -61,7 +67,7 @@ export function CameraCard({
                   <button
                     key={chip}
                     type="button"
-                    title="点击复制地址或设备路径"
+                    title={t('web.sensors.clickToCopyPath')}
                     onClick={() => void handleCopy(chip)}
                     className={COPY_CHIP_CLASS}
                   >
@@ -81,18 +87,18 @@ export function CameraCard({
         {/* Protocol & Resolution Row */}
         <div className="grid grid-cols-[1.25fr_1fr] gap-1.5">
           <select
-            aria-label="相机协议"
+            aria-label={t('web.sensors.cameraProtocol')}
             value={sensorsStatus.cameraMode}
             onChange={(e) => selectMode(e.target.value as SensorsBridgeStatus['cameraMode'])}
             className={SELECT_CLASS}
             data-camera-protocol-select
           >
-            <option value="hikvision-u3v">海康 USB3 Vision</option>
-            <option value="uvc-mjpeg">标准 USB 相机</option>
+            <option value="hikvision-u3v">{t('web.sensors.hikvisionU3v')}</option>
+            <option value="uvc-mjpeg">{t('web.sensors.standardUvc')}</option>
           </select>
 
           <select
-            aria-label="相机分辨率"
+            aria-label={t('web.sensors.cameraResolution')}
             value={resolution.value}
             onChange={(e) => resolution.select(e.target.value)}
             className={SELECT_CLASS}
@@ -103,44 +109,44 @@ export function CameraCard({
                 {p.label}
               </option>
             ))}
-            <option value="custom">自定义</option>
+            <option value="custom">{t('web.sensors.customResolution')}</option>
           </select>
         </div>
 
         {resolution.isCustomSize && (
           <div className="grid grid-cols-[auto_1fr_auto_auto_1fr] items-center gap-1.5" data-camera-custom-size-row>
-            <span className="text-[11px] text-[#B4C6DA]">宽</span>
-            <DraftInput inputMode="numeric" aria-label="自定义宽度" draft={resolution.width} commit={resolution.commit} />
+            <span className="text-[11px] text-[#B4C6DA]">{t('web.sensors.widthShort')}</span>
+            <DraftInput inputMode="numeric" aria-label={t('web.sensors.customWidth')} draft={resolution.width} commit={resolution.commit} />
             <span className="text-[11px] text-[#7A94B0] px-0.5">×</span>
-            <span className="text-[11px] text-[#B4C6DA]">高</span>
-            <DraftInput inputMode="numeric" aria-label="自定义高度" draft={resolution.height} commit={resolution.commit} />
+            <span className="text-[11px] text-[#B4C6DA]">{t('web.sensors.heightShort')}</span>
+            <DraftInput inputMode="numeric" aria-label={t('web.sensors.customHeight')} draft={resolution.height} commit={resolution.commit} />
           </div>
         )}
 
         <div className="grid grid-cols-3 gap-1.5">
           <label className="space-y-1 min-w-0">
-            <span className="block text-[10.5px] text-[#B4C6DA] truncate">目标帧率 (FPS)</span>
+            <span className="block text-[10.5px] text-[#B4C6DA] truncate">{t('web.sensors.targetFps')}</span>
             <DraftInput
               inputMode="numeric"
-              aria-label="目标帧率 (FPS)"
+              aria-label={t('web.sensors.targetFps')}
               data-camera-target-fps-input
               draft={tuning.fps}
               commit={tuning.commitFps}
             />
           </label>
           <label className="space-y-1 min-w-0">
-            <span className="block text-[10.5px] text-[#B4C6DA] truncate">曝光 (ms)</span>
-            <DraftInput inputMode="decimal" aria-label="曝光 (ms)" draft={tuning.exposure} commit={tuning.commitExposure} />
+            <span className="block text-[10.5px] text-[#B4C6DA] truncate">{t('web.sensors.exposureMs')}</span>
+            <DraftInput inputMode="decimal" aria-label={t('web.sensors.exposureMs')} draft={tuning.exposure} commit={tuning.commitExposure} />
           </label>
           <label className="space-y-1 min-w-0">
-            <span className="block text-[10.5px] text-[#B4C6DA] truncate">增益 (dB)</span>
-            <DraftInput inputMode="decimal" aria-label="增益 (dB)" draft={tuning.gain} commit={tuning.commitGain} />
+            <span className="block text-[10.5px] text-[#B4C6DA] truncate">{t('web.sensors.gainDb')}</span>
+            <DraftInput inputMode="decimal" aria-label={t('web.sensors.gainDb')} draft={tuning.gain} commit={tuning.commitGain} />
           </label>
         </div>
 
         {!isHikMode && (
           <AdvancedField
-            label="Linux 固定软链"
+            label={t('web.sensors.linuxSymlink')}
             draft={uvc.symlink}
             commit={uvc.commit}
             placeholder="/dev/video0"
@@ -151,7 +157,7 @@ export function CameraCard({
         {toggle.checked && toggle.pending === null && sensorsStatus.lastError && (
           <MountError
             sensor="camera"
-            message={sensorsStatus.lastError}
+            message={localizeRuntimeError(sensorsStatus.lastError, sensorsStatus.lastError, language)}
             command={resolvedMountCommand}
             handleCopy={handleCopy}
           />
@@ -160,15 +166,15 @@ export function CameraCard({
           {isHikMode ? (
             <>
               <AdvancedField label="VID:PID" readOnlyValue={DEFAULT_HIK_VID_PID} />
-              <AdvancedField label="型号" draft={hik.model} commit={hik.commit} />
-              <AdvancedField label="序列号" draft={hik.serial} commit={hik.commit} />
-              <AdvancedField label="自定义名称" draft={hik.name} commit={hik.commit} placeholder="留空默认显示型号" />
+              <AdvancedField label={t('web.sensors.modelName')} draft={hik.model} commit={hik.commit} />
+              <AdvancedField label={t('web.sensors.serialNumber')} draft={hik.serial} commit={hik.commit} />
+              <AdvancedField label={t('web.sensors.customName')} draft={hik.name} commit={hik.commit} placeholder={t('web.sensors.customNamePlaceholder')} />
             </>
           ) : (
             <>
-              <AdvancedField label="设备名称" draft={uvc.name} commit={uvc.commit} />
+              <AdvancedField label={t('web.sensors.deviceName')} draft={uvc.name} commit={uvc.commit} />
               <AdvancedField label="VID:PID" draft={uvc.vidPid} commit={uvc.commit} />
-              <AdvancedField label="序列号" draft={uvc.serial} commit={uvc.commit} />
+              <AdvancedField label={t('web.sensors.serialNumber')} draft={uvc.serial} commit={uvc.commit} />
             </>
           )}
         </AdvancedPanel>

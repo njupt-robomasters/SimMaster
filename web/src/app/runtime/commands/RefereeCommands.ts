@@ -1,4 +1,5 @@
 import { MatchStage, type MatchSnapshot, type RenderPropState } from '@/contracts';
+import { createLanguageTranslator } from '@/i18n';
 import { formatRefereeNotice } from '@/i18n/formatRefereeNotice';
 import { logUserAction } from '@/logging';
 import { buildMatchTickFromSnapshot, FieldDevice, FieldOperation, type PropPoseStateMsg } from '@/net';
@@ -127,12 +128,12 @@ export function buildRefereeCommands(
     },
 
     locatePropCamera: (prop, team) => {
-      const propLabels: Readonly<Record<ArenaPropLocateTarget, string>> = {
-        outpost: '前哨站',
-        base: '基地',
-        energy: '能量机关',
-        core: '科技核心',
-        station: '飞镖站',
+      const propKeys: Readonly<Record<ArenaPropLocateTarget, string>> = {
+        outpost: 'web.props.outpost',
+        base: 'web.props.base',
+        energy: 'web.props.energy',
+        core: 'web.props.core',
+        station: 'web.props.station',
       };
       const normalizedProp: ArenaPropLocateTarget =
         prop === 'outpost' ||
@@ -145,17 +146,19 @@ export function buildRefereeCommands(
       deps.session.locatePropCamera(normalizedProp, team);
       logUserAction('prop.locate', { prop: normalizedProp, team });
       const st = useAppStore.getState();
+      const t = createLanguageTranslator(st.language);
       st.setCameraMode(5);
       const arenaId = deps.session.getLatestMatchSnapshot().arenaId;
       if (arenaId === 'rmuc2027_7v7') {
+        const teamLabel = t(team === 'red' ? 'web.team.red' : 'web.team.blue');
         st.pushToast(
           'info',
-          `已定位至${team === 'red' ? '红方' : '蓝方'}${propLabels[normalizedProp]}`,
+          t('web.props.toast.located', teamLabel, t(propKeys[normalizedProp])),
           2400,
           'prop:locate',
         );
       } else {
-        st.pushToast('info', '当前赛场无场地道具，已定位至全景', 2400, 'prop:locate');
+        st.pushToast('info', t('web.props.toast.noPropsOverview'), 2400, 'prop:locate');
       }
     },
 
@@ -166,10 +169,10 @@ export function buildRefereeCommands(
           ? target
           : 'outpost';
       logUserAction('prop.dartTest', { team, target: normalizedTarget });
-      const targetLabels: Readonly<Record<'outpost' | 'base-fixed' | 'base-random', string>> = {
-        outpost: '前哨站',
-        'base-fixed': '基地固定目标',
-        'base-random': '基地随机目标',
+      const targetKeys: Readonly<Record<'outpost' | 'base-fixed' | 'base-random', string>> = {
+        outpost: 'web.props.outpost',
+        'base-fixed': 'web.props.dartBaseFixed',
+        'base-random': 'web.props.dartBaseRandom',
       };
       const mpSnap = deps.multiplayer.getSnapshot();
       const inMp = Boolean(mpSnap.roomCode && mpSnap.status !== 'idle');
@@ -210,14 +213,19 @@ export function buildRefereeCommands(
           deps.multiplayer.publishAuthoritativeMatchTick(hostMatchTick(deps, latest));
         }
       }
-      useAppStore
-        .getState()
-        .pushToast(
-          'warning',
-          `已发射${team === 'red' ? '红方' : '蓝方'}测试飞镖，目标：${opponent === 'red' ? '红方' : '蓝方'}${targetLabels[normalizedTarget]}`,
-          3000,
-          'prop:dart-test',
-        );
+      const st = useAppStore.getState();
+      const t = createLanguageTranslator(st.language);
+      st.pushToast(
+        'warning',
+        t(
+          'web.props.toast.dartLaunched',
+          t(team === 'red' ? 'web.team.red' : 'web.team.blue'),
+          t(opponent === 'red' ? 'web.team.red' : 'web.team.blue'),
+          t(targetKeys[normalizedTarget]),
+        ),
+        3000,
+        'prop:dart-test',
+      );
     },
 
     editScoreboardField: (target, val, extra) => {

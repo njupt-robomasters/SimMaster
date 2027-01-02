@@ -2,6 +2,7 @@ import { simMasterRuntime } from '@/app/SimMasterRuntime';
 import { patchUserPreferences } from '@/app/UserPreferencesStore';
 import { isVt13RemoteEligible } from '@/app/runtime/EngineInput';
 import type { PlayerActionKind } from '@/contracts';
+import { createLanguageTranslator } from '@/i18n';
 import { formatRefereeNotice } from '@/i18n/formatRefereeNotice';
 import type { RobotParameters } from '@/sim/types';
 import { useAppStore } from '@/store';
@@ -38,17 +39,19 @@ export function handlePlayerAction(action: PlayerActionKind, amount?: number) {
     st.setMatchSnapshot(simMasterRuntime.session.getLatestMatchSnapshot());
   }
   if (action === 'upright-robot' && st.lobbyRules.allowRobotUpright) {
-    useAppStore.getState().pushToast('success', '战车已扶正', 2200, 'player:upright');
+    const t = createLanguageTranslator(st.language);
+    useAppStore.getState().pushToast('success', t('web.arenaCmd.uprightSuccess'), 2200, 'player:upright');
   }
 }
 
 export function handleToggleAimbotPreview() {
   const st = useAppStore.getState();
+  const t = createLanguageTranslator(st.language);
   const cur = st.renderQuality.previewAimbotCamera;
   st.patchRenderQuality({ previewAimbotCamera: !cur });
   st.pushToast(
     'info',
-    !cur ? '已开启自瞄工业相机预览' : '已切回主视角',
+    !cur ? t('web.arenaCmd.aimbotPreviewOn') : t('web.arenaCmd.aimbotPreviewOff'),
     2400,
     'camera:aimbot-preview',
   );
@@ -103,6 +106,7 @@ export function handleRefereeAction(...args: [action: string, target?: number, v
 
 export function handleSelectPracticeRune(large: boolean) {
   const st = useAppStore.getState();
+  const t = createLanguageTranslator(st.language);
   if (st.commands.selectPracticeRune) {
     st.commands.selectPracticeRune(large);
   } else {
@@ -110,7 +114,7 @@ export function handleSelectPracticeRune(large: boolean) {
   }
   st.pushToast(
     'info',
-    `已切换为${large ? '大能量机关' : '小能量机关'}练习`,
+    large ? t('web.arenaCmd.practiceLargeRune') : t('web.arenaCmd.practiceSmallRune'),
     2400,
     'referee:practice-rune',
   );
@@ -119,7 +123,8 @@ export function handleSelectPracticeRune(large: boolean) {
 export function handleRematch(canManageRoom: boolean, closeSupply: () => void) {
   const st = useAppStore.getState();
   if (st.currentRoom && !canManageRoom) {
-    st.pushToast('warning', '仅房主或管理员可重置联机对局');
+    const t = createLanguageTranslator(st.language);
+    st.pushToast('warning', t('web.arenaCmd.hostOnlyReset'));
     return;
   }
   handleRefereeAction('reset');

@@ -33,7 +33,7 @@ function isPromiseLike<T>(value: unknown): value is PromiseLike<T> {
 export function useSensorToggles({
   sensorsStatus, pendingTransitions, unlocked, onConfigure, onNotifyToast, readLidarEnablePatch,
 }: ToggleOptions) {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
   const [localPending, setLocalPending] = useState<SensorPendingTransitions>({});
   const pendingSeqRef = useRef<Record<SensorPeripheralKey, number>>({ serial: 0, camera: 0, mid360: 0 });
   const mountedRef = useRef(true);
@@ -65,7 +65,7 @@ export function useSensorToggles({
       const patch = makePatch(checked);
       if (!patch) return;
       function notify(status: SensorsBridgeStatus | null, error: unknown) {
-        const toast = buildSensorToggleToast(sensor, checked, status, error, t);
+        const toast = buildSensorToggleToast(sensor, checked, status, error, t, language);
         const emit = onNotifyToast ?? useAppStore.getState().pushToast;
         emit(toast.kind, toast.message, toast.durationMs, toast.dedupeKey);
       }

@@ -8,6 +8,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { useI18n } from '@/i18n';
 import { useAppStore } from '@/store';
 import { NativeSegmentedSelector } from '@/ui/arena';
 import { useDiagnosticWindowZIndex } from './diagnosticFocusOrder';
@@ -34,6 +35,7 @@ export function OscilloscopeOverlay({
   isOpen: controlledOpen,
   onClose: controlledClose,
 }: OscilloscopeOverlayProps) {
+  const { t } = useI18n();
   const storeOpen = useAppStore((s) => s.openOverlays.oscilloscope);
   const isOpen = controlledOpen ?? storeOpen;
   const closeOverlayStore = useAppStore((s) => s.closeOverlay);
@@ -64,11 +66,11 @@ export function OscilloscopeOverlay({
 
   const handleExportCsv = () => {
     if (activeChannels.length === 0) {
-      pushToast('warning', '请先添加并开启至少一条信号通道');
+      pushToast('warning', t('web.scope.exportNoChannel'));
       return;
     }
     if (visibleSamples.length === 0) {
-      pushToast('warning', '当前无采样数据可导出');
+      pushToast('warning', t('web.scope.exportNoSamples'));
       return;
     }
     const csv = formatScopeCsv(visibleSamples, activeChannels);
@@ -79,7 +81,7 @@ export function OscilloscopeOverlay({
     a.download = `simmaster-scope-${Date.now()}.csv`;
     a.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    pushToast('success', `已导出 ${visibleSamples.length} 行波形 CSV`);
+    pushToast('success', t('web.scope.exportSuccess', visibleSamples.length));
   };
 
   return (
@@ -106,7 +108,7 @@ export function OscilloscopeOverlay({
             <div className="flex items-center gap-2">
               <GripHorizontal className="w-4 h-4 text-[#7A94B0]" />
               <Activity className="w-4 h-4 text-[#00D4FF]" />
-              <span className="text-[13px] font-semibold text-[#F1F6FC]">实时示波器</span>
+              <span className="text-[13px] font-semibold text-[#F1F6FC]">{t('globalTopChrome.Oscilloscope')}</span>
             </div>
 
             <div className="flex items-center gap-3">
@@ -123,7 +125,7 @@ export function OscilloscopeOverlay({
                     paused ? 'bg-[#F4A261]' : 'bg-[#36D97C] animate-pulse'
                   }`}
                 />
-                <span>{paused ? '已暂停' : '采样中'}</span>
+                <span>{paused ? t('web.scope.paused') : t('web.scope.sampling')}</span>
               </span>
               <span className="font-mono text-[11.5px] text-[#9FB6D1] sm-tabular" data-scope-clock>
                 t = {latestTime.toFixed(2)}s
@@ -135,7 +137,7 @@ export function OscilloscopeOverlay({
             type="button"
             onClick={closeOverlay}
             className="w-6 h-6 rounded-[5px] flex items-center justify-center text-[#ABC0D3] hover:bg-[#3E2635]/60 hover:text-[#FF9DAD] cursor-pointer transition-colors"
-            aria-label="关闭示波器"
+            aria-label={t('globalTopChrome.CloseScope')}
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -174,7 +176,7 @@ export function OscilloscopeOverlay({
 
           <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 pt-1 pr-4 text-[11.5px]">
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-[#B4C6DA]">时间窗</span>
+              <span className="text-[#B4C6DA]">{t('web.scope.timeWindow')}</span>
               <div className="w-[180px]">
                 <NativeSegmentedSelector<number>
                   height={26}
@@ -194,7 +196,7 @@ export function OscilloscopeOverlay({
                 className="h-[26px] px-2.5 rounded-[5px] bg-[#163046] border border-[#294966] text-[#C5E9FF] hover:brightness-115 cursor-pointer inline-flex items-center gap-1 transition-all"
               >
                 {paused ? <Play className="w-3 h-3" /> : <Pause className="w-3 h-3" />}
-                {paused ? '继续' : '暂停'}
+                {paused ? t('web.scope.resume') : t('web.scope.pause')}
               </button>
               <button
                 type="button"
@@ -203,7 +205,7 @@ export function OscilloscopeOverlay({
                 className="h-[26px] px-2.5 rounded-[5px] bg-[#163046] border border-[#294966] text-[#C5E9FF] hover:brightness-115 cursor-pointer inline-flex items-center gap-1 transition-all"
               >
                 <Trash2 className="w-3 h-3" />
-                清空采样
+                {t('web.scope.clearSamples')}
               </button>
             </div>
 
@@ -217,7 +219,7 @@ export function OscilloscopeOverlay({
                     : 'bg-[#163046] border-[#294966] text-[#C5E9FF]'
                 }`}
               >
-                自适应 Y 轴
+                {t('web.scope.autoYAxis')}
               </button>
               <button
                 type="button"
@@ -228,7 +230,7 @@ export function OscilloscopeOverlay({
                     : 'bg-[#163046] border-[#294966] text-[#C5E9FF]'
                 }`}
               >
-                归一化
+                {t('web.scope.normalize')}
               </button>
               <button
                 type="button"
@@ -236,7 +238,7 @@ export function OscilloscopeOverlay({
                 className="h-[26px] px-2.5 rounded-[5px] bg-[#12364E] border border-[#00D4FF]/60 text-[#7CE6FC] hover:brightness-115 cursor-pointer inline-flex items-center gap-1 transition-all"
               >
                 <Download className="w-3 h-3" />
-                导出 CSV
+                {t('web.scope.exportCsv')}
               </button>
             </div>
           </div>
@@ -245,8 +247,8 @@ export function OscilloscopeOverlay({
         {/* Bottom-right resize grip matching native ScopeView.axaml */}
         <div
           role="separator"
-          aria-label="调整示波器尺寸"
-          title="拖动调整尺寸"
+          aria-label={t('web.scope.resizeAria')}
+          title={t('web.common.dragToResize')}
           data-scope-resize-grip
           onPointerDown={startResize}
           className="absolute right-0.5 bottom-0.5 w-4 h-4 flex items-end justify-end p-0.5 cursor-nwse-resize text-[#799AB4] hover:text-[#00D4FF] transition-colors z-10"

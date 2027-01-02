@@ -1,4 +1,5 @@
 import type { MatchRobotSnapshot, MatchSnapshot } from '@/contracts';
+import { createLanguageTranslator, type LanguagePreference } from '@/i18n';
 import {
   getExperienceThreshold2027,
   RefereeBuffKind,
@@ -54,7 +55,13 @@ export interface ExpProgressInfo {
 }
 
 /** Matches OfficialArenaHudView.Refresh.cs & RuleSet2027 experience progression. */
-export function computeExpProgress(level: number, experience: number, levelCap = 10): ExpProgressInfo {
+export function computeExpProgress(
+  level: number,
+  experience: number,
+  levelCap = 10,
+  language: LanguagePreference = 'zh-CN',
+): ExpProgressInfo {
+  const t = createLanguageTranslator(language);
   const safeLv = Math.max(1, Math.min(10, Math.trunc(level)));
   const safeExp = Math.max(0, Number.isFinite(experience) ? experience : 0);
   const currentThreshold = LEVEL_EXPERIENCE_THRESHOLDS[safeLv - 1] ?? 0;
@@ -67,8 +74,8 @@ export function computeExpProgress(level: number, experience: number, levelCap =
   const expText = Number.isInteger(safeExp) ? String(safeExp) : safeExp.toFixed(1);
   const label =
     nextThreshold > currentThreshold
-      ? `Lv.${safeLv} 经验 ${expText}/${nextThreshold}`
-      : `Lv.${safeLv} 经验 ${expText}`;
+      ? t('web.hud.expRatio', safeLv, expText, nextThreshold)
+      : t('web.hud.expFlat', safeLv, expText);
   return { level: safeLv, experience: safeExp, currentThreshold, nextThreshold, ratio, label };
 }
 
@@ -94,7 +101,9 @@ export function computeLargeRuneTableStats(
   completedGroups: number,
   minimumRing: number,
   blanking = false,
+  language: LanguagePreference = 'zh-CN',
 ): LargeRuneTableStats {
+  const t = createLanguageTranslator(language);
   const safeGroups = Math.max(0, Math.min(5, Math.trunc(completedGroups)));
   const safeMinRing = Math.max(1, Math.min(10, Math.trunc(minimumRing)));
   let hits = 0;
@@ -122,7 +131,7 @@ export function computeLargeRuneTableStats(
           : 'pending';
     rows.push({
       groupIndex: g,
-      label: `第${g + 1}组`,
+      label: t('web.rune.groupN', g + 1),
       hit1: rings[g * 2] ?? 0,
       hit2: rings[g * 2 + 1] ?? 0,
       state,
@@ -137,8 +146,10 @@ export function computeLargeRuneTableStats(
  */
 export function formatOfficialBuffItems(
   robot: MatchRobotSnapshot | undefined,
+  language: LanguagePreference = 'zh-CN',
 ): OfficialBuffDisplayItem[] {
   if (!robot || !robot.isAlive) return [];
+  const t = createLanguageTranslator(language);
   const items: OfficialBuffDisplayItem[] = [];
 
   if (robot.invulnerableSeconds > 0) {
@@ -150,7 +161,7 @@ export function formatOfficialBuffItems(
       valueText: `${Math.ceil(robot.invulnerableSeconds)}s`,
       remainingSeconds: robot.invulnerableSeconds,
       durationSeconds: total,
-      detail: `无敌状态 · 剩余 ${Math.ceil(robot.invulnerableSeconds)}s`,
+      detail: t('web.buff.invincibleDetail', Math.ceil(robot.invulnerableSeconds)),
     });
   }
 
@@ -161,7 +172,7 @@ export function formatOfficialBuffItems(
       valueText: String(robot.ammoReserve),
       remainingSeconds: 2,
       durationSeconds: 2,
-      detail: `堡垒储备发弹量 +${robot.ammoReserve}`,
+      detail: t('web.buff.fortressReserveDetail', robot.ammoReserve),
       sustained: true,
     });
   }
@@ -190,7 +201,7 @@ export function formatOfficialBuffItems(
     valueText: string, label: string, unit = '',
   ) {
     const { remainingSeconds, totalSeconds, isSustainedActive } = buff;
-    const time = isSustainedActive ? '持续生效' : `${Math.ceil(remainingSeconds)}s`;
+    const time = isSustainedActive ? t('web.buff.sustained') : `${Math.ceil(remainingSeconds)}s`;
     items.push({
       id: icon, icon, valueText, remainingSeconds,
       durationSeconds: Math.max(totalSeconds || remainingSeconds, remainingSeconds, 0.1),
@@ -203,24 +214,24 @@ export function formatOfficialBuffItems(
   const vulnerability = strongest.get(RefereeBuffKind.Vulnerability);
   const net = (defense?.value ?? 0) - (vulnerability?.value ?? 0);
   if (net > 1e-6 && defense) {
-    addBuff(defense, 'defense', `${Math.round(net * 100)}%`, '防御增益');
+    addBuff(defense, 'defense', `${Math.round(net * 100)}%`, t('web.buff.defense'));
   } else if (net < -1e-6 && vulnerability) {
-    addBuff(vulnerability, 'vulnerability', `-${Math.round(-net * 100)}%`, '易伤减益');
+    addBuff(vulnerability, 'vulnerability', `-${Math.round(-net * 100)}%`, t('web.buff.vulnerability'));
   }
   const healing = strongest.get(RefereeBuffKind.Healing);
   if (healing) {
     const ratio = healing.value <= 1 ? healing.value : healing.value / Math.max(1, robot.maxHp);
-    addBuff(healing, 'healing', `${Math.max(1, Math.round(ratio * 100))}%`, '回血增益', '/s');
+    addBuff(healing, 'healing', `${Math.max(1, Math.round(ratio * 100))}%`, t('web.buff.healing'), '/s');
   }
   const cooling = strongest.get(RefereeBuffKind.CoolingBonus);
   if (cooling) {
     const text = cooling.kind === RefereeBuffKind.CoolingMultiplier
       ? `×${Number(cooling.value.toFixed(2))}`
       : `+${Math.round(cooling.value)}/s`;
-    addBuff(cooling, 'cooling', text, '冷却增益');
+    addBuff(cooling, 'cooling', text, t('web.buff.cooling'));
   }
   const attack = strongest.get(RefereeBuffKind.Attack);
-  if (attack) addBuff(attack, 'attack', `×${Number(attack.value.toFixed(2))}`, '攻击增益');
+  if (attack) addBuff(attack, 'attack', `×${Number(attack.value.toFixed(2))}`, t('web.buff.attack'));
 
   return items;
 }
@@ -229,14 +240,16 @@ export function formatOfficialBuffItems(
 export function derive3v3ControlZones(
   snapshot: MatchSnapshot,
   overrideZones?: readonly ControlZoneDisplayItem[],
+  language: LanguagePreference = 'zh-CN',
 ): ControlZoneDisplayItem[] {
   if (overrideZones && overrideZones.length > 0) return overrideZones.slice();
   if (snapshot.arenaId !== 'rmul2027_3v3') return [];
+  const t = createLanguageTranslator(language);
 
   const defs: Array<{ id: number; title: string }> = [
-    { id: 0, title: '红方高地' },
-    { id: 2, title: '中央控制区' },
-    { id: 1, title: '蓝方高地' },
+    { id: 0, title: t('web.zone3v3.redHighland') },
+    { id: 2, title: t('web.zone3v3.centerControl') },
+    { id: 1, title: t('web.zone3v3.blueHighland') },
   ];
 
   return defs.map((def) => {
@@ -250,14 +263,14 @@ export function derive3v3ControlZones(
       zone && (zone.owner === 'red' || zone.owner === 'blue') ? zone.owner : null;
     const team: 'red' | 'blue' | null =
       owner ?? (redP > 0 ? 'red' : blueP > 0 ? 'blue' : null);
-    const teamLabel = team === 'red' ? '红方' : '蓝方';
+    const teamLabel = team === 'red' ? t('web.team.red') : t('web.team.blue');
     const statusText = owner
-      ? `${teamLabel}已占领`
+      ? t('web.zone3v3.capturedBy', teamLabel)
       : contested
-        ? '争夺中'
+        ? t('web.zone3v3.contested')
         : team
-          ? `${teamLabel}占领中`
-          : '中立';
+          ? t('web.zone3v3.capturingBy', teamLabel)
+          : t('web.zone3v3.neutral');
 
     return {
       id: def.id,

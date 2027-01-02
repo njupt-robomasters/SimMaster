@@ -4,6 +4,7 @@ import {
   type MatchSnapshot,
   type MatchTerritorySnapshot,
 } from '@/contracts';
+import { createLanguageTranslator, type LanguagePreference } from '@/i18n';
 import { RefereeBuffKind, RefereeBuffSource, RefereeTerritoryKind } from '@/sim/referee/RuleSet2027';
 import { territoryProgressRate } from '@/sim/referee/fieldProgress';
 
@@ -108,6 +109,7 @@ export function evaluateTerritoryBanner(
   snapshot: MatchSnapshot | null | undefined,
   focusRobotId: number | null | undefined = null,
   elapsedSeconds = 0,
+  language: LanguagePreference = 'zh-CN',
 ): TerritoryBannerState | null {
   if (!snapshot || snapshot.stage === MatchStage.Settlement || snapshot.territories.length === 0) {
     return null;
@@ -169,15 +171,16 @@ export function evaluateTerritoryBanner(
         ? 'retreat'
         : 'capture';
 
+  const t = createLanguageTranslator(language);
   const valueStr = value.toFixed(1);
   const text =
     mode === 'contested'
-      ? '前哨阵地争夺中（已暂停）'
+      ? t('web.capture.outpostContested')
       : mode === 'recovery'
-        ? `前哨阵地恢复完全控制  ${valueStr}s`
+        ? t('web.capture.outpostRecovery', valueStr)
         : mode === 'retreat'
-          ? `前哨阵地占领回退中  ${valueStr}s / 5.0s`
-          : `占领敌方前哨阵地中  ${valueStr}s / 5.0s`;
+          ? t('web.capture.outpostRetreat', valueStr)
+          : t('web.capture.outpostCapturing', valueStr);
 
   return {
     mode,
@@ -209,6 +212,7 @@ export function evaluateFortressBanner(
   snapshot: MatchSnapshot | null | undefined,
   focusRobotId: number | null | undefined = null,
   elapsedSeconds = 0,
+  language: LanguagePreference = 'zh-CN',
 ): FortressBannerState | null {
   if (!snapshot || snapshot.stage === MatchStage.Settlement || snapshot.robots.length === 0) {
     return null;
@@ -243,12 +247,13 @@ export function evaluateFortressBanner(
     return null;
   }
 
+  const t = createLanguageTranslator(language);
   if (active) {
     const value = Math.min(10, bestCapture + Math.min(FORTRESS_ACTIVE_INTERPOLATION_LIMIT_SECONDS, safeElapsed));
     // Active fortress capture is ALWAYS Theme Blue (NEVER Red, even when Red team is capturing).
     return {
       mode: 'capture',
-      text: `堡垒占领中 ${value.toFixed(1)}s / 10s`,
+      text: t('web.capture.fortressCapturing', value.toFixed(1)),
       value,
       maximum: 10,
       captureSeconds: value,
@@ -262,7 +267,7 @@ export function evaluateFortressBanner(
   const clampedHold = clamp(hold, 0, 3);
   return {
     mode: 'hold',
-    text: `堡垒进度保留 ${bestCapture.toFixed(1)}s / 10s · ${clampedHold.toFixed(1)}s 后清空`,
+    text: t('web.capture.fortressHold', bestCapture.toFixed(1), clampedHold.toFixed(1)),
     value: clampedHold,
     maximum: 3,
     captureSeconds: bestCapture,

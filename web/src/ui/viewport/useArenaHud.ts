@@ -29,6 +29,7 @@ export function useHudMembers() {
 }
 
 export function useArenaMinimap({ selectedTeam, selectedRobotId, isSpectator }: PlayerView) {
+  const { t } = useI18n();
   const assistInfoEnhanced = useAppStore((s) => s.lobbyRules.assistInfoEnhanced);
   const minimapRobots = useAppStore((s) => s.minimapRobots);
   const observerPose = useMemo(() => {
@@ -61,10 +62,10 @@ export function useArenaMinimap({ selectedTeam, selectedRobotId, isSpectator }: 
       const now = Date.now();
       setMinimapPings((prev) => [
         ...prev.filter((p) => p.createdAtMs + (p.ttlMs ?? MINIMAP_PING_TTL_MS) > now).slice(-4),
-        { id: pingSeqRef.current++, x: worldX, y: worldY, team: selectedTeam, label: '标记', createdAtMs: now, ttlMs: MINIMAP_PING_TTL_MS },
+        { id: pingSeqRef.current++, x: worldX, y: worldY, team: selectedTeam, label: t('web.minimap.pingLabel'), createdAtMs: now, ttlMs: MINIMAP_PING_TTL_MS },
       ]);
     },
-    [selectedTeam],
+    [selectedTeam, t],
   );
 
   return { minimapRobots, observerPose, minimapPings, handleMinimapPing, clearPings };

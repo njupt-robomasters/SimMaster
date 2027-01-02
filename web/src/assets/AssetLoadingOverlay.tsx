@@ -1,5 +1,6 @@
 import { AlertTriangle, CheckCircle2, Download, Loader2, RefreshCw, X } from 'lucide-react';
 import type { AssetLoadProgress } from '@/contracts';
+import { localizeRuntimeError, useI18n } from '@/i18n';
 import { formatBytes, formatFileProgress, formatSpeed } from './format';
 
 export interface AssetLoadingOverlayProps {
@@ -105,6 +106,7 @@ export function AssetLoadingOverlay({
   onRetry,
   className = '',
 }: AssetLoadingOverlayProps) {
+  const { t, language } = useI18n();
   if (!progress) return null;
 
   const percent = Math.max(0, Math.min(100, progress.percent));
@@ -139,11 +141,11 @@ export function AssetLoadingOverlay({
             <button
               type="button"
               onClick={onCancel}
-              aria-label="取消资源切换"
+              aria-label={t('web.assets.cancelSwitch')}
               className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded text-[11px] font-medium text-slate-300 hover:text-white bg-slate-800/85 hover:bg-slate-700/85 border border-slate-600/50 transition-colors cursor-pointer"
             >
               <X className="w-3 h-3" />
-              取消
+              {t('web.common.cancel')}
             </button>
           )}
         </div>
@@ -164,14 +166,14 @@ export function AssetLoadingOverlay({
 
       {hasError && (
         <div className="mt-2 flex items-center justify-between gap-2 text-[11px] text-red-300 bg-red-950/50 border border-red-500/35 rounded px-2 py-1">
-          <span className="truncate">{progress.error}</span>
+          <span className="truncate">{localizeRuntimeError(progress.error, t('web.loading.assetLoadFailed'), language)}</span>
           {onRetry && (
             <button
               type="button"
               onClick={onRetry}
               className="shrink-0 text-sky-300 hover:text-sky-200 underline cursor-pointer"
             >
-              <RefreshCw className="inline h-3 w-3" /> 重试
+              <RefreshCw className="inline h-3 w-3" /> {t('web.common.retry')}
             </button>
           )}
         </div>

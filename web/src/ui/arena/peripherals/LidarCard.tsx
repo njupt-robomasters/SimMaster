@@ -1,6 +1,6 @@
 import { useRef, type FocusEvent } from 'react';
 import type { SensorsBridgeStatus } from '@/contracts';
-import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
+import { localizeRuntimeError, useI18n } from '@/i18n';
 import {
   AdvancedField, AdvancedPanel, COPY_CHIP_CLASS, PendingBadge, PeripheralCard, type SensorCardProps,
 } from './PeripheralCard';
@@ -21,9 +21,9 @@ export type PendingLidarHostsResult =
   | { valid: false }
   | { valid: true; patch: Partial<SensorsBridgeStatus> | null };
 
-export function useLidarSettings({ sensorsStatus, onConfigure, showNotice }: SensorEditor) {
+export function useLidarSettings({ sensorsStatus, onConfigure, showNotice, t, language }: SensorEditor) {
   const raw = sensorsStatus.lidarError?.trim();
-  const error = raw ? localizeRuntimeError(raw, raw) : '';
+  const error = raw ? localizeRuntimeError(raw, raw, language) : '';
   const advanced = useAdvancedSettings();
   const hostPairRef = useRef<HTMLDivElement | null>(null);
   const sourceHost = useSensorDraft(sensorsStatus.mid360SourceHost, (v) => v ?? '');
@@ -34,12 +34,12 @@ export function useLidarSettings({ sensorsStatus, onConfigure, showNotice }: Sen
     const target = targetHost.value.trim();
     const source = sourceHost.value.trim();
     if (target && !isUsableIpv4Host(target)) {
-      showNotice('主机 IP 格式无效，请输入有效的 IPv4 单播地址或留空自动探测');
+      showNotice(t('web.sensors.invalidHostIp'));
       targetHost.reset();
       return { valid: false };
     }
     if (source && !isUsableIpv4Host(source)) {
-      showNotice('雷达 IP 格式无效，请输入有效的 IPv4 单播地址或留空使用默认值');
+      showNotice(t('web.sensors.invalidLidarIp'));
       sourceHost.reset();
       return { valid: false };
     }
@@ -100,7 +100,7 @@ export function useLidarSettings({ sensorsStatus, onConfigure, showNotice }: Sen
       onConfigure({ lidarNoiseMm: v });
       return;
     }
-    showNotice('测距噪声范围 0–50 mm');
+    showNotice(t('web.sensors.invalidLidarNoise'));
     noise.reset();
   }
 
@@ -115,6 +115,7 @@ interface LidarCardProps extends SensorCardProps {
 }
 
 export function LidarCard({ sensorsStatus, toggle, settings, handleCopy }: LidarCardProps) {
+  const { t } = useI18n();
   const { advanced, error, hostPairRef, sourceHost, targetHost, noise, commitHosts, resetHosts, commitNoise } = settings;
   const lidarIp = sensorsStatus.lidarSourceIp?.trim() || sensorsStatus.mid360SourceHost?.trim() || DEFAULT_LIDAR_SOURCE_IP;
   const lidarPointHz = Math.round(
@@ -126,7 +127,7 @@ export function LidarCard({ sensorsStatus, toggle, settings, handleCopy }: Lidar
   const lidarImuHz = Math.round(sensorsStatus.lidarImuHz ?? 0);
 
   return (
-    <PeripheralCard title="MID-360 雷达" toggle={toggle}>
+    <PeripheralCard title={t('web.sensors.lidarTitle')} toggle={toggle}>
       <div className="space-y-2" data-sensor-lidar-body>
         {/* Status Row (visible only while enabled or mounting) */}
         {(toggle.checked || toggle.pending === 'mounting') && (
@@ -134,13 +135,13 @@ export function LidarCard({ sensorsStatus, toggle, settings, handleCopy }: Lidar
             {toggle.pending === 'mounting' ? (
               <PendingBadge toggle={toggle} />
             ) : (
-              <span className="text-[11px] text-[#36D97C] whitespace-nowrap">已开启</span>
+              <span className="text-[11px] text-[#36D97C] whitespace-nowrap">{t('web.sensors.enabled')}</span>
             )}
             <div className="min-w-0 flex items-center">
               {toggle.pending !== 'mounting' && (
                 <button
                   type="button"
-                  title="点击复制地址或设备路径"
+                  title={t('web.sensors.clickToCopyPath')}
                   onClick={() => void handleCopy(lidarIp)}
                   className={COPY_CHIP_CLASS}
                   data-lidar-ip-chip
@@ -150,17 +151,17 @@ export function LidarCard({ sensorsStatus, toggle, settings, handleCopy }: Lidar
               )}
             </div>
             <span className="shrink-0 font-mono text-[10.5px] font-semibold text-[#7CE6FC] tabular-nums whitespace-nowrap">
-              点云 {lidarPointHz} Hz · 惯导 {lidarImuHz} Hz
+              {t('web.sensors.lidarRates', lidarPointHz, lidarImuHz)}
             </span>
           </div>
         )}
 
         {/* Common IP configuration directly visible without expanding */}
         <div ref={hostPairRef} className="space-y-1.5" data-lidar-host-pair>
-          <AdvancedField label="主机 IP" draft={targetHost} commit={commitHosts}
-            placeholder="留空自动（127.0.0.1）" data-lidar-target-host-input />
-          <AdvancedField label="雷达 IP" draft={sourceHost} commit={commitHosts}
-            placeholder="留空自动（127.0.0.101）" data-lidar-source-host-input />
+          <AdvancedField label={t('web.sensors.hostIp')} draft={targetHost} commit={commitHosts}
+            placeholder={t('web.sensors.autoIpPlaceholder', '127.0.0.1')} data-lidar-target-host-input />
+          <AdvancedField label={t('web.sensors.lidarIp')} draft={sourceHost} commit={commitHosts}
+            placeholder={t('web.sensors.autoIpPlaceholder', DEFAULT_LIDAR_SOURCE_IP)} data-lidar-source-host-input />
         </div>
 
         {!toggle.pending && error && (
@@ -170,9 +171,9 @@ export function LidarCard({ sensorsStatus, toggle, settings, handleCopy }: Lidar
         )}
 
         <AdvancedPanel sensor="lidar" state={advanced}>
-          <AdvancedField label="测距噪声 (mm)" draft={noise} commit={commitNoise} inputMode="decimal" />
+          <AdvancedField label={t('web.sensors.lidarNoiseMm')} draft={noise} commit={commitNoise} inputMode="decimal" />
           <div className="flex justify-end">
-            <button type="button" className={COPY_CHIP_CLASS} onClick={resetHosts} data-lidar-reset-btn>重置默认</button>
+            <button type="button" className={COPY_CHIP_CLASS} onClick={resetHosts} data-lidar-reset-btn>{t('web.sensors.resetDefaults')}</button>
           </div>
         </AdvancedPanel>
       </div>

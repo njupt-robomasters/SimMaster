@@ -29,6 +29,11 @@ import {
   evaluateTerritoryBanner,
 } from '../overlays/UnderGoldCaptureBanners';
 
+beforeEach(() => {
+  const language = vi.spyOn(navigator, 'language', 'get').mockReturnValue('zh-CN');
+  return () => language.mockRestore();
+});
+
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 function makeRobot(overrides: Partial<MatchRobotSnapshot> = {}): MatchRobotSnapshot {

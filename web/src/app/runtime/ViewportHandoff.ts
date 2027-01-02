@@ -386,7 +386,7 @@ export class ViewportHandoff {
       return;
     }
     state.setRenderStats({ ...state.renderStats, fps: 0, frameTimeMs: 0, renderWorkMs: null, gpuUtilizationPct: null });
-    const message = reason || localizeRuntimeError(error, en ? 'Check the graphics driver' : '请检查显卡驱动');
+    const message = reason || localizeRuntimeError(error, en ? 'Check the graphics driver' : '请检查显卡驱动', language);
     this.runtime.notifyArenaVisualFailure(state.arenaId, state.venueId, message);
     this.callbacks.progress?.({ id: surface.id, phase: 'recover', percent: 0, error: message });
   }

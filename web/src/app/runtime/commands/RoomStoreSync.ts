@@ -1,4 +1,5 @@
 import { getDefaultLobbyRulesForMode, type ArenaId, type CameraMode, type RoomMemberView, type VenueId } from '@/contracts';
+import { createLanguageTranslator } from '@/i18n';
 import { formatParticipantNotice } from '@/i18n/formatRefereeNotice';
 import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import { offlineLogger } from '@/logging';
@@ -84,9 +85,15 @@ export function observeRoomStore(
     }
     if (previousHost && hostUid && previousHost !== hostUid && inActiveRoom) {
       const host = mpSnap.members.find(m => m.uid === hostUid);
-      const name = hostUid === selfMember?.uid ? '你' : host?.displayName;
-      const role = hostUid === ownerUid ? '房主' : '代理房主';
-      s.pushToast('info', name ? name + '已接任' + role : role + '已切换', undefined, 'room:authority');
+      const t = createLanguageTranslator(s.language);
+      const name = hostUid === selfMember?.uid ? t('web.roomToast.you') : host?.displayName;
+      const role = hostUid === ownerUid ? t('web.roomToast.roleHost') : t('web.roomToast.roleActingHost');
+      s.pushToast(
+        'info',
+        name ? t('web.roomToast.authorityTookOver', name, role) : t('web.roomToast.authoritySwitched', role),
+        undefined,
+        'room:authority',
+      );
     }
     if (wasInActiveRoom && inActiveRoom && previousRoomCode === mpSnap.roomCode && mpSnap.members !== previousMembers) {
       const selfUid = multiplayer.getSelfPeerId?.() ?? s.identity?.publicPlayerId;
@@ -107,9 +114,10 @@ export function observeRoomStore(
     previousAdmin = currentAdmin;
     if (currentAdmin && previous?.roomCode === currentAdmin.roomCode && previous.uid === currentAdmin.uid &&
         previous.isAdmin !== currentAdmin.isAdmin) {
+      const t = createLanguageTranslator(s.language);
       s.pushToast(
         currentAdmin.isAdmin ? 'success' : 'info',
-        currentAdmin.isAdmin ? '房主已将你设为管理员' : '你的管理员权限已被撤销',
+        currentAdmin.isAdmin ? t('web.roomToast.adminGranted') : t('web.roomToast.adminRevoked'),
         undefined,
         'room:self-admin',
       );
@@ -276,7 +284,7 @@ export function observeRoomStore(
         stForSeat.setSelectedProfileId(hostProfile);
         void activeSession.setLocalPlayerSeat(selfMember.robotId, hostProfile, stForSeat.cameraMode, hostProfile)
           .then(() => useAppStore.getState().setMatchSnapshot(activeSession.getLatestMatchSnapshot()))
-          .catch((err) => stForSeat.pushToast('error', localizeRuntimeError(err, '战车加载失败')));
+          .catch((err) => stForSeat.pushToast('error', localizeRuntimeError(err, '战车加载失败', stForSeat.language)));
       }
       if (!isRoomEntryPending(multiplayer)) transferSeat(mpSnap, selfMember, activeSession ?? undefined, freshSeatReject);
     } else {
@@ -287,7 +295,7 @@ export function observeRoomStore(
 
     if (mpSnap.lastError && mpSnap.lastError !== lastSurfacedError &&
         !mpSnap.connectionNotice?.blocking && !isRoomEntryPending(multiplayer)) {
-      const toast = formatMultiplayerErrorToast(mpSnap.lastError);
+      const toast = formatMultiplayerErrorToast(mpSnap.lastError, s.language);
       s.pushToast(toast.kind, toast.message);
     }
     lastSurfacedError = mpSnap.lastError;

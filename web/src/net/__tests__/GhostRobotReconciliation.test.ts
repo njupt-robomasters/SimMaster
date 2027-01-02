@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MatchStage } from '@/contracts';
 import { IdentityService } from '@/identity/IdentityService';
 import { encodeEnvelope } from '../ProtoCodec';
@@ -13,6 +13,11 @@ import { OfficialRobotRosterCardItem } from '@/ui/hud/scoreboard/RobotRosterCard
 import { getRosterForArena } from '@/ui/hud/hudUtils';
 import type { ArenaHudMemberInfo } from '@/ui/hud/hudTypes';
 import { createRoomBus, MemoryStorage, flushBus } from './roomBus';
+
+beforeEach(() => {
+  const language = vi.spyOn(navigator, 'language', 'get').mockReturnValue('zh-CN');
+  return () => language.mockRestore();
+});
 
 async function createTwoPlayerRig(roomCode: string, hostRobotId = 3, guestRobotId = 103) {
   const bus = createRoomBus();

@@ -158,8 +158,54 @@ function getTargetRefreshRate(screen) {
   }
 }
 
+const windowLocales = new WeakMap();
+
+function resolveDesktopLocale(app, env = process.env) {
+  let raw = '';
+  try {
+    if (app && typeof app.getLocale === 'function') {
+      raw = String(app.getLocale() || '').trim();
+    }
+  } catch {
+    // Ignore getLocale errors before/outside Electron app lifecycle
+  }
+  if (!raw && env) {
+    raw = String(env.LC_ALL || env.LC_MESSAGES || env.LANG || '').trim();
+  }
+  if (!raw) {
+    try {
+      raw = String(Intl.DateTimeFormat().resolvedOptions().locale || '').trim();
+    } catch {
+      raw = '';
+    }
+  }
+  return raw.toLowerCase().startsWith('zh') ? 'zh-CN' : 'en-US';
+}
+
+function getDesktopWindowCopy(locale) {
+  if (locale === 'zh-CN') {
+    return {
+      lang: 'zh-CN',
+      title: 'SimMaster 机甲全栈模拟器',
+      missingBundleBody: '未找到 Web 前端构建产物，请先构建前端或通过 --url 指定地址。',
+    };
+  }
+  return {
+    lang: 'en-US',
+    title: 'SimMaster Full-Stack RoboMaster Simulator',
+    missingBundleBody: 'Web frontend bundle not found. Run web build or pass --url.',
+  };
+}
+
+function buildMissingBundleFallbackHtml(locale) {
+  const copy = getDesktopWindowCopy(locale);
+  return `<!doctype html><html lang="${copy.lang}"><head><meta charset="utf-8"><title>${copy.title}</title></head><body style="background:#090d14;color:#e2e8f0;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0"><div><h2>${copy.title}</h2><p>${copy.missingBundleBody}</p></div></body></html>`;
+}
+
 function createDesktopWindow({ electron, cli, roots, desktopConfig }) {
   const { app, BrowserWindow, screen, shell } = electron;
+  const locale = resolveDesktopLocale(app);
+  const { title } = getDesktopWindowCopy(locale);
   const windowIcon = resolveWindowIconPath({ ...roots, srcDir: __dirname, platform: process.platform });
   const win = new BrowserWindow({
     width: desktopConfig.windowBounds.width,
@@ -167,7 +213,7 @@ function createDesktopWindow({ electron, cli, roots, desktopConfig }) {
     minWidth: 800,
     minHeight: 540,
     backgroundColor: '#090d14',
-    title: 'SimMaster 机甲全栈模拟器',
+    title,
     ...(windowIcon ? { icon: windowIcon } : {}),
     autoHideMenuBar: true,
     show: !cli.headless,
@@ -180,6 +226,7 @@ function createDesktopWindow({ electron, cli, roots, desktopConfig }) {
       offscreen: cli.headless && !cli.headlessCheck,
     },
   });
+  windowLocales.set(win, locale);
 
   if (win.webContents.isOffscreen()) {
     // A remote or headless display can report 30 Hz even in a 60 FPS test.
@@ -238,7 +285,7 @@ function createDesktopWindow({ electron, cli, roots, desktopConfig }) {
   return win;
 }
 
-function loadDesktopWindow(win, { roots, cli, log, onFailure }) {
+function loadDesktopWindow(win, { roots, cli, log, onFailure, locale, app } = {}) {
   const entryUrl = resolveWebEntryUrl(roots, cli.url);
   if (entryUrl) {
     log('INFO', `Loading renderer URL: ${entryUrl}`);
@@ -248,13 +295,16 @@ function loadDesktopWindow(win, { roots, cli, log, onFailure }) {
     });
   } else {
     log('WARN', 'No bundled web index.html found; loading diagnostic page.');
-    const fallbackHtml =
-      '<!doctype html><html><body style="background:#090d14;color:#e2e8f0;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0"><div><h2>SimMaster 机甲全栈模拟器</h2><p>Web frontend bundle not found. Run web build or pass --url.</p></div></body></html>';
+    const resolvedLocale = locale || windowLocales.get(win) || resolveDesktopLocale(app);
+    const fallbackHtml = buildMissingBundleFallbackHtml(resolvedLocale);
     win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(fallbackHtml)}`);
   }
 }
 
 module.exports = {
+  resolveDesktopLocale,
+  getDesktopWindowCopy,
+  buildMissingBundleFallbackHtml,
   resolveWebEntryUrl,
   resolveDevAssetFallbackUrl,
   registerDevAssetsFallback,

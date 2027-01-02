@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { CAMERA_MODE_NAMES } from '@/app/ArenaViewportController';
+import { formatCameraModeName } from '@/app/ArenaViewportController';
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
 import type { CameraMode } from '@/contracts';
 import { isCameraModeAllowed } from '@/contracts/CameraPermissions';
+import { createLanguageTranslator } from '@/i18n';
 import type { InputAdapter } from '@/input';
 import { useAppStore } from '@/store';
 import { getRobotFullLabel } from '@/ui/hud/hudUtils';
@@ -41,7 +42,8 @@ export function useSpectatorCamera(isSpectator: boolean, membersByRobotId: Membe
     simMasterRuntime.session.setCameraMode(mode);
     st.setCameraMode(mode);
     if (!silent) {
-      st.pushToast('info', `已切换至${CAMERA_MODE_NAMES[mode]}`, 2000, 'camera:mode');
+      const t = createLanguageTranslator(st.language);
+      st.pushToast('info', t('web.camera.switchedTo', formatCameraModeName(mode, st.language)), 2000, 'camera:mode');
     }
   }, []);
 
@@ -56,7 +58,8 @@ export function useSpectatorCamera(isSpectator: boolean, membersByRobotId: Membe
       inputRef.current?.setDriverContext({ hasSpectatorFollowTarget: obs > 0 });
       inputRef.current?.setCameraMode(nextMode);
       st.setCameraMode(nextMode);
-      st.pushToast('info', `已切换观战目标：${getRobotFullLabel(obs)}`, 2200, 'camera:spectator-target');
+      const t = createLanguageTranslator(st.language);
+      st.pushToast('info', t('web.camera.spectatorTarget', getRobotFullLabel(obs, st.language)), 2200, 'camera:spectator-target');
     }
   }, []);
 
@@ -70,7 +73,8 @@ export function useSpectatorCamera(isSpectator: boolean, membersByRobotId: Membe
     setSpectatorObservedRobotId(id);
     inputRef.current?.setDriverContext({ hasSpectatorFollowTarget: true });
     handleSelectCameraMode(1, true);
-    st.pushToast('info', `已切换观战目标：${getRobotFullLabel(id)}`, 2200, 'camera:spectator-target');
+    const t = createLanguageTranslator(st.language);
+    st.pushToast('info', t('web.camera.spectatorTarget', getRobotFullLabel(id, st.language)), 2200, 'camera:spectator-target');
   }, [handleSelectCameraMode]);
 
   const effectiveSpectatorObsId = isSpectator

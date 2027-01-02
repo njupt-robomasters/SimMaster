@@ -1,4 +1,5 @@
 import { isFullCustomPerformanceOverride, type MatchRobotSnapshot, type MatchSnapshot, type TeamSide } from '@/contracts';
+import { useI18n, type LanguagePreference } from '@/i18n';
 import { isLivingGroundCompetitor } from '@/sim/referee/RuleSet2027';
 import {
   getRobotRoleLabel,
@@ -30,6 +31,7 @@ function buildSortedTeamRows(
   snapshot: MatchSnapshot,
   team: 'red' | 'blue',
   slotNumbers: readonly number[],
+  language: LanguagePreference,
 ): TeamRowEntry[] {
   const base = team === 'red' ? 0 : 100;
   const byId = new Map<number, MatchRobotSnapshot>();
@@ -42,7 +44,7 @@ function buildSortedTeamRows(
       slotNumber,
       robotId,
       shortCode: getRobotShortCode(robotId),
-      roleLabel: getRobotRoleLabel(robotId),
+      roleLabel: getRobotRoleLabel(robotId, language),
       supportsLevel: snapshot.arenaId === 'rmuc2027_7v7' && robotSupportsLevel(robotId),
       robot: byId.get(robotId),
     };
@@ -110,6 +112,7 @@ function TeamRosterTable({
   rows: readonly TeamRowEntry[];
   localRobotId?: number | null;
 }) {
+  const { t } = useI18n();
   const isRed = team === 'red';
   const factionHex = isRed ? '#EE3B35' : '#1FA2EE';
   const factionBg = isRed ? 'rgba(238, 59, 53, 0.14)' : 'rgba(31, 162, 238, 0.14)';
@@ -128,11 +131,11 @@ function TeamRosterTable({
             : 'linear-gradient(90deg, rgba(31,162,238,0.18) 0%, rgba(16,24,36,0.72) 100%)',
         }}
       >
-        <span style={{ color: headerAccent }}>{isRed ? '红方单位 / 血量' : '蓝方单位 / 血量'}</span>
-        <span className="text-right">底盘功率</span>
-        <span className="text-right">热量 / 冷却</span>
-        <span className="text-right">总伤害</span>
-        <span className="text-right">击杀</span>
+        <span style={{ color: headerAccent }}>{isRed ? t('web.tabStats.redUnitHp') : t('web.tabStats.blueUnitHp')}</span>
+        <span className="text-right">{t('web.tabStats.chassisPower')}</span>
+        <span className="text-right">{t('web.tabStats.heatCooling')}</span>
+        <span className="text-right">{t('web.tabStats.totalDamage')}</span>
+        <span className="text-right">{t('web.tabStats.kills')}</span>
       </div>
 
       <div className="divide-y divide-[#253548]/70">
@@ -149,15 +152,25 @@ function TeamRosterTable({
           const showLevel = Boolean(r && entry.supportsLevel && clampedLevel > 0 && !isCustomOverride);
           const isUnavailable = !r || !isOnline;
 
-          const statusTag = !r
-            ? '未参战'
+          const statusKind = !r
+            ? 'notJoined'
             : r.isRedCardEjected
-              ? '罚下'
+              ? 'ejected'
               : !r.isOnline
-                ? '离线'
+                ? 'offline'
                 : !r.isAlive || r.hp <= 0
-                  ? '阵亡'
+                  ? 'destroyed'
                   : null;
+          const statusTag =
+            statusKind === 'notJoined'
+              ? t('web.roster.notJoined')
+              : statusKind === 'ejected'
+                ? t('web.hud.unitStatus.ejected')
+                : statusKind === 'offline'
+                  ? t('web.hud.unitStatus.offline')
+                  : statusKind === 'destroyed'
+                    ? t('web.hud.unitStatus.destroyed')
+                    : null;
 
           return (
             <div
@@ -197,7 +210,7 @@ function TeamRosterTable({
                       data-tab-custom-override={entry.robotId}
                       className="rounded-[2px] border border-cyan-400/50 bg-cyan-950/60 px-1.5 py-[1px] text-[10px] font-semibold text-cyan-200"
                     >
-                      自定义
+                      {t('web.tabStats.customOverride')}
                     </span>
                   )}
                   {statusTag && (
@@ -205,11 +218,11 @@ function TeamRosterTable({
                       className="rounded-[2px] px-1 py-[1px] text-[10px] font-semibold"
                       style={{
                         background:
-                          statusTag === '阵亡' || statusTag === '罚下'
+                          statusKind === 'destroyed' || statusKind === 'ejected'
                             ? 'rgba(255,69,69,0.20)'
                             : 'rgba(148,163,184,0.18)',
                         color:
-                          statusTag === '阵亡' || statusTag === '罚下' ? '#FF7B7B' : '#9AA8B8',
+                          statusKind === 'destroyed' || statusKind === 'ejected' ? '#FF7B7B' : '#9AA8B8',
                       }}
                     >
                       {statusTag}
@@ -279,9 +292,10 @@ export function TabMatchStatsModal({
   assistInfoEnhanced = true,
   hudScale = 1,
 }: TabMatchStatsModalProps) {
+  const { t, language } = useI18n();
   const slots = computeDisplaySlots(snapshot);
-  const redRows = buildSortedTeamRows(snapshot, 'red', slots);
-  const blueRows = buildSortedTeamRows(snapshot, 'blue', slots);
+  const redRows = buildSortedTeamRows(snapshot, 'red', slots, language);
+  const blueRows = buildSortedTeamRows(snapshot, 'blue', slots, language);
   const redTotals = computeTeamTotals(snapshot, 'red');
   const blueTotals = computeTeamTotals(snapshot, 'blue');
   const showControl = snapshot.arenaId === 'rmuc2027_7v7' || snapshot.arenaId === 'rmul2027_3v3';
@@ -298,7 +312,7 @@ export function TabMatchStatsModal({
       style={{ zIndex: 45 }}
       data-official-aux-panel="tab"
       role="region"
-      aria-label="对局属性总览"
+      aria-label={t('web.tabStats.title')}
     >
       <div
         className="w-[1120px] max-w-[96vw] overflow-hidden rounded-[6px] text-[#F1F6FC]"
@@ -326,14 +340,14 @@ export function TabMatchStatsModal({
           {/* Red Team Summary */}
           <div className="flex flex-wrap items-center gap-x-5 gap-y-1" data-tab-summary="red">
             <div className="flex items-baseline gap-1.5">
-              <span className="text-[11.5px] text-[#9AB0C7]">红方总剩余血量</span>
+              <span className="text-[11.5px] text-[#9AB0C7]">{t('web.tabStats.redTotalHp')}</span>
               <span className="font-mono text-[17px] font-black text-[#FF6B66] tabular-nums">
                 {redTotals.remainingHp}
               </span>
             </div>
             {showRedGold && (
               <div className="flex items-baseline gap-1.5" data-tab-gold="red">
-                <span className="text-[11.5px] text-[#9AB0C7]">金币</span>
+                <span className="text-[11.5px] text-[#9AB0C7]">{t('web.scoreboard.goldShort')}</span>
                 <span className="font-mono text-[15px] font-bold text-[#F6C84C] tabular-nums">
                   {Math.round(snapshot.redGold)}
                 </span>
@@ -341,14 +355,14 @@ export function TabMatchStatsModal({
             )}
             {showControl && (
               <div className="flex items-baseline gap-1.5">
-                <span className="text-[11.5px] text-[#9AB0C7]">控制度</span>
+                <span className="text-[11.5px] text-[#9AB0C7]">{t('web.scoreboard.controlShort')}</span>
                 <span className="font-mono text-[15px] font-bold text-[#E6EFF8] tabular-nums">
                   {Math.round(snapshot.redControl)}
                 </span>
               </div>
             )}
             <div className="flex items-baseline gap-1">
-              <span className="text-[11.5px] text-[#9AB0C7]">击杀</span>
+              <span className="text-[11.5px] text-[#9AB0C7]">{t('web.tabStats.kills')}</span>
               <span className="font-mono text-[14px] font-bold text-[#D6E2EE] tabular-nums">
                 {redTotals.totalKills}
               </span>
@@ -366,7 +380,7 @@ export function TabMatchStatsModal({
             <div className="flex flex-col items-center">
               <CrossedSwordsIcon />
               <span className="mt-0.5 text-[10px] font-semibold tracking-wider text-[#95ABC4]">
-                总伤害对比
+                {t('web.tabStats.damageCompare')}
               </span>
             </div>
             <span className="min-w-[54px] text-left font-mono text-[20px] font-black text-[#3CB5FF] tabular-nums">
@@ -380,14 +394,14 @@ export function TabMatchStatsModal({
             data-tab-summary="blue"
           >
             <div className="flex items-baseline gap-1">
-              <span className="text-[11.5px] text-[#9AB0C7]">击杀</span>
+              <span className="text-[11.5px] text-[#9AB0C7]">{t('web.tabStats.kills')}</span>
               <span className="font-mono text-[14px] font-bold text-[#D6E2EE] tabular-nums">
                 {blueTotals.totalKills}
               </span>
             </div>
             {showControl && (
               <div className="flex items-baseline gap-1.5">
-                <span className="text-[11.5px] text-[#9AB0C7]">控制度</span>
+                <span className="text-[11.5px] text-[#9AB0C7]">{t('web.scoreboard.controlShort')}</span>
                 <span className="font-mono text-[15px] font-bold text-[#E6EFF8] tabular-nums">
                   {Math.round(snapshot.blueControl)}
                 </span>
@@ -395,14 +409,14 @@ export function TabMatchStatsModal({
             )}
             {showBlueGold && (
               <div className="flex items-baseline gap-1.5" data-tab-gold="blue">
-                <span className="text-[11.5px] text-[#9AB0C7]">金币</span>
+                <span className="text-[11.5px] text-[#9AB0C7]">{t('web.scoreboard.goldShort')}</span>
                 <span className="font-mono text-[15px] font-bold text-[#F6C84C] tabular-nums">
                   {Math.round(snapshot.blueGold)}
                 </span>
               </div>
             )}
             <div className="flex items-baseline gap-1.5">
-              <span className="text-[11.5px] text-[#9AB0C7]">蓝方总剩余血量</span>
+              <span className="text-[11.5px] text-[#9AB0C7]">{t('web.tabStats.blueTotalHp')}</span>
               <span className="font-mono text-[17px] font-black text-[#58BEFF] tabular-nums">
                 {blueTotals.remainingHp}
               </span>
@@ -418,8 +432,8 @@ export function TabMatchStatsModal({
 
         {/* Footer Hold Hint */}
         <div className="flex items-center justify-between border-t border-[#263648] bg-[#090F18]/75 px-4 py-1.5 text-[11.5px] text-[#8DA3BC]">
-          <span>对局属性总览 · 双方性能体系与实时战绩</span>
-          <span className="font-mono text-[#B7C8DB]">松开 Tab 键收起面板</span>
+          <span>{t('web.tabStats.footerSummary')}</span>
+          <span className="font-mono text-[#B7C8DB]">{t('web.tabStats.releaseHint')}</span>
         </div>
       </div>
     </div>

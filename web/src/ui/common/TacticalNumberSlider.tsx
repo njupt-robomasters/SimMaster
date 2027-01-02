@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useI18n } from '@/i18n';
 
 export interface TacticalNumberSliderProps {
   label: string;
@@ -57,6 +58,7 @@ export function TacticalNumberSlider({
   label, value, min, max, step = 0.1, unit, precision, disabled = false,
   onChange, onPreviewChange, className = '', labelClassName = '', valueBoxClassName = 'w-[96px]', formatDisplayValue, id,
 }: TacticalNumberSliderProps) {
+  const { t } = useI18n();
   const digits = precision ?? inferPrecision(step);
   const safeVal = clampVal(Number.isFinite(value) ? value : min, min, max);
   const formatted = safeVal.toFixed(digits);
@@ -229,7 +231,7 @@ export function TacticalNumberSlider({
           inputMode="decimal"
           value={editing ? draft : displayValue}
           disabled={disabled}
-          aria-label={`${label} 数值`}
+          aria-label={t('web.common.numericValueAria', label)}
           onFocus={(e) => {
             skipBlurCommitRef.current = false;
             setEditing(true);

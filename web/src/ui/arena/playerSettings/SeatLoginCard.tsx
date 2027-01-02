@@ -1,21 +1,20 @@
 import { useI18n } from '@/i18n';
 import type { usePlayerSeats, useSeatLogin } from './usePlayerSeats';
 
-export function SeatLoginCard({ seats, login, handheld }: {
+export function SeatLoginCard({ seats, login }: {
   handheld?: boolean;
   seats: ReturnType<typeof usePlayerSeats>;
   login: ReturnType<typeof useSeatLogin>;
 }) {
-  const { language } = useI18n();
-  const en = handheld && language === 'en-US';
+  const { t } = useI18n();
   const { roster: { loggedIn }, options, selected, select, showSentryHint } = seats;
   const { loginBusy, handleLoginLogoutClick, conflictMsg, clearConflict } = login;
   return (
     <div className="rounded-[4px] border border-[#363D48] bg-[#191C22]/75 p-[18px] flex flex-col gap-[14px]">
-      <h3 className="text-[14.5px] font-bold text-[#EFF4F8]">{en ? 'Robot seat' : '登录'}</h3>
+      <h3 className="text-[14.5px] font-bold text-[#EFF4F8]">{t('web.playerSettings.loginCardTitle')}</h3>
 
       <select
-        aria-label={en ? 'Select robot seat' : '选择战车席位'}
+        aria-label={t('web.playerSettings.selectSeatAria')}
         data-login-seat-select
         value={String(selected.id)}
         onChange={(e) => {
@@ -36,7 +35,7 @@ export function SeatLoginCard({ seats, login, handheld }: {
           data-sentry-disabled-hint
           className="text-[11px] leading-snug text-[#8F99A6]"
         >
-          {en ? 'Manual sentry control is disabled in this room' : '房间已关闭手动操作哨兵'}
+          {t('web.playerSettings.sentryManualDisabledHint')}
         </div>
       )}
 
@@ -47,8 +46,11 @@ export function SeatLoginCard({ seats, login, handheld }: {
         onClick={handleLoginLogoutClick}
         className="h-[38px] w-full rounded-[3px] border-[1.2px] border-[#3CA8BC] bg-[#233E4A]/40 hover:bg-[#233E4A]/70 text-[13.5px] font-semibold text-[#EBF7FA] transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
       >
-        {en ? (loginBusy ? 'Working…' : selected.current ? 'Log out' : 'Log in')
-          : (loginBusy ? '处理中…' : selected.current ? '登出' : '登录')}
+        {loginBusy
+          ? t('web.playerSettings.working')
+          : selected.current
+            ? t('web.playerSettings.logoutBtn')
+            : t('web.playerSettings.loginBtn')}
       </button>
 
       <div className="flex justify-center">
@@ -82,7 +84,7 @@ export function SeatLoginCard({ seats, login, handheld }: {
             />
           )}
           <span className="text-[12px] text-[#B5C0CC]">
-            {en ? (loggedIn ? 'Logged in' : 'Spectating') : (loggedIn ? '已登录' : '未登录（观战席）')}
+            {t(loggedIn ? 'web.playerSettings.statusLoggedIn' : 'web.playerSettings.statusSpectating')}
           </span>
         </div>
       </div>

@@ -1,12 +1,13 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { MatchStage, type RenderPropState } from '@/contracts';
+import { useI18n } from '@/i18n';
 import { publishHostMatchTickNow } from '@/app/runtime/commands/RefereeCommands';
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
 import { arenaPropCommandToProto, type ArenaPropCommand, type WebLocalSession } from '@/sim';
 import { useAppStore } from '@/store';
 import {
-  PROP_TAB_LABELS,
   createInitialPropsConsoleState,
+  getPropTabLabel,
   syncPropsConsoleFromSnapshot,
   type PropTabId,
   type PropTeamSide,
@@ -72,6 +73,7 @@ export function HudConsole({
   onLocateProp,
   className = '',
 }: HudConsoleProps) {
+  const { t } = useI18n();
   const activeSession = session ?? simMasterRuntime.session;
   const matchStage = useAppStore((s) => s.matchSnapshot?.stage);
   const hasProps = useAppStore((s) => !refereeOnly && s.arenaCatalog.find((arena) => arena.id === s.arenaId)?.format === '7V7');
@@ -216,18 +218,19 @@ export function HudConsole({
       device: cur.activeProp,
       team: cur.team,
     });
+    const teamLabel = cur.team === 'red' ? t('web.team.red') : t('web.team.blue');
     pushToast(
       'info',
-      `已复位${cur.team === 'red' ? '红方' : '蓝方'}${PROP_TAB_LABELS[cur.activeProp]}`,
+      t('web.props.resetToast', teamLabel, getPropTabLabel(cur.activeProp, t)),
       2400,
       'prop:reset',
     );
-  }, [handlePropCommand, pushToast]);
+  }, [handlePropCommand, pushToast, t]);
 
   const handleResetAllProps = useCallback(() => {
     handlePropCommand({ type: 'resetAll' });
-    pushToast('info', '已复位全部场地道具', 2400, 'prop:reset');
-  }, [handlePropCommand, pushToast]);
+    pushToast('info', t('web.props.resetAllToast'), 2400, 'prop:reset');
+  }, [handlePropCommand, pushToast, t]);
 
   const handleLocateProp = useCallback(() => {
     const cur = propsStateRef.current;
@@ -236,14 +239,15 @@ export function HudConsole({
     } else {
       activeSession.locatePropCamera(cur.activeProp, cur.team);
       useAppStore.getState().setCameraMode(5);
+      const teamLabel = cur.team === 'red' ? t('web.team.red') : t('web.team.blue');
       pushToast(
         'info',
-        `已定位至${cur.team === 'red' ? '红方' : '蓝方'}${PROP_TAB_LABELS[cur.activeProp]}`,
+        t('web.props.locateToast', teamLabel, getPropTabLabel(cur.activeProp, t)),
         2400,
         'prop:locate',
       );
     }
-  }, [activeSession, onLocateProp, pushToast]);
+  }, [activeSession, onLocateProp, pushToast, t]);
 
   const manualOverride = propsState.manualOverrideMask !== 0;
 
@@ -254,10 +258,10 @@ export function HudConsole({
           type="button"
           onClick={() => setCollapsed(false)}
           className="px-3 py-1.5 rounded-[4px] bg-[rgba(24,29,37,0.89)] border border-[#4B5B70] text-[12.5px] font-semibold text-[#DAE2EC] hover:border-[#00B4D8] hover:text-white cursor-pointer flex items-center gap-1.5 shadow-lg"
-          title={hasProps ? '展开裁判与场地道具控制台' : '展开裁判控制台'}
+          title={hasProps ? t('web.console.expandBothTooltip') : t('web.console.expandRefTooltip')}
         >
           <span className="text-[#7CE6FC] font-bold">«</span>
-          <span>{hasProps ? '裁判 / 道具' : '裁判操作'}</span>
+          <span>{hasProps ? t('web.console.refAndProps') : t('web.console.refereeTab')}</span>
         </button>
       </div>
     );
@@ -282,7 +286,7 @@ export function HudConsole({
                 : 'bg-[#2B3340] text-[#C4D1E0] border border-[#444F60] hover:text-white'
             }`}
           >
-            裁判操作
+            {t('web.console.refereeTab')}
           </button>
           {hasProps && (
             <button
@@ -294,11 +298,11 @@ export function HudConsole({
                   : 'bg-[#2B3340] text-[#C4D1E0] border border-[#444F60] hover:text-white'
               }`}
             >
-              场地道具
+              {t('web.console.propsTab')}
             </button>
           )}
           {manualOverride && tab === 'props' && (
-            <span className="ml-1 text-[10.8px] font-semibold text-[#FFD79A]">已手动接管道具</span>
+            <span className="ml-1 text-[10.8px] font-semibold text-[#FFD79A]">{t('web.console.manualOverride')}</span>
           )}
         </div>
         <button
@@ -306,9 +310,9 @@ export function HudConsole({
           data-hud-console-collapse
           onClick={() => setCollapsed(true)}
           className="px-1.5 py-0.5 text-[11.5px] text-[#A5B8CD] hover:text-white cursor-pointer"
-          title="收起到右侧边缘"
+          title={t('web.console.collapseTooltip')}
         >
-          收起 ▾
+          {t('web.console.collapse')}
         </button>
       </div>
 

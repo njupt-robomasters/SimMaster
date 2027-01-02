@@ -12,6 +12,11 @@ import { useAppStore } from '@/store';
 import { deriveIsMultiplayerHost } from '@/ui/panels/SettingsOverlay';
 import { HudRoomPanel } from '../HudRoomPanel';
 
+beforeEach(() => {
+  const language = vi.spyOn(navigator, 'language', 'get').mockReturnValue('zh-CN');
+  return () => language.mockRestore();
+});
+
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const JOINING_ROOM: RoomDirectoryEntry = {

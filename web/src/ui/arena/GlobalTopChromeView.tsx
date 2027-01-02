@@ -13,7 +13,7 @@ import type {
   SimPerformanceStats,
 } from '@/contracts';
 import type { RobotParameters } from '@/sim/types';
-import { useI18n } from '@/i18n';
+import { createLanguageTranslator, useI18n, type LanguagePreference } from '@/i18n';
 import { useAppStore } from '@/store';
 import type { McuRuntimeTelemetry } from '@/store/types';
 import { getFpsStatusColor, SM_THEME, useHudScale } from './arenaTheme';
@@ -48,13 +48,15 @@ export interface GlobalTopChromeViewProps {
 
 export function formatBackendShortLabel(
   backendId: RenderBackendId,
-  backendBadge?: string
+  backendBadge?: string,
+  language: LanguagePreference = 'zh-CN',
 ): string {
-  if (backendId === 'render-shm') return '光追渲染器';
+  const nativeRenderLabel = createLanguageTranslator(language)('web.graphics.renderNative');
+  if (backendId === 'render-shm') return nativeRenderLabel;
   if (backendId === 'three-webgl2') return 'WebGL2';
   if (backendId === 'wgpu-native') return 'wgpu';
   if (backendBadge && /webgl2/i.test(backendBadge)) return 'WebGL2';
-  if (backendBadge && /^render\b|本地渲染|光追渲染/i.test(backendBadge)) return '光追渲染器';
+  if (backendBadge && /^render\b|本地渲染|光追渲染/i.test(backendBadge)) return nativeRenderLabel;
   return 'WebGPU';
 }
 
@@ -270,10 +272,11 @@ export const GlobalTopChromeView = React.memo(function GlobalTopChromeView({
   const audioLabel = audioEnabled ? t('globalTopChrome.Audio') : t('globalTopChrome.Muted');
 
   // Below the minimum 0.5 HUD scale, the scoreboard still occupies 597px.
-  // Longer control labels and MCU telemetry also need room beside the blue outpost.
+  // At 1440x900 / 1920x1080 roomForChrome is ~347-351px; "Robot | Graphics · 60 FPS | Audio"
+  // fits cleanly (~330px) without collapsing to an icon unless MCU RTF is also shown or viewport narrows.
   const compact = handheld || (inArena && !inline && viewport.width < 960);
   const roomForChrome = (viewport.width / scale - 1194) / 2 - 12 / scale;
-  const toolbarWidth = (language === 'en-US' ? 400 : 336) + (mcuRate ? 60 : 0);
+  const toolbarWidth = (language === 'en-US' ? 336 : 300) + (mcuRate ? 56 : 0);
   const compactRobot = compact || (inArena && !inline && roomForChrome < toolbarWidth);
 
   const containerStyle: React.CSSProperties = inline

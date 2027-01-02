@@ -1,4 +1,5 @@
 import React, { useRef, useState } from 'react';
+import { useI18n } from '@/i18n';
 import { SM_THEME } from '../arenaTheme';
 import type { PropTeamSide, PropsConsoleState } from './propsConsoleState';
 
@@ -19,6 +20,7 @@ export function PropRangeNumberRow({
   onChange: (value: number) => void;
   onCommit?: (value: number) => void;
 }) {
+  const { t } = useI18n();
   const [draft, setDraft] = useState<string | null>(null);
   const skipBlurCommitRef = useRef(false);
   const rangeDirtyRef = useRef(false);
@@ -67,7 +69,7 @@ export function PropRangeNumberRow({
       />
       <input
         type="number"
-        aria-label={`${label}数值`}
+        aria-label={t('web.props.valueInputAria', label)}
         min={min}
         max={max}
         value={draft ?? String(value)}
@@ -174,12 +176,13 @@ export function EnergyBladeGrid({
   onLockAll: () => void;
   onClearAll?: () => void;
 }) {
+  const { t } = useI18n();
   const activeColor = team === 'red' ? SM_THEME.red : SM_THEME.blue;
 
   return (
     <div className="space-y-1">
       <div className="flex items-center justify-between text-[10.8px] text-[#B4C6DA]">
-        <span>扇叶点亮 / 锁定</span>
+        <span>{t('web.props.bladeTitle')}</span>
         <div className="flex items-center gap-2">
           {onClearAll && (
             <button
@@ -187,7 +190,7 @@ export function EnergyBladeGrid({
               onClick={onClearAll}
               className="text-[10.5px] text-[#95ABC6] hover:text-white hover:underline cursor-pointer"
             >
-              待机熄灭
+              {t('web.props.bladeStandbyOff')}
             </button>
           )}
           <button
@@ -195,7 +198,7 @@ export function EnergyBladeGrid({
             onClick={onLockAll}
             className="text-[10.5px] text-[#7CE6FC] hover:underline cursor-pointer"
           >
-            全锁定
+            {t('web.props.bladeLockAll')}
           </button>
         </div>
       </div>
@@ -229,9 +232,9 @@ export function EnergyBladeGrid({
               className="py-1 rounded-[3px] border text-[10.5px] font-semibold cursor-pointer transition"
               style={style}
             >
-              <div>叶{idx + 1}</div>
+              <div>{t('web.props.bladeIndex', idx + 1)}</div>
               <div className="text-[9.5px] font-mono opacity-90">
-                {bState === 'locked' ? '已锁' : bState === 'lit' ? '点亮' : '熄灭'}
+                {bState === 'locked' ? t('web.props.bladeLocked') : bState === 'lit' ? t('web.props.bladeLit') : t('web.props.bladeOff')}
               </div>
             </button>
           );

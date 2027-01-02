@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import type { MatchSnapshot, TeamSide } from '@/contracts';
+import { createLanguageTranslator, type SupportedLanguage } from '@/i18n';
 import type { WinReasonInfo } from '../hudUtils';
 import { drawSettlementCrest, PLAQUE_COLOR, type BurstPalette } from './drawSettlementCrest';
 
@@ -61,12 +62,14 @@ function getOutcomeMeta(
   winnerTeam: 0 | 1 | 2,
   viewerTeam: TeamSide,
   isAborted: boolean,
-): { titleZh: string; palette: BurstPalette } {
+  language: SupportedLanguage = 'zh-CN',
+): { titleText: string; palette: BurstPalette } {
+  const t = createLanguageTranslator(language);
   if (isAborted) {
-    return { titleZh: '主裁判终止比赛', palette: BURST_STEEL };
+    return { titleText: t('web.settlement.burstAborted'), palette: BURST_STEEL };
   }
   if (winnerTeam === 0) {
-    return { titleZh: '平局', palette: BURST_STEEL };
+    return { titleText: t('web.settlement.burstDraw'), palette: BURST_STEEL };
   }
   const winnerSide = winnerTeam === 1 ? 'red' : 'blue';
   const viewerWon = viewerTeam === 'spectator' || viewerTeam === winnerSide;
@@ -76,7 +79,7 @@ function getOutcomeMeta(
       ? BURST_RED
       : BURST_BLUE;
   return {
-    titleZh: winnerSide === 'red' ? '红方胜利' : '蓝方胜利',
+    titleText: t(winnerSide === 'red' ? 'web.settlement.burstRedWins' : 'web.settlement.burstBlueWins'),
     palette,
   };
 }
@@ -202,18 +205,20 @@ export const SettlementBurstCanvas = React.memo(function SettlementBurstCanvas({
   winnerTeam,
   viewerTeam,
   reason,
+  language = 'zh-CN',
   elapsedSec,
   readElapsedSec,
 }: {
   winnerTeam: MatchSnapshot['winnerTeam'];
   viewerTeam: TeamSide;
   reason: WinReasonInfo;
+  language?: SupportedLanguage;
   /** Static override time (e.g. stageOverride === 1); when omitted, runs internal rAF using `readElapsedSec`. */
   elapsedSec?: number;
   readElapsedSec?: () => number;
 }) {
-  const { titleZh, palette } = getOutcomeMeta(winnerTeam, viewerTeam, reason.isAborted);
-  const reasonZh = reason.labelZh;
+  const { titleText, palette } = getOutcomeMeta(winnerTeam, viewerTeam, reason.isAborted, language);
+  const reasonText = language === 'en-US' ? reason.labelEn : reason.labelZh;
   const showWings = !reason.isAborted && winnerTeam !== 0;
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const readElapsedRef = useRef(readElapsedSec);
@@ -249,8 +254,8 @@ export const SettlementBurstCanvas = React.memo(function SettlementBurstCanvas({
       ctx.translate(cssW * 0.5, cssH * 0.5 - 28 * scale);
       ctx.scale(scale, scale);
       drawMist(ctx, palette, tSec);
-      drawSettlementCrest(ctx, palette, showWings, titleZh, tSec);
-      drawReason(ctx, reasonZh, tSec);
+      drawSettlementCrest(ctx, palette, showWings, titleText, tSec);
+      drawReason(ctx, reasonText, tSec);
       ctx.restore();
     };
 
@@ -275,7 +280,7 @@ export const SettlementBurstCanvas = React.memo(function SettlementBurstCanvas({
     return () => {
       if (rafId) window.cancelAnimationFrame(rafId);
     };
-  }, [elapsedSec, palette, reasonZh, showWings, titleZh]);
+  }, [elapsedSec, palette, reasonText, showWings, titleText]);
 
   return <canvas ref={canvasRef} className="pointer-events-none absolute inset-0 h-full w-full" />;
 });
