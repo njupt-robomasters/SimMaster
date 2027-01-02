@@ -4,13 +4,16 @@ import type { McuHilPosePayload, McuHilStatusPayload } from '@/net';
 import { useAppStore } from '@/store';
 import { getDesktopBridge } from '../../PlatformShellAdapter';
 import type { SimMasterRuntime } from '../../SimMasterRuntime';
-import { computeVt13MouseCounts } from '../LocalEngineBridge';
+import { readUserPreferences } from '../../UserPreferencesStore';
+import {
+  canSendVt13Remote,
+  computeVt13KeyBitmaskFromRecord,
+  computeVt13MouseCounts,
+  RELEASED_VT13_REMOTE_CONTROLS,
+} from '../LocalEngineBridge';
 import type { McuScopeBuffer } from '../ScopeSamples';
 
-const RELEASED_CONTROLS = {
-  leftX: 0, leftY: 0, rightX: 0, rightY: 0, wheel: 0,
-  fn1: false, fn2: false, pause: false, trigger: false, pressedKeys: {},
-};
+const defaultNowMs = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
 
 /** Route the selected vehicle's HIL pose, world obstacles and VT13 input. */
 export class ViewportMcu {
@@ -19,6 +22,7 @@ export class ViewportMcu {
   private unsubMcuHilStatus: (() => void) | null = null;
   private unsubMcuCaptureGuard: (() => void) | null = null;
   private lastVt13SendMs = 0;
+  private lastForwardedNowMs = 0;
   private lastVt13Signature = '';
   private lastVt13DiscreteSignature = '';
   private pendingVt13MouseX = 0;
@@ -30,6 +34,7 @@ export class ViewportMcu {
   constructor(
     private readonly runtime: Pick<SimMasterRuntime, 'session' | 'localEngine' | 'engineBridge' | 'sessionBridge'>,
     private readonly scope: Pick<McuScopeBuffer, 'push' | 'clear'>,
+    private readonly nowFn: () => number = defaultNowMs,
   ) {}
 
   get driving(): boolean {
@@ -38,6 +43,7 @@ export class ViewportMcu {
 
   bind(inputAdapter: InputAdapter): void {
     this.inputAdapter = inputAdapter;
+    this.runtime.engineBridge?.setViewportVt13Bound?.(true);
     this.unsubMcuHilPose = this.runtime.localEngine?.onMcuHilPose?.((pose) => this.handleMcuHilPose(pose)) ?? null;
     this.unsubMcuHilStatus = this.runtime.localEngine?.onMcuHilStatus?.(status => this.syncPoseSource(status)) ?? null;
     this.unsubMcuCaptureGuard = useAppStore.subscribe((state, previous) => {
@@ -46,13 +52,33 @@ export class ViewportMcu {
         this.clearLatestMcuHilPose();
       }
       this.syncMcuInputCapturePolicy();
-      if (this.mcuCaptureOverrideActive && previous.cameraMode <= 2 && state.cameraMode >= 3) {
+      if (!this.mcuCaptureOverrideActive) return;
+
+      const wasRemoteAllowed = canSendVt13Remote(previous);
+      const isRemoteAllowed = canSendVt13Remote(state);
+      if (wasRemoteAllowed && !isRemoteAllowed) {
         this.pendingVt13MouseX = this.pendingVt13MouseY = this.pendingVt13MouseZ = 0;
         this.lastVt13DiscreteSignature = '';
-        state.patchVt13State(RELEASED_CONTROLS);
-        if (state.lease.isSelfActiveController && this.runtime.localEngine.isConnected()) {
-          this.runtime.engineBridge.sendVt13Input(useAppStore.getState().vt13State);
+        this.flushVt13(this.resolveNowMs(), undefined, false, true);
+        return;
+      }
+
+      if (previous.cameraMode <= 2 && state.cameraMode >= 3) {
+        this.pendingVt13MouseX = this.pendingVt13MouseY = this.pendingVt13MouseZ = 0;
+        this.lastVt13DiscreteSignature = '';
+        // Leaving a driving camera releases viewport keyboard/mouse immediately while preserving
+        // the virtual VT13 remote controls (sticks, wheel, Pause/Fn1/Fn2/Trigger, C/N/S, Power).
+        if (Object.keys(state.vt13State.pressedKeys).length > 0) {
+          state.patchVt13State({ pressedKeys: {} });
+        } else {
+          this.flushVt13(this.resolveNowMs(), undefined, false, true);
         }
+        return;
+      }
+
+      if (state.vt13State !== previous.vt13State) {
+        const isDrivingCam = state.cameraMode === 1 || state.cameraMode === 2;
+        this.flushVt13(this.resolveNowMs(), undefined, isDrivingCam);
       }
     });
     this.syncMcuInputCapturePolicy();
@@ -64,8 +90,11 @@ export class ViewportMcu {
     this.unsubMcuHilPose?.(); this.unsubMcuHilPose = null;
     this.unsubMcuHilStatus?.(); this.unsubMcuHilStatus = null;
     this.unsubMcuCaptureGuard?.(); this.unsubMcuCaptureGuard = null;
+    this.runtime.engineBridge?.setViewportVt13Bound?.(false);
     if (this.mcuCaptureOverrideActive) this.runtime.session.setControlSource('direct');
     this.lastVt13Signature = '';
+    this.lastVt13DiscreteSignature = '';
+    this.lastForwardedNowMs = 0;
     this.mcuCaptureOverrideActive = false;
     this.inputAdapter = null;
   }
@@ -95,10 +124,19 @@ export class ViewportMcu {
     this.lastVt13Signature = '';
     this.lastVt13DiscreteSignature = '';
     this.lastVt13SendMs = 0;
+    this.lastForwardedNowMs = 0;
     this.pendingVt13MouseX = 0;
     this.pendingVt13MouseY = 0;
     this.pendingVt13MouseZ = 0;
     this.runtime.session.clearMcuHilPose?.();
+  }
+
+  private resolveNowMs(): number {
+    const now = this.nowFn();
+    if (this.lastForwardedNowMs > 0 && Math.abs(now - this.lastForwardedNowMs) > 5000) {
+      return this.lastForwardedNowMs;
+    }
+    return now;
   }
 
   private syncPoseSource(status?: McuHilStatusPayload | null): void {
@@ -121,8 +159,10 @@ export class ViewportMcu {
       this.runtime.session.setControlSource(isMcuDriver ? 'mcu' : 'direct');
       if (isMcuDriver) this.syncPoseSource(this.runtime.localEngine?.getSnapshot?.()?.mcuHilStatus);
       this.lastVt13Signature = '';
+      this.lastVt13DiscreteSignature = '';
+      const useOfficialKbMouse = readUserPreferences().playerPrefs?.uiPrefs?.keyboardControlSource !== 'custom';
       this.inputAdapter.setDriverContext({
-        allowDirectDrive: isMcuDriver || st.lobbyRules.allowDirectControl,
+        allowDirectDrive: (isMcuDriver || st.lobbyRules.allowDirectControl) && useOfficialKbMouse,
         isMcuMode: isMcuDriver,
       });
     }
@@ -164,37 +204,63 @@ export class ViewportMcu {
     input: ReturnType<InputAdapter['poll']>,
     isDrivingCam: boolean,
   ): void {
+    this.lastForwardedNowMs = nowMs;
+    this.flushVt13(nowMs, input, isDrivingCam);
+  }
+
+  private flushVt13(
+    nowMs: number,
+    input: ReturnType<InputAdapter['poll']> | undefined,
+    isDrivingCam: boolean,
+    force = false,
+  ): void {
     const st = useAppStore.getState();
-    if (!this.runtime.localEngine.isConnected() || !st.lease.isSelfActiveController) return;
+    if (!this.runtime.localEngine?.isConnected?.() || !st.lease.isSelfActiveController) return;
     const adapter = this.inputAdapter;
-    const canDrive = isDrivingCam && adapter !== null && adapter.canDriveRobot() && !adapter.isSuspended();
-    if (!canDrive) this.pendingVt13MouseX = this.pendingVt13MouseY = this.pendingVt13MouseZ = 0;
-    const effRadPerPx = adapter ? Math.max(1e-6, adapter.getEffectiveMouseSensitivityRadPerPx()) : 0.00377;
-    const sensitivitySlider = adapter ? adapter.getOfficialSensitivitySlider() : 36;
-    const rawDxPx =
-      typeof input.mouseDxPx === 'number' && Number.isFinite(input.mouseDxPx)
-        ? input.mouseDxPx
-        : input.gimbalYawDeltaRad / effRadPerPx;
-    // Note: PointerCaptureController negates dyPx into gimbalPitchDeltaRad (mouse-up -> +pitch),
-    // so fallback conversion back to screen dyPx (+down) negates gimbalPitchDeltaRad once.
-    const rawDyPx =
-      typeof input.mouseDyPx === 'number' && Number.isFinite(input.mouseDyPx)
-        ? input.mouseDyPx
-        : -input.gimbalPitchDeltaRad / effRadPerPx;
-    const { mouseX, mouseY, mouseZ } = canDrive
-      ? computeVt13MouseCounts(rawDxPx, rawDyPx, input.wheelDelta ?? 0, sensitivitySlider)
-      : { mouseX: 0, mouseY: 0, mouseZ: 0 };
+    const canUseRemote = canSendVt13Remote(st);
+    const canDriveKbMouse =
+      canUseRemote && isDrivingCam && adapter !== null && adapter.canDriveRobot() && !adapter.isSuspended();
+    if (!canDriveKbMouse) this.pendingVt13MouseX = this.pendingVt13MouseY = this.pendingVt13MouseZ = 0;
+
+    let mouseX = 0;
+    let mouseY = 0;
+    let mouseZ = 0;
+    if (canDriveKbMouse && input) {
+      const effRadPerPx = Math.max(1e-6, adapter.getEffectiveMouseSensitivityRadPerPx());
+      const sensitivitySlider = adapter.getOfficialSensitivitySlider();
+      const rawDxPx =
+        typeof input.mouseDxPx === 'number' && Number.isFinite(input.mouseDxPx)
+          ? input.mouseDxPx
+          : input.gimbalYawDeltaRad / effRadPerPx;
+      // Note: PointerCaptureController negates dyPx into gimbalPitchDeltaRad (mouse-up -> +pitch),
+      // so fallback conversion back to screen dyPx (+down) negates gimbalPitchDeltaRad once.
+      const rawDyPx =
+        typeof input.mouseDyPx === 'number' && Number.isFinite(input.mouseDyPx)
+          ? input.mouseDyPx
+          : -input.gimbalPitchDeltaRad / effRadPerPx;
+      const counts = computeVt13MouseCounts(rawDxPx, rawDyPx, input.wheelDelta ?? 0, sensitivitySlider);
+      mouseX = counts.mouseX;
+      mouseY = counts.mouseY;
+      mouseZ = counts.mouseZ;
+    }
 
     const buttons = adapter ? adapter.getMouseButtons() : { left: false, middle: false, right: false };
     const leftSuppressed = Boolean(adapter?.getPointerButtonState().isLeftSuppressedUntilRelease);
     const rightSuppressed = Boolean(adapter?.getPointerButtonState().isRightSuppressedUntilRelease);
-    const effectiveLeft = canDrive && buttons.left && !leftSuppressed;
-    const effectiveRight = canDrive && buttons.right && !rightSuppressed;
-    const effectiveMiddle = canDrive && buttons.middle;
-    const keysMask = canDrive ? adapter.getVt13KeyboardMask() : 0;
+    const effectiveLeft = canDriveKbMouse && buttons.left && !leftSuppressed;
+    const effectiveRight = canDriveKbMouse && buttons.right && !rightSuppressed;
+    const effectiveMiddle = canDriveKbMouse && buttons.middle;
+    const keysMask = canDriveKbMouse ? adapter.getVt13KeyboardMask() : 0;
 
-    const vt = canDrive ? st.vt13State : { ...st.vt13State, ...RELEASED_CONTROLS };
-    const discreteSig = `${vt.modeSwitch}|${vt.pause ? 1 : 0}${vt.fn1 ? 1 : 0}${vt.fn2 ? 1 : 0}${vt.trigger ? 1 : 0}${vt.power ? 1 : 0}|${effectiveLeft ? 1 : 0}${effectiveRight ? 1 : 0}${effectiveMiddle ? 1 : 0}|${keysMask}`;
+    const vt = !canUseRemote
+      ? { ...st.vt13State, ...RELEASED_VT13_REMOTE_CONTROLS }
+      : canDriveKbMouse
+        ? st.vt13State
+        : { ...st.vt13State, pressedKeys: {} };
+    const effectiveKeysMask = canDriveKbMouse
+      ? (keysMask | computeVt13KeyBitmaskFromRecord(vt.pressedKeys)) & 0xffff
+      : 0;
+    const discreteSig = `${vt.modeSwitch}|${vt.pause ? 1 : 0}${vt.fn1 ? 1 : 0}${vt.fn2 ? 1 : 0}${vt.trigger ? 1 : 0}${vt.power ? 1 : 0}|${effectiveLeft ? 1 : 0}${effectiveRight ? 1 : 0}${effectiveMiddle ? 1 : 0}|${effectiveKeysMask}`;
     const sig = `${discreteSig}|${vt.leftX}|${vt.leftY}|${vt.rightX}|${vt.rightY}|${vt.wheel}`;
     this.pendingVt13MouseX = Math.max(-32768, Math.min(32767, this.pendingVt13MouseX + mouseX));
     this.pendingVt13MouseY = Math.max(-32768, Math.min(32767, this.pendingVt13MouseY + mouseY));
@@ -202,10 +268,10 @@ export class ViewportMcu {
 
     const hasMotion = this.pendingVt13MouseX !== 0 || this.pendingVt13MouseY !== 0 || this.pendingVt13MouseZ !== 0;
     const discreteChanged = discreteSig !== this.lastVt13DiscreteSignature;
-    const elapsedMs = nowMs - this.lastVt13SendMs;
+    const elapsedMs = nowMs >= this.lastVt13SendMs ? nowMs - this.lastVt13SendMs : 0;
     // Align continuous VT13 frames to official 14 ms (~71.4 Hz) link rate and 33 ms (~30 Hz) idle heartbeat;
     // discrete button/key/switch edges flush immediately so clicks and key taps add zero latency.
-    if (!discreteChanged) {
+    if (!force && !discreteChanged) {
       if (hasMotion || sig !== this.lastVt13Signature) {
         if (elapsedMs < 14) return;
       } else if (elapsedMs < 33) {

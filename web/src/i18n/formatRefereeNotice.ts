@@ -285,6 +285,7 @@ export function formatRefereeNotice(
       };
 
     case 'pause':
+      if (snap && snap.stage !== MatchStage.Paused) return null;
       return {
         kind: 'warning',
         message: en ? `${prefix}Match paused` : `${prefix}已暂停比赛`,
@@ -292,6 +293,7 @@ export function formatRefereeNotice(
       };
 
     case 'resume':
+      if (snap && pre && pre.stage !== MatchStage.Paused) return null;
       return {
         kind: 'success',
         message: en ? `${prefix}Match resumed` : `${prefix}已恢复比赛`,

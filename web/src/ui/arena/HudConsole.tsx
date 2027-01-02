@@ -122,14 +122,18 @@ export function HudConsole({
       setVerdictMenuOpen((v) => !v);
       return;
     }
-    const refHandler = onRefereeCommand ?? useAppStore.getState().commands.applyRefereeCommand;
-    const resolvedAction =
-      action === 'pause-toggle'
-        ? matchStage === MatchStage.Paused
-          ? 'resume'
-          : 'pause'
-        : action;
-    refHandler?.(resolvedAction, targetId, value);
+    if (onRefereeCommand) {
+      const resolvedAction =
+        action === 'pause-toggle'
+          ? matchStage === MatchStage.Paused
+            ? 'resume'
+            : 'pause'
+          : action;
+      onRefereeCommand(resolvedAction, targetId, value);
+      return;
+    }
+    // Forward 'pause-toggle' directly so RefereeCommands resolves against the live session stage.
+    useAppStore.getState().commands.applyRefereeCommand?.(action, targetId, value);
   };
 
   const handlePropCommand = useCallback(

@@ -47,6 +47,8 @@ export class LocalEngineBridge {
   readonly restoreDefaultMcuFirmware: McuBoardClient['restoreDefaultMcuFirmware'];
   readonly clearMcuBoardStorage: McuBoardClient['clearMcuBoardStorage'];
   readonly updateSensorsConfig: SensorsClient['updateSensorsConfig'];
+  readonly setViewportVt13Bound: McuBoardClient['setViewportVt13Bound'];
+  readonly isViewportVt13Bound: McuBoardClient['isViewportVt13Bound'];
   readonly sendVt13Input: McuBoardClient['sendVt13Input'];
   readonly sendMcuTriggerHit: McuBoardClient['sendMcuTriggerHit'];
   readonly sendMcuClearCustomUi: McuBoardClient['sendMcuClearCustomUi'];
@@ -98,6 +100,8 @@ export class LocalEngineBridge {
     this.restoreDefaultMcuFirmware = boards.restoreDefaultMcuFirmware.bind(boards);
     this.clearMcuBoardStorage = boards.clearMcuBoardStorage.bind(boards);
     this.updateSensorsConfig = sensors.updateSensorsConfig.bind(sensors);
+    this.setViewportVt13Bound = boards.setViewportVt13Bound.bind(boards);
+    this.isViewportVt13Bound = boards.isViewportVt13Bound.bind(boards);
     this.sendVt13Input = boards.sendVt13Input.bind(boards);
     this.sendMcuTriggerHit = boards.sendMcuTriggerHit.bind(boards);
     this.sendMcuClearCustomUi = boards.sendMcuClearCustomUi.bind(boards);

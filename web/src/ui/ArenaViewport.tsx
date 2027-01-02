@@ -117,6 +117,14 @@ export function ArenaViewport({ blockingSplash = false, assetProgressVisible = f
     pointerCaptured &&
     typeof document !== 'undefined' &&
     document.pointerLockElement !== null;
+  const canDriveKbMouse =
+    !isSpectator &&
+    (cameraMode === 1 || cameraMode === 2) &&
+    hudUiPrefs.keyboardControlSource === 'official' &&
+    !anyModalOpen &&
+    keepCanvasOpaque &&
+    player.robotActiveOnline &&
+    (isMcuMode || lobbyRules.allowDirectControl);
 
   return (
     <div className="fixed inset-0 z-0 bg-[#05080d] overflow-hidden select-none">
@@ -227,11 +235,13 @@ export function ArenaViewport({ blockingSplash = false, assetProgressVisible = f
             rightDockBottomSlot={
               <OfficialMouseInputStrip
                 width={400}
-                leftHeld={mouseInput.left} rightHeld={mouseInput.right} middleHeld={mouseInput.middle}
+                leftHeld={canDriveKbMouse && mouseInput.left}
+                rightHeld={canDriveKbMouse && mouseInput.right}
+                middleHeld={canDriveKbMouse && mouseInput.middle}
                 pointerCaptured={pointerCaptured} autoAimLocked={autoAimLocked}
                 autoAimTargetLabel={autoAimLocked && autoAimTelemetry?.lockedTargetId ? `#${autoAimTelemetry.lockedTargetId}` : undefined}
                 triggerText={activeTriggerText}
-                controlText={activeControlText}
+                controlText={canDriveKbMouse ? activeControlText : ''}
               />
             }
           />

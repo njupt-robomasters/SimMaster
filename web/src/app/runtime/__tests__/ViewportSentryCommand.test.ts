@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { expect, it, onTestFinished, vi } from 'vitest';
-import type { McuHilPosePayload } from '@/contracts';
+import { MatchStage, type McuHilPosePayload } from '@/contracts';
 import { InputAdapter } from '@/input';
 import { EngineState } from '@/net/engine/EngineState';
 import { useAppStore } from '@/store';
@@ -54,7 +54,7 @@ async function setup() {
   return { runtime, viewport, state, emit, lease, reset, sentry, ref };
 }
 
-it('flushes VT13 input immediately when leaving the driver camera and discards pending mouse motion', async () => {
+it('releases viewport keyboard/mouse on leaving driver cameras while keeping VT13 remote controls (including pause) active in cameras 3/4/5', async () => {
   const { runtime, viewport } = await setup();
   const adapter = new InputAdapter();
   const store = useAppStore.getState();
@@ -64,19 +64,112 @@ it('flushes VT13 input immediately when leaving the driver camera and discards p
   const send = vi.spyOn(runtime.engineBridge, 'sendVt13Input').mockReturnValue(true);
   store.patchVt13State({ trigger: true, leftX: 1, pressedKeys: { KeyW: true } });
   adapter.injectKeyDown('KeyW');
+  adapter.injectMouseButton(0, true);
   viewport.forwardVt13(100, adapter.poll(), true);
+
+  // Holding LMB while pressing a keyboard key must NOT clobber mouseLeft or duplicate frames.
+  send.mockClear();
+  adapter.injectKeyDown('KeyF');
+  store.patchVt13State({ pressedKeys: { KeyW: true, KeyF: true } });
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(send).toHaveBeenLastCalledWith(
+    expect.objectContaining({ pressedKeys: { KeyW: true, KeyF: true } }),
+    expect.objectContaining({ mouseLeft: true, keysMask: (1 << 0) | (1 << 9) }),
+  );
+  // Next rAF with identical state must not send a duplicate frame within 33 ms.
+  viewport.forwardVt13(101, adapter.poll(), true);
+  expect(send).toHaveBeenCalledTimes(1);
+
   adapter.injectMouseDelta(20, 30);
   viewport.forwardVt13(102, adapter.poll(), true);
   send.mockClear();
+
+  // Leaving driving camera 1 -> 3 immediately flushes zeroed viewport keyboard/mouse while preserving VT13 remote controls.
   adapter.setCameraMode(3);
   store.setCameraMode(3);
-  expect(send).toHaveBeenCalledWith(expect.objectContaining({ trigger: false, leftX: 0, pressedKeys: {} }));
-  adapter.injectMouseButton(1, true);
-  adapter.injectKeyDown('KeyD');
-  viewport.forwardVt13(103, adapter.poll(), false);
-  expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ pressedKeys: {} }), {
-    keysMask: 0, mouseLeft: false, mouseRight: false, mouseMiddle: false, mouseX: 0, mouseY: 0, mouseZ: 0,
-  });
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(send).toHaveBeenCalledWith(
+    expect.objectContaining({ trigger: true, leftX: 1, pressedKeys: {} }),
+    { keysMask: 0, mouseLeft: false, mouseRight: false, mouseMiddle: false, mouseX: 0, mouseY: 0, mouseZ: 0 },
+  );
+
+  // In cameras 3, 4, 5: viewport mouse drags/clicks/wheel/WASD must NEVER leak into robot VT13 payload,
+  // while VT13 remote controls (Pause quick-tap, Fn1, sticks, modeSwitch) MUST transmit immediately.
+  for (const [idx, mode] of ([3, 4, 5] as const).entries()) {
+    const t = 120 + idx * 50;
+    adapter.setCameraMode(mode);
+    store.setCameraMode(mode);
+    send.mockClear();
+
+    adapter.injectMouseButton(0, true);
+    adapter.injectMouseButton(1, true);
+    adapter.injectMouseButton(2, true);
+    adapter.injectMouseDelta(80, -60);
+    adapter.injectWheel(2);
+    adapter.injectKeyDown('KeyW');
+    adapter.injectKeyDown('KeyD');
+    viewport.forwardVt13(t, adapter.poll(), false);
+    if (send.mock.calls.length > 0) {
+      expect(send).toHaveBeenLastCalledWith(
+        expect.objectContaining({ pressedKeys: {} }),
+        { keysMask: 0, mouseLeft: false, mouseRight: false, mouseMiddle: false, mouseX: 0, mouseY: 0, mouseZ: 0 },
+      );
+    }
+
+    // Quick sub-frame Pause button press & release must flush both edges immediately with zeroed mouse/keys.
+    send.mockClear();
+    store.patchVt13State({ pause: true });
+    store.patchVt13State({ pause: false });
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ pause: true, pressedKeys: {} }),
+      { keysMask: 0, mouseLeft: false, mouseRight: false, mouseMiddle: false, mouseX: 0, mouseY: 0, mouseZ: 0 },
+    );
+    expect(send).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ pause: false, pressedKeys: {} }),
+      { keysMask: 0, mouseLeft: false, mouseRight: false, mouseMiddle: false, mouseX: 0, mouseY: 0, mouseZ: 0 },
+    );
+
+    // Sticks & Fn1 work cleanly in cameras 3/4/5 while viewport mouse drag stays isolated.
+    send.mockClear();
+    store.patchVt13State({ fn1: true, rightY: 0.75, modeSwitch: 'S' });
+    adapter.injectMouseDelta(-50, 40);
+    viewport.forwardVt13(t + 20, adapter.poll(), false);
+    expect(send).toHaveBeenLastCalledWith(
+      expect.objectContaining({ fn1: true, rightY: 0.75, modeSwitch: 'S', pressedKeys: {} }),
+      { keysMask: 0, mouseLeft: false, mouseRight: false, mouseMiddle: false, mouseX: 0, mouseY: 0, mouseZ: 0 },
+    );
+    store.patchVt13State({ fn1: false, rightY: 0 });
+  }
+
+  // Custom keyboard source (allowDirectDrive=false) blocks viewport kb/mouse but keeps virtual VT13 remote active.
+  adapter.setCameraMode(1);
+  store.setCameraMode(1);
+  adapter.setDriverContext({ allowDirectDrive: false });
+  send.mockClear();
+  store.patchVt13State({ pause: true });
+  expect(send).toHaveBeenCalledWith(
+    expect.objectContaining({ pause: true, pressedKeys: {} }),
+    { keysMask: 0, mouseLeft: false, mouseRight: false, mouseMiddle: false, mouseX: 0, mouseY: 0, mouseZ: 0 },
+  );
+
+  // Entering Countdown5s or Settlement immediately neutralizes VT13 remote controls.
+  send.mockClear();
+  const snap = runtime.session.getLatestMatchSnapshot();
+  store.setMatchSnapshot({ ...snap, stage: MatchStage.Countdown5s });
+  expect(send).toHaveBeenLastCalledWith(
+    expect.objectContaining({ pause: false, trigger: false, leftX: 0, pressedKeys: {} }),
+    { keysMask: 0, mouseLeft: false, mouseRight: false, mouseMiddle: false, mouseX: 0, mouseY: 0, mouseZ: 0 },
+  );
+  send.mockClear();
+  store.setMatchSnapshot({ ...snap, stage: MatchStage.InProgress });
+  store.setMatchSnapshot({ ...snap, stage: MatchStage.Settlement });
+  expect(send).toHaveBeenLastCalledWith(
+    expect.objectContaining({ pause: false, trigger: false, leftX: 0, pressedKeys: {} }),
+    { keysMask: 0, mouseLeft: false, mouseRight: false, mouseMiddle: false, mouseX: 0, mouseY: 0, mouseZ: 0 },
+  );
 });
 
 it('applies an actual 0x0120 cumulative order through the local bridge once after loss and retransmission', async () => {

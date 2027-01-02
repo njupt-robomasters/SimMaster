@@ -27,10 +27,20 @@ function formatMcuBoardLabelZh(boardId: string): string {
 
 
 export class McuBoardClient {
+  private viewportVt13Bound = false;
+
   constructor(
     private readonly context: EngineContext,
     private readonly hil: McuHilClient,
   ) {}
+
+  setViewportVt13Bound(bound: boolean): void {
+    this.viewportVt13Bound = bound;
+  }
+
+  isViewportVt13Bound(): boolean {
+    return this.viewportVt13Bound;
+  }
 
   async toggleMcuGdb(boardId: string, enabled: boolean): Promise<void> {
     try {
