@@ -1,5 +1,6 @@
 import { ChartNoAxesColumn, Eye } from 'lucide-react';
 import { useI18n } from '@/i18n';
+import { useAppStore } from '@/store';
 import { PlayerNameUidPopover } from '@/ui/common/PlayerNameUidPopover';
 import { HandheldFrame } from '@/ui/common/HandheldFrame';
 import type { ArenaHudRootProps } from '@/ui/hud/hudTypes';
@@ -18,6 +19,7 @@ interface ScoreProps extends Pick<ArenaHudRootProps,
 export function HandheldScoreSheet({
   snapshot, viewerTeam, localRobotId, attachedRobotId, membersByRobotId, showBothTeams, notices, onAttachRobot, onClose,
 }: ScoreProps) {
+  const identity = useAppStore(s => s.identity);
   const en = useI18n().language === 'en-US';
   const { clockText, is3v3, is7v7, isFreeRoam } = scoreboardMatch(snapshot);
   const metricName = is7v7 ? (en ? 'Base' : '基地') : is3v3 ? (en ? 'Control' : '控制度') : 'HP';
@@ -39,6 +41,7 @@ export function HandheldScoreSheet({
         {getRosterForArena(snapshot.arenaId, side).map(meta => {
           const id = meta.robotId;
           const member = membersByRobotId?.get(id);
+          const self = id === localRobotId && viewerTeam !== 'spectator' ? identity : null;
           const unit = snapshot.robots.find(robot => robot.robotId === id);
           const selected = viewerTeam === 'spectator' && id === attachedRobotId;
           const { status, level } = resolveRosterDisplay({
@@ -57,8 +60,8 @@ export function HandheldScoreSheet({
             <div key={id} data-handheld-slot={id} className={`flex min-h-11 items-center gap-2 rounded-lg border bg-[#112234] pl-2 pr-1 ${selected ? 'border-[#7ce6fc]' : 'border-[#2d465e]'}`}>
               <img className="size-8 shrink-0 object-contain" alt="" src={meta.iconUrl} />
               <b className="text-[13px]">{meta.shortCode}</b>
-              <PlayerNameUidPopover uid={member?.uid} className="min-w-0 flex-1 truncate py-2 text-xs text-[#c7dbec]">
-                {member?.displayName}
+              <PlayerNameUidPopover uid={member?.uid ?? self?.publicPlayerId} className="min-w-0 flex-1 truncate py-2 text-xs text-[#c7dbec]">
+                {member?.displayName ?? self?.displayName}
               </PlayerNameUidPopover>
               {level !== null && <span className="text-xs text-[#f8ce76]">Lv.{level}</span>}
               <span className="pr-1 font-mono text-xs">{detail}</span>

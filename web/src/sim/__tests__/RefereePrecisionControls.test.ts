@@ -57,6 +57,17 @@ const TEST_PERF: SimPerformanceStats = {
 };
 
 describe('RefereePrecisionControls — Host/Admin Precision Referee, Spawn & Scoreboard Polish', () => {
+  it.each(['rmuc2027_7v7', 'rmul2027_3v3'] as const)('restores the practice heavy launcher after selecting a level on %s', arena => {
+    const ref = new RefereeEngine2027(arena);
+    const { maxHp, heatLimit, coolingRate } = getSnapRobot(ref, 1);
+    expect(heatLimit).toBeGreaterThan(0);
+    ref.applyCommand('set-heat-limit', 1, 2000);
+    ref.applyCommand('set-level', 1, 3);
+    expect(getSnapRobot(ref, 1)).toMatchObject({
+      maxHp, hp: maxHp, heatLimit, coolingRate, level: 3, hasCustomPerformanceOverride: false,
+    });
+  });
+
   it('clamps HP ±20 steps and manual numeric inputs strictly to 0 .. maxHp', () => {
     const ref = new RefereeEngine2027('rmuc2027_7v7');
     const initial = getSnapRobot(ref, 3);

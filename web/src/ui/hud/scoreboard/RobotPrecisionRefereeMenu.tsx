@@ -50,6 +50,7 @@ export function RobotPrecisionRefereeMenu({
   onMemberAction,
 }: RobotPrecisionRefereeMenuProps) {
   const { robotId } = ctxMenu.meta;
+  const { t } = useI18n();
   const identity = useAppStore(s => s.identity);
   const local = robotId === localRobotId ? identity : null;
   const name = member?.displayName || local?.displayName;
@@ -124,6 +125,12 @@ export function RobotPrecisionRefereeMenu({
                 Lv.{displayLevel}
               </span>
             ) : null}
+            {isCustomOverride && !ctxMenu.meta.supportsLevel && (
+              <button type="button" onClick={() => onRefereeAction?.('set-level', robotId, displayLevel)}
+                className="shrink-0 text-[10.5px] text-[#7CE6FC] hover:underline">
+                {t('settings.Defaults')}
+              </button>
+            )}
           </div>
           {!ctxMenu.refereeOnly && <div className="truncate text-[10.5px] text-[#8FA8C6]">{statusText}</div>}
         </div>

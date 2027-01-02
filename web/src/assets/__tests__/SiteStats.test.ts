@@ -62,10 +62,12 @@ describe('Pages site stats', () => {
       vi.advanceTimersByTime(1000);
       expect(await read()).toEqual({ online: 2, todayDau: 0, totalUniqueVisitors: 3 });
       expect(await heartbeat(first)).toEqual({ online: 2, todayDau: 1, totalUniqueVisitors: 3 });
+      expect(vi.getTimerCount()).toBe(1);
       vi.advanceTimersByTime(129_000);
       expect(await read()).toMatchObject({ online: 1 });
       vi.advanceTimersByTime(1000);
       expect(await read()).toMatchObject({ online: 0 });
+      expect(vi.getTimerCount()).toBe(0);
       restart();
       expect(db.prepare('SELECT value FROM meta').get()?.value).toBe(salt);
       expect(await read()).toEqual({ online: 0, todayDau: 1, totalUniqueVisitors: 3 });

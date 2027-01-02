@@ -14,4 +14,4 @@ Cloudflare Pages 为 WebRTC 换取一小时的临时 TURN 凭证并提供站点�
 - 正式版标签发布先部署统计 Worker，再部署 Pages。预发布与 PR 跳过 Worker。手动部署在仓库根执行 `npx wrangler@4 deploy --config workers/stats/wrangler.toml`。独立 [Worker](../workers/stats/index.ts) 的 v1 迁移创建 SQLite Durable Object `SiteStats`，关闭公开地址。
 - 在 Pages 设置中将 Durable Object 绑定 SITE_STATS 指向 simmaster-stats 的 SiteStats。对象首次启动在 SQLite meta 表生成并保存 32 字节随机盐，按不同前缀计算设备与 IP 的加盐哈希。
 - [GET /api/stats](api/stats.ts) 缓存 10 秒。POST 仅接收 X-Stats-Client 随机 UUID，按北京时间统计每日和累计独立访客。每端每日写一行，冷启动从当天记录恢复去重与 IP 配额，同一 IP 每天最多 64 个新增访客、同时最多 64 个在线。
-- [客户端](../web/src/ui/panels/mainMenu/SiteStatsBadge.tsx) 用 localStorage 跨标签共享 UUID，可见时每 60 秒心跳。在线状态只驻留内存，满 130 秒过期。Web 同源，桌面走 https://simmaster.app。缺少绑定时普通请求返回 503，?optional=1 返回 204 并隐藏角标。
+- [客户端](../web/src/ui/panels/mainMenu/SiteStatsBadge.tsx) 用 localStorage 跨标签共享 UUID，可见时每 60 秒心跳。在线状态只驻留内存，满 130 秒过期。在线期间使用一个[到期计时器](https://developers.cloudflare.com/changelog/post/2026-10-01-pending-io-keep-alive/)维持驻留，计入 DO 持续时长。最后一条记录过期后允许休眠。Web 同源，桌面走 https://simmaster.app。缺少绑定时普通请求返回 503，?optional=1 返回 204 并隐藏角标。

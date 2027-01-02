@@ -19,13 +19,16 @@ export function heavyUnlocked(state: RefereeRuntimeState, team: TeamInternalStat
     state.matchElapsed + 1e-8 >= 300 - team.maxBaseDeficit / 50 - 2 * team.maxControlDeficit / 3;
 }
 
+export function currentHeavyAttributes(state: RefereeRuntimeState, robot: RobotInternalState) {
+  const installed = !isInMatchStage(state) || robot.heavyInstalled;
+  return getHeavyAttributes2027(state.rules.arenaId, state[robot.team].assemblyLevel, installed);
+}
+
 export function refreshHeavyAttributes(state: RefereeRuntimeState, robot: RobotInternalState): void {
   const team = state[robot.team];
   const prevMax = robot.maxHp;
   robot.level = HEAVY_LEVELS[team.assemblyLevel];
-  const installed = !isInMatchStage(state) || robot.heavyInstalled;
-  const attrs = getHeavyAttributes2027(state.rules.arenaId, team.assemblyLevel, installed);
-  applyRobotAttributes(robot, attrs, false);
+  applyRobotAttributes(robot, currentHeavyAttributes(state, robot), false);
   if (isRobotAlive(robot)) robot.hp += Math.max(0, robot.maxHp - prevMax);
 }
 

@@ -25,6 +25,7 @@ export class SiteStats {
   private readonly onlineByIp = new Map<string, number>();
   private readonly todayByIp = new Map<string, number>();
   private readonly seenToday = new Set<string>();
+  private expiryTimer?: ReturnType<typeof setTimeout>;
   private day = -1;
   private total: number;
 
@@ -89,6 +90,25 @@ export class SiteStats {
     this.onlineByIp.set(ip, (this.onlineByIp.get(ip) ?? 0) + 1);
   }
 
+  private expire(now: number) {
+    for (const [client, { ip, seen }] of this.online) {
+      if (seen > now - ONLINE_WINDOW_MS) break;
+      this.removeOnline(client, ip);
+    }
+  }
+
+  // Prevent hibernation between heartbeats. Release the object once the last client expires.
+  private scheduleExpiry(now: number) {
+    if (this.expiryTimer !== undefined || !this.online.size) return;
+    const oldest = this.online.values().next().value!;
+    this.expiryTimer = setTimeout(() => {
+      this.expiryTimer = undefined;
+      const time = Date.now();
+      this.expire(time);
+      this.scheduleExpiry(time);
+    }, oldest.seen + ONLINE_WINDOW_MS - now);
+  }
+
   async fetch(request: Request): Promise<Response> {
     let clientHash: string | undefined;
     let ipHash: string | undefined;
@@ -101,11 +121,9 @@ export class SiteStats {
     // No await between quota checks, the daily insert and cache updates.
     const now = Date.now();
     this.loadDay(Math.floor((now + BEIJING_OFFSET_MS) / 86_400_000));
-    for (const [client, { ip, seen }] of this.online) {
-      if (seen > now - ONLINE_WINDOW_MS) break;
-      this.removeOnline(client, ip);
-    }
+    this.expire(now);
     if (clientHash && ipHash) this.heartbeat(clientHash, ipHash, now);
+    this.scheduleExpiry(now);
     return Response.json({ online: this.online.size, todayDau: this.seenToday.size, totalUniqueVisitors: this.total });
   }
 }
