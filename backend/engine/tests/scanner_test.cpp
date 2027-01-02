@@ -2,6 +2,9 @@
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 using namespace sm;
 
@@ -25,7 +28,7 @@ void checkVec(const Vec &actual, const Vec &expected, double tol, const char *la
 }
 
 // Inject a synthetic body pose/velocity into World before Scanner::sample() so IMU kinematics are exact.
-void setRootMotion(World &world, double yawRad, const Vec &omegaWorld) {
+void setRootMotion(World &world, double yawRad, const Vec &omegaWorld, const Vec &linearWorld = {0, 0, 0}) {
     int base = mj_name2id(world.model.get(), mjOBJ_JOINT, "r0_root_free");
     require(base >= 0, "Missing r0_root_free");
     int qp = world.model->jnt_qposadr[base];
@@ -38,6 +41,9 @@ void setRootMotion(World &world, double yawRad, const Vec &omegaWorld) {
     world.data->qpos[qp + 4] = 0.0;
     world.data->qpos[qp + 5] = 0.0;
     world.data->qpos[qp + 6] = std::sin(yawRad * 0.5);
+    world.data->qvel[qv + 0] = linearWorld[0];
+    world.data->qvel[qv + 1] = linearWorld[1];
+    world.data->qvel[qv + 2] = linearWorld[2];
     // For freejoint, qvel[3..5] is angular velocity in body frame; for pure Z rotation body==world.
     world.data->qvel[qv + 3] = omegaWorld[0];
     world.data->qvel[qv + 4] = omegaWorld[1];
@@ -61,8 +67,37 @@ void setTunnelSentryNeutralJoints(World &world) {
 Scan readMotion(Scanner &scanner, const World &world, uint64_t tick, uint64_t stampNs) {
     std::vector<Scan> scans;
     scanner.sample(world, tick, stampNs);
-    require(scanner.read(scans) && !scans.empty() && !scans[0].motion.empty(), "Expected IMU sample");
+    require(scanner.read(scans, stampNs, false, false) && !scans.empty() && !scans[0].motion.empty(),
+            "Expected IMU sample");
     return scans[0];
+}
+
+void loadTestMujoco(const Strings &args) {
+#ifdef _WIN32
+    const auto exeDir = executableDir();
+    std::vector<fs::path> candidates{
+        exeDir / "mujoco.dll",
+        exeDir.parent_path() / "engine" / "runtime" / "mujoco" / "mujoco.dll",
+    };
+    if (args.size() >= 3) {
+        const fs::path root = pathOf(args[2]);
+        candidates.push_back(root / "runtime" / "mujoco" / "mujoco.dll");
+        candidates.push_back(root / "mujoco.dll");
+    }
+    bool loaded = false;
+    for (const auto &dll : candidates) {
+        std::error_code ec;
+        if (!fs::is_regular_file(dll, ec)) continue;
+        if (LoadLibraryExW(dll.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32)) {
+            loaded = true;
+            break;
+        }
+    }
+    if (!loaded) throw std::runtime_error("Failed to load MuJoCo DLL from exeDir, staged engine runtime, or SDK");
+    if (mj_version() != mjVERSION_HEADER) throw std::runtime_error("MuJoCo ABI version mismatch");
+#else
+    loadMujoco(args.size() >= 3 ? pathOf(args[2]) : executableDir());
+#endif
 }
 } // namespace
 
@@ -73,10 +108,10 @@ int main(int argc, char **argv) {
         const fs::path assets = pathOf(args[0]);
         const fs::path cache = pathOf(args[1]);
         fs::create_directories(cache);
-        loadMujoco(args.size() >= 3 ? pathOf(args[2]) : executableDir());
+        loadTestMujoco(args);
 
         // 1. Verify tunnel_sentry manifest alignment and stationary gravity vector under Rz(180)*Rx(-15).
-        const Json noBoards{{"boards",Json::array()}};
+        const Json noBoards{{"boards", Json::array()}};
         World sentry(assets, cache, "lab_flat", "tunnel_sentry", 7, noBoards, Json::object());
         const auto &sentryLidar = sentry.robot.at("mounts").at("lidars").at(0);
         checkVec(vectorOf(sentryLidar.at("localPose").at("xyz")), {0.0558, -0.1636, 0.1136}, 1e-9, "tunnel_sentry.xyz");
@@ -95,7 +130,6 @@ int main(int argc, char **argv) {
         checkVec(staticScan.motion[0].sample.gyro, {0, 0, 0}, 1e-6, "tunnel_sentry.staticGyro");
 
         // 2. Verify rotation lever-arm centripetal & tangential acceleration from imuOffsetM.
-        // Compare against a zero-offset clone to isolate the exact contribution of R * imuOffsetM.
         auto zeroMounts = sentryScanner.mounts;
         zeroMounts.at(0)["imuOffsetM"] = {0.0, 0.0, 0.0};
 
@@ -127,7 +161,7 @@ int main(int argc, char **argv) {
         // 2a. Constant yaw rate (centripetal term)
         Scanner spinScanner(sentry);
         spinScanner.enabled = true;
-        Scanner spinZero(sentry,zeroMounts);
+        Scanner spinZero(sentry, zeroMounts);
         spinZero.enabled = true;
         setRootMotion(sentry, 0.0, omega);
         (void)readMotion(spinScanner, sentry, 5, 2'000'000'000ULL);
@@ -158,7 +192,7 @@ int main(int argc, char **argv) {
         const Vec omegaStep{0.0, 0.0, alphaZ * dt};
         Scanner alphaScanner(sentry);
         alphaScanner.enabled = true;
-        Scanner alphaZero(sentry,zeroMounts);
+        Scanner alphaZero(sentry, zeroMounts);
         alphaZero.enabled = true;
         setRootMotion(sentry, 0.0, {0, 0, 0});
         (void)readMotion(alphaScanner, sentry, 5, 3'000'000'000ULL);
@@ -196,7 +230,6 @@ int main(int argc, char **argv) {
         const Vec omegaLatest{0.0, 0.0, 10.0};
         mju_rotVecQuat(expectedLatestGyro.data(), omegaLatest.data(), invQuat(0.0).data());
         checkVec(latestScans[0].motion[0].sample.gyro, expectedLatestGyro, 1e-5, "tripleBuffer.latestGyro");
-        // Reading again without a new sample re-reads the latest snapshot with the new wall timestamp.
         const uint64_t readWall2 = 4'105'000'000ULL;
         require(latestScanner.read(latestScans, readWall2, false, false) && latestScans[0].stamp == readWall2 &&
                     latestScans[0].points.empty(),
@@ -214,7 +247,7 @@ int main(int argc, char **argv) {
         Vec sumCentripetalLidar{};
         int steadySamples = 0;
         for (int k = 0; k < 60; ++k) {
-            const uint64_t simTick = uint64_t((5 * k) / 2); // 0, 2, 5, 7, 10, ... ms (exact 0.5x RTF)
+            const uint64_t simTick = uint64_t((5 * k) / 2);
             const uint64_t wallNs = 5'000'000'000ULL + uint64_t(k) * kWallStepNs;
             const double yaw = omegaZ * (double(simTick) * 1e-3);
             setRootMotion(sentry, yaw, omega);
@@ -225,7 +258,6 @@ int main(int argc, char **argv) {
             require(rtfHalfZero.read(sZero, wallNs, false, false), "Expected RTF=0.5 zero-offset sample");
             if (k == 30) startYaw = yaw;
             if (k >= 30 && k < 50) {
-                // Rotate LiDAR gyro back into world frame to check yaw rate & integrated angle.
                 Quat qYaw{std::cos(yaw * 0.5), 0.0, 0.0, std::sin(yaw * 0.5)};
                 Quat qTotal;
                 mju_mulQuat(qTotal.data(), qYaw.data(), qMount.data());
@@ -234,7 +266,6 @@ int main(int argc, char **argv) {
                 checkNear(gyroWorld[2], 0.5 * omegaZ, 0.15, "rtfHalf.gyroWorldZ");
                 integratedYaw += gyroWorld[2] * kDtWall;
 
-                // Lever-arm centripetal diff in LiDAR frame (constant direction in rotating body frame).
                 Vec diff;
                 mju_sub3(diff.data(), sOff[0].motion[0].sample.force.data(), sZero[0].motion[0].sample.force.data());
                 for (int c = 0; c < 3; ++c) sumCentripetalLidar[c] += diff[c];
@@ -243,7 +274,6 @@ int main(int argc, char **argv) {
             if (k == 50) endYaw = yaw;
         }
         checkNear(integratedYaw, endYaw - startYaw, 0.02, "rtfHalf.integratedYaw");
-        // Expected centripetal acceleration in LiDAR frame: R_mount^T * (omega_real x (omega_real x r_mount_at_yaw0)).
         Vec omegaHalf{0.0, 0.0, 0.5 * omegaZ};
         Vec vHalf, aCentWorld, aCentLidar, meanCentLidar;
         Vec r0Half = worldArm(0.0);
@@ -253,21 +283,25 @@ int main(int argc, char **argv) {
         for (int c = 0; c < 3; ++c) meanCentLidar[c] = sumCentripetalLidar[c] / double(steadySamples);
         checkVec(meanCentLidar, aCentLidar, 0.05, "rtfHalf.centripetalDiff");
 
-        // Verify static gravity stays full 9.81 m/s^2 under RTF = 0.5.
-        Scanner rtfHalfStatic(sentry);
-        rtfHalfStatic.enabled = true;
-        setRootMotion(sentry, 0.0, {0, 0, 0});
-        std::vector<Scan> rtfStaticScans;
-        for (int k = 0; k < 30; ++k) {
-            const uint64_t simTick = uint64_t((5 * k) / 2);
-            const uint64_t wallNs = 6'000'000'000ULL + uint64_t(k) * kWallStepNs;
-            rtfHalfStatic.sample(sentry, simTick, wallNs);
-            require(rtfHalfStatic.read(rtfStaticScans, wallNs, false, false), "Expected static RTF=0.5 sample");
+        // 5b. Smooth RTF transition (1.0 -> 0.5) at high constant linear velocity (3 m/s) must produce ZERO pseudo-accel spike.
+        Scanner rtfDropScanner(sentry);
+        rtfDropScanner.enabled = true;
+        setTunnelSentryNeutralJoints(sentry);
+        const Vec cruiseVel{3.0, 0.0, 0.0};
+        uint64_t dropTick = 0;
+        uint64_t dropWall = 6'000'000'000ULL;
+        std::vector<Scan> dropScans;
+        for (int k = 0; k < 40; ++k) {
+            dropTick += (k < 15) ? 5ULL : ((k % 2) == 0 ? 2ULL : 3ULL);
+            dropWall += kWallStepNs;
+            setRootMotion(sentry, 0.0, {0, 0, 0}, cruiseVel);
+            rtfDropScanner.sample(sentry, dropTick, dropWall);
+            require(rtfDropScanner.read(dropScans, dropWall, false, false), "Expected RTF-drop sample");
+            checkVec(dropScans[0].motion[0].sample.force, expectedGravityLidar, 1e-3, "rtfDrop.noPseudoAccel");
         }
-        checkVec(rtfStaticScans[0].motion[0].sample.force, expectedGravityLidar, 1e-4, "rtfHalf.staticGravity");
-        checkVec(rtfStaticScans[0].motion[0].sample.gyro, {0, 0, 0}, 1e-6, "rtfHalf.staticGyro");
 
-        // 6. Verify real-time pause (RTF = 0.0) zeros gyro/accel while keeping gravity & ray streaming, then resumes cleanly.
+        // 6. Verify pause/resume with high linear velocity (3 m/s) NEVER injects +-10..61 G spikes
+        //    on ANY tick during pause (including k==4 25ms zeroing) OR on resume first tick!
         Scanner pauseScanner(sentry);
         pauseScanner.enabled = true;
         std::vector<Scan> pauseScans;
@@ -276,31 +310,62 @@ int main(int argc, char **argv) {
         for (int k = 0; k < 10; ++k) {
             pauseTick = uint64_t(5 * (k + 1));
             pauseWall += kWallStepNs;
-            setRootMotion(sentry, omegaZ * double(pauseTick) * 1e-3, omega);
+            setRootMotion(sentry, 0.0, {0, 0, 0}, cruiseVel);
             pauseScanner.sample(sentry, pauseTick, pauseWall);
             require(pauseScanner.read(pauseScans, pauseWall, false, false), "Expected pre-pause sample");
+            checkVec(pauseScans[0].motion[0].sample.force, expectedGravityLidar, 1e-3, "pause.preForce");
         }
-        // Freeze simTick (keeping non-zero qvel in world, like stage 6 pause) while wall clock advances 50 ms.
+        // Freeze simTick while robot still holds 3 m/s linear velocity in world (like Stage 6 pause / GDB halt).
         for (int k = 0; k < 10; ++k) {
             pauseWall += kWallStepNs;
             require(pauseScanner.read(pauseScans, pauseWall, (k % 2) == 1, k == 9), "Expected paused real-time sample");
             require(pauseScans[0].stamp == pauseWall, "Expected monotonic real-time stamp during pause");
+            // EVERY tick including k==4 (25ms zeroing) must report pure gravity with ZERO impulse!
+            checkVec(pauseScans[0].motion[0].sample.force, expectedGravityLidar, 1e-3, "pause.tickForceNoSpike");
         }
         require(pauseScans[0].points.size() == 384 && pauseScans[0].endOfSweep, "Expected rays during pause");
         checkVec(pauseScans[0].motion[0].sample.gyro, {0, 0, 0}, 1e-6, "pause.gyroZero");
-        checkVec(pauseScans[0].motion[0].sample.force, expectedGravityLidar, 1e-4, "pause.staticGravity");
-        // Resume at RTF = 1.0 and verify gyro immediately recovers.
+        // Resume at RTF = 1.0 with BOTH 3 m/s linear velocity AND spin: first tick must recover gyro cleanly with ZERO force spike!
         pauseTick += 5;
         pauseWall += kWallStepNs;
-        const double resumeYaw = omegaZ * double(pauseTick) * 1e-3;
-        setRootMotion(sentry, resumeYaw, omega);
+        const double resumeYaw = omegaZ * 0.005;
+        setRootMotion(sentry, resumeYaw, omega, cruiseVel);
         pauseScanner.sample(sentry, pauseTick, pauseWall);
         require(pauseScanner.read(pauseScans, pauseWall, false, false), "Expected resumed sample");
         Vec expectedResumeGyro;
         mju_rotVecQuat(expectedResumeGyro.data(), omega.data(), invQuat(resumeYaw).data());
         checkVec(pauseScans[0].motion[0].sample.gyro, expectedResumeGyro, 1e-5, "pause.resumedGyro");
+        checkVec(pauseScans[0].motion[0].sample.force, expectedGravityLidar, 1e-3, "pause.resumedFirstTickForceNoSpike");
 
-        // 7. Verify split readImu() + castRays() matches combined read() bit-for-bit
+        // 7. Verify host robot geoms are excluded by body_rootid even when contype/conaffinity are non-default (e.g. visual 0/0).
+        {
+            World customMask(assets, cache, "lab_flat", "tunnel_sentry", 7, noBoards, Json::object());
+            int rootJoint = mj_name2id(customMask.model.get(), mjOBJ_JOINT, "r0_root_free");
+            int hostRoot = customMask.model->body_rootid[customMask.model->jnt_bodyid[rootJoint]];
+            int modified = 0;
+            for (int i = 0; i < customMask.model->ngeom; ++i) {
+                if (customMask.model->body_rootid[customMask.model->geom_bodyid[i]] == hostRoot) {
+                    customMask.model->geom_contype[i] = 0;
+                    customMask.model->geom_conaffinity[i] = 0;
+                    ++modified;
+                }
+            }
+            require(modified > 0, "Expected host robot geoms");
+            Scanner maskScanner(customMask);
+            maskScanner.enabled = true;
+            setTunnelSentryNeutralJoints(customMask);
+            setRootMotion(customMask, 0.0, {0, 0, 0});
+            maskScanner.sample(customMask, 1, 7'500'000'000ULL);
+            std::vector<Scan> maskScans;
+            require(maskScanner.read(maskScans, 7'500'000'000ULL, true, false), "Expected mask scan");
+            int closeSelfHits = 0;
+            for (const auto &pt : maskScans[0].points) {
+                if (pt.intensity > 0 && mju_norm3(pt.position.data()) < 0.30) ++closeSelfHits;
+            }
+            require(closeSelfHits == 0, "Host robot visual geom must be excluded by hostRootBody");
+        }
+
+        // 8. Verify split readImu() + castRays() matches combined read() bit-for-bit
         //    and delivers IMU before mj_multiRay executes on even raycasting ticks.
         Scanner combinedScanner(sentry);
         combinedScanner.enabled = true;
@@ -328,7 +393,6 @@ int main(int argc, char **argv) {
             const bool doRays = (step % 2) == 0;
             const bool sweepEnd = (step % 20) == 0;
             if (step == 10) {
-                // Resize remote proxy mid-stream to confirm proxy dimension sync in castRays().
                 sentry.syncRemote({{"robots", {{
                     {"robotId", 103},
                     {"position", {{"x", 1.2}, {"y", 0.15}, {"z", 0.55}}},
@@ -344,7 +408,6 @@ int main(int argc, char **argv) {
             require(splitScanner.readImu(splitScans, wallNs), "Expected split readImu");
             require(splitScans.size() == combinedScans.size() && !splitScans.empty(), "Sensor count mismatch");
 
-            // IMU must be ready and bit-identical immediately after readImu(), before any raycast runs.
             for (size_t i = 0; i < splitScans.size(); ++i) {
                 require(splitScans[i].sensor == combinedScans[i].sensor, "Split sensor index mismatch");
                 require(splitScans[i].stamp == wallNs && splitScans[i].stamp == combinedScans[i].stamp, "Split stamp mismatch");

@@ -159,6 +159,29 @@ void runLinux() {
         check(err.find("USB/IP 助手已退出：Error: 分发版不存在") != string::npos,"utf16le bom cjk decoded cleanly");
     }
 
+    // 11. Hung helper process is terminated promptly on teardown without blocking 6 seconds.
+    {
+        Session helper(state,[&] { return Strings{self,"--hang-on-shutdown"}; });
+        helper.loopback(lidarPair,true);
+        const auto t0 = Clock::now();
+        helper.shutdown();
+        const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - t0).count();
+        check(elapsed < 4000,"hung helper terminated promptly without 6s stall");
+    }
+
+    // 12. Dead idle helper is detected via exited() before request()/loopback() write to a broken pipe.
+    {
+        int starts = 0;
+        Session helper(state,[&] { ++starts; return Strings{self,"--exit-after-one"}; });
+        helper.loopback(lidarPair,true);
+        std::this_thread::sleep_for(std::chrono::milliseconds(80));
+        auto delErr = expectThrow([&] { helper.loopback(lidarPair,false); },"dead helper detected on del");
+        check(delErr.find("请重新开启外设以授权") != string::npos,"dead helper resets process cleanly");
+        helper.loopback(lidarPair,true);
+        check(starts == 2,"fresh helper starts cleanly after exited() reset");
+        helper.shutdown();
+    }
+
     fs::remove_all(dir.parent_path());
 }
 
@@ -287,15 +310,28 @@ int main([[maybe_unused]] int argc, [[maybe_unused]] char **argv) {
             std::cerr.flush();
             return 127;
         }
+        if (argc >= 2 && std::string_view(argv[1]) == "--hang-on-shutdown") {
+            std::cout << R"({"ok":true,"started":true})" << std::endl;
+            std::string line;
+            if (std::getline(std::cin, line)) std::cout << R"({"ok":true})" << std::endl;
+            std::this_thread::sleep_for(std::chrono::seconds(10));
+            return 0;
+        }
+        if (argc >= 2 && std::string_view(argv[1]) == "--exit-after-one") {
+            std::cout << R"({"ok":true,"started":true})" << std::endl;
+            std::string line;
+            if (std::getline(std::cin, line)) std::cout << R"({"ok":true})" << std::endl;
+            return 0;
+        }
         if (argc >= 3 && std::string_view(argv[1]) == "--delayed-stderr") {
             ::close(STDOUT_FILENO);
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
             std::cerr << argv[2] << std::endl;
             return 127;
         }
-        if (argc == 7 && std::string_view(argv[1]) == "--fake") {
+        if ((argc == 5 || argc == 7) && std::string_view(argv[1]) == "--fake") {
             sm::usbip::session_tests::FakeGuest guest;
-            return sm::usbip::serveSession(guest,argv[4],argv[6]);
+            return sm::usbip::serveSession(guest,argv[4],argc == 7 ? argv[6] : "");
         }
         sm::usbip::session_tests::runLinux();
         sm::usbip::session_tests::runWslElevationTests();

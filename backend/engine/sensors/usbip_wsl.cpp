@@ -1,4 +1,4 @@
-#include "usbip_wsl.hpp"
+#include "usbip.hpp"
 #include "usbip_wsl_scripts.hpp"
 #include "core/system.hpp"
 #include <sstream>
@@ -137,33 +137,11 @@ if test -e "$1/detach"; then printf '%s\n' "$2" > "$1/detach"; else exec usbip d
     void link(const string &path, const string &target) override {
         validateLink(path);
         require(validTarget(target),"USB/IP 软链目标无效");
-        sh(R"SH(
-set -eu
-PATH=/usr/sbin:/usr/bin:/sbin:/bin
-if test -L "$1"; then
-    old=$(readlink "$1")
-    test "$old" != "$2" || exit 0
-    case "$old" in /dev/video*) id=${old#/dev/video};; /dev/ttyACM*) id=${old#/dev/ttyACM};; *) exit 1;; esac
-    case "$id" in ''|*[!0-9]*) exit 1;; esac
-    test ! -e "$1"
-    rm -- "$1"
-fi
-ln -sT -- "$2" "$1"
-)SH",{path,target});
+        sh(script::linkNode,{path,target});
     }
     bool unlink(const string &path, const string &target) override {
         validateLink(path);
-        return sh(R"SH(
-set -eu
-PATH=/usr/sbin:/usr/bin:/sbin:/bin
-test -L "$1" || exit 0
-actual=$(readlink "$1")
-test -z "$2" || test "$2" = "$actual" || exit 0
-case "$actual" in /dev/video*) id=${actual#/dev/video};; /dev/ttyACM*) id=${actual#/dev/ttyACM};; *) exit 0;; esac
-case "$id" in ''|*[!0-9]*) exit 0;; esac
-rm -- "$1"
-echo removed
-)SH",{path,target}) == "removed";
+        return sh(script::unlinkNode,{path,target}) == "removed";
     }
 };
 }

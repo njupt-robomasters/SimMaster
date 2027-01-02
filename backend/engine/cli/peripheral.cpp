@@ -79,6 +79,66 @@ Strings missingPackages(Report &report) {
     return missing;
 }
 
+constexpr auto probeElevationScript = R"sh(PATH=/usr/sbin:/usr/bin:/sbin:/bin
+if [ "$(id -u)" = 0 ]; then echo root; exit 0; fi
+if grep -qi microsoft /proc/version 2>/dev/null && [ -n "${WSL_INTEROP:-}" ] && [ -S "${WSL_INTEROP}" ] && [ -n "${WSL_DISTRO_NAME:-}" ]; then
+  if command -v wsl.exe >/dev/null 2>&1 || [ -x /mnt/c/Windows/System32/wsl.exe ] || [ -x "/mnt/c/Program Files/WSL/wsl.exe" ]; then
+    echo wsl-interop; exit 0
+  fi
+fi
+if grep -q '^NoNewPrivs:[[:space:]]*1$' /proc/self/status 2>/dev/null; then
+  echo blocked:no-new-privs; exit 0
+fi
+if command -v sudo >/dev/null 2>&1 && sudo -n true >/dev/null 2>&1; then
+  echo sudo-nopasswd; exit 0
+fi
+if [ -x /usr/bin/pkexec ] && [ -u /usr/bin/pkexec ] && { [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; }; then
+  uid=$(id -u)
+  for p in /proc/[0-9]*; do
+    [ "$(stat -c %u "$p" 2>/dev/null || echo -1)" = "$uid" ] || continue
+    cmd=$(tr '\0' ' ' < "$p/cmdline" 2>/dev/null || cat "$p/comm" 2>/dev/null || true)
+    case "$cmd" in
+      *polkitd*) ;;
+      *polkit*|*policykit*|*gnome-shell*|*cinnamon*|*soteria*) echo pkexec; exit 0 ;;
+    esac
+  done
+  echo missing:polkit-agent; exit 0
+fi
+echo missing:elevation
+)sh";
+
+constexpr auto probeUsbIpScript = R"sh(PATH=/usr/sbin:/usr/bin:/sbin:/bin
+for t do command -v "$t" >/dev/null 2>&1 || echo "$t"; done
+[ -d /sys/devices/platform/vhci_hcd.0 ] || [ -d /sys/module/vhci_hcd ] || modprobe -n vhci-hcd >/dev/null 2>&1 || modprobe -n vhci_hcd >/dev/null 2>&1 || echo vhci_hcd
+for m in cdc_acm uvcvideo; do
+  [ -d "/sys/module/$m" ] || modprobe -n "$m" >/dev/null 2>&1 || echo "$m"
+done
+(command -v usbip >/dev/null 2>&1 && usbip version >/dev/null 2>&1) || echo usbip
+)sh";
+
+bool checkElevation(Report &report, bool required) {
+    const Strings command{"/bin/sh", "-c", probeElevationScript, "doctor"};
+    if (report.request.preview) {
+        report.show(command);
+        return true;
+    }
+    auto result = report.probe(command);
+    const string status = result ? trim(result.text) : "missing:elevation";
+    const bool ready = status == "root" || status == "wsl-interop" || status == "sudo-nopasswd" || status == "pkexec";
+    report.details["elevation"] = {{"ready", ready}, {"method", status}};
+    if (ready) {
+        report.note("Linux 提权通道已就绪（" + status + "）");
+        return true;
+    }
+    string reason = "未检测到 WSL interop、免密 sudo 或运行中的 Polkit 授权代理";
+    if (status == "blocked:no-new-privs") reason = "进程处于 NoNewPrivs 受限沙箱，无法提权";
+    else if (status == "missing:polkit-agent") reason = "未检测到运行中的 Polkit 图形授权代理且无免密 sudo";
+    const string guidance = "提权通道未就绪：" + reason + "，请启动 polkit 代理（如 lxpolkit）或配置免密 sudo";
+    if (required) throw std::runtime_error(guidance);
+    report.note(guidance);
+    return false;
+}
+
 void linuxEnvironment(Report &report) {
     const bool install = report.request.scope == "install-deps";
     const bool preview = report.request.preview;
@@ -141,18 +201,35 @@ void linuxEnvironment(Report &report) {
     }
     checkMvs(report);
     if (install && report.details.value("mvs",false)) fixMvs(report);
+    if (!install && report.request.distro.empty()) {
+        auto usbip = report.probe({"/bin/sh", "-c", probeUsbIpScript, "doctor"});
+        if (usbip) {
+            Strings usbipMissing;
+            for (auto &line : split(trim(usbip.text), '\n')) {
+                auto item = trim(line);
+                if (!item.empty()) usbipMissing.push_back(std::move(item));
+            }
+            report.details["usbipMissing"] = usbipMissing;
+            report.details["vhciReady"] = std::find(usbipMissing.begin(), usbipMissing.end(), "vhci_hcd") == usbipMissing.end();
+            report.details["usbipCliReady"] = std::find(usbipMissing.begin(), usbipMissing.end(), "usbip") == usbipMissing.end();
+            if (usbipMissing.empty()) report.note("USB/IP 内核模块与工具链已就绪");
+            else report.note("缺少 USB/IP 内核模块或内核匹配的 usbip：" + shellWords(usbipMissing));
+        }
+        checkElevation(report, false);
+    }
     if (!install && (!missing.empty() || !missingGroups.empty()))
         report.note("可运行 SimMaster.Engine doctor install-deps 安装缺失的调试包并配置用户组。");
 }
 
 void wslTools(Report &report) {
-    const Strings command{"/bin/sh","-c",
-        "PATH=/usr/sbin:/usr/bin:/sbin:/bin; for t do command -v \"$t\" >/dev/null || echo \"$t\"; done; "
-        "for m in vhci_hcd cdc_acm uvcvideo; do [ -d \"/sys/module/$m\" ] || "
-        "modprobe -n \"$m\" >/dev/null 2>&1 || echo \"$m\"; done",
-        "doctor","systemd-socket-activate","sh","timeout","od","awk"};
-    auto out = report.run({"uname","-r"});
-    if (report.request.preview) { report.show(command); return; }
+    const Strings command{"/bin/sh", "-c", probeUsbIpScript,
+        "doctor", "systemd-socket-activate", "sh", "timeout", "od", "awk"};
+    auto out = report.run({"uname", "-r"});
+    if (report.request.preview) {
+        report.show(command);
+        if (report.request.distro.empty()) checkElevation(report, true);
+        return;
+    }
     auto release = lower(out.text);
     // Windows already selected a v2 distribution. Its custom kernel may omit the usual suffix.
     if (report.request.distro.empty() && release.find("microsoft-standard") == string::npos &&
@@ -160,11 +237,21 @@ void wslTools(Report &report) {
         throw std::runtime_error("当前系统未识别为 WSL2");
     auto tools = report.probe(command);
     if (!tools) throw std::runtime_error("无法检查 WSL2 挂载工具");
-    if (!trim(tools.text).empty()) {
-        report.details["missing"] = split(trim(tools.text),'\n');
-        throw std::runtime_error("WSL2 缺少挂载工具或内核模块 " + trim(tools.text));
+    Strings missing;
+    for (auto &line : split(trim(tools.text), '\n')) {
+        auto item = trim(line);
+        if (!item.empty()) missing.push_back(std::move(item));
     }
-    report.note("WSL2 挂载工具与相机、串口内核模块已就绪");
+    report.details["missing"] = missing;
+    report.details["usbipCliReady"] = std::find(missing.begin(), missing.end(), "usbip") == missing.end();
+    if (!missing.empty()) {
+        string hint = "WSL2 缺少挂载工具、内核模块或内核匹配的 usbip：" + shellWords(missing);
+        if (std::find(missing.begin(), missing.end(), "usbip") != missing.end())
+            hint += "（请安装与当前内核匹配的 linux-tools / usbip）";
+        throw std::runtime_error(hint);
+    }
+    if (report.request.distro.empty()) checkElevation(report, true);
+    report.note("WSL2 挂载工具、内核模块与提权环境已就绪");
 }
 } // namespace
 

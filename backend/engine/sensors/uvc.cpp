@@ -17,11 +17,14 @@ class Uvc final : public Device {
     int fid = 0;
     Clock::time_point lastRead{};
     bool isImageEndpoint(int ep) const override { return ep == 0x81; }
+    bool pollFast() const override { return camera.usesSharedMemory(); }
+    void setWakeup(std::function<void()> callback) override { camera.setWakeup(std::move(callback)); }
     void clear(uint8_t ep) override {
         if (ep != 0x81) return;
         left = 0;
         pixels = {};
         image.release();
+        markImageAbort();
     }
     void reset() override {
         clear(0x81);
@@ -173,6 +176,7 @@ public:
         body.insert(body.end(),{7,5,129,2,0,4,0, 6,48,15,0,0,0});
         configure(2,body);
     }
+    ~Uvc() override { camera.setWakeup({}); }
 };
 }
 DevicePtr makeUvc(const UsbId &id, CameraStream &camera) { return std::make_shared<Uvc>(id,camera); }

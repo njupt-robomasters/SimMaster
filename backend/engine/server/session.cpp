@@ -194,7 +194,7 @@ void Session::hello(Peer &peer, const Json &p, const Json &id, string_view secre
     Json capabilities = {{"localEngineConnected", true}, {"isElectronShell", peer.kind == "electron"},
         {"availableMcuBackends", qemu ? Strings{"qemu"} : Strings{}},
         {"canUseOpenOcd", qemu && fs::exists(opts.root / "openocd_proxy" / "bin" / exe("openocd"))},
-        {"canBridgeWslSensors", string_view(osName) != "macos"}, {"canUseNativeRender", native},
+        {"canBridgeWslSensors", Sensors::canBridgeSensors(opts)}, {"canUseNativeRender", native},
         {"availableRenderBackends", renderers}, {"allowDirectControlInRoom", true}, {"hasWebGpu", true}, {"isSecureContext", true}};
     auto state = snapshot();
     Json welcome = {{"hostMode", opts.embedded ? "desktop-embedded" : "standalone"}, {"engineVersion", ENGINE_VERSION},

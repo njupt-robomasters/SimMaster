@@ -19,10 +19,19 @@ class Import {
     std::list<Request> pending, pool;
     std::deque<std::pair<int,int>> unlinks;
     size_t queued = 0, bytes = 0;
+    uint64_t lastImageEpoch = 0;
+    bool notified = false;
     bool stopping = false;
     Log &log;
     std::thread writer;
 
+    void notify() {
+        {
+            std::lock_guard lock(gate);
+            notified = true;
+        }
+        changed.notify_one();
+    }
     void recycle(std::list<Request>::iterator it) {
         queued -= it->length;
         if (it->data.capacity() > 65536) Bytes{}.swap(it->data);
@@ -43,12 +52,21 @@ class Import {
                     unlinks.pop_front();
                     auto it = std::find_if(pending.begin(),pending.end(),[&](auto &r){ return r.sequence == target; });
                     bool found = it != pending.end();
-                    if (found) recycle(it);
+                    if (found) {
+                        if (device.isImageEndpoint(it->ep)) bytes = 0;
+                        recycle(it);
+                    }
                     lock.unlock();
                     reply(4,seq,found ? -104 : 0,0);
                     lock.lock();
                     continue;
                 }
+                const uint64_t epoch = device.imageEpoch();
+                if (epoch != lastImageEpoch) {
+                    bytes = 0;
+                    lastImageEpoch = epoch;
+                }
+                notified = false;
                 std::array<bool,256> blocked{};
                 bool done = false;
                 for (auto it = pending.begin(); it != pending.end(); ++it) {
@@ -65,9 +83,13 @@ class Import {
                     recycle(it);
                     lock.unlock();
                     reply(3,seq,result.state == Transfer::Stall ? -32 : 0,n,input ? result.bytes.first(n) : View{});
-                    if (device.isImageEndpoint(ep)) bytes += n;
+                    if (device.isImageEndpoint(ep)) {
+                        if (result.state == Transfer::Stall) bytes = 0;
+                        else bytes += n;
+                    }
                     if (result.complete) {
-                        timing.sent(device.bus == 1,result.sampleNs,bytes);
+                        if (device.bus == 1) timing.sentImage(result.sampleNs,bytes);
+                        else timing.sentSerial(device.serialChannelKey(ep),result.sampleNs,n);
                         bytes = 0;
                     }
                     done = true;
@@ -76,14 +98,17 @@ class Import {
                 }
                 if (done || stopping) continue;
                 device.idle(blocked[0x81]);
-                if (!unlinks.empty()) continue;
+                if (!unlinks.empty() || notified) continue;
                 bool waiting = device.bus == 1 ? blocked[0x81] || blocked[0x83] : false;
                 if (device.bus >= 2) for (int i=2; i<16; i+=2) waiting |= blocked[i] || blocked[128+i];
-                if (waiting) {
+                if (waiting && device.pollFast()) {
+                    // Active cross-process SHM camera stream has no OS event; short wait preserves frame pacing.
                     lock.unlock();
                     waitUntil(Clock::now()+450us);
                     lock.lock();
-                } else changed.wait_for(lock,100ms);
+                } else {
+                    changed.wait_for(lock,waiting ? 20ms : 100ms,[&]{ return stopping || notified || !unlinks.empty(); });
+                }
             }
         } catch (const std::exception &e) {
             log.write("USB",e.what(),true);
@@ -91,13 +116,17 @@ class Import {
         }
     }
 public:
-    Import(Socket &socket, Device &device, Timing &timing, Log &log) : socket(socket), device(device), timing(timing), log(log),
-        writer([this]{ process(); }) {}
+    Import(Socket &socket, Device &device, Timing &timing, Log &log)
+        : socket(socket), device(device), timing(timing), lastImageEpoch(device.imageEpoch()), log(log) {
+        device.setWakeup([this]{ notify(); });
+        writer = std::thread([this]{ process(); });
+    }
     ~Import() {
+        device.setWakeup({});
         { std::lock_guard lock(gate); stopping = true; }
         changed.notify_one();
         interrupt(socket);
-        writer.join();
+        if (writer.joinable()) writer.join();
     }
     void run() {
         std::list<Request> incoming;
@@ -130,6 +159,7 @@ public:
                 queued += length;
                 pending.splice(pending.end(),incoming);
             }
+            notified = true;
             changed.notify_one();
         }
     }

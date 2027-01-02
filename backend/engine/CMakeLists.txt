@@ -89,7 +89,8 @@ add_executable(SimMaster.Engine main.cpp core/log.cpp core/metrics.cpp
     mcu/wire.cpp mcu/qemu.cpp physics/model.cpp physics/world.cpp physics/scene.cpp
     mcu/drive.cpp mcu/hil.cpp mcu/debug.cpp
     sensors/camera.cpp sensors/device.cpp sensors/usb.cpp sensors/uvc.cpp
-    sensors/u3v.cpp sensors/genicam.cpp sensors/mount.cpp sensors/bridge.cpp sensors/bridge_settings.cpp
+    sensors/u3v.cpp sensors/genicam.cpp sensors/mount.cpp
+    sensors/sensor_config.cpp sensors/usb_manager.cpp sensors/lidar_manager.cpp sensors/bridge.cpp
     sensors/livox.cpp sensors/scanner.cpp sensors/scan_input.cpp sensors/lidar.cpp sensors/lidar_route.cpp
     server/http.cpp server/session.cpp server/render.cpp server/lan.cpp)
 set(version_header "${CMAKE_CURRENT_BINARY_DIR}/engine_version.hpp")
@@ -140,7 +141,7 @@ endif()
 
 if(BUILD_TESTING)
     enable_testing()
-    add_executable(lidar_imu_test sensors/scanner_test.cpp sensors/scanner.cpp
+    add_executable(lidar_imu_test tests/scanner_test.cpp sensors/scanner.cpp
         physics/model.cpp physics/world.cpp physics/scene.cpp)
     target_include_directories(lidar_imu_test PRIVATE "${MUJOCO_SDK}/include")
     target_link_libraries(lidar_imu_test PRIVATE robot_assets "${MUJOCO}")
@@ -148,9 +149,39 @@ if(BUILD_TESTING)
     if(WIN32)
         target_link_libraries(lidar_imu_test PRIVATE delayimp)
         target_link_options(lidar_imu_test PRIVATE /DELAYLOAD:mujoco.dll)
+        add_custom_command(TARGET lidar_imu_test POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                "${MUJOCO_SDK}/mujoco.dll"
+                "$<TARGET_FILE_DIR:lidar_imu_test>/mujoco.dll")
+    elseif(APPLE)
+        add_custom_command(TARGET lidar_imu_test POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                "${MUJOCO_SDK}/libmujoco.dylib"
+                "$<TARGET_FILE_DIR:lidar_imu_test>/libmujoco.dylib")
+        set_target_properties(lidar_imu_test PROPERTIES BUILD_WITH_INSTALL_RPATH YES
+            INSTALL_RPATH "@loader_path;@loader_path/../engine/runtime/mujoco;${CMAKE_INSTALL_PREFIX}/runtime/mujoco;${MUJOCO_SDK}")
     else()
-        set_target_properties(lidar_imu_test PROPERTIES BUILD_WITH_INSTALL_RPATH YES INSTALL_RPATH "${CMAKE_INSTALL_PREFIX}/runtime/mujoco")
+        add_custom_command(TARGET lidar_imu_test POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                "${MUJOCO_SDK}/libmujoco.so"
+                "$<TARGET_FILE_DIR:lidar_imu_test>/libmujoco.so.${sdk_version}")
+        set_target_properties(lidar_imu_test PROPERTIES BUILD_WITH_INSTALL_RPATH YES
+            INSTALL_RPATH "$ORIGIN;$ORIGIN/../engine/runtime/mujoco;${CMAKE_INSTALL_PREFIX}/runtime/mujoco;${MUJOCO_SDK}")
     endif()
+    add_test(NAME engine_lidar_imu COMMAND lidar_imu_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/../../assets"
+        "${CMAKE_CURRENT_BINARY_DIR}/lidar-imu-test-cache"
+        "${MUJOCO_SDK}")
+    add_executable(sensors_unit_test tests/sensors_unit.cpp core/log.cpp
+        sensors/camera.cpp sensors/device.cpp sensors/usb.cpp sensors/genicam.cpp
+        sensors/sensor_config.cpp sensors/usb_manager.cpp sensors/mount.cpp
+        sensors/uvc.cpp sensors/u3v.cpp sensors/scan_input.cpp sensors/livox.cpp
+        sensors/lidar_route.cpp mcu/wire.cpp)
+    target_include_directories(sensors_unit_test PRIVATE "${MUJOCO_SDK}/include" "${ENGINE_DEPS}/jpeg/src")
+    target_link_libraries(sensors_unit_test PRIVATE platform usbip http robot_assets xml miniz "${TURBOJPEG}")
+    target_precompile_headers(sensors_unit_test PRIVATE core/base.hpp core/socket.hpp)
+    add_test(NAME engine_sensors_unit COMMAND sensors_unit_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/sensors/genicam.xml")
     add_executable(usbip_test tests/usbip_test.cpp)
     target_link_libraries(usbip_test PRIVATE usbip)
     add_test(NAME engine_usbip COMMAND usbip_test)
@@ -199,7 +230,7 @@ if(BUILD_TESTING)
         "${MUJOCO_SDK}")
     add_custom_target(engine_tests ALL
         COMMAND "${CMAKE_CTEST_COMMAND}" --output-on-failure --no-tests=error -R "^engine_" -C "$<CONFIG>"
-        DEPENDS usbip_test usbip_session_test doctor_test mcu_devices_test engine_core_test
+        DEPENDS lidar_imu_test sensors_unit_test usbip_test usbip_session_test doctor_test mcu_devices_test engine_core_test
         WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
         VERBATIM USES_TERMINAL)
 endif()
