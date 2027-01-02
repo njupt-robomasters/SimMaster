@@ -314,6 +314,7 @@ async function renderAssets(srcDir, stageDir, catalog, config, calibrationOverri
   const textures = config.standaloneTextureWebp;
   const converted = new Set();
   const paths = new Set();
+  const displayMaps = new Map();
   const files = [];
   // Resolve generated texture names before patching external image references in GLBs.
   const order = (name) => name.endsWith('.glb') ? 2 : Number(name.endsWith('.webp'));
@@ -334,6 +335,9 @@ async function renderAssets(srcDir, stageDir, catalog, config, calibrationOverri
     } else if (ext === '.glb') {
       ({ bytes, compression } = await compressGlb(io, item, raw, config.glbCompression, converted, unchanged));
       const gltf = readGlbJson(bytes, relPath);
+      if (relPath.startsWith('environments/') && gltf.materials?.some(m => m.extras?.screen)) {
+        displayMaps.set(path.posix.dirname(relPath), new Set(gltf.images.map(img => img.uri)));
+      }
       for (const { uri } of [...(gltf.images ?? []), ...(gltf.buffers ?? [])]) {
         if (!uri || uri.startsWith('data:')) continue;
         const resolved = path.posix.join(path.posix.dirname(relPath), decodeURIComponent(uri));
@@ -368,6 +372,17 @@ async function renderAssets(srcDir, stageDir, catalog, config, calibrationOverri
       contentType: MIME_MAP[path.extname(filePath).toLowerCase()] ?? 'application/octet-stream',
       ...classifyFile(filePath, config), compression,
     });
+  }
+  // Partial CAD overlays may collapse several previously distinct display feeds into one.
+  // Only the generated screen-* namespace belongs to this binding table.
+  for (const [folder, names] of displayMaps) {
+    for (let i = files.length - 1; i >= 0; --i) {
+      const name = path.posix.basename(files[i].path);
+      if (path.posix.dirname(files[i].path) !== folder || !/^screen-[a-z0-9-]+[.]webp$/.test(name) || names.has(name)) continue;
+      await fs.unlink(path.join(stageDir, files[i].path));
+      paths.delete(files[i].path);
+      files.splice(i, 1);
+    }
   }
   validateCatalog({ arenas: catalog.arenas, venues: config.venues }, paths);
   files.sort((a, b) => a.path.localeCompare(b.path, 'en'));

@@ -105,7 +105,7 @@ it.each(['old', 'new'])('only the latest arena can present when %s compilation c
 
   const old = backend.prewarmSceneAsync({ onStage: oldProgress });
   await oldEntered.promise;
-  await backend.loadArena('replacement', 'default_studio');
+  await backend.loadArena('replacement', 'shenzhen_bay_sports_center_gymnasium');
   const next = backend.prewarmSceneAsync({ onStage: currentProgress });
   await nextEntered.promise;
   if (first === 'old') {
@@ -193,7 +193,7 @@ it('requires a new presentation receipt after changing the arena or drawing buff
   expect(submitted).toHaveBeenCalledOnce();
   const assembling = deferred();
   vi.spyOn(ArenaSceneManager.prototype, 'loadArena').mockReturnValueOnce(assembling.promise);
-  const loading = backend.loadArena('new', 'default_studio');
+  const loading = backend.loadArena('new', 'shenzhen_bay_sports_center_gymnasium');
   prior.resolve();
   await prior.promise;
   expect(backend.hasPresentedFrame()).toBe(false);
@@ -259,8 +259,8 @@ it('lets the latest load present even if an earlier decode is still pending', as
     .mockReturnValueOnce(first.promise)
     .mockReturnValueOnce(latest.promise);
   const quality = vi.spyOn(ArenaSceneManager.prototype, 'applyQuality');
-  const old = backend.loadArena('old', 'default_studio');
-  const replacement = backend.loadArena('latest', 'default_studio');
+  const old = backend.loadArena('old', 'shenzhen_bay_sports_center_gymnasium');
+  const replacement = backend.loadArena('latest', 'shenzhen_bay_sports_center_gymnasium');
   latest.resolve();
   await replacement;
   draw('latest');
@@ -292,7 +292,7 @@ it('keeps the cached 7v7 court and studio when 3v3 and lab compilation overlap',
   vi.mocked(pipelines[0].postProcessing.render).mockImplementation(() => {
     draws.push(mockRenderer.getRenderTarget());
   });
-  await backend.loadArena(home, 'default_studio');
+  await backend.loadArena(home, 'shenzhen_bay_sports_center_gymnasium');
   await backend.prewarmSceneAsync();
   draw(home);
   const court = mockScene.getObjectByName('HomeCourt');
@@ -303,7 +303,7 @@ it('keeps the cached 7v7 court and studio when 3v3 and lab compilation overlap',
   draws.length = 0;
 
   const suspend = async (arena: string) => {
-    await backend.loadArena(arena, 'default_studio');
+    await backend.loadArena(arena, 'shenzhen_bay_sports_center_gymnasium');
     const started = deferred(), linked = deferred();
     vi.mocked(mockRenderer.compileAsync).mockImplementationOnce(() => {
       started.resolve();

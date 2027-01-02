@@ -1,29 +1,32 @@
 """Procedural print and LED artwork with team-supplied RoboMaster marks. Coordinates within each design are in pixels."""
 
-from math import cos, radians, sin
-from pathlib import Path
-import shutil
-
 import numpy as np
 from PIL import Image, ImageDraw
+
+from .venue_flags import build_flags
+from .venue_layout import FINALS, FLOOR_LIGHT, LINTEL, SEASON, TEAMS
+from .venue_print import imprint
 
 
 ATLAS = 'tournament.webp'
 SEATS = 'seats.webp'
-SIZE = 2048
+WIDTH, HEIGHT = 2048, 1216
 # Pixel gutters keep high contrast edges out of adjacent mip footprints.
 TILES = {
-    'display': (8, 8, 1016, 616),
-    'medallion': (1032, 8, 2040, 1016),
-    'ribbon': (8, 640, 1016, 832),
-    'header': (8, 856, 1016, 1016),
-    'red': (8, 1032, 328, 2040),
-    'gold': (348, 1032, 668, 2040),
-    'blue': (688, 1032, 1008, 2040),
-    'warm': (1032, 1032, 2040, 1280),
-    'cool': (1032, 1296, 2040, 1544),
-    'fascia': (1032, 1560, 2040, 1744),
-    'monitor': (1032, 1760, 2040, 2040),
+    'header': (8, 8, 1016, 168),
+    'lintel': (8, 188, 2039, 348),
+    'floor-red': (8, 366, 238, 528),
+    'floor-blue': (254, 366, 512, 528),
+    'gate-red': (8, 544, 238, 712),
+    'gate-blue': (254, 544, 512, 712),
+    'wall': (8, 728, 512, 1196),
+    'spill': (528, 366, 1016, 692),
+    'window': (528, 708, 1016, 1032),
+    'judges': (528, 1048, 1016, 1196),
+    'warm': (1032, 366, 2040, 518),
+    'cool': (1032, 534, 2040, 686),
+    'fascia': (1032, 716, 2040, 900),
+    'monitor': (1032, 916, 2040, 1196),
 }
 IVORY = (253, 231, 176)
 BRASS = (222, 141, 55)
@@ -35,35 +38,7 @@ INK = (10, 12, 39)
 
 def tile_uv(tile):
     left, top, right, bottom = TILES[tile]
-    return ((left + 1) / SIZE, (top + 1) / SIZE, (right - 1) / SIZE, (bottom - 1) / SIZE)
-
-
-# Six-unit capitals, slanted in the direction of travel.
-STROKES = {
-    'S': ['605000033363665606'], 'I': ['3036'],
-    'A': ['060110506166', '0363'],
-    'F': ['060060', '0353'], 'N': ['06006660'],
-    'L': ['000666'], 'V': ['0004366460'], '2': ['0050616253030666'],
-    '0': ['105061655616050110'], '7': ['006026'],
-}
-
-
-def lettering(draw, word, x, y, scale, color):
-    x -= (len(word) * 9 - 3) * scale / 2
-    width = max(1, round(1.27 * scale))
-    for letter in word:
-        for stroke in STROKES[letter]:
-            points = [(x + (int(a) - .18 * int(b)) * scale, y + int(b) * scale)
-                      for a, b in zip(stroke[::2], stroke[1::2])]
-            draw.line(points, color, width=width, joint='curve')
-        x += 9 * scale
-
-
-def mark(panel, mask, x, y, width, color=IVORY):
-    height = round(width*mask.height/mask.width)
-    mask = mask.resize((width, height), Image.Resampling.LANCZOS)
-    position = (round(x-width/2), round(y-height/2))
-    panel.paste(Image.new('RGB', mask.size, color), position, mask)
+    return ((left + 1) / WIDTH, (top + 1) / HEIGHT, (right - 1) / WIDTH, (bottom - 1) / HEIGHT)
 
 
 def gradient(w, h, left, right):
@@ -72,81 +47,60 @@ def gradient(w, h, left, right):
     return Image.fromarray(np.uint8((1 - mix) * left + mix * right))
 
 
-def dial(draw, x, y, r):
-    for i in range(120):
-        a = radians(i * 3)
-        length = 18 if i % 5 == 0 else 6
-        draw.line([(x + cos(a)*s, y + sin(a)*s) for s in (r - length, r)], IVORY, 3)
-    for a in range(0, 360, 60):
-        for i, color in enumerate((BRASS, ICE, RED if a < 180 else BLUE)):
-            radius = r + 7 + i * 9
-            draw.arc((x-radius, y-radius, x+radius, y+radius), a+2+i*4, a+47+i*4, color, 4 if i < 2 else 8)
-
-
-def display(w, h, underside, marks):
-    v, u = np.mgrid[0:h, 0:w]
-    x, y = u - w/2, v - h/2
-    r = np.hypot(x, y) / h
-    a = np.arctan2(y, x)
-    # Offset light trails around the centre seal, with a quiet dark text field.
-    fire = np.exp(-((r - .41 - .034*np.sin(a*3)) / .093)**2)
-    streaks = np.maximum(0, np.cos(65*r - 3*a))**9
-    mask = (fire * (.48 + .48 * streaks) + .18*np.exp(-(r/.3)**2))[..., None]
-    t = (.5 + .48*np.cos(a+.4))[..., None]
-    pixels = INK + mask * (t * BLUE + (1-t) * RED)
-    panel = Image.fromarray(np.uint8(np.clip(pixels, 0, 255)))
-    draw = ImageDraw.Draw(panel)
-    cx, cy = w//2, h//2
-    if underside:
-        dial(draw, cx, cy, 435)
-        mark(panel, marks['stacked'], cx, cy-32, 628)
-        lettering(draw, '2027', cx, cy+265, 6, ICE)
+def illumination(w, h, name):
+    y, x = np.mgrid[:h, :w].astype('f')
+    x = 2*x/(w-1)-1
+    y /= h-1
+    if name == 'wall':
+        # Diffusion panel with a hot cove overhead and a soft scallop between fixtures.
+        lobe = np.cos(3.5*np.pi*x)**2 * np.exp(-4*y)
+        light = .4+.45*(1-y)+.16*lobe+.09*np.exp(-80*(y-.89)**2)
+    elif name == 'window':
+        light = .08+.53*np.exp(-y*13)+.32*np.exp(-22*(1-y))+.11*np.cos(5*x)**12
+    elif name == 'spill':
+        light = .72*np.exp(-3.8*y)
     else:
-        for flip, color in ((1, RED), (-1, BLUE)):
-            for i in range(5):
-                x0 = 30 + i*26
-                draw.line([(cx+flip*(x0-cx), 54), (cx+flip*(x0+110-cx), cy),
-                           (cx+flip*(x0-cx), h-54)], color, width=16 if i == 0 else 4)
-        draw.rounded_rectangle((12, 12, w-12, h-12), 46, outline=ICE, width=5)
-        dial(draw, cx, cy-43, 202)
-        mark(panel, marks['r'], cx, cy-45, 288)
-        mark(panel, marks['word'], cx, h-69, 632)
-        lettering(draw, 'VS', 108, cy-17, 5, IVORY)
-        lettering(draw, 'VS', w-108, cy-17, 5, IVORY)
-    return panel
+        # Paint the neutral surround and incident team light together. They must match where
+        # the pool fades out, even when the other two colour channels are nearly dark.
+        patch, team = name.split('-')
+        if patch == 'floor':
+            light = .53*np.exp(-6.4*y) * np.minimum(1, 9*(1-np.abs(x)))
+        else:
+            light = .78*np.exp(-5*y) * (1-x*x)**4 * np.minimum(1, 16*y)
+        plate = FLOOR_LIGHT + light[..., None]*TEAMS[team]['wall']
+        encoded = np.where(plate < .0031308, 12.92*plate, 1.055*plate**(1/2.4)-.055)
+        return Image.fromarray(np.rint(encoded*255).astype('uint8'))
+    return Image.fromarray(np.uint8(255*np.clip(light, 0, 1))).convert('RGB')
 
 
-def pennant(w, h, team, marks):
-    color = {'red': RED, 'blue': BLUE, 'gold': BRASS}[team]
-    panel = gradient(w, h, color, np.array(color)*.48)
+def finals_band(w, h, marks):
+    panel = gradient(w, h, (61, 56, 111), (53, 46, 93))
     draw = ImageDraw.Draw(panel)
-    cx = w//2
-    for i in (8, 18):
-        draw.line([(i, 4), (i, h-136-i), (cx, h-i-2), (w-i, h-136-i), (w-i, 4)], IVORY, 3)
-    for i in range(5):
-        y = 366+i*27
-        draw.line([(18,y), (56,y+28)], IVORY, 6)
-        draw.line([(w-18,y), (w-56,y+28)], IVORY, 6)
-    draw.ellipse((54, 58, w-54, 270), outline=IVORY, width=4)
-    mark(panel, marks['r'], cx, 164, 147, (246, 245, 228))
-    lettering(draw, '2027', cx, 333, 6, IVORY)
-    mark(panel, marks['stacked'], cx, 503, 179)
-    for i in range(3):
-        y = 604+i*36
-        draw.line([(54, y), (cx, y+54), (w-54, y)], IVORY, 13)
-    lettering(draw, 'FINALS', cx, h-215, 4.6, IVORY)
+    imprint(panel, marks['word'], .308*w, .5*h, .526*w, height=.35*h)
+    imprint(panel, marks[SEASON], .652*w, .5*h, .131*w, height=.35*h)
+    draw.polygon([(.75*w, .249*h), (.97*w, .249*h), (.956*w, .75*h), (.736*w, .75*h)], (247, 101, 20))
+    imprint(panel, marks[FINALS], .854*w, .50*h, .192*w, height=.292*h)
     return panel
 
 
 def strip(w, h, name, marks):
+    if name in ('wall', 'window', 'spill') or name.startswith(('floor-', 'gate-')):
+        return illumination(w, h, name)
+    if name == 'fascia':
+        return finals_band(w, h, marks)
+    if name in ('lintel', 'judges'):
+        panel = Image.new('RGB', (w, h), (15, 17, 27))
+        imprint(panel, marks[LINTEL if name == 'lintel' else '裁判席'], w/2, h/2,
+                w*(.929 if name == 'lintel' else .57), height=h*.64)
+        return panel
     if name in ('warm', 'cool'):
         color = (251, 115, 76) if name == 'warm' else (50, 201, 255)
         panel = gradient(w, h, INK, np.array(color)*.22)
         draw = ImageDraw.Draw(panel)
         for i in range(6):
-            y = 32 + i*28
+            y = 14 + i*18
             dx = 290 + 32*i
-            draw.line([(0,y), (dx,y), (dx+44,y+44), (dx+270,y+44), (dx+314,y), (w,y)], color, width=6)
+            draw.line([(0,y), (dx,y), (dx+44,y+30), (dx+270,y+30), (dx+314,y), (w,y)], color, width=4)
             draw.ellipse((dx-7,y-7,dx+7,y+7),fill=IVORY)
         return panel
     panel = gradient(w, h, (35, 31, 87), (28, 37, 94))
@@ -164,43 +118,23 @@ def strip(w, h, name, marks):
         x = 36 + i*23
         draw.line([(x+60, 0), (x, h)], RED, width=13)
         draw.line([(w-x, 0), (w-x-60, h)], BLUE, width=13)
-    if name == 'fascia':
-        mark(panel, marks['word'], 390, h/2, 405)
-        lettering(draw, 'FINALS', 723, h/2-13, 4, IVORY)
-    else:
-        mark(panel, marks['r'], 219, h/2, 92)
-        mark(panel, marks['word'], 566, h/2, 527)
+    imprint(panel, marks['r'], 219, h/2, 92)
+    imprint(panel, marks['word'], 566, h/2, 527)
     return panel
 
 
-def build_atlas(output, brand_dir):
-    # Only the coverage masks enter the atlas. The source library stays offline.
-    marks = {}
-    for name, number in [('r', 1), ('stacked', 2), ('word', 4)]:
-        with Image.open(brand_dir / f'gray_{number}.png') as source:
-            marks[name] = source.getchannel('A')
-    atlas = Image.new('RGB', (SIZE, SIZE), INK)
+def build_atlas(output, marks):
+    atlas = Image.new('RGB', (WIDTH, HEIGHT), INK)
     for name, (x0, y0, x1, y1) in TILES.items():
         w, h = x1-x0, y1-y0
-        if name in ('display', 'medallion'):
-            art = display(w, h, name == 'medallion', marks)
-        elif name in ('red', 'blue', 'gold'):
-            art = pennant(w, h, name, marks)
-        else:
-            art = strip(w, h, name, marks)
+        art = strip(w, h, name, marks)
         atlas.paste(art, (x0, y0))
     atlas.save(output / ATLAS, quality=93, method=6)
 
 
-def build_art(output, brand_dir):
-    if brand_dir is not None:
-        build_atlas(output, brand_dir)
-    else:
-        source = Path(__file__).resolve().parents[3] / 'assets/environments/default_studio' / ATLAS
-        if not source.is_file():
-            raise FileNotFoundError(f'Missing {source}. Use --brand-dir to regenerate the tournament atlas.')
-        if (output / ATLAS).resolve() != source:
-            shutil.copyfile(source, output / ATLAS)
+def build_art(output, marks):
+    build_flags(output, marks)
+    build_atlas(output, marks)
 
     # Tile one row of eight pressed seat backs across each stepped bank.
     seats = Image.new('RGB', (1024, 128), (18, 14, 24))
@@ -209,7 +143,7 @@ def build_art(output, brand_dir):
         x = 128*i
         red = (202, 190, 213, 195)[i % 4]
         draw.rounded_rectangle((x+6, 5, x+121, 102), 18, (red-7, 82, 94))
-        draw.rounded_rectangle((x+11, 12, x+116, 98), 14, (red-30, 50, 66))
+        draw.rounded_rectangle((x+11, 12, x+116, 98), 14, (red-29, 57, 73))
         draw.rounded_rectangle((x+4, 103, x+123, 123), 6, (red-63, 42, 53))
         draw.rectangle((x+58, 11, x+69, 17), (224, 204, 178))
     seats.save(output / SEATS, quality=91, method=6)

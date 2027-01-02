@@ -83,7 +83,7 @@ const IMAGING_PRESETS: Record<IspProfile, ImagingDefaults> = {
   'hikvision-low-exp': {
     mainImaging: DEFAULT_RENDER_QUALITY.aimbotImaging,
     cameraFovDeg: 56,
-    bloom: true,
+    bloom: false,
   },
 };
 

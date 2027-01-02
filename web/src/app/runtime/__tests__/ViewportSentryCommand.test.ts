@@ -27,7 +27,7 @@ async function setup() {
     vi.restoreAllMocks();
   });
 
-  await runtime.session.startArena(arenaId, 'default_studio', profileId, robotId);
+  await runtime.session.startArena(arenaId, 'shenzhen_bay_sports_center_gymnasium', profileId, robotId);
   runtime.sessionBridge.start();
   runtime.session.applyRefereeCommand('skip-to-match');
   runtime.session.applyRefereeCommand('add-gold', 1, 500);

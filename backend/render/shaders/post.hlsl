@@ -279,18 +279,7 @@ float4 OutputPS(Screen s):SV_Target {
         return float4(result,1);
     }
     float3 c=finiteColor(Hdr.Load(pixel).rgb)*optics.x*meterGain();
-    float3 b=0;
-    if(optics.y>0 && renderClockSec.y!=2.) {
-        b=tent(s.uv)*1.38;
-    } else if(optics.y>0) {
-        const int radius = integratedGpu ? 1 : 2;
-        const float spacing = integratedGpu ? 6.67 : 5.;
-        [unroll] for(int y=-radius;y<=radius;y++) [unroll] for(int x=-radius;x<=radius;x++) {
-            float weight = integratedGpu ? 1./9. : (3-abs(x))*(3-abs(y))/81.;
-            b+=Bloom.SampleLevel(Bloom_sampler,s.uv+float2(x,y)*lens.zw*spacing,0).rgb*weight;
-        }
-    }
-    c+=finiteColor(b)*optics.y;
+    if(optics.y>0) c+=finiteColor(tent(s.uv)*1.38)*optics.y;
     c*=float3(1.+colorGrade.x,1.-colorGrade.w,1.-colorGrade.x);
     if (renderClockSec.y < 2. && settings.y==1.) {
         // Match the primary meter to the AgX middle-grey exposure.

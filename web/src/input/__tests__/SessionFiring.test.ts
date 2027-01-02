@@ -18,7 +18,7 @@ describe('Pointer capture in WebLocalSession', () => {
       initialRobotId: 3,
       initialCameraMode: 1,
     });
-    await session.startArena('lab_flat', 'default_studio', 'wheel_leg', 3, 1);
+    await session.startArena('lab_flat', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3, 1);
 
     const shotsFired: number[] = [];
     session.subscribeShotFired((shot) => shotsFired.push(shot.id));
@@ -111,7 +111,7 @@ describe('Heavy 42mm Semi-Auto Single-Shot Gate vs 17mm Full-Auto', () => {
       initialCameraMode: 1,
       robotParameters: { directControlFireRateHz: 10, directControlHeatProtectionEnabled: false },
     });
-    await session.startArena('lab_flat', 'default_studio', 'wheel_leg', 1, 1);
+    await session.startArena('lab_flat', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 1, 1);
 
     const shots: Array<{ id: number; ammoType: string }> = [];
     session.subscribeShotFired((s) => shots.push({ id: s.id, ammoType: s.ammoType }));
@@ -153,7 +153,7 @@ describe('Heavy 42mm Semi-Auto Single-Shot Gate vs 17mm Full-Auto', () => {
       robotParameters: { directControlFireRateHz: rate },
     });
     try {
-      await session.startArena('lab_flat', 'default_studio', 'wheel_leg', 3, 1);
+      await session.startArena('lab_flat', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3, 1);
       let shots = 0;
       session.subscribeShotFired(() => { shots++; });
       // The press and release of a sub-frame click arrive before the first simulation step.
@@ -181,7 +181,7 @@ describe('Heavy 42mm Semi-Auto Single-Shot Gate vs 17mm Full-Auto', () => {
       initialCameraMode: 1,
       robotParameters: { directControlFireRateHz: 10, directControlHeatProtectionEnabled: false },
     });
-    await session.startArena('lab_flat', 'default_studio', 'wheel_leg', 3, 1);
+    await session.startArena('lab_flat', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3, 1);
 
     const shots: Array<{ id: number; ammoType: string }> = [];
     session.subscribeShotFired((s) => shots.push({ id: s.id, ammoType: s.ammoType }));
@@ -212,7 +212,7 @@ describe('Heavy 42mm Semi-Auto Single-Shot Gate vs 17mm Full-Auto', () => {
         autoAimFovDeg: 60,
       },
     });
-    await session.startArena('lab_flat', 'default_studio', 'wheel_leg', 1, 1);
+    await session.startArena('lab_flat', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 1, 1);
     session.setRemotePlayerOnline(103, true, 'wheel_leg');
 
     // Keep the target alive after the first 200 HP shell so the second press tests the trigger gate.
@@ -292,7 +292,7 @@ describe('Heavy 42mm Semi-Auto Single-Shot Gate vs 17mm Full-Auto', () => {
       warnings: [],
       dispose: () => {},
     });
-    await session.startArena('lab_flat', 'default_studio', customHeavyManifest.profileId, 3, 1);
+    await session.startArena('lab_flat', 'shenzhen_bay_sports_center_gymnasium', customHeavyManifest.profileId, 3, 1);
 
     const shots: Array<{ id: number; ammoType: string }> = [];
     session.subscribeShotFired((s) => shots.push({ id: s.id, ammoType: s.ammoType }));

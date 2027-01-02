@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { CameraMode } from '@/contracts';
 
 // The lowest rigging sits above 8.4 m. Match the native camera's clearance margin.
 const OVERHEAD_LAYER = 1;
@@ -6,6 +7,9 @@ const OVERHEAD_CUTOFF_M = 7.5;
 const STUDIO_LAYER = 2;
 const SHELL_LAYER = 3;
 const LAYER_START = { Bowl: 4, Sideline: 12, Radar: 20 };
+// Own only the assigned channels. Leave the field and other camera filters intact.
+const VENUE_MASK = (1 << OVERHEAD_LAYER) | (1 << STUDIO_LAYER) | (1 << SHELL_LAYER) |
+  (0xff << LAYER_START.Bowl) | (0x55 << LAYER_START.Sideline) | (0x11 << LAYER_START.Radar);
 const forward = new THREE.Vector3();
 // Counterclockwise in X/Z, starting at the +X end. Each plane follows the inner edge.
 const BOWL_PLANES = [
@@ -44,8 +48,12 @@ function setVisible(layers: THREE.Layers, channel: number, visible: boolean): vo
 }
 
 /** Each camera selects its own layers. A simultaneous industrial pass shares the same scene. */
-export function selectVenueLayers(camera: THREE.Camera): void {
+export function selectVenueLayers(camera: THREE.Camera, mode?: CameraMode): void {
   const { layers } = camera;
+  if (mode === 5) {
+    layers.mask |= VENUE_MASK;
+    return;
+  }
   const { x, y, z } = camera.position;
   setVisible(layers, OVERHEAD_LAYER, y < OVERHEAD_CUTOFF_M);
   // Sightline from the kickboard bottom (7.8, -0.25) past the back row and balcony rail.

@@ -81,7 +81,7 @@
 }
 ```
 
-- `id` 全局唯一，强制匹配 `^[a-z0-9][a-z0-9_-]{1,47}$`，禁止覆盖官方内置保留 ID（`wheel_leg`、`tunnel_sentry`、`rmuc2027_7v7`、`rmul2027_3v3`、`rmul2027_1v1`、`lab_flat`、`default_studio`、`shared`）。
+- `id` 全局唯一，强制匹配 `^[a-z0-9][a-z0-9_-]{1,47}$`，禁止覆盖官方内置保留 ID（`wheel_leg`、`tunnel_sentry`、`rmuc2027_7v7`、`rmul2027_3v3`、`rmul2027_1v1`、`lab_flat`、`shenzhen_bay_sports_center_gymnasium`、`basic_studio`、`shared`）。
 - 客户端只认索引中由 PR 审核锁定的 `sha256`，下载后先做字节级哈希比对再解压，杜绝中间人篡改或上游链接被替换。
 
 ---

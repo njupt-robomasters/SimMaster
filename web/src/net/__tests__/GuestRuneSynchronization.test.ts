@@ -179,7 +179,7 @@ describe('Guest rune phase', () => {
       await flushBus();
       expect(guest.getAcceptedMatchTick()?.redScore).toBe(11);
       bridge.start();
-      const enter = () => session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 0, 3,
+      const enter = () => session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 0, 3,
         { minResetSequence: guest.getArenaEpoch() });
       await enter();
       expect(session.getLatestRenderFrame().props.powerRuneAngleRad).toBeCloseTo(2, 5);

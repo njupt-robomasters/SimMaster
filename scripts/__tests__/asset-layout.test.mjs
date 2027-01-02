@@ -42,7 +42,7 @@ test('the five asset directories reproduce one catalog and every deployed checks
 test('the venue catalog selects one isolated hall or just the default probe', async () => {
   const manifest = JSON.parse(await fs.readFile(path.join(assets, 'manifest.json'), 'utf8'));
   const { venues, bundles, files } = manifest;
-  assert.deepEqual(venues.map(v => v.id), ['default_studio', 'classic_studio', 'none']);
+  assert.deepEqual(venues.map(v => v.id), ['shenzhen_bay_sports_center_gymnasium', 'basic_studio', 'none']);
   assert.equal(venues[2].envPath, venues[0].envPath);
   assert.equal(venues[2].assetPath, undefined);
   for (const venue of venues) {
@@ -90,13 +90,41 @@ async function decodeStudio(id) {
 }
 
 test('the classic hall retains its seat geometry and self-contained Meshopt model', async () => {
-  const { root, triangles } = await decodeStudio('classic_studio');
+  const { root, triangles } = await decodeStudio('basic_studio');
   assert.equal(triangles, 13344);
   assert.ok(root.listMaterials().some(m => m.getName() === 'Stadium seats'));
 });
 
+test('each display has full-frame UVs and shares one texture per configured feed', async () => {
+  const config = JSON.parse(await fs.readFile(path.join(root, 'cad/venue/screens.json'), 'utf8'));
+  const { root: scene } = await decodeStudio('shenzhen_bay_sports_center_gymnasium');
+  const maps = new Map();
+  const seen = new Set();
+  for (const mesh of scene.listMeshes()) {
+    for (const primitive of mesh.listPrimitives()) {
+      const material = primitive.getMaterial();
+      const { screen, source } = material.getExtras();
+      if (!screen) continue;
+      seen.add(screen);
+      const feed = config.screens[screen];
+      assert.equal(source, feed.source);
+      const map = material.getEmissiveTexture();
+      assert.equal(map, material.getBaseColorTexture());
+      assert.equal(map.getURI(), 'screen-' + source + '.webp');
+      assert.equal(material.getExtension('KHR_materials_emissive_strength')?.getEmissiveStrength() ?? 1, feed.brightness);
+      if (maps.has(source)) assert.equal(maps.get(source), map);
+      maps.set(source, map);
+      const uv = primitive.getAttribute('TEXCOORD_0');
+      assert.deepEqual(uv.getMin([]), [0, 0]);
+      assert.deepEqual(uv.getMax([]), [1, 1]);
+    }
+  }
+  assert.deepEqual(seen, new Set(Object.keys(config.screens)));
+  assert.equal(new Set(maps.values()).size, maps.size);
+});
+
 test('both radar decks straddle the entry and their offset stairs descend away from the net', async () => {
-  const { root } = await decodeStudio('default_studio');
+  const { root } = await decodeStudio('shenzhen_bay_sports_center_gymnasium');
   for (const [sector, side] of [[0, 1], [4, -1]]) {
     const node = root.listNodes().find(n => n.getName() === 'Venue_Radar_' + sector);
     assert.ok(node, 'missing radar platform at sector ' + sector);
@@ -127,7 +155,7 @@ test('both radar decks straddle the entry and their offset stairs descend away f
 });
 
 test('the packed hall preserves the camera layers, overhead height and 7V7 clearance', async () => {
-  const { root, triangles } = await decodeStudio('default_studio');
+  const { root, triangles } = await decodeStudio('shenzhen_bay_sports_center_gymnasium');
   assert.ok(triangles >= 20000 && triangles <= 55000);
   const layers = new Set(root.listNodes().map(node => node.getName()));
   for (const layer of ['Ceiling', 'Scoreboard', 'Flags']) assert.ok(layers.has('Venue_Overhead_' + layer));

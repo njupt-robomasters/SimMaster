@@ -90,8 +90,7 @@ CliArgs parseArgs(const std::vector<std::string> &argv) {
         else if (arg == "--camera") { o.camera = parsePositiveInt(nextVal(), 1, 11); }
         else if (arg == "--view") { o.view = parsePositiveInt(nextVal(), 1, 7); }
         else if (arg == "--venue") {
-            o.venueId = nextVal();
-            if (o.venueId == "stadium") o.venueId = DefaultVenue;
+            o.venueId = canonicalVenue(nextVal());
             if (!validAssetId(o.venueId)) throw std::runtime_error("Invalid --venue");
         }
         else if (arg == "--detail-panel") { o.detailPanel = parsePositiveInt(nextVal(), 1, 3); }

@@ -15,7 +15,7 @@ async function guest() {
     useAppStore.getState().resetStore();
   });
   const { session, multiplayer } = runtime;
-  await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3);
+  await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3);
   useAppStore.setState({ screen: 'arena', selectedRobotId: 3, selectedTeam: 'red' });
   const room = { ...multiplayer.getSnapshot(), roomCode: '123456', status: 'connected' as const, isHost: false };
   vi.spyOn(multiplayer, 'getSnapshot').mockReturnValue(room);

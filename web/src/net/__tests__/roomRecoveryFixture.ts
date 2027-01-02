@@ -22,7 +22,7 @@ export async function recoveryRoom(guests = ['a', 'b'], password?: string) {
 
   const host = await client('host');
   await host.hostRoom({
-    roomName: 'Recovery', roomCode: code, arenaId: 'rmuc2027_7v7', venueId: 'default_studio', password,
+    roomName: 'Recovery', roomCode: code, arenaId: 'rmuc2027_7v7', venueId: 'shenzhen_bay_sports_center_gymnasium', password,
     broadcastInLobby: false,
   });
   for (const name of guests) {

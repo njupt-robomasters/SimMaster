@@ -323,7 +323,7 @@ describe('Default Offline Presence, Force Login, Reset & Formation Spawn in WebL
     const session = new WebLocalSession({ enableWasmWorker: false, autoRunLoop: false });
 
     // 1. Entering as Spectator (robotId = 0): ALL robots offline & ZERO robots rendered or in physics
-    await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 0);
+    await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 0);
     const specSnap = session.getLatestMatchSnapshot();
     expect(specSnap.robots.length).toBeGreaterThan(0);
     expect(specSnap.robots.every((r) => !r.isOnline)).toBe(true);
@@ -331,7 +331,7 @@ describe('Default Offline Presence, Force Login, Reset & Formation Spawn in WebL
     expect(session.getPhysicsBridge().getAllRobotStates()).toHaveLength(0);
 
     // 2. Logging in as Red 3: ONLY Red 3 is online and rendered; every unpiloted robot stays offline & absent
-    await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3);
+    await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3);
     const snap = session.getLatestMatchSnapshot();
     const r3 = snap.robots.find((r) => r.robotId === 3)!;
     const unpiloted = snap.robots.filter((r) => r.robotId !== 3);
@@ -362,7 +362,7 @@ describe('Default Offline Presence, Force Login, Reset & Formation Spawn in WebL
     const session = new WebLocalSession({ enableWasmWorker: false, autoRunLoop: false, initialRobotId: id });
     try {
       expect(session.isSpectatorMode()).toBe(true);
-      await session.startArena('lab_flat', 'default_studio', 'wheel_leg', id);
+      await session.startArena('lab_flat', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', id);
       expect(session.getLocalRobotId()).toBe(0);
       await session.setLocalPlayerSeat(3);
       await session.setLocalPlayerSeat(id);
@@ -392,7 +392,7 @@ describe('Default Offline Presence, Force Login, Reset & Formation Spawn in WebL
     expect(nextBlue).toEqual({ frontLeft: 107, rearLeft: 103, frontRight: 101, rearRight: 104 });
 
     // Player logs into Red 3 -> spawns at rearLeft slot!
-    await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3);
+    await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3);
     const rearLeftRed = getFormationSlotPose('rmuc2027_7v7', 'red', 'rearLeft');
     const physR3 = session.getPhysicsBridge().getRobotState(3)!;
     expect(physR3.position.x).toBeCloseTo(rearLeftRed.position.x, 3);
@@ -421,7 +421,7 @@ describe('Default Offline Presence, Force Login, Reset & Formation Spawn in WebL
   it('reset_robot returns a force-spawned robot back to offline while keeping a real player online at default HP & formation slot', async () => {
     const session = new WebLocalSession({ enableWasmWorker: false, autoRunLoop: false });
     session.setFormationSlot('red', 'frontRight', 3); // Red 3 assigned to frontRight
-    await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3);
+    await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3);
 
     // Force-spawn Blue 104 and heavily mutate both Red 3 and Blue 104
     session.applyRefereeCommand('force_login_robot', 104);
@@ -488,7 +488,7 @@ describe('Default Offline Presence, Force Login, Reset & Formation Spawn in WebL
     session.setFormationSlot('red', 'rearLeft', 3); // Red 3 -> rearLeft (11.92, -1.31)
     session.setFormationSlot('blue', 'rearRight', 103); // Blue 103 -> rearRight (-11.92, -1.31)
     const customBeforeReset = session.getStartingFormations();
-    await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3);
+    await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3);
 
     // Remote real player logs into Blue 103
     session.setRemotePlayerOnline(103, true, 'wheel_leg');
@@ -565,7 +565,7 @@ describe('Default Offline Presence, Force Login, Reset & Formation Spawn in WebL
 
   it('3V3 formation swapping immediately moves Standby robots & reset_match snaps all 3V3 robots to customized slots facing +Y/-Y', async () => {
     const session = new WebLocalSession({ enableWasmWorker: false, autoRunLoop: false });
-    await session.startArena('rmul2027_3v3', 'default_studio', 'wheel_leg', 3);
+    await session.startArena('rmul2027_3v3', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3);
     session.setRemotePlayerOnline(7, true, 'tunnel_sentry');
     session.setRemotePlayerOnline(1, true, 'wheel_leg');
     session.setRemotePlayerOnline(103, true, 'wheel_leg');
@@ -622,7 +622,7 @@ describe('Default Offline Presence, Force Login, Reset & Formation Spawn in WebL
       fetchImpl: makeMockPhysicsFetch(),
     });
     session.setFormationSlot('red', 'rearRight', 3); // Red 3 -> rearRight (11.92, +1.31)
-    await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3);
+    await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3);
     await session.getPhysicsBridge().waitForPendingLoad();
 
     const loadMsg = worker.posted[0] as WorkerLoadSceneRequest;

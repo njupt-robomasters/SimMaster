@@ -30,7 +30,7 @@ describe('Robot-to-Robot Collision Parity (SimMaster 1:1)', () => {
       fetchImpl: makeRealAssetsFetch(), reportPhysicsErrorsToStore: false,
     });
     try {
-      await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3);
+      await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3);
       const physics = session.getPhysicsBridge();
       await physics.waitForPendingLoad();
       await worker.waitForSceneLoaded();
@@ -279,7 +279,7 @@ describe('Robot-to-Robot Collision Parity (SimMaster 1:1)', () => {
     });
 
     try {
-      await session.startArena('lab_flat', 'default_studio', 'wheel_leg', 103);
+      await session.startArena('lab_flat', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 103);
       await session.getPhysicsBridge().waitForPendingLoad();
       await worker.waitForSceneLoaded();
       expect(session.getPhysicsBridge().isWasmReady()).toBe(true);
@@ -419,7 +419,7 @@ describe('Robot-to-Robot Collision Parity (SimMaster 1:1)', () => {
     // 2. Headless WebLocalSession: offline unspawned robots & dead robots NEVER act as invisible walls
     const session = new WebLocalSession({ enableWasmWorker: false, autoRunLoop: false });
     try {
-      await session.startArena('lab_flat', 'default_studio', 'wheel_leg', 103);
+      await session.startArena('lab_flat', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 103);
       const fb = session.getPhysicsBridge().getFallbackWorld();
 
       // Offline Red 3 exists in fallback additionalRobots at (2.0, -0.9), NOT online -> Blue 103 passes freely

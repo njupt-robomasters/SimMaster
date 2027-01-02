@@ -90,8 +90,9 @@ export class FreeFlyCamera {
       : target;
 
     const { widthX, depthY } = getArenaDimensions(arenaId);
-    const limitX = arenaId === 'lab_flat' ? 120 : widthX * 1.35;
-    const limitY = arenaId === 'lab_flat' ? 120 : depthY * 1.65;
+    // Include the upper stands and the space behind the end screens even on the smallest court.
+    const limitX = arenaId === 'lab_flat' ? 120 : Math.max(46, widthX * 1.35);
+    const limitY = arenaId === 'lab_flat' ? 120 : Math.max(38, depthY * 1.65);
     this.integrate('x', dt, target.x, -limitX, limitX);
     this.integrate('y', dt, target.y, -limitY, limitY);
     this.integrate('z', dt, target.z, 0.35, 30);

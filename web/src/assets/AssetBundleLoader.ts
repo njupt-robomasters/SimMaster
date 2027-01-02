@@ -2,7 +2,7 @@ import type { AssetFileEntry } from '@/contracts';
 import type { AssetCatalog } from './AssetCatalog';
 import type { AssetFileCache } from './AssetFileCache';
 import type { CachedAssetMeta } from './assetDb';
-import { matchesAsset } from './assetIntegrity';
+import { matchesAsset, sameAssetContent } from './assetIntegrity';
 import {
   createAbortError, createBundleResult, isAbortError, linkAbortSignals,
   type AssetManagerOptions, type BundleLoadResult,
@@ -66,6 +66,23 @@ export class AssetBundleLoader {
       }
     }
     return { files, paths };
+  }
+
+  /** Keep isolated venue paths even when a verified probe or texture is already cached. */
+  private async reuseVenueFile(
+    entry: AssetFileEntry, meta: ReadonlyMap<string, CachedAssetMeta>, paths: Set<string>, signal: AbortSignal,
+  ): Promise<boolean> {
+    if (!entry.path.startsWith('environments/')) return false;
+    const alias = this.catalog.manifest?.files.find(file => file.path !== entry.path &&
+      sameAssetContent(file, entry) && matchesAsset(meta.get(file.path), entry));
+    if (!alias) return false;
+    const cached = await this.catalog.storage.getRecord(alias.path);
+    signal.throwIfAborted();
+    if (!cached || !sameAssetContent(cached, entry)) return false;
+    const current = this.catalog.filesByPath.get(entry.path);
+    if (!current || !sameAssetContent(current, entry)) throw createAbortError('Asset version changed');
+    await this.catalog.storage.put(current, cached.blob, paths);
+    return true;
   }
 
   async load(bundleIds: string[], request: BundleRequest): Promise<BundleLoadResult> {
@@ -150,6 +167,11 @@ export class AssetBundleLoader {
         update(false);
 
         try {
+          if (await this.reuseVenueFile(entry, metaMap, paths, controller.signal)) {
+            countHit(result, entry);
+            update(true);
+            continue;
+          }
           await this.cache.downloadAndCache(entry, controller.signal, deltaBytes => {
             progress.record(deltaBytes);
             update(false);

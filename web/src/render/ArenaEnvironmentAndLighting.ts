@@ -1,3 +1,4 @@
+import { DEFAULT_VENUE_ID } from '@/contracts/ISimulationSession';
 import type * as THREE from 'three';
 import type { RenderQualityConfig } from '@/contracts';
 import type { AssetModelLoader } from './AssetModelLoader';
@@ -15,7 +16,7 @@ export {
   disposeSceneGeometriesAndMaterials, type ArenaEnvMaterialBuckets, type EnvMapBindableMaterial,
 } from './lighting/EnvironmentMaterials';
 
-export const DEFAULT_STUDIO_HDR = 'environments/default_studio/env.hdr';
+export const DEFAULT_VENUE_HDR = `environments/${DEFAULT_VENUE_ID}/env.hdr`;
 export const DEFAULT_SCENE_ENV_INTENSITY = 0.22;
 
 export interface PmremRenderTargetLike {
@@ -100,7 +101,7 @@ export class ArenaEnvironmentAndLighting {
 
   initEnvironment(
     pmremGenerator: PmremGeneratorLike | null,
-    envHdrPath = DEFAULT_STUDIO_HDR,
+    envHdrPath = DEFAULT_VENUE_HDR,
     key = envHdrPath,
   ): void {
     if (!pmremGenerator || this.disposed) return;

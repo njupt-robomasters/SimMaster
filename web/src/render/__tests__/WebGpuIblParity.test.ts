@@ -115,6 +115,7 @@ vi.mock('three/webgpu', async () => {
   const actualThree = await vi.importActual<typeof import('three')>('three');
 
   class MockWebGPURenderer {
+    library = { addToneMapping: vi.fn() };
     domElement: HTMLCanvasElement;
     outputColorSpace = actualThree.SRGBColorSpace;
     toneMapping = actualThree.ACESFilmicToneMapping;
@@ -506,9 +507,9 @@ describe('WebGPU IBL / PMREM Parity & Deferred RenderTarget Lifecycle', () => {
         if (relPath === 'manifest.json') {
           return {
             arenas: [{ id: 'rmuc2027_7v7', assetPath: 'arenas/rmuc2027_7v7/field.glb' }],
-            venues: [{ id: 'default_studio', assetPath: 'environments/default_studio/stadium.glb' }],
+            venues: [{ id: 'shenzhen_bay_sports_center_gymnasium', assetPath: 'environments/shenzhen_bay_sports_center_gymnasium/stadium.glb' }],
             files: [
-              { path: 'environments/default_studio/stadium.glb' },
+              { path: 'environments/shenzhen_bay_sports_center_gymnasium/stadium.glb' },
               { path: 'arenas/rmuc2027_7v7/field.glb' },
               { path: 'arenas/rmuc2027_7v7/perimeter.glb' },
               { path: 'arenas/rmuc2027_7v7/physics/props.xml' },
@@ -628,8 +629,8 @@ describe('WebGPU IBL / PMREM Parity & Deferred RenderTarget Lifecycle', () => {
       expect(mat.customProgramCacheKey()).toContain(`|env:${hdrTex.id}`);
     }
 
-    // 3. Venue-Only Fast Path ('none' -> 'default_studio'): newly loaded venue grandstands MUST immediately bind hdrTex!
-    await arenaMgr.loadArena('rmuc2027_7v7', 'default_studio');
+    // 3. Venue-Only Fast Path ('none' -> 'shenzhen_bay_sports_center_gymnasium'): newly loaded venue grandstands MUST immediately bind hdrTex!
+    await arenaMgr.loadArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium');
     const venueMats = collectPbrMaterials('VenueRoot');
     expect(venueMats.length).toBe(1);
     expect(venueMats[0].name).toBe('Grandstand tiers');

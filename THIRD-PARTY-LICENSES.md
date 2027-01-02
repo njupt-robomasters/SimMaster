@@ -89,7 +89,7 @@ This software is based in part on the work of the Independent JPEG Group.
 
 - **授权背景音乐**：《机甲之心》（`assets/audio/bgm/robot_heart.mp3`）由 **华南理工大学 · 华南虎战队 · RoboSouls** 创作，已取得华南理工大学华南虎战队授权用于 SimMaster 非商业展示与仿真体验，著作权归原作者及华南虎战队所有。
 - **战队队徽**：`web/src/assets/images/credits/south-china-tigers.png`（华南理工大学 · 华南虎战队）与 `web/src/assets/images/credits/born-of-fire.png`（南京航空航天大学金城学院 · Born of Fire 战队）仅用于开源署名与授权致谢展示，标识权利归对应高校战队所有。
-- **原创辅助资产**：机器人装甲板数字贴纸图集由脚本程序化绘制；独立体育馆外景（`assets/environments/default_studio/`）由 SimMaster 原创构建。
+- **原创辅助资产**：机器人装甲板数字贴纸图集由脚本程序化绘制；独立体育馆外景（`assets/environments/shenzhen_bay_sports_center_gymnasium/`）由 SimMaster 原创构建。馆内使用 RoboMaster 字标、R 标与高校系列赛徽，旗帜题字使用演示新手书，其他文字用微软雅黑粗体离线栅格化。侧屏静帧来自 SimMaster 对上述赛场与道具的渲染。
 
 ---
 

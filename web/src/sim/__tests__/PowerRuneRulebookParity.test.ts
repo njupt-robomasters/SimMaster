@@ -278,7 +278,7 @@ describe('PowerRuneRulebookParity — RMUC 2027 §5.6.3 Large & Small Power Rune
         },
         rng: makeDeterministicRng(side === 'red' ? 0.13 : 0.61),
       });
-      await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', shooterId, 1);
+      await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', shooterId, 1);
 
       // Simulate user previously clicking Energy controls in Props Console -> live Practice selection + F hold MUST clear stale override!
       session.applyPropCommand({ type: 'setEnergySpec', team: side, isLarge: true });

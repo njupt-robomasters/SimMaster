@@ -196,6 +196,11 @@ def write_meshes_glb(out_path: Path, materials_spec: list, layers: dict, generat
         gltf.setdefault("extensionsUsed", []).append("EXT_texture_webp")
         gltf["extensionsRequired"] = ["EXT_texture_webp"]
 
+    write_glb(out_path, gltf, bin_buf)
+    print(f"Wrote {out_path} ({out_path.stat().st_size / 1024:.1f} KB, {len(meshes)} meshes)", flush=True)
+
+
+def write_glb(out_path, gltf, bin_buf):
     json_bytes = json.dumps(gltf, separators=(",", ":")).encode("utf-8")
     json_bytes += b" " * (-len(json_bytes) % 4)
     total_len = 12 + 8 + len(json_bytes) + 8 + len(bin_buf)
@@ -207,4 +212,3 @@ def write_meshes_glb(out_path: Path, materials_spec: list, layers: dict, generat
         f.write(struct.pack("<II", len(bin_buf), 0x004E4942))
         f.write(bin_buf)
     tmp.replace(out_path)
-    print(f"Wrote {out_path} ({total_len / 1024:.1f} KB, {len(meshes)} meshes)", flush=True)

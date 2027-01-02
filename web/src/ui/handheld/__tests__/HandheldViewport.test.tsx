@@ -23,7 +23,7 @@ vi.mock('@/app/SimMasterRuntime', async () => {
     getSnapshot: () => ({ status: 'idle', allowJoin: true, publicVisible: false }),
     subscribe: () => () => {},
   };
-  return { simMasterRuntime: { session, multiplayer, getActiveVisualReadyKey: () => 'rmuc2027_7v7|default_studio' } };
+  return { simMasterRuntime: { session, multiplayer, getActiveVisualReadyKey: () => 'rmuc2027_7v7|shenzhen_bay_sports_center_gymnasium' } };
 });
 
 vi.mock('@/ui/viewport/useViewportRenderer', async (load) => ({
@@ -73,7 +73,7 @@ beforeEach(async () => {
   const snapshot = simMasterRuntime.session.getLatestMatchSnapshot();
   useAppStore.setState({
     screen: 'arena', selectedTeam: 'red', selectedRobotId: 3, arenaId: snapshot.arenaId,
-    venueId: 'default_studio', cameraMode: 1, controlSource: 'direct',
+    venueId: 'shenzhen_bay_sports_center_gymnasium', cameraMode: 1, controlSource: 'direct',
     lobbyRules: { ...state().lobbyRules, allowDirectControl: true, allowRobotUpright: true, minimapVisibility: MinimapVisibilityMode.Both },
     matchSnapshot: {
       ...snapshot, stage: MatchStage.InProgress, redGold: 500,

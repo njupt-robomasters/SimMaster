@@ -207,8 +207,8 @@ describe('Lossless floor-print asset integrity & legacy marking suppression', ()
         if (relPath === 'manifest.json') {
           return {
             arenas: [{ id: 'rmul2027_1v1', assetPath: 'arenas/rmul2027_1v1/field.glb' }],
-            venues: [{ id: 'default_studio', assetPath: 'environments/default_studio/stadium.glb' }],
-            files: [{ path: 'arenas/rmul2027_1v1/field.glb' }, { path: 'environments/default_studio/stadium.glb' }],
+            venues: [{ id: 'shenzhen_bay_sports_center_gymnasium', assetPath: 'environments/shenzhen_bay_sports_center_gymnasium/stadium.glb' }],
+            files: [{ path: 'arenas/rmul2027_1v1/field.glb' }, { path: 'environments/shenzhen_bay_sports_center_gymnasium/stadium.glb' }],
           };
         }
         throw new Error('Unexpected JSON request: ' + relPath);
@@ -226,7 +226,7 @@ describe('Lossless floor-print asset integrity & legacy marking suppression', ()
 
     const scene = new THREE.Scene();
     const mgr = new ArenaSceneManager(scene, mockLoader, false, 4);
-    const loadTask = mgr.loadArena('rmul2027_1v1', 'default_studio');
+    const loadTask = mgr.loadArena('rmul2027_1v1', 'shenzhen_bay_sports_center_gymnasium');
 
     // Wait a tick for parallel fetches to start — venue is pending, so all 3 root groups MUST stay hidden!
     await new Promise((r) => setTimeout(r, 15));
@@ -511,9 +511,9 @@ describe('Lossless floor-print asset integrity & legacy marking suppression', ()
       loadJson: vi.fn(async () => {
         return {
           arenas: [{ id: 'rmuc2027_7v7', assetPath: 'arenas/rmuc2027_7v7/field.glb' }],
-          venues: [{ id: 'default_studio', assetPath: 'environments/default_studio/stadium.glb' }],
+          venues: [{ id: 'shenzhen_bay_sports_center_gymnasium', assetPath: 'environments/shenzhen_bay_sports_center_gymnasium/stadium.glb' }],
           files: [
-            { path: 'environments/default_studio/stadium.glb' },
+            { path: 'environments/shenzhen_bay_sports_center_gymnasium/stadium.glb' },
             { path: 'arenas/rmuc2027_7v7/field.glb' },
             { path: 'arenas/rmuc2027_7v7/perimeter.glb' },
             { path: 'arenas/rmuc2027_7v7/physics/props.xml' },
@@ -545,7 +545,7 @@ describe('Lossless floor-print asset integrity & legacy marking suppression', ()
     const scene = new THREE.Scene();
     const mgr = new ArenaSceneManager(scene, mockLoader, false, 16);
     mgr.initEnvironment(fakePmrem);
-    await mgr.loadArena('rmuc2027_7v7', 'default_studio');
+    await mgr.loadArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium');
 
     // 1. Overhead keyLight near-vertical (< 2 deg tilt -> < 9cm shadow offset at 3.4m Rune height) + dual opposing non-shadow rims
     const dirLights = scene.children.filter((c): c is THREE.DirectionalLight => c instanceof THREE.DirectionalLight);

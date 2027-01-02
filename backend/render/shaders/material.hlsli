@@ -39,7 +39,12 @@ float3 transformVertexNormal(float3 n, float group, uint boneSlot) {
 }
 float3 materialEmission(float3 local, uint boneSlot) {
     uint robotIndex = boneSlot > 0u ? uint(BoneTransforms[boneSlot].meta.x) : 0u;
-    return surfaceEmission(emission, animation, local, robotIndex, fwidth(local));
+    float face = .75;
+    if (animation.y == 3.) {
+        float3 radial = float3(local.x - (animation.z == 0. ? 11.611 : -11.611), 0., local.z);
+        face = saturate(dot(safeUnit(radial, float3(1,0,0)), safeUnit(now.eye.xyz-local,float3(0,1,0))));
+    }
+    return surfaceEmission(emission, animation, local, robotIndex, fwidth(local), face);
 }
 float4 shadowClip(float3 p) {
     if (arenaBounds.z < -0.5) {
@@ -80,6 +85,7 @@ float3 sampledEmission(float3 local, uint slot, float2 uv) {
         uint robot = uint(BoneTransforms[slot].meta.x);
         uv = armorUv(uv, screenTile(animation.y, robot));
     }
+    if (factors.w < 0. && factors.w > -1.) light = venueEmission(light, calibratedCamera());
     return light * EmissionMap.Sample(EmissionMap_sampler, uv).rgb;
 }
 Texture3D<float> SurfaceNoise;

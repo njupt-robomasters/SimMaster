@@ -1,8 +1,9 @@
+import { DEFAULT_VENUE_ID } from '@/contracts/ISimulationSession';
 import type * as THREE from 'three';
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { ArenaDecodeProgress, AssetManifest } from '@/contracts';
 import { loadArmorAtlas } from '../ArmorDisplay';
-import { DEFAULT_STUDIO_HDR } from '../ArenaEnvironmentAndLighting';
+import { DEFAULT_VENUE_HDR } from '../ArenaEnvironmentAndLighting';
 import type { AssetModelLoader } from '../AssetModelLoader';
 import { PropAssembly } from '../PropAssembly';
 import type { FloorPrintManifestJson } from './FloorPrintGeometry';
@@ -74,8 +75,8 @@ export class ArenaAssets {
   venueEnvironment(venueId: string, manifest = this.manifest) {
     const venues = manifest?.venues;
     const path = venues?.find(v => v.id === venueId)?.envPath
-      ?? venues?.find(v => v.id === 'default_studio')?.envPath
-      ?? DEFAULT_STUDIO_HDR;
+      ?? venues?.find(v => v.id === DEFAULT_VENUE_ID)?.envPath
+      ?? DEFAULT_VENUE_HDR;
     const key = manifest?.files?.find(file => file.path === path)?.sha256 ?? path;
     return { path, key };
   }

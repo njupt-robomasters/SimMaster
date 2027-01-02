@@ -147,10 +147,17 @@ int main(int argc, char **argv) try {
     check(main.rt == 0 && main.requestedRt == 3 && main.planarReflections,
           "Hardware fallback must leave the requested planar switch intact");
     check(main.imaging.bloom && main.imaging.gainDb == 12, "Imaging settings must apply independently");
+    check(!Imaging::preset(2).bloom, "Industrial preset must disable bloom");
     check(main.venueId == render::DefaultVenue && settings.sensor.venueId == main.venueId,
           "Both views should default to the studio");
     auto change = cfg;
-    for (auto id : {"classic_studio", "none", "default_studio"}) {
+    for (auto alias : {"classic_studio", "default_studio", "stadium"}) {
+        change["venueId"] = alias;
+        settings.apply(change, {true, false});
+        const auto expected = std::string_view(alias) == "classic_studio" ? render::BasicStudio : render::DefaultVenue;
+        check(main.venueId == expected && settings.sensor.venueId == expected, "Legacy venue not migrated");
+    }
+    for (auto id : {"basic_studio", "none", "shenzhen_bay_sports_center_gymnasium"}) {
         change["venueId"] = id;
         settings.apply(change, {true, false});
         check(main.venueId == id && settings.sensor.venueId == id, "Venue lost on settings.apply");
@@ -160,7 +167,7 @@ int main(int argc, char **argv) try {
         check(main.venueId == "none" ? paths.geometry.empty() : paths.geometry == folder / "stadium.glb",
               "Wrong venue geometry");
     }
-    check(render::effectiveVenue("lab_flat", "classic_studio") == "none", "Lab loaded a venue");
+    check(render::effectiveVenue("lab_flat", "basic_studio") == "none", "Lab loaded a venue");
     check(render::hiddenVenueLayers(0,7.49f,0,0) == 0 &&
           render::hiddenVenueLayers(0,7.5f,0,0) == render::venueLayer("Venue_Overhead_Scoreboard"),
           "Wrong ceiling clearance");
@@ -268,6 +275,15 @@ int main(int argc, char **argv) try {
     decoder.decode(next.bytes, 5, frame);
     check(frame.restingRevision == 11 && frame.resting.size() == 1 && frame.resting[0].position[0] == 4.f && frame.flying.empty(), "Delta cleared the sleeping slot");
     check(!frame.sensor && frame.robots.empty() && frame.props.base[0].opening == .45, "Delta lost props or retained stale camera");
+    render::FrameState cameras;
+    for (int mode : {5, 3, 4, 5, 1, 2}) {
+        Packet packet(cameras.cameraSeq + 1, true);
+        packet.bytes[12] = static_cast<char>(mode);
+        decoder.decode(packet.bytes, 5, cameras);
+        const auto mask = [](const IndustrialView &v) { return render::hiddenVenueLayers(38, 15, 24, -1, v.cameraMode); };
+        check((mask(cameras.main.view) == 0) == (mode == 5), "Wrong SRF2 main venue mask");
+        check(cameras.sensor && mask(cameras.sensor->view) != 0, "Sensor inherited free flight");
+    }
     auto rejects = [&](const Packet &packet, uint32_t epoch, render::FrameState copy) {
         try { decoder.decode(packet.bytes, epoch, copy); }
         catch (const std::invalid_argument &) { return; }

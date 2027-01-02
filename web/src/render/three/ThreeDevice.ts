@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { registerEmitterMapping, registerWebGlEmitterMapping } from './EmitterToneMapping';
 import { beginWebGpuAttempt, type WebGpuAttempt } from '../WebGpuRecovery';
 import type { RenderQualityConfig } from '@/contracts';
 import type { PmremGeneratorLike } from '../ArenaEnvironmentAndLighting';
@@ -56,6 +57,7 @@ interface GpuAdapterInfoLike {
 }
 
 interface WebGpuRendererLike extends UnifiedRenderer {
+  library: import('three/webgpu').WebGPURenderer['library'];
   init(): Promise<unknown>;
   onDeviceLost?: (info: { message?: string }) => void;
   _getFallback?: unknown;
@@ -168,15 +170,15 @@ export class ThreeDevice {
       // Parallelize WebGPU core + TSL + BloomNode (+ SMAANode on Ultra) dynamic imports up-front so
       // the 3-hop module waterfall collapses into 1 parallel fetch overlapping with requestAdapter/requestDevice.
       const webgpuModPromise = import('three/webgpu');
+      const tslPromise = import('three/tsl');
       const warmPostImports: Array<Promise<unknown>> = [
-        import('three/tsl'),
         import('three/examples/jsm/tsl/display/BloomNode.js'),
       ];
       if (quality().msaa && quality().preset === 'ultra') {
         warmPostImports.push(import('three/examples/jsm/tsl/display/SMAANode.js'));
       }
       void Promise.allSettled(warmPostImports);
-      const webgpuMod = await webgpuModPromise;
+      const [webgpuMod, tsl] = await Promise.all([webgpuModPromise, tslPromise]);
       if (this.disposed) return null;
 
       webgpuRenderer = new webgpuMod.WebGPURenderer({
@@ -187,6 +189,7 @@ export class ThreeDevice {
 
       // Three r175 otherwise tries WebGL on the very same canvas when Dawn
       // fails after getContext('webgpu'). Only the viewport owns fallback.
+      registerEmitterMapping(webgpuRenderer.library, tsl);
       webgpuRenderer._getFallback = null;
       webgpuRenderer.onDeviceLost = info => this.deviceLost(info.message || 'WebGPU device lost');
       await webgpuRenderer.init();
@@ -247,6 +250,7 @@ export class ThreeDevice {
       preserveDrawingBuffer: false,
     });
 
+    registerWebGlEmitterMapping();
     cancelWebGlRelease(canvas);
     glRenderer.outputColorSpace = THREE.SRGBColorSpace;
     glRenderer.toneMapping = THREE.ACESFilmicToneMapping;

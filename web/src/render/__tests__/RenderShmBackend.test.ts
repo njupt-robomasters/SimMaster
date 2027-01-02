@@ -226,11 +226,11 @@ describe('Render Protocol v2', () => {
       peer.ready();
       peer.image();
       render();
-      frame.venueId = 'classic_studio';
+      frame.venueId = 'basic_studio';
       await backend.loadArena(frame.arenaId, frame.venueId);
       peer.image(2);
       render();
-      expect(peer.commands('settings.apply').at(-1)?.venueId).toBe('classic_studio');
+      expect(peer.commands('settings.apply').at(-1)?.venueId).toBe('basic_studio');
       expect(backend.hasPresentedFrame()).toBe(false);
       peer.image(3);
       render();

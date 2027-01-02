@@ -349,17 +349,26 @@ describe('Multiplayer Red vs Blue Health Bar Full-Strip Coverage & WebGPU Isolat
       expect(redTarget.hpDataStrip).toBeDefined();
       expect(blueTarget.hpDataStrip).toBeDefined();
 
-      // Both start at 100% full vertical coverage
+      // Coverage lives in the team primary. The other channels fall off
+      // towards the coloured rim at different rates for red and blue.
+      const coverage = (rgba: Uint8Array, channel: number) => rgba.filter((_, i) => i % 4 === channel);
       const redBufFull = redTarget.hpDataStrip!.buffers[redTarget.hpDataStrip!.activeSlot];
       const blueBufFull = blueTarget.hpDataStrip!.buffers[blueTarget.hpDataStrip!.activeSlot];
-      expect(Array.from(redBufFull)).toEqual(Array.from(blueBufFull));
+      expect(coverage(redBufFull, 0)).toEqual(coverage(blueBufFull, 2));
+      expect(coverage(redBufFull, 1)).toEqual(coverage(blueBufFull, 1));
+      expect(redBufFull[0]).toBe(255);
+      expect(blueBufFull[2]).toBe(255);
+      expect(redBufFull[2]).toBeLessThan(16);
+      expect(blueBufFull[0]).toBeLessThan(16);
 
       // Symmetric 50% vertical coverage
       updateHpDataStrip(redTarget.hpDataStrip!, 0.5, false, 0);
       updateHpDataStrip(blueTarget.hpDataStrip!, 0.5, false, 1);
       const redBufHalf = redTarget.hpDataStrip!.buffers[redTarget.hpDataStrip!.activeSlot];
       const blueBufHalf = blueTarget.hpDataStrip!.buffers[blueTarget.hpDataStrip!.activeSlot];
-      expect(Array.from(redBufHalf)).toEqual(Array.from(blueBufHalf));
+      expect(coverage(redBufHalf, 0)).toEqual(coverage(blueBufHalf, 2));
+      expect(coverage(redBufHalf, 1)).toEqual(coverage(blueBufHalf, 1));
+      expect(coverage(redBufHalf, 0).filter(value => value > 127)).toHaveLength(redBufHalf.length / 8);
     } finally {
       geo.dispose();
       redMat.dispose();

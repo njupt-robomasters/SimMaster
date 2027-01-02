@@ -42,7 +42,7 @@ describe('WebLocalSession drive providers', () => {
       return session.getPhysicsBridge().getRobotState(3)?.position.x;
     };
     try {
-      await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3);
+      await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3);
       session.setControlSource('mcu');
       session.setMcuPoseSource(bridge, descriptor);
       session.ingestMcuHilPose(ws);
@@ -80,7 +80,7 @@ describe('WebLocalSession drive providers', () => {
     };
     const descriptor = { name: 'test', version: 1, joints: ['gimbal_yaw_joint'] };
     try {
-      await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3);
+      await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3);
       session.setControlSource('mcu');
       session.setCameraMode(2);
       session.setMcuPoseSource(bridge, descriptor);
@@ -120,7 +120,7 @@ describe('WebLocalSession drive providers', () => {
   it('merges continuous HIL updates and projects a single immutable snapshot at the read boundary', async () => {
     const session = new WebLocalSession({ enableWasmWorker: false });
     try {
-      await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3);
+      await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3);
       session.setControlSource('mcu');
       const referee = session.getRefereeEngine();
       const projected = vi.spyOn(referee, 'getSnapshot');
@@ -172,7 +172,7 @@ describe('WebLocalSession drive providers', () => {
       penalties.push(robot.overpowerRemainingSeconds);
     });
     try {
-      await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3);
+      await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3);
       session.applyRefereeCommand('start');
       session.setControlSource('mcu');
       const sample = pose();
@@ -197,7 +197,7 @@ describe('WebLocalSession drive providers', () => {
     const fired = vi.fn();
     session.subscribeShotFired(fired);
     try {
-      await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3);
+      await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3);
       session.setRemotePlayerOnline(103, true, 'wheel_leg');
       const sample = vi.fn(() => [
         { robotId: 3, position: { x: 11, y: 0, z: 0.24 } },
@@ -254,7 +254,7 @@ describe('WebLocalSession drive providers', () => {
     const fired = vi.fn();
     session.subscribeShotFired(fired);
     try {
-      await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3);
+      await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3);
       session.setControlSource('mcu');
       const source = pose();
       session.ingestMcuHilPose(source, true);

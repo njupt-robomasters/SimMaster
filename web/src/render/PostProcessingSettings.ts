@@ -13,8 +13,8 @@ export interface PostPipelineOptions {
 // Live photographic studio bloom: significantly tighter radius & restrained strength matching real RMUC broadcast photography
 // (crisp saturated LED strips with only a subtle 2-5px tight edge glare — zero wide neon haze bleeding onto dark armor).
 export const LIVE_BLOOM_THRESHOLD = 2.55;
-export const LIVE_BLOOM_STRENGTH = 0.068;
-export const LIVE_BLOOM_RADIUS = 0.16;
+export const LIVE_BLOOM_STRENGTH = 0.082;
+export const LIVE_BLOOM_RADIUS = 0.10;
 export const LIVE_BLOOM_REF_STRENGTH = 0.085;
 export const LIVE_EXPOSURE_EV_REF = 0.065;
 export const DEFAULT_RCAS_SHARPNESS = 0.26;
@@ -60,6 +60,14 @@ function matchesGrading(imaging: CameraImagingPreset, ref: PostGradingTuple): bo
   );
 }
 
+export function displayBloom(
+  quality: RenderQualityConfig,
+  imaging = quality.mainImaging,
+  previewAimbot = Boolean(quality.previewAimbotCamera),
+): boolean {
+  return Boolean(quality.bloom && !previewAimbot && imaging?.ispProfile !== 'hikvision-low-exp');
+}
+
 /**
  * Pure predicate deciding whether the fullscreen post-processing pipeline
  * (`EffectComposer`+`UnrealBloomPass`+`RCAS` on WebGL2; `PostProcessing`+`BloomNode`+`RCAS` on WebGPU)
@@ -71,9 +79,9 @@ export function shouldUsePostPipeline(
   imaging?: CameraImagingPreset,
   previewAimbot = Boolean(quality.previewAimbotCamera),
 ): boolean {
-  if (quality.bloom && !previewAimbot) return true;
-  if (Boolean(quality.msaa && quality.preset === 'ultra')) return true;
   const activeImaging = imaging ?? (previewAimbot ? quality.aimbotImaging : quality.mainImaging);
+  if (displayBloom(quality, activeImaging, previewAimbot)) return true;
+  if (Boolean(quality.msaa && quality.preset === 'ultra')) return true;
   if (!activeImaging) return false;
   if (matchesGrading(activeImaging, NEUTRAL_POST_GRADING)) return false;
   if (activeImaging.ispProfile === 'clean' && matchesGrading(activeImaging, DEFAULT_CLEAN_POST_GRADING)) {
@@ -86,7 +94,7 @@ export function postOptions(quality: RenderQualityConfig): PostPipelineOptions {
   return {
     msaaEnabled: Boolean(quality.msaa),
     smaaEnabled: Boolean(quality.msaa && quality.preset === 'ultra'),
-    bloomEnabled: Boolean(quality.bloom && !quality.previewAimbotCamera),
+    bloomEnabled: displayBloom(quality),
     bloomStrength: LIVE_BLOOM_STRENGTH,
     bloomRadius: LIVE_BLOOM_RADIUS,
     bloomThreshold: LIVE_BLOOM_THRESHOLD,

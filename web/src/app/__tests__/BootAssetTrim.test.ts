@@ -64,12 +64,12 @@ it('lets a native menu switch reach the viewport only after its asset root is ac
     vi.spyOn(engine, 'getControlLease').mockReturnValue({ ...engine.getControlLease(), isSelfActiveController: true });
     const prepare = vi.spyOn(engine, 'prepareAssets').mockReturnValue(published);
     useAppStore.setState({ activeRenderBackendId: 'render-shm', arenaId: 'rmul2027_3v3' });
-    const preview = runtime.switchArenaPreview('rmul2027_3v3', 'default_studio');
+    const preview = runtime.switchArenaPreview('rmul2027_3v3', 'shenzhen_bay_sports_center_gymnasium');
     await vi.waitFor(() => expect(prepare).toHaveBeenCalledOnce());
     expect(ready).not.toHaveBeenCalled();
     release();
     await preview;
-    expect(ready).toHaveBeenCalledExactlyOnceWith('rmul2027_3v3', 'default_studio');
+    expect(ready).toHaveBeenCalledExactlyOnceWith('rmul2027_3v3', 'shenzhen_bay_sports_center_gymnasium');
   } finally {
     release();
     await runtime.dispose();
@@ -180,7 +180,7 @@ function latch() {
 }
 
 const three = {
-  arenaId: 'rmul2027_3v3', venueId: 'default_studio', profileId: 'wheel_leg',
+  arenaId: 'rmul2027_3v3', venueId: 'shenzhen_bay_sports_center_gymnasium', profileId: 'wheel_leg',
   robotId: 0, team: 'spectator', controlSource: 'direct',
 } as const;
 

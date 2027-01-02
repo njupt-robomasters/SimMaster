@@ -113,6 +113,7 @@ void FrameDecoder::decode(std::string_view payload, uint32_t epoch, FrameState &
     const auto ms = r.get<double>();
     if (sensor > 1 || count > 64 || !(ms >= 0 && ms < 1.84e13)) throw std::invalid_argument("Invalid SRF2 header");
     s.main = r.camera();
+    s.main.view.cameraMode = cameraMode;
     s.sensor = sensor ? std::optional<CameraState>(r.camera()) : std::nullopt;
     s.robots.resize(count);
     for (auto &robot : s.robots) {

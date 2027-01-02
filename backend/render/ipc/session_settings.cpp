@@ -75,7 +75,7 @@ void SessionSettings::apply(const json::Value &settings, RenderCapabilities caps
     base.apply(caps);
     if (const auto *venue = settings.find("venueId")) {
         if (!validAssetId(venue->asString())) throw std::invalid_argument("Invalid venue ID");
-        base.venueId = venue->asString();
+        base.venueId = canonicalVenue(venue->asString());
     }
 
     preview = flag(settings, "previewAimbotCamera");

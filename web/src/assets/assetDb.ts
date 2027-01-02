@@ -361,6 +361,7 @@ export class AssetStorage {
       }
 
       const sources = new Map<string, CachedAssetRecord>();
+      const moved = new Set<string>();
       const replacements: CachedAssetRecord[] = [];
       for (const file of files.values()) {
         signal.throwIfAborted();
@@ -378,12 +379,16 @@ export class AssetStorage {
           record = stored;
         }
         replacements.push({ ...record, path: file.path, bundleId: file.bundleId, contentType: file.contentType });
+        // Several venues can share identical probes. Retire every superseded copy
+        // once its verified replacement is part of the same transaction.
+        for (const old of retired.get(file.sha256) ?? []) {
+          if (sameAssetContent(old, file)) moved.add(old.path);
+        }
       }
       if (!replacements.length || this.disk.disposed) return;
       signal.throwIfAborted();
-      const moved = [...sources.keys()].filter(path => !files.has(path));
       this.metaEpoch++;
-      if (this.disk.available) await this.disk.writeRecords(replacements, moved);
+      if (this.disk.available) await this.disk.writeRecords(replacements, [...moved]);
       if (this.disk.disposed) return;
       for (const path of moved) {
         this.accessed.delete(path);

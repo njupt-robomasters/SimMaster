@@ -22,7 +22,7 @@ describe('speed monitor on the pitch link', () => {
     expect(monitor.position.z).toBeCloseTo(dedicated ? .16 : .172);
     expect(lamps[0].position.z).toBe(-lamps[1].position.z);
     expect(lamps[1].position.z).toBe(dedicated ? .06 : .023);
-    const update = () => lights.update(robot, 0, false, undefined, false);
+    const update = () => lights.update(robot, 0, undefined, false);
     robot.heatRatio = .4;
     update();
     expect(lamps.map(lamp => lamp.scale.x)).toEqual([.4, .4]);

@@ -57,6 +57,7 @@ struct Imaging {
         } else if (index == 2) {
             value.fovDeg = 56.f;
             value.automatic = false;
+            value.bloom = false;
             value.ev = 0.f;
             value.strength = .035f;
             value.core = .01f;

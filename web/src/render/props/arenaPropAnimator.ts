@@ -6,6 +6,7 @@ import {
   CORE_UNLIT_FROSTED,
   CRYSTAL_GLASS_TINT,
   DART_GREEN,
+  WHITE,
   DIFFUSER_DARK,
   OFF,
   TEAM_BLUE,
@@ -42,13 +43,17 @@ const RED_CORE_STYLE: TechCoreLightStyle = {
 
 const BLUE_CORE_STYLE: TechCoreLightStyle = { ...RED_CORE_STYLE, teamColor: TEAM_BLUE };
 
+// Linear radiance at the 16 ms reference. UV masks narrow the white mix
+// to the strip centre. Matrix screens retain their separate LED primaries.
+const STRIP = [new THREE.Color(1, 0.36, 0.075), new THREE.Color(0.09, 0.53, 1)];
+const CORE = [new THREE.Color(1, 0.060, 0.010), new THREE.Color(0.015, 0.18, 1)];
+
 function applyDartGuideLed(
   material: THREE.MeshStandardMaterial,
   alive: boolean,
-  intensity = 6.4,
 ): void {
-  material.emissive.copy(alive ? DART_GREEN : OFF);
-  material.emissiveIntensity = alive ? intensity : 0;
+  material.emissive.copy(alive ? WHITE : OFF);
+  material.emissiveIntensity = alive ? 5.6 : 0;
   material.color.copy(alive ? DART_GREEN : DIFFUSER_DARK).multiplyScalar(alive ? 0.14 : 1.0);
 }
 
@@ -70,9 +75,8 @@ function updateOutpostBarTarget(
   }
 
   if (alive) {
-    material.emissive.copy(col);
-    material.emissiveIntensity =
-      lightRole === 4 ? 7.0 : target.hasVerticalHpStrip ? 6.4 : 6.4 * (0.25 + 0.75 * hpFrac);
+    material.emissive.copy(target.hasVerticalHpStrip ? STRIP[ownerTeam] : col);
+    material.emissiveIntensity = lightRole === 4 ? 3.6 : 5.4;
     material.color.copy(target.hasVerticalHpStrip ? DIFFUSER_DARK : col);
     if (!target.hasVerticalHpStrip) {
       material.color.multiplyScalar(0.14);
@@ -86,7 +90,6 @@ function updateOutpostBarTarget(
 
 function updateBaseCoreTarget(
   target: ArenaPropLightTarget,
-  teamCol: THREE.Color,
   props: RenderPropState,
   baseMaxHp: number,
 ): void {
@@ -100,13 +103,8 @@ function updateBaseCoreTarget(
     updateHpDataStrip(target.hpDataStrip, hpFrac, true, team);
   }
   if (hpFrac > 0 && openGain > 0.001) {
-    // Always tint with saturated team primary (`TEAM_RED` / `TEAM_BLUE`), matching role 2 & 16
-    // so Base inner core can never wash out to white under WebGPU multi-pass texture rebinding.
-    material.emissive.copy(teamCol);
-    // Keep Base inner core vivid & saturated (hits full emitter chroma preservation at 4.2)
-    // while keeping bloom excess ~3.3x lower than prior 8.0 so zero haze bleeds onto the lower armor plate.
-    material.emissiveIntensity =
-      (target.hasVerticalHpStrip ? 4.2 : 4.2 * (0.15 + 0.85 * hpFrac)) * openGain;
+    material.emissive.copy(CORE[team]).multiplyScalar(openGain);
+    material.emissiveIntensity = 6.8;
     material.color.copy(DIFFUSER_DARK);
   } else {
     material.emissive.copy(OFF);
@@ -130,8 +128,8 @@ function updateBasePetalTarget(
     updateHpDataStrip(target.hpDataStrip, hpFrac, false, team);
   }
   if (alive) {
-    material.emissive.copy(teamCol);
-    material.emissiveIntensity = target.lightRole === 2 ? 4.2 : 3.35;
+    material.emissive.copy(target.hasVerticalHpStrip ? STRIP[team] : teamCol);
+    material.emissiveIntensity = target.lightRole === 2 ? 5.4 : 3.6;
     material.color.copy(target.hasVerticalHpStrip ? DIFFUSER_DARK : teamCol);
     if (!target.hasVerticalHpStrip) {
       material.color.multiplyScalar(0.14);
@@ -160,10 +158,9 @@ function updateCrystalSleeveTarget(
   }
   material.color.copy(CRYSTAL_GLASS_TINT);
   if (hpFrac > 0 && openGain > 0.001) {
-    material.emissive.copy(teamCol);
-    material.emissiveIntensity =
-      (target.crystalStrip ? 0.72 : 0.28 + 0.44 * hpFrac) * openGain;
-    material.opacity = target.crystalStrip ? 0.30 : 0.18 + 0.12 * hpFrac;
+    material.emissive.copy(teamCol).multiplyScalar(openGain);
+    material.emissiveIntensity = 3.4;
+    material.opacity = 0.45;
   } else {
     material.emissive.copy(OFF);
     material.emissiveIntensity = 0;
@@ -235,12 +232,12 @@ export function updateArenaPropEmissiveMaterials(
     }
 
     if (lightRole === 5) {
-      applyDartGuideLed(material, (team === 0 ? props.redBaseHp : props.blueBaseHp) > 0, 4.2);
+      applyDartGuideLed(material, (team === 0 ? props.redBaseHp : props.blueBaseHp) > 0);
       continue;
     }
 
     if (lightRole === 3) {
-      updateBaseCoreTarget(target, teamCol, props, baseMaxHp);
+      updateBaseCoreTarget(target, props, baseMaxHp);
       continue;
     }
 

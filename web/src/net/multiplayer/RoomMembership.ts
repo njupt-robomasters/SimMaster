@@ -1,10 +1,10 @@
-import { getDefaultLobbyRulesForMode, normalizeRoomName, resolveRoomName, type RoomMemberView, type MatchStartingFormations,
+import { getDefaultLobbyRulesForMode, normalizeRoomName, parseVenueId, resolveRoomName, type RoomMemberView, type MatchStartingFormations,
   type EngineCapabilities, type LobbyRules } from '@/contracts';
 import type { NatType } from '@/contracts/NatTypes';
 import type { LocalIdentityRecord } from '@/identity/IdentityService';
 import { defaultSeatProfile, readSeatVehicles } from '@/sim/seatVehicles';
 import { profileName } from '../sync/roomSeats';
-import { arenaIdToFormat, decodeWireMapIdDefaultZero, isRobotSeatAvailableInArena, isValidArenaId, isValidVenueId } from '../sync/ArenaMapCodec';
+import { arenaIdToFormat, decodeWireMapIdDefaultZero, isRobotSeatAvailableInArena, isValidArenaId } from '../sync/ArenaMapCodec';
 import { sanitizeStartingFormations } from '../sync/StartingFormations';
 import { APP_VERSION, type RoomMetaMsg, type UpdateConfigMsg } from '../ProtoCodec';
 import { evaluateSeatEligibility, type HostRoomOptions, type MultiplayerSnapshot } from './roomShareAndDirectory';
@@ -52,7 +52,7 @@ export function configurationPatch(s: MultiplayerSnapshot, cfg: UpdateConfigMsg,
   const members = s.members.map(m => m.robotId && ((!rules.allowDirectControl && !m.hasLocalEngine) ||
     !isRobotSeatAvailableInArena(arenaId, m.robotId, rules)) ? { ...m, robotId: 0, role: 1, isReady: false } : m);
   return {
-    members, rules, arenaId, venueId: isValidVenueId(cfg.venueId) ? cfg.venueId : s.venueId,
+    members, rules, arenaId, venueId: parseVenueId(cfg.venueId) ?? s.venueId,
     format: arenaIdToFormat(arenaId), arenaEpoch: s.arenaEpoch + Number(changed), allowJoin, publicVisible,
     startingFormations: cfg.startingFormations ?? s.startingFormations, hasPassword,
   };
@@ -122,9 +122,10 @@ export class RoomMembership {
   }
 
   apply(s: MultiplayerSnapshot, meta: RoomMetaMsg, self: string): Partial<MultiplayerSnapshot> | null {
-    const { mapId, venueId, hostUid, ownerUid, epoch, revision, arenaEpoch = 0 } = meta;
+    const { mapId, hostUid, ownerUid, epoch, revision, arenaEpoch = 0 } = meta;
+    const venueId = parseVenueId(meta.venueId);
     if (!epoch || !revision || !hostUid || !ownerUid || !meta.rules || meta.roomCode !== s.roomCode ||
-        !isValidArenaId(mapId) || !isValidVenueId(venueId) || epoch < s.epoch || arenaEpoch < s.arenaEpoch ||
+        !isValidArenaId(mapId) || !venueId || epoch < s.epoch || arenaEpoch < s.arenaEpoch ||
         (epoch === s.epoch && (revision < s.metaRevision || ownerUid !== s.ownerUid))) return null;
     if (!meta.roomName || meta.roomName !== normalizeRoomName(meta.roomName)) return null;
     if (!meta.members?.some(m => m.uid === self && m.isOnline) || !meta.members.some(m => m.uid === hostUid)) return null;

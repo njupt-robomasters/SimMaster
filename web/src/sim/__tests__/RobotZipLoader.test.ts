@@ -304,7 +304,7 @@ describe('RobotZipLoader — Drag-and-Drop Robot Zip Validation', () => {
 
     const session = new WebLocalSession({ enableWasmWorker: false, autoRunLoop: false });
     session.registerCustomRobotPackage(res.package!);
-    await session.startArena('lab_flat', 'default_studio', 'custom_omni', 3);
+    await session.startArena('lab_flat', 'shenzhen_bay_sports_center_gymnasium', 'custom_omni', 3);
 
     const beforeX = session.getLatestRenderFrame().robots.find((r) => r.robotId === 3)!.position.x;
     for (let i = 0; i < 20; i++) {

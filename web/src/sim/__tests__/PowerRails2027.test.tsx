@@ -253,7 +253,7 @@ describe('2027 3-Rail Power Supply (Chassis / Gimbal / Shooter 17mm·42mm)', () 
       initialRobotId: 3,
       initialProfileId: 'wheel_leg',
     });
-    await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3);
+    await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3);
     session.applyRefereeCommand('start-running');
 
     // 1. Zero ammo in InProgress: chassis & gimbal work, shooter CANNOT fire
@@ -330,7 +330,7 @@ describe('2027 3-Rail Power Supply (Chassis / Gimbal / Shooter 17mm·42mm)', () 
     expect(firedShots.length).toBe(shotsBeforeDead);
 
     // 4. FreeRoam (`lab_flat`) with 0 ammo -> all 3 rails ON & firing works!
-    await session.startArena('lab_flat', 'default_studio', 'wheel_leg', 3);
+    await session.startArena('lab_flat', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3);
     const shotsBeforeFree = firedShots.length;
     session.pushInput({
       ...EMPTY_DIRECT_INPUT,
@@ -392,7 +392,7 @@ describe('2027 3-Rail Power Supply (Chassis / Gimbal / Shooter 17mm·42mm)', () 
       initialArenaId: 'rmuc2027_7v7',
       initialRobotId: 3,
     });
-    await guestSession.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3);
+    await guestSession.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3);
     guestSession.applyAuthoritativeMatchTick(decoded.matchTick!);
     const guestSnap = guestSession.getLatestMatchSnapshot();
 

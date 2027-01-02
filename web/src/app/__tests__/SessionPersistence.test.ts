@@ -73,9 +73,9 @@ function makeManifest(overrides: Partial<AssetManifest> = {}): AssetManifest {
         fileCount: 1,
         dependencies: ['core', 'shared_arena_textures'],
       },
-      venue_default_studio: {
-        id: 'venue_default_studio',
-        labelKey: 'venue.default_studio.label',
+      venue_shenzhen_bay_sports_center_gymnasium: {
+        id: 'venue_shenzhen_bay_sports_center_gymnasium',
+        labelKey: 'venue.shenzhen_bay_sports_center_gymnasium.label',
         stage: 1,
         kind: 'venue',
         totalBytes: 3_000_000,
@@ -126,11 +126,11 @@ function makeManifest(overrides: Partial<AssetManifest> = {}): AssetManifest {
         stage: 1,
       },
       {
-        path: 'environments/default_studio/stadium.glb',
+        path: 'environments/shenzhen_bay_sports_center_gymnasium/stadium.glb',
         sizeBytes: 3_000_000,
         sha256: 'eeee5555',
         contentType: 'model/gltf-binary',
-        bundleId: 'venue_default_studio',
+        bundleId: 'venue_shenzhen_bay_sports_center_gymnasium',
         stage: 1,
       },
       {
@@ -157,7 +157,7 @@ function makePersistedState(
     savedAtMs: 1_700_000_000_000,
     screen: 'arena',
     arenaId: 'rmuc2027_7v7',
-    venueId: 'default_studio',
+    venueId: 'shenzhen_bay_sports_center_gymnasium',
     selectedProfileId: 'wheel_leg',
     selectedTeam: 'red',
     selectedRobotId: 3,
@@ -171,10 +171,22 @@ function makePersistedState(
 }
 
 describe('SessionPersistence & Zero-Splash Boot Restore', () => {
+  it.each([['default_studio', VENUE_IDS[0]], ['classic_studio', 'basic_studio']])(
+    'migrates %s before resolving cached bundles and only saves the current id', (alias, expected) => {
+      const session = createMemoryStorage();
+      const original = makePersistedState(makeManifest());
+      session.setItem(SESSION_STORAGE_KEY, JSON.stringify({ ...original, venueId: alias }));
+      const restored = loadPersistedSession({ session }, { navigationType: 'reload' })!;
+      expect(restored.venueId).toBe(expected);
+      expect(savePersistedSession(restored, { session })).toBe(true);
+      expect(JSON.parse(session.getItem(SESSION_STORAGE_KEY)!).venueId).toBe(expected);
+    },
+  );
+
   it.each(VENUE_IDS)('restores %s from the same tab and checks its menu and arena assets', venueId => {
     const manifest = makeManifest();
     const id = 'venue_' + venueId;
-    manifest.bundles[id] = { ...manifest.bundles.venue_default_studio, id };
+    manifest.bundles[id] = { ...manifest.bundles.venue_shenzhen_bay_sports_center_gymnasium, id };
     const session = createMemoryStorage();
     const state = makePersistedState(manifest, { venueId });
     expect(isValidVenueId(venueId)).toBe(true);
@@ -277,7 +289,7 @@ describe('SessionPersistence & Zero-Splash Boot Restore', () => {
   it('includes catalog changes in the boot fingerprint even when all file digests match', () => {
     const initial = makeManifest({
       arenas: [{ id: 'rmuc2027_7v7', labelKey: 'arena.rmuc2027_7v7.label', enabled: true, assetPath: 'arenas/rmuc2027_7v7/field.glb' }],
-      venues: [{ id: 'default_studio', labelKey: 'venue.default_studio.label', assetPath: 'environments/default_studio/stadium.glb' }],
+      venues: [{ id: 'shenzhen_bay_sports_center_gymnasium', labelKey: 'venue.shenzhen_bay_sports_center_gymnasium.label', assetPath: 'environments/shenzhen_bay_sports_center_gymnasium/stadium.glb' }],
     });
     const before = computeManifestHash(initial);
     expect(computeManifestHash({ ...initial, generatedAtIso: 'later' })).toBe(before);

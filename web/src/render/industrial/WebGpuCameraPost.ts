@@ -1,3 +1,4 @@
+import { emitterColor } from '../three/EmitterToneMapping';
 import type * as THREE from 'three';
 import type { WebGpuOffscreenCaptureHandle } from './WebGpuFormat';
 
@@ -68,11 +69,9 @@ function buildCameraPost(
     float,
     floor,
     max,
-    min,
     mix,
     mod,
     pow,
-    smoothstep,
     step,
     texture,
     uniform,
@@ -115,19 +114,7 @@ function buildCameraPost(
     const srgb = mix(hi, lo, step(toneMapped, vec3(0.0031308, 0.0031308, 0.0031308)));
 
     const lin = hdrBalanced.mul(expClamped);
-    const peak = max(lin.r, max(lin.g, lin.b));
-    const chroma = lin.div(max(peak, float(0.0001)));
-    const purity = float(1.0).sub(min(chroma.r, min(chroma.g, chroma.b)));
-    const emitter = smoothstep(float(1.1), float(4.2), peak).mul(
-      smoothstep(float(0.58), float(0.94), purity),
-    );
-    const chromaClamped = clamp(chroma, float(0.0), float(1.0));
-    const chromaSrgb = mix(
-      vec3(0.0, 0.0, 0.0),
-      pow(max(chromaClamped, vec3(1e-6, 1e-6, 1e-6)), vec3(1.0 / 2.2)),
-      step(vec3(1e-6, 1e-6, 1e-6), chromaClamped),
-    );
-    let col = mix(srgb, chromaSrgb, emitter.mul(0.78));
+    let col = emitterColor(tslMod, lin, srgb);
 
     const safeGamma = max(gammaUniform, float(0.5));
     const clampedCol = clamp(col, float(0.0), float(1.0));

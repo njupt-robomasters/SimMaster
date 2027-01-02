@@ -1,6 +1,7 @@
 import { ownsResumeSession, isReloadNavigation, RESUME_STORAGE_KEY, SESSION_STORAGE_KEY } from './SessionTab';
 export { detectNavigationType, isReloadNavigation, RESUME_STORAGE_KEY, SESSION_STORAGE_KEY } from './SessionTab';
-import { isRobotSeatAvailableInArena, isValidVenueId } from '@/net/sync/ArenaMapCodec';
+import { isRobotSeatAvailableInArena } from '@/net/sync/ArenaMapCodec';
+import { parseVenueId } from '@/contracts/ISimulationSession';
 import { readSeatVehicles } from '@/sim/seatVehicles';
 import type {
   ArenaId,
@@ -75,7 +76,8 @@ export function parsePersistedSession(raw: string | null | undefined): Persisted
   if (typeof r.savedAtMs !== 'number' || !Number.isFinite(r.savedAtMs) || r.savedAtMs <= 0) return null;
   if (typeof r.screen !== 'string' || !VALID_SCREENS.has(r.screen)) return null;
   if (typeof r.arenaId !== 'string' || !VALID_ARENAS.has(r.arenaId)) return null;
-  if (!isValidVenueId(r.venueId)) return null;
+  const venueId = parseVenueId(r.venueId);
+  if (!venueId) return null;
   if (typeof r.selectedProfileId !== 'string' || r.selectedProfileId.trim().length === 0) return null;
   if (typeof r.selectedTeam !== 'string' || !VALID_TEAMS.has(r.selectedTeam)) return null;
   if (typeof r.selectedRobotId !== 'number' || !Number.isInteger(r.selectedRobotId) || r.selectedRobotId < 0) {
@@ -92,7 +94,7 @@ export function parsePersistedSession(raw: string | null | undefined): Persisted
     savedAtMs: r.savedAtMs,
     screen: r.screen as PersistedScreen,
     arenaId: r.arenaId as ArenaId,
-    venueId: r.venueId,
+    venueId,
     selectedProfileId: r.selectedProfileId,
     selectedTeam: r.selectedTeam as TeamSide,
     selectedRobotId: r.selectedRobotId,

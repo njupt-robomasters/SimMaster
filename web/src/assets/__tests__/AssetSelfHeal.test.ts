@@ -54,7 +54,7 @@ function makeSelfHealManifest(payloads: Record<string, string | ArrayBuffer | Ui
       stage: 1 as const,
     },
     {
-      path: 'environments/default_studio/env.hdr',
+      path: 'environments/shenzhen_bay_sports_center_gymnasium/env.hdr',
       contentType: 'image/vnd.radiance',
       bundleId: 'arena_test',
       stage: 1 as const,
@@ -126,7 +126,7 @@ describe('AssetModelLoader + AssetManager end-to-end corrupt-blob self-heal', ()
       'i18n/en-US.json': healthySiblingText,
       'arenas/test/field.glb': validGlb,
       'arenas/test/floor-print.png': repairedPngBytes,
-      'environments/default_studio/env.hdr': repairedHdrBytes,
+      'environments/shenzhen_bay_sports_center_gymnasium/env.hdr': repairedHdrBytes,
       'arenas/test/floor-print.json': repairedJsonText,
       'arenas/test/physics/props.xml': repairedXmlText,
       'arenas/test/ext-albedo.webp': new Uint8Array([0x52, 0x49, 0x46, 0x46]),
@@ -184,7 +184,7 @@ describe('AssetModelLoader + AssetManager end-to-end corrupt-blob self-heal', ()
           { status: 200, headers: { 'Content-Type': 'image/png' } },
         );
       }
-      if (url.startsWith('./assets/environments/default_studio/env.hdr')) {
+      if (url.startsWith('./assets/environments/shenzhen_bay_sports_center_gymnasium/env.hdr')) {
         return new Response(
           repairedHdrBytes,
           { status: 200, headers: { 'Content-Type': 'image/vnd.radiance' } },
@@ -265,7 +265,7 @@ describe('AssetModelLoader + AssetManager end-to-end corrupt-blob self-heal', ()
       expect(tex).toBeInstanceOf(THREE.Texture);
 
       // 3) loadHdr self-heals & writes repaired HDR bytes back to AssetManager
-      const hdr = await loader.loadHdr('environments/default_studio/env.hdr');
+      const hdr = await loader.loadHdr('environments/shenzhen_bay_sports_center_gymnasium/env.hdr');
       expect(hdr).toBeInstanceOf(THREE.DataTexture);
 
       // 4) loadJson self-heals & writes repaired JSON bytes back to AssetManager
@@ -295,7 +295,7 @@ describe('AssetModelLoader + AssetManager end-to-end corrupt-blob self-heal', ()
       const storedPng = new Uint8Array((await manager.getArrayBuffer('arenas/test/floor-print.png'))!);
       expect(Array.from(storedPng)).toEqual(Array.from(repairedPngBytes));
 
-      const storedHdr = await manager.getText('environments/default_studio/env.hdr');
+      const storedHdr = await manager.getText('environments/shenzhen_bay_sports_center_gymnasium/env.hdr');
       expect(storedHdr).toContain('#?RADIANCE');
 
       expect(await manager.getJson('arenas/test/floor-print.json')).toEqual({

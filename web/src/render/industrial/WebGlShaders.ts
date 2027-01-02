@@ -1,3 +1,5 @@
+import { EMITTER_GLSL } from '../three/EmitterToneMapping';
+
 const POST_UNIFORMS = /* glsl */ `
   precision highp float;
 
@@ -12,6 +14,7 @@ const POST_UNIFORMS = /* glsl */ `
 `;
 
 const ACES_AND_SRGB = /* glsl */ `
+  ${EMITTER_GLSL}
   varying vec2 vUv;
 
   vec3 rrtAndOdtFit(vec3 v) {
@@ -48,17 +51,7 @@ const ACES_AND_SRGB = /* glsl */ `
 
 const EMITTER_GRADING = /* glsl */ `
     vec3 lin = hdrBalanced * max(uExposure, 0.0);
-    float peak = max(lin.r, max(lin.g, lin.b));
-    vec3 chroma = lin / max(peak, 0.0001);
-    float purity = 1.0 - min(chroma.r, min(chroma.g, chroma.b));
-    float emitter = smoothstep(1.1, 4.2, peak) * smoothstep(0.58, 0.94, purity);
-    vec3 chromaClamped = clamp(chroma, 0.0, 1.0);
-    vec3 chromaSrgb = mix(
-      vec3(0.0),
-      pow(max(chromaClamped, vec3(1e-6)), vec3(1.0 / 2.2)),
-      step(vec3(1e-6), chromaClamped)
-    );
-    vec3 col = mix(srgb, chromaSrgb, emitter * 0.78);
+    vec3 col = emitterColor(lin, srgb);
 
     float safeGamma = max(uGamma, 0.5);
     col = clamp(col, 0.0, 1.0);

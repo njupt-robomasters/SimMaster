@@ -88,5 +88,10 @@ class RadarBase(Layer):
         for i in range(3):
             u = INNER + i*(OUTER-INNER)/3
             self.solid('steel', u, u+(OUTER-INNER)/3, -1.28, 1.18, FLOOR, FLOOR + (.42-FLOOR)*(3-i)/3)
-        self.wall('print', self.at(INNER-.006,1.28), self.at(INNER-.006,-1.28), TOP-.238, TOP-.016, 'header')
+        # The printed lintel sits on the front edge, above the entrance and below the guard.
+        self.wall('sign', self.at(INNER-.006, 1.51), self.at(INNER-.006, -1.51), TOP-.246, TOP-.006, 'lintel')
+        edge = 'red_edge' if self.side > 0 else 'blue_edge'
+        for v in (-1.29, 1.266):
+            self.solid(edge, INNER-.007, INNER+.012, v-.009, v+.009, FLOOR+.03, TOP-.255)
+        self.solid(edge, INNER+.032, INNER+.052, -1.3, 1.275, TOP-.265, TOP-.25)
         return self

@@ -32,17 +32,17 @@ describe('Quick graphics controls', () => {
   it('uses the active venue catalog in both languages and applies each selection immediately', async () => {
     const panel = <QuickGraphicsPopover onClose={vi.fn()} />;
     const host = await mount(panel);
-    expect(button(host, '默认体育馆（春茧）').getAttribute('aria-selected')).toBe('true');
-    await click(button(host, '经典演播厅'));
-    expect(store().venueId).toBe('classic_studio');
+    expect(button(host, '春茧体育馆').getAttribute('aria-selected')).toBe('true');
+    await click(button(host, '简易演播厅'));
+    expect(store().venueId).toBe('basic_studio');
     await mount(panel, 'en-US');
-    expect(button(host, 'Classic Studio').getAttribute('aria-selected')).toBe('true');
+    expect(button(host, 'Basic Studio').getAttribute('aria-selected')).toBe('true');
     await click(button(host, 'No Venue'));
     expect(store().venueId).toBe('none');
-    await click(button(host, 'Spring Cocoon'));
-    expect(store().venueId).toBe('default_studio');
-    act(() => store().setVenueCatalog(store().venueCatalog.filter(venue => venue.id !== 'classic_studio')));
-    expect(button(host, 'Classic Studio')).toBeUndefined();
+    await click(button(host, 'Spring Cocoon Gymnasium'));
+    expect(store().venueId).toBe('shenzhen_bay_sports_center_gymnasium');
+    act(() => store().setVenueCatalog(store().venueCatalog.filter(venue => venue.id !== 'basic_studio')));
+    expect(button(host, 'Basic Studio')).toBeUndefined();
   });
 
   it('updates live load without rebuilding backend options or closing preset details', async () => {

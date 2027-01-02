@@ -33,11 +33,11 @@ export async function combatRoom(viewers = 0, pilotId = 103) {
       await mp.dispose();
     }
     onTestFinished(leave);
-    await session.startArena(arena, 'default_studio', 'wheel_leg', robotId);
+    await session.startArena(arena, 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', robotId);
     bridge.start();
     if (id === 'host') {
       await mp.hostRoom({
-        roomCode: code, arenaId: arena, venueId: 'default_studio', roomName: 'Combat',
+        roomCode: code, arenaId: arena, venueId: 'shenzhen_bay_sports_center_gymnasium', roomName: 'Combat',
         robotId, broadcastInLobby: false,
       });
     } else {

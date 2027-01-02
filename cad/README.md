@@ -19,6 +19,8 @@
 
 ## 2. 统一入口
 
+春茧体育馆（Spring Cocoon Gymnasium）位于深圳湾体育中心，正式英文名为 Shenzhen Bay Sports Center Gymnasium。目录及场馆 ID 为 `shenzhen_bay_sports_center_gymnasium`。简易演播厅（Basic Studio）使用 `basic_studio`。无体育馆和实验场使用春茧的 HDR 探针。
+
 使用 Python 3.12 或 3.13，在仓库根目录运行。外置工作树可传 `--step-dir` 指向主仓 `cad/raw/`。
 
 ```sh
@@ -32,11 +34,45 @@ python cad/scripts/build.py --robot wheel_leg --robot-source <source-directory>
 ```
 
 - `--arena` 支持 `7v7`、`3v3`、`1v1`、`lab_flat` 或 `all`。使用 `--assets-dir` 指定输出素材根目录，默认 `assets/`。
-- `--venues` 可独立重建两座场馆。经典演播厅使用现有赛场公共贴图的副本。春茧由 `lib/spring_cocoon.py` 组织看台、场边、吊装与程序化图集，各层在 glTF 内按材质合批。两馆各自保存一份对齐 5×3 顶灯阵的 HDR。
-- 默认沿用仓库随附的 `tournament.webp`。重绘赛事图集时运行 `python cad/scripts/build.py --venues --assets-dir tmp/venues/assets --brand-dir "<品牌视觉目录>/Logo图"`，离线读取原版 RoboMaster 标识 `gray_1.png`、`gray_2.png`、`gray_4.png` 的透明通道。雷达基座及出入口见 2027 超级对抗赛规则手册 V1.1.0 §4.2.5 图 4-18、4-19，未标注的梯级尺寸按图估算。
+- `--venues` 可独立重建两座场馆。简易演播厅使用现有赛场公共贴图的副本。春茧由 `lib/spring_cocoon.py` 组织看台、场边、吊装与程序化图集，各层在 glTF 内按材质合批。两馆各自保存一份对齐 5×3 顶灯阵的 HDR。
+- 春茧离线源位于 [venue](venue/)，随库提供文字和品牌蒙版、模拟器六机位静帧、[屏幕布局](venue/screens.json)。赛季、旗组、灯光和安装尺寸集中在 [venue_layout.py](scripts/lib/venue_layout.py)。雷达基座及出入口见 2027 超级对抗赛规则手册 V1.1.0 §4.2.5 图 4-18、4-19，未标注的梯级尺寸按图估算。
 - `--export-patched-step` 额外写出可供 CAD 软件检视的修补图纸，默认落入本地 `cad/patched/` 和其 `props/` 子目录。使用 `--cad-dir` 可切换输出根目录。
 - `--robot` 通过 `lib/robots.py` 按 `assets/robots/<profileId>/robot.json` 导入模型。输入结构和投稿要求见[机器人包指南](../docs/robot-package-guide.md)。
 - 指定 `--assets-dir tmp/robot-export/assets` 可导出独立车体，默认省略 `local/`。需要本机扩展时加 `--include-local`，复制电控清单、声明的 ELF、器件库与已登记的算法资源。请使用不含旧扩展的输出目录。原地重建模型保留原有扩展。
+
+### 春茧换图与重建
+
+以下命令在根目录运行。使用 Python 3.12/3.13 的独立环境并安装上列 requirements，Web 依赖用项目的 setup web 准备。换图和两馆重建使用库内素材。完整 7V7 另需表中 STEP，复制共享贴图可直接离线生成。日常换图使用空的临时输出，再由资产脚本校验后发布到工作树。
+
+```powershell
+python cad/scripts/build.py --screens cad/venue/screens.json --assets-dir tmp/screens/assets
+node scripts/assets/build-assets.mjs --src tmp/screens/assets
+python cad/scripts/build.py --flags --assets-dir tmp/flags/assets
+node scripts/assets/build-assets.mjs --src tmp/flags/assets
+python cad/scripts/build.py --venues --assets-dir tmp/venues/assets
+node scripts/assets/build-assets.mjs --src tmp/venues/assets
+New-Item -ItemType Directory -Force tmp/full/assets/arenas | Out-Null
+Copy-Item -Recurse assets/arenas/shared tmp/full/assets/arenas
+python cad/scripts/build.py --arena 7v7 --steps 1,2,3 --step-dir cad/raw --assets-dir tmp/full/assets
+node scripts/assets/build-assets.mjs --src tmp/full/assets
+node --test scripts/__tests__/asset-layout.test.mjs
+```
+
+从导播台看向旗帜，左红右蓝。坐标用模型局部 Y 向上，视线沿 +Z。屏幕左上角为 UV 原点。每路内容在模型中只占一张 WebP，独立亮度是线性白点倍数，边框独立于图源。`--screens` 读取输出目录已有模型，缺少时以仓库压缩模型为底本。仅更新图源时保留整个 GLB，改接线或亮度时只改 GLB 的 JSON。场馆资产清单重新生成后重启客户端加载。
+
+| 点位 | 方向或位置 | 默认源和像素 | 适配与白点 |
+| --- | --- | --- | --- |
+| main-front / left / back / right | 斗屏朝 −Z / +X / +Z / −X | finals 1536×800 | contain 2.45 |
+| end-left / end-right | 两端墙面 | red-monitor / blue-monitor 1152×576 | cover 2.25 |
+| upper-ring | 上环四次重复 | ring 1024×134 | contain 1.54 |
+| underside | 底屏 | seal 1024×1024 | contain 1.18 |
+| balcony | 环廊分段 | concourse 1024×128 | cover 1.42 |
+
+例如把一张 `team.png` 放在布局文件旁边，将 `sources.red-monitor.image` 改为 `"team.png"` 即可换左屏。单独替换斗屏背面时，在 `sources` 增加 `"replay": {"image":"team.png","size":[1536,800],"fit":"contain"}`，把 `screens.main-back.source` 设为 `"replay"`。contain 等比留边，cover 居中裁满，image 为空时用 design 生成。`screen-*.webp` 是自动清理的输出名。`cameras.webp` 的六格来自模拟器 7V7 能量机关、基地和前哨站的静帧。
+
+后续实时导播按材质 `extras.screen` 定位，按 `extras.source` 共享最新一帧，生产端排除屏幕图层，主副摄和反射共用读槽。切馆时解绑和释放采集资源，缺帧使用静态图源。采集、编码和控制台独立开发。
+
+旗组更换已有题字可直接调整 `FLAGS` 并用 `--flags` 出图。新增字形、标记或年份时，先运行 `python cad/scripts/build.py --brand-dir "<品牌视觉>/Logo图" --bake-lettering "C:/Windows/Fonts/msyhbd.ttc"`。Logo图内使用 gray_1、gray_2、gray_4 PNG 的透明通道，另读取同级 `字体/演示新手书.otf` 和 `赛徽/高校系列赛 白.png`。更新产生的 `lettering.png` 后重建所需资产。换赛季影响多张图集，运行两馆重建。旗组依据搭建视频中的历届冠军，金旗使用 R 标桂冠。蓝旗「志存高远」第二字按语义补全，部分题字与口号配对待核。
 
 ### 机器人零件分组
 

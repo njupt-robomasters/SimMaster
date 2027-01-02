@@ -1056,7 +1056,7 @@ describe('RefereeAdversarial2027 — Full 2027 Official Rule & Edge-Case Audit',
 
       // Verify buildAutoAimUpdateParams automatically attaches registered collider LOS query
       const session = new WebLocalSession({ enableWasmWorker: false, autoRunLoop: false });
-      await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3);
+      await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3);
       const localState = session.getPhysicsBridge().getRobotState(3)!;
       const mounts = {
         gimbalPivot: localState.position,

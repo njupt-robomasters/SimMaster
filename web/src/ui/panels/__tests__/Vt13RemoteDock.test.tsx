@@ -42,7 +42,7 @@ vi.mock('@/app/SimMasterRuntime', async () => {
   });
   return {
     simMasterRuntime: {
-      getActiveVisualReadyKey: () => 'rmuc2027_7v7|default_studio',
+      getActiveVisualReadyKey: () => 'rmuc2027_7v7|shenzhen_bay_sports_center_gymnasium',
       beginBackendSwitch: vi.fn(),
       session,
       multiplayer: {

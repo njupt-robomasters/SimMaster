@@ -42,7 +42,7 @@ async function attach(mp: UnifiedMultiplayerManager, robotId: number, nowFn: () 
   });
   cleanup.push(() => session.dispose());
   const enter = (arena: ArenaId, seat = robotId) =>
-    session.startArena(arena, 'default_studio', 'wheel_leg', seat, seat ? 1 : 3, { minResetSequence: mp.getArenaEpoch() });
+    session.startArena(arena, 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', seat, seat ? 1 : 3, { minResetSequence: mp.getArenaEpoch() });
   await enter('rmuc2027_7v7');
   const bridge = new MultiplayerSessionBridge(mp, session, { enableFallbackTimer: false, nowFn });
   cleanup.push(() => bridge.stop());

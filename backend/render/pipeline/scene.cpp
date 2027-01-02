@@ -170,7 +170,6 @@ Scene::Impl::Impl(IRenderDevice *d, IDeviceContext *c, TEXTURE_FORMAT fmt, const
 
     if (quality.pbr) {
         meterPass = make("FullVS", "MeterPS", &linear, 1, false, false);
-        bloomPass = make("FullVS", "BloomPS", &linear, 1, false, false);
         output = make("FullVS", "OutputPS", &colorFormat, 1, false, false);
         if (samples > 1) {
             resolvePass = make("FullVS", "ResolvePS", &linear, 1, false, false);

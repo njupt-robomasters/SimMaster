@@ -22,21 +22,21 @@
   },
   "venues": [
     {
-      "id": "default_studio",
-      "labelKey": "venue.default_studio.label",
-      "assetPath": "environments/default_studio/stadium.glb",
-      "envPath": "environments/default_studio/env.hdr"
+      "id": "shenzhen_bay_sports_center_gymnasium",
+      "labelKey": "venue.shenzhen_bay_sports_center_gymnasium.label",
+      "assetPath": "environments/shenzhen_bay_sports_center_gymnasium/stadium.glb",
+      "envPath": "environments/shenzhen_bay_sports_center_gymnasium/env.hdr"
     },
     {
-      "id": "classic_studio",
-      "labelKey": "venue.classic_studio.label",
-      "assetPath": "environments/classic_studio/stadium.glb",
-      "envPath": "environments/classic_studio/env.hdr"
+      "id": "basic_studio",
+      "labelKey": "venue.basic_studio.label",
+      "assetPath": "environments/basic_studio/stadium.glb",
+      "envPath": "environments/basic_studio/env.hdr"
     },
     {
       "id": "none",
       "labelKey": "venue.none.label",
-      "envPath": "environments/default_studio/env.hdr"
+      "envPath": "environments/shenzhen_bay_sports_center_gymnasium/env.hdr"
     }
   ],
   "bundles": {
@@ -76,14 +76,14 @@
       "kind": "arena",
       "dependencies": ["core", "shared_arena_textures"]
     },
-    "venue_default_studio": {
-      "labelKey": "venue.default_studio.label",
+    "venue_shenzhen_bay_sports_center_gymnasium": {
+      "labelKey": "venue.shenzhen_bay_sports_center_gymnasium.label",
       "stage": 1,
       "kind": "venue",
       "dependencies": ["core", "venue_none"]
     },
-    "venue_classic_studio": {
-      "labelKey": "venue.classic_studio.label",
+    "venue_basic_studio": {
+      "labelKey": "venue.basic_studio.label",
       "stage": 1,
       "kind": "venue",
       "dependencies": ["core"]

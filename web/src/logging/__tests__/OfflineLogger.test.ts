@@ -162,7 +162,7 @@ describe('OfflineLogger', () => {
       getRuntimeState: () => ({
         screen: 'arena',
         arenaId: 'rmuc2027_7v7',
-        venueId: 'default_studio',
+        venueId: 'shenzhen_bay_sports_center_gymnasium',
         selectedProfileId: 'wheel_leg',
         selectedTeam: 'red',
         selectedRobotId: 3,
@@ -229,7 +229,7 @@ describe('OfflineLogger', () => {
     expect(summaryMd).toContain('# SimMaster Diagnostic Summary');
     expect(summaryMd).toContain('NVIDIA RTX 4090');
     expect(summaryMd).toContain('Chrome 134');
-    expect(summaryMd).toContain('rmuc2027_7v7 / default_studio');
+    expect(summaryMd).toContain('rmuc2027_7v7 / shenzhen_bay_sports_center_gymnasium');
     expect(summaryMd).toContain('code=[anon-1] (4 members');
     expect(summaryMd).toContain('Recent Errors & Warnings (Last 20)');
     expect(summaryMd).toContain('ERROR [FATAL] [Render] simulated fatal');

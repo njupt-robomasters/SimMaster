@@ -34,8 +34,8 @@ function dataFor(hello = 'world') {
       contentType: 'image/webp',
       body: 'tex-bytes-0123456789',
     },
-    'environments/default_studio/stadium.glb': {
-      bundleId: 'venue_default_studio',
+    'environments/shenzhen_bay_sports_center_gymnasium/stadium.glb': {
+      bundleId: 'venue_shenzhen_bay_sports_center_gymnasium',
       stage: 1 as const,
       contentType: 'model/gltf-binary',
       body: 'studio-glb-bytes',
@@ -100,13 +100,13 @@ function makeManifest(hello?: string): AssetManifest {
         fileCount: bundleCount('shared_arena_textures'),
         dependencies: ['core'],
       },
-      venue_default_studio: {
-        id: 'venue_default_studio',
-        labelKey: 'venue.default_studio.label',
+      venue_shenzhen_bay_sports_center_gymnasium: {
+        id: 'venue_shenzhen_bay_sports_center_gymnasium',
+        labelKey: 'venue.shenzhen_bay_sports_center_gymnasium.label',
         stage: 1,
         kind: 'venue',
-        totalBytes: bundleSize('venue_default_studio'),
-        fileCount: bundleCount('venue_default_studio'),
+        totalBytes: bundleSize('venue_shenzhen_bay_sports_center_gymnasium'),
+        fileCount: bundleCount('venue_shenzhen_bay_sports_center_gymnasium'),
         dependencies: ['core'],
       },
       arena_rmuc2027_7v7: {
@@ -116,7 +116,7 @@ function makeManifest(hello?: string): AssetManifest {
         kind: 'arena',
         totalBytes: bundleSize('arena_rmuc2027_7v7'),
         fileCount: bundleCount('arena_rmuc2027_7v7'),
-        dependencies: ['core', 'shared_arena_textures', 'venue_default_studio'],
+        dependencies: ['core', 'shared_arena_textures', 'venue_shenzhen_bay_sports_center_gymnasium'],
       },
       audio_bgm: {
         id: 'audio_bgm',
@@ -246,7 +246,7 @@ describe('AssetManager', () => {
     expect(result.bundleIds).toEqual([
       'core',
       'shared_arena_textures',
-      'venue_default_studio',
+      'venue_shenzhen_bay_sports_center_gymnasium',
       'arena_rmuc2027_7v7',
     ]);
     expect(result.downloadedFileCount).toBe(5);
@@ -259,12 +259,12 @@ describe('AssetManager', () => {
     const bgm = summary.bundles.find((b) => b.bundleId === 'audio_bgm');
     expect(bgm?.isComplete).toBe(false);
 
-    const removed = await manager.clearCache('venue_default_studio');
+    const removed = await manager.clearCache('venue_shenzhen_bay_sports_center_gymnasium');
     expect(removed).toBe(1);
 
     const afterClear = await manager.getCacheSummary();
     expect(afterClear.totalCachedFiles).toBe(4);
-    expect(afterClear.bundles.find((b) => b.bundleId === 'venue_default_studio')?.isComplete).toBe(
+    expect(afterClear.bundles.find((b) => b.bundleId === 'venue_shenzhen_bay_sports_center_gymnasium')?.isComplete).toBe(
       false,
     );
     expect(afterClear.bundles.find((b) => b.bundleId === 'core')?.isComplete).toBe(true);

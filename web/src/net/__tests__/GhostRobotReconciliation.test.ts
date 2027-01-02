@@ -52,8 +52,8 @@ async function createTwoPlayerRig(roomCode: string, hostRobotId = 3, guestRobotI
     initialCameraMode: 1,
   });
 
-  await hostSession.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', hostRobotId, 1);
-  await guestSession.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', guestRobotId, 1);
+  await hostSession.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', hostRobotId, 1);
+  await guestSession.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', guestRobotId, 1);
 
   const hostBridge = new MultiplayerSessionBridge(hostMgr, hostSession, {
     enableFallbackTimer: false,
@@ -69,7 +69,7 @@ async function createTwoPlayerRig(roomCode: string, hostRobotId = 3, guestRobotI
   await hostMgr.hostRoom({
     roomName: 'Ghost Reconcile 7V7',
     arenaId: 'rmuc2027_7v7',
-    venueId: 'default_studio',
+    venueId: 'shenzhen_bay_sports_center_gymnasium',
     roomCode,
     broadcastInLobby: false,
     role: 0,

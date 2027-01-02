@@ -769,7 +769,7 @@ describe('ArenaViewportController MCU HIL Consumption, Slowdown Banner & MID-360
     st.setSelectedProfileId('wheel_leg');
     st.patchLobbyRules({ allowDirectControl: false });
 
-    await runtime.session.startArena('lab_flat', 'default_studio', 'wheel_leg', 3, 1);
+    await runtime.session.startArena('lab_flat', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3, 1);
     await client.connectToPort(18740);
     await new Promise((r) => setTimeout(r, 20));
 

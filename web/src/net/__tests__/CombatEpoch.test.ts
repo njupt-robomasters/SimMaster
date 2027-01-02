@@ -162,7 +162,7 @@ describe('Ch2 launch admission and match boundaries', () => {
     expect(host.mp.updateArena('rmul2027_3v3')).toBe(true);
     await flushBus();
     for (const [peer, seat] of [[host, 3], [pilot, 103]] as const) {
-      await peer.session.startArena('rmul2027_3v3', 'default_studio', 'wheel_leg', seat, 1, {
+      await peer.session.startArena('rmul2027_3v3', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', seat, 1, {
         minResetSequence: peer.mp.getArenaEpoch(),
       });
     }

@@ -127,6 +127,7 @@ vi.mock('three/webgpu', async () => {
   const actualThree = await vi.importActual<typeof import('three')>('three');
 
   class MockWebGPURenderer {
+    library = { addToneMapping: vi.fn() };
     domElement: HTMLCanvasElement;
     outputColorSpace = actualThree.SRGBColorSpace;
     toneMapping = actualThree.ACESFilmicToneMapping;
@@ -223,7 +224,7 @@ function makeSampleFrame(overrides: Partial<RenderFrameState> = {}): RenderFrame
   return {
     timestampMs: 1000,
     arenaId: 'rmuc2027_7v7',
-    venueId: 'default_studio',
+    venueId: 'shenzhen_bay_sports_center_gymnasium',
     cameraMode: 1,
     mainCamera: {
       position: { x: 0, y: 0, z: 0.6 },
@@ -798,7 +799,7 @@ describe('GPU Lifecycle Guards, Leak Fixes & Video Orientation', () => {
       // Kick off in-flight GLB, Texture, and HDR before dispose()
       const lateGlbPromise = loader.loadGlb('arenas/test/inflight.glb');
       const lateTexPromise = loader.loadTexture('arenas/test/late.png');
-      const lateHdrPromise = loader.loadHdr('environments/default_studio/env.hdr');
+      const lateHdrPromise = loader.loadHdr('environments/shenzhen_bay_sports_center_gymnasium/env.hdr');
 
       await vi.waitFor(() => {
         expect(resolveDeferredGlb).toBeTypeOf('function');

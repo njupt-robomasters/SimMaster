@@ -210,7 +210,7 @@ struct Scene::Impl {
     std::vector<RobotDrawItem> frameRobotOpaqueDraws;
     std::vector<RobotDrawItem> frameRobotTransparentDraws;
     std::vector<RobotBlasInstance> frameRobotBlas;
-    Pass geometry, depthOnly, depthPrePass, depthPreCutout, shadowPass, light, lightCutout, transparent, meterPass, bloomPass, output;
+    Pass geometry, depthOnly, depthPrePass, depthPreCutout, shadowPass, light, lightCutout, transparent, meterPass, output;
     Pass forward, forwardCutout, debug, displayPass, resolvePass, studioFloor;
     Pass projectilePass, restingPass;
     struct BloomMip {
@@ -290,7 +290,7 @@ struct Scene::Impl {
                               MaterialBindings &mb);
     void ensureForwardPass(Pass &pass);
     void ensurePostPasses();
-    void drawBloom(bool industrial);
+    void drawBloom();
     void setViewport(unsigned vw, unsigned vh);
     void releaseSsaoResources();
     void ensureSsaoPasses();

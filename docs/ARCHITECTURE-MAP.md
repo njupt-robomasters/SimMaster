@@ -87,7 +87,9 @@ markmap:
 - **Proto3 单源 (`proto/`)**：`common` / `room` / `match` / `combat` / `envelope`，握手强校验构建版本；`scripts/gen-proto.mjs` 同步生成 TS 描述符，本地引擎的 WS 契约见 `scripts/engine-contract.mjs`
 - **共享压缩资产 (`assets/`)**：`scripts/assets/build-assets.mjs` 压制（Meshopt 14-bit + WebP，无损 `floor-print.png`，`audio/` 禁压缩，单文件 `≤ 25 MiB`，SHA-256 `manifest.json`）
 - **离线 CAD 管线 (`cad/`)**：Python + OCCT 从官方 2027 STEP（7V7 V1.1.0）生成 GLB / 小地图 / MJCF 碰撞体（`cad/raw/` 不入库）
-- [场馆目录](../scripts/assets/asset-pipeline.config.json) 独立于赛场。`default_studio` 为春茧，`classic_studio` 为经典演播厅，`venue_none` 仅提供默认环境探针。Web 与原生端按相机逐层裁去吊具、近侧看台和场边设施。
+- [场馆目录](../scripts/assets/asset-pipeline.config.json) 独立于赛场。`shenzhen_bay_sports_center_gymnasium` 为春茧，`basic_studio` 为简易演播厅，`venue_none` 仅提供默认环境探针。Web 与原生端按当前视角独立选层。自由飞行主相机（SRF2 模式 5）保留全馆遮挡，环绕、导播和俯视裁去遮挡赛场的吊具、近侧看台和场边设施，工业预览与副摄各用自己的机位。
+- [春茧屏幕](../cad/venue/screens.json) 用 glTF 材质的 `extras.screen` 定位九处显示面，`extras.source` 标识共用图源。换图和接线由 [CAD 管线](../cad/README.md) 更新外部 WebP 和材质表，主副摄与反射读取同一模型。旗面、看台与静态受光按图集发布。
+- 基地、前哨和装甲从道具状态和点阵纹理取色。Web `props/towerOptics.ts` 与原生 `shaders/appearance.hlsli` 依据灯罩位置和视角计算灯芯，工业相机独立控制场馆背景增益，展示泛光仅用于普通主画面。
 - **2027 装甲**：`cad/scripts/lib/armor.py` 从基地实体提取 `robots/shared/armor-module.glb`，按 `scripts/assets/armor-2027.json` 生成 `robots/shared/armor-matrix.png`。渲染端依 `mounts.armor` 与 `mounts.rearLed` 挂载装甲和 `rear-led.glb`。场地 PBR 收在 `arenas/shared/`，场馆自带贴图，界面图标由 Vite 打包。场地屏面与命中判定共用 `web/src/sim/combat/armorMounts.json`。
 
 ## 6. 工具链、CI 与开源协作 (`scripts/`, `.github/`)

@@ -518,7 +518,7 @@ describe('LocalClockIsolator & WebLocalSession — Slow-Host Local-Only Slowdown
 
     // 2. Full end-to-end WebLocalSession verification (world clock, referee, remote robot vs slow local robot)
     const session = new WebLocalSession({ enableWasmWorker: false, autoRunLoop: false });
-    await session.startArena('rmul2027_1v1', 'default_studio', 'wheel_leg', 3);
+    await session.startArena('rmul2027_1v1', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3);
     session.sendRefereeCommand('skip-to-match');
     expect(session.getLatestMatchSnapshot().stage).toBe(MATCH_STAGE.InProgress);
 
@@ -593,7 +593,7 @@ describe('LocalClockIsolator & WebLocalSession — Slow-Host Local-Only Slowdown
 
   it('outputs all 5 camera modes and computes industrialCamera strictly from robot.json mounts', async () => {
     const session = new WebLocalSession({ enableWasmWorker: false, autoRunLoop: false });
-    await session.startArena('lab_flat', 'default_studio', 'tunnel_sentry', 7);
+    await session.startArena('lab_flat', 'shenzhen_bay_sports_center_gymnasium', 'tunnel_sentry', 7);
 
     for (const mode of [1, 2, 3, 4, 5] as const) {
       session.pushInput({
@@ -644,7 +644,7 @@ describe('LocalClockIsolator & WebLocalSession — Slow-Host Local-Only Slowdown
 
     // 2. WebLocalSession: Pause freezes robot motion & projectiles; skip-to-match & reset_match clear warmup projectiles & base opening
     const session = new WebLocalSession({ enableWasmWorker: false, autoRunLoop: false });
-    await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3);
+    await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3);
     session.applyPropOverride({ redBaseOpening: 1, blueBaseOpening: 1 });
     session.getBallisticsEngine().spawnProjectile(3, vec3(0, 0, 1), vec3(-1, 0, 0), 24, '17mm');
     expect(session.getBallisticsEngine().activeProjectiles.length).toBe(1);
@@ -699,7 +699,7 @@ describe('LocalClockIsolator & WebLocalSession — Slow-Host Local-Only Slowdown
         directControlHeatProtectionEnabled: false,
       },
     });
-    await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3);
+    await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3);
 
     // 1. Initial unfired state: muzzleSpeedMps = 0, FPV reticle displays '-'
     const initialSnap = session.getLatestMatchSnapshot();
@@ -845,7 +845,7 @@ describe('LocalClockIsolator & WebLocalSession — Slow-Host Local-Only Slowdown
     expect(afterMatchReset.robots.every((r) => (r.lastShotSpeedMps ?? 0) === 0)).toBe(true);
 
     // 7. Arena switch to 42mm Heavy (#1) clears speed to 0 ('-') and applies speed spread to 42mm shots
-    await session.startArena('rmul2027_3v3', 'default_studio', 'wheel_leg', 1);
+    await session.startArena('rmul2027_3v3', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 1);
     session.setRobotParameters({ projectileMuzzleSpeedMps: 16.0, projectileSpeedRangeMps: 1.0, dispersionDistanceM: 10 });
     expect(session.getLatestMatchSnapshot().muzzleSpeedMps).toBe(0);
     const heavyStart = firedShots.length;

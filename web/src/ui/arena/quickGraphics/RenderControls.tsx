@@ -70,6 +70,7 @@ export function BackendSettings({ backend, renderStatsOverride, maxFps, handheld
       <div className="space-y-1">
         <div className="text-[11px] text-[#B4C6DA]">{t('globalTopChrome.Stadium')}</div>
         <NativeSegmentedSelector<VenueId>
+          className="[&>button]:basis-auto [&>button]:px-1"
           height={25} value={venueId} onChange={setVenueId}
           options={venues.map(({ id, labelKey }) => ({ value: id, label: t(labelKey) }))}
         />

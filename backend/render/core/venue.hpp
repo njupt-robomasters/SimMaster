@@ -4,11 +4,18 @@
 #include <array>
 
 namespace render {
-inline constexpr char DefaultVenue[] = "default_studio";
+inline constexpr char DefaultVenue[] = "shenzhen_bay_sports_center_gymnasium";
+inline constexpr char BasicStudio[] = "basic_studio";
 inline constexpr char NoVenue[] = "none";
 
+inline constexpr std::string_view canonicalVenue(std::string_view id) {
+    if (id == "default_studio" || id == "stadium") return DefaultVenue;
+    if (id == "classic_studio") return BasicStudio;
+    return id;
+}
+
 inline std::string_view effectiveVenue(std::string_view arenaId, std::string_view venueId) {
-    return arenaId == "lab_flat" ? std::string_view(NoVenue) : venueId;
+    return arenaId == "lab_flat" ? std::string_view(NoVenue) : canonicalVenue(venueId);
 }
 
 struct VenueFiles {
@@ -64,7 +71,8 @@ inline constexpr unsigned venueLayer(std::string_view node) {
     return 0;
 }
 
-inline constexpr unsigned hiddenVenueLayers(float x, float y, float z, float forwardX) {
+inline constexpr unsigned hiddenVenueLayers(float x, float y, float z, float forwardX, unsigned cameraMode = 0) {
+    if (cameraMode == 5) return 0;
     const std::array<float, 8> distance{x, x+z, z, z-x, -x, -x-z, -z, x-z};
     const std::array<float, 4> rim{24.5f, 34.5f, 16.5f, 34.5f};
     unsigned mask = y >= 7.5f ? OverheadLayer : 0;

@@ -16,6 +16,7 @@ import {
 import { bakeLocalMatrices, setJointMatrix } from '../RigidTransforms';
 import type { PropBundle } from './ArenaAssets';
 import type { ArenaSurfaces } from './ArenaSurfaces';
+import { TEAM_BLUE, TEAM_RED } from '../props/arenaPropTextures';
 import { mountDartStickers } from './DartStickers';
 
 const DEVICE_PROP_JOINT_RE = /^joint_(\d+)$/;
@@ -110,6 +111,7 @@ export class ArenaProps {
     { length: PROP_TRANSFORM_COUNT },
     () => new THREE.Matrix4(),
   );
+  private readonly crystalLamps: THREE.PointLight[] = [];
   private readonly stationChamberLamps?: { red: THREE.PointLight; blue: THREE.PointLight };
   private readonly propHpTracker: ArenaPropHpTracker = { baseMaxHp: 10000, outpostMaxHp: 1000 };
 
@@ -134,7 +136,17 @@ export class ArenaProps {
       this.attachOutpostInstance(outpost.scene.clone(true), 1, outpostStructuralCache, textures.armorAtlas);
     }
 
-    // Only the supply station gets an unshadowed lamp. The base housing must stay dark.
+    // Couple the inner column to its immediate struts. Limit the radius
+    // to the hardware and gate the light as the shields close.
+    if (base) {
+      for (const team of [0, 1]) {
+        const lamp = new THREE.PointLight(team === 0 ? TEAM_RED : TEAM_BLUE, 0, 0.30, 2);
+        lamp.position.set(team === 0 ? 11.611 : -11.611, 0.8591, 0);
+        this.crystalLamps.push(lamp);
+        this.propsGroup.add(lamp);
+        this.surfaces.own(lamp);
+      }
+    }
     if (station) {
       const red = stationChamberLamp('Red');
       const blue = stationChamberLamp('Blue');
@@ -213,6 +225,15 @@ export class ArenaProps {
         this.propHpTracker,
         patterns,
       );
+    }
+    for (let team = 0; team < this.crystalLamps.length; ++team) {
+      const hp = team === 0 ? props.redBaseHp : props.blueBaseHp;
+      const opening = team === 0 ? props.redBaseOpening : props.blueBaseOpening;
+      const fill = THREE.MathUtils.clamp(hp / this.propHpTracker.baseMaxHp, 0, 1);
+      const lamp = this.crystalLamps[team];
+      lamp.position.y = 0.7096 + 0.1495 * fill;
+      lamp.intensity = 0.16 * fill * THREE.MathUtils.smoothstep(opening, 0.06, 0.36);
+      lamp.updateMatrix();
     }
     if (this.stationChamberLamps) {
       const { red, blue } = this.stationChamberLamps;

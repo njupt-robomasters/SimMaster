@@ -15,39 +15,18 @@ float4 TransparentPS(Vertex v):SV_Target {
         float facing=dot(normal,eye);
         if(facing<=0) discard;
         uint team=uint(animation.z);
-        float level=towerState[team].x;
-        float h=saturate((v.local.y-.7096)/.299);
-        float lit=level>0 ? 1.-smoothstep(level-.015,level+.025,h) : 0.;
-        float bleed=level>0 ? exp2(-4.8*max(0.,h-level)) : 0.;
-        float2 axisXZ=float2(team==0 ? 11.611 : -11.611, 0.);
-        float2 relXZ=v.local.xz-axisXZ;
-        float2 radXZ=safeUnit(float3(relXZ.x,0.,relXZ.y),float3(1,0,0)).xz;
-        bool outerWall=dot(normal.xz,radXZ)>=0.;
-        float3 tcol=teamColor(team)*smoothstep(0.,.14,towerState[team].z);
-        if(!outerWall) {
-            // Subtle back-wall optical depth inside the hollow crystal tube.
-            float3 back=float3(.018,.024,.032)+tcol*(.55*lit+.28*bleed);
-            float alpha=.12+.08*pow(1.-saturate(facing),2.);
-            float3 rad=100.*back;
-            return float4(settings.x==1 ? display(aces(.01*rad)) : rad, alpha);
-        }
-        float2 eyeXZ=safeUnit(float3(eye.x,0.,eye.z),float3(1,0,0)).xz;
-        float facingH=saturate(dot(radXZ,eyeXZ));
-        float u=sqrt(saturate(1.-facingH*facingH));
+        float4 tower=towerState[team];
+        float4 wall=crystalWall(team,v.local.y,tower.x,tower.z,saturate(facing));
         float fresnel=.04+.96*pow(1.-saturate(facing),4.);
         float3 R=reflect(-eye,normal);
         float spec=.55*pow(saturate(R.y),20.)
                   +.85*pow(saturate(dot(R,normalize(float3(.44,.38,.81)))),42.)
                   +.55*pow(saturate(dot(R,normalize(float3(-.76,.46,-.45)))),32.);
-        float halo=exp2(-4.2*u*u);
-        float rimPipe=pow(u,5.)*(1.45*lit+.75*bleed);
-        float endCouple=level>0 ? exp2(-12.*h)*.55+(level>.96 ? exp2(-12.*(1.-h))*.35 : 0.) : 0.;
-        float3 scattered=tcol*((.28+3.2*halo)*lit+(.14+1.55*halo)*bleed+endCouple)+tcol*rimPipe;
-        scattered+=(team==0 ? float3(.24,.12,.08) : float3(.08,.20,.24))*pow(halo,2.5)*lit;
         float3 glass=float3(.055,.075,.095)*(.25+.75*fresnel)+float3(.82,.90,1.)*(spec*(.30+.85*fresnel));
-        float3 radiance=100.*(scattered+glass);
-        float alpha=saturate(.14+.16*halo*lit+.12*halo*bleed+.46*fresnel+.20*spec);
-        return float4(settings.x==1 ? display(aces(.01*radiance)) : radiance, alpha);
+        float3 radiance=100.*(wall.rgb+glass);
+        float3 result=settings.x==1 ? display(aces(.01*radiance)) : radiance;
+        if(settings.x==0) result=sensorColor(radiance);
+        return float4(result,wall.a);
     }
     float3 radiance = surface.rgb * 85.;
     return float4(settings.x == 1 ? display(.042+.85*surface.rgb) : radiance, surface.a);

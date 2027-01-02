@@ -3,7 +3,7 @@ import type { CameraImagingPreset, RenderQualityConfig } from '@/contracts';
 import type { ArenaSceneManager } from '../ArenaSceneManager';
 import {
   DEFAULT_RCAS_SHARPNESS, LIVE_BLOOM_RADIUS, LIVE_BLOOM_REF_STRENGTH, LIVE_BLOOM_STRENGTH,
-  LIVE_BLOOM_THRESHOLD, postOptions, shouldUsePostPipeline,
+  LIVE_BLOOM_THRESHOLD, displayBloom, postOptions, shouldUsePostPipeline,
 } from '../PostProcessingSettings';
 import { createWebGlPost, type WebGlPost } from '../WebGlPostPipeline';
 import { createWebGpuPostSharpPipeline, type WebGpuPostSharpPipelineHandle } from '../WebGpuNodeMaterials';
@@ -42,12 +42,12 @@ export function computePeakBloomExcess(
 function postImaging(
   activeImaging: CameraImagingPreset, exposure: number, bloom: boolean, previewAimbot: boolean,
 ) {
-  const wantBloom = bloom && !previewAimbot;
+  const isHikvision = activeImaging.ispProfile === 'hikvision-low-exp' || previewAimbot;
   const rawBloomStrength = Number.isFinite(activeImaging.bloomStrength)
     ? activeImaging.bloomStrength
     : LIVE_BLOOM_REF_STRENGTH;
   const bloomScale = THREE.MathUtils.clamp(rawBloomStrength / LIVE_BLOOM_REF_STRENGTH, 0, 6.0);
-  const bloomStrength = wantBloom ? LIVE_BLOOM_STRENGTH * bloomScale : 0;
+  const bloomStrength = bloom ? LIVE_BLOOM_STRENGTH * bloomScale : 0;
   const bloomThreshold = THREE.MathUtils.clamp(
     Number.isFinite(activeImaging.bloomThreshold)
       ? activeImaging.bloomThreshold!
@@ -55,7 +55,6 @@ function postImaging(
     0.1,
     4.0,
   );
-  const isHikvision = activeImaging.ispProfile === 'hikvision-low-exp' || previewAimbot;
   return {
     ...cameraGrading(activeImaging, exposure),
     bloomStrength,
@@ -215,10 +214,10 @@ export class ThreePostPipeline {
       return;
     }
 
-    const params = postImaging(imaging, exposure, q.bloom, previewAimbot);
+    const wantBloom = displayBloom(q, imaging, previewAimbot);
+    const params = postImaging(imaging, exposure, wantBloom, previewAimbot);
     const wantMsaa = Boolean(q.msaa);
     const wantSmaa = Boolean(q.msaa && q.preset === 'ultra');
-    const wantBloom = Boolean(q.bloom && !previewAimbot);
     const layoutKey = postLayoutKey(wantMsaa, wantSmaa, wantBloom);
     const current = this.currentQuality();
 
@@ -376,7 +375,7 @@ export class ThreePostPipeline {
   private initWebGl2Bloom(): void {
     if (this.disposed || !this.device.webgl) return;
     const q = this.currentQuality();
-    const layoutKey = postLayoutKey(Boolean(q.msaa), Boolean(q.msaa && q.preset === 'ultra'), Boolean(q.bloom && !q.previewAimbotCamera));
+    const layoutKey = postLayoutKey(Boolean(q.msaa), Boolean(q.msaa && q.preset === 'ultra'), displayBloom(q));
     try {
       const post = this.createWebGlPost(q);
       this.webglPost?.dispose();

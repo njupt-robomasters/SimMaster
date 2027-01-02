@@ -60,7 +60,7 @@ describe('Star admission and room authority', () => {
     cleanups.push(() => mp.dispose());
     await mp.startLobbyDiscovery();
     expect(mp.getActiveIdentity()).toBeNull();
-    await expect(mp.hostRoom({ roomName: 'Test', arenaId: 'rmul2027_3v3', venueId: 'default_studio' }))
+    await expect(mp.hostRoom({ roomName: 'Test', arenaId: 'rmul2027_3v3', venueId: 'shenzhen_bay_sports_center_gymnasium' }))
       .rejects.toThrow('PLAYER_IDENTITY_REQUIRED');
     await expect(mp.joinRoomByCode('123456')).rejects.toThrow('PLAYER_IDENTITY_REQUIRED');
   });
@@ -262,7 +262,7 @@ describe('Manager with a local virtual clock', () => {
     tick(1);
     expect(notice(pilot)).toEqual({ reason: 'host', blocking: true });
     const host = await room.client('late host');
-    await host.hostRoom({ roomName: 'Late', roomCode: '000001', arenaId: 'rmul2027_3v3', venueId: 'default_studio' });
+    await host.hostRoom({ roomName: 'Late', roomCode: '000001', arenaId: 'rmul2027_3v3', venueId: 'shenzhen_bay_sports_center_gymnasium' });
     await waiting;
     expect(pilot.getSnapshot()).toMatchObject({ hostUid: uid(host), connectionNotice: null, status: 'connected' });
   });
@@ -293,7 +293,7 @@ describe('Manager with a local virtual clock', () => {
     expect(pilot.getResumeInfo()).toBeNull();
     await pilot.joinRoomByCode(room.code, { preferredRobotId: 103 });
     const late = await room.client('late');
-    await late.hostRoom({ roomName: 'Late', roomCode: '000002', arenaId: 'rmul2027_3v3', venueId: 'default_studio' });
+    await late.hostRoom({ roomName: 'Late', roomCode: '000002', arenaId: 'rmul2027_3v3', venueId: 'shenzhen_bay_sports_center_gymnasium' });
     await flushBus();
     expect(pilot.getSnapshot()).toMatchObject({ hostUid: uid(room.host), roomCode: room.code, status: 'connected' });
     expect(member(room.host, uid(pilot))).toMatchObject({ robotId: 103 });

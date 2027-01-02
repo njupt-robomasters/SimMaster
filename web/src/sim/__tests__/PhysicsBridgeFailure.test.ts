@@ -75,7 +75,7 @@ describe('PhysicsBridge & WebLocalSession — Strict MuJoCo WASM Failure Reporti
       onPhysicsError: (err) => errors.push(err.userMessage),
     });
 
-    await session.startArena('lab_flat', 'default_studio', 'wheel_leg', 3);
+    await session.startArena('lab_flat', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3);
 
     const startPos = { ...session.getPhysicsBridge().getRobotState(3)!.position };
 
@@ -119,7 +119,7 @@ describe('PhysicsBridge & WebLocalSession — Strict MuJoCo WASM Failure Reporti
       },
       fetchImpl: makeSuccessFetch(),
     });
-    await sessionInitThrow.startArena('lab_flat', 'default_studio', 'wheel_leg', 3);
+    await sessionInitThrow.startArena('lab_flat', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3);
     await sessionInitThrow.getPhysicsBridge().waitForPendingLoad();
 
     expect(sessionInitThrow.getPhysicsError()?.code).toBe('WORKER_INIT_FAILED');
@@ -135,7 +135,7 @@ describe('PhysicsBridge & WebLocalSession — Strict MuJoCo WASM Failure Reporti
       workerFactory: () => mockWorker404 as unknown as Worker,
       fetchImpl: (async () => new Response('Not Found', { status: 404 })) as unknown as typeof fetch,
     });
-    await session404.startArena('lab_flat', 'default_studio', 'wheel_leg', 3);
+    await session404.startArena('lab_flat', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3);
     await session404.getPhysicsBridge().waitForPendingLoad();
 
     expect(session404.getPhysicsError()?.code).toBe('ASSET_FETCH_FAILED');
@@ -151,7 +151,7 @@ describe('PhysicsBridge & WebLocalSession — Strict MuJoCo WASM Failure Reporti
       workerFactory: () => mockWorkerLoadFail as unknown as Worker,
       fetchImpl: makeSuccessFetch(),
     });
-    await sessionSceneFail.startArena('lab_flat', 'default_studio', 'wheel_leg', 3);
+    await sessionSceneFail.startArena('lab_flat', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3);
     await sessionSceneFail.getPhysicsBridge().waitForPendingLoad();
     expect(mockWorkerLoadFail.posted.length).toBeGreaterThanOrEqual(1);
     const loadMsg = mockWorkerLoadFail.posted[0] as { requestId: number };
@@ -182,7 +182,7 @@ describe('PhysicsBridge & WebLocalSession — Strict MuJoCo WASM Failure Reporti
       workerFactory: () => mockWorkerCrash as unknown as Worker,
       fetchImpl: makeSuccessFetch(),
     });
-    await sessionCrash.startArena('lab_flat', 'default_studio', 'wheel_leg', 3);
+    await sessionCrash.startArena('lab_flat', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3);
     await sessionCrash.getPhysicsBridge().waitForPendingLoad();
     const crashLoadMsg = mockWorkerCrash.posted[0] as { requestId: number };
     mockWorkerCrash.emitMessage({
@@ -205,7 +205,7 @@ describe('PhysicsBridge & WebLocalSession — Strict MuJoCo WASM Failure Reporti
       enableWasmWorker: false,
       autoRunLoop: false,
     });
-    await session.startArena('lab_flat', 'default_studio', 'wheel_leg', 3);
+    await session.startArena('lab_flat', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3);
 
     const startPos = { ...session.getPhysicsBridge().getRobotState(3)!.position };
     session.pushInput(FORWARD_INPUT);
@@ -275,7 +275,7 @@ describe('PhysicsBridge & WebLocalSession — Strict MuJoCo WASM Failure Reporti
     });
     // Swap Red 3 into frontLeft slot (different from default frontRight)
     session.setFormationSlot('red', 'frontLeft', 3);
-    await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3);
+    await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3);
     await session.getPhysicsBridge().waitForPendingLoad();
 
     const sessLoad = sessionWorker.posted[0] as WorkerLoadSceneRequest;
@@ -304,7 +304,7 @@ describe('PhysicsBridge & WebLocalSession — Strict MuJoCo WASM Failure Reporti
       enableWasmWorker: true, workerFactory: () => worker as unknown as Worker, fetchImpl: makeSuccessFetch(),
     });
     try {
-      await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3);
+      await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3);
       const bridge = session.getPhysicsBridge();
       await bridge.waitForPendingLoad();
       const load = worker.posted[0] as WorkerLoadSceneRequest;

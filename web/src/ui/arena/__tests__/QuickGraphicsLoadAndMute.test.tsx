@@ -423,7 +423,8 @@ it.each([
   const choose = (value: string) => act(() => preset(panel, value).click());
   choose(label);
   const defaults = state().renderQuality;
-  expect(defaults).toMatchObject({ mainImaging: { ispProfile: profile }, bloom: true, cameraFovDeg: fov });
+  expect(defaults).toMatchObject({ mainImaging: { ispProfile: profile }, bloom: profile !== 'hikvision-low-exp', cameraFovDeg: fov });
+  expect(panel.textContent?.includes('灯条泛光')).toBe(profile !== 'hikvision-low-exp');
   for (const switchAway of [false, true]) {
     act(() => state().patchRenderQuality({
       mainImaging: { ...defaults.mainImaging, saturation: 0.4, bloomStrength: 0.2, gainDb: 4 },

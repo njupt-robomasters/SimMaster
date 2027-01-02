@@ -38,12 +38,33 @@ def main():
     p.add_argument("--export-patched-step", action="store_true", help="Write inspection STEP files to cad/patched")
     p.add_argument("--assets-dir", type=Path, default=REPO_ROOT / "assets")
     p.add_argument("--cad-dir", type=Path, default=REPO_ROOT / "cad")
-    p.add_argument("--venues", action="store_true", help="Build both standalone halls without importing any STEP files")
     p.add_argument("--brand-dir", type=Path, help="Directory containing RoboMaster gray_1, gray_2 and gray_4 PNGs")
+    p.add_argument("--bake-lettering", type=Path, metavar="FONT", help="Bake event lettering using a bold Chinese font and --brand-dir")
+    venue = p.add_mutually_exclusive_group()
+    venue.add_argument("--venues", action="store_true", help="Build both halls without importing STEP files")
+    venue.add_argument("--flags", action="store_true", help="Update both banks of flags only")
+    venue.add_argument("--screens", type=Path, metavar="JSON", help="Change screen feeds on an existing stadium.glb")
     p.add_argument("--robot", help="Profile directory under assets/robots")
     p.add_argument("--robot-source", type=Path, help="Directory containing the robot's source model")
     p.add_argument("--include-local", action="store_true", help="Include this robot's local ECU and firmware in a separate export")
     args = p.parse_args()
+    if args.bake_lettering:
+        if not args.brand_dir:
+            p.error("--bake-lettering requires --brand-dir")
+        from lib.venue_print import bake_lettering
+        bake_lettering(args.brand_dir, args.bake_lettering)
+        if not (args.flags or args.screens or args.venues):
+            return
+    if args.screens:
+        from lib.venue_screens import update_screens
+        update_screens(args.assets_dir, args.screens, args.brand_dir)
+        return
+    if args.flags:
+        from lib.venue_flags import build_flags
+        from lib.venue_layout import VENUE_ID
+        from lib.venue_print import load_marks
+        build_flags(args.assets_dir / 'environments' / VENUE_ID, load_marks(args.brand_dir))
+        return
     if args.venues:
         from lib.environment import build_venues
         build_venues(args.assets_dir, args.brand_dir)

@@ -41,6 +41,14 @@ describe('Camera motion across discontinuities', () => {
     expect(follow(4, 3, 0)).toBe(3);
   });
 
+  it('can fly past the upper rows on a small arena', () => {
+    const camera = new FreeFlyCamera();
+    camera.focus(vec3(38, 30, 15), vec3(39, 31, 15), 68);
+    const { position } = camera.update(.1, { ...EMPTY_DIRECT_INPUT, moveForward: 1 }, 'rmul2027_1v1');
+    expect(position.x).toBeGreaterThan(38);
+    expect(position.y).toBeGreaterThan(30);
+  });
+
   it('allows free flight back inside the arena without snapping an inherited pose to the boundary', () => {
     const camera = new FreeFlyCamera();
     camera.focus(vec3(200, 0, 1), vec3(201, 0, 1), 68);

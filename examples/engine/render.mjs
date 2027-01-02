@@ -9,7 +9,7 @@ const init = {
   protocolVersion: 2, switchEpoch, cameraSeq, surfaceSeq, width, height, transport: 'ws',
   adapterId: 'auto', arenaId: arena.arenaId,
   settings: {
-    venueId: 'default_studio',
+    venueId: 'shenzhen_bay_sports_center_gymnasium',
     quality: { preset: 'medium', maxFps: 60, msaa: true, shadows: true, bloom: true, rayTracing: false },
     mainImaging: { ispProfile: 'clean' }, aimbotImaging: { ispProfile: 'hikvision-low-exp' },
   },

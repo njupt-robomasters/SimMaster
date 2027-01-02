@@ -107,7 +107,6 @@ void Scene::Impl::resize(unsigned ow, unsigned oh) {
     deferred[0].resources.Release();
     deferred[1].resources.Release();
     meterPass.resources.Release();
-    bloomPass.resources.Release();
     bloomMips = {};
     output.resources.Release();
     debug.resources.Release();

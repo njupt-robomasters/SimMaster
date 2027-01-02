@@ -22,8 +22,8 @@ it.each([true, false])('switches venue without rebuilding the court, same HDR = 
   const scene = new THREE.Scene();
   const loader = new AssetModelLoader();
   const venues = [
-    { id: 'classic_studio', labelKey: 'classic', assetPath: 'old.glb', envPath: 'old.hdr' },
-    { id: 'default_studio', labelKey: 'default', assetPath: 'new.glb', envPath: 'new.hdr' },
+    { id: 'basic_studio', labelKey: 'classic', assetPath: 'old.glb', envPath: 'old.hdr' },
+    { id: 'shenzhen_bay_sports_center_gymnasium', labelKey: 'default', assetPath: 'new.glb', envPath: 'new.hdr' },
     { id: 'none', labelKey: 'none', envPath: 'new.hdr' },
   ];
   const files = [
@@ -48,8 +48,8 @@ it.each([true, false])('switches venue without rebuilding the court, same HDR = 
     dispose: vi.fn(),
   };
   try {
-    manager.initEnvironment(generator, 'classic_studio');
-    await manager.loadArena('court', 'classic_studio');
+    manager.initEnvironment(generator, 'basic_studio');
+    await manager.loadArena('court', 'basic_studio');
     const court = scene.getObjectByName('Court');
     const venue = scene.getObjectByName('VenueRoot')!;
     expect(court).toBeDefined();
@@ -60,7 +60,7 @@ it.each([true, false])('switches venue without rebuilding the court, same HDR = 
     await waitForSceneInitialHdrReady(scene);
     expect(venue.visible).toBe(false);
     expect(scene.environment).toBe(probes.get(sameHdr ? 'old.hdr' : 'new.hdr'));
-    await manager.loadArena('court', 'default_studio');
+    await manager.loadArena('court', 'shenzhen_bay_sports_center_gymnasium');
     expect(venue.visible).toBe(true);
     expect(venue.children.map(child => child.name)).toEqual(['new']);
     expect(scene.getObjectByName('Court')).toBe(court);
@@ -97,10 +97,18 @@ it('clips only the near stands and hanging rig for each camera, preserving autho
   const visible = (camera: THREE.Camera) => layers.filter(name =>
     camera.layers.test(scene.getObjectByName(name)!.children[0].layers));
   try {
-    await manager.loadArena('court', 'default_studio');
+    await manager.loadArena('court', 'shenzhen_bay_sports_center_gymnasium');
     const screen = scene.getObjectByName('Venue_Overhead_Scoreboard')!.children[0] as THREE.Mesh;
     expect(screen.castShadow).toBe(false);
     expect(screen.material).toMatchObject({ emissive: material.emissive, emissiveIntensity: 1 });
+    const sensorColor = material.emissive.clone().multiplyScalar(0.4);
+    for (let pass = 0; pass < 3; pass++) {
+      manager.setIndustrialView(true);
+      manager.setIndustrialView(true);
+      expect(screen.material).toMatchObject({ emissive: sensorColor, emissiveIntensity: 1 });
+      manager.setIndustrialView(false);
+      expect(screen.material).toMatchObject({ emissive: material.emissive, emissiveIntensity: 1 });
+    }
     positionCamera({
       position: { x: 0, y: 34.93, z: 9.06 }, target: { x: 0, y: 0, z: 0 }, up: { x: 0, y: 0, z: 1 },
       fovDeg: 60, nearM: 0.04, farM: 120,
@@ -124,6 +132,28 @@ it('clips only the near stands and hanging rig for each camera, preserving autho
     loader.dispose();
     material.dispose();
     geometry.dispose();
+  }
+});
+
+it('keeps the selected hall in free flight while the industrial and overview cameras cut obstructions', () => {
+  const main = new THREE.PerspectiveCamera();
+  const sensor = new THREE.PerspectiveCamera();
+  main.layers.enable(30);
+  main.layers.disable(0);
+  for (const x of [-41, 0, 41]) for (const z of [-34, 0, 34]) {
+    for (const height of [1, 7.49, 7.5, 15, 30]) {
+      main.position.set(x, height, z);
+      sensor.position.copy(main.position);
+      for (const mode of [5, 3, 4, 5, 2, 1] as const) {
+        selectVenueLayers(main, mode);
+        selectVenueLayers(sensor);
+        for (const layer of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 16, 18, 20, 24]) {
+          expect(main.layers.isEnabled(layer)).toBe(mode === 5 || sensor.layers.isEnabled(layer));
+        }
+        expect(main.layers.isEnabled(30)).toBe(true);
+        expect(main.layers.isEnabled(0)).toBe(false);
+      }
+    }
   }
 });
 
@@ -245,13 +275,13 @@ it('keeps a working venue on a failed hot switch and allows retrying the same ta
   const load = vi.spyOn(loader, 'loadGlb').mockImplementation(path =>
     field(path.split('/')[1]));
   try {
-    await manager.loadArena('court', 'default_studio');
+    await manager.loadArena('court', 'shenzhen_bay_sports_center_gymnasium');
     const venue = scene.getObjectByName('VenueRoot')!;
     load.mockRejectedValueOnce(new Error('decode failed'));
-    await expect(manager.loadArena('court', 'classic_studio')).rejects.toThrow('decode failed');
-    expect(venue.children.map(child => child.name)).toEqual(['default_studio']);
-    await manager.loadArena('court', 'classic_studio');
-    expect(venue.children.map(child => child.name)).toEqual(['classic_studio']);
+    await expect(manager.loadArena('court', 'basic_studio')).rejects.toThrow('decode failed');
+    expect(venue.children.map(child => child.name)).toEqual(['shenzhen_bay_sports_center_gymnasium']);
+    await manager.loadArena('court', 'basic_studio');
+    expect(venue.children.map(child => child.name)).toEqual(['basic_studio']);
   } finally {
     manager.dispose();
     loader.dispose();

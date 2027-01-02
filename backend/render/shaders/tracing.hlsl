@@ -59,7 +59,7 @@ float3 incident(RayDesc r,float rough,bool diffuseBounce,inout uint seed) {
         float lod = clamp(log2(1. + cone * m.emission.x * float(w)), 0., 5.);
         m.baseMetal.rgb = applyFieldPaint(m.baseMetal.rgb, FieldPaint.SampleLevel(SkySampler, uv, lod).rgb);
     }
-    float3 emission=surfaceEmission(m.emission,anim,local,robotIndex);
+    float3 emission=surfaceEmission(m.emission,anim,local,robotIndex,0.,saturate(dot(n,-r.Direction)));
     if (backFace && frontLamp(anim.y)) emission=0.;
     if (armorScreen(anim.y)) {
         // The shared CAD face has planar UVs. Derive them from its material

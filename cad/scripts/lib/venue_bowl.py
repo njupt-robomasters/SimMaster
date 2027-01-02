@@ -56,9 +56,10 @@ class Bank(Layer):
                 count = round(((a[0]-b[0])**2 + (a[1]-b[1])**2)**.5 / .51)
                 # Backs are raked slightly. The same pressed-seat tile also covers the cushion.
                 uv = (0, 0, count/8, 1)
-                self.quad('seats', lift(a, h+.19), lift(b, h+.19),
+                upholstery = 'front' if start < 1 and row < 6 else 'seats'
+                self.quad(upholstery, lift(a, h+.19), lift(b, h+.19),
                           lift(self.pt(d+.68, right), h+.66), lift(self.pt(d+.68, left), h+.66), uv)
-                self.deck('seats', self.pt(d+.15, left), self.pt(d+.15, right), b, a, h+.19, uv)
+                self.deck(upholstery, self.pt(d+.15, left), self.pt(d+.15, right), b, a, h+.19, uv)
         self.stairs(start, height, runs, tread, rise)
         return start+runs*tread, height+(runs-1)*rise
 
@@ -70,11 +71,20 @@ class Bank(Layer):
             for edge in (.5-gap, .5+gap):
                 self.beam('steel', lift(self.pt(-.09, edge), FLOOR), lift(self.pt(-.09, edge), 2.48), .16)
             self.band('wall', -.12, FLOOR, 2.45, .5-gap, .5+gap)
-            self.band('print', -.14, 2.15, 2.51, .5-gap, .5+gap, 'header')
-        self.band('steel', -.03, .79, 1.09)
-        for k in range(self.bays):
-            if self.sector % 2 or k not in (self.bays//2-1, self.bays//2):
-                self.band('print', -.055, .82, 1.05, k/self.bays, (k+1)/self.bays, 'fascia')
+            self.band('sign', -.14, 2.15, 2.51, .5-gap, .5+gap, 'header')
+            for edge in (.5-gap, .5+gap):
+                self.band('spot', -.16, FLOOR, 2.12, edge-.0008, edge+.0008)
+            self.band('lamp', -.16, 2.096, 2.12, .5-gap, .5+gap)
+        self.band('steel', -.03, .62, 1.09)
+        # Split at the access tunnel. Keep equal physical units around the bevelled returns.
+        ranges = [(0, 1)] if self.sector % 2 else [(0, .5-gap), (.5+gap, 1)]
+        for left, right in ranges:
+            a, b = self.pt(0, left), self.pt(0, right)
+            count = max(1, round(sqrt((a[0]-b[0])**2+(a[1]-b[1])**2)/3.4))
+            pitch = (right-left)/count
+            for k in range(count):
+                self.band('print', -.055, .64, 1.06, left+k*pitch, left+(k+1)*pitch, 'fascia')
+            self.band('rail', -.056, .62, .633, left, right)
         mid, h = self.bank(.04, 1.09, 10, .81, .435)
         # Box level behind the lower bank. Continuous glass and LED fascia below the upper deck.
         self.step('tiers', mid, mid+2.65, h)
@@ -88,10 +98,10 @@ class Bank(Layer):
             pillar = self.pt(mid+1.80, u)
             self.beam('steel', lift(pillar, h), lift(pillar, h+2.06), .18)
             self.band('glass', mid+1.86, h+.24, h+1.98, u, v)
-            self.band('ribbon', mid+.755, h+2.12, h+2.59, u, v, 'ribbon')
+            self.band('balcony', mid+.755, h+2.12, h+2.59, u, v)
         back, top = self.bank(mid+.78, h+2.7, 11, .865, .54)
         self.step('tiers', back, 20, top)
-        self.band('wall', 20, top, 21)
+        self.band('wall', 20, top, 21.02)
         for k in range(self.bays):
             left, right = k/self.bays, (k+1)/self.bays
             a, b = self.pt(19.85, left), self.pt(19.85, right)
@@ -100,7 +110,10 @@ class Bank(Layer):
             self.beam('steel', lift(self.pt(19.85, (left+right)/2), top+.3), lift(b, 20.8), .21)
         if self.sector in (0, 4):
             self.band('wall', 13.9, 12.15, 17.75, .331, .669)
-            self.band('print', 13.86, 12.39, 17.51, .34, .66, 'display')
+            screen = 'end-left' if self.sector == 0 else 'end-right'
+            self.band(screen, 13.86, 12.39, 17.51, .34, .66)
+            for y in (12.32, 17.54):
+                self.band('rail', 13.85, y, y+.04, .34, .66)
             for u in (.36, .64):
                 p = self.pt(14, u)
                 self.beam('steel', lift(p, 11), lift(p, 20.95), .18)

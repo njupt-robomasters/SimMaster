@@ -18,25 +18,12 @@ interface RobotHealthStrip {
   lastKey: string;
 }
 
-/**
- * Calibrated HDR emissive drives aligned with real RMUC/RMUL photos, native `render`,
- * and Web peak-channel studio bloom (`threshold = 1.85`).
- * Keeps armor/LI01 LEDs crisp and richly saturated while restraining bloom spill so
- * adjacent chassis surfaces never wash out in neon haze.
- */
+// One physical emitter output for main, preview and simultaneous sensor passes.
 export const ROBOT_LED_EMISSIVE = {
-  gameplay: {
-    healthBar: 3.2,
-    aux: 3.4,
-    auxWhite: 3.1,
-    healingWavePeak: 3.6,
-  },
-  aimbotPreview: {
-    healthBar: 9.0,
-    aux: 9.5,
-    auxWhite: 8.5,
-    healingWavePeak: 10.0,
-  },
+  healthBar: 3.4,
+  aux: 3.6,
+  auxWhite: 3.1,
+  healingWavePeak: 3.6,
 } as const;
 
 // Exact linear team & LI01 indicator colors matching backend/render/shaders/props.hlsli:75-85,
@@ -212,7 +199,7 @@ export class RobotLights {
     mat.roughness = 0.30;
     mat.envMapIntensity = 0.22;
     mat.emissive.copy(COL_TEAM_RED);
-    mat.emissiveIntensity = isHealth ? ROBOT_LED_EMISSIVE.gameplay.healthBar : ROBOT_LED_EMISSIVE.gameplay.aux;
+    mat.emissiveIntensity = isHealth ? ROBOT_LED_EMISSIVE.healthBar : ROBOT_LED_EMISSIVE.aux;
     mat.toneMapped = true;
     mat.side = THREE.FrontSide;
     mat.polygonOffset = true;
@@ -235,14 +222,12 @@ export class RobotLights {
   }
 
   update(
-    robot: RenderRobotState, timeSec: number, previewAimbotCamera: boolean,
+    robot: RenderRobotState, timeSec: number,
     armor: RobotArmorDisplay | undefined, uvReversed: boolean,
   ): void {
     const teamCol = robot.team === 'red' ? COL_TEAM_RED : COL_TEAM_BLUE;
     const state = robot.ledState;
-    const palette = previewAimbotCamera
-      ? ROBOT_LED_EMISSIVE.aimbotPreview
-      : ROBOT_LED_EMISSIVE.gameplay;
+    const palette = ROBOT_LED_EMISSIVE;
     const baseBar = palette.healthBar;
     const baseAux = palette.aux;
 
@@ -269,9 +254,9 @@ export class RobotLights {
     // The armor and LI01 strip have independent offline and respawn rules.
     const teamRailOn = robot.isAlive && state !== RobotLedState.Off;
     let auxCol = teamCol;
-    let auxIntensity = teamRailOn ? baseAux : 0;
+    let auxIntensity: number = teamRailOn ? baseAux : 0;
     let barCol = teamCol;
-    let barIntensity = teamRailOn ? baseBar : 0;
+    let barIntensity: number = teamRailOn ? baseBar : 0;
     let barFraction = THREE.MathUtils.clamp(robot.hpRatio, 0, 1);
     let wavePhase = -1;
 

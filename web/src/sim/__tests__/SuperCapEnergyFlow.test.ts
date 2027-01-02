@@ -367,7 +367,7 @@ describe('Supercapacitor & Buffer Energy Flow in Real MuJoCo WASM', () => {
       fetchImpl: makeLocalAssetFetch(),
     });
     try {
-      await session.startArena('lab_flat', 'default_studio', 'wheel_leg', 3);
+      await session.startArena('lab_flat', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3);
       await session.getPhysicsBridge().waitForPendingLoad();
       await worker.waitForSceneLoaded();
       expect(
@@ -456,7 +456,7 @@ describe('Supercapacitor & Buffer Energy Flow in Real MuJoCo WASM', () => {
       workerFactory: () => worker as unknown as Worker, fetchImpl: makeLocalAssetFetch(),
     });
     try {
-      await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3);
+      await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3);
       await session.getPhysicsBridge().waitForPendingLoad();
       await worker.waitForSceneLoaded();
       expect(session.getPhysicsBridge().isWasmReady()).toBe(true);
@@ -516,7 +516,7 @@ describe('Supercapacitor & Buffer Energy Flow in Real MuJoCo WASM', () => {
       fetchImpl: makeLocalAssetFetch(),
     });
     try {
-      await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3);
+      await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3);
       await session.getPhysicsBridge().waitForPendingLoad();
       await worker.waitForSceneLoaded();
       expect(

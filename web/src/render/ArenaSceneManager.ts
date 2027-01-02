@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { assetManager } from '@/assets';
-import { venueForArena } from '@/contracts/ISimulationSession';
+import { DEFAULT_VENUE_ID, venueForArena } from '@/contracts/ISimulationSession';
 import type {
   ArenaDecodeProgress,
   CameraImagingPreset,
@@ -11,6 +11,7 @@ import type {
 import { ArenaEnvironmentAndLighting, type PmremGeneratorLike } from './ArenaEnvironmentAndLighting';
 import { createEnergyRunePatterns, type EnergyRunePatterns } from './ArenaPropMaterials';
 import type { AssetModelLoader } from './AssetModelLoader';
+import { installColumnOptics } from './props/towerOptics';
 import { ProjectileTrailRenderer } from './ProjectileTrailRenderer';
 import { ArenaAssets, type ArenaAssetSource, type AssetManifestLite } from './scene/ArenaAssets';
 import { ArenaContents, computeFieldHalfExtents } from './scene/ArenaContents';
@@ -137,7 +138,7 @@ export class ArenaSceneManager {
    */
   initEnvironment(
     pmremGenerator: PmremGeneratorLike | null,
-    venueId = 'default_studio',
+    venueId: string = DEFAULT_VENUE_ID,
   ): void {
     const { path, key } = this.catalog.venueEnvironment(venueId);
     this.envAndLighting.initEnvironment(pmremGenerator, path, key);
@@ -165,6 +166,10 @@ export class ArenaSceneManager {
       centerX,
       centerZ,
     );
+  }
+
+  setIndustrialView(industrial: boolean): void {
+    this.venueSurfaces.setIndustrialView(industrial);
   }
 
   private hasVenue(venueId: string): boolean {
@@ -234,7 +239,7 @@ export class ArenaSceneManager {
 
   loadArena(arenaId: string, venueId: string, onDecode?: ArenaDecodeProgress): Promise<void> {
     if (this.disposed) return Promise.resolve();
-    const targetVenue = venueForArena(arenaId, venueId || 'default_studio');
+    const targetVenue = venueForArena(arenaId, venueId || DEFAULT_VENUE_ID);
     if (this.activeArenaId === arenaId && this.activeVenueId === targetVenue) {
       return this.pendingLoad ?? Promise.resolve();
     }
@@ -350,9 +355,11 @@ export class ArenaSceneManager {
         isCurrent,
         preloadedTex: preloadedFloorTex,
       }),
-      this.catalog.resolveProps(bundle, isCurrent).then(props => {
+      this.catalog.resolveProps(bundle, isCurrent).then(async props => {
+        const tsl = props?.loadedProps.base && this.isWebGpu ? await import('three/tsl') : undefined;
         if (!props || !isCurrent()) return;
         contents.mountProps(this.propsGroup, props);
+        installColumnOptics(surfaces.lights, tsl);
         if (props.loadedProps.energy && !this.energyRunePatterns) {
           this.energyRunePatterns = createEnergyRunePatterns();
         }

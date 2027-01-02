@@ -115,7 +115,7 @@ try {
 
   const v = (x, y, z) => ({ x, y, z });
   const settings = {
-    venueId: view ? 'none' : 'default_studio',
+    venueId: view ? 'none' : 'shenzhen_bay_sports_center_gymnasium',
     quality: { preset: 'high', maxFps: 60, msaa: true, shadows: true, rayTracing: true, bloom: true },
     mainImaging: { ispProfile: 'clean' }, aimbotImaging: { ispProfile: 'hikvision-low-exp' },
   };
@@ -218,10 +218,10 @@ try {
       call('settings.apply', settings);
       return capture(name, [0, 11.6, 3.6], [0, 0, 4.5], 91);
     };
-    const original = await panorama('venue-default', 'default_studio');
-    const classic = await panorama('venue-classic', 'classic_studio');
+    const original = await panorama('venue-default', 'shenzhen_bay_sports_center_gymnasium');
+    const classic = await panorama('venue-classic', 'basic_studio');
     const empty = await panorama('venue-none', 'none');
-    const restored = await panorama('venue-restored', 'default_studio');
+    const restored = await panorama('venue-restored', 'shenzhen_bay_sports_center_gymnasium');
     // The upper half contains the stands and rig. Ignore single-pixel ray noise.
     const changed = (a, b) => {
       let count = 0;
@@ -234,6 +234,20 @@ try {
     const changes = [changed(original, classic), changed(classic, empty), changed(empty, restored)];
     assert.ok(changes.every(n => n > width * height * .01), 'Venue switch did not replace the stands: ' + changes);
     assert.ok(changed(original, restored) < Math.min(...changes) / 4, 'Stale venue after hot switch');
+    // The same elevated sightline must see the rig only in free flight, even after changing modes.
+    const rig = (mode, name) => {
+      frame.cameraMode = mode;
+      return capture(name, [0, 15.5, 7.51], [0, 0, 8.1], 74);
+    };
+    const flight = await rig(5, 'venue-flight');
+    const broadcast = await rig(3, 'venue-broadcast');
+    const map = await rig(4, 'venue-map');
+    const reentered = await rig(5, 'venue-flight-restored');
+    const difference = changed(flight, broadcast);
+    assert.ok(difference > width * height * .01, 'Free flight lost the overhead fixtures');
+    assert.ok(changed(broadcast, map) < difference / 4 && changed(flight, reentered) < difference / 4,
+      'Camera modes inherited stale venue layers');
+    frame.cameraMode = 3;
     await capture('venue-wide', [12.2, 18.4, 20], [0, 0, 0], 74);
     await capture('venue-top', [0, 4.199, 48], [0, 0, 0], 68);
     await capture('venue-oblique', [0, 34.93, 9.06], [0, 0, .35], 68);
@@ -246,8 +260,33 @@ try {
     }
     await capture('venue-overhead', [7.9, 5, .92], [0, 0, 10], 86);
     await capture('venue-seating', [4.2, -4, 1.1], [0, -20.6, 6], 62);
+    frame.cameraMode = 5;
+    await capture('venue-overview', [0, 33.46, 15.2], [0, 0, 6], 76);
+    await capture('venue-monitor', [15.17, 3.75, 7.26], [38.4, 0, 14.9], 38);
+    const tower = (name, side, hp, opening) => {
+      frame.props = { redBaseOpening: opening, blueBaseOpening: opening, redBaseHp: hp, blueBaseHp: hp,
+        redOutpostHp: 1000, blueOutpostHp: 1000, blueOutpostOwner: 'blue' };
+      return capture(name, [side * 10.1, -side * .1, .98], [side * 11.59, 0, .94], 41);
+    };
+    for (const [team, side] of [['red', 1], ['blue', -1]]) {
+      const opened = await tower('pillar-' + team, side, 10000, 1);
+      const damaged = await tower('damage-' + team, side, 4500, 1);
+      const off = await tower('dark-' + team, side, 0, 1);
+      const c = (buf, y) => {
+        const i = (y * width + 480) * 4;
+        return [buf[i + 2], buf[i + 1], buf[i]];
+      };
+      const bright = c(opened, 290);
+      const unlit = c(off, 290);
+      console.log(team, { bright, unlit, damaged: c(damaged, 290) });
+      assert.ok(bright[1] > 130 && Math.max(...unlit) < 95 && c(damaged, 290)[1] < 95);
+      assert.ok(side * (bright[0] - bright[2]) > 4, 'Incorrect core tint');
+      await tower('closed-' + team, side, 10000, 0);
+      await capture('outpost-' + team, [side * .88, side * 3.18, 1.1], [side * 3.1, side * 3.86, 1.125], 45);
+    }
+    frame.cameraMode = 3;
     settings.previewAimbotCamera = true;
-    settings.aimbotImaging.exposureEv = -4;
+    Object.assign(settings.aimbotImaging, { exposureEv: -4, exposureMs: 1, gainDb: 0 });
     call('settings.apply', settings);
     frame.mainCamera = { ...camera, position: v(0, 4, 48), target: v(0, 0, 0) };
     const sensor = await capture('venue-industrial', [8.3, -.4, .89], [11.6, 0, .71], 42);
@@ -257,6 +296,8 @@ try {
     assert.ok(!bright, 'Bright venue artifacts in the low-exposure preview');
     await capture('venue-industrial-blue', [-4, -.3, .9], [-12, 0, .9], 56);
     await capture('venue-industrial-up', [0, 4, 1], [0, 0, 10], 73);
+    await tower('ev-pillar-red', 1, 10000, 1);
+    await tower('ev-pillar-blue', -1, 10000, 1);
   } else if (process.argv.includes('--heat')) {
     delete frame.industrialCamera;
     frame.projectiles = [];

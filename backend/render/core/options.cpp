@@ -121,8 +121,9 @@ RenderOptionsSchema RenderOptionsSchema::loadOrDefault(const fs::path &assetsDir
         {"lab_flat", "Flat Arena", "Flat Arena", 0, 0, 0, false, true},
     };
     out.venues = {
-        {DefaultVenue, "Stadium", "Stadium"},
-        {NoVenue, "Field only", "Field only"},
+        {DefaultVenue, "春茧体育馆", "Spring Cocoon Gymnasium"},
+        {BasicStudio, "简易演播厅", "Basic Studio"},
+        {NoVenue, "无体育馆", "No Venue"},
     };
     out.props.tabs = {{"Base", "Base"}, {"Dart Station", "Dart Station"}, {"Power Rune", "Power Rune"}, {"Outpost", "Outpost"}, {"Tech Core", "Tech Core"}};
     out.props.energySpecsCn = {"Small", "Large"};
@@ -290,7 +291,7 @@ void PanelState::applyJson(const json::Value &obj, bool hwRtSupported) {
         targetFps = (raw <= 0) ? 60 : (raw <= 45) ? 30 : (raw <= 90) ? 60 : 120;
     }
     if (auto *v = obj.find("vsync")) vsync = v->asBool(vsync);
-    if (auto *v = obj.find("venue"); v && validAssetId(v->asString())) venueId = v->asString();
+    if (auto *v = obj.find("venue"); v && validAssetId(v->asString())) venueId = canonicalVenue(v->asString());
     if (auto *v = obj.find("view")) view = std::clamp(v->asInt(view), 1, 7);
 
     // Quality preset first, then fine overrides.
@@ -369,6 +370,7 @@ void PanelState::applyJson(const json::Value &obj, bool hwRtSupported) {
     if (auto *v = obj.find("temperature")) imaging.temperature = finiteClamp(v, imaging.temperature, -.3f, .3f);
     if (auto *v = obj.find("tint")) imaging.tint = finiteClamp(v, imaging.tint, -.2f, .2f);
     if (auto *v = obj.find("bloom")) imaging.bloom = v->asBool(imaging.bloom);
+    if (preset == 2) imaging.bloom = false;
     if (auto *v = obj.find("bloomStrength")) imaging.strength = finiteClamp(v, imaging.strength, 0.f, .45f);
     if (auto *v = obj.find("bloomThreshold")) imaging.threshold = finiteClamp(v, imaging.threshold, .1f, 4.f);
     if (auto *v = obj.find("whiteCore")) imaging.white = v->asBool(imaging.white);

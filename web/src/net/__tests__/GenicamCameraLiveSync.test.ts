@@ -431,7 +431,7 @@ describe('Hikrobot GenICam live exposure/gain/resolution back-propagation & pre-
 
   it('pre-pack fix #1: WebLocalSession.buildMatchSnapshot propagates isMatchFireLocked from authoritative tick', async () => {
     const session = new WebLocalSession({ enableWasmWorker: false, autoRunLoop: false });
-    await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3);
+    await session.startArena('rmuc2027_7v7', 'shenzhen_bay_sports_center_gymnasium', 'wheel_leg', 3);
 
     session.applyAuthoritativeMatchTick({
       sequence: 10,
@@ -459,8 +459,10 @@ describe('Hikrobot GenICam live exposure/gain/resolution back-propagation & pre-
       resolve(__dirname, '../../render/WebGpuNodeMaterials.ts'),
       'utf8',
     );
-    expect(src).toContain('pow(max(chromaClamped, vec3(1e-6, 1e-6, 1e-6)), vec3(1.0 / 2.2))');
-    expect(src).toContain('step(vec3(1e-6, 1e-6, 1e-6), chromaClamped)');
+    const emitter = readFileSync(resolve(__dirname, '../../render/three/EmitterToneMapping.ts'), 'utf8');
+    expect(src).toContain('emitterColor(tslMod, lin, ldrOutput.rgb)');
+    expect(emitter).toContain('pow(max(chromaClamped, vec3(1e-6, 1e-6, 1e-6)), vec3(1.0 / 2.2))');
+    expect(emitter).toContain('step(vec3(1e-6, 1e-6, 1e-6), chromaClamped)');
     expect(src).toContain('pow(max(clampedCol, vec3(1e-6, 1e-6, 1e-6)), vec3(float(1.0).div(safeGamma)))');
     expect(src).toContain('step(vec3(1e-6, 1e-6, 1e-6), clampedCol)');
   });

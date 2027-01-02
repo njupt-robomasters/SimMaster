@@ -97,13 +97,15 @@ void Scene::Impl::draw(ITextureView *target, ITextureView *depth, unsigned w, un
     };
     const bool hasVenue = shared.venue.loaded();
     Frame f{};
-    if (const auto *pose = sensor ? sensor : cam.pose) {
+    const auto *pose = sensor ? sensor : cam.pose;
+    if (pose) {
         const auto vector = [](const auto &v) -> Vec { return {v[0], v[1], v[2], 0.f}; };
         f.now = {vector(pose->eye), vector(pose->right), vector(pose->up), vector(pose->forward)};
     } else {
         f.now = cameraPose(cam);
     }
-    const auto mask = render::hiddenVenueLayers(f.now.eye[0], f.now.eye[1], f.now.eye[2], f.now.forward[0]);
+    const auto mask = render::hiddenVenueLayers(f.now.eye[0], f.now.eye[1], f.now.eye[2], f.now.forward[0],
+                                                pose ? pose->cameraMode : 0);
     if (mask != hiddenVenueLayers && hasVenue) {
         hiddenVenueLayers = mask;
         history = false;
@@ -131,7 +133,7 @@ void Scene::Impl::draw(ITextureView *target, ITextureView *depth, unsigned w, un
     const auto &raysCfg = optics.rays;
     const auto [shutterMs, gain] = optics.exposure();
     f.optics = {shutterMs * gain / 3000.f,
-                image.bloom ? image.strength : 0.f, image.gamma, float(hasVenue)};
+                image.bloom && !calibrated ? image.strength : 0.f, image.gamma, float(hasVenue)};
     f.rayCount = {float(raysCfg.shadow), float(raysCfg.ao), float(raysCfg.reflections), raysCfg.cutoff};
     f.rayMix = {float(raysCfg.denoise), raysCfg.gi ? raysCfg.bounce : 0.f, raysCfg.spill, raysCfg.history};
     f.colorGrade = {image.temperature, image.contrast, image.saturation, image.tint};
@@ -437,7 +439,7 @@ void Scene::Impl::draw(ITextureView *target, ITextureView *depth, unsigned w, un
     if (!forwardFinal) {
         ensurePostPasses();
         fullscreen(meterPass, meter->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET));
-        if (image.bloom && image.strength > 0.f) drawBloom(optics.preset == 2);
+        if (f.optics[1] > 0.f) drawBloom();
         const bool runSmaa = quality.edge && view != 7;
         if (!needUpscale) {
             if (!runSmaa) {

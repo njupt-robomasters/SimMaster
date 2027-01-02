@@ -324,6 +324,9 @@ float4 shadeSurface(Vertex v,GBuffer surface) {
     }
     c+=coat*direct(N,V,keyDir,.04,0,.18,shadow*1.2);
     if (arenaBounds.z > 0.5) {
+        uint side=v.p.x<0 ? 1u : 0u;
+        float4 tower=towerState[side];
+        c+=columnSpill(v.p,N,base,side,tower.x,tower.z);
         float3 chamber=abs(float3(abs(v.p.x)-13.08,v.p.y-.719,abs(v.p.z)-6.71));
         float lampWeight=saturate(1.-max(max(chamber.x*1.55,chamber.y*1.45),chamber.z*3.3));
         c+=base*float3(2.8,2.67,2.5)*lampWeight*deviceLights[v.p.x<0 ? 1 : 0].w;
@@ -355,7 +358,7 @@ float4 shadeSurface(Vertex v,GBuffer surface) {
     // direct LED emission. Keep its saturated cores out of the white boost.
     bool screen = surface.emissive.w == -2.;
     if (screen) c *= .12;
-    float whiteCore = screen ? 0. : cameraFx.y * max(peak - 8., 0.);
+    float whiteCore = screen || calibratedCamera() ? 0. : cameraFx.y * max(peak - 8., 0.);
     float3 shaded=100*(c*lerp(.16,1.,key)*inspection.y+glow+whiteCore);
     if (arenaBounds.z < -0.5) {
         float fogDist = length(v.p.xz - now.eye.xz);

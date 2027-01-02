@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "appVersion": "0.1.0",
-  "generatedAtIso": "2027-01-02T11:30:51.961Z",
+  "generatedAtIso": "2027-01-02T17:14:57.236Z",
   "maxSingleFileBytes": 20992740,
-  "totalBytes": 99601808,
+  "totalBytes": 101574998,
   "arenas": [
     {
       "id": "rmuc2027_7v7",
@@ -32,21 +32,21 @@
   ],
   "venues": [
     {
-      "id": "default_studio",
-      "labelKey": "venue.default_studio.label",
-      "assetPath": "environments/default_studio/stadium.glb",
-      "envPath": "environments/default_studio/env.hdr"
+      "id": "shenzhen_bay_sports_center_gymnasium",
+      "labelKey": "venue.shenzhen_bay_sports_center_gymnasium.label",
+      "assetPath": "environments/shenzhen_bay_sports_center_gymnasium/stadium.glb",
+      "envPath": "environments/shenzhen_bay_sports_center_gymnasium/env.hdr"
     },
     {
-      "id": "classic_studio",
-      "labelKey": "venue.classic_studio.label",
-      "assetPath": "environments/classic_studio/stadium.glb",
-      "envPath": "environments/classic_studio/env.hdr"
+      "id": "basic_studio",
+      "labelKey": "venue.basic_studio.label",
+      "assetPath": "environments/basic_studio/stadium.glb",
+      "envPath": "environments/basic_studio/env.hdr"
     },
     {
       "id": "none",
       "labelKey": "venue.none.label",
-      "envPath": "environments/default_studio/env.hdr"
+      "envPath": "environments/shenzhen_bay_sports_center_gymnasium/env.hdr"
     }
   ],
   "bundles": {
@@ -55,7 +55,7 @@
       "labelKey": "assetBundle.core",
       "stage": 0,
       "kind": "core",
-      "totalBytes": 1758321,
+      "totalBytes": 1758371,
       "fileCount": 25,
       "dependencies": []
     },
@@ -118,21 +118,21 @@
         "shared_arena_textures"
       ]
     },
-    "venue_default_studio": {
-      "id": "venue_default_studio",
-      "labelKey": "venue.default_studio.label",
+    "venue_shenzhen_bay_sports_center_gymnasium": {
+      "id": "venue_shenzhen_bay_sports_center_gymnasium",
+      "labelKey": "venue.shenzhen_bay_sports_center_gymnasium.label",
       "stage": 1,
       "kind": "venue",
-      "totalBytes": 1664728,
-      "fileCount": 3,
+      "totalBytes": 3637868,
+      "fileCount": 10,
       "dependencies": [
         "core",
         "venue_none"
       ]
     },
-    "venue_classic_studio": {
-      "id": "venue_classic_studio",
-      "labelKey": "venue.classic_studio.label",
+    "venue_basic_studio": {
+      "id": "venue_basic_studio",
+      "labelKey": "venue.basic_studio.label",
       "stage": 1,
       "kind": "venue",
       "totalBytes": 3326740,
@@ -835,115 +835,124 @@
       "compression": "none"
     },
     {
-      "path": "environments/classic_studio/concrete-color.webp",
+      "path": "environments/basic_studio/concrete-color.webp",
       "sizeBytes": 297602,
       "sha256": "e9fe61d0b0cab16539fd38a2a22008244e73738877555d2e14e8aec47644b17a",
       "contentType": "image/webp",
-      "bundleId": "venue_classic_studio",
+      "bundleId": "venue_basic_studio",
       "stage": 1,
       "compression": "webp"
     },
     {
-      "path": "environments/classic_studio/concrete-mr.webp",
+      "path": "environments/basic_studio/concrete-mr.webp",
       "sizeBytes": 4338,
       "sha256": "0787f5affad40de6b394d4e1da790756508e2a6ef9ecaa52e1ca4e7d98b7d637",
       "contentType": "image/webp",
-      "bundleId": "venue_classic_studio",
+      "bundleId": "venue_basic_studio",
       "stage": 1,
       "compression": "webp"
     },
     {
-      "path": "environments/classic_studio/concrete-normal.webp",
+      "path": "environments/basic_studio/concrete-normal.webp",
       "sizeBytes": 134870,
       "sha256": "dd976e938eeb456e963065efdbdf7a736eb590cb667b67209e9d102add9ee2e1",
       "contentType": "image/webp",
-      "bundleId": "venue_classic_studio",
+      "bundleId": "venue_basic_studio",
       "stage": 1,
       "compression": "webp"
     },
     {
-      "path": "environments/classic_studio/env.hdr",
+      "path": "environments/basic_studio/env.hdr",
       "sizeBytes": 2115634,
       "sha256": "fbe4aca23a5d2736279d5c8a9c11a0e45157b9e99de37ef57c183fa71401ab8f",
       "contentType": "image/vnd.radiance",
-      "bundleId": "venue_classic_studio",
+      "bundleId": "venue_basic_studio",
       "stage": 1,
       "compression": "none"
     },
     {
-      "path": "environments/classic_studio/led-emission.png",
+      "path": "environments/basic_studio/led-emission.png",
       "sizeBytes": 76,
       "sha256": "7d001f8fab18d1119fc5976ea2f716929d139013e9b4fcec48c9531b7ca4212c",
       "contentType": "image/png",
-      "bundleId": "venue_classic_studio",
+      "bundleId": "venue_basic_studio",
       "stage": 1,
       "compression": "none"
     },
     {
-      "path": "environments/classic_studio/metal-color.webp",
+      "path": "environments/basic_studio/metal-color.webp",
       "sizeBytes": 33914,
       "sha256": "5ad28766ceb942044a1c4ad9a48c15b0667b588b1a3968e1238ceda72f97b06f",
       "contentType": "image/webp",
-      "bundleId": "venue_classic_studio",
+      "bundleId": "venue_basic_studio",
       "stage": 1,
       "compression": "webp"
     },
     {
-      "path": "environments/classic_studio/metal-mr.webp",
+      "path": "environments/basic_studio/metal-mr.webp",
       "sizeBytes": 47550,
       "sha256": "a7c5ef2d05116e6c0b637bf4153a3496764665999942f6f493fbb3f1b9633639",
       "contentType": "image/webp",
-      "bundleId": "venue_classic_studio",
+      "bundleId": "venue_basic_studio",
       "stage": 1,
       "compression": "webp"
     },
     {
-      "path": "environments/classic_studio/metal-normal.webp",
+      "path": "environments/basic_studio/metal-normal.webp",
       "sizeBytes": 17250,
       "sha256": "8906df84ddee8ab7d104ba113151e8bfd4e6e488adc103db3f87e3d2a2fc8f9e",
       "contentType": "image/webp",
-      "bundleId": "venue_classic_studio",
+      "bundleId": "venue_basic_studio",
       "stage": 1,
       "compression": "webp"
     },
     {
-      "path": "environments/classic_studio/rubber-color.webp",
+      "path": "environments/basic_studio/rubber-color.webp",
       "sizeBytes": 5248,
       "sha256": "ae23a6f28475e78013d9640938cb0c180f40df53014e9247c71199ff344391dc",
       "contentType": "image/webp",
-      "bundleId": "venue_classic_studio",
+      "bundleId": "venue_basic_studio",
       "stage": 1,
       "compression": "webp"
     },
     {
-      "path": "environments/classic_studio/rubber-mr.webp",
+      "path": "environments/basic_studio/rubber-mr.webp",
       "sizeBytes": 4306,
       "sha256": "c5a81933a89714c7f202bb07b0e37e81b99b6c227af916dabee6ceb7e9d0113c",
       "contentType": "image/webp",
-      "bundleId": "venue_classic_studio",
+      "bundleId": "venue_basic_studio",
       "stage": 1,
       "compression": "webp"
     },
     {
-      "path": "environments/classic_studio/rubber-normal.webp",
+      "path": "environments/basic_studio/rubber-normal.webp",
       "sizeBytes": 333384,
       "sha256": "cc9cf8147c4de27e87d1d96d8ff2aaafb745d89728bd26e3b42617e02ff48d8d",
       "contentType": "image/webp",
-      "bundleId": "venue_classic_studio",
+      "bundleId": "venue_basic_studio",
       "stage": 1,
       "compression": "webp"
     },
     {
-      "path": "environments/classic_studio/stadium.glb",
+      "path": "environments/basic_studio/stadium.glb",
       "sizeBytes": 332568,
       "sha256": "59afefd57e28ff745afceab04a7d56f60002e0f593a560c55eeeffe9bf33eaa6",
       "contentType": "model/gltf-binary",
-      "bundleId": "venue_classic_studio",
+      "bundleId": "venue_basic_studio",
       "stage": 1,
       "compression": "meshopt+webp"
     },
     {
-      "path": "environments/default_studio/env.hdr",
+      "path": "environments/shenzhen_bay_sports_center_gymnasium/banners.webp",
+      "sizeBytes": 1221826,
+      "sha256": "3504dcb6064330871820892f6d0c6f2fa474bcebcfd33764c5dac0e918cbf727",
+      "contentType": "image/webp",
+      "bundleId": "venue_shenzhen_bay_sports_center_gymnasium",
+      "stage": 1,
+      "compression": "webp"
+    },
+    {
+      "path": "environments/shenzhen_bay_sports_center_gymnasium/env.hdr",
       "sizeBytes": 2115634,
       "sha256": "fbe4aca23a5d2736279d5c8a9c11a0e45157b9e99de37ef57c183fa71401ab8f",
       "contentType": "image/vnd.radiance",
@@ -952,36 +961,90 @@
       "compression": "none"
     },
     {
-      "path": "environments/default_studio/seats.webp",
-      "sizeBytes": 6632,
-      "sha256": "34aaf633ad7e69bf99adde795832659b58bd0360aa5f760fd9f3e47dd1c33bef",
+      "path": "environments/shenzhen_bay_sports_center_gymnasium/screen-blue-monitor.webp",
+      "sizeBytes": 116540,
+      "sha256": "adc0a6e6c4bb17b2ff9636a590df05154e4d426861c14a82c1992a93cbd5a33f",
       "contentType": "image/webp",
-      "bundleId": "venue_default_studio",
+      "bundleId": "venue_shenzhen_bay_sports_center_gymnasium",
       "stage": 1,
       "compression": "webp"
     },
     {
-      "path": "environments/default_studio/stadium.glb",
-      "sizeBytes": 1243072,
-      "sha256": "57d58e61ba7124415fbe5940bcee66cc6c6d43bc244e991879ffcbc81e5a910b",
+      "path": "environments/shenzhen_bay_sports_center_gymnasium/screen-concourse.webp",
+      "sizeBytes": 15208,
+      "sha256": "1caa440af0f7d89074b513789cba93b948344181e402e9380fbba2e5f3a05151",
+      "contentType": "image/webp",
+      "bundleId": "venue_shenzhen_bay_sports_center_gymnasium",
+      "stage": 1,
+      "compression": "webp"
+    },
+    {
+      "path": "environments/shenzhen_bay_sports_center_gymnasium/screen-finals.webp",
+      "sizeBytes": 111960,
+      "sha256": "4de482ca442a6d38759cd1d6454c2b5920ffe144704cd690a367a31a1b4d03b6",
+      "contentType": "image/webp",
+      "bundleId": "venue_shenzhen_bay_sports_center_gymnasium",
+      "stage": 1,
+      "compression": "webp"
+    },
+    {
+      "path": "environments/shenzhen_bay_sports_center_gymnasium/screen-red-monitor.webp",
+      "sizeBytes": 116778,
+      "sha256": "b56e249577385d212e21c04b72b4d298ead47c4d2060024426f484feb2dffeb9",
+      "contentType": "image/webp",
+      "bundleId": "venue_shenzhen_bay_sports_center_gymnasium",
+      "stage": 1,
+      "compression": "webp"
+    },
+    {
+      "path": "environments/shenzhen_bay_sports_center_gymnasium/screen-ring.webp",
+      "sizeBytes": 17510,
+      "sha256": "afd57df1e87d2f0f094ed654069e55de40664af87d117ee189d81b6da4c41e08",
+      "contentType": "image/webp",
+      "bundleId": "venue_shenzhen_bay_sports_center_gymnasium",
+      "stage": 1,
+      "compression": "webp"
+    },
+    {
+      "path": "environments/shenzhen_bay_sports_center_gymnasium/screen-seal.webp",
+      "sizeBytes": 108004,
+      "sha256": "08e8d0d7f4d5657484f29fa2888eac796fa220fb413d72e8162ff21197a4cd5d",
+      "contentType": "image/webp",
+      "bundleId": "venue_shenzhen_bay_sports_center_gymnasium",
+      "stage": 1,
+      "compression": "webp"
+    },
+    {
+      "path": "environments/shenzhen_bay_sports_center_gymnasium/seats.webp",
+      "sizeBytes": 6460,
+      "sha256": "50426baa77e366cbd03a566e1f3927186b80565a5b67b4bb12d3d7077d7fc893",
+      "contentType": "image/webp",
+      "bundleId": "venue_shenzhen_bay_sports_center_gymnasium",
+      "stage": 1,
+      "compression": "webp"
+    },
+    {
+      "path": "environments/shenzhen_bay_sports_center_gymnasium/stadium.glb",
+      "sizeBytes": 1816808,
+      "sha256": "47c004bd6f3c965f876103c0b2dce03d78357a772b6ddd43ce5657034df5db19",
       "contentType": "model/gltf-binary",
-      "bundleId": "venue_default_studio",
+      "bundleId": "venue_shenzhen_bay_sports_center_gymnasium",
       "stage": 1,
       "compression": "meshopt+webp"
     },
     {
-      "path": "environments/default_studio/tournament.webp",
-      "sizeBytes": 415024,
-      "sha256": "3644e7c702285558856b53a891daf0f97c4e9d7e2a94befd8b764c69254cdaaa",
+      "path": "environments/shenzhen_bay_sports_center_gymnasium/tournament.webp",
+      "sizeBytes": 106774,
+      "sha256": "8d05ae4e7adecf2bbb1f22912f092803b6c669dfead66ad329360ca7d2a47c6d",
       "contentType": "image/webp",
-      "bundleId": "venue_default_studio",
+      "bundleId": "venue_shenzhen_bay_sports_center_gymnasium",
       "stage": 1,
       "compression": "webp"
     },
     {
       "path": "i18n/en-US.json",
-      "sizeBytes": 80448,
-      "sha256": "90c45e657a1e5557db46e170be8994acfb36abeb536c66091166212e738bfb9b",
+      "sizeBytes": 80490,
+      "sha256": "6629036a0357f12e80904142da497ed59852fd72d9cc05bd612c0ae4e7c431c3",
       "contentType": "application/json",
       "bundleId": "core",
       "stage": 0,
@@ -998,8 +1061,8 @@
     },
     {
       "path": "i18n/zh-CN.json",
-      "sizeBytes": 85208,
-      "sha256": "24b076c3228b186762c858fec77144a09760de27303daa1a4174a785d389fb68",
+      "sizeBytes": 85216,
+      "sha256": "f17ed17de64ae16fc3f588b6ffc699f51f96c461b1f543ee87895384efbe0127",
       "contentType": "application/json",
       "bundleId": "core",
       "stage": 0,

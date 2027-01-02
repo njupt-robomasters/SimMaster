@@ -50,7 +50,7 @@ describe('Engine asset publication', () => {
   it('projects a direct-drive scene without ECU or ELF files and keeps the original catalog', async () => {
     const { assets, selection, origin } = await scene();
     const { blobs, transport } = engine();
-    selection.official.bundles.push('venue_classic_studio');
+    selection.official.bundles.push('venue_basic_studio');
     const original = JSON.stringify(selection.official.manifest);
     const sync = () => syncEngineAssets(assets, transport, selection, signal);
     expect(await sync()).toBe(true);
@@ -118,8 +118,8 @@ describe('Engine asset publication', () => {
       transport.planAssets.mockResolvedValue({ local: false, ready: true, missing: [] });
       await syncEngineAssets(assets, transport, selection, signal);
       const paths = transport.planAssets.mock.calls[0][0].files.map(f => f.path);
-      expect(paths.filter(path => path.endsWith('.hdr'))).toEqual(['environments/default_studio/env.hdr']);
-      expect(paths).not.toContain('environments/default_studio/stadium.glb');
+      expect(paths.filter(path => path.endsWith('.hdr'))).toEqual(['environments/shenzhen_bay_sports_center_gymnasium/env.hdr']);
+      expect(paths).not.toContain('environments/shenzhen_bay_sports_center_gymnasium/stadium.glb');
       assets.dispose();
     },
   );
@@ -139,11 +139,11 @@ describe('Engine asset publication', () => {
 
   it('uses verified cached aliases offline and only reads the missing digest', async () => {
     const { assets, selection, origin } = await scene();
-    selection.official.bundles.push('venue_classic_studio');
-    await assets.getBlob('environments/classic_studio/concrete-mr.webp');
+    selection.official.bundles.push('venue_basic_studio');
+    await assets.getBlob('environments/basic_studio/concrete-mr.webp');
     origin.mockClear().mockRejectedValue(new Error('offline'));
     const { transport } = engine();
-    const digest = selection.official.manifest.files.find(f => f.path === 'environments/classic_studio/concrete-mr.webp')!.sha256;
+    const digest = selection.official.manifest.files.find(f => f.path === 'environments/basic_studio/concrete-mr.webp')!.sha256;
     transport.planAssets.mockResolvedValue({ local: false, ready: false, missing: [digest, digest] });
     transport.commitAssets.mockResolvedValue(undefined);
     const read = vi.spyOn(assets, 'getEngineBlob');

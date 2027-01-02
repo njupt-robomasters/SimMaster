@@ -7,6 +7,8 @@ import numpy as np
 
 from .gltf_mesh import write_meshes_glb
 from .venue_art import ATLAS, SEATS, tile_uv
+from .venue_layout import (EDGE_STRENGTH, FLAG_MAP, FLAG_WASH, FLOOR_LIGHT, TEAMS, TRIM_STRENGTH, WALL_STRENGTH)
+from .venue_screens import SCREENS
 
 
 FLOOR = -.32
@@ -25,27 +27,44 @@ def finish(name, rgb, roughness=.94, metal=0, *, opacity=1, glow=None, texture=N
 
 MATERIALS = {
     # The minute diffuse bounce from the arena is baked into the unshadowed hall.
-    'wall': finish('Venue acoustic panels', (.014, .019, .028), glow=(.0081, .0083, .0091)),
-    'floor': finish('Venue stage surround', (.070, .078, .094), glow=(.013, .014, .016)),
-    'tiers': finish('Grandstand tiers', (.092, .092, .106), glow=(.008, .008, .0086)),
-    'seats': finish('Stadium seats', (.21, .082, .09), texture=SEATS, glow=(.021, .013, .014)),
-    'aisle': finish('Stadium aisle trim', (.20, .126, .073), glow=(.20, .126, .073), strength=.16),
-    'ribbon': finish('Venue balcony edge', (.035, .061, .13), glow=(.14, .17, .37),
-                     texture=ATLAS, strength=.72),
-    'steel': finish('Venue steel', (.071, .080, .106), .83, .34, glow=(.012, .013, .014)),
-    'glass': finish('Venue glass', (.040, .083, .13), .39, .12, opacity=.45, glow=(.012, .019, .027)),
-    'booth': finish('Venue booth', (.038, .047, .068), .85, .24, glow=(.009, .010, .012)),
-    'banner': finish('Venue banner', (.24, .24, .24), glow=(.36, .36, .36), texture=ATLAS),
-    'screen': finish('Venue scoreboard', (.02, .02, .02), glow=(.48, .48, .48), texture=ATLAS),
-    'print': finish('Venue fascia', (.06, .06, .06), glow=(.104, .104, .104), texture=ATLAS),
-    'monitor': finish('Venue monitors', (.02, .02, .02), glow=(.070, .108, .155), texture=ATLAS),
-    'red': finish('Venue red trim', (.13, .012, .007), glow=(.24, .025, .012)),
-    'blue': finish('Venue blue trim', (.008, .067, .19), glow=(.009, .132, .29)),
-    'rail': finish('Venue opal trim', (.07, .085, .09), glow=(.088, .097, .12)),
-    'lamp': finish('Venue diffuser', (.15, .16, .17), glow=(.92, .96, 1.0)),
-    'seal': finish('Venue printed diffuser', (.02, .02, .02), glow=(.56, .56, .56), texture=ATLAS),
-    'spot': finish('Venue warm spots', (.13, .102, .065), glow=(.62, .41, .196)),
+    'wall': finish('Venue acoustic panels', (.014, .019, .028), glow=(.018, .019, .026)),
+    'floor': finish('Venue stage surround', (.070, .078, .094), glow=FLOOR_LIGHT),
+    'bounce': finish('Venue floor reflections', (.07, .078, .094), texture=ATLAS, glow=(1., 1., 1.)),
+    'tiers': finish('Grandstand tiers', (.092, .092, .106), glow=(.017, .016, .021)),
+    'seats': finish('Stadium seats', (.21, .082, .09), texture=SEATS, glow=(.083, .072, .082)),
+    'aisle': finish('Venue stair nosing', (.20, .126, .073), glow=(.20, .126, .073), strength=.45),
+    'steel': finish('Venue steel', (.071, .080, .106), .83, .34, glow=(.029, .031, .041)),
+    'seam': finish('Venue roof joints', (.17, .19, .23), .58, .56, glow=(.085, .106, .143)),
+    'glass': finish('Venue glass', (.040, .083, .13), .39, .12, opacity=.29, glow=(.043, .063, .079)),
+    'booth': finish('Venue booth', (.038, .047, .068), .85, .24, glow=(.019, .021, .029)),
+    'banner': finish('Venue banner', (.24, .24, .24), glow=(.99, .99, 1.), texture=FLAG_MAP, strength=FLAG_WASH),
+    'print': finish('Venue fascia', (.06, .06, .06), glow=(.32, .32, .36), texture=ATLAS),
+    'monitor': finish('Venue monitors', (.02, .02, .02), glow=(.64, .82, .93), texture=ATLAS),
+    'thread': finish('Venue stitched hem', (.22, .16, .12), glow=(.22, .15, .08)),
+    'front': finish('Venue lower seats', (.11, .04, .04), texture=SEATS, glow=(.156, .135, .148)),
+    'sign': finish('Venue lit letters', (.04, .04, .04), glow=(.92, .93, 1.), texture=ATLAS),
+    'rail': finish('Venue opal trim', (.07, .085, .09), glow=(.57, .65, .78)),
+    'lamp': finish('Venue diffuser', (.15, .16, .17), glow=(.92, .96, 1.0), strength=4.6),
+    'spot': finish('Venue warm spots', (.13, .102, .065), glow=(1., .60, .285), strength=4.2),
 }
+
+
+for display in SCREENS:
+    material = finish(f'Venue LED {display}', (.015, .015, .015), glow=(1., 1., 1.))
+    material['extras'] = {'screen': display}
+    MATERIALS[display] = material
+
+
+# The same baked falloff is sampled by the two team colours. All backends read glTF radiance.
+for hue, palette in TEAMS.items():
+    matte = (.032, .032, .035)
+    MATERIALS[hue] = finish(f'Venue {hue} trim', matte, glow=palette['housing'], strength=TRIM_STRENGTH)
+    MATERIALS[hue+'_edge'] = finish(f'Venue {hue} opal', matte, glow=palette['edge'], strength=EDGE_STRENGTH)
+    MATERIALS[hue+'_wash'] = finish(f'Venue {hue} spill', matte, texture=ATLAS, glow=palette['wall'])
+    MATERIALS[hue+'_window'] = finish(f'Venue {hue} glass', matte, .28, .12, opacity=.30, texture=ATLAS,
+                                      glow=palette['edge'], strength=2.2)
+    MATERIALS[hue+'_wall'] = finish(f'Venue {hue} backlight', matte, texture=ATLAS,
+                                    glow=palette['wall'], strength=WALL_STRENGTH)
 
 
 def lift(p, h):

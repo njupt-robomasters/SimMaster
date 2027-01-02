@@ -148,6 +148,15 @@ describe('manifest integrity across preload, lazy reads, cache repair and quota 
     manager.dispose();
   });
 
+  it('retires both copies of an identical probe when two halls move together', async () => {
+    const { idb, data } = storeFixture([record('old/one'), record('old/two')]);
+    const storage = new AssetStorage({ indexedDB: idb });
+    const files = new Map(['new/one', 'new/two'].map(key => [key, entry(key)]));
+    await storage.reconcileManifest(files, new AbortController().signal);
+    expect([...data.keys()].sort()).toEqual([...files.keys()]);
+    storage.dispose();
+  });
+
   it('rolls back a failed rename and retries from the original verified bytes on refresh', async () => {
     const { idb, data, state } = storeFixture([record('old')]);
     state.failures = 1;

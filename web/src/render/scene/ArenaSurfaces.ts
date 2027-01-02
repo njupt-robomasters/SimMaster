@@ -213,6 +213,8 @@ export class ArenaSurfaces {
   private readonly owned: SceneResource[] = [];
   private readonly courts: EnvMapBindableMaterial[] = [];
   private readonly standard: EnvMapBindableMaterial[] = [];
+  private readonly venueEmitters = new Map<THREE.MeshStandardMaterial, { color: THREE.Color; gain: number }>();
+  private industrial = false;
   private readonly lightTargets: ArenaPropLightTarget[] = [];
 
   constructor(private readonly maxAnisotropy: number, private readonly disposals: SceneDisposals) {}
@@ -223,6 +225,17 @@ export class ArenaSurfaces {
 
   get materials(): readonly EnvMapBindableMaterial[] {
     return this.standard;
+  }
+
+  // Calibrated background gain for the industrial ISP. Both passes use the
+  // same display textures. Restore the authored strength exactly on return.
+  setIndustrialView(industrial: boolean): void {
+    if (this.industrial === industrial) return;
+    this.industrial = industrial;
+    // Three r175 observes emissive colour, but skips intensity-only changes.
+    for (const [material, { color, gain }] of this.venueEmitters) {
+      material.emissive.copy(color).multiplyScalar(industrial ? gain : 1);
+    }
   }
 
   get lights(): readonly ArenaPropLightTarget[] {
@@ -265,6 +278,15 @@ export class ArenaSurfaces {
           if (isVenue) {
             if (HIDDEN_VENUE_MATERIALS.has(m.name)) hideMesh = true;
             calibrateVenue(m);
+            const color = m.emissive.clone();
+            // Preserve screen contrast. Reserve the highest background level
+            // for neutral overhead lighting, away from saturated team LEDs.
+            const peak = Math.max(color.r, color.g, color.b) * m.emissiveIntensity;
+            if (peak > 0) {
+              const white = Math.min(color.r, color.g, color.b) * m.emissiveIntensity;
+              const gain = Math.min(0.4, (white > peak * 0.9 ? 0.88 : 0.60) / peak);
+              this.venueEmitters.set(m, { color, gain });
+            }
           } else if (kind === 'field') {
             calibrateField(m, planarReflections);
           } else {
@@ -403,6 +425,8 @@ export class ArenaSurfaces {
     this.courts.length = 0;
     this.standard.length = 0;
     this.lightTargets.length = 0;
+    this.venueEmitters.clear();
+    this.industrial = false;
     this.disposals.retire(this.owned.splice(0));
   }
 }

@@ -252,15 +252,15 @@ describe('RobotVisualRig parity with native render & real RMUC robot photos', ()
   it('restrains gameplay LED emissive overdrive to prevent red/blue bloom washout while preserving aimbot visibility', async () => {
     expect(ARMOR_PEAK).toBeGreaterThan(DEFAULT_BLOOM_THRESHOLD);
     expect(ARMOR_PEAK).toBeLessThanOrEqual(7);
-    expect(ROBOT_LED_EMISSIVE.gameplay.healthBar).toBeGreaterThan(DEFAULT_BLOOM_THRESHOLD);
-    expect(ROBOT_LED_EMISSIVE.gameplay.healthBar).toBeLessThanOrEqual(3.8);
-    expect(ROBOT_LED_EMISSIVE.gameplay.aux).toBeGreaterThan(DEFAULT_BLOOM_THRESHOLD);
-    expect(ROBOT_LED_EMISSIVE.gameplay.aux).toBeLessThanOrEqual(3.8);
+    expect(ROBOT_LED_EMISSIVE.healthBar).toBeGreaterThan(DEFAULT_BLOOM_THRESHOLD);
+    expect(ROBOT_LED_EMISSIVE.healthBar).toBeLessThanOrEqual(3.8);
+    expect(ROBOT_LED_EMISSIVE.aux).toBeGreaterThan(DEFAULT_BLOOM_THRESHOLD);
+    expect(ROBOT_LED_EMISSIVE.aux).toBeLessThanOrEqual(3.8);
 
     const [newBarExcess] = computePeakBloomExcess(
-      ROBOT_LED_EMISSIVE.gameplay.healthBar,
-      0.006 * ROBOT_LED_EMISSIVE.gameplay.healthBar,
-      0.002 * ROBOT_LED_EMISSIVE.gameplay.healthBar,
+      ROBOT_LED_EMISSIVE.healthBar,
+      0.006 * ROBOT_LED_EMISSIVE.healthBar,
+      0.002 * ROBOT_LED_EMISSIVE.healthBar,
       DEFAULT_BLOOM_THRESHOLD,
     );
     const [oldBarExcess] = computePeakBloomExcess(9.0, 0.054, 0.018, DEFAULT_BLOOM_THRESHOLD);
@@ -275,8 +275,8 @@ describe('RobotVisualRig parity with native render & real RMUC robot photos', ()
       const auxMat = findRobotMaterial(fixture.scene, 3, 'base_link.aux_led');
 
       expect(armorMat.emissiveIntensity).toBeCloseTo(ARMOR_PEAK, 4);
-      expect(healthMat.emissiveIntensity).toBeCloseTo(ROBOT_LED_EMISSIVE.gameplay.healthBar, 4);
-      expect(auxMat.emissiveIntensity).toBeCloseTo(ROBOT_LED_EMISSIVE.gameplay.aux, 4);
+      expect(healthMat.emissiveIntensity).toBeCloseTo(ROBOT_LED_EMISSIVE.healthBar, 4);
+      expect(auxMat.emissiveIntensity).toBeCloseTo(ROBOT_LED_EMISSIVE.aux, 4);
       // Unlit regions of health_bar stay dark smoked acrylic (not tinted red!)
       expect(healthMat.color.r).toBeLessThan(0.05);
       expect(armorMat.side).toBe(THREE.FrontSide);
@@ -290,8 +290,8 @@ describe('RobotVisualRig parity with native render & real RMUC robot photos', ()
       // Both cameras use the same armor energy, with separate exposure and bloom.
       fixture.rig.syncRobots([makeRobotState()], 1100, true, 1, true);
       expect(armorMat.emissiveIntensity).toBeCloseTo(ARMOR_PEAK, 4);
-      expect(healthMat.emissiveIntensity).toBeCloseTo(ROBOT_LED_EMISSIVE.aimbotPreview.healthBar, 4);
-      expect(auxMat.emissiveIntensity).toBeCloseTo(ROBOT_LED_EMISSIVE.aimbotPreview.aux, 4);
+      expect(healthMat.emissiveIntensity).toBeCloseTo(ROBOT_LED_EMISSIVE.healthBar, 4);
+      expect(auxMat.emissiveIntensity).toBeCloseTo(ROBOT_LED_EMISSIVE.aux, 4);
     } finally {
       fixture.cleanup();
     }
@@ -343,7 +343,7 @@ describe('RobotVisualRig parity with native render & real RMUC robot photos', ()
       expect(isBlue(m.armor.emissive)).toBe(true);
       expect(isBlue(m.bar.emissive)).toBe(true);
       expect(isWhite(m.aux.emissive)).toBe(true);
-      expect(m.aux.emissiveIntensity).toBeCloseTo(ROBOT_LED_EMISSIVE.gameplay.auxWhite, 4);
+      expect(m.aux.emissiveIntensity).toBeCloseTo(ROBOT_LED_EMISSIVE.auxWhite, 4);
 
       m = sync({ team: 'blue', ledState: RobotLedState.Buff, hpRatio: 0.6 }, 180); // phase = 0.72 >= 0.55 -> OFF
       expect(m.aux.emissiveIntensity).toBe(0);
@@ -353,7 +353,7 @@ describe('RobotVisualRig parity with native render & real RMUC robot photos', ()
       m = sync({ team: 'red', ledState: RobotLedState.Invulnerable, hpRatio: 0.8 }, 30); // phase = 0.24 < 0.55 -> ON
       expect(isRed(m.bar.emissive)).toBe(true);
       expect(isWhite(m.aux.emissive)).toBe(true);
-      expect(m.aux.emissiveIntensity).toBeCloseTo(ROBOT_LED_EMISSIVE.gameplay.auxWhite, 4);
+      expect(m.aux.emissiveIntensity).toBeCloseTo(ROBOT_LED_EMISSIVE.auxWhite, 4);
 
       m = sync({ team: 'red', ledState: RobotLedState.Invulnerable, hpRatio: 0.8 }, 90); // phase = 0.72 >= 0.55 -> OFF
       expect(m.aux.emissiveIntensity).toBe(0);
@@ -365,8 +365,8 @@ describe('RobotVisualRig parity with native render & real RMUC robot photos', ()
         expect(m.armor.emissiveIntensity).toBe(0);
         expect(isYellow(m.bar.emissive)).toBe(true);
         expect(isYellow(m.aux.emissive)).toBe(true);
-        expect(m.bar.emissiveIntensity).toBeCloseTo(ROBOT_LED_EMISSIVE.gameplay.healthBar, 4);
-        expect(m.aux.emissiveIntensity).toBeCloseTo(ROBOT_LED_EMISSIVE.gameplay.aux, 4);
+        expect(m.bar.emissiveIntensity).toBeCloseTo(ROBOT_LED_EMISSIVE.healthBar, 4);
+        expect(m.aux.emissiveIntensity).toBeCloseTo(ROBOT_LED_EMISSIVE.aux, 4);
       }
 
       // 5. Off: everything OFF
@@ -381,7 +381,7 @@ describe('RobotVisualRig parity with native render & real RMUC robot photos', ()
         expect(isRed(m.armor.emissive)).toBe(true);
         expect(isRed(m.bar.emissive)).toBe(true);
         expect(isYellow(m.aux.emissive)).toBe(true);
-        expect(m.aux.emissiveIntensity).toBeCloseTo(ROBOT_LED_EMISSIVE.gameplay.aux, 4);
+        expect(m.aux.emissiveIntensity).toBeCloseTo(ROBOT_LED_EMISSIVE.aux, 4);
       }
 
       // 7. Healing (< 100% HP): green sweeping bar + solid green aux
@@ -389,13 +389,13 @@ describe('RobotVisualRig parity with native render & real RMUC robot photos', ()
       expect(isRed(m.armor.emissive)).toBe(true);
       expect(isGreen(m.bar.emissive)).toBe(true);
       expect(isGreen(m.aux.emissive)).toBe(true);
-      expect(m.bar.emissiveIntensity).toBeCloseTo(ROBOT_LED_EMISSIVE.gameplay.healingWavePeak, 4);
+      expect(m.bar.emissiveIntensity).toBeCloseTo(ROBOT_LED_EMISSIVE.healingWavePeak, 4);
 
       // 8. Healing (100% full HP supply): full steady green bar (no sweep boost) + solid green aux
       m = sync({ team: 'red', ledState: RobotLedState.Healing, hpRatio: 1.0 }, 500);
       expect(isGreen(m.bar.emissive)).toBe(true);
       expect(isGreen(m.aux.emissive)).toBe(true);
-      expect(m.bar.emissiveIntensity).toBeCloseTo(ROBOT_LED_EMISSIVE.gameplay.healthBar, 4);
+      expect(m.bar.emissiveIntensity).toBeCloseTo(ROBOT_LED_EMISSIVE.healthBar, 4);
 
       // 9. Respawning: armor OFF, green progress bar + solid green aux
       m = sync({
@@ -408,7 +408,7 @@ describe('RobotVisualRig parity with native render & real RMUC robot photos', ()
       expect(m.armor.emissiveIntensity).toBe(0);
       expect(isGreen(m.bar.emissive)).toBe(true);
       expect(isGreen(m.aux.emissive)).toBe(true);
-      expect(m.bar.emissiveIntensity).toBeCloseTo(ROBOT_LED_EMISSIVE.gameplay.healthBar, 4);
+      expect(m.bar.emissiveIntensity).toBeCloseTo(ROBOT_LED_EMISSIVE.healthBar, 4);
 
       // 10. Penalty: main + aux FULL SOLID YELLOW across all timestamps (ZERO blinking!)
       for (const tMs of [0, 62, 125, 250, 500, 875]) {
@@ -416,8 +416,8 @@ describe('RobotVisualRig parity with native render & real RMUC robot photos', ()
         expect(isBlue(m.armor.emissive)).toBe(true);
         expect(isYellow(m.bar.emissive)).toBe(true);
         expect(isYellow(m.aux.emissive)).toBe(true);
-        expect(m.bar.emissiveIntensity).toBeCloseTo(ROBOT_LED_EMISSIVE.gameplay.healthBar, 4);
-        expect(m.aux.emissiveIntensity).toBeCloseTo(ROBOT_LED_EMISSIVE.gameplay.aux, 4);
+        expect(m.bar.emissiveIntensity).toBeCloseTo(ROBOT_LED_EMISSIVE.healthBar, 4);
+        expect(m.aux.emissiveIntensity).toBeCloseTo(ROBOT_LED_EMISSIVE.aux, 4);
       }
     } finally {
       fixture.cleanup();
