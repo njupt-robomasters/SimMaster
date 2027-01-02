@@ -28,11 +28,10 @@ import {
 } from '../Mid360ReflectivityModel';
 import * as CalibrationUtils from '../Mid360CalibrationUtils';
 
-const REPO_ROOT = path.resolve(__dirname, '../../../../..');
-const NIR905_JSON_PATH = path.join(REPO_ROOT, 'scripts/assets/nir905-materials.json');
+const NIR905_JSON_PATH = path.resolve(__dirname, '../nir905-materials.json');
 
 describe('Mid360ReflectivityModel — JSON single-source sync & re-export parity', () => {
-  it('matches scripts/assets/nir905-materials.json presets 1:1 (keys & all numeric fields)', () => {
+  it('matches nir905-materials.json presets 1:1 (keys & all numeric fields)', () => {
     expect(fs.existsSync(NIR905_JSON_PATH)).toBe(true);
     const jsonDoc = JSON.parse(fs.readFileSync(NIR905_JSON_PATH, 'utf8')) as {
       schemaVersion: number;

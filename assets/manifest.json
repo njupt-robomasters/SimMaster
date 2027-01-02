@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "appVersion": "0.1.0",
-  "generatedAtIso": "2027-01-02T19:06:23.609Z",
+  "generatedAtIso": "2027-01-02T19:40:50.466Z",
   "maxSingleFileBytes": 20992740,
-  "totalBytes": 98481197,
+  "totalBytes": 98462818,
   "arenas": [
     {
       "id": "rmuc2027_7v7",
@@ -173,7 +173,7 @@
       "labelKey": "robotPackage.TunnelSentry",
       "stage": 1,
       "kind": "robot",
-      "totalBytes": 7961569,
+      "totalBytes": 7953874,
       "fileCount": 10,
       "dependencies": [
         "core"
@@ -195,7 +195,7 @@
       "labelKey": "robotPackage.WheelLeggedInfantry",
       "stage": 1,
       "kind": "robot",
-      "totalBytes": 10835390,
+      "totalBytes": 10824706,
       "fileCount": 11,
       "dependencies": [
         "core"
@@ -1179,8 +1179,8 @@
     },
     {
       "path": "robots/tunnel_sentry/model/materials.json",
-      "sizeBytes": 13564,
-      "sha256": "93dc9bec6724ca7c54bba9640fce94bd24f5e4f54942bade999e743f1c96430e",
+      "sizeBytes": 5869,
+      "sha256": "b5ee47f4e63c62d7911942932efde91828d1b5bffb447bcc370bd3fd049dda59",
       "contentType": "application/json",
       "bundleId": "robot_tunnel_sentry",
       "stage": 1,
@@ -1305,8 +1305,8 @@
     },
     {
       "path": "robots/wheel_leg/model/materials.json",
-      "sizeBytes": 20138,
-      "sha256": "c568ab414c50c3d9d025c01fc1388850c655be87e03f204cd640151be6e340fb",
+      "sizeBytes": 9454,
+      "sha256": "d44379e2d0762bdea9fc068d229d74e4852faab26461036b086e13545a8cc2ad",
       "contentType": "application/json",
       "bundleId": "robot_wheel_leg",
       "stage": 1,
@@ -1402,13 +1402,5 @@
       "stage": 1,
       "compression": "none"
     }
-  ],
-  "nir905Calibration": {
-    "schemaVersion": 1,
-    "sensorModel": "livox_mid360_905nm",
-    "wavelengthNm": 905,
-    "venueProfile": "rmuc2027_default",
-    "presetCount": 11,
-    "configSha256": "e66ef6177ebfb6c8ae7d68aeb706df3b4f19dc269db02a9e7a096e78d5fcb90c"
-  }
+  ]
 }

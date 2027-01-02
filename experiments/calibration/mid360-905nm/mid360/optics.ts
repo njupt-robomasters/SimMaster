@@ -17,7 +17,7 @@ export type Rmuc905nmMaterialId =
   | 'marking_white' | 'marking_red_blue' | 'silver_cnc_brushed' | 'acrylic_fence' | 'retro_3m_tape'
   | 'matte_black_polycarbonate';
 
-/** Default RMUC 905 nm material presets; kept in 1-to-1 sync with `scripts/assets/nir905-materials.json`. */
+/** Default RMUC 905 nm material presets; kept in 1-to-1 sync with `experiments/calibration/mid360-905nm/nir905-materials.json`. */
 export const RMUC_905NM_MATERIAL_PRESETS: Readonly<
   Record<Rmuc905nmMaterialId, Readonly<Nir905MaterialParams>>
 > = Object.freeze({

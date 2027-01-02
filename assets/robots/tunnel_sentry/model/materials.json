@@ -4,486 +4,151 @@
   "materials": {
     "base_link.armor_body": {
       "partId": "base_link",
-      "materialGroup": "armor_body",
-      "nir905": {
-        "rho_d": 0.13,
-        "k_s": 9,
-        "sigma_s": 0.075,
-        "alpha": 0.85,
-        "g_retro": 0,
-        "t_glass": 0,
-        "presetId": "anodized_black_aluminum"
-      }
+      "materialGroup": "armor_body"
     },
     "base_link.cnc": {
       "partId": "base_link",
-      "materialGroup": "cnc",
-      "nir905": {
-        "rho_d": 0.36,
-        "k_s": 92,
-        "sigma_s": 0.045,
-        "alpha": 0.82,
-        "g_retro": 0,
-        "t_glass": 0,
-        "presetId": "silver_cnc_brushed"
-      }
+      "materialGroup": "cnc"
     },
     "base_link.plate": {
       "partId": "base_link",
-      "materialGroup": "plate",
-      "nir905": {
-        "rho_d": 0.16,
-        "k_s": 2,
-        "sigma_s": 0.12,
-        "alpha": 0.88,
-        "g_retro": 0,
-        "t_glass": 0,
-        "presetId": "carbon_matte"
-      }
+      "materialGroup": "plate"
     },
     "base_link.motor": {
       "partId": "base_link",
-      "materialGroup": "motor",
-      "nir905": {
-        "rho_d": 0.13,
-        "k_s": 9,
-        "sigma_s": 0.075,
-        "alpha": 0.85,
-        "g_retro": 0,
-        "t_glass": 0,
-        "presetId": "anodized_black_aluminum"
-      }
+      "materialGroup": "motor"
     },
     "wheel_fl.plate": {
       "partId": "wheel_fl",
-      "materialGroup": "plate",
-      "nir905": {
-        "rho_d": 0.16,
-        "k_s": 2,
-        "sigma_s": 0.12,
-        "alpha": 0.88,
-        "g_retro": 0,
-        "t_glass": 0,
-        "presetId": "carbon_matte"
-      }
+      "materialGroup": "plate"
     },
     "wheel_fl.cnc": {
       "partId": "wheel_fl",
-      "materialGroup": "cnc",
-      "nir905": {
-        "rho_d": 0.36,
-        "k_s": 92,
-        "sigma_s": 0.045,
-        "alpha": 0.82,
-        "g_retro": 0,
-        "t_glass": 0,
-        "presetId": "silver_cnc_brushed"
-      }
+      "materialGroup": "cnc"
     },
     "wheel_fl.rubber": {
       "partId": "wheel_fl",
-      "materialGroup": "rubber",
-      "nir905": {
-        "rho_d": 0.16,
-        "k_s": 2,
-        "sigma_s": 0.12,
-        "alpha": 0.88,
-        "g_retro": 0,
-        "t_glass": 0,
-        "presetId": "carbon_matte"
-      }
+      "materialGroup": "rubber"
     },
     "wheel_fr.plate": {
       "partId": "wheel_fr",
-      "materialGroup": "plate",
-      "nir905": {
-        "rho_d": 0.16,
-        "k_s": 2,
-        "sigma_s": 0.12,
-        "alpha": 0.88,
-        "g_retro": 0,
-        "t_glass": 0,
-        "presetId": "carbon_matte"
-      }
+      "materialGroup": "plate"
     },
     "wheel_fr.cnc": {
       "partId": "wheel_fr",
-      "materialGroup": "cnc",
-      "nir905": {
-        "rho_d": 0.36,
-        "k_s": 92,
-        "sigma_s": 0.045,
-        "alpha": 0.82,
-        "g_retro": 0,
-        "t_glass": 0,
-        "presetId": "silver_cnc_brushed"
-      }
+      "materialGroup": "cnc"
     },
     "wheel_fr.rubber": {
       "partId": "wheel_fr",
-      "materialGroup": "rubber",
-      "nir905": {
-        "rho_d": 0.16,
-        "k_s": 2,
-        "sigma_s": 0.12,
-        "alpha": 0.88,
-        "g_retro": 0,
-        "t_glass": 0,
-        "presetId": "carbon_matte"
-      }
+      "materialGroup": "rubber"
     },
     "wheel_rl.plate": {
       "partId": "wheel_rl",
-      "materialGroup": "plate",
-      "nir905": {
-        "rho_d": 0.16,
-        "k_s": 2,
-        "sigma_s": 0.12,
-        "alpha": 0.88,
-        "g_retro": 0,
-        "t_glass": 0,
-        "presetId": "carbon_matte"
-      }
+      "materialGroup": "plate"
     },
     "wheel_rl.cnc": {
       "partId": "wheel_rl",
-      "materialGroup": "cnc",
-      "nir905": {
-        "rho_d": 0.36,
-        "k_s": 92,
-        "sigma_s": 0.045,
-        "alpha": 0.82,
-        "g_retro": 0,
-        "t_glass": 0,
-        "presetId": "silver_cnc_brushed"
-      }
+      "materialGroup": "cnc"
     },
     "wheel_rl.rubber": {
       "partId": "wheel_rl",
-      "materialGroup": "rubber",
-      "nir905": {
-        "rho_d": 0.16,
-        "k_s": 2,
-        "sigma_s": 0.12,
-        "alpha": 0.88,
-        "g_retro": 0,
-        "t_glass": 0,
-        "presetId": "carbon_matte"
-      }
+      "materialGroup": "rubber"
     },
     "wheel_rr.plate": {
       "partId": "wheel_rr",
-      "materialGroup": "plate",
-      "nir905": {
-        "rho_d": 0.16,
-        "k_s": 2,
-        "sigma_s": 0.12,
-        "alpha": 0.88,
-        "g_retro": 0,
-        "t_glass": 0,
-        "presetId": "carbon_matte"
-      }
+      "materialGroup": "plate"
     },
     "wheel_rr.cnc": {
       "partId": "wheel_rr",
-      "materialGroup": "cnc",
-      "nir905": {
-        "rho_d": 0.36,
-        "k_s": 92,
-        "sigma_s": 0.045,
-        "alpha": 0.82,
-        "g_retro": 0,
-        "t_glass": 0,
-        "presetId": "silver_cnc_brushed"
-      }
+      "materialGroup": "cnc"
     },
     "wheel_rr.rubber": {
       "partId": "wheel_rr",
-      "materialGroup": "rubber",
-      "nir905": {
-        "rho_d": 0.16,
-        "k_s": 2,
-        "sigma_s": 0.12,
-        "alpha": 0.88,
-        "g_retro": 0,
-        "t_glass": 0,
-        "presetId": "carbon_matte"
-      }
+      "materialGroup": "rubber"
     },
     "yaw1_link.led_housing": {
       "partId": "yaw1_link",
-      "materialGroup": "led_housing",
-      "nir905": {
-        "rho_d": 0.13,
-        "k_s": 9,
-        "sigma_s": 0.075,
-        "alpha": 0.85,
-        "g_retro": 0,
-        "t_glass": 0,
-        "presetId": "anodized_black_aluminum"
-      }
+      "materialGroup": "led_housing"
     },
     "yaw1_link.armor_body": {
       "partId": "yaw1_link",
-      "materialGroup": "armor_body",
-      "nir905": {
-        "rho_d": 0.13,
-        "k_s": 9,
-        "sigma_s": 0.075,
-        "alpha": 0.85,
-        "g_retro": 0,
-        "t_glass": 0,
-        "presetId": "anodized_black_aluminum"
-      }
+      "materialGroup": "armor_body"
     },
     "yaw1_link.cnc": {
       "partId": "yaw1_link",
-      "materialGroup": "cnc",
-      "nir905": {
-        "rho_d": 0.36,
-        "k_s": 92,
-        "sigma_s": 0.045,
-        "alpha": 0.82,
-        "g_retro": 0,
-        "t_glass": 0,
-        "presetId": "silver_cnc_brushed"
-      }
+      "materialGroup": "cnc"
     },
     "yaw1_link.plate": {
       "partId": "yaw1_link",
-      "materialGroup": "plate",
-      "nir905": {
-        "rho_d": 0.16,
-        "k_s": 2,
-        "sigma_s": 0.12,
-        "alpha": 0.88,
-        "g_retro": 0,
-        "t_glass": 0,
-        "presetId": "carbon_matte"
-      }
+      "materialGroup": "plate"
     },
     "yaw1_link.sensor_body": {
       "partId": "yaw1_link",
-      "materialGroup": "sensor_body",
-      "nir905": {
-        "rho_d": 0.13,
-        "k_s": 9,
-        "sigma_s": 0.075,
-        "alpha": 0.85,
-        "g_retro": 0,
-        "t_glass": 0,
-        "presetId": "anodized_black_aluminum"
-      }
+      "materialGroup": "sensor_body"
     },
     "yaw1_link.motor": {
       "partId": "yaw1_link",
-      "materialGroup": "motor",
-      "nir905": {
-        "rho_d": 0.13,
-        "k_s": 9,
-        "sigma_s": 0.075,
-        "alpha": 0.85,
-        "g_retro": 0,
-        "t_glass": 0,
-        "presetId": "anodized_black_aluminum"
-      }
+      "materialGroup": "motor"
     },
     "yaw1_link.health_bar": {
       "partId": "yaw1_link",
-      "materialGroup": "health_bar",
-      "nir905": {
-        "rho_d": 0.08,
-        "k_s": 22,
-        "sigma_s": 0.035,
-        "alpha": 0.9,
-        "g_retro": 0,
-        "t_glass": 0.88,
-        "ior": 1.52,
-        "presetId": "acrylic_fence"
-      }
+      "materialGroup": "health_bar"
     },
     "yaw1_link.aux_led": {
       "partId": "yaw1_link",
-      "materialGroup": "aux_led",
-      "nir905": {
-        "rho_d": 0.08,
-        "k_s": 22,
-        "sigma_s": 0.035,
-        "alpha": 0.9,
-        "g_retro": 0,
-        "t_glass": 0.88,
-        "ior": 1.52,
-        "presetId": "acrylic_fence"
-      }
+      "materialGroup": "aux_led"
     },
     "yaw2_link.cnc": {
       "partId": "yaw2_link",
-      "materialGroup": "cnc",
-      "nir905": {
-        "rho_d": 0.36,
-        "k_s": 92,
-        "sigma_s": 0.045,
-        "alpha": 0.82,
-        "g_retro": 0,
-        "t_glass": 0,
-        "presetId": "silver_cnc_brushed"
-      }
+      "materialGroup": "cnc"
     },
     "yaw2_link.motor": {
       "partId": "yaw2_link",
-      "materialGroup": "motor",
-      "nir905": {
-        "rho_d": 0.13,
-        "k_s": 9,
-        "sigma_s": 0.075,
-        "alpha": 0.85,
-        "g_retro": 0,
-        "t_glass": 0,
-        "presetId": "anodized_black_aluminum"
-      }
+      "materialGroup": "motor"
     },
     "yaw2_link.plate": {
       "partId": "yaw2_link",
-      "materialGroup": "plate",
-      "nir905": {
-        "rho_d": 0.16,
-        "k_s": 2,
-        "sigma_s": 0.12,
-        "alpha": 0.88,
-        "g_retro": 0,
-        "t_glass": 0,
-        "presetId": "carbon_matte"
-      }
+      "materialGroup": "plate"
     },
     "pitch1_link.cnc": {
       "partId": "pitch1_link",
-      "materialGroup": "cnc",
-      "nir905": {
-        "rho_d": 0.36,
-        "k_s": 92,
-        "sigma_s": 0.045,
-        "alpha": 0.82,
-        "g_retro": 0,
-        "t_glass": 0,
-        "presetId": "silver_cnc_brushed"
-      }
+      "materialGroup": "cnc"
     },
     "pitch1_link.plate": {
       "partId": "pitch1_link",
-      "materialGroup": "plate",
-      "nir905": {
-        "rho_d": 0.16,
-        "k_s": 2,
-        "sigma_s": 0.12,
-        "alpha": 0.88,
-        "g_retro": 0,
-        "t_glass": 0,
-        "presetId": "carbon_matte"
-      }
+      "materialGroup": "plate"
     },
     "pitch2_link.armor_body": {
       "partId": "pitch2_link",
-      "materialGroup": "armor_body",
-      "nir905": {
-        "rho_d": 0.13,
-        "k_s": 9,
-        "sigma_s": 0.075,
-        "alpha": 0.85,
-        "g_retro": 0,
-        "t_glass": 0,
-        "presetId": "anodized_black_aluminum"
-      }
+      "materialGroup": "armor_body"
     },
     "pitch2_link.cnc": {
       "partId": "pitch2_link",
-      "materialGroup": "cnc",
-      "nir905": {
-        "rho_d": 0.36,
-        "k_s": 92,
-        "sigma_s": 0.045,
-        "alpha": 0.82,
-        "g_retro": 0,
-        "t_glass": 0,
-        "presetId": "silver_cnc_brushed"
-      }
+      "materialGroup": "cnc"
     },
     "pitch2_link.plate": {
       "partId": "pitch2_link",
-      "materialGroup": "plate",
-      "nir905": {
-        "rho_d": 0.16,
-        "k_s": 2,
-        "sigma_s": 0.12,
-        "alpha": 0.88,
-        "g_retro": 0,
-        "t_glass": 0,
-        "presetId": "carbon_matte"
-      }
+      "materialGroup": "plate"
     },
     "pitch2_link.sensor_body": {
       "partId": "pitch2_link",
-      "materialGroup": "sensor_body",
-      "nir905": {
-        "rho_d": 0.13,
-        "k_s": 9,
-        "sigma_s": 0.075,
-        "alpha": 0.85,
-        "g_retro": 0,
-        "t_glass": 0,
-        "presetId": "anodized_black_aluminum"
-      }
+      "materialGroup": "sensor_body"
     },
     "pitch2_link.motor": {
       "partId": "pitch2_link",
-      "materialGroup": "motor",
-      "nir905": {
-        "rho_d": 0.13,
-        "k_s": 9,
-        "sigma_s": 0.075,
-        "alpha": 0.85,
-        "g_retro": 0,
-        "t_glass": 0,
-        "presetId": "anodized_black_aluminum"
-      }
+      "materialGroup": "motor"
     },
     "pitch2_link.friction_rubber": {
       "partId": "pitch2_link",
-      "materialGroup": "friction_rubber",
-      "nir905": {
-        "rho_d": 0.16,
-        "k_s": 2,
-        "sigma_s": 0.12,
-        "alpha": 0.88,
-        "g_retro": 0,
-        "t_glass": 0,
-        "presetId": "carbon_matte"
-      }
+      "materialGroup": "friction_rubber"
     },
     "uwb_link.cnc": {
       "partId": "uwb_link",
-      "materialGroup": "cnc",
-      "nir905": {
-        "rho_d": 0.36,
-        "k_s": 92,
-        "sigma_s": 0.045,
-        "alpha": 0.82,
-        "g_retro": 0,
-        "t_glass": 0,
-        "presetId": "silver_cnc_brushed"
-      }
+      "materialGroup": "cnc"
     },
     "uwb_link.armor_body": {
       "partId": "uwb_link",
-      "materialGroup": "armor_body",
-      "nir905": {
-        "rho_d": 0.13,
-        "k_s": 9,
-        "sigma_s": 0.075,
-        "alpha": 0.85,
-        "g_retro": 0,
-        "t_glass": 0,
-        "presetId": "anodized_black_aluminum"
-      }
+      "materialGroup": "armor_body"
     }
   },
   "links": {
@@ -630,11 +295,5 @@
       "slide": false,
       "rest": 1.145
     }
-  },
-  "nir905CalibrationApplied": true,
-  "nir905Calibration": {
-    "schemaVersion": 1,
-    "venueProfile": "rmuc2027_default",
-    "configSha256": "e66ef6177ebfb6c8ae7d68aeb706df3b4f19dc269db02a9e7a096e78d5fcb90c"
   }
 }

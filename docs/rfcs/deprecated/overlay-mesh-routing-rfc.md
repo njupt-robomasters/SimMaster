@@ -1,6 +1,7 @@
 # 已废止 · 覆盖网络与链路状态路由预研 RFC
 
-> 本文仅存档历史设计。联机采用纯星型，当前实现与验收以[硬契约第 2 节](../specs/ARCHITECTURE-CONTRACT.md)为准。后文的「当前实现」、文件与规划均指提案当时的版本。
+> **状态**：已废止（Deprecated）  
+> **说明**：本文仅存档历史设计。联机采用纯星型（`StarRtcTransport.ts` + `SimpleRoomCore.ts` + `DumbMqttBus.ts`），当前实现与验收以[硬契约第 2 节](../../specs/ARCHITECTURE-CONTRACT.md)为准。后文的「当前实现」、文件与规划均指提案当时的版本。
 
 ---
 

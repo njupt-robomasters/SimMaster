@@ -1,7 +1,9 @@
-# SimMaster-Web Rendering Calibration Spec: Real-Venue Overhead Shadows, Studio Bloom & PBR Materials
+# [已归档] SimMaster Web Rendering Calibration Spec: Real-Venue Overhead Shadows, Studio Bloom & PBR Materials
 
-- **Author**: `LIGHT-MAT-RESEARCH` (Real-Venue Overhead Shadow, Studio Bloom & PBR Material Forensic Analyst)
-- **Scope**: Strictly read-only forensic audit of real RMUC/RMUL stadium photography (`E:\rm\code\potential\SimMaster\refs\图片\`), native `SimRender` D3D12/Vulkan shaders & C++ asset pipeline (`E:\rm\code\potential\SimMaster\src\SimRender\`), external Three.js reference (`KevinXu07/rmul-1v1`), and current `SimMaster-Web` Three.js WebGPU/WebGL2 rendering (`E:\rm\code\potential\SimMaster-Web\web\src\render\`) + `tmp/parity-diff-r4/` vs `tmp/native-ref/`.
+> **状态**：已完成归档（Archived · 2026-12 历史渲染校色诊断记录）  
+> **说明**：本文件为历史校色专项记录，其落地结论（垂直顶光、Peak-Channel Bloom、单源材质与 `refs/` 对齐红线）已并入活规范 [render.md](../../conventions/render.md)，请勿再将本归档视作活规格。
+
+- **Scope**: Read-only forensic audit of real RMUC/RMUL stadium photography (`refs/图片/`), historical native D3D12/Vulkan shaders & C++ asset pipeline (`backend/render/`), external Three.js reference (`KevinXu07/rmul-1v1`), and `web/src/render/` at the time of calibration.
 - **Target Implementation Files** (for downstream engineering execution — NO code edited in this spec):
   - `web/src/render/ArenaSceneManager.ts`
   - `web/src/render/ThreeJsRenderBackend.ts`
@@ -24,7 +26,7 @@ Direct pixel forensics comparing `tmp/parity-diff-r4/04-web-arena-7v7-broadcast.
 
 ---
 
-## 1. Real-Venue Photography Ground Truth (`E:\rm\code\potential\SimMaster\refs\图片\`)
+## 1. Real-Venue Photography Ground Truth (`refs/图片/`)
 
 Inspected at high resolution across broadcast cameras, onboard FPV links, unfiltered audience photography, and empty/finals stadium photography:
 
@@ -59,7 +61,7 @@ Inspected at high resolution across broadcast cameras, onboard FPV links, unfilt
 
 ## 2. Native `SimRender` & `KevinXu07/rmul-1v1` Reference Analysis
 
-### 2.1 Native `SimRender` (`E:\rm\code\potential\SimMaster\src\SimRender\`)
+### 2.1 Native `render` (`backend/render/`)
 1. **Strictly Vertical Overhead Shadow Caster**:
    - `shaders/material.hlsli:42-49`: `shadowClip(p)` projects orthogonally straight down `(p.x / sh.x, p.z / sh.y, (20 - p.y) / 40)` (`sh = max(arenaBounds.xy + 1.2, 4.0)`).
    - `shaders/lighting.hlsli:9, 122`: `lightDir = keyDir = float3(0, 1, 0)`!
