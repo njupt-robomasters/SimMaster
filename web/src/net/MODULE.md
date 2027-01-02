@@ -1,6 +1,6 @@
 # web/src/net
 
-负责公开大厅、星型联机、比赛同步与本地引擎通信。实现按[硬契约第 2 节](../../../docs/specs/ARCHITECTURE-CONTRACT.md)和[联机约定](../../../docs/specs/conventions/net.md)验收。
+负责公开大厅、星型联机、比赛同步与本地引擎通信。实现按[硬契约第 2 节](../../../docs/specs/ARCHITECTURE-CONTRACT.md)和[联机约定](../../../docs/conventions/net.md)验收。
 
 ## 连接与身份
 

@@ -38,6 +38,9 @@ test('native version headers agree, retain timestamps and reject VERSIONINFO ove
     assert.equal(fs.statSync(header).mtimeMs, 100000);
   }
   assert.match(fs.readFileSync(engine, 'utf8'), /#define ENGINE_VERSION_NUMERIC 4,6,8,0/);
+  generate(script, [engine], { SIMMASTER_BUILD_VERSION: '3daa4259-dirty' });
+  assert.match(fs.readFileSync(engine, 'utf8'), /#define ENGINE_VERSION "3daa4259-dirty"/);
+  assert.match(fs.readFileSync(engine, 'utf8'), /#define ENGINE_VERSION_NUMERIC \d+,\d+,\d+,0/);
   assert.throws(() => generate(script, [engine], { SIMMASTER_BUILD_VERSION: 'v65536.2.3' }), /VERSIONINFO limit/);
 });
 

@@ -10,7 +10,7 @@ import { parseArgs } from 'node:util';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const cache = path.join(root, 'tools', 'cache', 'qemu');
-const integration = path.join(root, 'backend', 'qemu-mcu');
+const integration = path.join(root, 'backend', 'qemu');
 const version = '9.2.4';
 const source = path.join(cache, 'qemu-' + version);
 const dtc = 'b6910bec11614980a21e46fbccc35934b671bd81';
@@ -31,9 +31,11 @@ const env = { ...process.env, PYTHONDONTWRITEBYTECODE: '1' };
 
 export function qemuPlan(rid = hostRid) {
   if (!Object.hasOwn(platforms, rid)) throw new Error('Unsupported QEMU RID: ' + rid);
-  const exe = 'qemu-system-arm' + (rid === 'windows-x64' ? '.exe' : '');
+  const ext = rid === 'windows-x64' ? '.exe' : '';
+  const exe = 'qemu' + ext;
+  const ninjaTarget = 'qemu-system-arm' + ext;
   return {
-    version, rid, exe, output: path.join(root, 'build', 'qemu', rid),
+    version, rid, exe, ninjaTarget, output: path.join(root, 'build', rid, 'qemu'),
     configure: [
       '--target-list=arm-softmmu', '--without-default-devices', '--without-default-features',
       '--enable-tcg', '--enable-fdt=internal', '--disable-werror', '--disable-debug-info',
@@ -77,8 +79,8 @@ export function sourceText(name) {
 export function qemuSourcePlan(rid = hostRid) {
   qemuPlan(rid);
   const collect = (dir, pattern) => fs.readdirSync(path.join(root, dir)).filter(n => pattern.test(n)).sort().map(n => dir + '/' + n);
-  const local = ['scripts/build-qemu.mjs', ...machineFiles().map(n => 'backend/qemu-mcu/' + n),
-    ...collect('backend/engine/boards', /\.board\.json$/), ...collect('scripts/__tests__', /^qemu-.*\.mjs$/)]
+  const local = ['scripts/build-qemu.mjs', ...machineFiles().map(n => 'backend/qemu/' + n),
+    ...collect('backend/engine/manifests', /^board-.*\.json$/), ...collect('scripts/__tests__', /^qemu-.*\.mjs$/)]
     .map(name => ({ name, sha256: createHash('sha256').update(sourceText(name)).digest('hex') }));
   const archives = Object.entries(downloads).map(([key, [url, sha256, archive]]) =>
     ({ name: 'tools/cache/qemu/' + (archive ?? path.basename(url)), sha256, url, key }));
@@ -353,8 +355,8 @@ export function buildQemu(rid, reconfigure = false) {
     run('sh', ['../qemu-' + version + '/configure', ...plan.configure], build);
     writeChanged(stamp, options);
   }
-  run('ninja', ['-j', jobs, plan.exe], build);
-  const compiled = path.join(build, plan.exe);
+  run('ninja', ['-j', jobs, plan.ninjaTarget], build);
+  const compiled = path.join(build, plan.ninjaTarget);
   if (!run(compiled, ['-machine', 'help'], build, true).includes('simmaster-stm32')) throw new Error('QEMU machine missing');
   if (qemuSourcePlan(rid).id !== sourceId) throw new Error('QEMU inputs changed during compilation. Rebuild before packaging.');
   fs.mkdirSync(plan.output, { recursive: true });
@@ -370,7 +372,7 @@ export function buildQemu(rid, reconfigure = false) {
   }
   for (const fn of ['COPYING', 'COPYING.LIB']) fs.copyFileSync(path.join(source, fn), path.join(plan.output, fn));
   const notices = ['QEMU ' + version + ' with SimMaster STM32 HIL, GPL-2.0-or-later.',
-    'Build scripts and machine sources: scripts/build-qemu.mjs and backend/qemu-mcu/.',
+    'Build scripts and machine sources: scripts/build-qemu.mjs and backend/qemu/.',
     'Corresponding source: ' + sourceLink(sourceId),
     'Source SHA-256 ' + sourceId];
   const licenses = path.join(plan.output, 'LICENSES');

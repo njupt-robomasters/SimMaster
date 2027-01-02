@@ -29,11 +29,12 @@ void Sensors::request(Command cmd) {
     commands.push_back(std::move(cmd));
     wake.notify_one();
 }
-void Sensors::bind(Channels next, std::shared_ptr<Scanner> scanner, Json bindings) {
+void Sensors::bind(Channels next, Channels declared, std::shared_ptr<Scanner> scanner, Json bindings) {
     std::lock_guard guard(gate);
     requestedSource = std::move(scanner);
     requestedMounts = std::move(bindings);
     desired = std::move(next);
+    desiredDeclared = std::move(declared);
     wake.notify_one();
 }
 void Sensors::peers(std::set<string> addresses) {
@@ -213,7 +214,7 @@ bool Sensors::reconcile(const Channels &next, string &failure) {
         config.streaming = false;
         config.bayer = mode == "u3v";
         camera.configure(config);
-        video = mode == "u3v" ? makeU3v(cameraId,camera,opts.root/"runtime"/"genicam.xml") : makeUvc(cameraId,camera);
+        video = mode == "u3v" ? makeU3v(cameraId,camera,opts.root/"runtime"/"manifests"/"camera-hikvision-u3v.xml") : makeUvc(cameraId,camera);
         usb->replace(1,video);
         try {
             mounts.attach(*usb,distro,1,protocol,videoLink);
@@ -251,9 +252,10 @@ bool Sensors::reconcile(const Channels &next, string &failure) {
 Json Sensors::describe() {
     auto live = camera.settings(&revision);
     auto videoId = cameraIdentity();
-    auto primarySerialId = serialIdentity(channels.empty() ? nullptr : channels.front().get(),settings);
-    auto primarySerialLink = channels.empty() ? field(settings,"serialSymlink")
-        : serialLinkFor(*channels.front(),0,channels.size(),settings);
+    const auto &portList = channels.empty() ? declaredChannels : channels;
+    auto primarySerialId = serialIdentity(portList.empty() ? nullptr : portList.front().get(),settings);
+    auto primarySerialLink = portList.empty() ? field(settings,"serialSymlink")
+        : serialLinkFor(*portList.front(),0,portList.size(),settings);
     Json nodes = Json::array();
     Json ports = Json::array();
     auto now = Clock::now();
@@ -282,10 +284,10 @@ Json Sensors::describe() {
             ++globalIndex;
         }
     }
-    for (size_t i=0; i<channels.size(); ++i) {
-        auto &c = *channels[i];
+    for (size_t i=0; i<portList.size(); ++i) {
+        auto &c = *portList[i];
         auto id = serialIdentity(&c,settings);
-        auto link = serialLinkFor(c,i,channels.size(),settings);
+        auto link = serialLinkFor(c,i,portList.size(),settings);
         ports.push_back({{"key",channelKey(c)},{"boardName",c.board},{"peripheralName","CDC"+to_string(c.endpoint)},
             {"vendorProduct",id.vidPid},{"deviceName",id.product},{"serialNumber",id.serial},{"symlink",link}});
     }
@@ -335,7 +337,7 @@ void Sensors::publish(const Command &cmd) {
 void Sensors::loop(std::stop_token stop) {
     while (!stop.stop_requested()) {
         Command cmd;
-        Channels next;
+        Channels next, nextDeclared;
         bool rebound = false;
         {
             std::unique_lock lock(gate);
@@ -343,6 +345,7 @@ void Sensors::loop(std::stop_token stop) {
             if (stop.stop_requested()) break;
             if (!commands.empty()) { cmd = std::move(commands.front()); commands.pop_front(); }
             next = desired;
+            nextDeclared = desiredDeclared;
             if (peersChanged) {
                 peersChanged = false;
                 nextRetry = nextStatus = {};
@@ -360,7 +363,10 @@ void Sensors::loop(std::stop_token stop) {
         }
         uint64_t current;
         camera.settings(&current);
-        bool changed = rebound || channels != next;
+        bool declaredChanged = !std::equal(declaredChannels.begin(), declaredChannels.end(), nextDeclared.begin(), nextDeclared.end(),
+            [](const auto &a, const auto &b) { return a->board == b->board && a->endpoint == b->endpoint; });
+        if (declaredChanged) declaredChannels = std::move(nextDeclared);
+        bool changed = rebound || channels != next || declaredChanged;
         bool due = Clock::now() >= nextStatus;
         if (cmd.type.empty() && !changed && !due && revision == current) continue;
         const bool configuring = cmd.type == "sensors.configure" && cmd.payload.is_object() && !cmd.payload.empty();

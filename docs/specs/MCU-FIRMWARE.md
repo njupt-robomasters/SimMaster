@@ -65,7 +65,7 @@ node scripts/build-rmpp.mjs --source ../rmpp-baseline --protocol 2027 --clean
 
 [供弹器](../../backend/engine/mcu/drive.cpp) 从两侧摩擦轮就绪时的分度起算，记录拨盘带符号的净转角。每正向越过一个新齿位扣一发。反转再回到已空的齿位时保持计数。断电且不允许滑行、摩擦轮转速不足时清除余量。
 
-MC02 的 [HSE 晶振](../../backend/engine/boards/h723.board.json) 为 24 MHz，固件在 `boards/mc02/Core/Src/main.c:164–192` 选择 HSE ÷ 3 × 65 ÷ 1，内核为 520 MHz。HAL 以 519999 作为 SysTick 重装值。每个 HAL 毫秒应对应约 520,000 个周期。用 `verify-mcu-debug.mjs` 对照 DWT 与 HAL 毫秒计数。
+MC02 的 [HSE 晶振](../../backend/engine/manifests/board-stm32h723.json) 为 24 MHz，固件在 `boards/mc02/Core/Src/main.c:164–192` 选择 HSE ÷ 3 × 65 ÷ 1，内核为 520 MHz。HAL 以 519999 作为 SysTick 重装值。每个 HAL 毫秒应对应约 520,000 个周期。用 `verify-mcu-debug.mjs` 对照 DWT 与 HAL 毫秒计数。
 
 ## USB 兼容性复验
 

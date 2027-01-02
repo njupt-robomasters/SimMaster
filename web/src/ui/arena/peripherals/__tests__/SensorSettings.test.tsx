@@ -81,7 +81,8 @@ describe('Algorithm peripheral settings drafts', () => {
     await render({}, false);
     expect(fields('serial')).toHaveLength(0);
     await render();
-    const [vidPid, name, , symlink] = fields('serial');
+    const [vidPid, name] = fields('serial');
+    const symlink = host.querySelector<HTMLInputElement>('[data-serial-symlink-input]')!;
     expect(name.value).toBe('  Sensor Board  ');
     expect(vidPid.value).toBe('bad');
     commit(vidPid);
@@ -98,7 +99,8 @@ describe('Algorithm peripheral settings drafts', () => {
 
   it('keeps UVC and industrial camera identities independent and rejects invalid USB paths', async () => {
     toggle('camera');
-    const [name, vidPid, , symlink] = fields('camera');
+    const [name, vidPid] = fields('camera');
+    const symlink = host.querySelector<HTMLInputElement>('[data-camera-symlink-input]')!;
     edit(name, ' UVC test ');
     edit(vidPid, 'C0DE:ABCD');
     edit(symlink, '/tmp/video0');
@@ -106,6 +108,7 @@ describe('Algorithm peripheral settings drafts', () => {
     expect(configure).not.toHaveBeenCalled();
     expect(symlink.value).not.toBe('/tmp/video0');
     await render({ cameraMode: 'hikvision-u3v' });
+    expect(host.querySelector('[data-camera-symlink-input]')).toBeNull();
     const [hikUsb, model] = fields('camera');
     expect(hikUsb.readOnly).toBe(true);
     expect(hikUsb.value).toBe('2bdf:0001');
@@ -144,8 +147,10 @@ describe('Algorithm peripheral settings drafts', () => {
   });
 
   it('validates the lidar destination and noise independently', () => {
+    const ip = host.querySelector<HTMLInputElement>('[data-lidar-target-host-input]')!;
+    const source = host.querySelector<HTMLInputElement>('[data-lidar-source-host-input]')!;
     toggle('lidar');
-    const [ip, source, noise] = fields('lidar');
+    const [noise] = fields('lidar');
     expect(source.readOnly).toBe(false);
     edit(noise, '51');
     edit(ip, '192.168.1.300');
@@ -162,8 +167,8 @@ describe('Algorithm peripheral settings drafts', () => {
 
   it('defers blur commit between MID-360 host/source inputs and commits edited IP pair atomically on enable', async () => {
     await render({ mid360UdpEnabled: false, mid360TargetHost: '127.0.0.1', mid360SourceHost: '' });
-    toggle('lidar');
-    const [targetInput, sourceInput] = fields('lidar');
+    const targetInput = host.querySelector<HTMLInputElement>('[data-lidar-target-host-input]')!;
+    const sourceInput = host.querySelector<HTMLInputElement>('[data-lidar-source-host-input]')!;
     const lidarSwitch = host.querySelector<HTMLButtonElement>('[data-sensor-card="lidar"] [role="switch"]')!;
 
     // Moving focus from target IP straight to source IP must NOT emit a half-edited IP pair.

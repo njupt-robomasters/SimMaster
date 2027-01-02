@@ -11,7 +11,7 @@ class Hil {
     Log &log;
     string arena, profile, fault, debugBoard;
     fs::path boundRoot;
-    int robot = 0, publishHz = 60, gdbPort = 0, tclPort = 0;
+    int robot = 0, publishHz = 60, swdPort = 0;
     std::vector<Board> boards;
     Json startParams, match, props, remote, lastPose, pendingShots, scope;
     struct PendingInput {
@@ -29,7 +29,6 @@ class Hil {
     std::unique_ptr<Qemu> qemu;
     std::unique_ptr<Drive> drive;
     std::unique_ptr<Referee> referee;
-    std::unique_ptr<Child> proxy;
     int selected = -1;
     Strings receivers;
     Metrics metrics;

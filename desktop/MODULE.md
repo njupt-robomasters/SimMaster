@@ -22,13 +22,13 @@
 ## 契约与不变量
 - `EngineCapabilities` 报告 MCU、调试和渲染能力。只从 `resources/engine/` 启动内置宿主，宿主按自身位置发现各运行时。
 - Electron 在 ready 之前设置 `userData`、`sessionData`、日志和缓存路径。Windows 与 Linux 取程序同级 `user_data/`，macOS 在应用外部，无法写入时按发布版本回退到 Application Support。更新和回滚跳过便携数据。
-- macOS 支持 WebGPU、WebGL2 及通过引擎启动的原生 Metal 光追渲染器。`SimMaster.app/Contents/Resources/` 内含 `app/web/`、`engine/runtime/` 与许可证。包根 `openocd_proxy` 为指向应用内调试桥的相对符号链接。
+- macOS 支持 WebGPU、WebGL2 及通过引擎启动的原生 Metal 光追渲染器。`SimMaster.app/Contents/Resources/` 内含 `app/web/`、`engine/runtime/` 与许可证；独立的 `openocd_proxy/` 置于桌面包根（`engine/` 内不重复放置）。
 - 共享内存帧头严格对齐 `backend/render/platform/host.hpp`（64 字节 v2 `SMFB`，`0x534D4642`）。
 - 预加载脚本可同时持有新旧两个 SMFB 映射。V8 双槽缓存以发布序号和写入起始序号复验，上传前再核对 `switchEpoch` 与 `cameraSeq`。拒收后清空回放引用，以免旧帧戳配上被覆盖的像素。
 - 隔离世界直接上传页面已绑定的 WebGL2 纹理，页面接收尺寸、格式、帧戳和上传状态。Canvas2D 路径通过 `contextBridge` 获取像素。映射失败时同一原生会话可切换到 WS 帧流。
 - 桌面壳不承载物理、裁判或联机业务逻辑，所有重计算下沉至 `web/` 或 `backend/engine`。
 
 ## 依赖边界与测试
-- **运行时依赖**：`electron`、`koffi`；图标资源归 `desktop/resources/`；加载构建后的 `build/web/` 与 `build/engine/<rid>/engine/`。
+- **运行时依赖**：`electron`、`koffi`；图标资源归 `desktop/resources/`；加载构建后的 `build/web/` 与 `build/<rid>/engine/engine/`。
 - `pnpm --filter @simmaster/desktop test` 运行 `test/*.test.cjs`，覆盖主进程与预加载 IPC、私有引擎端点、深链、退房、GPU、共享内存、缓存、日志、更新与回滚。
 - [打包与验收](../docs/specs/MCU-DESKTOP.md)使用 `scripts/package-desktop.mjs`。在已打包桌面执行 `node scripts/verify-mcu-desktop.mjs --package latest`，核验首次启动和换车、VT13、闭环遥测和示波器 CSV。

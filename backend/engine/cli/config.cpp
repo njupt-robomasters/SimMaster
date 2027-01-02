@@ -80,8 +80,8 @@ string optionValue(const Strings &args, size_t &index, size_t sep) {
 Options::Options(const Strings &args) {
     data = root / "user_data";
     assets = root / "assets";
-    qemu = root / "runtime" / "qemu";
-    render = root / "runtime" / "render" / exe("render");
+    qemu = root / "runtime";
+    render = root / "runtime" / exe("render");
     std::set<string> supplied;
     for (size_t i = 0; i < args.size(); ++i) {
         auto sep = args[i].find('=');

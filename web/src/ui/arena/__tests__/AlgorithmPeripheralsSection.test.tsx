@@ -183,9 +183,46 @@ describe('AlgorithmPeripheralsSection order, defaults, integer target FPS, anti-
     for (const sw of switches) {
       expect(sw?.getAttribute('aria-checked')).toBe('false');
     }
-    expect(container.querySelector('[data-sensor-serial-body]')).toBeNull();
-    expect(container.querySelector('[data-sensor-camera-body]')).toBeNull();
-    expect(container.querySelector('[data-sensor-lidar-body]')).toBeNull();
+    // Unlocked cards keep parameters visible & editable even while mount toggles are OFF,
+    // exposing common settings directly and keeping low-frequency options collapsed.
+    expect(container.querySelector('[data-sensor-serial-body]')).not.toBeNull();
+    expect(container.querySelector('[data-serial-symlink-input]')).not.toBeNull();
+    expect(container.querySelector('[data-serial-advanced-panel]')).toBeNull();
+
+    expect(container.querySelector('[data-sensor-camera-body]')).not.toBeNull();
+    expect(container.querySelector('[data-camera-measured-fps]')).toBeNull();
+    expect(container.querySelector('[data-camera-protocol-select]')).not.toBeNull();
+    expect(container.querySelector('[data-camera-target-fps-input]')).not.toBeNull();
+    expect(container.querySelector('[data-camera-advanced-panel]')).toBeNull();
+
+    // UVC mode exposes Linux symlink directly while OFF without expanding advanced settings.
+    const uvc = await mount(
+      <AlgorithmPeripheralsSection
+        sensorsStatus={makeStatus({ cameraMode: 'uvc-mjpeg' })}
+        unlocked
+        onConfigure={() => {}}
+      />,
+    );
+    expect(uvc.querySelector('[data-camera-symlink-input]')).not.toBeNull();
+    expect(uvc.querySelector('[data-camera-advanced-panel]')).toBeNull();
+
+    expect(container.querySelector('[data-sensor-lidar-body]')).not.toBeNull();
+    expect(container.querySelector('[data-lidar-ip-chip]')).toBeNull();
+    expect(container.querySelector('[data-lidar-target-host-input]')).not.toBeNull();
+    expect(container.querySelector('[data-lidar-source-host-input]')).not.toBeNull();
+    expect(container.querySelector('[data-lidar-advanced-panel]')).toBeNull();
+
+    // Locked (pure-Web without desktop engine) keeps card bodies collapsed cleanly.
+    const locked = await mount(
+      <AlgorithmPeripheralsSection
+        sensorsStatus={makeStatus()}
+        unlocked={false}
+        onConfigure={() => {}}
+      />,
+    );
+    expect(locked.querySelector('[data-sensor-serial-body]')).toBeNull();
+    expect(locked.querySelector('[data-sensor-camera-body]')).toBeNull();
+    expect(locked.querySelector('[data-sensor-lidar-body]')).toBeNull();
   });
 
   it('2. keeps 目标帧率 (FPS) a clean integer and never overwrites it with fractional measured FPS (6.07)', async () => {
@@ -497,7 +534,7 @@ describe('AlgorithmPeripheralsSection order, defaults, integer target FPS, anti-
     });
   });
 
-  it('5. keeps MID-360 advanced settings accessible when OFF with error, shows Chinese error, edits both IPs, and resets defaults', async () => {
+  it('5. exposes MID-360 IPs directly while OFF with error, shows Chinese error, edits both IPs, and resets defaults from advanced settings', async () => {
     const onConfigure = vi.fn();
     const container = await mount(
       <AlgorithmPeripheralsSection
@@ -512,15 +549,13 @@ describe('AlgorithmPeripheralsSection order, defaults, integer target FPS, anti-
       />,
     );
 
-    // Status row body stays collapsed while OFF, yet error + advanced settings remain accessible (no UI deadlock).
-    expect(container.querySelector('[data-sensor-lidar-body]')).toBeNull();
+    // Active status chip stays hidden while OFF, yet both IPs & error remain directly visible without expanding.
+    expect(container.querySelector('[data-lidar-ip-chip]')).toBeNull();
     const errRow = container.querySelector('[data-lidar-error-row]');
     expect(errRow).not.toBeNull();
     expect(errRow?.textContent).toContain('目标主机 IP 未配对且不属于本机地址');
 
-    // Auto-expanded on error so user can recover immediately.
-    const advPanel = container.querySelector('[data-lidar-advanced-panel]');
-    expect(advPanel).not.toBeNull();
+    expect(container.querySelector('[data-lidar-advanced-panel]')).toBeNull();
     const targetInput = container.querySelector<HTMLInputElement>('[data-lidar-target-host-input]');
     const sourceInput = container.querySelector<HTMLInputElement>('[data-lidar-source-host-input]');
     expect(targetInput).not.toBeNull();
@@ -555,7 +590,8 @@ describe('AlgorithmPeripheralsSection order, defaults, integer target FPS, anti-
     expect(onConfigure).not.toHaveBeenCalled();
     expect(container.querySelector('[data-sensor-notice]')?.textContent).toContain('IPv4 单播地址');
 
-    // Reset button restores empty auto defaults + port 56301.
+    // Reset button inside advanced settings restores empty auto defaults + port 56301.
+    await click(container.querySelector('[data-lidar-advanced-toggle]'));
     await click(container.querySelector('[data-lidar-reset-btn]'));
     expect(onConfigure).toHaveBeenCalledWith({
       mid360SourceHost: '',
@@ -712,12 +748,12 @@ describe('AlgorithmPeripheralsSection order, defaults, integer target FPS, anti-
     expect(container.querySelector('[data-sensor-notice]')?.textContent).toContain('不能使用相同的 Linux 固定软链');
   });
 
-  it('8. renders per-CDC advanced toggles from serialPorts even while waiting to mount', async () => {
+  it('8. renders per-CDC symlinks directly and advanced toggles from serialPorts even while toggle is OFF', async () => {
     const onConfigure = vi.fn();
     const container = await mount(
       <AlgorithmPeripheralsSection
         sensorsStatus={makeStatus({
-          cdcSerialEnabled: true,
+          cdcSerialEnabled: false,
           cdcSerialAttached: false,
           serialNodes: [],
           serialPorts: [
@@ -730,12 +766,16 @@ describe('AlgorithmPeripheralsSection order, defaults, integer target FPS, anti-
       />,
     );
 
+    // Symlink inputs are directly visible without expanding AdvancedPanel even while switch is OFF.
+    expect(container.querySelector<HTMLInputElement>('[data-serial-symlink-input="main:CDC1"]')?.value).toBe('/dev/aim_mcu');
+    expect(container.querySelector<HTMLInputElement>('[data-serial-symlink-input="main:CDC2"]')?.value).toBe('/dev/pnav_mcu');
+
     const toggles = Array.from(container.querySelectorAll('[data-serial-advanced-toggle]'));
     expect(toggles.map((el) => el.getAttribute('data-serial-advanced-toggle'))).toEqual([
       'main:CDC1',
       'main:CDC2',
     ]);
     await click(container.querySelector('[data-serial-advanced-toggle="main:CDC2"]'));
-    expect(container.querySelector<HTMLInputElement>('[data-serial-symlink-input="main:CDC2"]')?.value).toBe('/dev/pnav_mcu');
+    expect(container.querySelector<HTMLInputElement>('[data-serial-vidpid-input="main:CDC2"]')?.value).toBe('0483:5740');
   });
 });

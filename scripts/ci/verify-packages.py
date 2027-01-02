@@ -53,11 +53,11 @@ def verify_source(archive, source_id):
             raise ValueError('Duplicate or incorrectly compressed QEMU source entry')
         required = ['BUILDING.md', 'COPYING', 'COPYING.LIB', 'scripts/build-qemu.mjs',
                     *[f'LICENSES/{key}.txt' for key in ('dtc', 'ffi', 'glib', 'intl', 'pcre', 'pkgconf')],
-                    'backend/qemu-mcu/machine.c', 'scripts/__tests__/qemu-harness.mjs']
+                    'backend/qemu/machine.c', 'scripts/__tests__/qemu-harness.mjs']
         files = manifest['files']
         if (any(name not in names or not zf.getinfo(name).file_size for name in required)
                 or {f['key'] for f in files if 'key' in f} != {'qemu', 'dtc', 'pcre', 'ffi', 'glib', 'intl', 'pkgconf'}
-                or not any(f['name'].endswith('.board.json') for f in files)
+                or not any(Path(f['name']).name.startswith('board-') and f['name'].endswith('.json') for f in files)
                 or not any(f['name'].endswith('.test.mjs') for f in files)):
             raise ValueError('Missing QEMU sources')
         for entry in files:
@@ -118,7 +118,7 @@ def release_checksums(tag, excluded=()):
     for rid in platforms:
         for name in filenames(rid, tag):
             with ZipFile(DIST / name) as zf:
-                [notice] = [file for file in zf.namelist() if ('/' + file).endswith('/runtime/qemu/NOTICE')]
+                [notice] = [file for file in zf.namelist() if ('/' + file).endswith('/licenses/qemu.txt')]
                 ids.add(notice_id(zf.read(notice)))
     if len(ids) != 1:
         raise ValueError('Platforms have different QEMU source fingerprints')
@@ -221,33 +221,34 @@ def verify_archive(archive, rid, version, standalone):
     legal = resources if mac and not standalone else ''
     engine = '' if standalone else resources + 'engine/'
     runtime = engine + 'runtime/'
-    render = runtime + 'render/'
-    proxy = engine + 'openocd_proxy/'
+    proxy = 'openocd_proxy/'
     launcher = engine + 'SimMaster Engine.app/Contents/'
     required = [
         legal + 'LICENSE', legal + 'THIRD-PARTY-LICENSES.md',
         proxy + 'scripts/interface/simmaster.cfg', proxy + 'scripts/target/stm32f4x.cfg',
-        proxy + 'scripts/target/stm32h7x.cfg', runtime + 'genicam.xml', runtime + 'mujoco/' + mujoco,
-        runtime + 'mujoco/VERSION', runtime + 'qemu/NOTICE',
-        engine + 'licenses/engine.txt', engine + 'licenses/qemu.txt',
-        *[runtime + 'boards/' + board.name for board in Path('backend/engine/boards').glob('*.json')],
+        proxy + 'scripts/target/stm32h7x.cfg',
+        runtime + 'manifests/camera-hikvision-u3v.xml', runtime + mujoco,
+        engine + 'licenses/engine.txt', engine + 'licenses/qemu.txt', engine + 'licenses/render.txt',
+        *[runtime + 'manifests/' + board.name for board in Path('backend/engine/manifests').glob('board-*.json')],
     ]
     binaries = [engine + 'SimMaster.Engine' + ext, proxy + 'bin/openocd' + ext,
-                render + 'render' + ext, runtime + 'qemu/qemu-system-arm' + ext]
+                runtime + 'render' + ext, runtime + 'qemu' + ext]
     if mac:
         required.extend([launcher + 'Info.plist', launcher + '_CodeSignature/CodeResources'])
         binaries.append(launcher + 'MacOS/SimMaster Engine')
     if ext:
-        required.extend([render + 'dxcompiler.dll', render + 'dxil.dll'])
+        required.extend([runtime + 'dxcompiler.dll', runtime + 'dxil.dll'])
     forbidden = ['Launch-SimMaster.cmd', 'LICENSES.chromium.html', 'package-manifest.json',
-                 runtime + 'mujoco/LICENSE', runtime + 'qemu/COPYING', runtime + 'qemu/COPYING.LIB']
+                 runtime + 'genicam.xml', runtime + 'mujoco/VERSION', runtime + 'mujoco/LICENSE',
+                 runtime + 'qemu/NOTICE', runtime + 'qemu/COPYING', runtime + 'qemu/COPYING.LIB']
     invalid_dirs = ['user_data/', engine + 'user_data/', engine + 'cmake/', runtime + 'sensors/',
-                    render + 'assets/', render + 'cmake/', render + 'out/', runtime + 'qemu/LICENSES/', 'scripts/']
+                    runtime + 'boards/', runtime + 'mujoco/', runtime + 'qemu/', runtime + 'render/',
+                    runtime + 'assets/', runtime + 'cmake/', runtime + 'out/', 'scripts/']
     if standalone:
         invalid_dirs.extend(['resources/', 'desktop/'])
     else:
         binaries.append('SimMaster.app/Contents/MacOS/SimMaster' if mac else 'SimMaster' + ext)
-        invalid_dirs.extend([resources + 'runtime/', resources + 'app/resources/', 'openocd_proxy/'])
+        invalid_dirs.extend([resources + 'runtime/', resources + 'app/resources/', engine + 'openocd_proxy/'])
         required.extend([
             legal + 'licenses/chromium.html', legal + 'licenses/electron-LICENSE.txt',
             resources + 'app/package.json', resources + 'package-manifest.json', resources + 'app/icons/icon.png',
@@ -261,12 +262,12 @@ def verify_archive(archive, rid, version, standalone):
         missing = [name for name in required + binaries if name not in entries or entries[name].file_size == 0]
         if missing:
             raise ValueError(f'{archive}: missing or empty {missing}')
-        forbidden.extend(name.rstrip('/') for name in invalid_dirs)
+        forbidden.extend(name.rstrip('/') for name in invalid_dirs if name.rstrip('/') not in binaries)
         invalid = [name for name in entries if name in forbidden or name.startswith(tuple(invalid_dirs))]
         if invalid:
             raise ValueError(f'{archive}: forbidden entries {invalid[:5]}')
         for name, info in entries.items():
-            if name == render + 'CMakeCache.txt':
+            if name == runtime + 'CMakeCache.txt':
                 raise ValueError(f'{archive}: CMake files leaked')
             mode = info.external_attr >> 16
             if not ext and name in binaries and not mode & 0o111:
@@ -306,26 +307,30 @@ def verify_archive(archive, rid, version, standalone):
             for source in web.rglob('*'):
                 if source.is_file() and source.read_bytes() != zf.read(resources + 'app/web/' + source.relative_to(web).as_posix()):
                     raise ValueError(f'{archive}: Web bundle differs from the tested artifact at {source}')
-        publish = Path('build/engine') / rid / 'engine'
+        publish = Path('build') / rid / 'engine' / 'engine'
         if zf.read(engine + 'SimMaster.Engine' + ext) != (publish / ('SimMaster.Engine' + ext)).read_bytes():
             raise ValueError(f'{archive}: unexpected Engine executable')
         if mac:
             launcher_binary = 'SimMaster Engine.app/Contents/MacOS/SimMaster Engine'
             if zf.read(engine + launcher_binary) != (publish / launcher_binary).read_bytes():
                 raise ValueError(f'{archive}: unexpected Engine launcher executable')
-        renderer = render + 'render' + ext
+        renderer = runtime + 'render' + ext
         unpacked = unpacked_file(archive, renderer)
         if zf.read(renderer) != unpacked.read_bytes():
             raise ValueError(f'{archive}: render differs from the unpacked product')
-        if not mac and zf.read(renderer) != (Path('build/render') / rid / ('render' + ext)).read_bytes():
+        if not mac and zf.read(renderer) != (Path('build') / rid / 'render' / ('render' + ext)).read_bytes():
             raise ValueError(f'{archive}: unexpected render binary')
         print(f'Verified {archive} ({len(entries)} entries)')
-        hashes = {}
+        engine_hashes = {}
+        proxy_hashes = {}
         for name in entries:
-            if name.startswith(engine):
+            if name.startswith(proxy):
                 with zf.open(name) as stream:
-                    hashes[name[len(engine):]] = checksum(stream)
-        return zf.read(runtime + 'qemu/NOTICE'), hashes
+                    proxy_hashes[name[len(proxy):]] = checksum(stream)
+            elif name.startswith(engine):
+                with zf.open(name) as stream:
+                    engine_hashes[name[len(engine):]] = checksum(stream)
+        return zf.read(engine + 'licenses/qemu.txt'), engine_hashes, proxy_hashes
 
 
 def verify_platform(rid, version, mode=None):
@@ -342,11 +347,15 @@ def verify_platform(rid, version, mode=None):
     if (DIST / web).is_file():
         expected.add(web)  # Local build all includes the static Web package.
     verify_names(expected)
-    desktop_notice, nested = verify_archive(DIST / desktop, rid, version, False)
-    engine_notice, standalone = verify_archive(DIST / engine, rid, version, True)
+    desktop_notice, nested, desktop_proxy = verify_archive(DIST / desktop, rid, version, False)
+    engine_notice, standalone, standalone_proxy = verify_archive(DIST / engine, rid, version, True)
     if nested != standalone:
         changed = sorted(name for name in set(nested) | set(standalone) if nested.get(name) != standalone.get(name))
         raise ValueError(f'Embedded engine differs from standalone at {changed[:5]}')
+    if desktop_proxy != standalone_proxy:
+        changed = sorted(name for name in set(desktop_proxy) | set(standalone_proxy)
+                         if desktop_proxy.get(name) != standalone_proxy.get(name))
+        raise ValueError(f'Desktop openocd_proxy differs from standalone at {changed[:5]}')
     source_id = notice_id(desktop_notice)
     if source_id != notice_id(engine_notice):
         raise ValueError('QEMU source fingerprints differ')

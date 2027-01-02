@@ -28,7 +28,7 @@ private:
     DevicePtr video;
     std::vector<SerialSlot> serials;
     std::unique_ptr<UsbServer> usb;
-    Channels channels;
+    Channels channels, declaredChannels;
     UsbId cameraId;
     string distro, error, lidarError, protocol, videoLink;
     Strings distros;
@@ -46,7 +46,7 @@ private:
     std::condition_variable wake;
     std::deque<Command> commands;
     std::deque<Response> responses;
-    Channels desired;
+    Channels desired, desiredDeclared;
     std::shared_ptr<Scanner> requestedSource, source;
     Json requestedMounts, lidarMounts;
     std::set<string> paired;
@@ -83,7 +83,7 @@ public:
     Sensors(const Options &opts, Log &log);
     ~Sensors();
     void request(Command command);
-    void bind(Channels next, std::shared_ptr<Scanner> source, Json mounts);
+    void bind(Channels next, Channels declared, std::shared_ptr<Scanner> source, Json mounts);
     void peers(std::set<string> addresses);
     void submit(Scan scan);
     Json status();

@@ -399,6 +399,7 @@ static void sm_init(MachineState *machine)
         sm_fail("SIMMASTER_BOARD must name a readable board profile");
     }
     sm.profile = qobject_to(QDict, qobject_from_json(json, &error_fatal));
+    sm.profile_json = g_steal_pointer(&json);
     if (!sm.profile || !sm.port || sm.port > UINT16_MAX ||
         !icount_enabled() || icount_to_ns(1) != 8) {
         sm_fail("expected loopback port and -icount shift=3,sleep=off");

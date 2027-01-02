@@ -7,19 +7,15 @@ volatile std::sig_atomic_t stopping = 0;
 void stop(int) { stopping = 1; }
 int endpoint() {
     if (auto port = std::getenv("SIMMASTER_MEM_PORT")) return int(number(port));
-    auto engine = executableDir().parent_path().parent_path();
-    auto dir = engine / "user_data";
-    if (auto config = std::getenv("SIMMASTER_CONFIG_DIR")) dir = pathOf(config);
-    else if (lower(utf8(engine.parent_path().filename())) == "resources") {
-        auto desktop = engine.parent_path().parent_path();
-#ifdef __APPLE__
-        desktop = desktop.parent_path().parent_path();
-#endif
-        dir = desktop / "user_data";
+    if (auto config = std::getenv("SIMMASTER_CONFIG_DIR")) {
+        auto file = pathOf(config) / "swd";
+        return fs::is_regular_file(file) ? int(number(trim(readFile(file)))) : 0;
     }
-    auto file = dir / "swd";
-    if (!fs::is_regular_file(file)) return 0;
-    return int(number(trim(readFile(file))));
+    auto root = executableDir().parent_path().parent_path();
+    for (const auto &file : {root / "user_data" / "swd", root / "engine" / "engine" / "user_data" / "swd"}) {
+        if (fs::is_regular_file(file)) return int(number(trim(readFile(file))));
+    }
+    return 0;
 }
 void describe(const string &command, int port) {
     if (command == "adapter list") std::cerr << "cmsis-dap\n";

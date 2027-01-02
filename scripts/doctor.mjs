@@ -61,7 +61,7 @@ export function inspectEnvironment({
     try { toolchain = nativeToolchain(env); } catch (error) { toolchain = { error: error.message }; }
   }
 
-  const qemuBin = path.join('build', 'qemu', rid, isWin ? 'qemu-system-arm.exe' : 'qemu-system-arm');
+  const qemuBin = path.join('build', rid, 'qemu', isWin ? 'qemu.exe' : 'qemu');
   const qemuOk = fs.existsSync(path.join(repoRoot, qemuBin));
 
   const cmakeVer = toolchain?.cmake && runVersion(toolchain.cmake);

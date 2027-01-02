@@ -92,15 +92,17 @@ type SerialEditor = Omit<ReturnType<typeof useSerialSettings>, 'ports'>;
 function SerialFields({ settings, portKey }: { settings: SerialEditor; portKey?: string }) {
   const { advanced, vidPid, name, number, symlink, commit } = settings;
   return (
-    <AdvancedPanel sensor="serial" state={advanced} portKey={portKey}>
-      <AdvancedField label="VID:PID" draft={vidPid} commit={commit} placeholder={DEFAULT_SERIAL_VID_PID}
-        data-serial-vidpid-input={portKey} />
-      <AdvancedField label="设备名称" draft={name} commit={commit} placeholder={DEFAULT_SERIAL_DEVICE_NAME}
-        data-serial-name-input={portKey} />
-      <AdvancedField label="序列号" draft={number} commit={commit} data-serial-sn-input={portKey} />
+    <div className="space-y-1.5">
       <AdvancedField label="Linux 固定软链" draft={symlink} commit={commit} placeholder="/dev/ttyACM0"
-        data-serial-symlink-input={portKey} />
-    </AdvancedPanel>
+        data-serial-symlink-input={portKey ?? true} />
+      <AdvancedPanel sensor="serial" state={advanced} portKey={portKey}>
+        <AdvancedField label="VID:PID" draft={vidPid} commit={commit} placeholder={DEFAULT_SERIAL_VID_PID}
+          data-serial-vidpid-input={portKey} />
+        <AdvancedField label="设备名称" draft={name} commit={commit} placeholder={DEFAULT_SERIAL_DEVICE_NAME}
+          data-serial-name-input={portKey} />
+        <AdvancedField label="序列号" draft={number} commit={commit} data-serial-sn-input={portKey} />
+      </AdvancedPanel>
+    </div>
   );
 }
 
@@ -142,7 +144,7 @@ export function SerialCard({
           <div className="min-h-[22px] flex items-center" data-sensor-pending-row="serial">
             <PendingBadge toggle={toggle} />
           </div>
-        ) : serialNodes.length === 0 && (
+        ) : toggle.checked && serialNodes.length === 0 && (
           <div className="min-h-[22px] flex items-center text-[11px] text-[#B4C6DA]">
             {sensorsStatus.cdcSerialAttached ? '已挂载' : '等待挂载'}
           </div>
@@ -151,10 +153,10 @@ export function SerialCard({
           const { node } = entry;
           return (
             <div key={entry.key} data-serial-port-item={entry.key}
-              className="space-y-1 border-t border-[#1E3148] pt-1.5 first:border-0 first:pt-0">
-              <div className="flex items-center justify-between flex-wrap gap-x-2 gap-y-1 min-h-[22px]">
+              className="space-y-1.5 border-t border-[#1E3148] pt-1.5 first:border-0 first:pt-0">
+              <div className="flex items-center justify-between flex-wrap gap-x-2 gap-y-1 min-h-[20px]">
                 <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
-                  {node && (
+                  {toggle.checked && node && (
                     <span
                       className={`text-[10.5px] text-[#36D97C] whitespace-nowrap ${
                         node.opened ? 'font-semibold' : ''
@@ -166,7 +168,7 @@ export function SerialCard({
                   <span className="text-[11px] text-[#B4C6DA] truncate">
                     {formatSerialBoardLabel(entry.boardName, entry.peripheralName)}
                   </span>
-                  {node?.devicePath && (
+                  {toggle.checked && node?.devicePath && (
                     <button
                       type="button"
                       title="点击复制地址或设备路径"
@@ -177,7 +179,7 @@ export function SerialCard({
                     </button>
                   )}
                 </div>
-                {node && (
+                {toggle.checked && node && (
                   <span className="shrink-0 font-mono text-[10.5px] font-semibold text-[#7CE6FC] tabular-nums whitespace-nowrap">
                     ↑ {formatBytesPerSec(node.txBytesPerSec ?? 0)} · ↓{' '}
                     {formatBytesPerSec(node.rxBytesPerSec ?? 0)}
@@ -188,7 +190,7 @@ export function SerialCard({
             </div>
           );
         })}
-        {!toggle.pending && error && (
+        {toggle.checked && !toggle.pending && error && (
           <MountError sensor="serial" message={localizeRuntimeError(error, error)}
             command={resolvedSerialMountCommand} handleCopy={handleCopy} />
         )}

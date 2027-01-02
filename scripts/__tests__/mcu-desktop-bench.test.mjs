@@ -83,8 +83,8 @@ test('desktop process times handle Darwin fractions and procps days', () => {
 
 test('isolates one Electron tree and distinguishes both vCPU processes from GPU and Render', () => {
   const rows = [
-    [82, 13, 'qemu-system-arm'], [83, 13, 'qemu-system-arm.exe'], [13, 10, 'SimMaster.Engine.exe'],
-    [99, 1, 'qemu-system-arm'], [120, 1, 'SimMaster'], [10, 1, 'SimMaster'],
+    [82, 13, 'qemu'], [83, 13, 'qemu.exe'], [13, 10, 'SimMaster.Engine.exe'],
+    [99, 1, 'qemu'], [120, 1, 'SimMaster'], [10, 1, 'SimMaster'],
     [11, 10, '--type=renderer'], [12, 10, 'SimMaster Helper (GPU)'], [23, 13, 'render.exe'],
   ].map(([pid, parent, name]) => ({ pid, parent, role: processRole(name, pid, 10), cpu: 2 }));
   const tree = processTree(rows, 10);

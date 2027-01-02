@@ -23,7 +23,7 @@
   <a href="#全赛制赛场与双渲染引擎">赛场与画质</a> ·
   <a href="#内置战车与后续规划">内置战车</a> ·
   <a href="#快速开始">快速开始</a> ·
-  <a href="#专题文档">专题文档</a> ·
+  <a href="#文档导航">文档导航</a> ·
   <a href="#开源许可与致谢">开源许可</a> ·
   <a href="README.en.md"><strong>English</strong></a>
 </p>
@@ -174,10 +174,15 @@
 
 ### 方式 1：浏览器直接体验（无需安装）
 
-打开网页版即可直接逛 2027 赛场、试驾战车与 WebRTC 跨网联机（支持键鼠、手柄、触控与离线缓存）：
+打开网页版即可逛 2027 赛场、试驾战车与 WebRTC 跨网联机（支持键鼠、手柄、触控与离线缓存）：
 
 > **[立即打开 SimMaster 在线版 → `https://simmaster.app/`][web-demo]**
-> <sub>预发布版：<a href="https://preview.simmaster.app/"><code>preview.simmaster.app</code></a> · 主分支实时构建：<a href="https://canary.simmaster.app/"><code>canary.simmaster.app</code></a> · 备用入口：<a href="https://simmaster.pages.dev/"><code>simmaster.pages.dev</code></a></sub>
+
+其他网页通道：
+
+- 预发布版：[preview.simmaster.app](https://preview.simmaster.app/)
+- 主分支实时构建：[canary.simmaster.app](https://canary.simmaster.app/)
+- 备用入口：[simmaster.pages.dev](https://simmaster.pages.dev/)
 
 ### 方式 2：下载便携桌面端（解压即用）
 
@@ -187,54 +192,78 @@
 - **Linux (`x64`)**：解压 `SimMaster-Desktop-<version>-linux-x64.zip`，执行 **`./SimMaster`**
 - **macOS（Apple Silicon）**：解压 `SimMaster-Desktop-<version>-macos-arm64.zip`，打开 **`SimMaster.app`**
 
-每版另提供静态站点包 `SimMaster-Web-<version>.zip`。各平台共用一份 [QEMU 对应源码](https://github.com/njupt-robomasters/SimMaster/releases/tag/qemu-sources)。从版本说明或 `runtime/qemu/NOTICE` 中的直链下载 `SimMaster-QEMU-Source-<源码指纹前8位>.zip`。各下载页的 `SHA256SUMS.txt` 可用于核对文件。
+**使用提示与校验说明**：
 
-<sub>提示：在赛场右上角「战车与操控 → 单片机仿真」中即可一键运行出厂固件并开启虚拟 OpenOCD 调试；USB/IP 工业相机与虚拟串口挂载支持 Windows（WSL2）与原生 Linux。</sub>
+- 进场后打开右上角「战车与操控 → 单片机仿真」即可运行出厂固件，并按需开启虚拟 SWD 供外部 OpenOCD / EmberProbe 连接；USB/IP 相机与串口挂载支持 Windows（WSL2）与原生 Linux。
+- 每版另提供自托管静态站点包 `SimMaster-Web-<version>.zip`，各下载页均附 `SHA256SUMS.txt` 供校验。
+- 各平台共用 [QEMU 对应源码](https://github.com/njupt-robomasters/SimMaster/releases/tag/qemu-sources)，可按版本说明或 `licenses/qemu.txt` 顶部直链下载 `SimMaster-QEMU-Source-<源码指纹前8位>.zip`。
 
 <details>
 <summary><strong>进阶方式：浏览器配合独立引擎 / 从源码运行与构建</strong></summary>
 
 #### 方式 3：浏览器配合独立引擎
 
-1. 从 [GitHub Releases][releases] 下载对应平台的 `SimMaster-Engine-<版本>-<平台>.zip`，解压到可写目录。
-2. 双击 `SimMaster.Engine.exe`（Windows）、`SimMaster.Engine`（Linux）或 `SimMaster Engine.app`（macOS）。首次运行会登记当前路径并打开[网页版][web-demo]。请保留整个解压目录。
-3. 点击「连接本地引擎」。引擎空闲退出后，可在网页点击「启动并连接」。浏览器拦截时，手动启动再点「重新检测引擎」。
+1. 从 [GitHub Releases][releases] 下载 `SimMaster-Engine-<version>-<rid>.zip`，完整解压到可写目录。
+2. 双击运行：
+   - **Windows**：`SimMaster.Engine.exe`
+   - **Linux**：`SimMaster.Engine`
+   - **macOS**：`SimMaster Engine.app`
+   首次运行会自动登记路径并打开[网页版][web-demo]（请保持解压目录完整）。
+3. 在网页点击「连接本地引擎」；若空闲退出后被浏览器拦截唤起，手动启动后点击「重新检测引擎」。
 
-终端启动用 `.\SimMaster.Engine.exe serve`（Windows）或 `./SimMaster.Engine serve`（Linux / macOS）。默认仅本机可用。查看[命令行与独立调用示例](docs/engine-cli.md)或[离线资源与局域网配对](docs/mcu-and-sensors-guide.md)。
+常用终端命令：
+
+```bash
+./SimMaster.Engine serve       # Windows 用 .\SimMaster.Engine.exe serve（默认仅本机回环）
+./SimMaster.Engine doctor      # 外设与环境自检（加 --menu 进入交互菜单）
+```
+
+> 端口配置、离线资产与局域网配对详见 [独立引擎命令行](docs/engine-cli.md) 和 [单片机与外设指南](docs/mcu-and-sensors-guide.md)。
 
 #### 方式 4：从源码运行与构建
 
-网页开发需要 **Node.js 22+** 和 **`pnpm` 9+**。原生引擎和渲染器还需要 **C++20、CMake、Ninja**，从源码编译 QEMU 另需上游工具链。详见[构建说明](docs/specs/MCU-DESKTOP.md#开发机组装)。
+- **网页端**：需要 **Node.js 22+** 与 **`pnpm` 9+**。
+- **原生引擎 / 渲染器**：另需 **C++20、CMake、Ninja**；编译 QEMU 需对应平台工具链，详见 [构建说明](docs/specs/MCU-DESKTOP.md#开发机组装)。
 
 ```bash
 git clone https://github.com/njupt-robomasters/SimMaster.git
 cd SimMaster
 ./SimMaster.sh setup web       # Windows 用 .\SimMaster.ps1（支持 web | desktop | engine | all）
-./SimMaster.sh web --dev       # 启动网页热重载；桌面端用 desktop --dev，体检用 doctor
+./SimMaster.sh web --dev       # 启动网页热重载（桌面端用 desktop --dev，体检用 doctor）
 ./SimMaster.sh ci web          # 本地运行与云端同源的 CI 校验（打包用 build）
 ```
 
-> 运行 `.\SimMaster.ps1` 或 `./SimMaster.sh` 进入开发菜单。外设自检在引擎目录运行 `.\SimMaster.Engine.exe doctor` 或 `./SimMaster.Engine doctor`，加 `--menu` 可逐项检查。
+> 无参执行 `.\SimMaster.ps1` 或 `./SimMaster.sh` 可进入交互式开发菜单。
 
 </details>
 
 ---
 
-## 专题文档
+## 文档导航
 
-| 文档 | 内容概览 |
-| :--- | :--- |
-| **[架构导图与设计契约](docs/ARCHITECTURE-MAP.md)** | 全仓模块思维导图、[系统拓扑与 CI/PR 流程](docs/ARCHITECTURE-DIAGRAMS.md)、[架构硬契约](docs/specs/ARCHITECTURE-CONTRACT.md)与 [RFC](docs/rfcs/) |
-| **[独立引擎命令行与示例](docs/engine-cli.md)** | 启动与注册、端口和网卡设置、HTTP / WebSocket 接入、[无界面仿真与渲染](examples/engine/) |
-| **[单片机仿真与外设桥接指南](docs/mcu-and-sensors-guide.md)** | 独立引擎连接、离线资源、局域网配对、QEMU、OpenOCD 调试、虚拟相机/串口与 MID-360 |
-| **[WebRTC 多人联机部署指南](docs/multiplayer-webrtc-guide.md)** | 无账号 PKCS#8 身份、MQTT 房间发现、星型直连与 Cloudflare Realtime TURN |
-| **[CAD 离线加工管线](cad/README.md)** | 官方 2027 STEP 图纸校验、网格剖分与碰撞体生成管线 |
+### 使用指南
+
+- **[单片机仿真与外设桥接指南](docs/mcu-and-sensors-guide.md)** — 独立引擎连接、1 kHz 固件仿真、OpenOCD / EmberProbe 调试、虚拟相机/串口与 MID-360 雷达
+- **[独立引擎命令行与接入](docs/engine-cli.md)** — 命令行启停、端口与局域网配对、无界面 HTTP / WebSocket 调用
+- **[WebRTC 多人联机指南](docs/multiplayer-webrtc-guide.md)** — 无账号身份、公开房间发现与跨网联机配置
+- **[自研战车包制作指南](docs/robot-package-guide.md)** — 车体分层结构、物理配置与可选本地电控扩展规范
+- **[CAD 离线加工管线](cad/README.md)** — 官方 2027 STEP 图纸校验、网格压制与碰撞体生成
+
+### 架构与规范
+
+- **[全景架构图](docs/ARCHITECTURE-MAP.md)** · **[系统拓扑](docs/ARCHITECTURE-DIAGRAMS.md)** — 全仓模块划分、数据流与 CI/发布流程
+- **[工程规格与硬契约 (`docs/specs/`)](docs/specs/ARCHITECTURE-CONTRACT.md)** — 跨模块契约、2027 裁判规则核查、渲染规范、排坑手册与验收矩阵
+- **[领域开发约定 (`docs/conventions/`)](docs/conventions/)** — 桌面、引擎、HUD、联机、物理与渲染六大领域维护红线
+
+### 设计提案（RFC）
+
+- **[远期预研与提案 (`docs/rfcs/`)](docs/rfcs/)** — 905 nm 雷达与相机成像标定、强化学习自主决策、赛事自动导播与社区插件等方案
 
 ---
 
 ## 开源许可与致谢
 
-- **软件代码**：除另有标注外采用 [MIT License](LICENSE)；QEMU 9.2.4 主程序及 [STM32 仿真模块](backend/qemu-mcu/)中标注源码采用 **GPL-2.0-or-later**，完整组件许可见 [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md)。
+- **软件代码**：除另有标注外采用 [MIT License](LICENSE)；QEMU 9.2.4 主程序及 [STM32 仿真模块](backend/qemu/)中标注源码采用 **GPL-2.0-or-later**，完整组件许可见 [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md)。
 - **衍生 3D 资产**：内置赛场与战车模型基于以下社区开源图纸二次适配与重建，沿用 [**CC BY-NC-SA 4.0**](https://creativecommons.org/licenses/by-nc-sa/4.0/)（署名-非商业-相同方式共享），已针对仿真与配套固件调整部分电机、机械与控制板参数。
 - **授权背景音乐**：背景音乐《机甲之心》来自 **华南理工大学 · 华南虎战队 · RoboSouls**，已取得授权用于本项目非商业展示与仿真体验。
 

@@ -8,55 +8,29 @@ size_t Hil::boardIndex(const string &id) const {
     throw std::invalid_argument("Unknown MCU board: " + id);
 }
 std::set<int> Hil::debugPorts() const {
-    return proxy ? std::set<int>{gdbPort,tclPort} : std::set<int>{};
+    return {};
 }
 bool Hil::debuggerAttached() const {
-    if (!proxy || selected < 0) return false;
-    return debugConnected(debugPorts(), {proxy->pid(), qemu->at(selected).pid()});
+    if (swdPort <= 0 || selected < 0 || !qemu) return false;
+    return debugConnected({swdPort}, {qemu->at(selected).pid()});
 }
 void Hil::stopDebug() {
     if (selected < 0) return;
     std::error_code ec;
     fs::remove(opts.data / "swd",ec);
-    if (proxy) {
-        proxy->closeInput();
-        proxy->wait(300ms);
-    }
     try { if (running) qemu->at(selected).select(255); }
     catch (const std::exception &e) { if (running) log.write("MCU",e.what(),true); }
     selected = -1;
-    proxy.reset();
+    swdPort = 0;
 }
 void Hil::startDebug() {
-    require(gdbPort >= 0 && gdbPort <= 65535 && tclPort >= 0 && tclPort <= 65535, "Invalid debug port");
     auto index = boardIndex(debugBoard);
     int swd = qemu->at(index).select(0);
     require(swd > 0 && swd <= 65535,"SWD unavailable");
     selected = int(index);
+    swdPort = swd;
     try {
-        const auto dir = opts.root / "openocd_proxy";
-        Strings args{"-s",utf8(dir / "scripts"),"-f","interface/simmaster.cfg", "-c","gdb_port " + to_string(gdbPort),
-                     "-c","tcl_port " + to_string(tclPort)};
-        Child::Env env{{"SIMMASTER_MEM_PORT",to_string(swd)}, {"SIMMASTER_CONFIG_DIR", utf8(opts.data)}};
-        proxy = std::make_unique<Child>(dir / "bin" / exe("openocd"), args, env,
-            [this](const string &s) { log.write("MCU",s); });
-        auto end = Clock::now()+5s;
-        while (proxy->running() && Clock::now() < end) {
-            int tcl = 0, gdb = 0;
-            for (auto &line : split(proxy->tail(),'\n')) {
-                constexpr string_view start = "Info : Listening on port ";
-                if (!line.starts_with(start)) continue;
-                if (line.find("for tcl connections") != line.npos) tcl = std::stoi(line.substr(start.size()));
-                if (line.find("for gdb connections") != line.npos) gdb = std::stoi(line.substr(start.size()));
-            }
-            if (tcl && gdb) {
-                tclPort = tcl; gdbPort = gdb;
-                atomicWrite(opts.data / "swd", to_string(swd));
-                return;
-            }
-            std::this_thread::sleep_for(10ms);
-        }
-        throw std::runtime_error("OpenOCD startup failed: " + proxy->tail());
+        atomicWrite(opts.data / "swd", to_string(swd));
     } catch (...) { stopDebug(); throw; }
 }
 // Reset and debug can also be requested before the first HIL start.
@@ -72,7 +46,6 @@ void Hil::toggle(const Json &p) {
     string target = field(p,"enabled",false) ? boards.at(boardIndex(field(p,"boardId"))).id : "";
     stopDebug();
     debugBoard = target;
-    gdbPort = field(p,"gdbPort",3333); tclPort = field(p,"tclPort",6666);
     fault.clear();
     if (running && !target.empty()) {
         try { startDebug(); }

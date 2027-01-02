@@ -8,7 +8,7 @@ import { connect, session } from './client.mjs';
 import { sampleHil, syncArena } from './simulation.mjs';
 
 const usage = `Node.js 22.18+  |  SimMaster.Engine
-node examples/engine/run.mjs arena|hil|render <engine> [options]
+node scripts/engine-examples/run.mjs arena|hil|render <engine> [options]
   --assets-dir DIR    Asset tree with manifest.json (default ./assets)
   --work-dir DIR      Parent for a new run directory (default ./tmp/engine-example)
   --qemu-dir DIR      Override the bundled QEMU directory

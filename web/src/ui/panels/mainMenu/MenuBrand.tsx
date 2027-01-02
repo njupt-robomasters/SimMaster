@@ -135,8 +135,9 @@ export function MenuBrand({ readSplashText }: Pick<MainMenuPanelProps, 'readSpla
           <h1
             data-brand-tagline
             className={isEn
-              ? 'mt-2 text-[15px] font-semibold leading-snug tracking-wide text-[#B6E7F4]'
-              : 'mt-2 text-[19px] font-semibold leading-snug tracking-[0.18em] text-[#B6E7F4]'}
+              ? 'mt-2.5 text-[16.5px] font-bold leading-snug tracking-[0.04em] bg-gradient-to-r from-[#F4FAFF] via-[#8CEBFF] to-[#38BDF8] bg-clip-text text-transparent'
+              : 'mt-2.5 text-[21px] font-bold leading-snug tracking-[0.2em] bg-gradient-to-r from-[#F4FAFF] via-[#8CEBFF] to-[#38BDF8] bg-clip-text text-transparent'}
+            style={{ filter: 'drop-shadow(0 0 12px rgba(0, 198, 255, 0.3))' }}
           >
             {t('web.brand.tagline')}
           </h1>

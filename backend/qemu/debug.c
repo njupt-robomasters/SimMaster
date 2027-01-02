@@ -124,7 +124,7 @@ static int frame_size(GByteArray *input)
         return 7;
     case 2:
         return input->len < 7 ? 7 : 7 + lduw_le_p(p + 5);
-    case 3: case 4: case 8: case 9: case 11: case 12: case 13:
+    case 3: case 4: case 8: case 9: case 11: case 12: case 13: case 14:
         return 1;
     case 5:
         return 5;
@@ -214,6 +214,9 @@ static void command(SwdClient *client, uint8_t *p, SmOutput *out, Error **errp)
     case 13:
         /* RSP 'continue' or 'step' follows on the native socket. Only the
          * stub may resume here: starting first drops the arriving packet. */
+        break;
+    case 14:
+        sm_put_string(out, sm.profile_json ? sm.profile_json : "{}");
         break;
     }
 }

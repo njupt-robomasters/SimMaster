@@ -125,6 +125,8 @@ interface PresetSelectorProps<T extends string> extends NativeSegmentedSelectorP
   children: ReactNode;
 }
 
+export const GRAPHICS_SECTION_TITLE_CLASS = 'text-[11px] font-semibold text-[#EEF4FC]';
+
 export function PresetSelector<T extends string>({
   kind, defaultOpen = false, children, ...selector
 }: PresetSelectorProps<T>) {
@@ -132,9 +134,9 @@ export function PresetSelector<T extends string>({
   const imaging = kind === 'imaging';
   const label = imaging ? '成像' : '画质';
   return (
-    <>
+    <div className="space-y-1">
       <div className="flex items-center justify-between">
-        <span className="text-[11px] font-semibold text-[#EEF4FC]">{`${label}预设`}</span>
+        <span className={GRAPHICS_SECTION_TITLE_CLASS}>{`${label}预设`}</span>
         <button
           type="button"
           data-imaging-details-toggle={imaging || undefined}
@@ -148,6 +150,6 @@ export function PresetSelector<T extends string>({
       </div>
       <NativeSegmentedSelector<T> {...selector} height={25} />
       {open && children}
-    </>
+    </div>
   );
 }

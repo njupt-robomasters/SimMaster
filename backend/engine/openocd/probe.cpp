@@ -44,13 +44,10 @@ void Probe::exchange(uint8_t opcode, View data) {
 }
 Probe::Probe(int port) : socket(connectTo(port, 0ms)) {
     timeouts(socket,10000);
-    exchange(3);
-    auto platform = readText();
-    uint8_t rest[13];
-    receive(socket,rest,sizeof(rest));
+    exchange(14);
+    profile = Json::parse(readText());
+    auto platform = field(profile,"platform");
     require(identifier(platform), "Invalid board profile");
-    auto root = executableDir().parent_path().parent_path();
-    profile = readJson(root / "runtime" / "boards" / (platform + ".board.json"));
     target = field(profile,"debugTarget") + ".cpu";
 }
 bool Probe::halted() {

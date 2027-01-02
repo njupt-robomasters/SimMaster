@@ -1,12 +1,20 @@
 import { isNativeAdapterId, type RenderStats } from '@/contracts';
 import { useI18n } from '@/i18n';
 import { useAppStore } from '@/store';
+import { GRAPHICS_SECTION_TITLE_CLASS } from './quickGraphics/GraphicsSelectors';
 
-function DeviceRow({ label, value }: { label: string; value: string }) {
+function DeviceInfoBlock({ label, value, title, dataAttr }: {
+  label: string;
+  value: string;
+  title?: string;
+  dataAttr?: 'web';
+}) {
   return (
-    <div className="flex items-start justify-between gap-3 text-[10.5px]">
-      <dt className="shrink-0 text-[#95ABC6]">{label}</dt>
-      <dd className="min-w-0 text-right text-[#DCE8F5] [overflow-wrap:anywhere]">{value}</dd>
+    <div className="space-y-1" title={title} data-web-gpu-section={dataAttr === 'web' ? true : undefined}>
+      <div className={GRAPHICS_SECTION_TITLE_CLASS}>{label}</div>
+      <div className="min-h-[25px] flex items-center px-2 py-1 rounded-[4px] border border-[#2B3E57] bg-[#080D16]/85 text-[11px] text-[#DCE8F5] [overflow-wrap:anywhere]">
+        {value}
+      </div>
     </div>
   );
 }
@@ -20,11 +28,7 @@ export function WebGpuControls({ stats }: { stats?: RenderStats }) {
   const { t } = useI18n();
   const gpuName = useAppStore((s) => s.renderStats.gpuName);
   const actual = reportedGpuName(stats ? stats.gpuName : gpuName);
-  return (
-    <dl data-web-gpu-section>
-      <DeviceRow label={t('gpu.actual')} value={actual || t('gpu.unknown')} />
-    </dl>
-  );
+  return <DeviceInfoBlock label={t('gpu.actual')} value={actual || t('gpu.unknown')} dataAttr="web" />;
 }
 
 function pciId(value: number) {
@@ -45,15 +49,15 @@ export function NativeGpuControls() {
   if (!adapters.length && !selected && !name) return null;
 
   return (
-    <div className="space-y-1" data-native-render-gpu-section>
+    <div className="space-y-2" data-native-render-gpu-section>
       {(adapters.length > 0 || selected) && (
-        <label className="block space-y-1 text-[11px] text-[#B4C6DA]">
-          <span>{t('gpu.native')}</span>
+        <label className="block space-y-1">
+          <span className={`block ${GRAPHICS_SECTION_TITLE_CLASS}`}>{t('gpu.native')}</span>
           <select
             aria-label={t('gpu.native')}
             value={selected ?? ''}
             onChange={(event) => patch({ selectedAdapterId: event.target.value || null })}
-            className="h-[26px] w-full cursor-pointer rounded-[3px] border border-[#304663] bg-[#0E1624] px-2 text-[11px] text-[#F1F6FC] focus:border-[#00D4FF] focus:outline-none"
+            className="h-[25px] w-full cursor-pointer rounded-[4px] border border-[#2B3E57] bg-[#080D16]/85 px-2 text-[11px] text-[#F1F6FC] focus:border-[#00D4FF] focus:outline-none"
           >
             <option value="">{t('gpu.automaticAdapter')}</option>
             {unavailable && <option value={selected} disabled>{t('gpu.missing')}</option>}
@@ -66,13 +70,12 @@ export function NativeGpuControls() {
         </label>
       )}
       {name && (
-        <dl title={status.activeAdapterId}>
-          <DeviceRow
-            label={t('gpu.actual')}
-            value={actual && 'vendorId' in actual && actual.vendorId
-              ? `${name} · ${pciId(actual.vendorId)}:${pciId(actual.deviceId)}` : name}
-          />
-        </dl>
+        <DeviceInfoBlock
+          label={t('gpu.actual')}
+          title={status.activeAdapterId}
+          value={actual && 'vendorId' in actual && actual.vendorId
+            ? `${name} · ${pciId(actual.vendorId)}:${pciId(actual.deviceId)}` : name}
+        />
       )}
       {status.adapterFallback && (
         <div role="status" className="text-[11px] text-[#FFD687]">{t('gpu.fallback')}</div>

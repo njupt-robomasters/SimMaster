@@ -80,7 +80,6 @@ void Hil::start(const fs::path &assets, const Json &request, const Json &snapsho
     if (request.contains("gdbEnabled") && !request.at("gdbEnabled").is_null()) {
         auto id = field(request,"boardId");
         debugBoard = request.at("gdbEnabled") == true ? boards.at(boardIndex(id)).id : "";
-        gdbPort = field(request,"gdbPort",3333); tclPort = field(request,"tclPort",6666);
     }
     try {
         world = std::make_unique<World>(assets,opts.cache,map,id,robot,ecu,request);
@@ -122,7 +121,6 @@ void Hil::stop() {
     if (thread.joinable()) {
         thread.request_stop();
         gateCv.notify_all();
-        if (proxy) { proxy->closeInput(); proxy->wait(300ms); }
         qemu->cancel();
         thread.join();
     }
@@ -394,9 +392,9 @@ void Hil::loop(std::stop_token stop) {
 Json Hil::telemetry() {
     Json out = Json::array();
     for (auto &board : boards) {
-        auto row = board.telemetry(rtf,running,board.id == debugBoard ? gdbPort : 0);
+        auto row = board.telemetry(rtf,running,0);
         if (board.id == debugBoard) {
-            row["gdbEnabled"] = true; row["gdbConnected"] = proxy != nullptr;
+            row["gdbEnabled"] = true; row["gdbConnected"] = swdPort > 0;
         }
         if (!fault.empty()) row["faultText"] = fault;
         out.push_back(std::move(row));
@@ -410,8 +408,8 @@ Json Hil::status() {
         {"backend", "qemu"}, {"arenaId",arena}, {"profileId",profile}, {"robotId",robot}, {"publishHz",publishHz},
         {"localRobotTimeScale",rtf}, {"rtf",rtf}, {"cpuLoadPct",loadPct}, {"loadPct",loadPct},
         {"propJointCount",world ? world->propCount() : 0}, {"activeRemoteCount",world ? world->activeRemote : 0},
-        {"gdbEnabled",!debugBoard.empty()}, {"gdbBoardId",debugBoard}, {"gdbPort",debugBoard.empty() ? 0 : gdbPort},
-        {"tclPort",debugBoard.empty() ? 0 : tclPort}, {"boards",telemetry()}};
+        {"gdbEnabled",!debugBoard.empty()}, {"gdbBoardId",debugBoard}, {"gdbPort",0},
+        {"tclPort",0}, {"boards",telemetry()}};
     if (publisher && running) result["poseShm"] = publisher->descriptor(*world);
     if (running) metrics.append(result);
     if (!fault.empty()) result["error"] = fault;
@@ -437,7 +435,7 @@ void Hil::publish(uint64_t endUs, bool frozen) {
     if (!frame) return;
     pose.update({{"running",true}, {"phase","running"}, {"backend","qemu"}, {"arenaId",arena}, {"profileId",profile},
                  {"robotId",robot}, {"localRobotTimeScale",rtf}, {"rtf",rtf}, {"simTimeSec",endUs*1e-6}, {"boards", telemetry()},
-                 {"gdbEnabled",!debugBoard.empty()}, {"gdbBoardId", debugBoard}, {"gdbPort",debugBoard.empty() ? 0 : gdbPort},
+                 {"gdbEnabled",!debugBoard.empty()}, {"gdbBoardId", debugBoard}, {"gdbPort",0},
                  {"physicsStepMs",world->stepMs}, {"isGrounded",world->grounded}, {"circuitBreakerTrips",world->trips},
                  {"cpuLoadPct",loadPct}, {"loadPct",loadPct}, {"customUiGraphics",referee->customUi()}});
     // Carry undelivered events forward, never attach a sample newer than this pose.

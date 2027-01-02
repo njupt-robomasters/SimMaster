@@ -15,7 +15,7 @@ C++17 独立渲染进程。Windows D3D12 和 Linux Vulkan 使用 Diligent Engine
 - 便携构建不依赖未公开的 DiligentCorePro Metal 模块。着色器与画质配置由 CMake 内嵌。
 
 ## 开发与测试
-- `node scripts/build-render.mjs --rid macos-arm64 --test` 构建并运行 CTest，另支持 `windows-x64`、`linux-x64`，产物位于 `build/render/<rid>/render[.exe]`。
-- 在仓库根目录运行 `node --experimental-strip-types backend/render/tests/protocol.mjs build/render/macos-arm64/render --shm`。Web 帧编码器与真实产物联测相机、硬件 ID、42/17 mm、材质、道具、换场和工业预览，截图位于 `tmp/render-protocol/render-<pid>/`。本机验证 Metal 时设置 `MTL_DEBUG_LAYER=1`。SHM 测试需要桌面依赖 koffi，`--video` 加测本机硬编与回退。Linux 构建需 `libva-dev libffmpeg-nvenc-dev` 头文件，运行时按需加载驱动。
+- `node scripts/build-render.mjs --rid macos-arm64 --test` 构建并运行 CTest，另支持 `windows-x64`、`linux-x64`，产物位于 `build/<rid>/render/render[.exe]`。
+- 在仓库根目录运行 `node --experimental-strip-types backend/render/tests/protocol.mjs build/macos-arm64/render/render --shm`。Web 帧编码器与真实产物联测相机、硬件 ID、42/17 mm、材质、道具、换场和工业预览，截图位于 `tmp/render-protocol/render-<pid>/`。本机验证 Metal 时设置 `MTL_DEBUG_LAYER=1`。SHM 测试需要桌面依赖 koffi，`--video` 加测本机硬编与回退。Linux 构建需 `libva-dev libffmpeg-nvenc-dev` 头文件，运行时按需加载驱动。
 - `--asset-view=<目录>` 联测仅含指定赛场和车型的缓存视图，`--close-during-stream` 检查读回中止后进程正常退出。主、副相机均核对落地 8 秒后的 42 mm 发光弹和白球。
 - 净空后单独执行 `--sustain`。脚本串行提交相机变化的 SRF2 帧，通过回环套接字读取 SMFB 像素，预热 30 帧后记录 600 帧至 `sustain.json`。该测试含 GPU 读回与本地传输，不含浏览器、Engine WebSocket 和 HUD。

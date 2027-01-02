@@ -91,7 +91,7 @@ jobs:
           if ! gh release view qemu-sources >/dev/null; then
             gh release create qemu-sources --target "$GITHUB_SHA" --latest=false --prerelease \
               --title 'QEMU corresponding sources' \
-              --notes 'GPL-2.0-or-later. Match the Source SHA-256 in runtime/qemu/NOTICE with SOURCES.json in the linked archive.'
+              --notes 'GPL-2.0-or-later. Match the Source SHA-256 in licenses/qemu.txt with SOURCES.json in the linked archive.'
           fi
           release_id=$(gh release view qemu-sources --json databaseId -q .databaseId)
           list_assets() {

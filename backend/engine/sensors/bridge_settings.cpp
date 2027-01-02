@@ -85,7 +85,8 @@ void Sensors::update(const Json &p) {
         applySerialConfigs(configs,p.at("serialConfigs"));
     const auto legacyLink = field(next,"serialSymlink");
     if (!legacyLink.empty()) usbip::linkPaths(legacyLink,7);
-    if (!channels.empty()) (void)planSerial(channels,next);
+    const auto &portList = channels.empty() ? declaredChannels : channels;
+    if (!portList.empty()) (void)planSerial(portList,next);
     bool hik = mode == "hikvision-u3v";
     if (hik) {
         next["hikModel"] = printable(field(p,"cameraModelName",field(next,"hikModel")),"MV-CS016-10UC");

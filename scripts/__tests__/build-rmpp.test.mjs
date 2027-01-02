@@ -17,7 +17,7 @@ test('the rmpp build resolves only declared scenarios and board firmware filenam
 });
 
 test('the 2027 overlay leaves independent source and control logic untouched', t => {
-  const temp = fileURLToPath(new URL('../../tmp/qemu-mcu-macos/', import.meta.url));
+  const temp = fileURLToPath(new URL('../../tmp/qemu-macos/', import.meta.url));
   fs.mkdirSync(temp, { recursive: true });
   const base = fs.mkdtempSync(path.join(temp, 'rmpp-test-'));
   t.after(() => fs.rmSync(base, { recursive: true, force: true }));

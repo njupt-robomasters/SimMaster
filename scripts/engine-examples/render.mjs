@@ -27,7 +27,7 @@ export function sceneFrame() {
     robots: [{
       robotId: arena.robotId, profileId: arena.profileId, team: 'red',
       isAlive: true, isLocalPlayer: false, armorNumber: 3, ledState: 1,
-      hp: 200, maxHp: 200, hpRatio: 1, respawnProgress: 0,
+      hp: 200, maxHp: 200, hpRatio: 1, respawnProgress: 0, heatRatio: 0, isHeatLocked: false,
       position: xyz(0, 0, 0.349), orientation: { x: 0, y: 0, z: 1, w: 0 },
       gimbalYawRad: 0, gimbalPitchRad: 0, joints: {},
     }],
@@ -78,7 +78,7 @@ export function framePng(bytes) {
 
 export async function captureRender(client) {
   if (!client.welcome.capabilities.canUseNativeRender)
-    throw Error('Native render unavailable, check runtime/render or --render-path');
+    throw Error('Native render unavailable, check runtime/render(.exe) or --render-path');
 
   const status = await client.call('render.configure', { enabled: true, width, height }, 'render.status', 20000);
   let ws;

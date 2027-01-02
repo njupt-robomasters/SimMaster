@@ -37,12 +37,12 @@ flowchart LR
     CLI["engine/cli<br/>启动与注册 · 配置 · 外设自检"]
     Engine["SimMaster.Engine (C++20)<br/>独立版默认 127.0.0.1:18740–18744"]
     Phys["engine/physics<br/>(原生 MuJoCo 1 kHz)"]
-    Boards["boards/*.board.json"]
+    Boards["manifests/board-*.json"]
     Mcu["engine/mcu · Wire v7"]
     Qemu["QEMU · simmaster-stm32<br/>one process per board"]
     Boards --> Mcu
     Mcu <--> Qemu
-    Ocd["openocd_proxy<br/>(SWD/GDB :3333)"]
+    Ocd["openocd_proxy (独立拉起)<br/>(SWD/GDB/EmberProbe)"]
     Sensors["engine/sensors<br/>(USB/IP :3241 & MID-360 UDP)"]
     Render["render / render.exe (C++17)<br/>D3D12 / Vulkan / Metal"]
   end
@@ -66,7 +66,7 @@ flowchart LR
   Render -->|"SMFB 双槽共享内存"| ShmBridge --> NativeView
   Engine <--> Phys
   Engine <--> Mcu
-  Mcu <--> Ocd <--> Ide
+  Qemu <-->|"SWD + opcode 14"| Ocd <--> Ide
   Engine <--> Sensors
   Engine <--> Render
   Render -->|工业相机 SHM| Sensors
